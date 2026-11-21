@@ -171,11 +171,13 @@ export function bindingGapNote(id) {
  *              未映射。来源 = 服务端 `github_username`（enroll 响应，由
  *              `NeblinkEnrollment` 写入本机身份）。空串 ⇒ 该账号没有绑定读数，
  *              界面显「未知」+ 一句缺口说明。
- *   google     **真值通路保留**（profile-page-cleanup 返工 2026-11-21，作者令「谷歌绑定
- *              要也显示出来」）：本机当前无任何可读来源 ⇒ 恒 null ⇒ 行显「未知」。
- *              服务端在 status 的 device 块暴露社交绑定后，这里改读真值即可，界面零改动。
+ *   google     Google 绑定三态（作者令 2026-11-21「要显示谷歌真值」）：
+ *              · {account}  = 已绑定（account 可空 ⇒ 显「已绑定」）；
+ *              · false      = 已确认未绑定；
+ *              · null       = 无可读来源 / 旧服务端 / 调用失败 ⇒ 显「未知」。
+ *              来源 = status.device.google = {bound, account}，由服务端持 M2M 凭据读 Logto identities。
  * @returns {{loggedIn: boolean, userId: string, username: string, nickname: string,
- *   email: string, avatarUrl: string, github: string|null, google: null}}
+ *   email: string, avatarUrl: string, github: string|null, google: {account: string}|false|null}}
  */
 export function getIdentityReadout() {
   const st = getNeblinkState();
@@ -188,8 +190,26 @@ export function getIdentityReadout() {
     email: String(st.device?.email || '').trim(),
     avatarUrl: String(st.device?.avatarUrl || '').trim(),
     github: github || null,
-    google: null,
+    google: googleReading(st.device?.google),
   };
+}
+
+/** Google 绑定读数归一（三态，见 getIdentityReadout）。缺失/非法 ⇒ null（未知，不冒充）。 */
+function googleReading(raw) {
+  if (raw && typeof raw === 'object' && typeof raw.bound === 'boolean') {
+    return raw.bound ? { account: String(raw.account || '').trim() } : false;
+  }
+  return null;
+}
+
+/**
+ * Google 绑定行显示文本（手机 / 桌面共用单点）。
+ * @param {{account: string}|false|null} g  见 getIdentityReadout().google
+ */
+export function googleBindingText(g) {
+  if (g && typeof g === 'object') return g.account || t('settings.identityBound');
+  if (g === false) return t('settings.identityNotBound');
+  return t('settings.identityUnknown');
 }
 
 /**
@@ -494,12 +514,12 @@ function paintProfileFace() {  const overlay = profileOverlay && profileOverlay.
   //   email    → status.device.email（id_token email claim，只读）
   //   github   → status.device.githubLogin（GitHub 绑定账号名；profile-complete 批
   //              2026-11-18 起改为真实取数，空 ⇒ 未知 + 缺口说明）
-  //   google   → readout 恒 null（本机无可读来源）⇒ 未知；无解释小字（作者令 2026-11-21）
+  //   google   → getIdentityReadout().google 三态（真值 / 未绑定 / 未知）；无解释小字（作者令 2026-11-21）
   setField('username', id.username || t('settings.identityUnknown'), !id.username);
   setField('nickname', orUnknown(id.nickname));
   setField('email', orUnknown(id.email));
   setField('github', id.github || t('settings.identityUnknown'), !id.github);
-  setField('google', id.google || t('settings.identityUnknown'), !id.google);
+  setField('google', googleBindingText(id.google), id.google === null);
   paintBindingGapNote(overlay, id);
 
   // 设备清单（profile-multidevice 批）：设备集合变了才重建行（重建会吃掉正在进行的

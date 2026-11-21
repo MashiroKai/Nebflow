@@ -49,6 +49,25 @@ explanatory copy stands). The data gap is recorded as a known limitation, not a 
 - Any change to the website (mystand.space). The website-side requirement is recorded below.
 - Any change to the gateway, enrollment, or the Logto configuration.
 
+## Truth path (接通结论，2026-11-21 作者裁定「复用现有全权 M2M」)
+
+Route chosen: option 2 (server-side M2M read), the only one reachable from this repo:
+
+- Credential: `~/.stand/logto-m2m-sync.env` (email-template sync credential, scope "all"), read in-process only by
+  `LogtoIdentityReader.loadM2M`. Values never logged, printed, persisted or sent to the frontend.
+- Read: client_credentials token (memoized until expiry) → `GET <endpoint>/api/users/<sub>` →
+  `identities.google` present ⇒ bound (account = `details.email`, may be empty ⇒ 「已绑定」), absent ⇒ unbound.
+- Wire: `/api/neblink/status` → `device.google` = `{bound, account}` | `null` (unknown). The `sub` never leaves the gateway.
+- Cache: in-memory, 5 min on success, 30 s on failure / missing credential. Failure ⇒ `null` ⇒ 「未知」.
+- Frontend: `neblink.js` threads `device.google` through; `settingsIdentity.js` `googleReading()` / `googleBindingText()`
+  render 绑定账号 / 「已绑定」 / 「未绑定」 / 「未知」 (absent field = old server = unknown).
+
+Live evidence (codes and booleans only): token endpoint HTTP 200; user list HTTP 200; `GET /api/users/{sub}` HTTP 200
+with identities.google present/absent as expected (tenant: 3 google-bound, 60 unbound users).
+
+Risk recorded for the author: the credential is an "all"-scope production M2M. Recommended follow-up: a dedicated
+read-only M2M application (read:users only) stored in the secrets store, then point `LOGTO_M2M_*` at it.
+
 ## Known limitation (真值通路注记)
 
 The Google row shows 「未知」 until the data path below exists. The front end is ready: the row is
@@ -63,4 +82,4 @@ state to the client, for example:
 - a `google` field on `/api/neblink/status` (device block), populated from the Logto identities; or
 - an Account API that lets the user token read its own `identities`.
 
-Until one of these exists, the panel has no readable source and the Google row reads 「未知」.
+Superseded by the truth path above (option 2 implemented server-side).

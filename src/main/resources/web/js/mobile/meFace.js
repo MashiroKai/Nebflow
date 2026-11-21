@@ -68,7 +68,7 @@ import { avatarViewState, paintAvatarSlot, noteAvatarFailure, onNeblinkStatus, f
 import { brand, getHomeUrl } from '../brand.js';
 import { createIconsIn } from '../utils.js';
 import { showLoginModal } from '../activityBar.js';
-import { getIdentityReadout, ensureIdentityLive, bindingGapNote } from '../settingsIdentity.js';
+import { getIdentityReadout, ensureIdentityLive, bindingGapNote, googleBindingText } from '../settingsIdentity.js';
 import { buildDeviceList, paintDeviceList, bindDeviceList, ensureDeviceListLive, deviceIdKey } from '../profileDevices.js';
 import { t } from '../i18n.js';
 
@@ -193,7 +193,7 @@ function buildMeHome(body) {
     vNick.textContent = s.nickname || unknownText();
     vEmail.textContent = s.email || unknownText();
     vGh.textContent = s.github || unknownText();
-    vGg.textContent = s.google || unknownText();
+    vGg.textContent = googleBindingText(s.google);
     const gap = bindingGapNote(s);
     gapNote.textContent = gap;
     gapNote.hidden = !gap;

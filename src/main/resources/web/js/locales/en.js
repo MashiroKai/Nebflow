@@ -1556,6 +1556,8 @@ export default {
   'settings.identityCardLabel': 'Account details',
   'settings.identityChangeAvatar': 'Change avatar',
   'settings.identityNotSignedIn': 'Not signed in',
+  'settings.identityBound': 'Linked',
+  'settings.identityNotBound': 'Not linked',
   'settings.identityUnknown': 'Unknown',
   'settings.avatarChangeUnavailable': 'The account service does not offer an avatar upload endpoint yet — the image was not uploaded.',
   'settings.profileSelf': 'Profile',

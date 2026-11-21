@@ -1514,6 +1514,8 @@ export default {
   'settings.identityCardLabel': '账号资料',
   'settings.identityChangeAvatar': '更换头像',
   'settings.identityNotSignedIn': '未登录',
+  'settings.identityBound': '已绑定',
+  'settings.identityNotBound': '未绑定',
   'settings.identityUnknown': '未知',
   'settings.avatarChangeUnavailable': '账号服务暂未提供头像上传接口，图片未上传。',
   'settings.profileSelf': '个人资料',

@@ -254,8 +254,14 @@ private[gateway] object NeblinkRoutes:
             // token never leaves the store. The web client's account memory
             // persists ONLY these two display strings — never any credential.
             acctClaims = cred.flatMap(_.logto.flatMap(_.idToken)) match
-              case Some(tok) => LogtoAuthCode.decodeIdTokenClaims(tok, Seq("email", "name"))
+              case Some(tok) => LogtoAuthCode.decodeIdTokenClaims(tok, Seq("email", "name", "sub"))
               case None => Map.empty[String, String]
+            // Google 绑定真值（2026-11-21 作者令「要显示谷歌真值」）：服务端持 M2M 凭据
+            // 读 Logto identities（见 LogtoIdentityReader）。`sub` 只在进程内用，不外露；
+            // 任何失败 ⇒ None ⇒ 线上 null ⇒ 前端回退「未知」。
+            googleBinding <- acctClaims.get("sub") match
+              case Some(sub) => LogtoIdentityReader.googleReading(sub)
+              case None => IO.pure(None)
             // 批 C（§3.7）：好友消息面的**对账计数暴露**。批 A 只产不曝（`FriendService`
             // 的 `recordPull`/`recordPullLine` 是唯一计数点，注释已声明暴露归批 C），
             // 本行即那条指令的落点——**读的就是批 A 那份累加值**，不另建计数器
@@ -293,7 +299,8 @@ private[gateway] object NeblinkRoutes:
                   "avatarUrl" -> id.avatarUrl.asJson,
                   "githubLogin" -> id.githubLogin.asJson,
                   "email" -> acctClaims.getOrElse("email", "").asJson,
-                  "displayName" -> acctClaims.getOrElse("name", "").asJson
+                  "displayName" -> acctClaims.getOrElse("name", "").asJson,
+                  "google" -> googleBinding.map(LogtoIdentityReader.toStatusJson).getOrElse(Json.Null)
                 ),
                 "peers" -> peersList
                   .map(p =>
