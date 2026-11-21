@@ -166,7 +166,7 @@ function mobileFields(page) {
 test.describe('资料补全 + 头像跳官网 · 手机腿（390×844，全屏页）', () => {
   test.use({ hasTouch: true, colorScheme: 'dark' });
 
-  test('①②③ 手机个人主页：用户名 / GitHub 绑定 = 真实读数，Google 未知但附缺口说明', async ({ page }) => {
+  test('①②③ 手机个人主页：用户名 / GitHub 绑定 = 真实读数；Google 绑定行已撤（profile-page-cleanup）', async ({ page }) => {
     await boot(page, { mobile: true });
     await openMobileMe(page);
 
@@ -177,11 +177,9 @@ test.describe('资料补全 + 头像跳官网 · 手机腿（390×844，全屏�
     expect(read.fields['昵称'], '昵称 = id_token name claim').toBe('Mashiro');
     expect(read.fields['邮箱'], '邮箱 = id_token email claim').toBe('kaimashiro@qq.com');
     expect(read.fields['GitHub 绑定'], '② GitHub 绑定 = status.device.githubLogin（修前写死「未知」）').toBe('Mashiro');
-    expect(read.fields['Google 绑定'], '③ Google 绑定本机无来源 ⇒「未知」').toBe('未知');
+    expect(read.fields, '初批撤销 Google 行；后续复审提交恢复').not.toHaveProperty('Google 绑定');
     expect(read.gap, '个人主页不显示解释文字').toBe('');
     await expect(page.locator('.mobile-page[data-page="me"] .mf-me-hint')).toHaveCount(0);
-    // 否定面：缺口说明不得把读到的字段也算进去（防「一律未知 + 一律出句」的假绿）。
-    expect(read.gap, '③ 已读到的 GitHub 不进缺口说明').not.toContain('GitHub');
 
     // 只读面：零可编辑控件（假控件禁令不变）。
     await expect(page.locator('.mobile-page[data-page="me"] input, .mobile-page[data-page="me"] select, '
@@ -225,7 +223,7 @@ test.describe('资料补全 + 头像跳官网 · 手机腿（390×844，全屏�
 });
 
 test.describe('资料补全 · 桌面腿（1280×800）', () => {
-  test('⑤ 桌面资料面同读数：GitHub 真实值 + Google 未知 + 同一句缺口说明', async ({ page }) => {
+  test('⑤ 桌面资料面同读数：GitHub 真实值；Google 行已撤，无缺口句', async ({ page }) => {
     await boot(page, { mobile: false });
     await page.evaluate(async () => (await import('/js/settingsIdentity.js')).openProfileFace());
     const overlay = page.locator('#settings-profile-overlay');
@@ -238,16 +236,15 @@ test.describe('资料补全 · 桌面腿（1280×800）', () => {
       const note = ov?.querySelector('#settings-profile-bindnote');
       return {
         username: f('username'), nickname: f('nickname'), email: f('email'),
-        github: f('github'), google: f('google'),
+        github: f('github'), hasGoogle: !!ov?.querySelector('.sp-field[data-sp-field="google"]'),
         gap: note && !note.hidden ? (note.textContent || '').trim() : '',
       };
     });
     console.log('[⑤] 桌面资料面读数', JSON.stringify(read));
     expect(read.username, '⑤ 用户名 = 自证探针').toBe('Mashiro');
     expect(read.github, '⑤ GitHub 绑定 = status.device.githubLogin').toBe('Mashiro');
-    expect(read.google, '⑤ Google 绑定 = 未知').toBe('未知');
-    expect(read.gap, '⑤ 桌面面的缺口说明与手机面同源（单点 bindingGapNote）').toContain('官网账号页');
-    expect(read.gap, '⑤ 已读到的 GitHub 不进缺口说明').not.toContain('GitHub');
+    expect(read.hasGoogle, '⑤ Google 绑定行已撤（profile-page-cleanup）').toBe(false);
+    expect(read.gap, '⑤ 读到 GitHub ⇒ 无缺口句').toBe('');
     // 资料面本身仍零外链（官网出口只在手机个人主页那头像一处）。
     await expect(overlay.locator('a[href]')).toHaveCount(0);
   });

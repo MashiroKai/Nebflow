@@ -144,8 +144,9 @@ for (const mobile of [false, true]) {
       const overlay = page.locator('#settings-profile-overlay');
       await expect(overlay.locator('input, select, textarea, [contenteditable="true"], [role="switch"]')).toHaveCount(0);
       await expect(overlay.locator('a[href]')).toHaveCount(0);
+      // profile-page-cleanup 批：桌面面的「修改请前往官网账号页」句已撤；只剩只读说明句。
       const guidance = await overlay.locator('.sp-note').allTextContents();
-      expect(guidance.join(' ')).toContain('mystand.space');
+      expect(guidance.join(' ')).not.toContain('mystand.space');
       expect(await page.evaluate(() => window.__openCalls.length)).toBe(0);
     } else {
       const me = page.locator('.mobile-page[data-page="me"]');
@@ -158,7 +159,8 @@ for (const mobile of [false, true]) {
       await expect(avatar).toHaveAttribute('href', 'https://mystand.space');
       await expect(avatar).toHaveAttribute('target', '_blank');
       await expect(avatar).toHaveAttribute('rel', 'noopener noreferrer');
-      await expect(me.locator('.mf-me-hint')).toContainText('mystand.space');
+      // profile-page-cleanup 批：编辑指引小字已撤（零 .mf-me-hint）。
+      await expect(me.locator('.mf-me-hint')).toHaveCount(0);
       expect(await page.evaluate(() => window.__openCalls.length)).toBe(0);
     }
   });

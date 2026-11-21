@@ -1522,7 +1522,6 @@ export default {
   'settings.profileNickname': '昵称',
   'settings.profileEmail': '邮箱',
   'settings.profileGithub': 'GitHub 绑定',
-  'settings.profileGoogle': 'Google 绑定',
   'settings.profileReadonlyNote': '以下均为账号服务当前返回的真实读数，客户端不缓存、不代填。',
   'settings.accountServiceUnavailable': '账号服务暂未提供该接口，当前无法在应用内修改。',
   'settings.about': '关于',
@@ -3644,13 +3643,10 @@ export default {
   'profile.deviceSignOutQueued': '已向该设备发出退出请求；对端上是否生效以该设备自身登录态为准。',
   'profile.deviceSignOutFailed': '退出请求未送达，该设备登录态未改变。',
   'profile.deviceSignOutRemoteUnsupported': '该设备的凭据在其本机保存，本机无法代为退出；请到那台设备上退出登录。',
-  'profile.editOnWebsite': '身份资料为只读读数；修改请前往官网账号页 {where}。',
   // profile-complete 批（作者令 2026-11-18「信息很多都没获取全…不许留未知而不解释」）：
   // 绑定读数的缺口说明，逐字段出句（zh/en 同键对称）。
   'profile.githubUnavailable': '账号服务未返回 GitHub 绑定用户名（该读数来自登录时下发的 GitHub 账号）。',
-  'profile.googleUnavailable': 'Google 绑定只在官网账号页维护，本机账号服务与登录凭据都不含该读数。',
-  // `profile.signedIn`（「已登录」）随资料卡名块退役：卡内名/邮箱已撤，身份读数只留
-  // 读数行（disclosure-dedup-spec.md §3.2 表 2 · U2）⇒ 该键零发射点，整键摘除不留死键。
+  // `profile.signedIn` 随资料卡名块退役，身份读数只留读数行。
 
   // external-open 批（2026-11-19，作者令「支持外部文件拉取进 canvas 打开」）：
   // 外部文件 / URL 对话框的文案 + 服务端各拒因的**用户可读**说法（拒因词表

@@ -3734,12 +3734,8 @@ export default {
   'profile.deviceSignOutQueued': 'Sign-out request sent to that device; whether it takes effect is decided by that device own session.',
   'profile.deviceSignOutFailed': 'The sign-out request was not delivered; that device session is unchanged.',
   'profile.deviceSignOutRemoteUnsupported': 'That device keeps its own credential locally, so this device cannot sign it out - sign out on that device itself.',
-  'profile.editOnWebsite': 'Identity fields are read-only readings; to edit them go to the website account page {where}.',
   'profile.githubUnavailable': 'The account service returned no GitHub username (that reading comes from the GitHub account sent at sign-in).',
-  'profile.googleUnavailable': 'The Google binding is maintained on the website account page only; neither the local account service nor the sign-in credential carries it.',
-  // `profile.signedIn` removed with the me-page name block: in-card name/email is gone, so
-  // identity readings live in one place only (disclosure-dedup-spec.md §3.2 table 2 · U2)
-  // ⇒ zero emitters; the key is dropped rather than left dead.
+  // `profile.signedIn` removed with the me-page name block: identity readings live in one place only.
 
   // external-open batch (2026-11-19, author order "support pulling external files
   // into canvas"): dialog copy + a user-readable sentence per server refusal reason

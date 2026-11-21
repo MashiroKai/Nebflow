@@ -373,7 +373,7 @@ test.describe('七条机械断言 · 手机腿（375×812）', () => {
       const bind = ov?.querySelector('#settings-profile-bindnote');
       return {
         cls: ov?.className || '', username: f('username'), nickname: f('nickname'), email: f('email'),
-        github: f('github'), google: f('google'),
+        github: f('github'), hasGoogle: !!ov?.querySelector('.sp-field[data-sp-field="google"]'),
         bindNote: bind && !bind.hidden ? (bind.textContent || '').trim() : '',
         editable: ov ? ov.querySelectorAll('input, select, textarea, [contenteditable], [role="switch"]').length : -1,
         anchors: ov ? ov.querySelectorAll('a').length : -1,
@@ -385,9 +385,8 @@ test.describe('七条机械断言 · 手机腿（375×812）', () => {
     //    真源 = `status.device.githubLogin`（一直由 `/api/neblink/status` 返回），
     //    本批起映射并渲染。Google 绑定本机仍无来源 ⇒ 未知 + 一句缺口说明（见下）。
     expect(face.github, '⑤ GitHub 绑定 = status.device.githubLogin（真实读数）').toBe('FixtureGitHub');
-    expect(face.google, '⑤ Google 绑定 = 未知（本机读路确实没有该数据）').toBe('未知');
-    expect(face.bindNote, '⑤ 读不到的位必须有解释（作者令「不许留未知而不解释」）').toContain('Google');
-    expect(face.bindNote, '⑤ 缺口说明不得把读到的 GitHub 也算进去').not.toContain('GitHub');
+    expect(face.hasGoogle, '⑤ Google 绑定行已撤（profile-page-cleanup：本机无真实数据源）').toBe(false);
+    expect(face.bindNote, '⑤ 读到 GitHub ⇒ 缺口句为空（Google 不再出句）').toBe('');
     await page.locator('#settings-profile-overlay > .mfs-back').click();
     await expect(page.locator('#settings-profile-overlay')).toBeHidden();
 
