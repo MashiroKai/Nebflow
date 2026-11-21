@@ -17,7 +17,8 @@
 //      · GitHub 绑定 —— 此前写死「未知」；真源一直在
 //        `status.device.githubLogin`（服务端 `github_username`，登录时下发、本机
 //        `device.json` 持久化），本批映射并渲染真实值。
-//      · Google 绑定 —— **2026-11-21 本批整行撤销**（见下条 profile-page-cleanup）。
+//      · Google 绑定 —— profile-page-cleanup 返工（2026-11-21）恢复为行：无真源时
+//        显「未知」，无解释小字；真值通路 = getIdentityReadout().google（服务端暴露后自动生效）。
 //   ③ 头像跳官网：点资料卡大头像 → 新标签页开 `https://mystand.space`
 //      （`<a target="_blank" rel="noopener noreferrer">`；作者令 2026-11-18
 //      「在个人主页再次点击头像要能跳转官网」）。修前该头像**零行为**（无点击监听、
@@ -32,8 +33,9 @@
 //    指引 / `.mf-me-gapnote` 的 Google 缺口句）**整件撤除**。作者理由：读数行已经
 //    说明自己是什么，多说一句只是噪音（同 ui-design-requirements 批「解释性文字太多」
 //    的裁定）。判据：本页零 `.mf-me-hint`、零 `.mf-me-gapnote` 的 Google 句。
-// ②「Google 绑定显示『未知』——核实数据链路后处理」—— 核实结论 = **本机无可用的
-//    真实绑定状态数据源**（链路逐层见下），故按裁定 (b) **整行不显示**：
+// ②（原裁定 b 整行撤销，已被作者复审推翻 —— 2026-11-21「谷歌绑定为什么没了？要也显示出来呀」）
+//    返工：Google 行**恢复**，与 GitHub 行同款式；无真源时显「未知」，**不带解释小字**。
+//    数据链路核实结论（保留为已知限制）= **本机无可用的真实绑定状态数据源**：
 //    · 本机 REST 面 `/api/neblink/status` 的 `device` 块只有 id/name/platform/
 //      capabilities/userDescription/avatarUrl/githubLogin/email/displayName
 //      （`gateway/NeblinkRoutes.scala:290-300`）—— 无 Google 位，且 enroll 响应
@@ -45,8 +47,9 @@
 //      （申请 scope = `openid email profile`，`LogtoAuthCode.authorizeUrl`）。
 //    · 官网账号页的绑定数据在 Logto 租户的 user `identities` 上（Management API
 //      可读，本仓零 Management 客户端、且那需要 M2M 凭据 —— 面板不该持它）。
-//    ⇒ 「未知」是无信息值，且解释句已按 ① 删除 ⇒ 保留该行只会让人问「为什么这行
-//      永远不知道」。撤行是唯一诚实形态；要显示需官网侧动作，见批交付报告。
+//    ⇒ 数据缺口是**已知限制**：行显「未知」直到服务端在 status 的 device 块暴露社交
+//      绑定（账号服务侧，见 openspec proposal）；届时 getIdentityReadout().google 改读真值，
+//      本页零改动即显真值。
 //    GitHub 缺口说明仍保留（`.mf-me-gapnote` 只在**确实读不到** GitHub 时出句）——
 //    作者令 2026-11-18「不许留『未知』而不解释」对仍存在的字段继续有效。
 //
@@ -163,9 +166,9 @@ function buildMeHome(body) {
   const vNick = fieldRow(fields, ttSync('昵称', 'Nickname'), id.nickname || unknownText());
   const vEmail = fieldRow(fields, ttSync('邮箱', 'Email'), id.email || unknownText());
   const vGh = fieldRow(fields, ttSync('GitHub 绑定', 'GitHub binding'), id.github || unknownText());
-  // Google 绑定行 = 撤销（profile-page-cleanup 批，见文件头）：本机无真实绑定数据源。
+  const vGg = fieldRow(fields, ttSync('Google 绑定', 'Google binding'), unknownText());
   // ③ 绑定缺口说明（单点 = settingsIdentity.bindingGapNote）：只对**确实读不到**的
-  //    GitHub 出句；读到时整句收起（hidden）。解释性小字不再有编辑指引句。
+  //    GitHub 出句；读到时整句收起（hidden）。Google 行无解释小字（作者令 2026-11-21）。
   const gapNote = el(body, 'mf-me-gapnote');
   gapNote.hidden = true;
 
@@ -190,6 +193,7 @@ function buildMeHome(body) {
     vNick.textContent = s.nickname || unknownText();
     vEmail.textContent = s.email || unknownText();
     vGh.textContent = s.github || unknownText();
+    vGg.textContent = s.google || unknownText();
     const gap = bindingGapNote(s);
     gapNote.textContent = gap;
     gapNote.hidden = !gap;

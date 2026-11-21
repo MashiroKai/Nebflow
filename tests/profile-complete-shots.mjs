@@ -290,12 +290,12 @@ async function main() {
       } else {
         check(r.fields['用户名'] === 'Mashiro', 'after/手机：用户名 = 真实值', JSON.stringify(r.fields));
         check(r.fields['GitHub 绑定'] === 'Mashiro', 'after/手机：GitHub 绑定 = 真实值', JSON.stringify(r.fields));
-        check(r.fields['Google 绑定'] === '未知', 'after/手机：Google 绑定仍为未知（本机无来源）');
-        check(/Google/.test(r.gap) && /官网账号页/.test(r.gap), 'after/手机：未知位附缺口说明', r.gap);
+        check(r.fields['Google 绑定'] === '未知', 'after/手机：Google 绑定行存在且未知', JSON.stringify(r.fields));
+        check(r.gap === '', 'after/手机：无解释文字', r.gap);
         check(r.avatar && r.avatar.tag === 'A' && r.avatar.href === 'https://mystand.space'
           && r.avatar.target === '_blank' && r.avatar.rel === 'noopener noreferrer',
           'after/手机：大头像 = 官网出口锚点（三属性齐备）', JSON.stringify(r.avatar));
-        await annotate(s.page, '② 补全后 · 手机个人主页（全屏）· 用户名 / GitHub 绑定 = 真实值；Google 未知 + 缺口说明');
+        await annotate(s.page, '② 补全后 · 手机个人主页');
         await s.page.screenshot({ path: join(OUT, 'after.png') });
         await s.page.screenshot({ path: join(FRAMES, 'fields-02.png') });
         shots.push(join(OUT, 'after.png'));
@@ -342,8 +342,10 @@ async function main() {
       } else {
         check(r.fields['GitHub 绑定'] === 'Mashiro', 'after/桌面：GitHub 绑定 = 真实值', JSON.stringify(r.fields));
         check(r.fields['用户名'] === 'Mashiro', 'after/桌面：用户名 = 真实值');
-        check(/官网账号页/.test(r.gap), 'after/桌面：未知位附缺口说明（与手机面同源）', r.gap);
-        await annotate(s.page, '⑦ 补全后 · 桌面个人资料面（1280×800）· GitHub 绑定 = 真实值 + 缺口说明');
+        check(r.googleRowCount === 1, 'after/桌面：Google 绑定行存在', String(r.googleRowCount));
+        check(r.fields['Google 绑定'] === '未知', 'after/桌面：Google 绑定 = 未知', JSON.stringify(r.fields));
+        check(r.gap === '', 'after/桌面：无解释文字', r.gap);
+        await annotate(s.page, '⑦ 补全后 · 桌面个人资料面');
         await s.page.screenshot({ path: join(OUT, 'desktop-after.png') });
       }
       consoleErrors.push(...s.consoleErrors.map((e) => `desktop-${mode}: ${e}`));

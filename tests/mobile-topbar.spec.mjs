@@ -219,14 +219,14 @@ test('T3 个人主页单页：子页与空动作整族退役，身份读数与�
   await expect(avatar).toHaveAttribute('rel', 'noopener noreferrer');
   // 解释性小字已撤（profile-page-cleanup 批 2026-11-21）：本页无编辑指引句。
   await expect(me.locator('.mf-me-hint')).toHaveCount(0);
-  // 字段序（meFace 单页）：用户名 / 昵称 / 邮箱 / GitHub 绑定。Google 绑定行已撤销
-  // （本机无真实数据源，profile-page-cleanup 批）。
+  // 字段序（meFace 单页）：用户名 / 昵称 / 邮箱 / GitHub 绑定 / Google 绑定（未知，无数据源；
+  // profile-page-cleanup 返工恢复）。
   // 用户名 = 自证探针（GET /api/users/search 且 relation_status==='self'）；本夹具未
   // stub 该端点 ⇒ **未知**（禁拿昵称/邮箱冒充）；昵称/邮箱 = status 的 id_token claims；
   // GitHub 绑定 = status.device.githubLogin（真实读数）。
   const values = me.locator('.mf-me-field-value');
-  await expect(values).toHaveCount(4);
-  await expect(me.locator('.mf-me-field-label', { hasText: 'Google' })).toHaveCount(0);
+  await expect(values).toHaveCount(5);
+  await expect(me.locator('.mf-me-field-label', { hasText: 'Google' })).toHaveCount(1);
   await expect(values.nth(0)).toHaveText('未知');
   await expect(values.nth(1)).toHaveText('测试用户');
   await expect(values.nth(2)).toHaveText('me@example.com');

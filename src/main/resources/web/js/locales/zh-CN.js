@@ -1522,6 +1522,7 @@ export default {
   'settings.profileNickname': '昵称',
   'settings.profileEmail': '邮箱',
   'settings.profileGithub': 'GitHub 绑定',
+  'settings.profileGoogle': 'Google 绑定',
   'settings.profileReadonlyNote': '以下均为账号服务当前返回的真实读数，客户端不缓存、不代填。',
   'settings.accountServiceUnavailable': '账号服务暂未提供该接口，当前无法在应用内修改。',
   'settings.about': '关于',

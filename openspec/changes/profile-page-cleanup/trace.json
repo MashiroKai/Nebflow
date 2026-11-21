@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "change": "profile-page-cleanup",
+  "supersedes": {
+    "change": "profile-complete",
+    "requirements": ["PIC-REQ-003"],
+    "scenarios": ["PIC-SCN-003"]
+  },
+  "mappings": [
+    {
+      "requirement": "PIC-REQ-003",
+      "scenario": "PIC-SCN-003",
+      "implementation": [
+        "src/main/resources/web/js/mobile/meFace.js",
+        "src/main/resources/web/js/settingsIdentity.js",
+        "src/main/resources/web/css/mobileLayer.css",
+        "src/main/resources/web/js/locales/zh-CN.js",
+        "src/main/resources/web/js/locales/en.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/profile-complete.spec.mjs",
+          "name": "GitHub 绑定读到时无缺口句；Google 绑定行存在且未知（手机 / 桌面）"
+        },
+        {
+          "path": "tests/profile-multidevice.spec.mjs",
+          "name": "桌面资料面零官网外链指引；手机资料页单页无编辑入口"
+        },
+        {
+          "path": "tests/profile-page-cleanup-shots.mjs",
+          "name": "清理后手机资料页：Google 绑定行存在且未知、无解释小字、GitHub 真实值"
+        },
+        {
+          "path": "tests/profile-complete-shots.mjs",
+          "name": "after 断言：Google 行存在且未知；桌面 DOM 有该行；GitHub 读到时无缺口句"
+        }
+      ]
+    }
+  ]
+}

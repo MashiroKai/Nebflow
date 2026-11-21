@@ -171,9 +171,11 @@ export function bindingGapNote(id) {
  *              未映射。来源 = 服务端 `github_username`（enroll 响应，由
  *              `NeblinkEnrollment` 写入本机身份）。空串 ⇒ 该账号没有绑定读数，
  *              界面显「未知」+ 一句缺口说明。
- *   （Google 绑定 profile-page-cleanup 批撤销：本机无真实数据源，readout 不再携带该位。）
+ *   google     **真值通路保留**（profile-page-cleanup 返工 2026-11-21，作者令「谷歌绑定
+ *              要也显示出来」）：本机当前无任何可读来源 ⇒ 恒 null ⇒ 行显「未知」。
+ *              服务端在 status 的 device 块暴露社交绑定后，这里改读真值即可，界面零改动。
  * @returns {{loggedIn: boolean, userId: string, username: string, nickname: string,
- *   email: string, avatarUrl: string, github: string|null}}
+ *   email: string, avatarUrl: string, github: string|null, google: null}}
  */
 export function getIdentityReadout() {
   const st = getNeblinkState();
@@ -186,6 +188,7 @@ export function getIdentityReadout() {
     email: String(st.device?.email || '').trim(),
     avatarUrl: String(st.device?.avatarUrl || '').trim(),
     github: github || null,
+    google: null,
   };
 }
 
@@ -378,6 +381,7 @@ const PROFILE_FIELDS = [
   ['nickname', 'settings.profileNickname'],
   ['email', 'settings.profileEmail'],
   ['github', 'settings.profileGithub'],
+  ['google', 'settings.profileGoogle'],
 ];
 
 /** 建面（幂等；只建一次，之后走重绘）。 */
@@ -490,11 +494,12 @@ function paintProfileFace() {  const overlay = profileOverlay && profileOverlay.
   //   email    → status.device.email（id_token email claim，只读）
   //   github   → status.device.githubLogin（GitHub 绑定账号名；profile-complete 批
   //              2026-11-18 起改为真实取数，空 ⇒ 未知 + 缺口说明）
-  //   google   → 无任何可读来源 ⇒ 未知 + 缺口说明（见 getIdentityReadout 的注）
+  //   google   → readout 恒 null（本机无可读来源）⇒ 未知；无解释小字（作者令 2026-11-21）
   setField('username', id.username || t('settings.identityUnknown'), !id.username);
   setField('nickname', orUnknown(id.nickname));
   setField('email', orUnknown(id.email));
   setField('github', id.github || t('settings.identityUnknown'), !id.github);
+  setField('google', id.google || t('settings.identityUnknown'), !id.google);
   paintBindingGapNote(overlay, id);
 
   // 设备清单（profile-multidevice 批）：设备集合变了才重建行（重建会吃掉正在进行的

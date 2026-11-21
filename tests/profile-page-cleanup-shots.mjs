@@ -146,7 +146,7 @@ async function main() {
 
     check(r.fields['用户名'] === 'Mashiro', '用户名 = 自证探针真实值', JSON.stringify(r.fields));
     check(r.fields['GitHub 绑定'] === 'Mashiro', 'GitHub 绑定 = status.device.githubLogin', JSON.stringify(r.fields));
-    check(r.googleRowCount === 0, 'Google 绑定行已撤（无该行）', String(r.googleRowCount));
+    check(r.googleRowCount === 1 && r.fields['Google 绑定'] === '未知', 'Google 绑定行存在且未知', String(r.googleRowCount));
     check(r.hintCount === 0, '解释性小字（编辑指引）已撤', String(r.hintCount));
     check(r.gap === '', '读到 GitHub ⇒ 无缺口句', r.gap);
     check(r.avatar && r.avatar.tag === 'A' && r.avatar.href === 'https://mystand.space', '头像官网出口仍在（未受影响）', JSON.stringify(r.avatar));

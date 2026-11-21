@@ -177,7 +177,7 @@ test.describe('资料补全 + 头像跳官网 · 手机腿（390×844，全屏�
     expect(read.fields['昵称'], '昵称 = id_token name claim').toBe('Mashiro');
     expect(read.fields['邮箱'], '邮箱 = id_token email claim').toBe('kaimashiro@qq.com');
     expect(read.fields['GitHub 绑定'], '② GitHub 绑定 = status.device.githubLogin（修前写死「未知」）').toBe('Mashiro');
-    expect(read.fields, '初批撤销 Google 行；后续复审提交恢复').not.toHaveProperty('Google 绑定');
+    expect(read.fields['Google 绑定'], 'Google 行恢复，缺少读数时未知').toBe('未知');
     expect(read.gap, '个人主页不显示解释文字').toBe('');
     await expect(page.locator('.mobile-page[data-page="me"] .mf-me-hint')).toHaveCount(0);
 
@@ -236,14 +236,15 @@ test.describe('资料补全 · 桌面腿（1280×800）', () => {
       const note = ov?.querySelector('#settings-profile-bindnote');
       return {
         username: f('username'), nickname: f('nickname'), email: f('email'),
-        github: f('github'), hasGoogle: !!ov?.querySelector('.sp-field[data-sp-field="google"]'),
+        github: f('github'), google: f('google'), hasGoogle: !!ov?.querySelector('.sp-field[data-sp-field="google"]'),
         gap: note && !note.hidden ? (note.textContent || '').trim() : '',
       };
     });
     console.log('[⑤] 桌面资料面读数', JSON.stringify(read));
     expect(read.username, '⑤ 用户名 = 自证探针').toBe('Mashiro');
     expect(read.github, '⑤ GitHub 绑定 = status.device.githubLogin').toBe('Mashiro');
-    expect(read.hasGoogle, '⑤ Google 绑定行已撤（profile-page-cleanup）').toBe(false);
+    expect(read.hasGoogle, '⑤ Google 绑定行存在（profile-page-cleanup 返工）').toBe(true);
+    expect(read.google, '⑤ Google 绑定 = 未知（无数据源）').toBe('未知');
     expect(read.gap, '⑤ 读到 GitHub ⇒ 无缺口句').toBe('');
     // 资料面本身仍零外链（官网出口只在手机个人主页那头像一处）。
     await expect(overlay.locator('a[href]')).toHaveCount(0);
