@@ -351,6 +351,24 @@ private[gateway] object ConfigRoutes:
           }.flatMap(j => Ok(j))
         }
 
+      // Validate a candidate without changing the live script or its evaluation cache.
+      case req @ POST -> Root / "model-rules" / "validate" =>
+        withAuth(req) {
+          req.as[Json].flatMap { body =>
+            body.hcursor.downField("source").as[String] match
+              case Left(_) => BadRequest(Json.obj("error" -> "source must be a string".asJson))
+              case Right(src) =>
+                ConfigService.getConfig.flatMap { cfgStr =>
+                  IO.blocking(nebflow.llm.rules.ModelRuleDsl.check(src, modelRuleCatalog(cfgStr))).flatMap {
+                    case Left(errs) =>
+                      UnprocessableEntity(Json.obj("errors" -> errs.map(e =>
+                        Json.obj("line" -> e.line.asJson, "message" -> e.message.asJson)).asJson))
+                    case Right(_) => Ok(Json.obj("valid" -> true.asJson))
+                  }
+                }
+          }
+        }
+
       case req @ PUT -> Root / "model-rules" =>
         withAuth(req) {
           req.as[Json].flatMap { body =>
