@@ -2186,6 +2186,16 @@
   margin-left: auto;
   margin-right: auto;
 }
+/* Add-plugin flow reuses the round action and glass modal families. */
+.plugins-add-fab { position: fixed; right: var(--ds-space-6); bottom: var(--ds-space-6); z-index: var(--ds-z-overlay); }
+.plugins-add-overlay[hidden], .plugins-add-feedback[hidden], .plugins-add-preview[hidden] { display: none; }
+.plugins-add-body { display: flex; flex-direction: column; gap: var(--ds-space-3); padding: var(--ds-modal-body-pad); }
+.plugins-add-hint { margin: 0; color: var(--color-frame-text-muted); font-size: var(--ds-fs-hint); }
+.plugins-add-feedback, .plugins-add-preview { padding: var(--ds-space-3); border-radius: var(--ds-radius-input); background: var(--glass-control-bg); color: var(--color-frame-text); overflow-wrap: anywhere; }
+.plugins-add-preview { display: flex; justify-content: space-between; gap: var(--ds-space-2); }
+.plugins-add-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--ds-space-2); }
+body.mobile-layer .plugins-add-fab { bottom: calc(var(--ds-space-6) + var(--ds-hit-tap-lg)); }
+
 /* ── 插件面提示文字（canvas-hint-text 批 2026-11-05：全部收敛到
    css/canvasHint.css 的三字档角色，本块**零裸 px / 零裸色值**）
    改前 → 改后（形态 / 角色，vault 规范表逐条对应）：
