@@ -322,9 +322,10 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       _ <- ready2.get *> IO.sleep(1.second) *> ledger.release(owner.token)
       state <- ledger.ruleSnapshot
       result <- first.joinWithNever
-      acquired <- next.joinWithNever
-      _ <- timerGate.complete(()) *> ledger.release(acquired.token)
+      acquired <- IO.race(next.joinWithNever, IO.sleep(1.second))
+      _ <- timerGate.complete(()) *> acquired.fold(x => ledger.release(x.token), _ => next.cancel)
     yield
+      assert(acquired.isLeft, "到截止等时仍未过期／未推进")
       assert(result.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]))
       assertEquals(state._1.byProvider, Map("a" -> Set("next")))
       assertRuleInvariants(state._1)
