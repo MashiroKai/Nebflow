@@ -83,6 +83,45 @@ test('send expands node reference into question and clears chip', async ({ page 
   await expect(page.locator('.mr-reference')).toHaveCount(0);
 });
 
+test('missing node remains visible, can be removed, and is marked on send', async ({ page }) => {
+  const node = { id: 'n1', ruleId: 'r', label: 'Priority', srcLine: 1, kind: 'priority' };
+  const source = 'priority 5';
+  let nodes = [node];
+  const staging = { id: 'test', path: '/tmp/test.md', base: source, candidate: source, revision: 0, hunks: [{ id: 'h1' }] };
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/model-rules') return route.fulfill({ json: { source, mode: 'rules', diagram: { nodes, edges: [] } } });
+    if (path === '/api/model-rules/staging' || path.endsWith('/resolve')) return route.fulfill({ json: staging });
+    return route.fulfill({ json: { valid: true } });
+  });
+  await page.goto(base + '/fixture');
+  await page.evaluate(async () => {
+    const state = (await import('/js/state.js')).default;
+    window.sentFrames = [];
+    state.ws = { readyState: WebSocket.OPEN, send: data => window.sentFrames.push(JSON.parse(data)) };
+  });
+  await page.locator('[data-act="stage"]').click();
+  await expect(page.locator('[data-act="ask"]')).toBeEnabled();
+  await page.locator('[data-act="ask"]').click();
+  await page.locator('[data-node-id="n1"]').click();
+  nodes = [];
+  await page.locator('[data-act="accept-hunk"]').click();
+  await expect(page.locator('.mr-reference')).toContainText('失效：节点不存在');
+  await page.locator('.mr-reference').click();
+  await expect(page.locator('.mr-reference')).toHaveCount(0);
+  nodes = [node];
+  await page.locator('[data-act="accept-hunk"]').click();
+  await page.locator('[data-view="diagram"]').click();
+  await page.locator('[data-node-id="n1"]').click();
+  nodes = [];
+  await page.locator('[data-act="accept-hunk"]').click();
+  await expect(page.locator('.mr-reference')).toContainText('失效：节点不存在');
+  await page.locator('.ask-input textarea').fill('Explain');
+  await page.locator('.ask-send').click();
+  await expect.poll(() => page.evaluate(() => window.sentFrames.find(x => x.type === 'askQuestion')?.content)).toContain('[引牌失效 · Priority · 失效：节点不存在]');
+  await expect(page.locator('.mr-reference')).toHaveCount(0);
+});
+
 test('real browser toggle helper preserves identity and limit', async ({ page }) => {
   await page.goto(base + '/js/locales/en.js');
   const result = await page.evaluate(async () => {
