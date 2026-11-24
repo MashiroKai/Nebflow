@@ -8,6 +8,13 @@
 .mr-source-wrap { height: 360px; position: relative; }
 .mr-source-wrap:has(.canvas-md-scroll) { height: auto; overflow: visible; }
 .mr-source-wrap[data-source-mode='1'] { padding-left: calc(var(--cv-size-circle-lg) + var(--ds-space-2)); }
+.mr-source-wrap[data-source-mode='1'] > .canvas-source-toggle {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  transform: translateY(-50%);
+  margin: 0;
+}
 .mr-source-wrap[data-source-mode='1'] .canvas-monaco-container { padding-bottom: var(--ds-space-4); }
 .mr-source-wrap .canvas-md-scroll { position: static; overflow: visible; }
 .mr-source-wrap > .canvas-source-toggle {
