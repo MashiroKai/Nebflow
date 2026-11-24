@@ -457,9 +457,15 @@ case class SharedResources(
    * 链源 = `getCandidatesForAgentUnfiltered(agentDef.model)`（与请求路径同一解析函数，
    * 零新选择路径）；配置源 = `providerRegistry.currentConfig`（同一份热读 configRef）。
    */
-  private[agent] def assignFallbackChain(actorId: String, agentDef: AgentDef): IO[Option[nebflow.llm.PinnedChain]] =
+  private[agent] def assignFallbackChain(actorId: String, agentDef: AgentDef, p: NodeRunner.SpawnParams): IO[Option[nebflow.llm.PinnedChain]] =
+    val level = nebflow.llm.ModelDecision.ruleLevel(p.ruleKind, p.isFlowNode, p.isDispatcher)
+    if p.ruleKind == AgentKind.Flow && level.isEmpty then
+      org.slf4j.LoggerFactory.getLogger("nebflow.model.rules").warn(s"unclassified Flow spawn: agent=${agentDef.name}")
+    val mode = nebflow.core.delegate.DelegateRegistry.rawModeOf(Some(actorId))
+    val context = nebflow.llm.ModelDecision.ruleContext(p.ruleKind, p.isFlowNode, p.isDispatcher, Some(actorId), mode)
+      .map { case (l, slot, call) => nebflow.llm.rules.ModelRuleDsl.Session(Some(l), slot, call, java.time.LocalDateTime.now()) }
     nebflow.llm.ModelDecision
-      .spawnPin(providerRegistry, providerConcurrency, actorId, agentDef.name, agentDef.model)
+      .spawnPin(providerRegistry, providerConcurrency, actorId, agentDef.name, agentDef.model, context)
       .map(_.pin)
 
   /**
@@ -783,7 +789,7 @@ case class SharedResources(
       // ── provider 并发上限 · 派发时刻分配（provider-concurrency 批）──────────────
       // 全仓唯一 assign 调用点（壳方法 private[agent]）。pin = None ⇒ 零行为变化。
       // spawn 失败 ⇒ onError 回滚占坑（幂等 release，不泄漏）。
-      providerChainPin <- if p.pinProvider then assignFallbackChain(p.sessionId, p.agentDef) else IO.pure(None)
+      providerChainPin <- if p.pinProvider then assignFallbackChain(p.sessionId, p.agentDef, p) else IO.pure(None)
       ref <- system.spawn(
         AgentActor(
           agentDef = p.agentDef,
@@ -809,6 +815,7 @@ case class SharedResources(
           userFacingNode = p.userFacingNode,
           flowNodeId = p.flowNodeId,
           isDispatcher = p.isDispatcher,
+          ruleKind = p.ruleKind,
           flowNodeRole = p.flowNodeRole,
           projectName = p.projectName,
           taskId = p.taskId,
@@ -825,7 +832,9 @@ case class SharedResources(
           continueOnSpawn = p.continueOnSpawn
         ),
         actorName
-      )
+      ).onError { case _ =>
+        nebflow.llm.ProviderConcurrency.release(providerConcurrency, p.sessionId)
+      }
     yield ref
 
     end for

@@ -161,7 +161,8 @@ object NodeRunner:
     /** false ⇒ 跳过 KernelChildSpawnGate（团队成员原本不过闸；Q10 冲突待作者裁，见终报）。 */
     kernelGate: Boolean = true,
     /** true ⇒ AgentActor.sessionName 传 None（root 无会话 meta 时旧行为；忽略 sessionName 字段）。 */
-    sessionNameAbsent: Boolean = false
+    sessionNameAbsent: Boolean = false,
+    ruleKind: AgentKind = AgentKind.Delegate
   ):
     /** AgentActor.sessionName 实参（spawnActor 唯一取值口径；None 与 Some("") 在 AgentStart 线上不同）。 */
     def sessionNameOpt: Option[String] = if sessionNameAbsent then None else Some(sessionName)

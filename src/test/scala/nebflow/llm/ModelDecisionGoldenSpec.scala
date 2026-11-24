@@ -116,4 +116,24 @@ class ModelDecisionGoldenSpec extends CatsEffectSuite:
       assert(d.candidates.nonEmpty, "fixture must yield at least one candidate")
   }
 
+  test("team warning and switch proposal do not switch a chain") {
+    import nebflow.llm.rules.{ModelRuleDsl, ModelRuleStore}
+    val script = ModelRuleDsl.parse("rule retired { level team switch b/m1 confirm }").toOption.get
+    val ctx = ModelRuleDsl.Session(Some("team"), None, "delegate", java.time.LocalDateTime.of(2026, 1, 1, 12, 0))
+    assert(ModelRuleDsl.warnings(script).nonEmpty)
+    assert(ModelDecision.switchProposals(ModelRuleStore.Loaded(script, None), ctx).isEmpty)
+    val root = ModelRuleDsl.parse("rule proposal { level root switch b/m1 confirm }").toOption.get
+    assertEquals(ModelDecision.switchProposals(ModelRuleStore.Loaded(root, None), ctx.copy(level = Some("root"))).map(_.ref), List("b/m1"))
+  }
+
+  test("rule level follows registered kind and Flow spawn declarations") {
+    import nebflow.actor.AgentKind
+    assertEquals(ModelDecision.ruleLevel(AgentKind.Root, false, false), Some("root"))
+    assertEquals(ModelDecision.ruleLevel(AgentKind.Flow, true, false), Some("node"))
+    assertEquals(ModelDecision.ruleLevel(AgentKind.Flow, true, true), Some("subtask"))
+    assertEquals(ModelDecision.ruleLevel(AgentKind.Flow, false, false), None)
+    assertEquals(ModelDecision.ruleLevel(AgentKind.Delegate, false, false), Some("subtask"))
+    assertEquals(ModelDecision.ruleLevel(AgentKind.External, false, false), None)
+  }
+
 end ModelDecisionGoldenSpec

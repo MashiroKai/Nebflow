@@ -453,6 +453,7 @@ case class SessionContext(
    */
   flowNodeId: Option[String] = None,
   isDispatcher: Boolean = false,
+  ruleKind: AgentKind = AgentKind.Delegate,
   /**
    * 节点角色（nrloop 一期 2026-09-12；设计 §3.2 + B1 透传链）：本节点会话所属
    * `NodeDef.role`（`task` | `verifier`，见 `NodeRoles`）。NodeEngine 节点 spawn
@@ -893,6 +894,7 @@ object AgentState:
     userFacingNode: Boolean = false,
     flowNodeId: Option[String] = None,
     isDispatcher: Boolean = false,
+    ruleKind: AgentKind = AgentKind.Delegate,
     /** 节点角色（nrloop 一期，详见 SessionContext.flowNodeRole）。 */
     flowNodeRole: Option[String] = None,
     projectName: Option[String] = None,
@@ -961,6 +963,7 @@ object AgentState:
         userFacingNode = userFacingNode,
         flowNodeId = flowNodeId,
         isDispatcher = isDispatcher,
+        ruleKind = ruleKind,
         flowNodeRole = flowNodeRole,
         projectName = projectName,
         taskId = taskId,

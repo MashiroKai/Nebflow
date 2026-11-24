@@ -268,7 +268,8 @@ class WebSocketRoutes(
           // ctxthresh 批：会话级压缩阈值比例覆盖（仅本 root spawn 注入，见上方注释）。
           compactThresholdRatio = compactThresholdRatio,
           actorName = s"agent-$sessionId",
-          pinProvider = false,
+                ruleKind = nebflow.actor.AgentKind.Root,
+                pinProvider = false,
           admissionGuard = false,
           kernelGate = false
         )

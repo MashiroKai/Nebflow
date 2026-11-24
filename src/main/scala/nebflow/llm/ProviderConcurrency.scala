@@ -43,7 +43,8 @@ final case class PinnedChain(
    * 相对顺序；经 `AgentSessionExecution` 请求构造单点下发到 `LlmRequest.pinSkips`，
    * 进候选账本 seeded 层。
    */
-  preExcluded: List[(String, CandidateSkipCause)] = Nil
+  preExcluded: List[(String, CandidateSkipCause)] = Nil,
+  ruleAssigned: Boolean = false
 ):
 
   /** 快照物化面：下发到 `LlmRequest.agentModel` 的形状（preferred=链首，fallbacks=尾链）。 */
@@ -126,6 +127,7 @@ object ProviderConcurrency:
 
   val empty: Counts = Counts(Map.empty)
 
+
   /** 配置解析（缺省/非法 ≤0 ⇒ None = 不限；0 不得静默当全拒，否则链首永远落二档）。 */
   private[llm] def capOf(p: ProviderConfig): Option[Int] = p.maxConcurrentActors.filter(_ > 0)
 
@@ -172,7 +174,7 @@ object ProviderConcurrency:
                 val excl = before.collect { case (p, idx, Some(cap), inUse) =>
                   s"$p/${orderedChain(idx)._2}" -> CandidateSkipCause.ProviderFull(inUse, cap)
                 }.toList
-                (Counts(upd, c.pinExclusions.updated(actorId, excl)), Right(Some((pid, excl))))
+                (c.copy(byProvider = upd, pinExclusions = c.pinExclusions.updated(actorId, excl)), Right(Some((pid, excl))))
         end match
       }
       .flatMap {

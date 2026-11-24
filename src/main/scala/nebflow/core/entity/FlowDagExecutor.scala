@@ -1220,6 +1220,7 @@ object FlowDagExecutor:
               safetyMode = "confirm-edits",
               rootSessionId = effectiveRootSessionId,
               initialMessages = initialMessages,
+              ruleKind = nebflow.actor.AgentKind.Flow,
               isFlowNode = true,
               expectsMail = false,
               // 轨道二 #5: raw declaration; stripping + clause variant gate on the

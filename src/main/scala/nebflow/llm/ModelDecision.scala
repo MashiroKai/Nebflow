@@ -1,6 +1,7 @@
 package nebflow.llm
 
 import cats.effect.{IO, Ref}
+import cats.syntax.all.*
 import java.time.LocalDateTime
 import nebflow.core.ModelRoles
 import nebflow.llm.kernel.LlmKernel
@@ -24,6 +25,27 @@ import nebflow.shared.AgentModelConfig
  * P1 占位：规则集恒空（P2 接入规则脚本）；实例内 fallback 维持废除（链深恒 1）。
  */
 object ModelDecision:
+
+  def ruleContext(kind: nebflow.actor.AgentKind, flow: Boolean, dispatcher: Boolean,
+      sessionId: Option[String], mode: Option[String]): Option[(String, Option[String], String)] =
+    val slot = ModelRoles.slotOfSessionId(sessionId, mode).flatMap(name => ModelRoles.Slots.find(_._3 == name).map(_._1))
+      .orElse(Option.when(kind == nebflow.actor.AgentKind.Root)("main"))
+    val call = if kind == nebflow.actor.AgentKind.Delegate then
+      if slot.contains("subagent") then "subagent" else "delegate"
+    else "main-chat"
+    ruleLevel(kind, flow, dispatcher).map(level => (level, slot, call))
+
+  final case class RuleDispatchRejected(rules: List[String], slots: String)
+      extends RuntimeException(s"model rule dispatch rejected: rules=${rules.mkString(",")} slots=$slots")
+
+  /** Flow dispatcher also sets the leaf flag; its explicit dispatcher declaration wins. */
+  def ruleLevel(kind: nebflow.actor.AgentKind, isFlowNode: Boolean, isDispatcher: Boolean): Option[String] =
+    kind match
+      case nebflow.actor.AgentKind.Root => Some("root")
+      case nebflow.actor.AgentKind.Delegate => Some("subtask")
+      case nebflow.actor.AgentKind.Flow if isDispatcher => Some("subtask")
+      case nebflow.actor.AgentKind.Flow if isFlowNode => Some("node")
+      case _ => None
 
   /**
    * 请求上下文。`source` = 显式来源枚举（K7：必需语义、由 [[ctxOf]] 推导填充，调用方不自选）；
@@ -107,6 +129,22 @@ object ModelDecision:
           val hits = outcome.trace.map(s => Hit("rule", s"${s.rule} ${s.action}: ${s.detail}"))
           (rewritten, hits)
 
+  def requestRules(registry: ProviderRegistry, req: nebflow.shared.LlmRequest, candidates: List[ModelCandidate]): IO[List[ModelCandidate]] =
+    val loaded = ModelRuleStore.current
+    (req.ruleContext, loaded.error, loaded.script.rules.nonEmpty) match
+      case (Some((level, slot, call)), None, true) =>
+        val result = ModelRuleDsl.evaluate(loaded.script, ModelRuleDsl.Session(Some(level), slot, call, LocalDateTime.now()), candidates.map(refOf))
+        if result.noRuleHit then IO.pure(candidates)
+        else
+          val refs = if req.rulePinned then result.candidates.filter(candidates.map(refOf).contains) else result.candidates
+          refs.traverse(registry.getCandidateForRef).map(_.flatten)
+      case _ => IO.pure(candidates)
+
+  /** Proposals are informational only; consumers must obtain user confirmation before switching. */
+  def switchProposals(loaded: ModelRuleStore.Loaded, session: ModelRuleDsl.Session): List[ModelRuleDsl.SwitchProposal] =
+    if loaded.error.nonEmpty then Nil
+    else ModelRuleDsl.evaluate(loaded.script, session, Nil).switches
+
   /** 读取当前数据根的规则脚本并应用（生产入口；空脚本 ⇒ 恒等）。 */
   def applyRulesNow(ctx: RequestCtx, defaultCall: String, cands: List[ModelCandidate]): (List[ModelCandidate], List[Hit]) =
     val call = ctx.callPoint.getOrElse(defaultCall)
@@ -133,7 +171,9 @@ object ModelDecision:
     base: Option[AgentModelConfig],
     pin: Option[PinnedChain]
   ): (Option[AgentModelConfig], List[Hit]) =
-    ModelRoles.slotChainOf(sessionId, delegateMode) match
+    if pin.exists(_.ruleAssigned) then
+      (pin.map(_.toAgentModelConfig), List(Hit("compose", "rule dispatch pin")))
+    else ModelRoles.slotChainOf(sessionId, delegateMode) match
       case Some(slotChain) =>
         (Some(slotChain), List(Hit("compose", "slot chain (slot configured)")))
       case None =>
@@ -224,7 +264,8 @@ object ModelDecision:
     counts: Ref[IO, ProviderConcurrency.Counts],
     actorId: String,
     agentName: String,
-    agentModel: Option[AgentModelConfig]
+    agentModel: Option[AgentModelConfig],
+    ruleContext: Option[ModelRuleDsl.Session] = None
   ): IO[Decision] =
     if registry == null then
       ProviderConcurrency
@@ -235,7 +276,37 @@ object ModelDecision:
         cfg <- registry.currentConfig
         chain <- registry.getCandidatesForAgentUnfiltered(agentModel)
         configuredHead = chain.headOption.map(c => s"${c.providerId}/${c.model}")
-        pin <- ProviderConcurrency.assign(counts, cfg, actorId, chain.map(c => c.providerId -> c.model))
+        loaded = ModelRuleStore.current
+        outcome = ruleContext.filter(_ => loaded.error.isEmpty && loaded.script.rules.nonEmpty)
+          .map(ctx => ModelRuleDsl.evaluate(loaded.script, ctx, chain.map(refOf)))
+        pin <- outcome.filterNot(_.noRuleHit) match
+          case None => ProviderConcurrency.assign(counts, cfg, actorId, chain.map(c => c.providerId -> c.model))
+          case Some(result) =>
+            val preferred = result.head match
+              case Some(head) => result.candidates.find(_ == head).toList
+              case None => result.candidates.headOption.toList
+            val refs = preferred ++ result.overflow.toList
+            for
+              resolved <- refs.distinct.traverse(registry.getCandidateForRef)
+              candidates = resolved.flatten.map(c => c.providerId -> c.model)
+              providers = cfg.llm.providers.map { case (id, provider) =>
+                id -> result.concurrency.get(id).fold(provider)(limit => provider.copy(maxConcurrentActors = Some(limit)))
+              }
+              adjusted = cfg.copy(llm = cfg.llm.copy(providers = providers))
+              assigned <- ProviderConcurrency.assign(counts, adjusted, actorId, candidates)
+              allocated <- assigned match
+                case Some(p) => IO.pure(Some(p.copy(orderedRefs = Nil, refs = p.refs.take(1), ruleAssigned = true)))
+                case None =>
+                  counts.get.flatMap { snapshot =>
+                    val details = refs.map { ref =>
+                      val id = ref.takeWhile(_ != '/')
+                      val count = snapshot.byProvider.getOrElse(id, Set.empty).size
+                      val cap = providers.get(id).flatMap(_.maxConcurrentActors).fold("unlimited")(_.toString)
+                      s"$ref in-use=$count cap=$cap"
+                    }.mkString(", ")
+                    IO.raiseError[Option[PinnedChain]](RuleDispatchRejected(result.matched, details))
+                  }
+            yield allocated
         reason = if chain.isEmpty then "empty-chain" else "all-full"
         _ <- ProviderConcurrency.logAssign(actorId, agentName, pin, configuredHead, Some(reason))
         hit = pin match

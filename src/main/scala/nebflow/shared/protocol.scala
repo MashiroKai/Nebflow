@@ -150,7 +150,9 @@ case class LlmRequest(
   /** Internal observation id; provider adapters do not serialize this field. */
   requestId: Option[String] = None,
   /** Internal post-inheritance budget ceiling for derived sessions. */
-  subagentThinkingBudgetCap: Option[Int] = None
+  subagentThinkingBudgetCap: Option[Int] = None,
+  ruleContext: Option[(String, Option[String], String)] = None,
+  rulePinned: Boolean = false
 )
 
 case class TokenUsage(
