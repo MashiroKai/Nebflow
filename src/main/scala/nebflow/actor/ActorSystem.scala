@@ -166,6 +166,7 @@ final class LocalActorSystem(
    * ⇒ 可赋值函数注入而非构造参数（禁止在 ActorSystem 里 new 第二份计数表）。
    */
   private[nebflow] var providerSlotRelease: String => IO[Unit] = _ => IO.unit
+  private[actor] var afterSpawnFiberStarted: IO[Unit] = IO.unit
 
   def spawn[Msg](
     behavior: Behavior[Msg],
@@ -192,6 +193,7 @@ final class LocalActorSystem(
       _ <- IO.uncancelable { _ =>
         for
           fiber <- (published.get *> actorLoop(path, ctx, queue, sysQueue, behaviorRef, ttl, childrenRef)).guarantee(onTerminate).start
+          _ <- afterSpawnFiberStarted
           _ <- fiberPromise.complete(fiber)
           _ <- registry.update(_.updated(path.toString, RegistryEntry(ref, fiber, sysQueue)))
           _ <- published.complete(())

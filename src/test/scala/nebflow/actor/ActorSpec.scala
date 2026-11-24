@@ -8,6 +8,33 @@ import scala.concurrent.duration.*
 
 class ActorSpec extends CatsEffectSuite:
 
+  test("cancel during spawn publication leaves no unreturned actor") {
+    cats.effect.testkit.TestControl.executeEmbed {
+      for
+        entered <- cats.effect.Deferred[IO, Unit]
+        gate <- cats.effect.Deferred[IO, Unit]
+        cancelStarted <- cats.effect.Deferred[IO, Unit]
+        releases <- Ref.of[IO, Int](0)
+        system = ActorSystem("publish-cancel").asInstanceOf[LocalActorSystem]
+        _ = system.afterSpawnFiberStarted = entered.complete(()).void *> gate.get
+        spawn <- system.spawn(Behaviors.receiveMessage[String](_ => IO.pure(Behaviors.stopped)), "child", onTerminate = releases.update(_ + 1)).start
+        _ <- entered.get
+        cancel <- (cancelStarted.complete(()).void *> spawn.cancel).start
+        _ <- cancelStarted.get *> IO.cede *> gate.complete(())
+        _ <- cancel.join
+        result <- spawn.join
+        owned <- system.ownedActors
+        releaseCount <- releases.get
+        _ <- system.stopAll
+      yield result match
+        case cats.effect.kernel.Outcome.Succeeded(ref) =>
+          assert(owned.nonEmpty, "returned actor must be registered")
+        case _ =>
+          assert(owned.isEmpty, "unreturned canceled spawn must not leave an actor registered")
+          assertEquals(releaseCount, 1, "unreturned actor must terminate")
+    }
+  }
+
   test("optional terminal effect runs once on stop") {
     val system = ActorSystem("test-device")
     for
