@@ -41,6 +41,7 @@
 .mr-svg { display: block; width: 100%; height: auto; }
 @media (max-width: 768px) {
   body.mobile-layer #model-rules-section-body > h3 { margin-inline-start: 0; }
+  body.mobile-layer .mr-source-wrap .canvas-md-scroll.canvas-viewer-safe-top { padding-top: 0; }
 }
 .mr-svg-node { cursor: pointer; }
 .mr-svg-node rect { fill: rgb(var(--sapphire) / 0.14); stroke: rgb(var(--sapphire)); }
@@ -53,6 +54,9 @@
 .mr-ask-entry .rules-ask-fab { position: absolute; z-index: 12; }
 .mr-ask-host .ask-dock, body.mobile-layer .mr-ask-host .ask-dock { position: absolute; z-index: 11; right: auto; bottom: auto; transform: none; width: var(--mr-ask-width); max-height: var(--mr-ask-max-height); overflow-y: auto; }
 body.mobile-layer .rules-ask-fab { --ask-fab-size: 48px; }
+/* Keep the shared Canvas chat glyph in both rule-panel states. */
+.rules-ask-fab.open .ask-fab-ic-chat { display: block; }
+.rules-ask-fab.open .ask-fab-ic-close { display: none; }
 .mr-viewtabs .canvas-source-toggle { position: static; flex: none; }
 .mr-right { display: grid; gap: var(--ds-space-2); color: var(--color-text); }
 .mr-staging-title { font-size: var(--ds-fs-title); }
