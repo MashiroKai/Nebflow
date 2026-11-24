@@ -53,7 +53,7 @@ export function transform(raw, lang, graph) {
     for (const node of entries) {
       const keyword = keywords[node.kind] || '';
       const label = wrapValue(node.label).map(quote).join('<br/>');
-      lines.push(`  ${mermaidNodeKey(node.id)}["${quote(keyword)}<br/>${label}<br/>L${node.srcLine}"]`);
+      lines.push(`  ${mermaidNodeKey(node.id)}["${keyword ? quote(keyword) + '<br/>' : ''}${label}<br/>L${node.srcLine}"]`);
     }
     edges.forEach((edge, index) => {
       const from = ids.has(edge.from), to = ids.has(edge.to);

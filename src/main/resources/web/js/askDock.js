@@ -116,7 +116,7 @@ import { define } from './component.js';
 // 实例（同一实现、两份座位/绑定），本文件只留画布侧脚手架（入口钮/记事本/可见性闸/
 // 座位/会话账与落盘/拖拽改尺寸/画布专属帧）。
 import { svgNode } from './askDialog.js';
-import { createAskPanel } from './askPanel.js';
+import { createAskPanel, claimAskShell, releaseAskShell } from './askPanel.js';
 import { createAskFab } from './askFab.js';
 // canvas-inline-diff-review（2026-11-16）：diff 审阅退出会话问答路径（提案 diff
 // 卡整体退役），ask_edit/ask_write 的直接落盘审阅态由 askEditReview 模块在 canvas
@@ -1414,6 +1414,7 @@ async function open() {
   if (!s) return;
   s.unread = false; // 打开即读：通知点熄灭（ask 三修 2026-10-29 未读语义）
   restoreSize(el.askSurface); // 持久化缺陷批：尺寸偏好与记事本同一条恢复腿
+  claimAskShell(close);
   askFace.open();
   el.fab.classList.add('open');
   el.fab.classList.remove('pulse');
@@ -1430,6 +1431,7 @@ async function open() {
 /** 组件方法 close()：收起对话框（原型 close() 的对外契约，签名不变）。 */
 function close() {
   if (!el) return;
+  releaseAskShell(close);
   askFace.close();
   el.fab.classList.remove('open');
   syncTurnStatus(); // 收起即隐状态行（isOpen() 参与判定，收起点零残留）

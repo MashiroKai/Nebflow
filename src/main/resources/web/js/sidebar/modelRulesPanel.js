@@ -12,7 +12,7 @@ import markdownViewer from './../viewers/markdown.js';
 import { getAuthToken } from './../neblink.js';
 import { emit, EVENTS } from './../events.js';
 import { setHtmlTree } from './../dom.js';
-import { createAskPanel } from './../askPanel.js';
+import { createAskPanel, claimAskShell, releaseAskShell } from './../askPanel.js';
 import { createAskFab, placeAskAnchor } from './../askFab.js';
 import { sendWs, addAskFrameSink } from './../ws.js';
 import state from './../state.js';
@@ -124,6 +124,7 @@ export function mountModelRulesSection(host) {
   let editorGeneration = 0;
   let focusLine = null;
   let askFace = null;
+  let mobileShell = null;
   let askOff = null;
   let askSession = null;
   let askPath = '';
@@ -172,6 +173,7 @@ export function mountModelRulesSection(host) {
     const size = button.getBoundingClientRect();
     const gap = parseFloat(getComputedStyle(entry).getPropertyValue('--ds-space-4')) || 16;
     const dock = askFace?.root;
+    const mobile = document.body.classList.contains('mobile-layer');
     const origin = host.querySelector('.mr-left').getBoundingClientRect();
     entry.style.setProperty('--mr-ask-max-height', `${Math.max(0, bounds.bottom - bounds.top - 8)}px`);
     const content = host.querySelector('.mr-source-wrap').getBoundingClientRect();
@@ -189,12 +191,15 @@ export function mountModelRulesSection(host) {
     const width = Math.min(372, bounds.width - 24);
     entry.style.setProperty('--mr-ask-width', `${width}px`);
     const height = dock ? Math.min(dock.getBoundingClientRect().height, bounds.bottom - bounds.top - 8) : 84;
-    const top = Math.max(bounds.top + 4, Math.min(y + size.height + gap, bounds.bottom - height - 4));
-    if (dock) { dock.style.left = `${Math.max(bounds.left + 12, Math.min(x + size.width + gap, bounds.right - width - 12)) - origin.left}px`; dock.style.top = `${top - origin.top}px`; }
+    const top = Math.max(bounds.top + 4, Math.min(y - gap - height, bounds.bottom - height - 4));
+    if (dock && !mobile) { dock.style.left = `${Math.max(bounds.left + 12, Math.min(x + size.width - width, bounds.right - width - 12)) - origin.left}px`; dock.style.top = `${top - origin.top}px`; }
   };
   const closeAsk = () => {
+    releaseAskShell(closeAsk);
     askOff?.(); askOff = null;
     askFace?.destroy(); askFace = null;
+    mobileShell?.remove(); mobileShell = null;
+    host.querySelector('.rules-ask-fab')?.classList.remove('open');
     askSession = null; askPath = '';
     positionAsk();
   };
@@ -229,8 +234,15 @@ export function mountModelRulesSection(host) {
     tray.className = 'mr-references';
     tray.setAttribute('aria-label', t('modelRules.referenceTray'));
     askFace.dialog.input.parentElement?.before(tray);
-    host.querySelector('.mr-ask-host')?.appendChild(askFace.root);
+    if (document.body.classList.contains('mobile-layer')) {
+      mobileShell = document.createElement('div');
+      mobileShell.className = 'mr-mobile-ask-shell';
+      mobileShell.style.display = 'contents';
+      mobileShell.appendChild(askFace.root);
+      document.body.appendChild(mobileShell);
+    } else host.querySelector('.mr-ask-host')?.appendChild(askFace.root);
     renderReferences();
+    claimAskShell(closeAsk);
     askFace.open();
     positionAsk();
     requestAnimationFrame(positionAsk);
@@ -298,7 +310,7 @@ export function mountModelRulesSection(host) {
     askButton.dataset.act = 'ask';
     askButton.disabled = !staged || validating;
     host.querySelector('.mr-ask-entry')?.appendChild(askButton);
-    if (askFace) { host.querySelector('.mr-ask-host')?.appendChild(askFace.root); askButton.classList.toggle('open', askFace.isOpen()); }
+    if (askFace) { if (!mobileShell) host.querySelector('.mr-ask-host')?.appendChild(askFace.root); askButton.classList.toggle('open', askFace.isOpen()); }
     renderReferences();
     positionAsk();
     requestAnimationFrame(positionAsk);

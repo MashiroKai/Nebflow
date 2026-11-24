@@ -281,6 +281,13 @@ function cardKey(text) {
   return s.length + ':' + hash.toString(36) + ':' + s.slice(0, 24);
 }
 
+/** Build the shared dialog shell from independently owned children. */
+export function buildAskDialogShell(panelClass, handle, col, strip, inputRow) {
+  const colwrap = h('div', { class: 'ask-colwrap' }, [col]);
+  const panel = h('div', { class: (panelClass || 'ask-dock') + ' closed' }, [handle, colwrap, strip, inputRow]);
+  return { panel, colwrap };
+}
+
 /**
  * 造一份 Ask 对话框实例（DOM 只建一次；wire() 只绑一次）。
  * @param {AskDialogCfg} cfg
@@ -321,13 +328,7 @@ export function createAskDialog(cfg) {
   inputRow.insertBefore(media.attachBtn, send);
   inputRow.appendChild(media.fileInput);
   const col = h('div', { class: 'ask-col' });
-  const colwrap = h('div', { class: 'ask-colwrap' }, [col]);
-  const panel = h('div', { class: (cfg.panelClass || 'ask-dock') + ' closed' }, [
-    handle,
-    colwrap,
-    media.strip,
-    inputRow,
-  ]);
+  const { panel, colwrap } = buildAskDialogShell(cfg.panelClass, handle, col, media.strip, inputRow);
 
   let wired = false;
   let turnToggle = /** @type {any} */ (null);
