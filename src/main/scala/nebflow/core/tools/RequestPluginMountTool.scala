@@ -28,6 +28,12 @@ final class RequestPluginMountTool private[nebflow] (
   def summarizeResult(input: JsonObject, result: String): String = result
 
   def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] = IO {
+    if Json.fromJsonObject(input).noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 65536 then
+      Left(ToolError("Plugin mount request exceeds 64 KiB"))
+    else validate(input, ctx)
+  }
+
+  private def validate(input: JsonObject, ctx: ToolContext): Either[ToolError, String] =
     def str(key: String): Option[String] = input(key).flatMap(_.asString).filter(s => s.nonEmpty && s.length <= 1024)
     def strings(key: String): Boolean = input(key).flatMap(_.asArray).exists(a => a.size <= 100 && a.forall(_.asString.exists(s => s.nonEmpty && s.length <= 256)))
     val valid = input.keys.toSet == Set("plugin", "source", "digest", "version", "tools", "permissions", "purpose") &&
@@ -37,4 +43,3 @@ final class RequestPluginMountTool private[nebflow] (
     val sid = ctx.sessionId.filter(s => s.nonEmpty && s.length <= 256)
     if sid.isEmpty || ctx.toolCallId.isEmpty || ctx.toolCallId.length > 256 then Left(ToolError("Session and tool request ID required and must not exceed 256 characters"))
     else sink(sid.get, ctx.toolCallId, input, valid)
-  }
