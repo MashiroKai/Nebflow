@@ -1489,7 +1489,7 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
     mdHost.addEventListener('click', (event) => {
       const node = event.target instanceof Element ? event.target.closest('.node') : null;
       if (!node) return;
-      const entry = [...mapping].find(([key]) => node.id.startsWith(`flowchart-${key}-`));
+      const entry = [...mapping].find(([key]) => node.id.includes(`-flowchart-${key}-`));
       if (!entry) return;
       event.stopPropagation();
       pane.dataset.ruleFocusStart = String(entry[1].srcLine);
