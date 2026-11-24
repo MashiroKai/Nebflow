@@ -36,7 +36,11 @@ export function transform(raw, lang, graph) {
   return [...groups].map(([group, entries]) => {
     const ids = new Set(entries.map(n => n.id));
     const lines = ['flowchart TD'];
-    for (const node of entries) lines.push(`  ${mermaidNodeKey(node.id)}["${quote(node.label)} · L${node.srcLine}"]`);
+    const keywords = { 'when-time': 'when time', 'when-weekday': 'weekday', level: 'level', slot: 'slot', call: 'call', model: 'model', concurrency: 'concurrency', overflow: 'overflow', unavailable: 'unavailable', freeze: 'freeze', switch: 'switch' };
+    for (const node of entries) {
+      const label = `${keywords[node.kind] || ''} ${node.label}`.trim();
+      lines.push(`  ${mermaidNodeKey(node.id)}["${quote(label)}<br/>L${node.srcLine}"]`);
+    }
     edges.forEach((edge, index) => {
       const from = ids.has(edge.from), to = ids.has(edge.to);
       if (from && to) lines.push(`  ${mermaidNodeKey(edge.from)} ${edge.kind === 'overflow' ? '-.->' : '-->'} ${mermaidNodeKey(edge.to)}`);
