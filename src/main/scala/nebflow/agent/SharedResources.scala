@@ -456,7 +456,7 @@ case class SharedResources(
    * 链源 = `getCandidatesForAgentUnfiltered(agentDef.model)`（与请求路径同一解析函数，
    * 零新选择路径）；配置源 = `providerRegistry.currentConfig`（同一份热读 configRef）。
    */
-  private[agent] def assignFallbackChain(actorId: String, agentDef: AgentDef, p: NodeRunner.SpawnParams): IO[Option[nebflow.llm.PinnedChain]] =
+  private[agent] def assignFallbackChain(actorId: String, agentDef: AgentDef, p: NodeRunner.SpawnParams): IO[nebflow.llm.ModelDecision.Decision] =
     val level = nebflow.llm.ModelDecision.ruleLevel(p.ruleKind, p.isFlowNode, p.isDispatcher)
     if p.ruleKind == AgentKind.Flow && level.isEmpty then
       org.slf4j.LoggerFactory.getLogger("nebflow.model.rules").warn(s"unclassified Flow spawn: agent=${agentDef.name}")
@@ -465,7 +465,6 @@ case class SharedResources(
       .map { case (l, slot, call) => nebflow.llm.rules.ModelRuleDsl.Session(Some(l), slot, call, java.time.LocalDateTime.now()) }
     nebflow.llm.ModelDecision
       .spawnPin(providerRegistry, providerConcurrency, actorId, agentDef.name, agentDef.model, context)
-      .map(_.pin)
 
   /**
    * 钉链失效判读（model-404-freeze 批 2026-11-07）——纯判据在
@@ -788,8 +787,10 @@ case class SharedResources(
       // ── provider 并发上限 · 派发时刻分配（provider-concurrency 批）──────────────
       // 全仓唯一 assign 调用点（壳方法 private[agent]）。pin = None ⇒ 零行为变化。
       // spawn 失败 ⇒ onError 回滚占坑（幂等 release，不泄漏）。
-      providerChainPin <- if p.pinProvider then assignFallbackChain(p.sessionId, p.agentDef, p) else IO.pure(None)
-      ref <- system.spawn(
+      decision <- if p.pinProvider then assignFallbackChain(p.sessionId, p.agentDef, p).map(Some(_)) else IO.pure(None)
+      providerChainPin = decision.flatMap(_.pin)
+      ref <- {
+        def spawn(onTerminate: IO[Unit]) = system.spawn(
         AgentActor(
           agentDef = p.agentDef,
           resources = this,
@@ -830,9 +831,22 @@ case class SharedResources(
           initialState = p.initialState,
           continueOnSpawn = p.continueOnSpawn
         ),
-        actorName
-      ).onError { case _ =>
-        providerConcurrency.release(p.sessionId)
+        actorName,
+        onTerminate = onTerminate
+      )
+        decision.flatMap(_.ruleToken) match
+          case None => spawn(IO.unit).onError { case _ => providerConcurrency.release(p.sessionId) }
+          case Some(token) =>
+            IO.uncancelable { poll =>
+              providerConcurrency.reserveSpawn(token).flatMap { ticket =>
+                poll(spawn(providerConcurrency.releaseSpawn(ticket)))
+                  .flatMap(ref => providerConcurrency.promoteSpawn(ticket, ref).as(ref))
+                  .guaranteeCase {
+                    case cats.effect.kernel.Outcome.Succeeded(_) => IO.unit
+                    case _ => providerConcurrency.releaseSpawn(ticket)
+                  }
+              }
+            }
       }
     yield ref
 

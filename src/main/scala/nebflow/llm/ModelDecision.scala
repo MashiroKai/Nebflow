@@ -158,7 +158,7 @@ object ModelDecision:
     candidates: List[ModelCandidate],
     pin: Option[PinnedChain],
     trace: List[Hit],
-    private[llm] val ruleToken: Option[ProviderConcurrency.RuleToken] = None
+    private[nebflow] val ruleToken: Option[ProviderConcurrency.RuleToken] = None
   )
 
   /**

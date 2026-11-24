@@ -89,6 +89,50 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     assert(queued.forall(actor => !owners.contains(actor)))
     assertEquals(occupied.distinct.size, occupied.size)
 
+  test("production spawn promotes the rule reservation and releases it on actor stop") {
+    val root = os.temp.dir(prefix = "rule-spawn-")
+    val previous = PathUtil.dataRoot
+    PathUtil.setDataRoot(root)
+    os.write(root / "model-rules.mode", "rules\n")
+    os.write(root / "model-rules.dsl", "rule limited { model a/m1 queue-seconds 0 }")
+    val system = ActorSystem("rule-spawn")
+    val program = Dispatcher.parallel[IO].use { dispatcher =>
+      for
+        configRef <- IO.ref(capCfg)
+        ledger <- ProviderConcurrency.create()
+        rateLimiter <- RateLimiter.create()
+        tracker <- nebflow.core.FileChangeTracker.create(os.pwd.toString)
+        locks <- nebflow.core.tools.FileLockManager.create
+        thinking <- IO.ref(ThinkingConfig())
+        overrides <- IO.ref(Map.empty[String, ModelCandidate])
+        muted <- IO.ref(false)
+        resources = SharedResources(
+          llm = null, dispatcher = dispatcher, sessionStore = SessionStore(root / "sessions", root / "tasks"),
+          projectRoot = os.pwd, thinkingConfigRef = thinking, rateLimiter = rateLimiter,
+          fileChangeTracker = tracker, contextWindow = 100000, agentLibrary = new AgentLibrary(root / "agents"),
+          taskStore = nebflow.core.task.FileTaskStore, historyArchiver = nebflow.core.compact.HistoryArchiver.fileSystem(root / "archives"),
+          fileLockManager = locks, sessionModelOverrides = overrides,
+          providerRegistry = new ProviderRegistry(configRef, NullBackend), providerConcurrency = ledger,
+          healthMonitor = nebflow.llm.ProviderHealthMonitor(null), actorSystem = system,
+          subAgentTaskStore = new SubAgentTaskStore(root / "subagent-tasks"), voiceMutedRef = muted
+        )
+        params = nebflow.core.node.NodeRunner.SpawnParams(
+          agentDef = AgentDef(name = "rule-spawn", description = "test", tools = Nil, model = Some(AgentModelConfig(Some("a/m1"), Nil))),
+          resources = resources, sessionId = "rule-spawn", sessionName = "rule-spawn", depth = 0,
+          parentRef = None, wsSend = _ => IO.unit, admissionGuard = false, ruleKind = AgentKind.Root
+        )
+        ref <- resources.spawnAgentActor(system, params)
+        live <- ledger.ruleSnapshot
+        _ = assert(live._1.ruleReferences.get("rule-spawn").flatMap(_.spawnState).exists(_.isInstanceOf[ProviderConcurrency.Live]), "production spawn must promote rule reservation to Live")
+        _ <- system.stop(ref)
+        done <- ledger.ruleSnapshot
+        _ = assert(done._1.byProvider.isEmpty && done._1.ruleReferences.isEmpty, "actor termination must release rule quota")
+      yield ()
+    }
+    try program.guarantee(system.stopAll).unsafeRunSync()
+    finally PathUtil.setDataRoot(previous)
+  }
+
   test("duplicate spawn reservation rejects without replacing reserved or live state") {
     cats.effect.testkit.TestControl.executeEmbed(for
       ledger <- ProviderConcurrency.create()
