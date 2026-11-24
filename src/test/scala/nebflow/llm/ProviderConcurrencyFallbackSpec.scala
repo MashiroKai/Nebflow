@@ -107,11 +107,35 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       liveAfter <- ledger.ruleSnapshot
       _ <- ledger.release(other.token) *> ledger.release(acquired.token) *> system.stopAll
     yield
-      assert(reservedAgain.isLeft, "duplicate Reserved must reject across references")
+      assert(reservedAgain.swap.toOption.exists(_.getMessage.contains("spawn-already-reserved")), "duplicate Reserved must name its state")
       assertEquals(after._1, beforeOther._1)
       assert(promoted)
-      assert(liveAgain.isLeft, "duplicate Live must reject")
+      assert(liveAgain.swap.toOption.exists(_.getMessage.contains("spawn-already-live")), "duplicate Live must name its state")
       assertEquals(liveAfter._1, liveBefore._1)
+    )
+  }
+
+  test("terminal generation release removes all same-generation references but not a successor") {
+    cats.effect.testkit.TestControl.executeEmbed(for
+      ledger <- ProviderConcurrency.create()
+      candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+      first <- ledger.acquireRule("actor", "g1", "r", candidates, 10.seconds)
+      second <- ledger.acquireRule("actor", "g1", "r", candidates, 10.seconds)
+      _ <- ledger.reserveSpawn(first.token)
+      _ <- ledger.releaseSpawn(first.token)
+      empty <- ledger.ruleSnapshot
+      _ = assert(empty._1.byProvider.isEmpty && empty._1.ruleReferences.isEmpty, "terminal release must settle every same-generation reference")
+      successor <- ledger.acquireRule("actor", "g2", "r", candidates, 10.seconds)
+      _ <- ledger.reserveSpawn(successor.token)
+      _ <- ledger.releaseSpawn(first.token)
+      held <- ledger.ruleSnapshot
+      _ <- ledger.releaseSpawn(successor.token)
+      done <- ledger.ruleSnapshot
+    yield
+      assert(empty._1.byProvider.isEmpty && empty._1.ruleReferences.isEmpty, "terminal release must settle every same-generation reference")
+      assertEquals(held._1.byProvider, Map("a" -> Set("actor")))
+      assertEquals(held._1.ruleReferences("actor").generation, "g2")
+      assert(done._1.byProvider.isEmpty)
     )
   }
 
