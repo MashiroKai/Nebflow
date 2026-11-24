@@ -355,70 +355,77 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
 
   test("same deadline release and timeout lock orders both expire") {
     import cats.effect.Deferred
-    final case class Signals(releaseArrived: Deferred[IO, Unit], releaseEntered: Deferred[IO, Unit], timeoutArrived: Deferred[IO, Unit], timeoutEntered: Deferred[IO, Unit], gate: Deferred[IO, Unit], ready: Deferred[IO, Unit], startRelease: Deferred[IO, Unit], done: Deferred[IO, Boolean])
-    def signals: IO[Signals] = (Deferred[IO, Unit], Deferred[IO, Unit], Deferred[IO, Unit], Deferred[IO, Unit], Deferred[IO, Unit], Deferred[IO, Unit], Deferred[IO, Unit], Deferred[IO, Boolean]).mapN(Signals.apply)
-    def scenario(s: Signals, releaseFirst: Boolean): IO[Unit] =
-      val before: String => IO[Unit] = {
-        case "release" => s.releaseArrived.complete(()).void
-        case "timeout" => s.timeoutArrived.complete(()).void
-        case _ => IO.unit
-      }
-      val after: String => IO[Unit] = {
-        case "release" => s.releaseEntered.complete(()).void *> (if releaseFirst then s.gate.get else IO.unit)
-        case "timeout" => s.timeoutEntered.complete(()).void *> (if releaseFirst then IO.unit else s.gate.get)
-        case _ => IO.unit
-      }
+    def run(releaseFirst: Boolean): IO[List[Boolean]] =
       for
-        ledger <- ProviderConcurrency.createWithClock(ProviderConcurrency.empty, IO.monotonic, IO.sleep, before, after)
-        candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
-        owner <- ledger.acquireRule("owner", "g0", "r", candidates, 20.seconds)
-        admitted <- Deferred[IO, Unit]
-        waiter <- ledger.acquireRule("waiter", "g1", "r", candidates, 1.second, admitted.complete(()).void).attempt.start
-        _ <- admitted.get *> s.ready.complete(())
-        _ <- s.startRelease.get
-        release <- ledger.release(owner.token).start
-        _ <- release.joinWithNever
-        result <- waiter.joinWithNever
-        state <- ledger.ruleSnapshot
-        fresh <- ledger.acquireRule("fresh", "g2", "r", candidates, 1.second)
-        _ <- ledger.release(fresh.token)
-        finalState <- ledger.ruleSnapshot
-        expired = result.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException])
-        clean = state._1.byProvider.isEmpty && state._2.isEmpty && state._1.ruleReferences.isEmpty && finalState._1.byProvider.isEmpty && finalState._1.ruleReferences.isEmpty
-        _ <- s.done.complete(expired && clean && fresh.pin.pinnedProviderId == "a")
-      yield ()
+        releaseArrived <- Deferred[IO, Unit]
+        releaseEntered <- Deferred[IO, Unit]
+        gate <- Deferred[IO, Unit]
+        ready <- Deferred[IO, Unit]
+        startRelease <- Deferred[IO, Unit]
+        output <- Deferred[IO, List[Boolean]]
+        arrivals <- Ref.of[IO, Int](0)
+        entries <- Ref.of[IO, Int](0)
+        firstRelease <- Ref.of[IO, Boolean](true)
+        before = (op: String) => op match
+          case "release" => releaseArrived.complete(()).void
+          case "timeout" => arrivals.update(_ + 1)
+          case _ => IO.unit
+        after = (op: String) => op match
+          case "release" => releaseEntered.complete(()).void *> firstRelease.getAndSet(false).flatMap(first => if first && releaseFirst then gate.get else IO.unit)
+          case "timeout" => entries.update(_ + 1)
+          case _ => IO.unit
+        control <- cats.effect.testkit.TestControl.execute(for
+          ledger <- ProviderConcurrency.createWithClock(ProviderConcurrency.empty, IO.monotonic, IO.sleep, before, after)
+          candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+          owner <- ledger.acquireRule("owner", "g0", "r", candidates, 20.seconds)
+          admitted1 <- Deferred[IO, Unit]
+          admitted2 <- Deferred[IO, Unit]
+          w1 <- ledger.acquireRule("w1", "g1", "r", candidates, 1.second, admitted1.complete(()).void).attempt.start
+          _ <- admitted1.get
+          w2 <- ledger.acquireRule("w2", "g2", "r", candidates, 1.second, admitted2.complete(()).void).attempt.start
+          _ <- admitted2.get
+          queued <- ledger.ruleSnapshot
+          _ <- IO(assertEquals(queued._2, List("w1", "w2"))) *> ready.complete(())
+          _ <- startRelease.get
+          _ <- ledger.release(owner.token)
+          result1 <- w1.joinWithNever
+          result2 <- w2.joinWithNever
+          state <- ledger.ruleSnapshot
+          _ <- ledger.release(owner.token)
+          repeated <- ledger.ruleSnapshot
+          fresh <- ledger.acquireRule("fresh", "g3", "r", candidates, 1.second)
+          _ <- ledger.release(fresh.token)
+          finalState <- ledger.ruleSnapshot
+          expired = List(result1, result2).map(_.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]))
+          clean = state._1.byProvider.isEmpty && state._2.isEmpty && state._1.ruleReferences.isEmpty && repeated == state && finalState._1.byProvider.isEmpty && finalState._1.ruleReferences.isEmpty && fresh.pin.pinnedProviderId == "a"
+          _ <- output.complete(expired.map(_ && clean))
+        yield ())
+        _ <- control.tick
+        isReady <- ready.tryGet
+        _ <- IO(assert(isReady.nonEmpty, "both waiters must queue"))
+        _ <- (if releaseFirst then startRelease.complete(()).void *> control.tick else IO.unit)
+        inRelease <- releaseEntered.tryGet
+        _ <- IO(if releaseFirst then assert(inRelease.nonEmpty, "owner release must hold lock"))
+        _ <- control.advanceAndTick(1.second)
+        arrived <- arrivals.get
+        entered <- entries.get
+        _ <- IO { assertEquals(arrived, 2, "both timeout paths must reach lock"); assertEquals(entered, if releaseFirst then 0 else 2, "timeout lock entries before owner release") }
+        _ <- (if releaseFirst then gate.complete(()).void else startRelease.complete(()).void) *> control.tick
+        left <- entries.get
+        released <- releaseArrived.tryGet
+        _ <- control.advanceAndTick(2.seconds)
+        result <- output.tryGet
+      yield
+        assertEquals(left, 2, "both timeout paths must enter after lock release")
+        assert(released.nonEmpty, "owner release must arrive")
+        assert(result.nonEmpty, "scenario did not finish within virtual bound")
+        result.getOrElse(Nil)
     for
-      first <- signals
-      second <- signals
-      control <- cats.effect.testkit.TestControl.execute((scenario(first, true), scenario(second, false)).parTupled.void)
-      _ <- control.tick
-      ready1 <- first.ready.tryGet
-      ready2 <- second.ready.tryGet
-      _ <- IO { assert(ready1.nonEmpty); assert(ready2.nonEmpty) }
-      _ <- first.startRelease.complete(()) *> control.tick
-      releaseInside <- first.releaseEntered.tryGet
-      _ <- IO(assert(releaseInside.nonEmpty, "release-first did not enter lock"))
-      _ <- control.advanceAndTick(1.second)
-      firstArrived <- first.timeoutArrived.tryGet
-      firstEntered <- first.timeoutEntered.tryGet
-      secondArrived <- second.timeoutArrived.tryGet
-      secondEntered <- second.timeoutEntered.tryGet
-      _ <- IO { assert(firstArrived.nonEmpty); assertEquals(firstEntered, None); assert(secondArrived.nonEmpty); assert(secondEntered.nonEmpty) }
-      _ <- second.startRelease.complete(()) *> control.tick
-      secondReleaseArrived <- second.releaseArrived.tryGet
-      secondReleaseEntered <- second.releaseEntered.tryGet
-      _ <- IO { assert(secondReleaseArrived.nonEmpty); assertEquals(secondReleaseEntered, None) }
-      _ <- first.gate.complete(()) *> second.gate.complete(()) *> control.tick
-      firstLeft <- first.timeoutEntered.tryGet
-      secondLeft <- second.releaseEntered.tryGet
-      _ <- control.advanceAndTick(2.seconds)
-      result1 <- first.done.tryGet
-      result2 <- second.done.tryGet
+      first <- run(true)
+      second <- run(false)
     yield
-      assert(firstLeft.nonEmpty, "timeout did not enter after release")
-      assert(secondLeft.nonEmpty, "release did not enter after timeout")
-      assert(result1.contains(true), "release-first did not expire and clean up within virtual bound")
-      assertEquals(result2, result1, "both lock orders must expire and clean up")
+      assertEquals(first, List(true, true), "release-first must expire both and clean up")
+      assertEquals(second, first, "both lock orders must expire and clean up")
   }
 
   test("deadline handoff first expires queued reference and advances next") {
