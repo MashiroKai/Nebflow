@@ -272,6 +272,11 @@ class StandPluginsCliTest(unittest.TestCase):
         self.assertIn("n9 [step-plugins · llm-fallback]: alpha", r.stdout)
         self.assertIn("— 1 projects scanned, 2 with mounts", r.stdout)
 
+    def test_fake_session_approval_command_is_rejected(self):
+        r = self.run_cli("approve", "alpha", "--session", "session-1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("invalid choice", r.stderr)
+
     def test_no_subcommand_is_usage_error(self):
         r = self.run_cli()
         self.assertNotEqual(r.returncode, 0)

@@ -269,6 +269,11 @@ class DeviceFaceHardeningRoutesSpec extends FunSuite:
     ("POST /api/plugins/:name/dispatch/grant", post("/plugins/visual-report/dispatch/grant"))
   )
 
+  test("session mount approval has no fake HTTP route") {
+    assert(served(get("/plugins")), "positive control: mounted plugin routes answer")
+    assert(!served(post("/plugins/visual-report/session/approve")))
+  }
+
   test("11-route takedown: every retired arm falls through the route table") {
     // POSITIVE CONTROL FIRST: the table must be answering at all before "None"
     // for a retired path means anything. Without it, a table that answered
