@@ -101,6 +101,7 @@ async function boot(browser, { viewport, colorScheme, locale = 'zh-CN', touch = 
   await page.route('**/agents/*/agent.json', (r) => r.fulfill({ json: {} }));
   await page.route('**/api/**', (r) => {
     const p = decodeURIComponent(new URL(r.request().url()).pathname);
+    if (p === '/api/model-rules/validate') return r.fulfill({ json: { valid: true } });
     if (p === '/api/model-rules/mode') {
       sim.modePuts = (sim.modePuts || 0) + 1;
       if (sim.failMode) return r.fulfill({ status: 500, json: { error: 'save failed' } });
@@ -233,6 +234,7 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
     await section.screenshot({ path: join(SHOTS_DIR, `tri-rules-${mobile ? 'mobile' : 'desktop'}.png`) });
     ok(tag, '规则摘要和编辑器在场', await page.locator('#model-rules-section-body .set-row-hint').innerText() === '暂无规则。');
     await page.locator('.mr-draft').fill('rule example');
+    await page.locator('[data-act="stage"]').click();
     await page.locator('[data-act="apply"]').click();
     await page.waitForFunction(() => document.querySelector('#model-rules-section-body .set-row-hint')?.textContent === '源码');
     ok(tag, '规则保存后摘要更新', sim.source === 'rule example');
