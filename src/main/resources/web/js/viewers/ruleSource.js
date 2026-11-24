@@ -24,5 +24,29 @@ export function serializeRuleGraph(graph) {
 
 export function transform(raw, lang, graph) {
   if (lang !== 'model-rules') return raw;
-  return '```mermaid\n' + serializeRuleGraph(graph).text + '\n```';
+  const nodes = graph?.nodes || [];
+  const edges = graph?.edges || [];
+  const groups = new Map();
+  for (const node of nodes) {
+    const group = node.id.split('.')[0];
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(node);
+  }
+  const quote = text => String(text).replace(/&/g, '#38;').replace(/"/g, '#quot;').replace(/</g, '#60;');
+  return [...groups].map(([group, entries]) => {
+    const ids = new Set(entries.map(n => n.id));
+    const lines = ['flowchart TD'];
+    for (const node of entries) lines.push(`  ${mermaidNodeKey(node.id)}["${quote(node.label)} · L${node.srcLine}"]`);
+    edges.forEach((edge, index) => {
+      const from = ids.has(edge.from), to = ids.has(edge.to);
+      if (from && to) lines.push(`  ${mermaidNodeKey(edge.from)} ${edge.kind === 'overflow' ? '-.->' : '-->'} ${mermaidNodeKey(edge.to)}`);
+      else if (from || to) {
+        const other = nodes.find(n => n.id === (from ? edge.to : edge.from));
+        const port = `port${index}${from ? 'out' : 'in'}`;
+        lines.push(`  ${port}["${from ? '→' : '↑'} ${quote(other?.label || '')} · ${quote(other?.ruleId || '')}"]`);
+        lines.push(from ? `  ${mermaidNodeKey(edge.from)} --> ${port}` : `  ${port} --> ${mermaidNodeKey(edge.to)}`);
+      }
+    });
+    return `### ${quote(entries[0].ruleId)}\n\n\`\`\`mermaid\n${lines.join('\n')}\n\`\`\``;
+  }).join('\n\n');
 }
