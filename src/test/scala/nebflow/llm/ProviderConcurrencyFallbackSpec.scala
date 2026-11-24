@@ -108,6 +108,29 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     )
   }
 
+  test("same generation reenters an occupied pin without consuming another slot") {
+    cats.effect.testkit.TestControl.executeEmbed(for
+      ledger <- ProviderConcurrency.create()
+      candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+      first <- ledger.acquireRule("actor", "g1", "r", candidates, 10.seconds)
+      before <- ledger.ruleSnapshot
+      second <- ledger.acquireRule("actor", "g1", "r", candidates, Duration.Zero)
+      reentered <- ledger.ruleSnapshot
+      _ <- ledger.release(first.token)
+      held <- ledger.ruleSnapshot
+      _ <- ledger.release(second.token)
+      done <- ledger.ruleSnapshot
+    yield
+      List(before, reentered, held, done).foreach(s => assertRuleInvariants(s._1))
+      assertEquals(first.pin, second.pin)
+      assertNotEquals(first.token.referenceId, second.token.referenceId)
+      assertEquals(reentered._1.byProvider, Map("a" -> Set("actor")))
+      assertEquals(reentered._1.ruleReferences("actor").references.size, 2)
+      assertEquals(held._1.byProvider, Map("a" -> Set("actor")))
+      assertEquals(done._1.byProvider, Map.empty[String, Set[String]])
+    )
+  }
+
   test("queued cancellation precedes handoff with invariant checks") {
     cats.effect.testkit.TestControl.executeEmbed(for
       ledger <- ProviderConcurrency.create()
