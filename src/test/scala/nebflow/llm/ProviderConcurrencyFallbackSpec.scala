@@ -78,6 +78,26 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
 
   override val munitIOTimeout = 120.seconds
 
+  test("rule release hands the occupied slot directly to the FIFO head") {
+    cats.effect.testkit.TestControl.executeEmbed(for
+      ledger <- ProviderConcurrency.create()
+      owner <- ledger.admitRule("owner", "gen-owner", "rule", List(ProviderConcurrency.RuleCandidate("a", "m1", Some(1))), 10.seconds)
+      waiter <- ledger.admitRule("waiter", "gen-waiter", "rule", List(ProviderConcurrency.RuleCandidate("a", "m1", Some(1))), 10.seconds)
+      before <- ledger.ruleSnapshot
+      _ <- ledger.release("owner")
+      pin <- waiter.signal.get
+      after <- ledger.ruleSnapshot
+    yield
+      assertEquals(owner.direct.map(_.headRef), Some("a/m1"))
+      assertEquals(before._1.byProvider, Map("a" -> Set("owner")))
+      assertEquals(before._2, List("waiter"))
+      assertEquals(pin.map(_.headRef), Right("a/m1"))
+      assertEquals(pin.map(_.pinnedProviderId), Right("a"))
+      assertEquals(after._1.byProvider, Map("a" -> Set("waiter")))
+      assertEquals(after._2, Nil)
+    )
+  }
+
   private val NullBackend = null.asInstanceOf[StreamBackend[IO, Fs2Streams[IO]]]
 
   private def provider(models: String*): ProviderConfig =

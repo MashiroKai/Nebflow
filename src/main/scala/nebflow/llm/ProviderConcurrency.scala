@@ -58,7 +58,46 @@ final class ProviderConcurrency private (
 ):
   def assign(config: NebflowServiceConfig, actorId: String, chain: List[(String, String)]): IO[Option[PinnedChain]] =
     mutex.lock.surround(ProviderConcurrency.assign(counts, config, actorId, chain))
-  def release(actorId: String): IO[Unit] = mutex.lock.surround(ProviderConcurrency.release(counts, actorId))
+  private[llm] def admitRule(actorId: String, generation: String, rule: String, candidates: List[ProviderConcurrency.RuleCandidate], timeout: scala.concurrent.duration.FiniteDuration): IO[ProviderConcurrency.RuleAdmission] =
+    import ProviderConcurrency.*
+    for
+      signal <- cats.effect.Deferred[IO, Either[String, PinnedChain]]
+      now <- IO.monotonic
+      result <- mutex.lock.surround {
+        counts.get.flatMap { c =>
+          val chosen = if c.waiters.isEmpty then candidates.find(x => x.cap.forall(c.byProvider.getOrElse(x.provider, Set.empty).size < _)) else None
+          chosen match
+            case Some(x) =>
+              val pin = pinAt(List(x.provider -> x.model), 0).copy(ruleAssigned = true)
+              counts.set(c.copy(byProvider = c.byProvider.updated(x.provider, c.byProvider.getOrElse(x.provider, Set.empty) + actorId))).as(RuleAdmission(signal, Some(pin)))
+            case None =>
+              val waiter = RuleWaiter(actorId, generation, rule, candidates, now + timeout, signal)
+              counts.set(c.copy(waiters = c.waiters :+ waiter)).as(RuleAdmission(signal, None))
+        }
+      }
+    yield result
+
+  private[llm] def ruleSnapshot: IO[(ProviderConcurrency.Counts, List[String])] =
+    mutex.lock.surround(counts.get.map(c => (c, c.waiters.map(_.actorId).toList)))
+
+  def release(actorId: String): IO[Unit] = mutex.lock.surround {
+    ProviderConcurrency.release(counts, actorId) *> IO.monotonic.flatMap { now =>
+      def drain: IO[Unit] = counts.get.flatMap { c =>
+        c.waiters.headOption match
+          case None => IO.unit
+          case Some(w) if now >= w.deadline =>
+            counts.set(c.copy(waiters = c.waiters.tail)) *> w.signal.complete(Left("timeout")).void *> drain
+          case Some(w) =>
+            w.candidates.find(x => x.cap.forall(c.byProvider.getOrElse(x.provider, Set.empty).size < _)) match
+              case None => IO.unit
+              case Some(x) =>
+                val pin = ProviderConcurrency.pinAt(List(x.provider -> x.model), 0).copy(ruleAssigned = true)
+                counts.set(c.copy(byProvider = c.byProvider.updated(x.provider, c.byProvider.getOrElse(x.provider, Set.empty) + w.actorId), waiters = c.waiters.tail)) *>
+                  w.signal.complete(Right(pin)).void *> drain
+      }
+      drain
+    }
+  }
   def reconcile(live: Set[String]): IO[Unit] = mutex.lock.surround(ProviderConcurrency.reconcile(counts, live))
   def snapshot(config: NebflowServiceConfig): IO[Json] = mutex.lock.surround(ProviderConcurrency.snapshot(counts, config))
   def get: IO[ProviderConcurrency.Counts] = mutex.lock.surround(counts.get)
@@ -135,9 +174,14 @@ object ProviderConcurrency:
    * 与占坑同一张表、同一次原子 modify 读写（单一真相；release/reconcile 随占坑
    * 一起清账，不留僵尸条目）。缺省空表 = 既有构造点零改动。
    */
-  final case class Counts(
+  private[llm] final case class RuleCandidate(provider: String, model: String, cap: Option[Int])
+  private[llm] final case class RuleAdmission(signal: cats.effect.Deferred[IO, Either[String, PinnedChain]], direct: Option[PinnedChain])
+  private[llm] final case class RuleWaiter(actorId: String, generation: String, rule: String, candidates: List[RuleCandidate], deadline: scala.concurrent.duration.FiniteDuration, signal: cats.effect.Deferred[IO, Either[String, PinnedChain]])
+
+  final case class Counts private[llm] (
     byProvider: Map[String, Set[String]],
-    pinExclusions: Map[String, List[(String, CandidateSkipCause)]] = Map.empty
+    pinExclusions: Map[String, List[(String, CandidateSkipCause)]] = Map.empty,
+    private[llm] val waiters: Vector[RuleWaiter] = Vector.empty
   )
 
   val empty: Counts = Counts(Map.empty)
@@ -227,9 +271,9 @@ object ProviderConcurrency:
   /** 释放（幂等：坑不在就 no-op；永不 decrement 别人的坑、计数永不为负）。剔除账随占坑一起清（不留僵尸条目，缺陷批 2026-11-06）。 */
   private def release(counts: Ref[IO, Counts], actorId: String): IO[Unit] =
     counts.update { c =>
-      Counts(
-        c.byProvider.view.mapValues(_ - actorId).filter(_._2.nonEmpty).toMap,
-        c.pinExclusions - actorId
+      c.copy(
+        byProvider = c.byProvider.view.mapValues(_ - actorId).filter(_._2.nonEmpty).toMap,
+        pinExclusions = c.pinExclusions - actorId
       )
     }
 
@@ -241,9 +285,9 @@ object ProviderConcurrency:
    */
   private def reconcile(counts: Ref[IO, Counts], liveActorIds: Set[String]): IO[Unit] =
     counts.update { c =>
-      Counts(
-        c.byProvider.view.mapValues(_ intersect liveActorIds).filter(_._2.nonEmpty).toMap,
-        c.pinExclusions.view.filterKeys(liveActorIds.contains).toMap
+      c.copy(
+        byProvider = c.byProvider.view.mapValues(_ intersect liveActorIds).filter(_._2.nonEmpty).toMap,
+        pinExclusions = c.pinExclusions.view.filterKeys(liveActorIds.contains).toMap
       )
     }
 
