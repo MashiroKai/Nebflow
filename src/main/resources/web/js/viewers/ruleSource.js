@@ -33,13 +33,15 @@ export function transform(raw, lang, graph) {
     groups.get(group).push(node);
   }
   const quote = text => String(text).replace(/&/g, '#38;').replace(/"/g, '#quot;').replace(/</g, '#60;');
-  return [...groups].map(([group, entries]) => {
+  const priorityGroups = new Set(edges.filter(e => e.kind === 'priority').flatMap(e => [e.from.split('.')[0], e.to.split('.')[0]]));
+  return [...groups].sort(([a], [b]) => Number(priorityGroups.has(b)) - Number(priorityGroups.has(a))).map(([group, entries]) => {
     const ids = new Set(entries.map(n => n.id));
     const lines = ['flowchart TD'];
     const keywords = { 'when-time': 'when time', 'when-weekday': 'weekday', level: 'level', slot: 'slot', call: 'call', model: 'model', concurrency: 'concurrency', overflow: 'overflow', unavailable: 'unavailable', freeze: 'freeze', switch: 'switch' };
     for (const node of entries) {
-      const label = `${keywords[node.kind] || ''} ${node.label}`.trim();
-      lines.push(`  ${mermaidNodeKey(node.id)}["${quote(label)}<br/>L${node.srcLine}"]`);
+      const keyword = keywords[node.kind] || '';
+      const label = String(node.label).replace(/([/.,])/g, '$1<br/>');
+      lines.push(`  ${mermaidNodeKey(node.id)}["${quote(keyword)}<br/>${label.split('<br/>').map(quote).join('<br/>')}<br/>L${node.srcLine}"]`);
     }
     edges.forEach((edge, index) => {
       const from = ids.has(edge.from), to = ids.has(edge.to);
@@ -47,7 +49,7 @@ export function transform(raw, lang, graph) {
       else if (from || to) {
         const other = nodes.find(n => n.id === (from ? edge.to : edge.from));
         const port = `port${index}${from ? 'out' : 'in'}`;
-        lines.push(`  ${port}["${from ? '→' : '↑'} ${quote(other?.label || '')} · ${quote(other?.ruleId || '')}"]`);
+        lines.push(`  ${port}["${from ? '→ 下一优先级' : '↑ 来自'} ${quote(other?.label || '')} · ${quote(other?.ruleId || '')}"]`);
         lines.push(from ? `  ${mermaidNodeKey(edge.from)} --> ${port}` : `  ${port} --> ${mermaidNodeKey(edge.to)}`);
       }
     });

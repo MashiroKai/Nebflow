@@ -11,6 +11,7 @@
 .mr-source-wrap .canvas-md-viewer { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ds-space-3); }
 .mr-source-wrap .mr-diagram-section { min-width: 0; }
 .mr-source-wrap .mr-diagram-section > h3 { margin: 0 0 var(--ds-space-2); }
+.mr-source-wrap .mr-diagram-section:not(:first-child) .nf-figure-open { display: none; }
 @media (min-width: 769px) {
   .mr-source-wrap .canvas-md-viewer { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
