@@ -372,7 +372,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
           case _ => IO.unit
         after = (op: String) => op match
           case "release" => releaseEntered.complete(()).void *> firstRelease.getAndSet(false).flatMap(first => if first && releaseFirst then gate.get else IO.unit)
-          case "timeout" => entries.update(_ + 1)
+          case "timeout" => entries.updateAndGet(_ + 1).flatMap(n => if !releaseFirst && n == 1 then gate.get else IO.unit)
           case _ => IO.unit
         control <- cats.effect.testkit.TestControl.execute(for
           ledger <- ProviderConcurrency.createWithClock(ProviderConcurrency.empty, IO.monotonic, IO.sleep, before, after)
@@ -409,8 +409,9 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
         _ <- control.advanceAndTick(1.second)
         arrived <- arrivals.get
         entered <- entries.get
-        _ <- IO { assertEquals(arrived, 2, "both timeout paths must reach lock"); assertEquals(entered, if releaseFirst then 0 else 2, "timeout lock entries before owner release") }
-        _ <- (if releaseFirst then gate.complete(()).void else startRelease.complete(()).void) *> control.tick
+        _ <- IO { assertEquals(arrived, 2, "both timeout paths must reach lock"); assertEquals(entered, if releaseFirst then 0 else 1, "timeout lock entries before owner release") }
+        _ <- gate.complete(()) *> control.tick
+        _ <- (if releaseFirst then IO.unit else startRelease.complete(()).void *> control.tick)
         left <- entries.get
         released <- releaseArrived.tryGet
         _ <- control.advanceAndTick(2.seconds)
