@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, mkdir } from 'node:fs/promises';
 import { resolve, extname } from 'node:path';
 
 const root = resolve('src/main/resources/web');
@@ -169,6 +169,32 @@ test('clicking a node locates its source line in read-only Monaco', async ({ pag
     const editor = window.monaco?.editor?.getEditors?.()[0];
     return editor && { line: editor.getPosition()?.lineNumber, readOnly: editor.getOption(window.monaco.editor.EditorOption.readOnly) };
   }), { timeout: 20000 }).toEqual({ line: 3, readOnly: true });
+});
+
+test('eight example source locations using constructed graph fixtures', async ({ page }) => {
+  const specs = await readFile(resolve('src/test/scala/nebflow/llm/rules/ModelRuleDslSpec.scala'), 'utf8');
+  const output = resolve('.stand/tmp/rules-panel-design/evidence/model-chain/eight-constructed');
+  await mkdir(output, { recursive: true });
+  for (let i = 1; i <= 8; i++) {
+    const match = specs.match(new RegExp(`private val Ex${i} = """([\\s\\S]*?)"""`));
+    expect(match).toBeTruthy();
+    const source = match[1];
+    const lines = source.split('\n');
+    const index = lines.findIndex(line => line.trim().startsWith('rule '));
+    const name = lines[index].trim().match(/^rule\s+([^\s{]+)/)[1];
+    const node = { id: `constructed-${i}`, ruleId: name, label: name, srcLine: index + 1, kind: 'priority' };
+    await page.route('**/api/**', route => route.fulfill({ json: { source, mode: 'rules', diagram: { nodes: [node], edges: [] } } }));
+    await page.goto(base + '/fixture');
+    await page.locator(`[data-node-id="constructed-${i}"]`).click();
+    await expect(page.locator('.monaco-editor')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => {
+      const editor = window.monaco?.editor?.getEditors?.()[0];
+      return editor && { line: editor.getPosition()?.lineNumber, readOnly: editor.getOption(window.monaco.editor.EditorOption.readOnly) };
+    })).toEqual({ line: index + 1, readOnly: true });
+    await page.screenshot({ path: `${output}/ex${i}.png` });
+    console.log(`Ex${i} ${name}: constructed graph, line ${index + 1}, read-only PASS`);
+    await page.unrouteAll({ behavior: 'wait' });
+  }
 });
 
 test('real browser toggle helper preserves identity and limit', async ({ page }) => {
