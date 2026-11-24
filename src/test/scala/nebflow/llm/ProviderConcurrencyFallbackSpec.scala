@@ -226,6 +226,43 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       assert(outcome.nonEmpty)
   }
 
+  test("reconcile waits on the admission lock and retains in-flight pin") {
+    for
+      locked <- cats.effect.Deferred[IO, Unit]
+      gate <- cats.effect.Deferred[IO, Unit]
+      started <- cats.effect.Deferred[IO, Unit]
+      finished <- cats.effect.Deferred[IO, Unit]
+      result <- cats.effect.Deferred[IO, ProviderConcurrency.Counts]
+      clock = locked.complete(()).void *> gate.get *> IO.monotonic
+      // The test callback signals immediately before reconcile requests the real ledger mutex.
+      before = (operation: String) => if operation == "reconcile" then started.complete(()).void else IO.unit
+      control <- cats.effect.testkit.TestControl.execute(for
+        ledger <- ProviderConcurrency.createWithClock(ProviderConcurrency.empty, clock, IO.sleep, before)
+        candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+        holder <- ledger.acquireRule("inflight", "g", "r", candidates, 10.seconds).start
+        _ <- locked.get
+        waiter <- ledger.reconcile(Set.empty).guarantee(finished.complete(()).void).start
+        _ <- holder.joinWithNever *> waiter.joinWithNever
+        snapshot <- ledger.ruleSnapshot
+        _ <- result.complete(snapshot._1)
+      yield ())
+      _ <- control.tick
+      seen <- started.tryGet
+      pending <- finished.tryGet
+      gateBefore <- gate.tryGet
+      _ <- IO {
+        assert(seen.nonEmpty)
+        assertEquals(pending, None)
+        assertEquals(gateBefore, None)
+      }
+      _ <- gate.complete(()) *> control.tick
+      done <- finished.tryGet
+      state <- result.tryGet
+    yield
+      assert(done.nonEmpty)
+      assertEquals(state.map(_.byProvider), Some(Map("a" -> Set("inflight"))))
+  }
+
   test("deadline handoff first expires queued reference and advances next") {
     cats.effect.testkit.TestControl.executeEmbed(for
       timerGate <- cats.effect.Deferred[IO, Unit]

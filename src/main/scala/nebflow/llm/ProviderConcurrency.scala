@@ -56,7 +56,8 @@ final class ProviderConcurrency private (
   private val counts: Ref[IO, ProviderConcurrency.Counts],
   private val mutex: cats.effect.std.Mutex[IO],
   private val clock: IO[scala.concurrent.duration.FiniteDuration],
-  private val sleep: scala.concurrent.duration.FiniteDuration => IO[Unit]
+  private val sleep: scala.concurrent.duration.FiniteDuration => IO[Unit],
+  private val beforeLock: String => IO[Unit]
 ):
   def assign(config: NebflowServiceConfig, actorId: String, chain: List[(String, String)]): IO[Option[PinnedChain]] =
     mutex.lock.surround(ProviderConcurrency.assign(counts, config, actorId, chain))
@@ -122,7 +123,7 @@ final class ProviderConcurrency private (
       drain
   }
 
-  private[llm] def release(token: ProviderConcurrency.RuleToken): IO[Unit] = mutex.lock.surround {
+  private[llm] def release(token: ProviderConcurrency.RuleToken): IO[Unit] = beforeLock("release") *> mutex.lock.surround {
     counts.get.flatMap { c =>
       c.ruleReferences.get(token.actorId) match
         case Some(refs) if refs.generation == token.generation && refs.waiterId == token.waiterId && refs.references.contains(token.referenceId) =>
@@ -142,7 +143,7 @@ final class ProviderConcurrency private (
   }
 
   private def resolveTimeout(admission: ProviderConcurrency.RuleAdmission): IO[Option[Either[String, PinnedChain]]] =
-    mutex.lock.surround {
+    beforeLock("timeout") *> mutex.lock.surround {
       clock.flatMap { now =>
       if !deadlineExpired(now, admission.deadline) then IO.pure(None)
       else counts.get.flatMap { c =>
@@ -163,7 +164,7 @@ final class ProviderConcurrency private (
       }
     }
 
-  private def checkHandoff(admission: ProviderConcurrency.RuleAdmission, pin: PinnedChain): IO[PinnedChain] = mutex.lock.surround {
+  private def checkHandoff(admission: ProviderConcurrency.RuleAdmission, pin: PinnedChain): IO[PinnedChain] = beforeLock("handoff") *> mutex.lock.surround {
     counts.get.flatMap { c =>
       c.ruleReferences.get(admission.token.actorId) match
         case Some(refs) if refs.generation == admission.token.generation && refs.waiterId == admission.token.waiterId && refs.references.contains(admission.token.referenceId) && (admission.direct.nonEmpty || refs.handedAt.exists(t => !deadlineExpired(t, admission.deadline))) => IO.pure(pin)
@@ -208,7 +209,7 @@ final class ProviderConcurrency private (
     }
   }
 
-  def reconcile(live: Set[String]): IO[Unit] = mutex.lock.surround {
+  def reconcile(live: Set[String]): IO[Unit] = beforeLock("reconcile") *> mutex.lock.surround {
     // In-flight pins are not registry members yet; only registered ownership is
     // eligible for live-set reconciliation. Legacy pins still use actor IDs.
     counts.get.flatMap { c =>
@@ -225,8 +226,8 @@ final class ProviderConcurrency private (
 
 object ProviderConcurrency:
   def create(initial: Counts = empty): IO[ProviderConcurrency] = createWithClock(initial, IO.monotonic)
-  private[llm] def createWithClock(initial: Counts, clock: IO[scala.concurrent.duration.FiniteDuration], sleep: scala.concurrent.duration.FiniteDuration => IO[Unit] = IO.sleep): IO[ProviderConcurrency] =
-    (Ref.of[IO, Counts](initial), cats.effect.std.Mutex[IO]).mapN(new ProviderConcurrency(_, _, clock, sleep))
+  private[llm] def createWithClock(initial: Counts, clock: IO[scala.concurrent.duration.FiniteDuration], sleep: scala.concurrent.duration.FiniteDuration => IO[Unit] = IO.sleep, beforeLock: String => IO[Unit] = _ => IO.unit): IO[ProviderConcurrency] =
+    (Ref.of[IO, Counts](initial), cats.effect.std.Mutex[IO]).mapN(new ProviderConcurrency(_, _, clock, sleep, beforeLock))
   def unsafe: ProviderConcurrency =
     create().unsafeRunSync()(using cats.effect.unsafe.implicits.global)
 
