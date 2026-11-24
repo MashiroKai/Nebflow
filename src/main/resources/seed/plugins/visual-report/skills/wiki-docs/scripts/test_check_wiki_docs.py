@@ -87,6 +87,7 @@ def validate(root, strict=True, allow=None, advisories=None, plainwords=None):
 
     style 面默认 strict=True：夹具文档名（sample.md）没有时间块，走时间界会被判
     存量而只记 advisory——用例要断言「违规」，所以显式全库硬查。"""
+    root = Path(root)
     docs, atts = MOD.collect_docs(root, [])
     glossary = next((rel for rel in docs if "glossary" in Path(rel).stem.lower()), "")
     terms = {rel: MOD.terms_of(rel, d) for rel, d in docs.items()}
@@ -110,6 +111,27 @@ def image_violations(violations):
 
 def rule_violations(violations, rule):
     return [v for v in violations if v["rule"] == rule]
+
+
+class Eli5Fixture(unittest.TestCase):
+    def test_new_missing_and_fixed_and_legacy(self):
+        with tempfile.TemporaryDirectory() as root:
+            name = "仿真结论__20261124_165300.md"
+            write(root, name, doc("## 结论\n\n**结果。**", "type: conclusion\nstatus: open"))
+            self.assertEqual(len(rule_violations(validate(root, strict=False), "eli5-section-required")), 1)
+            write(root, name, doc("## 结论\n\n**结果。**\n\n## ELI5\n\n未定：误差范围。\n原因：缺统计量。\n补齐条件：增加样本。", "type: conclusion\nstatus: open"))
+            self.assertFalse(rule_violations(validate(root, strict=False), "eli5-section-required"))
+            Path(root, name).unlink()
+            write(root, "仿真结论__20261124_165259.md", doc("## 结论\n", "type: conclusion\nstatus: open"))
+            self.assertFalse(rule_violations(validate(root, strict=True), "eli5-section-required"))
+
+    def test_incomplete_or_fenced_section_fails(self):
+        with tempfile.TemporaryDirectory() as root:
+            name = "调查__20261124_165300.md"
+            fm = "type: investigation-conclusion\nstatus: open"
+            for body in ("## ELI5\n未定：数据\n原因：缺数据", "```\n## ELI5\n未定：数据\n原因：缺数据\n补齐条件：采集\n```"):
+                write(root, name, doc(body, fm))
+                self.assertTrue(rule_violations(validate(root, strict=False), "eli5-section-required"))
 
 
 class Fixture(unittest.TestCase):

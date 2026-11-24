@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — visual-report 1.7.0
+
+### Changes
+
+- Add the ELI5 conclusion/report writing principle and a creation-stamp-gated validator rule; existing documents are not newly failed by this rule.
+
 ## 2026.11.24-beta.1
 
 ### Changes
