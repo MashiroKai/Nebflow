@@ -110,6 +110,24 @@ class PluginMountRequestSpec extends FunSuite:
     }
     assert(error.getCause.isInstanceOf[IllegalArgumentException])
 
+  test("private host registration rejects a tool with a tampered name"):
+    // Test-only reflection simulates an impossible normally constructed typed tool.
+    val sinkField = SessionPluginGrants.getClass.getDeclaredFields.find(_.getName.contains("requestState")).get
+    sinkField.setAccessible(true)
+    val sink = sinkField.get(SessionPluginGrants).asInstanceOf[SessionPluginGrants.MountSink]
+    val tampered = new nebflow.core.tools.RequestPluginMountTool(sink)
+    val nameField = tampered.getClass.getDeclaredField("name")
+    nameField.setAccessible(true)
+    nameField.set(tampered, "mount-test-tampered-name")
+    assertEquals(tampered.name, "mount-test-tampered-name")
+    val method = ToolRegistry.getClass.getDeclaredMethods.find(m => m.getName.contains("registerHostMountTool") && m.getParameterCount == 1).get
+    method.setAccessible(true)
+    try
+      val error = intercept[java.lang.reflect.InvocationTargetException] { method.invoke(ToolRegistry, tampered) }
+      assert(error.getCause.isInstanceOf[IllegalArgumentException])
+      assert(!ToolRegistry.TOOL_MAP.contains(tampered.name))
+    finally ToolRegistry.unregisterTool(tampered.name)
+
   test("private host registration refuses to replace existing tool"):
     val assembled = SessionPluginGrants.assembleMountRequestTool()
     val method = ToolRegistry.getClass.getDeclaredMethods.find(m => m.getName.contains("registerHostMountTool") && m.getParameterCount == 1).get
