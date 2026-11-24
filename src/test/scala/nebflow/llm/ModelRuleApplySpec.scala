@@ -45,6 +45,7 @@ class ModelRuleApplySpec extends FunSuite:
       val before = hash
       val store = nebflow.llm.rules.ModelRuleStaging
       val draft = store.create(root, revised).toOption.get
+      assertEquals(os.read(draft.path), revised)
       assertEquals(hash, before)
       assertEquals(store.hunks(draft).size, 1)
       val catalog = ModelRuleDsl.Catalog(Map.empty)
@@ -52,6 +53,7 @@ class ModelRuleApplySpec extends FunSuite:
       assertEquals(hash, before)
       assertEquals(store.accept(root, draft.id, draft.revision, None, catalog), Right(Right(None)))
       assertEquals(os.read(file), revised)
+      assert(!os.exists(draft.path))
       val rejected = store.create(root, original).toOption.get
       assertEquals(store.reject(rejected.id, rejected.revision, None), Right(None))
       assertEquals(os.read(file), revised)

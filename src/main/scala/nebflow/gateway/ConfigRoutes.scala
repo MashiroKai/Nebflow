@@ -36,7 +36,7 @@ private[gateway] object ConfigRoutes:
 
   private def modelRuleDraftJson(d: nebflow.llm.rules.ModelRuleStaging.Draft): Json =
     Json.obj(
-      "id" -> d.id.asJson, "revision" -> d.revision.asJson,
+      "id" -> d.id.asJson, "revision" -> d.revision.asJson, "path" -> d.path.toString.asJson,
       "base" -> d.base.asJson, "candidate" -> d.candidate.asJson,
       "hunks" -> nebflow.llm.rules.ModelRuleStaging.hunks(d).map(h => Json.obj(
         "id" -> h.id.asJson, "oldStart" -> h.oldStart.asJson, "oldCount" -> h.oldCount.asJson,
@@ -388,6 +388,14 @@ private[gateway] object ConfigRoutes:
                 case Left(error) => BadRequest(Json.obj("error" -> error.asJson))
                 case Right(d) => Ok(modelRuleDraftJson(d))
               }
+          }
+        }
+
+      case req @ GET -> Root / "model-rules" / "staging" / id =>
+        withAuth(req) {
+          IO.blocking(nebflow.llm.rules.ModelRuleStaging.get(id)).flatMap {
+            case Some(draft) => Ok(modelRuleDraftJson(draft))
+            case None => NotFound(Json.obj("error" -> "unknown draft".asJson))
           }
         }
 
