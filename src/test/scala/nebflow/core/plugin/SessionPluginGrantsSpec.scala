@@ -5,6 +5,33 @@ import nebflow.core.tools.ToolRegistry
 import java.nio.file.{Files, Path, Paths}
 import scala.jdk.CollectionConverters.*
 
+class PopulatedGrantReadonlySpec extends FunSuite:
+  test("CLI list and snapshot reads preserve populated session grants"):
+    val grant = SessionPluginGrants.Grant("populated-session", "example", "sha256:fixture", Set("tool:a", "permission:b"), "1.0")
+    val expected = SessionPluginGrants.Snapshot(7L, Set(grant))
+    val ctor = classOf[SessionPluginGrants].getDeclaredConstructors.find(_.getParameterCount == 1).get
+    ctor.setAccessible(true)
+    val state = ctor.newInstance(Map("populated-session" -> expected)).asInstanceOf[SessionPluginGrants]
+    val root = java.nio.file.Files.createTempDirectory("grant-readonly-")
+    try
+      val before = state.snapshot("populated-session")
+      assertEquals(before, expected)
+      val process = new ProcessBuilder("python3", "tools/stand-plugins", "--data-root", root.toString, "list", "--json")
+        .redirectErrorStream(true).start()
+      val source = scala.io.Source.fromInputStream(process.getInputStream)
+      val output = try source.mkString finally source.close()
+      assertEquals(process.waitFor(), 0, output)
+      val after = state.snapshot("populated-session")
+      assertEquals(after.version, expected.version)
+      assertEquals(after.grants, expected.grants)
+      assertEquals(after.grants.head.sessionId, grant.sessionId)
+      assertEquals(after.grants.head.pluginId, grant.pluginId)
+      assertEquals(after.grants.head.digest, grant.digest)
+      assertEquals(after.grants.head.pluginVersion, grant.pluginVersion)
+      assertEquals(after.grants.head.capabilities, grant.capabilities)
+      assertEquals(state.snapshot("populated-session"), expected)
+    finally os.remove.all(os.Path(root))
+
 class SessionPluginGrantsSpec extends FunSuite:
   private def grant(session: String = "s1", digest: String = "sha256:one") =
     SessionPluginGrants.Grant(session, "plugin", digest, Set("tool:a", "permission:b"), "1.0")
