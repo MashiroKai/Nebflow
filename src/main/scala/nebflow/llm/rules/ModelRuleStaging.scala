@@ -24,7 +24,9 @@ object ModelRuleStaging:
       val file = ModelRuleStore.scriptOf(root)
       val base = if os.exists(file) then os.read(file) else ""
       val id = UUID.randomUUID().toString
-      val path = root / s"model-rules.staged-$id.dsl"
+      // File Ask only accepts its shared Markdown/HTML allowlist. The staging
+      // file is still parsed and validated as rule DSL, irrespective of suffix.
+      val path = root / s"model-rules.staged-$id.md"
       ModelRuleStore.atomicWrite(path, candidate)
       val draft = Draft(id, base, candidate, 0, path)
       drafts.update(draft.id, draft)

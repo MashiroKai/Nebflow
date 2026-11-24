@@ -4,7 +4,7 @@
 // 右 = 编写区（草稿 → staging 差异预览 → 应用）。顶栏三态 switch：follow / slots / rules（仅 rules 时规则接管）。
 // 保存期校验由后端 PUT /api/model-rules 执行（P2 validate），错误带行号回显到右栏。
 //
-// 文件 ask 绑定隔离 staging 副本；草稿编辑与审阅共享该副本。
+// 文件 ask 绑定隔离 staging 副本，作为唯一可编辑暂存源。
 
 import { t } from './../i18n.js';
 import { escapeHtml } from './../utils.js';
@@ -185,7 +185,6 @@ export function mountModelRulesSection(host) {
             ${view === 'diagram' ? diagramHtml(diagram) : '<div class="mr-source-wrap"></div>'}
           </section>
           <section class="mr-right">
-            <textarea class="mr-draft" spellcheck="false" ${validating ? 'disabled' : ''} aria-label="${escapeHtml(t('modelRules.draftLabel'))}">${escapeHtml(draft)}</textarea>
             <div class="mr-actions">
               <button type="button" data-act="stage" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.stage'))}</button>
               <button type="button" data-act="apply" ${staged === null || validating || errors.length ? 'disabled' : ''}>${escapeHtml(t('modelRules.apply'))}</button>
@@ -195,7 +194,7 @@ export function mountModelRulesSection(host) {
             </div>
             <div class="mr-status">${escapeHtml(status)}</div>
             <div class="mr-ask-host"></div>
-            ${(staged?.hunks || []).map(h => `<div class="mr-hunk"><span>${escapeHtml(h.id)}</span><button type="button" data-act="accept-hunk" data-hunk="${escapeHtml(h.id)}" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.apply'))}</button><button type="button" data-act="reject-hunk" data-hunk="${escapeHtml(h.id)}" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.reject'))}</button></div>`).join('')}
+            ${(staged?.hunks || []).map(h => `<div class="mr-hunk"><span>${escapeHtml(h.id)}</span><button type="button" data-act="accept-hunk" data-hunk="${escapeHtml(h.id)}" ${validating || errors.length ? 'disabled' : ''}>${escapeHtml(t('modelRules.apply'))}</button><button type="button" data-act="reject-hunk" data-hunk="${escapeHtml(h.id)}" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.reject'))}</button></div>`).join('')}
             ${errHtml}
             <div class="mr-staging-title">${escapeHtml(t('modelRules.stagedDiff'))}</div>
             ${diffHtml}
@@ -205,7 +204,7 @@ export function mountModelRulesSection(host) {
     if (askFace) host.querySelector('.mr-ask-host')?.appendChild(askFace.root);
     if (view === 'source') {
       const wrap = host.querySelector('.mr-source-wrap');
-      void createEditor(wrap, { path: 'model-rules-panel.dsl', fileName: 'model-rules.dsl', content: saved, readOnly: true })
+      void createEditor(wrap, { path: 'model-rules-panel.dsl', fileName: 'model-rules.dsl', content: errors.length && staged ? staged.candidate : saved, readOnly: true })
         .then((handle) => {
           if (disposed || generation !== editorGeneration) { handle.dispose({ disposeModel: true }); return; }
           editor = handle;
@@ -226,12 +225,9 @@ export function mountModelRulesSection(host) {
     if (el.dataset.modeSet) return setMode(el.dataset.modeSet);
     if (el.dataset.view) { view = el.dataset.view; return render(); }
     if (el.dataset.errorLine) {
-      const input = host.querySelector('.mr-draft');
-      const line = Math.max(1, Number(el.dataset.errorLine) || 1);
-      if (input) {
-        const start = input.value.split('\n').slice(0, line - 1).reduce((n, s) => n + s.length + 1, 0);
-        input.focus(); input.setSelectionRange(start, start);
-      }
+      view = 'source';
+      focusLine = Math.max(1, Number(el.dataset.errorLine) || 1);
+      render();
       return;
     }
     if (el.dataset.srcLine) {
@@ -241,9 +237,7 @@ export function mountModelRulesSection(host) {
       return;
     }
     if (el.dataset.act === 'stage') {
-      const dr = /** @type {HTMLTextAreaElement|null} */ (host.querySelector('.mr-draft'));
-      if (dr) draft = dr.value;
-      const candidate = draft;
+      const candidate = saved;
       const requestRevision = ++revision;
       staged = null;
       validating = true;
@@ -351,17 +345,6 @@ export function mountModelRulesSection(host) {
     }
   };
 
-  const onInput = (ev) => {
-    if (!(ev.target instanceof HTMLTextAreaElement) || !ev.target.classList.contains('mr-draft')) return;
-    draft = ev.target.value;
-    closeAsk();
-    revision++;
-    staged = null;
-    lastAction = null;
-    validating = false;
-    const applyButton = host.querySelector('[data-act="apply"]');
-    if (applyButton) applyButton.disabled = true;
-  };
   const onKeyDown = (ev) => {
     if ((ev.key === 'Enter' || ev.key === ' ') && ev.target instanceof Element && ev.target.matches('[data-src-line]')) {
       ev.preventDefault();
@@ -370,7 +353,6 @@ export function mountModelRulesSection(host) {
   };
   host.addEventListener('click', onClick);
   host.addEventListener('keydown', onKeyDown);
-  host.addEventListener('input', onInput);
   setHtmlTree(host, `<div class="mr-empty">${escapeHtml(t('modelRules.loading'))}</div>`);
   void load();
 
@@ -380,7 +362,6 @@ export function mountModelRulesSection(host) {
     revision++;
     editorGeneration++;
     if (editor) editor.dispose({ disposeModel: true });
-    host.removeEventListener('input', onInput);
     host.removeEventListener('keydown', onKeyDown);
     host.removeEventListener('click', onClick);
     host.replaceChildren();
