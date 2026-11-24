@@ -79,12 +79,14 @@ class AskUserAttachmentRoutesSpec extends CatsEffectSuite:
         ).routes
         makeRequest = (name: String, content: String) => {
           val body = Multipart[IO](Vector(Part.fileData[IO]("file", name, fs2.Stream.emits(content.getBytes("UTF-8")).covary[IO])), org.http4s.multipart.Boundary("fixture-boundary"))
-          Request[IO](Method.POST, Uri.unsafeFromString(s"/askuser/attachments?requestId=$RID")).withEntity(body)
+          Request[IO](Method.POST, Uri.unsafeFromString(s"/askuser/attachments?requestId=$RID")).withEntity(body).withHeaders(body.headers)
         }
         anonymous <- api(makeRequest("x.jpg", "x")).value
         chatOnly <- api(makeRequest("x.jpg", "x").addCookie(GatewaySessionStore.CookieName, "chat-uuid")).value
         first <- api(makeRequest("截屏 11.24.jpg", "first").addCookie(GatewaySessionStore.CookieName, accountA.sessionId)).value
-        firstJson <- first.get.as[Json]
+        firstBody <- first.get.bodyText.compile.string
+        _ = println(s"ROUTE-DIAGNOSTIC request=POST /askuser/attachments?requestId=$RID status=${first.get.status} headers=${first.get.headers} body=$firstBody")
+        firstJson <- IO.fromEither(io.circe.parser.parse(firstBody))
         second <- api(makeRequest("second.jpg", "second").addCookie(GatewaySessionStore.CookieName, accountB.sessionId)).value
         secondJson <- second.get.as[Json]
         store = OwnerStore.forDataRoot(tmp.toNIO)
