@@ -1,6 +1,7 @@
 @media (min-width: 769px) {
   #settings-modal:has(.mr-root) { width: 800px; max-height: 75vh; }
-  #settings-modal:has(.mr-root) .settings-modal-header { background: var(--ds-surface); position: relative; z-index: 2; }
+  #settings-modal:has(.mr-root) .settings-modal-header { background: var(--ds-surface); position: relative; z-index: 2; min-height: 64px; box-sizing: border-box; }
+  #settings-modal:has(.mr-root) #settings-modal-title { line-height: 1.5; padding-block: 4px; }
   #settings-modal:has(.mr-root) #settings-content { scroll-padding-block: var(--ds-space-4); }
 }
 .mr-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ds-space-3); }
@@ -52,7 +53,8 @@
 .mr-viewtabs, .mr-actions, .mr-hunk { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); }
 .mr-left { position: relative; padding-right: calc(var(--cv-size-circle-lg, 40px) + var(--ds-space-2)); }
 .mr-ask-entry .rules-ask-fab { position: absolute; z-index: 12; }
-.mr-ask-host .ask-dock, body.mobile-layer .mr-ask-host .ask-dock { position: absolute; z-index: 11; right: auto; bottom: auto; transform: none; width: var(--mr-ask-width); max-height: var(--mr-ask-max-height); overflow-y: auto; }
+.mr-ask-host .ask-dock { position: absolute; z-index: 11; right: auto; bottom: auto; transform: none; width: var(--mr-ask-width); max-height: var(--mr-ask-max-height); overflow-y: auto; }
+body.mobile-layer .mr-ask-host .ask-dock { position: fixed; left: 12px !important; right: 12px; top: auto !important; bottom: calc(var(--mobile-dock-top) + 16px + 48px + 10px); width: calc(100% - 24px); }
 .mr-left .ask-input { background-color: color-mix(in srgb, var(--ds-surface) 96%, transparent); }
 body.mobile-layer .rules-ask-fab { --ask-fab-size: 48px; }
 /* Keep the shared Canvas chat glyph in both rule-panel states. */
