@@ -8,33 +8,36 @@ private[nebflow] object SessionPluginGrants:
 
   final case class RequestStateConfig(maxRejectionsPerSession: Int = 32):
     require(maxRejectionsPerSession > 0)
-  private val requestStateConfig = RequestStateConfig() // Default pending author decision.
-  private var rejectionHistory = Map.empty[String, Vector[(String, String, Long)]]
-  private var requestRecords = Map.empty[(String, String), (String, Either[nebflow.core.tools.ToolError, String])]
+  private val requestStateConfig = RequestStateConfig(
+    sys.props.get("nebflow.plugin.mount.maxSessionRecords").flatMap(_.toIntOption).filter(_ > 0).getOrElse(32)
+  ) // Default pending author decision; fixed at process startup.
+  private case class RequestRecord(id: String, fingerprint: String, result: Either[nebflow.core.tools.ToolError, String], reasons: Vector[(String, Long)])
+  private var requestRecords = Map.empty[String, Vector[RequestRecord]]
   private var closedRequests = Set.empty[String]
 
   private def recordRequest(sessionId: String, requestId: String, input: io.circe.JsonObject, valid: Boolean): Either[nebflow.core.tools.ToolError, String] = synchronized {
     import nebflow.core.tools.ToolError
-    val key = (sessionId, requestId)
     val bytes = io.circe.Json.fromJsonObject(input).noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8)
     val fingerprint = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).map(b => f"${b & 0xff}%02x").mkString
-    def reject(reason: String): Either[ToolError, String] =
-      val entries = rejectionHistory.getOrElse(sessionId, Vector.empty) :+ ((requestId, reason, System.currentTimeMillis()))
-      rejectionHistory = rejectionHistory.updated(sessionId, entries.takeRight(requestStateConfig.maxRejectionsPerSession))
-      Left(ToolError(reason))
+    val entries = requestRecords.getOrElse(sessionId, Vector.empty)
     if closedRequests.contains(sessionId) then Left(ToolError("Session is closed"))
-    else requestRecords.get(key) match
-      case Some((previous, result)) if previous == fingerprint => result
-      case Some(_) => reject("Request ID conflict")
+    else entries.find(_.id == requestId) match
+      case Some(previous) if previous.fingerprint == fingerprint => previous.result
+      case Some(previous) =>
+        val reason = "Request ID conflict"
+        val updated = previous.copy(reasons = (previous.reasons :+ (reason -> System.currentTimeMillis())).takeRight(requestStateConfig.maxRejectionsPerSession))
+        requestRecords = requestRecords.updated(sessionId, entries.map(r => if r.id == requestId then updated else r))
+        Left(ToolError(reason))
       case None =>
-        val result = if valid then Right("Pending: this request has not been delivered to the author and no grant has been issued; independent approval is not yet available.")
-          else reject("Invalid or oversized plugin mount request")
-        requestRecords = requestRecords.updated(key, (fingerprint, result))
+        val reason = "Invalid or oversized plugin mount request"
+        val result = if valid then Right("Pending: this request has not been delivered to the author and no grant has been issued; independent approval is not yet available.") else Left(ToolError(reason))
+        val reasons = if valid then Vector.empty else Vector(reason -> System.currentTimeMillis())
+        requestRecords = requestRecords.updated(sessionId, (entries :+ RequestRecord(requestId, fingerprint, result, reasons)).takeRight(requestStateConfig.maxRejectionsPerSession))
         result
   }
 
   private[nebflow] def validationRejections(sessionId: String, requestId: String): Vector[(String, String)] = synchronized {
-    rejectionHistory.getOrElse(sessionId, Vector.empty).collect { case (`requestId`, reason, _) => "validation-rejected" -> reason }
+    requestRecords.getOrElse(sessionId, Vector.empty).find(_.id == requestId).toVector.flatMap(_.reasons).map { case (reason, _) => "validation-rejected" -> reason }
   }
 
   sealed trait MountSink:
@@ -49,8 +52,7 @@ private[nebflow] object SessionPluginGrants:
 
   def closeSession(sessionId: String): Unit = synchronized {
     live.close(sessionId)
-    requestRecords = requestRecords.filterNot(_._1._1 == sessionId)
-    rejectionHistory -= sessionId
+    requestRecords -= sessionId
     closedRequests += sessionId
   }
 
