@@ -391,6 +391,32 @@ private[gateway] object ConfigRoutes:
           }
         }
 
+      // 隔离验收专用驱动，生产禁开；缺省不注册，返回与不存在相同的 404。
+      case req @ POST -> Root / "test-model-rules" / "staging" / id / "ask-write"
+          if sys.env.get("STAND_RULES_TEST_MODE").contains("1") =>
+        withAuth(req) {
+          req.as[Json].flatMap { body =>
+            body.hcursor.get[String]("source") match
+              case Left(_) => BadRequest(Json.obj("error" -> "source required".asJson))
+              case Right(source) =>
+                nebflow.llm.rules.ModelRuleStaging.get(id) match
+                  case None => NotFound()
+                  case Some(draft) =>
+                    nebflow.core.ask.AskGatewayServices.instance match
+                      case None => ServiceUnavailable()
+                      case Some(svc) =>
+                        val path = draft.path.toString
+                        svc.registry.bind(path, draft.path.last).flatMap { binding =>
+                          nebflow.core.ask.AskEditReviews.applyChange(binding.id, binding, path, "ask_write", _ => Right(source)).flatMap {
+                            case Left(error) => BadRequest(Json.obj("error" -> error.asJson))
+                            case Right(review) =>
+                              val toolContext = nebflow.core.tools.ToolContext(projectRoot = PathUtil.dataRoot.toString, wsSend = Some(wsHub.broadcast))
+                              nebflow.core.tools.AskEditTools.pushAppliedFrame(review, toolContext) *> Ok(Json.obj("written" -> true.asJson))
+                          }
+                        }
+          }
+        }
+
       case req @ GET -> Root / "model-rules" / "staging" / id =>
         withAuth(req) {
           IO.blocking(nebflow.llm.rules.ModelRuleStaging.get(id)).flatMap {

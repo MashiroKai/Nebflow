@@ -54,7 +54,7 @@ object AskEditTools:
   )
 
   /** 落盘成功帧下发（wsSend 缺席 = 无前端通道，账仍成立）。 */
-  private[tools] def pushAppliedFrame(review: nebflow.core.ask.AskEditReview, ctx: ToolContext): IO[Unit] =
+  private[nebflow] def pushAppliedFrame(review: nebflow.core.ask.AskEditReview, ctx: ToolContext): IO[Unit] =
     ctx.wsSend match
       case Some(send) =>
         send(
