@@ -25,9 +25,9 @@ import scala.concurrent.duration.*
  */
 class BashToolSpec extends CatsEffectSuite:
 
-  test("background job summaries distinguish wait, query and cancellation") {
+  test("background job summaries distinguish default and explicit waits from cancellation") {
     val id = "5ae70e59"
-    assertEquals(BashTool.summarize(JsonObject("background_job_id" -> id.asJson)), "Bash(query job 5ae70e59)")
+    assertEquals(BashTool.summarize(JsonObject("background_job_id" -> id.asJson)), "Bash(bgwait 5ae70e59, default)")
     assertEquals(
       BashTool.summarize(JsonObject("background_job_id" -> id.asJson, "timeout" -> 1500.asJson)),
       "Bash(bgwait 5ae70e59, 1.5s)"
@@ -41,6 +41,13 @@ class BashToolSpec extends CatsEffectSuite:
       "Bash(bgcancel 5ae70e59)"
     )
   }
+
+  test("background wait minimum defaults to production constant") {
+    assertEquals(nebflow.shared.BashResilienceConfig().backgroundWaitMinimumMs, 60000L)
+    assertEquals(nebulaMin, 60000L)
+  }
+
+  private def nebulaMin: Long = nebflow.shared.BashResilienceConfig.DefaultBackgroundWaitMinimumMs
 
   override def munitIOTimeout: Duration = 60.seconds
 

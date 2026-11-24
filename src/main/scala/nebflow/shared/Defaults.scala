@@ -2268,5 +2268,10 @@ case class BashResilienceConfig(
   stuckWindowSec: Int = Defaults.BashStuckWindowSec,
   healthCheckIntervalSec: Int = Defaults.BgHealthCheckIntervalSec,
   /** 前台等待预算 ms（缺省 = Defaults.ForegroundWaitBudgetMs = 300s）。 */
-  foregroundWaitBudgetMs: Long = Defaults.ForegroundWaitBudgetMs
+  foregroundWaitBudgetMs: Long = Defaults.ForegroundWaitBudgetMs,
+  // 60s matches the default sleep-poll threshold; injectable for isolated tests and future tuning.
+  backgroundWaitMinimumMs: Long = BashResilienceConfig.DefaultBackgroundWaitMinimumMs
 )
+
+object BashResilienceConfig:
+  val DefaultBackgroundWaitMinimumMs: Long = 60000L
