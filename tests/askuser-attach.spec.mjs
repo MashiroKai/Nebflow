@@ -329,6 +329,25 @@ test.describe('Multi-file + send gate', () => {
     await expect(box.locator('.ask-answer-attach-chip', { hasText: 'paste-1.txt' }).locator('text=Attached')).toBeVisible();
   });
 
+  for (const [code, label] of [
+    ['ASKUSER_ATTACH_AUTH_REQUIRED', 'Sign-in required'],
+    ['ASKUSER_CARD_NOT_LIVE', 'Question closed'],
+    ['ASKUSER_ATTACH_SECRET_CARD', 'Attachments not allowed'],
+  ]) {
+    test(`upload rejection ${code} is readable`, async ({ page }) => {
+      await setupCard(page, [{ question: 'Describe the incident.' }], RID);
+      await page.route('**/api/askuser/attachments*', route => route.fulfill({
+        status: code === 'ASKUSER_CARD_NOT_LIVE' ? 410 : 403,
+        contentType: 'application/json', body: JSON.stringify({ ok: false, error: code }),
+      }));
+      const box = lastCard(page);
+      await box.locator('input[type=file]').setInputFiles({ name: 'x.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+      const chip = box.locator('.ask-answer-attach-chip').first();
+      await expect(chip).toContainText(label);
+      await expect(chip.locator('button', { hasText: 'Retry' })).toBeVisible();
+    });
+  }
+
   test('failed upload → red chip + retry + confirm blocked with toast (§2.7)', async ({ page }) => {
     await setupCard(page, [{ question: 'Describe the incident.' }], RID);
     const box = lastCard(page);
