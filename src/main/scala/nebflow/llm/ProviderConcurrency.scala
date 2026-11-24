@@ -205,7 +205,7 @@ final class ProviderConcurrency private (
     mutex.lock.surround {
       clock.flatMap { now => counts.modify { c =>
         c.ruleReferences.get(token.actorId) match
-          case Some(refs) if refs.waiterId == token.waiterId && refs.generation == token.generation && refs.references.contains(token.referenceId) && !refs.spawnStates.contains(token.referenceId) =>
+          case Some(refs) if refs.waiterId == token.waiterId && refs.generation == token.generation && refs.references.contains(token.referenceId) && refs.spawnStates.isEmpty =>
             (c.copy(ruleReferences = c.ruleReferences.updated(token.actorId, refs.copy(spawnStates = refs.spawnStates.updated(token.referenceId, ProviderConcurrency.Reserved(now))))), true)
           case _ => (c, false)
       }.flatMap(ok => if ok then IO.unit else IO.raiseError(new IllegalStateException("invalid or duplicate spawn reservation")))}

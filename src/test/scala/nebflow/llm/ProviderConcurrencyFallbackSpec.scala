@@ -95,18 +95,20 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       acquired <- ledger.acquireRule("duplicate", "g", "r", List(ProviderConcurrency.RuleCandidate("a", "m", Some(1))), 10.seconds)
       _ <- ledger.reserveSpawn(acquired.token)
       before <- ledger.ruleSnapshot
-      reservedAgain <- ledger.reserveSpawn(acquired.token).attempt
+      other <- ledger.acquireRule("duplicate", "g", "r", List(ProviderConcurrency.RuleCandidate("a", "m", Some(1))), 10.seconds)
+      beforeOther <- ledger.ruleSnapshot
+      reservedAgain <- ledger.reserveSpawn(other.token).attempt
       after <- ledger.ruleSnapshot
       system = ActorSystem("duplicate-test")
       ref <- system.spawn(Behaviors.receiveMessage[String](_ => IO.pure(Behaviors.stopped)), "duplicate")
       promoted <- ledger.promoteSpawn(acquired.token, ref)
       liveBefore <- ledger.ruleSnapshot
-      liveAgain <- ledger.reserveSpawn(acquired.token).attempt
+      liveAgain <- ledger.reserveSpawn(other.token).attempt
       liveAfter <- ledger.ruleSnapshot
-      _ <- ledger.release(acquired.token) *> system.stopAll
+      _ <- ledger.release(other.token) *> ledger.release(acquired.token) *> system.stopAll
     yield
-      assert(reservedAgain.isLeft, "duplicate Reserved must reject")
-      assertEquals(after._1, before._1)
+      assert(reservedAgain.isLeft, "duplicate Reserved must reject across references")
+      assertEquals(after._1, beforeOther._1)
       assert(promoted)
       assert(liveAgain.isLeft, "duplicate Live must reject")
       assertEquals(liveAfter._1, liveBefore._1)
