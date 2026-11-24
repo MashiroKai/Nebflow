@@ -1309,6 +1309,16 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
   const mdHost = document.createElement('div');
   mdHost.className = 'canvas-md-viewer';
   mdHost.innerHTML = html;
+  if (lang === 'model-rules') {
+    for (const heading of [...mdHost.querySelectorAll(':scope > h3')]) {
+      const figure = heading.nextElementSibling;
+      if (!figure?.classList.contains('nf-mermaid')) continue;
+      const section = document.createElement('section');
+      section.className = 'mr-diagram-section';
+      heading.before(section);
+      section.append(heading, figure);
+    }
+  }
   if (isSingleMermaidBlock(mdHost)) pane.dataset.canvasKind = 'mermaid';
   else delete pane.dataset.canvasKind;
   // 作者 2026-11-24 令文档首行缩进「都去掉」。剥除直接子段落开头的 em space /
