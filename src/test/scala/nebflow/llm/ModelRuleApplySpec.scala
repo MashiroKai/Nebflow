@@ -34,6 +34,30 @@ class ModelRuleApplySpec extends FunSuite:
 
   private def refs(cs: List[ModelCandidate]): List[String] = cs.map(ModelDecision.refOf)
 
+  test("staging leaves source hash unchanged until accept and rejects stale actions") {
+    val root = os.temp.dir(prefix = "model-rule-staging-")
+    try
+      val file = ModelRuleStore.scriptOf(root)
+      val original = "rule old { freeze }\n"
+      val revised = "rule new { freeze }\n"
+      os.write(file, original)
+      def hash = java.security.MessageDigest.getInstance("SHA-256").digest(os.read.bytes(file)).toSeq
+      val before = hash
+      val store = nebflow.llm.rules.ModelRuleStaging
+      val draft = store.create(root, revised).toOption.get
+      assertEquals(hash, before)
+      assertEquals(store.hunks(draft).size, 1)
+      val catalog = ModelRuleDsl.Catalog(Map.empty)
+      assert(store.accept(root, draft.id, draft.revision + 1, None, catalog).isLeft)
+      assertEquals(hash, before)
+      assertEquals(store.accept(root, draft.id, draft.revision, None, catalog), Right(Right(None)))
+      assertEquals(os.read(file), revised)
+      val rejected = store.create(root, original).toOption.get
+      assertEquals(store.reject(rejected.id, rejected.revision, None), Right(None))
+      assertEquals(os.read(file), revised)
+    finally os.remove.all(root)
+  }
+
   test("compare-and-save rejects stale source without overwriting") {
     val root = os.temp.dir(prefix = "model-rule-cas-")
     try

@@ -34,6 +34,16 @@ private[gateway] object ConfigRoutes:
       pid -> ids
     }.toMap)
 
+  private def modelRuleDraftJson(d: nebflow.llm.rules.ModelRuleStaging.Draft): Json =
+    Json.obj(
+      "id" -> d.id.asJson, "revision" -> d.revision.asJson,
+      "base" -> d.base.asJson, "candidate" -> d.candidate.asJson,
+      "hunks" -> nebflow.llm.rules.ModelRuleStaging.hunks(d).map(h => Json.obj(
+        "id" -> h.id.asJson, "oldStart" -> h.oldStart.asJson, "oldCount" -> h.oldCount.asJson,
+        "newStart" -> h.newStart.asJson, "newCount" -> h.newCount.asJson
+      )).asJson
+    )
+
   def routes(ctx: RestApiCtx): HttpRoutes[IO] =
     import ctx.*
     HttpRoutes.of[IO] {
@@ -366,6 +376,41 @@ private[gateway] object ConfigRoutes:
                     case Right(_) => Ok(Json.obj("valid" -> true.asJson))
                   }
                 }
+          }
+        }
+
+      case req @ POST -> Root / "model-rules" / "staging" =>
+        withAuth(req) {
+          req.as[Json].flatMap { body =>
+            body.hcursor.get[String]("source") match
+              case Left(_) => BadRequest(Json.obj("error" -> "source must be a string".asJson))
+              case Right(source) => IO.blocking(nebflow.llm.rules.ModelRuleStaging.create(PathUtil.dataRoot, source)).flatMap {
+                case Left(error) => BadRequest(Json.obj("error" -> error.asJson))
+                case Right(d) => Ok(modelRuleDraftJson(d))
+              }
+          }
+        }
+
+      case req @ POST -> Root / "model-rules" / "staging" / id / "resolve" =>
+        withAuth(req) {
+          req.as[Json].flatMap { body =>
+            val cursor = body.hcursor
+            (cursor.get[String]("action"), cursor.get[Long]("revision")) match
+              case (Right(action), Right(revision)) if action == "accept" || action == "reject" =>
+                val hunk = cursor.get[Option[String]]("hunkId").getOrElse(None)
+                ConfigService.getConfig.flatMap { cfgStr =>
+                  IO.blocking {
+                    val store = nebflow.llm.rules.ModelRuleStaging
+                    if action == "accept" then store.accept(PathUtil.dataRoot, id, revision, hunk, modelRuleCatalog(cfgStr))
+                    else store.reject(id, revision, hunk).map(Right(_))
+                  }.flatMap {
+                    case Left(error) => Conflict(Json.obj("error" -> error.asJson))
+                    case Right(Left(errs)) => UnprocessableEntity(Json.obj("errors" -> errs.map(e =>
+                      Json.obj("line" -> e.line.asJson, "message" -> e.message.asJson)).asJson))
+                    case Right(Right(draft)) => Ok(draft.map(modelRuleDraftJson).getOrElse(Json.obj("resolved" -> true.asJson)))
+                  }
+                }
+              case _ => BadRequest(Json.obj("error" -> "action and revision required".asJson))
           }
         }
 
