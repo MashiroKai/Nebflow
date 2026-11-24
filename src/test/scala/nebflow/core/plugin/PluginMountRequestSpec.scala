@@ -1,0 +1,63 @@
+package nebflow.core.plugin
+
+import munit.FunSuite
+import io.circe.Json
+import nebflow.core.tools.{ToolContext, ToolRegistry}
+import cats.effect.unsafe.implicits.global
+
+class PluginMountRequestSpec extends FunSuite:
+  private def input(digest: String = "sha256:" + "a" * 64, purpose: String = "test") = Json.obj(
+    "plugin" -> Json.fromString("sample"),
+    "source" -> Json.fromString("installed"),
+    "digest" -> Json.fromString(digest),
+    "version" -> Json.fromString("1"),
+    "tools" -> Json.arr(Json.fromString("sample_tool")),
+    "permissions" -> Json.arr(Json.fromString("read")),
+    "purpose" -> Json.fromString(purpose)
+  ).asObject.get
+  private val context = ToolContext(projectRoot = "/", sessionId = Some("mount-test"), toolCallId = "request-1")
+  private def call(in: io.circe.JsonObject = input()) = SessionPluginGrants.requestPluginMountTool.call(in, context).unsafeRunSync()
+
+  test("repeat returns identical pending result and never grants"):
+    val first = call()
+    assert(first.isRight)
+    assert(first.toOption.get.contains("has not been delivered to the author"))
+    assert(first.toOption.get.contains("no grant has been issued"))
+    assertEquals(call(), first)
+    assertEquals(SessionPluginGrants.live.snapshot("mount-test").grants, Set.empty[SessionPluginGrants.Grant])
+
+  test("invalid digest and oversize request fail"):
+    assert(call(input(digest = "wrong")).isLeft)
+    assert(call(input(purpose = "x" * 20000)).isLeft)
+
+  test("validation rejection is retained, retry is idempotent and new id re-evaluates"):
+    val invalidCtx = context.copy(sessionId = Some("invalid-session"), toolCallId = "first")
+    def invoke(value: io.circe.JsonObject, ctx: ToolContext) = SessionPluginGrants.requestPluginMountTool.call(value, ctx).unsafeRunSync()
+    val invalid = input(digest = "bad")
+    val first = invoke(invalid, invalidCtx)
+    assert(first.isLeft)
+    assertEquals(invoke(invalid, invalidCtx), first)
+    assertEquals(SessionPluginGrants.validationRejections("invalid-session", "first").size, 1)
+    val rejection = SessionPluginGrants.validationRejections("invalid-session", "first").head
+    assertEquals(rejection._1, "validation-rejected")
+    assert(rejection._2.contains("Invalid"))
+    assert(invoke(input(), invalidCtx).isLeft)
+    assertEquals(invoke(invalid, invalidCtx), first)
+    assertEquals(SessionPluginGrants.validationRejections("invalid-session", "first").last._2, "Request ID conflict")
+    assert(invoke(input(), invalidCtx.copy(toolCallId = "second")).isRight)
+    assertEquals(SessionPluginGrants.live.snapshot("invalid-session").grants, Set.empty[SessionPluginGrants.Grant])
+
+  test("rejections are session isolated and cleared on close"):
+    val ctx = context.copy(sessionId = Some("rejection-close"), toolCallId = "id")
+    assert(SessionPluginGrants.requestPluginMountTool.call(input(digest = "bad"), ctx).unsafeRunSync().isLeft)
+    assertEquals(SessionPluginGrants.validationRejections("other-session", "id"), Vector.empty)
+    assert(SessionPluginGrants.validationRejections("rejection-close", "id").nonEmpty)
+    SessionPluginGrants.closeSession("rejection-close")
+    assertEquals(SessionPluginGrants.validationRejections("rejection-close", "id"), Vector.empty)
+
+  test("request tool registered but no approval tool exists"):
+    assert(ToolRegistry.registeredToolNames.contains("request_plugin_mount"))
+    assert(ToolRegistry.TOOL_MAP("request_plugin_mount") eq SessionPluginGrants.requestPluginMountTool)
+    intercept[IllegalArgumentException](ToolRegistry.unregisterTool("request_plugin_mount"))
+    intercept[IllegalArgumentException](ToolRegistry.registerTool(SessionPluginGrants.requestPluginMountTool))
+    assert(!ToolRegistry.registeredToolNames.contains("approve_plugin_mount"))

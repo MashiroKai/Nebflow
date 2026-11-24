@@ -2871,8 +2871,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // that face.
     // gitviz 分支管理问答（2026-11-19 第二轮）：同一早退点，但工具面**更窄**
     // （没有 Bash / ask_edit / ask_write ⇒ 没有任何 git 写入口）。
-    if askGitViz then return nebflow.core.ask.AskSessions.GitVizAllowedTools
-    if askSession then return nebflow.core.ask.AskSessions.AllowedTools
+    if askGitViz then return nebflow.core.ask.AskSessions.GitVizAllowedTools + "request_plugin_mount"
+    if askSession then return nebflow.core.ask.AskSessions.AllowedTools + "request_plugin_mount"
     // 阶段 2c（§C.1/裁定 11）：收敛三定义（Nebula/project-dispatcher/general）
     // 的 agent.json tools 声明整体失效——工具面全部机制固定，零配置。存量
     // agent.json 里的文件工具声明（Nebula 六件 / dispatcher Write+Edit）由此
@@ -3037,7 +3037,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // EngineToolWhitelist（现即九动词；挂载判据是插件有 engine-tools 声明，粒度为白名单整集——
     // 按插件逐名授予需 AgentDef 新增字段，留作后续）；无挂载 ⇒ 空集（默认工具面无名字）。不看身份名单。
     val pluginEngineGrant = nebflow.core.plugin.PluginRegistry.engineGrantFor(agentDef.pluginMcpServers)
-    (withDelegateMail ++ pluginEngineGrant) -- nebflow.core.ask.AskSessions.AskExclusiveTools
+    ((withDelegateMail ++ pluginEngineGrant) -- nebflow.core.ask.AskSessions.AskExclusiveTools) + "request_plugin_mount"
 
   end buildAllowedToolSet
 

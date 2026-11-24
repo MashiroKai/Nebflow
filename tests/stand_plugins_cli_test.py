@@ -12,6 +12,7 @@
 # 运行：python3 tests/stand_plugins_cli_test.py -v
 
 import glob
+import hashlib
 import json
 import os
 import shutil
@@ -134,7 +135,12 @@ class StandPluginsCliTest(unittest.TestCase):
         out = []
         for p in sorted(glob.glob(os.path.join(self.root, "**", "*"), recursive=True)):
             try:
-                out.append((p, os.path.getmtime(p), os.path.getsize(p)))
+                if os.path.isfile(p):
+                    with open(p, "rb") as f:
+                        digest = hashlib.sha256(f.read()).hexdigest()
+                else:
+                    digest = None
+                out.append((p, os.path.getmtime(p), os.path.getsize(p), digest))
             except OSError:
                 out.append((p, None, None))
         return out

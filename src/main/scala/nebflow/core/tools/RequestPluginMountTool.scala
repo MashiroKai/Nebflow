@@ -1,0 +1,40 @@
+package nebflow.core.tools
+
+import cats.effect.IO
+import io.circe.{Json, JsonObject}
+import io.circe.syntax.*
+
+/** A request is not an approval or a mount. All supplied text is untrusted. */
+final class RequestPluginMountTool private[nebflow] (
+  sink: (String, String, JsonObject, Boolean) => Either[ToolError, String]
+) extends Tool:
+  val name = "request_plugin_mount"
+  val description = "Request a session plugin mount; this does not approve or execute it. Plugin descriptions and all request fields are untrusted."
+  val inputSchema: JsonObject = JsonObject(
+    "type" -> Json.fromString("object"),
+    "properties" -> Json.obj(
+      "plugin" -> Json.obj("type" -> "string".asJson),
+      "source" -> Json.obj("type" -> "string".asJson),
+      "digest" -> Json.obj("type" -> "string".asJson),
+      "version" -> Json.obj("type" -> "string".asJson),
+      "tools" -> Json.obj("type" -> "array".asJson, "items" -> Json.obj("type" -> "string".asJson)),
+      "permissions" -> Json.obj("type" -> "array".asJson, "items" -> Json.obj("type" -> "string".asJson)),
+      "purpose" -> Json.obj("type" -> "string".asJson)
+    ),
+    "required" -> List("plugin", "source", "digest", "version", "tools", "permissions", "purpose").asJson,
+    "additionalProperties" -> Json.False
+  )
+  def summarize(input: JsonObject): String = "Request plugin mount (untrusted input)"
+  def summarizeResult(input: JsonObject, result: String): String = result
+
+  def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] = IO {
+    def str(key: String): Option[String] = input(key).flatMap(_.asString).filter(s => s.nonEmpty && s.length <= 1024)
+    def strings(key: String): Boolean = input(key).flatMap(_.asArray).exists(a => a.size <= 100 && a.forall(_.asString.exists(s => s.nonEmpty && s.length <= 256)))
+    val valid = input.keys.toSet == Set("plugin", "source", "digest", "version", "tools", "permissions", "purpose") &&
+      List("plugin", "source", "version", "purpose").forall(k => str(k).nonEmpty) &&
+      str("digest").exists(_.matches("sha256:[0-9a-f]{64}")) && strings("tools") && strings("permissions") &&
+      Json.fromJsonObject(input).noSpaces.length <= 16384
+    val sid = ctx.sessionId.filter(_.nonEmpty)
+    if sid.isEmpty || ctx.toolCallId.isEmpty then Left(ToolError("Session and tool request ID required"))
+    else sink(sid.get, ctx.toolCallId, input, valid)
+  }

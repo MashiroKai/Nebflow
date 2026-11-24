@@ -66,6 +66,7 @@ object ToolRegistry:
       // 任何 git 命令 —— 两条入口一个出口的「出口」就是这里。
       "gitviz_handoff" -> GitVizHandoffTool,
       // User interaction
+      "request_plugin_mount" -> nebflow.core.plugin.SessionPluginGrants.requestPluginMountTool,
       "AskUserQuestion" -> AskUserQuestionTool,
       "AskHost" -> AskHostTool,
       "AskHostReply" -> AskHostReplyTool,
@@ -268,16 +269,23 @@ object ToolRegistry:
       case _ => false
 
   def registerTool(tool: Tool): Unit =
+    if tool.name == "request_plugin_mount" then
+      throw new IllegalArgumentException("request_plugin_mount is reserved for the host assembly")
     tools.put(tool.name, tool)
 
   def registerTools(newTools: List[Tool]): Unit =
+    require(!newTools.exists(_.name == "request_plugin_mount"), "request_plugin_mount is reserved for the host assembly")
     newTools.foreach(t => tools.put(t.name, t))
 
   /** Unregister a single tool by name. */
   def unregisterTool(name: String): Unit =
+    if name == "request_plugin_mount" then
+      throw new IllegalArgumentException("request_plugin_mount is reserved for the host assembly")
     tools.remove(name)
 
   /** Unregister all tools whose name starts with the given prefix (e.g. "mcp__zai__"). */
   def unregisterToolsByPrefix(prefix: String): Unit =
+    if "request_plugin_mount".startsWith(prefix) then
+      throw new IllegalArgumentException("prefix includes reserved request_plugin_mount")
     tools.keySet.removeIf(_.startsWith(prefix))
 end ToolRegistry
