@@ -128,6 +128,8 @@ function setMarkdownHtml(node, text, streaming) {
  * @property {(s: AskSession, text: string, attachments: Array<{name: string, mimeType: string, data: string, size: number}>) => any} send 发送腿（返回值原样经 onQueued 回传）
  * @property {(msg: any) => ('state'|'delta'|'done'|'interrupted'|'error'|'user'|null)} frameKind 帧名→动作
  * @property {(s: AskSession) => void} [onUnread] 未读点等消费者副作用
+ * @property {() => string} [draftReferences] 提供有效引用的发送文本（不改变正文）
+ * @property {() => void} [clearDraftReferences] 发送后清理引用
  * @property {(s: AskSession) => void} [onPersist] 落盘
  * @property {(msg: any, s: AskSession) => void} [onStateExtra] askState 的消费者附加腿
  * @property {() => void} [onInput] 草稿变化（input 事件）的消费者腿（状态可见性批）
@@ -620,10 +622,13 @@ export function createAskDialog(cfg) {
       if (!s0 || !cfg.canSubmit(s0)) return;
       const s = await cfg.ensureSession();
       if (!s) return;
-      const v = input.value.trim();
+      const body = input.value.trim();
+      const references = cfg.draftReferences?.() || '';
+      const v = [body, references].filter(Boolean).join('\n\n');
       // 附图批：图片是输入的一部分——「有图无字」也是一条可发的提问（有图不算空）。
       const picked = await media.take();
       if (!v && !picked.length) return;
+      cfg.clearDraftReferences?.();
       input.value = '';
       input.style.height = 'auto';
       // ④ 双泡修复批 2026-10-31：发问时**不再预压空 ai 泡**——等待期只有 typing。

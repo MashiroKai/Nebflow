@@ -66,7 +66,7 @@ function diagramHtml(diagram) {
     const label = escapeHtml(String(node.label));
     const rule = escapeHtml(String(node.ruleId));
     const line = Number(node.srcLine) || 1;
-    return `<g class="mr-svg-node${node.kind === 'freeze' ? ' mr-svg-freeze' : ''}" role="button" tabindex="0" data-src-line="${line}" aria-label="${rule}: ${label}, L${line}"><rect x="${x}" y="${y}" width="190" height="50" rx="10"/><text x="${x + 10}" y="${y + 20}">${label}</text><text x="${x + 10}" y="${y + 39}">${rule} · L${line}</text></g>`;
+    return `<g class="mr-svg-node${node.kind === 'freeze' ? ' mr-svg-freeze' : ''}" role="button" tabindex="0" data-node-id="${escapeHtml(String(node.id))}" data-rule-id="${rule}" data-src-line="${line}" aria-label="${rule}: ${label}, L${line}"><rect x="${x}" y="${y}" width="190" height="50" rx="10"/><text x="${x + 10}" y="${y + 20}">${label}</text><text x="${x + 10}" y="${y + 39}">${rule} · L${line}</text></g>`;
   }).join('');
   const edges = (diagram.edges || []).map((edge) => {
     const from = positions.get(edge.from);
@@ -105,6 +105,37 @@ export function mountModelRulesSection(host) {
   let askOff = null;
   let askSession = null;
   let askPath = '';
+  /** @type {{ruleId:string,nodeId:string,label:string,srcLine:number}[]} */
+  let references = [];
+  let referenceNotice = '';
+  const currentNode = ref => (diagram?.nodes || []).find(n => n.id === ref.nodeId && n.ruleId === ref.ruleId);
+  const referenceText = () => references.map(ref => {
+    const node = currentNode(ref);
+    if (!node) return t('modelRules.referenceInvalidText', { label: ref.label, reason: t('modelRules.referenceMissing') });
+    const line = Math.max(1, Number(node.srcLine) || 1);
+    const source = saved.split('\n')[line - 1] || '';
+    return `<rule-node ruleId="${escapeHtml(ref.ruleId)}" nodeId="${escapeHtml(ref.nodeId)}" label="${escapeHtml(String(node.label))}" srcLine="${line}" lines="${line}-${line}">${escapeHtml(source)}</rule-node>`;
+  }).join('\n');
+  const clearReferences = () => { references = []; referenceNotice = ''; renderReferences(); };
+  const renderReferences = () => {
+    const tray = askFace?.root.querySelector('.mr-references');
+    if (!tray) return;
+    tray.replaceChildren();
+    references.forEach(ref => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'mr-reference';
+      const valid = !!currentNode(ref);
+      button.textContent = `${ref.ruleId}: ${ref.label} · L${ref.srcLine}${valid ? '' : ` — ${t('modelRules.referenceMissing')}`} ×`;
+      button.setAttribute('aria-label', t('modelRules.referenceRemove', { label: ref.label }));
+      button.addEventListener('click', () => { references = references.filter(r => r !== ref); renderReferences(); });
+      tray.appendChild(button);
+    });
+    const notice = document.createElement('span');
+    notice.setAttribute('role', 'status');
+    notice.textContent = referenceNotice;
+    tray.appendChild(notice);
+  };
 
   const closeAsk = () => {
     askOff?.(); askOff = null;
@@ -126,6 +157,7 @@ export function mountModelRulesSection(host) {
       tt: (zh, en) => document.documentElement.lang.startsWith('zh') ? zh : en,
       panelClass: 'ask-dock', placeholder: t('modelRules.draftLabel'),
       activeSession: () => fileSession, canSubmit: () => !!askPath,
+      draftReferences: referenceText, clearDraftReferences: clearReferences,
       ensureSession: async () => fileSession,
       ensureBound: s => { s.stateSent = true; sendWs({ type: 'askOpen', file: { absPath: path, name: s.fileName }, mainSessionId: state.activeSessionId || '' }); },
       send: (s, content, attachments) => sendWs({ type: 'askQuestion', sessionId: s.sid, content, mainSessionId: state.activeSessionId || '', ...(attachments?.length ? { attachments } : {}) }),
@@ -136,7 +168,12 @@ export function mountModelRulesSection(host) {
       askFace.dialog.consume(msg, fileSession);
       if (['askEditApplied', 'done'].includes(msg.type)) void refreshStaging();
     });
+    const tray = document.createElement('div');
+    tray.className = 'mr-references';
+    tray.setAttribute('aria-label', t('modelRules.referenceTray'));
+    askFace.dialog.input.parentElement?.before(tray);
     host.querySelector('.mr-ask-host')?.appendChild(askFace.root);
+    renderReferences();
     askFace.open();
     fileSession.stateSent = true;
     sendWs({ type: 'askOpen', file: { absPath: path, name: fileSession.fileName }, mainSessionId: state.activeSessionId || '' });
@@ -202,6 +239,7 @@ export function mountModelRulesSection(host) {
         </div>
       </div>`);
     if (askFace) host.querySelector('.mr-ask-host')?.appendChild(askFace.root);
+    renderReferences();
     if (view === 'source') {
       const wrap = /** @type {HTMLElement|null} */ (host.querySelector('.mr-source-wrap'));
       void createEditor(wrap, { path: 'model-rules-panel.dsl', fileName: 'model-rules.dsl', content: errors.length && staged ? staged.candidate : saved, readOnly: true })
@@ -231,6 +269,13 @@ export function mountModelRulesSection(host) {
       return;
     }
     if (el.dataset.srcLine) {
+      const node = (diagram?.nodes || []).find(n => n.id === el.dataset.nodeId && n.ruleId === el.dataset.ruleId);
+      if (node) {
+        const index = references.findIndex(r => r.nodeId === node.id && r.ruleId === node.ruleId);
+        if (index >= 0) { references.splice(index, 1); referenceNotice = ''; }
+        else if (references.length >= 8) referenceNotice = t('modelRules.referenceLimit');
+        else { references.push({ ruleId: node.ruleId, nodeId: node.id, label: node.label, srcLine: node.srcLine }); referenceNotice = ''; }
+      }
       view = 'source';
       focusLine = Math.max(1, Number(el.dataset.srcLine) || 1);
       render();

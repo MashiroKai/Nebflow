@@ -1,5 +1,7 @@
 .mr-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--ds-space-3); }
 .mr-left, .mr-right { min-width: 0; }
+.mr-references { display: flex; flex-wrap: wrap; gap: var(--ds-space-1); min-width: 0; }
+.mr-reference { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
 .mr-source-wrap { height: 360px; }
 .mr-svg { width: 100%; overflow: visible; }
 .mr-svg-node { cursor: pointer; }
