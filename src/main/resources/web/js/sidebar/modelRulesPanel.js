@@ -239,22 +239,21 @@ export function mountModelRulesSection(host) {
         <div class="mr-cols">
           <section class="mr-left">
             <div class="mr-viewtabs">
-              <button type="button" data-view="diagram" class="${view === 'diagram' ? 'is-on' : ''}">${escapeHtml(t('modelRules.diagram'))}</button>
-              <button type="button" data-view="source" class="${view === 'source' ? 'is-on' : ''}">${escapeHtml(t('modelRules.source'))}</button>
+              <button type="button" class="canvas-button canvas-source-toggle" data-view="${view === 'diagram' ? 'source' : 'diagram'}" title="${escapeHtml(view === 'diagram' ? t('canvas.viewSource') : t('canvas.viewRendered'))}" aria-label="${escapeHtml(view === 'diagram' ? t('canvas.viewSource') : t('canvas.viewRendered'))}">${view === 'diagram' ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>' : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>'}</button>
             </div>
             ${view === 'diagram' ? diagramHtml(diagram) : '<div class="mr-source-wrap"></div>'}
           </section>
           <section class="mr-right">
             <div class="mr-actions">
-              <button type="button" data-act="stage" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.stage'))}</button>
-              <button type="button" data-act="apply" ${staged === null || validating || errors.length ? 'disabled' : ''}>${escapeHtml(t('modelRules.apply'))}</button>
-              <button type="button" data-act="ask" ${!staged || validating ? 'disabled' : ''}>Ask</button>
-              <button type="button" data-act="reject" ${staged === null || validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.reject'))}</button>
-              ${lastAction ? `<button type="button" data-act="retry" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.retry'))}</button>` : ''}
+              <button type="button" class="cfg-btn set-btn" data-act="stage" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.stage'))}</button>
+              <button type="button" class="cfg-btn set-btn" data-act="apply" ${staged === null || validating || errors.length ? 'disabled' : ''}>${escapeHtml(t('modelRules.apply'))}</button>
+              <button type="button" class="cfg-btn set-btn" data-act="ask" ${!staged || validating ? 'disabled' : ''}>Ask</button>
+              <button type="button" class="cfg-btn set-btn" data-act="reject" ${staged === null || validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.reject'))}</button>
+              ${lastAction ? `<button type="button" class="cfg-btn set-btn" data-act="retry" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.retry'))}</button>` : ''}
             </div>
             <div class="mr-status">${escapeHtml(status)}</div>
             <div class="mr-ask-host"></div>
-            ${(staged?.hunks || []).map(h => `<div class="mr-hunk"><span>${escapeHtml(h.id)}</span><button type="button" data-act="accept-hunk" data-hunk="${escapeHtml(h.id)}" ${validating || errors.length ? 'disabled' : ''}>${escapeHtml(t('modelRules.apply'))}</button><button type="button" data-act="reject-hunk" data-hunk="${escapeHtml(h.id)}" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.reject'))}</button></div>`).join('')}
+            ${(staged?.hunks || []).map(h => `<div class="mr-hunk"><span>${escapeHtml(h.id)}</span><button type="button" class="cfg-btn set-btn" data-act="accept-hunk" data-hunk="${escapeHtml(h.id)}" ${validating || errors.length ? 'disabled' : ''}>${escapeHtml(t('modelRules.apply'))}</button><button type="button" class="cfg-btn set-btn" data-act="reject-hunk" data-hunk="${escapeHtml(h.id)}" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.reject'))}</button></div>`).join('')}
             ${errHtml}
             <div class="mr-staging-title">${escapeHtml(t('modelRules.stagedDiff'))}</div>
             ${diffHtml}
