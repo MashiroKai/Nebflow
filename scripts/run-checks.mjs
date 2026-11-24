@@ -112,6 +112,8 @@ export const CHECKS = [
   // 落仓前 S6 打印「接口预留」事实行，落仓后自动接管判据。
   nodeCheck('secondary-composer', 'check-secondary-composer'),
   nodeCheck('chat-ui', 'check-chat-ui'),
+  { name: 'mobile-text-overflow', profiles: ['frontend'], timeoutMs: 120_000,
+    argv: [process.execPath, 'tests/mobile-text-overflow.spec.mjs'] },
   { name: 'chat-ui-computed', profiles: ['frontend'], timeoutMs: 120_000,
     argv: [process.execPath, 'tests/chat-ui-computed.mjs'] },
   { name: 'mobile-canvas-hit-clearance', profiles: ['frontend'], timeoutMs: 120_000,

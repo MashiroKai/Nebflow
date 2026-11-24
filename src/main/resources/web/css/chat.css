@@ -2145,6 +2145,7 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
   align-items: flex-start;
   gap: var(--ds-space-2);
 }
+.error-card > span { min-width: 0; overflow-wrap: anywhere; }
 .error-card .st-ic { width: 14px; height: 14px; margin: var(--ds-space-half) 0 0; flex-shrink: 0; }
 
 /* ---------- Notice Cards (system / stage notifications) ---------- */
