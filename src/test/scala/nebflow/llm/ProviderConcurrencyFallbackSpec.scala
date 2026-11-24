@@ -78,6 +78,17 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
 
   override val munitIOTimeout = 120.seconds
 
+  private def assertRuleInvariants(c: ProviderConcurrency.Counts): Unit =
+    val owners = c.ruleReferences.collect { case (actor, refs) if refs.pin.nonEmpty => actor }.toSet
+    val occupied = c.byProvider.values.toList.flatten
+    val queued = c.waiters.map(_.actorId)
+    assertEquals(occupied.size, owners.size)
+    assertEquals(occupied.toSet, owners)
+    assertEquals(queued.distinct.size, queued.size)
+    assert(queued.forall(actor => c.ruleReferences.get(actor).exists(refs => refs.pin.isEmpty && refs.references.nonEmpty)))
+    assert(queued.forall(actor => !owners.contains(actor)))
+    assertEquals(occupied.distinct.size, occupied.size)
+
   test("rule release hands the occupied slot directly to the FIFO head") {
     cats.effect.testkit.TestControl.executeEmbed(for
       ledger <- ProviderConcurrency.create()
@@ -183,6 +194,8 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       pin <- second.joinWithNever
       finalState <- ledger.ruleSnapshot
     yield
+      assertRuleInvariants(handed._1)
+      assertRuleInvariants(finalState._1)
       assertEquals(handed._1.byProvider, Map("a" -> Set("first")))
       assertEquals(handed._2, List("second"))
       assertEquals(pin.pin.headRef, "a/m1")
@@ -281,6 +294,9 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       _ <- ledger.release(reentrant.token) *> ledger.release(reentrant.token)
       done <- ledger.ruleSnapshot
     yield
+      assertRuleInvariants(queued._1)
+      assertRuleInvariants(held._1)
+      assertRuleInvariants(done._1)
       assertEquals(queued._2, List("waiter"))
       assertEquals(queued._1.ruleReferences("waiter").references.size, 1)
       assertEquals(held._1.byProvider, Map("a" -> Set("waiter")))
