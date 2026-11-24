@@ -212,7 +212,7 @@ final class ProviderConcurrency private (
             ruleReferences = c.ruleReferences - token.actorId,
             waiters = c.waiters.filterNot(_.actorId == token.actorId)
           )
-          counts.set(next) *> refs.signal.complete(Left("cancel")).void *> drainWaiters
+          counts.set(next) *> afterLock("spawn-settled") *> refs.signal.complete(Left("cancel")).void *> drainWaiters
         case _ => IO.unit
     }
   }

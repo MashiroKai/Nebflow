@@ -89,7 +89,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     assert(queued.forall(actor => !owners.contains(actor)))
     assertEquals(occupied.distinct.size, occupied.size)
 
-  private def productionSpawnFixture(system: ActorSystem)(check: (SharedResources, nebflow.core.node.NodeRunner.SpawnParams, ProviderConcurrency) => IO[Unit]): Unit = {
+  private def productionSpawnFixture(system: ActorSystem, ledgerFactory: IO[ProviderConcurrency] = ProviderConcurrency.create())(check: (SharedResources, nebflow.core.node.NodeRunner.SpawnParams, ProviderConcurrency) => IO[Unit]): Unit = {
     val root = os.temp.dir(prefix = "rule-spawn-")
     val previous = PathUtil.dataRoot
     PathUtil.setDataRoot(root)
@@ -98,7 +98,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     val program = Dispatcher.parallel[IO].use { dispatcher =>
       for
         configRef <- IO.ref(capCfg)
-        ledger <- ProviderConcurrency.create()
+        ledger <- ledgerFactory
         rateLimiter <- RateLimiter.create()
         tracker <- nebflow.core.FileChangeTracker.create(os.pwd.toString)
         locks <- nebflow.core.tools.FileLockManager.create
@@ -197,11 +197,12 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
 
   test("production actor terminates before spawn returns without resurrecting its reservation") {
     val observed = Ref.unsafe[IO, Int](0)
+    val settled = Ref.unsafe[IO, Int](0)
     val system = new ActorSystem:
       private val delegate = ActorSystem("early-spawn")
       def localDevice = delegate.localDevice
       def spawn[Msg](behavior: Behavior[Msg], name: String, ttl: Option[FiniteDuration], onTerminate: IO[Unit]): IO[nebflow.actor.ActorRef[Msg]] =
-        delegate.spawn(behavior, name, ttl, observed.update(_ + 1) *> onTerminate).flatMap(ref => delegate.stop(ref).as(ref))
+        delegate.spawn(behavior, name, ttl, observed.update(_ + 1) *> onTerminate).flatMap(ref => delegate.stop(ref) *> onTerminate.as(ref))
       def resolve[Msg](path: String): IO[nebflow.actor.ActorRef[Msg]] = delegate.resolve(path)
       def stop(ref: nebflow.actor.ActorRef[?]) = delegate.stop(ref)
       def stopAll = delegate.stopAll
@@ -210,13 +211,16 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       def unwatch(watcher: ActorPath, target: ActorPath) = delegate.unwatch(watcher, target)
       def deadLetterCount = delegate.deadLetterCount
       def replayWatches = delegate.replayWatches
-    productionSpawnFixture(system) { (resources, params, ledger) =>
+    val factory = ProviderConcurrency.createWithClock(ProviderConcurrency.empty, IO.monotonic, afterLock = name => if name == "spawn-settled" then settled.update(_ + 1) else IO.unit)
+    productionSpawnFixture(system, factory) { (resources, params, ledger) =>
       for
         _ <- resources.spawnAgentActor(system, params)
         count <- observed.get
+        settlements <- settled.get
         state <- ledger.ruleSnapshot
       yield
-        assertEquals(count, 1, "terminal effect must execute exactly once before spawn returns")
+        assertEquals(count, 1, "actor terminal effect must execute once before spawn returns")
+        assertEquals(settlements, 1, "duplicate terminal release and late promotion must settle quota exactly once")
         assert(state._1.byProvider.isEmpty && state._1.ruleReferences.isEmpty, "late promotion must not resurrect a terminated actor reservation")
     }
   }
