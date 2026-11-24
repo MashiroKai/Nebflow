@@ -190,6 +190,24 @@ class PluginMountRequestSpec extends FunSuite:
       assertEquals(audit.invoke(state).asInstanceOf[Vector[String]], (1 to limit).map(i => s"closed-$i").toVector)
       assert(state("closed-0", "new-id", input(), true).isRight)
 
+  test("evicted closed session is rejected by the actual request entry"):
+    val sid = "evicted-entry-session"
+    val ctx = liveContext(sid, "before-close")
+    val tool = SessionPluginGrants.assembleMountRequestTool()
+    assert(tool.call(input(), ctx).unsafeRunSync().isRight)
+    SessionPluginGrants.closeSession(sid)
+    resources.agentRegistry.update(_ - sid).unsafeRunSync()
+    val field = SessionPluginGrants.getClass.getDeclaredFields.find(_.getName.contains("requestState")).get
+    field.setAccessible(true)
+    val state = field.get(SessionPluginGrants)
+    val audit = state.getClass.getDeclaredMethods.find(m => m.getName == "closedAudit" && m.getParameterCount == 0).get
+    audit.setAccessible(true)
+    for i <- 0 until 1024 do SessionPluginGrants.closeSession(s"eviction-filler-$i")
+    assert(!audit.invoke(state).asInstanceOf[Vector[String]].contains(sid))
+    val late = tool.call(input(), ctx.copy(toolCallId = "late")).unsafeRunSync()
+    assert(late.isLeft)
+    assertEquals(SessionPluginGrants.validationRejections(sid, "late"), Vector.empty)
+
   test("request state config parses explicit limit and defaults"):
     assertEquals(SessionPluginGrants.requestStateConfigFrom(Some("3")).maxRejectionsPerSession, 3)
     assertEquals(SessionPluginGrants.requestStateConfigFrom(None).maxRejectionsPerSession, 32)
