@@ -102,6 +102,18 @@ async function boot(browser, { viewport, colorScheme, locale = 'zh-CN', touch = 
   await page.route('**/api/**', (r) => {
     const p = decodeURIComponent(new URL(r.request().url()).pathname);
     if (p === '/api/model-rules/validate') return r.fulfill({ json: { valid: true } });
+    if (p === '/api/model-rules/staging') {
+      sim.staged = { id: 'draft-1', revision: 0, base: sim.source, candidate: r.request().postDataJSON().source, hunks: [{ id: 'h0' }] };
+      return r.fulfill({ json: sim.staged });
+    }
+    if (p === '/api/model-rules/staging/draft-1/resolve') {
+      const action = r.request().postDataJSON();
+      sim.actions = [...(sim.actions || []), action];
+      if (sim.failResolve) { sim.failResolve = false; return r.fulfill({ status: 409, json: { error: 'conflict' } }); }
+      if (action.action === 'accept') sim.source = sim.staged.candidate;
+      sim.staged = null;
+      return r.fulfill({ json: { resolved: true } });
+    }
     if (p === '/api/model-rules/mode') {
       sim.modePuts = (sim.modePuts || 0) + 1;
       if (sim.failMode) return r.fulfill({ status: 500, json: { error: 'save failed' } });
@@ -249,6 +261,18 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
       ok(tag, '节点定位到 Monaco 对应行', await page.evaluate(() => window.monaco.editor.getEditors().some(e => e.getPosition()?.lineNumber === 3 && e.getOption(window.monaco.editor.EditorOption.readOnly))));
       sim.diagram = null;
     }
+    await page.locator('.mr-draft').fill('rule example');
+    await page.locator('[data-act="stage"]').click();
+    await page.locator('[data-act="accept-hunk"]').waitFor();
+    const sourceBefore = sim.source;
+    sim.failResolve = true;
+    await page.locator('[data-act="accept-hunk"]').click();
+    await page.locator('[data-act="retry"]').waitFor();
+    ok(tag, '冲突不改变真源', sim.source === sourceBefore);
+    await page.locator('[data-act="retry"]').click();
+    ok(tag, '重试仅重发该块操作', sim.actions.length === 2 && sim.actions.every(a => a.action === 'accept' && a.hunkId === 'h0'));
+    const expectedConflict = errors.findIndex(e => e.includes('409 (Conflict)'));
+    if (expectedConflict >= 0) errors.splice(expectedConflict, 1);
     await page.locator('.mr-draft').fill('rule example');
     await page.locator('[data-act="stage"]').click();
     await page.locator('[data-act="apply"]').click();

@@ -20,7 +20,8 @@ test('三态与服务商共用分段样式，并且保存使用已校验快照',
   assert.match(model, /button\.className = 'nf-ptab'/);
   assert.match(css, /\.nf-ptab\[aria-checked="true"\]/);
   assert.match(panel, /\/api\/model-rules\/validate/);
-  assert.match(panel, /const candidate = staged/);
+  assert.match(panel, /revision: staged\.revision/);
+  assert.match(panel, /model-rules\/staging/);
   assert.match(panel, /staged === null \|\| validating/);
 });
 

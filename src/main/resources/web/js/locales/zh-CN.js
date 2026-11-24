@@ -1418,6 +1418,8 @@ export default {
   'modelRules.draftLabel': '规则草稿',
   'modelRules.stage': '暂存预览',
   'modelRules.apply': '应用',
+  'modelRules.reject': '拒绝',
+  'modelRules.retry': '重试该操作',
   'modelRules.stagedDiff': '暂存差异（相对已保存）',
   'modelRules.noChanges': '无改动。',
   'modelRules.errLine': '第 {line} 行',

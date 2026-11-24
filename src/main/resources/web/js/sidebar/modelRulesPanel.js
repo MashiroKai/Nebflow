@@ -91,6 +91,7 @@ export function mountModelRulesSection(host) {
   let status = '';
   let draft = '';
   let staged = null;
+  let lastAction = null;
   let validating = false;
   let disposed = false;
   let revision = 0;
@@ -101,14 +102,14 @@ export function mountModelRulesSection(host) {
   const render = () => {
     const generation = ++editorGeneration;
     if (editor) { editor.dispose({ disposeModel: true }); editor = null; }
-    const stagedDiff = lineDiff(saved, staged ?? saved).filter((d) => d.kind !== 'eq');
+    const stagedDiff = lineDiff(saved, staged?.candidate ?? saved).filter((d) => d.kind !== 'eq');
     const diffHtml = stagedDiff.length === 0
       ? `<div class="mr-empty">${escapeHtml(t('modelRules.noChanges'))}</div>`
       : `<pre class="mr-diff">${stagedDiff.map((d) =>
           `<div class="mr-diff-${d.kind}">${d.kind === 'add' ? '+' : '-'} ${escapeHtml(d.text)}</div>`).join('')}</pre>`;
     const errHtml = errors.length
       ? `<ul class="mr-errors">${errors.map((e) =>
-          `<li data-err-line="${e.line}">${escapeHtml(t('modelRules.errLine', { line: e.line }))}：${escapeHtml(e.message)}</li>`).join('')}</ul>`
+          `<li><button type="button" data-error-line="${Number(e.line) || 1}" data-err-line="${Number(e.line) || 1}">${escapeHtml(t('modelRules.errLine', { line: e.line }))}：${escapeHtml(e.message)}</button></li>`).join('')}</ul>`
       : '';
     setHtmlTree(host, `
       <div class="mr-root" data-mode="${mode}">
@@ -126,8 +127,11 @@ export function mountModelRulesSection(host) {
             <div class="mr-actions">
               <button type="button" data-act="stage" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.stage'))}</button>
               <button type="button" data-act="apply" ${staged === null || validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.apply'))}</button>
+              <button type="button" data-act="reject" ${staged === null || validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.reject'))}</button>
+              ${lastAction ? `<button type="button" data-act="retry" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.retry'))}</button>` : ''}
             </div>
             <div class="mr-status">${escapeHtml(status)}</div>
+            ${(staged?.hunks || []).map(h => `<div class="mr-hunk"><span>${escapeHtml(h.id)}</span><button type="button" data-act="accept-hunk" data-hunk="${escapeHtml(h.id)}" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.apply'))}</button><button type="button" data-act="reject-hunk" data-hunk="${escapeHtml(h.id)}" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.reject'))}</button></div>`).join('')}
             ${errHtml}
             <div class="mr-staging-title">${escapeHtml(t('modelRules.stagedDiff'))}</div>
             ${diffHtml}
@@ -156,6 +160,15 @@ export function mountModelRulesSection(host) {
     if (!el || !host.contains(el)) return;
     if (el.dataset.modeSet) return setMode(el.dataset.modeSet);
     if (el.dataset.view) { view = el.dataset.view; return render(); }
+    if (el.dataset.errorLine) {
+      const input = host.querySelector('.mr-draft');
+      const line = Math.max(1, Number(el.dataset.errorLine) || 1);
+      if (input) {
+        const start = input.value.split('\n').slice(0, line - 1).reduce((n, s) => n + s.length + 1, 0);
+        input.focus(); input.setSelectionRange(start, start);
+      }
+      return;
+    }
     if (el.dataset.srcLine) {
       view = 'source';
       focusLine = Math.max(1, Number(el.dataset.srcLine) || 1);
@@ -175,7 +188,15 @@ export function mountModelRulesSection(host) {
       try {
         const r = await api('/api/model-rules/validate', { method: 'POST', body: JSON.stringify({ source: candidate }) });
         if (disposed || requestRevision !== revision) return;
-        if (r.ok) staged = candidate;
+        if (r.ok) {
+          const created = await api('/api/model-rules/staging', { method: 'POST', body: JSON.stringify({ source: candidate }) });
+          if (!created.ok) throw new Error(`HTTP ${created.status}`);
+          const result = await created.json();
+          if (!disposed && requestRevision === revision) {
+            if (result.base !== saved) throw new Error('Source changed during review');
+            staged = result;
+          }
+        }
         else if (r.status === 422) {
           const j = await r.json();
           errors = Array.isArray(j.errors) ? j.errors : [];
@@ -188,8 +209,12 @@ export function mountModelRulesSection(host) {
       }
       return;
     }
-    if (el.dataset.act === 'apply' && staged !== null && !validating) {
-      await apply();
+    if (staged && !validating) {
+      if (el.dataset.act === 'apply') await resolveAction('accept', null);
+      else if (el.dataset.act === 'reject') await resolveAction('reject', null);
+      else if (el.dataset.act === 'accept-hunk') await resolveAction('accept', el.dataset.hunk);
+      else if (el.dataset.act === 'reject-hunk') await resolveAction('reject', el.dataset.hunk);
+      else if (el.dataset.act === 'retry' && lastAction) await resolveAction(lastAction.action, lastAction.hunkId);
     }
   };
 
@@ -220,41 +245,43 @@ export function mountModelRulesSection(host) {
     render();
   };
 
-  const apply = async () => {
-    const candidate = staged;
+  const resolveAction = async (action, hunkId) => {
+    if (!staged) return;
+    const request = { action, revision: staged.revision, hunkId };
+    const id = staged.id;
     validating = true;
+    lastAction = null;
     render();
-    let r;
     try {
-      r = await api('/api/model-rules', { method: 'PUT', body: JSON.stringify({ source: candidate, expectedSource: saved }) });
+      const r = await api(`/api/model-rules/staging/${encodeURIComponent(id)}/resolve`, { method: 'POST', body: JSON.stringify(request) });
+      const result = await r.json().catch(() => ({}));
+      if (disposed) return;
+      if (r.ok) {
+        staged = result.resolved ? null : result;
+        errors = [];
+        if (action === 'accept') {
+          const remaining = staged;
+          await load();
+          staged = remaining;
+          if (remaining) draft = remaining.candidate;
+          emit(host, EVENTS.MODEL_RULES_SAVED);
+        } else if (staged) draft = staged.candidate;
+        else draft = saved;
+        status = t('modelRules.applied');
+      } else if (r.status === 422) {
+        errors = Array.isArray(result.errors) ? result.errors : [];
+        status = t('modelRules.rejected');
+      } else {
+        lastAction = { action, hunkId };
+        status = `${t('modelRules.saveFailed')}: ${result.error || `HTTP ${r.status}`}`;
+      }
     } catch (e) {
-      validating = false;
+      lastAction = { action, hunkId };
       status = `${t('modelRules.saveFailed')}: ${e.message || e}`;
-      render();
-      return;
+    } finally {
+      validating = false;
+      if (!disposed) render();
     }
-    validating = false;
-    if (disposed) return;
-    if (r.ok) {
-      saved = candidate;
-      staged = null;
-      errors = [];
-      status = t('modelRules.applied');
-      await load();
-      emit(host, EVENTS.MODEL_RULES_SAVED);
-      return;
-    }
-    errors = [];
-    if (r.status === 422) {
-      staged = null;
-      const j = await r.json().catch(() => ({}));
-      errors = Array.isArray(j.errors) ? j.errors : [];
-      status = t('modelRules.rejected');
-    } else {
-      if (r.status === 409) staged = null;
-      status = `${t('modelRules.saveFailed')}: HTTP ${r.status}`;
-    }
-    render();
   };
 
   const onInput = (ev) => {
@@ -262,6 +289,7 @@ export function mountModelRulesSection(host) {
     draft = ev.target.value;
     revision++;
     staged = null;
+    lastAction = null;
     validating = false;
     const applyButton = host.querySelector('[data-act="apply"]');
     if (applyButton) applyButton.disabled = true;

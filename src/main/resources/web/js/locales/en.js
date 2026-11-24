@@ -1466,6 +1466,8 @@ export default {
   'modelRules.draftLabel': 'Rule draft',
   'modelRules.stage': 'Stage preview',
   'modelRules.apply': 'Apply',
+  'modelRules.reject': 'Reject',
+  'modelRules.retry': 'Retry action',
   'modelRules.stagedDiff': 'Staged diff (vs saved)',
   'modelRules.noChanges': 'No changes.',
   'modelRules.errLine': 'Line {line}',
