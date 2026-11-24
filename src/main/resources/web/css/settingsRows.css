@@ -6,12 +6,22 @@
 .mr-references { display: flex; flex-wrap: wrap; gap: var(--ds-space-1); min-width: 0; }
 .mr-reference { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
 .mr-source-wrap { height: 360px; position: relative; }
-.mr-source-wrap:has(.canvas-md-scroll) { height: auto; }
+.mr-source-wrap:has(.canvas-md-scroll) { height: auto; overflow: visible; }
+.mr-source-wrap[data-source-mode='1'] { padding-left: calc(var(--cv-size-circle-lg) + var(--ds-space-2)); }
+.mr-source-wrap[data-source-mode='1'] .canvas-monaco-container { padding-bottom: var(--ds-space-4); }
 .mr-source-wrap .canvas-md-scroll { position: static; overflow: visible; }
+.mr-source-wrap > .canvas-source-toggle {
+  position: sticky;
+  display: flex;
+  top: calc(50% - var(--cv-size-circle-lg) / 2);
+  bottom: auto;
+  left: 0;
+  margin-bottom: calc(-1 * var(--cv-size-circle-lg));
+}
 .mr-source-wrap .canvas-md-viewer { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ds-space-3); }
 .mr-source-wrap .mr-diagram-section { min-width: 0; }
 .mr-source-wrap .mr-diagram-section > h3 { margin: 0 0 var(--ds-space-2); }
-.mr-source-wrap .mr-diagram-section:not(:first-child) .nf-figure-open { display: none; }
+.mr-source-wrap .mr-diagram-section .nf-figure-open { display: none; }
 @media (min-width: 769px) {
   .mr-source-wrap .canvas-md-viewer { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

@@ -33,6 +33,18 @@ export function transform(raw, lang, graph) {
     groups.get(group).push(node);
   }
   const quote = text => String(text).replace(/&/g, '#38;').replace(/"/g, '#quot;').replace(/</g, '#60;');
+  // Keep separators attached and pack short tokens together; dots in versions are not breaks.
+  const wrapValue = value => {
+    const parts = String(value).match(/[^/,]+(?:\/|,\s*)?|[,/]\s*/g) || [''];
+    const result = [];
+    let line = '';
+    for (const part of parts) {
+      if (line && (line + part).length > 18) { result.push(line.trim()); line = ''; }
+      line += part;
+    }
+    if (line.trim()) result.push(line.trim());
+    return result;
+  };
   const priorityGroups = new Set(edges.filter(e => e.kind === 'priority').flatMap(e => [e.from.split('.')[0], e.to.split('.')[0]]));
   return [...groups].sort(([a], [b]) => Number(priorityGroups.has(b)) - Number(priorityGroups.has(a))).map(([group, entries]) => {
     const ids = new Set(entries.map(n => n.id));
@@ -40,8 +52,8 @@ export function transform(raw, lang, graph) {
     const keywords = { 'when-time': 'when time', 'when-weekday': 'weekday', level: 'level', slot: 'slot', call: 'call', model: 'model', concurrency: 'concurrency', overflow: 'overflow', unavailable: 'unavailable', freeze: 'freeze', switch: 'switch' };
     for (const node of entries) {
       const keyword = keywords[node.kind] || '';
-      const label = String(node.label).replace(/([/.,])/g, '$1<br/>');
-      lines.push(`  ${mermaidNodeKey(node.id)}["${quote(keyword)}<br/>${label.split('<br/>').map(quote).join('<br/>')}<br/>L${node.srcLine}"]`);
+      const label = wrapValue(node.label).map(quote).join('<br/>');
+      lines.push(`  ${mermaidNodeKey(node.id)}["${quote(keyword)}<br/>${label}<br/>L${node.srcLine}"]`);
     }
     edges.forEach((edge, index) => {
       const from = ids.has(edge.from), to = ids.has(edge.to);

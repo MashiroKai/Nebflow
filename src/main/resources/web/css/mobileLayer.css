@@ -1198,9 +1198,16 @@ body.mobile-layer .mobile-page[data-page='settings'] .mobile-page-body {
   padding-top: 0;
   padding-bottom: 0;
 }
+body.mobile-layer .mobile-page[data-page='settings'] > .mobile-page-header {
+  position: relative;
+  flex: none;
+  height: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+  background: var(--color-bg, #f3f4f6);
+  pointer-events: auto;
+}
 body.mobile-layer .mobile-page[data-page='settings'] #settings-content {
-  padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
-  scroll-padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+  padding-top: var(--ds-space-4);
+  scroll-padding-top: var(--ds-space-4);
 }
 
 /* ── 任务页面板（taskPanel.js 数据/卡渲染同源；浮层几何退役）────────── */
