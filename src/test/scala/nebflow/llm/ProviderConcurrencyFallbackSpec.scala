@@ -310,6 +310,29 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     )
   }
 
+  test("one shared waiter reference times out while the other remains queued") {
+    cats.effect.testkit.TestControl.executeEmbed(for
+      ledger <- ProviderConcurrency.create()
+      candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+      owner <- ledger.acquireRule("owner", "g0", "r", candidates, 10.seconds)
+      firstReady <- cats.effect.Deferred[IO, Unit]
+      secondReady <- cats.effect.Deferred[IO, Unit]
+      first <- ledger.acquireRule("waiter", "g1", "r", candidates, 1.second, firstReady.complete(()).void).attempt.start
+      _ <- firstReady.get
+      second <- ledger.acquireRule("waiter", "g1", "r", candidates, 10.seconds, secondReady.complete(()).void).attempt.start
+      _ <- secondReady.get
+      expired <- first.joinWithNever
+      state <- ledger.ruleSnapshot
+      _ <- ledger.release(owner.token)
+      acquired <- second.joinWithNever
+    yield
+      assert(expired.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]))
+      assertEquals(state._2, List("waiter"))
+      assertEquals(state._1.ruleReferences("waiter").references.size, 1)
+      assertEquals(acquired.map(_.pin.headRef), Right("a/m"))
+    )
+  }
+
   test("both queued references cancel before handoff") {
     cats.effect.testkit.TestControl.executeEmbed(for
       ledger <- ProviderConcurrency.create()
