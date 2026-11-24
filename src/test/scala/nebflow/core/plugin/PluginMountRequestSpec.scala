@@ -40,6 +40,42 @@ class PluginMountRequestSpec extends FunSuite:
       assert(!stopped)
     program.guarantee(system.stopAll).unsafeRunSync()
 
+  test("dual registries require matching live session and actor incarnation"):
+    import nebflow.actor.*
+    import cats.effect.IO
+    val system = ActorSystem("mount-dual-registry-test")
+    val idle = new Behavior[AgentCommand]:
+      def receive(ctx: ActorContext[AgentCommand], msg: AgentCommand): IO[Behavior[AgentCommand]] = IO.pure(this)
+    val resources = nebflow.agent.SharedResources(
+      llm = null, dispatcher = null, sessionStore = null, projectRoot = os.pwd,
+      thinkingConfigRef = null, rateLimiter = null, fileChangeTracker = null,
+      contextWindow = 100000, agentLibrary = null, taskStore = null, historyArchiver = null,
+      fileLockManager = null, sessionModelOverrides = cats.effect.Ref.unsafe(Map.empty[String, nebflow.llm.ModelCandidate]),
+      providerRegistry = null, healthMonitor = null, actorSystem = system,
+      voiceMutedRef = cats.effect.Ref.unsafe(false)
+    )
+    val program = for
+      old <- system.spawn(idle, "same")
+      _ <- resources.agentRegistry.set(Map("dual" -> AgentRecord("dual", old, AgentKind.Flow, "dual")))
+      ctx = context.copy(sessionId = Some("dual"), agentActorRef = Some(old), sharedResources = Some(resources), actorSystem = Some(system))
+      live <- nebflow.core.tools.MountSessionLiveness.isLive(ctx)
+      _ <- resources.agentRegistry.set(Map.empty)
+      noAgent <- nebflow.core.tools.MountSessionLiveness.isLive(ctx)
+      _ <- resources.agentRegistry.set(Map("dual" -> AgentRecord("dual", old, AgentKind.Flow, "dual")))
+      replacement <- system.spawn(idle, "same")
+      staleActor <- nebflow.core.tools.MountSessionLiveness.isLive(ctx)
+      _ <- resources.agentRegistry.set(Map("dual" -> AgentRecord("dual", replacement, AgentKind.Flow, "dual")))
+      staleBinding <- nebflow.core.tools.MountSessionLiveness.isLive(ctx)
+      _ <- system.stop(old)
+      _ <- system.stop(replacement)
+      noActor <- nebflow.core.tools.MountSessionLiveness.isLive(ctx.copy(agentActorRef = Some(replacement)))
+      _ <- resources.agentRegistry.set(Map.empty)
+      neither <- nebflow.core.tools.MountSessionLiveness.isLive(ctx)
+    yield
+      assert(live)
+      assert(!noAgent && !staleActor && !staleBinding && !noActor && !neither)
+    program.guarantee(system.stopAll).unsafeRunSync()
+
   test("repeat returns identical pending result and never grants"):
     val first = call()
     assert(first.isRight)
