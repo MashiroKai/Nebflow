@@ -203,7 +203,7 @@ export function mountModelRulesSection(host) {
       </div>`);
     if (askFace) host.querySelector('.mr-ask-host')?.appendChild(askFace.root);
     if (view === 'source') {
-      const wrap = host.querySelector('.mr-source-wrap');
+      const wrap = /** @type {HTMLElement|null} */ (host.querySelector('.mr-source-wrap'));
       void createEditor(wrap, { path: 'model-rules-panel.dsl', fileName: 'model-rules.dsl', content: errors.length && staged ? staged.candidate : saved, readOnly: true })
         .then((handle) => {
           if (disposed || generation !== editorGeneration) { handle.dispose({ disposeModel: true }); return; }

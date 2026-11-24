@@ -7,7 +7,6 @@
 .mr-svg-node text { fill: var(--ctl-neutral-ink); font: var(--ds-fs-hint) var(--ds-font-ui); }
 .mr-svg-freeze rect { stroke: var(--ds-warn-icon); }
 .mr-svg-edge { fill: none; stroke: var(--color-frame-border); }
-.mr-draft { width: 100%; min-height: 160px; }
 @media (max-width: 700px) { .mr-cols { grid-template-columns: minmax(0, 1fr); } }
 
 /* settingsRows.css — 设置页 iOS 设置行族的**造型唯一标准**

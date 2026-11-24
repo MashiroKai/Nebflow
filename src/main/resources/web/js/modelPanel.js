@@ -35,6 +35,7 @@ import { rootNameParams } from './rootName.js';
 // 控件由两段式按钮改为**一个开关**——开关组件全站单源（toggle.js 的 .nb-toggle），
 // 这里消费 createToggle 的 DOM 形态（组件契约门禁 R5 禁裸 innerHTML，故不取字符串版）。
 import { mountModelRulesSection } from './sidebar/modelRulesPanel.js';
+import { createSegmentedRow, createSegmentedButton } from './sidebar/providerPanel.js';
 
 // ── Shared helpers (model refs + chain display) ────────────
 
@@ -801,15 +802,13 @@ function renderChainSectionDivergedNote(container) {
 function renderSessionModeControl(container) {
   let row = container.querySelector('#model-chain-modes');
   if (!row) {
-    row = document.createElement('div');
+    row = createSegmentedRow();
     row.id = 'model-chain-modes';
-    row.className = 'mp-trimode nf-ptabs';
+    row.classList.add('mp-trimode');
     row.setAttribute('role', 'radiogroup');
     row.setAttribute('aria-label', t('modelRules.modeLabel'));
     for (const mode of ['follow', 'slots', 'rules']) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'nf-ptab';
+      const button = createSegmentedButton();
       button.dataset.ruleMode = mode;
       button.setAttribute('role', 'radio');
       button.textContent = t('modelRules.mode.' + mode);

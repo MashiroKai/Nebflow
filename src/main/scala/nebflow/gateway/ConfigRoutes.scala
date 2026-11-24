@@ -391,7 +391,9 @@ private[gateway] object ConfigRoutes:
           }
         }
 
-      // 隔离验收专用驱动，生产禁开；缺省不注册，返回与不存在相同的 404。
+      // 运维：仅隔离验收实例可设置 STAND_RULES_TEST_MODE=1；生产不得设置。
+      // 此驱动可改写 staging 并广播 ask 帧；验收结束关闭实例并清除该环境变量。
+      // 缺省不注册，返回与不存在相同的 404；端点仍受 withAuth 保护。
       case req @ POST -> Root / "test-model-rules" / "staging" / id / "ask-write"
           if sys.env.get("STAND_RULES_TEST_MODE").contains("1") =>
         withAuth(req) {

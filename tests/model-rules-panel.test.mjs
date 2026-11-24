@@ -16,8 +16,8 @@ test('三态与服务商共用分段样式，并且保存使用已校验快照',
   const model = readFileSync(join(repo, 'src/main/resources/web/js/modelPanel.js'), 'utf8');
   const css = readFileSync(join(repo, 'src/main/resources/web/css/sidebar.css'), 'utf8');
   const panel = readFileSync(join(repo, 'src/main/resources/web/js/sidebar/modelRulesPanel.js'), 'utf8');
-  assert.match(model, /mp-trimode nf-ptabs/);
-  assert.match(model, /button\.className = 'nf-ptab'/);
+  assert.match(model, /createSegmentedRow\(\)/);
+  assert.match(model, /createSegmentedButton\(\)/);
   assert.match(css, /\.nf-ptab\[aria-checked="true"\]/);
   assert.match(panel, /\/api\/model-rules\/validate/);
   assert.match(panel, /revision: staged\.revision/);
