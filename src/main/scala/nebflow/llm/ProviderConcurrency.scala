@@ -163,7 +163,7 @@ final class ProviderConcurrency private (
   private def checkHandoff(admission: ProviderConcurrency.RuleAdmission, pin: PinnedChain): IO[PinnedChain] = mutex.lock.surround {
     counts.get.flatMap { c =>
       c.ruleReferences.get(admission.token.actorId) match
-        case Some(refs) if refs.generation == admission.token.generation && refs.waiterId == admission.token.waiterId && refs.references.contains(admission.token.referenceId) && refs.handedAt.exists(t => !deadlineExpired(t, admission.deadline)) => IO.pure(pin)
+        case Some(refs) if refs.generation == admission.token.generation && refs.waiterId == admission.token.waiterId && refs.references.contains(admission.token.referenceId) && (admission.direct.nonEmpty || refs.handedAt.exists(t => !deadlineExpired(t, admission.deadline))) => IO.pure(pin)
         case _ => IO.raiseError(new java.util.concurrent.TimeoutException("timeout"))
     }
   }

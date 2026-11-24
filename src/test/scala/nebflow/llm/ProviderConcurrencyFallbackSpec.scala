@@ -89,6 +89,25 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     assert(queued.forall(actor => !owners.contains(actor)))
     assertEquals(occupied.distinct.size, occupied.size)
 
+  test("zero timeout succeeds immediately with an empty slot and expires when queued") {
+    cats.effect.testkit.TestControl.executeEmbed(for
+      ledger <- ProviderConcurrency.create()
+      candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+      direct <- ledger.acquireRule("direct", "g0", "r", candidates, Duration.Zero).attempt
+      state <- ledger.ruleSnapshot
+      queued <- ledger.acquireRule("queued", "g1", "r", candidates, Duration.Zero).attempt
+      after <- ledger.ruleSnapshot
+      _ <- direct.fold(_ => IO.unit, result => ledger.release(result.token))
+      finalState <- ledger.ruleSnapshot
+    yield
+      assert(direct.isRight)
+      assert(queued.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]))
+      List(state, after, finalState).foreach(s => assertRuleInvariants(s._1))
+      assertEquals(after._2, Nil)
+      assertEquals(finalState._1.byProvider, Map.empty[String, Set[String]])
+    )
+  }
+
   test("queued cancellation precedes handoff with invariant checks") {
     cats.effect.testkit.TestControl.executeEmbed(for
       ledger <- ProviderConcurrency.create()
