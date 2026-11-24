@@ -180,7 +180,16 @@ final class ProviderConcurrency private (
       else ProviderConcurrency.release(counts, actorId) *> drainWaiters
     }
   }
-  def reconcile(live: Set[String]): IO[Unit] = mutex.lock.surround(ProviderConcurrency.reconcile(counts, live))
+  def reconcile(live: Set[String]): IO[Unit] = mutex.lock.surround {
+    // Registry membership is authoritative for occupied slots only: queued requests
+    // have not spawned an actor yet and must not be removed merely for being absent.
+    counts.get.flatMap { c =>
+      val stale = c.ruleReferences.collect { case (actor, refs) if refs.pin.nonEmpty && !live.contains(actor) => actor }.toSet
+      ProviderConcurrency.reconcile(counts, live) *>
+        counts.update(s => s.copy(ruleOwners = s.ruleOwners -- stale, ruleReferences = s.ruleReferences -- stale)) *>
+        drainWaiters
+    }
+  }
   def snapshot(config: NebflowServiceConfig): IO[Json] = mutex.lock.surround(ProviderConcurrency.snapshot(counts, config))
   def get: IO[ProviderConcurrency.Counts] = mutex.lock.surround(counts.get)
 

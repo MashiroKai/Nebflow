@@ -333,6 +333,29 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     )
   }
 
+  test("reconcile drops dead owners but preserves queued requests and hands off") {
+    cats.effect.testkit.TestControl.executeEmbed(for
+      ledger <- ProviderConcurrency.create()
+      candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+      owner <- ledger.acquireRule("dead", "g0", "r", candidates, 10.seconds)
+      ready <- cats.effect.Deferred[IO, Unit]
+      next <- ledger.acquireRule("waiting", "g1", "r", candidates, 10.seconds, ready.complete(()).void).start
+      _ <- ready.get *> ledger.reconcile(Set.empty)
+      acquired <- next.joinWithNever
+      state <- ledger.ruleSnapshot
+      _ <- ledger.release(owner.token)
+      unchanged <- ledger.ruleSnapshot
+    yield
+      assertEquals(acquired.pin.headRef, "a/m")
+      assertEquals(state._1.byProvider, Map("a" -> Set("waiting")))
+      assertEquals(state._1.ruleOwners, Map("waiting" -> "g1"))
+      assertEquals(state._1.ruleReferences.keySet, Set("waiting"))
+      assertEquals(state._1.ruleReferences("waiting").references.size, 1)
+      assertEquals(state._2, Nil)
+      assertEquals(unchanged._1.byProvider, state._1.byProvider)
+    )
+  }
+
   test("both queued references cancel before handoff") {
     cats.effect.testkit.TestControl.executeEmbed(for
       ledger <- ProviderConcurrency.create()
