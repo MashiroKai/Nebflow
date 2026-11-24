@@ -353,6 +353,70 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       assert(outcome.exists(_.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException])))
   }
 
+  test("same deadline release and timeout lock orders both expire") {
+    def run(releaseFirst: Boolean): IO[Boolean] =
+      for
+        armed <- Ref.of[IO, Boolean](false)
+        locked <- cats.effect.Deferred[IO, Unit]
+        gate <- cats.effect.Deferred[IO, Unit]
+        releaseArrived <- cats.effect.Deferred[IO, Unit]
+        releaseEntered <- cats.effect.Deferred[IO, Unit]
+        timeoutArrived <- cats.effect.Deferred[IO, Unit]
+        timeoutEntered <- cats.effect.Deferred[IO, Unit]
+        output <- cats.effect.Deferred[IO, Boolean]
+        timerGate <- cats.effect.Deferred[IO, Unit]
+        clock = armed.getAndSet(false).flatMap {
+          case true => locked.complete(()).void *> gate.get *> IO.monotonic
+          case false => IO.monotonic
+        }
+        // Each arrival signal directly precedes the corresponding real mutex request.
+        before = (op: String) => op match
+          case "release" => releaseArrived.complete(()).void
+          case "timeout" => timeoutArrived.complete(()).void
+          case _ => IO.unit
+        after = (op: String) => op match
+          case "release" => releaseEntered.complete(()).void
+          case "timeout" => timeoutEntered.complete(()).void
+          case _ => IO.unit
+        control <- cats.effect.testkit.TestControl.execute(for
+          ledger <- ProviderConcurrency.createWithClock(ProviderConcurrency.empty, clock, d => IO.sleep(d) *> timerGate.get, before, after)
+          candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+          owner <- ledger.acquireRule("owner", "g0", "r", candidates, 20.seconds)
+          ready <- cats.effect.Deferred[IO, Unit]
+          waiter <- ledger.acquireRule("waiter", "g1", "r", candidates, 1.second, ready.complete(()).void).attempt.start
+          _ <- ready.get *> armed.set(true)
+          holder <- ledger.acquireRule("holder", "g2", "r", candidates, 20.seconds).start
+          _ <- locked.get
+          trigger <- cats.effect.Deferred[IO, Unit]
+          _ <- trigger.complete(())
+          release <- (if releaseFirst then ledger.release(owner.token) else timeoutArrived.get *> ledger.release(owner.token)).start
+          _ <- (if releaseFirst then releaseArrived.get *> timerGate.complete(()).void else timerGate.complete(()).void)
+          _ <- release.joinWithNever
+          result <- IO.race(waiter.joinWithNever, IO.sleep(2.seconds))
+          _ <- output.complete(result.exists(_.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]))) *> holder.cancel
+        yield ())
+        _ <- control.tick *> control.advanceAndTick(1.second)
+        rSeen <- releaseArrived.tryGet
+        tSeen <- timeoutArrived.tryGet
+        rInside <- releaseEntered.tryGet
+        tInside <- timeoutEntered.tryGet
+        closed <- gate.tryGet
+        _ <- IO { assert(rSeen.nonEmpty); assert(tSeen.nonEmpty); assertEquals(rInside, None); assertEquals(tInside, None); assertEquals(closed, None) }
+        _ <- gate.complete(()) *> control.tick
+        rDone <- releaseEntered.tryGet
+        value <- output.tryGet
+      yield
+        assert(rDone.nonEmpty)
+        assert(value.nonEmpty, "deadline scenario failed to finish within virtual bound")
+        value.getOrElse(false)
+    for
+      first <- run(true)
+      second <- run(false)
+    yield
+      assert(first, "handoff-first must expire at deadline")
+      assertEquals(second, first, "both lock orders must agree")
+  }
+
   test("deadline handoff first expires queued reference and advances next") {
     cats.effect.testkit.TestControl.executeEmbed(for
       timerGate <- cats.effect.Deferred[IO, Unit]

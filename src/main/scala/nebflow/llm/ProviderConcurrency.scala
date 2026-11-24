@@ -125,7 +125,7 @@ final class ProviderConcurrency private (
   }
 
   private[llm] def release(token: ProviderConcurrency.RuleToken): IO[Unit] = beforeLock("release") *> mutex.lock.surround {
-    counts.get.flatMap { c =>
+    afterLock("release") *> counts.get.flatMap { c =>
       c.ruleReferences.get(token.actorId) match
         case Some(refs) if refs.generation == token.generation && refs.waiterId == token.waiterId && refs.references.contains(token.referenceId) =>
           val remaining = refs.references - token.referenceId
