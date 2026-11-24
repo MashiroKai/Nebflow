@@ -54,7 +54,8 @@ end PinnedChain
 
 final class ProviderConcurrency private (
   private val counts: Ref[IO, ProviderConcurrency.Counts],
-  private val mutex: cats.effect.std.Mutex[IO]
+  private val mutex: cats.effect.std.Mutex[IO],
+  private val clock: IO[scala.concurrent.duration.FiniteDuration]
 ):
   def assign(config: NebflowServiceConfig, actorId: String, chain: List[(String, String)]): IO[Option[PinnedChain]] =
     mutex.lock.surround(ProviderConcurrency.assign(counts, config, actorId, chain))
@@ -62,7 +63,7 @@ final class ProviderConcurrency private (
     import ProviderConcurrency.*
     for
       signal <- cats.effect.Deferred[IO, Either[String, PinnedChain]]
-      now <- IO.monotonic
+      now <- clock
       result <- mutex.lock.surround {
         counts.get.flatMap { c =>
           val ref = java.util.UUID.randomUUID()
@@ -102,7 +103,7 @@ final class ProviderConcurrency private (
 
   private def deadlineExpired(now: scala.concurrent.duration.FiniteDuration, deadline: scala.concurrent.duration.FiniteDuration): Boolean = now >= deadline
 
-  private def drainWaiters: IO[Unit] = IO.monotonic.flatMap { now =>
+  private def drainWaiters: IO[Unit] = clock.flatMap { now =>
       def drain: IO[Unit] = counts.get.flatMap { c =>
         c.waiters.headOption match
           case None => IO.unit
@@ -172,7 +173,7 @@ final class ProviderConcurrency private (
       admission.direct match
         case Some(pin) => IO.pure(pin)
         case None =>
-          IO.monotonic.flatMap { now =>
+          clock.flatMap { now =>
             val remaining = (admission.deadline - now).max(scala.concurrent.duration.Duration.Zero)
             poll(IO.race(admission.signal.get, IO.sleep(remaining)))
               .flatMap {
@@ -217,8 +218,9 @@ final class ProviderConcurrency private (
   def get: IO[ProviderConcurrency.Counts] = mutex.lock.surround(counts.get)
 
 object ProviderConcurrency:
-  def create(initial: Counts = empty): IO[ProviderConcurrency] =
-    (Ref.of[IO, Counts](initial), cats.effect.std.Mutex[IO]).mapN(new ProviderConcurrency(_, _))
+  def create(initial: Counts = empty): IO[ProviderConcurrency] = createWithClock(initial, IO.monotonic)
+  private[llm] def createWithClock(initial: Counts, clock: IO[scala.concurrent.duration.FiniteDuration]): IO[ProviderConcurrency] =
+    (Ref.of[IO, Counts](initial), cats.effect.std.Mutex[IO]).mapN(new ProviderConcurrency(_, _, clock))
   def unsafe: ProviderConcurrency =
     create().unsafeRunSync()(using cats.effect.unsafe.implicits.global)
 
