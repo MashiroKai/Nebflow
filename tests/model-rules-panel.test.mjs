@@ -28,6 +28,23 @@ test('节点引用按 ruleId 和 nodeId 添加及再次点击取消', async () =
   assert.deepEqual(toggle(added.references, node), { references: [], limited: false });
 });
 
+test('节点引用上限八张，第九张拒绝且启用可见提示', async () => {
+  const toggle = await loadToggle();
+  let refs = [];
+  for (let i = 0; i < 8; i++) {
+    const result = toggle(refs, { id: `n${i}`, ruleId: 'r', label: `node ${i}`, srcLine: i + 1 });
+    assert.equal(result.limited, false);
+    refs = result.references;
+  }
+  const rejected = toggle(refs, { id: 'n8', ruleId: 'r', label: 'ninth', srcLine: 9 });
+  assert.equal(rejected.limited, true);
+  assert.equal(rejected.references.length, 8);
+  assert.deepEqual(rejected.references, refs);
+  const panel = readFileSync(join(repo, 'src/main/resources/web/js/sidebar/modelRulesPanel.js'), 'utf8');
+  assert.match(panel, /result\.limited \? t\('modelRules\.referenceLimit'\)/);
+  assert.match(panel, /notice\.setAttribute\('role', 'status'\)/);
+});
+
 test('三态与服务商共用分段样式，并且保存使用已校验快照', () => {
   const model = readFileSync(join(repo, 'src/main/resources/web/js/modelPanel.js'), 'utf8');
   const css = readFileSync(join(repo, 'src/main/resources/web/css/sidebar.css'), 'utf8');
