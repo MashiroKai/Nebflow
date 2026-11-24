@@ -88,10 +88,10 @@ final class ProviderConcurrency private (
       }
     yield result
 
-  private[llm] def acquireRule(actorId: String, generation: String, rule: String, candidates: List[ProviderConcurrency.RuleCandidate], timeout: scala.concurrent.duration.FiniteDuration, afterAdmit: IO[Unit] = IO.unit): IO[ProviderConcurrency.RuleAcquired] =
+  private[llm] def acquireRule(actorId: String, generation: String, rule: String, candidates: List[ProviderConcurrency.RuleCandidate], timeout: scala.concurrent.duration.FiniteDuration, afterAdmit: IO[Unit] = IO.unit, afterHandoff: IO[Unit] = IO.unit): IO[ProviderConcurrency.RuleAcquired] =
     IO.uncancelable { poll =>
       admitRule(actorId, generation, rule, candidates, timeout).flatMap { admission =>
-        (afterAdmit *> poll(awaitRule(admission)).map(pin => ProviderConcurrency.RuleAcquired(pin, admission.token)))
+        (afterAdmit *> poll(awaitRule(admission) <* afterHandoff).map(pin => ProviderConcurrency.RuleAcquired(pin, admission.token)))
           .onCancel(release(admission.token))
           .onError { case _ => release(admission.token) }
       }

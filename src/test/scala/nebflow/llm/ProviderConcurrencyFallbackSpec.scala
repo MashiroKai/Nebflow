@@ -120,6 +120,39 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     )
   }
 
+  test("handed off waiter cancellation passes its pin to next waiter") {
+    cats.effect.testkit.TestControl.executeEmbed(for
+      ledger <- ProviderConcurrency.create()
+      candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+      initial <- ledger.ruleSnapshot
+      owner <- ledger.acquireRule("owner", "g0", "r", candidates, 10.seconds)
+      occupied <- ledger.ruleSnapshot
+      firstReady <- cats.effect.Deferred[IO, Unit]
+      handedOff <- cats.effect.Deferred[IO, Unit]
+      hold <- cats.effect.Deferred[IO, Unit]
+      first <- ledger.acquireRule("first", "g1", "r", candidates, 10.seconds, firstReady.complete(()).void, handedOff.complete(()).void *> hold.get).start
+      _ <- firstReady.get
+      firstQueued <- ledger.ruleSnapshot
+      secondReady <- cats.effect.Deferred[IO, Unit]
+      second <- ledger.acquireRule("second", "g2", "r", candidates, 10.seconds, secondReady.complete(()).void).start
+      _ <- secondReady.get
+      bothQueued <- ledger.ruleSnapshot
+      _ <- ledger.release(owner.token) *> handedOff.get
+      handed <- ledger.ruleSnapshot
+      _ <- first.cancel
+      afterCancel <- ledger.ruleSnapshot
+      acquired <- second.joinWithNever
+      _ <- ledger.release(acquired.token)
+      finished <- ledger.ruleSnapshot
+    yield
+      List(initial, occupied, firstQueued, bothQueued, handed, afterCancel, finished).foreach(s => assertRuleInvariants(s._1))
+      assertEquals(handed._1.byProvider, Map("a" -> Set("first")))
+      assertEquals(handed._2, List("second"))
+      assertEquals(afterCancel._1.byProvider, Map("a" -> Set("second")))
+      assertEquals(finished._1.byProvider, Map.empty[String, Set[String]])
+    )
+  }
+
   test("rule release hands the occupied slot directly to the FIFO head") {
     cats.effect.testkit.TestControl.executeEmbed(for
       ledger <- ProviderConcurrency.create()
