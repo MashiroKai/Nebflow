@@ -178,7 +178,14 @@ export function mountModelRulesSection(host) {
     entry.style.setProperty('--mr-ask-width', `${width}px`);
     const height = dock ? Math.min(dock.getBoundingClientRect().height, bounds.bottom - bounds.top - 8) : 84;
     const left = bounds.right - width - 4;
-    const top = Math.max(bounds.top + 4, (bounds.top + bounds.bottom - height) / 2);
+    const content = host.querySelector('.mr-source-wrap').getBoundingClientRect();
+    const visibleTop = Math.max(bounds.top, content.top);
+    const visibleBottom = Math.min(bounds.bottom, content.bottom);
+    const visible = visibleBottom > visibleTop;
+    button.style.visibility = visible ? '' : 'hidden';
+    if (dock) dock.style.visibility = visible ? '' : 'hidden';
+    if (!visible) return;
+    const top = Math.max(bounds.top + 4, Math.min((visibleTop + visibleBottom - height) / 2, bounds.bottom - height - 4));
     const reference = { left, right: left + width, width, top, bottom: top + height };
     const dockPos = placeAskAnchor({ reference: { left: bounds.left, right: left - gap, width: left - gap - bounds.left, top, bottom: top + height }, container: bounds, width, height, gap });
     if (dock) { dock.style.left = `${dockPos.left - origin.left}px`; dock.style.top = `${dockPos.top - origin.top}px`; }
