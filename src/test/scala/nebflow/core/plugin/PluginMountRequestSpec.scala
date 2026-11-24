@@ -18,6 +18,28 @@ class PluginMountRequestSpec extends FunSuite:
   private val context = ToolContext(projectRoot = "/", sessionId = Some("mount-test"), toolCallId = "request-1")
   private def call(in: io.circe.JsonObject = input()) = SessionPluginGrants.assembleMountRequestTool().call(in, context).unsafeRunSync()
 
+  test("actor liveness rejects stopped and replaced incarnations"):
+    import nebflow.actor.*
+    import cats.effect.IO
+    val system = ActorSystem("mount-liveness-test")
+    val idle = new Behavior[AgentCommand]:
+      def receive(ctx: ActorContext[AgentCommand], msg: AgentCommand): IO[Behavior[AgentCommand]] = IO.pure(this)
+    val program = for
+      old <- system.spawn(idle, "same")
+      live <- nebflow.core.tools.MountSessionLiveness.actorIsCurrent(system, old)
+      replacement <- system.spawn(idle, "same")
+      stale <- nebflow.core.tools.MountSessionLiveness.actorIsCurrent(system, old)
+      fresh <- nebflow.core.tools.MountSessionLiveness.actorIsCurrent(system, replacement)
+      _ <- system.stop(old)
+      _ <- system.stop(replacement)
+      stopped <- nebflow.core.tools.MountSessionLiveness.actorIsCurrent(system, replacement)
+    yield
+      assert(live)
+      assert(!stale)
+      assert(fresh)
+      assert(!stopped)
+    program.guarantee(system.stopAll).unsafeRunSync()
+
   test("repeat returns identical pending result and never grants"):
     val first = call()
     assert(first.isRight)

@@ -4,6 +4,21 @@ import cats.effect.IO
 import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
 
+/** Registry lookups are snapshots, not an authorization or atomic settlement. */
+private[nebflow] object MountSessionLiveness:
+  def actorIsCurrent(system: nebflow.actor.ActorSystem, ref: nebflow.actor.ActorRef[nebflow.actor.AgentCommand]): IO[Boolean] =
+    system.resolve[nebflow.actor.AgentCommand](ref.path.toString).map(_ eq ref).handleError(_ => false)
+
+  def isLive(ctx: ToolContext): IO[Boolean] =
+    (ctx.sessionId, ctx.agentActorRef, ctx.sharedResources, ctx.actorSystem) match
+      case (Some(sid), Some(ref), Some(resources), Some(system)) =>
+        resources.agentRegistry.get.flatMap { registry =>
+          if registry.get(sid).exists(record => record.sessionId == sid && (record.ref eq ref)) then
+            actorIsCurrent(system, ref)
+          else IO.pure(false)
+        }.handleError(_ => false)
+      case _ => IO.pure(false)
+
 /** A request is not an approval or a mount. All supplied text is untrusted. */
 final class RequestPluginMountTool private[nebflow] (
   private val sink: nebflow.core.plugin.SessionPluginGrants.MountSink
