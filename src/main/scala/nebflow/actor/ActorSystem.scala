@@ -18,6 +18,8 @@ import scala.concurrent.duration.FiniteDuration
 trait ActorSystem:
   def localDevice: String
   def spawn[Msg](behavior: Behavior[Msg], name: String, ttl: Option[FiniteDuration] = None, onTerminate: IO[Unit] = IO.unit): IO[ActorRef[Msg]]
+  def spawnWithTicket[Msg](behavior: Behavior[Msg], name: String, ttl: Option[FiniteDuration] = None, onTerminate: IO[Unit] = IO.unit): IO[ActorRef[Msg]] =
+    spawn(behavior, name, ttl, onTerminate)
   def resolve[Msg](path: String): IO[ActorRef[Msg]]
   def stop(ref: ActorRef[?]): IO[Unit]
   def stopAll: IO[Unit]
@@ -168,11 +170,18 @@ final class LocalActorSystem(
   private[nebflow] var providerSlotRelease: String => IO[Unit] = _ => IO.unit
   private[actor] var afterSpawnFiberStarted: IO[Unit] = IO.unit
 
-  def spawn[Msg](
+  def spawn[Msg](behavior: Behavior[Msg], name: String, ttl: Option[FiniteDuration], onTerminate: IO[Unit]): IO[ActorRef[Msg]] =
+    spawnCore(behavior, name, ttl, onTerminate, releaseByName = true)
+
+  override def spawnWithTicket[Msg](behavior: Behavior[Msg], name: String, ttl: Option[FiniteDuration], onTerminate: IO[Unit]): IO[ActorRef[Msg]] =
+    spawnCore(behavior, name, ttl, onTerminate, releaseByName = false)
+
+  private def spawnCore[Msg](
     behavior: Behavior[Msg],
     name: String,
     ttl: Option[FiniteDuration],
-    onTerminate: IO[Unit]
+    onTerminate: IO[Unit],
+    releaseByName: Boolean
   ): IO[ActorRef[Msg]] =
     val path = ActorPath(localDevice, name)
     val ctxLog = NebflowLogger.forName(s"nebflow.actor.$name")
@@ -192,7 +201,7 @@ final class LocalActorSystem(
       published <- Deferred[IO, Unit]
       _ <- IO.uncancelable { _ =>
         for
-          fiber <- (published.get *> actorLoop(path, ctx, queue, sysQueue, behaviorRef, ttl, childrenRef)).guarantee(onTerminate).start
+          fiber <- (published.get *> actorLoop(path, ctx, queue, sysQueue, behaviorRef, ttl, childrenRef, releaseByName)).guarantee(onTerminate).start
           _ <- afterSpawnFiberStarted
           _ <- fiberPromise.complete(fiber)
           _ <- registry.update(_.updated(path.toString, RegistryEntry(ref, fiber, sysQueue)))
@@ -202,7 +211,7 @@ final class LocalActorSystem(
     yield ref
     end for
 
-  end spawn
+  end spawnCore
 
   def resolve[Msg](pathStr: String): IO[ActorRef[Msg]] =
     ActorPath.parse(pathStr) match
@@ -347,7 +356,8 @@ final class LocalActorSystem(
     sysQueue: Queue[IO, SystemSignal],
     behaviorRef: Ref[IO, Behavior[Msg]],
     ttl: Option[FiniteDuration],
-    childrenRef: Ref[IO, List[ActorRef[?]]]
+    childrenRef: Ref[IO, List[ActorRef[?]]],
+    releaseByName: Boolean
   ): IO[Unit] =
 
     // Three-way race: message vs system signal vs TTL
@@ -412,9 +422,9 @@ final class LocalActorSystem(
         // provider 并发占坑释放（provider-concurrency 批）：onStop 之后、notifyWatchers
         // 之前——所有退出路径（正常/崩溃/TTL/cancel/stopAll）唯一收尸点。失败只
         // WARN（释放失败不得拖垮收尸链；启动 reconcile + 幂等 release 双兜底）。
-        _ <- providerSlotRelease(path.name).handleErrorWith(e =>
+        _ <- IO.whenA(releaseByName)(providerSlotRelease(path.name).handleErrorWith(e =>
           ctx.log.warn(s"providerSlotRelease failed: ${e.getMessage}").void
-        )
+        ))
         _ <- notifyWatchers(path.toString, ctx.self)
       yield ()
     }

@@ -35,6 +35,36 @@ class ActorSpec extends CatsEffectSuite:
     }
   }
 
+  test("ticketed terminal effect never invokes the legacy name release") {
+    val system = ActorSystem("ticket-release").asInstanceOf[LocalActorSystem]
+    for
+      legacy <- Ref.of[IO, Int](0)
+      ticket <- Ref.of[IO, Int](0)
+      _ = system.providerSlotRelease = _ => legacy.update(_ + 1)
+      ref <- system.spawnWithTicket(Behaviors.receiveMessage[String](_ => IO.pure(Behaviors.stopped)), "same-name", onTerminate = ticket.update(_ + 1))
+      _ <- system.stop(ref)
+      legacyCalls <- legacy.get
+      ticketCalls <- ticket.get
+    yield
+      assertEquals(ticketCalls, 1, "ticket effect runs once")
+      assertEquals(legacyCalls, 0, "ticketed actor must not invoke name release")
+  }
+
+  test("ordinary spawn with an explicit terminal effect retains name release") {
+    val system = ActorSystem("legacy-release").asInstanceOf[LocalActorSystem]
+    for
+      legacy <- Ref.of[IO, Int](0)
+      terminal <- Ref.of[IO, Int](0)
+      _ = system.providerSlotRelease = _ => legacy.update(_ + 1)
+      ref <- system.spawn(Behaviors.receiveMessage[String](_ => IO.pure(Behaviors.stopped)), "legacy", onTerminate = terminal.update(_ + 1))
+      _ <- system.stop(ref)
+      legacyCalls <- legacy.get
+      terminalCalls <- terminal.get
+    yield
+      assertEquals(terminalCalls, 1)
+      assertEquals(legacyCalls, 1, "ordinary explicit terminal effect must retain name release")
+  }
+
   test("optional terminal effect runs once on stop") {
     val system = ActorSystem("test-device")
     for

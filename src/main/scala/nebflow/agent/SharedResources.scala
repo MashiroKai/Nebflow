@@ -790,7 +790,9 @@ case class SharedResources(
       decision <- if p.pinProvider then assignFallbackChain(p.sessionId, p.agentDef, p).map(Some(_)) else IO.pure(None)
       providerChainPin = decision.flatMap(_.pin)
       ref <- {
-        def spawn(onTerminate: IO[Unit]) = system.spawn(
+        def spawn(onTerminate: IO[Unit], ticketed: Boolean) =
+          val create = if ticketed then system.spawnWithTicket[AgentCommand] else system.spawn[AgentCommand]
+          create(
         AgentActor(
           agentDef = p.agentDef,
           resources = this,
@@ -832,14 +834,15 @@ case class SharedResources(
           continueOnSpawn = p.continueOnSpawn
         ),
         actorName,
-        onTerminate = onTerminate
+        None,
+        onTerminate
       )
         decision.flatMap(_.ruleToken) match
-          case None => spawn(IO.unit).onError { case _ => providerConcurrency.release(p.sessionId) }
+          case None => spawn(IO.unit, false).onError { case _ => providerConcurrency.release(p.sessionId) }
           case Some(token) =>
             IO.uncancelable { poll =>
               providerConcurrency.reserveSpawn(token).flatMap { ticket =>
-                poll(spawn(providerConcurrency.releaseSpawn(ticket)))
+                poll(spawn(providerConcurrency.releaseSpawn(ticket), true))
                   .flatMap(ref => providerConcurrency.promoteSpawn(ticket, ref).as(ref))
                   .guaranteeCase {
                     case cats.effect.kernel.Outcome.Succeeded(_) => IO.unit
