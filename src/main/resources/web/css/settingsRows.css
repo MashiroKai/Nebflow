@@ -1,5 +1,7 @@
 @media (min-width: 769px) {
   #settings-modal:has(.mr-root) { width: 800px; max-height: 75vh; }
+  #settings-modal:has(.mr-root) .settings-modal-header { background: var(--ds-surface); position: relative; z-index: 2; }
+  #settings-modal:has(.mr-root) #settings-content { scroll-padding-block: var(--ds-space-4); }
 }
 .mr-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ds-space-3); }
 .mr-left, .mr-right { min-width: 0; }
