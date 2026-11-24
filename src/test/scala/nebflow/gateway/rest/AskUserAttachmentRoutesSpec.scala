@@ -87,7 +87,23 @@ class AskUserAttachmentRoutesSpec extends CatsEffectSuite:
         firstJson <- first.get.as[Json]
         second <- api(makeRequest("second.jpg", "second").addCookie(GatewaySessionStore.CookieName, accountB.sessionId)).value
         secondJson <- second.get.as[Json]
+        rawName = "截屏 11.24.jpg"
+        rawMultipart = s"--browser-boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$rawName\"\r\nContent-Type: image/jpeg\r\n\r\nbrowser-bytes\r\n--browser-boundary--\r\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)
+        rawRequest = Request[IO](Method.POST, Uri.unsafeFromString(s"/askuser/attachments?requestId=$RID"))
+          .withBodyStream(fs2.Stream.emits(rawMultipart).covary[IO])
+          .putHeaders(Header.Raw(org.typelevel.ci.CIString("Content-Type"), "multipart/form-data; boundary=browser-boundary"))
+          .addCookie(GatewaySessionStore.CookieName, accountA.sessionId)
+        rawResponse <- api(rawRequest).value
+        _ = assertEquals(rawResponse.get.status, Status.Ok)
+        rawJson <- rawResponse.get.as[Json]
         store = OwnerStore.forDataRoot(tmp.toNIO)
+        rawPath = os.Path(rawJson.hcursor.get[String]("path").toOption.get)
+        rawOwner <- store.resolveResource("attachment", s"chat-uuid/ask-$RID/${rawPath.last}")
+        _ = assertEquals(rawJson.hcursor.get[String]("name").toOption, Some(rawName))
+        _ = assertEquals(rawOwner, Some("account-A"))
+        _ = assert(ResourceKey.from(rawPath.last).isRight)
+        _ = assert(rawPath.last.matches("[0-9]+-[0-9a-f]{64}"))
+        _ = assertEquals(os.read(rawPath), "browser-bytes")
         firstPath = os.Path(firstJson.hcursor.get[String]("path").toOption.get)
         secondPath = os.Path(secondJson.hcursor.get[String]("path").toOption.get)
         firstOwner <- store.resolveResource("attachment", s"chat-uuid/ask-$RID/${firstPath.last}")
