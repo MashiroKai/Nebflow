@@ -45,6 +45,18 @@ test('节点引用上限八张，第九张拒绝且启用可见提示', async ()
   assert.match(panel, /notice\.setAttribute\('role', 'status'\)/);
 });
 
+test('上方空间不足且下方足够时对话框下翻，其他情况保持原位', () => {
+  const panel = readFileSync(join(repo, 'src/main/resources/web/js/sidebar/modelRulesPanel.js'), 'utf8');
+  const match = panel.match(/const clampInside = [^\n]+\n    const top = [^\n]+/);
+  assert.ok(match);
+  const place = new Function('y', 'gap', 'height', 'bounds', 'size', `${match[0]}; return top;`);
+  const bounds = { top: 166, bottom: 699 };
+  assert.equal(place(194, 16, 84, bounds, { height: 40 }), 250);
+  assert.equal(place(413, 16, 84, bounds, { height: 40 }), 313);
+  assert.equal(place(631, 16, 84, bounds, { height: 40 }), 531);
+  assert.equal(place(194, 16, 500, bounds, { height: 40 }), 170);
+});
+
 test('三态与服务商共用分段样式，并且保存使用已校验快照', () => {
   const model = readFileSync(join(repo, 'src/main/resources/web/js/modelPanel.js'), 'utf8');
   const css = readFileSync(join(repo, 'src/main/resources/web/css/sidebar.css'), 'utf8');

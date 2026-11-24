@@ -192,7 +192,7 @@ export function mountModelRulesSection(host) {
     entry.style.setProperty('--mr-ask-width', `${width}px`);
     const height = dock ? Math.min(dock.getBoundingClientRect().height, bounds.bottom - bounds.top - 8) : 84;
     const clampInside = (value, min, max) => Math.max(Math.ceil(min), Math.min(Math.round(value), Math.floor(max)));
-    const top = clampInside(y - gap - height, bounds.top + 4, bounds.bottom - height - 4);
+    const top = clampInside(y - gap - height < bounds.top + 4 && y + size.height + gap + height <= bounds.bottom - 4 ? y + size.height + gap : y - gap - height, bounds.top + 4, bounds.bottom - height - 4);
     const left = clampInside(x + size.width - width, bounds.left + 12, bounds.right - width - 12);
     if (dock && !mobile) { dock.style.left = `${left - origin.left}px`; dock.style.top = `${top - origin.top}px`; }
   };
