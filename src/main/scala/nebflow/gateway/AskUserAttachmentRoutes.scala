@@ -222,7 +222,7 @@ private[gateway] object AskUserAttachmentRoutes:
                       forbidden("ASKUSER_ATTACH_SECRET_CARD", "secret questions never accept attachments (fail-closed)")
                     case Some(gate) =>
                       access.ownsSession(gate.rootSessionId).flatMap {
-                        case false => Forbidden("Ask session owner is unknown or mismatched")
+                        case false => forbidden("ASKUSER_ATTACH_OWNER_DENIED", "Ask session owner is unknown or mismatched")
                         case true =>
                           val declared = req.contentLength.getOrElse(0L)
                           if declared > MaxBytes then tooLarge(declared)

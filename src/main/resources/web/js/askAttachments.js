@@ -326,10 +326,10 @@ function upload(c, item) {
       markDoneSub(c, item);
       c.onChange();
     } else {
-      fail();
+      fail(body && body.error);
     }
   };
-  function fail() {
+  function fail(code) {
     if (item.xhr !== xhr) return;
     item.status = 'failed';
     // 输入框错误态极简批（2026-10-31 作者令「极简简约朴素」口径，10-29
@@ -352,7 +352,17 @@ function upload(c, item) {
         '<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/>' +
         '<line x1="12" y1="16" x2="12.01" y2="16"/></svg>';
       const errSpan = document.createElement('span');
-      errSpan.textContent = t('askUser.attachUploadFailed');
+      const reasonKeys = {
+        ASKUSER_ATTACH_OWNER_DENIED: 'askUser.attachOwnerDenied',
+        ASKUSER_CARD_NOT_LIVE: 'askUser.attachCardClosed',
+        ASKUSER_ATTACH_SECRET_CARD: 'askUser.attachNotAllowed',
+        ASKUSER_ATTACH_TOO_MANY: 'askUser.attachLimitReached',
+        ASKUSER_ATTACH_TOO_LARGE: 'askUser.attachFileTooLarge',
+        ASKUSER_ATTACH_BUSY: 'askUser.attachBusy',
+        ASKUSER_ATTACH_IO: 'askUser.attachServerError',
+        Unauthorized: 'askUser.attachAuthRequired',
+      };
+      errSpan.textContent = t(reasonKeys[code] || 'askUser.attachUploadFailed');
       errSpan.style.cssText = 'color:var(--status-word,inherit);';
       const retry = document.createElement('button');
       retry.type = 'button';
