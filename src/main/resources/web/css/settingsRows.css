@@ -45,6 +45,8 @@
 .mr-svg-edge { fill: none; stroke: rgb(var(--sapphire)); stroke-width: 1.5; }
 @media (prefers-color-scheme: dark) { .mr-svg-node rect { fill: rgb(var(--sapphire) / 0.32); } }
 .mr-viewtabs, .mr-actions, .mr-hunk { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); }
+.mr-ask-entry { display: inline-flex; align-items: center; }
+.mr-ask-entry .mr-ask-fab { position: static; transform: none; }
 .mr-viewtabs .canvas-source-toggle { position: static; flex: none; }
 .mr-right { display: grid; gap: var(--ds-space-2); color: var(--color-text); }
 .mr-staging-title { font-size: var(--ds-fs-title); }

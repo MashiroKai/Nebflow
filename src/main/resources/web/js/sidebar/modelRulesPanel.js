@@ -13,6 +13,7 @@ import { getAuthToken } from './../neblink.js';
 import { emit, EVENTS } from './../events.js';
 import { setHtmlTree } from './../dom.js';
 import { createAskPanel } from './../askPanel.js';
+import { createAskFab } from './../askFab.js';
 import { sendWs, addAskFrameSink } from './../ws.js';
 import state from './../state.js';
 
@@ -243,7 +244,7 @@ export function mountModelRulesSection(host) {
             <div class="mr-actions">
               <button type="button" class="cfg-btn set-btn" data-act="stage" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.stage'))}</button>
               <button type="button" class="cfg-btn set-btn" data-act="apply" ${staged === null || validating || errors.length ? 'disabled' : ''}>${escapeHtml(t('modelRules.apply'))}</button>
-              <button type="button" class="cfg-btn set-btn" data-act="ask" ${!staged || validating ? 'disabled' : ''}>Ask</button>
+              <span class="mr-ask-entry"></span>
               <button type="button" class="cfg-btn set-btn" data-act="reject" ${staged === null || validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.reject'))}</button>
               ${lastAction ? `<button type="button" class="cfg-btn set-btn" data-act="retry" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.retry'))}</button>` : ''}
             </div>
@@ -256,6 +257,10 @@ export function mountModelRulesSection(host) {
           </section>
         </div>
       </div>`);
+    const askButton = createAskFab({ title: 'Ask', label: 'Ask', className: 'mr-ask-fab' });
+    askButton.dataset.act = 'ask';
+    askButton.disabled = !staged || validating;
+    host.querySelector('.mr-ask-entry')?.appendChild(askButton);
     if (askFace) host.querySelector('.mr-ask-host')?.appendChild(askFace.root);
     renderReferences();
     const wrap = /** @type {HTMLElement} */ (host.querySelector('.mr-source-wrap'));
