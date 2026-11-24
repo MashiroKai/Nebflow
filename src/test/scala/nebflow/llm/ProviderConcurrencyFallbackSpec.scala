@@ -186,6 +186,46 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     )
   }
 
+  test("mutex contention black-box witness") {
+    for
+      entered <- cats.effect.Deferred[IO, Unit]
+      release <- cats.effect.Deferred[IO, Unit]
+      started <- cats.effect.Deferred[IO, Unit]
+      probeStarted <- cats.effect.Deferred[IO, Unit]
+      waiterDone <- cats.effect.Deferred[IO, Unit]
+      probeDone <- cats.effect.Deferred[IO, Unit]
+      control <- cats.effect.testkit.TestControl.execute(for
+        mutex <- cats.effect.std.Mutex[IO]
+        holder <- mutex.lock.surround(entered.complete(()).void *> release.get).start
+        _ <- entered.get
+        // After the start signal the only possible suspension is this mutex lock.
+        waiter <- (started.complete(()).void *> mutex.lock.surround(IO.unit)).guarantee(waiterDone.complete(()).void).start
+        probe <- (probeStarted.complete(()).void *> mutex.lock.surround(IO.unit)).guarantee(probeDone.complete(()).void).start
+        _ <- holder.joinWithNever *> waiter.joinWithNever *> probe.joinWithNever
+      yield ())
+      _ <- control.tick
+      holderEntered <- entered.tryGet
+      waiterStarted <- started.tryGet
+      probeHasStarted <- probeStarted.tryGet
+      waiterBefore <- waiterDone.tryGet
+      probeBefore <- probeDone.tryGet
+      _ <- IO {
+        assert(holderEntered.nonEmpty)
+        assert(waiterStarted.nonEmpty)
+        assert(probeHasStarted.nonEmpty)
+        assertEquals(waiterBefore, None)
+        assertEquals(probeBefore, None)
+      }
+      _ <- release.complete(()) *> control.tick
+      waiterAfter <- waiterDone.tryGet
+      probeAfter <- probeDone.tryGet
+      outcome <- control.results
+    yield
+      assert(waiterAfter.nonEmpty)
+      assert(probeAfter.nonEmpty)
+      assert(outcome.nonEmpty)
+  }
+
   test("deadline handoff first expires queued reference and advances next") {
     cats.effect.testkit.TestControl.executeEmbed(for
       timerGate <- cats.effect.Deferred[IO, Unit]
