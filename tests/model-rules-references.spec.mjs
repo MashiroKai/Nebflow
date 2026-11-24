@@ -159,6 +159,18 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 375, height: 812 
   });
 }
 
+test('clicking a node locates its source line in read-only Monaco', async ({ page }) => {
+  const source = 'first line\nsecond line\nthird line';
+  await page.route('**/api/**', route => route.fulfill({ json: { source, mode: 'rules', diagram: { nodes: [{ id: 'n', ruleId: 'r', label: 'Third', srcLine: 3, kind: 'priority' }], edges: [] } } }));
+  await page.goto(base + '/fixture');
+  await page.locator('[data-node-id="n"]').click();
+  await expect(page.locator('.monaco-editor')).toBeVisible({ timeout: 20000 });
+  await expect.poll(() => page.evaluate(() => {
+    const editor = window.monaco?.editor?.getEditors?.()[0];
+    return editor && { line: editor.getPosition()?.lineNumber, readOnly: editor.getOption(window.monaco.editor.EditorOption.readOnly) };
+  }), { timeout: 20000 }).toEqual({ line: 3, readOnly: true });
+});
+
 test('real browser toggle helper preserves identity and limit', async ({ page }) => {
   await page.goto(base + '/js/locales/en.js');
   const result = await page.evaluate(async () => {
