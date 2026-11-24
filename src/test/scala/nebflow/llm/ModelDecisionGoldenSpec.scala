@@ -75,9 +75,9 @@ class ModelDecisionGoldenSpec extends CatsEffectSuite:
     cats.effect.testkit.TestControl.executeEmbed(for
       r <- reg
       counts <- ProviderConcurrency.create()
-      result <- ModelDecision.spawnPin(r, counts, "empty", "agent", base, Some(ctx), generation = "g", loadedRules = Some(loaded)).attempt.timeout(1.second)
+      result <- IO.race(ModelDecision.spawnPin(r, counts, "empty", "agent", base, Some(ctx), generation = "g", loadedRules = Some(loaded)).attempt, IO.sleep(1.second))
       state <- counts.ruleSnapshot
-      _ = assert(result.swap.toOption.exists(_.isInstanceOf[ModelDecision.RuleDispatchRejected]), s"expected RuleDispatchRejected, got $result")
+      _ = assert(result.fold(_.swap.toOption.exists(_.isInstanceOf[ModelDecision.RuleDispatchRejected]), _ => false), s"expected RuleDispatchRejected, got timeout or $result")
       _ = assertEquals(state._2, Nil)
     yield ())
   }
@@ -92,14 +92,16 @@ class ModelDecisionGoldenSpec extends CatsEffectSuite:
       control <- cats.effect.testkit.TestControl.execute(for
         first <- ModelDecision.spawnPin(r, counts, "owner", "agent", base, Some(ctx), generation = "g1", loadedRules = Some(loaded))
         second <- ModelDecision.spawnPin(r, counts, "waiter", "agent", base, Some(ctx), generation = "g2", loadedRules = Some(loaded)).attempt.start
-        _ <- IO.cede
-        state <- counts.ruleSnapshot
-        _ = assertEquals(state._2, List("waiter"))
         result <- second.joinWithNever
-        _ = assert(result.isLeft, "full waiter must reject after timeout")
+        _ = assert(result.swap.toOption.exists(_.isInstanceOf[ModelDecision.RuleDispatchRejected]), s"full waiter must reject with RuleDispatchRejected: $result")
         _ <- first.ruleToken.traverse_(counts.release)
+        state <- counts.ruleSnapshot
+        _ = assert(state._1.byProvider.isEmpty && state._2.isEmpty, s"ledger not clean: $state")
       yield ())
-      _ <- control.tick *> control.advanceAndTick(5.seconds)
+      _ <- control.tick
+      queued <- counts.ruleSnapshot
+      _ = assertEquals(queued._2, List("waiter"))
+      _ <- control.advanceAndTick(5.seconds)
       result <- control.results
     yield assert(result.exists(_.isSuccess), s"queue timeout scenario failed: $result")
   }

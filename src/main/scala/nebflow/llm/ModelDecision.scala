@@ -298,8 +298,22 @@ object ModelDecision:
               ruleCandidates = candidates.map { case (provider, model) =>
                 ProviderConcurrency.RuleCandidate(provider, model, providers.get(provider).flatMap(ProviderConcurrency.capOf))
               }
-              acquired <- counts.acquireRule(actorId, generation, result.matched.mkString(","), ruleCandidates,
-                scala.concurrent.duration.DurationInt(result.queueSeconds).seconds)
+              rejection = counts.get.map { snapshot =>
+                val details = refs.map { ref =>
+                  val id = ref.takeWhile(_ != '/')
+                  val count = snapshot.byProvider.getOrElse(id, Set.empty).size
+                  val cap = providers.get(id).flatMap(_.maxConcurrentActors).fold("unlimited")(_.toString)
+                  s"$ref in-use=$count cap=$cap"
+                }.mkString(", ")
+                RuleDispatchRejected(result.matched, details)
+              }
+              acquired <- if ruleCandidates.isEmpty then rejection.flatMap(IO.raiseError)
+                else counts.acquireRule(actorId, generation, result.matched.mkString(","), ruleCandidates,
+                  scala.concurrent.duration.DurationInt(result.queueSeconds).seconds)
+                  .handleErrorWith {
+                    case _: java.util.concurrent.TimeoutException => rejection.flatMap(IO.raiseError)
+                    case error => IO.raiseError(error)
+                  }
             yield (Some(acquired.pin), Some(acquired.token))
         (pin, token) = allocation
         reason = if chain.isEmpty then "empty-chain" else "all-full"
