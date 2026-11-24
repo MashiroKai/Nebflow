@@ -55,7 +55,8 @@ end PinnedChain
 final class ProviderConcurrency private (
   private val counts: Ref[IO, ProviderConcurrency.Counts],
   private val mutex: cats.effect.std.Mutex[IO],
-  private val clock: IO[scala.concurrent.duration.FiniteDuration]
+  private val clock: IO[scala.concurrent.duration.FiniteDuration],
+  private val sleep: scala.concurrent.duration.FiniteDuration => IO[Unit]
 ):
   def assign(config: NebflowServiceConfig, actorId: String, chain: List[(String, String)]): IO[Option[PinnedChain]] =
     mutex.lock.surround(ProviderConcurrency.assign(counts, config, actorId, chain))
@@ -141,9 +142,11 @@ final class ProviderConcurrency private (
     }
   }
 
-  private def resolveTimeout(admission: ProviderConcurrency.RuleAdmission): IO[Either[String, PinnedChain]] =
+  private def resolveTimeout(admission: ProviderConcurrency.RuleAdmission): IO[Option[Either[String, PinnedChain]]] =
     mutex.lock.surround {
-      counts.get.flatMap { c =>
+      clock.flatMap { now =>
+      if !deadlineExpired(now, admission.deadline) then IO.pure(None)
+      else counts.get.flatMap { c =>
         c.ruleReferences.get(admission.token.actorId) match
           case Some(refs) if refs.waiterId == admission.token.waiterId && refs.generation == admission.token.generation && refs.references.contains(admission.token.referenceId) =>
             refs.pin match
@@ -157,6 +160,7 @@ final class ProviderConcurrency private (
                   counts.set(c.copy(waiters = c.waiters.filterNot(_.actorId == actorId), ruleReferences = c.ruleReferences - actorId)) *>
                     refs.signal.complete(Left("timeout")).void *> drainWaiters.as(Left("timeout"))
           case _ => IO.pure(Left("timeout"))
+      }.map(Some(_))
       }
     }
 
@@ -175,13 +179,14 @@ final class ProviderConcurrency private (
         case None =>
           clock.flatMap { now =>
             val remaining = (admission.deadline - now).max(scala.concurrent.duration.Duration.Zero)
-            poll(IO.race(admission.signal.get, IO.sleep(remaining)))
+            poll(IO.race(admission.signal.get, sleep(remaining)))
               .flatMap {
                 case Left(Right(pin)) => IO.pure(pin)
                 case Left(Left(reason)) => IO.raiseError(new java.util.concurrent.TimeoutException(reason))
                 case Right(_) => resolveTimeout(admission).flatMap {
-                  case Right(pin) => IO.pure(pin)
-                  case Left(reason) => IO.raiseError(new java.util.concurrent.TimeoutException(reason))
+                  case Some(Right(pin)) => IO.pure(pin)
+                  case Some(Left(reason)) => IO.raiseError(new java.util.concurrent.TimeoutException(reason))
+                  case None => awaitRule(admission)
                 }
               }
           }
@@ -219,8 +224,8 @@ final class ProviderConcurrency private (
 
 object ProviderConcurrency:
   def create(initial: Counts = empty): IO[ProviderConcurrency] = createWithClock(initial, IO.monotonic)
-  private[llm] def createWithClock(initial: Counts, clock: IO[scala.concurrent.duration.FiniteDuration]): IO[ProviderConcurrency] =
-    (Ref.of[IO, Counts](initial), cats.effect.std.Mutex[IO]).mapN(new ProviderConcurrency(_, _, clock))
+  private[llm] def createWithClock(initial: Counts, clock: IO[scala.concurrent.duration.FiniteDuration], sleep: scala.concurrent.duration.FiniteDuration => IO[Unit] = IO.sleep): IO[ProviderConcurrency] =
+    (Ref.of[IO, Counts](initial), cats.effect.std.Mutex[IO]).mapN(new ProviderConcurrency(_, _, clock, sleep))
   def unsafe: ProviderConcurrency =
     create().unsafeRunSync()(using cats.effect.unsafe.implicits.global)
 

@@ -131,6 +131,35 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     )
   }
 
+  test("early timer wake rechecks clock and sleeps only remaining duration") {
+    cats.effect.testkit.TestControl.executeEmbed(for
+      recorded <- cats.effect.Ref.of[IO, Vector[scala.concurrent.duration.FiniteDuration]](Vector.empty)
+      awake <- cats.effect.Deferred[IO, Unit]
+      early <- cats.effect.Deferred[IO, Unit]
+      secondSleep <- cats.effect.Deferred[IO, Unit]
+      timer = (duration: scala.concurrent.duration.FiniteDuration) => recorded.modify(xs => (xs :+ duration, xs.isEmpty)).flatMap {
+        case true => awake.complete(()).void *> early.get
+        case false => secondSleep.complete(()).void *> IO.sleep(duration)
+      }
+      ledger <- ProviderConcurrency.createWithClock(ProviderConcurrency.empty, IO.monotonic, timer)
+      candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+      owner <- ledger.acquireRule("owner", "g0", "r", candidates, 20.seconds)
+      ready <- cats.effect.Deferred[IO, Unit]
+      waiter <- ledger.acquireRule("waiter", "g1", "r", candidates, 10.seconds, ready.complete(()).void).attempt.start
+      _ <- ready.get *> awake.get *> IO.sleep(3.seconds) *> early.complete(())
+      event <- IO.race(secondSleep.get, waiter.joinWithNever)
+      waits <- recorded.get
+      state <- ledger.ruleSnapshot
+      _ <- ledger.release(owner.token)
+      result <- waiter.joinWithNever
+    yield
+      assert(event.isLeft, "early timer wake must not time out before the deadline")
+      assertEquals(waits, Vector(10.seconds, 7.seconds))
+      assertEquals(state._2, List("waiter"))
+      assert(result.isRight)
+    )
+  }
+
   test("queued cancellation precedes handoff with invariant checks") {
     cats.effect.testkit.TestControl.executeEmbed(for
       ledger <- ProviderConcurrency.create()
