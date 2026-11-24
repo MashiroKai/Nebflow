@@ -668,7 +668,7 @@ html[data-theme="light"] {
 .canvas-source-toggle,
 .canvas-ref-select,
 .canvas-find-toggle,
-.ask-fab,
+:is(.ask-fab, .ask-fab-base),
 #deck-fab,
 #canvas-head-close,
 .g2-fab {
@@ -687,7 +687,7 @@ html[data-theme="light"] {
   .canvas-source-toggle:hover,
   .canvas-ref-select:hover,
   .canvas-find-toggle:hover,
-  .ask-fab:hover,
+  :is(.ask-fab, .ask-fab-base):hover,
   #deck-fab:hover,
   #canvas-head-close:hover,
   .g2-fab:hover {
@@ -701,7 +701,7 @@ html[data-theme="light"] {
 .canvas-source-toggle:active,
 .canvas-ref-select:active,
 .canvas-find-toggle:active,
-.ask-fab:active,
+:is(.ask-fab, .ask-fab-base):active,
 #deck-fab:active,
 #canvas-head-close:active,
 .g2-fab:active {
@@ -721,7 +721,7 @@ html[data-theme="light"] {
 .canvas-source-toggle:disabled,
 .canvas-ref-select:disabled,
 .canvas-find-toggle:disabled,
-.ask-fab:disabled,
+:is(.ask-fab, .ask-fab-base):disabled,
 #deck-fab:disabled,
 #canvas-head-close:disabled,
 .g2-fab:disabled {
@@ -732,7 +732,7 @@ html[data-theme="light"] {
   .canvas-source-toggle:disabled:hover,
   .canvas-ref-select:disabled:hover,
   .canvas-find-toggle:disabled:hover,
-  .ask-fab:disabled:hover,
+  :is(.ask-fab, .ask-fab-base):disabled:hover,
   #deck-fab:disabled:hover,
   #canvas-head-close:disabled:hover,
   .g2-fab:disabled:hover {
@@ -746,7 +746,7 @@ html[data-theme="light"] {
 .canvas-source-toggle:focus-visible,
 .canvas-ref-select:focus-visible,
 .canvas-find-toggle:focus-visible,
-.ask-fab:focus-visible,
+:is(.ask-fab, .ask-fab-base):focus-visible,
 #deck-fab:focus-visible,
 #canvas-head-close:focus-visible,
 .g2-fab:focus-visible {
@@ -795,7 +795,7 @@ html[data-theme="light"] {
 .canvas-button.canvas-source-toggle,
 .canvas-button.canvas-ref-select,
 .canvas-button.canvas-find-toggle,
-.canvas-button.ask-fab,
+.canvas-button:is(.ask-fab, .ask-fab-base),
 .canvas-button.g2-fab,
 .canvas-button.canvas-pop-btn,
 .canvas-button.canvas-refback-btn,
@@ -985,7 +985,7 @@ body.mobile-layer .g2-pill {
 body.mobile-layer .canvas-source-toggle,
 body.mobile-layer .canvas-ref-select,
 body.mobile-layer .canvas-find-toggle,
-body.mobile-layer .ask-fab,
+body.mobile-layer :is(.ask-fab, .ask-fab-base),
 body.mobile-layer .g2-fab {
   transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1),
     background-color 0.18s ease;
@@ -993,7 +993,7 @@ body.mobile-layer .g2-fab {
 body.mobile-layer .canvas-source-toggle:active,
 body.mobile-layer .canvas-ref-select:active,
 body.mobile-layer .canvas-find-toggle:active,
-body.mobile-layer .ask-fab:active,
+body.mobile-layer :is(.ask-fab, .ask-fab-base):active,
 body.mobile-layer .g2-fab:active {
   transform: scale(0.88);
 }
@@ -1001,7 +1001,7 @@ body.mobile-layer .g2-fab:active {
   body.mobile-layer .canvas-source-toggle:active,
   body.mobile-layer .canvas-ref-select:active,
   body.mobile-layer .canvas-find-toggle:active,
-  body.mobile-layer .ask-fab:active,
+  body.mobile-layer :is(.ask-fab, .ask-fab-base):active,
   body.mobile-layer .g2-fab:active {
     transform: none;
     opacity: 0.8;
@@ -1009,7 +1009,7 @@ body.mobile-layer .g2-fab:active {
   body.mobile-layer .canvas-source-toggle,
   body.mobile-layer .canvas-ref-select,
   body.mobile-layer .canvas-find-toggle,
-  body.mobile-layer .ask-fab,
+  body.mobile-layer :is(.ask-fab, .ask-fab-base),
   body.mobile-layer .g2-fab {
     transition-duration: 0.01s;
   }
@@ -1085,7 +1085,7 @@ body.mobile-layer #g2-edge-fade {
   .canvas-source-toggle,
   .canvas-ref-select,
   .canvas-find-toggle,
-  .ask-fab,
+  :is(.ask-fab, .ask-fab-base),
   #deck-fab,
   #canvas-head-close,
   .g2-fab,
@@ -1179,7 +1179,7 @@ html.no-backdrop .dev-menu.explorer-dev-menu,
 html.no-backdrop .canvas-source-toggle,
 html.no-backdrop .canvas-ref-select,
 html.no-backdrop .canvas-find-toggle,
-html.no-backdrop .ask-fab,
+html.no-backdrop :is(.ask-fab, .ask-fab-base),
 html.no-backdrop #deck-fab,
 html.no-backdrop #canvas-head-close,
 html.no-backdrop .g2-fab,

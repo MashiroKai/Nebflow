@@ -257,7 +257,7 @@ export function mountModelRulesSection(host) {
           </section>
         </div>
       </div>`);
-    const askButton = createAskFab({ title: 'Ask', label: 'Ask', className: 'mr-ask-fab' });
+    const askButton = createAskFab({ title: 'Ask', label: 'Ask', className: 'rules-ask-fab' });
     askButton.dataset.act = 'ask';
     askButton.disabled = !staged || validating;
     host.querySelector('.mr-ask-entry')?.appendChild(askButton);

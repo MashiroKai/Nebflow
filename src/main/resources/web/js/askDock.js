@@ -418,7 +418,7 @@ function mountHost() {
 
 /** 入口钮（.ask-fab）：chat/close 两枚图标 + 未读绿点。 */
 function buildFab() {
-  return createAskFab({ title: tt('问这份文件（ask mode）', 'Ask this file (ask mode)'), label: tt('问这份文件', 'Ask this file') });
+  return createAskFab({ className: 'ask-fab', title: tt('问这份文件（ask mode）', 'Ask this file (ask mode)'), label: tt('问这份文件', 'Ask this file') });
 }
 
 /**

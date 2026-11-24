@@ -138,31 +138,33 @@ nf-ask-dock { display: contents; }
   right: var(--ask-fab-gap);
   bottom: var(--ask-fab-bottom);
   z-index: calc(var(--z-ask-dock, 24) + 1); /* 钮本身需可点，仍 < 顶行 30 */
-  width: var(--ask-fab-size); height: var(--ask-fab-size);
+}
+:is(.ask-fab, .ask-fab-base) {
+  width: var(--ask-fab-size, var(--cv-size-circle, 40px)); height: var(--ask-fab-size, var(--cv-size-circle, 40px));
   color: var(--color-text);
   cursor: pointer; padding: 0;
   display: flex; align-items: center; justify-content: center;
   transition: background var(--ds-dur-hover, 0.18s) var(--ds-ease-std, ease),
               transform var(--ds-dur-hover, 0.18s) var(--ds-ease-std, ease);
 }
-.ask-fab svg { width: var(--cv-icon, 18px); height: var(--cv-icon, 18px); pointer-events: none; }
-.ask-fab .ask-fab-ic-close { display: none; }
-.ask-fab.open .ask-fab-ic-chat { display: none; }
-.ask-fab.open .ask-fab-ic-close { display: block; }
+:is(.ask-fab, .ask-fab-base) svg { width: var(--cv-icon, 18px); height: var(--cv-icon, 18px); pointer-events: none; }
+:is(.ask-fab, .ask-fab-base) .ask-fab-ic-close { display: none; }
+:is(.ask-fab, .ask-fab-base).open .ask-fab-ic-chat { display: none; }
+:is(.ask-fab, .ask-fab-base).open .ask-fab-ic-close { display: block; }
 /* 会话通知点（三修②：绿点=未读通知，无未读不显示；底色=全站品牌绿单源） */
 /* 组件化范式试点批：`transition: all` 退役 —— 本档只动 opacity 与 transform
    两条（见下方 .has-unread 的落值），逐属性枚举后行为逐帧同义；时长走
    --ds-dur-layer（0.2s，弹层入场档），缓动是 dot 专属回弹曲线，照旧内联。 */
-.ask-fab .ask-sess-dot {
+:is(.ask-fab, .ask-fab-base) .ask-sess-dot {
   position: absolute; top: -1px; right: -1px; width: 10px; height: 10px; border-radius: 50%;
   background: var(--color-primary); border: 2px solid var(--ask-dot-ring);
   opacity: 0; transform: scale(0.4);
   transition: opacity var(--ds-dur-layer, 0.2s) cubic-bezier(0.3, 1.36, 0.45, 1),
               transform var(--ds-dur-layer, 0.2s) cubic-bezier(0.3, 1.36, 0.45, 1);
 }
-.ask-fab.has-unread .ask-sess-dot { opacity: 1; transform: scale(1); }
+:is(.ask-fab, .ask-fab-base).has-unread .ask-sess-dot { opacity: 1; transform: scale(1); }
 /* 未读唤回 pulse（样张 fabPulse 同款；环色 = 活性蓝既有词汇） */
-.ask-fab.pulse { animation: askFabPulse 1.6s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+:is(.ask-fab, .ask-fab-base).pulse { animation: askFabPulse 1.6s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
 @keyframes askFabPulse {
   0%, 100% { box-shadow: var(--cv-shadow), 0 0 0 0 rgb(var(--sapphire) / 0.5); }
   55% { box-shadow: var(--cv-shadow), 0 0 0 9px rgb(var(--sapphire) / 0); }
