@@ -96,6 +96,24 @@ class PluginMountRequestSpec extends FunSuite:
     assertEquals(SessionPluginGrants.requestStateConfigFrom(Some("3")).maxRejectionsPerSession, 3)
     assertEquals(SessionPluginGrants.requestStateConfigFrom(None).maxRejectionsPerSession, 32)
 
+  test("initial registry map rejects the reserved entry"):
+    val method = ToolRegistry.getClass.getDeclaredMethods.find(m => m.getName.contains("validateInitialTools") && m.getParameterCount == 1).get
+    method.setAccessible(true)
+    val error = intercept[java.lang.reflect.InvocationTargetException] {
+      method.invoke(ToolRegistry, Map("request_plugin_mount" -> SessionPluginGrants.assembleMountRequestTool()))
+    }
+    assert(error.getCause.isInstanceOf[IllegalArgumentException])
+
+  test("private host registration refuses to replace existing tool"):
+    val assembled = SessionPluginGrants.assembleMountRequestTool()
+    val method = ToolRegistry.getClass.getDeclaredMethods.find(m => m.getName.contains("registerHostMountTool") && m.getParameterCount == 1).get
+    method.setAccessible(true)
+    val error = intercept[java.lang.reflect.InvocationTargetException] {
+      method.invoke(ToolRegistry, assembled)
+    }
+    assert(error.getCause.isInstanceOf[IllegalArgumentException])
+    assert(ToolRegistry.TOOL_MAP("request_plugin_mount") eq assembled)
+
   test("request tool registered but no approval tool exists"):
     assert(ToolRegistry.registeredToolNames.contains("request_plugin_mount"))
     assertEquals(ToolRegistry.registeredToolNames.count(_ == "request_plugin_mount"), 1)

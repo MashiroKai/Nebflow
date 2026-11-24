@@ -227,12 +227,15 @@ object ToolRegistry:
       nebflow.service.ConfigService.imagegenEnabledForToolFace
     )
     val initial = builtins ++ experimental ++ pluginEngine
-    require(!initial.contains("request_plugin_mount"), "reserved host tool in initial map")
+    validateInitialTools(initial)
     tools.putAll(initial.asJava)
     nebflow.core.plugin.SessionPluginGrants.assembleMountRequestTool() match
       case tool: RequestPluginMountTool => registerHostMountTool(tool)
       case _ => throw new IllegalStateException("invalid request_plugin_mount assembly")
   }
+
+  private def validateInitialTools(initial: Map[String, Tool]): Unit =
+    require(!initial.contains("request_plugin_mount"), "reserved host tool in initial map")
 
   private def registerHostMountTool(tool: RequestPluginMountTool): Unit =
     require(tool.name == "request_plugin_mount", "invalid host tool name")
