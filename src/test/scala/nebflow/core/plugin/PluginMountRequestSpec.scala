@@ -67,6 +67,24 @@ class PluginMountRequestSpec extends FunSuite:
     assert(SessionPluginGrants.assembleMountRequestTool().call(input(), evicted).unsafeRunSync().isRight)
     SessionPluginGrants.closeSession(sid)
 
+  test("injected request state capacity changes the running FIFO"):
+    // Test-only access keeps the production sink constructor and write path private.
+    val cls = Class.forName("nebflow.core.plugin.SessionPluginGrants$RequestState")
+    val ctor = cls.getDeclaredConstructors.head
+    ctor.setAccessible(true)
+    for limit <- List(3, 5) do
+      val state = ctor.newInstance(SessionPluginGrants.RequestStateConfig(limit)).asInstanceOf[SessionPluginGrants.MountSink]
+      val tool = new nebflow.core.tools.RequestPluginMountTool(state)
+      val sid = s"injected-$limit"
+      for i <- 0 to limit do
+        val ctx = context.copy(sessionId = Some(sid), toolCallId = s"id-$i")
+        assert(tool.call(input(digest = "bad"), ctx).unsafeRunSync().isLeft)
+      val method = cls.getDeclaredMethods.find(_.getName == "rejections").get
+      method.setAccessible(true)
+      def reasons(id: String) = method.invoke(state, sid, id).asInstanceOf[Vector[(String, String)]]
+      assertEquals(reasons("id-0"), Vector.empty)
+      assertEquals(reasons("id-1").size, 1)
+
   test("request state config parses explicit limit and defaults"):
     assertEquals(SessionPluginGrants.requestStateConfigFrom(Some("3")).maxRejectionsPerSession, 3)
     assertEquals(SessionPluginGrants.requestStateConfigFrom(None).maxRejectionsPerSession, 32)
