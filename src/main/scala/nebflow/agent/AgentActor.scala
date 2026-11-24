@@ -1312,8 +1312,10 @@ object AgentActor extends AgentCore with AgentSession:
     // （depth>0）的放行记忆同样必须随其终态释放（否则 map 只增不减）。
     // 只清本会话键（`SessionApprovals.clear(sessionId)` 幂等）。
     val clearMcpSessionApprovals =
-      IO.delay(nebflow.core.SessionApprovals.clear(state.sessionId.getOrElse("")))
-        .handleErrorWith(_ => IO.unit)
+      IO.delay {
+        nebflow.core.SessionApprovals.clear(state.sessionId.getOrElse(""))
+        state.sessionId.foreach(nebflow.core.plugin.SessionPluginGrants.closeSession)
+      }.handleErrorWith(_ => IO.unit)
     if state.depth == 0 then
       val hookCtx = buildHookContext(state)
       clearMcpSessionApprovals *>
