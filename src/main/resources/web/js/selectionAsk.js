@@ -30,6 +30,7 @@ import state from './state.js';
 import { sendWs } from './ws.js';
 import { getLocale } from './i18n.js';
 import { createAskPanel } from './askPanel.js';
+import { placeAskAnchor } from './askFab.js';
 import {
   SELECTION_CONTEXT_CHARS, MAX_PENDING_QUOTES,
 } from './msgQuote.js';
@@ -391,9 +392,7 @@ function placeAnchor(span) {
   // 作者第二轮（逐字）：锚点放**侧边靠对话中心**——气泡内侧（朝会话列中线的那一边），
   // 垂直 = 覆盖段上下居中。user（右气泡）⇒ 贴其左缘；ai（左气泡）⇒ 贴其右缘。
   // 不放外侧边、不夹紧、不贴上下（第一轮的外侧/上方方案撤回）。
-  const top = Math.min(Math.max((spanTop + spanBottom) / 2 - h / 2, cr.top + 4), cr.bottom - h - 4);
-  const inner = side === 'right' ? br.left - 8 - w : br.right + 8;
-  const left = Math.min(Math.max(inner, 4), window.innerWidth - w - 4);
+  const { top, left } = placeAskAnchor({ reference: { left: br.left, right: br.right, width: br.width, top: spanTop, bottom: spanBottom }, container: cr, width: w, height: h, gap: 8, horizontalBounds: { left: 4, right: window.innerWidth - 4 } });
   btn.dataset.askPos = 'inner';
   btn.style.top = Math.round(top) + 'px';
   btn.style.left = Math.round(left) + 'px';

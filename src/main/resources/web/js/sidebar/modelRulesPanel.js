@@ -13,7 +13,7 @@ import { getAuthToken } from './../neblink.js';
 import { emit, EVENTS } from './../events.js';
 import { setHtmlTree } from './../dom.js';
 import { createAskPanel } from './../askPanel.js';
-import { createAskFab } from './../askFab.js';
+import { createAskFab, placeAskAnchor } from './../askFab.js';
 import { sendWs, addAskFrameSink } from './../ws.js';
 import state from './../state.js';
 
@@ -159,14 +159,44 @@ export function mountModelRulesSection(host) {
     tray.appendChild(notice);
   };
 
+  const positionAsk = () => {
+    const button = host.querySelector('.rules-ask-fab');
+    const entry = host.querySelector('.mr-ask-entry');
+    const area = document.querySelector('#settings-content');
+    if (!button || !entry || !area) return;
+    const rect = area.getBoundingClientRect();
+    const header = document.querySelector('.settings-modal-header, .mobile-page-header');
+    const hr = header?.getBoundingClientRect();
+    const bounds = { left: Math.max(0, rect.left), right: Math.min(innerWidth, rect.right), top: Math.max(0, rect.top, hr?.bottom || 0), bottom: Math.min(innerHeight, rect.bottom) };
+    bounds.width = bounds.right - bounds.left;
+    const size = button.getBoundingClientRect();
+    const gap = parseFloat(getComputedStyle(entry).getPropertyValue('--ds-space-4')) || 16;
+    const dock = askFace?.root.querySelector('.ask-dock');
+    entry.style.setProperty('--mr-ask-max-height', `${Math.max(0, bounds.bottom - bounds.top - 8)}px`);
+    const width = Math.min(372, Math.max(0, bounds.width - size.width - gap - 16));
+    entry.style.setProperty('--mr-ask-width', `${width}px`);
+    const height = dock ? Math.min(dock.getBoundingClientRect().height, bounds.bottom - bounds.top - 8) : 84;
+    const left = bounds.right - width - 4;
+    const top = Math.max(bounds.top + 4, (bounds.top + bounds.bottom - height) / 2);
+    const reference = { left, right: left + width, width, top, bottom: top + height };
+    const dockPos = placeAskAnchor({ reference: { left: bounds.left, right: left - gap, width: left - gap - bounds.left, top, bottom: top + height }, container: bounds, width, height, gap });
+    if (dock) { dock.style.left = `${dockPos.left}px`; dock.style.top = `${dockPos.top}px`; }
+    reference.left = dockPos.left; reference.right = dockPos.left + width; reference.top = dockPos.top; reference.bottom = dockPos.top + height;
+    const avoid = [host.querySelector('.canvas-source-toggle'), header].filter(Boolean).map(el => el.getBoundingClientRect());
+    const pos = placeAskAnchor({ reference, container: bounds, width: size.width, height: size.height, gap, avoid });
+    button.style.left = `${pos.left}px`;
+    button.style.top = `${pos.top}px`;
+  };
   const closeAsk = () => {
     askOff?.(); askOff = null;
     askFace?.destroy(); askFace = null;
     askSession = null; askPath = '';
+    positionAsk();
   };
 
   const openAsk = async () => {
     if (!staged?.path) return;
+    if (askFace?.isOpen()) { closeAsk(); host.querySelector('.rules-ask-fab')?.classList.remove('open'); return; }
     const path = staged.path;
     const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(path));
     if (disposed || staged?.path !== path) return;
@@ -197,6 +227,9 @@ export function mountModelRulesSection(host) {
     host.querySelector('.mr-ask-host')?.appendChild(askFace.root);
     renderReferences();
     askFace.open();
+    positionAsk();
+    requestAnimationFrame(positionAsk);
+    host.querySelector('.rules-ask-fab')?.classList.add('open');
     fileSession.stateSent = true;
     sendWs({ type: 'askOpen', file: { absPath: path, name: fileSession.fileName }, mainSessionId: state.activeSessionId || '' });
   };
@@ -238,7 +271,7 @@ export function mountModelRulesSection(host) {
         ${loadError ? `<div class="mr-error">${escapeHtml(loadError)}</div>` : ''}
         <div class="mr-cols">
           <section class="mr-left">
-            <span class="mr-ask-entry"></span>
+            <span class="mr-ask-entry"><span class="mr-ask-host"></span></span>
             <div class="mr-source-wrap canvas-tab-pane active"></div>
           </section>
           <section class="mr-right">
@@ -249,7 +282,6 @@ export function mountModelRulesSection(host) {
               ${lastAction ? `<button type="button" class="cfg-btn set-btn" data-act="retry" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.retry'))}</button>` : ''}
             </div>
             <div class="mr-status">${escapeHtml(status)}</div>
-            <div class="mr-ask-host"></div>
             ${(staged?.hunks || []).map(h => `<div class="mr-hunk"><span>${escapeHtml(h.id)}</span><button type="button" class="cfg-btn set-btn" data-act="accept-hunk" data-hunk="${escapeHtml(h.id)}" ${validating || errors.length ? 'disabled' : ''}>${escapeHtml(t('modelRules.apply'))}</button><button type="button" class="cfg-btn set-btn" data-act="reject-hunk" data-hunk="${escapeHtml(h.id)}" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.reject'))}</button></div>`).join('')}
             ${errHtml}
             <div class="mr-staging-title">${escapeHtml(t('modelRules.stagedDiff'))}</div>
@@ -261,8 +293,10 @@ export function mountModelRulesSection(host) {
     askButton.dataset.act = 'ask';
     askButton.disabled = !staged || validating;
     host.querySelector('.mr-ask-entry')?.appendChild(askButton);
-    if (askFace) host.querySelector('.mr-ask-host')?.appendChild(askFace.root);
+    if (askFace) { host.querySelector('.mr-ask-host')?.appendChild(askFace.root); askButton.classList.toggle('open', askFace.isOpen()); }
     renderReferences();
+    positionAsk();
+    requestAnimationFrame(positionAsk);
     const wrap = /** @type {HTMLElement} */ (host.querySelector('.mr-source-wrap'));
     void markdownViewer.render(wrap, { content: saved, fileName: 'model-rules.dsl', readOnly: true, lang: 'model-rules', ruleGraph: diagram })
       .catch((err) => { if (!disposed && generation === editorGeneration) wrap.textContent = String(err); });
@@ -409,6 +443,10 @@ export function mountModelRulesSection(host) {
   };
   host.addEventListener('click', onClick);
   host.addEventListener('keydown', onKeyDown);
+  window.addEventListener('scroll', positionAsk, true);
+  window.addEventListener('resize', positionAsk);
+  const askResize = new ResizeObserver(positionAsk);
+  askResize.observe(host);
   setHtmlTree(host, `<div class="mr-empty">${escapeHtml(t('modelRules.loading'))}</div>`);
   void load();
 
@@ -418,6 +456,9 @@ export function mountModelRulesSection(host) {
     revision++;
     editorGeneration++;
     if (editor) editor.dispose({ disposeModel: true });
+    askResize.disconnect();
+    window.removeEventListener('scroll', positionAsk, true);
+    window.removeEventListener('resize', positionAsk);
     host.removeEventListener('keydown', onKeyDown);
     host.removeEventListener('click', onClick);
     host.replaceChildren();
