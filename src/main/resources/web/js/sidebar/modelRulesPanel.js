@@ -66,24 +66,39 @@ function diagramHtml(diagram) {
   const columns = { priority: 0, 'when-time': 0, 'when-weekday': 0, level: 1, slot: 1, call: 1 };
   const positions = new Map();
   const counters = [0, 0, 0];
-  const nodes = diagram.nodes.map((node) => {
+  const wrap = (value, width = 22) => {
+    const lines = [''];
+    let size = 0;
+    for (const char of String(value)) {
+      const weight = char.codePointAt(0) > 255 ? 2 : 1;
+      if (size + weight > width) { lines.push(''); size = 0; }
+      lines[lines.length - 1] += char;
+      size += weight;
+    }
+    return lines;
+  };
+  const textLines = diagram.nodes.map(node => [wrap(node.label), wrap(`${node.ruleId} · L${Number(node.srcLine) || 1}`)]);
+  const height = Math.max(50, ...textLines.map(([label, rule]) => 12 + (label.length + rule.length) * 16));
+  const step = height + 15;
+  const nodes = diagram.nodes.map((node, index) => {
     const col = columns[node.kind] ?? 2;
     const x = 12 + col * 220;
-    const y = 12 + counters[col]++ * 65;
+    const y = 12 + counters[col]++ * step;
     positions.set(node.id, { x, y });
     const label = escapeHtml(String(node.label));
     const rule = escapeHtml(String(node.ruleId));
     const line = Number(node.srcLine) || 1;
-    return `<g class="mr-svg-node${node.kind === 'freeze' ? ' mr-svg-freeze' : ''}" role="button" tabindex="0" data-node-id="${escapeHtml(String(node.id))}" data-rule-id="${rule}" data-src-line="${line}" aria-label="${rule}: ${label}, L${line}"><rect x="${x}" y="${y}" width="190" height="50" rx="10"/><text x="${x + 10}" y="${y + 20}">${label}</text><text x="${x + 10}" y="${y + 39}">${rule} · L${line}</text></g>`;
+    const lines = textLines[index].flat().map((text, i) => `<text x="${x + 10}" y="${y + 18 + i * 16}">${escapeHtml(text)}</text>`).join('');
+    return `<g class="mr-svg-node${node.kind === 'freeze' ? ' mr-svg-freeze' : ''}" role="button" tabindex="0" data-node-id="${escapeHtml(String(node.id))}" data-rule-id="${rule}" data-src-line="${line}" aria-label="${rule}: ${label}, L${line}"><rect x="${x}" y="${y}" width="190" height="${height}" rx="10"/>${lines}</g>`;
   }).join('');
   const edges = (diagram.edges || []).map((edge) => {
     const from = positions.get(edge.from);
     const to = positions.get(edge.to);
     if (!from || !to) return '';
     const dash = edge.kind === 'overflow' ? ' stroke-dasharray="6 4"' : '';
-    return `<path class="mr-svg-edge" d="M${from.x + 190} ${from.y + 25} L${to.x} ${to.y + 25}"${dash}/>`;
+    return `<path class="mr-svg-edge" d="M${from.x + 190} ${from.y + height / 2} L${to.x} ${to.y + height / 2}"${dash}/>`;
   }).join('');
-  return `<svg class="mr-svg" viewBox="0 0 660 ${Math.max(90, Math.max(...counters) * 65 + 12)}" role="group">${edges}${nodes}</svg>`;
+  return `<div class="mr-diagram-scroll" tabindex="0"><svg class="mr-svg" viewBox="0 0 660 ${Math.max(90, Math.max(...counters) * step + 12)}" role="group">${edges}${nodes}</svg></div>`;
 }
 
 /**

@@ -3,12 +3,13 @@
 .mr-references { display: flex; flex-wrap: wrap; gap: var(--ds-space-1); min-width: 0; }
 .mr-reference { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
 .mr-source-wrap { height: 360px; }
-.mr-svg { width: 100%; overflow: visible; }
+.mr-diagram-scroll { max-width: 100%; overflow-x: scroll; scrollbar-width: auto; }
+.mr-svg { display: block; width: 100%; min-width: 660px; }
 .mr-svg-node { cursor: pointer; }
 .mr-svg-node rect { fill: var(--ctl-neutral-bg); stroke: var(--color-frame-border); }
 .mr-svg-node text { fill: var(--ctl-neutral-ink); font: var(--ds-fs-hint) var(--ds-font-ui); }
 .mr-svg-freeze rect { stroke: var(--ds-warn-icon); }
-.mr-svg-edge { fill: none; stroke: var(--color-frame-border); }
+.mr-svg-edge { fill: none; stroke: var(--color-text-muted); stroke-width: 1.5; }
 @media (max-width: 700px) { .mr-cols { grid-template-columns: minmax(0, 1fr); } }
 
 /* settingsRows.css — 设置页 iOS 设置行族的**造型唯一标准**

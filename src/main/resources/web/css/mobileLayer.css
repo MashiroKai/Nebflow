@@ -3006,6 +3006,11 @@ body.mobile-layer #mobile-pages .mobile-page-body > #settings-modal #settings-co
   padding-bottom: var(--mobile-scroll-end);
   scroll-padding-bottom: var(--mobile-scroll-end);
 }
+/* Expanded model settings must clear the dock even when it is not the last card. */
+body.mobile-layer #settings-content #model-chain-section {
+  scroll-margin-bottom: var(--mobile-scroll-end);
+  margin-bottom: var(--mobile-scroll-end);
+}
 /* 个人主页（me）：资料卡。 */
 body.mobile-layer .mf-me-card {
   display: flex;
