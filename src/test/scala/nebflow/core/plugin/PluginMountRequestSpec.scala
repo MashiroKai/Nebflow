@@ -176,6 +176,20 @@ class PluginMountRequestSpec extends FunSuite:
       assertEquals(reasons("id-0"), Vector.empty)
       assertEquals(reasons("id-1").size, 1)
 
+  test("closed audit capacity evicts oldest without determining request liveness"):
+    val cls = Class.forName("nebflow.core.plugin.SessionPluginGrants$RequestState")
+    val ctor = cls.getDeclaredConstructors.head
+    ctor.setAccessible(true)
+    for limit <- List(3, 5) do
+      val state = ctor.newInstance(SessionPluginGrants.RequestStateConfig(32, limit)).asInstanceOf[SessionPluginGrants.MountSink]
+      val close = cls.getDeclaredMethods.find(m => m.getName == "close" && m.getParameterCount == 1).get
+      val audit = cls.getDeclaredMethods.find(m => m.getName == "closedAudit" && m.getParameterCount == 0).get
+      close.setAccessible(true)
+      audit.setAccessible(true)
+      for i <- 0 to limit do close.invoke(state, s"closed-$i")
+      assertEquals(audit.invoke(state).asInstanceOf[Vector[String]], (1 to limit).map(i => s"closed-$i").toVector)
+      assert(state("closed-0", "new-id", input(), true).isRight)
+
   test("request state config parses explicit limit and defaults"):
     assertEquals(SessionPluginGrants.requestStateConfigFrom(Some("3")).maxRejectionsPerSession, 3)
     assertEquals(SessionPluginGrants.requestStateConfigFrom(None).maxRejectionsPerSession, 32)

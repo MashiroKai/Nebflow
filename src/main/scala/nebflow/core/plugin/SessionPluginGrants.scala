@@ -6,10 +6,10 @@ package nebflow.core.plugin
 private[nebflow] object SessionPluginGrants:
   private[plugin] val live = new SessionPluginGrants
 
-  final case class RequestStateConfig(maxRejectionsPerSession: Int = 32):
-    require(maxRejectionsPerSession > 0)
-  private[plugin] def requestStateConfigFrom(value: Option[String]): RequestStateConfig =
-    RequestStateConfig(value.flatMap(_.toIntOption).filter(_ > 0).getOrElse(32))
+  final case class RequestStateConfig(maxRejectionsPerSession: Int = 32, maxClosedSessions: Int = 1024):
+    require(maxRejectionsPerSession > 0 && maxClosedSessions > 0)
+  private[plugin] def requestStateConfigFrom(value: Option[String], closedValue: Option[String] = None): RequestStateConfig =
+    RequestStateConfig(value.flatMap(_.toIntOption).filter(_ > 0).getOrElse(32), closedValue.flatMap(_.toIntOption).filter(_ > 0).getOrElse(1024))
   // Default is Spider's ruling, pending author confirmation; fixed at process startup.
   private case class RequestRecord(id: String, fingerprint: String, result: Either[nebflow.core.tools.ToolError, String], reasons: Vector[(String, Long)])
 
@@ -18,15 +18,14 @@ private[nebflow] object SessionPluginGrants:
 
   private final class RequestState(config: RequestStateConfig) extends MountSink:
     private var requestRecords = Map.empty[String, Vector[RequestRecord]]
-    private var closedRequests = Set.empty[String]
+    private var closedRequests = Vector.empty[String]
 
     def apply(sessionId: String, requestId: String, input: io.circe.JsonObject, valid: Boolean): Either[nebflow.core.tools.ToolError, String] = synchronized {
       import nebflow.core.tools.ToolError
       val bytes = io.circe.Json.fromJsonObject(input).noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8)
       val fingerprint = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).map(b => f"${b & 0xff}%02x").mkString
       val entries = requestRecords.getOrElse(sessionId, Vector.empty)
-      if closedRequests.contains(sessionId) then Left(ToolError("Session is closed"))
-      else entries.find(_.id == requestId) match
+      entries.find(_.id == requestId) match
         case Some(previous) if previous.fingerprint == fingerprint => previous.result
         case Some(previous) =>
           val reason = "Request ID conflict"
@@ -47,10 +46,12 @@ private[nebflow] object SessionPluginGrants:
 
     def close(sessionId: String): Unit = synchronized {
       requestRecords -= sessionId
-      closedRequests += sessionId
+      closedRequests = (closedRequests.filterNot(_ == sessionId) :+ sessionId).takeRight(config.maxClosedSessions)
     }
 
-  private val requestState = new RequestState(requestStateConfigFrom(sys.props.get("nebflow.plugin.mount.maxSessionRecords")))
+    def closedAudit: Vector[String] = synchronized { closedRequests }
+
+  private val requestState = new RequestState(requestStateConfigFrom(sys.props.get("nebflow.plugin.mount.maxSessionRecords"), sys.props.get("nebflow.plugin.mount.maxClosedSessions")))
   private val mountedTool: nebflow.core.tools.Tool = new nebflow.core.tools.RequestPluginMountTool(requestState)
   def assembleMountRequestTool(): nebflow.core.tools.Tool = mountedTool
 
@@ -84,7 +85,6 @@ private[plugin] final class SessionPluginGrants private (initial: Map[String, Se
   def this() = this(Map.empty)
 
   private var sessions = initial
-  private var closed = Set.empty[String]
 
   def snapshot(sessionId: String): Snapshot = synchronized {
     sessions.getOrElse(sessionId, Snapshot(0L, Set.empty))
@@ -96,5 +96,4 @@ private[plugin] final class SessionPluginGrants private (initial: Map[String, Se
 
   def close(sessionId: String): Unit = synchronized {
     sessions -= sessionId
-    closed += sessionId
   }
