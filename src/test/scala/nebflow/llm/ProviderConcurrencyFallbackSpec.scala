@@ -393,7 +393,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
           _ <- (if releaseFirst then releaseArrived.get *> timerGate.complete(()).void else timerGate.complete(()).void)
           _ <- release.joinWithNever
           result <- IO.race(waiter.joinWithNever, IO.sleep(2.seconds))
-          _ <- output.complete(result.exists(_.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]))) *> holder.cancel
+          _ <- output.complete(result.fold(_.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]), _ => false)) *> holder.cancel
         yield ())
         _ <- control.tick *> control.advanceAndTick(1.second)
         rSeen <- releaseArrived.tryGet
