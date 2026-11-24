@@ -195,6 +195,32 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     }
   }
 
+  test("production actor terminates before spawn returns without resurrecting its reservation") {
+    val observed = Ref.unsafe[IO, Int](0)
+    val system = new ActorSystem:
+      private val delegate = ActorSystem("early-spawn")
+      def localDevice = delegate.localDevice
+      def spawn[Msg](behavior: Behavior[Msg], name: String, ttl: Option[FiniteDuration], onTerminate: IO[Unit]): IO[nebflow.actor.ActorRef[Msg]] =
+        delegate.spawn(behavior, name, ttl, observed.update(_ + 1) *> onTerminate).flatMap(ref => delegate.stop(ref).as(ref))
+      def resolve[Msg](path: String): IO[nebflow.actor.ActorRef[Msg]] = delegate.resolve(path)
+      def stop(ref: nebflow.actor.ActorRef[?]) = delegate.stop(ref)
+      def stopAll = delegate.stopAll
+      def isAlive(path: ActorPath) = delegate.isAlive(path)
+      def watch(watcher: ActorPath, target: ActorPath) = delegate.watch(watcher, target)
+      def unwatch(watcher: ActorPath, target: ActorPath) = delegate.unwatch(watcher, target)
+      def deadLetterCount = delegate.deadLetterCount
+      def replayWatches = delegate.replayWatches
+    productionSpawnFixture(system) { (resources, params, ledger) =>
+      for
+        _ <- resources.spawnAgentActor(system, params)
+        count <- observed.get
+        state <- ledger.ruleSnapshot
+      yield
+        assertEquals(count, 1, "terminal effect must execute exactly once before spawn returns")
+        assert(state._1.byProvider.isEmpty && state._1.ruleReferences.isEmpty, "late promotion must not resurrect a terminated actor reservation")
+    }
+  }
+
   test("duplicate spawn reservation rejects without replacing reserved or live state") {
     cats.effect.testkit.TestControl.executeEmbed(for
       ledger <- ProviderConcurrency.create()
