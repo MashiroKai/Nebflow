@@ -269,6 +269,21 @@ class DeviceFaceHardeningRoutesSpec extends FunSuite:
     ("POST /api/plugins/:name/dispatch/grant", post("/plugins/visual-report/dispatch/grant"))
   )
 
+  test("dispatch grant does not create session mount grants") {
+    val module = Class.forName("nebflow.core.plugin.SessionPluginGrants$").getField("MODULE$").get(null)
+    val liveMethod = module.getClass.getDeclaredMethods.find(m => m.getName == "live" && m.getParameterCount == 0).get
+    liveMethod.setAccessible(true)
+    val live = liveMethod.invoke(module)
+    val snapshot = live.getClass.getDeclaredMethods.find(m => m.getName == "snapshot" && m.getParameterCount == 1).get
+    snapshot.setAccessible(true)
+    def read() = snapshot.invoke(live, "dispatch-snapshot-session")
+    val before = read()
+    val response = mounted(authed(post("/plugins/visual-report/dispatch/grant"))).value.unsafeRunSync()
+    assert(response.exists(_.status == Status.Ok))
+    assertEquals(read(), before)
+    assertEquals(read().toString, "Snapshot(0,Set())")
+  }
+
   test("session mount approval has no fake HTTP route") {
     assert(served(get("/plugins")), "positive control: mounted plugin routes answer")
     assert(!served(post("/plugins/visual-report/session/approve")))
