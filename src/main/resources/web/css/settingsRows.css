@@ -1,3 +1,15 @@
+.mr-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--ds-space-3); }
+.mr-left, .mr-right { min-width: 0; }
+.mr-source-wrap { height: 360px; }
+.mr-svg { width: 100%; overflow: visible; }
+.mr-svg-node { cursor: pointer; }
+.mr-svg-node rect { fill: var(--ctl-neutral-bg); stroke: var(--color-frame-border); }
+.mr-svg-node text { fill: var(--ctl-neutral-ink); font: var(--ds-fs-hint) var(--ds-font-ui); }
+.mr-svg-freeze rect { stroke: var(--ds-warn-icon); }
+.mr-svg-edge { fill: none; stroke: var(--color-frame-border); }
+.mr-draft { width: 100%; min-height: 160px; }
+@media (max-width: 700px) { .mr-cols { grid-template-columns: minmax(0, 1fr); } }
+
 /* settingsRows.css — 设置页 iOS 设置行族的**造型唯一标准**
    （settings-ios-rows 批 2026-11-06，作者令「能点击下一个面板的样式都统一成苹果的
      这种样式 然后 底部的重启服务去掉 并且这些可点击的按钮 布局规整一点」）

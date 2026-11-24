@@ -1,13 +1,14 @@
 // modelRulesPanel.js — 设置页「模型规则」面板（P5，设计 §4）。
 //
-// 形态（作者令）：左 = 规则脚本框图（按规则分组的节点卡 + 源码切换，源码经 utils.highlightCode 渲染），
+// 形态：左 = 规则脚本 SVG 框图 + Monaco 只读源码切换，
 // 右 = 编写区（草稿 → staging 差异预览 → 应用）。顶栏三态 switch：follow / slots / rules（仅 rules 时规则接管）。
 // 保存期校验由后端 PUT /api/model-rules 执行（P2 validate），错误带行号回显到右栏。
 //
 // 未做（见终报）：右栏的 ask 式 LLM 起草未接 createAskPanel 门面；当前为纯文本草稿编辑。
 
 import { t } from './../i18n.js';
-import { escapeHtml, highlightCode } from './../utils.js';
+import { escapeHtml } from './../utils.js';
+import { createEditor } from './../monacoEditor.js';
 import { getAuthToken } from './../neblink.js';
 import { emit, EVENTS } from './../events.js';
 import { setHtmlTree } from './../dom.js';
@@ -51,24 +52,27 @@ function diagramHtml(diagram) {
   if (!diagram || !Array.isArray(diagram.nodes) || diagram.nodes.length === 0) {
     return `<div class="mr-empty">${escapeHtml(t('modelRules.diagramEmpty'))}</div>`;
   }
-  const byRule = new Map();
-  for (const nd of diagram.nodes) {
-    if (!byRule.has(nd.ruleId)) byRule.set(nd.ruleId, []);
-    byRule.get(nd.ruleId).push(nd);
-  }
-  const parts = [];
-  for (const [rule, nodes] of byRule) {
-    const cards = nodes.map((nd) =>
-      `<button type="button" class="mr-node mr-kind-${escapeHtml(nd.kind)}" data-src-line="${nd.srcLine}">
-         <span class="mr-node-kind">${escapeHtml(nd.kind)}</span>
-         <span class="mr-node-label">${escapeHtml(nd.label)}</span>
-         <span class="mr-node-line">L${nd.srcLine}</span>
-       </button>`).join('');
-    parts.push(`<div class="mr-rule"><div class="mr-rule-name">${escapeHtml(rule)}</div><div class="mr-rule-nodes">${cards}</div></div>`);
-  }
-  const edges = (diagram.edges || []).map((e) =>
-    `<li>${escapeHtml(e.from)} → ${escapeHtml(e.to)} <em>${escapeHtml(e.kind)}</em></li>`).join('');
-  return parts.join('') + (edges ? `<ul class="mr-edges">${edges}</ul>` : '');
+  const columns = { priority: 0, 'when-time': 0, 'when-weekday': 0, level: 1, slot: 1, call: 1 };
+  const positions = new Map();
+  const counters = [0, 0, 0];
+  const nodes = diagram.nodes.map((node) => {
+    const col = columns[node.kind] ?? 2;
+    const x = 12 + col * 220;
+    const y = 12 + counters[col]++ * 65;
+    positions.set(node.id, { x, y });
+    const label = escapeHtml(String(node.label));
+    const rule = escapeHtml(String(node.ruleId));
+    const line = Number(node.srcLine) || 1;
+    return `<g class="mr-svg-node${node.kind === 'freeze' ? ' mr-svg-freeze' : ''}" role="button" tabindex="0" data-src-line="${line}" aria-label="${rule}: ${label}, L${line}"><rect x="${x}" y="${y}" width="190" height="50" rx="10"/><text x="${x + 10}" y="${y + 20}">${label}</text><text x="${x + 10}" y="${y + 39}">${rule} · L${line}</text></g>`;
+  }).join('');
+  const edges = (diagram.edges || []).map((edge) => {
+    const from = positions.get(edge.from);
+    const to = positions.get(edge.to);
+    if (!from || !to) return '';
+    const dash = edge.kind === 'overflow' ? ' stroke-dasharray="6 4"' : '';
+    return `<path class="mr-svg-edge" d="M${from.x + 190} ${from.y + 25} L${to.x} ${to.y + 25}"${dash}/>`;
+  }).join('');
+  return `<svg class="mr-svg" viewBox="0 0 660 ${Math.max(90, Math.max(...counters) * 65 + 12)}" role="group">${edges}${nodes}</svg>`;
 }
 
 /**
@@ -90,8 +94,13 @@ export function mountModelRulesSection(host) {
   let validating = false;
   let disposed = false;
   let revision = 0;
+  let editor = null;
+  let editorGeneration = 0;
+  let focusLine = null;
 
   const render = () => {
+    const generation = ++editorGeneration;
+    if (editor) { editor.dispose({ disposeModel: true }); editor = null; }
     const stagedDiff = lineDiff(saved, staged ?? saved).filter((d) => d.kind !== 'eq');
     const diffHtml = stagedDiff.length === 0
       ? `<div class="mr-empty">${escapeHtml(t('modelRules.noChanges'))}</div>`
@@ -101,8 +110,6 @@ export function mountModelRulesSection(host) {
       ? `<ul class="mr-errors">${errors.map((e) =>
           `<li data-err-line="${e.line}">${escapeHtml(t('modelRules.errLine', { line: e.line }))}：${escapeHtml(e.message)}</li>`).join('')}</ul>`
       : '';
-    const srcHtml = highlightCode(saved, 'model-rules.dsl') ||
-      `<pre class="mr-source">${escapeHtml(saved)}</pre>`;
     setHtmlTree(host, `
       <div class="mr-root" data-mode="${mode}">
         ${loadError ? `<div class="mr-error">${escapeHtml(loadError)}</div>` : ''}
@@ -112,7 +119,7 @@ export function mountModelRulesSection(host) {
               <button type="button" data-view="diagram" class="${view === 'diagram' ? 'is-on' : ''}">${escapeHtml(t('modelRules.diagram'))}</button>
               <button type="button" data-view="source" class="${view === 'source' ? 'is-on' : ''}">${escapeHtml(t('modelRules.source'))}</button>
             </div>
-            ${view === 'diagram' ? diagramHtml(diagram) : `<div class="mr-source-wrap">${srcHtml}</div>`}
+            ${view === 'diagram' ? diagramHtml(diagram) : '<div class="mr-source-wrap"></div>'}
           </section>
           <section class="mr-right">
             <textarea class="mr-draft" spellcheck="false" ${validating ? 'disabled' : ''} aria-label="${escapeHtml(t('modelRules.draftLabel'))}">${escapeHtml(draft)}</textarea>
@@ -127,26 +134,32 @@ export function mountModelRulesSection(host) {
           </section>
         </div>
       </div>`);
+    if (view === 'source') {
+      const wrap = host.querySelector('.mr-source-wrap');
+      void createEditor(wrap, { path: 'model-rules-panel.dsl', fileName: 'model-rules.dsl', content: saved, readOnly: true })
+        .then((handle) => {
+          if (disposed || generation !== editorGeneration) { handle.dispose({ disposeModel: true }); return; }
+          editor = handle;
+          if (focusLine) {
+            handle.editor.revealLineInCenter(focusLine);
+            handle.editor.setPosition({ lineNumber: focusLine, column: 1 });
+            handle.focus();
+            focusLine = null;
+          }
+        }).catch((err) => { if (!disposed && generation === editorGeneration) wrap.textContent = String(err); });
+    }
     bind();
   };
 
   const onClick = async (ev) => {
-    const el = ev.target instanceof Element ? ev.target.closest('button') : null;
+    const el = ev.target instanceof Element ? ev.target.closest('button, [data-src-line]') : null;
     if (!el || !host.contains(el)) return;
     if (el.dataset.modeSet) return setMode(el.dataset.modeSet);
     if (el.dataset.view) { view = el.dataset.view; return render(); }
     if (el.dataset.srcLine) {
       view = 'source';
+      focusLine = Math.max(1, Number(el.dataset.srcLine) || 1);
       render();
-      // 滚到节点对应行：hljs 输出为单块，按平均行高估算行位（近似；纯文本回退时同样成立）。
-      const line = Number(el.dataset.srcLine);
-      const wrap = host.querySelector('.mr-source-wrap');
-      if (wrap) {
-        const total = Math.max(1, saved.split('\n').length);
-        const lh = wrap.scrollHeight / total;
-        wrap.scrollTop = Math.max(0, (line - 1) * lh - lh * 2);
-        wrap.setAttribute('data-focus-line', String(line));
-      }
       return;
     }
     if (el.dataset.act === 'stage') {
@@ -213,7 +226,7 @@ export function mountModelRulesSection(host) {
     render();
     let r;
     try {
-      r = await api('/api/model-rules', { method: 'PUT', body: JSON.stringify({ source: candidate }) });
+      r = await api('/api/model-rules', { method: 'PUT', body: JSON.stringify({ source: candidate, expectedSource: saved }) });
     } catch (e) {
       validating = false;
       status = `${t('modelRules.saveFailed')}: ${e.message || e}`;
@@ -233,10 +246,12 @@ export function mountModelRulesSection(host) {
     }
     errors = [];
     if (r.status === 422) {
+      staged = null;
       const j = await r.json().catch(() => ({}));
       errors = Array.isArray(j.errors) ? j.errors : [];
       status = t('modelRules.rejected');
     } else {
+      if (r.status === 409) staged = null;
       status = `${t('modelRules.saveFailed')}: HTTP ${r.status}`;
     }
     render();
@@ -251,7 +266,14 @@ export function mountModelRulesSection(host) {
     const applyButton = host.querySelector('[data-act="apply"]');
     if (applyButton) applyButton.disabled = true;
   };
+  const onKeyDown = (ev) => {
+    if ((ev.key === 'Enter' || ev.key === ' ') && ev.target instanceof Element && ev.target.matches('[data-src-line]')) {
+      ev.preventDefault();
+      void onClick(ev);
+    }
+  };
   host.addEventListener('click', onClick);
+  host.addEventListener('keydown', onKeyDown);
   host.addEventListener('input', onInput);
   setHtmlTree(host, `<div class="mr-empty">${escapeHtml(t('modelRules.loading'))}</div>`);
   void load();
@@ -259,7 +281,10 @@ export function mountModelRulesSection(host) {
   return () => {
     disposed = true;
     revision++;
+    editorGeneration++;
+    if (editor) editor.dispose({ disposeModel: true });
     host.removeEventListener('input', onInput);
+    host.removeEventListener('keydown', onKeyDown);
     host.removeEventListener('click', onClick);
     host.replaceChildren();
   };

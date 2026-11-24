@@ -372,15 +372,18 @@ private[gateway] object ConfigRoutes:
       case req @ PUT -> Root / "model-rules" =>
         withAuth(req) {
           req.as[Json].flatMap { body =>
-            val src = body.hcursor.downField("source").as[String].getOrElse("")
-            ConfigService.getConfig.flatMap { cfgStr =>
-              IO.blocking(nebflow.llm.rules.ModelRuleStore.save(PathUtil.dataRoot, src, modelRuleCatalog(cfgStr))).flatMap {
-                case Left(errs) =>
-                  UnprocessableEntity(Json.obj("errors" -> errs.map(e =>
-                    Json.obj("line" -> e.line.asJson, "message" -> e.message.asJson)).asJson))
-                case Right(_) => Ok(Json.obj("saved" -> true.asJson))
-              }
-            }
+            (body.hcursor.downField("source").as[String], body.hcursor.downField("expectedSource").as[String]) match
+              case (Right(src), Right(expected)) =>
+                ConfigService.getConfig.flatMap { cfgStr =>
+                  IO.blocking(nebflow.llm.rules.ModelRuleStore.saveIfUnchanged(PathUtil.dataRoot, expected, src, modelRuleCatalog(cfgStr))).flatMap {
+                    case Left(error) => Conflict(Json.obj("error" -> error.asJson))
+                    case Right(Left(errs)) =>
+                      UnprocessableEntity(Json.obj("errors" -> errs.map(e =>
+                        Json.obj("line" -> e.line.asJson, "message" -> e.message.asJson)).asJson))
+                    case Right(Right(_)) => Ok(Json.obj("saved" -> true.asJson))
+                  }
+                }
+              case _ => BadRequest(Json.obj("error" -> "source and expectedSource must be strings".asJson))
           }
         }
 

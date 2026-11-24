@@ -34,6 +34,21 @@ class ModelRuleApplySpec extends FunSuite:
 
   private def refs(cs: List[ModelCandidate]): List[String] = cs.map(ModelDecision.refOf)
 
+  test("compare-and-save rejects stale source without overwriting") {
+    val root = os.temp.dir(prefix = "model-rule-cas-")
+    try
+      val file = ModelRuleStore.scriptOf(root)
+      val original = "rule original { freeze }"
+      val changed = "rule changed { freeze }"
+      os.write(file, original)
+      val catalog = ModelRuleDsl.Catalog(Map.empty)
+      assert(ModelRuleStore.saveIfUnchanged(root, original, changed, catalog).isRight)
+      assertEquals(os.read(file), changed)
+      assert(ModelRuleStore.saveIfUnchanged(root, original, "", catalog).isLeft)
+      assertEquals(os.read(file), changed)
+    finally os.remove.all(root)
+  }
+
   test("空脚本 ⇒ 候选逐项相同（P1 恒等）") {
     val (out, hits) = ModelDecision.applyRules(ModelRuleStore.EmptyLoaded, "main-chat", at, chain)
     assertEquals(out, chain)
