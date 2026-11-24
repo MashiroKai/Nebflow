@@ -1,8 +1,6 @@
 @media (min-width: 769px) {
   #settings-modal:has(.mr-root) { width: 800px; max-height: 75vh; }
-  #settings-modal:has(.mr-root) .settings-modal-header { background: var(--ds-surface); position: relative; z-index: 2; min-height: 64px; box-sizing: border-box; }
-  #settings-modal:has(.mr-root) #settings-modal-title { line-height: 1.5; padding-block: 4px; }
-  #settings-modal:has(.mr-root) #settings-content { scroll-padding-block: var(--ds-space-4); }
+  #settings-modal:has(.mr-root) .settings-modal-header { position: relative; z-index: 2; background: var(--ds-surface); box-shadow: 0 -16px 0 var(--ds-surface); }
 }
 .mr-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ds-space-3); }
 .mr-left, .mr-right { min-width: 0; }
