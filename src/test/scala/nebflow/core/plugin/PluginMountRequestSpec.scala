@@ -104,6 +104,7 @@ class PluginMountRequestSpec extends FunSuite:
       def summarizeResult(input: io.circe.JsonObject, result: String): String = result
       def call(input: io.circe.JsonObject, ctx: ToolContext) = cats.effect.IO.pure(Right("fake"))
     intercept[IllegalArgumentException](ToolRegistry.registerTool(fake))
+    intercept[IllegalArgumentException](ToolRegistry.registerTools(List(fake)))
     assertEquals(ToolRegistry.registeredToolNames.count(_ == "request_plugin_mount"), 1)
     assert(ToolRegistry.TOOL_MAP("request_plugin_mount") eq assembled)
     intercept[IllegalArgumentException](ToolRegistry.unregisterToolsByPrefix("request_plugin_"))
