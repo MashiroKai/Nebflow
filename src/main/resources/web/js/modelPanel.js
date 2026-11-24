@@ -1016,7 +1016,7 @@ function renderChainSectionBody(container) {
       heading.textContent = t('settings.modelRulesTitle');
       const summary = document.createElement('div');
       summary.className = 'set-row-hint';
-      summary.textContent = ruleSummary;
+      summary.textContent = ruleSummary === t('modelRules.source') ? '' : ruleSummary;
       const host = document.createElement('div');
       host.addEventListener(EVENTS.MODEL_RULES_SAVED, async () => {
         try {
@@ -1025,7 +1025,7 @@ function renderChainSectionBody(container) {
           const data = await response.json();
           ruleSummary = data.error ? `${t('modelRules.loadError')}: ${data.error}` : (data.source ? t('modelRules.source') : t('modelRules.diagramEmpty'));
         } catch (error) { ruleSummary = `${t('modelRules.loadFailed')}: ${error.message}`; }
-        summary.textContent = ruleSummary;
+        summary.textContent = ruleSummary === t('modelRules.source') ? '' : ruleSummary;
       });
       rules.append(heading, summary, host);
       container.appendChild(rules);
