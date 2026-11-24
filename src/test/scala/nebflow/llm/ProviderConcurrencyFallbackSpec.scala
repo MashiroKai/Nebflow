@@ -886,6 +886,55 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     )
   }
 
+  test("one reference timeout waits for ledger lock and preserves the other reference") {
+    import cats.effect.Deferred
+    for
+      armed <- Ref.of[IO, Boolean](false)
+      locked <- Deferred[IO, Unit]
+      gate <- Deferred[IO, Unit]
+      arrived <- Deferred[IO, Unit]
+      entered <- Deferred[IO, Unit]
+      finished <- Deferred[IO, Boolean]
+      clock = armed.getAndSet(false).flatMap(x => if x then locked.complete(()).void *> gate.get *> IO.monotonic else IO.monotonic)
+      before = (op: String) => if op == "timeout" then arrived.complete(()).void else IO.unit
+      after = (op: String) => if op == "timeout" then entered.complete(()).void else IO.unit
+      control <- cats.effect.testkit.TestControl.execute(for
+        ledger <- ProviderConcurrency.createWithClock(ProviderConcurrency.empty, clock, IO.sleep, before, after)
+        candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+        owner <- ledger.acquireRule("owner", "g0", "r", candidates, 20.seconds)
+        a <- Deferred[IO, Unit]
+        b <- Deferred[IO, Unit]
+        first <- ledger.acquireRule("waiter", "g1", "r", candidates, 1.second, a.complete(()).void).attempt.start
+        _ <- a.get
+        second <- ledger.acquireRule("waiter", "g1", "r", candidates, 10.seconds, b.complete(()).void).attempt.start
+        _ <- b.get
+        initial <- ledger.ruleSnapshot
+        _ <- armed.set(true)
+        holder <- ledger.acquireRule("holder", "g2", "r", candidates, 20.seconds).start
+        _ <- locked.get
+        expired <- first.joinWithNever
+        remaining <- ledger.ruleSnapshot
+        _ <- ledger.release(owner.token)
+        acquired <- second.joinWithNever
+        _ <- acquired.fold(_ => IO.unit, x => ledger.release(x.token)) *> holder.cancel
+        finalState <- ledger.ruleSnapshot
+        old = initial._1.ruleReferences("waiter").references
+        now = remaining._1.ruleReferences("waiter").references
+        _ <- finished.complete(expired.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]) && now == old.filter(_._2 == 10.seconds) && remaining._2.contains("waiter") && acquired.isRight && finalState._1.byProvider.isEmpty && finalState._1.ruleReferences.isEmpty && finalState._2.isEmpty)
+      yield ())
+      _ <- control.tick *> control.advanceAndTick(1.second)
+      seen <- arrived.tryGet
+      in <- entered.tryGet
+      done <- finished.tryGet
+      _ <- IO { assert(seen.nonEmpty); assertEquals(in, None); assertEquals(done, None) }
+      _ <- gate.complete(()) *> control.tick *> control.advanceAndTick(2.seconds)
+      inAfter <- entered.tryGet
+      result <- finished.tryGet
+    yield
+      assert(inAfter.nonEmpty, "timeout did not enter ledger lock")
+      assertEquals(result, Some(true), "one reference must expire without changing the other")
+  }
+
   test("one shared waiter reference times out while the other remains queued") {
     cats.effect.testkit.TestControl.executeEmbed(for
       ledger <- ProviderConcurrency.create()
