@@ -233,7 +233,11 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       started <- cats.effect.Deferred[IO, Unit]
       finished <- cats.effect.Deferred[IO, Unit]
       result <- cats.effect.Deferred[IO, ProviderConcurrency.Counts]
-      clock = locked.complete(()).void *> gate.get *> IO.monotonic
+      calls <- Ref.of[IO, Int](0)
+      clock = calls.getAndUpdate(_ + 1).flatMap {
+        case 0 => locked.complete(()).void *> gate.get *> IO.monotonic
+        case _ => IO.monotonic
+      }
       // Signals just before the real mutex request; it does not prove lock registration.
       before = (operation: String) => if operation == "reconcile" then started.complete(()).void else IO.unit
       control <- cats.effect.testkit.TestControl.execute(for
