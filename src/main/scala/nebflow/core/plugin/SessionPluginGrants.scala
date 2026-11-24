@@ -8,9 +8,10 @@ private[nebflow] object SessionPluginGrants:
 
   final case class RequestStateConfig(maxRejectionsPerSession: Int = 32):
     require(maxRejectionsPerSession > 0)
-  private val requestStateConfig = RequestStateConfig(
-    sys.props.get("nebflow.plugin.mount.maxSessionRecords").flatMap(_.toIntOption).filter(_ > 0).getOrElse(32)
-  ) // Default pending author decision; fixed at process startup.
+  private[plugin] def requestStateConfigFrom(value: Option[String]): RequestStateConfig =
+    RequestStateConfig(value.flatMap(_.toIntOption).filter(_ > 0).getOrElse(32))
+  private val requestStateConfig = requestStateConfigFrom(sys.props.get("nebflow.plugin.mount.maxSessionRecords"))
+  // Default is Spider's ruling, pending author confirmation; fixed at process startup.
   private case class RequestRecord(id: String, fingerprint: String, result: Either[nebflow.core.tools.ToolError, String], reasons: Vector[(String, Long)])
   private var requestRecords = Map.empty[String, Vector[RequestRecord]]
   private var closedRequests = Set.empty[String]

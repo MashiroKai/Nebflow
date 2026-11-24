@@ -63,11 +63,20 @@ class PluginMountRequestSpec extends FunSuite:
     assertEquals(SessionPluginGrants.validationRejections(sid, "id-0"), Vector.empty)
     assertEquals(SessionPluginGrants.validationRejections(sid, "id-1").size, 1)
     assertEquals(SessionPluginGrants.validationRejections(sid, "id-32").size, 1)
+    val evicted = context.copy(sessionId = Some(sid), toolCallId = "id-0")
+    assert(SessionPluginGrants.assembleMountRequestTool().call(input(), evicted).unsafeRunSync().isRight)
     SessionPluginGrants.closeSession(sid)
+
+  test("request state config parses explicit limit and defaults"):
+    assertEquals(SessionPluginGrants.requestStateConfigFrom(Some("3")).maxRejectionsPerSession, 3)
+    assertEquals(SessionPluginGrants.requestStateConfigFrom(None).maxRejectionsPerSession, 32)
 
   test("request tool registered but no approval tool exists"):
     assert(ToolRegistry.registeredToolNames.contains("request_plugin_mount"))
-    assert(ToolRegistry.TOOL_MAP("request_plugin_mount") eq SessionPluginGrants.assembleMountRequestTool())
+    assertEquals(ToolRegistry.registeredToolNames.count(_ == "request_plugin_mount"), 1)
+    val assembled = SessionPluginGrants.assembleMountRequestTool()
+    assert(assembled eq SessionPluginGrants.assembleMountRequestTool())
+    assert(ToolRegistry.TOOL_MAP("request_plugin_mount") eq assembled)
     intercept[IllegalArgumentException](ToolRegistry.unregisterTool("request_plugin_mount"))
     intercept[IllegalArgumentException](ToolRegistry.registerTool(SessionPluginGrants.assembleMountRequestTool()))
     assert(!ToolRegistry.registeredToolNames.contains("approve_plugin_mount"))
