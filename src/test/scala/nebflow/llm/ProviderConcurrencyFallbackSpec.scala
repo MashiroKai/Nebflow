@@ -93,7 +93,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     cats.effect.testkit.TestControl.executeEmbed(for
       ledger <- ProviderConcurrency.create()
       acquired <- ledger.acquireRule("duplicate", "g", "r", List(ProviderConcurrency.RuleCandidate("a", "m", Some(1))), 10.seconds)
-      _ <- ledger.reserveSpawn(acquired.token)
+      ticket <- ledger.reserveSpawn(acquired.token)
       before <- ledger.ruleSnapshot
       other <- ledger.acquireRule("duplicate", "g", "r", List(ProviderConcurrency.RuleCandidate("a", "m", Some(1))), 10.seconds)
       beforeOther <- ledger.ruleSnapshot
@@ -101,7 +101,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       after <- ledger.ruleSnapshot
       system = ActorSystem("duplicate-test")
       ref <- system.spawn(Behaviors.receiveMessage[String](_ => IO.pure(Behaviors.stopped)), "duplicate")
-      promoted <- ledger.promoteSpawn(acquired.token, ref)
+      promoted <- ledger.promoteSpawn(ticket, ref)
       liveBefore <- ledger.ruleSnapshot
       liveAgain <- ledger.reserveSpawn(other.token).attempt
       liveAfter <- ledger.ruleSnapshot
@@ -121,15 +121,15 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
       first <- ledger.acquireRule("actor", "g1", "r", candidates, 10.seconds)
       second <- ledger.acquireRule("actor", "g1", "r", candidates, 10.seconds)
-      _ <- ledger.reserveSpawn(first.token)
-      _ <- ledger.releaseSpawn(first.token)
+      firstTicket <- ledger.reserveSpawn(first.token)
+      _ <- ledger.releaseSpawn(firstTicket)
       empty <- ledger.ruleSnapshot
       _ = assert(empty._1.byProvider.isEmpty && empty._1.ruleReferences.isEmpty, "terminal release must settle every same-generation reference")
       successor <- ledger.acquireRule("actor", "g2", "r", candidates, 10.seconds)
-      _ <- ledger.reserveSpawn(successor.token)
-      _ <- ledger.releaseSpawn(first.token)
+      successorTicket <- ledger.reserveSpawn(successor.token)
+      _ <- ledger.releaseSpawn(firstTicket)
       held <- ledger.ruleSnapshot
-      _ <- ledger.releaseSpawn(successor.token)
+      _ <- ledger.releaseSpawn(successorTicket)
       done <- ledger.ruleSnapshot
     yield
       assert(empty._1.byProvider.isEmpty && empty._1.ruleReferences.isEmpty, "terminal release must settle every same-generation reference")
@@ -139,15 +139,31 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     )
   }
 
+  test("late terminal release cannot release a successor in the same generation") {
+    cats.effect.testkit.TestControl.executeEmbed(for
+      ledger <- ProviderConcurrency.create()
+      candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+      first <- ledger.acquireRule("same-generation", "g", "r", candidates, 10.seconds)
+      firstTicket <- ledger.reserveSpawn(first.token)
+      _ <- ledger.releaseSpawn(firstTicket)
+      successor <- ledger.acquireRule("same-generation", "g", "r", candidates, 10.seconds)
+      successorTicket <- ledger.reserveSpawn(successor.token)
+      _ <- ledger.releaseSpawn(firstTicket)
+      held <- ledger.ruleSnapshot
+      _ = assertEquals(held._1.byProvider, Map("a" -> Set("same-generation")), "late old terminal release must not release the successor")
+      _ <- ledger.releaseSpawn(successorTicket)
+    yield ())
+  }
+
   test("terminal release before promotion cannot resurrect a reserved token") {
     cats.effect.testkit.TestControl.executeEmbed(for
       ledger <- ProviderConcurrency.create()
       token <- ledger.acquireRule("early", "g", "r", List(ProviderConcurrency.RuleCandidate("a", "m", Some(1))), 10.seconds)
-      _ <- ledger.reserveSpawn(token.token)
+      ticket <- ledger.reserveSpawn(token.token)
       _ <- ledger.release(token.token)
       system = ActorSystem("promotion-test")
       ref <- system.spawn(Behaviors.receiveMessage[String](_ => IO.pure(Behaviors.stopped)), "early")
-      promoted <- ledger.promoteSpawn(token.token, ref)
+      promoted <- ledger.promoteSpawn(ticket, ref)
       state <- ledger.ruleSnapshot
       _ <- system.stopAll
     yield

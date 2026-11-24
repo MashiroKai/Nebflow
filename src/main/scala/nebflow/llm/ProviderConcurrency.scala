@@ -201,10 +201,10 @@ final class ProviderConcurrency private (
       else ProviderConcurrency.release(counts, actorId) *> drainWaiters
     }
   }
-  private[llm] def releaseSpawn(token: ProviderConcurrency.RuleToken): IO[Unit] = beforeLock("release") *> mutex.lock.surround {
+  private[nebflow] def releaseSpawn(token: ProviderConcurrency.SpawnTicket): IO[Unit] = beforeLock("release") *> mutex.lock.surround {
     afterLock("release") *> counts.get.flatMap { c =>
       c.ruleReferences.get(token.actorId) match
-        case Some(refs) if refs.generation == token.generation =>
+        case Some(refs) if refs.generation == token.generation && refs.spawnState.exists(_.incarnationId == token.incarnationId) =>
           val next = c.copy(
             byProvider = c.byProvider.view.mapValues(_ - token.actorId).filter(_._2.nonEmpty).toMap,
             pinExclusions = c.pinExclusions - token.actorId,
@@ -217,25 +217,31 @@ final class ProviderConcurrency private (
     }
   }
 
-  private[llm] def reserveSpawn(token: ProviderConcurrency.RuleToken): IO[Unit] =
+  private[nebflow] def reserveSpawn(token: ProviderConcurrency.RuleToken): IO[ProviderConcurrency.SpawnTicket] =
     mutex.lock.surround {
-      clock.flatMap { now => counts.modify { c =>
-        c.ruleReferences.get(token.actorId) match
-          case Some(refs) if refs.waiterId == token.waiterId && refs.generation == token.generation && refs.references.contains(token.referenceId) =>
-            refs.spawnState match
-              case None => (c.copy(ruleReferences = c.ruleReferences.updated(token.actorId, refs.copy(spawnState = Some(ProviderConcurrency.Reserved(now))))), None)
-              case Some(_: ProviderConcurrency.Reserved) => (c, Some("spawn-already-reserved"))
-              case Some(_: ProviderConcurrency.Live) => (c, Some("spawn-already-live"))
-          case _ => (c, Some("invalid-spawn-token"))
-      }.flatMap(_.fold(IO.unit)(reason => IO.raiseError(new IllegalStateException(reason))))}
+      clock.flatMap { now =>
+        val ticket = ProviderConcurrency.SpawnTicket(token.actorId, token.generation, java.util.UUID.randomUUID())
+        counts.modify { c =>
+          c.ruleReferences.get(token.actorId) match
+            case Some(refs) if refs.waiterId == token.waiterId && refs.generation == token.generation && refs.references.contains(token.referenceId) =>
+              refs.spawnState match
+                case None => (c.copy(ruleReferences = c.ruleReferences.updated(token.actorId, refs.copy(spawnState = Some(ProviderConcurrency.Reserved(ticket.incarnationId, now))))), Right(ticket))
+                case Some(_: ProviderConcurrency.Reserved) => (c, Left("spawn-already-reserved"))
+                case Some(_: ProviderConcurrency.Live) => (c, Left("spawn-already-live"))
+            case _ => (c, Left("invalid-spawn-token"))
+        }.flatMap(_.fold(reason => IO.raiseError(new IllegalStateException(reason)), IO.pure))
+      }
     }
 
-  private[llm] def promoteSpawn(token: ProviderConcurrency.RuleToken, actor: nebflow.actor.ActorRef[?]): IO[Boolean] =
+  private[nebflow] def promoteSpawn(token: ProviderConcurrency.SpawnTicket, actor: nebflow.actor.ActorRef[?]): IO[Boolean] =
     mutex.lock.surround {
       counts.modify { c =>
         c.ruleReferences.get(token.actorId) match
-          case Some(refs) if refs.generation == token.generation && refs.spawnState.exists(_.isInstanceOf[ProviderConcurrency.Reserved]) =>
-            (c.copy(ruleReferences = c.ruleReferences.updated(token.actorId, refs.copy(spawnState = Some(ProviderConcurrency.Live(actor))))), true)
+          case Some(refs) if refs.generation == token.generation && refs.spawnState.exists {
+            case ProviderConcurrency.Reserved(id, _) => id == token.incarnationId
+            case _ => false
+          } =>
+            (c.copy(ruleReferences = c.ruleReferences.updated(token.actorId, refs.copy(spawnState = Some(ProviderConcurrency.Live(token.incarnationId, actor))))), true)
           case _ => (c, false)
       }
     }
@@ -338,12 +344,14 @@ object ProviderConcurrency:
    * 一起清账，不留僵尸条目）。缺省空表 = 既有构造点零改动。
    */
   private[llm] final case class RuleCandidate(provider: String, model: String, cap: Option[Int])
-  private[llm] final case class RuleToken(actorId: String, generation: String, waiterId: java.util.UUID, referenceId: java.util.UUID)
+  private[nebflow] final case class RuleToken(actorId: String, generation: String, waiterId: java.util.UUID, referenceId: java.util.UUID)
+  private[nebflow] final case class SpawnTicket(actorId: String, generation: String, incarnationId: java.util.UUID)
   private[llm] final case class RuleAcquired(pin: PinnedChain, token: RuleToken)
   private[llm] final case class RuleAdmission(signal: cats.effect.Deferred[IO, Either[String, PinnedChain]], direct: Option[PinnedChain], deadline: scala.concurrent.duration.FiniteDuration, token: RuleToken)
-  private[llm] sealed trait SpawnState
-  private[llm] final case class Reserved(createdAt: scala.concurrent.duration.FiniteDuration) extends SpawnState
-  private[llm] final case class Live(actor: nebflow.actor.ActorRef[?]) extends SpawnState
+  private[llm] sealed trait SpawnState:
+    def incarnationId: java.util.UUID
+  private[llm] final case class Reserved(incarnationId: java.util.UUID, createdAt: scala.concurrent.duration.FiniteDuration) extends SpawnState
+  private[llm] final case class Live(incarnationId: java.util.UUID, actor: nebflow.actor.ActorRef[?]) extends SpawnState
   private[llm] final case class RuleReferences(waiterId: java.util.UUID, generation: String, references: Map[java.util.UUID, scala.concurrent.duration.FiniteDuration], signal: cats.effect.Deferred[IO, Either[String, PinnedChain]], deadline: scala.concurrent.duration.FiniteDuration, pin: Option[PinnedChain], registeredActor: Option[String] = None, handedAt: Option[scala.concurrent.duration.FiniteDuration] = None, spawnState: Option[SpawnState] = None)
   private[llm] final case class RuleWaiter(actorId: String, generation: String, rule: String, candidates: List[RuleCandidate], deadline: scala.concurrent.duration.FiniteDuration, signal: cats.effect.Deferred[IO, Either[String, PinnedChain]])
 
