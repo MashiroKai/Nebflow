@@ -278,6 +278,11 @@ class DeviceFaceHardeningRoutesSpec extends FunSuite:
     snapshot.setAccessible(true)
     def read() = snapshot.invoke(live, "dispatch-snapshot-session")
     val before = read()
+    val cli = new ProcessBuilder("python3", "tools/stand-plugins", "--data-root", tempRoot.toString, "list", "--json")
+      .redirectErrorStream(true).start()
+    val cliOutput = scala.io.Source.fromInputStream(cli.getInputStream).mkString
+    assertEquals(cli.waitFor(), 0, cliOutput)
+    assertEquals(read(), before)
     val response = mounted(authed(post("/plugins/visual-report/dispatch/grant"))).value.unsafeRunSync()
     assert(response.exists(_.status == Status.Ok))
     assertEquals(read(), before)
