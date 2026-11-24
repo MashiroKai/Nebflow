@@ -55,6 +55,16 @@ class PluginMountRequestSpec extends FunSuite:
     SessionPluginGrants.closeSession("rejection-close")
     assertEquals(SessionPluginGrants.validationRejections("rejection-close", "id"), Vector.empty)
 
+  test("rejection history uses a per-session FIFO"):
+    val sid = "fifo-session"
+    for i <- 0 until 33 do
+      val ctx = context.copy(sessionId = Some(sid), toolCallId = s"id-$i")
+      assert(SessionPluginGrants.requestPluginMountTool.call(input(digest = "bad"), ctx).unsafeRunSync().isLeft)
+    assertEquals(SessionPluginGrants.validationRejections(sid, "id-0"), Vector.empty)
+    assertEquals(SessionPluginGrants.validationRejections(sid, "id-1").size, 1)
+    assertEquals(SessionPluginGrants.validationRejections(sid, "id-32").size, 1)
+    SessionPluginGrants.closeSession(sid)
+
   test("request tool registered but no approval tool exists"):
     assert(ToolRegistry.registeredToolNames.contains("request_plugin_mount"))
     assert(ToolRegistry.TOOL_MAP("request_plugin_mount") eq SessionPluginGrants.requestPluginMountTool)

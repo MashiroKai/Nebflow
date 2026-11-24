@@ -6,8 +6,11 @@ package nebflow.core.plugin
 private[nebflow] object SessionPluginGrants:
   private[plugin] val live = new SessionPluginGrants
 
-  private val rejectionLimit: Int = 32 // Default pending author decision; make configurable before release.
-  private var requestRecords = Map.empty[(String, String), (String, Either[nebflow.core.tools.ToolError, String], Vector[(String, Long)])]
+  final case class RequestStateConfig(maxRejectionsPerSession: Int = 32):
+    require(maxRejectionsPerSession > 0)
+  private val requestStateConfig = RequestStateConfig() // Default pending author decision.
+  private var rejectionHistory = Map.empty[String, Vector[(String, String, Long)]]
+  private var requestRecords = Map.empty[(String, String), (String, Either[nebflow.core.tools.ToolError, String])]
   private var closedRequests = Set.empty[String]
 
   private def recordRequest(sessionId: String, requestId: String, input: io.circe.JsonObject, valid: Boolean): Either[nebflow.core.tools.ToolError, String] = synchronized {
@@ -15,22 +18,23 @@ private[nebflow] object SessionPluginGrants:
     val key = (sessionId, requestId)
     val bytes = io.circe.Json.fromJsonObject(input).noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8)
     val fingerprint = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).map(b => f"${b & 0xff}%02x").mkString
+    def reject(reason: String): Either[ToolError, String] =
+      val entries = rejectionHistory.getOrElse(sessionId, Vector.empty) :+ ((requestId, reason, System.currentTimeMillis()))
+      rejectionHistory = rejectionHistory.updated(sessionId, entries.takeRight(requestStateConfig.maxRejectionsPerSession))
+      Left(ToolError(reason))
     if closedRequests.contains(sessionId) then Left(ToolError("Session is closed"))
     else requestRecords.get(key) match
-      case Some((previous, result, reasons)) if previous == fingerprint => result
-      case Some((previous, result, reasons)) =>
-        requestRecords = requestRecords.updated(key, (previous, result, (reasons :+ ("Request ID conflict", System.currentTimeMillis())).takeRight(rejectionLimit)))
-        Left(ToolError("Request ID conflict"))
+      case Some((previous, result)) if previous == fingerprint => result
+      case Some(_) => reject("Request ID conflict")
       case None =>
         val result = if valid then Right("Pending: this request has not been delivered to the author and no grant has been issued; independent approval is not yet available.")
-          else Left(ToolError("Invalid or oversized plugin mount request"))
-        val reasons = if valid then Vector.empty else Vector(("Invalid or oversized plugin mount request", System.currentTimeMillis()))
-        requestRecords = requestRecords.updated(key, (fingerprint, result, reasons))
+          else reject("Invalid or oversized plugin mount request")
+        requestRecords = requestRecords.updated(key, (fingerprint, result))
         result
   }
 
   private[nebflow] def validationRejections(sessionId: String, requestId: String): Vector[(String, String)] = synchronized {
-    requestRecords.get((sessionId, requestId)).toVector.flatMap(_._3).map { case (reason, _) => "validation-rejected" -> reason }
+    rejectionHistory.getOrElse(sessionId, Vector.empty).collect { case (`requestId`, reason, _) => "validation-rejected" -> reason }
   }
 
   sealed trait MountSink:
@@ -46,6 +50,7 @@ private[nebflow] object SessionPluginGrants:
   def closeSession(sessionId: String): Unit = synchronized {
     live.close(sessionId)
     requestRecords = requestRecords.filterNot(_._1._1 == sessionId)
+    rejectionHistory -= sessionId
     closedRequests += sessionId
   }
 
