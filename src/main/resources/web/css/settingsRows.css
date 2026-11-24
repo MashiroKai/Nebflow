@@ -48,7 +48,8 @@
 @media (prefers-color-scheme: dark) { .mr-svg-node rect { fill: rgb(var(--sapphire) / 0.32); } }
 .mr-viewtabs, .mr-actions, .mr-hunk { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); }
 .mr-left { position: relative; padding-right: calc(var(--cv-size-circle-lg, 40px) + var(--ds-space-2)); }
-
+.mr-ask-entry .rules-ask-fab { position: absolute; z-index: 12; }
+.mr-ask-host .ask-dock, body.mobile-layer .mr-ask-host .ask-dock { position: absolute; z-index: 11; right: auto; bottom: auto; transform: none; width: var(--mr-ask-width); max-height: var(--mr-ask-max-height); overflow-y: auto; }
 body.mobile-layer .rules-ask-fab { --ask-fab-size: 48px; }
 .mr-viewtabs .canvas-source-toggle { position: static; flex: none; }
 .mr-right { display: grid; gap: var(--ds-space-2); color: var(--color-text); }

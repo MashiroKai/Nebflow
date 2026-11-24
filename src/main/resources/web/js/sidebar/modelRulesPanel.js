@@ -171,7 +171,8 @@ export function mountModelRulesSection(host) {
     bounds.width = bounds.right - bounds.left;
     const size = button.getBoundingClientRect();
     const gap = parseFloat(getComputedStyle(entry).getPropertyValue('--ds-space-4')) || 16;
-    const dock = askFace?.root.querySelector('.ask-dock');
+    const dock = askFace?.root;
+    const origin = host.querySelector('.mr-left').getBoundingClientRect();
     entry.style.setProperty('--mr-ask-max-height', `${Math.max(0, bounds.bottom - bounds.top - 8)}px`);
     const width = Math.min(372, Math.max(0, bounds.width - size.width - gap - 16));
     entry.style.setProperty('--mr-ask-width', `${width}px`);
@@ -180,12 +181,12 @@ export function mountModelRulesSection(host) {
     const top = Math.max(bounds.top + 4, (bounds.top + bounds.bottom - height) / 2);
     const reference = { left, right: left + width, width, top, bottom: top + height };
     const dockPos = placeAskAnchor({ reference: { left: bounds.left, right: left - gap, width: left - gap - bounds.left, top, bottom: top + height }, container: bounds, width, height, gap });
-    if (dock) { dock.style.left = `${dockPos.left}px`; dock.style.top = `${dockPos.top}px`; }
+    if (dock) { dock.style.left = `${dockPos.left - origin.left}px`; dock.style.top = `${dockPos.top - origin.top}px`; }
     reference.left = dockPos.left; reference.right = dockPos.left + width; reference.top = dockPos.top; reference.bottom = dockPos.top + height;
     const avoid = [host.querySelector('.canvas-source-toggle'), header].filter(Boolean).map(el => el.getBoundingClientRect());
     const pos = placeAskAnchor({ reference, container: bounds, width: size.width, height: size.height, gap, avoid });
-    button.style.left = `${pos.left}px`;
-    button.style.top = `${pos.top}px`;
+    button.style.left = `${pos.left - origin.left}px`;
+    button.style.top = `${pos.top - origin.top}px`;
   };
   const closeAsk = () => {
     askOff?.(); askOff = null;
