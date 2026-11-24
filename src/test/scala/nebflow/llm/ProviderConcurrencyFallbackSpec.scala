@@ -89,6 +89,23 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     assert(queued.forall(actor => !owners.contains(actor)))
     assertEquals(occupied.distinct.size, occupied.size)
 
+  test("terminal release before promotion cannot resurrect a reserved token") {
+    cats.effect.testkit.TestControl.executeEmbed(for
+      ledger <- ProviderConcurrency.create()
+      token <- ledger.acquireRule("early", "g", "r", List(ProviderConcurrency.RuleCandidate("a", "m", Some(1))), 10.seconds)
+      _ <- ledger.reserveSpawn(token.token)
+      _ <- ledger.release(token.token)
+      system = ActorSystem("promotion-test")
+      ref <- system.spawn(Behaviors.receiveMessage[String](_ => IO.pure(Behaviors.stopped)), "early")
+      promoted <- ledger.promoteSpawn(token.token, ref)
+      state <- ledger.ruleSnapshot
+      _ <- system.stopAll
+    yield
+      assert(!promoted, "late promotion must not resurrect an already released reservation")
+      assert(state._1.byProvider.isEmpty)
+    )
+  }
+
   test("admission samples deadline after acquiring the ledger lock") {
     cats.effect.testkit.TestControl.executeEmbed(for
       calls <- Ref.of[IO, Int](0)

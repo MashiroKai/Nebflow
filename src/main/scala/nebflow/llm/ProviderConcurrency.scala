@@ -129,7 +129,7 @@ final class ProviderConcurrency private (
       c.ruleReferences.get(token.actorId) match
         case Some(refs) if refs.generation == token.generation && refs.waiterId == token.waiterId && refs.references.contains(token.referenceId) =>
           val remaining = refs.references - token.referenceId
-          if remaining.nonEmpty then counts.set(c.copy(ruleReferences = c.ruleReferences.updated(token.actorId, refs.copy(references = remaining))))
+          if remaining.nonEmpty then counts.set(c.copy(ruleReferences = c.ruleReferences.updated(token.actorId, refs.copy(references = remaining, spawnStates = refs.spawnStates - token.referenceId))))
           else
             val next = c.copy(
               byProvider = c.byProvider.view.mapValues(_ - token.actorId).filter(_._2.nonEmpty).toMap,
@@ -201,6 +201,26 @@ final class ProviderConcurrency private (
       else ProviderConcurrency.release(counts, actorId) *> drainWaiters
     }
   }
+  private[llm] def reserveSpawn(token: ProviderConcurrency.RuleToken): IO[Unit] =
+    mutex.lock.surround {
+      clock.flatMap { now => counts.update { c =>
+        c.ruleReferences.get(token.actorId) match
+          case Some(refs) if refs.waiterId == token.waiterId && refs.generation == token.generation && refs.references.contains(token.referenceId) =>
+            c.copy(ruleReferences = c.ruleReferences.updated(token.actorId, refs.copy(spawnStates = refs.spawnStates.updated(token.referenceId, ProviderConcurrency.Reserved(now)))))
+          case _ => c
+      }}
+    }
+
+  private[llm] def promoteSpawn(token: ProviderConcurrency.RuleToken, actor: nebflow.actor.ActorRef[?]): IO[Boolean] =
+    mutex.lock.surround {
+      counts.modify { c =>
+        c.ruleReferences.get(token.actorId) match
+          case Some(refs) if refs.waiterId == token.waiterId && refs.generation == token.generation && refs.references.contains(token.referenceId) && refs.spawnStates.get(token.referenceId).exists(_.isInstanceOf[ProviderConcurrency.Reserved]) =>
+            (c.copy(ruleReferences = c.ruleReferences.updated(token.actorId, refs.copy(spawnStates = refs.spawnStates.updated(token.referenceId, ProviderConcurrency.Live(actor))))), true)
+          case _ => (c, false)
+      }
+    }
+
   private[llm] def registerRule(token: ProviderConcurrency.RuleToken, actorName: String): IO[Unit] = mutex.lock.surround {
     counts.get.flatMap { c =>
       c.ruleReferences.get(token.actorId) match
@@ -302,7 +322,10 @@ object ProviderConcurrency:
   private[llm] final case class RuleToken(actorId: String, generation: String, waiterId: java.util.UUID, referenceId: java.util.UUID)
   private[llm] final case class RuleAcquired(pin: PinnedChain, token: RuleToken)
   private[llm] final case class RuleAdmission(signal: cats.effect.Deferred[IO, Either[String, PinnedChain]], direct: Option[PinnedChain], deadline: scala.concurrent.duration.FiniteDuration, token: RuleToken)
-  private[llm] final case class RuleReferences(waiterId: java.util.UUID, generation: String, references: Map[java.util.UUID, scala.concurrent.duration.FiniteDuration], signal: cats.effect.Deferred[IO, Either[String, PinnedChain]], deadline: scala.concurrent.duration.FiniteDuration, pin: Option[PinnedChain], registeredActor: Option[String] = None, handedAt: Option[scala.concurrent.duration.FiniteDuration] = None)
+  private[llm] sealed trait SpawnState
+  private[llm] final case class Reserved(createdAt: scala.concurrent.duration.FiniteDuration) extends SpawnState
+  private[llm] final case class Live(actor: nebflow.actor.ActorRef[?]) extends SpawnState
+  private[llm] final case class RuleReferences(waiterId: java.util.UUID, generation: String, references: Map[java.util.UUID, scala.concurrent.duration.FiniteDuration], signal: cats.effect.Deferred[IO, Either[String, PinnedChain]], deadline: scala.concurrent.duration.FiniteDuration, pin: Option[PinnedChain], registeredActor: Option[String] = None, handedAt: Option[scala.concurrent.duration.FiniteDuration] = None, spawnStates: Map[java.util.UUID, SpawnState] = Map.empty)
   private[llm] final case class RuleWaiter(actorId: String, generation: String, rule: String, candidates: List[RuleCandidate], deadline: scala.concurrent.duration.FiniteDuration, signal: cats.effect.Deferred[IO, Either[String, PinnedChain]])
 
   final case class Counts private[llm] (
