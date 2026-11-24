@@ -172,6 +172,8 @@ final class ProviderConcurrency private (
     }
   }
 
+  private def retryRule(admission: ProviderConcurrency.RuleAdmission): IO[PinnedChain] = awaitRule(admission)
+
   private def awaitRule(admission: ProviderConcurrency.RuleAdmission): IO[PinnedChain] =
     IO.uncancelable { poll =>
       admission.direct match
@@ -186,7 +188,7 @@ final class ProviderConcurrency private (
                 case Right(_) => resolveTimeout(admission).flatMap {
                   case Some(Right(pin)) => IO.pure(pin)
                   case Some(Left(reason)) => IO.raiseError(new java.util.concurrent.TimeoutException(reason))
-                  case None => awaitRule(admission)
+                  case None => retryRule(admission)
                 }
               }
           }
