@@ -58,44 +58,122 @@ final class ProviderConcurrency private (
 ):
   def assign(config: NebflowServiceConfig, actorId: String, chain: List[(String, String)]): IO[Option[PinnedChain]] =
     mutex.lock.surround(ProviderConcurrency.assign(counts, config, actorId, chain))
-  private[llm] def admitRule(actorId: String, generation: String, rule: String, candidates: List[ProviderConcurrency.RuleCandidate], timeout: scala.concurrent.duration.FiniteDuration): IO[ProviderConcurrency.RuleAdmission] =
+  private def admitRule(actorId: String, generation: String, rule: String, candidates: List[ProviderConcurrency.RuleCandidate], timeout: scala.concurrent.duration.FiniteDuration): IO[ProviderConcurrency.RuleAdmission] =
     import ProviderConcurrency.*
     for
       signal <- cats.effect.Deferred[IO, Either[String, PinnedChain]]
       now <- IO.monotonic
       result <- mutex.lock.surround {
         counts.get.flatMap { c =>
-          val chosen = if c.waiters.isEmpty then candidates.find(x => x.cap.forall(c.byProvider.getOrElse(x.provider, Set.empty).size < _)) else None
-          chosen match
-            case Some(x) =>
-              val pin = pinAt(List(x.provider -> x.model), 0).copy(ruleAssigned = true)
-              counts.set(c.copy(byProvider = c.byProvider.updated(x.provider, c.byProvider.getOrElse(x.provider, Set.empty) + actorId))).as(RuleAdmission(signal, Some(pin)))
+          val ref = java.util.UUID.randomUUID()
+          c.ruleReferences.get(actorId) match
+            case Some(existing) if existing.generation != generation =>
+              IO.raiseError[RuleAdmission](new IllegalStateException(s"superseded-by-active-generation: $actorId"))
+            case Some(existing) =>
+              val token = RuleToken(actorId, generation, existing.waiterId, ref)
+              counts.set(c.copy(ruleReferences = c.ruleReferences.updated(actorId, existing.copy(references = existing.references + ref))))
+                .as(RuleAdmission(existing.signal, existing.pin, existing.deadline, token))
+            case None if c.byProvider.values.exists(_.contains(actorId)) =>
+              IO.raiseError[RuleAdmission](new IllegalStateException(s"actor already admitted by legacy assign: $actorId"))
             case None =>
-              val waiter = RuleWaiter(actorId, generation, rule, candidates, now + timeout, signal)
-              counts.set(c.copy(waiters = c.waiters :+ waiter)).as(RuleAdmission(signal, None))
+              val token = RuleToken(actorId, generation, java.util.UUID.randomUUID(), ref)
+              val chosen = if c.waiters.isEmpty then candidates.find(x => x.cap.forall(c.byProvider.getOrElse(x.provider, Set.empty).size < _)) else None
+              val pin = chosen.map(x => pinAt(List(x.provider -> x.model), 0).copy(ruleAssigned = true))
+              val refs = RuleReferences(token.waiterId, generation, Set(ref), signal, now + timeout, pin)
+              val next = chosen match
+                case Some(x) => c.copy(byProvider = c.byProvider.updated(x.provider, c.byProvider.getOrElse(x.provider, Set.empty) + actorId), ruleOwners = c.ruleOwners.updated(actorId, generation))
+                case None => c.copy(waiters = c.waiters :+ RuleWaiter(actorId, generation, rule, candidates, now + timeout, signal))
+              counts.set(next.copy(ruleReferences = next.ruleReferences.updated(actorId, refs))).as(RuleAdmission(signal, pin, now + timeout, token))
         }
       }
     yield result
 
+  private[llm] def acquireRule(actorId: String, generation: String, rule: String, candidates: List[ProviderConcurrency.RuleCandidate], timeout: scala.concurrent.duration.FiniteDuration, afterAdmit: IO[Unit] = IO.unit): IO[ProviderConcurrency.RuleAcquired] =
+    IO.uncancelable { poll =>
+      admitRule(actorId, generation, rule, candidates, timeout).flatMap { admission =>
+        (afterAdmit *> poll(awaitRule(admission)).map(pin => ProviderConcurrency.RuleAcquired(pin, admission.token)))
+          .onCancel(release(admission.token))
+          .onError { case _ => release(admission.token) }
+      }
+    }
+
   private[llm] def ruleSnapshot: IO[(ProviderConcurrency.Counts, List[String])] =
     mutex.lock.surround(counts.get.map(c => (c, c.waiters.map(_.actorId).toList)))
 
-  def release(actorId: String): IO[Unit] = mutex.lock.surround {
-    ProviderConcurrency.release(counts, actorId) *> IO.monotonic.flatMap { now =>
+  private def drainWaiters: IO[Unit] = IO.monotonic.flatMap { now =>
       def drain: IO[Unit] = counts.get.flatMap { c =>
         c.waiters.headOption match
           case None => IO.unit
           case Some(w) if now >= w.deadline =>
-            counts.set(c.copy(waiters = c.waiters.tail)) *> w.signal.complete(Left("timeout")).void *> drain
+            counts.set(c.copy(waiters = c.waiters.tail, ruleReferences = c.ruleReferences - w.actorId)) *> w.signal.complete(Left("timeout")).void *> drain
           case Some(w) =>
             w.candidates.find(x => x.cap.forall(c.byProvider.getOrElse(x.provider, Set.empty).size < _)) match
               case None => IO.unit
               case Some(x) =>
                 val pin = ProviderConcurrency.pinAt(List(x.provider -> x.model), 0).copy(ruleAssigned = true)
-                counts.set(c.copy(byProvider = c.byProvider.updated(x.provider, c.byProvider.getOrElse(x.provider, Set.empty) + w.actorId), waiters = c.waiters.tail)) *>
+                counts.set(c.copy(byProvider = c.byProvider.updated(x.provider, c.byProvider.getOrElse(x.provider, Set.empty) + w.actorId), ruleOwners = c.ruleOwners.updated(w.actorId, w.generation), waiters = c.waiters.tail, ruleReferences = c.ruleReferences.updatedWith(w.actorId)(_.map(_.copy(pin = Some(pin)))))) *>
                   w.signal.complete(Right(pin)).void *> drain
       }
       drain
+  }
+
+  private[llm] def release(token: ProviderConcurrency.RuleToken): IO[Unit] = mutex.lock.surround {
+    counts.get.flatMap { c =>
+      c.ruleReferences.get(token.actorId) match
+        case Some(refs) if refs.generation == token.generation && refs.waiterId == token.waiterId && refs.references.contains(token.referenceId) =>
+          val remaining = refs.references - token.referenceId
+          if remaining.nonEmpty then counts.set(c.copy(ruleReferences = c.ruleReferences.updated(token.actorId, refs.copy(references = remaining))))
+          else
+            val next = c.copy(
+              byProvider = c.byProvider.view.mapValues(_ - token.actorId).filter(_._2.nonEmpty).toMap,
+              pinExclusions = c.pinExclusions - token.actorId,
+              ruleOwners = c.ruleOwners - token.actorId,
+              ruleReferences = c.ruleReferences - token.actorId,
+              waiters = c.waiters.filterNot(_.actorId == token.actorId)
+            )
+            counts.set(next) *> refs.signal.complete(Left("cancel")).void *> drainWaiters
+        case _ => IO.unit
+    }
+  }
+
+  private def resolveTimeout(admission: ProviderConcurrency.RuleAdmission): IO[Either[String, PinnedChain]] =
+    mutex.lock.surround {
+      counts.get.flatMap { c =>
+        c.ruleReferences.get(admission.token.actorId) match
+          case Some(refs) if refs.waiterId == admission.token.waiterId && refs.generation == admission.token.generation && refs.references.contains(admission.token.referenceId) =>
+            refs.pin match
+              case Some(pin) => IO.pure(Right(pin))
+              case None =>
+                val actorId = admission.token.actorId
+                counts.set(c.copy(waiters = c.waiters.filterNot(_.actorId == actorId), ruleReferences = c.ruleReferences - actorId)) *>
+                  refs.signal.complete(Left("timeout")).void *> drainWaiters.as(Left("timeout"))
+          case _ => IO.pure(Left("timeout"))
+      }
+    }
+
+  private def awaitRule(admission: ProviderConcurrency.RuleAdmission): IO[PinnedChain] =
+    IO.uncancelable { poll =>
+      admission.direct match
+        case Some(pin) => IO.pure(pin)
+        case None =>
+          IO.monotonic.flatMap { now =>
+            val remaining = (admission.deadline - now).max(scala.concurrent.duration.Duration.Zero)
+            poll(IO.race(admission.signal.get, IO.sleep(remaining)))
+              .flatMap {
+                case Left(Right(pin)) => IO.pure(pin)
+                case Left(Left(reason)) => IO.raiseError(new java.util.concurrent.TimeoutException(reason))
+                case Right(_) => resolveTimeout(admission).flatMap {
+                  case Right(pin) => IO.pure(pin)
+                  case Left(reason) => IO.raiseError(new java.util.concurrent.TimeoutException(reason))
+                }
+              }
+          }
+    }
+
+  def release(actorId: String): IO[Unit] = mutex.lock.surround {
+    counts.get.flatMap { c =>
+      if c.ruleReferences.contains(actorId) then IO.unit
+      else ProviderConcurrency.release(counts, actorId) *> drainWaiters
     }
   }
   def reconcile(live: Set[String]): IO[Unit] = mutex.lock.surround(ProviderConcurrency.reconcile(counts, live))
@@ -175,13 +253,18 @@ object ProviderConcurrency:
    * 一起清账，不留僵尸条目）。缺省空表 = 既有构造点零改动。
    */
   private[llm] final case class RuleCandidate(provider: String, model: String, cap: Option[Int])
-  private[llm] final case class RuleAdmission(signal: cats.effect.Deferred[IO, Either[String, PinnedChain]], direct: Option[PinnedChain])
+  private[llm] final case class RuleToken(actorId: String, generation: String, waiterId: java.util.UUID, referenceId: java.util.UUID)
+  private[llm] final case class RuleAcquired(pin: PinnedChain, token: RuleToken)
+  private[llm] final case class RuleAdmission(signal: cats.effect.Deferred[IO, Either[String, PinnedChain]], direct: Option[PinnedChain], deadline: scala.concurrent.duration.FiniteDuration, token: RuleToken)
+  private[llm] final case class RuleReferences(waiterId: java.util.UUID, generation: String, references: Set[java.util.UUID], signal: cats.effect.Deferred[IO, Either[String, PinnedChain]], deadline: scala.concurrent.duration.FiniteDuration, pin: Option[PinnedChain])
   private[llm] final case class RuleWaiter(actorId: String, generation: String, rule: String, candidates: List[RuleCandidate], deadline: scala.concurrent.duration.FiniteDuration, signal: cats.effect.Deferred[IO, Either[String, PinnedChain]])
 
   final case class Counts private[llm] (
     byProvider: Map[String, Set[String]],
     pinExclusions: Map[String, List[(String, CandidateSkipCause)]] = Map.empty,
-    private[llm] val waiters: Vector[RuleWaiter] = Vector.empty
+    private[llm] val waiters: Vector[RuleWaiter] = Vector.empty,
+    private[llm] val ruleOwners: Map[String, String] = Map.empty,
+    private[llm] val ruleReferences: Map[String, RuleReferences] = Map.empty
   )
 
   val empty: Counts = Counts(Map.empty)
