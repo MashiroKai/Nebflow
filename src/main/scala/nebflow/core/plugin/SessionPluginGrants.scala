@@ -33,8 +33,15 @@ private[nebflow] object SessionPluginGrants:
     requestRecords.get((sessionId, requestId)).toVector.flatMap(_._3).map { case (reason, _) => "validation-rejected" -> reason }
   }
 
-  private val requestSink: (String, String, io.circe.JsonObject, Boolean) => Either[nebflow.core.tools.ToolError, String] = recordRequest
-  val requestPluginMountTool: nebflow.core.tools.Tool = new nebflow.core.tools.RequestPluginMountTool(requestSink)
+  sealed trait MountSink:
+    def apply(sessionId: String, requestId: String, input: io.circe.JsonObject, valid: Boolean): Either[nebflow.core.tools.ToolError, String]
+
+  private val requestSink: MountSink = new MountSink:
+    def apply(sessionId: String, requestId: String, input: io.circe.JsonObject, valid: Boolean): Either[nebflow.core.tools.ToolError, String] =
+      recordRequest(sessionId, requestId, input, valid)
+
+  private val mountedTool: nebflow.core.tools.Tool = new nebflow.core.tools.RequestPluginMountTool(requestSink)
+  def requestPluginMountTool: nebflow.core.tools.Tool = mountedTool
 
   def closeSession(sessionId: String): Unit = synchronized {
     live.close(sessionId)
