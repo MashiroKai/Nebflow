@@ -20,7 +20,7 @@
  },
  {
   "type": "tool",
-  "label": "Bash(query job 5ae70e59)",
+  "label": "Bash(bgcancel 5ae70e59)",
   "summary": "Background",
   "content": "[Background job cancelled] Job ID: 5ae70e59",
   "isError": false
@@ -188,7 +188,7 @@
  },
  {
   "type": "tool",
-  "label": "Bash(query job 776221b4)",
+  "label": "Bash(bgcancel 776221b4)",
   "summary": "Background",
   "content": "[Background job cancelled] Job ID: 776221b4",
   "isError": false

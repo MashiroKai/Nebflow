@@ -58,8 +58,8 @@ Service-type background jobs (persistent):
 - persistent jobs are EXEMPT from the idle/hard-timeout/stall guards — a server that sits idle is healthy. They run until you cancel them (cancel_background_job: true) or the session ends. You own their lifecycle; the frontend indicator stays visible.
 
 Waiting on background jobs:
-- Use `background_job_id` with `timeout` for a bounded wait. If the deadline expires, Bash returns the current job status without killing or cancelling it; you can wait again with a larger timeout or end your turn for the completion notification.
-- Do not repeatedly query without a timeout. Use `background_job_id` alone only for an immediate status check, or pair it with `cancel_background_job: true` to cancel.
+- Use `background_job_id` with `timeout` for a bounded wait (card: `bgwait`). If the deadline expires, Bash returns the current job status without killing or cancelling it; you can wait again with a larger timeout or end your turn for the completion notification.
+- `background_job_id` alone is an immediate status check (card: `query job`); never poll with bare queries. Pair the ID with `cancel_background_job: true` to cancel (card: `bgcancel`).
 
 Do not use Bash when a dedicated tool exists:
 | Task | Use | Not Bash |
@@ -488,7 +488,11 @@ Git safety:
     val cmd = input("command").flatMap(_.asString).getOrElse("").trim
     val bgJobId = input("background_job_id").flatMap(_.asString)
     bgJobId match
-      case Some(id) => s"Bash(query job $id)"
+      case Some(id) =>
+        if input("cancel_background_job").flatMap(_.asBoolean).contains(true) then s"Bash(bgcancel $id)"
+        else input("timeout").flatMap(_.asNumber) match
+          case Some(ms) => s"Bash(bgwait $id, ${ms.toBigDecimal.map(_ / 1000).getOrElse(BigDecimal(0)).bigDecimal.stripTrailingZeros.toPlainString}s)"
+          case None => s"Bash(query job $id)"
       case _ =>
         val firstLine = cmd.split('\n').headOption.getOrElse(cmd)
         if firstLine.isEmpty then "Bash(empty)"

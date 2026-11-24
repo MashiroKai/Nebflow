@@ -25,6 +25,23 @@ import scala.concurrent.duration.*
  */
 class BashToolSpec extends CatsEffectSuite:
 
+  test("background job summaries distinguish wait, query and cancellation") {
+    val id = "5ae70e59"
+    assertEquals(BashTool.summarize(JsonObject("background_job_id" -> id.asJson)), "Bash(query job 5ae70e59)")
+    assertEquals(
+      BashTool.summarize(JsonObject("background_job_id" -> id.asJson, "timeout" -> 1500.asJson)),
+      "Bash(bgwait 5ae70e59, 1.5s)"
+    )
+    assertEquals(
+      BashTool.summarize(JsonObject("background_job_id" -> id.asJson, "cancel_background_job" -> true.asJson)),
+      "Bash(bgcancel 5ae70e59)"
+    )
+    assertEquals(
+      BashTool.summarize(JsonObject("background_job_id" -> id.asJson, "timeout" -> 1000.asJson, "cancel_background_job" -> true.asJson)),
+      "Bash(bgcancel 5ae70e59)"
+    )
+  }
+
   override def munitIOTimeout: Duration = 60.seconds
 
   private val Site = "ShellSession.buildProcessBuilder/safeCwd"
