@@ -86,6 +86,11 @@ private[gateway] object AskUserAttachmentRoutes:
     /** seq 命名：`<seq>-<sanitized>`（seq 1 起，按受理台账递增）。 */
     def fileNameFor(seq: Int, sanitized: String): String = s"$seq-$sanitized"
 
+    /** Use an opaque bounded key when the displayed filename is not a valid resource key. */
+    def storageFileName(seq: Int, rawName: String, sha: String): String =
+      val preferred = fileNameFor(seq, sanitizeName(rawName))
+      if ResourceKey.from(preferred).isRight then preferred else s"$seq-$sha"
+
     /** 出向记录行（.ui.json / 桥注入 / 前端 chips 同一形状族：path 必给，其余自描述）。 */
     def recJson(requestId: String, rec: Rec, name: String): Json =
       Json.obj(
@@ -324,11 +329,8 @@ private[gateway] object AskUserAttachmentRoutes:
              errorJson(Status.Conflict, code, s"at most $MaxPerCard files per card")
            else errorJson(Status.InternalServerError, code, "upload failed"))
       case Right((rec, isNew)) =>
-        // Keep the display name in the response, but use a bounded ASCII disk key accepted by
-        // ResourceKey even for screenshots with Unicode, spaces or very long names.
-        val safeName = Store.sanitizeName(rawName)
-        val preferred = Store.fileNameFor(rec.seq, safeName)
-        val fileName = if ResourceKey.from(preferred).isRight then preferred else s"${rec.seq}-$sha"
+        // Keep the display name in the response; the disk key must satisfy ResourceKey.
+        val fileName = Store.storageFileName(rec.seq, rawName, sha)
         val resourceId = s"$rootSessionId/${Store.dirName(requestId)}/$fileName"
         if !isNew then
           cleanup(temp) *> Store.registry.update { m =>

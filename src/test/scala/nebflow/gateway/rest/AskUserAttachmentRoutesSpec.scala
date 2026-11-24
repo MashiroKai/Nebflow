@@ -62,6 +62,15 @@ class AskUserAttachmentRoutesSpec extends CatsEffectSuite:
     assertEquals(AskUserAttachmentRoutes.Store.fileNameFor(3, "___"), "3-___")
   }
 
+  test("storage key accepts Unicode screenshot names without exposing paths") {
+    val sha = "a" * 64
+    val screenshot = AskUserAttachmentRoutes.Store.storageFileName(1, "截屏 11.24.jpg", sha)
+    assertEquals(screenshot, s"1-$sha")
+    assert(ResourceKey.from(screenshot).isRight)
+    assertEquals(AskUserAttachmentRoutes.Store.storageFileName(2, "photo.jpg", sha), "2-photo.jpg")
+    assert(ResourceKey.from(AskUserAttachmentRoutes.Store.storageFileName(3, "x" * 300, sha)).isRight)
+  }
+
   test("dirName 单一拼接点：ask-<requestId>") {
     assertEquals(AskUserAttachmentRoutes.Store.dirName(RID), s"ask-$RID")
   }

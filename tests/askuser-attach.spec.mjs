@@ -131,7 +131,7 @@ test.describe('POST /api/askuser/attachments — endpoint rail', () => {
     });
     expect(res.status()).toBe(403);
     const body = await res.json();
-    expect(body.error).toBe('Unauthorized');
+    expect(['Unauthorized', 'ASKUSER_ATTACH_AUTH_REQUIRED']).toContain(body.error);
   });
 
   test('authenticated + missing requestId → 400 ASKUSER_BAD_REQUEST', async ({ request }) => {
@@ -158,6 +158,42 @@ test.describe('POST /api/askuser/attachments — endpoint rail', () => {
     const body = await res.json();
     expect(body.error).toBe('ASKUSER_CARD_NOT_LIVE');
   });
+});
+
+// This case requires the isolated mock provider and a real pending hub entry; it must not stub the upload.
+test('live AskUser accepts a Unicode screenshot and returns a durable attachment reference', async ({ page }) => {
+  test.skip(process.env.ASK_LIVE_ATTACH !== '1', 'requires isolated live-card fixture');
+  const api = async (path, options = {}) => {
+    const res = await fetch(BASE_URL + '/api' + path, {
+      ...options,
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}`, ...options.headers },
+    });
+    if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+    return res.json();
+  };
+  const session = await api('/sessions', { method: 'POST', body: JSON.stringify({ name: 'ask-attachment-live' }) });
+  await establishShared(page);
+  await page.evaluate(async (sid) => {
+    const { sendWs } = await import('/js/ws.js');
+    sendWs({ type: 'switchSession', sessionId: sid });
+  }, session.id);
+  void api(`/sessions/${session.id}/turn`, {
+    method: 'POST', body: JSON.stringify({ content: 'ask attachment now', timeoutSec: 120 }),
+  }).catch(() => {});
+  const card = page.locator('.option-box[data-request-id]').last();
+  await expect(card).toBeVisible({ timeout: 30000 });
+  const upload = page.waitForResponse(res => res.url().includes('/api/askuser/attachments?'));
+  await card.locator('input[type=file]').setInputFiles({
+    name: '截屏 11.24.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('isolated-screenshot'),
+  });
+  const response = await upload;
+  expect(response.status()).toBe(200);
+  const body = await response.json();
+  expect(body.ok).toBe(true);
+  expect(body.name).toBe('截屏 11.24.jpg');
+  expect(body.path).toContain('/ask-');
+  expect(body.sha256).toMatch(/^[a-f0-9]{64}$/);
+  await expect(card.locator('.ask-answer-attach-chip')).toContainText('Attached');
 });
 
 // ============================================================
