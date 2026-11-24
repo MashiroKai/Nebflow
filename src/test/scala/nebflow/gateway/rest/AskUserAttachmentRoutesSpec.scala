@@ -53,45 +53,78 @@ class AskUserAttachmentRoutesSpec extends CatsEffectSuite:
         accountB <- sessions.create("account-B", GatewaySessionStore.OriginRelayMint, "test")
         hub <- system.spawn(InteractionHub(), "ask-route-hub")
         resources = SharedResources(
-          llm = null, dispatcher = null, sessionStore = null, projectRoot = tmp,
-          thinkingConfigRef = null, rateLimiter = null, fileChangeTracker = null,
-          contextWindow = 100000, agentLibrary = null, taskStore = null, historyArchiver = null,
-          fileLockManager = null, sessionModelOverrides = Ref.unsafe[IO, Map[String, ModelCandidate]](Map.empty),
-          providerRegistry = null, healthMonitor = null, actorSystem = system,
+          llm = null,
+          dispatcher = null,
+          sessionStore = null,
+          projectRoot = tmp,
+          thinkingConfigRef = null,
+          rateLimiter = null,
+          fileChangeTracker = null,
+          contextWindow = 100000,
+          agentLibrary = null,
+          taskStore = null,
+          historyArchiver = null,
+          fileLockManager = null,
+          sessionModelOverrides = Ref.unsafe[IO, Map[String, ModelCandidate]](Map.empty),
+          providerRegistry = null,
+          healthMonitor = null,
+          actorSystem = system,
           voiceMutedRef = Ref.unsafe[IO, Boolean](false)
         )
         _ <- resources.interactionHubRef.set(Some(hub))
         _ <- hub ! InteractionHubCommand.RegisterRoot("chat-uuid", (_: Json) => IO.unit)
-        _ <- hub ! InteractionHubCommand.Request(InteractionRequest(
-          requestId = RID, kind = InteractionKind.AskUser,
-          payload = Json.obj("type" -> "askUser".asJson, "items" -> Json.arr(Json.obj("question" -> "attach".asJson))),
-          reply = InteractionReply.AskUserReply(None), rootSessionId = "chat-uuid",
-          sourceAgent = "Nebula", sourceSession = "chat-uuid"
-        ))
+        _ <- hub ! InteractionHubCommand.Request(
+          InteractionRequest(
+            requestId = RID,
+            kind = InteractionKind.AskUser,
+            payload =
+              Json.obj("type" -> "askUser".asJson, "items" -> Json.arr(Json.obj("question" -> "attach".asJson))),
+            reply = InteractionReply.AskUserReply(None),
+            rootSessionId = "chat-uuid",
+            sourceAgent = "Nebula",
+            sourceSession = "chat-uuid"
+          )
+        )
         _ <- hub.?[Option[nebflow.actor.AttachGate]](r => InteractionHubCommand.AttachGateOf(RID, r)).flatMap {
           case Some(_) => IO.unit
           case None => IO.raiseError(new IllegalStateException("pending card not registered"))
         }
         api = new RestApiRoutes(
-          tokenRef = Ref.unsafe[IO, String]("fixture-token"), sessions = sessions,
-          configRef = Ref.unsafe[IO, NebflowServiceConfig](NebflowServiceConfig(llm = ServiceLlmConfig(providers = Map.empty))),
-          sharedResources = resources, sessionStore = null, wsRoutes = null
+          tokenRef = Ref.unsafe[IO, String]("fixture-token"),
+          sessions = sessions,
+          configRef =
+            Ref.unsafe[IO, NebflowServiceConfig](NebflowServiceConfig(llm = ServiceLlmConfig(providers = Map.empty))),
+          sharedResources = resources,
+          sessionStore = null,
+          wsRoutes = null
         ).routes
-        makeRequest = (name: String, content: String) => {
-          val body = Multipart[IO](Vector(Part.fileData[IO]("file", name, fs2.Stream.emits(content.getBytes("UTF-8")).covary[IO])), org.http4s.multipart.Boundary("fixture-boundary"))
-          Request[IO](Method.POST, Uri.unsafeFromString(s"/askuser/attachments?requestId=$RID")).withEntity(body)(EntityEncoder.multipartEncoder[IO]).withHeaders(body.headers)
-        }
+        makeRequest = (name: String, content: String) =>
+          val body = Multipart[IO](
+            Vector(Part.fileData[IO]("file", name, fs2.Stream.emits(content.getBytes("UTF-8")).covary[IO])),
+            org.http4s.multipart.Boundary("fixture-boundary")
+          )
+          Request[IO](Method.POST, Uri.unsafeFromString(s"/askuser/attachments?requestId=$RID"))
+            .withEntity(body)(EntityEncoder.multipartEncoder[IO])
+            .withHeaders(body.headers)
         anonymous <- api(makeRequest("x.jpg", "x")).value
         chatOnly <- api(makeRequest("x.jpg", "x").addCookie(GatewaySessionStore.CookieName, "chat-uuid")).value
-        first <- api(makeRequest("截屏 11.24.jpg", "first").addCookie(GatewaySessionStore.CookieName, accountA.sessionId)).value
+        first <- api(
+          makeRequest("截屏 11.24.jpg", "first").addCookie(GatewaySessionStore.CookieName, accountA.sessionId)
+        ).value
         firstJson <- first.get.as[Json]
-        second <- api(makeRequest("second.jpg", "second").addCookie(GatewaySessionStore.CookieName, accountB.sessionId)).value
+        second <- api(
+          makeRequest("second.jpg", "second").addCookie(GatewaySessionStore.CookieName, accountB.sessionId)
+        ).value
         secondJson <- second.get.as[Json]
         rawName = "截屏 11.24.jpg"
-        rawMultipart = s"--browser-boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$rawName\"\r\nContent-Type: image/jpeg\r\n\r\nbrowser-bytes\r\n--browser-boundary--\r\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)
+        rawMultipart =
+          s"--browser-boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$rawName\"\r\nContent-Type: image/jpeg\r\n\r\nbrowser-bytes\r\n--browser-boundary--\r\n"
+            .getBytes(java.nio.charset.StandardCharsets.UTF_8)
         rawRequest = Request[IO](Method.POST, Uri.unsafeFromString(s"/askuser/attachments?requestId=$RID"))
           .withBodyStream(fs2.Stream.emits(rawMultipart).covary[IO])
-          .putHeaders(Header.Raw(org.typelevel.ci.CIString("Content-Type"), "multipart/form-data; boundary=browser-boundary"))
+          .putHeaders(
+            Header.Raw(org.typelevel.ci.CIString("Content-Type"), "multipart/form-data; boundary=browser-boundary")
+          )
           .addCookie(GatewaySessionStore.CookieName, accountA.sessionId)
         rawResponse <- api(rawRequest).value
         _ = assertEquals(rawResponse.get.status, Status.Ok)
@@ -118,7 +151,16 @@ class AskUserAttachmentRoutesSpec extends CatsEffectSuite:
         _ = assertEquals(os.read(firstPath), "first")
         _ = assertEquals(os.read(secondPath), "second")
         _ = assert(ResourceKey.from(firstPath.last).isRight)
-        _ = assertEquals(firstJson.hcursor.get[String]("sha256").toOption, Some(java.security.MessageDigest.getInstance("SHA-256").digest("first".getBytes("UTF-8")).map(b => f"${b & 0xff}%02x").mkString))
+        _ = assertEquals(
+          firstJson.hcursor.get[String]("sha256").toOption,
+          Some(
+            java.security.MessageDigest
+              .getInstance("SHA-256")
+              .digest("first".getBytes("UTF-8"))
+              .map(b => f"${b & 0xff}%02x")
+              .mkString
+          )
+        )
       yield ()).unsafeRunSync()
     finally
       system.stopAll.unsafeRunSync()
