@@ -60,6 +60,32 @@ class RuleDispatchQueueSpec extends CatsEffectSuite:
     )
   }
 
+  test("handoff reserves slot for waiter before newcomer") {
+    TestControl.executeEmbed(for
+      arrived <- Deferred[IO, Unit]
+      proceed <- Deferred[IO, Unit]
+      calls <- cats.effect.Ref.of[IO, Int](0)
+      q <- RuleDispatchQueue.createWithHook(IO.unit, calls.updateAndGet(_ + 1).flatMap { n =>
+        if n == 3 then arrived.complete(()).void *> proceed.get else IO.unit
+      })
+      _ <- q.admit("owner", "r", List("a"), cap, 10.seconds)
+      waiter <- q.admit("waiter", "r", List("a"), cap, 10.seconds)
+      before <- q.snapshot
+      newcomer <- q.admit("newcomer", "r", List("a"), cap, 10.seconds).start
+      _ <- arrived.get *> q.release("owner") *> proceed.complete(())
+      newcomerAdmission <- newcomer.joinWithNever
+      signal <- waiter.signal.tryGet
+      after <- q.snapshot
+      _ <- q.release("waiter") *> q.release("newcomer")
+    yield
+      assertEquals(before._2, List("waiter"))
+      assertEquals(signal, Some(Right("a")))
+      assertEquals(newcomerAdmission.direct, None)
+      assertEquals(after._1.getOrElse("a", Set.empty), Set("waiter"))
+      assertEquals(after._2, List("newcomer"))
+    )
+  }
+
   test("FIFO admits queued actors in order") {
     TestControl.executeEmbed(for
       q <- RuleDispatchQueue.create

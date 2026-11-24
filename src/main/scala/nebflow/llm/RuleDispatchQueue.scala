@@ -6,7 +6,7 @@ import cats.syntax.all.*
 import scala.concurrent.duration.*
 
 /** Independent in-memory FIFO admission prototype; a restart discards queued waiters. */
-final class RuleDispatchQueue private (state: Ref[IO, RuleDispatchQueue.State], lock: Mutex[IO], interleave: IO[Unit]):
+final class RuleDispatchQueue private (state: Ref[IO, RuleDispatchQueue.State], lock: Mutex[IO], interleave: IO[Unit], beforeAdmit: IO[Unit]):
   import RuleDispatchQueue.*
 
   private def log(event: String, id: String, rule: String, start: FiniteDuration, now: FiniteDuration, depth: Int): IO[Unit] =
@@ -51,6 +51,7 @@ final class RuleDispatchQueue private (state: Ref[IO, RuleDispatchQueue.State], 
 
   private[llm] def admit(id: String, rule: String, providers: List[String], caps: Map[String, Int], timeout: FiniteDuration): IO[Admission] =
       for
+        _ <- beforeAdmit
         gate <- Deferred[IO, Either[String, String]]
         start <- IO.monotonic
         decision <- lock.lock.surround {
@@ -99,5 +100,5 @@ object RuleDispatchQueue:
   private final case class State(running: Map[String, Set[String]] = Map.empty,
       assigned: Map[String, String] = Map.empty, queue: Vector[Waiter] = Vector.empty)
   def create: IO[RuleDispatchQueue] = createWithHook(IO.unit)
-  private[llm] def createWithHook(interleave: IO[Unit]): IO[RuleDispatchQueue] =
-    (Ref.of[IO, State](State()), Mutex[IO]).mapN(new RuleDispatchQueue(_, _, interleave))
+  private[llm] def createWithHook(interleave: IO[Unit], beforeAdmit: IO[Unit] = IO.unit): IO[RuleDispatchQueue] =
+    (Ref.of[IO, State](State()), Mutex[IO]).mapN(new RuleDispatchQueue(_, _, interleave, beforeAdmit))
