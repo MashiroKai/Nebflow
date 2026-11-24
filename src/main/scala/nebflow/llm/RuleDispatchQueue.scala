@@ -6,7 +6,7 @@ import cats.syntax.all.*
 import scala.concurrent.duration.*
 
 /** Independent in-memory FIFO admission prototype; a restart discards queued waiters. */
-final class RuleDispatchQueue private (state: Ref[IO, RuleDispatchQueue.State], lock: Mutex[IO]):
+final class RuleDispatchQueue private (state: Ref[IO, RuleDispatchQueue.State], lock: Mutex[IO], interleave: IO[Unit]):
   import RuleDispatchQueue.*
 
   private def log(event: String, id: String, rule: String, start: FiniteDuration, now: FiniteDuration, depth: Int): IO[Unit] =
@@ -55,7 +55,7 @@ final class RuleDispatchQueue private (state: Ref[IO, RuleDispatchQueue.State], 
         start <- IO.monotonic
         decision <- lock.lock.surround {
           state.get.flatMap { s =>
-            if s.assigned.contains(id) || s.queue.exists(_.id == id) then IO.raiseError[Option[String]](new IllegalStateException("duplicate waiter"))
+            interleave *> (if s.assigned.contains(id) || s.queue.exists(_.id == id) then IO.raiseError[Option[String]](new IllegalStateException("duplicate waiter"))
             else
               val free = if s.queue.isEmpty then providers.find(p => s.running.getOrElse(p, Set.empty).size < caps.getOrElse(p, Int.MaxValue)) else None
               free match
@@ -64,7 +64,7 @@ final class RuleDispatchQueue private (state: Ref[IO, RuleDispatchQueue.State], 
                 case None if timeout <= Duration.Zero => IO.raiseError[Option[String]](new IllegalStateException("queue disabled"))
                 case None =>
                   val next = s.copy(queue = s.queue :+ Waiter(id, rule, providers, caps, gate, start, start + timeout))
-                  state.set(next) *> log("enqueue", id, rule, start, start, next.queue.size).as(None)
+                  state.set(next) *> log("enqueue", id, rule, start, start, next.queue.size).as(None))
           }
         }
       yield Admission(id, gate, start + timeout, decision)
@@ -98,4 +98,6 @@ object RuleDispatchQueue:
       signal: Deferred[IO, Either[String, String]], start: FiniteDuration, deadline: FiniteDuration)
   private final case class State(running: Map[String, Set[String]] = Map.empty,
       assigned: Map[String, String] = Map.empty, queue: Vector[Waiter] = Vector.empty)
-  def create: IO[RuleDispatchQueue] = (Ref.of[IO, State](State()), Mutex[IO]).mapN(new RuleDispatchQueue(_, _))
+  def create: IO[RuleDispatchQueue] = createWithHook(IO.unit)
+  private[llm] def createWithHook(interleave: IO[Unit]): IO[RuleDispatchQueue] =
+    (Ref.of[IO, State](State()), Mutex[IO]).mapN(new RuleDispatchQueue(_, _, interleave))

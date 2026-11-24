@@ -33,6 +33,33 @@ class RuleDispatchQueueSpec extends CatsEffectSuite:
     )
   }
 
+  test("concurrent admission is serialized across read and write") {
+    TestControl.executeEmbed(for
+      entered <- Deferred[IO, Unit]
+      proceed <- Deferred[IO, Unit]
+      calls <- cats.effect.Ref.of[IO, Int](0)
+      q <- RuleDispatchQueue.createWithHook(calls.updateAndGet(_ + 1).flatMap { n =>
+        if n == 1 then entered.complete(()).void *> proceed.get else IO.unit
+      })
+      first <- q.admit("one", "r", List("a"), cap, 10.seconds).start
+      _ <- entered.get
+      second <- q.admit("two", "r", List("a"), cap, 10.seconds).start
+      _ <- IO.sleep(1.millis)
+      before <- calls.get
+      _ <- proceed.complete(())
+      a <- first.joinWithNever
+      b <- second.joinWithNever
+      s <- q.snapshot
+      _ <- q.release("one") *> q.release("two")
+    yield
+      assertEquals(before, 1)
+      assertEquals(a.direct, Some("a"))
+      assertEquals(b.direct, None)
+      assertEquals(s._1.getOrElse("a", Set.empty), Set("one"))
+      assertEquals(s._2, List("two"))
+    )
+  }
+
   test("FIFO admits queued actors in order") {
     TestControl.executeEmbed(for
       q <- RuleDispatchQueue.create
