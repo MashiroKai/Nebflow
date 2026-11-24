@@ -89,6 +89,37 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     assert(queued.forall(actor => !owners.contains(actor)))
     assertEquals(occupied.distinct.size, occupied.size)
 
+  test("queued cancellation precedes handoff with invariant checks") {
+    cats.effect.testkit.TestControl.executeEmbed(for
+      ledger <- ProviderConcurrency.create()
+      candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+      initial <- ledger.ruleSnapshot
+      owner <- ledger.acquireRule("owner", "g0", "r", candidates, 10.seconds)
+      occupied <- ledger.ruleSnapshot
+      firstReady <- cats.effect.Deferred[IO, Unit]
+      first <- ledger.acquireRule("first", "g1", "r", candidates, 10.seconds, firstReady.complete(()).void).start
+      _ <- firstReady.get
+      firstQueued <- ledger.ruleSnapshot
+      secondReady <- cats.effect.Deferred[IO, Unit]
+      second <- ledger.acquireRule("second", "g2", "r", candidates, 10.seconds, secondReady.complete(()).void).start
+      _ <- secondReady.get
+      bothQueued <- ledger.ruleSnapshot
+      _ <- first.cancel
+      cancelled <- ledger.ruleSnapshot
+      _ <- ledger.release(owner.token)
+      handed <- ledger.ruleSnapshot
+      acquired <- second.joinWithNever
+      _ <- ledger.release(acquired.token)
+      finished <- ledger.ruleSnapshot
+    yield
+      List(initial, occupied, firstQueued, bothQueued, cancelled, handed, finished).foreach(s => assertRuleInvariants(s._1))
+      assertEquals(bothQueued._2, List("first", "second"))
+      assertEquals(cancelled._2, List("second"))
+      assertEquals(handed._1.byProvider, Map("a" -> Set("second")))
+      assertEquals(finished._1.byProvider, Map.empty[String, Set[String]])
+    )
+  }
+
   test("rule release hands the occupied slot directly to the FIFO head") {
     cats.effect.testkit.TestControl.executeEmbed(for
       ledger <- ProviderConcurrency.create()
