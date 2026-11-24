@@ -186,6 +186,103 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     )
   }
 
+  test("deadline handoff first expires queued reference and advances next") {
+    cats.effect.testkit.TestControl.executeEmbed(for
+      timerGate <- cats.effect.Deferred[IO, Unit]
+      ledger <- ProviderConcurrency.createWithClock(ProviderConcurrency.empty, IO.monotonic, d => IO.sleep(d) *> timerGate.get)
+      candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+      owner <- ledger.acquireRule("owner", "g0", "r", candidates, 20.seconds)
+      ready <- cats.effect.Deferred[IO, Unit]
+      first <- ledger.acquireRule("first", "g1", "r", candidates, 1.second, ready.complete(()).void).attempt.start
+      _ <- ready.get
+      ready2 <- cats.effect.Deferred[IO, Unit]
+      next <- ledger.acquireRule("next", "g2", "r", candidates, 10.seconds, ready2.complete(()).void).start
+      _ <- ready2.get *> IO.sleep(1.second) *> ledger.release(owner.token)
+      state <- ledger.ruleSnapshot
+      result <- first.joinWithNever
+      acquired <- next.joinWithNever
+      _ <- timerGate.complete(()) *> ledger.release(acquired.token)
+    yield
+      assert(result.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]))
+      assertEquals(state._1.byProvider, Map("a" -> Set("next")))
+      assertRuleInvariants(state._1)
+    )
+  }
+
+  test("deadline timeout first expires queued reference and advances next") {
+    cats.effect.testkit.TestControl.executeEmbed(for
+      ledger <- ProviderConcurrency.create()
+      candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+      owner <- ledger.acquireRule("owner", "g0", "r", candidates, 20.seconds)
+      ready <- cats.effect.Deferred[IO, Unit]
+      first <- ledger.acquireRule("first", "g1", "r", candidates, 1.second, ready.complete(()).void).attempt.start
+      _ <- ready.get
+      ready2 <- cats.effect.Deferred[IO, Unit]
+      next <- ledger.acquireRule("next", "g2", "r", candidates, 10.seconds, ready2.complete(()).void).start
+      _ <- ready2.get
+      result <- first.joinWithNever
+      before <- ledger.ruleSnapshot
+      _ <- ledger.release(owner.token)
+      acquired <- next.joinWithNever
+      state <- ledger.ruleSnapshot
+      _ <- ledger.release(acquired.token)
+    yield
+      assert(result.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]))
+      assertEquals(before._2, List("next"))
+      assertEquals(state._1.byProvider, Map("a" -> Set("next")))
+      List(before, state).foreach(s => assertRuleInvariants(s._1))
+    )
+  }
+
+  test("handoff before deadline remains owned after deadline and drain") {
+    cats.effect.testkit.TestControl.executeEmbed(for
+      ledger <- ProviderConcurrency.create()
+      candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+      owner <- ledger.acquireRule("owner", "g0", "r", candidates, 20.seconds)
+      ready <- cats.effect.Deferred[IO, Unit]
+      gate <- cats.effect.Deferred[IO, Unit]
+      waiter <- ledger.acquireRule("waiter", "g1", "r", candidates, 2.seconds, ready.complete(()).void *> gate.get).attempt.start
+      _ <- ready.get *> IO.sleep(1.second) *> ledger.release(owner.token)
+      handed <- ledger.ruleSnapshot
+      _ <- IO.sleep(2.seconds) *> ledger.reconcile(Set.empty)
+      after <- ledger.ruleSnapshot
+      _ <- gate.complete(())
+      result <- waiter.joinWithNever
+      _ <- result.fold(_ => IO.unit, x => ledger.release(x.token))
+    yield
+      assertEquals(handed._1.ruleReferences("waiter").handedAt, Some(1.second))
+      assertEquals(after._1.byProvider, Map("a" -> Set("waiter")))
+      assert(result.isRight)
+      List(handed, after).foreach(s => assertRuleInvariants(s._1))
+    )
+  }
+
+  test("shared references use each deadline against recorded handoff") {
+    cats.effect.testkit.TestControl.executeEmbed(for
+      ledger <- ProviderConcurrency.create()
+      candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+      owner <- ledger.acquireRule("owner", "g0", "r", candidates, 20.seconds)
+      ready1 <- cats.effect.Deferred[IO, Unit]
+      ready2 <- cats.effect.Deferred[IO, Unit]
+      gate <- cats.effect.Deferred[IO, Unit]
+      first <- ledger.acquireRule("waiter", "g1", "r", candidates, 1.second, ready1.complete(()).void *> gate.get).attempt.start
+      _ <- ready1.get
+      second <- ledger.acquireRule("waiter", "g1", "r", candidates, 3.seconds, ready2.complete(()).void *> gate.get).attempt.start
+      _ <- ready2.get *> IO.sleep(2.seconds) *> ledger.release(owner.token)
+      handed <- ledger.ruleSnapshot
+      _ <- IO.sleep(2.seconds) *> gate.complete(())
+      expired <- first.joinWithNever
+      acquired <- second.joinWithNever
+      _ <- acquired.fold(_ => IO.unit, x => ledger.release(x.token))
+    yield
+      assertEquals(handed._1.ruleReferences("waiter").handedAt, Some(2.seconds))
+      assertEquals(handed._1.ruleReferences("waiter").references.values.toList, List(3.seconds))
+      assert(expired.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]))
+      assert(acquired.isRight)
+      assertRuleInvariants(handed._1)
+    )
+  }
+
   test("queued cancellation precedes handoff with invariant checks") {
     cats.effect.testkit.TestControl.executeEmbed(for
       ledger <- ProviderConcurrency.create()
