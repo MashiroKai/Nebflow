@@ -349,11 +349,88 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     )
   }
 
+  test("reconcile cannot reclaim a handed-off pin before spawn registers") {
+    cats.effect.testkit.TestControl.executeEmbed(for
+      ledger <- ProviderConcurrency.create()
+      candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+      owner <- ledger.acquireRule("owner", "g0", "r", candidates, 10.seconds)
+      ready <- cats.effect.Deferred[IO, Unit]
+      gate <- cats.effect.Deferred[IO, Unit]
+      spawning <- ledger.acquireRule("spawning", "g1", "r", candidates, 10.seconds, ready.complete(()).void *> gate.get).start
+      _ <- ready.get *> ledger.release(owner.token)
+      handed <- ledger.ruleSnapshot
+      _ <- ledger.reconcile(Set.empty)
+      reconciled <- ledger.ruleSnapshot
+      _ <- gate.complete(())
+      acquired <- spawning.joinWithNever
+    yield
+      assertRuleInvariants(handed._1)
+      assertRuleInvariants(reconciled._1)
+      assertEquals(handed._1.byProvider, Map("a" -> Set("spawning")))
+      assertEquals(reconciled._1.byProvider, Map("a" -> Set("spawning")))
+      assertEquals(acquired.pin.headRef, "a/m")
+    )
+  }
+
+  test("in-flight pin survives reconcile and registers before handoff") {
+    cats.effect.testkit.TestControl.executeEmbed(for
+      ledger <- ProviderConcurrency.create()
+      candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+      first <- ledger.acquireRule("session", "g1", "r", candidates, 10.seconds)
+      initial <- ledger.ruleSnapshot
+      ready <- cats.effect.Deferred[IO, Unit]
+      next <- ledger.acquireRule("next", "g2", "r", candidates, 10.seconds, ready.complete(()).void).start
+      _ <- ready.get
+      queued <- ledger.ruleSnapshot
+      _ <- ledger.reconcile(Set.empty)
+      afterReconcile <- ledger.ruleSnapshot
+      invalid <- ledger.registerRule(first.token.copy(referenceId = java.util.UUID.randomUUID()), "actor-name").attempt
+      _ <- ledger.registerRule(first.token, "actor-name")
+      registered <- ledger.ruleSnapshot
+      _ <- ledger.reconcile(Set("actor-name"))
+      live <- ledger.ruleSnapshot
+      _ <- ledger.release(first.token)
+      acquired <- next.joinWithNever
+      finalState <- ledger.ruleSnapshot
+    yield
+      List(initial, queued, afterReconcile, registered, live, finalState).foreach(s => assertRuleInvariants(s._1))
+      assert(invalid.isLeft)
+      assertEquals(afterReconcile._1.byProvider, Map("a" -> Set("session")))
+      assertEquals(afterReconcile._2, List("next"))
+      assertEquals(registered._1.ruleReferences("session").registeredActor, Some("actor-name"))
+      assertEquals(live._1.byProvider, Map("a" -> Set("session")))
+      assertEquals(acquired.pin.headRef, "a/m")
+      assertEquals(finalState._1.byProvider, Map("a" -> Set("next")))
+    )
+  }
+
+  test("failed spawn releases in-flight pin and hands off") {
+    cats.effect.testkit.TestControl.executeEmbed(for
+      ledger <- ProviderConcurrency.create()
+      candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+      first <- ledger.acquireRule("spawning", "g1", "r", candidates, 10.seconds)
+      initial <- ledger.ruleSnapshot
+      ready <- cats.effect.Deferred[IO, Unit]
+      next <- ledger.acquireRule("next", "g2", "r", candidates, 10.seconds, ready.complete(()).void).start
+      _ <- ready.get
+      queued <- ledger.ruleSnapshot
+      failure <- (IO.raiseError[Unit](new RuntimeException("spawn rejected"))).guarantee(ledger.release(first.token)).attempt
+      acquired <- next.joinWithNever
+      finalState <- ledger.ruleSnapshot
+    yield
+      List(initial, queued, finalState).foreach(s => assertRuleInvariants(s._1))
+      assert(failure.isLeft)
+      assertEquals(finalState._1.byProvider, Map("a" -> Set("next")))
+      assertEquals(acquired.pin.headRef, "a/m")
+    )
+  }
+
   test("reconcile drops dead owners but preserves queued requests and hands off") {
     cats.effect.testkit.TestControl.executeEmbed(for
       ledger <- ProviderConcurrency.create()
       candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
       owner <- ledger.acquireRule("dead", "g0", "r", candidates, 10.seconds)
+      _ <- ledger.registerRule(owner.token, "dead")
       ready <- cats.effect.Deferred[IO, Unit]
       next <- ledger.acquireRule("waiting", "g1", "r", candidates, 10.seconds, ready.complete(()).void).start
       _ <- ready.get *> ledger.reconcile(Set.empty)

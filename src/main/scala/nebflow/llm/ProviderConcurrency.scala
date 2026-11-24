@@ -180,12 +180,23 @@ final class ProviderConcurrency private (
       else ProviderConcurrency.release(counts, actorId) *> drainWaiters
     }
   }
-  def reconcile(live: Set[String]): IO[Unit] = mutex.lock.surround {
-    // Registry membership is authoritative for occupied slots only: queued requests
-    // have not spawned an actor yet and must not be removed merely for being absent.
+  private[llm] def registerRule(token: ProviderConcurrency.RuleToken, actorName: String): IO[Unit] = mutex.lock.surround {
     counts.get.flatMap { c =>
-      val stale = c.ruleReferences.collect { case (actor, refs) if refs.pin.nonEmpty && !live.contains(actor) => actor }.toSet
-      ProviderConcurrency.reconcile(counts, live) *>
+      c.ruleReferences.get(token.actorId) match
+        case Some(refs) if refs.waiterId == token.waiterId && refs.generation == token.generation && refs.references.contains(token.referenceId) && refs.pin.nonEmpty && refs.registeredActor.forall(_ == actorName) =>
+          counts.set(c.copy(ruleReferences = c.ruleReferences.updated(token.actorId, refs.copy(registeredActor = Some(actorName)))))
+        case _ => IO.raiseError(new IllegalStateException("invalid rule registration token or owner"))
+    }
+  }
+
+  def reconcile(live: Set[String]): IO[Unit] = mutex.lock.surround {
+    // In-flight pins are not registry members yet; only registered ownership is
+    // eligible for live-set reconciliation. Legacy pins still use actor IDs.
+    counts.get.flatMap { c =>
+      val protectedActors = c.ruleReferences.collect { case (actor, refs) if refs.registeredActor.isEmpty => actor }.toSet
+      val liveRuleActors = c.ruleReferences.collect { case (actor, refs) if refs.registeredActor.exists(live.contains) => actor }.toSet
+      val stale = c.ruleReferences.collect { case (actor, refs) if refs.registeredActor.exists(name => !live.contains(name)) => actor }.toSet
+      ProviderConcurrency.reconcile(counts, live ++ protectedActors ++ liveRuleActors) *>
         counts.update(s => s.copy(ruleOwners = s.ruleOwners -- stale, ruleReferences = s.ruleReferences -- stale)) *>
         drainWaiters
     }
@@ -269,7 +280,7 @@ object ProviderConcurrency:
   private[llm] final case class RuleToken(actorId: String, generation: String, waiterId: java.util.UUID, referenceId: java.util.UUID)
   private[llm] final case class RuleAcquired(pin: PinnedChain, token: RuleToken)
   private[llm] final case class RuleAdmission(signal: cats.effect.Deferred[IO, Either[String, PinnedChain]], direct: Option[PinnedChain], deadline: scala.concurrent.duration.FiniteDuration, token: RuleToken)
-  private[llm] final case class RuleReferences(waiterId: java.util.UUID, generation: String, references: Map[java.util.UUID, scala.concurrent.duration.FiniteDuration], signal: cats.effect.Deferred[IO, Either[String, PinnedChain]], deadline: scala.concurrent.duration.FiniteDuration, pin: Option[PinnedChain])
+  private[llm] final case class RuleReferences(waiterId: java.util.UUID, generation: String, references: Map[java.util.UUID, scala.concurrent.duration.FiniteDuration], signal: cats.effect.Deferred[IO, Either[String, PinnedChain]], deadline: scala.concurrent.duration.FiniteDuration, pin: Option[PinnedChain], registeredActor: Option[String] = None)
   private[llm] final case class RuleWaiter(actorId: String, generation: String, rule: String, candidates: List[RuleCandidate], deadline: scala.concurrent.duration.FiniteDuration, signal: cats.effect.Deferred[IO, Either[String, PinnedChain]])
 
   final case class Counts private[llm] (
