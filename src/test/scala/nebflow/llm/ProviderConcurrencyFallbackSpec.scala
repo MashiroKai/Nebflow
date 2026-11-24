@@ -363,6 +363,8 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
         ready <- Deferred[IO, Unit]
         startRelease <- Deferred[IO, Unit]
         output <- Deferred[IO, List[Boolean]]
+        done1 <- Deferred[IO, Boolean]
+        done2 <- Deferred[IO, Boolean]
         arrivals <- Ref.of[IO, Int](0)
         entries <- Ref.of[IO, Int](0)
         firstRelease <- Ref.of[IO, Boolean](true)
@@ -380,9 +382,9 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
           owner <- ledger.acquireRule("owner", "g0", "r", candidates, 20.seconds)
           admitted1 <- Deferred[IO, Unit]
           admitted2 <- Deferred[IO, Unit]
-          w1 <- ledger.acquireRule("w1", "g1", "r", candidates, 1.second, admitted1.complete(()).void).attempt.start
+          w1 <- ledger.acquireRule("w1", "g1", "r", candidates, 1.second, admitted1.complete(()).void).attempt.flatTap(_ => done1.complete(true).flatMap(first => IO(assert(first)))).start
           _ <- admitted1.get
-          w2 <- ledger.acquireRule("w2", "g2", "r", candidates, 1.second, admitted2.complete(()).void).attempt.start
+          w2 <- ledger.acquireRule("w2", "g2", "r", candidates, 1.second, admitted2.complete(()).void).attempt.flatTap(_ => done2.complete(true).flatMap(first => IO(assert(first)))).start
           _ <- admitted2.get
           queued <- ledger.ruleSnapshot
           _ <- IO(assertEquals(queued._2, List("w1", "w2"))) *> ready.complete(())
@@ -409,14 +411,20 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
         _ <- control.advanceAndTick(1.second)
         arrived <- arrivals.get
         entered <- entries.get
-        _ <- IO { assertEquals(arrived, 2, "both timeout paths must reach lock"); assertEquals(entered, if releaseFirst then 0 else 1, "timeout lock entries before owner release") }
+        pending1 <- done1.tryGet
+        pending2 <- done2.tryGet
+        _ <- IO { assertEquals(arrived, 2, "both timeout paths must reach lock"); assertEquals(entered, if releaseFirst then 0 else 1, "timeout lock entries before owner release"); assertEquals(pending1, None); assertEquals(pending2, None) }
         _ <- gate.complete(()) *> control.tick
         _ <- (if releaseFirst then IO.unit else startRelease.complete(()).void *> control.tick)
         left <- entries.get
         released <- releaseArrived.tryGet
         _ <- control.advanceAndTick(2.seconds)
         result <- output.tryGet
+        finished1 <- done1.tryGet
+        finished2 <- done2.tryGet
       yield
+        assertEquals(finished1, Some(true))
+        assertEquals(finished2, Some(true))
         assertEquals(left, 2, "both timeout paths must enter after lock release")
         assert(released.nonEmpty, "owner release must arrive")
         assert(result.nonEmpty, "scenario did not finish within virtual bound")
