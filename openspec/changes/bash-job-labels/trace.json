@@ -5,7 +5,7 @@
     {
       "requirement": "BJW-REQ-001",
       "scenario": "BJW-SCN-001",
-      "implementation": ["src/main/scala/nebflow/core/tools/BashTool.scala", "src/main/scala/nebflow/shared/Defaults.scala"],
+      "implementation": ["src/main/scala/nebflow/core/tools/BashTool.scala", "src/main/scala/nebflow/shared/Defaults.scala", "openspec/changes/bash-job-labels/proposal.md", "openspec/changes/bash-job-labels/design.md", "openspec/changes/bash-job-labels/tasks.md", "openspec/changes/bash-job-labels/specs/bash-job-wait/spec.md", "openspec/changes/bash-job-labels/trace.json"],
       "tests": [{"path": "src/test/scala/nebflow/core/tools/BashOverhaulEndToEndSpec.scala", "name": "tiny background timeout is clamped and reported for a running job"}]
     },
     {
