@@ -36,7 +36,7 @@
 .mr-diagram-scroll { max-width: 100%; }
 .mr-svg { display: block; width: 100%; height: auto; }
 @media (max-width: 768px) {
-  body.mobile-layer #model-rules-section-body > h3 { margin-inline-start: var(--mchrome-clear, 72px); }
+  body.mobile-layer #model-rules-section-body > h3 { margin-inline-start: 0; }
 }
 .mr-svg-node { cursor: pointer; }
 .mr-svg-node rect { fill: rgb(var(--sapphire) / 0.14); stroke: rgb(var(--sapphire)); }
