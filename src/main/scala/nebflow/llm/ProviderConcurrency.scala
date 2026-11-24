@@ -57,7 +57,8 @@ final class ProviderConcurrency private (
   private val mutex: cats.effect.std.Mutex[IO],
   private val clock: IO[scala.concurrent.duration.FiniteDuration],
   private val sleep: scala.concurrent.duration.FiniteDuration => IO[Unit],
-  private val beforeLock: String => IO[Unit]
+  private val beforeLock: String => IO[Unit],
+  private val afterLock: String => IO[Unit]
 ):
   def assign(config: NebflowServiceConfig, actorId: String, chain: List[(String, String)]): IO[Option[PinnedChain]] =
     mutex.lock.surround(ProviderConcurrency.assign(counts, config, actorId, chain))
@@ -144,7 +145,7 @@ final class ProviderConcurrency private (
 
   private def resolveTimeout(admission: ProviderConcurrency.RuleAdmission): IO[Option[Either[String, PinnedChain]]] =
     beforeLock("timeout") *> mutex.lock.surround {
-      clock.flatMap { now =>
+      afterLock("timeout") *> clock.flatMap { now =>
       if !deadlineExpired(now, admission.deadline) then IO.pure(None)
       else counts.get.flatMap { c =>
         c.ruleReferences.get(admission.token.actorId) match
@@ -226,8 +227,8 @@ final class ProviderConcurrency private (
 
 object ProviderConcurrency:
   def create(initial: Counts = empty): IO[ProviderConcurrency] = createWithClock(initial, IO.monotonic)
-  private[llm] def createWithClock(initial: Counts, clock: IO[scala.concurrent.duration.FiniteDuration], sleep: scala.concurrent.duration.FiniteDuration => IO[Unit] = IO.sleep, beforeLock: String => IO[Unit] = _ => IO.unit): IO[ProviderConcurrency] =
-    (Ref.of[IO, Counts](initial), cats.effect.std.Mutex[IO]).mapN(new ProviderConcurrency(_, _, clock, sleep, beforeLock))
+  private[llm] def createWithClock(initial: Counts, clock: IO[scala.concurrent.duration.FiniteDuration], sleep: scala.concurrent.duration.FiniteDuration => IO[Unit] = IO.sleep, beforeLock: String => IO[Unit] = _ => IO.unit, afterLock: String => IO[Unit] = _ => IO.unit): IO[ProviderConcurrency] =
+    (Ref.of[IO, Counts](initial), cats.effect.std.Mutex[IO]).mapN(new ProviderConcurrency(_, _, clock, sleep, beforeLock, afterLock))
   def unsafe: ProviderConcurrency =
     create().unsafeRunSync()(using cats.effect.unsafe.implicits.global)
 

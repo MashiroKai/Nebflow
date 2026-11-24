@@ -314,6 +314,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       locked <- cats.effect.Deferred[IO, Unit]
       gate <- cats.effect.Deferred[IO, Unit]
       started <- cats.effect.Deferred[IO, Unit]
+      entered <- cats.effect.Deferred[IO, Unit]
       finished <- cats.effect.Deferred[IO, Unit]
       result <- cats.effect.Deferred[IO, Either[Throwable, ProviderConcurrency.RuleAcquired]]
       clock = armed.getAndSet(false).flatMap {
@@ -322,8 +323,9 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       }
       // The signal precedes the actual timeout mutex request; it is not lock registration.
       before = (operation: String) => if operation == "timeout" then started.complete(()).void else IO.unit
+      after = (operation: String) => if operation == "timeout" then entered.complete(()).void else IO.unit
       control <- cats.effect.testkit.TestControl.execute(for
-        ledger <- ProviderConcurrency.createWithClock(ProviderConcurrency.empty, clock, IO.sleep, before)
+        ledger <- ProviderConcurrency.createWithClock(ProviderConcurrency.empty, clock, IO.sleep, before, after)
         candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
         owner <- ledger.acquireRule("owner", "g0", "r", candidates, 20.seconds)
         ready <- cats.effect.Deferred[IO, Unit]
@@ -337,13 +339,16 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       yield ())
       _ <- control.tick *> control.advanceAndTick(1.second)
       seen <- started.tryGet
+      inside <- entered.tryGet
       pending <- finished.tryGet
       closed <- gate.tryGet
-      _ <- IO { assert(seen.nonEmpty); assertEquals(pending, None); assertEquals(closed, None) }
+      _ <- IO { assert(seen.nonEmpty); assertEquals(inside, None); assertEquals(pending, None); assertEquals(closed, None) }
       _ <- gate.complete(()) *> control.tick
+      insideAfter <- entered.tryGet
       done <- finished.tryGet
       outcome <- result.tryGet
     yield
+      assert(insideAfter.nonEmpty, "timeout path did not enter lock")
       assert(done.nonEmpty, "timeout path did not complete after lock release")
       assert(outcome.exists(_.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException])))
   }
