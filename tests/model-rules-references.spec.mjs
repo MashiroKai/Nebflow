@@ -8,6 +8,10 @@ let server, base;
 test.beforeAll(async () => {
   server = http.createServer(async (req, res) => {
     try {
+      if (req.url === '/fixture') {
+        res.setHeader('Content-Type', 'text/html');
+        return res.end('<!doctype html><html lang="zh-CN"><body><div id="host"></div><script type="module">import {mountModelRulesSection} from "/js/sidebar/modelRulesPanel.js"; mountModelRulesSection(document.getElementById("host"));</script></body></html>');
+      }
       const path = resolve(root, '.' + new URL(req.url, 'http://localhost').pathname);
       if (!path.startsWith(root + '/')) throw new Error('invalid path');
       const data = await readFile(path);
@@ -19,6 +23,37 @@ test.beforeAll(async () => {
   base = `http://127.0.0.1:${server.address().port}`;
 });
 test.afterAll(async () => { await new Promise(resolve => server.close(resolve)); });
+
+test('node UI clicks toggle references and visibly reject ninth', async ({ page }) => {
+  const nodes = Array.from({ length: 9 }, (_, i) => ({ id: `n${i}`, ruleId: 'r', label: `Node ${i}`, srcLine: i + 1, kind: 'priority' }));
+  const source = nodes.map(n => `rule ${n.label}`).join('\n');
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/model-rules') return route.fulfill({ json: { source, mode: 'rules', diagram: { nodes, edges: [] } } });
+    if (path === '/api/model-rules/staging') return route.fulfill({ json: { id: 'test', path: '/tmp/test.md', base: source, candidate: source, revision: 0, hunks: [] } });
+    return route.fulfill({ json: { valid: true } });
+  });
+  await page.goto(base + '/fixture');
+  await page.locator('[data-act="stage"]').click();
+  await expect(page.locator('[data-act="ask"]')).toBeEnabled();
+  await page.locator('[data-act="ask"]').click();
+  await expect(page.locator('.ask-dock .mr-references')).toHaveCount(1);
+  const clickNode = async i => {
+    await page.locator('[data-view="diagram"]').click();
+    await page.locator(`[data-node-id="n${i}"]`).click();
+  };
+  await clickNode(0);
+  await expect(page.locator('.mr-reference')).toHaveCount(1);
+  await clickNode(0);
+  await expect(page.locator('.mr-reference')).toHaveCount(0);
+  for (let i = 0; i < 8; i++) await clickNode(i);
+  await clickNode(8);
+  await expect(page.locator('.mr-reference')).toHaveCount(8);
+  await expect(page.locator('.mr-references [role="status"]')).toBeVisible();
+  await expect(page.locator('.mr-references [role="status"]')).toContainText('8');
+  await page.locator('.mr-reference').first().click();
+  await expect(page.locator('.mr-reference')).toHaveCount(7);
+});
 
 test('real browser toggle helper preserves identity and limit', async ({ page }) => {
   await page.goto(base + '/js/locales/en.js');
