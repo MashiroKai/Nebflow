@@ -16,7 +16,7 @@ class PluginMountRequestSpec extends FunSuite:
     "purpose" -> Json.fromString(purpose)
   ).asObject.get
   private val context = ToolContext(projectRoot = "/", sessionId = Some("mount-test"), toolCallId = "request-1")
-  private def call(in: io.circe.JsonObject = input()) = SessionPluginGrants.requestPluginMountTool.call(in, context).unsafeRunSync()
+  private def call(in: io.circe.JsonObject = input()) = SessionPluginGrants.assembleMountRequestTool().call(in, context).unsafeRunSync()
 
   test("repeat returns identical pending result and never grants"):
     val first = call()
@@ -32,7 +32,7 @@ class PluginMountRequestSpec extends FunSuite:
 
   test("validation rejection is retained, retry is idempotent and new id re-evaluates"):
     val invalidCtx = context.copy(sessionId = Some("invalid-session"), toolCallId = "first")
-    def invoke(value: io.circe.JsonObject, ctx: ToolContext) = SessionPluginGrants.requestPluginMountTool.call(value, ctx).unsafeRunSync()
+    def invoke(value: io.circe.JsonObject, ctx: ToolContext) = SessionPluginGrants.assembleMountRequestTool().call(value, ctx).unsafeRunSync()
     val invalid = input(digest = "bad")
     val first = invoke(invalid, invalidCtx)
     assert(first.isLeft)
@@ -49,7 +49,7 @@ class PluginMountRequestSpec extends FunSuite:
 
   test("rejections are session isolated and cleared on close"):
     val ctx = context.copy(sessionId = Some("rejection-close"), toolCallId = "id")
-    assert(SessionPluginGrants.requestPluginMountTool.call(input(digest = "bad"), ctx).unsafeRunSync().isLeft)
+    assert(SessionPluginGrants.assembleMountRequestTool().call(input(digest = "bad"), ctx).unsafeRunSync().isLeft)
     assertEquals(SessionPluginGrants.validationRejections("other-session", "id"), Vector.empty)
     assert(SessionPluginGrants.validationRejections("rejection-close", "id").nonEmpty)
     SessionPluginGrants.closeSession("rejection-close")
@@ -59,7 +59,7 @@ class PluginMountRequestSpec extends FunSuite:
     val sid = "fifo-session"
     for i <- 0 until 33 do
       val ctx = context.copy(sessionId = Some(sid), toolCallId = s"id-$i")
-      assert(SessionPluginGrants.requestPluginMountTool.call(input(digest = "bad"), ctx).unsafeRunSync().isLeft)
+      assert(SessionPluginGrants.assembleMountRequestTool().call(input(digest = "bad"), ctx).unsafeRunSync().isLeft)
     assertEquals(SessionPluginGrants.validationRejections(sid, "id-0"), Vector.empty)
     assertEquals(SessionPluginGrants.validationRejections(sid, "id-1").size, 1)
     assertEquals(SessionPluginGrants.validationRejections(sid, "id-32").size, 1)
@@ -67,7 +67,7 @@ class PluginMountRequestSpec extends FunSuite:
 
   test("request tool registered but no approval tool exists"):
     assert(ToolRegistry.registeredToolNames.contains("request_plugin_mount"))
-    assert(ToolRegistry.TOOL_MAP("request_plugin_mount") eq SessionPluginGrants.requestPluginMountTool)
+    assert(ToolRegistry.TOOL_MAP("request_plugin_mount") eq SessionPluginGrants.assembleMountRequestTool())
     intercept[IllegalArgumentException](ToolRegistry.unregisterTool("request_plugin_mount"))
-    intercept[IllegalArgumentException](ToolRegistry.registerTool(SessionPluginGrants.requestPluginMountTool))
+    intercept[IllegalArgumentException](ToolRegistry.registerTool(SessionPluginGrants.assembleMountRequestTool()))
     assert(!ToolRegistry.registeredToolNames.contains("approve_plugin_mount"))

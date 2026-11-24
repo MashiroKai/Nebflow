@@ -48,7 +48,7 @@ private[nebflow] object SessionPluginGrants:
       recordRequest(sessionId, requestId, input, valid)
 
   private val mountedTool: nebflow.core.tools.Tool = new nebflow.core.tools.RequestPluginMountTool(requestSink)
-  def requestPluginMountTool: nebflow.core.tools.Tool = mountedTool
+  def assembleMountRequestTool(): nebflow.core.tools.Tool = mountedTool
 
   def closeSession(sessionId: String): Unit = synchronized {
     live.close(sessionId)

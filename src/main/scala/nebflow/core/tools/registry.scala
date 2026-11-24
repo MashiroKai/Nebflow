@@ -66,7 +66,6 @@ object ToolRegistry:
       // 任何 git 命令 —— 两条入口一个出口的「出口」就是这里。
       "gitviz_handoff" -> GitVizHandoffTool,
       // User interaction
-      "request_plugin_mount" -> nebflow.core.plugin.SessionPluginGrants.requestPluginMountTool,
       "AskUserQuestion" -> AskUserQuestionTool,
       "AskHost" -> AskHostTool,
       "AskHostReply" -> AskHostReplyTool,
@@ -227,8 +226,17 @@ object ToolRegistry:
       nebflow.core.ImageGenSeal.CompiledIn,
       nebflow.service.ConfigService.imagegenEnabledForToolFace
     )
-    tools.putAll((builtins ++ experimental ++ pluginEngine).asJava)
+    val initial = builtins ++ experimental ++ pluginEngine
+    require(!initial.contains("request_plugin_mount"), "reserved host tool in initial map")
+    tools.putAll(initial.asJava)
+    nebflow.core.plugin.SessionPluginGrants.assembleMountRequestTool() match
+      case tool: RequestPluginMountTool => registerHostMountTool(tool)
+      case _ => throw new IllegalStateException("invalid request_plugin_mount assembly")
   }
+
+  private def registerHostMountTool(tool: RequestPluginMountTool): Unit =
+    require(tool.name == "request_plugin_mount", "invalid host tool name")
+    require(tools.putIfAbsent(tool.name, tool) == null, "duplicate host tool")
 
   private[nebflow] def imageGenTools(compiledIn: Boolean, panelEnabled: Boolean): Map[String, Tool] =
     if compiledIn && panelEnabled then Map("GenerateImage" -> GenerateImageTool) else Map.empty
