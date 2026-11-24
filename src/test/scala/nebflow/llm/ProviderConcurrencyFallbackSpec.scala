@@ -89,13 +89,12 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     assert(queued.forall(actor => !owners.contains(actor)))
     assertEquals(occupied.distinct.size, occupied.size)
 
-  test("production spawn promotes the rule reservation and releases it on actor stop") {
+  private def productionSpawnFixture(system: ActorSystem)(check: (SharedResources, nebflow.core.node.NodeRunner.SpawnParams, ProviderConcurrency) => IO[Unit]): Unit = {
     val root = os.temp.dir(prefix = "rule-spawn-")
     val previous = PathUtil.dataRoot
     PathUtil.setDataRoot(root)
     os.write(root / "model-rules.mode", "rules\n")
     os.write(root / "model-rules.dsl", "rule limited { model a/m1 queue-seconds 0 }")
-    val system = ActorSystem("rule-spawn")
     val program = Dispatcher.parallel[IO].use { dispatcher =>
       for
         configRef <- IO.ref(capCfg)
@@ -121,6 +120,17 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
           resources = resources, sessionId = "rule-spawn", sessionName = "rule-spawn", depth = 0,
           parentRef = None, wsSend = _ => IO.unit, admissionGuard = false, ruleKind = AgentKind.Root
         )
+        _ <- check(resources, params, ledger)
+      yield ()
+    }
+    try program.guarantee(system.stopAll).unsafeRunSync()
+    finally PathUtil.setDataRoot(previous)
+  }
+
+  test("production spawn promotes the rule reservation and releases it on actor stop") {
+    val system = ActorSystem("rule-spawn")
+    productionSpawnFixture(system) { (resources, params, ledger) =>
+      for
         ref <- resources.spawnAgentActor(system, params)
         live <- ledger.ruleSnapshot
         _ = assert(live._1.ruleReferences.get("rule-spawn").flatMap(_.spawnState).exists(_.isInstanceOf[ProviderConcurrency.Live]), "production spawn must promote rule reservation to Live")
@@ -129,8 +139,30 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
         _ = assert(done._1.byProvider.isEmpty && done._1.ruleReferences.isEmpty, "actor termination must release rule quota")
       yield ()
     }
-    try program.guarantee(system.stopAll).unsafeRunSync()
-    finally PathUtil.setDataRoot(previous)
+  }
+
+  test("production spawn failure releases the reservation") {
+    val system = new ActorSystem:
+      private val delegate = ActorSystem("failure")
+      def localDevice = delegate.localDevice
+      def spawn[Msg](behavior: Behavior[Msg], name: String, ttl: Option[FiniteDuration], onTerminate: IO[Unit]): IO[nebflow.actor.ActorRef[Msg]] =
+        IO.raiseError(new RuntimeException("expected spawn failure"))
+      def resolve[Msg](path: String): IO[nebflow.actor.ActorRef[Msg]] = delegate.resolve(path)
+      def stop(ref: nebflow.actor.ActorRef[?]) = delegate.stop(ref)
+      def stopAll = delegate.stopAll
+      def isAlive(path: ActorPath) = delegate.isAlive(path)
+      def watch(watcher: ActorPath, target: ActorPath) = delegate.watch(watcher, target)
+      def unwatch(watcher: ActorPath, target: ActorPath) = delegate.unwatch(watcher, target)
+      def deadLetterCount = delegate.deadLetterCount
+      def replayWatches = delegate.replayWatches
+    productionSpawnFixture(system) { (resources, params, ledger) =>
+      for
+        result <- resources.spawnAgentActor(system, params).attempt
+        state <- ledger.ruleSnapshot
+      yield
+        assert(result.swap.toOption.exists(_.getMessage == "expected spawn failure"))
+        assert(state._1.byProvider.isEmpty && state._1.ruleReferences.isEmpty, "failed spawn must release reserved quota")
+    }
   }
 
   test("duplicate spawn reservation rejects without replacing reserved or live state") {
