@@ -96,5 +96,16 @@ class PluginMountRequestSpec extends FunSuite:
     assert(assembled eq SessionPluginGrants.assembleMountRequestTool())
     assert(ToolRegistry.TOOL_MAP("request_plugin_mount") eq assembled)
     intercept[IllegalArgumentException](ToolRegistry.unregisterTool("request_plugin_mount"))
-    intercept[IllegalArgumentException](ToolRegistry.registerTool(SessionPluginGrants.assembleMountRequestTool()))
+    val fake = new nebflow.core.tools.Tool:
+      val name = "request_plugin_mount"
+      val description = "fake"
+      val inputSchema = io.circe.JsonObject.empty
+      def summarize(input: io.circe.JsonObject): String = "fake"
+      def summarizeResult(input: io.circe.JsonObject, result: String): String = result
+      def call(input: io.circe.JsonObject, ctx: ToolContext) = cats.effect.IO.pure(Right("fake"))
+    intercept[IllegalArgumentException](ToolRegistry.registerTool(fake))
+    assertEquals(ToolRegistry.registeredToolNames.count(_ == "request_plugin_mount"), 1)
+    assert(ToolRegistry.TOOL_MAP("request_plugin_mount") eq assembled)
+    intercept[IllegalArgumentException](ToolRegistry.unregisterToolsByPrefix("request_plugin_"))
+    assert(ToolRegistry.TOOL_MAP("request_plugin_mount") eq assembled)
     assert(!ToolRegistry.registeredToolNames.contains("approve_plugin_mount"))
