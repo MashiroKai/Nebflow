@@ -36,7 +36,7 @@ import { isMdHtmlFile } from '../mdHtmlGate.js';
 // face (this viewer + wiki doc opens). The global observer in main.js covers
 // every other markdown face; this call is idempotent (state-attribute guard).
 import { hydrateMermaidIn } from '../mermaidRenderer.js';
-import { transform, ruleSourceRanges, mermaidRuleKey } from './ruleSource.js';
+import { transform, serializeRuleGraph } from './ruleSource.js';
 
 /** Scroll one heading to the TOP of the markdown content scroller — and of nothing
  *  else.
@@ -1117,7 +1117,7 @@ function isSingleMermaidBlock(host) {
   return blocks.length === 1 && blocks[0].nodeType === Node.ELEMENT_NODE && blocks[0].classList.contains('nf-mermaid');
 }
 
-async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnchor, readOnly, lang }) {
+async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnchor, readOnly, lang, ruleGraph }) {
   // Content-unchanged guard. Focus/visibility refreshes re-fetch the same
   // file and re-render every open tab; rebuilding .canvas-md-scroll via
   // innerHTML resets scrollTop and throws the reader back to the top (bug:
@@ -1136,7 +1136,7 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
   // without it blockIds stays empty and every `#^id` jump into a remote
   // doc silently no-ops (段落级引用批 repaired: block jumps are the whole
   // point of the graph's paragraph-anchored references).
-  const analysis = analyzeSource(transform(content || '', lang));
+  const analysis = analyzeSource(transform(content || '', lang, ruleGraph));
   if (scroller && /** @type {any} */ (pane)._renderedMdContent === content) {
     const existingViewer = pane.querySelector('.canvas-md-viewer');
     if (existingViewer && jumpAnchor) applyJumpAnchor(existingViewer, jumpAnchor, analysis.blockIds);
@@ -1473,17 +1473,17 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
     hydrateMermaidIn(mdViewer);
   }
 
-  addSourceToggle(pane, viewMarkdown, { content, absPath, fileName, readOnly: readOnly === true, lang });
+  addSourceToggle(pane, viewMarkdown, { content, absPath, fileName, readOnly: readOnly === true, lang, ruleGraph });
   if (lang === 'model-rules') {
-    const ranges = ruleSourceRanges(content || '');
+    const mapping = serializeRuleGraph(ruleGraph).mapping;
     mdHost.addEventListener('click', (event) => {
       const node = event.target instanceof Element ? event.target.closest('.node') : null;
       if (!node) return;
-      const entry = [...ranges].find(([id]) => node.id.startsWith(`flowchart-${mermaidRuleKey(id)}-`));
+      const entry = [...mapping].find(([key]) => node.id.startsWith(`flowchart-${key}-`));
       if (!entry) return;
       event.stopPropagation();
-      pane.dataset.ruleFocusStart = String(entry[1].start);
-      pane.dataset.ruleFocusEnd = String(entry[1].end);
+      pane.dataset.ruleFocusStart = String(entry[1].srcLine);
+      pane.dataset.ruleFocusEnd = String(entry[1].srcLine);
       pane.querySelector('.canvas-source-toggle')?.click();
     });
   }

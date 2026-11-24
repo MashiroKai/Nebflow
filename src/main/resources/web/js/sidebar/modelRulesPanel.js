@@ -259,7 +259,7 @@ export function mountModelRulesSection(host) {
     if (askFace) host.querySelector('.mr-ask-host')?.appendChild(askFace.root);
     renderReferences();
     const wrap = /** @type {HTMLElement} */ (host.querySelector('.mr-source-wrap'));
-    void markdownViewer.render(wrap, { content: saved, fileName: 'model-rules.dsl', readOnly: true, lang: 'model-rules' })
+    void markdownViewer.render(wrap, { content: saved, fileName: 'model-rules.dsl', readOnly: true, lang: 'model-rules', ruleGraph: diagram })
       .catch((err) => { if (!disposed && generation === editorGeneration) wrap.textContent = String(err); });
     bind();
   };
