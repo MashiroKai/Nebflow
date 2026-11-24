@@ -234,7 +234,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       finished <- cats.effect.Deferred[IO, Unit]
       result <- cats.effect.Deferred[IO, ProviderConcurrency.Counts]
       clock = locked.complete(()).void *> gate.get *> IO.monotonic
-      // The test callback signals immediately before reconcile requests the real ledger mutex.
+      // Signals just before the real mutex request; it does not prove lock registration.
       before = (operation: String) => if operation == "reconcile" then started.complete(()).void else IO.unit
       control <- cats.effect.testkit.TestControl.execute(for
         ledger <- ProviderConcurrency.createWithClock(ProviderConcurrency.empty, clock, IO.sleep, before)
