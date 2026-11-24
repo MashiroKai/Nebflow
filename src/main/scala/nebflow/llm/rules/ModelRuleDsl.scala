@@ -501,7 +501,11 @@ object ModelRuleDsl:
       }
       (nodes, edges)
     }
-    (perRule.flatMap(_._1), perRule.flatMap(_._2))
+    val priorityNodes = perRule.flatMap(_._1).filter(_.kind == "priority")
+    val priorityEdges = priorityNodes.sliding(2).toList.collect {
+      case List(a, b) => Edge(a.id, b.id, "priority")
+    }
+    (perRule.flatMap(_._1), perRule.flatMap(_._2) ++ priorityEdges)
 
   private def jstr(s: String): String =
     val sb = new StringBuilder("\"")

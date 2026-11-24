@@ -101,6 +101,19 @@ async function boot(browser, { viewport, colorScheme, locale = 'zh-CN', touch = 
   await page.route('**/agents/*/agent.json', (r) => r.fulfill({ json: {} }));
   await page.route('**/api/**', (r) => {
     const p = decodeURIComponent(new URL(r.request().url()).pathname);
+    if (p === '/api/model-rules/validate') return r.fulfill({ json: { valid: true } });
+    if (p === '/api/model-rules/staging') {
+      sim.staged = { id: 'draft-1', revision: 0, base: sim.source, candidate: r.request().postDataJSON().source, hunks: [{ id: 'h0' }] };
+      return r.fulfill({ json: sim.staged });
+    }
+    if (p === '/api/model-rules/staging/draft-1/resolve') {
+      const action = r.request().postDataJSON();
+      sim.actions = [...(sim.actions || []), action];
+      if (sim.failResolve) { sim.failResolve = false; return r.fulfill({ status: 409, json: { error: 'conflict' } }); }
+      if (action.action === 'accept') sim.source = sim.staged.candidate;
+      sim.staged = null;
+      return r.fulfill({ json: { resolved: true } });
+    }
     if (p === '/api/model-rules/mode') {
       sim.modePuts = (sim.modePuts || 0) + 1;
       if (sim.failMode) return r.fulfill({ status: 500, json: { error: 'save failed' } });
@@ -109,7 +122,7 @@ async function boot(browser, { viewport, colorScheme, locale = 'zh-CN', touch = 
     }
     if (p === '/api/model-rules') {
       if (r.request().method() === 'PUT') sim.source = r.request().postDataJSON().source;
-      return r.fulfill({ json: { mode: sim.mode, source: sim.source, diagram: { nodes: [] } } });
+      return r.fulfill({ json: { mode: sim.mode, source: sim.source, diagram: sim.diagram || { nodes: [] } } });
     }
     if (p === '/api/sessions') {
       return r.fulfill({ json: { sessions: [{ id: SID, name: 'root', agentName: 'Nebula' }], activeId: SID } });
@@ -232,7 +245,36 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
     await page.locator('.mr-draft').waitFor({ state: 'visible' });
     await section.screenshot({ path: join(SHOTS_DIR, `tri-rules-${mobile ? 'mobile' : 'desktop'}.png`) });
     ok(tag, '规则摘要和编辑器在场', await page.locator('#model-rules-section-body .set-row-hint').innerText() === '暂无规则。');
+    if (!mobile) {
+      sim.source = 'rule sample {\n when time 09:00..18:00\n level root\n model a/b\n}';
+      sim.diagram = { nodes: [
+        { id: 'r1.when', kind: 'when-time', label: '09:00–18:00', ruleId: 'sample', srcLine: 2 },
+        { id: 'r1.level', kind: 'level', label: 'root', ruleId: 'sample', srcLine: 3 },
+        { id: 'r1.model', kind: 'model', label: 'a/b', ruleId: 'sample', srcLine: 4 },
+      ], edges: [{ from: 'r1.when', to: 'r1.level', kind: 'match' }, { from: 'r1.level', to: 'r1.model', kind: 'match' }] };
+      await modes.locator('[data-rule-mode="follow"]').click();
+      await modes.locator('[data-rule-mode="rules"]').click();
+      await page.locator('.mr-svg-node').first().waitFor();
+      ok(tag, '框图节点及边与输入一致', await page.locator('.mr-svg-node').count() === 3 && await page.locator('.mr-svg-edge').count() === 2);
+      await page.locator('.mr-svg-node').nth(1).click();
+      await page.waitForFunction(() => window.monaco?.editor.getEditors().some(e => e.getPosition()?.lineNumber === 3));
+      ok(tag, '节点定位到 Monaco 对应行', await page.evaluate(() => window.monaco.editor.getEditors().some(e => e.getPosition()?.lineNumber === 3 && e.getOption(window.monaco.editor.EditorOption.readOnly))));
+      sim.diagram = null;
+    }
     await page.locator('.mr-draft').fill('rule example');
+    await page.locator('[data-act="stage"]').click();
+    await page.locator('[data-act="accept-hunk"]').waitFor();
+    const sourceBefore = sim.source;
+    sim.failResolve = true;
+    await page.locator('[data-act="accept-hunk"]').click();
+    await page.locator('[data-act="retry"]').waitFor();
+    ok(tag, '冲突不改变真源', sim.source === sourceBefore);
+    await page.locator('[data-act="retry"]').click();
+    ok(tag, '重试仅重发该块操作', sim.actions.length === 2 && sim.actions.every(a => a.action === 'accept' && a.hunkId === 'h0'));
+    const expectedConflict = errors.findIndex(e => e.includes('409 (Conflict)'));
+    if (expectedConflict >= 0) errors.splice(expectedConflict, 1);
+    await page.locator('.mr-draft').fill('rule example');
+    await page.locator('[data-act="stage"]').click();
     await page.locator('[data-act="apply"]').click();
     await page.waitForFunction(() => document.querySelector('#model-rules-section-body .set-row-hint')?.textContent === '源码');
     ok(tag, '规则保存后摘要更新', sim.source === 'rule example');
