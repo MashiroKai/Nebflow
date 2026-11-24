@@ -1,6 +1,16 @@
 package nebflow.gateway.rest
 
 import nebflow.gateway.*
+import nebflow.actor.{ActorSystem, InteractionHubCommand, InteractionKind, InteractionReply, InteractionRequest}
+import nebflow.agent.{InteractionHub, SharedResources}
+import nebflow.llm.ModelCandidate
+import nebflow.shared.{NebflowServiceConfig, ServiceLlmConfig}
+import cats.effect.Ref
+import io.circe.Json
+import io.circe.syntax.*
+import org.http4s.*
+import org.http4s.circe.CirceEntityCodec.*
+import org.http4s.multipart.{Multipart, Part}
 
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
@@ -30,6 +40,74 @@ import scala.concurrent.duration.*
 class AskUserAttachmentRoutesSpec extends CatsEffectSuite:
 
   private val RID = "asknb-e2e0001"
+
+  test("route accepts authenticated accounts and preserves upload ownership; rejects missing credentials") {
+    val tmp = os.temp.dir(prefix = "ask-route-")
+    val original = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    val system = ActorSystem("ask-route-test")
+    try
+      (for
+        sessions <- GatewaySessionStore.create()
+        accountA <- sessions.create("account-A", GatewaySessionStore.OriginRelayMint, "test")
+        accountB <- sessions.create("account-B", GatewaySessionStore.OriginRelayMint, "test")
+        hub <- system.spawn(InteractionHub(), "ask-route-hub")
+        resources = SharedResources(
+          llm = null, dispatcher = null, sessionStore = null, projectRoot = tmp,
+          thinkingConfigRef = null, rateLimiter = null, fileChangeTracker = null,
+          contextWindow = 100000, agentLibrary = null, taskStore = null, historyArchiver = null,
+          fileLockManager = null, sessionModelOverrides = Ref.unsafe[IO, Map[String, ModelCandidate]](Map.empty),
+          providerRegistry = null, healthMonitor = null, actorSystem = system,
+          voiceMutedRef = Ref.unsafe[IO, Boolean](false)
+        )
+        _ <- resources.interactionHubRef.set(Some(hub))
+        _ <- hub ! InteractionHubCommand.RegisterRoot("chat-uuid", (_: Json) => IO.unit)
+        _ <- hub ! InteractionHubCommand.Request(InteractionRequest(
+          requestId = RID, kind = InteractionKind.AskUser,
+          payload = Json.obj("type" -> "askUser".asJson, "items" -> Json.arr(Json.obj("question" -> "attach".asJson))),
+          reply = InteractionReply.AskUserReply(None), rootSessionId = "chat-uuid",
+          sourceAgent = "Nebula", sourceSession = "chat-uuid"
+        ))
+        _ <- hub.?[Option[nebflow.actor.AttachGate]](r => InteractionHubCommand.AttachGateOf(RID, r)).flatMap {
+          case Some(_) => IO.unit
+          case None => IO.raiseError(new IllegalStateException("pending card not registered"))
+        }
+        api = new RestApiRoutes(
+          tokenRef = Ref.unsafe[IO, String]("fixture-token"), sessions = sessions,
+          configRef = Ref.unsafe[IO, NebflowServiceConfig](NebflowServiceConfig(llm = ServiceLlmConfig(providers = Map.empty))),
+          sharedResources = resources, sessionStore = null, wsRoutes = null
+        ).routes
+        makeRequest = (name: String, content: String) => {
+          val body = Multipart[IO](Vector(Part.fileData[IO]("file", name, fs2.Stream.emits(content.getBytes("UTF-8")).covary[IO])))
+          Request[IO](Method.POST, Uri.unsafeFromString(s"/askuser/attachments?requestId=$RID")).withEntity(body)
+        }
+        anonymous <- api(makeRequest("x.jpg", "x")).value
+        chatOnly <- api(makeRequest("x.jpg", "x").addCookie(GatewaySessionStore.CookieName, "chat-uuid")).value
+        first <- api(makeRequest("截屏 11.24.jpg", "first").addCookie(GatewaySessionStore.CookieName, accountA.sessionId)).value
+        firstJson <- first.get.as[Json]
+        second <- api(makeRequest("second.jpg", "second").addCookie(GatewaySessionStore.CookieName, accountB.sessionId)).value
+        secondJson <- second.get.as[Json]
+        store = OwnerStore.forDataRoot(tmp.toNIO)
+        firstPath = os.Path(firstJson.hcursor.get[String]("path").toOption.get)
+        secondPath = os.Path(secondJson.hcursor.get[String]("path").toOption.get)
+        firstOwner <- store.resolveResource("attachment", s"chat-uuid/ask-$RID/${firstPath.last}")
+        secondOwner <- store.resolveResource("attachment", s"chat-uuid/ask-$RID/${secondPath.last}")
+        _ = assertEquals(anonymous.get.status, Status.Forbidden)
+        _ = assertEquals(chatOnly.get.status, Status.Forbidden)
+        _ = assertEquals(first.get.status, Status.Ok)
+        _ = assertEquals(second.get.status, Status.Ok)
+        _ = assertEquals(firstOwner, Some("account-A"))
+        _ = assertEquals(secondOwner, Some("account-B"))
+        _ = assertEquals(os.read(firstPath), "first")
+        _ = assertEquals(os.read(secondPath), "second")
+        _ = assert(ResourceKey.from(firstPath.last).isRight)
+        _ = assertEquals(firstJson.hcursor.get[String]("sha256").toOption, Some(java.security.MessageDigest.getInstance("SHA-256").digest("first".getBytes("UTF-8")).map(b => f"${b & 0xff}%02x").mkString))
+      yield ()).unsafeRunSync()
+    finally
+      system.stopAll.unsafeRunSync()
+      PathUtil.setDataRoot(original)
+      os.remove.all(tmp)
+  }
 
   // ── 上限尺单一数值权威（双向同源防口径漂移）────────────────────────────
 
