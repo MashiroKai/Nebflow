@@ -1171,6 +1171,40 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       Stream.eval(requests.update(_ :+ req)).drain ++
         Stream(StreamChunk.TextDelta("ok"), StreamChunk.Done(None, None))
 
+  test("legacy assign matches baseline in empty full available and reassign scenarios") {
+    // Baseline oracle: feat/base ProviderConcurrency.assign, projected onto the
+    // legacy result and ledger fields; rule-only fields must remain empty.
+    def baseline(initial: ProviderConcurrency.Counts, actor: String, chain: List[(String, String)]): (Option[PinnedChain], ProviderConcurrency.Counts) =
+      initial.byProvider.collectFirst { case (pid, ids) if ids.contains(actor) => pid } match
+        case Some(pid) =>
+          val idx = chain.indexWhere(_._1 == pid)
+          (Option.when(idx >= 0)(ProviderConcurrency.pinAt(chain, idx).copy(preExcluded = initial.pinExclusions.getOrElse(actor, Nil))), initial)
+        case None =>
+          val scan = chain.zipWithIndex.map { case ((pid, _), idx) =>
+            (pid, idx, capCfg.llm.providers.get(pid).flatMap(ProviderConcurrency.capOf), initial.byProvider.getOrElse(pid, Set.empty).size)
+          }
+          val (before, rest) = scan.span(x => !x._3.forall(x._4 < _))
+          rest.headOption match
+            case None => (None, initial.copy(pinExclusions = initial.pinExclusions - actor))
+            case Some((pid, idx, _, _)) =>
+              val excluded = before.collect { case (p, i, Some(cap), used) => s"$p/${chain(i)._2}" -> CandidateSkipCause.ProviderFull(used, cap) }
+              val pin = ProviderConcurrency.pinAt(chain, idx).copy(preExcluded = excluded)
+              (Some(pin), initial.copy(byProvider = initial.byProvider.updated(pid, initial.byProvider.getOrElse(pid, Set.empty) + actor), pinExclusions = initial.pinExclusions.updated(actor, excluded)))
+    val full = ProviderConcurrency.empty.copy(byProvider = Map("a" -> (1 to 10).map(i => s"owner-$i").toSet))
+    val occupied = ProviderConcurrency.empty.copy(byProvider = Map("a" -> Set("existing")))
+    val chain = List("a" -> "m1")
+    val cases = List(("empty", ProviderConcurrency.empty, "new", Nil), ("full", full, "new", chain), ("available", ProviderConcurrency.empty, "new", chain), ("reassign", occupied, "existing", chain))
+    cases.traverse_ { case (label, initial, actor, candidates) =>
+      for
+        ledger <- ProviderConcurrency.create(initial)
+        result <- ledger.assign(capCfg, actor, candidates)
+        state <- ledger.get
+        expected = baseline(initial, actor, candidates)
+        _ <- IO { assertEquals(result, expected._1, label); assertEquals(state, expected._2, label) }
+      yield ()
+    }
+  }
+
   // ── T1 ────────────────────────────────────────────────────────────────────
 
   test("T1(重写): cap=10 占满 ⇒ 第 11 个 actor assign = None（链上无第二档可落）；A 释放到 3 ⇒ 新 actor 回第一档；存活 actor 链首不变"):
