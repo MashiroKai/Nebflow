@@ -803,12 +803,13 @@ function renderSessionModeControl(container) {
   if (!row) {
     row = document.createElement('div');
     row.id = 'model-chain-modes';
-    row.className = 'mp-trimode';
+    row.className = 'mp-trimode nf-ptabs';
     row.setAttribute('role', 'radiogroup');
     row.setAttribute('aria-label', t('modelRules.modeLabel'));
     for (const mode of ['follow', 'slots', 'rules']) {
       const button = document.createElement('button');
       button.type = 'button';
+      button.className = 'nf-ptab';
       button.dataset.ruleMode = mode;
       button.setAttribute('role', 'radio');
       button.textContent = t('modelRules.mode.' + mode);

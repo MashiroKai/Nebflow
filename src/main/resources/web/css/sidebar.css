@@ -1116,10 +1116,12 @@
   overflow-wrap: anywhere;
   transition: background var(--dur-2) ease, color var(--dur-2) ease;
 }
-.nf-ptab[aria-selected="true"] { background: var(--ctl-primary-bg); color: var(--ctl-primary-ink); }
+.nf-ptab[aria-selected="true"],
+.nf-ptab[aria-checked="true"] { background: var(--ctl-primary-bg); color: var(--ctl-primary-ink); }
 .nf-ptab:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 @media (hover: hover) {
-  .nf-ptab[aria-selected="false"]:hover { background: var(--ctl-neutral-bg-hover); }
+  .nf-ptab[aria-selected="false"]:hover,
+  .nf-ptab[aria-checked="false"]:hover { background: var(--ctl-neutral-bg-hover); }
 }
 /* 卡片类型徽标（每行自报类型；词面 = locales 的 settings.providerType.*）：
    单行件 → 尾部省略号 + title 全文（组件已带 title）。 */

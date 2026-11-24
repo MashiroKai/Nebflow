@@ -86,9 +86,13 @@ export function mountModelRulesSection(host) {
   let errors = [];
   let status = '';
   let draft = '';
+  let staged = null;
+  let validating = false;
+  let disposed = false;
+  let revision = 0;
 
   const render = () => {
-    const stagedDiff = lineDiff(saved, draft).filter((d) => d.kind !== 'eq');
+    const stagedDiff = lineDiff(saved, staged ?? saved).filter((d) => d.kind !== 'eq');
     const diffHtml = stagedDiff.length === 0
       ? `<div class="mr-empty">${escapeHtml(t('modelRules.noChanges'))}</div>`
       : `<pre class="mr-diff">${stagedDiff.map((d) =>
@@ -111,10 +115,10 @@ export function mountModelRulesSection(host) {
             ${view === 'diagram' ? diagramHtml(diagram) : `<div class="mr-source-wrap">${srcHtml}</div>`}
           </section>
           <section class="mr-right">
-            <textarea class="mr-draft" spellcheck="false" aria-label="${escapeHtml(t('modelRules.draftLabel'))}">${escapeHtml(draft)}</textarea>
+            <textarea class="mr-draft" spellcheck="false" ${validating ? 'disabled' : ''} aria-label="${escapeHtml(t('modelRules.draftLabel'))}">${escapeHtml(draft)}</textarea>
             <div class="mr-actions">
-              <button type="button" data-act="stage">${escapeHtml(t('modelRules.stage'))}</button>
-              <button type="button" data-act="apply">${escapeHtml(t('modelRules.apply'))}</button>
+              <button type="button" data-act="stage" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.stage'))}</button>
+              <button type="button" data-act="apply" ${staged === null || validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.apply'))}</button>
             </div>
             <div class="mr-status">${escapeHtml(status)}</div>
             ${errHtml}
@@ -148,13 +152,30 @@ export function mountModelRulesSection(host) {
     if (el.dataset.act === 'stage') {
       const dr = /** @type {HTMLTextAreaElement|null} */ (host.querySelector('.mr-draft'));
       if (dr) draft = dr.value;
+      const candidate = draft;
+      const requestRevision = ++revision;
+      staged = null;
+      validating = true;
       status = '';
       errors = [];
-      return render();
+      render();
+      try {
+        const r = await api('/api/model-rules/validate', { method: 'POST', body: JSON.stringify({ source: candidate }) });
+        if (disposed || requestRevision !== revision) return;
+        if (r.ok) staged = candidate;
+        else if (r.status === 422) {
+          const j = await r.json();
+          errors = Array.isArray(j.errors) ? j.errors : [];
+          status = t('modelRules.rejected');
+        } else status = `${t('modelRules.saveFailed')}: HTTP ${r.status}`;
+      } catch (e) {
+        if (!disposed && requestRevision === revision) status = `${t('modelRules.saveFailed')}: ${e.message || e}`;
+      } finally {
+        if (!disposed && requestRevision === revision) { validating = false; render(); }
+      }
+      return;
     }
-    if (el.dataset.act === 'apply') {
-      const dr = /** @type {HTMLTextAreaElement|null} */ (host.querySelector('.mr-draft'));
-      if (dr) draft = dr.value;
+    if (el.dataset.act === 'apply' && staged !== null && !validating) {
       await apply();
     }
   };
@@ -187,9 +208,23 @@ export function mountModelRulesSection(host) {
   };
 
   const apply = async () => {
-    const r = await api('/api/model-rules', { method: 'PUT', body: JSON.stringify({ source: draft }) });
+    const candidate = staged;
+    validating = true;
+    render();
+    let r;
+    try {
+      r = await api('/api/model-rules', { method: 'PUT', body: JSON.stringify({ source: candidate }) });
+    } catch (e) {
+      validating = false;
+      status = `${t('modelRules.saveFailed')}: ${e.message || e}`;
+      render();
+      return;
+    }
+    validating = false;
+    if (disposed) return;
     if (r.ok) {
-      saved = draft;
+      saved = candidate;
+      staged = null;
       errors = [];
       status = t('modelRules.applied');
       await load();
@@ -207,11 +242,24 @@ export function mountModelRulesSection(host) {
     render();
   };
 
+  const onInput = (ev) => {
+    if (!(ev.target instanceof HTMLTextAreaElement) || !ev.target.classList.contains('mr-draft')) return;
+    draft = ev.target.value;
+    revision++;
+    staged = null;
+    validating = false;
+    const applyButton = host.querySelector('[data-act="apply"]');
+    if (applyButton) applyButton.disabled = true;
+  };
   host.addEventListener('click', onClick);
+  host.addEventListener('input', onInput);
   setHtmlTree(host, `<div class="mr-empty">${escapeHtml(t('modelRules.loading'))}</div>`);
   void load();
 
   return () => {
+    disposed = true;
+    revision++;
+    host.removeEventListener('input', onInput);
     host.removeEventListener('click', onClick);
     host.replaceChildren();
   };
