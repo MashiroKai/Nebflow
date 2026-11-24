@@ -110,7 +110,7 @@ async function boot(browser, { viewport, colorScheme, locale = 'zh-CN', touch = 
     }
     if (p === '/api/model-rules') {
       if (r.request().method() === 'PUT') sim.source = r.request().postDataJSON().source;
-      return r.fulfill({ json: { mode: sim.mode, source: sim.source, diagram: { nodes: [] } } });
+      return r.fulfill({ json: { mode: sim.mode, source: sim.source, diagram: sim.diagram || { nodes: [] } } });
     }
     if (p === '/api/sessions') {
       return r.fulfill({ json: { sessions: [{ id: SID, name: 'root', agentName: 'Nebula' }], activeId: SID } });
@@ -233,6 +233,22 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
     await page.locator('.mr-draft').waitFor({ state: 'visible' });
     await section.screenshot({ path: join(SHOTS_DIR, `tri-rules-${mobile ? 'mobile' : 'desktop'}.png`) });
     ok(tag, '规则摘要和编辑器在场', await page.locator('#model-rules-section-body .set-row-hint').innerText() === '暂无规则。');
+    if (!mobile) {
+      sim.source = 'rule sample {\n when time 09:00..18:00\n level root\n model a/b\n}';
+      sim.diagram = { nodes: [
+        { id: 'r1.when', kind: 'when-time', label: '09:00–18:00', ruleId: 'sample', srcLine: 2 },
+        { id: 'r1.level', kind: 'level', label: 'root', ruleId: 'sample', srcLine: 3 },
+        { id: 'r1.model', kind: 'model', label: 'a/b', ruleId: 'sample', srcLine: 4 },
+      ], edges: [{ from: 'r1.when', to: 'r1.level', kind: 'match' }, { from: 'r1.level', to: 'r1.model', kind: 'match' }] };
+      await modes.locator('[data-rule-mode="follow"]').click();
+      await modes.locator('[data-rule-mode="rules"]').click();
+      await page.locator('.mr-svg-node').first().waitFor();
+      ok(tag, '框图节点及边与输入一致', await page.locator('.mr-svg-node').count() === 3 && await page.locator('.mr-svg-edge').count() === 2);
+      await page.locator('.mr-svg-node').nth(1).click();
+      await page.waitForFunction(() => window.monaco?.editor.getEditors().some(e => e.getPosition()?.lineNumber === 3));
+      ok(tag, '节点定位到 Monaco 对应行', await page.evaluate(() => window.monaco.editor.getEditors().some(e => e.getPosition()?.lineNumber === 3 && e.getOption(window.monaco.editor.EditorOption.readOnly))));
+      sim.diagram = null;
+    }
     await page.locator('.mr-draft').fill('rule example');
     await page.locator('[data-act="stage"]').click();
     await page.locator('[data-act="apply"]').click();
