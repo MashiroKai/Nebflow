@@ -183,7 +183,11 @@ export function mountModelRulesSection(host) {
     const dockPos = placeAskAnchor({ reference: { left: bounds.left, right: left - gap, width: left - gap - bounds.left, top, bottom: top + height }, container: bounds, width, height, gap });
     if (dock) { dock.style.left = `${dockPos.left - origin.left}px`; dock.style.top = `${dockPos.top - origin.top}px`; }
     reference.left = dockPos.left; reference.right = dockPos.left + width; reference.top = dockPos.top; reference.bottom = dockPos.top + height;
-    const avoid = [host.querySelector('.canvas-source-toggle'), header].filter(Boolean).map(el => el.getBoundingClientRect());
+    // Leave a full token of clearance around controls; avoiding them wins over centering.
+    const avoid = [host.querySelector('.canvas-source-toggle'), header].filter(Boolean).map(el => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left - gap, right: r.right + gap, top: r.top - gap, bottom: r.bottom + gap };
+    });
     const pos = placeAskAnchor({ reference, container: bounds, width: size.width, height: size.height, gap, avoid });
     button.style.left = `${pos.left - origin.left}px`;
     button.style.top = `${pos.top - origin.top}px`;
