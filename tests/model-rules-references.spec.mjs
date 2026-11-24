@@ -55,6 +55,34 @@ test('node UI clicks toggle references and visibly reject ninth', async ({ page 
   await expect(page.locator('.mr-reference')).toHaveCount(7);
 });
 
+test('send expands node reference into question and clears chip', async ({ page }) => {
+  const node = { id: 'n1', ruleId: 'rule-one', label: 'Priority', srcLine: 2, kind: 'priority' };
+  const source = 'rule example\npriority 5';
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/model-rules') return route.fulfill({ json: { source, mode: 'rules', diagram: { nodes: [node], edges: [] } } });
+    if (path === '/api/model-rules/staging') return route.fulfill({ json: { id: 'test', path: '/tmp/test.md', base: source, candidate: source, revision: 0, hunks: [] } });
+    return route.fulfill({ json: { valid: true } });
+  });
+  await page.goto(base + '/fixture');
+  await page.evaluate(async () => {
+    const state = (await import('/js/state.js')).default;
+    window.sentFrames = [];
+    state.ws = { readyState: WebSocket.OPEN, send: data => window.sentFrames.push(JSON.parse(data)) };
+  });
+  await page.locator('[data-act="stage"]').click();
+  await expect(page.locator('[data-act="ask"]')).toBeEnabled();
+  await page.locator('[data-act="ask"]').click();
+  await page.locator('[data-node-id="n1"]').click();
+  await page.locator('.ask-input textarea').fill('Explain this');
+  await page.locator('.ask-send').click();
+  await expect.poll(() => page.evaluate(() => window.sentFrames.find(x => x.type === 'askQuestion')?.content)).toContain('priority 5');
+  const content = await page.evaluate(() => window.sentFrames.find(x => x.type === 'askQuestion').content);
+  expect(content).toContain('Explain this');
+  for (const field of ['ruleId="rule-one"', 'nodeId="n1"', 'label="Priority"', 'srcLine="2"', 'lines="2-2"']) expect(content).toContain(field);
+  await expect(page.locator('.mr-reference')).toHaveCount(0);
+});
+
 test('real browser toggle helper preserves identity and limit', async ({ page }) => {
   await page.goto(base + '/js/locales/en.js');
   const result = await page.evaluate(async () => {
