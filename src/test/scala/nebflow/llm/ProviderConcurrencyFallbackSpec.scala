@@ -509,6 +509,56 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     )
   }
 
+  test("shared reference equality and later result use the locked handoff time") {
+    import cats.effect.Deferred
+    for
+      armed <- Ref.of[IO, Boolean](false)
+      locked <- Deferred[IO, Unit]
+      unlock <- Deferred[IO, Unit]
+      arrived <- Deferred[IO, Unit]
+      entered <- Deferred[IO, Unit]
+      ready <- Deferred[IO, Unit]
+      results <- Deferred[IO, (Boolean, Boolean, Boolean)]
+      returnGate <- Deferred[IO, Unit]
+      clock = armed.getAndSet(false).flatMap(x => if x then locked.complete(()).void *> unlock.get *> IO.monotonic else IO.monotonic)
+      before = (op: String) => if op == "release" then arrived.complete(()).void else IO.unit
+      after = (op: String) => if op == "release" then entered.complete(()).void else IO.unit
+      control <- cats.effect.testkit.TestControl.execute(for
+        ledger <- ProviderConcurrency.createWithClock(ProviderConcurrency.empty, clock, IO.sleep, before, after)
+        candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+        owner <- ledger.acquireRule("owner", "g0", "r", candidates, 20.seconds)
+        a <- Deferred[IO, Unit]
+        b <- Deferred[IO, Unit]
+        first <- ledger.acquireRule("waiter", "g1", "r", candidates, 1.second, a.complete(()).void *> returnGate.get).attempt.start
+        _ <- a.get
+        second <- ledger.acquireRule("waiter", "g1", "r", candidates, 3.seconds, b.complete(()).void *> returnGate.get).attempt.start
+        _ <- b.get *> armed.set(true)
+        holder <- ledger.acquireRule("holder", "g2", "r", candidates, 20.seconds).start
+        _ <- locked.get
+        release <- ledger.release(owner.token).start
+        _ <- ready.complete(()) *> release.joinWithNever
+        state <- ledger.ruleSnapshot
+        _ <- returnGate.get
+        r1 <- first.joinWithNever
+        r2 <- second.joinWithNever
+        _ <- r2.fold(_ => IO.unit, x => ledger.release(x.token)) *> holder.cancel
+        end <- ledger.ruleSnapshot
+        _ <- results.complete((r1.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]), r2.isRight, state._1.ruleReferences.get("waiter").exists(r => r.handedAt.contains(1.second) && r.references.values.toList == List(3.seconds)) && end._1.byProvider.isEmpty && end._1.ruleReferences.isEmpty))
+      yield ())
+      _ <- control.tick
+      wasReady <- ready.tryGet
+      seen <- arrived.tryGet
+      inside <- entered.tryGet
+      _ <- IO { assert(wasReady.nonEmpty); assert(seen.nonEmpty); assertEquals(inside, None) }
+      _ <- control.advanceAndTick(1.second) *> unlock.complete(()) *> control.tick
+      gotLock <- entered.tryGet
+      _ <- control.advanceAndTick(3.seconds) *> returnGate.complete(()) *> control.tick *> control.advanceAndTick(2.seconds)
+      result <- results.tryGet
+    yield
+      assert(gotLock.nonEmpty, "release did not enter ledger lock")
+      assertEquals(result, Some((true, true, true)), "per-reference deadlines and handoff time")
+  }
+
   test("shared references use each deadline against recorded handoff") {
     cats.effect.testkit.TestControl.executeEmbed(for
       ledger <- ProviderConcurrency.create()
