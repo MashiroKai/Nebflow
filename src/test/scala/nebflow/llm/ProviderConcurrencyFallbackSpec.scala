@@ -89,6 +89,32 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     assert(queued.forall(actor => !owners.contains(actor)))
     assertEquals(occupied.distinct.size, occupied.size)
 
+  test("admission samples deadline after acquiring the ledger lock") {
+    cats.effect.testkit.TestControl.executeEmbed(for
+      calls <- Ref.of[IO, Int](0)
+      locked <- cats.effect.Deferred[IO, Unit]
+      unlock <- cats.effect.Deferred[IO, Unit]
+      sampling <- cats.effect.Deferred[IO, Unit]
+      clock = calls.updateAndGet(_ + 1).flatMap {
+        case 2 => locked.complete(()).void *> unlock.get *> IO.monotonic
+        case 3 => sampling.complete(()).void *> IO.monotonic
+        case _ => IO.monotonic
+      }
+      ledger <- ProviderConcurrency.createWithClock(ProviderConcurrency.empty, clock)
+      candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+      owner <- ledger.acquireRule("owner", "g0", "r", candidates, 20.seconds)
+      releasing <- ledger.release(owner.token).start
+      _ <- locked.get
+      ready <- cats.effect.Deferred[IO, Unit]
+      acquiring <- ledger.acquireRule("next", "g1", "r", candidates, 10.seconds, ready.complete(()).void).start
+      _ <- IO.cede *> IO.sleep(3.seconds) *> unlock.complete(()) *> releasing.joinWithNever *> ready.get
+      state <- ledger.ruleSnapshot
+      next <- acquiring.joinWithNever
+      _ <- ledger.release(next.token)
+    yield assertEquals(state._1.ruleReferences("next").references.values.toList, List(13.seconds))
+    )
+  }
+
   test("zero timeout succeeds immediately with an empty slot and expires when queued") {
     cats.effect.testkit.TestControl.executeEmbed(for
       ledger <- ProviderConcurrency.create()

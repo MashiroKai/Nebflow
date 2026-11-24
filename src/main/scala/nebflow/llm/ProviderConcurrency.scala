@@ -64,9 +64,8 @@ final class ProviderConcurrency private (
     import ProviderConcurrency.*
     for
       signal <- cats.effect.Deferred[IO, Either[String, PinnedChain]]
-      now <- clock
       result <- mutex.lock.surround {
-        counts.get.flatMap { c =>
+        clock.flatMap { now => counts.get.flatMap { c =>
           val ref = java.util.UUID.randomUUID()
           c.ruleReferences.get(actorId) match
             case Some(existing) if existing.generation != generation =>
@@ -86,7 +85,7 @@ final class ProviderConcurrency private (
                 case Some(x) => c.copy(byProvider = c.byProvider.updated(x.provider, c.byProvider.getOrElse(x.provider, Set.empty) + actorId), ruleOwners = c.ruleOwners.updated(actorId, generation))
                 case None => c.copy(waiters = c.waiters :+ RuleWaiter(actorId, generation, rule, candidates, now + timeout, signal))
               counts.set(next.copy(ruleReferences = next.ruleReferences.updated(actorId, refs))).as(RuleAdmission(signal, pin, now + timeout, token))
-        }
+        }}
       }
     yield result
 
