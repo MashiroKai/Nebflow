@@ -380,11 +380,12 @@ class SessionResumptionSpec extends CatsEffectSuite:
         def spawn[M](
           behavior: Behavior[M],
           name: String,
-          ttl: Option[FiniteDuration] = None
+          ttl: Option[FiniteDuration],
+          onTerminate: IO[Unit]
         ): IO[nebflow.actor.ActorRef[M]] =
           if name.endsWith("-adapter") then
             IO.raiseError(new IllegalStateException("simulated continuation adapter failure"))
-          else system.spawn(behavior, name, ttl).flatTap(ref => children.update(_ :+ ref.path))
+          else system.spawn(behavior, name, ttl, onTerminate).flatTap(ref => children.update(_ :+ ref.path))
         def resolve[M](path: String) = system.resolve[M](path)
         def stop(ref: nebflow.actor.ActorRef[?]) = system.stop(ref)
         def stopAll = system.stopAll

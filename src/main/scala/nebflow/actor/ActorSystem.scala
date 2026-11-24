@@ -17,7 +17,7 @@ import scala.concurrent.duration.FiniteDuration
  */
 trait ActorSystem:
   def localDevice: String
-  def spawn[Msg](behavior: Behavior[Msg], name: String, ttl: Option[FiniteDuration] = None): IO[ActorRef[Msg]]
+  def spawn[Msg](behavior: Behavior[Msg], name: String, ttl: Option[FiniteDuration] = None, onTerminate: IO[Unit] = IO.unit): IO[ActorRef[Msg]]
   def resolve[Msg](path: String): IO[ActorRef[Msg]]
   def stop(ref: ActorRef[?]): IO[Unit]
   def stopAll: IO[Unit]
@@ -170,7 +170,8 @@ final class LocalActorSystem(
   def spawn[Msg](
     behavior: Behavior[Msg],
     name: String,
-    ttl: Option[FiniteDuration] = None
+    ttl: Option[FiniteDuration],
+    onTerminate: IO[Unit]
   ): IO[ActorRef[Msg]] =
     val path = ActorPath(localDevice, name)
     val ctxLog = NebflowLogger.forName(s"nebflow.actor.$name")
@@ -190,7 +191,7 @@ final class LocalActorSystem(
       published <- Deferred[IO, Unit]
       _ <- IO.uncancelable { _ =>
         for
-          fiber <- (published.get *> actorLoop(path, ctx, queue, sysQueue, behaviorRef, ttl, childrenRef)).start
+          fiber <- (published.get *> actorLoop(path, ctx, queue, sysQueue, behaviorRef, ttl, childrenRef)).guarantee(onTerminate).start
           _ <- fiberPromise.complete(fiber)
           _ <- registry.update(_.updated(path.toString, RegistryEntry(ref, fiber, sysQueue)))
           _ <- published.complete(())

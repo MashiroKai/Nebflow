@@ -416,12 +416,12 @@ class FlowDagExecutorCancelSpec extends CatsEffectSuite:
   ) extends ActorSystem:
     def localDevice: String = delegate.localDevice
 
-    def spawn[Msg](behavior: Behavior[Msg], name: String, ttl: Option[FiniteDuration] = None): IO[ActorRef[Msg]] =
-      if !name.startsWith("dagnode-") then delegate.spawn(behavior, name, ttl)
+    def spawn[Msg](behavior: Behavior[Msg], name: String, ttl: Option[FiniteDuration], onTerminate: IO[Unit]): IO[ActorRef[Msg]] =
+      if !name.startsWith("dagnode-") then delegate.spawn(behavior, name, ttl, onTerminate)
       else if failure == StartupFailure.Spawn then
         injected.set(true) *> IO.raiseError(new RuntimeException("injected agent startup failure"))
       else
-        delegate.spawn(behavior, name, ttl).flatMap { ref =>
+        delegate.spawn(behavior, name, ttl, onTerminate).flatMap { ref =>
           spawned
             .set(Some(ref))
             .as(new ActorRef[Msg]:

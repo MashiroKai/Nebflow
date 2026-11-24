@@ -8,6 +8,17 @@ import scala.concurrent.duration.*
 
 class ActorSpec extends CatsEffectSuite:
 
+  test("optional terminal effect runs once on stop") {
+    val system = ActorSystem("test-device")
+    for
+      releases <- Ref.of[IO, Int](0)
+      ref <- system.spawn(Behaviors.receiveMessage[String](_ => IO.pure(Behaviors.stopped)),
+        "terminal-effect", onTerminate = releases.update(_ + 1))
+      _ <- system.stop(ref)
+      count <- releases.get
+    yield assertEquals(count, 1)
+  }
+
   // ============================================================
   // Basic lifecycle: spawn → send message → receive → stop
   // ============================================================
