@@ -54,7 +54,6 @@
 .mr-left { position: relative; padding-right: calc(var(--cv-size-circle-lg, 40px) + var(--ds-space-2)); }
 .mr-ask-entry .rules-ask-fab { position: absolute; z-index: 12; }
 .mr-ask-host .ask-dock { position: absolute; z-index: 11; right: auto; bottom: auto; transform: none; width: var(--mr-ask-width); max-height: var(--mr-ask-max-height); overflow-y: auto; }
-.mr-left .ask-input { background-color: color-mix(in srgb, var(--ds-surface) 96%, transparent); }
 body.mobile-layer .rules-ask-fab { --ask-fab-size: 48px; }
 /* Keep the shared Canvas chat glyph in both rule-panel states. */
 .rules-ask-fab.open .ask-fab-ic-chat { display: block; }

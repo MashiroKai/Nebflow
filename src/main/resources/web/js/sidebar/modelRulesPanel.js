@@ -183,16 +183,18 @@ export function mountModelRulesSection(host) {
     if (dock) dock.style.visibility = visible ? '' : 'hidden';
     if (!visible) return;
     const outsideRight = r.right + gap + size.width + gap <= bounds.right;
-    const x = outsideRight ? r.right + gap : r.right - size.width - 8;
-    const y = Math.max(bounds.top, Math.min((r.top + r.bottom - size.height) / 2, bounds.bottom - size.height));
+    const x = Math.round(outsideRight ? r.right + gap : r.right - size.width - 8);
+    const y = Math.round(Math.max(bounds.top, Math.min((r.top + r.bottom - size.height) / 2, bounds.bottom - size.height)));
     button.dataset.rulesSide = outsideRight ? 'right-outside' : 'right-inside';
     button.style.left = `${x - origin.left}px`;
     button.style.top = `${y - origin.top}px`;
     const width = Math.min(372, bounds.width - 24);
     entry.style.setProperty('--mr-ask-width', `${width}px`);
     const height = dock ? Math.min(dock.getBoundingClientRect().height, bounds.bottom - bounds.top - 8) : 84;
-    const top = Math.max(bounds.top + 4, Math.min(y - gap - height, bounds.bottom - height - 4));
-    if (dock && !mobile) { dock.style.left = `${Math.max(bounds.left + 12, Math.min(x + size.width - width, bounds.right - width - 12)) - origin.left}px`; dock.style.top = `${top - origin.top}px`; }
+    const clampInside = (value, min, max) => Math.max(Math.ceil(min), Math.min(Math.round(value), Math.floor(max)));
+    const top = clampInside(y - gap - height, bounds.top + 4, bounds.bottom - height - 4);
+    const left = clampInside(x + size.width - width, bounds.left + 12, bounds.right - width - 12);
+    if (dock && !mobile) { dock.style.left = `${left - origin.left}px`; dock.style.top = `${top - origin.top}px`; }
   };
   const closeAsk = () => {
     releaseAskShell(closeAsk);

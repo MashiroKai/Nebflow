@@ -1389,6 +1389,7 @@ function syncSeat() {
 // ── 开合（作者令⑧：transform-origin 锚定按钮圆心，开合同一曲线）───────────
 
 function isOpen() { return !!askFace && askFace.isOpen(); }
+const closeFromOtherAsk = () => root?.close();
 
 // ── FAB 通知点（作者令 2026-10-29「三修②」：绿点=未读通知，无未读不显示）──
 // 旧口径「has-sess = 会话有过消息 → 紫点常显」退役。未读判定单点：AI/注入帧
@@ -1414,7 +1415,7 @@ async function open() {
   if (!s) return;
   s.unread = false; // 打开即读：通知点熄灭（ask 三修 2026-10-29 未读语义）
   restoreSize(el.askSurface); // 持久化缺陷批：尺寸偏好与记事本同一条恢复腿
-  claimAskShell(close);
+  claimAskShell(closeFromOtherAsk);
   askFace.open();
   el.fab.classList.add('open');
   el.fab.classList.remove('pulse');
@@ -1431,7 +1432,7 @@ async function open() {
 /** 组件方法 close()：收起对话框（原型 close() 的对外契约，签名不变）。 */
 function close() {
   if (!el) return;
-  releaseAskShell(close);
+  releaseAskShell(closeFromOtherAsk);
   askFace.close();
   el.fab.classList.remove('open');
   syncTurnStatus(); // 收起即隐状态行（isOpen() 参与判定，收起点零残留）
