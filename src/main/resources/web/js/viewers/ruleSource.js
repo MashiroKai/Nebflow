@@ -12,9 +12,11 @@ export function serializeRuleGraph(graph) {
   for (const node of nodes) {
     const key = mermaidNodeKey(node.id);
     mapping.set(key, node);
+    lines.push(`  %% node ${encodeURIComponent(JSON.stringify(node))}`);
     lines.push(`  ${key}["${quote(node.label)}<br/>${quote(node.ruleId)} · L${Number(node.srcLine) || 1}"]`);
   }
   for (const edge of edges) {
+    lines.push(`  %% edge ${encodeURIComponent(JSON.stringify(edge))}`);
     lines.push(`  ${mermaidNodeKey(edge.from)} ${edge.kind === 'overflow' ? '-.->' : '-->'} ${mermaidNodeKey(edge.to)}`);
   }
   return { text: lines.join('\n'), mapping, edges: edges.map(edge => ({ ...edge })) };
