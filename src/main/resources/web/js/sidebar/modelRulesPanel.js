@@ -18,6 +18,14 @@ import state from './../state.js';
 
 const MODES = ['follow', 'slots', 'rules'];
 
+/** Toggle a node reference; leave the list untouched when the limit is reached. */
+export function toggleRuleReference(references, node) {
+  const index = references.findIndex(r => r.nodeId === node.id && r.ruleId === node.ruleId);
+  if (index >= 0) return { references: references.filter((_, i) => i !== index), limited: false };
+  if (references.length >= 8) return { references, limited: true };
+  return { references: [...references, { ruleId: node.ruleId, nodeId: node.id, label: node.label, srcLine: node.srcLine }], limited: false };
+}
+
 async function api(path, opts = {}) {
   /** @type {Record<string, string>} */
   const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
@@ -271,10 +279,9 @@ export function mountModelRulesSection(host) {
     if (el.dataset.srcLine) {
       const node = (diagram?.nodes || []).find(n => n.id === el.dataset.nodeId && n.ruleId === el.dataset.ruleId);
       if (node) {
-        const index = references.findIndex(r => r.nodeId === node.id && r.ruleId === node.ruleId);
-        if (index >= 0) { references.splice(index, 1); referenceNotice = ''; }
-        else if (references.length >= 8) referenceNotice = t('modelRules.referenceLimit');
-        else { references.push({ ruleId: node.ruleId, nodeId: node.id, label: node.label, srcLine: node.srcLine }); referenceNotice = ''; }
+        const result = toggleRuleReference(references, node);
+        references = result.references;
+        referenceNotice = result.limited ? t('modelRules.referenceLimit') : '';
       }
       view = 'source';
       focusLine = Math.max(1, Number(el.dataset.srcLine) || 1);

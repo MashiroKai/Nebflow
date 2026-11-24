@@ -12,6 +12,22 @@ import { fileURLToPath } from 'node:url';
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const gate = join(repo, 'scripts', 'check-model-rules-panel.mjs');
 
+// Load the real pure helper without booting browser-only module dependencies.
+async function loadToggle() {
+  const source = readFileSync(join(repo, 'src/main/resources/web/js/sidebar/modelRulesPanel.js'), 'utf8');
+  const match = source.match(/export function toggleRuleReference\(references, node\) \{[\s\S]*?\n\}/);
+  assert.ok(match);
+  return (await import(`data:text/javascript,${encodeURIComponent(match[0])}`)).toggleRuleReference;
+}
+
+test('节点引用按 ruleId 和 nodeId 添加及再次点击取消', async () => {
+  const toggle = await loadToggle();
+  const node = { id: 'n1', ruleId: 'r1', label: 'priority', srcLine: 3 };
+  const added = toggle([], node);
+  assert.deepEqual(added.references, [{ ruleId: 'r1', nodeId: 'n1', label: 'priority', srcLine: 3 }]);
+  assert.deepEqual(toggle(added.references, node), { references: [], limited: false });
+});
+
 test('三态与服务商共用分段样式，并且保存使用已校验快照', () => {
   const model = readFileSync(join(repo, 'src/main/resources/web/js/modelPanel.js'), 'utf8');
   const css = readFileSync(join(repo, 'src/main/resources/web/css/sidebar.css'), 'utf8');
