@@ -1489,11 +1489,14 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
     mdHost.addEventListener('click', (event) => {
       const node = event.target instanceof Element ? event.target.closest('.node') : null;
       if (!node) return;
-      const entry = [...mapping].find(([key]) => node.id.includes(`-flowchart-${key}-`));
-      if (!entry) return;
       event.stopPropagation();
-      pane.dataset.ruleFocusStart = String(entry[1].srcLine);
-      pane.dataset.ruleFocusEnd = String(entry[1].srcLine);
+      const entry = [...mapping].find(([key]) => node.id.includes(`-flowchart-${key}-`));
+      const port = node.id.match(/-flowchart-port(\d+)(out|in)-\d+$/);
+      const edge = port ? ruleGraph?.edges?.[Number(port[1])] : null;
+      const target = edge ? (ruleGraph?.nodes || []).find(n => n.id === (port[2] === 'out' ? edge.to : edge.from)) : entry?.[1];
+      if (!target || !(Number(target.srcLine) > 0)) return;
+      pane.dataset.ruleFocusStart = String(target.srcLine);
+      pane.dataset.ruleFocusEnd = String(target.srcLine);
       pane.querySelector('.canvas-source-toggle')?.click();
     });
   }
