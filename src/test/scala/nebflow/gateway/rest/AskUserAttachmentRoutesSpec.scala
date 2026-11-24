@@ -78,7 +78,7 @@ class AskUserAttachmentRoutesSpec extends CatsEffectSuite:
           sharedResources = resources, sessionStore = null, wsRoutes = null
         ).routes
         makeRequest = (name: String, content: String) => {
-          val body = Multipart[IO](Vector(Part.fileData[IO]("file", name, fs2.Stream.emits(content.getBytes("UTF-8")).covary[IO])))
+          val body = Multipart[IO](Vector(Part.fileData[IO]("file", name, fs2.Stream.emits(content.getBytes("UTF-8")).covary[IO])), org.http4s.multipart.Boundary("fixture-boundary"))
           Request[IO](Method.POST, Uri.unsafeFromString(s"/askuser/attachments?requestId=$RID")).withEntity(body)
         }
         anonymous <- api(makeRequest("x.jpg", "x")).value
