@@ -122,6 +122,43 @@ test('missing node remains visible, can be removed, and is marked on send', asyn
   await expect(page.locator('.mr-reference')).toHaveCount(0);
 });
 
+for (const viewport of [{ width: 1280, height: 800 }, { width: 375, height: 812 }]) {
+  test(`reference chips stay inside tray at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const nodes = Array.from({ length: 8 }, (_, i) => ({ id: `n${i}`, ruleId: 'rule', label: `Node ${i}`, srcLine: i + 1, kind: 'priority' }));
+    const source = nodes.map(n => `rule ${n.label}`).join('\n');
+    await page.route('**/api/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/api/model-rules') return route.fulfill({ json: { source, mode: 'rules', diagram: { nodes, edges: [] } } });
+      if (path === '/api/model-rules/staging') return route.fulfill({ json: { id: 'test', path: '/tmp/test.md', base: source, candidate: source, revision: 0, hunks: [] } });
+      return route.fulfill({ json: { valid: true } });
+    });
+    await page.goto(base + '/fixture');
+    await page.addStyleTag({ url: base + '/css/settingsRows.css' });
+    await page.locator('[data-act="stage"]').click();
+    await expect(page.locator('[data-act="ask"]')).toBeEnabled();
+    await page.locator('[data-act="ask"]').click();
+    for (let i = 0; i < 8; i++) {
+      await page.locator('[data-view="diagram"]').click();
+      await page.locator(`[data-node-id="n${i}"]`).click();
+    }
+    const boxes = await page.locator('.mr-reference').evaluateAll(els => els.map(el => {
+      const r = el.getBoundingClientRect(), parent = el.parentElement.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, parentLeft: parent.left, parentRight: parent.right, scroll: el.scrollWidth, width: el.clientWidth };
+    }));
+    expect(boxes).toHaveLength(8);
+    for (const b of boxes) {
+      expect(b.left).toBeGreaterThanOrEqual(b.parentLeft - 1);
+      expect(b.right).toBeLessThanOrEqual(b.parentRight + 1);
+      expect(b.scroll).toBeLessThanOrEqual(b.width + 1);
+    }
+    for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i], b = boxes[j];
+      expect(a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1 || b.bottom <= a.top + 1).toBeTruthy();
+    }
+  });
+}
+
 test('real browser toggle helper preserves identity and limit', async ({ page }) => {
   await page.goto(base + '/js/locales/en.js');
   const result = await page.evaluate(async () => {
