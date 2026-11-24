@@ -308,6 +308,46 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       assert(result.exists(_.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException])))
   }
 
+  test("deadline timeout waits on admission lock and expires before release") {
+    for
+      armed <- Ref.of[IO, Boolean](false)
+      locked <- cats.effect.Deferred[IO, Unit]
+      gate <- cats.effect.Deferred[IO, Unit]
+      started <- cats.effect.Deferred[IO, Unit]
+      finished <- cats.effect.Deferred[IO, Unit]
+      result <- cats.effect.Deferred[IO, Either[Throwable, ProviderConcurrency.RuleAcquired]]
+      clock = armed.getAndSet(false).flatMap {
+        case true => locked.complete(()).void *> gate.get *> IO.monotonic
+        case false => IO.monotonic
+      }
+      // The signal precedes the actual timeout mutex request; it is not lock registration.
+      before = (operation: String) => if operation == "timeout" then started.complete(()).void else IO.unit
+      control <- cats.effect.testkit.TestControl.execute(for
+        ledger <- ProviderConcurrency.createWithClock(ProviderConcurrency.empty, clock, IO.sleep, before)
+        candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
+        owner <- ledger.acquireRule("owner", "g0", "r", candidates, 20.seconds)
+        ready <- cats.effect.Deferred[IO, Unit]
+        waiter <- ledger.acquireRule("waiter", "g1", "r", candidates, 1.second, ready.complete(()).void).attempt.guarantee(finished.complete(()).void).start
+        _ <- ready.get *> armed.set(true)
+        holder <- ledger.acquireRule("holder", "g2", "r", candidates, 20.seconds).start
+        _ <- locked.get
+        outcome <- IO.race(waiter.joinWithNever, IO.sleep(5.seconds))
+        _ <- outcome.fold(x => result.complete(x).void, _ => IO.unit)
+        _ <- ledger.release(owner.token) *> holder.cancel
+      yield ())
+      _ <- control.tick *> control.advanceAndTick(1.second)
+      seen <- started.tryGet
+      pending <- finished.tryGet
+      closed <- gate.tryGet
+      _ <- IO { assert(seen.nonEmpty); assertEquals(pending, None); assertEquals(closed, None) }
+      _ <- gate.complete(()) *> control.tick
+      done <- finished.tryGet
+      outcome <- result.tryGet
+    yield
+      assert(done.nonEmpty, "timeout path did not complete after lock release")
+      assert(outcome.exists(_.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException])))
+  }
+
   test("deadline handoff first expires queued reference and advances next") {
     cats.effect.testkit.TestControl.executeEmbed(for
       timerGate <- cats.effect.Deferred[IO, Unit]
