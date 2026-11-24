@@ -34,7 +34,7 @@ final class RequestPluginMountTool private[nebflow] (
       List("plugin", "source", "version", "purpose").forall(k => str(k).nonEmpty) &&
       str("digest").exists(_.matches("sha256:[0-9a-f]{64}")) && strings("tools") && strings("permissions") &&
       Json.fromJsonObject(input).noSpaces.length <= 16384
-    val sid = ctx.sessionId.filter(_.nonEmpty)
-    if sid.isEmpty || ctx.toolCallId.isEmpty then Left(ToolError("Session and tool request ID required"))
+    val sid = ctx.sessionId.filter(s => s.nonEmpty && s.length <= 256)
+    if sid.isEmpty || ctx.toolCallId.isEmpty || ctx.toolCallId.length > 256 then Left(ToolError("Session and tool request ID required and must not exceed 256 characters"))
     else sink(sid.get, ctx.toolCallId, input, valid)
   }

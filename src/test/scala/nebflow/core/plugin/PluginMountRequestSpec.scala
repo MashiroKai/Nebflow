@@ -26,6 +26,13 @@ class PluginMountRequestSpec extends FunSuite:
     assertEquals(call(), first)
     assertEquals(SessionPluginGrants.live.snapshot("mount-test").grants, Set.empty[SessionPluginGrants.Grant])
 
+  test("oversized session and call identifiers fail before recording"):
+    val tool = SessionPluginGrants.assembleMountRequestTool()
+    val longId = "x" * 257
+    assert(tool.call(input(), context.copy(sessionId = Some(longId))).unsafeRunSync().isLeft)
+    assert(tool.call(input(), context.copy(sessionId = Some("bounded-ids"), toolCallId = longId)).unsafeRunSync().isLeft)
+    assertEquals(SessionPluginGrants.validationRejections("bounded-ids", longId), Vector.empty)
+
   test("invalid digest and oversize request fail"):
     assert(call(input(digest = "wrong")).isLeft)
     assert(call(input(purpose = "x" * 20000)).isLeft)
