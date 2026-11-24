@@ -15,7 +15,22 @@ class PluginMountRequestSpec extends FunSuite:
     "permissions" -> Json.arr(Json.fromString("read")),
     "purpose" -> Json.fromString(purpose)
   ).asObject.get
-  private val context = ToolContext(projectRoot = "/", sessionId = Some("mount-test"), toolCallId = "request-1")
+  private val system = nebflow.actor.ActorSystem("mount-request-spec")
+  private val idle = new nebflow.actor.Behavior[nebflow.actor.AgentCommand]:
+    def receive(ctx: nebflow.actor.ActorContext[nebflow.actor.AgentCommand], msg: nebflow.actor.AgentCommand) = cats.effect.IO.pure(this)
+  private val actor = system.spawn(idle, "session").unsafeRunSync()
+  private val resources = nebflow.agent.SharedResources(
+    llm = null, dispatcher = null, sessionStore = null, projectRoot = os.pwd,
+    thinkingConfigRef = null, rateLimiter = null, fileChangeTracker = null,
+    contextWindow = 100000, agentLibrary = null, taskStore = null, historyArchiver = null,
+    fileLockManager = null, sessionModelOverrides = cats.effect.Ref.unsafe(Map.empty[String, nebflow.llm.ModelCandidate]),
+    providerRegistry = null, healthMonitor = null, actorSystem = system, voiceMutedRef = cats.effect.Ref.unsafe(false)
+  )
+  override def afterAll(): Unit = system.stopAll.unsafeRunSync()
+  private def liveContext(sid: String, id: String = "request-1"): ToolContext =
+    resources.agentRegistry.update(_.updated(sid, nebflow.actor.AgentRecord(sid, actor, nebflow.actor.AgentKind.Flow, sid))).unsafeRunSync()
+    ToolContext(projectRoot = "/", sessionId = Some(sid), toolCallId = id, agentActorRef = Some(actor), sharedResources = Some(resources), actorSystem = Some(system))
+  private def context = liveContext("mount-test")
   private def call(in: io.circe.JsonObject = input()) = SessionPluginGrants.assembleMountRequestTool().call(in, context).unsafeRunSync()
 
   test("actor liveness rejects stopped and replaced incarnations"):
@@ -76,6 +91,11 @@ class PluginMountRequestSpec extends FunSuite:
       assert(!noAgent && !staleActor && !staleBinding && !noActor && !neither)
     program.guarantee(system.stopAll).unsafeRunSync()
 
+  test("request fails without authoritative session liveness"):
+    val result = SessionPluginGrants.assembleMountRequestTool().call(input(), ToolContext(projectRoot = "/", sessionId = Some("missing-authority"), toolCallId = "id")).unsafeRunSync()
+    assert(result.isLeft)
+    assertEquals(SessionPluginGrants.validationRejections("missing-authority", "id"), Vector.empty)
+
   test("repeat returns identical pending result and never grants"):
     val first = call()
     assert(first.isRight)
@@ -93,7 +113,7 @@ class PluginMountRequestSpec extends FunSuite:
 
   test("oversized parsed object is rejected without recording"):
     val sid = "oversized-payload"
-    val result = SessionPluginGrants.assembleMountRequestTool().call(input(purpose = "x" * 65537), context.copy(sessionId = Some(sid))).unsafeRunSync()
+    val result = SessionPluginGrants.assembleMountRequestTool().call(input(purpose = "x" * 65537), liveContext(sid)).unsafeRunSync()
     assert(result.isLeft)
     assertEquals(SessionPluginGrants.validationRejections(sid, "request-1"), Vector.empty)
 
@@ -102,7 +122,7 @@ class PluginMountRequestSpec extends FunSuite:
     assert(call(input(purpose = "x" * 20000)).isLeft)
 
   test("validation rejection is retained, retry is idempotent and new id re-evaluates"):
-    val invalidCtx = context.copy(sessionId = Some("invalid-session"), toolCallId = "first")
+    val invalidCtx = liveContext("invalid-session", "first")
     def invoke(value: io.circe.JsonObject, ctx: ToolContext) = SessionPluginGrants.assembleMountRequestTool().call(value, ctx).unsafeRunSync()
     val invalid = input(digest = "bad")
     val first = invoke(invalid, invalidCtx)
@@ -119,7 +139,7 @@ class PluginMountRequestSpec extends FunSuite:
     assertEquals(SessionPluginGrants.live.snapshot("invalid-session").grants, Set.empty[SessionPluginGrants.Grant])
 
   test("rejections are session isolated and cleared on close"):
-    val ctx = context.copy(sessionId = Some("rejection-close"), toolCallId = "id")
+    val ctx = liveContext("rejection-close", "id")
     assert(SessionPluginGrants.assembleMountRequestTool().call(input(digest = "bad"), ctx).unsafeRunSync().isLeft)
     assertEquals(SessionPluginGrants.validationRejections("other-session", "id"), Vector.empty)
     assert(SessionPluginGrants.validationRejections("rejection-close", "id").nonEmpty)
@@ -129,12 +149,12 @@ class PluginMountRequestSpec extends FunSuite:
   test("rejection history uses a per-session FIFO"):
     val sid = "fifo-session"
     for i <- 0 until 33 do
-      val ctx = context.copy(sessionId = Some(sid), toolCallId = s"id-$i")
+      val ctx = liveContext(sid, s"id-$i")
       assert(SessionPluginGrants.assembleMountRequestTool().call(input(digest = "bad"), ctx).unsafeRunSync().isLeft)
     assertEquals(SessionPluginGrants.validationRejections(sid, "id-0"), Vector.empty)
     assertEquals(SessionPluginGrants.validationRejections(sid, "id-1").size, 1)
     assertEquals(SessionPluginGrants.validationRejections(sid, "id-32").size, 1)
-    val evicted = context.copy(sessionId = Some(sid), toolCallId = "id-0")
+    val evicted = liveContext(sid, "id-0")
     assert(SessionPluginGrants.assembleMountRequestTool().call(input(), evicted).unsafeRunSync().isRight)
     SessionPluginGrants.closeSession(sid)
 
@@ -148,7 +168,7 @@ class PluginMountRequestSpec extends FunSuite:
       val tool = new nebflow.core.tools.RequestPluginMountTool(state)
       val sid = s"injected-$limit"
       for i <- 0 to limit do
-        val ctx = context.copy(sessionId = Some(sid), toolCallId = s"id-$i")
+        val ctx = liveContext(sid, s"id-$i")
         assert(tool.call(input(digest = "bad"), ctx).unsafeRunSync().isLeft)
       val method = cls.getDeclaredMethods.find(_.getName == "rejections").get
       method.setAccessible(true)

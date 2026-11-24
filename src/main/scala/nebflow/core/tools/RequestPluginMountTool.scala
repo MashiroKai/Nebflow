@@ -42,11 +42,15 @@ final class RequestPluginMountTool private[nebflow] (
   def summarize(input: JsonObject): String = "Request plugin mount (untrusted input)"
   def summarizeResult(input: JsonObject, result: String): String = result
 
-  def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] = IO {
-    if Json.fromJsonObject(input).noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 65536 then
-      Left(ToolError("Plugin mount request exceeds 64 KiB"))
-    else validate(input, ctx)
-  }
+  def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
+    MountSessionLiveness.isLive(ctx).flatMap { alive =>
+      if !alive then IO.pure(Left(ToolError("该角色暂无会话存活权威，或会话已结束")))
+      else IO {
+        if Json.fromJsonObject(input).noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 65536 then
+          Left(ToolError("Plugin mount request exceeds 64 KiB"))
+        else validate(input, ctx)
+      }
+    }
 
   private def validate(input: JsonObject, ctx: ToolContext): Either[ToolError, String] =
     def str(key: String): Option[String] = input(key).flatMap(_.asString).filter(s => s.nonEmpty && s.length <= 1024)
