@@ -65,14 +65,18 @@ class RuleDispatchQueueSpec extends CatsEffectSuite:
       arrived <- Deferred[IO, Unit]
       proceed <- Deferred[IO, Unit]
       calls <- cats.effect.Ref.of[IO, Int](0)
+      settled <- Deferred[IO, Unit]
+      releases <- cats.effect.Ref.of[IO, Int](0)
       q <- RuleDispatchQueue.createWithHook(IO.unit, calls.updateAndGet(_ + 1).flatMap { n =>
         if n == 3 then arrived.complete(()).void *> proceed.get else IO.unit
+      }, releases.updateAndGet(_ + 1).flatMap { n =>
+        if n == 1 then proceed.complete(()).void *> settled.get else IO.unit
       })
       _ <- q.admit("owner", "r", List("a"), cap, 10.seconds)
       waiter <- q.admit("waiter", "r", List("a"), cap, 10.seconds)
       before <- q.snapshot
-      newcomer <- q.admit("newcomer", "r", List("a"), cap, 10.seconds).start
-      _ <- arrived.get *> q.release("owner") *> proceed.complete(())
+      newcomer <- (q.admit("newcomer", "r", List("a"), cap, 10.seconds).flatTap(_ => settled.complete(()).void)).start
+      _ <- arrived.get *> q.release("owner")
       newcomerAdmission <- newcomer.joinWithNever
       signal <- waiter.signal.tryGet
       after <- q.snapshot
