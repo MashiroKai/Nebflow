@@ -353,7 +353,7 @@ function upload(c, item) {
         '<line x1="12" y1="16" x2="12.01" y2="16"/></svg>';
       const errSpan = document.createElement('span');
       const reasonKeys = {
-        ASKUSER_ATTACH_OWNER_DENIED: 'askUser.attachOwnerDenied',
+        ASKUSER_ATTACH_AUTH_REQUIRED: 'askUser.attachAuthRequired',
         ASKUSER_CARD_NOT_LIVE: 'askUser.attachCardClosed',
         ASKUSER_ATTACH_SECRET_CARD: 'askUser.attachNotAllowed',
         ASKUSER_ATTACH_TOO_MANY: 'askUser.attachLimitReached',

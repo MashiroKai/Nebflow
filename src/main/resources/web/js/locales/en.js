@@ -1956,7 +1956,6 @@ export default {
   'askUser.attachAttached': 'Attached',
   'askUser.attachRetry': 'Retry',
   'askUser.attachUploadFailed': 'Failed',
-  'askUser.attachOwnerDenied': 'Session owner unknown or mismatched',
   'askUser.attachCardClosed': 'Question closed',
   'askUser.attachNotAllowed': 'Attachments not allowed',
   'askUser.attachLimitReached': 'Attachment limit reached',

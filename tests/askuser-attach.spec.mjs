@@ -297,12 +297,12 @@ test.describe('Multi-file + send gate', () => {
     await setupCard(page, [{ question: 'Describe the incident.' }], RID);
     const box = lastCard(page);
     await page.route('**/api/askuser/attachments*', (route) =>
-      route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'ASKUSER_ATTACH_OWNER_DENIED' }) }));
+      route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'ASKUSER_ATTACH_SECRET_CARD' }) }));
     await box.locator('input[type=file]').setInputFiles([
       { name: 'bad.bin', mimeType: 'application/octet-stream', buffer: Buffer.from('x') },
     ]);
     const chip = box.locator('.ask-answer-attach-chip').first();
-    await expect(chip.locator('text=Session owner unknown or mismatched')).toBeVisible();
+    await expect(chip.locator('text=Attachments not allowed')).toBeVisible();
     await expect(chip.locator('button', { hasText: 'Retry' })).toBeVisible();
 
     // 失败 chip（无 done 件）⇒ 发送闸不开：钮禁用 + 零作答帧（禁点禁用钮——

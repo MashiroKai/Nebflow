@@ -1893,7 +1893,6 @@ export default {
   'askUser.attachAttached': '已附',
   'askUser.attachRetry': '重试',
   'askUser.attachUploadFailed': '上传失败',
-  'askUser.attachOwnerDenied': '会话归属未知或不匹配',
   'askUser.attachCardClosed': '提问已结束',
   'askUser.attachNotAllowed': '此提问不接受附件',
   'askUser.attachLimitReached': '附件数量已达上限',

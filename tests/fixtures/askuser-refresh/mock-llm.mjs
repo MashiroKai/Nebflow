@@ -30,6 +30,7 @@ const ASK_QUESTIONS = [
 ];
 
 const ASK_ARGS = JSON.stringify({ questions: ASK_QUESTIONS });
+const ATTACH_ARGS = JSON.stringify({ questions: [{ question: 'Describe the incident and attach a file.' }] });
 const TODO_ARGS = JSON.stringify({ action: 'create', kind: 'todo', name: 'heavy-t3-decision', content: 'Decide whether to approve the heavy test task' });
 
 function msgText(m) {
@@ -61,6 +62,7 @@ function decide(messages) {
       return { kind: 'final', text: 'MOCK_DONE(' + content.slice(0, 60) + ')' };
     }
   }
+  if (lastUserText(messages).includes('ask attachment now')) return { kind: 'ask-attachment' };
   if (lastUserText(messages).includes('ask me now')) return { kind: 'ask' };
   if (lastUserText(messages).includes('ask nb now')) return { kind: 'ask-nb' };
   return { kind: 'ok' };
@@ -81,8 +83,8 @@ function chunk(delta, finish) {
 }
 
 function streamFor(decision) {
-  if (decision.kind === 'ask' || decision.kind === 'ask-nb') {
-    const args = decision.kind === 'ask-nb' ? TODO_ARGS : ASK_ARGS;
+  if (decision.kind === 'ask' || decision.kind === 'ask-nb' || decision.kind === 'ask-attachment') {
+    const args = decision.kind === 'ask-nb' ? TODO_ARGS : decision.kind === 'ask-attachment' ? ATTACH_ARGS : ASK_ARGS;
     return [
       chunk({ role: 'assistant' }),
       chunk({
