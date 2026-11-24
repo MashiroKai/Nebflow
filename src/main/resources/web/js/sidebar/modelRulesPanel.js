@@ -174,30 +174,23 @@ export function mountModelRulesSection(host) {
     const dock = askFace?.root;
     const origin = host.querySelector('.mr-left').getBoundingClientRect();
     entry.style.setProperty('--mr-ask-max-height', `${Math.max(0, bounds.bottom - bounds.top - 8)}px`);
-    const width = Math.min(372, Math.max(0, bounds.width - size.width - gap - 16));
-    entry.style.setProperty('--mr-ask-width', `${width}px`);
-    const height = dock ? Math.min(dock.getBoundingClientRect().height, bounds.bottom - bounds.top - 8) : 84;
-    const left = bounds.right - width - 4;
     const content = host.querySelector('.mr-source-wrap').getBoundingClientRect();
-    const visibleTop = Math.max(bounds.top, content.top);
-    const visibleBottom = Math.min(bounds.bottom, content.bottom);
-    const visible = visibleBottom > visibleTop;
+    const r = { left: Math.max(bounds.left, content.left), right: Math.min(bounds.right, content.right), top: Math.max(bounds.top, content.top), bottom: Math.min(bounds.bottom, content.bottom) };
+    const visible = r.right > r.left && r.bottom > r.top;
     button.style.visibility = visible ? '' : 'hidden';
     if (dock) dock.style.visibility = visible ? '' : 'hidden';
     if (!visible) return;
-    const top = Math.max(bounds.top + 4, Math.min((visibleTop + visibleBottom - height) / 2, bounds.bottom - height - 4));
-    const reference = { left, right: left + width, width, top, bottom: top + height };
-    const dockPos = placeAskAnchor({ reference: { left: bounds.left, right: left - gap, width: left - gap - bounds.left, top, bottom: top + height }, container: bounds, width, height, gap });
-    if (dock) { dock.style.left = `${dockPos.left - origin.left}px`; dock.style.top = `${dockPos.top - origin.top}px`; }
-    reference.left = dockPos.left; reference.right = dockPos.left + width; reference.top = dockPos.top; reference.bottom = dockPos.top + height;
-    // Leave a full token of clearance around controls; avoiding them wins over centering.
-    const avoid = [host.querySelector('.canvas-source-toggle'), header].filter(Boolean).map(el => {
-      const r = el.getBoundingClientRect();
-      return { left: r.left - gap, right: r.right + gap, top: r.top - gap, bottom: r.bottom + gap };
-    });
-    const pos = placeAskAnchor({ reference, container: bounds, width: size.width, height: size.height, gap, avoid });
-    button.style.left = `${pos.left - origin.left}px`;
-    button.style.top = `${pos.top - origin.top}px`;
+    const outsideRight = r.right + gap + size.width + gap <= bounds.right;
+    const x = outsideRight ? r.right + gap : r.right - size.width - 8;
+    const y = Math.max(bounds.top, Math.min((r.top + r.bottom - size.height) / 2, bounds.bottom - size.height));
+    button.dataset.rulesSide = outsideRight ? 'right-outside' : 'right-inside';
+    button.style.left = `${x - origin.left}px`;
+    button.style.top = `${y - origin.top}px`;
+    const width = Math.min(372, bounds.width - 24);
+    entry.style.setProperty('--mr-ask-width', `${width}px`);
+    const height = dock ? Math.min(dock.getBoundingClientRect().height, bounds.bottom - bounds.top - 8) : 84;
+    const top = Math.max(bounds.top + 4, Math.min(y + size.height + gap, bounds.bottom - height - 4));
+    if (dock) { dock.style.left = `${Math.max(bounds.left + 12, Math.min(x + size.width + gap, bounds.right - width - 12)) - origin.left}px`; dock.style.top = `${top - origin.top}px`; }
   };
   const closeAsk = () => {
     askOff?.(); askOff = null;
