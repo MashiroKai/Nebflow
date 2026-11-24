@@ -52,6 +52,22 @@ class ModelDecisionGoldenSpec extends CatsEffectSuite:
   private val base: Option[AgentModelConfig] = Some(AgentModelConfig(Some("b/m1"), Nil))
   private val pinned: PinnedChain = ProviderConcurrency.pinAt(List("a" -> "m1", "b" -> "m1"), 0)
 
+  test("rule spawn returns a token and consumes queue timeout") {
+    import nebflow.llm.rules.{ModelRuleDsl, ModelRuleStore}
+    val loaded = ModelRuleStore.Loaded(ModelRuleDsl.parse("rule limited { model a/m1 queue-seconds 0 }").toOption.get, None)
+    val ctx = ModelRuleDsl.Session(Some("root"), None, "main-chat", java.time.LocalDateTime.of(2026, 1, 1, 12, 0))
+    for
+      r <- reg
+      counts <- ProviderConcurrency.create()
+      first <- ModelDecision.spawnPin(r, counts, "rule-1", "agent", base, Some(ctx), generation = "g1", loadedRules = Some(loaded))
+      denied <- ModelDecision.spawnPin(r, counts, "rule-2", "agent", base, Some(ctx), generation = "g2", loadedRules = Some(loaded)).attempt
+      _ = assert(first.ruleToken.nonEmpty, "rule assignment must return its release token")
+      _ = assert(denied.isLeft, "zero queue timeout must reject a full provider")
+      _ <- first.ruleToken.traverse_(counts.release)
+      snapshot <- counts.get
+    yield assert(snapshot.byProvider.isEmpty)
+  }
+
   test("G1 无槽无钉：resolveRequest 候选 == 旧 getCandidatesForAgent(base)") {
     for
       r <- reg

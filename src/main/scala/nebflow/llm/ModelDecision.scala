@@ -157,7 +157,8 @@ object ModelDecision:
   final case class Decision(
     candidates: List[ModelCandidate],
     pin: Option[PinnedChain],
-    trace: List[Hit]
+    trace: List[Hit],
+    private[llm] val ruleToken: Option[ProviderConcurrency.RuleToken] = None
   )
 
   /**
@@ -265,7 +266,9 @@ object ModelDecision:
     actorId: String,
     agentName: String,
     agentModel: Option[AgentModelConfig],
-    ruleContext: Option[ModelRuleDsl.Session] = None
+    ruleContext: Option[ModelRuleDsl.Session] = None,
+    generation: String = "",
+    loadedRules: Option[ModelRuleStore.Loaded] = None
   ): IO[Decision] =
     if registry == null then
       ProviderConcurrency
@@ -276,11 +279,11 @@ object ModelDecision:
         cfg <- registry.currentConfig
         chain <- registry.getCandidatesForAgentUnfiltered(agentModel)
         configuredHead = chain.headOption.map(c => s"${c.providerId}/${c.model}")
-        loaded = ModelRuleStore.current
+        loaded = loadedRules.getOrElse(ModelRuleStore.current)
         outcome = ruleContext.filter(_ => loaded.error.isEmpty && loaded.script.rules.nonEmpty)
           .map(ctx => ModelRuleDsl.evaluate(loaded.script, ctx, chain.map(refOf)))
-        pin <- outcome.filterNot(_.noRuleHit) match
-          case None => counts.assign(cfg, actorId, chain.map(c => c.providerId -> c.model))
+        allocation <- outcome.filterNot(_.noRuleHit) match
+          case None => counts.assign(cfg, actorId, chain.map(c => c.providerId -> c.model)).map(_ -> Option.empty[ProviderConcurrency.RuleToken])
           case Some(result) =>
             val preferred = result.head match
               case Some(head) => result.candidates.find(_ == head).toList
@@ -292,26 +295,18 @@ object ModelDecision:
               providers = cfg.llm.providers.map { case (id, provider) =>
                 id -> result.concurrency.get(id).fold(provider)(limit => provider.copy(maxConcurrentActors = Some(limit)))
               }
-              adjusted = cfg.copy(llm = cfg.llm.copy(providers = providers))
-              assigned <- counts.assign(adjusted, actorId, candidates)
-              allocated <- assigned match
-                case Some(p) => IO.pure(Some(p.copy(orderedRefs = Nil, refs = p.refs.take(1), ruleAssigned = true)))
-                case None =>
-                  counts.get.flatMap { snapshot =>
-                    val details = refs.map { ref =>
-                      val id = ref.takeWhile(_ != '/')
-                      val count = snapshot.byProvider.getOrElse(id, Set.empty).size
-                      val cap = providers.get(id).flatMap(_.maxConcurrentActors).fold("unlimited")(_.toString)
-                      s"$ref in-use=$count cap=$cap"
-                    }.mkString(", ")
-                    IO.raiseError[Option[PinnedChain]](RuleDispatchRejected(result.matched, details))
-                  }
-            yield allocated
+              ruleCandidates = candidates.map { case (provider, model) =>
+                ProviderConcurrency.RuleCandidate(provider, model, providers.get(provider).flatMap(ProviderConcurrency.capOf))
+              }
+              acquired <- counts.acquireRule(actorId, generation, result.matched.mkString(","), ruleCandidates,
+                scala.concurrent.duration.DurationInt(result.queueSeconds).seconds)
+            yield (Some(acquired.pin), Some(acquired.token))
+        (pin, token) = allocation
         reason = if chain.isEmpty then "empty-chain" else "all-full"
         _ <- ProviderConcurrency.logAssign(actorId, agentName, pin, configuredHead, Some(reason))
         hit = pin match
           case Some(p) => Hit("pin", s"pinned head=${p.headRef} actor=$actorId")
           case None => Hit("pin", s"$reason: no pin")
-      yield Decision(Nil, pin, List(hit))
+      yield Decision(Nil, pin, List(hit), token)
 
 end ModelDecision
