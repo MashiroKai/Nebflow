@@ -165,6 +165,36 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     }
   }
 
+  test("production spawn cancellation releases the reservation") {
+    val entered = cats.effect.Deferred.unsafe[IO, Unit]
+    val system = new ActorSystem:
+      private val delegate = ActorSystem("cancel-spawn")
+      def localDevice = delegate.localDevice
+      def spawn[Msg](behavior: Behavior[Msg], name: String, ttl: Option[FiniteDuration], onTerminate: IO[Unit]): IO[nebflow.actor.ActorRef[Msg]] =
+        entered.complete(()).void *> IO.never
+      def resolve[Msg](path: String): IO[nebflow.actor.ActorRef[Msg]] = delegate.resolve(path)
+      def stop(ref: nebflow.actor.ActorRef[?]) = delegate.stop(ref)
+      def stopAll = delegate.stopAll
+      def isAlive(path: ActorPath) = delegate.isAlive(path)
+      def watch(watcher: ActorPath, target: ActorPath) = delegate.watch(watcher, target)
+      def unwatch(watcher: ActorPath, target: ActorPath) = delegate.unwatch(watcher, target)
+      def deadLetterCount = delegate.deadLetterCount
+      def replayWatches = delegate.replayWatches
+    productionSpawnFixture(system) { (resources, params, ledger) =>
+      for
+        fiber <- resources.spawnAgentActor(system, params).start
+        _ <- entered.get.timeout(10.seconds)
+        reserved <- ledger.ruleSnapshot
+        _ = assert(reserved._1.ruleReferences.get("rule-spawn").flatMap(_.spawnState).exists(_.isInstanceOf[ProviderConcurrency.Reserved]), "spawn must have reserved before cancellation")
+        _ <- fiber.cancel
+        outcome <- fiber.join
+        state <- ledger.ruleSnapshot
+      yield
+        assert(outcome.isInstanceOf[cats.effect.kernel.Outcome.Canceled[?, ?, ?]], "spawn must actually be canceled")
+        assert(state._1.byProvider.isEmpty && state._1.ruleReferences.isEmpty, "canceled spawn must release reserved quota")
+    }
+  }
+
   test("duplicate spawn reservation rejects without replacing reserved or live state") {
     cats.effect.testkit.TestControl.executeEmbed(for
       ledger <- ProviderConcurrency.create()
