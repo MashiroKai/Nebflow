@@ -96,6 +96,7 @@ class AskUserAttachmentRoutesSpec extends CatsEffectSuite:
         rawResponse <- api(rawRequest).value
         _ = assertEquals(rawResponse.get.status, Status.Ok)
         rawJson <- rawResponse.get.as[Json]
+        _ = println(s"UTF8_FILENAME_RESPONSE=${rawJson.hcursor.get[String]("name").toOption.get}")
         store = OwnerStore.forDataRoot(tmp.toNIO)
         rawPath = os.Path(rawJson.hcursor.get[String]("path").toOption.get)
         rawOwner <- store.resolveResource("attachment", s"chat-uuid/ask-$RID/${rawPath.last}")
