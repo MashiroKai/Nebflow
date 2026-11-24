@@ -4,7 +4,7 @@
 // 右 = 编写区（草稿 → staging 差异预览 → 应用）。顶栏三态 switch：follow / slots / rules（仅 rules 时规则接管）。
 // 保存期校验由后端 PUT /api/model-rules 执行（P2 validate），错误带行号回显到右栏。
 //
-// 未做（见终报）：右栏的 ask 式 LLM 起草未接 createAskPanel 门面；当前为纯文本草稿编辑。
+// 文件 ask 绑定隔离 staging 副本；草稿编辑与审阅共享该副本。
 
 import { t } from './../i18n.js';
 import { escapeHtml } from './../utils.js';
@@ -12,6 +12,9 @@ import { createEditor } from './../monacoEditor.js';
 import { getAuthToken } from './../neblink.js';
 import { emit, EVENTS } from './../events.js';
 import { setHtmlTree } from './../dom.js';
+import { createAskPanel } from './../askPanel.js';
+import { sendWs, addAskFrameSink } from './../ws.js';
+import state from './../state.js';
 
 const MODES = ['follow', 'slots', 'rules'];
 
@@ -98,6 +101,65 @@ export function mountModelRulesSection(host) {
   let editor = null;
   let editorGeneration = 0;
   let focusLine = null;
+  let askFace = null;
+  let askOff = null;
+  let askSession = null;
+  let askPath = '';
+
+  const closeAsk = () => {
+    askOff?.(); askOff = null;
+    askFace?.destroy(); askFace = null;
+    askSession = null; askPath = '';
+  };
+
+  const openAsk = async () => {
+    if (!staged?.path) return;
+    const path = staged.path;
+    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(path));
+    if (disposed || staged?.path !== path) return;
+    const sid = 'ask-' + Array.from(new Uint8Array(bytes).slice(0, 4), b => b.toString(16).padStart(2, '0')).join('');
+    closeAsk();
+    askPath = path;
+    askSession = { sid, fileName: path.split('/').pop(), msgs: [], stateSent: false, unread: false };
+    const fileSession = askSession;
+    askFace = createAskPanel({ dialog: {
+      tt: (zh, en) => document.documentElement.lang.startsWith('zh') ? zh : en,
+      panelClass: 'ask-dock', placeholder: t('modelRules.draftLabel'),
+      activeSession: () => fileSession, canSubmit: () => !!askPath,
+      ensureSession: async () => fileSession,
+      ensureBound: s => { s.stateSent = true; sendWs({ type: 'askOpen', file: { absPath: path, name: s.fileName }, mainSessionId: state.activeSessionId || '' }); },
+      send: (s, content, attachments) => sendWs({ type: 'askQuestion', sessionId: s.sid, content, mainSessionId: state.activeSessionId || '', ...(attachments?.length ? { attachments } : {}) }),
+      frameKind: msg => ({ askState: 'state', textDelta: 'delta', done: 'done', interrupted: 'interrupted', error: 'error', askError: 'error', user: 'user' })[msg.type] || null,
+    } });
+    askOff = addAskFrameSink(msg => {
+      if (msg.sessionId !== sid || !askFace) return;
+      askFace.dialog.consume(msg, fileSession);
+      if (['askEditApplied', 'done'].includes(msg.type)) void refreshStaging();
+    });
+    host.querySelector('.mr-ask-host')?.appendChild(askFace.root);
+    askFace.open();
+    fileSession.stateSent = true;
+    sendWs({ type: 'askOpen', file: { absPath: path, name: fileSession.fileName }, mainSessionId: state.activeSessionId || '' });
+  };
+
+  const refreshStaging = async () => {
+    if (!staged) return;
+    const id = staged.id;
+    const r = await api(`/api/model-rules/staging/${encodeURIComponent(id)}`);
+    if (!r.ok || disposed || staged?.id !== id) return;
+    const updated = await r.json();
+    if (disposed || staged?.id !== id) return;
+    staged = updated;
+    draft = updated.candidate;
+    errors = [];
+    const validation = await api('/api/model-rules/validate', { method: 'POST', body: JSON.stringify({ source: draft }) });
+    if (disposed || staged?.id !== id) return;
+    if (!validation.ok) {
+      const result = await validation.json().catch(() => ({}));
+      errors = Array.isArray(result.errors) ? result.errors : [];
+    }
+    render();
+  };
 
   const render = () => {
     const generation = ++editorGeneration;
@@ -126,11 +188,13 @@ export function mountModelRulesSection(host) {
             <textarea class="mr-draft" spellcheck="false" ${validating ? 'disabled' : ''} aria-label="${escapeHtml(t('modelRules.draftLabel'))}">${escapeHtml(draft)}</textarea>
             <div class="mr-actions">
               <button type="button" data-act="stage" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.stage'))}</button>
-              <button type="button" data-act="apply" ${staged === null || validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.apply'))}</button>
+              <button type="button" data-act="apply" ${staged === null || validating || errors.length ? 'disabled' : ''}>${escapeHtml(t('modelRules.apply'))}</button>
+              <button type="button" data-act="ask" ${!staged || validating ? 'disabled' : ''}>Ask</button>
               <button type="button" data-act="reject" ${staged === null || validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.reject'))}</button>
               ${lastAction ? `<button type="button" data-act="retry" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.retry'))}</button>` : ''}
             </div>
             <div class="mr-status">${escapeHtml(status)}</div>
+            <div class="mr-ask-host"></div>
             ${(staged?.hunks || []).map(h => `<div class="mr-hunk"><span>${escapeHtml(h.id)}</span><button type="button" data-act="accept-hunk" data-hunk="${escapeHtml(h.id)}" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.apply'))}</button><button type="button" data-act="reject-hunk" data-hunk="${escapeHtml(h.id)}" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.reject'))}</button></div>`).join('')}
             ${errHtml}
             <div class="mr-staging-title">${escapeHtml(t('modelRules.stagedDiff'))}</div>
@@ -138,6 +202,7 @@ export function mountModelRulesSection(host) {
           </section>
         </div>
       </div>`);
+    if (askFace) host.querySelector('.mr-ask-host')?.appendChild(askFace.root);
     if (view === 'source') {
       const wrap = host.querySelector('.mr-source-wrap');
       void createEditor(wrap, { path: 'model-rules-panel.dsl', fileName: 'model-rules.dsl', content: saved, readOnly: true })
@@ -210,7 +275,8 @@ export function mountModelRulesSection(host) {
       return;
     }
     if (staged && !validating) {
-      if (el.dataset.act === 'apply') await resolveAction('accept', null);
+      if (el.dataset.act === 'ask') await openAsk();
+      else if (el.dataset.act === 'apply') await resolveAction('accept', null);
       else if (el.dataset.act === 'reject') await resolveAction('reject', null);
       else if (el.dataset.act === 'accept-hunk') await resolveAction('accept', el.dataset.hunk);
       else if (el.dataset.act === 'reject-hunk') await resolveAction('reject', el.dataset.hunk);
@@ -258,6 +324,7 @@ export function mountModelRulesSection(host) {
       if (disposed) return;
       if (r.ok) {
         staged = result.resolved ? null : result;
+        if (!staged) closeAsk();
         errors = [];
         if (action === 'accept') {
           const remaining = staged;
@@ -287,6 +354,7 @@ export function mountModelRulesSection(host) {
   const onInput = (ev) => {
     if (!(ev.target instanceof HTMLTextAreaElement) || !ev.target.classList.contains('mr-draft')) return;
     draft = ev.target.value;
+    closeAsk();
     revision++;
     staged = null;
     lastAction = null;
@@ -308,6 +376,7 @@ export function mountModelRulesSection(host) {
 
   return () => {
     disposed = true;
+    closeAsk();
     revision++;
     editorGeneration++;
     if (editor) editor.dispose({ disposeModel: true });

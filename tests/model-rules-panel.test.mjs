@@ -22,7 +22,7 @@ test('三态与服务商共用分段样式，并且保存使用已校验快照',
   assert.match(panel, /\/api\/model-rules\/validate/);
   assert.match(panel, /revision: staged\.revision/);
   assert.match(panel, /model-rules\/staging/);
-  assert.match(panel, /staged === null \|\| validating/);
+  assert.match(panel, /staged === null \|\| validating \|\| errors\.length/);
 });
 
 test('静态闸在真树上绿', () => {
