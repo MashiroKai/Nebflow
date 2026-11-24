@@ -36,6 +36,7 @@ import { isMdHtmlFile } from '../mdHtmlGate.js';
 // face (this viewer + wiki doc opens). The global observer in main.js covers
 // every other markdown face; this call is idempotent (state-attribute guard).
 import { hydrateMermaidIn } from '../mermaidRenderer.js';
+import { transform, ruleSourceRanges, mermaidRuleKey } from './ruleSource.js';
 
 /** Scroll one heading to the TOP of the markdown content scroller — and of nothing
  *  else.
@@ -1116,7 +1117,7 @@ function isSingleMermaidBlock(host) {
   return blocks.length === 1 && blocks[0].nodeType === Node.ELEMENT_NODE && blocks[0].classList.contains('nf-mermaid');
 }
 
-async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnchor, readOnly }) {
+async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnchor, readOnly, lang }) {
   // Content-unchanged guard. Focus/visibility refreshes re-fetch the same
   // file and re-render every open tab; rebuilding .canvas-md-scroll via
   // innerHTML resets scrollTop and throws the reader back to the top (bug:
@@ -1135,7 +1136,7 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
   // without it blockIds stays empty and every `#^id` jump into a remote
   // doc silently no-ops (段落级引用批 repaired: block jumps are the whole
   // point of the graph's paragraph-anchored references).
-  const analysis = analyzeSource(content || '');
+  const analysis = analyzeSource(transform(content || '', lang));
   if (scroller && /** @type {any} */ (pane)._renderedMdContent === content) {
     const existingViewer = pane.querySelector('.canvas-md-viewer');
     if (existingViewer && jumpAnchor) applyJumpAnchor(existingViewer, jumpAnchor, analysis.blockIds);
@@ -1472,7 +1473,20 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
     hydrateMermaidIn(mdViewer);
   }
 
-  addSourceToggle(pane, viewMarkdown, { content, absPath, fileName, readOnly: readOnly === true });
+  addSourceToggle(pane, viewMarkdown, { content, absPath, fileName, readOnly: readOnly === true, lang });
+  if (lang === 'model-rules') {
+    const ranges = ruleSourceRanges(content || '');
+    mdHost.addEventListener('click', (event) => {
+      const node = event.target instanceof Element ? event.target.closest('.node') : null;
+      if (!node) return;
+      const entry = [...ranges].find(([id]) => node.id.startsWith(`flowchart-${mermaidRuleKey(id)}-`));
+      if (!entry) return;
+      event.stopPropagation();
+      pane.dataset.ruleFocusStart = String(entry[1].start);
+      pane.dataset.ruleFocusEnd = String(entry[1].end);
+      pane.querySelector('.canvas-source-toggle')?.click();
+    });
+  }
   // Canvas 改造批⑦⑧（2026-10-31）：md 已无阅读器底栏，角浮件回落单行同簇
   //（右下 48px 间距档：源码 16 · 查找 64 · 壳刷新钮实测续排）；图谱圆钮随
   // 批④退役，词条面走 vault 入口。

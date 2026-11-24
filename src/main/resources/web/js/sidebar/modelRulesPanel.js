@@ -8,7 +8,7 @@
 
 import { t } from './../i18n.js';
 import { escapeHtml } from './../utils.js';
-import { createEditor } from './../monacoEditor.js';
+import markdownViewer from './../viewers/markdown.js';
 import { getAuthToken } from './../neblink.js';
 import { emit, EVENTS } from './../events.js';
 import { setHtmlTree } from './../dom.js';
@@ -221,7 +221,8 @@ export function mountModelRulesSection(host) {
 
   const render = () => {
     const generation = ++editorGeneration;
-    if (editor) { editor.dispose({ disposeModel: true }); editor = null; }
+    const previousPane = host.querySelector('.mr-source-wrap');
+    previousPane?._editorHandle?.dispose({ disposeModel: true });
     const stagedDiff = lineDiff(saved, staged?.candidate ?? saved).filter((d) => d.kind !== 'eq');
     const diffHtml = stagedDiff.length === 0
       ? `<div class="mr-empty">${escapeHtml(t('modelRules.noChanges'))}</div>`
@@ -236,10 +237,7 @@ export function mountModelRulesSection(host) {
         ${loadError ? `<div class="mr-error">${escapeHtml(loadError)}</div>` : ''}
         <div class="mr-cols">
           <section class="mr-left">
-            <div class="mr-viewtabs">
-              <button type="button" class="canvas-button canvas-source-toggle" data-view="${view === 'diagram' ? 'source' : 'diagram'}" title="${escapeHtml(view === 'diagram' ? t('canvas.viewSource') : t('canvas.viewRendered'))}" aria-label="${escapeHtml(view === 'diagram' ? t('canvas.viewSource') : t('canvas.viewRendered'))}">${view === 'diagram' ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>' : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>'}</button>
-            </div>
-            ${view === 'diagram' ? diagramHtml(diagram) : '<div class="mr-source-wrap"></div>'}
+            <div class="mr-source-wrap canvas-tab-pane active"></div>
           </section>
           <section class="mr-right">
             <div class="mr-actions">
@@ -260,20 +258,9 @@ export function mountModelRulesSection(host) {
       </div>`);
     if (askFace) host.querySelector('.mr-ask-host')?.appendChild(askFace.root);
     renderReferences();
-    if (view === 'source') {
-      const wrap = /** @type {HTMLElement|null} */ (host.querySelector('.mr-source-wrap'));
-      void createEditor(wrap, { path: 'model-rules-panel.dsl', fileName: 'model-rules.dsl', content: errors.length && staged ? staged.candidate : saved, readOnly: true })
-        .then((handle) => {
-          if (disposed || generation !== editorGeneration) { handle.dispose({ disposeModel: true }); return; }
-          editor = handle;
-          if (focusLine) {
-            handle.editor.revealLineInCenter(focusLine);
-            handle.editor.setPosition({ lineNumber: focusLine, column: 1 });
-            handle.focus();
-            focusLine = null;
-          }
-        }).catch((err) => { if (!disposed && generation === editorGeneration) wrap.textContent = String(err); });
-    }
+    const wrap = /** @type {HTMLElement} */ (host.querySelector('.mr-source-wrap'));
+    void markdownViewer.render(wrap, { content: saved, fileName: 'model-rules.dsl', readOnly: true, lang: 'model-rules' })
+      .catch((err) => { if (!disposed && generation === editorGeneration) wrap.textContent = String(err); });
     bind();
   };
 

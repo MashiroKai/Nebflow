@@ -5,7 +5,8 @@
 .mr-left, .mr-right { min-width: 0; }
 .mr-references { display: flex; flex-wrap: wrap; gap: var(--ds-space-1); min-width: 0; }
 .mr-reference { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
-.mr-source-wrap { height: 360px; }
+.mr-source-wrap { height: 360px; position: relative; }
+.mr-source-highlight { background: rgb(var(--sapphire) / 0.18); }
 .mr-diagram-scroll { max-width: 100%; }
 .mr-svg { display: block; width: 100%; height: auto; }
 @media (max-width: 768px) {
