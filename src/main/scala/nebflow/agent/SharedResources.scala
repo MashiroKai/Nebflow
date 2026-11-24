@@ -246,8 +246,7 @@ case class SharedResources(
    * （assign/release/reconcile/snapshot 单点）。默认实例 = 本实例独立空表
    * （`Ref.unsafe` 先例，同 agentRegistry）⇒ 既有测试构造零改动。
    */
-  providerConcurrency: Ref[IO, nebflow.llm.ProviderConcurrency.Counts] =
-    Ref.unsafe[IO, nebflow.llm.ProviderConcurrency.Counts](nebflow.llm.ProviderConcurrency.empty),
+  providerConcurrency: nebflow.llm.ProviderConcurrency = nebflow.llm.ProviderConcurrency.unsafe,
   override val executionCommitPort: ExecutionCommitPort = ExecutionCommitPort.unsupported,
   override val delegateRecoveryMode: Option[String] = Option(System.getProperty("nebflow.delegate.recovery")),
   protectedExecutions: Map[String, ProtectedExecutionHandle] = Map.empty,
@@ -499,7 +498,7 @@ case class SharedResources(
       case _ =>
         for
           cfg <- providerRegistry.currentConfig
-          json <- nebflow.llm.ProviderConcurrency.snapshot(providerConcurrency, cfg)
+          json <- providerConcurrency.snapshot(cfg)
         yield json
 
   /**
@@ -833,7 +832,7 @@ case class SharedResources(
         ),
         actorName
       ).onError { case _ =>
-        nebflow.llm.ProviderConcurrency.release(providerConcurrency, p.sessionId)
+        providerConcurrency.release(p.sessionId)
       }
     yield ref
 

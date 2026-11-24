@@ -261,7 +261,7 @@ object ModelDecision:
    */
   def spawnPin(
     registry: ProviderRegistry,
-    counts: Ref[IO, ProviderConcurrency.Counts],
+    counts: ProviderConcurrency,
     actorId: String,
     agentName: String,
     agentModel: Option[AgentModelConfig],
@@ -280,7 +280,7 @@ object ModelDecision:
         outcome = ruleContext.filter(_ => loaded.error.isEmpty && loaded.script.rules.nonEmpty)
           .map(ctx => ModelRuleDsl.evaluate(loaded.script, ctx, chain.map(refOf)))
         pin <- outcome.filterNot(_.noRuleHit) match
-          case None => ProviderConcurrency.assign(counts, cfg, actorId, chain.map(c => c.providerId -> c.model))
+          case None => counts.assign(cfg, actorId, chain.map(c => c.providerId -> c.model))
           case Some(result) =>
             val preferred = result.head match
               case Some(head) => result.candidates.find(_ == head).toList
@@ -293,7 +293,7 @@ object ModelDecision:
                 id -> result.concurrency.get(id).fold(provider)(limit => provider.copy(maxConcurrentActors = Some(limit)))
               }
               adjusted = cfg.copy(llm = cfg.llm.copy(providers = providers))
-              assigned <- ProviderConcurrency.assign(counts, adjusted, actorId, candidates)
+              assigned <- counts.assign(adjusted, actorId, candidates)
               allocated <- assigned match
                 case Some(p) => IO.pure(Some(p.copy(orderedRefs = Nil, refs = p.refs.take(1), ruleAssigned = true)))
                 case None =>

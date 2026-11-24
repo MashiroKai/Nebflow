@@ -81,7 +81,7 @@ class ModelDecisionGoldenSpec extends CatsEffectSuite:
   test("G4 全部超限：spawnPin = None 且不占坑") {
     for
       r <- reg
-      counts <- Ref.of[IO, ProviderConcurrency.Counts](ProviderConcurrency.empty)
+      counts <- ProviderConcurrency.create()
       // 占满 a（cap=1）后，链 = [a/m1] ⇒ 全满 ⇒ None
       _ <- ModelDecision.spawnPin(r, counts, "actor-1", "agent", Some(AgentModelConfig(Some("a/m1"), Nil)))
       d <- ModelDecision.spawnPin(r, counts, "actor-2", "agent", Some(AgentModelConfig(Some("a/m1"), Nil)))
@@ -97,7 +97,7 @@ class ModelDecisionGoldenSpec extends CatsEffectSuite:
     // 换链二次派发会返回 None，这是既有行为，P1 逐字保留，不在本批修改。
     for
       r <- reg
-      counts <- Ref.of[IO, ProviderConcurrency.Counts](ProviderConcurrency.empty)
+      counts <- ProviderConcurrency.create()
       first <- ModelDecision.spawnPin(r, counts, "actor-x", "agent", base)
       again <- ModelDecision.spawnPin(r, counts, "actor-x", "agent", base)
     yield

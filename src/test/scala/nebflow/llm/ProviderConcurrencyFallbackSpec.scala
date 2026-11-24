@@ -118,8 +118,8 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
   ): IO[List[(String, String)]] =
     reg.getCandidatesForAgentUnfiltered(ch).map(cs => cs.map(c => c.providerId -> c.model))
 
-  private def countsRef: IO[Ref[IO, ProviderConcurrency.Counts]] =
-    Ref.of[IO, ProviderConcurrency.Counts](ProviderConcurrency.empty)
+  private def countsRef: IO[ProviderConcurrency] =
+    ProviderConcurrency.create()
 
   /** 有界轮询（条件成立即返回；超时显式失败——无固定 sleep 竞态）。 */
   private def waitUntil(desc: String, timeoutMs: Long = 30000L, stepMs: Long = 100L)(
@@ -139,10 +139,10 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     }
 
   /** 缝 4：真 ActorSystem + 显式装配 release 钩子（镜像 GatewayMain 的赋值点）。 */
-  private def wiredSystem(counts: Ref[IO, ProviderConcurrency.Counts], label: String): IO[LocalActorSystem] =
+  private def wiredSystem(counts: ProviderConcurrency, label: String): IO[LocalActorSystem] =
     IO {
       val s = ActorSystem(label).asInstanceOf[LocalActorSystem]
-      s.providerSlotRelease = (name: String) => ProviderConcurrency.release(counts, name)
+      s.providerSlotRelease = (name: String) => counts.release(name)
       s
     }
 
@@ -162,16 +162,16 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       chain <- orderedChainOf(reg)
       counts <- countsRef
       // 10 个 actor 依次占坑 ⇒ 全部钉在链首（唯一档）
-      first10 <- (1 to 10).toList.traverse(i => ProviderConcurrency.assign(counts, capCfg, s"actor-$i", chain))
-      p11 <- ProviderConcurrency.assign(counts, capCfg, "actor-11", chain)
+      first10 <- (1 to 10).toList.traverse(i => counts.assign(capCfg, s"actor-$i", chain))
+      p11 <- counts.assign(capCfg, "actor-11", chain)
       countsAtFull <- counts.get
       // 占用释放：a1..a7 退出 ⇒ a 只剩 {actor-8, actor-9, actor-10} = 3
-      _ <- (1 to 7).toList.traverse_(i => ProviderConcurrency.release(counts, s"actor-$i"))
+      _ <- (1 to 7).toList.traverse_(i => counts.release(s"actor-$i"))
       // 已派发 actor 重复询问（幂等面）：链首必须原样（不重算 / 不迁移 / 不加计数）
-      survivors <- (8 to 10).toList.traverse(i => ProviderConcurrency.assign(counts, capCfg, s"actor-$i", chain))
+      survivors <- (8 to 10).toList.traverse(i => counts.assign(capCfg, s"actor-$i", chain))
       countsMid <- counts.get
       // 上限恢复面：释放后新派发的 actor 回第一档
-      p12 <- ProviderConcurrency.assign(counts, capCfg, "actor-12", chain)
+      p12 <- counts.assign(capCfg, "actor-12", chain)
       countsEnd <- counts.get
     yield
       // 链源先验：fallback 废除 ⇒ 链深恒 1 = preferred 单候选（b/c 未引用，不追加）
@@ -215,12 +215,12 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       reg0 <- mkRegistry(cfg0)
       chain0 <- orderedChainOf(reg0, zChain)
       counts0 <- countsRef
-      ps0 <- (1 to 3).toList.traverse(i => ProviderConcurrency.assign(counts0, cfg0, s"zc-$i", chain0))
+      ps0 <- (1 to 3).toList.traverse(i => counts0.assign(cfg0, s"zc-$i", chain0))
       c0 <- counts0.get
       regNeg <- mkRegistry(cfgNeg)
       chainNeg <- orderedChainOf(regNeg, zChain)
       countsNeg <- countsRef
-      psNeg <- (1 to 3).toList.traverse(i => ProviderConcurrency.assign(countsNeg, cfgNeg, s"zn-$i", chainNeg))
+      psNeg <- (1 to 3).toList.traverse(i => countsNeg.assign(cfgNeg, s"zn-$i", chainNeg))
       cNeg <- countsNeg.get
     yield
       ps0.foreach(p => assertEquals(p.map(_.headRef), Some("z/m1"), "cap=0 必须视为不限，链首照常落 z"))
@@ -241,12 +241,12 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       reg <- mkRegistry(cfgFull)
       chain <- orderedChainOf(reg)
       counts <- countsRef
-      p1 <- ProviderConcurrency.assign(counts, cfgFull, "x1", chain)
-      p2 <- ProviderConcurrency.assign(counts, cfgFull, "x2", chain)
-      p3 <- ProviderConcurrency.assign(counts, cfgFull, "x3", chain)
+      p1 <- counts.assign(cfgFull, "x1", chain)
+      p2 <- counts.assign(cfgFull, "x2", chain)
+      p3 <- counts.assign(cfgFull, "x3", chain)
       countsAtFull <- counts.get
-      _ <- ProviderConcurrency.release(counts, "x1")
-      p3retry <- ProviderConcurrency.assign(counts, cfgFull, "x3", chain)
+      _ <- counts.release("x1")
+      p3retry <- counts.assign(cfgFull, "x3", chain)
     yield
       assertEquals(chain, List(("a", "m1")), "先验：b/m1 解析不出 ⇒ 链只剩 a/m1")
       assertEquals(p1.map(_.headRef), Some("a/m1"), "第 1 个占 a/m1")
@@ -260,7 +260,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
   test("T1d: 空链 ⇒ assign = None（空链/全灭由既有全局链兜底，分配器不编造）"):
     for
       counts <- countsRef
-      p <- ProviderConcurrency.assign(counts, capCfg, "solo", Nil)
+      p <- counts.assign(capCfg, "solo", Nil)
       c <- counts.get
     yield
       assertEquals(p, None, "空 orderedChain ⇒ None")
@@ -281,7 +281,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
           sys0 = ActorSystem("pconc-t2")
           sys = sys0.asInstanceOf[LocalActorSystem]
           _ = system = sys0
-          _ = sys.providerSlotRelease = (name: String) => ProviderConcurrency.release(counts, name)
+          _ = sys.providerSlotRelease = (name: String) => counts.release(name)
           dispatcher <- Dispatcher.parallel[IO].allocated.map(_._1)
           rateLimiter <- RateLimiter.create()
           tracker <- nebflow.core.FileChangeTracker.create(os.pwd.toString)
@@ -314,7 +314,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
             voiceMutedRef = voiceMuted
           )
           // 派发时刻分配（缝 1：与生产 spawnAgentActor 将来调用的同一纯函数机）
-          pin <- ProviderConcurrency.assign(counts, capCfg, sid, chain)
+          pin <- counts.assign(capCfg, sid, chain)
           expectedModel = pin.map(p => AgentModelConfig(preferred = Some(p.headRef), fallbacks = p.orderedRefs))
           resourcesWithLlm = resources.copy(llm = new CaptureLlm(requests))
           // startup def 的 model 与快照不同（z/zzz 是不存在的 ref）⇒ pin 一旦被忽略或
@@ -393,7 +393,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
         Behaviors.receiveMessage[String](_ => ready.complete(()).void.as(Behaviors.ignore[String])),
         "t3-stop-actor"
       )
-      pin <- ProviderConcurrency.assign(counts, capCfg, "t3-stop-actor", chain)
+      pin <- counts.assign(capCfg, "t3-stop-actor", chain)
       before <- counts.get
       _ <- ref ! "ready"
       _ <- ready.get.timeout(10.seconds)
@@ -417,7 +417,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
         override def onError(ctx: ActorContext[String], err: Throwable): IO[Behavior[String]] =
           IO.raiseError(err) // 默认 onError 是 resume；逃逸 ⇒ fiber 异常退出 ⇒ guarantee 收尸
       ref <- sys.spawn(crashing, "t3-crash-actor")
-      _ <- ProviderConcurrency.assign(counts, capCfg, "t3-crash-actor", chain)
+      _ <- counts.assign(capCfg, "t3-crash-actor", chain)
       _ <- ref ! "boom"
       _ <- waitUntil("T3b 崩溃后 actor 未退出")(sys.isAlive(ActorPath(sys.localDevice, "t3-crash-actor")).map(!_))
       _ <- waitUntil("T3b 崩溃后占坑未释放")(counts.get.map(_.byProvider.isEmpty))
@@ -435,7 +435,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
           if msg == "stop" then IO.pure(Behaviors.stopped) else IO.pure(Behaviors.ignore[String])
         )
       ref <- sys.spawn(stopping, "t3-selfstop-actor")
-      _ <- ProviderConcurrency.assign(counts, capCfg, "t3-selfstop-actor", chain)
+      _ <- counts.assign(capCfg, "t3-selfstop-actor", chain)
       _ <- ref ! "stop"
       _ <- waitUntil("T3c 自停后 actor 未退出")(sys.isAlive(ActorPath(sys.localDevice, "t3-selfstop-actor")).map(!_))
       _ <- waitUntil("T3c 自停后占坑未释放")(counts.get.map(_.byProvider.isEmpty))
@@ -449,7 +449,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       counts <- countsRef
       sys <- wiredSystem(counts, "pconc-t3d")
       ref <- sys.spawn(Behaviors.ignore[String], "t3-ttl-actor", ttl = Some(300.millis))
-      _ <- ProviderConcurrency.assign(counts, capCfg, "t3-ttl-actor", chain)
+      _ <- counts.assign(capCfg, "t3-ttl-actor", chain)
       _ <- waitUntil("T3d TTL 后 actor 未退出")(sys.isAlive(ActorPath(sys.localDevice, "t3-ttl-actor")).map(!_))
       _ <- waitUntil("T3d TTL 后占坑未释放")(counts.get.map(_.byProvider.isEmpty))
       after <- counts.get
@@ -466,7 +466,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       refs <- names.zip(ready).traverse { case (n, signal) =>
         sys.spawn(Behaviors.receiveMessage[String](_ => signal.complete(()).void.as(Behaviors.ignore[String])), n)
       }
-      _ <- names.traverse(n => ProviderConcurrency.assign(counts, capCfg, n, chain))
+      _ <- names.traverse(n => counts.assign(capCfg, n, chain))
       before <- counts.get
       _ <- refs.traverse_(_ ! "ready")
       _ <- ready.traverse_(_.get.timeout(10.seconds))
@@ -483,18 +483,17 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       chain <- orderedChainOf(reg)
       counts <- countsRef
       _ <- (1 to 5).toList.traverse { r =>
-        ProviderConcurrency
-          .assign(counts, capCfg, s"round-$r", chain)
+        counts.assign(capCfg, s"round-$r", chain)
           .flatMap(p =>
-            ProviderConcurrency.release(counts, s"round-$r") *> IO {
+            counts.release(s"round-$r") *> IO {
               assert(p.isDefined, s"第 $r 轮 assign 必须成功")
             }
           )
       }
       mid <- counts.get
-      _ <- ProviderConcurrency.release(counts, "round-1") // 已释放 ⇒ no-op
-      _ <- ProviderConcurrency.release(counts, "round-1") // 再重复 ⇒ 仍 no-op
-      _ <- ProviderConcurrency.release(counts, "ghost-never-assigned") // 从未占坑 ⇒ no-op
+      _ <- counts.release("round-1") // 已释放 ⇒ no-op
+      _ <- counts.release("round-1") // 再重复 ⇒ 仍 no-op
+      _ <- counts.release("ghost-never-assigned") // 从未占坑 ⇒ no-op
       end <- counts.get
     yield
       assertEquals(mid.byProvider, Map.empty[String, Set[String]], "每轮 assign→release 后计数必须回 0")
@@ -506,9 +505,8 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     for
       reg <- mkRegistry(capCfg)
       chain <- orderedChainOf(reg)
-      counts <- countsRef
       // 直造重启残留：上一进程留下 a 满 10 + b 2 个占坑
-      _ <- counts.set(
+      counts <- ProviderConcurrency.create(
         ProviderConcurrency.Counts(
           Map(
             "a" -> (1 to 10).map(i => s"actor-$i").toSet,
@@ -517,9 +515,9 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
         )
       )
       // 重启后只有这些 actor 还活着
-      _ <- ProviderConcurrency.reconcile(counts, Set("actor-1", "actor-2", "actor-11"))
+      _ <- counts.reconcile(Set("actor-1", "actor-2", "actor-11"))
       after <- counts.get
-      pNew <- ProviderConcurrency.assign(counts, capCfg, "actor-new", chain)
+      pNew <- counts.assign(capCfg, "actor-new", chain)
     yield
       assertEquals(
         after.byProvider,
@@ -530,15 +528,14 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
 
   test("T4b: 活集为空（全新进程 boot）⇒ reconcile 清空整表"):
     for
-      counts <- countsRef
-      _ <- counts.set(ProviderConcurrency.Counts(Map("a" -> Set("a1", "a2"), "b" -> Set("b1"))))
-      _ <- ProviderConcurrency.reconcile(counts, Set.empty[String])
+      counts <- ProviderConcurrency.create(ProviderConcurrency.Counts(Map("a" -> Set("a1", "a2"), "b" -> Set("b1"))))
+      _ <- counts.reconcile(Set.empty[String])
       after <- counts.get
     yield assertEquals(after.byProvider, Map.empty[String, Set[String]], "boot 空表起点：活集为空 ⇒ 表清空")
 
   test("T4c: snapshot 可观测面 —— assignable/inUse/cap/full/totalActors 形状（契约 §3h；cap 不限 = 显式 null）"):
     for
-      counts <- Ref.of[IO, ProviderConcurrency.Counts](
+      counts <- ProviderConcurrency.create(
         ProviderConcurrency.Counts(
           Map(
             "a" -> (1 to 10).map(i => s"actor-$i").toSet,
@@ -546,7 +543,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
           )
         )
       )
-      json <- ProviderConcurrency.snapshot(counts, capCfg)
+      json <- counts.snapshot(capCfg)
     yield
       val a = entryOf(json, "a")
       val b = entryOf(json, "b")
@@ -600,9 +597,9 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       reg <- mkRegistry(cfgFull)
       chain <- orderedChainOf(reg, Some(AgentModelConfig(Some("a/m1"), Nil)))
       counts <- countsRef
-      p1 <- ProviderConcurrency.assign(counts, cfgFull, "actor-1", chain)
-      p2 <- ProviderConcurrency.assign(counts, cfgFull, "actor-2", chain)
-      p3 <- ProviderConcurrency.assign(counts, cfgFull, "actor-3", chain)
+      p1 <- counts.assign(cfgFull, "actor-1", chain)
+      p2 <- counts.assign(cfgFull, "actor-2", chain)
+      p3 <- counts.assign(cfgFull, "actor-3", chain)
       c <- counts.get
     yield
       assertEquals(chain, List(("a", "m1")), "先验：链深恒 1 = a/m1 单候选")

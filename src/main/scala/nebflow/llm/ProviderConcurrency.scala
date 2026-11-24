@@ -52,7 +52,22 @@ final case class PinnedChain(
     nebflow.shared.AgentModelConfig(preferred = Some(headRef), fallbacks = orderedRefs)
 end PinnedChain
 
+final class ProviderConcurrency private (
+  private val counts: Ref[IO, ProviderConcurrency.Counts],
+  private val mutex: cats.effect.std.Mutex[IO]
+):
+  def assign(config: NebflowServiceConfig, actorId: String, chain: List[(String, String)]): IO[Option[PinnedChain]] =
+    mutex.lock.surround(ProviderConcurrency.assign(counts, config, actorId, chain))
+  def release(actorId: String): IO[Unit] = mutex.lock.surround(ProviderConcurrency.release(counts, actorId))
+  def reconcile(live: Set[String]): IO[Unit] = mutex.lock.surround(ProviderConcurrency.reconcile(counts, live))
+  def snapshot(config: NebflowServiceConfig): IO[Json] = mutex.lock.surround(ProviderConcurrency.snapshot(counts, config))
+  def get: IO[ProviderConcurrency.Counts] = mutex.lock.surround(counts.get)
+
 object ProviderConcurrency:
+  def create(initial: Counts = empty): IO[ProviderConcurrency] =
+    (Ref.of[IO, Counts](initial), cats.effect.std.Mutex[IO]).mapN(new ProviderConcurrency(_, _))
+  def unsafe: ProviderConcurrency =
+    create().unsafeRunSync()(using cats.effect.unsafe.implicits.global)
 
   private val logger = NebflowLogger.forName("nebflow.llm.provider-concurrency")
 
@@ -149,7 +164,7 @@ object ProviderConcurrency:
    * @return None = 不钉（空链／全部超限）⇒ 不占坑、剔除账作废，回落既有全局行为
    *         （零新失败模式）。
    */
-  def assign(
+  private def assign(
     counts: Ref[IO, Counts],
     config: NebflowServiceConfig,
     actorId: String,
@@ -210,7 +225,7 @@ object ProviderConcurrency:
     )
 
   /** 释放（幂等：坑不在就 no-op；永不 decrement 别人的坑、计数永不为负）。剔除账随占坑一起清（不留僵尸条目，缺陷批 2026-11-06）。 */
-  def release(counts: Ref[IO, Counts], actorId: String): IO[Unit] =
+  private def release(counts: Ref[IO, Counts], actorId: String): IO[Unit] =
     counts.update { c =>
       Counts(
         c.byProvider.view.mapValues(_ - actorId).filter(_._2.nonEmpty).toMap,
@@ -224,7 +239,7 @@ object ProviderConcurrency:
    * GatewayMain boot 调一次；不新增定时器/fiber。剔除账同法裁剪（死 actor 的账
    * 不复活，缺陷批 2026-11-06）。
    */
-  def reconcile(counts: Ref[IO, Counts], liveActorIds: Set[String]): IO[Unit] =
+  private def reconcile(counts: Ref[IO, Counts], liveActorIds: Set[String]): IO[Unit] =
     counts.update { c =>
       Counts(
         c.byProvider.view.mapValues(_ intersect liveActorIds).filter(_._2.nonEmpty).toMap,
@@ -233,7 +248,7 @@ object ProviderConcurrency:
     }
 
   /** 只读投影（§3h 可观测面）：assignable/inUse/cap（不限=显式 null）/full + totalActors。 */
-  def snapshot(counts: Ref[IO, Counts], config: NebflowServiceConfig): IO[Json] =
+  private def snapshot(counts: Ref[IO, Counts], config: NebflowServiceConfig): IO[Json] =
     counts.get.map { c =>
       val entries = config.llm.providers.toList.sortBy(_._1).map { case (pid, p) =>
         val inUse = c.byProvider.getOrElse(pid, Set.empty).size
