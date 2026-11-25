@@ -1412,6 +1412,7 @@ export default {
   'modelRules.mode.slots': '分开配置（槽）',
   'modelRules.mode.rules': '规则（接管）',
   'modelRules.modeLabel': '模型选择模式',
+  'modelRules.useConfig': '使用此配置',
   'modelRules.diagram': '框图',
   'modelRules.source': '源码',
   'modelRules.diagramEmpty': '暂无规则。',

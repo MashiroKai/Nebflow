@@ -1460,6 +1460,7 @@ export default {
   'modelRules.mode.slots': 'Per-slot',
   'modelRules.mode.rules': 'Rules (takeover)',
   'modelRules.modeLabel': 'Model selection mode',
+  'modelRules.useConfig': 'Use this configuration',
   'modelRules.diagram': 'Diagram',
   'modelRules.source': 'Source',
   'modelRules.diagramEmpty': 'No rules yet.',

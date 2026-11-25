@@ -105,7 +105,7 @@ function diagramHtml(diagram) {
  * @param {HTMLElement|null} host
  * @returns {() => void}
  */
-export function mountModelRulesSection(host) {
+export function mountModelRulesSection(host, footer) {
   if (!host) return () => {};
   let saved = '';
   let mode = 'follow';
@@ -161,7 +161,7 @@ export function mountModelRulesSection(host) {
   };
 
   const positionAsk = () => {
-    const button = host.querySelector('.rules-ask-fab');
+    const button = footer?.querySelector('.rules-footer-ask');
     const entry = host.querySelector('.mr-ask-entry');
     const area = document.querySelector('#settings-content');
     if (!button || !entry || !area) return;
@@ -174,20 +174,16 @@ export function mountModelRulesSection(host) {
     const gap = parseFloat(getComputedStyle(entry).getPropertyValue('--ds-space-4')) || 16;
     const dock = askFace?.root;
     const mobile = document.body.classList.contains('mobile-layer');
+    if (mobile && dock && askFace?.isOpen()) {
+      const input = dock.querySelector('.ask-input');
+      const clearance = (input?.getBoundingClientRect().height || 0) + (footer?.getBoundingClientRect().height || 0);
+      area.style.setProperty('--rules-ask-clearance', `${Math.ceil(clearance)}px`);
+    }
     const origin = host.querySelector('.mr-left').getBoundingClientRect();
     entry.style.setProperty('--mr-ask-max-height', `${Math.max(0, bounds.bottom - bounds.top - 8)}px`);
-    const content = host.querySelector('.mr-source-wrap').getBoundingClientRect();
-    const r = { left: Math.max(bounds.left, content.left), right: Math.min(bounds.right, content.right), top: Math.max(bounds.top, content.top), bottom: Math.min(bounds.bottom, content.bottom) };
-    const visible = r.right > r.left && r.bottom > r.top;
-    button.style.visibility = visible ? '' : 'hidden';
-    if (dock) dock.style.visibility = visible ? '' : 'hidden';
-    if (!visible) return;
-    const outsideRight = r.right + gap + size.width + gap <= bounds.right;
-    const x = Math.round(outsideRight ? r.right + gap : r.right - size.width - 8);
-    const y = Math.round(Math.max(bounds.top, Math.min((r.top + r.bottom - size.height) / 2, bounds.bottom - size.height)));
-    button.dataset.rulesSide = outsideRight ? 'right-outside' : 'right-inside';
-    button.style.left = `${x - origin.left}px`;
-    button.style.top = `${y - origin.top}px`;
+    const anchor = button.getBoundingClientRect();
+    const x = anchor.left;
+    const y = anchor.top;
     const width = Math.min(372, bounds.width - 24);
     entry.style.setProperty('--mr-ask-width', `${width}px`);
     const height = dock ? Math.min(dock.getBoundingClientRect().height, bounds.bottom - bounds.top - 8) : 84;
@@ -197,18 +193,21 @@ export function mountModelRulesSection(host) {
     if (dock && !mobile) { dock.style.left = `${left - origin.left}px`; dock.style.top = `${top - origin.top}px`; }
   };
   const closeAsk = () => {
+    const area = document.querySelector('#settings-content');
+    area?.classList.remove('rules-ask-open');
+    area?.style.removeProperty('--rules-ask-clearance');
     releaseAskShell(closeAsk);
     askOff?.(); askOff = null;
     askFace?.destroy(); askFace = null;
     mobileShell?.remove(); mobileShell = null;
-    host.querySelector('.rules-ask-fab')?.classList.remove('open');
+    footer?.querySelector('.rules-footer-ask')?.classList.remove('open');
     askSession = null; askPath = '';
     positionAsk();
   };
 
   const openAsk = async () => {
     if (!staged?.path) return;
-    if (askFace?.isOpen()) { closeAsk(); host.querySelector('.rules-ask-fab')?.classList.remove('open'); return; }
+    if (askFace?.isOpen()) { closeAsk(); footer?.querySelector('.rules-footer-ask')?.classList.remove('open'); return; }
     const path = staged.path;
     const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(path));
     if (disposed || staged?.path !== path) return;
@@ -246,9 +245,10 @@ export function mountModelRulesSection(host) {
     renderReferences();
     claimAskShell(closeAsk);
     askFace.open();
+    if (document.body.classList.contains('mobile-layer')) document.querySelector('#settings-content')?.classList.add('rules-ask-open');
     positionAsk();
     requestAnimationFrame(positionAsk);
-    host.querySelector('.rules-ask-fab')?.classList.add('open');
+    footer?.querySelector('.rules-footer-ask')?.classList.add('open');
     fileSession.stateSent = true;
     sendWs({ type: 'askOpen', file: { absPath: path, name: fileSession.fileName }, mainSessionId: state.activeSessionId || '' });
   };
@@ -308,10 +308,30 @@ export function mountModelRulesSection(host) {
           </section>
         </div>
       </div>`);
-    const askButton = createAskFab({ title: 'Ask', label: 'Ask', className: 'rules-ask-fab' });
-    askButton.dataset.act = 'ask';
+    const askButton = createAskFab({ title: 'Ask', label: 'Ask', className: 'rules-footer-ask' });
     askButton.disabled = !staged || validating;
-    host.querySelector('.mr-ask-entry')?.appendChild(askButton);
+    askButton.addEventListener('click', () => void openAsk());
+    footer?.querySelector('.mp-mode-footer-right')?.replaceChildren(askButton);
+    let sourceButton = footer?.querySelector('.rules-footer-source');
+    if (!sourceButton && footer) {
+      sourceButton = document.createElement('button');
+      sourceButton.type = 'button';
+      sourceButton.className = 'canvas-button rules-footer-source';
+      sourceButton.setAttribute('aria-label', t('canvas.viewSource'));
+      sourceButton.addEventListener('click', () => host.querySelector('.canvas-source-toggle')?.click());
+      footer.querySelector('.mp-mode-footer-left')?.replaceChildren(sourceButton);
+    }
+    if (sourceButton && !sourceButton.firstChild) {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('width', '18'); svg.setAttribute('height', '18');
+      svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '2');
+      const eye = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      eye.setAttribute('d', 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z');
+      const pupil = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      pupil.setAttribute('cx', '12'); pupil.setAttribute('cy', '12'); pupil.setAttribute('r', '3');
+      svg.append(eye, pupil); sourceButton.appendChild(svg);
+    }
     if (askFace) { if (!mobileShell) host.querySelector('.mr-ask-host')?.appendChild(askFace.root); askButton.classList.toggle('open', askFace.isOpen()); }
     renderReferences();
     positionAsk();
@@ -481,5 +501,7 @@ export function mountModelRulesSection(host) {
     host.removeEventListener('keydown', onKeyDown);
     host.removeEventListener('click', onClick);
     host.replaceChildren();
+    footer?.querySelector('.mp-mode-footer-left')?.replaceChildren();
+    footer?.querySelector('.mp-mode-footer-right')?.replaceChildren();
   };
 }

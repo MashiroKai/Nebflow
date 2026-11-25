@@ -35,6 +35,7 @@ import { rootNameParams } from './rootName.js';
 // 控件由两段式按钮改为**一个开关**——开关组件全站单源（toggle.js 的 .nb-toggle），
 // 这里消费 createToggle 的 DOM 形态（组件契约门禁 R5 禁裸 innerHTML，故不取字符串版）。
 import { mountModelRulesSection } from './sidebar/modelRulesPanel.js';
+import { createToggle } from './toggle.js';
 import { createSegmentedRow, createSegmentedButton } from './sidebar/providerPanel.js';
 
 // ── Shared helpers (model refs + chain display) ────────────
@@ -207,6 +208,7 @@ function readStoredMode() {
 }
 let panelMode = readStoredMode(); // derived view cache, never the authoritative mode
 let ruleMode = null;
+let viewedRuleMode = null;
 let modeBusy = false;
 let modeError = '';
 let ruleSummary = '';
@@ -812,14 +814,15 @@ function renderSessionModeControl(container) {
       button.dataset.ruleMode = mode;
       button.setAttribute('role', 'radio');
       button.textContent = t('modelRules.mode.' + mode);
-      button.addEventListener('click', () => void setRuleMode(mode));
+      button.addEventListener('click', () => { viewedRuleMode = mode; renderChainSectionBody(container); });
       row.appendChild(button);
     }
     container.insertBefore(row, container.firstChild);
   }
   row.querySelectorAll('button').forEach(button => {
-    button.setAttribute('aria-checked', String(button.dataset.ruleMode === ruleMode));
-    button.disabled = modeBusy || ruleMode === null;
+    button.setAttribute('aria-checked', String(button.dataset.ruleMode === viewedRuleMode));
+    button.classList.toggle('mp-mode-active', button.dataset.ruleMode === ruleMode);
+    button.disabled = ruleMode === null;
   });
   let status = container.querySelector('#model-chain-mode-state');
   if (!status) {
@@ -829,7 +832,32 @@ function renderSessionModeControl(container) {
     status.setAttribute('role', 'status');
     container.insertBefore(status, row.nextSibling);
   }
-  status.textContent = modeError || (ruleMode ? t('modelRules.mode.' + ruleMode) : t('modelRules.loading'));
+  status.textContent = modeError || (viewedRuleMode ? t('modelRules.mode.' + viewedRuleMode) : t('modelRules.loading'));
+}
+
+function renderModeFooter(container) {
+  let footer = container.querySelector('.mp-mode-footer');
+  if (!footer) {
+    footer = document.createElement('div');
+    footer.className = 'mp-mode-footer';
+    const left = document.createElement('span');
+    left.className = 'mp-mode-footer-left';
+    const label = document.createElement('span');
+    label.textContent = t('modelRules.useConfig');
+    label.className = 'mp-mode-footer-label';
+    const toggle = createToggle({ label: t('modelRules.useConfig') });
+    toggle.addEventListener('click', () => { if (viewedRuleMode) void setRuleMode(viewedRuleMode); });
+    const right = document.createElement('span');
+    right.className = 'mp-mode-footer-right';
+    footer.append(left, label, toggle, right);
+    container.appendChild(footer);
+  }
+  const toggle = footer.querySelector('.nb-toggle');
+  const active = viewedRuleMode === ruleMode && ruleMode !== null;
+  toggle.classList.toggle('on', active);
+  toggle.setAttribute('aria-checked', String(active));
+  toggle.disabled = modeBusy || ruleMode === null;
+  return footer;
 }
 
 /**
@@ -1008,7 +1036,7 @@ function syncRows(draft, parent, anchor) {
 function renderChainSectionBody(container) {
   renderSessionModeControl(container);
   let rules = container.querySelector('#model-rules-section-body');
-  if (ruleMode === 'rules') {
+  if (viewedRuleMode === 'rules') {
     if (!rules) {
       rules = document.createElement('div');
       rules.id = 'model-rules-section-body';
@@ -1029,16 +1057,18 @@ function renderChainSectionBody(container) {
       });
       rules.append(heading, summary, host);
       container.appendChild(rules);
-      rulesUnmount = mountModelRulesSection(host);
+      const footer = renderModeFooter(container);
+      rulesUnmount = mountModelRulesSection(host, footer);
     }
     container.querySelectorAll('[data-role="Nebula"], #model-chain-config, .mp-group-list').forEach(el => el.remove());
+    container.appendChild(renderModeFooter(container));
     return;
   }
   if (rules) { rulesUnmount?.(); rulesUnmount = null; rules.remove(); }
   const list = ensureGroupList(container);
   const fold = ensureConfigFold(container, list);
   const inner = /** @type {HTMLElement} */ (fold.querySelector('.mp-config-inner'));
-  const open = panelMode !== 'unified';
+  const open = viewedRuleMode === 'slots';
   const main = document.createElement('div');
   renderSettingsRoleSelector(main, container, ['Nebula']);
   syncRows(main, container, fold);
@@ -1054,6 +1084,8 @@ function renderChainSectionBody(container) {
   orderSectionHead(container);
   // Image generation remains a separate provider selector, not a conversation role.
   renderSwitchGroups(list, { settings: true });
+  const footer = renderModeFooter(container);
+  container.appendChild(footer);
 }
 
 /** 拉取 Nebula 最新读数 + 两面状态投影 → 重绘节内容（seq 守卫丢弃陈旧响应）。 */
@@ -1075,6 +1107,7 @@ async function refreshChainSection(container) {
 export function mountModelChainSection(container) {
   if (!container) return () => {};
   let alive = true;
+  viewedRuleMode = null;
   void loadRuleMode();
   void refreshChainSection(container);
   const off = onModelChainChange(() => {
@@ -1473,6 +1506,7 @@ async function loadRuleMode() {
     const data = await response.json();
     if (!['follow', 'slots', 'rules'].includes(data.mode)) throw new Error('Invalid mode');
     ruleMode = data.mode;
+    if (viewedRuleMode === null) viewedRuleMode = ruleMode;
     ruleSummary = data.error ? `${t('modelRules.loadError')}: ${data.error}` : (data.source ? t('modelRules.source') : t('modelRules.diagramEmpty'));
     modeError = '';
     applyViewMode(ruleMode === 'follow' ? 'unified' : 'separate');
