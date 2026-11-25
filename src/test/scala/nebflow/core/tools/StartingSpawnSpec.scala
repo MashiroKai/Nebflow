@@ -25,6 +25,21 @@ class StartingSpawnSpec extends CatsEffectSuite:
       assertEquals(didSpawn, false)
   }
 
+  test("running write retries once then reports degradation without stopping spawned actor") {
+    for
+      attempts <- Ref.of[IO, Int](0)
+      degraded <- Ref.of[IO, Boolean](false)
+      value <- StartingSpawn.run(IO.unit, IO.pure(42),
+        attempts.update(_ + 1) *> IO.raiseError[Unit](new Exception("disk")), _ => IO.unit,
+        _ => degraded.set(true))
+      count <- attempts.get
+      reported <- degraded.get
+    yield
+      assertEquals(value, 42)
+      assertEquals(count, 2)
+      assert(reported)
+  }
+
   test("spawn failure records failed without hiding the original error") {
     for
       reason <- Ref.of[IO, Option[String]](None)

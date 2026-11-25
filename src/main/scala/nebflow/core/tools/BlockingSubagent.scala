@@ -8,7 +8,7 @@ import nebflow.actor.*
 import nebflow.agent.*
 import nebflow.core.delegate.DelegateRegistry
 import nebflow.core.node.NodeRunner
-import nebflow.shared.{Defaults, SubAgentTask}
+import nebflow.shared.{Defaults, NebflowLogger, SubAgentTask}
 
 import scala.concurrent.duration.*
 
@@ -49,6 +49,7 @@ import scala.concurrent.duration.*
  * 父通知（父的结果 = 工具返回值本身，不重投）。delegate 编排模型零改动。
  */
 object BlockingSubagent:
+  private val logger = NebflowLogger(getClass)
   /**
    * 子会话原语（dispatcher 重设计 P0「抽件」）——单点 = [[SubagentPrimitives]]。
    * 复用面经此 re-export 原样暴露（既有 [[BlockingSubagent.awaitResult]] /
@@ -125,7 +126,7 @@ object BlockingSubagent:
               NodeRunner.spawnAgentActor(system, params),
               resources.subAgentTaskStore.updateStatus(parentSid.getOrElse(""), childId, "running"),
               reason => resources.subAgentTaskStore.updateStatus(parentSid.getOrElse(""), childId, "failed", lastError = Some(reason)),
-              ref => system.stop(ref)
+              reason => logger.warn(s"subagent $childId remains starting after running write retries: $reason")
             )
             _ <- NodeRunner.registerAgent(
               resources,
