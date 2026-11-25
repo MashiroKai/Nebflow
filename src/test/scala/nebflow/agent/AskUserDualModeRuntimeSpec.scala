@@ -303,7 +303,7 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
   /** 无 `mode` 的常规入参（两身份共用同一份 —— 本批起不再有模式分叉）。 */
   private val askInputBlocking: JsonObject = askInputNonBlocking
 
-  test("real AgentActor permission wait: user denial reaches tool result") {
+  test("real AgentActor permission wait: virtual deadline reaches tool result") {
     val program = Dispatcher.parallel[IO].use { dispatcher =>
       val system = ActorSystem("permission-real-waiter")
       for
@@ -350,15 +350,13 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
           status = AgentStatus.Processing, lastActivityMs = 0L
         )))
         _ <- actor ! AgentCommand.UserInput("run the tool", None, Some("permission-cmid"))
-        id <- card.get
-        _ <- hub ! InteractionHubCommand.Answered(InteractionAnswered(
-          id, "permission-session", Json.obj("approved" -> Json.fromBoolean(false))
-        ))
+        _ <- card.get
+        _ <- IO.sleep(601.seconds)
         resultRequest <- toolResult.get
         result = lastToolResults(List(resultRequest))
         _ = assert(result.nonEmpty, "真实工具执行链必须向等待方返回结果")
-        _ = assert(result.exists(s => s.contains("拒绝") || s.toLowerCase.contains("denied")))
-        _ = assert(!os.exists(tmp / "AGENTS.md"), "拒绝后受保护文件不得被写入")
+        _ = assert(result.exists(_.contains("超时")), "真实到期结果必须明确超时")
+        _ = assert(!os.exists(tmp / "AGENTS.md"), "超时后受保护文件不得被写入")
         _ <- system.stopAll
       yield ()
     }
