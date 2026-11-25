@@ -225,6 +225,126 @@ class PermissionArbitrationSpec extends CatsEffectSuite:
     TestControl.executeEmbed(program)
   }
 
+  test("competing close is suspended while terminal writer holds the arbitration lock") {
+    // The probe brackets the real production lock, not a substitute state machine.
+    // tick runs only runnable work and does not advance the virtual deadline.
+    for
+      holderInside <- Deferred[IO, Unit]
+      releaseHolder <- Deferred[IO, Unit]
+      waiterStarted <- Deferred[IO, Unit]
+      joinCompleted <- Deferred[IO, Unit]
+      holderReleased <- Deferred[IO, Unit]
+      program = for
+        f <- fixture()
+        _ <- f.release.complete(())
+        waiter <- Deferred[IO, Boolean]
+        opened <- Deferred[IO, Either[String, Unit]]
+        _ <- f.ports.installArbitrationProbe(
+          PermissionPorts.ArbitrationProbe(
+            onHolderInside = holderInside.complete(()).void *> releaseHolder.get *> holderReleased.complete(()).void,
+            onWaiterStarted = waiterStarted.complete(()).void
+          )
+        )
+        _ <- f.hub ! InteractionHubCommand.OpenPermission(request("locked", waiter), 1L, opened)
+        _ <- opened.get
+        holder <- f.hub.?[Unit](reply => InteractionHubCommand.PermissionDecide("locked", "approved", reply)).start
+        _ <- holderInside.get
+        competitor <- f.hub.?[Unit](reply => InteractionHubCommand.PermissionDecide("locked", "withdrawn", reply)).start
+        _ <- waiterStarted.get
+        observer <- (competitor.join *> joinCompleted.complete(()).void).start
+        _ <- holder.joinWithNever *> observer.joinWithNever
+        _ <- f.system.stopAll
+      yield ()
+      control <- TestControl.execute(program)
+      _ <- control.tick
+      entered <- holderInside.tryGet
+      started <- waiterStarted.tryGet
+      joined <- joinCompleted.tryGet
+      released <- holderReleased.tryGet
+      result <- control.results
+      _ = assertEquals(entered, Some(()), "持有者必须已进入临界区")
+      _ = assertEquals(started, Some(()), "竞争者必须已启动")
+      _ = assertEquals(joined, None, "静默后竞争者的 join 不得完成")
+      _ = assertEquals(released, None, "持有者仍停在临界区闸门")
+      _ = assertEquals(result, None)
+      _ <- releaseHolder.complete(())
+      _ <- control.tick
+      completed <- control.results
+      _ = assert(completed.nonEmpty, "放行后双方必须结束")
+    yield ()
+  }
+
+  test("MCP permission persists deadline and returns the approved answer through hub") {
+    val program = for
+      f <- fixture()
+      _ <- f.release.complete(())
+      waiter <- Deferred[IO, nebflow.shared.McpPermissionAnswer]
+      opened <- Deferred[IO, Either[String, Unit]]
+      req = InteractionRequest(
+        requestId = "mcp-approved",
+        kind = InteractionKind.McpPermission,
+        payload = Json.obj("type" -> Json.fromString("mcpPermission")),
+        reply = InteractionReply.McpPermissionReply(waiter),
+        rootSessionId = "root",
+        sourceAgent = "test",
+        sourceSession = "source",
+        deadline = Some(10000L)
+      )
+      _ <- f.hub ! InteractionHubCommand.OpenPermission(req, 1L, opened)
+      _ <- opened.get
+      _ <- answer(f.hub, "mcp-approved", true)
+      result <- waiter.get
+      _ <- barrier(f.hub)
+      rows <- f.rows.get
+      _ = assert(result.approved)
+      _ = assertEquals(rows.head.request.deadline, Some(10000L))
+      _ = assertEquals(rows.head.terminal.map(_.winner), Some("approved"))
+      _ <- f.system.stopAll
+    yield ()
+    TestControl.executeEmbed(program)
+  }
+
+  test("production bounded waiter returns hub winner rather than a fabricated timeout") {
+    val program = for
+      f <- fixture()
+      _ <- f.release.complete(())
+      waiter <- Deferred[IO, Boolean]
+      opened <- Deferred[IO, Either[String, Unit]]
+      _ <- f.hub ! InteractionHubCommand.OpenPermission(request("waiter-winner", waiter), 1L, opened)
+      _ <- opened.get
+      // The production waiting primitive must request timeout arbitration and await the hub receipt.
+      result <- AgentCore.awaitPermissionDecisionArbitrated(waiter, 10000L, f.hub, "waiter-winner").start
+      _ <- IO.sleep(9.seconds)
+      _ <- answer(f.hub, "waiter-winner", true)
+      outcome <- result.joinWithNever
+      _ <- barrier(f.hub)
+      rows <- f.rows.get
+      _ = assertEquals(outcome, AgentCore.PermissionWaitOutcome.Answered(true))
+      _ = assertEquals(rows.head.terminal.map(_.winner), Some("approved"))
+      _ <- f.system.stopAll
+    yield ()
+    TestControl.executeEmbed(program)
+  }
+
+  test("production bounded waiter returns the hub's actual timeout after virtual deadline") {
+    val program = for
+      f <- fixture()
+      _ <- f.release.complete(())
+      waiter <- Deferred[IO, Boolean]
+      opened <- Deferred[IO, Either[String, Unit]]
+      _ <- f.hub ! InteractionHubCommand.OpenPermission(request("waiter-timeout", waiter), 1L, opened)
+      _ <- opened.get
+      result <- AgentCore.awaitPermissionDecisionArbitrated(waiter, 10000L, f.hub, "waiter-timeout").start
+      _ <- IO.sleep(11.seconds)
+      outcome <- result.joinWithNever
+      rows <- f.rows.get
+      _ = assertEquals(outcome, AgentCore.PermissionWaitOutcome.TimedOut(10000L))
+      _ = assertEquals(rows.head.terminal.map(_.winner), Some("timeout"))
+      _ <- f.system.stopAll
+    yield ()
+    TestControl.executeEmbed(program)
+  }
+
   test("terminal committed before lost receipt is recovered without completing old waiter") {
     val program = for
       f <- fixture()
