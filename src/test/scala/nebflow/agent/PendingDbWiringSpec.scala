@@ -159,6 +159,64 @@ class PendingDbWiringSpec extends CatsEffectSuite:
       end for
     }
 
+  test("closed permission is not reinstalled on repeated recovery"):
+    openDbAt().flatMap { case (_, db) =>
+      val path = os.temp.dir() / "pending-asks.json"
+      val ledger = new PendingAskLedger(path, db = Some(db))
+      for
+        deferred <- Deferred[IO, Boolean]
+        _ <- recordCard(ledger, permCard("already-closed", deferred).copy(deadline = Some(123456789L)), "closed")
+        _ <- ledger.remove("already-closed")
+        _ <- ledger.remove("already-closed")
+        first <- ledger.bootReconcile(_ => IO.unit, (_, _) => IO.unit)
+        second <- ledger.bootReconcile(_ => IO.unit, (_, _) => IO.unit)
+        rows <- db.readPending(PendingStream.Permission)
+        _ = assertEquals(first.dbReinstalled, 0)
+        _ = assertEquals(second.dbReinstalled, 0)
+        _ = rows match
+          case ReadResult.Present(stream) =>
+            assertEquals(stream.records.count(r => r.requestId == "already-closed" && r.state == "closed"), 1)
+          case other => fail(s"expected Present, got $other")
+      yield ()
+    }
+
+  test("duplicate permission open is idempotent"):
+    openDbAt().flatMap { case (_, db) =>
+      val ledger = new PendingAskLedger(os.temp.dir() / "pending-asks.json", db = Some(db))
+      for
+        deferred <- Deferred[IO, Boolean]
+        req = permCard("duplicate-open", deferred).copy(deadline = Some(123456789L))
+        _ <- recordCard(ledger, req, "same")
+        _ <- recordCard(ledger, req, "same")
+        rows <- db.readPending(PendingStream.Permission)
+        _ = rows match
+          case ReadResult.Present(stream) =>
+            assertEquals(stream.records.count(r => r.requestId == "duplicate-open" && r.state == "open"), 1)
+          case other => fail(s"expected Present, got $other")
+      yield ()
+    }
+
+  test("MCP permission deadline is persisted unchanged"):
+    openDbAt().flatMap { case (_, db) =>
+      val ledger = new PendingAskLedger(os.temp.dir() / "pending-asks.json", db = Some(db))
+      for
+        deferred <- Deferred[IO, nebflow.shared.McpPermissionAnswer]
+        req = InteractionRequest(
+          requestId = "mcp-deadline",
+          kind = InteractionKind.McpPermission,
+          payload = Json.obj(),
+          reply = InteractionReply.McpPermissionReply(deferred),
+          rootSessionId = "root-db",
+          sourceAgent = "stand",
+          sourceSession = "src-1",
+          deadline = Some(123456789L)
+        )
+        _ <- recordCard(ledger, req, "MCP")
+        row <- db.foldState(PendingStream.Permission, "mcp-deadline")
+        _ = assertEquals(row.flatMap(_.deadline), Some(123456789L))
+      yield ()
+    }
+
   test("legacy permission without deadline is closed without reinstalling"):
     openDbAt().flatMap { case (_, db) =>
       val path = os.temp.dir() / "pending-asks.json"
