@@ -43,6 +43,17 @@ assert 'git tag "$TAG"' in script
 assert '"tag_name": os.environ["TAG"]' in script
 assert 'printf \'%s\' "$VERSION" > /tmp/pointer.txt' in script
 
+# Exercise the actual GitLab PREV selection with mixed legacy and prefixed refs.
+prev_block = next(s for s in ci['release']['script'] if 'PREV=$(git ls-remote' in s)
+prev_expr = prev_block.split('      if [ -n "$PREV" ];')[0] if '      if [ -n "$PREV" ];' in prev_block else prev_block.split('if [ -n "$PREV" ];')[0]
+def previous(refs):
+    shell = 'git() { printf "%s" "$REFS"; }\n' + prev_expr + '\nprintf "%s" "$PREV"'
+    import os
+    return subprocess.run(['bash', '-c', shell], env={**os.environ, 'REFS': refs, 'CI_REPOSITORY_URL': 'unused'}, capture_output=True, text=True, check=True).stdout
+assert previous('a\trefs/tags/v2026.11.9-beta.1\nb\trefs/tags/2026.11.26-beta.1\n') == '2026.11.26-beta.1', 'latest normalized version must win'
+assert previous('a\trefs/tags/v2026.11.26-beta.1\na\trefs/tags/v2026.11.26-beta.1^{}\nb\trefs/tags/fullgate-9999\n') == 'v2026.11.26-beta.1', 'ignore peeled and non-release refs'
+assert previous('') == '', 'no tags must select initial release'
+
 # Branch-governance batch (2026-11-17): MR checks must take source AND target and
 # fail closed when either side is missing; development branches never merge
 # straight into main; feat/base pipelines run the full job set.
