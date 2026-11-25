@@ -215,8 +215,11 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     val entered = cats.effect.Deferred.unsafe[IO, Unit]
     val gate = cats.effect.Deferred.unsafe[IO, Unit]
     val restartResult = cats.effect.Deferred.unsafe[IO, Either[Throwable, nebflow.actor.ActorRef[AgentCommand]]]
+    val settlements = Ref.unsafe[IO, Int](0)
     val releaseHook = entered.complete(()).void *> gate.get
-    productionSpawnFixture(system, beforeTicketRelease = releaseHook) { (resources, original, ledger) =>
+    val factory = ProviderConcurrency.createWithClock(ProviderConcurrency.empty, IO.monotonic,
+      afterLock = name => if name == "spawn-settled" then settlements.update(_ + 1) else IO.unit)
+    productionSpawnFixture(system, factory, beforeTicketRelease = releaseHook) { (resources, original, ledger) =>
       val params = original.copy(ruleKind = AgentKind.Delegate)
       val parent = "supervised-parent"
       val child = params.sessionId
@@ -236,10 +239,12 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
         _ <- first ! AgentCommand.Stop("test-stop")
         _ <- entered.get.timeout(10.seconds)
         held <- ledger.ruleSnapshot
+        _ <- gate.complete(())
         result <- restartResult.get.timeout(15.seconds)
+        settled <- settlements.get
         _ = assert(held._1.ruleReferences.get(child).flatMap(_.spawnState).exists(_.isInstanceOf[ProviderConcurrency.Live]), "old ticket remains live until release gate opens")
         _ = assert(result.isRight, s"supervised restart must not fail while old ticket releases: $result")
-        _ <- gate.complete(())
+        _ = assertEquals(settled, 1, "the old ticket must settle exactly once before restart")
         _ <- system.stop(supervisor)
       yield ()).guarantee(gate.complete(()).void)
     }

@@ -120,7 +120,8 @@ final class LocalActorSystem(
   val localDevice: String,
   watchStore: WatchStore = WatchStore.disabled,
   timers: Option[ActorTimers] = None,
-  nativeRuntime: Option[NativeActorRuntime] = None
+  nativeRuntime: Option[NativeActorRuntime] = None,
+  private[actor] val afterNotifyWatchers: IO[Unit] = IO.unit
 ) extends ActorSystem:
 
   override def spawnNative[Msg](
@@ -199,9 +200,13 @@ final class LocalActorSystem(
       initBehavior <- behavior.onStart(ctx)
       behaviorRef <- Ref.of[IO, Behavior[Msg]](initBehavior)
       published <- Deferred[IO, Unit]
+      terminateOnce <- if releaseByName then IO.pure(onTerminate) else
+        Ref.of[IO, Boolean](false).map { claimed =>
+          claimed.getAndSet(true).flatMap(already => if already then IO.unit else onTerminate)
+        }
       _ <- IO.uncancelable { _ =>
         for
-          fiber <- (published.get *> actorLoop(path, ctx, queue, sysQueue, behaviorRef, ttl, childrenRef, releaseByName)).guarantee(onTerminate).start
+          fiber <- (published.get *> actorLoop(path, ctx, queue, sysQueue, behaviorRef, ttl, childrenRef, releaseByName, terminateOnce)).guarantee(terminateOnce).start
           _ <- afterSpawnFiberStarted
           _ <- fiberPromise.complete(fiber)
           _ <- registry.update(_.updated(path.toString, RegistryEntry(ref, fiber, sysQueue)))
@@ -357,7 +362,8 @@ final class LocalActorSystem(
     behaviorRef: Ref[IO, Behavior[Msg]],
     ttl: Option[FiniteDuration],
     childrenRef: Ref[IO, List[ActorRef[?]]],
-    releaseByName: Boolean
+    releaseByName: Boolean,
+    onTerminate: IO[Unit]
   ): IO[Unit] =
 
     // Three-way race: message vs system signal vs TTL
@@ -425,7 +431,11 @@ final class LocalActorSystem(
         _ <- IO.whenA(releaseByName)(providerSlotRelease(path.name).handleErrorWith(e =>
           ctx.log.warn(s"providerSlotRelease failed: ${e.getMessage}").void
         ))
+        _ <- IO.whenA(!releaseByName)(onTerminate.handleErrorWith(e =>
+          ctx.log.warn(s"ticket termination release failed: ${e.getMessage}").void
+        ))
         _ <- notifyWatchers(path.toString, ctx.self)
+        _ <- afterNotifyWatchers
       yield ()
     }
   end actorLoop

@@ -35,6 +35,34 @@ class ActorSpec extends CatsEffectSuite:
     }
   }
 
+  test("ticket release precedes real watcher notification") {
+    for
+      entered <- cats.effect.Deferred[IO, Unit]
+      gate <- cats.effect.Deferred[IO, Unit]
+      notified <- cats.effect.Deferred[IO, Unit]
+      first <- cats.effect.Deferred[IO, String]
+      count <- Ref.of[IO, Int](0)
+      system = new LocalActorSystem("ticket-watch", afterNotifyWatchers = first.complete("notify").void)
+      target <- system.spawnWithTicket(Behaviors.receiveMessage[String](_ => IO.pure(Behaviors.stopped)), "target",
+        onTerminate = first.complete("release").void *> entered.complete(()).void *> gate.get *> count.update(_ + 1))
+      watcher <- system.spawn(new Behavior[String]:
+        def receive(ctx: ActorContext[String], msg: String): IO[Behavior[String]] = IO.pure(this)
+        override def onSignal(ctx: ActorContext[String], signal: SystemSignal): IO[Behavior[String]] =
+          notified.complete(()).void.as(this)
+      , "watcher")
+      _ <- system.watch(watcher.path, target.path)
+      stop <- system.stop(target).start
+      winner <- first.get.timeoutTo(20.seconds, IO.raiseError(new RuntimeException("real IO did not complete within budget")))
+      _ <- gate.complete(())
+      _ <- stop.joinWithNever.timeout(20.seconds)
+      _ <- entered.get.timeout(20.seconds) *> notified.get.timeout(20.seconds)
+      calls <- count.get
+      _ <- system.stopAll
+    yield
+      assertEquals(winner, "release", "ticket release must precede watcher notification")
+      assertEquals(calls, 1, "ticket terminal effect must run exactly once")
+  }
+
   test("ticketed terminal effect never invokes the legacy name release") {
     val system = ActorSystem("ticket-release").asInstanceOf[LocalActorSystem]
     for
