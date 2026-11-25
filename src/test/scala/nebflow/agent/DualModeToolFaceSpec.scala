@@ -289,7 +289,7 @@ class DualModeToolFaceSpec extends FunSuite:
     assert(line.contains("never assemble a chain node-by-node"), "piecemeal NodeEdit chain-building is forbidden")
     assert(line.contains("not for building it"), "NodeEdit is refinement-only")
     // 座位共享 + 自管隔离（口径统一批）：节点默认落本会话工作区（共享非嵌套）；
-    // 需隔离位时节点自建自管 branch/worktree；main 保护 seal 与 deps 串行不变。
+    // 需隔离位时节点自建自管 branch/worktree；遵守目标仓库规则并保持 deps 串行。
     assert(!line.contains("no branches and no worktrees"), s"the retracted claim must be gone: $line")
     assert(
       !line.contains("never create branches or worktrees"),
@@ -303,7 +303,7 @@ class DualModeToolFaceSpec extends FunSuite:
       line.contains("creates and manages its own branch/worktree"),
       "on-demand node-level self-isolation is stated"
     )
-    assert(line.contains("never commits straight to `main`"), "the main-protection seal is stated")
+    assert(line.contains("follows the target repository's branch and commit rules and the branch named in its task"), "repository-specific branch discipline")
     assert(line.contains("`deps`"), "the write-scope serialization discipline stays")
   }
 
@@ -383,8 +383,9 @@ class DualModeToolFaceSpec extends FunSuite:
     for (name, face) <- List("node" -> node, "delegate" -> delegate) do
       assert(face.contains("create and manage your own branch/worktree with git"), s"[$name] self-isolation")
       assert(!face.contains("never commit straight to"), s"[$name] no generic main-branch ban")
-    assert(dispatcher.contains("never commits straight to `main`"), "dispatcher main-protection seal")
+    assert(dispatcher.contains("follows the target repository's branch and commit rules and the branch named in its task"))
     for (name, face) <- List("node" -> node, "delegate" -> delegate, "dispatcher" -> dispatcher) do
+      assert(!"never commits? straight to".r.findFirstIn(face).isDefined, s"[$name] no generic direct-commit ban")
       assert(face.contains("own branch/worktree"), s"[$name] on-demand self-isolation")
       assert(!face.contains("never create branches or worktrees"), s"[$name] retired isolation ban")
   }
