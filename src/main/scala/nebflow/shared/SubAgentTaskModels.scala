@@ -129,6 +129,8 @@ object SubAgentTask:
       notificationPending <- c.get[Option[Boolean]]("notificationPending")
       toolCallId <- c.get[Option[String]]("toolCallId")
       suspectedLostTerminal <- c.get[Option[Boolean]]("suspectedLostTerminal")
+      startupFailureReason <- c.get[Option[String]]("startupFailureReason")
+      startupFailureGeneration <- c.get[Option[String]]("startupFailureGeneration")
     yield SubAgentTask(
       taskId,
       parentSessionId,
@@ -160,7 +162,9 @@ object SubAgentTask:
       notificationId,
       notificationPending,
       toolCallId,
-      suspectedLostTerminal
+      suspectedLostTerminal,
+      startupFailureReason,
+      startupFailureGeneration
     )
   }
 end SubAgentTask
