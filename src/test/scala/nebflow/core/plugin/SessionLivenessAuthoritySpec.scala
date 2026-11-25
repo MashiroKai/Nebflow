@@ -34,6 +34,20 @@ class SessionLivenessAuthoritySpec extends CatsEffectSuite:
       assertEquals(current, SessionLivenessAuthority.Alive)
   }
 
+  test("generation bindings are unique across independent authority instances") {
+    for
+      firstAuthority <- SessionLivenessAuthority.create
+      secondAuthority <- SessionLivenessAuthority.create
+      first <- firstAuthority.register("session", IO.pure(true))
+      second <- secondAuthority.register("session", IO.pure(true))
+      firstBinding <- firstAuthority.binding("session", first)
+      secondBinding <- secondAuthority.binding("session", second)
+    yield
+      assert(firstBinding.nonEmpty)
+      assert(secondBinding.nonEmpty)
+      assertNotEquals(firstBinding, secondBinding)
+  }
+
   test("missing session is never reported alive") {
     for
       authority <- SessionLivenessAuthority.create
