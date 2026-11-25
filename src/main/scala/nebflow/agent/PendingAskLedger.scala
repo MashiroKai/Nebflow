@@ -318,7 +318,9 @@ class PendingAskLedger(
                   .handleErrorWith(_ => IO.unit)
             }
             val reinstall = plan.reinstall.traverse_ { row =>
-              reinstallSink match
+              if !PendingAskLedger.mayReinstallAsOrdinaryCard(row) then
+                logger.warn(s"mount approval recovery unavailable; retained without card requestId=${row.requestId}")
+              else reinstallSink match
                 case Some(sink) =>
                   (sink ! InteractionHubCommand.Request(rebuiltRequest(row))).void
                     .handleErrorWith(err =>
@@ -374,6 +376,9 @@ class PendingAskLedger(
 end PendingAskLedger
 
 object PendingAskLedger:
+
+  private[agent] def mayReinstallAsOrdinaryCard(row: PendingRecord): Boolean =
+    row.kind != PendingRecord.KindPluginMount
 
   /**
    * 台账条目（hub 槽位的持久投影；payload 不落旧档——卡片渲染面由会话历史承担）。
