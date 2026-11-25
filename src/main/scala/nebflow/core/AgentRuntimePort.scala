@@ -208,6 +208,9 @@ trait SubAgentTaskStorePort:
   ): IO[Either[String, SubAgentTask]] =
     IO.pure(Left("run-lifecycle-unsupported"))
 
+  def recordStartupFailure(parentSessionId: String, taskId: String, runId: String, reason: String)
+      : IO[Either[String, SubAgentTask]] = IO.pure(Left("run-lifecycle-unsupported"))
+
   def findAllTasks(): IO[List[SubAgentTask]] = IO.pure(Nil)
 
   def updateRun(
