@@ -345,6 +345,48 @@ class PermissionArbitrationSpec extends CatsEffectSuite:
     TestControl.executeEmbed(program)
   }
 
+  test("recovery retries unfinished terminal effects using the same stable event ID") {
+    val program = for
+      rows <- Ref.of[IO, Vector[Stored]](Vector.empty)
+      events <- Ref.of[IO, Vector[(String, String)]](Vector.empty)
+      entered <- Deferred[IO, Unit]
+      release <- Deferred[IO, Unit]
+      _ <- release.complete(())
+      failOnce <- Ref.of[IO, Boolean](true)
+      store = new MemoryStore(rows, entered, release, false)
+      effects = new Effects:
+        def opened(req: InteractionRequest): IO[Unit] = IO.unit
+        def closed(t: Terminal): IO[Unit] = events.update(_ :+ ("close" -> t.eventId))
+        def audit(t: Terminal): IO[Unit] = events.update(_ :+ ("audit" -> t.eventId))
+        def frame(t: Terminal): IO[Unit] =
+          events.update(_ :+ ("frame" -> t.eventId)) *>
+            failOnce.getAndSet(false).flatMap { fail =>
+              if fail then IO.raiseError(new RuntimeException("frame unavailable")) else IO.unit
+            }
+        def openingIntent(id: String, generation: Long, intent: String): IO[Unit] = IO.unit
+      ports = PermissionPorts(store, effects)
+      old <- Deferred[IO, Boolean]
+      _ <- store.open(request("effects-retry", old), 7L)
+      terminal <- store.close("effects-retry", 7L, "timeout")
+      ledger = new PendingAskLedger(os.temp.dir() / "pending.json", permissionPorts = Some(ports))
+      _ <- ledger.bootReconcile(_ => IO.unit, (_, _) => IO.unit).attempt
+      afterFailure <- rows.get
+      _ = assertEquals(afterFailure.head.terminal, Some(terminal), "终态已落盘不可回滚")
+      _ = assertEquals(afterFailure.head.effectsDone, false, "副作用失败不得标完成")
+      _ <- ledger.bootReconcile(_ => IO.unit, (_, _) => IO.unit)
+      afterRetry <- rows.get
+      observed <- events.get
+      oldResult <- old.tryGet
+      _ = assertEquals(afterRetry.head.terminal, Some(terminal))
+      _ = assertEquals(afterRetry.head.effectsDone, true)
+      _ = assertEquals(oldResult, None, "重启后不能声称送达旧等待方")
+      _ = assert(observed.count(_ == ("frame" -> terminal.eventId)) >= 2)
+      _ = assert(observed.filter(_._1 == "audit").forall(_._2 == terminal.eventId))
+      _ = assert(observed.exists(_ == ("close" -> terminal.eventId)))
+    yield ()
+    TestControl.executeEmbed(program)
+  }
+
   test("terminal committed before lost receipt is recovered without completing old waiter") {
     val program = for
       f <- fixture()

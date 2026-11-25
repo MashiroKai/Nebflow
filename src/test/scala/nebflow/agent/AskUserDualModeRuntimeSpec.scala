@@ -86,7 +86,8 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
   private class ScriptedAskLlm(
     requests: Ref[IO, List[LlmRequest]],
     askInput: JsonObject,
-    gate: Deferred[IO, Unit]
+    gate: Deferred[IO, Unit],
+    toolName: String = AskUserQuestionTool.Name
   ) extends LlmHandle[IO]:
 
     def send(req: LlmRequest): IO[LlmResponse] =
@@ -100,7 +101,7 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
         Stream.eval(requests.get.map(_.size)).flatMap { n =>
           if n <= 1 then
             Stream(
-              StreamChunk.ToolCallChunk(ToolCall("tu-ask", AskUserQuestionTool.Name, askInput)),
+              StreamChunk.ToolCallChunk(ToolCall("tu-ask", toolName, askInput)),
               StreamChunk.Done(None, None)
             )
           else Stream.eval(gate.get).drain ++ Stream(StreamChunk.TextDelta("turn-done"), StreamChunk.Done(None, None))
@@ -202,7 +203,9 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
     sid: String,
     askInput: JsonObject,
     registerWindow: Boolean = true,
-    holdTurn: Boolean = false
+    holdTurn: Boolean = false,
+    toolName: String = AskUserQuestionTool.Name,
+    safetyMode: String = "auto-all"
   ): Fixture =
     val system = ActorSystem(s"dualmode-$name")
     val tmp = os.temp.dir()
@@ -215,7 +218,7 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
       requests <- IO.ref(List.empty[LlmRequest])
       gate <- Deferred[IO, Unit]
       _ <- if holdTurn then IO.unit else gate.complete(()).void
-      resources <- mkResources(system, tmp, new ScriptedAskLlm(requests, askInput, gate))
+      resources <- mkResources(system, tmp, new ScriptedAskLlm(requests, askInput, gate, toolName))
       wsEvents <- IO.ref(List.empty[Json])
       hub <- system.spawn(InteractionHub(), s"hub-$name")
       _ <- resources.interactionHubRef.set(Some(hub))
@@ -231,7 +234,7 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
           parentRef = None,
           sessionId = Some(sid),
           sessionName = Some(s"fixture-$name"),
-          safetyMode = "auto-all"
+          safetyMode = safetyMode
         ),
         s"agent-$name"
       )
