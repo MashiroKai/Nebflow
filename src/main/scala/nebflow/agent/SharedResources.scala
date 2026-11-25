@@ -758,6 +758,8 @@ case class SharedResources(
       spawnActor(system, p)
     else executionCommitPort.withUnprotectedSession(p.sessionId)(spawnActor(system, p))
 
+  private[nebflow] val sessionLiveness = nebflow.core.plugin.SessionLivenessAuthority.unsafe
+
   private def spawnActor(system: ActorSystem, p: NodeRunner.SpawnParams): IO[ActorRef[AgentCommand]] =
     val actorName = if p.actorName.nonEmpty then p.actorName else p.sessionId
     for
@@ -826,6 +828,7 @@ case class SharedResources(
         ),
         actorName
       )
+      _ <- sessionLiveness.register(p.sessionId, system.resolve[AgentCommand](ref.path.toString).map(_ eq ref))
     yield ref
 
     end for
