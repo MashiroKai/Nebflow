@@ -4,6 +4,8 @@
 Scenarios: release routing and channel pointers; no main writeback.
 """
 import re
+import subprocess
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -35,6 +37,11 @@ assert '"$CI_COMMIT_BRANCH" = "release/beta"' in script
 assert 'release/beta)   POINTER="latest-beta-version.txt"' in script
 assert 'release/stable) POINTER="latest-version.txt"' in script
 assert '/repository/commits' not in script
+assert 'export TAG="v${VERSION}"' in script
+assert 'refs/tags/$TAG' in script
+assert 'git tag "$TAG"' in script
+assert '"tag_name": os.environ["TAG"]' in script
+assert 'printf \'%s\' "$VERSION" > /tmp/pointer.txt' in script
 
 # Branch-governance batch (2026-11-17): MR checks must take source AND target and
 # fail closed when either side is missing; development branches never merge
@@ -54,4 +61,27 @@ for name, branch in [('release.yml', 'release/beta'), ('auto-release.yml', 'rele
     assert 'git push origin "refs/tags/' in text
     assert 'Sync version to main' not in text
     assert 'contents/VERSION?ref=main' not in text
+# Exercise the gate on an isolated fixture, including the missing-prefix negative.
+with tempfile.TemporaryDirectory() as tmp:
+    fixture = Path(tmp)
+    for rel in ['scripts/check-tag-format.mjs', '.github/workflows/release.yml',
+                '.github/workflows/auto-release.yml', 'release/install.sh', 'release/install.ps1']:
+        dest = fixture / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text((root / rel).read_text())
+    workflows = [fixture / '.github/workflows' / n for n in ('release.yml', 'auto-release.yml')]
+    for workflow in workflows:
+        text = workflow.read_text()
+        text = text.replace('^${{ steps.version.outputs.version }}$', '^v${{ steps.version.outputs.version }}$')
+        text = text.replace('git tag "${{ needs.build-jar.outputs.version }}"', 'git tag "v${{ needs.build-jar.outputs.version }}"')
+        text = text.replace('tag_name: "${{ needs.build-jar.outputs.version }}"', 'tag_name: "v${{ needs.build-jar.outputs.version }}"')
+        workflow.write_text(text)
+    def gate():
+        return subprocess.run(['node', str(fixture / 'scripts/check-tag-format.mjs')], capture_output=True, text=True)
+    result = gate()
+    assert result.returncode == 0, 'v-prefixed workflows must pass gate: ' + result.stdout
+    workflow = workflows[0]
+    workflow.write_text(workflow.read_text().replace('git tag "v${{ needs.build-jar.outputs.version }}"', 'git tag "${{ needs.build-jar.outputs.version }}"'))
+    assert gate().returncode != 0, 'missing v must fail gate'
+
 print('PASS: release routing, channel pointers, tags, no main writeback, MR direction fail-closed')

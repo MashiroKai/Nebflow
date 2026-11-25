@@ -656,11 +656,12 @@ release:
     - *brand_guard
   script:
     - export VERSION=$(cat VERSION)
+    - export TAG="v${VERSION}"
     - echo "Releasing $VERSION from $CI_COMMIT_BRANCH @ $CI_COMMIT_SHORT_SHA"
     # ── skip 语义（原文：tag 已存在 → 整链跳过）─────────────────────────────
     - |
-      if git ls-remote --tags "$CI_REPOSITORY_URL" "refs/tags/$VERSION" | grep -q "refs/tags/$VERSION$"; then
-        echo "tag $VERSION already exists — release chain skipped (original semantics)"
+      if git ls-remote --tags "$CI_REPOSITORY_URL" "refs/tags/$TAG" | grep -q "refs/tags/$TAG$"; then
+        echo "tag $TAG already exists — release chain skipped (original semantics)"
         exit 0
       fi
     # ── jar 收集（原文 download-artifact → needs 解包即此路径）──────────────
@@ -700,13 +701,13 @@ release:
         PUSH_URL="$CI_REPOSITORY_URL"
         echo "INFO: USTC_RELEASE_TOKEN absent — falling back to CI_JOB_TOKEN for tag push"
       fi
-      git tag "$VERSION"
-      git push "$PUSH_URL" "refs/tags/$VERSION" || { echo "FAIL: tag push rejected（job token 无 push 权限?）— 注入 USTC_RELEASE_TOKEN（masked）后重跑"; exit 1; }
-      echo "  pushed tag $VERSION"
+      git tag "$TAG"
+      git push "$PUSH_URL" "refs/tags/$TAG" || { echo "FAIL: tag push rejected（job token 无 push 权限?）— 注入 USTC_RELEASE_TOKEN（masked）后重跑"; exit 1; }
+      echo "  pushed tag $TAG"
     # ── GitLab Release（原文 softprops/action-gh-release 对应物；asset link 指向
     #    Generic Packages 稳定下载 URL，link_type=package）──────────────────────
     - |
-      BODY=$(python3 -c 'import json,os; print(json.dumps({"tag_name": os.environ["VERSION"], "name": os.environ["VERSION"], "description": os.environ["RELEASE_DESC"], "assets": {"links": [{"name": os.path.basename(os.environ["JAR"]) + " (Generic Packages)", "url": os.environ["PKG_URL"], "link_type": "package"}]}}))')
+      BODY=$(python3 -c 'import json,os; print(json.dumps({"tag_name": os.environ["TAG"], "name": os.environ["VERSION"], "description": os.environ["RELEASE_DESC"], "assets": {"links": [{"name": os.path.basename(os.environ["JAR"]) + " (Generic Packages)", "url": os.environ["PKG_URL"], "link_type": "package"}]}}))')
       REL_CODE=$(curl --silent -o /tmp/rel-resp.json -w '%{http_code}' -X POST \
         -H "Content-Type: application/json" -H "JOB-TOKEN: $CI_JOB_TOKEN" \
         -d "$BODY" "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/releases")

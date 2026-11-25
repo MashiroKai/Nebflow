@@ -108,7 +108,7 @@ jobs:
       - name: Check if tag already exists
         id: check
         run: |
-          if git tag -l | grep -q "^${{ steps.version.outputs.version }}$"; then
+          if git tag -l | grep -q "^v${{ steps.version.outputs.version }}$"; then
             echo "  Tag ${{ steps.version.outputs.version }} already exists — skipping"
             echo "skipped=true" >> $GITHUB_OUTPUT
           else
@@ -489,13 +489,13 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag "${{ needs.build-jar.outputs.version }}"
-          git push origin "refs/tags/${{ needs.build-jar.outputs.version }}"
+          git tag "v${{ needs.build-jar.outputs.version }}"
+          git push origin "refs/tags/v${{ needs.build-jar.outputs.version }}"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: "${{ needs.build-jar.outputs.version }}"
+          tag_name: "v${{ needs.build-jar.outputs.version }}"
           files: release-assets/*
           generate_release_notes: true
 
