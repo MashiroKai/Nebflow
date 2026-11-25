@@ -16,3 +16,18 @@ class SessionLivenessAuthoritySpec extends CatsEffectSuite:
       assertEquals(old, SessionLivenessAuthority.Dead)
       assertEquals(current, SessionLivenessAuthority.Alive)
   }
+
+  test("missing session is never reported alive") {
+    for
+      authority <- SessionLivenessAuthority.create
+      result <- authority.status("missing")
+    yield assertNotEquals(result, SessionLivenessAuthority.Alive)
+  }
+
+  test("a registered session with a terminated execution body is dead") {
+    for
+      authority <- SessionLivenessAuthority.create
+      generation <- authority.register("session", IO.pure(false))
+      result <- authority.query("session", generation)
+    yield assertEquals(result, SessionLivenessAuthority.Dead)
+  }
