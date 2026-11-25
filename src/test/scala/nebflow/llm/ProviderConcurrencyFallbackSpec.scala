@@ -155,6 +155,61 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     }
   }
 
+  test("real ticketed spawn failure before actor creation releases quota for retry") {
+    val attempts = Ref.unsafe[IO, Int](0)
+    val settlements = Ref.unsafe[IO, Int](0)
+    val system = ActorSystem("failure-window")
+    val hook = attempts.getAndUpdate(_ + 1).flatMap(n => if n == 0 then IO.raiseError(new RuntimeException("injected-before-create")) else IO.unit)
+    val factory = ProviderConcurrency.createWithClock(ProviderConcurrency.empty, IO.monotonic,
+      afterLock = name => if name == "spawn-settled" then settlements.update(_ + 1) else IO.unit)
+    productionSpawnFixture(system, factory, hook) { (resources, params, ledger) =>
+      for
+        failed <- resources.spawnAgentActor(system, params).attempt
+        released <- ledger.ruleSnapshot
+        settled <- settlements.get
+        retried <- resources.spawnAgentActor(system, params).attempt
+        _ <- retried.toOption.traverse_(system.stop)
+        done <- ledger.ruleSnapshot
+      yield
+        assert(failed.swap.toOption.exists(_.getMessage == "injected-before-create"))
+        assertEquals(settled, 1, "failed reservation settles exactly once")
+        assert(released._1.byProvider.isEmpty && released._1.ruleReferences.isEmpty, "failure must clear the reservation")
+        assert(retried.isRight, s"same-key retry must succeed: $retried")
+        assert(done._1.byProvider.isEmpty && done._1.ruleReferences.isEmpty, "retry termination must clear the ledger")
+    }
+  }
+
+  test("real ticketed spawn cancellation before actor creation releases quota for retry") {
+    val entered = cats.effect.Deferred.unsafe[IO, Unit]
+    val gate = cats.effect.Deferred.unsafe[IO, Unit]
+    val attempts = Ref.unsafe[IO, Int](0)
+    val settlements = Ref.unsafe[IO, Int](0)
+    val system = ActorSystem("cancel-window")
+    val hook = attempts.getAndUpdate(_ + 1).flatMap(n => if n == 0 then entered.complete(()).void *> gate.get else IO.unit)
+    val factory = ProviderConcurrency.createWithClock(ProviderConcurrency.empty, IO.monotonic,
+      afterLock = name => if name == "spawn-settled" then settlements.update(_ + 1) else IO.unit)
+    productionSpawnFixture(system, factory, hook) { (resources, params, ledger) =>
+      resources.spawnAgentActor(system, params).start.flatMap { first =>
+        (for
+          _ <- entered.get.timeout(10.seconds)
+          _ <- first.cancel
+          outcome <- first.join
+          released <- ledger.ruleSnapshot
+          settled <- settlements.get
+          retried <- resources.spawnAgentActor(system, params).attempt
+          _ <- retried.toOption.traverse_(system.stop)
+          done <- ledger.ruleSnapshot
+        yield
+          assert(outcome.isInstanceOf[cats.effect.kernel.Outcome.Canceled[?, ?, ?]])
+          assertEquals(settled, 1, "canceled reservation settles exactly once")
+          assert(released._1.byProvider.isEmpty && released._1.ruleReferences.isEmpty, "cancellation must clear the reservation")
+          assert(retried.isRight, s"same-key retry must succeed: $retried")
+          assert(done._1.byProvider.isEmpty && done._1.ruleReferences.isEmpty, "retry termination must clear the ledger")
+        ).guarantee(gate.complete(()).void *> first.cancel)
+      }
+    }
+  }
+
   test("production spawn promotes the rule reservation and releases it on actor stop") {
     val system = ActorSystem("rule-spawn")
     productionSpawnFixture(system) { (resources, params, ledger) =>
