@@ -65,10 +65,11 @@ class PendingDbWiringSpec extends CatsEffectSuite:
       val ledger = new PendingAskLedger(path, db = Some(db))
       for
         d <- Deferred[IO, Boolean]
-        req = permCard("r-wt-1", d)
+        req = permCard("r-wt-1", d).copy(deadline = Some(123456789L))
         _ <- recordCard(ledger, req, "允许执行该命令吗？")
         row1 <- db.foldState(PendingStream.Permission, "r-wt-1")
         _ = assertEquals(row1.map(_.state), Some(PendingRecord.StateOpen), "开单行应为 open")
+        _ = assertEquals(row1.flatMap(_.deadline), Some(123456789L))
         _ = assertEquals(
           row1.map(_.payloadDigest),
           Some(PendingRecord.digestOf(req.payload)),
@@ -87,19 +88,14 @@ class PendingDbWiringSpec extends CatsEffectSuite:
       end for
     }
 
-  // Pending contract: restart permission orphan handling A/B awaits ruling; preserve assertions.
-  test(
-    "C3: restart keeps permission ticket reinstallable-and-answerable; ask expired-closed"
-      .tag(munit.Tag("pending-contract"))
-      .ignore
-  ):
+  test("C3: restart keeps permission ticket reinstallable-and-answerable; ask expired-closed"):
     openDbAt().flatMap { case (_, db) =>
       val path = os.temp.dir() / "pending-asks.json"
       // ── 第一代进程：两张挂起单（permission + ask），无任何收口路径（模拟重启杀进程）。
       val ledger1 = new PendingAskLedger(path, db = Some(db))
       for
         d1 <- Deferred[IO, Boolean]
-        _ <- recordCard(ledger1, permCard("r-perm-1", d1), "允许写文件吗？")
+        _ <- recordCard(ledger1, permCard("r-perm-1", d1).copy(deadline = Some(System.currentTimeMillis() + 600000L)), "允许写文件吗？")
         askReq = InteractionRequest(
           requestId = "r-ask-1",
           kind = InteractionKind.AskUser,
@@ -124,7 +120,7 @@ class PendingDbWiringSpec extends CatsEffectSuite:
           appendReceipt = (sid, msg) => receipts.update(_ :+ (sid -> msg)),
           retireAskTodo = _ => IO.unit
         )
-        _ = assertEquals(report.dbReinstalled, 0, "重启后原等待方已消失，不得重装可批准的孤儿权限卡")
+        _ = assertEquals(report.dbReinstalled, 1, "未到期权限卡应重装")
         _ = assertEquals(report.dbAskExpired, 1, "ask 单应过期关闭 1 张")
         // ask：db 终态行（expired-by-restart）+ 广播帧 + V6 不变式。
         askRow <- db.foldState(PendingStream.Ask, "r-ask-1")
