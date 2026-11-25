@@ -680,8 +680,7 @@ release:
     # ── release notes（原文 generate_release_notes 的 git log 区间替代）──────
     - |
       PREV=$(git ls-remote --tags "$CI_REPOSITORY_URL" \
-        | awk -F'\t' '$2 ~ /^refs\/tags\// { tag=$2; sub(/^refs\/tags\//,"",tag); sub(/\^\{\}$/, "", tag); version=tag; sub(/^v/, "", version); if (version ~ /^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$/) print version "\t" tag }' \
-        | sort -uV | tail -1 | cut -f2- || true)
+        | python3 scripts/latest-release-tag.py)
       if [ -n "$PREV" ]; then
         LOG=$(git log --oneline "${PREV}..HEAD" | head -50)
         CHG="### Changes since $PREV"$'\n'"$LOG"

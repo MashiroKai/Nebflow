@@ -52,6 +52,9 @@ def previous(refs):
     return subprocess.run(['bash', '-c', shell], env={**os.environ, 'REFS': refs, 'CI_REPOSITORY_URL': 'unused'}, capture_output=True, text=True, check=True).stdout
 assert previous('a\trefs/tags/v2026.11.9-beta.1\nb\trefs/tags/2026.11.26-beta.1\n') == '2026.11.26-beta.1', 'latest normalized version must win'
 assert previous('a\trefs/tags/v2026.11.26-beta.1\na\trefs/tags/v2026.11.26-beta.1^{}\nb\trefs/tags/fullgate-9999\n') == 'v2026.11.26-beta.1', 'ignore peeled and non-release refs'
+assert previous('a\trefs/tags/v2026.11.26\nb\trefs/tags/v2026.11.26-beta.1\n') == 'v2026.11.26', 'stable follows prerelease'
+assert previous('a\trefs/tags/v2026.11.26-alpha.9\nb\trefs/tags/2026.11.26-beta.11\nc\trefs/tags/v2026.11.26-beta.2\nd\trefs/tags/v2026.11.26-rc.1\n') == 'v2026.11.26-rc.1', 'prerelease identifiers follow semver'
+assert previous('a\trefs/tags/v2026.11.26-beta.11\nb\trefs/tags/v2026.11.26-beta.2\n') == 'v2026.11.26-beta.11', 'numeric prerelease identifiers compare numerically'
 assert previous('') == '', 'no tags must select initial release'
 
 # Branch-governance batch (2026-11-17): MR checks must take source AND target and
