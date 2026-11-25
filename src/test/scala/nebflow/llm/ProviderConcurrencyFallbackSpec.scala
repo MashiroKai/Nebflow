@@ -89,7 +89,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     assert(queued.forall(actor => !owners.contains(actor)))
     assertEquals(occupied.distinct.size, occupied.size)
 
-  private def productionSpawnFixture(system: ActorSystem, ledgerFactory: IO[ProviderConcurrency] = ProviderConcurrency.create())(check: (SharedResources, nebflow.core.node.NodeRunner.SpawnParams, ProviderConcurrency) => IO[Unit]): Unit = {
+  private def productionSpawnFixture(system: ActorSystem, ledgerFactory: IO[ProviderConcurrency] = ProviderConcurrency.create(), beforeTicketedSpawn: IO[Unit] = IO.unit)(check: (SharedResources, nebflow.core.node.NodeRunner.SpawnParams, ProviderConcurrency) => IO[Unit]): Unit = {
     val root = os.temp.dir(prefix = "rule-spawn-")
     val previous = PathUtil.dataRoot
     PathUtil.setDataRoot(root)
@@ -113,7 +113,8 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
           fileLockManager = locks, sessionModelOverrides = overrides,
           providerRegistry = new ProviderRegistry(configRef, NullBackend), providerConcurrency = ledger,
           healthMonitor = nebflow.llm.ProviderHealthMonitor(null), actorSystem = system,
-          subAgentTaskStore = new SubAgentTaskStore(root / "subagent-tasks"), voiceMutedRef = muted
+          subAgentTaskStore = new SubAgentTaskStore(root / "subagent-tasks"), voiceMutedRef = muted,
+          beforeTicketedSpawn = beforeTicketedSpawn
         )
         params = nebflow.core.node.NodeRunner.SpawnParams(
           agentDef = AgentDef(name = "rule-spawn", description = "test", tools = Nil, model = Some(AgentModelConfig(Some("a/m1"), Nil))),
@@ -125,6 +126,33 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     }
     try program.guarantee(system.stopAll).unsafeRunSync()
     finally PathUtil.setDataRoot(previous)
+  }
+
+  test("real ticketed spawn rejects an independent request in the reserved window") {
+    val entered = cats.effect.Deferred.unsafe[IO, Unit]
+    val gate = cats.effect.Deferred.unsafe[IO, Unit]
+    val calls = Ref.unsafe[IO, Int](0)
+    val system = ActorSystem("reserved-window")
+    val hook = calls.update(_ + 1) *> entered.complete(()).void *> gate.get
+    productionSpawnFixture(system, beforeTicketedSpawn = hook) { (resources, params, ledger) =>
+      resources.spawnAgentActor(system, params).start.flatMap { first =>
+        (for
+          _ <- entered.get.timeout(10.seconds)
+          duplicate <- resources.spawnAgentActor(system, params).attempt.timeout(10.seconds)
+          count <- calls.get
+          reserved <- ledger.ruleSnapshot
+          _ <- gate.complete(())
+          ref <- first.joinWithNever
+          _ <- system.stop(ref)
+          done <- ledger.ruleSnapshot
+        yield
+          assert(duplicate.swap.toOption.exists(_.getMessage.contains("spawn-already-reserved")), "independent duplicate must be rejected while reserved")
+          assertEquals(count, 1, "duplicate must not reach actor creation")
+          assert(reserved._1.ruleReferences.get("rule-spawn").flatMap(_.spawnState).exists(_.isInstanceOf[ProviderConcurrency.Reserved]))
+          assert(done._1.byProvider.isEmpty && done._1.ruleReferences.isEmpty, "terminal release must clear the reservation")
+        ).guarantee(gate.complete(()).void *> first.cancel)
+      }
+    }
   }
 
   test("production spawn promotes the rule reservation and releases it on actor stop") {

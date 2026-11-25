@@ -256,7 +256,8 @@ case class SharedResources(
    * allocation is held here rather than around the returned live actor.
    */
   protectedRecoveries: Ref[IO, Map[String, ActiveProtectedRecovery]] =
-    Ref.unsafe[IO, Map[String, ActiveProtectedRecovery]](Map.empty)
+    Ref.unsafe[IO, Map[String, ActiveProtectedRecovery]](Map.empty),
+  private[nebflow] val beforeTicketedSpawn: IO[Unit] = IO.unit
 ) extends AgentRuntimePort,
       SubAgentTaskPort:
 
@@ -842,7 +843,7 @@ case class SharedResources(
           case Some(token) =>
             IO.uncancelable { poll =>
               providerConcurrency.reserveSpawn(token).flatMap { ticket =>
-                poll(spawn(providerConcurrency.releaseSpawn(ticket), true))
+                poll(beforeTicketedSpawn *> spawn(providerConcurrency.releaseSpawn(ticket), true))
                   .flatMap(ref => providerConcurrency.promoteSpawn(ticket, ref).as(ref))
                   .guaranteeCase {
                     case cats.effect.kernel.Outcome.Succeeded(_) => IO.unit
