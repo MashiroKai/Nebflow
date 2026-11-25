@@ -89,7 +89,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     assert(queued.forall(actor => !owners.contains(actor)))
     assertEquals(occupied.distinct.size, occupied.size)
 
-  private def productionSpawnFixture(system: ActorSystem, ledgerFactory: IO[ProviderConcurrency] = ProviderConcurrency.create(), beforeTicketedSpawn: IO[Unit] = IO.unit)(check: (SharedResources, nebflow.core.node.NodeRunner.SpawnParams, ProviderConcurrency) => IO[Unit]): Unit = {
+  private def productionSpawnFixture(system: ActorSystem, ledgerFactory: IO[ProviderConcurrency] = ProviderConcurrency.create(), beforeTicketedSpawn: IO[Unit] = IO.unit, beforeTicketRelease: IO[Unit] = IO.unit)(check: (SharedResources, nebflow.core.node.NodeRunner.SpawnParams, ProviderConcurrency) => IO[Unit]): Unit = {
     val root = os.temp.dir(prefix = "rule-spawn-")
     val previous = PathUtil.dataRoot
     PathUtil.setDataRoot(root)
@@ -114,7 +114,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
           providerRegistry = new ProviderRegistry(configRef, NullBackend), providerConcurrency = ledger,
           healthMonitor = nebflow.llm.ProviderHealthMonitor(null), actorSystem = system,
           subAgentTaskStore = new SubAgentTaskStore(root / "subagent-tasks"), voiceMutedRef = muted,
-          beforeTicketedSpawn = beforeTicketedSpawn
+          beforeTicketedSpawn = beforeTicketedSpawn, beforeTicketRelease = beforeTicketRelease
         )
         params = nebflow.core.node.NodeRunner.SpawnParams(
           agentDef = AgentDef(name = "rule-spawn", description = "test", tools = Nil, model = Some(AgentModelConfig(Some("a/m1"), Nil))),
@@ -207,6 +207,41 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
           assert(done._1.byProvider.isEmpty && done._1.ruleReferences.isEmpty, "retry termination must clear the ledger")
         ).guarantee(gate.complete(()).void *> first.cancel)
       }
+    }
+  }
+
+  test("supervisor stop-path restart waits for the old ticket release") {
+    val system = ActorSystem("supervised-window")
+    val entered = cats.effect.Deferred.unsafe[IO, Unit]
+    val gate = cats.effect.Deferred.unsafe[IO, Unit]
+    val restartResult = cats.effect.Deferred.unsafe[IO, Either[Throwable, nebflow.actor.ActorRef[AgentCommand]]]
+    val releaseHook = entered.complete(()).void *> gate.get
+    productionSpawnFixture(system, beforeTicketRelease = releaseHook) { (resources, original, ledger) =>
+      val params = original.copy(ruleKind = AgentKind.Delegate)
+      val parent = "supervised-parent"
+      val child = params.sessionId
+      (for
+        _ <- resources.subAgentTaskStore.recordTask(SubAgentTask(
+          taskId = child, parentSessionId = parent, agentName = "rule-spawn", prompt = "test",
+          description = "test", status = "running", retryCount = 0,
+          spawnedAt = System.currentTimeMillis(), completedAt = None, lastError = None, source = "subtask"))
+        first <- resources.spawnAgentActor(system, params)
+        supervisor <- system.spawn(nebflow.agent.BackoffSupervisor(
+          childRef = first,
+          childSpawnFn = (sys, messages) => resources.spawnAgentActor(sys, params.copy(initialMessages = messages, withTracking = false))
+            .attempt.flatTap(r => restartResult.complete(r).void).rethrow,
+          childName = child, parentRef = None, description = "test", agentName = "rule-spawn",
+          subagentId = child, parentSessionId = parent, resources = resources, initialPrompt = "test",
+          source = "subtask", minBackoff = 1.millis, maxBackoff = 1.millis), "supervised-window-parent")
+        _ <- first ! AgentCommand.Stop("test-stop")
+        _ <- entered.get.timeout(10.seconds)
+        held <- ledger.ruleSnapshot
+        result <- restartResult.get.timeout(15.seconds)
+        _ = assert(held._1.ruleReferences.get(child).flatMap(_.spawnState).exists(_.isInstanceOf[ProviderConcurrency.Live]), "old ticket remains live until release gate opens")
+        _ = assert(result.isRight, s"supervised restart must not fail while old ticket releases: $result")
+        _ <- gate.complete(())
+        _ <- system.stop(supervisor)
+      yield ()).guarantee(gate.complete(()).void)
     }
   }
 

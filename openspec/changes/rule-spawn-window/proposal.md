@@ -12,4 +12,6 @@ Add an immutable, test-only effect injected into SharedResources with an IO.unit
 - Given a pinned request paused after reservation, when the injected effect fails, the ticket is settled once; a subsequent same-key request succeeds and its eventual termination leaves the ledger empty.
 - Given a pinned request paused after reservation, when the request is canceled, the ticket is settled once; a subsequent same-key request succeeds and its eventual termination leaves the ledger empty.
 
+- Given a supervised actor that exits while its ticket release is held, its same-key restart must not permanently fail on an existing reservation. The ticket-release test gate defaults to IO.unit and sits outside the ledger lock; production callers do not inject it. The crash and ordinary stop triggers must be distinguished.
+
 Acceptance uses real SharedResources, ProviderConcurrency and LocalActorSystem, with explicit assertions and focused negative controls. Root pinning, runtime reconciliation, new join APIs and earlier branch changes are out of scope.
