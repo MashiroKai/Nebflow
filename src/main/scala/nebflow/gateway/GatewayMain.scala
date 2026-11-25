@@ -878,7 +878,7 @@ object GatewayMain extends IOApp:
                                   val providerSlotReconcile: IO[Unit] =
                                     sharedResources.agentRegistry.get
                                       .flatMap(live =>
-                                        sharedResources.providerConcurrency.reconcile(live.keySet)
+                                        sharedResources.providerConcurrency.reconcileBoot(live.keySet)
                                       )
                                       .attempt
                                       .flatMap {

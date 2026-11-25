@@ -225,6 +225,35 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     }
   }
 
+  test("boot reconcile reclaims reserved and absent live while preserving live owners") {
+    cats.effect.testkit.TestControl.executeEmbed(for
+      settlements <- Ref.of[IO, Int](0)
+      ledger <- ProviderConcurrency.createWithClock(ProviderConcurrency.empty, IO.monotonic,
+        afterLock = name => if name == "spawn-settled" then settlements.update(_ + 1) else IO.unit)
+      candidates = List(ProviderConcurrency.RuleCandidate("a", "m", None))
+      reserved <- ledger.acquireRule("reserved", "g", "r", candidates, 10.seconds)
+      reservedTicket <- ledger.reserveSpawn(reserved.token)
+      absent <- ledger.acquireRule("absent", "g", "r", candidates, 10.seconds)
+      absentTicket <- ledger.reserveSpawn(absent.token)
+      kept <- ledger.acquireRule("kept", "g", "r", candidates, 10.seconds)
+      keptTicket <- ledger.reserveSpawn(kept.token)
+      system = ActorSystem("reconcile-test")
+      absentRef <- system.spawn(Behaviors.receiveMessage[String](_ => IO.pure(Behaviors.stopped)), "absent")
+      keptRef <- system.spawn(Behaviors.receiveMessage[String](_ => IO.pure(Behaviors.stopped)), "kept")
+      _ <- ledger.promoteSpawn(absentTicket, absentRef) *> ledger.promoteSpawn(keptTicket, keptRef)
+      _ <- ledger.reconcileBoot(Set("reserved", "kept"))
+      state <- ledger.ruleSnapshot
+      _ = assert(!state._1.ruleReferences.contains("reserved"), "boot must reclaim Reserved even if name is live")
+      _ = assert(!state._1.ruleReferences.contains("absent"), "boot must reclaim absent Live")
+      _ = assert(state._1.ruleReferences.contains("kept"), "boot must preserve Live in live set")
+      before <- settlements.get
+      _ <- ledger.releaseSpawn(reservedTicket) *> ledger.releaseSpawn(absentTicket)
+      after <- settlements.get
+      _ = assertEquals(after, before, "late terminal effects must not settle reclaimed tickets")
+      _ <- ledger.releaseSpawn(keptTicket) *> system.stopAll
+    yield ())
+  }
+
   test("duplicate spawn reservation rejects without replacing reserved or live state") {
     cats.effect.testkit.TestControl.executeEmbed(for
       ledger <- ProviderConcurrency.create()

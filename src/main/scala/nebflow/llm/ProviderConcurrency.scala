@@ -255,6 +255,26 @@ final class ProviderConcurrency private (
     }
   }
 
+  def reconcileBoot(live: Set[String]): IO[Unit] = beforeLock("reconcile") *> mutex.lock.surround {
+    counts.get.flatMap { c =>
+      val stale = c.ruleReferences.collect {
+        case (actor, refs) if refs.spawnState.exists {
+          case _: ProviderConcurrency.Reserved => true
+          case ProviderConcurrency.Live(_, ref) => !live.contains(ref.path.name) && !live.contains(actor)
+        } => actor
+      }.toSet
+      val keep = c.ruleReferences.keySet -- stale
+      val next = c.copy(
+        byProvider = c.byProvider.view.mapValues(_ -- stale).filter(_._2.nonEmpty).toMap,
+        pinExclusions = c.pinExclusions -- stale,
+        ruleOwners = c.ruleOwners -- stale,
+        ruleReferences = c.ruleReferences -- stale,
+        waiters = c.waiters.filterNot(w => stale.contains(w.actorId))
+      )
+      counts.set(next) *> ProviderConcurrency.reconcile(counts, live ++ keep) *> drainWaiters
+    }
+  }
+
   def reconcile(live: Set[String]): IO[Unit] = beforeLock("reconcile") *> mutex.lock.surround {
     // In-flight pins are not registry members yet; only registered ownership is
     // eligible for live-set reconciliation. Legacy pins still use actor IDs.
