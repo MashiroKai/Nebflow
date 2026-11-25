@@ -82,7 +82,9 @@ case class SubAgentTask(
   notificationId: Option[String] = None,
   notificationPending: Option[Boolean] = None,
   toolCallId: Option[String] = None,
-  suspectedLostTerminal: Option[Boolean] = None
+  suspectedLostTerminal: Option[Boolean] = None,
+  startupFailureReason: Option[String] = None,
+  startupFailureGeneration: Option[String] = None
 )
 
 object SubAgentTask:
