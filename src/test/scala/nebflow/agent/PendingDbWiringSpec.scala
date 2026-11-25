@@ -159,6 +159,25 @@ class PendingDbWiringSpec extends CatsEffectSuite:
       end for
     }
 
+  test("legacy permission without deadline is closed without reinstalling"):
+    openDbAt().flatMap { case (_, db) =>
+      val path = os.temp.dir() / "pending-asks.json"
+      val ledger = new PendingAskLedger(path, db = Some(db))
+      for
+        deferred <- Deferred[IO, Boolean]
+        _ <- recordCard(ledger, permCard("legacy-permission", deferred), "legacy")
+        system = nebflow.actor.ActorSystem("pending-legacy")
+        _ <- system.spawn(InteractionHub(ledger = Some(ledger)), "hub-legacy")
+        report <- ledger.bootReconcile(_ => IO.unit, (_, _) => IO.unit)
+        row <- db.foldState(PendingStream.Permission, "legacy-permission")
+        _ = assertEquals(report.dbReinstalled, 0)
+        _ = assertEquals(row.flatMap(_.closeReason), Some("deadline-unknown-expired"))
+        answer <- deferred.tryGet
+        _ = assertEquals(answer, None)
+        _ <- system.stopAll
+      yield ()
+    }
+
   test("C3: corrupt pending doc — explicit refusal (quarantine + WARN), never silent-empty"):
     openDbAt().flatMap { case (root, db) =>
       val path = os.temp.dir() / "pending-asks.json"
