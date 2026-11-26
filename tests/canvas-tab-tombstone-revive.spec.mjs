@@ -280,12 +280,16 @@ test('untagged legacy errors reach listeners but not a managed canvas', async ({
   const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER)], activeTabId: KEEPER_ID };
   const { ctx, page, releases, sendFrame } = await bootPage(browser, { lsSeed: archive, serverArchive: archive, controlledPath: KEEPER, files: { [KEEPER]: { content: '# CURRENT' } } });
   await expect.poll(() => releases.length).toBe(1);
-  await page.evaluate(async () => {
+  await page.evaluate(async id => {
+    const { requestFile } = await import('/js/fileReadFlight.js');
+    requestFile('pop.readFile', {}, '/tmp/tomb/legacy-only.md', 'legacy', () => {}, () => {});
     window.__legacyFrames = [];
     (await import('/js/ws.js')).onMessage('fileContent', m => window.__legacyFrames.push(m));
   });
+  sendFrame({ type: 'fileContent', path: '/tmp/tomb/legacy-only.md', error: 'OLD ERROR' });
+  await expect(page.locator(paneSel('file:/tmp/tomb/legacy-only.md'))).toHaveCount(0);
   sendFrame({ type: 'fileContent', path: KEEPER, error: 'OLD ERROR' });
-  await expect.poll(() => page.evaluate(() => window.__legacyFrames.length)).toBe(1);
+  await expect.poll(() => page.evaluate(() => window.__legacyFrames.length)).toBe(2);
   await expect(page.locator(paneSel(KEEPER_ID)).getByRole('button', { name: /重试/ })).toHaveCount(0);
   releases[0]();
   await expect(page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`)).toContainText('CURRENT');
