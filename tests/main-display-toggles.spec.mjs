@@ -32,10 +32,11 @@ test('direct injected append keeps workline last', async ({ browser }) => {
       const { startWorklineDots } = await import('/js/workline.js');
       const { renderInjectedBubble } = await import('/js/chat/injectedRows.js');
       startWorklineDots(activeView);
+      const chat = activeView.dom.chat;
+      const original = chat.querySelector('.nf-workline');
       renderInjectedBubble('message', 'delegate', Date.now(), 'completed', 'worker');
       await new Promise(resolve => requestAnimationFrame(resolve));
-      const chat = activeView.dom.chat;
-      return chat.lastElementChild?.classList.contains('nf-workline');
+      return chat.lastElementChild === original;
     });
     expect(result).toBe(true);
   } finally { await session.close(); }
@@ -55,6 +56,14 @@ test('primary turn completion removes the status line', async ({ browser }) => {
       (await import('/js/turnGroup.js')).collapseTurn(activeView);
     });
     await expect(session.page.locator('#chat .nf-workline')).toHaveCount(0);
+    const revived = await session.page.evaluate(async () => {
+      const { activeView } = await import('/js/chatView.js');
+      const { renderInjectedBubble } = await import('/js/chat/injectedRows.js');
+      renderInjectedBubble('after', 'delegate', Date.now(), 'completed', 'worker');
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      return !!activeView.dom.chat.querySelector('.nf-workline');
+    });
+    expect(revived).toBe(false);
   } finally { await session.close(); }
 });
 
@@ -88,6 +97,28 @@ test('report copy excludes outside text when non-report is off', async ({ browse
     await session.page.locator('#settings-modal-close').click();
     await session.page.locator('#chat .row.ai .msg-copy:not(.msg-quote-btn)').click();
     expect(await session.page.evaluate(() => window.__copiedText)).toBe('report only');
+  } finally { await session.close(); }
+});
+
+test('hidden zero-block has no quote entry; report quote excludes narration', async ({ browser }) => {
+  const session = await createSession(browser, { width: 1280, height: 800 });
+  try {
+    await session.boot({ messages: [
+      { type: 'user', text: 'question' },
+      { type: 'ai', text: 'private zero', timestamp: 1795320001000 },
+      { type: 'ai', text: 'private prefix<report>quoted report</report>', timestamp: 1795320002000 },
+    ] });
+    await session.page.locator('#settings-btn').click();
+    await session.page.locator('#toggle-main-non-report').click();
+    await session.page.locator('#settings-modal-close').click();
+    const zero = session.page.locator('#chat > .row.ai').filter({ hasText: 'private zero' });
+    await expect(zero).toBeHidden();
+    await expect(zero.locator('.msg-quote-btn')).toBeHidden();
+    const report = session.page.locator('#chat > .row.ai').filter({ hasText: 'quoted report' });
+    await report.locator('.msg-quote-btn').click();
+    const refs = await session.page.evaluate(async () => (await import('/js/chatView.js')).activeView.pendingAttachments);
+    expect(JSON.stringify(refs)).toContain('quoted report');
+    expect(JSON.stringify(refs)).not.toContain('private prefix');
   } finally { await session.close(); }
 });
 
