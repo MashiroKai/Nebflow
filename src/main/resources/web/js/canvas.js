@@ -452,6 +452,45 @@ const tabs = new Map();
 // Reader-only browsing must not become a shared edit after a later claim.
 const readerLocalTabs = new Set();
 let activeTabId = null;
+// The boot archive can name a file that has not arrived over WS yet.
+let restoreActiveId = null;
+let restoringOpen = false;
+const scrollKeyPrefix = `canvas_scroll:${location.origin}:`;
+
+function pruneScrollRecords(archive) {
+  const ids = new Set(archive.tabs.map(t => t.id));
+  try {
+    for (const k of Object.keys(localStorage)) {
+      if (k.startsWith(scrollKeyPrefix) && !ids.has(k.slice(scrollKeyPrefix.length))) localStorage.removeItem(k);
+    }
+  } catch { /* unavailable storage */ }
+}
+
+function attachReadingPosition(entry) {
+  const pane = entry.paneEl;
+  const scroller = pane.querySelector('.canvas-md-scroll, .canvas-txt-scroll, .nf-reader-scroll');
+  if (!scroller || entry._readingPositionBound) return;
+  entry._readingPositionBound = true;
+  const storageKey = scrollKeyPrefix + entry.id;
+  let position = null;
+  try { position = JSON.parse(localStorage.getItem(storageKey) || 'null'); } catch { /* invalid record */ }
+  if (position && Number.isFinite(position.top)) {
+    requestAnimationFrame(() => {
+      scroller.scrollTop = Math.max(0, position.top);
+      pane._mdScrollPos = scroller.scrollTop;
+      pane._nfTxtScrollPos = scroller.scrollTop;
+    });
+  }
+  let timer;
+  scroller.addEventListener('scroll', () => {
+    if (!pane.classList.contains('active')) return;
+    clearTimeout(timer);
+    const top = scroller.scrollTop;
+    timer = setTimeout(() => {
+      try { localStorage.setItem(storageKey, JSON.stringify({ top })); } catch { /* unavailable storage */ }
+    }, 250);
+  }, { passive: true });
+}
 // Legacy PUTs have no operation id: tie an acknowledgement to the exact local
 // activation generation captured by the submitted snapshot, never just its id.
 let pendingLocalActivation = null;
@@ -1362,7 +1401,15 @@ export function openTab(id, title, opts = {}) {
     previewTabs.set(previewKey, id);
   }
 
-  setActiveTab(id);
+  if (noRevive && restoreActiveId) {
+    if (id === restoreActiveId || !activeTabId) {
+      restoringOpen = true;
+      setActiveTab(id);
+      restoringOpen = false;
+    }
+  } else {
+    setActiveTab(id);
+  }
   persistTabs();
 
   // canvas-tab-sync 批（2026-11-17）：远端帧点名的激活页签尚未落地（文件签
@@ -1860,6 +1907,7 @@ document.addEventListener('canvas-request-refresh', (e) => {
  *  @param {string} id — Tab identifier. */
 export function setActiveTab(id) {
   if (!tabs.has(id)) return;
+  if (!restoringOpen) restoreActiveId = null;
   if (!applyingLiveTabsFrame && activeTabId !== id) {
     pendingLocalActivation = { id, at: Date.now(), generation: ++activationGeneration };
     lateSyncActive = null;
@@ -2514,6 +2562,7 @@ export async function openWorkspaceItem(item) {
   /** @type {import('./utils.js').ViewerContext & {objectUrl?: string, stream?: any, mtimeMs?: number, readOnly?: boolean}} */
   const renderCtx = { itemType, content, absPath, fileName: title, size, path: item.path, rootPath: item.rootPath, anchor: renderAnchor, warnings, objectUrl: item.objectUrl, stream: item.stream || null, mtimeMs: item.mtimeMs || 0, readOnly: readOnly === true };
   await renderFile(pane, renderCtx);
+  attachReadingPosition(entry);
   entry._lastRefreshAt = Date.now();  // just rendered — don't immediately re-fetch
   notifyCardUpdate(id);               // UI 批⑧：独立窗首渲/重渲同步（卡窗自读文件）
 }
@@ -6569,7 +6618,14 @@ function restoreFromData(data) {
 
   // Phase 2 — file tabs, async via readFile WS.
   if (fileTabs.length > 0) sendFileRestoreRequests(fileTabs);
-  if (data.activeTabId) setActiveTab(data.activeTabId);
+  if (data.activeTabId && alive.some(t => t.id === data.activeTabId)) {
+    restoreActiveId = data.activeTabId;
+    if (tabs.has(restoreActiveId)) {
+      restoringOpen = true;
+      setActiveTab(restoreActiveId);
+      restoringOpen = false;
+    }
+  }
   return true;
 }
 
@@ -6654,7 +6710,16 @@ export function restoreTabs() {
           suppressTombstonedTabs();
         }
         if (parsed && parsed.tabs.length > 0) {
+          pruneScrollRecords(parsed);
           const didServer = reconcileFromServer(parsed);
+          if (parsed.activeTabId && parsed.tabs.some(t => t.id === parsed.activeTabId)) {
+            restoreActiveId = parsed.activeTabId;
+            if (tabs.has(restoreActiveId)) {
+              restoringOpen = true;
+              setActiveTab(restoreActiveId);
+              restoringOpen = false;
+            }
+          }
           resolve(didLocal || didServer);
         } else {
           // 无服务端存档（404/空）或网络失败 → 回退本地结果。
