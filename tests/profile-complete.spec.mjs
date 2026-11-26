@@ -178,8 +178,8 @@ test.describe('资料补全 + 头像跳官网 · 手机腿（390×844，全屏�
     expect(read.fields['邮箱'], '邮箱 = id_token email claim').toBe('kaimashiro@qq.com');
     expect(read.fields['GitHub 绑定'], '② GitHub 绑定 = status.device.githubLogin（修前写死「未知」）').toBe('Mashiro');
     expect(read.fields['Google 绑定'], '③ Google 绑定本机无来源 ⇒「未知」').toBe('未知');
-    expect(read.gap, '③ 未知必须有解释：缺口说明在场且点名 Google').toContain('Google');
-    expect(read.gap, '③ 缺口说明点明是谁维护（官网账号页）').toContain('官网账号页');
+    expect(read.gap, '个人主页不显示解释文字').toBe('');
+    await expect(page.locator('.mobile-page[data-page="me"] .mf-me-hint')).toHaveCount(0);
     // 否定面：缺口说明不得把读到的字段也算进去（防「一律未知 + 一律出句」的假绿）。
     expect(read.gap, '③ 已读到的 GitHub 不进缺口说明').not.toContain('GitHub');
 
