@@ -435,6 +435,7 @@ function resolveQuoteDesc(rowEl, d) {
   const view = state.getActiveView && state.getActiveView();
   return {
     ...d,
+    text: rowEl?.matches('#chat > .row.ai') && document.documentElement.classList.contains('nf-hide-main-non-report') ? displayOutputText(d.text || '') : d.text,
     messageId: d.messageId || (rowEl && rowEl.dataset.msgId) || '',
     sessionId: d.sessionId || (view && view.sessionId) || '',
     attachments: (d && Array.isArray(d.attachments) && d.attachments.length) ? d.attachments : siblingMediaAttsOf(rowEl),
@@ -466,7 +467,7 @@ export function openQuoteMenuForRow(rowEl, x, y) {
     rowEl.contains(selection.getRangeAt(0).endContainer) ? selection.toString() : '';
   if (selected.trim()) return false; // 选区面归 Ask 按钮（本菜单不出；复制/引用不进选区）
   const items = [];
-  const body = String(d.text || '');
+  const body = String(resolveQuoteDesc(rowEl, d).text || '');
   if (body.trim()) {
     items.push({ label: t('messages.copy'), onClick: () => { navigator.clipboard?.writeText(body).catch(() => {}); } });
   }
