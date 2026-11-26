@@ -455,6 +455,7 @@ let activeTabId = null;
 // The boot archive can name a file that has not arrived over WS yet.
 let restoreActiveId = null;
 let restoringOpen = false;
+const closedLazyRequests = new Set();
 const scrollKeyPrefix = `canvas_scroll:${location.origin}:`;
 
 function pruneScrollRecords(archive) {
@@ -1476,6 +1477,7 @@ function teardownTab(id, opts = {}) {
   if (!entry) return null;
   clearTimeout(entry._autoRefreshTimer);  // 迟滞引擎布防中的定时器随页签退场
   entry._flushReadingPosition?.();
+  if (entry._lazyState === 'loading' && entry.absPath) closedLazyRequests.add(entry.absPath);
   disposeTabEditor(entry);
   document.dispatchEvent(new CustomEvent('canvas-tab-closed', { detail: { id } }));
   entry.paneEl.remove();
@@ -2289,6 +2291,7 @@ export async function openWorkspaceItem(item) {
   // Pop 卡 / 引用跳转等显式打开无标记，语义不变。骨架错误腿（下方 error
   // 分支）同受此闸：恢复一个「文件不可读」骨架也是复活。
   const viaRestore = requestedFilePaths.delete(absPath) || requestedFilePaths.delete(item.path);
+  if (viaRestore && closedLazyRequests.delete(absPath || item.path)) return;
 
   // BEGIN BROWSER TAKEOVER VIEWER GLUE
   if (itemType === 'browser-takeover') {

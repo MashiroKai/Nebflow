@@ -71,7 +71,7 @@ test.afterAll(async () => { await new Promise((r) => server.close(r)); });
  * （测内可变，模拟服务端 merge 演进）；getDelayMs 给 GET 加延迟（钉「先恢复、
  * 后到墓碑」的清扫时序）；putBodies 捕获全部 PUT 载荷。
  */
-async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, lsSeed = null, instrumentResize = false, viewport = { width: 1440, height: 960 } } = {}) {
+async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, lsSeed = null, instrumentResize = false, viewport = { width: 1440, height: 960 }, readDelayMs = 0 } = {}) {
   const ctx = await browser.newContext({ viewport });
   await ctx.addInitScript(({ seed }) => {
     localStorage.setItem('nebflow_token', 't'); localStorage.setItem('neblink_token', 't');
@@ -123,13 +123,13 @@ async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, ls
       if (m.type === 'getHistory') ws.send(JSON.stringify({ type: 'historyPage', sessionId: m.sessionId, messages: [], hasMore: false, offset: 0 }));
       if (m.type === 'pop.readFile' && files[m.path] !== undefined) {
         const f = files[m.path];
-        ws.send(JSON.stringify({
+        setTimeout(() => ws.send(JSON.stringify({
           type: 'fileContent', path: m.path, absPath: m.path,
           ...(f.error ? { error: f.error } : {}),
           ...(f.content !== undefined ? { content: f.content } : {}),
           itemType: f.itemType || 'markdown', fileName: m.path.split('/').pop(),
           size: f.size ?? (f.content ? f.content.length : 0),
-        }));
+        })), readDelayMs);
       }
     });
     ws.send(JSON.stringify({ type: 'configData', configured: true, onboarding: 'done', models: [], defaults: {} }));
@@ -217,6 +217,18 @@ test('closing immediately flushes the reading position by file path', async ({ b
     (await import('/js/canvas.js')).closeTab(id);
   }, { id: KEEPER_ID });
   expect(await page.evaluate(path => JSON.parse(localStorage.getItem(`canvas_scroll_path:${location.origin}:${path}`) || 'null')?.top, KEEPER)).toBe(600);
+  await ctx.close();
+});
+
+test('late lazy response cannot reopen a closed tab', async ({ browser }) => {
+  const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)], activeTabId: KEEPER_ID };
+  const { ctx, page, wsFrames } = await bootPage(browser, { lsSeed: archive, serverArchive: archive, readDelayMs: 1500, files: { [KEEPER]: { content: MD(30) }, [CLOSED]: { content: MD(30) } } });
+  await expect(page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`)).toBeVisible();
+  await page.evaluate(async id => (await import('/js/canvas.js')).setActiveTab(id), CLOSED_ID);
+  await expect.poll(() => wsFrames.filter(m => m.type === 'pop.readFile' && m.path === CLOSED).length).toBe(1);
+  await page.evaluate(async id => (await import('/js/canvas.js')).closeTab(id), CLOSED_ID);
+  await page.waitForTimeout(2000);
+  await expect(page.locator(paneSel(CLOSED_ID))).toHaveCount(0);
   await ctx.close();
 });
 
