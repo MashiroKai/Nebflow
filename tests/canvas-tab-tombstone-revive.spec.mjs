@@ -164,6 +164,17 @@ test('progressive restore reads only active file and indexes background', async 
   await ctx.close();
 });
 
+test('progressive switch loads previously indexed document exactly once', async ({ browser }) => {
+  const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)], activeTabId: KEEPER_ID };
+  const { ctx, page, wsFrames } = await bootPage(browser, { lsSeed: archive, serverArchive: archive, files: { [KEEPER]: { content: MD(30) }, [CLOSED]: { content: MD(30) } } });
+  await expect(page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`)).toBeVisible();
+  expect(wsFrames.filter(m => m.type === 'pop.readFile' && m.path === CLOSED)).toHaveLength(0);
+  await page.evaluate(async id => (await import('/js/canvas.js')).setActiveTab(id), CLOSED_ID);
+  await expect(page.locator(`${paneSel(CLOSED_ID)} .canvas-md-scroll`)).toBeVisible();
+  expect(wsFrames.filter(m => m.type === 'pop.readFile' && m.path === CLOSED)).toHaveLength(1);
+  await ctx.close();
+});
+
 test('local async file restore selects archived active tab, not last response', async ({ browser }) => {
   const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)], activeTabId: KEEPER_ID };
   const { ctx, page } = await bootPage(browser, { lsSeed: archive, serverArchive: null, files: { [KEEPER]: { content: MD(5) }, [CLOSED]: { content: MD(5) } } });
