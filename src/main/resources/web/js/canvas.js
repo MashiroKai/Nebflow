@@ -14,6 +14,7 @@
 // JS sets a CSS custom property (--canvas-width) and toggles body.canvas-open;
 // CSS handles all transitions via flex-basis.
 
+import { requestFile, closeFileReadTab, hasPopFileRead } from './fileReadFlight.js';
 import { EVENTS } from './events.js';
 import { key } from './branding.js';
 import { t } from './i18n.js';
@@ -455,7 +456,6 @@ let activeTabId = null;
 // The boot archive can name a file that has not arrived over WS yet.
 let restoreActiveId = null;
 let restoringOpen = false;
-const closedLazyRequests = new Set();
 const scrollKeyPrefix = `canvas_scroll:${location.origin}:`;
 
 function pruneScrollRecords(archive) {
@@ -1438,6 +1438,10 @@ export function openTab(id, title, opts = {}) {
     previewTabs.set(previewKey, id);
   }
 
+  if (!indexOnly && !noRevive && opts.absPath && hasPopFileRead(opts.absPath)) {
+    entry._lazyState = 'loading';
+    sendFileRestoreRequests([entry]);
+  }
   if (indexOnly) {
     // Index shells are created without activating or requesting content.
   } else if (noRevive && restoreActiveId) {
@@ -1477,7 +1481,7 @@ function teardownTab(id, opts = {}) {
   if (!entry) return null;
   clearTimeout(entry._autoRefreshTimer);  // 迟滞引擎布防中的定时器随页签退场
   entry._flushReadingPosition?.();
-  if (entry._lazyState === 'loading' && entry.absPath) closedLazyRequests.add(entry.absPath);
+  closeFileReadTab(id);
   disposeTabEditor(entry);
   document.dispatchEvent(new CustomEvent('canvas-tab-closed', { detail: { id } }));
   entry.paneEl.remove();
@@ -2290,8 +2294,7 @@ export async function openWorkspaceItem(item) {
   // 消费。恢复腿 ⇒ noRevive：命中生效墓碑拒开、不落重开账。explorer 双击 /
   // Pop 卡 / 引用跳转等显式打开无标记，语义不变。骨架错误腿（下方 error
   // 分支）同受此闸：恢复一个「文件不可读」骨架也是复活。
-  const viaRestore = requestedFilePaths.delete(absPath) || requestedFilePaths.delete(item.path);
-  if (viaRestore && closedLazyRequests.delete(absPath || item.path)) return;
+  const viaRestore = item.viaRestore || requestedFilePaths.delete(absPath) || requestedFilePaths.delete(item.path);
 
   // BEGIN BROWSER TAKEOVER VIEWER GLUE
   if (itemType === 'browser-takeover') {
@@ -6641,7 +6644,7 @@ function sendFileRestoreRequests(fileTabs) {
   // 自动加载（作者报障「老是会加载我已经关闭的」），拒开闸在下游兜底，
   // 这里把浪费的取数与瞬时加载一起掐掉。
   const fresh = fileTabs.filter((t) => (
-    !requestedFilePaths.has(t.absPath) && (!tabs.has(`file:${t.absPath}`) || tabs.get(`file:${t.absPath}`)._lazyState === 'loading') &&
+    (!tabs.has(`file:${t.absPath}`) || tabs.get(`file:${t.absPath}`)._lazyState === 'loading') &&
     !tombstoneGateActive(`file:${t.absPath}`)
   ));
   if (fresh.length === 0) return;
@@ -6655,7 +6658,15 @@ function sendFileRestoreRequests(fileTabs) {
         window.dispatchEvent(new CustomEvent('explorer-preload-pinned', {
           detail: { path: tab.absPath, pinned: tab.pinned !== false }
         }));
-        sendWs({ type: 'pop.readFile', path: tab.absPath, sessionId: undefined });
+        const managed = requestFile('pop.readFile', {}, tab.absPath, tab.id, (msg) => {
+          requestedFilePaths.delete(tab.absPath);
+          void openWorkspaceItem({ id: tab.id, title: msg.fileName || tab.title, itemType: msg.itemType || 'code',
+            content: msg.content || '', absPath: msg.absPath || tab.absPath, path: msg.path,
+            size: msg.size, stream: msg.stream, mtimeMs: msg.mtimeMs, error: msg.error,
+            pinned: tab.pinned !== false, viaRestore: true, background: true });
+        }, (requestId) => sendWs({ type: 'pop.readFile', path: tab.absPath, sessionId: undefined,
+          ...(requestId ? { requestId } : {}) }));
+        if (managed) requestedFilePaths.delete(tab.absPath);
       });
       console.log('[restoreTabs] sent readFile for', fresh.length, 'file tabs');
     };

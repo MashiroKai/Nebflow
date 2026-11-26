@@ -6,6 +6,7 @@
 // The header folder button opens the unified directory picker
 // (workspacePicker.js) to set the tree root.
 
+import { requestFile, deliverFileRead } from './fileReadFlight.js';
 import state from './state.js';
 import { key } from './branding.js';
 import { sendWs, onMessage, onReconnect } from './ws.js';
@@ -1720,10 +1721,13 @@ function openFile(path, fileName, pinned = false) {
     }
     // Request file content — response arrives as 'fileContent' WS message,
     // which triggers 'workspace-open-item' event that canvas.js listens for.
-    sendWs({
-      type: 'readFile', sessionId: state.activeSessionId, path, rootPath: explorerRoot,
-      ...(remote ? { device: explorerRootDevice } : {}),
-    });
+    const ident = { sessionId: state.activeSessionId, rootPath: explorerRoot, device: explorerRootDevice };
+    requestFile('readFile', ident, path, tabId, (msg) => {
+      handleFileContent(msg);
+    }, (requestId) => sendWs({
+      type: 'readFile', sessionId: ident.sessionId, path, rootPath: ident.rootPath,
+      ...(remote ? { device: ident.device } : {}), ...(requestId ? { requestId } : {}),
+    }));
     // Store pinned flag for the fileContent handler
     pendingPinned.set(path, pinned);
   });
@@ -1883,6 +1887,11 @@ onMessage('dirListing', (msg) => {
 });
 
 onMessage('fileContent', (msg) => {
+  if (msg.requestId && deliverFileRead(msg)) return;
+  handleFileContent(msg);
+});
+
+function handleFileContent(msg) {
   // #303 internal drag: a drop-triggered readFile is answered here — hand the
   // content to the input-bar attachment pipeline instead of opening a tab.
   // One-shot guard: input.js sets the window flag before sending readFile and
@@ -1996,7 +2005,7 @@ onMessage('fileContent', (msg) => {
     mtimeMs: msg.mtimeMs || 0,
   };
   window.dispatchEvent(new CustomEvent('workspace-open-item', { detail: item }));
-});
+}
 
 // ── Public Init ────────────────────────────────────────────────────────
 

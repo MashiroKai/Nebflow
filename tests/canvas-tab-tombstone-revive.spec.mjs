@@ -125,7 +125,7 @@ async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, ls
       if (m.type === 'pop.readFile' && files[m.path] !== undefined) {
         const f = files[m.path];
         const respond = () => ws.send(JSON.stringify({
-          type: 'fileContent', path: m.path, absPath: m.path,
+          type: 'fileContent', path: m.path, absPath: m.path, ...(m.requestId ? { requestId: m.requestId } : {}),
           ...(f.error ? { error: f.error } : {}),
           ...(f.content !== undefined ? { content: f.content } : {}),
           itemType: f.itemType || 'markdown', fileName: m.path.split('/').pop(),
