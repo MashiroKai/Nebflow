@@ -122,7 +122,8 @@ async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, ls
       let m; try { m = JSON.parse(raw); } catch { return; }
       wsFrames.push(m);
       if (m.type === 'getHistory') ws.send(JSON.stringify({ type: 'historyPage', sessionId: m.sessionId, messages: [], hasMore: false, offset: 0 }));
-      if (m.type === 'pop.readFile' && files[m.path] !== undefined) {
+      if (m.type === 'listDir') ws.send(JSON.stringify({ type: 'dirListing', path: m.path, entries: [{ name: '/tmp/tomb/已关闭报告.md', type: 'file' }] }));
+      if ((m.type === 'pop.readFile' || m.type === 'readFile') && files[m.path] !== undefined) {
         const f = files[m.path];
         const respond = () => ws.send(JSON.stringify({
           type: 'fileContent', path: m.path, absPath: m.path, ...(m.requestId ? { requestId: m.requestId } : {}),
@@ -220,6 +221,51 @@ test('closing immediately flushes the reading position by file path', async ({ b
     (await import('/js/canvas.js')).closeTab(id);
   }, { id: KEEPER_ID });
   expect(await page.evaluate(path => JSON.parse(localStorage.getItem(`canvas_scroll_path:${location.origin}:${path}`) || 'null')?.top, KEEPER)).toBe(600);
+  await ctx.close();
+});
+
+test('file read flights merge, detach and route out-of-order identities', async ({ browser }) => {
+  const { ctx, page } = await bootPage(browser, { serverArchive: null });
+  const result = await page.evaluate(async () => {
+    const { requestFile, closeFileReadTab, deliverFileRead } = await import('/js/fileReadFlight.js');
+    const sent = [], received = [];
+    const add = (root, tab) => requestFile('readFile', { sessionId: 's', rootPath: root }, '/tmp/a', tab,
+      msg => received.push([tab, msg.content]), id => sent.push(id));
+    add('/root-a', 'one'); add('/root-a', 'two'); add('/root-b', 'three');
+    closeFileReadTab('one');
+    deliverFileRead({ requestId: sent[1], content: 'B' });
+    deliverFileRead({ requestId: sent[0], content: 'A' });
+    return { sent: sent.length, received };
+  });
+  expect(result).toEqual({ sent: 2, received: [['three', 'B'], ['two', 'A']] });
+  await ctx.close();
+});
+
+test('closed lazy shell and explorer reopen use distinct flights', async ({ browser }) => {
+  const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)], activeTabId: KEEPER_ID };
+  const { ctx, page, wsFrames, releases } = await bootPage(browser, { lsSeed: archive, serverArchive: archive, controlledPath: CLOSED, files: { [KEEPER]: { content: MD(100) }, [CLOSED]: { content: MD(400) } } });
+  await expect(page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`)).toBeVisible();
+  await page.evaluate(async id => (await import('/js/canvas.js')).setActiveTab(id), CLOSED_ID);
+  await expect.poll(() => releases.length).toBe(1);
+  await page.evaluate(async ({id, path}) => {
+    (await import('/js/canvas.js')).closeTab(id);
+    localStorage.setItem(`canvas_scroll_path:${location.origin}:${path}`, JSON.stringify({top: 600}));
+    (await import('/js/explorer.js')).openExplorerAt('/tmp/tomb');
+  }, {id: CLOSED_ID, path: CLOSED});
+  const row = page.locator(`.explorer-file[data-path="${CLOSED}"]`);
+  await expect(row).toBeAttached();
+  await row.dispatchEvent('click');
+  await expect.poll(() => releases.length).toBe(2);
+  expect(wsFrames.filter(m => m.type === 'pop.readFile' && m.path === CLOSED)).toHaveLength(1);
+  expect(wsFrames.filter(m => m.type === 'readFile' && m.path === CLOSED)).toHaveLength(1);
+  releases[0]();
+  await page.waitForTimeout(200);
+  await expect(page.locator(paneSel(CLOSED_ID))).toHaveCount(0);
+  releases[1]();
+  const scroll = page.locator(`${paneSel(CLOSED_ID)} .canvas-md-scroll`);
+  await expect(scroll).toBeVisible();
+  await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(500);
+  await expect(page.locator(paneSel(CLOSED_ID))).toHaveCount(1);
   await ctx.close();
 });
 
