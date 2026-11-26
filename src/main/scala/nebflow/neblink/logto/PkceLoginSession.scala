@@ -26,8 +26,9 @@ final class PkceLoginSession private (
    * Begin a login attempt: fresh verifier/state, status=pending. Any
    * previous attempt (or sticky result) is replaced.
    */
-  def start(verifier: String, state: String): IO[Unit] =
-    startAt(verifier, state, System.currentTimeMillis())
+  def start(verifier: String, state: String, returnTo: Option[String] = None): IO[Unit] =
+    inFlight.set(Some(InFlight(verifier, state, System.currentTimeMillis(), returnTo))) *>
+      status.set(Status.Pending)
 
   /** Test seam: start with an explicit creation timestamp (expiry tests). */
   private[neblink] def startAt(verifier: String, state: String, createdAt: Long): IO[Unit] =
@@ -39,10 +40,12 @@ final class PkceLoginSession private (
    * the verifier only on an exact match of a non-expired attempt; anything
    * else flips the status to error and returns None.
    */
-  def take(state: String): IO[Option[String]] =
+  def take(state: String): IO[Option[String]] = takeFlight(state).map(_.map(_.verifier))
+
+  def takeFlight(state: String): IO[Option[InFlight]] =
     inFlight.getAndSet(None).flatMap {
       case Some(f) if f.state == state && !expired(f) =>
-        IO.pure(Some(f.verifier))
+        IO.pure(Some(f))
       case Some(_) =>
         status.set(Status.of(CredentialFailure.CallbackStateInvalid)).as(None)
       case None =>
@@ -117,7 +120,7 @@ object PkceLoginSession:
 
   private val logger = nebflow.shared.NebflowLogger.forName("nebflow.neblink.pkce")
 
-  final case class InFlight(verifier: String, state: String, createdAt: Long)
+  final case class InFlight(verifier: String, state: String, createdAt: Long, returnTo: Option[String] = None)
 
   sealed trait Status:
     def name: String
