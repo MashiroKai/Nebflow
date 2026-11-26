@@ -47,9 +47,9 @@ for (const [index, b] of baseline.entries()) if (!seen.has(index)) errors.push(`
 // 文件树搜索内联造型为已知旧账：逐行精确定位，改变或移动都需要重新裁定。
 const explorerLines = read('js/explorer.js').split('\n');
 for (const [line, value] of [
-  [1063, "  input.setAttribute('style', 'flex:1 1 auto;min-width:0;padding:var(--ds-space-1) var(--ds-space-2);border-radius:var(--ds-radius-input);'"],
-  [1064, "    + 'border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);'"],
-  [1065, "    + 'color:inherit;font:var(--ds-fs-hint)/1.4 inherit;');"],
+  [1064, "  input.setAttribute('style', 'flex:1 1 auto;min-width:0;padding:var(--ds-space-1) var(--ds-space-2);border-radius:var(--ds-radius-input);'"],
+  [1065, "    + 'border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);'"],
+  [1066, "    + 'color:inherit;font:var(--ds-fs-hint)/1.4 inherit;');"],
 ]) if (explorerLines[line - 1] !== value) errors.push(`js/explorer.js:${line}: 文件树搜索旧账发生改动或移动`);
 // 已知装配点不得注入顶部内联造型；不声称可静态证明任意跨模块 DOM 写入。
 for (const [file, start, end] of [
