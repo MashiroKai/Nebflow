@@ -71,7 +71,7 @@ test.afterAll(async () => { await new Promise((r) => server.close(r)); });
  * （测内可变，模拟服务端 merge 演进）；getDelayMs 给 GET 加延迟（钉「先恢复、
  * 后到墓碑」的清扫时序）；putBodies 捕获全部 PUT 载荷。
  */
-async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, lsSeed = null } = {}) {
+async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, lsSeed = null, instrumentResize = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 960 } });
   await ctx.addInitScript(({ seed }) => {
     localStorage.setItem('nebflow_token', 't'); localStorage.setItem('neblink_token', 't');
@@ -84,6 +84,17 @@ async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, ls
       sessionStorage.setItem('test-seeded', '1');
     }
   }, { seed: lsSeed });
+  if (instrumentResize) await ctx.addInitScript(() => {
+    const Native = window.ResizeObserver;
+    window.__scrollObservers = [];
+    window.ResizeObserver = class extends Native {
+      observe(el, options) {
+        if (el.classList?.contains('canvas-md-scroll')) window.__scrollObservers.push(this);
+        return super.observe(el, options);
+      }
+      disconnect() { this.disconnected = true; return super.disconnect(); }
+    };
+  });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e).slice(0, 300)));
@@ -219,13 +230,13 @@ test('user scroll intent cancels pending layout restore', async ({ browser }) =>
 
 test('reading-position observer disconnects after timeout', async ({ browser }) => {
   const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER)], activeTabId: KEEPER_ID };
-  const { ctx, page } = await bootPage(browser, { serverArchive: archive, lsSeed: archive, files: { [KEEPER]: { content: MD(400) } } });
+  const { ctx, page } = await bootPage(browser, { serverArchive: archive, lsSeed: archive, instrumentResize: true, files: { [KEEPER]: { content: MD(400) } } });
   await page.evaluate(id => localStorage.setItem(`canvas_scroll:${location.origin}:${id}`, JSON.stringify({ top: 600 })), KEEPER_ID);
   await page.reload();
   const scroller = page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`);
   await expect(scroller).toBeVisible({ timeout: 15000 });
   await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeGreaterThan(500);
-  await page.waitForTimeout(2200);
+  await expect.poll(() => page.evaluate(() => window.__scrollObservers.some(o => o.disconnected === true)), { timeout: 5000 }).toBe(true);
   await scroller.evaluate(el => { el.scrollTop = 200; el.firstElementChild.style.paddingBottom = '200px'; });
   await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBe(200);
   await ctx.close();

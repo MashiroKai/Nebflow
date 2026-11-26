@@ -475,18 +475,37 @@ function attachReadingPosition(entry) {
   let position = null;
   try { position = JSON.parse(localStorage.getItem(storageKey) || 'null'); } catch { /* invalid record */ }
   if (position && Number.isFinite(position.top)) {
+    let stopped = false;
+    let expectedTop = scroller.scrollTop;
     const restore = () => {
-      if (!pane.classList.contains('active')) return;
+      if (stopped || !pane.classList.contains('active')) return;
       scroller.scrollTop = Math.max(0, position.top);
-      pane._mdScrollPos = scroller.scrollTop;
-      pane._nfTxtScrollPos = scroller.scrollTop;
+      expectedTop = scroller.scrollTop;
+      pane._mdScrollPos = expectedTop;
+      pane._nfTxtScrollPos = expectedTop;
     };
     const observer = new ResizeObserver(restore);
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      observer.disconnect();
+      scroller.removeEventListener('scroll', onScroll);
+      scroller.removeEventListener('wheel', stop);
+      scroller.removeEventListener('touchstart', stop);
+      scroller.removeEventListener('pointerdown', stop);
+      document.removeEventListener('keydown', onKey);
+    };
+    const onScroll = () => { if (Math.abs(scroller.scrollTop - expectedTop) > 1) stop(); };
+    const onKey = (e) => {
+      if (pane.classList.contains('active') && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) stop();
+    };
     observer.observe(scroller);
     if (scroller.firstElementChild) observer.observe(scroller.firstElementChild);
-    const stop = () => observer.disconnect();
-    scroller.addEventListener('wheel', stop, { once: true, passive: true });
-    scroller.addEventListener('touchstart', stop, { once: true, passive: true });
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    scroller.addEventListener('wheel', stop, { passive: true });
+    scroller.addEventListener('touchstart', stop, { passive: true });
+    scroller.addEventListener('pointerdown', stop, { passive: true });
+    document.addEventListener('keydown', onKey);
     setTimeout(stop, 2000);
     requestAnimationFrame(restore);
   }
