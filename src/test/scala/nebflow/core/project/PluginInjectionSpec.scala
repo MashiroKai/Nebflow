@@ -68,7 +68,8 @@ class PluginInjectionSpec extends CatsEffectSuite:
 
   private def writeEnginePlugin(name: String): Unit =
     val dir = tempRoot / "plugins" / name
-    os.makeDir.all(dir)
+    os.makeDir.all(dir / "skills" / "fixture")
+    os.write.over(dir / "skills" / "fixture" / "SKILL.md", "---\nname: fixture\ndescription: test fixture\n---\nfixture")
     os.write.over(dir / "plugin.json", os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / name / "plugin.json"))
     os.write.over(dir / "Plugin.md", s"# $name")
 
@@ -118,6 +119,30 @@ class PluginInjectionSpec extends CatsEffectSuite:
       assert(defs.find(_.name == "browser-use").get.mcpServers.isEmpty)
       val both = mixed.toOption.get.mcpPlugins.head
       assert(both.mcpServers.nonEmpty && both.engineTools.nonEmpty)
+  }
+
+  test("malformed engine-only manifest is rejected without throwing or granting") {
+    setPluginsEnabled(true)
+    writeEnginePlugin("browser-use")
+    os.write.over(tempRoot / "plugins" / "browser-use" / "plugin.json", """{"name":"browser-use","extensions":{"org.nebflow/engine-tools":["browser_open"]}}""")
+    for
+      result <- PluginInjection.resolvePreparation(List("browser-use")).attempt
+      scanned <- nebflow.core.plugin.PluginRegistry.listWithRejected()
+    yield
+      assert(result.isRight, s"resolution must return an error, not throw: $result")
+      assert(result.toOption.get.isLeft, s"invalid manifest must not grant: $result")
+      assert(scanned._2.exists(_._1.contains("browser-use")), s"missing rejected manifest: ${scanned._2}")
+  }
+
+  test("blocked engine-only package cannot be resolved or granted") {
+    setPluginsEnabled(true)
+    writeEnginePlugin("browser-use")
+    for
+      _ <- nebflow.core.plugin.PluginBlockPolicy.block("browser-use", "untrusted fixture", "spec")
+      result <- PluginInjection.resolvePreparation(List("browser-use")).attempt
+    yield
+      assert(result.isRight)
+      assert(result.toOption.get.left.toOption.exists(_.contains("PLUGIN_BLOCKED")))
   }
 
   test("engine-only packages remain subject to selection, parsing and switches") {

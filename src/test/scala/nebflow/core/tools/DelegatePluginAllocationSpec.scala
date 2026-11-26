@@ -394,7 +394,8 @@ class DelegatePluginAllocationSpec extends CatsEffectSuite:
 
   test("kernel spawn advertises every allocated browser engine verb to its worker") {
     val dir = tempRoot / "plugins" / "browser-use"
-    os.makeDir.all(dir)
+    os.makeDir.all(dir / "skills" / "fixture")
+    os.write.over(dir / "skills" / "fixture" / "SKILL.md", "---\nname: fixture\ndescription: test fixture\n---\nfixture")
     os.write.over(dir / "plugin.json", os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "browser-use" / "plugin.json"))
     os.write.over(dir / "Plugin.md", "# browser-use")
     val capture = TrieMap[String, LlmRequest]()

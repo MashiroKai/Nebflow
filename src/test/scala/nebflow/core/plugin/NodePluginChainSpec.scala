@@ -357,7 +357,8 @@ class NodePluginChainSpec extends CatsEffectSuite:
 
   test("project node with declared browser-use exposes engine verbs to its spawned worker") {
     val dir = tempRoot / "plugins" / "browser-use"
-    os.makeDir.all(dir)
+    os.makeDir.all(dir / "skills" / "fixture")
+    os.write.over(dir / "skills" / "fixture" / "SKILL.md", "---\nname: fixture\ndescription: test fixture\n---\nfixture")
     os.write.over(dir / "plugin.json", os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "browser-use" / "plugin.json"))
     os.write.over(dir / "Plugin.md", "# browser-use")
     val capture = TrieMap[String, LlmRequest]()
@@ -367,9 +368,10 @@ class NodePluginChainSpec extends CatsEffectSuite:
     val verbs = Set("browser_open", "browser_snapshot", "browser_click", "browser_fill", "browser_wait", "browser_screenshot", "browser_download", "browser_state", "browser_close")
     (for
       res <- mkResources(system, tempRoot, new RecordingLlm(capture))
-      _ <- mountProject("plc-browser-engine", ws, system, res)
+      rt <- mountProject("plc-browser-engine", ws, system, res)
       ctx = mkCtx(res, system, ws.toString)
       created <- nodeEdit(nodeInput("plc-browser-engine", "browser-node",
+        "description" -> Json.fromString("browser engine test"),
         "task" -> Json.fromString("browse the site"),
         "out" -> Json.fromString("Nebula"),
         "plugins" -> Json.arr(Json.fromString("browser-use"))), ctx)
@@ -378,6 +380,52 @@ class NodePluginChainSpec extends CatsEffectSuite:
       req = capture.values.head
       visible = req.tools.getOrElse(Nil).map(_.name).mkString(" ") + req.requestOnlyContext.map(_.textContent).mkString(" ")
       _ = assert(verbs.forall(visible.contains), s"worker missing ${verbs.filterNot(visible.contains)}")
+      sid = req.sessionId
+      _ <- waitUntil(30.seconds)(rt.store.snapshot.map(_.nodes.values.exists(n => n.name == "browser-node" && n.status == NodeLifecycle.Completed)))
+      _ <- waitUntil(30.seconds)(res.agentRegistry.get.map(!_.contains(sid)))
+      resumed <- rt.engine.hardResumeNode(sid)
+      _ = assertEquals(resumed, None, "terminal session cannot be recovered through the product entry")
+      _ = assert(nebflow.core.plugin.PluginRegistry.engineGrantFor(List("plugin_browser-use_engine")).contains("browser_open"), "old ID remains a static mapping")
+    yield ()).guarantee(system.stopAll.handleErrorWith(_ => IO.unit))
+  }
+
+  // Engine grant IDs remain statically resolvable after termination: the live actor's
+  // AgentDef, not revocation of the ID, is the authority boundary.
+  test("cancelling a browser worker removes its live session and cleans up its MCP peer") {
+    val dir = tempRoot / "plugins" / "browser-use"
+    os.makeDir.all(dir / "skills" / "fixture")
+    os.write.over(dir / "skills" / "fixture" / "SKILL.md", "---\nname: fixture\ndescription: test fixture\n---\nfixture")
+    os.write.over(dir / "plugin.json", os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "browser-use" / "plugin.json"))
+    os.write.over(dir / "Plugin.md", "# browser-use")
+    val capture = TrieMap[String, LlmRequest]()
+    val hanging = new LlmHandle[IO]:
+      def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new RuntimeException("unexpected send"))
+      def sendStream(req: LlmRequest, onAttempt: Option[nebflow.shared.FallbackAttempt => IO[Unit]]) =
+        Stream.eval(IO(capture.update(req.sessionId, req))).drain ++ Stream.never[IO]
+    val ws = tempRoot / "ws-browser-cancel"
+    os.makeDir.all(ws)
+    val system = ActorSystem(s"browser-cancel-${scala.util.Random.nextInt(100000)}")
+    (for
+      res <- mkResources(system, tempRoot, hanging)
+      rt <- mountProject("plc-browser-cancel", ws, system, res)
+      ctx = mkCtx(res, system, ws.toString)
+      created <- nodeEdit(nodeInput("plc-browser-cancel", "browser-cancel-node",
+        "description" -> Json.fromString("browser cancellation"),
+        "task" -> Json.fromString("browse the site"),
+        "out" -> Json.fromString("Nebula"),
+        "plugins" -> Json.arr(Json.fromString("browser-use"), Json.fromString("echo-mcp"))), ctx)
+      _ = assert(created.isRight, s"node creation failed: $created")
+      _ <- waitUntil(30.seconds)(IO(capture.nonEmpty))
+      sid = capture.values.head.sessionId
+      snapshot <- rt.store.snapshot
+      node = snapshot.nodes.values.find(_.name == "browser-cancel-node").get
+      _ <- waitUntil(30.seconds)(res.pluginMcp.runningServers.map(_.contains("plugin_echo-mcp_srv")))
+      _ <- rt.engine.cancelNodeById(node.id)
+      _ <- waitUntil(30.seconds)(res.agentRegistry.get.map(!_.contains(sid)))
+      _ <- waitUntil(30.seconds)(res.pluginMcp.runningServers.map(!_.contains("plugin_echo-mcp_srv")))
+      resumed <- rt.engine.hardResumeNode(sid)
+      _ = assertEquals(resumed, None, "cancelled session cannot be recovered through the product entry")
+      _ = assert(PluginRegistry.engineGrantFor(List("plugin_browser-use_engine")).contains("browser_open"))
     yield ()).guarantee(system.stopAll.handleErrorWith(_ => IO.unit))
   }
 

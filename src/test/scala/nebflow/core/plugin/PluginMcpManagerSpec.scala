@@ -112,6 +112,28 @@ class PluginMcpManagerSpec extends CatsEffectSuite:
   private val goodPlugin = mkPlugin("echo-plugin", "srv", pythonCmd, List(serverFile.toString))
   private val badPlugin = mkPlugin("bad-plugin", "srv", "/nonexistent-binary-xyz", Nil)
 
+  // Engine IDs are static labels, not revocable manager handles: session lifetime is the
+  // authority boundary. Releasing an engine-only session must not interrupt later MCP cleanup.
+  test("engine-only release is a no-op and does not prevent later MCP cleanup") {
+    val engine = goodPlugin.copy(name = "browser-use", mcpServers = Map.empty, engineTools = List("browser_open"))
+    for
+      mgr <- PluginMcpManager.create
+      granted <- mgr.acquire("engine-session", List(engine))
+      holdsDuring <- mgr.sessionHolds
+      runningDuring <- mgr.runningServers
+      _ <- mgr.acquire("mcp-session", List(goodPlugin))
+      _ <- List("engine-session", "mcp-session").traverse_(mgr.release)
+      holdsAfter <- mgr.sessionHolds
+      runningAfter <- mgr.runningServers
+    yield
+      assertEquals(granted.toOption.get.serverIds, List("plugin_browser-use_engine"))
+      assertEquals(holdsDuring, Map.empty[String, Set[String]])
+      assertEquals(runningDuring, Map.empty[String, Int])
+      assertEquals(holdsAfter, Map.empty[String, Set[String]])
+      assertEquals(runningAfter, Map.empty[String, Int])
+      assert(PluginRegistry.engineGrantFor(granted.toOption.get.serverIds).contains("browser_open"), "old ID is a static mapping, not a revocation token")
+  }
+
   test("engine-only and mixed packages return their distinct grant IDs and release cleanly") {
     val engine = goodPlugin.copy(name = "browser-use", mcpServers = Map.empty, engineTools = List("browser_open"))
     val mixed = goodPlugin.copy(engineTools = List("browser_open"))

@@ -264,6 +264,37 @@ class DelegateFlowHostsSpec extends CatsEffectSuite:
       _ <- DelegateFlowHosts.unmount(delegateId)
     yield ws / ".nebflow" / "flow-maps" / delegateId
 
+  test("declared browser engine grant reaches a real delegate-scope chain node") {
+    val ws = os.temp.dir(prefix = "dfh-engine-grant-", deleteOnExit = false)
+    val system = ActorSystem("dfh-engine-grant")
+    val dir = tempRoot / "plugins" / "browser-use"
+    os.makeDir.all(dir / "skills" / "fixture")
+    os.write.over(dir / "skills" / "fixture" / "SKILL.md", "---\nname: fixture\ndescription: test fixture\n---\nfixture")
+    os.write.over(dir / "plugin.json", os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "browser-use" / "plugin.json"))
+    os.write.over(dir / "Plugin.md", "# browser-use")
+    val captured = Ref.unsafe[IO, Option[LlmRequest]](None)
+    val llm = new LlmHandle[IO]:
+      def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new RuntimeException("unexpected send"))
+      def sendStream(req: LlmRequest, onAttempt: Option[nebflow.shared.FallbackAttempt => IO[Unit]]) =
+        Stream.eval(captured.set(Some(req))).drain ++ Stream(StreamChunk.TextDelta("done"), StreamChunk.Done(None, None))
+    val owner = "delegate-general-enginegrant"
+    val verbs = Set("browser_open", "browser_snapshot", "browser_click", "browser_fill", "browser_wait", "browser_screenshot", "browser_download", "browser_state", "browser_close")
+    (for
+      res <- mkResources(system, llm)
+      mounted <- mount(ws, owner, system, res)
+      host = mounted.getOrElse(fail("delegate host must mount"))
+      _ <- host.store.mutate(s => s.copy(nodes = s.nodes.updated("engine-node", NodeDef(
+        id = "engine-node", name = "engine-node", agent = "general", task = Some("browse site"),
+        plugins = List("browser-use"), out = List(OutEdge.root), createdAt = System.currentTimeMillis()
+      ))))
+      _ <- host.engine.startNode("engine-node")
+      _ <- waitUntil(30.seconds)(captured.get.map(_.nonEmpty))
+      req <- captured.get.map(_.get)
+      visible = req.tools.getOrElse(Nil).map(_.name).mkString(" ") + req.requestOnlyContext.map(_.textContent).mkString(" ")
+      _ = assert(verbs.forall(visible.contains), s"missing chain worker verbs: ${verbs.filterNot(visible.contains)}")
+    yield ()).guarantee(DelegateFlowHosts.unmount(owner) *> system.stopAll.handleErrorWith(_ => IO.unit) *> IO.blocking(os.remove.all(dir)))
+  }
+
   test("sweep reports claimed nodes separately from orphan scopes") {
     val ws = os.temp.dir(prefix = "nb-dfh-units-", deleteOnExit = false)
     val system = ActorSystem("dfh-units")
