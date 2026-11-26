@@ -1,0 +1,56 @@
+// Mobile workbench secondary-panel chrome and first-content clearance.
+import { readFileSync } from 'node:fs';
+import { loadPlaywright, launchBrowser, createSession, settle } from '../scripts/lib/visual-harness.mjs';
+const cases = {
+  projects: '.team-scroll', plugins: '#plugins-content', usage: '.ud-filters',
+  graph: '.wiki-canvas', reminder: '.reminder-panel-body', daemon: '.daemon-panel-body',
+  background: '.bg-section', settings: '#settings-content .set-card',
+  'settings-stt': '.set-row', 'settings-ttl': '.set-row', me: '.mf-me-avatar-frame',
+};
+const { mod } = loadPlaywright();
+const { browser } = await launchBrowser(mod);
+let failures = 0;
+for (const [id, selector] of Object.entries(cases)) {
+  const session = await createSession(browser, { width: 390, height: 844, colorScheme: 'light', clock: 1793940000000, apiStubs: { '/api/nf-authcheck': { status: 204 }, '/api/plugins': { body: { plugins: [], rejected: [] } }, '/api/neblink/status': { body: { loggedIn: true, device: { name: 'fixture' }, peers: [] } } } });
+  try {
+    await session.boot({ config: { llm: { providers: {} }, features: { friends: true } } });
+    await session.page.evaluate(async (pageId) => { const nav = await import('/js/mobile/navController.js'); nav.dockTo('workbench'); if (pageId.startsWith('settings-')) nav.pushPage('settings'); nav.pushPage(pageId); }, id);
+    await session.page.locator(`.mobile-page[data-page="${id}"].live`).waitFor({ state: 'visible', timeout: 10000 });
+    await settle(session.page, 500);
+    const result = await session.page.evaluate(({ pageId, contentSelector }) => {
+      const root = document.querySelector(`.mobile-page[data-page="${pageId}"].live`);
+      const back = root.querySelector('.mobile-back-btn');
+      const content = root.querySelector(contentSelector);
+      const capsule = root.querySelector('.mobile-panel-capsule');
+      if (!back || !content) return { clearance: false, chrome: false, reason: 'missing back or content' };
+      const c = content.getBoundingClientRect(), b = back.getBoundingClientRect();
+      const hit = document.elementFromPoint(c.left + c.width / 2, c.top + 1);
+      const clearance = c.width > 0 && c.height > 0 && c.top >= b.bottom && !!hit && (hit === content || content.contains(hit));
+      const p = capsule?.getBoundingClientRect();
+      return { clearance, chrome: !!p && p.width > 0 && p.left >= b.right && p.right <= innerWidth - 64, top: c.top, backBottom: b.bottom };
+    }, { pageId: id, contentSelector: selector });
+    for (const key of ['clearance', 'chrome']) { const pass = result[key]; console.log(`${pass ? 'PASS' : 'FAIL'} ${id} ${key} ${JSON.stringify(result)}`); if (!pass) failures++; }
+  } catch (error) { failures++; console.error(`FAIL ${id} setup ${error.message}`); }
+  finally { await session.close(); }
+}
+for (const inset of [47, 59]) {
+  const session = await createSession(browser, { width: 390, height: 844, apiStubs: { '/api/neblink/status': { body: { loggedIn: true, device: { name: 'fixture' }, peers: [] } } } });
+  try {
+    await session.page.route('**/*.css', async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const css = readFileSync(new URL(`../src/main/resources/web${path}`, import.meta.url), 'utf8');
+      await route.fulfill({ status: 200, contentType: 'text/css', body: css.replace(/env\(safe-area-inset-top(?:\s*,\s*[^)]*)?\)/g, `${inset}px`) });
+    });
+    await session.boot({ config: { llm: { providers: {} }, features: { friends: true } } });
+    await session.page.evaluate(async () => { (await import('/js/friendGroups.js')).openCreateGroupDialog(); });
+    await session.page.locator('#fm-group-create-overlay .fm-pick-back').waitFor({ state: 'visible' });
+    await settle(session.page, 300);
+    const top = await session.page.locator('#fm-group-create-overlay .fm-pick-back').evaluate((e) => e.getBoundingClientRect().top);
+    const pass = top >= inset;
+    console.log(`${pass ? 'PASS' : 'FAIL'} group safe ${inset}: back top ${top}`);
+    if (!pass) failures++;
+  } catch (error) { failures++; console.error(`FAIL group safe ${inset}: ${error.message}`); }
+  finally { await session.close(); }
+}
+await browser.close();
+if (failures) process.exitCode = 1;

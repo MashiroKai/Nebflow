@@ -3630,6 +3630,10 @@ body.mobile-layer .ask-dock.closed .ask-input {
 body.mobile-layer #fm-group-create-overlay .fm-pick-modal {
   padding-top: calc(var(--ds-space-2) + env(safe-area-inset-top, 0px));
 }
+/* The header is absolutely positioned: modal padding alone cannot move it. */
+body.mobile-layer #fm-group-create-overlay .fm-pick-header {
+  top: env(safe-area-inset-top, 0px);
+}
 body.mobile-layer .fm-pick-back,
 body.mobile-layer .fm-pick-fab {
   width: var(--mtap-lg, 48px);
