@@ -123,12 +123,12 @@
           "name": "print per-identity tool-face readings"
         },
         {
-          "path": "scripts/tests/check-ask-write-scope.test.mjs",
-          "name": "the ask face must not carry a direct write tool"
+          "path": "src/test/scala/nebflow/agent/AskStandaloneParitySpec.scala",
+          "name": "Write matches standalone"
         },
         {
           "path": "scripts/tests/check-ask-write-scope.test.mjs",
-          "name": "the shell leg must pass through the query-only validator"
+          "name": "Ask Bash diversion is detected"
         }
       ]
     },
@@ -144,15 +144,11 @@
       "tests": [
         {
           "path": "src/test/scala/nebflow/core/ask/AskWriteScopeSpec.scala",
-          "name": "F: the ask prompt derives the tool list from the registry and states both hard constraints"
+          "name": "F: handoff is optional and no obsolete Ask-only restriction is advertised"
         },
         {
-          "path": "scripts/tests/check-ask-write-scope.test.mjs",
-          "name": "the prompt must derive its tool list and state both hard constraints"
-        },
-        {
-          "path": "scripts/tests/check-ask-write-scope.test.mjs",
-          "name": "injection: restoring the string-equality verdict turns the gate red"
+          "path": "src/test/scala/nebflow/agent/AskStandaloneParitySpec.scala",
+          "name": "Write matches standalone"
         }
       ]
     }
