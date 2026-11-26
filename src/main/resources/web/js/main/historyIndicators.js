@@ -16,19 +16,24 @@ function ensureHistoryLoader(chat) {
 }
 
 export function showHistoryLoader() {
-  ensureHistoryLoader(activeView.dom.chat).style.visibility = 'visible';
+  const loader = ensureHistoryLoader(activeView.dom.chat);
+  loader.innerHTML = '<div class="history-spinner"></div><span>' + t('chat.loading') + '</span>';
+  loader.style.visibility = 'visible';
 }
 
 export function hideHistoryLoader() {
-  document.querySelectorAll('.history-loader').forEach(el => { el.style.visibility = 'hidden'; });
+  document.querySelectorAll('.history-loader').forEach(el => {
+    if (!el.querySelector('.history-end')) el.style.visibility = 'hidden';
+  });
 }
 
 export function showHistoryEnd() {
-  if (activeView.dom.chat.querySelector('.history-end')) return;
-  const end = document.createElement('div');
+  const loader = ensureHistoryLoader(activeView.dom.chat);
+  const end = document.createElement('span');
   end.className = 'history-end';
   end.textContent = t('chat.noMoreMessages');
-  activeView.dom.chat.prepend(end);
+  loader.replaceChildren(end);
+  loader.style.visibility = 'visible';
 }
 
 export function clearHistoryIndicators() {

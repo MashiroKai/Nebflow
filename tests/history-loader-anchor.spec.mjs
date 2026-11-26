@@ -21,10 +21,14 @@ try {
     const before = row.getBoundingClientRect().top;
     mod.showHistoryLoader(); const shown = row.getBoundingClientRect().top;
     mod.hideHistoryLoader(); const hidden = row.getBoundingClientRect().top;
-    return { before, shown, hidden };
+    mod.showHistoryEnd(); const ended = row.getBoundingClientRect().top;
+    mod.hideHistoryLoader(); const endVisible = getComputedStyle(c.querySelector('.history-end')).visibility;
+    return { before, shown, hidden, ended, endVisible };
   });
   console.log('loader anchor:', JSON.stringify(result));
   assert.ok(Math.abs(result.shown - result.before) <= 1, 'show shifts anchor');
   assert.ok(Math.abs(result.hidden - result.before) <= 1, 'hide shifts anchor');
+  assert.ok(Math.abs(result.ended - result.before) <= 1, 'history end shifts anchor');
+  assert.equal(result.endVisible, 'visible', 'history end remains visible after loader cleanup');
   console.log('PASS history loader does not shift anchor');
 } finally { await session.close(); await browser.close(); }
