@@ -1,8 +1,8 @@
 {
   "approved": true,
   "approvedBy": "作者",
-  "approvedAt": "2026-11-26T07:47:57+08:00",
-  "sourceCommit": "3cf3dac5c962eaaf3a584e9ba4d62ab6db0db3d7",
+  "approvedAt": "2026-11-26T20:10:00+08:00",
+  "sourceCommit": "0bfea9288c79d3872b18c213e3d9ff57423c1fcf",
   "panel": "mobile-settings",
   "viewportNA": {
     "width": 1280,
@@ -32,7 +32,7 @@
           "styles": {
             "backgroundColor": "rgb(245, 246, 248)",
             "color": "rgb(27, 30, 38)",
-            "padding": "72px 16px",
+            "padding": "16px 16px 72px",
             "border": "0px none rgb(27, 30, 38)"
           }
         },
@@ -132,7 +132,7 @@
           "styles": {
             "backgroundColor": "rgb(19, 22, 28)",
             "color": "rgb(232, 234, 237)",
-            "padding": "72px 16px",
+            "padding": "16px 16px 72px",
             "border": "0px none rgb(232, 234, 237)"
           }
         },
