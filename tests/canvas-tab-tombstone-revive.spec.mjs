@@ -220,6 +220,26 @@ test('closing immediately flushes the reading position by file path', async ({ b
   await ctx.close();
 });
 
+test('closing and immediately reopening an in-flight path converges without duplicate', async ({ browser }) => {
+  const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)], activeTabId: KEEPER_ID };
+  const files = { [KEEPER]: { content: MD(100) }, [CLOSED]: { content: MD(100) } };
+  const { ctx, page, wsFrames } = await bootPage(browser, { lsSeed: archive, serverArchive: archive, files, readDelayMs: 1000 });
+  await expect(page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`)).toBeVisible();
+  await page.evaluate(async id => (await import('/js/canvas.js')).setActiveTab(id), CLOSED_ID);
+  await expect.poll(() => wsFrames.filter(m => m.type === 'pop.readFile' && m.path === CLOSED).length).toBe(1);
+  await page.evaluate(async ({ id, path }) => {
+    const canvas = await import('/js/canvas.js');
+    canvas.closeTab(id);
+    await canvas.openWorkspaceItem({ id, itemType: 'markdown', title: '已关闭报告.md', absPath: path, content: '# new\n\n' + Array.from({length:100}, (_, i) => `L${i}: body`).join('\n'), pinned: true });
+  }, { id: CLOSED_ID, path: CLOSED });
+  const pane = page.locator(paneSel(CLOSED_ID));
+  await expect(pane.locator('.canvas-md-scroll')).toBeVisible();
+  await page.waitForTimeout(1500);
+  await expect(pane).toHaveCount(1);
+  await expect(pane.locator('.canvas-md-scroll')).toBeVisible();
+  await ctx.close();
+});
+
 test('late lazy response cannot reopen a closed tab', async ({ browser }) => {
   const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)], activeTabId: KEEPER_ID };
   const { ctx, page, wsFrames } = await bootPage(browser, { lsSeed: archive, serverArchive: archive, readDelayMs: 1500, files: { [KEEPER]: { content: MD(30) }, [CLOSED]: { content: MD(30) } } });
