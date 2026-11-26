@@ -67,5 +67,29 @@ for (const inset of [0, 47, 59]) {
   } catch (error) { failures++; console.error(`FAIL group safe ${inset}: ${error.message}`); }
   finally { await session.close(); }
 }
+for (const inset of [0, 47, 59]) {
+  const session = await createSession(browser, { width: 390, height: 844 });
+  try {
+    await session.page.route('**/*.css', async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const css = readFileSync(new URL(`../src/main/resources/web${path}`, import.meta.url), 'utf8');
+      await route.fulfill({ status: 200, contentType: 'text/css', body: css.replace(/env\(safe-area-inset-top(?:\s*,\s*[^)]*)?\)/g, `${inset}px`) });
+    });
+    await session.boot({ config: { llm: { providers: {} }, features: {} } });
+    await session.page.evaluate(async () => { (await import('/js/canvasFavoritesPage.js')).openFavoritesPage(); });
+    await session.page.locator('#canvas-fav-page .cfp-back').waitFor({ state: 'visible' });
+    await settle(session.page, 300);
+    const result = await session.page.evaluate((safe) => {
+      const root = document.querySelector('#canvas-fav-page');
+      const back = root.querySelector('.cfp-back').getBoundingClientRect();
+      const title = root.querySelector('.cfp-title').getBoundingClientRect();
+      const search = root.querySelector('.cfp-search').getBoundingClientRect();
+      const right = root.querySelector('.cfp-actions')?.getBoundingClientRect();
+      return { clearance: back.top >= safe && search.top >= back.bottom, chrome: !!right && title.left >= back.right && title.right <= right.left };
+    }, inset);
+    for (const key of ['clearance', 'chrome']) { console.log(`${result[key] ? 'PASS' : 'FAIL'} favorites safe=${inset} ${key}`); if (!result[key]) failures++; }
+  } catch (error) { failures++; console.error(`FAIL favorites safe=${inset}: ${error.message}`); }
+  finally { await session.close(); }
+}
 await browser.close();
 if (failures) process.exitCode = 1;
