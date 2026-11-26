@@ -57,4 +57,23 @@ try {
   assert.ok(Math.abs(result.after-result.top)<=1,'async growth shifts anchor');
   assert.ok(Math.abs(result.afterInput-result.after)>100,'input must stop compensation');
   console.log('PASS history async anchor follows size until input');
+  // External programmatic scroll must not be overwritten by a later resize.
+  await frame({type:'historyPage',sessionId:'visual-root',messages:Array.from({length:40},(_,i)=>({type:'user',text:`reset ${i} ${'word '.repeat(20)}`})),offset:40,total:80,hasMore:true});
+  await page.evaluate(()=>{const c=document.querySelector('#chat');c.scrollTop=300;});
+  await frame({type:'historyPage',sessionId:'visual-root',messages:Array.from({length:20},(_,i)=>({type:'ai',text:`prior ${i}`})),offset:20,total:80,hasMore:true});
+  await page.waitForFunction(()=>document.querySelectorAll('#chat .history-page').length===1);
+  const external=await page.evaluate(async()=>{
+    const c=document.querySelector('#chat'),p=c.querySelector('.history-page');
+    const img=document.createElement('img');img.style.cssText='display:block;width:40px;height:0';p.prepend(img);
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    c.scrollTop=1000;
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    const target=c.scrollTop;
+    img.style.height='160px';
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+    return {target,after:c.scrollTop};
+  });
+  console.log('external scroll:',JSON.stringify(external));
+  assert.ok(external.after>=external.target-1&&external.after<=external.target+161,'external scroll must not be reversed');
+  console.log('PASS external scroll not reversed');
 } finally { await session.close(); await browser.close(); }

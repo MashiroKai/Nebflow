@@ -1740,6 +1740,7 @@ export function restoreHistoryAnchor(anchor) {
   const { chat, row, top } = anchor;
   const delta = row.getBoundingClientRect().top - chat.getBoundingClientRect().top - top;
   chat.scrollTop += delta;
+  historyAnchorSessions.get(chat)?.markSelfScroll();
 }
 
 // Layout coordinates exclude CSS transform animations on the reading row.
@@ -1800,7 +1801,7 @@ function watchHistoryPrepend(chat, page, anchor) {
         stable = 0;
       }
     });
-    session = { anchor: layoutAnchor(anchor), pages, observer, refresh };
+    session = { anchor: layoutAnchor(anchor), pages, observer, refresh, markSelfScroll: () => { selfTarget = chat.scrollTop; } };
     historyAnchorSessions.set(chat, session);
     chat.addEventListener('scroll', onScroll, { passive: true });
     for (const type of events) document.addEventListener(type, stop, { capture: true, passive: true });
