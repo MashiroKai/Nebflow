@@ -29,6 +29,9 @@ import { isBgAgentId } from './utils.js';
 // 冻结通知策略批（2026-11-05）：provider 故障族额外排除「重启并续跑」——这一族不是任务
 // 失败，RestartAgent 会扣 supervisor 重启预算；它只给「唤醒」（幂等 UserInput 腿）。
 import { wakeableOf, delegateFreezeIsInfra } from './freezeState.js';
+// 统一图标钮族（2026-11-26 18:40 作者令「为什么重置按钮有些不统一」）：管理面的
+// 停止/恢复腿不再各自写 lucide 名，只给语义键，图形单源 = js/iconButtons.js。
+import { nfIconHtml } from './iconButtons.js';
 
 /** Kinds the user may stop/restart (AgentControl §4 operable bucket). */
 // 'SubTask' 自阶段 B3 换标后不再由引擎产出（子代理会话 = Delegate），保留该成员是
@@ -149,14 +152,21 @@ export function buildManageBar() {
   // scripts/check-settings-button-uniform.mjs 的登记表。
   const stopBtn = document.createElement('button');
   stopBtn.className = 'fa-mgmt-btn fa-mgmt-stop cfg-btn set-btn';
+  // 统一图标钮族登记（作者令 2026-11-26 18:40「为什么重置按钮有些不统一」）：
+  // 图形与墨色归 js/iconButtons.js 的语义表 + css/chat.css 的族块——停止仍用产品
+  // 既有停止图形（square），几何仍走 .set-btn 令牌，只并入同一张登记表。
+  stopBtn.classList.add('nf-ic-labeled');
+  stopBtn.setAttribute('data-nf-ic', 'stop');
   stopBtn.title = t('manage.stop');
   stopBtn.setAttribute('aria-label', t('manage.stop'));
-  stopBtn.innerHTML = '<i data-lucide="square"></i>';
+  stopBtn.innerHTML = nfIconHtml('stop', 16);
   const retryBtn = document.createElement('button');
   retryBtn.className = 'fa-mgmt-btn fa-mgmt-retry cfg-btn set-btn';
+  retryBtn.classList.add('nf-ic-labeled');
+  retryBtn.setAttribute('data-nf-ic', 'retry');
   retryBtn.title = t('manage.retry');
   retryBtn.setAttribute('aria-label', t('manage.retry'));
-  retryBtn.innerHTML = '<i data-lucide="rotate-cw"></i>';
+  retryBtn.innerHTML = nfIconHtml('retry', 16);
   root.append(retriesEl, uptimeEl, stopBtn, retryBtn);
   return { root, stopBtn, retryBtn, uptimeEl, retriesEl };
 }

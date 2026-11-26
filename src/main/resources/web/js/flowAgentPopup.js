@@ -325,7 +325,7 @@ const POPUP_CSS = `<style id="flow-agent-popup-css">
 }
 /* 色调：.cfg-btn:not(.cfg-btn-primary)（sapphire.css，后面加载）会在同特异度平局里
    胜出 ⇒ 本行加一个类型选择器 button（(0,2,1) > (0,2,0)）保住危险/蓝两档 tint。 */
-.flow-agent-footer button.fa-mgmt-stop { color: var(--color-error); }
+.flow-agent-footer button.fa-mgmt-stop { color: var(--ds-danger-icon); }
 .flow-agent-footer button.fa-mgmt-retry { color: rgb(var(--sapphire)); }
 .flow-agent-footer .fa-mgmt-btn svg {
   width: var(--set-icon-size);
