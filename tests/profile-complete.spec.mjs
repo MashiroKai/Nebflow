@@ -23,6 +23,7 @@
 
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { dirname, extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -108,7 +109,11 @@ async function boot(page, { mobile, loggedIn = true, google = null }) {
     const file = normalize(join(WEB, p));
     if (!file.startsWith(normalize(WEB))) return route.fulfill({ status: 403, body: 'forbidden' });
     try {
-      return route.fulfill({ status: 200, contentType: MIME[extname(file)] || 'application/octet-stream', body: readFileSync(file) });
+      const rel = p.slice(1);
+      const beforeFiles = new Set(['js/mobile/meFace.js', 'js/settingsIdentity.js', 'js/neblink.js', 'js/locales/zh-CN.js', 'js/locales/en.js', 'css/mobileLayer.css']);
+      const body = process.env.PROFILE_BEFORE && beforeFiles.has(rel)
+        ? execFileSync('git', ['show', `8f447c91f:src/main/resources/web/${rel}`]) : readFileSync(file);
+      return route.fulfill({ status: 200, contentType: MIME[extname(file)] || 'application/octet-stream', body });
     } catch {
       return route.fulfill({ status: 404, body: 'not found' });
     }
@@ -171,6 +176,7 @@ test.describe('资料补全 + 头像跳官网 · 手机腿（390×844，全屏�
     await openMobileMe(page);
 
     const read = await mobileFields(page);
+    if (process.env.PROFILE_SHOTS) await page.screenshot({ path: `${process.env.PROFILE_SHOTS}/${process.env.PROFILE_BEFORE ? 'before' : 'after'}-mobile.png` });
     console.log('[①②③] 手机个人主页读数', JSON.stringify(read));
 
     expect(read.fields['用户名'], '① 用户名 = 自证探针读数（修前恒「未知」）').toBe('Mashiro');
@@ -270,6 +276,7 @@ test.describe('资料补全 · 桌面腿（1280×800）', () => {
         gap: note && !note.hidden ? (note.textContent || '').trim() : '',
       };
     });
+    if (process.env.PROFILE_SHOTS) await page.screenshot({ path: `${process.env.PROFILE_SHOTS}/${process.env.PROFILE_BEFORE ? 'before' : 'after'}-desktop.png` });
     console.log('[⑤] 桌面资料面读数', JSON.stringify(read));
     expect(read.username, '⑤ 用户名 = 自证探针').toBe('Mashiro');
     expect(read.github, '⑤ GitHub 绑定 = status.device.githubLogin').toBe('Mashiro');
