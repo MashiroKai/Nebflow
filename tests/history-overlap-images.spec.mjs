@@ -13,7 +13,7 @@ const server=createServer((req,res)=>{
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const browser=await loadPlaywright().mod.chromium.launch({headless:true});
-const session=await createSession(browser,{width:390,height:844,apiStubs:{'/api/nf-authcheck':{status:204}}});
+const session=await createSession(browser,{width:Number(process.env.HISTORY_VIEW_WIDTH||390),height:844,apiStubs:{'/api/nf-authcheck':{status:204}}});
 const {page,frame}=session;
 try {
   await page.addInitScript(()=>{const Native=ResizeObserver;window.__ro=[];window.ResizeObserver=class extends Native{constructor(cb){super(entries=>{const c=document.querySelector('#chat'),a=window.__overlap;const snap=()=>{let y=0;if(a?.row)for(let n=a.row;n;n=n.offsetParent)y+=n.offsetTop;return {scroll:c?.scrollTop,anchor:a?.row?y-c.scrollTop:null}};const before=snap(),sizes=entries.map(e=>({className:e.target.className,height:e.target.getBoundingClientRect().height}));cb(entries);window.__ro.push({t:performance.now(),phase:a?.phase,sizes,before,after:snap()})})}}});
