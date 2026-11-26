@@ -2399,7 +2399,9 @@ export async function openWorkspaceItem(item) {
     const entry = tabs.get(id);
     if (viaRestore && entry._lazyState === 'loading') {
       const { renderFile } = await import('./fileViewers.js');
-      await renderFile(entry.paneEl, { itemType, content, absPath, fileName: title, size, path: item.path, rootPath: item.rootPath, anchor, warnings, stream, mtimeMs, readOnly });
+      /** @type {import('./utils.js').ViewerContext & {stream?: any, mtimeMs?: number, readOnly?: boolean}} */
+      const restoreRenderCtx = { itemType, content, absPath, fileName: title, size, path: item.path, rootPath: item.rootPath, anchor, warnings, stream, mtimeMs, readOnly };
+      await renderFile(entry.paneEl, restoreRenderCtx);
       if (tabs.get(id) !== entry) return;
       entry._lazyState = 'loaded';
       attachReadingPosition(entry);
