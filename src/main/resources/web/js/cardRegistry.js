@@ -3,6 +3,7 @@
 // Theme CSS variables are injected into iframes for dark mode support.
 
 import state from './state.js';
+import { t } from './i18n.js';
 import { smartScroll, isNearBottom } from './utils.js';
 import { mintTickets, reMintAll, stripCredentialParams, nfFilePathsIn, injectTickets } from './nfTicket.js';
 // Local-link routing (2026-09-12, canvas-preview nav parity). A card is a
@@ -285,9 +286,11 @@ window.addEventListener('message', (e) => {
  *   - scope is img/video/audio (+ a <source> child targets its media parent);
  *     <script>/<link>/CSS url() failures are NOT covered (registered as an
  *     open gap in the batch report, deliberately not widened here). */
-function buildMediaFallbackScript() {
+function buildMediaFallbackScript(id) {
+  const labels = JSON.stringify({ failed: t('card.imageFailed'), ticket: t('card.imageTicketFailed'), fetch: t('card.imageFetchFailed'), empty: t('card.imageEmpty'), retry: t('card.imageRetry') }).replace(/</g, '\\u003c');
   return `<script>
 (function(){
+  var labels=${labels}, cardId=${id};
   var HINT='This reference was not proxied or the file is unreachable. The Card tool result lists unresolved references (warnings).';
   var stripToken=${stripCredentialParams.toString()};
   function placeholder(el,src){
@@ -298,14 +301,23 @@ function buildMediaFallbackScript() {
     box.style.cssText='box-sizing:border-box;width:100%;max-width:100%;padding:var(--ds-space-block-y) var(--ds-space-3);margin:0;border:1px dashed var(--color-border,rgba(127,127,127,0.55));border-radius:var(--ds-radius-input);background:var(--color-surface,transparent);color:var(--color-text-muted,#8b8e96);font-size:var(--ds-fs-hint);line-height:1.5;word-break:break-all;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif';
     var head=document.createElement('div');
     head.style.cssText='color:var(--color-text,#1b1e26);font-weight:500';
-    head.textContent=tag+' could not be loaded'+(alt?' — '+alt:'');
+    var isImage=tag==='img';
+    var clean=stripToken(src);
+    var filename='';
+    try { var u=new URL(clean,document.baseURI); filename=(u.searchParams.get('path')||u.pathname).split('/').pop()||''; filename=decodeURIComponent(filename); } catch(e) {}
+    head.textContent=isImage?labels.failed+(filename?' · '+filename:''):tag+' could not be loaded'+(alt?' — '+alt:'');
     var why=document.createElement('div');
-    why.textContent=HINT;
+    why.textContent=isImage?(el.getAttribute('data-nf-empty')?labels.empty:(src.indexOf('/api/nf-file?path=')>=0&&!/[?&]ticket=/.test(src)?labels.ticket:labels.fetch)):HINT;
     var code=document.createElement('code');
     code.textContent='src: '+stripToken(src);
     box.appendChild(head);
     box.appendChild(why);
     box.appendChild(code);
+    if(isImage){
+      var retry=document.createElement('button'); retry.type='button'; retry.textContent=labels.retry;
+      retry.addEventListener('click',function(){retry.disabled=true;parent.postMessage({_nfCardRetry:cardId},'*');});
+      box.appendChild(retry);
+    }
     if(el.parentNode) el.parentNode.replaceChild(box,el);
   }
   window.addEventListener('error',function(ev){
@@ -326,6 +338,12 @@ function buildMediaFallbackScript() {
     if(!reported) reported=t.currentSrc||'';
     t.setAttribute('data-nf-load-error','1');
     placeholder(t,reported);
+  },true);
+  document.addEventListener('load',function(ev){
+    var img=ev.target;
+    if(img&&img.tagName==='IMG'&&img.complete&&img.naturalWidth===0&&!img.getAttribute('data-nf-load-error')){
+      img.setAttribute('data-nf-empty','1'); img.setAttribute('data-nf-load-error','1'); placeholder(img,img.currentSrc||img.getAttribute('src')||'');
+    }
   },true);
 })();
 </script>`;
@@ -391,7 +409,7 @@ function renderHtmlCard(container, html, title, warnings) {
   const id = ++_iframeId;
   const themeCSS = buildThemeVarsCSS();
   const heightScript = buildHeightScript(id);
-  const mediaFallbackScript = buildMediaFallbackScript();
+  const mediaFallbackScript = buildMediaFallbackScript(id);
 
   // Add preload="none" to <audio>/<video> elements that don't already have it.
   // Without this, a session with 200+ audio elements causes the browser to
@@ -479,6 +497,13 @@ function renderHtmlCard(container, html, title, warnings) {
   // Set by _nfCleanup: a mint that resolves after the card was released must
   // not write srcdoc back onto a dead iframe.
   let disposed = false;
+  const retryCard = (event) => {
+    if (event.source !== iframe.contentWindow || !event.data || event.data._nfCardRetry !== id) return;
+    mintForCard(true).then((tickets) => {
+      if (!disposed) iframe.setAttribute('srcdoc', buildSrcdoc(tickets));
+    });
+  };
+  window.addEventListener('message', retryCard);
 
   const applySrcdoc = () => {
     if (srcdocSet) return;
@@ -581,6 +606,7 @@ function renderHtmlCard(container, html, title, warnings) {
     // of leaking them (each leaked iframe keeps its own DOM+JS engine).
     (/** @type {{_nfCleanup?: () => void}} */ (iframe))._nfCleanup = () => {
       disposed = true;
+      window.removeEventListener('message', retryCard);
       io.disconnect();
       widthObserver.disconnect();
       _firstHeightDone.delete(id);
@@ -593,6 +619,13 @@ function renderHtmlCard(container, html, title, warnings) {
     // (e.g. display:none ancestor, or already in viewport before observer attaches).
     setTimeout(applySrcdoc, 3000);
   } else {
+    (/** @type {{_nfCleanup?: () => void}} */ (iframe))._nfCleanup = () => {
+      disposed = true;
+      window.removeEventListener('message', retryCard);
+      widthObserver.disconnect();
+      _firstHeightDone.delete(id);
+      iframe.removeAttribute('srcdoc');
+    };
     applySrcdoc();
   }
 }

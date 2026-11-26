@@ -837,7 +837,7 @@ export function createAskDialog(cfg) {
               .filter((m) => m && typeof m.text === 'string')
               .map((m) => {
                 const row = {
-                  role: m.role === 'user' ? 'user' : m.role === 'sys' ? 'sys' : 'ai',
+                  role: m.role === 'user' ? 'user' : m.role === 'sys' ? 'sys' : m.role === 'card' ? 'card' : 'ai',
                   text: m.text,
                 };
                 // 时间戳（canvas ask 时间分隔线批）：服务端下发的 timestamp/ts 原样带入；缺席不落键。

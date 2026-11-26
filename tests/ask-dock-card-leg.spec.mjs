@@ -81,6 +81,7 @@ await new Promise((r) => server.listen(PORT, '127.0.0.1', r));
 const BASE = `http://127.0.0.1:${server.address().port}`;
 
 let pass = 0, fail = 0;
+let replayRows = null;
 function ok(name, cond, detail = '') {
   const line = `${cond ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`;
   console.log(line);
@@ -129,7 +130,7 @@ async function bootPage(browser, { viewport, colorScheme = 'dark', mobile = fals
       if (m.type === 'getHistory') ws.send(JSON.stringify({ type: 'historyPage', sessionId: m.sessionId, messages: [], hasMore: false, offset: 0 }));
       if (m.type === 'askOpen') {
         const sid = m.sessionId || sidOf((m.file && m.file.absPath) || '');
-        ws.send(JSON.stringify({ type: 'askState', sessionId: sid, sessionKey: 'ask:' + sid.slice(4, 8), file: (m.file && m.file.absPath) || '', fileName: (m.file && m.file.name) || 'file', messages: [] }));
+        ws.send(JSON.stringify({ type: 'askState', sessionId: sid, sessionKey: 'ask:' + sid.slice(4, 8), file: (m.file && m.file.absPath) || '', fileName: (m.file && m.file.name) || 'file', messages: replayRows || [] }));
       }
     });
     ws.send(JSON.stringify({ type: 'configData', configured: true, onboarding: 'done', models: [], defaults: {} }));
@@ -410,6 +411,23 @@ try {
     ok('C10f 亮档回看零 pageerror', errors.length === 0, errors.slice(0, 2).join(' | '));
     await shot(page, 'replay-light-1600x1000-ask-dock-card');
     await page.context().close();
+  }
+
+  // Fresh browser: server replay, no localStorage card transcript.
+  {
+    replayRows = [{ role: 'user', text: 'question' }, { role: 'card', text: CARD_CONTENT }];
+    const { page } = await bootPage(browser, { viewport: { width: 1600, height: 1000 } });
+    await openFile(page, 'card-server-replay.md');
+    await page.click('.ask-fab');
+    await page.waitForSelector('.ask-dock .ask-card-row iframe.html-card-iframe', { timeout: 5000 }).catch(() => {});
+    await page.waitForFunction(() => {
+      const frame = document.querySelector('.ask-dock .ask-col iframe.html-card-iframe');
+      return frame?.contentDocument?.querySelector('h3')?.textContent.trim() === 'CARD-LIVE-OK · 能量谱抽样';
+    }, { timeout: 5000 }).catch(() => {});
+    const ring = await frameRing(page);
+    ok('server replay in fresh context renders Card payload', !!ring && ring.title === 'CARD-LIVE-OK · 能量谱抽样', JSON.stringify(ring));
+    await page.context().close();
+    replayRows = null;
   }
 
   // ── 手机档（375×812，真产品前端同腿）──
