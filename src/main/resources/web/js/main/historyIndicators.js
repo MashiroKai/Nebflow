@@ -3,12 +3,20 @@ import { activeView } from '../chatView.js';
 import { t } from '../i18n.js';
 
 // --- History pagination indicators ---
+function setLoaderContent(loader) {
+  const spinner = document.createElement('div');
+  spinner.className = 'history-spinner';
+  const label = document.createElement('span');
+  label.textContent = t('chat.loading');
+  loader.replaceChildren(spinner, label);
+}
+
 function ensureHistoryLoader(chat) {
   let loader = chat.querySelector(':scope > .history-loader');
   if (!loader) {
     loader = document.createElement('div');
     loader.className = 'history-loader';
-    loader.innerHTML = '<div class="history-spinner"></div><span>' + t('chat.loading') + '</span>';
+    setLoaderContent(loader);
     loader.style.visibility = 'hidden';
     chat.prepend(loader);
   }
@@ -17,12 +25,13 @@ function ensureHistoryLoader(chat) {
 
 export function showHistoryLoader() {
   const loader = ensureHistoryLoader(activeView.dom.chat);
-  loader.innerHTML = '<div class="history-spinner"></div><span>' + t('chat.loading') + '</span>';
+  setLoaderContent(loader);
   loader.style.visibility = 'visible';
 }
 
 export function hideHistoryLoader() {
   document.querySelectorAll('.history-loader').forEach(el => {
+    if (!(el instanceof HTMLElement)) return;
     if (!el.querySelector('.history-end')) el.style.visibility = 'hidden';
   });
 }
