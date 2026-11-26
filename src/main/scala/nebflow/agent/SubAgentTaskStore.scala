@@ -203,17 +203,6 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
           }
     }.flatMap(publishRunWrite)
 
-  /** Record startup failure without changing the protected execution projection. */
-  override def recordStartupFailure(
-    parentSessionId: String,
-    taskId: String,
-    runId: String,
-    reason: String
-  ): IO[Either[String, SubAgentTask]] =
-    mutateRun(parentSessionId, taskId, runId) { row =>
-      Right(row.copy(startupFailureReason = Some(reason), startupFailureGeneration = Some(runId)))
-    }
-
   /** Activity is a committed observation, not a synthetic liveness heartbeat. */
   override def updateRun(
     parentSessionId: String,
