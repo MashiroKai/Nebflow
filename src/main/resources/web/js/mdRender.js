@@ -25,3 +25,5 @@ export function renderMarkdown(source, options = {}) {
   }
   return utils.renderMarkdownWithMath(source, normalized.parseVoice ?? true, forwarded);
 }
+
+if (typeof window !== 'undefined') window.renderMarkdown = renderMarkdown;
