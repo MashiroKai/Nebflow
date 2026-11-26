@@ -789,7 +789,7 @@ const FIND_ICON_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="non
 
 /** Canvas floating-control icon, independent of optional Lucide runtime. */
 export function viewerControlIcon(kind) {
-  const paths = { globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>', minus: '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M16.5 16.5 21 21"/>', plus: '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M11 8v6M16.5 16.5 21 21"/>', more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>' };
+  const paths = { check: '<polyline points="20 6 9 17 4 12"/>', globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>', minus: '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M16.5 16.5 21 21"/>', plus: '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M11 8v6M16.5 16.5 21 21"/>', more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>' };
   return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${paths[kind] || ''}</svg>`;
 }
 

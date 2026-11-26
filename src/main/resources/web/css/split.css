@@ -4,7 +4,7 @@
 .takeover-toolbar { position:absolute; z-index:5; bottom:var(--ds-space-4); left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:var(--ds-space-2); }
 .takeover-menu:not([hidden]) { position:absolute; right:0; bottom:100%; display:flex; align-items:center; background:var(--color-surface); border-radius:var(--ds-radius-md); }
 .takeover-menu .takeover-status { display:block; padding:var(--ds-space-2); }
-.takeover-finish { position:absolute; z-index:6; top:var(--ds-space-3); right:var(--ds-space-3); min-height:44px; padding:0 var(--ds-space-3); background:var(--color-primary); color:white; border:0; border-radius:var(--ds-radius-md); }
+.takeover-toolbar > .takeover-finish { background:var(--color-primary); color:var(--color-on-primary, white); }
 .takeover-toolbar > .canvas-button { position:static; inset:auto; transform:none; flex:none; }
 .takeover-toolbar > .takeover-select { margin-left:var(--ds-space-4); }
 .takeover-menu button { min-height:44px; min-width:44px; }
@@ -16,7 +16,7 @@
 .takeover-element { position:absolute; pointer-events:auto; padding:0; border:0; background:transparent; cursor:crosshair; }
 .takeover-element[data-nf-ref-hover] { outline:2px solid var(--color-primary,#07c160); outline-offset:1px; background:color-mix(in srgb,var(--color-primary,#07c160) 8%,transparent); transition:outline-width .14s ease,background-color .14s ease; }
 .takeover-element[data-nf-ref-picked] { outline:3px solid var(--color-primary,#07c160); outline-offset:1px; background:color-mix(in srgb,var(--color-primary,#07c160) 8%,transparent); transition:outline-width .14s ease,background-color .14s ease; }
-@media (max-width:768px) { .takeover-toolbar { bottom:calc(var(--ds-space-4) + env(safe-area-inset-bottom, 0px)); } .takeover-toolbar button { flex-shrink:0; } }
+@media (max-width:768px) { .takeover-toolbar { bottom:calc(var(--ds-space-4) + env(safe-area-inset-bottom, 0px)); } .takeover-toolbar > .takeover-select { margin-left:0; } .takeover-toolbar button { flex-shrink:0; } }
 
 /* ===== Explorer Section ===== */
 #explorer-section {

@@ -61,7 +61,9 @@ export function mountBrowserTakeover(pane, ticket, correlationId) {
   status.className = 'takeover-status';
   const image = document.createElement('img');
   const finish = document.createElement('button');
-  finish.textContent = '完成';
+  finish.innerHTML = viewerControlIcon('check');
+  finish.setAttribute('aria-label', '完成');
+  finish.title = '完成';
   image.tabIndex = 0;
   image.className = 'takeover-image';
   const viewportBox = document.createElement('div');
@@ -105,7 +107,7 @@ export function mountBrowserTakeover(pane, ticket, correlationId) {
   textInput.setAttribute('aria-label', '浏览器文字输入');
   textInput.hidden = true;
   for (const button of [select, keyboard, zoomIn, zoomOut, pan, finish]) button.type = 'button';
-  finish.className = 'takeover-finish';
+  finish.className = 'canvas-button canvas-ref-select takeover-finish';
   const title = document.createElement('h1');
   title.className = 'takeover-title';
   title.textContent = '浏览器接管';
@@ -119,8 +121,8 @@ export function mountBrowserTakeover(pane, ticket, correlationId) {
   more.setAttribute('aria-label', '更多操作');
   more.onclick = () => { menu.hidden = !menu.hidden; more.setAttribute('aria-expanded', String(!menu.hidden)); };
   menu.append(status, pan, keyboard);
-  controls.append(zoomOut, zoomIn, select, more, menu);
-  pane.replaceChildren(title, finish, controls, viewportBox, textInput);
+  controls.append(zoomOut, zoomIn, select, more, finish, menu);
+  pane.replaceChildren(title, controls, viewportBox, textInput);
   select.style.display = '';
   createIconsIn(controls);
   let zoom = 1;
