@@ -102,7 +102,7 @@ try {
     }
     await page.locator('.takeover-zoom-in').click();
     if (label === 'mobile') {
-      await page.locator('.takeover-menu summary').click();
+      await page.locator('.takeover-more').click();
       await page.getByRole('button', {name:'平移画面'}).click();
       const rect = await img.boundingBox();
       const cdp = await page.context().newCDPSession(page);
@@ -118,7 +118,7 @@ try {
       assert(Math.abs(pressed.x - ((180 - moved.x) * 800 / moved.width)) < 2, 'pan and zoom coordinate mapping');
     }
     if (shots) await page.screenshot({ path: `${shots}/${label}-zoom.png` });
-    if (label !== 'mobile') await page.locator('.takeover-menu summary').click();
+    if (label !== 'mobile') await page.locator('.takeover-more').click();
     await page.locator('.takeover-keyboard').click();
     await page.locator('#takeover-fixture textarea').fill('测试');
     await page.locator('#takeover-fixture textarea').press('Enter');
