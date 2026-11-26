@@ -126,6 +126,11 @@ export const CHECKS = [
   nodeCheck('chat-ui', 'check-chat-ui'),
   { name: 'chat-ui-computed', profiles: ['frontend'], timeoutMs: 120_000,
     argv: [process.execPath, 'tests/chat-ui-computed.mjs'] },
+  // 联系人/设备面板「撤专用搜索键、回车即搜索」判据（enter-search 批 2026-11-26，
+  // 作者令逐字）：DOM 级四判（回车提交/无提交键/组字 Enter 不触发/空白不发请求）
+  // + Shift+Enter 边界，走仓内零端口夹具喂源树。
+  { name: 'contacts-search-enter', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: [process.execPath, 'tests/contacts-search-enter.spec.mjs'] },
   { name: 'mobile-canvas-hit-clearance', profiles: ['frontend'], timeoutMs: 120_000,
     argv: [process.execPath, 'tests/mobile-canvas-hit-clearance.spec.mjs'] },
   // canvas 底部控件行「可见且可点」闸（作者报障 2026-11-18：左下两钮 + 中间三点被

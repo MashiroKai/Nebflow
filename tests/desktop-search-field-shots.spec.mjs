@@ -380,11 +380,13 @@ for (const [theme, themeName] of [['light', 'light'], ['dark', 'dark']]) {
       return;
     }
 
-    // ── 结构：行壳收编 .sf-field.nf-glass（同一 buildFieldShell）+ 提交键 ──
+    // ── 结构：行壳收编 .sf-field.nf-glass（同一 buildFieldShell）+ 撤提交键 ──
     const shell = row.locator('.sf-field');
     await expect(shell).toHaveClass(/nf-glass/);
     await expect(input).toBeVisible();
-    await expect(btn).toBeVisible(); // 提交语义面零改动：提交键仍在
+    // enter-search 批（作者令 2026-11-26）：联系人面板专用「搜索」提交键退役 ⇒
+    // 行内只剩输入壳一件（提交手势 = 回车，与手机常驻条/消息面板/收藏页同形）。
+    await expect(btn).toHaveCount(0);
     await expect(shell.locator('svg').first()).toBeVisible();
     await expect(shell.locator('.sf-field-clear')).toBeHidden();
 

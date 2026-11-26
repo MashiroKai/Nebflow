@@ -4778,8 +4778,7 @@ body.mobile-layer .fm-row {
 /* 社交/好友请求动作钮与行内按钮族。 */
 body.mobile-layer #mobile-pages .fm-req-accept,
 body.mobile-layer #mobile-pages .fm-req-decline,
-body.mobile-layer #mobile-pages .fm-msg-btn,
-body.mobile-layer #mobile-pages .fm-search-btn {
+body.mobile-layer #mobile-pages .fm-msg-btn {
   min-width: var(--mtap);
   min-height: var(--mtap);
 }

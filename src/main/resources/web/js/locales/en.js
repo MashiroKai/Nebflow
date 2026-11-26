@@ -370,7 +370,6 @@ export default {
 
   // === Friends & messages (A2A) ===
   'contacts.searchPlaceholder': 'Username / Email',
-  'contacts.search': 'Search',
   'contacts.notFound': 'User not found',
   'contacts.addFriend': 'Add',
   'contacts.self': 'This is you',

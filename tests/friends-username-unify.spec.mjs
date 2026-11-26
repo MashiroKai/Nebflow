@@ -90,9 +90,10 @@ async function bootPage({ locale = 'zh-CN', blockLookup = false } = {}) {
 }
 
 async function search(page, q) {
-  // 搜索为 submit 式 + 1s 最小提交间隔：填词 → 点按钮 → 等结果卡
+  // 搜索为 submit 式 + 1s 最小提交间隔：填词 → 回车 → 等结果卡（enter-search 批
+  // 2026-11-26：专用「搜索」提交键已撤，提交手势 = 输入框回车）。
   await page.fill('.fm-search-input', q);
-  await page.click('.fm-search-btn');
+  await page.press('.fm-search-input', 'Enter');
   await sleep(500);
 }
 
@@ -195,7 +196,7 @@ try {
       await p.click('#contacts-btn');
       await sleep(700);
       await p.fill('.fm-search-input', 'anyone');
-      await p.click('.fm-search-btn');
+      await p.press('.fm-search-input', 'Enter');
       await sleep(800);
       const failCard = await p.$eval('.fm-result-card', e => e.textContent).catch(() => '');
       ok('U8 网络失败 → 搜索失败卡（失败分态，非「未找到」）', failCard.includes('搜索失败'), failCard.slice(0, 60));
