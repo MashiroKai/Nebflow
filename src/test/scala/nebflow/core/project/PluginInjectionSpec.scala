@@ -102,6 +102,24 @@ class PluginInjectionSpec extends CatsEffectSuite:
       assert(nebflow.core.plugin.PluginRegistry.engineGrantFor(ids).intersect(nebflow.core.plugin.PluginRegistry.engineGrantFor(desktopIds)).isEmpty)
   }
 
+  test("engine eligibility is per package for mixed and co-selected MCP definitions") {
+    setPluginsEnabled(true)
+    writeEnginePlugin("browser-use")
+    writeSkillPlugin("other-mcp", "OTHER")
+    val mcp = s"""{"$$schema":"${nebflow.core.plugin.PluginRegistry.CanonicalMcpSchema}","mcpServers":{"srv":{"type":"stdio","command":"python3","args":["fixture.py"]}}}"""
+    os.write.over(tempRoot / "plugins" / "other-mcp" / "mcp.json", mcp)
+    for
+      selected <- PluginInjection.resolvePreparation(List("browser-use", "other-mcp"))
+      _ = os.write.over(tempRoot / "plugins" / "browser-use" / "mcp.json", mcp)
+      mixed <- PluginInjection.resolvePreparation(List("browser-use"))
+    yield
+      val defs = selected.toOption.get.mcpPlugins
+      assertEquals(defs.map(_.name).toSet, Set("browser-use", "other-mcp"))
+      assert(defs.find(_.name == "browser-use").get.mcpServers.isEmpty)
+      val both = mixed.toOption.get.mcpPlugins.head
+      assert(both.mcpServers.nonEmpty && both.engineTools.nonEmpty)
+  }
+
   test("engine-only packages remain subject to selection, parsing and switches") {
     writeEnginePlugin("browser-use")
     setPluginsEnabled(true)

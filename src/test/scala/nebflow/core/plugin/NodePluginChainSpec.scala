@@ -355,6 +355,32 @@ class NodePluginChainSpec extends CatsEffectSuite:
 
   // ── §B.4-③/⑤：MCP 启动 → 会话工具清单 → 终态回收 ─────────────
 
+  test("project node with declared browser-use exposes engine verbs to its spawned worker") {
+    val dir = tempRoot / "plugins" / "browser-use"
+    os.makeDir.all(dir)
+    os.write.over(dir / "plugin.json", os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "browser-use" / "plugin.json"))
+    os.write.over(dir / "Plugin.md", "# browser-use")
+    val capture = TrieMap[String, LlmRequest]()
+    val ws = tempRoot / "ws-browser-engine"
+    os.makeDir.all(ws)
+    val system = ActorSystem(s"browser-engine-${scala.util.Random.nextInt(100000)}")
+    val verbs = Set("browser_open", "browser_snapshot", "browser_click", "browser_fill", "browser_wait", "browser_screenshot", "browser_download", "browser_state", "browser_close")
+    (for
+      res <- mkResources(system, tempRoot, new RecordingLlm(capture))
+      _ <- mountProject("plc-browser-engine", ws, system, res)
+      ctx = mkCtx(res, system, ws.toString)
+      created <- nodeEdit(nodeInput("plc-browser-engine", "browser-node",
+        "task" -> Json.fromString("browse the site"),
+        "out" -> Json.fromString("Nebula"),
+        "plugins" -> Json.arr(Json.fromString("browser-use"))), ctx)
+      _ = assert(created.isRight, s"node creation failed: $created")
+      _ <- waitUntil(30.seconds)(IO(capture.nonEmpty))
+      req = capture.values.head
+      visible = req.tools.getOrElse(Nil).map(_.name).mkString(" ") + req.requestOnlyContext.map(_.textContent).mkString(" ")
+      _ = assert(verbs.forall(visible.contains), s"worker missing ${verbs.filterNot(visible.contains)}")
+    yield ()).guarantee(system.stopAll.handleErrorWith(_ => IO.unit))
+  }
+
   test("§B.4 全链: mcp plugin 分配 → 工具注册进会话清单 → 节点完成后回收归零") {
     val capture = TrieMap[String, LlmRequest]()
     val ws = tempRoot / "ws-mcp"
