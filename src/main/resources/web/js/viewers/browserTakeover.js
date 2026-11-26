@@ -1,6 +1,7 @@
 // Ephemeral takeover viewer: no frame, key, or ticket persistence.
 import { onMessage, sendWsIfOpen } from '../ws.js';
 import { EVENTS } from '../events.js';
+import { bindImeGuard, isImeComposing } from '../imeGuard.js';
 
 // Replace only rendered text nodes; malformed markers and code examples remain literal.
 export function renderTakeoverCards(root) {
@@ -142,16 +143,14 @@ export function mountBrowserTakeover(pane, ticket, correlationId) {
       touch = null;
     } else input({ type: 'mouseReleased', ...coords(event), button: 'left', clickCount: 1 });
   };
+  bindImeGuard(textInput);
   textInput.addEventListener('input', event => {
-    if (event.isComposing) return;
-    if (textInput.value) input({ type: 'insertText', text: textInput.value });
-    textInput.value = '';
-  });
-  textInput.addEventListener('compositionend', () => {
+    if (isImeComposing(event, textInput) && event.inputType !== 'insertFromComposition') return;
     if (textInput.value) input({ type: 'insertText', text: textInput.value });
     textInput.value = '';
   });
   textInput.addEventListener('keydown', event => {
+    if (isImeComposing(event, textInput)) return;
     if (['Enter', 'Backspace', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
       event.preventDefault();
       input({ type: 'keyDown', key: event.key, code: event.code });
