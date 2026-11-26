@@ -2,6 +2,39 @@
 import { test, expect } from '@playwright/test';
 import { createSession } from '../scripts/lib/visual-harness.mjs';
 
+for (const [device, width, height] of [['desktop', 1280, 800], ['mobile', 390, 844]]) {
+  for (const theme of ['light', 'dark']) {
+    test(`settings hints match schedule geometry ${device} ${theme}`, async ({ browser }) => {
+      const session = await createSession(browser, { width, height, colorScheme: theme });
+      try {
+        await session.boot();
+        const page = session.page;
+        if (device === 'desktop') await page.locator('#settings-btn').click();
+        else {
+          await page.locator('#mobile-dock .dock-key[data-dock=workbench]').click();
+          await page.locator('.mobile-page[data-page=workbench] .mf-hub-row[data-hub-page=settings]').click();
+        }
+        const measure = async (id, rowSelector) => page.evaluate(({ id, rowSelector }) => {
+          const hint = document.getElementById(id);
+          const row = rowSelector ? document.querySelector(rowSelector).closest('.set-row') : hint.previousElementSibling;
+          const a = hint.getBoundingClientRect(), b = row.getBoundingClientRect(), s = getComputedStyle(hint);
+          return { gap: a.top - b.bottom, left: a.left - b.left + parseFloat(s.paddingLeft), font: parseFloat(s.fontSize), line: parseFloat(s.lineHeight), color: s.color, parent: hint.parentElement.id, rowClass: row.className };
+        }, { id, rowSelector });
+        const ref = await measure('schedule-off-hint', '#toggle-schedule');
+        await page.locator('#message-display-entry').click();
+        if (device === 'mobile') await page.locator('.mobile-page[data-page="settings-message-display"].live #main-blue-hint').waitFor();
+        for (const id of ['main-blue-hint', 'main-non-report-hint']) {
+          const got = await measure(id);
+          expect(got.parent).toBe('message-display-body');
+          expect(got.rowClass).toContain('set-row');
+          for (const key of ['gap', 'left', 'font', 'line']) expect(Math.abs(got[key] - ref[key]), `${id} ${key}`).toBeLessThanOrEqual(1);
+          expect(got.color).toBe(ref.color);
+        }
+      } finally { await session.close(); }
+    });
+  }
+}
+
 test('workline stays at bottom and disappears on completion', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
