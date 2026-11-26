@@ -110,6 +110,46 @@ for (const [device, width, height] of [['desktop', 1280, 800], ['mobile', 390, 8
   }
 }
 
+for (const path of ['history', 'live', 'reconnect']) {
+  test(`workline after visible content and removed on completion: ${path}`, async ({ browser }) => {
+    const session = await createSession(browser, { width: 1280, height: 800 });
+    try {
+      await session.boot({ messages: [{ type: 'user', text: 'question' }] });
+      await session.page.evaluate(async path => {
+        const { activeView } = await import('/js/chatView.js');
+        const { startWorklineDots } = await import('/js/workline.js');
+        startWorklineDots(activeView);
+        if (path === 'history') {
+          const { default: state, LS_SESSIONS_KEY } = await import('/js/state.js');
+          localStorage.setItem(LS_SESSIONS_KEY, JSON.stringify({ [state.activeSessionId]: [{ type: 'ai', text: 'history content' }] }));
+          (await import('/js/persistence.js')).restoreFromStorage();
+        } else if (path === 'live') {
+          (await import('/js/chat.js')).appendAiText('live content');
+        } else {
+          const { default: state } = await import('/js/state.js');
+          const sid = state.activeSessionId;
+          state.busySessionIds.add(sid);
+          state.sessionTexts[sid] = 'reconnect partial content';
+          (await import('/js/chat/historyReplay.js')).replayHistoryPageInitialLoad({ type: 'historyPage', sessionId: sid, messages: [{ type: 'user', text: 'reconnect question' }] }, activeView);
+        }
+        await new Promise(resolve => requestAnimationFrame(resolve));
+      }, path);
+      const line = session.page.locator('#chat .nf-workline');
+      await expect(line).toHaveCount(1);
+      await expect(line).toBeVisible();
+      expect(await line.evaluate(el => [...el.parentElement.children].filter(node => {
+        const r = node.getBoundingClientRect(), s = getComputedStyle(node);
+        return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden';
+      }).at(-1) === el)).toBe(true);
+      await session.page.evaluate(async () => {
+        const { activeView } = await import('/js/chatView.js');
+        (await import('/js/turnGroup.js')).collapseTurn(activeView);
+      });
+      await expect(line).toHaveCount(0);
+    } finally { await session.close(); }
+  });
+}
+
 test('workline stays at bottom and disappears on completion', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
