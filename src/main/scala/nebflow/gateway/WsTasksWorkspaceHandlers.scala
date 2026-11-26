@@ -393,7 +393,15 @@ private[gateway] object WsTasksWorkspaceHandlers:
         .left
         .toOption
     )
-    if crDecisionViolation.isDefined then
+    val eventTaskRequested = hc.get[Boolean]("eventTask").getOrElse(false)
+    val executionPolicy = hc.get[String]("executionPolicy").toOption
+    if eventTaskRequested && executionPolicy.exists(_ != "notification") then
+      wsSend(io.circe.Json.obj(
+        "type" -> "error".asJson,
+        "msgType" -> "createScheduledTask".asJson,
+        "message" -> "Unknown execution policy".asJson
+      ))
+    else if crDecisionViolation.isDefined then
       val v = crDecisionViolation.get
       logger.warnSync(s"Rejected createScheduledTask(decision): ${v.code} (session=$crSessionId)")
       wsSend(
@@ -551,7 +559,8 @@ private[gateway] object WsTasksWorkspaceHandlers:
         detail = crDetail
       ).copy(
         source = Option.when(eventTask)(nebflow.core.scheduler.TodoTaxonomy.SourceUser),
-        originalInput = Option.when(eventTask)(hc.get[String]("originalInput").toOption).flatten
+        originalInput = Option.when(eventTask)(hc.get[String]("originalInput").toOption).flatten,
+        executionPolicy = Option.when(eventTask)(executionPolicy).flatten
       )
       sharedResources.scheduledTaskStore.addTask(task).flatMap { _ =>
         // Creation audit trail: without this line a lost WS create (fire-and-forget

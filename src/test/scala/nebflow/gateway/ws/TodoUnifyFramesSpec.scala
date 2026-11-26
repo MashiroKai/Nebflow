@@ -149,6 +149,22 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
   private def rowOf(frames: List[Json], idx: Int = 0): Json =
     frames.lift(idx).flatMap(_.hcursor.downField("task").focus).getOrElse(Json.Null)
 
+  test("human notification task creation preserves policy and rejects unknown policies") {
+    withRig { (c, res) =>
+      val trigger = now + 3600000L
+      val base = s""""sessionId":"s1","eventTask":true,"content":"remind me","originalInput":"remind me later","triggerAt":$trigger"""
+      for
+        good <- send(c, "createScheduledTask", s"""{"type":"createScheduledTask",$base,"executionPolicy":"notification"}""")
+        bad <- send(c, "createScheduledTask", s"""{"type":"createScheduledTask",$base,"executionPolicy":"unexpected"}""")
+        saved <- res.scheduledTaskStore.loadTasks("s1")
+      yield
+        assertEquals(types(good), List("scheduledTaskCreated"))
+        assertEquals(types(bad), List("error"))
+        assertEquals(saved.size, 1)
+        assertEquals(saved.head.executionPolicy, Some("notification"))
+    }
+  }
+
   test("human event task creation persists original input and validated schedule") {
     withRig { (c, res) =>
       val trigger = now + 3600000L
