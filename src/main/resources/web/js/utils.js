@@ -1,4 +1,5 @@
 import state from './state.js';
+import { createCjkEmphasisTokenizer } from './cjkEmphasis.mjs';
 import { t, getLocale } from './i18n.js';// 本机设备显示名读数（设备角标本名批 2026-10-27）：deviceRoster 单一读取点
 // （花名册 self + configData.selfDevice 两源缓存），utils 只消费其同步读数面。
 import { currentSelfDeviceName } from './deviceRoster.js';
@@ -1036,9 +1037,11 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
   // safe 档：**逐次调用**注入硬化渲染器（marked.parse 的 per-call option，
   // 实测不污染后续调用 ⇒ agent 面永远走默认渲染器；禁 marked.use 全局换装，
   // 那会在流式交叠时串档）。降级器缺席 ⇒ 上游已 fail closed（走不到这里）。
-  let html = marked.parse(protected_, safeRenderer
-    ? { headerIds: false, renderer: safeRenderer }
-    : { headerIds: false });
+  let html = marked.parse(protected_, {
+    headerIds: false,
+    tokenizer: createCjkEmphasisTokenizer(marked),
+    ...(safeRenderer ? { renderer: safeRenderer } : {}),
+  });
   // Mermaid blocks (mermaid-md batch, 2026-10-23): a ```mermaid fence is a
   // DIAGRAM, not code — swap marked's `<pre><code class="language-mermaid">`
   // for a placeholder div BEFORE the copy-button pass below sees it (so no
