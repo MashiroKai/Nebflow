@@ -90,9 +90,11 @@ for (const inset of [0, 47, 59]) {
       const range = document.createRange();
       range.selectNodeContents(titleEl);
       const texts = [...range.getClientRects()];
+      const center = texts.length ? (texts[0].left + texts[0].right) / 2 : null;
       const overlap = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
       const textClear = texts.length > 0 && [...(rightEl?.children || [])].every((child) => texts.every((rect) => !overlap(rect, child.getBoundingClientRect())));
-      return { clearance: back.top >= safe && search.top >= back.bottom, chrome: !!right && title.left >= back.right && title.right <= right.left && textClear };
+      const expectedCenter = (back.right + right.right) / 2;
+      return { clearance: back.top >= safe && search.top >= back.bottom, chrome: !!right && title.left >= back.right && title.right <= right.left && textClear && Math.abs(center - expectedCenter) <= 0.5 };
     }, inset);
     for (const key of ['clearance', 'chrome']) { console.log(`${result[key] ? 'PASS' : 'FAIL'} favorites safe=${inset} ${key}`); if (!result[key]) failures++; }
   } catch (error) { failures++; console.error(`FAIL favorites safe=${inset}: ${error.message}`); }
