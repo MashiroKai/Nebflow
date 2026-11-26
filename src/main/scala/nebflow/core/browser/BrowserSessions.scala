@@ -234,6 +234,13 @@ object BrowserSessions:
     if !takeoverRegistry.isTakingOver(name) then throw new IllegalStateException("接管未授权")
     existing(name).page
 
+  /** Fixed, read-only query; caller must hold the request's input lease. */
+  private[nebflow] def takeoverElements(name: String, request: String): Either[String, Json] =
+    takeoverRegistry.withInput(name, request) {
+      val expression = """(() => Array.from(document.querySelectorAll('a,button,input,select,textarea,[role=button],[onclick]')).slice(0,500).flatMap(e => { const r=e.getBoundingClientRect(), s=getComputedStyle(e); if (!r.width || !r.height || s.visibility==='hidden' || s.display==='none' || r.bottom<=0 || r.right<=0 || r.top>=innerHeight || r.left>=innerWidth) return []; return [{x:r.x,y:r.y,w:r.width,h:r.height,label:(e.getAttribute('aria-label') || e.innerText || e.getAttribute('placeholder') || e.tagName).slice(0,160),role:e.getAttribute('role') || e.tagName.toLowerCase()}]; }))()"""
+      evalValue(takeoverPage(name), expression)
+    }
+
   // ── 页面读数 ────────────────────────────────────────────────────────
 
   private def evalValue(page: CdpConnection, expr: String): Json =

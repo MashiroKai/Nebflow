@@ -2,6 +2,9 @@
 import { onMessage, sendWsIfOpen } from '../ws.js';
 import { EVENTS } from '../events.js';
 import { bindImeGuard, isImeComposing } from '../imeGuard.js';
+import { buildFileCard } from '../popArtifacts.js';
+import { t } from '../i18n.js';
+import { addElementRefToggle } from './shared.js';
 
 // Replace only rendered text nodes; malformed markers and code examples remain literal.
 export function renderTakeoverCards(root) {
@@ -16,14 +19,17 @@ export function renderTakeoverCards(root) {
     const fragment = document.createDocumentFragment();
     while ((match = pattern.exec(text))) {
       fragment.append(document.createTextNode(text.slice(last, match.index)));
+      const matchId = match[1];
+      const open = () => requestBrowserTakeover(matchId);
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = 'takeover-card';
-      button.textContent = '打开浏览器接管';
-      button.style.cssText = 'min-height:44px;min-width:44px';
-      button.addEventListener('click', () => requestBrowserTakeover(matchId));
-      const matchId = match[1];
-      fragment.append(button);
+      button.className = 'fwd-btn';
+      button.setAttribute('aria-label', '打开浏览器接管');
+      button.textContent = '→';
+      button.addEventListener('click', event => { event.stopPropagation(); open(); });
+      const card = buildFileCard({ name: '浏览器接管', ext: 'html' }, { subNote: '打开浏览器接管', onOpen: open, trailing: button });
+      card.classList.add('takeover-card');
+      fragment.append(card);
       last = pattern.lastIndex;
     }
     if (last) { fragment.append(document.createTextNode(text.slice(last))); node.parentNode.replaceChild(fragment, node); }
@@ -49,17 +55,34 @@ export function requestBrowserTakeover(correlationId) {
 }
 
 export function mountBrowserTakeover(pane, ticket, correlationId) {
-  const status = document.createElement('div');
+  pane.classList.add('takeover-viewer');
+  const status = document.createElement('span');
+  status.className = 'takeover-status';
   const image = document.createElement('img');
   const finish = document.createElement('button');
   finish.textContent = '完成';
   image.tabIndex = 0;
-  image.style.cssText = 'display:block;max-width:100%;max-height:75vh;touch-action:none';
+  image.className = 'takeover-image';
   const viewportBox = document.createElement('div');
   viewportBox.dataset.nfContentGesture = '';
-  viewportBox.style.cssText = 'overflow:auto;max-width:100%;max-height:75vh';
-  viewportBox.append(image);
+  viewportBox.className = 'takeover-viewport';
+  const stage = document.createElement('div');
+  stage.className = 'takeover-stage';
+  const overlay = document.createElement('div');
+  overlay.className = 'takeover-elements';
+  stage.append(image, overlay);
+  viewportBox.append(stage);
   const controls = document.createElement('div');
+  controls.className = 'takeover-toolbar';
+  let selecting = false;
+  const select = addElementRefToggle(pane, { onToggle: active => {
+    selecting = active;
+    select.setAttribute('aria-label', t(active ? 'ref.exitSelect' : 'ref.selectElement'));
+    overlay.replaceChildren();
+    if (active) send({ type: 'elements' });
+  } });
+  select.classList.add('takeover-select');
+  select.setAttribute('aria-label', t('ref.selectElement'));
   const keyboard = document.createElement('button');
   keyboard.className = 'takeover-keyboard';
   keyboard.textContent = '键盘';
@@ -77,18 +100,19 @@ export function mountBrowserTakeover(pane, ticket, correlationId) {
   textInput.placeholder = '输入文字；完成后收起键盘';
   textInput.setAttribute('aria-label', '浏览器文字输入');
   textInput.hidden = true;
-  for (const button of [keyboard, zoomIn, zoomOut, pan, finish]) {
-    button.type = 'button';
-    button.style.cssText = 'min-width:44px;min-height:44px';
-  }
-  controls.append(keyboard, zoomIn, zoomOut, pan);
-  pane.replaceChildren(status, controls, viewportBox, textInput, finish);
+  for (const button of [select, keyboard, zoomIn, zoomOut, pan, finish]) button.type = 'button';
+  finish.className = 'takeover-finish';
+  controls.append(status, select, zoomOut, zoomIn, pan, keyboard, finish);
+  pane.replaceChildren(controls, viewportBox, textInput);
   let zoom = 1;
   const updateZoom = () => {
     image.style.maxWidth = zoom === 1 ? '100%' : 'none';
     image.style.maxHeight = zoom === 1 ? '75vh' : 'none';
-    image.style.width = zoom === 1 ? '' : `${zoom * 100}%`;
+    image.style.width = zoom === 1 ? '' : '100%';
     image.style.height = 'auto';
+    stage.style.width = zoom === 1 ? '' : `${zoom * 100}%`;
+    stage.style.maxWidth = zoom === 1 ? '' : 'none';
+    if (selecting) send({ type: 'elements' });
   };
   zoomIn.onclick = () => { zoom = Math.min(3, zoom + 0.5); updateZoom(); };
   zoomOut.onclick = () => { zoom = Math.max(1, zoom - 0.5); updateZoom(); };
@@ -108,6 +132,27 @@ export function mountBrowserTakeover(pane, ticket, correlationId) {
     if (msg.type === 'frame') {
       viewport = msg.frame.metadata;
       image.src = `data:image/jpeg;base64,${msg.frame.data}`;
+    }
+    if (msg.type === 'elements' && selecting && viewport) {
+      overlay.replaceChildren();
+      const width = viewport.deviceWidth || image.naturalWidth, height = viewport.deviceHeight || image.naturalHeight;
+      for (const item of msg.list || []) {
+        if (![item.x, item.y, item.w, item.h].every(Number.isFinite) || item.w <= 0 || item.h <= 0) continue;
+        const target = document.createElement('button');
+        target.type = 'button'; target.className = 'takeover-element';
+        target.setAttribute('aria-label', item.label || item.role || '元素');
+        target.style.left = `${item.x / width * 100}%`; target.style.top = `${item.y / height * 100}%`;
+        target.style.width = `${item.w / width * 100}%`; target.style.height = `${item.h / height * 100}%`;
+        target.onpointerenter = () => target.setAttribute('data-nf-ref-hover', '');
+        target.onpointerleave = () => target.removeAttribute('data-nf-ref-hover');
+        target.onclick = () => {
+          target.setAttribute('data-nf-ref-picked', '');
+          const point = { x: item.x + item.w / 2, y: item.y + item.h / 2, button: 'left', clickCount: 1 };
+          input({ type: 'mousePressed', ...point }); input({ type: 'mouseReleased', ...point });
+          setTimeout(() => target.removeAttribute('data-nf-ref-picked'), 200);
+        };
+        overlay.append(target);
+      }
     }
     if (msg.type === 'status') status.textContent = msg.error || (msg.timedOut ? '该请求已超时，agent 已恢复运行' : '正在接管');
     if (msg.type === 'finish') window.dispatchEvent(new CustomEvent(EVENTS.BROWSER_TAKEOVER_FINISHED, { detail: { correlationId } }));
@@ -164,5 +209,5 @@ export function mountBrowserTakeover(pane, ticket, correlationId) {
   image.onkeydown = event => { event.preventDefault(); if (event.key.length === 1 && !event.ctrlKey && !event.metaKey) input({ type: 'insertText', text: event.key }); else input({ type: 'keyDown', key: event.key, code: event.code }); };
   image.onkeyup = event => { if (event.key.length !== 1) input({ type: 'keyUp', key: event.key, code: event.code }); };
   finish.onclick = () => send({ type: 'finish' });
-  return () => { if (!closed) { closed = true; socket.close(); image.removeAttribute('src'); } };
+  return () => { if (!closed) { closed = true; socket.close(); image.removeAttribute('src'); pane.classList.remove('takeover-viewer'); } };
 }

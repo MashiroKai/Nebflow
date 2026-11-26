@@ -33,6 +33,7 @@ try {
     });
     const card = page.locator('.takeover-card');
     assert.equal(await card.count(), 1, `${label}: live card`);
+    assert.equal(await card.locator('.file-card .fc-name').count() + await card.locator('.fc-name').count(), 1, 'Pop card structure');
     const shots = process.env.BU_SHOTS;
     if (shots) await page.screenshot({ path: `${shots}/${label}-card.png` });
     await card.click();
@@ -63,6 +64,7 @@ try {
         close() {}
       };
       const pane = document.createElement('div');
+      const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = '/src/main/resources/web/css/split.css'; document.head.append(css);
       pane.id = 'takeover-fixture';
       pane.style.cssText = 'position:fixed;inset:0;background:white;z-index:9999;padding:20px';
       document.body.append(pane);
@@ -73,12 +75,18 @@ try {
       img.style.width = 'min(100%, 800px)'; img.style.height = '400px';
     });
     assert.equal((await page.evaluate(() => window.viewerSent[0])).type, 'start');
+    await page.locator('.takeover-select').click();
+    assert(await page.evaluate(() => window.viewerSent.some(x => x.type === 'elements')));
+    await page.evaluate(() => window.viewerSocket.onmessage({data:JSON.stringify({type:'elements',list:[{x:100,y:120,w:80,h:40,label:'目标',role:'button'}]})}));
+    await page.getByRole('button', {name:'目标',exact:true}).click();
+    assert(await page.evaluate(() => window.viewerSent.some(x => x.event?.type === 'mousePressed' && x.event.x === 140 && x.event.y === 140)));
+    await page.locator('.takeover-select').click();
     if (shots) await page.screenshot({ path: `${shots}/${label}-viewer.png` });
     const img = page.locator('#takeover-fixture img');
     const before = await img.boundingBox();
     if (label === 'desktop') {
       await page.mouse.click(before.x + before.width / 2, before.y + before.height / 2);
-      const pressed = await page.evaluate(() => window.viewerSent.find(x => x.event?.type === 'mousePressed')?.event);
+      const pressed = await page.evaluate(() => window.viewerSent.filter(x => x.event?.type === 'mousePressed').at(-1)?.event);
       assert(Math.abs(pressed.x - 400) < 2 && Math.abs(pressed.y - 300) < 2, 'desktop mouse coordinates');
     } else {
       const cdp = await page.context().newCDPSession(page);
@@ -97,7 +105,7 @@ try {
       await cdp.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[{x,y,id:2}]});
       await cdp.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[{x:x-100,y,id:2}]});
       await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
-      assert(await page.evaluate(() => document.querySelector('#takeover-fixture img').parentElement.scrollLeft > 0), 'touch pan scrolls viewport');
+      assert(await page.evaluate(() => document.querySelector('#takeover-fixture .takeover-viewport').scrollLeft > 0), 'touch pan scrolls viewport');
       await page.getByRole('button', {name:'平移画面'}).click();
       const moved = await img.boundingBox();
       await page.touchscreen.tap(180, y);

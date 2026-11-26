@@ -1150,6 +1150,19 @@ class WebSocketRoutes(
                           else send(Json.obj("type" -> "status".asJson, "error" -> "接管输入未授权".asJson))
                         }
                       })
+                      case "elements" => settler.current.flatMap {
+                        case None => send(Json.obj("type" -> "status".asJson, "error" -> "接管租约不存在".asJson))
+                        case Some((id, session, _, _)) =>
+                          (OwnerIdentity.localAnchor, tokenRef.get.flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth))).tupled.flatMap { (currentOwner, currentCred) =>
+                            val currentSubject = currentCred.collect { case Credential.ViaSession(record) => record.accountSub }
+                            if BrowserTakeoverAuth.allowed(currentSubject, currentOwner.map(_.sub)) && BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins) then
+                              IO.blocking(nebflow.core.browser.BrowserSessions.takeoverElements(session, id)).attempt.flatMap {
+                                case Right(Right(list)) => send(Json.obj("type" -> "elements".asJson, "list" -> list))
+                                case _ => send(Json.obj("type" -> "status".asJson, "error" -> "接管查询未授权".asJson))
+                              }
+                            else send(Json.obj("type" -> "status".asJson, "error" -> "接管查询未授权".asJson))
+                          }
+                      }
                       case "finish" => settler.finish.flatMap {
                         case TakeoverSettler.Outcome.NothingToSettle => send(Json.obj("type" -> "status".asJson, "error" -> "接管租约不存在".asJson))
                         case TakeoverSettler.Outcome.SettledAsFailure => IO.unit
