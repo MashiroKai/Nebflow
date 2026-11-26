@@ -140,28 +140,39 @@ async function bootPage({ locale = 'zh-CN', sessions = [{ id: SID, agentName: 'N
 
   // ── T2 搜索打磨：未找到提示 / loading / 验证消息 Enter+取消 ──
   await page.fill('.fm-search-input', 'ghost404');
-  await page.click('.fm-search-btn');
+  await page.press('.fm-search-input', 'Enter'); // enter-search 批：提交键退役 ⇒ 回车提交
   await sleep(500);
   let cardTxt = await page.$eval('.fm-result-card', e => e.textContent).catch(() => '');
   ok('T2a 未找到态：主文案+常识提示', cardTxt.includes('未找到该用户') && cardTxt.includes('尚未设置'), cardTxt.slice(0, 50));
   await sleep(800); // 1s 最小提交间隔
   await page.fill('.fm-search-input', 'slowpoke1');
-  await page.click('.fm-search-btn');
+  await page.press('.fm-search-input', 'Enter'); // enter-search 批：提交键退役 ⇒ 回车提交
   await sleep(120); // mock delay=350ms → 窗口期内按钮应处于 loading 态
   // ④-P5（作者 2026-09-12 裁定 / ④ 控件面视觉规格 §8）：加载态**不换文案**——
   // label 保持「搜索」，改用禁用材质 + 区域三点脉冲 + aria-busy 表达。
   // 旧断言期望切「搜索中…」，而该文案会把按钮从 50px 撑到 74px（en 64→92），
   // 180px 侧栏下把输入框压到 60.73px。
-  const loadingBtn = await page.$eval('.fm-search-btn', e => ({
-    txt: e.textContent, disabled: e.disabled, busy: e.getAttribute('aria-busy'),
-  })).catch(() => null);
-  ok('T2b 搜索中：label 不变 + disabled + aria-busy',
-    !!loadingBtn && loadingBtn.disabled && loadingBtn.txt === '搜索' && loadingBtn.busy === 'true',
-    JSON.stringify(loadingBtn));
+  // enter-search 批（作者令 2026-11-26）：提交键退役 ⇒ 旧 T2b 判「按钮 label 不变 +
+  // disabled + aria-busy」随按钮退役。新口径 = 加载态仍**可见且可读**：区域三点卡
+  // role=status + 输入框 aria-busy（无障碍读数不降级），且专用提交键零命中。
+  const loadingState = await page.evaluate(() => {
+    const card = document.querySelector('.fm-searching');
+    const input = document.querySelector('.fm-search-input');
+    return {
+      card: !!card, role: card?.getAttribute('role') || '',
+      aria: card?.getAttribute('aria-label') || '',
+      busy: input?.getAttribute('aria-busy') || '',
+      buttons: document.querySelectorAll('.fm-search-btn').length,
+    };
+  });
+  ok('T2b 搜索中：loading 卡 role=status + 输入框 aria-busy + 无专用提交键',
+    loadingState.card && loadingState.role === 'status' && loadingState.aria.includes('搜索中')
+      && loadingState.busy === 'true' && loadingState.buttons === 0,
+    JSON.stringify(loadingState));
   await sleep(600);
   await sleep(800); // 间隔恢复
   await page.fill('.fm-search-input', 'newbie42');
-  await page.click('.fm-search-btn');
+  await page.press('.fm-search-input', 'Enter'); // enter-search 批：提交键退役 ⇒ 回车提交
   await sleep(500);
   await page.click('.fm-add-btn');
   await sleep(300);

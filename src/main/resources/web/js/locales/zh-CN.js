@@ -343,7 +343,6 @@ export default {
 
   // === Friends & messages (A2A) ===
   'contacts.searchPlaceholder': '用户名 / 邮箱',
-  'contacts.search': '搜索',
   'contacts.notFound': '未找到该用户',
   'contacts.addFriend': '加好友',
   'contacts.self': '这是你自己',

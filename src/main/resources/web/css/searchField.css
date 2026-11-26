@@ -233,17 +233,10 @@
 
 /* ── 联系人搜索块（.fm-search-block 内 .fm-search 行收编为同一字段）────────
    js/contacts.js#buildSearch：行壳 = buildFieldShell（.sf-field.nf-glass），
-   提交键留在壳内右端（提交语义/六态卡/1s 节流零改动，键形只做在壳适配）。 */
+   提交手势 = 回车（enter-search 批 2026-11-26 撤掉壳内右侧提交键）⇒ 行内只剩
+   输入壳一件，几何按整宽收口。 */
 #fm-contacts-body .fm-search-block {
   padding: var(--ds-space-1) var(--ds-space-half) var(--ds-space-2);
 }
 #fm-contacts-body .fm-search { align-items: center; }
 #fm-contacts-body .fm-search .sf-field { flex: 1; min-width: 0; }
-/* 提交键：在壳高度内取紧凑档（loading/disabled/hover 状态 ramp 全保，
-   friends.css 既有按钮族不动 —— 这里只补壳内几何）。 */
-#fm-contacts-body .fm-search button.fm-search-btn {
-  align-self: center;
-  height: 30px;
-  padding: 0 var(--ds-space-2);
-  border-radius: var(--ds-radius-input);
-}
