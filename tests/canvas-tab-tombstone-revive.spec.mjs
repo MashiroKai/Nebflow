@@ -266,6 +266,23 @@ test('file read flights merge, detach and route out-of-order identities', async 
   await ctx.close();
 });
 
+test('same path stale response does not replace newer identity result', async ({ browser }) => {
+  const { ctx, page } = await bootPage(browser, { serverArchive: null });
+  const result = await page.evaluate(async () => {
+    const { requestFile, closeFileReadTab, deliverFileRead } = await import('/js/fileReadFlight.js');
+    const sent = [], seen = [];
+    const send = id => sent.push(id);
+    requestFile('pop.readFile', {}, '/tmp/a.md', 'old', m => seen.push(['old', m.content]), send);
+    closeFileReadTab('old');
+    requestFile('readFile', {sessionId:'s',rootPath:'/tmp'}, '/tmp/a.md', 'new', m => seen.push(['new', m.content]), send);
+    deliverFileRead({requestId:sent[1],content:'NEW'});
+    deliverFileRead({requestId:sent[0],content:'OLD'});
+    return {count:sent.length,seen};
+  });
+  expect(result).toEqual({count:2,seen:[['new','NEW']]});
+  await ctx.close();
+});
+
 test('closed lazy shell and explorer reopen use distinct flights', async ({ browser }) => {
   const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)], activeTabId: KEEPER_ID };
   const { ctx, page, wsFrames, releases } = await bootPage(browser, { lsSeed: archive, serverArchive: archive, controlledPath: CLOSED, files: { [KEEPER]: { content: MD(100) }, [CLOSED]: { 'pop.readFile': { content: '# OLD POP\n\n' + MD(400) }, readFile: { content: '# NEW EXPLORER\n\n' + MD(400) } } } });
