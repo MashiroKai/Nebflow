@@ -848,6 +848,10 @@ private[gateway] object WsTasksWorkspaceHandlers:
         .as[Option[String]]
         .toOption
         .map(raw => Option(raw.map(_.trim).filter(_.nonEmpty)).flatten)
+    val eventEdit = json.hcursor.get[Boolean]("eventTask").getOrElse(false)
+    val conditionOpt: Option[Option[String]] =
+      if eventEdit then json.hcursor.get[Option[String]]("condition").toOption.map(_.map(_.trim).filter(_.nonEmpty))
+      else None
     val detailOpt: Option[Option[String]] =
       json.hcursor
         .downField("detail")
@@ -942,6 +946,8 @@ private[gateway] object WsTasksWorkspaceHandlers:
                 detailOpt,
                 ta,
                 rp,
+                eventEdit,
+                conditionOpt,
                 failUpdate,
                 wsSend
               )
@@ -963,12 +969,14 @@ private[gateway] object WsTasksWorkspaceHandlers:
     detailOpt: Option[Option[String]],
     triggerAtOpt: Option[Long],
     repeatOpt: Option[Option[String]],
+    eventEdit: Boolean,
+    conditionOpt: Option[Option[String]],
     failUpdate: String => IO[Unit],
     wsSend: io.circe.Json => IO[Unit]
   ): IO[Unit] =
     val now = System.currentTimeMillis()
     val noFields = contentOpt.isEmpty && projectOpt.isEmpty && priorityOpt.isEmpty &&
-      nameOpt.isEmpty && detailOpt.isEmpty && triggerAtOpt.isEmpty && repeatOpt.isEmpty
+      nameOpt.isEmpty && detailOpt.isEmpty && triggerAtOpt.isEmpty && repeatOpt.isEmpty && conditionOpt.isEmpty
     if noFields then
       failUpdate(
         "updateScheduledTask requires at least one field to change: content / project / priority / name / detail / triggerAt / repeat."
@@ -989,7 +997,8 @@ private[gateway] object WsTasksWorkspaceHandlers:
             triggerAt = if t.isTodo then t.triggerAt else triggerAtOpt.getOrElse(t.triggerAt),
             repeat = if t.isTodo then t.repeat else repeatOpt.getOrElse(t.repeat),
             // 两段化只对待办面生效：定时任务面 name 是 upsert 键，不算展示面。
-            name = if t.isTodo then nameOpt.getOrElse(t.name) else t.name,
+            name = if t.isTodo || eventEdit then nameOpt.getOrElse(t.name) else t.name,
+            condition = conditionOpt.getOrElse(t.condition),
             // 定时任务面 detail = description（schedule-todo-unify 批 2026-11-06：
             // 原口径「task 面恒不变」由本批合并，两面同 patch 语义；"" = 清空）。
             detail = detailOpt.getOrElse(t.detail)
