@@ -223,7 +223,7 @@ test('closing immediately flushes the reading position by file path', async ({ b
   await ctx.close();
 });
 
-test('controlled in-flight close reopen sends a second request', async ({ browser }) => {
+test('controlled in-flight close reopen joins single request', async ({ browser }) => {
   const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)], activeTabId: KEEPER_ID };
   const { ctx, page, releases } = await bootPage(browser, { lsSeed: archive, serverArchive: archive, controlledPath: CLOSED, files: { [KEEPER]: { content: MD(100) }, [CLOSED]: { content: MD(400) } } });
   await expect(page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`)).toBeVisible();
@@ -235,15 +235,12 @@ test('controlled in-flight close reopen sends a second request', async ({ browse
     const canvas = await import('/js/canvas.js');
     canvas.openTab(id, 'reopened', { type: 'markdown', pinned: true, absPath: path });
   }, { id: CLOSED_ID, path: CLOSED });
-  await expect.poll(() => releases.length).toBe(2);
-  releases[1]();
+  expect(releases).toHaveLength(1);
+  releases[0]();
   const scroll = page.locator(`${paneSel(CLOSED_ID)} .canvas-md-scroll`);
   await expect(scroll).toBeVisible();
   await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(500);
-  const before = await scroll.evaluate(el => el.scrollTop);
-  releases[0]();
   await expect(page.locator(paneSel(CLOSED_ID))).toHaveCount(1);
-  expect(await scroll.evaluate(el => el.scrollTop)).toBe(before);
   await ctx.close();
 });
 
