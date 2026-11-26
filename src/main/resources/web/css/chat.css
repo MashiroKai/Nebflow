@@ -58,6 +58,8 @@
 #chat {
   flex: 1;
   overflow-y: auto;
+  /* Contain accidental outer overflow; wide code and tables retain their own scrollports. */
+  overflow-x: hidden;
   /* margin-top = 2px breathing below the in-flow #top-overlays band (band
      bottom + 2 = chat top). margin-bottom is 0 — chat fills to #main bottom;
      spacing below the last message is controlled by JS (padding-bottom =
@@ -6383,7 +6385,8 @@ object.search-media-thumb { object-fit: initial; }
   display: inline-flex;
   align-items: center;
   gap: var(--ds-space-1h);
-  max-width: 180px;
+  min-width: 0;
+  max-width: min(180px, 100%);
   padding: var(--ds-space-1) var(--ds-space-2) var(--ds-space-1) var(--ds-space-1);
   border-radius: var(--ds-radius-chip);
   background: rgba(0, 0, 0, 0.06);
@@ -6407,6 +6410,7 @@ object.search-media-thumb { object-fit: initial; }
   letter-spacing: 0.02em;
 }
 .msg-quote-att-file-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
