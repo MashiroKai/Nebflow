@@ -4852,7 +4852,8 @@ export function appendThinkingDelta(delta, mark) {
     // computes 思考 <N>s from nfStart/nfEnd on the bubble).
     bubble.dataset.nfStart = String(Date.now());
     const label = document.createElement('div');
-    label.className = bareProcessRows(activeView) ? 'thinking-label thinking-streaming' : 'thinking-label thinking-streaming collapsible expanded';
+    const bgFold = chat.dataset.nfBgFoldProcess === '1';
+    label.className = bareProcessRows(activeView) && !bgFold ? 'thinking-label thinking-streaming' : `thinking-label thinking-streaming collapsible${bgFold ? '' : ' expanded'}`;
     const labelText = document.createElement('span');
     labelText.className = 'thinking-label-text';
     labelText.textContent = t('chat.thinkingInProgress');
@@ -4871,14 +4872,14 @@ export function appendThinkingDelta(delta, mark) {
     // — the #345 streaming-collapse default stays reverted. The label stays
     // clickable (collapsible) so the user can fold the live feed away;
     // finishThinking auto-collapses at stream end (2026-09-07 09:24 ruling).
-    content.style.display = '';
+    content.style.display = bgFold ? 'none' : '';
     bubble.appendChild(label);
     bubble.appendChild(content);
     row.appendChild(bubble);
     appendChatRow(chat, row);
     // Click/Enter folds or re-reveals the live content (rAF keeps rendering
     // into it); finishThinking auto-collapses regardless at stream end.
-    if (!bareProcessRows(activeView)) bindCollapsibleToggle(label, () => content);
+    if (!bareProcessRows(activeView) || bgFold) bindCollapsibleToggle(label, () => content);
     activeView.stream.currentThinkingBubble = bubble;
   }
   // stream-ux §二.1.1: 思考 = 单行流式揭示 — the work-line reveals the same
@@ -4983,11 +4984,11 @@ export function finishThinking() {
     // text「思考过程」, streaming dots removed, no chevron.
     if (label) {
       label.classList.remove('thinking-streaming');
-      if (!bareProcessRows(activeView)) label.classList.add('collapsible');
+      if (!bareProcessRows(activeView) || activeView.dom.chat.dataset.nfBgFoldProcess === '1') label.classList.add('collapsible');
       label.querySelectorAll('.thinking-dot').forEach((d) => d.remove());
       const labelText = label.querySelector('.thinking-label-text');
       if (labelText) labelText.textContent = t('chat.thinkingLabel');
-      if (!bareProcessRows(activeView)) {
+      if (!bareProcessRows(activeView) || activeView.dom.chat.dataset.nfBgFoldProcess === '1') {
         if (content) content.style.display = 'none';
         label.classList.remove('expanded');
         label.setAttribute('aria-expanded', 'false');
@@ -5054,7 +5055,7 @@ export function finalizeStreamingFaces(view) {
     const content = bubble.querySelector('.thinking-content');
     if (label) {
       label.classList.remove('thinking-streaming');
-      if (!bareProcessRows(v)) {
+      if (!bareProcessRows(v) || chat.dataset.nfBgFoldProcess === '1') {
         label.classList.add('collapsible');
         label.classList.remove('expanded');
         label.setAttribute('aria-expanded', 'false');
@@ -5065,7 +5066,7 @@ export function finalizeStreamingFaces(view) {
       if (labelText) labelText.textContent = t('chat.thinkingLabel');
     }
     if (content) {
-      content.style.display = bareProcessRows(v) ? '' : 'none';
+      content.style.display = bareProcessRows(v) && chat.dataset.nfBgFoldProcess !== '1' ? '' : 'none';
       content.querySelectorAll('.cursor').forEach((el) => el.remove());
     }
   });
