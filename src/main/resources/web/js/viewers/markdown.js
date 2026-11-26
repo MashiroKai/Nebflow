@@ -1169,6 +1169,7 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
   // 文档图片 pass（三种写法在此汇合；解析优先级见 mdImagePass.imageCandidates 头注）：
   // ①收集候选 → ②一次批量铸票 → ③逐图写占位符 → ④账本单点解析终局 src →
   // ⑤onerror 级联（vault 根腿）→ ⑥终局 = 明确失败占位（绝不留白）。
+  const trustedImageUrls = [];
   if (absPath) {
     const IMG_SCAN_RE = /<img\s+[^>]*src="([^"]+)"/g;
     // 匹配**整枚标签**（到 `>` 为止），不是「只到 src 的收尾引号」——失败面是
@@ -1267,7 +1268,9 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
     });
     html = html.replace(/__NF_MD_IMG_(\d+)__/g, (m, i) => {
       const e = mdImgs[Number(i)];
-      return e ? (e.finalUrl || e.urls[0]) : m;
+      if (!e) return m;
+      const index = trustedImageUrls.push(e.finalUrl || e.urls[0]) - 1;
+      return `__NF_TRUSTED_IMAGE_${index}__`;
     });
     // Broken-image → 级联 → 明确失败占位。
     // The shown URL must never carry a credential (T2 / Δ⑦): the ONE strip
@@ -1277,10 +1280,6 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
     // 实现）；这里只发布全局入口——onerror 是内联属性、求值于全局作用域，
     // 模块 import 不可见。
     installMdImgFailGlobal();
-    html = html.replace(
-      /<img\b/g,
-      '<img onerror="window.__nfMdImgFail && window.__nfMdImgFail(this)"'
-    );
   }
 
   pane.classList.remove('scrollable');
@@ -1312,7 +1311,19 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
   pane.querySelectorAll(':scope > .canvas-source-toggle, :scope > .canvas-find-toggle').forEach((n) => n.remove());
   const mdHost = document.createElement('div');
   mdHost.className = 'canvas-md-viewer';
-  mdHost.innerHTML = html;
+  // Image rewriting above is string based, so the same shared gate must be the
+  // final string boundary. Blob URLs originate only from the trusted ledger.
+  const { sanitizeMarkdownHtml } = await import('../mdSanitize.js');
+  mdHost.addEventListener('error', (event) => {
+    const fail = /** @type {any} */ (window).__nfMdImgFail;
+    if (event.target instanceof HTMLImageElement && fail) fail(event.target);
+  }, true);
+  mdHost.innerHTML = sanitizeMarkdownHtml(html);
+  mdHost.querySelectorAll('img[src]').forEach((node) => {
+    const img = /** @type {HTMLImageElement} */ (node);
+    const match = /^__NF_TRUSTED_IMAGE_(\d+)__$/.exec(img.getAttribute('src') || '');
+    if (match && trustedImageUrls[Number(match[1])]) img.src = trustedImageUrls[Number(match[1])];
+  });
   if (isSingleMermaidBlock(mdHost)) pane.dataset.canvasKind = 'mermaid';
   else delete pane.dataset.canvasKind;
   // 作者 2026-11-24 令文档首行缩进「都去掉」。剥除直接子段落开头的 em space /

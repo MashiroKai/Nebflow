@@ -1,3 +1,4 @@
+import { sanitizeMarkdownHtml, markTrustedMath } from './mdSanitize.js';
 import state from './state.js';
 
 import { t, getLocale } from './i18n.js';// 本机设备显示名读数（设备角标本名批 2026-10-27）：deviceRoster 单一读取点
@@ -1098,7 +1099,7 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
   // button + the tag itself ($&), every `</pre>` becomes `</pre></div>`.
   html = html.replace(RE_PRE_TAG, (tag) => {
     if (tag === '</pre>') return '</pre></div>';
-    return '<div class="code-block-wrap"><button class="code-copy-btn" onclick="window.copyCode(this)" title="' + t('chat.copy') + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>' + t('chat.copy') + '</span></button>' + tag;
+    return '<div class="code-block-wrap"><button class="code-copy-btn" title="' + t('chat.copy') + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>' + t('chat.copy') + '</span></button>' + tag;
   });
   // Restore output blocks (output 块语法批 2026-10-31): each pair's body is
   // rendered by a NESTED internal pass (own math/mermaid/<pre>-wrap handling),
@@ -1135,7 +1136,7 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
           // 片段，等于把 marked 那层的白名单在数学腿里绕开。
           trust: false
         });
-        html = html.replace(token, () => rendered);
+        html = html.replace(token, () => markTrustedMath(rendered));
       } catch (e) {
         html = html.replace(token, () => escapeHtml(raw));
       }
@@ -1171,7 +1172,7 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
   // Tag images for lightbox zoom (click → full preview). Skip imgs that
   // already carry a class (raw HTML in markdown) to avoid duplicate attrs.
   html = html.replace(RE_IMG_TAG, '<img class="nf-zoom-img"');
-  return html;
+  return sanitizeMarkdownHtml(html);
 }
 
 // === Plain-text face with mention spans (user messages) ===
@@ -2459,6 +2460,11 @@ window.copyCode = function(btn) {
     }
   });
 };
+
+document.addEventListener('click', (event) => {
+  const button = event.target instanceof Element && event.target.closest('.code-copy-btn');
+  if (button instanceof HTMLElement && button.closest('.code-block-wrap')) window.copyCode(button);
+});
 
 // === Message copy button factory ===
 // Creates a hover-revealed copy button for chat messages (user & AI).
