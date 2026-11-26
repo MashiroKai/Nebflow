@@ -391,18 +391,23 @@ test.describe('late tombstone sweep', () => {
   test('B2 pre-fix cache (no ledger): tab restores transiently, swept on server GET, cache converges clean, zero reopen journal', async ({ browser }) => {
     const serverArchive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER)], tombstones: [TOMB] };
     // GET 延迟 800ms：本地恢复先走完（无账可滤 → 页签短暂复活），墓碑后到
-    const { ctx, page, errors, putBodies } = await bootPage(browser, {
-      serverArchive, getDelayMs: 800,
-      files: { [KEEPER]: { content: MD(5) }, [CLOSED]: { content: MD(5) } },
-      lsSeed: { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)], activeTabId: null }, // 老形态：无 tombstones
+    const { ctx, page, errors, putBodies, wsFrames } = await bootPage(browser, {
+      serverArchive, getDelayMs: 1500,
+      files: { [KEEPER]: { content: MD(5) } },
+      lsSeed: { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)], activeTabId: KEEPER_ID },
     });
-    // 先恢复进来（无账可滤）：已关页签短暂在场
-    await expect(page.locator(paneSel(CLOSED_ID)), 'stale cache restores the tab before the tombstone arrives').toBeVisible({ timeout: 15000 });
+    // 陈旧后台只建索引，不读取、不抢前台；权威墓碑到达后清扫。
+    await expect(page.locator(paneSel(CLOSED_ID))).toHaveCount(1, { timeout: 15000 });
+    await expect(page.locator(paneSel(CLOSED_ID))).toBeHidden();
+    await expect(page.locator(paneSel(KEEPER_ID))).toHaveClass(/\bactive\b/);
+    expect(wsFrames.filter(m => m.type === 'pop.readFile' && m.path === CLOSED)).toHaveLength(0);
     // 迟到墓碑把它压掉
     await expect(page.locator(paneSel(CLOSED_ID)), 'late tombstone sweeps the revived tab').toHaveCount(0, { timeout: 15000 });
     // 控制组：keeper 不被误扫（pane 在场即可——被扫的 CLOSED 曾是活动签，
     // 幸存签处于非活动态时 pane 隐藏属正常 UI 行为，不拿可见性当判据）
     await expect(page.locator(paneSel(KEEPER_ID)), 'keeper tab survives the sweep').toHaveCount(1, { timeout: 15000 });
+    await expect(page.locator(paneSel(KEEPER_ID))).toHaveClass(/\bactive\b/);
+    expect(wsFrames.filter(m => m.type === 'pop.readFile' && m.path === CLOSED)).toHaveLength(0);
     // 墓碑绝未被翻惰性（本 bug 的根因断言；B1 另钉「从不重加开放集」——
     // 本场景（老缓存无账）允许墓碑已知前的瞬时恢复 PUT 带 tabs[CLOSED]，
     // 由服务端墓碑闸滤除，见 CanvasTabTombstoneSpec「陈旧全量 PUT」两测）
