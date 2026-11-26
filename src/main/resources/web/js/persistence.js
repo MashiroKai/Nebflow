@@ -774,6 +774,15 @@ export function restoreFromStorage(opts = {}) {
             bubble.innerHTML = renderMarkdownWithMath(m.text || '', true, rootFace ? { report: true } : undefined);
             if (rootFace && m.text) markZeroBlockFace(bubble, m.text || '');
           }
+          if (chat.id === 'chat' && !rootFace) {
+            const inner = extractOutputInner(m.text || '');
+            const filtered = document.createElement('div');
+            filtered.className = 'bubble ai nf-main-filtered';
+            if (inner === null) row.classList.add('nf-main-no-report');
+            else filtered.innerHTML = renderMarkdownWithMath(inner);
+            bubble.classList.add('nf-main-original');
+            row.appendChild(filtered);
+          }
           if (chat.id === 'chat') bubble.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
           row.appendChild(bubble);
         }

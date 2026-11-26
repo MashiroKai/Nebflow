@@ -162,6 +162,29 @@ test('live unmarked terminal narration is hidden with non-report disabled', asyn
   } finally { await session.close(); }
 });
 
+test('local history filters unmarked narration and report exterior', async ({ browser }) => {
+  const session = await createSession(browser, { width: 1280, height: 800 });
+  try {
+    await session.boot();
+    await session.page.locator('#settings-btn').click();
+    await session.page.locator('#toggle-main-non-report').click();
+    await session.page.locator('#settings-modal-close').click();
+    await session.page.evaluate(async () => {
+      const { default: state, LS_SESSIONS_KEY } = await import('/js/state.js');
+      const { restoreFromStorage } = await import('/js/persistence.js');
+      localStorage.setItem(LS_SESSIONS_KEY, JSON.stringify({ [state.activeSessionId]: [
+        { type: 'ai', text: 'local hidden' },
+        { type: 'ai', text: 'local outside<report>local report</report>' },
+      ] }));
+      document.querySelector('#chat').replaceChildren();
+      restoreFromStorage();
+    });
+    await expect(session.page.locator('#chat')).not.toContainText('local hidden', { useInnerText: true });
+    await expect(session.page.locator('#chat')).not.toContainText('local outside', { useInnerText: true });
+    await expect(session.page.locator('#chat')).toContainText('local report', { useInnerText: true });
+  } finally { await session.close(); }
+});
+
 test('settings expose blue-message and non-report switches', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
