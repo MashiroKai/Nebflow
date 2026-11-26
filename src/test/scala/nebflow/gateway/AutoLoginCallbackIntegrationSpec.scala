@@ -1,0 +1,146 @@
+package nebflow.gateway
+
+import cats.effect.{IO, Ref}
+import cats.effect.std.Dispatcher
+import cats.syntax.all.*
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicInteger
+import munit.CatsEffectSuite
+import nebflow.neblink.core.*
+import nebflow.neblink.identity.*
+import nebflow.shared.*
+import org.http4s.*
+import org.typelevel.ci.CIString
+
+class AutoLoginCallbackIntegrationSpec extends CatsEffectSuite:
+  private val target = "https://mystand.space/settings?x=1"
+  private def jwt(sub: String): String =
+    val payload = java.util.Base64.getUrlEncoder.withoutPadding.encodeToString(s"{\"sub\":\"$sub\"}".getBytes("UTF-8"))
+    s"header.$payload.signature"
+
+  private def withFixture[A](existingSub: Option[String] = None, configureServer: Boolean = true, badToken: Boolean = false)(
+    f: (RestApiRoutes, AtomicInteger, AtomicInteger, String) => IO[A]
+  ): IO[A] =
+    val data = PathUtil.dataRoot
+    val machine = PathUtil.machineRoot
+    val temp = os.Path(Files.createTempDirectory("auto-login-callback"), os.pwd)
+    val tokenCalls = new AtomicInteger()
+    val registerCalls = new AtomicInteger()
+    val server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0)
+    def response(ex: com.sun.net.httpserver.HttpExchange, body: String): Unit =
+      ex.getRequestBody.transferTo(java.io.OutputStream.nullOutputStream())
+      ex.getRequestBody.close()
+      val b = body.getBytes("UTF-8")
+      ex.getResponseHeaders.add("Content-Type", "application/json")
+      ex.sendResponseHeaders(200, b.length.toLong)
+      ex.getResponseBody.write(b)
+      ex.close()
+    server.createContext("/oidc/token", ex => { tokenCalls.incrementAndGet(); response(ex, if badToken then "{}" else s"""{"access_token":"test-access","id_token":"${jwt("user-B")}"}""") })
+    server.createContext("/api/device/register", ex => { registerCalls.incrementAndGet(); response(ex, """{"deviceToken":"test-device","networkId":"test-network"}""") })
+    server.start()
+    val url = s"http://127.0.0.1:${server.getAddress.getPort}"
+    PathUtil.setMachineRoot(temp)
+    PathUtil.setDataRoot(temp)
+    val run = Dispatcher.parallel[IO].use { dispatcher =>
+      for
+        ms <- NeblinkService.create(0, dispatcher)
+        _ <- ms.updateConfig(_.copy(
+          logto = Some(LogtoConfig(endpoint = url, clientId = "legacy", pkceClientId = Some("pkce"))),
+          neblinkServer = Option.when(configureServer)(NeblinkServerConfig(url = url, networkId = "test-network", secret = "test-secret"))
+        ))
+        _ <- existingSub.traverse_(sub => DeviceCredential.save(DeviceCredential(url, "test-network", "old-device", "old-token", Some(LogtoRefresh("", 0L, Some(jwt(sub)))))))
+        routes = new RestApiRoutes(tokenRef = Ref.unsafe[IO, String]("local-test"), configRef = Ref.unsafe[IO, NebflowServiceConfig](NebflowServiceConfig()), sharedResources = null, sessionStore = null, wsRoutes = null, neblinkService = Some(ms), gatewayPort = 6138)
+        result <- f(routes, tokenCalls, registerCalls, url)
+      yield result
+    }
+    run.guarantee(IO { server.stop(0); PathUtil.setDataRoot(data); PathUtil.setMachineRoot(machine); os.remove.all(temp) })
+
+  private def callback(routes: RestApiRoutes, query: String): IO[Response[IO]] =
+    routes.authCallbackRoutes.orNotFound.run(Request[IO](Method.GET, Uri.unsafeFromString(s"/callback?$query")))
+
+  test("successful callback registers and persists before returning success") {
+    withFixture() { (routes, tokens, registrations, _) =>
+      for
+        _ <- AuthRoutes.pkceLogin.start("test-verifier", "state-success", Some(target))
+        resp <- callback(routes, "code=test-code&state=state-success")
+        cred <- DeviceCredential.load
+        _ = assertEquals(resp.status, Status.Found)
+        _ = assert(resp.headers.headers.exists(h => h.name.toString.equalsIgnoreCase("Location") && h.value == target + "&bind=ok"))
+        _ = assertEquals(tokens.get, 1)
+        _ = assertEquals(registrations.get, 1)
+        _ = assert(cred.exists(_.logto.flatMap(_.idToken).contains(jwt("user-B"))))
+      yield ()
+    }
+  }
+
+  test("other account is rejected before any registration side effect") {
+    withFixture(Some("user-A")) { (routes, tokens, registrations, _) =>
+      for
+        before <- DeviceCredential.readAccountSubOnly
+        _ <- AuthRoutes.pkceLogin.start("test-verifier", "state-mismatch", Some(target))
+        resp <- callback(routes, "code=test-code&state=state-mismatch")
+        after <- DeviceCredential.readAccountSubOnly
+        _ = assertEquals(resp.status, Status.Found)
+        _ = assert(resp.headers.headers.exists(h => h.name.toString.equalsIgnoreCase("Location") && h.value.endsWith("&bind=failed&reason=account-mismatch")))
+        _ = assertEquals(tokens.get, 1)
+        _ = assertEquals(registrations.get, 0)
+        _ = assertEquals(after, before)
+      yield ()
+    }
+  }
+
+  test("isolated root without configured target refuses before token exchange") {
+    withFixture(configureServer = false) { (routes, tokens, registrations, _) =>
+      for
+        _ <- AuthRoutes.pkceLogin.start("test-verifier", "state-isolated", Some(target))
+        resp <- callback(routes, "code=test-code&state=state-isolated")
+        _ = assertEquals(resp.status, Status.Found)
+        _ = assert(resp.headers.headers.exists(h => h.name.toString.equalsIgnoreCase("Location") && h.value.endsWith("&bind=failed&reason=error")))
+        _ = assertEquals(tokens.get, 0)
+        _ = assertEquals(registrations.get, 0)
+      yield ()
+    }
+  }
+
+  test("isolated root rejects auto-login even with a configured local target") {
+    withFixture() { (routes, tokens, registrations, _) =>
+      val req = Request[IO](Method.POST, Uri.unsafeFromString("/neblink/local/auto-login"))
+        .putHeaders(Header.Raw(CIString("Origin"), "https://mystand.space"), Header.Raw(CIString("Host"), "127.0.0.1:6138"), Header.Raw(CIString("Content-Type"), "application/json"))
+        .withEntity("{}")
+      for
+        resp <- routes.routes.orNotFound.run(SpecRequests.withRemote(req, Some(SpecRequests.LoopbackV4)))
+        _ = assertEquals(resp.status, Status.BadRequest)
+        _ = assertEquals(tokens.get, 0)
+        _ = assertEquals(registrations.get, 0)
+      yield ()
+    }
+  }
+
+  test("token exchange error returns the contract error code without registration") {
+    withFixture(badToken = true) { (routes, tokens, registrations, _) =>
+      for
+        _ <- AuthRoutes.pkceLogin.start("test-verifier", "state-exchange-error", Some(target))
+        resp <- callback(routes, "code=test-code&state=state-exchange-error")
+        _ = assertEquals(resp.status, Status.Found)
+        _ = assert(resp.headers.headers.exists(h => h.name.toString.equalsIgnoreCase("Location") && h.value.endsWith("&bind=failed&reason=exchange-failed")))
+        _ = assertEquals(tokens.get, 1)
+        _ = assertEquals(registrations.get, 0)
+      yield ()
+    }
+  }
+
+  test("cancel returns safely once; replay cannot reuse return target") {
+    withFixture() { (routes, _, _, _) =>
+      for
+        _ <- AuthRoutes.pkceLogin.start("test-verifier", "state-cancel", Some(target))
+        resp <- callback(routes, "error=access_denied&state=state-cancel")
+        replay <- callback(routes, "error=access_denied&state=state-cancel")
+        _ = assertEquals(resp.status, Status.Found)
+        _ = assert(resp.headers.headers.exists(h => h.name.toString.equalsIgnoreCase("Location") && h.value == target + "&bind=cancelled"))
+        _ = assertEquals(replay.status, Status.BadRequest)
+      yield ()
+    }
+  }
+end AutoLoginCallbackIntegrationSpec
