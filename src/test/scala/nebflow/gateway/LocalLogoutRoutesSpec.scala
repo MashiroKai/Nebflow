@@ -208,6 +208,12 @@ class LocalLogoutRoutesSpec extends CatsEffectSuite:
           assertEquals(body.hcursor.get[String]("accountSub").toOption, Some(SubA))
           assertEquals(cred, None, "device.json（含 refresh token）必须被清")
           assertEquals(cfg.enabled, false, "neblink.enabled 必须关掉（whoami 读数面）")
+          assertEquals(
+            cfg.neblinkServer.flatMap(_.deviceToken),
+            None,
+            "死 token 必须从 config 里一并清掉（2026-11-26 裁定）：否则下次 boot 必打一次注定 403 的凭据交换"
+          )
+          assertEquals(cfg.neblinkServer.map(_.url), Some(DeadServer), "地址保留：下次登录还要用它")
           assertEquals(st.ms.relayClientOpt, None, "NebLink 客户端/连接必须被拆")
           assertEquals(pointer, None, "机器层账号指针必须清空")
       }

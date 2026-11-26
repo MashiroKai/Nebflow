@@ -71,6 +71,7 @@ class ServerRevocationSpec extends CatsEffectSuite:
     /** 可切换的应答（真机往返场景需要「先 200 铸会话，再 403 吊销」）。 */
     val status: AtomicInteger = new AtomicInteger(sessionStatus)
     val sessionCalls: AtomicInteger = new AtomicInteger(0)
+    val legacyCalls: AtomicInteger = new AtomicInteger(0)
     val logoutCalls: AtomicInteger = new AtomicInteger(0)
 
   private def withMock[A](sessionStatus: Int, sessionBody: String)(inner: (Mock, String) => IO[A]): IO[A] =
@@ -93,6 +94,12 @@ class ServerRevocationSpec extends CatsEffectSuite:
         ex =>
           mock.sessionCalls.incrementAndGet()
           respond(ex, mock.status.get(), mock.sessionBody)
+      )
+      server.createContext(
+        "/api/device/login",
+        ex =>
+          mock.legacyCalls.incrementAndGet()
+          respond(ex, 200, """{"token":"legacy-1","networkId":"n1","deviceId":"d1","peers":[]}""")
       )
       server.createContext(
         "/api/device/logout",
@@ -336,6 +343,63 @@ class ServerRevocationSpec extends CatsEffectSuite:
           assertEquals(ms.serverRevoked, true, "3 次 403 交换 ⇒ 判真吊销")
           assert(ms.kickParked, "停摆：自动腿不再请求")
           assertEquals(cred, None, "清凭据（含 refresh token / id token）")
+      }
+    }
+
+
+  // ── 「顺手清死 token」后的两条 boot 形状（2026-11-26 作者裁定）───────────────
+
+  test("post-logout config carries no device credential ⇒ boot uses the legacy leg, never the credential leg"):
+    Dispatcher.parallel[IO].use { dispatcher =>
+      withMock(200, """{"token":"tok-2","networkId":"n1","deviceId":"d1","peers":[]}""") { (mock, url) =>
+        for
+          ms <- mkService(dispatcher, url)
+          // 拆除后的形状：地址还在、凭据位已空（performLocalLogout 的新语义）
+          _ <- ms.updateConfig(
+            _.copy(
+              enabled = false,
+              neblinkServer = Some(NeblinkServerConfig(url, "n1", "s", deviceToken = None))
+            )
+          )
+          cfg <- ms.neblinkConfig
+          client = new NeblinkClient(cfg.neblinkServer.get, 0)
+          _ <- IO(ms.setRelayClient(Some(client)))
+          _ <- client.login("d1", "probe", "macos", Nil)
+          after <- ms.reportCredentialRejected()
+        yield
+          assertEquals(cfg.neblinkServer.flatMap(_.deviceToken), None, "拆除后 config 不再带死 token")
+          assertEquals(mock.sessionCalls.get(), 0, "凭据腿一次都不发（没有可交换的凭据）")
+          assertEquals(mock.legacyCalls.get(), 1, "改走既有的 legacy 登录腿：不崩、不新增协议面")
+          assertEquals(ms.serverRevoked, false, "无可证明凭据 ⇒ 不谎报吊销")
+          assert(ms.kickParked, "拒收仍然停摆（自动腿不再请求），只是不动凭据")
+      }
+    }
+
+  test("post-logout boot shape (enabled=false, no deviceToken) makes ZERO requests and never throws"):
+    Dispatcher.parallel[IO].use { dispatcher =>
+      withMock(403, """{"error":"Invalid device credential"}""") { (mock, url) =>
+        for
+          ms <- mkService(dispatcher, url)
+          _ <- ms.updateConfig(
+            _.copy(
+              enabled = false,
+              neblinkServer = Some(NeblinkServerConfig(url, "n1", "s", deviceToken = None))
+            )
+          )
+          cfg <- ms.neblinkConfig
+          client = new NeblinkClient(cfg.neblinkServer.get, 0)
+          _ <- IO(ms.setRelayClient(Some(client)))
+          // 两个吊销入口在 boot 形状下都必须是零请求的 no-op
+          ran <- ms.reportCredentialRejected().attempt
+          _ <- ms.reportServerDisconnect().attempt
+          cred <- DeviceCredential.load
+        yield
+          assert(ran.isRight, "不抛")
+          assertEquals(mock.sessionCalls.get(), 0, "零凭据交换（boot 不会多打一次 403）")
+          assertEquals(mock.legacyCalls.get(), 0, "也没人要求 legacy 登录")
+          assertEquals(cred, None, "无凭据 ⇒ 状态面（whoami）读数是未登录")
+          assertEquals(cfg.enabled, false, "boot 形状：enabled 已是 false")
+          assertEquals(ms.serverRevoked, false)
       }
     }
 
