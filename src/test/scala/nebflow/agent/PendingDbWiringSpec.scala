@@ -65,10 +65,11 @@ class PendingDbWiringSpec extends CatsEffectSuite:
       val ledger = new PendingAskLedger(path, db = Some(db))
       for
         d <- Deferred[IO, Boolean]
-        req = permCard("r-wt-1", d)
+        req = permCard("r-wt-1", d).copy(deadline = Some(123456789L))
         _ <- recordCard(ledger, req, "允许执行该命令吗？")
         row1 <- db.foldState(PendingStream.Permission, "r-wt-1")
         _ = assertEquals(row1.map(_.state), Some(PendingRecord.StateOpen), "开单行应为 open")
+        _ = assertEquals(row1.flatMap(_.deadline), Some(123456789L))
         _ = assertEquals(
           row1.map(_.payloadDigest),
           Some(PendingRecord.digestOf(req.payload)),
@@ -87,19 +88,14 @@ class PendingDbWiringSpec extends CatsEffectSuite:
       end for
     }
 
-  // Pending contract: restart permission orphan handling A/B awaits ruling; preserve assertions.
-  test(
-    "C3: restart keeps permission ticket reinstallable-and-answerable; ask expired-closed"
-      .tag(munit.Tag("pending-contract"))
-      .ignore
-  ):
+  test("C3: restart keeps permission ticket reinstallable-and-answerable; ask expired-closed"):
     openDbAt().flatMap { case (_, db) =>
       val path = os.temp.dir() / "pending-asks.json"
       // ── 第一代进程：两张挂起单（permission + ask），无任何收口路径（模拟重启杀进程）。
       val ledger1 = new PendingAskLedger(path, db = Some(db))
       for
         d1 <- Deferred[IO, Boolean]
-        _ <- recordCard(ledger1, permCard("r-perm-1", d1), "允许写文件吗？")
+        _ <- recordCard(ledger1, permCard("r-perm-1", d1).copy(deadline = Some(System.currentTimeMillis() + 600000L)), "允许写文件吗？")
         askReq = InteractionRequest(
           requestId = "r-ask-1",
           kind = InteractionKind.AskUser,
@@ -124,7 +120,7 @@ class PendingDbWiringSpec extends CatsEffectSuite:
           appendReceipt = (sid, msg) => receipts.update(_ :+ (sid -> msg)),
           retireAskTodo = _ => IO.unit
         )
-        _ = assertEquals(report.dbReinstalled, 0, "重启后原等待方已消失，不得重装可批准的孤儿权限卡")
+        _ = assertEquals(report.dbReinstalled, 1, "未到期权限卡应重装")
         _ = assertEquals(report.dbAskExpired, 1, "ask 单应过期关闭 1 张")
         // ask：db 终态行（expired-by-restart）+ 广播帧 + V6 不变式。
         askRow <- db.foldState(PendingStream.Ask, "r-ask-1")
@@ -161,6 +157,83 @@ class PendingDbWiringSpec extends CatsEffectSuite:
         _ <- system.stopAll
       yield ()
       end for
+    }
+
+  test("closed permission is not reinstalled on repeated recovery"):
+    openDbAt().flatMap { case (_, db) =>
+      val path = os.temp.dir() / "pending-asks.json"
+      val ledger = new PendingAskLedger(path, db = Some(db))
+      for
+        deferred <- Deferred[IO, Boolean]
+        _ <- recordCard(ledger, permCard("already-closed", deferred).copy(deadline = Some(123456789L)), "closed")
+        _ <- ledger.remove("already-closed")
+        _ <- ledger.remove("already-closed")
+        first <- ledger.bootReconcile(_ => IO.unit, (_, _) => IO.unit)
+        second <- ledger.bootReconcile(_ => IO.unit, (_, _) => IO.unit)
+        rows <- db.readPending(PendingStream.Permission)
+        _ = assertEquals(first.dbReinstalled, 0)
+        _ = assertEquals(second.dbReinstalled, 0)
+        _ = rows match
+          case ReadResult.Present(stream) =>
+            assertEquals(stream.records.count(r => r.requestId == "already-closed" && r.state == "closed"), 1)
+          case other => fail(s"expected Present, got $other")
+      yield ()
+    }
+
+  test("duplicate permission open is idempotent"):
+    openDbAt().flatMap { case (_, db) =>
+      val ledger = new PendingAskLedger(os.temp.dir() / "pending-asks.json", db = Some(db))
+      for
+        deferred <- Deferred[IO, Boolean]
+        req = permCard("duplicate-open", deferred).copy(deadline = Some(123456789L))
+        _ <- recordCard(ledger, req, "same")
+        _ <- recordCard(ledger, req, "same")
+        rows <- db.readPending(PendingStream.Permission)
+        _ = rows match
+          case ReadResult.Present(stream) =>
+            assertEquals(stream.records.count(r => r.requestId == "duplicate-open" && r.state == "open"), 1)
+          case other => fail(s"expected Present, got $other")
+      yield ()
+    }
+
+  test("MCP permission deadline is persisted unchanged"):
+    openDbAt().flatMap { case (_, db) =>
+      val ledger = new PendingAskLedger(os.temp.dir() / "pending-asks.json", db = Some(db))
+      for
+        deferred <- Deferred[IO, nebflow.shared.McpPermissionAnswer]
+        req = InteractionRequest(
+          requestId = "mcp-deadline",
+          kind = InteractionKind.McpPermission,
+          payload = Json.obj(),
+          reply = InteractionReply.McpPermissionReply(deferred),
+          rootSessionId = "root-db",
+          sourceAgent = "stand",
+          sourceSession = "src-1",
+          deadline = Some(123456789L)
+        )
+        _ <- recordCard(ledger, req, "MCP")
+        row <- db.foldState(PendingStream.Permission, "mcp-deadline")
+        _ = assertEquals(row.flatMap(_.deadline), Some(123456789L))
+      yield ()
+    }
+
+  test("legacy permission without deadline is closed without reinstalling"):
+    openDbAt().flatMap { case (_, db) =>
+      val path = os.temp.dir() / "pending-asks.json"
+      val ledger = new PendingAskLedger(path, db = Some(db))
+      for
+        deferred <- Deferred[IO, Boolean]
+        _ <- recordCard(ledger, permCard("legacy-permission", deferred), "legacy")
+        system = nebflow.actor.ActorSystem("pending-legacy")
+        _ <- system.spawn(InteractionHub(ledger = Some(ledger)), "hub-legacy")
+        report <- ledger.bootReconcile(_ => IO.unit, (_, _) => IO.unit)
+        row <- db.foldState(PendingStream.Permission, "legacy-permission")
+        _ = assertEquals(report.dbReinstalled, 0)
+        _ = assertEquals(row.flatMap(_.closeReason), Some("deadline-unknown-expired"))
+        answer <- deferred.tryGet
+        _ = assertEquals(answer, None)
+        _ <- system.stopAll
+      yield ()
     }
 
   test("C3: corrupt pending doc — explicit refusal (quarantine + WARN), never silent-empty"):
