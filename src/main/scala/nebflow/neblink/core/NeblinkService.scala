@@ -246,16 +246,45 @@ class NeblinkService private (
    * `LogtoSilentRelogin` 的 register 前门）一个字节都不动。
    */
   def reportServerDisconnect(): IO[Unit] =
-    IO(markKickParked()).flatMap { firstPark =>
-      val logIt =
-        if firstPark then
-          logger.warn(
-            "Relay tunnel: server sent Disconnect — auto-reconnect/re-register is parked until an explicit " +
-              "user login; verifying whether the local credential itself was revoked"
-          )
-        else logger.debug("Relay tunnel: server sent Disconnect (already parked)")
-      logIt *> selfClearIfRevoked("server-disconnect")
-    }
+    if _serverRevokedAtMs != 0L then IO.unit
+    else
+      IO(markKickParked()).flatMap { firstPark =>
+        val logIt =
+          if firstPark then
+            logger.warn(
+              "Relay tunnel: server sent Disconnect — auto-reconnect/re-register is parked until an explicit " +
+                "user login; verifying whether the local credential itself was revoked"
+            )
+          else logger.debug("Relay tunnel: server sent Disconnect (already parked)")
+        logIt *> selfClearIfRevoked("server-disconnect")
+      }
+
+  /**
+   * **凭据族拒收**（401/403 on the credential leg）落地 —— 真机往返补丁的唯一入口。
+   *
+   * 为什么需要它（生产实测，2026-11-26，`neblink.nebflow.space`）：服务端 `DELETE
+   * /api/network/{n}/devices/{d}` 之后**不发 `disconnect` 帧**，只把 relay WS 关掉、
+   * 后续升级/交换一律 `403 {"error":"Invalid or expired token"}`。若只把吊销判定挂在
+   * `disconnect` 帧上，真机永远不会触发（实测：`device.json` 留存、`loggedIn` 仍为 true）。
+   *
+   * 语义与 [[reportServerDisconnect]] 相同的两层顺序（先停摆、再判吊销），但 reason
+   * 与日志文本如实写「凭据被拒收」，不冒充断链帧。判据仍是**证据式**的：一次
+   * `proveSessionExchange`，仍能换 ⇒ 只是被顶掉的旧会话（保留凭据）；换不动 ⇒
+   * 真吊销（清凭据 + 停摆）。自铸窗口内同样跳过（自己刚铸的会话不算吊销证据）。
+   */
+  def reportCredentialRejected(): IO[Unit] =
+    if _serverRevokedAtMs != 0L then IO.unit
+    else
+      IO(markKickParked()).flatMap { firstPark =>
+        val logIt =
+          if firstPark then
+            logger.warn(
+              "NebLink credential rejected by the server — auto-reconnect/re-register is parked until an explicit " +
+                "user login; verifying whether the credential itself was revoked"
+            )
+          else logger.debug("NebLink credential rejected by the server (already parked)")
+        logIt *> selfClearIfRevoked("credential-rejected")
+      }
 
   /** 吊销证据判定（见类内大注 ①②）：不满足前置条件 ⇒ 什么都不做（保守判非）。 */
   private def selfClearIfRevoked(reason: String): IO[Unit] =

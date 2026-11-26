@@ -68,6 +68,8 @@ class ServerRevocationSpec extends CatsEffectSuite:
   // ── mock 上游（会话交换 + 设备登出） ────────────────────────────────────
 
   private final case class Mock(sessionStatus: Int, sessionBody: String):
+    /** 可切换的应答（真机往返场景需要「先 200 铸会话，再 403 吊销」）。 */
+    val status: AtomicInteger = new AtomicInteger(sessionStatus)
     val sessionCalls: AtomicInteger = new AtomicInteger(0)
     val logoutCalls: AtomicInteger = new AtomicInteger(0)
 
@@ -90,7 +92,7 @@ class ServerRevocationSpec extends CatsEffectSuite:
         "/api/device/session",
         ex =>
           mock.sessionCalls.incrementAndGet()
-          respond(ex, mock.sessionStatus, mock.sessionBody)
+          respond(ex, mock.status.get(), mock.sessionBody)
       )
       server.createContext(
         "/api/device/logout",
@@ -286,6 +288,54 @@ class ServerRevocationSpec extends CatsEffectSuite:
         yield
           assertEquals(ms.serverRevoked, false, "没有 deviceToken ⇒ 没有可证明的凭据 ⇒ 保守判非")
           assertEquals(mock.sessionCalls.get(), 0)
+      }
+    }
+
+  // ── 真机往返补丁（2026-11-26 生产实测）：吊销只给 403，不给 disconnect 帧 ──
+
+  test("a credential-family rejection is REPORTED to the service (the seam the real server needs)"):
+    Dispatcher.parallel[IO].use { dispatcher =>
+      withMock(403, """{"error":"Invalid device credential"}""") { (mock, url) =>
+        val reported = new AtomicInteger(0)
+        for
+          _ <- mkService(dispatcher, url)
+          client = new NeblinkClient(
+            NeblinkServerConfig(url, "n1", "s", deviceToken = Some(DeviceToken)),
+            0,
+            onCredentialRejected = Some(IO(reported.incrementAndGet()).void)
+          )
+          out <- client.login("d1", "probe", "macos", Nil)
+        yield
+          assert(out.isLeft, "凭据被拒 ⇒ 登录腿返回失败（既有语义不变）")
+          assertEquals(reported.get(), 1, "拒收必须上报一次（生产吊销后这是唯一接缝）")
+          assertEquals(mock.sessionCalls.get(), 1)
+      }
+    }
+
+  test("real-server chain: mint a session, then the same credential 403s ⇒ clear + park (no disconnect frame)"):
+    Dispatcher.parallel[IO].use { dispatcher =>
+      withMock(200, """{"token":"tok-2","networkId":"n1","deviceId":"d1","peers":[]}""") { (mock, url) =>
+        for
+          ms <- mkService(dispatcher, url)
+          _ <- wireRevocationHook(ms)
+          client = new NeblinkClient(
+            NeblinkServerConfig(url, "n1", "s", deviceToken = Some(DeviceToken)),
+            0,
+            onCredentialRejected = Some(ms.reportCredentialRejected())
+          )
+          _ <- IO(ms.setRelayClient(Some(client)))
+          first <- client.login("d1", "probe", "macos", Nil)
+          _ <- IO(DeviceCredential.save(DeviceCredential(url, "n1", "d1", DeviceToken)))
+          // 服务端吊销：此后的凭据交换一律 403（真机行为，无 disconnect 帧）
+          _ <- IO(mock.status.set(403))
+          second <- client.login("d1", "probe", "macos", Nil)
+          cred <- DeviceCredential.load
+        yield
+          assert(first.isRight, "第一次交换成功（会话已铸）")
+          assert(second.isLeft, "吊销后同一凭据被拒")
+          assertEquals(ms.serverRevoked, true, "3 次 403 交换 ⇒ 判真吊销")
+          assert(ms.kickParked, "停摆：自动腿不再请求")
+          assertEquals(cred, None, "清凭据（含 refresh token / id token）")
       }
     }
 

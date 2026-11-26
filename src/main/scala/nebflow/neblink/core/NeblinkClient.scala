@@ -215,7 +215,25 @@ class NeblinkClient(
   onDeviceTokenRejected: Option[IO[Option[String]]] = None,
   identity: Option[IO[DeviceIdentity]] = None,
   autoLoginParked: IO[Boolean] = IO.pure(false),
-  onSessionMinted: Option[IO[Unit]] = None
+  onSessionMinted: Option[IO[Unit]] = None,
+  /**
+   * 凭据族拒收的**上报表**（2026-11-26 批 ③ 真机往返补丁）。
+   *
+   * 真机实测（生产 `neblink.nebflow.space`，镜像 `d9b5cff`）：服务端 `DELETE
+   * /api/network/{n}/devices/{d}` 之后**不发 `disconnect` 帧**——relay WS 被直接关掉，
+   * 下一次升级/交换只回 `403 {"error":"Invalid or expired token"}`。因此把吊销判定
+   * 只挂在「收到 `disconnect` 帧」这一条腿上，真机永远不会触发（`device.json` 留存、
+   * `loggedIn` 仍为 true，只多了 `authRejected`）。
+   *
+   * 本钩子是那条缺失的接缝：凭据族拒收（401/403 on the credential leg）发生时**上报**
+   * 给服务层，由它跑既有的证据判定（[NeblinkService.reportServerDisconnect] →
+   * 一次 `proveSessionExchange`：仍能换 ⇒ 只是被顶掉的旧会话，保留凭据；换不动 ⇒
+   * 真吊销 ⇒ 清凭据 + 停摆）。
+   *
+   * 🔴 只在 `allowRelogin = true` 的主登录腿触发（即本类里凭据族拒收的唯一收口点）：
+   * 证据交换本身走 `allowRelogin = false` ⇒ 钩子不会自我递归。
+   */
+  onCredentialRejected: Option[IO[Unit]] = None
 ) extends NeblinkClientPort:
   private val logger = NebflowLogger.forName("nebflow.neblink.client")
 
@@ -505,20 +523,27 @@ class NeblinkClient(
         // 那条腿走 `sessionRecoverable`（要求 body 含 `token`），**不经过本判据**。
         case Left(err) =>
           if NeblinkClient.reloginAllowed(err, allowRelogin, credentialLeg) then
-            onDeviceTokenRejected match
-              case None => IO.pure(Left(err))
-              case Some(hook) =>
-                logger.info("Device token rejected by NebLink Server — attempting Logto silent re-login") *>
-                  hook.flatMap { newToken =>
-                    NeblinkClient.reloginOutcome(newToken, err) match
-                      case Right(fresh) =>
-                        IO { activeDeviceToken = Some(fresh) } *>
-                          doLogin(deviceId, deviceName, platform, endpoints, allowRelogin = false)
-                      case Left(original) =>
-                        logger
-                          .warn("Logto silent re-login unavailable — surfacing login required")
-                          .as(Left(original))
-                  }
+            // 凭据族拒收 = 真值已变（被吊销或被顶掉），无论本腿能否自愈都要**上报一次**
+            // （真机往返补丁：吊销后服务端只给 403，不给 disconnect 帧 ⇒ 这是唯一接缝）。
+            // 上报失败不改变本腿结果（登录结果照旧由 token 决定）。
+            val report = onCredentialRejected.fold(IO.unit)(_.handleErrorWith(e =>
+              logger.debug(s"credential-rejected report failed (login result unaffected): ${e.getClass.getSimpleName}")
+            ))
+            report *>
+              (onDeviceTokenRejected match
+                case None => IO.pure(Left(err))
+                case Some(hook) =>
+                  logger.info("Device token rejected by NebLink Server — attempting Logto silent re-login") *>
+                    hook.flatMap { newToken =>
+                      NeblinkClient.reloginOutcome(newToken, err) match
+                        case Right(fresh) =>
+                          IO { activeDeviceToken = Some(fresh) } *>
+                            doLogin(deviceId, deviceName, platform, endpoints, allowRelogin = false)
+                        case Left(original) =>
+                          logger
+                            .warn("Logto silent re-login unavailable — surfacing login required")
+                            .as(Left(original))
+                    })
           else IO.pure(Left(err))
       }
     yield result
