@@ -71,7 +71,7 @@ test.afterAll(async () => { await new Promise((r) => server.close(r)); });
  * （测内可变，模拟服务端 merge 演进）；getDelayMs 给 GET 加延迟（钉「先恢复、
  * 后到墓碑」的清扫时序）；putBodies 捕获全部 PUT 载荷。
  */
-async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, lsSeed = null, instrumentResize = false, viewport = { width: 1440, height: 960 }, readDelayMs = 0 } = {}) {
+async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, lsSeed = null, instrumentResize = false, viewport = { width: 1440, height: 960 }, readDelayMs = 0, controlledPath = null } = {}) {
   const ctx = await browser.newContext({ viewport });
   await ctx.addInitScript(({ seed }) => {
     localStorage.setItem('nebflow_token', 't'); localStorage.setItem('neblink_token', 't');
@@ -116,6 +116,7 @@ async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, ls
   });
   await installTicketMock(page);
   const wsFrames = [];
+  const releases = [];
   await page.routeWebSocket(/\/ws/, (ws) => {
     ws.onMessage((raw) => {
       let m; try { m = JSON.parse(raw); } catch { return; }
@@ -123,13 +124,15 @@ async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, ls
       if (m.type === 'getHistory') ws.send(JSON.stringify({ type: 'historyPage', sessionId: m.sessionId, messages: [], hasMore: false, offset: 0 }));
       if (m.type === 'pop.readFile' && files[m.path] !== undefined) {
         const f = files[m.path];
-        setTimeout(() => ws.send(JSON.stringify({
+        const respond = () => ws.send(JSON.stringify({
           type: 'fileContent', path: m.path, absPath: m.path,
           ...(f.error ? { error: f.error } : {}),
           ...(f.content !== undefined ? { content: f.content } : {}),
           itemType: f.itemType || 'markdown', fileName: m.path.split('/').pop(),
           size: f.size ?? (f.content ? f.content.length : 0),
-        })), readDelayMs);
+        }));
+        if (m.path === controlledPath) releases.push(respond);
+        else setTimeout(respond, readDelayMs);
       }
     });
     ws.send(JSON.stringify({ type: 'configData', configured: true, onboarding: 'done', models: [], defaults: {} }));
@@ -137,7 +140,7 @@ async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, ls
   });
   await page.goto(BASE + '/index.html');
   await page.waitForSelector('#activity-bar', { state: 'attached', timeout: 20000 });
-  return { ctx, page, errors, wsFrames, putBodies };
+  return { ctx, page, errors, wsFrames, putBodies, releases };
 }
 
 const esc = (id) => String(id).replace(/\\/g, '\\\\').replace(/"/g, '\\"'); // Node 侧无 CSS.escape
@@ -217,6 +220,30 @@ test('closing immediately flushes the reading position by file path', async ({ b
     (await import('/js/canvas.js')).closeTab(id);
   }, { id: KEEPER_ID });
   expect(await page.evaluate(path => JSON.parse(localStorage.getItem(`canvas_scroll_path:${location.origin}:${path}`) || 'null')?.top, KEEPER)).toBe(600);
+  await ctx.close();
+});
+
+test('controlled in-flight close reopen sends a second request', async ({ browser }) => {
+  const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)], activeTabId: KEEPER_ID };
+  const { ctx, page, releases } = await bootPage(browser, { lsSeed: archive, serverArchive: archive, controlledPath: CLOSED, files: { [KEEPER]: { content: MD(100) }, [CLOSED]: { content: MD(400) } } });
+  await expect(page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`)).toBeVisible();
+  await page.evaluate(async id => (await import('/js/canvas.js')).setActiveTab(id), CLOSED_ID);
+  await expect.poll(() => releases.length).toBe(1);
+  await page.evaluate(async id => (await import('/js/canvas.js')).closeTab(id), CLOSED_ID);
+  await page.evaluate(async ({ id, path }) => {
+    localStorage.setItem(`canvas_scroll_path:${location.origin}:${path}`, JSON.stringify({ top: 600 }));
+    const canvas = await import('/js/canvas.js');
+    canvas.openTab(id, 'reopened', { type: 'markdown', pinned: true, absPath: path });
+  }, { id: CLOSED_ID, path: CLOSED });
+  await expect.poll(() => releases.length).toBe(2);
+  releases[1]();
+  const scroll = page.locator(`${paneSel(CLOSED_ID)} .canvas-md-scroll`);
+  await expect(scroll).toBeVisible();
+  await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(500);
+  const before = await scroll.evaluate(el => el.scrollTop);
+  releases[0]();
+  await expect(page.locator(paneSel(CLOSED_ID))).toHaveCount(1);
+  expect(await scroll.evaluate(el => el.scrollTop)).toBe(before);
   await ctx.close();
 });
 
