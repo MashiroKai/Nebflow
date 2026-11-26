@@ -206,6 +206,47 @@ test('local history filters unmarked narration and report exterior', async ({ br
   } finally { await session.close(); }
 });
 
+test('reconnect busy partial narration is not visible when disabled', async ({ browser }) => {
+  const session = await createSession(browser, { width: 1280, height: 800 });
+  try {
+    await session.boot();
+    await session.page.locator('#settings-btn').click();
+    await session.page.locator('#toggle-main-non-report').click();
+    await session.page.locator('#settings-modal-close').click();
+    await session.page.evaluate(async () => {
+      const { default: state } = await import('/js/state.js');
+      const { activeView } = await import('/js/chatView.js');
+      const { replayHistoryPageInitialLoad } = await import('/js/chat/historyReplay.js');
+      const sid = state.activeSessionId;
+      state.busySessionIds.add(sid);
+      state.sessionTexts[sid] = 'reconnect partial private';
+      replayHistoryPageInitialLoad({ type: 'historyPage', sessionId: sid, messages: [] }, activeView);
+    });
+    await expect(session.page.locator('#chat')).not.toContainText('reconnect partial private', { useInnerText: true });
+  } finally { await session.close(); }
+});
+
+test('reconnect completed unmarked report excludes outside text', async ({ browser }) => {
+  const session = await createSession(browser, { width: 1280, height: 800 });
+  try {
+    await session.boot();
+    await session.page.locator('#settings-btn').click();
+    await session.page.locator('#toggle-main-non-report').click();
+    await session.page.locator('#settings-modal-close').click();
+    await session.page.evaluate(async () => {
+      const { default: state } = await import('/js/state.js');
+      const { activeView } = await import('/js/chatView.js');
+      const { replayHistoryPageInitialLoad } = await import('/js/chat/historyReplay.js');
+      const sid = state.activeSessionId;
+      state.busySessionIds.delete(sid);
+      state.pendingRestore[sid] = { text: 'reconnect outside<report>reconnect report</report>' };
+      replayHistoryPageInitialLoad({ type: 'historyPage', sessionId: sid, messages: [] }, activeView);
+    });
+    await expect(session.page.locator('#chat')).toContainText('reconnect report', { useInnerText: true });
+    await expect(session.page.locator('#chat')).not.toContainText('reconnect outside', { useInnerText: true });
+  } finally { await session.close(); }
+});
+
 test('settings expose blue-message and non-report switches', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
