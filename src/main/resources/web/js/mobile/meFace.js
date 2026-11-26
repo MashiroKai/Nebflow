@@ -152,7 +152,7 @@ function buildMeHome(body) {
   paintAvatarFrame(frame);
   if (!id.loggedIn) {
     const login = document.createElement('button');
-    login.className = 'mf-me-login glass-control';
+    login.className = 'mf-me-login cfg-btn';
     login.type = 'button';
     login.textContent = ttSync('登录账号', 'Sign in');
     login.addEventListener('click', (e) => { e.stopPropagation(); showLoginModal(); });

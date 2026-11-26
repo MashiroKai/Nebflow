@@ -55,7 +55,7 @@ const SELF = {
 /** @type {string[]} */
 let consoleErrors = [];
 
-async function boot(page, { mobile }) {
+async function boot(page, { mobile, loggedIn = true, google = null }) {
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 });
   await page.addInitScript(() => {
     localStorage.setItem('nebflow_token', 'e2e-token');
@@ -90,7 +90,7 @@ async function boot(page, { mobile }) {
       if (p === '/api/neblink/status') {
         return route.fulfill({
           status: 200, contentType: 'application/json',
-          body: JSON.stringify({ loggedIn: true, device: SELF, peers: [] }),
+          body: JSON.stringify({ loggedIn, device: { ...SELF, google }, peers: [] }),
         });
       }
       if (p === '/api/users/search') {
@@ -166,7 +166,7 @@ function mobileFields(page) {
 test.describe('资料补全 + 头像跳官网 · 手机腿（390×844，全屏页）', () => {
   test.use({ hasTouch: true, colorScheme: 'dark' });
 
-  test('①②③ 手机个人主页：用户名 / GitHub 绑定 = 真实读数；Google 绑定行已撤（profile-page-cleanup）', async ({ page }) => {
+  test('手机个人主页：真实读数、Google 行及无解释文字', async ({ page }) => {
     await boot(page, { mobile: true });
     await openMobileMe(page);
 
@@ -185,6 +185,36 @@ test.describe('资料补全 + 头像跳官网 · 手机腿（390×844，全屏�
     await expect(page.locator('.mobile-page[data-page="me"] input, .mobile-page[data-page="me"] select, '
       + '.mobile-page[data-page="me"] textarea, .mobile-page[data-page="me"] [contenteditable="true"], '
       + '.mobile-page[data-page="me"] [role="switch"]')).toHaveCount(0);
+  });
+
+  for (const [name, google, expected] of [
+    ['绑定账号', { bound: true, account: 'fixture@example.test' }, 'fixture@example.test'],
+    ['已绑定', { bound: true, account: '' }, '已绑定'],
+    ['未绑定', { bound: false }, '未绑定'],
+    ['失败降级', null, '未知'],
+  ]) {
+    test(`Google ${name}：服务端夹具传递到手机和桌面`, async ({ page }) => {
+      await boot(page, { mobile: true, google });
+      await openMobileMe(page);
+      expect((await mobileFields(page)).fields['Google 绑定']).toBe(expected);
+      await page.evaluate(async () => (await import('/js/settingsIdentity.js')).openProfileFace());
+      await expect(page.locator('#settings-profile-overlay .sp-field[data-sp-field="google"] .sp-value')).toHaveText(expected);
+    });
+  }
+
+  test('未登录按钮使用统一按钮组件', async ({ page }) => {
+    await boot(page, { mobile: true, loggedIn: false });
+    await page.evaluate(async () => {
+      const host = document.createElement('div');
+      host.id = 'profile-login-fixture';
+      document.body.appendChild(host);
+      (await import('/js/mobile/meFace.js')).buildMeFace('me', host, { push() {} });
+    });
+    const login = page.locator('#profile-login-fixture .mf-me-login');
+    await expect(login).toBeVisible();
+    await expect(login).toHaveClass(/\bcfg-btn\b/);
+    const radius = await login.evaluate(el => parseFloat(getComputedStyle(el).borderTopLeftRadius));
+    expect(radius).toBeGreaterThan(0);
   });
 
   test('④ 点头像 = 新标签页开官网（本页不导航；锚点三属性齐备）', async ({ page }) => {
@@ -223,7 +253,7 @@ test.describe('资料补全 + 头像跳官网 · 手机腿（390×844，全屏�
 });
 
 test.describe('资料补全 · 桌面腿（1280×800）', () => {
-  test('⑤ 桌面资料面同读数：GitHub 真实值；Google 行已撤，无缺口句', async ({ page }) => {
+  test('桌面资料面：GitHub 真实值、Google 行及无缺口句', async ({ page }) => {
     await boot(page, { mobile: false });
     await page.evaluate(async () => (await import('/js/settingsIdentity.js')).openProfileFace());
     const overlay = page.locator('#settings-profile-overlay');
