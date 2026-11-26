@@ -2,6 +2,7 @@
 .takeover-viewer { display:flex; flex-direction:column; min-height:0; height:100%; }
 .takeover-toolbar { display:flex; align-items:center; gap:var(--ds-space-1); padding:var(--ds-space-2); flex-wrap:wrap; }
 .takeover-toolbar button { min-height:44px; min-width:44px; border:0; border-radius:var(--ds-radius-md); background:transparent; color:var(--color-text); cursor:pointer; padding:0 var(--ds-space-2); }
+.takeover-toolbar .takeover-select { position:static; inset:auto; transform:none; }
 .takeover-toolbar button:hover, .takeover-toolbar button[aria-pressed="true"] { background:color-mix(in srgb,var(--color-primary) 12%,transparent); }
 .takeover-toolbar .takeover-finish { background:var(--color-primary); color:white; }
 .takeover-status { flex:1; color:var(--color-text-secondary); }
