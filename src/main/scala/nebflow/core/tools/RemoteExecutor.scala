@@ -2373,7 +2373,7 @@ object RemoteExecutor:
     s"[Adopted on $deviceName] Job ID: $jobId\n" +
       "The device reached its own foreground budget first and adopted the command into ITS background " +
       "registry under the SAME job id — the command was NOT killed and may still be running there. " +
-      s"""Its live state and output live on that device: ask for them with Bash (device: "$deviceName", background_job_id: "$jobId").\n""" +
+      s"""Its output lives on that device: if genuinely blocked, wait with Bash (device: "$deviceName", background_job_id: "$jobId", timeout: <milliseconds>); otherwise end your turn for notification.\n""" +
       receipt
 
   /**

@@ -97,7 +97,8 @@ class BashOverhaulEndToEndSpec extends CatsEffectSuite:
     BashTool
       .call(
         JsonObject("background_job_id" -> jobId.asJson, "timeout" -> 1.asJson),
-        ctxOf(sid, 2000)
+        // Test-only 1ms minimum keeps sampling fast; production default is BashResilienceConfig.DefaultBackgroundWaitMinimumMs.
+        ctxOf(sid, 2000).copy(bashConfig = BashResilienceConfig(foregroundWaitBudgetMs = 2000, backgroundWaitMinimumMs = 1L))
       )
       .map {
         case Right(out) => out
@@ -115,6 +116,27 @@ class BashOverhaulEndToEndSpec extends CatsEffectSuite:
         case Right(out) => out
         case Left(e) => fail(s"Bash bounded wait must be a normal receipt (isError=false), got: ${e.message}")
       }
+
+  test("tiny background timeout is clamped and reported for a running job") {
+    val sid = uniq("minimum-wait")
+    val ctx = ctxOf(sid, 2000).copy(bashConfig = BashResilienceConfig(backgroundWaitMinimumMs = 2000L))
+    withSession(sid) {
+      for
+        started <- BashTool.call(JsonObject("command" -> "sleep 10".asJson, "run_in_background" -> true.asJson), ctx)
+        receipt <- IO.fromEither(started.left.map(e => new RuntimeException(e.message)))
+        id = jobIdOf(receipt)
+        before <- IO.monotonic
+        result <- BashTool.call(JsonObject("background_job_id" -> id.asJson, "timeout" -> 1.asJson), ctx)
+        after <- IO.monotonic
+        _ <- IO {
+          val text = result.fold(e => fail(e.message), identity)
+          assert((after - before) >= 1900.millis, s"wait returned too early: ${after - before}")
+          assert(text.contains("clamped to minimum 2000ms"), text)
+          assert(text.contains("[Background job running]"), text)
+        }
+      yield ()
+    }
+  }
 
   // ══ E2E-1 ═══════════════════════════════════════════════════════════
 
