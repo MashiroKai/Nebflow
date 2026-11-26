@@ -489,21 +489,18 @@ function attachReadingPosition(entry) {
       if (stopped) return;
       stopped = true;
       observer.disconnect();
-      scroller.removeEventListener('scroll', onScroll);
       scroller.removeEventListener('wheel', stop);
-      scroller.removeEventListener('touchstart', stop);
+      scroller.removeEventListener('touchmove', stop);
       scroller.removeEventListener('pointerdown', stop);
       document.removeEventListener('keydown', onKey);
     };
-    const onScroll = () => { if (Math.abs(scroller.scrollTop - expectedTop) > 1) stop(); };
     const onKey = (e) => {
       if (pane.classList.contains('active') && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) stop();
     };
     observer.observe(scroller);
     if (scroller.firstElementChild) observer.observe(scroller.firstElementChild);
-    scroller.addEventListener('scroll', onScroll, { passive: true });
     scroller.addEventListener('wheel', stop, { passive: true });
-    scroller.addEventListener('touchstart', stop, { passive: true });
+    scroller.addEventListener('touchmove', stop, { passive: true });
     scroller.addEventListener('pointerdown', stop, { passive: true });
     document.addEventListener('keydown', onKey);
     setTimeout(stop, 2000);
