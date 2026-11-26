@@ -1,4 +1,5 @@
 import state from './state.js';
+
 import { t, getLocale } from './i18n.js';// 本机设备显示名读数（设备角标本名批 2026-10-27）：deviceRoster 单一读取点
 // （花名册 self + configData.selfDevice 两源缓存），utils 只消费其同步读数面。
 import { currentSelfDeviceName } from './deviceRoster.js';
@@ -983,6 +984,18 @@ function protectMsgTokens(seg, store) {
   });
 }
 
+// Keep this tokenizer in the existing JS module: readers and local test servers
+// already serve utils.js as JavaScript and need no extra module MIME handling.
+function createCjkEmphasisTokenizer(marked) {
+  const tokenizer = new marked.Tokenizer();
+  const original = tokenizer.emStrong;
+  tokenizer.emStrong = function (source, masked, previous) {
+    const cjkClosing = /[\u3001-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65](?=\*{1,2}(?!\*)[\p{L}\p{N}])/gu;
+    return original.call(this, source, masked.replace(cjkClosing, '字'), previous);
+  };
+  return tokenizer;
+}
+
 function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks, msgTokens, safe, safeRenderer, allowDiagram) {
   if (!msgTokens) msgTokens = [];
   if (allowDiagram === undefined) allowDiagram = true;
@@ -1036,9 +1049,11 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
   // safe 档：**逐次调用**注入硬化渲染器（marked.parse 的 per-call option，
   // 实测不污染后续调用 ⇒ agent 面永远走默认渲染器；禁 marked.use 全局换装，
   // 那会在流式交叠时串档）。降级器缺席 ⇒ 上游已 fail closed（走不到这里）。
-  let html = marked.parse(protected_, safeRenderer
-    ? { headerIds: false, renderer: safeRenderer }
-    : { headerIds: false });
+  let html = marked.parse(protected_, {
+    headerIds: false,
+    tokenizer: createCjkEmphasisTokenizer(marked),
+    ...(safeRenderer ? { renderer: safeRenderer } : {}),
+  });
   // Mermaid blocks (mermaid-md batch, 2026-10-23): a ```mermaid fence is a
   // DIAGRAM, not code — swap marked's `<pre><code class="language-mermaid">`
   // for a placeholder div BEFORE the copy-button pass below sees it (so no
