@@ -149,6 +149,48 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
   private def rowOf(frames: List[Json], idx: Int = 0): Json =
     frames.lift(idx).flatMap(_.hcursor.downField("task").focus).getOrElse(Json.Null)
 
+  test("human event task priority persists, edits and clears") {
+    withRig { (c, res) =>
+      val frame = s"""{"type":"createScheduledTask","sessionId":"s1","eventTask":true,"content":"task","triggerAt":${now + 3600000L},"priority":2}"""
+      for
+        _ <- send(c, "createScheduledTask", frame)
+        created <- res.scheduledTaskStore.loadTasks("s1")
+        id = created.head.id
+        _ <- send(c, "updateScheduledTask", s"""{"type":"updateScheduledTask","eventTask":true,"id":"$id","priority":3}""")
+        updated <- res.scheduledTaskStore.loadTasks("s1")
+        _ <- send(c, "updateScheduledTask", s"""{"type":"updateScheduledTask","eventTask":true,"id":"$id","priority":null}""")
+        cleared <- res.scheduledTaskStore.loadTasks("s1")
+      yield
+        assertEquals(created.head.priority, 2)
+        assertEquals(updated.head.priority, 3)
+        assertEquals(cleared.head.priority, 0)
+    }
+  }
+
+  test("event task creation rejects priority outside the accepted range") {
+    withRig { (c, res) =>
+      val frame = s"""{"type":"createScheduledTask","sessionId":"s1","eventTask":true,"content":"task","triggerAt":${now + 3600000L},"priority":4}"""
+      for
+        result <- send(c, "createScheduledTask", frame)
+        rows <- res.scheduledTaskStore.loadTasks("s1")
+      yield
+        assertEquals(types(result), List("error"))
+        assertEquals(rows, Nil)
+    }
+  }
+
+  test("event task creation rejects an explicitly blank condition") {
+    withRig { (c, res) =>
+      val frame = s"""{"type":"createScheduledTask","sessionId":"s1","eventTask":true,"content":"task","triggerAt":${now + 3600000L},"condition":"   "}"""
+      for
+        result <- send(c, "createScheduledTask", frame)
+        rows <- res.scheduledTaskStore.loadTasks("s1")
+      yield
+        assertEquals(types(result), List("error"))
+        assertEquals(rows, Nil)
+    }
+  }
+
   test("event task preview parses explicit time without writing a task") {
     withRig { (c, res) =>
       val frame = Json.obj("type" -> "previewEventTask".asJson,

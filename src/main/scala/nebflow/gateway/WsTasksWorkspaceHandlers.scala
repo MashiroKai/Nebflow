@@ -330,6 +330,29 @@ private[gateway] object WsTasksWorkspaceHandlers:
     end match
   end handleWsBrowseMkdir
 
+  private enum EventValidationMode:
+    case Create, Update
+
+  private def validateEventFields(json: Json, mode: EventValidationMode, now: Long): Either[String, Unit] =
+    val c = json.hcursor
+    val condition = c.downField("condition")
+    val time = c.downField("triggerAt")
+    val repeat = c.downField("repeat")
+    val priority = c.downField("priority")
+    if condition.succeeded && !condition.focus.exists(_.isNull) && condition.as[String].isLeft then
+      Left("condition must be a string or null")
+    else if mode == EventValidationMode.Create && condition.as[String].toOption.exists(_.isBlank) then
+      Left("condition must not be blank")
+    else if time.succeeded && time.as[Long].toOption.forall(_ <= now) then
+      Left("triggerAt must be a future epoch-ms integer")
+    else if mode == EventValidationMode.Create && !time.succeeded then Left("triggerAt is required")
+    else if repeat.succeeded && !repeat.focus.exists(_.isNull) && repeat.as[String].toOption.forall { r =>
+      !(mode == EventValidationMode.Update && r.trim.isEmpty) && !ScheduleTool.validRepeat.contains(r.trim.toLowerCase)
+    } then Left("invalid repeat")
+    else if priority.succeeded && !(mode == EventValidationMode.Update && priority.focus.exists(_.isNull)) && priority.as[Int].toOption.forall(p => p < 0 || p > 3) then
+      Left("priority must be an integer from 0 to 3")
+    else Right(())
+
   private def handleCreateScheduledTask(
     ctx: WsDispatchCtx,
     text: String,
@@ -397,7 +420,14 @@ private[gateway] object WsTasksWorkspaceHandlers:
     )
     val eventTaskRequested = hc.get[Boolean]("eventTask").getOrElse(false)
     val executionPolicy = hc.get[String]("executionPolicy").toOption
-    if eventTaskRequested && crRepeat.exists(r => !ScheduleTool.validRepeat.contains(r)) then
+    val validation = validateEventFields(json, EventValidationMode.Create, System.currentTimeMillis())
+    if eventTaskRequested && validation.isLeft then
+      wsSend(io.circe.Json.obj(
+        "type" -> "error".asJson,
+        "msgType" -> "createScheduledTask".asJson,
+        "message" -> validation.left.toOption.get.asJson
+      ))
+    else if eventTaskRequested && crRepeat.exists(r => !ScheduleTool.validRepeat.contains(r)) then
       wsSend(io.circe.Json.obj(
         "type" -> "error".asJson,
         "msgType" -> "createScheduledTask".asJson,
@@ -564,6 +594,7 @@ private[gateway] object WsTasksWorkspaceHandlers:
         name = Option.when(eventTask)(crName).flatten,
         condition = Option.when(eventTask)(hc.get[String]("condition").toOption).flatten,
         project = Option.when(eventTask)(crProject).flatten,
+        priority = if eventTask then crPriority else 0,
         detail = crDetail
       ).copy(
         source = Option.when(eventTask)(nebflow.core.scheduler.TodoTaxonomy.SourceUser),
@@ -888,11 +919,10 @@ private[gateway] object WsTasksWorkspaceHandlers:
     val projectOpt: Option[Option[String]] =
       json.hcursor.downField("project").as[String].toOption.map(raw => Some(raw.trim).filter(_.nonEmpty))
     // priority 提供即生效（钳位 0..3；0 = 清空重要度）；缺席不改。
-    val priorityOpt: Option[Int] = json.hcursor
-      .downField("priority")
-      .as[Int]
-      .toOption
-      .map(nebflow.core.scheduler.ScheduledTask.clampPriority)
+    val priorityOpt: Option[Int] =
+      if json.hcursor.get[Boolean]("eventTask").getOrElse(false) &&
+          json.hcursor.downField("priority").focus.exists(_.isNull) then Some(0)
+      else json.hcursor.downField("priority").as[Int].toOption.map(nebflow.core.scheduler.ScheduledTask.clampPriority)
     // 两段化批（2026-11-05）：name / detail 进 patch 面（detail 传 "" = 清空）。
     val nameOpt: Option[Option[String]] =
       if !json.hcursor.downField("name").succeeded then None
@@ -953,7 +983,10 @@ private[gateway] object WsTasksWorkspaceHandlers:
           "message" -> msg.asJson
         )
       )
-    if upId.isEmpty then
+    val eventValidation = validateEventFields(json, EventValidationMode.Update, System.currentTimeMillis())
+    if eventEdit && eventValidation.isLeft then
+      failUpdate(eventValidation.left.toOption.get)
+    else if upId.isEmpty then
       failUpdate("updateScheduledTask requires id — call listScheduledTasks first, then pass the entry's id.")
     else if json.hcursor.downField("creationZone").succeeded then
       val zone = json.hcursor.get[String]("creationZone").toOption.map(_.trim)
@@ -1040,7 +1073,7 @@ private[gateway] object WsTasksWorkspaceHandlers:
           t.copy(
             content = contentOpt.getOrElse(t.content),
             project = projectOpt.getOrElse(t.project),
-            priority = if t.isTodo then priorityOpt.getOrElse(t.priority) else t.priority,
+            priority = if t.isTodo || eventEdit then priorityOpt.getOrElse(t.priority) else t.priority,
             // 时间维度只对定时任务面生效（待办无固定触发时间：triggerAt 是「下次
             // 浮出」的内部值，repeat 无待办语义）——待办面收到这两键 = 零改动。
             triggerAt = if t.isTodo then t.triggerAt else triggerAtOpt.getOrElse(t.triggerAt),
