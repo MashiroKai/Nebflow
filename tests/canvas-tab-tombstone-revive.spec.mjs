@@ -152,6 +152,18 @@ test('no saved archive keeps existing default without page errors', async ({ bro
   await ctx.close();
 });
 
+test('progressive restore reads only active file and indexes background', async ({ browser }) => {
+  const tabs = [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)];
+  const archive = { v: 2, tabs, activeTabId: KEEPER_ID };
+  const { ctx, page, wsFrames } = await bootPage(browser, { lsSeed: archive, serverArchive: archive, files: { [KEEPER]: { content: MD(30) }, [CLOSED]: { content: MD(30) } } });
+  await expect(page.locator(paneSel(KEEPER_ID))).toHaveClass(/\bactive\b/, { timeout: 15000 });
+  await expect(page.locator(paneSel(CLOSED_ID))).toHaveCount(1);
+  await expect(page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`)).toBeVisible();
+  expect(wsFrames.filter(m => m.type === 'pop.readFile').map(m => m.path)).toEqual([KEEPER]);
+  expect(await page.locator(`${paneSel(CLOSED_ID)} .canvas-md-scroll`).count()).toBe(0);
+  await ctx.close();
+});
+
 test('local async file restore selects archived active tab, not last response', async ({ browser }) => {
   const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)], activeTabId: KEEPER_ID };
   const { ctx, page } = await bootPage(browser, { lsSeed: archive, serverArchive: null, files: { [KEEPER]: { content: MD(5) }, [CLOSED]: { content: MD(5) } } });
