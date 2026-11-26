@@ -2429,7 +2429,16 @@ function closePageFace(pageId) {
       modUsage().then((m) => m.closeUsageDashboard()).catch(() => { /* 未载即未开 */ });
       break;
     case 'search':
-      document.getElementById('search-overlay')?.classList.remove('on');
+      // 搜索页出栈批（2026-11-26 22:0x，作者报障「历史记录搜索整片空白，隐约几行
+      // 占位轮廓」的机制修复）：原实现只摘 `#search-overlay.on`，**在途检索不停**
+      // —— 检索之后继续把结果写进已回位到 `#search-overlay`（display:none）子树里的
+      // `#search-results`，实测该容器 390×629 → **0×0**、行 0×0，而 status 仍报
+      // 「主会话 · 5 条结果」＝作者看到的「行渲染了但没有内容/高度为 0」。
+      // 修法 = 与设置页同档：出栈走完整关闭（abort + 清态 + popLayer），隐藏子树里
+      // 不再有人绘制。桌面零命中（本分支只在手机层页面栈里跑）。
+      lazy('chatSearch', () => import('../chatSearch.js'))
+        .then((m) => m.closeSearchModal())
+        .catch(() => { document.getElementById('search-overlay')?.classList.remove('on'); });
       break;
     case 'reminder':
       document.querySelector('#reminder-panel')?.classList.remove('open');

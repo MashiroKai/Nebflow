@@ -4182,6 +4182,20 @@ body.mobile-layer .nf-lightbox { z-index: 320; }
    子页收编节点不在 #settings-modal 子树 ⇒ 天然可见。桌面零变化。
    ═══════════════════════════════════════════════════════════════════════ */
 body.mobile-layer #settings-modal .set-collapse-body { display: none !important; }
+/* 消息可见性内联批（2026-11-26 21:33 作者报「手机上怎么看不到消息可见性栏目的
+   配置」）——本组是唯一的例外：只有两枚开关 + 两行说明（无表单、无输入态），
+   层级子页对它是多余一跳，且上面这条 `display:none !important` 让手机设置页
+   只剩一枚下钻行，作者在手机上根本没找到那两个开关。
+   修法 = 手机层把该折叠体**内联铺开**（与桌面同一套开关、同一 storage 语义、
+   同一批 i18n key；桌面零变化，规则挂 body.mobile-layer）。
+   `!important` 同时压过 UA 的 `[hidden]{display:none}`——桌面开合旗标在手机层
+   不再有视觉后果（手机层永不折叠，故也不会出现「体展开、头收起」的错位）。
+   入口行在手机层退化为组标题：chevron（下钻 affordance）随子页一并退役。 */
+body.mobile-layer #settings-modal #message-display-body {
+  display: block !important;
+  padding-bottom: var(--ds-space-2, 8px);
+}
+body.mobile-layer #settings-modal #message-display-entry .set-nav-chev { display: none; }
 /* 入口行 chevron：设置页唯一 affordance 已统一为 iOS 右箭头（.set-nav-chev，
    settings-ios-rows 批 2026-11-06）—— 手机层下钻语义天然同向，零旋转规则。 */
 /* 收编进子页的折叠体：页体已带 72px 顶让位，补侧距与底距即可

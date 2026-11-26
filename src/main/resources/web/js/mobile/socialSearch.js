@@ -46,6 +46,11 @@ import { t } from '../i18n.js';
 import { createIconsIn } from '../utils.js';
 import { friendsEnabled } from '../featureFlags.js';
 import { logEvent } from './navEvents.js';
+// 🔴 IME 判定批（2026-11-26 22:0x）：两处裸 Enter（消息页常态条 / 联系人页输入行）
+// 一律先过 isImeComposing —— 中文输入法回车是「上屏」，不得当成「提交搜索」。
+// 判定单点 = js/imeGuard.js:86-89（isComposing / keyCode 229 / dataset 组字标），
+// 本文件零本地判据。
+import { isImeComposing } from '../imeGuard.js';
 // 引擎/部件单一实现（desktop-search-field 批上抽；检索纪律注释见该文件）。
 import { createSocialMessageSearch, buildFieldShell, SCOPES } from '../socialSearchCore.js';
 
@@ -147,6 +152,7 @@ function fillMessagesBar(dock, parts) {
 
   parts.input.addEventListener('input', () => msgEngine?.onValueInput());
   parts.input.addEventListener('keydown', (e) => {
+    if (isImeComposing(e, parts.input)) return;
     if (e.key === 'Escape') {
       // Esc = 清空回列表（常驻条的「收起」语义已无，保留清场一键）。
       e.preventDefault();
@@ -176,6 +182,7 @@ function fillContactsBar(dock, parts) {
     contactTimer = setTimeout(() => { contactTimer = null; runContactsSearch(q); }, CONTACTS_DEBOUNCE_MS);
   });
   parts.input.addEventListener('keydown', (e) => {
+    if (isImeComposing(e, parts.input)) return;
     if (e.key === 'Enter') {
       e.preventDefault();
       if (contactTimer) { clearTimeout(contactTimer); contactTimer = null; }
