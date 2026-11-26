@@ -230,7 +230,15 @@ private[gateway] object WsAskHandlers:
             rows(rows.length - 1) = rows.last.deepMerge(Json.obj("text" -> (prev + a.text).asJson))
           case _ =>
             rows += withTimestamp(Json.obj("role" -> "ai".asJson, "text" -> a.text.asJson), a.timestamp)
-      case _ => () // tool / agent / ask / system：dock 透明纪律（live 腿同样不进泡列）
+      case t: nebflow.shared.UiMessage.Tool if !mergeAi && !t.isError && t.content.startsWith("___CARD_HTML___") =>
+        // Canvas Card tool results are already persisted in the UI journal.
+        // Replay them as cards, while keeping unrelated tool rows invisible.
+        val maxCardChars = 2 * 1024 * 1024
+        if t.content.length <= maxCardChars then
+          rows += Json.obj("role" -> "card".asJson, "text" -> t.content.asJson)
+        else
+          rows += Json.obj("role" -> "ai".asJson, "text" -> "Card too large to replay (limit: 2097152 characters).".asJson)
+      case _ => () // other tool / agent / ask / system rows remain transparent
     }
     rows.toList
   end encodeTranscriptRows

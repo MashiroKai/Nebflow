@@ -3,6 +3,11 @@
 export default {
   // === index.html static text ===
   'html.lang': 'en',
+  'card.imageFailed': 'Image could not be loaded',
+  'card.imageTicketFailed': 'Could not obtain a file ticket.',
+  'card.imageFetchFailed': 'Could not fetch the image.',
+  'card.imageEmpty': 'The image is empty or invalid.',
+  'card.imageRetry': 'Retry',
   'nav.newAgent': 'New Agent — add a new conversation agent',
   'nav.settings': 'Settings — configure providers, models, and preferences',
   'sidebar.sessions': 'Sessions',

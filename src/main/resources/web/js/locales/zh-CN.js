@@ -3,6 +3,11 @@
 export default {
   // === index.html static text ===
   'html.lang': 'zh-CN',
+  'card.imageFailed': '图片未能加载',
+  'card.imageTicketFailed': '未能取得文件票据。',
+  'card.imageFetchFailed': '图片获取失败。',
+  'card.imageEmpty': '图片内容为空或无效。',
+  'card.imageRetry': '重试',
   'nav.newAgent': '新建智能体 — 添加一个新的对话智能体',
   'nav.settings': '设置 — 配置提供商、模型和偏好',
   'sidebar.sessions': '会话',
