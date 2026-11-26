@@ -111,6 +111,30 @@ class TodoScheduleSpec extends CatsEffectSuite:
   // 断言 4（store 面）：定时任务回归不变——待办不进定时触发路径
   // ==================================================================
 
+  test("notification policy excludes a due item from the agent injection queue"):
+    for
+      _ <- reset()
+      task = ScheduledTask("notice", "s1", "private reminder", past, past).asJson
+        .deepMerge(Json.obj("executionPolicy" -> "notification".asJson)).as[ScheduledTask].toOption.get
+      _ <- taskStore.addTask(task)
+      due <- taskStore.getAllDueTasks
+    yield assertEquals(due.map(_.id), Nil)
+
+  test("notification task broadcasts at due time without agent or chat injection"):
+    for
+      _ <- reset()
+      task = ScheduledTask("notice-fire", "s1", "private reminder", past, past).asJson
+        .deepMerge(Json.obj("executionPolicy" -> "notification".asJson)).as[ScheduledTask].toOption.get
+      _ <- taskStore.addTask(task)
+      svc = mkService()
+      _ <- svc.fireDueTasks
+      saved <- taskStore.loadTasks("s1")
+    yield
+      assertEquals(routed.toList, Nil)
+      assertEquals(appendedUi.toList, Nil)
+      assert(broadcasted.exists(_.hcursor.get[String]("type").toOption.contains("scheduledTaskTriggered")))
+      assertEquals(saved, Nil)
+
   test("due todo never enters the scheduled-task due path; due scheduled task never enters the todo path"):
     for
       _ <- reset()

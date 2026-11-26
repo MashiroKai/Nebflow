@@ -626,7 +626,14 @@ class ScheduledTaskStore(
   def getAllDueTasks: IO[List[ScheduledTask]] =
     withStoreLock {
       val now = System.currentTimeMillis()
-      readUnlocked(t => !t.triggered && t.triggerAt <= now && t.enabled && !t.isTodo, sort = true)
+      readUnlocked(t => !t.triggered && t.triggerAt <= now && t.enabled && !t.isTodo && t.executionPolicy.isEmpty, sort = true)
+    }
+
+  def getAllDueNotifications: IO[List[ScheduledTask]] =
+    withStoreLock {
+      val now = System.currentTimeMillis()
+      readUnlocked(t => !t.triggered && t.triggerAt <= now && t.enabled && !t.isTodo &&
+        t.executionPolicy.contains("notification"), sort = true)
     }
 
   /**
