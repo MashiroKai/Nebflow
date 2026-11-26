@@ -828,7 +828,15 @@ function convRow(conv) {
   const meta = el('div', 'fm-row-meta');
   const top = el('div', 'fm-conv-top');
   const rowName = isDevice ? deviceLabel(conv.device) : (isGroup ? groupTitleOf(conv) : personLabel(conv.friend));
-  top.appendChild(el('span', 'fm-row-name', rowName));
+  const rowNameEl = el('span', 'fm-row-name', rowName);
+  // 🔴 descname（作者 2026-11-26 20:41）：行名 = 设备名（身份面），说明不占行名；
+  // 说明的可读面在此处退为行名 `title` 提示（面板行另有收起的编辑器承载正文）⇒
+  // 改说明只换提示文本，行名逐字不变。
+  if (isDevice) {
+    const rowDesc = deviceDescText(conv.device);
+    if (rowDesc) rowNameEl.title = rowDesc;
+  }
+  top.appendChild(rowNameEl);
   if (isGroup) top.appendChild(el('span', 'fm-group-tag', t('messages.groupTag')));
   if (isDevice) top.appendChild(el('span', 'fm-group-tag fm-device-tag', t('messages.deviceTag')));
   top.appendChild(el('span', 'fm-conv-time', fmtTime(conv.lastMessage?.createdAt)));
@@ -1268,7 +1276,9 @@ export async function openConversation(conversationId, rowEl) {
 
 /** 窗头/弹窗标题单点（群 = 群名；单聊 = 既有 personLabel 链，备注 > 显示名）。 */
 function convTitleLabel(conv) {
-  // 设备会话（MVP-1 + U3）：窗头名 = 设备显示名（`deviceLabel` 单点：描述 > 设备名 > 占位）。
+  // 设备会话（MVP-1 + U3）：窗头名 = 设备显示名（`deviceLabel` 单点：**设备名** > 占位）。
+  // 🔴 descname（作者 2026-11-26 20:41）：窗头名**只认设备名**，说明已移出本链
+  // （改说明不得改窗头设备名）—— 说明的可见面 = 副行 `deviceSubLabel`。
   // 🔴 U3（root 2026-09-15 #600）：**无名称无描述**的设备 ⇒ 窗头显示**占位文案**
   // （`neblink.unknownDevice`）而**非 device id**（与作者 ⑤「不显示设备码」同族精神）
   // ⇒ 走 `deviceLabel` 的窗头专用形态（唯一实现内的一支，不新开第二份名字链）。
@@ -1835,15 +1845,18 @@ function renderChatModal(conv) {
 //     优先序见 `friends.css` 的 `.fm-modal-title > .fm-device-desc-btn` 规则注释。
 //     🔴 R2（⑤ 更正令，locales 零 diff）：本键**不引入任何新文案** —— 上一轮的
 //     二态文案键 `messages.deviceDescAdd` / `messages.deviceDescEdit`（zh/en 各两条）
-//     随之删除，「无描述 / 已有描述」的区分由**展开后的 textarea 正文**呈现（描述值
-//     本身仍是窗头名/列表行名的最高优先位）⇒ 零信息损失。
+//     随之删除，「无描述 / 已有描述」的区分由**展开后的 textarea 正文**呈现
+//     （🔴 descname 2026-11-26 改判：收起态的可读面 = **窗头副行**，见
+//     `deviceSubLabel`；窗头名只认设备名，说明不得再寄生其上）⇒ 零信息损失。
 //   · 展开态 = 就地展开编辑面板（textarea + 保存/取消，复用既有键
 //     `neblink.save` / `neblink.cancel`），**写面板 ≠ 关窗**：
 //     保存失败时面板原样留着，正文零丢失（项目纪律：失败可见、禁静默丢字）。
 //   · 🔴 旧形态（常驻只读文本条 + 点击换 `input` 的行内编辑）**整体替换**——那正是
-//     作者点名的「很难看」；其只读文本条同时被「窗头名/列表行名」取代：描述值仍是
-//     `deviceLabel` 的**最高优先位**（`messages.js:706-711` 窗头 / `:2622-2641` 列表行）
-//     ⇒ 收起后描述**照旧一眼可读**，零信息损失（也就零死 CSS：`.fm-device-desc-text`
+//     作者点名的「很难看」；其只读文本条的可读位后来由「窗头名/列表行名」承担
+//     （描述值当时是 `deviceLabel` 的**最高优先位**）；🔴 descname（作者 2026-11-26
+//     20:41）把该可读位**改判**为「窗头副行 `deviceSubLabel` + 列表行 title 提示」，
+//     身份名（窗头名/列表行名）只认设备名 ⇒ 收起后说明仍**一眼可读**（副行），
+//     而改说明**不再改设备名**（也就零死 CSS：`.fm-device-desc-text`
 //     / `.fm-device-desc-empty` 两条规则随旧渲染点同批删除）。
 // 写路径 = `dropbox.js` 的 `saveDeviceDescription` **单点**（旧设备窗的编辑器与
 // 本处共用同一函数 ⇒ 禁两套并存，见 dropbox.js 该函数注释）。
@@ -1938,9 +1951,11 @@ function openDeviceDescPanel(conv, row, btn) {
       conv.device.userDescription = next;
       close();
       // ⑤ R2：收起态小键已是**图标键**（无文案）⇒ 此处不再重打键文案；
-      // 描述值的可见面收敛为「窗头名 + 列表行名」两处同源就地重打。
-      updateModalTitle(conv); // 窗头名 = `deviceLabel`（描述 > 设备名 > 占位）
-      renderList();           // 列表行名同源同改
+      // 🔴 descname（作者 2026-11-26 20:41）：说明的可见面**只有副行 + 列表行提示**，
+      // 窗头名（`deviceLabel` = 设备名）**不在其列** ⇒ 保存后窗头名逐字不变，
+      // `updateModalTitle` 重打时改的是副行；列表行同源同改（名称不变、说明换新）。
+      updateModalTitle(conv); // 副行 = `deviceSubLabel`（说明）；窗头名 = 设备名
+      renderList();           // 列表行同源同改
     } catch {
       // 🔴 失败**不收起**：面板与正文原样留着（零丢失），错误显式可见。
       save.disabled = false; cancel.disabled = false;
@@ -1966,6 +1981,13 @@ function updateModalTitle(conv) {
   const nameEl = headRoot()?.querySelector('.fm-modal-name');
   if (nameEl) nameEl.textContent = convTitleLabel(conv);
   setActiveSocialName(convTitleLabel(conv));
+  // 🔴 descname（作者 2026-11-26 20:41 令）：说明落**副行**（`deviceSubLabel` 单点），
+  // 与窗头名（`convTitleLabel` = 设备名）各打各的 ⇒ 改说明只动副行、窗头名逐字不变。
+  // 无副行的会话（单聊/群）走原链，本腿零影响。
+  if (conv && conv.kind === 'device') {
+    const sub = headRoot()?.querySelector('.fm-modal-id');
+    if (sub) sub.textContent = deviceSubLabel(conv.device);
+  }
   const dlg = modalRoot()?.querySelector('.fm-modal');
   if (dlg) dlg.setAttribute('aria-label', convTitleLabel(conv));
 }
@@ -6277,33 +6299,49 @@ function dedupeDevices(peers) {
   return out;
 }
 
-/** 设备显示名（**唯一实现**，与设置面板同口径）：用户描述 > 设备名 > 占位文案。
- *   · 面板行（默认形态）：占位文案（🔴 不回落 `deviceId`）；
- *   · **设备窗窗头**（`opts.forWindowTitle`）：占位文案（🔴 不回落 `deviceId`）。
- *  🔴 U3（root 2026-09-15 #600）：无名称**且**无描述的设备显示占位文案
- *  （「未命名设备」）而非 id —— 与作者 ⑤「不显示设备码」同族精神。占位文案走既有
- *  UI i18n 通道（`t()`；键 `neblink.unknownDevice` 的 en/zh **配对已在库**，零新键、
- *  零第二语言真源）。
- *  🔴 devpanelname 扩展（作者 2026-09-15 22:27 卡答「那兜底就用未命名设备呗」）：
- *  原默认形态的 `deviceId` 兜底已**摘除** ⇒ 三处消费者（消息面板设备行 / 联系人面板
- *  设备行 / 引用载荷 `friendName`）与窗头**同键同文**；界面上任何位置不再裸显设备码。
+/** 设备显示名（**唯一实现**，与设置面板同口径）= **设备名**（`deviceName`）> 占位文案。
+ *
+ *  🔴 descname（作者 2026-11-26 20:41 令，最高优先）：「我们现在设备的描述有问题，
+ *  我更改设备的说明，但是不是更改设备的名称，现在我更改说明，会把对话框的设备名给
+ *  改掉。」⇒ **说明（userDescription）与名称（deviceName）彻底分离**：
+ *   · 身份面（设备窗窗头 / 消息面板设备行 / 联系人面板设备行 / 引用载荷 `friendName`）
+ *     只读 `deviceName`；**说明永不覆盖名称**——改说明后这些面逐字不变；
+ *   · 说明改由 `deviceSubLabel`（窗头副行）+ `deviceDescText`（行 title 提示）呈现，
+ *     两块各有自己的渲染位，互不寄生（旧形 = `userDescription || deviceName`，正是本缺陷）。
+ *   · 回落链只为「无名设备」保信息：`deviceName` 空而说明非空 ⇒ 显示说明；
+ *     两者皆空 ⇒ 占位文案（🔴 不回落 `deviceId`，U3 root 2026-09-15 #600 同族精神）。
  *  ⇒ 窗头支（`forWindowTitle`）与默认形态**同值**：该支**保留**（U3 已落行为禁回改，
  *  且两支同值 ⇒ 窗头读数逐字不变）；`opts` 形参保留以维持既有调用面。 */
 export function deviceLabel(d, opts) {
   if (!d) return '';
-  const named = d.userDescription || d.deviceName;
+  const named = d.deviceName || d.userDescription;
   if (named) return named;
   if (opts && opts.forWindowTitle) return t('neblink.unknownDevice');
   return t('neblink.unknownDevice');
 }
 
+/** 设备**说明**（`userDescription`）的唯一读取点：与 `deviceLabel`（名称）分道，
+ *  只供副行 / 提示位渲染，**禁**回流进任何身份面（作者 2026-11-26 令）。空串 = 未设置。 */
+export function deviceDescText(d) {
+  if (!d) return '';
+  return String(d.userDescription || '').trim();
+}
+
 /** 设备窗副行 = **平台标签**（⑤a，作者 2026-09-15：「一是不要显示设备码」）。
  *  🔴 原实现 = `[平台, deviceId].join(' · ')`（设备码可见）⇒ **deviceId 已摘除**；
  *  平台标签仍走 `platformDisplay` 单点（禁第二份映射）。
- *  ⚠ 面板行的 `deviceId` **不在本令指涉面内**（作者只提对话框）⇒ 未改，列开放项。 */
+ *  ⚠ 面板行的 `deviceId` **不在本令指涉面内**（作者只提对话框）⇒ 未改，列开放项。
+ *  🔴 descname（作者 2026-11-26 20:41 令）：说明**改挂本副行** —— 名称归窗头
+ *  （`deviceLabel`），说明归副行（本函数），两块各占其位。旧形把说明顶到窗头名位
+ *  「改说明 ⇒ 对话框设备名被改掉」正是作者点名缺陷。副行原形（仅平台标签）保留为首段，
+ *  有说明时以 ` · ` 追加（沿用本件历史 `platform · <次段>` 分隔口径，零新样式、
+ *  零新 i18n 键）；无说明 ⇒ 逐字回到原形。 */
 function deviceSubLabel(d) {
   if (!d) return '';
-  return platformDisplay(d.platform).text || '';
+  const platform = platformDisplay(d.platform).text || '';
+  const desc = deviceDescText(d);
+  if (!desc) return platform;
+  return platform ? `${platform} · ${desc}` : desc;
 }
 
 /** 本账号**自有设备**（去重后；设备平级批 2026-10-31：本机以普通设备条目
