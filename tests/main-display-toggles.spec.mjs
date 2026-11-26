@@ -40,6 +40,39 @@ test('primary turn completion removes the status line', async ({ browser }) => {
   } finally { await session.close(); }
 });
 
+test('legacy unmarked history obeys non-report switch', async ({ browser }) => {
+  const session = await createSession(browser, { width: 1280, height: 800 });
+  try {
+    await session.boot({ messages: [
+      { type: 'user', text: 'question' },
+      { type: 'ai', text: 'legacy private narration' },
+      { type: 'ai', text: 'legacy outside<report>legacy visible report</report>' },
+    ] });
+    await session.page.locator('#settings-btn').click();
+    await session.page.locator('#toggle-main-non-report').click();
+    await session.page.locator('#settings-modal-close').click();
+    await expect(session.page.locator('#chat')).not.toContainText('legacy private narration', { useInnerText: true });
+    await expect(session.page.locator('#chat')).not.toContainText('legacy outside', { useInnerText: true });
+    await expect(session.page.locator('#chat')).toContainText('legacy visible report', { useInnerText: true });
+  } finally { await session.close(); }
+});
+
+test('report copy excludes outside text when non-report is off', async ({ browser }) => {
+  const session = await createSession(browser, { width: 1280, height: 800 });
+  try {
+    await session.page.addInitScript(() => {
+      window.__copiedText = '';
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.__copiedText = text; } } });
+    });
+    await session.boot({ messages: [{ type: 'user', text: 'question' }, { type: 'ai', isRoot: true, text: 'outside secret<report>report only</report>', timestamp: 1795320001000 }] });
+    await session.page.locator('#settings-btn').click();
+    await session.page.locator('#toggle-main-non-report').click();
+    await session.page.locator('#settings-modal-close').click();
+    await session.page.locator('#chat .row.ai .msg-copy:not(.msg-quote-btn)').click();
+    expect(await session.page.evaluate(() => window.__copiedText)).toBe('report only');
+  } finally { await session.close(); }
+});
+
 test('settings expose blue-message and non-report switches', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
