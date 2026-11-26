@@ -66,6 +66,65 @@ class PluginInjectionSpec extends CatsEffectSuite:
 
   end writeSkillPlugin
 
+  private def writeEnginePlugin(name: String): Unit =
+    val dir = tempRoot / "plugins" / name
+    os.makeDir.all(dir)
+    os.write.over(dir / "plugin.json", os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / name / "plugin.json"))
+    os.write.over(dir / "Plugin.md", s"# $name")
+
+  test("engine-only allocation and node declarations reach acquisition and execution gate") {
+    setPluginsEnabled(true)
+    writeEnginePlugin("browser-use")
+    writeEnginePlugin("computer-use")
+    installStub(List("browser-use"))
+    val expected = Set("browser_open", "browser_snapshot", "browser_click", "browser_fill", "browser_wait", "browser_screenshot", "browser_download", "browser_state", "browser_close")
+    for
+      allocated <- PluginInjection.allocatePreparation("kernel-engine", "browser task")
+      chain <- PluginInjection.forNode(node.copy(plugins = List("browser-use")), true, "chain")
+      project <- PluginInjection.forNode(node.copy(plugins = List("browser-use")), false, "project")
+      computer <- PluginInjection.resolvePreparation(List("computer-use"))
+      mgr <- nebflow.core.plugin.PluginMcpManager.create
+      grant <- mgr.acquire("engine-test", allocated.toOption.get._1.mcpPlugins)
+      desktopGrant <- mgr.acquire("desktop-test", computer.toOption.get.mcpPlugins)
+      _ <- mgr.release("engine-test")
+      _ <- mgr.release("desktop-test")
+    yield
+      assertEquals(chain.toOption.get.mcpPlugins.map(_.name), List("browser-use"))
+      assertEquals(project.toOption.get.mcpPlugins.map(_.name), List("browser-use"))
+      val ids = grant.toOption.get.serverIds
+      assertEquals(ids, List("plugin_browser-use_engine"))
+      val base = nebflow.actor.AgentDef(name = "general", description = "", tools = Nil)
+      val allowed = nebflow.agent.PluginExecutionGateProbe.allowed(base.copy(pluginMcpServers = ids))
+      assert(expected.subsetOf(allowed), s"missing browser tools: ${expected -- allowed}")
+      val desktopIds = desktopGrant.toOption.get.serverIds
+      assertEquals(desktopIds, List("plugin_computer-use_engine"))
+      assert(!nebflow.core.plugin.PluginRegistry.engineGrantFor(desktopIds).exists(expected.contains))
+      assert(nebflow.core.plugin.PluginRegistry.engineGrantFor(ids).intersect(nebflow.core.plugin.PluginRegistry.engineGrantFor(desktopIds)).isEmpty)
+  }
+
+  test("engine-only packages remain subject to selection, parsing and switches") {
+    writeEnginePlugin("browser-use")
+    setPluginsEnabled(true)
+    installStub(Nil)
+    for
+      unselected <- PluginInjection.allocatePreparation("none", "task")
+      undeclared <- PluginInjection.forNode(node, false, "project")
+      missing <- PluginInjection.resolvePreparation(List("browser-use", "missing-package"))
+      _ <- nebflow.core.plugin.PluginBlockPolicy.block("browser-use", "blocked fixture", "spec")
+      blocked <- PluginInjection.resolvePreparation(List("browser-use"))
+      _ = setAutoAllocate(false)
+      autoOff <- PluginInjection.allocatePreparation("auto-off-engine", "task")
+      _ = setPluginsEnabled(false)
+      disabled <- PluginInjection.resolvePreparation(List("browser-use"))
+    yield
+      assertEquals(unselected.toOption.get._1.mcpPlugins, Nil)
+      assertEquals(undeclared.toOption.get.mcpPlugins, Nil)
+      assert(missing.isLeft)
+      assert(blocked.isLeft)
+      assertEquals(autoOff.toOption.get._1.mcpPlugins, Nil)
+      assertEquals(disabled.toOption.get.mcpPlugins, Nil)
+  }
+
   /** 总闸写入（nebflow.json plugins.enabled）。 */
   private def setPluginsEnabled(on: Boolean): Unit =
     os.write.over(

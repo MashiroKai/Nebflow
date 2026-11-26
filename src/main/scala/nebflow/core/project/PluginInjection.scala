@@ -258,7 +258,7 @@ object PluginInjection:
                         injectedBlock =
                           if inner.isEmpty then ""
                           else s"<injected-plugins>\n${inner.mkString("\n\n")}\n</injected-plugins>",
-                        mcpPlugins = defs.filter(_.mcpServers.nonEmpty),
+                        mcpPlugins = defs.filter(d => d.mcpServers.nonEmpty || d.engineTools.nonEmpty),
                         builtinTools = defs.flatMap(_.toolsExtension).distinct
                       )
                     )

@@ -173,6 +173,23 @@ class DelegateRevivalSpec extends CatsEffectSuite:
 
   end withFx
 
+  test("regrant restores engine-only plugin authorization") {
+    withFx("engine-grant") { fx =>
+      val dir = PathUtil.dataRoot / "plugins" / "browser-use"
+      os.makeDir.all(dir)
+      os.write.over(dir / "plugin.json", os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "browser-use" / "plugin.json"))
+      os.write.over(dir / "Plugin.md", "# browser-use")
+      val base = nebflow.actor.AgentDef(name = "general", description = "", tools = Nil)
+      val record = mkRecord("engine-revival", "parent", fx.seat.toString).copy(plugins = Some(List("browser-use")))
+      for
+        restored <- DelegateRevival.regrantPlugins(fx.resources, "engine-revival", record, base)
+        _ <- fx.resources.pluginMcp.release("engine-revival")
+      yield
+        assertEquals(restored.pluginMcpServers, List("plugin_browser-use_engine"))
+        assert(PluginExecutionGateProbe.allowed(restored).contains("browser_open"))
+    }
+  }
+
   private def waitUntil(timeout: FiniteDuration, every: FiniteDuration = 100.millis)(cond: IO[Boolean]): IO[Unit] =
     def go(deadline: Long): IO[Unit] =
       cond.flatMap {
