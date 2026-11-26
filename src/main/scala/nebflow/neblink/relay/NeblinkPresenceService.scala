@@ -1716,7 +1716,12 @@ final class NeblinkPresenceService(
       "port" -> serverPort.toString
     )
     val query = params.map((k, v) => s"$k=${enc(v)}").mkString("&")
-    s"ws://$host:$port/api/neblink/presence?$query"
+    // v6 拨号面（device-flap-and-ipv6-dial 批 2026-11-26）：改前这里是裸的
+    // `s"ws://$host:$port/…"`，IPv6 字面量端点会拼出 `ws://2001:db8::1:6138/…`
+    // ⇒ `URI.create` 收下但 `getHost == null` ⇒ JDK 抛「URI must contain a host」
+    // ⇒ 客户端每 60 秒一条 `Presence dial failed`。归一化统一走
+    // [[nebflow.neblink.core.EndpointPreference.url]]（唯一拼装点，v6 加方括号）。
+    EndpointPreference.url("ws", host, port, s"/api/neblink/presence?$query")
 
   /**
    * Handshake headers carrying OUR identity on a presence dial (A1). One source
@@ -1741,7 +1746,8 @@ final class NeblinkPresenceService(
       "port" -> serverPort.toString
     )
     val query = params.map((k, v) => s"$k=${enc(v)}").mkString("&")
-    s"ws://$host:$port/api/neblink/presence?$query"
+    // Same single assembly point as [[buildWsUri]] (v6 bracketing included).
+    EndpointPreference.url("ws", host, port, s"/api/neblink/presence?$query")
 
   /**
    * Legacy-shape rejection classifier (deviceface-hardening batch, main-side):

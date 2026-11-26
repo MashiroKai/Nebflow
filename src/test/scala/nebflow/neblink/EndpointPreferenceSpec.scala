@@ -212,6 +212,36 @@ class EndpointPreferenceSpec extends CatsEffectSuite:
     assertEquals(EndpointPreference.hostOf(EndpointPreference.urlOf("fd7a:115c:a1e0::2", 6138)), "fd7a:115c:a1e0::2")
   }
 
+  test("v6 拨号缺陷（device-flap-and-ipv6-dial 批 2026-11-26）：host 归一化五例 —— ::1 / fe80::1%en0 / 2001:db8::1 / IPv4 / 域名") {
+    // 野外件：客户端每 60 秒 `Presence dial failed … URI must contain a host`，
+    // 端点是对端下发的 IPv6 字面量。判据 = 「拼出来的 URL 必须能被 URI 解析出
+    // host+port」，逐族钉死；v4/域名必须逐字节不变（不得因为修 v6 改坏既有形态）。
+    val cases = List(
+      // (输入 host, 期望 URL host 段, 说明)
+      ("::1", "[::1]", "IPv6 环回"),
+      ("fe80::1%en0", "[fe80::1%en0]", "IPv6 链路本地 + zone id（裸 %，见 EndpointPreference.urlHost 的 JDK 实测）"),
+      ("2001:db8::1", "[2001:db8::1]", "IPv6 全局单播（野外那条的形态）"),
+      ("192.168.1.145", "192.168.1.145", "IPv4 原样"),
+      ("host.local", "host.local", "域名原样")
+    )
+    cases.foreach { (input, wantHost, why) =>
+      val normalized = EndpointPreference.urlHost(input)
+      assertEquals(normalized, wantHost, s"urlHost($input) — $why")
+      assertEquals(EndpointPreference.authorityOf(input, 6138), s"$wantHost:6138", s"authorityOf($input)")
+      val ws = EndpointPreference.url("ws", input, 6138, "/api/neblink/presence?x=1")
+      println(s"[V6N] $input -> $ws")
+      val uri = java.net.URI.create(ws)
+      assertEquals(uri.getHost, wantHost, s"拼出的 URL 必须解析出 host（否则 JDK 报 'URI must contain a host'）: $ws")
+      assertEquals(uri.getPort, 6138, s"端口必须独立可读: $ws")
+    }
+    // 幂等：已归一化的形态再进一次不得变成 `[[…]]` / `%2525`
+    assertEquals(EndpointPreference.urlHost("[::1]"), "[::1]")
+    assertEquals(EndpointPreference.urlHost("[fe80::1%en0]"), "[fe80::1%en0]")
+    assertEquals(EndpointPreference.urlHost("fe80::1%25en0"), "[fe80::1%en0]", "%25 是 RFC 6874 编码形态，本机 JDK 不认 ⇒ 解回裸 %")
+    // 改前形态对照臂：裸 v6 拼装 ⇒ host 丢空（这就是缺陷本身）
+    assert(java.net.URI.create("ws://2001:db8::1:6138/api/neblink/presence").getHost == null)
+  }
+
   test("v6: toNeblinkPeers 的 v6 候选带方括号（改前会拼出不可解析的 URL）") {
     val client = new NeblinkClient(
       NeblinkServerConfig(url = "http://unused.invalid", networkId = "n", secret = "s"),
