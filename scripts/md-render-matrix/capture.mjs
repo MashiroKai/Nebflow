@@ -36,8 +36,9 @@ try {
     }, text);
     else if (surface === 'archive') await page.evaluate(async () => { const host = document.createElement('div'); host.className = 'flowmap-view-body'; document.body.append(host); (await import('/js/flowMapArchive.js')).openDetailForMember(host, 'matrix', {id:'matrix-node', status:'completed', hasResult:true}); });
     else if (surface === 'social') await page.evaluate(async text => { const host = document.createElement('div'); host.id = 'matrix-result'; document.body.append(host); const conv = {conversationId:'c1', kind:'direct', friend:{userId:'u-f',name:'Friend'}}; host.append((await import('/js/messages.js')).bubbleEl({id:'m1', senderId:'u-f', body:text, createdAt:1, attachments:[]},conv)); }, text);
+    else if (surface === 'todo') await page.evaluate(async text => { const {todoStore} = await import('/js/todoStore.js'); todoStore.__seed({tagList:[], itemList:[{id:'i1',name:'Fixture',detail:text,priority:0}]}); const section = document.createElement('div'); section.className = 'mobile-page'; const body = document.createElement('div'); section.append(body); document.body.append(section); (await import('/js/mobile/todoAppleFace.js')).mountTodoAppleInto('todo-quick-decision',body,{push(){},pop(){}}); }, text);
     else throw Error(`unsupported surface: ${surface}`);
-    const pane = page.locator(surface === 'agent' ? '#agent-detail-prompt-render' : surface === 'archive' ? '.fm-detail-result' : '#matrix-result');
+    const pane = page.locator(surface === 'agent' ? '#agent-detail-prompt-render' : surface === 'archive' ? '.fm-detail-result' : surface === 'todo' ? '.ta-qd-content' : '#matrix-result');
     if (surface === 'archive') await page.waitForFunction(() => document.querySelector('.fm-detail-result')?.dataset.fmResultState === 'loaded');
     await pane.waitFor({state:'attached'});
     await pane.evaluate(el => { if (!el.innerHTML.length) throw Error('empty rendered result'); });
