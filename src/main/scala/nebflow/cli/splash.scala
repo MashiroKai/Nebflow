@@ -4,7 +4,13 @@ import java.util.Properties
 
 /** The installer and runtime share generated artwork from the official horizontal lockup. */
 object Splash:
-  final case class TerminalFacts(env: Map[String, String], interactive: Boolean, columns: Int = 80)
+  final case class TerminalFacts(
+      env: Map[String, String],
+      interactive: Boolean,
+      columns: Int = 80,
+      unicode: Boolean = true,
+      ansi: Boolean = true
+  )
 
   private lazy val artwork: Properties =
     val stream = Option(getClass.getClassLoader.getResourceAsStream("brand/stand-terminal-banner.properties"))
@@ -35,7 +41,11 @@ object Splash:
       .flatMap(_.toIntOption)
       .filter(_ > 0)
       .getOrElse(if width > 0 then width else 80)
-    TerminalFacts(env, interactive, columns)
+    val windows = sys.props.getOrElse("os.name", "").toLowerCase.contains("windows")
+    val modernWindows = env.get("WT_SESSION").exists(_.nonEmpty)
+    val charset = sys.props.get("stdout.encoding").orElse(sys.props.get("native.encoding")).getOrElse("")
+    val unicode = charset.equalsIgnoreCase("UTF-8") && (!windows || modernWindows)
+    TerminalFacts(env, interactive, columns, unicode, !windows || modernWindows)
 
   end currentFacts
 
@@ -52,12 +62,25 @@ object Splash:
   private def renderInteractive(facts: TerminalFacts, env: Map[String, String]): String =
     val noColor = env.get("NO_COLOR").exists(_.nonEmpty)
     val term = env.getOrElse("TERM", "")
-    val plain = noColor || term == "dumb"
-    if facts.columns < payload("columns").toInt + 2 then "\n  Stand\n\n"
-    else renderWide(env, plain, term)
+    val plain = noColor || term == "dumb" || !facts.ansi
+    if facts.columns < payload("columns").toInt + 2 then s"\n  Stand ${nebflow.Version.string}\n  Your AI workspace | stand help\n\n"
+    else
+      val banner = renderWide(env, plain, term, facts.unicode)
+      val level = if plain then 0 else setting(env, "UI_LEVEL").flatMap(_.toIntOption).getOrElse {
+        if env.get("COLORTERM").exists(Set("truecolor", "24bit")) then 3
+        else if term.contains("256color") then 2 else 1
+      }
+      val green = level match
+        case 3 => s"\u001b[38;2;${payload("accent")}m"
+        case 2 => "\u001b[38;5;35m"
+        case 1 => "\u001b[32m"
+        case _ => ""
+      val dot = if facts.unicode && level > 0 then "●" else "*"
+      val reset = if green.nonEmpty then "\u001b[0m" else ""
+      s"${banner}  $green$dot$reset  Stand ${nebflow.Version.string}  |  Your AI workspace  |  stand help\n\n"
   end renderInteractive
 
-  private def renderWide(env: Map[String, String], plain: Boolean, term: String): String =
+  private def renderWide(env: Map[String, String], plain: Boolean, term: String, unicode: Boolean): String =
     val theme = setting(env, "BANNER_THEME").filter(Set("dark", "light")).getOrElse {
       if env.get("COLORFGBG").flatMap(_.split(';').lastOption).flatMap(_.toIntOption).exists(_ >= 7)
       then "light"
@@ -106,7 +129,7 @@ object Splash:
               val cell = m.group(2).head
               val glyph =
                 if cell == '.' then " "
-                else if level == 0 then "#"
+                else if level == 0 || !unicode then "#"
                 else
                   cell match
                     case 'u' => "\u2580"

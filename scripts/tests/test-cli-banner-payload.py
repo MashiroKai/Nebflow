@@ -3,6 +3,9 @@
 import contextlib
 import importlib.util
 import io
+import os
+import pty
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -38,7 +41,7 @@ class BannerPayloadTests(unittest.TestCase):
         text.encode("ascii")
         self.assertTrue(text.endswith("\n"))
         decoded = banner.parse_properties(text)
-        self.assertEqual(set(decoded), set(banner.PAYLOAD_KEYS) | {"columns", "rows"})
+        self.assertEqual(set(decoded), set(banner.PAYLOAD_KEYS) | {"columns", "rows", "accent"})
         for key in banner.PAYLOAD_KEYS:
             self.assertEqual(decoded[key], values[key])
         self.assertEqual((decoded["columns"], decoded["rows"]), ("72", "9"))
@@ -71,6 +74,9 @@ class BannerPayloadTests(unittest.TestCase):
                              (banner.INSTALL_PS1, checker.parse_ps1)):
             parsed = parser(Path(path).read_text(encoding="utf-8-sig"))
             self.assertEqual({key: values[key] for key in banner.PAYLOAD_KEYS}, parsed)
+        self.assertEqual(values['accent'], banner.BRAND_ACCENT)
+        self.assertIn('BANNER_ACCENT="' + banner.BRAND_ACCENT + '"', Path(banner.INSTALL_SH).read_text())
+        self.assertIn('$BannerAccent = "' + banner.BRAND_ACCENT + '"', Path(banner.INSTALL_PS1).read_text(encoding='utf-8-sig'))
         rows = values["art"].split(";")
         self.assertEqual(len(rows), 9)
         import re
@@ -78,6 +84,64 @@ class BannerPayloadTests(unittest.TestCase):
             tokens = re.findall(r"(\d+)([.un#])", row)
             self.assertEqual("".join(count + cell for count, cell in tokens), row)
             self.assertEqual(sum(int(count) for count, _ in tokens), 72)
+
+    def test_installer_capability_guards_and_color_levels(self):
+        import errno
+        import re
+        import fcntl
+        import struct
+        import termios
+
+        def run(env, tty):
+            clean = {k: v for k, v in os.environ.items() if k not in (
+                'CI', 'NO_COLOR', 'COLORTERM', 'NEBFLOW_UI_LEVEL', 'NEBFLOW_BANNER_IMAGE',
+                'LC_ALL', 'LC_CTYPE', 'LANG', 'TERM', 'TERM_PROGRAM', 'WT_SESSION')}
+            clean.update({'LANG': 'en_US.UTF-8', 'TERM': 'xterm', 'NEBFLOW_BANNER_IMAGE': 'off'})
+            clean.update(env)
+            command = ['bash', str(ROOT / 'release/install.sh'), '--banner-only']
+            if not tty:
+                return subprocess.check_output(command, env=clean)
+            master, slave = pty.openpty()
+            try:
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 100, 0, 0))
+                proc = subprocess.Popen(command, env=clean, stdout=slave, stderr=slave)
+                os.close(slave)
+                slave = -1
+                result = bytearray()
+                while True:
+                    try:
+                        chunk = os.read(master, 65536)
+                    except OSError as exc:
+                        if exc.errno == errno.EIO:
+                            break
+                        raise
+                    if not chunk:
+                        break
+                    result.extend(chunk)
+                self.assertEqual(proc.wait(timeout=10), 0)
+                return bytes(result)
+            finally:
+                os.close(master)
+                if slave >= 0:
+                    os.close(slave)
+
+        for env, prefix in (({'COLORTERM': 'truecolor'}, b'\x1b[38;2;'),
+                            ({'TERM': 'xterm-256color'}, b'\x1b[38;5;'),
+                            ({}, b'\x1b[97m')):
+            with self.subTest(env=env):
+                data = run(env, True)
+                self.assertIn(prefix, data)
+                self.assertNotIn(b'\x1b', re.sub(rb'\x1b\[[0-9;]*m', b'', data))
+        for env, tty in (({'NO_COLOR': '1', 'NEBFLOW_UI_LEVEL': '3', 'NEBFLOW_BANNER_IMAGE': 'osc'}, True),
+                         ({'TERM': 'dumb', 'NEBFLOW_UI_LEVEL': '3', 'NEBFLOW_BANNER_IMAGE': 'sixel'}, True),
+                         ({'NEBFLOW_UI_LEVEL': '3', 'NEBFLOW_BANNER_IMAGE': 'osc'}, False),
+                         ({'LC_ALL': 'C'}, True)):
+            with self.subTest(env=env, tty=tty):
+                data = run(env, tty)
+                self.assertNotIn(b'\x1b', data)
+                text = data.decode('ascii')
+                for encoding in ('gbk', 'cp437'):
+                    text.encode(encoding)
 
     def run_main(self, args):
         with patch.object(sys, "argv", ["render-install-banner.py", *args]), \

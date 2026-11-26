@@ -30,6 +30,8 @@ object CliRouter:
         // A7: top-level help was unreachable — `stand --help` answered
         // "Unknown command: --help" with exit 1.
         printHelp(jsonMode).as(ExitCode.Success)
+      case ("--version" | "-v") :: rest =>
+        dispatchCommand(VersionCommand, rest, jsonMode, quietMode)
       case "help" :: Nil =>
         printHelp(jsonMode).as(ExitCode.Success)
       case "help" :: cmdName :: Nil =>
@@ -364,6 +366,7 @@ object CliRouter:
       IO.println(s"${nebflow.shared.Branding.productName} ${nebflow.Version.string}") *>
         IO.println("") *>
         IO.println("Usage: stand <command> [subcommand] [options]") *>
+        IO.println("       stand --version | -v") *>
         IO.println("") *>
         IO.println("Starting / stopping:") *>
         IO.println(s"  ${"stand".padTo(16, ' ')}Start the Gateway (same as 'stand start')") *>
