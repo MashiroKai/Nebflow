@@ -614,14 +614,24 @@ export function renderPlugins() {
         ${topStatsHtml(plugins)}
       </div>
       ${listHtml}
-      <button type="button" data-plugins-add aria-label="Add plugin" style="position:fixed;right:24px;bottom:24px;z-index:10">+</button>
-      <div data-plugins-add-dialog hidden role="dialog" aria-label="Add plugin">
-        <label>Install link <input data-plugins-add-input></label>
-        <button type="button" data-plugins-add-resolve>Preview</button>
-        <div data-plugins-add-error hidden></div>
-        <div data-plugins-add-preview hidden><span data-install-link-id></span> <span data-install-link-version></span></div>
-        <button type="button" data-plugins-add-install disabled>Install</button>
-        <button type="button" data-plugins-add-close>Cancel</button>
+      <button type="button" class="g2-fab plugins-add-fab" data-plugins-add aria-label="${esc(t('plugins.addTitle'))}" title="${esc(t('plugins.addTitle'))}">${statusIcon('plus', 20, '')}</button>
+      <div class="cfg-modal-overlay plugins-add-overlay" data-plugins-add-dialog hidden role="dialog" aria-modal="true" aria-label="${esc(t('plugins.addTitle'))}">
+        <div class="cfg-modal plugins-add-modal">
+          <div class="cfg-modal-title">${esc(t('plugins.addTitle'))}</div>
+          <div class="cfg-modal-body plugins-add-body">
+            <p class="plugins-add-hint">${esc(t('plugins.addHint'))}</p>
+            <label class="cfg-label" for="plugins-add-input">${esc(t('plugins.addLink'))}</label>
+            <input id="plugins-add-input" class="cfg-input" data-plugins-add-input autocomplete="off" spellcheck="false" placeholder="stand://plugin/install?…">
+            <div class="plugins-add-feedback" data-plugins-add-error hidden role="alert"></div>
+            <div class="plugins-add-feedback" data-plugins-add-status hidden role="status" aria-live="polite"></div>
+            <div class="plugins-add-preview" data-plugins-add-preview hidden><span data-install-link-id></span><span data-install-link-version></span></div>
+            <div class="plugins-add-actions">
+              <button type="button" class="cfg-btn" data-plugins-add-close>${esc(t('plugins.addCancel'))}</button>
+              <button type="button" class="cfg-btn" data-plugins-add-resolve>${esc(t('plugins.addPreview'))}</button>
+              <button type="button" class="cfg-btn cfg-btn-primary" data-plugins-add-install disabled>${esc(t('plugins.addInstall'))}</button>
+            </div>
+          </div>
+        </div>
       </div>
       <div data-install-link-modal hidden role="dialog" aria-label="Install plugin">
         <span data-install-link-id></span> <span data-install-link-version></span>
@@ -988,22 +998,46 @@ function bindInstallLinks(content) {
   const error = dialog.querySelector('[data-plugins-add-error]');
   const install = dialog.querySelector('[data-plugins-add-install]');
   let approvedLink = null;
-  content.querySelector('[data-plugins-add]').onclick = () => { dialog.hidden = false; };
-  dialog.querySelector('[data-plugins-add-close]').onclick = () => { dialog.hidden = true; };
-  input.oninput = () => { approvedLink = null; install.disabled = true; preview.hidden = true; };
-  dialog.querySelector('[data-plugins-add-resolve]').onclick = async () => {
+  const trigger = content.querySelector('[data-plugins-add]');
+  const close = dialog.querySelector('[data-plugins-add-close]');
+  const resolve = dialog.querySelector('[data-plugins-add-resolve]');
+  const status = dialog.querySelector('[data-plugins-add-status]');
+  let busy = false;
+  const setBusy = (value, message = '') => {
+    busy = value; input.disabled = value; resolve.disabled = value; close.disabled = value;
+    status.textContent = message; status.hidden = !message;
+    dialog.setAttribute('aria-busy', String(value));
+  };
+  const dismiss = () => { if (!busy) { dialog.hidden = true; content.appendChild(dialog); trigger.focus(); } };
+  trigger.onclick = () => { document.body.appendChild(dialog); dialog.hidden = false; input.focus(); };
+  close.onclick = dismiss;
+  dialog.onkeydown = event => {
+    if (event.key === 'Escape') { event.preventDefault(); dismiss(); }
+    if (event.key === 'Tab') {
+      const controls = [...dialog.querySelectorAll('input:not(:disabled), button:not(:disabled)')];
+      if (!controls.length) return;
+      if (event.shiftKey && document.activeElement === controls[0]) { event.preventDefault(); controls[controls.length - 1].focus(); }
+      else if (!event.shiftKey && document.activeElement === controls[controls.length - 1]) { event.preventDefault(); controls[0].focus(); }
+    }
+  };
+  input.oninput = () => { approvedLink = null; install.disabled = true; preview.hidden = true; error.hidden = true; status.hidden = true; };
+  resolve.onclick = async () => {
     const link = input.value.trim(); approvedLink = null; install.disabled = true; preview.hidden = true; error.hidden = true;
+    if (!link) { error.textContent = t('plugins.addRequired'); error.hidden = false; input.focus(); return; }
+    setBusy(true, t('plugins.addResolving'));
     try {
       const data = await previewInstallLink(link);
       if (input.value.trim() !== link) return;
       fillInstallPreview(preview, data); preview.hidden = false; approvedLink = link; install.disabled = false;
     } catch (e) { error.textContent = e.message; error.hidden = false; }
+    finally { setBusy(false); }
   };
   install.onclick = async () => {
-    if (!approvedLink || input.value.trim() !== approvedLink) return;
-    install.disabled = true;
-    try { await postInstallLink(approvedLink); dialog.hidden = true; renderPlugins(); }
+    if (!approvedLink || input.value.trim() !== approvedLink || busy) return;
+    install.disabled = true; error.hidden = true; setBusy(true, t('plugins.addInstalling'));
+    try { await postInstallLink(approvedLink); dialog.hidden = true; content.appendChild(dialog); window.__showToast?.(t('plugins.addSuccess')); renderPlugins(); }
     catch (e) { error.textContent = e.message; error.hidden = false; install.disabled = false; }
+    finally { setBusy(false); }
   };
 }
 window.addEventListener('focus', async () => {

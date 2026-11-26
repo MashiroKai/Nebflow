@@ -4008,7 +4008,7 @@ body.mobile-layer #secrets-overlay,
 body.mobile-layer .wsp-overlay,
 body.mobile-layer #modal-overlay:not(.takeover-live),
 body.mobile-layer #rules-overlay,
-body.mobile-layer .cfg-modal-overlay,
+body.mobile-layer .cfg-modal-overlay:not(.plugins-add-overlay),
 body.mobile-layer .flow-agent-overlay.fullscreen {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip);
@@ -4086,7 +4086,7 @@ body.mobile-layer #modal-box,
 body.mobile-layer #delete-box,
 body.mobile-layer #conflict-box,
 body.mobile-layer #rules-modal,
-body.mobile-layer .cfg-modal-overlay .cfg-modal,
+body.mobile-layer .cfg-modal-overlay:not(.plugins-add-overlay) .cfg-modal,
 body.mobile-layer #model-panel-overlay .model-panel,
 body.mobile-layer #dropbox-overlay .dropbox-modal {
   width: 100% !important;
