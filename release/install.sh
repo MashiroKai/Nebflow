@@ -205,7 +205,6 @@ INSTALL_DIR="${INSTALL_DIR:-${STAND_BASE}/bin}"
 # from src/main/resources/web/brand/stand/illustrator/svg/ by
 # scripts/render-install-banner.py (1-bit coverage, RLE cells:
 # '.' empty | 'u' ▀ top | 'n' ▄ bottom | '#' █ full; rows joined ';').
-BANNER_ACCENT="7;193;96"
 BANNER_ART="15.5n52.;9.3n5#2u53.;5.2n4#3u11.7n2.8n3.2n5.1n6.2n1.8n2.;2.1n5#1u15.2#5u2.3u2#3u2.1n3#1n4.3#1n3.2#1.2#5u2#1.;2.5#3.3u4#2n5.6u2#1n3.2#4.2#1u2.2#1n2.2#2u1#2n2#1.2#5.2#1.;3.7u3.1n5#4.2n7#1u3.2#2.1n1#1u5.1u1#1n1.2#3.1u3#1.8#1u1.;9.2n5#2u54.;3.2n6#3u58.;2.5u65."
 BANNER_INK_DARK="255;255;255"    # white-ink kit variant (dark terminals)
 BANNER_INK_LIGHT="0;0;0"      # black-ink kit variant (light terminals)
@@ -243,10 +242,6 @@ ui_detect() {
             fi
             ;;
     esac
-    # Safety contracts outrank preview overrides.
-    if ! [ -t 1 ] || [ -n "${NO_COLOR:-}" ] || [ -n "${CI:-}" ] || [ "${TERM:-dumb}" = dumb ]; then
-        _ui_level=0
-    fi
     case "${NEBFLOW_BANNER_THEME:-}" in
         dark|light) _ui_theme="${NEBFLOW_BANNER_THEME}" ;;
         *)
@@ -271,9 +266,6 @@ ui_detect() {
 
 _banner_image_mode() {  # -> _b_img="off"|"osc"|"sixel"; fail-closed
     _b_img="off"
-    if [ -n "${NO_COLOR:-}" ] || [ -n "${CI:-}" ] || [ "${TERM:-dumb}" = dumb ] || ! [ -t 1 ]; then
-        return
-    fi
     case "${NEBFLOW_BANNER_IMAGE:-auto}" in
         off|0|no) return ;;
         osc|iterm) _b_img="osc"; return ;;   # forced: testing overrides guards
@@ -390,24 +382,13 @@ _banner_row() {  # <rle-row> -> stdout: one visible banner row
     printf '%s' "$_b_out"
 }
 
-_banner_accent() {
-    _b_dot='*'
-    if [ "$_ui_utf8" = 1 ] && [ "$_ui_level" -gt 0 ]; then _b_dot=$(printf '\342\227\217'); fi
-    case "$_ui_level" in
-        3) printf '  \033[38;2;%sm%s\033[0m\n' "$BANNER_ACCENT" "$_b_dot" ;;
-        2) printf '  \033[38;5;35m%s\033[0m\n' "$_b_dot" ;;
-        1) printf '  \033[32m%s\033[0m\n' "$_b_dot" ;;
-        *) printf '  *\n' ;;
-    esac
-}
-
 print_banner() {
     ui_detect
     # The half-block glyphs are UTF-8 (U+2580/U+2584/U+2588): without a UTF-8
     # locale the banner degrades to mono, the same rule the progress bar's
     # eighth-blocks follow. (A NEBFLOW_UI_LEVEL override re-enables color
     # explicitly - preview/testing wins over the locale heuristic.)
-    if [ "$_ui_utf8" != 1 ]; then
+    if [ "$_ui_utf8" != 1 ] && [ -z "${NEBFLOW_UI_LEVEL:-}" ]; then
         _ui_level=0
     fi
     _banner_image_mode
@@ -416,8 +397,6 @@ print_banner() {
         # Image path: the REAL logo raster replaces the block art. The
         # version line still sits under the mark, subordinate typography.
         _banner_emit_image
-        printf '\n'
-        _banner_accent
         if [ "$_ui_level" -ge 1 ]; then
             printf '  \033[2m%s installer (%s)\033[0m\n' "${VERSION:-dev}" "${CHANNEL:-stable}"
         else
@@ -440,7 +419,6 @@ print_banner() {
             printf '  %s\n' "$(_banner_row "$_b_row")"
         fi
     done
-    _banner_accent
     # Version line sits under the art, dim, left-aligned to the lockup edge -
     # typography stays subordinate to the official mark (batch mandate).
     printf '  %s%s installer (%s)%s\n' "$_b_dim" "${VERSION:-dev}" "${CHANNEL:-stable}" "$_b_rst"

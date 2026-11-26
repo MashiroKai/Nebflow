@@ -1,7 +1,15 @@
 ﻿$ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
-# Preserve the user's console code page; the banner detects its capabilities.
+# Output-channel hygiene (batch 3): child-process output must not double-garble
+# on non-UTF8 consoles. Force UTF-8 output encoding up front; the original
+# codepage is kept for diagnostics (the batch-4 banner itself is pure ASCII
+# and never depends on the console codepage).
+$script:OriginalOutputCP = try { [Console]::OutputEncoding.CodePage } catch { 0 }
+try {
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    $OutputEncoding = [System.Text.Encoding]::UTF8
+} catch {}
 
 # Nebflow Windows installer - script v2
 # ---------------------------------------------------------------
@@ -338,7 +346,6 @@ if ($args -contains "-Global") { $Region = "global" }
 # block glyphs themselves - Write-Banner emits them via [char]; the
 # image payloads are base64/printable-ASCII, the OSC/DCS escape bytes
 # are produced at runtime via [char]27.
-$BannerAccent = "7;193;96"
 $BannerArt = "15.5n52.;9.3n5#2u53.;5.2n4#3u11.7n2.8n3.2n5.1n6.2n1.8n2.;2.1n5#1u15.2#5u2.3u2#3u2.1n3#1n4.3#1n3.2#1.2#5u2#1.;2.5#3.3u4#2n5.6u2#1n3.2#4.2#1u2.2#1n2.2#2u1#2n2#1.2#5.2#1.;3.7u3.1n5#4.2n7#1u3.2#2.1n1#1u5.1u1#1n1.2#3.1u3#1.8#1u1.;9.2n5#2u54.;3.2n6#3u58.;2.5u65."
 $BannerInkDark = "255;255;255"    # white-ink kit variant (dark terminals)
 $BannerInkLight = "0;0;0"      # black-ink kit variant (light terminals)
@@ -358,13 +365,9 @@ if ($env:NEBFLOW_BANNER_THEME -eq "light" -or $env:NEBFLOW_BANNER_THEME -eq "dar
     if ([int]$Matches[1] -ge 7) { $BannerTheme = "light" }
 }
 $BannerLevel = 0
-$BannerUnicode = $false
-try { $BannerUnicode = [Console]::OutputEncoding.CodePage -eq 65001 -and [bool]$env:WT_SESSION } catch {}
-if (-not ($env:NO_COLOR -or $env:CI -or $env:TERM -eq 'dumb' -or [Console]::IsOutputRedirected) -and $env:WT_SESSION) {
+if (-not ($env:NO_COLOR -or $env:CI -or [Console]::IsOutputRedirected)) {
     if ($env:NEBFLOW_UI_LEVEL -match "^[0-3]$") { $BannerLevel = [int]$env:NEBFLOW_UI_LEVEL }
-    elseif ($env:COLORTERM -in @('truecolor', '24bit')) { $BannerLevel = 3 }
-    elseif ($env:TERM -like '*256color*') { $BannerLevel = 2 }
-    else { $BannerLevel = 1 }
+    elseif ($PSVersionTable.PSVersion.Major -ge 7 -or $env:WT_SESSION) { $BannerLevel = 3 } else { $BannerLevel = 1 }
 }
 $BannerEsc = "$([char]27)"
 
@@ -373,7 +376,6 @@ function Resolve-BannerImageProto {
     # "osc" -> OSC 1337 inline PNG; "sixel" -> sixel raster. Fail-closed:
     # anything unrecognized yields the art path, so old conhost NEVER sees
     # escape bytes it cannot render.
-    if ($env:NO_COLOR -or $env:CI -or $env:TERM -eq 'dumb' -or [Console]::IsOutputRedirected -or -not $env:WT_SESSION) { return $null }
     $forced = "$env:NEBFLOW_BANNER_IMAGE"
     if ($forced -in @("off", "0", "no")) { return $null }
     if ($forced -in @("osc", "iterm")) { return "osc" }    # testing: bypasses guards
@@ -390,19 +392,6 @@ function Resolve-BannerImageProto {
     }
     if (-not [string]::IsNullOrEmpty($env:WT_SESSION)) { return "sixel" }
     return $null
-}
-
-function Write-BannerAccent {
-    $dot = '*'
-    if ($BannerUnicode -and $BannerLevel -gt 0) { $dot = [string][char]0x25cf }
-    $green = switch ($BannerLevel) {
-        3 { "$BannerEsc[38;2;${BannerAccent}m" }
-        2 { "$BannerEsc[38;5;35m" }
-        1 { "$BannerEsc[32m" }
-        default { '' }
-    }
-    $reset = if ($green) { "$BannerEsc[0m" } else { '' }
-    Write-Host "  $green$dot$reset"
 }
 
 function Write-Banner {
@@ -433,8 +422,6 @@ function Write-Banner {
             # ~8x16 cell), ST.
             Write-Host -NoNewline ("$BannerEsc" + "P0;1;0q" + $sixel + $BannerEsc + "\")
         }
-        Write-Host ''
-        Write-BannerAccent
         # Version line still sits under the mark - subordinate typography.
         $vline = "$Version installer ($Channel)"
         if ($BannerLevel -ge 1) { Write-Host "  $BannerEsc[2m$vline$BannerEsc[0m" }
@@ -452,7 +439,6 @@ function Write-Banner {
         $idx = 16; if ($BannerTheme -eq "dark") { $idx = 231 }
         $fgPrefix = "$BannerEsc[38;5;${idx}m"; $dim = "$BannerEsc[2m"
     } elseif ($BannerLevel -eq 1) {
-        $fgPrefix = if ($BannerTheme -eq 'dark') { "$BannerEsc[97m" } else { "$BannerEsc[30m" }
         $dim = "$BannerEsc[2m"
     }
     $gTop = [string][char]0x2580     # upper half block
@@ -466,16 +452,21 @@ function Write-Banner {
         foreach ($tok in [regex]::Matches($row, "(\d+)([.un#])")) {
             $cell = $tok.Groups[2].Value
             $ch = " "
-            if ($cell -ne '.' -and -not $BannerUnicode) { $ch = '#' }
-            elseif ($cell -eq "u") { $ch = $gTop }
+            if ($cell -eq "u") { $ch = $gTop }
             elseif ($cell -eq "n") { $ch = $gBot }
             elseif ($cell -eq "#") { $ch = $gFull }
             [void]$line.Append(([string]$ch) * [int]$tok.Groups[1].Value)
         }
         if ($BannerLevel -ge 1) { [void]$line.Append($rst) }
-        Write-Host $line.ToString()
+        if ($BannerLevel -eq 1) {
+            # conhost palette: ConsoleColor.White is the brightest white slot
+            $fg = [ConsoleColor]::Black
+            if ($BannerTheme -eq "dark") { $fg = [ConsoleColor]::White }
+            Write-Host $line.ToString() -ForegroundColor $fg
+        } else {
+            Write-Host $line.ToString()
+        }
     }
-    Write-BannerAccent
     # Version line under the art, dim, left-aligned to the lockup edge -
     # typography stays subordinate to the official mark (batch mandate).
     $vline = "$Version installer ($Channel)"

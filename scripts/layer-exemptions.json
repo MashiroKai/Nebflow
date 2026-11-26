@@ -138,6 +138,16 @@
       "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 6 nebflow.core reference(s) (git show 4529e84e0:src/main/scala/nebflow/shared/paths.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 6 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
     },
     {
+      "from": "src/main/scala/nebflow/core/hotrestart/HealthProbe.scala",
+      "to": "neblink",
+      "reason": "2026-11-26 清账批裁定（作者令：红在 base 上就得清，但只具名登记，不改判据、不并层）：本条边由 98202475a「拨号 URL 统一走 host 归一化（IPv6 加方括号）」引入——HealthProbe.scala:155 改用 nebflow.neblink.core.EndpointPreference.urlHost 处理 host，不再自行拼接。endpoint URL 归一化的单一实现在 neblink.core，被 core/tools（P2pReachability）与 core/hotrestart（本文）复用，属既有分层意图：core 依赖的是纯字符串归一化函数，不引入网关/网络生命周期。证据：prebase（03e57361f）该闸 28/28 豁免 0 未豁免，现树新增这 2 条未豁免反向边即本条与 P2pReachability。"
+    },
+    {
+      "from": "src/main/scala/nebflow/core/tools/P2pReachability.scala",
+      "to": "neblink",
+      "reason": "2026-11-26 清账批裁定（作者令：红在 base 上就得清，但只具名登记，不改判据、不并层）：本条边由 98202475a「拨号 URL 统一走 host 归一化（IPv6 加方括号）」引入——P2pReachability.scala:162 改用 nebflow.neblink.core.EndpointPreference.url 生成探测 URL，与 core/hotrestart/HealthProbe 同源。endpoint URL 归一化的单一实现在 neblink.core；core/tools 复用该纯函数属既有分层意图（同 DeviceDelegate / DirectRoute 两条已登记先例）。证据：prebase（03e57361f）该闸 28/28 豁免 0 未豁免。"
+    },
+    {
       "from": "src/main/scala/nebflow/social/FeishuOutboundAdapter.scala",
       "to": "gateway",
       "reason": "A-line status quo: the file does not exist on the B side; A tip 037a8549 (socoutbound batch, design card 20260930_203506_socoutbound-design) added it and deliberately delegates the file-extension endpoint authority to the single table NfFilePolicy.NfFileAllowedExt instead of re-declaring one — an explicit single-source author decision documented in the class header. Merged copy byte-identical to A; not merge-introduced coupling."

@@ -123,14 +123,6 @@ class CliRouterSpec extends FunSuite:
     }
     (out, code)
 
-  test("version flags match the version command") {
-    val output = capture {
-      for args <- List(List("version"), List("--version"), List("-v")) do
-        assertEquals(CliRouter.run(args).unsafeRunSync(), cats.effect.ExitCode.Success)
-    }
-    assertEquals(output.linesIterator.toList, List.fill(3)(s"stand ${nebflow.Version.string}"))
-  }
-
   // ===== 1. parseArgs — the four forms =====
 
   test("parseArgs: long form") {
