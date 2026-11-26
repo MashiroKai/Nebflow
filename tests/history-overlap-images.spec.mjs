@@ -15,7 +15,7 @@ const browser=await loadPlaywright().mod.chromium.launch({headless:true});
 const session=await createSession(browser,{width:390,height:844,apiStubs:{'/api/nf-authcheck':{status:204}}});
 const {page,frame}=session;
 try {
-  await page.addInitScript(()=>{const Native=ResizeObserver;window.__ro=[];window.ResizeObserver=class extends Native{constructor(cb){super(entries=>{const c=document.querySelector('#chat'),a=window.__overlap;const snap=()=>{let y=0;if(a?.row)for(let n=a.row;n;n=n.offsetParent)y+=n.offsetTop;return {scroll:c?.scrollTop,anchor:a?.row?y-c.scrollTop:null}};const before=snap(),sizes=entries.map(e=>({className:e.target.className,height:e.target.getBoundingClientRect().height}));cb(entries);window.__ro.push({t:performance.now(),sizes,before,after:snap()})})}}});
+  await page.addInitScript(()=>{const Native=ResizeObserver;window.__ro=[];window.ResizeObserver=class extends Native{constructor(cb){super(entries=>{const c=document.querySelector('#chat'),a=window.__overlap;const snap=()=>{let y=0;if(a?.row)for(let n=a.row;n;n=n.offsetParent)y+=n.offsetTop;return {scroll:c?.scrollTop,anchor:a?.row?y-c.scrollTop:null}};const before=snap(),sizes=entries.map(e=>({className:e.target.className,height:e.target.getBoundingClientRect().height}));cb(entries);window.__ro.push({t:performance.now(),phase:a?.phase,sizes,before,after:snap()})})}}});
   await page.route('**/api/nf-file?*',r=>r.continue());
   await page.goto(`http://127.0.0.1:${server.address().port}/`,{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.__wsMock);await page.evaluate(()=>{window.__wsMock.readyState=1;window.__wsMock.onopen()});
@@ -46,9 +46,11 @@ try {
   // a diagnostic, but judge geometry after synchronous product RO callbacks and
   // again at the next rAF. No screenshot or paint is inferred from either sample.
   await page.evaluate(()=>{const c=document.querySelector('#chat'),x=window.__overlap;window.__scrollEvents=[];c.addEventListener('scroll',()=>window.__scrollEvents.push({t:performance.now(),scroll:c.scrollTop}));const layout=()=>{let y=0;for(let n=x.row;n;n=n.offsetParent)y+=n.offsetTop;return y-c.scrollTop-x.base};x.post=[];x.next=[];x.testRO=new ResizeObserver(()=>{x.post.push(layout());requestAnimationFrame(()=>x.next.push(layout()))});for(const p of c.querySelectorAll('.history-page'))x.testRO.observe(p)});
+  await page.evaluate(()=>{window.__overlap.growth=[];window.__overlap.phase=1});
   held.get('overlap-1.svg')();
   await page.waitForFunction(()=>document.querySelector('img[src*="overlap-1.svg"]')?.naturalWidth>0,null,{timeout:10000});
   await page.waitForFunction(()=>window.__overlap.next.length>=1,null,{timeout:10000});
+  await page.evaluate(()=>{window.__overlap.phase=2});
   held.get('overlap-2.svg')();
   await page.waitForFunction(()=>document.querySelector('img[src*="overlap-2.svg"]')?.naturalWidth>0,null,{timeout:10000});
   await page.waitForFunction(()=>window.__overlap.next.length>=2,null,{timeout:10000});
@@ -57,6 +59,10 @@ try {
   const ys=scan(frames.slice(releaseFrame));
   console.log('overlap:',JSON.stringify({...result,requests,screencastRows:ys}));
   assert.ok(ys.length>=2&&ys.every(v=>v!==null),'marker must appear on every screencast frame');assert.ok(Math.max(...ys)-Math.min(...ys)<=1,'painted marker drift');
+  const growth=result.observer.filter(e=>e.phase&&e.sizes.length===1&&Math.abs(e.before.anchor-e.after.anchor)>200);
+  console.log('growth callbacks:',JSON.stringify(growth));
+  assert.deepEqual(growth.map(e=>e.phase),[1,2]);
+  for(const e of growth){assert.ok(Math.abs(e.before.anchor+146-220)<=2,'pre-callback displacement matches growth');assert.ok(Math.abs(e.after.anchor+146)<=1,'post-callback anchor restored');}
   assert.equal(requests,2);assert.ok(result.post.length>=2&&result.post.every(v=>Math.abs(v)<=1),'post-observer anchor drift');assert.ok(result.visible,'anchor must remain visible');
   console.log('PASS overlap two slow image pages');
 } finally {for(const [id,release] of held)if(!events.some(e=>e.id===id&&e.event==='release'))release();console.log('server events:',JSON.stringify(events));await session.close();await browser.close();await new Promise(r=>server.close(r));}
