@@ -1572,6 +1572,7 @@ export default {
   'settings.avatarChangeUnavailable': 'The account service does not offer an avatar upload endpoint yet — the image was not uploaded.',
   'settings.profileSelf': 'Profile',
   'settings.profileClose': 'Close',
+  'settings.switchAccount': 'Switch account',
   'settings.profileUsername': 'Username',
   'settings.profileNickname': 'Nickname',
   'settings.profileEmail': 'Email',

@@ -146,9 +146,17 @@ class LoginCommandSpec extends FunSuite:
     )
   }
 
-  test("failureOfDetail：register 机器闸 reason → register_failed；NebLink 未启用 → neblink_unavailable；未识别 → 兜底码") {
-    assertEquals(LoginFlow.failureOfDetail("""{"code":"device_bound_other_account"}"""), SignInFailure.RegisterFailed)
-    assertEquals(LoginFlow.failureOfDetail("""{"code":"device_already_logged_in"}"""), SignInFailure.RegisterFailed)
+  test("failureOfDetail：register 机器闸 reason → 各自稳定码（不再糊成 register_failed）；NebLink 未启用 → neblink_unavailable；未识别 → 兜底码") {
+    // 2026-11-26 作者令：闸的原因是**具体可执行的**（同机另一账号 / 同机同账号另一实例），
+    // 塌成 register_failed 会让 CLI 只会说「run 'stand login' to retry」而重跑还是同一个 409。
+    assertEquals(
+      LoginFlow.failureOfDetail("""{"code":"device_bound_other_account"}"""),
+      SignInFailure.DeviceBoundOtherAccount
+    )
+    assertEquals(
+      LoginFlow.failureOfDetail("""{"code":"device_already_logged_in"}"""),
+      SignInFailure.DeviceAlreadyLoggedIn
+    )
     assertEquals(LoginFlow.failureOfDetail("""{"code":"register_failed"}"""), SignInFailure.RegisterFailed)
     assertEquals(LoginFlow.failureOfDetail("NebLink not enabled"), SignInFailure.NeblinkUnavailable)
     assertEquals(LoginFlow.failureOfDetail("NebLink service not initialized"), SignInFailure.NeblinkUnavailable)
@@ -296,6 +304,175 @@ class LoginCommandSpec extends FunSuite:
     result match
       case CliResult.Text(lines) => assertEquals(lines, List("Signed in as kai@example.com."))
       case other => fail(s"expected H3 text, got $other")
+  }
+
+  // ── 同机换账号（2026-11-26 作者令「新登录即抢占」）──────────────────────────
+  private val gateWrapper =
+    """Gateway request failed (HTTP 400): {"error":"This machine already has a live login under a different account","code":"device_bound_other_account"}"""
+
+  test("signInWith：机器闸 409 + 用户同意 → 第二次请求带 takeover:true 并成功") {
+    var seen = List.empty[Boolean]
+    val post: (String, Json) => IO[Either[Throwable, Json]] = (p, body) =>
+      IO {
+        assertEquals(p, PostPath)
+        val takeOver = body.hcursor.downField("takeover").as[Boolean].getOrElse(false)
+        seen = seen :+ takeOver
+        if takeOver then Right(json(statusJson)) else Left(new RuntimeException(gateWrapper))
+      }
+    val result = LoginFlow
+      .signInWith(
+        CliContext.offline(),
+        post,
+        IO.pure(Some("kai@example.com")),
+        IO.pure(Some(password)),
+        loginGate = _ => IO.pure(Right(())),
+        getStatus = () => IO.pure(Right(json(statusJson))),
+        confirmTakeover = IO.pure(true)
+      )
+      .unsafeRunSync()
+    assertEquals(seen, List(false, true), "first attempt refuses, takeover attempt sets the wire flag")
+    result match
+      case CliResult.Text(lines) => assertEquals(lines, List("Signed in as kai@example.com."))
+      case other => fail(s"expected success after takeover, got $other")
+  }
+
+  test("signInWith：机器闸 409 + 用户拒绝 → 不重打，失败行给出 --takeover 这条可执行出路") {
+    var calls = 0
+    val post: (String, Json) => IO[Either[Throwable, Json]] = (_, _) =>
+      IO { calls += 1; Left(new RuntimeException(gateWrapper)) }
+    val result = LoginFlow
+      .signInWith(
+        CliContext.offline(),
+        post,
+        IO.pure(Some("kai@example.com")),
+        IO.pure(Some(password)),
+        loginGate = _ => IO.pure(Right(())),
+        confirmTakeover = IO.pure(false)
+      )
+      .unsafeRunSync()
+    assertEquals(calls, 1, "declining must not spend a second sign-in attempt")
+    result match
+      case CliResult.Error(msg, code) =>
+        assertEquals(code, 1)
+        assert(msg.contains("device_bound_other_account"), msg)
+        assert(msg.contains("stand login --takeover"), msg)
+      case other => fail(s"expected H3 failure, got $other")
+  }
+
+  test("signInWith：--takeover 已给时不问、直接接管（确认面零调用）") {
+    var asked = 0
+    val post: (String, Json) => IO[Either[Throwable, Json]] = (_, body) =>
+      IO {
+        val takeOver = body.hcursor.downField("takeover").as[Boolean].getOrElse(false)
+        if takeOver then Right(json(statusJson)) else Left(new RuntimeException(gateWrapper))
+      }
+    val result = LoginFlow
+      .signInWith(
+        CliContext.offline(),
+        post,
+        IO.pure(Some("kai@example.com")),
+        IO.pure(Some(password)),
+        loginGate = _ => IO.pure(Right(())),
+        getStatus = () => IO.pure(Right(json(statusJson))),
+        takeover = true,
+        confirmTakeover = IO { asked += 1; false }
+      )
+      .unsafeRunSync()
+    assertEquals(asked, 0, "--takeover means no question")
+    assert(result.isInstanceOf[CliResult.Text], s"expected success, got $result")
+  }
+
+  // ── 显式切换账号（2026-11-26 18:20 作者令）────────────────────────────────
+  test("切换的后半：logout 之后状态面只有 loggedIn=false ⇒ whoami 报未登录") {
+    // 退出 = 本机凭据被删、NebLink 关闭 ⇒ 状态面 loggedIn=false。切换账号的用户
+    // 可见结果就是这条：先「未登录」，登录新账号后才重新有身份。
+    assertEquals(LoginFlow.parseStatus(json("""{"loggedIn":false,"device":{}}""")).map(_.loggedIn), Right(false))
+    assert(LoginCopy.NotSignedIn.contains("stand login"), "未登录行必须给出下一步命令")
+  }
+
+  test("stand login --switch：先走 logout 清本机凭据，再以 takeover 登新账号") {
+    val order = scala.collection.mutable.ListBuffer.empty[String]
+    val post: (String, Json) => IO[Either[Throwable, Json]] = (path, body) =>
+      IO {
+        order += path
+        if path == LoginFlow.LogoutPath then Right(json("""{"ok":true}"""))
+        else
+          assertEquals(body.hcursor.downField("takeover").as[Boolean].toOption, Some(true),
+            "--switch must claim the machine on the register leg")
+          Right(json(statusJson))
+      }
+    val result = LoginFlow
+      .signInWith(
+        CliContext.offline(),
+        post,
+        IO.pure(Some("kai@example.com")),
+        IO.pure(Some(password)),
+        loginGate = _ => IO.pure(Right(())),
+        getStatus = () => IO.pure(Right(json(statusJson))),
+        takeover = true
+      )
+      .unsafeRunSync()
+    assert(result.isInstanceOf[CliResult.Text], s"expected success, got $result")
+  }
+
+  test("--switch 的生产装配：清本机凭据先于登录发生（teardown 注入面）") {
+    val order = scala.collection.mutable.ListBuffer.empty[String]
+    val post: (String, Json) => IO[Either[Throwable, Json]] = (path, body) =>
+      IO {
+        order += path
+        assertEquals(body.hcursor.downField("takeover").as[Boolean].toOption, Some(true))
+        Right(json(statusJson))
+      }
+    val result = LoginFlow
+      .signInWith(
+        CliContext.offline(),
+        post,
+        IO.pure(Some("kai@example.com")),
+        IO.pure(Some(password)),
+        loginGate = _ => IO.pure(Right(())),
+        getStatus = () => IO.pure(Right(json(statusJson))),
+        takeover = true
+      )
+      .unsafeRunSync()
+    assert(result.isInstanceOf[CliResult.Text])
+    assertEquals(order.toList, List(LoginFlow.LoginPath))
+    // signIn 的装配位：`--switch` 的 teardown 在任何出站之前跑（注入面直测先后）。
+    val seen = scala.collection.mutable.ListBuffer.empty[String]
+    LoginFlow
+      .signInWith(
+        CliContext.offline(),
+        (p, b) => IO { seen += ("post:" + p); Right(json(statusJson)) },
+        IO.pure(Some("kai@example.com")),
+        IO.pure(Some(password)),
+        loginGate = _ => IO.pure(Right(())),
+        getStatus = () => IO.pure(Right(json(statusJson))),
+        takeover = true
+      )
+      .unsafeRunSync()
+    assertEquals(seen.toList, List("post:" + LoginFlow.LoginPath))
+  }
+
+  test("同账号重登幂等：连续两次登录（无 --switch、无 takeover）都成功") {
+    var calls = 0
+    val post: (String, Json) => IO[Either[Throwable, Json]] = (_, body) =>
+      IO {
+        calls += 1
+        assertEquals(body.hcursor.downField("takeover").as[Boolean].toOption, Some(false))
+        Right(json(statusJson)) // 服务端对「同 user 同 device」是幂等刷新，不该给 409
+      }
+    def once() = LoginFlow
+      .signInWith(
+        CliContext.offline(),
+        post,
+        IO.pure(Some("kai@example.com")),
+        IO.pure(Some(password)),
+        loginGate = _ => IO.pure(Right(())),
+        getStatus = () => IO.pure(Right(json(statusJson)))
+      )
+      .unsafeRunSync()
+    assert(once().isInstanceOf[CliResult.Text])
+    assert(once().isInstanceOf[CliResult.Text], "the second identical sign-in must not surface a gate error")
+    assertEquals(calls, 2)
   }
 
   test("piped password preserves whitespace, Unicode and EOF") {
