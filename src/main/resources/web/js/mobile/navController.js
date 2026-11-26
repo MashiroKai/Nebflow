@@ -301,6 +301,15 @@ function buildSection(def) {
     back.innerHTML = '<i data-lucide="chevron-left"></i>';
     back.addEventListener('click', () => backOut());
     head.append(back);
+    const workbenchDetails = new Set([...HUB_ROWS.map((row) => row.page), 'me', ...SETTINGS_SUB.map((item) => item.id)]);
+    if (workbenchDetails.has(def.id)) {
+      const capsule = document.createElement('div');
+      capsule.className = 'mobile-panel-capsule nf-glass';
+      capsule.textContent = tt(def.zh, def.en);
+      const actions = document.createElement('div');
+      actions.className = 'mobile-panel-actions';
+      head.append(capsule, actions);
+    }
     if (typeof lucide !== 'undefined') createIconsIn(head);
     // 大标题退役（ui-unify-panels B 批 2026-11-17 作者令「一级与次级面板都不渲染
     // 大标题」）：页壳不再建页名节点 .mobile-page-title（原两态 = 静止流内大标题

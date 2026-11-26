@@ -909,6 +909,31 @@ body.mobile-layer .mobile-page-nohead {
    透传悬浮批（ui-unification-20261103-mobile-canvas-topbar）：零底带几何收编
    .ds-chrome-band（navController.js 挂类；与 #mobile-fab-layer / .mf-cv-toolbar
    同一族，design-system.css 单源）—— 本块只留差档（零高 / z 20）。 */
+body.mobile-layer .mobile-panel-capsule {
+  position: absolute;
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  height: var(--band-d, 48px);
+  max-width: calc(100% - 160px);
+  padding: 0 var(--ds-space-4);
+  border-radius: var(--ds-radius-pill);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+body.mobile-layer .mobile-panel-actions {
+  position: absolute;
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
+  right: var(--mchrome-top, 16px);
+  width: var(--band-d, 48px);
+  height: var(--band-d, 48px);
+  pointer-events: none;
+}
 body.mobile-layer .mobile-page-header {
   height: 0;
   z-index: 20;
