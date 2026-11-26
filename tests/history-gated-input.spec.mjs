@@ -7,7 +7,7 @@ const server=createServer((req,res)=>{if(!req.url.startsWith('/api/nf-file?')){r
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const browser=await loadPlaywright().mod.chromium.launch({headless:true});
 try {
- for(const mode of ['external','wheel','touchmove','pointerdown','PageUp','ArrowUp']){
+ for(const mode of (process.env.HISTORY_INPUT_MODE ? [process.env.HISTORY_INPUT_MODE] : ['external','wheel','touchmove','pointerdown','PageUp','ArrowUp'])){
   requests=0;release=null;
   const s=await createSession(browser,{width:390,height:844,apiStubs:{'/api/nf-authcheck':{status:204}}}),p=s.page;
   try {
