@@ -4,7 +4,7 @@ import { join, extname, resolve } from 'node:path';
 
 const web = resolve(process.env.WEB_ROOT || 'src/main/resources/web');
 const out = process.env.OUT_JSON;
-if (!out) throw new Error('OUT_JSON is required');
+test.skip(!process.env.WEB_ROOT || !out, 'Parity fixture requires an explicit WEB_ROOT and OUT_JSON');
 const root = 'parity-root', sid = 'parity-agent';
 const mime = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml','.woff2':'font/woff2'};
 const history = [{type:'user',text:'请求'}, {type:'ai',thinking:'思考内容',text:''}, {type:'tool',label:'Read',content:'工具内容',input:{file_path:'/demo'}}, {type:'ai',text:'完成',terminal:true}];
@@ -37,6 +37,8 @@ test('process fold parity', async ({browser}) => {
     await observe('flow-tool','.flow-agent-chat:visible','.tool-card','.tool-card .body');
     await page.evaluate(async () => (await import('/js/flowAgentPopup.js')).closeStepPopup());
     await page.evaluate(async sid => (await import('/js/bgAgentPopup.js')).openStepPopup(sid+'-bg','Coder','任务'),sid);
+    await expect(page.locator('.flow-agent-chat:visible .thinking-label')).toContainText('思考过程');
+    await expect(page.locator('.flow-agent-chat:visible .tool-card').first()).toBeVisible({timeout:10000});
     await observe('background-thinking','.flow-agent-chat:visible','.thinking-label','.thinking-content');
     await observe('background-tool','.flow-agent-chat:visible','.tool-card','.tool-card .body');
     await page.close();
