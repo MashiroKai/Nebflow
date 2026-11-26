@@ -26,7 +26,7 @@ export function renderTakeoverCards(root) {
       fragment.append(button);
       last = pattern.lastIndex;
     }
-    if (last) { fragment.append(document.createTextNode(text.slice(last))); node.replaceWith(fragment); }
+    if (last) { fragment.append(document.createTextNode(text.slice(last))); node.parentNode.replaceChild(fragment, node); }
   }
 }
 
@@ -145,7 +145,7 @@ export function mountBrowserTakeover(pane, ticket, correlationId) {
   };
   bindImeGuard(textInput);
   textInput.addEventListener('input', event => {
-    if (isImeComposing(event, textInput) && event.inputType !== 'insertFromComposition') return;
+    if (isImeComposing(event, textInput) && /** @type {InputEvent} */ (event).inputType !== 'insertFromComposition') return;
     if (textInput.value) input({ type: 'insertText', text: textInput.value });
     textInput.value = '';
   });
