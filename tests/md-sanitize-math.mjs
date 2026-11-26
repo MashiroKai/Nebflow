@@ -40,4 +40,10 @@ try {
   });
   assert.deepEqual(security,{marker:false,position:'',handler:false,script:false,href:null});
   console.log('PASS fake marker and unsafe descendants');
+  const oldKey = await page.evaluate(async () => { const {renderMarkdownWithMath} = await import('/js/utils.js'); const d=document.createElement('div'); d.innerHTML=renderMarkdownWithMath('$x$'); return d.querySelector('[data-ktx]').getAttribute('data-ktx'); });
+  await page.reload();
+  const other = page;
+  const stale = await other.evaluate(async key => { const {renderMarkdownWithMath} = await import('/js/utils.js'); const d=document.createElement('div'); d.innerHTML=renderMarkdownWithMath(`<span data-ktx="${key}" style="position:fixed" onclick="alert(1)">x</span>`); const s=d.querySelector('span'); return {marker:s.hasAttribute('data-ktx'),position:s.style.position,handler:s.hasAttribute('onclick')}; }, oldKey);
+  assert.deepEqual(stale,{marker:false,position:'',handler:false});
+  console.log('PASS previous-page marker rejected');
 } finally { await browser.close(); }
