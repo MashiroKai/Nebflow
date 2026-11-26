@@ -22,10 +22,17 @@
 // 模块纪律：不 import navController（push 由 navController 注入，meFace 同款）；
 // 叶子面 = 无回边。
 
-/** 设置层级子页注册表（id = 路由名，稳定 spec 面）。 */
+/** 设置层级子页注册表（id = 路由名，稳定 spec 面）。
+ *
+ *  🔴 消息可见性内联批（2026-11-26 21:33 作者报「手机上怎么看不到消息可见性栏目
+ *  的配置 我在电脑端已经可以看到了」）：`settings-message-display` **整条退役**
+ *  ——该组只有两枚开关 + 两行说明（无表单、无输入态），层级子页对它是多余一跳，
+ *  且手机层整组折叠体被 `mobileLayer.css` 的 `display:none !important` 吞掉，
+ *  手机设置页只剩一枚「消息展示」下钻行 ⇒ 作者找不到那两个开关。现在改为
+ *  「与桌面同一套内联开关」（display 由 mobileLayer.css 内联批强制铺开，与桌面
+ *  共用同一份 `renderSettings()` / 同一套 storage 语义 / 同一批 i18n key）。
+ *  STT 高级 / 旧工具结果清理仍是真表单，维持层级子页（苹果层级导航不变）。 */
 export const SETTINGS_SUB = [
-  { id: 'settings-message-display', bodyId: 'message-display-body', toggleSel: '#message-display-entry',
-    zh: '消息展示', en: 'Message display' },
   { id: 'settings-stt', bodyId: 'stt-advance-body', toggleSel: '#stt-advance-toggle',
     zh: 'STT 高级设置', en: 'STT advanced settings' },
   { id: 'settings-ttl', bodyId: 'ttl-advance-body', toggleSel: '#ttl-advance-toggle',
