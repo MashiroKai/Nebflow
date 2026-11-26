@@ -203,6 +203,9 @@ static:
         fi
       fi
     - npm ci
+    - python3 -m venv .ci-python
+    - .ci-python/bin/python -m pip install PyYAML==6.0.2
+    - export PATH="$CI_PROJECT_DIR/.ci-python/bin:$PATH"
     - |
       set -euo pipefail
       if [[ "$CI_PIPELINE_SOURCE" == "merge_request_event" ]]; then

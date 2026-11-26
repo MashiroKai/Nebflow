@@ -48,6 +48,8 @@ jobs:
           cache: npm
       - name: Install locked tooling
         run: npm ci
+      - name: Install Python test dependency
+        run: python3 -m pip install PyYAML==6.0.2
       - name: Checkout-only static registry
         run: npm run check:static
       - name: Official OpenSpec validation
