@@ -34,7 +34,10 @@ try {
     const card = page.locator('.takeover-card');
     assert.equal(await card.count(), 1, `${label}: live card`);
     if (process.env.BU_NEGATIVE !== 'elements') assert.equal(await card.locator('.fc-name').count(), 1, 'Pop card structure');
-    assert(await card.locator('.fc-icon [data-lucide="globe"], .fc-icon svg.lucide-globe').count(), 'browser icon');
+    const globe = card.locator('.fc-icon svg');
+    assert.equal(await globe.count(), 1, 'browser SVG icon');
+    const globeBox = await globe.boundingBox();
+    assert(globeBox && globeBox.width > 0 && globeBox.height > 0, 'browser icon is visible');
     const icons = await page.evaluate(async () => { const {buildFileCard} = await import('/src/main/resources/web/js/popArtifacts.js'); return [document.querySelector('.takeover-card .fwd-btn').innerHTML, buildFileCard({name:'test.html',ext:'html'}).querySelector('.fwd-btn').innerHTML]; });
     assert.equal(icons[0], icons[1], 'same Pop forward button');
     const shots = process.env.BU_SHOTS;

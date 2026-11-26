@@ -29,11 +29,7 @@ export function renderTakeoverCards(root) {
       icon.classList.remove('html');
       icon.classList.add('code');
       card.querySelector('.fc-sub').textContent = '浏览器 · 打开浏览器接管';
-      icon.textContent = '';
-      const globe = document.createElement('i');
-      globe.dataset.lucide = 'globe';
-      icon.append(globe);
-      createIconsIn(icon);
+      icon.innerHTML = viewerControlIcon('globe');
       fragment.append(card);
       last = pattern.lastIndex;
     }
