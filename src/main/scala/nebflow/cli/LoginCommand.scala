@@ -33,20 +33,27 @@ object LoginCommand extends CliCommand:
   def name = "login"
   def description = LoginCopy.SignInDesc
   def subcommands = List(LoginRun)
-  def examples = List("stand login", "stand login --takeover")
+  def examples = List("stand login", "stand login --switch")
 
   private object LoginRun extends CliSubcommand:
     def name = "run"
     def description = LoginCopy.SignInDesc
 
-    // 同机换账号（2026-11-26 作者令「新登录即抢占」）：显式接管位。默认关 ⇒
-    // 命中机器指纹闸时先问一句，用户答 y 才带此位重试（绝不静默踢掉别的账号）。
+    // 同机换账号（2026-11-26 作者令 18:20「那我们不应该有切换账号这样的操作吗」）：
+    //   · `--switch`  = **显式的切换账号**：先清本机凭据（logout 链），再以 takeover
+    //     登录新账号 —— 命中「同机已有别的账号」时直接可用，不必先吃一次报错；
+    //   · `--takeover` = 低阶接管位（保留给「报错后按提示重试」那条兜底路径）。
     def params = List(
+      CliParam("switch", None, "Switch this machine to another account (clears the local sign-in first)", required = false),
       CliParam("takeover", None, "Take over this machine from the account signed in here", required = false)
     )
 
     def run(ctx: CliContext): IO[CliResult] =
-      LoginFlow.signIn(ctx, takeover = ctx.args.get("takeover").contains("true"))
+      LoginFlow.signIn(
+        ctx,
+        takeover = ctx.args.get("takeover").contains("true"),
+        switchAccount = ctx.args.get("switch").contains("true")
+      )
   end LoginRun
 
 end LoginCommand
@@ -388,18 +395,30 @@ private[cli] object LoginFlow:
    * `stand login`：无头密码登录（提示 → POST 既有网关面 → H3 成功/失败）。
    * 等待腿不存在了（没有轮询、没有设备码）——登录要么当场成、要么当场败。
    */
-  def signIn(ctx: CliContext, takeover: Boolean = false): IO[CliResult] =
+  def signIn(
+    ctx: CliContext,
+    takeover: Boolean = false,
+    switchAccount: Boolean = false,
+    teardownOverride: Option[IO[Unit]] = None
+  ): IO[CliResult] =
     ctx.client match
       case None => IO.pure(CliResult.Error(LoginCopy.GatewayRequired, 1))
       case Some(client) =>
-        signInWith(
-          ctx,
-          (p, b) => client.post(p, b).attempt,
-          readAccountInteractive,
-          readPasswordInteractive,
-          getStatus = () => client.get(StatusPath).attempt,
-          takeover = takeover
+        // `--switch` 的前半步：先走既有 logout 链清本机凭据（device.json / refresh token /
+        // NebLink 关闭），再登录 —— 切换 = 「清掉旧的」+「以 takeover 登新的」两件事，
+        // 少一步都会留下旧账号的残留。logout 本身幂等（无凭据也 200），失败只影响时机。
+        val teardown = teardownOverride.getOrElse(
+          if switchAccount then client.post(LogoutPath, Json.obj()).attempt.void else IO.unit
         )
+        teardown *>
+          signInWith(
+            ctx,
+            (p, b) => client.post(p, b).attempt,
+            readAccountInteractive,
+            readPasswordInteractive,
+            getStatus = () => client.get(StatusPath).attempt,
+            takeover = takeover || switchAccount
+          )
 
   /** 接管确认（生产输入腿）：stderr 提问 + stdin 行读；只有明确的 y/yes 算同意。 */
   val readTakeoverConfirmation: IO[Boolean] = IO {
