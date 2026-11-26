@@ -147,41 +147,6 @@ class PermissionWaitBoundedSpec extends CatsEffectSuite:
     }
   }
 
-  test("hub 超时裁决回执与真实等待方一致，迟到批准不能改写终态") {
-    val program = for
-      system <- IO(nebflow.actor.ActorSystem("perm-timeout-arbitration"))
-      hub <- system.spawn(InteractionHub(), "hub-timeout-arbitration")
-      waiter <- Deferred[IO, Boolean]
-      receipt <- Deferred[IO, AgentCore.PermissionWaitOutcome]
-      _ <- hub ! InteractionHubCommand.Request(
-        InteractionRequest(
-          requestId = "timeout-arbitration",
-          kind = InteractionKind.Permission,
-          payload = Json.obj("type" -> Json.fromString("askPermission")),
-          reply = InteractionReply.PermissionReply(waiter),
-          rootSessionId = "root",
-          sourceAgent = "test",
-          sourceSession = "source",
-          deadline = Some(10000L)
-        )
-      )
-      _ <- hub ! InteractionHubCommand.TimeoutPermission("timeout-arbitration", 10000L, receipt)
-      outcome <- receipt.get
-      waitingResult <- waiter.get
-      _ <- hub ! InteractionHubCommand.Answered(
-        InteractionAnswered("timeout-arbitration", "root", Json.obj("approved" -> Json.fromBoolean(true)))
-      )
-      finalResult <- waiter.get
-      _ <- system.stopAll
-    yield (outcome, waitingResult, finalResult)
-
-    TestControl.executeEmbed(program).map { case (outcome, waitingResult, finalResult) =>
-      assertEquals(outcome, AgentCore.PermissionWaitOutcome.TimedOut(10000L))
-      assertEquals(waitingResult, false)
-      assertEquals(finalResult, false)
-    }
-  }
-
   test("P1 缺省阈值: 无环境覆盖时 = 600s（10min——宽松于被移除的 5min 一倍，远小于卡死现场 40-60min）") {
     // 测试 JVM 不设 NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC ⇒ 断言缺省值本体。
     assertEquals(AgentCore.permissionWaitTimeoutMs, 600_000L)

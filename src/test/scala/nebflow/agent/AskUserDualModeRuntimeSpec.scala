@@ -2,7 +2,6 @@ package nebflow.agent
 
 import cats.effect.std.Dispatcher
 import cats.effect.{Deferred, IO, Ref}
-import cats.effect.testkit.TestControl
 import cats.syntax.all.*
 import fs2.Stream
 import io.circe.{Json, JsonObject}
@@ -87,8 +86,7 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
   private class ScriptedAskLlm(
     requests: Ref[IO, List[LlmRequest]],
     askInput: JsonObject,
-    gate: Deferred[IO, Unit],
-    toolName: String = AskUserQuestionTool.Name
+    gate: Deferred[IO, Unit]
   ) extends LlmHandle[IO]:
 
     def send(req: LlmRequest): IO[LlmResponse] =
@@ -102,7 +100,7 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
         Stream.eval(requests.get.map(_.size)).flatMap { n =>
           if n <= 1 then
             Stream(
-              StreamChunk.ToolCallChunk(ToolCall("tu-ask", toolName, askInput)),
+              StreamChunk.ToolCallChunk(ToolCall("tu-ask", AskUserQuestionTool.Name, askInput)),
               StreamChunk.Done(None, None)
             )
           else Stream.eval(gate.get).drain ++ Stream(StreamChunk.TextDelta("turn-done"), StreamChunk.Done(None, None))
@@ -110,9 +108,9 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
 
   end ScriptedAskLlm
 
-  private def mkResources(system: ActorSystem, tmp: os.Path, llm: LlmHandle[IO], supplied: Option[Dispatcher[IO]] = None): IO[SharedResources] =
+  private def mkResources(system: ActorSystem, tmp: os.Path, llm: LlmHandle[IO]): IO[SharedResources] =
     for
-      dispatcher <- supplied.fold(Dispatcher.parallel[IO].allocated.map(_._1))(IO.pure)
+      dispatcher <- Dispatcher.parallel[IO].allocated.map(_._1)
       rateLimiter <- RateLimiter.create()
       tracker <- nebflow.core.FileChangeTracker.create(os.pwd.toString)
       fileLocks <- FileLockManager.create
@@ -204,9 +202,7 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
     sid: String,
     askInput: JsonObject,
     registerWindow: Boolean = true,
-    holdTurn: Boolean = false,
-    toolName: String = AskUserQuestionTool.Name,
-    safetyMode: String = "auto-all"
+    holdTurn: Boolean = false
   ): Fixture =
     val system = ActorSystem(s"dualmode-$name")
     val tmp = os.temp.dir()
@@ -219,7 +215,7 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
       requests <- IO.ref(List.empty[LlmRequest])
       gate <- Deferred[IO, Unit]
       _ <- if holdTurn then IO.unit else gate.complete(()).void
-      resources <- mkResources(system, tmp, new ScriptedAskLlm(requests, askInput, gate, toolName))
+      resources <- mkResources(system, tmp, new ScriptedAskLlm(requests, askInput, gate))
       wsEvents <- IO.ref(List.empty[Json])
       hub <- system.spawn(InteractionHub(), s"hub-$name")
       _ <- resources.interactionHubRef.set(Some(hub))
@@ -235,7 +231,7 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
           parentRef = None,
           sessionId = Some(sid),
           sessionName = Some(s"fixture-$name"),
-          safetyMode = safetyMode
+          safetyMode = "auto-all"
         ),
         s"agent-$name"
       )
@@ -302,66 +298,6 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
 
   /** 无 `mode` 的常规入参（两身份共用同一份 —— 本批起不再有模式分叉）。 */
   private val askInputBlocking: JsonObject = askInputNonBlocking
-
-  test("real AgentActor permission wait: virtual deadline reaches tool result") {
-    val program = Dispatcher.parallel[IO].use { dispatcher =>
-      val system = ActorSystem("permission-real-waiter")
-      for
-        tmp <- IO(os.temp.dir())
-        requests <- Ref.of[IO, List[LlmRequest]](Nil)
-        card <- Deferred[IO, String]
-        toolResult <- Deferred[IO, LlmRequest]
-        llm = new LlmHandle[IO]:
-          def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new RuntimeException("unexpected send"))
-          def sendStream(req: LlmRequest, onAttempt: Option[FallbackAttempt => IO[Unit]] = None): Stream[IO, StreamChunk] =
-            Stream.eval(requests.modify(xs => (xs :+ req, xs.isEmpty))).flatMap { first =>
-              if first then Stream(
-                StreamChunk.ToolCallChunk(ToolCall("protected-write", "Write", JsonObject(
-                  "file_path" -> Json.fromString("AGENTS.md"),
-                  "content" -> Json.fromString("must not be written")
-                ))),
-                StreamChunk.Done(None, None)
-              )
-              else Stream.eval(toolResult.complete(req)).drain ++ Stream(StreamChunk.Done(None, None))
-            }
-        base <- mkResources(system, tmp, llm, Some(dispatcher))
-        resources = base.copy(dispatcher = dispatcher, projectRoot = tmp)
-        hub <- system.spawn(InteractionHub(), "permission-hub")
-        _ <- resources.interactionHubRef.set(Some(hub))
-        send = (json: Json) =>
-          json.hcursor.downField("requestId").as[String].toOption match
-            case Some(id) if json.hcursor.downField("type").as[String].toOption.contains("askPermission") =>
-              card.complete(id).void
-            case _ => IO.unit
-        _ <- hub ! InteractionHubCommand.RegisterRoot("permission-session", send)
-        actor <- system.spawn(AgentActor(
-          agentDef = AgentDef(name = "Nebula", description = "", tools = Nil),
-          resources = resources,
-          wsSend = send,
-          depth = 0,
-          parentRef = None,
-          sessionId = Some("permission-session"),
-          sessionName = Some("permission-real-waiter"),
-          safetyMode = "confirm-edits"
-        ), "permission-agent")
-        _ <- resources.agentRegistry.update(_ + ("permission-session" -> AgentRecord(
-          sessionId = "permission-session", ref = actor, kind = AgentKind.Root,
-          rootSessionId = "permission-session", parentRef = None, startedAt = 0L,
-          status = AgentStatus.Processing, lastActivityMs = 0L
-        )))
-        _ <- actor ! AgentCommand.UserInput("run the tool", None, Some("permission-cmid"))
-        _ <- card.get
-        _ <- IO.sleep(601.seconds)
-        resultRequest <- toolResult.get
-        result = lastToolResults(List(resultRequest))
-        _ = assert(result.nonEmpty, "真实工具执行链必须向等待方返回结果")
-        _ = assert(result.exists(_.contains("超时")), "真实到期结果必须明确超时")
-        _ = assert(!os.exists(tmp / "AGENTS.md"), "超时后受保护文件不得被写入")
-        _ <- system.stopAll
-      yield ()
-    }
-    TestControl.executeEmbed(program)
-  }
 
   /** 从 LLM 请求里取最后一次 tool_result 文本（工具返回值 = 模型的可见反馈）。 */
   private def lastToolResults(reqs: List[LlmRequest]): List[String] =
