@@ -162,6 +162,27 @@ test('live unmarked terminal narration is hidden with non-report disabled', asyn
   } finally { await session.close(); }
 });
 
+test('live report and quote exclude exterior when non-report disabled', async ({ browser }) => {
+  const session = await createSession(browser, { width: 1280, height: 800 });
+  try {
+    await session.boot({ messages: [{ type: 'user', text: 'question' }] });
+    await session.page.locator('#settings-btn').click();
+    await session.page.locator('#toggle-main-non-report').click();
+    await session.page.locator('#settings-modal-close').click();
+    await session.page.evaluate(async () => {
+      const chat = await import('/js/chat.js');
+      chat.appendAiText('live outside<report>live report</report>');
+      chat.finishAi();
+    });
+    const row = session.page.locator('#chat > .row.ai').filter({ hasText: 'live report' });
+    await expect(row).not.toContainText('live outside', { useInnerText: true });
+    await row.locator('.msg-quote-btn').click();
+    const refs = await session.page.evaluate(async () => (await import('/js/chatView.js')).activeView.pendingAttachments);
+    expect(JSON.stringify(refs)).toContain('live report');
+    expect(JSON.stringify(refs)).not.toContain('live outside');
+  } finally { await session.close(); }
+});
+
 test('local history filters unmarked narration and report exterior', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
