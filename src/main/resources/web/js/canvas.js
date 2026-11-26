@@ -14,7 +14,7 @@
 // JS sets a CSS custom property (--canvas-width) and toggles body.canvas-open;
 // CSS handles all transitions via flex-basis.
 
-import { requestFile, closeFileReadTab, hasPopFileRead } from './fileReadFlight.js';
+import { requestFile, closeFileReadTab, hasPopFileRead, isManagedKey } from './fileReadFlight.js';
 import { EVENTS } from './events.js';
 import { key } from './branding.js';
 import { t } from './i18n.js';
@@ -5739,6 +5739,7 @@ export function initCanvas() {
   // Listen for workspace-open-item events (dispatched on window by explorer.js).
   window.addEventListener('workspace-open-item', (e) => {
     const detail = /** @type {CustomEvent} */ (e).detail;
+    if (detail?.fileContentBroadcast && isManagedKey(detail.path, detail.fileContentDevice)) return;
     if (detail) openWorkspaceItem(detail);
   });
 

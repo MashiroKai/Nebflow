@@ -117,7 +117,9 @@ async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, ls
   await installTicketMock(page);
   const wsFrames = [];
   const releases = [];
+  let socket;
   await page.routeWebSocket(/\/ws/, (ws) => {
+    socket = ws;
     ws.onMessage((raw) => {
       let m; try { m = JSON.parse(raw); } catch { return; }
       wsFrames.push(m);
@@ -141,7 +143,7 @@ async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, ls
   });
   await page.goto(BASE + '/index.html');
   await page.waitForSelector('#activity-bar', { state: 'attached', timeout: 20000 });
-  return { ctx, page, errors, wsFrames, putBodies, releases };
+  return { ctx, page, errors, wsFrames, putBodies, releases, sendFrame: frame => socket.send(JSON.stringify(frame)) };
 }
 
 const esc = (id) => String(id).replace(/\\/g, '\\\\').replace(/"/g, '\\"'); // Node 侧无 CSS.escape
@@ -249,6 +251,67 @@ test('closing immediately flushes the reading position by file path', async ({ b
   await ctx.close();
 });
 
+// Gateway contract (static trace, not a device sample): WsFileOpsHandlers.scala
+// returns the request path and trimmed request device. Changes to trim require
+// updating these tests and the flight ownership rule together.
+test('flight rejects mismatched identities and whitespace devices', async ({ browser }) => {
+  const { ctx, page } = await bootPage(browser, { serverArchive: null });
+  const result = await page.evaluate(async () => {
+    const { requestFile, deliverFileRead } = await import('/js/fileReadFlight.js');
+    const sent = [], seen = [], warnings = [];
+    const warn = console.warn; console.warn = (...args) => warnings.push(args.join(' '));
+    const ident = { sessionId: 's', rootPath: '/tmp', device: 'peer' };
+    requestFile('readFile', ident, '/tmp/a', 'a', m => seen.push(m.content), id => sent.push(id));
+    deliverFileRead({ requestId: sent[0], path: '/tmp/wrong', device: 'peer', content: 'WRONG' });
+    deliverFileRead({ requestId: sent[0], path: '/tmp/a', device: 'other', content: 'WRONG' });
+    deliverFileRead({ requestId: sent[0], path: '/tmp/a', device: 'peer', content: 'RIGHT' });
+    const managed = requestFile('readFile', { ...ident, device: ' peer ' }, '/tmp/b', 'b', () => {}, id => sent.push(id));
+    console.warn = warn;
+    return { seen, managed, fallback: sent[1], warnings: warnings.length };
+  });
+  expect(result.seen).toEqual(['RIGHT']);
+  expect(result.managed).toBe(false);
+  expect(result.fallback).toBeNull();
+  expect(result.warnings).toBeGreaterThanOrEqual(3);
+  await ctx.close();
+});
+
+test('untagged legacy errors reach listeners but not a managed canvas', async ({ browser }) => {
+  const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER)], activeTabId: KEEPER_ID };
+  const { ctx, page, releases, sendFrame } = await bootPage(browser, { lsSeed: archive, serverArchive: archive, controlledPath: KEEPER, files: { [KEEPER]: { content: '# CURRENT' } } });
+  await expect.poll(() => releases.length).toBe(1);
+  await page.evaluate(async () => {
+    window.__legacyFrames = [];
+    (await import('/js/ws.js')).onMessage('fileContent', m => window.__legacyFrames.push(m));
+  });
+  sendFrame({ type: 'fileContent', path: KEEPER, error: 'OLD ERROR' });
+  await expect.poll(() => page.evaluate(() => window.__legacyFrames.length)).toBe(1);
+  await expect(page.locator(paneSel(KEEPER_ID)).getByRole('button', { name: /重试/ })).toHaveCount(0);
+  releases[0]();
+  await expect(page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`)).toContainText('CURRENT');
+  await ctx.close();
+});
+
+test('flight timeout releases key after untagged response', async ({ browser }) => {
+  const { ctx, page } = await bootPage(browser, { serverArchive: null });
+  const result = await page.evaluate(async () => {
+    const native = window.setTimeout;
+    window.setTimeout = (fn, ms, ...args) => native(fn, ms === 30000 ? 10 : ms, ...args);
+    const { requestFile, deliverFileRead } = await import('/js/fileReadFlight.js');
+    const sent = [], seen = [];
+    const add = () => requestFile('pop.readFile', {}, '/tmp/timed', 'tab', m => seen.push(m.error || m.content), id => sent.push(id));
+    add(); deliverFileRead({ path: '/tmp/timed', content: 'OLD' });
+    await new Promise(resolve => native(resolve, 50));
+    add(); deliverFileRead({ requestId: sent[1], path: '/tmp/timed', content: 'NEW' });
+    window.setTimeout = native;
+    return { sent: sent.length, seen };
+  });
+  expect(result.sent).toBe(2);
+  expect(result.seen[0]).toBeTruthy();
+  expect(result.seen[1]).toBe('NEW');
+  await ctx.close();
+});
+
 test('file read flights merge, detach and route out-of-order identities', async ({ browser }) => {
   const { ctx, page } = await bootPage(browser, { serverArchive: null });
   const result = await page.evaluate(async () => {
@@ -258,8 +321,8 @@ test('file read flights merge, detach and route out-of-order identities', async 
       msg => received.push([tab, msg.content]), id => sent.push(id));
     add('/root-a', 'one'); add('/root-a', 'two'); add('/root-b', 'three');
     closeFileReadTab('one');
-    deliverFileRead({ requestId: sent[1], content: 'B' });
-    deliverFileRead({ requestId: sent[0], content: 'A' });
+    deliverFileRead({ requestId: sent[1], path: '/tmp/a', content: 'B' });
+    deliverFileRead({ requestId: sent[0], path: '/tmp/a', content: 'A' });
     return { sent: sent.length, received };
   });
   expect(result).toEqual({ sent: 2, received: [['three', 'B'], ['two', 'A']] });
@@ -275,8 +338,8 @@ test('same path stale response does not replace newer identity result', async ({
     requestFile('pop.readFile', {}, '/tmp/a.md', 'old', m => seen.push(['old', m.content]), send);
     closeFileReadTab('old');
     requestFile('readFile', {sessionId:'s',rootPath:'/tmp'}, '/tmp/a.md', 'new', m => seen.push(['new', m.content]), send);
-    deliverFileRead({requestId:sent[1],content:'NEW'});
-    deliverFileRead({requestId:sent[0],content:'OLD'});
+    deliverFileRead({requestId:sent[1],path:'/tmp/a.md',content:'NEW'});
+    deliverFileRead({requestId:sent[0],path:'/tmp/a.md',content:'OLD'});
     return {count:sent.length,seen};
   });
   expect(result).toEqual({count:2,seen:[['new','NEW']]});
