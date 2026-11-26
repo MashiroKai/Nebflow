@@ -1034,6 +1034,54 @@
 }
 .bg-task-wake:hover { background: rgb(var(--accent-agent-light) / 0.22); }
 .bg-task-wake:disabled { opacity: 0.5; cursor: default; }
+/* ── 行右槽：逐行删除／恢复圆钮（作者令 2026-11-26 17:09「在各条目右边用圆形按钮来
+   删除或者恢复」＋同日 17:09「这做的太丑了」）───────────────────────────────
+   形态契约（本块 = 唯一发点，构造器只给类名与 data-*）：
+     · 圆钮、**零文字**（图标 + aria-label + title 在 bgRowActionsHtml 一处发射）；
+     · 尺寸/间距/颜色全部走既有点令牌：24px（≤560px 视口 28px 触控档）、
+       --ds-text-muted → hover --ds-text、hover 底 --ds-control-bg-hover；删除族
+       hover 走 --ds-danger-icon、恢复族走 --accent-agent-light（与既有 wake 同族）；
+     · 右槽 = 行 flex 的末位固定件（flex:0 0 auto + align-self:center）：行内唯一
+       收缩池仍是主名（.bg-task-row-line1 > .bg-task-name），窄视口只截断名字，
+       不折行、不横向溢出（390 实证见本批截图与 scrollWidth 断言）；
+     · 焦点环与行/全站同口径（--nf-focus-ring 内缩环），不做第二套。 */
+.bg-row-actions {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: var(--ds-space-1);
+  margin-left: var(--ds-space-2);
+  flex: 0 0 auto;
+}
+.bg-row-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ds-text-muted);
+  cursor: pointer;
+  line-height: 0;
+  transition: background var(--ds-dur-hover) var(--ds-ease-std), color var(--ds-dur-hover) var(--ds-ease-std);
+}
+.bg-row-btn:hover { background: var(--ds-control-bg-hover); color: var(--ds-text); }
+.bg-row-btn:disabled { opacity: 0.5; cursor: default; }
+.bg-row-btn:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+.bg-row-btn-delete:hover { color: var(--ds-danger-icon); }
+.bg-row-btn-restore { color: rgb(var(--accent-agent-light)); }
+.bg-row-btn-ic { display: block; }
+@media (max-width: 560px) {
+  /* 手机触控档：28px 圆钮（行高仍由既有三行结构决定，行不因按钮增高而换行）。 */
+  .bg-row-btn { width: 28px; height: 28px; min-width: 28px; }
+}
 /* Mail 续传地址 chip（AgentControl name/address 批 2026-11-05 · 作者令「工具返回
    name 与地址，方便投递」的面板面）：chip 族同一形态（值全走 --ds-* 槽，与
    .bg-task-kind 族同源，不做第二套材质）；差异只在两处真实需要：
