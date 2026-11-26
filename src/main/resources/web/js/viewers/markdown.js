@@ -1315,10 +1315,12 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
   // final string boundary. Blob URLs originate only from the trusted ledger.
   const { sanitizeMarkdownHtml } = await import('../mdSanitize.js');
   mdHost.addEventListener('error', (event) => {
-    if (event.target instanceof HTMLImageElement && window.__nfMdImgFail) window.__nfMdImgFail(event.target);
+    const fail = /** @type {any} */ (window).__nfMdImgFail;
+    if (event.target instanceof HTMLImageElement && fail) fail(event.target);
   }, true);
   mdHost.innerHTML = sanitizeMarkdownHtml(html);
-  mdHost.querySelectorAll('img[src]').forEach((img) => {
+  mdHost.querySelectorAll('img[src]').forEach((node) => {
+    const img = /** @type {HTMLImageElement} */ (node);
     const match = /^__NF_TRUSTED_IMAGE_(\d+)__$/.exec(img.getAttribute('src') || '');
     if (match && trustedImageUrls[Number(match[1])]) img.src = trustedImageUrls[Number(match[1])];
   });

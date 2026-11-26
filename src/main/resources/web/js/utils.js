@@ -2448,7 +2448,7 @@ window.copyCode = function(btn) {
 
 document.addEventListener('click', (event) => {
   const button = event.target instanceof Element && event.target.closest('.code-copy-btn');
-  if (button && button.closest('.code-block-wrap')) window.copyCode(button);
+  if (button instanceof HTMLElement && button.closest('.code-block-wrap')) window.copyCode(button);
 });
 
 // === Message copy button factory ===
