@@ -20,10 +20,24 @@ try {
     const formulas = ['\\frac{a}{b}','\\sqrt{x}','\\begin{matrix}a&b\\\\c&d\\end{matrix}','x_1^2','\\overset{a}{b}','\\rule{1em}{2em}'];
     return formulas.map(formula => {
       const expected = document.createElement('div'); expected.innerHTML = katex.renderToString(formula,{displayMode:false,throwOnError:false,strict:'ignore',trust:false});
+      // Compare after the same serialize/parse round trip: MathML in token elements
+      // (for example overset's nested <mi>) can be reparsed differently.
+      const parsed = document.createElement('div'); parsed.innerHTML = expected.innerHTML;
       const actual = document.createElement('div'); actual.innerHTML = sanitizeMarkdownHtml(renderMarkdownWithMath('$'+formula+'$'));
       const node = actual.querySelector('.katex'); node?.removeAttribute('data-ktx');
-      return {formula,expected:expected.innerHTML,actual:node?.outerHTML};
+      return {formula,expected:parsed.innerHTML,actual:node?.outerHTML};
     });
   });
-  for(const r of results) { console.log(r.expected===r.actual?'PASS':'FAIL',r.formula); assert.equal(r.actual,r.expected); }
+  const failures = [];
+  for(const r of results) { const ok = r.expected===r.actual; console.log(ok?'PASS':'FAIL',r.formula); if (!ok) failures.push(r); }
+  assert.deepEqual(failures, []);
+  const security = await page.evaluate(async () => {
+    const {renderMarkdownWithMath} = await import('/js/utils.js');
+    const box = document.createElement('div');
+    box.innerHTML = renderMarkdownWithMath('<span class="katex" data-ktx="stale" style="position:fixed;color:red" onclick="alert(1)"><script>alert(1)</script><a href="javascript:alert(1)">x</a></span>');
+    const s = box.querySelector('span');
+    return {marker:s?.hasAttribute('data-ktx'),position:s?.style.position,handler:s?.hasAttribute('onclick'),script:!!box.querySelector('script'),href:box.querySelector('a')?.getAttribute('href')};
+  });
+  assert.deepEqual(security,{marker:false,position:'',handler:false,script:false,href:null});
+  console.log('PASS fake marker and unsafe descendants');
 } finally { await browser.close(); }

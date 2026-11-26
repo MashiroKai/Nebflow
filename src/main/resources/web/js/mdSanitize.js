@@ -33,7 +33,7 @@ export function sanitizeMarkdownHtml(html) {
     math = math || node.getAttribute('data-ktx') === mathKey;
     if (DROP.has(tag)) return;
     const ns = node.namespaceURI;
-    const allowed = ns === HTML_NS ? HTML.has(tag) : ns === MATH_NS ? MATH.has(tag) : ns === SVG_NS && SVG.has(tag);
+    const allowed = ns === HTML_NS ? HTML.has(tag) || (math && MATH.has(tag)) : ns === MATH_NS ? MATH.has(tag) : ns === SVG_NS && SVG.has(tag);
     if (!allowed) { for (const child of node.childNodes) copy(child, parent, math); return; }
     const out = ns === HTML_NS ? document.createElement(tag) : document.createElementNS(ns, node.localName);
     for (const attr of node.attributes) {
@@ -61,7 +61,7 @@ export function sanitizeMarkdownHtml(html) {
           }
           if (ok) out.setAttribute(attr.name, attr.value);
         }
-      } else if (ATTR.has(name) || name.startsWith('aria-') || name.startsWith('data-') || name === 'target' || name === 'rel') {
+      } else if ((math && (name === 'voffset' || name === 'mathbackground')) || ATTR.has(name) || name.startsWith('aria-') || name.startsWith('data-') || name === 'target' || name === 'rel') {
         out.setAttribute(attr.name, attr.value);
       }
     }
