@@ -52,7 +52,14 @@ private[gateway] object LocalAutoLoginRoutes:
         else ctx.logger.info("event=local_auto_login_status") *> DeviceCredential.readAccountSubOnly.flatMap {
           case Left(_) => Conflict(Json.obj("error" -> "local-state-invalid".asJson))
           case Right(None) => Ok(Json.obj("loggedIn" -> false.asJson))
-          case Right(Some(sub)) => Ok(Json.obj("loggedIn" -> true.asJson, "accountSub" -> sub.asJson))
+          // 契约 v2（2026-11-26 批 ②，作者定稿「网关自报 deviceId/deviceName，
+          // deviceId 为必需字段」）：已登录应答 = v1 形状 + 本机身份自报。
+          // 自报载荷由 [[LocalDeviceReport]] 单源给出（无本机身份 ⇒ `{}` ⇒ 与 v1
+          // 逐字节相同，旧官网零回归；`deviceName` 缺失不伪造主机名）。
+          case Right(Some(sub)) =>
+            LocalDeviceReport.json.flatMap(identity =>
+              Ok(Json.obj("loggedIn" -> true.asJson, "accountSub" -> sub.asJson).deepMerge(identity))
+            )
         }.map(cors(req, _))
       case req @ POST -> Root / "neblink" / "local" / "auto-login" =>
         if !allowed(req, ctx.gatewayPort) then ctx.logger.warn("event=local_auto_login_rejected reason=origin_host_or_peer") *> Forbidden()
