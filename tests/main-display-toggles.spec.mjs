@@ -23,6 +23,23 @@ test('workline stays at bottom and disappears on completion', async ({ browser }
   } finally { await session.close(); }
 });
 
+test('primary turn completion removes the status line', async ({ browser }) => {
+  const session = await createSession(browser, { width: 1280, height: 800 });
+  try {
+    await session.boot({ messages: [{ type: 'user', text: 'question' }] });
+    await session.page.evaluate(async () => {
+      const { activeView } = await import('/js/chatView.js');
+      (await import('/js/workline.js')).startWorklineDots(activeView);
+    });
+    await expect(session.page.locator('#chat .nf-workline')).toBeVisible();
+    await session.page.evaluate(async () => {
+      const { activeView } = await import('/js/chatView.js');
+      (await import('/js/turnGroup.js')).collapseTurn(activeView);
+    });
+    await expect(session.page.locator('#chat .nf-workline')).toHaveCount(0);
+  } finally { await session.close(); }
+});
+
 test('settings expose blue-message and non-report switches', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
