@@ -22,12 +22,14 @@ for (const [id, selector] of Object.entries(cases)) {
       const back = root.querySelector('.mobile-back-btn');
       const content = root.querySelector(contentSelector);
       const capsule = root.querySelector('.mobile-panel-capsule');
+      const right = root.querySelector('.mobile-panel-actions');
       if (!back || !content) return { clearance: false, chrome: false, reason: 'missing back or content' };
       const c = content.getBoundingClientRect(), b = back.getBoundingClientRect();
       const hit = document.elementFromPoint(c.left + c.width / 2, c.top + 1);
       const clearance = c.width > 0 && c.height > 0 && c.top >= b.bottom && !!hit && (hit === content || content.contains(hit));
       const p = capsule?.getBoundingClientRect();
-      return { clearance, chrome: !!p && p.width > 0 && p.left >= b.right && p.right <= innerWidth - 64, top: c.top, backBottom: b.bottom };
+      const a = right?.getBoundingClientRect();
+      return { clearance, chrome: !!p && !!a && p.width > 0 && p.left >= b.right && p.right <= a.left && right.children.length === 0, top: c.top, backBottom: b.bottom };
     }, { pageId: id, contentSelector: selector });
     for (const key of ['clearance', 'chrome']) { const pass = result[key]; console.log(`${pass ? 'PASS' : 'FAIL'} ${id} ${key} ${JSON.stringify(result)}`); if (!pass) failures++; }
   } catch (error) { failures++; console.error(`FAIL ${id} setup ${error.message}`); }
