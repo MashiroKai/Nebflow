@@ -230,6 +230,24 @@ test('user scroll intent cancels pending layout restore', async ({ browser }) =>
   await ctx.close();
 });
 
+for (const input of ['keyboard', 'touch']) {
+  test(`${input} input cancels reading restore`, async ({ browser }) => {
+    const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER)], activeTabId: KEEPER_ID };
+    const { ctx, page } = await bootPage(browser, { serverArchive: archive, lsSeed: archive, instrumentResize: true, files: { [KEEPER]: { content: MD(400) } } });
+    await page.evaluate(id => localStorage.setItem(`canvas_scroll:${location.origin}:${id}`, JSON.stringify({ top: 600 })), KEEPER_ID);
+    await page.reload();
+    const scroller = page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`);
+    await expect(scroller).toBeVisible({ timeout: 15000 });
+    if (input === 'keyboard') await page.keyboard.press('PageDown');
+    else await scroller.evaluate(el => el.dispatchEvent(new Event('touchmove', { bubbles: true })));
+    await expect.poll(() => page.evaluate(() => window.__scrollObservers.some(o => o.disconnected === true)), { timeout: 1500 }).toBe(true);
+    await scroller.evaluate(el => { el.scrollTop = 200; el.firstElementChild.style.paddingBottom = '200px'; });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect(await scroller.evaluate(el => el.scrollTop)).toBe(200);
+    await ctx.close();
+  });
+}
+
 test('reading-position observer disconnects after timeout', async ({ browser }) => {
   const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER)], activeTabId: KEEPER_ID };
   const { ctx, page } = await bootPage(browser, { serverArchive: archive, lsSeed: archive, instrumentResize: true, files: { [KEEPER]: { content: MD(400) } } });
