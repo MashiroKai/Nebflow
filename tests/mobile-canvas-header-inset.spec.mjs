@@ -11,20 +11,20 @@ const browser = await loadPlaywright().mod.chromium.launch({ headless: true });
 const readings = [];
 const failures = [];
 try {
-  for (const width of [375, 320]) for (const theme of ['light', 'dark']) {
+  for (const width of [375, 320]) for (const theme of ['light', 'dark']) for (const titleKind of ['short', 'long']) {
     const context = await browser.newContext({ hasTouch: true, deviceScaleFactor: 2 });
     const session = await createSession({ newPage: opts => context.newPage(opts) }, { width, height: 812, colorScheme: theme, baseURL: 'https://stand.test/' });
     const { page } = session;
     await page.setViewportSize({ width, height: 812 });
     await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
     await session.boot();
-    await page.evaluate(async () => {
-      const title = '中子谱剂量贡献角长标题示例测试文件';
+    await page.evaluate(async titleKind => {
+      const title = titleKind === 'short' ? '输入谱今晚清单' : '中子谱剂量贡献角长标题示例测试文件';
       window.dispatchEvent(new CustomEvent('workspace-open-item', { detail: {
         id: 'file:/tmp/inset-test.md', itemType: 'markdown', title, content: '# 标题\n\n文档内容', pinned: true, absPath: '/tmp/inset-test.md', size: 20,
       } }));
       (await import('/js/mobile/navController.js')).dockTo('canvas');
-    });
+    }, titleKind);
     await page.waitForSelector('.mf-strip-chip.is-expanded .mf-cv-star:not([hidden])');
     await settle(page);
     const data = await page.evaluate(() => {
@@ -41,9 +41,9 @@ try {
       }
       return { padding: [getComputedStyle(chip).paddingLeft, getComputedStyle(chip).paddingRight], star: rect(star), label: rect(label), quote: rect(quote), chip: rect(chip), labelMax: getComputedStyle(label).maxWidth, hit, text: label.textContent, glass: getComputedStyle(chip, '::after').backgroundColor };
     });
-    readings.push({ width, theme, ...data, errors: session.errors });
-    await page.locator('.mf-canvas-page').screenshot({ path: join(out, `${width}-${theme}.png`), animations: 'disabled' });
-    if (data.padding.join(',') !== '12px,12px') failures.push(`${width}/${theme}: padding ${data.padding}`);
+    readings.push({ width, theme, titleKind, ...data, errors: session.errors });
+    await page.locator('.mf-canvas-page').screenshot({ path: join(out, `${width}-${theme}-${titleKind}.png`), animations: 'disabled' });
+    if (Math.abs((data.star.x - data.chip.x) - 4.4) > 0.5 || Math.abs((data.chip.right - data.quote.right) - 4.4) > 0.5) failures.push(`${width}/${theme}/${titleKind}: controls not inset 4px`);
     if (!data.hit.every(Boolean)) failures.push(`${width}/${theme}: star hit ${data.hit}`);
     if (data.star.width < 44 || data.star.height < 44) failures.push(`${width}/${theme}: star below 44`);
     if (data.label.right > data.quote.x + 0.5) failures.push(`${width}/${theme}: label overlaps quote`);
