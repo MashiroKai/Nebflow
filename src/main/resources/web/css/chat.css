@@ -2160,6 +2160,8 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 
 /* ---------- Notice Cards (system / stage notifications) ---------- */
 .notice-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
   border-radius: var(--ds-radius-card-sm);
   padding: var(--ds-space-2) 14px;
   font-size: var(--ds-fs-body);
