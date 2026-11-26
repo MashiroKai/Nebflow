@@ -303,6 +303,38 @@ test('settings expose blue-message and non-report switches', async ({ browser })
   } finally { await session.close(); }
 });
 
+test('each display switch restores its own visible history content', async ({ browser }) => {
+  const session = await createSession(browser, { width: 1280, height: 800 });
+  try {
+    await session.boot({ messages: [
+      { type: 'user', text: 'own message' },
+      { type: 'user', injected: true, source: 'delegate', eventType: 'completed', sender: 'worker', text: 'event' },
+      { type: 'ai', text: 'process before<report>final report</report>closing note' },
+    ] });
+    const page = session.page, chat = page.locator('#chat');
+    await expect(chat.locator('.bubble.injected')).toBeVisible();
+    await expect(chat).toContainText('process before', { useInnerText: true });
+    await page.locator('#settings-btn').click();
+    await page.locator('#message-display-entry').click();
+    await page.locator('#toggle-main-blue-messages').click();
+    await page.locator('#toggle-main-non-report').click();
+    await page.locator('#settings-modal-close').click();
+    await expect(chat.locator('.bubble.injected')).toBeHidden();
+    await expect(chat).not.toContainText('process before', { useInnerText: true });
+    await expect(chat).not.toContainText('closing note', { useInnerText: true });
+    await expect(chat).toContainText('final report', { useInnerText: true });
+    await expect(chat).toContainText('own message', { useInnerText: true });
+    await page.locator('#settings-btn').click();
+    if (await page.locator('#message-display-entry').getAttribute('aria-expanded') === 'false') await page.locator('#message-display-entry').click();
+    await page.locator('#toggle-main-blue-messages').click();
+    await page.locator('#toggle-main-non-report').click();
+    await page.locator('#settings-modal-close').click();
+    await expect(chat.locator('.bubble.injected')).toBeVisible();
+    await expect(chat).toContainText('process before', { useInnerText: true });
+    await expect(chat).toContainText('closing note', { useInnerText: true });
+  } finally { await session.close(); }
+});
+
 test('all off hides injected messages and root narration but keeps report', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
