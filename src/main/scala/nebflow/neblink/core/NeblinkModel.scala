@@ -724,17 +724,56 @@ object EndpointPreference:
     h.contains(":") && octets(h).isEmpty
 
   /**
-   * `(host, port)` → `http://…` 的唯一拼装点（IPv6 自动加方括号）。
+   * **host 归一化唯一入口**：把「主机怎么写」变成「URL 里必须怎么写」。
+   *
+   * 输出契约（v4/域名逐字节不变，只有 v6 形态被改写）：
+   *   - `::1` / `2001:db8::1` ⇒ `[::1]` / `[2001:db8::1]`；
+   *   - `fe80::1%en0`（带 zone id）⇒ `[fe80::1%en0]`；**zone id 保持裸 `%`**，
+   *     不转成 RFC 6874 的 `%25`。理由是本机 JDK 实测（device-flap-and-ipv6-dial 批
+   *     2026-11-26，Temurin 23.0.1）：`InetAddress.getByName("fe80::1%25lo0")` 抛
+   *     `UnknownHostException: no such interface 25lo0`，而 `getByName("fe80::1%lo0")`
+   *     正常解析；`java.net.URI` 也收得下裸 `%`（`getHost` 取回 `[fe80::1%lo0]`）。
+   *     为兼容手写配置里已经写成 `%25` 的形态，输入中的 `%25` 会被解回 `%`（幂等）。
+   *   - `192.168.1.145` / `host.local` ⇒ 原样（含大小写与大小写混合的域名）。
+   *   - 已带方括号的输入先剥再拼（防 `[[fd7a::1]]`）。
+   *
+   * WHY 必须只有一个入口：野外件 `Presence dial failed … URI must contain a host`
+   * 就是「host 与 port 直接字符串相接」的产物 —— `URI.create("ws://2001:db8::1:6138")`
+   * 解析成功但 `getHost == null`，JDK 的 `newWebSocketBuilder` 随即抛错，客户端每
+   * 60 秒先失败一次再回落。凡是要拼 `scheme://host:port` 的地方都必须经这里。
+   */
+  def urlHost(host: String): String =
+    val raw = Option(host).getOrElse("").trim
+    val bare = raw.stripPrefix("[").stripSuffix("]")
+    if isIpv6Literal(bare) then s"[${normalizeZoneId(bare)}]" else raw
+
+  /** zone id 归一到本机 JDK 能真正拨出去的那一种形式（裸 `%`，见 [[urlHost]]）。 */
+  private def normalizeZoneId(v6: String): String =
+    val pct = v6.indexOf('%')
+    if pct < 0 then v6
+    else
+      val zone = v6.substring(pct + 1).stripPrefix("25") // 手写 %25en0 ⇒ en0（幂等）
+      s"${v6.substring(0, pct)}%$zone"
+
+  /** `host:port` 的 authority（[[urlHost]] 的唯一消费者，v6 带方括号）。 */
+  def authorityOf(host: String, port: Int): String = s"${urlHost(host)}:$port"
+
+  /**
+   * `scheme://host:port<tail>` 的**唯一拼装点**（v6 自动加方括号）——所有拨号 URL、
+   * 候选 URL、健康探针 URL 都走这里，不再各自 `s"http://$host:$port"`。
+   * `tail` 必须以 `/` 开头（或为空串）；它刻意不参与归一化。
+   */
+  def url(scheme: String, host: String, port: Int, tail: String = ""): String =
+    s"$scheme://${authorityOf(host, port)}$tail"
+
+  /**
+   * `(host, port)` → `http://…`（[[url]] 的 http 便捷面，既有调用点语义不变）。
    *
    * WHY 单列：改前 `NeblinkClient.toNeblinkPeers` 里是裸的 `s"http://${ep.address}:${ep.port}"`，
    * v6 地址会拼出 `http://fd7a:115c:a1e0::1:6138`（URI 解析直接报错）——即「v6 地址塞进
    * 只认 v4 的地方」的典型。所有候选 URL 都必须经这里。
    */
-  def urlOf(host: String, port: Int): String =
-    val raw = Option(host).getOrElse("").trim
-    // 已带方括号的输入先剥掉再判/再拼：否则会拼出 `http://[[fd7a::1]]:6138`（spec 抓到的形态）。
-    val bare = raw.stripPrefix("[").stripSuffix("]")
-    if isIpv6Literal(bare) then s"http://[$bare]:$port" else s"http://$raw:$port"
+  def urlOf(host: String, port: Int): String = url("http", host, port)
 
   /** `/24` prefix key (`"198.51.100."`) — the cheap "same LAN?" approximation. */
   def subnet24(host: String): Option[String] =

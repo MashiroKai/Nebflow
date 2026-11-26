@@ -570,7 +570,7 @@ class NeblinkService private (
           deviceId = info.deviceId,
           deviceName = info.deviceName,
           platform = info.platform,
-          address = s"http://$remoteIp:$port",
+          address = EndpointPreference.urlOf(remoteIp, port),
           capabilities = info.capabilities
         )
         for
@@ -631,7 +631,7 @@ class NeblinkService private (
     port: Int,
     callerSecret: String = ""
   ): IO[Unit] =
-    val address = s"http://$callerIp:$port"
+    val address = EndpointPreference.urlOf(callerIp, port)
     val peer = PeerInfo(deviceId, deviceName, platform, address, callerSecret)
     for
       _ <- pendingRemovals.update(_ - deviceId)
