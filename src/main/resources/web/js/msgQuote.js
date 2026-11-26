@@ -46,7 +46,7 @@ import { showPopupMenu } from './contextMenu.js';
 // popArtifacts → msgQuote 的有意边成 SCC[3]（scripts/check-circular.mjs）。
 // reference.js 保留 makeReference 同名 re-export 作兼容面。
 import { makeReference } from './refModel.js';
-import { displayOutputText } from './outputTag.js';
+import { displayOutputText, hasOutputBlock } from './outputTag.js';
 import state from './state.js';
 // 引用牌图标化批（2026-11-02 11:00 作者令）：气泡引用块与 composer chip 的「类型
 // 图标」同一实现（图片=真缩略 / 文档=.fc-icon 原图标 / 文字=引用入口图标），单点 =
@@ -435,7 +435,7 @@ function resolveQuoteDesc(rowEl, d) {
   const view = state.getActiveView && state.getActiveView();
   return {
     ...d,
-    text: rowEl?.matches('#chat > .row.ai') && document.documentElement.classList.contains('nf-hide-main-non-report') ? displayOutputText(d.text || '') : d.text,
+    text: rowEl?.matches('#chat > .row.ai') && document.documentElement.classList.contains('nf-hide-main-non-report') ? (hasOutputBlock(d.text || '') ? displayOutputText(d.text || '') : '') : d.text,
     messageId: d.messageId || (rowEl && rowEl.dataset.msgId) || '',
     sessionId: d.sessionId || (view && view.sessionId) || '',
     attachments: (d && Array.isArray(d.attachments) && d.attachments.length) ? d.attachments : siblingMediaAttsOf(rowEl),
@@ -468,6 +468,7 @@ export function openQuoteMenuForRow(rowEl, x, y) {
   if (selected.trim()) return false; // 选区面归 Ask 按钮（本菜单不出；复制/引用不进选区）
   const items = [];
   const body = String(resolveQuoteDesc(rowEl, d).text || '');
+  if (rowEl.matches('#chat > .row.ai') && document.documentElement.classList.contains('nf-hide-main-non-report') && !body.trim()) return false;
   if (body.trim()) {
     items.push({ label: t('messages.copy'), onClick: () => { navigator.clipboard?.writeText(body).catch(() => {}); } });
   }

@@ -23,6 +23,24 @@ test('workline stays at bottom and disappears on completion', async ({ browser }
   } finally { await session.close(); }
 });
 
+test('direct injected append keeps workline last', async ({ browser }) => {
+  const session = await createSession(browser, { width: 1280, height: 800 });
+  try {
+    await session.boot({ messages: [{ type: 'user', text: 'question' }] });
+    const result = await session.page.evaluate(async () => {
+      const { activeView } = await import('/js/chatView.js');
+      const { startWorklineDots } = await import('/js/workline.js');
+      const { renderInjectedBubble } = await import('/js/chat/injectedRows.js');
+      startWorklineDots(activeView);
+      renderInjectedBubble('message', 'delegate', Date.now(), 'completed', 'worker');
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const chat = activeView.dom.chat;
+      return chat.lastElementChild?.classList.contains('nf-workline');
+    });
+    expect(result).toBe(true);
+  } finally { await session.close(); }
+});
+
 test('primary turn completion removes the status line', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
