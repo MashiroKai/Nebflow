@@ -14,6 +14,10 @@ import { key } from '../branding.js';
 // （subagents.kind* 已整族退役）。协议/来源数据词经 badgeFaceOfKind 单点归一。
 import { badgeWord, badgeFaceOfKind, isMemberOnlyBadge } from '../termWords.js';
 import { escapeHtml, isBgAgentId, createIconsIn, statusIcon, bgHealthNorm } from '../utils.js';
+// 统一图标钮批（2026-11-26 18:40 作者令「为什么重置按钮有些不统一」）：行右槽的
+// 恢复/删除圆钮不再各自写图标名，只给语义键（data-nf-ic）与 nfIconHtml——同一语义
+// 全产品同一图形，单源 = js/iconButtons.js 的 NF_ICON。
+import { nfIconHtml } from '../iconButtons.js';
 // 三行结构批（2026-11-05）：状态位的唯一发射点（图标 + 色调 + 无障碍文案单表）。
 import { bgStatusHtml } from '../bgRowStatus.js';
 import { findViewBySessionId, activeView, setActiveView, chatViews } from '../chatView.js';
@@ -2111,7 +2115,8 @@ function bgAddrPart(info) {
  * 行右槽的圆钮（作者令 2026-11-26 17:09 逐字「在各条目右边用圆形按钮来删除或者恢复」）。
  *
  * 形态：零文字圆钮（图标 + aria-label + title——读屏与悬停同知，`textContent` 恒为空）；
- * 尺寸/间距/深浅色全部走既有点令牌（见 chat.css `.bg-row-btn` 单块）。
+ * 尺寸/间距/深浅色全部走既有点令牌（见 chat.css「统一图标钮族」单块；图标名不在此处
+ * 写死——由语义键经 js/iconButtons.js 的 NF_ICON 唯一发射，作者令 2026-11-26 18:40）。
  *
  * 语义（一处写死，渲染面不各自解释）：
  *   · 删除 = 把**行会话定位键**写进既有本地隐藏集合（后端归档端点早已退役，删除 = 本地
@@ -2132,15 +2137,17 @@ function bgRowActionsHtml({ rowKey, state, restorable = false }) {
   const delTip = running ? t('subagents.rowStopDeleteTip') : t('subagents.rowDeleteTip');
   const stopAttr = running ? ' data-bg-row-stop="1"' : '';
   const restoreBtn = restorable
-    ? '<button type="button" class="bg-row-btn bg-row-btn-restore" data-bg-restore="' + escapeHtml(rowKeyStr)
+    ? '<button type="button" class="nf-ic-btn bg-row-btn nf-ic-key" data-nf-ic="restore"'
+      + ' data-bg-restore="' + escapeHtml(rowKeyStr)
       + '" aria-label="' + escapeHtml(t('delegate.restore')) + '" title="'
-      + escapeHtml(t('subagents.rowRestoreTip')) + '">' + statusIcon('rotate-ccw', 12, 'bg-row-btn-ic') + '</button>'
+      + escapeHtml(t('subagents.rowRestoreTip')) + '">' + nfIconHtml('restore') + '</button>'
     : '';
   return '<span class="bg-row-actions" role="group" aria-label="' + escapeHtml(t('subagents.rowActions')) + '">'
     + restoreBtn
-    + '<button type="button" class="bg-row-btn bg-row-btn-delete" data-bg-row-clear="' + escapeHtml(rowKeyStr) + '"'
+    + '<button type="button" class="nf-ic-btn bg-row-btn nf-ic-key" data-nf-ic="delete"'
+    + ' data-bg-row-clear="' + escapeHtml(rowKeyStr) + '"'
     + stopAttr + ' aria-label="' + escapeHtml(delLabel) + '" title="' + escapeHtml(delTip) + '">'
-    + statusIcon('x', 12, 'bg-row-btn-ic') + '</button>'
+    + nfIconHtml('delete') + '</button>'
     + '</span>';
 }
 
@@ -2874,10 +2881,17 @@ export function renderBgAgentDropdown() {
     if (pendingCount > 0) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'bg-task-wake bg-restore-all';
+      // 统一图标钮批（2026-11-26 18:40）：一键恢复与行内恢复圆钮是**同一语义**
+      // （data-bg-restore 同一条 REST 缝），图形/墨色/态因此必须同族——标注变体
+      // 只多一个词，不多一套颜色。（词保留：一次作用于多行，光图形说不清范围。）
+      btn.className = 'bg-task-wake bg-restore-all nf-ic-labeled';
       btn.setAttribute('data-bg-restore-all', '');
+      btn.setAttribute('data-nf-ic', 'restore');
       btn.title = t('delegate.restoreAll');
-      btn.textContent = t('delegate.restoreAll');
+      // 图形走唯一发点（可信静态 SVG），词走文本节点 —— 两者都不经「裸 innerHTML 赋值」
+      // （组件契约 R5：消息内容才需要 mdHtmlGate，图标/词表文案不需要，也不该开例）。
+      btn.insertAdjacentHTML('beforeend', nfIconHtml('restore', 12));
+      btn.append(document.createTextNode(t('delegate.restoreAll')));
       headerEl.appendChild(btn);
     }
   }

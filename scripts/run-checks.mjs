@@ -344,6 +344,11 @@ export const CHECKS = [
   // 按钮形态统一（退出 / 后台智能体恢复·停 登记进设置页动作族；按钮规则禁字面量几何）。
   nodeCheck('settings-section-dedupe', 'check-settings-section-dedupe', ['static']),
   nodeCheck('settings-button-uniform', 'check-settings-button-uniform', ['static']),
+  // 统一图标钮批（2026-11-26 18:40 作者令「为什么重置按钮有些不统一」）：语义→图标
+  // 单一映射 + 四个消费面（行右槽恢复/删除、设置面重置/段删除、管理面停止/重试、
+  // 一键恢复）登记 data-nf-ic + 族块零字面量 + 尺寸两档 + 无障碍。口径表见
+  // .stand/tmp/button-unify-20261126/DESIGN.md。
+  nodeCheck('icon-button-family', 'check-icon-button-family'),
   ...[
     ['js-types', 'check-js-types'], ['ime', 'check-ime-guard'],
     ['component-contract', 'check-component-contract'], ['takeover-identify', 'check-takeover-identify'],

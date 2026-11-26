@@ -2028,26 +2028,13 @@
   text-align: center;
   box-sizing: border-box;
 }
-/* 造型 + 焦点态：归 css/inputSurface.css（输入面唯一标准批 2026-11-06）。 */
+/* 造型 + 焦点态 + hover/active：归 css/inputSurface.css（输入面唯一标准批 2026-11-06）。
+   统一图标钮批（2026-11-26 18:40 作者令「为什么重置按钮有些不统一」）：段删除键
+   曾是**一个 `×` 字符 + 自带圆角/内距/字号**，与面板行右槽的删除圆钮两种长相。
+   现改为同一族的圆钮（.nf-ic-btn + data-nf-ic="delete"，几何/墨色/态全由
+   css/chat.css 的族块供给），本处只留「不参与段行收缩」。 */
 .seg-remove {
-  background: none;
-  border: none;
-  color: var(--color-text-muted);
-  cursor: pointer;
-  font-size: var(--ds-fs-callout);
-  line-height: 1;
-  padding: var(--ds-space-half) var(--ds-space-1h);
-  border-radius: var(--ds-radius-chip);
   flex-shrink: 0;
-  transition: background 0.15s, color 0.15s;
-}
-.seg-remove:hover {
-  color: var(--color-error, #f44336);
-  background: var(--color-frame-hover);
-}
-.seg-remove:focus-visible {
-  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
-  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
 /* ---------- Appearance section: micOrb palette presets (v8.3.0) ----------
