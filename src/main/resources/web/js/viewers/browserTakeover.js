@@ -1,4 +1,10 @@
 // Ephemeral takeover viewer: no frame, key, or ticket persistence.
+const disposers = new WeakMap();
+export default {
+  name: 'browser-takeover', label: '浏览器人工接管', extensions: [], binary: false, priority: 0,
+  render(pane, ctx) { disposers.set(pane, mountBrowserTakeover(pane, ctx.ticket, ctx.correlationId)); },
+  dispose(pane) { disposers.get(pane)?.(); disposers.delete(pane); },
+};
 import { onMessage, sendWsIfOpen } from '../ws.js';
 import { EVENTS } from '../events.js';
 import { bindImeGuard, isImeComposing } from '../imeGuard.js';
@@ -75,8 +81,6 @@ export function mountBrowserTakeover(pane, ticket, correlationId) {
   overlay.className = 'takeover-elements';
   stage.append(image, overlay);
   viewportBox.append(stage);
-  const controls = document.createElement('div');
-  controls.className = 'takeover-toolbar';
   let selecting = false;
   const select = addElementRefToggle(pane, { onToggle: active => {
     selecting = active;
@@ -94,7 +98,7 @@ export function mountBrowserTakeover(pane, ticket, correlationId) {
   zoomIn.setAttribute('aria-label', '放大');
   zoomIn.innerHTML = viewerControlIcon('plus');
   const zoomOut = document.createElement('button');
-  zoomOut.className = 'canvas-button canvas-source-toggle';
+  zoomOut.className = 'canvas-button canvas-source-toggle takeover-zoom-out';
   zoomOut.setAttribute('aria-label', '缩小');
   zoomOut.innerHTML = viewerControlIcon('minus');
   const pan = document.createElement('button');
@@ -108,9 +112,6 @@ export function mountBrowserTakeover(pane, ticket, correlationId) {
   textInput.hidden = true;
   for (const button of [select, keyboard, zoomIn, zoomOut, pan, finish]) button.type = 'button';
   finish.className = 'canvas-button canvas-ref-select takeover-finish';
-  const title = document.createElement('h1');
-  title.className = 'takeover-title';
-  title.textContent = '浏览器接管';
   const menu = document.createElement('div');
   menu.className = 'takeover-menu';
   menu.hidden = true;
@@ -121,10 +122,9 @@ export function mountBrowserTakeover(pane, ticket, correlationId) {
   more.setAttribute('aria-label', '更多操作');
   more.onclick = () => { menu.hidden = !menu.hidden; more.setAttribute('aria-expanded', String(!menu.hidden)); };
   menu.append(status, pan, keyboard);
-  controls.append(zoomOut, zoomIn, select, more, finish, menu);
-  pane.replaceChildren(title, controls, viewportBox, textInput);
+  pane.replaceChildren(viewportBox, textInput, zoomOut, zoomIn, select, more, finish, menu);
   select.style.display = '';
-  createIconsIn(controls);
+  createIconsIn(pane);
   let zoom = 1;
   const updateZoom = () => {
     image.style.maxWidth = zoom === 1 ? '100%' : 'none';
