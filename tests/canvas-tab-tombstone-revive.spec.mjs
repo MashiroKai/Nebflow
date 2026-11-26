@@ -214,7 +214,7 @@ test('hidden restored tab receives its position upon activation', async ({ brows
 
 test('user scroll intent cancels pending layout restore', async ({ browser }) => {
   const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER)], activeTabId: KEEPER_ID };
-  const { ctx, page } = await bootPage(browser, { serverArchive: archive, lsSeed: archive, files: { [KEEPER]: { content: MD(400) } } });
+  const { ctx, page } = await bootPage(browser, { serverArchive: archive, lsSeed: archive, instrumentResize: true, files: { [KEEPER]: { content: MD(400) } } });
   await page.evaluate(id => localStorage.setItem(`canvas_scroll:${location.origin}:${id}`, JSON.stringify({ top: 600 })), KEEPER_ID);
   await page.reload();
   const scroller = page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`);
@@ -224,6 +224,8 @@ test('user scroll intent cancels pending layout restore', async ({ browser }) =>
     el.scrollTop = 200;
     el.firstElementChild.style.paddingBottom = '200px';
   });
+  await expect.poll(() => page.evaluate(() => window.__scrollObservers.some(o => o.disconnected === true)), { timeout: 3000 }).toBe(true);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBe(200);
   await ctx.close();
 });
@@ -239,6 +241,19 @@ test('reading-position observer disconnects after timeout', async ({ browser }) 
   await expect.poll(() => page.evaluate(() => window.__scrollObservers.some(o => o.disconnected === true)), { timeout: 5000 }).toBe(true);
   await scroller.evaluate(el => { el.scrollTop = 200; el.firstElementChild.style.paddingBottom = '200px'; });
   await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBe(200);
+  await ctx.close();
+});
+
+test('different origins isolate reading position stores', async ({ browser }) => {
+  const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER)], activeTabId: KEEPER_ID };
+  const { ctx, page } = await bootPage(browser, { serverArchive: archive, lsSeed: archive, files: { [KEEPER]: { content: MD(400) } } });
+  const scroll = page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`);
+  await expect(scroll).toBeVisible({ timeout: 15000 });
+  await scroll.evaluate(el => { el.scrollTop = 600; el.dispatchEvent(new Event('scroll')); });
+  await expect.poll(() => page.evaluate(id => localStorage.getItem(`canvas_scroll:${location.origin}:${id}`), KEEPER_ID)).not.toBeNull();
+  const other = await ctx.newPage();
+  await other.goto(`http://localhost:${PORT}/index.html`);
+  expect(await other.evaluate(id => localStorage.getItem(`canvas_scroll:${location.origin}:${id}`), KEEPER_ID)).toBeNull();
   await ctx.close();
 });
 
