@@ -2,6 +2,73 @@
 import { test, expect } from '@playwright/test';
 import { createSession } from '../scripts/lib/visual-harness.mjs';
 
+for (const path of ['history', 'live', 'reconnect']) {
+  test(`all-off visible layers: ${path}`, async ({ browser }) => {
+    const session = await createSession(browser, { width: 1280, height: 800 });
+    try {
+      await session.boot({ messages: [
+        { type: 'user', text: 'own green fixture' },
+        { type: 'user', injected: true, source: 'delegate', eventType: 'completed', sender: 'worker', text: 'injected fixture' },
+      ] });
+      const page = session.page;
+      await page.locator('#settings-btn').click();
+      await page.locator('#message-display-entry').click();
+      await page.locator('#toggle-main-blue-messages').click();
+      await page.locator('#toggle-main-non-report').click();
+      await page.locator('#settings-modal-close').click();
+      if (path === 'history') {
+        await page.evaluate(async () => {
+          const { default: state, LS_SESSIONS_KEY } = await import('/js/state.js');
+          const { restoreFromStorage } = await import('/js/persistence.js');
+          localStorage.setItem(LS_SESSIONS_KEY, JSON.stringify({ [state.activeSessionId]: [
+            { type: 'ai', text: 'process one' }, { type: 'ai', text: 'process two' },
+            { type: 'ai', text: 'process exterior<report>report fixture</report>closing fixture' },
+          ] }));
+          restoreFromStorage();
+        });
+      } else if (path === 'live') {
+        await page.evaluate(async () => {
+          const chat = await import('/js/chat.js');
+          for (const text of ['process one', 'process two', 'process exterior<report>report fixture</report>closing fixture']) { chat.appendAiText(text); chat.finishAi(); }
+        });
+      } else {
+        await page.evaluate(async () => {
+          const { default: state } = await import('/js/state.js');
+          const { activeView } = await import('/js/chatView.js');
+          const { replayHistoryPageInitialLoad } = await import('/js/chat/historyReplay.js');
+          const sid = state.activeSessionId;
+          state.busySessionIds.delete(sid);
+          state.pendingRestore[sid] = { text: 'process exterior<report>report fixture</report>closing fixture' };
+          replayHistoryPageInitialLoad({ type: 'historyPage', sessionId: sid, messages: [
+            { type: 'user', text: 'own green fixture' },
+            { type: 'user', injected: true, source: 'delegate', eventType: 'completed', sender: 'worker', text: 'injected fixture' },
+            { type: 'ai', text: 'process one' }, { type: 'ai', text: 'process two' },
+          ] }, activeView);
+        });
+      }
+      const counts = await page.evaluate(() => {
+        const visible = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+        const chat = document.querySelector('#chat');
+        const bubbles = [...chat.querySelectorAll('.bubble')];
+        const rows = [...chat.querySelectorAll(':scope > .row')];
+        return {
+          injected: bubbles.filter(el => el.matches('.injected') && visible(el)).length,
+          process: bubbles.filter(el => /process (one|two|exterior)|closing fixture/.test(el.innerText) && visible(el)).length,
+          hiddenRowsWithBox: rows.filter(el => (el.matches('.nf-main-no-report') || el.querySelector(':scope > .bubble.injected')) && visible(el)).length,
+          report: bubbles.filter(el => el.innerText.includes('report fixture') && visible(el)).length,
+          own: bubbles.filter(el => el.innerText.includes('own green fixture') && !el.matches('.injected') && visible(el)).map(el => getComputedStyle(el).backgroundColor),
+        };
+      });
+      expect(counts.injected).toBe(0);
+      expect(counts.process).toBe(0);
+      expect(counts.hiddenRowsWithBox).toBe(0);
+      expect(counts.report).toBeGreaterThan(0);
+      expect(counts.own.length).toBeGreaterThan(0);
+      expect(counts.own[0]).not.toBe('rgba(0, 0, 0, 0)');
+    } finally { await session.close(); }
+  });
+}
+
 for (const [device, width, height] of [['desktop', 1280, 800], ['mobile', 390, 844]]) {
   for (const theme of ['light', 'dark']) {
     test(`settings hints match schedule geometry ${device} ${theme}`, async ({ browser }) => {
