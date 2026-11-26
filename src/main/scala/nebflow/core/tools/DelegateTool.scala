@@ -1680,7 +1680,10 @@ You will be notified when it completes via a system message. Do NOT duplicate th
                     case None => IO.unit
                   }
                 case _ => IO.unit
-          (if protectedMode then protectedFailure
+          resources.subAgentTaskStore.recordStartupFailure(
+            parentSessionId.getOrElse(""), subagentId, spawnRunId,
+            s"spawn failed: ${Option(error.getMessage).getOrElse(error.getClass.getSimpleName)}"
+          ).attempt.void *> (if protectedMode then protectedFailure
            else
              resources.subAgentTaskStore
                .completeRun(

@@ -50,7 +50,6 @@ import scala.concurrent.duration.*
  */
 object BlockingSubagent:
   private val logger = NebflowLogger(getClass)
-
   /**
    * 子会话原语（dispatcher 重设计 P0「抽件」）——单点 = [[SubagentPrimitives]]。
    * 复用面经此 re-export 原样暴露（既有 [[BlockingSubagent.awaitResult]] /
@@ -107,7 +106,28 @@ object BlockingSubagent:
               sessionCwd = ctx.sessionCwd.orElse(Some(ctx.projectRoot)),
               rootSessionId = rootOf(ctx)
             )
-            ref <- NodeRunner.spawnAgentActor(system, params)
+            ref <- StartingSpawn.run(
+              resources.subAgentTaskStore.recordTask(
+                SubAgentTask(
+                  taskId = childId,
+                  parentSessionId = parentSid.getOrElse(""),
+                  agentName = defName,
+                  prompt = resolvedPrompt,
+                  description = description,
+                  status = "starting",
+                  retryCount = 0,
+                  spawnedAt = System.currentTimeMillis(),
+                  completedAt = None,
+                  lastError = None,
+                  source = "subagent",
+                  toolCallId = Option(ctx.toolCallId).filter(_.nonEmpty)
+                )
+              ),
+              NodeRunner.spawnAgentActor(system, params),
+              resources.subAgentTaskStore.updateStatus(parentSid.getOrElse(""), childId, "running"),
+              reason => resources.subAgentTaskStore.updateStatus(parentSid.getOrElse(""), childId, "failed", lastError = Some(reason)),
+              reason => logger.warn(s"subagent $childId remains starting after running write retries: $reason")
+            )
             _ <- NodeRunner.registerAgent(
               resources,
               id = childId,
@@ -122,24 +142,6 @@ object BlockingSubagent:
               lastActivityMs = System.currentTimeMillis(),
               parentSessionId = parentSid.getOrElse("")
             )
-            _ <- resources.subAgentTaskStore
-              .recordTask(
-                SubAgentTask(
-                  taskId = childId,
-                  parentSessionId = parentSid.getOrElse(""),
-                  agentName = defName,
-                  prompt = resolvedPrompt,
-                  description = description,
-                  status = "running",
-                  retryCount = 0,
-                  spawnedAt = System.currentTimeMillis(),
-                  completedAt = None,
-                  lastError = None,
-                  source = "subagent",
-                  toolCallId = Option(ctx.toolCallId).filter(_.nonEmpty)
-                )
-              )
-              .handleErrorWith(e => logger.warn(s"subAgentTaskStore.recordTask failed: ${e.getMessage}"))
             // sleep-poll 禁令批 C 段：步/子会话首条消息注入等待纪律铁律
             // （Defaults.NoSleepPollRule 单点——delegate brief / 节点脚注同源）。
             // Subagent role policy overrides shared background advice: its shell
