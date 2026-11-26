@@ -1,5 +1,17 @@
 # Complete the personal profile readings and give the avatar a website entry
 
+## Later author rulings and present contract
+
+The historical rationale below records the original batch, not current Google behavior.
+On 2026-11-21 the author directed 「个人主页 解释性文字去掉 另外google的状态为什么没有显示」,
+and clarified 「谷歌绑定为什么没了？要也显示出来呀」. On 2026-11-26 the author asked
+「然后个人主页我不是让优化过吗 包括google不显示的问题 怎么没改 是没合并吗」.
+The current contract is the updated PIC-REQ-003: keep the row, show the server-side Logto
+reading, and fall back to unknown on missing, failed or timed-out reads without Google
+explanatory copy. The server lookup is bounded; this is not a live-account verification.
+Historical claims below that Google has no source, must always be unknown or that this batch
+has no backend are superseded by `profile-page-cleanup` and the current truth path.
+
 ## Why
 
 The author opened the personal profile on the phone (2026-11-18) and read the account group

@@ -1,3 +1,7 @@
+## Later rulings
+
+This checklist records the original batch. The 2026-11-21 instruction 「个人主页 解释性文字去掉 另外google的状态为什么没有显示」 and review 「谷歌绑定为什么没了？要也显示出来呀」 supersede its Google explanation and unknown-only claims. The 2026-11-26 request 「然后个人主页我不是让优化过吗 包括google不显示的问题 怎么没改 是没合并吗」 reconfirms the profile requirement; current behavior and verification are in `profile-page-cleanup` and PIC-REQ-003.
+
 ## Implementation
 
 - [x] Give the identity readout one live entry point: `ensureIdentityLive()` in
