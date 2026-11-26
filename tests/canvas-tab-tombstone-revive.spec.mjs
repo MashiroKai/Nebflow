@@ -233,10 +233,15 @@ test('closing and immediately reopening an in-flight path converges without dupl
     await canvas.openWorkspaceItem({ id, itemType: 'markdown', title: '已关闭报告.md', absPath: path, content: '# new\n\n' + Array.from({length:100}, (_, i) => `L${i}: body`).join('\n'), pinned: true });
   }, { id: CLOSED_ID, path: CLOSED });
   const pane = page.locator(paneSel(CLOSED_ID));
-  await expect(pane.locator('.canvas-md-scroll')).toBeVisible();
+  const scroll = pane.locator('.canvas-md-scroll');
+  await expect(scroll).toBeVisible();
+  await expect.poll(() => scroll.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(300);
+  await scroll.evaluate(el => { el.dispatchEvent(new WheelEvent('wheel')); el.scrollTop = 300; });
+  const before = await scroll.evaluate(el => el.scrollTop);
   await page.waitForTimeout(1500);
   await expect(pane).toHaveCount(1);
-  await expect(pane.locator('.canvas-md-scroll')).toBeVisible();
+  await expect(scroll).toBeVisible();
+  expect(await scroll.evaluate(el => el.scrollTop)).toBe(before);
   await ctx.close();
 });
 
