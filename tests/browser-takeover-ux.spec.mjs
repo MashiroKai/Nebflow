@@ -38,14 +38,21 @@ try {
     await card.click();
     assert.deepEqual(await page.evaluate(() => window.sent[0]), {type:'browserTakeoverTicket',correlationId:'abc-123'});
     console.log(`${label}: live card and ticket request PASS`);
+    await page.reload();
+    await page.waitForFunction(() => window.__ready);
     await page.evaluate(async () => {
+      const state = (await import('/src/main/resources/web/js/state.js')).default;
+      window.sent = [];
+      state.ws = { readyState: WebSocket.OPEN, send: s => window.sent.push(JSON.parse(s)) };
       document.querySelector('#chat').replaceChildren();
       const { restoreFromBackendHistory } = await import('/src/main/resources/web/js/persistence.js');
       restoreFromBackendHistory([{type:'ai', isRoot:true, text:'<report>历史 {{takeover:history-456}}</report>'}], {scrollToBottom:false});
     });
     await page.waitForSelector('.takeover-card');
     assert.equal(await page.locator('.takeover-card').count(), 1, `${label}: history card`);
-    console.log(`${label}: history card PASS`);
+    await page.locator('.takeover-card').click();
+    assert.deepEqual(await page.evaluate(() => window.sent[0]), {type:'browserTakeoverTicket',correlationId:'history-456'});
+    console.log(`${label}: history card and independent ticket PASS`);
     await page.evaluate(async () => {
       window.viewerSent = [];
       window.WebSocket = class {
@@ -67,7 +74,36 @@ try {
     });
     assert.equal((await page.evaluate(() => window.viewerSent[0])).type, 'start');
     if (shots) await page.screenshot({ path: `${shots}/${label}-viewer.png` });
+    const img = page.locator('#takeover-fixture img');
+    const before = await img.boundingBox();
+    if (label === 'desktop') {
+      await page.mouse.click(before.x + before.width / 2, before.y + before.height / 2);
+      const pressed = await page.evaluate(() => window.viewerSent.find(x => x.event?.type === 'mousePressed')?.event);
+      assert(Math.abs(pressed.x - 400) < 2 && Math.abs(pressed.y - 300) < 2, 'desktop mouse coordinates');
+    } else {
+      const cdp = await page.context().newCDPSession(page);
+      const x = before.x + before.width / 2, y = before.y + before.height / 2;
+      await cdp.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[{x,y,id:1}]});
+      await cdp.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[{x,y:y-30,id:1}]});
+      await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+      assert(await page.evaluate(() => window.viewerSent.some(x => x.event?.type === 'mouseWheel' && x.event.deltaY > 0)), 'touch drag scroll');
+    }
     await page.locator('.takeover-zoom-in').click();
+    if (label === 'mobile') {
+      await page.getByRole('button', {name:'平移画面'}).click();
+      const rect = await img.boundingBox();
+      const cdp = await page.context().newCDPSession(page);
+      const x = 300, y = rect.y + Math.min(100, rect.height / 2);
+      await cdp.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[{x,y,id:2}]});
+      await cdp.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[{x:x-100,y,id:2}]});
+      await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+      assert(await page.evaluate(() => document.querySelector('#takeover-fixture img').parentElement.scrollLeft > 0), 'touch pan scrolls viewport');
+      await page.getByRole('button', {name:'平移画面'}).click();
+      const moved = await img.boundingBox();
+      await page.touchscreen.tap(180, y);
+      const pressed = await page.evaluate(() => window.viewerSent.filter(x => x.event?.type === 'mousePressed').at(-1)?.event);
+      assert(Math.abs(pressed.x - ((180 - moved.x) * 800 / moved.width)) < 2, 'pan and zoom coordinate mapping');
+    }
     if (shots) await page.screenshot({ path: `${shots}/${label}-zoom.png` });
     await page.locator('.takeover-keyboard').click();
     await page.locator('#takeover-fixture textarea').fill('测试');
