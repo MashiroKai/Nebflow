@@ -82,10 +82,17 @@ for (const inset of [0, 47, 59]) {
     const result = await session.page.evaluate((safe) => {
       const root = document.querySelector('#canvas-fav-page');
       const back = root.querySelector('.cfp-back').getBoundingClientRect();
-      const title = root.querySelector('.cfp-title').getBoundingClientRect();
+      const titleEl = root.querySelector('.cfp-title');
+      const title = titleEl.getBoundingClientRect();
       const search = root.querySelector('.cfp-search').getBoundingClientRect();
-      const right = root.querySelector('.cfp-actions')?.getBoundingClientRect();
-      return { clearance: back.top >= safe && search.top >= back.bottom, chrome: !!right && title.left >= back.right && title.right <= right.left };
+      const rightEl = root.querySelector('.cfp-actions');
+      const right = rightEl?.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(titleEl);
+      const texts = [...range.getClientRects()];
+      const overlap = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      const textClear = texts.length > 0 && [...(rightEl?.children || [])].every((child) => texts.every((rect) => !overlap(rect, child.getBoundingClientRect())));
+      return { clearance: back.top >= safe && search.top >= back.bottom, chrome: !!right && title.left >= back.right && title.right <= right.left && textClear };
     }, inset);
     for (const key of ['clearance', 'chrome']) { console.log(`${result[key] ? 'PASS' : 'FAIL'} favorites safe=${inset} ${key}`); if (!result[key]) failures++; }
   } catch (error) { failures++; console.error(`FAIL favorites safe=${inset}: ${error.message}`); }
