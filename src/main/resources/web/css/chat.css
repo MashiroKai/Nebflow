@@ -1304,7 +1304,8 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
   padding: var(--ds-space-block-y) 0;
   font-size: var(--ds-fs-hint);
   color: #999;
-  min-height: 36px;
+  height: 36px;
+  box-sizing: border-box;
 }
 .history-loader .history-spinner {
   width: 14px; height: 14px;

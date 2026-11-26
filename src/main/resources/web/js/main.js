@@ -2308,7 +2308,9 @@ onMessage('historyPage', (msg, view) => {
         const anchor = captureHistoryAnchor(chat);
         const previousOverflowAnchor = chat.style.overflowAnchor;
         chat.style.overflowAnchor = 'none';
-        chat.prepend(container);
+        const loader = chat.querySelector(':scope > .history-loader');
+        if (loader) loader.after(container);
+        else chat.prepend(container);
         restoreHistoryAnchor(anchor);
         chat.style.overflowAnchor = previousOverflowAnchor;
         view.pagination.offset = msg.offset;
