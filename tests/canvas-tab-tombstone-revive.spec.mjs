@@ -220,6 +220,21 @@ test('closing immediately flushes the reading position by file path', async ({ b
   await ctx.close();
 });
 
+test('noncanonical lazy tab can show failure and retry', async ({ browser }) => {
+  const alternate = 'custom-document-id';
+  const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(alternate, CLOSED)], activeTabId: KEEPER_ID };
+  const files = { [KEEPER]: { content: MD(30) }, [CLOSED]: { error: 'missing' } };
+  const { ctx, page } = await bootPage(browser, { lsSeed: archive, serverArchive: archive, files });
+  await expect(page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`)).toBeVisible();
+  await page.evaluate(async id => (await import('/js/canvas.js')).setActiveTab(id), alternate);
+  const pane = page.locator(paneSel(alternate));
+  await expect(pane.getByRole('button', { name: /重试/ })).toBeVisible();
+  files[CLOSED] = { content: MD(30) };
+  await pane.getByRole('button', { name: /重试/ }).click();
+  await expect(pane.locator('.canvas-md-scroll')).toBeVisible();
+  await ctx.close();
+});
+
 test('failed lazy read shows retry and can recover', async ({ browser }) => {
   const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)], activeTabId: KEEPER_ID };
   const files = { [KEEPER]: { content: MD(30) }, [CLOSED]: { error: 'missing' } };

@@ -2323,6 +2323,11 @@ export async function openWorkspaceItem(item) {
 
   // F3 (2026-08-30 作者裁定 + 方案 §8.4 F3): readFile 失败的「文件不可读」骨架标签。
   if (item.error) {
+    if (viaRestore && absPath && !tabs.has(id)) {
+      for (const [existingId, existing] of tabs) {
+        if (existing.absPath === absPath && existing._lazyState === 'loading') { id = existingId; break; }
+      }
+    }
     // 已有该路径标签（后台刷新失败）→ 保留原内容，不覆盖成错误提示。
     if (tabs.has(id)) {
       const lazyEntry = tabs.get(id);
