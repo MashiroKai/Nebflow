@@ -538,13 +538,20 @@ private[gateway] object WsTasksWorkspaceHandlers:
       // **对定时任务面生效**（两段化批 2026-11-05 的「task 面 detail 恒 None」口
       // 径由本批扩大：行为可逆——旧调用方不传 detail，detail 恒 None，逐字节不变）。
       // name 仍是 upsert 键（不参与展示），不在此设。
+      val eventTask = hc.get[Boolean]("eventTask").getOrElse(false)
       val task = nebflow.core.scheduler.ScheduledTask.create(
         crSessionId,
         crContent,
         crTriggerAt,
         crRefPath,
         crRepeat,
+        name = Option.when(eventTask)(crName).flatten,
+        condition = Option.when(eventTask)(hc.get[String]("condition").toOption).flatten,
+        project = Option.when(eventTask)(crProject).flatten,
         detail = crDetail
+      ).copy(
+        source = Option.when(eventTask)(nebflow.core.scheduler.TodoTaxonomy.SourceUser),
+        originalInput = Option.when(eventTask)(hc.get[String]("originalInput").toOption).flatten
       )
       sharedResources.scheduledTaskStore.addTask(task).flatMap { _ =>
         // Creation audit trail: without this line a lost WS create (fire-and-forget

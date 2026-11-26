@@ -149,6 +149,21 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
   private def rowOf(frames: List[Json], idx: Int = 0): Json =
     frames.lift(idx).flatMap(_.hcursor.downField("task").focus).getOrElse(Json.Null)
 
+  test("human event task creation persists original input and validated schedule") {
+    withRig { (c, res) =>
+      val trigger = now + 3600000L
+      val frame = s"""{"type":"createScheduledTask","sessionId":"s1","eventTask":true,"content":"review","originalInput":"review tomorrow","triggerAt":$trigger,"repeat":"daily","condition":"git-tip:/repo"}"""
+      for
+        frames <- send(c, "createScheduledTask", frame)
+        saved <- res.scheduledTaskStore.loadTasks("s1")
+      yield
+        assertEquals(types(frames), List("scheduledTaskCreated"))
+        assertEquals(saved.head.source, Some("user"))
+        assertEquals(saved.head.condition, Some("git-tip:/repo"))
+        assertEquals(saved.head.asJson.hcursor.get[String]("originalInput").toOption, Some("review tomorrow"))
+    }
+  }
+
   test("event task scope includes cross-session paused and conditional tasks without changing legacy lists") {
     withRig { (c, res) =>
       val once = ScheduledTask("event-once", "s1", "once", past, 1000L, source = Some("tool"))
