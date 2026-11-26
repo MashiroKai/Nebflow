@@ -60,10 +60,19 @@ class LoginCommandSpec extends FunSuite:
     assertEquals(CommandRegistry.get("whoami").map(_.description), Some(LoginCopy.WhoamiDesc))
   }
 
-  test("三命令各恰一个子命令（裸 `stand login` 因此可直接执行）；login 参数面为空（--device-code 已退役）") {
+  test("三命令各恰一个子命令（裸 `stand login` 因此可直接执行）；login 参数面 = --switch/--takeover 两项，--device-code 仍退役") {
     for n <- List("login", "logout", "whoami") do assertEquals(CommandRegistry.get(n).map(_.subcommands.size), Some(1))
-    assertEquals(CommandRegistry.get("login").map(_.subcommands.flatMap(_.params)), Some(Nil))
-    assertEquals(CommandRegistry.get("login").map(_.examples), Some(List("stand login")))
+    // 同机换账号（2026-11-26 作者令 18:20「那我们不应该有切换账号这样的操作吗」+「新登录即抢占」）：
+    // 参数面是**有意新增**的两位，不再是空表 —— 但只许这两位；设备码时代的 `--device-code`
+    // 仍在退役名单上，不许随这次扩容悄悄回潮。
+    val names = CommandRegistry.get("login").map(_.subcommands.flatMap(_.params).map(_.name)).getOrElse(Nil)
+    for required <- List("switch", "takeover") do assert(names.contains(required), s"缺参数面 $required: $names")
+    assert(!names.contains("device-code"), s"--device-code 已退役，不得回潮: $names")
+    assertEquals(names.distinct.size, names.size, s"参数不得重复: $names")
+    assertEquals(
+      CommandRegistry.get("login").map(_.examples),
+      Some(List("stand login", "stand login --switch"))
+    )
   }
 
   // ── C. 交互提示文案（#924 新增；stderr 通道） ────────────────────────────
@@ -549,7 +558,7 @@ class LoginCommandSpec extends FunSuite:
     assertEquals(fake.calls.size, 0, "no_input 出口必须零出站")
   }
 
-  test("signInWith：register 机器闸 409 透传分类 ⇒ register_failed 稳定码") {
+  test("signInWith：register 机器闸 409 透传上游 reason ⇒ device_bound_other_account 稳定码 + --takeover 出路") {
     val fake = PostFake { case _ =>
       Left(wrapped(409, """{"error":"device bound to another account","code":"device_bound_other_account"}"""))
     }
@@ -559,11 +568,20 @@ class LoginCommandSpec extends FunSuite:
         fake.post,
         IO.pure(Some("a@b.c")),
         IO.pure(Some(password)),
-        loginGate = _ => IO.pure(Right(()))
+        loginGate = _ => IO.pure(Right(())),
+        // 拒答面直测：确认位注入 false，不读真实 stdin（否则本断言依赖跑测环境的输入流）。
+        confirmTakeover = IO.pure(false)
       )
       .unsafeRunSync() match
-      case CliResult.Error(msg, 1) => assert(msg.contains("(code: register_failed)"), msg)
-      case other => fail(s"expected register_failed, got $other")
+      case CliResult.Error(msg, 1) =>
+        // 2026-11-26 作者令「不仅是要给出原因 还要给出解决办法」：码位是**具体闸因**
+        // （不是笼统 register_failed），同一行带上游 reason 与一条能走通的 --takeover。
+        assert(msg.contains("(code: device_bound_other_account)"), msg)
+        assert(!msg.contains("(code: register_failed)"), s"闸因不得塌回笼统码: $msg")
+        assert(msg.contains("server: device bound to another account"), s"上游 reason 不得丢: $msg")
+        assert(msg.contains("stand login --takeover"), s"必须给出可执行的出路: $msg")
+        assert(msg.contains("revoked"), s"须说清代价（旧会话被吊销）: $msg")
+      case other => fail(s"expected device_bound_other_account, got $other")
   }
 
   test("signInWith: passwords retain whitespace from piped input through the JSON request") {
