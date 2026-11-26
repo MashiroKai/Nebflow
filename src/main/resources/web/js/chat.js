@@ -918,6 +918,18 @@ export function finishAi(durationMs, model) {
       bubble.innerHTML = renderMarkdownWithMath(activeView.stream.aiText || '', true, rootFace ? { report: true } : undefined);
       if (rootFace) markZeroBlockFace(bubble, activeView.stream.aiText || '');
     }
+    if (activeView.dom.chat.id === 'chat' && !rootFace) {
+      const row = bubble.closest('.row');
+      const inner = extractOutputInner(activeView.stream.aiText || '');
+      if (row) {
+        row.classList.toggle('nf-main-no-report', inner === null);
+        const filtered = document.createElement('div');
+        filtered.className = 'bubble ai nf-main-filtered';
+        if (inner !== null) filtered.innerHTML = renderMarkdownWithMath(inner);
+        bubble.classList.add('nf-main-original');
+        row.insertBefore(filtered, bubble);
+      }
+    }
     if (activeView.dom.chat.id === 'chat') bubble.querySelectorAll('details.nf-human-details').forEach(el => el.remove());
     bubble._nfText = activeView.stream.aiText || '';
     const termText = bubble._nfText;
