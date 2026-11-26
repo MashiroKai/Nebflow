@@ -152,6 +152,14 @@ test('no saved archive keeps existing default without page errors', async ({ bro
   await ctx.close();
 });
 
+test('archive without active selection defaults to first file', async ({ browser }) => {
+  const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)] };
+  const { ctx, page, wsFrames } = await bootPage(browser, { lsSeed: archive, serverArchive: archive, files: { [KEEPER]: { content: MD(30) }, [CLOSED]: { content: MD(30) } } });
+  await expect(page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`)).toBeVisible({ timeout: 15000 });
+  expect(wsFrames.filter(m => m.type === 'pop.readFile').map(m => m.path)).toEqual([KEEPER]);
+  await ctx.close();
+});
+
 test('progressive restore reads only active file and indexes background', async ({ browser }) => {
   const tabs = [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)];
   const archive = { v: 2, tabs, activeTabId: KEEPER_ID };
@@ -244,13 +252,16 @@ test('text reading position restores after reload', async ({ browser }) => {
 
 test('hidden restored tab receives its position upon activation', async ({ browser }) => {
   const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)], activeTabId: CLOSED_ID };
-  const { ctx, page } = await bootPage(browser, { serverArchive: archive, lsSeed: archive, files: { [KEEPER]: { content: MD(400) }, [CLOSED]: { content: MD(400) } } });
+  const { ctx, page, wsFrames } = await bootPage(browser, { serverArchive: archive, lsSeed: archive, files: { [KEEPER]: { content: MD(400) }, [CLOSED]: { content: MD(400) } } });
   await page.evaluate(id => localStorage.setItem(`canvas_scroll:${location.origin}:${id}`, JSON.stringify({ top: 600 })), KEEPER_ID);
   await page.reload();
   await expect(page.locator(paneSel(CLOSED_ID))).toHaveClass(/\bactive\b/, { timeout: 15000 });
-  await expect(page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`)).toHaveCount(1);
+  await expect(page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`)).toHaveCount(0);
+  const previousReads = wsFrames.filter(m => m.type === 'pop.readFile' && m.path === KEEPER).length;
   await page.evaluate(async id => (await import('/js/canvas.js')).setActiveTab(id), KEEPER_ID);
+  await expect(page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`)).toBeVisible();
   await expect.poll(() => page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`).evaluate(el => el.scrollTop)).toBeGreaterThan(500);
+  expect(wsFrames.filter(m => m.type === 'pop.readFile' && m.path === KEEPER)).toHaveLength(previousReads + 1);
   await ctx.close();
 });
 
