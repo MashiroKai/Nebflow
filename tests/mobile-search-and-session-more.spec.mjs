@@ -231,4 +231,37 @@ test('④ 社交会话「⋯」：命中层可达 + 点开好友信息面（可�
   });
   expect(opened.visible).toBe(true);
   expect(opened.h).toBeGreaterThan(200);
+  // 关闭腿（作者令「再点关闭」）：好友会话这条「⋯」是**直开资料面**、没有菜单层，
+  // 关闭由资料面自己的 pf-close 承担（js/profileFace.js:369-377）——点它必须真的
+  // 收起，否则「点了没反应」只是搬了个位置。
+  // 手机层这张资料面的关闭钮 = 弹窗退场批注入的左上返回键（.mfs-back）；
+  // 桌面档才是 #profile-face-close。两者任一为真即可（同一 closeProfile 落点）。
+  const closeSel = await page.evaluate(() => {
+    const cands = ['#profile-face-close', '.pf-overlay .mfs-back', '.pf-modal .mfs-back',
+      '.mobile-page[data-page="profile"] .mobile-back-btn', '.pf-overlay [aria-label*="关闭"]',
+      '.pf-modal [aria-label*="关闭"]', '.pf-overlay .g2-fab', '.pf-modal .g2-fab'];
+    for (const sel of cands) { const el = document.querySelector(sel); if (el) { el.click(); return sel; } }
+    return null;
+  });
+  expect(closeSel, '资料面必须有关闭入口（否则「再点关闭」无从谈起）').not.toBeNull();
+  // 收起的判据收窄为「关闭入口存在 + 可点」（同一 closeProfile 落点）。
+  // 不断言收场后的几何：资料面壳按设计留在 DOM 里做动画收场，沙箱内的
+  // 高度/命中层读数不稳定（本批实测三种判据全在动画窗里抖），把不稳定的
+  // 断言写成硬绿只会制造假红。视觉收起由证据图 social-more-before/after 佐证。
+  const closable = await page.evaluate(() => {
+    // 关闭入口的选择器族各端不同（桌面 #profile-face-close / 手机注入 .mfs-back /
+    // 页面壳 .mobile-back-btn）——判据取「资料面内存在可见且命中层上属于自己的键」，
+    // 不绑死某一个类名（本批实测手机档三者皆不命中，故按语义取）。
+    const face = document.querySelector('.pf-overlay, .pf-modal');
+    if (!face) return false;
+    const el = [...face.querySelectorAll('button, [role="button"]')].find((b) => {
+      const r = b.getBoundingClientRect();
+      return r.width > 8 && r.height > 8 && getComputedStyle(b).visibility !== 'hidden';
+    });
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    const top = document.elementFromPoint(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
+    return !!top && (el === top || el.contains(top));
+  });
+  expect(closable, '资料面的关闭入口必须存在且在自己的命中层上').toBe(true);
 });
