@@ -1318,7 +1318,7 @@ function disposeTabEditor(entry) {
  *  @param {object} opts  — { type: 'flow'|'markdown'|'code'|'html'|'generic', closable: bool }
  *  @returns {object|null} — The tab entry, or null on failure. */
 export function openTab(id, title, opts = {}) {
-  const { type = 'generic', closable = true, pinned = false, noRevive = false } = opts;
+  const { type = 'generic', closable = true, pinned = false, noRevive = false, indexOnly = false } = opts;
 
   // Open the panel if it's not already visible.
   if (!isCanvasOpen()) openCanvas();
@@ -1431,7 +1431,9 @@ export function openTab(id, title, opts = {}) {
     previewTabs.set(previewKey, id);
   }
 
-  if (noRevive && restoreActiveId) {
+  if (indexOnly) {
+    // Index shells are created without activating or requesting content.
+  } else if (noRevive && restoreActiveId) {
     if (id === restoreActiveId || !activeTabId) {
       restoringOpen = true;
       setActiveTab(id);
@@ -1965,6 +1967,11 @@ export function setActiveTab(id) {
   // Scroll the activated tab into view — with many tabs the active one can
   // be clipped out of the horizontal tab bar.
   const activated = tabs.get(id);
+  if (activated?._lazyState === 'unloaded') {
+    activated._lazyState = 'loading';
+    activated.paneEl.textContent = '加载中…';
+    sendFileRestoreRequests([activated]);
+  }
   if (activated?.tabEl) {
     activated.tabEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
   }
@@ -2357,6 +2364,14 @@ export async function openWorkspaceItem(item) {
     // 仍不抢激活（同下方 :1067 口径），面板开着的路径零变化。
     if (!item.background && !isCanvasOpen()) openCanvas();
     const entry = tabs.get(id);
+    if (viaRestore && entry._lazyState === 'loading') {
+      const { renderFile } = await import('./fileViewers.js');
+      await renderFile(entry.paneEl, { itemType, content, absPath, fileName: title, size, path: item.path, rootPath: item.rootPath, anchor, warnings, stream, mtimeMs, readOnly });
+      if (tabs.get(id) !== entry) return;
+      entry._lazyState = 'loaded';
+      attachReadingPosition(entry);
+      return;
+    }
     const forceSnapshot = item.background && manual ? entry._forceRefreshDirtySnapshot : undefined;
     entry._forceRefreshDirtySnapshot = undefined;
     const forceDiscard = forceSnapshot != null && forceSnapshot === entry.paneEl._nfSourceDirtyFor && entry.paneEl.dataset.sourceMode !== '1';
@@ -6572,6 +6587,23 @@ function openPanelTab(tab) {
 // 批量发送文件标签的 readFile 恢复请求（WS 未就绪时延迟到 onopen）。
 // 这是 restoreFromData / reconcileFromServer 共用的文件恢复通道。
 // 用 requestedFilePaths 去重：本地恢复已派发的路径，服务端 reconcile 不再重复发。
+function lazyEligible(tab) {
+  return !!tab.absPath && /\.(md|markdown|txt)$/i.test(tab.absPath);
+}
+
+function createFileIndex(tab) {
+  if (tabs.has(tab.id)) return tabs.get(tab.id);
+  const entry = openTab(tab.id, tab.title, { type: tab.type, absPath: tab.absPath, pinned: true, noRevive: true, indexOnly: true });
+  if (!entry) return null;
+  entry._lazyState = 'unloaded';
+  if (tab.pinned === false) {
+    entry.pinned = false;
+    entry.tabEl.classList.add('preview');
+    previewTabs.set(previewKeyOf(entry.type, entry.absPath), entry.id);
+  }
+  return entry;
+}
+
 function sendFileRestoreRequests(fileTabs) {
   if (fileTabs.length === 0) return;
   // 只发送「未派发过」且「标签尚未打开」的文件，避免本地/服务端双通道重复请求。
@@ -6579,7 +6611,7 @@ function sendFileRestoreRequests(fileTabs) {
   // 自动加载（作者报障「老是会加载我已经关闭的」），拒开闸在下游兜底，
   // 这里把浪费的取数与瞬时加载一起掐掉。
   const fresh = fileTabs.filter((t) => (
-    !requestedFilePaths.has(t.absPath) && !tabs.has(`file:${t.absPath}`) &&
+    !requestedFilePaths.has(t.absPath) && (!tabs.has(`file:${t.absPath}`) || tabs.get(`file:${t.absPath}`)._lazyState === 'loading') &&
     !tombstoneGateActive(`file:${t.absPath}`)
   ));
   if (fresh.length === 0) return;
@@ -6646,8 +6678,16 @@ function restoreFromData(data) {
   }
   if (unpinnedRestored.length > 0) persistTabs();
 
-  // Phase 2 — file tabs, async via readFile WS.
-  if (fileTabs.length > 0) sendFileRestoreRequests(fileTabs);
+  // Index eligible files first; only the selected shell is requested.
+  const lazy = fileTabs.filter(lazyEligible);
+  lazy.forEach(createFileIndex);
+  const eager = fileTabs.filter(t => !lazyEligible(t));
+  if (eager.length > 0) sendFileRestoreRequests(eager);
+  if (!data.activeTabId && !activeTabId && alive.length) {
+    restoringOpen = true;
+    setActiveTab(alive[0].id);
+    restoringOpen = false;
+  }
   if (data.activeTabId && alive.some(t => t.id === data.activeTabId)) {
     restoreActiveId = data.activeTabId;
     if (tabs.has(restoreActiveId)) {
@@ -6684,7 +6724,8 @@ function reconcileFromServer(serverData) {
     openedAny = true;
   }
   if (fileToOpen.length > 0) {
-    sendFileRestoreRequests(fileToOpen);
+    fileToOpen.filter(lazyEligible).forEach(createFileIndex);
+    sendFileRestoreRequests(fileToOpen.filter(t => !lazyEligible(t)));
     openedAny = true;
   }
   // 刷新本地缓存（服务端权威）。#910 追补：墓碑账随写 —— 服务端存档若带
