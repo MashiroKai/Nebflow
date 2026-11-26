@@ -784,11 +784,17 @@ html[data-theme="light"] {
      · canvas-zoom-btn / canvas-pan-toggle（组成员）：组面按作者令重设计为
        胶囊成员（对照 .ta-pill-btn 实测 shadow=none、radius=999px——radius
        由 split.css 族规则给同值）；基线成员的 float 影是被退役钩子的全覆盖
-       副产物，组重设计令（时间后者）取代之 ⇒ 成员投影 none。 */
+       副产物，组重设计令（时间后者）取代之 ⇒ 成员投影 none。
+   同一族的两支写法必须**分开列两条**（`.canvas-button.ask-fab` +
+   `.canvas-button.ask-fab-base`），不得合成 `.canvas-button:is(.ask-fab,
+   .ask-fab-base)`——闸 `scripts/check-canvas-buttons.mjs` 的 G-CB3c 对「共享面
+   规则」逐成员校验 `^\.canvas-button\.[a-z0-9-]+$`（防止把非族成员混进来），
+   `:is()` 展开式不在该形态内即判红；两支分开后特异性与覆盖面完全等价。 */
 .canvas-button.canvas-source-toggle,
 .canvas-button.canvas-ref-select,
 .canvas-button.canvas-find-toggle,
-.canvas-button:is(.ask-fab, .ask-fab-base),
+.canvas-button.ask-fab,
+.canvas-button.ask-fab-base,
 .canvas-button.g2-fab,
 .canvas-button.canvas-pop-btn,
 .canvas-button.canvas-refback-btn,
