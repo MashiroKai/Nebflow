@@ -8,8 +8,9 @@ already exist, that fixes three things:
 
 1. **A reading the client already holds must be rendered.** 未知 is reserved for "this
    machine has no such reading", not for "nobody wired the renderer yet".
-2. **未知 must carry its reason.** A field that cannot be read has to say which layer lacks
-   it and who owns it — the author asked for the information, not for a tidier blank.
+2. **Unknown must remain truthful.** The earlier page explanation was superseded by the author's
+   2026-11-21 instruction 「个人主页 解释性文字去掉 另外google的状态为什么没有显示」;
+   the source and failure boundary remain documented here rather than asserted in page copy.
 3. **The profile page's avatar is a website entry.** It had no behaviour, so this adds one
    instead of overloading an existing gesture.
 
@@ -21,7 +22,7 @@ already exist, that fixes three things:
 | 昵称 | `getIdentityReadout().nickname` | `device.displayName` ← `GET /api/neblink/status` ← id_token `name` claim (`gateway/NeblinkRoutes.scala` decodes it) | the Logto tenant's `name` claim |
 | 邮箱 | `getIdentityReadout().email` | `device.email` ← the same status payload ← id_token `email` claim | the Logto tenant's `email` claim |
 | GitHub 绑定 | `getIdentityReadout().github` | `device.githubLogin` ← status payload (`NeblinkRoutes.scala:296`) ← persisted identity (`device.json`) ← enroll response `githubUsername` (`neblink/identity/NeblinkEnrollment.scala:160`) | the NebLink server's `github_username` for this account |
-| Google 绑定 | nothing — always `null` | **no layer** | the website account page / account service that owns bindings |
+| Google 绑定 | `getIdentityReadout().google` ← `device.google` | `gateway/NeblinkRoutes.scala` ← `neblink/logto/LogtoIdentityReader.scala` ← Logto Management API `identities.google` | Logto identity service; missing, failure or status timeout becomes unknown |
 
 ## Why username needed a probe entry point, not a backend field
 
@@ -41,15 +42,14 @@ and the field had no consumer". Both halves of that note are addressed rather th
 there is now a consumer (the binding row), and the field is *labelled by provenance* — it is
 the GitHub account name the server sent, not a claim that the account is currently authorised
 against GitHub. When the server sends an empty string the row renders 未知 and the gap
-sentence names it, so a stale or absent value can never masquerade as a live binding.
+sentence names it; it is not a live authorization check, and an absent value must not be fabricated.
 
-## What "unknown with a reason" looks like
+## Unknown and explanation boundary
 
-One function, `settingsIdentity.bindingGapNote(id)`, returns the sentence for whichever
-readings are genuinely missing (logged-out state returns nothing: that 未知 is explained by
-the page's own signed-out reading). The mobile page renders it as `.mf-me-gapnote` and the
-desktop face as `#settings-profile-bindnote`; the class names stay distinct so a test can
-point at the field-gap sentence and the website-guidance sentence separately.
+Google is always displayed: the 2026-11-21 review said 「谷歌绑定为什么没了？要也显示出来呀」.
+The server reads Logto and bounds the optional status lookup to 500 ms; missing, failed or
+late readings remain unknown. No Google gap sentence or profile edit instruction is rendered.
+The shared `settingsIdentity.bindingGapNote(id)` still handles an absent GitHub reading.
 
 ## The avatar entry
 
@@ -62,9 +62,8 @@ anchor-free read-only shape.
 
 ## What this change deliberately does not do
 
-- It does not add a binding endpoint, a local binding cache, or any inferred value: an
-  unreadable binding stays unreadable and says so.
-- It does not touch `openspec/changes/profile-multidevice`; this proposal supersedes its
-  "GitHub / Google binding reads — all still absent upstream" sentence for GitHub and
-  restates the Google half with its layer named.
+- It does not infer a binding value: unreadable readings remain unknown. The later
+  server-side Logto truth path and its in-memory cache are documented above.
+- It does not touch `openspec/changes/profile-multidevice`; its earlier claim that both
+  bindings were absent upstream is superseded by the GitHub and Google paths above.
 - It does not land, push, or tag anything.

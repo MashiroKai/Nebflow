@@ -23,6 +23,7 @@
 
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { dirname, extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -55,7 +56,7 @@ const SELF = {
 /** @type {string[]} */
 let consoleErrors = [];
 
-async function boot(page, { mobile }) {
+async function boot(page, { mobile, loggedIn = true, google = null }) {
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 });
   await page.addInitScript(() => {
     localStorage.setItem('nebflow_token', 'e2e-token');
@@ -90,7 +91,7 @@ async function boot(page, { mobile }) {
       if (p === '/api/neblink/status') {
         return route.fulfill({
           status: 200, contentType: 'application/json',
-          body: JSON.stringify({ loggedIn: true, device: SELF, peers: [] }),
+          body: JSON.stringify({ loggedIn, device: { ...SELF, google }, peers: [] }),
         });
       }
       if (p === '/api/users/search') {
@@ -108,7 +109,11 @@ async function boot(page, { mobile }) {
     const file = normalize(join(WEB, p));
     if (!file.startsWith(normalize(WEB))) return route.fulfill({ status: 403, body: 'forbidden' });
     try {
-      return route.fulfill({ status: 200, contentType: MIME[extname(file)] || 'application/octet-stream', body: readFileSync(file) });
+      const rel = p.slice(1);
+      const beforeFiles = new Set(['js/mobile/meFace.js', 'js/settingsIdentity.js', 'js/neblink.js', 'js/locales/zh-CN.js', 'js/locales/en.js', 'css/mobileLayer.css']);
+      const body = process.env.PROFILE_BEFORE && beforeFiles.has(rel)
+        ? execFileSync('git', ['show', `8f447c91f:src/main/resources/web/${rel}`]) : readFileSync(file);
+      return route.fulfill({ status: 200, contentType: MIME[extname(file)] || 'application/octet-stream', body });
     } catch {
       return route.fulfill({ status: 404, body: 'not found' });
     }
@@ -166,27 +171,69 @@ function mobileFields(page) {
 test.describe('资料补全 + 头像跳官网 · 手机腿（390×844，全屏页）', () => {
   test.use({ hasTouch: true, colorScheme: 'dark' });
 
-  test('①②③ 手机个人主页：用户名 / GitHub 绑定 = 真实读数，Google 未知但附缺口说明', async ({ page }) => {
+  test('手机个人主页：真实读数、Google 行及无解释文字', async ({ page }) => {
     await boot(page, { mobile: true });
     await openMobileMe(page);
 
     const read = await mobileFields(page);
+    if (process.env.PROFILE_SHOTS) await page.screenshot({ path: `${process.env.PROFILE_SHOTS}/${process.env.PROFILE_BEFORE ? 'before' : 'after'}-mobile.png` });
     console.log('[①②③] 手机个人主页读数', JSON.stringify(read));
 
     expect(read.fields['用户名'], '① 用户名 = 自证探针读数（修前恒「未知」）').toBe('Mashiro');
     expect(read.fields['昵称'], '昵称 = id_token name claim').toBe('Mashiro');
     expect(read.fields['邮箱'], '邮箱 = id_token email claim').toBe('kaimashiro@qq.com');
     expect(read.fields['GitHub 绑定'], '② GitHub 绑定 = status.device.githubLogin（修前写死「未知」）').toBe('Mashiro');
-    expect(read.fields['Google 绑定'], '③ Google 绑定本机无来源 ⇒「未知」').toBe('未知');
-    expect(read.gap, '③ 未知必须有解释：缺口说明在场且点名 Google').toContain('Google');
-    expect(read.gap, '③ 缺口说明点明是谁维护（官网账号页）').toContain('官网账号页');
-    // 否定面：缺口说明不得把读到的字段也算进去（防「一律未知 + 一律出句」的假绿）。
-    expect(read.gap, '③ 已读到的 GitHub 不进缺口说明').not.toContain('GitHub');
+    expect(read.fields['Google 绑定'], 'Google 行恢复，缺少读数时未知').toBe('未知');
+    expect(read.gap, '个人主页不显示解释文字').toBe('');
+    await expect(page.locator('.mobile-page[data-page="me"] .mf-me-hint')).toHaveCount(0);
 
     // 只读面：零可编辑控件（假控件禁令不变）。
     await expect(page.locator('.mobile-page[data-page="me"] input, .mobile-page[data-page="me"] select, '
       + '.mobile-page[data-page="me"] textarea, .mobile-page[data-page="me"] [contenteditable="true"], '
       + '.mobile-page[data-page="me"] [role="switch"]')).toHaveCount(0);
+  });
+
+  for (const [name, google, expected] of [
+    ['绑定账号', { bound: true, account: 'fixture@example.test' }, 'fixture@example.test'],
+    ['已绑定', { bound: true, account: '' }, '已绑定'],
+    ['未绑定', { bound: false }, '未绑定'],
+    ['失败降级', null, '未知'],
+  ]) {
+    test(`Google ${name}：服务端夹具传递到手机和桌面`, async ({ page }) => {
+      await boot(page, { mobile: true, google });
+      await openMobileMe(page);
+      expect((await mobileFields(page)).fields['Google 绑定']).toBe(expected);
+      await page.evaluate(async () => (await import('/js/settingsIdentity.js')).openProfileFace());
+      await expect(page.locator('#settings-profile-overlay .sp-field[data-sp-field="google"] .sp-value')).toHaveText(expected);
+    });
+  }
+
+  test('未登录按钮使用统一按钮组件', async ({ page }) => {
+    await boot(page, { mobile: true, loggedIn: false });
+    await page.evaluate(async () => {
+      const host = document.createElement('div');
+      host.id = 'profile-login-fixture';
+      document.body.appendChild(host);
+      (await import('/js/mobile/meFace.js')).buildMeFace('me', host, { push() {} });
+    });
+    const login = page.locator('#profile-login-fixture .mf-me-login');
+    await expect(login).toBeVisible();
+    await expect(login).toHaveClass(/\bcfg-btn\b/);
+    const radius = await login.evaluate(el => parseFloat(getComputedStyle(el).borderTopLeftRadius));
+    expect(radius).toBeGreaterThan(0);
+    if (process.env.PROFILE_SHOTS) {
+      const out = process.env.PROFILE_SHOTS;
+      await login.screenshot({ path: `${out}/button-normal.png` });
+      await login.focus();
+      await login.screenshot({ path: `${out}/button-focus.png` });
+      const box = await login.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await login.screenshot({ path: `${out}/button-pressed.png` });
+      await login.evaluate(el => { el.disabled = true; });
+      await page.mouse.up();
+      await login.screenshot({ path: `${out}/button-disabled.png` });
+    }
   });
 
   test('④ 点头像 = 新标签页开官网（本页不导航；锚点三属性齐备）', async ({ page }) => {
@@ -225,7 +272,7 @@ test.describe('资料补全 + 头像跳官网 · 手机腿（390×844，全屏�
 });
 
 test.describe('资料补全 · 桌面腿（1280×800）', () => {
-  test('⑤ 桌面资料面同读数：GitHub 真实值 + Google 未知 + 同一句缺口说明', async ({ page }) => {
+  test('桌面资料面：GitHub 真实值、Google 行及无缺口句', async ({ page }) => {
     await boot(page, { mobile: false });
     await page.evaluate(async () => (await import('/js/settingsIdentity.js')).openProfileFace());
     const overlay = page.locator('#settings-profile-overlay');
@@ -238,16 +285,17 @@ test.describe('资料补全 · 桌面腿（1280×800）', () => {
       const note = ov?.querySelector('#settings-profile-bindnote');
       return {
         username: f('username'), nickname: f('nickname'), email: f('email'),
-        github: f('github'), google: f('google'),
+        github: f('github'), google: f('google'), hasGoogle: !!ov?.querySelector('.sp-field[data-sp-field="google"]'),
         gap: note && !note.hidden ? (note.textContent || '').trim() : '',
       };
     });
+    if (process.env.PROFILE_SHOTS) await page.screenshot({ path: `${process.env.PROFILE_SHOTS}/${process.env.PROFILE_BEFORE ? 'before' : 'after'}-desktop.png` });
     console.log('[⑤] 桌面资料面读数', JSON.stringify(read));
     expect(read.username, '⑤ 用户名 = 自证探针').toBe('Mashiro');
     expect(read.github, '⑤ GitHub 绑定 = status.device.githubLogin').toBe('Mashiro');
-    expect(read.google, '⑤ Google 绑定 = 未知').toBe('未知');
-    expect(read.gap, '⑤ 桌面面的缺口说明与手机面同源（单点 bindingGapNote）').toContain('官网账号页');
-    expect(read.gap, '⑤ 已读到的 GitHub 不进缺口说明').not.toContain('GitHub');
+    expect(read.hasGoogle, '⑤ Google 绑定行存在（profile-page-cleanup 返工）').toBe(true);
+    expect(read.google, '⑤ Google 绑定 = 未知（无数据源）').toBe('未知');
+    expect(read.gap, '⑤ 读到 GitHub ⇒ 无缺口句').toBe('');
     // 资料面本身仍零外链（官网出口只在手机个人主页那头像一处）。
     await expect(overlay.locator('a[href]')).toHaveCount(0);
   });
