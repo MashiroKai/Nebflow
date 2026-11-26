@@ -3,8 +3,8 @@
   "change": "profile-page-cleanup",
   "mappings": [
     {
-      "requirement": "PIC-REQ-003",
-      "scenario": "PIC-SCN-008",
+      "requirement": "PPC-REQ-001",
+      "scenario": "PPC-SCN-001",
       "implementation": [
         "src/main/resources/web/js/mobile/meFace.js",
         "src/main/resources/web/js/settingsIdentity.js",
@@ -32,8 +32,8 @@
       ]
     },
     {
-      "requirement": "PIC-REQ-003",
-      "scenario": "PIC-SCN-007",
+      "requirement": "PPC-REQ-001",
+      "scenario": "PPC-SCN-002",
       "implementation": [
         "src/main/scala/nebflow/gateway/NeblinkRoutes.scala",
         "src/main/scala/nebflow/neblink/logto/LogtoIdentityReader.scala",
