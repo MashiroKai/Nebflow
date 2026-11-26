@@ -26,6 +26,9 @@ export function renderTakeoverCards(root) {
       const card = buildFileCard({ name: '浏览器接管', ext: 'html' }, { subNote: '打开浏览器接管', onOpen: open });
       card.classList.add('takeover-card');
       const icon = card.querySelector('.fc-icon');
+      icon.classList.remove('html');
+      icon.classList.add('code');
+      card.querySelector('.fc-sub').textContent = '浏览器 · 打开浏览器接管';
       icon.textContent = '';
       const globe = document.createElement('i');
       globe.dataset.lucide = 'globe';
@@ -89,10 +92,13 @@ export function mountBrowserTakeover(pane, ticket, correlationId) {
   keyboard.className = 'takeover-keyboard';
   keyboard.textContent = '键盘';
   const zoomIn = document.createElement('button');
-  zoomIn.className = 'takeover-zoom-in';
-  zoomIn.textContent = '放大';
+  zoomIn.className = 'canvas-button canvas-zoom-btn takeover-zoom-in';
+  zoomIn.setAttribute('aria-label', '放大');
+  zoomIn.innerHTML = '<i data-lucide="zoom-in"></i>';
   const zoomOut = document.createElement('button');
-  zoomOut.textContent = '缩小';
+  zoomOut.className = 'canvas-button canvas-zoom-btn';
+  zoomOut.setAttribute('aria-label', '缩小');
+  zoomOut.innerHTML = '<i data-lucide="zoom-out"></i>';
   const pan = document.createElement('button');
   pan.textContent = '平移画面';
   pan.setAttribute('aria-pressed', 'false');
@@ -110,12 +116,13 @@ export function mountBrowserTakeover(pane, ticket, correlationId) {
   const menu = document.createElement('details');
   menu.className = 'takeover-menu';
   const summary = document.createElement('summary');
-  summary.textContent = '⋯';
+  summary.innerHTML = '<i data-lucide="ellipsis"></i>';
   summary.setAttribute('aria-label', '更多操作');
   menu.append(summary, status, pan, keyboard);
-  controls.append(zoomOut, zoomIn, menu);
-  pane.replaceChildren(title, select, finish, controls, viewportBox, textInput);
+  controls.append(zoomOut, select, zoomIn, menu);
+  pane.replaceChildren(title, finish, controls, viewportBox, textInput);
   select.style.display = '';
+  createIconsIn(controls);
   let zoom = 1;
   const updateZoom = () => {
     image.style.maxWidth = zoom === 1 ? '100%' : 'none';

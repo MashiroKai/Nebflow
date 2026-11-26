@@ -1,6 +1,6 @@
 /* Browser takeover: shared Canvas surface and compact mobile toolbar. */
 .takeover-viewer { display:flex; flex-direction:column; min-height:0; height:100%; position:relative; }
-.takeover-title { margin:var(--ds-space-3); color:var(--color-frame-text, var(--color-text)); }
+.takeover-title { margin:0; padding:var(--ds-space-3); color:var(--color-frame-text, var(--color-text)); background:var(--color-bg); position:relative; z-index:2; }
 .takeover-toolbar { position:absolute; z-index:5; bottom:var(--ds-space-4); left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:var(--ds-space-1); }
 .takeover-menu { position:relative; }
 .takeover-menu summary { display:grid; place-items:center; cursor:pointer; min-width:44px; min-height:44px; border-radius:50%; background:var(--glass-bg); }
@@ -8,6 +8,7 @@
 .takeover-menu[open] .takeover-status { display:block; padding:var(--ds-space-2); }
 .takeover-finish { position:absolute; z-index:6; top:var(--ds-space-3); right:var(--ds-space-3); min-height:44px; padding:0 var(--ds-space-3); background:var(--color-primary); color:white; border:0; border-radius:var(--ds-radius-md); }
 .takeover-toolbar button { min-height:44px; min-width:44px; border:0; border-radius:50%; background:var(--glass-bg); color:var(--color-text); cursor:pointer; padding:0 var(--ds-space-2); }
+.takeover-toolbar .takeover-select { position:static; inset:auto; transform:none; flex:none; }
 .takeover-toolbar button:hover, .takeover-toolbar button[aria-pressed="true"] { background:color-mix(in srgb,var(--color-primary) 12%,transparent); }
 .takeover-toolbar .takeover-finish { background:var(--color-primary); color:white; }
 .takeover-status { flex:1; color:var(--color-frame-text, var(--color-text)); }
