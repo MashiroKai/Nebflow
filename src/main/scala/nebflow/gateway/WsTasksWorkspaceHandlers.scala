@@ -396,7 +396,13 @@ private[gateway] object WsTasksWorkspaceHandlers:
     )
     val eventTaskRequested = hc.get[Boolean]("eventTask").getOrElse(false)
     val executionPolicy = hc.get[String]("executionPolicy").toOption
-    if eventTaskRequested && executionPolicy.exists(_ != "notification") then
+    if eventTaskRequested && crRepeat.exists(r => !ScheduleTool.validRepeat.contains(r)) then
+      wsSend(io.circe.Json.obj(
+        "type" -> "error".asJson,
+        "msgType" -> "createScheduledTask".asJson,
+        "message" -> "Invalid repeat".asJson
+      ))
+    else if eventTaskRequested && executionPolicy.exists(_ != "notification") then
       wsSend(io.circe.Json.obj(
         "type" -> "error".asJson,
         "msgType" -> "createScheduledTask".asJson,

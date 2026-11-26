@@ -149,6 +149,18 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
   private def rowOf(frames: List[Json], idx: Int = 0): Json =
     frames.lift(idx).flatMap(_.hcursor.downField("task").focus).getOrElse(Json.Null)
 
+  test("human event task rejects invalid repeat rather than persisting it") {
+    withRig { (c, res) =>
+      val frame = s"""{"type":"createScheduledTask","sessionId":"s1","eventTask":true,"content":"task","triggerAt":${now + 3600000L},"repeat":"bad-repeat"}"""
+      for
+        result <- send(c, "createScheduledTask", frame)
+        saved <- res.scheduledTaskStore.loadTasks("s1")
+      yield
+        assertEquals(types(result), List("error"))
+        assertEquals(saved, Nil)
+    }
+  }
+
   test("event task pause and resume are idempotent, cancel can be retried") {
     withRig { (c, res) =>
       val task = ScheduledTask("control-event", "s1", "content", now + 3600000L, now, source = Some("user"))
