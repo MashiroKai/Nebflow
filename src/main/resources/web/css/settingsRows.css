@@ -54,7 +54,8 @@ body.mobile-layer #settings-content.rules-ask-open #model-rules-section-body { p
 @media (prefers-color-scheme: dark) { .mr-svg-node rect { fill: rgb(var(--sapphire) / 0.32); } }
 .mr-viewtabs, .mr-actions, .mr-hunk { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); }
 .mr-left { position: relative; }
-.mp-mode-footer { position: sticky; bottom: 0; z-index: 12; display: flex; align-items: center; gap: var(--ds-space-2); min-height: var(--set-row-h); padding: var(--ds-space-2); background: var(--ds-surface); }
+.mp-mode-footer { order: 6; flex-shrink: 0; position: sticky; bottom: 0; z-index: 12; display: flex; align-items: center; gap: var(--ds-space-2); min-height: var(--set-row-h); padding: var(--ds-space-2); background: var(--ds-surface); }
+body.mobile-layer .mp-mode-footer { position: fixed; bottom: var(--mobile-scroll-end); left: var(--ds-space-4); right: var(--ds-space-4); }
 .mp-mode-footer-left { margin-right: auto; }
 .mp-mode-footer-left, .mp-mode-footer-right { display: flex; align-items: center; }
 .mp-mode-footer-label { white-space: nowrap; }
@@ -64,6 +65,7 @@ body.mobile-layer #settings-content.rules-ask-open #model-rules-section-body { p
 .mr-ask-entry .rules-ask-fab { position: absolute; z-index: 12; }
 .mr-ask-host .ask-dock { position: absolute; z-index: 11; right: auto; bottom: auto; transform: none; width: var(--mr-ask-width); max-height: var(--mr-ask-max-height); overflow-y: auto; }
 body.mobile-layer .rules-footer-ask { --ask-fab-size: 48px; }
+body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
 /* Keep the shared Canvas chat glyph in both rule-panel states. */
 .rules-footer-ask.open .ask-fab-ic-chat { display: block; }
 .rules-footer-ask.open .ask-fab-ic-close { display: none; }

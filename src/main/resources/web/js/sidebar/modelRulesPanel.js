@@ -176,8 +176,11 @@ export function mountModelRulesSection(host, footer) {
     const mobile = document.body.classList.contains('mobile-layer');
     if (mobile && dock && askFace?.isOpen()) {
       const input = dock.querySelector('.ask-input');
-      const clearance = (input?.getBoundingClientRect().height || 0) + (footer?.getBoundingClientRect().height || 0);
+      const footerHeight = footer?.getBoundingClientRect().height || 0;
+      const clearance = (input?.getBoundingClientRect().height || 0) + footerHeight;
       area.style.setProperty('--rules-ask-clearance', `${Math.ceil(clearance)}px`);
+      const footerTop = footer?.getBoundingClientRect().top;
+      if (footerTop != null) dock.style.setProperty('bottom', `${Math.max(0, innerHeight - footerTop)}px`, 'important');
     }
     const origin = host.querySelector('.mr-left').getBoundingClientRect();
     entry.style.setProperty('--mr-ask-max-height', `${Math.max(0, bounds.bottom - bounds.top - 8)}px`);

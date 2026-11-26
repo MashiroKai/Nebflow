@@ -836,7 +836,7 @@ function renderSessionModeControl(container) {
 }
 
 function renderModeFooter(container) {
-  let footer = container.querySelector('.mp-mode-footer');
+  let footer = document.querySelector('#settings-content .mp-mode-footer');
   if (!footer) {
     footer = document.createElement('div');
     footer.className = 'mp-mode-footer';
@@ -850,7 +850,7 @@ function renderModeFooter(container) {
     const right = document.createElement('span');
     right.className = 'mp-mode-footer-right';
     footer.append(left, label, toggle, right);
-    container.appendChild(footer);
+    (document.querySelector('#settings-content') || container).appendChild(footer);
   }
   const toggle = footer.querySelector('.nb-toggle');
   const active = viewedRuleMode === ruleMode && ruleMode !== null;
@@ -1061,7 +1061,7 @@ function renderChainSectionBody(container) {
       rulesUnmount = mountModelRulesSection(host, footer);
     }
     container.querySelectorAll('[data-role="Nebula"], #model-chain-config, .mp-group-list').forEach(el => el.remove());
-    container.appendChild(renderModeFooter(container));
+    renderModeFooter(container);
     return;
   }
   if (rules) { rulesUnmount?.(); rulesUnmount = null; rules.remove(); }
@@ -1084,8 +1084,7 @@ function renderChainSectionBody(container) {
   orderSectionHead(container);
   // Image generation remains a separate provider selector, not a conversation role.
   renderSwitchGroups(list, { settings: true });
-  const footer = renderModeFooter(container);
-  container.appendChild(footer);
+  renderModeFooter(container);
 }
 
 /** 拉取 Nebula 最新读数 + 两面状态投影 → 重绘节内容（seq 守卫丢弃陈旧响应）。 */
@@ -1118,7 +1117,7 @@ export function mountModelChainSection(container) {
   const offMode = onModelModeChange(() => {
     if (alive && container.isConnected) renderChainSectionBody(container);
   });
-  return () => { alive = false; off(); offMode(); rulesUnmount?.(); rulesUnmount = null; };
+  return () => { alive = false; off(); offMode(); rulesUnmount?.(); rulesUnmount = null; document.querySelector('#settings-content .mp-mode-footer')?.remove(); };
 }
 
 // ── 生图 切换分组（jev-imagegen-align-llm 批 2026-11-02，作者令第 4 条；
