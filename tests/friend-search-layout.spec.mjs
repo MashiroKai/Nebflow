@@ -102,9 +102,11 @@ async function bootPage({ locale = 'zh-CN', delay = '30', mock = true, width = 1
   return { ctx, page };
 }
 
+// enter-search 批（作者令 2026-11-26）：联系人面板撤掉专用「搜索」提交键 ⇒ 本
+// 脚本的提交手势统一为「输入框回车」（与用户真手一致；`submitSearch` 流水不变）。
 async function search(page, q) {
   await page.fill('.fm-search-input', q);
-  await page.click('.fm-search-btn');
+  await page.press('.fm-search-input', 'Enter');
   await sleep(500);
 }
 
@@ -115,14 +117,13 @@ async function geometry(page) {
     const row = block?.querySelector('.fm-search');
     const card = block?.querySelector('.fm-result-card');
     const inp = row?.querySelector('.fm-search-input');
-    const btn = row?.querySelector('.fm-search-btn');
     const r = (e) => { if (!e) return null; const b = e.getBoundingClientRect(); return { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height), bottom: Math.round(b.bottom), right: Math.round(b.right) }; };
     const cs = (e, p) => e ? getComputedStyle(e)[p] : null;
     return {
       sidebarW: Math.round(document.getElementById('sidebar')?.getBoundingClientRect().width || 0),
       bodyW: r(body)?.w,
       overflowX: body ? body.scrollWidth > body.clientWidth + 1 : null,
-      block: r(block), row: r(row), input: r(inp), btn: r(btn), card: r(card),
+      block: r(block), row: r(row), input: r(inp), card: r(card),
       rowWrap: cs(row, 'flexWrap'),
       cardInRow: !!card && !!row && row.contains(card),
       cardBelowRow: !!(card && row) && card.getBoundingClientRect().top >= row.getBoundingClientRect().bottom - 1,
@@ -211,22 +212,22 @@ try {
   {
     const { ctx, page } = await bootPage({ delay: '350' });
     await page.fill('.fm-search-input', 'lin');
-    await page.click('.fm-search-btn');
+    await page.press('.fm-search-input', 'Enter');
     await sleep(120);
     const loading = await page.evaluate(() => {
       const s = document.querySelector('.fm-searching');
-      const btn = document.querySelector('.fm-search-btn');
       return {
         dots: s ? s.querySelectorAll('i').length : 0,
         role: s?.getAttribute('role') || '',
-        btnTxt: btn?.textContent || '', btnDisabled: !!btn?.disabled,
-        btnBusy: btn?.getAttribute('aria-busy') || '',
+        inputBusy: document.querySelector('.fm-search-input')?.getAttribute('aria-busy') || '',
+        buttons: document.querySelectorAll('.fm-search-btn').length,
       };
     });
     ok('L4a 加载态：区域三点 + role=status', loading.dots === 3 && loading.role === 'status', JSON.stringify(loading));
-    // ④-P5（2026-09-12）：加载态不换文案 —— label 保持「搜索」，禁用态由材质 +
-    // aria-busy 表达（旧断言期望「搜索中…」，那会把按钮 50px 撑到 74px）。
-    ok('L4b 加载态：label 不变 + 禁用 + aria-busy', loading.btnDisabled && loading.btnTxt === '搜索' && loading.btnBusy === 'true', JSON.stringify(loading));
+    // enter-search 批（作者令 2026-11-26）：提交键退役 ⇒ 旧 L4b 的「按钮 label 不变 +
+    // disabled + aria-busy」随按钮一并退役，无障碍读数改判**输入框 aria-busy**
+    // （loading 语义不降级）+ 专用提交键零命中（新形态判据）。
+    ok('L4b 加载态：输入框 aria-busy + 无专用提交键', loading.inputBusy === 'true' && loading.buttons === 0, JSON.stringify(loading));
     await sleep(600);
     const g = await geometry(page);
     ok('L4c 加载结束 → 结果卡替代（无残留 loading）', !g.cardInRow && g.cardBelowRow && !g.cardText.includes('搜索中'), '');

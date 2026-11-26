@@ -548,7 +548,8 @@ async function scenarioControls() {
       }
       // 搜索一个用户 → 结果卡（走真实 contacts.js 搜索链）
       await page.fill('.fm-search-input', 'lin');
-      await page.click('.fm-search-btn');
+      // enter-search 批（作者令 2026-11-26）：专用「搜索」提交键已撤 ⇒ 回车提交。
+      await page.press('.fm-search-input', 'Enter');
       await sleep(900);
       const geo = await page.evaluate(() => {
         const g = window.__g;
@@ -595,10 +596,10 @@ async function scenarioControls() {
           resultSubClamp: csub ? getComputedStyle(csub).webkitLineClamp : null,
           resultNameClamp: cname ? getComputedStyle(cname).webkitLineClamp : null,
           summaryClamp: (() => { const e = document.querySelector('.fm-conv-summary'); return e ? getComputedStyle(e).webkitLineClamp : null; })(),
-          searchRadius: (() => { const e = document.querySelector('.fm-search-btn'); return e ? getComputedStyle(e).borderRadius : null; })(),
+          searchRadius: (() => { const e = document.querySelector('.fm-search-input'); return e ? getComputedStyle(e).borderRadius : null; })(),
           acceptRadius: accept ? getComputedStyle(accept).borderRadius : null,
           declineRadius: decline ? getComputedStyle(decline).borderRadius : null,
-          searchCursor: (() => { const e = document.querySelector('.fm-search-btn'); return e ? getComputedStyle(e).cursor : null; })(),
+          searchCursor: (() => { const e = document.querySelector('.fm-search-input'); return e ? getComputedStyle(e).cursor : null; })(),
           ops: { acceptW: accept?.getBoundingClientRect().width, declineW: decline?.getBoundingClientRect().width },
         };
       });
@@ -608,22 +609,21 @@ async function scenarioControls() {
       if (tag === '236') {
         await btnState(page, '.fm-req-accept', `accept.${scheme}`);
         await btnState(page, '.fm-req-decline', `decline.${scheme}`);
-        await btnState(page, '.fm-search-btn', `search.${scheme}`);
+        // 提交键退役 ⇒ 搜索行的控件态读数改读输入壳（同一行的可见控件）。
+        await btnState(page, '.fm-search-input', `search.${scheme}`);
         // 两键裁剪特写 + 三键四态条
         const bb = await page.locator('.fm-req-btns').first().boundingBox();
         await shot(page, `11-contacts-btns-zoom-${scheme}`, { x: bb.x - 6, y: bb.y - 6, width: bb.width + 12, height: bb.height + 12 });
         const sb = await page.locator('.fm-search').first().boundingBox();
         await shot(page, `12-contacts-searchrow-${scheme}`, { x: sb.x - 4, y: sb.y - 4, width: sb.width + 8, height: sb.height + 8 });
         // 搜索键 loading（不换文案 + disabled 材质 + 脉冲 + aria-busy）
-        await page.evaluate(() => { const e = document.querySelector('.fm-search-btn'); if (e) e.disabled = true; });
         await page.fill('.fm-search-input', 'bu');
-        await page.evaluate(() => { const e = document.querySelector('.fm-search-btn'); if (e) e.disabled = false; });
-        await page.click('.fm-search-btn');
+        await page.press('.fm-search-input', 'Enter');
         await sleep(80);
         readings[`controls.searchLoading.${scheme}`] = await page.evaluate(() => {
-          const b = document.querySelector('.fm-search-btn');
+          const b = document.querySelector('.fm-search-input');
           return b ? {
-            text: b.textContent, disabled: b.disabled, ariaBusy: b.getAttribute('aria-busy'),
+            ariaBusy: b.getAttribute('aria-busy'),
             ariaLabel: b.getAttribute('aria-label'), width: +b.getBoundingClientRect().width.toFixed(2),
             opacity: getComputedStyle(b).opacity, background: getComputedStyle(b).backgroundColor,
           } : null;
@@ -632,8 +632,9 @@ async function scenarioControls() {
         await sleep(900);
         // 搜索按钮宽（idle，用于 50→74 宽度跳动对照）
         readings[`controls.searchIdleWidth.${scheme}`] = await page.evaluate(() => {
-          const b = document.querySelector('.fm-search-btn');
-          return b ? { width: +b.getBoundingClientRect().width.toFixed(2), text: b.textContent } : null;
+          // 提交键已退役 ⇒ 读数改记整行输入的可用宽度（同一行的唯一控件）。
+          const b = document.querySelector('.fm-search-input');
+          return b ? { width: +b.getBoundingClientRect().width.toFixed(2) } : null;
         });
       }
       await ctx.close();

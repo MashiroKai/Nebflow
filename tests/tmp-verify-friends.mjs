@@ -151,7 +151,7 @@ async function bootPage({ seed, locale = 'zh-CN', loggedIn = true, reducedMotion
   await page.click('#contacts-btn');
   await sleep(500);
   await page.fill('.fm-search-input', 'lin_custom_id');
-  await page.click('.fm-search-btn');
+  await page.press('.fm-search-input', 'Enter');
   await sleep(500);
   const card1 = await page.$eval('.fm-result-card', e => e.textContent).catch(() => '');
   ok('A4a 命中结果卡含昵称+自定义号', card1.includes('林小满') && card1.includes('lin_custom_id'), card1.slice(0, 60));
@@ -160,13 +160,13 @@ async function bootPage({ seed, locale = 'zh-CN', loggedIn = true, reducedMotion
   ok('A4b 结果卡不含邮箱文本（R3 隐私）', !/[^\s@]+@[^\s@]+\.[^\s@]+/.test(card1), card1.slice(0, 60));
   await sleep(1100); // 提交式查询 1s 最小间隔
   await page.fill('.fm-search-input', 'me@example.com');
-  await page.click('.fm-search-btn');
+  await page.press('.fm-search-input', 'Enter');
   await sleep(500);
   const card2 = await page.$eval('.fm-result-card', e => e.textContent).catch(() => '');
   ok('A4c 自己搜自己 → 「这是你自己」无加好友钮', card2.includes('这是你自己'), card2.slice(0, 60));
   await sleep(1100);
   await page.fill('.fm-search-input', 'nobody_xyz');
-  await page.click('.fm-search-btn');
+  await page.press('.fm-search-input', 'Enter');
   await sleep(500);
   const card3 = await page.$eval('.fm-result-card', e => e.textContent).catch(() => '');
   ok('A4d 未命中 → 「未找到该用户」', card3.includes('未找到该用户'), card3.slice(0, 60));

@@ -67,9 +67,10 @@ export const CHECKS = [
   // 失败卡「恢复即过期」（项 3 · 2026-11-23）：真实 WS 桩驱动 digest + delegateWoken，断言转灰/计数/负对照。
   { name: 'provider-failure-expired', profiles: ['frontend'], timeoutMs: 180_000,
     argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/provider-failure-expired.spec.mjs', '--workers=1'] },
-  // 后台面板历史卡堆叠折叠（项 1 · 2026-11-23）：H1–H6。
-  { name: 'bg-panel-history-fold', profiles: ['frontend'], timeoutMs: 180_000,
-    argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/bg-panel-history-fold.spec.mjs', '--workers=1'] },
+  // 后台面板「逐行删除／恢复圆钮」＋完成即消失（作者令 2026-11-26 17:09；历史折叠态
+  // 已随该令整套退役，原 bg-panel-history-fold 闸由本闸取代）：R1–R7。
+  { name: 'bg-panel-row-actions', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/bg-panel-row-actions.spec.mjs', '--workers=1'] },
   nodeCheck('design-tokens', 'check-design-tokens'),
   // 全面板圆角令牌覆盖（2026-11-23 作者第三次点名「按钮是方的」）：全局扫描，任何未接令牌的
   // 方角 / 字面量圆角命中即红，除非登记放行理由（ALLOW 表）。
@@ -126,6 +127,11 @@ export const CHECKS = [
   nodeCheck('chat-ui', 'check-chat-ui'),
   { name: 'chat-ui-computed', profiles: ['frontend'], timeoutMs: 120_000,
     argv: [process.execPath, 'tests/chat-ui-computed.mjs'] },
+  // 联系人/设备面板「撤专用搜索键、回车即搜索」判据（enter-search 批 2026-11-26，
+  // 作者令逐字）：DOM 级四判（回车提交/无提交键/组字 Enter 不触发/空白不发请求）
+  // + Shift+Enter 边界，走仓内零端口夹具喂源树。
+  { name: 'contacts-search-enter', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: [process.execPath, 'tests/contacts-search-enter.spec.mjs'] },
   { name: 'mobile-canvas-hit-clearance', profiles: ['frontend'], timeoutMs: 120_000,
     argv: [process.execPath, 'tests/mobile-canvas-hit-clearance.spec.mjs'] },
   // canvas 底部控件行「可见且可点」闸（作者报障 2026-11-18：左下两钮 + 中间三点被

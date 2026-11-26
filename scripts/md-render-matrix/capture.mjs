@@ -40,7 +40,9 @@ try {
     else if (surface === 'ask') await page.evaluate(async text => { const s={sid:'matrix-ask',msgs:[{role:'assistant',text}],busy:false}; const d=(await import('/js/askDialog.js')).createAskDialog({tt:zh=>zh,placeholder:'Ask',panelClass:'ask-dock',activeSession:()=>s}); document.body.append(d.panel); d.panel.classList.remove('closed'); d.isOpen=()=>true; d.render(); }, text);
     else throw Error(`unsupported surface: ${surface}`);
     const pane = page.locator(surface === 'agent' ? '#agent-detail-prompt-render' : surface === 'archive' ? '.fm-detail-result' : surface === 'todo' ? '.ta-qd-content' : surface === 'ask' ? '.ask-dock .ai' : '#matrix-result');
-    if (surface === 'archive') await page.waitForFunction(() => document.querySelector('.fm-detail-result')?.dataset.fmResultState === 'loaded');
+    // 终态判据：loaded 或 empty 任一即视为本轮完成。empty 是净化后的诚实终态
+    // （例：xssScript 样本的 script 载荷被 mdSanitize 删掉 ⇒ 结果区判空），不是未收敛。
+    if (surface === 'archive') await page.waitForFunction(() => ['loaded','empty'].includes(document.querySelector('.fm-detail-result')?.dataset.fmResultState));
     await pane.waitFor({state:'attached'});
     if (surface === 'agent') await page.waitForFunction(() => document.querySelector('#agent-detail-prompt-render')?.innerHTML.length > 0);
     await pane.locator('.nf-math, .nf-mermaid').evaluateAll(els => Promise.all(els.map(el => new Promise((resolve, reject) => { const done = () => ['done','error'].includes(el.getAttribute('data-math-state') || el.getAttribute('data-mermaid-state')); if (done()) return resolve(); const timer = setTimeout(() => { obs.disconnect(); reject(Error('hydration timeout')); }, 30000); const obs = new MutationObserver(() => { if (done()) { clearTimeout(timer); obs.disconnect(); resolve(); } }); obs.observe(el, {attributes:true}); el.scrollIntoView(); }))));

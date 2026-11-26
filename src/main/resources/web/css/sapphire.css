@@ -1143,7 +1143,7 @@ button.glass-control.fm-login-btn:disabled {
     .fm-msg-act, .fm-msg-time.time-toggle, .fm-modal-title-btn, .fm-modal-close,
     .fm-gs-open, .panel-btn, .settings-avatar-entry, .settings-collapse-toggle,
     .fm-gs-save, .fm-gs-role, .fm-gs-kick, .fm-gs-action, .fm-msg-btn,
-    .fm-search-btn, .fm-device-desc-btn, .fm-context-menu button) {
+    .fm-device-desc-btn, .fm-context-menu button) {
   cursor: pointer;
 }
 
@@ -1236,7 +1236,6 @@ button.glass-control.fm-login-btn:disabled {
 button.glass-control,
 .cfg-btn:not(.cfg-btn-primary),
 .fm-msg-btn,
-.fm-search-btn,
 .fm-device-desc-btn {
   background: var(--btn-secondary-bg);
   border-color: var(--btn-secondary-stroke);
@@ -1248,7 +1247,6 @@ button.glass-control,
   button.glass-control:hover,
   .cfg-btn:not(.cfg-btn-primary):hover,
   .fm-msg-btn:hover,
-  .fm-search-btn:hover,
   .fm-device-desc-btn:hover {
     border-color: var(--btn-secondary-stroke-hover);
     color: var(--btn-secondary-ink);
@@ -1258,7 +1256,6 @@ button.glass-control,
 button.glass-control:active,
 .cfg-btn:not(.cfg-btn-primary):active,
 .fm-msg-btn:active,
-.fm-search-btn:active,
 .fm-device-desc-btn:active {
   border-color: var(--btn-secondary-stroke-hover);
   background: var(--btn-secondary-bg);
@@ -1269,7 +1266,6 @@ button.glass-control:active,
     button.glass-control:hover,
     .cfg-btn:not(.cfg-btn-primary):hover,
     .fm-msg-btn:hover,
-    .fm-search-btn:hover,
     .fm-device-desc-btn:hover {
       background: var(--btn-secondary-fill-hover);
     }
@@ -1278,7 +1274,6 @@ button.glass-control:active,
   button.glass-control:active,
   .cfg-btn:not(.cfg-btn-primary):active,
   .fm-msg-btn:active,
-  .fm-search-btn:active,
   .fm-device-desc-btn:active {
     background: var(--btn-unavailable-bg);
   }
@@ -1414,7 +1409,7 @@ button.glass-control.fm-req-accept:active {
     button.glass-control.fm-gs-kick, button.glass-control.fm-gs-danger,
     button.glass-control.fm-gs-action.fm-gs-danger, button.fm-req-decline,
     button.glass-control, .cfg-btn:not(.cfg-btn-primary),
-    .fm-msg-btn, .fm-search-btn, .fm-device-desc-btn,
+    .fm-msg-btn, .fm-device-desc-btn,
     .fm-row, .fm-nf-entry, .fm-pick-row, .fm-invite-row,
     .neblink-peer.fm-device-row, .fm-msg-act, .fm-msg-time.time-toggle,
     .fm-modal-title-btn, .fm-modal-close, .fm-gs-open, .panel-btn,
@@ -1426,7 +1421,7 @@ button.glass-control.fm-req-accept:active {
     button.glass-control.fm-gs-kick, button.glass-control.fm-gs-danger,
     button.glass-control.fm-gs-action.fm-gs-danger, button.fm-req-decline,
     button.glass-control, .cfg-btn:not(.cfg-btn-primary),
-    .fm-msg-btn, .fm-search-btn, .fm-device-desc-btn,
+    .fm-msg-btn, .fm-device-desc-btn,
     .fm-row, .fm-nf-entry, .fm-pick-row, .fm-invite-row,
     .neblink-peer.fm-device-row, .fm-msg-act, .fm-msg-time.time-toggle,
     .fm-modal-title-btn, .fm-modal-close, .fm-gs-open, .panel-btn,

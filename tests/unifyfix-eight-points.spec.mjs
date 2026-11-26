@@ -377,7 +377,7 @@ try {
       // ══ ⑦：搜索未命中卡可收起 ═══════════════════════════════════════
       await ensurePanel(page, '#contacts-btn', 'panel-contacts');
       await page.fill('.fm-search-input', 'nobody-xyz');
-      await page.click('.fm-search-btn');
+      await page.press('.fm-search-input', 'Enter'); // enter-search 批：提交键退役，回车提交
       await page.waitForSelector('.fm-result-card', { timeout: 8000 });
       await sleep(400);
       await shot(page, theme, '06-search-notfound');
@@ -396,7 +396,7 @@ try {
       // Escape 收起（与 ctxthresh 同族成对口径）
       await sleep(1200); // 搜索键有 1s 最小间隔闸（contacts.js `lastSearchAt`）
       await page.fill('.fm-search-input', 'nobody-xyz');
-      await page.click('.fm-search-btn');
+      await page.press('.fm-search-input', 'Enter'); // enter-search 批：提交键退役，回车提交
       await page.waitForSelector('.fm-result-card', { timeout: 8000 });
       await sleep(400);
       await page.keyboard.press('Escape');
@@ -406,7 +406,7 @@ try {
       // 无超时自撤（禁双标：全站面板族无超时惯例）
       await sleep(1200); // 同 1s 最小间隔闸
       await page.fill('.fm-search-input', 'nobody-xyz');
-      await page.click('.fm-search-btn');
+      await page.press('.fm-search-input', 'Enter'); // enter-search 批：提交键退役，回车提交
       await page.waitForSelector('.fm-result-card', { timeout: 8000 });
       await sleep(4000);
       const afterWait = await page.locator('.fm-result-card').count();

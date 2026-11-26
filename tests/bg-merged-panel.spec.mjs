@@ -487,8 +487,11 @@ test('T8 hierarchy: head caret collapses/expands child rows; running head expand
           retryCount: 0, spawnedAt: T0, completedAt: null, lastError: '', source: 'subagent' },
       ],
       'delegate-fixture-2': [
+        // 行级生命周期批（作者令 2026-11-26 17:09「完成了的就正常消失」）：终态父行只在
+        // **还有保留子行**时留在面板，故本夹具的子行取「不正常」档（failed）——本条要测
+        // 的「终态父 default collapsed」因此仍然成立，且不再依赖已完成行的存在。
         { taskId: 'subagent-store-2', parentSessionId: 'delegate-fixture-2', agentName: 'subagent',
-          prompt: '', description: '旧批次的收尾子任务', status: 'completed',
+          prompt: '', description: '旧批次的收尾子任务', status: 'failed',
           retryCount: 0, spawnedAt: T0, completedAt: T0, lastError: '', source: 'subagent' },
       ],
     },

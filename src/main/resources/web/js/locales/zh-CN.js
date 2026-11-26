@@ -343,7 +343,6 @@ export default {
 
   // === Friends & messages (A2A) ===
   'contacts.searchPlaceholder': '用户名 / 邮箱',
-  'contacts.search': '搜索',
   'contacts.notFound': '未找到该用户',
   'contacts.addFriend': '加好友',
   'contacts.self': '这是你自己',
@@ -936,10 +935,14 @@ export default {
   // Sub-Agents 面板（2026-08-25 subagents-panel spec）——状态标签与空态
   'subagents.header': '子智能体 · {count}',
   'subagents.empty': '当前无运行中的子智能体',
-  'subagents.historyFold': '历史 · {count} 条已折叠',
-  'subagents.historyExpand': '展开',
-  'subagents.historyCollapse': '收起历史',
-  'subagents.historyClear': '清除历史视图',
+  // 行级删除／恢复圆钮（作者令 2026-11-26 17:09：面板不再有历史折叠态；每条右边
+  // 用圆形按钮删除或恢复）。按钮零文字上屏，这几个键只作 aria-label / title。
+  'subagents.rowActions': '条目操作',
+  'subagents.rowDelete': '删除这一条',
+  'subagents.rowStopDelete': '停止并删除',
+  'subagents.rowDeleteTip': '只把这一条从面板移除（本地隐藏，不动其他条目与会话数据）',
+  'subagents.rowStopDeleteTip': '停止这个会话（请求取消）并把这一条从面板移除；后端没有 pause 端点，「暂停」当前就等于这条停止请求',
+  'subagents.rowRestoreTip': '恢复这个会话（同 id 续原转录）',
   'subagents.indicatorTitle': '后台子智能体',
   'subagents.status.running': '进行中',
   // 显式等待停靠态（Waiting）：行状态位直显「停靠等待中」（legacy 快照无申报槽的
@@ -1530,6 +1533,7 @@ export default {
   'settings.avatarChangeUnavailable': '账号服务暂未提供头像上传接口，图片未上传。',
   'settings.profileSelf': '个人资料',
   'settings.profileClose': '关闭',
+  'settings.switchAccount': '切换账号',
   'settings.profileUsername': '用户名',
   'settings.profileNickname': '昵称',
   'settings.profileEmail': '邮箱',

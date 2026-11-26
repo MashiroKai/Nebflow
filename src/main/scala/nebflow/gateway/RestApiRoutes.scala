@@ -130,6 +130,7 @@ class RestApiRoutes(
       // 感知域（统一 daemon 批 2026-10-29 起为代理腿；权威实现 = daemon 进程
       // PerceptionPanelRoutes）：面板条目 / 两问配置 / OTP 消费 / 草稿与发送——
       // `/api/perception` 前缀与既有域互不重叠；preset 保持引擎本地。
+      LocalAutoLoginRoutes.routes(ctx) <+>
       PerceptionRoutes.routes(ctx) <+>
       // 全设备统一更新（fleet 批 2026-11-01）：/api/update/fleet 四端点（计划/发起/
       // 中断/重试）+ /events 重连面。与既有 /api/update* 面互不重叠（本域前缀带

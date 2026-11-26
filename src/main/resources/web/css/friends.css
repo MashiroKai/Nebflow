@@ -301,45 +301,10 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
    作者 2026-09-12 裁定 1：同意/拒绝两键 = 中性玻璃（方案件推荐的绿实色作废），
    亮/暗两档都必须可辨 —— 同意取族内顶档填充（--glass-send-bg-active）+ 字重
    500 + 描边随态递进；拒绝取族内 rest 档 + 字重 400 + 全量四态 ramp。主次由
-   「填充差 + 字重差」表达，暗档背景 Δ = .10（≥ 裁定红线 .08）。 */
-button.fm-search-btn {
-  flex-shrink: 0;
-  font-size: var(--ds-fs-btn);
-  font-family: inherit;
-  font-weight: 500;
-  padding: var(--ds-space-1h) var(--ds-space-3);
-  border-radius: var(--ds-radius-input);
-  color: var(--color-text, #000);
-  background: var(--glass-send-bg);
-  border: 1px solid var(--glass-send-border);
-  cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease,
-              color 0.15s ease;
-  box-shadow: var(--btn-shadow);
-}
-@media (hover: hover) {
-  button.fm-search-btn:hover {
-    background: var(--glass-send-bg-hover);
-    border-color: var(--glass-send-border-hover);
-  }
-}
-
-button.fm-search-btn:active {
-  background: var(--glass-send-bg-active);
-  border-color: var(--glass-send-border-active);
-}
-/* 禁用 = 禁用材质（非元素 opacity）。加载态不换文案（④-P5）：label 保持
-   「搜索/Search」+ 区域三点脉冲 + aria-busy，消除 50→74 的宽度跳动。 */
-button.fm-search-btn:disabled {
-  background: var(--glass-send-bg-disabled);
-  border-color: var(--glass-send-border-disabled);
-  color: color-mix(in srgb, var(--color-text, #000) 50%, transparent);
-  cursor: not-allowed;
-}
-button.fm-search-btn:focus-visible {
-  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
-  outline-offset: calc(var(--nf-focus-ring-w) * -1);
-}
+   「填充差 + 字重差」表达，暗档背景 Δ = .10（≥ 裁定红线 .08）。
+   🔴 enter-search 批（作者令 2026-11-26）：搜索提交键已从联系人面板撤除（回车即
+   搜索，与其余搜索面同形）⇒ 本块只剩「同意 / 拒绝」两键的决策记录与规则；搜索
+   键的专用规则整组退役（`button.fm-search-btn` 在仓内已无使用点）。 */
 
 /* 亮档反馈层（作者 2026-09-11 P4 裁定：亮底衬上白 alpha 填充递进肉眼不可辨，
    改用边框 + 投影）。

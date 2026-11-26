@@ -142,6 +142,7 @@ export async function createSession(browser, opts = {}) {
     viewport: { width, height },
     hasTouch: opts.hasTouch ?? false,
     isMobile: opts.isMobile ?? false,
+    ...(opts.userAgent ? { userAgent: opts.userAgent } : {}),
     deviceScaleFactor: 1,
     colorScheme,
     locale: opts.locale ?? 'zh-CN',

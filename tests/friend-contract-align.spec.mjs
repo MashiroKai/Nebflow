@@ -118,9 +118,10 @@ async function bootMockPage() {
 }
 
 async function search(page, q) {
-  // submit 式 + 1s 最小提交间隔：填词 → 点按钮 → 等结果卡
+  // submit 式 + 1s 最小提交间隔：填词 → 回车 → 等结果卡（enter-search 批 2026-11-26：
+  // 专用「搜索」提交键已撤，提交手势 = 输入框回车）。
   await page.fill('.fm-search-input', q);
-  await page.click('.fm-search-btn');
+  await page.press('.fm-search-input', 'Enter');
   await sleep(400);
 }
 

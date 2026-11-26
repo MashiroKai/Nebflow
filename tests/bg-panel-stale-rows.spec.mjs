@@ -217,18 +217,19 @@ test('①③ 重启打断行如实标注待恢复、不再是活跃、不挂 690
 });
 
 // ── ①：实例终结（completed / cancelled）后的行不再显示为活跃 ────────────────
-test('① 实例终结后不再活跃：completed/cancelled 行落终态档且无运行时钟', async ({ page }) => {
+// 行级生命周期批（作者令 2026-11-26 17:09「完成了的就正常消失，不正常的…留在面板」）：
+// 正常完成（completed）行自此**直接消失**（比「落终态档」更强），取消（cancelled）属
+// 不正常档 ⇒ 留下并落终态档、不挂运行时钟。本条的断言随口径改成这两件事。
+test('① 实例终结后不再活跃：completed 行直接消失；cancelled 行落终态档且无运行时钟', async ({ page }) => {
   const errors = trackErrors(page);
   await bootWithRows(page);
   const rows = await dumpRows(page);
   const done = rows.find((r) => r.bgKey === DONE);
   const gone = rows.find((r) => r.bgKey === GONE);
-  expect(done).toBeTruthy();
+  expect(done, '正常完成行不再留在面板').toBeFalsy();
   expect(gone).toBeTruthy();
-  expect(done.tone).toBe('done');
   expect(gone.tone).toBe('done');
-  expect(done.state).not.toBe('进行中');
-  expect(done.uptime).toBe('');
+  expect(gone.state).not.toBe('进行中');
   expect(gone.uptime).toBe('');
   expect(errors).toEqual([]);
 });
