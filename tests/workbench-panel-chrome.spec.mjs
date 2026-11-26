@@ -10,9 +10,14 @@ const cases = {
 const { mod } = loadPlaywright();
 const { browser } = await launchBrowser(mod);
 let failures = 0;
-for (const [id, selector] of Object.entries(cases)) {
+for (const inset of [0, 47, 59]) for (const [id, selector] of Object.entries(cases)) {
   const session = await createSession(browser, { width: 390, height: 844, colorScheme: 'light', clock: 1793940000000, apiStubs: { '/api/nf-authcheck': { status: 204 }, '/api/plugins': { body: { plugins: [], rejected: [] } }, '/api/neblink/status': { body: { loggedIn: true, device: { name: 'fixture' }, peers: [] } } } });
   try {
+    await session.page.route('**/*.css', async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const css = readFileSync(new URL(`../src/main/resources/web${path}`, import.meta.url), 'utf8');
+      await route.fulfill({ status: 200, contentType: 'text/css', body: css.replace(/env\(safe-area-inset-top(?:\s*,\s*[^)]*)?\)/g, `${inset}px`) });
+    });
     await session.boot({ config: { llm: { providers: {} }, features: { friends: true } } });
     await session.page.evaluate(async (pageId) => { const nav = await import('/js/mobile/navController.js'); nav.dockTo('workbench'); if (pageId.startsWith('settings-')) nav.pushPage('settings'); nav.pushPage(pageId); }, id);
     await session.page.locator(`.mobile-page[data-page="${id}"].live`).waitFor({ state: 'visible', timeout: 10000 });
@@ -31,11 +36,11 @@ for (const [id, selector] of Object.entries(cases)) {
       const a = right?.getBoundingClientRect();
       return { clearance, chrome: !!p && !!a && p.width > 0 && p.left >= b.right && p.right <= a.left && right.children.length === 0, top: c.top, backBottom: b.bottom };
     }, { pageId: id, contentSelector: selector });
-    for (const key of ['clearance', 'chrome']) { const pass = result[key]; console.log(`${pass ? 'PASS' : 'FAIL'} ${id} ${key} ${JSON.stringify(result)}`); if (!pass) failures++; }
+    for (const key of ['clearance', 'chrome']) { const pass = result[key]; console.log(`${pass ? 'PASS' : 'FAIL'} ${id} safe=${inset} ${key} ${JSON.stringify(result)}`); if (!pass) failures++; }
   } catch (error) { failures++; console.error(`FAIL ${id} setup ${error.message}`); }
   finally { await session.close(); }
 }
-for (const inset of [47, 59]) {
+for (const inset of [0, 47, 59]) {
   const session = await createSession(browser, { width: 390, height: 844, apiStubs: { '/api/neblink/status': { body: { loggedIn: true, device: { name: 'fixture' }, peers: [] } } } });
   try {
     await session.page.route('**/*.css', async (route) => {
