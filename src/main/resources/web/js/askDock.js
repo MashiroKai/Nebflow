@@ -116,7 +116,7 @@ import { define } from './component.js';
 // 实例（同一实现、两份座位/绑定），本文件只留画布侧脚手架（入口钮/记事本/可见性闸/
 // 座位/会话账与落盘/拖拽改尺寸/画布专属帧）。
 import { svgNode } from './askDialog.js';
-import { createAskPanel } from './askPanel.js';
+import { createAskPanel, claimAskShell, releaseAskShell } from './askPanel.js';
 // 入口钮单点（ask-entry-unify 批 2026-11-26，作者令逐字「主会话…多选的时候会出现
 // ask…这个 ask 气泡要跟 canvas 的 ask 按钮一样」）：DOM 结构与 class 家族（
 // `canvas-button ask-fab-base <站点类>`）由 js/askFab.js 一处产出 —— 本文件与
@@ -1425,6 +1425,7 @@ function syncSeat() {
 // ── 开合（作者令⑧：transform-origin 锚定按钮圆心，开合同一曲线）───────────
 
 function isOpen() { return !!askFace && askFace.isOpen(); }
+const closeFromOtherAsk = () => root?.close();
 
 // ── FAB 通知点（作者令 2026-10-29「三修②」：绿点=未读通知，无未读不显示）──
 // 旧口径「has-sess = 会话有过消息 → 紫点常显」退役。未读判定单点：AI/注入帧
@@ -1450,6 +1451,7 @@ async function open() {
   if (!s) return;
   s.unread = false; // 打开即读：通知点熄灭（ask 三修 2026-10-29 未读语义）
   restoreSize(el.askSurface); // 持久化缺陷批：尺寸偏好与记事本同一条恢复腿
+  claimAskShell(closeFromOtherAsk);
   askFace.open();
   el.fab.classList.add('open');
   el.fab.classList.remove('pulse');
@@ -1466,6 +1468,7 @@ async function open() {
 /** 组件方法 close()：收起对话框（原型 close() 的对外契约，签名不变）。 */
 function close() {
   if (!el) return;
+  releaseAskShell(closeFromOtherAsk);
   askFace.close();
   el.fab.classList.remove('open');
   syncTurnStatus(); // 收起即隐状态行（isOpen() 参与判定，收起点零残留）

@@ -85,6 +85,11 @@ private[gateway] object AskUserAttachmentRoutes:
     /** seq 命名：`<seq>-<sanitized>`（seq 1 起，按受理台账递增）。 */
     def fileNameFor(seq: Int, sanitized: String): String = s"$seq-$sanitized"
 
+    /** Use an opaque bounded key when the displayed filename is not a valid resource key. */
+    def storageFileName(seq: Int, rawName: String, sha: String): String =
+      val preferred = fileNameFor(seq, sanitizeName(rawName))
+      if ResourceKey.from(preferred).isRight then preferred else s"$seq-$sha"
+
     /** 出向记录行（.ui.json / 桥注入 / 前端 chips 同一形状族：path 必给，其余自描述）。 */
     def recJson(requestId: String, rec: Rec, name: String): Json =
       Json.obj(
@@ -199,7 +204,7 @@ private[gateway] object AskUserAttachmentRoutes:
     import ctx.*
     HttpRoutes.of[IO] { case req @ POST -> Root / "askuser" / "attachments" =>
       OwnerAccess.authenticate(ctx, req, GatewayAuth.Rails.ApiFull).flatMap {
-        case None => Forbidden("A valid session cookie is required")
+        case None => forbidden("ASKUSER_ATTACH_AUTH_REQUIRED", "A valid account session is required")
         case Some(access) =>
           val requestId = req.params.getOrElse("requestId", "").trim
           if requestId.isEmpty then
@@ -219,14 +224,14 @@ private[gateway] object AskUserAttachmentRoutes:
                       )
                     case Some(gate) if gate.hasSecret =>
                       forbidden("ASKUSER_ATTACH_SECRET_CARD", "secret questions never accept attachments (fail-closed)")
+                    case Some(gate) if access.principal == GatewayOwnership.Unknown =>
+                      forbidden("ASKUSER_ATTACH_AUTH_REQUIRED", "A valid account session is required")
                     case Some(gate) =>
-                      access.ownsSession(gate.rootSessionId).flatMap {
-                        case false => Forbidden("Ask session owner is unknown or mismatched")
-                        case true =>
-                          val declared = req.contentLength.getOrElse(0L)
-                          if declared > MaxBytes then tooLarge(declared)
-                          else handleUpload(ctx, access, gate.rootSessionId, requestId, req)
-                      }
+                      // Chat UUIDs are not gateway session IDs. The author permits any authenticated
+                      // account to upload to a live non-secret card; publish still registers that account.
+                      val declared = req.contentLength.getOrElse(0L)
+                      if declared > MaxBytes then tooLarge(declared)
+                      else handleUpload(ctx, access, gate.rootSessionId, requestId, req)
                   }
             }
           end if
@@ -323,7 +328,8 @@ private[gateway] object AskUserAttachmentRoutes:
              errorJson(Status.Conflict, code, s"at most $MaxPerCard files per card")
            else errorJson(Status.InternalServerError, code, "upload failed"))
       case Right((rec, isNew)) =>
-        val fileName = Store.fileNameFor(rec.seq, Store.sanitizeName(rawName))
+        // Keep the display name in the response; the disk key must satisfy ResourceKey.
+        val fileName = Store.storageFileName(rec.seq, rawName, sha)
         val resourceId = s"$rootSessionId/${Store.dirName(requestId)}/$fileName"
         if !isNew then
           cleanup(temp) *> Store.registry.update { m =>

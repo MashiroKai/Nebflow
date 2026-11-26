@@ -165,6 +165,13 @@ class ScheduledTaskService(
   private[scheduler] def fireDueTasks: IO[Unit] =
     for
       _ <- taskStore.materializeDueOccurrences(System.currentTimeMillis())
+      notifications <- taskStore.getAllDueNotifications
+      _ <- notifications.traverse_ { task =>
+        evalConditionForFire(task).flatMap {
+          case (evaluated, false) => deferTask(evaluated)
+          case (evaluated, true) => fireNotification(evaluated)
+        }
+      }
       due <- taskStore.getAllDueTasks
       // ①条件预评：条件任务先评估——Met/无条件 ⇒ 进同窗合并面；Unmet ⇒ 静默顺延
       // （评估器状态在预评时落库，defer 路径不再重复评估）。
@@ -424,6 +431,23 @@ class ScheduledTaskService(
       )
 
   end settleRecurring
+
+  private def fireNotification(task: ScheduledTask): IO[Unit] =
+    val settle = task.repeat.filter(nextPeriodMs(_).isDefined) match
+      case Some(repeat) => taskStore.rescheduleTask(task.sessionId, task.id, snapNextTrigger(task.triggerAt, repeat, System.currentTimeMillis()))
+      case None => taskStore.deleteTask(task.sessionId, task.id)
+    broadcast(Json.obj(
+      "type" -> "scheduledTaskTriggered".asJson,
+      "sessionId" -> task.sessionId.asJson,
+      "task" -> Json.obj(
+        "id" -> task.id.asJson,
+        "content" -> task.content.asJson,
+        "triggerAt" -> task.triggerAt.asJson,
+        "referencePath" -> task.referencePath.asJson,
+        "repeat" -> task.repeat.asJson,
+        "formattedTime" -> formatTime(task.triggerAt).asJson
+      )
+    )) *> settle
 
   private def fireTask(task: ScheduledTask, extraNote: String): IO[Unit] =
     val formattedTime = formatTime(task.triggerAt)

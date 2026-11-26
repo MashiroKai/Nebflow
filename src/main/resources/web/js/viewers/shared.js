@@ -665,7 +665,8 @@ export function addSourceToggle(pane, renderFn, ctx) {
           container.innerHTML = '<div class="canvas-loading"><div class="canvas-loading-spinner"></div></div>';
         }
         pane.appendChild(container);
-        pane.appendChild(btn);  // innerHTML='' above detached it
+        if (ctx.lang === 'model-rules') pane.prepend(btn);
+        else pane.appendChild(btn);  // innerHTML='' above detached it
 
         const { createEditor, setActiveEditor } = await import('../monacoEditor.js');
         const handle = await createEditor(container, {
@@ -740,7 +741,8 @@ export function addSourceToggle(pane, renderFn, ctx) {
       pane.dispatchEvent(new CustomEvent('canvas-source-mode-changed', { bubbles: true }));
     }
   });
-  pane.appendChild(btn);
+  if (ctx.lang === 'model-rules') pane.prepend(btn);
+  else pane.appendChild(btn);
 }
 
 /** Add a floating "select element to reference" toggle button to a viewer pane

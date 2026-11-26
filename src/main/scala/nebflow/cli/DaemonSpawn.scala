@@ -5,6 +5,7 @@ import cats.syntax.all.*
 import nebflow.neblink.core.*
 
 import java.lang.management.ManagementFactory
+import scala.concurrent.duration.*
 
 /**
  * Daemon launcher (phase 2 daemon plan §1): the `stand start` parent
@@ -170,11 +171,26 @@ object DaemonSpawn:
    * timeout path (self-started process self-clean).
    */
   def launch(home: os.Path, port: Int, noBrowser: Boolean): IO[ExitCode] =
-    IO
-      .blocking {
-        spawnAndAwait(home, port, noBrowser)
-      }
-      .flatMap {
+    launch(home, port, noBrowser, showProgress = false)
+
+  def launch(home: os.Path, port: Int, noBrowser: Boolean, showProgress: Boolean): IO[ExitCode] =
+    val facts = Splash.currentFacts
+    val animate = showProgress && facts.interactive && facts.ansi &&
+      !facts.env.get("CI").exists(_.nonEmpty) && !facts.env.get("NO_COLOR").exists(_.nonEmpty) &&
+      facts.env.getOrElse("TERM", "") != "dumb"
+    val spinner = IO.defer {
+      def loop(index: Int): IO[Unit] =
+        IO.blocking { Console.print(s"\r  ${"|/-\\".charAt(index % 4)} Starting Stand..."); Console.flush() } *>
+          IO.sleep(100.millis) *> loop(index + 1)
+      loop(0)
+    }
+    val work = IO.blocking(spawnAndAwait(home, port, noBrowser))
+    val guarded = if animate then
+      cats.effect.Resource.make(spinner.start)(fiber => fiber.cancel *> IO.blocking {
+        Console.print("\r\u001b[2K"); Console.flush()
+      }).use(_ => work)
+    else work
+    guarded.flatMap {
         case Launched(childPid) =>
           nebflow.gateway.PortalUrl
             .openUrl(nebflow.neblink.core.DeviceIdentity.readDeviceIdOnly)

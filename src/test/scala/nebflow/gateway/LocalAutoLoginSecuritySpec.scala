@@ -58,6 +58,63 @@ class LocalAutoLoginSecuritySpec extends FunSuite:
       PathUtil.setDataRoot(old)
       os.remove.all(root)
   }
+  // ── 契约 v2 折叠（2026-11-26 批 ②）：本面 `loggedIn:true` 必须携带本机身份 ──
+  // 官网侧冻结形状（`lib/local-auto-login.ts` 的 LocalAutoLoginStatus / v2-sim.cjs:54）
+  // = `{loggedIn, accountSub, deviceId, deviceName}`；无本机身份时必须与 v1 逐字节相同
+  // （官网「缺 deviceId 就只用账号列表」的降级前提）。
+
+  private def withSignedInDataRoot[A](identity: Option[(String, String)])(inner: os.Path => A): A =
+    val root = os.temp.dir(prefix = "auto-login-v2-")
+    val old = PathUtil.dataRoot
+    PathUtil.setDataRoot(root)
+    try
+      val claims = java.util.Base64.getUrlEncoder.withoutPadding
+        .encodeToString("{\"sub\":\"logto|user-A\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8))
+      nebflow.neblink.identity.DeviceCredential
+        .save(
+          nebflow.neblink.identity.DeviceCredential(
+            "http://127.0.0.1:1", "n1", "d1", "tok", Some(nebflow.neblink.identity.LogtoRefresh("rt", 1L, Some(s"h.$claims.s")))
+          )
+        )
+        .unsafeRunSync()
+      identity.foreach { case (id, name) =>
+        os.write.over(
+          root / "device.json",
+          s"""{"deviceId":"$id","deviceName":"$name","platform":"macos","deviceSecret":"secret","capabilities":{}}"""
+        )
+      }
+      inner(root)
+    finally
+      PathUtil.setDataRoot(old)
+      os.remove.all(root)
+
+  private def statusBody: String =
+    val routes = new RestApiRoutes(
+      tokenRef = Ref.unsafe[IO, String]("private-token"),
+      configRef = Ref.unsafe[IO, NebflowServiceConfig](NebflowServiceConfig()),
+      sharedResources = null, sessionStore = null, wsRoutes = null, gatewayPort = specPort
+    ).routes.orNotFound
+    val req = Request[IO](Method.GET, uri"/neblink/local/auto-login/status")
+      .putHeaders(Header.Raw(CIString("Origin"), "https://mystand.space"), Header.Raw(CIString("Host"), s"127.0.0.1:$specPort"))
+    val response = routes.run(SpecRequests.withRemote(req, Some(SpecRequests.LoopbackV4))).unsafeRunSync()
+    assertEquals(response.status, Status.Ok)
+    response.as[String].unsafeRunSync()
+
+  test("contract v2: a signed-in machine reports deviceId AND deviceName on the status face") {
+    val body = withSignedInDataRoot(Some("11111111-2222-3333-4444-555555555555" -> "Mashiro 的 MacBook Pro"))(_ => statusBody)
+    assert(body.contains("\"loggedIn\":true"), body)
+    assert(body.contains("\"accountSub\":\"logto|user-A\""), body)
+    assert(body.contains("\"deviceId\":\"11111111-2222-3333-4444-555555555555\""), body)
+    assert(body.contains("\"deviceName\":\"Mashiro 的 MacBook Pro\""), body)
+  }
+
+  test("contract v2: no local identity ⇒ the signed-in payload keeps its v1 shape (no forged keys)") {
+    val body = withSignedInDataRoot(None)(_ => statusBody)
+    assert(body.contains("\"loggedIn\":true"), body)
+    assert(!body.contains("\"deviceId\""), body)
+    assert(!body.contains("\"deviceName\""), body)
+  }
+
   test("auto authorization omits consent prompt while ordinary authorization retains it") {
     def url(auto: Boolean) = nebflow.neblink.logto.LogtoAuthCode.authorizeUrl(
       "https://issuer.example", "client", s"http://127.0.0.1:$specPort/auth/callback", "challenge", "state",

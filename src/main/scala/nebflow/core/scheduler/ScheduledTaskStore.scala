@@ -569,6 +569,18 @@ class ScheduledTaskStore(
    * Explicit cancellation needs no authoritative payload. Return all removed copies so
    * callers can distinguish absence and notify every affected session without guessing.
    */
+  def cancelEventTask(taskId: String): IO[Boolean] =
+    withStoreLock {
+      sessionIdsUnlocked.flatMap(_.traverse(sid => loadUnlocked(sid).map(sid -> _))).flatMap { sessions =>
+        val copies = sessions.flatMap(_._2).filter(_.id == taskId)
+        if copies.exists(_.isTodo) then IO.pure(false)
+        else sessions.filter(_._2.exists(_.id == taskId))
+          .sortBy { case (sid, rows) => (rows.filter(_.id == taskId).map(_.revision).max, sid) }
+          .traverse_ { case (sid, rows) => saveUnlocked(sid, rows.filterNot(_.id == taskId)) }
+          .as(true)
+      }
+    }
+
   def cancelTask(taskId: String): IO[List[ScheduledTask]] =
     withStoreLock {
       sessionIdsUnlocked.flatMap(_.traverse(sid => loadUnlocked(sid).map(sid -> _))).flatMap { sessions =>
@@ -626,7 +638,14 @@ class ScheduledTaskStore(
   def getAllDueTasks: IO[List[ScheduledTask]] =
     withStoreLock {
       val now = System.currentTimeMillis()
-      readUnlocked(t => !t.triggered && t.triggerAt <= now && t.enabled && !t.isTodo, sort = true)
+      readUnlocked(t => !t.triggered && t.triggerAt <= now && t.enabled && !t.isTodo && t.executionPolicy.isEmpty, sort = true)
+    }
+
+  def getAllDueNotifications: IO[List[ScheduledTask]] =
+    withStoreLock {
+      val now = System.currentTimeMillis()
+      readUnlocked(t => !t.triggered && t.triggerAt <= now && t.enabled && !t.isTodo &&
+        t.executionPolicy.contains("notification"), sort = true)
     }
 
   /**
@@ -680,6 +699,17 @@ class ScheduledTaskStore(
   def getPendingCount(sessionId: String): IO[Int] =
     loadTasks(sessionId).map(_.count(t => !t.triggered && !t.isCompleted))
 
+  /** Set an event task's enabled state atomically; never mutate todo records. */
+  def setEventTaskEnabled(taskId: String, enabled: Boolean): IO[Boolean] =
+    withStoreLock {
+      readUnlocked(_.id == taskId, sort = false).flatMap {
+        case task :: Nil if !task.isTodo =>
+          if task.enabled == enabled then IO.pure(true)
+          else updateByIdUnlocked(taskId)(_.copy(enabled = enabled)).map(_.isDefined)
+        case _ => IO.pure(false)
+      }
+    }
+
   /** Toggle the enabled state of a task. Returns the updated enabled value. */
   def toggleTask(sessionId: String, taskId: String): IO[Boolean] =
     withStoreLock {
@@ -698,9 +728,10 @@ class ScheduledTaskStore(
   // Time-zone edits must pass through a future explicit series-edit operation which resolves
   // already-generated, not-yet-fired instances. Its policy awaits the author's decision.
   def updateTask(sessionId: String, taskId: String)(f: ScheduledTask => ScheduledTask): IO[Boolean] =
-    withStoreLock {
-      updateByIdUnlocked(taskId)(f).map(_.isDefined)
-    }
+    updateTaskAndGet(taskId)(f).map(_.isDefined)
+
+  def updateTaskAndGet(taskId: String)(f: ScheduledTask => ScheduledTask): IO[Option[ScheduledTask]] =
+    withStoreLock(updateByIdUnlocked(taskId)(f))
 
   /**
    * Find a task by id across ALL session files（2026-09-06 升级）：list 是跨

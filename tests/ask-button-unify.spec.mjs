@@ -4,7 +4,7 @@
 //  的一致 发送按钮也和主会话一致吧」）。
 //
 // 判据面（对未修源码直跑应报红 —— A 组是本次修复的全部内容）：
-//   A 逐值同源（desktop 1600×1000 + mobile 375×812 各一组）
+//   A 逐值同源（desktop 1600×1000 + mobile 390×812 各一组）
 //     A1 边长/圆角/内距/border/底色/前景色 相等
 //     A2 图标档（svg 宽高）+ 线宽（stroke-width）相等
 //     A3 字形逐属性相等（tag + 全部 attribute：path/rect/…；「中间的方框」= rect）
@@ -116,7 +116,7 @@ const READ = ({ sel }) => {
 
 async function boot(browserType, mobile) {
   const browser = await browserType.launch();
-  const viewport = mobile ? { width: 375, height: 812 } : { width: 1600, height: 1000 };
+  const viewport = mobile ? { width: 390, height: 812 } : { width: 1600, height: 1000 };
   const ctx = await browser.newContext({ viewport, colorScheme: 'dark', hasTouch: !!mobile, deviceScaleFactor: 2, locale: 'zh-CN' });
   await ctx.addInitScript(() => {
     localStorage.setItem('nebflow_token', 't'); localStorage.setItem('neblink_token', 't');
@@ -169,7 +169,7 @@ const waitFrame = (inbound, mark, pred, t = 5000) => new Promise((res) => {
 });
 
 async function runLeg(engine, browserType, mobile) {
-  const tag = mobile ? 'mobile 375×812' : 'desktop 1600×1000';
+  const tag = mobile ? 'mobile 390×812' : 'desktop 1600×1000';
   const { browser, ctx, page, errors, inbound, wsSend } = await boot(browserType, mobile);
   try {
     if (mobile) { await page.evaluate(async () => { const m = await import('/js/mobile/navController.js'); m.navigateTo('canvas'); }); await sleep(700); }
@@ -188,6 +188,34 @@ async function runLeg(engine, browserType, mobile) {
     await page.waitForFunction(() => { const d = document.querySelector('.ask-dock'); return d && !d.classList.contains('closed'); }, null, { timeout: 15000 });
     await sleep(400);
 
+    if (mobile) {
+      await page.route('**/api/model-rules', route => route.fulfill({ json: { source: '', mode: 'rules', diagram: { nodes: [], edges: [] } } }));
+      const parity = await page.evaluate(async () => {
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        // 规则入口自 244f9a09e/页脚收编起住在共用页脚带（rules-footer-ask），
+        // 挂载时给它一个页脚宿主 —— 按钮构建函数与样式面不变，只是锚点换到页脚。
+        const footer = document.createElement('div');
+        footer.className = 'mp-mode-footer';
+        footer.innerHTML = '<span class="mp-mode-footer-left"></span><span class="mp-mode-footer-right"></span>';
+        document.body.appendChild(footer);
+        const { mountModelRulesSection } = await import('/js/sidebar/modelRulesPanel.js');
+        const dispose = mountModelRulesSection(host, footer);
+        await new Promise((resolve, reject) => {
+          const observer = new MutationObserver(() => { if (footer.querySelector('.rules-footer-ask')) { observer.disconnect(); resolve(); } });
+          observer.observe(footer, { childList: true, subtree: true });
+          setTimeout(() => { observer.disconnect(); reject(new Error('rules entry missing')); }, 10000);
+        });
+        const rules = footer.querySelector('.rules-footer-ask');
+        const canvas = document.querySelector('.ask-fab');
+        rules.disabled = false;
+        const props = ['width', 'height', 'borderRadius', 'backgroundColor', 'borderTopWidth', 'color'];
+        const style = e => Object.fromEntries(props.map(p => [p, getComputedStyle(e)[p]]));
+        const result = { base: [canvas.classList.contains('ask-fab-base'), rules.classList.contains('ask-fab-base')], distinct: !rules.classList.contains('ask-fab'), canvas: style(canvas), rules: style(rules), rulesRect: rules.getBoundingClientRect().toJSON(), canvasRect: canvas.getBoundingClientRect().toJSON() };
+        dispose(); host.remove(); footer.remove(); return result;
+      });
+      ok(engine, 'C3 mobile rules and Canvas entries share base and style', parity.base.every(Boolean) && parity.distinct && JSON.stringify(parity.canvas) === JSON.stringify(parity.rules), JSON.stringify(parity));
+    }
     const askRest = await page.evaluate(READ, { sel: '.ask-dock .ask-send' });
     const mainRest2 = mainRest; // 主会话读数在开 dock 前后同值（页内无依赖）
     const askStopRest = await page.evaluate(READ, { sel: '.ask-dock .ask-stop' });

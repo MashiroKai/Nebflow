@@ -1198,9 +1198,19 @@ body.mobile-layer .mobile-page[data-page='settings'] .mobile-page-body {
   padding-top: 0;
   padding-bottom: 0;
 }
+body.mobile-layer .mobile-page[data-page='settings'] > .mobile-page-header {
+  position: relative;
+  flex: none;
+  height: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+  background: var(--color-bg, #f3f4f6);
+  pointer-events: auto;
+  /* 全面圆角（规范 §2.6）：本带是页体顶缘的底色带（bg 与页底同色），不自画一族圆角，
+     随页面壳 `.mobile-page` 的圆角档继承 —— 与壳合成一条圆边，不在壳内壁画假缝。 */
+  border-radius: inherit;
+}
 body.mobile-layer .mobile-page[data-page='settings'] #settings-content {
-  padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
-  scroll-padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+  padding-top: var(--ds-space-4);
+  scroll-padding-top: var(--ds-space-4);
 }
 
 /* ── 任务页面板（taskPanel.js 数据/卡渲染同源；浮层几何退役）────────── */
@@ -2208,7 +2218,8 @@ body.mobile-layer .mf-strip-quote:active { filter: brightness(0.92); }
    图标，无文字（作者令 2026-11-18 22:10）；故此前那条 `.mf-strip-quote-label` 规则
    已随可见文字一并删除。 */
 body.mobile-layer .mf-strip-quote svg { width: 16px; height: 16px; flex: 0 0 auto; }
-body.mobile-layer .mf-strip-chip.is-expanded .mf-strip-quote { display: inline-flex; }
+body.mobile-layer .mf-strip-chip.is-expanded .mf-strip-quote { display: inline-flex; transform: translateX(8px); }
+body.mobile-layer .mf-strip-chip.is-expanded .mf-cv-star { transform: translateX(-8px); }
 body.mobile-layer .mf-strip-chip.is-expanded .mf-strip-label { flex: 1 1 auto; }
 body.mobile-layer .mf-strip-label {
   min-width: 0;
@@ -3011,6 +3022,11 @@ body.mobile-layer #mobile-pages .mobile-page-body > #settings-modal #settings-co
      （改前 max() 里那 80 是复制来的钮带值，比真需求多 8px）。 */
   padding-bottom: var(--mobile-scroll-end);
   scroll-padding-bottom: var(--mobile-scroll-end);
+}
+/* Expanded model settings must clear the dock even when it is not the last card. */
+body.mobile-layer #settings-content #model-chain-section {
+  scroll-margin-bottom: var(--mobile-scroll-end);
+  margin-bottom: var(--mobile-scroll-end);
 }
 /* 个人主页（me）：资料卡。 */
 body.mobile-layer .mf-me-card {
@@ -3992,7 +4008,7 @@ body.mobile-layer #secrets-overlay,
 body.mobile-layer .wsp-overlay,
 body.mobile-layer #modal-overlay:not(.takeover-live),
 body.mobile-layer #rules-overlay,
-body.mobile-layer .cfg-modal-overlay,
+body.mobile-layer .cfg-modal-overlay:not(.plugins-add-overlay),
 body.mobile-layer .flow-agent-overlay.fullscreen {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip);
@@ -4070,7 +4086,7 @@ body.mobile-layer #modal-box,
 body.mobile-layer #delete-box,
 body.mobile-layer #conflict-box,
 body.mobile-layer #rules-modal,
-body.mobile-layer .cfg-modal-overlay .cfg-modal,
+body.mobile-layer .cfg-modal-overlay:not(.plugins-add-overlay) .cfg-modal,
 body.mobile-layer #model-panel-overlay .model-panel,
 body.mobile-layer #dropbox-overlay .dropbox-modal {
   width: 100% !important;

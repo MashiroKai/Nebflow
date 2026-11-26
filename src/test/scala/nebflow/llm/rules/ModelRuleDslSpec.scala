@@ -85,6 +85,32 @@ rule 小LLM统一 { call small-llm model deepseek/deepseek-flash }
 rule 白天转便宜模型 { priority 50 when time 18:00..23:00 level team switch deepseek/deepseek-flash confirm }
 """
 
+  test("all eight examples serialize graph nodes and edges without loss") {
+    List(Ex1, Ex2, Ex3, Ex4, Ex5, Ex6, Ex7, Ex8).foreach { source =>
+      val script = scriptOf(source)
+      val (nodes, edges) = graph(script)
+      val json = io.circe.parser.parse(diagramJson(script)).fold(throw _, identity)
+      val serializedNodes = json.hcursor.downField("nodes").as[List[io.circe.Json]].toOption.get
+      val serializedEdges = json.hcursor.downField("edges").as[List[io.circe.Json]].toOption.get
+      assertEquals(serializedNodes.size, nodes.size)
+      assertEquals(serializedEdges.size, edges.size)
+      nodes.zip(serializedNodes).foreach { (node, value) =>
+        val c = value.hcursor
+        assertEquals(c.get[String]("id").toOption, Some(node.id))
+        assertEquals(c.get[String]("kind").toOption, Some(node.kind))
+        assertEquals(c.get[String]("label").toOption, Some(node.label))
+        assertEquals(c.get[String]("ruleId").toOption, Some(node.ruleId))
+        assertEquals(c.get[Int]("srcLine").toOption, Some(node.srcLine))
+      }
+      edges.zip(serializedEdges).foreach { (edge, value) =>
+        val c = value.hcursor
+        assertEquals(c.get[String]("from").toOption, Some(edge.from))
+        assertEquals(c.get[String]("to").toOption, Some(edge.to))
+        assertEquals(c.get[String]("kind").toOption, Some(edge.kind))
+      }
+    }
+  }
+
   // ── (a) 八例：解析 + 保存期校验 + 求值为预期候选 ──────────────────────────
 
   test("(a) 例 1 计费时段避让：14:00 起禁 zhipu/kimi，18:00 整解禁") {

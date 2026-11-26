@@ -248,6 +248,17 @@ class ScheduleActionsSpec extends CatsEffectSuite:
   private def callTool(input: Json, ctx: ToolContext): Either[ToolError, String] =
     ScheduleTool.call(input.asObject.get, ctx).unsafeRunSync()
 
+  test("tool creation preserves legacy behavior by dropping an invalid repeat"):
+    for
+      _ <- reset()
+      result <- IO(callTool(Json.obj("content" -> "task".asJson, "triggerAt" -> future.asJson,
+        "repeat" -> "invalid-repeat".asJson), mkCtx(taskStore)))
+      rows <- taskStore.getAllPendingTasks
+    yield
+      assert(result.isRight, result.toString)
+      assertEquals(rows.size, 1)
+      assertEquals(rows.head.repeat, None)
+
   test("tool action=list shows cross-session pending tasks with id/time/repeat/status"):
     for
       _ <- reset()

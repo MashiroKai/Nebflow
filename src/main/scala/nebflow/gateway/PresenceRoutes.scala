@@ -562,7 +562,7 @@ private[gateway] object PresenceRoutes:
                         peerDeviceId,
                         peerDeviceName,
                         peerPlatform,
-                        s"http://$remoteIp:$peerPort",
+                        EndpointPreference.urlOf(remoteIp, peerPort),
                         capabilities = capabilities
                       )
                       ms.upsertPeer(peer).flatMap { _ =>

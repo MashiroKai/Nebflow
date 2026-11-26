@@ -259,12 +259,14 @@ private[gateway] object HealthRoutes:
    * 量；跨设备本无近路，探测面只服务本机门户页。未铸身份 ⇒ 载荷原样（门户
    * 探测读不到 deviceId ⇒ 不切换 = 停留门户，批 ④ 降级语义）。
    */
-  private def nearPathProbePayload(req: Request[IO], base: Json): IO[Json] =
+  private[gateway] def nearPathProbePayload(req: Request[IO], base: Json): IO[Json] =
     if !LoopbackLeg.isLoopback(req) then IO.pure(base)
     else
-      IO.blocking(nebflow.neblink.core.DeviceIdentity.readDeviceIdOnly).flatMap {
-        case None => IO.pure(base)
-        case Some(id) => IO.pure(base.deepMerge(Json.obj("deviceId" -> id.asJson)))
+      // 回环契约 v2（2026-11-26 批 ②，作者定稿）：本机自报 `deviceId` **必需** +
+      // `deviceName`。载荷由 [[LocalDeviceReport]] 单源给出（缺身份 ⇒ 空对象 ⇒
+      // 默认载荷逐字节不变，零回归；`deviceName` 只在 `deviceId` 成立时追加）。
+      LocalDeviceReport.json.flatMap { device =>
+        IO.pure(if device.asObject.exists(_.nonEmpty) then base.deepMerge(device) else base)
       }
 
   /**

@@ -150,9 +150,12 @@ end ProbeEndpoint
 object HealthHttp:
 
   def fetch(host: String, port: Int, timeoutMs: Int, path: String = ProbeEndpoint.Path): IO[Either[String, Json]] =
+    // host 归一化唯一入口（v6 加方括号，device-flap-and-ipv6-dial 批 2026-11-26）：
+    // 下面三处插值都用归一化后的 host，免得 URL 与日志说两个地址。
+    val h = nebflow.neblink.core.EndpointPreference.urlHost(host)
     IO.blocking {
       val conn = URI
-        .create(s"http://$host:$port$path")
+        .create(s"http://$h:$port$path")
         .toURL
         .openConnection(Proxy.NO_PROXY)
         .asInstanceOf[HttpURLConnection]
@@ -161,13 +164,13 @@ object HealthHttp:
       conn.setRequestMethod("GET")
       try
         val code = conn.getResponseCode
-        if code != 200 then Left(s"HTTP $code from http://$host:$port$path")
+        if code != 200 then Left(s"HTTP $code from http://$h:$port$path")
         else
           val body = Using.resource(scala.io.Source.fromInputStream(conn.getInputStream, "UTF-8"))(_.mkString)
           io.circe.parser.parse(body).left.map(err => s"undecodable health payload: ${err.message}")
       finally conn.disconnect()
     }.handleErrorWith(e =>
-      IO.pure(Left(s"health fetch failed (http://$host:$port$path): ${Option(e.getMessage).getOrElse(e.toString)}"))
+      IO.pure(Left(s"health fetch failed (http://$h:$port$path): ${Option(e.getMessage).getOrElse(e.toString)}"))
     )
 
 end HealthHttp

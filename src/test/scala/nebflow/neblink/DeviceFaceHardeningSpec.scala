@@ -126,6 +126,55 @@ class DeviceFaceHardeningSpec extends FunSuite:
     }
   }
 
+  // ── v6 拨号面（device-flap-and-ipv6-dial 批 2026-11-26）────────────────────
+
+  /**
+   * 野外件（诊断批 `device-seat-diagnosis__20261126_213354.md` §③）：客户端每 60 秒
+   * 一条 `Presence dial failed … URI must contain a host`，对端是 IPv6 字面量端点。
+   *
+   * 根因就在 [[NeblinkPresenceService.buildWsUri]]：host 与 port 直接字符串相接，
+   * v6 地址不加方括号 ⇒ `ws://2001:db8::1:6138/…`。这种串 `URI.create` **收得下**，
+   * 但 authority 里冒号被当成端口分隔符 ⇒ `getHost == null` ⇒ JDK 的
+   * `newWebSocketBuilder().buildAsync` 立刻抛 `URI must contain a host`（本 spec
+   * 的下半段逐字复现了野外的这条消息，也就钉住了「改前红」的形态）。
+   *
+   * 判据（改后）：`ws://[2001:db8::1]:6138/…`，能被 URI 解析出 host+port。
+   */
+  test("v6①: 拨号 URI 必须给 IPv6 字面量加方括号（野外 'URI must contain a host' 的源头）") {
+    withPresence { ps =>
+      val uri = ps.buildWsUri("2001:db8::1", 6138, id)
+      println(s"[V6-R1] presence dial URI = $uri")
+      assert(
+        uri.startsWith("ws://[2001:db8::1]:6138/api/neblink/presence?"),
+        s"IPv6 literal must be bracketed in the dial URI: $uri"
+      )
+      val parsed = java.net.URI.create(uri)
+      assertEquals(parsed.getHost, "[2001:db8::1]", "URI must parse to a real host (bracketed form)")
+      assertEquals(parsed.getPort, 6138)
+
+      // 改前形态的对照臂：裸 host ⇒ host 丢空；JDK 抛的就是野外那条消息。
+      val legacy = java.net.URI.create("ws://2001:db8::1:6138/api/neblink/presence")
+      assert(legacy.getHost == null, s"pre-fix shape parses into a host-less URI: $legacy")
+      val thrown =
+        try
+          java.net.http.HttpClient
+            .newHttpClient()
+            .newWebSocketBuilder()
+            .buildAsync(legacy, new java.net.http.WebSocket.Listener {})
+            .get()
+          None
+        catch case e: Throwable => Some(e)
+      assert(thrown.isDefined, "the host-less shape must fail before any handshake")
+      var cur: Throwable = thrown.get
+      var sawFieldMessage = false
+      while cur != null && !sawFieldMessage do
+        sawFieldMessage = Option(cur.getMessage).exists(_.contains("URI must contain a host"))
+        cur = cur.getCause
+      assert(sawFieldMessage, s"the field error must be reproduced (got $thrown)")
+      println(s"[V6-R2] pre-fix shape error = ${thrown.get}")
+    }
+  }
+
   // ── deviceId-compat leg (2026-09-22, chain neblink-lifecycle-fix) ──────────
 
   import java.net.http.{HttpClient, HttpHeaders, HttpResponse, WebSocketHandshakeException}

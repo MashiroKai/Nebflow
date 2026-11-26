@@ -252,10 +252,22 @@ private[gateway] object AuthRoutes:
       _ <- ms.presenceServiceOpt.fold(IO.unit)(p => p.disconnectAll().handleErrorWith(_ => IO.unit))
       // 4. Delete the device credential file (~/.nebflow/neblink/device.json)
       credentialResult <- DeviceCredential.clearForLogout.attempt
-      // 5. Disable NebLink in config (keep neblinkServer address for next login).
+      // 5. Disable NebLink in config (keep neblinkServer address for next login)
+      //    AND drop the now-dead device credential from it (2026-11-26 作者裁定
+      //    「顺手清死 token」): `neblinkServer.deviceToken` is the long-lived
+      //    credential the next boot would otherwise present to `/api/device/session`
+      //    — one guaranteed 403 after every revoke-triggered teardown. The address
+      //    and networkId stay (next login reuses them); only the secret half goes.
       //    updateConfig refreshes the in-memory ref AND persists to disk, so
       //    /status reflects the change immediately without a restart.
-      configResult <- ms.updateConfig(_.copy(enabled = false)).attempt
+      configResult <- ms
+        .updateConfig(c =>
+          c.copy(
+            enabled = false,
+            neblinkServer = c.neblinkServer.map(s => s.copy(deviceToken = None))
+          )
+        )
+        .attempt
       // 6. Stop the NebLink client (hot-swap to None). Both client pointers are
       //    cleared: the discovery one (authoritative live client) AND the
       //    NeblinkService relay pointer, which every relay consumer reads

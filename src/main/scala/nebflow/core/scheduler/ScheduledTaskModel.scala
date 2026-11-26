@@ -281,7 +281,9 @@ case class ScheduledTask(
   occurrences: List[TodoOccurrence] = Nil,
   dueRuleVersion: Long = 0L,
   dueRuleHistory: List[TodoRuleSnapshot] = Nil,
-  dueZoneSource: Option[DueZoneSource] = None
+  dueZoneSource: Option[DueZoneSource] = None,
+  originalInput: Option[String] = None,
+  executionPolicy: Option[String] = None
 ):
 
   /** Resolve the rule frozen at an occurrence's creation; missing versions are not guessed. */

@@ -159,7 +159,7 @@ object P2pReachability:
             .build()
           try
             val req = java.net.http.HttpRequest
-              .newBuilder(java.net.URI.create(s"http://$host:$port/api/health"))
+              .newBuilder(java.net.URI.create(nebflow.neblink.core.EndpointPreference.url("http", host, port, "/api/health")))
               .timeout(java.time.Duration.ofMillis(timeoutMs.toLong))
               .GET()
               .build()

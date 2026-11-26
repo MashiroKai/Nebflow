@@ -36,6 +36,7 @@ import { isMdHtmlFile } from '../mdHtmlGate.js';
 // face (this viewer + wiki doc opens). The global observer in main.js covers
 // every other markdown face; this call is idempotent (state-attribute guard).
 import { hydrateMermaidIn } from '../mermaidRenderer.js';
+import { transform, serializeRuleGraph } from './ruleSource.js';
 
 /** Scroll one heading to the TOP of the markdown content scroller — and of nothing
  *  else.
@@ -1121,7 +1122,7 @@ function isSingleMermaidBlock(host) {
   return blocks.length === 1 && blocks[0].nodeType === Node.ELEMENT_NODE && blocks[0].classList.contains('nf-mermaid');
 }
 
-async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnchor, readOnly }) {
+async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnchor, readOnly, lang, ruleGraph }) {
   // Content-unchanged guard. Focus/visibility refreshes re-fetch the same
   // file and re-render every open tab; rebuilding .canvas-md-scroll via
   // innerHTML resets scrollTop and throws the reader back to the top (bug:
@@ -1140,7 +1141,7 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
   // without it blockIds stays empty and every `#^id` jump into a remote
   // doc silently no-ops (段落级引用批 repaired: block jumps are the whole
   // point of the graph's paragraph-anchored references).
-  const analysis = analyzeSource(content || '');
+  const analysis = analyzeSource(transform(content || '', lang, ruleGraph));
   if (scroller && /** @type {any} */ (pane)._renderedMdContent === content) {
     const existingViewer = pane.querySelector('.canvas-md-viewer');
     if (existingViewer && jumpAnchor) applyJumpAnchor(existingViewer, jumpAnchor, analysis.blockIds);
@@ -1324,6 +1325,18 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
     const match = /^__NF_TRUSTED_IMAGE_(\d+)__$/.exec(img.getAttribute('src') || '');
     if (match && trustedImageUrls[Number(match[1])]) img.src = trustedImageUrls[Number(match[1])];
   });
+  // 规则面板批：规则视图把每个 h3 + 紧随的 mermaid 图节收进同一 section（DOM 后处理，
+  // 与上面的净化边界无关；净化先跑，这里只搬已净化的节点）。
+  if (lang === 'model-rules') {
+    for (const heading of [...mdHost.querySelectorAll(':scope > h3')]) {
+      const figure = heading.nextElementSibling;
+      if (!figure?.classList.contains('nf-mermaid')) continue;
+      const section = document.createElement('section');
+      section.className = 'mr-diagram-section';
+      heading.before(section);
+      section.append(heading, figure);
+    }
+  }
   if (isSingleMermaidBlock(mdHost)) pane.dataset.canvasKind = 'mermaid';
   else delete pane.dataset.canvasKind;
   // 作者 2026-11-24 令文档首行缩进「都去掉」。剥除直接子段落开头的 em space /
@@ -1488,7 +1501,23 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
     hydrateMermaidIn(mdViewer);
   }
 
-  addSourceToggle(pane, viewMarkdown, { content, absPath, fileName, readOnly: readOnly === true });
+  addSourceToggle(pane, viewMarkdown, { content, absPath, fileName, readOnly: readOnly === true, lang, ruleGraph });
+  if (lang === 'model-rules') {
+    const mapping = serializeRuleGraph(ruleGraph).mapping;
+    mdHost.addEventListener('click', (event) => {
+      const node = event.target instanceof Element ? event.target.closest('.node') : null;
+      if (!node) return;
+      event.stopPropagation();
+      const entry = [...mapping].find(([key]) => node.id.includes(`-flowchart-${key}-`));
+      const port = node.id.match(/-flowchart-port(\d+)(out|in)-\d+$/);
+      const edge = port ? ruleGraph?.edges?.[Number(port[1])] : null;
+      const target = edge ? (ruleGraph?.nodes || []).find(n => n.id === (port[2] === 'out' ? edge.to : edge.from)) : entry?.[1];
+      if (!target || !(Number(target.srcLine) > 0)) return;
+      pane.dataset.ruleFocusStart = String(target.srcLine);
+      pane.dataset.ruleFocusEnd = String(target.srcLine);
+      pane.querySelector('.canvas-source-toggle')?.click();
+    });
+  }
   // Canvas 改造批⑦⑧（2026-10-31）：md 已无阅读器底栏，角浮件回落单行同簇
   //（右下 48px 间距档：源码 16 · 查找 64 · 壳刷新钮实测续排）；图谱圆钮随
   // 批④退役，词条面走 vault 入口。

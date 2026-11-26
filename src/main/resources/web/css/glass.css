@@ -667,8 +667,7 @@ html[data-theme="light"] {
 .canvas-source-toggle,
 .canvas-ref-select,
 .canvas-find-toggle,
-.ask-fab,
-.ask-fab-base,
+:is(.ask-fab, .ask-fab-base),
 #deck-fab,
 #canvas-head-close,
 .g2-fab {
@@ -687,8 +686,7 @@ html[data-theme="light"] {
   .canvas-source-toggle:hover,
   .canvas-ref-select:hover,
   .canvas-find-toggle:hover,
-  .ask-fab:hover,
-  .ask-fab-base:hover,
+  :is(.ask-fab, .ask-fab-base):hover,
   #deck-fab:hover,
   #canvas-head-close:hover,
   .g2-fab:hover {
@@ -702,8 +700,7 @@ html[data-theme="light"] {
 .canvas-source-toggle:active,
 .canvas-ref-select:active,
 .canvas-find-toggle:active,
-.ask-fab:active,
-.ask-fab-base:active,
+:is(.ask-fab, .ask-fab-base):active,
 #deck-fab:active,
 #canvas-head-close:active,
 .g2-fab:active {
@@ -723,8 +720,7 @@ html[data-theme="light"] {
 .canvas-source-toggle:disabled,
 .canvas-ref-select:disabled,
 .canvas-find-toggle:disabled,
-.ask-fab:disabled,
-.ask-fab-base:disabled,
+:is(.ask-fab, .ask-fab-base):disabled,
 #deck-fab:disabled,
 #canvas-head-close:disabled,
 .g2-fab:disabled {
@@ -735,8 +731,7 @@ html[data-theme="light"] {
   .canvas-source-toggle:disabled:hover,
   .canvas-ref-select:disabled:hover,
   .canvas-find-toggle:disabled:hover,
-  .ask-fab:disabled:hover,
-  .ask-fab-base:disabled:hover,
+  :is(.ask-fab, .ask-fab-base):disabled:hover,
   #deck-fab:disabled:hover,
   #canvas-head-close:disabled:hover,
   .g2-fab:disabled:hover {
@@ -750,8 +745,7 @@ html[data-theme="light"] {
 .canvas-source-toggle:focus-visible,
 .canvas-ref-select:focus-visible,
 .canvas-find-toggle:focus-visible,
-.ask-fab:focus-visible,
-.ask-fab-base:focus-visible,
+:is(.ask-fab, .ask-fab-base):focus-visible,
 #deck-fab:focus-visible,
 #canvas-head-close:focus-visible,
 .g2-fab:focus-visible {
@@ -796,7 +790,12 @@ html[data-theme="light"] {
      · canvas-zoom-btn / canvas-pan-toggle（组成员）：组面按作者令重设计为
        胶囊成员（对照 .ta-pill-btn 实测 shadow=none、radius=999px——radius
        由 split.css 族规则给同值）；基线成员的 float 影是被退役钩子的全覆盖
-       副产物，组重设计令（时间后者）取代之 ⇒ 成员投影 none。 */
+       副产物，组重设计令（时间后者）取代之 ⇒ 成员投影 none。
+   同一族的两支写法必须**分开列两条**（`.canvas-button.ask-fab` +
+   `.canvas-button.ask-fab-base`），不得合成 `.canvas-button:is(.ask-fab,
+   .ask-fab-base)`——闸 `scripts/check-canvas-buttons.mjs` 的 G-CB3c 对「共享面
+   规则」逐成员校验 `^\.canvas-button\.[a-z0-9-]+$`（防止把非族成员混进来），
+   `:is()` 展开式不在该形态内即判红；两支分开后特异性与覆盖面完全等价。 */
 .canvas-button.canvas-source-toggle,
 .canvas-button.canvas-ref-select,
 .canvas-button.canvas-find-toggle,
@@ -991,8 +990,7 @@ body.mobile-layer .g2-pill {
 body.mobile-layer .canvas-source-toggle,
 body.mobile-layer .canvas-ref-select,
 body.mobile-layer .canvas-find-toggle,
-body.mobile-layer .ask-fab,
-body.mobile-layer .ask-fab-base,
+body.mobile-layer :is(.ask-fab, .ask-fab-base),
 body.mobile-layer .g2-fab {
   transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1),
     background-color 0.18s ease;
@@ -1000,8 +998,7 @@ body.mobile-layer .g2-fab {
 body.mobile-layer .canvas-source-toggle:active,
 body.mobile-layer .canvas-ref-select:active,
 body.mobile-layer .canvas-find-toggle:active,
-body.mobile-layer .ask-fab:active,
-body.mobile-layer .ask-fab-base:active,
+body.mobile-layer :is(.ask-fab, .ask-fab-base):active,
 body.mobile-layer .g2-fab:active {
   transform: scale(0.88);
 }
@@ -1009,8 +1006,7 @@ body.mobile-layer .g2-fab:active {
   body.mobile-layer .canvas-source-toggle:active,
   body.mobile-layer .canvas-ref-select:active,
   body.mobile-layer .canvas-find-toggle:active,
-  body.mobile-layer .ask-fab:active,
-  body.mobile-layer .ask-fab-base:active,
+  body.mobile-layer :is(.ask-fab, .ask-fab-base):active,
   body.mobile-layer .g2-fab:active {
     transform: none;
     opacity: 0.8;
@@ -1018,8 +1014,7 @@ body.mobile-layer .g2-fab:active {
   body.mobile-layer .canvas-source-toggle,
   body.mobile-layer .canvas-ref-select,
   body.mobile-layer .canvas-find-toggle,
-  body.mobile-layer .ask-fab,
-  body.mobile-layer .ask-fab-base,
+  body.mobile-layer :is(.ask-fab, .ask-fab-base),
   body.mobile-layer .g2-fab {
     transition-duration: 0.01s;
   }
@@ -1095,8 +1090,7 @@ body.mobile-layer #g2-edge-fade {
   .canvas-source-toggle,
   .canvas-ref-select,
   .canvas-find-toggle,
-  .ask-fab,
-  .ask-fab-base,
+  :is(.ask-fab, .ask-fab-base),
   #deck-fab,
   #canvas-head-close,
   .g2-fab,
@@ -1190,8 +1184,7 @@ html.no-backdrop .dev-menu.explorer-dev-menu,
 html.no-backdrop .canvas-source-toggle,
 html.no-backdrop .canvas-ref-select,
 html.no-backdrop .canvas-find-toggle,
-html.no-backdrop .ask-fab,
-html.no-backdrop .ask-fab-base,
+html.no-backdrop :is(.ask-fab, .ask-fab-base),
 html.no-backdrop #deck-fab,
 html.no-backdrop #canvas-head-close,
 html.no-backdrop .g2-fab,

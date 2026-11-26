@@ -46,6 +46,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const PROJECT = WEB.includes('/.stand/worktrees/') ? WEB.split('/.stand/worktrees/')[0] : resolve(HERE, '..');
 const EVIDENCE = process.env.SELASK_EVIDENCE
   || join(PROJECT, '.stand', 'tmp', WEB.includes('/.stand/worktrees/') ? WEB.split('/.stand/worktrees/')[1].split('/')[0] : 'main', 'evidence');
+const LAYOUT = join(EVIDENCE, 'layout');
+mkdirSync(LAYOUT, { recursive: true });
 mkdirSync(EVIDENCE, { recursive: true });
 
 const MIME = {
@@ -409,12 +411,30 @@ async function runLeg(engine, browserType, mobile, theme) {
     // 证据：多选气泡在场（口径同 canvas 入口钮）
     await page.screenshot({ path: join(EVIDENCE, `entry-${theme}-${mobile ? 'mobile' : 'desktop'}-bubble.png`) });
     // ── T2 点开 = 同一个外壳 + 同一个输入行 ──
-    // 落位基准（点开前的钮矩形）：面板必须挨着它，不许被顶到视口角落（T5c 判据）。
-    const anchorRect = await page.evaluate(() => {
-      const b = document.querySelector('.selection-ask-btn');
-      if (!b) return null;
-      const r = b.getBoundingClientRect();
-      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+    // 点开前的布局基准（作者令 23:15 B：面板从消息区顶部开始 + 消息下拉 + 关窗还原）：
+    // 消息区顶部 / 滚动宿主与其 scrollTop / 被引用气泡矩形 / 按钮与气泡的纵向中心差。
+    const layoutBefore = await page.evaluate(() => {
+      const chat = document.getElementById('chat');
+      const host = (() => {
+        if (!chat) return null;
+        if (/(auto|scroll)/.test(getComputedStyle(chat).overflowY)) return chat;
+        let n = chat.parentElement;
+        while (n && n !== document.body) { const cs = getComputedStyle(n); if (/(auto|scroll)/.test(cs.overflowY)) return n; n = n.parentElement; }
+        return chat;
+      })();
+      const cr = host ? host.getBoundingClientRect() : null;
+      const btn = document.querySelector('.selection-ask-btn');
+      const br = btn ? btn.getBoundingClientRect() : null;
+      const row = document.querySelector('#chat .row[data-msg-id="sel-user-1"]');
+      const bub = row ? [...row.querySelectorAll('.bubble')].find((b) => String(b.textContent || '').trim()) : null;
+      const bb = bub ? bub.getBoundingClientRect() : null;
+      return {
+        chatTop: cr ? Math.round(cr.top) : null,
+        chatBottom: cr ? Math.round(cr.bottom) : null,
+        hostTop: host ? Math.round(host.scrollTop) : null,
+        btn: br ? { left: br.left, right: br.right, top: br.top, bottom: br.bottom, cx: (br.left + br.right) / 2, cy: (br.top + br.bottom) / 2 } : null,
+        bubble: bb ? { left: bb.left, right: bb.right, top: bb.top, bottom: bb.bottom, cy: (bb.top + bb.bottom) / 2 } : null,
+      };
     });
     await page.locator('.selection-ask-btn').click({ timeout: 6000 }).catch(() => {});
     await page.waitForFunction(() => { const d = document.querySelector('.ask-dock.selection-dock'); return !!d && !d.classList.contains('closed'); }, null, { timeout: 8000 }).catch(() => {});
@@ -441,17 +461,43 @@ async function runLeg(engine, browserType, mobile, theme) {
     const geoSelPanel = await page.evaluate(GEOM);
     ok(engine, `T5b [${tag}] 面板在视口内、无横向溢出`, geoSelPanel.panelInView && geoSelPanel.docOverflowX <= 1,
       JSON.stringify(geoSelPanel));
-    // T5c（桌面档）：面板必须挨着入口钮/选区，不许被顶到视口角落 —— 改前 placeDialog
-    // 在 hideAnchor() 之后量 rect（全 0）⇒ 面板落到 (8,8)，离选区几百像素。
-    if (!mobile && anchorRect && geoSelPanel.panel) {
-      const p = geoSelPanel.panel;
-      const dx = Math.max(0, Math.max(p.left - anchorRect.right, anchorRect.left - p.right));
-      const dy = Math.max(0, Math.max(p.top - anchorRect.bottom, anchorRect.top - p.bottom));
-      const gap = Math.round(Math.hypot(dx, dy));
-      ok(engine, `T5c [${tag}] 面板紧邻入口钮（≤ 32px，不许落角落）`, gap <= 32,
-        JSON.stringify({ gap, panel: p, anchor: anchorRect }));
-    }
-
+    // ── T5c/T5d（作者令 23:15 B1/B2）：面板从消息区顶部开始 + 被引用消息完整在其下方 ──
+    const seatNow = await page.evaluate(() => {
+      const d = document.querySelector('.ask-dock.selection-dock');
+      const chatEl = document.getElementById('chat');
+      const chat = (() => {
+        if (!chatEl) return null;
+        if (/(auto|scroll)/.test(getComputedStyle(chatEl).overflowY)) return chatEl;
+        let n = chatEl.parentElement;
+        while (n && n !== document.body) { const cs = getComputedStyle(n); if (/(auto|scroll)/.test(cs.overflowY)) return n; n = n.parentElement; }
+        return chatEl;
+      })();
+      const row = document.querySelector('#chat .row[data-msg-id="sel-user-1"]');
+      const bub = row ? [...row.querySelectorAll('.bubble')].find((b) => String(b.textContent || '').trim()) : null;
+      const pr = d ? d.getBoundingClientRect() : null;
+      const cr = chat ? chat.getBoundingClientRect() : null;
+      const bb = bub ? bub.getBoundingClientRect() : null;
+      const push = document.querySelector('.nf-ask-push');
+      const bar = document.getElementById('input-bar');
+      const ib = bar ? bar.getBoundingClientRect() : null;
+      return {
+        panelTop: pr ? pr.top : null, panelBottom: pr ? pr.bottom : null,
+        chatTop: cr ? cr.top : null, chatBottom: cr ? cr.bottom : null,
+        bubbleTop: bb ? bb.top : null, bubbleBottom: bb ? bb.bottom : null,
+        pushH: push ? Math.round(push.getBoundingClientRect().height) : 0,
+        barTop: ib ? ib.top : null,
+      };
+    });
+    const seatTarget = seatNow.chatTop === null ? null : Math.max(8, Math.round(seatNow.chatTop));
+    ok(engine, `T5c [${tag}] 面板从消息区顶部开始（与滚动视口上缘差 ≤1px，下限 8px 安全缝）`,
+      seatNow.panelTop !== null && seatTarget !== null && Math.abs(seatNow.panelTop - seatTarget) <= 1,
+      JSON.stringify({ ...seatNow, seatTarget }));
+    ok(engine, `T5d [${tag}] 被引用消息完整落在面板之下（不盖当前消息）`,
+      seatNow.bubbleTop !== null && seatNow.panelBottom !== null
+      && seatNow.bubbleTop >= seatNow.panelBottom - 1
+      && seatNow.bubbleBottom <= (seatNow.chatBottom || seatNow.barTop || 1e9) + 1
+      && seatNow.pushH > 0,
+      JSON.stringify(seatNow));
     // 面板内容：选中消息摘要行（作者要「能看见他选的那几条消息的摘要」）
     const quoteText = await page.evaluate(() => (document.querySelector('.ask-dock.selection-dock .selection-explain-quote') || {}).textContent || '');
     ok(engine, `T2d [${tag}] 面板里看得到选中消息的摘要（含条数与逐条来源）`,
@@ -565,6 +611,163 @@ async function runLeg(engine, browserType, mobile, theme) {
       });
       ok(engine, `T4b [${tag}] 点遮罩关闭`, afterBackdrop, JSON.stringify({ spot, closed: afterBackdrop }));
     }
+
+    // ── T7（作者令 2026-11-26 23:15 A）：入口钮纵向中心 = 归属消息气泡纵向中心 ≤1px ──
+    // 三种气泡形态各测一条（短单行 / 多行 / 带图），避免只测单行时的"碰巧对齐"。
+    const PROBE_CENTER = (id) => {
+      const row = document.querySelector(`#chat .row[data-msg-id="${id}"]`);
+      const bub = row ? [...row.querySelectorAll('.bubble')].find((b) => String(b.textContent || '').trim()) : null;
+      const btn = document.querySelector('.selection-ask-btn');
+      if (!bub || !btn || btn.hidden) return null;
+      const br = bub.getBoundingClientRect();
+      const nr = btn.getBoundingClientRect();
+      const cy = (r) => (r.top + r.bottom) / 2;
+      return {
+        bubble: { left: br.left, right: br.right, top: br.top, bottom: br.bottom, cy: cy(br), h: br.height },
+        btn: { left: nr.left, right: nr.right, top: nr.top, bottom: nr.bottom, cy: cy(nr) },
+        dy: Math.abs(cy(nr) - cy(br)),
+        overlapX: !(nr.right <= br.left + 0.5 || nr.left >= br.right - 0.5),
+      };
+    };
+    const shapes = [
+      { id: 'shp-1', label: '短单行' },
+      { id: 'shp-2', label: '多行' },
+      { id: 'shp-3', label: '带图' },
+    ];
+    await page.evaluate(async () => {
+      const chat = await import('/js/chat.js');
+      chat.renderUserBubble('短单行：居中判定', [], Date.now(), { msgId: 'shp-1' });
+      chat.renderUserBubble('多行第一行\n第二行的内容更长一些把气泡撑高\n第三行收尾', [], Date.now(), { msgId: 'shp-2' });
+      const img = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="90"><rect width="120" height="90" fill="#3a7"/></svg>');
+      chat.renderUserBubble('带图消息', [img], Date.now(), { msgId: 'shp-3' });
+    });
+    await sleep(600);
+    const centerRes = [];
+    for (const sh of shapes) {
+      await page.evaluate(([id, fn]) => new Function(`return (${fn})`)()(id, id, 6), [sh.id, SELECT_SPAN.toString()]);
+      await page.waitForFunction(() => { const b = document.querySelector('.selection-ask-btn'); return !!b && !b.hidden && b.getBoundingClientRect().width > 0; }, null, { timeout: 6000 }).catch(() => {});
+      await sleep(220);
+      const probe = await page.evaluate(PROBE_CENTER, sh.id);
+      centerRes.push({ label: sh.label, ...(probe || {}) });
+      ok(engine, `T7-${sh.label} [${tag}] 按钮中心与「${sh.label}」气泡中心 ≤1px 且不压气泡文字`,
+        !!probe && probe.dy <= 1 && probe.overlapX === false,
+        JSON.stringify(probe));
+    }
+    if (!mobile) console.log('CENTER', tag, JSON.stringify(centerRes));
+
+    // ── T8（作者令 23:15 B3）：关窗后滚动位置还原（±1px）+ 下拉占位整块撤除 ──
+    const scrollSetup = await page.evaluate(async () => {
+      const chat = await import('/js/chat.js');
+      for (let i = 0; i < 20; i += 1) chat.renderUserBubble(`填充行 ${i}：用来把会话列撑到可滚动`, [], Date.now() + i, { msgId: `fill-${i}` });
+      return true;
+    });
+    await sleep(700);
+    const scrollBefore = await page.evaluate(() => {
+      const chat = document.getElementById('chat');
+      const host = (() => {
+        if (!chat) return null;
+        if (/(auto|scroll)/.test(getComputedStyle(chat).overflowY)) return chat;
+        let n = chat.parentElement;
+        while (n && n !== document.body) { const cs = getComputedStyle(n); if (/(auto|scroll)/.test(cs.overflowY)) return n; n = n.parentElement; }
+        return chat;
+      })();
+      if (!host) return null;
+      host.scrollTop = Math.max(0, host.scrollHeight - host.clientHeight - 240);
+      const target = document.querySelector('#chat .row[data-msg-id="fill-8"]');
+      if (!target) return null;
+      target.scrollIntoView({ block: 'center' });
+      return { top: Math.round(host.scrollTop), h: host.clientHeight, sh: host.scrollHeight };
+    });
+    await sleep(250);
+    const sel2 = await page.evaluate(([a, b, n, fn]) => new Function(`return (${fn})`)()(a, b, n), ['fill-8', 'fill-8', 6, SELECT_SPAN.toString()]);
+    await page.waitForFunction(() => { const b = document.querySelector('.selection-ask-btn'); return !!b && !b.hidden && b.getBoundingClientRect().width > 0; }, null, { timeout: 6000 }).catch(() => {});
+    await sleep(200);
+    const preOpen = await page.evaluate(() => {
+      const chat = document.getElementById('chat');
+      const host = (() => {
+        if (!chat) return null;
+        if (/(auto|scroll)/.test(getComputedStyle(chat).overflowY)) return chat;
+        let n = chat.parentElement;
+        while (n && n !== document.body) { const cs = getComputedStyle(n); if (/(auto|scroll)/.test(cs.overflowY)) return n; n = n.parentElement; }
+        return chat;
+      })();
+      return host ? Math.round(host.scrollTop) : null;
+    });
+    await page.locator('.selection-ask-btn').click({ timeout: 6000 }).catch(() => {});
+    await page.waitForFunction(() => { const d = document.querySelector('.ask-dock.selection-dock'); return !!d && !d.classList.contains('closed'); }, null, { timeout: 8000 }).catch(() => {});
+    await sleep(500);
+    const opened = await page.evaluate(() => {
+      const push = document.querySelector('.nf-ask-push');
+      const d = document.querySelector('.ask-dock.selection-dock');
+      const pr = d ? d.getBoundingClientRect() : null;
+      return { push: !!push, pushH: push ? Math.round(push.getBoundingClientRect().height) : 0, panelTop: pr ? Math.round(pr.top) : null };
+    });
+    ok(engine, `T8a [${tag}] 点开后插入下拉占位（消息整体下移，面板从顶部开始）`,
+      scrollSetup && !!scrollBefore && sel2.ok && opened.push && opened.pushH > 0, JSON.stringify({ scrollBefore, opened }));
+    await page.keyboard.press('Escape');
+    await sleep(500);
+    const restored = await page.evaluate(() => {
+      const chat = document.getElementById('chat');
+      const host = (() => {
+        if (!chat) return null;
+        if (/(auto|scroll)/.test(getComputedStyle(chat).overflowY)) return chat;
+        let n = chat.parentElement;
+        while (n && n !== document.body) { const cs = getComputedStyle(n); if (/(auto|scroll)/.test(cs.overflowY)) return n; n = n.parentElement; }
+        return chat;
+      })();
+      const push = document.querySelector('.nf-ask-push');
+      const d = document.querySelector('.ask-dock.selection-dock');
+      return {
+        top: host ? Math.round(host.scrollTop) : null,
+        pushGone: !push,
+        closed: !!d && d.classList.contains('closed'),
+        selKept: String(getSelection()).length > 0,
+      };
+    });
+    ok(engine, `T8b [${tag}] 关窗后滚动位置还原（±1px）+ 占位撤除 + 多选不丢`,
+      restored.pushGone && restored.closed && restored.selKept
+      && preOpen !== null && restored.top !== null && Math.abs(restored.top - preOpen) <= 1,
+      JSON.stringify({ preOpen, restored }));
+
+    if (mobile) {
+      // T8m（作者令 23:15 B4）：手机档软键盘 弹起/不弹起 两档 —— 面板与输入行都不被键盘遮住。
+      await page.evaluate(([a, b, n, fn]) => new Function(`return (${fn})`)()(a, b, n), ['fill-8', 'fill-8', 6, SELECT_SPAN.toString()]);
+      await page.waitForFunction(() => { const b = document.querySelector('.selection-ask-btn'); return !!b && !b.hidden; }, null, { timeout: 6000 }).catch(() => {});
+      await sleep(200);
+      await page.locator('.selection-ask-btn').click({ timeout: 6000 }).catch(() => {});
+      await page.waitForFunction(() => { const d = document.querySelector('.ask-dock.selection-dock'); return !!d && !d.classList.contains('closed'); }, null, { timeout: 8000 }).catch(() => {});
+      await sleep(400);
+      const kbDown = await page.evaluate(() => {
+        const d = document.querySelector('.ask-dock.selection-dock');
+        const pr = d.getBoundingClientRect();
+        const ta = d.querySelector('textarea');
+        const tr = ta ? ta.getBoundingClientRect() : null;
+        return { vh: window.innerHeight, panel: { top: Math.round(pr.top), bottom: Math.round(pr.bottom) }, input: tr ? { top: Math.round(tr.top), bottom: Math.round(tr.bottom) } : null };
+      });
+      await page.screenshot({ path: join(LAYOUT, `panel-${theme}-mobile-keyboard-down.png`) });
+      ok(engine, `T8m-kbdown [${tag}] 键盘未弹起：面板与输入行在视口内`,
+        !!kbDown.input && kbDown.panel.bottom <= kbDown.vh + 1 && kbDown.input.bottom <= kbDown.vh + 1, JSON.stringify(kbDown));
+      await page.setViewportSize({ width: 390, height: 544 });
+      await sleep(700);
+      const kbUp = await page.evaluate(() => {
+        const d = document.querySelector('.ask-dock.selection-dock');
+        const pr = d.getBoundingClientRect();
+        const ta = d.querySelector('textarea');
+        const tr = ta ? ta.getBoundingClientRect() : null;
+        const chat = document.getElementById('chat').getBoundingClientRect();
+        return { vh: window.innerHeight, chatTop: Math.round(chat.top), panel: { top: Math.round(pr.top), bottom: Math.round(pr.bottom) }, input: tr ? { top: Math.round(tr.top), bottom: Math.round(tr.bottom) } : null };
+      });
+      await page.screenshot({ path: join(LAYOUT, `panel-${theme}-mobile-keyboard-up.png`) });
+      ok(engine, `T8m-kbup [${tag}] 键盘弹起：面板与输入行仍在可视区内（不被键盘遮住）`,
+        !!kbUp.input && kbUp.panel.bottom <= kbUp.vh + 1 && kbUp.input.bottom <= kbUp.vh + 1, JSON.stringify(kbUp));
+      await page.setViewportSize({ width: 390, height: 844 });
+      await sleep(300);
+      await page.keyboard.press('Escape');
+      await sleep(300);
+    }
+
+    // 证据（作者令 23:15）：改后档布局截图（桌面：面板座位与下拉让位）
+    if (!mobile) await page.screenshot({ path: join(LAYOUT, `seat-${theme}-desktop-after.png`) });
 
     if (!mobile) await page.screenshot({ path: join(EVIDENCE, `entry-${theme}-${mobile ? 'mobile' : 'desktop'}-entry.png`) });
     ok(engine, `T6 [${tag}] 零 pageerror`, errors.length === 0, errors.join('; '));

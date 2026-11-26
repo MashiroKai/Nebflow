@@ -33,14 +33,34 @@
       "owner": "static-baseline-remediation"
     },
     {
-      "key": "src/main/resources/web/css/ask.css::cap-without-scroll::.ask-fab .ask-sess-dot, .ask-fab-base .ask-sess-dot",
+      "key": "src/main/resources/web/css/ask.css::cap-without-scroll:::is(.ask-fab, .ask-fab-base) .ask-sess-dot",
       "file": "src/main/resources/web/css/ask.css",
-      "line": 175,
+      "line": 174,
       "rule": "cap-without-scroll",
-      "selector": ".ask-fab .ask-sess-dot, .ask-fab-base .ask-sess-dot",
+      "selector": ":is(.ask-fab, .ask-fab-base) .ask-sess-dot",
       "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
+      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定（作者 2026-11-26 20:10 裁定：同一规则块的新写法——选择器已扩写为 .ask-fab 与 .ask-fab-base 两支共享入口，登记键随实现同步更新，规则块本身未改一字）（作者 2026-11-26 23:15 复核裁定：接受该成员合并，不拆成两枚独立点元素——同一枚未读点、第二个座位（主会话多选入口钮）、零新增盒；复核人 stand / 作者裁定，日期 2026-11-26）",
       "owner": "noclip-unified-fix (作者排期)"
+    },
+    {
+      "key": "src/main/resources/web/css/settingsRows.css::cap-without-scroll::#settings-modal:has(.mr-root)",
+      "file": "src/main/resources/web/css/settingsRows.css",
+      "line": 2,
+      "rule": "cap-without-scroll",
+      "selector": "#settings-modal:has(.mr-root)",
+      "severity": "exempt",
+      "reason": "作者 2026-11-26 20:10 裁定登记：高度上限（75vh / 800px）落在外壳，滚域在其内 #settings-content（.settings-modal 自身不滚，系设置弹窗既有形态；该规则随规则面板宽档由基点引入）。空理由不放行，故具名登记",
+      "owner": "rules-panel-v4-accept"
+    },
+    {
+      "key": "src/main/resources/web/css/settingsRows.css::cap-without-scroll::#settings-modal:has(.mr-root) .settings-modal-header::after",
+      "file": "src/main/resources/web/css/settingsRows.css",
+      "line": 8,
+      "rule": "cap-without-scroll",
+      "selector": "#settings-modal:has(.mr-root) .settings-modal-header::after",
+      "severity": "exempt",
+      "reason": "作者 2026-11-26 20:10 裁定登记：空伪元素渐变带（content:\"\"、height 10px、绝对定位），无文本无容器可滚；与既有的 .set-card > * + *::before 空装饰伪元素同类",
+      "owner": "rules-panel-v4-accept"
     },
     {
       "key": "src/main/resources/web/css/ask.css::cap-without-scroll::body.mobile-layer .ask-fab",

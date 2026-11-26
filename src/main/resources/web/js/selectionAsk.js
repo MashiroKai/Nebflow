@@ -156,18 +156,11 @@ export function openSelectionAsk(snapshot, anchor, span) {
   const s = ensureSession(sid);
   const segs = Array.isArray(snapshot && snapshot.segments) ? snapshot.segments : [];
   askContext = { sid, block: buildSelectionContext(snapshot), count: Math.max(1, segs.length) };
-  // 落位基准必须在 hideAnchor() **之前**量：隐藏后的钮 rect 全 0，面板会被顶到
-  // 视口左上角（8,8）——离选区几百像素，看着像跟选区无关的浮窗。
-  const anchorRect = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
-  // 选区本体矩形（面板不许压住它）：面板里那行原文/绿字是"解释"的锚点。
-  const spanRect = (() => {
-    const b = span && span.startB && span.startB.getBoundingClientRect ? span.startB.getBoundingClientRect() : null;
-    const e = span && span.endB && span.endB.getBoundingClientRect ? span.endB.getBoundingClientRect() : null;
-    if (!b && !e) return null;
-    const bs = b || e; const es = e || b;
-    return { left: Math.min(bs.left, es.left), right: Math.max(bs.right, es.right), top: Math.min(bs.top, es.top), bottom: Math.max(bs.bottom, es.bottom),
-      get width() { return this.right - this.left; }, get height() { return this.bottom - this.top; } };
-  })();
+  // 面板座位不再贴着入口钮（作者令 2026-11-26 23:15 B：从消息区顶部开始 + 把消息下拉
+  // 让位），故这里不再预量钮/选区矩形；被引用消息的位置由 seatDialogForward 在
+  // 占位插入后现量（见 keepReferenceBelow）。
+  // 选区跨度必须先取（面板一开、焦点进输入框，浏览器选区即被折叠）。
+  const cur = span || selectionSpan();
   face.open();
   hideAnchor();
   // 面板内容走**转录行**（不手搓 DOM）：用户随后提问触发的 render 不会把这两行擦掉。
@@ -194,12 +187,11 @@ export function openSelectionAsk(snapshot, anchor, span) {
     `Ask about the ${askContext.count} selected message${askContext.count > 1 ? 's' : ''}…`,
   );
   d.input.style.height = 'auto';
-  placeDialog(d, anchorRect, spanRect);
+  seatDialogForward(d, cur);
   try { d.input.focus(); } catch { /* 无焦点环境（后台标签页）静默 */ }
   // 上一次的原文词条先撤回（气泡结构回到原样），再包这一次（既有腿）。
   unwrapExplainChips();
   hideTermTip();
-  const cur = span || selectionSpan();
   if (cur && cur.range) {
     const rows = cur.multi ? coveredRows(cur.chat, cur.startRow, cur.endRow) : [cur.startRow];
     explainWrapped = wrapSelectedText(rows, cur.range, (a) => {
@@ -238,8 +230,120 @@ export function closeSelectionAsk() {
   const coords = captureSelectionCoords();
   face.close();
   dlg.input.value = '';
+  unpushMessages(); // 撤下拉占位 + 还原点开前的滚动位置（作者令 23:15 B3）
   if (rebuildSelection(coords)) document.dispatchEvent(new Event('selectionchange'));
   reanchor();
+}
+
+// ── 面板座位（作者令 2026-11-26 23:15 B：「点击之后，会将消息下拉 保证对话框是从
+//    顶部开始」）───────────────────────────────────────────────────────────────
+// 落法 = **在消息滚动容器的顶部插入占位块把内容整体下拉**（不是滚消息列表）：
+//   · 滚列表滚不动多少——要"面板从顶开始且不盖当前消息"，消息必须整体下移一个面板
+//     的高度，滚列表只能把内容往上推（方向相反）；
+//   · 占位块可精确还原：关窗删掉占位、写回点开前的 scrollTop，视图回到原位（±1px）；
+//     滚列表方案要额外记录/恢复，且与主会话"贴底吸附"逻辑互相打架；
+//   · 手机档同理：占位在滚动容器内、面板固定顶部，软键盘弹起只是压小可用高度
+//     （下面按 visualViewport 重算上限），不靠滚列表重排，故不会把消息甩出视口。
+/** 消息滚动容器（主会话列的实际滚动宿主；找不到就退回 #chat 自身）。 */
+function scrollHostOf() {
+  const chat = document.getElementById('chat');
+  if (!chat) return null;
+  if (/(auto|scroll)/.test(getComputedStyle(chat).overflowY)) return chat;
+  let n = chat.parentElement;
+  while (n && n !== document.body) {
+    const cs = getComputedStyle(n);
+    if (/(auto|scroll)/.test(cs.overflowY) && n.scrollHeight > n.clientHeight + 2) return n;
+    n = n.parentElement;
+  }
+  return chat;
+}
+
+/** 面板可用高度上限：不压主输入条、不超出可视视口（软键盘弹起时 = visualViewport）。
+ *  顶部基准 = **消息滚动视口**的实测上缘（#chat 自身或它的滚动宿主；桌面档 #chat 是
+ *  滚动内容，其 rect.top 常为 0，直接拿它会把面板顶到视口最上沿）。 */
+function seatBounds() {
+  const chat = document.getElementById('chat');
+  const host = scrollHostOf() || chat;
+  const hostR = host && host.getBoundingClientRect ? host.getBoundingClientRect() : null;
+  const chatR = hostR || (chat ? chat.getBoundingClientRect() : { left: 4, top: 8, right: window.innerWidth - 4, width: window.innerWidth - 8 });
+  const vv = window.visualViewport;
+  const vh = vv && vv.height ? vv.height : window.innerHeight;
+  const bar = document.getElementById('input-bar');
+  const ib = bar ? bar.getBoundingClientRect() : null;
+  const barTop = ib && ib.height > 0 ? ib.top : vh;
+  const top = Math.max(8, Math.round(chatR.top));
+  const bottom = Math.max(top + 120, Math.min(barTop - 8, vh - 8));
+  return { top, bottom, maxH: Math.max(120, bottom - top), left: Math.max(4, Math.round(chatR.left)),
+    right: Math.min(window.innerWidth - 4, Math.round(chatR.right)) };
+}
+
+let pushEl = null;
+/** @type {{host: HTMLElement, top: number}|null} */
+let pushedFrom = null;
+
+/** 下拉占位：在滚动容器顶部插入高度 = 面板高 + 缝 的一块空白（aria-hidden，不朗读）。 */
+function pushMessages(h) {
+  const host = scrollHostOf();
+  if (!host || !h) return;
+  unpushMessages();
+  pushedFrom = { host, top: host.scrollTop };
+  pushEl = document.createElement('div');
+  pushEl.className = 'nf-ask-push';
+  pushEl.setAttribute('aria-hidden', 'true');
+  pushEl.style.height = Math.round(h) + 'px';
+  host.insertBefore(pushEl, host.firstChild);
+  host.scrollTop = pushedFrom.top; // 插入后按原滚动位置对齐（下拉而非平移）
+}
+
+/** 撤下拉占位并还原点开前的滚动位置（幂等；关窗/重开/卸载都走这里）。 */
+function unpushMessages() {
+  if (pushEl && pushEl.parentNode) pushEl.parentNode.removeChild(pushEl);
+  pushEl = null;
+  if (pushedFrom && pushedFrom.host) {
+    const { host, top } = pushedFrom;
+    host.scrollTop = top;
+  }
+  pushedFrom = null;
+}
+
+/** 让被引用的那条消息完整落在面板之下（能滚就滚一点；滚不动就保持）。 */
+function keepReferenceBelow(span, panelBottom) {
+  if (!span || !span.startB) return;
+  const host = scrollHostOf();
+  if (!host) return;
+  const r = span.startB.getBoundingClientRect();
+  const chat = document.getElementById('chat');
+  const chatR = chat ? chat.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+  if (r.top >= panelBottom + 4) return; // 已在面板之下
+  const need = panelBottom + 4 - r.top;
+  const room = Math.max(0, host.scrollHeight - host.clientHeight - host.scrollTop);
+  host.scrollTop = host.scrollTop - Math.min(need, room) + 0;
+}
+
+/** 面板座位（桌面/手机同一条：从消息区顶部开始 + 下拉让位 + 高度上限）。 */
+function seatDialogForward(d, span) {
+  const panel = d.panel;
+  const b = seatBounds();
+  panel.style.left = b.left + 'px';
+  panel.style.top = b.top + 'px';
+  panel.style.right = 'auto';
+  panel.style.bottom = 'auto';
+  panel.style.maxHeight = Math.round(b.maxH) + 'px';
+  const h = Math.min(b.maxH, panel.offsetHeight || b.maxH);
+  pushMessages(h + 8);
+  // 占位插入后再量面板底（内容变化会改列高），并保被引用消息在面板之下。
+  const bottom = b.top + Math.min(h, b.maxH);
+  keepReferenceBelow(span, bottom);
+}
+
+/** 软键盘/视口变化：面板跟着重算座位与上限（手机档必须验这一档）。 */
+function reseat() {
+  if (!dlg || !isSelectionAskOpen || !isSelectionAskOpen()) return;
+  const s = seatBounds();
+  dlg.panel.style.left = s.left + 'px';
+  dlg.panel.style.top = s.top + 'px';
+  dlg.panel.style.maxHeight = Math.round(s.maxH) + 'px';
+  if (pushEl) pushEl.style.height = Math.round(Math.min(s.maxH, dlg.panel.offsetHeight || s.maxH) + 8) + 'px';
 }
 
 /** 把「用户选中的是哪几段字」压成可重建的坐标：{起行 msgId, 起行的正文字符偏移,
@@ -605,33 +709,50 @@ function placeAnchor(span) {
   const w = btn.offsetWidth || 40;
   const spanTop = Math.min(br.top, er.top);
   const spanBottom = Math.max(br.bottom, er.bottom);
-  // 落位单点 = js/askFab.js 的 placeAskAnchor（作者第二轮/第三轮两条实拍裁定原样
-  // 保留：贴气泡**外侧** + 覆盖段纵向居中 + 视口夹紧，见该函数 `outward` 说明），本批只补一条
-  // **避让**：主输入条（#input-bar）与覆盖段的气泡本身都不得被这枚钮盖住（作者令
-  // 「气泡不许遮住输入框」+ 既有 M2 非相交判据）。避让是**尽力**口径：候选全不合法
-  // 时退回期望位（期望位按内侧几何天然不压气泡），绝不外溢。
+  // 落位单点 = js/askFab.js 的 placeAskAnchor。口径分两档，两档都"同侧、贴气泡、不压
+  // 文字"（placeAskAnchor 的 outward 契约）：
+  //  · 缺省档（outward:false，内侧）= 规则面板入口，base 的两个既有调用点原样不动；
+  //  · 本档（outward:true，外边）= 主会话多选入口 —— 2026-11-21 G6 的既有验收事实
+  //    （右气泡 ⇒ 按钮在其右缘外 8px），2026-11-26 23:15 作者令「在气泡外侧且不与消息
+  //    文字重叠」同向确认；合入时若顺手改成内侧，"同侧"就变成"贴对侧边"，B16 那一测
+  //    （按钮与气泡同侧）立刻回红 —— 这正是本次合并回红的成因，已按契约复原。
+  // 纵向 = 起选气泡盒垂直居中（23:15 再收紧为「按钮中心与气泡中心 ≤1px」，取**起选
+  // 那条**气泡的实测中线；跨条多选不落在两泡之间的缝里）。避让：主输入条
+  // （#input-bar）与覆盖段气泡都不得被这枚钮盖住（「气泡不许遮住输入框」+ M2 非相交
+  // 判据）；避让是**尽力**口径，候选全不合法时退回期望位，绝不外溢。
   const bar = document.getElementById('input-bar');
   const avoid = [
     ...(bar ? [bar.getBoundingClientRect()] : []),
     br,
     er,
   ];
+  // 带外落法需要外侧真有位置：窄屏里用户气泡可贴到会话列外缘（实测 390 档右缘 374、
+  // 钮 48 ⇒ 374+8+48 > 视口 390-4），此时硬走外边会被夹回气泡上方，纵向居中立刻失效。
+  // 故这里按**实测可行**选档：外侧放得下 ⇒ outward（同侧带外，B16 与 21 日 G6 的既有
+  // 验收）；放不下 ⇒ 退回内侧（贴气泡另一侧，仍然"在气泡外侧、不压文字、纵向居中"，
+  // 作者 23:15 的三条硬要求都在，只是退一格）。两条都对得上，不存在第三种几何。
+  const bounds = { left: 4, right: window.innerWidth - 4 };
+  const sideOfRef = (br.left + br.width / 2) >= (cr.left + cr.width / 2) ? 'right' : 'left';
+  const outerFits = sideOfRef === 'right'
+    ? (br.right + 8 + w) <= bounds.right
+    : (br.left - 8 - w) >= bounds.left;
   const pos = placeAskAnchor({
-    reference: { left: br.left, right: br.right, width: br.width, top: spanTop, bottom: spanBottom },
+    // 纵向基准 = 起选气泡（G6 + 23:15 令）：按钮中心对齐该气泡中心，不取覆盖段跨度。
+    reference: { left: br.left, right: br.right, width: br.width, top: br.top, bottom: br.bottom },
     container: cr,
     width: w,
     height: h,
     gap: 8,
-    horizontalBounds: { left: 4, right: window.innerWidth - 4 },
+    horizontalBounds: bounds,
     avoid,
-    // 主会话多选档 = **带外**落法（既有验收事实 G6/B16 契约：右侧气泡 ⇒ 钮在其右缘外
-    // 8px）。本批只统一钮的**外观与交互**，不挪它已经验收的座位。
-    outward: true,
+    // 主会话多选档优先贴**外边**（契约见 placeAskAnchor 的 @param outward）；只有外侧
+    // 实测放不下时才退内侧。缺省内侧仍留给规则面板入口 —— 同一函数，不各写一份几何。
+    outward: outerFits,
   });
   btn.dataset.askSide = pos.side;
   btn.dataset.bubbleSide = pos.side;
   btn.dataset.spanCount = String(span.multi ? selectionSegments(span).length : 1);
-  btn.dataset.askPos = 'outer';
+  btn.dataset.askPos = outerFits ? 'outer' : 'inner-fit';
   btn.style.top = Math.round(pos.top) + 'px';
   btn.style.left = Math.round(pos.left) + 'px';
   anchorSpan = span;
@@ -765,47 +886,6 @@ function scheduleAnchor() {
   placeAnchor(cur);
 }
 
-/** 面板落位（同一份席位口径，作者 2026-11-18 二轮「贴着触发按钮那一侧」）：
- *  · 桌面：贴触发钮那一侧 + 视口夹紧 + **让开主输入条**（面板底不压 #input-bar）+
- *    **不许盖住选区本体**（作者 2026-11-26：面板里那行字是"解释"的锚，被面板压住就
- *    点不到；横向放不下时改走纵向——气泡下方/上方）；
- *  · 手机档：交回 css 座位（`body.mobile-layer .ask-dock.selection-dock`：视口右缘、
- *    主页输入条上方），本函数**不写 left/top**——手机键盘弹起时输入条与面板同步上移，
- *    面板不被键盘挤到视口外（同一个契约交给同一份 css 定位，不在 JS 里再算一遍）。 */
-function placeDialog(d, rect, avoidRect) {
-  const panel = d.panel;
-  if (document.body.classList.contains('mobile-layer')) {
-    panel.style.left = '';
-    panel.style.top = '';
-    return;
-  }
-  const r = rect && Number.isFinite(rect.right) && (rect.width > 0 || rect.height > 0) ? rect : null;
-  const av = avoidRect && Number.isFinite(avoidRect.right) && (avoidRect.width > 0 || avoidRect.height > 0) ? avoidRect : null;
-  const w = panel.offsetWidth || 372;
-  const h = panel.offsetHeight || 320;
-  const bar = document.getElementById('input-bar');
-  const ib = bar ? bar.getBoundingClientRect() : null;
-  const bottomLimit = ib && ib.height > 0 ? ib.top - 8 : window.innerHeight - 8;
-  const clampX = (v) => Math.min(Math.max(v, 8), Math.max(8, window.innerWidth - w - 8));
-  const clampY = (v) => Math.max(8, Math.min(v, bottomLimit - h));
-  const hits = (x, y, box) => !!box && x < box.right && x + w > box.left && y < box.bottom && y + h > box.top;
-  const roomRight = window.innerWidth - (r ? r.right : window.innerWidth / 2) - 12;
-  const left = clampX(roomRight > w
-    ? (r ? r.right + 8 : 12)
-    : Math.max(12, (r ? r.left : window.innerWidth / 2) - w - 8));
-  let top = clampY((r ? r.top : 120) - 8);
-  // 不许压住**选区本体**（作者 2026-11-26：面板里那行原文/绿字是解释的锚，压住就点不到）。
-  // 横向没位置时改走纵向：气泡下方优先，其次上方；都躲不开才认命（不抛错、不外溢）。
-  if (hits(left, top, av)) {
-    const below = (av ? av.bottom + 8 : 120);
-    const above = (av ? av.top - 8 - h : 120);
-    top = clampY(below + h <= bottomLimit ? below : above);
-    if (hits(left, top, av)) top = clampY(below);
-  }
-  panel.style.left = Math.round(left) + 'px';
-  panel.style.top = Math.round(top) + 'px';
-}
-
 /** 装配（main.js 调用；幂等）：选区监听 + 按钮 + 收起三通路。 */
 let inited = false;
 export function initSelectionAsk() {
@@ -835,6 +915,14 @@ export function initSelectionAsk() {
   // 选区没了或气泡已滚出会话列 ⇒ 才收起。
   window.addEventListener('scroll', reanchor, true);
   window.addEventListener('resize', reanchor);
+  // 面板座位重算（作者令 23:15 B4）：软键盘弹起 = visualViewport 变矮，面板与占位
+  // 高度按新可用高度重算，保证面板与输入行不被键盘遮住（手机档单独验两档）。
+  const onViewport = () => { if (isSelectionAskOpen()) reseat(); };
+  window.addEventListener('resize', onViewport);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', onViewport);
+    window.visualViewport.addEventListener('scroll', onViewport);
+  }
 }
 
 /** 视口变动后的重锚：选区在且覆盖段还在会话列内 ⇒ 重新落位；否则收起。 */

@@ -139,7 +139,9 @@ nf-ask-dock { display: contents; }
   bottom: var(--ask-fab-bottom);
   z-index: calc(var(--z-ask-dock, 24) + 1); /* 钮本身需可点，仍 < 顶行 30 */
 }
-/* ── 入口钮共享几何（ask-entry-unify 批 2026-11-26）──────────────────────────
+/* ── 入口钮共享几何（ask-entry-unify 批 2026-11-26；选择器口径与 feat/base 的
+   规则面板支同一形态 `:is(...)` —— 两支各自把「同一枚共享面」写成同名成员，合入
+   取这一形式：它已是 base 里被审过的原文，且 check-canvas-buttons 的族名单不增项）──
    作者令逐字：「主会话输入框，我多选的时候会出现 ask，但是这个 ask 气泡，我要跟
    canvas 的 ask 按钮一样。然后点击之后，出现一样的输入框，让我可以问问题。」
    成员 = canvas 档入口钮 `.ask-fab`（座位在画布右下）＋ 主会话多选档气泡
@@ -149,10 +151,9 @@ nf-ask-dock { display: contents; }
    ask-fab-base <站点类>`）；它不新开族 —— scripts/check-canvas-buttons 的 28 族名单
    与 scripts/check-canvas-families 的态层台账都不增项（材质/态层由 glass.css 圆钮级
    浮件档的同一批成员选择器供给，那里同步加了 `.ask-fab-base`）。 */
-.ask-fab,
-.ask-fab-base {
-  width: var(--ask-fab-size);
-  height: var(--ask-fab-size);
+:is(.ask-fab, .ask-fab-base) {
+  width: var(--ask-fab-size, var(--cv-size-circle, 40px));
+  height: var(--ask-fab-size, var(--cv-size-circle, 40px));
   color: var(--color-text);
   cursor: pointer;
   padding: 0;
@@ -162,31 +163,24 @@ nf-ask-dock { display: contents; }
   transition: background var(--ds-dur-hover, 0.18s) var(--ds-ease-std, ease),
               transform var(--ds-dur-hover, 0.18s) var(--ds-ease-std, ease);
 }
-.ask-fab svg,
-.ask-fab-base svg { width: var(--cv-icon, 18px); height: var(--cv-icon, 18px); pointer-events: none; }
-.ask-fab .ask-fab-ic-close,
-.ask-fab-base .ask-fab-ic-close { display: none; }
-.ask-fab.open .ask-fab-ic-chat,
-.ask-fab-base.open .ask-fab-ic-chat { display: none; }
-.ask-fab.open .ask-fab-ic-close,
-.ask-fab-base.open .ask-fab-ic-close { display: block; }
+:is(.ask-fab, .ask-fab-base) svg { width: var(--cv-icon, 18px); height: var(--cv-icon, 18px); pointer-events: none; }
+:is(.ask-fab, .ask-fab-base) .ask-fab-ic-close { display: none; }
+:is(.ask-fab, .ask-fab-base).open .ask-fab-ic-chat { display: none; }
+:is(.ask-fab, .ask-fab-base).open .ask-fab-ic-close { display: block; }
 /* 会话通知点（三修②：绿点=未读通知，无未读不显示；底色=全站品牌绿单源） */
 /* 组件化范式试点批：`transition: all` 退役 —— 本档只动 opacity 与 transform
    两条（见下方 .has-unread 的落值），逐属性枚举后行为逐帧同义；时长走
    --ds-dur-layer（0.2s，弹层入场档），缓动是 dot 专属回弹曲线，照旧内联。 */
-.ask-fab .ask-sess-dot,
-.ask-fab-base .ask-sess-dot {
+:is(.ask-fab, .ask-fab-base) .ask-sess-dot {
   position: absolute; top: -1px; right: -1px; width: 10px; height: 10px; border-radius: 50%;
   background: var(--color-primary); border: 2px solid var(--ask-dot-ring);
   opacity: 0; transform: scale(0.4);
   transition: opacity var(--ds-dur-layer, 0.2s) cubic-bezier(0.3, 1.36, 0.45, 1),
               transform var(--ds-dur-layer, 0.2s) cubic-bezier(0.3, 1.36, 0.45, 1);
 }
-.ask-fab.has-unread .ask-sess-dot,
-.ask-fab-base.has-unread .ask-sess-dot { opacity: 1; transform: scale(1); }
+:is(.ask-fab, .ask-fab-base).has-unread .ask-sess-dot { opacity: 1; transform: scale(1); }
 /* 未读唤回 pulse（样张 fabPulse 同款；环色 = 活性蓝既有词汇） */
-.ask-fab.pulse,
-.ask-fab-base.pulse { animation: askFabPulse 1.6s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+:is(.ask-fab, .ask-fab-base).pulse { animation: askFabPulse 1.6s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
 @keyframes askFabPulse {
   0%, 100% { box-shadow: var(--cv-shadow), 0 0 0 0 rgb(var(--sapphire) / 0.5); }
   55% { box-shadow: var(--cv-shadow), 0 0 0 9px rgb(var(--sapphire) / 0); }
@@ -257,15 +251,22 @@ nf-ask-dock { display: contents; }
   pointer-events: none;
 }
 .ask-dock.selection-dock > * { pointer-events: auto; }
-/* 手机档座位（ask-entry-unify 批 2026-11-26）：主会话多选档的面板在手机层**不写
-   left/top**（selectionAsk.js 的 placeDialog 在 body.mobile-layer 下清空内联值），
-   于是座位回到 `body.mobile-layer .ask-dock` 那一条（视口右缘 12px、主页输入条上方
-   一行）——软键盘弹起/输入条让位时面板跟着同一套令牌移动，不会被键盘挤出视口。
-   本批唯一新增 = 高度上限抬一档：输入条现在**可见**（作者令「出现一样的输入框」），
-   列高（--ask-col-maxh 46vh）+ 输入条必须一起装进面板；上限仍配 .ask-col 的
+/* 手机档座位（ask-entry-unify 批 2026-11-26；作者 23:15 B 令后改口径）：面板**不再**
+   是贴输入条的底部浮层 —— 桌面与手机同一条座位：从**消息区顶部**开始，left/top 与
+   高度上限由 selectionAsk.js 的 seatDialogForward/reseat 按实测布局现写（手机软键盘
+   弹起时按 visualViewport 重算上限，故这里不再钉 right/bottom）。本规则只留一条
+   **样式表侧兜底上限**（内联未写前的首帧不溢出）；上限仍配 .ask-col 的
    overflow-y:auto（no-clip 铁律：高度上限必配可滚轴，无裁切）。 */
 body.mobile-layer .ask-dock.selection-dock {
   max-height: min(66vh, 480px);
+}
+/* 下拉让位占位（作者令 23:15 B1）：插在消息滚动容器最前面的空白块，高度 = 面板高 + 缝，
+   JS 现写；零边框零底色（它不是浮件、不参与 floating 闸），关窗即整块删除。 */
+.nf-ask-push {
+  flex: 0 0 auto;
+  width: 100%;
+  min-height: 0;
+  pointer-events: none;
 }
 
 /* ═══ 覆盖层（作者令④无窗体）：气泡列 + 输入条，z < 顶行（v2.1：徽标退场）═══
