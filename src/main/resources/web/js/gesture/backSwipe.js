@@ -271,7 +271,6 @@ const PANELS = [
   { key: 'confirm', overlay: '#modal-overlay', close: '#modal-cancel' },
   { key: 'delete', overlay: '#delete-overlay', close: '#delete-cancel' },
   { key: 'conflict', overlay: '#conflict-overlay', close: '#conflict-cancel' },
-  { key: 'create-group', overlay: '#fm-group-create-overlay', close: '#fm-group-create-overlay .fm-pick-back' },
 ];
 
 const visible = (el) => {

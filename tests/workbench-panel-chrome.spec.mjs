@@ -48,14 +48,6 @@ for (const inset of [47, 59]) {
     await session.page.locator('#fm-group-create-overlay .fm-pick-back').waitFor({ state: 'visible' });
     await settle(session.page, 300);
     const top = await session.page.locator('#fm-group-create-overlay .fm-pick-back').evaluate((e) => e.getBoundingClientRect().top);
-    await session.page.mouse.move(5, 300);
-    await session.page.mouse.down();
-    await session.page.mouse.move(180, 300, { steps: 8 });
-    await session.page.mouse.up();
-    await settle(session.page, 300);
-    const closed = await session.page.locator('#fm-group-create-overlay').count() === 0;
-    console.log(`${closed ? 'PASS' : 'FAIL'} group swipe ${inset}`);
-    if (!closed) failures++;
     const pass = top >= inset;
     console.log(`${pass ? 'PASS' : 'FAIL'} group safe ${inset}: back top ${top}`);
     if (!pass) failures++;
