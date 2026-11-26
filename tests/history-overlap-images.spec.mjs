@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { createSession, loadPlaywright } from '../scripts/lib/visual-harness.mjs';
+const imageHeight=Number(process.env.HISTORY_IMAGE_HEIGHT||300), pageSize=Number(process.env.HISTORY_PAGE_SIZE||20);
 let requests=0;
 const held=new Map(), events=[];
 const server=createServer((req,res)=>{
   if(!req.url.startsWith('/api/nf-file?')){res.writeHead(404);return res.end();}
   const id=new URL(req.url,'http://localhost').searchParams.get('path');requests++;events.push({id,event:'request',at:performance.now()});
-  held.set(id,()=>{events.push({id,event:'release',at:performance.now()});res.writeHead(200,{'content-type':'image/svg+xml','cache-control':'no-store'});res.end('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"><rect width="200" height="300"/></svg>',()=>events.push({id,event:'finish',at:performance.now()}));});
+  held.set(id,()=>{events.push({id,event:'release',at:performance.now()});res.writeHead(200,{'content-type':'image/svg+xml','cache-control':'no-store'});res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="${imageHeight}"><rect width="200" height="${imageHeight}"/></svg>`,()=>events.push({id,event:'finish',at:performance.now()}));});
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const browser=await loadPlaywright().mod.chromium.launch({headless:true});
@@ -24,7 +25,7 @@ try {
   await frame({type:'historyPage',sessionId:'visual-root',messages:Array.from({length:50},(_,i)=>({type:'user',text:`baseline ${i} ${'words '.repeat(30)}`})),offset:40,total:90,hasMore:true});
   await page.waitForSelector('#chat .row');
   await page.evaluate(()=>{document.dispatchEvent(new WheelEvent('wheel',{bubbles:true}));const c=document.querySelector('#chat');c.style.overflowAnchor='none';c.scrollTop=300});
-  const messages=n=>Array.from({length:20},(_,i)=>({type:'ai',text:`page ${n} row ${i}${i===19?`\n\n![image](/api/nf-file?path=overlap-${n}.svg)`:''}`}));
+  const messages=n=>Array.from({length:pageSize},(_,i)=>({type:'ai',text:`page ${n} row ${i}${i===pageSize-1?`\n\n![image](/api/nf-file?path=overlap-${n}.svg)`:''}`}));
   await frame({type:'historyPage',sessionId:'visual-root',messages:messages(1),offset:20,total:90,hasMore:true});
   await page.waitForSelector('.history-page img[src*="overlap-"]',{state:'attached'});
   assert.equal(requests,1);assert.ok(held.has('overlap-1.svg'));assert.ok(!events.some(e=>e.event==='release'));
@@ -46,7 +47,7 @@ try {
   // a diagnostic, but judge geometry after synchronous product RO callbacks and
   // again at the next rAF. No screenshot or paint is inferred from either sample.
   await page.evaluate(()=>{const c=document.querySelector('#chat'),x=window.__overlap;window.__scrollEvents=[];c.addEventListener('scroll',()=>window.__scrollEvents.push({t:performance.now(),scroll:c.scrollTop}));const layout=()=>{let y=0;for(let n=x.row;n;n=n.offsetParent)y+=n.offsetTop;return y-c.scrollTop-x.base};x.post=[];x.next=[];x.testRO=new ResizeObserver(()=>{x.post.push(layout());requestAnimationFrame(()=>x.next.push(layout()))});for(const p of c.querySelectorAll('.history-page'))x.testRO.observe(p)});
-  await page.evaluate(()=>{window.__overlap.growth=[];window.__overlap.phase=1});
+  await page.evaluate(()=>{const x=window.__overlap;x.phase=1;x.heights=[...document.querySelectorAll('.history-page')].map(p=>p.getBoundingClientRect().height)});
   held.get('overlap-1.svg')();
   await page.waitForFunction(()=>document.querySelector('img[src*="overlap-1.svg"]')?.naturalWidth>0,null,{timeout:10000});
   await page.waitForFunction(()=>window.__overlap.next.length>=1,null,{timeout:10000});
@@ -54,15 +55,15 @@ try {
   held.get('overlap-2.svg')();
   await page.waitForFunction(()=>document.querySelector('img[src*="overlap-2.svg"]')?.naturalWidth>0,null,{timeout:10000});
   await page.waitForFunction(()=>window.__overlap.next.length>=2,null,{timeout:10000});
-  const result=await page.evaluate(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));let x=window.__overlap;x.stop=true;x.testRO.disconnect();return {max:Math.max(...x.samples.map(s=>Math.abs(s.delta))),post:x.post,next:x.next,visible:x.samples.every(s=>s.visible),samples:x.samples,scrollEvents:window.__scrollEvents,observer:window.__ro.filter(e=>e.sizes.some(s=>String(s.className).includes('history-page')))}});
+  const result=await page.evaluate(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));let x=window.__overlap;x.stop=true;x.testRO.disconnect();return {base:x.base,heights:x.heights,max:Math.max(...x.samples.map(s=>Math.abs(s.delta))),post:x.post,next:x.next,visible:x.samples.every(s=>s.visible),samples:x.samples,scrollEvents:window.__scrollEvents,observer:window.__ro.filter(e=>e.sizes.some(s=>String(s.className).includes('history-page')))}});
   await cdp.send('Page.stopScreencast');await cdp.detach();
   const ys=scan(frames.slice(releaseFrame));
   console.log('overlap:',JSON.stringify({...result,requests,screencastRows:ys}));
   assert.ok(ys.length>=2&&ys.every(v=>v!==null),'marker must appear on every screencast frame');assert.ok(Math.max(...ys)-Math.min(...ys)<=1,'painted marker drift');
-  const growth=result.observer.filter(e=>e.phase&&e.sizes.length===1&&Math.abs(e.before.anchor-e.after.anchor)>200);
+  const growth=result.observer.filter(e=>e.phase&&e.sizes.length===1&&Math.abs(e.before.anchor-e.after.anchor)>1);
   console.log('growth callbacks:',JSON.stringify(growth));
   assert.deepEqual(growth.map(e=>e.phase),[1,2]);
-  for(const e of growth){assert.ok(Math.abs(e.before.anchor+146-220)<=2,'pre-callback displacement matches growth');assert.ok(Math.abs(e.after.anchor+146)<=1,'post-callback anchor restored');}
+  for(const e of growth){const measured=Math.min(...result.heights.map(h=>Math.abs(e.sizes[0].height-h)));assert.ok(measured>1,'actual page growth observed');assert.ok(Math.abs((e.before.anchor-result.base)-measured)<=2,'pre-callback displacement matches measured growth');assert.ok(Math.abs(e.after.anchor-result.base)<=1,'post-callback anchor restored');}
   assert.equal(requests,2);assert.ok(result.post.length>=2&&result.post.every(v=>Math.abs(v)<=1),'post-observer anchor drift');assert.ok(result.visible,'anchor must remain visible');
   console.log('PASS overlap two slow image pages');
 } finally {for(const [id,release] of held)if(!events.some(e=>e.id===id&&e.event==='release'))release();console.log('server events:',JSON.stringify(events));await session.close();await browser.close();await new Promise(r=>server.close(r));}
