@@ -296,6 +296,29 @@ test('untagged legacy errors reach listeners but not a managed canvas', async ({
   await ctx.close();
 });
 
+test('unknown tokens preserve legacy canvas behavior when no flight exists', async ({ browser }) => {
+  const { ctx, page, sendFrame } = await bootPage(browser, { serverArchive: null });
+  const path = '/tmp/tomb/unmanaged.md';
+  sendFrame({ type: 'fileContent', path, requestId: 'unknown', error: 'legacy failure' });
+  await expect(page.locator(paneSel(`file:${path}`))).toContainText('legacy failure');
+  await ctx.close();
+});
+
+test('wrong token for another flight cannot cross-deliver', async ({ browser }) => {
+  const { ctx, page } = await bootPage(browser, { serverArchive: null });
+  const seen = await page.evaluate(async () => {
+    const { requestFile, deliverFileRead } = await import('/js/fileReadFlight.js');
+    const ids = [], seen = [];
+    for (const path of ['/tmp/a', '/tmp/b']) requestFile('pop.readFile', {}, path, path, m => seen.push(m.content), id => ids.push(id));
+    deliverFileRead({ requestId: ids[1], path: '/tmp/a', content: 'WRONG' });
+    deliverFileRead({ requestId: ids[0], path: '/tmp/a', content: 'A' });
+    deliverFileRead({ requestId: ids[1], path: '/tmp/b', content: 'B' });
+    return seen;
+  });
+  expect(seen).toEqual(['A', 'B']);
+  await ctx.close();
+});
+
 test('flight timeout releases key after untagged response', async ({ browser }) => {
   const { ctx, page } = await bootPage(browser, { serverArchive: null });
   const result = await page.evaluate(async () => {
