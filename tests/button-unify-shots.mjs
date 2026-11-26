@@ -324,7 +324,9 @@ for (const theme of THEMES) {
         ok(`${label}/${theme} disabled 态为半透明`, Math.abs(parseFloat(color) - 0.5) < 0.06, 'opacity=' + color);
       }
       const file = `row-keys-${state}-${label}-${theme}.png`;
-      const box = await clipShot(page, '.bg-row-actions', file);
+      // 取景这一行 = **同时有恢复与删除两枚**的行（作者要看的正是这两枚的形态）：
+      // 只有删除钮的行取出来会少一半信息。
+      const box = await clipShot(page, '.bg-task-row:has(.bg-row-btn[data-nf-ic="restore"]) .bg-row-actions', file);
       const m = await measure(page, deleteSel);
       results.push({ surface: 'row-keys', state, width: label, theme, file, box, measure: m, hasRestore });
       ok(`${label}/${theme}/${state} 行右槽圆钮在场`, !!box && !!m, JSON.stringify(box));
