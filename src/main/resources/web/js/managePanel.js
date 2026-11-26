@@ -161,6 +161,26 @@ export function buildManageBar() {
   return { root, stopBtn, retryBtn, uptimeEl, retriesEl };
 }
 
+/**
+ * 请求停止一个会话（停止腿的**唯一实现**）：WS `cancelAgent` + 1.5s 内无
+ * `cancelAgentResult` 回落 `interrupt`（pre-restart 实例静默丢未知帧）。
+ *
+ * 调用面：弹窗停止钮（[[bindManageActions]]，带 toast）与子智能体面板「删除运行中行」
+ * （行级圆钮批 2026-11-26；面板不加 toast——行本身就是反馈面）。后端**没有** session
+ * 级 pause 端点，所以「暂停」语义当前就等于这条停止请求。
+ * @param {string} sid 会话 id
+ */
+export function requestStopSession(sid) {
+  const sessionId = String(sid || '');
+  if (!sessionId) return;
+  sendWs({ type: 'cancelAgent', sessionId });
+  if (pendingCancelTimers.has(sessionId)) clearTimeout(pendingCancelTimers.get(sessionId));
+  pendingCancelTimers.set(sessionId, setTimeout(() => {
+    pendingCancelTimers.delete(sessionId);
+    sendWs({ type: 'interrupt', sessionId });
+  }, CANCEL_FALLBACK_MS));
+}
+
 /** Wire stop/retry actions for a session.
  *  stop = cancelAgent (terminal) with interrupt fallback for pre-upgrade
  *  backends (see CANCEL_FALLBACK_MS); retry = restartAgent soft only. */
@@ -168,16 +188,11 @@ export function bindManageActions(bar, getSessionId) {
   bar.stopBtn.addEventListener('click', () => {
     const sid = getSessionId();
     if (!sid) return;
-    sendWs({ type: 'cancelAgent', sessionId: sid });
     showToast(t('manage.stopSent'), 'info');
     // Fallback: pre-restart instances drop unknown frames silently — if no
     // cancelAgentResult settles this session within the window, send the
     // legacy interrupt so the button never goes dead.
-    if (pendingCancelTimers.has(sid)) clearTimeout(pendingCancelTimers.get(sid));
-    pendingCancelTimers.set(sid, setTimeout(() => {
-      pendingCancelTimers.delete(sid);
-      sendWs({ type: 'interrupt', sessionId: sid });
-    }, CANCEL_FALLBACK_MS));
+    requestStopSession(sid);
   });
   bar.retryBtn.addEventListener('click', () => {
     const sid = getSessionId();

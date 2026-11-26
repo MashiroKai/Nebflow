@@ -221,9 +221,11 @@ function trackErrors(page) {
 test('grouped node retains historical subagent under its real parent', async ({ page }) => {
   await bootApp(page);
   await seedTree(page);
+  // 行级生命周期批（作者令 2026-11-26 17:09）：终端子行取**异常终态**（failed）——
+  // 完成档现在直接消失，而本条要测的是「终端子行仍挂在真实父下、随父 caret 收起」。
   await setFixture(page, { rows: [mirrorRow()], children: { [NODE_A]: [{
     taskId: 'subagent-history123', parentSessionId: NODE_A, agentName: 'subagent',
-    source: 'subagent', status: 'completed', spawnedAt: 3000,
+    source: 'subagent', status: 'failed', spawnedAt: 3000,
   }] } });
   await openPanel(page);
   const rows = await dumpRows(page);

@@ -67,9 +67,10 @@ export const CHECKS = [
   // 失败卡「恢复即过期」（项 3 · 2026-11-23）：真实 WS 桩驱动 digest + delegateWoken，断言转灰/计数/负对照。
   { name: 'provider-failure-expired', profiles: ['frontend'], timeoutMs: 180_000,
     argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/provider-failure-expired.spec.mjs', '--workers=1'] },
-  // 后台面板历史卡堆叠折叠（项 1 · 2026-11-23）：H1–H6。
-  { name: 'bg-panel-history-fold', profiles: ['frontend'], timeoutMs: 180_000,
-    argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/bg-panel-history-fold.spec.mjs', '--workers=1'] },
+  // 后台面板「逐行删除／恢复圆钮」＋完成即消失（作者令 2026-11-26 17:09；历史折叠态
+  // 已随该令整套退役，原 bg-panel-history-fold 闸由本闸取代）：R1–R7。
+  { name: 'bg-panel-row-actions', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/bg-panel-row-actions.spec.mjs', '--workers=1'] },
   nodeCheck('design-tokens', 'check-design-tokens'),
   // 全面板圆角令牌覆盖（2026-11-23 作者第三次点名「按钮是方的」）：全局扫描，任何未接令牌的
   // 方角 / 字面量圆角命中即红，除非登记放行理由（ALLOW 表）。
