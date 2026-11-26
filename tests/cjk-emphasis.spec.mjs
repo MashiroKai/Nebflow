@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import vm from 'node:vm';
-import { existsSync } from 'node:fs';
-const extension = new URL('../src/main/resources/web/js/cjkEmphasis.mjs', import.meta.url);
-const createCjkEmphasisTokenizer = existsSync(extension)
-  ? (await import(extension)).createCjkEmphasisTokenizer
-  : null;
+import { readFileSync } from 'node:fs';
+const utils = readFileSync(new URL('../src/main/resources/web/js/utils.js', import.meta.url), 'utf8');
+const tokenizerSource = utils.match(/function createCjkEmphasisTokenizer\(marked\) \{[\s\S]*?\n\}/)?.[0];
+assert.ok(tokenizerSource, 'production tokenizer must exist');
+const createCjkEmphasisTokenizer = vm.runInNewContext(`(${tokenizerSource})`);
 
 const require = createRequire(import.meta.url);
 const path = 'src/main/resources/web/vendor/marked.min.js';

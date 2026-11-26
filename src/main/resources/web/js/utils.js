@@ -1,5 +1,5 @@
 import state from './state.js';
-import { createCjkEmphasisTokenizer } from './cjkEmphasis.mjs';
+
 import { t, getLocale } from './i18n.js';// 本机设备显示名读数（设备角标本名批 2026-10-27）：deviceRoster 单一读取点
 // （花名册 self + configData.selfDevice 两源缓存），utils 只消费其同步读数面。
 import { currentSelfDeviceName } from './deviceRoster.js';
@@ -982,6 +982,18 @@ function protectMsgTokens(seg, store) {
     store.push({ token: m, name });
     return `MSGTOKENBLOCK${store.length - 1}END`;
   });
+}
+
+// Keep this tokenizer in the existing JS module: readers and local test servers
+// already serve utils.js as JavaScript and need no extra module MIME handling.
+function createCjkEmphasisTokenizer(marked) {
+  const tokenizer = new marked.Tokenizer();
+  const original = tokenizer.emStrong;
+  tokenizer.emStrong = function (source, masked, previous) {
+    const cjkClosing = /[\u3001-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65](?=\*{1,2}(?!\*)[\p{L}\p{N}])/gu;
+    return original.call(this, source, masked.replace(cjkClosing, '字'), previous);
+  };
+  return tokenizer;
 }
 
 function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks, msgTokens, safe, safeRenderer, allowDiagram) {
