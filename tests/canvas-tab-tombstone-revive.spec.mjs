@@ -133,6 +133,14 @@ const paneSel = (id) => `.canvas-tab-pane[data-tab-id="${esc(id)}"]`;
 const reopenedFor = (putBodies, id) => (putBodies || []).some((b) => Array.isArray(b?.reopened) && b.reopened.some((r) => r?.id === id));
 const putTabsContain = (putBodies, id) => (putBodies || []).some((b) => Array.isArray(b?.tabs) && b.tabs.some((t) => t?.id === id));
 
+test('no saved archive keeps existing default without page errors', async ({ browser }) => {
+  const { ctx, page, errors } = await bootPage(browser, { serverArchive: null });
+  const restored = await page.evaluate(async () => (await import('/js/canvas.js')).restoreTabs());
+  expect(restored).toBe(false);
+  expect(errors).toEqual([]);
+  await ctx.close();
+});
+
 test('local async file restore selects archived active tab, not last response', async ({ browser }) => {
   const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)], activeTabId: KEEPER_ID };
   const { ctx, page } = await bootPage(browser, { lsSeed: archive, serverArchive: null, files: { [KEEPER]: { content: MD(5) }, [CLOSED]: { content: MD(5) } } });

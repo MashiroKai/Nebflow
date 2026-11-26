@@ -475,11 +475,20 @@ function attachReadingPosition(entry) {
   let position = null;
   try { position = JSON.parse(localStorage.getItem(storageKey) || 'null'); } catch { /* invalid record */ }
   if (position && Number.isFinite(position.top)) {
-    requestAnimationFrame(() => {
+    const restore = () => {
+      if (!pane.classList.contains('active')) return;
       scroller.scrollTop = Math.max(0, position.top);
       pane._mdScrollPos = scroller.scrollTop;
       pane._nfTxtScrollPos = scroller.scrollTop;
-    });
+    };
+    const observer = new ResizeObserver(restore);
+    observer.observe(scroller);
+    if (scroller.firstElementChild) observer.observe(scroller.firstElementChild);
+    const stop = () => observer.disconnect();
+    scroller.addEventListener('wheel', stop, { once: true, passive: true });
+    scroller.addEventListener('touchstart', stop, { once: true, passive: true });
+    setTimeout(stop, 2000);
+    requestAnimationFrame(restore);
   }
   let timer;
   scroller.addEventListener('scroll', () => {
