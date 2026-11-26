@@ -149,6 +149,21 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
   private def rowOf(frames: List[Json], idx: Int = 0): Json =
     frames.lift(idx).flatMap(_.hcursor.downField("task").focus).getOrElse(Json.Null)
 
+  test("event task preview parses explicit time without writing a task") {
+    withRig { (c, res) =>
+      val frame = Json.obj("type" -> "previewEventTask".asJson,
+        "originalInput" -> "in 2 hours".asJson, "timeZone" -> "Asia/Shanghai".asJson).noSpaces
+      for
+        result <- send(c, "previewEventTask", frame)
+        rows <- res.scheduledTaskStore.getAllPendingTasks
+      yield
+        assertEquals(types(result), List("eventTaskPreview"))
+        assertEquals(result.head.hcursor.get[String]("originalInput").toOption, Some("in 2 hours"))
+        assert(result.head.hcursor.get[Long]("triggerAt").toOption.exists(_ > System.currentTimeMillis()))
+        assertEquals(rows, Nil)
+    }
+  }
+
   test("event task parse fallback preserves original input without guessing a schedule") {
     withRig { (c, res) =>
       val text = "remind me whenever it feels right"

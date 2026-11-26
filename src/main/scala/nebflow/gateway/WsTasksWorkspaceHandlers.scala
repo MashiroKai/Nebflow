@@ -835,8 +835,16 @@ private[gateway] object WsTasksWorkspaceHandlers:
       wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "previewEventTask".asJson,
         "message" -> "originalInput is required".asJson))
     else
-      // Full task intent parsing is not available; preserve the user's words without guessing.
-      wsSend(Json.obj("type" -> "eventTaskFormFallback".asJson, "originalInput" -> original.asJson))
+      val zone = nebflow.core.scheduler.TodoDue.deviceZoneFromFrame(parsedJson(text))
+      val parsed = zone.toRight("A valid time zone is required").flatMap { z =>
+        val now = System.currentTimeMillis()
+        ScheduleTool.parseTriggerAt(Some(original.asJson), now, java.time.ZoneId.of(z))
+          .flatMap(at => Either.cond(at > now, at, "Time must be in the future"))
+      }
+      parsed match
+        case Right(at) => wsSend(Json.obj("type" -> "eventTaskPreview".asJson,
+          "originalInput" -> original.asJson, "triggerAt" -> at.asJson, "timeZone" -> zone.asJson))
+        case Left(_) => wsSend(Json.obj("type" -> "eventTaskFormFallback".asJson, "originalInput" -> original.asJson))
 
   private def handleSetEventTaskState(
     ctx: WsDispatchCtx,
