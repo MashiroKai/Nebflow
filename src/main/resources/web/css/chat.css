@@ -1901,6 +1901,9 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
     opacity: 1;
   }
 }
+@media (hover: none) {
+  .code-copy-btn { opacity: 1; }
+}
 
 @media (hover: hover) {
   .code-copy-btn:hover {
