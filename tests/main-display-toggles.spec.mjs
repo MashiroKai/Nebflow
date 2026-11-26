@@ -11,6 +11,7 @@ for (const path of ['history', 'live', 'reconnect']) {
         { type: 'user', injected: true, source: 'delegate', eventType: 'completed', sender: 'worker', text: 'injected fixture' },
       ] });
       const page = session.page;
+      const ownBefore = await page.locator('#chat .bubble.user:not(.injected)').first().evaluate(el => getComputedStyle(el).backgroundColor);
       await page.locator('#settings-btn').click();
       await page.locator('#message-display-entry').click();
       await page.locator('#toggle-main-blue-messages').click();
@@ -64,7 +65,14 @@ for (const path of ['history', 'live', 'reconnect']) {
       expect(counts.hiddenRowsWithBox).toBe(0);
       expect(counts.report).toBeGreaterThan(0);
       expect(counts.own.length).toBeGreaterThan(0);
-      expect(counts.own[0]).not.toBe('rgba(0, 0, 0, 0)');
+      expect(counts.own[0]).toBe(ownBefore);
+      const channels = await page.evaluate(color => {
+        const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
+        const ctx = canvas.getContext('2d'); ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1);
+        return [...ctx.getImageData(0, 0, 1, 1).data];
+      }, counts.own[0]);
+      expect(channels[1]).toBeGreaterThan(channels[0]);
+      expect(channels[1]).toBeGreaterThan(channels[2]);
     } finally { await session.close(); }
   });
 }
