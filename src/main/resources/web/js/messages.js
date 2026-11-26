@@ -10,7 +10,8 @@ import { messageFooter, messageBubbleNode, attachmentArea, stackGroupFooter, sta
 // bubble-side-color 批（2026-11-06）：气泡归属方判定/类名工厂单点（收编前本处
 // 直接拼 `bubble ${out ? 'user' : 'peer'}`，归属方语义散在模板串里）。
 import { bubbleClass, bubbleSideOfOutgoing } from './bubbleSide.js';
-import { createIconsIn, markCopyFailed, escapeHtml, renderMarkdownWithMath, looksLikeMarkdown } from './utils.js';
+import { createIconsIn, markCopyFailed, escapeHtml, looksLikeMarkdown } from './utils.js';
+import './mdRender.js';
 import { bindMdExtGate } from './mdLinkGate.js';
 import state from './state.js';
 import { onMessage, onReconnect, onDisconnect } from './ws.js';
@@ -3456,7 +3457,7 @@ function bodyEl(body) {
   if (!looksLikeMarkdown(body)) return el('div', 'fm-msg-text', body);
   const wrap = el('div', 'fm-msg-text fm-msg-md');
   // cache:true（稳定文本：历史/增量/首帧一次渲染一次缓存；本面无流式腿）。
-  wrap.innerHTML = renderMarkdownWithMath(body, false, { safe: true });
+  wrap.innerHTML = window.renderMarkdown(body, { parseVoice: false, security: 'external' });
   // 外链二次确认（A5）：md-ext 锚（只有 safe 档会产出）走单一处置点
   // mdLinkGate.js（委托挂容器 ⇒ innerHTML 重建不掉 listener）。
   bindMdExtGate(wrap);

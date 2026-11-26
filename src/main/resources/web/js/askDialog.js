@@ -31,7 +31,8 @@
 import { h } from './dom.js';
 import { startWorklineDots, thinkingWorklineItem, startWorklineItem, worklineToolDetail, doneWorklineItem, failWorklineItem, removeWorkline } from './workline.js';
 import { askBubbleClass, chatComposerClass } from './chatUi.js';
-import { renderMarkdownWithMath, createIconsIn } from './utils.js';
+import { createIconsIn } from './utils.js';
+import './mdRender.js';
 // 图片附件（ask 附图批）：压缩管线 = 主会话同款（input/attachments.js 单点导出），
 // 上行帧形状 = 主会话 userMessage.attachments 同形（name/mimeType/data/size）。
 import { imageAttachmentPayload } from './input/attachments.js';
@@ -101,8 +102,8 @@ export function svgNode(tag, attrs, children) {
  */
 function setMarkdownHtml(node, text, streaming) {
   const html = streaming
-    ? renderMarkdownWithMath(text, true, { cache: false })
-    : renderMarkdownWithMath(text);
+    ? window.renderMarkdown(text, { cache: false })
+    : window.renderMarkdown(text);
   const parsed = new DOMParser().parseFromString(String(html || ''), 'text/html');
   // 落 DOM 前先摘「会被页面相对解析」的 img src（ask-image-ticket 批）：importNode
   // /replaceChildren 一步就会让浏览器对相对路径发一轮注定 404 的请求（WebKit
