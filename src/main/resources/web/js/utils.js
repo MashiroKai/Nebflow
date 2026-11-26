@@ -1,3 +1,4 @@
+import { sanitizeMarkdownHtml } from './mdSanitize.js';
 import state from './state.js';
 import { t, getLocale } from './i18n.js';// 本机设备显示名读数（设备角标本名批 2026-10-27）：deviceRoster 单一读取点
 // （花名册 self + configData.selfDevice 两源缓存），utils 只消费其同步读数面。
@@ -1156,7 +1157,7 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
   // Tag images for lightbox zoom (click → full preview). Skip imgs that
   // already carry a class (raw HTML in markdown) to avoid duplicate attrs.
   html = html.replace(RE_IMG_TAG, '<img class="nf-zoom-img"');
-  return html;
+  return sanitizeMarkdownHtml(html);
 }
 
 // === Plain-text face with mention spans (user messages) ===
