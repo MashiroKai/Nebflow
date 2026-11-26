@@ -3,14 +3,14 @@
 import re
 import sys
 
-PATTERN = re.compile(r'v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?\Z')
+PATTERN = re.compile(r'v?(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?\Z')
 
 def key(tag):
     match = PATTERN.fullmatch(tag)
     if not match:
         return None
-    core = tuple(int(x) for x in match.group(1, 2, 3))
-    pre = match.group(4)
+    core = tuple(int(x or 0) for x in match.group(1, 2, 3, 4))
+    pre = match.group(5)
     identifiers = tuple((0, int(x)) if x.isdigit() else (1, x) for x in pre.split('.')) if pre else ()
     return core, pre is None, identifiers
 

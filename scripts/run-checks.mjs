@@ -396,6 +396,8 @@ export const CHECKS = [
     argv: ['python3', '-B', 'scripts/tests/test-cli-banner-payload.py'] },
   // 2026-11-19 普查收编批：三个 python 单测此前谁都不跑（check:commit-attribution
   // 只在 CI 跑脚本本体、其单测连 CI 也没跑）。这里按名注册为 static 档闸。
+  { name: 'release-branch-routing', profiles: ['static'], timeoutMs: 120_000,
+    argv: ['python3', '-B', 'tests/release-branch-routing.test.py'] },
   { name: 'commit-attribution-tests', profiles: ['static'], timeoutMs: 120_000,
     argv: ['python3', '-B', 'scripts/tests/commit-attribution.test.py'] },
   { name: 'visual-report-paths-tests', profiles: ['static'], timeoutMs: 120_000,
