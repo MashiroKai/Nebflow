@@ -1742,6 +1742,85 @@ export function restoreHistoryAnchor(anchor) {
   chat.scrollTop += delta;
 }
 
+// Layout coordinates exclude CSS transform animations on the reading row.
+function historyLayoutTop(el) {
+  let top = 0;
+  for (let node = el; node; node = node.offsetParent) top += node.offsetTop;
+  return top;
+}
+
+const historyAnchorSessions = new WeakMap();
+
+// One observer and one current reading position per scrolling container.
+function watchHistoryPrepend(chat, page, anchor) {
+  if (!anchor || typeof ResizeObserver === 'undefined') return () => {};
+  const layoutAnchor = a => ({ ...a, layoutTop: historyLayoutTop(a.row) - chat.scrollTop });
+  let session = historyAnchorSessions.get(chat);
+  if (!session) {
+    let stopped = false, raf = 0, stable = 0, selfTarget = null;
+    const pages = new Map();
+    const previousOverflowAnchor = chat.style.overflowAnchor;
+    chat.style.overflowAnchor = 'none';
+    const events = ['wheel', 'touchmove', 'pointerdown'];
+    const refresh = () => { const current = captureHistoryAnchor(chat); if (current) session.anchor = layoutAnchor(current); };
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      observer.disconnect();
+      if (raf) cancelAnimationFrame(raf);
+      chat.removeEventListener('scroll', onScroll);
+      for (const type of events) document.removeEventListener(type, stop, true);
+      document.removeEventListener('keydown', onKey, true);
+      chat.style.overflowAnchor = previousOverflowAnchor;
+      if (historyAnchorSessions.get(chat) === session) historyAnchorSessions.delete(chat);
+    };
+    const onKey = e => { if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) stop(); };
+    const onScroll = () => {
+      if (selfTarget !== null && Math.abs(chat.scrollTop - selfTarget) <= 1) { selfTarget = null; return; }
+      selfTarget = null;
+      refresh();
+    };
+    const observer = new ResizeObserver(entries => {
+      if (!chat.isConnected || !chat.contains(session.anchor.row)) return stop();
+      let growth = 0;
+      for (const entry of entries) {
+        const item = pages.get(entry.target);
+        if (!item) continue;
+        const height = entry.target.getBoundingClientRect().height;
+        growth = Math.max(growth, height - item.height);
+        item.height = height;
+      }
+      if (growth > 0) {
+        const a = session.anchor;
+        const delta = historyLayoutTop(a.row) - chat.scrollTop - a.layoutTop;
+        if (Math.abs(delta) > 0.5) {
+          chat.scrollTop += Math.max(-growth, Math.min(growth, delta));
+          selfTarget = chat.scrollTop;
+        }
+        stable = 0;
+      }
+    });
+    session = { anchor: layoutAnchor(anchor), pages, observer, refresh };
+    historyAnchorSessions.set(chat, session);
+    chat.addEventListener('scroll', onScroll, { passive: true });
+    for (const type of events) document.addEventListener(type, stop, { capture: true, passive: true });
+    document.addEventListener('keydown', onKey, true);
+    const tick = () => {
+      if (stopped) return;
+      if (!chat.isConnected || !chat.contains(session.anchor.row)) return stop();
+      const ready = [...pages].every(([el, state]) => el.isConnected && state.done && [...el.querySelectorAll('img')].every(img => img.complete));
+      stable = ready ? stable + 1 : 0;
+      if (stable >= 12) return stop();
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+  }
+  session.anchor = layoutAnchor(anchor);
+  session.pages.set(page, { height: page.getBoundingClientRect().height, done: false });
+  session.observer.observe(page);
+  return () => { const state = session.pages.get(page); if (state) state.done = true; };
+}
+
 /** rAF 换帧（后台标签 rAF 节流时 120ms 兜底 —— 挂载永不卡死）。 */
 function nextMountFrame() {
   return new Promise((resolve) => {
@@ -1808,6 +1887,7 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
     buildTurnSummariesForHistory(container, { busyTail: false, mainChat: activeView.dom.chat.id === 'chat', bareProcess: !!activeView.nfBareProcessRows });
     if (hooks.onBuilt && hooks.onBuilt(container) === false) return;
     const anchorChat = opts.scrollAnchor || null;
+    const finishAnchor = watchHistoryPrepend(anchorChat, container, captureHistoryAnchor(anchorChat));
     const jobs = [];
     for (const j of pendingToolBodies) jobs.push(() => { j.el.innerHTML = j.build(); });
     for (const j of pendingRenders) jobs.push(() => {
@@ -1834,6 +1914,7 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
       if (end < jobs.length) await nextMountFrame();
     }
     if (hooks.onDone) hooks.onDone();
+    finishAnchor();
   } finally {
     renderGateEnd();
   }
