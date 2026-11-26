@@ -149,6 +149,18 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
   private def rowOf(frames: List[Json], idx: Int = 0): Json =
     frames.lift(idx).flatMap(_.hcursor.downField("task").focus).getOrElse(Json.Null)
 
+  test("event task edit response exposes its saved condition") {
+    withRig { (c, res) =>
+      val task = ScheduledTask("edit-condition", "s1", "before", now + 3600000L, now, source = Some("user"))
+      for
+        _ <- res.scheduledTaskStore.addTask(task)
+        frames <- send(c, "updateScheduledTask", """{"type":"updateScheduledTask","id":"edit-condition","eventTask":true,"condition":"git-tip:/repo"}""")
+      yield
+        assertEquals(types(frames), List("scheduledTaskUpdated"))
+        assertEquals(rowOf(frames).hcursor.get[String]("condition").toOption, Some("git-tip:/repo"))
+    }
+  }
+
   test("human event task rejects invalid repeat rather than persisting it") {
     withRig { (c, res) =>
       val frame = s"""{"type":"createScheduledTask","sessionId":"s1","eventTask":true,"content":"task","triggerAt":${now + 3600000L},"repeat":"bad-repeat"}"""

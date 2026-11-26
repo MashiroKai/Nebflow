@@ -1043,7 +1043,9 @@ private[gateway] object WsTasksWorkspaceHandlers:
                   io.circe.Json.obj(
                     "type" -> "scheduledTaskUpdated".asJson,
                     "sessionId" -> updated.sessionId.asJson,
-                    "task" -> listTaskJson(updated)
+                    "task" -> (if eventEdit then listTaskJson(updated).deepMerge(Json.obj(
+                      "condition" -> updated.condition.asJson
+                    )) else listTaskJson(updated))
                   )
                 )
               yield ()
