@@ -201,6 +201,9 @@ function dumpRows(page) {
         name: (el.querySelector('.bg-task-name') || {}).textContent || '',
         origin: (el.querySelector('.bg-task-orphan') || {}).textContent || '',
         buttons: el.querySelectorAll('button, [role="button"]').length,
+        // 行级圆钮批（作者令 2026-11-26 17:09）：野行上的按钮只允许是「删除这一行」的
+        // 本地隐藏圆钮（不是回收/关闭/归档动作）——此读数用于该断言。
+        clearBtns: el.querySelectorAll('[data-bg-row-clear]').length,
         padLeft: parseFloat(cs.paddingLeft),
       };
     });
@@ -360,9 +363,14 @@ test('⑥ 回收规则：野分组内零关闭/回收动作（引擎侧无明确
   const wild = dump.rows.filter((r) => r.orphan === '1');
   console.log('[⑥] groupButtons=' + dump.group.buttons + ' rowButtons=' + JSON.stringify(wild.map((r) => [r.sid, r.buttons])));
 
-  // 组头与每条野行零按钮（无回收 / 无关闭 / 无归档动作）。
+  // 组头零按钮；野行**只**带行级删除圆钮（作者令 2026-11-26 17:09「在各条目右边用
+  // 圆形按钮来删除或者恢复」——本地隐藏，不是回收/关闭/归档动作）。断言语义不变：
+  // 野分组仍无任何后端处置入口，展示面之外多出来的只有当行的那一枚删除钮。
   expect(dump.group.buttons).toBe(0);
-  for (const w of wild) expect(w.buttons).toBe(0);
+  for (const w of wild) {
+    expect(w.buttons).toBe(1);
+    expect(w.clearBtns).toBe(1);
+  }
 
   // 静态钉：本批不引入任何野节点回收动作（不新增 WS 动作、不调归档接口）。
   const bgSrc = readFileSync(join(WEB, 'js', 'main', 'bgAgents.js'), 'utf8');

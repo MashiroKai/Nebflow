@@ -984,10 +984,15 @@ export default {
   // Sub-Agents panel (2026-08-25 subagents-panel spec) — state labels + empty state
   'subagents.header': 'Sub-agents · {count}',
   'subagents.empty': 'No running sub-agents',
-  'subagents.historyFold': 'History · {count} folded',
-  'subagents.historyExpand': 'Expand',
-  'subagents.historyCollapse': 'Collapse history',
-  'subagents.historyClear': 'Clear history view',
+  // Row-level delete / restore round buttons (author ruling 2026-11-26 17:09: no history
+  // fold in the panel; each entry gets round buttons to delete or restore). Buttons are
+  // icon-only on screen — these keys feed aria-label / title only.
+  'subagents.rowActions': 'Row actions',
+  'subagents.rowDelete': 'Remove this row',
+  'subagents.rowStopDelete': 'Stop and remove',
+  'subagents.rowDeleteTip': 'Removes only this row from the panel (local hide; other rows and session data untouched)',
+  'subagents.rowStopDeleteTip': 'Stops this session (cancel request) and removes this row; the backend has no pause endpoint, so "pause" is this stop request',
+  'subagents.rowRestoreTip': 'Restore this session (same id, continues the saved transcript)',
   'subagents.indicatorTitle': 'Background sub-agents',
   'subagents.status.running': 'Running',
   // Explicit waiting dock (Waiting): the row status word is "Docked, waiting"
