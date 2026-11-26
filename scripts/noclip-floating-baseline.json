@@ -33,11 +33,11 @@
       "owner": "static-baseline-remediation"
     },
     {
-      "key": "src/main/resources/web/css/ask.css::cap-without-scroll::.ask-fab .ask-sess-dot",
+      "key": "src/main/resources/web/css/ask.css::cap-without-scroll::.ask-fab .ask-sess-dot, .ask-fab-base .ask-sess-dot",
       "file": "src/main/resources/web/css/ask.css",
-      "line": 156,
+      "line": 175,
       "rule": "cap-without-scroll",
-      "selector": ".ask-fab .ask-sess-dot",
+      "selector": ".ask-fab .ask-sess-dot, .ask-fab-base .ask-sess-dot",
       "severity": "P3",
       "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
       "owner": "noclip-unified-fix (作者排期)"
