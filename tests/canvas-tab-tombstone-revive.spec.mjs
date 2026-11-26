@@ -174,6 +174,63 @@ test('reading position persists locally and restores after reload', async ({ bro
   await ctx.close();
 });
 
+test('text reading position restores after reload', async ({ browser }) => {
+  const path = '/tmp/tomb/reading.txt';
+  const id = `file:${path}`;
+  const archive = { v: 2, tabs: [tabOf(id, path)], activeTabId: id };
+  const { ctx, page } = await bootPage(browser, { serverArchive: archive, lsSeed: archive, files: { [path]: { content: MD(400), itemType: 'code' } } });
+  const scroller = page.locator(`${paneSel(id)} .canvas-txt-scroll`);
+  await expect(scroller).toBeVisible({ timeout: 15000 });
+  await scroller.evaluate(el => { el.scrollTop = 600; el.dispatchEvent(new Event('scroll')); });
+  await expect.poll(() => page.evaluate(id => JSON.parse(localStorage.getItem(`canvas_scroll:${location.origin}:${id}`) || 'null')?.top, id)).toBe(600);
+  await page.reload();
+  await expect(scroller).toBeVisible({ timeout: 15000 });
+  await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeGreaterThan(500);
+  await ctx.close();
+});
+
+test('hidden restored tab receives its position upon activation', async ({ browser }) => {
+  const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)], activeTabId: CLOSED_ID };
+  const { ctx, page } = await bootPage(browser, { serverArchive: archive, lsSeed: archive, files: { [KEEPER]: { content: MD(400) }, [CLOSED]: { content: MD(400) } } });
+  await page.evaluate(id => localStorage.setItem(`canvas_scroll:${location.origin}:${id}`, JSON.stringify({ top: 600 })), KEEPER_ID);
+  await page.reload();
+  await expect(page.locator(paneSel(CLOSED_ID))).toHaveClass(/\bactive\b/, { timeout: 15000 });
+  await expect(page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`)).toHaveCount(1);
+  await page.evaluate(async id => (await import('/js/canvas.js')).setActiveTab(id), KEEPER_ID);
+  await expect.poll(() => page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`).evaluate(el => el.scrollTop)).toBeGreaterThan(500);
+  await ctx.close();
+});
+
+test('user scroll intent cancels pending layout restore', async ({ browser }) => {
+  const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER)], activeTabId: KEEPER_ID };
+  const { ctx, page } = await bootPage(browser, { serverArchive: archive, lsSeed: archive, files: { [KEEPER]: { content: MD(400) } } });
+  await page.evaluate(id => localStorage.setItem(`canvas_scroll:${location.origin}:${id}`, JSON.stringify({ top: 600 })), KEEPER_ID);
+  await page.reload();
+  const scroller = page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`);
+  await expect(scroller).toBeVisible({ timeout: 15000 });
+  await scroller.evaluate(el => {
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: 10 }));
+    el.scrollTop = 200;
+    el.firstElementChild.style.paddingBottom = '200px';
+  });
+  await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBe(200);
+  await ctx.close();
+});
+
+test('reading-position observer disconnects after timeout', async ({ browser }) => {
+  const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER)], activeTabId: KEEPER_ID };
+  const { ctx, page } = await bootPage(browser, { serverArchive: archive, lsSeed: archive, files: { [KEEPER]: { content: MD(400) } } });
+  await page.evaluate(id => localStorage.setItem(`canvas_scroll:${location.origin}:${id}`, JSON.stringify({ top: 600 })), KEEPER_ID);
+  await page.reload();
+  const scroller = page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`);
+  await expect(scroller).toBeVisible({ timeout: 15000 });
+  await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeGreaterThan(500);
+  await page.waitForTimeout(2200);
+  await scroller.evaluate(el => { el.scrollTop = 200; el.firstElementChild.style.paddingBottom = '200px'; });
+  await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBe(200);
+  await ctx.close();
+});
+
 test('oversized reading position clamps to end', async ({ browser }) => {
   const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER)], activeTabId: KEEPER_ID };
   const { ctx, page } = await bootPage(browser, { serverArchive: archive, lsSeed: archive, files: { [KEEPER]: { content: MD(100) } } });
