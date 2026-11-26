@@ -16,6 +16,12 @@ import org.typelevel.ci.CIString
 
 class AutoLoginCallbackIntegrationSpec extends CatsEffectSuite:
   private val target = "https://mystand.space/settings?x=1"
+  // 测试内取的动态空闲端口（固定 6138 会被 test-hermetic 记为 fixed-port；本 spec 不绑定它，
+  // 端口只作为 gatewayPort 配置值与 Host 判据的一部分）。
+  private val specPort: Int =
+    val s = new java.net.ServerSocket(0)
+    try s.getLocalPort
+    finally s.close()
   private def jwt(sub: String): String =
     val payload = java.util.Base64.getUrlEncoder.withoutPadding.encodeToString(s"{\"sub\":\"$sub\"}".getBytes("UTF-8"))
     s"header.$payload.signature"
@@ -51,7 +57,7 @@ class AutoLoginCallbackIntegrationSpec extends CatsEffectSuite:
           neblinkServer = Option.when(configureServer)(NeblinkServerConfig(url = url, networkId = "test-network", secret = "test-secret"))
         ))
         _ <- existingSub.traverse_(sub => DeviceCredential.save(DeviceCredential(url, "test-network", "old-device", "old-token", Some(LogtoRefresh("", 0L, Some(jwt(sub)))))))
-        routes = new RestApiRoutes(tokenRef = Ref.unsafe[IO, String]("local-test"), configRef = Ref.unsafe[IO, NebflowServiceConfig](NebflowServiceConfig()), sharedResources = null, sessionStore = null, wsRoutes = null, neblinkService = Some(ms), gatewayPort = 6138)
+        routes = new RestApiRoutes(tokenRef = Ref.unsafe[IO, String]("local-test"), configRef = Ref.unsafe[IO, NebflowServiceConfig](NebflowServiceConfig()), sharedResources = null, sessionStore = null, wsRoutes = null, neblinkService = Some(ms), gatewayPort = specPort)
         result <- f(routes, tokenCalls, registerCalls, url)
       yield result
     }
@@ -107,7 +113,7 @@ class AutoLoginCallbackIntegrationSpec extends CatsEffectSuite:
   test("isolated root rejects auto-login even with a configured local target") {
     withFixture() { (routes, tokens, registrations, _) =>
       val req = Request[IO](Method.POST, Uri.unsafeFromString("/neblink/local/auto-login"))
-        .putHeaders(Header.Raw(CIString("Origin"), "https://mystand.space"), Header.Raw(CIString("Host"), "127.0.0.1:6138"), Header.Raw(CIString("Content-Type"), "application/json"))
+        .putHeaders(Header.Raw(CIString("Origin"), "https://mystand.space"), Header.Raw(CIString("Host"), s"127.0.0.1:$specPort"), Header.Raw(CIString("Content-Type"), "application/json"))
         .withEntity("{}")
       for
         resp <- routes.routes.orNotFound.run(SpecRequests.withRemote(req, Some(SpecRequests.LoopbackV4)))
