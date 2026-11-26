@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
+import scala.concurrent.duration.*
 
 /**
  * Google 绑定真值通路（作者裁定 2026-11-21：复用全权 M2M 凭据，服务端进程内使用）。
@@ -96,6 +97,10 @@ object LogtoIdentityReader:
     case GoogleReading.Bound(a) => Json.obj("bound" -> Json.True, "account" -> a.asJson)
     case GoogleReading.Unbound => Json.obj("bound" -> Json.False)
 
+  /** Status never waits indefinitely on an optional upstream reading. */
+  def boundedReading(read: IO[Option[GoogleReading]], limit: FiniteDuration = 500.millis): IO[Option[GoogleReading]] =
+    read.handleError(_ => None).timeoutTo(limit, IO.pure(None))
+
   private val tokenRef = new AtomicReference[Option[(String, Long)]](None)
   private val userCache = new ConcurrentHashMap[String, (Option[GoogleReading], Long)]()
 
@@ -108,13 +113,14 @@ object LogtoIdentityReader:
     Option(userCache.get(sub)).filter(_._2 > now) match
       case Some((v, _)) => IO.pure(v)
       case None =>
-        val lookup: IO[Option[GoogleReading]] = loadM2M() match
+        val lookup: IO[Option[GoogleReading]] = IO.interruptible(loadM2M()).flatMap {
           case None => IO.pure(None)
           case Some(m) =>
             fetchToken(m).flatMap {
               case None => IO.pure(None)
               case Some(tok) => fetchGoogle(m, tok, sub)
             }
+        }
         lookup.flatMap { r =>
           IO.delay {
             val ttl = if r.isDefined then OkTtlMs else FailTtlMs
@@ -150,20 +156,23 @@ object LogtoIdentityReader:
               case None => logger.warn("logto m2m token: no access_token").as(None)
         }
 
+  def googleHttpResult(code: Int, body: String): Option[GoogleReading] =
+    if code == 200 then parseGoogle(body) else None
+
   private def fetchGoogle(m: M2M, tok: String, sub: String): IO[Option[GoogleReading]] =
     val url = s"${m.endpoint.stripSuffix("/")}/api/users/${URLEncoder.encode(sub, "UTF-8")}"
     http("GET", url, None, Some(tok)).flatMap { case (code, body) =>
       if code != 200 then
         logger.warn("logto identities: user read not ok", "status" -> code.toString).as(None)
       else
-        parseGoogle(body) match
+        googleHttpResult(code, body) match
           case None => logger.warn("logto identities: body not parseable").as(None)
           case some => IO.pure(some)
     }
 
   /** 共享出站客户端；失败 ⇒ (0, "")，错误文本不外泄。 */
   private def http(method: String, url: String, body: Option[(String, String)], bearer: Option[String]): IO[(Int, String)] =
-    IO.blocking {
+    IO.interruptibleMany {
       val client = OutboundHttpClients.client(OutboundHttpClients.Policy.Direct15s)
       val b = HttpRequest.newBuilder().uri(URI.create(url)).timeout(java.time.Duration.ofSeconds(15))
       body match

@@ -260,7 +260,7 @@ private[gateway] object NeblinkRoutes:
             // 读 Logto identities（见 LogtoIdentityReader）。`sub` 只在进程内用，不外露；
             // 任何失败 ⇒ None ⇒ 线上 null ⇒ 前端回退「未知」。
             googleBinding <- acctClaims.get("sub") match
-              case Some(sub) => LogtoIdentityReader.googleReading(sub)
+              case Some(sub) => LogtoIdentityReader.boundedReading(IO.defer(LogtoIdentityReader.googleReading(sub)))
               case None => IO.pure(None)
             // 批 C（§3.7）：好友消息面的**对账计数暴露**。批 A 只产不曝（`FriendService`
             // 的 `recordPull`/`recordPullLine` 是唯一计数点，注释已声明暴露归批 C），

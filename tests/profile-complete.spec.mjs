@@ -221,6 +221,19 @@ test.describe('资料补全 + 头像跳官网 · 手机腿（390×844，全屏�
     await expect(login).toHaveClass(/\bcfg-btn\b/);
     const radius = await login.evaluate(el => parseFloat(getComputedStyle(el).borderTopLeftRadius));
     expect(radius).toBeGreaterThan(0);
+    if (process.env.PROFILE_SHOTS) {
+      const out = process.env.PROFILE_SHOTS;
+      await login.screenshot({ path: `${out}/button-normal.png` });
+      await login.focus();
+      await login.screenshot({ path: `${out}/button-focus.png` });
+      const box = await login.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await login.screenshot({ path: `${out}/button-pressed.png` });
+      await login.evaluate(el => { el.disabled = true; });
+      await page.mouse.up();
+      await login.screenshot({ path: `${out}/button-disabled.png` });
+    }
   });
 
   test('④ 点头像 = 新标签页开官网（本页不导航；锚点三属性齐备）', async ({ page }) => {

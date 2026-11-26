@@ -1,6 +1,9 @@
 package nebflow.neblink.logto
 
+import cats.effect.IO
+import cats.effect.unsafe.implicits.global
 import io.circe.Json
+import scala.concurrent.duration.*
 import munit.FunSuite
 
 import java.nio.file.Files
@@ -10,6 +13,18 @@ import java.nio.file.Files
  * status 线上形态。网络腿（真实 Logto 调用）只做脱敏实拍，不进单测。
  */
 class LogtoIdentityReaderSpec extends FunSuite:
+
+  test("status 读取慢响应时限时回退未知"):
+    val slow = IO.never[Option[LogtoIdentityReader.GoogleReading]]
+    val reading = LogtoIdentityReader.boundedReading(slow, 100.millis).unsafeRunSync()
+    assertEquals(reading, None)
+
+  test("status 读取 HTTP 失败时回退未知"):
+    val httpFailure = IO.pure(LogtoIdentityReader.googleHttpResult(503, "service unavailable"))
+    val reading = LogtoIdentityReader.boundedReading(httpFailure, 100.millis).unsafeRunSync()
+    assertEquals(reading, None)
+    val exception = IO.raiseError[Option[LogtoIdentityReader.GoogleReading]](new java.io.IOException("fixture failure"))
+    assertEquals(LogtoIdentityReader.boundedReading(exception, 100.millis).unsafeRunSync(), None)
 
   test("parseEnv 解析 KEY=VALUE，忽略注释/空行，剥引号与 export 前缀"):
     val text =
