@@ -5,6 +5,7 @@ import { resolve, extname, join } from 'node:path';
 const args = process.argv.slice(2);
 const value = key => { const i = args.indexOf(key); if (i < 0 || !args[i+1]) throw Error(`missing ${key}`); return resolve(args[i+1]); };
 const web = value('--web-root'), out = value('--out');
+const surface = args.includes('--surface') ? args[args.indexOf('--surface') + 1] : 'agent';
 const samples = JSON.parse(await readFile('/Users/kaiyu/Claude code/Stand/.stand/tmp/md-render-standard/matrix/viewer.json', 'utf8')).samples;
 if (Object.keys(samples).length !== 14) throw Error('expected 14 original samples');
 const server = createServer(async (req, res) => {
@@ -21,18 +22,27 @@ const browser = await chromium.launch({headless:true});
 try {
   const page = await browser.newPage();
   let prompt = '';
-  await page.addInitScript(() => localStorage.setItem('nebflow_token', 't'));
-  await page.route('**/api/**', r => r.fulfill({json: new URL(r.request().url()).pathname === '/api/agents/spider-test' ? {name:'spider-test',systemPrompt:prompt} : {}}));
+  await page.addInitScript(() => { localStorage.setItem('nebflow_token', 't'); let fn; window.mdCalls = 0; Object.defineProperty(window, 'renderMarkdown', {configurable:true, get: () => fn, set: value => { fn = (...args) => { window.mdCalls++; return value(...args); }; }}); });
+  await page.route('**/api/**', r => { const path = new URL(r.request().url()).pathname; return r.fulfill({json: path === '/api/agents/spider-test' ? {name:'spider-test',systemPrompt:prompt} : path.endsWith('/result') ? {result:prompt} : {}}); });
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
-  await mkdir(join(out, 'dom/agent'), {recursive:true});
+  await mkdir(join(out, 'dom', surface), {recursive:true});
   for (const [name, text] of Object.entries(samples)) {
     prompt = text;
-    await page.evaluate(async () => (await import('/js/agentManager.js')).openAgentDetail('spider-test'));
-    const pane = page.locator('#agent-detail-prompt-render');
-    await pane.waitFor();
-    await page.waitForFunction(() => document.querySelector('#agent-detail-prompt-render')?.innerHTML.length > 0);
-    await page.waitForFunction(() => [...document.querySelectorAll('#agent-detail-prompt-render .nf-math, #agent-detail-prompt-render .nf-mermaid')].every(el => ['done', 'error'].includes(el.getAttribute('data-math-state') || el.getAttribute('data-mermaid-state'))), null, {timeout:30000});
-    await writeFile(join(out, 'dom/agent', name + '.html'), await pane.innerHTML());
+    if (surface === 'agent') await page.evaluate(async () => (await import('/js/agentManager.js')).openAgentDetail('spider-test'));
+    else if (surface === 'report') await page.evaluate(async text => {
+      const {applyReplayFace} = await import('/js/outputTag.js');
+      const box = document.createElement('div'); box.id = 'matrix-result'; document.body.append(box);
+      applyReplayFace(box, `<report>${text}</report>`, {root:true, streaming:false, cache:false});
+    }, text);
+    else if (surface === 'archive') await page.evaluate(async () => { const host = document.createElement('div'); host.className = 'flowmap-view-body'; document.body.append(host); (await import('/js/flowMapArchive.js')).openDetailForMember(host, 'matrix', {id:'matrix-node', status:'completed', hasResult:true}); });
+    else throw Error(`unsupported surface: ${surface}`);
+    const pane = page.locator(surface === 'agent' ? '#agent-detail-prompt-render' : surface === 'archive' ? '.fm-detail-result' : '#matrix-result');
+    if (surface === 'archive') await page.waitForFunction(() => document.querySelector('.fm-detail-result')?.dataset.fmResultState === 'loaded');
+    await pane.waitFor({state:'attached'});
+    await pane.evaluate(el => { if (!el.innerHTML.length) throw Error('empty rendered result'); });
+    await pane.locator('.nf-math, .nf-mermaid').evaluateAll(els => Promise.all(els.map(el => new Promise((resolve, reject) => { const done = () => ['done','error'].includes(el.getAttribute('data-math-state') || el.getAttribute('data-mermaid-state')); if (done()) return resolve(); const timer = setTimeout(() => { obs.disconnect(); reject(Error('hydration timeout')); }, 30000); const obs = new MutationObserver(() => { if (done()) { clearTimeout(timer); obs.disconnect(); resolve(); } }); obs.observe(el, {attributes:true}); el.scrollIntoView(); }))));
+    if (args.includes('--require-entry') && name === 'bold' && !await page.evaluate(() => window.mdCalls > 0)) throw Error(`${surface}: unified entry not called`);
+    await writeFile(join(out, 'dom', surface, name + '.html'), await pane.innerHTML());
     await page.reload();
   }
   console.log(`captured agent: ${Object.keys(samples).length} samples`);
