@@ -476,7 +476,7 @@ private object MainBoot:
       portGateThen(
         IO.whenA(showBanner)(IO(nebflow.cli.Splash.printBanner())) *>
           nebflow.gateway.GatewayConfig.load.flatMap { cfg =>
-            DaemonSpawn.launch(PathUtil.dataRoot, cfg.port.value, GatewayConfig.noBrowser, showProgress = showBanner)
+            DaemonSpawn.launch(PathUtil.dataRoot, cfg.port.value, GatewayConfig.noBrowser)
           }
       )
 
