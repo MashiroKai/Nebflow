@@ -351,25 +351,27 @@ test('T4b settings avatar logged-in → photo + click starts avatar-change flow 
   expect(stage.opens, 'clicking the avatar must NOT window.open anything').toBe(0);
   expect(stage.menuOpen, 'clicking the avatar must NOT open the account menu any more').toBe(false);
 
-  // 活动条头像路径（2026-11-26 17:15 作者令·登录入口统一到官网登录卡）：
-  // 账号菜单**整件退役**（「退出登录」键随之撤除）⇒ 已登录态一次点击 = 直接开 App 内
-  // 个人资料面，零菜单、零 window.open。旧断言「菜单必须提供 [个人主页, 退出登录]」
-  // 与「点个人主页才关菜单」按新令改写；退出登录的权威面 = 个人主页设备清单 / `stand logout`。
+  // 账号菜单路径（活动条头像）：「个人资料」开 App 内面，仍零 window.open。
   await bootPage(page, { locale: 'zh-CN', loggedIn: true, avatarUrl: AVATAR_URL });
   await page.evaluate(() => {
     window.__openCalls = [];
     window.open = (...a) => { window.__openCalls.push(a); return null; };
   });
   await page.click('#activity-avatar');
+  await page.waitForSelector('.fm-context-menu', { timeout: 5000 });
+  const labels = await page.evaluate(() =>
+    [...document.querySelectorAll('.fm-context-menu button[role="menuitem"]')].map(b => b.textContent.trim()));
+  expect(labels, 'account menu must still offer [个人主页, 退出登录]').toEqual(['个人主页', '退出登录']);
+  await page.locator('.fm-context-menu button[role="menuitem"]', { hasText: '个人主页' }).click();
   await page.waitForTimeout(300);
   const menuStage = await page.evaluate(() => ({
     opens: window.__openCalls.length,
     profileOpen: (() => { const ov = document.getElementById('settings-profile-overlay'); return !!ov && ov.hidden === false; })(),
-    menuOpen: !!document.querySelector('.fm-context-menu'),
+    menuGone: !document.querySelector('.fm-context-menu'),
   }));
-  expect(menuStage.menuOpen, 'the account menu is retired: avatar click must not open it').toBe(false);
-  expect(menuStage.opens, 'avatar click must NOT window.open anything (in-app face instead)').toBe(0);
-  expect(menuStage.profileOpen, 'avatar click opens the in-app profile face directly').toBe(true);
+  expect(menuStage.opens, '「个人主页」must NOT window.open any more (in-app face instead)').toBe(0);
+  expect(menuStage.profileOpen, '「个人主页」must open the in-app profile face').toBe(true);
+  expect(menuStage.menuGone, 'the menu closes after the item click').toBe(true);
 });
 
 // ══ T4c · 已登录态登出入口 —— 已随账户栏整件退役（2026-11-18 作者令）═════════

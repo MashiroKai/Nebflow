@@ -222,32 +222,6 @@ object DeviceCredential:
   // freeze the path at object-init and break per-test data roots (f1cd3709 rule).
   private def credPath = PathUtil.dataRoot / "neblink" / "device.json"
 
-  private[nebflow] def accountRefusal(existing: Either[String, Option[String]], incoming: Option[String]): Option[String] =
-    existing match
-      case Left(_) => Some("local-state-invalid")
-      case Right(Some(old)) if !incoming.contains(old) => Some("account-mismatch")
-      case _ if incoming.isEmpty => Some("local-state-invalid")
-      case _ => None
-
-  /** Read account ownership without the normal loader's corrupt-file recovery. */
-  private[nebflow] def readAccountSubOnly: IO[Either[String, Option[String]]] =
-    IO.blocking {
-      try
-        val raw = java.nio.file.Files.readString(credPath.toNIO)
-        val sub = io.circe.parser.decode[DeviceCredential](raw).toOption
-          .flatMap(_.logto.flatMap(_.idToken))
-          .flatMap(t => nebflow.neblink.logto.LogtoAuthCode.decodeIdTokenClaims(t, Seq("sub")).get("sub"))
-          .map(_.trim).filter(_.nonEmpty)
-        sub match
-          case Some(value) => Right(Some(value))
-          case None => Left("local-state-invalid")
-      catch
-        case _: java.nio.file.NoSuchFileException =>
-          if java.nio.file.Files.exists(credPath.toNIO, java.nio.file.LinkOption.NOFOLLOW_LINKS) then Left("local-state-invalid")
-          else Right(None)
-        case scala.util.control.NonFatal(_) => Left("local-state-invalid")
-    }
-
   /**
    * 读盘 + **只忽略**被停写的 `deviceToken`（值既不采用、也不清洗）。
    *

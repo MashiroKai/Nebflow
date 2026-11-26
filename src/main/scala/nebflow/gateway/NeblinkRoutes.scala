@@ -942,17 +942,7 @@ private[gateway] object NeblinkRoutes:
                               .obj("error" -> "Too many attempts, retry later".asJson, "code" -> "rate_limited".asJson)
                           )
                         )
-                    else
-                      // `takeover`（2026-11-26 作者令）：CLI `stand login --takeover`
-                      // 显式要求在本机接管另一账号的 live 登录；缺省 false = 旧行为逐字不变。
-                      performHeadlessLogin(
-                        ms,
-                        req,
-                        account,
-                        identifierType,
-                        password,
-                        body.hcursor.downField("takeover").as[Boolean].getOrElse(false)
-                      )
+                    else performHeadlessLogin(ms, req, account, identifierType, password)
                   }
                 end if
               }
@@ -1806,8 +1796,7 @@ private[gateway] object NeblinkRoutes:
     req: Request[IO],
     account: String,
     identifierType: String,
-    password: String,
-    takeover: Boolean = false
+    password: String
   )(using ctx: RestApiCtx): IO[Response[IO]] =
     import ctx.*
 
@@ -1887,8 +1876,7 @@ private[gateway] object NeblinkRoutes:
                         identity.deviceId,
                         identity.deviceName,
                         identity.platform,
-                        DeviceIdentity.machineFingerprint(),
-                        takeover
+                        DeviceIdentity.machineFingerprint()
                       )
                       .flatMap {
                         case Right(enrollJson) =>

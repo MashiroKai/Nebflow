@@ -25,7 +25,7 @@ import { fetchNeblinkStatus, getNeblinkState, startPkceLogin, pollPkceState, can
 // setUpdateDot（settings-btn 更新绿点，updateCheck.js）已随 auth-trim 批删除 ——
 // 绿点与静默自动检查整链退役（2026-10-20 作者令，未来由官网统一检测更新取代）。
 import { createIconsIn, escapeHtml, statusIcon } from './utils.js';
-import { standLockupSvg, brand, getWebsiteLoginUrl } from './brand.js';
+import { standLockupSvg, brand } from './brand.js';
 // Agent face of the avatar (a conversation is shown in the main area): the Agent's own avatar.
 import { agentAvatarDataUrl, onAgentAvatarChange } from './agentProfile.js';
 // 件四（作者令 2026-11-02）：设置页身份卡的头像引擎（换头像流程触发）+ App 内个人资料面。
@@ -33,8 +33,9 @@ import { agentAvatarDataUrl, onAgentAvatarChange } from './agentProfile.js';
 import { openSettingsAvatarPicker, openProfileFace } from './settingsIdentity.js';
 import { t } from './i18n.js';
 import { key } from './branding.js';
-// 账号菜单壳（contextMenu.js `showPopupMenu`）随 2026-11-26 作者令退役：已登录态
-// 直接进个人资料面、退出登录键撤除 ⇒ 本模块不再引用该组件。
+// 已登录态账号菜单壳（2026-11「退出登录没有入口」修复批）：复用既有右键/长按
+// 菜单组件（玻璃面板 + 手机层全屏动作表），零新弹层形态。
+import { showPopupMenu } from './contextMenu.js';
 // 弹窗退场批（作者令 2026-10-31②）：手机层登录卡铺满屏 + 左上返回（= close，桌面零变化）。
 import { mobileSheetBack } from './mobile/popSheet.js';
 
@@ -516,30 +517,44 @@ export function activateAccountEntry(anchorEl) {
     if (anchorEl instanceof Element && anchorEl.id === 'settings-avatar-entry' && openSettingsAvatarPicker()) {
       return;
     }
-    // 2026-11-26 17:15 作者令（登录入口统一到官网登录卡）：账号菜单两枚键退役 ⇒
-    // 已登录态一次点击 = 直接进 App 内个人资料面（`openProfileFace`，件四的既有链路）。
-    // 「退出登录」键随之撤除：登出的权威面 = 个人主页设备清单的逐设备退出 /
-    // 官网；本机 CLI 面仍有 `stand logout`（网关链 `openEndSessionHandoff` 本体未删）。
-    openProfileFace();
+    openAccountMenu(anchorEl || null);
     return;
   }
-  // 未登录 → 官方**官网登录卡**（mystand.space/login，卡上自带「注册一个」）。
-  // 控制台不再渲染自己的登录卡；官网登录完成后本机设备自动注册上线（登录即注册）。
-  openWebsiteLogin();
+  // Not logged in → start the NebLink login (PKCE hosted page).
+  // showLoginModal reserves the popup synchronously in THIS gesture.
+  showLoginModal();
 }
 
 /**
- * 官网登录卡（2026-11-26 作者令「登录入口统一到官网登录卡」）。
+ * Logged-in account menu (2026-11 sign-out-entry fix batch).
  *
- * 控制台自己的登录卡撤除后，未登录的唯一入口 = 官网登录页（`brand.getWebsiteLoginUrl`，
- * 与既有的控制台门链同源，URL 里不带任何凭据）。突发重开由 `loginFlowGuardUntil`
- * 同一护栏压住：`fm-auth-required` 这类非手势事件仍最多每窗口开一次新标签页，
- * 不会一次失败回合刷出十几个标签。
- */
-export function openWebsiteLogin() {
-  if (Date.now() < loginFlowGuardUntil) return;
-  loginFlowGuardUntil = Date.now() + LOGIN_FLOW_GUARD_MS;
-  window.open(getWebsiteLoginUrl(), '_blank', 'noopener');
+ * 两枚键，都走既有实现，零新增链路：
+ *   · 打开个人资料 → `openProfileFace()`（settingsIdentity.js 的 **App 内** 资料面；
+ *     2026-11-02 件四前这里是 `window.open(getProfileUrl(), 'noopener')`，作者令「不再跳官网」
+ *     后改为就地面；`brand.getProfileUrl()` 函数保留，只是本条链路不再调它）；
+ *   · 退出登录 → `openEndSessionHandoff(false)`（neblink.js；本地八步拆除 +
+ *     provider end-session + /auth/logged-out 落地页，与「清理并重登」同一链路，
+ *     仅入参 false = 不做强制登录）。
+ * 壳 = contextMenu.js `showPopupMenu`（玻璃面板；手机层自动转全屏动作表）。
+ * @param {Element|null} anchorEl */
+function openAccountMenu(anchorEl) {
+  const anchor = anchorEl instanceof Element ? anchorEl : document.getElementById('activity-avatar');
+  const r = anchor ? anchor.getBoundingClientRect() : null;
+  // 活动条在左缘 ⇒ 菜单向右展开、与锚点顶对齐；无锚点（异常面）则屏幕居中。
+  const x = r ? Math.round(r.right + 8) : Math.round(window.innerWidth / 2);
+  const y = r ? Math.round(r.top) : Math.round(window.innerHeight / 2);
+  showPopupMenu(x, y, [
+    {
+      // App 内个人资料面（件四：零外链）。点中即关菜单并就地开面。
+      label: t('activity.profile'),
+      onClick: () => openProfileFace(),
+    },
+    {
+      // 退出登录 = 明确第二次点击；危险档位不套 red（退出不是破坏性操作）。
+      label: t('neblink.logout'),
+      onClick: () => openEndSessionHandoff(false),
+    },
+  ]);
 }
 
 function bindAvatar() {
@@ -944,16 +959,7 @@ function popupBlockedFallback(url) {
  * 设置头像同一登录面（禁第二份登录实现）。🔴 调用必须在真实用户手势栈内
  * （PKCE 弹窗预留依赖同步手势，见 activateAccountEntry 注记）。
  */
-export function showLoginModal(_opts = {}) {
-  // 2026-11-26 17:15 作者令（「登录入口统一到官网登录卡」，卡上自带「注册一个」）：
-  // 控制台自己的登录卡退役 —— 本入口（活动条头像、面板未登录态、手机层、重登键）
-  // 一律去官网登录页；官网登录完成后本机设备自动注册上线（登录即注册）。
-  // 卡面机器（下面 `showLoginCard`）保留未删：它承载 PKCE 发起/状态轮询的实现，
-  // 「别把底层登录态逻辑一起删」的边界即此；删净是后续一批的事。
-  openWebsiteLogin();
-}
-
-function showLoginCard(opts = {}) {
+export function showLoginModal(opts = {}) {
   if (document.getElementById('nebflow-login-modal')) return;
   // Non-gesture repeat guard (2026-09-15 OIDC fix) — see LOGIN_FLOW_GUARD_MS.
   // Checked BEFORE the modal is built, so a suppressed repeat leaves no empty

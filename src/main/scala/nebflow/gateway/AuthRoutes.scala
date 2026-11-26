@@ -78,15 +78,11 @@ private[gateway] object AuthRoutes:
    * the same `handleAuthCallback` code exchange, the same register+persist
    * enrollment — provider identity is gone after the OIDC round-trip.
    */
-  private[gateway] def loginPrompt(forceLogin: Boolean, automatic: Boolean): String =
-    if forceLogin then "login consent" else if automatic then "" else "consent"
-
   private[gateway] def beginPkceLogin(
     ms: NeblinkService,
     forceLogin: Boolean,
     uiLocales: String,
-    provider: String = "",
-    returnTo: Option[String] = None
+    provider: String = ""
   )(using ctx: RestApiCtx): IO[Option[String]] =
     import ctx.*
 
@@ -97,14 +93,14 @@ private[gateway] object AuthRoutes:
           verifier <- LogtoAuthCode.generateVerifier
           challenge = LogtoAuthCode.challengeS256(verifier)
           state <- LogtoAuthCode.generateState
-          _ <- pkceLogin.start(verifier, state, returnTo)
+          _ <- pkceLogin.start(verifier, state)
           authorizeUrl = LogtoAuthCode.authorizeUrl(
             lc.endpoint,
             pkceClientId,
             loopbackCallbackUri,
             challenge,
             state,
-            prompt = loginPrompt(forceLogin, automatic = returnTo.isDefined),
+            prompt = if forceLogin then "login consent" else "consent",
             uiLocales = uiLocales,
             directSignIn = if provider.isEmpty then "" else s"social:$provider"
           )
@@ -121,8 +117,7 @@ private[gateway] object AuthRoutes:
 
     HttpRoutes.of[IO] {
       case req @ GET -> Root / "callback" =>
-        ctx.logger.info("event=browser_auth_callback_received") *>
-          handleAuthCallback(req.uri.query.params)
+        handleAuthCallback(req.uri.query.params)
       // RP-logout return target. Reachability (2026-09-15 oidcfix reading): the
       // provider REJECTS an unregistered `post_logout_redirect_uri` with 400
       // `post_logout_redirect_uri not registered` (the older "ignored, always
@@ -363,20 +358,13 @@ private[gateway] object AuthRoutes:
           nebflow.neblink.identity.CredentialFailure.ProviderError,
           raw
         )
-        pkceLogin.takeFlight(query.getOrElse("state", "")).flatMap { flight =>
-          logger.warn(diagnostic.logLine("provider error redirect"), "code" -> diagnostic.code) *>
-            pkceLogin.failDiagnosed(diagnostic) *>
-            (flight.flatMap(_.returnTo) match
-              case Some(target) =>
-                val separator = if target.contains("?") then "&" else "?"
-                val marker = if cb.error == "access_denied" then "bind=cancelled" else "bind=failed&reason=error"
-                IO.pure(Response[IO](Status.Found).putHeaders(Location(Uri.unsafeFromString(s"$target$separator$marker"))))
-              case None => htmlResponse(callbackPage(ok = false, diagnostic.message), Status.BadRequest))
-        }
+        logger.warn(diagnostic.logLine("provider error redirect"), "code" -> diagnostic.code) *>
+          pkceLogin.failDiagnosed(diagnostic) *>
+          htmlResponse(callbackPage(ok = false, diagnostic.message), Status.BadRequest)
       case None =>
         val code = query.getOrElse("code", "")
         val state = query.getOrElse("state", "")
-        pkceLogin.takeFlight(state).flatMap {
+        pkceLogin.take(state).flatMap {
           // None = mismatch / expired / stray hit (take already set the
           // error status for pending attempts).
           case None =>
@@ -389,9 +377,8 @@ private[gateway] object AuthRoutes:
               ),
               Status.BadRequest
             )
-          case Some(flight) =>
-            val verifier = flight.verifier
-            val result = neblinkService match
+          case Some(verifier) =>
+            neblinkService match
               case None =>
                 val diagnostic = nebflow.neblink.identity.CredentialDiagnostics.diagnosticOf(
                   nebflow.neblink.identity.CredentialFailure.ServiceUnavailable,
@@ -420,8 +407,7 @@ private[gateway] object AuthRoutes:
                     yield (serverUrl, client)
                   ) match
                     case Some((serverUrl, (lc, pkceClientId))) =>
-                      logger.info("event=browser_auth_code_exchange_started") *>
-                        LogtoAuthCode
+                      LogtoAuthCode
                         .tokenCall(LogtoTransport.jdkSend)(
                           LogtoAuthCode.tokenRequest(
                             lc.endpoint,
@@ -433,24 +419,7 @@ private[gateway] object AuthRoutes:
                         )
                         .flatMap {
                           case Right(tokens) =>
-                            logger.info("event=browser_auth_code_exchange_result outcome=success") *>
-                            {
-                            val incomingSub = tokens.idToken.flatMap(t =>
-                              LogtoAuthCode.decodeIdTokenClaims(t, Seq("sub")).get("sub").map(_.trim).filter(_.nonEmpty)
-                            )
-                            DeviceCredential.readAccountSubOnly.flatMap { existing =>
-                              val refusal = DeviceCredential.accountRefusal(existing, incomingSub).orElse(
-                                NeblinkEnrollment.accountCutoverRefusal(
-                                  nebflow.core.root.RootLadder.current, incomingSub, explicit = true
-                                ).map(_ => "account-mismatch")
-                              )
-                              refusal match
-                                case Some(reason) =>
-                                  logger.warn(s"event=browser_auth_account_refused reason=$reason") *>
-                                    pkceLogin.fail("本机已登录的账号无法确认或与当前账号不同，请先 stand logout 再登录") *>
-                                    htmlResponse(callbackPage(ok = false, "本机已登录的账号无法确认或与当前账号不同，请先 stand logout 再登录"), Status.Conflict)
-                                      .map(_.putHeaders(Header.Raw(org.typelevel.ci.CIString("X-Local-Login-Reason"), reason)))
-                                case None => ms.identity.flatMap { identity =>
+                            ms.identity.flatMap { identity =>
                               LogtoTransport
                                 .register(LogtoTransport.jdkSend)(
                                   serverUrl,
@@ -538,18 +507,14 @@ private[gateway] object AuthRoutes:
                                       htmlResponse(callbackPage(ok = false, diagnostic.message), Status.BadGateway)
                                 }
                             }
-                            }
-                            }
                           case Left(err) =>
                             val diagnostic = nebflow.neblink.identity.CredentialDiagnostics.diagnosticOf(
                               nebflow.neblink.identity.CredentialFailure.TokenExchangeFailed,
                               err
                             )
-                            logger.warn("event=browser_auth_code_exchange_result outcome=failure") *>
-                              logger.warn(diagnostic.logLine("token exchange failed"), "code" -> diagnostic.code) *>
+                            logger.warn(diagnostic.logLine("token exchange failed"), "code" -> diagnostic.code) *>
                               pkceLogin.failDiagnosed(diagnostic) *>
                               htmlResponse(callbackPage(ok = false, diagnostic.message), Status.BadRequest)
-                                .map(_.putHeaders(Header.Raw(org.typelevel.ci.CIString("X-Local-Login-Reason"), "exchange-failed")))
                         }
                     case None =>
                       if target.isEmpty then
@@ -578,17 +543,6 @@ private[gateway] object AuthRoutes:
                         pkceLogin.failDiagnosed(diagnostic) *>
                           htmlResponse(callbackPage(ok = false, diagnostic.message), Status.NotFound)
                 yield resp
-            result.flatMap { response =>
-              flight.returnTo match
-                case None => IO.pure(response)
-                case Some(target) =>
-                  val separator = if target.contains("?") then "&" else "?"
-                  val reason = response.headers.headers.find(_.name == org.typelevel.ci.CIString("X-Local-Login-Reason"))
-                    .map(_.value).filter(Set("account-mismatch", "local-state-invalid", "exchange-failed")).getOrElse("error")
-                  val marker = if response.status.isSuccess then "bind=ok" else s"bind=failed&reason=$reason"
-                  logger.info(if response.status.isSuccess then "event=local_auto_login_result outcome=success" else s"event=local_auto_login_result outcome=failure reason=$reason") *>
-                    IO.pure(Response[IO](Status.Found).putHeaders(Location(Uri.unsafeFromString(s"$target$separator$marker"))))
-            }
         }
 
     end match

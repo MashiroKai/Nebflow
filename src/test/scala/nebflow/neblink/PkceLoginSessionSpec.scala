@@ -41,17 +41,6 @@ class PkceLoginSessionSpec extends FunSuite:
     )
   }
 
-  test("automatic return target is bound to state and consumed only once") {
-    val (first, second) = (for
-      session <- PkceLoginSession.make
-      _ <- session.start("v", "s", Some("https://mystand.space/settings"))
-      first <- session.takeFlight("s")
-      second <- session.takeFlight("s")
-    yield (first, second)).unsafeRunSync()
-    assertEquals(first.flatMap(_.returnTo), Some("https://mystand.space/settings"))
-    assertEquals(second, None)
-  }
-
   test("take with the right state → verifier; then succeed → sticky success") {
     val program = for
       session <- PkceLoginSession.make
