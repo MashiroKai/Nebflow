@@ -86,6 +86,12 @@ object LogtoTransport:
    * the deviceId derivation (DeviceIdentity.machineFingerprint). None ⇒ the
    * key is ABSENT from the payload (not null, not empty) — the server
    * fail-opens on absence with a WARN.
+   *
+   * `takeover` (2026-11-26 作者令「同机可以换账号，新登录即抢占」): the
+   * OPTIONAL wire field `takeover` asks the server's machine gate to let this
+   * register claim a fingerprint currently held by ANOTHER account (revoking
+   * the holder's live session). Absent (default) ⇒ the 409 refusal stands, so
+   * older servers that ignore the field keep today's behaviour verbatim.
    */
   def registerRequest(
     serverUrl: String,
@@ -93,26 +99,22 @@ object LogtoTransport:
     deviceId: String,
     deviceName: String,
     platform: String,
-    machineFingerprint: Option[String] = None
+    machineFingerprint: Option[String] = None,
+    takeover: Boolean = false
   ): Request =
     Request(
       url = s"${serverUrl.stripSuffix("/")}${Protocol.DeviceApi.register}",
       contentType = "application/json",
-      body = machineFingerprint
-        .fold(
-          Json.obj(
-            "deviceId" -> deviceId.asJson,
-            "deviceName" -> deviceName.asJson,
-            "platform" -> platform.asJson
-          )
-        )(fp =>
-          Json.obj(
-            "deviceId" -> deviceId.asJson,
-            "deviceName" -> deviceName.asJson,
-            "platform" -> platform.asJson,
-            "machineFingerprint" -> fp.asJson
-          )
+      body = Json
+        .obj(
+          "deviceId" -> deviceId.asJson,
+          "deviceName" -> deviceName.asJson,
+          "platform" -> platform.asJson
         )
+        .deepMerge(
+          machineFingerprint.fold(Json.obj())(fp => Json.obj("machineFingerprint" -> fp.asJson))
+        )
+        .deepMerge(if takeover then Json.obj("takeover" -> true.asJson) else Json.obj())
         .noSpaces,
       bearer = Some(accessToken)
     )
@@ -123,9 +125,10 @@ object LogtoTransport:
     deviceId: String,
     deviceName: String,
     platform: String,
-    machineFingerprint: Option[String] = None
+    machineFingerprint: Option[String] = None,
+    takeover: Boolean = false
   ): IO[Either[RegisterRejection, Json]] =
-    send(registerRequest(serverUrl, accessToken, deviceId, deviceName, platform, machineFingerprint))
+    send(registerRequest(serverUrl, accessToken, deviceId, deviceName, platform, machineFingerprint, takeover))
       .flatMap { case (status, body) =>
         IO.pure(
           if status == 200 then
