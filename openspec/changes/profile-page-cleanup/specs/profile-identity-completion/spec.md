@@ -15,7 +15,7 @@ Supersedes the previous wording of PIC-REQ-003 (profile-complete), which require
 - **AND** when the GitHub reading is present, no gap sentence renders
 - **AND** the signed-out state produces no gap sentence
 
-#### Scenario: [PIC-SCN-003-GOOGLE] The Google row takes the real value once the account service exposes it
+#### Scenario: [PIC-SCN-007] The Google row takes the real value once the account service exposes it
 
 - **WHEN** the gateway exposes the Logto social binding state in `status.device.google`
 - **THEN** the Google row shows the real reading through `getIdentityReadout().google`

@@ -35,6 +35,20 @@
           "name": "after/桌面：Google 绑定行存在"
         }
       ]
+    },
+    {
+      "requirement": "PIC-REQ-003",
+      "scenario": "PIC-SCN-007",
+      "implementation": [
+        "src/main/scala/nebflow/gateway/NeblinkRoutes.scala",
+        "src/main/scala/nebflow/neblink/logto/LogtoIdentityReader.scala",
+        "src/main/resources/web/js/settingsIdentity.js"
+      ],
+      "tests": [
+        { "path": "tests/profile-complete.spec.mjs", "name": "Google ${name}：服务端夹具传递到手机和桌面" },
+        { "path": "src/test/scala/nebflow/neblink/logto/LogtoIdentityReaderSpec.scala", "name": "status 读取慢响应时限时回退未知" },
+        { "path": "src/test/scala/nebflow/neblink/logto/LogtoIdentityReaderSpec.scala", "name": "status 读取 HTTP 失败时回退未知" }
+      ]
     }
   ]
 }
