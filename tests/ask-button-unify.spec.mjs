@@ -193,20 +193,26 @@ async function runLeg(engine, browserType, mobile) {
       const parity = await page.evaluate(async () => {
         const host = document.createElement('div');
         document.body.appendChild(host);
+        // 规则入口自 244f9a09e/页脚收编起住在共用页脚带（rules-footer-ask），
+        // 挂载时给它一个页脚宿主 —— 按钮构建函数与样式面不变，只是锚点换到页脚。
+        const footer = document.createElement('div');
+        footer.className = 'mp-mode-footer';
+        footer.innerHTML = '<span class="mp-mode-footer-left"></span><span class="mp-mode-footer-right"></span>';
+        document.body.appendChild(footer);
         const { mountModelRulesSection } = await import('/js/sidebar/modelRulesPanel.js');
-        const dispose = mountModelRulesSection(host);
+        const dispose = mountModelRulesSection(host, footer);
         await new Promise((resolve, reject) => {
-          const observer = new MutationObserver(() => { if (host.querySelector('.rules-ask-fab')) { observer.disconnect(); resolve(); } });
-          observer.observe(host, { childList: true, subtree: true });
+          const observer = new MutationObserver(() => { if (footer.querySelector('.rules-footer-ask')) { observer.disconnect(); resolve(); } });
+          observer.observe(footer, { childList: true, subtree: true });
           setTimeout(() => { observer.disconnect(); reject(new Error('rules entry missing')); }, 10000);
         });
-        const rules = host.querySelector('.rules-ask-fab');
+        const rules = footer.querySelector('.rules-footer-ask');
         const canvas = document.querySelector('.ask-fab');
         rules.disabled = false;
         const props = ['width', 'height', 'borderRadius', 'backgroundColor', 'borderTopWidth', 'color'];
         const style = e => Object.fromEntries(props.map(p => [p, getComputedStyle(e)[p]]));
         const result = { base: [canvas.classList.contains('ask-fab-base'), rules.classList.contains('ask-fab-base')], distinct: !rules.classList.contains('ask-fab'), canvas: style(canvas), rules: style(rules), rulesRect: rules.getBoundingClientRect().toJSON(), canvasRect: canvas.getBoundingClientRect().toJSON() };
-        dispose(); host.remove(); return result;
+        dispose(); host.remove(); footer.remove(); return result;
       });
       ok(engine, 'C3 mobile rules and Canvas entries share base and style', parity.base.every(Boolean) && parity.distinct && JSON.stringify(parity.canvas) === JSON.stringify(parity.rules), JSON.stringify(parity));
     }

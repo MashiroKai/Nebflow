@@ -175,7 +175,9 @@ export function mountModelRulesSection(host, footer) {
     const dock = askFace?.root;
     const mobile = document.body.classList.contains('mobile-layer');
     if (mobile && dock && askFace?.isOpen()) {
-      const input = dock.querySelector('.ask-input');
+      // 走组件对外的方法面（dialog.inputRow = 输入条行），不摸 askDock 的私有
+      // .ask-input 结构类 —— component-contract R4 组件 DOM 外泄。
+      const input = askFace.dialog.inputRow;
       const footerHeight = footer?.getBoundingClientRect().height || 0;
       const clearance = (input?.getBoundingClientRect().height || 0) + footerHeight;
       area.style.setProperty('--rules-ask-clearance', `${Math.ceil(clearance)}px`);
