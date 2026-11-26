@@ -35,6 +35,7 @@ try {
       applyReplayFace(box, `<report>${text}</report>`, {root:true, streaming:false, cache:false});
     }, text);
     else if (surface === 'archive') await page.evaluate(async () => { const host = document.createElement('div'); host.className = 'flowmap-view-body'; document.body.append(host); (await import('/js/flowMapArchive.js')).openDetailForMember(host, 'matrix', {id:'matrix-node', status:'completed', hasResult:true}); });
+    else if (surface === 'social') await page.evaluate(async text => { const host = document.createElement('div'); host.id = 'matrix-result'; document.body.append(host); const conv = {conversationId:'c1', kind:'direct', friend:{userId:'u-f',name:'Friend'}}; host.append((await import('/js/messages.js')).bubbleEl({id:'m1', senderId:'u-f', body:text, createdAt:1, attachments:[]},conv)); }, text);
     else throw Error(`unsupported surface: ${surface}`);
     const pane = page.locator(surface === 'agent' ? '#agent-detail-prompt-render' : surface === 'archive' ? '.fm-detail-result' : '#matrix-result');
     if (surface === 'archive') await page.waitForFunction(() => document.querySelector('.fm-detail-result')?.dataset.fmResultState === 'loaded');
