@@ -1,6 +1,16 @@
 package nebflow.gateway.rest
 
 import nebflow.gateway.*
+import nebflow.actor.{ActorSystem, InteractionHubCommand, InteractionKind, InteractionReply, InteractionRequest}
+import nebflow.agent.{InteractionHub, SharedResources}
+import nebflow.llm.ModelCandidate
+import nebflow.shared.{NebflowServiceConfig, ServiceLlmConfig}
+import cats.effect.Ref
+import io.circe.Json
+import io.circe.syntax.*
+import org.http4s.*
+import org.http4s.circe.CirceEntityCodec.*
+import org.http4s.multipart.{Multipart, Part}
 
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
@@ -31,6 +41,133 @@ class AskUserAttachmentRoutesSpec extends CatsEffectSuite:
 
   private val RID = "asknb-e2e0001"
 
+  test("route accepts authenticated accounts and preserves upload ownership; rejects missing credentials") {
+    val tmp = os.temp.dir(prefix = "ask-route-")
+    val original = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    val system = ActorSystem("ask-route-test")
+    try
+      (for
+        sessions <- GatewaySessionStore.create()
+        accountA <- sessions.create("account-A", GatewaySessionStore.OriginRelayMint, "test")
+        accountB <- sessions.create("account-B", GatewaySessionStore.OriginRelayMint, "test")
+        hub <- system.spawn(InteractionHub(), "ask-route-hub")
+        resources = SharedResources(
+          llm = null,
+          dispatcher = null,
+          sessionStore = null,
+          projectRoot = tmp,
+          thinkingConfigRef = null,
+          rateLimiter = null,
+          fileChangeTracker = null,
+          contextWindow = 100000,
+          agentLibrary = null,
+          taskStore = null,
+          historyArchiver = null,
+          fileLockManager = null,
+          sessionModelOverrides = Ref.unsafe[IO, Map[String, ModelCandidate]](Map.empty),
+          providerRegistry = null,
+          healthMonitor = null,
+          actorSystem = system,
+          voiceMutedRef = Ref.unsafe[IO, Boolean](false)
+        )
+        _ <- resources.interactionHubRef.set(Some(hub))
+        _ <- hub ! InteractionHubCommand.RegisterRoot("chat-uuid", (_: Json) => IO.unit)
+        _ <- hub ! InteractionHubCommand.Request(
+          InteractionRequest(
+            requestId = RID,
+            kind = InteractionKind.AskUser,
+            payload =
+              Json.obj("type" -> "askUser".asJson, "items" -> Json.arr(Json.obj("question" -> "attach".asJson))),
+            reply = InteractionReply.AskUserReply(None),
+            rootSessionId = "chat-uuid",
+            sourceAgent = "Nebula",
+            sourceSession = "chat-uuid"
+          )
+        )
+        _ <- hub.?[Option[nebflow.actor.AttachGate]](r => InteractionHubCommand.AttachGateOf(RID, r)).flatMap {
+          case Some(_) => IO.unit
+          case None => IO.raiseError(new IllegalStateException("pending card not registered"))
+        }
+        api = new RestApiRoutes(
+          tokenRef = Ref.unsafe[IO, String]("fixture-token"),
+          sessions = sessions,
+          configRef =
+            Ref.unsafe[IO, NebflowServiceConfig](NebflowServiceConfig(llm = ServiceLlmConfig(providers = Map.empty))),
+          sharedResources = resources,
+          sessionStore = null,
+          wsRoutes = null
+        ).routes
+        makeRequest = (name: String, content: String) =>
+          val body = Multipart[IO](
+            Vector(Part.fileData[IO]("file", name, fs2.Stream.emits(content.getBytes("UTF-8")).covary[IO])),
+            org.http4s.multipart.Boundary("fixture-boundary")
+          )
+          Request[IO](Method.POST, Uri.unsafeFromString(s"/askuser/attachments?requestId=$RID"))
+            .withEntity(body)(EntityEncoder.multipartEncoder[IO])
+            .withHeaders(body.headers)
+        anonymous <- api(makeRequest("x.jpg", "x")).value
+        chatOnly <- api(makeRequest("x.jpg", "x").addCookie(GatewaySessionStore.CookieName, "chat-uuid")).value
+        first <- api(
+          makeRequest("截屏 11.24.jpg", "first").addCookie(GatewaySessionStore.CookieName, accountA.sessionId)
+        ).value
+        firstJson <- first.get.as[Json]
+        second <- api(
+          makeRequest("second.jpg", "second").addCookie(GatewaySessionStore.CookieName, accountB.sessionId)
+        ).value
+        secondJson <- second.get.as[Json]
+        rawName = "截屏 11.24.jpg"
+        rawMultipart =
+          s"--browser-boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$rawName\"\r\nContent-Type: image/jpeg\r\n\r\nbrowser-bytes\r\n--browser-boundary--\r\n"
+            .getBytes(java.nio.charset.StandardCharsets.UTF_8)
+        rawRequest = Request[IO](Method.POST, Uri.unsafeFromString(s"/askuser/attachments?requestId=$RID"))
+          .withBodyStream(fs2.Stream.emits(rawMultipart).covary[IO])
+          .putHeaders(
+            Header.Raw(org.typelevel.ci.CIString("Content-Type"), "multipart/form-data; boundary=browser-boundary")
+          )
+          .addCookie(GatewaySessionStore.CookieName, accountA.sessionId)
+        rawResponse <- api(rawRequest).value
+        _ = assertEquals(rawResponse.get.status, Status.Ok)
+        rawJson <- rawResponse.get.as[Json]
+        _ = println(s"UTF8_FILENAME_RESPONSE=${rawJson.hcursor.get[String]("name").toOption.get}")
+        store = OwnerStore.forDataRoot(tmp.toNIO)
+        rawPath = os.Path(rawJson.hcursor.get[String]("path").toOption.get)
+        rawOwner <- store.resolveResource("attachment", s"chat-uuid/ask-$RID/${rawPath.last}")
+        _ = assertEquals(rawJson.hcursor.get[String]("name").toOption, Some(rawName))
+        _ = assertEquals(rawOwner, Some("account-A"))
+        _ = assert(ResourceKey.from(rawPath.last).isRight)
+        _ = assert(rawPath.last.matches("[0-9]+-[0-9a-f]{64}"))
+        _ = assertEquals(os.read(rawPath), "browser-bytes")
+        firstPath = os.Path(firstJson.hcursor.get[String]("path").toOption.get)
+        secondPath = os.Path(secondJson.hcursor.get[String]("path").toOption.get)
+        firstOwner <- store.resolveResource("attachment", s"chat-uuid/ask-$RID/${firstPath.last}")
+        secondOwner <- store.resolveResource("attachment", s"chat-uuid/ask-$RID/${secondPath.last}")
+        _ = assertEquals(anonymous.get.status, Status.Forbidden)
+        _ = assertEquals(chatOnly.get.status, Status.Forbidden)
+        _ = assertEquals(first.get.status, Status.Ok)
+        _ = assertEquals(second.get.status, Status.Ok)
+        _ = assertEquals(firstOwner, Some("account-A"))
+        _ = assertEquals(secondOwner, Some("account-B"))
+        _ = assertEquals(os.read(firstPath), "first")
+        _ = assertEquals(os.read(secondPath), "second")
+        _ = assert(ResourceKey.from(firstPath.last).isRight)
+        _ = assertEquals(
+          firstJson.hcursor.get[String]("sha256").toOption,
+          Some(
+            java.security.MessageDigest
+              .getInstance("SHA-256")
+              .digest("first".getBytes("UTF-8"))
+              .map(b => f"${b & 0xff}%02x")
+              .mkString
+          )
+        )
+      yield ()).unsafeRunSync()
+    finally
+      system.stopAll.unsafeRunSync()
+      PathUtil.setDataRoot(original)
+      os.remove.all(tmp)
+  }
+
   // ── 上限尺单一数值权威（双向同源防口径漂移）────────────────────────────
 
   test("MaxBytes 与工具出向面同值常量（100MB 单一数值权威）") {
@@ -60,6 +197,15 @@ class AskUserAttachmentRoutesSpec extends CatsEffectSuite:
     assertEquals(AskUserAttachmentRoutes.Store.sanitizeName("///"), "___")
     assertEquals(AskUserAttachmentRoutes.Store.sanitizeName("   "), "file")
     assertEquals(AskUserAttachmentRoutes.Store.fileNameFor(3, "___"), "3-___")
+  }
+
+  test("storage key accepts Unicode screenshot names without exposing paths") {
+    val sha = "a" * 64
+    val screenshot = AskUserAttachmentRoutes.Store.storageFileName(1, "截屏 11.24.jpg", sha)
+    assertEquals(screenshot, s"1-$sha")
+    assert(ResourceKey.from(screenshot).isRight)
+    assertEquals(AskUserAttachmentRoutes.Store.storageFileName(2, "photo.jpg", sha), "2-photo.jpg")
+    assert(ResourceKey.from(AskUserAttachmentRoutes.Store.storageFileName(3, "x" * 300, sha)).isRight)
   }
 
   test("dirName 单一拼接点：ask-<requestId>") {
