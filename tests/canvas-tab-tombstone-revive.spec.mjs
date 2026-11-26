@@ -188,6 +188,31 @@ test('progressive switch loads previously indexed document exactly once', async 
   await ctx.close();
 });
 
+test('rapid switch retains each document position and ignores late response', async ({ browser }) => {
+  const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)], activeTabId: KEEPER_ID };
+  const { ctx, page, releases } = await bootPage(browser, { lsSeed: archive, serverArchive: archive, controlledPath: CLOSED, files: { [KEEPER]: { content: '# A CONTENT\n\n' + MD(400) }, [CLOSED]: { content: '# B CONTENT\n\n' + MD(400) } } });
+  const a = page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`);
+  await expect(a).toBeVisible();
+  await a.evaluate(el => { el.dispatchEvent(new WheelEvent('wheel')); el.scrollTop = 600; el.dispatchEvent(new Event('scroll')); });
+  await expect.poll(() => page.evaluate(id => JSON.parse(localStorage.getItem(`canvas_scroll:${location.origin}:${id}`) || 'null')?.top, KEEPER_ID)).toBe(600);
+  await page.evaluate(async id => (await import('/js/canvas.js')).setActiveTab(id), CLOSED_ID);
+  await expect.poll(() => releases.length).toBe(1);
+  await page.evaluate(async id => (await import('/js/canvas.js')).setActiveTab(id), KEEPER_ID);
+  releases[0]();
+  await expect(a).toBeVisible();
+  await expect(a).toContainText('A CONTENT');
+  await expect(a).not.toContainText('B CONTENT');
+  await expect.poll(() => a.evaluate(el => el.scrollTop)).toBeGreaterThan(500);
+  await page.evaluate(async id => (await import('/js/canvas.js')).setActiveTab(id), CLOSED_ID);
+  const b = page.locator(`${paneSel(CLOSED_ID)} .canvas-md-scroll`);
+  await expect(b).toBeVisible();
+  await expect(b).toContainText('B CONTENT');
+  await page.evaluate(async id => (await import('/js/canvas.js')).setActiveTab(id), KEEPER_ID);
+  await expect.poll(() => a.evaluate(el => el.scrollTop)).toBeGreaterThan(500);
+  await expect(a).not.toContainText('B CONTENT');
+  await ctx.close();
+});
+
 test('closing and reopening the same file restores its reading position', async ({ browser }) => {
   const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER)], activeTabId: KEEPER_ID };
   const { ctx, page } = await bootPage(browser, { lsSeed: archive, serverArchive: archive, files: { [KEEPER]: { content: MD(400) } } });
