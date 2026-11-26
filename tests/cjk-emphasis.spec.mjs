@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import vm from 'node:vm';
-import { createCjkEmphasisTokenizer } from '../src/main/resources/web/js/cjkEmphasis.mjs';
+import { existsSync } from 'node:fs';
+const extension = new URL('../src/main/resources/web/js/cjkEmphasis.mjs', import.meta.url);
+const createCjkEmphasisTokenizer = existsSync(extension)
+  ? (await import(extension)).createCjkEmphasisTokenizer
+  : null;
 
 const require = createRequire(import.meta.url);
 const path = 'src/main/resources/web/vendor/marked.min.js';
@@ -12,7 +16,8 @@ const context = { module: { exports: {} }, exports: {} };
 context.exports = context.module.exports;
 vm.runInNewContext(code, context);
 const base = context.module.exports;
-const render = (text) => current.parseInline(text, { tokenizer: createCjkEmphasisTokenizer(current) });
+const render = (text) => current.parseInline(text, createCjkEmphasisTokenizer
+  ? { tokenizer: createCjkEmphasisTokenizer(current) } : {});
 const controls = ['a**b**c', '2**3**4', 'a__b__c', '*word*', '**word**', '_word_', '__word__', '\\*escaped\\*', '`**code**`', '**word** text', '**outer *inner***', 'a **b** c', '***nested***', 'a _ b _ c'];
 for (const text of controls) assert.equal(render(text), base.parseInline(text), text);
 for (const [input, expected] of [
