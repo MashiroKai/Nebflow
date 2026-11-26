@@ -560,6 +560,18 @@
    （mobile/meFace.js）逐字同一份 `.pd-*` 结构，避免两套列表在两条 CSS 里漂移。
    材质/颜色全部消费既有 token（零裸色值、零新灰底 —— 行分隔线走
    --color-frame-border-light，与 .sp-field 同一条）。 */
+/* 「切换账号」（2026-11-26 18:20 作者令）：个人资料面里的一枚全宽次操作键 ——
+   与 .pd-device-row 同横距（--mpad-x/--ds-space-4），材质走既有 glass-control 次档，
+   零新色值/零新 token。它是**动作**不是字段行，故不进 .sp-fields。 */
+.sp-switch-account {
+  display: block;
+  width: calc(100% - var(--ds-space-4) * 2);
+  margin: var(--ds-space-3) var(--ds-space-4);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-radius: var(--ds-radius-input);
+  font-size: var(--ds-fs-body);
+  text-align: center;
+}
 .pd-section-label {
   padding: var(--ds-space-2) var(--ds-space-4) var(--ds-space-1);
   font-size: var(--ds-fs-meta);
