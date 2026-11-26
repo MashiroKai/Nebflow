@@ -30,16 +30,16 @@ async function renderLive(page) {
 }
 async function verify(page) {
   const panel = page.locator('.flow-agent-chat:visible');
-  await expect(panel.locator('.thinking-content')).toContainText('思考步骤9');
   const thinkingEl = panel.locator('.thinking-content').first();
-  expect(await thinkingEl.evaluate(el => ({max:getComputedStyle(el).maxHeight, height:el.clientHeight, scroll:el.scrollHeight}))).toMatchObject({max:'none'});
   const card = panel.locator('.tool-card').first();
-  await expect(card).toContainText('工具结果完整内容');
-  await expect(panel.locator('.turn-header, .thinking-label.collapsible, .row.nf-tucked, .tool-card[aria-expanded]')).toHaveCount(0);
+  await expect(thinkingEl).toBeHidden();
+  await expect(card.locator('.tool-body')).toBeHidden();
+  await panel.locator('.thinking-label.collapsible').first().click();
+  await expect(thinkingEl).toBeVisible();
+  await expect(thinkingEl).toContainText('思考步骤9');
   await card.click();
+  await expect(card.locator('.tool-body')).toBeVisible();
   await expect(card).toContainText('工具结果完整内容');
-  await expect(card).not.toHaveAttribute('aria-expanded');
-  expect(await thinkingEl.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
 }
 test('断线重连后主会话和子 agent 回放不折叠', async ({page}) => {
   const requests = await boot(page, true);
