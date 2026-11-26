@@ -71,8 +71,8 @@ test.afterAll(async () => { await new Promise((r) => server.close(r)); });
  * （测内可变，模拟服务端 merge 演进）；getDelayMs 给 GET 加延迟（钉「先恢复、
  * 后到墓碑」的清扫时序）；putBodies 捕获全部 PUT 载荷。
  */
-async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, lsSeed = null, instrumentResize = false } = {}) {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 960 } });
+async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, lsSeed = null, instrumentResize = false, viewport = { width: 1440, height: 960 } } = {}) {
+  const ctx = await browser.newContext({ viewport });
   await ctx.addInitScript(({ seed }) => {
     localStorage.setItem('nebflow_token', 't'); localStorage.setItem('neblink_token', 't');
     localStorage.setItem('nebflow_locale', 'zh-CN'); localStorage.setItem('neblink_locale', 'zh-CN');
@@ -135,7 +135,7 @@ async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, ls
     ws.send(JSON.stringify({ type: 'sessionList', sessions: [{ id: 'sess-1', agentName: 'Nebula', title: 'T', updatedAt: Date.now() }], activeId: 'sess-1', folders: [] }));
   });
   await page.goto(BASE + '/index.html');
-  await page.waitForSelector('#activity-bar', { timeout: 20000 });
+  await page.waitForSelector('#activity-bar', { state: 'attached', timeout: 20000 });
   return { ctx, page, errors, wsFrames, putBodies };
 }
 
