@@ -927,7 +927,7 @@ export function finishAi(durationMs, model) {
         filtered.className = 'bubble ai nf-main-filtered';
         if (inner !== null) filtered.innerHTML = renderMarkdownWithMath(inner);
         bubble.classList.add('nf-main-original');
-        row.insertBefore(filtered, bubble);
+        row.appendChild(filtered);
       }
     }
     if (activeView.dom.chat.id === 'chat') bubble.querySelectorAll('details.nf-human-details').forEach(el => el.remove());
