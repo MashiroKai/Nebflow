@@ -5,6 +5,7 @@ import { bindImeGuard, isImeComposing } from '../imeGuard.js';
 import { buildFileCard } from '../popArtifacts.js';
 import { t } from '../i18n.js';
 import { addElementRefToggle } from './shared.js';
+import { enableViewerZoom } from './zoom.js';
 
 // Replace only rendered text nodes; malformed markers and code examples remain literal.
 export function renderTakeoverCards(root) {
@@ -114,8 +115,9 @@ export function mountBrowserTakeover(pane, ticket, correlationId) {
     stage.style.maxWidth = zoom === 1 ? '' : 'none';
     if (selecting) send({ type: 'elements' });
   };
-  zoomIn.onclick = () => { zoom = Math.min(3, zoom + 0.5); updateZoom(); };
-  zoomOut.onclick = () => { zoom = Math.max(1, zoom - 0.5); updateZoom(); };
+  const sharedZoom = enableViewerZoom(pane, { min: 1, max: 3, getScale: () => zoom, applyScale: value => { zoom = value; updateZoom(); }, reset: () => { zoom = 1; updateZoom(); }, attachTo: viewportBox, controls: 'mobile-gesture' });
+  zoomIn.onclick = () => { zoom = Math.min(3, zoom + 0.5); updateZoom(); sharedZoom.setPct(zoom); };
+  zoomOut.onclick = () => { zoom = Math.max(1, zoom - 0.5); updateZoom(); sharedZoom.setPct(zoom); };
   keyboard.onclick = () => {
     textInput.hidden = !textInput.hidden;
     keyboard.textContent = textInput.hidden ? '键盘' : '收起键盘';
@@ -209,5 +211,5 @@ export function mountBrowserTakeover(pane, ticket, correlationId) {
   image.onkeydown = event => { event.preventDefault(); if (event.key.length === 1 && !event.ctrlKey && !event.metaKey) input({ type: 'insertText', text: event.key }); else input({ type: 'keyDown', key: event.key, code: event.code }); };
   image.onkeyup = event => { if (event.key.length !== 1) input({ type: 'keyUp', key: event.key, code: event.code }); };
   finish.onclick = () => send({ type: 'finish' });
-  return () => { if (!closed) { closed = true; socket.close(); image.removeAttribute('src'); pane.classList.remove('takeover-viewer'); } };
+  return () => { if (!closed) { closed = true; sharedZoom.destroy(); socket.close(); image.removeAttribute('src'); pane.classList.remove('takeover-viewer'); } };
 }
