@@ -44,6 +44,7 @@ private[gateway] object WsTasksWorkspaceHandlers:
     "deleteScheduledTask" -> handleDeleteScheduledTask,
     "updateScheduledTask" -> handleUpdateScheduledTask,
     "toggleScheduledTask" -> handleToggleScheduledTask,
+    "setEventTaskState" -> handleSetEventTaskState,
     "completeTodo" -> handleCompleteTodo,
     "answerTodoDecision" -> handleAnswerTodoDecision,
     "uncompleteTodo" -> handleUncompleteTodo,
@@ -816,6 +817,28 @@ private[gateway] object WsTasksWorkspaceHandlers:
    * 🔴 priority 只对待办面生效（`t.isTodo`），定时任务面传 priority 不改任何字段
    * ——定时任务面语义零改动。
    */
+  private def handleSetEventTaskState(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    val c = parsedJson(text).hcursor
+    val id = c.get[String]("id").getOrElse("").trim
+    val action = c.get[String]("action").getOrElse("")
+    val store = ctx.sharedResources.scheduledTaskStore
+    val operation = action match
+      case "pause" if id.nonEmpty => store.setEventTaskEnabled(id, false)
+      case "resume" if id.nonEmpty => store.setEventTaskEnabled(id, true)
+      case "cancel" if id.nonEmpty => store.cancelEventTask(id)
+      case _ => IO.pure(false)
+    operation.flatMap { success =>
+      if !success then wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "setEventTaskState".asJson,
+        "message" -> "Invalid action or task not found".asJson))
+      else ctx.sharedResources.scheduledTaskService.traverse_(_.notifyTaskChange()) *>
+        wsSend(Json.obj("type" -> "eventTaskState".asJson, "id" -> id.asJson, "action" -> action.asJson))
+    }
+
   private def handleUpdateScheduledTask(
     ctx: WsDispatchCtx,
     text: String,

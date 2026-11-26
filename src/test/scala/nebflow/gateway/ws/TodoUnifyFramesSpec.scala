@@ -149,6 +149,35 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
   private def rowOf(frames: List[Json], idx: Int = 0): Json =
     frames.lift(idx).flatMap(_.hcursor.downField("task").focus).getOrElse(Json.Null)
 
+  test("event task pause and resume are idempotent, cancel can be retried") {
+    withRig { (c, res) =>
+      val task = ScheduledTask("control-event", "s1", "content", now + 3600000L, now, source = Some("user"))
+      def frame(action: String) = s"""{"type":"setEventTaskState","id":"control-event","action":"$action"}"""
+      for
+        _ <- IO(assert(WsDispatch.handlers.contains("setEventTaskState"), "event task control handler must be registered"))
+        _ <- res.scheduledTaskStore.addTask(task)
+        pause <- send(c, "setEventTaskState", frame("pause"))
+        pauseAgain <- send(c, "setEventTaskState", frame("pause"))
+        paused <- res.scheduledTaskStore.findTaskById(task.id)
+        resume <- send(c, "setEventTaskState", frame("resume"))
+        resumeAgain <- send(c, "setEventTaskState", frame("resume"))
+        resumed <- res.scheduledTaskStore.findTaskById(task.id)
+        cancel <- send(c, "setEventTaskState", frame("cancel"))
+        cancelAgain <- send(c, "setEventTaskState", frame("cancel"))
+        removed <- res.scheduledTaskStore.findTaskById(task.id)
+      yield
+        assertEquals(types(pause), List("eventTaskState"))
+        assertEquals(types(pauseAgain), List("eventTaskState"))
+        assertEquals(paused.map(_.enabled), Some(false))
+        assertEquals(types(resume), List("eventTaskState"))
+        assertEquals(types(resumeAgain), List("eventTaskState"))
+        assertEquals(resumed.map(_.enabled), Some(true))
+        assertEquals(types(cancel), List("eventTaskState"))
+        assertEquals(types(cancelAgain), List("eventTaskState"))
+        assertEquals(removed, None)
+    }
+  }
+
   test("human event task edit updates name and condition and preserves origin") {
     withRig { (c, res) =>
       val task = ScheduledTask("edit-event", "s1", "before", now + 3600000L, now,
