@@ -303,6 +303,37 @@ test('settings expose blue-message and non-report switches', async ({ browser })
   } finally { await session.close(); }
 });
 
+for (const preference of ['injected', 'process']) {
+  test(`independent ${preference} visibility toggles off and on`, async ({ browser }) => {
+    const session = await createSession(browser, { width: 1280, height: 800 });
+    try {
+      await session.boot({ messages: [
+        { type: 'user', text: 'own message' },
+        { type: 'user', injected: true, source: 'delegate', eventType: 'completed', sender: 'worker', text: 'event' },
+        { type: 'ai', text: 'narration unique<report>report unique</report>closing unique' },
+      ] });
+      const page = session.page, chat = page.locator('#chat');
+      const injected = chat.locator('.bubble.injected');
+      const original = chat.locator('.nf-main-original').filter({ hasText: 'narration unique' });
+      await expect(injected).toBeVisible();
+      await expect(original).toBeVisible();
+      await page.locator('#settings-btn').click();
+      await page.locator('#message-display-entry').click();
+      await page.locator(preference === 'injected' ? '#toggle-main-blue-messages' : '#toggle-main-non-report').click();
+      await page.locator('#settings-modal-close').click();
+      if (preference === 'injected') { await expect(injected).toBeHidden(); await expect(original).toBeVisible(); }
+      else { await expect(original).toBeHidden(); await expect(injected).toBeVisible(); }
+      await expect(chat).toContainText('report unique', { useInnerText: true });
+      await page.locator('#settings-btn').click();
+      if (await page.locator('#message-display-entry').getAttribute('aria-expanded') === 'false') await page.locator('#message-display-entry').click();
+      await page.locator(preference === 'injected' ? '#toggle-main-blue-messages' : '#toggle-main-non-report').click();
+      await page.locator('#settings-modal-close').click();
+      await expect(injected).toBeVisible();
+      await expect(original).toBeVisible();
+    } finally { await session.close(); }
+  });
+}
+
 test('each display switch restores its own visible history content', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
