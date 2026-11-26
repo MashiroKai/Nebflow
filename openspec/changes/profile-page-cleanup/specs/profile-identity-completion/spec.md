@@ -6,7 +6,7 @@ Every binding row (GitHub, Google) SHALL render on both profile surfaces (mobile
 
 Supersedes the previous wording of PIC-REQ-003 (profile-complete), which required an unknown reading plus a gap sentence for every unreadable binding. Author direction 2026-11-21: 「个人主页 解释性文字去掉 另外google的状态为什么没有显示」; interim hiding of the Google row was reversed by the author's review that day: 「谷歌绑定为什么没了？要也显示出来呀」. The 2026-11-26 request 「然后个人主页我不是让优化过吗 包括google不显示的问题 怎么没改 是没合并吗」 reconfirmed the need for the server truth path and bounded fallback.
 
-#### Scenario: [PIC-SCN-003] A binding row is always present; only the readable-absent GitHub row explains itself
+#### Scenario: [PIC-SCN-008] A binding row is always present; only the readable-absent GitHub row explains itself
 
 - **WHEN** a profile surface lists the bindings
 - **THEN** the Google binding row is rendered on both surfaces

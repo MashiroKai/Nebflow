@@ -9,7 +9,7 @@
   "mappings": [
     {
       "requirement": "PIC-REQ-003",
-      "scenario": "PIC-SCN-003",
+      "scenario": "PIC-SCN-008",
       "implementation": [
         "src/main/resources/web/js/mobile/meFace.js",
         "src/main/resources/web/js/settingsIdentity.js",
