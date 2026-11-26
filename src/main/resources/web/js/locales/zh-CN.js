@@ -1520,6 +1520,7 @@ export default {
   'settings.avatarChangeUnavailable': '账号服务暂未提供头像上传接口，图片未上传。',
   'settings.profileSelf': '个人资料',
   'settings.profileClose': '关闭',
+  'settings.switchAccount': '切换账号',
   'settings.profileUsername': '用户名',
   'settings.profileNickname': '昵称',
   'settings.profileEmail': '邮箱',

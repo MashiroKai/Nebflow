@@ -59,11 +59,11 @@
 // 模块纪律：叶子模块（只 import neblink / friendsApi / utils / i18n / brand /
 // mobile/popSheet，均为既有无回边依赖），不 import activityBar / sidebar / navController。
 
-import { getNeblinkState, avatarViewState, paintAvatarSlot, noteAvatarFailure, onNeblinkStatus } from './neblink.js';
+import { getNeblinkState, avatarViewState, paintAvatarSlot, noteAvatarFailure, onNeblinkStatus, openEndSessionHandoff } from './neblink.js';
 import { searchUser } from './friendsApi.js';
 import { escapeHtml, createIconsIn } from './utils.js';
 import { t } from './i18n.js';
-import { brand, getProfileUrl } from './brand.js';
+import { brand, getProfileUrl, getWebsiteLoginUrl } from './brand.js';
 import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
 import { buildDeviceList, paintDeviceList, bindDeviceList, ensureDeviceListLive, deviceIdKey } from './profileDevices.js';
 
@@ -442,12 +442,28 @@ function ensureProfileFace() {
       <p class="sp-note" role="note">${escapeHtml(t('settings.profileReadonlyNote'))}</p>
       <p class="sp-note sp-note-warn" role="note">${escapeHtml(t('settings.accountServiceUnavailable'))}</p>
       <p class="sp-note sp-note-bind" id="settings-profile-bindnote" role="note" hidden></p>
+      <button class="sp-switch-account glass-control" id="settings-profile-switch" type="button">
+        ${escapeHtml(t('settings.switchAccount'))}
+      </button>
       <div class="pd-section-label" role="heading" aria-level="3">${escapeHtml(t('profile.deviceSection'))}</div>
       <div class="sp-fields" id="settings-profile-devices"></div>
     </div>`;
   document.body.appendChild(overlay);
 
   const close = () => closeProfileFace();
+  // 「切换账号」（2026-11-26 18:20 作者令）：清本机登录 → 官网登录页。
+  // 拆除走既有 `openEndSessionHandoff(false)`（本地八步 + provider end-session，把
+  // IdP 会话也结束掉，否则官网页会凭旧 SSO 静默登回原账号）；随后在同一个手势里
+  // 打开官网登录卡。与 CLI 的 `stand login --switch` 是同一件事的两个面。
+  // 「退出登录」键不再加回来 —— 登出/移除设备由官网设备管理负责。
+  const switchBtn = overlay.querySelector('#settings-profile-switch');
+  if (switchBtn instanceof HTMLElement) {
+    switchBtn.addEventListener('click', () => {
+      close();
+      openEndSessionHandoff(false);
+      window.open(getWebsiteLoginUrl(), '_blank', 'noopener');
+    });
+  }
   const closeBtn = overlay.querySelector('#settings-profile-close');
   if (closeBtn instanceof HTMLElement) closeBtn.addEventListener('click', close);
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
