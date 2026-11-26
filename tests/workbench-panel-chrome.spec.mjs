@@ -53,8 +53,16 @@ for (const inset of [0, 47, 59]) {
     await session.page.locator('#fm-group-create-overlay .fm-pick-back').waitFor({ state: 'visible' });
     await settle(session.page, 300);
     const top = await session.page.locator('#fm-group-create-overlay .fm-pick-back').evaluate((e) => e.getBoundingClientRect().top);
-    const pass = top >= inset;
-    console.log(`${pass ? 'PASS' : 'FAIL'} group safe ${inset}: back top ${top}`);
+    const group = await session.page.evaluate(() => {
+      const root = document.querySelector('#fm-group-create-overlay');
+      const back = root.querySelector('.fm-pick-back').getBoundingClientRect();
+      const title = root.querySelector('.fm-modal-title').getBoundingClientRect();
+      const fab = root.querySelector('.fm-pick-fab').getBoundingClientRect();
+      const slot = root.querySelector('.fm-pick-actions')?.getBoundingClientRect();
+      return { chrome: !!slot && title.left >= back.right && title.right <= slot.left, fab: fab.right > innerWidth / 2 && fab.bottom > innerHeight / 2 };
+    });
+    const pass = top >= inset && group.chrome && group.fab;
+    console.log(`${pass ? 'PASS' : 'FAIL'} group safe ${inset}: back top ${top} ${JSON.stringify(group)}`);
     if (!pass) failures++;
   } catch (error) { failures++; console.error(`FAIL group safe ${inset}: ${error.message}`); }
   finally { await session.close(); }

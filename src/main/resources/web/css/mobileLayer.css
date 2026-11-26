@@ -3659,6 +3659,26 @@ body.mobile-layer #fm-group-create-overlay .fm-pick-modal {
 body.mobile-layer #fm-group-create-overlay .fm-pick-header {
   top: env(safe-area-inset-top, 0px);
 }
+body.mobile-layer #fm-group-create-overlay .fm-pick-header .fm-modal-title {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: auto;
+  max-width: calc(100% - 160px);
+  min-height: var(--band-d, 48px);
+  padding: 0 var(--ds-space-4);
+  border-radius: var(--ds-radius-pill);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+body.mobile-layer #fm-group-create-overlay .fm-pick-actions {
+  position: absolute;
+  right: var(--ds-space-4);
+  width: var(--band-d, 48px);
+  height: var(--band-d, 48px);
+  pointer-events: none;
+}
 body.mobile-layer .fm-pick-back,
 body.mobile-layer .fm-pick-fab {
   width: var(--mtap-lg, 48px);

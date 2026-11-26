@@ -422,6 +422,7 @@ export function openCreateGroupDialog() {
   const title = el('div', 'fm-modal-title');
   title.appendChild(el('span', 'fm-modal-name', t('contacts.createGroupTitle')));
   header.appendChild(title);
+  header.appendChild(el('div', 'fm-pick-actions'));
   modal.appendChild(header);
 
   // 主体（② 输入区 + ③ 列表区同处一个滚动容器 —— 单一滚动条；主操作改为卡片右下悬浮加号）
