@@ -3,29 +3,51 @@ import { activeView } from '../chatView.js';
 import { t } from '../i18n.js';
 
 // --- History pagination indicators ---
+function setLoaderContent(loader) {
+  const spinner = document.createElement('div');
+  spinner.className = 'history-spinner';
+  const label = document.createElement('span');
+  label.textContent = t('chat.loading');
+  loader.replaceChildren(spinner, label);
+}
+
+function ensureHistoryLoader(chat) {
+  let loader = chat.querySelector(':scope > .history-loader');
+  if (!loader) {
+    loader = document.createElement('div');
+    loader.className = 'history-loader';
+    setLoaderContent(loader);
+    loader.style.visibility = 'hidden';
+    chat.prepend(loader);
+  }
+  return loader;
+}
+
 export function showHistoryLoader() {
-  let loader = activeView.dom.chat.querySelector('.history-loader');
-  if (loader) return;
-  loader = document.createElement('div');
-  loader.className = 'history-loader';
-  loader.innerHTML = '<div class="history-spinner"></div><span>' + t('chat.loading') + '</span>';
-  activeView.dom.chat.prepend(loader);
+  const loader = ensureHistoryLoader(activeView.dom.chat);
+  setLoaderContent(loader);
+  loader.style.visibility = 'visible';
 }
 
 export function hideHistoryLoader() {
-  document.querySelectorAll('.history-loader').forEach(el => el.remove());
+  document.querySelectorAll('.history-loader').forEach(el => {
+    if (!(el instanceof HTMLElement)) return;
+    if (!el.querySelector('.history-end')) el.style.visibility = 'hidden';
+  });
 }
 
 export function showHistoryEnd() {
-  if (activeView.dom.chat.querySelector('.history-end')) return;
-  const end = document.createElement('div');
+  const loader = ensureHistoryLoader(activeView.dom.chat);
+  const end = document.createElement('span');
   end.className = 'history-end';
   end.textContent = t('chat.noMoreMessages');
-  activeView.dom.chat.prepend(end);
+  loader.replaceChildren(end);
+  loader.style.visibility = 'visible';
 }
 
 export function clearHistoryIndicators() {
   activeView.dom.chat.querySelectorAll('.history-loader, .history-end').forEach(el => el.remove());
+  ensureHistoryLoader(activeView.dom.chat);
 }
 
 // --- 初载骨架卡（audit ②27，2026-10-25）→ 已整件退役（作者令 2026-11-05 12:28）---

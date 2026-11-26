@@ -17,7 +17,8 @@ import { evict as evictLocalStore } from './localStore.js';
 import { activeView } from './chatView.js';
 import { startWorklineDots } from './workline.js';
 import { t } from './i18n.js';
-import { renderMarkdownWithMath, escapeHtml, appendTextWithMentions, appendUserTextWithFences, smartScroll, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, esc, localizeToolLabel, localizeToolSummary, renderHighlightedContent, isBgAgentId, shouldFollowBottom, deviceTagHtml } from './utils.js';
+import { renderMarkdownWithMath, escapeHtml, appendTextWithMentions, appendUserTextWithFences, smartScroll, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, esc, localizeToolLabel, localizeToolSummary, renderHighlightedContent, isBgAgentId, shouldFollowBottom, deviceTagHtml, extractOutputInner } from './utils.js';
+import { setHtmlTree } from './dom.js';
 // output 块语法批（作者令 2026-10-31）：历史重放腿同 live 腿一个 output 面——
 // 平衡 <output> 对 ⇒ 正常态只渲染块内，角标展开回原文（turnGroup toggle）。
 import { applyOutputFace, hasOutputBlock, markZeroBlockFace, outputFirstPaintText } from './outputTag.js';
@@ -774,6 +775,15 @@ export function restoreFromStorage(opts = {}) {
             bubble.innerHTML = renderMarkdownWithMath(m.text || '', true, rootFace ? { report: true } : undefined);
             if (rootFace && m.text) markZeroBlockFace(bubble, m.text || '');
           }
+          if (chat.id === 'chat' && !rootFace) {
+            const inner = extractOutputInner(m.text || '');
+            const filtered = document.createElement('div');
+            filtered.className = 'bubble ai nf-main-filtered';
+            if (inner === null) row.classList.add('nf-main-no-report');
+            else setHtmlTree(filtered, renderMarkdownWithMath(inner));
+            bubble.classList.add('nf-main-original');
+            row.appendChild(filtered);
+          }
           if (chat.id === 'chat') bubble.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
           row.appendChild(bubble);
         }
@@ -1256,6 +1266,15 @@ function buildHistoryRow(m, i, ctx) {
           });
           const bubble = document.createElement('div');
           bubble.className = 'bubble ai';
+          if (chatEl.id === 'chat' && m.isRoot !== true) {
+            const filtered = document.createElement('div');
+            filtered.className = 'bubble ai nf-main-filtered';
+            const inner = extractOutputInner(m.text || '');
+            if (inner !== null) deferMd(filtered, inner, true);
+            else row.classList.add('nf-main-no-report');
+            row.appendChild(filtered);
+            bubble.classList.add('nf-main-original');
+          }
           // report 面标记：升级批渲染时走 applyOutputFace（与 live/sync 两腿同面）。
           // 只对源头身份为 root 的行落标（非 root / 旧存量行逐字保留原展示）。
           if (m.isRoot === true && m.text) {
@@ -1740,6 +1759,86 @@ export function restoreHistoryAnchor(anchor) {
   const { chat, row, top } = anchor;
   const delta = row.getBoundingClientRect().top - chat.getBoundingClientRect().top - top;
   chat.scrollTop += delta;
+  historyAnchorSessions.get(chat)?.markSelfScroll();
+}
+
+// Layout coordinates exclude CSS transform animations on the reading row.
+function historyLayoutTop(el) {
+  let top = 0;
+  for (let node = el; node; node = node.offsetParent) top += node.offsetTop;
+  return top;
+}
+
+const historyAnchorSessions = new WeakMap();
+
+// One observer and one current reading position per scrolling container.
+function watchHistoryPrepend(chat, page, anchor) {
+  if (!anchor || typeof ResizeObserver === 'undefined') return () => {};
+  const layoutAnchor = a => ({ ...a, layoutTop: historyLayoutTop(a.row) - chat.scrollTop });
+  let session = historyAnchorSessions.get(chat);
+  if (!session) {
+    let stopped = false, raf = 0, stable = 0, selfTarget = null;
+    const pages = new Map();
+    const previousOverflowAnchor = chat.style.overflowAnchor;
+    chat.style.overflowAnchor = 'none';
+    const events = ['wheel', 'touchmove', 'pointerdown'];
+    const refresh = () => { const current = captureHistoryAnchor(chat); if (current) session.anchor = layoutAnchor(current); };
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      observer.disconnect();
+      if (raf) cancelAnimationFrame(raf);
+      chat.removeEventListener('scroll', onScroll);
+      for (const type of events) document.removeEventListener(type, stop, true);
+      document.removeEventListener('keydown', onKey, true);
+      chat.style.overflowAnchor = previousOverflowAnchor;
+      if (historyAnchorSessions.get(chat) === session) historyAnchorSessions.delete(chat);
+    };
+    const onKey = e => { if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) stop(); };
+    const onScroll = () => {
+      if (selfTarget !== null && Math.abs(chat.scrollTop - selfTarget) <= 1) { selfTarget = null; return; }
+      selfTarget = null;
+      refresh();
+    };
+    const observer = new ResizeObserver(entries => {
+      if (!chat.isConnected || !chat.contains(session.anchor.row)) return stop();
+      let growth = 0;
+      for (const entry of entries) {
+        const item = pages.get(entry.target);
+        if (!item) continue;
+        const height = entry.target.getBoundingClientRect().height;
+        growth = Math.max(growth, height - item.height);
+        item.height = height;
+      }
+      if (growth > 0) {
+        const a = session.anchor;
+        const delta = historyLayoutTop(a.row) - chat.scrollTop - a.layoutTop;
+        if (Math.abs(delta) > 0.5) {
+          chat.scrollTop += Math.max(-growth, Math.min(growth, delta));
+          selfTarget = chat.scrollTop;
+        }
+        stable = 0;
+      }
+    });
+    session = { anchor: layoutAnchor(anchor), pages, observer, refresh, markSelfScroll: () => { selfTarget = chat.scrollTop; } };
+    historyAnchorSessions.set(chat, session);
+    chat.addEventListener('scroll', onScroll, { passive: true });
+    for (const type of events) document.addEventListener(type, stop, { capture: true, passive: true });
+    document.addEventListener('keydown', onKey, true);
+    const tick = () => {
+      if (stopped) return;
+      if (!chat.isConnected || !chat.contains(session.anchor.row)) return stop();
+      const ready = [...pages].every(([el, state]) => el.isConnected && state.done && [...el.querySelectorAll('img')].every(img => img.complete));
+      stable = ready ? stable + 1 : 0;
+      if (stable >= 12) return stop();
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+  }
+  session.anchor = layoutAnchor(anchor);
+  session.pages.set(page, { height: page.getBoundingClientRect().height, done: false });
+  session.observer.observe(page);
+  return () => { const state = session.pages.get(page); if (state) state.done = true; };
 }
 
 /** rAF 换帧（后台标签 rAF 节流时 120ms 兜底 —— 挂载永不卡死）。 */
@@ -1808,6 +1907,7 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
     buildTurnSummariesForHistory(container, { busyTail: false, mainChat: activeView.dom.chat.id === 'chat', bareProcess: !!activeView.nfBareProcessRows });
     if (hooks.onBuilt && hooks.onBuilt(container) === false) return;
     const anchorChat = opts.scrollAnchor || null;
+    const finishAnchor = watchHistoryPrepend(anchorChat, container, captureHistoryAnchor(anchorChat));
     const jobs = [];
     for (const j of pendingToolBodies) jobs.push(() => { j.el.innerHTML = j.build(); });
     for (const j of pendingRenders) jobs.push(() => {
@@ -1819,7 +1919,7 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
       if (!faced) j.el.innerHTML = renderMarkdownWithMath(j.text, j.parseVoice, j.opts);
       if (j.el.closest('#chat')) j.el.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
     });
-    for (let ji = 0; ji < jobs.length; ji += MOUNT_UPGRADE_BATCH) {
+    for (let ji = 0; ji < jobs.length;) {
       const end = Math.min(ji + MOUNT_UPGRADE_BATCH, jobs.length);
       // 冷启动批⑤：同上护栏 —— 单片失败不拖垮整页升级批（病态输入回落
       // 其 textContent 纯文本，链继续）。
@@ -1834,6 +1934,7 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
       if (end < jobs.length) await nextMountFrame();
     }
     if (hooks.onDone) hooks.onDone();
+    finishAnchor();
   } finally {
     renderGateEnd();
   }

@@ -3,6 +3,14 @@
 import state, { LS_SESSIONS_KEY, LS_DRAFTS_KEY } from './state.js';
 import { brand } from './brand.js';
 import { key } from './branding.js';
+
+function applyMainDisplayPreferences() {
+  try {
+    document.documentElement.classList.toggle('nf-hide-main-blue', localStorage.getItem(key('mainBlueMessages')) === '0');
+    document.documentElement.classList.toggle('nf-hide-main-non-report', localStorage.getItem(key('mainNonReport')) === '0');
+  } catch { /* Local storage may be unavailable. */ }
+}
+applyMainDisplayPreferences();
 import { sendWs, onMessage } from './ws.js';
 // Lazy wrapper - P2-4 cycle cut (sidebar <-> modal): modal.js statically
 // imports sidebar.js, so this module must not statically import modal.js.
@@ -487,6 +495,7 @@ function buildSegmentRowHtml(s, i) {
  *  keeps the panel open; a fresh session starts collapsed (advanced option —
  *  not persisted to storage on purpose). */
 let sttAdvanceExpanded = false;
+let messageDisplayExpanded = false;
 
 /** Tool result TTL panel — same session-memory collapse semantics as STT
  *  advance (#341): collapsed by default, expanded state survives re-renders
@@ -876,6 +885,13 @@ export function renderSettings() {
     <section class="sp-panel-group" data-panel-group="general"><h2>${t('settings.general')}</h2>
     ${setCard({ body: `
       ${setGroup(setRow({ title: t('settings.language'), control: `<select class="cfg-select set-field" id="cfg-language" style="width:auto">${langOpts}</select>` }))}
+      ${setGroup(`${setNavRow({ icon: statusIcon('message-square', 16), title: t('settings.messageDisplay'), id: 'message-display-entry', expand: true, expanded: messageDisplayExpanded, controls: 'message-display-body' })}
+        <div class="set-collapse-body" id="message-display-body" ${messageDisplayExpanded ? '' : 'hidden'}>
+          ${setRow({ title: t('settings.mainBlueMessages'), control: toggleHTML({ on: localStorage.getItem(key('mainBlueMessages')) !== '0', id: 'toggle-main-blue-messages', label: t('settings.mainBlueMessages') }) })}
+          <div class="set-row-hint" id="main-blue-hint">${t('settings.mainBlueMessagesHint')}</div>
+          ${setRow({ title: t('settings.mainNonReport'), control: toggleHTML({ on: localStorage.getItem(key('mainNonReport')) !== '0', id: 'toggle-main-non-report', label: t('settings.mainNonReport') }) })}
+          <div class="set-row-hint" id="main-non-report-hint">${t('settings.mainNonReportHint')}</div>
+        </div>`)}
       ${ORB_SETTINGS_VISIBLE ? renderAppearanceSection() : ''}
       ${setGroup(
         setRow({
@@ -1193,6 +1209,23 @@ function bindSettingsEvents(content, cfg) {
   // 作者重裁候选 B ①）：档位写入的唯一 UI 入口 = 顶栏盾牌（main.js
   // `initSafetyToggle` → WS `setSafetyMode` → 后端 `persistGlobalSafetyMode` 落盘
   // `nebflow.json` 的 `safety.defaultMode`），此处不再有第二个写入口。
+
+  document.getElementById('message-display-entry')?.addEventListener('click', () => {
+    messageDisplayExpanded = !messageDisplayExpanded;
+    const body = document.getElementById('message-display-body');
+    const toggle = document.getElementById('message-display-entry');
+    if (body) body.hidden = !messageDisplayExpanded;
+    if (toggle) toggle.setAttribute('aria-expanded', String(messageDisplayExpanded));
+  });
+
+  for (const [id, storage] of [['toggle-main-blue-messages', 'mainBlueMessages'], ['toggle-main-non-report', 'mainNonReport']]) {
+    document.getElementById(id)?.addEventListener('click', function() {
+      const enabled = !this.classList.contains('on');
+      setToggleState(this, enabled);
+      try { localStorage.setItem(key(storage), enabled ? '1' : '0'); } catch { /* unavailable */ }
+      applyMainDisplayPreferences();
+    });
+  }
 
   // LLM Log toggle — shared nb-toggle component; setToggleState keeps the
   // class and aria-checked in lockstep.

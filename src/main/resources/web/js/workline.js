@@ -257,7 +257,15 @@ function ensureRow(view) {
   slot.className = 'nf-wl-slot';
   row.appendChild(slot);
   const anchor = turnAnchor(chat);
-  if (anchor && anchor.parentNode === chat) anchor.after(row);
+  if (view.id === 'primary') {
+    chat.appendChild(row);
+    wl.tailObserver?.disconnect();
+    wl.tailObserver = new MutationObserver(() => {
+      if (row.parentNode === chat && chat.lastElementChild !== row) chat.appendChild(row);
+    });
+    wl.tailObserver.observe(chat, { childList: true });
+  }
+  else if (anchor && anchor.parentNode === chat) anchor.after(row);
   else chat.appendChild(row);
   chat.dispatchEvent(new CustomEvent(EVENTS.NF_WORKLINE_CREATED, { bubbles: true, detail: { row } }));
   // The line is one row tall; keep the viewport pinned when it was pinned (the
@@ -694,6 +702,8 @@ export function removeWorkline(view) {
   const wl = state(view);
   if (!wl) return;
   stopDotTimer(wl);
+  wl.tailObserver?.disconnect();
+  wl.tailObserver = null;
   if (wl.row && wl.row.isConnected) wl.row.remove();
   wl.row = null;
   wl.slot = null;
