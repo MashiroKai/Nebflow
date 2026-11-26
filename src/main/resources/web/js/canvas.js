@@ -508,17 +508,23 @@ function attachReadingPosition(entry) {
     requestAnimationFrame(restore);
   }
   let timer;
+  let pendingTop = null;
+  const flush = () => {
+    clearTimeout(timer);
+    if (pendingTop === null) return;
+    try {
+      const record = JSON.stringify({ top: pendingTop });
+      localStorage.setItem(storageKey, record);
+      if (pathKey) localStorage.setItem(pathKey, record);
+    } catch { /* unavailable storage */ }
+    pendingTop = null;
+  };
+  entry._flushReadingPosition = flush;
   scroller.addEventListener('scroll', () => {
     if (!pane.classList.contains('active')) return;
     clearTimeout(timer);
-    const top = scroller.scrollTop;
-    timer = setTimeout(() => {
-      try {
-        const record = JSON.stringify({ top });
-        localStorage.setItem(storageKey, record);
-        if (pathKey) localStorage.setItem(pathKey, record);
-      } catch { /* unavailable storage */ }
-    }, 250);
+    pendingTop = scroller.scrollTop;
+    timer = setTimeout(flush, 250);
   }, { passive: true });
 }
 // Legacy PUTs have no operation id: tie an acknowledgement to the exact local
@@ -1469,6 +1475,7 @@ function teardownTab(id, opts = {}) {
   const entry = tabs.get(id);
   if (!entry) return null;
   clearTimeout(entry._autoRefreshTimer);  // 迟滞引擎布防中的定时器随页签退场
+  entry._flushReadingPosition?.();
   disposeTabEditor(entry);
   document.dispatchEvent(new CustomEvent('canvas-tab-closed', { detail: { id } }));
   entry.paneEl.remove();

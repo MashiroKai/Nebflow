@@ -202,6 +202,23 @@ test('closing and reopening the same file restores its reading position', async 
   await ctx.close();
 });
 
+test('closing immediately flushes the reading position by file path', async ({ browser }) => {
+  const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER)], activeTabId: KEEPER_ID };
+  const { ctx, page } = await bootPage(browser, { lsSeed: archive, serverArchive: archive, files: { [KEEPER]: { content: MD(400) } } });
+  const scroll = page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`);
+  await expect(scroll).toBeVisible();
+  await expect.poll(() => scroll.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(600);
+  await page.evaluate(async ({ id }) => {
+    const el = document.querySelector(`[data-tab-id="${id}"] .canvas-md-scroll`);
+    el.dispatchEvent(new WheelEvent('wheel'));
+    el.scrollTop = 600;
+    el.dispatchEvent(new Event('scroll'));
+    (await import('/js/canvas.js')).closeTab(id);
+  }, { id: KEEPER_ID });
+  expect(await page.evaluate(path => JSON.parse(localStorage.getItem(`canvas_scroll_path:${location.origin}:${path}`) || 'null')?.top, KEEPER)).toBe(600);
+  await ctx.close();
+});
+
 test('local async file restore selects archived active tab, not last response', async ({ browser }) => {
   const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)], activeTabId: KEEPER_ID };
   const { ctx, page } = await bootPage(browser, { lsSeed: archive, serverArchive: null, files: { [KEEPER]: { content: MD(5) }, [CLOSED]: { content: MD(5) } } });
