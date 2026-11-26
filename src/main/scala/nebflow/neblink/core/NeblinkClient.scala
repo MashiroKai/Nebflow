@@ -1328,6 +1328,13 @@ class NeblinkClient(
   def proveSessionExchange(deviceId: String, deviceName: String, platform: String): IO[Boolean] =
     doLoginUnparked(deviceId, deviceName, platform, Nil, allowRelogin = false).map(_.isRight)
 
+  /**
+   * 本客户端此刻手上的设备凭据（只读读数；2026-11-26 批 ③ 的吊销判据需要它判断
+   * 「有没有可证明的凭据」—— `None` = legacy 共享秘密腿 / 已登出 ⇒ 无可证明者）。
+   * 与 [[proveSessionExchange]] 同源：后者用的正是这个值。
+   */
+  def deviceTokenInHand: Option[String] = activeDeviceToken
+
   private def selfHeal[A](err: String, f: String => IO[Either[String, A]]): IO[Either[String, A]] =
     ensureFreshSession("api-auth-reject").flatMap {
       case true => replayAfterHeal(f, err)

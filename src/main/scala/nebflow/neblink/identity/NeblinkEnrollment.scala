@@ -301,7 +301,7 @@ object NeblinkEnrollment:
           // 客户端同款）。本客户端后续的每次会话铸造（心跳恢复 / API 自愈的
           // `/api/device/session` 成功）都无条件发 ensure 信号——隧道 stop() 之后
           // 不再依赖「恰好又走了一次完整 enroll」才复活。
-          onSessionMinted = Some(ms.ensureRelayTunnel)
+          onSessionMinted = Some(ms.ensureRelayTunnel *> IO(ms.noteLocalSessionMinted()))
         )
         d -> fresh
       })

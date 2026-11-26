@@ -252,10 +252,15 @@ final class NeblinkRelayTunnel(
    * 提示文案由客户端本地下定。
    */
   private[neblink] def noteServerDisconnect(): IO[Unit] =
-    IO(neblinkService.markKickParked()) *> logger.warn(
+    // 2026-11-26 批 ③：停摆语义原样保留在 `NeblinkService.reportServerDisconnect` 里
+    // （停摆位写侧仍只有这一条），并**追加**吊销自清判定（凭据证明性交换被拒 ⇒
+    // 自清本地凭据，禁 refresh token 复活）。本类只做帧 → 服务的传递；被动提示的
+    // 文案仍发在**relay 通道**（既有 r2 spec 按 `nebflow.neblink.relay` 日志捕获它，
+    // 不许搬走）。
+    logger.warn(
       "Relay tunnel: server sent Disconnect — this device was signed in elsewhere; " +
         "auto-reconnect/re-register is parked until an explicit user login"
-    )
+    ) *> neblinkService.reportServerDisconnect()
 
   /** 用户显式再登录（唯一合法解除停摆的动作）。幂等；带上一行可见日志。 */
   private[neblink] def resumeAfterUserLogin(): IO[Unit] =
