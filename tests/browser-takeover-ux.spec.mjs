@@ -34,6 +34,9 @@ try {
     const card = page.locator('.takeover-card');
     assert.equal(await card.count(), 1, `${label}: live card`);
     if (process.env.BU_NEGATIVE !== 'elements') assert.equal(await card.locator('.fc-name').count(), 1, 'Pop card structure');
+    assert(await card.locator('.fc-icon [data-lucide="globe"], .fc-icon svg.lucide-globe').count(), 'browser icon');
+    const icons = await page.evaluate(async () => { const {buildFileCard} = await import('/src/main/resources/web/js/popArtifacts.js'); return [document.querySelector('.takeover-card .fwd-btn').innerHTML, buildFileCard({name:'test.html',ext:'html'}).querySelector('.fwd-btn').innerHTML]; });
+    assert.equal(icons[0], icons[1], 'same Pop forward button');
     const shots = process.env.BU_SHOTS;
     if (shots) await page.screenshot({ path: `${shots}/${label}-card.png` });
     await card.click();
@@ -99,6 +102,7 @@ try {
     }
     await page.locator('.takeover-zoom-in').click();
     if (label === 'mobile') {
+      await page.locator('.takeover-menu summary').click();
       await page.getByRole('button', {name:'平移画面'}).click();
       const rect = await img.boundingBox();
       const cdp = await page.context().newCDPSession(page);
@@ -114,6 +118,7 @@ try {
       assert(Math.abs(pressed.x - ((180 - moved.x) * 800 / moved.width)) < 2, 'pan and zoom coordinate mapping');
     }
     if (shots) await page.screenshot({ path: `${shots}/${label}-zoom.png` });
+    if (label !== 'mobile') await page.locator('.takeover-menu summary').click();
     await page.locator('.takeover-keyboard').click();
     await page.locator('#takeover-fixture textarea').fill('测试');
     await page.locator('#takeover-fixture textarea').press('Enter');

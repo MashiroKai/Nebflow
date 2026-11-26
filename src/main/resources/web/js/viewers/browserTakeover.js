@@ -2,6 +2,7 @@
 import { onMessage, sendWsIfOpen } from '../ws.js';
 import { EVENTS } from '../events.js';
 import { bindImeGuard, isImeComposing } from '../imeGuard.js';
+import { createIconsIn } from '../utils.js';
 import { buildFileCard } from '../popArtifacts.js';
 import { t } from '../i18n.js';
 import { addElementRefToggle } from './shared.js';
@@ -22,14 +23,14 @@ export function renderTakeoverCards(root) {
       fragment.append(document.createTextNode(text.slice(last, match.index)));
       const matchId = match[1];
       const open = () => requestBrowserTakeover(matchId);
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'fwd-btn';
-      button.setAttribute('aria-label', '打开浏览器接管');
-      button.textContent = '→';
-      button.addEventListener('click', event => { event.stopPropagation(); open(); });
-      const card = buildFileCard({ name: '浏览器接管', ext: 'html' }, { subNote: '打开浏览器接管', onOpen: open, trailing: button });
+      const card = buildFileCard({ name: '浏览器接管', ext: 'html' }, { subNote: '打开浏览器接管', onOpen: open });
       card.classList.add('takeover-card');
+      const icon = card.querySelector('.fc-icon');
+      icon.textContent = '';
+      const globe = document.createElement('i');
+      globe.dataset.lucide = 'globe';
+      icon.append(globe);
+      createIconsIn(icon);
       fragment.append(card);
       last = pattern.lastIndex;
     }
@@ -103,8 +104,18 @@ export function mountBrowserTakeover(pane, ticket, correlationId) {
   textInput.hidden = true;
   for (const button of [select, keyboard, zoomIn, zoomOut, pan, finish]) button.type = 'button';
   finish.className = 'takeover-finish';
-  controls.append(status, select, zoomOut, zoomIn, pan, keyboard, finish);
-  pane.replaceChildren(controls, viewportBox, textInput);
+  const title = document.createElement('h1');
+  title.className = 'takeover-title';
+  title.textContent = '浏览器接管';
+  const menu = document.createElement('details');
+  menu.className = 'takeover-menu';
+  const summary = document.createElement('summary');
+  summary.textContent = '⋯';
+  summary.setAttribute('aria-label', '更多操作');
+  menu.append(summary, status, pan, keyboard);
+  controls.append(zoomOut, zoomIn, menu);
+  pane.replaceChildren(title, select, finish, controls, viewportBox, textInput);
+  select.style.display = '';
   let zoom = 1;
   const updateZoom = () => {
     image.style.maxWidth = zoom === 1 ? '100%' : 'none';
