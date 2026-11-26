@@ -190,7 +190,7 @@ def main():
     try:
         with open(BANNER_RESOURCE, "r", encoding="ascii") as f:
             runtime = parse_runtime(f.read())
-        expected_keys = set(PAYLOAD_KEYS) | {"columns", "rows"}
+        expected_keys = set(PAYLOAD_KEYS) | {"columns", "rows", "accent"}
         if set(runtime) != expected_keys:
             failures.append("[runtime] unexpected or missing property keys")
         if (runtime.get("columns"), runtime.get("rows")) != ("72", "9"):
