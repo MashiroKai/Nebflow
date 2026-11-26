@@ -3,17 +3,24 @@ import { activeView } from '../chatView.js';
 import { t } from '../i18n.js';
 
 // --- History pagination indicators ---
+function ensureHistoryLoader(chat) {
+  let loader = chat.querySelector(':scope > .history-loader');
+  if (!loader) {
+    loader = document.createElement('div');
+    loader.className = 'history-loader';
+    loader.innerHTML = '<div class="history-spinner"></div><span>' + t('chat.loading') + '</span>';
+    loader.style.visibility = 'hidden';
+    chat.prepend(loader);
+  }
+  return loader;
+}
+
 export function showHistoryLoader() {
-  let loader = activeView.dom.chat.querySelector('.history-loader');
-  if (loader) return;
-  loader = document.createElement('div');
-  loader.className = 'history-loader';
-  loader.innerHTML = '<div class="history-spinner"></div><span>' + t('chat.loading') + '</span>';
-  activeView.dom.chat.prepend(loader);
+  ensureHistoryLoader(activeView.dom.chat).style.visibility = 'visible';
 }
 
 export function hideHistoryLoader() {
-  document.querySelectorAll('.history-loader').forEach(el => el.remove());
+  document.querySelectorAll('.history-loader').forEach(el => { el.style.visibility = 'hidden'; });
 }
 
 export function showHistoryEnd() {
@@ -26,6 +33,7 @@ export function showHistoryEnd() {
 
 export function clearHistoryIndicators() {
   activeView.dom.chat.querySelectorAll('.history-loader, .history-end').forEach(el => el.remove());
+  ensureHistoryLoader(activeView.dom.chat);
 }
 
 // --- 初载骨架卡（audit ②27，2026-10-25）→ 已整件退役（作者令 2026-11-05 12:28）---
