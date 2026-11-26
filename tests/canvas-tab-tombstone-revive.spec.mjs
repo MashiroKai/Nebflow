@@ -124,7 +124,7 @@ async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, ls
       if (m.type === 'getHistory') ws.send(JSON.stringify({ type: 'historyPage', sessionId: m.sessionId, messages: [], hasMore: false, offset: 0 }));
       if (m.type === 'listDir') ws.send(JSON.stringify({ type: 'dirListing', path: m.path, entries: [{ name: '/tmp/tomb/已关闭报告.md', type: 'file' }] }));
       if ((m.type === 'pop.readFile' || m.type === 'readFile') && files[m.path] !== undefined) {
-        const f = files[m.path];
+        const f = files[m.path][m.type] || files[m.path];
         const respond = () => ws.send(JSON.stringify({
           type: 'fileContent', path: m.path, absPath: m.path, ...(m.requestId ? { requestId: m.requestId } : {}),
           ...(f.error ? { error: f.error } : {}),
@@ -243,7 +243,7 @@ test('file read flights merge, detach and route out-of-order identities', async 
 
 test('closed lazy shell and explorer reopen use distinct flights', async ({ browser }) => {
   const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)], activeTabId: KEEPER_ID };
-  const { ctx, page, wsFrames, releases } = await bootPage(browser, { lsSeed: archive, serverArchive: archive, controlledPath: CLOSED, files: { [KEEPER]: { content: MD(100) }, [CLOSED]: { content: MD(400) } } });
+  const { ctx, page, wsFrames, releases } = await bootPage(browser, { lsSeed: archive, serverArchive: archive, controlledPath: CLOSED, files: { [KEEPER]: { content: MD(100) }, [CLOSED]: { 'pop.readFile': { content: '# OLD POP\n\n' + MD(400) }, readFile: { content: '# NEW EXPLORER\n\n' + MD(400) } } } });
   await expect(page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`)).toBeVisible();
   await page.evaluate(async id => (await import('/js/canvas.js')).setActiveTab(id), CLOSED_ID);
   await expect.poll(() => releases.length).toBe(1);
@@ -264,6 +264,8 @@ test('closed lazy shell and explorer reopen use distinct flights', async ({ brow
   releases[1]();
   const scroll = page.locator(`${paneSel(CLOSED_ID)} .canvas-md-scroll`);
   await expect(scroll).toBeVisible();
+  await expect(scroll).toContainText('NEW EXPLORER');
+  await expect(scroll).not.toContainText('OLD POP');
   await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(500);
   await expect(page.locator(paneSel(CLOSED_ID))).toHaveCount(1);
   await ctx.close();
