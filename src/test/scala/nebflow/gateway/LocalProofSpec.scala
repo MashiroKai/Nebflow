@@ -149,10 +149,26 @@ class LocalProofSpec extends FunSuite:
     val token = rsaToken(pair, "k1", claims("logto|user-A", exp = NowSec - 1))
     assertEquals(verify(token, jwks), None)
 
-  test("a token whose iss is not our issuer ⇒ None (no cross-issuer trust)"):
+  // 🔴 真机实测定下的判据（2026-11-26，生产租户）：令牌 iss 与本机配置的 endpoint
+  // 主机名不同（auth.mystand.space vs auth.nebflow.space）**不是**拒绝理由 ——
+  // 信任锚是钉住的 JWKS 公钥，别的租户签不过我们的公钥。
+  test("real deployment shape: iss host ≠ configured endpoint host, signed by OUR key ⇒ accepted"):
     val pair = rsaPair()
     val jwks = rsaJwks("k1", pair.getPublic.asInstanceOf[java.security.interfaces.RSAPublicKey])
-    val token = rsaToken(pair, "k1", claims("logto|user-A", iss = "https://evil.example/oidc"))
+    val token = rsaToken(pair, "k1", claims("logto|user-A", iss = "https://auth.mystand.space/oidc"))
+    assertEquals(verify(token, jwks, issuer = Some("https://auth.nebflow.space/oidc")), Some("logto|user-A"))
+
+  test("a foreign tenant's token is still refused — its key is not in our pinned JWKS"):
+    val ours = rsaPair()
+    val theirs = rsaPair()
+    val jwks = rsaJwks("k1", ours.getPublic.asInstanceOf[java.security.interfaces.RSAPublicKey])
+    val token = rsaToken(theirs, "k1", claims("logto|user-A", iss = "https://evil.example/oidc"))
+    assertEquals(verify(token, jwks), None)
+
+  test("a token whose iss is not an http(s) URL ⇒ None (shape guard, fail-closed)"):
+    val pair = rsaPair()
+    val jwks = rsaJwks("k1", pair.getPublic.asInstanceOf[java.security.interfaces.RSAPublicKey])
+    val token = rsaToken(pair, "k1", claims("logto|user-A", iss = "not-a-url"))
     assertEquals(verify(token, jwks), None)
 
   test("a token with no sub ⇒ None (nothing to compare)"):

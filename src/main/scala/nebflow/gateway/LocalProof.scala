@@ -25,9 +25,17 @@ import java.util.concurrent.atomic.AtomicReference
  *    「信任这张令牌」——降级只发生在**无 proof**（请求方不发证明）那一支，由
  *    [[LocalLogoutRoutes]] 显式分流，不在本对象里偷偷放行。
  *
- * issuer 的单源 = 本机 `neblink/config.json` 的 `logto.endpoint` + `/oidc`（既有
- * 「一个 URL 决定两者」纪律，见 [[PatAuth.defaultIssuer]]；JWKS 位置 =
- * `<issuer>/jwks`）。因此**不**读 `pat.json`：证明面与本机是否配置了 PAT 无关。
+ * JWKS 位置的单源 = 本机 `neblink/config.json` 的 `logto.endpoint` + `/oidc` + `/jwks`
+ * （既有「一个 URL 决定两者」纪律，见 [[PatAuth.defaultIssuer]]）。因此**不**读
+ * `pat.json`：证明面与本机是否配置了 PAT 无关。
+ *
+ * 🔴 真机实测（2026-11-26，生产租户）：令牌里的 `iss` 是 `https://auth.mystand.space/oidc`，
+ * 而本机 `logto.endpoint` 是 `https://auth.nebflow.space` —— 同一租户的两个主机名，
+ * **`iss` 与本机推导出的 issuer 逐字不等**。若按「iss 必须等于本机推导值」判定，
+ * 官网送来的真实令牌会被一律 401（本对象第一版正是如此，被这次真机往返打红）。
+ * 因此判定改为**以钉住的 JWKS 为信任锚**：公钥取自本机配置的那个 endpoint，令牌的
+ * `iss` 只做「非空 http(s) URL」的形态校验并参与时间窗判定，不再要求与本机派生值逐字
+ * 相等——别的租户的令牌签不过我们这套公钥，安全属性不变（验签不可伪造）。
  */
 private[gateway] object LocalProof:
 
@@ -68,26 +76,40 @@ private[gateway] object LocalProof:
           case None =>
             logger.warn("local logout proof present but the Logto issuer is unknown — fail-closed (no local change)")
             None
-          case Some(iss) =>
-            val subject = verifierFor(iss, fetch, nowSec).verifiedSubject(t)
-            if subject.isEmpty then logger.info("local logout proof failed offline verification — fail-closed")
-            subject
+          case Some(jwksBase) =>
+            // 令牌自称的 iss（未验签，仅用于时间窗/形态；信任锚是下面钉住的 JWKS 公钥）
+            val claimed = nebflow.neblink.logto.LogtoAuthCode
+              .decodeIdTokenClaims(t, Seq("iss"))
+              .get("iss")
+              .map(trimSlash)
+              .filter(v => v.startsWith("https://") || v.startsWith("http://"))
+            claimed match
+              case None =>
+                logger.info("local logout proof carries no usable iss — fail-closed")
+                None
+              case Some(iss) =>
+                val subject = verifierFor(jwksBase, iss, fetch, nowSec).verifiedSubject(t)
+                if subject.isEmpty then logger.info("local logout proof failed offline verification — fail-closed")
+                subject
 
   private def trimSlash(s: String): String = s.trim.replaceAll("/+$", "")
 
   /** 验签器缓存：同 issuer + 同取数面复用（JWKS 公钥缓存/有界刷新才有意义）。 */
-  private val holder = new AtomicReference[Option[(String, String => Either[String, String], PatAuth.Verifier)]](None)
+  private val holder =
+    new AtomicReference[Option[(String, String, String => Either[String, String], PatAuth.Verifier)]](None)
 
   private def verifierFor(
-    issuer: String,
+    jwksBase: String,
+    claimedIssuer: String,
     fetch: String => Either[String, String],
     nowSec: () => Long
   ): PatAuth.Verifier =
     def build(): PatAuth.Verifier =
       new PatAuth.Verifier(
         // audience/scope 在证明面上不参与判定（见 PatAuth.Verifier.verifiedSubject）；
-        // 空串是显式「不声明」，不是缺省值。
-        PatAuth.Config(issuer = issuer, jwksUrl = s"$issuer/jwks", audience = "", scope = ""),
+        // 空串是显式「不声明」，不是缺省值。issuer 用令牌自称值（见类头真机注），
+        // 信任锚是 jwksBase 指向的公钥集。
+        PatAuth.Config(issuer = claimedIssuer, jwksUrl = s"$jwksBase/jwks", audience = "", scope = ""),
         fetch,
         nowSec,
         PatAuth.noRevocation
@@ -95,11 +117,11 @@ private[gateway] object LocalProof:
     holder
       .updateAndGet {
         // 缓存键含**取数面**（引用比较）：生产入口是同一个单例 ⇒ 复用其 JWKS 缓存；
-        // 单测注入的替身各自成键，不串味。
-        case cur @ Some((iss, f, v)) if iss == issuer && (f eq fetch) => cur
-        case _ => Some((issuer, fetch, build()))
+        // 单测注入的替身各自成键，不串味。两个键（JWKS 基址 + 自称 iss）都要相等。
+        case cur @ Some((base, iss, f, v)) if base == jwksBase && iss == claimedIssuer && (f eq fetch) => cur
+        case _ => Some((jwksBase, claimedIssuer, fetch, build()))
       }
       .get
-      ._3
+      ._4
 
 end LocalProof
