@@ -325,8 +325,10 @@ for (const theme of THEMES) {
       }
       const file = `row-keys-${state}-${label}-${theme}.png`;
       // 取景这一行 = **同时有恢复与删除两枚**的行（作者要看的正是这两枚的形态）：
-      // 只有删除钮的行取出来会少一半信息。
-      const box = await clipShot(page, '.bg-task-row:has(.bg-row-btn[data-nf-ic="restore"]) .bg-row-actions', file);
+      // 只有删除钮的行取出来会少一半信息。锚点用 `data-bg-restore`（恢复动作的
+      // 行为锚，统一前后都在），不用 `data-nf-ic`——那是本批新加的键，
+      // 「统一前」的树（--before 腿）没有它，锚点会取空。
+      const box = await clipShot(page, '.bg-task-row:has(.bg-row-btn[data-bg-restore]) .bg-row-actions', file);
       const m = await measure(page, deleteSel);
       results.push({ surface: 'row-keys', state, width: label, theme, file, box, measure: m, hasRestore });
       ok(`${label}/${theme}/${state} 行右槽圆钮在场`, !!box && !!m, JSON.stringify(box));
