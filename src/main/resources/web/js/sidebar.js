@@ -3,6 +3,14 @@
 import state, { LS_SESSIONS_KEY, LS_DRAFTS_KEY } from './state.js';
 import { brand } from './brand.js';
 import { key } from './branding.js';
+
+function applyMainDisplayPreferences() {
+  try {
+    document.documentElement.classList.toggle('nf-hide-main-blue', localStorage.getItem(key('mainBlueMessages')) === '0');
+    document.documentElement.classList.toggle('nf-hide-main-non-report', localStorage.getItem(key('mainNonReport')) === '0');
+  } catch { /* Local storage may be unavailable. */ }
+}
+applyMainDisplayPreferences();
 import { sendWs, onMessage } from './ws.js';
 // Lazy wrapper - P2-4 cycle cut (sidebar <-> modal): modal.js statically
 // imports sidebar.js, so this module must not statically import modal.js.
@@ -878,6 +886,10 @@ export function renderSettings() {
       ${setGroup(setRow({ title: t('settings.language'), control: `<select class="cfg-select set-field" id="cfg-language" style="width:auto">${langOpts}</select>` }))}
       ${ORB_SETTINGS_VISIBLE ? renderAppearanceSection() : ''}
       ${setGroup(
+        setRow({ title: t('settings.mainBlueMessages'), control: toggleHTML({ on: localStorage.getItem(key('mainBlueMessages')) !== '0', id: 'toggle-main-blue-messages', label: t('settings.mainBlueMessages') }) })
+        + setRow({ title: t('settings.mainNonReport'), control: toggleHTML({ on: localStorage.getItem(key('mainNonReport')) !== '0', id: 'toggle-main-non-report', label: t('settings.mainNonReport') }) })
+      )}
+      ${setGroup(
         setRow({
           title: t('settings.thinkingMode'),
           control: `<select class="cfg-select set-field" id="cfg-thinking-effort" style="width:auto">
@@ -1193,6 +1205,15 @@ function bindSettingsEvents(content, cfg) {
   // 作者重裁候选 B ①）：档位写入的唯一 UI 入口 = 顶栏盾牌（main.js
   // `initSafetyToggle` → WS `setSafetyMode` → 后端 `persistGlobalSafetyMode` 落盘
   // `nebflow.json` 的 `safety.defaultMode`），此处不再有第二个写入口。
+
+  for (const [id, storage] of [['toggle-main-blue-messages', 'mainBlueMessages'], ['toggle-main-non-report', 'mainNonReport']]) {
+    document.getElementById(id)?.addEventListener('click', function() {
+      const enabled = !this.classList.contains('on');
+      setToggleState(this, enabled);
+      try { localStorage.setItem(key(storage), enabled ? '1' : '0'); } catch { /* unavailable */ }
+      applyMainDisplayPreferences();
+    });
+  }
 
   // LLM Log toggle — shared nb-toggle component; setToggleState keeps the
   // class and aria-checked in lockstep.

@@ -131,7 +131,9 @@ function toolLineResultText(label, summary) {
  *  order is now the structure, not a post-pass.) Funnelling through one helper
  *  still means no render path can grow a second append semantic. */
 function appendChatRow(chat, row) {
-  chat.append(row);
+  const line = chat.id === 'chat' ? chat.querySelector(':scope > .nf-workline') : null;
+  if (line) chat.insertBefore(row, line);
+  else chat.append(row);
 }
 
 // Permission-card escalation targets → shield label keys (permshield F1): the

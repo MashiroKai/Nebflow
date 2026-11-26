@@ -1131,6 +1131,8 @@ export default {
   // ("…the shield … reverts to this setting after a restart") is gone with the
   // control — no dangling pointer to a non-existent entry is left.
   'settings.language': 'Language',
+  'settings.mainBlueMessages': 'Blue messages',
+  'settings.mainNonReport': 'Non-report text',
   'settings.autostart': 'Launch at Login',
   'settings.autostartUnsupported': 'Autostart is not supported in this runtime mode',
   'settings.autostartOn': 'Autostart enabled — {brand} will launch at login',

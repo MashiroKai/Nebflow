@@ -257,7 +257,8 @@ function ensureRow(view) {
   slot.className = 'nf-wl-slot';
   row.appendChild(slot);
   const anchor = turnAnchor(chat);
-  if (anchor && anchor.parentNode === chat) anchor.after(row);
+  if (view.id === 'primary') chat.appendChild(row);
+  else if (anchor && anchor.parentNode === chat) anchor.after(row);
   else chat.appendChild(row);
   chat.dispatchEvent(new CustomEvent(EVENTS.NF_WORKLINE_CREATED, { bubbles: true, detail: { row } }));
   // The line is one row tall; keep the viewport pinned when it was pinned (the

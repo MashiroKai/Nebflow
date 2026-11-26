@@ -2,6 +2,27 @@
 import { test, expect } from '@playwright/test';
 import { createSession } from '../scripts/lib/visual-harness.mjs';
 
+test('workline stays at bottom and disappears on completion', async ({ browser }) => {
+  const session = await createSession(browser, { width: 1280, height: 800 });
+  try {
+    await session.boot({ messages: [{ type: 'user', text: 'question' }, { type: 'ai', text: 'existing response' }] });
+    await session.page.evaluate(async () => {
+      const { activeView } = await import('/js/chatView.js');
+      const { startWorklineDots } = await import('/js/workline.js');
+      startWorklineDots(activeView);
+    });
+    const line = session.page.locator('#chat .nf-workline');
+    await expect(line).toBeVisible();
+    expect(await line.evaluate(el => el === el.parentElement.lastElementChild)).toBe(true);
+    await session.page.evaluate(async () => {
+      const { activeView } = await import('/js/chatView.js');
+      const { collapseTurn } = await import('/js/turnGroup.js');
+      collapseTurn(activeView);
+    });
+    await expect(line).toHaveCount(0);
+  } finally { await session.close(); }
+});
+
 test('settings expose blue-message and non-report switches', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {

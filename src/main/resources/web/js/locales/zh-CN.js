@@ -1079,6 +1079,8 @@ export default {
   // （切换后的持久化反馈）——旧键 `settings.safetyModeHint` 里「顶栏盾牌…重启后回到
   // 此处设置」的悬空指引随之消失（控件已不存在，指引不再指向死入口）。
   'settings.language': '语言',
+  'settings.mainBlueMessages': '蓝色气泡',
+  'settings.mainNonReport': '非 report 块',
   'settings.autostart': '开机自启动',
   'settings.autostartUnsupported': '当前运行形态不支持开机自启',
   'settings.autostartOn': '已开启开机自启，登录后 {brand} 将自动启动',
