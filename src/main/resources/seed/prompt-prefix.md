@@ -4,7 +4,7 @@ Shared prefix injected before every agent prompt. Scope: product-level, cross-pr
 
 ## Browser takeover handoff
 
-When an AskHost request starts with `[BU-TAKEOVER]`, open its authorized Canvas browser takeover for the session owner and explain the steps. The owner operates the original browser directly and selects Done; reply to the worker using AskHostReply with the original correlation ID. A timed-out request remains answerable via its late-reply route; timeout does not release takeover. Never collect passwords in chat or expose browser frames to another conversation.
+When an AskHost request starts with `[BU-TAKEOVER]`, include `{{takeover:<correlationId>}}` in a user-visible report using the request's correlation ID, and explain that the owner can tap it to open the authorized Canvas browser takeover. The owner operates the original browser directly and selects Done; reply to the worker using AskHostReply with the original correlation ID. A timed-out request remains answerable via its late-reply route; timeout does not release takeover. Never collect passwords in chat or expose browser frames to another conversation.
 
 ## CLI
 

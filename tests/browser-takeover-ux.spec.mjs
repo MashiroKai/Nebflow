@@ -1,9 +1,81 @@
-import { readFileSync } from 'node:fs';
+import { chromium } from 'playwright';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { resolve, extname } from 'node:path';
 import assert from 'node:assert/strict';
-const viewer = readFileSync(new URL('../src/main/resources/web/js/viewers/browserTakeover.js', import.meta.url), 'utf8');
-const chat = readFileSync(new URL('../src/main/resources/web/js/chat.js', import.meta.url), 'utf8');
-assert.match(chat, /renderTakeoverCards/);
-assert.match(viewer, /insertText/);
-assert.match(viewer, /takeover-keyboard/);
-assert.match(viewer, /takeover-zoom-in/);
-console.log('browser takeover UX source checks passed');
+
+const root = resolve(import.meta.dirname, '..');
+const server = createServer(async (req, res) => {
+  try {
+    const name = resolve(root, '.' + new URL(req.url, 'http://local').pathname);
+    if (!name.startsWith(root + '/')) throw Error('path');
+    const type = { '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css' }[extname(name)] || 'application/octet-stream';
+    const data = await readFile(name);
+    res.writeHead(200, { 'Content-Type': type }); res.end(data);
+  } catch { res.writeHead(404); res.end(); }
+});
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+let browser;
+try {
+  browser = await chromium.launch({ headless: true });
+  for (const [label, viewport] of [['desktop', {width:1440,height:900}], ['mobile', {width:390,height:844}]]) {
+    const page = await browser.newPage({ viewport, hasTouch: label === 'mobile' });
+    await page.goto(`http://127.0.0.1:${server.address().port}/tests/fixtures/main-stream-render/harness.html`);
+    await page.waitForFunction(() => window.__ready);
+    await page.evaluate(async () => {
+      const web = '/src/main/resources/web/js';
+      const state = (await import(`${web}/state.js`)).default;
+      window.sent = [];
+      state.ws = { readyState: WebSocket.OPEN, send: s => window.sent.push(JSON.parse(s)) };
+      const chat = await import(`${web}/chat.js`);
+      chat.appendAiText('<report>请点击 {{takeover:abc-123}}</report>', {isRoot:true});
+      chat.finishAi();
+    });
+    const card = page.locator('.takeover-card');
+    assert.equal(await card.count(), 1, `${label}: live card`);
+    const shots = process.env.BU_SHOTS;
+    if (shots) await page.screenshot({ path: `${shots}/${label}-card.png` });
+    await card.click();
+    assert.deepEqual(await page.evaluate(() => window.sent[0]), {type:'browserTakeoverTicket',correlationId:'abc-123'});
+    console.log(`${label}: live card and ticket request PASS`);
+    await page.evaluate(async () => {
+      document.querySelector('#chat').replaceChildren();
+      const { restoreFromBackendHistory } = await import('/src/main/resources/web/js/persistence.js');
+      restoreFromBackendHistory([{type:'ai', isRoot:true, text:'<report>历史 {{takeover:history-456}}</report>'}], {scrollToBottom:false});
+    });
+    await page.waitForSelector('.takeover-card');
+    assert.equal(await page.locator('.takeover-card').count(), 1, `${label}: history card`);
+    console.log(`${label}: history card PASS`);
+    await page.evaluate(async () => {
+      window.viewerSent = [];
+      window.WebSocket = class {
+        static OPEN = 1;
+        readyState = 1;
+        constructor() { window.viewerSocket = this; queueMicrotask(() => this.onopen?.()); }
+        send(s) { window.viewerSent.push(JSON.parse(s)); }
+        close() {}
+      };
+      const pane = document.createElement('div');
+      pane.id = 'takeover-fixture';
+      pane.style.cssText = 'position:fixed;inset:0;background:white;z-index:9999;padding:20px';
+      document.body.append(pane);
+      const { mountBrowserTakeover } = await import('/src/main/resources/web/js/viewers/browserTakeover.js');
+      mountBrowserTakeover(pane, 'temporary-ticket', 'abc-123');
+      window.viewerSocket.onmessage({data:JSON.stringify({type:'frame',frame:{metadata:{deviceWidth:800,deviceHeight:600},data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+tmfoAAAAASUVORK5CYII='}})});
+      const img = pane.querySelector('img');
+      img.style.width = 'min(100%, 800px)'; img.style.height = '400px';
+    });
+    assert.equal((await page.evaluate(() => window.viewerSent[0])).type, 'start');
+    if (shots) await page.screenshot({ path: `${shots}/${label}-viewer.png` });
+    await page.locator('.takeover-zoom-in').click();
+    if (shots) await page.screenshot({ path: `${shots}/${label}-zoom.png` });
+    await page.locator('.takeover-keyboard').click();
+    await page.locator('#takeover-fixture textarea').fill('测试');
+    await page.locator('#takeover-fixture textarea').press('Enter');
+    assert(await page.evaluate(() => window.viewerSent.some(x => x.event?.type === 'insertText' && x.event.text === '测试')));
+    assert(await page.evaluate(() => window.viewerSent.some(x => x.event?.type === 'keyDown' && x.event.key === 'Enter')));
+    if (shots) await page.screenshot({ path: `${shots}/${label}-input.png` });
+    console.log(`${label}: viewer input and zoom controls PASS`);
+    await page.close();
+  }
+} finally { await browser?.close(); await new Promise(r => server.close(r)); }
