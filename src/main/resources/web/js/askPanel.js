@@ -28,6 +28,15 @@
 import { createAskDialog } from './askDialog.js';
 import { cleanupCardIframes } from './cardRegistry.js';
 
+let closeActiveAsk = null;
+export function claimAskShell(close) {
+  if (closeActiveAsk && closeActiveAsk !== close) closeActiveAsk();
+  closeActiveAsk = close;
+}
+export function releaseAskShell(close) {
+  if (closeActiveAsk === close) closeActiveAsk = null;
+}
+
 /**
  * @typedef {Object} AskPanelOptions
  * @property {HTMLElement} [host] 挂载宿主（缺省 = 调用方自行挂载 root）

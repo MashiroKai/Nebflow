@@ -382,6 +382,15 @@ function domainSpec(id) {
   return DOMAIN_SPECS[id] || null;
 }
 
+/** Shared segmented-control DOM; callers own semantics and state. */
+export function createSegmentedRow() {
+  return h('div', { class: 'nf-ptabs' });
+}
+
+export function createSegmentedButton() {
+  return h('button', { type: 'button', class: 'nf-ptab' });
+}
+
 /** 整面板 HTML（类型标签 + 类型级附加行 + 统一列表 + 新增钮）。 */
 export function providerPanelDOM() {
   const ids = domainIds();

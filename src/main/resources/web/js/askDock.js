@@ -116,7 +116,8 @@ import { define } from './component.js';
 // 实例（同一实现、两份座位/绑定），本文件只留画布侧脚手架（入口钮/记事本/可见性闸/
 // 座位/会话账与落盘/拖拽改尺寸/画布专属帧）。
 import { svgNode } from './askDialog.js';
-import { createAskPanel } from './askPanel.js';
+import { createAskPanel, claimAskShell, releaseAskShell } from './askPanel.js';
+import { createAskFab } from './askFab.js';
 // canvas-inline-diff-review（2026-11-16）：diff 审阅退出会话问答路径（提案 diff
 // 卡整体退役），ask_edit/ask_write 的直接落盘审阅态由 askEditReview 模块在 canvas
 // 审阅页签呈现——本模块只把 askEdit* 帧路由过去，不再自持任何审阅态。
@@ -204,10 +205,6 @@ const ASK_SEP = '\u00A0·';
 const STROKE = { fill: 'none', stroke: 'currentColor', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
 
 const ICONS = {
-  chat: () => svgNode('svg', { class: 'ask-fab-ic-chat', viewBox: '0 0 24 24', 'stroke-width': '2', ...STROKE },
-    [svgNode('path', { d: 'M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z' })]),
-  close: () => svgNode('svg', { class: 'ask-fab-ic-close', viewBox: '0 0 24 24', 'stroke-width': '2.2', ...STROKE },
-    [svgNode('path', { d: 'm18 15-6-6-6 6' })]),
   // 记事本批：便签/记事本语义（与 chat/close 同一线性图标族、同一 24 视框与
   // stroke-width 2 —— 18px 下读得出「一页带横线的纸」，不引入第二套图标语言）。
   note: () => svgNode('svg', { class: 'note-fab-ic', viewBox: '0 0 24 24', 'stroke-width': '2', ...STROKE },
@@ -421,16 +418,7 @@ function mountHost() {
 
 /** 入口钮（.ask-fab）：chat/close 两枚图标 + 未读绿点。 */
 function buildFab() {
-  return h('button', {
-    type: 'button',
-    class: 'canvas-button ask-fab',
-    title: tt('问这份文件（ask mode）', 'Ask this file (ask mode)'),
-    'aria-label': tt('问这份文件', 'Ask this file'),
-  }, [
-    ICONS.chat(),
-    ICONS.close(),
-    h('span', { class: 'ask-sess-dot', 'aria-hidden': 'true' }),
-  ]);
+  return createAskFab({ className: 'ask-fab', title: tt('问这份文件（ask mode）', 'Ask this file (ask mode)'), label: tt('问这份文件', 'Ask this file') });
 }
 
 /**
@@ -1422,6 +1410,7 @@ function syncSeat() {
 // ── 开合（作者令⑧：transform-origin 锚定按钮圆心，开合同一曲线）───────────
 
 function isOpen() { return !!askFace && askFace.isOpen(); }
+const closeFromOtherAsk = () => root?.close();
 
 // ── FAB 通知点（作者令 2026-10-29「三修②」：绿点=未读通知，无未读不显示）──
 // 旧口径「has-sess = 会话有过消息 → 紫点常显」退役。未读判定单点：AI/注入帧
@@ -1447,6 +1436,7 @@ async function open() {
   if (!s) return;
   s.unread = false; // 打开即读：通知点熄灭（ask 三修 2026-10-29 未读语义）
   restoreSize(el.askSurface); // 持久化缺陷批：尺寸偏好与记事本同一条恢复腿
+  claimAskShell(closeFromOtherAsk);
   askFace.open();
   el.fab.classList.add('open');
   el.fab.classList.remove('pulse');
@@ -1463,6 +1453,7 @@ async function open() {
 /** 组件方法 close()：收起对话框（原型 close() 的对外契约，签名不变）。 */
 function close() {
   if (!el) return;
+  releaseAskShell(closeFromOtherAsk);
   askFace.close();
   el.fab.classList.remove('open');
   syncTurnStatus(); // 收起即隐状态行（isOpen() 参与判定，收起点零残留）

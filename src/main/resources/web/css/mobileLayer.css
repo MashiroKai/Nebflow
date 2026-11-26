@@ -1198,9 +1198,19 @@ body.mobile-layer .mobile-page[data-page='settings'] .mobile-page-body {
   padding-top: 0;
   padding-bottom: 0;
 }
+body.mobile-layer .mobile-page[data-page='settings'] > .mobile-page-header {
+  position: relative;
+  flex: none;
+  height: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+  background: var(--color-bg, #f3f4f6);
+  pointer-events: auto;
+  /* 全面圆角（规范 §2.6）：本带是页体顶缘的底色带（bg 与页底同色），不自画一族圆角，
+     随页面壳 `.mobile-page` 的圆角档继承 —— 与壳合成一条圆边，不在壳内壁画假缝。 */
+  border-radius: inherit;
+}
 body.mobile-layer .mobile-page[data-page='settings'] #settings-content {
-  padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
-  scroll-padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+  padding-top: var(--ds-space-4);
+  scroll-padding-top: var(--ds-space-4);
 }
 
 /* ── 任务页面板（taskPanel.js 数据/卡渲染同源；浮层几何退役）────────── */
@@ -3011,6 +3021,11 @@ body.mobile-layer #mobile-pages .mobile-page-body > #settings-modal #settings-co
      （改前 max() 里那 80 是复制来的钮带值，比真需求多 8px）。 */
   padding-bottom: var(--mobile-scroll-end);
   scroll-padding-bottom: var(--mobile-scroll-end);
+}
+/* Expanded model settings must clear the dock even when it is not the last card. */
+body.mobile-layer #settings-content #model-chain-section {
+  scroll-margin-bottom: var(--mobile-scroll-end);
+  margin-bottom: var(--mobile-scroll-end);
 }
 /* 个人主页（me）：资料卡。 */
 body.mobile-layer .mf-me-card {

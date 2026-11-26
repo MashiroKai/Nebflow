@@ -35,6 +35,8 @@ import { rootNameParams } from './rootName.js';
 // 控件由两段式按钮改为**一个开关**——开关组件全站单源（toggle.js 的 .nb-toggle），
 // 这里消费 createToggle 的 DOM 形态（组件契约门禁 R5 禁裸 innerHTML，故不取字符串版）。
 import { mountModelRulesSection } from './sidebar/modelRulesPanel.js';
+import { createToggle } from './toggle.js';
+import { createSegmentedRow, createSegmentedButton } from './sidebar/providerPanel.js';
 
 // ── Shared helpers (model refs + chain display) ────────────
 
@@ -206,6 +208,7 @@ function readStoredMode() {
 }
 let panelMode = readStoredMode(); // derived view cache, never the authoritative mode
 let ruleMode = null;
+let viewedRuleMode = null;
 let modeBusy = false;
 let modeError = '';
 let ruleSummary = '';
@@ -801,25 +804,25 @@ function renderChainSectionDivergedNote(container) {
 function renderSessionModeControl(container) {
   let row = container.querySelector('#model-chain-modes');
   if (!row) {
-    row = document.createElement('div');
+    row = createSegmentedRow();
     row.id = 'model-chain-modes';
-    row.className = 'mp-trimode';
+    row.classList.add('mp-trimode');
     row.setAttribute('role', 'radiogroup');
     row.setAttribute('aria-label', t('modelRules.modeLabel'));
     for (const mode of ['follow', 'slots', 'rules']) {
-      const button = document.createElement('button');
-      button.type = 'button';
+      const button = createSegmentedButton();
       button.dataset.ruleMode = mode;
       button.setAttribute('role', 'radio');
       button.textContent = t('modelRules.mode.' + mode);
-      button.addEventListener('click', () => void setRuleMode(mode));
+      button.addEventListener('click', () => { viewedRuleMode = mode; renderChainSectionBody(container); });
       row.appendChild(button);
     }
     container.insertBefore(row, container.firstChild);
   }
   row.querySelectorAll('button').forEach(button => {
-    button.setAttribute('aria-checked', String(button.dataset.ruleMode === ruleMode));
-    button.disabled = modeBusy || ruleMode === null;
+    button.setAttribute('aria-checked', String(button.dataset.ruleMode === viewedRuleMode));
+    button.classList.toggle('mp-mode-active', button.dataset.ruleMode === ruleMode);
+    button.disabled = ruleMode === null;
   });
   let status = container.querySelector('#model-chain-mode-state');
   if (!status) {
@@ -829,7 +832,62 @@ function renderSessionModeControl(container) {
     status.setAttribute('role', 'status');
     container.insertBefore(status, row.nextSibling);
   }
-  status.textContent = modeError || (ruleMode ? t('modelRules.mode.' + ruleMode) : t('modelRules.loading'));
+  status.textContent = modeError || (viewedRuleMode ? t('modelRules.mode.' + viewedRuleMode) : t('modelRules.loading'));
+}
+
+/**
+ * 「使用此配置」= 本节**主操作**（作者令 2026-11-27：「使用此配置的按钮应该放在顶部」）。
+ * 位置单点 = 本节顶部操作条 `.mp-mode-top`（节内第一件，DOM 位置先于模式行 ⇒ Tab 序
+ * 也从这里起，键盘可达）；不再挂在底部页脚带里与次要工具并排。
+ * 控件本体仍是全站唯一开关组件（css/sidebar.css 的 `.nb-toggle`），本函数只负责落位 +
+ * 态投影；语义不变（开 = 当前浏览档即生效档）。
+ * 390 档不压标题：卡题行（`.set-card-title`）在卡外独立成行，本条只装标签 + 开关。
+ * @param {HTMLElement} container #model-chain-section-body
+ * @returns {HTMLElement}
+ */
+function renderModeTop(container) {
+  let top = /** @type {HTMLElement|null} */ (container.querySelector('#mp-mode-top'));
+  if (!top) {
+    top = document.createElement('div');
+    top.id = 'mp-mode-top';
+    top.className = 'mp-mode-top';
+    top.setAttribute('role', 'group');
+    top.setAttribute('aria-label', t('modelRules.useConfig'));
+    const label = document.createElement('span');
+    label.textContent = t('modelRules.useConfig');
+    label.className = 'mp-mode-top-label';
+    const toggle = createToggle({ label: t('modelRules.useConfig') });
+    toggle.addEventListener('click', () => { if (viewedRuleMode) void setRuleMode(viewedRuleMode); });
+    top.append(label, toggle);
+    container.insertBefore(top, container.firstChild);
+  }
+  const toggle = /** @type {HTMLButtonElement} */ (top.querySelector('.nb-toggle'));
+  const active = viewedRuleMode === ruleMode && ruleMode !== null;
+  toggle.classList.toggle('on', active);
+  toggle.setAttribute('aria-checked', String(active));
+  toggle.disabled = modeBusy || ruleMode === null;
+  return top;
+}
+
+/**
+ * 本节底部页脚带 = **次要工具**落位（左槽 = 源/视图开关，右槽 = Ask 入口）。
+ * 主操作「使用此配置」已上移顶部操作条（renderModeTop），本带不再承载主操作。
+ * @param {HTMLElement} container #model-chain-section-body
+ * @returns {HTMLElement}
+ */
+function renderModeFooter(container) {
+  let footer = /** @type {HTMLElement|null} */ (document.querySelector('#settings-content .mp-mode-footer'));
+  if (!footer) {
+    footer = document.createElement('div');
+    footer.className = 'mp-mode-footer';
+    const left = document.createElement('span');
+    left.className = 'mp-mode-footer-left';
+    const right = document.createElement('span');
+    right.className = 'mp-mode-footer-right';
+    footer.append(left, right);
+    (document.querySelector('#settings-content') || container).appendChild(footer);
+  }
+  return footer;
 }
 
 /**
@@ -868,7 +926,9 @@ function renderFollowSummary(container) {
  * @param {HTMLElement} container #model-chain-section-body
  */
 function orderSectionHead(container) {
-  const order = ['#model-chain-modes', '#model-chain-mode-state',
+  // 首项 = 顶部操作条（主操作「使用此配置」所在）——它必须留在节内第一件，
+  // 故列在顺序表最前；其余读数/配置面依次跟随。
+  const order = ['#mp-mode-top', '#model-chain-modes', '#model-chain-mode-state',
     '[data-role="Nebula"]', '#model-chain-config'];
   let anchor = container.firstElementChild;
   for (const sel of order) {
@@ -1006,9 +1066,10 @@ function syncRows(draft, parent, anchor) {
  *     关档收起并清空（不渲染，非置灰）。
  */
 function renderChainSectionBody(container) {
+  renderModeTop(container);
   renderSessionModeControl(container);
   let rules = container.querySelector('#model-rules-section-body');
-  if (ruleMode === 'rules') {
+  if (viewedRuleMode === 'rules') {
     if (!rules) {
       rules = document.createElement('div');
       rules.id = 'model-rules-section-body';
@@ -1016,7 +1077,7 @@ function renderChainSectionBody(container) {
       heading.textContent = t('settings.modelRulesTitle');
       const summary = document.createElement('div');
       summary.className = 'set-row-hint';
-      summary.textContent = ruleSummary;
+      summary.textContent = ruleSummary === t('modelRules.source') ? '' : ruleSummary;
       const host = document.createElement('div');
       host.addEventListener(EVENTS.MODEL_RULES_SAVED, async () => {
         try {
@@ -1025,20 +1086,22 @@ function renderChainSectionBody(container) {
           const data = await response.json();
           ruleSummary = data.error ? `${t('modelRules.loadError')}: ${data.error}` : (data.source ? t('modelRules.source') : t('modelRules.diagramEmpty'));
         } catch (error) { ruleSummary = `${t('modelRules.loadFailed')}: ${error.message}`; }
-        summary.textContent = ruleSummary;
+        summary.textContent = ruleSummary === t('modelRules.source') ? '' : ruleSummary;
       });
       rules.append(heading, summary, host);
       container.appendChild(rules);
-      rulesUnmount = mountModelRulesSection(host);
+      const footer = renderModeFooter(container);
+      rulesUnmount = mountModelRulesSection(host, footer);
     }
     container.querySelectorAll('[data-role="Nebula"], #model-chain-config, .mp-group-list').forEach(el => el.remove());
+    renderModeFooter(container);
     return;
   }
   if (rules) { rulesUnmount?.(); rulesUnmount = null; rules.remove(); }
   const list = ensureGroupList(container);
   const fold = ensureConfigFold(container, list);
   const inner = /** @type {HTMLElement} */ (fold.querySelector('.mp-config-inner'));
-  const open = panelMode !== 'unified';
+  const open = viewedRuleMode === 'slots';
   const main = document.createElement('div');
   renderSettingsRoleSelector(main, container, ['Nebula']);
   syncRows(main, container, fold);
@@ -1054,6 +1117,7 @@ function renderChainSectionBody(container) {
   orderSectionHead(container);
   // Image generation remains a separate provider selector, not a conversation role.
   renderSwitchGroups(list, { settings: true });
+  renderModeFooter(container);
 }
 
 /** 拉取 Nebula 最新读数 + 两面状态投影 → 重绘节内容（seq 守卫丢弃陈旧响应）。 */
@@ -1075,6 +1139,7 @@ async function refreshChainSection(container) {
 export function mountModelChainSection(container) {
   if (!container) return () => {};
   let alive = true;
+  viewedRuleMode = null;
   void loadRuleMode();
   void refreshChainSection(container);
   const off = onModelChainChange(() => {
@@ -1085,7 +1150,12 @@ export function mountModelChainSection(container) {
   const offMode = onModelModeChange(() => {
     if (alive && container.isConnected) renderChainSectionBody(container);
   });
-  return () => { alive = false; off(); offMode(); rulesUnmount?.(); rulesUnmount = null; };
+  return () => {
+    alive = false; off(); offMode(); rulesUnmount?.(); rulesUnmount = null;
+    // 顶部操作条（主操作）与底部页脚带（次要工具）都随本节卸载一起撤场。
+    document.querySelector('#settings-content .mp-mode-footer')?.remove();
+    document.querySelector('#settings-content #mp-mode-top')?.remove();
+  };
 }
 
 // ── 生图 切换分组（jev-imagegen-align-llm 批 2026-11-02，作者令第 4 条；
@@ -1473,6 +1543,7 @@ async function loadRuleMode() {
     const data = await response.json();
     if (!['follow', 'slots', 'rules'].includes(data.mode)) throw new Error('Invalid mode');
     ruleMode = data.mode;
+    if (viewedRuleMode === null) viewedRuleMode = ruleMode;
     ruleSummary = data.error ? `${t('modelRules.loadError')}: ${data.error}` : (data.source ? t('modelRules.source') : t('modelRules.diagramEmpty'));
     modeError = '';
     applyViewMode(ruleMode === 'follow' ? 'unified' : 'separate');

@@ -284,6 +284,18 @@ export async function createEditor(container, opts) {
     quickSuggestions: { other: true, comments: false, strings: false },
   });
 
+  const pane = container.closest('[data-rule-focus-start]');
+  if (pane instanceof HTMLElement) {
+    const start = Number(pane.dataset.ruleFocusStart);
+    const end = Number(pane.dataset.ruleFocusEnd);
+    if (start > 0 && end >= start) {
+      editor.createDecorationsCollection([{ range: new monaco.Range(start, 1, end, 1), options: { isWholeLine: true, className: 'mr-source-highlight' } }]);
+      editor.revealLineInCenter(start);
+      editor.setPosition({ lineNumber: start, column: 1 });
+    }
+    delete pane.dataset.ruleFocusStart;
+    delete pane.dataset.ruleFocusEnd;
+  }
   trackModelRef(model, editor);
 
   // ── Dirty tracking ──
