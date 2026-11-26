@@ -1,11 +1,6 @@
 {
   "version": 1,
   "change": "profile-page-cleanup",
-  "supersedes": {
-    "change": "profile-complete",
-    "requirements": ["PIC-REQ-003"],
-    "scenarios": ["PIC-SCN-003"]
-  },
   "mappings": [
     {
       "requirement": "PIC-REQ-003",
