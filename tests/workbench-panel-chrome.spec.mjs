@@ -97,6 +97,19 @@ for (const inset of [0, 47, 59]) {
       return { clearance: back.top >= safe && search.top >= back.bottom, chrome: !!right && title.left >= back.right && title.right <= right.left && textClear && Math.abs(center - expectedCenter) <= 0.5 };
     }, inset);
     for (const key of ['clearance', 'chrome']) { console.log(`${result[key] ? 'PASS' : 'FAIL'} favorites safe=${inset} ${key}`); if (!result[key]) failures++; }
+    const longTitleClear = await session.page.evaluate(() => {
+      const title = document.querySelector('#canvas-fav-page .cfp-title');
+      const slot = document.querySelector('#canvas-fav-page .cfp-actions');
+      title.textContent = '这是用于检验右侧按钮安全净空的较长标题';
+      const child = document.createElement('button');
+      child.style.cssText = 'display:block;width:100%;height:100%';
+      slot.appendChild(child);
+      const range = document.createRange(); range.selectNodeContents(title);
+      const b = child.getBoundingClientRect();
+      return [...range.getClientRects()].every((r) => !(r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top));
+    });
+    console.log(`${longTitleClear ? 'PASS' : 'FAIL'} favorites safe=${inset} long-title-action`);
+    if (!longTitleClear) failures++;
   } catch (error) { failures++; console.error(`FAIL favorites safe=${inset}: ${error.message}`); }
   finally { await session.close(); }
 }
