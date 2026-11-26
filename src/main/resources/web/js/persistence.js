@@ -18,6 +18,7 @@ import { activeView } from './chatView.js';
 import { startWorklineDots } from './workline.js';
 import { t } from './i18n.js';
 import { renderMarkdownWithMath, escapeHtml, appendTextWithMentions, appendUserTextWithFences, smartScroll, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, esc, localizeToolLabel, localizeToolSummary, renderHighlightedContent, isBgAgentId, shouldFollowBottom, deviceTagHtml, extractOutputInner } from './utils.js';
+import { setHtmlTree } from './dom.js';
 // output 块语法批（作者令 2026-10-31）：历史重放腿同 live 腿一个 output 面——
 // 平衡 <output> 对 ⇒ 正常态只渲染块内，角标展开回原文（turnGroup toggle）。
 import { applyOutputFace, hasOutputBlock, markZeroBlockFace, outputFirstPaintText } from './outputTag.js';
@@ -779,7 +780,7 @@ export function restoreFromStorage(opts = {}) {
             const filtered = document.createElement('div');
             filtered.className = 'bubble ai nf-main-filtered';
             if (inner === null) row.classList.add('nf-main-no-report');
-            else filtered.innerHTML = renderMarkdownWithMath(inner);
+            else setHtmlTree(filtered, renderMarkdownWithMath(inner));
             bubble.classList.add('nf-main-original');
             row.appendChild(filtered);
           }

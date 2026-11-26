@@ -24,6 +24,7 @@ import state from '../state.js';
 import { activeView } from '../chatView.js';
 import { t } from '../i18n.js';
 import { renderMarkdownWithMath, shouldFollowBottom, extractOutputInner } from '../utils.js';
+import { setHtmlTree } from '../dom.js';
 import { applyReplayFace } from '../outputTag.js';
 import { restoreFromBackendHistory, findLastRealMessage } from '../persistence.js';
 import {
@@ -259,7 +260,7 @@ export function replayHistoryPageInitialLoad(msg, view) {
           const filtered = document.createElement('div');
           filtered.className = 'bubble ai nf-main-filtered';
           if (inner === null) row.classList.add('nf-main-no-report');
-          else filtered.innerHTML = renderMarkdownWithMath(inner);
+          else setHtmlTree(filtered, renderMarkdownWithMath(inner));
           activeView.stream.currentAiBubble.classList.add('nf-main-original');
           row.appendChild(filtered);
         }
