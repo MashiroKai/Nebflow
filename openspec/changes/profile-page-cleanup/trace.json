@@ -20,19 +20,19 @@
       "tests": [
         {
           "path": "tests/profile-complete.spec.mjs",
-          "name": "GitHub 绑定读到时无缺口句；Google 绑定行存在且未知（手机 / 桌面）"
+          "name": "手机个人主页：真实读数、Google 行及无解释文字"
         },
         {
           "path": "tests/profile-multidevice.spec.mjs",
-          "name": "桌面资料面零官网外链指引；手机资料页单页无编辑入口"
+          "name": "profile is a single page — no edit action, no subpages"
         },
         {
           "path": "tests/profile-page-cleanup-shots.mjs",
-          "name": "清理后手机资料页：Google 绑定行存在且未知、无解释小字、GitHub 真实值"
+          "name": "Google 绑定行存在且未知"
         },
         {
           "path": "tests/profile-complete-shots.mjs",
-          "name": "after 断言：Google 行存在且未知；桌面 DOM 有该行；GitHub 读到时无缺口句"
+          "name": "after/桌面：Google 绑定行存在"
         }
       ]
     }
