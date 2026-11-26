@@ -3,6 +3,11 @@
 export default {
   // === index.html static text ===
   'html.lang': 'zh-CN',
+  'card.imageFailed': '图片未能加载',
+  'card.imageTicketFailed': '未能取得文件票据。',
+  'card.imageFetchFailed': '图片获取失败。',
+  'card.imageEmpty': '图片内容为空或无效。',
+  'card.imageRetry': '重试',
   'nav.newAgent': '新建智能体 — 添加一个新的对话智能体',
   'nav.settings': '设置 — 配置提供商、模型和偏好',
   'sidebar.sessions': '会话',
@@ -1079,6 +1084,11 @@ export default {
   // （切换后的持久化反馈）——旧键 `settings.safetyModeHint` 里「顶栏盾牌…重启后回到
   // 此处设置」的悬空指引随之消失（控件已不存在，指引不再指向死入口）。
   'settings.language': '语言',
+  'settings.messageDisplay': '消息展示',
+  'settings.mainBlueMessages': '事件注入消息',
+  'settings.mainBlueMessagesHint': '显示系统与外部事件注入的消息',
+  'settings.mainNonReport': '过程性文本',
+  'settings.mainNonReportHint': '显示回复中正式报告之外的过程说明与收尾结语',
   'settings.autostart': '开机自启动',
   'settings.autostartUnsupported': '当前运行形态不支持开机自启',
   'settings.autostartOn': '已开启开机自启，登录后 {brand} 将自动启动',
@@ -1522,6 +1532,8 @@ export default {
   'settings.identityCardLabel': '账号资料',
   'settings.identityChangeAvatar': '更换头像',
   'settings.identityNotSignedIn': '未登录',
+  'settings.identityBound': '已绑定',
+  'settings.identityNotBound': '未绑定',
   'settings.identityUnknown': '未知',
   'settings.avatarChangeUnavailable': '账号服务暂未提供头像上传接口，图片未上传。',
   'settings.profileSelf': '个人资料',
@@ -2294,11 +2306,12 @@ export default {
   'canvas.fav.invalid': '已失效',
   'canvas.fav.added': '已收藏',
   'canvas.fav.removed': '已取消收藏',
+  'canvas.fav.saveFailed': '取消收藏失败，请重试',
   'canvas.fav.open': '收藏',
   'canvas.favPage.open': '打开收藏页',
   'canvas.favPage.title': '收藏',
   'canvas.favPage.back': '返回',
-  'canvas.favPage.search': '搜索',
+  'canvas.favPage.search': '搜索收藏',
   'canvas.favPage.empty': '还没有收藏。在文档顶部点星标即可收藏。',
   'canvas.favPage.noMatch': '没有匹配的收藏',
   'canvas.favPage.tab.note': '笔记',
@@ -3651,13 +3664,10 @@ export default {
   'profile.deviceSignOutQueued': '已向该设备发出退出请求；对端上是否生效以该设备自身登录态为准。',
   'profile.deviceSignOutFailed': '退出请求未送达，该设备登录态未改变。',
   'profile.deviceSignOutRemoteUnsupported': '该设备的凭据在其本机保存，本机无法代为退出；请到那台设备上退出登录。',
-  'profile.editOnWebsite': '身份资料为只读读数；修改请前往官网账号页 {where}。',
   // profile-complete 批（作者令 2026-11-18「信息很多都没获取全…不许留未知而不解释」）：
   // 绑定读数的缺口说明，逐字段出句（zh/en 同键对称）。
   'profile.githubUnavailable': '账号服务未返回 GitHub 绑定用户名（该读数来自登录时下发的 GitHub 账号）。',
-  'profile.googleUnavailable': 'Google 绑定只在官网账号页维护，本机账号服务与登录凭据都不含该读数。',
-  // `profile.signedIn`（「已登录」）随资料卡名块退役：卡内名/邮箱已撤，身份读数只留
-  // 读数行（disclosure-dedup-spec.md §3.2 表 2 · U2）⇒ 该键零发射点，整键摘除不留死键。
+  // `profile.signedIn` 随资料卡名块退役，身份读数只留读数行。
 
   // external-open 批（2026-11-19，作者令「支持外部文件拉取进 canvas 打开」）：
   // 外部文件 / URL 对话框的文案 + 服务端各拒因的**用户可读**说法（拒因词表

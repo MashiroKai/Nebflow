@@ -19,17 +19,18 @@ A binding reading that the account service already returns SHALL be rendered by 
 
 - **WHEN** the device readout carries a GitHub login for this account
 - **THEN** both profile surfaces render that login as the GitHub binding
-- **AND** when the readout carries no login, the row renders the unknown reading and the gap sentence names this device's enrollment value as the source, never a fabricated login
+- **AND** when the readout carries no login, the row renders the unknown reading, never a fabricated login; any remaining GitHub gap sentence names this device's enrollment value as the source
 
-### Requirement: [PIC-REQ-003] An unreadable binding names the layer that owns it
+### Requirement: [PIC-REQ-003] Google binding remains visible and shows the real reading or unknown
 
-A binding this machine cannot read SHALL render the unknown reading together with a sentence naming the layer that owns the reading and where the value can be read. An unexplained unknown SHALL be treated as an incomplete delivery, and the sentence SHALL come from one source shared by every identity surface.
+Both profile surfaces SHALL show the Google binding row, rendering the server's Logto binding reading when available and 「未知」 when unavailable, failed or timed out. Google explanatory copy SHALL NOT appear. The signed-out state produces no binding gap sentence. On 2026-11-21 the author said 「个人主页 解释性文字去掉 另外google的状态为什么没有显示」 and clarified 「谷歌绑定为什么没了？要也显示出来呀」. On 2026-11-26 the author reiterated 「然后个人主页我不是让优化过吗 包括google不显示的问题 怎么没改 是没合并吗」; the bounded fallback implements the accompanying nonblocking acceptance requirement.
 
-#### Scenario: [PIC-SCN-003] The Google row explains its own absence
+#### Scenario: [PIC-SCN-003] Google binding is visible with a truthful reading
 
-- **WHEN** a profile surface lists a binding for which this client has no source
-- **THEN** the row renders the unknown reading and a gap sentence naming the account page that owns it
-- **AND** the same sentence is produced by the shared gap-text function on both surfaces, and the signed-out state produces no gap sentence because the page already reads as signed out
+- **WHEN** a profile surface lists Google binding
+- **THEN** the row is present on both surfaces and renders bound account, bound, unbound, or unknown according to the server reading
+- **AND** failed, missing or timed-out readings render 「未知」 without a Google explanation paragraph
+- **AND** the signed-out state produces no gap sentence
 
 ### Requirement: [PIC-REQ-004] The profile avatar opens the official website in a new tab
 
@@ -49,7 +50,7 @@ The personal profile's avatar SHALL be an entry to the official website. It SHAL
 
 ### Requirement: [PIC-REQ-005] A binding reading states its chain and its boundary
 
-A change that renders or refuses a binding reading SHALL state, in writing, where that reading comes from layer by layer, and SHALL name the layer that owns any reading it cannot reach. A binding it cannot read SHALL NOT be invented, guessed, or silently left as the unknown reading.
+A change that renders or refuses a binding reading SHALL state, in writing, where that reading comes from layer by layer, and SHALL name the layer that owns any reading it cannot reach. A binding it cannot read SHALL NOT be invented or guessed; unknown may be displayed without explanatory page copy under the author's 2026-11-21 direction 「个人主页 解释性文字去掉 另外google的状态为什么没有显示」.
 
 #### Scenario: [PIC-SCN-006] The chain and the boundary are written down
 

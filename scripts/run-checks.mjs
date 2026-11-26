@@ -32,6 +32,10 @@ if (!weixinTests.length) throw new Error('No weixin-sidecar unit tests found; re
 export const CHECKS = [
   nodeCheck('test-hermetic', 'check-test-hermetic', ['static']),
   nodeCheck('css-structure', 'check-css-structure'),
+  { name: 'appearance-baseline', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: [process.execPath, 'tests/appearance-baseline/panel.mjs', 'compare', 'all'] },
+  { name: 'ask-option-highlight', profiles: ['frontend'], timeoutMs: 120_000,
+    argv: [process.execPath, 'tests/ask-option-highlight.spec.mjs'] },
   nodeCheck('floating-clearance', 'check-floating-clearance'),
   nodeCheck('floating-discovery', 'check-floating-discovery'),
   nodeCheck('mobile-floating-inventory', 'check-mobile-floating-inventory'),
@@ -50,6 +54,8 @@ export const CHECKS = [
   // ⇒ FAIL）。判据 O0–O4 与修前同尺，不因面板增多而放宽。
   { name: 'mobile-overlap-sweep', profiles: ['frontend'], timeoutMs: 240_000,
     argv: [process.execPath, 'tests/mobile-overlap-sweep.spec.mjs'] },
+  { name: 'mobile-overlap-contract', profiles: ['frontend'], timeoutMs: 120_000,
+    argv: [process.execPath, '--test', 'tests/mobile-overlap-contract.test.mjs'] },
   // 手机图片「点开大图预览失败」闸（2026-11-23 · IMG_2039）：原图腿败 + 卡面缩略在场 ⇒ 仍开灯箱
   // 不 toast；原图腿通 ⇒ 灯箱图解码；负对照无缩略 ⇒ toast 必现（路径活着）。
   { name: 'mobile-image-preview-fallback', profiles: ['frontend'], timeoutMs: 120_000,
@@ -68,6 +74,7 @@ export const CHECKS = [
   // 全面板圆角令牌覆盖（2026-11-23 作者第三次点名「按钮是方的」）：全局扫描，任何未接令牌的
   // 方角 / 字面量圆角命中即红，除非登记放行理由（ALLOW 表）。
   nodeCheck('radius-tokens', 'check-radius-tokens'),
+  nodeCheck('sidebar-top', 'check-sidebar-top'),
   nodeCheck('page-back-tokens', 'check-page-back-tokens'),
   // 文档收藏纯逻辑闸（2026-11-23 前端功能批）：收藏切换 / 同文档去重=置顶 / 归一化 / 上限。
   // 主会话多选合并 Ask 现场探针（loopback mock LLM + 隔离网关；CI 安全）。
@@ -230,6 +237,12 @@ export const CHECKS = [
   nodeCheck('canvas-seat-draft', 'check-canvas-seat-draft'),
   { name: 'canvas-save-failure-dedup', profiles: ['frontend'], timeoutMs: 180_000,
     argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/canvas-save-failure-dedup.spec.mjs', '--workers=1'] },
+  { name: 'favorites-path-clamp', profiles: ['frontend'], timeoutMs: 180_000,
+    argv: [process.execPath, 'tests/favorites-path-clamp.spec.mjs'] },
+  { name: 'favorites-slot-text', profiles: ['frontend'], timeoutMs: 180_000,
+    argv: [process.execPath, 'tests/favorites-slot-text.spec.mjs'] },
+  { name: 'favorites-slot-geometry', profiles: ['frontend'], timeoutMs: 180_000,
+    argv: [process.execPath, 'tests/favorites-slot-geometry.spec.mjs'] },
   { name: 'canvas-button-geom', profiles: ['frontend'], timeoutMs: 180_000,
     argv: [process.execPath, 'tests/canvas-button-unify-geom.spec.mjs'] },
   { name: 'canvas-button-diff', profiles: ['frontend'], timeoutMs: 240_000,
@@ -383,6 +396,8 @@ export const CHECKS = [
     argv: ['python3', '-B', 'scripts/tests/test-cli-banner-payload.py'] },
   // 2026-11-19 普查收编批：三个 python 单测此前谁都不跑（check:commit-attribution
   // 只在 CI 跑脚本本体、其单测连 CI 也没跑）。这里按名注册为 static 档闸。
+  { name: 'release-branch-routing', profiles: ['static'], timeoutMs: 120_000,
+    argv: ['python3', '-B', 'tests/release-branch-routing.test.py'] },
   { name: 'commit-attribution-tests', profiles: ['static'], timeoutMs: 120_000,
     argv: ['python3', '-B', 'scripts/tests/commit-attribution.test.py'] },
   { name: 'visual-report-paths-tests', profiles: ['static'], timeoutMs: 120_000,

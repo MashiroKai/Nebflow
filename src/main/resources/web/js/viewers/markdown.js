@@ -196,7 +196,10 @@ function applyJumpAnchor(mdViewer, anchor, blockIds) {
   } else if (anchor.kind === 'line' && Number.isFinite(anchor.line)) {
     target = blockAtOrBefore(mdViewer, anchor.line);
   }
-  if (!target) return;
+  if (!target) {
+    window.__showToast?.('已打开来源文档，但未找到指定锚点。', 'info');
+    return;
+  }
   scrollHeadingToTop(mdViewer, target);
   // 落点时间戳：阅读位恢复（canvas-tab-activated 腿）在跳后 2s 窗口内让位——
   // 落点滚动是新真源，不被旧阅读位拽回。
@@ -607,13 +610,14 @@ export function renderDocumentMentions(host, data, projectName, absPath = '') {
  *
  * @param {HTMLElement} host 落面宿主
  * @param {string|null} [projectName] 作用域工程（缺省 = 合并视图，歧义不猜）
+ * @param {() => boolean} [isCurrent] 可选的异步宿主有效性检查
  * @returns {Promise<number>} 生成的词条链接数（0 = 无词条/无图谱/出错）
  */
-export async function termLinkify(host, projectName) {
+export async function termLinkify(host, projectName, isCurrent) {
   if (!host || typeof host.querySelectorAll !== 'function') return 0;
   let data = null;
   try { data = await wikiGraph(); } catch { data = null; }
-  if (!data) return 0;
+  if (!data || (isCurrent && !isCurrent())) return 0;
   try { return renderAutoTerms(host, data, projectName || null, ''); } catch { return 0; }
 }
 
@@ -949,6 +953,7 @@ async function onWikilinkClick(a, mdViewer, confirmed = false) {
   // 词条命中落点（F2）：作者未写锚时采用消解产物自带的块锚 —— 深链跳到词条
   // 定义段（applyJumpAnchor 滚动 + nf-jump-flash 高亮的既有通道，零新机制）。
   if (!anchor && resolved.anchor) anchor = resolved.anchor;
+  if (resolved.term && !anchor) window.__showToast?.('来源词条没有有效锚点，将打开来源文档。', 'info');
   // 来源页签 id（F5 返回原文档；v1 单层来源，每次跳转覆写）。
   const refSourceTab = refSourceTabId(mdViewer);
   // F5 阅读位保真：任何跳转派发前固化来源阅读位并冻结 scroll 记账。新开
@@ -1165,6 +1170,7 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
   // 文档图片 pass（三种写法在此汇合；解析优先级见 mdImagePass.imageCandidates 头注）：
   // ①收集候选 → ②一次批量铸票 → ③逐图写占位符 → ④账本单点解析终局 src →
   // ⑤onerror 级联（vault 根腿）→ ⑥终局 = 明确失败占位（绝不留白）。
+  const trustedImageUrls = [];
   if (absPath) {
     const IMG_SCAN_RE = /<img\s+[^>]*src="([^"]+)"/g;
     // 匹配**整枚标签**（到 `>` 为止），不是「只到 src 的收尾引号」——失败面是
@@ -1263,7 +1269,9 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
     });
     html = html.replace(/__NF_MD_IMG_(\d+)__/g, (m, i) => {
       const e = mdImgs[Number(i)];
-      return e ? (e.finalUrl || e.urls[0]) : m;
+      if (!e) return m;
+      const index = trustedImageUrls.push(e.finalUrl || e.urls[0]) - 1;
+      return `__NF_TRUSTED_IMAGE_${index}__`;
     });
     // Broken-image → 级联 → 明确失败占位。
     // The shown URL must never carry a credential (T2 / Δ⑦): the ONE strip
@@ -1273,10 +1281,6 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
     // 实现）；这里只发布全局入口——onerror 是内联属性、求值于全局作用域，
     // 模块 import 不可见。
     installMdImgFailGlobal();
-    html = html.replace(
-      /<img\b/g,
-      '<img onerror="window.__nfMdImgFail && window.__nfMdImgFail(this)"'
-    );
   }
 
   pane.classList.remove('scrollable');
@@ -1308,7 +1312,21 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
   pane.querySelectorAll(':scope > .canvas-source-toggle, :scope > .canvas-find-toggle').forEach((n) => n.remove());
   const mdHost = document.createElement('div');
   mdHost.className = 'canvas-md-viewer';
-  mdHost.innerHTML = html;
+  // Image rewriting above is string based, so the same shared gate must be the
+  // final string boundary. Blob URLs originate only from the trusted ledger.
+  const { sanitizeMarkdownHtml } = await import('../mdSanitize.js');
+  mdHost.addEventListener('error', (event) => {
+    const fail = /** @type {any} */ (window).__nfMdImgFail;
+    if (event.target instanceof HTMLImageElement && fail) fail(event.target);
+  }, true);
+  mdHost.innerHTML = sanitizeMarkdownHtml(html);
+  mdHost.querySelectorAll('img[src]').forEach((node) => {
+    const img = /** @type {HTMLImageElement} */ (node);
+    const match = /^__NF_TRUSTED_IMAGE_(\d+)__$/.exec(img.getAttribute('src') || '');
+    if (match && trustedImageUrls[Number(match[1])]) img.src = trustedImageUrls[Number(match[1])];
+  });
+  // 规则面板批：规则视图把每个 h3 + 紧随的 mermaid 图节收进同一 section（DOM 后处理，
+  // 与上面的净化边界无关；净化先跑，这里只搬已净化的节点）。
   if (lang === 'model-rules') {
     for (const heading of [...mdHost.querySelectorAll(':scope > h3')]) {
       const figure = heading.nextElementSibling;

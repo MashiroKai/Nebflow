@@ -326,7 +326,8 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   line-height: 1.5;
 }
 /* 卡内题注（模型回退链等段落级 hint）：左缩进回到卡内距，不跟图标列对齐。 */
-.set-card > .set-row-hint { padding-left: var(--set-row-pad-x); }
+.set-card > .set-row-hint,
+#message-display-body > .set-row-hint { padding-left: var(--set-row-pad-x); }
 
 /* ── 动作按钮（行内动作 + 成组行为按钮，同一尺寸令牌）──────────────────────
    .set-btn 只覆盖**几何**（高度 / 内距 / 圆角半径族 / 字号），色与悬停态仍归

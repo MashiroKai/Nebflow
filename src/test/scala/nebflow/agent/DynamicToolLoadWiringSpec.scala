@@ -102,6 +102,12 @@ class DynamicToolLoadWiringSpec extends FunSuite:
       )
     finally ToolRegistry.unregisterTool(probe)
 
+  test("ordinary MCP configuration is not an engine grant"):
+    val base = AgentDef(name = "general", description = "", tools = Nil)
+    val browser = nebflow.core.plugin.PluginRegistry.engineGrantFor(List("plugin_browser-use_engine"))
+    val ordinary = base.copy(mcpServers = List("plugin_browser-use_engine"))
+    assert(CoreProbe.allowed(ordinary).intersect(browser).isEmpty)
+
   test("plugin engine grant is dynamic and preserves the cacheable prefix"):
     val before = AgentDef(name = "general", description = "", tools = Nil, category = "standalone")
       .copy(model = Some(AgentModelConfig(preferred = Some("deepseek/deepseek-v4-flash"))))

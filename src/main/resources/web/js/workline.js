@@ -27,6 +27,7 @@
 //    importing chat.js from here would close the chat.js → workline.js cycle.
 
 import { t } from './i18n.js';
+import { EVENTS } from './events.js';
 import { isNearBottom } from './utils.js';
 
 /** Out-phase duration before the leaving item is dropped from the DOM —
@@ -251,13 +252,22 @@ function ensureRow(view) {
   if (!motion(view)) row.classList.add('nf-static');
   row.setAttribute('role', 'status');
   row.setAttribute('aria-live', 'polite');
-  row.appendChild(chevronSvg());
+  if (view.id !== 'primary') row.appendChild(chevronSvg());
   const slot = document.createElement('div');
   slot.className = 'nf-wl-slot';
   row.appendChild(slot);
   const anchor = turnAnchor(chat);
-  if (anchor && anchor.parentNode === chat) anchor.after(row);
+  if (view.id === 'primary') {
+    chat.appendChild(row);
+    wl.tailObserver?.disconnect();
+    wl.tailObserver = new MutationObserver(() => {
+      if (row.parentNode === chat && chat.lastElementChild !== row) chat.appendChild(row);
+    });
+    wl.tailObserver.observe(chat, { childList: true });
+  }
+  else if (anchor && anchor.parentNode === chat) anchor.after(row);
   else chat.appendChild(row);
+  chat.dispatchEvent(new CustomEvent(EVENTS.NF_WORKLINE_CREATED, { bubbles: true, detail: { row } }));
   // The line is one row tall; keep the viewport pinned when it was pinned (the
   // insertion above would otherwise push the pinned content out of view).
   if (isNearBottom(chat)) chat.scrollTop = chat.scrollHeight;
@@ -596,7 +606,7 @@ export function thinkingWorklineItem(view, text) {
   think._nfText = next;
   // Tail anchor (see the doc above): pin the scroller to its right edge so the
   // newest text sits at the row's end and the old text slides out left.
-  if (!window.matchMedia('(max-width: 600px)').matches) pinTail(think);
+  pinTail(think);
 }
 
 /** Thinking finished: swap the reveal for the completed label + check. */
@@ -692,6 +702,8 @@ export function removeWorkline(view) {
   const wl = state(view);
   if (!wl) return;
   stopDotTimer(wl);
+  wl.tailObserver?.disconnect();
+  wl.tailObserver = null;
   if (wl.row && wl.row.isConnected) wl.row.remove();
   wl.row = null;
   wl.slot = null;

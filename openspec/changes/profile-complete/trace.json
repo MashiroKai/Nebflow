@@ -13,7 +13,7 @@
       "tests": [
         {
           "path": "tests/profile-complete.spec.mjs",
-          "name": "①②③ 手机个人主页：用户名 / GitHub 绑定 = 真实读数，Google 未知但附缺口说明"
+          "name": "手机个人主页：真实读数、Google 行及无解释文字"
         },
         {
           "path": "tests/profile-settings-batch-acceptance.spec.mjs",
@@ -32,7 +32,7 @@
       "tests": [
         {
           "path": "tests/profile-complete.spec.mjs",
-          "name": "①②③ 手机个人主页：用户名 / GitHub 绑定 = 真实读数，Google 未知但附缺口说明"
+          "name": "手机个人主页：真实读数、Google 行及无解释文字"
         },
         {
           "path": "tests/mobile-topbar.spec.mjs",
@@ -53,7 +53,7 @@
       "tests": [
         {
           "path": "tests/profile-complete.spec.mjs",
-          "name": "⑤ 桌面资料面同读数：GitHub 真实值 + Google 未知 + 同一句缺口说明"
+          "name": "桌面资料面：GitHub 真实值、Google 行及无缺口句"
         },
         {
           "path": "tests/profile-multidevice.spec.mjs",
@@ -107,8 +107,8 @@
       "tests": [],
       "manual": {
         "reason": "The claim is a written scope statement — each field's reading chain with file:line, and the layer that owns the binding this client cannot read — not an executable behaviour. The rendered side is asserted by tests/profile-complete.spec.mjs; the chain itself can only be read against the named sources.",
-        "steps": "Read openspec/changes/profile-complete/design.md (the data-chain table) and compare it with the named sources: src/main/resources/web/js/neblink.js (the device.githubLogin mapping), src/main/resources/web/js/settingsIdentity.js (getIdentityReadout / bindingGapNote / ensureIdentityLive), src/main/resources/web/js/friendsApi.js (searchUser → relation_status 'self'), src/main/scala/nebflow/gateway/NeblinkRoutes.scala:296-298 (githubLogin / displayName / email in the status payload), src/main/scala/nebflow/neblink/identity/NeblinkEnrollment.scala:160 (githubUsername persisted at enrollment) and src/main/scala/nebflow/gateway/AuthRoutes.scala (beginPkceLogin: the provider identity is gone after the OIDC round trip).",
-        "expected": "Every readable field resolves to a named source at the stated layer, and the Google binding is written as unreadable (no identity claim in the sign-in credential, no such field in the upstream profile contract) with the website account page named as the owner — no invented or guessed reading anywhere."
+        "steps": "Read openspec/changes/profile-complete/design.md and compare the data chain with src/main/resources/web/js/neblink.js, src/main/resources/web/js/settingsIdentity.js, src/main/resources/web/js/friendsApi.js, src/main/scala/nebflow/gateway/NeblinkRoutes.scala, src/main/scala/nebflow/neblink/identity/NeblinkEnrollment.scala and src/main/scala/nebflow/neblink/logto/LogtoIdentityReader.scala.",
+        "expected": "Every field resolves to a named source at the stated layer; Google binding comes from server-side Logto identities through status.device.google, with missing, failed or timed-out readings unknown; no invented or guessed reading anywhere."
       }
     }
   ]

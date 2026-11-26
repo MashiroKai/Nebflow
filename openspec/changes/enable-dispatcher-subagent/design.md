@@ -30,6 +30,10 @@ risk than value). Guarding tests for this note: `AskToolFaceSpec.scala:9`/`:25`,
 derives the tool list from the registry and states both hard constraints` on the integrate line),
 `AskBashExecutionSpec.scala:179`.
 
+## Later Ask parity supersession
+
+Merge `f3cfb0203` implements the author's later ruling recorded in `openspec/changes/ask-write-scope-engine-gate/design.md`: the Ask write boundary is opened. The historical exact tool count, query-only shell and mandatory handoff assertions in DSA-SCN-007–009 are not the current contract. Their trace points to actual parity, ordinary Bash, retired-tool and optional-handoff tests; these do not assert the historical closed face.
+
 ## Ask follow-up
 
 The user subsequently requested Bash for Ask and removal of the previous Git-related tool. Remove Ask-only GitQuery registration, implementation and dedicated tests, replacing them with retirement assertions. Keep the two messaging tools Ask-exclusive; Bash remains a shared registered tool. Resolve initial Ask shell cwd from the existing verified file binding to its parent directory through the existing sessionCwd channel. Do not change other root-session cwd behavior. Verify a real safe command and retain Subagent regressions.

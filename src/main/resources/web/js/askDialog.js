@@ -29,8 +29,10 @@
 // 落盘 / 拖拽改尺寸状态机 / 画布专属帧（askNote*/askEdit*/askHandoffAck）。
 
 import { h } from './dom.js';
+import { startWorklineDots, thinkingWorklineItem, startWorklineItem, worklineToolDetail, doneWorklineItem, failWorklineItem, removeWorkline } from './workline.js';
 import { askBubbleClass, chatComposerClass } from './chatUi.js';
-import { renderMarkdownWithMath, createIconsIn } from './utils.js';
+import { createIconsIn } from './utils.js';
+import './mdRender.js';
 // 图片附件（ask 附图批）：压缩管线 = 主会话同款（input/attachments.js 单点导出），
 // 上行帧形状 = 主会话 userMessage.attachments 同形（name/mimeType/data/size）。
 import { imageAttachmentPayload } from './input/attachments.js';
@@ -100,8 +102,8 @@ export function svgNode(tag, attrs, children) {
  */
 function setMarkdownHtml(node, text, streaming) {
   const html = streaming
-    ? renderMarkdownWithMath(text, true, { cache: false })
-    : renderMarkdownWithMath(text);
+    ? window.renderMarkdown(text, { cache: false })
+    : window.renderMarkdown(text);
   const parsed = new DOMParser().parseFromString(String(html || ''), 'text/html');
   // 落 DOM 前先摘「会被页面相对解析」的 img src（ask-image-ticket 批）：importNode
   // /replaceChildren 一步就会让浏览器对相对路径发一轮注定 404 的请求（WebKit
@@ -127,12 +129,19 @@ function setMarkdownHtml(node, text, streaming) {
  * @property {number} [lastFrameAt]
  * @property {string} [mailAddress]
  * @property {string} [replyState]
+ * @property {any} [askWorklineView]
+ * @property {string} [askThinking]
+ * @property {string} [askTool]
+ * @property {string} [askToolDetail]
+ * @property {string} [askLastKind]
+ * @property {string} [askBufferedText] Canvas text awaiting a message boundary
  */
 
 /**
  * @typedef {Object} AskDialogCfg
  * @property {(zh: string, en: string) => string} tt 双语
  * @property {string} placeholder 输入条 placeholder
+ * @property {boolean} [workline] Canvas workline opt-in
  * @property {() => AskSession|null} activeSession 当前会话
  * @property {(s: AskSession) => boolean} canSubmit 发送前硬闸
  * @property {() => Promise<AskSession|null>} ensureSession 取/建会话
@@ -579,6 +588,15 @@ export function createAskDialog(cfg) {
         }
         col.insertBefore(node, ref);
       }
+      if (cfg.workline && s && s.busy) {
+        dlg.appendTyping();
+        const view = s.askWorklineView;
+        if (s.askLastKind === 'thinking' && s.askThinking) thinkingWorklineItem(view, s.askThinking);
+        if (s.askLastKind === 'tool' && s.askTool) {
+          startWorklineItem(view, s.askTool);
+          if (s.askToolDetail) worklineToolDetail(view, s.askToolDetail);
+        }
+      }
       // 落列后的跟随/计数由调用点经 settleCol/snapCol 单点决定（本函数只建 DOM）。
     },
 
@@ -627,6 +645,18 @@ export function createAskDialog(cfg) {
 
     // ── 思考指示 / typing ─────────────────────────────────────────────────
     appendTyping() {
+      if (cfg.workline) {
+        dlg.removeTyping();
+        const host = h('div', { class: 'ask-workline-host' });
+        col.appendChild(host);
+        typingNode = host;
+        const s = cfg.activeSession();
+        if (s) {
+          s.askWorklineView = { dom: { chat: host }, motionEnabled: () => true };
+          startWorklineDots(s.askWorklineView);
+        }
+        return;
+      }
       dlg.removeTyping();
       const tp = h('div', {
         class: 'ask-stream-line',
@@ -645,13 +675,62 @@ export function createAskDialog(cfg) {
       if (dlg.colFollows()) col.scrollTop = col.scrollHeight;
       typingNode = tp;
     },
+    // Canvas buffers text outside the transcript until the same boundaries used by
+    // the main session. A subsequent delta always starts a fresh message.
+    flushBufferedText(s) {
+      const text = s.askBufferedText || '';
+      s.askBufferedText = '';
+      if (!text.trim()) return null;
+      const row = { role: 'ai', text, ts: Date.now() };
+      s.msgs.push(row);
+      cfg.onPersist?.(s);
+      if (s === cfg.activeSession() && dlg.isOpen()) {
+        dlg.render();
+        dlg.settleCol([row]);
+      }
+      return row;
+    },
+    processWorkline(s, msg) {
+      if (!cfg.workline || !s || !s.busy) return;
+      if (msg.type === 'toolStart' || msg.type === 'roundComplete') dlg.flushBufferedText(s);
+      s.lastFrameAt = Date.now();
+      if (msg.type === 'thinkingDelta') {
+        if (s.askLastKind !== 'thinking') s.askThinking = '';
+        s.askLastKind = 'thinking';
+        s.askThinking = (s.askThinking || '') + (msg.delta || '');
+      }
+      if (msg.type === 'toolCallDetected' || msg.type === 'toolStart') {
+        s.askLastKind = 'tool';
+        s.askTool = msg.label || msg.toolName || msg.name || 'Tool';
+        s.askToolDetail = '';
+      }
+      if (msg.type === 'toolArgDelta') {
+        s.askToolDetail = (s.askToolDetail || '') + (msg.delta || '');
+      }
+      if (s !== cfg.activeSession() || !dlg.isOpen()) return;
+      if (!typingNode || !typingNode.isConnected) dlg.appendTyping();
+      const view = s.askWorklineView;
+      if (!view) return;
+      if (msg.type === 'thinkingDelta') {
+        thinkingWorklineItem(view, s.askThinking);
+      }
+      if (msg.type === 'toolCallDetected' || msg.type === 'toolStart') startWorklineItem(view, s.askTool);
+      if (msg.type === 'toolArgDelta') worklineToolDetail(view, s.askToolDetail);
+      if (msg.type === 'toolEnd' && s.askTool) {
+        const finish = msg.isError ? failWorklineItem : doneWorklineItem;
+        finish(view, s.askTool, msg.summary || msg.label || s.askTool);
+      }
+    },
     updateTypingText(text) {
+      if (cfg.workline) { dlg.removeTyping(); dlg.updateStreaming(cfg.activeSession()); return; }
       if (!typingNode || !typingNode.isConnected || typeof text !== 'string') return;
       if (!text) return; // 思考期保持 spinner：首个非空 token 才换相
       typingNode.textContent = text;
       typingNode.scrollLeft = typingNode.scrollWidth;
     },
     removeTyping() {
+      const s = cfg.activeSession();
+      if (cfg.workline && s && s.askWorklineView) removeWorkline(s.askWorklineView);
       if (typingNode && typingNode.isConnected) typingNode.remove();
       typingNode = null;
     },
@@ -680,6 +759,7 @@ export function createAskDialog(cfg) {
       input.value = '';
       input.style.height = 'auto';
       // ④ 双泡修复批 2026-10-31：发问时**不再预压空 ai 泡**——等待期只有 typing。
+      if (cfg.workline) { s.askThinking = ''; s.askTool = ''; s.askToolDetail = ''; s.askLastKind = ''; s.askBufferedText = ''; }
       const userRow = { role: 'user', text: v, ts: Date.now() };
       if (picked.length) userRow.images = picked.map((p) => ({ name: p.name, url: p.url }));
       s.msgs.push(userRow);
@@ -706,6 +786,7 @@ export function createAskDialog(cfg) {
     /** 收：终态（busy 清 + 中断钮让位；幂等）。 */
     settleTurn(s, outcome = 'replied') {
       if (!s) return;
+      if (cfg.workline) dlg.flushBufferedText(s);
       s.busy = false;
       // 只从「处理中」落到终态；已落终态（如先点停、后到的服务端 done）不被覆盖。
       if (s.replyState === 'working') s.replyState = outcome;
@@ -763,7 +844,7 @@ export function createAskDialog(cfg) {
               .filter((m) => m && typeof m.text === 'string')
               .map((m) => {
                 const row = {
-                  role: m.role === 'user' ? 'user' : m.role === 'sys' ? 'sys' : 'ai',
+                  role: m.role === 'user' ? 'user' : m.role === 'sys' ? 'sys' : m.role === 'card' ? 'card' : 'ai',
                   text: m.text,
                 };
                 // 时间戳（canvas ask 时间分隔线批）：服务端下发的 timestamp/ts 原样带入；缺席不落键。
@@ -810,6 +891,10 @@ export function createAskDialog(cfg) {
         case 'delta': {
           if (!(entry === cfg.activeSession() && dlg.isOpen())) entry.unread = true;
           dlg.armTurn(entry);
+          if (cfg.workline) {
+            entry.askBufferedText = (entry.askBufferedText || '') + (msg.delta || '');
+            return consumed();
+          }
           const last = entry.msgs[entry.msgs.length - 1];
           if (!last || last.role !== 'ai') entry.msgs.push({ role: 'ai', text: '', ts: Date.now() });
           const ai = entry.msgs[entry.msgs.length - 1];

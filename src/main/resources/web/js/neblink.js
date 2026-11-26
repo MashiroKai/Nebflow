@@ -335,6 +335,9 @@ export async function fetchNeblinkStatus() {
       userDescription: d.userDescription || '',
       avatarUrl: d.avatarUrl || '',
       githubLogin: d.githubLogin || '',
+      // Google 绑定三态（2026-11-21 真值通路）：{bound, account} 对象 / false（未绑）/
+      // null（未知：字段缺失 = 旧服务端，或服务端读取失败）。原样透传，不在此解释。
+      google: (d.google && typeof d.google === 'object') ? d.google : (d.google === false ? false : null),
       // Account identity hints (switch-account, 2026-09-10): decoded
       // server-side from the persisted id_token's email/name claims
       // (read-only). Empty strings when the credential predates the claims

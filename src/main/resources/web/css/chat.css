@@ -1304,7 +1304,8 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
   padding: var(--ds-space-block-y) 0;
   font-size: var(--ds-fs-hint);
   color: #999;
-  min-height: 36px;
+  height: 36px;
+  box-sizing: border-box;
 }
 .history-loader .history-spinner {
   width: 14px; height: 14px;
@@ -1467,6 +1468,14 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 /* Injected bubble（工具/Delegate/节点/后台任务注入行）：same silhouette as
    `.bubble.user` —— 它在归属上就是**我方**（代表本机账号发出），故底色与
    `.bubble.user` 同档（绿），不再自带第三色。色值归宿见 glass.css 单点块。 */
+/* Only the primary conversation's received injection rows are configurable. */
+.nf-hide-main-blue #chat > .row:has(> .bubble.injected:not(.schedule-card)) { display: none; }
+.nf-hide-main-non-report #chat > .row:has(> .bubble[data-nf-zero-output]),
+.nf-hide-main-non-report #chat > .row.nf-main-no-report { display: none; }
+#chat .nf-main-filtered { display: none; }
+.nf-hide-main-non-report #chat .nf-main-filtered { display: block; }
+.nf-hide-main-non-report #chat .nf-main-original { display: none; }
+
 .bubble.injected {
   color: var(--color-text);
   border-bottom-right-radius: var(--ds-radius-badge);
@@ -3391,6 +3400,12 @@ body:not(.mobile-layer) .option-preview-media {
   font-size: var(--ds-fs-row);
   text-align: left;
   transition: color 0.15s ease, background 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.option-opts .option-btn:focus-visible,
+.ask-card .opt-row .option-btn:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 .option-opts .option-btn:first-child,
 .ask-card .opt-row .option-btn:first-child {
@@ -3943,6 +3958,16 @@ body:not(.mobile-layer) .option-preview-media {
    per-frame layout cost of the stream. Skipping the CONTENTS of the tucked
    face removes that layout; the row is released the moment the class comes
    off, so the on-demand expand still paints the full content. */
+.nf-injection-stack { display: flex; justify-content: flex-end; align-items: center; }
+.nf-injection-stack[hidden], .row.nf-injection-stack-hidden { display: none !important; }
+
+.nf-injection-stack button { display: flex; align-items: center; min-height: 25px; }
+.nf-injection-stack button[aria-expanded="true"] { background: var(--ds-media-pill-bg-hover); }
+.nf-injection-stack-count { display: inline-flex; align-items: center; justify-content: center; min-width: 3ch; min-height: 19px; text-align: center; font-variant-numeric: tabular-nums; }
+.nf-injection-stack-digit { display: block; animation: nf-injection-count-roll 200ms ease-out; }
+@keyframes nf-injection-count-roll { from { opacity: 0; transform: rotateX(-70deg); } to { opacity: 1; transform: rotateX(0); } }
+@media (prefers-reduced-motion: reduce) { .nf-injection-stack-digit { animation: none; } }
+
 .row.nf-tucked .thinking-content {
   content-visibility: hidden;
 }
@@ -5326,18 +5351,6 @@ body:not(.mobile-layer) .option-preview-media {
   overflow: hidden;
   overflow-wrap: normal;
   vertical-align: baseline;
-}
-/* Mobile thinking text wraps in flow instead of silently losing its start. */
-@media (max-width: 600px) {
-  .nf-workline:has(.nf-wl-think) .nf-wl-slot { height: auto; overflow: visible; }
-  .nf-workline .nf-wl-item:has(.nf-wl-think) { position: static; }
-  .nf-workline .nf-wl-think {
-    white-space: normal;
-    overflow: visible;
-    overflow-wrap: anywhere;
-    -webkit-mask-image: none;
-    mask-image: none;
-  }
 }
 .nf-wl-think::after, .ask-stream-line::after { content: "\258D"; color: var(--color-primary); animation: nf-wl-blink 0.7s steps(1) infinite; }
 .nf-wl-item.is-done .nf-wl-think::after { display: none; }

@@ -173,6 +173,75 @@ async function ticketValuesOf(srcdoc) {
 
 const browser = await chromium.launch();
 
+// Fault injection: first file request fails, then retry must remint and render.
+{
+  const { ctx, page, mint } = await bootPage(browser);
+  let failOnce = true;
+  await page.route('**/api/nf-file**', async route => {
+    if (failOnce) return route.fulfill({ status: 503, body: 'injected failure' });
+    return route.fulfill({ status: 200, contentType: 'image/png', body: PNG });
+  });
+  await renderCard(page, '<img src="/api/nf-file?path=%2Ftmp%2Fretry.png" alt="retry.png">');
+  const frame = page.frameLocator('iframe[data-nf-card-id]').first();
+  await frame.locator('[data-nf-load-error]').waitFor({ timeout: 8000 });
+  const placeholder = frame.locator('[data-nf-load-error]');
+  ok('retry fallback localized and names image', (await placeholder.innerText()).includes('图片未能加载 · retry.png'));
+  const button = placeholder.getByRole('button', { name: '重试' });
+  const hasRetry = await button.count() === 1;
+  ok('retry fallback offers retry button', hasRetry);
+  if (hasRetry) {
+    failOnce = false;
+    await button.click();
+    await frame.locator('img').waitFor({ timeout: 8000 });
+    await page.waitForFunction(() => document.querySelector('iframe[data-nf-card-id]')?.contentDocument?.querySelector('img')?.naturalWidth > 0, { timeout: 8000 });
+    ok('retry remints and image loads', mint.count() >= 2);
+  } else ok('retry remints and image loads', false);
+  await ctx.close();
+}
+
+// Simulate a completed load whose decoded width is zero, independently of error events.
+{
+  const { ctx, page } = await bootPage(browser);
+  await renderCard(page, '<div>empty image probe</div>');
+  const frame = page.frameLocator('iframe[data-nf-card-id]').first();
+  await frame.locator('#nf-wrap').waitFor({ timeout: 8000 });
+  await page.waitForFunction(() => document.querySelector('iframe[data-nf-card-id]')?.contentDocument?.readyState === 'complete');
+  const zeroProbe = await page.locator('iframe[data-nf-card-id]').first().evaluate(el => {
+    const doc = el.contentDocument;
+    const img = doc.createElement('img');
+    Object.defineProperty(img, 'complete', { value: true });
+    Object.defineProperty(img, 'naturalWidth', { value: 0 });
+    img.setAttribute('data-probe-src', '/api/nf-obj/empty/test.svg');
+    doc.querySelector('#nf-wrap').appendChild(img);
+    img.dispatchEvent(new doc.defaultView.Event('load', { bubbles: true }));
+    return { tag: img.tagName, complete: img.complete, width: img.naturalWidth, srcdoc: el.getAttribute('srcdoc').includes('data-nf-empty') };
+  });
+  const box = frame.locator('[data-nf-load-error]');
+  const exists = await box.count() === 1;
+  ok('zero-width load creates empty-image fallback', exists && (await box.innerText()).includes('图片内容为空或无效'), exists ? await box.innerText() : JSON.stringify(zeroProbe));
+  await ctx.close();
+}
+
+// Ticket mint outage is retryable and reports the ticket leg, not an image fetch.
+{
+  const { ctx, page, mint } = await bootPage(browser, { mintStatus: 403 });
+  await renderCard(page, '<img src="/api/nf-file?path=%2Ftmp%2Fticket-retry.png">');
+  const frame = page.frameLocator('iframe[data-nf-card-id]').first();
+  const box = frame.locator('[data-nf-load-error]');
+  await box.waitFor({ timeout: 8000 });
+  ok('ticket failure names ticket cause', (await box.innerText()).includes('未能取得文件票据'));
+  const button = box.getByRole('button', { name: '重试' });
+  const present = await button.count() === 1;
+  ok('ticket failure offers retry', present);
+  if (present) {
+    await installTicketMock(page);
+    await button.click();
+    await page.waitForFunction(() => document.querySelector('iframe[data-nf-card-id]')?.contentDocument?.querySelector('img')?.naturalWidth > 0, { timeout: 8000 });
+    ok('ticket failure retry loads image', true);
+  } else ok('ticket failure retry loads image', false);
+  await ctx.close();
+}
+
 // ── C1 失败占位符不含凭据（Δ⑥；T2 ③） ────────────────────────────────
 {
   const { ctx, page, pageErrors } = await bootPage(browser, {

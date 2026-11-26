@@ -112,6 +112,44 @@ class PluginMcpManagerSpec extends CatsEffectSuite:
   private val goodPlugin = mkPlugin("echo-plugin", "srv", pythonCmd, List(serverFile.toString))
   private val badPlugin = mkPlugin("bad-plugin", "srv", "/nonexistent-binary-xyz", Nil)
 
+  // Engine IDs are static labels, not revocable manager handles: session lifetime is the
+  // authority boundary. Releasing an engine-only session must not interrupt later MCP cleanup.
+  test("engine-only release is a no-op and does not prevent later MCP cleanup") {
+    val engine = goodPlugin.copy(name = "browser-use", mcpServers = Map.empty, engineTools = List("browser_open"))
+    for
+      mgr <- PluginMcpManager.create
+      granted <- mgr.acquire("engine-session", List(engine))
+      holdsDuring <- mgr.sessionHolds
+      runningDuring <- mgr.runningServers
+      _ <- mgr.acquire("mcp-session", List(goodPlugin))
+      _ <- List("engine-session", "mcp-session").traverse_(mgr.release)
+      holdsAfter <- mgr.sessionHolds
+      runningAfter <- mgr.runningServers
+    yield
+      assertEquals(granted.toOption.get.serverIds, List("plugin_browser-use_engine"))
+      assertEquals(holdsDuring, Map.empty[String, Set[String]])
+      assertEquals(runningDuring, Map.empty[String, Int])
+      assertEquals(holdsAfter, Map.empty[String, Set[String]])
+      assertEquals(runningAfter, Map.empty[String, Int])
+      assert(PluginRegistry.engineGrantFor(granted.toOption.get.serverIds).contains("browser_open"), "old ID is a static mapping, not a revocation token")
+  }
+
+  test("engine-only and mixed packages return their distinct grant IDs and release cleanly") {
+    val engine = goodPlugin.copy(name = "browser-use", mcpServers = Map.empty, engineTools = List("browser_open"))
+    val mixed = goodPlugin.copy(engineTools = List("browser_open"))
+    for
+      mgr <- PluginMcpManager.create
+      only <- mgr.acquire("engine-only", List(engine))
+      both <- mgr.acquire("mixed", List(mixed))
+      _ <- mgr.release("engine-only")
+      _ <- mgr.release("mixed")
+      running <- mgr.runningServers
+    yield
+      assertEquals(only.toOption.get.serverIds, List("plugin_browser-use_engine"))
+      assertEquals(both.toOption.get.serverIds.toSet, Set("plugin_echo-plugin_srv", "plugin_echo-plugin_engine"))
+      assertEquals(running, Map.empty[String, Int])
+  }
+
   // ── acquire / refcount / recycle ─────────────────────────
 
   test("§B.4-③ acquire: server 启动 + 工具以 mcp__plugin_<p>_<s>__<t> 注册") {

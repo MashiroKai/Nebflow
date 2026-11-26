@@ -24,6 +24,8 @@
 
 /** 设置层级子页注册表（id = 路由名，稳定 spec 面）。 */
 export const SETTINGS_SUB = [
+  { id: 'settings-message-display', bodyId: 'message-display-body', toggleSel: '#message-display-entry',
+    zh: '消息展示', en: 'Message display' },
   { id: 'settings-stt', bodyId: 'stt-advance-body', toggleSel: '#stt-advance-toggle',
     zh: 'STT 高级设置', en: 'STT advanced settings' },
   { id: 'settings-ttl', bodyId: 'ttl-advance-body', toggleSel: '#ttl-advance-toggle',

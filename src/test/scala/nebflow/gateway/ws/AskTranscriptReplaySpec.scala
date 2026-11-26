@@ -124,6 +124,28 @@ class AskTranscriptReplaySpec extends CatsEffectSuite:
     }
   }
 
+  test("Canvas replay preserves persisted Card payload and reports oversized cards") {
+    withStore { (store, dir) =>
+      val payload = "___CARD_HTML___{\"html\":\"<img src='/api/nf-file?path=%2Ftmp%2Fx'>\",\"fileRefs\":{\"deferred\":1},\"warnings\":[]}"
+      val rows = List(
+        UiMessage.User("question"),
+        UiMessage.Tool("Card", "card", payload),
+        UiMessage.Tool("Read", "read", "not a card"),
+        UiMessage.Tool("Card", "large", "___CARD_HTML___" + ("x" * (2 * 1024 * 1024)))
+      )
+      for
+        _ <- rows.traverse_(r => store.appendUiMessages(Sid, List(r)))
+        _ <- store.flushPendingUiWrites
+        _ <- IO {
+          val replay = WsAskHandlers.encodeCanvasTranscript(coldDecode(dir, Sid))
+          assertEquals(roles(replay), List("user", "card", "ai"))
+          assertEquals(texts(replay)(1), payload)
+          assert(texts(replay)(2).contains("too large"))
+        }
+      yield ()
+    }
+  }
+
   // ============================================================
   // ② 回放投射钉（本批主断言；改前红：ai 族恒被 encodeTranscript 丢弃）
   // ============================================================

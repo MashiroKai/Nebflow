@@ -3,6 +3,11 @@
 export default {
   // === index.html static text ===
   'html.lang': 'en',
+  'card.imageFailed': 'Image could not be loaded',
+  'card.imageTicketFailed': 'Could not obtain a file ticket.',
+  'card.imageFetchFailed': 'Could not fetch the image.',
+  'card.imageEmpty': 'The image is empty or invalid.',
+  'card.imageRetry': 'Retry',
   'nav.newAgent': 'New Agent — add a new conversation agent',
   'nav.settings': 'Settings — configure providers, models, and preferences',
   'sidebar.sessions': 'Sessions',
@@ -1131,6 +1136,11 @@ export default {
   // ("…the shield … reverts to this setting after a restart") is gone with the
   // control — no dangling pointer to a non-existent entry is left.
   'settings.language': 'Language',
+  'settings.messageDisplay': 'Message display',
+  'settings.mainBlueMessages': 'Injected events',
+  'settings.mainBlueMessagesHint': 'Show messages injected by system and external events',
+  'settings.mainNonReport': 'Process text',
+  'settings.mainNonReportHint': 'Show process notes and closing remarks outside the report',
   'settings.autostart': 'Launch at Login',
   'settings.autostartUnsupported': 'Autostart is not supported in this runtime mode',
   'settings.autostartOn': 'Autostart enabled — {brand} will launch at login',
@@ -1564,6 +1574,8 @@ export default {
   'settings.identityCardLabel': 'Account details',
   'settings.identityChangeAvatar': 'Change avatar',
   'settings.identityNotSignedIn': 'Not signed in',
+  'settings.identityBound': 'Linked',
+  'settings.identityNotBound': 'Not linked',
   'settings.identityUnknown': 'Unknown',
   'settings.avatarChangeUnavailable': 'The account service does not offer an avatar upload endpoint yet — the image was not uploaded.',
   'settings.profileSelf': 'Profile',
@@ -2353,11 +2365,12 @@ export default {
   'canvas.fav.invalid': 'Unavailable',
   'canvas.fav.added': 'Added to favorites',
   'canvas.fav.removed': 'Removed from favorites',
+  'canvas.fav.saveFailed': 'Could not remove favorite. Please try again',
   'canvas.fav.open': 'Favorites',
   'canvas.favPage.open': 'Open favorites',
   'canvas.favPage.title': 'Favorites',
   'canvas.favPage.back': 'Back',
-  'canvas.favPage.search': 'Search',
+  'canvas.favPage.search': 'Search favorites',
   'canvas.favPage.empty': 'No favorites yet. Tap the star at the top of a document to save it.',
   'canvas.favPage.noMatch': 'No matching favorites',
   'canvas.favPage.tab.note': 'Notes',
@@ -3741,12 +3754,8 @@ export default {
   'profile.deviceSignOutQueued': 'Sign-out request sent to that device; whether it takes effect is decided by that device own session.',
   'profile.deviceSignOutFailed': 'The sign-out request was not delivered; that device session is unchanged.',
   'profile.deviceSignOutRemoteUnsupported': 'That device keeps its own credential locally, so this device cannot sign it out - sign out on that device itself.',
-  'profile.editOnWebsite': 'Identity fields are read-only readings; to edit them go to the website account page {where}.',
   'profile.githubUnavailable': 'The account service returned no GitHub username (that reading comes from the GitHub account sent at sign-in).',
-  'profile.googleUnavailable': 'The Google binding is maintained on the website account page only; neither the local account service nor the sign-in credential carries it.',
-  // `profile.signedIn` removed with the me-page name block: in-card name/email is gone, so
-  // identity readings live in one place only (disclosure-dedup-spec.md §3.2 table 2 · U2)
-  // ⇒ zero emitters; the key is dropped rather than left dead.
+  // `profile.signedIn` removed with the me-page name block: identity readings live in one place only.
 
   // external-open batch (2026-11-19, author order "support pulling external files
   // into canvas"): dialog copy + a user-readable sentence per server refusal reason

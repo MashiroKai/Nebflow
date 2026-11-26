@@ -15,8 +15,10 @@ import { dropDeviceMessageCache } from './fmDropboxCache.js';
 // 单向依赖、无环；`evict` 自带 L2/L5 降级（配额失败 ⇒ 本池清空重试 ⇒ 只读镜像）。
 import { evict as evictLocalStore } from './localStore.js';
 import { activeView } from './chatView.js';
+import { startWorklineDots } from './workline.js';
 import { t } from './i18n.js';
-import { renderMarkdownWithMath, escapeHtml, appendTextWithMentions, appendUserTextWithFences, smartScroll, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, esc, localizeToolLabel, localizeToolSummary, renderHighlightedContent, isBgAgentId, shouldFollowBottom, deviceTagHtml } from './utils.js';
+import { renderMarkdownWithMath, escapeHtml, appendTextWithMentions, appendUserTextWithFences, smartScroll, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, esc, localizeToolLabel, localizeToolSummary, renderHighlightedContent, isBgAgentId, shouldFollowBottom, deviceTagHtml, extractOutputInner } from './utils.js';
+import { setHtmlTree } from './dom.js';
 // output 块语法批（作者令 2026-10-31）：历史重放腿同 live 腿一个 output 面——
 // 平衡 <output> 对 ⇒ 正常态只渲染块内，角标展开回原文（turnGroup toggle）。
 import { applyOutputFace, hasOutputBlock, markZeroBlockFace, outputFirstPaintText } from './outputTag.js';
@@ -723,26 +725,26 @@ export function restoreFromStorage(opts = {}) {
         const tBubble = document.createElement('div');
         tBubble.className = 'bubble ai thinking-bubble thinking-done';
         const tLabel = document.createElement('div');
-        tLabel.className = 'thinking-label collapsible';
+        tLabel.className = chat.dataset.nfBareProcessRows === '1' && chat.dataset.nfBgFoldProcess !== '1' ? 'thinking-label' : 'thinking-label collapsible';
         tLabel.textContent = t('chat.thinkingLabel'); // pre-#345 label restored (2026-08-24 ruling)
         const tContent = document.createElement('div');
         tContent.className = 'thinking-content';
         tContent.innerHTML = renderMarkdownWithMath(m.thinking);
         // §③ 思考窗硬上限（stream-919-unify 批）：历史重放腿同窗钉限＋计数
         // 读数（与 live 腿同一入口——四写点不分家，读数与窗形一致）。
-        applyThinkingWindowCap(tContent, m.thinking);
+        applyThinkingWindowCap(tContent, m.thinking, !!(activeView && activeView.nfBareProcessRows));
         // 重连折叠持久批（2026-10-20，续作 chain 69e5e2e1）：thinking 恒折叠。
         // 旧的「无 text 保持展开」例外与重放契约冲突 —— 每次重连重放都把
         // thinking-only 行的全文抖开（症状①「thinking 突然完整显示」）。
         // 折叠态跨重放持久；读全文 = 点 label 展开（collapsible 面不变）。
-        tContent.style.display = 'none';
+        tContent.style.display = (activeView && activeView.nfBareProcessRows && activeView.dom.chat.dataset.nfBgFoldProcess !== '1') ? '' : 'none';
         tBubble.appendChild(tLabel);
         tBubble.appendChild(tContent);
         tRow.appendChild(tBubble);
         // 2026-09-06 二次裁定: thinking rows carry NO footer (intermediate
         // process, not message-class). Corrects f8ea9385's classification.
         chat.appendChild(tRow);
-        bindCollapsibleToggle(tLabel, () => tContent);
+        if (!(activeView && activeView.nfBareProcessRows) || activeView.dom.chat.dataset.nfBgFoldProcess === '1') bindCollapsibleToggle(tLabel, () => tContent);
       }
       // replay-terminal 批（2026-10-28，案一「A 根治」实施）两处渲染面变化：
       //  ① 徽章渲染从 if (m.text) 提出 —— 「有 durationMs 但 text 为空」的纯工具
@@ -769,10 +771,20 @@ export function restoreFromStorage(opts = {}) {
           // 与改前逐字一致）。无平衡块 ⇒ 全文，但 root 面照过 `report:true` 管线
           // （散标签转义字面，防 marked 当 HTML 块吞文）。
           const rootFace = m.isRoot === true;
-          if (!rootFace || !applyOutputFace(bubble, m.text || '')) {
+          if (!rootFace || !applyOutputFace(bubble, m.text || '', chat.id === 'chat')) {
             bubble.innerHTML = renderMarkdownWithMath(m.text || '', true, rootFace ? { report: true } : undefined);
             if (rootFace && m.text) markZeroBlockFace(bubble, m.text || '');
           }
+          if (chat.id === 'chat' && !rootFace) {
+            const inner = extractOutputInner(m.text || '');
+            const filtered = document.createElement('div');
+            filtered.className = 'bubble ai nf-main-filtered';
+            if (inner === null) row.classList.add('nf-main-no-report');
+            else setHtmlTree(filtered, renderMarkdownWithMath(inner));
+            bubble.classList.add('nf-main-original');
+            row.appendChild(filtered);
+          }
+          if (chat.id === 'chat') bubble.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
           row.appendChild(bubble);
         }
         if (isTurnTerminal) {
@@ -899,7 +911,7 @@ export function restoreFromStorage(opts = {}) {
         mountToolCardBody(card, { detailHtml, promptText, content: m.content, label: m.label, labelTail: lParts[1] || '' });
         row.appendChild(card);
         chat.appendChild(row);
-        if (hasBody) attachToolClick(card);
+        if (hasBody) attachToolClick(card, !!(activeView && activeView.nfBareProcessRows), activeView.dom.chat.dataset.nfBgFoldProcess === '1');
         // Schedule 卡片（schedule-created-card 批 2026-11-05）：重放腿与 live
         // renderTool 同形 —— 进程行 + 卡片行两行制，同一个 builder（零第二套判据）。
         const schedRow = scheduleCardRowForTool({
@@ -1212,26 +1224,26 @@ function buildHistoryRow(m, i, ctx) {
         const tBubble = document.createElement('div');
         tBubble.className = 'bubble ai thinking-bubble thinking-done';
         const tLabel = document.createElement('div');
-        tLabel.className = 'thinking-label collapsible';
+        tLabel.className = chatEl.dataset.nfBareProcessRows === '1' && chatEl.dataset.nfBgFoldProcess !== '1' ? 'thinking-label' : 'thinking-label collapsible';
         tLabel.textContent = t('chat.thinkingLabel'); // pre-#345 label restored (2026-08-24 ruling)
         const tContent = document.createElement('div');
         tContent.className = 'thinking-content';
         deferMd(tContent, m.thinking);
         // §③ 思考窗硬上限（stream-919-unify 批）：历史重放腿（deferMd 版）
         // 同窗钉限＋计数读数——窗是元素常驻样式，与 deferMd 异步渲染正交。
-        applyThinkingWindowCap(tContent, m.thinking);
+        applyThinkingWindowCap(tContent, m.thinking, !!(activeView && activeView.nfBareProcessRows));
         // 重连折叠持久批（2026-10-20，续作 chain 69e5e2e1）：thinking 恒折叠。
         // 旧的「无 text 保持展开」例外与重放契约冲突 —— 每次重连重放都把
         // thinking-only 行的全文抖开（症状①「thinking 突然完整显示」）。
         // 折叠态跨重放持久；读全文 = 点 label 展开（collapsible 面不变）。
-        tContent.style.display = 'none';
+        tContent.style.display = (activeView && activeView.nfBareProcessRows && activeView.dom.chat.dataset.nfBgFoldProcess !== '1') ? '' : 'none';
         tBubble.appendChild(tLabel);
         tBubble.appendChild(tContent);
         tRow.appendChild(tBubble);
         // 2026-09-06 二次裁定: thinking rows carry NO footer (intermediate
         // process, not message-class). Corrects f8ea9385's classification.
         fragment.appendChild(tRow);
-        bindCollapsibleToggle(tLabel, () => tContent);
+        if (!(activeView && activeView.nfBareProcessRows) || activeView.dom.chat.dataset.nfBgFoldProcess === '1') bindCollapsibleToggle(tLabel, () => tContent);
       }
       // replay-terminal 批（2026-10-28，案一「A 根治」实施）——与 restoreFromStorage
       // ai 分支同款两处渲染面变化（①徽章出 if (m.text)：凡 durationMs>0 一律渲染，
@@ -1254,6 +1266,15 @@ function buildHistoryRow(m, i, ctx) {
           });
           const bubble = document.createElement('div');
           bubble.className = 'bubble ai';
+          if (chatEl.id === 'chat' && m.isRoot !== true) {
+            const filtered = document.createElement('div');
+            filtered.className = 'bubble ai nf-main-filtered';
+            const inner = extractOutputInner(m.text || '');
+            if (inner !== null) deferMd(filtered, inner, true);
+            else row.classList.add('nf-main-no-report');
+            row.appendChild(filtered);
+            bubble.classList.add('nf-main-original');
+          }
           // report 面标记：升级批渲染时走 applyOutputFace（与 live/sync 两腿同面）。
           // 只对源头身份为 root 的行落标（非 root / 旧存量行逐字保留原展示）。
           if (m.isRoot === true && m.text) {
@@ -1402,7 +1423,7 @@ function buildHistoryRow(m, i, ctx) {
         mountToolCardBody(card, { detailHtml, promptText, content: m.content, label: m.label, labelTail: lParts[1] || '' });
         row.appendChild(card);
         fragment.appendChild(row);
-        if (hasBody) attachToolClick(card);
+        if (hasBody) attachToolClick(card, !!(activeView && activeView.nfBareProcessRows), activeView.dom.chat.dataset.nfBgFoldProcess === '1');
         // Schedule 卡片（schedule-created-card 批 2026-11-05）：与 storage 腿逐字
         // 同形（进程行 + 卡片行；同一 builder、同一行 id 后缀）。
         const schedRow = scheduleCardRowForTool({
@@ -1653,6 +1674,7 @@ export function restoreFromBackendHistory(msgs, opts = {}) {
   // 可能在本页靠后位置，创建顺序倒挂 ⇒ 此刻才有完整答案）。
   syncQuoteJumpStates(chat);
   buildTurnSummariesForHistory(chat, { busyTail }); // #346 E4: re-derive turn headers from flat rows
+  if (busyTail && chat.id === 'chat') startWorklineDots(activeView);
   // #491: doc-order replay keeps each artifact beside its Pop tool row — same
   // as the live path and the storage-replay path; no re-anchor.
   // Scroll to bottom: immediate sync (for stable initial position before any async iframe load)
@@ -1694,6 +1716,7 @@ export function restoreFromBackendHistory(msgs, opts = {}) {
         // 第二处裸 innerHTML 赋值点——component-contract R5「只许减不许增」）。
         const faced = el.dataset && el.dataset.nfDeferOutput === '1' && applyOutputFace(el, text);
         if (!faced) el.innerHTML = renderMarkdownWithMath(text, parseVoice, opts);
+        if (el.closest('#chat')) el.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
       } catch (e) {
         el.textContent = text; // 回落纯文本（renderer 自身另有永不抛护栏，双保险）
       }
@@ -1736,6 +1759,86 @@ export function restoreHistoryAnchor(anchor) {
   const { chat, row, top } = anchor;
   const delta = row.getBoundingClientRect().top - chat.getBoundingClientRect().top - top;
   chat.scrollTop += delta;
+  historyAnchorSessions.get(chat)?.markSelfScroll();
+}
+
+// Layout coordinates exclude CSS transform animations on the reading row.
+function historyLayoutTop(el) {
+  let top = 0;
+  for (let node = el; node; node = node.offsetParent) top += node.offsetTop;
+  return top;
+}
+
+const historyAnchorSessions = new WeakMap();
+
+// One observer and one current reading position per scrolling container.
+function watchHistoryPrepend(chat, page, anchor) {
+  if (!anchor || typeof ResizeObserver === 'undefined') return () => {};
+  const layoutAnchor = a => ({ ...a, layoutTop: historyLayoutTop(a.row) - chat.scrollTop });
+  let session = historyAnchorSessions.get(chat);
+  if (!session) {
+    let stopped = false, raf = 0, stable = 0, selfTarget = null;
+    const pages = new Map();
+    const previousOverflowAnchor = chat.style.overflowAnchor;
+    chat.style.overflowAnchor = 'none';
+    const events = ['wheel', 'touchmove', 'pointerdown'];
+    const refresh = () => { const current = captureHistoryAnchor(chat); if (current) session.anchor = layoutAnchor(current); };
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      observer.disconnect();
+      if (raf) cancelAnimationFrame(raf);
+      chat.removeEventListener('scroll', onScroll);
+      for (const type of events) document.removeEventListener(type, stop, true);
+      document.removeEventListener('keydown', onKey, true);
+      chat.style.overflowAnchor = previousOverflowAnchor;
+      if (historyAnchorSessions.get(chat) === session) historyAnchorSessions.delete(chat);
+    };
+    const onKey = e => { if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) stop(); };
+    const onScroll = () => {
+      if (selfTarget !== null && Math.abs(chat.scrollTop - selfTarget) <= 1) { selfTarget = null; return; }
+      selfTarget = null;
+      refresh();
+    };
+    const observer = new ResizeObserver(entries => {
+      if (!chat.isConnected || !chat.contains(session.anchor.row)) return stop();
+      let growth = 0;
+      for (const entry of entries) {
+        const item = pages.get(entry.target);
+        if (!item) continue;
+        const height = entry.target.getBoundingClientRect().height;
+        growth = Math.max(growth, height - item.height);
+        item.height = height;
+      }
+      if (growth > 0) {
+        const a = session.anchor;
+        const delta = historyLayoutTop(a.row) - chat.scrollTop - a.layoutTop;
+        if (Math.abs(delta) > 0.5) {
+          chat.scrollTop += Math.max(-growth, Math.min(growth, delta));
+          selfTarget = chat.scrollTop;
+        }
+        stable = 0;
+      }
+    });
+    session = { anchor: layoutAnchor(anchor), pages, observer, refresh, markSelfScroll: () => { selfTarget = chat.scrollTop; } };
+    historyAnchorSessions.set(chat, session);
+    chat.addEventListener('scroll', onScroll, { passive: true });
+    for (const type of events) document.addEventListener(type, stop, { capture: true, passive: true });
+    document.addEventListener('keydown', onKey, true);
+    const tick = () => {
+      if (stopped) return;
+      if (!chat.isConnected || !chat.contains(session.anchor.row)) return stop();
+      const ready = [...pages].every(([el, state]) => el.isConnected && state.done && [...el.querySelectorAll('img')].every(img => img.complete));
+      stable = ready ? stable + 1 : 0;
+      if (stable >= 12) return stop();
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+  }
+  session.anchor = layoutAnchor(anchor);
+  session.pages.set(page, { height: page.getBoundingClientRect().height, done: false });
+  session.observer.observe(page);
+  return () => { const state = session.pages.get(page); if (state) state.done = true; };
 }
 
 /** rAF 换帧（后台标签 rAF 节流时 120ms 兜底 —— 挂载永不卡死）。 */
@@ -1801,9 +1904,10 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
       }
     }
     syncQuoteJumpStates(container);
-    buildTurnSummariesForHistory(container, { busyTail: false });
+    buildTurnSummariesForHistory(container, { busyTail: false, mainChat: activeView.dom.chat.id === 'chat', bareProcess: !!activeView.nfBareProcessRows });
     if (hooks.onBuilt && hooks.onBuilt(container) === false) return;
     const anchorChat = opts.scrollAnchor || null;
+    const finishAnchor = watchHistoryPrepend(anchorChat, container, captureHistoryAnchor(anchorChat));
     const jobs = [];
     for (const j of pendingToolBodies) jobs.push(() => { j.el.innerHTML = j.build(); });
     for (const j of pendingRenders) jobs.push(() => {
@@ -1813,8 +1917,9 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
       // 批）。短路由 && 承担，赋值点仍只有一处（component-contract R5 零新增）。
       const faced = j.el.dataset && j.el.dataset.nfDeferOutput === '1' && applyOutputFace(j.el, j.text);
       if (!faced) j.el.innerHTML = renderMarkdownWithMath(j.text, j.parseVoice, j.opts);
+      if (j.el.closest('#chat')) j.el.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
     });
-    for (let ji = 0; ji < jobs.length; ji += MOUNT_UPGRADE_BATCH) {
+    for (let ji = 0; ji < jobs.length;) {
       const end = Math.min(ji + MOUNT_UPGRADE_BATCH, jobs.length);
       // 冷启动批⑤：同上护栏 —— 单片失败不拖垮整页升级批（病态输入回落
       // 其 textContent 纯文本，链继续）。
@@ -1829,6 +1934,7 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
       if (end < jobs.length) await nextMountFrame();
     }
     if (hooks.onDone) hooks.onDone();
+    finishAnchor();
   } finally {
     renderGateEnd();
   }
