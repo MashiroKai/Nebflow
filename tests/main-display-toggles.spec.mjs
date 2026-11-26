@@ -122,6 +122,30 @@ test('hidden zero-block has no quote entry; report quote excludes narration', as
   } finally { await session.close(); }
 });
 
+test('default-on copy preserves original report source', async ({ browser }) => {
+  const session = await createSession(browser, { width: 1280, height: 800 });
+  try {
+    await session.page.addInitScript(() => {
+      window.__copiedText = '';
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.__copiedText = text; } } });
+    });
+    await session.boot({ messages: [{ type: 'user', text: 'question' }, { type: 'ai', isRoot: true, text: 'outside<report>report</report>', timestamp: 1795320001000 }] });
+    await session.page.locator('#chat .row.ai .msg-copy:not(.msg-quote-btn)').click();
+    expect(await session.page.evaluate(() => window.__copiedText)).toBe('outside<report>report</report>');
+  } finally { await session.close(); }
+});
+
+test('default-on quote preserves existing report excerpt', async ({ browser }) => {
+  const session = await createSession(browser, { width: 1280, height: 800 });
+  try {
+    await session.boot({ messages: [{ type: 'user', text: 'question' }, { type: 'ai', text: 'outside<report>report</report>', timestamp: 1795320001000 }] });
+    await session.page.locator('#chat .row.ai .msg-quote-btn').click();
+    const refs = await session.page.evaluate(async () => (await import('/js/chatView.js')).activeView.pendingAttachments);
+    expect(refs[0].content.excerpt).toBe('report');
+    expect(refs[0].content.fullText).toBe('outside<report>report</report>');
+  } finally { await session.close(); }
+});
+
 test('settings expose blue-message and non-report switches', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
