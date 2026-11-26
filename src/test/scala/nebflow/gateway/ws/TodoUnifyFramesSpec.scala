@@ -149,6 +149,37 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
   private def rowOf(frames: List[Json], idx: Int = 0): Json =
     frames.lift(idx).flatMap(_.hcursor.downField("task").focus).getOrElse(Json.Null)
 
+  test("event task parse fallback preserves original input without guessing a schedule") {
+    withRig { (c, res) =>
+      val text = "remind me whenever it feels right"
+      val frame = Json.obj("type" -> "previewEventTask".asJson, "sessionId" -> "s1".asJson,
+        "originalInput" -> text.asJson).noSpaces
+      for
+        _ <- IO(assert(WsDispatch.handlers.contains("previewEventTask"), "preview handler must exist"))
+        result <- send(c, "previewEventTask", frame)
+        rows <- res.scheduledTaskStore.loadTasks("s1")
+      yield
+        assertEquals(types(result), List("eventTaskFormFallback"))
+        assertEquals(result.head.hcursor.get[String]("originalInput").toOption, Some(text))
+        assertEquals(result.head.hcursor.downField("triggerAt").focus, None)
+        assertEquals(result.head.hcursor.downField("condition").focus, None)
+        assertEquals(rows, Nil)
+    }
+  }
+
+  test("legacy update rejects invalid repeat and leaves the stored row unchanged") {
+    withRig { (c, res) =>
+      val task = ScheduledTask("repeat-legacy", "s1", "before", now + 3600000L, now, repeat = Some("daily"))
+      for
+        _ <- res.scheduledTaskStore.addTask(task)
+        result <- send(c, "updateScheduledTask", """{"type":"updateScheduledTask","id":"repeat-legacy","repeat":"bad-repeat"}""")
+        saved <- res.scheduledTaskStore.loadTasks("s1")
+      yield
+        assertEquals(types(result), List("error"))
+        assertEquals(saved.head.repeat, Some("daily"))
+    }
+  }
+
   test("concurrent event task patches preserve both fields") {
     import cats.effect.Deferred
     import cats.effect.testkit.TestControl

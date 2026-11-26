@@ -45,6 +45,7 @@ private[gateway] object WsTasksWorkspaceHandlers:
     "updateScheduledTask" -> handleUpdateScheduledTask,
     "toggleScheduledTask" -> handleToggleScheduledTask,
     "setEventTaskState" -> handleSetEventTaskState,
+    "previewEventTask" -> handlePreviewEventTask,
     "completeTodo" -> handleCompleteTodo,
     "answerTodoDecision" -> handleAnswerTodoDecision,
     "uncompleteTodo" -> handleUncompleteTodo,
@@ -823,6 +824,20 @@ private[gateway] object WsTasksWorkspaceHandlers:
    * 🔴 priority 只对待办面生效（`t.isTodo`），定时任务面传 priority 不改任何字段
    * ——定时任务面语义零改动。
    */
+  private def handlePreviewEventTask(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    val original = parsedJson(text).hcursor.get[String]("originalInput").getOrElse("")
+    if original.isBlank then
+      wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "previewEventTask".asJson,
+        "message" -> "originalInput is required".asJson))
+    else
+      // Full task intent parsing is not available; preserve the user's words without guessing.
+      wsSend(Json.obj("type" -> "eventTaskFormFallback".asJson, "originalInput" -> original.asJson))
+
   private def handleSetEventTaskState(
     ctx: WsDispatchCtx,
     text: String,
