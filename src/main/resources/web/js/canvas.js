@@ -2325,6 +2325,21 @@ export async function openWorkspaceItem(item) {
   if (item.error) {
     // 已有该路径标签（后台刷新失败）→ 保留原内容，不覆盖成错误提示。
     if (tabs.has(id)) {
+      const lazyEntry = tabs.get(id);
+      if (viaRestore && lazyEntry._lazyState === 'loading') {
+        lazyEntry._lazyState = 'error';
+        lazyEntry.paneEl.textContent = `读取失败：${item.error}`;
+        const retry = document.createElement('button');
+        retry.className = 'viewer-retry-btn';
+        retry.textContent = '重试';
+        retry.addEventListener('click', () => {
+          lazyEntry._lazyState = 'loading';
+          lazyEntry.paneEl.textContent = '加载中…';
+          sendFileRestoreRequests([lazyEntry]);
+        });
+        lazyEntry.paneEl.appendChild(retry);
+        return;
+      }
       // 手动刷新收到错误应答（文件此刻不可读）：原内容照旧保留（F3 纪律），
       // 但点击不能无声蒸发——给可见失败反馈。后台刷新照旧静默。
       if (manual) window.__showToast?.(t('canvas.refreshFailed', { error: item.error }), 'error');

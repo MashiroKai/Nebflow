@@ -125,6 +125,7 @@ async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, ls
         const f = files[m.path];
         ws.send(JSON.stringify({
           type: 'fileContent', path: m.path, absPath: m.path,
+          ...(f.error ? { error: f.error } : {}),
           ...(f.content !== undefined ? { content: f.content } : {}),
           itemType: f.itemType || 'markdown', fileName: m.path.split('/').pop(),
           size: f.size ?? (f.content ? f.content.length : 0),
@@ -216,6 +217,20 @@ test('closing immediately flushes the reading position by file path', async ({ b
     (await import('/js/canvas.js')).closeTab(id);
   }, { id: KEEPER_ID });
   expect(await page.evaluate(path => JSON.parse(localStorage.getItem(`canvas_scroll_path:${location.origin}:${path}`) || 'null')?.top, KEEPER)).toBe(600);
+  await ctx.close();
+});
+
+test('failed lazy read shows retry and can recover', async ({ browser }) => {
+  const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)], activeTabId: KEEPER_ID };
+  const files = { [KEEPER]: { content: MD(30) }, [CLOSED]: { error: 'missing' } };
+  const { ctx, page } = await bootPage(browser, { lsSeed: archive, serverArchive: archive, files });
+  await expect(page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`)).toBeVisible();
+  await page.evaluate(async id => (await import('/js/canvas.js')).setActiveTab(id), CLOSED_ID);
+  const pane = page.locator(paneSel(CLOSED_ID));
+  await expect(pane.getByRole('button', { name: /重试/ })).toBeVisible();
+  files[CLOSED] = { content: MD(30) };
+  await pane.getByRole('button', { name: /重试/ }).click();
+  await expect(pane.locator('.canvas-md-scroll')).toBeVisible();
   await ctx.close();
 });
 
