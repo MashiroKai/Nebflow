@@ -46,4 +46,16 @@ try {
   const stale = await other.evaluate(async key => { const {renderMarkdownWithMath} = await import('/js/utils.js'); const d=document.createElement('div'); d.innerHTML=renderMarkdownWithMath(`<span data-ktx="${key}" style="position:fixed" onclick="alert(1)">x</span>`); const s=d.querySelector('span'); return {marker:s.hasAttribute('data-ktx'),position:s.style.position,handler:s.hasAttribute('onclick')}; }, oldKey);
   assert.deepEqual(stale,{marker:false,position:'',handler:false});
   console.log('PASS previous-page marker rejected');
+  const config = await page.evaluate(async () => {
+    const {renderMarkdownWithMath} = await import('/js/utils.js');
+    const original = katex.renderToString; const observed = [];
+    katex.renderToString = (tex, opts) => { observed.push({trust:opts.trust,strict:opts.strict}); return original(tex,opts); };
+    const output = ['\\\\htmlClass{evil}{x}', '\\\\href{javascript:alert(1)}{x}', '\\\\includegraphics{https://example.test/x}'].map(tex => renderMarkdownWithMath('$'+tex+'$'));
+    katex.renderToString = original;
+    return {observed,output};
+  });
+  assert.equal(config.observed.length,3);
+  assert(config.observed.every(x => x.trust === false && x.strict));
+  assert(config.output.every(x => !x.includes('class="evil"') && !x.includes('href="javascript:') && !x.includes('<img')));
+  console.log('PASS KaTeX trust false and strict configuration');
 } finally { await browser.close(); }
