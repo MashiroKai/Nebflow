@@ -887,8 +887,10 @@ export function renderSettings() {
       ${setGroup(setRow({ title: t('settings.language'), control: `<select class="cfg-select set-field" id="cfg-language" style="width:auto">${langOpts}</select>` }))}
       ${setGroup(`${setNavRow({ icon: statusIcon('message-square', 16), title: t('settings.messageDisplay'), id: 'message-display-entry', expand: true, expanded: messageDisplayExpanded, controls: 'message-display-body' })}
         <div class="set-collapse-body" id="message-display-body" ${messageDisplayExpanded ? '' : 'hidden'}>
-          ${setRow({ title: t('settings.mainBlueMessages'), hint: t('settings.mainBlueMessagesHint'), control: toggleHTML({ on: localStorage.getItem(key('mainBlueMessages')) !== '0', id: 'toggle-main-blue-messages', label: t('settings.mainBlueMessages') }) })}
-          ${setRow({ title: t('settings.mainNonReport'), hint: t('settings.mainNonReportHint'), control: toggleHTML({ on: localStorage.getItem(key('mainNonReport')) !== '0', id: 'toggle-main-non-report', label: t('settings.mainNonReport') }) })}
+          ${setRow({ title: t('settings.mainBlueMessages'), control: toggleHTML({ on: localStorage.getItem(key('mainBlueMessages')) !== '0', id: 'toggle-main-blue-messages', label: t('settings.mainBlueMessages') }) })}
+          <div class="set-row-hint" id="main-blue-hint">${t('settings.mainBlueMessagesHint')}</div>
+          ${setRow({ title: t('settings.mainNonReport'), control: toggleHTML({ on: localStorage.getItem(key('mainNonReport')) !== '0', id: 'toggle-main-non-report', label: t('settings.mainNonReport') }) })}
+          <div class="set-row-hint" id="main-non-report-hint">${t('settings.mainNonReportHint')}</div>
         </div>`)}
       ${ORB_SETTINGS_VISIBLE ? renderAppearanceSection() : ''}
       ${setGroup(
