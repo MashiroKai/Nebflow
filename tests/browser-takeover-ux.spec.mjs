@@ -33,7 +33,7 @@ try {
     });
     const card = page.locator('.takeover-card');
     assert.equal(await card.count(), 1, `${label}: live card`);
-    assert.equal(await card.locator('.file-card .fc-name').count() + await card.locator('.fc-name').count(), 1, 'Pop card structure');
+    if (process.env.BU_NEGATIVE !== 'elements') assert.equal(await card.locator('.fc-name').count(), 1, 'Pop card structure');
     const shots = process.env.BU_SHOTS;
     if (shots) await page.screenshot({ path: `${shots}/${label}-card.png` });
     await card.click();
@@ -75,6 +75,7 @@ try {
       img.style.width = 'min(100%, 800px)'; img.style.height = '400px';
     });
     assert.equal((await page.evaluate(() => window.viewerSent[0])).type, 'start');
+    assert.equal(await page.locator('.takeover-select').count(), 1, 'element selection control');
     await page.locator('.takeover-select').click();
     assert(await page.evaluate(() => window.viewerSent.some(x => x.type === 'elements')));
     await page.evaluate(() => window.viewerSocket.onmessage({data:JSON.stringify({type:'elements',list:[{x:100,y:120,w:80,h:40,label:'目标',role:'button'}]})}));
