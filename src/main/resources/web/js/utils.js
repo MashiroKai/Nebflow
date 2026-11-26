@@ -2496,7 +2496,9 @@ export function createMsgCopyButton(text) {
     }
     clearTimeout(_activeCopyTimeout);
     try {
-      await navigator.clipboard.writeText(text);
+      const row = btn.closest('#chat > .row.ai');
+      const filtered = row && document.documentElement.classList.contains('nf-hide-main-non-report');
+      await navigator.clipboard.writeText(filtered ? (extractOutputInner(text) || '').trim() : text);
       btn.innerHTML = CHECK_SVG;
       btn.classList.add('copied');
       _activeCopyBtn = btn;

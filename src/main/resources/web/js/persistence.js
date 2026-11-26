@@ -17,7 +17,8 @@ import { evict as evictLocalStore } from './localStore.js';
 import { activeView } from './chatView.js';
 import { startWorklineDots } from './workline.js';
 import { t } from './i18n.js';
-import { renderMarkdownWithMath, escapeHtml, appendTextWithMentions, appendUserTextWithFences, smartScroll, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, esc, localizeToolLabel, localizeToolSummary, renderHighlightedContent, isBgAgentId, shouldFollowBottom, deviceTagHtml } from './utils.js';
+import { renderMarkdownWithMath, escapeHtml, appendTextWithMentions, appendUserTextWithFences, smartScroll, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, esc, localizeToolLabel, localizeToolSummary, renderHighlightedContent, isBgAgentId, shouldFollowBottom, deviceTagHtml, extractOutputInner } from './utils.js';
+import { setHtmlTree } from './dom.js';
 // output 块语法批（作者令 2026-10-31）：历史重放腿同 live 腿一个 output 面——
 // 平衡 <output> 对 ⇒ 正常态只渲染块内，角标展开回原文（turnGroup toggle）。
 import { applyOutputFace, hasOutputBlock, markZeroBlockFace, outputFirstPaintText } from './outputTag.js';
@@ -774,6 +775,15 @@ export function restoreFromStorage(opts = {}) {
             bubble.innerHTML = renderMarkdownWithMath(m.text || '', true, rootFace ? { report: true } : undefined);
             if (rootFace && m.text) markZeroBlockFace(bubble, m.text || '');
           }
+          if (chat.id === 'chat' && !rootFace) {
+            const inner = extractOutputInner(m.text || '');
+            const filtered = document.createElement('div');
+            filtered.className = 'bubble ai nf-main-filtered';
+            if (inner === null) row.classList.add('nf-main-no-report');
+            else setHtmlTree(filtered, renderMarkdownWithMath(inner));
+            bubble.classList.add('nf-main-original');
+            row.appendChild(filtered);
+          }
           if (chat.id === 'chat') bubble.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
           row.appendChild(bubble);
         }
@@ -1256,6 +1266,15 @@ function buildHistoryRow(m, i, ctx) {
           });
           const bubble = document.createElement('div');
           bubble.className = 'bubble ai';
+          if (chatEl.id === 'chat' && m.isRoot !== true) {
+            const filtered = document.createElement('div');
+            filtered.className = 'bubble ai nf-main-filtered';
+            const inner = extractOutputInner(m.text || '');
+            if (inner !== null) deferMd(filtered, inner, true);
+            else row.classList.add('nf-main-no-report');
+            row.appendChild(filtered);
+            bubble.classList.add('nf-main-original');
+          }
           // report 面标记：升级批渲染时走 applyOutputFace（与 live/sync 两腿同面）。
           // 只对源头身份为 root 的行落标（非 root / 旧存量行逐字保留原展示）。
           if (m.isRoot === true && m.text) {

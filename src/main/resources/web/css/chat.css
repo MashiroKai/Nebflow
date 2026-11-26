@@ -1468,6 +1468,14 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 /* Injected bubble（工具/Delegate/节点/后台任务注入行）：same silhouette as
    `.bubble.user` —— 它在归属上就是**我方**（代表本机账号发出），故底色与
    `.bubble.user` 同档（绿），不再自带第三色。色值归宿见 glass.css 单点块。 */
+/* Only the primary conversation's received injection rows are configurable. */
+.nf-hide-main-blue #chat > .row:has(> .bubble.injected:not(.schedule-card)) { display: none; }
+.nf-hide-main-non-report #chat > .row:has(> .bubble[data-nf-zero-output]),
+.nf-hide-main-non-report #chat > .row.nf-main-no-report { display: none; }
+#chat .nf-main-filtered { display: none; }
+.nf-hide-main-non-report #chat .nf-main-filtered { display: block; }
+.nf-hide-main-non-report #chat .nf-main-original { display: none; }
+
 .bubble.injected {
   color: var(--color-text);
   border-bottom-right-radius: var(--ds-radius-badge);

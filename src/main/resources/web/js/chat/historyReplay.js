@@ -23,7 +23,8 @@
 import state from '../state.js';
 import { activeView } from '../chatView.js';
 import { t } from '../i18n.js';
-import { renderMarkdownWithMath, shouldFollowBottom } from '../utils.js';
+import { renderMarkdownWithMath, shouldFollowBottom, extractOutputInner } from '../utils.js';
+import { setHtmlTree } from '../dom.js';
 import { applyReplayFace } from '../outputTag.js';
 import { restoreFromBackendHistory, findLastRealMessage } from '../persistence.js';
 import {
@@ -253,6 +254,15 @@ export function replayHistoryPageInitialLoad(msg, view) {
           activeView.stream.currentAiBubble._nfText = activeView.stream.aiText;
         } else if (!applyReplayFace(activeView.stream.currentAiBubble, activeView.stream.aiText, { root: txtRoot, streaming: isStillBusy, cache: !isStillBusy })) {
           activeView.stream.currentAiBubble.innerHTML = renderMarkdownWithMath(activeView.stream.aiText, true, { cache: !isStillBusy }) + (isStillBusy ? '<span class="cursor"></span>' : '');
+        }
+        if (!isStillBusy && activeView.id === 'primary' && !txtRoot) {
+          const inner = extractOutputInner(activeView.stream.aiText);
+          const filtered = document.createElement('div');
+          filtered.className = 'bubble ai nf-main-filtered';
+          if (inner === null) row.classList.add('nf-main-no-report');
+          else setHtmlTree(filtered, renderMarkdownWithMath(inner));
+          activeView.stream.currentAiBubble.classList.add('nf-main-original');
+          row.appendChild(filtered);
         }
         row.appendChild(activeView.stream.currentAiBubble);
         chat.appendChild(row);

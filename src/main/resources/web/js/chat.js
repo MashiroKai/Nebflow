@@ -131,7 +131,9 @@ function toolLineResultText(label, summary) {
  *  order is now the structure, not a post-pass.) Funnelling through one helper
  *  still means no render path can grow a second append semantic. */
 function appendChatRow(chat, row) {
-  chat.append(row);
+  const line = chat.id === 'chat' ? chat.querySelector(':scope > .nf-workline') : null;
+  if (line) chat.insertBefore(row, line);
+  else chat.append(row);
 }
 
 // Permission-card escalation targets → shield label keys (permshield F1): the
@@ -915,6 +917,18 @@ export function finishAi(durationMs, model) {
       // hidden；turn-header 角标展开见原文，turnGroup 读戳）。非 root 逐字不变。
       bubble.innerHTML = renderMarkdownWithMath(activeView.stream.aiText || '', true, rootFace ? { report: true } : undefined);
       if (rootFace) markZeroBlockFace(bubble, activeView.stream.aiText || '');
+    }
+    if (activeView.dom.chat.id === 'chat' && !rootFace) {
+      const row = bubble.closest('.row');
+      const inner = extractOutputInner(activeView.stream.aiText || '');
+      if (row) {
+        row.classList.toggle('nf-main-no-report', inner === null);
+        const filtered = document.createElement('div');
+        filtered.className = 'bubble ai nf-main-filtered';
+        if (inner !== null) filtered.innerHTML = renderMarkdownWithMath(inner);
+        bubble.classList.add('nf-main-original');
+        row.insertBefore(filtered, bubble);
+      }
     }
     if (activeView.dom.chat.id === 'chat') bubble.querySelectorAll('details.nf-human-details').forEach(el => el.remove());
     bubble._nfText = activeView.stream.aiText || '';
