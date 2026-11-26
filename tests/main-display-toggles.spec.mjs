@@ -76,6 +76,7 @@ test('legacy unmarked history obeys non-report switch', async ({ browser }) => {
       { type: 'ai', text: 'legacy outside<report>legacy visible report</report>' },
     ] });
     await session.page.locator('#settings-btn').click();
+    await session.page.locator('#message-display-entry').click();
     await session.page.locator('#toggle-main-non-report').click();
     await session.page.locator('#settings-modal-close').click();
     await expect(session.page.locator('#chat')).not.toContainText('legacy private narration', { useInnerText: true });
@@ -93,6 +94,7 @@ test('report copy excludes outside text when non-report is off', async ({ browse
     });
     await session.boot({ messages: [{ type: 'user', text: 'question' }, { type: 'ai', isRoot: true, text: 'outside secret<report>report only</report>', timestamp: 1795320001000 }] });
     await session.page.locator('#settings-btn').click();
+    await session.page.locator('#message-display-entry').click();
     await session.page.locator('#toggle-main-non-report').click();
     await session.page.locator('#settings-modal-close').click();
     await session.page.locator('#chat .row.ai .msg-copy:not(.msg-quote-btn)').click();
@@ -109,6 +111,7 @@ test('hidden zero-block has no quote entry; report quote excludes narration', as
       { type: 'ai', text: 'private prefix<report>quoted report</report>', timestamp: 1795320002000 },
     ] });
     await session.page.locator('#settings-btn').click();
+    await session.page.locator('#message-display-entry').click();
     await session.page.locator('#toggle-main-non-report').click();
     await session.page.locator('#settings-modal-close').click();
     const zero = session.page.locator('#chat > .row.ai').filter({ hasText: 'private zero' });
@@ -151,6 +154,7 @@ test('live unmarked terminal narration is hidden with non-report disabled', asyn
   try {
     await session.boot({ messages: [{ type: 'user', text: 'question' }] });
     await session.page.locator('#settings-btn').click();
+    await session.page.locator('#message-display-entry').click();
     await session.page.locator('#toggle-main-non-report').click();
     await session.page.locator('#settings-modal-close').click();
     await session.page.evaluate(async () => {
@@ -167,6 +171,7 @@ test('live report and quote exclude exterior when non-report disabled', async ({
   try {
     await session.boot({ messages: [{ type: 'user', text: 'question' }] });
     await session.page.locator('#settings-btn').click();
+    await session.page.locator('#message-display-entry').click();
     await session.page.locator('#toggle-main-non-report').click();
     await session.page.locator('#settings-modal-close').click();
     await session.page.evaluate(async () => {
@@ -188,6 +193,7 @@ test('local history filters unmarked narration and report exterior', async ({ br
   try {
     await session.boot();
     await session.page.locator('#settings-btn').click();
+    await session.page.locator('#message-display-entry').click();
     await session.page.locator('#toggle-main-non-report').click();
     await session.page.locator('#settings-modal-close').click();
     await session.page.evaluate(async () => {
@@ -211,6 +217,7 @@ test('reconnect busy partial narration is not visible when disabled', async ({ b
   try {
     await session.boot();
     await session.page.locator('#settings-btn').click();
+    await session.page.locator('#message-display-entry').click();
     await session.page.locator('#toggle-main-non-report').click();
     await session.page.locator('#settings-modal-close').click();
     await session.page.evaluate(async () => {
@@ -231,6 +238,7 @@ test('reconnect completed unmarked report excludes outside text', async ({ brows
   try {
     await session.boot();
     await session.page.locator('#settings-btn').click();
+    await session.page.locator('#message-display-entry').click();
     await session.page.locator('#toggle-main-non-report').click();
     await session.page.locator('#settings-modal-close').click();
     await session.page.evaluate(async () => {
@@ -252,6 +260,11 @@ test('settings expose blue-message and non-report switches', async ({ browser })
   try {
     await session.boot();
     await session.page.locator('#settings-btn').click();
+    await expect(session.page.locator('#message-display-entry')).toBeVisible();
+    await expect(session.page.locator('#message-display-entry')).toHaveAttribute('aria-expanded', 'false');
+    await session.page.locator('#message-display-entry').click();
+    await expect(session.page.locator('#message-display-entry')).toHaveAttribute('aria-expanded', 'true');
+    await expect(session.page.locator('#message-display-body')).toHaveClass(/set-collapse-body/);
     await expect(session.page.locator('#toggle-main-blue-messages')).toBeVisible();
     await expect(session.page.locator('#toggle-main-non-report')).toBeVisible();
   } finally { await session.close(); }
@@ -267,6 +280,7 @@ test('all off hides injected messages and root narration but keeps report', asyn
       { type: 'ai', isRoot: true, text: 'outside narration<report>visible report</report>' },
     ] });
     await session.page.locator('#settings-btn').click();
+    await session.page.locator('#message-display-entry').click();
     await session.page.locator('#toggle-main-blue-messages').click();
     await session.page.locator('#toggle-main-non-report').click();
     await session.page.locator('#settings-modal-close').click();

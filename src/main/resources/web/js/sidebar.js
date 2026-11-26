@@ -495,6 +495,7 @@ function buildSegmentRowHtml(s, i) {
  *  keeps the panel open; a fresh session starts collapsed (advanced option —
  *  not persisted to storage on purpose). */
 let sttAdvanceExpanded = false;
+let messageDisplayExpanded = false;
 
 /** Tool result TTL panel — same session-memory collapse semantics as STT
  *  advance (#341): collapsed by default, expanded state survives re-renders
@@ -884,11 +885,12 @@ export function renderSettings() {
     <section class="sp-panel-group" data-panel-group="general"><h2>${t('settings.general')}</h2>
     ${setCard({ body: `
       ${setGroup(setRow({ title: t('settings.language'), control: `<select class="cfg-select set-field" id="cfg-language" style="width:auto">${langOpts}</select>` }))}
+      ${setGroup(`${setNavRow({ icon: statusIcon('message-square', 16), title: t('settings.messageDisplay'), id: 'message-display-entry', expand: true, expanded: messageDisplayExpanded, controls: 'message-display-body' })}
+        <div class="set-collapse-body" id="message-display-body" ${messageDisplayExpanded ? '' : 'hidden'}>
+          ${setRow({ title: t('settings.mainBlueMessages'), hint: t('settings.mainBlueMessagesHint'), control: toggleHTML({ on: localStorage.getItem(key('mainBlueMessages')) !== '0', id: 'toggle-main-blue-messages', label: t('settings.mainBlueMessages') }) })}
+          ${setRow({ title: t('settings.mainNonReport'), hint: t('settings.mainNonReportHint'), control: toggleHTML({ on: localStorage.getItem(key('mainNonReport')) !== '0', id: 'toggle-main-non-report', label: t('settings.mainNonReport') }) })}
+        </div>`)}
       ${ORB_SETTINGS_VISIBLE ? renderAppearanceSection() : ''}
-      ${setGroup(
-        setRow({ title: t('settings.mainBlueMessages'), control: toggleHTML({ on: localStorage.getItem(key('mainBlueMessages')) !== '0', id: 'toggle-main-blue-messages', label: t('settings.mainBlueMessages') }) })
-        + setRow({ title: t('settings.mainNonReport'), control: toggleHTML({ on: localStorage.getItem(key('mainNonReport')) !== '0', id: 'toggle-main-non-report', label: t('settings.mainNonReport') }) })
-      )}
       ${setGroup(
         setRow({
           title: t('settings.thinkingMode'),
@@ -1205,6 +1207,14 @@ function bindSettingsEvents(content, cfg) {
   // 作者重裁候选 B ①）：档位写入的唯一 UI 入口 = 顶栏盾牌（main.js
   // `initSafetyToggle` → WS `setSafetyMode` → 后端 `persistGlobalSafetyMode` 落盘
   // `nebflow.json` 的 `safety.defaultMode`），此处不再有第二个写入口。
+
+  document.getElementById('message-display-entry')?.addEventListener('click', () => {
+    messageDisplayExpanded = !messageDisplayExpanded;
+    const body = document.getElementById('message-display-body');
+    const toggle = document.getElementById('message-display-entry');
+    if (body) body.hidden = !messageDisplayExpanded;
+    if (toggle) toggle.setAttribute('aria-expanded', String(messageDisplayExpanded));
+  });
 
   for (const [id, storage] of [['toggle-main-blue-messages', 'mainBlueMessages'], ['toggle-main-non-report', 'mainNonReport']]) {
     document.getElementById(id)?.addEventListener('click', function() {
