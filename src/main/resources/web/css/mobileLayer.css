@@ -921,9 +921,8 @@ body.mobile-layer .mobile-panel-capsule {
   display: flex;
   align-items: center;
   justify-content: center;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-align: center;
+  overflow-wrap: anywhere;
   pointer-events: none;
 }
 body.mobile-layer .mobile-panel-actions {
