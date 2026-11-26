@@ -18,6 +18,8 @@ try {
   const result = await page.evaluate(async () => {
     const {renderMarkdownWithMath} = await import('/js/utils.js');
     const box = document.createElement('div');
+    const cjk = document.createElement('div'); cjk.innerHTML = renderMarkdownWithMath('**结论：**正文');
+    if (!cjk.querySelector('strong') || cjk.textContent.includes('**')) throw new Error('CJK emphasis regression');
     box.innerHTML = renderMarkdownWithMath('**粗体**\n\n<span style="color:#d93025">强调</span>\n\n<details><summary>摘要</summary>内容</details>\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```js\nconst x = 1;\n```');
     return {bold:box.querySelector('strong')?.textContent, color:box.querySelector('span[style]')?.style.color, details:box.querySelector('details summary')?.textContent, table:box.querySelectorAll('table td').length, code:box.querySelector('pre code')?.textContent};
   });
