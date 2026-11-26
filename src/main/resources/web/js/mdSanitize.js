@@ -6,6 +6,23 @@ const SVG = new Set('svg path rect circle line polyline polygon g'.split(' '));
 const ATTR = new Set('class id title alt width height type checked disabled start reversed colspan rowspan scope open role tabindex viewbox preserveaspectratio fill stroke stroke-width stroke-linecap stroke-linejoin d x y x1 y1 x2 y2 rx ry cx cy r points transform encoding display xmlns rowspacing columnalign columnspacing scriptlevel displaystyle'.split(' '));
 const DROP = new Set('script iframe object embed form meta base style link template textarea select option'.split(' '));
 const URLS = new Set(['href','src']);
+
+// Native rich-copy includes DOM attributes; never export page-local math keys.
+document.addEventListener('copy', event => {
+  const selection = document.getSelection();
+  if (!selection || selection.rangeCount === 0 || !event.clipboardData) return;
+  const range = selection.getRangeAt(0);
+  const common = range.commonAncestorContainer;
+  const root = common instanceof Element ? common : common.parentElement;
+  const fragment = range.cloneContents();
+  if (!root?.closest('[data-ktx]') && !fragment.querySelector('[data-ktx]')) return;
+  const holder = document.createElement('div');
+  holder.appendChild(fragment);
+  holder.querySelectorAll('[data-ktx]').forEach(el => el.removeAttribute('data-ktx'));
+  event.clipboardData.setData('text/plain', selection.toString());
+  event.clipboardData.setData('text/html', sanitizeMarkdownHtml(holder.innerHTML));
+  event.preventDefault();
+}, true);
 const mathKey = Array.from(crypto.getRandomValues(new Uint8Array(24)), x => x.toString(16).padStart(2, '0')).join('');
 const mathStyles = new Set('height width min-width max-width top bottom left right position vertical-align margin margin-left margin-right margin-top margin-bottom padding padding-left padding-right padding-top padding-bottom border-bottom-width border-top-width border-right-width border-left-width color background-color font-size font-weight font-style text-align'.split(' '));
 export function markTrustedMath(html) {

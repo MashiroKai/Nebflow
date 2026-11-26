@@ -58,4 +58,19 @@ try {
   assert(config.observed.every(x => x.trust === false && x.strict));
   assert(config.output.every(x => !x.includes('class="evil"') && !x.includes('href="javascript:') && !x.includes('<img')));
   console.log('PASS KaTeX trust false and strict configuration');
+  const copy = await page.evaluate(async () => {
+    const {renderMarkdownWithMath} = await import('/js/utils.js');
+    const host = document.createElement('div'); host.innerHTML = renderMarkdownWithMath('$x$'); document.body.appendChild(host);
+    const range = document.createRange(); range.selectNodeContents(host); const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
+    const clipboard = new DataTransfer(); const event = new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:clipboard}); host.dispatchEvent(event);
+    const text = clipboard.getData('text/plain'), html = clipboard.getData('text/html');
+    selection.removeAllRanges(); range.selectNodeContents(document.body); selection.addRange(range); selection.removeAllRanges();
+    const plainHost=document.createElement('div'); plainHost.textContent='plain'; document.body.appendChild(plainHost); range.selectNodeContents(plainHost); selection.addRange(range);
+    const untouched = new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:new DataTransfer()}); plainHost.dispatchEvent(untouched);
+    return {text, html, prevented:event.defaultPrevented, untouched:untouched.defaultPrevented};
+  });
+  assert(copy.text.length > 0 && !copy.text.includes('data-ktx'));
+  assert(copy.html.includes('katex') && !copy.html.includes('data-ktx'));
+  assert.equal(copy.prevented,true); assert.equal(copy.untouched,false);
+  console.log('PASS native plain and rich copy; unrelated selection untouched');
 } finally { await browser.close(); }
