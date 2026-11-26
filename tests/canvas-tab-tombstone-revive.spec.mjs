@@ -71,7 +71,7 @@ test.afterAll(async () => { await new Promise((r) => server.close(r)); });
  * （测内可变，模拟服务端 merge 演进）；getDelayMs 给 GET 加延迟（钉「先恢复、
  * 后到墓碑」的清扫时序）；putBodies 捕获全部 PUT 载荷。
  */
-async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, lsSeed = null, instrumentResize = false, viewport = { width: 1440, height: 960 }, readDelayMs = 0, controlledPath = null } = {}) {
+async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, lsSeed = null, instrumentResize = false, viewport = { width: 1440, height: 960 }, readDelayMs = 0, controlledPath = null, flightTimeoutMs = null } = {}) {
   const ctx = await browser.newContext({ viewport });
   await ctx.addInitScript(({ seed }) => {
     localStorage.setItem('nebflow_token', 't'); localStorage.setItem('neblink_token', 't');
@@ -84,6 +84,10 @@ async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, ls
       sessionStorage.setItem('test-seeded', '1');
     }
   }, { seed: lsSeed });
+  if (flightTimeoutMs !== null) await ctx.addInitScript(timeout => {
+    const native = window.setTimeout;
+    window.setTimeout = (fn, ms, ...args) => native(fn, ms === 30000 ? timeout : ms, ...args);
+  }, flightTimeoutMs);
   if (instrumentResize) await ctx.addInitScript(() => {
     const Native = window.ResizeObserver;
     window.__scrollObservers = [];
@@ -316,6 +320,89 @@ test('wrong token for another flight cannot cross-deliver', async ({ browser }) 
     return seen;
   });
   expect(seen).toEqual(['A', 'B']);
+  await ctx.close();
+});
+
+test('late legacy error preserves new success during another flight', async ({ browser }) => {
+  const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER)], activeTabId: KEEPER_ID };
+  const { ctx, page, sendFrame } = await bootPage(browser, { lsSeed: archive, serverArchive: archive, files: { [KEEPER]: { content: '# NEW SUCCESS' } } });
+  const pane = page.locator(paneSel(KEEPER_ID));
+  await expect(pane.locator('.canvas-md-scroll')).toContainText('NEW SUCCESS');
+  await page.evaluate(async path => {
+    window.__laterSeen = []; window.__laterFlight = [];
+    (await import('/js/ws.js')).onMessage('fileContent', m => window.__laterSeen.push(m));
+    (await import('/js/fileReadFlight.js')).requestFile('readFile', { sessionId: 's', rootPath: '/tmp' }, path, 'pending', m => window.__laterFlight.push(m), () => {});
+  }, KEEPER);
+  sendFrame({ type: 'fileContent', path: KEEPER, error: 'OLD ERROR' });
+  await expect.poll(() => page.evaluate(() => window.__laterSeen.length)).toBe(1);
+  expect(await page.evaluate(() => window.__laterFlight)).toEqual([]);
+  await expect(pane.locator('.canvas-md-scroll')).toContainText('NEW SUCCESS');
+  await expect(pane).not.toContainText('OLD ERROR');
+  await expect(pane.getByRole('button', { name: /重试/ })).toHaveCount(0);
+  await ctx.close();
+});
+
+test('unknown token same key is broadcast but not delivered or consumed by canvas', async ({ browser }) => {
+  const { ctx, page, sendFrame } = await bootPage(browser, { serverArchive: null });
+  const path = '/tmp/tomb/unknown-managed.md';
+  await page.evaluate(async path => {
+    window.__unknownSeen = []; window.__unknownFlight = [];
+    (await import('/js/ws.js')).onMessage('fileContent', m => window.__unknownSeen.push(m));
+    (await import('/js/fileReadFlight.js')).requestFile('pop.readFile', {}, path, 'pending', m => window.__unknownFlight.push(m), () => {});
+  }, path);
+  sendFrame({ type: 'fileContent', path, requestId: 'unknown-token', error: 'UNKNOWN ERROR' });
+  await expect.poll(() => page.evaluate(() => window.__unknownSeen.length)).toBe(1);
+  expect(await page.evaluate(() => window.__unknownFlight)).toEqual([]);
+  await expect(page.locator(paneSel(`file:${path}`))).toHaveCount(0);
+  await ctx.close();
+});
+
+test('whitespace device uses legacy websocket read and canvas path', async ({ browser }) => {
+  const { ctx, page, wsFrames, sendFrame } = await bootPage(browser, { serverArchive: null });
+  const path = '/tmp/tomb/whitespace-device.md';
+  const result = await page.evaluate(async path => {
+    const { requestFile } = await import('/js/fileReadFlight.js');
+    const { sendWs } = await import('/js/ws.js');
+    const warnings = []; const warn = console.warn; console.warn = (...args) => warnings.push(args.join(' '));
+    const managed = requestFile('readFile', { sessionId: 's', rootPath: '/tmp', device: ' peer ' }, path, 'x', () => {}, requestId => sendWs({ type: 'readFile', sessionId: 's', rootPath: '/tmp', path, device: ' peer ', ...(requestId ? { requestId } : {}) }));
+    console.warn = warn;
+    return { managed, warnings };
+  }, path);
+  expect(result.managed).toBe(false);
+  expect(result.warnings.join(' ')).toContain('服务端会 trim');
+  await expect.poll(() => wsFrames.some(m => m.path === path)).toBe(true);
+  const sent = wsFrames.find(m => m.path === path);
+  expect(sent.device).toBe(' peer ');
+  expect(sent.requestId).toBeUndefined();
+  sendFrame({ type: 'fileContent', path, device: 'peer', content: '# LEGACY REMOTE', itemType: 'markdown', absPath: path });
+  const actual = page.locator(paneSel(`file:${path}`)).locator('.canvas-md-scroll');
+  await expect(actual).toContainText('LEGACY REMOTE');
+  const actualText = await actual.innerText();
+  // Baseline legacy leg: the same untagged read sent directly, before managed flights.
+  const baseline = '/tmp/tomb/baseline-device.md';
+  await page.evaluate(async path => (await import('/js/ws.js')).sendWs({ type: 'readFile', sessionId: 's', rootPath: '/tmp', path, device: ' peer ' }), baseline);
+  await expect.poll(() => wsFrames.some(m => m.path === baseline)).toBe(true);
+  expect(wsFrames.find(m => m.path === baseline).requestId).toBeUndefined();
+  sendFrame({ type: 'fileContent', path: baseline, device: 'peer', content: '# LEGACY REMOTE', itemType: 'markdown', absPath: baseline });
+  const reference = page.locator(paneSel(`file:${baseline}`)).locator('.canvas-md-scroll');
+  await expect(reference).toContainText('LEGACY REMOTE');
+  expect(actualText).toBe(await reference.innerText());
+  await ctx.close();
+});
+
+test('canvas timeout displays retry and a fresh request succeeds', async ({ browser }) => {
+  const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER)], activeTabId: KEEPER_ID };
+  const { ctx, page, releases, wsFrames } = await bootPage(browser, { lsSeed: archive, serverArchive: archive, flightTimeoutMs: 400, controlledPath: KEEPER, files: { [KEEPER]: { content: '# RECOVERED' } } });
+  await expect.poll(() => releases.length).toBe(1);
+  const pane = page.locator(paneSel(KEEPER_ID));
+  const retry = pane.getByRole('button', { name: /重试/ });
+  await expect(retry).toBeVisible();
+  await expect(pane).toContainText('File read timed out');
+  await retry.click();
+  await expect.poll(() => releases.length).toBe(2);
+  expect(wsFrames.filter(m => m.type === 'pop.readFile' && m.path === KEEPER)).toHaveLength(2);
+  releases[1]();
+  await expect(pane.locator('.canvas-md-scroll')).toContainText('RECOVERED');
   await ctx.close();
 });
 
