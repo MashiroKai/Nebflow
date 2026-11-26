@@ -728,9 +728,10 @@ class ScheduledTaskStore(
   // Time-zone edits must pass through a future explicit series-edit operation which resolves
   // already-generated, not-yet-fired instances. Its policy awaits the author's decision.
   def updateTask(sessionId: String, taskId: String)(f: ScheduledTask => ScheduledTask): IO[Boolean] =
-    withStoreLock {
-      updateByIdUnlocked(taskId)(f).map(_.isDefined)
-    }
+    updateTaskAndGet(taskId)(f).map(_.isDefined)
+
+  def updateTaskAndGet(taskId: String)(f: ScheduledTask => ScheduledTask): IO[Option[ScheduledTask]] =
+    withStoreLock(updateByIdUnlocked(taskId)(f))
 
   /**
    * Find a task by id across ALL session files（2026-09-06 升级）：list 是跨

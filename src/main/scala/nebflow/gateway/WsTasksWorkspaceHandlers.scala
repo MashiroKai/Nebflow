@@ -872,14 +872,12 @@ private[gateway] object WsTasksWorkspaceHandlers:
       .map(nebflow.core.scheduler.ScheduledTask.clampPriority)
     // 两段化批（2026-11-05）：name / detail 进 patch 面（detail 传 "" = 清空）。
     val nameOpt: Option[Option[String]] =
-      json.hcursor
-        .downField("name")
-        .as[Option[String]]
-        .toOption
-        .map(raw => Option(raw.map(_.trim).filter(_.nonEmpty)).flatten)
+      if !json.hcursor.downField("name").succeeded then None
+      else json.hcursor.downField("name").as[Option[String]].toOption.map(_.map(_.trim).filter(_.nonEmpty))
     val eventEdit = json.hcursor.get[Boolean]("eventTask").getOrElse(false)
     val conditionOpt: Option[Option[String]] =
-      if eventEdit then json.hcursor.get[Option[String]]("condition").toOption.map(_.map(_.trim).filter(_.nonEmpty))
+      if eventEdit && json.hcursor.downField("condition").succeeded then
+        json.hcursor.get[Option[String]]("condition").toOption.map(_.map(_.trim).filter(_.nonEmpty))
       else None
     val detailOpt: Option[Option[String]] =
       json.hcursor
@@ -1015,9 +1013,8 @@ private[gateway] object WsTasksWorkspaceHandlers:
         s"triggerAt must be in the future (got ${triggerAtOpt.getOrElse(now)}) — pick a later time."
       )
     else
-      sharedResources.scheduledTaskStore.findTaskById(upId).flatMap {
-        case Some(t) =>
-          val updated = t.copy(
+      sharedResources.scheduledTaskStore.updateTaskAndGet(upId) { t =>
+          t.copy(
             content = contentOpt.getOrElse(t.content),
             project = projectOpt.getOrElse(t.project),
             priority = if t.isTodo then priorityOpt.getOrElse(t.priority) else t.priority,
@@ -1032,9 +1029,8 @@ private[gateway] object WsTasksWorkspaceHandlers:
             // 原口径「task 面恒不变」由本批合并，两面同 patch 语义；"" = 清空）。
             detail = detailOpt.getOrElse(t.detail)
           )
-          sharedResources.scheduledTaskStore.updateTask(t.sessionId, upId)(_ => updated).flatMap { changed =>
-            if !changed then IO.unit
-            else
+      }.flatMap {
+        case Some(updated) =>
               for
                 _ <- sharedResources.scheduledTaskService.traverse_(_.notifyTaskChange())
                 // 单点行 JSON（listTaskJson）：新增三键自动随广播带出，且与 list
@@ -1049,7 +1045,6 @@ private[gateway] object WsTasksWorkspaceHandlers:
                   )
                 )
               yield ()
-          }
         case None =>
           // 幂等宽容：行已不在 ⇒ 回 deleted 帧让 UI 收敛到同态；**同时**回错误帧
           // （schedule-created-card 批）：卡片必须就地说「条目已不存在」，不许把

@@ -149,6 +149,32 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
   private def rowOf(frames: List[Json], idx: Int = 0): Json =
     frames.lift(idx).flatMap(_.hcursor.downField("task").focus).getOrElse(Json.Null)
 
+  test("concurrent event task patches preserve both fields") {
+    import cats.effect.Deferred
+    import cats.effect.testkit.TestControl
+    withRig { (c, res) =>
+      val task = ScheduledTask("patch-race", "s1", "content", now + 3600000L, now, source = Some("user"))
+      for
+        _ <- res.scheduledTaskStore.addTask(task)
+        bothRead <- Deferred[IO, Unit]
+        count <- Ref.of[IO, Int](0)
+        racing = new ScheduledTaskStore(tempRoot / "scheduled-tasks"):
+          override def findTaskById(id: String): IO[Option[ScheduledTask]] =
+            super.findTaskById(id).flatTap { _ =>
+              count.updateAndGet(_ + 1).flatMap(n => if n == 2 then bothRead.complete(()).void else bothRead.get)
+            }
+        raceCtx = ctx(res.copy(scheduledTaskStore = racing))
+        _ <- TestControl.executeEmbed((
+          send(raceCtx, "updateScheduledTask", """{"type":"updateScheduledTask","id":"patch-race","eventTask":true,"name":"new"}"""),
+          send(raceCtx, "updateScheduledTask", """{"type":"updateScheduledTask","id":"patch-race","eventTask":true,"condition":"git-tip:/repo"}""")
+        ).parTupled)
+        saved <- res.scheduledTaskStore.loadTasks("s1")
+      yield
+        assertEquals(saved.head.name, Some("new"))
+        assertEquals(saved.head.condition, Some("git-tip:/repo"))
+    }
+  }
+
   test("event task edit response exposes its saved condition") {
     withRig { (c, res) =>
       val task = ScheduledTask("edit-condition", "s1", "before", now + 3600000L, now, source = Some("user"))
