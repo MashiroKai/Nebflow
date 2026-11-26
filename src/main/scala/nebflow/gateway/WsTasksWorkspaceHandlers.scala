@@ -626,7 +626,27 @@ private[gateway] object WsTasksWorkspaceHandlers:
       .toOption
       .map(_.trim.equalsIgnoreCase("all"))
       .getOrElse(false)
-    if scopeAll then
+    val scopeEventTasks = json.hcursor.get[String]("scope").toOption.exists(_.trim.equalsIgnoreCase("event-tasks"))
+    if scopeEventTasks then
+      sharedResources.scheduledTaskStore.getAllPendingTasks.flatMap { rows =>
+        val tasks = rows.filterNot(_.isTodo).sortBy(t => (t.triggerAt, t.createdAt, t.id)).map { t =>
+          val origin = t.source match
+            case Some("user") => "user"
+            case Some("tool") => "agent"
+            case _ => "unknown"
+          listTaskJson(t).deepMerge(io.circe.Json.obj(
+            "source" -> origin.asJson,
+            "condition" -> t.condition.asJson
+          ))
+        }
+        wsSend(io.circe.Json.obj(
+          "type" -> "scheduledTaskList".asJson,
+          "tasks" -> tasks.asJson,
+          "sessionId" -> lrSessionId.asJson,
+          "scope" -> "event-tasks".asJson
+        ))
+      }
+    else if scopeAll then
       val includeCompleted = json.hcursor
         .downField("includeCompleted")
         .as[Boolean]

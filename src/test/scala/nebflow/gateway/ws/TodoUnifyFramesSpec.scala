@@ -2,6 +2,7 @@ package nebflow.gateway.ws
 
 import cats.effect.unsafe.implicits.global
 import cats.effect.{IO, Ref}
+import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
@@ -147,6 +148,35 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
 
   private def rowOf(frames: List[Json], idx: Int = 0): Json =
     frames.lift(idx).flatMap(_.hcursor.downField("task").focus).getOrElse(Json.Null)
+
+  test("event task scope includes cross-session paused and conditional tasks without changing legacy lists") {
+    withRig { (c, res) =>
+      val once = ScheduledTask("event-once", "s1", "once", past, 1000L, source = Some("tool"))
+      val recurring = ScheduledTask("event-repeat", "s2", "repeat", past, 1001L,
+        repeat = Some("daily"), enabled = false, condition = Some("git-tip:/repo"), source = Some("user"))
+      val legacy = ScheduledTask("event-legacy", "s2", "old", past, 1002L)
+      val reminder = todo("legacy-todo")
+      for
+        _ <- List(once, recurring, legacy, reminder).traverse_(res.scheduledTaskStore.addTask)
+        before <- send(c, "listScheduledTasks", """{"type":"listScheduledTasks","scope":"all"}""")
+        sessionBefore <- send(c, "listScheduledTasks", """{"type":"listScheduledTasks","sessionId":"s1"}""")
+        result <- send(c, "listScheduledTasks", """{"type":"listScheduledTasks","scope":"event-tasks"}""")
+        after <- send(c, "listScheduledTasks", """{"type":"listScheduledTasks","scope":"all"}""")
+        sessionAfter <- send(c, "listScheduledTasks", """{"type":"listScheduledTasks","sessionId":"s1"}""")
+      yield
+        assertEquals(before, after)
+        assertEquals(sessionBefore, sessionAfter)
+        assertEquals(result.size, 1, "event task query must return one response")
+        val rows = result.head.hcursor.downField("tasks").as[List[Json]].toOption.getOrElse(Nil)
+        assertEquals(rows.flatMap(_.hcursor.get[String]("id").toOption).toSet, Set("event-once", "event-repeat", "event-legacy"))
+        val repeat = rows.find(_.hcursor.get[String]("id").toOption.contains("event-repeat")).get
+        assertEquals(repeat.hcursor.get[Boolean]("enabled").toOption, Some(false))
+        assertEquals(repeat.hcursor.get[String]("condition").toOption, Some("git-tip:/repo"))
+        assertEquals(repeat.hcursor.get[String]("source").toOption, Some("user"))
+        assertEquals(rows.find(_.hcursor.get[String]("id").toOption.contains("event-once")).get.hcursor.get[String]("source").toOption, Some("agent"))
+        assertEquals(rows.find(_.hcursor.get[String]("id").toOption.contains("event-legacy")).get.hcursor.get[String]("source").toOption, Some("unknown"))
+    }
+  }
 
   // ==================================================================
   // ① createScheduledTask 收 priority（钳位落库）
