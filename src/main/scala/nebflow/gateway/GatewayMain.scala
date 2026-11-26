@@ -1695,7 +1695,12 @@ object GatewayMain extends IOApp:
                                                   onSessionMinted = Some(
                                                     neblinkService.ensureRelayTunnel *>
                                                       IO(neblinkService.noteLocalSessionMinted())
-                                                  )
+                                                  ),
+                                                  // 2026-11-26 批 ③ 真机往返补丁：凭据族拒收
+                                                  // （服务端吊销后 relay 升级/交换只回 403，且**不发**
+                                                  // disconnect 帧）⇒ 上报服务层跑吊销证据判定：
+                                                  // 仍能换 ⇒ 只停摆；换不动 ⇒ 清 device.json + 停摆。
+                                                  onCredentialRejected = Some(neblinkService.reportCredentialRejected())
                                                 )
                                               )
                                             case nc if nc.neblinkServer.isDefined =>
