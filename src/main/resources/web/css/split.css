@@ -6,6 +6,7 @@
 .takeover-menu .takeover-status { display:block; padding:var(--ds-space-2); }
 .takeover-finish { position:absolute; z-index:6; top:var(--ds-space-3); right:var(--ds-space-3); min-height:44px; padding:0 var(--ds-space-3); background:var(--color-primary); color:white; border:0; border-radius:var(--ds-radius-md); }
 .takeover-toolbar > .canvas-button { position:static; inset:auto; transform:none; flex:none; }
+.takeover-toolbar > .takeover-select { margin-left:var(--ds-space-4); }
 .takeover-menu button { min-height:44px; min-width:44px; }
 .takeover-status { flex:1; color:var(--color-frame-text, var(--color-text)); }
 .takeover-viewport { overflow:auto; min-height:0; flex:1; padding:var(--ds-space-3); background:var(--color-bg); }

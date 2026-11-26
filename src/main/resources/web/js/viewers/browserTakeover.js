@@ -119,7 +119,7 @@ export function mountBrowserTakeover(pane, ticket, correlationId) {
   more.setAttribute('aria-label', '更多操作');
   more.onclick = () => { menu.hidden = !menu.hidden; more.setAttribute('aria-expanded', String(!menu.hidden)); };
   menu.append(status, pan, keyboard);
-  controls.append(zoomOut, select, zoomIn, more, menu);
+  controls.append(zoomOut, zoomIn, select, more, menu);
   pane.replaceChildren(title, finish, controls, viewportBox, textInput);
   select.style.display = '';
   createIconsIn(controls);
