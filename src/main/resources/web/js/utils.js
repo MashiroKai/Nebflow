@@ -1084,7 +1084,7 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
   // button + the tag itself ($&), every `</pre>` becomes `</pre></div>`.
   html = html.replace(RE_PRE_TAG, (tag) => {
     if (tag === '</pre>') return '</pre></div>';
-    return '<div class="code-block-wrap"><button class="code-copy-btn" onclick="window.copyCode(this)" title="' + t('chat.copy') + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>' + t('chat.copy') + '</span></button>' + tag;
+    return '<div class="code-block-wrap"><button class="code-copy-btn" title="' + t('chat.copy') + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>' + t('chat.copy') + '</span></button>' + tag;
   });
   // Restore output blocks (output 块语法批 2026-10-31): each pair's body is
   // rendered by a NESTED internal pass (own math/mermaid/<pre>-wrap handling),
@@ -2445,6 +2445,11 @@ window.copyCode = function(btn) {
     }
   });
 };
+
+document.addEventListener('click', (event) => {
+  const button = event.target instanceof Element && event.target.closest('.code-copy-btn');
+  if (button && button.closest('.code-block-wrap')) window.copyCode(button);
+});
 
 // === Message copy button factory ===
 // Creates a hover-revealed copy button for chat messages (user & AI).

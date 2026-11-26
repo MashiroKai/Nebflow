@@ -1,4 +1,57 @@
-// Shared final Markdown HTML boundary.
+// The single Markdown HTML sanitization policy. Build a fresh inert tree; never
+// adopt nodes or attributes from the input document.
+const HTML = new Set('a abbr b blockquote br button code dd del details div dl dt em h1 h2 h3 h4 h5 h6 hr i img input kbd li mark ol p pre s samp small span strong sub summary sup table tbody td th thead tr u ul var'.split(' '));
+const MATH = new Set('math semantics annotation mrow mi mn mo msup msub msubsup mfrac msqrt mroot mspace mtext mover munder munderover mtable mtr mtd menclose mpadded mphantom'.split(' '));
+const SVG = new Set('svg path rect circle line polyline polygon g'.split(' '));
+const ATTR = new Set('class id title alt width height type checked disabled start reversed colspan rowspan scope open role tabindex viewbox fill stroke stroke-width stroke-linecap stroke-linejoin d x y x1 y1 x2 y2 rx ry cx cy r points transform encoding display xmlns'.split(' '));
+const DROP = new Set('script iframe object embed form meta base style link template textarea select option'.split(' '));
+const URLS = new Set(['href','src']);
+const HTML_NS = 'http://www.w3.org/1999/xhtml';
+const MATH_NS = 'http://www.w3.org/1998/Math/MathML';
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function safeUrl(value, image) {
+  const compact = value.replace(/[\u0000-\u0020\u007f]+/g, '');
+  if (image && /^data:image\/(?:png|gif|jpeg|webp|avif|bmp);base64,[a-z0-9+/=]+$/i.test(compact)) return true;
+  if (compact.startsWith('//') || compact.startsWith('\\')) return false;
+  const match = /^([a-z][a-z0-9+.-]*):/i.exec(compact);
+  return !match || /^(https?|mailto)$/i.test(match[1]);
+}
+
 export function sanitizeMarkdownHtml(html) {
-  return html;
+  const source = new DOMParser().parseFromString(html, 'text/html');
+  const container = document.createElement('div');
+  function copy(node, parent) {
+    if (node.nodeType === Node.TEXT_NODE) { parent.appendChild(document.createTextNode(node.data)); return; }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const tag = node.localName.toLowerCase();
+    if (DROP.has(tag)) return;
+    const ns = node.namespaceURI;
+    const allowed = ns === HTML_NS ? HTML.has(tag) : ns === MATH_NS ? MATH.has(tag) : ns === SVG_NS && SVG.has(tag);
+    if (!allowed) { for (const child of node.childNodes) copy(child, parent); return; }
+    const out = ns === HTML_NS ? document.createElement(tag) : document.createElementNS(ns, node.localName);
+    for (const attr of node.attributes) {
+      const name = attr.name.toLowerCase();
+      if (name.startsWith('on')) continue;
+      if (URLS.has(name)) {
+        if ((name === 'href' && tag === 'a' || name === 'src' && tag === 'img') && safeUrl(attr.value, tag === 'img' && name === 'src')) out.setAttribute(name, attr.value);
+      } else if (name === 'style') {
+        // Preserve common chat/KaTeX styles, but never allow resource loading or legacy script CSS.
+        const style = document.createElement('span').style;
+        style.cssText = attr.value;
+        let ok = true;
+        for (let i = 0; i < style.length; i++) {
+          const value = style.getPropertyValue(style[i]).toLowerCase();
+          if (value.includes('url(') || value.includes('expression(') || value.includes('javascript:') || value.includes('image-set(') || value.includes('var(')) ok = false;
+        }
+        if (ok) out.setAttribute(attr.name, attr.value);
+      } else if (ATTR.has(name) || name.startsWith('aria-') || name.startsWith('data-') || name === 'target' || name === 'rel') {
+        out.setAttribute(attr.name, attr.value);
+      }
+    }
+    parent.appendChild(out);
+    for (const child of node.childNodes) copy(child, out);
+  }
+  for (const child of source.body.childNodes) copy(child, container);
+  return container.innerHTML;
 }

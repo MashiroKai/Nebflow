@@ -36,4 +36,17 @@ try {
   for (const r of results) console.log(r.unsafe ? 'FAIL' : 'PASS',r.input);
   console.log(`RESULT ${results.filter(x=>!x.unsafe).length}/${results.length}`);
   assert.equal(results.filter(x=>x.unsafe).length,0);
+  const copied = await page.evaluate(async () => {
+    const {renderMarkdownWithMath} = await import('/js/utils.js');
+    let value = '';
+    Object.defineProperty(navigator, 'clipboard', {configurable:true,value:{writeText: async text => { value = text; }}});
+    const box = document.createElement('div');
+    box.innerHTML = renderMarkdownWithMath('```js\nconst x = 1;\n```');
+    document.body.appendChild(box);
+    box.querySelector('.code-copy-btn').click();
+    await Promise.resolve();
+    return {value, inline: box.querySelector('.code-copy-btn').hasAttribute('onclick')};
+  });
+  assert.deepEqual(copied, {value:'const x = 1;\n',inline:false});
+  console.log('PASS delegated code copy');
 } finally { await browser.close(); }
