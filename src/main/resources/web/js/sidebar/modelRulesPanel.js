@@ -120,7 +120,6 @@ export function mountModelRulesSection(host, footer) {
   let validating = false;
   let disposed = false;
   let revision = 0;
-  let editor = null;
   let editorGeneration = 0;
   let focusLine = null;
   let askFace = null;
@@ -161,9 +160,9 @@ export function mountModelRulesSection(host, footer) {
   };
 
   const positionAsk = () => {
-    const button = footer?.querySelector('.rules-footer-ask');
-    const entry = host.querySelector('.mr-ask-entry');
-    const area = document.querySelector('#settings-content');
+    const button = /** @type {HTMLElement} */ (footer?.querySelector('.rules-footer-ask'));
+    const entry = /** @type {HTMLElement} */ (host.querySelector('.mr-ask-entry'));
+    const area = /** @type {HTMLElement} */ (document.querySelector('#settings-content'));
     if (!button || !entry || !area) return;
     const rect = area.getBoundingClientRect();
     const header = document.querySelector('.settings-modal-header, .mobile-page-header');
@@ -172,7 +171,7 @@ export function mountModelRulesSection(host, footer) {
     bounds.width = bounds.right - bounds.left;
     const size = button.getBoundingClientRect();
     const gap = parseFloat(getComputedStyle(entry).getPropertyValue('--ds-space-4')) || 16;
-    const dock = askFace?.root;
+    const dock = /** @type {HTMLElement | null | undefined} */ (askFace?.root);
     const mobile = document.body.classList.contains('mobile-layer');
     if (mobile && dock && askFace?.isOpen()) {
       // 走组件对外的方法面（dialog.inputRow = 输入条行），不摸 askDock 的私有
@@ -198,7 +197,7 @@ export function mountModelRulesSection(host, footer) {
     if (dock && !mobile) { dock.style.left = `${left - origin.left}px`; dock.style.top = `${top - origin.top}px`; }
   };
   const closeAsk = () => {
-    const area = document.querySelector('#settings-content');
+    const area = /** @type {HTMLElement | null} */ (document.querySelector('#settings-content'));
     area?.classList.remove('rules-ask-open');
     area?.style.removeProperty('--rules-ask-clearance');
     releaseAskShell(closeAsk);
@@ -279,7 +278,7 @@ export function mountModelRulesSection(host, footer) {
 
   const render = () => {
     const generation = ++editorGeneration;
-    const previousPane = host.querySelector('.mr-source-wrap');
+    const previousPane = /** @type {any} */ (host.querySelector('.mr-source-wrap'));
     previousPane?._editorHandle?.dispose({ disposeModel: true });
     const stagedDiff = lineDiff(saved, staged?.candidate ?? saved).filter((d) => d.kind !== 'eq');
     const diffHtml = stagedDiff.length === 0
@@ -293,18 +292,23 @@ export function mountModelRulesSection(host, footer) {
     setHtmlTree(host, `
       <div class="mr-root" data-mode="${mode}">
         ${loadError ? `<div class="mr-error">${escapeHtml(loadError)}</div>` : ''}
+        <!-- 主操作顶部条（作者令 2026-11-27：「使用此配置的按钮应该放在顶部」，并推广到
+             「应用这套规则」这类主操作）：暂存/应用/拒绝 = 本面板主操作，落位固定在本面板
+             第一件；行内 hunk 级 应用/拒绝 属次要动作，保持行内不搬家。 -->
+        <div class="mr-topbar">
+          <div class="mr-actions">
+            <button type="button" class="cfg-btn set-btn" data-act="stage" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.stage'))}</button>
+            <button type="button" class="cfg-btn set-btn" data-act="apply" ${staged === null || validating || errors.length ? 'disabled' : ''}>${escapeHtml(t('modelRules.apply'))}</button>
+            <button type="button" class="cfg-btn set-btn" data-act="reject" ${staged === null || validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.reject'))}</button>
+            ${lastAction ? `<button type="button" class="cfg-btn set-btn" data-act="retry" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.retry'))}</button>` : ''}
+          </div>
+        </div>
         <div class="mr-cols">
           <section class="mr-left">
             <span class="mr-ask-entry"><span class="mr-ask-host"></span></span>
             <div class="mr-source-wrap canvas-tab-pane active"></div>
           </section>
           <section class="mr-right">
-            <div class="mr-actions">
-              <button type="button" class="cfg-btn set-btn" data-act="stage" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.stage'))}</button>
-              <button type="button" class="cfg-btn set-btn" data-act="apply" ${staged === null || validating || errors.length ? 'disabled' : ''}>${escapeHtml(t('modelRules.apply'))}</button>
-              <button type="button" class="cfg-btn set-btn" data-act="reject" ${staged === null || validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.reject'))}</button>
-              ${lastAction ? `<button type="button" class="cfg-btn set-btn" data-act="retry" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.retry'))}</button>` : ''}
-            </div>
             <div class="mr-status">${escapeHtml(status)}</div>
             ${(staged?.hunks || []).map(h => `<div class="mr-hunk"><span>${escapeHtml(h.id)}</span><button type="button" class="cfg-btn set-btn" data-act="accept-hunk" data-hunk="${escapeHtml(h.id)}" ${validating || errors.length ? 'disabled' : ''}>${escapeHtml(t('modelRules.apply'))}</button><button type="button" class="cfg-btn set-btn" data-act="reject-hunk" data-hunk="${escapeHtml(h.id)}" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.reject'))}</button></div>`).join('')}
             ${errHtml}
@@ -323,7 +327,7 @@ export function mountModelRulesSection(host, footer) {
       sourceButton.type = 'button';
       sourceButton.className = 'canvas-button rules-footer-source';
       sourceButton.setAttribute('aria-label', t('canvas.viewSource'));
-      sourceButton.addEventListener('click', () => host.querySelector('.canvas-source-toggle')?.click());
+      sourceButton.addEventListener('click', () => /** @type {HTMLElement|null} */ (host.querySelector('.canvas-source-toggle'))?.click());
       footer.querySelector('.mp-mode-footer-left')?.replaceChildren(sourceButton);
     }
     if (sourceButton && !sourceButton.firstChild) {
@@ -342,7 +346,7 @@ export function mountModelRulesSection(host, footer) {
     positionAsk();
     requestAnimationFrame(positionAsk);
     const wrap = /** @type {HTMLElement} */ (host.querySelector('.mr-source-wrap'));
-    void markdownViewer.render(wrap, { content: saved, fileName: 'model-rules.dsl', readOnly: true, lang: 'model-rules', ruleGraph: diagram })
+    void markdownViewer.render(wrap, { content: saved, absPath: '', anchor: null, fileName: 'model-rules.dsl', readOnly: true, lang: 'model-rules', ruleGraph: diagram })
       .catch((err) => { if (!disposed && generation === editorGeneration) wrap.textContent = String(err); });
     bind();
   };
@@ -499,7 +503,6 @@ export function mountModelRulesSection(host, footer) {
     closeAsk();
     revision++;
     editorGeneration++;
-    if (editor) editor.dispose({ disposeModel: true });
     askResize.disconnect();
     window.removeEventListener('scroll', positionAsk, true);
     window.removeEventListener('resize', positionAsk);

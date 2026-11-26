@@ -1,8 +1,11 @@
 @media (min-width: 769px) {
   #settings-modal:has(.mr-root) { width: 800px; max-height: 75vh; }
   #settings-modal:has(.mr-root)::after { content: none; }
-  #settings-modal:has(.mr-root) .settings-modal-header { position: relative; z-index: 2; background: var(--ds-surface); box-shadow: 0 -16px 0 var(--ds-surface); }
-  #settings-modal:has(.mr-root) .settings-modal-header::after { content: ''; position: absolute; top: 100%; left: 0; right: 0; height: 10px; background: linear-gradient(to bottom, var(--ds-surface), transparent); pointer-events: none; }
+  /* 头带圆角随弹窗外壳（#settings-modal 的 --ds-radius-shell）：上两角与外壳合成一条
+     圆边，下缘保持直缝（头是吸顶带，下方是内容缝）——规范 §2.6「画框必圆」。 */
+  #settings-modal:has(.mr-root) .settings-modal-header { position: relative; z-index: 2; background: var(--ds-surface); box-shadow: 0 -16px 0 var(--ds-surface); border-radius: var(--ds-radius-shell) var(--ds-radius-shell) 0 0; }
+  /* 渐隐带是头带的纵向延续（同一 surface + 渐隐），不自画一族圆角：随宿主继承。 */
+  #settings-modal:has(.mr-root) .settings-modal-header::after { content: ''; position: absolute; top: 100%; left: 0; right: 0; height: 10px; background: linear-gradient(to bottom, var(--ds-surface), transparent); pointer-events: none; border-radius: inherit; }
 }
 .mr-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ds-space-3); }
 .mr-left, .mr-right { min-width: 0; }
@@ -17,9 +20,11 @@ body.mobile-layer #settings-content.rules-ask-open { padding-bottom: calc(var(--
 body.mobile-layer #settings-content.rules-ask-open #model-rules-section-body { padding-bottom: calc(var(--set-row-h) + var(--rules-ask-clearance, 0px)); }
 .mr-source-wrap[data-source-mode='1'] > .canvas-source-toggle {
   position: absolute;
-  top: 50%;
+  /* 垂直居中走几何偏移（不用 transform —— 扁平契约 F5：translateY 属物理按压位移语汇，
+     圆钮的位移只留给 active 的 scale）。按钮几何由 split.css 定为正方形圆钮，
+     故 50% 减半高即为视觉居中，与旧 translateY(-50%) 等价。 */
+  top: calc(50% - var(--cv-size-circle-lg) / 2);
   left: 0;
-  transform: translateY(-50%);
   margin: 0;
 }
 .mr-source-wrap[data-source-mode='1'] .canvas-monaco-container { padding-bottom: var(--ds-space-4); }
@@ -39,7 +44,7 @@ body.mobile-layer #settings-content.rules-ask-open #model-rules-section-body { p
 @media (min-width: 769px) {
   .mr-source-wrap .canvas-md-viewer { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-.mr-source-highlight { background: rgb(var(--sapphire) / 0.18); }
+.mr-source-highlight { background: rgb(var(--sapphire) / 0.18); border-radius: var(--ds-radius-thin); }
 .mr-diagram-scroll { max-width: 100%; }
 .mr-svg { display: block; width: 100%; height: auto; }
 @media (max-width: 768px) {
@@ -54,11 +59,14 @@ body.mobile-layer #settings-content.rules-ask-open #model-rules-section-body { p
 @media (prefers-color-scheme: dark) { .mr-svg-node rect { fill: rgb(var(--sapphire) / 0.32); } }
 .mr-viewtabs, .mr-actions, .mr-hunk { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); }
 .mr-left { position: relative; }
-.mp-mode-footer { order: 6; flex-shrink: 0; position: sticky; bottom: 0; z-index: 12; display: flex; align-items: center; gap: var(--ds-space-2); min-height: var(--set-row-h); padding: var(--ds-space-2); background: var(--ds-surface); }
+.mp-mode-footer { order: 6; flex-shrink: 0; position: sticky; bottom: 0; z-index: 12; display: flex; align-items: center; gap: var(--ds-space-2); min-height: var(--set-row-h); padding: var(--ds-space-2); background: var(--ds-surface); border-radius: var(--ds-radius-card-md); }
 body.mobile-layer .mp-mode-footer { position: fixed; bottom: var(--mobile-scroll-end); left: var(--ds-space-4); right: var(--ds-space-4); }
+/* 主操作顶部条（作者令 2026-11-27，「使用此配置的按钮应该放在顶部」）：本节第一件，
+   标签在左、开关在右；卡题行在卡外独立成行，390 档不挤压标题、不与返回/关闭钮重叠。 */
+.mp-mode-top { display: flex; align-items: center; gap: var(--ds-space-2); }
+.mp-mode-top-label { white-space: nowrap; margin-inline-end: auto; color: var(--color-text); }
 .mp-mode-footer-left { margin-right: auto; }
 .mp-mode-footer-left, .mp-mode-footer-right { display: flex; align-items: center; }
-.mp-mode-footer-label { white-space: nowrap; }
 .mp-mode-active::after { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; margin-inline-start: 6px; }
 .rules-footer-source { position: static !important; width: var(--cv-size-circle-lg, 40px); height: var(--cv-size-circle-lg, 40px); display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--color-border); color: var(--color-text); background: transparent; cursor: pointer; }
 .rules-footer-ask { position: static !important; }
@@ -70,6 +78,9 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
 .rules-footer-ask.open .ask-fab-ic-chat { display: block; }
 .rules-footer-ask.open .ask-fab-ic-close { display: none; }
 .mr-viewtabs .canvas-source-toggle { position: static; flex: none; }
+/* 面板主操作顶部条（同一作者令的推广面：「应用这套规则」= 规则面板主操作，固定面板第一件；
+   hunk 级 应用/拒绝 是行内次要动作，不搬家）。 */
+.mr-topbar { display: flex; align-items: center; justify-content: flex-end; gap: var(--ds-space-2); margin-bottom: var(--ds-space-2); }
 .mr-right { display: grid; gap: var(--ds-space-2); color: var(--color-text); }
 .mr-staging-title { font-size: var(--ds-fs-title); }
 .mr-diff { overflow: auto; }

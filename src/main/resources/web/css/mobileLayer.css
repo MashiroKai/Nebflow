@@ -1204,6 +1204,9 @@ body.mobile-layer .mobile-page[data-page='settings'] > .mobile-page-header {
   height: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
   background: var(--color-bg, #f3f4f6);
   pointer-events: auto;
+  /* 全面圆角（规范 §2.6）：本带是页体顶缘的底色带（bg 与页底同色），不自画一族圆角，
+     随页面壳 `.mobile-page` 的圆角档继承 —— 与壳合成一条圆边，不在壳内壁画假缝。 */
+  border-radius: inherit;
 }
 body.mobile-layer .mobile-page[data-page='settings'] #settings-content {
   padding-top: var(--ds-space-4);

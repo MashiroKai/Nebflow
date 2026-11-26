@@ -16,6 +16,11 @@ export function placeAskAnchor({ reference, container, width, height, gap, horiz
   return { left, top, side, avoided: candidates.length > 0 };
 }
 
+/**
+ * 共享 Ask 入口按钮（Canvas 与规则面板同一构建函数）。
+ * 四个字段全部可选：调用方按需给 onClick；不给时按钮不绑点击（等价于现状）。
+ * @param {{ title?: string, label?: string, onClick?: (event: MouseEvent) => void, className?: string }} [options]
+ */
 export function createAskFab({ title, label, onClick, className } = {}) {
   const stroke = { fill: 'none', stroke: 'currentColor', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
   const button = h('button', { type: 'button', class: `canvas-button ask-fab-base ${className}`, title, 'aria-label': label }, [

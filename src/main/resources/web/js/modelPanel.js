@@ -835,28 +835,58 @@ function renderSessionModeControl(container) {
   status.textContent = modeError || (viewedRuleMode ? t('modelRules.mode.' + viewedRuleMode) : t('modelRules.loading'));
 }
 
+/**
+ * 「使用此配置」= 本节**主操作**（作者令 2026-11-27：「使用此配置的按钮应该放在顶部」）。
+ * 位置单点 = 本节顶部操作条 `.mp-mode-top`（节内第一件，DOM 位置先于模式行 ⇒ Tab 序
+ * 也从这里起，键盘可达）；不再挂在底部页脚带里与次要工具并排。
+ * 控件本体仍是全站唯一开关组件（css/sidebar.css 的 `.nb-toggle`），本函数只负责落位 +
+ * 态投影；语义不变（开 = 当前浏览档即生效档）。
+ * 390 档不压标题：卡题行（`.set-card-title`）在卡外独立成行，本条只装标签 + 开关。
+ * @param {HTMLElement} container #model-chain-section-body
+ * @returns {HTMLElement}
+ */
+function renderModeTop(container) {
+  let top = /** @type {HTMLElement|null} */ (container.querySelector('#mp-mode-top'));
+  if (!top) {
+    top = document.createElement('div');
+    top.id = 'mp-mode-top';
+    top.className = 'mp-mode-top';
+    top.setAttribute('role', 'group');
+    top.setAttribute('aria-label', t('modelRules.useConfig'));
+    const label = document.createElement('span');
+    label.textContent = t('modelRules.useConfig');
+    label.className = 'mp-mode-top-label';
+    const toggle = createToggle({ label: t('modelRules.useConfig') });
+    toggle.addEventListener('click', () => { if (viewedRuleMode) void setRuleMode(viewedRuleMode); });
+    top.append(label, toggle);
+    container.insertBefore(top, container.firstChild);
+  }
+  const toggle = /** @type {HTMLButtonElement} */ (top.querySelector('.nb-toggle'));
+  const active = viewedRuleMode === ruleMode && ruleMode !== null;
+  toggle.classList.toggle('on', active);
+  toggle.setAttribute('aria-checked', String(active));
+  toggle.disabled = modeBusy || ruleMode === null;
+  return top;
+}
+
+/**
+ * 本节底部页脚带 = **次要工具**落位（左槽 = 源/视图开关，右槽 = Ask 入口）。
+ * 主操作「使用此配置」已上移顶部操作条（renderModeTop），本带不再承载主操作。
+ * @param {HTMLElement} container #model-chain-section-body
+ * @returns {HTMLElement}
+ */
 function renderModeFooter(container) {
-  let footer = document.querySelector('#settings-content .mp-mode-footer');
+  let footer = /** @type {HTMLElement|null} */ (document.querySelector('#settings-content .mp-mode-footer'));
   if (!footer) {
     footer = document.createElement('div');
     footer.className = 'mp-mode-footer';
     const left = document.createElement('span');
     left.className = 'mp-mode-footer-left';
-    const label = document.createElement('span');
-    label.textContent = t('modelRules.useConfig');
-    label.className = 'mp-mode-footer-label';
-    const toggle = createToggle({ label: t('modelRules.useConfig') });
-    toggle.addEventListener('click', () => { if (viewedRuleMode) void setRuleMode(viewedRuleMode); });
     const right = document.createElement('span');
     right.className = 'mp-mode-footer-right';
-    footer.append(left, label, toggle, right);
+    footer.append(left, right);
     (document.querySelector('#settings-content') || container).appendChild(footer);
   }
-  const toggle = footer.querySelector('.nb-toggle');
-  const active = viewedRuleMode === ruleMode && ruleMode !== null;
-  toggle.classList.toggle('on', active);
-  toggle.setAttribute('aria-checked', String(active));
-  toggle.disabled = modeBusy || ruleMode === null;
   return footer;
 }
 
@@ -896,7 +926,9 @@ function renderFollowSummary(container) {
  * @param {HTMLElement} container #model-chain-section-body
  */
 function orderSectionHead(container) {
-  const order = ['#model-chain-modes', '#model-chain-mode-state',
+  // 首项 = 顶部操作条（主操作「使用此配置」所在）——它必须留在节内第一件，
+  // 故列在顺序表最前；其余读数/配置面依次跟随。
+  const order = ['#mp-mode-top', '#model-chain-modes', '#model-chain-mode-state',
     '[data-role="Nebula"]', '#model-chain-config'];
   let anchor = container.firstElementChild;
   for (const sel of order) {
@@ -1034,6 +1066,7 @@ function syncRows(draft, parent, anchor) {
  *     关档收起并清空（不渲染，非置灰）。
  */
 function renderChainSectionBody(container) {
+  renderModeTop(container);
   renderSessionModeControl(container);
   let rules = container.querySelector('#model-rules-section-body');
   if (viewedRuleMode === 'rules') {
@@ -1117,7 +1150,12 @@ export function mountModelChainSection(container) {
   const offMode = onModelModeChange(() => {
     if (alive && container.isConnected) renderChainSectionBody(container);
   });
-  return () => { alive = false; off(); offMode(); rulesUnmount?.(); rulesUnmount = null; document.querySelector('#settings-content .mp-mode-footer')?.remove(); };
+  return () => {
+    alive = false; off(); offMode(); rulesUnmount?.(); rulesUnmount = null;
+    // 顶部操作条（主操作）与底部页脚带（次要工具）都随本节卸载一起撤场。
+    document.querySelector('#settings-content .mp-mode-footer')?.remove();
+    document.querySelector('#settings-content #mp-mode-top')?.remove();
+  };
 }
 
 // ── 生图 切换分组（jev-imagegen-align-llm 批 2026-11-02，作者令第 4 条；
