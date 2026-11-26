@@ -1819,7 +1819,7 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
       if (!faced) j.el.innerHTML = renderMarkdownWithMath(j.text, j.parseVoice, j.opts);
       if (j.el.closest('#chat')) j.el.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
     });
-    for (let ji = 0; ji < jobs.length; ji += MOUNT_UPGRADE_BATCH) {
+    for (let ji = 0; ji < jobs.length;) {
       const end = Math.min(ji + MOUNT_UPGRADE_BATCH, jobs.length);
       // 冷启动批⑤：同上护栏 —— 单片失败不拖垮整页升级批（病态输入回落
       // 其 textContent 纯文本，链继续）。
