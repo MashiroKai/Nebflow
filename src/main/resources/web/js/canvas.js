@@ -472,8 +472,9 @@ function attachReadingPosition(entry) {
   if (!scroller || entry._readingPositionBound) return;
   entry._readingPositionBound = true;
   const storageKey = scrollKeyPrefix + entry.id;
+  const pathKey = entry.absPath ? `canvas_scroll_path:${location.origin}:${entry.absPath}` : null;
   let position = null;
-  try { position = JSON.parse(localStorage.getItem(storageKey) || 'null'); } catch { /* invalid record */ }
+  try { position = JSON.parse(localStorage.getItem(storageKey) || (pathKey && localStorage.getItem(pathKey)) || 'null'); } catch { /* invalid record */ }
   if (position && Number.isFinite(position.top)) {
     let stopped = false;
     let expectedTop = scroller.scrollTop;
@@ -512,7 +513,11 @@ function attachReadingPosition(entry) {
     clearTimeout(timer);
     const top = scroller.scrollTop;
     timer = setTimeout(() => {
-      try { localStorage.setItem(storageKey, JSON.stringify({ top })); } catch { /* unavailable storage */ }
+      try {
+        const record = JSON.stringify({ top });
+        localStorage.setItem(storageKey, record);
+        if (pathKey) localStorage.setItem(pathKey, record);
+      } catch { /* unavailable storage */ }
     }, 250);
   }, { passive: true });
 }

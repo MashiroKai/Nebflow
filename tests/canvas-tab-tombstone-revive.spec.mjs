@@ -175,6 +175,25 @@ test('progressive switch loads previously indexed document exactly once', async 
   await ctx.close();
 });
 
+test('closing and reopening the same file restores its reading position', async ({ browser }) => {
+  const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER)], activeTabId: KEEPER_ID };
+  const { ctx, page } = await bootPage(browser, { lsSeed: archive, serverArchive: archive, files: { [KEEPER]: { content: MD(400) } } });
+  const scroll = page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`);
+  await expect(scroll).toBeVisible();
+  await expect.poll(() => scroll.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(600);
+  await scroll.evaluate(el => { el.dispatchEvent(new WheelEvent('wheel')); el.scrollTop = 600; el.dispatchEvent(new Event('scroll')); });
+  await expect.poll(() => page.evaluate(id => JSON.parse(localStorage.getItem(`canvas_scroll:${location.origin}:${id}`) || 'null')?.top, KEEPER_ID)).toBe(600);
+  await page.evaluate(async ({ id, path }) => {
+    const canvas = await import('/js/canvas.js');
+    canvas.closeTab(id);
+    await canvas.openWorkspaceItem({ id: 'alternate-tab', itemType: 'markdown', title: '保留.md', absPath: path, content: '# doc\n\n' + Array.from({length:400}, (_, i) => `L${i}: body`).join('\n'), pinned: true });
+  }, { id: KEEPER_ID, path: KEEPER });
+  const reopened = page.locator(`${paneSel('alternate-tab')} .canvas-md-scroll`);
+  await expect(reopened).toBeVisible();
+  await expect.poll(() => reopened.evaluate(el => el.scrollTop)).toBeGreaterThan(500);
+  await ctx.close();
+});
+
 test('local async file restore selects archived active tab, not last response', async ({ browser }) => {
   const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)], activeTabId: KEEPER_ID };
   const { ctx, page } = await bootPage(browser, { lsSeed: archive, serverArchive: null, files: { [KEEPER]: { content: MD(5) }, [CLOSED]: { content: MD(5) } } });
