@@ -40,11 +40,20 @@ export function sanitizeMarkdownHtml(html) {
         const style = document.createElement('span').style;
         style.cssText = attr.value;
         let ok = true;
-        for (let i = 0; i < style.length; i++) {
-          const value = style.getPropertyValue(style[i]).toLowerCase();
-          if (value.includes('url(') || value.includes('expression(') || value.includes('javascript:') || value.includes('image-set(') || value.includes('var(')) ok = false;
+        if (tag === 'span') {
+          const permitted = new Set(['color', 'background-color', 'font-weight', 'font-style', 'text-decoration']);
+          for (const property of Array.from(style)) {
+            const value = style.getPropertyValue(property).toLowerCase();
+            if (!permitted.has(property) || value.includes('url(') || value.includes('var(')) style.removeProperty(property);
+          }
+          if (style.cssText) out.setAttribute('style', style.cssText);
+        } else {
+          for (let i = 0; i < style.length; i++) {
+            const value = style.getPropertyValue(style[i]).toLowerCase();
+            if (value.includes('url(') || value.includes('expression(') || value.includes('javascript:') || value.includes('image-set(') || value.includes('var(')) ok = false;
+          }
+          if (ok) out.setAttribute(attr.name, attr.value);
         }
-        if (ok) out.setAttribute(attr.name, attr.value);
       } else if (ATTR.has(name) || name.startsWith('aria-') || name.startsWith('data-') || name === 'target' || name === 'rel') {
         out.setAttribute(attr.name, attr.value);
       }

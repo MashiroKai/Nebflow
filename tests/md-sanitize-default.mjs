@@ -36,6 +36,14 @@ try {
   for (const r of results) console.log(r.unsafe ? 'FAIL' : 'PASS',r.input);
   console.log(`RESULT ${results.filter(x=>!x.unsafe).length}/${results.length}`);
   assert.equal(results.filter(x=>x.unsafe).length,0);
+  const style = await page.evaluate(async () => {
+    const {renderMarkdownWithMath} = await import('/js/utils.js');
+    const box = document.createElement('div');
+    box.innerHTML = renderMarkdownWithMath('<span style="color:#d93025;position:fixed;background:url(https://evil.test/x);font-weight:bold">x</span>');
+    return box.querySelector('span')?.getAttribute('style');
+  });
+  assert(style?.includes('color:') && style.includes('font-weight:') && !style.includes('position') && !style.includes('url('));
+  console.log('PASS span style allowlist');
   const copied = await page.evaluate(async () => {
     const {renderMarkdownWithMath} = await import('/js/utils.js');
     let value = '';
