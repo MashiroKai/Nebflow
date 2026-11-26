@@ -117,6 +117,10 @@ import { define } from './component.js';
 // 座位/会话账与落盘/拖拽改尺寸/画布专属帧）。
 import { svgNode } from './askDialog.js';
 import { createAskPanel, claimAskShell, releaseAskShell } from './askPanel.js';
+// 入口钮单点（ask-entry-unify 批 2026-11-26，作者令逐字「主会话…多选的时候会出现
+// ask…这个 ask 气泡要跟 canvas 的 ask 按钮一样」）：DOM 结构与 class 家族（
+// `canvas-button ask-fab-base <站点类>`）由 js/askFab.js 一处产出 —— 本文件与
+// js/selectionAsk.js 是同一个工厂的两个站点，不各自拼一遍。
 import { createAskFab } from './askFab.js';
 // canvas-inline-diff-review（2026-11-16）：diff 审阅退出会话问答路径（提案 diff
 // 卡整体退役），ask_edit/ask_write 的直接落盘审阅态由 askEditReview 模块在 canvas
@@ -205,6 +209,8 @@ const ASK_SEP = '\u00A0·';
 const STROKE = { fill: 'none', stroke: 'currentColor', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
 
 const ICONS = {
+  // ask-entry-unify 批（2026-11-26）：chat/close 两枚随入口钮本体一并迁入
+  // js/askFab.js（入口钮构造单点）；本档只留记事本那枚与它自己的字形。
   // 记事本批：便签/记事本语义（与 chat/close 同一线性图标族、同一 24 视框与
   // stroke-width 2 —— 18px 下读得出「一页带横线的纸」，不引入第二套图标语言）。
   note: () => svgNode('svg', { class: 'note-fab-ic', viewBox: '0 0 24 24', 'stroke-width': '2', ...STROKE },
@@ -416,9 +422,18 @@ function mountHost() {
 
 // ── 组件内部 DOM（建一次；跨宿主迁移复用同一对节点）──────────────────────
 
-/** 入口钮（.ask-fab）：chat/close 两枚图标 + 未读绿点。 */
+/** 入口钮（.ask-fab）：chat/close 两枚图标 + 未读绿点。
+ *  ask-entry-unify 批（2026-11-26）：结构/类串/字形整段移交 js/askFab.js 的
+ *  `createAskFab`（同一构造点也供主会话多选气泡）——本档只留站点身份类 `ask-fab`
+ *  与站点文案，材质/态层/手机档由 css 圆钮级浮件档的成员名 `ask-fab-base` 供给。
+ *  点击腿仍由本文件在装配后绑（`el.fab.addEventListener('click', …)`），跨站点
+ *  交互不混进工厂。 */
 function buildFab() {
-  return createAskFab({ className: 'ask-fab', title: tt('问这份文件（ask mode）', 'Ask this file (ask mode)'), label: tt('问这份文件', 'Ask this file') });
+  return createAskFab({
+    className: 'ask-fab',
+    title: tt('问这份文件（ask mode）', 'Ask this file (ask mode)'),
+    label: tt('问这份文件', 'Ask this file'),
+  });
 }
 
 /**

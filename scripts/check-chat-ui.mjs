@@ -78,7 +78,9 @@ const EXEMPTIONS = [
   ['fm-msg-time', /^(js\/messages\.js|css\/(friends|sapphire)\.css)$/, "chatFooterTime('fm-msg-time') extraClass + sapphire 触控档寻址"],
   // 静态壳锚 id 引用（id 拼写在 index.html / chatMount 装配标记，非类名族）：
   // #input-bar 与 #search-overlay 是 index.html 留的装配锚，引用方只寻址。
-  ['input-bar', /^js\/(main|micOrb|input\/attachments)\.js$/, '#input-bar 静态壳锚 id 引用'],
+  // selectionAsk.js（ask-entry-unify 批 2026-11-26）只把 #input-bar 当**避让盒**量
+  // 位置（落位不许压住主输入条），不建造它、不写它的类 —— 同属 id 寻址。
+  ['input-bar', /^js\/(main|micOrb|input\/attachments|selectionAsk)\.js$/, '#input-bar 静态壳锚 id 引用'],
   ['search-overlay', /^js\/(chatSearch|chatMount|mobile\/navController|mobile\/searchFace|gesture\/backSwipe)\.js$/, '#search-overlay 静态壳锚 id 引用'],
   // 主输入条的浮层附件弹窗形态：input.css 与 #input-bar **同块成对** element-scoped
   // （.fa-input-bar 挂浮层、#input-bar 挂主位），attachments.js 单点选择器组。

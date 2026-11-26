@@ -35,11 +35,11 @@
     {
       "key": "src/main/resources/web/css/ask.css::cap-without-scroll:::is(.ask-fab, .ask-fab-base) .ask-sess-dot",
       "file": "src/main/resources/web/css/ask.css",
-      "line": 158,
+      "line": 174,
       "rule": "cap-without-scroll",
       "selector": ":is(.ask-fab, .ask-fab-base) .ask-sess-dot",
       "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定（作者 2026-11-26 20:10 裁定：同一规则块的新写法——选择器已扩写为 .ask-fab 与 .ask-fab-base 两支共享入口，登记键随实现同步更新，规则块本身未改一字）",
+      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定（作者 2026-11-26 20:10 裁定：同一规则块的新写法——选择器已扩写为 .ask-fab 与 .ask-fab-base 两支共享入口，登记键随实现同步更新，规则块本身未改一字）（作者 2026-11-26 23:15 复核裁定：接受该成员合并，不拆成两枚独立点元素——同一枚未读点、第二个座位（主会话多选入口钮）、零新增盒；复核人 stand / 作者裁定，日期 2026-11-26）",
       "owner": "noclip-unified-fix (作者排期)"
     },
     {

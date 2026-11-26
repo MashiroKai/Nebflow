@@ -651,9 +651,15 @@ html[data-theme="light"] {
 }
 
 /* ── ③ 圆钮级浮件档（收编升格：--cv-* 全站悬浮控件单源，设计稿 §2.4）─────
-   成员 = canvas 工具圆钮族（source/ref/find）+ ask-fab + deck-fab +
-   关签钮 #canvas-head-close + .g2-fab 基准类（dock 待办/搜索、页面壳返回钮、
-   mf-cv-close/stack、mf-stack-x、mh-fab-search 等 JS 挂类面，类名零改动）。
+   成员 = canvas 工具圆钮族（source/ref/find）+ ask-fab + ask-fab-base +
+    deck-fab + 关签钮 #canvas-head-close + .g2-fab 基准类（dock 待办/搜索、
+   页面壳返回钮、mf-cv-close/stack、mf-stack-x、mh-fab-search 等 JS 挂类面，
+   类名零改动）。
+   `ask-fab-base`（ask-entry-unify 批 2026-11-26）= Ask 入口钮的**共同成员名**：
+   canvas 档入口钮与主会话多选气泡由同一工厂（js/askFab.js）发射，材质/六态/
+   手机档由本块的同一批声明供给 —— 两颗钮仍是**一份实现、两个座位**，不是外观
+   复制。它不新开族：scripts/check-canvas-buttons 的 28 族名单与
+   scripts/check-canvas-families 的态层台账均不增项（族名仍是 `ask-fab`）。
    材质/状态归本包；几何/落位留在各面（split/ask/mobileLayer）。
    图谱钮 .canvas-graph-toggle 已随 Canvas 改造批④ 退役（JS 零创建）；刷新钮
    .canvas-refresh-toggle 已随 canvas-auto-refresh 批（2026-11-17 手动钮退役）

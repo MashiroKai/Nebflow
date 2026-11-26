@@ -562,7 +562,12 @@ export function createAskDialog(cfg) {
           // （`m.role` 是转录行原文：check-chat-ui / check-glass-unify 两处静态
           //  守卫锚定这条唯一落点，故行对象按原名 `m` 传下来。）
           const m = d.msg;
-          const b = h('div', { class: askBubbleClass(m.role) });
+          // 行级身份尾缀（ask-entry-unify 批 2026-11-26）：转录行可带 `cls` 给气泡
+          // 补一枚消费者词汇（选区档 = `.selection-explain-quote` / `-answer`），
+          // 主类仍由 askBubbleClass 单点产出——消费者不自己拼气泡类，内核不认它的词。
+          // 落法 = 主类照旧 `askBubbleClass(m.role)` 单参调用（两处静态守卫的字面锚，
+          // 见上注），身份尾缀在产区外侧追加，不改工厂签名。
+          const b = h('div', { class: askBubbleClass(m.role) + (m.cls ? ' ' + m.cls : '') });
           if (m.role === 'user') {
             // 附图行（ask 附图批）：图在正文之上；有图不算空正文——图+无文字的行照常成泡。
             const srcs = (m.images || []).map(imageSrcOf).filter(Boolean);

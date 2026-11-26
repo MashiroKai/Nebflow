@@ -139,11 +139,27 @@ nf-ask-dock { display: contents; }
   bottom: var(--ask-fab-bottom);
   z-index: calc(var(--z-ask-dock, 24) + 1); /* 钮本身需可点，仍 < 顶行 30 */
 }
+/* ── 入口钮共享几何（ask-entry-unify 批 2026-11-26；选择器口径与 feat/base 的
+   规则面板支同一形态 `:is(...)` —— 两支各自把「同一枚共享面」写成同名成员，合入
+   取这一形式：它已是 base 里被审过的原文，且 check-canvas-buttons 的族名单不增项）──
+   作者令逐字：「主会话输入框，我多选的时候会出现 ask，但是这个 ask 气泡，我要跟
+   canvas 的 ask 按钮一样。然后点击之后，出现一样的输入框，让我可以问问题。」
+   成员 = canvas 档入口钮 `.ask-fab`（座位在画布右下）＋ 主会话多选档气泡
+   `.selection-ask-btn`（座位随选区，见下方同名规则）。两条共用的只有**几何/字形/
+   未读点/脉冲**这一份声明；座位（position/right/bottom）与开态图标互换仍归各族。
+   `ask-fab-base` 是这两颗钮的**共同成员名**（js/askFab.js 单点发射，`canvas-button
+   ask-fab-base <站点类>`）；它不新开族 —— scripts/check-canvas-buttons 的 28 族名单
+   与 scripts/check-canvas-families 的态层台账都不增项（材质/态层由 glass.css 圆钮级
+   浮件档的同一批成员选择器供给，那里同步加了 `.ask-fab-base`）。 */
 :is(.ask-fab, .ask-fab-base) {
-  width: var(--ask-fab-size, var(--cv-size-circle, 40px)); height: var(--ask-fab-size, var(--cv-size-circle, 40px));
+  width: var(--ask-fab-size, var(--cv-size-circle, 40px));
+  height: var(--ask-fab-size, var(--cv-size-circle, 40px));
   color: var(--color-text);
-  cursor: pointer; padding: 0;
-  display: flex; align-items: center; justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   transition: background var(--ds-dur-hover, 0.18s) var(--ds-ease-std, ease),
               transform var(--ds-dur-hover, 0.18s) var(--ds-ease-std, ease);
 }
@@ -207,32 +223,25 @@ nf-ask-dock { display: contents; }
  * `.selection-ask-answer` 一起**整族退役**：选区提问不再另起一张窗边框卡，改走
  * 共用件 `.ask-dock` 对话框（第二消费者）。两条新规则：
  *   ① `.selection-ask-btn` —— 选中气泡里的文字即在**该气泡归属侧**旁边出现的一枚
- *      小玻璃按钮（侧别由 selectionAsk.js 按实测几何写 data-ask-side，本文件只吃
- *      几何与材质）；
+ *      入口钮；2026-11-26 批起它**不再是自有外观**：本体 = `canvas-button
+ *      ask-fab-base selection-ask-btn`（js/askFab.js 单点发射），尺寸/圆/字形/
+ *      未读点/脉冲吃上方「入口钮共享几何」，材质与 hover/active/disabled/
+ *      focus-visible 吃 glass.css 圆钮级浮件档的同一批成员声明。本规则只剩
+ *      **座位**（fixed + JS 写的 left/top）与隐藏档 —— 手写的药丸几何
+ *      （min-height/padding/pill 圆角）与自持 `:hover`/`:focus-visible` 两条随本批删除。
  *   ② `.ask-dock.selection-dock` —— 同一个对话框内核的第二份实例：座位从画布右下角
  *      （绝对定位、锚 fab）换成**视口浮定位**（fixed，left/top 由 selectionAsk.js
  *      按触发按钮那一侧写；`auto` 打掉基线里的 right/bottom 钉位）。除座位外的
  *      形态/材质/开合/手机档全部继承 `.ask-dock` 既有规则（零第二套）。 */
 .selection-ask-btn {
   position: fixed;
+  right: auto;
+  bottom: auto;
   z-index: calc(var(--z-ask-dock, 24) + 1);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ds-space-1h);
-  min-height: 28px;
-  padding: 0 var(--ds-space-2);
-  border-radius: var(--ds-radius-pill, 999px);
-  color: var(--ds-text);
-  font: inherit;
-  font-size: var(--ds-fs-btn, 12px);
-  font-weight: 500;
-  cursor: pointer;
-  /* 材质（底/描边/模糊）**一律不吃本文件**：节点挂唯一毛玻璃工具类 `.nf-glass`
-   * （glass.css 单一源）。本规则只留几何 + 字档 —— 玻璃规范 G1「双源」红线即此。 */
+  /* 材质（底/描边/模糊）与六态**一律不吃本文件**：节点挂 `ask-fab-base` 成员名，
+   * 材质/态层单源在 glass.css 圆钮级浮件档。本规则只留座位。 */
 }
 .selection-ask-btn[hidden] { display: none; }
-.selection-ask-btn:hover { border-color: var(--ds-text-muted); }
-.selection-ask-btn:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 
 .ask-dock.selection-dock {
   position: fixed;
@@ -242,6 +251,23 @@ nf-ask-dock { display: contents; }
   pointer-events: none;
 }
 .ask-dock.selection-dock > * { pointer-events: auto; }
+/* 手机档座位（ask-entry-unify 批 2026-11-26；作者 23:15 B 令后改口径）：面板**不再**
+   是贴输入条的底部浮层 —— 桌面与手机同一条座位：从**消息区顶部**开始，left/top 与
+   高度上限由 selectionAsk.js 的 seatDialogForward/reseat 按实测布局现写（手机软键盘
+   弹起时按 visualViewport 重算上限，故这里不再钉 right/bottom）。本规则只留一条
+   **样式表侧兜底上限**（内联未写前的首帧不溢出）；上限仍配 .ask-col 的
+   overflow-y:auto（no-clip 铁律：高度上限必配可滚轴，无裁切）。 */
+body.mobile-layer .ask-dock.selection-dock {
+  max-height: min(66vh, 480px);
+}
+/* 下拉让位占位（作者令 23:15 B1）：插在消息滚动容器最前面的空白块，高度 = 面板高 + 缝，
+   JS 现写；零边框零底色（它不是浮件、不参与 floating 闸），关窗即整块删除。 */
+.nf-ask-push {
+  flex: 0 0 auto;
+  width: 100%;
+  min-height: 0;
+  pointer-events: none;
+}
 
 /* ═══ 覆盖层（作者令④无窗体）：气泡列 + 输入条，z < 顶行（v2.1：徽标退场）═══
  * 记事本批（2026-11-05）：`.note-dock` 是本规则的**成员**（不是副本）——同一座位
@@ -928,6 +954,14 @@ body.mobile-layer .ask-fab {
   bottom: calc(var(--mobile-dock-top) + 16px);
   /* Closed morph seeds live in the dock below their action buttons. */
   z-index: 261;
+}
+/* 入口钮共享几何的手机档（ask-entry-unify 批 2026-11-26）：canvas 档入口钮与主会话
+   多选档气泡**同尺寸**（48 = --mtap-lg 命中盒档）；座位仍归各族（canvas 档 = 上一块
+   的 fixed 右下；多选档 = `.selection-ask-btn` 的 fixed + JS left/top）。 */
+body.mobile-layer .ask-fab-base {
+  --ask-fab-size: 48px;
+  width: 48px;
+  height: 48px;
 }
 body.mobile-layer .ask-dock,
 body.mobile-layer .note-dock {

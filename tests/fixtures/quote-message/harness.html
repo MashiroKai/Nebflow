@@ -373,7 +373,12 @@
     window.__selectTextInRow = (rowId, start = 0, len = 6) => {
       const row = window.__rowById(rowId);
       if (!row) return { ok: false, why: 'no row' };
-      const bubble = row.querySelector('.bubble');
+      // 一行可能有两枚 `.bubble`（主会话显示档批的 `.nf-main-filtered` 空壳 +
+      // `.nf-main-original` 正文）；取**有正文**的那一枚，别写死第一枚 —— 与产品侧
+      // js/selectionAsk.js `bodyBubbleOf` 同一判据（ask-entry-unify 2026-11-26 夹具
+      // 修正：写死第一枚时 ai 行拿到空壳 ⇒ "no text"，该腿自此从没跑到过）。
+      const bubble = [...row.querySelectorAll('.bubble')]
+        .find(b => String(b.textContent || '').trim());
       if (!bubble) return { ok: false, why: 'no bubble' };
       const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT);
       let node = walker.nextNode();
