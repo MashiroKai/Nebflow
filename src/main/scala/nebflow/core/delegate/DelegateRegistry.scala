@@ -64,6 +64,14 @@ object DelegateRegistry:
     cwd: String,
     /** 挂载项目名（缺省派发 = None → cwd 为默认 general 目录）。 */
     project: Option[String],
+    /**
+     * **项目绑定**（delegate 项目绑定 + S1 批，2026-11-29）：spawn 时解析并校验过的
+     * 「项目 × 设备 × 该设备上的项目根」。续聊/复活腿（Mail `delegate:<id>`、
+     * 会话续命、boot 恢复）据此**复原同一绑定**——绑定是工具路由门的授权来源，
+     * 丢了它续聊会话会退回「无绑定」的旧门（设备项目的六件调用立刻被拒）。
+     * 缺省 None：旧盘面记录照常解码（cliSessionId 同款纪律）⇒ 旧 delegate 行为零变化。
+     */
+    projectBinding: Option[nebflow.core.project.ProjectBinding] = None,
     /** 关联的 TaskLedger 条目 id（"12" 形态，无 #）。 */
     taskId: Option[String],
     /** 派发者（Nebula 根）会话 id——结果回投与 Mail 排队路由锚点。 */
@@ -913,6 +921,7 @@ object DelegateRegistry:
       executor <- c.get[String]("executor")
       cwd <- c.get[String]("cwd")
       project <- c.get[Option[String]]("project")
+      projectBinding <- c.get[Option[nebflow.core.project.ProjectBinding]]("projectBinding")
       taskId <- c.get[Option[String]]("taskId")
       parentSessionId <- c.get[String]("parentSessionId")
       title <- c.get[String]("title")
@@ -955,6 +964,7 @@ object DelegateRegistry:
       executor,
       cwd,
       project,
+      projectBinding,
       taskId,
       parentSessionId,
       title,

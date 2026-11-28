@@ -194,7 +194,13 @@ trait AgentRuntimePort extends AgentRegistryPort:
     projectSession: Boolean = false,
     compactThresholdRatio: Option[Double] = None,
     sessionDevice: Option[String] = None,
-    sessionDeviceWorkspace: Option[String] = None
+    sessionDeviceWorkspace: Option[String] = None,
+    /**
+     * 可信项目绑定（delegate 项目绑定 + S1 批，2026-11-29）：镜像 `AgentActor.apply`
+     * 的同名形参，默认 None = 无绑定（现状零变化）。**必须**与实现侧逐字一致——
+     * 少一个形参就退化成「重载 + 双重默认值」（`SharedResources` 编译报错的那条纪律）。
+     */
+    projectBinding: Option[nebflow.core.project.ProjectBinding] = None
   ): Behavior[AgentCommand]
   end agentActorBehavior
 end AgentRuntimePort

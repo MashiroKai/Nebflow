@@ -25,6 +25,7 @@ class FreezeDigestDeliverySpec extends CatsEffectSuite:
         "nebflow",
         root.toString,
         None,
+        None, // projectBinding（项目绑定批 2026-11-29：位置参数按新形补位，语义 = 无绑定）
         None,
         "parent",
         "provider task",

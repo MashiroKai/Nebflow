@@ -369,6 +369,9 @@ object SessionResumption:
                   parentRef = parentRef,
                   wsSend = childWsSend,
                   projectRoot = Some(record.cwd),
+                  // 项目绑定批（2026-11-29）：原位续命必须复原同一绑定（同 SpawnParams
+                  // 纪律：续命会话的身份/地址/授权都不变）。
+                  projectBinding = record.projectBinding,
                   rootSessionId = if parentSid.nonEmpty then parentSid else id,
                   initialMessages = handoff.transcript
                 )
