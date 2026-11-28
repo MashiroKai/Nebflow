@@ -188,7 +188,7 @@ private[agent] object AgentProcessing:
             state.sessionId,
             state.sessionName,
             "llm-fail",
-            s"err=${error.getMessage.take(80)}$failExtras"
+            s"err=${Option(error.getMessage).getOrElse(error.getClass.getSimpleName).take(80)}$failExtras"
           )
           // Auto-retry overload-class LLM failures (429/529) once with a ≥5s
           // backoff: the provider is saturated and may recover. Token incident
