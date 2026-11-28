@@ -24,9 +24,45 @@ import scala.concurrent.duration.*
  */
 private[tools] object RemoteScaffoldCommand:
 
+  /**
+   * 解释器候选：**固定、有序、按 argv 组**给出（`py -3` 是两个 argv，不能交给
+   * 空格拆词）。DOSTEL 重挂解除批 #3303：DESKTOP-V7EUCHT 上 `WindowsApps` 的
+   * `python3` 是**存根**——`command -v` 找得到、真执行就失败；同一台机器的
+   * `python` / `py -3` 都是 3.12.10。旧命令只认 `python3` 且用 `command -v`
+   * 做前置判定，于是「存根可见 + 真解释器在旁边」被判成 PYTHON_UNAVAILABLE。
+   */
+  private[tools] val Candidates: List[List[String]] =
+    List(List("python3"), List("python"), List("py", "-3"))
+
+  /** 版本闸门：与旧命令逐字节同一段（>= 3.6），只是改由真实执行来判定。 */
+  private[tools] val VersionProbe: String = "import sys;sys.exit(sys.version_info < (3, 6))"
+
+  /**
+   * 远端 scaffold 前置命令。
+   *
+   * 契约（与旧命令一致，不放松）：① 候选解释器**真实执行**且 >= 3.6 才继续；
+   * ② 全部候选不可用 ⇒ 只打印 `REMOTE_SCAFFOLD_PYTHON_UNAVAILABLE` 标记，
+   * **绝不执行 payload**（调用方据该标记落失败结论，见
+   * [[RemoteExecutor.ensureRemoteScaffold]]）。payload 至多执行一次。
+   *
+   * WHY 探针与执行分成两次调用：探针要「真跑」（存根过不了版本闸门），而 payload
+   * 只能跑一次——所以先逐候选探针，命中者再用**同一 argv 组**执行原 payload。
+   * WHY 函数 + `"$@"`：候选 argv 与 payload 参数（workspace / device 可能含空格、
+   * 引号）必须逐字落到 argv 边界上；不用 `eval`，不靠字符串拆词。
+   */
   def build(encoded: String, workspace: String, device: String): String =
     def quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
-    s"if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys;sys.exit(sys.version_info < (3, 6))' >/dev/null 2>&1; then printf '%s\\n' 'REMOTE_SCAFFOLD_PYTHON_UNAVAILABLE: python3 >= 3.6 is required'; else python3 -c ${quote("import base64;exec(base64.b64decode('" + encoded + "'))")} ${quote(workspace)} ${quote(device)}; fi"
+    val payload = quote("import base64;exec(base64.b64decode('" + encoded + "'))")
+    val probeFn =
+      s"_scaffold_py_ok() { \"$$@\" -c ${quote(VersionProbe)} >/dev/null 2>&1; }; "
+    val attempts = Candidates.zipWithIndex.map { case (argv, index) =>
+      val interp = argv.map(quote).mkString(" ")
+      val keyword = if index == 0 then "if" else "elif"
+      s"$keyword _scaffold_py_ok $interp; then $interp -c $payload ${quote(workspace)} ${quote(device)}"
+    }
+    val unavailable =
+      quote("REMOTE_SCAFFOLD_PYTHON_UNAVAILABLE: python3 >= 3.6 is required (tried: python3, python, py -3)")
+    probeFn + attempts.mkString("; ") + s"; else printf '%s\\n' $unavailable; fi"
 end RemoteScaffoldCommand
 
 private[nebflow] object P2pPathDecision:
