@@ -296,17 +296,46 @@ export function mountQuoteFooterButton(rowEl) {
 let _btnMountRaf = 0;
 const _btnMountRows = new Set();
 
-/** rAF 合流的延迟挂钮（同一帧多行只排一次回调）。行被移除 ⇒ 收敛时跳过。 */
+// 🔴 脱管行收敛窗（作者报障「加载出来的历史消息 无法引用」批 2026-11-29）：
+// 上滑补页腿（persistence.mountHistoryPageChunked）把行**分帧建在脱管容器**里，
+// 整页建完才 onBuilt 原子 prepend —— 构建期间排出的挂钮 rAF 落在行仍 isConnected
+// === false 的时刻。改前该帧直接把行从待办表里丢掉 ⇒ 只有**恰好跨过 prepend 的
+// 那一小片**（每页末片）拿到引用钮，其余行永久没有入口（手机层长按已退役 ⇒
+// 触屏唯一入口就是这枚钮，症状即「无法引用」）。契约改为：**行还没入 DOM 不是
+// 作废理由**，只是还没到点 —— 保留在待办表里逐帧重试，入 DOM 那一帧补挂。
+// 预算 = 有限窗（下面 MS）：补页被 onBuilt 作废（陈页丢弃）时行永不入 DOM，
+// 窗口到期即放手，不空转、不泄漏（表内只有行引用，清理即回收）。
+const BTN_MOUNT_RETRY_MS = 10000;
+let _btnMountDeadline = 0;
+
+/** rAF 合流的延迟挂钮（同一帧多行只排一次回调）。行已入 DOM ⇒ 本帧挂；
+ *  行尚在脱管容器（分帧构建腿）⇒ 保留并逐帧重试，见上方收敛窗注。 */
 export function scheduleQuoteButtonMount(rowEl) {
   if (!rowEl) return;
   _btnMountRows.add(rowEl);
+  if (!_btnMountDeadline) _btnMountDeadline = Date.now() + BTN_MOUNT_RETRY_MS;
   if (_btnMountRaf) return;
-  _btnMountRaf = requestAnimationFrame(() => {
-    _btnMountRaf = 0;
-    const rows = Array.from(_btnMountRows);
-    _btnMountRows.clear();
-    rows.forEach((row) => { if (row.isConnected) mountQuoteFooterButton(row); });
-  });
+  _btnMountRaf = requestAnimationFrame(drainQuoteButtonMounts);
+}
+
+function drainQuoteButtonMounts() {
+  _btnMountRaf = 0;
+  const rows = Array.from(_btnMountRows);
+  _btnMountRows.clear();
+  const expired = Date.now() >= _btnMountDeadline;
+  for (const row of rows) {
+    if (!row.isConnected) {
+      if (!expired) _btnMountRows.add(row);
+      continue;
+    }
+    mountQuoteFooterButton(row);
+    // 同一帧收敛本行引用块的可点性：脱管期挂的引用块（分页页里的 m.quote /
+    // m.quotes 回放行）此前 syncQuoteJumpStates 整批跳过（`!box.isConnected`），
+    // 入 DOM 这一刻才是「页内/跨页目标行是否在场」有答案的时刻。
+    syncQuoteJumpStates(row);
+  }
+  if (!_btnMountRows.size) { _btnMountDeadline = 0; return; }
+  _btnMountRaf = requestAnimationFrame(drainQuoteButtonMounts);
 }
 
 // ── 引用态（composer 附件条内引用 chip；2026-10-09 用户反馈改版：与附件 chip
