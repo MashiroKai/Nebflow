@@ -132,11 +132,15 @@ object KeepWarmRuntime:
           sid <- call.sessionId
           u <- reply.usage
           if u.inputTokens > 0
+          role = roleOf(sid, call.agentId)
+          // 持久 Bot 的显式 allowlist 闸（设计 §1.1 角色矩阵）：渠道长期静默默认不保活，
+          // 只有配置里显式列入的高频定时任务才登记。
+          if botAllowed(role, sid, call.agentId, cfg.keepWarm.botAllowlist)
         do
           rt.register(
             Registration(
               sessionId = sid,
-              role = roleOf(sid, call.agentId),
+              role = role,
               providerId = reply.providerId,
               model = reply.model,
               prefixTokens = u.inputTokens.toLong,
@@ -156,6 +160,22 @@ object KeepWarmRuntime:
       maxTokensOverride = Some(64),
       meterKind = nebflow.llm.kernel.LlmKernel.MeterKind.Probe
     )
+
+  /**
+   * 持久 Bot 的登记闸：未列入 `botAllowlist` 的身份**根本不登记**（零条目、零决策，
+   * 不靠后续硬闸兜）。身份按 sessionId / agentId 做大小写不敏感的精确匹配；其它角色
+   * 不受此闸影响（等待态 Kernel / Dispatcher / delegate 是设计指定的高价值对象）。
+   */
+  private def botAllowed(
+    role: CacheWarming.Role,
+    sessionId: String,
+    agentId: Option[String],
+    allow: List[String]
+  ): Boolean =
+    if role != CacheWarming.PersistentBot then true
+    else
+      val allowSet = allow.map(_.trim.toLowerCase).filter(_.nonEmpty).toSet
+      (sessionId :: agentId.toList).exists(id => allowSet.contains(id.toLowerCase))
 
   private def roleOf(sessionId: String, agentId: Option[String]): CacheWarming.Role =
     val id = s"$sessionId|${agentId.getOrElse("")}".toLowerCase

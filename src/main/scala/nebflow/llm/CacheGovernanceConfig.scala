@@ -29,9 +29,9 @@ enum KeepWarmMode:
 
 object KeepWarmMode:
   given io.circe.Encoder[KeepWarmMode] = io.circe.Encoder.encodeString.contramap(_.name)
-  given io.circe.Decoder[KeepWarmMode] = io.circe.Decoder.decodeString.emap(s =>
-    parse(s).toRight(s"unknown keepWarm mode: $s")
-  )
+
+  given io.circe.Decoder[KeepWarmMode] =
+    io.circe.Decoder.decodeString.emap(s => parse(s).toRight(s"unknown keepWarm mode: $s"))
 
   def parse(s: String): Option[KeepWarmMode] = s.trim.toLowerCase match
     case "off" | "disabled" | "false" => Some(Off)
@@ -55,12 +55,7 @@ final case class KeepWarmConfig(
    * 🔴 这是作者的策略参数，不是测量值：active 模式启用前应由作者按角色给出
    * （设计 §2.3.4 的 $p_{\text{wake}}$）。缺省 0.5 = 「一半概率白花钱」的悲观侧。
    */
-  defaultWakeProbability: Double = 0.5,
-  /**
-   * provider 侧有排队业务请求时让位（设计 §4.3）。`true` = 查 ProviderConcurrency
-   * 的等待队列，非空则不 ping。
-   */
-  yieldToBusinessQueue: Boolean = true
+  defaultWakeProbability: Double = 0.5
 )
 
 object KeepWarmConfig:
@@ -75,8 +70,7 @@ object KeepWarmConfig:
       allow <- c.downField("botAllowlist").as[Option[List[String]]].map(_.getOrElse(Nil))
       tick <- c.downField("tickMs").as[Option[Long]].map(_.getOrElse(15_000L))
       wake <- c.downField("defaultWakeProbability").as[Option[Double]].map(_.getOrElse(0.5))
-      yieldTo <- c.downField("yieldToBusinessQueue").as[Option[Boolean]].map(_.getOrElse(true))
-    yield KeepWarmConfig(mode, margin, guard, maxWarms, budget, allow, tick, wake, yieldTo)
+    yield KeepWarmConfig(mode, margin, guard, maxWarms, budget, allow, tick, wake)
   }
 
   given io.circe.Encoder[KeepWarmConfig] = io.circe.generic.semiauto.deriveEncoder

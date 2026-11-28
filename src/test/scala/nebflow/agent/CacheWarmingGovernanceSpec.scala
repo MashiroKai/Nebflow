@@ -145,6 +145,36 @@ class CacheWarmingGovernanceSpec extends FunSuite:
     val d = evaluate(waiting(expectMs = Some(40L * 60 * 1000)), econ, new Ledger(), nowMs = 1_000L)
     assertEquals(d, NoWarm("wait-exceeds-safe-window"))
 
+  test("G4 T_min (static pruning quantity) is the exact break-even boundary and the decision follows it"):
+    // 设计 §2.3.5 的 T_min：令 k=1 且 T 项与固定探针成本打平。
+    // Sonnet 档、p=1.0、m=0.5：writeTerm=3.45，denom=3.45−1.5×0.30=3.00，
+    // fixed=15t×3 + 64t×15 = 1005 ⇒ T_min=ceil(1.5×1005/3.00)=503。
+    val econ = anthropic("3", "3.75", "0.3", "15")
+    val lim = limits(50_000, econ, 1.0).getOrElse(fail("limits unavailable"))
+    assertEquals(lim.minContextTokens, Some(503L))
+    // 边界可执行性：T_min−1 仍是负期望（不许剪枝量与实际判定脱节），T_min 才允许保温。
+    assert(
+      evaluate(waiting(tokens = 502L), econ, new Ledger(), nowMs = 1_000L).isInstanceOf[NoWarm],
+      "one token below T_min must not be warmed"
+    )
+    assert(
+      evaluate(waiting(tokens = 503L), econ, new Ledger(), nowMs = 1_000L).isInstanceOf[WarmShadow],
+      "T_min itself must pass the expected-value gate"
+    )
+    // 分母 ≤ 0（读价高到写-读差价打不平）⇒ 不可达 ⇒ None（不是 0，也不是无穷）
+    assertEquals(limits(50_000, autoPrefix("2", "2.0", "8"), 1.0).flatMap(_.minContextTokens), None)
+
+  test("G7 unknown renewal SUCCESS rate is not a send gate (capability is); it only weights the 3-way comparison"):
+    val econ = anthropic("3", "3.75", "0.3", "15").copy(renewalSuccess = None)
+    assert(!econ.sendIneligibleReasons.exists(_.contains("renewal-success")), econ.sendIneligibleReasons.toString)
+    assertEquals(
+      decide(waiting(), econ, new Ledger(), nowMs = 1_000L, active = true).getClass.getSimpleName,
+      "WarmSend"
+    )
+    // 未知成功率在三路比较里按唤醒概率 p 保守加权，不会凭空报出更高收益
+    val cmp = compare(waiting(expectMs = Some(10L * 60 * 1000)), econ, ColdBranch(), new Ledger(), 1_000L, false)
+    assertEquals(cmp.warmExpectedBenefitUsd, BigDecimal("0.1725"))
+
   // ── G1 / G5 / G7：真实发送资格与默认关闭 ─────────────────────────────
 
   test("G5 default (active=false) stays shadow even when every number is known"):

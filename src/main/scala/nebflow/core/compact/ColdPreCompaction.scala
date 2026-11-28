@@ -73,7 +73,9 @@ object ColdPreCompaction:
       val small = pricingOf(cfg.pricing, smallRef)
       val econ = economics(main, small, cpc)
       val lastAssistantTs =
-        messages.collect { case m if m.role == nebflow.shared.MessageRole.Assistant && m.timestamp > 0 => m.timestamp }.maxOption
+        messages.collect {
+          case m if m.role == nebflow.shared.MessageRole.Assistant && m.timestamp > 0 => m.timestamp
+        }.maxOption
       val assessment = ColdPreCompact.assess(
         messages = messages,
         lastAssistantTs = lastAssistantTs,
@@ -93,7 +95,10 @@ object ColdPreCompaction:
         case ColdPreCompact.Compacted(_, _, s) => s
         case ColdPreCompact.MicroCompacted(_, _, s) => s
         case ColdPreCompact.Unchanged(_, _) => 0L
-      CacheGovernanceMetrics.recordColdPreCompact(s"${outcome.getClass.getSimpleName.toLowerCase}:${outcome.reason}", saved)
+      CacheGovernanceMetrics.recordColdPreCompact(
+        s"${outcome.getClass.getSimpleName.toLowerCase}:${outcome.reason}",
+        saved
+      )
     }
 
 end ColdPreCompaction

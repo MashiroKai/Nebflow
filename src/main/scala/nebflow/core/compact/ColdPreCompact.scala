@@ -129,8 +129,8 @@ object ColdPreCompact:
       case _ => Nil
     }
     useIds.toSet == resultIds.toSet &&
-      useIds.size == useIds.distinct.size &&
-      resultIds.size == resultIds.distinct.size
+    useIds.size == useIds.distinct.size &&
+    resultIds.size == resultIds.distinct.size
 
   /**
    * 尾部起点（保留段从 messages(idx) 开始）。规则：
@@ -275,8 +275,7 @@ object ColdPreCompact:
     callSmall: SmallLlmCall
   ): IO[Outcome] =
     def l0Result(reason: String): Outcome =
-      if a.l0Applied then
-        MicroCompacted(reason, a.messagesAfterL0, math.max(0L, a.tokensBefore - a.tokensAfterL0))
+      if a.l0Applied then MicroCompacted(reason, a.messagesAfterL0, math.max(0L, a.tokensBefore - a.tokensAfterL0))
       else Unchanged(reason, a.messagesAfterL0)
 
     if !a.l1Wanted then IO.pure(l0Result(a.l1SkipReason.getOrElse("l1-not-wanted")))
