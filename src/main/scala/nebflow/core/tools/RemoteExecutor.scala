@@ -1330,9 +1330,7 @@ class RemoteExecutor(
           IO.pure(Left(ToolError(s"Error: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}")))
         )
 
-  /**
-   * 命令腿（前台，执行一条真命令）：T7 语义逐字节不变。
-   */
+  /** 命令腿（前台，执行一条真命令）：T7 语义逐字节不变。 */
   private def executeForegroundCommand(
     peer: PeerInfo,
     toolName: String,
@@ -2583,12 +2581,16 @@ object RemoteExecutor:
 
   /** 背景任务控制的**归属**裁决（谁能替这个 jobId 说话）。 */
   enum BgControlRoute:
-    /** 宿主管辖：注册表/留存区有一行。本机 `BashTool` 是权威——带设备名的行由它按
-      * **行里的设备**转发取消（模型的 `device` 不得改写归属）。 */
+    /**
+     * 宿主管辖：注册表/留存区有一行。本机 `BashTool` 是权威——带设备名的行由它按
+     * **行里的设备**转发取消（模型的 `device` 不得改写归属）。
+     */
     case HostLocal
 
-    /** 宿主无行，但调用方**显式点名**了对端：投该对端（对端先行收编的 job 只在设备
-      * 侧有行，本侧看不到它）。 */
+    /**
+     * 宿主无行，但调用方**显式点名**了对端：投该对端（对端先行收编的 job 只在设备
+     * 侧有行，本侧看不到它）。
+     */
     case Peer(deviceName: String)
 
     /** 宿主无行且无显式对端 ⇒ 无可靠归属：明确报错，不猜、不盲发远端取消。 */
