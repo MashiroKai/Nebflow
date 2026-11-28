@@ -145,7 +145,7 @@
       "tests": [
         {
           "path": "src/test/scala/nebflow/core/ask/AskToolFaceSpec.scala",
-          "name": "F1 Ask has exactly fourteen tools (the registry-derived face)"
+          "name": "F1 Ask-specific extras remain available"
         },
         {
           "path": "src/test/scala/nebflow/core/ask/AskToolFaceSpec.scala",
@@ -153,7 +153,7 @@
         },
         {
           "path": "src/test/scala/nebflow/agent/DualModeToolFaceSpec.scala",
-          "name": "Ask effective face stays independent of dispatcher and declared tools"
+          "name": "real Ask and GitViz definitions share ordinary standalone authorization"
         },
         {
           "path": "src/test/scala/nebflow/agent/DualModeToolFaceSpec.scala",
@@ -171,7 +171,7 @@
       "tests": [
         {
           "path": "src/test/scala/nebflow/core/ask/AskBashExecutionSpec.scala",
-          "name": "Ask executes query-only Bash in the registered file directory and returns its output"
+          "name": "Ask executes ordinary Bash including printf and returns output"
         },
         {
           "path": "src/test/scala/nebflow/core/ask/AskBashExecutionSpec.scala",
@@ -198,7 +198,7 @@
       "tests": [
         {
           "path": "src/test/scala/nebflow/core/ask/AskToolFaceSpec.scala",
-          "name": "F5 Ask prompt derives the tool list from the registry and states both hard constraints"
+          "name": "F5 historical single-file restriction and mandatory handoff are absent"
         }
       ]
     }

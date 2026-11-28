@@ -60,10 +60,19 @@ class LoginCommandSpec extends FunSuite:
     assertEquals(CommandRegistry.get("whoami").map(_.description), Some(LoginCopy.WhoamiDesc))
   }
 
-  test("三命令各恰一个子命令（裸 `stand login` 因此可直接执行）；login 参数面为空（--device-code 已退役）") {
+  test("三命令各恰一个子命令（裸 `stand login` 因此可直接执行）；login 参数面 = --switch/--takeover 两项，--device-code 仍退役") {
     for n <- List("login", "logout", "whoami") do assertEquals(CommandRegistry.get(n).map(_.subcommands.size), Some(1))
-    assertEquals(CommandRegistry.get("login").map(_.subcommands.flatMap(_.params)), Some(Nil))
-    assertEquals(CommandRegistry.get("login").map(_.examples), Some(List("stand login")))
+    // 同机换账号（2026-11-26 作者令 18:20「那我们不应该有切换账号这样的操作吗」+「新登录即抢占」）：
+    // 参数面是**有意新增**的两位，不再是空表 —— 但只许这两位；设备码时代的 `--device-code`
+    // 仍在退役名单上，不许随这次扩容悄悄回潮。
+    val names = CommandRegistry.get("login").map(_.subcommands.flatMap(_.params).map(_.name)).getOrElse(Nil)
+    for required <- List("switch", "takeover") do assert(names.contains(required), s"缺参数面 $required: $names")
+    assert(!names.contains("device-code"), s"--device-code 已退役，不得回潮: $names")
+    assertEquals(names.distinct.size, names.size, s"参数不得重复: $names")
+    assertEquals(
+      CommandRegistry.get("login").map(_.examples),
+      Some(List("stand login", "stand login --switch"))
+    )
   }
 
   // ── C. 交互提示文案（#924 新增；stderr 通道） ────────────────────────────
@@ -146,9 +155,17 @@ class LoginCommandSpec extends FunSuite:
     )
   }
 
-  test("failureOfDetail：register 机器闸 reason → register_failed；NebLink 未启用 → neblink_unavailable；未识别 → 兜底码") {
-    assertEquals(LoginFlow.failureOfDetail("""{"code":"device_bound_other_account"}"""), SignInFailure.RegisterFailed)
-    assertEquals(LoginFlow.failureOfDetail("""{"code":"device_already_logged_in"}"""), SignInFailure.RegisterFailed)
+  test("failureOfDetail：register 机器闸 reason → 各自稳定码（不再糊成 register_failed）；NebLink 未启用 → neblink_unavailable；未识别 → 兜底码") {
+    // 2026-11-26 作者令：闸的原因是**具体可执行的**（同机另一账号 / 同机同账号另一实例），
+    // 塌成 register_failed 会让 CLI 只会说「run 'stand login' to retry」而重跑还是同一个 409。
+    assertEquals(
+      LoginFlow.failureOfDetail("""{"code":"device_bound_other_account"}"""),
+      SignInFailure.DeviceBoundOtherAccount
+    )
+    assertEquals(
+      LoginFlow.failureOfDetail("""{"code":"device_already_logged_in"}"""),
+      SignInFailure.DeviceAlreadyLoggedIn
+    )
     assertEquals(LoginFlow.failureOfDetail("""{"code":"register_failed"}"""), SignInFailure.RegisterFailed)
     assertEquals(LoginFlow.failureOfDetail("NebLink not enabled"), SignInFailure.NeblinkUnavailable)
     assertEquals(LoginFlow.failureOfDetail("NebLink service not initialized"), SignInFailure.NeblinkUnavailable)
@@ -298,6 +315,175 @@ class LoginCommandSpec extends FunSuite:
       case other => fail(s"expected H3 text, got $other")
   }
 
+  // ── 同机换账号（2026-11-26 作者令「新登录即抢占」）──────────────────────────
+  private val gateWrapper =
+    """Gateway request failed (HTTP 400): {"error":"This machine already has a live login under a different account","code":"device_bound_other_account"}"""
+
+  test("signInWith：机器闸 409 + 用户同意 → 第二次请求带 takeover:true 并成功") {
+    var seen = List.empty[Boolean]
+    val post: (String, Json) => IO[Either[Throwable, Json]] = (p, body) =>
+      IO {
+        assertEquals(p, PostPath)
+        val takeOver = body.hcursor.downField("takeover").as[Boolean].getOrElse(false)
+        seen = seen :+ takeOver
+        if takeOver then Right(json(statusJson)) else Left(new RuntimeException(gateWrapper))
+      }
+    val result = LoginFlow
+      .signInWith(
+        CliContext.offline(),
+        post,
+        IO.pure(Some("kai@example.com")),
+        IO.pure(Some(password)),
+        loginGate = _ => IO.pure(Right(())),
+        getStatus = () => IO.pure(Right(json(statusJson))),
+        confirmTakeover = IO.pure(true)
+      )
+      .unsafeRunSync()
+    assertEquals(seen, List(false, true), "first attempt refuses, takeover attempt sets the wire flag")
+    result match
+      case CliResult.Text(lines) => assertEquals(lines, List("Signed in as kai@example.com."))
+      case other => fail(s"expected success after takeover, got $other")
+  }
+
+  test("signInWith：机器闸 409 + 用户拒绝 → 不重打，失败行给出 --takeover 这条可执行出路") {
+    var calls = 0
+    val post: (String, Json) => IO[Either[Throwable, Json]] = (_, _) =>
+      IO { calls += 1; Left(new RuntimeException(gateWrapper)) }
+    val result = LoginFlow
+      .signInWith(
+        CliContext.offline(),
+        post,
+        IO.pure(Some("kai@example.com")),
+        IO.pure(Some(password)),
+        loginGate = _ => IO.pure(Right(())),
+        confirmTakeover = IO.pure(false)
+      )
+      .unsafeRunSync()
+    assertEquals(calls, 1, "declining must not spend a second sign-in attempt")
+    result match
+      case CliResult.Error(msg, code) =>
+        assertEquals(code, 1)
+        assert(msg.contains("device_bound_other_account"), msg)
+        assert(msg.contains("stand login --takeover"), msg)
+      case other => fail(s"expected H3 failure, got $other")
+  }
+
+  test("signInWith：--takeover 已给时不问、直接接管（确认面零调用）") {
+    var asked = 0
+    val post: (String, Json) => IO[Either[Throwable, Json]] = (_, body) =>
+      IO {
+        val takeOver = body.hcursor.downField("takeover").as[Boolean].getOrElse(false)
+        if takeOver then Right(json(statusJson)) else Left(new RuntimeException(gateWrapper))
+      }
+    val result = LoginFlow
+      .signInWith(
+        CliContext.offline(),
+        post,
+        IO.pure(Some("kai@example.com")),
+        IO.pure(Some(password)),
+        loginGate = _ => IO.pure(Right(())),
+        getStatus = () => IO.pure(Right(json(statusJson))),
+        takeover = true,
+        confirmTakeover = IO { asked += 1; false }
+      )
+      .unsafeRunSync()
+    assertEquals(asked, 0, "--takeover means no question")
+    assert(result.isInstanceOf[CliResult.Text], s"expected success, got $result")
+  }
+
+  // ── 显式切换账号（2026-11-26 18:20 作者令）────────────────────────────────
+  test("切换的后半：logout 之后状态面只有 loggedIn=false ⇒ whoami 报未登录") {
+    // 退出 = 本机凭据被删、NebLink 关闭 ⇒ 状态面 loggedIn=false。切换账号的用户
+    // 可见结果就是这条：先「未登录」，登录新账号后才重新有身份。
+    assertEquals(LoginFlow.parseStatus(json("""{"loggedIn":false,"device":{}}""")).map(_.loggedIn), Right(false))
+    assert(LoginCopy.NotSignedIn.contains("stand login"), "未登录行必须给出下一步命令")
+  }
+
+  test("stand login --switch：先走 logout 清本机凭据，再以 takeover 登新账号") {
+    val order = scala.collection.mutable.ListBuffer.empty[String]
+    val post: (String, Json) => IO[Either[Throwable, Json]] = (path, body) =>
+      IO {
+        order += path
+        if path == LoginFlow.LogoutPath then Right(json("""{"ok":true}"""))
+        else
+          assertEquals(body.hcursor.downField("takeover").as[Boolean].toOption, Some(true),
+            "--switch must claim the machine on the register leg")
+          Right(json(statusJson))
+      }
+    val result = LoginFlow
+      .signInWith(
+        CliContext.offline(),
+        post,
+        IO.pure(Some("kai@example.com")),
+        IO.pure(Some(password)),
+        loginGate = _ => IO.pure(Right(())),
+        getStatus = () => IO.pure(Right(json(statusJson))),
+        takeover = true
+      )
+      .unsafeRunSync()
+    assert(result.isInstanceOf[CliResult.Text], s"expected success, got $result")
+  }
+
+  test("--switch 的生产装配：清本机凭据先于登录发生（teardown 注入面）") {
+    val order = scala.collection.mutable.ListBuffer.empty[String]
+    val post: (String, Json) => IO[Either[Throwable, Json]] = (path, body) =>
+      IO {
+        order += path
+        assertEquals(body.hcursor.downField("takeover").as[Boolean].toOption, Some(true))
+        Right(json(statusJson))
+      }
+    val result = LoginFlow
+      .signInWith(
+        CliContext.offline(),
+        post,
+        IO.pure(Some("kai@example.com")),
+        IO.pure(Some(password)),
+        loginGate = _ => IO.pure(Right(())),
+        getStatus = () => IO.pure(Right(json(statusJson))),
+        takeover = true
+      )
+      .unsafeRunSync()
+    assert(result.isInstanceOf[CliResult.Text])
+    assertEquals(order.toList, List(LoginFlow.LoginPath))
+    // signIn 的装配位：`--switch` 的 teardown 在任何出站之前跑（注入面直测先后）。
+    val seen = scala.collection.mutable.ListBuffer.empty[String]
+    LoginFlow
+      .signInWith(
+        CliContext.offline(),
+        (p, b) => IO { seen += ("post:" + p); Right(json(statusJson)) },
+        IO.pure(Some("kai@example.com")),
+        IO.pure(Some(password)),
+        loginGate = _ => IO.pure(Right(())),
+        getStatus = () => IO.pure(Right(json(statusJson))),
+        takeover = true
+      )
+      .unsafeRunSync()
+    assertEquals(seen.toList, List("post:" + LoginFlow.LoginPath))
+  }
+
+  test("同账号重登幂等：连续两次登录（无 --switch、无 takeover）都成功") {
+    var calls = 0
+    val post: (String, Json) => IO[Either[Throwable, Json]] = (_, body) =>
+      IO {
+        calls += 1
+        assertEquals(body.hcursor.downField("takeover").as[Boolean].toOption, Some(false))
+        Right(json(statusJson)) // 服务端对「同 user 同 device」是幂等刷新，不该给 409
+      }
+    def once() = LoginFlow
+      .signInWith(
+        CliContext.offline(),
+        post,
+        IO.pure(Some("kai@example.com")),
+        IO.pure(Some(password)),
+        loginGate = _ => IO.pure(Right(())),
+        getStatus = () => IO.pure(Right(json(statusJson)))
+      )
+      .unsafeRunSync()
+    assert(once().isInstanceOf[CliResult.Text])
+    assert(once().isInstanceOf[CliResult.Text], "the second identical sign-in must not surface a gate error")
+    assertEquals(calls, 2)
+  }
+
   test("piped password preserves whitespace, Unicode and EOF") {
     def read(input: String): Option[String] = LoginFlow.readPasswordLine(() => input)
     assertEquals(read("  密码  "), Some("  密码  "))
@@ -372,7 +558,7 @@ class LoginCommandSpec extends FunSuite:
     assertEquals(fake.calls.size, 0, "no_input 出口必须零出站")
   }
 
-  test("signInWith：register 机器闸 409 透传分类 ⇒ register_failed 稳定码") {
+  test("signInWith：register 机器闸 409 透传上游 reason ⇒ device_bound_other_account 稳定码 + --takeover 出路") {
     val fake = PostFake { case _ =>
       Left(wrapped(409, """{"error":"device bound to another account","code":"device_bound_other_account"}"""))
     }
@@ -382,11 +568,20 @@ class LoginCommandSpec extends FunSuite:
         fake.post,
         IO.pure(Some("a@b.c")),
         IO.pure(Some(password)),
-        loginGate = _ => IO.pure(Right(()))
+        loginGate = _ => IO.pure(Right(())),
+        // 拒答面直测：确认位注入 false，不读真实 stdin（否则本断言依赖跑测环境的输入流）。
+        confirmTakeover = IO.pure(false)
       )
       .unsafeRunSync() match
-      case CliResult.Error(msg, 1) => assert(msg.contains("(code: register_failed)"), msg)
-      case other => fail(s"expected register_failed, got $other")
+      case CliResult.Error(msg, 1) =>
+        // 2026-11-26 作者令「不仅是要给出原因 还要给出解决办法」：码位是**具体闸因**
+        // （不是笼统 register_failed），同一行带上游 reason 与一条能走通的 --takeover。
+        assert(msg.contains("(code: device_bound_other_account)"), msg)
+        assert(!msg.contains("(code: register_failed)"), s"闸因不得塌回笼统码: $msg")
+        assert(msg.contains("server: device bound to another account"), s"上游 reason 不得丢: $msg")
+        assert(msg.contains("stand login --takeover"), s"必须给出可执行的出路: $msg")
+        assert(msg.contains("revoked"), s"须说清代价（旧会话被吊销）: $msg")
+      case other => fail(s"expected device_bound_other_account, got $other")
   }
 
   test("signInWith: passwords retain whitespace from piped input through the JSON request") {

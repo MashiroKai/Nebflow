@@ -58,8 +58,9 @@ Service-type background jobs (persistent):
 - persistent jobs are EXEMPT from the idle/hard-timeout/stall guards — a server that sits idle is healthy. They run until you cancel them (cancel_background_job: true) or the session ends. You own their lifecycle; the frontend indicator stays visible.
 
 Waiting on background jobs:
-- Use `background_job_id` with `timeout` for a bounded wait. If the deadline expires, Bash returns the current job status without killing or cancelling it; you can wait again with a larger timeout or end your turn for the completion notification.
-- Do not repeatedly query without a timeout. Use `background_job_id` alone only for an immediate status check, or pair it with `cancel_background_job: true` to cancel.
+- `background_job_id` starts a bounded wait (card: `bgwait`); without `timeout` it uses the foreground wait budget (default 300s). An explicit timeout below 60000ms is clamped to 60000ms and the response notes the clamp. This minimum may be configured by the host.
+- Timeout is a maximum: if the job completes earlier, the wait returns immediately. At the deadline the job is not killed or cancelled. Never poll for status; end your turn for the completion notification instead.
+- Pair the ID with `cancel_background_job: true` to cancel (card: `bgcancel`).
 
 Do not use Bash when a dedicated tool exists:
 | Task | Use | Not Bash |
@@ -86,7 +87,7 @@ Git safety:
       "properties" -> io.circe.Json.obj(
         "command" -> io.circe.Json.obj(
           "type" -> "string".asJson,
-          "description" -> "Bash command to run. Select exactly one mode: command; background_job_id with optional timeout to wait/check; or background_job_id with cancel_background_job=true to cancel. Do not combine command with job-id modes.".asJson
+          "description" -> "Bash command to run. Select exactly one mode: command; background_job_id with optional timeout to wait; or background_job_id with cancel_background_job=true to cancel. Do not combine command with job-id modes.".asJson
         ),
         "timeout" -> io.circe.Json
           .obj(
@@ -488,7 +489,13 @@ Git safety:
     val cmd = input("command").flatMap(_.asString).getOrElse("").trim
     val bgJobId = input("background_job_id").flatMap(_.asString)
     bgJobId match
-      case Some(id) => s"Bash(query job $id)"
+      case Some(id) =>
+        if input("cancel_background_job").flatMap(_.asBoolean).contains(true) then s"Bash(bgcancel $id)"
+        else input("timeout").flatMap(_.asNumber) match
+          case Some(ms) =>
+            val seconds = ms.toBigDecimal.map(_ / 1000).getOrElse(BigDecimal(0))
+            s"Bash(bgwait $id, ${seconds.bigDecimal.stripTrailingZeros.toPlainString}s)"
+          case None => s"Bash(bgwait $id, default)"
       case _ =>
         val firstLine = cmd.split('\n').headOption.getOrElse(cmd)
         if firstLine.isEmpty then "Bash(empty)"
@@ -620,7 +627,7 @@ Git safety:
           .warn(s"allowlisted secrets did not resolve (absent / unreadable / oversized): ${missing.mkString(", ")}")
       env
 
-    // If background_job_id is provided, enter query/cancel mode
+    // If background_job_id is provided, enter wait/cancel mode
     // (askuser-secret 批：执行面前先经 otpFace 拒绝闸——引用已消费/过期的一次性
     // 验证码的命令在此显式失败，不执行、不部分消费。)
     val invalidMode =
@@ -658,21 +665,30 @@ Git safety:
               .flatMap { shell =>
                 if cancelBg then
                   shell.cancelBackgroundJob(jobId).flatMap { cancelled =>
-                    val takeRow =
-                      if cancelled then
-                        BgTaskRegistry.unregisterReturning(jobId).void *>
-                          BgTaskOutputStore
-                            .finalizeTask(jobId, "cancelled", None, Some("Cancelled by agent (tool call)"))
-                            .handleErrorWith(_ => IO.unit)
-                      else IO.unit
-                    takeRow.as {
-                      if cancelled then Right(s"[Background job cancelled] Job ID: $jobId")
-                      else Right(s"[Background job not found] Job ID: $jobId")
-                    }
+                    if cancelled then
+                      (BgTaskRegistry.unregisterReturning(jobId).void *>
+                        BgTaskOutputStore
+                          .finalizeTask(jobId, "cancelled", None, Some("Cancelled by agent (tool call)"))
+                          .handleErrorWith(_ => IO.unit))
+                        .as(Right(s"[Background job cancelled] Job ID: $jobId"))
+                    else
+                      BgTaskRegistry.find(jobId).flatMap {
+                        case Some(row) if row.deviceName.nonEmpty =>
+                          BgTaskCancel.cancelOne(jobId, "agent", None, None).map {
+                            case Right(_) => Right(s"[Background job cancelled] Job ID: $jobId")
+                            case Left(err) => Right(s"[Background job cancel failed] Job ID: $jobId\n$err")
+                          }
+                        case _ => IO.pure(Right(s"[Background job not found] Job ID: $jobId"))
+                      }
                   }
                 else
-                  val waitMs = explicitTimeoutMs.getOrElse(math.max(1L, ctx.bashConfig.foregroundWaitBudgetMs))
-                  shell.waitBackgroundResults(Seq(jobId), waitMs).void *>
+                  val minimumMs = math.max(1L, ctx.bashConfig.backgroundWaitMinimumMs).min(MAX_TIMEOUT)
+                  val waitMs = explicitTimeoutMs.map(_.max(minimumMs))
+                    .getOrElse(math.max(1L, ctx.bashConfig.foregroundWaitBudgetMs))
+                  val clampNote = if explicitTimeoutMs.exists(_ < minimumMs) then
+                    s"[Background wait timeout clamped to minimum ${minimumMs}ms]\n"
+                  else ""
+                  (shell.waitBackgroundResults(Seq(jobId), waitMs).void *>
                     shell.getBackgroundResult(jobId).flatMap {
                       case None =>
                         shell.getBackgroundJobHealth(jobId).map {
@@ -702,7 +718,7 @@ Git safety:
                             val errLine = if cleanedErr.nonEmpty then s"\n[stderr]:\n$cleanedErr" else ""
                             Right(s"[Background job completed] Job ID: $jobId\n$out$errLine")
                           }
-                    }
+                    }).map(_.map(out => if clampNote.isEmpty then out else s"$out\n${clampNote.trim}"))
               }
           case None =>
             if command.isEmpty then IO.pure(Right("[Empty command]"))

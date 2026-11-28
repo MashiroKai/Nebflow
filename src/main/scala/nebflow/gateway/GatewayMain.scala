@@ -874,12 +874,11 @@ object GatewayMain extends IOApp:
                                   //   （任何会话 actor spawn）之前，与既有 boot sweep 同款
                                   //   「失败只 WARN 绝不阻塞启动」纪律。
                                   actorSystem.asInstanceOf[nebflow.actor.LocalActorSystem].providerSlotRelease = name =>
-                                    nebflow.llm.ProviderConcurrency.release(sharedResources.providerConcurrency, name)
+                                    sharedResources.providerConcurrency.release(name)
                                   val providerSlotReconcile: IO[Unit] =
                                     sharedResources.agentRegistry.get
                                       .flatMap(live =>
-                                        nebflow.llm.ProviderConcurrency
-                                          .reconcile(sharedResources.providerConcurrency, live.keySet)
+                                        sharedResources.providerConcurrency.reconcileBoot(live.keySet)
                                       )
                                       .attempt
                                       .flatMap {
@@ -1689,7 +1688,18 @@ object GatewayMain extends IOApp:
                                                   // 隧道后只有 enrollment / silent-relogin 腿会重启
                                                   // 隧道，凭据腿只恢复 device session ⇒ 隧道无任何
                                                   // 重启触发器 ⇒ 门户永久判 relay 不可达。
-                                                  onSessionMinted = Some(neblinkService.ensureRelayTunnel)
+                                                  // 2026-11-26 批 ③：同一收口点记一次「本进程刚铸会话」
+                                                  // 时刻 —— 其后 OwnMintWindowMs 内的 `disconnect`
+                                                  // 属 kick-on-re-enroll 自己，吊销判定直接跳过。
+                                                  onSessionMinted = Some(
+                                                    neblinkService.ensureRelayTunnel *>
+                                                      IO(neblinkService.noteLocalSessionMinted())
+                                                  ),
+                                                  // 2026-11-26 批 ③ 真机往返补丁：凭据族拒收
+                                                  // （服务端吊销后 relay 升级/交换只回 403，且**不发**
+                                                  // disconnect 帧）⇒ 上报服务层跑吊销证据判定：
+                                                  // 仍能换 ⇒ 只停摆；换不动 ⇒ 清 device.json + 停摆。
+                                                  onCredentialRejected = Some(neblinkService.reportCredentialRejected())
                                                 )
                                               )
                                             case nc if nc.neblinkServer.isDefined =>
@@ -1871,7 +1881,6 @@ object GatewayMain extends IOApp:
                                           )
                                         )(dispatcher)
                                         neblinkService.setRelayTunnel(relayTunnel)
-                                        dispatcher.unsafeRunAndForget(relayTunnel.connect())
                                         // Baseline refresh (spec §5.2 startup entry): conversations +
                                         // per-conversation keyset pull + friends. Silently no-ops when
                                         // not logged in yet (FriendService catches upstream errors);
@@ -2403,6 +2412,21 @@ object GatewayMain extends IOApp:
                                                             canvasTakeover = consoleTakeover
                                                           )
 
+                                                          // 服务端吊销自清钩（2026-11-26 批 ③，作者 18:18
+                                                          // 定稿）：NebLink 层发现「服务端不再认本机凭据」时，
+                                                          // 需要**唯一那份**拆除实现 —— 就是 `POST /neblink/logout`
+                                                          // 与本批回环退出共用的 `AuthRoutes.performLocalLogout`
+                                                          // （删 device.json 含 refresh token、停隧道/presence、
+                                                          // 关客户端、清 peers 与账号指针/控制台会话、
+                                                          // neblink.enabled=false）。装在这里的理由：本类是
+                                                          // `RestApiCtx` 的唯一持有者（ctx 由 restApiRoutes 构造），
+                                                          // 禁另造第二份上下文。钩子是**延迟生效**的：装之前若真
+                                                          // 收到 disconnect，`markServerRevoked` 只停摆 + WARN，
+                                                          // 不会丢凭据。
+                                                          neblinkService.setRevocationHook(
+                                                            AuthRoutes.performLocalLogout(neblinkService)(using restApiRoutes.restApiCtx)
+                                                          )
+
                                                           // Phase 3a lifted slice：`Router(...).orNotFound`
                                                           // 提出为 val —— 桥接层（portal tunnel 的
                                                           // http_request 面）与服务器共用**同一切片**：
@@ -2495,6 +2519,7 @@ object GatewayMain extends IOApp:
                                                             _ <- logger.info(
                                                               s"gateway listening on ${cfg.host}:${cfg.port}"
                                                             )
+                                                            _ <- relayTunnel.connect()
                                                             // W1 (mobile-quickwins 2026-10-20): announce
                                                             // which static tree the "/" face resolves to —
                                                             // bundled jar dist / fresh disk dist / dev tree.

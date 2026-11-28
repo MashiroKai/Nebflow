@@ -3,6 +3,32 @@
 import state, { LS_SESSIONS_KEY, LS_DRAFTS_KEY } from './state.js';
 import { brand } from './brand.js';
 import { key } from './branding.js';
+
+/** 消息展示两开关的**缺省 = 关**读取口（作者令 2026-11-26 18:40 网页控制台，逐字：
+ *  「消息展示的事件注入消息和过程性文本要默认关闭」）。
+ *
+ *  语义（本函数是唯一读口，:9/:10 的 class 切换与设置面开关初态都从这里取）：
+ *    · 显式存过「开」('1')      → true（老用户的显式开启保持开）
+ *    · 显式存过「关」('0')      → false（老用户的显式关闭保持关）
+ *    · 无值 / 存取不可用 / 其它 → false（**缺省关闭**——本次改动唯一变更点）
+ *
+ *  存量兼容说明：历史写入只有 '1'（开）/ '0'（关）两种字符串（写入口见下方
+ *  `localStorage.setItem(key(storage), enabled ? '1' : '0')`），因此「只认 '1' 为开」
+ *  与旧值一一对应，不会把谁的显式设置翻面；改变的只是「从没动过开关」的那一档
+ *  —— 旧行为显示、新行为隐藏，正是作者要的那一条。
+ *  @param {string} storage 'mainBlueMessages' | 'mainNonReport' */
+function mainDisplayOn(storage) {
+  try { return localStorage.getItem(key(storage)) === '1'; } catch { return false; }
+}
+
+function applyMainDisplayPreferences() {
+  try {
+    // hide 类 = 「关」；缺省（无值）现在也归关，故两条 class 都按 !on 发。
+    document.documentElement.classList.toggle('nf-hide-main-blue', !mainDisplayOn('mainBlueMessages'));
+    document.documentElement.classList.toggle('nf-hide-main-non-report', !mainDisplayOn('mainNonReport'));
+  } catch { /* Local storage may be unavailable. */ }
+}
+applyMainDisplayPreferences();
 import { sendWs, onMessage } from './ws.js';
 // Lazy wrapper - P2-4 cycle cut (sidebar <-> modal): modal.js statically
 // imports sidebar.js, so this module must not statically import modal.js.
@@ -28,6 +54,10 @@ import { t, getLocale, setLocale, getAvailableLocales } from './i18n.js';
 // （account-hero-dedupe 批 2026-11-07）；本文件身份面零残留。
 // settings-ios-rows 批（2026-11-06 作者令）：设置页行/卡/chevron/动作钮的结构单点。
 import { setCard, setGroup, setNavRow, setRow } from './settingsRows.js';
+// 统一图标钮批（2026-11-26 18:40 作者令「为什么重置按钮有些不统一」）：设置面的
+// 重置/删除键不再自选图形（重置曾是纯文字、段删除曾是一个 `×` 字符），一律经
+// js/iconButtons.js 的语义键取图标——与面板行右槽的恢复/删除圆钮同一张表。
+import { nfIconHtml } from './iconButtons.js';
 // updateCheck.js（更新检查/更新执行链）已随 auth-trim 批（2026-10-20 作者令）整体删除：
 // 设置页「更新」功能退役，未来由官网统一检测更新取代。重启面（restartStatus/
 // restartResult 帧消费）曾迁到本文件模块级；settings-ios-rows 批（2026-11-06）随
@@ -449,7 +479,8 @@ function renderWorkScheduleSection() {
     <div class="set-row-hint" id="schedule-dirty-hint" style="display:${scheduleDraft !== null ? 'block' : 'none'}">${t('settings.scheduleDirtyHint')}</div>
     <div class="set-actions" style="display:${scheduleDraft !== null ? 'flex' : 'none'}" id="schedule-actions">
       <button class="cfg-btn cfg-btn-primary set-btn" id="btn-save-schedule">${t('settings.scheduleSave')}</button>
-      <button class="cfg-btn set-btn" id="btn-reset-schedule">${t('settings.scheduleReset')}</button>
+      <button class="cfg-btn set-btn nf-ic-labeled" id="btn-reset-schedule" data-nf-ic="reset"
+        aria-label="${t('settings.scheduleReset')}" title="${t('settings.scheduleReset')}">${nfIconHtml('reset', 16)}${t('settings.scheduleReset')}</button>
     </div>
     <div class="set-row-hint" id="schedule-off-hint" style="display:${enabled ? 'none' : 'block'}">${t('settings.workScheduleOffHint')}</div>`;
 }
@@ -468,7 +499,7 @@ function buildSegmentRowHtml(s, i) {
       <span class="seg-label">${t('settings.segmentLabel', { n: i + 1 })}</span>
       ${rangeTriggerHTML({ start, end, label: t('settings.segmentEdit'), presets: 'freeze' })}
       ${crossMidnight ? `<span class="seg-cross-midnight">${t('settings.segmentCrossMidnight')}</span>` : ''}
-      <button class="seg-remove" title="${t('settings.removeSegment')}" aria-label="${t('settings.removeSegment')}">×</button>
+      <button class="nf-ic-btn seg-remove" data-nf-ic="delete" title="${t('settings.removeSegment')}" aria-label="${t('settings.removeSegment')}">${nfIconHtml('delete')}</button>
     </div>`;
 }
 
@@ -487,6 +518,7 @@ function buildSegmentRowHtml(s, i) {
  *  keeps the panel open; a fresh session starts collapsed (advanced option —
  *  not persisted to storage on purpose). */
 let sttAdvanceExpanded = false;
+let messageDisplayExpanded = false;
 
 /** Tool result TTL panel — same session-memory collapse semantics as STT
  *  advance (#341): collapsed by default, expanded state survives re-renders
@@ -876,6 +908,13 @@ export function renderSettings() {
     <section class="sp-panel-group" data-panel-group="general"><h2>${t('settings.general')}</h2>
     ${setCard({ body: `
       ${setGroup(setRow({ title: t('settings.language'), control: `<select class="cfg-select set-field" id="cfg-language" style="width:auto">${langOpts}</select>` }))}
+      ${setGroup(`${setNavRow({ icon: statusIcon('message-square', 16), title: t('settings.messageDisplay'), id: 'message-display-entry', expand: true, expanded: messageDisplayExpanded, controls: 'message-display-body' })}
+        <div class="set-collapse-body" id="message-display-body" ${messageDisplayExpanded ? '' : 'hidden'}>
+          ${setRow({ title: t('settings.mainBlueMessages'), control: toggleHTML({ on: mainDisplayOn('mainBlueMessages'), id: 'toggle-main-blue-messages', label: t('settings.mainBlueMessages') }) })}
+          <div class="set-row-hint" id="main-blue-hint">${t('settings.mainBlueMessagesHint')}</div>
+          ${setRow({ title: t('settings.mainNonReport'), control: toggleHTML({ on: mainDisplayOn('mainNonReport'), id: 'toggle-main-non-report', label: t('settings.mainNonReport') }) })}
+          <div class="set-row-hint" id="main-non-report-hint">${t('settings.mainNonReportHint')}</div>
+        </div>`)}
       ${ORB_SETTINGS_VISIBLE ? renderAppearanceSection() : ''}
       ${setGroup(
         setRow({
@@ -1193,6 +1232,26 @@ function bindSettingsEvents(content, cfg) {
   // 作者重裁候选 B ①）：档位写入的唯一 UI 入口 = 顶栏盾牌（main.js
   // `initSafetyToggle` → WS `setSafetyMode` → 后端 `persistGlobalSafetyMode` 落盘
   // `nebflow.json` 的 `safety.defaultMode`），此处不再有第二个写入口。
+
+  document.getElementById('message-display-entry')?.addEventListener('click', () => {
+    messageDisplayExpanded = !messageDisplayExpanded;
+    const body = document.getElementById('message-display-body');
+    const toggle = document.getElementById('message-display-entry');
+    if (body) body.hidden = !messageDisplayExpanded;
+    if (toggle) toggle.setAttribute('aria-expanded', String(messageDisplayExpanded));
+  });
+
+  // 消息展示两开关：写入语义**未变**（显式开 = '1'、显式关 = '0'）——变的只是
+  // `mainDisplayOn()` 的缺省档（无值 ⇒ 关，作者令 2026-11-26 18:40）。因此老用户的
+  // 两种显式值仍然一一对应其原意，缺省用户首次点开即落 '1'（此后就是显式开）。
+  for (const [id, storage] of [['toggle-main-blue-messages', 'mainBlueMessages'], ['toggle-main-non-report', 'mainNonReport']]) {
+    document.getElementById(id)?.addEventListener('click', function() {
+      const enabled = !this.classList.contains('on');
+      setToggleState(this, enabled);
+      try { localStorage.setItem(key(storage), enabled ? '1' : '0'); } catch { /* unavailable */ }
+      applyMainDisplayPreferences();
+    });
+  }
 
   // LLM Log toggle — shared nb-toggle component; setToggleState keeps the
   // class and aria-checked in lockstep.

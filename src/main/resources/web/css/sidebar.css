@@ -1116,10 +1116,12 @@
   overflow-wrap: anywhere;
   transition: background var(--dur-2) ease, color var(--dur-2) ease;
 }
-.nf-ptab[aria-selected="true"] { background: var(--ctl-primary-bg); color: var(--ctl-primary-ink); }
+.nf-ptab[aria-selected="true"],
+.nf-ptab[aria-checked="true"] { background: var(--ctl-primary-bg); color: var(--ctl-primary-ink); }
 .nf-ptab:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 @media (hover: hover) {
-  .nf-ptab[aria-selected="false"]:hover { background: var(--ctl-neutral-bg-hover); }
+  .nf-ptab[aria-selected="false"]:hover,
+  .nf-ptab[aria-checked="false"]:hover { background: var(--ctl-neutral-bg-hover); }
 }
 /* 卡片类型徽标（每行自报类型；词面 = locales 的 settings.providerType.*）：
    单行件 → 尾部省略号 + title 全文（组件已带 title）。 */
@@ -2026,26 +2028,13 @@
   text-align: center;
   box-sizing: border-box;
 }
-/* 造型 + 焦点态：归 css/inputSurface.css（输入面唯一标准批 2026-11-06）。 */
+/* 造型 + 焦点态 + hover/active：归 css/inputSurface.css（输入面唯一标准批 2026-11-06）。
+   统一图标钮批（2026-11-26 18:40 作者令「为什么重置按钮有些不统一」）：段删除键
+   曾是**一个 `×` 字符 + 自带圆角/内距/字号**，与面板行右槽的删除圆钮两种长相。
+   现改为同一族的圆钮（.nf-ic-btn + data-nf-ic="delete"，几何/墨色/态全由
+   css/chat.css 的族块供给），本处只留「不参与段行收缩」。 */
 .seg-remove {
-  background: none;
-  border: none;
-  color: var(--color-text-muted);
-  cursor: pointer;
-  font-size: var(--ds-fs-callout);
-  line-height: 1;
-  padding: var(--ds-space-half) var(--ds-space-1h);
-  border-radius: var(--ds-radius-chip);
   flex-shrink: 0;
-  transition: background 0.15s, color 0.15s;
-}
-.seg-remove:hover {
-  color: var(--color-error, #f44336);
-  background: var(--color-frame-hover);
-}
-.seg-remove:focus-visible {
-  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
-  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
 /* ---------- Appearance section: micOrb palette presets (v8.3.0) ----------
@@ -2186,6 +2175,16 @@
   margin-left: auto;
   margin-right: auto;
 }
+/* Add-plugin flow reuses the round action and glass modal families. */
+.plugins-add-fab { position: fixed; right: var(--ds-space-6); bottom: var(--ds-space-6); z-index: var(--ds-z-overlay); }
+.plugins-add-overlay[hidden], .plugins-add-feedback[hidden], .plugins-add-preview[hidden] { display: none; }
+.plugins-add-body { display: flex; flex-direction: column; gap: var(--ds-space-3); padding: var(--ds-modal-body-pad); }
+.plugins-add-hint { margin: 0; color: var(--color-frame-text-muted); font-size: var(--ds-fs-hint); }
+.plugins-add-feedback, .plugins-add-preview { padding: var(--ds-space-3); border-radius: var(--ds-radius-input); background: var(--glass-control-bg); color: var(--color-frame-text); overflow-wrap: anywhere; }
+.plugins-add-preview { display: flex; justify-content: space-between; gap: var(--ds-space-2); }
+.plugins-add-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--ds-space-2); }
+body.mobile-layer .plugins-add-fab { bottom: calc(var(--ds-space-6) + var(--ds-hit-tap-lg)); }
+
 /* ── 插件面提示文字（canvas-hint-text 批 2026-11-05：全部收敛到
    css/canvasHint.css 的三字档角色，本块**零裸 px / 零裸色值**）
    改前 → 改后（形态 / 角色，vault 规范表逐条对应）：

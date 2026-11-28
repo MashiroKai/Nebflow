@@ -246,8 +246,7 @@ case class SharedResources(
    * （assign/release/reconcile/snapshot 单点）。默认实例 = 本实例独立空表
    * （`Ref.unsafe` 先例，同 agentRegistry）⇒ 既有测试构造零改动。
    */
-  providerConcurrency: Ref[IO, nebflow.llm.ProviderConcurrency.Counts] =
-    Ref.unsafe[IO, nebflow.llm.ProviderConcurrency.Counts](nebflow.llm.ProviderConcurrency.empty),
+  providerConcurrency: nebflow.llm.ProviderConcurrency = nebflow.llm.ProviderConcurrency.unsafe,
   override val executionCommitPort: ExecutionCommitPort = ExecutionCommitPort.unsupported,
   override val delegateRecoveryMode: Option[String] = Option(System.getProperty("nebflow.delegate.recovery")),
   protectedExecutions: Map[String, ProtectedExecutionHandle] = Map.empty,
@@ -257,7 +256,9 @@ case class SharedResources(
    * allocation is held here rather than around the returned live actor.
    */
   protectedRecoveries: Ref[IO, Map[String, ActiveProtectedRecovery]] =
-    Ref.unsafe[IO, Map[String, ActiveProtectedRecovery]](Map.empty)
+    Ref.unsafe[IO, Map[String, ActiveProtectedRecovery]](Map.empty),
+  private[nebflow] val beforeTicketedSpawn: IO[Unit] = IO.unit,
+  private[nebflow] val beforeTicketRelease: IO[Unit] = IO.unit
 ) extends AgentRuntimePort,
       SubAgentTaskPort:
 
@@ -266,6 +267,44 @@ case class SharedResources(
     delegateId: String,
     instruction: String
   ): IO[Either[String, String]] = DelegateWakeLeg.wake(this, wsSend, delegateId, instruction, "mail")
+
+  override def reviveDeadDelegate(
+    wsSend: Option[Json => IO[Unit]],
+    sessionId: String,
+    reason: String
+  ): IO[Either[String, String]] =
+    IO.blocking(nebflow.core.delegate.DelegateRegistry.find(sessionId))
+      .handleErrorWith(_ => IO.pure(None))
+      .flatMap {
+        case Some(r) if r.cancelRequestedAt.isDefined =>
+          IO.pure(
+            Left(
+              s"Session '$sessionId' has a cancel tombstone on record (cancelled by " +
+                s"${r.cancelRequestedBy.getOrElse("?")}) — a cancelled session cannot be restarted. " +
+                "Delegate again if the work should continue."
+            )
+          )
+        case _ =>
+          subAgentTaskStore.findByTaskId(sessionId).flatMap {
+            case None =>
+              IO.pure(
+                Left(
+                  s"No task record found for '$sessionId' — cannot revive from checkpoint. " +
+                    "Cancel it and Delegate again."
+                )
+              )
+            case Some(task) =>
+              DelegateRevival.revive(DelegateRevival.Deps(this, actorSystem, wsSend), task).map {
+                case Right(()) =>
+                  val note = if reason.trim.nonEmpty then s" ($reason)" else ""
+                  Right(
+                    s"Revived dead session '$sessionId' from its persisted transcript checkpoint$note — " +
+                      "a fresh supervised actor is now running."
+                  )
+                case Left(err) => Left(err)
+              }
+          }
+      }
 
   override def externalThinkingConfig: IO[ThinkingConfig] = thinkingConfigRef.get
 
@@ -457,10 +496,15 @@ case class SharedResources(
    * 链源 = `getCandidatesForAgentUnfiltered(agentDef.model)`（与请求路径同一解析函数，
    * 零新选择路径）；配置源 = `providerRegistry.currentConfig`（同一份热读 configRef）。
    */
-  private[agent] def assignFallbackChain(actorId: String, agentDef: AgentDef): IO[Option[nebflow.llm.PinnedChain]] =
+  private[agent] def assignFallbackChain(actorId: String, agentDef: AgentDef, p: NodeRunner.SpawnParams): IO[nebflow.llm.ModelDecision.Decision] =
+    val level = nebflow.llm.ModelDecision.ruleLevel(p.ruleKind, p.isFlowNode, p.isDispatcher)
+    if p.ruleKind == AgentKind.Flow && level.isEmpty then
+      org.slf4j.LoggerFactory.getLogger("nebflow.model.rules").warn(s"unclassified Flow spawn: agent=${agentDef.name}")
+    val mode = nebflow.core.delegate.DelegateRegistry.rawModeOf(Some(actorId))
+    val context = nebflow.llm.ModelDecision.ruleContext(p.ruleKind, p.isFlowNode, p.isDispatcher, Some(actorId), mode)
+      .map { case (l, slot, call) => nebflow.llm.rules.ModelRuleDsl.Session(Some(l), slot, call, java.time.LocalDateTime.now()) }
     nebflow.llm.ModelDecision
-      .spawnPin(providerRegistry, providerConcurrency, actorId, agentDef.name, agentDef.model)
-      .map(_.pin)
+      .spawnPin(providerRegistry, providerConcurrency, actorId, agentDef.name, agentDef.model, context)
 
   /**
    * 钉链失效判读（model-404-freeze 批 2026-11-07）——纯判据在
@@ -493,7 +537,7 @@ case class SharedResources(
       case _ =>
         for
           cfg <- providerRegistry.currentConfig
-          json <- nebflow.llm.ProviderConcurrency.snapshot(providerConcurrency, cfg)
+          json <- providerConcurrency.snapshot(cfg)
         yield json
 
   /**
@@ -758,6 +802,8 @@ case class SharedResources(
       spawnActor(system, p)
     else executionCommitPort.withUnprotectedSession(p.sessionId)(spawnActor(system, p))
 
+  private[nebflow] val sessionLiveness = nebflow.core.plugin.SessionLivenessAuthority.unsafe
+
   private def spawnActor(system: ActorSystem, p: NodeRunner.SpawnParams): IO[ActorRef[AgentCommand]] =
     val actorName = if p.actorName.nonEmpty then p.actorName else p.sessionId
     for
@@ -783,8 +829,12 @@ case class SharedResources(
       // ── provider 并发上限 · 派发时刻分配（provider-concurrency 批）──────────────
       // 全仓唯一 assign 调用点（壳方法 private[agent]）。pin = None ⇒ 零行为变化。
       // spawn 失败 ⇒ onError 回滚占坑（幂等 release，不泄漏）。
-      providerChainPin <- if p.pinProvider then assignFallbackChain(p.sessionId, p.agentDef) else IO.pure(None)
-      ref <- system.spawn(
+      decision <- if p.pinProvider then assignFallbackChain(p.sessionId, p.agentDef, p).map(Some(_)) else IO.pure(None)
+      providerChainPin = decision.flatMap(_.pin)
+      ref <- {
+        def spawn(onTerminate: IO[Unit], ticketed: Boolean) =
+          val create = if ticketed then system.spawnWithTicket[AgentCommand] else system.spawn[AgentCommand]
+          create(
         AgentActor(
           agentDef = p.agentDef,
           resources = this,
@@ -809,6 +859,7 @@ case class SharedResources(
           userFacingNode = p.userFacingNode,
           flowNodeId = p.flowNodeId,
           isDispatcher = p.isDispatcher,
+          ruleKind = p.ruleKind,
           flowNodeRole = p.flowNodeRole,
           projectName = p.projectName,
           taskId = p.taskId,
@@ -824,8 +875,25 @@ case class SharedResources(
           initialState = p.initialState,
           continueOnSpawn = p.continueOnSpawn
         ),
-        actorName
+        actorName,
+        None,
+        onTerminate
       )
+        decision.flatMap(_.ruleToken) match
+          case None => spawn(IO.unit, false).onError { case _ => providerConcurrency.release(p.sessionId) }
+          case Some(token) =>
+            IO.uncancelable { poll =>
+              providerConcurrency.reserveSpawn(token).flatMap { ticket =>
+                poll(beforeTicketedSpawn *> spawn(beforeTicketRelease *> providerConcurrency.releaseSpawn(ticket), true))
+                  .flatMap(ref => providerConcurrency.promoteSpawn(ticket, ref).as(ref))
+                  .guaranteeCase {
+                    case cats.effect.kernel.Outcome.Succeeded(_) => IO.unit
+                    case _ => providerConcurrency.releaseSpawn(ticket)
+                  }
+              }
+            }
+      }
+      _ <- sessionLiveness.register(p.sessionId, system.resolve[AgentCommand](ref.path.toString).map(_ eq ref))
     yield ref
 
     end for

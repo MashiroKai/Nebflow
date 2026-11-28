@@ -665,7 +665,8 @@ export function addSourceToggle(pane, renderFn, ctx) {
           container.innerHTML = '<div class="canvas-loading"><div class="canvas-loading-spinner"></div></div>';
         }
         pane.appendChild(container);
-        pane.appendChild(btn);  // innerHTML='' above detached it
+        if (ctx.lang === 'model-rules') pane.prepend(btn);
+        else pane.appendChild(btn);  // innerHTML='' above detached it
 
         const { createEditor, setActiveEditor } = await import('../monacoEditor.js');
         const handle = await createEditor(container, {
@@ -740,7 +741,8 @@ export function addSourceToggle(pane, renderFn, ctx) {
       pane.dispatchEvent(new CustomEvent('canvas-source-mode-changed', { bubbles: true }));
     }
   });
-  pane.appendChild(btn);
+  if (ctx.lang === 'model-rules') pane.prepend(btn);
+  else pane.appendChild(btn);
 }
 
 /** Add a floating "select element to reference" toggle button to a viewer pane
@@ -786,6 +788,12 @@ export function addElementRefToggle(pane, opts) {
 //    残留即孤儿，词条标签页腿不受影响）──────────────────────────────────
 
 const FIND_ICON_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.5" y2="16.5"/></svg>';
+
+/** Canvas floating-control icon, independent of optional Lucide runtime. */
+export function viewerControlIcon(kind) {
+  const paths = { check: '<polyline points="20 6 9 17 4 12"/>', globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>', minus: '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M16.5 16.5 21 21"/>', plus: '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M11 8v6M16.5 16.5 21 21"/>', more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>' };
+  return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${paths[kind] || ''}</svg>`;
+}
 
 /**
  * Floating "search in this file" toggle — the same glass material and corner

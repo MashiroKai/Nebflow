@@ -30,18 +30,22 @@ async function renderLive(page) {
 }
 async function verify(page) {
   const panel = page.locator('.flow-agent-chat:visible');
-  await expect(panel.locator('.thinking-content')).toContainText('思考步骤9');
   const thinkingEl = panel.locator('.thinking-content').first();
-  expect(await thinkingEl.evaluate(el => ({max:getComputedStyle(el).maxHeight, height:el.clientHeight, scroll:el.scrollHeight}))).toMatchObject({max:'none'});
   const card = panel.locator('.tool-card').first();
-  await expect(card).toContainText('工具结果完整内容');
-  await expect(panel.locator('.turn-header, .thinking-label.collapsible, .row.nf-tucked, .tool-card[aria-expanded]')).toHaveCount(0);
+  await expect(thinkingEl).toBeHidden();
+  await expect(card.locator('.body')).toBeHidden();
+  await panel.locator('.thinking-label.collapsible').first().click();
+  await expect(thinkingEl).toBeVisible();
+  await expect(thinkingEl).toContainText('思考步骤9');
   await card.click();
+  await expect(card.locator('.body')).toBeVisible();
   await expect(card).toContainText('工具结果完整内容');
-  await expect(card).not.toHaveAttribute('aria-expanded');
-  expect(await thinkingEl.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+  await panel.locator('.thinking-label.collapsible').first().click();
+  await card.click();
+  await expect(thinkingEl).toBeHidden();
+  await expect(card.locator('.body')).toBeHidden();
 }
-test('断线重连后主会话和子 agent 回放不折叠', async ({page}) => {
+test('断线重连后主会话和子 agent 回放保持折叠', async ({page}) => {
   const requests = await boot(page, true);
   await verify(page);
   const before = requests.length;
@@ -53,7 +57,17 @@ test('断线重连后主会话和子 agent 回放不折叠', async ({page}) => {
   await expect(page.locator('#chat')).toContainText('主会话结果');
   await expect(page.locator('#chat .turn-header, #chat [data-nf-injection-stack], #chat .nf-chevron')).toHaveCount(0);
 });
-test('子 agent 分页工具正文始终展开', async ({page}) => {
+test('后台工具正文默认收起红绿对照', async ({page}) => {
+  await boot(page, false);
+  await renderLive(page);
+  const card = page.locator('.flow-agent-chat:visible .tool-card').first();
+  await expect(card).toBeVisible();
+  await expect(card.locator('.body')).toBeHidden();
+  await card.click();
+  await expect(card.locator('.body')).toBeVisible();
+  await expect(card).toContainText('工具结果完整内容');
+});
+test('子 agent 分页工具正文默认收起', async ({page}) => {
   await boot(page, false);
   await page.evaluate(async sid => {
     const {chatViews,activeView,setActiveView} = await import('/js/chatView.js');
@@ -63,9 +77,10 @@ test('子 agent 分页工具正文始终展开', async ({page}) => {
     try { await mountHistoryPageChunked([{type:'tool',label:'Read',content:'分页工具完整结果'}], {}, {onBuilt: container => view.dom.chat.prepend(...container.children)}); } finally {setActiveView(saved);}
   }, sid);
   const card = page.locator('.flow-agent-chat:visible .tool-card').first();
-  await expect(card).toContainText('分页工具完整结果');
-  await expect(card).not.toHaveAttribute('aria-expanded');
+  await expect(card).toHaveAttribute('aria-expanded', 'false');
+  await expect(card.locator('.body')).toBeHidden();
   await card.click(); await expect(card).toContainText('分页工具完整结果');
+  await expect(card).toHaveAttribute('aria-expanded', 'true');
 });
 for (const width of [390,1280]) for (const theme of ['light','dark']) for (const state of ['running','done','replay']) {
   test(`规则6 ${width} ${theme} ${state}`, async ({page}) => {

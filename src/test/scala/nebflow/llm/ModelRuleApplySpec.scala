@@ -34,6 +34,47 @@ class ModelRuleApplySpec extends FunSuite:
 
   private def refs(cs: List[ModelCandidate]): List[String] = cs.map(ModelDecision.refOf)
 
+  test("staging leaves source hash unchanged until accept and rejects stale actions") {
+    val root = os.temp.dir(prefix = "model-rule-staging-")
+    try
+      val file = ModelRuleStore.scriptOf(root)
+      val original = "rule old { freeze }\n"
+      val revised = "rule new { freeze }\n"
+      os.write(file, original)
+      def hash = java.security.MessageDigest.getInstance("SHA-256").digest(os.read.bytes(file)).toSeq
+      val before = hash
+      val store = nebflow.llm.rules.ModelRuleStaging
+      val draft = store.create(root, revised).toOption.get
+      assertEquals(os.read(draft.path), revised)
+      assertEquals(hash, before)
+      assertEquals(store.hunks(draft).size, 1)
+      val catalog = ModelRuleDsl.Catalog(Map.empty)
+      assert(store.accept(root, draft.id, draft.revision + 1, None, catalog).isLeft)
+      assertEquals(hash, before)
+      assertEquals(store.accept(root, draft.id, draft.revision, None, catalog), Right(Right(None)))
+      assertEquals(os.read(file), revised)
+      assert(!os.exists(draft.path))
+      val rejected = store.create(root, original).toOption.get
+      assertEquals(store.reject(rejected.id, rejected.revision, None), Right(None))
+      assertEquals(os.read(file), revised)
+    finally os.remove.all(root)
+  }
+
+  test("compare-and-save rejects stale source without overwriting") {
+    val root = os.temp.dir(prefix = "model-rule-cas-")
+    try
+      val file = ModelRuleStore.scriptOf(root)
+      val original = "rule original { freeze }"
+      val changed = "rule changed { freeze }"
+      os.write(file, original)
+      val catalog = ModelRuleDsl.Catalog(Map.empty)
+      assert(ModelRuleStore.saveIfUnchanged(root, original, changed, catalog).isRight)
+      assertEquals(os.read(file), changed)
+      assert(ModelRuleStore.saveIfUnchanged(root, original, "", catalog).isLeft)
+      assertEquals(os.read(file), changed)
+    finally os.remove.all(root)
+  }
+
   test("空脚本 ⇒ 候选逐项相同（P1 恒等）") {
     val (out, hits) = ModelDecision.applyRules(ModelRuleStore.EmptyLoaded, "main-chat", at, chain)
     assertEquals(out, chain)

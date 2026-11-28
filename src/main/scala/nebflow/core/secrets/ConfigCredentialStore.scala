@@ -21,9 +21,19 @@ object ConfigCredentialStore:
     val tmp = dir.resolve("." + name + ".tmp")
     val target = dir.resolve(name)
     try
-      Files.createFile(tmp, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+      try
+        Files.createFile(tmp, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+      catch
+        // 无 POSIX 属性视图（Windows）：先用继承 ACL 建空文件，随后的
+        // CredentialFileAcl.restrict 是声明的收窄步（与 SecretsStore.createOwnerOnly 同形）。
+        case _: UnsupportedOperationException =>
+          try Files.deleteIfExists(tmp)
+          catch case _: Exception => ()
+          Files.createFile(tmp)
       Files.write(tmp, value.getBytes(StandardCharsets.UTF_8), StandardOpenOption.WRITE)
       Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE)
+      // 收窄步（无 POSIX 视图时这是唯一收紧点：ACL 面 owner-only）——与 SecretsStore 同形。
+      CredentialFileAcl.restrict(target)
       "secret:" + name
     finally Files.deleteIfExists(tmp)
 
@@ -45,9 +55,14 @@ object ConfigCredentialStore:
       val path = (root / "secrets" / name).toNIO
       try
         if !Files.exists(path) then throw new java.nio.file.NoSuchFileException(name)
-        val permissions = Files.getPosixFilePermissions(path)
-        if !permissions.contains(java.nio.file.attribute.PosixFilePermission.OWNER_READ) then
-          throw new java.nio.file.AccessDeniedException(name)
+        // 无 POSIX 属性视图（Windows）时跳过 mode 检查：收窄由 ACL 面负责，读面只认
+        // 「存在且可读」。不能直接调 getPosixFilePermissions —— Windows 会抛
+        // UnsupportedOperationException，令每个 secret: 引用（含全部 provider key）
+        // 在运行与探针路径上一起失败。
+        if path.getFileSystem.supportedFileAttributeViews().contains("posix") then
+          val permissions = Files.getPosixFilePermissions(path)
+          if !permissions.contains(java.nio.file.attribute.PosixFilePermission.OWNER_READ) then
+            throw new java.nio.file.AccessDeniedException(name)
         new String(Files.readAllBytes(path), StandardCharsets.UTF_8)
       catch
         case _: java.nio.file.NoSuchFileException =>

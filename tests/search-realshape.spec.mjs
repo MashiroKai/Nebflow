@@ -139,11 +139,18 @@ async function openSearchDesktop(page) {
   await settlePanel(page, { overlaySel: '#search-overlay', panelSel: '#search-modal' });
 }
 
-/** 开面板（手机 = 左列液态下拉 → 搜索键，floatController 观察路径播 morph）。 */
+/** 开面板（手机 = 聊天头搜索键 → 页面化入口，mobile/chatChrome.js pushPage('search')）。
+ *  🔴 手机腿复活批（2026-11-26 22:0x）：search-page-density 批（2026-11-21）把
+ *  mobile/searchFace.js 整件退役后，本 helper 还在点已不存在的左列液态下拉头
+ *  `.mh-dd[data-dd="left"] .mh-dd-hd` —— T4 从此**永远超时**，手机搜索面等于零
+ *  覆盖（作者两条手机搜索报障能一路溜进产品，正因这条腿早就死了）。现改点真入口
+ *  并等页面化收编完成（#search-modal 已在 .mobile-page-body 里）。 */
 async function openSearchMobile(page) {
-  await page.locator('.mh-dd[data-dd="left"] .mh-dd-hd').click();
-  await page.evaluate(async () => (await import('/js/chatSearch.js')).openSearchModal());
-  await expect(page.locator('#search-overlay')).toHaveClass(/on/);
+  await page.evaluate(() => document.querySelector('[data-chrome="search"]')?.click());
+  await page.waitForFunction(() => {
+    const md = document.getElementById('search-modal');
+    return !!md && !!md.closest('.mobile-page-body') && md.getBoundingClientRect().width > 200;
+  }, null, { timeout: 15000 });
   await settlePanel(page, { overlaySel: '#search-overlay', panelSel: '#search-modal' });
 }
 

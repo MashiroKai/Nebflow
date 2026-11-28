@@ -33,15 +33,27 @@ object LoginCommand extends CliCommand:
   def name = "login"
   def description = LoginCopy.SignInDesc
   def subcommands = List(LoginRun)
-  def examples = List("stand login")
+  def examples = List("stand login", "stand login --switch")
 
   private object LoginRun extends CliSubcommand:
     def name = "run"
     def description = LoginCopy.SignInDesc
 
-    def params = Nil
+    // 同机换账号（2026-11-26 作者令 18:20「那我们不应该有切换账号这样的操作吗」）：
+    //   · `--switch`  = **显式的切换账号**：先清本机凭据（logout 链），再以 takeover
+    //     登录新账号 —— 命中「同机已有别的账号」时直接可用，不必先吃一次报错；
+    //   · `--takeover` = 低阶接管位（保留给「报错后按提示重试」那条兜底路径）。
+    def params = List(
+      CliParam("switch", None, "Switch this machine to another account (clears the local sign-in first)", required = false),
+      CliParam("takeover", None, "Take over this machine from the account signed in here", required = false)
+    )
 
-    def run(ctx: CliContext): IO[CliResult] = LoginFlow.signIn(ctx)
+    def run(ctx: CliContext): IO[CliResult] =
+      LoginFlow.signIn(
+        ctx,
+        takeover = ctx.args.get("takeover").contains("true"),
+        switchAccount = ctx.args.get("switch").contains("true")
+      )
   end LoginRun
 
 end LoginCommand
@@ -118,6 +130,16 @@ private[cli] object LoginCopy:
   def signInFailedLine(reason: String, code: String): String =
     s"Sign-in failed: $reason (code: $code) — run 'stand login' to retry."
 
+  /**
+   * 机器指纹闸（同机已登录另一账号）的 H3 变体：原因 + **一条能走通的命令**
+   * （`stand login --takeover` 在本机接管，旧会话随之被吊销）。与网页面
+   * `login.reason.device_bound_other_account` / `login.action.device_bound_other_account`
+   * 同义（网页面点按，CLI 面打字），不是第二套说法。
+   */
+  def signInTakeoverLine(reason: String, code: String): String =
+    s"Sign-in failed: $reason; this machine is signed in to another account (code: $code) — " +
+      "run 'stand login --takeover' to sign in here instead (that account's session is revoked)."
+
   // ── 既有零散文案 ────────────────────────────────────────────────────────
   val UnknownValue = "unknown"
   val SignedOut = "Signed out."
@@ -159,6 +181,20 @@ private[cli] object SignInFailure:
   val TransportFailed = Failure("transport_failed", "could not reach the sign-in service")
   val ProtocolError = Failure("protocol_error", "the sign-in service answered unexpectedly")
   val RegisterFailed = Failure("register_failed", "the device could not be registered to the account")
+
+  /**
+   * 机器指纹闸 409（单设备单账号批的 wire reason，逐字同源 `CredentialDiagnostics`
+   * `.DeviceBoundOtherAccount` / `.DeviceAlreadyLoggedIn`）：码不再糊成
+   * `register_failed` —— 用户看的是「另一个账号占着这台机器」，下一步是可执行的
+   * `stand login --takeover`（2026-11-26 作者令「不仅给出原因，还要给出办法」）。
+   */
+  val DeviceBoundOtherAccount =
+    Failure("device_bound_other_account", "this machine is signed in to a different account")
+  val DeviceAlreadyLoggedIn =
+    Failure("device_already_logged_in", "this account is already signed in on another instance of this machine")
+
+  /** `--takeover` 的确认提问（只在这两个闸码上出现；答 n = 原样失败，不做任何拆除）。 */
+  val TakeoverQuestion = "Take over the sign-in on this machine now? [y/N] "
   val NoInput = Failure("no_input", "no account or password was entered")
   val LoginFailed = Failure("login_failed", "the sign-in could not be completed")
   val StatusUnreadable = Failure("status_unreadable", "the gateway returned no usable account status")
@@ -190,6 +226,8 @@ private[cli] object SignInFailure:
     TransportFailed,
     ProtocolError,
     RegisterFailed,
+    DeviceBoundOtherAccount,
+    DeviceAlreadyLoggedIn,
     NoInput,
     LoginFailed,
     StatusUnreadable,
@@ -281,9 +319,10 @@ private[cli] object LoginFlow:
     else if d.contains("logto-not-configured") || d.contains("logto_not_configured") then SignInFailure.LogtoUnavailable
     else if d.contains("transport_failed") then SignInFailure.TransportFailed
     else if d.contains("protocol_error") then SignInFailure.ProtocolError
-    else if d.contains("register_failed") || d.contains("device_bound_other_account") ||
-      d.contains("device_already_logged_in")
-    then SignInFailure.RegisterFailed
+    // 机器指纹闸两条：先于 register_failed 判，否则被笼统码吞掉（2026-11-26）。
+    else if d.contains("device_bound_other_account") then SignInFailure.DeviceBoundOtherAccount
+    else if d.contains("device_already_logged_in") then SignInFailure.DeviceAlreadyLoggedIn
+    else if d.contains("register_failed") then SignInFailure.RegisterFailed
     else if d.contains("neblink not enabled") || d.contains("neblink service not initialized") then
       SignInFailure.NeblinkUnavailable
     else unknown
@@ -356,17 +395,36 @@ private[cli] object LoginFlow:
    * `stand login`：无头密码登录（提示 → POST 既有网关面 → H3 成功/失败）。
    * 等待腿不存在了（没有轮询、没有设备码）——登录要么当场成、要么当场败。
    */
-  def signIn(ctx: CliContext): IO[CliResult] =
+  def signIn(
+    ctx: CliContext,
+    takeover: Boolean = false,
+    switchAccount: Boolean = false,
+    teardownOverride: Option[IO[Unit]] = None
+  ): IO[CliResult] =
     ctx.client match
       case None => IO.pure(CliResult.Error(LoginCopy.GatewayRequired, 1))
       case Some(client) =>
-        signInWith(
-          ctx,
-          (p, b) => client.post(p, b).attempt,
-          readAccountInteractive,
-          readPasswordInteractive,
-          getStatus = () => client.get(StatusPath).attempt
+        // `--switch` 的前半步：先走既有 logout 链清本机凭据（device.json / refresh token /
+        // NebLink 关闭），再登录 —— 切换 = 「清掉旧的」+「以 takeover 登新的」两件事，
+        // 少一步都会留下旧账号的残留。logout 本身幂等（无凭据也 200），失败只影响时机。
+        val teardown = teardownOverride.getOrElse(
+          if switchAccount then client.post(LogoutPath, Json.obj()).attempt.void else IO.unit
         )
+        teardown *>
+          signInWith(
+            ctx,
+            (p, b) => client.post(p, b).attempt,
+            readAccountInteractive,
+            readPasswordInteractive,
+            getStatus = () => client.get(StatusPath).attempt,
+            takeover = takeover || switchAccount
+          )
+
+  /** 接管确认（生产输入腿）：stderr 提问 + stdin 行读；只有明确的 y/yes 算同意。 */
+  val readTakeoverConfirmation: IO[Boolean] = IO {
+    Console.err.print(SignInFailure.TakeoverQuestion)
+    Option(scala.io.StdIn.readLine()).map(_.trim.toLowerCase).exists(v => v == "y" || v == "yes")
+  }
 
   /**
    * 注入面（spec 直测）：`post` = 出站腿（路径 + 体 → 结果或异常）；
@@ -393,7 +451,9 @@ private[cli] object LoginFlow:
     readAccount: IO[Option[String]],
     readPassword: IO[Option[String]],
     loginGate: String => IO[Either[Refusal, Unit]] = LoginGuard.checkLoginAllowed,
-    getStatus: () => IO[Either[Throwable, Json]] = () => IO.pure(Left(new RuntimeException("status unavailable")))
+    getStatus: () => IO[Either[Throwable, Json]] = () => IO.pure(Left(new RuntimeException("status unavailable"))),
+    takeover: Boolean = false,
+    confirmTakeover: IO[Boolean] = LoginFlow.readTakeoverConfirmation
   ): IO[CliResult] =
     readAccount.flatMap {
       case None => IO.pure(signInFailure(ctx, SignInFailure.NoInput))
@@ -408,23 +468,39 @@ private[cli] object LoginFlow:
               case Left(refusal) =>
                 IO.pure(signInFailure(ctx, SignInFailure.AccountSwitchRequiresLogout.copy(reason = refusal.message)))
               case Right(_) =>
+                // 机器指纹闸命中且尚未接管 ⇒ 问一句；答 y = 带 takeover 重打一次
+                // （服务端据此吊销旧账号的 live 会话并把本机改绑到新账号）。
+                def finishOrTakeOver(takeOver: Boolean, failure: SignInFailure.Failure): IO[CliResult] =
+                  val gateHit =
+                    failure.code == SignInFailure.DeviceBoundOtherAccount.code ||
+                      failure.code == SignInFailure.DeviceAlreadyLoggedIn.code
+                  if takeOver || !gateHit then IO.pure(signInFailure(ctx, failure))
+                  else if takeover then attempt(true) // --takeover：不再问，直接接管
+                  else
+                    confirmTakeover.flatMap {
+                      case true => attempt(true)
+                      case false => IO.pure(signInFailure(ctx, failure))
+                    }
                 // post 已是 IO[Either[Throwable, Json]]（attempt 由生产装配/注入面决定）。
-                post(LoginPath, Json.obj("account" -> account.asJson, "password" -> pw.asJson)).flatMap {
-                  case Right(json) if !json.hcursor.downField("error").succeeded => signInSuccess(ctx, getStatus)
-                  case Right(json) =>
-                    // 2xx 但带 error 字段 = 防御性出口（旧 pollStep 同口径）。
-                    val detail =
-                      json.hcursor.downField("error").as[String].toOption.getOrElse("unexpected success-shape error")
-                    IO.pure(signInFailure(ctx, withServerDetail(failureOfDetail(detail), Some(detail))))
-                  case Left(e) =>
-                    val raw = Option(e.getMessage)
-                    IO.pure(
-                      signInFailure(
-                        ctx,
+                def attempt(takeOver: Boolean): IO[CliResult] =
+                  post(
+                    LoginPath,
+                    Json.obj("account" -> account.asJson, "password" -> pw.asJson, "takeover" -> takeOver.asJson)
+                  ).flatMap {
+                    case Right(json) if !json.hcursor.downField("error").succeeded => signInSuccess(ctx, getStatus)
+                    case Right(json) =>
+                      // 2xx 但带 error 字段 = 防御性出口（旧 pollStep 同口径）。
+                      val detail =
+                        json.hcursor.downField("error").as[String].toOption.getOrElse("unexpected success-shape error")
+                      finishOrTakeOver(takeOver, withServerDetail(failureOfDetail(detail), Some(detail)))
+                    case Left(e) =>
+                      val raw = Option(e.getMessage)
+                      finishOrTakeOver(
+                        takeOver,
                         withServerDetail(failureOfMessage(raw, SignInFailure.LoginFailed), raw.flatMap(gatewayDetail))
                       )
-                    )
-                }
+                  }
+                attempt(takeover)
             }
         }
     }
@@ -446,7 +522,14 @@ private[cli] object LoginFlow:
 
   private def signInFailure(ctx: CliContext, f: SignInFailure.Failure): CliResult =
     if ctx.json then CliResult.Exit(1, Json.obj("error" -> f.reason.asJson, "code" -> f.code.asJson).spaces2)
-    else CliResult.Error(LoginCopy.signInFailedLine(f.reason, f.code), 1)
+    else
+      // 机器指纹闸的两条码带**可执行的下一步**（2026-11-26 作者令「还要给出办法」）：
+      // 默认那句「run 'stand login' to retry」在这个场合是无用建议 —— 重跑还是同一个 409。
+      val line = f.code match
+        case SignInFailure.DeviceBoundOtherAccount.code | SignInFailure.DeviceAlreadyLoggedIn.code =>
+          LoginCopy.signInTakeoverLine(f.reason, f.code)
+        case _ => LoginCopy.signInFailedLine(f.reason, f.code)
+      CliResult.Error(line, 1)
 
   private def readStatusVia(
     getStatus: () => IO[Either[Throwable, Json]]

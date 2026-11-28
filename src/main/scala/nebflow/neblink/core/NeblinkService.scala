@@ -145,6 +145,186 @@ class NeblinkService private (
     }
 
   /**
+   * ── 服务端吊销 · 本机自清（2026-11-26 批 ③，作者 18:18 定稿）──────────────
+   *
+   * 缺陷（作者原话）：「官网是**总设备管理**、退出按**每台设备**……本机收到『服务端
+   * 已吊销』的信号后必须自清本地凭据并断开 NebLink，**不得用 refresh token 自动
+   * 复活**——否则官网点了退出，本机一会儿又活过来，作者会当成 bug」。
+   *
+   * 修前状态（逐条对照）：
+   *  - 服务端吊销（link-server `DELETE /api/network/{n}/devices/{d}` ⇒
+   *    `revoke_device` 删设备行 + 撤凭据 + `disconnect_device`）在客户端侧只表现为
+   *    `disconnect` 帧 ⇒ 既有的停摆位（[[markKickParked]]）**只挡自动重连/重注册**，
+   *    **不清凭据**：`device.json`（含 `logto.refreshToken`）原样留在盘上；
+   *  - 停摆位是**进程内**状态 ⇒ 重启进程后 boot 客户端照旧拿旧 deviceToken 走会话
+   *    交换（401/403）⇒ `LogtoSilentRelogin` 用 refresh token 换新令牌 → `register`
+   *    ⇒ 服务端为它**重建一行设备** ⇒ 官网里刚退出的设备又活了。
+   *
+   * 修法（作者「做法你定」，此处钉死判据与边界）：
+   *  ① 判据**必须可证**：只看「服务端不再认这份凭据」。信号 = `disconnect` 帧
+   *     （[[reportServerDisconnect]]），证据 = 用**当前** deviceToken 走一次
+   *     **证明性会话交换**（[[NeblinkClient.proveSessionExchange]]：恰一次请求、
+   *     不注册、不重登）。交换被拒（401/换据族 403）⇒ 凭据已失效 ⇒ 吊销；
+   *     交换通过 ⇒ 凭据仍然有效（本机刚铸的新凭据踢掉了旧会话）⇒ **不清**。
+   *  ② 本进程刚铸过会话的窗口内（[[noteLocalSessionMinted]] 记的时刻 +
+   *     [[OwnMintWindowMs]]）**不做证明交换**：那次 `disconnect` 必然是
+   *     kick-on-re-enroll 的**自己**（服务端 register 先于客户端 persist），此时盘上
+   *     凭据就是**新的那份**，证明交换反而会把新会话的隧道再拆一次（乒乓）。
+   *  ③ 拆除动作**只有一处实现**：吊销钩（[[setRevocationHook]]，生产装配点 =
+   *     `GatewayMain` → `AuthRoutes.performLocalLogout`，与 `POST /neblink/logout`
+   *     同一份八步拆除）。本类**不自造第二份**拆除逻辑：删凭据（含 refresh token）
+   *     / 停隧道 / 断 presence / 关客户端 / 清 peers / 清账号指针与控制台会话 /
+   *     `neblink.enabled=false` 全在那份实现里。
+   *  ④ 幂等 + 单飞：[[markServerRevoked]] 每个进程只跑一次（第二次返回 false）；
+   *     钩子失败只留 WARN，不抛给调用方（隧道帧分发面绝不能因为拆除失败而崩）。
+   *
+   * 「再启不复活」的机制依据（不是靠祈祷）：`device.json` 被删 ⇒ 盘上**没有**
+   * refresh token ⇒ 重启后的 boot 客户端没有凭据可换；`neblink.enabled=false`
+   * 已持久化 ⇒ 不建 boot 客户端、不发起会话交换。两条都是**盘上事实**，跨进程成立。
+   */
+  @volatile private var _serverRevokedAtMs: Long = 0L
+  @volatile private var _lastLocalMintAtMs: Long = 0L
+  @volatile private var _revocationHook: Option[IO[Unit]] = None
+
+  /** 吊销判定的自铸窗口（秒级；`disconnect` 相对本机 mint 的时序余量）。 */
+  val OwnMintWindowMs: Long = 60_000L
+
+  /** 服务端吊销时刻（0 = 未吊销）。只增不改（诊断读数面）。 */
+  def serverRevokedAtMs: Long = _serverRevokedAtMs
+
+  /** 本进程是否已认定「服务端吊销了本机凭据并已自清」。 */
+  def serverRevoked: Boolean = _serverRevokedAtMs > 0L
+
+  /** 装配吊销自清钩（**唯一**合法实现 = `AuthRoutes.performLocalLogout`）。 */
+  def setRevocationHook(hook: IO[Unit]): Unit = _revocationHook = Some(hook)
+
+  /** 记录「本进程刚铸成一次设备会话」（凭据腿/重登腿/enroll 的成功收口点调用）。 */
+  def noteLocalSessionMinted(atMs: Long = System.currentTimeMillis()): Unit = _lastLocalMintAtMs = atMs
+
+  /** 本进程最近 `withinMs` 内是否铸过会话（② 的判据；0 时刻 = 从无 ⇒ false）。 */
+  def localMintWithin(withinMs: Long): Boolean =
+    val at = _lastLocalMintAtMs
+    at > 0L && Math.abs(System.currentTimeMillis() - at) <= withinMs
+
+  /**
+   * 记录「服务端吊销了本机凭据」并执行自清（③：一次/进程，幂等）。返回是否本次才置位。
+   *
+   * 顺序固定：先置停摆位（堵住并发的自动登录/重连）→ 再跑钩子（拆连接 + 删凭据）——
+   * 反序会让钩子执行期间的自动重连把已删凭据的会话又拉起来。
+   */
+  def markServerRevoked(reason: String): IO[Boolean] =
+    IO {
+      val first = _serverRevokedAtMs == 0L
+      if first then _serverRevokedAtMs = System.currentTimeMillis()
+      first
+    }.flatMap { first =>
+      if !first then logger.debug(s"NebLink revocation already handled ($reason)").as(false)
+      else
+        val hook = _revocationHook
+        logger.warn(
+          s"event=neblink_revoked reason=$reason — the server no longer accepts this device's credential; " +
+            "clearing it locally so a refresh-token re-login cannot resurrect the session"
+        ) *>
+          IO(markKickParked()) *>
+          hook.fold(
+            // 装配缺口是**可读的降级**（停摆住了，但凭据还在盘上）：留 WARN、不抛，也不假装清过。
+            logger.warn("nebLink revocation: no teardown hook installed — kick park only, the credential is kept")
+          )(_.attempt.flatMap {
+            case Right(_) => IO.unit
+            case Left(e) =>
+              logger.warn(
+                s"nebLink revocation teardown failed (${e.getClass.getSimpleName}) — kick park still holds; " +
+                  "the credential may need an explicit logout"
+              )
+          }) *>
+          IO.pure(true)
+    }
+
+  /**
+   * 服务端断链（`disconnect` 帧）落地：**先停摆**（既有 r2 语义零改动），再判吊销
+   * （①②③④）。`disconnect` 的既有读侧（隧道 connectLoop / 本客户端自动登录门 /
+   * `LogtoSilentRelogin` 的 register 前门）一个字节都不动。
+   */
+  def reportServerDisconnect(): IO[Unit] =
+    if _serverRevokedAtMs != 0L then IO.unit
+    else
+      IO(markKickParked()).flatMap { firstPark =>
+        val logIt =
+          if firstPark then
+            logger.warn(
+              "Relay tunnel: server sent Disconnect — auto-reconnect/re-register is parked until an explicit " +
+                "user login; verifying whether the local credential itself was revoked"
+            )
+          else logger.debug("Relay tunnel: server sent Disconnect (already parked)")
+        logIt *> selfClearIfRevoked("server-disconnect")
+      }
+
+  /**
+   * **凭据族拒收**（401/403 on the credential leg）落地 —— 真机往返补丁的唯一入口。
+   *
+   * 为什么需要它（生产实测，2026-11-26，`neblink.nebflow.space`）：服务端 `DELETE
+   * /api/network/{n}/devices/{d}` 之后**不发 `disconnect` 帧**，只把 relay WS 关掉、
+   * 后续升级/交换一律 `403 {"error":"Invalid or expired token"}`。若只把吊销判定挂在
+   * `disconnect` 帧上，真机永远不会触发（实测：`device.json` 留存、`loggedIn` 仍为 true）。
+   *
+   * 语义与 [[reportServerDisconnect]] 相同的两层顺序（先停摆、再判吊销），但 reason
+   * 与日志文本如实写「凭据被拒收」，不冒充断链帧。判据仍是**证据式**的：一次
+   * `proveSessionExchange`，仍能换 ⇒ 只是被顶掉的旧会话（保留凭据）；换不动 ⇒
+   * 真吊销（清凭据 + 停摆）。自铸窗口内同样跳过（自己刚铸的会话不算吊销证据）。
+   */
+  def reportCredentialRejected(): IO[Unit] =
+    if _serverRevokedAtMs != 0L then IO.unit
+    else
+      IO(markKickParked()).flatMap { firstPark =>
+        val logIt =
+          if firstPark then
+            logger.warn(
+              "NebLink credential rejected by the server — auto-reconnect/re-register is parked until an explicit " +
+                "user login; verifying whether the credential itself was revoked"
+            )
+          else logger.debug("NebLink credential rejected by the server (already parked)")
+        logIt *> selfClearIfRevoked("credential-rejected")
+      }
+
+  /** 吊销证据判定（见类内大注 ①②）：不满足前置条件 ⇒ 什么都不做（保守判非）。 */
+  private def selfClearIfRevoked(reason: String): IO[Unit] =
+    if _revocationHook.isEmpty then
+      // 装配缺口（测试/纯传输栈）：没有可执行的拆除动作 ⇒ **不发**证明交换。这条早退
+      // 同时守住既有 r2 契约「停摆期自动腿零 HTTP」（`NeblinkRelayTunnelKickParkSpec`
+      // 的判据）：本批新增的那一次有界证据请求只在**能据此行动**时才花。
+      logger.debug("neblink revocation check skipped: no teardown hook installed (nothing to decide)")
+    else if localMintWithin(OwnMintWindowMs) then
+      logger.info(
+        "neblink revocation check skipped: this process minted a session moments ago — the disconnect is its own " +
+          "kick-on-re-enroll, not a revocation"
+      )
+    else
+      relayClientOpt match
+        case None => IO.unit
+        case Some(client) =>
+          client.deviceTokenInHand match
+            case None =>
+              // 无 deviceToken（legacy 共享秘密腿 / 已登出）⇒ 没有可证明的凭据 ⇒ 保守判非。
+              IO.unit
+            case Some(_) =>
+              identity
+                .flatMap(id => client.proveSessionExchange(id.deviceId, id.deviceName, id.platform))
+                .handleErrorWith(e =>
+                  logger
+                    .warn(s"nebLink revocation check: session exchange failed unexpectedly (${e.getClass.getSimpleName})")
+                    .as(false)
+                )
+                .flatMap {
+                  case true =>
+                    logger.info(
+                      "neblink revocation check: the stored device credential still exchanges — keeping it " +
+                        "(this disconnect was a superseded session, not a revocation)"
+                    )
+                  case false =>
+                    markServerRevoked(reason).void
+                }
+
+  /**
    * Relay tunnnel "make sure it is running" starter (2026-09-11 tunnel
    * lifecycle fix). GatewayMain stays the tunnel ASSEMBLY owner and registers
    * the starter here; enrollment paths (`NeblinkEnrollment.persist`, which
@@ -390,7 +570,7 @@ class NeblinkService private (
           deviceId = info.deviceId,
           deviceName = info.deviceName,
           platform = info.platform,
-          address = s"http://$remoteIp:$port",
+          address = EndpointPreference.urlOf(remoteIp, port),
           capabilities = info.capabilities
         )
         for
@@ -451,7 +631,7 @@ class NeblinkService private (
     port: Int,
     callerSecret: String = ""
   ): IO[Unit] =
-    val address = s"http://$callerIp:$port"
+    val address = EndpointPreference.urlOf(callerIp, port)
     val peer = PeerInfo(deviceId, deviceName, platform, address, callerSecret)
     for
       _ <- pendingRemovals.update(_ - deviceId)
@@ -502,6 +682,7 @@ class NeblinkService private (
     sttp.client4.httpclient.HttpClientSyncBackend.usingClient(
       java.net.http.HttpClient
         .newBuilder()
+        .proxy(java.net.ProxySelector.of(null)) // bypass system HTTP proxy for LAN/Tailscale P2P
         .connectTimeout(java.time.Duration.ofSeconds(3))
         .build()
     )

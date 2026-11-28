@@ -32,6 +32,16 @@ import org.typelevel.ci.CIString
 import scala.concurrent.duration.*
 import scala.io.Source
 
+object BrowserTakeoverQueryFixture:
+  enum Lease:
+    case Missing, Ended
+    case Valid(request: String, session: String, owner: String, expiresAtMillis: Long)
+  trait LeaseView:
+    def current: IO[Lease]
+  trait Elements:
+    def query(session: String, request: String): IO[Either[String, Json]]
+  final case class Dependencies(lease: LeaseView, elements: Elements)
+
 class WebSocketRoutes(
   wsb: WebSocketBuilder2[IO],
   sessionService: SessionService,
@@ -82,7 +92,8 @@ class WebSocketRoutes(
    * [[ConsoleTakeover.disabled]]（全 no-op 缺省缝，connGuard 同款——既有测试
    * 构造点零改动）；生产由 GatewayMain 注入（sendTo=wsHub.sendTo + 总闸读数）。
    */
-  takeover: ConsoleTakeover = ConsoleTakeover.disabled
+  takeover: ConsoleTakeover = ConsoleTakeover.disabled,
+  browserTakeoverQueryFixture: Option[BrowserTakeoverQueryFixture.Dependencies] = None
 ):
   private val logger = NebflowLogger.forName("nebflow.ws")
   private val attachmentOwnerStore = OwnerStore.forDataRoot(PathUtil.dataRoot.toNIO)
@@ -264,7 +275,8 @@ class WebSocketRoutes(
           // ctxthresh 批：会话级压缩阈值比例覆盖（仅本 root spawn 注入，见上方注释）。
           compactThresholdRatio = compactThresholdRatio,
           actorName = s"agent-$sessionId",
-          pinProvider = false,
+                ruleKind = nebflow.actor.AgentKind.Root,
+                pinProvider = false,
           admissionGuard = false,
           kernelGate = false
         )
@@ -766,44 +778,50 @@ class WebSocketRoutes(
       )
 
   private def ensureAgent(sessionId: String)(f: nebflow.actor.ActorRef[AgentCommand] => IO[Unit]): IO[Unit] =
+    def spawnForMissingSession: IO[Unit] =
+      if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
+        nebflow.core.ask.AskGatewayServices.instance match
+          case Some(svc) =>
+            svc.registry.byId(sessionId).flatMap {
+              case Some(_) =>
+                ensureRootAgent(sessionId).flatMap(f).handleErrorWith { e =>
+                  logger.warn(s"Failed to route message to agent for ask session $sessionId: ${e.getMessage}")
+                }
+              case None =>
+                logger.warn(s"Dropping message to unbound ask session $sessionId (no file binding)") *> IO.unit
+            }
+          case None =>
+            logger.warn(s"Dropping message to ask session $sessionId (ask services unavailable)") *> IO.unit
+      else
+        sessionStore.getSessionMeta(sessionId).flatMap {
+          case Some(_) =>
+            ensureRootAgent(sessionId).flatMap(f).handleErrorWith { e =>
+              logger.warn(s"Failed to route message to agent for session $sessionId: ${e.getMessage}")
+            }
+          case None =>
+            logger.warn(s"Dropping message to unknown session $sessionId (not a real session)") *> IO.unit
+        }
     if sessionId.nonEmpty then
       sharedResources.agentRegistry.get.flatMap { registry =>
         registry.get(sessionId) match
           case Some(record) =>
-            f(record.ref).handleErrorWith { e =>
-              logger.warn(s"Failed to route message to agent $sessionId: ${e.getMessage}")
+            nebflow.core.delegate.DelegateLiveness.isRefLive(rootSystem, record.ref).flatMap {
+              case true =>
+                f(record.ref).handleErrorWith { e =>
+                  logger.warn(s"Failed to route message to agent $sessionId: ${e.getMessage}")
+                }
+              case false =>
+                logger.warn(s"Pruning stale dead registry entry for $sessionId (kind=${record.kind}) in ensureAgent") *>
+                  sharedResources.agentRegistry.update(_ - sessionId) *>
+                  (if record.kind == AgentKind.Root || nebflow.core.ask.AskSessions.isAskSession(sessionId) then
+                     spawnForMissingSession
+                   else
+                     logger.warn(
+                       s"Dropping command to dead non-root session $sessionId (kind=${record.kind}); use AgentControl cancel/restart"
+                     ))
             }
           case None =>
-            // Canvas ask mode（ask 三修 2026-10-29，作者报障「ask 等不到回复」）：
-            // ask 会话身份归 ask 绑定表（<dataRoot>/ask/index.json），**不进**
-            // session _index ⇒ 下面的 getSessionMeta fallback 对 ask id 恒 None
-            // ——首问即被 "Dropping message to unknown session" 拒掉（2026-10-29
-            // 10:27:40 实测日志），ask agent 永不 spawn、LLM 调用永不发出。修法：
-            // ask id 在查 meta 之前先问绑定表——有绑定 = 真会话，走
-            // ensureRootAgent（其 resolveAgentDef 已有 ask 分支：组装提示词 +
-            // ask 工具早退集）；无绑定才拒（fail-closed 口径不变）。
-            if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
-              nebflow.core.ask.AskGatewayServices.instance match
-                case Some(svc) =>
-                  svc.registry.byId(sessionId).flatMap {
-                    case Some(_) =>
-                      ensureRootAgent(sessionId).flatMap(f).handleErrorWith { e =>
-                        logger.warn(s"Failed to route message to agent for ask session $sessionId: ${e.getMessage}")
-                      }
-                    case None =>
-                      logger.warn(s"Dropping message to unbound ask session $sessionId (no file binding)") *> IO.unit
-                  }
-                case None =>
-                  logger.warn(s"Dropping message to ask session $sessionId (ask services unavailable)") *> IO.unit
-            else
-              sessionStore.getSessionMeta(sessionId).flatMap {
-                case Some(_) =>
-                  ensureRootAgent(sessionId).flatMap(f).handleErrorWith { e =>
-                    logger.warn(s"Failed to route message to agent for session $sessionId: ${e.getMessage}")
-                  }
-                case None =>
-                  logger.warn(s"Dropping message to unknown session $sessionId (not a real session)") *> IO.unit
-              }
+            spawnForMissingSession
       }
     else logger.warn("Dropping message: no sessionId provided") *> IO.unit
 
@@ -1150,6 +1168,35 @@ class WebSocketRoutes(
                           else send(Json.obj("type" -> "status".asJson, "error" -> "接管输入未授权".asJson))
                         }
                       })
+                      case "elements" if browserTakeoverQueryFixture.isDefined =>
+                        val fixture = browserTakeoverQueryFixture.get
+                        fixture.lease.current.flatMap {
+                          case BrowserTakeoverQueryFixture.Lease.Valid(id, session, owner, expires) =>
+                            (OwnerIdentity.localAnchor, tokenRef.get.flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth))).tupled.flatMap { (anchor, credential) =>
+                              val subject = credential.collect { case Credential.ViaSession(record) => record.accountSub }
+                              if subject.contains(owner) && BrowserTakeoverAuth.allowed(subject, anchor.map(_.sub)) &&
+                                  BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins) && System.currentTimeMillis() < expires then
+                                fixture.elements.query(session, id).flatMap {
+                                  case Right(list) => send(Json.obj("type" -> "elements".asJson, "list" -> list))
+                                  case Left(_) => send(Json.obj("type" -> "status".asJson, "error" -> "接管查询未授权".asJson))
+                                }
+                              else send(Json.obj("type" -> "status".asJson, "error" -> "接管查询未授权".asJson))
+                            }
+                          case _ => send(Json.obj("type" -> "status".asJson, "error" -> "接管租约不存在".asJson))
+                        }
+                      case "elements" => settler.current.flatMap {
+                        case None => send(Json.obj("type" -> "status".asJson, "error" -> "接管租约不存在".asJson))
+                        case Some((id, session, _, _)) =>
+                          (OwnerIdentity.localAnchor, tokenRef.get.flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth))).tupled.flatMap { (currentOwner, currentCred) =>
+                            val currentSubject = currentCred.collect { case Credential.ViaSession(record) => record.accountSub }
+                            if BrowserTakeoverAuth.allowed(currentSubject, currentOwner.map(_.sub)) && BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins) then
+                              IO.blocking(nebflow.core.browser.BrowserSessions.takeoverElements(session, id)).attempt.flatMap {
+                                case Right(Right(list)) => send(Json.obj("type" -> "elements".asJson, "list" -> list))
+                                case _ => send(Json.obj("type" -> "status".asJson, "error" -> "接管查询未授权".asJson))
+                              }
+                            else send(Json.obj("type" -> "status".asJson, "error" -> "接管查询未授权".asJson))
+                          }
+                      }
                       case "finish" => settler.finish.flatMap {
                         case TakeoverSettler.Outcome.NothingToSettle => send(Json.obj("type" -> "status".asJson, "error" -> "接管租约不存在".asJson))
                         case TakeoverSettler.Outcome.SettledAsFailure => IO.unit

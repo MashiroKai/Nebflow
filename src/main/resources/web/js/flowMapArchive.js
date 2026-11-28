@@ -24,7 +24,8 @@
 
 import { esc, fmtTime } from './flowHelpers.js';
 import { t } from './i18n.js';
-import { renderMarkdownWithMath, statusIcon } from './utils.js';
+import { statusIcon } from './utils.js';
+import './mdRender.js';
 import { fetchNodeResultDetail, fetchFlowMapArchive } from './nodeData.js';
 import { mountFileChangesSection } from './diffView.js';
 // 排队视图共享解析（queuepos 批 2026-09-15）：详情面板与主图卡读**同一份**解析（叶子模块，
@@ -878,7 +879,7 @@ function closeDetail(/** @type {LayerCtx} */ ctx) {
  *  渲染异常纯文本兜底 §5.8；同步渲染与全文升级换装共用，形态逻辑单点）。 */
 function resultInnerHtml(/** @type {string} */ text) {
   try {
-    return renderMarkdownWithMath(text) || emptyStateHtml();
+    return window.renderMarkdown(text) || emptyStateHtml();
   } catch (_) {
     return `<pre>${esc(text)}</pre>`;
   }

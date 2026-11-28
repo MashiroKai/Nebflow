@@ -282,3 +282,83 @@ class ConsoleTakeoverSameEndSpec extends CatsEffectSuite:
     assert(line.contains("end=0f1e2d3c4b5a"), line)
     assert(line.contains("auto=no"), line)
     assertEquals(ConsoleTakeover.describe(None), "sid=? ip=? ua=? end=? auto=?")
+
+  // ── W12 Electron 桌面端 + 手机端互斥（#3274 根修：Electron 不是自动化测试端）──
+
+  private val uaElectron =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Stand/1.0.0 Chrome/131.0.0.0 Electron/33.0.0 Safari/537.36"
+
+  test("W12 Electron desktop client and mobile phone are mutually exclusive in both join orders"):
+    for
+      (reg1, sent1) <- fixture()
+      _ <- reg1.onConnect(sidPhone, "conn-phone-1", meta(cidPhone, uaPhone, "10.0.0.2"))
+      _ <- reg1.onConnect("sid-elec-1", "conn-elec-1", meta("elec-cid-1", uaElectron, "10.0.0.3"))
+      owner1 <- reg1.owner
+      phoneFrames1 <- framesTo(sent1, "conn-phone-1")
+      phoneGate1 <- reg1.gateFrame("c:" + cidPhone, """{"type":"textDelta","delta":"x"}""")
+      elecGate1 <- reg1.gateFrame("c:elec-cid-1", """{"type":"textDelta","delta":"x"}""")
+
+      (reg2, sent2) <- fixture()
+      _ <- reg2.onConnect("sid-elec-2", "conn-elec-2", meta("elec-cid-2", uaElectron, "10.0.0.3"))
+      _ <- reg2.onConnect(sidPhone, "conn-phone-2", meta(cidPhone, uaPhone, "10.0.0.2"))
+      owner2 <- reg2.owner
+      elecFrames2 <- framesTo(sent2, "conn-elec-2")
+      elecGate2 <- reg2.gateFrame("c:elec-cid-2", """{"type":"textDelta","delta":"x"}""")
+      phoneGate2 <- reg2.gateFrame("c:" + cidPhone, """{"type":"textDelta","delta":"x"}""")
+    yield
+      assert(!ConsoleTakeover.uaLooksAutomated(Some(uaElectron)), "Electron 桌面端不得误判为自动化浏览器")
+      assertEquals(owner1, Some("c:elec-cid-1"))
+      assertEquals(phoneFrames1.map(_.hcursor.downField("type").as[String].toOption), List(Some("takeover")))
+      assert(!phoneGate1, "被顶掉的手机端必须断喂内容帧")
+      assert(elecGate1, "接管方 Electron 桌面端放行")
+      assertEquals(owner2, Some("c:" + cidPhone))
+      assertEquals(elecFrames2.map(_.hcursor.downField("type").as[String].toOption), List(Some("takeover")))
+      assert(!elecGate2, "被顶掉的 Electron 桌面端必须断喂内容帧")
+      assert(phoneGate2, "接管方手机端放行")
+
+  // ── W13 隧道/代理通用 UA（Java-http-client）不误判为 SameEnd ──────────────
+
+  test("W13 generic Java-http-client UA produces no endprint so distinct clientIds still conflict"):
+    val uaProxy = "Java-http-client/21.0.2"
+    assertEquals(ConsoleTakeover.endprintOf(Some(uaProxy)), None)
+    for
+      (reg, sent) <- fixture()
+      _ <- reg.onConnect(sidPhone, "conn-phone-1", meta(cidPhone, uaProxy, "10.0.0.2"))
+      _ <- reg.onConnect("sid-desk-1", "conn-desk-1", meta("desk-cid-1", uaProxy, "10.0.0.3"))
+      ownerNow <- reg.owner
+      phoneFrames <- framesTo(sent, "conn-phone-1")
+      phoneGate <- reg.gateFrame("c:" + cidPhone, """{"type":"textDelta","delta":"x"}""")
+    yield
+      assertEquals(ownerNow, Some("c:desk-cid-1"))
+      assertEquals(phoneFrames.map(_.hcursor.downField("type").as[String].toOption), List(Some("takeover")))
+      assert(!phoneGate, "通用代理 UA 下的不同 clientId 不得同端静默并存")
+
+  // ── W14 重新接管反向踢：闲置/离线旧主同样被踢并记补推账，且新主清自身旧账 ────
+
+  test("W14 retake kicks idle incumbent, records pending notice if offline, and clears retaker's own stale pending"):
+    for
+      (reg, sent) <- fixture(activityTtlMs = 50L)
+      // 1) 手机先入，离线后被电脑接管（手机落 pendingNotice）
+      _ <- reg.onConnect(sidPhone, "conn-phone-1", meta(cidPhone, uaPhone, "10.0.0.2"))
+      _ <- reg.onDisconnect("conn-phone-1")
+      _ <- reg.onConnect("sid-desk-1", "conn-desk-1", meta("desk-cid-1", uaDesk, "10.0.0.3"))
+      // 电脑进入闲置（超过 activityTtlMs）
+      _ <- IO.sleep(100.millis)
+      // 2) 手机通过 HTTP retake 夺回控制权：即使电脑已闲置，电脑仍必须收到 takeover 帧
+      retakeRes <- reg.retakeBySession(sidPhone, Some(cidPhone))
+      deskFrames <- framesTo(sent, "conn-desk-1")
+      // 3) 手机 reload 重连：不得因自己之前的 pendingNotice 再次自踢
+      _ <- reg.onConnect(sidPhone, "conn-phone-2", meta(cidPhone, uaPhone, "10.0.0.2"))
+      phone2Frames <- framesTo(sent, "conn-phone-2")
+      // 4) 若电脑当时已断线，重连时仍应补推 takeover 帧
+      _ <- reg.onDisconnect("conn-desk-1")
+      _ <- reg.retakeBySession(sidPhone, Some(cidPhone)) // 幂等
+      _ <- reg.onConnect("sid-desk-2", "conn-desk-2", meta("desk-cid-1", uaDesk, "10.0.0.3"))
+      desk2Frames <- framesTo(sent, "conn-desk-2")
+    yield
+      assertEquals(retakeRes, ConsoleTakeover.RetakeOutcome.Ok(1))
+      assertEquals(deskFrames.map(_.hcursor.downField("type").as[String].toOption), List(Some("takeover")),
+        "闲置中的电脑端在手机重新接管时必须收到 takeover 帧")
+      assertEquals(phone2Frames, Nil, "新主重连不得因历史 pendingNotice 自踢")
+      assertEquals(desk2Frames.map(_.hcursor.downField("type").as[String].toOption), List(Some("takeover")),
+        "被顶下的电脑端重连时仍收到 takeover 帧")

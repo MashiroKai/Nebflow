@@ -37,7 +37,7 @@ import { TRUST_SEALED } from './featureFlags.js';
 // ⑨-6（作者 2026-09-12 预授权令）：本模块两个裸键（已看请求 / 拉黑镜像）迁入
 // `key()` 品牌命名空间；存量值经 branding.js 的 LEGACY_IRREGULAR 启动即迁移。
 import { key } from './branding.js';
-import { bindImeGuard, isImeComposing } from './imeGuard.js';
+import { bindImeGuard, isImeComposing, commitEnter } from './imeGuard.js';
 // 搜索字段壳（desktop-search-field 批）：与手机常驻条/桌面消息面板同一构建器。
 import { buildFieldShell } from './socialSearchCore.js';
 // 头像渲染单点（sessperf Phase B · 2026-09-20）：本文件此前的第二份 `avatarEl`
@@ -487,7 +487,8 @@ function buildDeviceRows() {
  *     `.neblink-peer-name` / `.neblink-peer-status`（`neblink.css:91/104/117/127/144-145`）；
  *   · 平台图标 = `platformDisplay(platform).icon`（`neblink.js:456-469` 单点，禁第二份映射）；
  *   · 在线徽章 = `presenceBadgeHTML`（`neblink.js:292-301` 唯一实现，判据/文案零复制）；
- *   · 显示名 = `deviceLabel`（`messages.js:2607-2626` 单点：描述 > 设备名 > 占位文案；
+ *   · 显示名 = `deviceLabel`（`messages.js` 单点：**设备名** > 占位文案；
+ *     🔴 descname 2026-11-26 作者令：说明不占身份名，改说明不改本行名；
  *     2026-09-15 22:27 作者卡答 ⇒ 面板行兜底与窗头同键，**不回落 id**）。
  *  交互 = 点击开设备会话窗（`openDeviceChat` → `renderChatModal`，与好友窗同一渲染器）。
  *  ⚠ 行结构恒为四件，**无任何更新面**（件五 2026-11-02 退役；更新入口只在设置页设备区）。 */
@@ -721,7 +722,8 @@ async function unblockFriend(f) {
 }
 
 /**
- * 搜索提交（唯一流水：桌面提交键 / Enter / 手机常驻搜索条 三处同源）。
+ * 搜索提交（唯一流水：桌面搜索框回车 / 手机常驻搜索条 两处同源；enter-search 批
+ * 2026-11-26 撤掉专用提交键后，桌面唯一手势就是回车）。
  * 常驻搜索条批（作者令 2026-11-02 07:13）：手机消息/联系人两页搜索框固定页顶、
  * 输入即搜 ⇒ 手机侧调用带 `{ throttle: false }`（输入去抖已在上游做），桌面键
  * 保持 1s 反爬最小间隔。空串 = 清场回列表（结果卡/错误卡一并收起，与「点外面
@@ -748,7 +750,7 @@ export async function submitSearch(rawQ, opts = {}) {
   verifyFor = null;
   searching = true;
   searchErrorKind = null;
-  render(); // button → loading state (input value survives via searchQ)
+  render(); // loading 态（输入值经 searchQ 存活）
   try {
     searchResult = await api.searchUser(q);
     searchErrorKind = null;
@@ -766,13 +768,17 @@ export async function submitSearch(rawQ, opts = {}) {
 
 // ── Search (submit-style, 1s min interval) ───────────────
 // 0906 布局修复（作者反馈「结果在同一行，把其他内容挤到一边」）：搜索块
-// .fm-search-block 为列布局——输入行 .fm-search 只承载 输入壳+按钮，结果区
+// .fm-search-block 为列布局——输入行 .fm-search 只承载输入壳，结果区
 // （命中卡/未找到/加载/失败）作为其下方的独立整宽块，永不做行内 flex 子项。
 // desktop-search-field 批（2026-11-17）：输入行壳收编 socialSearchCore.buildFieldShell
 // （与手机常驻条/桌面消息面板搜索框**同一构建器**：lucide search 图标 + 清空键 +
-// .sf-field.nf-glass 玻璃壳，几何令牌单源 css/searchField.css）——提交语义零改动
-// （提交键/Enter/1s 最小间隔/六态结果卡全保），只添清空键与 Esc 清场（走既有
-// 空串清场腿 submitSearch('')，与手机常驻条同一语义面）。
+// .sf-field.nf-glass 玻璃壳，几何令牌单源 css/searchField.css）。
+// enter-search 批（作者令 2026-11-26 17:34「设备和联系人面板不需要专门有一个搜索，
+// 和其他的保持一致回车搜索就行了」）：**撤掉专用「搜索」提交键**，本面板与手机
+// 常驻条/桌面消息面板/收藏页搜索框四者形态一致（输入框 + 回车）。提交语义 = 同一
+// 条 `submitSearch` 流水（1s 最小间隔/六态结果卡/清空键/Esc 清场零改动）；回车判据
+// 收归 `imeGuard.js#commitEnter`（Enter 不带 Shift、组字中不触发），本文件不再自持
+// 第二份「Enter + 组字」判定。
 function buildSearch() {
   const block = el('div', 'fm-search-block');
   const row = el('div', 'fm-search');
@@ -783,14 +789,12 @@ function buildSearch() {
   input.value = searchQ; // preserved across panel re-renders
   const { shell, clear } = buildFieldShell(input, { placeholder: t('contacts.searchPlaceholder') });
   input.addEventListener('input', () => { searchQ = input.value; });
-  const btn = el('button', 'glass-control fm-search-btn', t('contacts.search'));
-  btn.addEventListener('click', () => { submitSearch(input.value.trim()); });
   // ⑤ A4：搜索框组字 Enter 不得提交（此前零判定）。
   bindImeGuard(input);
   input.addEventListener('keydown', (e) => {
-    if (isImeComposing(e, input)) return;
-    if (e.key === 'Enter') { e.preventDefault(); submitSearch(input.value.trim()); }
-    else if (e.key === 'Escape') {
+    if (isImeComposing(e, input)) return; // 组字中：整个按键归输入法
+    if (commitEnter(e, input)) { submitSearch(input.value.trim()); return; }
+    if (e.key === 'Escape') {
       // Esc = 清空回列表（与手机常驻条同语义；空串腿 = 既有清场流水）。
       e.preventDefault();
       if (!input.value) return;
@@ -803,16 +807,14 @@ function buildSearch() {
   // 清空键：清输入 + 空串提交（微信式「清空即回列表」，leg = submitSearch 空串）。
   clear.addEventListener('click', () => { searchQ = input.value; submitSearch(input.value.trim()); });
   if (searching) {
-    // ④-P5：加载态**不换文案**（label 保持「搜索/Search」），只走禁用材质 +
-    // 区域三点脉冲 + aria-busy/aria-label 无障碍语义。旧实现切「搜索中…」会把
-    // 按钮从 50px 撑到 74px（en 64.03→92.05），180px 侧栏下把输入框压到 60.73px。
-    btn.disabled = true;
-    btn.setAttribute('aria-busy', 'true');
-    btn.setAttribute('aria-label', t('contacts.searching'));
+    // ④-P5 无障碍语义（enter-search 批改写）：原挂在提交键上的 loading 读数
+    // （disabled/aria-busy）随按钮退役 ⇒ 迁到输入框 + 结果区的 role=status 卡
+    // （buildSearching 的 aria-label = contacts.searching）。不可把输入框 disabled：
+    // 焦点会掉，用户就按不动第二次回车。
+    input.setAttribute('aria-busy', 'true');
   }
   block.appendChild(row);
   row.appendChild(shell);
-  row.appendChild(btn);
   if (searching) {
     block.appendChild(buildSearching());
   } else if (searchErrorKind) {
@@ -823,7 +825,7 @@ function buildSearch() {
   return block;
 }
 
-// 加载态：区域级三点脉冲（+按钮「搜索中…」双反馈；禁静默空白）
+// 加载态：区域级三点脉冲（+输入框 aria-busy 读数；禁静默空白）
 function buildSearching() {
   const card = el('div', 'fm-result-card fm-searching');
   card.setAttribute('role', 'status');
@@ -1298,7 +1300,7 @@ export function initContacts() {
   // click 会把「拖完松手」误判成「点外面」；外加 Escape —— 同族面板同款成对口径）。
   // 🔴 **不引入定时器**：全站面板族无超时惯例（超时只属 toast 族 —— `modal.js:221-224` /
   // `utils.js:880-885`）⇒ 本面板加超时就是自创双标。
-  // 🔴 搜索输入框/搜索键都在 `.fm-search-block` 内 ⇒ 「点搜索框即收起」被 contains 判据挡掉。
+  // 🔴 搜索输入框/清空键都在 `.fm-search-block` 内 ⇒ 「点搜索框即收起」被 contains 判据挡掉。
   // 🔴 历史考证（forensic §6）：本面**从未有过**收起实现（全历史 0 命中）⇒ 首次修复。
   const dismissSearchCard = (reason) => {
     if (!searchResult && !searchErrorKind) return;

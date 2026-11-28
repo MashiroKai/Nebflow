@@ -2,6 +2,7 @@ package nebflow.gateway.ws
 
 import cats.effect.unsafe.implicits.global
 import cats.effect.{IO, Ref}
+import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
@@ -147,6 +148,249 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
 
   private def rowOf(frames: List[Json], idx: Int = 0): Json =
     frames.lift(idx).flatMap(_.hcursor.downField("task").focus).getOrElse(Json.Null)
+
+  test("human event task priority persists, edits and clears") {
+    withRig { (c, res) =>
+      val frame = s"""{"type":"createScheduledTask","sessionId":"s1","eventTask":true,"content":"task","triggerAt":${now + 3600000L},"priority":2}"""
+      for
+        _ <- send(c, "createScheduledTask", frame)
+        created <- res.scheduledTaskStore.loadTasks("s1")
+        id = created.head.id
+        _ <- send(c, "updateScheduledTask", s"""{"type":"updateScheduledTask","eventTask":true,"id":"$id","priority":3}""")
+        updated <- res.scheduledTaskStore.loadTasks("s1")
+        _ <- send(c, "updateScheduledTask", s"""{"type":"updateScheduledTask","eventTask":true,"id":"$id","priority":null}""")
+        cleared <- res.scheduledTaskStore.loadTasks("s1")
+      yield
+        assertEquals(created.head.priority, 2)
+        assertEquals(updated.head.priority, 3)
+        assertEquals(cleared.head.priority, 0)
+    }
+  }
+
+  test("event task creation rejects priority outside the accepted range") {
+    withRig { (c, res) =>
+      val frame = s"""{"type":"createScheduledTask","sessionId":"s1","eventTask":true,"content":"task","triggerAt":${now + 3600000L},"priority":4}"""
+      for
+        result <- send(c, "createScheduledTask", frame)
+        rows <- res.scheduledTaskStore.loadTasks("s1")
+      yield
+        assertEquals(types(result), List("error"))
+        assertEquals(rows, Nil)
+    }
+  }
+
+  test("event task creation rejects an explicitly blank condition") {
+    withRig { (c, res) =>
+      val frame = s"""{"type":"createScheduledTask","sessionId":"s1","eventTask":true,"content":"task","triggerAt":${now + 3600000L},"condition":"   "}"""
+      for
+        result <- send(c, "createScheduledTask", frame)
+        rows <- res.scheduledTaskStore.loadTasks("s1")
+      yield
+        assertEquals(types(result), List("error"))
+        assertEquals(rows, Nil)
+    }
+  }
+
+  test("event task preview parses explicit time without writing a task") {
+    withRig { (c, res) =>
+      val frame = Json.obj("type" -> "previewEventTask".asJson,
+        "originalInput" -> "in 2 hours".asJson, "timeZone" -> "Asia/Shanghai".asJson).noSpaces
+      for
+        result <- send(c, "previewEventTask", frame)
+        rows <- res.scheduledTaskStore.getAllPendingTasks
+      yield
+        assertEquals(types(result), List("eventTaskPreview"))
+        assertEquals(result.head.hcursor.get[String]("originalInput").toOption, Some("in 2 hours"))
+        assert(result.head.hcursor.get[Long]("triggerAt").toOption.exists(_ > System.currentTimeMillis()))
+        assertEquals(rows, Nil)
+    }
+  }
+
+  test("event task parse fallback preserves original input without guessing a schedule") {
+    withRig { (c, res) =>
+      val text = "remind me whenever it feels right"
+      val frame = Json.obj("type" -> "previewEventTask".asJson, "sessionId" -> "s1".asJson,
+        "originalInput" -> text.asJson).noSpaces
+      for
+        _ <- IO(assert(WsDispatch.handlers.contains("previewEventTask"), "preview handler must exist"))
+        result <- send(c, "previewEventTask", frame)
+        rows <- res.scheduledTaskStore.loadTasks("s1")
+      yield
+        assertEquals(types(result), List("eventTaskFormFallback"))
+        assertEquals(result.head.hcursor.get[String]("originalInput").toOption, Some(text))
+        assertEquals(result.head.hcursor.downField("triggerAt").focus, None)
+        assertEquals(result.head.hcursor.downField("condition").focus, None)
+        assertEquals(rows, Nil)
+    }
+  }
+
+  test("legacy update rejects invalid repeat and leaves the stored row unchanged") {
+    withRig { (c, res) =>
+      val task = ScheduledTask("repeat-legacy", "s1", "before", now + 3600000L, now, repeat = Some("daily"))
+      for
+        _ <- res.scheduledTaskStore.addTask(task)
+        result <- send(c, "updateScheduledTask", """{"type":"updateScheduledTask","id":"repeat-legacy","repeat":"bad-repeat"}""")
+        saved <- res.scheduledTaskStore.loadTasks("s1")
+      yield
+        assertEquals(types(result), List("error"))
+        assertEquals(saved.head.repeat, Some("daily"))
+    }
+  }
+
+  test("concurrent event task patches preserve both fields") {
+    import cats.effect.Deferred
+    import cats.effect.testkit.TestControl
+    withRig { (c, res) =>
+      val task = ScheduledTask("patch-race", "s1", "content", now + 3600000L, now, source = Some("user"))
+      for
+        _ <- res.scheduledTaskStore.addTask(task)
+        bothRead <- Deferred[IO, Unit]
+        count <- Ref.of[IO, Int](0)
+        racing = new ScheduledTaskStore(tempRoot / "scheduled-tasks"):
+          override def findTaskById(id: String): IO[Option[ScheduledTask]] =
+            super.findTaskById(id).flatTap { _ =>
+              count.updateAndGet(_ + 1).flatMap(n => if n == 2 then bothRead.complete(()).void else bothRead.get)
+            }
+        raceCtx = ctx(res.copy(scheduledTaskStore = racing))
+        _ <- TestControl.executeEmbed((
+          send(raceCtx, "updateScheduledTask", """{"type":"updateScheduledTask","id":"patch-race","eventTask":true,"name":"new"}"""),
+          send(raceCtx, "updateScheduledTask", """{"type":"updateScheduledTask","id":"patch-race","eventTask":true,"condition":"git-tip:/repo"}""")
+        ).parTupled)
+        saved <- res.scheduledTaskStore.loadTasks("s1")
+      yield
+        assertEquals(saved.head.name, Some("new"))
+        assertEquals(saved.head.condition, Some("git-tip:/repo"))
+    }
+  }
+
+  test("event task edit response exposes its saved condition") {
+    withRig { (c, res) =>
+      val task = ScheduledTask("edit-condition", "s1", "before", now + 3600000L, now, source = Some("user"))
+      for
+        _ <- res.scheduledTaskStore.addTask(task)
+        frames <- send(c, "updateScheduledTask", """{"type":"updateScheduledTask","id":"edit-condition","eventTask":true,"condition":"git-tip:/repo"}""")
+      yield
+        assertEquals(types(frames), List("scheduledTaskUpdated"))
+        assertEquals(rowOf(frames).hcursor.get[String]("condition").toOption, Some("git-tip:/repo"))
+    }
+  }
+
+  test("human event task rejects invalid repeat rather than persisting it") {
+    withRig { (c, res) =>
+      val frame = s"""{"type":"createScheduledTask","sessionId":"s1","eventTask":true,"content":"task","triggerAt":${now + 3600000L},"repeat":"bad-repeat"}"""
+      for
+        result <- send(c, "createScheduledTask", frame)
+        saved <- res.scheduledTaskStore.loadTasks("s1")
+      yield
+        assertEquals(types(result), List("error"))
+        assertEquals(saved, Nil)
+    }
+  }
+
+  test("event task pause and resume are idempotent, cancel can be retried") {
+    withRig { (c, res) =>
+      val task = ScheduledTask("control-event", "s1", "content", now + 3600000L, now, source = Some("user"))
+      def frame(action: String) = s"""{"type":"setEventTaskState","id":"control-event","action":"$action"}"""
+      for
+        _ <- IO(assert(WsDispatch.handlers.contains("setEventTaskState"), "event task control handler must be registered"))
+        _ <- res.scheduledTaskStore.addTask(task)
+        pause <- send(c, "setEventTaskState", frame("pause"))
+        pauseAgain <- send(c, "setEventTaskState", frame("pause"))
+        paused <- res.scheduledTaskStore.findTaskById(task.id)
+        resume <- send(c, "setEventTaskState", frame("resume"))
+        resumeAgain <- send(c, "setEventTaskState", frame("resume"))
+        resumed <- res.scheduledTaskStore.findTaskById(task.id)
+        cancel <- send(c, "setEventTaskState", frame("cancel"))
+        cancelAgain <- send(c, "setEventTaskState", frame("cancel"))
+        removed <- res.scheduledTaskStore.findTaskById(task.id)
+      yield
+        assertEquals(types(pause), List("eventTaskState"))
+        assertEquals(types(pauseAgain), List("eventTaskState"))
+        assertEquals(paused.map(_.enabled), Some(false))
+        assertEquals(types(resume), List("eventTaskState"))
+        assertEquals(types(resumeAgain), List("eventTaskState"))
+        assertEquals(resumed.map(_.enabled), Some(true))
+        assertEquals(types(cancel), List("eventTaskState"))
+        assertEquals(types(cancelAgain), List("eventTaskState"))
+        assertEquals(removed, None)
+    }
+  }
+
+  test("human event task edit updates name and condition and preserves origin") {
+    withRig { (c, res) =>
+      val task = ScheduledTask("edit-event", "s1", "before", now + 3600000L, now,
+        source = Some("user"), name = Some("old"), condition = Some("old condition"))
+      for
+        _ <- res.scheduledTaskStore.addTask(task)
+        frames <- send(c, "updateScheduledTask", """{"type":"updateScheduledTask","id":"edit-event","eventTask":true,"name":"new","condition":"git-tip:/repo"}""")
+        saved <- res.scheduledTaskStore.loadTasks("s1")
+      yield
+        assertEquals(types(frames), List("scheduledTaskUpdated"))
+        assertEquals(saved.head.name, Some("new"))
+        assertEquals(saved.head.condition, Some("git-tip:/repo"))
+        assertEquals(saved.head.source, Some("user"))
+    }
+  }
+
+  test("human notification task creation preserves policy and rejects unknown policies") {
+    withRig { (c, res) =>
+      val trigger = now + 3600000L
+      val base = s""""sessionId":"s1","eventTask":true,"content":"remind me","originalInput":"remind me later","triggerAt":$trigger"""
+      for
+        good <- send(c, "createScheduledTask", s"""{"type":"createScheduledTask",$base,"executionPolicy":"notification"}""")
+        bad <- send(c, "createScheduledTask", s"""{"type":"createScheduledTask",$base,"executionPolicy":"unexpected"}""")
+        saved <- res.scheduledTaskStore.loadTasks("s1")
+      yield
+        assertEquals(types(good), List("scheduledTaskCreated"))
+        assertEquals(types(bad), List("error"))
+        assertEquals(saved.size, 1)
+        assertEquals(saved.head.executionPolicy, Some("notification"))
+    }
+  }
+
+  test("human event task creation persists original input and validated schedule") {
+    withRig { (c, res) =>
+      val trigger = now + 3600000L
+      val frame = s"""{"type":"createScheduledTask","sessionId":"s1","eventTask":true,"content":"review","originalInput":"review tomorrow","triggerAt":$trigger,"repeat":"daily","condition":"git-tip:/repo"}"""
+      for
+        frames <- send(c, "createScheduledTask", frame)
+        saved <- res.scheduledTaskStore.loadTasks("s1")
+      yield
+        assertEquals(types(frames), List("scheduledTaskCreated"))
+        assertEquals(saved.head.source, Some("user"))
+        assertEquals(saved.head.condition, Some("git-tip:/repo"))
+        assertEquals(saved.head.asJson.hcursor.get[String]("originalInput").toOption, Some("review tomorrow"))
+    }
+  }
+
+  test("event task scope includes cross-session paused and conditional tasks without changing legacy lists") {
+    withRig { (c, res) =>
+      val once = ScheduledTask("event-once", "s1", "once", past, 1000L, source = Some("tool"))
+      val recurring = ScheduledTask("event-repeat", "s2", "repeat", past, 1001L,
+        repeat = Some("daily"), enabled = false, condition = Some("git-tip:/repo"), source = Some("user"))
+      val legacy = ScheduledTask("event-legacy", "s2", "old", past, 1002L)
+      val reminder = todo("legacy-todo")
+      for
+        _ <- List(once, recurring, legacy, reminder).traverse_(res.scheduledTaskStore.addTask)
+        before <- send(c, "listScheduledTasks", """{"type":"listScheduledTasks","scope":"all"}""")
+        sessionBefore <- send(c, "listScheduledTasks", """{"type":"listScheduledTasks","sessionId":"s1"}""")
+        result <- send(c, "listScheduledTasks", """{"type":"listScheduledTasks","scope":"event-tasks"}""")
+        after <- send(c, "listScheduledTasks", """{"type":"listScheduledTasks","scope":"all"}""")
+        sessionAfter <- send(c, "listScheduledTasks", """{"type":"listScheduledTasks","sessionId":"s1"}""")
+      yield
+        assertEquals(before, after)
+        assertEquals(sessionBefore, sessionAfter)
+        assertEquals(result.size, 1, "event task query must return one response")
+        val rows = result.head.hcursor.downField("tasks").as[List[Json]].toOption.getOrElse(Nil)
+        assertEquals(rows.flatMap(_.hcursor.get[String]("id").toOption).toSet, Set("event-once", "event-repeat", "event-legacy"))
+        val repeat = rows.find(_.hcursor.get[String]("id").toOption.contains("event-repeat")).get
+        assertEquals(repeat.hcursor.get[Boolean]("enabled").toOption, Some(false))
+        assertEquals(repeat.hcursor.get[String]("condition").toOption, Some("git-tip:/repo"))
+        assertEquals(repeat.hcursor.get[String]("source").toOption, Some("user"))
+        assertEquals(rows.find(_.hcursor.get[String]("id").toOption.contains("event-once")).get.hcursor.get[String]("source").toOption, Some("agent"))
+        assertEquals(rows.find(_.hcursor.get[String]("id").toOption.contains("event-legacy")).get.hcursor.get[String]("source").toOption, Some("unknown"))
+    }
+  }
 
   // ==================================================================
   // ① createScheduledTask 收 priority（钳位落库）

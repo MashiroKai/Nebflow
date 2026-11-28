@@ -14,6 +14,7 @@
 // JS sets a CSS custom property (--canvas-width) and toggles body.canvas-open;
 // CSS handles all transitions via flex-basis.
 
+import { requestFile, closeFileReadTab, hasPopFileRead, isManagedKey } from './fileReadFlight.js';
 import { EVENTS } from './events.js';
 import { key } from './branding.js';
 import { t } from './i18n.js';
@@ -452,6 +453,81 @@ const tabs = new Map();
 // Reader-only browsing must not become a shared edit after a later claim.
 const readerLocalTabs = new Set();
 let activeTabId = null;
+// The boot archive can name a file that has not arrived over WS yet.
+let restoreActiveId = null;
+let restoringOpen = false;
+const scrollKeyPrefix = `canvas_scroll:${location.origin}:`;
+
+function pruneScrollRecords(archive) {
+  const ids = new Set(archive.tabs.map(t => t.id));
+  try {
+    for (const k of Object.keys(localStorage)) {
+      if (k.startsWith(scrollKeyPrefix) && !ids.has(k.slice(scrollKeyPrefix.length))) localStorage.removeItem(k);
+    }
+  } catch { /* unavailable storage */ }
+}
+
+function attachReadingPosition(entry) {
+  const pane = entry.paneEl;
+  const scroller = pane.querySelector('.canvas-md-scroll, .canvas-txt-scroll, .nf-reader-scroll');
+  if (!scroller || entry._readingPositionBound) return;
+  entry._readingPositionBound = true;
+  const storageKey = scrollKeyPrefix + entry.id;
+  const pathKey = entry.absPath ? `canvas_scroll_path:${location.origin}:${entry.absPath}` : null;
+  let position = null;
+  try { position = JSON.parse(localStorage.getItem(storageKey) || (pathKey && localStorage.getItem(pathKey)) || 'null'); } catch { /* invalid record */ }
+  if (position && Number.isFinite(position.top)) {
+    let stopped = false;
+    let expectedTop = scroller.scrollTop;
+    const restore = () => {
+      if (stopped || !pane.classList.contains('active')) return;
+      scroller.scrollTop = Math.max(0, position.top);
+      expectedTop = scroller.scrollTop;
+      pane._mdScrollPos = expectedTop;
+      pane._nfTxtScrollPos = expectedTop;
+    };
+    const observer = new ResizeObserver(restore);
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      observer.disconnect();
+      scroller.removeEventListener('wheel', stop);
+      scroller.removeEventListener('touchmove', stop);
+      scroller.removeEventListener('pointerdown', stop);
+      document.removeEventListener('keydown', onKey);
+    };
+    const onKey = (e) => {
+      if (pane.classList.contains('active') && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) stop();
+    };
+    observer.observe(scroller);
+    if (scroller.firstElementChild) observer.observe(scroller.firstElementChild);
+    scroller.addEventListener('wheel', stop, { passive: true });
+    scroller.addEventListener('touchmove', stop, { passive: true });
+    scroller.addEventListener('pointerdown', stop, { passive: true });
+    document.addEventListener('keydown', onKey);
+    setTimeout(stop, 2000);
+    requestAnimationFrame(restore);
+  }
+  let timer;
+  let pendingTop = null;
+  const flush = () => {
+    clearTimeout(timer);
+    if (pendingTop === null) return;
+    try {
+      const record = JSON.stringify({ top: pendingTop });
+      localStorage.setItem(storageKey, record);
+      if (pathKey) localStorage.setItem(pathKey, record);
+    } catch { /* unavailable storage */ }
+    pendingTop = null;
+  };
+  entry._flushReadingPosition = flush;
+  scroller.addEventListener('scroll', () => {
+    if (!pane.classList.contains('active')) return;
+    clearTimeout(timer);
+    pendingTop = scroller.scrollTop;
+    timer = setTimeout(flush, 250);
+  }, { passive: true });
+}
 // Legacy PUTs have no operation id: tie an acknowledgement to the exact local
 // activation generation captured by the submitted snapshot, never just its id.
 let pendingLocalActivation = null;
@@ -1249,7 +1325,7 @@ function disposeTabEditor(entry) {
  *  @param {object} opts  — { type: 'flow'|'markdown'|'code'|'html'|'generic', closable: bool }
  *  @returns {object|null} — The tab entry, or null on failure. */
 export function openTab(id, title, opts = {}) {
-  const { type = 'generic', closable = true, pinned = false, noRevive = false } = opts;
+  const { type = 'generic', closable = true, pinned = false, noRevive = false, indexOnly = false } = opts;
 
   // Open the panel if it's not already visible.
   if (!isCanvasOpen()) openCanvas();
@@ -1362,7 +1438,21 @@ export function openTab(id, title, opts = {}) {
     previewTabs.set(previewKey, id);
   }
 
-  setActiveTab(id);
+  if (!indexOnly && !noRevive && opts.absPath && hasPopFileRead(opts.absPath)) {
+    entry._lazyState = 'loading';
+    sendFileRestoreRequests([entry]);
+  }
+  if (indexOnly) {
+    // Index shells are created without activating or requesting content.
+  } else if (noRevive && restoreActiveId) {
+    if (id === restoreActiveId || !activeTabId) {
+      restoringOpen = true;
+      setActiveTab(id);
+      restoringOpen = false;
+    }
+  } else {
+    setActiveTab(id);
+  }
   persistTabs();
 
   // canvas-tab-sync 批（2026-11-17）：远端帧点名的激活页签尚未落地（文件签
@@ -1390,6 +1480,8 @@ function teardownTab(id, opts = {}) {
   const entry = tabs.get(id);
   if (!entry) return null;
   clearTimeout(entry._autoRefreshTimer);  // 迟滞引擎布防中的定时器随页签退场
+  entry._flushReadingPosition?.();
+  closeFileReadTab(id);
   disposeTabEditor(entry);
   document.dispatchEvent(new CustomEvent('canvas-tab-closed', { detail: { id } }));
   entry.paneEl.remove();
@@ -1860,6 +1952,7 @@ document.addEventListener('canvas-request-refresh', (e) => {
  *  @param {string} id — Tab identifier. */
 export function setActiveTab(id) {
   if (!tabs.has(id)) return;
+  if (!restoringOpen) restoreActiveId = null;
   if (!applyingLiveTabsFrame && activeTabId !== id) {
     pendingLocalActivation = { id, at: Date.now(), generation: ++activationGeneration };
     lateSyncActive = null;
@@ -1887,6 +1980,11 @@ export function setActiveTab(id) {
   // Scroll the activated tab into view — with many tabs the active one can
   // be clipped out of the horizontal tab bar.
   const activated = tabs.get(id);
+  if (activated?._lazyState === 'unloaded') {
+    activated._lazyState = 'loading';
+    activated.paneEl.textContent = '加载中…';
+    sendFileRestoreRequests([activated]);
+  }
   if (activated?.tabEl) {
     activated.tabEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
   }
@@ -2196,7 +2294,7 @@ export async function openWorkspaceItem(item) {
   // 消费。恢复腿 ⇒ noRevive：命中生效墓碑拒开、不落重开账。explorer 双击 /
   // Pop 卡 / 引用跳转等显式打开无标记，语义不变。骨架错误腿（下方 error
   // 分支）同受此闸：恢复一个「文件不可读」骨架也是复活。
-  const viaRestore = requestedFilePaths.delete(absPath) || requestedFilePaths.delete(item.path);
+  const viaRestore = item.viaRestore || requestedFilePaths.delete(absPath) || requestedFilePaths.delete(item.path);
 
   // BEGIN BROWSER TAKEOVER VIEWER GLUE
   if (itemType === 'browser-takeover') {
@@ -2204,8 +2302,8 @@ export async function openWorkspaceItem(item) {
     if (tabs.has(id)) { setActiveTab(id); return; }
     const entry = openTab(id, '浏览器人工接管', { type: 'browser-takeover' });
     if (!entry) return;
-    const { mountBrowserTakeover } = await import('./viewers/browserTakeover.js');
-    entry.paneEl._nfViewerDispose = mountBrowserTakeover(entry.paneEl, item.ticket, item.correlationId);
+    const { renderFile } = await import('./fileViewers.js');
+    await renderFile(entry.paneEl, { itemType, ticket: item.ticket, correlationId: item.correlationId });
     return;
   }
   // END BROWSER TAKEOVER VIEWER GLUE
@@ -2231,8 +2329,28 @@ export async function openWorkspaceItem(item) {
 
   // F3 (2026-08-30 作者裁定 + 方案 §8.4 F3): readFile 失败的「文件不可读」骨架标签。
   if (item.error) {
+    if (viaRestore && absPath && !tabs.has(id)) {
+      for (const [existingId, existing] of tabs) {
+        if (existing.absPath === absPath && existing._lazyState === 'loading') { id = existingId; break; }
+      }
+    }
     // 已有该路径标签（后台刷新失败）→ 保留原内容，不覆盖成错误提示。
     if (tabs.has(id)) {
+      const lazyEntry = tabs.get(id);
+      if (viaRestore && lazyEntry._lazyState === 'loading') {
+        lazyEntry._lazyState = 'error';
+        lazyEntry.paneEl.textContent = `读取失败：${item.error}`;
+        const retry = document.createElement('button');
+        retry.className = 'viewer-retry-btn';
+        retry.textContent = '重试';
+        retry.addEventListener('click', () => {
+          lazyEntry._lazyState = 'loading';
+          lazyEntry.paneEl.textContent = '加载中…';
+          sendFileRestoreRequests([lazyEntry]);
+        });
+        lazyEntry.paneEl.appendChild(retry);
+        return;
+      }
       // 手动刷新收到错误应答（文件此刻不可读）：原内容照旧保留（F3 纪律），
       // 但点击不能无声蒸发——给可见失败反馈。后台刷新照旧静默。
       if (manual) window.__showToast?.(t('canvas.refreshFailed', { error: item.error }), 'error');
@@ -2279,6 +2397,16 @@ export async function openWorkspaceItem(item) {
     // 仍不抢激活（同下方 :1067 口径），面板开着的路径零变化。
     if (!item.background && !isCanvasOpen()) openCanvas();
     const entry = tabs.get(id);
+    if (viaRestore && entry._lazyState === 'loading') {
+      const { renderFile } = await import('./fileViewers.js');
+      /** @type {import('./utils.js').ViewerContext & {stream?: any, mtimeMs?: number, readOnly?: boolean}} */
+      const restoreRenderCtx = { itemType, content, absPath, fileName: title, size, path: item.path, rootPath: item.rootPath, anchor, warnings, stream, mtimeMs, readOnly };
+      await renderFile(entry.paneEl, restoreRenderCtx);
+      if (tabs.get(id) !== entry) return;
+      entry._lazyState = 'loaded';
+      attachReadingPosition(entry);
+      return;
+    }
     const forceSnapshot = item.background && manual ? entry._forceRefreshDirtySnapshot : undefined;
     entry._forceRefreshDirtySnapshot = undefined;
     const forceDiscard = forceSnapshot != null && forceSnapshot === entry.paneEl._nfSourceDirtyFor && entry.paneEl.dataset.sourceMode !== '1';
@@ -2514,6 +2642,7 @@ export async function openWorkspaceItem(item) {
   /** @type {import('./utils.js').ViewerContext & {objectUrl?: string, stream?: any, mtimeMs?: number, readOnly?: boolean}} */
   const renderCtx = { itemType, content, absPath, fileName: title, size, path: item.path, rootPath: item.rootPath, anchor: renderAnchor, warnings, objectUrl: item.objectUrl, stream: item.stream || null, mtimeMs: item.mtimeMs || 0, readOnly: readOnly === true };
   await renderFile(pane, renderCtx);
+  attachReadingPosition(entry);
   entry._lastRefreshAt = Date.now();  // just rendered — don't immediately re-fetch
   notifyCardUpdate(id);               // UI 批⑧：独立窗首渲/重渲同步（卡窗自读文件）
 }
@@ -5610,6 +5739,7 @@ export function initCanvas() {
   // Listen for workspace-open-item events (dispatched on window by explorer.js).
   window.addEventListener('workspace-open-item', (e) => {
     const detail = /** @type {CustomEvent} */ (e).detail;
+    if (detail?.fileContentBroadcast && isManagedKey(detail.path, detail.fileContentDevice)) return;
     if (detail) openWorkspaceItem(detail);
   });
 
@@ -6493,6 +6623,23 @@ function openPanelTab(tab) {
 // 批量发送文件标签的 readFile 恢复请求（WS 未就绪时延迟到 onopen）。
 // 这是 restoreFromData / reconcileFromServer 共用的文件恢复通道。
 // 用 requestedFilePaths 去重：本地恢复已派发的路径，服务端 reconcile 不再重复发。
+function lazyEligible(tab) {
+  return !!tab.absPath && /\.(md|markdown|txt)$/i.test(tab.absPath);
+}
+
+function createFileIndex(tab) {
+  if (tabs.has(tab.id)) return tabs.get(tab.id);
+  const entry = openTab(tab.id, tab.title, { type: tab.type, absPath: tab.absPath, pinned: true, noRevive: true, indexOnly: true });
+  if (!entry) return null;
+  entry._lazyState = 'unloaded';
+  if (tab.pinned === false) {
+    entry.pinned = false;
+    entry.tabEl.classList.add('preview');
+    previewTabs.set(previewKeyOf(entry.type, entry.absPath), entry.id);
+  }
+  return entry;
+}
+
 function sendFileRestoreRequests(fileTabs) {
   if (fileTabs.length === 0) return;
   // 只发送「未派发过」且「标签尚未打开」的文件，避免本地/服务端双通道重复请求。
@@ -6500,7 +6647,7 @@ function sendFileRestoreRequests(fileTabs) {
   // 自动加载（作者报障「老是会加载我已经关闭的」），拒开闸在下游兜底，
   // 这里把浪费的取数与瞬时加载一起掐掉。
   const fresh = fileTabs.filter((t) => (
-    !requestedFilePaths.has(t.absPath) && !tabs.has(`file:${t.absPath}`) &&
+    (!tabs.has(`file:${t.absPath}`) || tabs.get(`file:${t.absPath}`)._lazyState === 'loading') &&
     !tombstoneGateActive(`file:${t.absPath}`)
   ));
   if (fresh.length === 0) return;
@@ -6514,7 +6661,15 @@ function sendFileRestoreRequests(fileTabs) {
         window.dispatchEvent(new CustomEvent('explorer-preload-pinned', {
           detail: { path: tab.absPath, pinned: tab.pinned !== false }
         }));
-        sendWs({ type: 'pop.readFile', path: tab.absPath, sessionId: undefined });
+        const managed = requestFile('pop.readFile', {}, tab.absPath, tab.id, (msg) => {
+          requestedFilePaths.delete(tab.absPath);
+          void openWorkspaceItem({ id: tab.id, title: msg.fileName || tab.title, itemType: msg.itemType || 'code',
+            content: msg.content || '', absPath: msg.absPath || tab.absPath, path: msg.path,
+            size: msg.size, stream: msg.stream, mtimeMs: msg.mtimeMs, error: msg.error,
+            pinned: tab.pinned !== false, viaRestore: true, background: true });
+        }, (requestId) => sendWs({ type: 'pop.readFile', path: tab.absPath, sessionId: undefined,
+          ...(requestId ? { requestId } : {}) }));
+        if (managed) requestedFilePaths.delete(tab.absPath);
       });
       console.log('[restoreTabs] sent readFile for', fresh.length, 'file tabs');
     };
@@ -6567,9 +6722,24 @@ function restoreFromData(data) {
   }
   if (unpinnedRestored.length > 0) persistTabs();
 
-  // Phase 2 — file tabs, async via readFile WS.
-  if (fileTabs.length > 0) sendFileRestoreRequests(fileTabs);
-  if (data.activeTabId) setActiveTab(data.activeTabId);
+  // Index eligible files first; only the selected shell is requested.
+  const lazy = fileTabs.filter(lazyEligible);
+  lazy.forEach(createFileIndex);
+  const eager = fileTabs.filter(t => !lazyEligible(t));
+  if (eager.length > 0) sendFileRestoreRequests(eager);
+  if (!data.activeTabId && !activeTabId && alive.length) {
+    restoringOpen = true;
+    setActiveTab(alive[0].id);
+    restoringOpen = false;
+  }
+  if (data.activeTabId && alive.some(t => t.id === data.activeTabId)) {
+    restoreActiveId = data.activeTabId;
+    if (tabs.has(restoreActiveId)) {
+      restoringOpen = true;
+      setActiveTab(restoreActiveId);
+      restoringOpen = false;
+    }
+  }
   return true;
 }
 
@@ -6598,7 +6768,8 @@ function reconcileFromServer(serverData) {
     openedAny = true;
   }
   if (fileToOpen.length > 0) {
-    sendFileRestoreRequests(fileToOpen);
+    fileToOpen.filter(lazyEligible).forEach(createFileIndex);
+    sendFileRestoreRequests(fileToOpen.filter(t => !lazyEligible(t)));
     openedAny = true;
   }
   // 刷新本地缓存（服务端权威）。#910 追补：墓碑账随写 —— 服务端存档若带
@@ -6654,7 +6825,16 @@ export function restoreTabs() {
           suppressTombstonedTabs();
         }
         if (parsed && parsed.tabs.length > 0) {
+          pruneScrollRecords(parsed);
           const didServer = reconcileFromServer(parsed);
+          if (parsed.activeTabId && parsed.tabs.some(t => t.id === parsed.activeTabId)) {
+            restoreActiveId = parsed.activeTabId;
+            if (tabs.has(restoreActiveId)) {
+              restoringOpen = true;
+              setActiveTab(restoreActiveId);
+              restoringOpen = false;
+            }
+          }
           resolve(didLocal || didServer);
         } else {
           // 无服务端存档（404/空）或网络失败 → 回退本地结果。

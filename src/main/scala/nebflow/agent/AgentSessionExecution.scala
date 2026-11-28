@@ -1155,7 +1155,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             // must never leak into summarization loops.
             searchAllowed =
               !(isCompactTurn || isAskTurn || sessionIdOpt.exists(resources.protectedExecutions.contains)),
-            requestId = Some(llmRequestId)
+            requestId = Some(llmRequestId),
+            ruleContext = nebflow.llm.ModelDecision.ruleContext(
+              stateForLlm.session.ruleKind, stateForLlm.isFlowNode, stateForLlm.isDispatcher,
+              stateForLlm.sessionId, nebflow.core.delegate.DelegateRegistry.rawModeOf(stateForLlm.sessionId)
+            ),
+            rulePinned = effectivePin.exists(_.ruleAssigned)
           )
         yield (turnCtx, request, stateWithCache)
 
@@ -2691,16 +2696,31 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   Option.when(fleetEnforceOn && remoteable && explicitDeviceRaw.isEmpty) {
                     fleetDeviceRefusalIO(call.name, sessionDefaultDevice, ctx)
                   }
-                val resolvedDevice: IO[Option[String]] = remoteDeviceOpt match
-                  case Some(target) =>
-                    RemoteExecutor.current.flatMap(_.neblinkServiceOpt) match
-                      case Some(svc) =>
-                        svc.identity.attempt.map {
-                          case Right(id) if FleetRoster.isSelf(target, id.deviceId, id.deviceName) => None
-                          case _ => Some(target)
-                        }
-                      case None => IO.pure(Some(target))
-                  case None => IO.pure(None)
+                val bgJobWaitId =
+                  if call.name == "Bash" then
+                    finalInput("background_job_id").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+                  else None
+                val isHostOwnedBgJob: IO[Boolean] = bgJobWaitId match
+                  case None => IO.pure(false)
+                  case Some(jid) =>
+                    nebflow.core.tools.BgTaskRegistry.find(jid).flatMap {
+                      case Some(_) => IO.pure(true)
+                      case None => nebflow.core.tools.BgTaskOutputStore.read(jid, 0L).map(_.isDefined)
+                    }
+                val resolvedDevice: IO[Option[String]] = isHostOwnedBgJob.flatMap {
+                  case true => IO.pure(None) // host-owned background job (local or remote): wait/cancel via host BashTool
+                  case false =>
+                    remoteDeviceOpt match
+                      case Some(target) =>
+                        RemoteExecutor.current.flatMap(_.neblinkServiceOpt) match
+                          case Some(svc) =>
+                            svc.identity.attempt.map {
+                              case Right(id) if FleetRoster.isSelf(target, id.deviceId, id.deviceName) => None
+                              case _ => Some(target)
+                            }
+                          case None => IO.pure(Some(target))
+                      case None => IO.pure(None)
+                }
                 val execIO: IO[ToolExecResult] = enforceRefusal.getOrElse(resolvedDevice.flatMap {
                   resolved =>
                     resolved match
@@ -3084,7 +3104,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // EngineToolWhitelist（现即九动词；挂载判据是插件有 engine-tools 声明，粒度为白名单整集——
     // 按插件逐名授予需 AgentDef 新增字段，留作后续）；无挂载 ⇒ 空集（默认工具面无名字）。不看身份名单。
     val pluginEngineGrant = nebflow.core.plugin.PluginRegistry.engineGrantFor(agentDef.pluginMcpServers)
-    val ordinary = (withDelegateMail ++ pluginEngineGrant) -- nebflow.core.ask.AskSessions.AskExclusiveTools
+    val ordinary = ((withDelegateMail ++ pluginEngineGrant) -- nebflow.core.ask.AskSessions.AskExclusiveTools) + "request_plugin_mount"
     if askGitViz then ordinary ++ Set("gitviz_graph", "gitviz_handoff")
     else if askSession then ordinary ++ nebflow.core.ask.AskSessions.AskExclusiveTools
     else ordinary

@@ -1176,7 +1176,7 @@ function buildFileCard(item, opts) {
     // opens nothing — never a bogus workspace-open-item with an empty path.
     btn.addEventListener('click', e => {
       e.stopPropagation();
-      defaultOpen();
+      if (typeof click === 'function') click(item); else defaultOpen();
     });
   }
   const iconEl = document.createElement('div');

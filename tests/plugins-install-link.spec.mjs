@@ -234,6 +234,42 @@ test('C3b: resolve rejection shows the reason and blocks install (no POST)', asy
   expect(installPosts).toHaveLength(0);
 });
 
+test('C3c: empty link and in-flight install provide accessible feedback', async ({ page }) => {
+  await loadShell(page);
+  await page.locator('[data-plugins-add]').click();
+  const dialog = page.locator('[data-plugins-add-dialog]');
+  await dialog.locator('[data-plugins-add-resolve]').click();
+  await expect(dialog.locator('[data-plugins-add-error]')).toBeVisible();
+  await dialog.locator('[data-plugins-add-input]').fill(GOOD_LINK);
+  await dialog.locator('[data-plugins-add-resolve]').click();
+  await expect(dialog.locator('[data-plugins-add-install]')).toBeEnabled();
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.unroute('**/api/plugins/install-link');
+  await page.route('**/api/plugins/install-link', async r => { await gate; await r.fulfill({ json: { ok: true } }); });
+  await dialog.locator('[data-plugins-add-install]').click();
+  await expect(dialog.locator('[data-plugins-add-status]')).toBeVisible();
+  await expect(dialog).toHaveAttribute('aria-busy', 'true');
+  await expect(dialog.locator('[data-plugins-add-close]')).toBeDisabled();
+  release();
+  await expect(dialog).toBeHidden();
+});
+
+test('C3d: failed install retains preview and allows retry', async ({ page }) => {
+  await page.unroute('**/api/plugins/install-link');
+  await page.route('**/api/plugins/install-link', r => r.fulfill({ status: 500, json: { ok: false, error: 'install failed' } }));
+  await loadShell(page);
+  await page.locator('[data-plugins-add]').click();
+  const dialog = page.locator('[data-plugins-add-dialog]');
+  await dialog.locator('[data-plugins-add-input]').fill(GOOD_LINK);
+  await dialog.locator('[data-plugins-add-resolve]').click();
+  await expect(dialog.locator('[data-plugins-add-install]')).toBeEnabled();
+  await dialog.locator('[data-plugins-add-install]').click();
+  await expect(dialog.locator('[data-plugins-add-error]')).toContainText('install failed');
+  await expect(dialog.locator('[data-plugins-add-install]')).toBeEnabled();
+  await expect(dialog.locator('[data-plugins-add-preview]')).toBeVisible();
+});
+
 // ── ③ 审核时间线预留位（§12.7 C 行）──────────────────────────────────
 
 test('C4: plugin detail area carries the review-timeline placeholder', async ({ page }) => {

@@ -7,8 +7,7 @@
 // ══ 页面成员（自上而下）══════════════════════════════════════════════════
 //   ① 资料卡：**头像**（未登录态给登录键）—— 结构 `mf-me-card sp-identity`
 //      + `mf-me-avatar-frame huge` 逐字保留（`scripts/check-panel-uniform.mjs`
-//      的登记判据，共享居中身份结构）。卡内名/邮箱块（`.mf-me-names`）已撤：
-//      身份读数只留 ② 一处（disclosure-dedup-spec.md §3.2 表 2 · U2）。
+//      的登记判据，共享居中身份结构）。卡内名/邮箱块已撤，身份读数只留一处。
 //   ② 只读身份读数：username / nickname / email / 绑定 —— 全部
 //      `settingsIdentity.js getIdentityReadout()` 单点，禁第二份取数。
 //      profile-complete 批（2026-11-18 作者令「个人主页信息很多都没获取全」）：
@@ -18,20 +17,41 @@
 //      · GitHub 绑定 —— 此前写死「未知」；真源一直在
 //        `status.device.githubLogin`（服务端 `github_username`，登录时下发、本机
 //        `device.json` 持久化），本批映射并渲染真实值。
-//      · Google 绑定 —— 本机无任何可读来源（登录 id_token 无 provider/identities
-//        claim；社交 provider 身份在 OIDC 往返后不落地；upstream 用户档案契约只有
-//        username/display_name/avatar）⇒ 仍「未知」，但**附一句缺口说明**
-//        （`bindingGapNote` 单点，与桌面资料面同一份文案）—— 不留无解释的未知。
+//      · Google 绑定 —— profile-page-cleanup 返工（2026-11-21）恢复为行：无真源时
+//        显「未知」，无解释小字；真值通路 = getIdentityReadout().google（服务端暴露后自动生效）。
 //   ③ 头像跳官网：点资料卡大头像 → 新标签页开 `https://mystand.space`
 //      （`<a target="_blank" rel="noopener noreferrer">`；作者令 2026-11-18
 //      「在个人主页再次点击头像要能跳转官网」）。修前该头像**零行为**（无点击监听、
 //      无放大/展开），故不是覆盖既有行为，是给空位挂上新行为。
-//   ④ 官网编辑指引：编辑落点在官网账号页（**纯文本**读数，零 `<a href>`、零
-//      window.open —— 上一批「零官网出口」的裁定理由不变，见下）。
-//   ⑤ 设备清单：`profileDevices.js` 单点（本机 + 对端；名称/平台/最近活动/状态/
+//   ④ 设备清单：`profileDevices.js` 单点（本机 + 对端；名称/平台/最近活动/状态/
 //      本机标记 + 逐设备独立退出）。与桌面资料面**同一份标记与同一份动作实现**。
 //   （原 ⑤「账号卡」= 底部「登录账号」栏，整件退役：作者令 2026-11-18 16:45
 //     「底部的账户栏 功能重复 信息重复」——与上方读数组 + 设备行身份完全重复。）
+//
+// ══ profile-page-cleanup 批（2026-11-21 作者令，逐字两条）══════════════════
+// ①「账号卡下方两段解释文字删除」—— 本页两段解释性小字（`.mf-me-hint` 官网编辑
+//    指引 / `.mf-me-gapnote` 的 Google 缺口句）**整件撤除**。作者理由：读数行已经
+//    说明自己是什么，多说一句只是噪音（同 ui-design-requirements 批「解释性文字太多」
+//    的裁定）。判据：本页零 `.mf-me-hint`、零 `.mf-me-gapnote` 的 Google 句。
+// ②（原裁定 b 整行撤销，已被作者复审推翻 —— 2026-11-21「谷歌绑定为什么没了？要也显示出来呀」）
+//    返工：Google 行**恢复**，与 GitHub 行同款式；无真源时显「未知」，**不带解释小字**。
+//    数据链路核实结论（保留为已知限制）= **本机无可用的真实绑定状态数据源**：
+//    · 本机 REST 面 `/api/neblink/status` 的 `device` 块只有 id/name/platform/
+//      capabilities/userDescription/avatarUrl/githubLogin/email/displayName
+//      （`gateway/NeblinkRoutes.scala:290-300`）—— 无 Google 位，且 enroll 响应
+//      （`NeblinkEnrollment.scala:169-174`）只取 deviceToken/networkId/avatarUrl/
+//      githubUsername：GitHub 有上游字段，Google 没有对应字段。
+//    · 登录凭据里的 id_token claim 实测只有
+//      aud/created_at/email/email_verified/exp/iat/iss/name/picture/
+//      preferred_username/sub/updated_at/username —— **无 identities/provider**
+//      （申请 scope = `openid email profile`，`LogtoAuthCode.authorizeUrl`）。
+//    · 官网账号页的绑定数据在 Logto 租户的 user `identities` 上（Management API
+//      可读，本仓零 Management 客户端、且那需要 M2M 凭据 —— 面板不该持它）。
+//    ⇒ 数据缺口是**已知限制**：行显「未知」直到服务端在 status 的 device 块暴露社交
+//      绑定（账号服务侧，见 openspec proposal）；届时 getIdentityReadout().google 改读真值，
+//      本页零改动即显真值。
+//    GitHub 缺口说明仍保留（`.mf-me-gapnote` 只在**确实读不到** GitHub 时出句）——
+//    作者令 2026-11-18「不许留『未知』而不解释」对仍存在的字段继续有效。
 //
 // ══ 为什么子页退役（不是「少了一个入口」，是那条入口本身就是假面）════════
 // 修前 me-user / me-avatar / me-bind 三页只读同一个读数、各带一句「接口暂无」；
@@ -45,10 +65,10 @@
 // settingsIdentity / profileDevices / i18n / dom）。不 import navController。
 
 import { avatarViewState, paintAvatarSlot, noteAvatarFailure, onNeblinkStatus, fetchNeblinkStatus } from '../neblink.js';
-import { brand, getProfileUrl, getHomeUrl } from '../brand.js';
+import { brand, getHomeUrl } from '../brand.js';
 import { createIconsIn } from '../utils.js';
 import { showLoginModal } from '../activityBar.js';
-import { getIdentityReadout, ensureIdentityLive, bindingGapNote } from '../settingsIdentity.js';
+import { getIdentityReadout, ensureIdentityLive, bindingGapNote, googleBindingText } from '../settingsIdentity.js';
 import { buildDeviceList, paintDeviceList, bindDeviceList, ensureDeviceListLive, deviceIdKey } from '../profileDevices.js';
 import { t } from '../i18n.js';
 
@@ -107,16 +127,6 @@ function paintAvatarFrame(frame) {
   }
 }
 
-/** 官网账号页读数（纯文本；零 `<a href>`、零 window.open —— 见文件头注）。 */
-function websiteText() {
-  try {
-    const u = new URL(getProfileUrl());
-    return `${u.host}${u.pathname}`;
-  } catch {
-    return String(brand.domain || '');
-  }
-}
-
 /** 资料卡 + 只读身份 + 官网指引 + 设备清单（单页全部内容；底部账号卡已随 #4 退役）。 */
 function buildMeHome(body) {
   const id = getIdentityReadout();
@@ -142,7 +152,7 @@ function buildMeHome(body) {
   paintAvatarFrame(frame);
   if (!id.loggedIn) {
     const login = document.createElement('button');
-    login.className = 'mf-me-login glass-control';
+    login.className = 'mf-me-login cfg-btn';
     login.type = 'button';
     login.textContent = ttSync('登录账号', 'Sign in');
     login.addEventListener('click', (e) => { e.stopPropagation(); showLoginModal(); });
@@ -157,14 +167,10 @@ function buildMeHome(body) {
   const vEmail = fieldRow(fields, ttSync('邮箱', 'Email'), id.email || unknownText());
   const vGh = fieldRow(fields, ttSync('GitHub 绑定', 'GitHub binding'), id.github || unknownText());
   const vGg = fieldRow(fields, ttSync('Google 绑定', 'Google binding'), unknownText());
-  // ③ 绑定缺口说明（单点 = settingsIdentity.bindingGapNote，与桌面资料面同一份文案）：
-  //    只对**确实读不到**的字段出句 —— 作者令「不许留『未知』而不解释」。两位都读到
-  //    时整句收起（hidden）。
+  // ③ 绑定缺口说明（单点 = settingsIdentity.bindingGapNote）：只对**确实读不到**的
+  //    GitHub 出句；读到时整句收起（hidden）。Google 行无解释小字（作者令 2026-11-21）。
   const gapNote = el(body, 'mf-me-gapnote');
   gapNote.hidden = true;
-  // ④ 编辑指引：落点在官网（纯文本，非链接）。
-  el(body, 'mf-me-hint').textContent =
-    t('profile.editOnWebsite', { where: websiteText() });
 
   // ④ 设备清单（与桌面资料面同一份标记 + 同一份动作实现；标记由
   //    profileDevices.buildDeviceList() 单点产出，本面只做挂载 —— 零第二套 HTML 串）。
@@ -187,6 +193,7 @@ function buildMeHome(body) {
     vNick.textContent = s.nickname || unknownText();
     vEmail.textContent = s.email || unknownText();
     vGh.textContent = s.github || unknownText();
+    vGg.textContent = googleBindingText(s.google);
     const gap = bindingGapNote(s);
     gapNote.textContent = gap;
     gapNote.hidden = !gap;

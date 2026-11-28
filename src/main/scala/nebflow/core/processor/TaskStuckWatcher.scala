@@ -791,85 +791,92 @@ object TaskStuckWatcher:
               def aliveOf(rec: AgentRecord): Option[Boolean] = cwdBySid.getOrElse(rec.sessionId, None)
               // Drop counters for sessions that recovered (fresh activity / different
               // status / gone) so a future stuck episode starts from Stop attempt 1.
-              // D3-④ 首环：Waiting 死停靠看护（活性/事件判据，见上方头注）。
+              // D3-④ 首环：Waiting 死停靠看护 + Processing 无句柄死会话看护（活性判据，零时间阈值）。
               careWaitingDock(resources, wsHub, registry, now) *>
-                stopCounts.modify(m => (m.view.filterKeys(stuckIds.contains).toMap, ())) *>
-                // P3（§3.3）：**episode 边界** —— 离开 stuck 候选集的扫描轮复位「本代次恢复
-                // 预算」（与 stopCounts 同点、同纪律）；全链预算 / 冷却窗 / 互斥点 2 状态
-                // **保留**（它们的语义是跨代次的）。
-                ledger.update(m =>
-                  m.view.map { case (k, l) => (k, if stuckIds.contains(k) then l else l.copy(genAttempts = 0)) }.toMap
-                ) *>
-                // ── node-stuck 通报（node-stuck-notify 批，2026-09-11）──────────────────
-                // 排在恢复链**之前**：先在**同一拍**里把「这个节点卡了/挂了多久、你有哪些
-                // 选项」送到 dispatcher（缺席则 root），再走既有 L1→L4 恢复动作。通报本身
-                // 非破坏、零新判据——判据复用 assessDetailed ∪ 挂等轴，且只对
-                // **已经命中阈值**的候选做一次 flow-map 定位（取数面窄化同 probeEnvLost）。
-                // fail-soft：通报面任何故障只 WARN，绝不改变本拍的识别/恢复语义。
-                NodeStuckNotify
-                  .sweep(
-                    resources,
-                    registry,
-                    now,
-                    noProgressThresholdMs = thresholdMs,
-                    waitingThresholdMs = notifyWaitingMs,
-                    sent = notifySent,
-                    nodeProbe = nodeProbe
-                  )
-                  .handleErrorWith(e =>
-                    logger.warn(s"TaskStuckWatcher: node-stuck notify sweep failed: ${e.getMessage}")
-                  ) *>
-                stuck.traverse_ { (rec, assessment) =>
-                  // 判据序（P1）：先分流根因类别，再进恢复链。`inflightFor` 是**只读**在飞
-                  // 计数（设计 §6.1 未证项 6 的补齐）——此前判「本会话是否有在飞 LLM」只能
-                  // 靠破坏性的 cancelInflightFor 反推。stopAttempts 取当轮值（内存态）。
-                  LlmRuntimePort.inflightFor(rec.sessionId).flatMap { inflight =>
-                    recover(
-                      resources,
-                      wsHub,
-                      rec,
-                      assessment,
-                      classify(rec, assessment, now, inflight, cwdAlive = aliveOf(rec)),
-                      stopCounts,
-                      pendingL3,
-                      l3VerifyDelayMs,
-                      ledger,
-                      hardRecovery
-                    )
-                  }
-                } *>
-                // 类③ **快速失败**面：cwd 已失 ∧ 静默满 EnvLostGraceMs ∧ 尚未到判死阈值
-                // （已在 `stuck` 里的由上面的 classify 归为类③，不重复动作）。
-                // 走的仍是 [[recover]]（同一判据序闸门 / 账本 / 留痕），只是判据由本批的
-                // 环境探针给出、且不必等 600s 阈值。
-                silent
-                  .filter(rec => !stuckIds.contains(rec.sessionId) && aliveOf(rec).contains(false))
-                  .traverse_ { rec =>
-                    LlmRuntimePort.inflightFor(rec.sessionId).flatMap { inflight =>
-                      val idleMs = now - rec.lastActivityMs
-                      val toolPhaseMs = if rec.currentToolStartedAt > 0 then now - rec.currentToolStartedAt else 0L
-                      val assessment = StuckAssessment(
-                        secs = idleMs / 1000,
-                        reason = s"runtime cwd gone, session silent for ${idleMs / 1000}s (env-lost probe; class 3)",
-                        branch = BranchEnvLost,
-                        agentIdleMs = idleMs,
-                        toolPhaseMs = toolPhaseMs,
-                        toolName = rec.currentToolName
-                      )
-                      recover(
+                careDeadProcessing(resources, wsHub, registry, stopCounts, now).flatMap { deadSettled =>
+                  val activeStuck = stuck.filterNot((rec, _) => deadSettled.contains(rec.sessionId))
+                  val activeStuckIds = stuckIds -- deadSettled
+                  stopCounts.modify(m => (m.view.filterKeys(activeStuckIds.contains).toMap, ())) *>
+                    // P3（§3.3）：**episode 边界** —— 离开 stuck 候选集的扫描轮复位「本代次恢复
+                    // 预算」（与 stopCounts 同点、同纪律）；全链预算 / 冷却窗 / 互斥点 2 状态
+                    // **保留**（它们的语义是跨代次的）。
+                    ledger.update(m =>
+                      m.view.map { case (k, l) => (k, if activeStuckIds.contains(k) then l else l.copy(genAttempts = 0)) }.toMap
+                    ) *>
+                    // ── node-stuck 通报（node-stuck-notify 批，2026-09-11）──────────────────
+                    // 排在恢复链**之前**：先在**同一拍**里把「这个节点卡了/挂了多久、你有哪些
+                    // 选项」送到 dispatcher（缺席则 root），再走既有 L1→L4 恢复动作。通报本身
+                    // 非破坏、零新判据——判据复用 assessDetailed ∪ 挂等轴，且只对
+                    // **已经命中阈值**的候选做一次 flow-map 定位（取数面窄化同 probeEnvLost）。
+                    // fail-soft：通报面任何故障只 WARN，绝不改变本拍的识别/恢复语义。
+                    NodeStuckNotify
+                      .sweep(
                         resources,
-                        wsHub,
-                        rec,
-                        assessment,
-                        classify(rec, assessment, now, inflight, cwdAlive = Some(false)),
-                        stopCounts,
-                        pendingL3,
-                        l3VerifyDelayMs,
-                        ledger,
-                        hardRecovery
+                        registry,
+                        now,
+                        noProgressThresholdMs = thresholdMs,
+                        waitingThresholdMs = notifyWaitingMs,
+                        sent = notifySent,
+                        nodeProbe = nodeProbe
                       )
-                    }
-                  }
+                      .handleErrorWith(e =>
+                        logger.warn(s"TaskStuckWatcher: node-stuck notify sweep failed: ${e.getMessage}")
+                      ) *>
+                    activeStuck.traverse_ { (rec, assessment) =>
+                      // 判据序（P1）：先分流根因类别，再进恢复链。`inflightFor` 是**只读**在飞
+                      // 计数（设计 §6.1 未证项 6 的补齐）——此前判「本会话是否有在飞 LLM」只能
+                      // 靠破坏性的 cancelInflightFor 反推。stopAttempts 取当轮值（内存态）。
+                      LlmRuntimePort.inflightFor(rec.sessionId).flatMap { inflight =>
+                        recover(
+                          resources,
+                          wsHub,
+                          rec,
+                          assessment,
+                          classify(rec, assessment, now, inflight, cwdAlive = aliveOf(rec)),
+                          stopCounts,
+                          pendingL3,
+                          l3VerifyDelayMs,
+                          ledger,
+                          hardRecovery
+                        )
+                      }
+                    } *>
+                    // 类③ **快速失败**面：cwd 已失 ∧ 静默满 EnvLostGraceMs ∧ 尚未到判死阈值
+                    // （已在 `stuck` 里的由上面的 classify 归为类③，不重复动作）。
+                    // 走的仍是 [[recover]]（同一判据序闸门 / 账本 / 留痕），只是判据由本批的
+                    // 环境探针给出、且不必等 600s 阈值。
+                    silent
+                      .filter(rec =>
+                        !deadSettled.contains(rec.sessionId) && !stuckIds.contains(rec.sessionId) && aliveOf(rec)
+                          .contains(false)
+                      )
+                      .traverse_ { rec =>
+                        LlmRuntimePort.inflightFor(rec.sessionId).flatMap { inflight =>
+                          val idleMs = now - rec.lastActivityMs
+                          val toolPhaseMs = if rec.currentToolStartedAt > 0 then now - rec.currentToolStartedAt else 0L
+                          val assessment = StuckAssessment(
+                            secs = idleMs / 1000,
+                            reason = s"runtime cwd gone, session silent for ${idleMs / 1000}s (env-lost probe; class 3)",
+                            branch = BranchEnvLost,
+                            agentIdleMs = idleMs,
+                            toolPhaseMs = toolPhaseMs,
+                            toolName = rec.currentToolName
+                          )
+                          recover(
+                            resources,
+                            wsHub,
+                            rec,
+                            assessment,
+                            classify(rec, assessment, now, inflight, cwdAlive = Some(false)),
+                            stopCounts,
+                            pendingL3,
+                            l3VerifyDelayMs,
+                            ledger,
+                            hardRecovery
+                          )
+                        }
+                      }
+                }
             } *>
             // ── 台账 #896（交通引导员制 2026-10-26）：合并队列扫描拍驱动面 ────────
             // 持窗尸体判死（turn-granted 属主 actor 已退 ⇒ owner-gone 关账，窗绝不
@@ -916,6 +923,121 @@ object TaskStuckWatcher:
    * 终态）③ taskStuck WS 广播（人可见）④ 事件升级投最终责任方（root 活投 / 持久
    * 收件箱补投——①落点）。活停靠（等提醒/后台任务唤醒）= 合法态零动作。
    */
+  /**
+   * Processing-state liveness care (zero time threshold): if a Processing
+   * registry row has no live actor handle (`!DelegateLiveness.isRefLive`),
+   * Stop/Interrupt/Restart mailbox commands would silently queue into a dead
+   * mailbox. Settle it immediately via live supervisor or direct terminalization.
+   */
+  private def careDeadProcessing(
+    resources: AgentRuntimePort,
+    wsHub: EventSink,
+    registry: Map[String, AgentRecord],
+    stopCounts: cats.effect.Ref[IO, Map[String, Int]],
+    now: Long
+  ): IO[Set[String]] =
+    registry.values.toList
+      .filter(rec => scannedKinds.contains(rec.kind) && rec.status == AgentStatus.Processing)
+      .traverse { rec =>
+        resources.executionProtection(rec.sessionId).flatMap {
+          case nebflow.shared.ExecutionProtection.Unprotected =>
+            nebflow.core.delegate.DelegateLiveness.isRefLive(resources.actorSystem, rec.ref).flatMap {
+              case true => IO.pure(None)
+              case false =>
+                val detail =
+                  s"processing session orphaned: '${rec.sessionId}' is marked Processing but its actor handle is no longer live"
+                logger.warn(s"[dead-processing-care] $detail") *>
+                  forceSettleDeadSession(resources, wsHub, rec, stopCounts, detail, now).as(Some(rec.sessionId))
+            }
+          case _ => IO.pure(None)
+        }
+      }
+      .map(_.flatten.toSet)
+
+  private def forceSettleDeadSession(
+    resources: AgentRuntimePort,
+    wsHub: EventSink,
+    rec: AgentRecord,
+    stopCounts: cats.effect.Ref[IO, Map[String, Int]],
+    detail: String,
+    now: Long
+  ): IO[Unit] =
+    val cancelAskHost =
+      nebflow.core.tools.AskHostLedger.cancelWorker(rec.sessionId, detail).handleErrorWith(_ => IO.unit)
+    val panelDone =
+      if rec.sessionId.startsWith(nebflow.core.project.NodeEngine.SessionPrefix) ||
+        rec.kind == AgentKind.Delegate
+      then
+        nebflow.core.node.NodeRunner
+          .emitSubagentPanelDone(wsHub.broadcast, rec.sessionId, rec.rootSessionId)
+          .handleErrorWith(_ => IO.unit)
+      else IO.unit
+    val checkSupLive: IO[Option[ActorRef[AgentEvent]]] = rec.supervisorRef match
+      case None => IO.pure(None)
+      case Some(sup) =>
+        nebflow.core.delegate.DelegateLiveness
+          .isRefLive(resources.actorSystem, sup)
+          .map(alive => Option.when(alive)(sup))
+    stopCounts.update(_ - rec.sessionId) *> cancelAskHost *> checkSupLive.flatMap {
+      case Some(sup) =>
+        (sup ! AgentEvent.Cancelled(rec.sessionId, detail)).handleErrorWith(e =>
+          logger.warn(s"[dead-processing-care] supervisor Cancelled for ${rec.sessionId} failed: ${e.getMessage}")
+        ) *> panelDone
+      case None =>
+        val clearRegistry = resources.agentRegistry.update(_ - rec.sessionId)
+        val stopIfLive =
+          nebflow.core.delegate.DelegateLiveness.isRefLive(resources.actorSystem, rec.ref).flatMap {
+            case true =>
+              (rec.ref ! AgentCommand.Stop(s"stuck-task-${rec.sessionId}")).handleErrorWith(_ => IO.unit)
+            case false => IO.unit
+          }
+        val settleByKind =
+          if rec.kind == AgentKind.Flow then
+            runtimeOwning(rec.sessionId)
+              .flatMap(_.traverse_(_.engine.failEnvLostNode(rec.sessionId, detail).void))
+              .handleErrorWith(e =>
+                logger.warn(s"[dead-processing-care] flow failEnvLostNode for ${rec.sessionId} failed: ${e.getMessage}")
+              )
+          else
+            val taskFail =
+              if rec.parentSessionId.trim.nonEmpty then
+                resources.subAgentTaskStore
+                  .updateStatus(
+                    rec.parentSessionId,
+                    rec.sessionId,
+                    "failed",
+                    completedAt = Some(now),
+                    lastError = Some(detail)
+                  )
+                  .handleErrorWith(e => logger.warn(s"[dead-processing-care] task store write failed: ${e.getMessage}"))
+              else IO.unit
+            val notifyParent = rec.parentRef match
+              case Some(p) =>
+                nebflow.core.delegate.DelegateLiveness.isRefLive(resources.actorSystem, p).flatMap {
+                  case true =>
+                    val metadata = io.circe.JsonObject(
+                      "failedSessionId" -> rec.sessionId.asJson,
+                      "retryable" -> false.asJson,
+                      "failureType" -> "dead-actor".asJson
+                    )
+                    (p ! AgentCommand.ExternalEvent(
+                      source = "task-stuck-watcher",
+                      eventType = "failed",
+                      payload = s"\"${rec.sessionId}\": $detail",
+                      metadata = metadata,
+                      correlationId = Some(rec.sessionId)
+                    )).handleErrorWith(_ => IO.unit)
+                  case false => escalateDockDeath(resources, rec, detail)
+                }
+              case None =>
+                if rec.parentSessionId.trim.nonEmpty || rec.rootSessionId.trim.nonEmpty then
+                  escalateDockDeath(resources, rec, detail)
+                else IO.unit
+            taskFail *> notifyParent
+        clearRegistry *> stopIfLive *> settleByKind *> panelDone *>
+          broadcastStuck(wsHub, rec, idleSecs = 0L, action = "failed", reason = detail)
+    }
+
   private def careWaitingDock(
     resources: AgentRuntimePort,
     wsHub: EventSink,
@@ -1618,26 +1740,39 @@ object TaskStuckWatcher:
                 // ——维持现状（Stop 循环），不发兜底。
                 val giveUp =
                   if attempts >= StopAttempts + 2 then
+                    val detail =
+                      s"stuck for ${idleSecs}s with Stop and hard-cancel both ineffective — " +
+                        "released by TaskStuckWatcher; consider re-delegating this task"
                     rec.supervisorRef match
                       case Some(sup) =>
-                        logger.warn(
-                          s"TaskStuckWatcher: ${rec.sessionId} still stuck after hard-cancel (attempt $attempts) — " +
-                            "releasing parent barrier via supervisor Cancelled (Stop and hard-cancel both ineffective)"
-                        ) *>
-                          (sup ! AgentEvent.Cancelled(
-                            rec.sessionId,
-                            s"stuck for ${idleSecs}s with Stop and hard-cancel both ineffective — " +
-                              "released by TaskStuckWatcher; consider re-delegating this task"
-                          )).handleErrorWith(e =>
+                        nebflow.core.delegate.DelegateLiveness.isRefLive(resources.actorSystem, sup).flatMap {
+                          case true =>
                             logger.warn(
-                              s"TaskStuckWatcher: supervisor Cancelled for ${rec.sessionId} failed: ${e.getMessage}"
-                            )
-                          ) *>
-                          // 清掉本 session 的 Stop 计数：supervisor 自停后 registry 记录
-                          // 被移除、下轮 scan 不再命中，此处手动清是双保险（避免同
-                          // sessionId 未来回合继承旧计数提前触发 giveUp）。
-                          stopCounts.update(_ - rec.sessionId)
-                      case None => IO.unit
+                              s"TaskStuckWatcher: ${rec.sessionId} still stuck after hard-cancel (attempt $attempts) — " +
+                                "releasing parent barrier via supervisor Cancelled (Stop and hard-cancel both ineffective)"
+                            ) *>
+                              (sup ! AgentEvent.Cancelled(rec.sessionId, detail)).handleErrorWith(e =>
+                                logger.warn(
+                                  s"TaskStuckWatcher: supervisor Cancelled for ${rec.sessionId} failed: ${e.getMessage}"
+                                )
+                              ) *>
+                              // 清掉本 session 的 Stop 计数：supervisor 自停后 registry 记录
+                              // 被移除、下轮 scan 不再命中，此处手动清是双保险（避免同
+                              // sessionId 未来回合继承旧计数提前触发 giveUp）。
+                              stopCounts.update(_ - rec.sessionId)
+                          case false =>
+                            logger.warn(
+                              s"TaskStuckWatcher: ${rec.sessionId} still stuck (attempt $attempts) and supervisor is dead — " +
+                                "forcing terminal settlement directly"
+                            ) *>
+                              forceSettleDeadSession(resources, wsHub, rec, stopCounts, detail, System.currentTimeMillis())
+                        }
+                      case None =>
+                        logger.warn(
+                          s"TaskStuckWatcher: ${rec.sessionId} still stuck (attempt $attempts) with no supervisor — " +
+                            "forcing terminal settlement directly"
+                        ) *>
+                          forceSettleDeadSession(resources, wsHub, rec, stopCounts, detail, System.currentTimeMillis())
                   else IO.unit
                 classifyNote *>
                   recordFire("stop", attempts) *>

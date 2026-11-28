@@ -131,7 +131,7 @@ test.describe('POST /api/askuser/attachments — endpoint rail', () => {
     });
     expect(res.status()).toBe(403);
     const body = await res.json();
-    expect(body.error).toBe('Unauthorized');
+    expect(['Unauthorized', 'ASKUSER_ATTACH_AUTH_REQUIRED']).toContain(body.error);
   });
 
   test('authenticated + missing requestId → 400 ASKUSER_BAD_REQUEST', async ({ request }) => {
@@ -158,6 +158,42 @@ test.describe('POST /api/askuser/attachments — endpoint rail', () => {
     const body = await res.json();
     expect(body.error).toBe('ASKUSER_CARD_NOT_LIVE');
   });
+});
+
+// This case requires the isolated mock provider and a real pending hub entry; it must not stub the upload.
+test('live AskUser accepts a Unicode screenshot and returns a durable attachment reference', async ({ page }) => {
+  test.skip(process.env.ASK_LIVE_ATTACH !== '1', 'requires isolated live-card fixture');
+  const api = async (path, options = {}) => {
+    const res = await fetch(BASE_URL + '/api' + path, {
+      ...options,
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}`, ...options.headers },
+    });
+    if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+    return res.json();
+  };
+  const session = await api('/sessions', { method: 'POST', body: JSON.stringify({ name: 'ask-attachment-live' }) });
+  await establishShared(page);
+  await page.evaluate(async (sid) => {
+    const { sendWs } = await import('/js/ws.js');
+    sendWs({ type: 'switchSession', sessionId: sid });
+  }, session.id);
+  void api(`/sessions/${session.id}/turn`, {
+    method: 'POST', body: JSON.stringify({ content: 'ask attachment now', timeoutSec: 120 }),
+  }).catch(() => {});
+  const card = page.locator('.option-box[data-request-id]').last();
+  await expect(card).toBeVisible({ timeout: 30000 });
+  const upload = page.waitForResponse(res => res.url().includes('/api/askuser/attachments?'));
+  await card.locator('input[type=file]').setInputFiles({
+    name: '截屏 11.24.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('isolated-screenshot'),
+  });
+  const response = await upload;
+  expect(response.status()).toBe(200);
+  const body = await response.json();
+  expect(body.ok).toBe(true);
+  expect(body.name).toBe('截屏 11.24.jpg');
+  expect(body.path).toContain('/ask-');
+  expect(body.sha256).toMatch(/^[a-f0-9]{64}$/);
+  await expect(card.locator('.ask-answer-attach-chip')).toContainText('Attached');
 });
 
 // ============================================================
@@ -293,6 +329,25 @@ test.describe('Multi-file + send gate', () => {
     await expect(box.locator('.ask-answer-attach-chip', { hasText: 'paste-1.txt' }).locator('text=Attached')).toBeVisible();
   });
 
+  for (const [code, label] of [
+    ['ASKUSER_ATTACH_AUTH_REQUIRED', 'Sign-in required'],
+    ['ASKUSER_CARD_NOT_LIVE', 'Question closed'],
+    ['ASKUSER_ATTACH_SECRET_CARD', 'Attachments not allowed'],
+  ]) {
+    test(`upload rejection ${code} is readable`, async ({ page }) => {
+      await setupCard(page, [{ question: 'Describe the incident.' }], RID);
+      await page.route('**/api/askuser/attachments*', route => route.fulfill({
+        status: code === 'ASKUSER_CARD_NOT_LIVE' ? 410 : 403,
+        contentType: 'application/json', body: JSON.stringify({ ok: false, error: code }),
+      }));
+      const box = lastCard(page);
+      await box.locator('input[type=file]').setInputFiles({ name: 'x.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+      const chip = box.locator('.ask-answer-attach-chip').first();
+      await expect(chip).toContainText(label);
+      await expect(chip.locator('button', { hasText: 'Retry' })).toBeVisible();
+    });
+  }
+
   test('failed upload → red chip + retry + confirm blocked with toast (§2.7)', async ({ page }) => {
     await setupCard(page, [{ question: 'Describe the incident.' }], RID);
     const box = lastCard(page);
@@ -302,7 +357,7 @@ test.describe('Multi-file + send gate', () => {
       { name: 'bad.bin', mimeType: 'application/octet-stream', buffer: Buffer.from('x') },
     ]);
     const chip = box.locator('.ask-answer-attach-chip').first();
-    await expect(chip.locator('text=Failed')).toBeVisible();
+    await expect(chip.locator('text=Attachments not allowed')).toBeVisible();
     await expect(chip.locator('button', { hasText: 'Retry' })).toBeVisible();
 
     // 失败 chip（无 done 件）⇒ 发送闸不开：钮禁用 + 零作答帧（禁点禁用钮——

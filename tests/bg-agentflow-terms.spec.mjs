@@ -193,13 +193,15 @@ function trackErrors(page) {
 }
 
 /** 标准夹具：一个整体行（delegate live 组头，mode=dispatcher）+ 五类成员行 + 一条
- *  store 成员行（source=subagent）。 */
+ *  store 成员行（source=subagent）。
+ *  行级生命周期批（作者令 2026-11-26 17:09）：store 成员行取**异常终态**（failed）——
+ *  完成档现在会直接消失（本批要测的是成员行的 kind 词，不是完成后的留存）。 */
 async function seedOrchestration(page) {
   await setFixture(page, {
     rows: [mirrorRow()],
     children: {
       [DELEGATE_SID]: [{
-        taskId: 'subagent-store-7f8e9d0c', source: 'subagent', status: 'completed',
+        taskId: 'subagent-store-7f8e9d0c', source: 'subagent', status: 'failed',
         agentName: 'stand', description: '只读普查：野节点清单',
       }],
     },
@@ -498,10 +500,12 @@ test('H8 行类型 → 徽标对照表：只有 dispatcher 派生的整体行带
       mirrorRow({ taskNo: '97', delegateId: D0, title: '分发器空转批次', mode: 'dispatcher', orchestrationMode: 'single' }),
     ],
     children: {
+      // 行级生命周期批（2026-11-26）：成员行取异常终态（failed）——完成档会直接消失，
+      // 本表要断言的是「成员行 kind 词」，不是完成后的留存。
       [D]: [
-        { taskId: 'store-subagent-h8', source: 'subagent', status: 'completed', agentName: 'stand', description: '侦察' },
-        { taskId: 'store-subtask-h8', source: 'subtask', status: 'completed', agentName: 'stand', description: '收编' },
-        { taskId: 'store-delegate-h8', source: 'delegate', status: 'completed', agentName: 'stand', description: '委托' },
+        { taskId: 'store-subagent-h8', source: 'subagent', status: 'failed', agentName: 'stand', description: '侦察' },
+        { taskId: 'store-subtask-h8', source: 'subtask', status: 'failed', agentName: 'stand', description: '收编' },
+        { taskId: 'store-delegate-h8', source: 'delegate', status: 'failed', agentName: 'stand', description: '委托' },
       ],
     },
   });

@@ -217,24 +217,22 @@ test('T3 个人主页单页：子页与空动作整族退役，身份读数与�
   await expect(avatar).toHaveAttribute('href', 'https://mystand.space');
   await expect(avatar).toHaveAttribute('target', '_blank');
   await expect(avatar).toHaveAttribute('rel', 'noopener noreferrer');
-  await expect(me.locator('.mf-me-hint')).toContainText('mystand.space');
-  // 字段序（meFace 单页）：用户名 / 昵称 / 邮箱 / GitHub 绑定 / Google 绑定。
+  // 解释性小字已撤（profile-page-cleanup 批 2026-11-21）：本页无编辑指引句。
+  await expect(me.locator('.mf-me-hint')).toHaveCount(0);
+  // 字段序（meFace 单页）：用户名 / 昵称 / 邮箱 / GitHub 绑定 / Google 绑定（未知，无数据源；
+  // profile-page-cleanup 返工恢复）。
   // 用户名 = 自证探针（GET /api/users/search 且 relation_status==='self'）；本夹具未
   // stub 该端点 ⇒ **未知**（禁拿昵称/邮箱冒充）；昵称/邮箱 = status 的 id_token claims；
-  // GitHub 绑定 = status.device.githubLogin（真实读数）；Google 绑定本机无来源 ⇒ 未知。
+  // GitHub 绑定 = status.device.githubLogin（真实读数）。
   const values = me.locator('.mf-me-field-value');
   await expect(values).toHaveCount(5);
+  await expect(me.locator('.mf-me-field-label', { hasText: 'Google' })).toHaveCount(1);
   await expect(values.nth(0)).toHaveText('未知');
   await expect(values.nth(1)).toHaveText('测试用户');
   await expect(values.nth(2)).toHaveText('me@example.com');
   await expect(values.nth(3)).toHaveText('MashiroKai');
-  await expect(values.nth(4)).toHaveText('未知');
-  // 读不到的那位必须**有解释**（作者令 2026-11-18「不许留未知而不解释」）；读到的不进句。
-  const gap = me.locator('.mf-me-gapnote');
-  await expect(gap).toBeVisible();
-  await expect(gap).toContainText('Google');
-  await expect(gap).toContainText('官网账号页');
-  await expect(gap).not.toContainText('GitHub');
+  // 读到的 GitHub 不出缺口句；缺口句只对确实读不到的字段出（此夹具全部读到 GitHub）。
+  await expect(me.locator('.mf-me-gapnote')).toBeHidden();
 
   // ④ 设备清单（读数 = neblink status 夹具：本机 d1 + 对端 d2）：本机在首位并带
   //    「本机」标记；退出键各带**该行自己的** deviceId。

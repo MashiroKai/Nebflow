@@ -285,12 +285,15 @@ private[gateway] object WsFileOpsHandlers:
   private def handleReadFile(
     ctx: WsDispatchCtx,
     text: String,
-    wsSend: io.circe.Json => IO[Unit],
+    send: io.circe.Json => IO[Unit],
     watchSession: ExplorerWatchSession
   ): IO[Unit] =
     import ctx.*
     val json = parsedJson(text)
     val hc = json.hcursor
+    val requestId = hc.downField("requestId").as[String].toOption
+    def wsSend(frame: io.circe.Json): IO[Unit] =
+      send(requestId.fold(frame)(id => frame.mapObject(_.add("requestId", id.asJson))))
     val rdSessionId = hc.downField("sessionId").as[String].getOrElse("")
     val filePath = hc.downField("path").as[String].getOrElse("")
     // v2.1 阶段 1 §C.2（2026-10-09 实施批）：可选 `device` 键——对端单件取件
@@ -658,7 +661,7 @@ private[gateway] object WsFileOpsHandlers:
   private def handlePopReadFile(
     ctx: WsDispatchCtx,
     text: String,
-    wsSend: io.circe.Json => IO[Unit],
+    send: io.circe.Json => IO[Unit],
     watchSession: ExplorerWatchSession
   ): IO[Unit] =
     import ctx.*
@@ -666,6 +669,9 @@ private[gateway] object WsFileOpsHandlers:
     // Agent-created files (e.g. /tmp/output.svg) should always be readable.
     val json = parsedJson(text)
     val hc = json.hcursor
+    val requestId = hc.downField("requestId").as[String].toOption
+    def wsSend(frame: io.circe.Json): IO[Unit] =
+      send(requestId.fold(frame)(id => frame.mapObject(_.add("requestId", id.asJson))))
     val popFilePathRaw = hc.downField("path").as[String].getOrElse("")
     // Expand a leading `~` (home shorthand: `~`, `~/`, `~\`) to the
     // absolute home dir — historical Pop records may store `~/...`;

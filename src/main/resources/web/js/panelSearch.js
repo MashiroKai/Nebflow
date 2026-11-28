@@ -25,6 +25,7 @@ import { t } from './i18n.js';
 import { createIconsIn } from './utils.js';
 import { registerShortcut } from './keymap.js';
 import { createSocialMessageSearch, buildFieldShell } from './socialSearchCore.js';
+import { isImeComposing } from './imeGuard.js';
 
 /** @type {ReturnType<typeof createSocialMessageSearch>|null} */
 let engine = null;
@@ -74,6 +75,10 @@ function buildMsgSearch() {
 
   input.addEventListener('input', () => engine?.onValueInput());
   input.addEventListener('keydown', (e) => {
+    // 🔴 IME 判定批（2026-11-26 22:0x，作者令「裸 Enter 没有 IME 判定——中文输入法
+    // 回车会误触发」）：组字期的一切按键归输入法（isImeComposing 单点，
+    // js/imeGuard.js:86-89；绝不读原始标志、不另写判定）。
+    if (isImeComposing(e, input)) return;
     if (e.key === 'Escape') {
       // Esc = 清空回列表（与手机条同语义）。
       e.preventDefault();

@@ -87,6 +87,29 @@ class PendingDbWiringSpec extends CatsEffectSuite:
       end for
     }
 
+  test("boot recovery never delivers a mount as an ordinary permission card"):
+    openDbAt().flatMap { case (_, db) =>
+      val ledger = new PendingAskLedger(os.temp.dir() / "pending-asks.json", db = Some(db))
+      for
+        seen <- Ref.of[IO, Vector[InteractionHubCommand]](Vector.empty)
+        sink = new nebflow.actor.ActorRef[InteractionHubCommand]:
+          def path = nebflow.actor.ActorPath("test", "sink")
+          def !(msg: InteractionHubCommand): IO[Unit] = seen.update(_ :+ msg)
+          def ?[R](makeMsg: nebflow.actor.ActorRef[R] => InteractionHubCommand, timeout: Option[FiniteDuration]): IO[R] =
+            IO.raiseError(new UnsupportedOperationException("not used"))
+        _ = ledger.attachReinstallSink(sink)
+        _ <- db.openPending(PendingRecord.PendingCard("mount-r", PendingRecord.KindPluginMount, "root", "source", "agent", "mount", Json.obj()))
+        _ <- ledger.bootReconcile(_ => IO.unit, (_, _) => IO.unit, _ => IO.unit)
+        messages <- seen.get
+        _ = assert(!messages.exists {
+          case InteractionHubCommand.Request(req) => req.requestId == "mount-r"
+          case _ => false
+        })
+        row <- db.foldState(PendingStream.Permission, "mount-r")
+        _ = assertEquals(row.map(_.state), Some(PendingRecord.StateOpen))
+      yield ()
+    }
+
   // Pending contract: restart permission orphan handling A/B awaits ruling; preserve assertions.
   test(
     "C3: restart keeps permission ticket reinstallable-and-answerable; ask expired-closed"

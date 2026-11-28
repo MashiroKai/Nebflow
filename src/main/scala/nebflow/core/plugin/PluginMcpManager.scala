@@ -51,7 +51,8 @@ class PluginMcpManager private (
         )
         .toMap
     // browser-verbs-p0 插件分发：声明了引擎工具的插件 ⇒ 前缀来源 `plugin_<p>_engine`
-    // （无子进程、不进 serverRefs 引用计数——工具实现在引擎内，挂载即授权）。
+    // （无子进程、不进 serverRefs/sessionRefs——工具实现在引擎内，挂载即授权）。
+    // release 对 engine-only 是安全 no-op；权限随持有 ID 的会话定义消亡，旧 ID 本身不被撤销。
     val engineIds: List[String] =
       plugins.filter(_.engineTools.nonEmpty).map(p => PluginMcpManager.serverIdFor(p.name, PluginRegistry.EngineServerName)).distinct
     if wanted.isEmpty then IO.pure(Right(PluginMcpManager.Grant(engineIds)))

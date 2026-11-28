@@ -182,16 +182,30 @@ test.describe('B16 — 选区面收敛（只留 Ask）', () => {
       else expect(bubbleMid, `${role}：气泡中点与会话列中点同侧（左）`).toBeLessThan(chatMid);
       sides.push({ role, ...p });
 
-      // ④ 点击 ⇒ 共用件对话框 + 选区正文进提问 + 帧回包落地
+      // ④ 点击 ⇒ 共用件对话框 + **可输入的同一条输入行**；问句由用户键入后经同一
+      //    /ask 腿发出（ask-entry-unify 2026-11-26 作者令：「点击之后，出现一样的
+      //    输入框，让我可以问问题」—— 旧断言「点开即自动发帧」是被本批合法推翻的
+      //    形态：点开只开窗与解释首答，不替用户发问）。
       const opened = await page.evaluate(() => window.__selAskClick());
       expect(opened.ok, `${role}：对话框打开`).toBe(true);
       expect(opened.className, `${role}：面板 = 共用件 .ask-dock 的第二份实例`).toContain('ask-dock');
       expect(opened.className).toContain('selection-dock');
       expect(opened.open, `${role}：对话框处于打开态`).toBe(true);
-      expect(opened.frame, `${role}：真心跳帧（主会话 /ask 腿）`).toBeTruthy();
-      expect(opened.frame.type).toBe('ask');
-      expect(opened.frame.question, `${role}：选区正文带进提问`).toContain('<selection>\nbefore\n</selection>');
-      expect(opened.frame.question).toContain('<before>\n');
+      expect(await page.evaluate(() => {
+        const t = document.querySelector('.ask-dock.selection-dock textarea');
+        return !!t && t.getBoundingClientRect().height > 0;
+      }), `${role}：输入行可见可输入（改前 display:none）`).toBe(true);
+      await page.fill('.ask-dock.selection-dock textarea', '这段什么意思？');
+      await page.press('.ask-dock.selection-dock textarea', 'Enter');
+      await page.waitForFunction(() => !!window.__lastFrameOfType('ask'), null, { timeout: 5000 });
+      const askFrame = await page.evaluate(() => window.__lastFrameOfType('ask'));
+      expect(askFrame.type, `${role}：真心跳帧（主会话 /ask 腿）`).toBe('ask');
+      expect(askFrame.question, `${role}：用户问句原样进帧`).toContain('这段什么意思？');
+      // 围栏格式：单条选区 = `<selection>`（无 count；逐条形态才带 count/quote），
+      // 见 js/selectionAsk.js buildSelectionContext —— 此处按真实形态断言，不写死多选格式。
+      expect(askFrame.question, `${role}：选区正文带进提问`).toMatch(/<selection( count="\d+")?>\n/);
+      expect(askFrame.question, `${role}：上下文窗口同帧`).toContain('<before>\n');
+      expect(askFrame.question, `${role}：选中原文进围栏`).toContain('before');
       await page.evaluate(() => {
         window.__selAskFrame('askTextDelta', { sessionId: 'quote-harness', delta: '合成解释文本' });
         window.__selAskFrame('askDone', { sessionId: 'quote-harness' });
@@ -243,11 +257,18 @@ test.describe('B16 — 选区面收敛（只留 Ask）', () => {
     expect(p.menuLabels, '复制/引用不在选区面').toEqual([]);
     expect(p.btnSide, '移动端按钮侧别 = 气泡侧别（本方气泡 ⇒ 右）').toBe('right');
     expect(p.gapRight, '移动端按钮在气泡右侧外面').toBeGreaterThanOrEqual(0);
-    // C. 触屏点按 ⇒ 同一个共用件对话框
+    // C. 触屏点按 ⇒ 同一个共用件对话框 + 可输入的同一条输入行 ⇒ 键入后同一 /ask 腿
     const opened = await page.evaluate(() => window.__selAskClick());
     expect(opened.ok, '移动端点击也开共用件对话框').toBe(true);
     expect(opened.className).toContain('selection-dock');
-    expect(opened.frame?.type, '移动端同一条 /ask 腿').toBe('ask');
+    expect(await page.evaluate(() => {
+      const t = document.querySelector('.ask-dock.selection-dock textarea');
+      return !!t && t.getBoundingClientRect().height > 0;
+    }), '移动端输入行可见可输入').toBe(true);
+    await page.fill('.ask-dock.selection-dock textarea', '这段什么意思？');
+    await page.press('.ask-dock.selection-dock textarea', 'Enter');
+    await page.waitForFunction(() => !!window.__lastFrameOfType('ask'), null, { timeout: 5000 });
+    expect(await page.evaluate(() => window.__lastFrameOfType('ask').type), '移动端同一条 /ask 腿').toBe('ask');
     await page.evaluate(() => window.__selectionAskClose());
     await context.close();
   });

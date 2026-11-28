@@ -31,7 +31,8 @@
 import { h } from './dom.js';
 import { startWorklineDots, thinkingWorklineItem, startWorklineItem, worklineToolDetail, doneWorklineItem, failWorklineItem, removeWorkline } from './workline.js';
 import { askBubbleClass, chatComposerClass } from './chatUi.js';
-import { renderMarkdownWithMath, createIconsIn } from './utils.js';
+import { createIconsIn } from './utils.js';
+import './mdRender.js';
 // 图片附件（ask 附图批）：压缩管线 = 主会话同款（input/attachments.js 单点导出），
 // 上行帧形状 = 主会话 userMessage.attachments 同形（name/mimeType/data/size）。
 import { imageAttachmentPayload } from './input/attachments.js';
@@ -101,8 +102,8 @@ export function svgNode(tag, attrs, children) {
  */
 function setMarkdownHtml(node, text, streaming) {
   const html = streaming
-    ? renderMarkdownWithMath(text, true, { cache: false })
-    : renderMarkdownWithMath(text);
+    ? window.renderMarkdown(text, { cache: false })
+    : window.renderMarkdown(text);
   const parsed = new DOMParser().parseFromString(String(html || ''), 'text/html');
   // 落 DOM 前先摘「会被页面相对解析」的 img src（ask-image-ticket 批）：importNode
   // /replaceChildren 一步就会让浏览器对相对路径发一轮注定 404 的请求（WebKit
@@ -148,6 +149,8 @@ function setMarkdownHtml(node, text, streaming) {
  * @property {(s: AskSession, text: string, attachments: Array<{name: string, mimeType: string, data: string, size: number}>) => any} send 发送腿（返回值原样经 onQueued 回传）
  * @property {(msg: any) => ('state'|'delta'|'done'|'interrupted'|'error'|'user'|null)} frameKind 帧名→动作
  * @property {(s: AskSession) => void} [onUnread] 未读点等消费者副作用
+ * @property {() => string} [draftReferences] 提供有效引用的发送文本（不改变正文）
+ * @property {() => void} [clearDraftReferences] 发送后清理引用
  * @property {(s: AskSession) => void} [onPersist] 落盘
  * @property {(msg: any, s: AskSession) => void} [onStateExtra] askState 的消费者附加腿
  * @property {() => void} [onInput] 草稿变化（input 事件）的消费者腿（状态可见性批）
@@ -287,6 +290,13 @@ function cardKey(text) {
   return s.length + ':' + hash.toString(36) + ':' + s.slice(0, 24);
 }
 
+/** Build the shared dialog shell from independently owned children. */
+export function buildAskDialogShell(panelClass, handle, col, strip, inputRow) {
+  const colwrap = h('div', { class: 'ask-colwrap' }, [col]);
+  const panel = h('div', { class: (panelClass || 'ask-dock') + ' closed' }, [handle, colwrap, strip, inputRow]);
+  return { panel, colwrap };
+}
+
 /**
  * 造一份 Ask 对话框实例（DOM 只建一次；wire() 只绑一次）。
  * @param {AskDialogCfg} cfg
@@ -327,13 +337,7 @@ export function createAskDialog(cfg) {
   inputRow.insertBefore(media.attachBtn, send);
   inputRow.appendChild(media.fileInput);
   const col = h('div', { class: 'ask-col' });
-  const colwrap = h('div', { class: 'ask-colwrap' }, [col]);
-  const panel = h('div', { class: (cfg.panelClass || 'ask-dock') + ' closed' }, [
-    handle,
-    colwrap,
-    media.strip,
-    inputRow,
-  ]);
+  const { panel, colwrap } = buildAskDialogShell(cfg.panelClass, handle, col, media.strip, inputRow);
 
   let wired = false;
   let turnToggle = /** @type {any} */ (null);
@@ -558,7 +562,12 @@ export function createAskDialog(cfg) {
           // （`m.role` 是转录行原文：check-chat-ui / check-glass-unify 两处静态
           //  守卫锚定这条唯一落点，故行对象按原名 `m` 传下来。）
           const m = d.msg;
-          const b = h('div', { class: askBubbleClass(m.role) });
+          // 行级身份尾缀（ask-entry-unify 批 2026-11-26）：转录行可带 `cls` 给气泡
+          // 补一枚消费者词汇（选区档 = `.selection-explain-quote` / `-answer`），
+          // 主类仍由 askBubbleClass 单点产出——消费者不自己拼气泡类，内核不认它的词。
+          // 落法 = 主类照旧 `askBubbleClass(m.role)` 单参调用（两处静态守卫的字面锚，
+          // 见上注），身份尾缀在产区外侧追加，不改工厂签名。
+          const b = h('div', { class: askBubbleClass(m.role) + (m.cls ? ' ' + m.cls : '') });
           if (m.role === 'user') {
             // 附图行（ask 附图批）：图在正文之上；有图不算空正文——图+无文字的行照常成泡。
             const srcs = (m.images || []).map(imageSrcOf).filter(Boolean);
@@ -745,10 +754,13 @@ export function createAskDialog(cfg) {
       if (!s0 || !cfg.canSubmit(s0)) return;
       const s = await cfg.ensureSession();
       if (!s) return;
-      const v = input.value.trim();
+      const body = input.value.trim();
+      const references = cfg.draftReferences?.() || '';
+      const v = [body, references].filter(Boolean).join('\n\n');
       // 附图批：图片是输入的一部分——「有图无字」也是一条可发的提问（有图不算空）。
       const picked = await media.take();
       if (!v && !picked.length) return;
+      cfg.clearDraftReferences?.();
       input.value = '';
       input.style.height = 'auto';
       // ④ 双泡修复批 2026-10-31：发问时**不再预压空 ai 泡**——等待期只有 typing。
@@ -837,7 +849,7 @@ export function createAskDialog(cfg) {
               .filter((m) => m && typeof m.text === 'string')
               .map((m) => {
                 const row = {
-                  role: m.role === 'user' ? 'user' : m.role === 'sys' ? 'sys' : 'ai',
+                  role: m.role === 'user' ? 'user' : m.role === 'sys' ? 'sys' : m.role === 'card' ? 'card' : 'ai',
                   text: m.text,
                 };
                 // 时间戳（canvas ask 时间分隔线批）：服务端下发的 timestamp/ts 原样带入；缺席不落键。

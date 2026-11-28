@@ -58,6 +58,8 @@
 #chat {
   flex: 1;
   overflow-y: auto;
+  /* Contain accidental outer overflow; wide code and tables retain their own scrollports. */
+  overflow-x: hidden;
   /* margin-top = 2px breathing below the in-flow #top-overlays band (band
      bottom + 2 = chat top). margin-bottom is 0 — chat fills to #main bottom;
      spacing below the last message is controlled by JS (padding-bottom =
@@ -1032,6 +1034,121 @@
 }
 .bg-task-wake:hover { background: rgb(var(--accent-agent-light) / 0.22); }
 .bg-task-wake:disabled { opacity: 0.5; cursor: default; }
+/* ── 行右槽：逐行删除／恢复圆钮（作者令 2026-11-26 17:09「在各条目右边用圆形按钮来
+   删除或者恢复」＋同日 17:09「这做的太丑了」）───────────────────────────────
+   形态契约（本块 = 唯一发点，构造器只给类名与 data-*）：
+     · 圆钮、**零文字**（图标 + aria-label + title 在 bgRowActionsHtml 一处发射）；
+     · 尺寸/间距/颜色全部走既有点令牌：24px（≤560px 视口 28px 触控档）、
+       --ds-text-muted → hover --ds-text、hover 底 --ds-control-bg-hover；删除族
+       hover 走 --ds-danger-icon、恢复族走 --accent-agent-light（与既有 wake 同族）；
+     · 右槽 = 行 flex 的末位固定件（flex:0 0 auto + align-self:center）：行内唯一
+       收缩池仍是主名（.bg-task-row-line1 > .bg-task-name），窄视口只截断名字，
+       不折行、不横向溢出（390 实证见本批截图与 scrollWidth 断言）；
+     · 焦点环与行/全站同口径（--nf-focus-ring 内缩环），不做第二套。 */
+.bg-row-actions {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: var(--ds-space-1);
+  margin-left: var(--ds-space-2);
+  flex: 0 0 auto;
+}
+/* ═══ 统一图标钮族（.nf-ic-btn / .nf-ic-labeled）· 全站单一发点 ═══════════════
+   作者令（2026-11-26 18:40，网页控制台，逐字）：「为什么重置按钮有些不统一」。
+   判据不是「再改功能」，是**同一语义的按钮在全产品长一样**。本块是该令的 CSS 半边：
+     语义→图标 = js/iconButtons.js 的 NF_ICON（唯一张表、唯一发点）；
+     语义→墨色 = 本块的 `[data-nf-ic]` 钩子（唯一处给族上语义色）；
+     态（hover/active/focus-visible/disabled）= 本块（唯一处给族上态）。
+   口径单源：.stand/tmp/button-unify-20261126/DESIGN.md；机器判据：
+   scripts/check-icon-button-family.mjs（I1 单一映射 / I2 零字面量 / I3 登记面）。
+
+   为什么是「一族两档」而不是「一个尺寸打天下」：本族横跨两个已验收的密度上下文
+   —— 面板行右槽（S 档，24/28px 圆钮，行高由三行结构决定，几何见上方
+   .bg-row-actions 注释）与设置页/弹窗动作行（M 档，`.cfg-btn .set-btn` 的
+   --set-btn-h 44×44 命中盒）。几何各归既有档（本批**不改**任何数值），
+   本族只统一「同语义同图形 + 同墨色 + 同态」——这正是作者看到的不统一。
+
+   零新字面量纪律：本族不出现 #hex / rgb() 裸值 / 新字号 / 新圆角；恢复/重置/重试
+   三族的语义墨沿用既有 accent/sapphire 令牌，删除/停止族走 --ds-danger-icon
+   （= --status-error-icon，亮暗双档由 sapphire.css 供给）。 */
+.nf-ic-btn,
+.bg-row-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0;
+  /* 占位描边（同上 .icon-btn 口径）：hover 上描边不位移，也保证「有描边」的
+     视觉重量在深浅两套主题下一致。 */
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ds-text-muted);
+  cursor: pointer;
+  line-height: 0;
+  transition: background var(--ds-dur-hover) var(--ds-ease-std),
+              color var(--ds-dur-hover) var(--ds-ease-std),
+              border-color var(--ds-dur-hover) var(--ds-ease-std);
+}
+@media (hover: hover) {
+  .nf-ic-btn:hover,
+  .bg-row-btn:hover {
+    background: var(--ds-control-bg-hover);
+    color: var(--ds-text);
+  }
+  /* 语义墨只改 hover 墨（静止态一律中性——一行里同时出现恢复与删除时，
+     静止态的两种颜色会让「哪个是危险键」变成要记住的事）。 */
+  .nf-ic-btn[data-nf-ic="delete"]:hover,
+  .nf-ic-btn[data-nf-ic="stop"]:hover,
+  .bg-row-btn[data-nf-ic="delete"]:hover,
+  .bg-row-btn[data-nf-ic="stop"]:hover { color: var(--ds-danger-icon); }
+}
+/* 恢复/重置族的静止墨 = 既有 agent 强调色（与 .bg-task-wake 同族，不再另开色）。 */
+.nf-ic-btn[data-nf-ic="restore"],
+.bg-row-btn[data-nf-ic="restore"],
+.nf-ic-labeled[data-nf-ic="restore"],
+.nf-ic-labeled[data-nf-ic="reset"],
+.nf-ic-btn[data-nf-ic="reset"] { color: rgb(var(--accent-agent-light)); }
+/* 重试/刷新族 = 既有 sapphire 强调（managePanel 的恢复/重试腿既有取色即此）。 */
+.nf-ic-btn[data-nf-ic="retry"],
+.nf-ic-btn[data-nf-ic="refresh"],
+.nf-ic-labeled[data-nf-ic="retry"],
+.nf-ic-labeled[data-nf-ic="refresh"] { color: rgb(var(--sapphire)); }
+/* 扁平按压（与 .set-btn 族同口径）：只换底色，不做缩放——缩放是输入面族
+   （.icon-btn / .ds-turn-btn）的表达，不搬到动作族来。 */
+.nf-ic-btn:active,
+.bg-row-btn:active { background: var(--color-frame-active); }
+.nf-ic-btn:disabled,
+.bg-row-btn:disabled { opacity: 0.5; cursor: default; background: transparent; }
+.nf-ic-btn:focus-visible,
+.bg-row-btn:focus-visible,
+.nf-ic-labeled:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+/* 图标本体：像素由 js/iconButtons.js 的 nfIconHtml(size) 给（单一发点），
+   本块只保证「块级 + 不收缩」，不写第二套尺寸。 */
+.nf-ic-glyph,
+.bg-row-btn-ic { display: block; flex-shrink: 0; }
+
+/* 标注变体（图标 + 词）：几何归宿主既有档（设置页 `.set-btn` / 面板 chip），
+   本块只给「图标与词的行内排布 + 图标不收缩」——同语义的圆钮与标注变体因此
+   共用同一套图形与墨色，差别只在有没有词（SEMANTIC.md §1/§5）。 */
+.nf-ic-labeled {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  /* 标注变体的形状与圆钮同族：pill 圆角（令牌，零字面量）。宿主若另有更具体的
+     几何规则（.set-btn 的 pill 就是同一档）保持同值，不产生第二套形状。 */
+  border-radius: var(--ds-radius-pill);
+}
+@media (max-width: 560px) {
+  /* 手机触控档：28px 圆钮（行高仍由既有三行结构决定，行不因按钮增高而换行）。 */
+  .nf-ic-btn,
+  .bg-row-btn { width: 28px; height: 28px; min-width: 28px; }
+}
 /* Mail 续传地址 chip（AgentControl name/address 批 2026-11-05 · 作者令「工具返回
    name 与地址，方便投递」的面板面）：chip 族同一形态（值全走 --ds-* 槽，与
    .bg-task-kind 族同源，不做第二套材质）；差异只在两处真实需要：
@@ -1304,7 +1421,8 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
   padding: var(--ds-space-block-y) 0;
   font-size: var(--ds-fs-hint);
   color: #999;
-  min-height: 36px;
+  height: 36px;
+  box-sizing: border-box;
 }
 .history-loader .history-spinner {
   width: 14px; height: 14px;
@@ -1467,6 +1585,14 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 /* Injected bubble（工具/Delegate/节点/后台任务注入行）：same silhouette as
    `.bubble.user` —— 它在归属上就是**我方**（代表本机账号发出），故底色与
    `.bubble.user` 同档（绿），不再自带第三色。色值归宿见 glass.css 单点块。 */
+/* Only the primary conversation's received injection rows are configurable. */
+.nf-hide-main-blue #chat > .row:has(> .bubble.injected:not(.schedule-card)) { display: none; }
+.nf-hide-main-non-report #chat > .row:has(> .bubble[data-nf-zero-output]),
+.nf-hide-main-non-report #chat > .row.nf-main-no-report { display: none; }
+#chat .nf-main-filtered { display: none; }
+.nf-hide-main-non-report #chat .nf-main-filtered { display: block; }
+.nf-hide-main-non-report #chat .nf-main-original { display: none; }
+
 .bubble.injected {
   color: var(--color-text);
   border-bottom-right-radius: var(--ds-radius-badge);
@@ -1890,6 +2016,9 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
     opacity: 1;
   }
 }
+@media (hover: none) {
+  .code-copy-btn { opacity: 1; }
+}
 
 @media (hover: hover) {
   .code-copy-btn:hover {
@@ -2145,10 +2274,13 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
   align-items: flex-start;
   gap: var(--ds-space-2);
 }
+.error-card > span { min-width: 0; overflow-wrap: anywhere; }
 .error-card .st-ic { width: 14px; height: 14px; margin: var(--ds-space-half) 0 0; flex-shrink: 0; }
 
 /* ---------- Notice Cards (system / stage notifications) ---------- */
 .notice-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
   border-radius: var(--ds-radius-card-sm);
   padding: var(--ds-space-2) 14px;
   font-size: var(--ds-fs-body);
@@ -6374,7 +6506,8 @@ object.search-media-thumb { object-fit: initial; }
   display: inline-flex;
   align-items: center;
   gap: var(--ds-space-1h);
-  max-width: 180px;
+  min-width: 0;
+  max-width: min(180px, 100%);
   padding: var(--ds-space-1) var(--ds-space-2) var(--ds-space-1) var(--ds-space-1);
   border-radius: var(--ds-radius-chip);
   background: rgba(0, 0, 0, 0.06);
@@ -6398,6 +6531,7 @@ object.search-media-thumb { object-fit: initial; }
   letter-spacing: 0.02em;
 }
 .msg-quote-att-file-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

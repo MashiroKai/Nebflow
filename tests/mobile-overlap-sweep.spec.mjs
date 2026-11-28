@@ -65,11 +65,43 @@ const ASK_ITEMS = [{
   options: ['选项 A —— 说明文字较长用于撑宽卡片看换行', '选项 B', '选项 C', '选项 D'],
   multiSelect: false,
 }];
+// 🔴 负对照去配置依赖批（2026-11-26 22:0x，auther order「gate is blind」）：
+// P3 / D2 两条负控（#chat 底让位归零 ⇒ 悬浮发送钮必须压住末条消息）曾把「流能
+// 撑出滚动」这件事**隐含地**寄托在「注入行默认显示」上——作者令 2026-11-26 18:40
+// 把「事件注入消息／过程性文本」改成缺省关闭后，chat.css:1589-1591 的
+// `.nf-hide-main-blue #chat > .row:has(> .bubble.injected…)` 把两条长注入行
+// display:none 掉了，流高从「超出视口」掉回「不足一屏」⇒ 让位归零后末条本就
+// 不在发送钮下方 ⇒ 负对照反而绿（=闸失明，实测报错 "gate is blind"）。
+// 修法（brief 口径③「让负控不依赖开关状态」）：把**普通行**加到足够撑出一屏滚动
+// （26 × ~52px ≈ 1350px > 844px 视口），使「底部让位 = 零 ⇒ 末条被悬浮钮压住」
+// 这一几何事实在两种开关缺省状态下都成立；注入长行仍留在尾部（它们才是 O3/O4 的
+// 截断面），由 NEGATIVE_CTRL_SETUP 显式打开那两个开关后参与量测。
 const HISTORY = [
-  ...Array.from({ length: 10 }, (_, i) => ({ type: i % 2 ? 'ai' : 'user', text: `第 ${i + 1} 条消息：用于撑高消息流并量几何。`, timestamp: CLOCK - 900000 + i * 1000 })),
+  ...Array.from({ length: 26 }, (_, i) => ({ type: i % 2 ? 'ai' : 'user', text: `第 ${i + 1} 条消息：用于撑高消息流并量几何。`, timestamp: CLOCK - 900000 + i * 1000 })),
   { type: 'user', injected: true, source: 'background', eventType: 'completed', header: 'BACKGROUND · SPIDER · COMPLETED', text: LONG_BG, timestamp: CLOCK - 300000 },
   { type: 'user', injected: true, source: 'bg-lifecycle', eventType: 'nudge', header: 'BG-LIFECYCLE · SPIDER · NUDGE', text: LONG_NUDGE, timestamp: CLOCK - 60000 },
 ];
+
+/** 消息流两开关显式置开（与产品同一套 localStorage 语义：只认 '1'，键 =
+ *  `<brand>_mainBlueMessages` / `<brand>_mainNonReport`，见 js/branding.js#key 与
+ *  js/sidebar.js#mainDisplayOn）。写在**同一台页面**里并立即重放产品自己的
+ *  applyMainDisplayPreferences 等价动作（摘 <html> 上的两条 hide 类）——负对照要
+ *  验的是「闸能不能看见坏」，不能验「缺省值是多少」：两种缺省状态下都先跑这一支，
+ *  保证注入长行在场，再制造重叠现场。 */
+// 🔴 复跑口径（brief ③「两种缺省状态各跑一次，证明它验的是闸不是配置」）：
+//   SWEEP_MSG_ROWS=on （默认）= 显式置开两枚开关 ⇒ 注入长行参与量测（老口径）；
+//   SWEEP_MSG_ROWS=off        = 保持产品缺省（两枚开关缺省关，长注入行被
+//     chat.css:1589 隐藏）⇒ 负对照仍必须红：这份红由 HISTORY 的 26 条普通行撑出的
+//     滚动 + 归零让位共同保证，与开关状态无关。
+const MSG_ROWS_MODE = process.env.SWEEP_MSG_ROWS || 'on';
+const enableMessageStreamRows = (page) => page.evaluate(() => {
+  try {
+    localStorage.setItem('stand_mainBlueMessages', '1');
+    localStorage.setItem('stand_mainNonReport', '1');
+  } catch { /* storage unavailable：下面摘类仍然生效 */ }
+  // 与 js/sidebar.js#applyMainDisplayPreferences（'1' 分支）逐字同效。
+  document.documentElement.classList.remove('nf-hide-main-blue', 'nf-hide-main-non-report');
+});
 
 /** 页内几何读数：只读，零假设选择器（缺失即 null，由断言侧判违例）。 */
 const MEASURE = ({ scrollSel, headerSel, firstSel, fabSels = [], rowSel, bubbleSel }) => {
@@ -248,7 +280,14 @@ const PANELS = [
   },
   {
     name: 'P3-message-stream',
-    setup: (page) => page.waitForSelector('#chat .row', { timeout: 15000 }),
+    // 负对照去配置依赖批：显式置开两枚消息流开关（同一套 localStorage 语义），
+    // 注入长行才是 O3/O4 的截断面；普通行已撑出一屏滚动（见 HISTORY 注记），
+    // 故「让位归零 ⇒ 末条被悬浮钮压住」在两种缺省状态下都成立。
+    setup: async (page) => {
+      await page.waitForSelector('#chat .row', { timeout: 15000 });
+      if (MSG_ROWS_MODE !== 'off') await enableMessageStreamRows(page);
+      await new Promise((r) => setTimeout(r, 300));
+    },
     cfg: { scrollSel: '#chat', headerSel: null, fabSels: ['#send-btn'], rowSel: '.row', bubbleSel: '.bubble' },
     // 修前形态：#chat 底让位归零（main.js inline important，须页内同级后写才能压过）。
     negative: freezeChatReserve(8),
@@ -338,7 +377,14 @@ const PANELS = [
   {
     name: 'D2-message-stream-desktop',
     view: { width: 1280, height: 800 },
-    setup: (page) => page.waitForSelector('#chat .row', { timeout: 15000 }),
+    // 负对照去配置依赖批：显式置开两枚消息流开关（同一套 localStorage 语义），
+    // 注入长行才是 O3/O4 的截断面；普通行已撑出一屏滚动（见 HISTORY 注记），
+    // 故「让位归零 ⇒ 末条被悬浮钮压住」在两种缺省状态下都成立。
+    setup: async (page) => {
+      await page.waitForSelector('#chat .row', { timeout: 15000 });
+      if (MSG_ROWS_MODE !== 'off') await enableMessageStreamRows(page);
+      await new Promise((r) => setTimeout(r, 300));
+    },
     cfg: { scrollSel: '#chat', headerSel: null, fabSels: ['#send-btn'], rowSel: '.row', bubbleSel: '.bubble' },
     // 修前形态同 P3：流底让位归零（inline 同级后写压过 main.js 的 important）。
     negative: freezeChatReserve(8),

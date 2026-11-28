@@ -27,6 +27,24 @@ final class AskEditReviewSpec extends CatsEffectSuite:
     AskEditReviews.resetForTest(binding.id)
     (root, dir, registry, binding)
 
+  test("ask write on rule staging refreshes diff without changing live script") {
+    val root = os.Path(os.temp.dir(prefix = "rule-ask-review-").toNIO.toRealPath())
+    val live = nebflow.llm.rules.ModelRuleStore.scriptOf(root)
+    val initial = "rule old { freeze }\n"
+    os.write(live, initial)
+    val draft = nebflow.llm.rules.ModelRuleStaging.create(root, initial).toOption.get
+    val registry = new AskSessionRegistry(root)
+    val binding = registry.bind(draft.path.toString, draft.path.last).unsafeRunSync()
+    AskEditReviews.applyChange(binding.id, binding, binding.file, "ask_write", _ => Right("rule new { freeze }\n")).map { result =>
+      assert(result.isRight, result.toString)
+      val refreshed = nebflow.llm.rules.ModelRuleStaging.get(draft.id).get
+      assertEquals(refreshed.candidate, "rule new { freeze }\n")
+      assertEquals(refreshed.revision, 1L)
+      assertEquals(nebflow.llm.rules.ModelRuleStaging.hunks(refreshed).size, 1)
+      assertEquals(os.read(live), initial)
+    }
+  }
+
   // ── 直接落盘 + 聚合审阅 ──────────────────────────────────────────────────
   test("applyChange writes the disk immediately and records the aggregate review") {
     val (_, _, _, binding) = setup("apply")

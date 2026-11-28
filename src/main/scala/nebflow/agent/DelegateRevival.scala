@@ -638,7 +638,7 @@ object DelegateRevival:
             logger.warn(
               s"[delegate-revival] plugin re-grant: $missing of ${names.size} package(s) unresolvable for $sessionId (continuing without them)"
             )
-          val mcpDefs = defs.filter(_.mcpServers.nonEmpty)
+          val mcpDefs = defs.filter(d => d.mcpServers.nonEmpty || d.engineTools.nonEmpty)
           val builtinTools = defs.flatMap(_.toolsExtension).distinct
           val grantIo: IO[Either[String, nebflow.core.plugin.PluginMcpManager.Grant]] =
             if mcpDefs.isEmpty then IO.pure(Right(nebflow.core.plugin.PluginMcpManager.Grant(Nil)))

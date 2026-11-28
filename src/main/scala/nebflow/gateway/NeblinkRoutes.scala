@@ -254,8 +254,14 @@ private[gateway] object NeblinkRoutes:
             // token never leaves the store. The web client's account memory
             // persists ONLY these two display strings — never any credential.
             acctClaims = cred.flatMap(_.logto.flatMap(_.idToken)) match
-              case Some(tok) => LogtoAuthCode.decodeIdTokenClaims(tok, Seq("email", "name"))
+              case Some(tok) => LogtoAuthCode.decodeIdTokenClaims(tok, Seq("email", "name", "sub"))
               case None => Map.empty[String, String]
+            // Google 绑定真值（2026-11-21 作者令「要显示谷歌真值」）：服务端持 M2M 凭据
+            // 读 Logto identities（见 LogtoIdentityReader）。`sub` 只在进程内用，不外露；
+            // 任何失败 ⇒ None ⇒ 线上 null ⇒ 前端回退「未知」。
+            googleBinding <- acctClaims.get("sub") match
+              case Some(sub) => LogtoIdentityReader.boundedReading(IO.defer(LogtoIdentityReader.googleReading(sub)))
+              case None => IO.pure(None)
             // 批 C（§3.7）：好友消息面的**对账计数暴露**。批 A 只产不曝（`FriendService`
             // 的 `recordPull`/`recordPullLine` 是唯一计数点，注释已声明暴露归批 C），
             // 本行即那条指令的落点——**读的就是批 A 那份累加值**，不另建计数器
@@ -293,7 +299,8 @@ private[gateway] object NeblinkRoutes:
                   "avatarUrl" -> id.avatarUrl.asJson,
                   "githubLogin" -> id.githubLogin.asJson,
                   "email" -> acctClaims.getOrElse("email", "").asJson,
-                  "displayName" -> acctClaims.getOrElse("name", "").asJson
+                  "displayName" -> acctClaims.getOrElse("name", "").asJson,
+                  "google" -> googleBinding.map(LogtoIdentityReader.toStatusJson).getOrElse(Json.Null)
                 ),
                 "peers" -> peersList
                   .map(p =>
@@ -935,7 +942,17 @@ private[gateway] object NeblinkRoutes:
                               .obj("error" -> "Too many attempts, retry later".asJson, "code" -> "rate_limited".asJson)
                           )
                         )
-                    else performHeadlessLogin(ms, req, account, identifierType, password)
+                    else
+                      // `takeover`（2026-11-26 作者令）：CLI `stand login --takeover`
+                      // 显式要求在本机接管另一账号的 live 登录；缺省 false = 旧行为逐字不变。
+                      performHeadlessLogin(
+                        ms,
+                        req,
+                        account,
+                        identifierType,
+                        password,
+                        body.hcursor.downField("takeover").as[Boolean].getOrElse(false)
+                      )
                   }
                 end if
               }
@@ -1789,7 +1806,8 @@ private[gateway] object NeblinkRoutes:
     req: Request[IO],
     account: String,
     identifierType: String,
-    password: String
+    password: String,
+    takeover: Boolean = false
   )(using ctx: RestApiCtx): IO[Response[IO]] =
     import ctx.*
 
@@ -1869,7 +1887,8 @@ private[gateway] object NeblinkRoutes:
                         identity.deviceId,
                         identity.deviceName,
                         identity.platform,
-                        DeviceIdentity.machineFingerprint()
+                        DeviceIdentity.machineFingerprint(),
+                        takeover
                       )
                       .flatMap {
                         case Right(enrollJson) =>

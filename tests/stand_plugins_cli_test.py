@@ -12,6 +12,7 @@
 # 运行：python3 tests/stand_plugins_cli_test.py -v
 
 import glob
+import hashlib
 import json
 import os
 import shutil
@@ -134,7 +135,12 @@ class StandPluginsCliTest(unittest.TestCase):
         out = []
         for p in sorted(glob.glob(os.path.join(self.root, "**", "*"), recursive=True)):
             try:
-                out.append((p, os.path.getmtime(p), os.path.getsize(p)))
+                if os.path.isfile(p):
+                    with open(p, "rb") as f:
+                        digest = hashlib.sha256(f.read()).hexdigest()
+                else:
+                    digest = None
+                out.append((p, os.path.getmtime(p), os.path.getsize(p), digest))
             except OSError:
                 out.append((p, None, None))
         return out
@@ -265,6 +271,11 @@ class StandPluginsCliTest(unittest.TestCase):
         self.assertIn("project: (unattributed)", r.stdout, "unattributed ledger rows get their own bucket")
         self.assertIn("n9 [step-plugins · llm-fallback]: alpha", r.stdout)
         self.assertIn("— 1 projects scanned, 2 with mounts", r.stdout)
+
+    def test_fake_session_approval_command_is_rejected(self):
+        r = self.run_cli("approve", "alpha", "--session", "session-1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("invalid choice", r.stderr)
 
     def test_no_subcommand_is_usage_error(self):
         r = self.run_cli()

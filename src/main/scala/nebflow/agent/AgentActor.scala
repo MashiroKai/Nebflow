@@ -1099,6 +1099,7 @@ object AgentActor extends AgentCore with AgentSession:
      */
     flowNodeId: Option[String] = None,
     isDispatcher: Boolean = false,
+    ruleKind: nebflow.actor.AgentKind = nebflow.actor.AgentKind.Delegate,
     /**
      * 节点角色（nrloop 一期 2026-09-12；设计 §3.2 + B1 透传链）：NodeDef.role 随
      * spawn 注入（NodeEngine 节点/loop 会话），经 AgentCore 透传
@@ -1266,6 +1267,7 @@ object AgentActor extends AgentCore with AgentSession:
                 userFacingNode = userFacingNode,
                 flowNodeId = flowNodeId,
                 isDispatcher = isDispatcher,
+                ruleKind = ruleKind,
                 flowNodeRole = flowNodeRole,
                 projectName = projectName,
                 taskId = taskId,
@@ -1312,8 +1314,10 @@ object AgentActor extends AgentCore with AgentSession:
     // （depth>0）的放行记忆同样必须随其终态释放（否则 map 只增不减）。
     // 只清本会话键（`SessionApprovals.clear(sessionId)` 幂等）。
     val clearMcpSessionApprovals =
-      IO.delay(nebflow.core.SessionApprovals.clear(state.sessionId.getOrElse("")))
-        .handleErrorWith(_ => IO.unit)
+      IO.delay {
+        nebflow.core.SessionApprovals.clear(state.sessionId.getOrElse(""))
+        state.sessionId.foreach(nebflow.core.plugin.SessionPluginGrants.closeSession)
+      }.handleErrorWith(_ => IO.unit)
     if state.depth == 0 then
       val hookCtx = buildHookContext(state)
       clearMcpSessionApprovals *>

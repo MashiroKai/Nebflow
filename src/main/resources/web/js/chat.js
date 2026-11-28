@@ -2,6 +2,7 @@
 // All DOM manipulation for messages, bubbles, tool cards, option boxes, and status.
 
 import state, { AGENT_PALETTE } from './state.js';
+import { renderTakeoverCards } from './viewers/browserTakeover.js';
 import { mainBubbleClass } from './chatUi.js';
 // 消息条目统一批 2026-11-18：气泡节点装配基座单点（chatItem.js）。
 import { messageBubbleNode } from './chatItem.js';
@@ -131,7 +132,9 @@ function toolLineResultText(label, summary) {
  *  order is now the structure, not a post-pass.) Funnelling through one helper
  *  still means no render path can grow a second append semantic. */
 function appendChatRow(chat, row) {
-  chat.append(row);
+  const line = chat.id === 'chat' ? chat.querySelector(':scope > .nf-workline') : null;
+  if (line) chat.insertBefore(row, line);
+  else chat.append(row);
 }
 
 // Permission-card escalation targets → shield label keys (permshield F1): the
@@ -916,6 +919,19 @@ export function finishAi(durationMs, model) {
       bubble.innerHTML = renderMarkdownWithMath(activeView.stream.aiText || '', true, rootFace ? { report: true } : undefined);
       if (rootFace) markZeroBlockFace(bubble, activeView.stream.aiText || '');
     }
+    if (activeView.dom.chat.id === 'chat' && !rootFace) {
+      const row = bubble.closest('.row');
+      const inner = extractOutputInner(activeView.stream.aiText || '');
+      if (row) {
+        row.classList.toggle('nf-main-no-report', inner === null);
+        const filtered = document.createElement('div');
+        filtered.className = 'bubble ai nf-main-filtered';
+        if (inner !== null) filtered.innerHTML = renderMarkdownWithMath(inner);
+        bubble.classList.add('nf-main-original');
+        row.appendChild(filtered);
+      }
+    }
+    if (rootFace) renderTakeoverCards(bubble);
     if (activeView.dom.chat.id === 'chat') bubble.querySelectorAll('details.nf-human-details').forEach(el => el.remove());
     bubble._nfText = activeView.stream.aiText || '';
     const termText = bubble._nfText;
@@ -4838,7 +4854,8 @@ export function appendThinkingDelta(delta, mark) {
     // computes 思考 <N>s from nfStart/nfEnd on the bubble).
     bubble.dataset.nfStart = String(Date.now());
     const label = document.createElement('div');
-    label.className = bareProcessRows(activeView) ? 'thinking-label thinking-streaming' : 'thinking-label thinking-streaming collapsible expanded';
+    const bgFold = chat.dataset.nfBgFoldProcess === '1';
+    label.className = bareProcessRows(activeView) && !bgFold ? 'thinking-label thinking-streaming' : `thinking-label thinking-streaming collapsible${bgFold ? '' : ' expanded'}`;
     const labelText = document.createElement('span');
     labelText.className = 'thinking-label-text';
     labelText.textContent = t('chat.thinkingInProgress');
@@ -4857,14 +4874,14 @@ export function appendThinkingDelta(delta, mark) {
     // — the #345 streaming-collapse default stays reverted. The label stays
     // clickable (collapsible) so the user can fold the live feed away;
     // finishThinking auto-collapses at stream end (2026-09-07 09:24 ruling).
-    content.style.display = '';
+    content.style.display = bgFold ? 'none' : '';
     bubble.appendChild(label);
     bubble.appendChild(content);
     row.appendChild(bubble);
     appendChatRow(chat, row);
     // Click/Enter folds or re-reveals the live content (rAF keeps rendering
     // into it); finishThinking auto-collapses regardless at stream end.
-    if (!bareProcessRows(activeView)) bindCollapsibleToggle(label, () => content);
+    if (!bareProcessRows(activeView) || bgFold) bindCollapsibleToggle(label, () => content);
     activeView.stream.currentThinkingBubble = bubble;
   }
   // stream-ux §二.1.1: 思考 = 单行流式揭示 — the work-line reveals the same
@@ -4969,11 +4986,11 @@ export function finishThinking() {
     // text「思考过程」, streaming dots removed, no chevron.
     if (label) {
       label.classList.remove('thinking-streaming');
-      if (!bareProcessRows(activeView)) label.classList.add('collapsible');
+      if (!bareProcessRows(activeView) || activeView.dom.chat.dataset.nfBgFoldProcess === '1') label.classList.add('collapsible');
       label.querySelectorAll('.thinking-dot').forEach((d) => d.remove());
       const labelText = label.querySelector('.thinking-label-text');
       if (labelText) labelText.textContent = t('chat.thinkingLabel');
-      if (!bareProcessRows(activeView)) {
+      if (!bareProcessRows(activeView) || activeView.dom.chat.dataset.nfBgFoldProcess === '1') {
         if (content) content.style.display = 'none';
         label.classList.remove('expanded');
         label.setAttribute('aria-expanded', 'false');
@@ -5040,7 +5057,7 @@ export function finalizeStreamingFaces(view) {
     const content = bubble.querySelector('.thinking-content');
     if (label) {
       label.classList.remove('thinking-streaming');
-      if (!bareProcessRows(v)) {
+      if (!bareProcessRows(v) || chat.dataset.nfBgFoldProcess === '1') {
         label.classList.add('collapsible');
         label.classList.remove('expanded');
         label.setAttribute('aria-expanded', 'false');
@@ -5051,7 +5068,7 @@ export function finalizeStreamingFaces(view) {
       if (labelText) labelText.textContent = t('chat.thinkingLabel');
     }
     if (content) {
-      content.style.display = bareProcessRows(v) ? '' : 'none';
+      content.style.display = bareProcessRows(v) && chat.dataset.nfBgFoldProcess !== '1' ? '' : 'none';
       content.querySelectorAll('.cursor').forEach((el) => el.remove());
     }
   });

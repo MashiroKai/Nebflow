@@ -3,6 +3,11 @@
 export default {
   // === index.html static text ===
   'html.lang': 'zh-CN',
+  'card.imageFailed': '图片未能加载',
+  'card.imageTicketFailed': '未能取得文件票据。',
+  'card.imageFetchFailed': '图片获取失败。',
+  'card.imageEmpty': '图片内容为空或无效。',
+  'card.imageRetry': '重试',
   'nav.newAgent': '新建智能体 — 添加一个新的对话智能体',
   'nav.settings': '设置 — 配置提供商、模型和偏好',
   'sidebar.sessions': '会话',
@@ -338,7 +343,6 @@ export default {
 
   // === Friends & messages (A2A) ===
   'contacts.searchPlaceholder': '用户名 / 邮箱',
-  'contacts.search': '搜索',
   'contacts.notFound': '未找到该用户',
   'contacts.addFriend': '加好友',
   'contacts.self': '这是你自己',
@@ -931,10 +935,14 @@ export default {
   // Sub-Agents 面板（2026-08-25 subagents-panel spec）——状态标签与空态
   'subagents.header': '子智能体 · {count}',
   'subagents.empty': '当前无运行中的子智能体',
-  'subagents.historyFold': '历史 · {count} 条已折叠',
-  'subagents.historyExpand': '展开',
-  'subagents.historyCollapse': '收起历史',
-  'subagents.historyClear': '清除历史视图',
+  // 行级删除／恢复圆钮（作者令 2026-11-26 17:09：面板不再有历史折叠态；每条右边
+  // 用圆形按钮删除或恢复）。按钮零文字上屏，这几个键只作 aria-label / title。
+  'subagents.rowActions': '条目操作',
+  'subagents.rowDelete': '删除这一条',
+  'subagents.rowStopDelete': '停止并删除',
+  'subagents.rowDeleteTip': '只把这一条从面板移除（本地隐藏，不动其他条目与会话数据）',
+  'subagents.rowStopDeleteTip': '停止这个会话（请求取消）并把这一条从面板移除；后端没有 pause 端点，「暂停」当前就等于这条停止请求',
+  'subagents.rowRestoreTip': '恢复这个会话（同 id 续原转录）',
   'subagents.indicatorTitle': '后台子智能体',
   'subagents.status.running': '进行中',
   // 显式等待停靠态（Waiting）：行状态位直显「停靠等待中」（legacy 快照无申报槽的
@@ -1079,6 +1087,11 @@ export default {
   // （切换后的持久化反馈）——旧键 `settings.safetyModeHint` 里「顶栏盾牌…重启后回到
   // 此处设置」的悬空指引随之消失（控件已不存在，指引不再指向死入口）。
   'settings.language': '语言',
+  'settings.messageDisplay': '消息展示',
+  'settings.mainBlueMessages': '事件注入消息',
+  'settings.mainBlueMessagesHint': '显示系统与外部事件注入的消息',
+  'settings.mainNonReport': '过程性文本',
+  'settings.mainNonReportHint': '显示回复中正式报告之外的过程说明与收尾结语',
   'settings.autostart': '开机自启动',
   'settings.autostartUnsupported': '当前运行形态不支持开机自启',
   'settings.autostartOn': '已开启开机自启，登录后 {brand} 将自动启动',
@@ -1412,12 +1425,20 @@ export default {
   'modelRules.mode.slots': '分开配置（槽）',
   'modelRules.mode.rules': '规则（接管）',
   'modelRules.modeLabel': '模型选择模式',
+  'modelRules.useConfig': '使用此配置',
   'modelRules.diagram': '框图',
   'modelRules.source': '源码',
   'modelRules.diagramEmpty': '暂无规则。',
   'modelRules.draftLabel': '规则草稿',
+  'modelRules.referenceTray': '规则节点引用',
+  'modelRules.referenceMissing': '失效：节点不存在',
+  'modelRules.referenceInvalidText': '[引牌失效 · {label} · {reason}]',
+  'modelRules.referenceRemove': '移除引用 {label}',
+  'modelRules.referenceLimit': '最多引用 8 个节点',
   'modelRules.stage': '暂存预览',
   'modelRules.apply': '应用',
+  'modelRules.reject': '拒绝',
+  'modelRules.retry': '重试该操作',
   'modelRules.stagedDiff': '暂存差异（相对已保存）',
   'modelRules.noChanges': '无改动。',
   'modelRules.errLine': '第 {line} 行',
@@ -1514,10 +1535,13 @@ export default {
   'settings.identityCardLabel': '账号资料',
   'settings.identityChangeAvatar': '更换头像',
   'settings.identityNotSignedIn': '未登录',
+  'settings.identityBound': '已绑定',
+  'settings.identityNotBound': '未绑定',
   'settings.identityUnknown': '未知',
   'settings.avatarChangeUnavailable': '账号服务暂未提供头像上传接口，图片未上传。',
   'settings.profileSelf': '个人资料',
   'settings.profileClose': '关闭',
+  'settings.switchAccount': '切换账号',
   'settings.profileUsername': '用户名',
   'settings.profileNickname': '昵称',
   'settings.profileEmail': '邮箱',
@@ -1892,7 +1916,14 @@ export default {
   'askUser.attachUploadingLabel': '上传中…',
   'askUser.attachAttached': '已附',
   'askUser.attachRetry': '重试',
-  'askUser.attachUploadFailed': '失败',
+  'askUser.attachUploadFailed': '上传失败',
+  'askUser.attachCardClosed': '提问已结束',
+  'askUser.attachNotAllowed': '此提问不接受附件',
+  'askUser.attachLimitReached': '附件数量已达上限',
+  'askUser.attachFileTooLarge': '文件过大',
+  'askUser.attachBusy': '上传繁忙，请重试',
+  'askUser.attachServerError': '服务器保存失败',
+  'askUser.attachAuthRequired': '登录已失效',
   'askUser.attachUploadFailedToast': '{name} 上传失败，可重试或移除',
   'askUser.attachTooMany': '最多附 {n} 个文件',
   'askUser.attachTooLarge': '{name} 超过单文件 100MB 上限',
@@ -3037,6 +3068,16 @@ export default {
   'plugins.statSkills': '{n} 个技能',
   'plugins.statMcp': '{n} 个 MCP',
   'plugins.rejected': '拒载',
+  'plugins.addTitle': '添加插件',
+  'plugins.addHint': '粘贴 Stand 插件安装链接，预览已验证的插件后再安装。',
+  'plugins.addLink': '插件安装链接',
+  'plugins.addCancel': '取消',
+  'plugins.addPreview': '预览',
+  'plugins.addInstall': '安装',
+  'plugins.addRequired': '请输入安装链接。',
+  'plugins.addResolving': '正在检查插件来源…',
+  'plugins.addInstalling': '正在安装插件…',
+  'plugins.addSuccess': '插件安装成功。',
   'plugins.loading': '加载中...',
   'plugins.loadFailed': '插件清单加载失败：{error}',
   'plugins.authRequired': '未登录 · 需注册 — 登录后使用插件面板',
@@ -3644,13 +3685,10 @@ export default {
   'profile.deviceSignOutQueued': '已向该设备发出退出请求；对端上是否生效以该设备自身登录态为准。',
   'profile.deviceSignOutFailed': '退出请求未送达，该设备登录态未改变。',
   'profile.deviceSignOutRemoteUnsupported': '该设备的凭据在其本机保存，本机无法代为退出；请到那台设备上退出登录。',
-  'profile.editOnWebsite': '身份资料为只读读数；修改请前往官网账号页 {where}。',
   // profile-complete 批（作者令 2026-11-18「信息很多都没获取全…不许留未知而不解释」）：
   // 绑定读数的缺口说明，逐字段出句（zh/en 同键对称）。
   'profile.githubUnavailable': '账号服务未返回 GitHub 绑定用户名（该读数来自登录时下发的 GitHub 账号）。',
-  'profile.googleUnavailable': 'Google 绑定只在官网账号页维护，本机账号服务与登录凭据都不含该读数。',
-  // `profile.signedIn`（「已登录」）随资料卡名块退役：卡内名/邮箱已撤，身份读数只留
-  // 读数行（disclosure-dedup-spec.md §3.2 表 2 · U2）⇒ 该键零发射点，整键摘除不留死键。
+  // `profile.signedIn` 随资料卡名块退役，身份读数只留读数行。
 
   // external-open 批（2026-11-19，作者令「支持外部文件拉取进 canvas 打开」）：
   // 外部文件 / URL 对话框的文案 + 服务端各拒因的**用户可读**说法（拒因词表

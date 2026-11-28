@@ -1,4 +1,6 @@
+import { sanitizeMarkdownHtml, markTrustedMath } from './mdSanitize.js';
 import state from './state.js';
+
 import { t, getLocale } from './i18n.js';// 本机设备显示名读数（设备角标本名批 2026-10-27）：deviceRoster 单一读取点
 // （花名册 self + configData.selfDevice 两源缓存），utils 只消费其同步读数面。
 import { currentSelfDeviceName } from './deviceRoster.js';
@@ -983,6 +985,18 @@ function protectMsgTokens(seg, store) {
   });
 }
 
+// Keep this tokenizer in the existing JS module: readers and local test servers
+// already serve utils.js as JavaScript and need no extra module MIME handling.
+function createCjkEmphasisTokenizer(marked) {
+  const tokenizer = new marked.Tokenizer();
+  const original = tokenizer.emStrong;
+  tokenizer.emStrong = function (source, masked, previous) {
+    const cjkClosing = /[\u3001-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65](?=\*{1,2}(?!\*)[\p{L}\p{N}])/gu;
+    return original.call(this, source, masked.replace(cjkClosing, '字'), previous);
+  };
+  return tokenizer;
+}
+
 function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks, msgTokens, safe, safeRenderer, allowDiagram) {
   if (!msgTokens) msgTokens = [];
   if (allowDiagram === undefined) allowDiagram = true;
@@ -1036,9 +1050,11 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
   // safe 档：**逐次调用**注入硬化渲染器（marked.parse 的 per-call option，
   // 实测不污染后续调用 ⇒ agent 面永远走默认渲染器；禁 marked.use 全局换装，
   // 那会在流式交叠时串档）。降级器缺席 ⇒ 上游已 fail closed（走不到这里）。
-  let html = marked.parse(protected_, safeRenderer
-    ? { headerIds: false, renderer: safeRenderer }
-    : { headerIds: false });
+  let html = marked.parse(protected_, {
+    headerIds: false,
+    tokenizer: createCjkEmphasisTokenizer(marked),
+    ...(safeRenderer ? { renderer: safeRenderer } : {}),
+  });
   // Mermaid blocks (mermaid-md batch, 2026-10-23): a ```mermaid fence is a
   // DIAGRAM, not code — swap marked's `<pre><code class="language-mermaid">`
   // for a placeholder div BEFORE the copy-button pass below sees it (so no
@@ -1083,7 +1099,7 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
   // button + the tag itself ($&), every `</pre>` becomes `</pre></div>`.
   html = html.replace(RE_PRE_TAG, (tag) => {
     if (tag === '</pre>') return '</pre></div>';
-    return '<div class="code-block-wrap"><button class="code-copy-btn" onclick="window.copyCode(this)" title="' + t('chat.copy') + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>' + t('chat.copy') + '</span></button>' + tag;
+    return '<div class="code-block-wrap"><button class="code-copy-btn" title="' + t('chat.copy') + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>' + t('chat.copy') + '</span></button>' + tag;
   });
   // Restore output blocks (output 块语法批 2026-10-31): each pair's body is
   // rendered by a NESTED internal pass (own math/mermaid/<pre>-wrap handling),
@@ -1120,7 +1136,7 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
           // 片段，等于把 marked 那层的白名单在数学腿里绕开。
           trust: false
         });
-        html = html.replace(token, () => rendered);
+        html = html.replace(token, () => markTrustedMath(rendered));
       } catch (e) {
         html = html.replace(token, () => escapeHtml(raw));
       }
@@ -1156,7 +1172,7 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
   // Tag images for lightbox zoom (click → full preview). Skip imgs that
   // already carry a class (raw HTML in markdown) to avoid duplicate attrs.
   html = html.replace(RE_IMG_TAG, '<img class="nf-zoom-img"');
-  return html;
+  return sanitizeMarkdownHtml(html);
 }
 
 // === Plain-text face with mention spans (user messages) ===
@@ -1958,8 +1974,8 @@ export function mountToolCardBody(card, { detailHtml = '', promptText = null, co
 }
 
 // === Tool card click handler（整卡点击；折叠卡走状态机，遗留卡原样开合） ===
-export function attachToolClick(card, bareProcess = false) {
-  if (bareProcess || card.closest('[data-nf-bare-process-rows="1"]')) {
+export function attachToolClick(card, bareProcess = false, bgFoldProcess = false) {
+  if ((bareProcess || card.closest('[data-nf-bare-process-rows="1"]')) && !bgFoldProcess && !card.closest('[data-nf-bg-fold-process="1"]')) {
     const body = card.querySelector('.body');
     const buildFull = FOLD_BODIES.get(card);
     if (body) {
@@ -2445,6 +2461,11 @@ window.copyCode = function(btn) {
   });
 };
 
+document.addEventListener('click', (event) => {
+  const button = event.target instanceof Element && event.target.closest('.code-copy-btn');
+  if (button instanceof HTMLElement && button.closest('.code-block-wrap')) window.copyCode(button);
+});
+
 // === Message copy button factory ===
 // Creates a hover-revealed copy button for chat messages (user & AI).
 // `text` is the raw text to copy (plain text for user, markdown for AI).
@@ -2496,7 +2517,9 @@ export function createMsgCopyButton(text) {
     }
     clearTimeout(_activeCopyTimeout);
     try {
-      await navigator.clipboard.writeText(text);
+      const row = btn.closest('#chat > .row.ai');
+      const filtered = row && document.documentElement.classList.contains('nf-hide-main-non-report');
+      await navigator.clipboard.writeText(filtered ? (extractOutputInner(text) || '').trim() : text);
       btn.innerHTML = CHECK_SVG;
       btn.classList.add('copied');
       _activeCopyBtn = btn;

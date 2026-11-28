@@ -25,7 +25,8 @@
 // 依赖方向：本模块只 import utils.js（单向）；turnGroup.js / chat.js /
 // persistence.js import 本模块。utils.js 不得反向 import（无环）。
 
-import { renderMarkdownWithMath, escapeHtml, extractOutputInner } from './utils.js';
+import { escapeHtml, extractOutputInner } from './utils.js';
+import './mdRender.js';
 import { setHtmlTree } from './dom.js';
 
 /** True when `text` carries ≥1 balanced `<report>...</report>` pair (fence-aware,
@@ -64,7 +65,7 @@ export function setZeroBlockExpanded(bubble, expanded) {
   } else {
     bubble.classList.remove('nf-output-raw');
     bubble.hidden = true;
-    setHtmlTree(bubble, renderMarkdownWithMath(bubble._nfZeroFull, true, { report: true }));
+    setHtmlTree(bubble, window.renderMarkdown(bubble._nfZeroFull, { report: true }));
   }
 }
 
@@ -103,11 +104,11 @@ export function applyReplayFace(bubble, text, { root, streaming, cache }) {
     const partial = extractOutputInner(src) === null && /<\/?report>/.test(src);
     const vis = partial ? '' : outputFirstPaintText(src, { report: true });
     bubble.hidden = !vis.trim();
-    bubble.innerHTML = renderMarkdownWithMath(vis, true, { report: true, stream: true }) + '<span class="cursor"></span>';
+    bubble.innerHTML = window.renderMarkdown(vis, { report: true, stream: true }) + '<span class="cursor"></span>';
     return true;
   }
   if (applyOutputFace(bubble, src)) return true;
-  bubble.innerHTML = renderMarkdownWithMath(src, true, { report: true, cache });
+  bubble.innerHTML = window.renderMarkdown(src, cache === undefined ? { report: true } : { report: true, cache });
   markZeroBlockFace(bubble, src);
   return true;
 }
@@ -121,7 +122,7 @@ export function displayOutputText(text) {
   const src = String(text || '');
   const inner = extractOutputInner(src);
   if (inner === null) return src;
-  const html = renderMarkdownWithMath(inner, false, { cache: false });
+  const html = window.renderMarkdown(inner, { parseVoice: false, cache: false });
   const doc = new DOMParser().parseFromString(html, 'text/html');
   return (doc.body.textContent || '').trim();
 }
@@ -137,7 +138,7 @@ export function applyOutputFace(bubble, fullText, mainChat = false) {
   if (inner === null) return false;
   bubble.dataset.nfOutput = '1';
   bubble._nfOutputFull = fullText;
-  setHtmlTree(bubble, inner.trim() ? renderMarkdownWithMath(inner) : '');
+  setHtmlTree(bubble, inner.trim() ? window.renderMarkdown(inner) : '');
   // 主会话不再提供过程抽屉；保留 human 卡片并移除其框外过程。
   if (mainChat || bubble.closest('#chat')) bubble.querySelectorAll('details.nf-human-details').forEach(el => el.remove());
   bubble.hidden = !inner.trim();
@@ -158,6 +159,6 @@ export function setOutputExpanded(bubble, expanded) {
     bubble.classList.remove('nf-output-raw');
     const inner = extractOutputInner(bubble._nfOutputFull);
     bubble.hidden = inner === null || !inner.trim();
-    setHtmlTree(bubble, inner === null || !inner.trim() ? '' : renderMarkdownWithMath(inner));
+    setHtmlTree(bubble, inner === null || !inner.trim() ? '' : window.renderMarkdown(inner));
   }
 }

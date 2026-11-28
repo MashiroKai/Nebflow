@@ -66,6 +66,108 @@ class PluginInjectionSpec extends CatsEffectSuite:
 
   end writeSkillPlugin
 
+  private def writeEnginePlugin(name: String): Unit =
+    val dir = tempRoot / "plugins" / name
+    os.makeDir.all(dir / "skills" / "fixture")
+    os.write.over(dir / "skills" / "fixture" / "SKILL.md", "---\nname: fixture\ndescription: test fixture\n---\nfixture")
+    os.write.over(dir / "plugin.json", os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / name / "plugin.json"))
+    os.write.over(dir / "Plugin.md", s"# $name")
+
+  test("engine-only allocation and node declarations reach acquisition and execution gate") {
+    setPluginsEnabled(true)
+    writeEnginePlugin("browser-use")
+    writeEnginePlugin("computer-use")
+    installStub(List("browser-use"))
+    val expected = Set("browser_open", "browser_snapshot", "browser_click", "browser_fill", "browser_wait", "browser_screenshot", "browser_download", "browser_state", "browser_close")
+    for
+      allocated <- PluginInjection.allocatePreparation("kernel-engine", "browser task")
+      chain <- PluginInjection.forNode(node.copy(plugins = List("browser-use")), true, "chain")
+      project <- PluginInjection.forNode(node.copy(plugins = List("browser-use")), false, "project")
+      computer <- PluginInjection.resolvePreparation(List("computer-use"))
+      mgr <- nebflow.core.plugin.PluginMcpManager.create
+      grant <- mgr.acquire("engine-test", allocated.toOption.get._1.mcpPlugins)
+      desktopGrant <- mgr.acquire("desktop-test", computer.toOption.get.mcpPlugins)
+      _ <- mgr.release("engine-test")
+      _ <- mgr.release("desktop-test")
+    yield
+      assertEquals(chain.toOption.get.mcpPlugins.map(_.name), List("browser-use"))
+      assertEquals(project.toOption.get.mcpPlugins.map(_.name), List("browser-use"))
+      val ids = grant.toOption.get.serverIds
+      assertEquals(ids, List("plugin_browser-use_engine"))
+      val base = nebflow.actor.AgentDef(name = "general", description = "", tools = Nil)
+      val allowed = nebflow.agent.PluginExecutionGateProbe.allowed(base.copy(pluginMcpServers = ids))
+      assert(expected.subsetOf(allowed), s"missing browser tools: ${expected -- allowed}")
+      val desktopIds = desktopGrant.toOption.get.serverIds
+      assertEquals(desktopIds, List("plugin_computer-use_engine"))
+      assert(!nebflow.core.plugin.PluginRegistry.engineGrantFor(desktopIds).exists(expected.contains))
+      assert(nebflow.core.plugin.PluginRegistry.engineGrantFor(ids).intersect(nebflow.core.plugin.PluginRegistry.engineGrantFor(desktopIds)).isEmpty)
+  }
+
+  test("engine eligibility is per package for mixed and co-selected MCP definitions") {
+    setPluginsEnabled(true)
+    writeEnginePlugin("browser-use")
+    writeSkillPlugin("other-mcp", "OTHER")
+    val mcp = s"""{"$$schema":"${nebflow.core.plugin.PluginRegistry.CanonicalMcpSchema}","mcpServers":{"srv":{"type":"stdio","command":"python3","args":["fixture.py"]}}}"""
+    os.write.over(tempRoot / "plugins" / "other-mcp" / "mcp.json", mcp)
+    for
+      selected <- PluginInjection.resolvePreparation(List("browser-use", "other-mcp"))
+      _ = os.write.over(tempRoot / "plugins" / "browser-use" / "mcp.json", mcp)
+      mixed <- PluginInjection.resolvePreparation(List("browser-use"))
+    yield
+      val defs = selected.toOption.get.mcpPlugins
+      assertEquals(defs.map(_.name).toSet, Set("browser-use", "other-mcp"))
+      assert(defs.find(_.name == "browser-use").get.mcpServers.isEmpty)
+      val both = mixed.toOption.get.mcpPlugins.head
+      assert(both.mcpServers.nonEmpty && both.engineTools.nonEmpty)
+  }
+
+  test("malformed engine-only manifest is rejected without throwing or granting") {
+    setPluginsEnabled(true)
+    writeEnginePlugin("browser-use")
+    os.write.over(tempRoot / "plugins" / "browser-use" / "plugin.json", """{"name":"browser-use","extensions":{"org.nebflow/engine-tools":["browser_open"]}}""")
+    for
+      result <- PluginInjection.resolvePreparation(List("browser-use")).attempt
+      scanned <- nebflow.core.plugin.PluginRegistry.listWithRejected()
+    yield
+      assert(result.isRight, s"resolution must return an error, not throw: $result")
+      assert(result.toOption.get.isLeft, s"invalid manifest must not grant: $result")
+      assert(scanned._2.exists(_._1.contains("browser-use")), s"missing rejected manifest: ${scanned._2}")
+  }
+
+  test("blocked engine-only package cannot be resolved or granted") {
+    setPluginsEnabled(true)
+    writeEnginePlugin("browser-use")
+    for
+      _ <- nebflow.core.plugin.PluginBlockPolicy.block("browser-use", "untrusted fixture", "spec")
+      result <- PluginInjection.resolvePreparation(List("browser-use")).attempt
+    yield
+      assert(result.isRight)
+      assert(result.toOption.get.left.toOption.exists(_.contains("PLUGIN_BLOCKED")))
+  }
+
+  test("engine-only packages remain subject to selection, parsing and switches") {
+    writeEnginePlugin("browser-use")
+    setPluginsEnabled(true)
+    installStub(Nil)
+    for
+      unselected <- PluginInjection.allocatePreparation("none", "task")
+      undeclared <- PluginInjection.forNode(node, false, "project")
+      missing <- PluginInjection.resolvePreparation(List("browser-use", "missing-package"))
+      _ <- nebflow.core.plugin.PluginBlockPolicy.block("browser-use", "blocked fixture", "spec")
+      blocked <- PluginInjection.resolvePreparation(List("browser-use"))
+      _ = setAutoAllocate(false)
+      autoOff <- PluginInjection.allocatePreparation("auto-off-engine", "task")
+      _ = setPluginsEnabled(false)
+      disabled <- PluginInjection.resolvePreparation(List("browser-use"))
+    yield
+      assertEquals(unselected.toOption.get._1.mcpPlugins, Nil)
+      assertEquals(undeclared.toOption.get.mcpPlugins, Nil)
+      assert(missing.isLeft)
+      assert(blocked.isLeft)
+      assertEquals(autoOff.toOption.get._1.mcpPlugins, Nil)
+      assertEquals(disabled.toOption.get.mcpPlugins, Nil)
+  }
+
   /** 总闸写入（nebflow.json plugins.enabled）。 */
   private def setPluginsEnabled(on: Boolean): Unit =
     os.write.over(

@@ -351,8 +351,8 @@ function renderAgentDetail(pane, name, detail, model) {
     const hintEl = pane.querySelector('#agent-detail-face-hint');
     let activeFace = faces[0] || null;
     const renderActiveFace = () => {
-      import('./utils.js').then(({ renderMarkdownWithMath }) => {
-        if (pane.isConnected) roRender.innerHTML = renderMarkdownWithMath(activeFace ? (activeFace.systemPrompt || '') : prompt);
+      import('./mdRender.js').then(() => {
+        if (pane.isConnected) roRender.innerHTML = window.renderMarkdown(activeFace ? (activeFace.systemPrompt || '') : prompt);
       });
     };
     renderActiveFace();
@@ -377,11 +377,11 @@ function renderAgentDetail(pane, name, detail, model) {
   const promptToggle = pane.querySelector('#agent-detail-prompt-toggle');
   const saveBtn = pane.querySelector('#agent-detail-save-prompt');
 
-  let renderMd = null;
+  let rendererReady = false;
   let sourceMode = false;
-  import('./utils.js').then(({ renderMarkdownWithMath }) => {
-    renderMd = renderMarkdownWithMath;
-    if (pane.isConnected) promptRender.innerHTML = renderMd(prompt);
+  import('./mdRender.js').then(() => {
+    rendererReady = true;
+    if (pane.isConnected) promptRender.innerHTML = window.renderMarkdown(prompt);
   });
 
   const setPromptMode = (src) => {
@@ -392,7 +392,7 @@ function renderAgentDetail(pane, name, detail, model) {
     promptEdit.style.display = src ? '' : 'none';
     saveBtn.style.display = src ? '' : 'none';
     // Switching back to rendered re-renders the current textarea value
-    if (!src && renderMd) promptRender.innerHTML = renderMd(promptEdit.value);
+    if (!src && rendererReady) promptRender.innerHTML = window.renderMarkdown(promptEdit.value);
   };
 
   promptToggle?.addEventListener('click', () => setPromptMode(!sourceMode));

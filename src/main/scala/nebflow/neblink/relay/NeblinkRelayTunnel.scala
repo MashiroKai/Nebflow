@@ -108,6 +108,7 @@ final class NeblinkRelayTunnel(
   private val logger = NebflowLogger.forName("nebflow.neblink.relay")
 
   @volatile private var wsRef: Option[WebSocket] = None
+  @volatile private var senderRef: Option[(WebSocket, RelayFrameSender)] = None
   private val running = new AtomicBoolean(true)
   private val alive = new AtomicBoolean(false)
   private val lastPong = new AtomicLong(System.currentTimeMillis())
@@ -252,10 +253,15 @@ final class NeblinkRelayTunnel(
    * 提示文案由客户端本地下定。
    */
   private[neblink] def noteServerDisconnect(): IO[Unit] =
-    IO(neblinkService.markKickParked()) *> logger.warn(
+    // 2026-11-26 批 ③：停摆语义原样保留在 `NeblinkService.reportServerDisconnect` 里
+    // （停摆位写侧仍只有这一条），并**追加**吊销自清判定（凭据证明性交换被拒 ⇒
+    // 自清本地凭据，禁 refresh token 复活）。本类只做帧 → 服务的传递；被动提示的
+    // 文案仍发在**relay 通道**（既有 r2 spec 按 `nebflow.neblink.relay` 日志捕获它，
+    // 不许搬走）。
+    logger.warn(
       "Relay tunnel: server sent Disconnect — this device was signed in elsewhere; " +
         "auto-reconnect/re-register is parked until an explicit user login"
-    )
+    ) *> neblinkService.reportServerDisconnect()
 
   /** 用户显式再登录（唯一合法解除停摆的动作）。幂等；带上一行可见日志。 */
   private[neblink] def resumeAfterUserLogin(): IO[Unit] =
@@ -837,7 +843,9 @@ final class NeblinkRelayTunnel(
           // `neblink.portal.v2` ⇒ 本连接 ws 周期应用消息走 ws_data_frame；空 ⇒
           // v1 整帧。能力位与 bridge 同生命周期（一连接一判）。
           val portalV2 = w.getSubprotocol == PortalWireCodec.PortalV2Subprotocol
-          portalDeps.foreach(deps => portalConn.bind(new PortalTunnelBridge(deps, new RelayFrameSender(w), portalV2)))
+          val sender = new RelayFrameSender(w)
+          portalDeps.foreach(deps => portalConn.bind(new PortalTunnelBridge(deps, sender, portalV2)))
+          senderRef = Some((w, sender))
           wsRef = Some(w)
           alive.set(true)
           lastPong.set(System.currentTimeMillis())
@@ -892,6 +900,7 @@ final class NeblinkRelayTunnel(
       } *> closed.get <* IO.blocking {
         alive.set(false)
         stopHeartbeat()
+        senderRef = None
         wsRef = None
       }
     }
@@ -1009,16 +1018,31 @@ final class NeblinkRelayTunnel(
         "output" -> output.asJson,
         "error" -> error.asJson
       )
-      _ <- IO.blocking {
-        try ws.sendText(resp.noSpaces, true)
-        catch case _: Exception => ()
-        ()
-      }
+      _ <- sendTextSerialized(ws, resp.noSpaces).handleErrorWith(e =>
+        logger.warn(s"relay_response send failed (requestId=$requestId): ${NeblinkRelayTunnel.describeErr(e)}")
+      )
     yield ()
 
     end for
 
   end handleRelayRequestLive
+
+  private[neblink] def bindSenderForTest(ws: WebSocket, sender: RelayFrameSender): Unit =
+    senderRef = Some((ws, sender))
+    wsRef = Some(ws)
+
+  private[neblink] def sendTextSerialized(ws: WebSocket, text: String): IO[Unit] =
+    senderRef match
+      case Some((boundWs, sender)) if boundWs eq ws => sender.send(text)
+      case _ =>
+        IO.blocking {
+          val fut = ws.sendText(text, true)
+          fut.whenComplete { (_, err) =>
+            if err != null then
+              logger.debugSync(s"Relay WS raw sendText failed async: ${NeblinkRelayTunnel.describeErr(err)}")
+          }
+          ()
+        }
 
   /**
    * Called by the WS listener on ANY inbound delivery (hbzombie-src 起不再限于
@@ -1062,49 +1086,55 @@ final class NeblinkRelayTunnel(
    * ——**线上零帧却报已回执**（缺陷 B 的放大因，`mailreplay-recon` §1-④/§2-⑦ 逐字）。
    * 现在三态可判别（[[AckOutcome]]），「没发出」**不可能**被读成「已发出」。
    */
-  def sendAck(eventId: String): IO[AckOutcome] =
-    val frame = NeblinkRelayTunnel.ackFrame(eventId)
+  private def sendControlFrame(
+    label: String,
+    noSocketMsg: String,
+    closedMsg: String,
+    frame: Json
+  ): IO[AckOutcome] =
     wsRef match
       case None =>
-        logger
-          .debug(s"ack-not-sent reason=no_live_socket: no registered relay socket for $eventId")
-          .as(AckOutcome.NoLiveSocket)
+        logger.debug(noSocketMsg).as(AckOutcome.NoLiveSocket)
       case Some(w) if w.isOutputClosed() =>
-        // 同族第二种形态（同一判据的收窄）：socket 对象在册但**出向已关**（半关 /
-        // 正在关闭）⇒ 帧同样上不了线。必须自己判：JDK 的 `WebSocket.sendText` 把
-        // 写失败放进**返回的 future** 而不抛（修前那个 try/catch 因此是死代码，
-        // 连真写失败都吞成成功）。
-        logger
-          .debug(s"ack-not-sent reason=no_live_socket: relay socket output closed for $eventId")
-          .as(AckOutcome.NoLiveSocket)
+        logger.debug(closedMsg).as(AckOutcome.NoLiveSocket)
       case Some(w) =>
-        IO.blocking {
-          try
-            val fut = w.sendText(frame.noSpaces, true)
-            // 异步失败面（写进 socket 缓冲后 TCP 中途断）：只能留痕，不改已返回的
-            // 结局——结局的语义边界 = 「帧交给了在册 socket 且其出向未关」（线上
-            // 有帧的实证见 `DeviceMailAckHonestySpec` 的真 RFC 6455 夹具直读）。
-            fut.whenComplete { (_, err) =>
-              if err != null then
-                logger.debugSync(
-                  s"ack frame write reported async failure for $eventId: ${NeblinkRelayTunnel.describeErr(err)}"
-                )
-            }
-            AckOutcome.Sent
-          catch
-            case e: Exception =>
-              val reason = NeblinkRelayTunnel.describeErr(e)
-              logger.debugSync(s"ack send failed for $eventId: $reason")
-              AckOutcome.SendFailed(reason)
-        }.handleErrorWith(e =>
-          logger
-            .debug(s"ack send error for $eventId: ${e.getMessage}")
-            .as(AckOutcome.SendFailed(NeblinkRelayTunnel.describeErr(e)))
-        )
+        val payload = frame.noSpaces
+        senderRef match
+          case Some((boundWs, sender)) if boundWs eq w =>
+            sender
+              .send(payload)
+              .as(AckOutcome.Sent)
+              .handleErrorWith { e =>
+                val reason = NeblinkRelayTunnel.describeErr(e)
+                logger.debug(s"$label send failed: $reason").as(AckOutcome.SendFailed(reason))
+              }
+          case _ =>
+            IO.blocking {
+              try
+                val fut = w.sendText(payload, true)
+                fut.whenComplete { (_, err) =>
+                  if err != null then
+                    logger.debugSync(s"$label frame write reported async failure: ${NeblinkRelayTunnel.describeErr(err)}")
+                }
+                AckOutcome.Sent
+              catch
+                case e: Exception =>
+                  val reason = NeblinkRelayTunnel.describeErr(e)
+                  logger.debugSync(s"$label send failed: $reason")
+                  AckOutcome.SendFailed(reason)
+            }.handleErrorWith(e =>
+              logger
+                .debug(s"$label send error: ${e.getMessage}")
+                .as(AckOutcome.SendFailed(NeblinkRelayTunnel.describeErr(e)))
+            )
 
-    end match
-
-  end sendAck
+  def sendAck(eventId: String): IO[AckOutcome] =
+    sendControlFrame(
+      label = s"ack ($eventId)",
+      noSocketMsg = s"ack-not-sent reason=no_live_socket: no registered relay socket for $eventId",
+      closedMsg = s"ack-not-sent reason=no_live_socket: relay socket output closed for $eventId",
+      frame = NeblinkRelayTunnel.ackFrame(eventId)
+    )
 
   /**
    * D6 binding-transfer confirmation report (phase 3c plan §8 component ①):
@@ -1129,41 +1159,12 @@ final class NeblinkRelayTunnel(
    * acceptance.
    */
   def sendBindConfirm(code: String, ttlSec: Long): IO[AckOutcome] =
-    val frame = NeblinkRelayTunnel.bindConfirmFrame(code, ttlSec)
-    wsRef match
-      case None =>
-        logger
-          .debug("bind-confirm-not-sent reason=no_live_socket: no registered relay socket")
-          .as(AckOutcome.NoLiveSocket)
-      case Some(w) if w.isOutputClosed() =>
-        logger
-          .debug("bind-confirm-not-sent reason=no_live_socket: relay socket output closed")
-          .as(AckOutcome.NoLiveSocket)
-      case Some(w) =>
-        IO.blocking {
-          try
-            val fut = w.sendText(frame.noSpaces, true)
-            fut.whenComplete { (_, err) =>
-              if err != null then
-                logger.debugSync(
-                  s"bind_confirm frame write reported async failure: ${NeblinkRelayTunnel.describeErr(err)}"
-                )
-            }
-            AckOutcome.Sent
-          catch
-            case e: Exception =>
-              val reason = NeblinkRelayTunnel.describeErr(e)
-              logger.debugSync(s"bind_confirm send failed: $reason")
-              AckOutcome.SendFailed(reason)
-        }.handleErrorWith(e =>
-          logger
-            .debug(s"bind_confirm send error: ${e.getMessage}")
-            .as(AckOutcome.SendFailed(NeblinkRelayTunnel.describeErr(e)))
-        )
-
-    end match
-
-  end sendBindConfirm
+    sendControlFrame(
+      label = "bind_confirm",
+      noSocketMsg = "bind-confirm-not-sent reason=no_live_socket: no registered relay socket",
+      closedMsg = "bind-confirm-not-sent reason=no_live_socket: relay socket output closed",
+      frame = NeblinkRelayTunnel.bindConfirmFrame(code, ttlSec)
+    )
 
   /**
    * presence v2 (C6): handle a server-pushed DeviceStatusUpdate frame.

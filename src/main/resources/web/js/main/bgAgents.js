@@ -14,10 +14,16 @@ import { key } from '../branding.js';
 // （subagents.kind* 已整族退役）。协议/来源数据词经 badgeFaceOfKind 单点归一。
 import { badgeWord, badgeFaceOfKind, isMemberOnlyBadge } from '../termWords.js';
 import { escapeHtml, isBgAgentId, createIconsIn, statusIcon, bgHealthNorm } from '../utils.js';
+// 统一图标钮批（2026-11-26 18:40 作者令「为什么重置按钮有些不统一」）：行右槽的
+// 恢复/删除圆钮不再各自写图标名，只给语义键（data-nf-ic）与 nfIconHtml——同一语义
+// 全产品同一图形，单源 = js/iconButtons.js 的 NF_ICON。
+import { nfIconHtml } from '../iconButtons.js';
 // 三行结构批（2026-11-05）：状态位的唯一发射点（图标 + 色调 + 无障碍文案单表）。
 import { bgStatusHtml } from '../bgRowStatus.js';
 import { findViewBySessionId, activeView, setActiveView, chatViews } from '../chatView.js';
-import { fmtUptime, isFailedSnapshotStatus } from '../managePanel.js';
+// managePanel 的停止腿（WS cancelAgent + 1.5s 无结果回落 interrupt）是本面板
+// 「删除运行中行」的唯一复用点——不在本文件复制第二套停止逻辑（行级圆钮批 2026-11-26）。
+import { fmtUptime, isFailedSnapshotStatus, requestStopSession } from '../managePanel.js';
 import { openStepPopup as openFlowStepPopup } from '../flowAgentPopup.js';
 import { openStepPopup as openBgAgentPopup } from '../bgAgentPopup.js';
 import { resolveProviderLabel } from '../providerFailureStatus.js';
@@ -839,6 +845,11 @@ function bgScopeStoreInfo(child, parentSid) {
     // status 三元），面板因此把 29 天龄的待恢复行画成「进行中」。判据与 [[bgStoreChildState]]
     // 同源同值（两条呈现链不许再打架）。
     pendingRecovery: status === 'pending-recovery',
+    // 行级生命周期批（作者令 2026-11-26 17:09）：durable store 的**原始状态词**随行带出
+    // ——下面 `status` 把 cancelled 归进 Idle + done=true（呈现面既有折法），于是
+    // 「正常完成」与「取消」在 info.done 上是同一个读数；完成即消失的判据必须能分辨
+    // 二者（cancelled 属「不正常」，留在面板），故原样留一份未折的源词。
+    storeStatus: status,
     sessionId: String(c.taskId || ''),
     parentSessionId: String(c.parentSessionId || parentSid || ''),
     name: String(c.agentName || ''),
@@ -1690,7 +1701,17 @@ function bgRowPlan(model, bucketSid) {
   // ④ 层级缩进批（2026-11-05 腿②）：基座序 → **树序**（父行后紧跟整棵子树，同父兄弟
   // 保持基座序；无嵌套时与基座序逐位相同——既有行序零回归）。深度/子树同点产出，
   // 渲染面（折叠剪枝）与回归 dump（data-bg-depth）共用这一份。
-  const tree = bgRowTree(items);
+  let tree = bgRowTree(items);
+  // ⑥ 行级生命周期 prune（作者令 2026-11-26 17:09 · 见 bgRowLifecyclePrune 头注）：
+  // **正常完成行**（无保留后代）与**用户逐行删除的行**在这里从行集摘掉——行集、树、
+  // 野判定与两个计数全部基于摘后的同一份行，故「完成行消失 / 删一行」与
+  // data-bg-row-total、头部计数天然同步（第二律：签与行集同源，不留第二套账）。
+  // 树必须按保留集重建：深度/父子边/树序都是行集的函数，不能带着已删行继续算。
+  // 变量名保持 `tree`（= 本帧**生效**的行集）：后续野判定/父态/计数/渲染全部读它，
+  // 没有第二份「未摘行集」在下游流通。
+  const keptRows = bgRowLifecyclePrune(tree);
+  const prunedItems = tree.order.filter((r) => keptRows.has(r));
+  if (prunedItems.length !== tree.order.length) tree = bgRowTree(prunedItems);
   // ⑤ 野节点归置批（2026-11-05 腿③）：判定式单点（bgOrphanRowKeys）在**收敛+树序之后**
   // 跑一次，结论写到 row.wild——渲染面只读这个布尔，不在渲染分支里自算野性。行集与
   // 计数（total）**不因归置而变**：野行照旧计入（一行不丢），只是换一个归置面出镜。
@@ -2090,6 +2111,46 @@ function bgAddrPart(info) {
     + escapeHtml(addr) + '</span>';
 }
 
+/**
+ * 行右槽的圆钮（作者令 2026-11-26 17:09 逐字「在各条目右边用圆形按钮来删除或者恢复」）。
+ *
+ * 形态：零文字圆钮（图标 + aria-label + title——读屏与悬停同知，`textContent` 恒为空）；
+ * 尺寸/间距/深浅色全部走既有点令牌（见 chat.css「统一图标钮族」单块；图标名不在此处
+ * 写死——由语义键经 js/iconButtons.js 的 NF_ICON 唯一发射，作者令 2026-11-26 18:40）。
+ *
+ * 语义（一处写死，渲染面不各自解释）：
+ *   · 删除 = 把**行会话定位键**写进既有本地隐藏集合（后端归档端点早已退役，删除 = 本地
+ *     视图事实，不伪装成服务端权威）；运行中行的删除**同时请求停止该会话**（后端无
+ *     session 级 pause 端点 ⇒ 删除运行行 = 停止 + 移出面板），故带 `data-bg-row-stop`；
+ *   · 恢复 = 既有 `data-bg-restore` 路径（POST /api/delegates/restore），只给**真可恢复**
+ *     的行（pending-recovery）；cancelled 在 `ManualRevival.isRestorableRow` 里不可恢复
+ *     ⇒ 不给钮（不做死按钮）。
+ *
+ * @param {{rowKey: string, state: string, restorable?: boolean}} args
+ * @returns {string} 行右槽 HTML（rowKey 缺席 = 不给槽——没有键就没法定位这一行）
+ */
+function bgRowActionsHtml({ rowKey, state, restorable = false }) {
+  const rowKeyStr = String(rowKey || '');
+  if (!rowKeyStr) return '';
+  const running = String(state || '') === 'active';
+  const delLabel = running ? t('subagents.rowStopDelete') : t('subagents.rowDelete');
+  const delTip = running ? t('subagents.rowStopDeleteTip') : t('subagents.rowDeleteTip');
+  const stopAttr = running ? ' data-bg-row-stop="1"' : '';
+  const restoreBtn = restorable
+    ? '<button type="button" class="nf-ic-btn bg-row-btn nf-ic-key" data-nf-ic="restore"'
+      + ' data-bg-restore="' + escapeHtml(rowKeyStr)
+      + '" aria-label="' + escapeHtml(t('delegate.restore')) + '" title="'
+      + escapeHtml(t('subagents.rowRestoreTip')) + '">' + nfIconHtml('restore') + '</button>'
+    : '';
+  return '<span class="bg-row-actions" role="group" aria-label="' + escapeHtml(t('subagents.rowActions')) + '">'
+    + restoreBtn
+    + '<button type="button" class="nf-ic-btn bg-row-btn nf-ic-key" data-nf-ic="delete"'
+    + ' data-bg-row-clear="' + escapeHtml(rowKeyStr) + '"'
+    + stopAttr + ' aria-label="' + escapeHtml(delLabel) + '" title="' + escapeHtml(delTip) + '">'
+    + nfIconHtml('delete') + '</button>'
+    + '</span>';
+}
+
 export function bgTaskRowHtml(id, info, opts = {}) {
   const rawState = bgRowState(info);
   // 延续态覆写只对终态基座行生效（进行中 delegate 行的链子行走普通两级呈现）。
@@ -2274,13 +2335,12 @@ export function bgTaskRowHtml(id, info, opts = {}) {
       + (up.live ? ' data-started-at="' + info.startedAt + '"' : ' data-ended="1"')
       + '>' + escapeHtml(fmtUptime(up.ms)) + '</span>'
     : '';
-  // 待恢复行的**逐行恢复入口**（与 store 子条目行同款单点：同一徽标类、同一 REST 缝
+  // 待恢复行的**逐行恢复入口**（与 store 子条目行同款单点：同一 REST 缝
   // [[delegateApi.restoreDelegate]]、接线在 renderBgAgentDropdown 的 [data-bg-restore]
-  // 绑定）——「不在跑、等你决定的身份」与在飞行显式分家：给它词，也给它出口。
-  const pendingRecoveryChip = rowState === 'pending-recovery'
-    ? '<button class="bg-task-wake" type="button" data-bg-restore="' + escapeHtml(sid)
-      + '" title="' + escapeHtml(t('delegate.restore')) + '">' + escapeHtml(t('delegate.restore')) + '</button>'
-    : '';
+  // 绑定）——「不在跑、等你决定的身份」与在飞行显式分家。
+  // 行级圆钮批（作者令 2026-11-26 17:09）：恢复从「L1 里的带文字 chip」搬进行右槽
+  // （bgRowActionsHtml：零文字圆钮、与删除钮同族同尺寸）；L1 不再挂按钮（主名是唯一
+  // 收缩池）。
   // Retries chip: only when >0 (0 is noise — user ruling ②).
   const retries = info.retryCount || 0;
   const retriesPart = retries > 0
@@ -2500,6 +2560,14 @@ export function bgTaskRowHtml(id, info, opts = {}) {
   const line3 = (actionPart || summaryPart || diagPart)
     ? '<div class="bg-task-line bg-task-row-line3 bg-task-subline">' + actionPart + summaryPart + diagPart + '</div>'
     : '';
+  // 行右槽（作者令 2026-11-26 17:09）：删除钮恒在；恢复钮只给真可恢复的
+  // pending-recovery 行。键 = 行会话定位键（bgRowLocatorKey 同一条缝：点击删除写进
+  // 本地隐藏集合的键，必须与模型 prune 读的键逐字相同）。
+  const actionsPart = bgRowActionsHtml({
+    rowKey: String((info && info.sessionId) || id || '').replace(/^team-/, ''),
+    state: rowState,
+    restorable: rowState === 'pending-recovery',
+  });
   return    '<div class="bg-task-row' + (rawState === 'done' && !chainContinued ? ' done' : '') + levelCls + '"' + levelAttr + wildAttr + absentAttr + agentflowAttr + bgDepthAttrs(Number(opts.depth) || 0) + bgCollapseAttrs(childCount, collapsedNow) + ' role="listitem" tabindex="0" ' + clickAttr + '>' +
     bgDepthText(opts.depth) +
     railPart +
@@ -2508,7 +2576,6 @@ export function bgTaskRowHtml(id, info, opts = {}) {
       '<div class="bg-task-line bg-task-main bg-task-row-line1">' +
         namePart +
         bgStatusHtml(statusState, { label: statusLabel, title: execution?.reason || chainTip, tone: statusTone }) +
-        pendingRecoveryChip +
         endedPart +
         uptimePart +
       '</div>' +
@@ -2517,6 +2584,7 @@ export function bgTaskRowHtml(id, info, opts = {}) {
       '</div>' +
       line3 +
     '</div>' +
+    actionsPart +
   '</div>';
 }
 
@@ -2540,10 +2608,8 @@ function bgStoreChildHtml(child, agentflowKey, opts = {}) {
     ? t('delegate.pendingRecovery')
     : state === 'cancelled' ? t('flowmap.st.cancelled')
     : t('subagents.status.' + (state === 'active' ? 'running' : state));
-  const restoreChip = pendingRecovery
-    ? '<button class="bg-task-wake" type="button" data-bg-restore="' + escapeHtml(sid) +
-      '" title="' + escapeHtml(t('delegate.restore')) + '">' + escapeHtml(t('delegate.restore')) + '</button>'
-    : '';
+  // 行级圆钮批（作者令 2026-11-26 17:09）：store 子行同款——恢复搬进行右槽（零文字
+  // 圆钮，仍走 `data-bg-restore` 既有 REST 缝），另加删除钮；L1 不再挂按钮。
   const kindWord = bgMemberKindWord({ source: String(c.source || ''), sessionId: sid });
   const rawName = String(c.agentName || '') || sid;
   const desc = String(c.description || c.prompt || '');
@@ -2588,11 +2654,11 @@ function bgStoreChildHtml(child, agentflowKey, opts = {}) {
       '<div class="bg-task-line bg-task-main bg-task-row-line1">' +
         namePart +
         bgStatusHtml(state === 'cancelled' ? 'done' : state, { label: statusLabel }) +
-        restoreChip +
       '</div>' +
       '<div class="bg-task-line bg-task-row-line2 bg-task-badges">' + kindPart + retriesPart + '</div>' +
       line3Part +
     '</div>' +
+    bgRowActionsHtml({ rowKey: sid, state, restorable: pendingRecovery }) +
   '</div>';
 }
 
@@ -2659,59 +2725,95 @@ function countPendingRecovery(model) {
   return n;
 }
 
-// ── 历史折叠（作者令 2026-11-23「很多卡在那」· 590 历史卡堆叠）─────────────────────
-// 终态（done/error）的顶层行 = 历史。展示上限 BG_HISTORY_VISIBLE 条，其余收进一行
-// 「历史 · N 条」折叠钮（默认收起，可展开）。运行中的行永不折叠。
-// 「清除历史视图」= 客户端本地隐藏（后端归档端点已整体退役，PresenceRoutes.scala:1204，
-// 无法真删）：被隐藏的终态行写入本地键；行再次进入运行态即自动解除隐藏。
-export const BG_HISTORY_VISIBLE = 6;
-const BG_HISTORY_HIDDEN_KEY = key('bg_history_hidden_v1');
-let bgHistoryExpanded = false;
+// ── 逐行本地隐藏（行级删除）与行生命周期 prune ─────────────────────────────────
+// 作者令 2026-11-26 17:09：「不用历史折叠态…完成了的，就正常消失，不正常的和进行中
+// 的就留在面板，然后在各条目右边用圆形按钮来删除或者恢复。」
+//
+// 机制来源：本节就是**既有「按 sessionId 本地隐藏」那一套**（原「清除历史视图」用的
+// 同一存储键、同一集合形态），只是消费面从「历史候选」换成「行集单点」：
+//   · 后端归档端点早已整体退役（PresenceRoutes.scala:1204）⇒ 无法真删，删除 = 本地
+//     隐藏（前端视图事实，不伪装成服务端权威）；
+//   · 键名 `bg_history_hidden_v1` 原样保留：线上已有的隐藏状态继续有效，不迁移、不丢。
+const BG_ROW_HIDDEN_KEY = key('bg_history_hidden_v1');
 
-function bgHistoryHiddenSet() {
+function bgRowHiddenSet() {
   try {
-    const arr = JSON.parse(localStorage.getItem(BG_HISTORY_HIDDEN_KEY) || '[]');
+    const arr = JSON.parse(localStorage.getItem(BG_ROW_HIDDEN_KEY) || '[]');
     return new Set(Array.isArray(arr) ? arr.map(String) : []);
   } catch (_) { return new Set(); }
 }
-function bgHistoryHiddenSave(set) {
-  try { localStorage.setItem(BG_HISTORY_HIDDEN_KEY, JSON.stringify([...set])); } catch (_) { /* 配额：本次会话内有效 */ }
+function bgRowHiddenSave(set) {
+  try { localStorage.setItem(BG_ROW_HIDDEN_KEY, JSON.stringify([...set])); } catch (_) { /* 配额：本次会话内有效 */ }
 }
-
-/** 历史候选 = 无父的顶层终态行（标签面 root/struct 与运行中行不入）。 */
-function bgHistoryCandidates(tree) {
-  return tree.order.filter((row) => !tree.parentOf.get(row)
-    && row.level !== 'root' && row.level !== 'struct' && !row.storeChild
-    && (bgPlanRowState(row) === 'done' || bgPlanRowState(row) === 'error'));
+/** 显式解除某行的本地隐藏（恢复成功后使用——恢复是用户的反向决定）。 */
+function bgRowHiddenForget(rowKey) {
+  const k = String(rowKey || '');
+  if (!k) return;
+  const set = bgRowHiddenSet();
+  if (!set.delete(k)) return;
+  bgRowHiddenSave(set);
 }
 
 /**
- * 历史折叠计划（纯函数，便于闸测）：返回 { folded:Set<row>, foldCount, candidates }。
- * - 用户已「清除历史视图」的终态行：不出镜、不计入折叠数；
- * - 其余历史候选：前 BG_HISTORY_VISIBLE 条出镜，余下进折叠组（展开态则全部出镜）。
+ * 行生命周期状态（完成即消失的**唯一判据**，只在 prune 内用）：store 侧行必须读
+ * **原始 store 状态**（`row.storeChild.status` / info.storeStatus），不能用
+ * `bgPlanRowState` 的折法——那里把 cancelled 折成 done=true（`bgScopeStoreInfo`），
+ * 而 cancelled 属「不正常、留在面板」。
  */
-export function bgHistoryFoldPlan(tree) {
-  const hidden = bgHistoryHiddenSet();
-  const candidates = bgHistoryCandidates(tree);
-  const userHidden = new Set(candidates.filter((r) => hidden.has(String(bgRowSessionKey(r)))));
-  const rest = candidates.filter((r) => !userHidden.has(r));
-  const folded = bgHistoryExpanded ? new Set() : new Set(rest.slice(BG_HISTORY_VISIBLE));
-  return { folded, foldCount: folded.size, userHidden, candidates: rest };
+function bgRowLifecycleState(row) {
+  const c = (row && row.storeChild) || null;
+  if (c) return bgStoreChildState(String(c.status || ''));
+  const info = (row && row.info) || {};
+  if (info.storeStatus) return bgStoreChildState(String(info.storeStatus));
+  return bgPlanRowState(row);
 }
 
-/** 历史折叠钮（组头样式的一行；data-* 供点击委派与闸测读数）。 */
-function bgHistoryFoldHtml(foldCount, candidateCount) {
-  // 无可折叠条数且未展开 ⇒ 不给折叠钮（只留清除入口）；展开态恒给「收起历史」。
-  const toggle = bgHistoryExpanded
-    ? '<button type="button" class="bg-history-toggle" data-bg-history-toggle>' + escapeHtml(t('subagents.historyCollapse')) + '</button>'
-    : foldCount > 0
-      ? '<button type="button" class="bg-history-toggle" data-bg-history-toggle>'
-        + escapeHtml(t('subagents.historyFold', { count: foldCount }) + ' · ' + t('subagents.historyExpand')) + '</button>'
-      : '';
-  return '<div class="bg-history-fold" data-bg-history-fold="' + candidateCount + '">' + toggle
-    + '<button type="button" class="bg-history-clear" data-bg-history-clear>' + escapeHtml(t('subagents.historyClear')) + '</button>'
-    + '</div>';
+/**
+ * 行生命周期 prune（模型单点，纯函数、可测）：返回**应当出镜并计入行集**的行集合。
+ *
+ * 两条真实的删除理由（作者口径逐字）：
+ *   ① 正常完成（plan 状态 `done`）且没有「被保留下来的后代」⇒ 完成即消失。带活子/异常
+ *      子的完成行是**容器行**，子树不能脱离父行出镜，故留下（活链组头的既有口径不变）；
+ *   ② 用户逐行删除（本地隐藏集合命中该会话定位键）⇒ 该行连同其子树消失。
+ *      `struct` / `root` 是标签面行（不计计数）：子树全没了它就是空标签，一并摘掉。
+ *
+ * 「只影响这一行」由此是结构保证：命中判据 = 该行的会话定位键（单点
+ * bgRowSessionKey），删一行不动别人的键、不改别人的行对象。
+ *
+ * @param {{order: Array<any>, roots: Array<any>, parentOf: Map<any, any>, kids: Map<any, Array<any>>, depth: Map<any, number>}} tree
+ * @returns {Set<any>} 保留下来的行对象集合
+ */
+export function bgRowLifecyclePrune(tree) {
+  const hiddenKeys = bgRowHiddenSet();
+  const drop = new Set();
+  const visit = (row) => {
+    const kids = tree.kids.get(row) || [];
+    const rowKey = bgRowSessionKey(row);
+    if (rowKey && hiddenKeys.has(String(rowKey))) drop.add(row);
+    if (drop.has(row)) for (const k of kids) drop.add(k);
+    for (const k of kids) visit(k);
+  };
+  for (const root of (tree.roots || [])) visit(root);
+  const keep = new Set();
+  const order = [...tree.order].reverse(); // 自底向上：先定子行去留，再定父行
+  for (const row of order) {
+    if (drop.has(row)) continue;
+    const kids = tree.kids.get(row) || [];
+    const keptKid = kids.some((k) => keep.has(k));
+    const state = bgRowLifecycleState(row);
+    const normalDone = state === 'done';
+    const labelFace = row.level === 'root' || row.level === 'struct';
+    // flow 结构投影行（chain.nodes 的 flow-step）**不按完成消失**：它是所属编排的
+    // 执行序列面（步骤甲乙丙的顺序本身就是信息，少了中间一步就看不懂链），不是一条
+    // 可清理的智能体条目——作者口径里的「条目」= 智能体/子任务行。
+    const flowProjection = !!(row.child && row.child.type === 'flow');
+    if (labelFace && !keptKid) continue;       // 空标签面行不留
+    if (normalDone && !keptKid && !flowProjection) continue; // 正常完成即消失（容器行留下）
+    keep.add(row);
+  }
+  return keep;
 }
+
 
 export function renderBgAgentDropdown() {
   if (!activeView) return;
@@ -2779,10 +2881,17 @@ export function renderBgAgentDropdown() {
     if (pendingCount > 0) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'bg-task-wake bg-restore-all';
+      // 统一图标钮批（2026-11-26 18:40）：一键恢复与行内恢复圆钮是**同一语义**
+      // （data-bg-restore 同一条 REST 缝），图形/墨色/态因此必须同族——标注变体
+      // 只多一个词，不多一套颜色。（词保留：一次作用于多行，光图形说不清范围。）
+      btn.className = 'bg-task-wake bg-restore-all nf-ic-labeled';
       btn.setAttribute('data-bg-restore-all', '');
+      btn.setAttribute('data-nf-ic', 'restore');
       btn.title = t('delegate.restoreAll');
-      btn.textContent = t('delegate.restoreAll');
+      // 图形走唯一发点（可信静态 SVG），词走文本节点 —— 两者都不经「裸 innerHTML 赋值」
+      // （组件契约 R5：消息内容才需要 mdHtmlGate，图标/词表文案不需要，也不该开例）。
+      btn.insertAdjacentHTML('beforeend', nfIconHtml('restore', 12));
+      btn.append(document.createTextNode(t('delegate.restoreAll')));
       headerEl.appendChild(btn);
     }
   }
@@ -2825,18 +2934,12 @@ export function renderBgAgentDropdown() {
     // 经 chainBySid 兜底解析（与链子行同一缝）。
     if (g.synthesized) chainBySid.set(g.sid, g.info);
   }
-  // 历史折叠（2026-11-23）：超出展示上限的终态顶层行 / 用户已清除的历史行不出镜；
-  // 折叠钮仅在首个被折叠行的位置出现一次。子树随父（hidden 沿父链下传）。
-  const histPlan = bgHistoryFoldPlan(tree);
-  let histFoldEmitted = false;
+  // 行级生命周期（作者令 2026-11-26 17:09「完成了的就正常消失」）：正常完成行与
+  // 用户逐行删除的行已在模型单点（bgRowPlan 的 bgRowLifecyclePrune）从行集里摘掉，
+  // 本循环只做**折叠剪枝**（收起某行 ⇒ 其子树不出镜，行集与计数不受影响）。
   for (const row of tree.order) {
     const parentRow = tree.parentOf.get(row) || null;
     if (parentRow && hidden.has(parentRow)) { hidden.add(row); continue; }
-    if (histPlan.folded.has(row) || histPlan.userHidden.has(row)) { hidden.add(row); continue; }
-    if (!histFoldEmitted && histPlan.candidates.length && row === histPlan.candidates[0]) {
-      histFoldEmitted = true;
-      htmlParts.push(bgHistoryFoldHtml(histPlan.foldCount, histPlan.candidates.length));
-    }
     const depth = tree.depth.get(row) || 0;
     const kids = tree.kids.get(row) || [];
     const childCount = kids.length;
@@ -2941,27 +3044,31 @@ export function renderBgAgentDropdown() {
   // 与本地行不同轴——本批不动其归属。
   htmlParts.push(remoteHtml);
   listEl.innerHTML = htmlParts.join('');
-  // 历史折叠钮委派（展开/收起 = 切本地标志并重绘；清除 = 把当前终态历史行写入本地隐藏键）。
-  const histToggle = listEl.querySelector('[data-bg-history-toggle]');
-  if (histToggle) histToggle.addEventListener('click', (e) => {
-    e.stopPropagation();
-    bgHistoryExpanded = !bgHistoryExpanded;
-    renderBgAgentDropdown();
-  });
-  const histClear = listEl.querySelector('[data-bg-history-clear]');
-  if (histClear) histClear.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const hidden = bgHistoryHiddenSet();
-    for (const row of histPlan.candidates) hidden.add(String(bgRowSessionKey(row)));
-    for (const row of histPlan.userHidden) hidden.add(String(bgRowSessionKey(row)));
-    bgHistoryHiddenSave(hidden);
-    bgHistoryExpanded = false;
-    renderBgAgentDropdown();
+  // 行级圆钮（作者令 2026-11-26 17:09「在各条目右边用圆形按钮来删除或者恢复」）：
+  //   · 删除 = 把该行会话定位键写进**既有本地隐藏集合**（同一 localStorage 键，不发明
+  //     第二套），下一帧模型单点即把它连同子树摘掉；运行中行的删除同时请求停止该会话
+  //     （后端无 session 级 pause 端点，删除运行行 = 停止 + 移出面板）；
+  //   · 恢复 = 既有 `data-bg-restore` 路径（POST /api/delegates/restore），成功后显式
+  //     解除隐藏（若这一行此前被删过）。
+  // 两枚都停冒泡：行体点击仍是开详情。
+  listEl.querySelectorAll('[data-bg-row-clear]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const key = btn.getAttribute('data-bg-row-clear');
+      if (!key) return;
+      const localHidden = bgRowHiddenSet();
+      localHidden.add(String(key));
+      bgRowHiddenSave(localHidden);
+      if (btn.getAttribute('data-bg-row-stop') === '1') requestStopSession(key);
+      renderBgAgentDropdown();
+    });
   });
   // 行集收敛批（2026-11-02 第二律）：模型单点把「本帧渲染的本地行数」写进列表
   // 属性（data-bg-row-total），与头部计数同源同值——回归可机械核对「签 vs 行集」。
   // data-bg-row-total = 行集长度（model.total，名实相符：行总数）；
   // data-bg-running-count = running 数（头部计数 / 智能体签的同源读数）。
+  // 行级生命周期批（2026-11-26）：total 已是**摘掉正常完成行与用户删除行之后**的行集
+  // 长度（prune 在模型单点完成）⇒ 完成行消失与头部计数同步，不需要第二套账。
   listEl.setAttribute('data-bg-row-total', String(model.total));
   listEl.setAttribute('data-bg-running-count', String(runningCount));
   listEl.setAttribute('data-bg-active-count', String(model.activeCount));
@@ -3069,6 +3176,8 @@ export function renderBgAgentDropdown() {
       if (!taskId) return;
       btn.disabled = true;
       restoreDelegate(taskId).then((r) => {
+        // 行级圆钮批：恢复是删除的反向决定——成功即解除该行的本地隐藏（若被删过）。
+        if (r && r.state === 'ok') bgRowHiddenForget(taskId);
         import('../modal.js').then((m) => {
           if (r && r.state === 'ok') m.showToast(t('delegate.restoreDone', { count: 1 }));
           else m.showToast(t('delegate.restoreFailed', { error: String((r && r.data && r.data.error) || (r && r.status) || 'network') }), 'error');

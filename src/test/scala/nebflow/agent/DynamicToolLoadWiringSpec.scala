@@ -32,6 +32,10 @@ class DynamicToolLoadWiringSpec extends FunSuite:
     def allowed(defn: AgentDef, isFlowNode: Boolean = false): Set[String] =
       buildAllowedToolSet(defn, isFlowNode = isFlowNode)
 
+    def roleAllowed(defn: AgentDef, role: String): Set[String] =
+      buildAllowedToolSet(defn, isFlowNode = role == "flow", isDispatcher = role == "dispatcher",
+        delegateSession = role == "delegate", askSession = role == "ask", askGitViz = role == "ask-gitviz")
+
   private val probe = "mcp__plugin_dynload_probe__probe_tool"
 
   private def register(): Unit =
@@ -101,6 +105,19 @@ class DynamicToolLoadWiringSpec extends FunSuite:
         "撤权后执行门必须拒绝该工具（旧通告在场 ≠ 授权；双保险的第二半）"
       )
     finally ToolRegistry.unregisterTool(probe)
+
+  test("ordinary MCP configuration is not an engine grant"):
+    val base = AgentDef(name = "general", description = "", tools = Nil)
+    val browser = nebflow.core.plugin.PluginRegistry.engineGrantFor(List("plugin_browser-use_engine"))
+    val ordinary = base.copy(mcpServers = List("plugin_browser-use_engine"))
+    assert(CoreProbe.allowed(ordinary).intersect(browser).isEmpty)
+
+  test("request mount tool appears in role execution faces and tool plans"):
+    for name <- List("Nebula", "general", "project-dispatcher", "custom") do
+      val defn = AgentDef(name = name, description = "", tools = Nil, category = "standalone")
+      for role <- List("standard", "flow", "dispatcher", "delegate", "ask", "ask-gitviz") do
+        assert(CoreProbe.roleAllowed(defn, role).contains("request_plugin_mount"), s"missing $name/$role")
+      assert(CoreProbe.planFor(defn).wireTools.exists(_.name == "request_plugin_mount"), s"missing wire $name")
 
   test("plugin engine grant is dynamic and preserves the cacheable prefix"):
     val before = AgentDef(name = "general", description = "", tools = Nil, category = "standalone")

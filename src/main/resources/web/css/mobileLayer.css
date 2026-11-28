@@ -909,6 +909,30 @@ body.mobile-layer .mobile-page-nohead {
    透传悬浮批（ui-unification-20261103-mobile-canvas-topbar）：零底带几何收编
    .ds-chrome-band（navController.js 挂类；与 #mobile-fab-layer / .mf-cv-toolbar
    同一族，design-system.css 单源）—— 本块只留差档（零高 / z 20）。 */
+body.mobile-layer .mobile-panel-capsule {
+  position: absolute;
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  height: var(--band-d, 48px);
+  max-width: calc(100% - 160px);
+  padding: 0 var(--ds-space-4);
+  border-radius: var(--ds-radius-pill);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+body.mobile-layer .mobile-panel-actions {
+  position: absolute;
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
+  right: var(--mchrome-top, 16px);
+  width: var(--band-d, 48px);
+  height: var(--band-d, 48px);
+  pointer-events: none;
+}
 body.mobile-layer .mobile-page-header {
   height: 0;
   z-index: 20;
@@ -1198,9 +1222,19 @@ body.mobile-layer .mobile-page[data-page='settings'] .mobile-page-body {
   padding-top: 0;
   padding-bottom: 0;
 }
+body.mobile-layer .mobile-page[data-page='settings'] > .mobile-page-header {
+  position: relative;
+  flex: none;
+  height: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+  background: var(--color-bg, #f3f4f6);
+  pointer-events: auto;
+  /* 全面圆角（规范 §2.6）：本带是页体顶缘的底色带（bg 与页底同色），不自画一族圆角，
+     随页面壳 `.mobile-page` 的圆角档继承 —— 与壳合成一条圆边，不在壳内壁画假缝。 */
+  border-radius: inherit;
+}
 body.mobile-layer .mobile-page[data-page='settings'] #settings-content {
-  padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
-  scroll-padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+  padding-top: var(--ds-space-4);
+  scroll-padding-top: var(--ds-space-4);
 }
 
 /* ── 任务页面板（taskPanel.js 数据/卡渲染同源；浮层几何退役）────────── */
@@ -2208,7 +2242,8 @@ body.mobile-layer .mf-strip-quote:active { filter: brightness(0.92); }
    图标，无文字（作者令 2026-11-18 22:10）；故此前那条 `.mf-strip-quote-label` 规则
    已随可见文字一并删除。 */
 body.mobile-layer .mf-strip-quote svg { width: 16px; height: 16px; flex: 0 0 auto; }
-body.mobile-layer .mf-strip-chip.is-expanded .mf-strip-quote { display: inline-flex; }
+body.mobile-layer .mf-strip-chip.is-expanded .mf-strip-quote { display: inline-flex; transform: translateX(8px); }
+body.mobile-layer .mf-strip-chip.is-expanded .mf-cv-star { transform: translateX(-8px); }
 body.mobile-layer .mf-strip-chip.is-expanded .mf-strip-label { flex: 1 1 auto; }
 body.mobile-layer .mf-strip-label {
   min-width: 0;
@@ -3012,6 +3047,11 @@ body.mobile-layer #mobile-pages .mobile-page-body > #settings-modal #settings-co
   padding-bottom: var(--mobile-scroll-end);
   scroll-padding-bottom: var(--mobile-scroll-end);
 }
+/* Expanded model settings must clear the dock even when it is not the last card. */
+body.mobile-layer #settings-content #model-chain-section {
+  scroll-margin-bottom: var(--mobile-scroll-end);
+  margin-bottom: var(--mobile-scroll-end);
+}
 /* 个人主页（me）：资料卡。 */
 body.mobile-layer .mf-me-card {
   display: flex;
@@ -3123,16 +3163,8 @@ body.mobile-layer .mf-me-edit {
   cursor: pointer;
   touch-action: manipulation;
 }
-/* 提示文案（账号服务能力口径；件四起 = 「只展示真实读数」）。 */
-body.mobile-layer .mf-me-hint {
-  margin: var(--ds-space-3) var(--ds-space-6) 0;
-  font-size: var(--mfs-min);
-  line-height: 1.5;
-  color: var(--color-text-muted);
-}
-/* 绑定读数缺口说明（profile-complete 批，作者令「不许留『未知』而不解释」）：
-   与 .mf-me-hint 同一排版族，但**独立类名** —— 两条提示句各有各的判据（这条解释
-   读不到绑定、那条给编辑落点），合成一个类会让「哪句在说哪件事」不可机检。 */
+/* 绑定读数缺口说明（profile-complete 批，作者令「不许留『未知』而不解释」；
+   profile-page-cleanup 批起只剩 GitHub 一句）。 */
 body.mobile-layer .mf-me-gapnote {
   margin: var(--ds-space-3) var(--ds-space-6) 0;
   font-size: var(--mfs-min);
@@ -3630,6 +3662,30 @@ body.mobile-layer .ask-dock.closed .ask-input {
 body.mobile-layer #fm-group-create-overlay .fm-pick-modal {
   padding-top: calc(var(--ds-space-2) + env(safe-area-inset-top, 0px));
 }
+/* The header is absolutely positioned: modal padding alone cannot move it. */
+body.mobile-layer #fm-group-create-overlay .fm-pick-header {
+  top: env(safe-area-inset-top, 0px);
+}
+body.mobile-layer #fm-group-create-overlay .fm-pick-header .fm-modal-title {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: auto;
+  max-width: calc(100% - 160px);
+  min-height: var(--band-d, 48px);
+  padding: 0 var(--ds-space-4);
+  border-radius: var(--ds-radius-pill);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+body.mobile-layer #fm-group-create-overlay .fm-pick-actions {
+  position: absolute;
+  right: var(--ds-space-4);
+  width: var(--band-d, 48px);
+  height: var(--band-d, 48px);
+  pointer-events: none;
+}
 body.mobile-layer .fm-pick-back,
 body.mobile-layer .fm-pick-fab {
   width: var(--mtap-lg, 48px);
@@ -4000,7 +4056,7 @@ body.mobile-layer #secrets-overlay,
 body.mobile-layer .wsp-overlay,
 body.mobile-layer #modal-overlay:not(.takeover-live),
 body.mobile-layer #rules-overlay,
-body.mobile-layer .cfg-modal-overlay,
+body.mobile-layer .cfg-modal-overlay:not(.plugins-add-overlay),
 body.mobile-layer .flow-agent-overlay.fullscreen {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip);
@@ -4078,7 +4134,7 @@ body.mobile-layer #modal-box,
 body.mobile-layer #delete-box,
 body.mobile-layer #conflict-box,
 body.mobile-layer #rules-modal,
-body.mobile-layer .cfg-modal-overlay .cfg-modal,
+body.mobile-layer .cfg-modal-overlay:not(.plugins-add-overlay) .cfg-modal,
 body.mobile-layer #model-panel-overlay .model-panel,
 body.mobile-layer #dropbox-overlay .dropbox-modal {
   width: 100% !important;
@@ -4174,6 +4230,20 @@ body.mobile-layer .nf-lightbox { z-index: 320; }
    子页收编节点不在 #settings-modal 子树 ⇒ 天然可见。桌面零变化。
    ═══════════════════════════════════════════════════════════════════════ */
 body.mobile-layer #settings-modal .set-collapse-body { display: none !important; }
+/* 消息可见性内联批（2026-11-26 21:33 作者报「手机上怎么看不到消息可见性栏目的
+   配置」）——本组是唯一的例外：只有两枚开关 + 两行说明（无表单、无输入态），
+   层级子页对它是多余一跳，且上面这条 `display:none !important` 让手机设置页
+   只剩一枚下钻行，作者在手机上根本没找到那两个开关。
+   修法 = 手机层把该折叠体**内联铺开**（与桌面同一套开关、同一 storage 语义、
+   同一批 i18n key；桌面零变化，规则挂 body.mobile-layer）。
+   `!important` 同时压过 UA 的 `[hidden]{display:none}`——桌面开合旗标在手机层
+   不再有视觉后果（手机层永不折叠，故也不会出现「体展开、头收起」的错位）。
+   入口行在手机层退化为组标题：chevron（下钻 affordance）随子页一并退役。 */
+body.mobile-layer #settings-modal #message-display-body {
+  display: block !important;
+  padding-bottom: var(--ds-space-2, 8px);
+}
+body.mobile-layer #settings-modal #message-display-entry .set-nav-chev { display: none; }
 /* 入口行 chevron：设置页唯一 affordance 已统一为 iOS 右箭头（.set-nav-chev，
    settings-ios-rows 批 2026-11-06）—— 手机层下钻语义天然同向，零旋转规则。 */
 /* 收编进子页的折叠体：页体已带 72px 顶让位，补侧距与底距即可
@@ -4786,8 +4856,7 @@ body.mobile-layer .fm-row {
 /* 社交/好友请求动作钮与行内按钮族。 */
 body.mobile-layer #mobile-pages .fm-req-accept,
 body.mobile-layer #mobile-pages .fm-req-decline,
-body.mobile-layer #mobile-pages .fm-msg-btn,
-body.mobile-layer #mobile-pages .fm-search-btn {
+body.mobile-layer #mobile-pages .fm-msg-btn {
   min-width: var(--mtap);
   min-height: var(--mtap);
 }

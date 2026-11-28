@@ -22,7 +22,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, '..');
 const WEB = process.env.NB_WEB_ROOT ? resolve(process.env.NB_WEB_ROOT) : resolve(REPO_ROOT, 'src', 'main', 'resources', 'web');
 const PREFIX = process.env.SHOT_PREFIX || '';
-const OUT = resolve(REPO_ROOT, 'captures', 'provider-panel');
+const OUT = resolve(REPO_ROOT, '.stand/tmp/rules-panel-design/evidence/model-chain/provider-compare');
 const PORT = 8273; // 8100+ 自持；永不碰宿主 8080/6138
 const BASE = `http://127.0.0.1:${PORT}`;
 const MIME = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.ico': 'image/x-icon', '.json': 'application/json' };
@@ -118,7 +118,7 @@ async function openSettings(page) {
   });
   // 双树兼容：新树（本批）等统一面板；旧树（NB_WEB_ROOT=/tmp/nf-old-web 对照，
   // 改前形态）面板不存在——等旧设置节在场即可（截图腿照常落盘，用作改前对照）。
-  await page.waitForSelector('#provider-panel-host .nf-provider-panel, #settings-content .settings-section', { timeout: 15000 });
+  await page.waitForSelector('#provider-panel-host', { state: 'attached', timeout: 15000 });
   await page.waitForTimeout(500);
 }
 
@@ -138,6 +138,31 @@ for (const cell of CELLS) {
     await page.evaluate(() => document.getElementById('provider-panel-host')?.scrollIntoView({ block: 'start' }));
     await page.waitForTimeout(200);
     await page.screenshot({ path: join(OUT, `${PREFIX}${cell.tag}.png`), fullPage: false });
+  });
+}
+
+for (const cell of [{ width: 1440, height: 900, tag: 'comparison-desktop' }, { width: 375, height: 812, tag: 'comparison-mobile' }]) {
+  test(`provider tabs and model modes same frame ${cell.tag}`, async ({ page }) => {
+    await page.setViewportSize({ width: cell.width, height: cell.height });
+    await bootApp(page, 'light');
+    await openSettings(page);
+    await page.evaluate(async () => {
+      await (await import('/js/sidebar/providerPanel.js')).bindProviderPanel();
+      (await import('/js/modelPanel.js')).mountModelChainSection(document.getElementById('model-chain-section-body'));
+    });
+    await page.evaluate(() => {
+      const provider = document.querySelector('#provider-panel-host .nf-ptabs');
+      const modes = document.querySelector('#model-chain-modes');
+      if (!provider || !modes) throw new Error('missing actual provider or model controls');
+      const compare = document.createElement('div');
+      compare.id = 'control-comparison';
+      compare.style.cssText = 'position:fixed;inset:0;z-index:999999;background:white;padding:24px;display:flex;flex-direction:column;gap:24px';
+      compare.append(provider.cloneNode(true), modes.cloneNode(true));
+      document.body.append(compare);
+    });
+    await page.locator('#control-comparison .nf-ptabs').first().waitFor({ state: 'visible' });
+    await page.locator('#control-comparison #model-chain-modes').waitFor({ state: 'visible' });
+    await page.screenshot({ path: join(OUT, `${cell.tag}.png`) });
   });
 }
 

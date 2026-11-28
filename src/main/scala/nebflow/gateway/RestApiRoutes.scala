@@ -80,6 +80,13 @@ class RestApiRoutes(
   /** 登录回调域(AuthRoutes)成员 (using ctx: RestApiCtx) 的解析锚点(恒等于上面的 ctx)。 */
   private given RestApiCtx = ctx
 
+  /**
+   * 装配层取同一份 ctx（2026-11-26 批 ③）：服务端吊销自清钩子必须复用**同一套**
+   * 拆除依赖（会话簿 / discovery / 端口 / logger），而 `RestApiCtx` 只由本类构造
+   * ⇒ 暴露只读访问面，禁装配层另造第二份 ctx。
+   */
+  private[gateway] def restApiCtx: RestApiCtx = ctx
+
   def routes: HttpRoutes[IO] =
     HealthRoutes.routes(ctx) <+> SessionRoutes.routes(ctx) <+>
       // datalayer-spec 批 2026-10-30：聊天检索索引查询面（/api/search/chat，
@@ -98,6 +105,11 @@ class RestApiRoutes(
       // POST = 动作 / dryRun 探测。同族先例 = projects/<name>/open-in-app。
       RevealPathRoutes.routes(ctx) <+>
       NeblinkRoutes.routes(ctx) <+>
+      // 回环本机面（2026-11-26 批 ①/②）：`POST /api/neblink/local/logout`。
+      // 守卫三层（真实回环 socket + 严格 Host + Origin 白名单）全在
+      // [[LocalLoopback]] 单点；本面**不过**网关鉴权门（官网拿不到会话凭据，
+      // 身份证明走 proof 离线验签），也不读网站 cookie。
+      LocalLogoutRoutes.routes(ctx) <+>
       // 热更新地基（台账 #919 2026-10-27）：asset stamp 指纹单点——前端
       // hotStamp.js 轮询自愈的数据源（与 StaticRoutes.indexResponse 三静态面同源）。
       AssetStampRoutes.routes(ctx) <+>
@@ -118,6 +130,7 @@ class RestApiRoutes(
       // 感知域（统一 daemon 批 2026-10-29 起为代理腿；权威实现 = daemon 进程
       // PerceptionPanelRoutes）：面板条目 / 两问配置 / OTP 消费 / 草稿与发送——
       // `/api/perception` 前缀与既有域互不重叠；preset 保持引擎本地。
+      LocalAutoLoginRoutes.routes(ctx) <+>
       PerceptionRoutes.routes(ctx) <+>
       // 全设备统一更新（fleet 批 2026-11-01）：/api/update/fleet 四端点（计划/发起/
       // 中断/重试）+ /events 重连面。与既有 /api/update* 面互不重叠（本域前缀带

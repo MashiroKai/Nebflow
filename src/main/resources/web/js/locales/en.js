@@ -3,6 +3,11 @@
 export default {
   // === index.html static text ===
   'html.lang': 'en',
+  'card.imageFailed': 'Image could not be loaded',
+  'card.imageTicketFailed': 'Could not obtain a file ticket.',
+  'card.imageFetchFailed': 'Could not fetch the image.',
+  'card.imageEmpty': 'The image is empty or invalid.',
+  'card.imageRetry': 'Retry',
   'nav.newAgent': 'New Agent — add a new conversation agent',
   'nav.settings': 'Settings — configure providers, models, and preferences',
   'sidebar.sessions': 'Sessions',
@@ -365,7 +370,6 @@ export default {
 
   // === Friends & messages (A2A) ===
   'contacts.searchPlaceholder': 'Username / Email',
-  'contacts.search': 'Search',
   'contacts.notFound': 'User not found',
   'contacts.addFriend': 'Add',
   'contacts.self': 'This is you',
@@ -979,10 +983,15 @@ export default {
   // Sub-Agents panel (2026-08-25 subagents-panel spec) — state labels + empty state
   'subagents.header': 'Sub-agents · {count}',
   'subagents.empty': 'No running sub-agents',
-  'subagents.historyFold': 'History · {count} folded',
-  'subagents.historyExpand': 'Expand',
-  'subagents.historyCollapse': 'Collapse history',
-  'subagents.historyClear': 'Clear history view',
+  // Row-level delete / restore round buttons (author ruling 2026-11-26 17:09: no history
+  // fold in the panel; each entry gets round buttons to delete or restore). Buttons are
+  // icon-only on screen — these keys feed aria-label / title only.
+  'subagents.rowActions': 'Row actions',
+  'subagents.rowDelete': 'Remove this row',
+  'subagents.rowStopDelete': 'Stop and remove',
+  'subagents.rowDeleteTip': 'Removes only this row from the panel (local hide; other rows and session data untouched)',
+  'subagents.rowStopDeleteTip': 'Stops this session (cancel request) and removes this row; the backend has no pause endpoint, so "pause" is this stop request',
+  'subagents.rowRestoreTip': 'Restore this session (same id, continues the saved transcript)',
   'subagents.indicatorTitle': 'Background sub-agents',
   'subagents.status.running': 'Running',
   // Explicit waiting dock (Waiting): the row status word is "Docked, waiting"
@@ -1131,6 +1140,11 @@ export default {
   // ("…the shield … reverts to this setting after a restart") is gone with the
   // control — no dangling pointer to a non-existent entry is left.
   'settings.language': 'Language',
+  'settings.messageDisplay': 'Message display',
+  'settings.mainBlueMessages': 'Injected events',
+  'settings.mainBlueMessagesHint': 'Show messages injected by system and external events',
+  'settings.mainNonReport': 'Process text',
+  'settings.mainNonReportHint': 'Show process notes and closing remarks outside the report',
   'settings.autostart': 'Launch at Login',
   'settings.autostartUnsupported': 'Autostart is not supported in this runtime mode',
   'settings.autostartOn': 'Autostart enabled — {brand} will launch at login',
@@ -1460,12 +1474,20 @@ export default {
   'modelRules.mode.slots': 'Per-slot',
   'modelRules.mode.rules': 'Rules (takeover)',
   'modelRules.modeLabel': 'Model selection mode',
+  'modelRules.useConfig': 'Use this configuration',
   'modelRules.diagram': 'Diagram',
   'modelRules.source': 'Source',
   'modelRules.diagramEmpty': 'No rules yet.',
   'modelRules.draftLabel': 'Rule draft',
+  'modelRules.referenceTray': 'Rule node references',
+  'modelRules.referenceMissing': 'Invalid: node no longer exists',
+  'modelRules.referenceInvalidText': '[Invalid reference · {label} · {reason}]',
+  'modelRules.referenceRemove': 'Remove reference {label}',
+  'modelRules.referenceLimit': 'At most 8 nodes can be referenced',
   'modelRules.stage': 'Stage preview',
   'modelRules.apply': 'Apply',
+  'modelRules.reject': 'Reject',
+  'modelRules.retry': 'Retry action',
   'modelRules.stagedDiff': 'Staged diff (vs saved)',
   'modelRules.noChanges': 'No changes.',
   'modelRules.errLine': 'Line {line}',
@@ -1556,10 +1578,13 @@ export default {
   'settings.identityCardLabel': 'Account details',
   'settings.identityChangeAvatar': 'Change avatar',
   'settings.identityNotSignedIn': 'Not signed in',
+  'settings.identityBound': 'Linked',
+  'settings.identityNotBound': 'Not linked',
   'settings.identityUnknown': 'Unknown',
   'settings.avatarChangeUnavailable': 'The account service does not offer an avatar upload endpoint yet — the image was not uploaded.',
   'settings.profileSelf': 'Profile',
   'settings.profileClose': 'Close',
+  'settings.switchAccount': 'Switch account',
   'settings.profileUsername': 'Username',
   'settings.profileNickname': 'Nickname',
   'settings.profileEmail': 'Email',
@@ -1956,6 +1981,13 @@ export default {
   'askUser.attachAttached': 'Attached',
   'askUser.attachRetry': 'Retry',
   'askUser.attachUploadFailed': 'Failed',
+  'askUser.attachCardClosed': 'Question closed',
+  'askUser.attachNotAllowed': 'Attachments not allowed',
+  'askUser.attachLimitReached': 'Attachment limit reached',
+  'askUser.attachFileTooLarge': 'File too large',
+  'askUser.attachBusy': 'Upload busy; retry',
+  'askUser.attachServerError': 'Server could not save',
+  'askUser.attachAuthRequired': 'Sign-in required',
   'askUser.attachUploadFailedToast': '{name} failed to upload — retry or remove',
   'askUser.attachTooMany': 'At most {n} files per question',
   'askUser.attachTooLarge': '{name} exceeds the 100MB per-file limit',
@@ -3118,6 +3150,16 @@ export default {
   'plugins.statSkills': '{n} skills',
   'plugins.statMcp': '{n} MCP',
   'plugins.rejected': 'Rejected',
+  'plugins.addTitle': 'Add plugin',
+  'plugins.addHint': 'Paste a Stand plugin install link and review the verified plugin before installing.',
+  'plugins.addLink': 'Plugin install link',
+  'plugins.addCancel': 'Cancel',
+  'plugins.addPreview': 'Preview',
+  'plugins.addInstall': 'Install',
+  'plugins.addRequired': 'Enter an install link to continue.',
+  'plugins.addResolving': 'Checking the plugin source…',
+  'plugins.addInstalling': 'Installing plugin…',
+  'plugins.addSuccess': 'Plugin installed.',
   'plugins.loading': 'Loading...',
   'plugins.loadFailed': 'Failed to load plugin registry: {error}',
   'plugins.authRequired': 'Not signed in — sign up or log in to use plugins',
@@ -3734,12 +3776,8 @@ export default {
   'profile.deviceSignOutQueued': 'Sign-out request sent to that device; whether it takes effect is decided by that device own session.',
   'profile.deviceSignOutFailed': 'The sign-out request was not delivered; that device session is unchanged.',
   'profile.deviceSignOutRemoteUnsupported': 'That device keeps its own credential locally, so this device cannot sign it out - sign out on that device itself.',
-  'profile.editOnWebsite': 'Identity fields are read-only readings; to edit them go to the website account page {where}.',
   'profile.githubUnavailable': 'The account service returned no GitHub username (that reading comes from the GitHub account sent at sign-in).',
-  'profile.googleUnavailable': 'The Google binding is maintained on the website account page only; neither the local account service nor the sign-in credential carries it.',
-  // `profile.signedIn` removed with the me-page name block: in-card name/email is gone, so
-  // identity readings live in one place only (disclosure-dedup-spec.md §3.2 table 2 · U2)
-  // ⇒ zero emitters; the key is dropped rather than left dead.
+  // `profile.signedIn` removed with the me-page name block: identity readings live in one place only.
 
   // external-open batch (2026-11-19, author order "support pulling external files
   // into canvas"): dialog copy + a user-readable sentence per server refusal reason

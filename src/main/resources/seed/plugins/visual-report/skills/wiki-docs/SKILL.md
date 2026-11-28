@@ -251,6 +251,12 @@ machine-checked:
    item-by-item readout / step lines outside any `<details>`); the whole
    discipline and its thresholds are in "Figure first, words annotate" below.
 
+## ELI5 原则
+
+适用于结论／汇报类文档，包括仿真、调查和审计结论。面向刚进组的本科生或非本方向读者，每个结论按五问说明前因后果：为什么做；做了什么（一句话讲方法）；得到什么（数字与对照）；说明什么；还有什么未定、为什么未定。缺数据、缺统计量、前提未确认或口径未定时，逐项分析原因并写清补齐条件；不得含糊带过。先结论后细节，术语首次出现用一句话解释或链接词条，能画图优先给图。
+
+统一在结论区**之后**设标题含 `ELI5` 的独立小节。未定项单列，至少写 `未定：…`、`原因：…`、`补齐条件：…`；确无未定也分别说明无未定、判断原因和持续成立的条件。R21 `eli5-section-required` 对文件名时间块不早于 `20261124_165300` 的阶段文档生效：frontmatter `type` 为 conclusion、report、simulation-conclusion、investigation-conclusion、audit-conclusion，或文件名／一级标题含「结论」「汇报」「报告」即入范围。新结论类文档必须按命名制带创建时间块并使用上述 type 或标题关键词；无时间块的旧活文档不追溯，严格模式亦不追加 R21 存量失败。机检只确认标题与三项非空结构，不能判断原因是否充分，须人工审核五问和分析。
+
 Run before delivering any document batch:
 
 ```

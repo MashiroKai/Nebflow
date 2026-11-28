@@ -179,7 +179,10 @@ function trackErrors(page) {
   return errors;
 }
 
-/** Base seed: registered parent + active claimer + completed store child + wild row. */
+/** Base seed: registered parent + active claimer + terminal(abnormal) store child + wild row.
+ *  行级生命周期批（作者令 2026-11-26 17:09「完成了的就正常消失」）：store 子行取
+ *  **异常终态**（failed）——它仍是「终端后代」，本条要测的「终端后代挂在真实父下、
+ *  全终态父默认收起」因此成立；已完成档在此不再出镜（那是新口径的直接结果）。 */
 async function seedBase(page) {
   await setFixture(page, {
     rows: [
@@ -187,7 +190,9 @@ async function seedBase(page) {
       mirrorRow({ taskNo: '52', delegateId: PARENT2, title: '全终态父批', name: '终态批', status: 'completed', mode: 'dispatcher' }),
     ],
     children: {
-      [PARENT]: [{ taskId: DONE_CHILD, parentSessionId: PARENT, agentName: '侦察乙', description: '已完成侦察', status: 'completed', spawnedAt: T0 - 20 * 60_000, completedAt: T0 - 10 * 60_000, retryCount: 0, source: 'subagent' }],
+      [PARENT]: [{ taskId: DONE_CHILD, parentSessionId: PARENT, agentName: '侦察乙', description: '已结束侦察', status: 'failed', spawnedAt: T0 - 20 * 60_000, completedAt: T0 - 10 * 60_000, retryCount: 0, source: 'subagent' }],
+      // PARENT2 的保留子行（异常终态）：否则「全终态父」没有子树可收起（空标签面行被摘掉）。
+      [PARENT2]: [{ taskId: 'subagent-term-child', parentSessionId: PARENT2, agentName: '终态子', description: '终态父下的失败子行', status: 'failed', spawnedAt: T0 - 12 * 60_000, completedAt: T0 - 9 * 60_000, retryCount: 0, source: 'subagent' }],
     },
   });
   await inject(page, rootStart(LIVE_CHILD, { status: 'Processing', name: '侦察甲', taskDescription: '活跃后代', parentSessionId: PARENT }));
@@ -210,7 +215,7 @@ async function seedBase(page) {
 
 // ── ①②⑦ 结构父合成 + 终态保留 + 计数不含标签面 + 折叠默认 ────────────────────
 
-test('①②⑦ 活跃后代 ⇒ 结构父显示（注册行身份/零计数）；已完成后代保留；全终态父默认收起', async ({ page }) => {
+test('①②⑦ 活跃后代 ⇒ 结构父显示（注册行身份/零计数）；终端（异常）后代保留；全终态父默认收起', async ({ page }) => {
   const errors = trackErrors(page);
   await bootApp(page, 'zh-CN');
   await seedBase(page);
@@ -239,8 +244,9 @@ test('①②⑦ 活跃后代 ⇒ 结构父显示（注册行身份/零计数）�
   expect(active.collapsed).toBe('false');
   expect(terminal.collapsed).toBe('true');
 
-  // ② Retention: the active claimer and the completed store child both render
+  // ② Retention: the active claimer and the terminal (abnormal) store child both render
   //    under the structural parent at depth 1 (ownership rail, not a dep chip).
+  //    行级生命周期批：完成档已按作者令直接消失，故保留档取异常终态（failed）。
   const live = dump.rows.find((r) => r.sid === LIVE_CHILD);
   const done = dump.rows.find((r) => r.sid === DONE_CHILD);
   expect(live).toBeTruthy();
@@ -290,12 +296,15 @@ test('⑤ 同一会话双通路（live + store）⇒ 收敛一行', async ({ pag
   await bootApp(page, 'zh-CN');
   await seedBase(page);
   // DONE_CHILD also arrives as a live main-bucket row (same session id).
-  await inject(page, rootStart(DONE_CHILD, { status: 'Completed', name: '侦察乙', taskDescription: '已完成侦察', parentSessionId: PARENT }));
-  // 终态信号 = agentDone 写入的 done:true（agentStart 的 status 字样不构成终态）；同 ①②⑦ 的装置。
+  // 行级生命周期批（2026-11-26）：与 store 侧同档取**异常终态**（Error）——完成档
+  // 现在会直接消失，留着它反而测不到「同会话两通路收敛一行」。
+  await inject(page, rootStart(DONE_CHILD, { status: 'Processing', name: '侦察乙', taskDescription: '已结束侦察', parentSessionId: PARENT }));
+  // 终态信号：agentStart 的 status 字样不进桶（真实帧只带 Processing），故与既有装置一样
+  // 直写桶状态——本批取**异常终态**（Error）以对齐行级生命周期口径（完成档会直接消失）。
   await page.evaluate(async (aid) => {
     const s = (await import('/js/state.js')).default;
     for (const bucket of Object.values(s.sessionBgAgents)) {
-      if (bucket[aid]) { bucket[aid].done = true; bucket[aid].status = 'Completed'; }
+      if (bucket[aid]) { bucket[aid].status = 'Error: 侦察失败'; }
     }
   }, DONE_CHILD);
   await openPanel(page);
@@ -317,7 +326,8 @@ test('⑥ 镜像更新（delegate-chain-mirror-updated）⇒ 新 store 子行上
   await openPanel(page);
   expect((await dumpRows(page)).running).toBe('2'); // running 口径（2026-11-23）· LIVE + WILD 在跑
 
-  // Mirror gains another completed child of PARENT.
+  // Mirror gains another child of PARENT. 行级生命周期批（2026-11-26）：取**异常终态**
+  // （failed）——完成档会直接消失，测不到「后到的子行上屏」这件事本身。
   await setFixture(page, {
     rows: [
       mirrorRow(),
@@ -325,9 +335,10 @@ test('⑥ 镜像更新（delegate-chain-mirror-updated）⇒ 新 store 子行上
     ],
     children: {
       [PARENT]: [
-        { taskId: DONE_CHILD, parentSessionId: PARENT, agentName: '侦察乙', description: '已完成侦察', status: 'completed', spawnedAt: T0 - 20 * 60_000, completedAt: T0 - 10 * 60_000, retryCount: 0, source: 'subagent' },
-        { taskId: 'subagent-55556666', parentSessionId: PARENT, agentName: '侦察丙', description: '后到的已完成侦察', status: 'completed', spawnedAt: T0 - 8 * 60_000, completedAt: T0 - 5 * 60_000, retryCount: 0, source: 'subagent' },
+        { taskId: DONE_CHILD, parentSessionId: PARENT, agentName: '侦察乙', description: '已结束侦察', status: 'failed', spawnedAt: T0 - 20 * 60_000, completedAt: T0 - 10 * 60_000, retryCount: 0, source: 'subagent' },
+        { taskId: 'subagent-55556666', parentSessionId: PARENT, agentName: '侦察丙', description: '后到的失败侦察', status: 'failed', spawnedAt: T0 - 8 * 60_000, completedAt: T0 - 5 * 60_000, retryCount: 0, source: 'subagent' },
       ],
+      [PARENT2]: [{ taskId: 'subagent-term-child', parentSessionId: PARENT2, agentName: '终态子', description: '终态父下的失败子行', status: 'failed', spawnedAt: T0 - 12 * 60_000, completedAt: T0 - 9 * 60_000, retryCount: 0, source: 'subagent' }],
     },
   });
   await page.evaluate(() => window.dispatchEvent(new Event('delegate-chain-mirror-updated')));
@@ -335,7 +346,7 @@ test('⑥ 镜像更新（delegate-chain-mirror-updated）⇒ 新 store 子行上
   const dump = await dumpRows(page);
   console.log('[⑥] rows=' + JSON.stringify(dump.rows.map((r) => r.sid)) + ' total=' + dump.listTotal);
   expect(dump.rows.filter((r) => r.sid === 'subagent-55556666')).toHaveLength(1);
-  // 新增已完成子行不改 running（仍 LIVE + WILD = 2）——上屏但不计入在跑数。
+  // 新增终端（异常档）子行不改 running（仍 LIVE + WILD = 2）——上屏但不计入在跑数。
   expect(dump.running).toBe('2');
   expect(errors).toEqual([]);
 });

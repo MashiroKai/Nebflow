@@ -1256,6 +1256,7 @@
   <!-- KaTeX 运行库改为按需装载（rich-render 批 2026-11-05）：275KB 不再随开屏
        加载，首个 .nf-math 占位渲染时由 js/mathRender.js 注入 script。 -->
   <script defer src="vendor/highlight.min.js"></script>
+  <script type="module" src="js/mdRender.js"></script>
   <script type="module" src="js/main.js"></script>
   <!-- 卡窗静态引导看门狗（独立窗口本机加速批 2026-10-29）。诊断失地：模块图
        （main.js 及其 import 图）挂起/失败时 —— 拥塞隧道上模块 fetch 停摆、SW

@@ -225,7 +225,8 @@ RULES = (
     # 不得不补充的细节，就放在可点击展开的块里」）：条款原文见 SKILL.md ⑬。
     ("R19", "image-required", "以图为主：一篇文档至少要有一张图——图片引用（`![[…]]` / `![](…)` / `<img src>`）或 ```mermaid 围栏块，两种形态都算。一张图都没有的文档读者拿不到「图里一眼看懂」的那一层，只剩散文 ⇒ 违规。例外必须写在文档里：`<!-- wiki-figure-exempt: 理由 -->`（理由非空，对应条款 ⑬(d)「允许例外但必须显式声明为什么」）"),
     ("R20", "stacked-detail", "逐条细节不得敞在正文：一个 `##` 章节里连续 ≥12 行「逐条细节」（列表项 / 代码围栏内的行；```mermaid 与表格不算——前者是图、后者是压缩形态）且该节没有 `<details>` 折叠块 ⇒ 违规，提示移入 `<details><summary>过程</summary>`。已被折叠包住的行不判；一节只报最长那一段（缺省 12 行，`--fold-run` 可调）"),
-    # R21/R22 已被安装实例占用，待作者裁定是否并回，不复用编号。
+    ("R21", "eli5-section-required", "结论／汇报类新文档必须有 ELI5 小节，列明未定事项、原因与补齐条件"),
+    # R22 已被安装实例占用，待作者裁定是否并回，不复用编号。
     ("R23", "png-primary", "禁止正文内嵌 PDF；新文件硬查，旧文件告警；普通下载链接允许。"),
     ("R24", "latex-math", "疑似非 LaTeX 公式默认告警；--math-strict 全库硬查。抽样精确率不足 95%。"),
 )
@@ -1323,6 +1324,47 @@ def _time_block_at_least(rel, since):
     return f"{m.group(1)}_{m.group(2)}" >= since
 
 
+# The filename timestamp is the stage-document creation contract, not mtime.
+ELI5_SINCE = "20261124_165300"
+ELI5_TYPES = {"conclusion", "report", "simulation-conclusion", "investigation-conclusion", "audit-conclusion"}
+
+
+def eli5_issue(rel, doc):
+    """Check new conclusion/report documents; never retroactively flag stock."""
+    if not _time_block_at_least(rel, ELI5_SINCE):
+        return None
+    kind = doc.frontmatter.get("type", "").strip(" '\" ").lower()
+    title = " ".join(line for _, line in doc.body_lines if re.match(r"^#\s+", line))
+    if kind not in ELI5_TYPES and not re.search(r"结论|汇报|报告", Path(rel).stem + " " + title):
+        return None
+    in_section = False
+    level = 0
+    lines = []
+    fence = False
+    for _, line in doc.body_lines:
+        if re.match(r"^\s*(```|~~~)", line):
+            fence = not fence
+            continue
+        if fence:
+            continue
+        heading = re.match(r"^\s*(#{1,6})\s+(.+?)\s*#*\s*$", line)
+        if heading:
+            depth = len(heading.group(1))
+            if in_section and depth <= level:
+                break
+            if not in_section and depth >= 2 and re.search(r"ELI5", heading.group(2), re.I):
+                in_section, level = True, depth
+                continue
+        if in_section:
+            lines.append(line)
+    text = "\n".join(lines)
+    if not in_section or not all(re.search(pattern, text) for pattern in (
+        r"未定\s*[:：]\s*\S", r"原因\s*[:：]\s*\S", r"补齐条件\s*[:：]\s*\S"
+    )):
+        return "须在 ELI5 小节中分别写出非空的「未定：」「原因：」「补齐条件：」"
+    return None
+
+
 def parse_glossary(doc):
     """词表条目：以 ^block-id 结尾的连续非空行组。术语 = 组首行第一个 —/——/：/: 之前的部分；
     组首行是标题时术语 = 标题文本。空行断组（组必须整体连续）。"""
@@ -2407,6 +2449,13 @@ def check(root, docs, resolve, glossary_rel, exclude_glossary_check, terms_by_re
             if status != "ok":
                 add("image-outside-vault", rel, ref["line"],
                     f"`{ref['target']}` → {detail}")
+
+    # R21 is independent of --skip-style: new conclusion/report documents only.
+    for rel, doc in sorted(docs.items()):
+        if rel.lower().endswith((".md", ".markdown")):
+            issue = eli5_issue(rel, doc)
+            if issue:
+                add("eli5-section-required", rel, 1, issue)
 
     # R7 彩色 / R8 缩进 / R9 缩写（排版与缩写批）——新制文档硬查，存量先记 advisory
     style_opts = style_opts or {}

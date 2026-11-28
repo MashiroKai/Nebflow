@@ -1,7 +1,7 @@
 {
-  "approved": false,
-  "approvedBy": null,
-  "approvedAt": null,
+  "approved": true,
+  "approvedBy": "作者",
+  "approvedAt": "2026-11-26T07:47:57+08:00",
   "sourceCommit": "3cf3dac5c962eaaf3a584e9ba4d62ab6db0db3d7",
   "panel": "desktop-contacts",
   "viewportNA": {
@@ -46,18 +46,6 @@
             "fontWeight": "400",
             "padding": "6px 12px",
             "border": "0px none rgb(58, 61, 69)"
-          }
-        },
-        "search-button": {
-          "selector": "#panel-contacts .fm-search-btn",
-          "styles": {
-            "borderRadius": "8px",
-            "backgroundColor": "rgba(0, 0, 0, 0)",
-            "color": "rgb(27, 30, 38)",
-            "boxShadow": "rgba(16, 20, 30, 0.1) 0px 2px 10px 0px",
-            "height": "30px",
-            "padding": "0px 8px",
-            "border": "1px solid rgba(0, 0, 0, 0.18)"
           }
         },
         "friend-list": {
@@ -145,18 +133,6 @@
             "fontWeight": "400",
             "padding": "6px 12px",
             "border": "0px none rgb(200, 202, 208)"
-          }
-        },
-        "search-button": {
-          "selector": "#panel-contacts .fm-search-btn",
-          "styles": {
-            "borderRadius": "8px",
-            "backgroundColor": "rgba(0, 0, 0, 0)",
-            "color": "rgb(232, 234, 237)",
-            "boxShadow": "rgba(16, 20, 30, 0.1) 0px 2px 10px 0px",
-            "height": "30px",
-            "padding": "0px 8px",
-            "border": "1px solid rgba(255, 255, 255, 0.15)"
           }
         },
         "friend-list": {

@@ -65,6 +65,8 @@ object ModelRuleDsl:
   /** 动作：新 agent actor 超并发去处（仅派发时，约束 A）。 */
   final case class OverflowAct(ref: String, line: Int) extends Clause:
     def kind: String = "overflow"
+  final case class QueueSeconds(value: Int, line: Int) extends Clause:
+    def kind: String = "queue-seconds"
   /** 动作：该时段不可用的模式（provider 通配，或精确 `provider/model`）。 */
   final case class Unavailable(patterns: List[String], line: Int) extends Clause:
     def kind: String = "unavailable"
@@ -189,6 +191,10 @@ object ModelRuleDsl:
         case "call" => Call(dimValues("call", CallValues), ln)
         case "model" => ModelAct(refOf(next("REF provider/model")), ln)
         case "overflow" => OverflowAct(refOf(next("REF provider/model")), ln)
+        case "queue-seconds" =>
+          val seconds = intOf(next("queue timeout seconds"))
+          if seconds < 0 || seconds > 3600 then fail(ln, "queue-seconds must be between 0 and 3600")
+          QueueSeconds(seconds, ln)
         case "concurrency" =>
           val p = next("provider")
           if p.text.contains('/') || p.text == "=" || p.text == "," then fail(p.line, s"concurrency 的 provider 非法：'${p.text}'")
@@ -236,7 +242,7 @@ object ModelRuleDsl:
   // ── 校验（保存期）────────────────────────────────────────────────────────
 
   private val SingleKinds: Set[String] =
-    Set("priority", "when", "level", "slot", "call", "model", "overflow", "switch")
+    Set("priority", "when", "level", "slot", "call", "model", "overflow", "switch", "queue-seconds")
   private val ActionKinds: Set[String] = Set("model", "overflow", "switch", "concurrency")
 
   /** 单个调用点 / 动作的目录校验（未知 provider / model）。 */
@@ -335,6 +341,13 @@ object ModelRuleDsl:
       )
     }
 
+  /** Non-blocking diagnostics for retired session levels. */
+  def warnings(script: Script): List[RuleError] =
+    script.rules.flatMap(_.clauses.collect {
+      case Level(values, line) if values.contains("team") =>
+        RuleError(line, "level team is retired and never matches")
+    })
+
   /** 保存期校验：重名、单值子句重复、目录（provider/model）、同 priority 同动作作用域冲突。 */
   def validate(script: Script, catalog: Catalog): List[RuleError] =
     val rules = script.rules
@@ -378,7 +391,8 @@ object ModelRuleDsl:
     concurrency: Map[String, Int],
     switches: List[SwitchProposal],
     matched: List[String],
-    trace: List[Step]
+    trace: List[Step],
+    queueSeconds: Int = 60
   ):
     def noRuleHit: Boolean = matched.isEmpty
 
@@ -391,7 +405,7 @@ object ModelRuleDsl:
   private def matchesRule(r: Rule, s: Session, call: String, weekday: Int, minute: Int): Boolean =
     r.clauses.forall {
       case w: When => coversCell(w, weekday, minute)
-      case Level(vs, _) => s.level.exists(x => vs.contains(x))
+      case Level(vs, _) => s.level.exists(x => x != "team" && vs.contains(x))
       case Slot(vs, _) => s.slot.exists(x => vs.contains(x))
       case Call(vs, _) => vs.contains(call)
       case _ => true
@@ -460,7 +474,8 @@ object ModelRuleDsl:
       concurrency = concs.map { case (p, (n, _)) => p -> n },
       switches = switches,
       matched = hits.map(_.name),
-      trace = unknownSteps ++ headSteps ++ overflowSteps ++ concSteps ++ switchSteps ++ frozenSteps ++ unavSteps
+      trace = unknownSteps ++ headSteps ++ overflowSteps ++ concSteps ++ switchSteps ++ frozenSteps ++ unavSteps,
+      queueSeconds = hits.iterator.flatMap(_.clauses.collect { case QueueSeconds(value, _) => value }).take(1).toList.headOption.getOrElse(60)
     )
 
   // ── 框图 JSON 导出（DSL → 图）──────────────────────────────────────────
@@ -482,6 +497,7 @@ object ModelRuleDsl:
     case ModelAct(ref, ln) => List(("model", "model", ref, ln))
     case Concurrency(p, n, ln) => List(("conc", "concurrency", s"$p ≤ $n", ln))
     case OverflowAct(ref, ln) => List(("over", "overflow", ref, ln))
+    case QueueSeconds(value, ln) => List(("queue", "queue-seconds", s"$value s", ln))
     case Unavailable(ps, ln) => List(("unavail", "unavailable", ps.mkString(", "), ln))
     case Freeze(ps, ln) => List(("freeze", "freeze", ps.fold("全部模型")(_.mkString(", ")), ln))
     case SwitchAct(ref, ln) => List(("switch", "switch", s"$ref confirm", ln))
@@ -501,7 +517,11 @@ object ModelRuleDsl:
       }
       (nodes, edges)
     }
-    (perRule.flatMap(_._1), perRule.flatMap(_._2))
+    val priorityNodes = perRule.flatMap(_._1).filter(_.kind == "priority")
+    val priorityEdges = priorityNodes.sliding(2).toList.collect {
+      case List(a, b) => Edge(a.id, b.id, "priority")
+    }
+    (perRule.flatMap(_._1), perRule.flatMap(_._2) ++ priorityEdges)
 
   private def jstr(s: String): String =
     val sb = new StringBuilder("\"")

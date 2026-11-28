@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "change": "profile-page-cleanup",
+  "mappings": [
+    {
+      "requirement": "PPC-REQ-001",
+      "scenario": "PPC-SCN-001",
+      "implementation": [
+        "src/main/resources/web/js/mobile/meFace.js",
+        "src/main/resources/web/js/settingsIdentity.js",
+        "src/main/resources/web/css/mobileLayer.css",
+        "src/main/resources/web/js/locales/zh-CN.js",
+        "src/main/resources/web/js/locales/en.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/profile-complete.spec.mjs",
+          "name": "手机个人主页：真实读数、Google 行及无解释文字"
+        },
+        {
+          "path": "tests/profile-multidevice.spec.mjs",
+          "name": "profile is a single page — no edit action, no subpages"
+        },
+        {
+          "path": "tests/profile-page-cleanup-shots.mjs",
+          "name": "Google 绑定行存在且未知"
+        },
+        {
+          "path": "tests/profile-complete-shots.mjs",
+          "name": "after/桌面：Google 绑定行存在"
+        }
+      ]
+    },
+    {
+      "requirement": "PPC-REQ-001",
+      "scenario": "PPC-SCN-002",
+      "implementation": [
+        "src/main/scala/nebflow/gateway/NeblinkRoutes.scala",
+        "src/main/scala/nebflow/neblink/logto/LogtoIdentityReader.scala",
+        "src/main/resources/web/js/settingsIdentity.js"
+      ],
+      "tests": [
+        { "path": "tests/profile-complete.spec.mjs", "name": "Google ${name}：服务端夹具传递到手机和桌面" },
+        { "path": "src/test/scala/nebflow/neblink/logto/LogtoIdentityReaderSpec.scala", "name": "status 读取慢响应时限时回退未知" },
+        { "path": "src/test/scala/nebflow/neblink/logto/LogtoIdentityReaderSpec.scala", "name": "status 读取 HTTP 失败时回退未知" }
+      ]
+    }
+  ]
+}

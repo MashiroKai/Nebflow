@@ -105,7 +105,7 @@ object PatAuth:
    * 单源纪律（先例 = neblink-server `jwks.rs:74-86` 的「一个 URL 决定两者」；其测试把 iss 钉为
    * `<endpoint>/oidc`）：iss 与 JWKS 位置不可能互相漂移；自托管差异用 `pat.json` 的两个可选键覆盖。
    */
-  private def defaultIssuer: Option[String] =
+  private[gateway] def defaultIssuer: Option[String] =
     loadNeblinkConfig
       .flatMap(_.effectiveLogto)
       .map(_.endpoint.trim)
@@ -333,6 +333,35 @@ object PatAuth:
           j.kid.exists(kid => keyFor(kid).exists(k => signatureOk(j, k))) &&
           claimsOk(j) &&
           !gate.revoked(j.sub, j.jti)
+
+    /**
+     * **证明令牌面**（回环退出批 2026-11-26 ③ 的 `proof`，作者 18:18 定稿）：
+     * 离线验签后只回答「这张令牌**是谁的**」，返回验签通过的 `sub`（空 `sub` ⇒ None）。
+     *
+     * 与 [[accepts]] 的逐条差异 = **不做 `aud`/`scope` 断言**，其余一字不改：
+     * alg 白名单 → kid → 签名 → `iss` 归属 → `exp`/`nbf` 时间窗。理由：PAT 的
+     * `aud`/`scope` 来自 `pat.json` 的**单档资源令牌**口径（本机未必配 pat.json，
+     * 配了也是另一档 scope），而这里的 proof 是用户本人**普通** access token——
+     * 拿 PAT 的档位去卡它会把功能变成「永远拒」（fail-closed 的假阴性）。
+     * 签名与 iss 归属仍是同一套实现（[[keyFor]] / [[signatureOk]] / JWKS 缓存与
+     * 有界刷新全部复用），因此「解出的 sub 不可伪造」这一条与 PAT 面同级。
+     *
+     * fail-closed：任何解析/取数/验签失败都只是 None，绝不抛、绝不打令牌明文。
+     */
+    def verifiedSubject(raw: String): Option[String] =
+      parseJws(raw) match
+        case None => None
+        case Some(j) =>
+          val ok = AllowedAlgs.contains(j.alg) &&
+            j.kid.exists(kid => keyFor(kid).exists(k => signatureOk(j, k))) &&
+            issuerAndTimeOk(j) &&
+            j.sub.nonEmpty
+          if ok then Some(j.sub) else None
+
+    /** 证明面的声明子集：iss 归属 + 时间窗（`aud`/`scope` 有意不在此列，见上）。 */
+    private def issuerAndTimeOk(j: Jws): Boolean =
+      val now = nowSec()
+      trimSlash(j.iss) == cfg.issuer && j.exp > now && j.nbf.forall(_ <= now)
 
     private def claimsOk(j: Jws): Boolean =
       val now = nowSec()

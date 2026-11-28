@@ -35,7 +35,7 @@ const HISTORY = [
 
 test.use({ viewport: { width: 375, height: 812 }, hasTouch: true });
 
-async function bootApp(page, colorScheme = 'light') {
+async function bootApp(page, colorScheme = 'light', onSocket = () => {}) {
   await page.emulateMedia({ colorScheme });
   await page.addInitScript(() => {
     localStorage.setItem('nebflow_token', 'e2e-token');
@@ -77,6 +77,7 @@ async function bootApp(page, colorScheme = 'light') {
     }
   });
   await page.routeWebSocket(/\/ws/, (ws) => {
+    onSocket(ws);
     const sendConfig = () => ws.send(JSON.stringify({ type: 'configData', config: '{}', configured: true, onboarding: 'done' }));
     const sendSessions = () => ws.send(JSON.stringify({ type: 'sessionList', sessions: [{ id: SID, name: 'root', agentName: 'Nebula' }], folders: [], activeId: SID }));
     sendConfig();
@@ -247,6 +248,28 @@ test('T3 残余弹窗族手机层铺满屏 + 左上返回（secrets/wsp/confirm/
   expect(errors).toEqual([]);
 });
 
+test('message display survives serverConfig echo in mobile subpage', async ({ page }) => {
+  let socket;
+  await bootApp(page, 'light', ws => { socket = ws; });
+  await dockTo(page, 'workbench');
+  await page.locator('.mobile-page[data-page="workbench"] .mf-hub-row[data-hub-page="settings"]').click();
+  await page.locator('#message-display-entry').click();
+  const sub = page.locator('.mobile-page[data-page="settings-message-display"]');
+  await expect(sub).toHaveClass(/live/);
+  await sub.locator('#toggle-main-blue-messages').click();
+  await sub.locator('#toggle-main-non-report').click();
+  await page.locator('#message-display-entry').evaluate(el => { el.dataset.echoMarker = 'old'; });
+  socket.send(JSON.stringify({ type: 'serverConfig', stt: { sttEnabled: true } }));
+  await expect(page.locator('#message-display-entry')).not.toHaveAttribute('data-echo-marker', 'old');
+  await expect(sub).toHaveClass(/live/);
+  await expect(sub.locator('#toggle-main-blue-messages')).toHaveAttribute('aria-checked', 'false');
+  await expect(sub.locator('#toggle-main-non-report')).toHaveAttribute('aria-checked', 'false');
+  await sub.locator('.mobile-back-btn').click();
+  await page.locator('#message-display-entry').click();
+  await expect(sub.locator('#toggle-main-blue-messages')).toHaveAttribute('aria-checked', 'false');
+  await expect(sub.locator('#toggle-main-non-report')).toHaveAttribute('aria-checked', 'false');
+});
+
 // ── ③ 设置页展开式配置退役：入口行 → 层级子页 ──────────────────────────────
 test('T4 设置页 STT/TTL 入口行点击 push 层级子页（折叠体收编，返回 pop）', async ({ page }) => {
   const errors = watchErrors(page);
@@ -263,6 +286,15 @@ test('T4 设置页 STT/TTL 入口行点击 push 层级子页（折叠体收编�
   });
   expect(sttHiddenInSettings).toBe(true);
   await expect(page.locator('#stt-advance-toggle')).toBeVisible();
+
+  await page.locator('#message-display-entry').click();
+  await expect(page.locator('.mobile-page[data-page="settings-message-display"]')).toHaveClass(/live/);
+  await expect(page.locator('.mobile-page[data-page="settings-message-display"] #toggle-main-blue-messages')).toBeVisible();
+  await page.locator('.mobile-page[data-page="settings-message-display"] .mobile-back-btn').click();
+  await expect(page.locator('.mobile-page[data-page="settings"]')).toHaveClass(/live/);
+  await page.locator('#message-display-entry').click();
+  await expect(page.locator('.mobile-page[data-page="settings-message-display"] #toggle-main-non-report')).toBeVisible();
+  await page.locator('.mobile-page[data-page="settings-message-display"] .mobile-back-btn').click();
 
   // 点 STT 入口行 → 子页收编折叠体。
   await page.locator('#stt-advance-toggle').click();

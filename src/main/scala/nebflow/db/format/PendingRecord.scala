@@ -28,7 +28,8 @@ final case class PendingRecord(
   state: String, // "open" | "closed"
   closedAt: Option[Long],
   closedBy: Option[String],
-  closeReason: Option[String]
+  closeReason: Option[String],
+  mountPayload: Option[Json] = None
 )
 
 object PendingRecord:
@@ -36,6 +37,7 @@ object PendingRecord:
   val KindPermission: String = "Permission"
   val KindMcpPermission: String = "McpPermission"
   val KindAskUser: String = "AskUser"
+  val KindPluginMount: String = "PluginMount"
 
   val StateOpen: String = "open"
   val StateClosed: String = "closed"
@@ -70,7 +72,8 @@ object PendingRecord:
       state = StateOpen,
       closedAt = None,
       closedBy = None,
-      closeReason = None
+      closeReason = None,
+      mountPayload = Option.when(card.kind == KindPluginMount)(card.payload)
     )
 
   /** 闭单行（追加的决议事件：同 requestId 新行，state=closed——原行字节不动）。 */
@@ -99,7 +102,7 @@ object PendingRecord:
       "closedAt" -> r.closedAt.asJson,
       "closedBy" -> r.closedBy.asJson,
       "closeReason" -> r.closeReason.asJson
-    )
+    ).deepMerge(r.mountPayload.fold(Json.obj())(payload => Json.obj("mountPayload" -> payload)))
 
   given Decoder[PendingRecord] = c =>
     for
@@ -116,6 +119,7 @@ object PendingRecord:
       closedAt <- c.downField("closedAt").as[Option[Long]]
       closedBy <- c.downField("closedBy").as[Option[String]]
       closeReason <- c.downField("closeReason").as[Option[String]]
+      mountPayload <- c.downField("mountPayload").as[Option[Json]]
     yield PendingRecord(
       seq,
       requestId,
@@ -129,7 +133,8 @@ object PendingRecord:
       state,
       closedAt,
       closedBy,
-      closeReason
+      closeReason,
+      mountPayload
     )
 
 end PendingRecord
