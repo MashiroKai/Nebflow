@@ -65,7 +65,16 @@ class OpenAiAdapter(
    * cmdcode（OpenAI 面）的 403/1010 事故就是无 UA 被 Cloudflare 边缘挡下。
    */
   providerHeaders: Option[Map[String, String]] = None,
-  effortAllowlist: Option[Map[String, Map[String, List[ThinkingEffort]]]] = None
+  effortAllowlist: Option[Map[String, Map[String, List[ThinkingEffort]]]] = None,
+  /**
+   * 隐式缓存路由粘性键（cache-attribution 修复批，2026-11-28）：`true` ⇒ 每个带
+   * `sessionId` 的请求在 body 顶层附 `prompt_cache_key`（值 = sessionId）。
+   *
+   * 缺省 `false` = **不发送**（0 字节行为变化）。由 `ProviderConfig.promptCacheKey`
+   * 显式开启——协议兼容不等于参数兼容，严格校验的兼容端点会因未知键 400，因此
+   * 不做「openai 面 ⇒ 支持」的推断（同 `reasoning_effort` 的既有口径）。
+   */
+  promptCacheKey: Boolean = false
 ) extends ProviderAdapter[IO]:
   private val base = baseUrl.replaceAll("/+$", "")
   private val logger = NebflowLogger.forName("nebflow.llm.openai")
@@ -97,6 +106,19 @@ class OpenAiAdapter(
             .filter(e => effortAllowlist.flatMap(_.get(endpoint)).flatMap(_.get(model)).exists(_.contains(e)))
             .fold(Json.obj())(e => Json.obj("reasoning_effort" -> e.wireName.asJson))
       case _ => Json.obj()
+
+  /**
+   * 隐式缓存路由粘性键（cache-attribution 修复批，2026-11-28）：**默认关**
+   * （[[promptCacheKey]] = false ⇒ 返回入参原样，body 零字节变化）。开启且本请求有
+   * `sessionId` 时才附 `prompt_cache_key`（值 = 会话身份，不含正文与密钥）；
+   * 无 sessionId 的辅助面（probe/judge/allocator）没有缓存连续性，不附。
+   */
+  private[providers] def withCacheKey(body: Json, p: SendMessageParams): Json =
+    if !promptCacheKey then body
+    else
+      p.sessionId.filter(_.nonEmpty) match
+        case Some(sid) => body.deepMerge(Json.obj("prompt_cache_key" -> sid.asJson))
+        case None => body
 
   /** Build a stable system prefix containing instructions and route identity. */
   private[providers] def buildSystemMessage(params: SendMessageParams): Option[Json] =
@@ -429,7 +451,7 @@ class OpenAiAdapter(
         p.thinkingResolved
       )
       val bodyWithSearchExtras = bodyWithThinking.deepMerge(searchRequestExtras(p.providerSearch))
-      val bodyWithMetadata = (p.sessionId, p.agentId) match
+      val bodyCore = (p.sessionId, p.agentId) match
         case (Some(sid), Some(aid)) =>
           bodyWithSearchExtras.deepMerge(
             Json.obj(
@@ -444,6 +466,7 @@ class OpenAiAdapter(
         case (_, Some(aid)) =>
           bodyWithSearchExtras.deepMerge(Json.obj("metadata" -> Json.obj("agent_id" -> aid.asJson)))
         case _ => bodyWithSearchExtras
+      val bodyWithMetadata = withCacheKey(bodyCore, p)
 
       // 🔴 缺陷①（2026-11-02，本线保留）：非流式请求必须显式带 readTimeout——sttp
       // client4 的 60s 缺省会把插件自动分配/小判官/健康探测腿在 60.0xx s 掐断。
@@ -605,7 +628,7 @@ class OpenAiAdapter(
         p.thinkingResolved
       )
       val bodyWithSearchExtras = bodyWithThinking.deepMerge(searchRequestExtras(p.providerSearch))
-      val bodyWithMetadata = (p.sessionId, p.agentId) match
+      val bodyCore = (p.sessionId, p.agentId) match
         case (Some(sid), Some(aid)) =>
           bodyWithSearchExtras.deepMerge(
             Json.obj(
@@ -620,6 +643,7 @@ class OpenAiAdapter(
         case (_, Some(aid)) =>
           bodyWithSearchExtras.deepMerge(Json.obj("metadata" -> Json.obj("agent_id" -> aid.asJson)))
         case _ => bodyWithSearchExtras
+      val bodyWithMetadata = withCacheKey(bodyCore, p)
 
       Stream.eval(IO.delay(logSearchInjection(p))).drain ++
         Stream.eval(IO.ref(Map.empty[Int, ToolCallEntry])).flatMap { toolCallState =>
