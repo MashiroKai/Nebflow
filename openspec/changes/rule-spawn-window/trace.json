@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "change": "rule-spawn-window",
+  "mappings": [
+    {
+      "requirement": "RSW-REQ-001",
+      "scenario": "RSW-SCN-001",
+      "implementation": [
+        "src/main/scala/nebflow/agent/SharedResources.scala",
+        "src/main/scala/nebflow/llm/ProviderConcurrency.scala",
+        "openspec/changes/rule-spawn-window/design.md",
+        "openspec/changes/rule-spawn-window/tasks.md",
+        "openspec/changes/rule-spawn-window/specs/llm-spawn-reservation/spec.md",
+        "openspec/changes/rule-spawn-window/trace.json"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/ProviderConcurrencyFallbackSpec.scala",
+          "name": "real ticketed spawn rejects an independent request in the reserved window"
+        }
+      ]
+    },
+    {
+      "requirement": "RSW-REQ-001",
+      "scenario": "RSW-SCN-002",
+      "implementation": ["src/main/scala/nebflow/llm/ProviderConcurrency.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/ProviderConcurrencyFallbackSpec.scala",
+          "name": "duplicate spawn reservation rejects without replacing reserved or live state"
+        }
+      ]
+    },
+    {
+      "requirement": "RSW-REQ-002",
+      "scenario": "RSW-SCN-003",
+      "implementation": [
+        "src/main/scala/nebflow/agent/SharedResources.scala",
+        "src/main/scala/nebflow/llm/ProviderConcurrency.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/ProviderConcurrencyFallbackSpec.scala",
+          "name": "real ticketed spawn failure before actor creation releases quota for retry"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/ProviderConcurrencyFallbackSpec.scala",
+          "name": "real ticketed spawn cancellation before actor creation releases quota for retry"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/ProviderConcurrencyFallbackSpec.scala",
+          "name": "production spawn failure releases the reservation"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/ProviderConcurrencyFallbackSpec.scala",
+          "name": "production spawn cancellation releases the reservation"
+        }
+      ]
+    },
+    {
+      "requirement": "RSW-REQ-002",
+      "scenario": "RSW-SCN-004",
+      "implementation": [
+        "src/main/scala/nebflow/agent/SharedResources.scala",
+        "src/main/scala/nebflow/llm/ProviderConcurrency.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/ProviderConcurrencyFallbackSpec.scala",
+          "name": "supervisor stop-path restart waits for the old ticket release"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/ProviderConcurrencyFallbackSpec.scala",
+          "name": "production spawn promotes the rule reservation and releases it on actor stop"
+        }
+      ]
+    },
+    {
+      "requirement": "RSW-REQ-003",
+      "scenario": "RSW-SCN-005",
+      "implementation": ["src/main/scala/nebflow/actor/ActorSystem.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/actor/ActorSpec.scala",
+          "name": "ticket release precedes real watcher notification"
+        }
+      ]
+    },
+    {
+      "requirement": "RSW-REQ-003",
+      "scenario": "RSW-SCN-006",
+      "implementation": [
+        "src/main/scala/nebflow/actor/ActorSystem.scala",
+        "src/main/scala/nebflow/llm/ProviderConcurrency.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/ProviderConcurrencyFallbackSpec.scala",
+          "name": "production actor terminates before spawn returns without resurrecting its reservation"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/ProviderConcurrencyFallbackSpec.scala",
+          "name": "terminal release before promotion cannot resurrect a reserved token"
+        }
+      ]
+    }
+  ]
+}
