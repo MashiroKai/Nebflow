@@ -1702,6 +1702,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         // 本机项目/非项目轨 None（现状零变化）。
         sessionDevice = state.session.sessionDevice,
         sessionDeviceWorkspace = state.session.sessionDeviceWorkspace,
+        // 项目绑定批（2026-11-29）：可信绑定的透传末端——工具面据此满足 fleet 门、
+        // 定默认 cwd 并做每次调用的授权再校验（详见 ToolContext.projectBinding）。
+        projectBinding = state.session.projectBinding,
         protectedExecutionRoots = if sessionIdOpt.exists(resources.protectedExecutions.contains) then
           val sessions = resources.sessionStore.executionAuthorityRoot
           List(sessions, sessions.getParent.resolve("subagent-tasks"))
@@ -2725,8 +2728,14 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 val explicitLocal = explicitDeviceRaw.exists(_.equalsIgnoreCase("local"))
                 val deviceOpt = explicitDeviceRaw.filterNot(_.equalsIgnoreCase("local"))
                 val remoteable = RemoteExecutor.remoteableTools.contains(call.name)
+                // 项目绑定（delegate 项目绑定 + S1 批，2026-11-29）：可信绑定是**引擎身份**，
+                // 只有 remoteable 六件吃它（非六件 = 本机语义，见下方 stray 面不动）。
+                // 判据链 = 显式 device > 项目绑定 > 会话默认设备 > 本机；绑定与
+                // sessionDevice 由同一派发点构造（不会漂移），ToolContext.defaultDevice 是单一
+                // 判据链，此处不复制。
+                val binding = if remoteable then ctx.projectBinding else None
                 val sessionDefaultDevice =
-                  if remoteable && !explicitLocal then ctx.sessionDevice.map(_.trim).filter(_.nonEmpty) else None
+                  if remoteable && !explicitLocal then ctx.defaultDevice.map(_.trim).filter(_.nonEmpty) else None
                 val remoteDeviceOpt = deviceOpt.filter(_ => remoteable).orElse(sessionDefaultDevice)
                 // stray 豁免面（台账 #901，2026-10-26）：schema **自陈** `device` 键的工具
                 // （Project 的 create 参数面——device 是它自己的业务入参）= 工具自消费，
@@ -2740,8 +2749,37 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 // 会话默认设备解析**之后**、远端分支之前——强制模式下会话默认设备
                 // 不再兜底（点名该写什么），开关关 ⇒ 本块整体短路（零行为变化）。
                 val fleetEnforceOn = nebflow.core.device.FleetConfig.enforceExplicitDevice
+                // 项目绑定（2026-11-29）：**有效绑定满足强制门**——授权来自派发方的显式
+                // 绑定事件，不是模型省略参数，也不是放开全局开关（开关对**无绑定**会话
+                // 逐字不变；显式 device 仍是逃生门）。这里只做「绑定是否仍然有效」的
+                // 再校验：卸载/换设备/换根 ⇒ 显式失败，既不回退宿主、也不当成未绑定继续。
+                //
+                // 治理面口径：只有当本次调用的目标**由绑定决定**时才校验——显式点名
+                // 另一台设备（或显式 `device="local"`）是调用者自己的选择，不受该绑定
+                // 授权面的约束（但也不复用其项目 cwd，见下方下发注入）。
+                val bindingGovernsCall: Boolean = binding.exists { b =>
+                  explicitDeviceRaw.isEmpty || (!explicitLocal && deviceOpt.exists(b.matchesDevice))
+                }
+                val bindingRefusal: IO[Option[ToolExecResult]] =
+                  if !bindingGovernsCall then IO.pure(None)
+                  else
+                    binding match
+                      case None => IO.pure(None)
+                      case Some(b) =>
+                        nebflow.core.project.ProjectBinding.revalidate(b).map {
+                          case Right(_) => None
+                          case Left(err) =>
+                            Some(
+                              ToolExecResult(
+                                s"${call.name} refused: the project binding for '${b.project}' is no longer valid — " +
+                                  s"${err.message} (${err.code}). No host fallback: the call did not run locally. " +
+                                  "Re-dispatch the work, or pass an explicit device=<name> for a one-off call.",
+                                isError = true
+                              )
+                            )
+                        }
                 val enforceRefusal: Option[IO[ToolExecResult]] =
-                  Option.when(fleetEnforceOn && remoteable && explicitDeviceRaw.isEmpty) {
+                  Option.when(fleetEnforceOn && remoteable && explicitDeviceRaw.isEmpty && binding.isEmpty) {
                     fleetDeviceRefusalIO(call.name, sessionDefaultDevice, ctx)
                   }
                 val bgJobWaitId =
@@ -2809,8 +2847,22 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         // 设备上下文在场时，Bash 下发注入 `cwd` = 设备盘 workspace——对端
                         // 接收面（remote-exec/relay 的 params.cwd → ToolContext.sessionCwd）
                         // 使对端 shell 初 cwd 即设备工作区。模型显式给了 cwd 则不覆盖。
+                        //
+                        // 项目绑定批（2026-11-29）加固：**只在目标就是本绑定设备时**注入
+                        // 绑定根——显式点名另一台设备的调用不复用项目 cwd（那台机器上
+                        // 没有这条路径，注入 = 造「路径错觉」），也不污染本会话的 cwd 记账
+                        // （本机壳会话根本没参与本次调用）。无绑定的节点轨沿用旧形态，
+                        // 但同样加上「目标 = 会话默认设备」这一条，避免跨机路径错觉。
                         if call.name == "Bash" && !remoteInput.contains("cwd") then
-                          ctx.sessionDeviceWorkspace.map(_.trim).filter(_.nonEmpty).foreach { ws =>
+                          val pinnedWorkspace: Option[String] =
+                            ctx.projectBinding match
+                              case Some(b) if b.matchesDevice(deviceName) => Some(b.projectRoot)
+                              case Some(_) => None
+                              case None =>
+                                ctx.sessionDeviceWorkspace.filter(_ =>
+                                  ctx.sessionDevice.exists(s => AgentSessionExecution.sameDevice(s, deviceName))
+                                )
+                          pinnedWorkspace.map(_.trim).filter(_.nonEmpty).foreach { ws =>
                             remoteInput = remoteInput.add("cwd", ws.asJson)
                           }
                         logger.info(s"$logCtx Remote tool: [${deviceName}] ${tool.summarize(remoteInput)}")
@@ -2930,10 +2982,15 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         }
                 } // resolved device and enforcement
                 val execIO: IO[ToolExecResult] = enforceRefusal.getOrElse(
-                  bgControlRefusal.flatMap {
-                    // 无可靠归属 ⇒ 显式拒绝，零投递（不猜设备、不盲发取消）。
+                  // 项目绑定再校验先于一切投递（失效的绑定不得静默继续；零执行、零误投）。
+                  bindingRefusal.flatMap {
                     case Some(refusal) => IO.pure(refusal)
-                    case None => localOrRemoteExec
+                    case None =>
+                      bgControlRefusal.flatMap {
+                        // 无可靠归属 ⇒ 显式拒绝，零投递（不猜设备、不盲发取消）。
+                        case Some(refusal) => IO.pure(refusal)
+                        case None => localOrRemoteExec
+                      }
                   }
                 )
                 execIO.handleErrorWith {
@@ -3507,5 +3564,27 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
 
   protected def summarizeToolResult(call: ToolCall, result: String): String =
     nebflow.core.summarizeToolResult(call, result)
+
+end AgentSessionExecution
+
+/**
+ * 项目绑定批（delegate 项目绑定 + S1 Shell cwd，2026-11-29）的工具面纯判据。
+ *
+ * 与 [[nebflow.core.tools.FleetRoster.isSelf]] 同口径的**设备同一性**匹配（名 / 全 id /
+ * id 前 8 位，大小写不敏感）：它决定「本次下发目标是不是本绑定设备」，从而决定
+ * 是否注入绑定项目根作 cwd（显式异设备调用绝不注入 —— 那台机器上没有这条路径）。
+ * 纯函数、零 IO，spec 直测。
+ */
+private[agent] object AgentSessionExecution:
+
+  def sameDevice(a: String, b: String): Boolean =
+    val x = Option(a).map(_.trim).filter(_.nonEmpty).getOrElse("")
+    val y = Option(b).map(_.trim).filter(_.nonEmpty).getOrElse("")
+    if x.isEmpty || y.isEmpty then false
+    else
+      def eqv(s: String, t: String): Boolean = s.equalsIgnoreCase(t)
+      eqv(x, y) ||
+      (x.length >= 8 && eqv(x.take(8), y)) ||
+      (y.length >= 8 && eqv(x, y.take(8)))
 
 end AgentSessionExecution

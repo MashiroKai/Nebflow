@@ -18,6 +18,13 @@ object BashTool extends Tool:
   val DEFAULT_TIMEOUT = 30_000L // 30s — fallback for synchronous remote-exec only
 
   /**
+   * S1 单次 `cwd` 参数的判定触发点（诊断三件套的 site 字段，见 [[InvalidCwdError]]）。
+   * 与 `ShellSession.CwdSiteBuildProcessBuilder` 分开命名：两个判定点分别对应
+   * 「模型显式给的目录」与「会话起步目录」，报错必须能分辨是哪一处失效。
+   */
+  val CwdParamSite: String = "BashTool.cwd"
+
+  /**
    * Auto-background: the former "max timeout / kill
    * line" is now the parse clamp for the explicit `timeout` face — a foreground
    * command still running when the effective wait (the explicit `timeout`
@@ -39,7 +46,7 @@ object BashTool extends Tool:
   val description = """Executes a given bash command and returns its output.
 
 Usage:
-- The working directory persists between commands, but shell state does not persist across Stand restarts.
+- The working directory persists between commands, but shell state (excluded the working directory) does not persist across Stand restarts. Concretely: a FOREGROUND command that exits 0 and carries no explicit `cwd` moves this session's default directory to wherever that command left it on disk, and `(cwd: …)` in the result is the measured end directory — never a guess. Background / auto-backgrounded commands, non-zero exits, cancelled and timed-out commands leave the default where it was; an explicit `cwd` argument applies to that one command only. Environment variables, aliases and functions do NOT persist (every command is a fresh shell).
 - You may specify an optional timeout in milliseconds (max 3600000) as the foreground wait: an explicit timeout is honored as-is and may exceed the configured default; without it the configured foreground wait budget applies (default 300s; author-adjustable via the config file (`bashForegroundWaitBudgetMs`)). When the wait is reached the command is NOT killed: it is auto-backgrounded (you immediately get a background receipt with its job id; the command keeps running to completion and the result is delivered on completion). Auto-backgrounding is time-based ONLY — a chatty long-running command crosses the deadline exactly like a silent one; without an explicit timeout the session is never blocked longer than the budget.
 - Dangerous commands (rm -rf, force push, etc.) are blocked for safety.
 - For git commands: Prefer to create a new commit rather than amending an existing commit.
@@ -113,6 +120,13 @@ Git safety:
         "cancel_background_job" -> io.circe.Json.obj(
           "type" -> "boolean".asJson,
           "description" -> "If true with background_job_id, cancel the background job (mutually exclusive with timeout).".asJson
+        ),
+        "cwd" -> io.circe.Json.obj(
+          "type" -> "string".asJson,
+          "description" -> ("Optional working directory for THIS command only (absolute path that already exists). " +
+            "It does not move the session's default directory. Omit it to run in the session's current directory: " +
+            "the session default advances to wherever a foreground command (exit 0) leaves it, so `cd` persists " +
+            "across calls; `export` and other shell state still do NOT persist.").asJson
         )
       ),
       "required" -> io.circe.Json.arr() // command is conditionally required: required when background_job_id is absent
@@ -632,6 +646,21 @@ Git safety:
       case Right((rew, _env)) => rew
     val otpEnv = otpFace.fold(_ => Map.empty[String, String], _._2)
     val (actualCommand, tailN) = extractTailTruncation(commandForExec)
+    // S1 单次 cwd（delegate 项目绑定 + S1 Shell cwd 批）：结构化参数、单次生效、
+    // **不**写回会话记账（见 ShellSession.execute 的回写判据）。判据面 = 「存在的
+    // 绝对路径」——不可用即**显式失败**并列原始入参/解析路径/触发点，绝不静默回退
+    // 到会话目录（回退会把「工作目录不可用」伪装成命令执行成功，与 T2 同一条纪律）。
+    val oneShotCwdRaw: Option[String] = input("cwd").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+    val oneShotCwdFace: Either[ToolError, Option[String]] = oneShotCwdRaw match
+      case None => Right(None)
+      case Some(raw) =>
+        if !new java.io.File(raw).isAbsolute then
+          Left(ToolError(s"Bash cwd must be an ABSOLUTE path, got: $raw"))
+        else
+          try Right(Some(ShellSession.resolveCwdOrFail(raw, CwdParamSite)))
+          catch case e: InvalidCwdError => Left(ToolError(e.getMessage))
+    /** 已校验的单次 cwd（Left 面由下方 `gated` 在命令腿短路，wait/cancel 腿不吃 cwd）。 */
+    val oneShotCwd: Option[String] = oneShotCwdFace.toOption.flatten
     val background = input("run_in_background").flatMap(_.asBoolean).getOrElse(false)
     val desc = input("description").flatMap(_.asString)
     val bgJobId = input("background_job_id").flatMap(_.asString)
@@ -651,7 +680,11 @@ Git safety:
     // ShellSession.buildProcessBuilder 的 `resolveCwdOrFail` 抛 InvalidCwdError ⇒ 本调用
     // 显式失败（经下方 `Error: …` 通道回到模型），**禁**静默回落工作区根。围栏面
     // （sandbox=工作区根）不动。
-    val sessionInitialDir = ctx.sessionCwd.orElse(sandboxOpt.map(_.root.toString))
+    // 项目绑定（delegate 项目绑定 + S1 批，2026-11-29）：本机绑定的项目 ⇒ 会话默认
+    // cwd 逐字 = 该设备上的项目根（「默认 cwd 为项目根」）。只取**本机**绑定路径；
+    // 设备绑定的项目根是设备盘路径，绝不拿来当本机 shell 的起步目录（零误投）。
+    val bindingLocalRoot = ctx.projectBinding.filter(_.isLocal).map(_.projectRoot).map(_.trim).filter(_.nonEmpty)
+    val sessionInitialDir = ctx.sessionCwd.orElse(bindingLocalRoot).orElse(sandboxOpt.map(_.root.toString))
     // Secrets-consumption batch (2026-10-01): the C-case allowlist, resolved
     // for THIS agent. Empty allowlist (the default) => `Map.empty` => the
     // session's command environments are byte-identical to the pre-batch
@@ -844,7 +877,9 @@ Git safety:
                             outputSink = Some(BgTaskOutputStore.lineSink(jobId, outBuffer)),
                             // B1 只提醒腿的审计出口：经 ctx 身份解析
                             // 项目工作区写 `bg-slow` 事件。无项目上下文 ⇒ None ⇒ 只留 logger.warn。
-                            onSlowDetected = Some((summary: String) => auditBgSlow(ctx, jobId, summary))
+                            onSlowDetected = Some((summary: String) => auditBgSlow(ctx, jobId, summary)),
+                            // S1：显式单次 cwd 对后台命令同样生效（但后台不写回记账）。
+                            oneShotCwd = oneShotCwd
                           )
                           _ <- emitBgTaskStarted(ctx, jobId, bgDescription, persistent)
                         yield Right(
@@ -903,7 +938,15 @@ Git safety:
                       for
                         // 进程级时间杀退役（同本地腿）：365.days 送下去，判据只有预算竞速。
                         execFiber <- shell
-                          .execute(actualCommand, 365.days, Some(deviceHealth), execKey = execKey)
+                          .execute(
+                            actualCommand,
+                            365.days,
+                            Some(deviceHealth),
+                            execKey = execKey,
+                            // S1：设备侧会话的显式单次 cwd（host 只在目标 = 绑定设备时注入
+                            // 项目根；显式异设备调用不带项目根，绝不串目录）。
+                            oneShotCwd = oneShotCwd
+                          )
                           .attempt
                           .start
                         raced <- IO.racePair(joinResult(execFiber), IO.sleep(waitBudgetMs.millis))
@@ -944,7 +987,7 @@ Git safety:
                       //   - 第 N 次（Defaults.SleepPollEscalateAfter，默认 3）：
                       //     拒绝执行 + taskStuck 面板可见帧升级。
                       sleepPollGate(sessionId, actualCommand, ctx) {
-                        executeForeground(shell, actualCommand, explicitTimeoutMs, desc, ctx, tailN)
+                        executeForeground(shell, actualCommand, explicitTimeoutMs, desc, ctx, tailN, oneShotCwd)
                       }
                   }
                   .flatTap { result =>
@@ -959,9 +1002,17 @@ Git safety:
             end if
 
     // askuser-secret 批：otpFace 拒绝闸（消费失败 ⇒ 原命令不执行）。
+    // S1 批：显式 `cwd` 不可用 ⇒ 命令腿**显式失败**（wait/cancel 控制腿不吃 cwd，
+    // 不受影响——控制调用既不起进程也不换目录）。
+    val gated =
+      if bgJobId.nonEmpty then runPlan
+      else
+        oneShotCwdFace match
+          case Left(err) => IO.pure(Left(err))
+          case Right(_) => runPlan
     otpFace match
       case Left(refusal) => IO.pure(Left(ToolError(refusal)))
-      case Right(_) => runPlan
+      case Right(_) => gated
 
   end doCall
 
@@ -1000,7 +1051,9 @@ Git safety:
     explicitTimeoutMs: Option[Long],
     desc: Option[String],
     ctx: ToolContext,
-    tailN: Option[Int] = None
+    tailN: Option[Int] = None,
+    /** S1 单次 cwd（显式参数；不写回会话记账）。 */
+    oneShotCwd: Option[String] = None
   ): IO[Either[ToolError, String]] =
     // Policy "no hard cap; auto-background at the deadline, never kill":
     // the wait deadline is the explicit `timeout` hint when provided (the
@@ -1048,7 +1101,7 @@ Git safety:
       // budget side the execution fiber must survive for the adoption.
       result <- raceExec(
         shell,
-        shell.execute(command, 365.days, Some(health)).attempt,
+        shell.execute(command, 365.days, Some(health), oneShotCwd = oneShotCwd).attempt,
         health,
         command,
         desc,

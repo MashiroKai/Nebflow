@@ -107,8 +107,10 @@ class NodeSeatCwdSpec extends CatsEffectSuite:
     assertEquals(AgentState().sessionCwd, None, "absent the signal the field stays None (zero change)")
 
     val bashSrc = os.read(os.pwd / "src/main/scala/nebflow/core/tools/BashTool.scala")
+    // delegate 项目绑定 + S1 批（2026-11-29）：判据链增「本机绑定项目根」一档——显式座椅
+    // 信号仍是第一优先，兜底仍是沙箱根；新增档只在**无座椅且绑定到本机**时介入。
     assert(
-      bashSrc.contains("ctx.sessionCwd.orElse(sandboxOpt.map(_.root.toString))"),
+      bashSrc.contains("ctx.sessionCwd.orElse(bindingLocalRoot).orElse(sandboxOpt.map(_.root.toString))"),
       "BashTool must derive the shell initialDir from ctx.sessionCwd (fallback = sandbox root)"
     )
     // 2026-09-25 拆分重钉：AgentCore 拆为合成层后，该接线（pipeToolExecutions 内

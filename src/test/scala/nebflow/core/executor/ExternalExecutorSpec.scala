@@ -157,6 +157,7 @@ printf '%s\n' '{"id":2,"result":{"data":[{"model":"m","supportedReasoningEfforts
       "codex",
       "/tmp",
       None,
+      None, // projectBinding（项目绑定批 2026-11-29：位置参数按新形补位，语义 = 无绑定）
       None,
       "parent",
       "title",

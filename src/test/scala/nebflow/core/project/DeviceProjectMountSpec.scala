@@ -141,7 +141,8 @@ class DeviceProjectMountSpec extends CatsEffectSuite:
         projectSession: Boolean = false,
         compactThresholdRatio: Option[Double] = None,
         sessionDevice: Option[String] = None,
-        sessionDeviceWorkspace: Option[String] = None
+        sessionDeviceWorkspace: Option[String] = None,
+        projectBinding: Option[nebflow.core.project.ProjectBinding] = None
       ): Behavior[AgentCommand] = throw boom
       def agentRegistry: Ref[IO, Map[String, AgentRecord]] = throw boom
       def processingSessionIds: IO[List[String]] = throw boom

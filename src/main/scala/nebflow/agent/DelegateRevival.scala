@@ -476,6 +476,9 @@ object DelegateRevival:
               parentRef = parentRef,
               wsSend = childWsSend,
               projectRoot = Some(record.cwd),
+              // 项目绑定批（2026-11-29）：复活腿复原同一绑定——否则工具路由门回落到
+              // 「无绑定」的旧门，设备项目的六件调用立刻被拒（绑定 ≠ 一次性许可）。
+              projectBinding = record.projectBinding,
               rootSessionId = parentSid, // 根归属以 parent 估计（registry 不存根 id，设计 §2.6）
               // **上下文到场**（错误冻结批 2026-11-01 · 作者令逐字「别丢上下文」）：
               // spawn 的 initialMessages 必须逐字节喂入复活前的 transcript——否则新
