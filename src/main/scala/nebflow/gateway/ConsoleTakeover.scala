@@ -783,10 +783,16 @@ final class ConsoleTakeover(
       now <- nowMs()
       prevInst <- prevOwner.flatTraverse(p => instancesRef.get.map(_.get(p)))
       _ <- recordOwner(key)
+      // Align with settle (2026-11-21): push to all known non-automated connections regardless
+      // of activity window, and record pending notice for offline/missed reconnect replay.
+      _ <- (prevOwner, prevInst) match
+        case (Some(p), Some(inst)) if !inst.automated => updatePending(_ + (p -> now))
+        case (Some(p), None) => updatePending(_ + (p -> now))
+        case _ => IO.unit
       _ <- prevInst
-        .filter(p => ConsoleTakeover.isLive(p, now, activityTtlMs) && !p.automated)
+        .filterNot(_.automated)
         .traverse_(p => p.conns.toList.sorted.traverse_(cid => sendTo(cid, ConsoleTakeover.takeoverFrame(now))))
-    yield prevInst.map(_.conns.size).getOrElse(0)
+    yield prevInst.filterNot(_.automated).map(_.conns.size).getOrElse(0)
 
   /**
    * 记 owner + pastOwners 账（LRU 帽内淘汰最旧）。写者席位与 owner 标签解耦
@@ -795,7 +801,8 @@ final class ConsoleTakeover(
   private def claim(key: String): IO[Unit] =
     canvasExclusive(
       controlRef.update(s => if s.owner.contains(key) then s else s.copy(owner = Some(key)))
-    ) *> recordOwner(key)
+    ) *> recordOwner(key) *>
+      pendingNoticeRef.get.flatMap(m => if m.contains(key) then updatePending(_ - key) else IO.unit)
 
   private def recordOwner(key: String): IO[Unit] =
     nowMs().flatMap { now =>
@@ -895,12 +902,14 @@ object ConsoleTakeover:
   /** 可见活动窗（缺省 120s）：手机端心跳 30s 一拍 ⇒ 连续两拍丢失才算「没在看」。 */
   val ActivityTtlMs: Long = 120L * 1000L
 
-  /** 端指纹：UA 规范化（trim + 折叠空白）后的 SHA-256 前 6 字节十六进制。 */
+  /** 端指纹：UA 规范化（trim + 折叠空白）后的 SHA-256 前 6 字节十六进制（排除隧道/JDK 默认 UA）。 */
   def endprintOf(ua: Option[String]): Option[String] =
-    ua.map(_.trim.replaceAll("\\s+", " ")).filter(_.nonEmpty).map { u =>
-      val md = java.security.MessageDigest.getInstance("SHA-256")
-      md.digest(u.getBytes(java.nio.charset.StandardCharsets.UTF_8)).take(6).map(b => f"${b & 0xff}%02x").mkString
-    }
+    ua.map(_.trim.replaceAll("\\s+", " "))
+      .filter(u => u.nonEmpty && !u.startsWith("Java-http-client/"))
+      .map { u =>
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        md.digest(u.getBytes(java.nio.charset.StandardCharsets.UTF_8)).take(6).map(b => f"${b & 0xff}%02x").mkString
+      }
 
   /** UA 类（日志证据位；判不出 = `-`）。只做可读分类，不作身份键。 */
   def uaClass(ua: Option[String]): String =
@@ -915,9 +924,9 @@ object ConsoleTakeover:
       case u if u.contains("Windows") => "windows"
       case _ => "other"
 
-  /** 自动化端判据（批 C 兜底腿）：UA 带 Headless / PhantomJS / 无 head 时仍可判。 */
+  /** 自动化端判据（批 C 兜底腿）：仅匹配 Headless / PhantomJS；Electron 桌面端是真实人类客户端。 */
   def uaLooksAutomated(ua: Option[String]): Boolean =
-    ua.exists(u => u.contains("Headless") || u.contains("PhantomJS") || u.contains("Electron/"))
+    ua.exists(u => u.contains("Headless") || u.contains("PhantomJS"))
 
   /** 同端判据（批 A 单源）：两枚端指纹都在场且相等。任一缺席 ⇒ false（退回 clientId 口径）。 */
   def sameEnd(mine: Option[String], prev: Option[String]): Boolean =
