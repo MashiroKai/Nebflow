@@ -120,6 +120,50 @@ Git safety:
   )
 
   /**
+   * 模式互斥判据（**唯一判据点**，纯函数，spec 直测）：返回**冲突字段名**清单，
+   * 空清单 = 合法组合。语义与改前的内联布尔式**逐项等值**（本批只多带字段名，
+   * 判定零放松——非法组合照拒）。
+   *
+   * 为什么要字段名（缺陷 #3296）：远端腿（[[nebflow.core.tools.RemoteExecutor]]）
+   * 会把本侧调用参数转投对端；旧文案只说「modes are exclusive」，读到它的人无法
+   * 定位是**哪个字段**把调用推进了不该有的模式。一次真事故里，本侧无条件注入的
+   * `timeout` 让一次合法的 `background_job_id + cancel_background_job` 变成
+   * 「互斥」——报错不指名，就等于把根因留给了猜。
+   */
+  def modeConflictFields(
+    command: String,
+    bgJobId: Option[String],
+    cancelBg: Boolean,
+    background: Boolean,
+    persistent: Boolean,
+    explicitTimeout: Boolean
+  ): List[String] =
+    val conflicts = List.newBuilder[String]
+    // ① 命令与 job-id 模式不可同时出现：两个模式各说各的「本次调用做什么」。
+    if command.nonEmpty && bgJobId.isDefined then conflicts += "command" += "background_job_id"
+    // ② 取消是即刻动作，没有「等多久」可言——cancel + timeout 语义自相矛盾。
+    if bgJobId.isDefined && cancelBg && explicitTimeout then
+      conflicts += "background_job_id" += "cancel_background_job" += "timeout"
+    // ③ 取消必须点名要取消哪个 job。
+    if bgJobId.isEmpty && cancelBg then conflicts += "cancel_background_job"
+    // ④ job-id 模式是「管一个已经在跑/已结束的 job」，不在本调用里起新任务。
+    if bgJobId.isDefined && background then conflicts += "background_job_id" += "run_in_background"
+    if bgJobId.isDefined && persistent then conflicts += "background_job_id" += "persistent"
+    // ⑤ persistent 只修饰 run_in_background:true。
+    if bgJobId.isEmpty && persistent && !background then conflicts += "persistent"
+    // ⑥ 起后台的命令没有「前台等多久」——那次等待由 run_in_background 自己取消。
+    if background && explicitTimeout then conflicts += "run_in_background" += "timeout"
+    // ⑦ 两个模式都没选。
+    if command.isEmpty && bgJobId.isEmpty then conflicts += "command"
+    conflicts.result().distinct
+
+  /** 模式互斥的错误文案（首句与改前逐字相同，尾句点名冲突字段）。 */
+  def modeConflictMessage(fields: List[String]): String =
+    "Bash modes are exclusive: command (optional timeout), background_job_id with optional timeout to wait, or " +
+      "background_job_id with cancel_background_job=true to cancel. " +
+      s"Conflicting fields: ${fields.mkString(" + ")}."
+
+  /**
    * 判定规则 = **id + 人话标签 + 正则** 一条不可分（审批卡「为什么危险」的单一来源，
    * 报障批 2026-11-19）。改前规则只有正则：命中之后**没有任何东西**知道命中的是
    * 「递归删除」还是「强推」，卡面只能干瞪眼 ⇒ 用户盲批。id 稳定、label 面向用户。
@@ -630,23 +674,17 @@ Git safety:
     // If background_job_id is provided, enter wait/cancel mode
     // (askuser-secret 批：执行面前先经 otpFace 拒绝闸——引用已消费/过期的一次性
     // 验证码的命令在此显式失败，不执行、不部分消费。)
-    val invalidMode =
-      (command.nonEmpty && bgJobId.isDefined) ||
-        (bgJobId.isDefined && cancelBg && explicitTimeoutMs.isDefined) ||
-        (bgJobId.isEmpty && cancelBg) ||
-        (bgJobId.isDefined && (background || persistent)) ||
-        (bgJobId.isEmpty && persistent && !background) ||
-        (background && explicitTimeoutMs.isDefined) ||
-        (command.isEmpty && bgJobId.isEmpty)
+    val invalidModeFields = BashTool.modeConflictFields(
+      command = command,
+      bgJobId = bgJobId,
+      cancelBg = cancelBg,
+      background = background,
+      persistent = persistent,
+      explicitTimeout = explicitTimeoutMs.isDefined
+    )
     val runPlan =
-      if invalidMode then
-        IO.pure(
-          Left(
-            ToolError(
-              "Bash modes are exclusive: command (optional timeout), background_job_id with optional timeout to wait, or background_job_id with cancel_background_job=true to cancel."
-            )
-          )
-        )
+      if invalidModeFields.nonEmpty then
+        IO.pure(Left(ToolError(BashTool.modeConflictMessage(invalidModeFields))))
       else
         bgJobId match
           case Some(jobId) =>

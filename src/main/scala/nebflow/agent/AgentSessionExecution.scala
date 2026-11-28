@@ -2707,21 +2707,52 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                       case Some(_) => IO.pure(true)
                       case None => nebflow.core.tools.BgTaskOutputStore.read(jid, 0L).map(_.isDefined)
                     }
-                val resolvedDevice: IO[Option[String]] = isHostOwnedBgJob.flatMap {
-                  case true => IO.pure(None) // host-owned background job (local or remote): wait/cancel via host BashTool
-                  case false =>
+                // 「这个名字是不是本机」= 一次身份解析（自指 ⇒ 不构成对端归属）。
+                def peerIfNotSelf(target: String): IO[Option[String]] =
+                  RemoteExecutor.current.flatMap(_.neblinkServiceOpt) match
+                    case Some(svc) =>
+                      svc.identity.attempt.map {
+                        case Right(id) if FleetRoster.isSelf(target, id.deviceId, id.deviceName) => None
+                        case _ => Some(target)
+                      }
+                    case None => IO.pure(Some(target))
+                // 背景任务控制（wait/cancel）的**归属裁决**（缺陷 #3296 修复单点，
+                // 判据 = `RemoteExecutor.routeBgControl`）：
+                //   ① 宿主管辖（注册表/留存区有行）⇒ 本机 BashTool 是权威。带设备名的
+                //      行由它按**行里的设备**转发取消——模型的 `device` 不得改写归属
+                //      （设备不匹配路径：以归属为准，不以模型说法为准）；
+                //   ② 宿主无行 + 模型**显式点名**对端 ⇒ 投该对端（对端先行收编的 job
+                //      只在设备侧有行，本侧看不到它，但本侧自己的回执点名了设备）；
+                //   ③ 宿主无行 + 无显式对端（缺省/`device="local"`）⇒ **无可靠归属，
+                //      明确报错**：不按用户给的 job ID 盲发远端取消、不假装已处理。
+                // ⚠ 会话默认设备（引擎身份）**不参与**归属——它不是所有权声明。
+                val bgControlRoute: IO[Option[nebflow.core.tools.RemoteExecutor.BgControlRoute]] =
+                  bgJobWaitId match
+                    case None => IO.pure(None)
+                    case Some(jid) =>
+                      (isHostOwnedBgJob, deviceOpt.map(peerIfNotSelf).getOrElse(IO.pure(None))).mapN {
+                        case (known, peer) =>
+                          Some(nebflow.core.tools.RemoteExecutor.routeBgControl(jid, known, peer))
+                      }
+                val bgControlRefusal: IO[Option[ToolExecResult]] = bgControlRoute.map {
+                  case Some(nebflow.core.tools.RemoteExecutor.BgControlRoute.Refuse(jid)) =>
+                    Some(
+                      ToolExecResult(nebflow.core.tools.RemoteExecutor.unattributedBgControlError(jid), isError = true)
+                    )
+                  case _ => None
+                }
+                val resolvedDevice: IO[Option[String]] = bgControlRoute.flatMap {
+                  case Some(nebflow.core.tools.RemoteExecutor.BgControlRoute.HostLocal) =>
+                    IO.pure(None) // host-owned background job (local or remote): wait/cancel via host BashTool
+                  case Some(nebflow.core.tools.RemoteExecutor.BgControlRoute.Peer(device)) => IO.pure(Some(device))
+                  // 无归属：由 bgControlRefusal 承载（resolvedDevice 恒 None，永不投递）。
+                  case Some(nebflow.core.tools.RemoteExecutor.BgControlRoute.Refuse(_)) => IO.pure(None)
+                  case None =>
                     remoteDeviceOpt match
-                      case Some(target) =>
-                        RemoteExecutor.current.flatMap(_.neblinkServiceOpt) match
-                          case Some(svc) =>
-                            svc.identity.attempt.map {
-                              case Right(id) if FleetRoster.isSelf(target, id.deviceId, id.deviceName) => None
-                              case _ => Some(target)
-                            }
-                          case None => IO.pure(Some(target))
+                      case Some(target) => peerIfNotSelf(target)
                       case None => IO.pure(None)
                 }
-                val execIO: IO[ToolExecResult] = enforceRefusal.getOrElse(resolvedDevice.flatMap {
+                val localOrRemoteExec: IO[ToolExecResult] = resolvedDevice.flatMap {
                   resolved =>
                     resolved match
                       case Some(deviceName) if RemoteExecutor.current.isDefined =>
@@ -2849,7 +2880,14 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                               )
                             }
                         }
-                }) // resolved device and enforcement
+                } // resolved device and enforcement
+                val execIO: IO[ToolExecResult] = enforceRefusal.getOrElse(
+                  bgControlRefusal.flatMap {
+                    // 无可靠归属 ⇒ 显式拒绝，零投递（不猜设备、不盲发取消）。
+                    case Some(refusal) => IO.pure(refusal)
+                    case None => localOrRemoteExec
+                  }
+                )
                 execIO.handleErrorWith {
                   case _: UserAbort => IO.raiseError(new UserAbort())
                   case e => IO.pure(ToolExecResult(s"Tool execution error: ${e.getMessage}", isError = true))
