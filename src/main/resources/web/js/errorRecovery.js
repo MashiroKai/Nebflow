@@ -25,6 +25,11 @@ import { t } from './i18n.js';
 import { sendWs } from './ws.js';
 import { escapeHtml } from './utils.js';
 import { findViewBySessionId } from './chatView.js';
+// 人工取消确认批（作者令 2026-11-28）：「取消任务」是**人**取消后台智能体的一条入口，
+// 与弹窗停止钮 / 手机终止钮 / 面板行删除共用同一确认闸（managePanel 单点），
+// 本文件不再直发 cancelAgent。managePanel 只依赖 ws/i18n/modal/utils/freezeState，
+// 不反向依赖本文件 ⇒ 无环。
+import { confirmStopSession } from './managePanel.js';
 // device-provenance 批（2026-10-23）：重发腿同为真人消息帧，随帧声明来源设备
 // （叶子模块，静态 import 无环）。
 import { deviceStamp } from './deviceIdentity.js';
@@ -217,10 +222,23 @@ export function sendRetry(sid) {
   sendWs({ content: text, device: deviceStamp(), clientMessageId: newClientMessageId(), sessionId: sid, chatWidth });
 }
 
-/** "取消任务" — abandon recovery → terminal settle (reuses cancelAgent). */
-export function sendAbandon(sid) {
+/** 会话显示名（确认弹窗的目标名读数；未知 ⇒ 空串，弹窗回落到会话 id）。 */
+function abandonTargetName(sid) {
+  const row = (state.sessions || []).find((s) => String(s && s.id) === String(sid));
+  return (row && (row.name || row.agentName)) || '';
+}
+
+/** "取消任务" — abandon recovery → terminal settle (reuses cancelAgent).
+ *  人工取消确认批（作者令 2026-11-28）：先过共用确认闸（明确目标名 + 后果）；
+ *  Esc / 返回 / 关闭 = 恢复卡留着、零帧。收尾动作（关卡）只在**确认后**执行。
+ *  @param {string} sid  @param {Function} [onConfirmed] 确认后才执行的收尾 */
+export function sendAbandon(sid, onConfirmed) {
   if (!sid) return;
-  sendWs({ type: 'cancelAgent', sessionId: sid });
+  confirmStopSession({
+    sessionId: sid,
+    name: abandonTargetName(sid),
+    onConfirmed,
+  });
 }
 
 /** "重启并续跑" — parent/user restarts a frozen child (parentRestart WS
@@ -392,8 +410,8 @@ export function renderEscalationCard(msg) {
     clearEscalationCard(sid);
   }));
   actions.appendChild(mk('error-abandon-btn', t('chat.errorAbandon'), () => {
-    sendAbandon(sid);
-    clearEscalationCard(sid);
+    // 人工取消确认批：卡片只在确认后收（取消/关闭 = 决策还没做完，卡必须在场）。
+    sendAbandon(sid, () => clearEscalationCard(sid));
   }));
   actions.appendChild(mk('error-wait-btn', t('chat.errorWait'), () => {
     // Keep waiting — close the card; the frozen state (and its strip) remains.

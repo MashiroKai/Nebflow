@@ -15,7 +15,8 @@
 //                                   点 ⋯ 开、点 scrim 收）
 //   M5 底部简化                  （.flow-agent-footer 不可见；.fa-task 不在可见面；
 //                                  灰行 .bgws 只存在于详情浮层内）
-//   M6 终止钮发真实终止帧        （真鼠标点命中盒 → __wsSent 增 {type:'cancelAgent'}）
+//   M6 终止钮发真实终止帧        （真鼠标点命中盒 → 首击零帧 + 确认窗在场、焦点=保留；
+//                                  显式确认后 __wsSent 恰增一条 {type:'cancelAgent'}）
 //   D1 桌面零变化（1440）        （✕ 在场=1；胶囊/⋯/悬浮钮/浮层全缺；footer 在场；
 //                                  摘要条与灰行仍在弹窗头下原位）
 //
@@ -260,14 +261,33 @@ async function run() {
       }
 
       // M6 终止帧腿（真鼠标点悬浮钮命中盒中心；放本跑最后，免污染截图）
+      // 人工取消确认批（作者令 2026-11-28）口径修订：首击只开确认窗（零帧），
+      // 显式确认后**恰一帧**。M6 的原有判据（真点击 → 真发终止帧）保留，
+      // 中间补读首击增量与确认窗在场，再点确认键（真鼠标，同一命中盒口径）。
       let stopClick = null;
       if (m.stopFab && m.stopFab.visible) {
-        const sentBefore = await s.page.evaluate(() => (window.__wsSent || []).filter((f) => f.type === 'cancelAgent').length);
+        const countCancel = () => s.page.evaluate(() => (window.__wsSent || []).filter((f) => f.type === 'cancelAgent').length);
+        const sentBefore = await countCancel();
         const r = m.stopFab.rect; // pick() 形 rect：{x,y,w,h}
         await s.page.mouse.click(r.x + r.w / 2, r.y + r.h / 2);
         await s.page.waitForTimeout(250);
-        const sentAfter = await s.page.evaluate(() => (window.__wsSent || []).filter((f) => f.type === 'cancelAgent').length);
-        stopClick = { delta: sentAfter - sentBefore };
+        const sentAfterFirstClick = await countCancel();
+        const dialogShown = await s.page.evaluate(() => {
+          const ov = document.getElementById('modal-overlay');
+          const box = document.getElementById('delete-box');
+          return !!ov && ov.classList.contains('on') && !!box && box.style.display !== 'none';
+        });
+        const keepFocused = await s.page.evaluate(() => (document.activeElement && document.activeElement.id) || '');
+        const keepLabel = await s.page.evaluate(() => ((document.getElementById('delete-cancel') || {}).textContent || '').trim());
+        const msgText = await s.page.evaluate(() => ((document.getElementById('delete-msg') || {}).textContent || ''));
+        await s.page.click('#delete-confirm');
+        await s.page.waitForTimeout(250);
+        const sentAfterConfirm = await countCancel();
+        stopClick = {
+          delta: sentAfterConfirm - sentBefore,
+          firstClickDelta: sentAfterFirstClick - sentBefore,
+          dialogShown, keepFocused, keepLabel, msgText,
+        };
       }
 
       // M1 返回钮腿（真点击左上返回 = 弹窗关闭）——本跑收尾。
@@ -340,9 +360,17 @@ async function run() {
       && (fm.wsInModal === 0) && !!(st && st.opened && st.opened.wsInSheet),
     `footerVis=${fm.footer ? fm.footer.visible : '-'} faTaskVis=${fm.faTaskVisible} wsInModal=${fm.wsInModal} wsInSheet=${st && st.opened ? st.opened.wsInSheet : '-'} stripInModal=${fm.stripInModal}`);
 
-  check('M6', '真点击悬浮终止钮 → 发 cancelAgent 终止帧',
-    !!firstMobile.stopClick && firstMobile.stopClick.delta === 1,
-    `cancelAgent 增量=${firstMobile.stopClick ? firstMobile.stopClick.delta : '-'}（改前形态：行内小方块，无悬浮钮）`);
+  check('M6', '真点击悬浮终止钮 → 首击零帧 + 确认窗（焦点=保留键、明示目标）；显式确认后恰一帧',
+    !!firstMobile.stopClick && firstMobile.stopClick.firstClickDelta === 0
+      && firstMobile.stopClick.dialogShown === true
+      && firstMobile.stopClick.keepFocused === 'delete-cancel'
+      && !!firstMobile.stopClick.msgText
+      && firstMobile.stopClick.delta === 1,
+    `首击增量=${firstMobile.stopClick ? firstMobile.stopClick.firstClickDelta : '-'}`
+      + ` 确认窗=${firstMobile.stopClick ? firstMobile.stopClick.dialogShown : '-'}`
+      + ` 焦点=${firstMobile.stopClick ? firstMobile.stopClick.keepFocused : '-'}`
+      + ` 确认后增量=${firstMobile.stopClick ? firstMobile.stopClick.delta : '-'}`
+      + '（人工取消确认批：取消后台智能体必须先弹窗确认）');
 
   // 桌面零变化（取 1440-light 跑）
   const fd = firstDesktop.measure;

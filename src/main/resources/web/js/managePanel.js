@@ -22,7 +22,7 @@
 
 import { sendWs, onMessage } from './ws.js';
 import { t } from './i18n.js';
-import { showToast } from './modal.js';
+import { showToast, showConfirm, canShowConfirm } from './modal.js';
 import { isBgAgentId } from './utils.js';
 // 冻结态误报批（2026-11-05）：冻结行的恢复入口判据（需人介入才给按钮）。
 // 冻结状态两套真相批（2026-11-05）：改读后端权威块的 `wakeable`（单一真相）。
@@ -175,9 +175,9 @@ export function buildManageBar() {
  * 请求停止一个会话（停止腿的**唯一实现**）：WS `cancelAgent` + 1.5s 内无
  * `cancelAgentResult` 回落 `interrupt`（pre-restart 实例静默丢未知帧）。
  *
- * 调用面：弹窗停止钮（[[bindManageActions]]，带 toast）与子智能体面板「删除运行中行」
- * （行级圆钮批 2026-11-26；面板不加 toast——行本身就是反馈面）。后端**没有** session
- * 级 pause 端点，所以「暂停」语义当前就等于这条停止请求。
+ * 调用面：**只**由 [[confirmStopSession]] 的确认回调调用（人工取消闸，2026-11-28）——
+ * 本函数是「现在就发」的原语，不含任何询问；人点的那一下必须先过确认闸。
+ * 后端**没有** session 级 pause 端点，所以「暂停」语义当前就等于这条停止请求。
  * @param {string} sid 会话 id
  */
 export function requestStopSession(sid) {
@@ -191,18 +191,96 @@ export function requestStopSession(sid) {
   }, CANCEL_FALLBACK_MS));
 }
 
+// ── 人工取消闸（作者令 2026-11-28；误取消 #3270 事故批）────────────────────
+// 事故：网页控制台把后台智能体 #3270 误取消了。作者令：**人**取消后台智能体一律先出
+// 产品确认弹窗，并明确显示目标名称与取消后果。
+//
+// 本闸是人工入口的**唯一**取消路径（弹窗页脚停止钮 / 手机悬浮终止钮 / 子智能体面板
+// 行级删除运行行 / 错误恢复卡的「取消任务」）。纪律逐条：
+//   · 复用产品既有确认弹窗（modal.js showConfirm → #delete-box 单源），不发明第二套；
+//   · 明确显示目标名称 + 后果；确认钮文案明写「停止该智能体」，保留键写「保留」
+//     （「取消」一词在取消动作的语境里两义，故不在该键上复用它）；
+//   · 默认焦点 = 保留/返回（showConfirm opts.focus:'keep'）；
+//   · Esc / 返回 / 遮罩 / 关闭 / 失焦 ⇒ 只关不发（hideModals 清空待确认账本）；
+//   · 确认后**恰一次**，且只用开窗时捕获的 sessionId（绑定原目标——绝不在确认那一刻
+//     去读「当前是谁」，那是切换目标误杀族的根因）；
+//   · 目标已终结/消失 ⇒ 无害退出：不弹窗、不发帧（弹窗期间目标自己结束的，确认时
+//     再判一次）。
+//
+// 语义边界（不改）：`cancelAgent` 帧语义、requestStopSession 的 1.5s interrupt 回落、
+// 后台**命令**取消（bg 任务任务书的 cancelBackgroundJob，另一条腿）与程序化
+// AgentControl（后端 API）均不经过本闸。
+
+/** 已终结的状态档：这些状态下的 cancel 是空动作（终态已落，断了也无事可断）。 */
+export const TERMINAL_CANCEL_STATUSES = new Set(['done', 'stopped', 'failed']);
+
+/** 目标是否已终结（人工取消闸的无害退出判据）。 */
+export function isCancelTargetGone(status) {
+  return TERMINAL_CANCEL_STATUSES.has(String(status || ''));
+}
+
+/**
+ * 人工取消后台智能体的确认闸（唯一人工入口的共用实现）。
+ * @param {{sessionId?: string, name?: string, status?: string,
+ *   statusOf?: (() => string)|null, onConfirmed?: Function, onDismissed?: Function}} opts
+ * @returns {boolean} 是否弹出了确认窗（false = 目标已终结/无 id，无害退出）
+ */
+export function confirmStopSession(opts = {}) {
+  const sessionId = String(opts.sessionId || '');
+  if (!sessionId) return false;
+  const statusOf = typeof opts.statusOf === 'function' ? opts.statusOf : null;
+  const goneNow = () => isCancelTargetGone(opts.status)
+    || (!!statusOf && isCancelTargetGone(statusOf()));
+  // 目标已终结/消失：无害退出（不弹窗、不发帧、不报错）。
+  if (goneNow()) { opts.onDismissed?.(); return false; }
+  // 无确认宿（极早期 DOM 缺失）：按产品既有确认契约直发一次，绝不让按钮变成死键。
+  if (!canShowConfirm()) {
+    requestStopSession(sessionId);
+    opts.onConfirmed?.();
+    return true;
+  }
+  let fired = false; // 恰一次（双保险：confirmDeleteSession 已在回调前清账本）
+  const name = String(opts.name || '').trim();
+  const message = t('manage.cancelTarget', { name: name || sessionId })
+    + ' ' + t('manage.cancelConsequence');
+  showConfirm(t('manage.cancelTitle'), message, () => {
+    if (fired) return;
+    fired = true;
+    // 弹窗期间目标自己结束/消失 ⇒ 无害退出，不补发一次无效取消。
+    if (goneNow()) { opts.onDismissed?.(); return; }
+    requestStopSession(sessionId); // 绑原目标（开窗时捕获的值）
+    opts.onConfirmed?.();
+  }, {
+    tone: 'danger',
+    confirmLabel: t('manage.cancelConfirm'),
+    keepLabel: t('manage.cancelKeep'),
+    focus: 'keep',
+  });
+  return true;
+}
+
 /** Wire stop/retry actions for a session.
  *  stop = cancelAgent (terminal) with interrupt fallback for pre-upgrade
- *  backends (see CANCEL_FALLBACK_MS); retry = restartAgent soft only. */
-export function bindManageActions(bar, getSessionId) {
+ *  backends (see CANCEL_FALLBACK_MS); retry = restartAgent soft only.
+ *  @param {{root: HTMLElement, stopBtn: HTMLButtonElement, retryBtn: HTMLButtonElement}} bar
+ *  @param {() => string} getSessionId
+ *  @param {() => ({name?: string, status?: string})} [getTargetMeta] 目标名称/状态解析
+ *    （人工取消确认弹窗的「目标名称 + 是否已终结」读数面；缺省则只显示会话 id）。 */
+export function bindManageActions(bar, getSessionId, getTargetMeta) {
+  const readMeta = typeof getTargetMeta === 'function' ? getTargetMeta : null;
   bar.stopBtn.addEventListener('click', () => {
     const sid = getSessionId();
     if (!sid) return;
-    showToast(t('manage.stopSent'), 'info');
-    // Fallback: pre-restart instances drop unknown frames silently — if no
-    // cancelAgentResult settles this session within the window, send the
-    // legacy interrupt so the button never goes dead.
-    requestStopSession(sid);
+    const meta = (readMeta && readMeta()) || {};
+    // 人工取消确认批（作者令 2026-11-28）：先出确认弹窗；toast 只在**确认后**说
+    // 「已发送停止指令」（此前点了就喊，取消后仍留一条谎话）。
+    confirmStopSession({
+      sessionId: sid,
+      name: meta.name,
+      status: meta.status,
+      statusOf: readMeta ? () => (readMeta() || {}).status : null,
+      onConfirmed: () => showToast(t('manage.stopSent'), 'info'),
+    });
   });
   bar.retryBtn.addEventListener('click', () => {
     const sid = getSessionId();

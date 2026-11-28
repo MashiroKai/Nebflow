@@ -974,6 +974,13 @@ export default {
   'settings.appearance.saveFailed': 'Local storage unavailable — changes apply to this session only',
   'stt.timeout': 'Transcription timed out, please retry',
   'manage.stop': 'Stop',
+  // Confirmed manual cancel (author order 2026-11-28): cancelling a background
+  // agent always asks first; the dialog names the target and the consequence.
+  'manage.cancelTitle': 'Cancel this background agent?',
+  'manage.cancelTarget': 'Target: {name}.',
+  'manage.cancelConsequence': 'Cancelling terminates the agent immediately and cuts off in-flight tool calls and transfers. Work already produced is kept — use Retry to resume from its checkpoint.',
+  'manage.cancelConfirm': 'Stop this agent',
+  'manage.cancelKeep': 'Keep',
   'manage.retry': 'Retry',
   'manage.stuck': 'Stuck · idle {secs}s',
   'manage.stuckAutoRestart': 'Stuck · auto-restarting',

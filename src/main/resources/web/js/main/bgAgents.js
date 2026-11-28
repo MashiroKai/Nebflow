@@ -23,7 +23,9 @@ import { bgStatusHtml } from '../bgRowStatus.js';
 import { findViewBySessionId, activeView, setActiveView, chatViews } from '../chatView.js';
 // managePanel 的停止腿（WS cancelAgent + 1.5s 无结果回落 interrupt）是本面板
 // 「删除运行中行」的唯一复用点——不在本文件复制第二套停止逻辑（行级圆钮批 2026-11-26）。
-import { fmtUptime, isFailedSnapshotStatus, requestStopSession } from '../managePanel.js';
+// 人工取消确认批（2026-11-28）：本面板走的是共用确认闸 confirmStopSession（停止原语
+// 只由闸的确认回调调用），面板不再直呼原语。
+import { fmtUptime, isFailedSnapshotStatus, confirmStopSession } from '../managePanel.js';
 import { openStepPopup as openFlowStepPopup } from '../flowAgentPopup.js';
 import { openStepPopup as openBgAgentPopup } from '../bgAgentPopup.js';
 import { resolveProviderLabel } from '../providerFailureStatus.js';
@@ -3056,11 +3058,27 @@ export function renderBgAgentDropdown() {
       e.stopPropagation();
       const key = btn.getAttribute('data-bg-row-clear');
       if (!key) return;
-      const localHidden = bgRowHiddenSet();
-      localHidden.add(String(key));
-      bgRowHiddenSave(localHidden);
-      if (btn.getAttribute('data-bg-row-stop') === '1') requestStopSession(key);
-      renderBgAgentDropdown();
+      const hideRow = () => {
+        const localHidden = bgRowHiddenSet();
+        localHidden.add(String(key));
+        bgRowHiddenSave(localHidden);
+        renderBgAgentDropdown();
+      };
+      // 人工取消确认批（作者令 2026-11-28「含面板快捷入口」）：运行中行的删除 =
+      // 停止 + 移出面板，所以它是**人取消后台智能体**的一条入口——先出确认弹窗；
+      // 确认后才移行 + 发帧。Esc/返回/关闭 = 什么都没发生（行留着、零帧）。
+      // 非运行行没有取消动作，删除照旧即时：不拿一条无关的确认去拦纯视图操作。
+      if (btn.getAttribute('data-bg-row-stop') !== '1') { hideRow(); return; }
+      const rowEl = btn.closest('.bg-task-row');
+      const nameEl = rowEl ? rowEl.querySelector('.bg-task-name') : null;
+      const asked = confirmStopSession({
+        sessionId: key,
+        name: nameEl ? nameEl.textContent : '',
+        onConfirmed: hideRow,
+      });
+      // 目标已终结/消失 ⇒ 闸无害退出（不弹窗、不发帧）：删除照旧生效——
+      // 行已无活可停，不能让这一下点了没反应。
+      if (!asked) hideRow();
     });
   });
   // 行集收敛批（2026-11-02 第二律）：模型单点把「本帧渲染的本地行数」写进列表
