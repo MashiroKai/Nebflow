@@ -127,7 +127,8 @@ class DeviceDelegateBroadcastSpec extends CatsEffectSuite:
         projectSession: Boolean = false,
         compactThresholdRatio: Option[Double] = None,
         sessionDevice: Option[String] = None,
-        sessionDeviceWorkspace: Option[String] = None
+        sessionDeviceWorkspace: Option[String] = None,
+        projectBinding: Option[nebflow.core.project.ProjectBinding] = None
       ): Behavior[AgentCommand] = throw new IllegalStateException("not expected")
       def agentRegistry: Ref[IO, Map[String, AgentRecord]] = throw new IllegalStateException("not expected")
       def processingSessionIds: IO[List[String]] = throw new IllegalStateException("not expected")

@@ -695,6 +695,11 @@ case class SharedResources(
                             .find(request.sessionId)
                             .map(_.cwd)
                             .getOrElse(projectRoot.toString)
+                          // 项目绑定批（2026-11-29）：保护执行恢复腿同样复原落盘绑定
+                          // （绑定 = 工具路由门的授权；丢了它恢复后的会话立刻被旧门拒）。
+                          val recoveryBinding = nebflow.core.delegate.DelegateRegistry
+                            .find(request.sessionId)
+                            .flatMap(_.projectBinding)
                           val parentSessionId =
                             taskOpt.map(_.parentSessionId).filter(_.nonEmpty).getOrElse(record.ownerBinding)
                           val rootSessionId = taskOpt.flatMap(_.rootSessionId).getOrElse(parentSessionId)
@@ -709,6 +714,7 @@ case class SharedResources(
                               parentRef = parent,
                               wsSend = _ => IO.unit,
                               projectRoot = Some(cwd),
+                              projectBinding = recoveryBinding,
                               safetyMode = "confirm-edits",
                               rootSessionId = rootSessionId,
                               initialState = Some(initial),
@@ -880,6 +886,9 @@ case class SharedResources(
           projectSession = p.projectSession,
           sessionDevice = p.sessionDevice,
           sessionDeviceWorkspace = p.sessionDeviceWorkspace,
+          // 项目绑定（delegate 项目绑定 + S1 批）：随 spawn 透传到会话状态，工具面据此
+          // 满足 fleet 门 + 定默认 cwd；None = 无绑定（行为不变）。
+          projectBinding = p.projectBinding,
           providerChainPin = providerChainPin,
           initialState = p.initialState,
           continueOnSpawn = p.continueOnSpawn
@@ -986,7 +995,8 @@ case class SharedResources(
     projectSession: Boolean = false,
     compactThresholdRatio: Option[Double] = None,
     sessionDevice: Option[String] = None,
-    sessionDeviceWorkspace: Option[String] = None
+    sessionDeviceWorkspace: Option[String] = None,
+    projectBinding: Option[nebflow.core.project.ProjectBinding] = None
   ): Behavior[AgentCommand] =
     AgentActor(
       agentDef = agentDef,
@@ -1023,7 +1033,8 @@ case class SharedResources(
       projectSession = projectSession,
       compactThresholdRatio = compactThresholdRatio,
       sessionDevice = sessionDevice,
-      sessionDeviceWorkspace = sessionDeviceWorkspace
+      sessionDeviceWorkspace = sessionDeviceWorkspace,
+      projectBinding = projectBinding
     )
   end agentActorBehavior
 

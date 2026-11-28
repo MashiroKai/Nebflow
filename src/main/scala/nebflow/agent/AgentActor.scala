@@ -1170,6 +1170,12 @@ object AgentActor extends AgentCore with AgentSession:
      * 会话初始 cwd。详见 SessionContext.sessionDeviceWorkspace。
      */
     sessionDeviceWorkspace: Option[String] = None,
+    /**
+     * **项目绑定**（delegate 项目绑定 + S1 批）：可信的「项目 × 设备 × 该设备上的项目根」，
+     * 由 Delegate 派发腿构造 ∈ 引擎侧身份。None = 无绑定（节点轨/根会话，行为不变）。
+     * 详见 SessionContext.projectBinding。
+     */
+    projectBinding: Option[nebflow.core.project.ProjectBinding] = None,
     /** 派发时刻钉定的模型链快照（provider-concurrency 批）。None = 不钉（既有行为）。唯一写入点 = SharedResources.spawnAgentActor。 */
     providerChainPin: Option[nebflow.llm.PinnedChain] = None,
     /** Explicit protected recovery restores the verified checkpoint execution state. */
@@ -1280,6 +1286,7 @@ object AgentActor extends AgentCore with AgentSession:
                 compactThresholdRatio = compactThresholdRatio,
                 sessionDevice = sessionDevice,
                 sessionDeviceWorkspace = sessionDeviceWorkspace,
+                projectBinding = projectBinding,
                 providerChainPin = providerChainPin
               )
               initialState match

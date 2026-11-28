@@ -39,10 +39,13 @@ class DelegateDeviceRoutingSpec extends CatsEffectSuite:
     r match
       // 跨设备挂载批：Local 座位增 sessionDevice/sessionDeviceWorkspace 两字段
       // （本机项目恒 None——本断言顺带钉住「一般 workspace 无设备上下文」）。
-      case Right(WorkspaceResolution.Local(ws, p, dev, devWs)) =>
+      // 项目绑定批（2026-11-29）：Local 座位增第 5 字段 binding（一般 workspace 派发
+      // = 无项目 ⇒ 无绑定，恒 None）——同一断言面顺带钉住「缺省座位不带绑定授权」。
+      case Right(WorkspaceResolution.Local(ws, p, dev, devWs, binding)) =>
         assertEquals(p, None)
         assertEquals(dev, None)
         assertEquals(devWs, None)
+        assertEquals(binding, None, "general seat must carry no project binding")
         assert(ws.replace('\\', '/').endsWith("/general"), s"workspace ends with /general, got: $ws")
       case other => fail(s"expected Local resolution, got: $other")
     assertEquals(os.exists(PathUtil.dataRoot / "general"), true)

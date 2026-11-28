@@ -331,7 +331,14 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
       workspace: String,
       project: Option[String],
       sessionDevice: Option[String] = None,
-      sessionDeviceWorkspace: Option[String] = None
+      sessionDeviceWorkspace: Option[String] = None,
+      /**
+       * **项目绑定**（delegate 项目绑定 + S1 批，2026-11-29）：解析并**校验**后的
+       * 「项目 × 设备 × 该设备上的项目根」。Some = 本会话的工具默认目标由绑定授权
+       * （fleet 强制门被满足、默认 cwd = 项目根、环境提示取目标设备实测值）；
+       * None = 一般 workspace 派发（无项目 ⇒ 无绑定 ⇒ 旧门逐字不变）。
+       */
+      binding: Option[nebflow.core.project.ProjectBinding] = None
     ) extends WorkspaceResolution
 
     /**
@@ -355,9 +362,56 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
           Right(WorkspaceResolution.Local(ws.toString, None))
         }.handleErrorWith(e => IO.pure(Left(ToolError(s"Delegate: default workspace unavailable: ${e.getMessage}"))))
       case Some(name) =>
-        def localOf(rt: ProjectRuntime): IO[Either[ToolError, WorkspaceResolution]] =
+        // 本机设备身份（deviceName, platform）——绑定的「本机」一栏与自指判定用；
+        // 名册不可用 = 空表（绑定仍成立，只是设备名留空/按 info 降级）。
+        def localIdentity: IO[Option[(String, String)]] =
+          ctx.sharedResources.flatMap(_.neblinkService) match
+            case None => IO.pure(None)
+            case Some(neblink) =>
+              neblink.identity.attempt.map(_.toOption.map(id => (id.deviceName, id.platform)))
+
+        /** 目标设备环境事实（**实测/名册值**，绝不取宿主）——brief 环境行数据源。 */
+        def environmentOf(deviceName: String, deviceId: String, platform: String): TargetEnvironment =
+          val profile =
+            try nebflow.core.tools.DeviceProfile.loadSyncSafe().get(deviceId)
+            catch case _: Exception => None
+          def field(k: String): String =
+            profile.flatMap(_.fields.get(k)).map(_.value).filter(v => v.nonEmpty && v != "unknown").getOrElse("")
+          TargetEnvironment(
+            deviceName = deviceName,
+            platform = platform,
+            os = field("kernel"),
+            shell = {
+              // 与 DeviceProfile 的名册渲染同形（`shell=bash <版本>`），空值不留「bash 」尾巴。
+              val b = field("bash")
+              if b.isEmpty then "" else if b.toLowerCase.startsWith("bash") then b else s"bash $b"
+            }
+          )
+
+        /** 本机（含「origin 就写成本机 deviceId」的自指形态）绑定：项目根本机可用即绑定。 */
+        def localOf(
+          rt: ProjectRuntime,
+          projectRootOverride: Option[String] = None
+        ): IO[Either[ToolError, WorkspaceResolution]] =
           val ws = os.Path(rt.project.workspace)
-          IO.blocking(os.makeDir.all(ws)).map(_ => Right(WorkspaceResolution.Local(ws.toString, Some(name))))
+          IO.blocking(os.makeDir.all(ws)).attempt.flatMap {
+            case Left(e) =>
+              IO.pure(Left(ToolError(s"Delegate: project '$name' workspace unavailable: ${e.getMessage}")))
+            case Right(_) =>
+              localIdentity.map { ident =>
+                val env = TargetEnvironment(
+                  deviceName = ident.map(_._1).getOrElse(""),
+                  platform = ident.map(_._2).getOrElse(sys.props.getOrElse("os.name", "")),
+                  os = s"${sys.props.getOrElse("os.name", "")} ${sys.props.getOrElse("os.version", "")}".trim,
+                  shell = "bash"
+                )
+                ProjectBinding
+                  .local(name, env.deviceName, projectRootOverride.getOrElse(ws.toString), env)
+                  .left
+                  .map(err => ToolError(s"Delegate: ${err.render} (DELEGATE_PROJECT_BINDING_INVALID)"))
+                  .map(b => WorkspaceResolution.Local(ws.toString, Some(name), binding = Some(b)))
+              }
+          }
 
         /** 设备显示名解析（deviceId → 名册现查；名册不可用 = 原样 id，防御一致）。 */
         def deviceNameOf(deviceId: String): IO[String] =
@@ -365,6 +419,64 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
             case None => IO.pure(deviceId)
             case Some(neblink) =>
               neblink.peers.map(_.find(_.deviceId == deviceId).map(_.deviceName).getOrElse(deviceId))
+
+        /**
+         * **设备项目绑定腿**（2026-11-29）：解析并**校验**设备身份与该设备上的项目根。
+         *   - 名册不可用（NebLink 未配置）= 无可判：按登记 id 构造绑定，投递面逐调用
+         *     显式失败（不落宿主）；
+         *   - origin 就是本机 deviceId ⇒ 本机绑定（项目根 = origin.path，真的在本机）；
+         *   - 对端在线 ⇒ 设备绑定（路由目标 = 名册名，项目根 = origin.path，环境 = 实测）；
+         *   - 对端不在名册 ⇒ **`DELEGATE_DEVICE_OFFLINE` 显式失败**（列在线设备），
+         *     绝不静默落 host，也不「先派出去再说」——绑定失效必须当场可见。
+         */
+        def deviceBound(
+          rt: ProjectRuntime,
+          originDevice: String,
+          originPath: String
+        ): IO[Either[ToolError, WorkspaceResolution]] =
+          val brainWs = nebflow.core.project.ProjectStore.brainWorkspace(rt.project)
+          def build(deviceId: String, deviceName: String, platform: String, selfDevice: Boolean): IO[Either[ToolError, WorkspaceResolution]] =
+            val env = environmentOf(deviceName, deviceId, platform)
+            val made =
+              if selfDevice then ProjectBinding.local(name, deviceName, originPath, env)
+              else ProjectBinding.forDevice(name, deviceId, deviceName, originPath, env)
+            IO.pure(
+              made
+                .left
+                .map(err => ToolError(s"Delegate: ${err.render} (DELEGATE_PROJECT_BINDING_INVALID)"))
+                .map(b =>
+                  WorkspaceResolution.Local(
+                    brainWs,
+                    Some(name),
+                    sessionDevice = if selfDevice then None else Some(deviceName),
+                    sessionDeviceWorkspace = if selfDevice then None else Some(originPath),
+                    binding = Some(b)
+                  )
+                )
+            )
+          ctx.sharedResources.flatMap(_.neblinkService) match
+            case None =>
+              build(originDevice, originDevice, "", selfDevice = false)
+            case Some(neblink) =>
+              (neblink.identity.attempt, neblink.peers.attempt).mapN { (self, peers) =>
+                val selfId = self.toOption.map(_.deviceId).getOrElse("")
+                if selfId.nonEmpty && selfId.equalsIgnoreCase(originDevice) then
+                  build(selfId, self.toOption.map(_.deviceName).getOrElse(""), self.toOption.map(_.platform).getOrElse(""), selfDevice = true)
+                else
+                  peers.getOrElse(Nil).find(_.deviceId.equalsIgnoreCase(originDevice)) match
+                    case Some(peer) => build(peer.deviceId, peer.deviceName, peer.platform, selfDevice = false)
+                    case None =>
+                      val online = peers.getOrElse(Nil).map(p => s"${p.deviceName}(${p.deviceId.take(8)})")
+                      IO.pure(
+                        Left(
+                          ToolError(
+                            s"Delegate: project '$name' is bound to device '$originDevice', which is not in the device " +
+                              s"roster (offline / unpaired). Online devices: ${if online.isEmpty then "(none)" else online.mkString(", ")}. " +
+                              "The delegate would have no reachable project root — no host fallback. (DELEGATE_DEVICE_OFFLINE)"
+                          )
+                        ): Either[ToolError, WorkspaceResolution]
+                      )
+              }.flatMap(identity)
         ProjectRuntimeRegistry.get(name).flatMap {
           case Some(rt) =>
             // 已挂载项目：
@@ -378,16 +490,9 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
               case None => localOf(rt)
               case Some(o) if ProjectOrigin.isSelfLiteral(o.device) => localOf(rt)
               case Some(o) =>
-                deviceNameOf(o.device).map { devName =>
-                  Right(
-                    WorkspaceResolution.Local(
-                      nebflow.core.project.ProjectStore.brainWorkspace(rt.project),
-                      Some(name),
-                      sessionDevice = Some(devName),
-                      sessionDeviceWorkspace = Some(o.path)
-                    )
-                  )
-                }
+                // 设备项目：解析并校验设备身份 + 该设备上的项目根（项目绑定批
+                // 2026-11-29）。离线/未知 = 显式失败，不落宿主、不先派后错。
+                deviceBound(rt, o.device, o.path)
             end match
           case None =>
             // 运行时注册表 miss：查注册表定义（remote-origin 项目不挂载的权威落点）。
@@ -642,7 +747,9 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
   ): IO[Either[ToolError, String]] =
     resolveWorkspace(project, ctx).flatMap {
       case Left(err) => IO.pure(Left(err))
-      case Right(WorkspaceResolution.Local(workspace, resolvedProject, sessionDevice, sessionDeviceWorkspace)) =>
+      case Right(
+            WorkspaceResolution.Local(workspace, resolvedProject, sessionDevice, sessionDeviceWorkspace, binding)
+          ) =>
         (ctx.actorSystem, ctx.sharedResources) match
           case (Some(system), Some(resources)) =>
             // 工作座政策（托管树退场）：座位恒 = 派发 workspace（设备项目 = 设备盘
@@ -704,6 +811,9 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
                       // 六件工具默认路由设备 + brief 设备 workspace 行。
                       sessionDevice = sessionDevice,
                       sessionDeviceWorkspace = sessionDeviceWorkspace,
+                      // 项目绑定批（2026-11-29）：可信绑定透传——工具路由门/默认 cwd/
+                      // 环境提示的唯一授权来源（None = 一般 workspace 派发，旧门不变）。
+                      projectBinding = binding,
                       // 面板命名批（2026-10-31）：批次短名透传（Record 落盘 + agentStart 注入）。
                       shortName = shortName,
                       // 附件传输批：稳定副本计划（清单在 brief 末尾渲染）。
@@ -962,7 +1072,11 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
             )
           )
         )
-      case Right(WorkspaceResolution.Local(workspace, resolvedProject, sessionDevice, sessionDeviceWorkspace)) =>
+      // 外部执行器腿不吃项目绑定：它起的是**本机子进程**、不经过平台工具面
+      // （工具路由门/默认 cwd/环境提示都在内核腿与设备腿里），故绑定在此只做位形占位。
+      case Right(
+            WorkspaceResolution.Local(workspace, resolvedProject, sessionDevice, sessionDeviceWorkspace, _binding)
+          ) =>
         ctx.sharedResources match
           case Some(resources) =>
             // 附件 × 设备项目（跨设备附件批 2026-11-05）：外部执行器**是本机进程**
@@ -1042,6 +1156,8 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
     /** 跨设备批：会话默认设备上下文（设备项目 delegate）。None = 本机（零变化）。 */
     sessionDevice: Option[String] = None,
     sessionDeviceWorkspace: Option[String] = None,
+    /** 项目绑定批（2026-11-29）：可信「项目 × 设备 × 项目根」。None = 一般 workspace 派发。 */
+    projectBinding: Option[ProjectBinding] = None,
     /** 面板命名批（2026-10-31）：批次短名透传（Record 落盘 + agentStart 注入）。 */
     shortName: Option[String] = None,
     /** 附件传输批（2026-11-05）：已落地的稳定副本计划（空 = 本次不带附件）。 */
@@ -1071,6 +1187,7 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
           modeDecision = modeDecision,
           sessionDevice = sessionDevice,
           sessionDeviceWorkspace = sessionDeviceWorkspace,
+          projectBinding = projectBinding,
           shortName = shortName,
           attachmentPlan = attachmentPlan
         ).map(_.map { case (subagentId, ack) => ack + DelegateRegistry.continuationLine(subagentId) })
@@ -1114,6 +1231,12 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
     /** 跨设备批（2026-10-25）：会话默认设备上下文（设备项目 delegate）。None = 本机。 */
     sessionDevice: Option[String] = None,
     sessionDeviceWorkspace: Option[String] = None,
+    /**
+     * **项目绑定**（delegate 项目绑定 + S1 批，2026-11-29）：可信「项目 × 设备 × 该设备
+     * 项目根」。spawn 与**续聊/复活**腿都必须带上它（续聊腿从 delegate 记录复原，
+     * 见 DelegateRegistry.Record.projectBinding）——否则续聊会话会退回「无绑定」的旧门。
+     */
+    projectBinding: Option[ProjectBinding] = None,
     /** 模式判定（[[nebflow.core.delegate.ModeParam]] 的纯函数产物；缺省 = 确定性 kernel）。 */
     modeDecision: nebflow.core.delegate.ModeDecision = nebflow.core.delegate.ModeParam.default,
     /** 面板命名批（2026-10-31）：批次短名（Record 落盘 + agentStart 帧注入）。 */
@@ -1203,6 +1326,7 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
               delegatedBy,
               sessionDevice,
               sessionDeviceWorkspace,
+              projectBinding = projectBinding,
               modeDecision = modeDecision,
               shortName = shortName,
               resumedFrom = resumedFrom,
@@ -1240,6 +1364,8 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
     /** 跨设备批（2026-10-25）：会话默认设备上下文（设备项目 delegate）。None = 本机。 */
     sessionDevice: Option[String] = None,
     sessionDeviceWorkspace: Option[String] = None,
+    /** 项目绑定批（2026-11-29）：可信「项目 × 设备 × 项目根」（见 spawnBackground）。 */
+    projectBinding: Option[ProjectBinding] = None,
     /** 模式判定（参数决定的确定性产物；恒在场——模式是每个 delegate 都有的属性）。 */
     modeDecision: nebflow.core.delegate.ModeDecision = nebflow.core.delegate.ModeParam.default,
     /**
@@ -1285,7 +1411,10 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
         // 跨设备批（2026-10-25）：设备项目 delegate 的会话默认设备上下文——六件
         // 工具未显式带 device 默认路由设备（cwd 注入 = 设备盘 workspace）。
         sessionDevice = sessionDevice,
-        sessionDeviceWorkspace = effectiveDevWs
+        sessionDeviceWorkspace = effectiveDevWs,
+        // 项目绑定批（2026-11-29）：随会话状态透传到 ToolContext（工具路由门授权 /
+        // 默认 cwd / 每次调用的授权再校验的唯一来源）。
+        projectBinding = projectBinding
       )
       // brief：工作座行 + 终态语义行（[[BriefReportLine]]，来源拆分批上提为公开
       // 常量以便判据门钉住）+ sleep-poll 禁令批 C 段：等待纪律铁律
@@ -1297,12 +1426,22 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
       // 台账 #913 ③（2026-10-26）：host 开了强制显式设备 ⇒ 行尾追加纪律句
       // （缺省 device 的调用会被引擎直接拒绝——brief 与引擎行为同源，防模型
       // 依赖「by default」措辞撞墙）。
+      // fleet 强制门的 brief 面（与引擎行为同源）：**有有效项目绑定**时，绑定本身就是
+      // 授权事件——六件工具不带 `device` 也照常路由到绑定目标（不是放宽全局开关：无绑定
+      // 的会话仍逐字拒绝，显式 `device` 仍是逃生门）。无绑定 ⇒ 旧纪律文案逐字不变。
       val fleetEnforceNote =
         if nebflow.core.device.FleetConfig.enforceExplicitDevice then
-          " fleet.enforceExplicitDevice is ON on this host: pass device=\"" +
-            sessionDevice.getOrElse(
-              "local"
-            ) + "\" on EVERY Bash/Read/Write/Edit/Glob/Grep call — calls without it are refused."
+          projectBinding match
+            case Some(b) =>
+              s" fleet.enforceExplicitDevice is ON on this host, and this session carries a PROJECT BINDING to " +
+                s"'${b.deviceName}': Bash/Read/Write/Edit/Glob/Grep WITHOUT an explicit device already go there " +
+                "(the binding is the authorization — you do not have to repeat it). An explicit device=\"<name>\" " +
+                "overrides it for that one call; device=\"local\" is this engine's machine."
+            case None =>
+              " fleet.enforceExplicitDevice is ON on this host: pass device=\"" +
+                sessionDevice.getOrElse(
+                  "local"
+                ) + "\" on EVERY Bash/Read/Write/Edit/Glob/Grep call — calls without it are refused."
         else ""
       val deviceWorkspaceLine =
         (sessionDevice, effectiveDevWs) match
@@ -1320,8 +1459,14 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
       // 追加在 brief 尾部——NodeStarter 首条消息同款位形；空分配 = 旧 brief 逐字）。
       // 双模式批：dispatcher 腿追加编排纪律段（写域相交任务用 deps 串行化等——
       // 设计 §5.7 三层防线的纪律层；kernel/未判定 = None，brief 逐字节不变）。
+      // 目标环境提示（项目绑定批）：把「默认跑在哪台机器、那台机器真实的 OS/shell、
+      // 路径是哪一侧的」写进 brief——模型最容易犯的错是拿宿主环境套设备。数据源 =
+      // 名册 + 设备画像实测值（缺项省略，绝不猜）。无绑定 ⇒ 空串（brief 逐字节不变）。
+      val environmentLine = projectBinding.map(ProjectBinding.renderEnvironmentLine).getOrElse("")
+      val workspaceBlock =
+        if environmentLine.isEmpty then deviceWorkspaceLine else s"$deviceWorkspaceLine\n$environmentLine"
       val brief = assembleBrief(
-        workspaceLine = deviceWorkspaceLine,
+        workspaceLine = workspaceBlock,
         bindingLine = None,
         task = task,
         injectedBlock = preparation.injectedBlock,
@@ -1552,6 +1697,9 @@ You will be notified when it completes via a system message. Do NOT duplicate th
                 // 分配集记账（#1226 可查面）：分配动作发生即记（空集也是显式空）；
                 // disabled/off（未发生）= None。
                 plugins = if allocated.actionRan then Some(allocated.names) else None,
+                // 项目绑定批（2026-11-29）：绑定随记录落盘——续聊/复活腿据此**复原**
+                // 同一绑定（否则续聊会话会退回「无绑定」的旧门，设备项目立刻被拒）。
+                projectBinding = projectBinding,
                 // origin 标记（v2.1 阶段 1）：受委托腿随记录落 delegated-by。
                 delegatedBy = delegatedBy,
                 // G1 编排模式初值（delegate-ui 批 2026-10-08）：内置腿 spawn 恒 single
