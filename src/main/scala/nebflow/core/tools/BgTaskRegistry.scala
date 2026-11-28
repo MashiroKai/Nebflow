@@ -1,6 +1,6 @@
 package nebflow.core.tools
 
-import cats.effect.{IO, Ref}
+import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
@@ -150,6 +150,39 @@ object BgTaskRegistry:
 
   private val tasks: Ref[IO, Map[String, ActiveTask]] = Ref.unsafe(Map.empty)
   private val failures: Ref[IO, Map[String, FailedBgTask]] = Ref.unsafe(Map.empty)
+  private val completionWaiters: Ref[IO, Map[String, Deferred[IO, Unit]]] = Ref.unsafe(Map.empty)
+
+  private def completeWaiters(jobIds: Iterable[String]): IO[Unit] =
+    val ids = jobIds.toList
+    if ids.isEmpty then IO.unit
+    else
+      completionWaiters
+        .modify { m =>
+          val hit = ids.flatMap(m.get)
+          (m -- ids, hit)
+        }
+        .flatMap(_.traverse_(_.complete(()).void))
+
+  /** Event-driven wait until `jobId` is no longer active in this registry. */
+  def awaitCompletion(jobId: String): IO[Unit] =
+    Deferred[IO, Unit].flatMap { fresh =>
+      tasks.get.flatMap { current =>
+        if !current.contains(jobId) then IO.unit
+        else
+          completionWaiters
+            .modify { m =>
+              m.get(jobId) match
+                case Some(existing) => (m, existing)
+                case None => (m + (jobId -> fresh), fresh)
+            }
+            .flatMap { waiter =>
+              tasks.get.flatMap { after =>
+                if !after.contains(jobId) then completeWaiters(Seq(jobId))
+                else waiter.get
+              }
+            }
+      }
+    }
 
   // ── 会话级后台任务创建速率闸（#753 面板刷屏熔断批）──────────────────────
   //
@@ -319,7 +352,7 @@ object BgTaskRegistry:
     )
 
   def unregister(jobId: String): IO[Unit] =
-    tasks.update(_ - jobId) *> unreadEscalations.update(_ - jobId)
+    tasks.update(_ - jobId) *> unreadEscalations.update(_ - jobId) *> completeWaiters(Seq(jobId))
 
   /**
    * 全表快照（P1 BgLifecycleReconciler 扫描面；只读零副作用——每拍一次全表读，
@@ -356,10 +389,12 @@ object BgTaskRegistry:
    */
   def unregisterReturning(jobId: String): IO[Option[ActiveTask]] =
     unreadEscalations.update(_ - jobId) *>
-      tasks.modify { m =>
-        val removed = m.get(jobId)
-        (m - jobId, removed)
-      }
+      tasks
+        .modify { m =>
+          val removed = m.get(jobId)
+          (m - jobId, removed)
+        }
+        .flatTap(_ => completeWaiters(Seq(jobId)))
 
   /**
    * awaited 去重的**写缝**（bash overhaul T2 契约；唯一生产调用点 =
@@ -403,7 +438,7 @@ object BgTaskRegistry:
           }
           .flatTap { removed =>
             val ids = removed.map(_.jobId).toSet
-            unreadEscalations.update(_ -- ids)
+            unreadEscalations.update(_ -- ids) *> completeWaiters(ids)
           }
 
   // ── 健康轨数据面（P0 面板投影批 · 设计稿 20261030_background-task-lifecycle §3.4）──

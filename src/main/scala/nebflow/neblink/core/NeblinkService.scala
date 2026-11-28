@@ -682,6 +682,7 @@ class NeblinkService private (
     sttp.client4.httpclient.HttpClientSyncBackend.usingClient(
       java.net.http.HttpClient
         .newBuilder()
+        .proxy(java.net.ProxySelector.of(null)) // bypass system HTTP proxy for LAN/Tailscale P2P
         .connectTimeout(java.time.Duration.ofSeconds(3))
         .build()
     )

@@ -1882,7 +1882,6 @@ object GatewayMain extends IOApp:
                                           )
                                         )(dispatcher)
                                         neblinkService.setRelayTunnel(relayTunnel)
-                                        dispatcher.unsafeRunAndForget(relayTunnel.connect())
                                         // Baseline refresh (spec §5.2 startup entry): conversations +
                                         // per-conversation keyset pull + friends. Silently no-ops when
                                         // not logged in yet (FriendService catches upstream errors);
@@ -2521,6 +2520,7 @@ object GatewayMain extends IOApp:
                                                             _ <- logger.info(
                                                               s"gateway listening on ${cfg.host}:${cfg.port}"
                                                             )
+                                                            _ <- relayTunnel.connect()
                                                             // W1 (mobile-quickwins 2026-10-20): announce
                                                             // which static tree the "/" face resolves to —
                                                             // bundled jar dist / fresh disk dist / dev tree.

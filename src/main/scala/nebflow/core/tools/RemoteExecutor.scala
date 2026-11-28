@@ -390,6 +390,7 @@ class RemoteExecutor(
     sttp.client4.httpclient.HttpClientSyncBackend.usingClient(
       java.net.http.HttpClient
         .newBuilder()
+        .proxy(java.net.ProxySelector.of(null)) // bypass system HTTP proxy for LAN/Tailscale P2P
         .connectTimeout(java.time.Duration.ofMillis(P2pPathDecision.ProbeConnectTimeout.toMillis))
         .build()
     )
@@ -716,7 +717,8 @@ class RemoteExecutor(
     ).flatMap {
       case Right(out) => IO.pure(Right(out))
       case Left(p2pErr) =>
-        currentRelayClient.flatMap {
+        val markFailure = if shouldRelayFallback(p2pErr) then recordP2pFailure(peer) else IO.unit
+        markFailure *> currentRelayClient.flatMap {
           case Some(client) =>
             relayExecAudited(client, peer, toolName, params, "", kind = "browse")
           case None => IO.pure(Left(s"p2p: ${p2pErr.message.take(120)} (no relay client)"))
@@ -953,7 +955,8 @@ class RemoteExecutor(
     ).flatMap {
       case Right(out) => IO.blocking(decode[Json](out).left.map(err => s"decode: ${err.getMessage}"))
       case Left(p2pErr) =>
-        currentRelayClient.flatMap {
+        val markFailure = if shouldRelayFallback(p2pErr) then recordP2pFailure(peer) else IO.unit
+        markFailure *> currentRelayClient.flatMap {
           case None => IO.pure(Left(s"p2p: ${p2pErr.message.take(200)} (no relay client)"))
           case Some(client) =>
             auditDispatch(
@@ -1005,7 +1008,8 @@ class RemoteExecutor(
       .flatMap {
         case Right(out) => IO.pure(Right(out))
         case Left(p2pErr) =>
-          currentRelayClient.flatMap {
+          val markFailure = if shouldRelayFallback(p2pErr) then recordP2pFailure(peer) else IO.unit
+          markFailure *> currentRelayClient.flatMap {
             case Some(client) =>
               relayExecAudited(client, peer, "FileTransfer", params, "", kind = "delegate-attach").map {
                 case Right(out) => Right(out)
@@ -1831,7 +1835,9 @@ class RemoteExecutor(
         case Some(endpoint) =>
           p2pExecuteAt(peer, endpoint, selfDeviceId, toolName, params, timeout, budget).flatMap {
             case r @ Right(_) => recordPathMemory(peer, "p2p", endpoint).as(r)
-            case l @ Left(_) => IO.pure(l)
+            case l @ Left(err) =>
+              if shouldRelayFallback(err) then clearPathMemory(peer.deviceId).as(l)
+              else IO.pure(l)
           }
         case None =>
           IO.pure(
@@ -1883,10 +1889,10 @@ class RemoteExecutor(
           val left = reachLedger.negativeRemainingMs(peer.deviceId, addressKey, now).getOrElse(0L)
           routeLog *> IO(reachLedger.noteSkip()) *> logger.info(
             s"[p2p-probe] device=${peer.deviceName} decision=relay (negative cache, ${left}ms left, 0ms paid)"
-          )
-          IO.pure(
-            P2pReachability.Decision(None, probed = 0, probeMs = 0L, negativeHit = true, probeFailed = false)
-          )
+          ) *>
+            IO.pure(
+              P2pReachability.Decision(None, probed = 0, probeMs = 0L, negativeHit = true, probeFailed = false)
+            )
         else
           // 探测预算：短连接预算（fast-fail）与硬上限取小——探测本身不该比下发更贵。
           val probeBudgetMs =

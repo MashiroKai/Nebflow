@@ -417,39 +417,33 @@ final class ShellSession private (
     end if
   end waitBackgroundResults
 
-  /** 注册表探测拍间隔（不是等待上限——上限只有一个，见 [[waitBackgroundResults]]）。 */
-  private val RegistryProbeIntervalMs: Long = 500L
-
   /**
-   * 注册表腿（不在本会话任务图里的任务）：行在 = 仍未终态（注册行只在该任务的
-   * 终态回调里被注销）；行消失 ⇒ 从输出留存区取终态读数。到期仍未终态 ⇒ None。
+   * 注册表腿（不在本会话任务图里的任务，如远端后台任务或跨会话任务）：
+   * 事件驱动等待（BgTaskRegistry.awaitCompletion + BgTaskOutputStore.awaitFinalized）
+   * 与总预算 race，零 500ms 轮询；到期仍未终态 ⇒ None，终态 ⇒ 从输出留存区取结果。
    */
   private def waitOneViaRegistry(
     jobId: String,
     budgetMs: Long
   ): IO[Option[(String, Either[Throwable, ProcessResult])]] =
-    val deadlineAt = System.currentTimeMillis() + budgetMs
-    def loop: IO[Option[(String, Either[Throwable, ProcessResult])]] =
-      BgTaskRegistry.find(jobId).flatMap {
-        case Some(_) =>
-          if System.currentTimeMillis() >= deadlineAt then IO.pure(None)
-          else IO.sleep(RegistryProbeIntervalMs.millis) *> loop
-        case None =>
-          BgTaskOutputStore.read(jobId, 0L).map { entry =>
-            entry.flatMap { o =>
-              if o.status == "running" then None
-              else if o.status == "completed" then
-                Some(jobId -> Right(ProcessResult(o.output, "", o.exitCode.getOrElse(0), "")))
-              else
-                Some(
-                  jobId -> Left(
-                    new RuntimeException(o.errorHint.getOrElse(s"job $jobId ended with status '${o.status}'"))
-                  )
+    val waitDone = BgTaskRegistry.awaitCompletion(jobId) *> BgTaskOutputStore.awaitFinalized(jobId)
+    IO.race(waitDone, IO.sleep(budgetMs.millis)).flatMap {
+      case Right(_) => IO.pure(None)
+      case Left(_) =>
+        BgTaskOutputStore.read(jobId, 0L).map { entry =>
+          entry.flatMap { o =>
+            if o.status == "running" then None
+            else if o.status == "completed" then
+              Some(jobId -> Right(ProcessResult(o.output, "", o.exitCode.getOrElse(0), "")))
+            else
+              Some(
+                jobId -> Left(
+                  new RuntimeException(o.errorHint.getOrElse(s"job $jobId ended with status '${o.status}'"))
                 )
-            }
+              )
           }
-      }
-    loop
+        }
+    }
 
   end waitOneViaRegistry
 

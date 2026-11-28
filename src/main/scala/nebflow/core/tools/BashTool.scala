@@ -665,17 +665,21 @@ Git safety:
               .flatMap { shell =>
                 if cancelBg then
                   shell.cancelBackgroundJob(jobId).flatMap { cancelled =>
-                    val takeRow =
-                      if cancelled then
-                        BgTaskRegistry.unregisterReturning(jobId).void *>
-                          BgTaskOutputStore
-                            .finalizeTask(jobId, "cancelled", None, Some("Cancelled by agent (tool call)"))
-                            .handleErrorWith(_ => IO.unit)
-                      else IO.unit
-                    takeRow.as {
-                      if cancelled then Right(s"[Background job cancelled] Job ID: $jobId")
-                      else Right(s"[Background job not found] Job ID: $jobId")
-                    }
+                    if cancelled then
+                      (BgTaskRegistry.unregisterReturning(jobId).void *>
+                        BgTaskOutputStore
+                          .finalizeTask(jobId, "cancelled", None, Some("Cancelled by agent (tool call)"))
+                          .handleErrorWith(_ => IO.unit))
+                        .as(Right(s"[Background job cancelled] Job ID: $jobId"))
+                    else
+                      BgTaskRegistry.find(jobId).flatMap {
+                        case Some(row) if row.deviceName.nonEmpty =>
+                          BgTaskCancel.cancelOne(jobId, "agent", None, None).map {
+                            case Right(_) => Right(s"[Background job cancelled] Job ID: $jobId")
+                            case Left(err) => Right(s"[Background job cancel failed] Job ID: $jobId\n$err")
+                          }
+                        case _ => IO.pure(Right(s"[Background job not found] Job ID: $jobId"))
+                      }
                   }
                 else
                   val minimumMs = math.max(1L, ctx.bashConfig.backgroundWaitMinimumMs).min(MAX_TIMEOUT)
