@@ -216,36 +216,39 @@ class DelegateProjectBindingGateSpec extends CatsEffectSuite:
   /** relay harness（本仓既有 fixture 形态）：peer 的 P2P 地址不可达 ⇒ 走 relay 腿成功。 */
   private def withRelay(body: (RelayAuthFixtureServer, NeblinkService) => IO[Unit]): IO[Unit] =
     IO.blocking(new RelayAuthFixtureServer()).flatMap { fix =>
-      Dispatcher.parallel[IO].use { dispatcher =>
-        for
-          ms <- NeblinkService.create(0, dispatcher)
-          client = new NeblinkClient(
-            NeblinkServerConfig(url = fix.url, networkId = Net, secret = "qa-secret"),
-            0,
-            identity = Some(IO.pure(DeviceIdentity(Device, "qa-host", "windows")))
-          )
-          _ <- client.login(Device, "qa-host", "windows", Nil)
-          _ <- IO(client.currentSessionToken.getOrElse(fail("client must have a session")))
-          _ <- ms.updateConfig(
-            _.copy(
-              enabled = true,
-              neblinkServer = Some(NeblinkServerConfig(url = fix.url, networkId = Net, secret = "qa-secret"))
+      Dispatcher
+        .parallel[IO]
+        .use { dispatcher =>
+          for
+            ms <- NeblinkService.create(0, dispatcher)
+            client = new NeblinkClient(
+              NeblinkServerConfig(url = fix.url, networkId = Net, secret = "qa-secret"),
+              0,
+              identity = Some(IO.pure(DeviceIdentity(Device, "qa-host", "windows")))
             )
-          )
-          tunnel = new NeblinkRelayTunnel(ms, () => IO(client.currentSessionToken))(dispatcher)
-          _ = ms.setRelayClient(Some(client))
-          _ = ms.setRelayTunnel(tunnel)
-          fiber <- tunnel.connect().start
-          out <- (for
-            up <- waitUntil(5.seconds)(IO(tunnel.isAlive))
-            _ <- IO(assert(up, s"relay tunnel must be up (attempts=${fix.relayAttempts})"))
-            _ <- IO(RemoteExecutor.initialize(ms, dispatcher, Some(client)))
-            _ <- ms.upsertPeer(PeerInfo("peer-1", "DEVQ", "windows", "http://127.0.0.1:9"))
-            _ <- ms.upsertPeer(PeerInfo("peer-2", "DEVR", "linux", "http://127.0.0.1:8"))
-            _ <- body(fix, ms)
-          yield ()).guarantee(fiber.cancel *> tunnel.stop())
-        yield out
-      }.guarantee(IO(RemoteExecutor.resetForTests()))
+            _ <- client.login(Device, "qa-host", "windows", Nil)
+            _ <- IO(client.currentSessionToken.getOrElse(fail("client must have a session")))
+            _ <- ms.updateConfig(
+              _.copy(
+                enabled = true,
+                neblinkServer = Some(NeblinkServerConfig(url = fix.url, networkId = Net, secret = "qa-secret"))
+              )
+            )
+            tunnel = new NeblinkRelayTunnel(ms, () => IO(client.currentSessionToken))(dispatcher)
+            _ = ms.setRelayClient(Some(client))
+            _ = ms.setRelayTunnel(tunnel)
+            fiber <- tunnel.connect().start
+            out <- (for
+              up <- waitUntil(5.seconds)(IO(tunnel.isAlive))
+              _ <- IO(assert(up, s"relay tunnel must be up (attempts=${fix.relayAttempts})"))
+              _ <- IO(RemoteExecutor.initialize(ms, dispatcher, Some(client)))
+              _ <- ms.upsertPeer(PeerInfo("peer-1", "DEVQ", "windows", "http://127.0.0.1:9"))
+              _ <- ms.upsertPeer(PeerInfo("peer-2", "DEVR", "linux", "http://127.0.0.1:8"))
+              _ <- body(fix, ms)
+            yield ()).guarantee(fiber.cancel *> tunnel.stop())
+          yield out
+        }
+        .guarantee(IO(RemoteExecutor.resetForTests()))
     }
 
   test("C①/C②/C⑤ 跨设备：绑定设备即目标（注入绑定根）；显式 local / 显式异设备不串") {
@@ -345,7 +348,10 @@ class DelegateProjectBindingGateSpec extends CatsEffectSuite:
 
         // ④ 显式异设备：真的下发（绑定失效也不拦），且不注入绑定根。
         assert(!r4.isError, s"an explicit other device is the caller's own choice, got: ${r4.content}")
-        assert(r4.content.contains("remote-ok"), s"the explicit-device leg must really execute there, got: ${r4.content}")
+        assert(
+          r4.content.contains("remote-ok"),
+          s"the explicit-device leg must really execute there, got: ${r4.content}"
+        )
         assertEquals(bus4, bus3 + 1, "one business dispatch for the explicit-device call")
         assertEquals(
           paramsOf(biz4).apply("cwd").flatMap(_.asString),

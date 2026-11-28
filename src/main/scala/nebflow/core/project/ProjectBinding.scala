@@ -1,8 +1,8 @@
 package nebflow.core.project
 
 import cats.effect.IO
-import io.circe.{Codec, Decoder, Encoder}
 import io.circe.syntax.*
+import io.circe.{Codec, Decoder, Encoder}
 
 /**
  * **项目绑定（delegate 项目绑定 + S1 Shell cwd 批，2026-11-29）** —— 一个**可信、
@@ -36,7 +36,9 @@ final case class ProjectBinding(
   deviceId: String,
   /** 路由用的设备名（名册现查；本机绑定 = 本机设备名）。 */
   deviceName: String,
-  /** **该设备盘上**的项目根绝对路径（绝不与宿主路径混用）。 */
+  /**
+   * **该设备盘上**的项目根绝对路径（绝不与宿主路径混用）。
+   */
   projectRoot: String,
   /** 目标设备的真实环境事实（测量值；未知字段留空 = 诚实降级，不猜）。 */
   environment: TargetEnvironment = TargetEnvironment()
@@ -173,45 +175,48 @@ object ProjectBinding:
    * 设备**在线性**不在这里判（那是路由面的即时事实，见 `executeToolInner`）。
    */
   def revalidate(binding: ProjectBinding): IO[Either[BindingError, Unit]] =
-    ProjectRuntimeRegistry.get(binding.project).map {
-      case None =>
-        Left(
-          BindingError(
-            ProjectNotMounted,
-            s"项目 '${binding.project}' 已不在挂载表（未挂载/已卸载）——绑定失效，本会话不回退宿主"
-          )
-        )
-      case Some(rt) =>
-        val defn = rt.project
-        val originDevice = defn.origin.map(_.device).getOrElse(ProjectOrigin.Self)
-        val expectedRoot =
-          if ProjectOrigin.isSelfLiteral(originDevice) then defn.workspace else defn.origin.map(_.path).getOrElse("")
-        if ProjectOrigin.isSelfLiteral(originDevice) != binding.isLocal then
+    ProjectRuntimeRegistry
+      .get(binding.project)
+      .map {
+        case None =>
           Left(
             BindingError(
-              AuthorizationLost,
-              s"项目 '${binding.project}' 的设备归属已变（身份证 origin=$originDevice，本会话绑定='${binding.deviceId}'）"
+              ProjectNotMounted,
+              s"项目 '${binding.project}' 已不在挂载表（未挂载/已卸载）——绑定失效，本会话不回退宿主"
             )
           )
-        else if !binding.isLocal && !originDevice.equalsIgnoreCase(binding.deviceId) then
-          Left(
-            BindingError(
-              AuthorizationLost,
-              s"项目 '${binding.project}' 的 origin 设备已变（现值 $originDevice，本会话绑定='${binding.deviceId}'）"
+        case Some(rt) =>
+          val defn = rt.project
+          val originDevice = defn.origin.map(_.device).getOrElse(ProjectOrigin.Self)
+          val expectedRoot =
+            if ProjectOrigin.isSelfLiteral(originDevice) then defn.workspace else defn.origin.map(_.path).getOrElse("")
+          if ProjectOrigin.isSelfLiteral(originDevice) != binding.isLocal then
+            Left(
+              BindingError(
+                AuthorizationLost,
+                s"项目 '${binding.project}' 的设备归属已变（身份证 origin=$originDevice，本会话绑定='${binding.deviceId}'）"
+              )
             )
-          )
-        else if expectedRoot.trim.nonEmpty && expectedRoot.trim != binding.projectRoot then
-          Left(
-            BindingError(
-              AuthorizationLost,
-              s"项目 '${binding.project}' 的项目根已变（现值 $expectedRoot，本会话绑定='${binding.projectRoot}'）"
+          else if !binding.isLocal && !originDevice.equalsIgnoreCase(binding.deviceId) then
+            Left(
+              BindingError(
+                AuthorizationLost,
+                s"项目 '${binding.project}' 的 origin 设备已变（现值 $originDevice，本会话绑定='${binding.deviceId}'）"
+              )
             )
-          )
-        else Right(())
-    }.handleErrorWith(e =>
-      // 读面故障不得静默放行（那会把授权面变成「读不到就随便跑」）：如实失败。
-      IO.pure(Left(BindingError(AuthorizationLost, s"项目 '${binding.project}' 绑定校验读取失败：${e.getMessage}")))
-    )
+          else if expectedRoot.trim.nonEmpty && expectedRoot.trim != binding.projectRoot then
+            Left(
+              BindingError(
+                AuthorizationLost,
+                s"项目 '${binding.project}' 的项目根已变（现值 $expectedRoot，本会话绑定='${binding.projectRoot}'）"
+              )
+            )
+          else Right(())
+      }
+      .handleErrorWith(e =>
+        // 读面故障不得静默放行（那会把授权面变成「读不到就随便跑」）：如实失败。
+        IO.pure(Left(BindingError(AuthorizationLost, s"项目 '${binding.project}' 绑定校验读取失败：${e.getMessage}")))
+      )
 
   /**
    * 子 Agent 的**目标环境提示**行（brief 面）：把「工具默认跑在哪台机器、那台机器

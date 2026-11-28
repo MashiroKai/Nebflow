@@ -351,8 +351,7 @@ final class ShellSession private (
       yield
         // 读数面：实测值优先（这条命令实际结束在哪），实测失败则回落到实际起步目录——
         // 绝不把旧记账值冒充成本次读数。
-        result.copy(cwd = observed.filter(_.nonEmpty).getOrElse(startDir))
-      ).guarantee(probe.fold(IO.unit)(_.cleanup))
+        result.copy(cwd = observed.filter(_.nonEmpty).getOrElse(startDir))).guarantee(probe.fold(IO.unit)(_.cleanup))
     yield out
 
   /** Start a background job and return its job ID */

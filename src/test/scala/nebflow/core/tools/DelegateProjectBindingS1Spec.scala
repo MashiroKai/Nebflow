@@ -220,7 +220,10 @@ class DelegateProjectBindingS1Spec extends CatsEffectSuite:
     // 设备盘路径在宿主上**不存在**也必须能绑定：存在性由对端 shell 判定（fail-closed）。
     val deviceRoot = (root / "device-q" / "repo").toString
     assert(!os.exists(os.Path(deviceRoot)), "fixture precondition: the device-side path must not exist on this host")
-    assert(ProjectBinding.forDevice("qa", "dev-q", "DEVQ", deviceRoot).isRight, "device path form is enough — no host stat")
+    assert(
+      ProjectBinding.forDevice("qa", "dev-q", "DEVQ", deviceRoot).isRight,
+      "device path form is enough — no host stat"
+    )
     val relative = ProjectBinding.forDevice("qa", "dev-q", "DEVQ", "repo")
     assertEquals(relative.swap.toOption.map(_.code), Some(ProjectBinding.ProjectRootUnavailable))
 
@@ -388,9 +391,17 @@ class DelegateProjectBindingS1Spec extends CatsEffectSuite:
               )
             ) =>
           assert(!binding.isLocal, "a device-origin project must NOT bind to this machine")
-          assertEquals(binding.deviceId, "dev-q", "the binding keeps the registered device id (no silent host fallback)")
+          assertEquals(
+            binding.deviceId,
+            "dev-q",
+            "the binding keeps the registered device id (no silent host fallback)"
+          )
           assertEquals(norm(binding.projectRoot), norm(deviceRoot), "the binding root is THAT device's path")
-          assertEquals(sessionDevice, Some("dev-q"), "the session device context must be the same value (single source)")
+          assertEquals(
+            sessionDevice,
+            Some("dev-q"),
+            "the session device context must be the same value (single source)"
+          )
           assertEquals(sessionDeviceWorkspace.map(norm), Some(norm(deviceRoot)))
         case other => fail(s"expected a Local resolution carrying a device binding, got: $other")
     }

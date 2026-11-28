@@ -381,11 +381,10 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
             deviceName = deviceName,
             platform = platform,
             os = field("kernel"),
-            shell = {
+            shell =
               // 与 DeviceProfile 的名册渲染同形（`shell=bash <版本>`），空值不留「bash 」尾巴。
               val b = field("bash")
               if b.isEmpty then "" else if b.toLowerCase.startsWith("bash") then b else s"bash $b"
-            }
           )
 
         /** 本机（含「origin 就写成本机 deviceId」的自指形态）绑定：项目根本机可用即绑定。 */
@@ -435,14 +434,18 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
           originPath: String
         ): IO[Either[ToolError, WorkspaceResolution]] =
           val brainWs = nebflow.core.project.ProjectStore.brainWorkspace(rt.project)
-          def build(deviceId: String, deviceName: String, platform: String, selfDevice: Boolean): IO[Either[ToolError, WorkspaceResolution]] =
+          def build(
+            deviceId: String,
+            deviceName: String,
+            platform: String,
+            selfDevice: Boolean
+          ): IO[Either[ToolError, WorkspaceResolution]] =
             val env = environmentOf(deviceName, deviceId, platform)
             val made =
               if selfDevice then ProjectBinding.local(name, deviceName, originPath, env)
               else ProjectBinding.forDevice(name, deviceId, deviceName, originPath, env)
             IO.pure(
-              made
-                .left
+              made.left
                 .map(err => ToolError(s"Delegate: ${err.render} (DELEGATE_PROJECT_BINDING_INVALID)"))
                 .map(b =>
                   WorkspaceResolution.Local(
@@ -458,25 +461,34 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
             case None =>
               build(originDevice, originDevice, "", selfDevice = false)
             case Some(neblink) =>
-              (neblink.identity.attempt, neblink.peers.attempt).mapN { (self, peers) =>
-                val selfId = self.toOption.map(_.deviceId).getOrElse("")
-                if selfId.nonEmpty && selfId.equalsIgnoreCase(originDevice) then
-                  build(selfId, self.toOption.map(_.deviceName).getOrElse(""), self.toOption.map(_.platform).getOrElse(""), selfDevice = true)
-                else
-                  peers.getOrElse(Nil).find(_.deviceId.equalsIgnoreCase(originDevice)) match
-                    case Some(peer) => build(peer.deviceId, peer.deviceName, peer.platform, selfDevice = false)
-                    case None =>
-                      val online = peers.getOrElse(Nil).map(p => s"${p.deviceName}(${p.deviceId.take(8)})")
-                      IO.pure(
-                        Left(
-                          ToolError(
-                            s"Delegate: project '$name' is bound to device '$originDevice', which is not in the device " +
-                              s"roster (offline / unpaired). Online devices: ${if online.isEmpty then "(none)" else online.mkString(", ")}. " +
-                              "The delegate would have no reachable project root — no host fallback. (DELEGATE_DEVICE_OFFLINE)"
-                          )
-                        ): Either[ToolError, WorkspaceResolution]
-                      )
-              }.flatMap(identity)
+              (neblink.identity.attempt, neblink.peers.attempt)
+                .mapN { (self, peers) =>
+                  val selfId = self.toOption.map(_.deviceId).getOrElse("")
+                  if selfId.nonEmpty && selfId.equalsIgnoreCase(originDevice) then
+                    build(
+                      selfId,
+                      self.toOption.map(_.deviceName).getOrElse(""),
+                      self.toOption.map(_.platform).getOrElse(""),
+                      selfDevice = true
+                    )
+                  else
+                    peers.getOrElse(Nil).find(_.deviceId.equalsIgnoreCase(originDevice)) match
+                      case Some(peer) => build(peer.deviceId, peer.deviceName, peer.platform, selfDevice = false)
+                      case None =>
+                        val online = peers.getOrElse(Nil).map(p => s"${p.deviceName}(${p.deviceId.take(8)})")
+                        IO.pure(
+                          Left(
+                            ToolError(
+                              s"Delegate: project '$name' is bound to device '$originDevice', which is not in the device " +
+                                s"roster (offline / unpaired). Online devices: ${
+                                    if online.isEmpty then "(none)" else online.mkString(", ")
+                                  }. " +
+                                "The delegate would have no reachable project root — no host fallback. (DELEGATE_DEVICE_OFFLINE)"
+                            )
+                          ): Either[ToolError, WorkspaceResolution]
+                        )
+                }
+                .flatMap(identity)
         ProjectRuntimeRegistry.get(name).flatMap {
           case Some(rt) =>
             // 已挂载项目：
