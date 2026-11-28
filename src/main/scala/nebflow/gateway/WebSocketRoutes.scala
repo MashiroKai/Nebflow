@@ -32,6 +32,16 @@ import org.typelevel.ci.CIString
 import scala.concurrent.duration.*
 import scala.io.Source
 
+object BrowserTakeoverQueryFixture:
+  enum Lease:
+    case Missing, Ended
+    case Valid(request: String, session: String, owner: String, expiresAtMillis: Long)
+  trait LeaseView:
+    def current: IO[Lease]
+  trait Elements:
+    def query(session: String, request: String): IO[Either[String, Json]]
+  final case class Dependencies(lease: LeaseView, elements: Elements)
+
 class WebSocketRoutes(
   wsb: WebSocketBuilder2[IO],
   sessionService: SessionService,
@@ -82,7 +92,8 @@ class WebSocketRoutes(
    * [[ConsoleTakeover.disabled]]（全 no-op 缺省缝，connGuard 同款——既有测试
    * 构造点零改动）；生产由 GatewayMain 注入（sendTo=wsHub.sendTo + 总闸读数）。
    */
-  takeover: ConsoleTakeover = ConsoleTakeover.disabled
+  takeover: ConsoleTakeover = ConsoleTakeover.disabled,
+  browserTakeoverQueryFixture: Option[BrowserTakeoverQueryFixture.Dependencies] = None
 ):
   private val logger = NebflowLogger.forName("nebflow.ws")
   private val attachmentOwnerStore = OwnerStore.forDataRoot(PathUtil.dataRoot.toNIO)
@@ -1156,6 +1167,35 @@ class WebSocketRoutes(
                           else send(Json.obj("type" -> "status".asJson, "error" -> "接管输入未授权".asJson))
                         }
                       })
+                      case "elements" if browserTakeoverQueryFixture.isDefined =>
+                        val fixture = browserTakeoverQueryFixture.get
+                        fixture.lease.current.flatMap {
+                          case BrowserTakeoverQueryFixture.Lease.Valid(id, session, owner, expires) =>
+                            (OwnerIdentity.localAnchor, tokenRef.get.flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth))).tupled.flatMap { (anchor, credential) =>
+                              val subject = credential.collect { case Credential.ViaSession(record) => record.accountSub }
+                              if subject.contains(owner) && BrowserTakeoverAuth.allowed(subject, anchor.map(_.sub)) &&
+                                  BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins) && System.currentTimeMillis() < expires then
+                                fixture.elements.query(session, id).flatMap {
+                                  case Right(list) => send(Json.obj("type" -> "elements".asJson, "list" -> list))
+                                  case Left(_) => send(Json.obj("type" -> "status".asJson, "error" -> "接管查询未授权".asJson))
+                                }
+                              else send(Json.obj("type" -> "status".asJson, "error" -> "接管查询未授权".asJson))
+                            }
+                          case _ => send(Json.obj("type" -> "status".asJson, "error" -> "接管租约不存在".asJson))
+                        }
+                      case "elements" => settler.current.flatMap {
+                        case None => send(Json.obj("type" -> "status".asJson, "error" -> "接管租约不存在".asJson))
+                        case Some((id, session, _, _)) =>
+                          (OwnerIdentity.localAnchor, tokenRef.get.flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth))).tupled.flatMap { (currentOwner, currentCred) =>
+                            val currentSubject = currentCred.collect { case Credential.ViaSession(record) => record.accountSub }
+                            if BrowserTakeoverAuth.allowed(currentSubject, currentOwner.map(_.sub)) && BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins) then
+                              IO.blocking(nebflow.core.browser.BrowserSessions.takeoverElements(session, id)).attempt.flatMap {
+                                case Right(Right(list)) => send(Json.obj("type" -> "elements".asJson, "list" -> list))
+                                case _ => send(Json.obj("type" -> "status".asJson, "error" -> "接管查询未授权".asJson))
+                              }
+                            else send(Json.obj("type" -> "status".asJson, "error" -> "接管查询未授权".asJson))
+                          }
+                      }
                       case "finish" => settler.finish.flatMap {
                         case TakeoverSettler.Outcome.NothingToSettle => send(Json.obj("type" -> "status".asJson, "error" -> "接管租约不存在".asJson))
                         case TakeoverSettler.Outcome.SettledAsFailure => IO.unit

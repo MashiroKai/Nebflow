@@ -3,6 +3,7 @@
 // for optimistic display during streaming, and a fallback when backend is unreachable.
 
 import state, { LS_KEY, LS_SESSIONS_KEY, LS_HISTORY_KEY } from './state.js';
+import { renderTakeoverCards } from './viewers/browserTakeover.js';
 // ⑨ 淘汰顺序挂靠点（作者 2026-09-12 口径）：好友消息缓存是纯缓存且已硬封顶
 // （512 KB / 30 会话，见 fmMessageCache.js）——配额压力下**先丢它**，
 // session 缓存（用户主聊天）永远不是第一个牺牲品。单向依赖，无环。
@@ -784,6 +785,7 @@ export function restoreFromStorage(opts = {}) {
             bubble.classList.add('nf-main-original');
             row.appendChild(filtered);
           }
+          if (rootFace) renderTakeoverCards(bubble);
           if (chat.id === 'chat') bubble.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
           row.appendChild(bubble);
         }
@@ -1716,6 +1718,7 @@ export function restoreFromBackendHistory(msgs, opts = {}) {
         // 第二处裸 innerHTML 赋值点——component-contract R5「只许减不许增」）。
         const faced = el.dataset && el.dataset.nfDeferOutput === '1' && applyOutputFace(el, text);
         if (!faced) el.innerHTML = renderMarkdownWithMath(text, parseVoice, opts);
+        if (opts?.report) renderTakeoverCards(el);
         if (el.closest('#chat')) el.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
       } catch (e) {
         el.textContent = text; // 回落纯文本（renderer 自身另有永不抛护栏，双保险）
@@ -1917,6 +1920,7 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
       // 批）。短路由 && 承担，赋值点仍只有一处（component-contract R5 零新增）。
       const faced = j.el.dataset && j.el.dataset.nfDeferOutput === '1' && applyOutputFace(j.el, j.text);
       if (!faced) j.el.innerHTML = renderMarkdownWithMath(j.text, j.parseVoice, j.opts);
+      if (j.opts?.report) renderTakeoverCards(j.el);
       if (j.el.closest('#chat')) j.el.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
     });
     for (let ji = 0; ji < jobs.length;) {

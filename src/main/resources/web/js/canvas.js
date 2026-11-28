@@ -2302,8 +2302,8 @@ export async function openWorkspaceItem(item) {
     if (tabs.has(id)) { setActiveTab(id); return; }
     const entry = openTab(id, '浏览器人工接管', { type: 'browser-takeover' });
     if (!entry) return;
-    const { mountBrowserTakeover } = await import('./viewers/browserTakeover.js');
-    entry.paneEl._nfViewerDispose = mountBrowserTakeover(entry.paneEl, item.ticket, item.correlationId);
+    const { renderFile } = await import('./fileViewers.js');
+    await renderFile(entry.paneEl, { itemType, ticket: item.ticket, correlationId: item.correlationId });
     return;
   }
   // END BROWSER TAKEOVER VIEWER GLUE

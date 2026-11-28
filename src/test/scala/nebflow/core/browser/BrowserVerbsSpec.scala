@@ -30,6 +30,22 @@ class BrowserVerbsSpec extends CatsEffectSuite:
 
   private val nineNames = BrowserVerbNames.All.toSet
 
+  test("element query returns data only for the active input lease") {
+    val registry = new BrowserTakeoverRegistry
+    var calls = 0
+    val result = Json.arr(Json.obj("x" -> 10.asJson, "y" -> 20.asJson, "w" -> 30.asJson, "h" -> 40.asJson, "label" -> "button".asJson, "role" -> "button".asJson))
+    def query(session: String): Json = { calls += 1; assertEquals(session, "work"); result }
+    assert(BrowserSessions.takeoverElementsWith(registry, "work", "req")(query).isLeft)
+    assertEquals(calls, 0)
+    registry.created("work", "worker")
+    assertEquals(registry.begin("work", "worker", "req"), Right(()))
+    assertEquals(BrowserSessions.takeoverElementsWith(registry, "work", "req")(query), Right(result))
+    assertEquals(calls, 1)
+    registry.finish("req")
+    assert(BrowserSessions.takeoverElementsWith(registry, "work", "req")(query).isLeft)
+    assertEquals(calls, 1)
+  }
+
   test("takeover registry rejects unowned and wrong-owner sessions and prevents duplicate leases") {
     val registry = new BrowserTakeoverRegistry
     assertEquals(registry.begin("old", "agent-a", "req-1"), Left("该浏览器会话没有归属记录"))
