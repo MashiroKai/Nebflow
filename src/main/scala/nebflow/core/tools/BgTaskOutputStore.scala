@@ -1,6 +1,6 @@
 package nebflow.core.tools
 
-import cats.effect.{IO, Ref}
+import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 
 import java.nio.charset.StandardCharsets
@@ -105,6 +105,34 @@ object BgTaskOutputStore:
   // ── 落盘面（输出查看补全批）：sink 线程直连的 writer 表 + 惰性开启的目录 ──
   @volatile private var persistDir: Option[os.Path] = None
   private val writers = new ConcurrentHashMap[String, BgTaskOutputDisk.LogWriter]()
+  private val finalizedWaiters: Ref[IO, Map[String, Deferred[IO, Unit]]] = Ref.unsafe(Map.empty)
+
+  private def completeFinalizedWaiter(jobId: String): IO[Unit] =
+    finalizedWaiters
+      .modify(m => (m - jobId, m.get(jobId)))
+      .flatMap(_.traverse_(_.complete(()).void))
+
+  /** Event-driven wait until `jobId` is no longer in `"running"` status. */
+  def awaitFinalized(jobId: String): IO[Unit] =
+    Deferred[IO, Unit].flatMap { fresh =>
+      entries.get.flatMap { current =>
+        current.get(jobId) match
+          case Some(e) if e.status == "running" =>
+            finalizedWaiters
+              .modify { m =>
+                m.get(jobId) match
+                  case Some(existing) => (m, existing)
+                  case None => (m + (jobId -> fresh), fresh)
+              }
+              .flatMap { waiter =>
+                entries.get.flatMap { after =>
+                  if after.get(jobId).exists(_.status == "running") then waiter.get
+                  else completeFinalizedWaiter(jobId)
+                }
+              }
+          case _ => IO.unit
+      }
+    }
 
   /**
    * 开启落盘（进程生命周期内幂等）。BashTool / RemoteExecutor 任务面在首个任务
@@ -331,6 +359,7 @@ object BgTaskOutputStore:
             }
           }
       }
+      .guarantee(completeFinalizedWaiter(jobId))
 
   /**
    * #753 快照行数面（批量）：jobId → 当前 totalLines——activeBgTasks 快照

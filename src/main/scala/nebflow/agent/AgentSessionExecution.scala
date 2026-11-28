@@ -2691,16 +2691,31 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   Option.when(fleetEnforceOn && remoteable && explicitDeviceRaw.isEmpty) {
                     fleetDeviceRefusalIO(call.name, sessionDefaultDevice, ctx)
                   }
-                val resolvedDevice: IO[Option[String]] = remoteDeviceOpt match
-                  case Some(target) =>
-                    RemoteExecutor.current.flatMap(_.neblinkServiceOpt) match
-                      case Some(svc) =>
-                        svc.identity.attempt.map {
-                          case Right(id) if FleetRoster.isSelf(target, id.deviceId, id.deviceName) => None
-                          case _ => Some(target)
-                        }
-                      case None => IO.pure(Some(target))
-                  case None => IO.pure(None)
+                val bgJobWaitId =
+                  if call.name == "Bash" then
+                    finalInput("background_job_id").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+                  else None
+                val isHostOwnedBgJob: IO[Boolean] = bgJobWaitId match
+                  case None => IO.pure(false)
+                  case Some(jid) =>
+                    nebflow.core.tools.BgTaskRegistry.find(jid).flatMap {
+                      case Some(_) => IO.pure(true)
+                      case None => nebflow.core.tools.BgTaskOutputStore.read(jid, 0L).map(_.isDefined)
+                    }
+                val resolvedDevice: IO[Option[String]] = isHostOwnedBgJob.flatMap {
+                  case true => IO.pure(None) // host-owned background job (local or remote): wait/cancel via host BashTool
+                  case false =>
+                    remoteDeviceOpt match
+                      case Some(target) =>
+                        RemoteExecutor.current.flatMap(_.neblinkServiceOpt) match
+                          case Some(svc) =>
+                            svc.identity.attempt.map {
+                              case Right(id) if FleetRoster.isSelf(target, id.deviceId, id.deviceName) => None
+                              case _ => Some(target)
+                            }
+                          case None => IO.pure(Some(target))
+                      case None => IO.pure(None)
+                }
                 val execIO: IO[ToolExecResult] = enforceRefusal.getOrElse(resolvedDevice.flatMap {
                   resolved =>
                     resolved match

@@ -147,16 +147,26 @@ object P2pReachability:
    * 应用层探针（HTTP）把「TCP 被本机代理接走」与「对端真的在服务」分开，代价是一次
    * 小请求（`/api/health` 应答 2.7 KB）。
    */
+  private val probeClients = new java.util.concurrent.ConcurrentHashMap[Int, java.net.http.HttpClient]()
+
+  private[nebflow] def probeHttpClient(timeoutMs: Int): java.net.http.HttpClient =
+    probeClients.computeIfAbsent(
+      math.max(1, timeoutMs),
+      ms =>
+        java.net.http.HttpClient
+          .newBuilder()
+          .proxy(java.net.ProxySelector.of(null)) // bypass system HTTP proxy for LAN/Tailscale P2P probes
+          .connectTimeout(java.time.Duration.ofMillis(ms.toLong))
+          .followRedirects(java.net.http.HttpClient.Redirect.NEVER)
+          .build()
+    )
+
   private def httpReachable(endpoint: String, timeoutMs: Int): IO[Boolean] =
     IO.blocking {
       P2pProbePolicy.probeTarget(endpoint) match
         case Left(_) => false
         case Right((host, port)) =>
-          val client = java.net.http.HttpClient
-            .newBuilder()
-            .connectTimeout(java.time.Duration.ofMillis(timeoutMs.toLong))
-            .followRedirects(java.net.http.HttpClient.Redirect.NEVER)
-            .build()
+          val client = probeHttpClient(timeoutMs)
           try
             val req = java.net.http.HttpRequest
               .newBuilder(java.net.URI.create(nebflow.neblink.core.EndpointPreference.url("http", host, port, "/api/health")))
