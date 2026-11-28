@@ -238,17 +238,21 @@ class RemoteBgControlModeSpec extends FunSuite:
       s"开关开：device 必须进 required（模型在协议层就看到必填）：$on"
     )
     // 既有必填项逐项保留、顺序不变、不重复
-    val withExisting = Json.obj(
-      "type" -> "object".asJson,
-      "properties" -> Json.obj("command" -> Json.obj("type" -> "string".asJson)),
-      "required" -> Json.arr("command".asJson, "cwd".asJson)
-    ).asObject.get
+    val withExisting = Json
+      .obj(
+        "type" -> "object".asJson,
+        "properties" -> Json.obj("command" -> Json.obj("type" -> "string".asJson)),
+        "required" -> Json.arr("command".asJson, "cwd".asJson)
+      )
+      .asObject
+      .get
     assertEquals(
       RemoteExecutor.requireDevice(withExisting)("required").flatMap(_.asArray).map(_.flatMap(_.asString)),
       Some(Vector("command", "cwd", "device"))
     )
     assertEquals(
-      RemoteExecutor.requireDevice(RemoteExecutor.requireDevice(withExisting))("required")
+      RemoteExecutor
+        .requireDevice(RemoteExecutor.requireDevice(withExisting))("required")
         .flatMap(_.asArray)
         .map(_.flatMap(_.asString)),
       Some(Vector("command", "cwd", "device")),
