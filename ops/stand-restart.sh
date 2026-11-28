@@ -1,5 +1,5 @@
 #!/bin/bash
-# stand-restart.sh — stand 开发实例自重启工具 v4.6（外部工具，不属于 stand 源码）
+# stand-restart.sh — stand 开发实例自重启工具 v4.8（外部工具，不属于 stand 源码）
 #   v4.4（2026-11-03 作者令 17:59）主路径 = **直接热重启**（--hot）：跳过四信号空闲守候与
 #   300s 观察窗，护栏一条不删。旧「等全部在飞工作做完再重启」路径降为显式可选。
 # 改名沿革（2026-11-03 落地，作者令 2026-10-29「这个脚本是不是也改改名为stand了」）:
@@ -149,6 +149,31 @@
 #     有控制台；无控制台的实例收不到），实际停机走脚本既有的 TERM→KILL 升级梯次；
 #     无 fork/setsid，「已脱离」判据改为启动器注入的 NEBFLOW_RESTART_DETACHED=1。
 #   E ops/swap-jar.ps1（冷换装）**不是**热重启，本批不改它、也不改它的调用点。
+#
+# v4.8（2026-11-29 jar 形态适配批，接 #3327 终报）——v4.7 的「夹具全绿」收口成
+#   「已安装形态可切」，且**仍是这一个入口**（不并第二套热重启编排）:
+#   A LAUNCH_FORM=sbt|jar（缺省 sbt = v4.7 逐字不变）。jar 形态的起腿 argv 与本机现网
+#     实例的命令行**逐字同形**（2026-11-29 实测）:
+#       java --add-opens=java.base/java.lang=ALL-UNNAMED -cp <assembly.jar>
+#            nebflow.Main --home <home> --port <port> --daemon-child
+#     不是 `-jar`：`-jar` 是 CLI 控制台面（ops/bin/stand.cmd 的入口），守护子进程一直是
+#     `-cp <jar> nebflow.Main`。唯一 spawn 点与唯一 canary 点共用 app_launch_argv。
+#   B 接管自证（吸收 #3310 b331a452b 的安全步骤，落到**本编排**而不是第二套实现）:
+#     ① 交权前闸: 装机形态可起 / java≥21 / 候选 SHA-256 指纹 / canary 真启动——任一不过
+#        exit 2，旧实例一个信号都不收（旧进程原样健康）。
+#     ② 交权后独立恢复: 新腿身份不符或未就绪 ⇒ 坏候选原处隔离（不覆盖不删除）、按 SHA
+#        复原**已知可用旧包**、受监督拉起、无版本断言的健康闸；成功=已回滚，失败=如实
+#        写「已停未起」。恢复腿是独立分离进程（脚本死了它照样活）。
+#     ③ 四段可核验状态（generation/phase/recoveryPoint/detail）落 state.json；同代已终态
+#        不重放（EXIT 兜底先看窗口与恢复点，jar 形态直接走恢复腿，不再先试候选）。
+#   C 身份 = SHA-256 + **新 boot**（pid@进程创建时刻），绝不用版本号——本机现网包与候选
+#     同为 2026.11.28-beta.1 但 SHA 不同，正是「同版号不同产物」的活样本。
+#   D 受支持的退出路径: 优先在带排水门（GET/POST /api/shutdown，产品侧同一个
+#     gatewayShutdown Deferred）。无门时 Windows 分离 JVM 收不到控制台事件 ⇒ 只能硬杀；
+#     REQUIRE_GRACEFUL=1 时「无门」= 交权前阻塞（exit 3，旧实例零信号）——**不拿硬杀
+#     冒充热重启**，这是首跳升级阻塞的显式表达。
+#   E 未改动: 四信号 / 观察窗 / 观察期终检 / 杀手梯次 / 进程表验证 / TW 排空 / 自适应就绪
+#     / abort_guard / 通知 / 记账；--check 与守候路径逐字不变。
 
 # 文案补注（2026-09-17，纯注释，零行为变更）: 两条易被误读的现状，提示口径在此对齐——
 #   · 优雅停机: 本脚本对实例树发 TERM，实例走 graceful shutdown（GracefulInterruptHook: draining →
@@ -220,7 +245,8 @@ for os_fn in os_name os_required_helpers os_python os_self_pid os_pid_on_port os
              os_alive os_ppid os_etime os_children os_proc_table os_term os_kill \
              os_pids_with_cwd os_mtime os_size os_strict_bind_free os_launch_detached \
              os_daemonize_self os_self_is_detached os_in_instance_tree os_default_repo_dir \
-             os_default_home os_default_canary_home os_default_tmpdir os_default_sbt; do
+             os_default_home os_default_canary_home os_default_tmpdir os_default_sbt \
+             os_sha256 os_default_java os_jar_launchable os_proc_start_ms; do
   declare -f "$os_fn" >/dev/null 2>&1 || OS_ADAPTER_MISSING="${OS_ADAPTER_MISSING} ${os_fn}"
 done
 if [[ -n "$OS_ADAPTER_MISSING" ]]; then
@@ -294,6 +320,49 @@ fi
 DETACH_LOG=""              # 惰性创建: $NF_HOME/logs/restart-detach-<ts>-<pid>.log
 DETACHED_TO_LOG=0          # 1 = 已 dup2 进日志（stage 只写文件，不重复回显）
 SBT_BIN="${NEBFLOW_RESTART_SBT_BIN:-}"   # 自检注入点；空则自动解析（见下）
+
+# ---------- v4.8（2026-11-29 jar 形态适配批）: 候选 / 启动形态 / 退出路径 / 回滚 ----------
+# 为什么有这一批（v4.7 已知边界 ③ 的收口）: v4.7 把 Windows 并进了同一个 --hot 入口，但
+#   起腿与 canary 仍固定走 `$SBT_BIN run --port`（**源码树**形态）。Windows 生产实例是
+#   **已安装 assembly jar**（ops/bin/stand.cmd: java -jar <jar> ... --daemon-child），
+#   因此「隔离夹具全绿」不等于生产形态可切。本批不新增第二个入口、不改 mac 缺省行为，
+#   只把「起什么」变成一个参数，并把接管自证补齐：
+#   A LAUNCH_FORM=sbt|jar：唯一 spawn 点（start_new_leg）与唯一 canary 点共用
+#     app_launch_argv；jar 形态 = 与装机脚本逐字相同的 JVM 旗标 + DaemonSpawn 同一子进程
+#     argv（java ... -jar <candidate> --home <home> --port <port> --daemon-child）。
+#   B 接管必须自证（吸收 #3310 b331a452b 的安全步骤到**本编排**，不并第二套入口）:
+#     ① 交权前硬闸: 候选指纹核对 / java>=21 / 装机形态可起 / canary 真启动——任一不过即
+#        phase=preflight-failed，一个信号都不发给旧实例（旧进程原样健康）。
+#     ② 交权后独立恢复: 新腿未就绪或身份不符 ⇒ 隔离坏候选、按 SHA 复原**已知可用旧包**并
+#        受监督拉起（无版本断言的健康闸），SuccessfulRollback 才算完。
+#     ③ 四段可核验状态落盘（stage/generation/recoveryPoint/error → state.json）；同代已终态
+#        不重放（abort 兜底先读 state，已终态不再 spawn 第二次）。
+#   C 身份判据 = **SHA-256 + 新 boot**（.pid.meta 的 pid+startedAt 与旧 boot 不同），
+#     绝不用版本号（同版号同产物在两次构建里很常见）。
+#   D 退出路径: 优先「在带排水门」（GET/POST /api/shutdown）。Windows 分离 JVM 收不到控制台
+#     事件，无门时实际停机只能硬杀——所以 REQUIRE_GRACEFUL=1 时「无门」是**交权前阻塞**，
+#     绝不拿硬杀冒充热重启（旧实例零信号、终态如实写阻塞原因）。
+LAUNCH_FORM="${NEBFLOW_RESTART_LAUNCH:-sbt}"          # sbt=源码树（缺省，v4.7 逐字不变）| jar=装机形态
+CANDIDATE_JAR="${NEBFLOW_RESTART_CANDIDATE_JAR:-}"    # jar 形态必填: 候选 assembly jar
+CANDIDATE_SHA="${NEBFLOW_RESTART_CANDIDATE_SHA256:-}" # jar 形态必填: 期望 SHA-256（指纹即身份）
+ROLLBACK_JAR="${NEBFLOW_RESTART_ROLLBACK_JAR:-}"      # 可选: 已知可用旧包（缺省=从旧实例命令行反推）
+JAVA_BIN="${NEBFLOW_RESTART_JAVA:-}"                  # 空则按平台解析（os_default_java）
+STOP_MODE="${NEBFLOW_RESTART_STOP_MODE:-auto}"        # auto|door|term|kill（door 缺失时 auto=term）
+REQUIRE_GRACEFUL="${NEBFLOW_RESTART_REQUIRE_GRACEFUL:-0}"  # 1=无在带排水门即拒绝交权（首跳阻塞）
+STATE_FILE="$RESTART_TMPDIR/stand-restart-state.json"     # 四段可核验状态（#3310 同形）
+RECOVERY_INTENT="$RESTART_TMPDIR/stand-restart-recovery.json"  # 恢复意图（回滚前落盘，可核）
+GEN_ID=""
+APP_ARGV=()
+CANDIDATE_SHA_ACTUAL=""
+OLD_LEG_PID=""
+OLD_LEG_BOOT=""
+OLD_JAR=""
+OLD_JAR_SHA=""
+RECOVERY_POINT=""
+STOP_ROUTE=""
+ROLLED_BACK=0
+RECOVERY_WAIT=180            # 恢复腿就绪监督上限（秒）——超时如实记「已停未起」，不假装成功
+
 STAGE_TO_FILE=1            # 动作模式默认落盘；--check 这类纯检测不建文件（防刷目录；判定见参数解析后）
 maybe_detach_log() {
   [[ -n "$DETACH_LOG" ]] && return 0
@@ -526,6 +595,351 @@ preflight_compile() {
   fi
 }
 
+# ---------- v4.8: 状态机 / 候选指纹 / 启动形态 / 退出路径 / 回滚 ----------
+# 全部逻辑都在本文件（唯一编排）；adapter 只提供原语（os_sha256 / os_jar_launchable）。
+
+# 四段可核验状态（吸收 #3310 b331a452b 的 stage+recoveryPoint+generation+error 落盘形状）:
+# 只记**本代**（GEN_ID 唯一）。用途: (a) 事后判读「停到哪一步、为什么失败」；(b) 同代已
+# 终态不重放（abort 兜底先读它，绝不再 spawn 第二次）。
+state_write() {
+  local phase="$1" recovery="$2" detail="${3:-}"
+  "$(os_python)" - "$STATE_FILE" "${GEN_ID}" "${phase}" "${recovery}" "${detail}" "$(ts_str)" "${SELF_PID}" <<'PYEOF' 2>/dev/null
+import json, sys
+path, gen, phase, recovery, detail, at, pid = sys.argv[1:8]
+json.dump({"schema": 1, "generation": gen, "phase": phase, "recoveryPoint": recovery,
+           "detail": detail, "at": at, "pid": pid},
+          open(path, "w", encoding="utf-8"), ensure_ascii=False)
+PYEOF
+  return 0
+}
+
+# 读本代已落盘的 phase（读不到 = 空串 = 无状态）。
+state_phase() {
+  "$(os_python)" - "$STATE_FILE" <<'PYEOF' 2>/dev/null
+import json, sys
+try:
+    print(json.load(open(sys.argv[1], encoding="utf-8")).get("phase", ""))
+except Exception:
+    print("")
+PYEOF
+}
+
+gen_init() { GEN_ID="$(date +%Y%m%d-%H%M%S)-$$"; }
+sha256_of() { os_sha256 "$1" 2>/dev/null; }
+
+# 绝对化一个文件路径（失败就原样返回）。为什么必须: 指纹/身份/回滚点都按路径比对，而
+# 相对路径会被子进程按**它自己的 cwd** 解析——同一份产物两个拼法会让校验看似通过实则
+# 比的是另一个文件（或干脆读不到）。
+normalize_path() {
+  local p="$1" d b
+  [[ -n "$p" ]] || { echo ""; return 0; }
+  d=$(cd "$(dirname "$p")" 2>/dev/null && pwd) || { echo "$p"; return 0; }
+  b=$(basename "$p")
+  echo "${d%/}/${b}"
+}
+
+# 某个活的 pid 正在服务的 jar（取自它自己的命令行——不看版本号、不看安装指针）。
+# 两种装机 argv 都认: 守护子进程 `-cp <jar> nebflow.Main …`（现网实测形态）与
+# 控制台面 `-jar <jar>`（stand.cmd 入口形态）。
+jar_path_of_pid() {
+  local pid="$1" cmd
+  cmd=$(os_pid_cmdline "$pid" 2>/dev/null) || return 0
+  [[ -n "$cmd" ]] || return 0
+  printf '%s\n' "$cmd" | awk '{ for (i = 1; i < NF; i++) if ($i == "-jar" || $i == "-cp") { print $(i + 1); exit } }'
+}
+
+# 「起什么」的唯一回答（唯一 spawn 点与唯一 canary 点共用）。返回值放在 APP_ARGV。
+#   sbt: v4.7 及以前逐字不变（源码树形态）
+#   jar: 与 ops/bin/stand.cmd 同一 JVM 旗标集 + DaemonSpawn 同一子进程 argv（装机形态）
+app_launch_argv() {
+  local port="$1" home="$2" batch="${3:-0}"
+  APP_ARGV=()
+  case "${LAUNCH_FORM}" in
+    sbt)
+      # v4.7 逐字: canary 带 -batch（隔离验证不起交互 shell），新腿不带（历史形状）。
+      if [[ "$batch" == "1" ]]; then
+        APP_ARGV=("${SBT_BIN}" -batch "run --port ${port}")
+      else
+        APP_ARGV=("${SBT_BIN}" "run --port ${port}")
+      fi
+      ;;
+    jar)
+      # 与**实际装机形态**逐字同形（2026-11-29 实测的现网 argv，来源 = 运行中实例的
+      # 命令行）:
+      #   java --add-opens=java.base/java.lang=ALL-UNNAMED -cp <assembly.jar>
+      #        nebflow.Main --home <home> --port <port> --daemon-child
+      # 不改成 `-jar`：`-jar` 是 CLI 控制台面（stand.cmd 的入口），守护子进程一直是
+      # `-cp <jar> nebflow.Main`；两者都能起，但「同实际装机形态」只认后者。
+      APP_ARGV=("${JAVA_BIN}"
+        --add-opens=java.base/java.lang=ALL-UNNAMED
+        -cp "${CANDIDATE_JAR}"
+        nebflow.Main
+        --home "${home}" --port "${port}" --daemon-child)
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+  return 0
+}
+
+java_major() {
+  local out
+  out=$("${JAVA_BIN}" -version 2>&1) || return 1
+  printf '%s\n' "$out" | awk -F'"' '/version/ { split($2, v, "."); print v[1]; exit }'
+}
+
+# 交权前闸 ①②: 装机形态可起 + java>=21 + 候选指纹核对。任一不过 ⇒ exit 2，旧实例零信号。
+preflight_candidate() {
+  local why sha major
+  stage "[candidate] 形态=${LAUNCH_FORM}（sbt=源码树 / jar=装机形态——同一编排，只换启动 argv）"
+  if [[ "${LAUNCH_FORM}" == "sbt" ]]; then
+    state_write preflight "${RECOVERY_POINT}" "form=sbt"
+    return 0
+  fi
+  why=$(os_jar_launchable "${JAVA_BIN}" "${CANDIDATE_JAR}" 2>&1) || {
+    stage "[candidate] ✗ 装机形态不可起: ${why}"
+    state_write preflight-failed "${RECOVERY_POINT}" "launcher: ${why}"
+    stage "终态: 失败（交权前闸：装机形态不可起——${why}；旧实例未动）"
+    exit 2
+  }
+  major=$(java_major)
+  if [[ -z "$major" || "$major" -lt 21 ]]; then
+    stage "[candidate] ✗ JVM 版本不足: java=${JAVA_BIN} major=${major:-unknown}（产品面要求 21+）"
+    state_write preflight-failed "${RECOVERY_POINT}" "java major ${major:-unknown} < 21"
+    stage "终态: 失败（交权前闸：JVM < 21；旧实例未动）"
+    exit 2
+  fi
+  if [[ -z "${CANDIDATE_SHA}" ]]; then
+    stage "[candidate] ✗ 未给期望指纹（NEBFLOW_RESTART_CANDIDATE_SHA256）——没指纹就没有身份，不交权"
+    state_write preflight-failed "${RECOVERY_POINT}" "missing candidate sha256"
+    stage "终态: 失败（交权前闸：缺候选指纹；旧实例未动）"
+    exit 2
+  fi
+  sha=$(sha256_of "${CANDIDATE_JAR}")
+  if [[ -z "$sha" || "$sha" != "${CANDIDATE_SHA}" ]]; then
+    stage "[candidate] ✗ 指纹不符: 实测=${sha:-unreadable} 期望=${CANDIDATE_SHA}（不相等的产物就不是同一个包）"
+    state_write preflight-failed "${RECOVERY_POINT}" "fingerprint ${sha:-unreadable} != ${CANDIDATE_SHA}"
+    stage "终态: 失败（交权前闸：候选指纹不符；旧实例未动）"
+    exit 2
+  fi
+  CANDIDATE_SHA_ACTUAL="$sha"
+  stage "[candidate] ✓ 装机形态可起 java=${JAVA_BIN} major=${major}；指纹核对通过 sha256=${sha}；jar=${CANDIDATE_JAR}"
+  state_write preflight "${RECOVERY_POINT}" "form=jar sha=${sha}"
+}
+
+# 旧腿身份与「可回滚到的可用旧包」——在任何 kill 之前采（kill 之后就不可证了）。
+
+# boot 身份 = pid@进程创建时刻(epoch ms)。这是「这一刻这个 boot」的判据；**版本号不是身份**
+# （同版号同产物在两次构建/两次安装里都会重复）。产品在部分启动形态下不写 .pid.meta，
+# 因此进程创建时刻是唯一处处存在的判据。
+boot_identity() {
+  local pid="$1" start
+  [[ -n "$pid" ]] || { echo "none"; return 0; }
+  start=$(os_proc_start_ms "$pid" 2>/dev/null)
+  echo "${pid}@${start:-unknown}"
+}
+
+# .pid.meta 登记的 boot（有则作为**附加**证据；没有就是空串——不是失败）。
+meta_boot() {
+  [[ -r "$NF_HOME/.pid.meta" ]] || { echo ""; return 0; }
+  "$(os_python)" - "$NF_HOME/.pid.meta" <<'PYEOF' 2>/dev/null
+import json, sys
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    d = {}
+print("%s@%s" % (d.get("pid") or "", d.get("startedAt") or ""))
+PYEOF
+}
+capture_old_leg() {
+  local port="$1"
+  OLD_LEG_PID=$(pid_on_port "$port")
+  if [[ -z "${OLD_LEG_PID}" ]]; then
+    stage "[identity] 端口 ${port} 无监听者（冷启动形态：无旧腿可回滚）"
+    RECOVERY_POINT="none"
+    return 0
+  fi
+  OLD_LEG_BOOT=$(boot_identity "${OLD_LEG_PID}")
+  META_BOOT=$(meta_boot)
+  OLD_JAR=$(jar_path_of_pid "${OLD_LEG_PID}")
+  if [[ -n "${OLD_JAR}" && -r "${OLD_JAR}" ]]; then OLD_JAR_SHA=$(sha256_of "${OLD_JAR}"); fi
+  if [[ -n "${ROLLBACK_JAR}" && -r "${ROLLBACK_JAR}" ]]; then
+    RECOVERY_POINT="${ROLLBACK_JAR}"
+    stage "[identity] 回滚点 = 显式指定的旧包 ${ROLLBACK_JAR}"
+  elif [[ -n "${OLD_JAR}" && -r "${OLD_JAR}" ]]; then
+    RECOVERY_POINT="${OLD_JAR}"
+    stage "[identity] 回滚点 = 旧实例正在服务的包（命令行反推）"
+  else
+    RECOVERY_POINT="none"
+    stage "[identity] ⚠ 无可用回滚点（旧实例命令行读不到 jar，且未给 ROLLBACK_JAR）——交权后失败只能如实记「已停未起」"
+  fi
+  stage "[identity] 旧腿 pid=${OLD_LEG_PID} boot=${OLD_LEG_BOOT} meta=${META_BOOT:-none} jar=${OLD_JAR:-unknown} sha=${OLD_JAR_SHA:-unknown}"
+  state_write accept "${RECOVERY_POINT}" "old pid=${OLD_LEG_PID} boot=${OLD_LEG_BOOT} sha=${OLD_JAR_SHA:-unknown}"
+}
+
+# 在带排水门能力探测（GET，零副作用）。curl 缺失/超时/无门 ⇒ 非 0。
+stop_door_probe() {
+  local port="$1" body
+  command -v curl >/dev/null 2>&1 || return 1
+  body=$(curl -s -m 3 "http://127.0.0.1:${port}/api/shutdown" 2>/dev/null) || return 1
+  case "$body" in
+    *'"door":"drain-exit"'*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# 交权前闸 ③: 退出路径自证。无门 + REQUIRE_GRACEFUL=1 ⇒ 不交权（首跳升级阻塞），旧实例零信号。
+preflight_exit_path() {
+  local port="$1"
+  if stop_door_probe "$port"; then
+    stage "[exit] ✓ 旧实例支持在带排水门（GET /api/shutdown: drain-exit）——交权走受支持的保存/排水/退出路径"
+    state_write preflight "${RECOVERY_POINT}" "exit-door=present"
+    return 0
+  fi
+  stage "[exit] ⚠ 旧实例无在带排水门（GET /api/shutdown 不是 drain-exit）"
+  if [[ "${REQUIRE_GRACEFUL}" == "1" ]]; then
+    stage "[exit]   Windows 分离 JVM 收不到控制台事件 ⇒ 无门时实际停机只能是硬杀（不写 shutdown-marker、在途节点不翻 interrupted）"
+    stage "[exit] ✗ REQUIRE_GRACEFUL=1 ⇒ 本次不交权"
+    state_write preflight-failed "${RECOVERY_POINT}" "no in-band drain door; REQUIRE_GRACEFUL=1"
+    stage "终态: 放弃（首跳升级阻塞：现网旧包不支持受支持的保存/排水/退出路径；旧实例未动）"
+    exit 3
+  fi
+  stage "[exit]   继续（STOP_MODE=${STOP_MODE}）: 退出走既有 TERM→KILL 梯次；可恢复性由「后继先证能起 + 交权后回滚 + boot 恢复扫描」承担（报告不计作优雅停机）"
+  state_write preflight "${RECOVERY_POINT}" "exit-door=absent; graceful=declared-unavailable"
+  return 0
+}
+
+# 退出动作: 有门就走门（返回 0 ⇒ 调用方不再并发 TERM，只做进程表验证与必要升级）。
+stop_door_request() {
+  local port="$1" mode code
+  mode="${STOP_MODE:-auto}"
+  [[ "$mode" == "kill" || "$mode" == "term" ]] && { STOP_ROUTE="term"; return 1; }
+  if ! stop_door_probe "$port"; then STOP_ROUTE="absent"; return 1; fi
+  code=$(curl -s -o /dev/null -w '%{http_code}' -m 10 -X POST "http://127.0.0.1:${port}/api/shutdown" 2>/dev/null)
+  case "$code" in
+    200|202|204) STOP_ROUTE="door"; return 0 ;;
+    *) STOP_ROUTE="door-failed:${code:-none}"; return 1 ;;
+  esac
+}
+
+# 新腿身份: 新 boot（.pid.meta 的 pid+startedAt 必须与旧腿不同）+ 所服务 jar 的 SHA 必须
+# 等于候选指纹。IDENTITY_WHY 带原因。1=不符（调用方据此回滚，不认「端口通就算成功」）。
+leg_identity_ok() {
+  local pid="$1" boot jar sha
+  IDENTITY_WHY=""
+  boot=$(boot_identity "$pid")
+  # ① 旧腿必须已经真的退场（绝不在双活下宣布成功）。
+  if [[ -n "${OLD_LEG_PID}" ]]; then
+    if ps_alive "${OLD_LEG_PID}"; then
+      IDENTITY_WHY="旧腿 pid=${OLD_LEG_PID} 仍在跑（双活），新腿 pid=${pid}"
+      return 1
+    fi
+    # ② 换过 boot：pid@创建时刻必须与旧腿不同（同 pid 复用窗口也分得开）。
+    if [[ "$boot" == "${OLD_LEG_BOOT}" ]]; then
+      IDENTITY_WHY="boot 未变（新腿身份 ${boot} == 旧腿）——端口通了不等于换过 boot"
+      return 1
+    fi
+  fi
+  # ③ 产品写了 .pid.meta 时，它必须指同一个 pid（附加证据，不替代 ②）。
+  local meta meta_pid
+  meta=$(meta_boot)
+  meta_pid="${meta%%@*}"
+  if [[ -n "$meta_pid" && "$meta_pid" != "$pid" ]]; then
+    IDENTITY_WHY=".pid.meta 指向 pid=${meta_pid}，监听者却是 pid=${pid}"
+    return 1
+  fi
+  if [[ "${LAUNCH_FORM:-sbt}" != "jar" ]]; then
+    stage "[identity] ✓ 新腿 pid=${pid} boot=${boot} meta=${meta:-none}（sbt 形态核 boot 与旧腿退场）"
+    return 0
+  fi
+  # ④ 起的是候选：监听者命令行里的 jar 指纹必须等于候选指纹。
+  jar=$(jar_path_of_pid "$pid")
+  if [[ -z "$jar" ]]; then
+    IDENTITY_WHY="读不到新腿 pid=${pid} 的命令行（无法证明它服务的是哪个包）"
+    return 1
+  fi
+  sha=$(sha256_of "$jar")
+  if [[ -z "$sha" || "$sha" != "${CANDIDATE_SHA_ACTUAL}" ]]; then
+    IDENTITY_WHY="新腿服务 jar=${jar} sha=${sha:-unreadable} ≠ 候选指纹 ${CANDIDATE_SHA_ACTUAL:-unset}"
+    return 1
+  fi
+  stage "[identity] ✓ 新腿 pid=${pid} boot=${boot} 服务 jar=${jar} sha=${sha}（= 候选指纹；身份按 SHA+boot，不按版本号）"
+  return 0
+}
+
+# 交权后独立恢复: 坏候选隔离 → 按 SHA 复原已知可用旧包 → 受监督拉起 → 无版本断言健康闸。
+# 这是「已停未起」的唯一出路；成功 = 本次切换失败但服务可用，失败 = 如实报「已停未起」。
+rollback_to_known_good() {
+  local reason="$1" vport="$2" point pidfile log i=0 listener code sha
+  point="${RECOVERY_POINT}"
+  vport="${vport:-$PORT}"
+  pidfile="$LEG_PID_FILE"
+  log="$SBT_OUT"
+  stage "[rollback] ⚠ 交接失败（${reason}）——进入独立恢复腿"
+  state_write rollback "${point}" "${reason}"
+  if [[ -z "$point" || "$point" == "none" || ! -r "$point" ]]; then
+    stage "[rollback] ✗ 无可用旧包（recoveryPoint=${point:-none}）——如实记「已停未起」，请人工拉起"
+    state_write failed "none" "no recovery point: ${reason}"
+    stage "终态: 失败（已停未起：交接失败且无可复原的旧包——${reason}）"
+    exit 1
+  fi
+  # 旧包的指纹必须自证（回滚也不是「随便起一个」）。
+  sha=$(sha256_of "$point")
+  if [[ -n "${OLD_JAR_SHA}" && "$sha" != "${OLD_JAR_SHA}" ]]; then
+    stage "[rollback] ✗ 回滚点指纹与旧腿不一致: ${sha} ≠ ${OLD_JAR_SHA}——不拿不明产物顶替"
+    stage "终态: 失败（已停未起：回滚点指纹不符——${point}）"
+    state_write failed "${point}" "rollback fingerprint mismatch"
+    exit 1
+  fi
+  # 恢复意图落盘（可核：谁、什么时候、用哪个包、为什么）。
+  "$(os_python)" - "$RECOVERY_INTENT" "$GEN_ID" "$point" "${sha:-unknown}" "$vport" "$reason" "$(ts_str)" <<'PYEOF' 2>/dev/null
+import json, sys
+path, gen, jar, sha, port, reason, at = sys.argv[1:8]
+json.dump({"schema": 1, "generation": gen, "recoveryJar": jar, "recoverySha256": sha,
+           "port": port, "reason": reason, "at": at}, open(path, "w", encoding="utf-8"), ensure_ascii=False)
+PYEOF
+  # 坏候选不删不改：只记下它不是本次要起的东西（绝不覆盖候选文件本身）。
+  stage "[rollback] 坏候选留在原处未动: ${CANDIDATE_JAR:-（sbt 形态无候选）}（隔离=不覆盖、不删除）"
+  # 先确认失败腿已退（绝不双活）。
+  if [[ -n "${SBT_PID}" ]] && ps_alive "${SBT_PID}"; then
+    stage "[rollback] 清扫未就绪的失败腿 root=${SBT_PID}（TERM→KILL）"
+    kill_tree_term "${SBT_PID}"; sleep 2
+    ps_alive "${SBT_PID}" && kill_tree_kill "${SBT_PID}"; sleep 1
+  fi
+  wait_tw_drained "${TW_WAIT_SECS}" || stage "[rollback] ⚠ TIME_WAIT 未排空，仍尝试起旧包（会由它自己的 bind 报错兜底）"
+  # 唯一 spawn 点复用: 把「要起什么」换成旧包，再走同一个 start_new_leg。
+  CANDIDATE_JAR="$point"
+  CANDIDATE_SHA="$sha"
+  CANDIDATE_SHA_ACTUAL="$sha"
+  LAUNCH_FORM="jar"
+  LEG_WINDOW=1
+  stage "[rollback] 受监督拉起已安装形态旧包: ${point} sha256=${sha} port=${vport}"
+  if ! start_new_leg; then
+    stage "终态: 失败（已停未起：旧包 spawn 都失败——${reason}）"
+    state_write failed "${point}" "recovery spawn failed"
+    exit 1
+  fi
+  while (( i < ${RECOVERY_WAIT:-180} )); do
+    sleep 3; i=$((i + 3))
+    listener=$(pid_on_port "$vport")
+    [[ -n "$listener" ]] || continue
+    code=$(curl -s -o /dev/null -w "%{http_code}" -m 3 "http://localhost:${vport}/api/sessions" 2>/dev/null)
+    if [[ "$code" =~ ^(200|401|403)$ ]]; then
+      LEG_WINDOW=0
+      stage "[rollback] ✓ 旧包已恢复服务 pid=${listener} API=${code}（耗时 ${i}s）——本次切换失败但服务可用"
+      state_write rolled-back "${point}" "serving pid=${listener} sha=${sha}"
+      { echo "== stand-restart $(ts_str) =="; echo "结果: 已回滚（${reason}）"; echo "回滚点: ${point} sha256=${sha}"; echo "恢复后 pid=${listener} API=${code}"; echo "运行日志: ${DETACH_LOG:-（未创建）}"; } > "$REPORT"
+      stage "终态: 成功（已回滚到已知可用旧包——${reason}；服务 pid=${listener}）"
+      exit 0
+    fi
+  done
+  stage "[rollback] ✗ 旧包 ${RECOVERY_WAIT:-180}s 未就绪——如实记「已停未起」"
+  stage "终态: 失败（已停未起：回滚也未就绪——${reason}）"
+  state_write failed "${point}" "recovery not ready in ${RECOVERY_WAIT:-180}s"
+  exit 1
+}
+
 # ---------- 预检 2: canary 真实启动验证 ----------
 
 # canary 回收时清理它 spawn 的 daemon（marker 文件驱动，只杀 canary 自己起的）。
@@ -577,18 +991,29 @@ canary_identity_kill() {
 }
 
 preflight_canary() {
-  local cpid code started
+  local cpid code started work
+  # v4.8: jar 形态不要求有源码树——工作目录缺省退回当前目录（起的是 jar，不是 `sbt run`）。
+  work="${NEBFLOW_DIR}"
+  [[ -d "$work" ]] || work="$(pwd)"
   if [[ -n $(pid_on_port $CANARY_PORT) ]]; then
     stage "[canary] ✗ 端口 $CANARY_PORT 已被占用（$(pid_on_port $CANARY_PORT)），先清理再试"
     stage "终态: 失败（canary 端口 ${CANARY_PORT} 被占）"
     exit 1
   fi
   mkdir -p "$CANARY_HOME"
-  stage "[canary] 起: 隔离实例 NEBFLOW_HOME=$CANARY_HOME port=${CANARY_PORT}（日志 ${CANARY_OUT}）"
+  stage "[canary] 起: 隔离实例 NEBFLOW_HOME=$CANARY_HOME port=${CANARY_PORT}（日志 ${CANARY_OUT}，形态=${LAUNCH_FORM}）"
   # v4.7: 启动器收进 adapter（mac: nohup+sid-exec；Windows: CreateProcess(DETACHED_PROCESS)）。
   # 子进程 pid 由 adapter 落到 CANARY_PID_FILE（Windows 上 $! 不是被起进程的 pid）。
-  ( cd "$NEBFLOW_DIR" && NEBFLOW_HOME="$CANARY_HOME" NEBFLOW_GATEWAY_PORT="$CANARY_PORT" \
-      os_launch_detached "$CANARY_PID_FILE" "$CANARY_OUT" "$SBT_BIN" -batch "run --port $CANARY_PORT" )
+  # v4.8: 「起什么」由 app_launch_argv 唯一回答（sbt=源码树 / jar=装机形态），两个 spawn
+  # 点（canary 与新腿）共用，不各写一套 argv。
+  app_launch_argv "$CANARY_PORT" "$CANARY_HOME" 1 || {
+    stage "[canary] ✗ 未知启动形态: ${LAUNCH_FORM}"
+    state_write preflight-failed "${RECOVERY_POINT}" "unknown launch form ${LAUNCH_FORM}"
+    stage "终态: 失败（LAUNCH_FORM=${LAUNCH_FORM} 没有对应 argv；旧实例未动）"
+    exit 2
+  }
+  ( cd "$work" && NEBFLOW_HOME="$CANARY_HOME" NEBFLOW_GATEWAY_PORT="$CANARY_PORT" \
+      os_launch_detached "$CANARY_PID_FILE" "$CANARY_OUT" "${APP_ARGV[@]}" )
   started=$(now_ts)
   for i in $(seq 1 60); do
     sleep 5
@@ -837,7 +1262,7 @@ ${INTERRUPTED_LIST}"
 # 唯一 spawn 点: do_restart 正常路径与 abort_guard 兜底共用，绝不各写一套。
 # 返回 0=已 spawn；非 0=起不来（调用方决定终态与退出码）。
 start_new_leg() {
-  stage "[restart] 起新腿: sbt run --port ${PORT}（日志 ${SBT_OUT}）"
+  stage "[restart] 起新腿: 形态=${LAUNCH_FORM} port=${PORT}（日志 ${SBT_OUT}）"
   # 测试钩子（仅演练用，默认关）: 在「新腿未起」的精确位置模拟异常终止（= 2026-11-04 崩溃点），
   # 供 ops/test/restart-abort-guard.test.sh 在假 pid / 假端口下验证 EXIT 兜底能拉起替身并记账。
   # 生产不设 = 零变化；兜底执行期间一律跳过（不重入）。
@@ -845,11 +1270,17 @@ start_new_leg() {
     stage "[test] STAND_RESTART_TEST_ABORT_AT=start-leg: 模拟「起新腿」处异常终止（exit 66）"
     exit 66
   fi
-  cd "$NEBFLOW_DIR" || { stage "[restart] ✗ 找不到 ${NEBFLOW_DIR}"; return 1; }
+  local work
+  work="${NEBFLOW_DIR}"
+  [[ -d "$work" ]] || work="$(pwd)"
+  cd "$work" || { stage "[restart] ✗ 找不到 ${NEBFLOW_DIR}"; return 1; }
   # v4.1 A / v4.7: 新实例用独立进程承载（mac: setsid 新会话，脚本退出/被杀后实例继续跑；
   # Windows: CreateProcess(DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP)，同样与脚本不同生命周期）。
   # 唯一 spawn 点仍在此函数；adapter 只负责「怎么起」，并把被起进程的 pid 落盘。
-  NEBFLOW_GATEWAY_PORT="$PORT" os_launch_detached "$LEG_PID_FILE" "$SBT_OUT" "$SBT_BIN" "run --port $PORT"
+  # v4.8: 「起什么」由 app_launch_argv 唯一回答——jar 形态 = 装机形态 argv（java -jar …
+  # --daemon-child），与 canary 共用同一处，绝不出现第二个 argv 拼装点。
+  app_launch_argv "$PORT" "$NF_HOME" || { stage "[restart] ✗ 未知启动形态: ${LAUNCH_FORM}"; return 1; }
+  NEBFLOW_GATEWAY_PORT="$PORT" os_launch_detached "$LEG_PID_FILE" "$SBT_OUT" "${APP_ARGV[@]}"
   SBT_PID=$(cat "$LEG_PID_FILE" 2>/dev/null)
   [[ -n "$SBT_PID" ]] || { stage "[restart] ✗ 启动器未给出新实例 pid（${LEG_PID_FILE}）"; return 1; }
   LEG_WINDOW=0   # 新腿已 spawn ⇒ 关闭窗口（trap 此后不再兜底，绝不重复起）
@@ -911,6 +1342,13 @@ abort_guard() {
     ok=1
     stage "[abort-guard] 端口 ${PORT} 已有监听者——不重复启动"
   else
+    # v4.8: jar 形态在窗口内退出时**直接走恢复腿**（旧包），不再先试候选。理由: 「已杀、
+    # 未起」意味着候选从未被证明过（canary 只证明它能起一次），此刻唯一有把握的是手上
+    # 那份已知可用旧包；先试候选再回滚会让同一代 spawn 两条腿（真 jar 上会撞端口）。
+    if [[ "${LAUNCH_FORM:-sbt}" == "jar" && -n "${RECOVERY_POINT:-}" && "${RECOVERY_POINT}" != "none" ]]; then
+      stage "[abort-guard] ⚠ 窗口内退出（行 ${line}，rc=${rc}）——jar 形态直接走独立恢复腿（旧包 ${RECOVERY_POINT}），不再先试候选"
+      rollback_to_known_good "abort-guard: window exit at line ${line} (rc=${rc})" "$PORT"
+    fi
     stage "[abort-guard] ⚠ 检测到「已杀、未起」：脚本在窗口内退出（行 ${line}，rc=${rc}）——尝试兜底拉起新腿"
     wait_tw_drained "$TW_WAIT_SECS" || stage "[abort-guard] ⚠ 兜底前 TIME_WAIT 未排空，仍尝试 spawn"
     if start_new_leg; then ok=1; spawned=1; fi
@@ -933,6 +1371,8 @@ abort_guard() {
       stage "终态: 成功（EXIT 兜底拉起——脚本在「已杀、未起」窗口内异常退出，新腿已由兜底启动；${after}）"
       abort_guard_write_marker "已停未起 → 兜底已拉起（新腿在跑）" "$before" "$after" "$rc" "$line" ;;
     *)
+      # v4.8: 走到这里说明兜底起的是**候选**（sbt 形态，或 jar 形态无恢复点时）且未证。
+      # jar 形态有恢复点的情况已在上面的分支里直接走恢复腿，不会到这儿。
       stage "终态: 失败（已停未起——脚本在「已杀、未起」窗口内异常退出且兜底未能拉起，实例当前未运行）"
       stage "[abort-guard] ✗ 兜底失败（spawn_rc_ok=${ok}），实例仍处于「已停未起」——请立即人工拉起（stand start）"
       abort_guard_write_marker "已停未起（兜底拉起失败，实例当前未运行）" "$before" "$after" "$rc" "$line" ;;
@@ -1013,7 +1453,13 @@ do_restart() {
     fi
   else
     stage "[restart] 杀旧腿: TERM 进程树 root=$pid"
-    kill_tree_term "$pid"
+    # v4.8: 有在带排水门就先走门——那是**受支持的保存/排水/退出路径**（产品关机钩子会跑：
+    # draining 置位、shutdown-marker 落盘、在途节点翻 interrupted）。门不通才回既有 TERM 梯次。
+    if stop_door_request "$KILL_PORT"; then
+      stage "[restart] 退出路径: 在带排水门已受理（route=${STOP_ROUTE}）——不并发 TERM，只做进程表验证与必要升级"
+    else
+      kill_tree_term "$pid"
+    fi
     # v4.1: NEBFLOW_RESTART_NO_NARROW_SBT=1 为隔离验证测试开关（宿主 cwd 也在项目目录；默认行为不变）
     narrow_sweep_disabled || kill_narrow_sbt TERM
     # R2: 进程表验证——「端口释放 ≠ 实例死亡」（半死 JVM 监听已关、进程活着，旧版被骗 7 分钟）
@@ -1071,13 +1517,19 @@ do_restart() {
     if [[ -n "$listener" ]]; then
       code=$(curl -s -o /dev/null -w "%{http_code}" -m 3 "http://localhost:$PORT/api/sessions" 2>/dev/null)
       if [[ "$code" =~ ^(200|401|403)$ ]]; then
+        # v4.8: 「端口通了」不等于「换过 boot、起的是候选」——身份按 SHA+boot 核，不符即回滚。
+        if ! leg_identity_ok "$listener"; then
+          stage "[restart] ✗ 新腿身份不符: ${IDENTITY_WHY}"
+          rollback_to_known_good "identity: ${IDENTITY_WHY}" "$PORT"
+        fi
         stage "[restart] ✓ 新实例就绪 pid=$listener 耗时 $(( now2 - started ))s（API=${code}）"
         stage "终态: 成功 pid=$listener API=${code} 耗时 $(( now2 - started ))s"
+        state_write ready "${RECOVERY_POINT}" "pid=${listener} api=${code} exit=${STOP_ROUTE:-term}"
         # 2026-11-03 改名批顺手修正（10-23 家对齐漏网之鱼）: 原写 ${NEBFLOW_HOME:-$HOME/.nebflow}
         # 指错家（NEBFLOW_HOME 通常 unset ⇒ 落 ~/.nebflow，引擎读不到）——对齐 NF_HOME。
         printf '{"startedBy":"restart-script"}\n' > "$NF_HOME/.pid.meta" 2>/dev/null || true
         echo "[restart] 前端请刷新重连；会话持久化将自动恢复"
-        { echo "== stand-restart $(ts_str) =="; echo "结果: 成功 pid=$listener API=${code}"; echo "四信号快照: ${LAST_SNAPSHOT:-n/a}"; echo "在册 delegate 快照:"; echo "${INTERRUPTED_LIST:-（空）}"; echo "运行日志: ${DETACH_LOG:-（未创建）}"; } > "$REPORT"
+        { echo "== stand-restart $(ts_str) =="; echo "结果: 成功 pid=$listener API=${code}"; echo "退出路径: ${STOP_ROUTE:-term}"; echo "身份: 新 boot + 候选指纹 $( [[ "${LAUNCH_FORM}" == "jar" ]] && echo "${CANDIDATE_SHA_ACTUAL:-unset}" || echo "sbt" )"; echo "回滚点: ${RECOVERY_POINT:-none}"; echo "四信号快照: ${LAST_SNAPSHOT:-n/a}"; echo "在册 delegate 快照:"; echo "${INTERRUPTED_LIST:-（空）}"; echo "运行日志: ${DETACH_LOG:-（未创建）}"; } > "$REPORT"
         notify_nebula
         exit 0
       fi
@@ -1191,23 +1643,38 @@ case "$MODE" in
     if [[ $DRY_RUN == 1 ]]; then
       status_line
       stage "[dry-run] hot 主路径演练（只读：不编译、不跑 canary、不杀、不启动）:"
-      stage "[dry-run]   阶段 1 预检: 编译预检（--no-compile 则跳过）"
+      stage "[dry-run]   形态 LAUNCH_FORM=${LAUNCH_FORM}（sbt=源码树 / jar=装机形态）"
+      if [[ "${LAUNCH_FORM}" == "jar" ]]; then
+        stage "[dry-run]   候选 jar=${CANDIDATE_JAR:-（未给 NEBFLOW_RESTART_CANDIDATE_JAR）} 期望指纹=${CANDIDATE_SHA:-（未给）}"
+      fi
+      stage "[dry-run]   阶段 1 预检: $( [[ "${LAUNCH_FORM}" == "jar" ]] && echo '候选指纹+装机形态+java 版本（编译预检由指纹闸替代——部署物是 jar，不是源码树）' || echo '编译预检（--no-compile 则跳过）' )"
       stage "[dry-run]   阶段 2 预检: 隔离 canary 真启动验证（port=${CANARY_PORT}）"
-      stage "[dry-run]   阶段 3 动作: TERM 旧实例进程树 → 进程表验证死亡 → TIME_WAIT 排空"
-      stage "[dry-run]   阶段 4 动作: 起新实例（sbt run --port ${PORT}）→ 自适应就绪等待 → 通知 Nebula"
+      stage "[dry-run]   阶段 3 预检: 退出路径自证（在带排水门 GET /api/shutdown；无门则按 REQUIRE_GRACEFUL 决策）"
+      stage "[dry-run]   阶段 4 动作: 旧实例退出（门 or TERM→KILL）→ 进程表验证死亡 → TIME_WAIT 排空"
+      stage "[dry-run]   阶段 5 动作: 起新腿（形态见上）→ 就绪 + 身份(SHA+boot)核验 → 失败则回滚旧包"
       stage "[dry-run]   真实模式将跳过四信号 S1-S4 / 300s 观察窗 / 终检（断点续跑兜底）"
       do_restart   # do_restart 的 dry-run 分支打印杀/起计划后按约定退出（exit 0）
     fi
     begin_action_mode
     status_line
     [[ $FORCE_ALIAS == 1 ]] && echo "[force] v4.4 语义收敛: --force 现等同 --hot（编译预检 + canary 全保留；确需连编译也跳过: --force --no-compile）"
-    if [[ $NO_COMPILE == 1 ]]; then
+    # v4.8: 本代状态 + 旧腿身份/回滚点必须在**任何 kill 之前**采（kill 之后不可证）。
+    gen_init
+    CANDIDATE_JAR="$(normalize_path "${CANDIDATE_JAR}")"
+    ROLLBACK_JAR="$(normalize_path "${ROLLBACK_JAR}")"
+    capture_old_leg "$PORT"
+    if [[ "${LAUNCH_FORM}" == "jar" ]]; then
+      JAVA_BIN="${JAVA_BIN:-$(os_default_java)}"
+      preflight_candidate
+    elif [[ $NO_COMPILE == 1 ]]; then
       echo "[hot] ⚠⚠ --no-compile：显式跳过编译预检——若代码编译失败将「杀了起不来」，风险自负"
       echo "[hot] ⚠⚠ 此逃生舱仅用于「实例已死且确信代码可编译」的紧急场景"
     else
       echo "[hot] 主路径=直接热重启（作者令 2026-11-03 17:59：断点续跑兜底，不再等四信号空闲）"
       preflight_compile
     fi
+    # v4.8 交权前闸 ③: 退出路径自证（无门 + REQUIRE_GRACEFUL=1 ⇒ 在动旧实例之前就放弃）
+    preflight_exit_path "$PORT"
     preflight_canary
     LAST_SNAPSHOT="hot 主路径（按设计跳过四信号/观察窗/终检；编译预检+canary+进程表验证护栏全保留）"
     stage "[hot] 预检链全过（编译 + canary）——进入重启动作"

@@ -55,6 +55,8 @@ os_pid_on_port() { os_pids_on_port "$1" | head -1; }
 os_alive() { os_winproc alive "$1" >/dev/null 2>&1; }
 os_ppid() { os_winproc ppid "$1" 2>/dev/null; }
 os_etime() { local v; v=$(os_winproc etime "$1" 2>/dev/null); echo "${v}s"; }
+# 进程创建时刻（epoch ms）：本平台唯一的「这一刻这个 boot」判据（与 pid 合成身份）。
+os_proc_start_ms() { os_winproc createdms "$1" 2>/dev/null; }
 os_children() {
   local table
   table=$(os_winproc list 2>/dev/null) || return 0
@@ -205,3 +207,43 @@ os_default_home() { echo "${STAND_HOME:-${USERPROFILE:-$HOME}/.stand}"; }
 os_default_canary_home() { echo "${STAND_HOME:-${USERPROFILE:-$HOME}/.stand}-canary"; }
 os_default_tmpdir() { echo "${TMPDIR:-/tmp}"; }
 os_default_sbt() { command -v sbt 2>/dev/null || echo sbt; }
+
+# ---- v4.8（jar 形态适配批）: 指纹 / JVM 解析 / 装机形态可起性 ----
+# 与 POSIX adapter 同一组契约。Windows 面多两条实测事实:
+#   1) 装机的 JVM 一定是 **.exe**（stand.cmd 用 %JAVA_HOME%\bin\java.exe 或 where java 的
+#      结果）；CreateProcess 不认无扩展名的裸名，所以这里的可起性判定必须落到文件存在，
+#      不能只信 PATH 解析——否则 os_launch_detached 会在 PATH 解析上静默失败。
+#   2) SHA-256 走 python hashlib（本机没有 shasum；certutil 输出格式随语言变化，不可解析）。
+os_sha256() {
+  "$(os_python)" - "$1" <<'PYEOF'
+import hashlib, sys
+h = hashlib.sha256()
+with open(sys.argv[1], 'rb') as fh:
+    for chunk in iter(lambda: fh.read(1 << 20), b''):
+        h.update(chunk)
+sys.stdout.write(h.hexdigest() + '\n')
+PYEOF
+}
+
+os_default_java() {
+  if [[ -n "${JAVA_HOME:-}" && -x "$JAVA_HOME/bin/java.exe" ]]; then echo "$JAVA_HOME/bin/java.exe"
+  else command -v java 2>/dev/null || echo java; fi
+}
+
+# 0=能起（并输出 ok）；1=不能起（原因在 stdout）。见头注 1：必须落到真实文件。
+os_jar_launchable() {
+  local java="$1" jar="$2" win
+  [[ -n "$java" ]] || { echo "java 未解析（JAVA_HOME / PATH 都没有）"; return 1; }
+  win="$java"
+  if command -v cygpath >/dev/null 2>&1; then
+    win=$(cygpath -w "$java" 2>/dev/null || echo "$java")
+  fi
+  [[ -f "$win" ]] || { echo "java 不是可执行文件（CreateProcess 不认裸名）: ${java}"; return 1; }
+  [[ "$win" == *.exe || "$win" == *.EXE ]] || { echo "java 不是 .exe: ${win}"; return 1; }
+  win="$jar"
+  if command -v cygpath >/dev/null 2>&1; then
+    win=$(cygpath -w "$jar" 2>/dev/null || echo "$jar")
+  fi
+  [[ -f "$win" ]] || { echo "候选 jar 不存在: ${jar}"; return 1; }
+  echo ok
+}

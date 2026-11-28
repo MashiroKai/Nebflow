@@ -497,6 +497,54 @@ RESTART_HOT_TMP=<隔离目录> python3 ops/test/restart-hot-portable.test.py --c
 `~/.stand/bin/`）由作者另裁；③ Windows 生产实例目前是 jar 形态，`--hot` 的起腿命令仍沿用
 脚本既有语义（`$SBT_BIN run --port`），jar 形态的起腿是否改走 `stand start` 留待裁定。
 
+## jar 形态适配批 2026-11-29（`stand-restart.sh` v4.8：真 assembly + 真装机 argv + 排水门）
+
+**收口的是 v4.7 的未过门 ③**：v4.7 的五个 Windows 用例全部是夹具（假 sbt + 假实例，起腿走
+`sbt run`），「夹具全绿」不等于「生产 jar 形态可切」。本批让**同一个 `--hot` 入口**能接管
+**已安装形态**，并把 #3310（`b331a452b`）的安全步骤收进本编排——不是并第二套入口。
+
+**新增注入口（缺省不变，mac 行为等价）**：`NEBFLOW_RESTART_LAUNCH=sbt|jar`（缺省 sbt，
+逐字不变）、`NEBFLOW_RESTART_CANDIDATE_JAR`、`NEBFLOW_RESTART_CANDIDATE_SHA256`（jar 形态
+必填）、`NEBFLOW_RESTART_ROLLBACK_JAR`、`NEBFLOW_RESTART_JAVA`、`NEBFLOW_RESTART_STOP_MODE`
+（auto|door|term|kill）、`NEBFLOW_RESTART_REQUIRE_GRACEFUL`（1=无在带排水门即拒绝交权）。
+
+**共用面（仍是一条判定都没复制）**：唯一 spawn 点 `start_new_leg` 与唯一 canary 点共用
+`app_launch_argv`；jar 形态 argv 与本机现网实例的命令行**逐字同形**：
+`java --add-opens=java.base/java.lang=ALL-UNNAMED -cp <jar> nebflow.Main --home <home>
+--port <port> --daemon-child`（不是 `-jar`：那是 CLI 控制台面）。
+
+**接管自证（吸收 #3310 的安全步骤）**：交权前闸 = 装机形态可起 + java≥21 + 候选 SHA-256
+指纹 + canary 真启动；交权后 = 新腿身份按 **SHA-256 + 新 boot**（`pid@进程创建时刻`）核验，
+不符即隔离坏候选、按 SHA 复原**已知可用旧包**并受监督拉起；四段状态（generation / phase /
+recoveryPoint / detail）落 `stand-restart-state.json`，同代已终态不重放。**身份不看版本号**：
+本机现网包与候选同为 `2026.11.28-beta.1`，SHA 是
+`40fa20dc…` vs `7fbdd778…`——同版号不同产物是常态。
+
+**受支持的退出路径（产品面临时前提）**：`POST /api/shutdown`（环回腿）＝ 完成
+`gatewayShutdown` Deferred，走与 HotRestart [8] 步**同一个**收尾链（不 spawn 后继、不做版本
+判断）。`GET /api/shutdown` 是零副作用能力探测。**没有这道门时**，Windows 分离 JVM
+（`DETACHED_PROCESS`，无控制台）收不到任何控制台控制事件，实际停机只能硬杀：JVM 关机钩子
+不跑 ⇒ 不写 `shutdown-marker.json`、在途节点不翻 `interrupted`。此时
+`NEBFLOW_RESTART_REQUIRE_GRACEFUL=1` 会在**动旧实例之前**放弃（exit 3，旧实例零信号）——
+这就是「首跳升级阻塞」，不拿硬杀冒充热重启。
+
+**验收（隔离，真 jar，不碰生产 6138）**：
+
+```bash
+# 现网旧包（无门）+ 新候选（有门），五条用例全部真 jar
+RESTART_JAR_TMP=<隔离目录> python3 ops/test/restart-hot-jar.test.py \
+  --case hop1-blocked   --old-jar <已装机 jar> --candidate <新 assembly>
+#   hop1-hardstop / hop2-graceful / bad-fingerprint / rollback 同一条命令换 --case
+# 夹具回归（编排纪律，不重启实例）+ 源码守卫:
+python3 -B ops/test/restart-hot-portable.test.py --case ok
+python3 -B ops/test/restart-source-guard.test.py
+```
+
+**未过的门（如实）**：① 生产切换与 live 部署（把三件新脚本与 jar 摆到 `~/.stand/bin/`）由
+作者另裁，本批零部署；② Windows 侧「优雅停机」现在**能**做到，但只对**带门**的包成立——
+现网在跑的包没有门，所以第一次升级必然是 TERM→KILL；③ `--hot` 仍不做版本比对：
+它比的是 SHA 与 boot，版本号留给人读。
+
 ## 版本纪律
 
 1. 改动只发生在本目录（commit 进 stand 仓）。

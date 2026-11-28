@@ -182,3 +182,40 @@ os_default_sbt() {
   if [[ -x "$HOME/.stand/bin/sbt" ]]; then echo "$HOME/.stand/bin/sbt"
   else command -v sbt 2>/dev/null || echo sbt; fi
 }
+
+# 进程创建时刻（epoch ms）：本平台没有「进程创建时间」的直接原语，用 ps 的 etime 反推
+# （秒级精度——够判「新 boot 与旧 boot 不同」，不做时钟对齐用）。
+os_proc_start_ms() {
+  local pid="$1" et secs
+  et=$(ps -p "$pid" -o etime= 2>/dev/null | tr -d ' ') || return 0
+  [[ -n "$et" ]] || return 0
+  secs=$(printf '%s\n' "$et" | awk -F'[-:]' '{
+    if (NF == 4) print $1 * 86400 + $2 * 3600 + $3 * 60 + $4;
+    else if (NF == 3) print $1 * 3600 + $2 * 60 + $3;
+    else if (NF == 2) print $1 * 60 + $2;
+    else print $1 }')
+  [[ -n "$secs" ]] || return 0
+  echo $(( ($(date +%s) - secs) * 1000 ))
+}
+
+# ---- v4.8（jar 形态适配批）: 指纹 / JVM 解析 / 装机形态可起性 ----
+# 契约与 Windows adapter 同一组（见 stand-restart-os.win.sh 同名段）：本层只回答「这道
+# 原语在本平台长什么样」，判不判、怎么判仍由 stand-restart.sh 独家持有。
+# 指纹: 候选身份的唯一判据（同版号不同产物是常态，版本号不作身份）。
+os_sha256() { shasum -a 256 "$1" 2>/dev/null | awk '{print $1}'; }
+os_default_java() {
+  if [[ -n "${JAVA_HOME:-}" && -x "$JAVA_HOME/bin/java" ]]; then echo "$JAVA_HOME/bin/java"
+  else command -v java 2>/dev/null || echo java; fi
+}
+# 装机形态（java -jar <candidate> ...）在本平台能不能起：0=能，1=不能并给出原因。
+os_jar_launchable() {
+  local java="$1" jar="$2"
+  [[ -n "$java" ]] || { echo "java 未解析（JAVA_HOME / PATH 都没有）"; return 1; }
+  if [[ "$java" == */* ]]; then
+    [[ -x "$java" ]] || { echo "java 不可执行: ${java}"; return 1; }
+  else
+    command -v "$java" >/dev/null 2>&1 || { echo "java 不在 PATH: ${java}"; return 1; }
+  fi
+  [[ -r "$jar" ]] || { echo "候选 jar 不可读: ${jar}"; return 1; }
+  echo ok
+}

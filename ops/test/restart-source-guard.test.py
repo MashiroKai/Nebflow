@@ -13,6 +13,35 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'ops/stand-restart.sh'
+WINDOWS = os.name == 'nt'
+
+
+def bash_exe():
+    """The MSYS/Git-Bash binary itself (same rule as restart-hot-portable.test.py).
+
+    A *native* Windows interpreter cannot resolve the literal '/bin/bash' through
+    CreateProcess, and it must not trust `bash` on PATH either (that can be WSL's
+    bash.exe, where /d/... does not exist)."""
+    if not WINDOWS:
+        return '/bin/bash'
+    candidate = os.environ.get('BASH') or '/usr/bin/bash'
+    done = subprocess.run(['cygpath', '-w', candidate], capture_output=True,
+                          encoding='utf-8', errors='replace')
+    return (done.stdout or '').strip() or candidate
+
+
+def bash_path(path):
+    """Path a bash builtin can open: 'D:/...' is not resolved by MSYS bash for its
+    own script/source arguments, so convert through the runtime's translator."""
+    text = str(path)
+    if not WINDOWS:
+        return text
+    done = subprocess.run(['cygpath', '-u', text], capture_output=True,
+                          encoding='utf-8', errors='replace')
+    return (done.stdout or '').strip() or text
+
+
+BASH = bash_exe()
 
 
 def function(source, name):
@@ -86,8 +115,11 @@ do_restart
         action = 'pids_of_cwd\n'
     else:
         action = 'pids_of_cwd() { record scan; printf "fixture-sbt\\n"; }\nkill_narrow_sbt ' + mode + '\n'
-    cp = subprocess.run(['/bin/bash', '--noprofile', '--norc', '-c',
-                         HARNESS + '\n' + definitions + '\n' + action],
+    # Program over STDIN, never -c: an MSYS argv conversion caps a single argument
+    # (measured on this host: 11880 bytes in, 10724 bytes reached bash) and a
+    # truncated harness reports a bogus "unexpected EOF" inside do_restart.
+    cp = subprocess.run([BASH, '--noprofile', '--norc', '-s'],
+                        input=HARNESS + '\n' + definitions + '\n' + action,
                         env=env, capture_output=True, text=True, timeout=5)
     executions[0] += 1
     expected_rc = 91 if mode == 'restart' else 0
@@ -138,17 +170,22 @@ def path_checks(source, root):
         lines = re.findall(r'^' + name + r'=.*$', source, re.M)
         assert len(lines) == 1, name
         assignments.append(lines[0])
-    commands = 'NEBFLOW_BIN_DIR=' + str(ROOT / 'ops/bin') + '\n. ' + str(ROOT / 'ops/stand-restart-os.sh') + '\n' \
+    commands = 'NEBFLOW_BIN_DIR=' + bash_path(ROOT / 'ops/bin') + '\n. ' + bash_path(ROOT / 'ops/stand-restart-os.sh') + '\n' \
                + '\n'.join(assignments) + '\nprintf "%s\\n" ' + ' '.join('"$' + name + '"' for name in names)
-    home = str(root / 'home')
+    # On Windows the MSYS runtime rewrites path-valued env vars on startup
+    # (HOME='D:\TEMP\x' arrives as '/d/TEMP/x'), so the expectation must use the
+    # spelling bash will actually see — otherwise this compares two encodings of
+    # the same directory instead of the script's own path resolution.
+    home = bash_path(root / 'home')
+    tmp_root = bash_path(root / 'tmp')
     for isolated in (False, True):
         env = {'PATH': '', 'HOME': home}
         if isolated:
-            env.update(STAND_HOME=home + '/app', NEBFLOW_RESTART_TMPDIR=str(root / 'tmp'))
-        cp = subprocess.run(['/bin/bash', '--noprofile', '--norc', '-uc', commands],
-                            env=env, capture_output=True, text=True, timeout=5)
+            env.update(STAND_HOME=home + '/app', NEBFLOW_RESTART_TMPDIR=tmp_root)
+        cp = subprocess.run([BASH, '--noprofile', '--norc', '-us'],
+                            input=commands, env=env, capture_output=True, text=True, timeout=5)
         assert cp.returncode == 0, cp.stderr
-        output_root = str(root / 'tmp') if isolated else '/tmp'
+        output_root = tmp_root if isolated else '/tmp'
         expected = [home + '/.nebflow-canary', home + ('/app' if isolated else '/.stand'),
                     home + '/Claude code/Stand', output_root]
         expected += [output_root + '/' + name for name in
@@ -199,7 +236,7 @@ def syntax_checks(root):
                 'ops/stand-restart-os.win.sh',
                 'ops/test/restart-abort-guard.test.sh',
                 'scripts/check-no-tracked-artifacts.sh', 'scripts/term-parity-check.sh'):
-        cp = subprocess.run(['/bin/bash', '--noprofile', '--norc', '-n', str(ROOT / rel)],
+        cp = subprocess.run([BASH, '--noprofile', '--norc', '-n', bash_path(ROOT / rel)],
                             env=env, capture_output=True, timeout=5)
         print(f'syntax bash -n: path={rel} rc={cp.returncode} '
               f'stdout={cp.stdout[:512]!r} stderr={cp.stderr[:512]!r}')
@@ -257,16 +294,25 @@ def main():
             else:
                 raise AssertionError('mutation survived: ' + label)
         # T3 uses only fixed strings; this is expansion behavior, not a restart.
+        # The failure mode ($VAR immediately followed by a non-ASCII byte swallows the
+        # byte into the variable name) is a **bash 3.2** behavior. It must be asserted
+        # where that shell is the runtime (macOS /bin/bash) and must NOT be asserted on
+        # bash 4/5, where the same source line is correct. Detect the shell, never the
+        # platform name.
+        legacy = subprocess.run([BASH, '--noprofile', '--norc', '-c',
+                                 'printf "%s" "${BASH_VERSION%%.*}"'],
+                                capture_output=True, text=True).stdout.strip() == '3'
+        print(f'T3 shell: path={BASH} version={subprocess.run([BASH, "-c", "printf %s \"$BASH_VERSION\""], capture_output=True, text=True).stdout} legacy_3_2_bug={legacy}')
         for locale in ('C', 'en_US.UTF-8'):
             for expression, braced in [('x $PORT（log y', False), ('x ${PORT}（log y', True)]:
-                cp = subprocess.run(['/bin/bash', '--noprofile', '--norc', '-uc',
-                                     'PORT=6138; printf "%s\\n" "' + expression + '"'],
+                cp = subprocess.run([BASH, '--noprofile', '--norc', '-us'],
+                                    input=('PORT=6138; printf "%s\\n" "' + expression + '"').encode('utf-8'),
                                     env={'PATH': '', 'HOME': tmp, 'TMPDIR': tmp,
                                          'LC_ALL': locale},
                                     capture_output=True, timeout=5)
                 print(f'T3: locale={locale} expression={expression!r} rc={cp.returncode} '
                       f'stdout={cp.stdout[:512]!r} stderr={cp.stderr[:512]!r}')
-                want_rc = 0 if locale == 'C' or braced else 127
+                want_rc = 127 if (legacy and locale != 'C' and not braced) else 0
                 assert cp.returncode == want_rc, (locale, expression, cp.returncode, cp.stderr)
                 if want_rc == 0:
                     assert cp.stdout == 'x 6138（log y\n'.encode('utf-8'), cp.stdout

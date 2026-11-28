@@ -96,6 +96,32 @@ def alive(pid):
         kernel32.CloseHandle(ctypes.c_void_p(handle))
 
 
+def created_ms(pid):
+    """Exact process creation instant in epoch milliseconds ('' when unreadable).
+
+    Why a separate primitive: the restart identity must be "this boot", not "this
+    version" — and the product does not always write a `.pid.meta` for every launch
+    shape (a `--daemon-child` boot in an isolated home writes none). Process creation
+    time is the only discriminator that exists for every process on this platform.
+    """
+    created = wintypes.FILETIME()
+    exited = wintypes.FILETIME()
+    kernel = wintypes.FILETIME()
+    user = wintypes.FILETIME()
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return ''
+    try:
+        if not kernel32.GetProcessTimes(ctypes.c_void_p(handle), ctypes.byref(created),
+                                        ctypes.byref(exited), ctypes.byref(kernel),
+                                        ctypes.byref(user)):
+            return ''
+        stamp = (created.dwHighDateTime << 32) | created.dwLowDateTime
+    finally:
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
+    return str(int(stamp / 10_000 - 11644473600000))
+
+
 def etime(pid):
     created = wintypes.FILETIME()
     exited = wintypes.FILETIME()
@@ -215,6 +241,10 @@ def main(argv):
         return 0
     if command == 'etime':
         value = etime(int(rest[0]))
+        sys.stdout.write(value + '\n')
+        return 0 if value else 1
+    if command == 'createdms':
+        value = created_ms(int(rest[0]))
         sys.stdout.write(value + '\n')
         return 0 if value else 1
     if command == 'cmdlall':

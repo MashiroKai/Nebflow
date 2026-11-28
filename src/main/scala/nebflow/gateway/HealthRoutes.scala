@@ -87,6 +87,56 @@ private[gateway] object HealthRoutes:
           .flatMap(nearPathProbePayload(req, _))
           .flatMap(Ok(_).map(_.putHeaders(probeCorsHeaders(req)*)))
 
+      // ── 热重启「排水/退出」在带内门（jar 形态批 2026-11-29）────────────────────
+      // 为什么需要（不是又一套编排）: 已安装形态是**无控制台的分离 JVM**
+      // （CreateProcess(DETACHED_PROCESS)，见 ops/bin/stand.cmd 与 DaemonSpawn）。这种
+      // 进程在 Windows 上**收不到任何控制台控制事件**（CTRL_C/CTRL_BREAK 需要控制台），
+      // 唯一能用的停机手段就只剩 TerminateProcess = 硬杀：JVM 关机钩子不跑 ⇒
+      // GracefulInterruptHook 不跑 ⇒ 不写 shutdown-marker、在途节点不翻 interrupted。
+      // 因此外部接管者（ops/stand-restart.sh --hot）与 CLI 的分离应用面都需要一个
+      // **进程内、在带的**排水/退出门。本门只做一个动作：complete gatewayShutdown
+      // Deferred —— 与 HotRestart 的 [8] 步是**同一个** Deferred、同一条收尾链
+      // （GatewayMain waitForQuit race → Ember 优雅 stop → guarantee 链 → JVM 自然退出
+      // → 关机钩子），不 spawn 后继、不做版本判断，故不构成第二套重启编排。
+      //
+      // 两端语义:
+      //   GET  /api/shutdown → 只读能力探测（0 副作用）: {draining,pid,boot}。外部接管者
+      //        用它回答「这台实例支持受支持的退出路径吗」——不支持就是首跳升级阻塞，
+      //        如实上报，绝不拿硬杀冒充热重启。
+      //   POST /api/shutdown → 请求排水退出: 202 {draining:true}；重复请求幂等
+      //        （Deferred 已完成 ⇒ 仍 202 且标注 already）。环回腿专用（LoopbackLeg 的
+      //        机械事实，客户端不可伪造）：门只对自己这台上跑的外部控制器开。
+      case GET -> Root / "shutdown" =>
+        sharedResources.gatewayShutdown.tryGet.flatMap { pending =>
+          Ok(
+            Json.obj(
+              "product" -> nebflow.shared.Branding.lowerName.asJson,
+              "door" -> "drain-exit".asJson,
+              "draining" -> pending.isDefined.asJson,
+              "pid" -> ProcessHandle.current().pid().asJson
+            )
+          )
+        }
+      case req @ POST -> Root / "shutdown" =>
+        if !LoopbackLeg.isLoopback(req) then
+          Forbidden(Json.obj("error" -> "loopback only".asJson))
+        else
+          sharedResources.gatewayShutdown.complete(()).attempt.flatMap {
+            case Right(first) =>
+              val body = Json.obj(
+                "draining" -> true.asJson,
+                "pid" -> ProcessHandle.current().pid().asJson,
+                "already" -> (!first).asJson
+              )
+              if first then
+                logger.info(s"shutdown door: drain/exit requested by loopback peer (pid=${ProcessHandle.current().pid()})") *>
+                  Accepted(body)
+              else Accepted(body)
+            case Left(error) =>
+              logger.warn(s"shutdown door: gatewayShutdown.complete failed: ${error.getMessage}") *>
+                InternalServerError(Json.obj("error" -> "shutdown request failed".asJson))
+          }
+
       // 同机近路探测的预检腿（本地加速批 ②，v2 §3.3）：门户页（公网 https）
       // 探本机回环 /api/health 属 Private-Network 请求，Chromium 先发 OPTIONS
       // 预检；此前该路径落空（/api 树 404）⇒ 探测必败。应答同 probeCorsHeaders
