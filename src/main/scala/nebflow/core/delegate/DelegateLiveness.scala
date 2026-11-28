@@ -22,6 +22,11 @@ object DelegateLiveness:
       }.toSet
     }
 
+  /** Single source of truth for whether an actor handle is currently live in the actor system. */
+  def isRefLive(system: ActorSystem, ref: ActorRef[?]): IO[Boolean] =
+    if ref == null then IO.pure(false)
+    else system.ownedActors.map(_.get(ref.path.toString).exists(_ eq ref))
+
   def verdictOf(agent: Option[AgentRecord], adopted: Boolean): Verdict =
     Verdict(adopted && agent.exists(a => a.status == AgentStatus.Processing || a.status == AgentStatus.WaitingForUser))
 end DelegateLiveness

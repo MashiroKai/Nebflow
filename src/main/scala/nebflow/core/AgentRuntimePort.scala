@@ -46,6 +46,17 @@ trait AgentRuntimePort extends AgentRegistryPort:
     instruction: String
   ): IO[Either[String, String]] = IO.pure(Left("Delegate wake unavailable"))
 
+  /**
+   * Revive a dead/unsupervised Delegate session from its persisted transcript
+   * checkpoint (used by AgentControl restart when the actor/supervisor handle
+   * is gone).
+   */
+  def reviveDeadDelegate(
+    wsSend: Option[Json => IO[Unit]],
+    sessionId: String,
+    reason: String
+  ): IO[Either[String, String]] = IO.pure(Left("Delegate revival unavailable"))
+
   def externalThinkingConfig: IO[ThinkingConfig] = IO.pure(ThinkingConfig())
 
   def executionCommitPort: ExecutionCommitPort = ExecutionCommitPort.unsupported
