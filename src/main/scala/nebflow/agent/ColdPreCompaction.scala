@@ -1,6 +1,7 @@
-package nebflow.core.compact
+package nebflow.agent
 
 import cats.effect.IO
+import nebflow.core.compact.{ColdPreCompact, ColdPreCompactConfig}
 import nebflow.llm.{CacheGovernanceConfig, CacheGovernanceMetrics, ModelPricing, ModelPricingTable}
 import nebflow.shared.Message
 

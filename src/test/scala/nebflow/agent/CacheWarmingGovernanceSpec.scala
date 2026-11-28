@@ -1,7 +1,7 @@
 package nebflow.agent
 
 import munit.FunSuite
-import nebflow.agent.CacheWarming.*
+import nebflow.llm.CacheWarming.*
 import nebflow.llm.{CacheScheme, PriceSource, RenewalSupport}
 
 /**
