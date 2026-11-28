@@ -96,7 +96,11 @@ class ProviderRegistry(
           requireThinkingPassback = passback,
           providerId = providerId,
           providerHeaders = provider.headers,
-          effortAllowlist = provider.effortAllowlist
+          effortAllowlist = provider.effortAllowlist,
+          // cache-attribution 修复批（2026-11-28）：隐式缓存路由粘性键是**显式能力**，
+          // 缺省关——「协议是 openai」不蕴含「认 prompt_cache_key」（严格校验的兼容
+          // 端点会因未知键 400）。逐 provider 配置开启，本批不改任何既有配置。
+          promptCacheKey = provider.promptCacheKey.getOrElse(false)
         )
       case LlmProtocol.Anthropic =>
         AnthropicAdapter(

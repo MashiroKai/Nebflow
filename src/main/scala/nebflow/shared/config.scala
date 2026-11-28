@@ -190,7 +190,23 @@ case class ProviderConfig(
    */
   headers: Option[Map[String, String]] = None,
   /** Exact full endpoint URL -> model ID -> allowed effort tiers; absence denies all. */
-  effortAllowlist: Option[Map[String, Map[String, List[ThinkingEffort]]]] = None
+  effortAllowlist: Option[Map[String, Map[String, List[ThinkingEffort]]]] = None,
+  /**
+   * 隐式前缀缓存的**路由粘性键**能力（cache-attribution 修复批，2026-11-28）。
+   *
+   * OpenAI 兼容面是隐式前缀缓存：部分供应商额外接受 `prompt_cache_key`，用它把同一
+   * 会话的请求钉到同一后端副本，命中稳定性更好。本键 = **显式能力声明**，缺省
+   * `None` ⇒ **不发送**（零行为变化铁律）：
+   *   · 不是所有兼容端点都认这个字段（严格校验的中转会 400），所以必须显式开；
+   *   · 也没有「协议是 openai ⇒ 支持」这种推断——协议兼容不等于参数兼容
+   *     （同 `reasoning_effort` 的既有教训），因此缺省关、由 provider 配置逐家开。
+   * 开启后发送的值 = 该请求的 `sessionId`（会话内稳定、不含正文与密钥）。
+   * 🔴 形状纪律同上：Option 形（deriveDecoder 不认默认值）。
+   * 🔴 深合并存活面：provider 对象键，`ConfigService.mergeConfig` 天然保留；前端
+   *    provider 编辑弹窗当前不携带本键 ⇒ 面板保存不会抹掉手写值（缺省关，故今日
+   *    无影响；待面板补控制项时再加）。
+   */
+  promptCacheKey: Option[Boolean] = None
 )
 
 object ProviderConfig:
