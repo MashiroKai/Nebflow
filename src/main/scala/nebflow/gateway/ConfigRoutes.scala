@@ -373,7 +373,11 @@ private[gateway] object ConfigRoutes:
                     case Left(errs) =>
                       UnprocessableEntity(Json.obj("errors" -> errs.map(e =>
                         Json.obj("line" -> e.line.asJson, "message" -> e.message.asJson)).asJson))
-                    case Right(_) => Ok(Json.obj("valid" -> true.asJson))
+                    case Right(script) => Ok(Json.obj(
+                      "valid" -> true.asJson,
+                      "warnings" -> nebflow.llm.rules.ModelRuleDsl.warnings(script).map(e =>
+                        Json.obj("line" -> e.line.asJson, "message" -> e.message.asJson)).asJson
+                    ))
                   }
                 }
           }

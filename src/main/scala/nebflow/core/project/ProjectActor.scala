@@ -2075,6 +2075,7 @@ object ProjectActor:
               projectRoot = Some(ProjectStore.brainWorkspace(project)),
               safetyMode = "confirm-edits",
               rootSessionId = rootSessionId,
+              ruleKind = nebflow.actor.AgentKind.Flow,
               isFlowNode = true,
               // TaskBoard 批 2（§1d）：分发器引擎侧身份标记 + 项目上下文——经
               // AgentCore 透传 ToolContext（flowNodeId/isDispatcher/projectName），

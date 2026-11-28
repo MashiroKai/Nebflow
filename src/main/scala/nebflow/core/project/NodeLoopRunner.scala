@@ -113,6 +113,7 @@ private[project] trait NodeLoopRunner:
           projectRoot = Some(projectRoot),
           safetyMode = "confirm-edits",
           rootSessionId = rootSessionId,
+          ruleKind = nebflow.actor.AgentKind.Flow,
           isFlowNode = true,
           // TaskBoard 批 2（§1d）：loop 会话同置节点身份 + 项目上下文（普通节点
           // runWithAgent 同款——worker/verify 更新自己工单与普通节点同权限面）。

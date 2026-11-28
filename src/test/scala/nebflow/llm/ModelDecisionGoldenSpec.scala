@@ -52,6 +52,60 @@ class ModelDecisionGoldenSpec extends CatsEffectSuite:
   private val base: Option[AgentModelConfig] = Some(AgentModelConfig(Some("b/m1"), Nil))
   private val pinned: PinnedChain = ProviderConcurrency.pinAt(List("a" -> "m1", "b" -> "m1"), 0)
 
+  test("rule spawn returns a token and consumes queue timeout") {
+    import nebflow.llm.rules.{ModelRuleDsl, ModelRuleStore}
+    val loaded = ModelRuleStore.Loaded(ModelRuleDsl.parse("rule limited { model a/m1 queue-seconds 0 }").toOption.get, None)
+    val ctx = ModelRuleDsl.Session(Some("root"), None, "main-chat", java.time.LocalDateTime.of(2026, 1, 1, 12, 0))
+    for
+      r <- reg
+      counts <- ProviderConcurrency.create()
+      first <- ModelDecision.spawnPin(r, counts, "rule-1", "agent", base, Some(ctx), generation = "g1", loadedRules = Some(loaded))
+      denied <- ModelDecision.spawnPin(r, counts, "rule-2", "agent", base, Some(ctx), generation = "g2", loadedRules = Some(loaded)).attempt
+      _ = assert(first.ruleToken.nonEmpty, "rule assignment must return its release token")
+      _ = assert(denied.isLeft, "zero queue timeout must reject a full provider")
+      _ <- first.ruleToken.traverse_(counts.release)
+      snapshot <- counts.get
+    yield assert(snapshot.byProvider.isEmpty)
+  }
+
+  test("empty rule candidates reject immediately with legacy classification") {
+    import nebflow.llm.rules.{ModelRuleDsl, ModelRuleStore}
+    val loaded = ModelRuleStore.Loaded(ModelRuleDsl.parse("rule empty { model missing/m1 queue-seconds 60 }").toOption.get, None)
+    val ctx = ModelRuleDsl.Session(Some("root"), None, "main-chat", java.time.LocalDateTime.of(2026, 1, 1, 12, 0))
+    cats.effect.testkit.TestControl.executeEmbed(for
+      r <- reg
+      counts <- ProviderConcurrency.create()
+      result <- IO.race(ModelDecision.spawnPin(r, counts, "empty", "agent", base, Some(ctx), generation = "g", loadedRules = Some(loaded)).attempt, IO.sleep(1.second))
+      state <- counts.ruleSnapshot
+      _ = assert(result.fold(_.swap.toOption.exists(_.isInstanceOf[ModelDecision.RuleDispatchRejected]), _ => false), s"expected RuleDispatchRejected, got timeout or $result")
+      _ = assertEquals(state._2, Nil)
+    yield ())
+  }
+
+  test("full rule candidates queue until timeout then reject") {
+    import nebflow.llm.rules.{ModelRuleDsl, ModelRuleStore}
+    val loaded = ModelRuleStore.Loaded(ModelRuleDsl.parse("rule limited { model a/m1 queue-seconds 5 }").toOption.get, None)
+    val ctx = ModelRuleDsl.Session(Some("root"), None, "main-chat", java.time.LocalDateTime.of(2026, 1, 1, 12, 0))
+    for
+      counts <- ProviderConcurrency.create()
+      r <- reg
+      control <- cats.effect.testkit.TestControl.execute(for
+        first <- ModelDecision.spawnPin(r, counts, "owner", "agent", base, Some(ctx), generation = "g1", loadedRules = Some(loaded))
+        second <- ModelDecision.spawnPin(r, counts, "waiter", "agent", base, Some(ctx), generation = "g2", loadedRules = Some(loaded)).attempt.start
+        result <- second.joinWithNever
+        _ = assert(result.swap.toOption.exists(_.isInstanceOf[ModelDecision.RuleDispatchRejected]), s"full waiter must reject with RuleDispatchRejected: $result")
+        _ <- first.ruleToken.traverse_(counts.release)
+        state <- counts.ruleSnapshot
+        _ = assert(state._1.byProvider.isEmpty && state._2.isEmpty, s"ledger not clean: $state")
+      yield ())
+      _ <- control.tick
+      queued <- counts.ruleSnapshot
+      _ = assertEquals(queued._2, List("waiter"))
+      _ <- control.advanceAndTick(5.seconds)
+      result <- control.results
+    yield assert(result.exists(_.isSuccess), s"queue timeout scenario failed: $result")
+  }
+
   test("G1 无槽无钉：resolveRequest 候选 == 旧 getCandidatesForAgent(base)") {
     for
       r <- reg
@@ -81,7 +135,7 @@ class ModelDecisionGoldenSpec extends CatsEffectSuite:
   test("G4 全部超限：spawnPin = None 且不占坑") {
     for
       r <- reg
-      counts <- Ref.of[IO, ProviderConcurrency.Counts](ProviderConcurrency.empty)
+      counts <- ProviderConcurrency.create()
       // 占满 a（cap=1）后，链 = [a/m1] ⇒ 全满 ⇒ None
       _ <- ModelDecision.spawnPin(r, counts, "actor-1", "agent", Some(AgentModelConfig(Some("a/m1"), Nil)))
       d <- ModelDecision.spawnPin(r, counts, "actor-2", "agent", Some(AgentModelConfig(Some("a/m1"), Nil)))
@@ -97,7 +151,7 @@ class ModelDecisionGoldenSpec extends CatsEffectSuite:
     // 换链二次派发会返回 None，这是既有行为，P1 逐字保留，不在本批修改。
     for
       r <- reg
-      counts <- Ref.of[IO, ProviderConcurrency.Counts](ProviderConcurrency.empty)
+      counts <- ProviderConcurrency.create()
       first <- ModelDecision.spawnPin(r, counts, "actor-x", "agent", base)
       again <- ModelDecision.spawnPin(r, counts, "actor-x", "agent", base)
     yield
@@ -114,6 +168,26 @@ class ModelDecisionGoldenSpec extends CatsEffectSuite:
       val candHits = d.trace.count(_.step == "candidate")
       assertEquals(candHits, d.candidates.size)
       assert(d.candidates.nonEmpty, "fixture must yield at least one candidate")
+  }
+
+  test("team warning and switch proposal do not switch a chain") {
+    import nebflow.llm.rules.{ModelRuleDsl, ModelRuleStore}
+    val script = ModelRuleDsl.parse("rule retired { level team switch b/m1 confirm }").toOption.get
+    val ctx = ModelRuleDsl.Session(Some("team"), None, "delegate", java.time.LocalDateTime.of(2026, 1, 1, 12, 0))
+    assert(ModelRuleDsl.warnings(script).nonEmpty)
+    assert(ModelDecision.switchProposals(ModelRuleStore.Loaded(script, None), ctx).isEmpty)
+    val root = ModelRuleDsl.parse("rule proposal { level root switch b/m1 confirm }").toOption.get
+    assertEquals(ModelDecision.switchProposals(ModelRuleStore.Loaded(root, None), ctx.copy(level = Some("root"))).map(_.ref), List("b/m1"))
+  }
+
+  test("rule level follows registered kind and Flow spawn declarations") {
+    import nebflow.actor.AgentKind
+    assertEquals(ModelDecision.ruleLevel(AgentKind.Root, false, false), Some("root"))
+    assertEquals(ModelDecision.ruleLevel(AgentKind.Flow, true, false), Some("node"))
+    assertEquals(ModelDecision.ruleLevel(AgentKind.Flow, true, true), Some("subtask"))
+    assertEquals(ModelDecision.ruleLevel(AgentKind.Flow, false, false), None)
+    assertEquals(ModelDecision.ruleLevel(AgentKind.Delegate, false, false), Some("subtask"))
+    assertEquals(ModelDecision.ruleLevel(AgentKind.External, false, false), None)
   }
 
 end ModelDecisionGoldenSpec

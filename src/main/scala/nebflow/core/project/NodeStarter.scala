@@ -775,6 +775,7 @@ private[project] trait NodeStarter:
           projectRoot = Some(projectRoot),
           safetyMode = "confirm-edits",
           rootSessionId = rootSessionId,
+          ruleKind = nebflow.actor.AgentKind.Flow,
           isFlowNode = true, // leaf 剥离（与 flow 节点一致：无 Node 工具/展示类）
           // TaskBoard 批 2（§1d）：节点引擎侧身份（flowNodeId=NodeDef.id）+ 项目
           // 上下文——AgentCore 透传 ToolContext 后 TaskBoard 权限矩阵据此判定

@@ -711,7 +711,8 @@ object LlmInterface extends LlmRuntime:
                 // 🔴 请求路径取**未滤**链（model-schedule-unavailable 批）：全受限
                 // 终局判定需要完整受限清单——链出口先滤会把受限信息丢成「空链」，
                 // 流面就会落进 120s 全灭闸等待而非带原因快失败。
-                regCandidates <- registry.getCandidatesForAgentUnfiltered(req.agentModel)
+                baseCandidates <- registry.getCandidatesForAgentUnfiltered(req.agentModel)
+                regCandidates <- nebflow.llm.ModelDecision.requestRules(registry, req, baseCandidates)
                 // An explicit session choice is the entire chain, not a suggestion
                 // to prepend to the role model. Failure must not switch models.
                 candidates = overrides.get(req.sessionId).fold(regCandidates)(List(_))
@@ -914,7 +915,8 @@ object LlmInterface extends LlmRuntime:
                         // 🔴 请求路径取**未滤**链（model-schedule-unavailable 批）：
                         // 全受限终局判定需要完整受限清单——链出口先滤会把受限信息
                         // 丢成「空链」，流面就会落进 120s 全灭闸等待而非带原因快失败。
-                        regCandidates <- registry.getCandidatesForAgentUnfiltered(req.agentModel)
+                        baseCandidates <- registry.getCandidatesForAgentUnfiltered(req.agentModel)
+                        regCandidates <- nebflow.llm.ModelDecision.requestRules(registry, req, baseCandidates)
                         // A manual session choice replaces the role chain entirely.
                         candidates = overrides.get(req.sessionId).fold(regCandidates)(List(_))
                         // #33: same graceful skip as the non-streaming path.

@@ -1155,7 +1155,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             // must never leak into summarization loops.
             searchAllowed =
               !(isCompactTurn || isAskTurn || sessionIdOpt.exists(resources.protectedExecutions.contains)),
-            requestId = Some(llmRequestId)
+            requestId = Some(llmRequestId),
+            ruleContext = nebflow.llm.ModelDecision.ruleContext(
+              stateForLlm.session.ruleKind, stateForLlm.isFlowNode, stateForLlm.isDispatcher,
+              stateForLlm.sessionId, nebflow.core.delegate.DelegateRegistry.rawModeOf(stateForLlm.sessionId)
+            ),
+            rulePinned = effectivePin.exists(_.ruleAssigned)
           )
         yield (turnCtx, request, stateWithCache)
 

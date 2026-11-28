@@ -874,12 +874,11 @@ object GatewayMain extends IOApp:
                                   //   （任何会话 actor spawn）之前，与既有 boot sweep 同款
                                   //   「失败只 WARN 绝不阻塞启动」纪律。
                                   actorSystem.asInstanceOf[nebflow.actor.LocalActorSystem].providerSlotRelease = name =>
-                                    nebflow.llm.ProviderConcurrency.release(sharedResources.providerConcurrency, name)
+                                    sharedResources.providerConcurrency.release(name)
                                   val providerSlotReconcile: IO[Unit] =
                                     sharedResources.agentRegistry.get
                                       .flatMap(live =>
-                                        nebflow.llm.ProviderConcurrency
-                                          .reconcile(sharedResources.providerConcurrency, live.keySet)
+                                        sharedResources.providerConcurrency.reconcileBoot(live.keySet)
                                       )
                                       .attempt
                                       .flatMap {

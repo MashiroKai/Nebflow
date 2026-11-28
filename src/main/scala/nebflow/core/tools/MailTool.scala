@@ -2504,6 +2504,7 @@ $message"""
                   expectsMail = entry.name != "Manager",
                   withTracking = false,
                   contextWindowOverride = Some(Defaults.ContextWindow),
+                  ruleKind = nebflow.actor.AgentKind.Root,
                   pinProvider = false,
                   admissionGuard = false,
                   kernelGate = false,
