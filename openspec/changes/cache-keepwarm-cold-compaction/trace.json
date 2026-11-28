@@ -1,0 +1,287 @@
+{
+  "version": 1,
+  "change": "cache-keepwarm-cold-compaction",
+  "mappings": [
+    {
+      "requirement": "LCG-REQ-001",
+      "scenario": "LCG-SCN-001",
+      "implementation": [
+        "src/main/scala/nebflow/agent/CacheWarming.scala",
+        "src/main/scala/nebflow/llm/KeepWarmRuntime.scala",
+        "src/main/scala/nebflow/llm/CacheGovernanceConfig.scala",
+        "openspec/changes/cache-keepwarm-cold-compaction/design.md",
+        "openspec/changes/cache-keepwarm-cold-compaction/proposal.md",
+        "openspec/changes/cache-keepwarm-cold-compaction/tasks.md",
+        "openspec/changes/cache-keepwarm-cold-compaction/specs/llm-cache-governance/spec.md",
+        "openspec/changes/cache-keepwarm-cold-compaction/trace.json"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/agent/CacheWarmingGovernanceSpec.scala",
+          "name": "G5 default (active=false) stays shadow even when every number is known"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/KeepWarmRuntimeSpec.scala",
+          "name": "M1 shadow mode never sends a request, but still records the decision (negative control)"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/KeepWarmRuntimeSpec.scala",
+          "name": "M1 'off' mode does not even register a business call"
+        }
+      ]
+    },
+    {
+      "requirement": "LCG-REQ-001",
+      "scenario": "LCG-SCN-002",
+      "implementation": [
+        "src/main/scala/nebflow/agent/CacheWarming.scala",
+        "src/main/scala/nebflow/llm/ModelPricing.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/agent/CacheWarmingGovernanceSpec.scala",
+          "name": "G1 reference pricing (official list price on an unaccounted relay) can never drive a real send"
+        },
+        {
+          "path": "src/test/scala/nebflow/agent/CacheWarmingGovernanceSpec.scala",
+          "name": "G7 unknown renewal capability keeps active mode fail-closed"
+        },
+        {
+          "path": "src/test/scala/nebflow/agent/CacheWarmingGovernanceSpec.scala",
+          "name": "G7 unknown TTL keeps shadow and never claims savings"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/KeepWarmRuntimeSpec.scala",
+          "name": "M2 reference pricing and missing prices send nothing even in active mode"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/ModelPricingSpec.scala",
+          "name": "P3 missing TTL or renewal support keeps a row out of active mode"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/ModelPricingSpec.scala",
+          "name": "P4 garbage config section decodes to the safe defaults (shadow + cold compaction off)"
+        }
+      ]
+    },
+    {
+      "requirement": "LCG-REQ-002",
+      "scenario": "LCG-SCN-003",
+      "implementation": ["src/main/scala/nebflow/agent/CacheWarming.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/agent/CacheWarmingGovernanceSpec.scala",
+          "name": "G2 keepalive cost bills the prefix at cache-read, not cache-write (12.5x overstatement removed)"
+        },
+        {
+          "path": "src/test/scala/nebflow/agent/CacheWarmingGovernanceSpec.scala",
+          "name": "G3 cold penalty uses write premium for explicit-ephemeral and plain input price otherwise"
+        },
+        {
+          "path": "src/test/scala/nebflow/agent/CacheWarmingGovernanceSpec.scala",
+          "name": "G2 unknown prices never fabricate a cost (fail closed)"
+        }
+      ]
+    },
+    {
+      "requirement": "LCG-REQ-002",
+      "scenario": "LCG-SCN-004",
+      "implementation": [
+        "src/main/scala/nebflow/agent/CacheWarming.scala",
+        "src/main/scala/nebflow/llm/KeepWarmRuntime.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/KeepWarmRuntimeSpec.scala",
+          "name": "M3 budget cap stops earlier than the count cap when the budget is small"
+        }
+      ]
+    },
+    {
+      "requirement": "LCG-REQ-003",
+      "scenario": "LCG-SCN-005",
+      "implementation": ["src/main/scala/nebflow/llm/KeepWarmRuntime.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/KeepWarmRuntimeSpec.scala",
+          "name": "M3 concurrent ticks never double-send the same session (anti-reentrancy)"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/KeepWarmRuntimeSpec.scala",
+          "name": "M4 re-registration (new business request / route change) cancels the previous plan"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/KeepWarmRuntimeSpec.scala",
+          "name": "M4 a wake after an in-flight send starts from a fresh generation"
+        }
+      ]
+    },
+    {
+      "requirement": "LCG-REQ-003",
+      "scenario": "LCG-SCN-006",
+      "implementation": [
+        "src/main/scala/nebflow/llm/KeepWarmRuntime.scala",
+        "src/main/scala/nebflow/agent/CacheWarming.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/KeepWarmRuntimeSpec.scala",
+          "name": "M3 per-session cap is a hard stop: exactly maxWarmsPerSession pings, then the plan is dropped"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/KeepWarmRuntimeSpec.scala",
+          "name": "M4 explicit cancel removes the plan (terminal / frozen)"
+        },
+        {
+          "path": "src/test/scala/nebflow/agent/CacheWarmingGovernanceSpec.scala",
+          "name": "G4 expected wait beyond delta_t_max gives up instead of pinging forever"
+        },
+        {
+          "path": "src/test/scala/nebflow/agent/CacheWarmingGovernanceSpec.scala",
+          "name": "G4 k-max reached stops further pings (same predicate as design §2.3.4, single implementation)"
+        }
+      ]
+    },
+    {
+      "requirement": "LCG-REQ-003",
+      "scenario": "LCG-SCN-007",
+      "implementation": ["src/main/scala/nebflow/llm/KeepWarmRuntime.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/KeepWarmRuntimeSpec.scala",
+          "name": "M5 a failed send drops the plan instead of retrying forever"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/KeepWarmRuntimeSpec.scala",
+          "name": "M5 a hard-gate rejection (terminal state) is dropped without any send"
+        }
+      ]
+    },
+    {
+      "requirement": "LCG-REQ-004",
+      "scenario": "LCG-SCN-008",
+      "implementation": [
+        "src/main/scala/nebflow/core/compact/ColdPreCompact.scala",
+        "src/main/scala/nebflow/core/compact/ColdPreCompaction.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/compact/ColdPreCompactSpec.scala",
+          "name": "K1 disabled by default: no assessment, no small-model call, zero cost (negative control)"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/compact/ColdPreCompactSpec.scala",
+          "name": "K2 a still-hot cache skips cold compaction (hot limit is L2's job)"
+        }
+      ]
+    },
+    {
+      "requirement": "LCG-REQ-004",
+      "scenario": "LCG-SCN-009",
+      "implementation": [
+        "src/main/scala/nebflow/core/compact/ColdPreCompact.scala",
+        "src/main/scala/nebflow/core/compact/ColdPreCompaction.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/compact/ColdPreCompactSpec.scala",
+          "name": "K3 unknown prices keep L1 switched off (fail closed, no guessing)"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/compact/ColdPreCompactSpec.scala",
+          "name": "K3 a small model that is not cheaper than the main model can never be profitable"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/compact/ColdPreCompactSpec.scala",
+          "name": "K3 design §3.2 last row: Gemini Hydrogen x Gemini 3.8 Flash is net-negative and gets refused"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/compact/ColdPreCompactSpec.scala",
+          "name": "L1 is skipped when the configured small model resolves to the main model (SchemePolicy fallback)"
+        }
+      ]
+    },
+    {
+      "requirement": "LCG-REQ-004",
+      "scenario": "LCG-SCN-010",
+      "implementation": ["src/main/scala/nebflow/core/compact/ColdPreCompact.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/compact/ColdPreCompactSpec.scala",
+          "name": "K5 an empty reply falls back to the L0 result instead of writing a half-baked summary"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/compact/ColdPreCompactSpec.scala",
+          "name": "K5 a too-short (lossy) summary falls back; a too-long one does too (did not compress)"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/compact/ColdPreCompactSpec.scala",
+          "name": "K5 timeout falls back (no indefinite wake-up stall)"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/compact/ColdPreCompactSpec.scala",
+          "name": "K5 a small-model exception falls back without touching history"
+        }
+      ]
+    },
+    {
+      "requirement": "LCG-REQ-004",
+      "scenario": "LCG-SCN-011",
+      "implementation": [
+        "src/main/scala/nebflow/core/compact/ColdPreCompact.scala",
+        "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/compact/ColdPreCompactSpec.scala",
+          "name": "K4 cold + over threshold + profitable ⇒ L1 compacts, keeps the newest human instruction and keeps tool pairing intact"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/compact/ColdPreCompactSpec.scala",
+          "name": "K4 tail boundary never splits a tool_use / tool_result pair (keeps the newest human instruction)"
+        }
+      ]
+    },
+    {
+      "requirement": "LCG-REQ-005",
+      "scenario": "LCG-SCN-012",
+      "implementation": [
+        "src/main/scala/nebflow/agent/CacheWarming.scala",
+        "src/main/scala/nebflow/llm/KeepWarmRuntime.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/agent/CacheWarmingGovernanceSpec.scala",
+          "name": "idle persistent bot is zero-warm by default (only allowlisted waiters are registered)"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/KeepWarmRuntimeSpec.scala",
+          "name": "persistent bots are registered only when explicitly allowlisted (idle channel bots stay zero-warm)"
+        },
+        {
+          "path": "src/test/scala/nebflow/agent/CacheWarmingGovernanceSpec.scala",
+          "name": "G4 zero-margin tiers (OpenAI 50%) are mathematically never worth warming"
+        },
+        {
+          "path": "src/test/scala/nebflow/agent/CacheWarmingGovernanceSpec.scala",
+          "name": "G6 tier with k_max = 0 falls back to the cold path (never warms just because the discount looks big)"
+        }
+      ]
+    },
+    {
+      "requirement": "LCG-REQ-005",
+      "scenario": "LCG-SCN-013",
+      "implementation": ["src/main/scala/nebflow/agent/CacheWarming.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/agent/CacheWarmingGovernanceSpec.scala",
+          "name": "G4 T_min (static pruning quantity) is the exact break-even boundary and the decision follows it"
+        },
+        {
+          "path": "src/test/scala/nebflow/agent/CacheWarmingGovernanceSpec.scala",
+          "name": "G4 k_max / delta_t_max reproduce the design §2.4 tiers at T=50K, p=1.0, m=0.5, tau_eff=270s"
+        }
+      ]
+    }
+  ]
+}

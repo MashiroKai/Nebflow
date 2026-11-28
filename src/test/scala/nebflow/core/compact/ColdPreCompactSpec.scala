@@ -3,7 +3,15 @@ package nebflow.core.compact
 import cats.effect.IO
 import io.circe.JsonObject
 import munit.CatsEffectSuite
-import nebflow.llm.{CacheGovernanceConfig, CacheGovernanceMetrics, KeepWarmConfig, ModelPricing, ModelPricingTable, PriceSource, RenewalSupport}
+import nebflow.llm.{
+  CacheGovernanceConfig,
+  CacheGovernanceMetrics,
+  KeepWarmConfig,
+  ModelPricing,
+  ModelPricingTable,
+  PriceSource,
+  RenewalSupport
+}
 import nebflow.shared.{ContentBlock, Message, MessageRole}
 
 /**
@@ -43,7 +51,9 @@ class ColdPreCompactSpec extends CatsEffectSuite:
     }
     pairs :+ Message(MessageRole.User, Left("FINAL HUMAN INSTRUCTION — do not lose me"), timestamp = ts)
 
-  private val cfgOn = ColdPreCompactConfig(enabled = true, thresholdTokens = 3_000, keepRecentMessages = 6, minSummaryChars = 100)
+  private val cfgOn =
+    ColdPreCompactConfig(enabled = true, thresholdTokens = 3_000, keepRecentMessages = 6, minSummaryChars = 100)
+
   private val econGood = ColdPreCompact.Economics(
     mainInputPerMTok = Some(BigDecimal("3.00")),
     smallInputPerMTok = Some(BigDecimal("0.10")),
@@ -111,7 +121,9 @@ class ColdPreCompactSpec extends CatsEffectSuite:
 
   // ── K4 / K6：保真与成功路径 ──────────────────────────────────────────
 
-  test("K4 cold + over threshold + profitable ⇒ L1 compacts, keeps the newest human instruction and keeps tool pairing intact"):
+  test(
+    "K4 cold + over threshold + profitable ⇒ L1 compacts, keeps the newest human instruction and keeps tool pairing intact"
+  ):
     val msgs = conversation(10, 4_000)
     val a = ColdPreCompact.assess(msgs, Some(T0), T0 + 3_600_000L, cfgOn, econGood)
     assert(a.l1Wanted, a.l1SkipReason.toString)

@@ -79,6 +79,7 @@ object CacheWarming:
     val name = "subagent-or-node"
 
   object Role:
+
     def parse(s: String): Option[Role] = s.trim.toLowerCase.replace('_', '-') match
       case "main-or-kernel" | "root" | "kernel" => Some(MainOrKernel)
       case "persistent-bot" | "bot" | "scheduled" => Some(PersistentBot)
@@ -139,9 +140,11 @@ object CacheWarming:
    * 价格面（$/1M tokens）。None = 未知 ⇒ 一律 shadow，不伪称省钱。
    *
    * @param scheme          缓存机制类别（决定冷读惩罚公式：写入溢价 vs 无溢价）
-   * @param renewal         真实续租支持（未知 ⇒ 只能 shadow）
+   * @param renewal         真实续租**能力**（Unknown ⇒ 只能 shadow；这是发送资格闸）
    * @param priceSource     价格来源可信度（Reference = 官方牌价，只估不发）
-   * @param renewalSuccess  实测续租成功率（0-1；None = 无据 ⇒ 只 shadow）
+   * @param renewalSuccess  实测续租**成功率**（0-1）：只用于三路比较的收益加权，None =
+   *                        无据 ⇒ 按唤醒概率 p 保守估计；它**不是**发送资格闸——能力面
+   *                        由 [[renewal]] 决定（见 [[Economics.sendIneligibleReasons]]）
    * @param guardMs         提前于 TTL 的触发量（安全提前量 δ_guard）
    */
   final case class Economics(
@@ -175,6 +178,7 @@ object CacheWarming:
     def sendEligible: Boolean = sendIneligibleReasons.isEmpty
 
   object Economics:
+
     /** 由价格表行构造（价格表缺项 ⇒ 未知 ⇒ 只能 shadow）。 */
     def fromPricing(p: ModelPricing, safetyMargin: Double = 0.5, maxWarms: Int = 4): Economics =
       Economics(
@@ -237,6 +241,7 @@ object CacheWarming:
     def warmCount(sessionId: String): Int = synchronized(warmsPerSession.getOrElse(sessionId, 0))
     def spentUsd: BigDecimal = synchronized(totalCostUsd)
     def entryCount: Int = synchronized(entries.length)
+
     def reset(): Unit = synchronized {
       warmsPerSession.clear(); totalCostUsd = BigDecimal(0); entries.clear()
     }
@@ -433,9 +438,13 @@ object CacheWarming:
     val coldExtra = coldReadExtraUsd(cand.contextTokens, econ).getOrElse(BigDecimal(0))
     val lim = limits(cand.contextTokens, econ, p)
     val expectedPings =
-      cand.expectedNextBusinessMs.filter(_ > 0L).zip(lim.map(_.tauEffMs).filter(_ > 0L)).map { case (t, tau) =>
-        math.max(0L, math.min(t / tau, lim.map(_.kMax.toLong).getOrElse(0L)))
-      }.getOrElse(lim.map(_.kMax.max(1).toLong).getOrElse(0L))
+      cand.expectedNextBusinessMs
+        .filter(_ > 0L)
+        .zip(lim.map(_.tauEffMs).filter(_ > 0L))
+        .map { case (t, tau) =>
+          math.max(0L, math.min(t / tau, lim.map(_.kMax.toLong).getOrElse(0L)))
+        }
+        .getOrElse(lim.map(_.kMax.max(1).toLong).getOrElse(0L))
     val warmCost = ping * BigDecimal(expectedPings)
     val warmBenefit = BigDecimal(p) * coldExtra * BigDecimal(renewal)
     val coldCost = BigDecimal(p) * coldExtra

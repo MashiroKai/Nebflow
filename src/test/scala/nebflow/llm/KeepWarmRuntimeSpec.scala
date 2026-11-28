@@ -153,6 +153,22 @@ class KeepWarmRuntimeSpec extends CatsEffectSuite:
     KeepWarmRuntime.uninstall()
     assertEquals(rt.size, 0)
 
+  test("persistent bots are registered only when explicitly allowlisted (idle channel bots stay zero-warm)"):
+    val allowCfg = shadowCfg.copy(
+      keepWarm = KeepWarmConfig(mode = KeepWarmMode.Shadow, botAllowlist = List("Scheduled-Allowlisted"))
+    )
+    val (rt, sends) = countingRuntime(allowCfg)
+    val reply = Some(LlmKernel.KernelReply("ok", Some(nebflow.shared.TokenUsage(9000, 10, Some(900), None)), "P", "M"))
+    KeepWarmRuntime.uninstall()
+    KeepWarmRuntime.install(rt)
+    KeepWarmRuntime.observeBusinessCall(businessCall("scheduled-nightly"), reply)
+    assertEquals(rt.size, 0, "an unlisted scheduled bot is not even registered (no decision, no cost)")
+    KeepWarmRuntime.observeBusinessCall(businessCall("scheduled-allowlisted"), reply)
+    KeepWarmRuntime.uninstall()
+    assertEquals(rt.size, 1, "an explicitly allowlisted bot is registered")
+    assertEquals(rt.entryOf("scheduled-allowlisted").map(_._1.role), Some(CacheWarming.PersistentBot))
+    assertEquals(sends.get(), 0, "shadow still sends nothing")
+
   // ── M2：有据才发 ─────────────────────────────────────────────────────
 
   test("M2 active + config-sourced pricing + TTL + renewal support ⇒ the ping is actually sent"):
@@ -191,7 +207,9 @@ class KeepWarmRuntimeSpec extends CatsEffectSuite:
     rt.register(registration())
     (1 to 3).toList
       .foldLeft(IO(List.empty[String])) { (acc, _) =>
-        acc.flatMap(seen => IO(advance(270_000L)) *> rt.tick().map(r => seen :+ s"sent=${r.sent} dropped=${r.dropped} dec=${r.decisions}"))
+        acc.flatMap(seen =>
+          IO(advance(270_000L)) *> rt.tick().map(r => seen :+ s"sent=${r.sent} dropped=${r.dropped} dec=${r.decisions}")
+        )
       }
       .map { seen =>
         assertEquals(sends.get(), 2, s"cap must bound the pings; ticks=${seen.mkString(" | ")}")
@@ -203,10 +221,16 @@ class KeepWarmRuntimeSpec extends CatsEffectSuite:
     rt.register(registration())
     (1 to 3).toList
       .foldLeft(IO(List.empty[String])) { (acc, _) =>
-        acc.flatMap(seen => IO(advance(270_000L)) *> rt.tick().map(r => seen :+ s"sent=${r.sent} dropped=${r.dropped} dec=${r.decisions}"))
+        acc.flatMap(seen =>
+          IO(advance(270_000L)) *> rt.tick().map(r => seen :+ s"sent=${r.sent} dropped=${r.dropped} dec=${r.decisions}")
+        )
       }
       .map { seen =>
-        assertEquals(sends.get(), 1, s"one ping (~0.016 USD) exhausts a 0.02 USD session budget; ticks=${seen.mkString(" | ")}")
+        assertEquals(
+          sends.get(),
+          1,
+          s"one ping (~0.016 USD) exhausts a 0.02 USD session budget; ticks=${seen.mkString(" | ")}"
+        )
         assertEquals(rt.size, 0, "the next ping is unaffordable ⇒ plan dropped, budget never overspent")
       }
 

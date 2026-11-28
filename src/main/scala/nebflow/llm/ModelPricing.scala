@@ -43,6 +43,7 @@ enum PriceSource:
     case Reference | Unknown => false
 
 object PriceSource:
+
   def parse(s: String): PriceSource = s.trim.toLowerCase match
     case "config" => Config
     case "ledger" => Ledger
@@ -55,9 +56,7 @@ object PriceSource:
     case Reference => "reference"
     case Unknown => "unknown"
 
-/**
- * 供应商缓存机制类别——决定成本公式（读取折扣 / 写入溢价 / 存储计费）与续租语义。
- */
+/** 供应商缓存机制类别——决定成本公式（读取折扣 / 写入溢价 / 存储计费）与续租语义。 */
 enum CacheScheme:
   /** 自动前缀缓存（无显式标记、无写入溢价）。 */
   case AutoPrefix
@@ -78,6 +77,7 @@ enum CacheScheme:
     case None_ => "none"
 
 object CacheScheme:
+
   def parse(s: String): Option[CacheScheme] = s.trim.toLowerCase.replace('_', '-') match
     case "auto-prefix" | "autoprefix" => Some(AutoPrefix)
     case "explicit-ephemeral" | "ephemeral" | "explicit" => Some(ExplicitEphemeral)
@@ -104,6 +104,7 @@ enum RenewalSupport:
     case Unknown => "unknown"
 
 object RenewalSupport:
+
   def parse(s: String): RenewalSupport = s.trim.toLowerCase.replace('_', '-') match
     case "automatic-request-renewal" | "automatic" | "request-renewal" => AutomaticRequestRenewal
     case "no-renewal-needed" | "none-needed" | "long-ttl" => NoRenewalNeeded
@@ -202,7 +203,8 @@ object ModelPricing:
     else
       val o = row.asObject
       val srcRaw = o.flatMap(_("source")).flatMap(_.asString).map(PriceSource.parse).getOrElse(PriceSource.Unknown)
-      val schemeRaw = o.flatMap(_("scheme")).flatMap(_.asString).flatMap(CacheScheme.parse).getOrElse(CacheScheme.AutoPrefix)
+      val schemeRaw =
+        o.flatMap(_("scheme")).flatMap(_.asString).flatMap(CacheScheme.parse).getOrElse(CacheScheme.AutoPrefix)
       if srcRaw == PriceSource.Unknown then Left(s"row $key declares no recognized source (fail closed)")
       else
         Right(
@@ -218,7 +220,8 @@ object ModelPricing:
             storagePerMTokPerHour = o.flatMap(_("storagePerMTokPerHour")).flatMap(decBigDecimal),
             outputPerMTok = o.flatMap(_("outputPerMTok")).flatMap(decBigDecimal),
             ttlSec = o.flatMap(_("ttlSec")).flatMap(_.asNumber).flatMap(_.toLong),
-            renewal = o.flatMap(_("renewal")).flatMap(_.asString).map(RenewalSupport.parse).getOrElse(RenewalSupport.Unknown),
+            renewal =
+              o.flatMap(_("renewal")).flatMap(_.asString).map(RenewalSupport.parse).getOrElse(RenewalSupport.Unknown),
             source = srcRaw,
             note = o.flatMap(_("note")).flatMap(_.asString).getOrElse("")
           )
@@ -247,7 +250,11 @@ final case class ModelPricingTable(entries: List[ModelPricing], referenceFallbac
     val generic = own.find(_.route.isEmpty)
     exact
       .orElse(generic)
-      .orElse(if referenceFallback then ModelPricingTable.referenceDefaults.find(e => e.providerId == providerId && e.model == model) else None)
+      .orElse(
+        if referenceFallback then
+          ModelPricingTable.referenceDefaults.find(e => e.providerId == providerId && e.model == model)
+        else None
+      )
 
   def rows: Int = entries.size
 
@@ -284,66 +291,174 @@ object ModelPricingTable:
    */
   val referenceDefaults: List[ModelPricing] = List(
     // Anthropic 显式 ephemeral（5m 滑窗写 1.25×，读 0.05×–0.10×）
-    ModelPricing("anthropic", "claude-opus-5-5", scheme = CacheScheme.ExplicitEphemeral,
-      inputPerMTok = Some(BigDecimal("4.00")), cacheReadPerMTok = Some(BigDecimal("0.20")),
-      cacheWritePerMTok = Some(BigDecimal("5.00")), cacheWrite1hPerMTok = Some(BigDecimal("8.00")),
-      outputPerMTok = Some(BigDecimal("20.00")), ttlSec = Some(300),
-      renewal = RenewalSupport.AutomaticRequestRenewal, source = PriceSource.Reference, note = "2026-10 牌价"),
-    ModelPricing("anthropic", "claude-sonnet-4-6", scheme = CacheScheme.ExplicitEphemeral,
-      inputPerMTok = Some(BigDecimal("3.00")), cacheReadPerMTok = Some(BigDecimal("0.30")),
-      cacheWritePerMTok = Some(BigDecimal("3.75")), cacheWrite1hPerMTok = Some(BigDecimal("6.00")),
-      outputPerMTok = Some(BigDecimal("15.00")), ttlSec = Some(300),
-      renewal = RenewalSupport.AutomaticRequestRenewal, source = PriceSource.Reference, note = "2026-06 牌价"),
-    ModelPricing("anthropic", "claude-sonnet-5", scheme = CacheScheme.ExplicitEphemeral,
-      inputPerMTok = Some(BigDecimal("2.00")), cacheReadPerMTok = Some(BigDecimal("0.20")),
-      cacheWritePerMTok = Some(BigDecimal("2.50")), cacheWrite1hPerMTok = Some(BigDecimal("4.00")),
-      outputPerMTok = Some(BigDecimal("10.00")), ttlSec = Some(300),
-      renewal = RenewalSupport.AutomaticRequestRenewal, source = PriceSource.Reference, note = "2026-10 牌价"),
-    ModelPricing("anthropic", "claude-haiku-4-5", scheme = CacheScheme.ExplicitEphemeral,
-      inputPerMTok = Some(BigDecimal("1.00")), cacheReadPerMTok = Some(BigDecimal("0.10")),
-      cacheWritePerMTok = Some(BigDecimal("1.25")), cacheWrite1hPerMTok = Some(BigDecimal("2.00")),
-      outputPerMTok = Some(BigDecimal("5.00")), ttlSec = Some(300),
-      renewal = RenewalSupport.AutomaticRequestRenewal, source = PriceSource.Reference, note = "2026-10 牌价"),
+    ModelPricing(
+      "anthropic",
+      "claude-opus-5-5",
+      scheme = CacheScheme.ExplicitEphemeral,
+      inputPerMTok = Some(BigDecimal("4.00")),
+      cacheReadPerMTok = Some(BigDecimal("0.20")),
+      cacheWritePerMTok = Some(BigDecimal("5.00")),
+      cacheWrite1hPerMTok = Some(BigDecimal("8.00")),
+      outputPerMTok = Some(BigDecimal("20.00")),
+      ttlSec = Some(300),
+      renewal = RenewalSupport.AutomaticRequestRenewal,
+      source = PriceSource.Reference,
+      note = "2026-10 牌价"
+    ),
+    ModelPricing(
+      "anthropic",
+      "claude-sonnet-4-6",
+      scheme = CacheScheme.ExplicitEphemeral,
+      inputPerMTok = Some(BigDecimal("3.00")),
+      cacheReadPerMTok = Some(BigDecimal("0.30")),
+      cacheWritePerMTok = Some(BigDecimal("3.75")),
+      cacheWrite1hPerMTok = Some(BigDecimal("6.00")),
+      outputPerMTok = Some(BigDecimal("15.00")),
+      ttlSec = Some(300),
+      renewal = RenewalSupport.AutomaticRequestRenewal,
+      source = PriceSource.Reference,
+      note = "2026-06 牌价"
+    ),
+    ModelPricing(
+      "anthropic",
+      "claude-sonnet-5",
+      scheme = CacheScheme.ExplicitEphemeral,
+      inputPerMTok = Some(BigDecimal("2.00")),
+      cacheReadPerMTok = Some(BigDecimal("0.20")),
+      cacheWritePerMTok = Some(BigDecimal("2.50")),
+      cacheWrite1hPerMTok = Some(BigDecimal("4.00")),
+      outputPerMTok = Some(BigDecimal("10.00")),
+      ttlSec = Some(300),
+      renewal = RenewalSupport.AutomaticRequestRenewal,
+      source = PriceSource.Reference,
+      note = "2026-10 牌价"
+    ),
+    ModelPricing(
+      "anthropic",
+      "claude-haiku-4-5",
+      scheme = CacheScheme.ExplicitEphemeral,
+      inputPerMTok = Some(BigDecimal("1.00")),
+      cacheReadPerMTok = Some(BigDecimal("0.10")),
+      cacheWritePerMTok = Some(BigDecimal("1.25")),
+      cacheWrite1hPerMTok = Some(BigDecimal("2.00")),
+      outputPerMTok = Some(BigDecimal("5.00")),
+      ttlSec = Some(300),
+      renewal = RenewalSupport.AutomaticRequestRenewal,
+      source = PriceSource.Reference,
+      note = "2026-10 牌价"
+    ),
     // OpenAI 自动前缀（50% 档不可保活；75/90/95 档 k_max 见设计 §2.4）
-    ModelPricing("openai", "gpt-4o", scheme = CacheScheme.AutoPrefix,
-      inputPerMTok = Some(BigDecimal("2.50")), cacheReadPerMTok = Some(BigDecimal("1.25")),
-      outputPerMTok = Some(BigDecimal("10.00")), ttlSec = Some(600),
-      renewal = RenewalSupport.NoRenewalNeeded, source = PriceSource.Reference, note = "50% 档：k_max=0"),
-    ModelPricing("openai", "gpt-4.1", scheme = CacheScheme.AutoPrefix,
-      inputPerMTok = Some(BigDecimal("2.00")), cacheReadPerMTok = Some(BigDecimal("0.50")),
-      outputPerMTok = Some(BigDecimal("8.00")), ttlSec = Some(600),
-      renewal = RenewalSupport.AutomaticRequestRenewal, source = PriceSource.Reference, note = "75% 档：k_max=1"),
-    ModelPricing("openai", "gpt-5.4", scheme = CacheScheme.AutoPrefix,
-      inputPerMTok = Some(BigDecimal("2.50")), cacheReadPerMTok = Some(BigDecimal("0.25")),
-      outputPerMTok = Some(BigDecimal("15.00")), ttlSec = Some(600),
-      renewal = RenewalSupport.AutomaticRequestRenewal, source = PriceSource.Reference, note = "90% 档：k_max=5"),
-    ModelPricing("openai", "gpt-6.1-sol", scheme = CacheScheme.AutoPrefix,
-      inputPerMTok = Some(BigDecimal("2.00")), cacheReadPerMTok = Some(BigDecimal("0.10")),
-      outputPerMTok = Some(BigDecimal("10.00")), ttlSec = Some(600),
-      renewal = RenewalSupport.AutomaticRequestRenewal, source = PriceSource.Reference, note = "95% 档：k_max=11"),
+    ModelPricing(
+      "openai",
+      "gpt-4o",
+      scheme = CacheScheme.AutoPrefix,
+      inputPerMTok = Some(BigDecimal("2.50")),
+      cacheReadPerMTok = Some(BigDecimal("1.25")),
+      outputPerMTok = Some(BigDecimal("10.00")),
+      ttlSec = Some(600),
+      renewal = RenewalSupport.NoRenewalNeeded,
+      source = PriceSource.Reference,
+      note = "50% 档：k_max=0"
+    ),
+    ModelPricing(
+      "openai",
+      "gpt-4.1",
+      scheme = CacheScheme.AutoPrefix,
+      inputPerMTok = Some(BigDecimal("2.00")),
+      cacheReadPerMTok = Some(BigDecimal("0.50")),
+      outputPerMTok = Some(BigDecimal("8.00")),
+      ttlSec = Some(600),
+      renewal = RenewalSupport.AutomaticRequestRenewal,
+      source = PriceSource.Reference,
+      note = "75% 档：k_max=1"
+    ),
+    ModelPricing(
+      "openai",
+      "gpt-5.4",
+      scheme = CacheScheme.AutoPrefix,
+      inputPerMTok = Some(BigDecimal("2.50")),
+      cacheReadPerMTok = Some(BigDecimal("0.25")),
+      outputPerMTok = Some(BigDecimal("15.00")),
+      ttlSec = Some(600),
+      renewal = RenewalSupport.AutomaticRequestRenewal,
+      source = PriceSource.Reference,
+      note = "90% 档：k_max=5"
+    ),
+    ModelPricing(
+      "openai",
+      "gpt-6.1-sol",
+      scheme = CacheScheme.AutoPrefix,
+      inputPerMTok = Some(BigDecimal("2.00")),
+      cacheReadPerMTok = Some(BigDecimal("0.10")),
+      outputPerMTok = Some(BigDecimal("10.00")),
+      ttlSec = Some(600),
+      renewal = RenewalSupport.AutomaticRequestRenewal,
+      source = PriceSource.Reference,
+      note = "95% 档：k_max=11"
+    ),
     // 本机 small-llm 槽（设计 §1.1 实配）：gpt-6-luna 90% 档
-    ModelPricing("IricalGpt", "gpt-6-luna", scheme = CacheScheme.AutoPrefix,
-      inputPerMTok = Some(BigDecimal("0.10")), cacheReadPerMTok = Some(BigDecimal("0.01")),
-      outputPerMTok = Some(BigDecimal("0.50")), ttlSec = Some(600),
-      renewal = RenewalSupport.AutomaticRequestRenewal, source = PriceSource.Reference, note = "本机 small-llm 槽参考价"),
+    ModelPricing(
+      "IricalGpt",
+      "gpt-6-luna",
+      scheme = CacheScheme.AutoPrefix,
+      inputPerMTok = Some(BigDecimal("0.10")),
+      cacheReadPerMTok = Some(BigDecimal("0.01")),
+      outputPerMTok = Some(BigDecimal("0.50")),
+      ttlSec = Some(600),
+      renewal = RenewalSupport.AutomaticRequestRenewal,
+      source = PriceSource.Reference,
+      note = "本机 small-llm 槽参考价"
+    ),
     // 本机 Kernel/Dispatcher/Root 通道（中转别名 → 设计 §1.1/§3.2 的映射参考价）
-    ModelPricing("IricalGemini", "gemini-4-hydrogen", scheme = CacheScheme.AutoPrefix,
-      inputPerMTok = Some(BigDecimal("1.50")), cacheReadPerMTok = Some(BigDecimal("0.15")),
-      outputPerMTok = Some(BigDecimal("7.50")), ttlSec = Some(600),
-      renewal = RenewalSupport.Unknown, source = PriceSource.Reference, note = "Gemini 4 Hydrogen 映射；中转续租语义未核 ⇒ 仅 shadow"),
-    ModelPricing("IricalGemini", "gemini-4-neon", scheme = CacheScheme.AutoPrefix,
-      inputPerMTok = Some(BigDecimal("2.00")), cacheReadPerMTok = Some(BigDecimal("0.20")),
-      outputPerMTok = Some(BigDecimal("10.00")), ttlSec = Some(600),
-      renewal = RenewalSupport.Unknown, source = PriceSource.Reference, note = "Gemini 4 Carbon 映射；续租语义未核 ⇒ 仅 shadow"),
+    ModelPricing(
+      "IricalGemini",
+      "gemini-4-hydrogen",
+      scheme = CacheScheme.AutoPrefix,
+      inputPerMTok = Some(BigDecimal("1.50")),
+      cacheReadPerMTok = Some(BigDecimal("0.15")),
+      outputPerMTok = Some(BigDecimal("7.50")),
+      ttlSec = Some(600),
+      renewal = RenewalSupport.Unknown,
+      source = PriceSource.Reference,
+      note = "Gemini 4 Hydrogen 映射；中转续租语义未核 ⇒ 仅 shadow"
+    ),
+    ModelPricing(
+      "IricalGemini",
+      "gemini-4-neon",
+      scheme = CacheScheme.AutoPrefix,
+      inputPerMTok = Some(BigDecimal("2.00")),
+      cacheReadPerMTok = Some(BigDecimal("0.20")),
+      outputPerMTok = Some(BigDecimal("10.00")),
+      ttlSec = Some(600),
+      renewal = RenewalSupport.Unknown,
+      source = PriceSource.Reference,
+      note = "Gemini 4 Carbon 映射；续租语义未核 ⇒ 仅 shadow"
+    ),
     // DeepSeek 官方（磁盘 LRU 长 TTL ⇒ 无需 ping）
-    ModelPricing("deepseek", "DeepSeek-V4.1-Flash", scheme = CacheScheme.AutoPrefix,
-      inputPerMTok = Some(BigDecimal("0.30")), cacheReadPerMTok = Some(BigDecimal("0.006")),
-      outputPerMTok = Some(BigDecimal("1.20")), ttlSec = Some(86400),
-      renewal = RenewalSupport.NoRenewalNeeded, source = PriceSource.Reference, note = "2026-11-28 官方忙时价"),
-    ModelPricing("deepseek", "DeepSeek-V4-Pro", scheme = CacheScheme.AutoPrefix,
-      inputPerMTok = Some(BigDecimal("1.32")), cacheReadPerMTok = Some(BigDecimal("0.044")),
-      outputPerMTok = Some(BigDecimal("3.96")), ttlSec = Some(86400),
-      renewal = RenewalSupport.NoRenewalNeeded, source = PriceSource.Reference, note = "2026-11-28 官方忙时价")
+    ModelPricing(
+      "deepseek",
+      "DeepSeek-V4.1-Flash",
+      scheme = CacheScheme.AutoPrefix,
+      inputPerMTok = Some(BigDecimal("0.30")),
+      cacheReadPerMTok = Some(BigDecimal("0.006")),
+      outputPerMTok = Some(BigDecimal("1.20")),
+      ttlSec = Some(86400),
+      renewal = RenewalSupport.NoRenewalNeeded,
+      source = PriceSource.Reference,
+      note = "2026-11-28 官方忙时价"
+    ),
+    ModelPricing(
+      "deepseek",
+      "DeepSeek-V4-Pro",
+      scheme = CacheScheme.AutoPrefix,
+      inputPerMTok = Some(BigDecimal("1.32")),
+      cacheReadPerMTok = Some(BigDecimal("0.044")),
+      outputPerMTok = Some(BigDecimal("3.96")),
+      ttlSec = Some(86400),
+      renewal = RenewalSupport.NoRenewalNeeded,
+      source = PriceSource.Reference,
+      note = "2026-11-28 官方忙时价"
+    )
   )
 
 end ModelPricingTable

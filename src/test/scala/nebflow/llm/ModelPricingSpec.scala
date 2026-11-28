@@ -31,22 +31,30 @@ class ModelPricingSpec extends FunSuite:
     assert(noSource.left.getOrElse("").contains("source"), noSource.toString)
 
   test("P1 explicit reference source stays untrusted for real sends"):
-    val ref = row("""{"source":"reference","inputPerMTok":3,"cacheReadPerMTok":0.3,"outputPerMTok":15,"ttlSec":300,"renewal":"automatic-request-renewal"}""")
+    val ref = row(
+      """{"source":"reference","inputPerMTok":3,"cacheReadPerMTok":0.3,"outputPerMTok":15,"ttlSec":300,"renewal":"automatic-request-renewal"}"""
+    )
     val p = ref.getOrElse(fail(ref.toString))
     assertEquals(p.source, PriceSource.Reference)
     assert(!p.activeEligible, "reference pricing must never be active-eligible")
     assert(p.ineligibleReasons.exists(_.contains("reference")), p.ineligibleReasons.toString)
 
   test("P1 configured row with complete cache semantics is active-eligible"):
-    val cfg = row("""{"source":"config","scheme":"explicit-ephemeral","inputPerMTok":3,"cacheWritePerMTok":3.75,"cacheReadPerMTok":0.3,"outputPerMTok":15,"ttlSec":300,"renewal":"automatic-request-renewal"}""")
+    val cfg = row(
+      """{"source":"config","scheme":"explicit-ephemeral","inputPerMTok":3,"cacheWritePerMTok":3.75,"cacheReadPerMTok":0.3,"outputPerMTok":15,"ttlSec":300,"renewal":"automatic-request-renewal"}"""
+    )
     val p = cfg.getOrElse(fail(cfg.toString))
     assert(p.activeEligible, p.ineligibleReasons.toString)
     assert(p.usesWritePremium)
 
   test("P3 missing TTL or renewal support keeps a row out of active mode"):
-    val noTtl = row("""{"source":"config","inputPerMTok":3,"cacheReadPerMTok":0.3,"outputPerMTok":15,"renewal":"automatic-request-renewal"}""").getOrElse(fail("decode"))
+    val noTtl = row(
+      """{"source":"config","inputPerMTok":3,"cacheReadPerMTok":0.3,"outputPerMTok":15,"renewal":"automatic-request-renewal"}"""
+    ).getOrElse(fail("decode"))
     assert(noTtl.ineligibleReasons.contains("ttl-unknown"))
-    val unknownRenewal = row("""{"source":"config","inputPerMTok":3,"cacheReadPerMTok":0.3,"outputPerMTok":15,"ttlSec":300}""").getOrElse(fail("decode"))
+    val unknownRenewal = row(
+      """{"source":"config","inputPerMTok":3,"cacheReadPerMTok":0.3,"outputPerMTok":15,"ttlSec":300}"""
+    ).getOrElse(fail("decode"))
     assertEquals(unknownRenewal.renewal, RenewalSupport.Unknown)
     assert(!unknownRenewal.activeEligible)
 
@@ -59,8 +67,14 @@ class ModelPricingSpec extends FunSuite:
       inputPerMTok = Some(BigDecimal(2.0))
     )
     val table = ModelPricingTable(List(generic, relay), referenceFallback = false)
-    assertEquals(table.resolve("IricalGemini", "gemini-4-hydrogen", "openai#sub.lrical.com").map(_.inputPerMTok), Some(Some(BigDecimal(2.0))))
-    assertEquals(table.resolve("IricalGemini", "gemini-4-hydrogen", "openai#api.other.com").map(_.inputPerMTok), Some(Some(BigDecimal(1.5))))
+    assertEquals(
+      table.resolve("IricalGemini", "gemini-4-hydrogen", "openai#sub.lrical.com").map(_.inputPerMTok),
+      Some(Some(BigDecimal(2.0)))
+    )
+    assertEquals(
+      table.resolve("IricalGemini", "gemini-4-hydrogen", "openai#api.other.com").map(_.inputPerMTok),
+      Some(Some(BigDecimal(1.5)))
+    )
     assertEquals(table.resolve("IricalGemini", "unknown-model", ""), None)
     assertEquals(ModelPricingTable.routeOf("OpenAI", "https://sub.lrical.com/"), "openai#sub.lrical.com")
 
