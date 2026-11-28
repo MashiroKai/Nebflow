@@ -47,6 +47,13 @@ let modalLayer = null;
 
 export function hideModals() {
   if (takeoverBlocking()) return; // 接管模态在场：不让全局关闭路径摘它的面
+  // 关闭≠执行（人工取消确认批 2026-11-28）：Esc / 返回 / 遮罩 / 左上关闭都只走本函数，
+  // 它**绝不**执行待确认回调；因此这里必须把悬空账本一起清空——此前不清，
+  // 一次「Esc 取消」之后 pendingConfirmCallback 仍挂着，随后任何**无关**弹窗
+  // （删除会话 / 批量删除）点确认会先命中它，把上一个动作错发出去
+  // （取消智能体的错杀族：确认钮杀的是别的目标或已关闭的那次请求）。
+  pendingConfirmCallback = null;
+  pendingAltCallback = null;
   state.dom.modalOverlay.classList.remove('on');
   // keyboard-first 一期：出栈即回焦（触发元素还在文档里就原样还给它；
   // 已被重渲摘掉则按 id 在新树里找，见 focusTrap.popLayer）。
@@ -136,7 +143,7 @@ export function showDeleteModal(sessionId, sessionName) {
   deleteMsg.textContent = t('delete.sessionMsg', { name: sessionName });
   // Label reset on the sibling open path — see showConfirm's confirmLabel note
   // (a custom label from the social unbind flow must never leak into here).
-  if (deleteConfirmBtn) deleteConfirmBtn.textContent = t('modal.deleteConfirm');
+  resetDeleteBoxLabels();
   state.pendingDeleteId = sessionId;
   pendingBatchDelete = false;
   pendingFolderDelete = false;
@@ -154,6 +161,7 @@ export function showBatchDeleteModal() {
   state.pendingDeleteId = null;
   pendingBatchDelete = true;
   pendingFolderDelete = false;
+  resetDeleteBoxLabels(); // 人工取消确认批：定制文案（confirmLabel / keepLabel）不残留
   modalOverlay.classList.add('on');
   bindModalSheetBack(); // 弹窗退场批：跨档重排后补注左上返回（幂等）
 }
@@ -168,6 +176,7 @@ export function showDeleteFolderModal(folderId, folderName) {
   pendingFolderDeleteId = folderId;
   pendingBatchDelete = false;
   state.pendingDeleteId = null;
+  resetDeleteBoxLabels(); // 人工取消确认批：定制文案（confirmLabel / keepLabel）不残留
   modalOverlay.classList.add('on');
   bindModalSheetBack(); // 弹窗退场批：跨档重排后补注左上返回（幂等）
 }
@@ -180,7 +189,41 @@ let pendingConfirmCallback = null;
  *  (same no-residue discipline as pendingConfirmCallback). */
 let pendingAltCallback = null;
 
-export function canShowConfirm() { return !!state.dom?.deleteBox; }
+/**
+ * 确认宿是否真的可以弹（人工取消闸的失败关闭判据，2026-11-28 续验）。
+ * 只看引用不够：宿主被从文档里摘掉后 state.dom.deleteBox 仍是那个**游离**元素，
+ * 往它身上写文案不会报错，但屏幕上什么都没有——「弹过」是假象。故要求已接入文档。
+ */
+export function canShowConfirm() {
+  const box = state.dom?.deleteBox;
+  return !!box && box.isConnected;
+}
+
+/**
+ * 摘掉一枚**可能已挂上**的待确认账本（失败关闭用）。
+ * 只摘自己那枚：别人的账本不动；不摘的话，一次「打开途中抛错」的确认会留在账上，
+ * 下一个无关弹窗点确认时把它补发出去（跨目标误取消的同一族）。
+ * @param {Function} cb 要摘的回调（与挂账时同一引用）
+ * @returns {boolean} 是否确实摘掉
+ */
+export function disarmConfirm(cb) {
+  if (!cb || pendingConfirmCallback !== cb) return false;
+  pendingConfirmCallback = null;
+  return true;
+}
+
+/**
+ * #delete-box 两枚动作钮的文案复位——每个打开路径**先复位再定制**（与下方
+ * confirmLabel 既有纪律同一把闸）：上一轮弹窗写下的自定义文案绝不留到下一次。
+ * keepLabel（保留/返回键）为新入口，同款纪律；缺省回落到 i18n.js 的静态绑定
+ * （delete-cancel → modal.cancel），即既有无定制弹窗的逐字形态。
+ */
+function resetDeleteBoxLabels() {
+  const confirmBtn = state.dom?.deleteConfirmBtn;
+  if (confirmBtn) confirmBtn.textContent = t('modal.deleteConfirm');
+  const keepBtn = document.getElementById('delete-cancel');
+  if (keepBtn) keepBtn.textContent = t('modal.cancel');
+}
 
 /**
  * Show a Stand-styled confirmation dialog.
@@ -198,20 +241,34 @@ export function canShowConfirm() { return !!state.dom?.deleteBox; }
  *   （#delete-alt，中性材质、确认钮左侧）；缺省 = hidden 属性收起（既有两键形态
  *   逐字不变）。与 confirmLabel 同款纪律：每个打开路径都重设（显隐 + 文案 +
  *   回调），定制态绝不残留到下一次弹窗。
+ *   keepLabel（人工取消确认批 2026-11-28）：本次「保留/返回」键（#delete-cancel）的
+ *   文案——「取消」一词在「取消智能体」的语境里两义（取消动作 / 撤销对话框），
+ *   所以该族入口把此键写明为「保留」。缺省 = 既有 modal.cancel 逐字不变。
+ *   focus: 'keep' ⇒ 开窗焦点落在保留/返回键（作者令：「默认焦点为保留/返回」）。
+ *   缺省仍是遮罩容器（既有确认类的防误触口径：首个 Enter 不执行破坏性动作）。
  */
 export function showConfirm(title, message, onConfirm, opts = {}) {
-  const { modalBox, deleteBox, deleteTitle, deleteMsg, deleteConfirmBtn, modalOverlay } = state.dom;
-  if (!deleteBox) { onConfirm?.(); return; }
-  modalBox.style.display = 'none';
+  const { modalBox, deleteBox, deleteTitle, deleteMsg, deleteConfirmBtn, modalOverlay } = state.dom || {};
+  if (!deleteBox) {
+    // 既有口径（其它确认流）：没有弹窗就当场执行，动作绝不因为少一个宿主而丢失。
+    // 失败关闭（opts.failClosed）：没问过用户 ⇒ **绝不**代执行，交由调用方给可见提示。
+    if (!opts.failClosed) onConfirm?.();
+    return false;
+  }
+  // 部分 DOM 缺失不该让「打开确认」整条抛出去（文案/容器逐个判在不在）。
+  if (modalBox) modalBox.style.display = 'none';
   deleteBox.style.display = 'block';
-  deleteTitle.textContent = title;
-  deleteMsg.textContent = message;
+  if (deleteTitle) deleteTitle.textContent = title;
+  if (deleteMsg) deleteMsg.textContent = message;
   pendingConfirmCallback = onConfirm;
   pendingBatchDelete = false;
   pendingFolderDelete = false;
   state.pendingDeleteId = null;
   deleteBox.classList.toggle('confirm-neutral', opts.tone === 'neutral');
+  resetDeleteBoxLabels(); // 上一轮的定制文案先清（confirmLabel / keepLabel 同款纪律）
   if (deleteConfirmBtn) deleteConfirmBtn.textContent = opts.confirmLabel || t('modal.deleteConfirm');
+  const keepBtn = document.getElementById('delete-cancel');
+  if (keepBtn && opts.keepLabel) keepBtn.textContent = opts.keepLabel;
   const altBtn = document.getElementById('delete-alt');
   if (altBtn) {
     pendingAltCallback = opts.alt?.onAlt || null;
@@ -224,8 +281,13 @@ export function showConfirm(title, message, onConfirm, opts = {}) {
       cb?.();
     };
   }
-  modalOverlay.classList.add('on');
+  if (modalOverlay) modalOverlay.classList.add('on');
   bindModalSheetBack(); // 弹窗退场批：跨档重排后补注左上返回（幂等）
+  // 默认焦点 = 保留/返回（须在 armModalTrap 落焦之后覆盖；SDK 的 initial 通道只在
+  // 首次入层生效，这里显式补一次即两种栈情形都成立）。Esc / 返回 / 遮罩仍走
+  // hideModals —— 只关不发。
+  if (opts.focus === 'keep' && keepBtn) keepBtn.focus({ preventScroll: true });
+  return true; // 真的开出来了（失败关闭调用方据此判「问过用户没有」）
 }
 
 // --- Drop conflict dialog (external file drag-in, VS Code parity) ---

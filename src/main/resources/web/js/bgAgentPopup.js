@@ -673,7 +673,13 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
   const bar = buildManageBar();
   footer.querySelector('.fa-manage-slot').replaceWith(bar.root);
   entry.manageBar = bar;
-  bindManageActions(bar, () => currentStepId);
+  bindManageActions(bar, () => currentStepId, () => ({
+    // 人工取消确认批（作者令 2026-11-28）：目标名称/状态取本弹窗的同一 meta 单点；
+    // 名称口径与标题行逐字一致（agentName → taskDescription → meta.agentName → meta.task），
+    // 弹窗内换个说法就等于让作者对着两个名字做同一个决定。
+    name: agentName || taskDescription || entry.meta.agentName || entry.meta.task || '',
+    status: entry.meta.status || '',
+  }));
   import('./utils.js').then(({ createIconsIn }) => { createIconsIn(bar.root); });
 
   // 手机端简化批（作者令 2026-11-06 10:00/12:03）：手机层 chrome 化——顶带状态

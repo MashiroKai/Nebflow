@@ -926,6 +926,16 @@ export default {
   'settings.appearance.saveFailed': '本地存储不可用，本次改动仅当前会话生效',
   'stt.timeout': '语音转写超时，请重试',
   'manage.stop': '停止',
+  // 人工取消确认批（作者令 2026-11-28）：取消后台智能体前必须先出确认弹窗，
+  // 弹窗明写目标名与后果；保留键写「保留」——「取消」一词在此语境两义
+  // （取消动作 / 撤销对话框），不让作者对着它猜。
+  'manage.cancelTitle': '取消这个后台智能体？',
+  'manage.cancelTarget': '目标：{name}。',
+  'manage.cancelConsequence': '取消后该智能体立即终止，正在进行的工具调用与传输会被打断；已产出的内容保留，可用「重试」从检查点续跑。',
+  'manage.cancelConfirm': '停止该智能体',
+  'manage.cancelKeep': '保留',
+  // 失败关闭（续验 #3297）：确认窗打不开时**什么都没取消**，必须让人知道这一下没生效。
+  'manage.cancelUnavailable': '确认弹窗暂时无法打开，未发送停止指令（智能体仍在运行，请再试一次）',
   'manage.retry': '重试',
   'manage.stuck': '卡死 · {secs}s 无活动',
   'manage.stuckAutoRestart': '卡死 · 正在自动重启',

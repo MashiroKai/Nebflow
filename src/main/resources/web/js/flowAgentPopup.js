@@ -574,7 +574,12 @@ export function openStepPopup(stepId, nodeLabel, agentName, flowName, nodeSessio
   const bar = buildManageBar();
   footer.querySelector('.fa-manage-slot').replaceWith(bar.root);
   entry.manageBar = bar;
-  bindManageActions(bar, () => currentStepId);
+  bindManageActions(bar, () => currentStepId, () => ({
+    // 人工取消确认批（作者令 2026-11-28）：目标名称口径与标题行一致
+    // （agentName → meta.agentName → nodeLabel），状态取同一 meta。
+    name: agentName || entry.meta.agentName || nodeLabel || entry.meta.task || '',
+    status: entry.meta.status || '',
+  }));
   import('./utils.js').then(({ createIconsIn }) => { createIconsIn(bar.root); });
 
   // Sync footer with any meta captured before opening
