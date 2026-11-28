@@ -1,7 +1,7 @@
 package nebflow.agent
 
 import munit.FunSuite
-import nebflow.agent.CacheWarming.*
+import nebflow.llm.CacheWarming.*
 
 /**
  * 保温安全与经济性契约（cache-warmup 批 2026-11-06，作者补充令 §四）。

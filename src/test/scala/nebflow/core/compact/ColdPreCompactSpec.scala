@@ -3,6 +3,7 @@ package nebflow.core.compact
 import cats.effect.IO
 import io.circe.JsonObject
 import munit.CatsEffectSuite
+import nebflow.agent.ColdPreCompaction
 import nebflow.llm.{
   CacheGovernanceConfig,
   CacheGovernanceMetrics,

@@ -48,12 +48,12 @@ provider may not renew a prefix on request at all.
 
 ## Scope
 
-`src/main/scala/nebflow/agent/CacheWarming.scala`, `src/main/scala/nebflow/llm/ModelPricing.scala`,
+`src/main/scala/nebflow/llm/CacheWarming.scala`, `src/main/scala/nebflow/llm/ModelPricing.scala`,
 `src/main/scala/nebflow/llm/CacheGovernanceConfig.scala`,
 `src/main/scala/nebflow/llm/CacheGovernanceMetrics.scala`,
 `src/main/scala/nebflow/llm/KeepWarmRuntime.scala`,
 `src/main/scala/nebflow/core/compact/ColdPreCompact.scala`,
-`src/main/scala/nebflow/core/compact/ColdPreCompaction.scala`,
+`src/main/scala/nebflow/agent/ColdPreCompaction.scala`,
 `src/main/scala/nebflow/core/compact/FastMicroCompact.scala`,
 `src/main/scala/nebflow/agent/AgentSessionExecution.scala`,
 `src/main/scala/nebflow/llm/kernel/{LlmKernel,KernelCallSites}.scala`,

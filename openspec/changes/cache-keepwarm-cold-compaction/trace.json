@@ -6,7 +6,7 @@
       "requirement": "LCG-REQ-001",
       "scenario": "LCG-SCN-001",
       "implementation": [
-        "src/main/scala/nebflow/agent/CacheWarming.scala",
+        "src/main/scala/nebflow/llm/CacheWarming.scala",
         "src/main/scala/nebflow/llm/KeepWarmRuntime.scala",
         "src/main/scala/nebflow/llm/CacheGovernanceConfig.scala",
         "openspec/changes/cache-keepwarm-cold-compaction/design.md",
@@ -34,7 +34,7 @@
       "requirement": "LCG-REQ-001",
       "scenario": "LCG-SCN-002",
       "implementation": [
-        "src/main/scala/nebflow/agent/CacheWarming.scala",
+        "src/main/scala/nebflow/llm/CacheWarming.scala",
         "src/main/scala/nebflow/llm/ModelPricing.scala"
       ],
       "tests": [
@@ -67,7 +67,7 @@
     {
       "requirement": "LCG-REQ-002",
       "scenario": "LCG-SCN-003",
-      "implementation": ["src/main/scala/nebflow/agent/CacheWarming.scala"],
+      "implementation": ["src/main/scala/nebflow/llm/CacheWarming.scala"],
       "tests": [
         {
           "path": "src/test/scala/nebflow/agent/CacheWarmingGovernanceSpec.scala",
@@ -87,7 +87,7 @@
       "requirement": "LCG-REQ-002",
       "scenario": "LCG-SCN-004",
       "implementation": [
-        "src/main/scala/nebflow/agent/CacheWarming.scala",
+        "src/main/scala/nebflow/llm/CacheWarming.scala",
         "src/main/scala/nebflow/llm/KeepWarmRuntime.scala"
       ],
       "tests": [
@@ -121,7 +121,7 @@
       "scenario": "LCG-SCN-006",
       "implementation": [
         "src/main/scala/nebflow/llm/KeepWarmRuntime.scala",
-        "src/main/scala/nebflow/agent/CacheWarming.scala"
+        "src/main/scala/nebflow/llm/CacheWarming.scala"
       ],
       "tests": [
         {
@@ -162,7 +162,7 @@
       "scenario": "LCG-SCN-008",
       "implementation": [
         "src/main/scala/nebflow/core/compact/ColdPreCompact.scala",
-        "src/main/scala/nebflow/core/compact/ColdPreCompaction.scala"
+        "src/main/scala/nebflow/agent/ColdPreCompaction.scala"
       ],
       "tests": [
         {
@@ -180,7 +180,7 @@
       "scenario": "LCG-SCN-009",
       "implementation": [
         "src/main/scala/nebflow/core/compact/ColdPreCompact.scala",
-        "src/main/scala/nebflow/core/compact/ColdPreCompaction.scala"
+        "src/main/scala/nebflow/agent/ColdPreCompaction.scala"
       ],
       "tests": [
         {
@@ -246,7 +246,7 @@
       "requirement": "LCG-REQ-005",
       "scenario": "LCG-SCN-012",
       "implementation": [
-        "src/main/scala/nebflow/agent/CacheWarming.scala",
+        "src/main/scala/nebflow/llm/CacheWarming.scala",
         "src/main/scala/nebflow/llm/KeepWarmRuntime.scala"
       ],
       "tests": [
@@ -271,7 +271,7 @@
     {
       "requirement": "LCG-REQ-005",
       "scenario": "LCG-SCN-013",
-      "implementation": ["src/main/scala/nebflow/agent/CacheWarming.scala"],
+      "implementation": ["src/main/scala/nebflow/llm/CacheWarming.scala"],
       "tests": [
         {
           "path": "src/test/scala/nebflow/agent/CacheWarmingGovernanceSpec.scala",

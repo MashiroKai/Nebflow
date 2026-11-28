@@ -2,7 +2,6 @@ package nebflow.llm
 
 import cats.effect.IO
 import munit.CatsEffectSuite
-import nebflow.agent.CacheWarming
 import nebflow.llm.kernel.{KernelCallSites, LlmKernel}
 import nebflow.shared.{Message, MessageRole}
 
