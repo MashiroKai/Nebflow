@@ -150,13 +150,12 @@ class CacheAttributionOpenAiFaceSpec extends FunSuite:
   // ── C-OBS-8/9：显式断点判据的适用面 ──────────────────────────────────
 
   test("C-OBS-8 openai face: non-empty history without cache_control is never a marker defect"):
-    val names = {
+    val names =
       CacheAttribution.observeWire("openai", paramsOf("s-implicit"), "IricalGemini", openAiHistory, List(clockMsg(1)))
       CacheAttribution.observeUsage("s-implicit", "IricalGemini", "gemini-4-hydrogen", Some(hit))
       CacheAttribution.observeWire("openai", paramsOf("s-implicit"), "IricalGemini", openAiHistory, List(clockMsg(2)))
       CacheAttribution.observeUsage("s-implicit", "IricalGemini", "gemini-4-hydrogen", Some(zeroHit))
       CacheAttribution.snapshot.recentMisses.map(_.category.name)
-    }
     assert(
       !names.contains("persistent-breakpoint-missing"),
       s"implicit cache face must not claim a missing marker: $names"
@@ -177,14 +176,13 @@ class CacheAttributionOpenAiFaceSpec extends FunSuite:
 
   test("C-OBS-9 StablePrefix / None_ legs never report a missing tail marker"):
     for bp <- List(CacheBreakpoints.StablePrefix, CacheBreakpoints.None_) do
-      val names = {
+      val names =
         val sid = s"s-nomarker-$bp"
         CacheAttribution.observeWire("anthropic", paramsOf(sid, bp), "Zai", openAiHistory, List(clockMsg(1)))
         CacheAttribution.observeUsage(sid, "Zai", "gemini-4-hydrogen", Some(hit))
         CacheAttribution.observeWire("anthropic", paramsOf(sid, bp), "Zai", openAiHistory, List(clockMsg(2)))
         CacheAttribution.observeUsage(sid, "Zai", "gemini-4-hydrogen", Some(zeroHit))
         CacheAttribution.snapshot.recentMisses.map(_.category.name)
-      }
       assert(!names.contains("persistent-breakpoint-missing"), s"$bp leg pins no tail marker by design, got: $names")
 
   // ── C-OBS-10：稳定序列化 ─────────────────────────────────────────────

@@ -275,7 +275,8 @@ object CacheAttribution:
       n => mix(0xcbf29ce484222325L, hashString(n.toString)),
       s => mix(0xcbf29ce484222325L, hashString(s)),
       arr => arr.foldLeft(0xcbf29ce484222325L)((a, x) => mix(a, foldCanonical(x))),
-      obj => obj.toList.foldLeft(0xcbf29ce484222325L) { case (a, (k, v)) => mix(mix(a, hashString(k)), foldCanonical(v)) }
+      obj =>
+        obj.toList.foldLeft(0xcbf29ce484222325L) { case (a, (k, v)) => mix(mix(a, hashString(k)), foldCanonical(v)) }
     )
 
   /** 消息是否携带显式断点标记（顶层或 content 块内）。 */
@@ -352,14 +353,16 @@ object CacheAttribution:
           toolsFp = params.tools
             .map(ts =>
               hashJson(
-                Json.fromValues(ts.map(t =>
-                  Json.obj(
-                    "name" -> t.name.asJson,
-                    "description" -> t.description.asJson,
-                    "schema" -> Json.fromJsonObject(t.inputSchema),
-                    "deferLoading" -> t.deferLoading.asJson
+                Json.fromValues(
+                  ts.map(t =>
+                    Json.obj(
+                      "name" -> t.name.asJson,
+                      "description" -> t.description.asJson,
+                      "schema" -> Json.fromJsonObject(t.inputSchema),
+                      "deferLoading" -> t.deferLoading.asJson
+                    )
                   )
-                ))
+                )
               )
             )
             .getOrElse(0L),
