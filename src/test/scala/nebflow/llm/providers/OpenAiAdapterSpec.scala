@@ -646,4 +646,50 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
       } { _ => IO.delay(lbLogger.detachAppender(appender)) }
   }
 
+  // ====== Wire tool-description cap (prevent silent upstream drop on >6KB descriptions) ======
+
+  test("capToolDescription: descriptions within wire cap pass through byte-for-byte unchanged") {
+    val exact = "a" * OpenAiAdapter.MaxWireToolDescriptionChars
+    assertEquals(OpenAiAdapter.capToolDescription("ExactTool", exact), exact)
+    val short = "short description"
+    assertEquals(OpenAiAdapter.capToolDescription("ShortTool", short), short)
+  }
+
+  test("capToolDescription: oversized descriptions are capped cleanly within MaxWireToolDescriptionChars") {
+    val huge = ("line of tool documentation\n" * 400)
+    assert(huge.length > OpenAiAdapter.MaxWireToolDescriptionChars)
+    val capped = OpenAiAdapter.capToolDescription("HugeTool", huge)
+    assert(capped.length <= OpenAiAdapter.MaxWireToolDescriptionChars, s"got len=${capped.length}")
+    assert(capped.endsWith("[truncated for wire limit]"), s"missing suffix: ${capped.takeRight(60)}")
+  }
+
+  test("wire gate: trimmed core tools stay under cap and all registered tools serialize within wire cap") {
+    for (name, desc) <- Seq(
+        "Schedule" -> nebflow.core.tools.ScheduleTool.description,
+        "Delegate" -> nebflow.core.tools.DelegateTool.description,
+        "AskUserQuestion" -> nebflow.core.tools.AskUserQuestionTool.description
+      )
+    do
+      assert(
+        desc.length <= OpenAiAdapter.MaxWireToolDescriptionChars,
+        s"$name native description (${desc.length}) exceeds cap ${OpenAiAdapter.MaxWireToolDescriptionChars}"
+      )
+
+    val body = adapter.bodyWithSearchTools(
+      io.circe.Json.obj(),
+      Some(nebflow.core.tools.ToolRegistry.ALL_TOOLS),
+      None
+    )
+    val wireTools = body.hcursor.downField("tools").as[List[io.circe.Json]].getOrElse(Nil)
+    assert(wireTools.nonEmpty, "expected non-empty serialized tools")
+    for t <- wireTools do
+      val fn = t.hcursor.downField("function")
+      val name = fn.downField("name").as[String].getOrElse("?")
+      val desc = fn.downField("description").as[String].getOrElse("")
+      assert(
+        desc.length <= OpenAiAdapter.MaxWireToolDescriptionChars,
+        s"wire tool '$name' description (${desc.length}) exceeds cap ${OpenAiAdapter.MaxWireToolDescriptionChars}"
+      )
+  }
+
 end OpenAiAdapterSpec

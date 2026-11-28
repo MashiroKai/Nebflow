@@ -22,180 +22,42 @@ object ScheduleTool extends Tool:
   val name = "Schedule"
 
   val description =
-    """Schedule a task to fire at a specified time, optionally recurring — or keep a persistent
-todo (待办) on the USER's inbox until they write it off — or manage existing entries
-(list / cancel / done). At the scheduled time the content is injected into your conversation
-as an instruction — you then execute it.
+    """Schedule a timed task (kind="task", default), keep a persistent todo (待办, kind="todo") on the user's inbox, or manage entries (list / get / cancel / done / edit). At trigger time the content is injected into your conversation as an ExternalEvent instruction.
 
-Semantic split (three names, one ledger — 待办数据模型与命名规范批 2026-11-18):
-- 提醒 Reminder = what the AUTHOR creates FOR HIMSELF. Never created by you (the server
-  records source="user" on the frontend reminder entry). No options needed.
-- 待办 Todo = what YOU dispatch to the author (kind="todo"). It lands in the user's todo
-  inbox (消息列表 → 待办事项), surfaces in the daily morning digest on your side, and waits
-  until the user decides/checks it off. **Every 待办 MUST carry `decision.options`** —
-  a decision item without options is rejected at the write side. The user answers WHEN
-  FREE — never expect an immediate reply. Non-blocking decisions/approvals belong here,
-  NOT in an AskUser popup.
-- 定时任务 ScheduledTask = a timed task (kind="task", the default): fires into your
-  conversation at triggerAt. Not a todo, no options. (This face is what the code calls
-  kind="task"; it is NOT called a "reminder" any more — the word 提醒 is reserved for the
-  author's own items.)
-A todo (待办) and a scheduled task (定时任务) live in the SAME store and the SAME list
-query — one inbox, two faces.
+## Semantic split (one store, two agent-facing faces)
+- **提醒 Reminder**: created by the author himself (source="user"), never by you.
+- **待办 Todo** (kind="todo"): non-blocking item for the user's inbox + daily 09:00 digest until done/cancelled. **MUST carry `decision.options`** (rejected with `TODO_OPTIONS_REQUIRED` otherwise). Use AskUserQuestion only when truly blocked.
+- **定时任务 ScheduledTask** (kind="task", default): fires at `triggerAt`; no options.
 
-## When to Use
+## Actions (`action`, default "create")
+- **create**: schedule a task (requires `triggerAt`) or register a todo (`triggerAt` ignored). Setting `name` upserts (same name + kind replaces existing entry across sessions) — always name recurring routines.
+- **list**: show all pending tasks & todos across sessions. Check before re-arming a routine.
+- **get**: read complete untruncated entry by `id`.
+- **cancel**: remove any entry by `id` (both kinds).
+- **done**: write off a completed TODO by `id` (todos only; use `cancel` for timed tasks).
+- **edit**: patch `content` and/or `project` by `id` (`project=""` clears grouping).
 
-- 定时汇报 — schedule a progress report for a specific time ("at 17:00, summarize today's work")
-- 定时维护 — periodic maintenance ("every Monday morning, review and clean up memory")
-- 闲时执行 — defer a non-urgent task to an idle window ("at 23:00 when the user is idle, consolidate memory")
-- 高峰规避 — avoid peak LLM pricing hours ("at 09:00 tomorrow, run the batch analysis")
-- 用户提醒 — remind the user about something at a future time
-- 待办 — the user says "记个待办/别忘了 X/记得做 X" (no fixed time): create with kind="todo".
-  Stored engine-side (survives session compaction AND restarts, like scheduled tasks) and
-  re-injected every morning at 09:00 as one digest until done/cancelled. Persist it — never
-  let an unfinished todo rot in context memory.
-- 待决策/待批准（非阻塞）— you need the user's decision or approval but CAN keep working
-  without it: create with kind="todo" (content = the decision to make) **plus a `decision`
-  with the concrete options** — a 待办 without options is rejected. It appears in the
-  user's todo inbox; they batch-approve when free. Use AskUserQuestion ONLY when truly
-  blocked (the next step is impossible without the answer).
-
-## Actions (optional `action` field, default "create")
-
-- **create** (default): schedule new content at triggerAt (kind="task", default) or register
-  a todo (kind="todo", no triggerAt needed). If `name` is set, creating with a name that
-  already exists REPLACES the existing entry of the same kind instead of stacking a duplicate
-  (upsert). ALWAYS use a fixed, descriptive name for routine/recurring tasks (e.g.
-  "dream-daily-review") — re-arming the same routine after a restart then converges to a
-  single copy instead of stacking duplicates.
-- **list**: show ALL pending entries across all sessions — scheduled tasks (id, trigger time,
-  repeat, status active/PAUSED) AND todos (id, created date, content). Call this before
-  re-arming a routine task: if it already exists, don't create a copy.
-- **get**: read the complete current entry by id, including the untruncated body, across sessions.
-- **cancel**: remove an entry by id (works across sessions, both kinds). A cancelled scheduled
-  task never fires; a cancelled todo never surfaces again. It disappears from list immediately.
-- **done**: write off a TODO by id after completing it (todos only — for a scheduled task
-  use cancel). The written-off todo is removed from storage and never surfaces again.
-- **edit**: modify an existing entry by id — content and/or project label (字段级 patch,
-  提供的字段才改; project 传 "" 清空归属 = 未分组). Works across sessions, both kinds.
-
-## Fields
-
-- **action** (optional): "create" (default) | "list" | "get" | "cancel" | "done" | "edit"
-- **kind** (create, optional): "task" (default) | "todo". "task" = timed task, requires
-  triggerAt. "todo" = no fixed time — triggerAt is ignored; the engine surfaces it in the
-  daily morning digest (09:00) until done/cancelled.
-- **content** (create): Task content — a natural-language instruction describing what you
-  should do when the task fires / what the todo is. Write it as a direct command ("汇报 XX 进度",
-  "买牛奶", "review the latest commits"). Include any necessary context (which project, what scope).
-- **triggerAt** (create, required for kind="task"): When the task should fire. A JSON integer
-  (epoch ms) or a QUOTED JSON string — NEVER a bare unquoted ISO literal (that is invalid JSON).
-  Must be in the future. Accepted string forms, in parser priority order:
-  1. "1791612000000" — epoch ms as a 13-digit digit-string (= 2026-10-10T14:00:00+08:00)
-  2. ISO 8601 WITH zone — "2026-10-10T14:00:00+08:00" or "2026-10-10T06:00:00Z" (safest —
-     no ambiguity; use dashes, never slashes)
-  3. ISO 8601 / date WITHOUT zone — "2026-10-10T14:00", "2026-10-10 14:00",
-     "2026-10-10 14:00:30", "2026-10-10" — interpreted in the system timezone
-  4. Natural language, exactly these shapes: "21:30" / "at 21:30" (today, or tomorrow if
-     already past), "tomorrow" (= 09:00), "tomorrow at 21:00", "in 30 minutes",
-     "in 2 hours", "in 1 day", "in 90m", "7pm" / "7:30 am" / "noon" / "midnight",
-     weekday with optional time — "friday", "next monday 9:00", "monday 7pm",
-     "friday 21:00" (next strictly-future occurrence, default 09:00), and Chinese
-     forms — "周一" / "周日下午3点" / "明天下午3点" / "后天上午9点" / "今天 21:30" /
-     "晚上11点半".
-  NOT supported — convert to a supported form yourself before calling: "next week",
-  slash dates ("2026/10/10"), "3 hours later", relative weekday ("in 2 days at 5pm" —
-  use "in 2 days"). Only the bare "HH:mm" / "H点" / am-pm forms auto-roll to the
-  next day when already past; an absolute form lying in the past is REJECTED — roll
-  it forward yourself.
-- **condition** (create, optional, kind="task" only): CONDITIONAL trigger (哨兵语义 —
-  the task fires only when the condition is TRUE at trigger time; "CI 转红才叫" not
-  "几点都叫"). Three forms, dispatched by prefix:
-  1. bare `sh -c` one-liner PROBE — fires when it exits 0 (e.g. "test -f /tmp/ci-red && exit 0 || exit 1").
-     Use absolute paths; keep it fast and side-effect-free (60s hard timeout = unmet).
-  2. "git-tip:<abs-repo-path>[#<branch>]" — STATEFUL sentinel: fires when the branch tip
-     CHANGED since the last check (first evaluation only records a baseline and does not fire).
-     e.g. "git-tip:/Users/me/repo#main" — "branch has new commits only then wake".
-  3. "task-terminal:<project>:<nodeId>" — fires when that project's flow-map node reaches a
-     terminal state (completed/failed/cancelled/blocked) — "指定的 delegate/任务收尾了才叫".
-  When unmet: repeating tasks silently skip to the next cycle; one-shots silently re-check
-  every 30 minutes for up to 24h, then auto-PAUSE (visible in list as PAUSED). NOTHING is
-  injected while the condition is false — no placeholder messages.
-- **repeat** (create, optional, kind="task" only): "hourly" | "daily" | "weekly" — omit for a
-  one-shot task (a literal "once" is tolerated and treated as omitted). This is NOT cron: the
-  next fire = previous triggerAt + 1h / 24h / 7d, so the clock time of your FIRST triggerAt is
-  the anchor — set it to the next occurrence of the wanted time (e.g. an every-day-09:00
-  routine armed at 14:00 → triggerAt "tomorrow at 09:00", repeat "daily").
-- **name** (create, recommended): Stable identifier for upsert (within the same kind). Same
-  name + kind replaces the old entry (across all sessions). Required practice for
-  recurring/routine tasks; omit for one-offs.
-- **project** (create/edit, optional): Project label the entry belongs to ("DOSTEL",
-  "stand"…) — the user's todo inbox groups and filters by it, so ALWAYS tag a todo with its
-  project when one is obvious from context. Omit = ungrouped; on edit, "" clears the label.
-- **id** (cancel/done/edit): Entry id — from action=list.
-- **decision** (create, **REQUIRED for kind="todo"**): the structured options the author
-  will choose from. `{"question": "...", "options": [{"id":"o1", "title": "<REQUIRED>",
-  "detail": "...", "media": [{"kind":"image"|"video", "refType":"attachment"|"path"|"url",
-  "ref": "<id|abs path|url>", "caption": "...", "role": "cover"}]}]}`.
-  At least one option; every option needs a non-blank `title`. Media is OPTIONAL (an
-  option with no media is a legal shape) and one option may carry MULTIPLE media (they
-  render as stacked cards; `role:"cover"` marks the top one). Media is a reference — it is
-  not checked for reachability, and a dead reference only degrades to "no media".
-
-## Establish "now" before calling (top failure cause)
-
-Your context does NOT show the current date/time — never invent an absolute date.
-- Easiest: use a relative form ("in 30 minutes", "21:30") — no date arithmetic needed, and
-  a past "HH:mm" rolls to tomorrow automatically.
-- For an absolute timestamp, first get the real clock: Bash {command:"date '+%s %z'"} gives
-  epoch SECONDS (×1000 = ms) and the local UTC offset (e.g. +0800 → "+08:00").
-- Every Schedule rejection embeds the server's current time (formatted; parse errors also
-  carry raw epoch ms and zone id) — recalibrate from that line instead of guessing again.
+## Key fields
+- **content** (create): self-contained instruction to execute or todo description.
+- **triggerAt** (create, kind="task"): JSON integer (epoch ms) or quoted string in the future — ISO 8601 with zone (`"2026-10-10T14:00:00+08:00"`), local ISO (`"2026-10-10 14:00"`), or relative/natural (`"in 30 minutes"`, `"21:30"`, `"tomorrow at 09:00"`, `"friday 21:00"`, `"明天下午3点"`). Never invent today's date — use relative forms or check the newest clock line / `date '+%s %z'`. Only bare `"HH:mm"`/`"H点"`/am-pm auto-roll to tomorrow; past absolute timestamps are rejected.
+- **condition** (create, kind="task"): conditional trigger — fires only when true:
+  1. `sh -c` probe (exits 0 = true, 60s timeout = unmet);
+  2. `"git-tip:<abs-repo-path>[#<branch>]"` (fires when branch tip changes after baseline);
+  3. `"task-terminal:<project>:<nodeId>"` (fires when node reaches terminal state).
+  Unmet repeating tasks skip to next cycle; one-shots re-check every 30m up to 24h then auto-PAUSE.
+- **repeat** (create, kind="task"): `"hourly"` | `"daily"` | `"weekly"` (omit for one-shot). Adds +1h/+24h/+7d from previous `triggerAt` (not cron). Downtime skips missed periods and marks first recovery fire 补跑.
+- **name** (create): stable upsert key (required practice for routines).
+- **project** (create/edit): project tag for inbox grouping (`""` clears on edit).
+- **decision** (create, required for kind="todo"): `{"question":"...", "options":[{"id":"o1","title":"<REQUIRED>","detail":"...","media":[{"kind":"image"|"video","refType":"attachment"|"path"|"url","ref":"...","role":"cover"}]}]}`. Media is a reference (never base64).
 
 ## Examples
-
-{"action":"create", "content":"汇总今日 commit 并向用户汇报进度", "triggerAt":"in 30 minutes", "name":"evening-commit-digest"}
-{"action":"create", "content":"整理记忆并输出明日三件事", "triggerAt":"tomorrow at 09:00", "repeat":"daily", "name":"morning-review"}
-{"action":"create", "content":"提醒用户 review PR #42", "triggerAt":"2026-10-10T17:00:00+08:00", "name":"pr42-review-reminder"}
-{"action":"create", "content":"检查 CI 状态并向用户汇报", "triggerAt":"21:30", "repeat":"hourly", "condition":"test -f /tmp/ci-red && exit 0 || exit 1", "name":"ci-red-watch"}
-{"action":"create", "kind":"todo", "content":"选择周报模板的落地位置", "name":"weekly-report-template", "decision":{"question":"周报模板放哪？", "options":[{"id":"o1","title":"整理进 memory"},{"id":"o2","title":"落到 design/ 目录"}]}}
-{"action":"create", "kind":"todo", "content":"等 CI 绿后合并 release 分支（需用户批准）", "name":"release-merge-approval", "project":"stand", "decision":{"question":"是否合并 release 分支？", "options":[{"id":"o1","title":"批准合并"},{"id":"o2","title":"先不合并","detail":"等下一个窗口"},{"id":"o3","title":"看截图再定","media":[{"kind":"image","refType":"attachment","ref":"<attachment-id>","role":"cover"},{"kind":"image","refType":"attachment","ref":"<attachment-id-2>"}]}]}}
-{"action":"edit", "id":"af17698a", "content":"改为：整理周报模板进 design/", "project":"stand"}
-{"action":"list"}
-{"action":"done", "id":"af17698a"}
-{"action":"cancel", "id":"af17698a"}
-
-## Common Mistakes (each costs a wasted round-trip)
-
-- Invented absolute date (you cannot see today) → use a relative form, or `date '+%s %z'` first.
-- Bare unquoted ISO literal in the arguments JSON → always a number or a quoted string.
-- Absolute triggerAt in the past → only "HH:mm" / "H点" / am-pm auto-roll; roll absolute forms forward yourself.
-- repeat "weekly" assumed to mean "every Monday" → it means +7d from your anchor; put the
-  first triggerAt on the wanted weekday (or just use "friday" — weekday forms pick the next
-  occurrence for you).
-- Routine duplicated after a restart → you omitted `name`, so upsert could not converge it.
-- action="done" on a scheduled task id → done is todo-only; use cancel for scheduled tasks.
-- kind="todo" without `decision` → REJECTED (TODO_OPTIONS_REQUIRED): every 待办 must carry at
-  least one option with a non-blank title. Add `decision`, or use kind="task" if it really
-  is a timed task, or tell the user to create it himself (that is a 提醒, options optional).
-- An option's `media` is a reference, not bytes → pass a ref (attachment id / absolute path
-  / URL); never inline base64. A missing/expired ref is fine (renders as no media).
-- Condition probe that always exits 0 → the task fires unconditionally; a probe that never
-  does → one-shot goes PAUSED after 24h. Test the probe with Bash first.
+`{"action":"create","content":"汇总今日 commit 进度","triggerAt":"in 30 minutes","name":"evening-commit-digest"}`
+`{"action":"create","content":"检查 CI 状态","triggerAt":"21:30","repeat":"hourly","condition":"test -f /tmp/ci-red","name":"ci-red-watch"}`
+`{"action":"create","kind":"todo","content":"确认周报模板位置","name":"weekly-report-template","project":"stand","decision":{"question":"放哪？","options":[{"id":"o1","title":"memory"},{"id":"o2","title":"design/"}]}}`
+`{"action":"list"}` / `{"action":"done","id":"af17698a"}` / `{"action":"cancel","id":"af17698a"}`
 
 ## Notes
-
-- Scheduled tasks fire as an ExternalEvent in the current session; the injected content is
-  the instruction you receive.
-- For recurring tasks, the next fire time is computed from the previous triggerAt (not wall clock), maintaining consistent intervals. If the engine was down across one or more whole periods, the missed periods are NOT replayed one-by-one — the first fire after recovery is marked 补跑 (make-up run; one-shots missed across downtime are marked 错过后补跑) and the schedule snaps forward to the next future slot.
-- 例程自检（idle-routine self-check): if a recurring routine fires N=3 consecutive times
-  with NO tool activity in its session since the previous fire, the engine auto-downfreqs
-  it one step (hourly→daily→weekly) and flags it 「待审查」 (visible in list). Restore by
-  re-arming the same name (upsert resets flag and counter) or cancel it. Dead routines
-  must not keep nagging.
-- Todos re-surface in a daily morning digest (engine-side, all unfinished todos in one
-  message); the digest rides the same ExternalEvent channel, so it also lands on the next
-  idle turn. Todo persistence equals scheduled-task persistence (same engine storage)."""
+- Idle-routine self-check: 3 consecutive fires with no tool activity auto-downfreq one step (hourly→daily→weekly) and flag 「待审查」; re-arm with same `name` to reset."""
 
   /**
    * 重复档白名单（单源）。schedule-created-card 批（2026-11-05）起对 gateway 的

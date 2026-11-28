@@ -65,61 +65,32 @@ object AskUserQuestionTool extends Tool:
       "Sources accept a remote URL (https://…, data:…) or a local absolute path (/…, ~/…). Omit for no preview."
 
   val description =
-    """Ask the user one or more questions. Each question can have predefined options or be open-ended. The tool gives the user clickable options and a structured UI, which is faster and clearer than reading a text question — never ask clarifying questions in plain text.
+    """Ask the user one or more structured questions with clickable options (or open-ended free-text when options are omitted). Never ask clarifying questions in plain text.
 
 When to use:
-- You cannot proceed without an answer (TRULY blocking — the next step is impossible
-  without it). This is the only gate that justifies a popup.
-- There are multiple valid approaches to choose between AND the choice changes what you
-  do next before you can continue.
-- You need the user to provide information you cannot infer.
-
-When NOT to use (anti-pattern): if you can make a reasonable decision yourself, do NOT ask — just proceed and let the user correct course if needed. Example: don't ask "Which file should I fix?" when the error message already names the file.
-
-分流（待办体系改版批 2026-10-31，用户面收件箱）：decisions and approvals the user can
-make WHEN FREE — 待决策 (pick between options you can also default), 待批准 (approve/reject
-something not gating your next step), 计划 (reminders, "remember to ...") — do NOT popup.
-Write them as a Schedule todo (kind="todo", content = the decision/approval to make). They
-land in the user's todo inbox (消息列表 → 待办事项); the user batch-approves when free, and
-the answer comes back on your next turn. Reserve this tool for TRULY blocking questions:
-a popup interrupts the user NOW — a todo waits politely.
-
-Supervision note (project nodes): when a project node asks, the question card is attributed with a "project · node" source label and a node-ask trace event is written to the flow map event log — every ask is visible to the dispatcher for audit. Asking is supervised, not a bypass; still follow the anti-pattern rule above (decide yourself when you reasonably can, and batch dependent questions into one call).
+- You are genuinely blocked (the next step is impossible without an answer, or multiple valid approaches materially change what you do next).
+- Do NOT ask if you can reasonably decide yourself; reserve Schedule todos (`kind="todo"`) for non-blocking decisions/approvals the user can handle later.
+- Project node asks are attributed with "project · node" and logged for dispatcher audit.
 
 Guidelines:
-- For multiple-choice questions, provide clear label values and optional description for each option.
-- When several answers may apply to the same question (e.g. "Which areas should we cover?"), set "multiple": true on that question — the user can check several options and the answer comes back as an array of the selected values. Use it only when the choices are genuinely non-exclusive.
-- For open-ended questions, omit options so the user gets a free-text input.
-- The UI always provides an "Other..." option so the user can type freely even for multiple-choice.
-- Independent questions are shown together and can be answered at once.
+- Provide clear `label` (and optional `description`) for each choice; the UI always adds an "Other..." free-text option.
+- Set `"multiple": true` only when choices are non-exclusive (answer returns as an array).
+- Batch independent questions or dependent trees into a single call using `id` + `dependsOn: {"ref":"<id>","equals":"<answer>"}`.
 
-Visual selection support (askuser-canvas direction C; askuser-media batch 2026-11-18):
-- Set `canvas` on a question (absolute file path) to auto-open a comparison page in the Canvas panel when the question appears.
-- Set `preview` on an option to embed an inline visual: `{"type":"swatch","colors":["#hex", ...]}` (1-5 color stripes), `{"type":"image","src":"<url|path>"}` (one thumbnail), `{"type":"video","src":"<url|path>","poster":"<url|path>"}` (still frame + click to play), or `{"type":"media","items":[{"kind":"image"|"video","src":"<url|path>","name":"..."}, ...]}` for a MEDIA GROUP.
-- A media group with 2+ entries renders as a stacked card group (front card in full, the rest peeking; swipe or arrow keys switch, the "expand" pill lists them all) — reuse it whenever an option is chosen by LOOKING at media (e.g. "which design?"). `src`/`poster` accept a remote URL (https://..., data:...) or a local absolute path (/, ~/) — local paths are served through the app's file ticket, never read into your context.
-- Put the visual in `preview` and the words in `label`/`description`; the option card caps its own height and scrolls, so a long media list never clips.
+Visual previews:
+- `canvas`: absolute file path auto-opened in the Canvas panel when the question appears.
+- `preview` on an option: `{"type":"swatch","colors":[...]}`, `{"type":"image","src":"..."}`, `{"type":"video","src":"...","poster":"..."}`, or `{"type":"media","items":[{"kind":"image"|"video","src":"...","name":"..."}]}` (2+ items render as a stacked card group). Local paths are served via file ticket, never read into context.
 
-Secret questions (secret: true):
-- Use for API keys, tokens, passwords, verification codes — anything the user must not paste as plain text. The question renders a password box instead of options.
-- The value travels exactly one path: card password box → gateway → the secrets store (owner-only 0600 file). YOU NEVER SEE THE VALUE: the answer message carries only a pointer receipt `{"stored":true,"keyRef":...,"location":...,"variableName":...}` (or `{"stored":false,"reason":...}` on failure).
-- Consume the value inside a Bash command via `$(cat <location>)` — it exists only inside that sub-shell. If the secret is allowlisted in the config file (`secrets.inject`), it is also available as `$VARIABLE`. Discipline: the value is a service input only — never print it, write it to a file, or forward it.
-- `ephemeral: true` marks a one-time verification code (OTP/2FA): the store keeps it at most `ttlSec` seconds (default 600, clamp 10–86400) and the FIRST read consumes it — a second read fails. Ask again for a fresh code rather than retrying.
-- `secretName` optionally names the stored file (lowercase `[a-z0-9._-]`); default `askuser-<requestId>-<questionIndex>`. Secret questions do not accept options/dirPicker/canvas (options are stripped, violating questions are skipped).
-
-Conditional branching (dependsOn):
-- Give the upstream question an `id`, then set `dependsOn: {"ref": "<id>", "equals": "<answer>"}` on the dependent question.
-- The dependent question is only shown when the referenced answer matches `equals`.
-- Rule of thumb: if you would otherwise ask sequentially ("first A, then depending on the answer, ask B"), express the full question tree with dependsOn in a single call instead.
-- Common scenarios: stack choice — ask "Which language?" (id: lang) and "Which framework?" (dependsOn: lang=Python → Django/FastAPI; lang=Rust → Actix/Axum); deployment — ask "Deploy where?" (id: target) and if Vercel → "Custom domain?"; testing — ask "Test type?" and if Unit → "Mock library?".
-- Independent questions don't need dependsOn — just include them all in one call.
+Secret questions (`secret: true`):
+- Renders a password box; the value goes directly to the owner-only secrets store and you receive only a pointer receipt (`{stored, keyRef, location, variableName}`).
+- Consume inside Bash via `$(cat <location>)` or allowlisted `$VARIABLE` — never print, write to disk, or forward the value.
+- `ephemeral: true` marks one-time OTP/2FA codes (`ttlSec` default 600, consumed on first read). `secretName` names the stored file (`[a-z0-9._-]`). Incompatible with options/dirPicker/canvas.
 
 Attachments:
-- `attachments` (optional, top level, at most 9 entries) lists local file paths to hand to the USER as clickable entries — the file opens in the Canvas panel when the user clicks it, or downloads when no viewer claims its type. Nothing is read into your context.
-- Use it when a human needs to OPEN a file to decide. To make the MODEL see a file's content, use the `images` parameter instead. The same path may appear in both — they serve different readers.
-- Each entry must resolve to a regular local file that is safe to show a human — the SAME rules as Pop's file face: absolute paths, `~/…` (expands to the home directory), and space / `%20`-containing spellings are all accepted (closest match wins); `.`/`..` segments are folded; relative paths resolve against the process working directory. Any readable local location works — `/tmp/…`, `~/.stand/…`, data-directory and project files alike. Refused: non-regular or unreadable files, files above 100 MB, credential locations and credential-shaped names (`auth.json`, `id_rsa`, `*.pem`, `.ssh`/`.aws`/… subtrees), and hard links sharing a credential file's inode. There is NO extension restriction and no directory whitelist: registered viewer types open in Canvas, everything else downloads on click. The whole call fails with a readable error naming the offending path, the failing reason, and which dimension failed.
+- `attachments` (optional, top level, at most 9 entries, ≤ 100 MB each) lists readable local file paths shown to the user as clickable entries (Canvas viewer or download; nothing enters model context — use `images` if the model must see content). Uses the same path/credential-refusal rules as Pop (no extension/directory whitelist; credential paths/names/hardlinks refused).
 
 Behavior:
-- This tool is non-blocking: it returns immediately with an acknowledgement, and the user's answer arrives later as a message in this session. Do not wait for it. If no answer arrives and you cannot decide, proceed with your best judgment and say so in your wrap-up."""
+- Non-blocking: returns immediately with an acknowledgement; the user's answer arrives later as a message in this session."""
 
   /**
    * 本批（root 2026-10-02 令 #462 裁②）**不保留 `mode` 键**：schema 与 description

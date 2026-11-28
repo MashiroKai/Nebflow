@@ -223,7 +223,7 @@ class OpenAiAdapter(
       "type" -> "function".asJson,
       "function" -> Json.obj(
         "name" -> t.name.asJson,
-        "description" -> t.description.asJson,
+        "description" -> OpenAiAdapter.capToolDescription(t.name, t.description).asJson,
         "parameters" -> Json.fromJsonObject(t.inputSchema)
       )
     )
@@ -997,6 +997,39 @@ end OpenAiAdapter
  *      ends in `/v1`, where it would build `…/v1/v1/models`.
  */
 object OpenAiAdapter:
+
+  /**
+   * Wire-level safety cap on a single tool's `description` for OpenAI-compatible
+   * endpoints. Some upstream proxies (measured on IricalGemini / gemini-4-neon:
+   * cutoff between 5,851 and 6,070 chars) silently drop entire tool declarations
+   * whose description exceeds ~6,000 chars. Capping at 4,500 chars keeps all
+   * normal tools byte-for-byte unchanged while preventing silent tool loss for
+   * oversized built-in or plugin tools.
+   */
+  val MaxWireToolDescriptionChars: Int = 4500
+
+  private val TruncationSuffix: String = "\n… [truncated for wire limit]"
+  private val capLogger = NebflowLogger.forName("nebflow.llm.openai")
+  private val warnedToolCaps = java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
+
+  private[providers] def capToolDescription(toolName: String, description: String): String =
+    if description.length <= MaxWireToolDescriptionChars then description
+    else
+      val warnKey = s"$toolName:${description.length}"
+      if warnedToolCaps.add(warnKey) then
+        capLogger.warnSync(
+          s"OpenAiAdapter: tool '$toolName' description (${description.length} chars) exceeds wire cap " +
+            s"$MaxWireToolDescriptionChars; truncating to prevent silent upstream tool drop"
+        )
+      val budget = MaxWireToolDescriptionChars - TruncationSuffix.length
+      val slice = description.take(budget)
+      val cutAt =
+        val lastNl = slice.lastIndexOf('\n')
+        if lastNl >= (budget * 4) / 5 then lastNl
+        else
+          val lastSp = slice.lastIndexOf(' ')
+          if lastSp >= (budget * 4) / 5 then lastSp else budget
+      slice.take(cutAt).stripTrailing + TruncationSuffix
 
   def modelListUrls(baseUrl: String): List[String] =
     val base = baseUrl.replaceAll("/+$", "")
