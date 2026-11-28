@@ -218,22 +218,8 @@ class OpenAiAdapter(
 
   end toOpenAiMessages
 
-  private def toolDefJson(t: ToolDefinition): Json =
-    val base = Json.obj(
-      "type" -> "function".asJson,
-      "function" -> Json.obj(
-        "name" -> t.name.asJson,
-        "description" -> OpenAiAdapter.capToolDescription(t.name, t.description).asJson,
-        "parameters" -> Json.fromJsonObject(t.inputSchema)
-      )
-    )
-    // dynload 批（2026-11-19）：原生 deferred 标记。仅在 DynamicToolLoad 判定为
-    // Deferred 档时置位（本腿恒 ExecutionGate ⇒ 该键不出现，wire 逐字节不变）；
-    // 支持 tool_search 的部署会按此标记把条目不纳入前缀。
-    if t.deferLoading then base.deepMerge(Json.obj("defer_loading" -> Json.True)) else base
-
   private def toOpenAiTools(tools: List[ToolDefinition]): Json =
-    Json.fromValues(tools.map(toolDefJson))
+    Json.fromValues(OpenAiAdapter.serializeToolsForWire(tools))
 
   // ── WebSearch P0: provider-native search injection ─────────────────
   // Injection shapes per provider (SearchProviderResolver.capabilityFor):
@@ -283,7 +269,7 @@ class OpenAiAdapter(
     val agentTools = tools.getOrElse(Nil)
     val extra = search.toList.flatMap(searchToolEntries)
     if agentTools.isEmpty && extra.isEmpty then body
-    else body.deepMerge(Json.obj("tools" -> Json.fromValues(agentTools.map(toolDefJson) ++ extra)))
+    else body.deepMerge(Json.obj("tools" -> Json.fromValues(OpenAiAdapter.serializeToolsForWire(agentTools) ++ extra)))
 
   /**
    * Thinking with kimi-search interplay: $web_search is mutually exclusive
@@ -1000,36 +986,274 @@ object OpenAiAdapter:
 
   /**
    * Wire-level safety cap on a single tool's `description` for OpenAI-compatible
-   * endpoints. Some upstream proxies (measured on IricalGemini / gemini-4-neon:
-   * cutoff between 5,851 and 6,070 chars) silently drop entire tool declarations
-   * whose description exceeds ~6,000 chars. Capping at 4,500 chars keeps all
-   * normal tools byte-for-byte unchanged while preventing silent tool loss for
-   * oversized built-in or plugin tools.
+   * endpoints. Some upstream proxies (measured on IricalGemini / gemini-4-neon)
+   * silently drop entire tool declarations when oversized. Capping at 4,500 chars
+   * keeps all normal tools byte-for-byte unchanged while preventing runaway
+   * descriptions.
    */
   val MaxWireToolDescriptionChars: Int = 4500
+
+  /**
+   * Wire-level safety cap on a single serialized OpenAI tool declaration
+   * (`{"type":"function","function":{...}}`, UTF-8 bytes of compact JSON).
+   * Bounds individual tool size before the request-level `MaxWireToolsTotalBytes`
+   * budget is applied.
+   */
+  val MaxWireToolJsonBytes: Int = 6000
+
+  /**
+   * Request-level safety cap on the entire serialized `tools` JSON array
+   * (UTF-8 bytes of compact JSON).
+   *
+   * Empirical measurement on IricalGemini (`sub.lrical.com` / `gemini-4-neon`):
+   * upstream wraps OpenAI `tools[]` into an MCP toolset (`mcp_client_tools_N_*`)
+   * and enforces a request-level total payload budget of ~60-64 KiB across all
+   * declared tools (not a tool-count cap: 25/25 small tools totaling 3,166 B
+   * survived). Whenever the array exceeds that budget, upstream silently evicts
+   * the largest tools first until the remainder fits:
+   *   - 21 Nebula root tools at 95,213 B → 4 largest evicted (AskUserQuestion,
+   *     Schedule, Mail, SendMessage), 17 survived (62,776 B).
+   *   - 21 Nebula root tools with per-tool 6,000 B cap only (83,619 B total) →
+   *     4 largest still evicted (Project, AskHostClarify, Mail, Schedule), 17
+   *     survived (59,716 B).
+   *   - 21 Nebula root tools under 55 KB total (49,201 B) → 21/21 survived.
+   *
+   * Capping the total `tools` array at 54,000 UTF-8 bytes leaves ~6-10 KB of
+   * margin below the empirical cliff (including MCP wrapper overhead) while
+   * keeping small toolsets byte-for-byte unchanged.
+   */
+  val MaxWireToolsTotalBytes: Int = 54000
+
+  /**
+   * Minimum top-level `description` char budget preserved before falling back
+   * to trimming nested JSON Schema `description` fields inside `parameters`.
+   */
+  private val MinWireToolDescriptionChars: Int = 1200
+
+  /** Lower bound for water-filling per-tool byte cap when `tools[]` exceeds `MaxWireToolsTotalBytes`. */
+  private val MinPerToolWireBytes: Int = 400
 
   private val TruncationSuffix: String = "\n… [truncated for wire limit]"
   private val capLogger = NebflowLogger.forName("nebflow.llm.openai")
   private val warnedToolCaps = java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
 
-  private[providers] def capToolDescription(toolName: String, description: String): String =
-    if description.length <= MaxWireToolDescriptionChars then description
+  private def utf8ByteLength(json: Json): Int =
+    json.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+
+  private def truncateTextToLimit(text: String, maxChars: Int, suffix: String): String =
+    if maxChars <= 0 then ""
+    else if text.length <= maxChars then text
+    else if maxChars <= suffix.length then text.take(maxChars)
     else
-      val warnKey = s"$toolName:${description.length}"
-      if warnedToolCaps.add(warnKey) then
-        capLogger.warnSync(
-          s"OpenAiAdapter: tool '$toolName' description (${description.length} chars) exceeds wire cap " +
-            s"$MaxWireToolDescriptionChars; truncating to prevent silent upstream tool drop"
-        )
-      val budget = MaxWireToolDescriptionChars - TruncationSuffix.length
-      val slice = description.take(budget)
+      val budget = maxChars - suffix.length
+      val slice = text.take(budget)
       val cutAt =
         val lastNl = slice.lastIndexOf('\n')
         if lastNl >= (budget * 4) / 5 then lastNl
         else
           val lastSp = slice.lastIndexOf(' ')
           if lastSp >= (budget * 4) / 5 then lastSp else budget
-      slice.take(cutAt).stripTrailing + TruncationSuffix
+      slice.take(cutAt).stripTrailing + suffix
+
+  private[providers] def capToolDescription(toolName: String, description: String): String =
+    if description.length <= MaxWireToolDescriptionChars then description
+    else
+      val warnKey = s"$toolName:desc:${description.length}"
+      if warnedToolCaps.add(warnKey) then
+        capLogger.warnSync(
+          s"OpenAiAdapter: tool '$toolName' description (${description.length} chars) exceeds wire cap " +
+            s"$MaxWireToolDescriptionChars; truncating to prevent silent upstream tool drop"
+        )
+      truncateTextToLimit(description, MaxWireToolDescriptionChars, TruncationSuffix)
+
+  private def buildToolWireJson(
+    name: String,
+    description: String,
+    parameters: JsonObject,
+    deferLoading: Boolean
+  ): Json =
+    val base = Json.obj(
+      "type" -> "function".asJson,
+      "function" -> Json.obj(
+        "name" -> name.asJson,
+        "description" -> description.asJson,
+        "parameters" -> Json.fromJsonObject(parameters)
+      )
+    )
+    // dynload 批（2026-11-19）：原生 deferred 标记。仅在 DynamicToolLoad 判定为
+    // Deferred 档时置位（本腿恒 ExecutionGate ⇒ 该键不出现，wire 逐字节不变）；
+    // 支持 tool_search 的部署会按此标记把条目不纳入前缀。
+    if deferLoading then base.deepMerge(Json.obj("defer_loading" -> Json.True)) else base
+
+  private def maxSchemaDescriptionLength(json: Json): Int =
+    json.fold(
+      jsonNull = 0,
+      jsonBoolean = _ => 0,
+      jsonNumber = _ => 0,
+      jsonString = _ => 0,
+      jsonArray = arr => arr.foldLeft(0)((acc, item) => math.max(acc, maxSchemaDescriptionLength(item))),
+      jsonObject = obj =>
+        obj.toList.foldLeft(0) { case (acc, (k, v)) =>
+          val cur = if k == "description" && v.isString then v.asString.fold(0)(_.length) else maxSchemaDescriptionLength(v)
+          math.max(acc, cur)
+        }
+    )
+
+  /**
+   * Recursively cap JSON Schema `"description"` string fields inside `parameters`
+   * without touching property names, types, enums, `required`, or nested structure.
+   * Because only string-valued `"description"` entries are modified, a user-defined
+   * parameter literally named `"description"` (whose value is a schema object) is
+   * preserved intact. When `maxPropDescChars <= 0`, schema `"description"` keys
+   * are omitted cleanly.
+   */
+  private[providers] def capSchemaDescriptions(json: Json, maxPropDescChars: Int): Json =
+    json.fold(
+      jsonNull = json,
+      jsonBoolean = _ => json,
+      jsonNumber = _ => json,
+      jsonString = _ => json,
+      jsonArray = arr => Json.fromValues(arr.map(capSchemaDescriptions(_, maxPropDescChars))),
+      jsonObject = obj =>
+        val updated = obj.toList.flatMap { case (k, v) =>
+          if k == "description" && v.isString then
+            if maxPropDescChars <= 0 then None
+            else
+              val s = v.asString.getOrElse("")
+              val capped = if s.length <= maxPropDescChars then s else truncateTextToLimit(s, maxPropDescChars, "…")
+              Some(k -> Json.fromString(capped))
+          else Some(k -> capSchemaDescriptions(v, maxPropDescChars))
+        }
+        Json.fromFields(updated)
+    )
+
+  private def capSchemaDescriptionsObj(schema: JsonObject, maxPropDescChars: Int): JsonObject =
+    capSchemaDescriptions(Json.fromJsonObject(schema), maxPropDescChars).asObject.getOrElse(schema)
+
+  /**
+   * Binary-search the largest integer limit in `[lo, hi]` for which `fits(mid)` holds.
+   * Assumes `fits(lo)` is true and `fits` is monotonically non-increasing.
+   */
+  private def maxFittingLimit(lo: Int, hi: Int)(fits: Int => Boolean): Int =
+    var low = lo
+    var high = hi
+    while low < high do
+      val mid = low + (high - low + 1) / 2
+      if fits(mid) then low = mid
+      else high = mid - 1
+    low
+
+  /**
+   * Serialize a `ToolDefinition` to OpenAI wire JSON while enforcing both
+   * `MaxWireToolDescriptionChars` and `MaxWireToolJsonBytes` so upstream
+   * OpenAI-compatible proxies do not silently drop oversized tool declarations.
+   *
+   * Progressive shrinking order (only when total wire JSON exceeds `MaxWireToolJsonBytes`):
+   *   1. Trim top-level `description` down to at most `MinWireToolDescriptionChars`
+   *      (keeps all parameter schemas byte-for-byte intact when sufficient).
+   *   2. Binary-search the largest per-property `"description"` cap inside `parameters`
+   *      that fits `MaxWireToolJsonBytes` (preserves all schema keys/types/enums/required).
+   *   3. If still oversized even with nested `"description"` fields omitted, trim top-level
+   *      `description` further toward 0 as best-effort without mutating schema structure.
+   */
+  private[providers] def serializeToolForWire(
+    t: ToolDefinition,
+    maxBytes: Int = MaxWireToolJsonBytes,
+    emitWarn: Boolean = true
+  ): Json =
+    val desc0 = capToolDescription(t.name, t.description)
+    val json0 = buildToolWireJson(t.name, desc0, t.inputSchema, t.deferLoading)
+    val origBytes = utf8ByteLength(json0)
+    if origBytes <= maxBytes then json0
+    else
+      val floorChars = math.min(desc0.length, MinWireToolDescriptionChars)
+      val descAtFloor = truncateTextToLimit(desc0, floorChars, TruncationSuffix)
+      val jsonAtFloor = buildToolWireJson(t.name, descAtFloor, t.inputSchema, t.deferLoading)
+
+      val (finalJson, schemaTrimmed) =
+        if utf8ByteLength(jsonAtFloor) <= maxBytes then
+          val bestChars = maxFittingLimit(floorChars, desc0.length) { limit =>
+            utf8ByteLength(
+              buildToolWireJson(t.name, truncateTextToLimit(desc0, limit, TruncationSuffix), t.inputSchema, t.deferLoading)
+            ) <= maxBytes
+          }
+          val bestDesc = truncateTextToLimit(desc0, bestChars, TruncationSuffix)
+          (buildToolWireJson(t.name, bestDesc, t.inputSchema, t.deferLoading), false)
+        else
+          val maxPropLen = maxSchemaDescriptionLength(Json.fromJsonObject(t.inputSchema))
+          val paramsZero = capSchemaDescriptionsObj(t.inputSchema, 0)
+          val jsonAtPropZero = buildToolWireJson(t.name, descAtFloor, paramsZero, t.deferLoading)
+          if maxPropLen > 0 && utf8ByteLength(jsonAtPropZero) <= maxBytes then
+            val bestPropCap = maxFittingLimit(0, maxPropLen) { propCap =>
+              utf8ByteLength(
+                buildToolWireJson(t.name, descAtFloor, capSchemaDescriptionsObj(t.inputSchema, propCap), t.deferLoading)
+              ) <= maxBytes
+            }
+            (buildToolWireJson(t.name, descAtFloor, capSchemaDescriptionsObj(t.inputSchema, bestPropCap), t.deferLoading), true)
+          else
+            val bestDescChars =
+              if utf8ByteLength(buildToolWireJson(t.name, "", paramsZero, t.deferLoading)) <= maxBytes then
+                maxFittingLimit(0, descAtFloor.length) { limit =>
+                  utf8ByteLength(
+                    buildToolWireJson(t.name, truncateTextToLimit(descAtFloor, limit, TruncationSuffix), paramsZero, t.deferLoading)
+                  ) <= maxBytes
+                }
+              else 0
+            val bestDesc = truncateTextToLimit(descAtFloor, bestDescChars, TruncationSuffix)
+            (buildToolWireJson(t.name, bestDesc, paramsZero, t.deferLoading), maxPropLen > 0)
+
+      if emitWarn then
+        val finalBytes = utf8ByteLength(finalJson)
+        val warnKey = s"${t.name}:wire:$origBytes:$maxBytes"
+        if warnedToolCaps.add(warnKey) then
+          capLogger.warnSync(
+            s"OpenAiAdapter: tool '${t.name}' serialized JSON ($origBytes bytes) exceeds wire cap " +
+              s"$maxBytes; trimmed to $finalBytes bytes (schemaDescriptionsTrimmed=$schemaTrimmed) " +
+              "to prevent silent upstream tool drop"
+          )
+      finalJson
+
+  /**
+   * Serialize the full `tools` list for an OpenAI-compatible request while
+   * enforcing both per-tool `MaxWireToolJsonBytes` and request-level
+   * `MaxWireToolsTotalBytes`.
+   *
+   * When the per-tool-capped list already fits within `maxTotalBytes`, it is
+   * returned unchanged. Otherwise, water-filling binary search finds the largest
+   * uniform per-tool byte cap in `[MinPerToolWireBytes, MaxWireToolJsonBytes]`
+   * that brings the entire `tools` JSON array within `maxTotalBytes`, leaving
+   * smaller tools byte-for-byte intact and trimming only oversized tools.
+   */
+  private[providers] def serializeToolsForWire(
+    tools: List[ToolDefinition],
+    maxTotalBytes: Int = MaxWireToolsTotalBytes
+  ): List[Json] =
+    if tools.isEmpty then Nil
+    else
+      val initial = tools.map(serializeToolForWire(_, MaxWireToolJsonBytes, emitWarn = true))
+      val initialBytes = utf8ByteLength(Json.fromValues(initial))
+      if initialBytes <= maxTotalBytes then initial
+      else
+        def serializedAt(perToolCap: Int): List[Json] =
+          tools.map(serializeToolForWire(_, perToolCap, emitWarn = false))
+        def fitsAt(perToolCap: Int): Boolean =
+          utf8ByteLength(Json.fromValues(serializedAt(perToolCap))) <= maxTotalBytes
+
+        val chosenCap =
+          if fitsAt(MinPerToolWireBytes) then
+            maxFittingLimit(MinPerToolWireBytes, MaxWireToolJsonBytes)(fitsAt)
+          else MinPerToolWireBytes
+
+        val finalList = serializedAt(chosenCap)
+        val finalBytes = utf8ByteLength(Json.fromValues(finalList))
+        val warnKey = s"tools-array:${tools.size}:$initialBytes:$maxTotalBytes"
+        if warnedToolCaps.add(warnKey) then
+          capLogger.warnSync(
+            s"OpenAiAdapter: serialized tools array (${tools.size} tools, $initialBytes bytes) exceeds " +
+              s"request wire budget $maxTotalBytes; water-filled per-tool cap to $chosenCap bytes " +
+              s"(final $finalBytes bytes) to prevent silent upstream tool eviction"
+          )
+        finalList
 
   def modelListUrls(baseUrl: String): List[String] =
     val base = baseUrl.replaceAll("/+$", "")

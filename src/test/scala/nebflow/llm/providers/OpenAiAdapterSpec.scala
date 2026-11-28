@@ -686,10 +686,136 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
       val fn = t.hcursor.downField("function")
       val name = fn.downField("name").as[String].getOrElse("?")
       val desc = fn.downField("description").as[String].getOrElse("")
+      val wireBytes = t.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
       assert(
         desc.length <= OpenAiAdapter.MaxWireToolDescriptionChars,
         s"wire tool '$name' description (${desc.length}) exceeds cap ${OpenAiAdapter.MaxWireToolDescriptionChars}"
       )
+      assert(
+        wireBytes <= OpenAiAdapter.MaxWireToolJsonBytes,
+        s"wire tool '$name' total JSON ($wireBytes bytes) exceeds cap ${OpenAiAdapter.MaxWireToolJsonBytes}"
+      )
+  }
+
+  test("serializeToolForWire: trims top-level description first while preserving parameters when sufficient") {
+    val schema = io.circe.JsonObject(
+      "type" -> "object".asJson,
+      "properties" -> io.circe.Json.obj(
+        "to" -> io.circe.Json.obj("type" -> "string".asJson, "description" -> ("target " * 180).asJson),
+        "message" -> io.circe.Json.obj("type" -> "string".asJson, "description" -> ("payload " * 180).asJson)
+      ),
+      "required" -> io.circe.Json.arr("to".asJson, "message".asJson)
+    )
+    val td = ToolDefinition(
+      name = "ModerateSchemaTool",
+      description = "Doc line for moderate schema tool.\n" * 120,
+      inputSchema = schema
+    )
+    val wire = OpenAiAdapter.serializeToolForWire(td)
+    val wireBytes = wire.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+    assert(wireBytes <= OpenAiAdapter.MaxWireToolJsonBytes, s"got $wireBytes bytes")
+    val fn = wire.hcursor.downField("function")
+    assertEquals(fn.downField("parameters").as[io.circe.JsonObject], Right(schema))
+    assert(fn.downField("description").as[String].exists(_.endsWith("[truncated for wire limit]")))
+  }
+
+  test("serializeToolForWire: trims nested schema descriptions while preserving property named 'description' and structure") {
+    val schema = io.circe.JsonObject(
+      "type" -> "object".asJson,
+      "properties" -> io.circe.Json.obj(
+        "description" -> io.circe.Json.obj(
+          "type" -> "string".asJson,
+          "description" -> ("User-facing description field documentation. " * 60).asJson
+        ),
+        "mode" -> io.circe.Json.obj(
+          "type" -> "string".asJson,
+          "enum" -> io.circe.Json.arr("fast".asJson, "full".asJson),
+          "description" -> ("Detailed mode documentation. " * 100).asJson
+        ),
+        "items" -> io.circe.Json.obj(
+          "type" -> "array".asJson,
+          "description" -> ("Array documentation. " * 100).asJson,
+          "items" -> io.circe.Json.obj(
+            "type" -> "object".asJson,
+            "properties" -> io.circe.Json.obj(
+              "id" -> io.circe.Json.obj("type" -> "string".asJson, "description" -> ("Item id docs. " * 80).asJson)
+            ),
+            "required" -> io.circe.Json.arr("id".asJson)
+          )
+        )
+      ),
+      "required" -> io.circe.Json.arr("description".asJson, "mode".asJson)
+    )
+    val td = ToolDefinition(
+      name = "HugeNestedSchemaTool",
+      description = "Top-level docs.\n" * 200,
+      inputSchema = schema,
+      deferLoading = true
+    )
+    val wire = OpenAiAdapter.serializeToolForWire(td)
+    val wireBytes = wire.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+    assert(wireBytes <= OpenAiAdapter.MaxWireToolJsonBytes, s"got $wireBytes bytes")
+    assertEquals(wire.hcursor.downField("defer_loading").as[Boolean], Right(true))
+    val params = wire.hcursor.downField("function").downField("parameters")
+    // Property literally named "description" must remain an object schema with type=string
+    assertEquals(params.downField("properties").downField("description").downField("type").as[String], Right("string"))
+    // Structural keys (enum, required, nested required) must stay intact
+    assertEquals(params.downField("properties").downField("mode").downField("enum").as[List[String]], Right(List("fast", "full")))
+    assertEquals(params.downField("required").as[List[String]], Right(List("description", "mode")))
+    assertEquals(
+      params.downField("properties").downField("items").downField("items").downField("required").as[List[String]],
+      Right(List("id"))
+    )
+  }
+
+  test("wire gate: all Nebula root tools (including Mail, SendMessage, AskUserQuestion, Schedule) fit MaxWireToolsTotalBytes") {
+    val rootSet = nebflow.agent.AgentCore.RootOrchestrationTools
+    val rootTools = nebflow.core.tools.ToolRegistry.ALL_TOOLS.filter(td => rootSet.contains(td.name))
+    for required <- Seq("Mail", "SendMessage", "AskUserQuestion", "Schedule", "Delegate", "Project", "Task") do
+      assert(rootTools.exists(_.name == required), s"expected $required in Nebula root tools")
+
+    val body = adapter.bodyWithSearchTools(io.circe.Json.obj(), Some(rootTools), None)
+    val toolsArrayJson = body.hcursor.downField("tools").focus.getOrElse(io.circe.Json.arr())
+    val totalArrayBytes = toolsArrayJson.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+    assert(
+      totalArrayBytes <= OpenAiAdapter.MaxWireToolsTotalBytes,
+      s"Nebula root tools array ($totalArrayBytes bytes) exceeds request budget ${OpenAiAdapter.MaxWireToolsTotalBytes}"
+    )
+
+    val wireTools = body.hcursor.downField("tools").as[List[io.circe.Json]].getOrElse(Nil)
+    assertEquals(wireTools.size, rootTools.size)
+    val byName = wireTools.map(t => t.hcursor.downField("function").downField("name").as[String].getOrElse("?") -> t).toMap
+    for t <- wireTools do
+      val name = t.hcursor.downField("function").downField("name").as[String].getOrElse("?")
+      val wireBytes = t.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+      assert(
+        wireBytes <= OpenAiAdapter.MaxWireToolJsonBytes,
+        s"Nebula root wire tool '$name' ($wireBytes bytes) exceeds per-tool cap ${OpenAiAdapter.MaxWireToolJsonBytes}"
+      )
+
+    // Water-filling must leave smaller tools byte-for-byte intact
+    for smallName <- Seq("AskHostReply", "ConversationSearch", "Write", "Read", "Glob", "Edit") do
+      val rawTd = rootTools.find(_.name == smallName).get
+      assertEquals(byName(smallName), OpenAiAdapter.serializeToolForWire(rawTd))
+  }
+
+  test("serializeToolsForWire: water-filling leaves small tools untouched and caps oversized tools under budget") {
+    val small = ToolDefinition("SmallTool", "tiny desc", io.circe.JsonObject("type" -> "object".asJson, "properties" -> io.circe.Json.obj()))
+    val bigSchema = io.circe.JsonObject(
+      "type" -> "object".asJson,
+      "properties" -> io.circe.Json.obj(
+        "arg" -> io.circe.Json.obj("type" -> "string".asJson, "description" -> ("verbose param docs " * 120).asJson)
+      )
+    )
+    val bigs = (1 to 12).map(i => ToolDefinition(s"BigTool$i", "long tool description line\n" * 120, bigSchema)).toList
+    val all = small :: bigs
+
+    val result = OpenAiAdapter.serializeToolsForWire(all, maxTotalBytes = 20000)
+    val totalBytes = io.circe.Json.fromValues(result).noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+    assertEquals(result.size, all.size)
+    assert(totalBytes <= 20000, s"expected <= 20000 bytes, got $totalBytes")
+    // SmallTool must be byte-for-byte unchanged
+    assertEquals(result.head, OpenAiAdapter.serializeToolForWire(small))
   }
 
 end OpenAiAdapterSpec
