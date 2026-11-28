@@ -5590,9 +5590,10 @@ body:not(.mobile-layer) .option-preview-media {
      写死 78% 被 scripts/check-msgstyle-single-source.mjs「A3 面内不得再写死 78%」判红）。 */
   max-width: var(--msg-bubble-max-w);
 }
-
-.pop-file-unit { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; max-width: 100%; }
-.pop-file-unit > .file-card { max-width: 100%; }
+/* 曾经的 `.pop-file-unit`（每文件 footer 草稿批 2026-11-24 的卡+footer 竖列包装）
+   随该草稿的逐件 footer 一并退役（mixed-attachment-footer 批 2026-11-28）：文件卡
+   直接落 `.pop-group`，卡面自身规则 `.file-card { width: 300px; max-width: 100% }`
+   已经保证不溢出，无需包装层。 */
 
 /* ── media stack (WeChat-style: front card + peeking layers right) ──
    UI 统一批（ui-unification-20261103-canvas-overlay）：栈区与「展开 N」钮的
@@ -5864,8 +5865,13 @@ body:not(.mobile-layer) .option-preview-media {
 }
 .file-card:hover { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.09); }
 .file-card:active { transform: scale(0.985); }
-/* Pop 引用入口沿用 footer 小图标语言，不改变文件卡主体几何。 */
-.file-card .fc-quote-btn { margin-left: auto; flex: 0 0 auto; }
+/* Pop 引用入口沿用 footer 小图标语言，不改变文件卡主体几何。
+   mixed-attachment-footer 批 2026-11-28：卡上单件引用键此前没有几何规则 —— `QUOTE_SVG`
+   只吃到 `.duration-badge .msg-copy svg` 的 11px 档，卡内落到 4×4px（实测），手机上
+   既看不见也点不中；而本批把逐件 footer 工具栏收成整套一枚后，卡上这枚键就是**唯一**
+   的单件引用入口 ⇒ 补齐到卡内动作键同一族（`.fwd-btn` 的 30×30 命中盒 + 16px 字形）。 */
+.file-card .fc-quote-btn { margin-left: auto; flex: 0 0 auto; width: 30px; height: 30px; border-radius: 50%; }
+.file-card .fc-quote-btn svg { width: 16px; height: 16px; }
 .option-box .ask-att-question-card {
   border-radius: var(--ds-radius-chip); /* 圆角标准批 2026-11-22（作者令「要圆角的框」「落为标准」· 规范 §2.6）：F7 判据下的环基座。 */ cursor: pointer; max-width: 100%; }
 .option-box .ask-att-question-card:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
