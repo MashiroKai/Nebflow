@@ -1585,8 +1585,15 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 /* Injected bubble（工具/Delegate/节点/后台任务注入行）：same silhouette as
    `.bubble.user` —— 它在归属上就是**我方**（代表本机账号发出），故底色与
    `.bubble.user` 同档（绿），不再自带第三色。色值归宿见 glass.css 单点块。 */
-/* Only the primary conversation's received injection rows are configurable. */
-.nf-hide-main-blue #chat > .row:has(> .bubble.injected:not(.schedule-card)) { display: none; }
+/* Only the primary conversation's received injection rows are configurable.
+   history-injected-event-filter 批（作者 2026-11-29 05:55 手机报障：开关全关后
+   上滑补页仍显蓝泡）：注入行的类别判定落在单点 builder（chat/injectedRows.js
+   `buildInjectedRow` 的 `nf-main-injected` 行标记，与 `.bubble.injected` 同处），
+   显隐只认标记——`#chat > .row:has(…)` 是「直接子项」结构判据，上滑补页腿把整页
+   行装进 `.history-page` 容器（main.js onBuilt）后就不再命中，故补页行漏显。
+   结构判据保留（对无标记的历史行兜底），补页/容器形态由行标记覆盖。 */
+.nf-hide-main-blue #chat > .row:has(> .bubble.injected:not(.schedule-card)),
+.nf-hide-main-blue #chat .row.nf-main-injected { display: none; }
 .nf-hide-main-non-report #chat > .row:has(> .bubble[data-nf-zero-output]),
 .nf-hide-main-non-report #chat > .row.nf-main-no-report { display: none; }
 #chat .nf-main-filtered { display: none; }

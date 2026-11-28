@@ -531,6 +531,18 @@ export function buildInjectedRow(text, source, timestamp, eventType, sender, sou
     return buildScheduleCardRow(row, text, timestamp, deferFn, schedule);
   }
 
+  // 显示设置分类标（history-injected-event-filter 批，作者 2026-11-29 05:55 报障
+  // 「过程消息显示全关 → 上滑加载历史时 蓝色气泡的事件注入消息会显示出来」）：
+  // 「事件注入消息」开关（`nf-hide-main-blue`）此前只靠 chat.css 的结构选择器
+  // `#chat > .row:has(> .bubble.injected…)` 命中——它要求注入行是 #chat 的**直接
+  // 子项**。上滑补页腿（main.js 补页分支 → onBuilt）把整页行装进 `.history-page`
+  // 容器再 prepend ⇒ 补页来的注入行落在容器内，结构选择器不命中，于是无论开关
+  // 关闭都显形（同一批注入行：初载/实时隐、补页显，最刺眼的分裂）。
+  // 修法 = 分类落在**单点 builder**（与 `.bubble.injected` 同一处判定，live/历史/
+  // 补页三条腿共用），由行的类别而不是挂载形状决定显隐；CSS 只需认这枚行标记。
+  // 定时任务卡（上支）不落标 ⇒ 常显的操作性卡片不被误吞。
+  row.classList.add('nf-main-injected');
+
   const bubble = document.createElement('div');
   bubble.className = 'bubble injected';
   const label = document.createElement('div');
