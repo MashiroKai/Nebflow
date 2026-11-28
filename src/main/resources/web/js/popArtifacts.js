@@ -1683,20 +1683,18 @@ export function buildPopArtifactRow(payload, opts) {
     });
     group.appendChild(stackArea);
   }
-  files.forEach(f => {
-    const fileName = f.name || (f.path || '').split('/').pop();
-    const desc = { kind: 'file', fileName, path: f.path || '', attachments: [{ type: 'file', name: fileName, path: f.path || '' }] };
-    const unit = document.createElement('div');
-    unit.className = 'pop-file-unit';
-    unit.appendChild(buildFileCard(f));
-    const footer = buildMediaRowFooterBadge([f], ts);
-    if (footer) {
-      footer.classList.add('pop-file-footer');
-      footer.appendChild(createMsgQuoteButton(desc));
-      unit.appendChild(footer);
-    }
-    group.appendChild(unit);
-  });
+  // 文件卡**不出自己的 footer**（mixed-attachment-footer 批 2026-11-28 作者报障
+  // 「会有 footer 重复的问题」）：一次 Pop 交付 = **一个**交付组 = 行末**一套**
+  // 时间/操作（下面那枚行 footer）。per-document 的动作不靠第二套 footer 承载——
+  // 单件引用入口留在卡上（`quoteRef` ⇒ `.fc-quote-btn`，与改前同一位置），下载由
+  // 行 footer 的整组键覆盖（SFP-REQ-001：合起态「下载 = 全行 ZIP」），媒体逐件
+  // 下载键在叠卡**展开态**的每卡 footer（组件 `stackCardFooter`）。
+  // 历史：81a06ef0e（"WIP preserve per-document Pop footer draft"）曾给每份文件
+  // 加一枚含时间+下载+引用的 `.pop-file-footer`，与行 footer 同 ts 同款 ⇒ 混合组
+  // 与 N 文件组各出现 N 条相同工具栏（作者手机截图实证）。
+  files.forEach(f => group.appendChild(buildFileCard(f, {
+    quoteRef: { kind: 'file', fileName: f.name || (f.path || '').split('/').pop(), path: f.path || '', attachments: [{ type: 'file', name: f.name || '', path: f.path || '' }] },
+  })));
 
   const failed = payload.fileRefs && Number(payload.fileRefs.failed) > 0;
   if (failed) {
@@ -1711,8 +1709,11 @@ export function buildPopArtifactRow(payload, opts) {
     group.appendChild(warn);
   }
   // footer 信息条（作者令 2026-11-01 16:19）：与文件/图片消息同族徽章，装配
-  // 单点 buildMediaRowFooterBadge（用户媒体行同一装配器）。
-  const badge = media.length ? buildMediaRowFooterBadge(items, ts) : null;
+  // 单点 buildMediaRowFooterBadge（用户媒体行同一装配器）。**整个交付组只有这一枚**
+  // ——不论 items 是纯媒体、纯文件还是混合（mixed-attachment-footer 批 2026-11-28：
+  // 此处曾收窄成 `media.length ? … : null`，把纯文件行推给每文件 footer ⇒ N 件 N 条
+  // 相同时间工具栏；恢复为整组一枚）。
+  const badge = buildMediaRowFooterBadge(items, ts);
   if (badge) {
     row.appendChild(badge);
     if (stackArea) stackArea.addEventListener(EVENTS.NF_POP_EXPANDED, (e) => {
