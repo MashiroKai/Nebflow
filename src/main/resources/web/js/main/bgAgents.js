@@ -3071,14 +3071,18 @@ export function renderBgAgentDropdown() {
       if (btn.getAttribute('data-bg-row-stop') !== '1') { hideRow(); return; }
       const rowEl = btn.closest('.bg-task-row');
       const nameEl = rowEl ? rowEl.querySelector('.bg-task-name') : null;
+      // 失败关闭（续验 #3297）：确认窗打不开 ⇒ 零取消 + 可见提示，且**行留着**——
+      // 行被移走却还在跑，比一行没动的假象更难查。
+      let unavailable = false;
       const asked = confirmStopSession({
         sessionId: key,
         name: nameEl ? nameEl.textContent : '',
         onConfirmed: hideRow,
+        onUnavailable: () => { unavailable = true; },
       });
       // 目标已终结/消失 ⇒ 闸无害退出（不弹窗、不发帧）：删除照旧生效——
-      // 行已无活可停，不能让这一下点了没反应。
-      if (!asked) hideRow();
+      // 行已无活可停，不能让这一下点了没反应。确认窗打不开是不一样的情形（行要留）。
+      if (!asked && !unavailable) hideRow();
     });
   });
   // 行集收敛批（2026-11-02 第二律）：模型单点把「本帧渲染的本地行数」写进列表

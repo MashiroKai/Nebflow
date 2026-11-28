@@ -12,10 +12,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const WEB = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'main', 'resources', 'web');
+// AGENT_CANCEL_WEB_ROOT（与行为 spec 同名变量）：把本钉跑在**另一份** web 源码上，
+// 用来取得「修前红 / 修后绿」的机械证据；缺省 = 本工作树的源码。
+const WEB = process.env.AGENT_CANCEL_WEB_ROOT
+  ? resolve(process.env.AGENT_CANCEL_WEB_ROOT)
+  : join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'main', 'resources', 'web');
 const JS = join(WEB, 'js');
 const read = (p) => readFileSync(join(WEB, p), 'utf8');
 
@@ -48,7 +52,10 @@ test('② managePanel 提供共用确认闸 confirmStopSession，且停止原语
   assert.match(src, /export function confirmStopSession\(/, '确认闸必须导出（人工入口共用）');
   assert.match(src, /export function requestStopSession\(/, '停止原语保留（非交互复用点）');
   // 闸内：确认回调里发的是开窗时捕获的 sessionId（绑定原目标），不是「当前是谁」。
-  const gate = src.slice(src.indexOf('export function confirmStopSession'));
+  // 闸体（含失败关闭用的 openCancelConfirm）：确认回调里发的是开窗时捕获的 sessionId
+  // （绑定原目标），不是「当前是谁」。
+  const gate = src.slice(src.indexOf('function openCancelConfirm'),
+    src.indexOf('export function bindManageActions'));
   assert.match(gate, /requestStopSession\(sessionId\)/, '确认回调必须发原目标 id');
   assert.match(gate, /if \(fired\) return;/, '同一窗内必须恰一次');
   assert.match(gate, /focus: 'keep'/, '默认焦点必须是保留/返回');
@@ -101,11 +108,43 @@ test('⑥ 双语文案齐备（目标名 + 后果 + 两枚动作键）', () => {
   for (const loc of ['js/locales/zh-CN.js', 'js/locales/en.js']) {
     const src = read(loc);
     for (const k of ['manage.cancelTitle', 'manage.cancelTarget', 'manage.cancelConsequence',
-      'manage.cancelConfirm', 'manage.cancelKeep']) {
+      'manage.cancelConfirm', 'manage.cancelKeep', 'manage.cancelUnavailable']) {
       assert.ok(src.includes(`'${k}'`), `${loc} 缺 ${k}`);
     }
   }
   // 目标名与后果必须是两个独立句子（弹窗要把「取消谁」和「会怎样」都说清）。
   assert.match(read('js/managePanel.js'), /manage\.cancelTarget[\s\S]*manage\.cancelConsequence/,
     '弹窗正文必须同时带上目标名与取消后果');
+});
+
+test('⑦ 失败关闭（续验 #3297）：宿主缺失/打开抛错 ⇒ 零取消请求 + 可见提示，且不挂账', () => {
+  const mp = stripComments(read('js/managePanel.js'));
+  const gate = mp.slice(mp.indexOf('function openCancelConfirm'),
+    mp.indexOf('export function bindManageActions'));
+  // 宿主缺失 ⇒ 直接不开窗（不再「按既有契约直发一次」）。
+  assert.match(gate, /if \(!canShowConfirm\(\)\) return false;/, '宿主缺失必须直接返回 false');
+  // 打开途经 showConfirm 且带 failClosed；抛错被吃掉并摘掉可能已挂上的账本。
+  assert.match(gate, /failClosed: true/, '必须声明失败关闭');
+  assert.match(gate, /catch \{[\s\S]*?disarmConfirm\(onConfirm\);[\s\S]*?return false;/,
+    '打开抛错必须摘账并返回 false');
+  // 闸体里 cancelAgent 发送点只能有一处（确认回调内，绑原目标）。
+  const sends = (gate.match(/requestStopSession\(/g) || []).length;
+  assert.equal(sends, 1, `闸内只允许一处 requestStopSession（实测 ${sends}）`);
+  // 失败关闭的可见提示走既有通知单源，且连通知宿主缺失也不许抛。
+  assert.match(mp, /function notifyCancelUnavailable\(\)[\s\S]*?try \{[\s\S]*?showToast\(t\('manage\.cancelUnavailable'\)[\s\S]*?catch \{/,
+    '提示必须复用 showToast 且 try/catch 兜底（无通知宿主 = 零副作用）');
+  assert.match(gate, /onUnavailable\?\.\(\)/, '入口需要知道「没问成」以便保留自身状态');
+
+  // 弹窗侧：宿主「游离出文档」也算不可弹；failClosed 分支绝不代执行。
+  const md = stripComments(read('js/modal.js'));
+  assert.match(md, /export function canShowConfirm\(\) \{[\s\S]*?isConnected/,
+    'canShowConfirm 必须要求宿主已接入文档（游离元素的「弹过」是假象）');
+  const sc = md.slice(md.indexOf('export function showConfirm'), md.indexOf('// --- Drop conflict dialog'));
+  assert.match(sc, /if \(!opts\.failClosed\) onConfirm\?\.\(\);/, 'failClosed 不得代执行确认动作');
+  assert.match(sc, /return true;/, '真开了窗要返回 true');
+
+  // 面板入口：没问成 ⇒ 行留着（不得「移走了却还在跑」）。
+  const panel = stripComments(read('js/main/bgAgents.js'));
+  assert.match(panel, /onUnavailable: \(\) => \{ unavailable = true; \}/, '面板必须记录「没问成」');
+  assert.match(panel, /if \(!asked && !unavailable\) hideRow\(\);/, '没问成时不得移行');
 });

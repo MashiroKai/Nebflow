@@ -22,7 +22,7 @@
 
 import { sendWs, onMessage } from './ws.js';
 import { t } from './i18n.js';
-import { showToast, showConfirm, canShowConfirm } from './modal.js';
+import { showToast, showConfirm, canShowConfirm, disarmConfirm } from './modal.js';
 import { isBgAgentId } from './utils.js';
 // 冻结态误报批（2026-11-05）：冻结行的恢复入口判据（需人介入才给按钮）。
 // 冻结状态两套真相批（2026-11-05）：改读后端权威块的 `wakeable`（单一真相）。
@@ -205,7 +205,10 @@ export function requestStopSession(sid) {
 //   · 确认后**恰一次**，且只用开窗时捕获的 sessionId（绑定原目标——绝不在确认那一刻
 //     去读「当前是谁」，那是切换目标误杀族的根因）；
 //   · 目标已终结/消失 ⇒ 无害退出：不弹窗、不发帧（弹窗期间目标自己结束的，确认时
-//     再判一次）。
+//     再判一次）；
+//   · **失败关闭**（续验 #3297，作者令 2026-11-28）：确认宿缺失、#delete-box 游离出
+//     文档、或打开途中抛错 ⇒ 一律零 `cancelAgent`，并给一条可见提示（复用 showToast）。
+//     绝不因为「弹不出来」就替用户按下取消——问不到人就不动手。
 //
 // 语义边界（不改）：`cancelAgent` 帧语义、requestStopSession 的 1.5s interrupt 回落、
 // 后台**命令**取消（bg 任务任务书的 cancelBackgroundJob，另一条腿）与程序化
@@ -220,10 +223,47 @@ export function isCancelTargetGone(status) {
 }
 
 /**
+ * 确认宿缺失/打不开时的可见提示（失败关闭的唯一副作用面）。
+ * 复用产品既有暂态通知单源（showToast）；连通知宿主都没有时也不能再抛一次错——
+ * 一次点击的最坏结果是「没有提示」，绝不能是「悄悄取消了」。
+ */
+function notifyCancelUnavailable() {
+  try {
+    showToast(t('manage.cancelUnavailable'), 'error');
+  } catch {
+    /* 无通知宿主：零副作用（不弹窗、不发帧、不抛错）。 */
+  }
+}
+
+/**
+ * 打开人工取消确认窗，返回「是否真的把问题摆到了用户面前」。
+ * 失败关闭（续验 #3297，作者令 2026-11-28）：宿主缺失 / #delete-box 已游离出文档 /
+ * 打开途中抛错 ⇒ 一律**零取消请求**，绝不退化成「没弹就问过了、直接发」。
+ * 打不开时顺手摘掉可能已挂上的待确认账本：否则下一次无关弹窗点确认会补发这次取消。
+ */
+function openCancelConfirm(title, message, onConfirm) {
+  if (!canShowConfirm()) return false;
+  try {
+    return showConfirm(title, message, onConfirm, {
+      tone: 'danger',
+      confirmLabel: t('manage.cancelConfirm'),
+      keepLabel: t('manage.cancelKeep'),
+      focus: 'keep',
+      failClosed: true, // 宿主在 showConfirm 内部被判缺失时也不代执行 onConfirm
+    }) === true;
+  } catch {
+    disarmConfirm(onConfirm);
+    return false;
+  }
+}
+
+/**
  * 人工取消后台智能体的确认闸（唯一人工入口的共用实现）。
  * @param {{sessionId?: string, name?: string, status?: string,
- *   statusOf?: (() => string)|null, onConfirmed?: Function, onDismissed?: Function}} opts
- * @returns {boolean} 是否弹出了确认窗（false = 目标已终结/无 id，无害退出）
+ *   statusOf?: (() => string)|null, onConfirmed?: Function, onDismissed?: Function,
+ *   onUnavailable?: Function}} opts
+ * @returns {boolean} 是否真的弹出了确认窗；false = 目标已终结/无 id（无害退出）
+ *   或**确认窗打不开**（失败关闭：零取消请求 + 可见提示，入口据此保留自身状态）
  */
 export function confirmStopSession(opts = {}) {
   const sessionId = String(opts.sessionId || '');
@@ -233,29 +273,25 @@ export function confirmStopSession(opts = {}) {
     || (!!statusOf && isCancelTargetGone(statusOf()));
   // 目标已终结/消失：无害退出（不弹窗、不发帧、不报错）。
   if (goneNow()) { opts.onDismissed?.(); return false; }
-  // 无确认宿（极早期 DOM 缺失）：按产品既有确认契约直发一次，绝不让按钮变成死键。
-  if (!canShowConfirm()) {
-    requestStopSession(sessionId);
-    opts.onConfirmed?.();
-    return true;
-  }
   let fired = false; // 恰一次（双保险：confirmDeleteSession 已在回调前清账本）
-  const name = String(opts.name || '').trim();
-  const message = t('manage.cancelTarget', { name: name || sessionId })
-    + ' ' + t('manage.cancelConsequence');
-  showConfirm(t('manage.cancelTitle'), message, () => {
+  // 确认动作：只发开窗时捕获的 sessionId（绑定原目标），且只发一次。
+  const onConfirm = () => {
     if (fired) return;
     fired = true;
     // 弹窗期间目标自己结束/消失 ⇒ 无害退出，不补发一次无效取消。
     if (goneNow()) { opts.onDismissed?.(); return; }
     requestStopSession(sessionId); // 绑原目标（开窗时捕获的值）
     opts.onConfirmed?.();
-  }, {
-    tone: 'danger',
-    confirmLabel: t('manage.cancelConfirm'),
-    keepLabel: t('manage.cancelKeep'),
-    focus: 'keep',
-  });
+  };
+  const name = String(opts.name || '').trim();
+  const message = t('manage.cancelTarget', { name: name || sessionId })
+    + ' ' + t('manage.cancelConsequence');
+  if (!openCancelConfirm(t('manage.cancelTitle'), message, onConfirm)) {
+    // 失败关闭（续验 #3297）：没问过用户 ⇒ 零取消请求 + 可见提示。
+    opts.onUnavailable?.();
+    notifyCancelUnavailable();
+    return false;
+  }
   return true;
 }
 

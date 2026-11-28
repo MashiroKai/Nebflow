@@ -394,3 +394,147 @@ test('C6 面板运行中行删除：先确认；Esc 零帧且行仍在；确认�
   await expect(page.locator(`#bg-dropdown .bg-task-row:has([data-bg-row-clear="${SID_B}"])`)).toHaveCount(1);
   expect(errors).toEqual([]);
 });
+
+// ── C7 确认宿缺失（引用为 null / 元素游离出文档）⇒ 失败关闭：零取消 + 可见提示 ──
+// 续验 #3297：旧码在「无确认宿」时**直发** cancelAgent（等于没问就取消），违反作者令；
+// 宿主被摘出文档时旧码又会写出一个「屏幕上不存在的确认窗」（假弹过）。两种形态都必须
+// 失败关闭：问不到人 ⇒ 一帧都不发；但必须给可见提示，且这一下不能把按钮变死键。
+test('C7 确认宿缺失（引用为 null 与元素游离两形态）：零取消请求 + 可见提示；恢复后正常确认恰一帧绑原目标', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await bootApp(page);
+  await openRunningPopup(page, SID_A, NAME_A);
+  const hintText = () => page.evaluate(() => Array.from(
+    document.querySelectorAll('.nebflow-toast .nebflow-toast-msg')).map((e) => e.textContent).join(' | '));
+
+  // 形态①：确认宿引用为 null（极早期 DOM 缺失 = 旧码直发的分支）。
+  await page.evaluate(async () => {
+    const s = (await import('/js/state.js')).default;
+    window.__deleteBoxRef = s.dom.deleteBox;
+    s.dom.deleteBox = null;
+  });
+  await page.click('.flow-agent-overlay .fa-mgmt-stop');
+  await page.waitForTimeout(200);
+  expect(cancelFrames(), '宿主引用为 null ⇒ 零取消请求（旧码在这里直发）').toHaveLength(0);
+  expect(await dialogOpen(page), '没有宿主就不该有可见确认窗').toBe(false);
+  expect(await hintText(), '必须给可见提示：什么都没取消').toContain('未发送停止指令');
+  expect(errors, '失败关闭不得把异常抛给页面').toEqual([]);
+
+  // 形态②：元素还在但已游离出文档（旧码往游离元素写字 = 假弹窗）。
+  await page.evaluate(async () => {
+    const s = (await import('/js/state.js')).default;
+    s.dom.deleteBox = window.__deleteBoxRef;
+    // 还原要按**原位**插回（#delete-box 住在遮罩层内；appendChild 到 body 会被遮罩挡住点击）。
+    window.__deleteBoxParent = window.__deleteBoxRef.parentNode;
+    window.__deleteBoxNext = window.__deleteBoxRef.nextSibling;
+    window.__deleteBoxRef.remove();
+    // 上一段的提示已经看过，清掉以免下文误读。
+    document.querySelectorAll('.nebflow-toast').forEach((t) => t.remove());
+  });
+  await page.click('.flow-agent-overlay .fa-mgmt-stop');
+  await page.waitForTimeout(200);
+  expect(cancelFrames(), '宿主游离 ⇒ 零取消请求').toHaveLength(0);
+  expect(await dialogOpen(page), '游离宿主画不出窗，不得算「弹过」').toBe(false);
+  expect(await hintText(), '必须给可见提示').toContain('未发送停止指令');
+  expect(errors).toEqual([]);
+
+  // 宿主恢复：确认闸必须还是活的（不是死键），确认后恰一帧且绑原目标。
+  await page.evaluate(() => window.__deleteBoxParent
+    .insertBefore(window.__deleteBoxRef, window.__deleteBoxNext));
+  await page.click('.flow-agent-overlay .fa-mgmt-stop');
+  await page.waitForTimeout(150);
+  expect(await dialogOpen(page), '宿主恢复后必须能正常开窗').toBe(true);
+  await page.click('#delete-confirm');
+  await page.waitForTimeout(200);
+  const frames = cancelFrames();
+  expect(frames, '恢复后确认恰一帧').toHaveLength(1);
+  expect(frames[0].sessionId).toBe(SID_A);
+  expect(errors).toEqual([]);
+});
+
+// ── C8 打开途中抛错 ⇒ 失败关闭：零取消 + 提示 + 账本已摘（不补发）────────────
+// 抛点故意选在「账本已挂上之后」（遮罩 on 这一步）：若失败关闭不摘账，
+// 下一个无关弹窗点确认就会把这次取消补发出去——同一族跨目标误取消。
+test('C8 打开途中抛错：零取消请求 + 可见提示；不挂账（无关确认不补发），事后正常确认恰一帧', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await bootApp(page);
+  await openRunningPopup(page, SID_A, NAME_A);
+
+  await page.evaluate(() => {
+    const ov = document.getElementById('modal-overlay');
+    ov.classList.add = () => { throw new Error('overlay-broken'); }; // 只坏这一下
+  });
+
+  await page.click('.flow-agent-overlay .fa-mgmt-stop');
+  await page.waitForTimeout(200);
+  expect(await dialogOpen(page), '抛错后没有确认窗').toBe(false);
+  expect(cancelFrames(), '打开失败 ⇒ 零取消请求').toHaveLength(0);
+  const hint = await page.evaluate(() => Array.from(
+    document.querySelectorAll('.nebflow-toast .nebflow-toast-msg')).map((e) => e.textContent).join(' | '));
+  expect(hint, '必须给可见提示').toContain('未发送停止指令');
+  expect(errors, '抛错必须被确认闸吃掉，页面无未捕获错误').toEqual([]);
+
+  // 恢复遮罩（删掉实例上的坏方法 ⇒ 回到原型实现）。
+  await page.evaluate(() => { delete document.getElementById('modal-overlay').classList.add; });
+
+  // 悬空账本探针：一个**无关**的删除会话确认，绝不能补发 A 的取消。
+  await page.evaluate(() => window.__showDeleteModal('delegate-unrelated', '另一次会话'));
+  await page.waitForTimeout(100);
+  await page.click('#delete-confirm');
+  await page.waitForTimeout(150);
+  expect(cancelFrames(), '无关确认不得补发失败的这次取消').toHaveLength(0);
+
+  // 正常确认仍恰一帧、且绑原目标。
+  await page.click('.flow-agent-overlay .fa-mgmt-stop');
+  await page.waitForTimeout(150);
+  expect(await dialogOpen(page), '恢复后正常开窗').toBe(true);
+  await page.click('#delete-confirm');
+  await page.waitForTimeout(200);
+  const frames = cancelFrames();
+  expect(frames, '事后确认恰一帧').toHaveLength(1);
+  expect(frames[0].sessionId).toBe(SID_A);
+  expect(errors).toEqual([]);
+});
+
+// ── C9 面板运行行 + 确认宿缺失 ⇒ 零取消、行留着（不得「移走了却还在跑」）──────
+test('C9 面板运行行：确认宿缺失 ⇒ 零取消 + 行仍在 + 可见提示', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await bootApp(page);
+  await inject(page, agentStart(SID_A));
+  await openPanel(page);
+  const rowSel = `#bg-dropdown .bg-task-row:has([data-bg-row-clear="${SID_A}"])`;
+  await expect(page.locator(rowSel)).toHaveCount(1);
+
+  await page.evaluate(() => {
+    const b = document.getElementById('delete-box');
+    window.__detachedDeleteBox = b;
+    window.__detachedParent = b.parentNode;
+    window.__detachedNext = b.nextSibling;
+    b.remove();
+  });
+
+  await page.locator(`${rowSel} [data-bg-row-clear="${SID_A}"]`).click();
+  await page.waitForTimeout(250);
+  expect(cancelFrames(), '宿主缺失 ⇒ 零取消请求').toHaveLength(0);
+  const hint = await page.evaluate(() => Array.from(
+    document.querySelectorAll('.nebflow-toast .nebflow-toast-msg')).map((e) => e.textContent).join(' | '));
+  expect(hint, '必须给可见提示').toContain('未发送停止指令');
+  await ensurePanelOpen(page);
+  await expect(page.locator(rowSel), '行必须留着（不能移走了却还在跑）').toHaveCount(1);
+
+  // 宿主恢复后同一行仍能正常确认（行没被这一步弄坏）。
+  await page.evaluate(() => window.__detachedParent
+    .insertBefore(window.__detachedDeleteBox, window.__detachedNext));
+  await page.locator(`${rowSel} [data-bg-row-clear="${SID_A}"]`).click();
+  await page.waitForTimeout(150);
+  expect(await dialogOpen(page), '恢复后必须能开确认窗').toBe(true);
+  await page.click('#delete-confirm');
+  await page.waitForTimeout(250);
+  const frames = cancelFrames();
+  expect(frames, '恢复后确认恰一帧').toHaveLength(1);
+  expect(frames[0].sessionId).toBe(SID_A);
+  await expect(page.locator(rowSel)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

@@ -189,7 +189,28 @@ let pendingConfirmCallback = null;
  *  (same no-residue discipline as pendingConfirmCallback). */
 let pendingAltCallback = null;
 
-export function canShowConfirm() { return !!state.dom?.deleteBox; }
+/**
+ * 确认宿是否真的可以弹（人工取消闸的失败关闭判据，2026-11-28 续验）。
+ * 只看引用不够：宿主被从文档里摘掉后 state.dom.deleteBox 仍是那个**游离**元素，
+ * 往它身上写文案不会报错，但屏幕上什么都没有——「弹过」是假象。故要求已接入文档。
+ */
+export function canShowConfirm() {
+  const box = state.dom?.deleteBox;
+  return !!box && box.isConnected;
+}
+
+/**
+ * 摘掉一枚**可能已挂上**的待确认账本（失败关闭用）。
+ * 只摘自己那枚：别人的账本不动；不摘的话，一次「打开途中抛错」的确认会留在账上，
+ * 下一个无关弹窗点确认时把它补发出去（跨目标误取消的同一族）。
+ * @param {Function} cb 要摘的回调（与挂账时同一引用）
+ * @returns {boolean} 是否确实摘掉
+ */
+export function disarmConfirm(cb) {
+  if (!cb || pendingConfirmCallback !== cb) return false;
+  pendingConfirmCallback = null;
+  return true;
+}
 
 /**
  * #delete-box 两枚动作钮的文案复位——每个打开路径**先复位再定制**（与下方
@@ -227,12 +248,18 @@ function resetDeleteBoxLabels() {
  *   缺省仍是遮罩容器（既有确认类的防误触口径：首个 Enter 不执行破坏性动作）。
  */
 export function showConfirm(title, message, onConfirm, opts = {}) {
-  const { modalBox, deleteBox, deleteTitle, deleteMsg, deleteConfirmBtn, modalOverlay } = state.dom;
-  if (!deleteBox) { onConfirm?.(); return; }
-  modalBox.style.display = 'none';
+  const { modalBox, deleteBox, deleteTitle, deleteMsg, deleteConfirmBtn, modalOverlay } = state.dom || {};
+  if (!deleteBox) {
+    // 既有口径（其它确认流）：没有弹窗就当场执行，动作绝不因为少一个宿主而丢失。
+    // 失败关闭（opts.failClosed）：没问过用户 ⇒ **绝不**代执行，交由调用方给可见提示。
+    if (!opts.failClosed) onConfirm?.();
+    return false;
+  }
+  // 部分 DOM 缺失不该让「打开确认」整条抛出去（文案/容器逐个判在不在）。
+  if (modalBox) modalBox.style.display = 'none';
   deleteBox.style.display = 'block';
-  deleteTitle.textContent = title;
-  deleteMsg.textContent = message;
+  if (deleteTitle) deleteTitle.textContent = title;
+  if (deleteMsg) deleteMsg.textContent = message;
   pendingConfirmCallback = onConfirm;
   pendingBatchDelete = false;
   pendingFolderDelete = false;
@@ -254,12 +281,13 @@ export function showConfirm(title, message, onConfirm, opts = {}) {
       cb?.();
     };
   }
-  modalOverlay.classList.add('on');
+  if (modalOverlay) modalOverlay.classList.add('on');
   bindModalSheetBack(); // 弹窗退场批：跨档重排后补注左上返回（幂等）
   // 默认焦点 = 保留/返回（须在 armModalTrap 落焦之后覆盖；SDK 的 initial 通道只在
   // 首次入层生效，这里显式补一次即两种栈情形都成立）。Esc / 返回 / 遮罩仍走
   // hideModals —— 只关不发。
   if (opts.focus === 'keep' && keepBtn) keepBtn.focus({ preventScroll: true });
+  return true; // 真的开出来了（失败关闭调用方据此判「问过用户没有」）
 }
 
 // --- Drop conflict dialog (external file drag-in, VS Code parity) ---
