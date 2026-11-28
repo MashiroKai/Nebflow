@@ -575,8 +575,38 @@ private[gateway] object WsSessionChatHandlers:
     // fiber cancellation) — kick the transport so the turn actually dies.
     sharedResources.executionProtection(intSessionId).flatMap {
       case nebflow.shared.ExecutionProtection.Unprotected =>
-        maybeSessionKick(intSessionId, "interrupt") *>
-          logger.info("User interrupted") *> ensureAgent(intSessionId)(ref => ref ! AgentCommand.Interrupt())
+        sharedResources.agentRegistry.get.flatMap { registry =>
+          registry.get(intSessionId) match
+            case Some(rec) =>
+              nebflow.core.delegate.DelegateLiveness.isRefLive(sharedResources.actorSystem, rec.ref).flatMap {
+                case true =>
+                  maybeSessionKick(intSessionId, "interrupt") *>
+                    logger.info("User interrupted") *> (rec.ref ! AgentCommand.Interrupt())
+                case false =>
+                  logger.warn(
+                    s"User interrupted $intSessionId, but its actor handle is dead — clearing stale registry entry and emitting Interrupted"
+                  ) *>
+                    sharedResources.agentRegistry.update(_ - intSessionId) *>
+                    nebflow.core.tools.AskHostLedger
+                      .cancelWorker(intSessionId, "user interrupted")
+                      .handleErrorWith(_ => IO.unit) *>
+                    wsSend(
+                      AgentStreamEvent.Interrupted.toJson(
+                        intSessionId,
+                        isSubagent = rec.kind != AgentKind.Root,
+                        Some(intSessionId)
+                      )
+                    ).handleErrorWith(_ => IO.unit)
+              }
+            case None =>
+              logger.info(s"User interrupted $intSessionId with no live actor — emitting Interrupted") *>
+                nebflow.core.tools.AskHostLedger
+                  .cancelWorker(intSessionId, "user interrupted")
+                  .handleErrorWith(_ => IO.unit) *>
+                wsSend(
+                  AgentStreamEvent.Interrupted.toJson(intSessionId, isSubagent = false, Some(intSessionId))
+                ).handleErrorWith(_ => IO.unit)
+        }
       case _ =>
         wsSend(
           Json.obj(
@@ -667,11 +697,13 @@ private[gateway] object WsSessionChatHandlers:
         sharedResources.agentRegistry.get.flatMap { registry =>
           registry.get(cSessionId) match
             case None =>
-              cancelReply(
-                ok = false,
-                "error" ->
-                  s"No live agent with sessionId='$cSessionId' (registry is in-memory; stale ids vanish after restart)".asJson
-              )
+              val reason = if cReason.nonEmpty then cReason else "cancelled from panel"
+              nebflow.core.tools.AgentControlTool
+                .cancelOrphanTask(sharedResources, cSessionId, reason, by = "the user panel", notifyWs = Some(wsSend))
+                .flatMap {
+                  case Right(msg) => cancelReply(ok = true, "message" -> msg.asJson)
+                  case Left(err) => cancelReply(ok = false, "error" -> err.message.asJson)
+                }
             case Some(rec) if !nebflow.core.tools.AgentControlTool.cancelable(rec) =>
               cancelReply(
                 ok = false,
@@ -849,15 +881,35 @@ private[gateway] object WsSessionChatHandlers:
                       "Project node/dispatcher sessions are single-shot — restart not supported. Cancel it and re-trigger the work.".asJson
                   )
                 case Some(rec) if rec.supervisorRef.isDefined =>
-                  // Delegate/SubTask：Stop → BackoffSupervisor respawn（断点续跑）
-                  // v2 反推送风暴批（2026-10-28，修复面①销账）：裁定即销账（同上）。
-                  (rec.ref ! nebflow.actor.AgentCommand.Stop(s"parent-restart")) *>
-                    nebflow.core.tools.AgentControlTool.clearRegistryEscalation(sharedResources, rec.sessionId) *>
-                    prReply(
-                      ok = true,
-                      "message" ->
-                        "Restart sent: the supervisor will respawn from the last persisted checkpoint after a short backoff".asJson
-                    )
+                  // Delegate/SubTask：Stop → BackoffSupervisor respawn（断点续跑）；
+                  // 若 child 或 supervisor 已死，走 AgentControlTool.doRestart 断点复活。
+                  (
+                    nebflow.core.delegate.DelegateLiveness.isRefLive(sharedResources.actorSystem, rec.ref),
+                    nebflow.core.delegate.DelegateLiveness.isRefLive(sharedResources.actorSystem, rec.supervisorRef.get)
+                  ).tupled.flatMap {
+                    case (true, true) =>
+                      (rec.ref ! nebflow.actor.AgentCommand.Stop(s"parent-restart")) *>
+                        nebflow.core.tools.AgentControlTool.clearRegistryEscalation(sharedResources, rec.sessionId) *>
+                        prReply(
+                          ok = true,
+                          "message" ->
+                            "Restart sent: the supervisor will respawn from the last persisted checkpoint after a short backoff".asJson
+                        )
+                    case _ =>
+                      val toolCtx = ToolContext(
+                        projectRoot = "",
+                        sessionId = None,
+                        sharedResources = Some(sharedResources),
+                        actorSystem = Some(sharedResources.actorSystem),
+                        wsSend = Some(wsSend)
+                      )
+                      nebflow.core.tools.AgentControlTool
+                        .doRestart(sharedResources, toolCtx, rec, "parent-restart (WS)")
+                        .flatMap {
+                          case Right(msg) => prReply(ok = true, "message" -> msg.asJson)
+                          case Left(err) => prReply(ok = false, "error" -> err.message.asJson)
+                        }
+                  }
                 case Some(rec) =>
                   // Team 成员：Stop + Mail 激活（history 重建）——复用 AgentControl 工具链路
                   val toolCtx = ToolContext(

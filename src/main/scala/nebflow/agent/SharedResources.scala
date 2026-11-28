@@ -267,6 +267,44 @@ case class SharedResources(
     instruction: String
   ): IO[Either[String, String]] = DelegateWakeLeg.wake(this, wsSend, delegateId, instruction, "mail")
 
+  override def reviveDeadDelegate(
+    wsSend: Option[Json => IO[Unit]],
+    sessionId: String,
+    reason: String
+  ): IO[Either[String, String]] =
+    IO.blocking(nebflow.core.delegate.DelegateRegistry.find(sessionId))
+      .handleErrorWith(_ => IO.pure(None))
+      .flatMap {
+        case Some(r) if r.cancelRequestedAt.isDefined =>
+          IO.pure(
+            Left(
+              s"Session '$sessionId' has a cancel tombstone on record (cancelled by " +
+                s"${r.cancelRequestedBy.getOrElse("?")}) — a cancelled session cannot be restarted. " +
+                "Delegate again if the work should continue."
+            )
+          )
+        case _ =>
+          subAgentTaskStore.findByTaskId(sessionId).flatMap {
+            case None =>
+              IO.pure(
+                Left(
+                  s"No task record found for '$sessionId' — cannot revive from checkpoint. " +
+                    "Cancel it and Delegate again."
+                )
+              )
+            case Some(task) =>
+              DelegateRevival.revive(DelegateRevival.Deps(this, actorSystem, wsSend), task).map {
+                case Right(()) =>
+                  val note = if reason.trim.nonEmpty then s" ($reason)" else ""
+                  Right(
+                    s"Revived dead session '$sessionId' from its persisted transcript checkpoint$note — " +
+                      "a fresh supervised actor is now running."
+                  )
+                case Left(err) => Left(err)
+              }
+          }
+      }
+
   override def externalThinkingConfig: IO[ThinkingConfig] = thinkingConfigRef.get
 
   override def isProtectedExecution(sessionId: String): Boolean = protectedExecutions.contains(sessionId)

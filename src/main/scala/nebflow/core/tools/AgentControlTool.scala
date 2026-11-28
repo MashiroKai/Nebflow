@@ -324,7 +324,7 @@ When to use:
                 }
               else
                 val confirm = input("confirm").flatMap(_.asBoolean).getOrElse(false)
-                withGuardedRecord(resources, ctx, sessionId, "cancel", confirm, reason)((rec, _) =>
+                withGuardedRecord(resources, ctx, sessionId, "cancel", confirm, reason, allowOrphan = true)((rec, _) =>
                   // notifyWs = 调用者 WS 出口：node-* 会话取消补发面板终态帧
                   // （Sub-Agents 面板取消实时刷新修复）。
                   doCancel(resources, rec, reason, by = callerLabel(ctx), notifyWs = ctx.wsSend)
@@ -334,7 +334,7 @@ When to use:
             if sessionId.isEmpty then IO.pure(Left(ToolError("restart requires sessionId (run list first to get one)")))
             else
               val confirm = input("confirm").flatMap(_.asBoolean).getOrElse(false)
-              withGuardedRecord(resources, ctx, sessionId, "restart", confirm, reason)((rec, _) =>
+              withGuardedRecord(resources, ctx, sessionId, "restart", confirm, reason, allowOrphan = true)((rec, _) =>
                 doRestart(resources, ctx, rec, reason)
               )
           case other =>
@@ -360,7 +360,8 @@ When to use:
     sessionId: String,
     action: String,
     confirm: Boolean,
-    reason: String
+    reason: String,
+    allowOrphan: Boolean = false
   )(
     body: (AgentRecord, String) => IO[Either[ToolError, String]]
   ): IO[Either[ToolError, String]] =
@@ -378,25 +379,65 @@ When to use:
         case None => body(rec, callerRoot)
       end match
     end proceed
+    def missingError(registry: Map[String, AgentRecord]): Either[ToolError, String] =
+      val manageable = registry.values
+        .filter(r => CancelableKinds.contains(r.kind) || RestartableKinds.contains(r.kind))
+        .map(_.sessionId)
+        .toList
+      val hint = if manageable.isEmpty then "(none currently)" else manageable.mkString(", ")
+      Left(
+        ToolError(
+          s"No live agent with sessionId='$sessionId'. Currently manageable sessions: $hint. " +
+            "(Registry is in-memory — a sessionId from before a restart no longer exists; check the task file via status.)"
+        )
+      )
     for
       registry <- resources.agentRegistry.get
       callerRoot = registry.get(callerSessionId).map(_.rootSessionId).filter(_.nonEmpty).getOrElse(callerSessionId)
       rootBucket = callerIsRootBucket(registry, callerSessionId)
       result <- registry.get(sessionId) match
+        case None if !allowOrphan =>
+          IO.pure(missingError(registry))
         case None =>
-          val manageable = registry.values
-            .filter(r => CancelableKinds.contains(r.kind) || RestartableKinds.contains(r.kind))
-            .map(_.sessionId)
-            .toList
-          val hint = if manageable.isEmpty then "(none currently)" else manageable.mkString(", ")
-          IO.pure(
-            Left(
-              ToolError(
-                s"No live agent with sessionId='$sessionId'. Currently manageable sessions: $hint. " +
-                  "(Registry is in-memory — a sessionId from before a restart no longer exists; check the task file via status.)"
-              )
-            )
-          )
+          resources.subAgentTaskStore.findByTaskId(sessionId).flatMap {
+            case Some(task) if task.status == "running" || task.status == "restarting" =>
+              val parentRoot =
+                if task.parentSessionId.isEmpty then ""
+                else
+                  registry
+                    .get(task.parentSessionId)
+                    .map(_.rootSessionId)
+                    .filter(_.nonEmpty)
+                    .getOrElse(task.parentSessionId)
+              if task.taskId == callerSessionId then
+                IO.pure(Left(ToolError(s"Self-guard: you cannot $action your own session.")))
+              else if !rootBucket then
+                IO.pure(
+                  Left(
+                    ToolError(
+                      s"Permission denied: '$sessionId' is outside your management scope. The team scope " +
+                        "(team Managers managing their own members) was retired with the team feature on 2026-11-04 — " +
+                        "only a root session (Nebula / project dispatcher) manages background agents now."
+                    )
+                  )
+                )
+              else if parentRoot.nonEmpty && callerRoot.nonEmpty && parentRoot != callerRoot then
+                IO.pure(
+                  Left(
+                    ToolError(
+                      s"Permission denied: orphan task '$sessionId' belongs to root session '$parentRoot', " +
+                        s"yours is '$callerRoot'. You can only manage agents under your own root session."
+                    )
+                  )
+                )
+              else if action == "cancel" then
+                cancelOrphanTask(resources, sessionId, reason, by = callerLabel(ctx), notifyWs = ctx.wsSend)
+              else if action == "restart" then
+                resources.reviveDeadDelegate(ctx.wsSend, sessionId, reason).map(_.leftMap(ToolError(_)))
+              else IO.pure(missingError(registry))
+            case _ =>
+              IO.pure(missingError(registry))
+          }
         case Some(rec) =>
           if rec.sessionId == callerSessionId then
             IO.pure(Left(ToolError(s"Self-guard: you cannot $action your own session.")))
@@ -1088,6 +1129,81 @@ When to use:
         end if
     }
 
+  /**
+   * Cancel an orphan task whose actor/registry entry is already gone, while its
+   * persisted task row is still `running` or `restarting`.
+   */
+  def cancelOrphanTask(
+    resources: AgentRuntimePort,
+    sessionId: String,
+    reason: String,
+    by: String = "the user panel",
+    notifyWs: Option[io.circe.Json => IO[Unit]] = None
+  ): IO[Either[ToolError, String]] =
+    val reasonSuffix = if reason.nonEmpty then s" — $reason" else ""
+    resources.subAgentTaskStore.findByTaskId(sessionId).flatMap {
+      case Some(task) if task.status == "running" || task.status == "restarting" =>
+        val source = if task.source.nonEmpty then task.source else "delegate"
+        val tombstoneWrite = IO
+          .blocking(nebflow.core.delegate.DelegateRegistry.markCancelRequested(sessionId, by))
+          .attempt
+          .flatMap {
+            case Right(_) => IO.unit
+            case Left(err) => logger.warn(s"cancel tombstone write failed for orphan '$sessionId': $err")
+          }
+        val taskUpdate = resources.subAgentTaskStore
+          .transitionObserved(task, "cancelled", Some(s"cancelled by $by via AgentControl$reasonSuffix (orphan)"))
+          .handleErrorWith(e => logger.warn(s"orphan cancel taskStore update failed: ${e.getMessage}"))
+        val metadata = JsonObject(
+          "failedSessionId" -> sessionId.asJson,
+          "retryable" -> false.asJson,
+          "failureType" -> "cancelled".asJson,
+          "cancelled" -> true.asJson,
+          "reason" -> reason.asJson
+        )
+        val notifyParent =
+          if task.parentSessionId.isEmpty then IO.unit
+          else
+            resources.agentRegistry.get.flatMap { reg =>
+              reg.get(task.parentSessionId) match
+                case Some(parentRec) =>
+                  nebflow.core.delegate.DelegateLiveness.isRefLive(resources.actorSystem, parentRec.ref).flatMap {
+                    case true =>
+                      parentRec.ref ! AgentCommand.ExternalEvent(
+                        source = source,
+                        eventType = "cancelled",
+                        payload = s"\"$sessionId\": cancelled by $by via AgentControl$reasonSuffix (orphan task)",
+                        metadata = metadata,
+                        correlationId = Some(sessionId)
+                      )
+                    case false => IO.unit
+                  }
+                case None => IO.unit
+            }
+        val panelFrame = notifyWs.fold(IO.unit)(ws =>
+          nebflow.core.node.NodeRunner
+            .emitSubagentPanelDone(ws, sessionId, task.parentSessionId)
+            .handleErrorWith(_ => IO.unit)
+        )
+        tombstoneWrite *> taskUpdate *> notifyParent *> panelFrame *>
+          IO.pure(
+            Right(
+              s"Orphan task '$sessionId' had no live actor — marked cancelled, cancel tombstone recorded, " +
+                "and parent notified if live."
+            )
+          )
+      case Some(task) =>
+        IO.pure(
+          Left(
+            ToolError(
+              s"Task '$sessionId' has no live actor and is already terminal (status=${task.status})."
+            )
+          )
+        )
+      case None =>
+        IO.pure(Left(ToolError(s"No live agent or orphan task with sessionId='$sessionId'.")))
+    }
+
   def doCancel(
     resources: AgentRuntimePort,
     rec: AgentRecord,
@@ -1151,142 +1267,180 @@ When to use:
         }
     val reasonSuffix = if reason.nonEmpty then s" — $reason" else ""
     resources.subAgentTaskStore.findByTaskId(rec.sessionId).flatMap { observedTask =>
+      def directSettle(noSupervisorNote: String): IO[Either[ToolError, String]] =
+        val source = observedTask.map(_.source).filter(_.nonEmpty).getOrElse {
+          rec.kind match
+            case AgentKind.Delegate => "delegate"
+            case AgentKind.External => "external"
+            case _ => "background-task"
+        }
+        val tombstoneWrite = IO
+          .blocking(nebflow.core.delegate.DelegateRegistry.markCancelRequested(rec.sessionId, by))
+          .attempt
+          .flatMap {
+            case Right(_) => IO.unit
+            case Left(err) => logger.warn(s"cancel tombstone write failed for '${rec.sessionId}': $err")
+          }
+        val metadata = JsonObject(
+          "failedSessionId" -> rec.sessionId.asJson,
+          "retryable" -> false.asJson,
+          "failureType" -> "cancelled".asJson,
+          "cancelled" -> true.asJson,
+          "reason" -> reason.asJson
+        )
+        val notify = rec.parentRef.fold(IO.unit) { p =>
+          nebflow.core.delegate.DelegateLiveness.isRefLive(resources.actorSystem, p).flatMap {
+            case true =>
+              p ! AgentCommand.ExternalEvent(
+                source = source,
+                eventType = "cancelled",
+                payload = s"\"${rec.sessionId}\": cancelled by $by via AgentControl$reasonSuffix",
+                metadata = metadata,
+                correlationId = Some(rec.sessionId)
+              )
+            case false => IO.unit
+          }
+        }
+        val taskUpdate =
+          if rec.kind != AgentKind.External && rec.parentSessionId.nonEmpty then
+            observedTask
+              .fold(IO.unit)(task =>
+                resources.subAgentTaskStore
+                  .transitionObserved(task, "cancelled", Some(s"cancelled by $by via AgentControl$reasonSuffix"))
+              )
+              .handleErrorWith(e => logger.warn(s"cancel taskStore update failed: ${e.getMessage}"))
+          else IO.unit
+        val panelFrame =
+          if rec.kind == AgentKind.Flow && rec.sessionId.startsWith(nebflow.core.project.NodeEngine.SessionPrefix)
+          then
+            notifyWs.fold(IO.unit)(ws =>
+              nebflow.core.node.NodeRunner
+                .emitSubagentPanelDone(ws, rec.sessionId, rec.rootSessionId)
+                .handleErrorWith(_ => IO.unit)
+            )
+          else IO.unit
+        val flowNodeCancel =
+          if rec.kind == AgentKind.Flow && rec.sessionId.startsWith(nebflow.core.project.NodeEngine.SessionPrefix)
+          then
+            rec.project.traverse_ { project =>
+              nebflow.core.project.ProjectRuntimeRegistry
+                .get(project)
+                .flatMap(_.traverse_(_.engine.failEnvLostNode(rec.sessionId, s"cancelled by $by$reasonSuffix").void))
+                .handleErrorWith(_ => IO.unit)
+            }
+          else IO.unit
+        val stopIfLive =
+          nebflow.core.delegate.DelegateLiveness.isRefLive(resources.actorSystem, rec.ref).flatMap {
+            case true => rec.ref ! AgentCommand.Stop(s"agent-control-cancel$reasonSuffix")
+            case false => IO.unit
+          }
+        tombstoneWrite *> notify *> taskUpdate *> resources.agentRegistry.update(_ - rec.sessionId) *>
+          stopIfLive *> panelFrame *> flowNodeCancel *>
+          cascadeLeg(noSupervisorNote).map(Right(_))
+      end directSettle
+
       rec.supervisorRef match
         case Some(sup) =>
-          // R1 缝隙 A+C 修（2026-10-28 实施批 · 报告二 §1.3 硬验收）：
-          //  ① 取消意图**先行落墓碑**（DelegateRegistry.markCancelRequested——缝隙 C
-          //     件：意图先于信号持久在案，crash 窗口内「信号已发意图未落」不可能）；
-          //  ② Cancelled 投递后**带回执确认**（原 fire-and-forget tell 改造）：有界窗
-          //     内轮询任务行翻 cancelled（notifyParentAndStop 的 taskUpdate = 终态结算
-          //     的盘面证据）——监督者已死/消息被弃的场景不再回假成功文案；
-          //  ③ 超窗未确认 = **降级兜底直落**（taskUpdate cancelled + registry 活体
-          //     清除 + child Stop），回执如实申报「监督者路径未确认，已走兜底」。
-          // Project flow 会话（node-/dispatcher-）与 Ephemeral 无任务行语义（观察桥
-          // 清理形态，见下注）——确认腿不适用，保持旧投递语义（墓碑照写，查无记录
-          // = Left 只 WARN）。
-          val tombstoneWrite =
-            IO.blocking(nebflow.core.delegate.DelegateRegistry.markCancelRequested(rec.sessionId, by)).attempt.flatMap {
-              case Right(_) => IO.unit
-              case Left(err) => logger.warn(s"cancel tombstone write failed for '${rec.sessionId}': $err")
-            }
-          val rowReceiptApplies = rec.kind == AgentKind.Delegate
-          val verifyBudget = nebflow.core.delegate.CancelReceipt.verifyBudgetMs
-          tombstoneWrite *> (sup ! AgentEvent.Cancelled(rec.sessionId, reason)).flatMap { _ =>
-            val panelFrame =
-              if rec.kind == AgentKind.Flow && rec.sessionId.startsWith(nebflow.core.project.NodeEngine.SessionPrefix)
-              then
-                notifyWs.fold(IO.unit)(ws =>
-                  nebflow.core.node.NodeRunner
-                    .emitSubagentPanelDone(ws, rec.sessionId, rec.rootSessionId)
-                    .handleErrorWith(_ => IO.unit)
-                )
-              else IO.unit
-            val verifiedIo: IO[Boolean] =
-              if rowReceiptApplies then
-                nebflow.core.delegate.CancelReceipt
-                  .awaitTerminal(resources.subAgentTaskStore, rec.sessionId, verifyBudget)
-              else IO.pure(true) // 无任务行语义的形态：投递即成功（旧语义逐字）
-            verifiedIo.flatMap {
-              case true =>
-                panelFrame *> cascadeLeg(
-                  if rec.kind == AgentKind.Flow then
-                    s"Cancel sent for Project session '${rec.sessionId}' — it will be unregistered and the agent stopped" +
-                      (if rec.sessionId.startsWith(nebflow.core.project.NodeEngine.SessionPrefix) then
-                         "; the node settles to status=cancelled and its result is NOT delivered"
-                       else "") + "."
-                  else
-                    s"Cancel sent to supervisor for '${rec.sessionId}' and CONFIRMED (task row settled to cancelled). " +
-                      "The parent session receives a cancelled notification. A cancel tombstone is on record — " +
-                      "this instance can never be revived across restarts."
-                ).map(Right(_))
-              case false =>
-                // 监督者路径未确认（监督者已死/超窗未结算）——降级兜底直落终态。
-                // 兜底不重复父通知（正路若迟到，其通知仍会到——双发比假成功诚实）。
-                logger
-                  .warn(
-                    s"[cancel-receipt] supervisor path for '${rec.sessionId}' unconfirmed within ${verifyBudget}ms — applying fallback terminal state"
-                  )
-                  .flatMap { _ =>
-                    val taskUpdate =
-                      if rowReceiptApplies && rec.parentSessionId.nonEmpty then
-                        observedTask
-                          .fold(IO.unit)(task =>
-                            resources.subAgentTaskStore.transitionObserved(
-                              task,
-                              "cancelled",
-                              Some(s"cancelled by $by via AgentControl$reasonSuffix (supervisor unconfirmed)")
-                            )
-                          )
-                          .handleErrorWith(e =>
-                            logger.warn(s"cancel fallback taskStore update failed: ${e.getMessage}")
-                          )
-                      else IO.unit
-                    taskUpdate *> resources.agentRegistry.update(_ - rec.sessionId) *>
-                      (rec.ref ! AgentCommand.Stop(s"agent-control-cancel-fallback$reasonSuffix")).flatMap { _ =>
-                        cascadeLeg(
-                          s"Cancel sent to supervisor for '${rec.sessionId}' but the terminal state was NOT confirmed " +
-                            s"within ${verifyBudget}ms — fallback terminal state written directly " +
-                            "(task row cancelled, registry entry removed, agent stopped). If the supervisor settles later, " +
-                            "its terminal event still wins (first-terminal-wins). Cancel tombstone is on record."
-                        ).map(Right(_))
-                      }
+          nebflow.core.delegate.DelegateLiveness.isRefLive(resources.actorSystem, sup).flatMap {
+            case false =>
+              directSettle(
+                s"Supervisor for '${rec.sessionId}' was not live — forced terminal state directly " +
+                  "(task row cancelled, registry entry removed, cancel tombstone recorded, parent notified if live)."
+              )
+            case true =>
+              // R1 缝隙 A+C 修（2026-10-28 实施批 · 报告二 §1.3 硬验收）：
+              //  ① 取消意图**先行落墓碑**（DelegateRegistry.markCancelRequested——缝隙 C
+              //     件：意图先于信号持久在案，crash 窗口内「信号已发意图未落」不可能）；
+              //  ② Cancelled 投递后**带回执确认**（原 fire-and-forget tell 改造）：有界窗
+              //     内轮询任务行翻 cancelled（notifyParentAndStop 的 taskUpdate = 终态结算
+              //     的盘面证据）——监督者已死/消息被弃的场景不再回假成功文案；
+              //  ③ 超窗未确认 = **降级兜底直落**（taskUpdate cancelled + registry 活体
+              //     清除 + child Stop），回执如实申报「监督者路径未确认，已走兜底」。
+              // Project flow 会话（node-/dispatcher-）与 Ephemeral 无任务行语义（观察桥
+              // 清理形态，见下注）——确认腿不适用，保持旧投递语义（墓碑照写，查无记录
+              // = Left 只 WARN）。
+              val tombstoneWrite =
+                IO.blocking(nebflow.core.delegate.DelegateRegistry.markCancelRequested(rec.sessionId, by))
+                  .attempt
+                  .flatMap {
+                    case Right(_) => IO.unit
+                    case Left(err) => logger.warn(s"cancel tombstone write failed for '${rec.sessionId}': $err")
                   }
-            }
+              val rowReceiptApplies = rec.kind == AgentKind.Delegate
+              val verifyBudget = nebflow.core.delegate.CancelReceipt.verifyBudgetMs
+              tombstoneWrite *> (sup ! AgentEvent.Cancelled(rec.sessionId, reason)).flatMap { _ =>
+                val panelFrame =
+                  if rec.kind == AgentKind.Flow && rec.sessionId.startsWith(nebflow.core.project.NodeEngine.SessionPrefix)
+                  then
+                    notifyWs.fold(IO.unit)(ws =>
+                      nebflow.core.node.NodeRunner
+                        .emitSubagentPanelDone(ws, rec.sessionId, rec.rootSessionId)
+                        .handleErrorWith(_ => IO.unit)
+                    )
+                  else IO.unit
+                val verifiedIo: IO[Boolean] =
+                  if rowReceiptApplies then
+                    nebflow.core.delegate.CancelReceipt
+                      .awaitTerminal(resources.subAgentTaskStore, rec.sessionId, verifyBudget)
+                  else IO.pure(true) // 无任务行语义的形态：投递即成功（旧语义逐字）
+                verifiedIo.flatMap {
+                  case true =>
+                    panelFrame *> cascadeLeg(
+                      if rec.kind == AgentKind.Flow then
+                        s"Cancel sent for Project session '${rec.sessionId}' — it will be unregistered and the agent stopped" +
+                          (if rec.sessionId.startsWith(nebflow.core.project.NodeEngine.SessionPrefix) then
+                             "; the node settles to status=cancelled and its result is NOT delivered"
+                           else "") + "."
+                      else
+                        s"Cancel sent to supervisor for '${rec.sessionId}' and CONFIRMED (task row settled to cancelled). " +
+                          "The parent session receives a cancelled notification. A cancel tombstone is on record — " +
+                          "this instance can never be revived across restarts."
+                    ).map(Right(_))
+                  case false =>
+                    // 监督者路径未确认（监督者已死/超窗未结算）——降级兜底直落终态。
+                    // 兜底不重复父通知（正路若迟到，其通知仍会到——双发比假成功诚实）。
+                    logger
+                      .warn(
+                        s"[cancel-receipt] supervisor path for '${rec.sessionId}' unconfirmed within ${verifyBudget}ms — applying fallback terminal state"
+                      )
+                      .flatMap { _ =>
+                        val taskUpdate =
+                          if rowReceiptApplies && rec.parentSessionId.nonEmpty then
+                            observedTask
+                              .fold(IO.unit)(task =>
+                                resources.subAgentTaskStore.transitionObserved(
+                                  task,
+                                  "cancelled",
+                                  Some(s"cancelled by $by via AgentControl$reasonSuffix (supervisor unconfirmed)")
+                                )
+                              )
+                              .handleErrorWith(e =>
+                                logger.warn(s"cancel fallback taskStore update failed: ${e.getMessage}")
+                              )
+                          else IO.unit
+                        val stopIfLive =
+                          nebflow.core.delegate.DelegateLiveness.isRefLive(resources.actorSystem, rec.ref).flatMap {
+                            case true => rec.ref ! AgentCommand.Stop(s"agent-control-cancel-fallback$reasonSuffix")
+                            case false => IO.unit
+                          }
+                        taskUpdate *> resources.agentRegistry.update(_ - rec.sessionId) *>
+                          stopIfLive.flatMap { _ =>
+                            cascadeLeg(
+                              s"Cancel sent to supervisor for '${rec.sessionId}' but the terminal state was NOT confirmed " +
+                                s"within ${verifyBudget}ms — fallback terminal state written directly " +
+                                "(task row cancelled, registry entry removed, agent stopped). If the supervisor settles later, " +
+                                "its terminal event still wins (first-terminal-wins). Cancel tombstone is on record."
+                            ).map(Right(_))
+                          }
+                      }
+                }
+              }
           }
         case None =>
-          // 降级路径（spec §3.2 兜底）：Ephemeral（bridge death-watch 兜底回收）或
-          // 无 supervisor 记录的旧记录——直接 Stop + 自补通知 + registry 移除。
-          // R1-C 修：取消意图同样先行落墓碑（幂等；查无 registry 记录 = Left 只
-          // WARN——墓碑只在真实 spawn 记录上生效）。
-          // B3：换标后 kind 不再能区分「子代理会话」与「Delegate 批次」——来源改取
-          // 任务行的 source（store 是这条事实的单点：BlockingSubagent 记 "subagent"），
-          // 无任务行的老记录按 kind 回落。
-          val source = observedTask.map(_.source).filter(_.nonEmpty).getOrElse {
-            rec.kind match
-              case AgentKind.Delegate => "delegate"
-              case AgentKind.External => "external"
-              case _ => "background-task"
-          }
-          val tombstoneWrite = IO
-            .blocking(nebflow.core.delegate.DelegateRegistry.markCancelRequested(rec.sessionId, by))
-            .attempt
-            .flatMap {
-              case Right(_) => IO.unit
-              case Left(err) => logger.warn(s"cancel tombstone write failed for '${rec.sessionId}': $err")
-            }
-          val metadata = JsonObject(
-            "failedSessionId" -> rec.sessionId.asJson,
-            "retryable" -> false.asJson,
-            "failureType" -> "cancelled".asJson,
-            "cancelled" -> true.asJson,
-            "reason" -> reason.asJson
+          directSettle(
+            s"Terminated '${rec.sessionId}' directly (no supervisor on record — fallback path). " +
+              "Registry entry removed (cancel tombstone retained); parent notified if applicable."
           )
-          val notify = rec.parentRef.fold(IO.unit)(p =>
-            p ! AgentCommand.ExternalEvent(
-              source = source,
-              eventType = "cancelled",
-              payload = s"\"${rec.sessionId}\": cancelled by $by via AgentControl$reasonSuffix",
-              metadata = metadata,
-              correlationId = Some(rec.sessionId)
-            )
-          )
-          val taskUpdate =
-            // 裁定4：外部腿（ref=null）没有任务行语义，不在此终态化。
-            if rec.kind != AgentKind.External && rec.parentSessionId.nonEmpty then
-              observedTask
-                .fold(IO.unit)(task =>
-                  resources.subAgentTaskStore
-                    .transitionObserved(task, "cancelled", Some(s"cancelled by $by via AgentControl$reasonSuffix"))
-                )
-                .handleErrorWith(e => logger.warn(s"cancel taskStore update failed: ${e.getMessage}"))
-            else IO.unit
-          tombstoneWrite *> notify *> taskUpdate *> resources.agentRegistry.update(_ - rec.sessionId) *>
-            (rec.ref ! AgentCommand.Stop(s"agent-control-cancel$reasonSuffix")).flatMap { _ =>
-              cascadeLeg(
-                s"Terminated '${rec.sessionId}' directly (no supervisor on record — fallback path). " +
-                  "Registry entry removed (cancel tombstone retained); parent notified if applicable."
-              ).map(Right(_))
-            }
 
       end match
     }
@@ -1350,71 +1504,77 @@ When to use:
     rec: AgentRecord,
     reason: String
   ): IO[Either[ToolError, String]] =
-    if rec.supervisorRef.isEmpty then
-      // registry 是内存态、与代码同版本——Delegate/SubTask 记录恒有 supervisor；
-      // 走到这里说明内部不一致，拒绝而非盲杀。
-      IO.pure(
-        Left(
-          ToolError(
-            s"Session '${rec.sessionId}' has no supervisor on record (internal inconsistency) — " +
-              "restart would kill it without recovery. Use cancel instead."
-          )
-        )
+    for
+      childAlive <- nebflow.core.delegate.DelegateLiveness.isRefLive(resources.actorSystem, rec.ref)
+      supAlive <- rec.supervisorRef.fold(IO.pure(false))(sup =>
+        nebflow.core.delegate.DelegateLiveness.isRefLive(resources.actorSystem, sup)
       )
-    else
-      resources.subAgentTaskStore.findByTaskId(rec.sessionId).flatMap {
-        case None =>
-          // persistent Delegate 不 recordTask → 无断点恢复载体
-          IO.pure(
-            Left(
-              ToolError(
-                "Persistent delegates do not support restart (no supervisor restart loop; Terminated is " +
-                  "reported as a crash). Cancel it and Delegate again — its session history stays persisted " +
-                  "and can be re-activated via Mail or a fresh spawn."
+      res <-
+        if !childAlive || !supAlive then
+          val stopStaleChild =
+            if childAlive then
+              (rec.ref ! AgentCommand.Stop(
+                s"agent-control-restart-orphan${if reason.nonEmpty then s": $reason" else ""}"
+              )).handleErrorWith(_ => IO.unit)
+            else IO.unit
+          stopStaleChild *>
+            resources.agentRegistry.update(_ - rec.sessionId) *>
+            clearRegistryEscalation(resources, rec.sessionId) *>
+            resources.reviveDeadDelegate(ctx.wsSend, rec.sessionId, reason).map(_.leftMap(ToolError(_)))
+        else
+          resources.subAgentTaskStore.findByTaskId(rec.sessionId).flatMap {
+            case None =>
+              // persistent Delegate 不 recordTask → 无断点恢复载体
+              IO.pure(
+                Left(
+                  ToolError(
+                    "Persistent delegates do not support restart (no supervisor restart loop; Terminated is " +
+                      "reported as a crash). Cancel it and Delegate again — its session history stays persisted " +
+                      "and can be re-activated via Mail or a fresh spawn."
+                  )
+                )
               )
-            )
-          )
-        case Some(task) =>
-          val parentSid = if rec.parentSessionId.nonEmpty then rec.parentSessionId else task.parentSessionId
-          // R1 缝隙 C 修收口（restart 腿同闸，2026-10-29 三路径批 · 报告二 §1.3）：
-          // 取消墓碑在场 = 已取消会话**不可 restart**。restart 的续跑机制就是
-          // respawn（Stop → Terminated → BackoffSupervisor.respawn），监督者的
-          // 墓碑闸会把 spawn 拒回 cancelled 终态；此处先行显式拒绝、回执如实
-          // ——不再「回了 restarting 又被闸翻回去」。查无 registry 记录 = 无墓碑
-          // （subtask 等形态），照旧放行。
-          IO
-            .blocking(nebflow.core.delegate.DelegateRegistry.find(rec.sessionId))
-            .handleErrorWith(_ => IO.pure(None))
-            .flatMap {
-              case Some(r) if r.cancelRequestedAt.isDefined =>
-                IO.pure(
-                  Left(
-                    ToolError(
-                      s"Session '${rec.sessionId}' has a cancel tombstone on record (cancelled by " +
-                        s"${r.cancelRequestedBy.getOrElse("?")}) — a cancelled session cannot be restarted. " +
-                        "Delegate again if the work should continue."
+            case Some(task) =>
+              // R1 缝隙 C 修收口（restart 腿同闸，2026-10-29 三路径批 · 报告二 §1.3）：
+              // 取消墓碑在场 = 已取消会话**不可 restart**。restart 的续跑机制就是
+              // respawn（Stop → Terminated → BackoffSupervisor.respawn），监督者的
+              // 墓碑闸会把 spawn 拒回 cancelled 终态；此处先行显式拒绝、回执如实
+              // ——不再「回了 restarting 又被闸翻回去」。查无 registry 记录 = 无墓碑
+              // （subtask 等形态），照旧放行。
+              IO
+                .blocking(nebflow.core.delegate.DelegateRegistry.find(rec.sessionId))
+                .handleErrorWith(_ => IO.pure(None))
+                .flatMap {
+                  case Some(r) if r.cancelRequestedAt.isDefined =>
+                    IO.pure(
+                      Left(
+                        ToolError(
+                          s"Session '${rec.sessionId}' has a cancel tombstone on record (cancelled by " +
+                            s"${r.cancelRequestedBy.getOrElse("?")}) — a cancelled session cannot be restarted. " +
+                            "Delegate again if the work should continue."
+                        )
+                      )
                     )
-                  )
-                )
-              case _ =>
-                for
-                  _ <- resources.subAgentTaskStore
-                    .transitionObserved(task, "restarting")
-                    .handleErrorWith(e => logger.warn(s"restart taskStore update failed: ${e.getMessage}"))
-                  _ <- rec.ref ! AgentCommand.Stop(
-                    s"agent-control-restart${if reason.nonEmpty then s": $reason" else ""}"
-                  )
-                  // 父决策销账（v2 反推送风暴批）：restart 即关闭其未决升级事件。
-                  _ <- clearRegistryEscalation(resources, rec.sessionId)
-                yield Right(
-                  s"Restart sent for '${rec.sessionId}': the stuck turn is terminated now; the supervisor will " +
-                    s"respawn it after a short backoff (~5s) and resume from the last persisted checkpoint " +
-                    s"(completed work is kept). NOTE: manual restarts consume the supervisor's circuit-breaker " +
-                    s"budget — after 2 restarts within 5 minutes the task fails with a notification. " +
-                    s"Current task retryCount: ${task.retryCount}."
-                )
-            }
-      }
+                  case _ =>
+                    for
+                      _ <- resources.subAgentTaskStore
+                        .transitionObserved(task, "restarting")
+                        .handleErrorWith(e => logger.warn(s"restart taskStore update failed: ${e.getMessage}"))
+                      _ <- rec.ref ! AgentCommand.Stop(
+                        s"agent-control-restart${if reason.nonEmpty then s": $reason" else ""}"
+                      )
+                      // 父决策销账（v2 反推送风暴批）：restart 即关闭其未决升级事件。
+                      _ <- clearRegistryEscalation(resources, rec.sessionId)
+                    yield Right(
+                      s"Restart sent for '${rec.sessionId}': the stuck turn is terminated now; the supervisor will " +
+                        s"respawn it after a short backoff (~5s) and resume from the last persisted checkpoint " +
+                        s"(completed work is kept). NOTE: manual restarts consume the supervisor's circuit-breaker " +
+                        s"budget — after 2 restarts within 5 minutes the task fails with a notification. " +
+                        s"Current task retryCount: ${task.retryCount}."
+                    )
+                }
+          }
+    yield res
 
   /**
    * 父决策销账（v2 反推送风暴批 2026-10-28，修复面①）：父会话对目标会话执行
