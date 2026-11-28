@@ -410,7 +410,13 @@ class RemoteExecutor(
     params: JsonObject,
     ctxOpt: Option[ToolContext] = None
   ): IO[Either[ToolError, String]] =
-    val isBackground = params("run_in_background").flatMap(_.asBoolean).getOrElse(false)
+    // 控制调用（`background_job_id` 在场 = wait/cancel）**恒走控制腿**：它既不是
+    // 「起一条新命令」也不是「执行一条命令」，不该被 `run_in_background` 抢进后台腿
+    // （后台腿会摘本侧生命周期旗标并注入执行 timeout —— 正是 #3296 的注入面）。
+    val isBackground =
+      params("run_in_background").flatMap(_.asBoolean).getOrElse(false) &&
+        RemoteExecutor.bgControlFace(params).isEmpty
+
     // T4 审计用：projectRoot 随 ctx 传递（无 ctx 的 REST/兜底路径记空串）
     val projectRoot = ctxOpt.map(_.projectRoot).getOrElse("")
 
@@ -1139,10 +1145,7 @@ class RemoteExecutor(
     // 本侧生命周期旗标，bgJobId 是对端取消登记的 execKey——对端 runProcess 见
     // 键即登记进 RemoteExecCancelRegistry，bg-cancel 动作按它精确杀树，1/N 判据）。
     val jobId0 = java.util.UUID.randomUUID().toString.take(8)
-    val remoteParams = ensureRemoteTimeout(
-      RemoteExecutor.stripLocalBgFlags(params).add("bgJobId", jobId0.asJson),
-      waitTimeout
-    )
+    val remoteParams = RemoteExecutor.peerParamsFor(params, jobId0, waitTimeout)
     val commandStr = params("command").flatMap(_.asString).getOrElse(toolName)
     val firstLine = commandStr.split('\n').headOption.getOrElse(commandStr).take(80)
     val description = s"[${peer.deviceName}] ${params("description").flatMap(_.asString).getOrElse(firstLine)}"
@@ -1243,6 +1246,63 @@ class RemoteExecutor(
     params: JsonObject,
     ctx: ToolContext
   ): IO[Either[ToolError, String]] =
+    // 分流单点（缺陷 #3296）：控制调用（`background_job_id` 在场 = wait/cancel）与
+    // 命令调用是两种语义——命令腿要「注入执行 timeout + 到点收编」，控制腿两件都
+    // 不要（见 [[executeControlSync]]）。禁把两副纪律合成一份，历史上那份合成就是
+    // 「给一次合法取消塞了一个 timeout ⇒ 对端模式互斥报错」。
+    RemoteExecutor.bgControlFace(params) match
+      case Some(face) => executeControlSync(peer, toolName, params, ctx, face)
+      case None => executeForegroundCommand(peer, toolName, params, ctx)
+
+  /**
+   * 背景任务控制腿（`background_job_id` 在场：wait / cancel）——缺陷 #3296 的修复面。
+   *
+   * 三条纪律，每条都对应一次真实误伤：
+   *  ① **不注入执行 timeout**：控制调用里的 `timeout` 是**等待预算**，不是命令执行
+   *     上限。旧腿无条件经 [[ensureRemoteTimeout]] 塞 1h 执行档 ⇒ 对 `cancel` 直接
+   *     触发对端 `BashTool` 的模式互斥（`cancel_background_job` + `timeout`），一次
+   *     合法取消被拒；对 `wait` 则把对端自己的等待默认档顶成 1h。控制腿**原样转发**
+   *     （只带调用方自己给的 timeout），模式合法性由**接收端**判——不替他判，也不
+   *     为兼容转发错误去放松接收端校验。
+   *  ② **不收编**：等待到点 ≠「命令没跑完」。命令腿的收编语义在这里会把一次 wait
+   *     变成一个新的后台任务，模型收到的回执与它问的 job 无关 ⇒ 控制腿直发、结果
+   *     原样回：不铸新 jobId、不摘本侧生命周期旗标（对端因此看得见
+   *     `run_in_background` / `persistent` 这类非法组合并照旧拒绝）。
+   *  ③ 本侧只设**传输**上限（[[RemoteExecutor.controlCallNetworkCap]]）= 显式等待预算
+   *     （或缺省的`本侧前台预算`) + 余量，封顶 1h 网络兜底 + 余量：不注入 timeout
+   *     也不许变成无界等待。
+   */
+  private def executeControlSync(
+    peer: PeerInfo,
+    toolName: String,
+    params: JsonObject,
+    ctx: ToolContext,
+    face: RemoteExecutor.BgControlFace
+  ): IO[Either[ToolError, String]] =
+    val jobIdShown = params("background_job_id").flatMap(_.asString).getOrElse("?")
+    val explicitWaitMs = params("timeout").flatMap(_.asNumber).flatMap(_.toLong).filter(_ > 0L)
+    val cap = RemoteExecutor.controlCallNetworkCap(
+      explicitWaitMs,
+      math.max(1L, ctx.bashConfig.foregroundWaitBudgetMs)
+    )
+    logger.info(
+      s"Remote ${face.label} $jobIdShown on ${peer.deviceName}: forwarded verbatim " +
+        s"(no execution timeout injected), transport cap ${cap.toSeconds}s"
+    ) *>
+      executeViaBestPath(peer, toolName, RemoteExecutor.controlPeerParams(params), cap, ctx.projectRoot)
+        .handleErrorWith(e =>
+          IO.pure(Left(ToolError(s"Error: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}")))
+        )
+
+  /**
+   * 命令腿（前台，执行一条真命令）：T7 语义逐字节不变。
+   */
+  private def executeForegroundCommand(
+    peer: PeerInfo,
+    toolName: String,
+    params: JsonObject,
+    ctx: ToolContext
+  ): IO[Either[ToolError, String]] =
     // 上限同源单点（与本地前台腿同一个值、同一处钳法）：显式 timeout 只收窄。
     val budgetMs = math.max(1L, ctx.bashConfig.foregroundWaitBudgetMs)
     val explicitMs = params("timeout").flatMap(_.asNumber).flatMap(_.toLong).filter(_ > 0L)
@@ -1250,10 +1310,9 @@ class RemoteExecutor(
     // 收编用 jobId 先行铸出（下发对端 + 本侧登记行/回执/等待/取消 同一 id）。
     val jobId = java.util.UUID.randomUUID().toString.take(8)
     val networkCap = RemoteExecutor.bgHttpWaitTimeout(persistent = false)
-    val remoteParams = ensureRemoteTimeout(
-      RemoteExecutor.stripLocalBgFlags(params).add("bgJobId", jobId.asJson),
-      networkCap
-    )
+    // 对端面参数单点（控制调用不注入执行 timeout / 不挂 bgJobId —— 见
+    // [[RemoteExecutor.peerParamsFor]]；命令调用与改前逐字节同形）。
+    val remoteParams = RemoteExecutor.peerParamsFor(params, jobId, networkCap)
     val commandStr = params("command").flatMap(_.asString).getOrElse(toolName)
     val firstLine = commandStr.split('\n').headOption.getOrElse(commandStr).take(80)
     val description = s"[${peer.deviceName}] ${params("description").flatMap(_.asString).getOrElse(firstLine)}"
@@ -1284,7 +1343,7 @@ class RemoteExecutor(
       _ <- hbFiber.cancel
     yield result
     end for
-  end executeForegroundSync
+  end executeForegroundCommand
 
   /**
    * 刷新 registry 的 **进程侧** 活动戳（远程等待期间保持「对端还在跑」的旁证）。
@@ -2300,20 +2359,10 @@ class RemoteExecutor(
 
   // ---- Helpers ----
 
-  /**
-   * Ensure remote params have a timeout matching the HTTP timeout.
-   * Without this, the remote BashTool uses its default 30s timeout,
-   * causing premature timeout for long-running remote tasks.
-   *
-   * `waitTimeout` 与本侧 fiber 的等待上限同源同值（bgHttpWaitTimeout 判据）：
-   * persistent 服务型设备任务两侧同豁免——缺省 = BgTimeout（前台腿现状零漂移）。
-   */
-  private def ensureRemoteTimeout(
-    params: JsonObject,
-    waitTimeout: FiniteDuration = RemoteExecutor.BgTimeout
-  ): JsonObject =
-    if params.contains("timeout") then params
-    else params.add("timeout", waitTimeout.toMillis.asJson)
+  // 🔴 `ensureRemoteTimeout`（旧的无条件执行 timeout 注入）已上移伴生 object 并按调用面
+  // 分流为 [[RemoteExecutor.executionPeerParams]] / [[RemoteExecutor.controlPeerParams]]
+  // （缺陷 #3296）：无条件注入会把一次合法的 `background_job_id` +
+  // `cancel_background_job` 变成对端 `BashTool` 眼里的非法组合。此处不留第二份实现。
 
   // resolvePeer 已上移至伴生 object（xdev 批：纯函数 + 同包可测）——
   // 类内调用点经 `RemoteExecutor.resolvePeer` 限定，行为零变化。
@@ -2423,6 +2472,116 @@ object RemoteExecutor:
   def parsePersistent(params: JsonObject): Boolean =
     params("persistent").flatMap(_.asBoolean).getOrElse(false)
 
+  // ---- 对端面参数的单点构造（缺陷 #3296 根因所在，纯函数，spec 直测）----
+
+  /**
+   * 执行类调用（命令腿 / 后台腿）的对端参数：摘本侧生命周期旗标 + 挂对端取消登记的
+   * `bgJobId` + 注入与 HTTP 等待上限同源同值的**执行** `timeout`（缺省不覆盖调用方
+   * 已给的值）。
+   *
+   * 注入的动因不变：对端 `BashTool` 的缺省执行档只有 30s，长命令会在对端先「超时」。
+   * 纪律：**只有执行类调用可以带这档 timeout**——控制类调用见 [[controlPeerParams]]。
+   */
+  def executionPeerParams(params: JsonObject, bgJobId: String, waitTimeout: FiniteDuration): JsonObject =
+    val base = stripLocalBgFlags(params).add("bgJobId", bgJobId.asJson)
+    if base.contains("timeout") then base else base.add("timeout", waitTimeout.toMillis.asJson)
+
+  /**
+   * 控制类调用（`background_job_id` 在场 = wait/cancel）的对端参数：**原样转发**。
+   *
+   * 三条都不做，每条都有理由（缺陷 #3296：这三条旧腿全做了）：
+   *  ① **不注入执行 `timeout`**：控制调用的 `timeout` 是**等待预算**。注入执行档
+   *     对 `cancel` 直接构成对端 `BashTool` 判定里的非法组合
+   *     （`background_job_id` + `cancel_background_job` + `timeout`）⇒ 一次合法取消被
+   *     拒；对 `wait` 则把对端自己的等待缺省档顶成本侧的 1h 网络兜底。
+   *  ② **不挂 `bgJobId`**：那是「对端执行登记表」的 execKey，控制调用不在对端起进程。
+   *  ③ **不摘本侧生命周期旗标**：`run_in_background`/`persistent` 与 `background_job_id`
+   *     同时出现就是非法组合，**接收端**必须看得见它并照旧拒绝（本侧不为兼容转发
+   *     而替它遮掩）。
+   */
+  def controlPeerParams(params: JsonObject): JsonObject = params
+
+  /**
+   * 对端面参数构造**唯一分流点**：控制调用 ⇒ [[controlPeerParams]]（原样）；执行类调用
+   * ⇒ [[executionPeerParams]]（摘旗标 + 挂 bgJobId + 注入执行 timeout）。
+   * 三个下发调用点（前台命令腿 / 后台腿 / 控制腿）同源消费本函数，禁第二份写法。
+   */
+  def peerParamsFor(params: JsonObject, bgJobId: String, waitTimeout: FiniteDuration): JsonObject =
+    if bgControlFace(params).isDefined then controlPeerParams(params)
+    else executionPeerParams(params, bgJobId, waitTimeout)
+
+  // ---- 背景任务控制面（wait/cancel）判据单点（缺陷 #3296，纯函数，spec 直测）----
+
+  /** 控制调用面：`wait`（等一个已有 job）/ `cancel`（取消它）。命令调用 = None。 */
+  enum BgControlFace(val label: String):
+    case Wait extends BgControlFace("bgwait")
+    case Cancel extends BgControlFace("bgcancel")
+
+  /**
+   * 一次远端 Bash 调用的控制面判读（`None` = 命令调用）。
+   *
+   * 判据与本地 `BashTool` 的模式表同轴：`background_job_id` 在场 ⇒ 「管一个已有 job」
+   * （`command` 必须缺席）。**非法组合不在这里判**——那是接收端 `BashTool` 的职责；
+   * 本判据只回答「本侧该怎么对待这条调用」（要不要注入执行 timeout / 要不要收编）。
+   */
+  def bgControlFace(params: JsonObject): Option[BgControlFace] =
+    params("background_job_id").flatMap(_.asString).map(_.trim).filter(_.nonEmpty).map { _ =>
+      if params("cancel_background_job").flatMap(_.asBoolean).getOrElse(false) then BgControlFace.Cancel
+      else BgControlFace.Wait
+    }
+
+  /** 控制调用允许的传输余量（下发 + 对端作答 + 回程）。 */
+  val ControlCallSlackMs: Long = 60_000L
+
+  /**
+   * 控制调用的**本侧传输上限**：显式等待预算原值 + 余量；无显式值 ⇒ 本侧前台预算 +
+   * 余量。封顶 = 1h 网络兜底 + 余量——不注入执行 timeout 不等于允许无界等待。
+   *
+   * `explicitWaitMs` 原值（不并入 `min(显式, 本侧前台预算)` 钳法）：那是**命令**腿「本侧
+   * 前台最多占用多久」的语义；控制调用的显式值是对端的等待预算，钳它就是把模型要的
+   * 等待时长私自减半。
+   */
+  def controlCallNetworkCap(explicitWaitMs: Option[Long], foregroundBudgetMs: Long): FiniteDuration =
+    val base = math.max(1L, explicitWaitMs.getOrElse(math.max(1L, foregroundBudgetMs)))
+    (base + ControlCallSlackMs).min(BgTimeout.toMillis + ControlCallSlackMs).millis
+
+  /** 背景任务控制的**归属**裁决（谁能替这个 jobId 说话）。 */
+  enum BgControlRoute:
+    /** 宿主管辖：注册表/留存区有一行。本机 `BashTool` 是权威——带设备名的行由它按
+      * **行里的设备**转发取消（模型的 `device` 不得改写归属）。 */
+    case HostLocal
+
+    /** 宿主无行，但调用方**显式点名**了对端：投该对端（对端先行收编的 job 只在设备
+      * 侧有行，本侧看不到它）。 */
+    case Peer(deviceName: String)
+
+    /** 宿主无行且无显式对端 ⇒ 无可靠归属：明确报错，不猜、不盲发远端取消。 */
+    case Refuse(jobId: String)
+
+  /**
+   * bgwait/bgcancel 的归属裁决（**唯一判据点**，纯函数，spec 直测；语义见
+   * [[BgControlRoute]]）。`explicitPeer` = 模型**显式**写下的对端名（`device="local"`
+   * 与缺省都不算，本机名自指也不算）。
+   *
+   * 🔴 会话默认设备（引擎身份）**不参与**本裁决：它不是所有权声明，让它决定「这次等待/
+   * 取消发给谁」就是把一条身份配置误当成一条归属事实。
+   */
+  def routeBgControl(jobId: String, hostKnown: Boolean, explicitPeer: Option[String]): BgControlRoute =
+    if hostKnown then BgControlRoute.HostLocal
+    else
+      explicitPeer.map(_.trim).filter(_.nonEmpty) match
+        case Some(device) => BgControlRoute.Peer(device)
+        case None => BgControlRoute.Refuse(jobId)
+
+  /**
+   * 无可靠归属时的显式拒绝文案：点名 job id、说明**零投递**，并给出两条出路
+   * （显式点名设备 / 丢掉 background_job_id）。禁静默当成「已处理」。
+   */
+  def unattributedBgControlError(jobId: String): String =
+    s"""background_job_id "$jobId" has no reliable owner on this host: no registered background job and no retained output under that id. """ +
+      "The call was NOT dispatched anywhere — no blind wait/cancel guess. " +
+      s"""If that job lives on a device, name it explicitly: Bash(device: "<device-name>", background_job_id: "$jobId", ...); otherwise drop background_job_id and start the command again."""
+
   /**
    * 浏览面单件大小闸（dropbox 大件通道引导线之上的硬闸；与 10MiB capture 闸分档）。
    * M2 起真源在伴生对象（BrowseGetLoop 首响应闸与实例腿同参一处，禁两处漂移）。
@@ -2531,20 +2690,38 @@ object RemoteExecutor:
       val props = schema("properties")
         .flatMap(_.asObject)
         .getOrElse(JsonObject.empty)
+      val enforceRequired = nebflow.core.device.FleetConfig.enforceExplicitDevice
       val deviceDescription =
-        if nebflow.core.device.FleetConfig.enforceExplicitDevice then
+        if enforceRequired then
           "Target device name — REQUIRED on EVERY call (fleet.enforceExplicitDevice is ON; calls without it are refused). Use the device's name from the available devices list; \"local\" for this machine."
         else
           "Target device name. Use the device's name from the available devices list. Defaults to local device if omitted."
-      props.add(
-        "device",
-        io.circe.Json.obj(
-          "type" -> "string".asJson,
-          "description" -> deviceDescription.asJson
-        )
-      ) match
-        case newProps =>
-          schema.add("properties", newProps.asJson)
+      val withDevice = schema.add(
+        "properties",
+        props
+          .add(
+            "device",
+            io.circe.Json.obj(
+              "type" -> "string".asJson,
+              "description" -> deviceDescription.asJson
+            )
+          )
+          .asJson
+      )
+      // 二态收口（缺陷 #3296 面）：开关开 ⇒ `device` 进 `required`（schema 与引擎
+      // 拒绝行为同源，模型在**协议层**就看到必填）；开关关 ⇒ `required` 逐字原样
+      // （不新增、不改写、不补空数组——旧 schema 字节不变）。
+      if enforceRequired then requireDevice(withDevice) else withDevice
+
+  /**
+   * 把 `device` 并入 schema 的 `required`：既有必填项**逐项保留、顺序不变、
+   * 不重复**（非 remoteable 工具、开关关的 schema 不走本函数）。
+   */
+  def requireDevice(schema: JsonObject): JsonObject =
+    val existing = schema("required").flatMap(_.asArray).map(_.toList).getOrElse(Nil)
+    val names = existing.flatMap(_.asString)
+    if names.contains("device") then schema
+    else schema.add("required", io.circe.Json.arr((existing :+ "device".asJson)*))
 
   /**
    * 工具 schema 是否**自陈** `device` 输入键（stray 判据的豁免面，2026-10-26
