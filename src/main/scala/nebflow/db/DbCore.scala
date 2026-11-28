@@ -674,7 +674,7 @@ final class DbHandle private[db] (
 
   def openPending(card: PendingRecord.PendingCard): IO[Long] = IO.blocking {
     val stream = card.kind match
-      case PendingRecord.KindPermission | PendingRecord.KindMcpPermission =>
+      case PendingRecord.KindPermission | PendingRecord.KindMcpPermission | PendingRecord.KindPluginMount =>
         PendingStream.Permission
       case PendingRecord.KindAskUser => PendingStream.Ask
       case k => throw new IllegalArgumentException(s"unknown pending kind: $k")

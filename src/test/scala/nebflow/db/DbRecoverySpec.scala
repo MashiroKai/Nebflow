@@ -75,6 +75,23 @@ class DbRecoverySpec extends CatsEffectSuite:
 
     end try
 
+  test("mount approval full payload survives restart without changing ordinary recovery"):
+    val root = Files.createTempDirectory("db-recovery-mount")
+    val a = openDb(root)
+    val payload = Json.obj("session" -> Json.fromString("s"), "generation" -> Json.fromString("uuid"), "deadline" -> Json.fromLong(12345))
+    val card = PendingRecordTest.card("mount-1", kind = "PluginMount").copy(payload = payload)
+    a.openPending(card).unsafeRunSync()
+    a.openPending(PendingRecordTest.card("ask-1", kind = "AskUser")).unsafeRunSync()
+    a.simulateCrash()
+    val b = openDb(root)
+    try
+      val plan = b.recoverPendingD8().unsafeRunSync()
+      val mounts = plan.reinstall.filter(_.requestId == "mount-1")
+      assertEquals(mounts.size, 1)
+      assertEquals(mounts.head.mountPayload, Some(payload))
+      assertEquals(plan.expiredAsks.map(_.requestId), List("ask-1"))
+    finally b.close()
+
   test("V8: notify-guard cooldown survives restart (never reset to zero)"):
     val root = Files.createTempDirectory("db-recovery-guard")
     val a = openDb(root)

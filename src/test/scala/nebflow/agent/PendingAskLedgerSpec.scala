@@ -52,6 +52,15 @@ class PendingAskLedgerSpec extends CatsEffectSuite:
       sourceSession = "src-x"
     )
 
+  test("mount pending is never rebuilt as an ordinary permission card") {
+    import nebflow.db.format.PendingRecord
+    val card = PendingRecord.PendingCard("mount", PendingRecord.KindPluginMount, "root", "source", "agent", "question", Json.obj())
+    val mount = PendingRecord.openRow(1L, card, 0L)
+    val ordinary = PendingRecord.openRow(2L, card.copy(kind = PendingRecord.KindPermission), 0L)
+    assert(!PendingAskLedger.mayReinstallAsOrdinaryCard(mount))
+    assert(PendingAskLedger.mayReinstallAsOrdinaryCard(ordinary))
+  }
+
   // ── 台账本面 ──────────────────────────────────────────────────────────
 
   test("record/load roundtrip persists across instances (file is the authority)") {
