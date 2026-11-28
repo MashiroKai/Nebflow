@@ -301,6 +301,9 @@ object LlmKernel:
     val accounts = IO {
       CacheStats.record(providerId, model, usage)
       CacheAttribution.observeUsage(sessionId, providerId, model, usage, kind = kind)
+      // cache-keepwarm 批（2026-11-28）：保活登记的**唯一**生产点。纯内存登记、
+      // 零网络（只有 active 模式的调度 tick 才会发请求）；未安装运行时 ⇒ 零动作。
+      KeepWarmRuntime.observeBusinessCall(call, outcome)
     }.void
     val storeRow = usage match
       case None => IO.unit

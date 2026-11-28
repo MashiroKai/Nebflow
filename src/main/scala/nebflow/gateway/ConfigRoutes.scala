@@ -630,12 +630,14 @@ private[gateway] object ConfigRoutes:
             (
               sharedResources.freezeScheduleRef.get,
               sharedResources.thinkingConfigRef.get,
-              sharedResources.toolResultTtlRef.get
-            ).mapN { (wsCfg, thCfg, ttlCfg) =>
+              sharedResources.toolResultTtlRef.get,
+              sharedResources.cacheGovernanceRef.get
+            ).mapN { (wsCfg, thCfg, ttlCfg, cgCfg) =>
               Map[String, io.circe.Json](
                 "workSchedule" -> wsCfg.asJson,
                 "thinkingConfig" -> thCfg.asJson,
-                "toolResultTtl" -> ttlCfg.asJson
+                "toolResultTtl" -> ttlCfg.asJson,
+                "cacheGovernance" -> nebflow.llm.CacheGovernanceConfig.toJson(cgCfg)
               )
             }.flatMap { runtimeOverrides =>
               ConfigService.updateConfig(cfgStr, runtimeOverrides).flatMap {

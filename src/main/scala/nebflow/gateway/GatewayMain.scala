@@ -40,6 +40,20 @@ import scala.concurrent.duration.*
 object GatewayMain extends IOApp:
   private val logger = NebflowLogger.forName("nebflow.gateway")
 
+  /**
+   * 保温调度 ticker（cache-keepwarm 批 2026-11-28）：**只有 `mode = active` 才启动**
+   * ——shadow/off 下零 fiber、零请求（决策与记账发生在业务请求侧，不需要 ticker）。
+   * 循环自带自停条件（运行时实例被替换即退出），因此热重启不会累积重复 loop。
+   */
+  private def startKeepWarmTicker(cfg: nebflow.llm.CacheGovernanceConfig): IO[Unit] =
+    if cfg.keepWarm.mode != nebflow.llm.KeepWarmMode.Active then IO.unit
+    else
+      nebflow.llm.KeepWarmRuntime.installed match
+        case None => IO.unit
+        case Some(rt) =>
+          IO(logger.infoSync("cache-governance: keep-warm ticker started (mode=active)")) *>
+            rt.runForever(IO.never[Unit]).start.void
+
   private[gateway] def configureDnsCacheTtl(): Unit =
     Security.setProperty("networkaddress.cache.ttl", "30")
     Security.setProperty("networkaddress.cache.negative.ttl", "5")
@@ -755,6 +769,30 @@ object GatewayMain extends IOApp:
                           nebflow.core.compact.ToolResultTtlConfig.load(config.toolResultTtl)
                         val toolResultTtlRef: Ref[IO, nebflow.core.compact.ToolResultTtlConfig] =
                           Ref.unsafe(toolResultTtlCfg)
+                        // 缓存治理（cache-keepwarm 批 2026-11-28）：`cacheGovernance`
+                        // 节 fail-safe 装载（缺节/非法 ⇒ 保温 shadow + 冷压关闭 ⇒
+                        // 零真实请求）。价格表未配置 ⇒ 一律 shadow（失败闭锁）。
+                        // 保温运行时装进进程单例：`mode != off` 时才登记；只有
+                        // `mode = active` 才会真的发请求（默认 shadow）。
+                        val cacheGovCfg = nebflow.llm.CacheGovernanceConfig.load(config.cacheGovernance)
+                        val cacheGovernanceRef: Ref[IO, nebflow.llm.CacheGovernanceConfig] =
+                          Ref.unsafe(cacheGovCfg)
+                        nebflow.llm.KeepWarmRuntime.install(
+                          nebflow.llm.KeepWarmRuntime.create(
+                            cfg = cacheGovCfg,
+                            table = cacheGovCfg.pricing,
+                            send = call =>
+                              nebflow.llm.kernel.LlmKernel
+                                .run(registry, call)
+                                .map(out => out.toRight(s"${call.purpose}: candidate chain exhausted").map(_ => ())),
+                            clockMs = () => System.currentTimeMillis()
+                          )
+                        )
+                        logger.infoSync(
+                          s"cache-governance: mode=${cacheGovCfg.keepWarm.mode.name} " +
+                            s"pricing-rows=${cacheGovCfg.pricing.rows} " +
+                            s"cold-precompact=${cacheGovCfg.coldPreCompact.enabled}"
+                        )
                         // C2-6（/api/nf-file 断凭据腿批）：按 path 短时票据存储。
                         // TTL = nebflow.json 的 nfFile.ticketTtlSeconds（R3，默认
                         // 1800s）；issue 路径按 mtime 节流重读，改配置无需重启。
@@ -771,6 +809,7 @@ object GatewayMain extends IOApp:
                         val sandboxCfg = nebflow.core.sandbox.SandboxConfig.load(config.sandbox)
                         nebflow.core.sandbox.SandboxRuntime.init(sandboxCfg)
                         logger.info(s"${Branding.productName} ${nebflow.Version.string}") *>
+                          startKeepWarmTicker(cacheGovCfg) *>
                           // 台账 #916 detached-apply boot 对账：上一个 OS 托管 apply 若死在
                           // 中途（registered/stopped/starting…），这里只记证据 + 改写
                           // interrupted 相，绝不据 state 自启/自停——选取面只认 pointer/winsort。
@@ -839,6 +878,7 @@ object GatewayMain extends IOApp:
                                     voiceMutedRef = voiceMutedRef,
                                     freezeScheduleRef = freezeScheduleRef,
                                     toolResultTtlRef = toolResultTtlRef,
+                                    cacheGovernanceRef = cacheGovernanceRef,
                                     bashResilience = nebflow.shared.BashResilienceConfig(
                                       hardTimeoutMs = config.bashBackgroundHardTimeoutMs
                                         .getOrElse(nebflow.shared.Defaults.BashBackgroundHardTimeoutMs),

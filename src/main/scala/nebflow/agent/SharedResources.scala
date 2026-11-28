@@ -154,6 +154,15 @@ case class SharedResources(
   toolResultTtlRef: Ref[IO, nebflow.core.compact.ToolResultTtlConfig] =
     Ref.unsafe[IO, nebflow.core.compact.ToolResultTtlConfig](nebflow.core.compact.ToolResultTtlConfig()),
   /**
+   * 缓存治理配置（cache-keepwarm 批 2026-11-28）：`stand.json → cacheGovernance`
+   * fail-safe 装载（GatewayMain 注入；缺省 = 保温 shadow + 冷压关闭 ⇒ 零真实请求）。
+   * Ref 化的理由与 toolResultTtlRef 同：**配置面热更键必须有内存权威值**，否则
+   * 任意 provider 类保存会用陈旧快照回滚本节（ConfigService §updateConfig 注释）。
+   * 带默认值 ⇒ 既有测试的 SharedResources 构造零改动。
+   */
+  cacheGovernanceRef: Ref[IO, nebflow.llm.CacheGovernanceConfig] =
+    Ref.unsafe[IO, nebflow.llm.CacheGovernanceConfig](nebflow.llm.CacheGovernanceConfig.default),
+  /**
    * Bash 卡死防护阈值（#391）：GatewayMain 从 nebflow.json 顶层键 fail-safe
    * 读取（bashAutoBackgroundMs/bashBackgroundHardTimeoutMs/bashStuckWindowSec），
    * 经 AgentCore 注入 ToolContext → BashTool。带默认值 → 既有测试构造零改动。

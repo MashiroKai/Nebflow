@@ -664,6 +664,15 @@ case class NebflowServiceConfig(
    */
   toolResultTtl: Option[io.circe.Json] = None,
   /**
+   * 缓存治理节（cache-keepwarm 批 2026-11-28，设计
+   * `openspec/changes/cache-keepwarm-cold-compaction/design.md` §4.4）：顶层
+   * `cacheGovernance` 节原样 JSON——`CacheGovernanceConfig.load` fail-safe 解析
+   * （缺节/非法 ⇒ 缺省 = 保温 shadow、冷压关闭 ⇒ **零真实请求**）。
+   * 三个子节：`pricingByModel`（按 provider/model/route 的价格与 TTL）、
+   * `keepWarm`（保温调度）、`coldPreCompact`（冷态小模型预压缩）。
+   */
+  cacheGovernance: Option[io.circe.Json] = None,
+  /**
    * 执行环境 provider 配置节（§G.1；拆围栏批 S3 起语义 = design §4.2 的
    * `sandbox.provider`）：顶层 sandbox 节原样 JSON——SandboxConfig.load fail-safe
    * 解析（absent → 缺省 provider=host / enabled=true）。provider 取值非法或
