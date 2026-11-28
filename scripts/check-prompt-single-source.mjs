@@ -108,6 +108,13 @@ const RULES = [
     allowOther: [],
     why: '本批去重项：原在 BuiltinAgents 出现两次（逐字相同），现在只剩 catalog 一处。',
   },
+  {
+    id: 'S6 五步法执行面纪律（单源）',
+    literal: '## Five-step engineering discipline',
+    expectIn: { [CATALOG]: 1 },
+    allowOther: [],
+    why: 'node 与 delegate 两面共享的马斯克五步法执行面纪律单源，禁止在其他文件复制。',
+  },
 
   // ── 压缩提示（PromptCatalog.Compact）──
   {
