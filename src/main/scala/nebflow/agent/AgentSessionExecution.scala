@@ -13,6 +13,7 @@ import nebflow.core.compact.*
 import nebflow.core.hooks.*
 import nebflow.core.project.{NodeRoles, ProjectRuntimeRegistry, ProjectStore}
 import nebflow.core.tools.*
+import nebflow.llm.kernel.KernelCallSites
 import nebflow.llm.{Fallback, TurnBudgetExceeded}
 import nebflow.neblink.core.*
 import nebflow.shared.given
@@ -653,6 +654,53 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           // 轨道二 #5: hot-read the dedicatedAgents flag once per turn — flows
           // into tool stripping (T1 leaf display tools) + identity clause.
           guardrailsOn <- nebflow.core.Guardrails.enabled
+          // ── 冷态小 LLM 预压缩 L1（cache-keepwarm 批 2026-11-28，设计 §3.1；**默认关**）
+          // 与 L0（上文 FastMicroCompact）同一位置、同一写回语义：命中即替换
+          // stateForLlm 的历史（`stateWithReminder` 由它派生 ⇒ 请求与落盘同源）。
+          // 四条不变量全在 ColdPreCompaction/ColdPreCompact 内：受控开关、冷态、
+          // 成本门（价格未知 ⇒ 拒）、超时/保真失败/小模型=主模型 ⇒ 无损回退。
+          // 压缩轮/ask 轮/受保护执行跳过（与 L0 的排除面逐项一致）。
+          coldCfg <- resources.cacheGovernanceRef.get
+          coldOutcome <-
+            if isCompactTurn || isAskTurn || protectedHandle.nonEmpty then
+              IO.pure(None: Option[ColdPreCompact.Outcome])
+            else
+              ColdPreCompaction.run(
+                messages = stateForLlm.messages,
+                nowMs = System.currentTimeMillis(),
+                cfg = coldCfg,
+                mainRef = freshDef.model.flatMap(_.preferred),
+                smallRef = nebflow.core.SchemePolicy.smallLlmModel().preferred,
+                callSmall = msgs =>
+                  nebflow.llm.kernel.LlmKernel
+                    .run(
+                      resources.providerRegistry,
+                      nebflow.llm.kernel.LlmKernel.KernelCall(
+                        site = nebflow.llm.kernel.KernelCallSites.ColdPreCompact,
+                        systemPrefix =
+                          nebflow.llm.kernel.LlmKernel.SystemPrefix.Absent(KernelCallSites.ColdPreCompactAbsence),
+                        messages = msgs,
+                        source = nebflow.llm.kernel.LlmKernel.CandidateSource.SmallLlmModel,
+                        sessionId = stateForLlm.sessionId,
+                        agentId = Some(agentDef.name),
+                        maxTokensOverride = Some(nebflow.shared.Defaults.ProbeMaxTokens),
+                        meterKind = nebflow.llm.kernel.LlmKernel.MeterKind.Probe,
+                        cacheBreakpoints = nebflow.llm.CacheBreakpoints.StablePrefix
+                      )
+                    )
+                    .map(_.map(_.reply))
+              )
+          _ = coldOutcome.foreach { o =>
+            logAgentEvent(
+              agentDef,
+              depth,
+              state.sessionId,
+              state.sessionName,
+              "cold-pre-compact",
+              s"${o.reason} before=${stateForLlm.messages.size} after=${o.messages.size}"
+            )
+          }
+          stateForCold = coldOutcome.map(o => stateForLlm.withMessages(o.messages)).getOrElse(stateForLlm)
           allowedTools = buildAllowedToolSet(
             freshDef,
             depth,
@@ -941,10 +989,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             if isCompactTurn || isAskTurn then Nil
             else turnCtx.branchChange.toList.map(r => Message(MessageRole.User, Left(r.render)))
           stateWithReminder =
-            if pluginSurfaceMsg.isEmpty then stateForLlm
+            if pluginSurfaceMsg.isEmpty then stateForCold
             else
-              stateForLlm.withMessages(
-                SystemReminders.prunePluginSurfaceReminders(stateForLlm.messages ++ pluginSurfaceMsg)
+              stateForCold.withMessages(
+                SystemReminders.prunePluginSurfaceReminders(stateForCold.messages ++ pluginSurfaceMsg)
               )
           // Cache v2: persist the rebuilt systemStable + snapshot in state at
           // lifecycle nodes (next turns reuse it). Non-lifecycle turns keep the

@@ -72,6 +72,15 @@ object FastMicroCompact:
         case _ =>
           doCompact(messages)
 
+  /**
+   * 冷态判定已由调用方完成时的入口（cache-keepwarm 批 2026-11-28）：跳过内部的
+   * `System.currentTimeMillis()` 冷态检查，直接按规则压缩。语义与 `apply` 的
+   * `doCompact` 分支逐字相同（同一实现，单点无复制）——供 [[ColdPreCompact]] 在
+   * 注入时钟的虚拟时间轴上执行 L0。
+   */
+  def compactForced(messages: List[Message]): Option[List[Message]] =
+    if messages.isEmpty then None else doCompact(messages)
+
   private def doCompact(messages: List[Message]): Option[List[Message]] =
     // Collect compactable tool_use IDs in order of appearance
     val allToolUseIds = messages.flatMap {
