@@ -131,6 +131,25 @@
 #     （只跑编译预检，不 canary/不杀/不起），供自检与「本机是否有可编译代码」体检；
 #     NEBFLOW_RESTART_SBT_BIN 为自检注入点。
 
+# v4.7（2026-11-28 跨平台复用批，作者裁定：「我们应该复用 mac 的 stand-restart.sh --hot
+#   作为我们的重启方案」）——**同一个入口进 Windows，不另造一套热重启编排**:
+#   A 平台原语抽成 OS adapter（`ops/stand-restart-os.sh` = macOS/POSIX 历史实现逐字搬移；
+#     `ops/stand-restart-os.win.sh` = Windows 实现 + `ops/stand-restart-winproc.py`）。
+#     本文件继续独占全部编排与护栏；adapter 只回答「怎么问端口/进程表、怎么发信号、
+#     怎么起一个脱离的进程、怎么读 mtime」，不含任何判定分支。adapter 缺失或缺函数
+#     ⇒ 启动期 fail-closed（不静默退回某平台原语）。
+#   B 新增注入口（缺省不变，mac 行为等价）: NEBFLOW_RESTART_DIR（仓目录）、
+#     NEBFLOW_RESTART_CANARY_PORT / NEBFLOW_RESTART_CANARY_HOME（隔离验证）、
+#     NEBFLOW_RESTART_OS_ADAPTER（显式指定 adapter）。
+#   C 起腿 pid 由 adapter 落盘（LEG_PID_FILE / CANARY_PID_FILE）——Windows 上 `$!` 是
+#     启动器的 pid 而不是实例的 pid，不能再用 `$!` 当「新实例」。
+#   D 未改动: 编译预检 / canary / 四信号 / 观察窗 / 杀手梯次 / 进程表验证 / TW 排空 /
+#     自适应就绪 / abort_guard / 通知 / 记账——一条护栏都没删，一行判定都没复制。
+#   已知边界（Windows，实测见报告）: 无 SIGTERM，优雅停机只能「尝试」（CTRL_BREAK 需目标
+#     有控制台；无控制台的实例收不到），实际停机走脚本既有的 TERM→KILL 升级梯次；
+#     无 fork/setsid，「已脱离」判据改为启动器注入的 NEBFLOW_RESTART_DETACHED=1。
+#   E ops/swap-jar.ps1（冷换装）**不是**热重启，本批不改它、也不改它的调用点。
+
 # 文案补注（2026-09-17，纯注释，零行为变更）: 两条易被误读的现状，提示口径在此对齐——
 #   · 优雅停机: 本脚本对实例树发 TERM，实例走 graceful shutdown（GracefulInterruptHook: draining →
 #     在途节点 running→interrupted、result 空、零 failed，重启后通常同轮续跑）——属正常停机形态，非故障。
@@ -171,23 +190,71 @@ set -o pipefail
 
 SELF_PID=$$
 BIN_DIR="$(cd "$(dirname "$0")" && pwd)"   # 辅助脚本（stand-daemonize.py / stand-setsid-exec.py）同目录
+NEBFLOW_BIN_DIR="$BIN_DIR"                 # v4.7: adapter 也按此目录找自身（winproc helper）
+
+# ---------- v4.7（2026-11-28 跨平台复用批，作者裁定「复用 mac 的 stand-restart.sh --hot
+#   作为我们的重启方案」）: OS adapter 缝 ----------
+# 定位: 本脚本是**唯一的**重启编排（编译预检 / canary / 杀手 / 进程表验证 / TW 排空 /
+#   起新腿 / abort_guard / 通知 / 记账）。平台差异只允许出现在 adapter 层：
+#     ops/stand-restart-os.sh       POSIX/macOS（历史实现逐字搬移，行为等价）
+#     ops/stand-restart-os.win.sh   Windows（netstat/Toolhelp 进程原语/无 fork 的启动器）
+#   adapter 的契约、各条差异与实测依据见两个 adapter 文件头；本脚本不写任何平台分支。
+# 纪律: adapter 缺失或缺函数 ⇒ 启动期 fail-closed，绝不静默退回某个平台的原语
+#   （静默退回会让「Windows 上跑的是 mac 的 lsof」这种错误只在杀树时才炸）。
+OS_ADAPTER="${NEBFLOW_RESTART_OS_ADAPTER:-}"
+if [[ -z "$OS_ADAPTER" ]]; then
+  case "$(uname -s 2>/dev/null)" in
+    MINGW*|MSYS*|CYGWIN*) OS_ADAPTER="$NEBFLOW_BIN_DIR/stand-restart-os.win.sh" ;;
+    *)                    OS_ADAPTER="$NEBFLOW_BIN_DIR/stand-restart-os.sh" ;;
+  esac
+fi
+if [[ ! -r "$OS_ADAPTER" ]]; then
+  echo "✗ 找不到 OS adapter: ${OS_ADAPTER}" >&2
+  echo "  已尝试目录: ${NEBFLOW_BIN_DIR}（NEBFLOW_RESTART_OS_ADAPTER 可显式指定）" >&2
+  exit 1
+fi
+# shellcheck source=/dev/null
+. "$OS_ADAPTER"
+OS_ADAPTER_MISSING=""
+for os_fn in os_name os_required_helpers os_python os_self_pid os_pid_on_port os_pids_on_port os_pid_cmdline \
+             os_alive os_ppid os_etime os_children os_proc_table os_term os_kill \
+             os_pids_with_cwd os_mtime os_size os_strict_bind_free os_launch_detached \
+             os_daemonize_self os_self_is_detached os_in_instance_tree os_default_repo_dir \
+             os_default_home os_default_canary_home os_default_tmpdir os_default_sbt; do
+  declare -f "$os_fn" >/dev/null 2>&1 || OS_ADAPTER_MISSING="${OS_ADAPTER_MISSING} ${os_fn}"
+done
+if [[ -n "$OS_ADAPTER_MISSING" ]]; then
+  echo "✗ OS adapter 缺函数（${OS_ADAPTER}）:${OS_ADAPTER_MISSING}" >&2
+  echo "  契约见 ops/stand-restart-os.sh 文件头；两侧必须实现同一组原语" >&2
+  exit 1
+fi
+# 进程空间唯一化: 改动前 SELF_PID=$$ 在 mac 上就是进程表里的 pid；Windows 的进程表、
+# 端口监听者与信号都在 winpid 空间（MSYS 的 $$ 是另一套编号），由 adapter 回答。
+SELF_PID="$(os_self_pid)"
 
 # 端口对调（作者令 2026-10-23 微信，9.19 重装自有根批收尾）: 默认改 6138——下次重启生效，
 #   让出 8080 给 9.19（其自有根启动器 ~/.nebflow/bin/nebflow 缺省 8080）。旧行为可
 #   NEBFLOW_RESTART_PORT=8080 注回（v4.1 注入口不变）；对调前 8080 活实例须由作者自行停机，
 #   本脚本只处置 6138 目标端口，绝不触碰 8080 上的任何进程。
 PORT="${NEBFLOW_RESTART_PORT:-6138}"       # v4.3: 默认 6138（端口对调落地）；v4.1: 端口可注入（隔离验证用）
-CANARY_PORT=8081
-CANARY_HOME="$HOME/.nebflow-canary"
+CANARY_PORT="${NEBFLOW_RESTART_CANARY_PORT:-8081}"   # v4.7: 隔离验证可注入（缺省不变）
+CANARY_HOME="${NEBFLOW_RESTART_CANARY_HOME:-$(os_default_canary_home)}"
 NF_HOME="${STAND_HOME:-$HOME/.stand}"   # 2026-10-23 对齐现役数据根（原值 ~/.nebflow 系 rebrand 前旧账，S2/S3/S4/notify 全指错家）；
                                         # 2026-11-03 改名批: 补 STAND_HOME 注入口（与 ops/bin/stand-cli-lib.sh stand 品牌解析链同源，
                                         # 缺省不变——沙箱化测试由此把四信号读数指进隔离 home）
 LOG="$NF_HOME/logs/nebflow.log"
-NEBFLOW_DIR="$HOME/Claude code/Stand"   # 2026-10-23 仓目录更名对齐（旧 Nebflow 目录仍在，不修会从旧树编译起实例）
+# 2026-10-23 仓目录更名对齐（旧 Nebflow 目录仍在，不修会从旧树编译起实例）。
+# v4.7: mac 缺省仍是 $HOME/Claude code/Stand（adapter 原值）；Windows 由自身部署位反推，
+#   两侧都可 NEBFLOW_RESTART_DIR 显式注入（隔离验证/异常布局用）。
+NEBFLOW_DIR="${NEBFLOW_RESTART_DIR:-$(os_default_repo_dir)}"
 # Isolated fixtures override only the output root; production paths stay unchanged.
-RESTART_TMPDIR="${NEBFLOW_RESTART_TMPDIR:-/tmp}"
+RESTART_TMPDIR="${NEBFLOW_RESTART_TMPDIR:-$(os_default_tmpdir)}"
 SBT_OUT="$RESTART_TMPDIR/nebflow-sbt-restart.log"
 CANARY_OUT="$RESTART_TMPDIR/nebflow-canary.log"
+# v4.7: 启动器把被起进程的 pid 落这里（mac 侧 pid 与 $! 同值；Windows 侧 $! 是启动器的 pid，
+# 不是实例的 pid —— 统一由 adapter 回答，避免两侧对「谁是新实例」各说一套）。
+LEG_PID_FILE="$RESTART_TMPDIR/nebflow-restart-leg.pid"
+CANARY_PID_FILE="$RESTART_TMPDIR/nebflow-canary.pid"
 WATCH_LOG="$RESTART_TMPDIR/stand-restart-watch.log"
 REPORT="$RESTART_TMPDIR/stand-restart-last-run.txt"
 PREFLIGHT_OUT="$RESTART_TMPDIR/nebflow-preflight-compile.log"
@@ -198,13 +265,26 @@ PAUSE_FLAG="$NF_HOME/logs/watchdog-paused"   # R5: watchdog 维护暂停标志�
 # $NF_HOME/bin；两处都没有 → fail-fast（在任何 spawn 之前断言，绝不带病跑 canary）。
 NEBFLOW_BIN_DIR="$BIN_DIR"
 SELF_PATH="$0"
-if [[ ! -x "$NEBFLOW_BIN_DIR/stand-setsid-exec.py" || ! -x "$NEBFLOW_BIN_DIR/stand-daemonize.py" || ! -f "$SELF_PATH" ]]; then
-  if [[ -x "$NF_HOME/bin/stand-setsid-exec.py" && -x "$NF_HOME/bin/stand-daemonize.py" && -f "$NF_HOME/bin/stand-restart.sh" ]]; then
+# v4.7: 「哪个 helper 是必需的」由 adapter 回答——POSIX 侧是 stand-setsid-exec.py +
+# stand-daemonize.py（启动器与自身脱离的实现件）；Windows 侧这两个不存在也不需要
+# （CreateProcess 直接给独立进程组，无 fork/setsid 可做），因此清单为空。
+REQUIRED_HELPERS="$(os_required_helpers 2>/dev/null)"
+helper_missing=""
+for helper in $REQUIRED_HELPERS; do
+  [[ -x "$NEBFLOW_BIN_DIR/$helper" ]] || helper_missing="${helper_missing} $helper"
+done
+[[ -f "$SELF_PATH" ]] || helper_missing="${helper_missing} ${SELF_PATH}"
+if [[ -n "$helper_missing" ]]; then
+  helper_missing_home=""
+  for helper in $REQUIRED_HELPERS; do
+    [[ -x "$NF_HOME/bin/$helper" ]] || helper_missing_home="${helper_missing_home} $helper"
+  done
+  if [[ -z "$helper_missing_home" && -f "$NF_HOME/bin/stand-restart.sh" ]]; then
     NEBFLOW_BIN_DIR="$NF_HOME/bin"
     SELF_PATH="$NF_HOME/bin/stand-restart.sh"
     echo "[helper] \$0 未解析出 helper 目录（source/eval 调用？BIN_DIR=${BIN_DIR}）——回退规范位 ${NEBFLOW_BIN_DIR}"
   else
-    echo "✗ 找不到辅助脚本 stand-setsid-exec.py / stand-daemonize.py" >&2
+    echo "✗ 找不到辅助脚本/脚本本体:${helper_missing}" >&2
     echo "  已尝试: $BIN_DIR 与 $NF_HOME/bin" >&2
     echo "  请以路径直接调用本脚本（例: $NF_HOME/bin/stand-restart.sh --canary），不要 source" >&2
     exit 1
@@ -290,49 +370,38 @@ done
 
 now_ts()  { date +%s; }
 ts_str()  { date "+%Y-%m-%d %H:%M:%S"; }
-log_age() { local t; t=$(stat -f %m "$LOG" 2>/dev/null) || echo 999999; echo $(( $(now_ts) - t )); }
-pid_on_port() { lsof -nP -tiTCP:"$1" -sTCP:LISTEN 2>/dev/null | head -1; }
-ps_alive() { kill -0 "$1" 2>/dev/null; }
+# v4.7: 前端四个原语改为 adapter 委托——判定语义不变，实现按平台（mac: BSD stat/lsof/kill）。
+log_age() { local t; t=$(os_mtime "$LOG" 2>/dev/null); [[ -n "$t" ]] || { echo 999999; return 0; }; echo $(( $(now_ts) - t )); }
+pid_on_port() { os_pid_on_port "$1"; }
+ps_alive() { os_alive "$1"; }
 
 # ---------- 缺陷 A（v4.1 2026-09-01）：脱离 Nebflow 实例进程树/会话/进程组 ----------
 # 仅当脚本处于实例进程树内时 daemonize（判定只查 ppid 树，不查会话/组相等——launchd 会话下
 # 所有进程同会话，会误伤 watchdog 的同步调用：watchdog 依赖 bash 同步等待重启完成）。
-in_instance_tree() {
-  local port_pid me pp
-  port_pid=$(pid_on_port "$PORT" 2>/dev/null)
-  [[ -z "$port_pid" ]] && return 1
-  me=$$
-  while [[ -n "$me" && "$me" != "1" ]]; do
-    [[ "$me" == "$port_pid" ]] && return 0
-    pp=$(ps -o ppid= -p "$me" 2>/dev/null | tr -d ' ')
-    [[ -z "$pp" || "$pp" == "$me" ]] && return 1
-    me="$pp"
-  done
-  return 1
-}
-if [[ "$(ps -o ppid= -p $$ 2>/dev/null | tr -d ' ')" != "1" ]] \
+# v4.7: 判定与「已脱离」判据都收进 adapter（mac = ppid==1；Windows 无收养语义，用标记）。
+in_instance_tree() { os_in_instance_tree "$PORT"; }
+if ! os_self_is_detached \
    && { [[ "${NEBFLOW_RESTART_FORCE_DETACH:-0}" == "1" ]] || in_instance_tree; }; then
   # ppid==1（已被 launchd 收养）即已脱离实例树，不得再 daemonize——否则 FORCE_DETACH 下
   # 每次 re-exec 都满足条件 → exec 死循环（2026-09-01 隔离验证实测）
-  echo "[detach] 脚本处于实例进程树内（或 FORCE_DETACH）——daemonize 脱离（fork→reparent ppid=1→setsid→exec）"
-  exec python3 "$NEBFLOW_BIN_DIR/stand-daemonize.py" "$SELF_PATH" "$@"
+  echo "[detach] 脚本处于实例进程树内（或 FORCE_DETACH）——daemonize 脱离（fork→reparent→setsid→exec）"
+  os_daemonize_self "$SELF_PATH" "$@"
 fi
 trap '' PIPE   # daemonize 后 Bash 工具管道可能已关闭：忽略 SIGPIPE，防「首个 echo 即死」
 
 # ---------- v4.5 M2: 脱离调用方管道，自持日志 ----------
-# 判据: ppid==1 ⇒ 本进程已是被 daemonize（或 launchd）收养的独立会话领导，其
-# stdout/stderr 仍是**调用方管道**（stand-daemonize.py 只 fork/setsid/exec，未改 fd）。
-# 该管道在调用方退出后无读者 → 写入静默丢弃（旧版 `trap '' PIPE` 后「健康跑完只两行」）。
-# 修法: dup2 到日志文件，此后 stage() 与所有第三方回显全部落盘，与控制台/管道彻底解耦。
-if [[ "$(ps -o ppid= -p $$ 2>/dev/null | tr -d ' ')" == "1" ]]; then
+# 判据: 已脱离 ⇒ stdout/stderr 仍是**调用方管道**（daemonize helper 只 fork/setsid/exec，
+# 未改 fd），该管道在调用方退出后无读者 → 写入静默丢弃（旧版 `trap '' PIPE` 后
+# 「健康跑完只两行」）。修法: dup2 到日志文件，与控制台/管道彻底解耦。
+if os_self_is_detached; then
   maybe_detach_log
   if [[ -n "$DETACH_LOG" ]]; then
     exec >> "$DETACH_LOG" 2>&1
     DETACHED_TO_LOG=1
-    stage "[detach] 已脱离调用方管道: pid=$$ ppid=1，日志=${DETACH_LOG}"
+    stage "[detach] 已脱离调用方管道: pid=$$ ppid=$(os_ppid "$SELF_PID")，日志=${DETACH_LOG}"
   fi
 else
-  stage "[entry] 未脱离调用方（ppid=$(ps -o ppid= -p $$ 2>/dev/null | tr -d ' ')）——仍回显 stdout，同时记账"
+  stage "[entry] 未脱离调用方（pid=${SELF_PID}）——仍回显 stdout，同时记账"
 fi
 
 # sbt 收口（v4.5 M2 顺带；2026-11-04 本机设置剥离批改为无假设的优雅降级）：
@@ -340,11 +409,7 @@ fi
 #   不存在 ⇒ 用 PATH 解析出的系统 sbt；两者都没有 ⇒ 明说缺失并让预检自然失败。
 # 本脚本只**消费**那个位置，不检测它的实现、不依赖它存在。
 if [[ -z "$SBT_BIN" ]]; then
-  if [[ -x "$HOME/.stand/bin/sbt" ]]; then
-    SBT_BIN="$HOME/.stand/bin/sbt"
-  else
-    SBT_BIN="$(command -v sbt 2>/dev/null || echo sbt)"   # 兜底留裸名 sbt：缺失时报错信息可读
-  fi
+  SBT_BIN="$(os_default_sbt)"   # v4.7: 候选位置按平台回答（mac: ~/.stand/bin/sbt → PATH；win: PATH）
 fi
 stage "[entry] sbt=${SBT_BIN}（本机垫片存在则用之，否则系统 sbt；产品不假设其存在）"
 
@@ -380,7 +445,7 @@ sig_mail()  {
     [[ -z "$f" ]] && continue
     # 内容非 "[]" 视为有待投递
     if ! grep -q '^\[\]$' "$f" 2>/dev/null; then
-      if [[ $(stat -f %z "$f" 2>/dev/null || echo 0) -gt 4 ]]; then
+      if [[ $(os_size "$f" 2>/dev/null || echo 0) -gt 4 ]]; then
         echo "S2:mail RED(${f#$NF_HOME/sessions/})"; busy=1; return 1
       fi
     fi
@@ -393,7 +458,7 @@ sig_sub()   {
     [[ -z "$f" ]] && continue
     st=$(grep -o '"status"[[:space:]]*:[[:space:]]*"[^"]*"' "$f" 2>/dev/null | head -1 | grep -o '"[^"]*"$' | tr -d '"')
     [[ "$st" == "running" ]] || continue
-    m=$(stat -f %m "$f" 2>/dev/null) || continue
+    m=$(os_mtime "$f" 2>/dev/null) || continue
     age=$(( $(now_ts) - m ))
     if (( age > STALE_RUN_MIN * 60 )); then
       stale=$((stale+1))   # 陈旧 running：subagent 状态 bug 或真死任务，忽略但记数
@@ -425,7 +490,7 @@ status_line() {
   local age pid wd
   age=$(log_age); pid=$(pid_on_port $PORT)
   wd=$( [[ -f "$PAUSE_FLAG" ]] && echo "watchdog=暂停中" || echo "watchdog=守望中" )
-  echo "$(ts_str) log_age=${age}s port_pid=${pid:-none} $( [[ -n "$pid" ]] && ps -p "$pid" -o etime= | xargs echo uptime= ) $wd"
+  echo "$(ts_str) log_age=${age}s port_pid=${pid:-none} $( [[ -n "$pid" ]] && echo "uptime=$(os_etime "$pid")" ) $wd"
 }
 
 # ---------- 观察期：连续 OBSERVE_SECS 全绿才算真空闲 ----------
@@ -478,8 +543,8 @@ kill_canary_daemons() {
     while read -r pid; do
       [[ -n "$pid" ]] || continue
       [[ "$pid" == "$SELF_PID" ]] && continue   # marker 脏行自保:绝不把信号发给脚本自身
-      if [[ "$pass" == "TERM" ]]; then kill "$pid" 2>/dev/null; else kill -KILL "$pid" 2>/dev/null; fi
-    done < <(python3 - "$mf" <<'PYEOF'
+      if [[ "$pass" == "TERM" ]]; then os_term "$pid"; else os_kill "$pid"; fi
+    done < <($(os_python) - "$mf" <<'PYEOF'
 import json, sys
 try:
     d = json.load(open(sys.argv[1]))
@@ -502,10 +567,10 @@ PYEOF
 canary_identity_kill() {
   local pass p cmd
   for pass in TERM KILL; do
-    for p in $(lsof -nP -tiTCP:"$CANARY_PORT" -sTCP:LISTEN 2>/dev/null); do
-      cmd=$(ps -p "$p" -o command= 2>/dev/null) || continue
+    for p in $(os_pids_on_port "$CANARY_PORT"); do
+      cmd=$(os_pid_cmdline "$p") || continue
       [[ "$cmd" == *"--port $CANARY_PORT"* || "$cmd" == *"$CANARY_HOME"* ]] || continue
-      if [[ "$pass" == "TERM" ]]; then kill "$p" 2>/dev/null; else kill -KILL "$p" 2>/dev/null; fi
+      if [[ "$pass" == "TERM" ]]; then os_term "$p"; else os_kill "$p"; fi
     done
     [[ "$pass" == "TERM" ]] && sleep 2
   done
@@ -520,7 +585,10 @@ preflight_canary() {
   fi
   mkdir -p "$CANARY_HOME"
   stage "[canary] 起: 隔离实例 NEBFLOW_HOME=$CANARY_HOME port=${CANARY_PORT}（日志 ${CANARY_OUT}）"
-  ( cd "$NEBFLOW_DIR" && NEBFLOW_HOME="$CANARY_HOME" NEBFLOW_GATEWAY_PORT="$CANARY_PORT" nohup python3 "$NEBFLOW_BIN_DIR/stand-setsid-exec.py" "$SBT_BIN" -batch "run --port $CANARY_PORT" > "$CANARY_OUT" 2>&1 & )
+  # v4.7: 启动器收进 adapter（mac: nohup+sid-exec；Windows: CreateProcess(DETACHED_PROCESS)）。
+  # 子进程 pid 由 adapter 落到 CANARY_PID_FILE（Windows 上 $! 不是被起进程的 pid）。
+  ( cd "$NEBFLOW_DIR" && NEBFLOW_HOME="$CANARY_HOME" NEBFLOW_GATEWAY_PORT="$CANARY_PORT" \
+      os_launch_detached "$CANARY_PID_FILE" "$CANARY_OUT" "$SBT_BIN" -batch "run --port $CANARY_PORT" )
   started=$(now_ts)
   for i in $(seq 1 60); do
     sleep 5
@@ -528,8 +596,8 @@ preflight_canary() {
     if [[ -n "$cpid" ]]; then
       code=$(curl -s -o /dev/null -w "%{http_code}" -m 3 "http://localhost:$CANARY_PORT/api/sessions" 2>/dev/null)
       if [[ "$code" =~ ^(200|401|403)$ ]]; then
-        stage "[canary] 验: ✓ 新代码可正常启动（${cpid}，$(( $(now_ts) - started ))s，API=${code}）—— 允许重启主实例"
-        kill "$cpid" 2>/dev/null; sleep 3
+          stage "[canary] 验: ✓ 新代码可正常启动（${cpid}，$(( $(now_ts) - started ))s，API=${code}）—— 允许重启主实例"
+        os_term "$cpid"; sleep 3
         canary_identity_kill
         kill_canary_daemons
         stage "[canary] 停: canary 已回收"
@@ -553,21 +621,21 @@ preflight_canary() {
 # Stopped+portOpen 等端口释放（等不到）= "Dev Server 无法打开"。
 kill_tree_term() {
   local pid="$1" kids
-  kids=$(pgrep -P "$pid" 2>/dev/null)
+  kids=$(os_children "$pid" 2>/dev/null)
   for k in $kids; do
     [[ "$k" == "$SELF_PID" ]] && continue   # 跳过脚本自身（及其整个后代链），否则杀主实例树会连带杀掉脚本，nohup sbt run 永不执行
     kill_tree_term "$k"
   done
-  [[ "$pid" == "$SELF_PID" ]] || kill -TERM "$pid" 2>/dev/null
+  [[ "$pid" == "$SELF_PID" ]] || os_term "$pid"
 }
 kill_tree_kill() {
   local pid="$1" kids
-  kids=$(pgrep -P "$pid" 2>/dev/null)
+  kids=$(os_children "$pid" 2>/dev/null)
   for k in $kids; do
     [[ "$k" == "$SELF_PID" ]] && continue
     kill_tree_kill "$k"
   done
-  [[ "$pid" == "$SELF_PID" ]] || kill -KILL "$pid" 2>/dev/null
+  [[ "$pid" == "$SELF_PID" ]] || os_kill "$pid"
 }
 
 # ---------- R6: 本项目范围内的 sbt 附带击杀（替代旧版 pgrep -f sbt-launch 全机器扫杀） ----------
@@ -577,46 +645,10 @@ narrow_sweep_disabled() { [[ "${NEBFLOW_RESTART_NO_NARROW_SBT:-0}" == "1" ]]; }
 
 pids_of_cwd() {
   narrow_sweep_disabled && return 0
-  python3 - "$NEBFLOW_DIR" "$SELF_PID" <<'PYEOF'
-import subprocess, sys
-target = sys.argv[1].rstrip('/')   # lsof 输出的路径不带尾斜杠——等值比或「目录/」前缀比
-self_pid = sys.argv[2]
-try:
-    out = subprocess.run(['lsof', '-Fn', '-d', 'cwd'],
-                         capture_output=True, text=True).stdout
-except Exception:
-    sys.exit(0)
-cand = []
-pid = None
-for line in out.splitlines():
-    if line.startswith('p'):
-        pid = line[1:]
-    elif line.startswith('n') and pid:
-        path = line[1:]
-        if path == target or path.startswith(target + '/'):
-            cand.append(pid)
-        pid = None
-if not cand:
-    sys.exit(0)
-# 类型过滤：只留 sbt/scala/java（含 launcher 脚本），不碰编辑器/终端等无关进程
-try:
-    psout = subprocess.run(['ps', '-ax', '-o', 'pid=,comm='],
-                           capture_output=True, text=True).stdout
-except Exception:
-    sys.exit(0)
-comms = {}
-for line in psout.splitlines():
-    parts = line.split(None, 1)
-    if len(parts) == 2:
-        comms[parts[0]] = parts[1].lower()
-for p in cand:
-    if p == self_pid:
-        continue
-    comm = comms.get(p, '')
-    base = comm.rsplit('/', 1)[-1]
-    if base.startswith(('sbt', 'scala', 'java')):
-        print(p)
-PYEOF
+  # v4.7: 平台实现交给 adapter（mac: lsof 的 cwd 面 + ps comm 类型过滤；
+  # Windows: 无 cwd 面，改用命令行含仓目录 + sbt/scala/java 身份式匹配，见 adapter 头注 4）。
+  # 策略（开关、是否清扫）仍在本函数与调用点。
+  os_pids_with_cwd "$NEBFLOW_DIR" "$SELF_PID"
 }
 
 kill_narrow_sbt() {
@@ -625,9 +657,9 @@ kill_narrow_sbt() {
   for p in $(pids_of_cwd); do
     ps_alive "$p" || continue
     if [[ "$sig" == "TERM" ]]; then
-      kill "$p" 2>/dev/null && echo "[restart] 终止本项目残留 sbt/scala 进程 pid=${p}（cwd=${NEBFLOW_DIR}）"
+      os_term "$p" && echo "[restart] 终止本项目残留 sbt/scala 进程 pid=${p}（cwd=${NEBFLOW_DIR}）"
     else
-      kill -KILL "$p" 2>/dev/null && echo "[restart] KILL 本项目残留 sbt/scala 进程 pid=$p"
+      os_kill "$p" && echo "[restart] KILL 本项目残留 sbt/scala 进程 pid=$p"
     fi
   done
 }
@@ -652,7 +684,7 @@ wait_pids_dead() {
 # 快照 root 的全部后代（杀前调用才完整），存入 PID_SET，然后等待全灭。
 wait_tree_dead() {
   local root="$1" timeout="$2" snap
-  snap=$( { echo "$root"; ps -o ppid=,pid= -ax 2>/dev/null | awk -v r="$root" -v self="$SELF_PID" '
+  snap=$( { echo "$root"; os_proc_table 2>/dev/null | awk -v r="$root" -v self="$SELF_PID" '
     { pp[$2]=$1; pids[++n]=$2 }
     END {
       for (i=1;i<=n;i++) {
@@ -669,21 +701,7 @@ wait_tree_dead() {
 # R2: TIME_WAIT 排空探测——与 SingleInstanceGuard 同语义的严格 bind（SO_REUSEADDR off）。
 # 严格 bind 对 TIME_WAIT 同样失败（macOS 2×MSL=30s）：杀后 30s 内 bind 失败 = TW 未排空，
 # 必须等待而非直接 spawn（否则新实例自检撞 BindException 误报端口被占——本次事故直接根因）。
-port_is_strict_free() {
-  python3 - "$1" <<'PYEOF'
-import socket, sys
-port = int(sys.argv[1])
-s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
-try:
-    s.bind(("0.0.0.0", port))
-except OSError:
-    sys.exit(1)
-finally:
-    s.close()
-sys.exit(0)
-PYEOF
-}
+port_is_strict_free() { os_strict_bind_free "$1"; }
 
 wait_tw_drained() {
   # v4.1 2026-09-01（缺陷 B 根因）: 原 `local timeout="$1" deadline=$(( $(now_ts) + timeout ))` 在
@@ -710,7 +728,7 @@ wait_tw_drained() {
 # 恢复次序：standby=已挂起待命 / frozen=冻结 / report:merge=待合入 / in-flight=在飞未报。
 # 恢复语义见文件头 v4.4 注（InPlace resume：同 sessionId 复活、转录回放、链 scope 重挂）。
 snapshot_interrupted() {
-  INTERRUPTED_LIST=$(python3 - "$NF_HOME/delegates" <<'PYEOF'
+  INTERRUPTED_LIST=$($(os_python) - "$NF_HOME/delegates" <<'PYEOF'
 import glob, json, os, sys
 root = sys.argv[1]
 rows = []
@@ -767,7 +785,7 @@ notify_nebula() {
     echo "[notify] ✗ auth.json 缺失，跳过通知"; return 1
   fi
   sid=$(curl -s -m 5 -H "Authorization: Bearer $token" "http://localhost:$PORT/api/sessions" 2>/dev/null \
-        | python3 -c "import sys,json
+        | $(os_python) -c "import sys,json
 try:
     d=json.load(sys.stdin)
     s=[x for x in d.get('sessions',[]) if x.get('agentName')=='Nebula']
@@ -789,7 +807,7 @@ ${INTERRUPTED_LIST}"
 【本次重启波及的在册 delegate 会话清单】无（快照为空或不可读）。"
   fi
   content="【重启完成通知】新实例已就绪 pid=$(pid_on_port $PORT)（$(ts_str)）。本次运行日志: ${DETACH_LOG:-（未创建）}。请核查：① team 成员激活状态（重启以 TERM 触发优雅停机 draining：在途节点转 interrupted、零 failed，重启后多能同轮续跑，但不保证全部自动恢复——AgentControl list + 日志活动）② 本次合入的新代码验证 ③ 浏览器刷新重连。${extra}"
-  payload=$(python3 -c "import json,sys; print(json.dumps({'type':'userMessage','sessionId':sys.argv[1],'content':sys.argv[2]}))" "$sid" "$content" 2>/dev/null)
+  payload=$($(os_python) -c "import json,sys; print(json.dumps({'type':'userMessage','sessionId':sys.argv[1],'content':sys.argv[2]}))" "$sid" "$content" 2>/dev/null)
   if curl -s -m 8 -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
       -d "$payload" "http://localhost:$PORT/api/command" >/dev/null 2>&1; then
     echo "[notify] ✓ 已通知 Nebula（session ${sid}）"
@@ -828,13 +846,14 @@ start_new_leg() {
     exit 66
   fi
   cd "$NEBFLOW_DIR" || { stage "[restart] ✗ 找不到 ${NEBFLOW_DIR}"; return 1; }
-  # v4.1 A: 新实例用 setsid 独立会话承载（macOS 无 setsid 命令，stand-setsid-exec.py 等价实现，
-  # exec 后同 pid，$! 跟踪语义不变）——脚本退出/被杀后新实例继续运行，与脚本不同会话/进程组。
-  NEBFLOW_GATEWAY_PORT="$PORT" nohup python3 "$NEBFLOW_BIN_DIR/stand-setsid-exec.py" "$SBT_BIN" "run --port $PORT" > "$SBT_OUT" 2>&1 &
-  SBT_PID=$!
+  # v4.1 A / v4.7: 新实例用独立进程承载（mac: setsid 新会话，脚本退出/被杀后实例继续跑；
+  # Windows: CreateProcess(DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP)，同样与脚本不同生命周期）。
+  # 唯一 spawn 点仍在此函数；adapter 只负责「怎么起」，并把被起进程的 pid 落盘。
+  NEBFLOW_GATEWAY_PORT="$PORT" os_launch_detached "$LEG_PID_FILE" "$SBT_OUT" "$SBT_BIN" "run --port $PORT"
+  SBT_PID=$(cat "$LEG_PID_FILE" 2>/dev/null)
+  [[ -n "$SBT_PID" ]] || { stage "[restart] ✗ 启动器未给出新实例 pid（${LEG_PID_FILE}）"; return 1; }
   LEG_WINDOW=0   # 新腿已 spawn ⇒ 关闭窗口（trap 此后不再兜底，绝不重复起）
-  disown
-  stage "[restart] 新实例 pid=${SBT_PID}（sbt 外壳，setsid 独立会话），进入自适应就绪等待（硬上限 ${READY_HARD_CAP}s，编译活跃可续期至 ${READY_IDLE_BONUS_CAP}s）"
+  stage "[restart] 新实例 pid=${SBT_PID}（独立进程，pid 来自启动器），进入自适应就绪等待（硬上限 ${READY_HARD_CAP}s，编译活跃可续期至 ${READY_IDLE_BONUS_CAP}s）"
   return 0
 }
 
@@ -933,7 +952,7 @@ abandon_restart() {
     sleep 3
     ps_alive "$SBT_PID" && kill_tree_kill "$SBT_PID"
   fi
-  for p in $PID_SET; do ps_alive "$p" && kill -KILL "$p" 2>/dev/null; done
+  for p in $PID_SET; do os_alive "$p" && os_kill "$p"; done
   local occ; occ=$(pid_on_port $PORT)
   [[ -n "$occ" ]] && stage "[restart] ⚠ 端口 $PORT 当前被 pid=$occ 占用（非本脚本所启，不处置）"
   { echo "== stand-restart $(ts_str) =="; echo "结果: 失败（${reason}）"; } > "$REPORT"
@@ -978,10 +997,10 @@ do_restart() {
     fi
     if [[ -n "$stray" ]]; then
       stage "[restart] 发现本项目目录残留进程: $(echo "$stray" | tr '\n' ' ')——TERM"
-      local p; for p in $stray; do kill "$p" 2>/dev/null; done
+      local p; for p in $stray; do os_term "$p"; done
       if ! tree_live=$(wait_pids_dead "$stray" $PROC_WAIT_SECS); then
         stage "[restart] 残留进程 TERM 未退出，KILL:${tree_live}"
-        for p in $tree_live; do kill -KILL "$p" 2>/dev/null; done
+        for p in $tree_live; do os_kill "$p"; done
         if ! wait_pids_dead "$tree_live" 10 > /dev/null; then
           stage "[restart] ✗ 残留进程无法终止，放弃"
           stage "终态: 失败（残留进程无法终止:${tree_live}）"
@@ -1002,7 +1021,7 @@ do_restart() {
       stage "[restart] TERM ${PROC_WAIT_SECS}s 后仍有存活:${tree_live} —— KILL 升级（含半死实例与 TERM-ignoring daemon）"
       kill_tree_kill "$pid"
       narrow_sweep_disabled || kill_narrow_sbt KILL
-      local p; for p in $tree_live; do kill -KILL "$p" 2>/dev/null; done
+      local p; for p in $tree_live; do os_kill "$p"; done
       sleep 2
       if ! tree_live=$(wait_tree_dead "$pid" 10); then
         stage "[restart] ✗ KILL 后仍有进程存活:${tree_live}，放弃（绝不在旧实例存活时启动新实例）"
@@ -1044,7 +1063,7 @@ do_restart() {
   last_size=0
   last_progress=$started
   sleep 3
-  last_size=$(stat -f %z "$SBT_OUT" 2>/dev/null || echo 0)
+  last_size=$(os_size "$SBT_OUT" 2>/dev/null || echo 0)
   while :; do
     sleep 5
     now2=$(now_ts)
@@ -1063,7 +1082,7 @@ do_restart() {
         exit 0
       fi
     fi
-    cur_size=$(stat -f %z "$SBT_OUT" 2>/dev/null || echo 0)
+    cur_size=$(os_size "$SBT_OUT" 2>/dev/null || echo 0)
     if (( cur_size > last_size )); then last_size=$cur_size; last_progress=$now2; fi
     if ! ps_alive "$SBT_PID"; then
       if (( now2 - started < SPAWN_GRACE )); then continue; fi   # 启动宽限：瞬死可能是交接中

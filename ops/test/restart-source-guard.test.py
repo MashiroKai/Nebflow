@@ -32,6 +32,13 @@ set -o pipefail
 enable -n kill
 record() { printf '%s\n' "$*" >> "$TRACE"; }
 kill() { record "signal:$*"; }
+# v4.7: the orchestration now asks the OS adapter instead of calling os primitives
+# directly; these mocks keep the probe surface identical (same recording format) so
+# the six negative mutations below still target the guard text they always did.
+os_term() { record "signal:$*"; }
+os_kill() { record "signal:-KILL $*"; }
+os_alive() { return 0; }
+os_pids_with_cwd() { record scan; printf 'fixture-sbt\n'; }
 stage() { :; }
 echo() { :; }
 tr() { local line; while IFS= read -r line; do printf '%s ' "$line"; done; }
@@ -131,7 +138,8 @@ def path_checks(source, root):
         lines = re.findall(r'^' + name + r'=.*$', source, re.M)
         assert len(lines) == 1, name
         assignments.append(lines[0])
-    commands = '\n'.join(assignments) + '\nprintf "%s\\n" ' + ' '.join('"$' + name + '"' for name in names)
+    commands = 'NEBFLOW_BIN_DIR=' + str(ROOT / 'ops/bin') + '\n. ' + str(ROOT / 'ops/stand-restart-os.sh') + '\n' \
+               + '\n'.join(assignments) + '\nprintf "%s\\n" ' + ' '.join('"$' + name + '"' for name in names)
     home = str(root / 'home')
     for isolated in (False, True):
         env = {'PATH': '', 'HOME': home}
@@ -187,7 +195,9 @@ def source_checks(source):
 def syntax_checks(root):
     failures = []
     env = {'PATH': '', 'HOME': str(root), 'TMPDIR': str(root)}
-    for rel in ('ops/stand-restart.sh', 'ops/test/restart-abort-guard.test.sh',
+    for rel in ('ops/stand-restart.sh', 'ops/stand-restart-os.sh',
+                'ops/stand-restart-os.win.sh',
+                'ops/test/restart-abort-guard.test.sh',
                 'scripts/check-no-tracked-artifacts.sh', 'scripts/term-parity-check.sh'):
         cp = subprocess.run(['/bin/bash', '--noprofile', '--norc', '-n', str(ROOT / rel)],
                             env=env, capture_output=True, timeout=5)
@@ -199,6 +209,7 @@ def syntax_checks(root):
                 'ops/test/fixtures/restart/listener.py',
                 'ops/test/fixtures/restart/stand-setsid-exec.py',
                 'ops/test/fixtures/restart/lifecycle.py',
+                'ops/stand-restart-winproc.py',
                 'ops/test/fixtures/restart/stand-daemonize.py'):
         try:
             compile((ROOT / rel).read_bytes(), str(ROOT / rel), 'exec')

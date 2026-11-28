@@ -26,6 +26,10 @@
 | `ops/bin/nebflow-log-sentinel.sh` | `~/.stand/bin/nebflow-log-sentinel.sh` | **日志失控哨兵 v2（2026-11-05 运维修复批 verbatim 入库——此前是孤儿脚本）**：只读告警腿（判据①噪声型 >10MB 且单行重复、判据②窗口内增长 >5MB），由看门狗调用、自带 30min 节流。v2 收窄扫描面：**尺寸闸** `SENTINEL_SCAN_MIN_MB=1`（<1MB 的文件触发不了任何判据）+ **剪 `history/`**（19,646 目录 / 151,091 文件 / 单文件最大 26KB 的本地历史快照树 = 纯遍历成本），逃生口 `SENTINEL_SCAN_FULL=1` 逐字回到改前全量口径 |
 | `ops/test/watchdog-deaf-probe.test.sh` | —（不入 live） | 失聪鉴别三态隔离夹具（2026-11-05 运维修复批，24 断言）：C0 健康 / C1 DEAF(`stand.log` 新) / C2 DEAF(`nebflow.log` 新) / C3 DEAD(无监听) / C4 DEAD(日志陈旧) / C5 判据不可用(禁判 DEAD) / C6 FOREIGN；全沙箱化（夹具端口独立、`CLAUDE_BIN=/usr/bin/false` 挡死真 claude），收尾断言真实 6138 监听 pid 前后一致 |
 | `ops/test/release-pipeline.test.sh` | —（不入 live） | release.sh 的纯 bash 断言测试（沙箱化：假构建/假冒烟/假 java + fixture git 仓） |
+| `ops/stand-restart-os.sh` | `~/.stand/bin/stand-restart-os.sh` | **`stand-restart.sh` 的 OS adapter（POSIX/macOS，2026-11-28 跨平台复用批）**：只承载平台原语（端口→pid / 进程表 / 信号 / 脱离启动 / mtime），逐字取自 v4.6 脚本原实现；编排与护栏仍在 `stand-restart.sh`，本件不含判定。契约（两侧必须同函数集）见该文件头 |
+| `ops/stand-restart-os.win.sh` | `%USERPROFILE%\.stand\bin\stand-restart-os.win.sh` | **同上，Windows 实现**：netstat/Toolhelp 进程原语 + 无 fork/setsid 的启动器；与 POSIX 侧的六条实测差异（无 lsof、`kill` 只认自家 pid、无收养语义、读不到别的进程 cwd、无 SIGTERM、GNU stat）逐条写在该文件头 |
+| `ops/stand-restart-winproc.py` | 同目录 | Windows 进程原语 helper（ctypes Toolhelp + OpenProcess/TerminateProcess + CreateProcess）——`stand-restart-os.win.sh` 的外部进程层，只回答事实、不做重启判定 |
+| `ops/test/restart-hot-portable.test.py` | —（不入 live） | **同命令入口的隔离端到端验收**（2026-11-28）：驱动真的 `ops/stand-restart.sh --hot`，只把 sbt/实例换成夹具；用例 ok / bad-compile / abort-window / abort-window-bad / detach，两侧（macOS、Windows）都可跑 |
 
 ## 本机构建预算（**不在本仓** · 指针）
 
@@ -453,6 +457,45 @@ sh/bash/zsh shebang 的入库脚本（`ops/bin/*`、`tools/*`、`scripts/nebflow
 该文件不存在；诊断路径同指旧根；且会 `--dangerously-skip-permissions` 自行 `--force` 重启）
 ⇒ 开自动恢复前请先裁定：只解锁 Stage1（把 `NEBFLOW_WD_CLAUDE_BIN` 指向不存在路径让 Stage2 走不可用分支）
 或先修 Stage2。详见 vault 报告 `watchdog-probe-fixes__20261105_101428.md`。
+
+## 跨平台复用批 2026-11-28（`stand-restart.sh` v4.7：Windows 走同一个 `--hot` 入口）
+
+**作者裁定**：「我们应该复用 mac 的 `stand-restart.sh --hot` 作为我们的重启方案」。本批据此
+把**编排留在原处**、把**平台原语抽成 adapter**，让 Windows 有同一个入口，而不是并排再造一套
+热重启编排，也不把 `ops/swap-jar.ps1`（冷换装）改名冒充热重启。
+
+**共用面（一行判定都没复制）**：编译预检 → 隔离 canary 真启动验证 → 在册会话快照 →
+TERM 进程树 → 进程表验证死亡（非端口验证）→ TW 排空/严格 bind → 起新腿 → 自适应就绪等待 →
+`LEG_WINDOW` 兜底（`abort_guard` 复用唯一 spawn 点）→ 通知 → 逐阶段记账。四信号/观察窗/终检
+本就不在 `--hot` 路径上，未动。
+
+**适配面（只替换 OS 原语）**：端口→pid、进程表/树、信号、脱离启动、`mtime`/大小、缺省路径、
+`sbt` 解析。mac 侧实现逐字搬移（行为等价由 `ops/test/restart-source-guard.test.py` 的
+36 探针 + 6 个负向变异在 bash 3.2.57 上复验）；Windows 侧实现见
+`ops/stand-restart-os.win.sh` 头注 1–6（无 lsof、`kill` 只认自家 pid、无收养语义、
+读不到别的进程 cwd、无 SIGTERM、GNU stat）。
+
+**新增注入口（缺省不变）**：`NEBFLOW_RESTART_DIR`、`NEBFLOW_RESTART_CANARY_PORT`、
+`NEBFLOW_RESTART_CANARY_HOME`、`NEBFLOW_RESTART_OS_ADAPTER`。
+
+**验收（隔离，不碰生产 6138）**：
+
+```bash
+# 同一条命令入口，只换数据根/端口/夹具；两侧都可跑
+RESTART_HOT_TMP=<隔离目录> python3 ops/test/restart-hot-portable.test.py --case ok          # 正常接管
+RESTART_HOT_TMP=<隔离目录> python3 ops/test/restart-hot-portable.test.py --case bad-compile # 坏候选：零动作
+RESTART_HOT_TMP=<隔离目录> python3 ops/test/restart-hot-portable.test.py --case abort-window
+RESTART_HOT_TMP=<隔离目录> python3 ops/test/restart-hot-portable.test.py --case abort-window-bad
+RESTART_HOT_TMP=<隔离目录> python3 ops/test/restart-hot-portable.test.py --case detach
+# Mac 静态/夹具回归（不重启实例）:
+/usr/bin/python3 -B ops/test/restart-source-guard.test.py
+```
+
+**未过的门（如实）**：① Windows 侧「优雅停机」只是尝试——无控制台的目标收不到 CTRL_BREAK，
+实际停机走既有 TERM→KILL 升级梯次（实测约 45s），因此「draining 后同轮续跑」在 Windows 上
+不可由本脚本保证；② 本批只在隔离数据根/端口上验收，生产切换与 live 部署（`cp` 到
+`~/.stand/bin/`）由作者另裁；③ Windows 生产实例目前是 jar 形态，`--hot` 的起腿命令仍沿用
+脚本既有语义（`$SBT_BIN run --port`），jar 形态的起腿是否改走 `stand start` 留待裁定。
 
 ## 版本纪律
 
