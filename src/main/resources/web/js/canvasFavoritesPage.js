@@ -116,7 +116,10 @@ function buildPage(onClose, onOpened) {
   const title = document.createElement('h2');
   title.className = 'cfp-title';
   title.textContent = t('canvas.favPage.title');
-  bar.append(back, title);
+  const actions = document.createElement('div');
+  actions.className = 'cfp-actions';
+  actions.setAttribute('aria-hidden', 'true');
+  bar.append(back, title, actions);
 
   // 搜索框。
   const search = document.createElement('div');
