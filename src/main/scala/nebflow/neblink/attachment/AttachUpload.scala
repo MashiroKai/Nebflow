@@ -6,6 +6,9 @@ import io.circe.Json
 import nebflow.neblink.core.*
 import nebflow.neblink.misc.*
 import nebflow.neblink.social.*
+import nebflow.shared.{AttachContract, TransferContract}
+
+import scala.concurrent.duration.*
 
 /**
  * 附件上传的**唯一**分块驱动（attachcl 批，2026-09-16）。
@@ -65,6 +68,21 @@ object AttachUpload:
   object Hooks:
     val none: Hooks = Hooks()
 
+  /** 单块重试策略（仅用于 [[TransferContract.RetryClass.Retryable]] 瞬态错误；永久拒绝零重试）。 */
+  final case class RetryPolicy(
+    maxRetries: Int = DefaultMaxChunkRetries,
+    delay: Int => IO[Unit] = defaultRetryDelay
+  )
+
+  val DefaultMaxChunkRetries: Int = 2
+
+  def defaultRetryDelay(attempt: Int): IO[Unit] =
+    val ms = math.min(500L << math.max(0, attempt), 4000L)
+    IO.sleep(ms.millis)
+
+  object RetryPolicy:
+    val default: RetryPolicy = RetryPolicy()
+
   /** 一条上传的成功回执。 */
   final case class Uploaded(attachmentId: String, name: String, size: Long, sha256: String)
 
@@ -78,23 +96,22 @@ object AttachUpload:
     conversationId: String,
     path: os.Path,
     displayName: String,
-    hooks: Hooks = Hooks.none
+    hooks: Hooks = Hooks.none,
+    retryPolicy: RetryPolicy = RetryPolicy.default
   ): IO[Either[Failure, Uploaded]] =
     for
       size <- IO.blocking(os.stat(path).size)
       whole <- IO.blocking(NeblinkFiles.sha256OfFile(path))
-      out <- pushFile(cli, conversationId, displayName, size, whole, path, preview = None, hooks = hooks)
+      out <- pushFile(cli, conversationId, displayName, size, whole, path, preview = None, hooks = hooks, retryPolicy = retryPolicy)
     yield out
 
   /**
    * E1 + E2×n（**两条腿的唯一上传链**）。
    *
    * `size`/`whole` 由调用方给定（桌面腿 = 盘上现算；网页腿 = 落临时件的同一遍流式
-   * 写出顺带算），此后逐字同链：E1 建会话 → 取 `attachmentId` → 按
-   * [[nebflow.dropbox.AttachContract.plan]] 逐块 E2。
-   *
-   * `previewDialectId` = E1 申报体里 `preview` 内层的**方言**（默认 = 契约件的默认发面方言）。
-   * 它是**政策参数**、不是判据：键名/键序全部由契约件的方言登记表算出。
+   * 写出顺带算），此后逐字同链：E1 建会话 → 取 `attachmentId` → 依据服务端权威
+   * `receivedBytes`（若支持）通过 [[TransferContract.decideResume]] 裁决续传起点 →
+   * 按 [[nebflow.shared.AttachContract.plan]] 逐块 E2。能力不足时不伪装续传。
    */
   def pushFile(
     cli: NeblinkClient,
@@ -105,13 +122,15 @@ object AttachUpload:
     path: os.Path,
     preview: Option[AttachmentPreview] = None,
     previewDialectId: String = AttachmentPreviewContract.DefaultSendDialectId,
-    hooks: Hooks = Hooks.none
+    hooks: Hooks = Hooks.none,
+    retryPolicy: RetryPolicy = RetryPolicy.default
   ): IO[Either[Failure, Uploaded]] =
     cli.createAttachment(conversationId, displayName, size, whole, preview, previewDialectId).flatMap {
       case Left(err) =>
         IO.pure(Left(Failure.Failed(s"attachment upload failed for '$displayName' (create): $err")))
       case Right(json) =>
-        json.hcursor.get[String]("attachmentId").toOption match
+        val cursor = json.hcursor
+        cursor.get[String]("attachmentId").toOption match
           case None =>
             IO.pure(
               Left(
@@ -121,49 +140,105 @@ object AttachUpload:
               )
             )
           case Some(id) =>
-            pushChunks(cli, id, path, size, displayName, hooks).map(_.map(_ => Uploaded(id, displayName, size, whole)))
+            val receivedBytesOpt = cursor.get[Long]("receivedBytes").toOption
+            val serverWholeOpt = cursor
+              .get[String]("wholeSha256")
+              .toOption
+              .orElse(cursor.get[String]("sha256").toOption)
+            TransferContract.decideResume(receivedBytesOpt, serverWholeOpt, size, whole) match
+              case TransferContract.ResumeDecision.InvalidResumeState(code, reason) =>
+                IO.pure(Left(Failure.Failed(s"attachment upload failed for '$displayName' ($code): $reason")))
+              case TransferContract.ResumeDecision.AlreadyComplete(verifiedSha) =>
+                IO.pure(Right(Uploaded(id, displayName, size, verifiedSha)))
+              case TransferContract.ResumeDecision.ResumeAt(offset) =>
+                pushChunks(
+                  cli,
+                  id,
+                  path,
+                  size,
+                  displayName,
+                  hooks,
+                  startOffset = offset,
+                  expectedWholeSha256 = Some(whole),
+                  retryPolicy = retryPolicy
+                ).map(_.map(_ => Uploaded(id, displayName, size, whole)))
+              case TransferContract.ResumeDecision.StartFresh(_, _) =>
+                pushChunks(
+                  cli,
+                  id,
+                  path,
+                  size,
+                  displayName,
+                  hooks,
+                  startOffset = 0L,
+                  expectedWholeSha256 = Some(whole),
+                  retryPolicy = retryPolicy
+                ).map(_.map(_ => Uploaded(id, displayName, size, whole)))
     }
 
-  /** 分块推送（本批唯一一份；`sent` 只在**服务端确认后**推进）。 */
+  /** 分块推送（本批唯一一份；`sent` 只在**服务端确认后**推进，按 [[TransferContract.classifyHttpError]] 分类重试）。 */
   def pushChunks(
     cli: NeblinkClient,
     id: String,
     path: os.Path,
     size: Long,
     displayName: String,
-    hooks: Hooks = Hooks.none
+    hooks: Hooks = Hooks.none,
+    startOffset: Long = 0L,
+    expectedWholeSha256: Option[String] = None,
+    retryPolicy: RetryPolicy = RetryPolicy.default
   ): IO[Either[Failure, Unit]] =
-    val plan = nebflow.shared.AttachContract.plan(size)
-    def loop(rest: List[nebflow.shared.AttachContract.ChunkPlan]): IO[Either[Failure, Unit]] =
+    val plan = AttachContract.plan(size).filter(c => c.offset + c.bytes > startOffset)
+
+    def sendChunkWithRetry(
+      chunk: AttachContract.ChunkPlan,
+      retriesLeft: Int,
+      attempt: Int
+    ): IO[Either[String, Unit]] =
+      IO.blocking {
+        val bytes = NeblinkFiles.readRange(path, chunk.offset, chunk.bytes)
+        bytes -> nebflow.dropbox.ChunkedTransfer.sha256Hex(bytes)
+      }.flatMap { case (bytes, sha) =>
+        cli.uploadAttachmentChunk(id, chunk.offset, bytes, sha).flatMap {
+          case Right(ackJson) =>
+            val isFinal = chunk.offset + chunk.bytes >= size
+            if isFinal && expectedWholeSha256.isDefined then
+              val serverWholeOpt = ackJson.hcursor
+                .get[String]("wholeSha256")
+                .toOption
+                .orElse(ackJson.hcursor.get[String]("sha256").toOption)
+              IO.pure(TransferContract.verifyOptionalWholeSha256(expectedWholeSha256.get, serverWholeOpt))
+            else IO.pure(Right(()))
+          case Left(err) =>
+            TransferContract.classifyHttpError(AttachmentCapability.httpStatus(err), err) match
+              case TransferContract.RetryClass.Permanent =>
+                IO.pure(Left(err))
+              case TransferContract.RetryClass.Retryable =>
+                if retriesLeft > 0 then
+                  retryPolicy.delay(attempt) *> sendChunkWithRetry(chunk, retriesLeft - 1, attempt + 1)
+                else IO.pure(Left(err))
+        }
+      }
+
+    def loop(rest: List[AttachContract.ChunkPlan]): IO[Either[Failure, Unit]] =
       rest match
         case Nil => IO.pure(Right(()))
         case chunk :: tail =>
           hooks.cancelled.flatMap {
             case true => IO.pure(Left(Failure.Cancelled))
             case false =>
-              val sendOnce: IO[Either[String, Unit]] =
-                IO.blocking {
-                  val bytes = NeblinkFiles.readRange(path, chunk.offset, chunk.bytes)
-                  bytes -> nebflow.dropbox.ChunkedTransfer.sha256Hex(bytes)
-                }.flatMap { case (bytes, sha) =>
-                  cli.uploadAttachmentChunk(id, chunk.offset, bytes, sha).map(_.map(_ => ()))
-                }
-              sendOnce
-                .flatMap {
-                  case Right(_) => IO.pure[Either[String, Unit]](Right(()))
-                  case Left(firstErr) => sendOnce.map(_.left.map(_ => firstErr)) // 单次重试（同 offset 幂等）
-                }
-                .flatMap {
-                  case Left(err) =>
-                    IO.pure(
-                      Left(
-                        Failure.Failed(
-                          s"attachment upload failed for '$displayName' at offset ${chunk.offset}: $err"
-                        )
+              sendChunkWithRetry(chunk, math.max(0, retryPolicy.maxRetries), 0).flatMap {
+                case Left(err) =>
+                  IO.pure(
+                    Left(
+                      Failure.Failed(
+                        s"attachment upload failed for '$displayName' at offset ${chunk.offset}: $err"
                       )
                     )
-                  case Right(_) => hooks.onChunk(Progress(chunk.index, chunk.offset + chunk.bytes, size)) *> loop(tail)
-                }
+                  )
+                case Right(_) =>
+                  hooks.onChunk(Progress(chunk.index, chunk.offset + chunk.bytes, size)) *> loop(tail)
+              }
           }
     loop(plan)
 
@@ -176,10 +251,19 @@ object AttachUpload:
    * 能力探测**同一**解析点，禁第二套）：403 关系/成员闸、413/422 参数与上限、429
    * 限速、404 路由缺失（= 服务端不支持附件），其余 = 传输层/未知。
    */
+  private val EmbeddedHttpStatusRe = """(?s).*?\bHTTP (\d{3})\b.*""".r
+
+  private def extractHttpStatus(msg: String): Option[Int] =
+    AttachmentCapability.httpStatus(msg).orElse {
+      msg match
+        case EmbeddedHttpStatusRe(code) => code.toIntOption
+        case _ => None
+    }
+
   def errorCode(f: Failure): String = f match
     case Failure.Cancelled => "cancelled"
     case Failure.Failed(msg) =>
-      AttachmentCapability.httpStatus(msg) match
+      extractHttpStatus(msg) match
         case Some(404) => "attachment_unsupported"
         case Some(403) => "forbidden"
         case Some(413) => "attach_too_large"
@@ -188,5 +272,8 @@ object AttachUpload:
         case Some(503) => "quota_exceeded"
         case Some(code) if code >= 500 => "upstream_error"
         case Some(_) => "upstream_rejected"
-        case None => "upload_failed"
+        case None =>
+          if msg.contains(AttachContract.Codes.WholeDigestMismatch) then "whole_digest_mismatch"
+          else if msg.contains("INVALID_RESUME_OFFSET") then "invalid_attachment"
+          else "upload_failed"
 end AttachUpload
