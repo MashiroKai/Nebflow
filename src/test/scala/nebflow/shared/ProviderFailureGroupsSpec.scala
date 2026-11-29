@@ -79,4 +79,44 @@ class ProviderFailureGroupsSpec extends munit.FunSuite:
     assertEquals(g.provider, "unknown")
   }
 
+  // ── provider-unknown-live-regression 批（2026-11-29 作者令「内部工具循环与传输中断
+  // 按可证类别区分」）───────────────────────────────────────────────────────────
+
+  // 可证传输中断：流无输出看门狗 / JDK chunked 流读错误是**引擎自己写出的**传输层证据，
+  // 呈现 transport——比 unattributed 精确，绝不宣称「服务商不可用」。
+  test("provable transport interruptions present as transport (live 2026-11-29 shapes)") {
+    val stream = snapshot(List(Task("s1", "LLM stream inactive for 120s"))).head
+    assertEquals(stream.family, "unknown")
+    assertEquals(stream.presentation, "transport")
+
+    val chunked = snapshot(List(Task("s2", "chunked transfer encoding, state: READING_LENGTH"))).head
+    assertEquals(chunked.presentation, "transport")
+  }
+
+  test("unattributed without transport evidence stays unattributed (markers are the only upgrade path)") {
+    val g = snapshot(List(Task("u1", "all providers down: none recovered within 120000ms"))).head
+    assertEquals(g.presentation, "unattributed")
+  }
+
+  // 内部工具循环不是 provider 故障：LoopGuard 判词词面的任务整体剔除出失败分组
+  // （面板 items 仍完整可见——可见性不丢，只是不再冒充服务商不可用）。
+  test("internal tool-loop tasks are excluded from provider failure groups") {
+    val loop =
+      "trigger=failed-event; errorType=LlmFailed; loop-detected: tool 'Bash' has now been called 10 times " +
+        "in a row with identical arguments — turn terminated to avoid spinning. Change the approach."
+    assertEquals(snapshot(List(Task("l1", loop))), Nil)
+    assertEquals(isInternalToolLoop(loop), true)
+    // 真 provider 故障正文不受词面误伤。
+    assertEquals(isInternalToolLoop("LLM stream inactive for 120s"), false)
+    assertEquals(snapshot(List(Task("l2", "LLM stream inactive for 120s"))).map(_.count), List(1))
+  }
+
+  test("provider-attributed connection failures keep the availability family") {
+    val g = snapshot(
+      List(Task("p1", "All providers failed (1 attempt(s)):\n  [conn-reset] zhipu/glm-5: connection reset by peer"))
+    ).head
+    assertEquals(g.provider, "zhipu")
+    assertEquals(g.presentation, "availability")
+  }
+
 end ProviderFailureGroupsSpec

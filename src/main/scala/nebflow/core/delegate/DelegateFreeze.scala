@@ -167,6 +167,14 @@ object DelegateFreeze:
     val t = Option(errorType).getOrElse("")
     if ml.contains("quota") || ml.contains("额度") || ml.contains("insufficient_quota") then Reason.CancelledByQuota
     else if t == "ToolFailed" || ml.contains("toolpipeline") || ml.contains("tool pipeline") then Reason.ToolFailure
+    // 内部工具循环（LoopGuard 判词 / LoopDetectedError）⇒ EngineFault：failed-event 腿
+    // 实况（2026-11-29 live 取证）里 loop 正文被 `LlmFailed` 错误类型携带，旧判据落到
+    // llm-failure（provider 故障族）⇒ 被渲染成「服务商不可用」并进 provider 失败卡
+    // （作者报障：Bash 重复调用 loop-detected 不是 provider 宕机）。判据单点 =
+    // ProviderFailureGroups.isInternalToolLoop，与分组剔除同源；与
+    // AgentFrozen.delegateFreezeReasonOf 的既有不变式「循环检测归 EngineFault」对齐
+    // （engine-fault = 需人处理：循环冻结本就 resumeAt=+1 年、自动续跑只会再循环）。
+    else if nebflow.shared.ProviderFailureGroups.isInternalToolLoop(m) then Reason.EngineFault
     else if ProviderFault.isConfigInvalid(m) then Reason.ModelUnavailable
     else if ProviderFault.isRecoverable(m) && !ProviderFault.isRealFailure(m) then Reason.LlmFailure
     else if t == "LlmFailed" then Reason.LlmFailure
