@@ -511,8 +511,14 @@ object SubAgentStartupRecovery:
             val debtOnly = nebflow.core.mail.CompletionDebtStore
               .pendingManaged(task.parentSessionId, task.taskId, run, task.source)
               .map(_.map { debt =>
-                val text =
-                  debt.messages.reverse.find(_.role == MessageRole.Assistant).map(_.textContent.trim).getOrElse("")
+                // #3372 二次返修（2026-11-29）：终文优先取债上显式携带的权威终稿
+                // （debt.turnFinal，生产者事实）；旧格式债（None）回落既有回扫读法
+                // （行为与升级前逐字）。绝不取旧轮终稿——turnFinal 在场时只看它。
+                val text = debt.turnFinal
+                  .map(_.textContent.trim)
+                  .getOrElse(
+                    debt.messages.reverse.find(_.role == MessageRole.Assistant).map(_.textContent.trim).getOrElse("")
+                  )
                 val payload =
                   if text.nonEmpty && text != Defaults.MaxTokensStubText then s"\"${task.description}\":\n$text"
                   else s"\"${task.description}\" (no text output)"
@@ -646,10 +652,16 @@ object SubAgentStartupRecovery:
                       .pendingManaged(task.parentSessionId, task.taskId, run, task.source)
                       .flatMap {
                         case Some(debt) =>
-                          val text = debt.messages.reverse
-                            .find(_.role == MessageRole.Assistant)
+                          // #3372 二次返修（2026-11-29）：同上方 debtOnly 面——终稿
+                          // 优先取债上显式携带的 turnFinal，旧格式债回落既有回扫。
+                          val text = debt.turnFinal
                             .map(_.textContent.trim)
-                            .getOrElse("")
+                            .getOrElse(
+                              debt.messages.reverse
+                                .find(_.role == MessageRole.Assistant)
+                                .map(_.textContent.trim)
+                                .getOrElse("")
+                            )
                           val payload =
                             if text.nonEmpty && text != Defaults.MaxTokensStubText then
                               s"\"${task.description}\":\n$text"

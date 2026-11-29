@@ -114,14 +114,28 @@ class DelegateEmptyFinalLifecycleSpec extends CatsEffectSuite:
   // ── 1. Pure guard tests ───────────────────────────────────────────────────
 
   test("isEmptyBurnCompletion ignores trailing injected User messages and inspects latest Assistant output") {
+    // #3372 二次返修（2026-11-29，completion-turn-boundary 批）：判据不再按
+    // role/source 切分轮次——turnFinal=None（无生产者事实的载荷）走保守尾部读法
+    // （尾条 Assistant 才算本轮产出，绝不回扫旧终稿）；带生产者终稿的形态用
+    // turnFinal=Some(...) 表达。真实 Completed 载荷的尾部恒为本轮追加的最终
+    // Assistant（finishTurn 单点构造），system 记账注入不进完成载荷（它落在
+    // 发信之后的 idle 底座），故「真实终稿+尾缀记账」的合法形态以 turnFinal
+    // 携带表达。
     val thinkingThenInjectedUser = List(
       Message(MessageRole.User, Left("initial task")),
       Message(MessageRole.Assistant, Right(List(ContentBlock.Thinking("long thought", None)))),
       Message(MessageRole.User, Left("[background task finished: ok]")).copy(source = Some("external"))
     )
     assert(
-      BackoffSupervisor.isEmptyBurnCompletion(thinkingThenInjectedUser),
-      "thinking-only Assistant followed by injected User must still be detected as empty burn"
+      BackoffSupervisor.isEmptyBurnCompletion(thinkingThenInjectedUser, None),
+      "thinking-only current output (payload tail is an injected User) must be detected as empty burn"
+    )
+    assert(
+      BackoffSupervisor.isEmptyBurnCompletion(
+        thinkingThenInjectedUser,
+        Some(Message(MessageRole.Assistant, Right(List(ContentBlock.Thinking("long thought", None)))))
+      ),
+      "producer-carried thinking-only final draft is an empty burn regardless of trailing injections"
     )
 
     val oldTextThenThinkingThenUser = List(
@@ -132,24 +146,25 @@ class DelegateEmptyFinalLifecycleSpec extends CatsEffectSuite:
       Message(MessageRole.User, Left("injected event")).copy(source = Some("external"))
     )
     assert(
-      BackoffSupervisor.isEmptyBurnCompletion(oldTextThenThinkingThenUser),
-      "old turn Assistant text must not mask a thinking-only current Assistant turn"
+      BackoffSupervisor.isEmptyBurnCompletion(oldTextThenThinkingThenUser, None),
+      "old turn Assistant text must not mask a thinking-only current turn (no backward scan)"
     )
 
     val userOnlyNoAssistant = List(Message(MessageRole.User, Left("prompt without assistant")))
     assert(
-      BackoffSupervisor.isEmptyBurnCompletion(userOnlyNoAssistant),
-      "messages with no Assistant turn at all must be treated as empty burn"
+      BackoffSupervisor.isEmptyBurnCompletion(userOnlyNoAssistant, None),
+      "payload tail with no Assistant output must be treated as empty burn (never take an older final)"
     )
 
+    val realFinal = Message(MessageRole.Assistant, Left("real final answer"))
     val realTextThenSystemNote = List(
       Message(MessageRole.User, Left("task")),
-      Message(MessageRole.Assistant, Left("real final answer")),
+      realFinal,
       Message(MessageRole.User, Left("bg accounting note")).copy(source = Some("system"))
     )
     assert(
-      !BackoffSupervisor.isEmptyBurnCompletion(realTextThenSystemNote),
-      "valid Assistant text followed by a trailing system note must NOT be treated as empty burn"
+      !BackoffSupervisor.isEmptyBurnCompletion(realTextThenSystemNote, Some(realFinal)),
+      "producer-carried real final draft (trailing system accounting note in the payload) is NOT an empty burn"
     )
   }
 

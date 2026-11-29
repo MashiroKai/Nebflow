@@ -997,7 +997,7 @@ private[project] trait NodeStarter:
                   event match
                     // 刀一等待态计时消息：本桥不接（恒等行为，桥的终态只由真终态驱动）。
                     case _: AgentEvent.BgCompletionCapTick => IO.pure(Behaviors.ignore)
-                    case AgentEvent.Completed(_, messages) =>
+                    case AgentEvent.Completed(_, messages, _) =>
                       // 完成门（noderpt 批 A 段 2026-09-11 作者裁定；缺省面 T4 批
                       // 2026-11-04 作者令 + 自查件 D2 翻转）——同一闸门两条腿：
                       //   腿 1「后台任务存活」（`bgGateHoldEnabled`，默认 true =

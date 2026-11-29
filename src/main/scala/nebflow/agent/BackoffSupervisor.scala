@@ -242,7 +242,9 @@ object BackoffSupervisor:
                 IO.unit
               case Right(Some(debt))
                   if debt.ownerSessionId == subagentId && debt.recipientSessionId == parentSessionId =>
-                (ctx.self ! AgentEvent.Completed(subagentId, debt.messages)).void
+                // 迟到结算（监督者重建重放）：债上显式携带的权威终稿同行重放
+                // （#3372 二次返修）；旧格式债 turnFinal=None ⇒ 消费端保守尾部读法。
+                (ctx.self ! AgentEvent.Completed(subagentId, debt.messages, debt.turnFinal)).void
               case Right(Some(debt)) =>
                 logger.error(
                   s"completion debt recipient mismatch for '$subagentId': expected '$parentSessionId', found '${debt.recipientSessionId}'"
@@ -442,9 +444,12 @@ object BackoffSupervisor:
         // 原样走——逐字保持既有行为）。
         def completeNormally(
           messages: List[Message],
-          backgroundWaitNote: Option[String] = None
+          backgroundWaitNote: Option[String] = None,
+          turnFinal: Option[Message] = None
         ): IO[Behavior[AgentEvent]] =
-          val text = extractLastAssistantText(messages)
+          // 终文提取以生产者显式携带的本轮终稿为准（None ⇒ 保守尾部读法，
+          // 绝不回扫旧终稿——#3372 二次返修判据，见 [[extractLastAssistantText]]）。
+          val text = extractLastAssistantText(messages, turnFinal)
           val hasText = text.trim.nonEmpty && text.trim != Defaults.MaxTokensStubText
           // trim guard: a whitespace-only tail ("\n\n") is NOT a real output —
           // render "(no text output)" instead of an empty-shell payload
@@ -849,6 +854,9 @@ object BackoffSupervisor:
             // hold 时武装捕获的 messages 是旧轮快照（hold 期唤醒轮的新产出
             // 不在其中），直接强投会把过期 payload 交付父会话；重载失败/
             // 空读回落旧快照（既有行为，绝不静默丢失复检事件本身）。
+            // 重载件是持久层 artifact，**无生产者终稿事实** ⇒ turnFinal=None：
+            // 消费端按保守尾部读法判（尾条 Assistant 才算本轮产出，绝不回扫
+            // 旧终稿——#3372 二次返修）。
             latestMessages(subagentId, messages)
               .flatMap(latest => (ctx.self ! AgentEvent.Completed(subagentId, latest)).void)
 
@@ -945,8 +953,10 @@ object BackoffSupervisor:
          * （turnSeq 单调，旧轮进度自然过期）。空文/空烧 stub = 零投递（无可报）。
          * 不写判词行、不动台账、不终态化——「回复进度」不是「完成」。
          */
-        def deliverProgressMessage(messages: List[Message], heldBy: String): IO[Unit] =
-          val text = extractLastAssistantText(messages)
+        def deliverProgressMessage(messages: List[Message], turnFinal: Option[Message], heldBy: String): IO[Unit] =
+          // 终文以生产者显式携带的本轮终稿为准（None ⇒ 保守尾部读法）——hold 期
+          // 进度件绝不取旧轮终稿（#3372 二次返修，见 [[extractLastAssistantText]]）。
+          val text = extractLastAssistantText(messages, turnFinal)
           if text.trim.isEmpty || text.trim == Defaults.MaxTokensStubText ||
             !scala.util
               .Try(nebflow.shared.Config.loadServiceConfig().delegateProgressNotifications.getOrElse(false))
@@ -999,7 +1009,7 @@ object BackoffSupervisor:
           end if
         end deliverProgressMessage
 
-        def delegateCompletionGate(messages: List[Message]): IO[CompletionDecision] =
+        def delegateCompletionGate(messages: List[Message], turnFinal: Option[Message]): IO[CompletionDecision] =
           if source != "delegate" || !Defaults.DelegateCompletionHoldEnabled then IO.pure(CompletionProceed)
           else
             completionCapFired.get.flatMap { fired =>
@@ -1052,7 +1062,7 @@ object BackoffSupervisor:
                       // 全空 ⇒ 干净放行（kernel 单发腿 ②恒空，行为零变化）。
                       trustedDescendantHold.flatMap {
                         case Some(heldBy) =>
-                          deliverProgressMessage(messages, heldBy) *>
+                          deliverProgressMessage(messages, turnFinal, heldBy) *>
                             logger
                               .info(
                                 s"BackoffSupervisor: delegate $subagentId turn completed with trusted descendants " +
@@ -1075,6 +1085,7 @@ object BackoffSupervisor:
                       // 器只在本段武装）。
                       deliverProgressMessage(
                         messages,
+                        turnFinal,
                         s"${waiting.size} background task(s) (${waiting.map(t => s"'${t.description}'").mkString(", ")})"
                       ) *>
                         holdForBackgroundJobs(waiting, messages).as(CompletionHeld)
@@ -1082,16 +1093,17 @@ object BackoffSupervisor:
             }
 
         event match
-          case AgentEvent.Completed(sessionId, _) if sessionId.nonEmpty && sessionId != subagentId =>
+          case AgentEvent.Completed(sessionId, _, _) if sessionId.nonEmpty && sessionId != subagentId =>
             logger
               .warn(s"BackoffSupervisor: ignored completion for foreign session '$sessionId' (owner=$subagentId)")
               .as(this)
 
-          case AgentEvent.Completed(_, messages) =>
-            if !isEmptyBurnCompletion(messages) then
+          case AgentEvent.Completed(_, messages, turnFinal) =>
+            if !isEmptyBurnCompletion(messages, turnFinal) then
               // A 段等待屏障先于终判：有未结等待型后台作业 ⇒ hold 唤醒复检；
-              // cap 兜底触发 ⇒ 带注记强制终判。
-              delegateCompletionGate(messages).flatMap {
+              // cap 兜底触发 ⇒ 带注记强制终判。turnFinal（生产者显式携带的本轮
+              // 终稿）随判据/提取/hold 链同行——零序列反推。
+              delegateCompletionGate(messages, turnFinal).flatMap {
                 case CompletionHeld =>
                   IO.pure(
                     active(
@@ -1125,8 +1137,8 @@ object BackoffSupervisor:
                       nextCheckAtRef
                     )
                   )
-                case CompletionProceed => completeNormally(messages)
-                case CompletionForce(note) => completeNormally(messages, Some(note))
+                case CompletionProceed => completeNormally(messages, turnFinal = turnFinal)
+                case CompletionForce(note) => completeNormally(messages, Some(note), turnFinal)
               }
             else
               val now = System.currentTimeMillis()
@@ -2497,11 +2509,19 @@ object BackoffSupervisor:
       )
       .toMillis + jitterMs()
 
-  private def extractLastAssistantText(messages: List[Message]): String =
-    currentTurnMessages(messages).reverse
-      .collectFirst {
-        case msg if msg.role == MessageRole.Assistant => msg.textContent
-      }
+  /**
+   * 终文提取（#3372 二次返修 2026-11-29，completion-turn-boundary 批）：
+   *   - `turnFinal` 在场 = 生产者显式携带的本轮终稿（[[AgentEvent.Completed]] /
+   *     债面同字段）⇒ **只看它**——权威输出边界，零序列反推；
+   *   - `None`（升级前旧格式债重放 / cap 强制终判的 transcript 重载件）⇒ 保守
+   *     尾部读法：载荷末条是 Assistant 才算本轮产出，否则本轮无产出 ⇒ ""
+   *     （**绝不向前回扫**——旧终稿永不充当本轮终文，#3372 事故面闭环）。
+   * 两支都不按 role/source 字符串切分轮次（返修令禁令）。
+   */
+  private[agent] def extractLastAssistantText(messages: List[Message], turnFinal: Option[Message]): String =
+    turnFinal
+      .orElse(messages.lastOption.filter(_.role == MessageRole.Assistant))
+      .map(_.textContent)
       .filter(_.trim.nonEmpty)
       .getOrElse("")
 
@@ -2511,45 +2531,40 @@ object BackoffSupervisor:
   private[agent] def sessionToolCalls(messages: List[Message]): Int =
     messages.flatMap(_.content.toOption).flatten.count(_.isInstanceOf[ContentBlock.ToolUse])
 
-  /**
-   * 本轮切分（#3372 返修 2026-11-29，纯函数）：最后一条「开新轮」的 User 注入即本轮
-   * 输入边界，本轮段 = 该注入（含）到表尾；其前全部属既往轮。判定可证边界只看消息
-   * 序列本身：`source == Some("system")` 的轮末记账注入（[[AgentFinishTurn
-   * .bgTurnEndAccounting]] 合法尾部）不开新轮，其余 User 注入（用户输入 / mail /
-   * mail-queue / external / skill 等）一律开新轮。无任何 User 注入（如单条 Assistant
-   * 的终态重放、Nil）⇒ 全表即本轮。不引入 generation 记账，不按 source 字符串
-   * 白名单判切分。
-   */
-  private[agent] def currentTurnMessages(messages: List[Message]): List[Message] =
-    val boundary = messages.lastIndexWhere(m => m.role == MessageRole.User && !m.source.contains("system"))
-    if boundary < 0 then messages else messages.drop(boundary)
+  /** 单条 Assistant 回合的空烧判据（判据核；pure）：零 tool_use ∧ 终文不可用
+    * （空文 / thinking-only / max_tokens 空烧 stub [[Defaults.MaxTokensStubText]]）。 */
+  private def isEmptyAssistantTurn(finalAssistant: Message): Boolean =
+    val toolCalls = finalAssistant.content.toOption.getOrElse(Nil).count(_.isInstanceOf[ContentBlock.ToolUse])
+    if toolCalls > 0 then false
+    else
+      val text = finalAssistant.textContent
+      text.trim.isEmpty || text.trim == Defaults.MaxTokensStubText
 
   /**
-   * 空终轮判据（回合级，2026-11-22 语义修复；#3372 返修 2026-11-29 收窄为本轮）：
-   * 先以 [[currentTurnMessages]] 切出**当前轮**（尾部跳过 system 轮末记账，
-   * 新轮注入截断），判据作用在该段内**最后一条 assistant 回合**上
-   * （finishTurn 以 `messages :+ Assistant` 落盘）。它**本回合零 tool_use** 且
-   * **终文不可用**——终文为空（thinking-only / 静默空轮，`turn-ended-empty` 形态）
-   * 或止于 max_tokens 空烧 stub（[[Defaults.MaxTokensStubText]]）。
+   * 空终轮判据（回合级；#3372 二次返修 2026-11-29 重写判据来源）：
    *
-   * 旧判据是全会话零工具，多工具重会话（7–167 次工具）末轮空烧被守卫整体放过、
-   * 静默判 completed（17 例团灭根因）。回合级判据下：
-   *  - 本轮（切分后）末条带 tool_use ⇒ 非空终轮（正常中间态，原样走完成闸）；
-   *  - 本轮有真实终文 ⇒ 非空终轮（判定机的正常输入）；
-   *  - 本轮**没有任何 Assistant 消息**（新轮注入后未产出即收，上一轮终稿在切分段外）
-   *    ⇒ 空终轮——绝不回退到上一轮终稿判非空、也绝不把上一轮终稿当本轮产出结算；
-   *  - 之前回合有过工具调用**不再**豁免末轮空烧。
-   * 无任何消息（Nil / 切分段为空）⇒ 视为空终轮（无产出即无终文）。
+   *   - `turnFinal` 在场（生产者显式携带的本轮终稿——完成信号单点
+   *     [[AgentFinishTurn]] 以 `messages :+ Assistant` 收尾时随手可得的**生产者
+   *     事实**）⇒ 判据核直接作用于它：终稿零 tool_use ∧ 终文不可用 ⇒ 空烧。
+   *     **不按 role/source 字符串切分轮次**（2026-11-29 返修令禁令；上一轮返修的
+   *     `currentTurnMessages` 序列反推整体废除）。续跑轮（boundaryEvents /
+   *     immediateInput / mailQueue 三注入腿）不毕 Completed（候选既有语义保留），
+   *     完成信号只出自真终轮 ⇒ 终稿与本事件一一对应，无跨轮歧义。
+   *   - `None`（旧格式债重放 / cap 强制终判重载件等无生产者事实的载荷）⇒ 保守
+   *     尾部读法：载荷末条是 Assistant 才算本轮产出（emitCompletion 语义下终稿
+   *     恒为载荷尾），否则本轮零产出 ⇒ 空烧——**绝不回退上一轮终稿判非空**
+   *     （#3372 事故面：上一轮终稿不得替本轮收据）。
+   *
+   * 空烧 ⇒ 重试/预算耗尽显式失败腿（下方调用点）；非空 ⇒ 原完成闸照常。
    */
-  private[agent] def isEmptyBurnCompletion(messages: List[Message]): Boolean =
-    currentTurnMessages(messages).reverse.collectFirst { case msg if msg.role == MessageRole.Assistant => msg } match
-      case None => true
-      case Some(lastAssistant) =>
-        val lastToolCalls = lastAssistant.content.toOption.getOrElse(Nil).count(_.isInstanceOf[ContentBlock.ToolUse])
-        if lastToolCalls > 0 then false
-        else
-          val text = lastAssistant.textContent
-          text.trim.isEmpty || text.trim == Defaults.MaxTokensStubText
+  private[agent] def isEmptyBurnCompletion(messages: List[Message], turnFinal: Option[Message]): Boolean =
+    turnFinal match
+      case Some(finalAssistant) => isEmptyAssistantTurn(finalAssistant)
+      case None =>
+        messages.lastOption match
+          case None                                 => true
+          case Some(last) if last.role == MessageRole.Assistant => isEmptyAssistantTurn(last)
+          case Some(_)                              => true
 
   /**
    * 配额/额度类取消判据（错误冻结批 2026-11-01，纯函数判红锚）：`AgentEvent.Cancelled`

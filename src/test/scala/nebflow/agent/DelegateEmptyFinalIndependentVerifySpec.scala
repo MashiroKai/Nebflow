@@ -37,6 +37,7 @@ class DelegateEmptyFinalIndependentVerifySpec extends CatsEffectSuite:
   private class ScriptedLlm(streams: Ref[IO, List[Stream[IO, StreamChunk]]]) extends LlmHandle[IO]:
     val calls: Ref[IO, Int] = Ref.unsafe[IO, Int](0)
     def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new RuntimeException("send not expected"))
+
     def sendStream(
       req: LlmRequest,
       onAttempt: Option[FallbackAttempt => IO[Unit]] = None
@@ -124,15 +125,17 @@ class DelegateEmptyFinalIndependentVerifySpec extends CatsEffectSuite:
 
   // ── 1. Current-turn / current-generation Assistant guard ──────────────────
 
-  test("isEmptyBurnCompletion: current turn with NO Assistant message after a previous turn's final text MUST be empty burn") {
+  test(
+    "isEmptyBurnCompletion: current turn with NO Assistant message after a previous turn's final text MUST be empty burn"
+  ) {
     val prevTurnFinalThenNewUser = List(
       Message(MessageRole.User, Left("turn 1 prompt")),
       Message(MessageRole.Assistant, Left("turn 1 final answer")),
       Message(MessageRole.User, Left("turn 2 prompt"))
     )
     assert(
-      BackoffSupervisor.isEmptyBurnCompletion(prevTurnFinalThenNewUser),
-      "turn 2 has NO Assistant message at all; previous turn's Assistant text must NOT satisfy turn 2"
+      BackoffSupervisor.isEmptyBurnCompletion(prevTurnFinalThenNewUser, None),
+      "turn 2 has NO Assistant output at the payload tail; previous turn's Assistant text must NOT satisfy turn 2"
     )
 
     val prevTurnFinalThenMail = List(
@@ -141,64 +144,75 @@ class DelegateEmptyFinalIndependentVerifySpec extends CatsEffectSuite:
       Message(MessageRole.User, Left("turn 2 mail")).copy(source = Some("mail"))
     )
     assert(
-      BackoffSupervisor.isEmptyBurnCompletion(prevTurnFinalThenMail),
-      "turn 2 mail with NO Assistant message must NOT be shielded by turn 1's Assistant text"
+      BackoffSupervisor.isEmptyBurnCompletion(prevTurnFinalThenMail, None),
+      "turn 2 mail with NO Assistant output must NOT be shielded by turn 1's Assistant text"
+    )
+
+    // 生产者事实面：同一载荷若由带真实终稿的回合发出（turnFinal 在场）⇒ 非空烧。
+    assert(
+      !BackoffSupervisor.isEmptyBurnCompletion(
+        prevTurnFinalThenMail,
+        Some(Message(MessageRole.Assistant, Left("turn 2 real output")))
+      ),
+      "producer-carried turn-final disambiguates a same-payload continuation tail from an empty new turn"
     )
   }
 
-  test("isEmptyBurnCompletion: paired ToolUse+ToolResult+finalText, thinking-only, trailing system note") {
+  test("isEmptyBurnCompletion: paired ToolUse+ToolResult+finalText, thinking-only, producer-carried final") {
     val pairedToolAndFinal = List(
       Message(MessageRole.User, Left("read file")),
       Message(MessageRole.Assistant, Right(List(ContentBlock.ToolUse("t1", "Read", JsonObject.empty)))),
       Message(MessageRole.User, Right(List(ContentBlock.ToolResult("t1", "content")))),
       Message(MessageRole.Assistant, Left("final summary after tool"))
     )
-    assert(!BackoffSupervisor.isEmptyBurnCompletion(pairedToolAndFinal))
+    assert(!BackoffSupervisor.isEmptyBurnCompletion(pairedToolAndFinal, None))
+    assert(
+      !BackoffSupervisor.isEmptyBurnCompletion(
+        pairedToolAndFinal,
+        Some(Message(MessageRole.Assistant, Left("final summary after tool")))
+      ),
+      "producer-carried final with real text is not an empty burn"
+    )
 
     val thinkingThenMailQueue = List(
       Message(MessageRole.User, Left("task")),
       Message(MessageRole.Assistant, Right(List(ContentBlock.Thinking("only thinking", None)))),
       Message(MessageRole.User, Left("queued mail")).copy(source = Some("mail-queue"))
     )
-    assert(BackoffSupervisor.isEmptyBurnCompletion(thinkingThenMailQueue))
+    assert(BackoffSupervisor.isEmptyBurnCompletion(thinkingThenMailQueue, None))
+    assert(
+      BackoffSupervisor.isEmptyBurnCompletion(
+        thinkingThenMailQueue,
+        Some(Message(MessageRole.Assistant, Right(List(ContentBlock.Thinking("only thinking", None)))))
+      ),
+      "producer-carried thinking-only final is an empty burn even with trailing injections"
+    )
 
     val finalThenSystemNote = List(
       Message(MessageRole.User, Left("task")),
       Message(MessageRole.Assistant, Left("done")),
       Message(MessageRole.User, Left("bg accounting note")).copy(source = Some("system"))
     )
-    assert(!BackoffSupervisor.isEmptyBurnCompletion(finalThenSystemNote))
-
-    // Round-fix (#3372 rework) boundary semantics on BackoffSupervisor.currentTurnMessages:
-    // the last NON-system User injection opens the current turn; trailing system
-    // accounting notes stay inside the current turn; prior turns are cut off.
-    val staleTurnCutAtNewUser = BackoffSupervisor.currentTurnMessages(
-      List(
-        Message(MessageRole.User, Left("turn 1 prompt")),
-        Message(MessageRole.Assistant, Left("turn 1 final answer")),
-        Message(MessageRole.User, Left("turn 2 prompt"))
-      )
+    assert(
+      !BackoffSupervisor.isEmptyBurnCompletion(finalThenSystemNote, Some(Message(MessageRole.Assistant, Left("done")))),
+      "producer-carried final draft wins over a trailing system accounting note"
     )
-    assertEquals(staleTurnCutAtNewUser.map(_.role), List(MessageRole.User), "segment starts at the new-turn injection")
-    assertEquals(staleTurnCutAtNewUser.head.source, None)
-
-    val systemNoteInsideTurn = BackoffSupervisor.currentTurnMessages(
-      List(
-        Message(MessageRole.User, Left("turn 1 prompt")),
-        Message(MessageRole.Assistant, Left("turn 1 final answer")),
-        Message(MessageRole.User, Left("bg accounting note")).copy(source = Some("system"))
-      )
-    )
-    assertEquals(
-      systemNoteInsideTurn.map(_.role),
-      List(MessageRole.User, MessageRole.Assistant, MessageRole.User),
-      "trailing system note does NOT open a new turn"
+    assert(
+      BackoffSupervisor.isEmptyBurnCompletion(finalThenSystemNote, None),
+      "WITHOUT a producer fact, a payload tail that is not an Assistant output is conservatively empty (never scan back)"
     )
 
-    val noUserInjectionKeepsWholeList = BackoffSupervisor.currentTurnMessages(
-      List(Message(MessageRole.Assistant, Left("terminal replay")))
+    // #3372 二次返修（completion-turn-boundary 批）边界可区分性：同轮尾部注入
+    // （生产者带本轮终稿）与真正新轮无输出（无终稿、载荷尾非产出）必须可区分——
+    // 区分载体是生产者显式携带的 turnFinal，不是 role/source 序列切分
+    // （上一轮返修的 currentTurnMessages 反推已废除）。
+    val sameListTwoFacts = List(
+      Message(MessageRole.User, Left("turn 1 prompt")),
+      Message(MessageRole.Assistant, Left("turn 1 final answer")),
+      Message(MessageRole.User, Left("trailing injection")).copy(source = Some("mail"))
     )
-    assertEquals(noUserInjectionKeepsWholeList.map(_.role), List(MessageRole.Assistant))
+    assert(!BackoffSupervisor.isEmptyBurnCompletion(sameListTwoFacts, Some(sameListTwoFacts(1))))
+    assert(BackoffSupervisor.isEmptyBurnCompletion(sameListTwoFacts, None))
   }
 
   // ── 2. Third continuation branch: pendingMailQueueCount > 0 ─────────────
@@ -257,7 +271,14 @@ class DelegateEmptyFinalIndependentVerifySpec extends CatsEffectSuite:
         "sup-mq"
       )
       _ <- resources.agentRegistry.update(
-        _ + (childSid -> AgentRecord(childSid, firstChild, AgentKind.Delegate, parentSid, Some(parentRef), supervisorRef = Some(sup)))
+        _ + (childSid -> AgentRecord(
+          childSid,
+          firstChild,
+          AgentKind.Delegate,
+          parentSid,
+          Some(parentRef),
+          supervisorRef = Some(sup)
+        ))
       )
       _ <- firstChild ! AgentCommand.UserInput("start work", Some(sup), Some("msg-1"))
       _ <- waitUntil(10.seconds)(llm.calls.get.map(_ == 1))
@@ -287,7 +308,9 @@ class DelegateEmptyFinalIndependentVerifySpec extends CatsEffectSuite:
 
   // ── 3. Multi-hop across all 3 branches + target dedup + no tool replay ────
 
-  test("multi-hop continuation preserves completionTargets without loss/dup, emits Completed once, and does not replay tools") {
+  test(
+    "multi-hop continuation preserves completionTargets without loss/dup, emits Completed once, and does not replay tools"
+  ) {
     val dir = tempRoot / "multi-hop"
     os.makeDir.all(dir)
     val probeFile = dir / "probe.txt"
@@ -363,7 +386,14 @@ class DelegateEmptyFinalIndependentVerifySpec extends CatsEffectSuite:
       )
       supSpy <- system.spawn(mkCompletionSpy(sup, supEvents), "sup-spy-mh")
       _ <- resources.agentRegistry.update(
-        _ + (childSid -> AgentRecord(childSid, firstChild, AgentKind.Delegate, parentSid, Some(parentRef), supervisorRef = Some(supSpy)))
+        _ + (childSid -> AgentRecord(
+          childSid,
+          firstChild,
+          AgentKind.Delegate,
+          parentSid,
+          Some(parentRef),
+          supervisorRef = Some(supSpy)
+        ))
       )
       _ <- firstChild ! AgentCommand.UserInput("start work", Some(supSpy), Some("msg-1"))
       // Wait for call 2 (after Read tool executed)
@@ -396,7 +426,11 @@ class DelegateEmptyFinalIndependentVerifySpec extends CatsEffectSuite:
       assertEquals(eventsBeforeGate1.count(_.isInstanceOf[AgentEvent.Completed]), 0, "no Completed before gate1")
       assertEquals(eventsBeforeGate2.count(_.isInstanceOf[AgentEvent.Completed]), 0, "no Completed before gate2")
       assertEquals(eventsBeforeGate3.count(_.isInstanceOf[AgentEvent.Completed]), 0, "no Completed before gate3")
-      assertEquals(allSupEvents.count(_.isInstanceOf[AgentEvent.Completed]), 1, s"Completed must be emitted exactly once, got: $allSupEvents")
+      assertEquals(
+        allSupEvents.count(_.isInstanceOf[AgentEvent.Completed]),
+        1,
+        s"Completed must be emitted exactly once, got: $allSupEvents"
+      )
       assertEquals(llmCalls, 5, "1 tool call + 3 thinking continuations + 1 final = 5 calls (no tool replay)")
       assertEquals(mailed.size, 1)
       assertEquals(mailed.head.event.eventType, "completed")
@@ -405,7 +439,9 @@ class DelegateEmptyFinalIndependentVerifySpec extends CatsEffectSuite:
 
   // ── 4. Ordinary provider empty response settles failed, not completed ─────
 
-  test("ordinary provider empty Done stream without continuation retries boundedly and settles failed (never completed)") {
+  test(
+    "ordinary provider empty Done stream without continuation retries boundedly and settles failed (never completed)"
+  ) {
     val streams = Ref.unsafe[IO, List[Stream[IO, StreamChunk]]](
       List.fill(20)(emptyDone())
     )
@@ -455,7 +491,14 @@ class DelegateEmptyFinalIndependentVerifySpec extends CatsEffectSuite:
         "sup-empty"
       )
       _ <- resources.agentRegistry.update(
-        _ + (childSid -> AgentRecord(childSid, firstChild, AgentKind.Delegate, parentSid, Some(parentRef), supervisorRef = Some(sup)))
+        _ + (childSid -> AgentRecord(
+          childSid,
+          firstChild,
+          AgentKind.Delegate,
+          parentSid,
+          Some(parentRef),
+          supervisorRef = Some(sup)
+        ))
       )
       _ <- firstChild ! AgentCommand.UserInput("start work", Some(sup), Some("msg-1"))
       _ <- waitUntil(20.seconds)(SessionMailbox.scanPending(parentSid).map(_.nonEmpty))

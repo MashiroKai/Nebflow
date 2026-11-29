@@ -66,7 +66,7 @@ private[entity] object FlowResultBridge:
           case Event(_) if publishing => Behaviors.same
           case Event(event) =>
             val outcome: Result = event match
-              case AgentEvent.Completed(_, messages) => Right(messages)
+              case AgentEvent.Completed(_, messages, _) => Right(messages)
               case AgentEvent.Failed(_, error) => Left(Failure(error.message, error.retryable.getOrElse(false)))
               case AgentEvent.Cancelled(_, reason) => Left(Failure(s"cancelled: $reason", retryable = false))
               case _: AgentEvent.BgCompletionCapTick => throw new IllegalStateException("Unexpected timer event")
