@@ -1,9 +1,5 @@
 package nebflow.gateway.infra
 
-import nebflow.gateway.*
-
-import nebflow.neblink.core.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.Json
@@ -12,7 +8,9 @@ import nebflow.agent.SharedResources
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
+import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
+import nebflow.neblink.core.*
 import nebflow.shared.*
 import org.http4s.*
 import org.http4s.server.Router
