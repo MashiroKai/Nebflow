@@ -396,6 +396,9 @@ function restoreSeatDraft() {
 }
 
 async function restoreSeatDraftOnce() {
+  if (restoreTabsPromise) {
+    try { await restoreTabsPromise; } catch { /* 服务端恢复失败不阻断草稿兜底 */ }
+  }
   migrateLegacySeatDraft();
   const rec = readSeatDraft();
   if (!rec) return;
@@ -404,9 +407,17 @@ async function restoreSeatDraftOnce() {
     if (b && typeof b.absPath === 'string') pendingSeatDraftBuffers.set(b.absPath, b);
   }
   try {
-    reconcileFromServer(rec);   // 「只补开缺失、不强制关闭」= 正是草稿的并集语义
-    if (rec.activeTabId && tabs.has(rec.activeTabId)) setActiveTab(rec.activeTabId);
+    restoringOpen = true;
+    withCanvasIntent('restore', () => {
+      reconcileFromServer(rec, { skipLocalStorage: true });   // 「只补开缺失、不强制关闭」= 正是草稿的并集语义
+      if (!activeTabId && rec.activeTabId && tabs.has(rec.activeTabId)) {
+        setActiveTab(rec.activeTabId);
+      }
+    });
   } catch { /* 坏体/缺渲染器：取回尽力而为 */ }
+  finally {
+    restoringOpen = false;
+  }
   // 有界重试：页签靠 readFile 应答回来、编辑器靠查看器异步挂载，最多等 ~4 秒。
   for (let i = 0; i < 40 && pendingSeatDraftBuffers.size > 0; i++) {
     flushSeatDraftBuffers();
@@ -456,6 +467,7 @@ let activeTabId = null;
 // The boot archive can name a file that has not arrived over WS yet.
 let restoreActiveId = null;
 let restoringOpen = false;
+let restoreTabsPromise = null;
 const scrollKeyPrefix = `canvas_scroll:${location.origin}:`;
 
 function pruneScrollRecords(archive) {
@@ -6716,7 +6728,8 @@ function sendFileRestoreRequests(fileTabs) {
 
 // 从一份合法的 v2 tabs 数据执行两阶段恢复（面板同步 + 文件异步）。
 // 返回「是否恢复了任何内容」（有面板/文件标签即 true）。
-function restoreFromData(data) {
+function restoreFromData(data, opts = {}) {
+  const deferActivate = Boolean(opts.deferActivate);
   if (!data || !data.tabs || data.tabs.length === 0) return false;
   // #910 追补（2026-10-27 报障）：本地缓存腿先按「缓存自带墓碑 ∪ 本会话
   // 墓碑 ∪ 服务端已播种生效墓碑」过滤 —— 旧版 persistTabs 写的缓存不带墓碑，
@@ -6752,24 +6765,29 @@ function restoreFromData(data) {
   const eager = fileTabs.filter(t => !lazyEligible(t));
   if (eager.length > 0) sendFileRestoreRequests(eager);
   if (!data.activeTabId && !activeTabId && alive.length) {
-    restoringOpen = true;
-    withCanvasIntent('restore', () => setActiveTab(alive[0].id));
-    restoringOpen = false;
+    restoreActiveId = alive[0].id;
+    if (!deferActivate) activateRestoredTab(restoreActiveId);
   }
   if (data.activeTabId && alive.some(t => t.id === data.activeTabId)) {
     restoreActiveId = data.activeTabId;
-    if (tabs.has(restoreActiveId)) {
-      restoringOpen = true;
-      withCanvasIntent('restore', () => setActiveTab(restoreActiveId));
-      restoringOpen = false;
-    }
+    if (!deferActivate && tabs.has(restoreActiveId)) activateRestoredTab(restoreActiveId);
   }
   return true;
 }
 
+function activateRestoredTab(id) {
+  if (!id || !tabs.has(id)) return;
+  restoringOpen = true;
+  try {
+    withCanvasIntent('restore', () => setActiveTab(id));
+  } finally {
+    restoringOpen = false;
+  }
+}
+
 // F1: 服务端数据到达后，与服务端对齐（服务端权威）。只补开本地缺的标签，不强制关闭
 // 本地已开的（避免破坏用户当前打开的标签）；刷新本地缓存。
-function reconcileFromServer(serverData) {
+function reconcileFromServer(serverData, opts = {}) {
   if (!serverData || !Array.isArray(serverData.tabs) || serverData.tabs.length === 0) return false;
   const present = new Set([...tabs.keys()]);
   const panelToOpen = [];
@@ -6796,17 +6814,19 @@ function reconcileFromServer(serverData) {
     sendFileRestoreRequests(fileToOpen.filter(t => !lazyEligible(t)));
     openedAny = true;
   }
-  // 刷新本地缓存（服务端权威）。#910 追补：墓碑账随写 —— 服务端存档若带
-  // tombstones 用服务端的（权威），否则沿用缓存里已有的（陈旧窗口回写后
-  // 账不丢，本地恢复腿才有判据）。
-  try {
-    const lsRecord = { v: 2, tabs: serverData.tabs, activeTabId };
-    const lsTombs = Array.isArray(serverData.tombstones)
-      ? serverData.tombstones
-      : (() => { try { return parseTabsData(localStorage.getItem(LS_TABS_KEY))?.tombstones || undefined; } catch { return undefined; } })();
-    if (lsTombs) lsRecord.tombstones = lsTombs;
-    localStorage.setItem(LS_TABS_KEY, JSON.stringify(lsRecord));
-  } catch (e) { /* storage full — non-critical */ }
+  if (!opts.skipLocalStorage) {
+    // 刷新本地缓存（服务端权威）。#910 追补：墓碑账随写 —— 服务端存档若带
+    // tombstones 用服务端的（权威），否则沿用缓存里已有的（陈旧窗口回写后
+    // 账不丢，本地恢复腿才有判据）。
+    try {
+      const lsRecord = { v: 2, tabs: serverData.tabs, activeTabId };
+      const lsTombs = Array.isArray(serverData.tombstones)
+        ? serverData.tombstones
+        : (() => { try { return parseTabsData(localStorage.getItem(LS_TABS_KEY))?.tombstones || undefined; } catch { return undefined; } })();
+      if (lsTombs) lsRecord.tombstones = lsTombs;
+      localStorage.setItem(LS_TABS_KEY, JSON.stringify(lsRecord));
+    } catch (e) { /* storage full — non-critical */ }
+  }
   return openedAny;
 }
 
@@ -6822,7 +6842,7 @@ function reconcileFromServer(serverData) {
  *  Returns a Promise<boolean> — true if any tab was restored; false means main.js
  *  should fall back to opening the Teams panel. */
 export function restoreTabs() {
-  return new Promise((resolve) => {
+  const p = new Promise((resolve) => {
     // UI 批⑧：独立卡窗不恢复主窗标签组（只承载 ?path= 单卡）；返回 true 让
     // main.js 跳过「恢复失败 → 开 Teams 面板」兜底。
     if (cardWindowMode) { resolve(true); return; }
@@ -6831,8 +6851,16 @@ export function restoreTabs() {
       const raw = localStorage.getItem(LS_TABS_KEY);
       console.log('[restoreTabs] localStorage:', raw);
       const localData = parseTabsData(raw);
-      didLocal = restoreFromData(localData);
+      didLocal = restoreFromData(localData, { deferActivate: true });
     } catch (e) { /* corrupt data — ignore */ }
+
+    const activateFallback = () => {
+      if (activeTabId) return;
+      const targetId = (restoreActiveId && tabs.has(restoreActiveId))
+        ? restoreActiveId
+        : (tabs.size > 0 ? [...tabs.keys()][0] : null);
+      if (targetId) activateRestoredTab(targetId);
+    };
 
     // F1 (2026-08-30 作者裁定 + 方案 §8.4 F1): 服务端为权威存档。无论本地是否恢复成功，
     // 都拉取服务端并合并/覆盖——这是根治 Safari 无痕/多窗口清空 localStorage 导致标签
@@ -6850,18 +6878,20 @@ export function restoreTabs() {
         }
         if (parsed && parsed.tabs.length > 0) {
           pruneScrollRecords(parsed);
-          const didServer = reconcileFromServer(parsed);
           if (parsed.activeTabId && parsed.tabs.some(t => t.id === parsed.activeTabId)) {
             restoreActiveId = parsed.activeTabId;
-            if (tabs.has(restoreActiveId)) {
-              restoringOpen = true;
-              withCanvasIntent('restore', () => setActiveTab(restoreActiveId));
-              restoringOpen = false;
-            }
+          } else if (restoreActiveId && !tabs.has(restoreActiveId)) {
+            restoreActiveId = null;
           }
+          const didServer = withCanvasIntent('restore', () => reconcileFromServer(parsed));
+          const targetId = (restoreActiveId && tabs.has(restoreActiveId))
+            ? restoreActiveId
+            : (!activeTabId && tabs.size > 0 ? [...tabs.keys()][0] : null);
+          if (targetId) activateRestoredTab(targetId);
           resolve(didLocal || didServer);
         } else {
           // 无服务端存档（404/空）或网络失败 → 回退本地结果。
+          activateFallback();
           resolve(didLocal);
         }
         for (const [tabId, hello] of pendingCardHellos) {
@@ -6869,8 +6899,16 @@ export function restoreTabs() {
           cardChannelDispatch({ kind: 'hello', tabId, winId: hello.winId });
         }
       })
-      .catch(() => resolve(didLocal));
+      .catch(() => {
+        activateFallback();
+        resolve(didLocal);
+      });
   });
+  restoreTabsPromise = p;
+  p.finally(() => {
+    if (restoreTabsPromise === p) restoreTabsPromise = null;
+  });
+  return p;
 }
 
 // ── 跨设备实时收敛（canvas-tab-sync 批 2026-11-17）──────────────────────

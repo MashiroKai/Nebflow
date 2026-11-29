@@ -468,3 +468,117 @@ test('A7 多标签并发乱序：连续切卡触发多张懒加载，后到者�
   expect(nav.top, '切回聊天后后台加载完成不得抢回 canvas').toBe('chat');
   expect(canvas.active, '当前选中标签应保持在 epsilon').toBe('file:/e2e/epsilon.html');
 });
+
+test('A8 写席失权草稿 + 服务端权威快照：不触发 pending-replay 跳页、仅读服务端第一签、不丢草稿正文', async ({ page }) => {
+  const draftSlot = 'stand_canvas_seat_draft:tab-draft-a8';
+  const draftRecord = {
+    v: 2,
+    at: Date.now(),
+    tabs: archive('/e2e/beta.md').tabs,
+    activeTabId: 'file:/e2e/beta.md',
+    buffers: [
+      { id: 'file:/e2e/beta.md', absPath: '/e2e/beta.md', text: '# Beta\n\nunsaved-mobile-draft', truncated: false },
+    ],
+  };
+  await page.addInitScript(({ slot, rec }) => {
+    sessionStorage.setItem('stand_canvas_draft_tab', 'tab-draft-a8');
+    localStorage.setItem(slot, JSON.stringify(rec));
+  }, { slot: draftSlot, rec: draftRecord });
+
+  const app = await bootApp(page, {
+    localArchive: archive('/e2e/beta.md'),
+    serverArchive: archive('/e2e/epsilon.html'),
+    readFileDelay: () => 120,
+  });
+  await sleep(1200);
+
+  const nav = await navSnapshot(page);
+  const canvas = await canvasSnapshot(page);
+  const readPaths = app.rec.readFiles.map((r) => r.path);
+  const keptDraft = await page.evaluate((slot) => localStorage.getItem(slot), draftSlot);
+
+  console.log('[A8] readFiles=', JSON.stringify(readPaths), 'nav.top=', nav.top, 'active=', canvas.active, 'keptDraft=', Boolean(keptDraft));
+  expect(nav.top, '草稿恢复不得抢跳 canvas').toBe('chat');
+  expect(canvasJumps(nav), '不得产生 pending-replay canvas 跳页').toEqual([]);
+  expect(readPaths, '恢复期仅应读取最终应显示的第一签 epsilon.html').toEqual(['/e2e/epsilon.html']);
+  expect(canvas.active, '活动签应收敛到服务端权威 epsilon.html').toBe('file:/e2e/epsilon.html');
+  expect(keptDraft, '未落回编辑器的脏草稿不得被静默清空').toBeTruthy();
+  expect(JSON.parse(keptDraft).buffers[0].text).toContain('unsaved-mobile-draft');
+});
+
+test('A9 到达顺序反转 + 慢服务端回调：草稿早到不抢先读签、服务端晚到后仍只读一签', async ({ page }) => {
+  const draftSlot = 'stand_canvas_seat_draft:tab-draft-a9';
+  const draftRecord = {
+    v: 2,
+    at: Date.now(),
+    tabs: archive('/e2e/beta.md').tabs,
+    activeTabId: 'file:/e2e/beta.md',
+  };
+  await page.addInitScript(({ slot, rec }) => {
+    sessionStorage.setItem('stand_canvas_draft_tab', 'tab-draft-a9');
+    localStorage.setItem(slot, JSON.stringify(rec));
+  }, { slot: draftSlot, rec: draftRecord });
+
+  const app = await bootApp(page, {
+    localArchive: archive('/e2e/alpha.md'),
+    serverArchive: archive('/e2e/epsilon.html'),
+    serverDelayMs: 1600,
+    readFileDelay: () => 100,
+  });
+  // 在慢服务端返回前主动触发一次 restoreOwnSeatDraft（模拟草稿先到）
+  await page.evaluate(async () => {
+    const canvas = await import('/js/canvas.js');
+    void canvas.restoreOwnSeatDraft();
+  });
+  await sleep(2200);
+
+  const nav = await navSnapshot(page);
+  const canvas = await canvasSnapshot(page);
+  const readPaths = app.rec.readFiles.map((r) => r.path);
+
+  console.log('[A9] readFiles=', JSON.stringify(readPaths), 'nav.top=', nav.top, 'active=', canvas.active);
+  expect(nav.top).toBe('chat');
+  expect(canvasJumps(nav)).toEqual([]);
+  expect(readPaths, '慢回调与草稿早到均不得各读一签').toEqual(['/e2e/epsilon.html']);
+  expect(canvas.active).toBe('file:/e2e/epsilon.html');
+});
+
+test('A10 无服务端快照时本地+草稿兜底恢复不跳页、仅读一签，且后续主动 Pop 仍正常跳 Canvas', async ({ page }) => {
+  const draftSlot = 'stand_canvas_seat_draft:tab-draft-a10';
+  const draftRecord = {
+    v: 2,
+    at: Date.now(),
+    tabs: archive('/e2e/beta.md').tabs,
+    activeTabId: 'file:/e2e/beta.md',
+  };
+  await page.addInitScript(({ slot, rec }) => {
+    sessionStorage.setItem('stand_canvas_draft_tab', 'tab-draft-a10');
+    localStorage.setItem(slot, JSON.stringify(rec));
+  }, { slot: draftSlot, rec: draftRecord });
+
+  const app = await bootApp(page, {
+    localArchive: archive('/e2e/alpha.md'),
+    serverArchive: null,
+    readFileDelay: () => 100,
+  });
+  await sleep(900);
+
+  const navBefore = await navSnapshot(page);
+  const canvasBefore = await canvasSnapshot(page);
+  const readPaths = app.rec.readFiles.map((r) => r.path);
+  expect(navBefore.top).toBe('chat');
+  expect(canvasJumps(navBefore)).toEqual([]);
+  expect(readPaths).toEqual(['/e2e/alpha.md']);
+  expect(canvasBefore.active).toBe('file:/e2e/alpha.md');
+
+  // 恢复后主动 Pop 仍必须能跳 canvas（未全局禁用用户意图）
+  await page.evaluate(async () => {
+    const canvas = await import('/js/canvas.js');
+    await canvas.openWorkspaceItem({
+      id: 'file:/e2e/pop.md', itemType: '', title: 'Pop', content: '', absPath: '/e2e/pop.md',
+    });
+  });
+  await sleep(600);
+  const navAfter = await navSnapshot(page);
+  expect(navAfter.top).toBe('canvas');
+});
