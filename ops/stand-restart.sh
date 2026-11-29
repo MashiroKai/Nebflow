@@ -778,6 +778,16 @@ capture_old_leg() {
   state_write accept "${RECOVERY_POINT}" "old pid=${OLD_LEG_PID} boot=${OLD_LEG_BOOT} sha=${OLD_JAR_SHA:-unknown}"
 }
 
+# 读取本机 owner 凭据（$NF_HOME/auth.json）。凭据只走内存/stdin，严禁进入命令行参数、日志或证据。
+read_owner_token() {
+  local auth_file="${NF_HOME}/auth.json"
+  [[ -r "$auth_file" ]] || return 1
+  local token
+  token=$(tr -d '"' < "$auth_file" 2>/dev/null | tr -d '[:space:]')
+  [[ -n "$token" ]] || return 1
+  printf '%s' "$token"
+}
+
 # 在带排水门能力探测（GET，零副作用）。curl 缺失/超时/无门 ⇒ 非 0。
 stop_door_probe() {
   local port="$1" body
@@ -789,10 +799,17 @@ stop_door_probe() {
   esac
 }
 
-# 交权前闸 ③: 退出路径自证。无门 + REQUIRE_GRACEFUL=1 ⇒ 不交权（首跳升级阻塞），旧实例零信号。
+# 交权前闸 ③: 退出路径自证。无门 + REQUIRE_GRACEFUL=1 ⇒ 不交权（首跳升级阻塞），旧实例零信号；
+# 有门但缺本机 owner 凭据 ⇒ 失败关闭（exit 4），绝不降级强停。
 preflight_exit_path() {
   local port="$1"
   if stop_door_probe "$port"; then
+    if [[ "${STOP_MODE:-auto}" != "term" && "${STOP_MODE:-auto}" != "kill" ]] && ! read_owner_token >/dev/null; then
+      stage "[exit] ✗ 旧实例已启用在带排水门，但缺少本机 owner 凭据（${NF_HOME}/auth.json）——失败关闭，拒绝交权或降级强停"
+      state_write preflight-failed "${RECOVERY_POINT}" "exit-door=present; owner-credential=missing"
+      stage "终态: 放弃（缺少本机 owner 凭据，拒绝降级强停；旧实例未动）"
+      exit 4
+    fi
     stage "[exit] ✓ 旧实例支持在带排水门（GET /api/shutdown: drain-exit）——交权走受支持的保存/排水/退出路径"
     state_write preflight "${RECOVERY_POINT}" "exit-door=present"
     return 0
@@ -810,16 +827,23 @@ preflight_exit_path() {
   return 0
 }
 
-# 退出动作: 有门就走门（返回 0 ⇒ 调用方不再并发 TERM，只做进程表验证与必要升级）。
+# 退出动作: 有门就走门（返回 0 ⇒ 已受理，不并发 TERM；返回 1 ⇒ 无门或显式 term/kill；
+# 返回 2 ⇒ 有门但缺凭据/401/403/非 2xx，必须失败关闭，严禁降级强停）。
 stop_door_request() {
-  local port="$1" mode code
+  local port="$1" mode token code
   mode="${STOP_MODE:-auto}"
   [[ "$mode" == "kill" || "$mode" == "term" ]] && { STOP_ROUTE="term"; return 1; }
   if ! stop_door_probe "$port"; then STOP_ROUTE="absent"; return 1; fi
-  code=$(curl -s -o /dev/null -w '%{http_code}' -m 10 -X POST "http://127.0.0.1:${port}/api/shutdown" 2>/dev/null)
+  if ! token=$(read_owner_token); then
+    STOP_ROUTE="auth-missing"
+    return 2
+  fi
+  code=$(printf 'header = "Authorization: Bearer %s"\n' "$token" | \
+    curl -s -o /dev/null -w '%{http_code}' -m 10 -X POST -K - "http://127.0.0.1:${port}/api/shutdown" 2>/dev/null)
   case "$code" in
     200|202|204) STOP_ROUTE="door"; return 0 ;;
-    *) STOP_ROUTE="door-failed:${code:-none}"; return 1 ;;
+    401|403) STOP_ROUTE="door-rejected:${code}"; return 2 ;;
+    *) STOP_ROUTE="door-failed:${code:-none}"; return 2 ;;
   esac
 }
 
@@ -1454,9 +1478,18 @@ do_restart() {
   else
     stage "[restart] 杀旧腿: TERM 进程树 root=$pid"
     # v4.8: 有在带排水门就先走门——那是**受支持的保存/排水/退出路径**（产品关机钩子会跑：
-    # draining 置位、shutdown-marker 落盘、在途节点翻 interrupted）。门不通才回既有 TERM 梯次。
-    if stop_door_request "$KILL_PORT"; then
+    # draining 置位、shutdown-marker 落盘、在途节点翻 interrupted）。门不存在时才回既有 TERM 梯次；
+    # 门已启用但缺凭据或 401/403 拒绝（door_rc=2）必须失败关闭，严禁降级强停。
+    local door_rc=0
+    stop_door_request "$KILL_PORT" || door_rc=$?
+    if [[ $door_rc -eq 0 ]]; then
       stage "[restart] 退出路径: 在带排水门已受理（route=${STOP_ROUTE}）——不并发 TERM，只做进程表验证与必要升级"
+    elif [[ $door_rc -eq 2 ]]; then
+      stage "[restart] ✗ 在带排水门拒绝/不可用（route=${STOP_ROUTE}）——失败关闭，拒绝降级强停（旧实例未动）"
+      state_write stop-refused "${RECOVERY_POINT}" "route=${STOP_ROUTE}"
+      stage "终态: 失败（在带排水门未授权/失败关闭: ${STOP_ROUTE}）"
+      { echo "== stand-restart $(ts_str) =="; echo "结果: 失败（在带排水门未授权/失败关闭: ${STOP_ROUTE}）"; } > "$REPORT"
+      exit 4
     else
       kill_tree_term "$pid"
     fi
