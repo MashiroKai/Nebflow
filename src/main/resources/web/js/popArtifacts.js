@@ -129,7 +129,7 @@ export function parsePopPayload(content) {
  *  moved here from chat.js (chat.js re-exports it) so popArtifacts cannot
  *  import chat.js (that would close chat.js → popArtifacts → chat.js). */
 export function openPopArtifact(filePath, title) {
-  const fileName = filePath.split('/').pop() || filePath;
+  const fileName = filePath.split(/[\\/]/).pop() || filePath;
   window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, {
     detail: {
       id: 'file:' + filePath,

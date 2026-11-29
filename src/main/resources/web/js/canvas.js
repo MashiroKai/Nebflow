@@ -15,6 +15,7 @@
 // CSS handles all transitions via flex-basis.
 
 import { requestFile, closeFileReadTab, hasPopFileRead, isManagedKey } from './fileReadFlight.js';
+import { canonicalFileKey } from './canvasPath.js';
 import { EVENTS } from './events.js';
 import { key } from './branding.js';
 import { t } from './i18n.js';
@@ -450,6 +451,44 @@ let closeTimeout = null;
 // ── Tab state ──────────────────────────────────────────────
 // Map of tabId -> { id, title, type, paneEl, tabEl, closable }
 const tabs = new Map();
+
+/** Find an already-open tab representing the same canonical file identity
+ *  (device + normalized path). Never falls back to title/basename matching. */
+function findTabByFileIdentity(absPath, device = '') {
+  const key = canonicalFileKey(absPath, device);
+  if (!key) return null;
+  for (const [, existing] of tabs) {
+    if (canonicalFileKey(existing.absPath, existing.device || '') === key) return existing;
+  }
+  return null;
+}
+
+/** Deduplicate an archive tab list by canonical file identity, keeping the
+ *  first occurrence and returning an idRemap from dropped duplicate ids to the
+ *  surviving tab id so activeTabId can be remapped cleanly. */
+function dedupeArchiveTabs(tabList) {
+  const deduped = [];
+  const byKey = new Map();
+  const idRemap = new Map();
+  for (const t of tabList) {
+    if (!t || !t.id) continue;
+    const key = t.absPath ? canonicalFileKey(t.absPath, t.device || '') : '';
+    if (key) {
+      const survivor = byKey.get(key);
+      if (survivor) {
+        if (t.pinned !== false) survivor.pinned = true;
+        idRemap.set(t.id, survivor.id);
+        continue;
+      }
+      const copy = { ...t };
+      byKey.set(key, copy);
+      deduped.push(copy);
+    } else {
+      deduped.push(t);
+    }
+  }
+  return { deduped, idRemap };
+}
 // Reader-only browsing must not become a shared edit after a later claim.
 const readerLocalTabs = new Set();
 let activeTabId = null;
@@ -1325,7 +1364,7 @@ function disposeTabEditor(entry) {
  *  @param {object} opts  — { type: 'flow'|'markdown'|'code'|'html'|'generic', closable: bool }
  *  @returns {object|null} — The tab entry, or null on failure. */
 export function openTab(id, title, opts = {}) {
-  const { type = 'generic', closable = true, pinned = false, noRevive = false, indexOnly = false } = opts;
+  const { type = 'generic', closable = true, pinned = false, noRevive = false, indexOnly = false, device = '' } = opts;
 
   // Open the panel if it's not already visible.
   if (!isCanvasOpen()) openCanvas();
@@ -1334,8 +1373,19 @@ export function openTab(id, title, opts = {}) {
   if (tabs.has(id)) {
     // If opening as pinned, promote existing preview tab
     if (pinned) pinTab(id);
-    setActiveTab(id);
+    if (!indexOnly) setActiveTab(id);
     return tabs.get(id);
+  }
+
+  // Dedupe by canonical file identity (device + normalized path) for direct
+  // openTab callers (e.g. optimistic previewWithProgress / createFileIndex).
+  if (opts.absPath) {
+    const existing = findTabByFileIdentity(opts.absPath, device);
+    if (existing) {
+      if (pinned) pinTab(existing.id);
+      if (!indexOnly) setActiveTab(existing.id);
+      return existing;
+    }
   }
 
   // #910 追补（2026-10-27 作者报障「关掉的页签还是老是会加载」）：恢复/投影
@@ -1404,6 +1454,7 @@ export function openTab(id, title, opts = {}) {
 
   const entry = { id, title, type, paneEl: pane, tabEl: tab, closable, pinned,
                   absPath: opts.absPath || null,
+                  device: device || '',
                   // canvasdrop: the write root + request path the pane was
                   // opened with. The drop handler reuses them verbatim so its
                   // writeFile lands under the same containment root as the
@@ -2248,7 +2299,7 @@ async function openOptimisticFile({ id, title, absPath, pinned }) {
   return previewWithProgress({
     id,
     title,
-    fileName: (absPath && absPath.split('/').pop()) || title,
+    fileName: (absPath && absPath.split(/[\\/]/).pop()) || title,
     absPath,
     pinned,
     cacheKey: 'nf:' + absPath,
@@ -2288,13 +2339,15 @@ export async function openWorkspaceItem(item) {
   let { id } = item;
   const { itemType, title, content, absPath, size, pinned, anchor, warnings, stream, mtimeMs, readOnly, manual, refSourceTab } = item;
   if (!id) return;
+  const itemDevice = item.fileContentDevice || item.device || '';
+  const itemKey = absPath ? canonicalFileKey(absPath, itemDevice) : '';
 
   // #910 追补（2026-10-27）：readFile 恢复管线（sendFileRestoreRequests）的
   // 应答在此认领「恢复来历」——发请求前登记进 requestedFilePaths，这里一次性
   // 消费。恢复腿 ⇒ noRevive：命中生效墓碑拒开、不落重开账。explorer 双击 /
   // Pop 卡 / 引用跳转等显式打开无标记，语义不变。骨架错误腿（下方 error
   // 分支）同受此闸：恢复一个「文件不可读」骨架也是复活。
-  const viaRestore = item.viaRestore || requestedFilePaths.delete(absPath) || requestedFilePaths.delete(item.path);
+  const viaRestore = item.viaRestore || requestedFilePaths.delete(absPath) || (itemKey && requestedFilePaths.delete(itemKey)) || requestedFilePaths.delete(item.path);
 
   // BEGIN BROWSER TAKEOVER VIEWER GLUE
   if (itemType === 'browser-takeover') {
@@ -2329,10 +2382,9 @@ export async function openWorkspaceItem(item) {
 
   // F3 (2026-08-30 作者裁定 + 方案 §8.4 F3): readFile 失败的「文件不可读」骨架标签。
   if (item.error) {
-    if (viaRestore && absPath && !tabs.has(id)) {
-      for (const [existingId, existing] of tabs) {
-        if (existing.absPath === absPath && existing._lazyState === 'loading') { id = existingId; break; }
-      }
+    if (absPath && !tabs.has(id)) {
+      const existing = findTabByFileIdentity(absPath, itemDevice);
+      if (existing && (!viaRestore || existing._lazyState === 'loading')) { id = existing.id; }
     }
     // 已有该路径标签（后台刷新失败）→ 保留原内容，不覆盖成错误提示。
     if (tabs.has(id)) {
@@ -2358,8 +2410,8 @@ export async function openWorkspaceItem(item) {
       settleFileRefresh(tabs.get(id));
       return;
     }
-    const placeholderTitle = title || (absPath ? absPath.split('/').pop() : id);
-    const entry = openTab(id, placeholderTitle, { type: 'code', pinned: !!pinned, absPath: absPath || id, noRevive: viaRestore });
+    const placeholderTitle = title || (absPath ? absPath.split(/[\\/]/).pop() : id);
+    const entry = openTab(id, placeholderTitle, { type: 'code', pinned: !!pinned, absPath: absPath || id, device: itemDevice, noRevive: viaRestore });
     if (!entry) return;
     renderFilePlaceholder(entry.paneEl, item.error, absPath || id);
     entry._lastRefreshAt = Date.now();
@@ -2367,16 +2419,12 @@ export async function openWorkspaceItem(item) {
     return;
   }
 
-  // Dedupe by absPath: a refresh/readFile response always arrives with the
-  // canonical id `file:<path>`, but the same file may already be open under a
-  // different id (Pop cards, agent-provided ids). Without this check every
-  // activation-refresh of such a tab spawns a duplicate tab that steals
-  // activation — the user perceives tab switching as broken. Rewrite the id
-  // to the existing tab's so the existing-tab refresh path below handles it.
+  // Dedupe by canonical file identity (device + normalized path): a refresh /
+  // readFile / Pop / Favorite dispatch may arrive with a different tab id or
+  // path variant (e.g. `file:alpha.md` vs `file:D:/.../alpha.md` vs `D:\...`).
   if (!tabs.has(id) && absPath) {
-    for (const [existingId, existing] of tabs) {
-      if (existing.absPath === absPath) { id = existingId; break; }
-    }
+    const existing = findTabByFileIdentity(absPath, itemDevice);
+    if (existing) id = existing.id;
   }
 
   // Stale background refresh for a tab that was closed while the request was
@@ -2528,7 +2576,7 @@ export async function openWorkspaceItem(item) {
     // 悄悄什么都不做」）。其余调用方（引用跳转 anchor / previewLocalPath / 恢复腿）
     // 不置该旗标 ⇒ 逐字走下方既有 pop.readFile 老路，零回归。
     if (item.optimisticOpen) {
-      const fileName = title || absPath.split('/').pop() || absPath;
+      const fileName = title || absPath.split(/[\\/]/).pop() || absPath;
       await openOptimisticFile({ id, title: fileName, absPath, pinned: !!pinned });
       return;
     }
@@ -2594,7 +2642,7 @@ export async function openWorkspaceItem(item) {
   }
 
   const entry = openTab(id, title || id, {
-    type: itemType, pinned: !!pinned, absPath: absPath,
+    type: itemType, pinned: !!pinned, absPath: absPath, device: itemDevice,
     rootPath: item.rootPath || null, filePath: item.path || null,
     noRevive: viaRestore, // #910 追补：readFile 恢复管线应答不是重开意图
   });
@@ -6432,6 +6480,7 @@ function collectSerializableTabs() {
       title: t.title,
       type: t.type,
       absPath: t.absPath || null,   // null for panel tabs (Teams/Flows)
+      ...(t.device ? { device: t.device } : {}),
       pinned: t.pinned,
       closable: t.closable !== false,  // default true
     });
@@ -6629,7 +6678,9 @@ function lazyEligible(tab) {
 
 function createFileIndex(tab) {
   if (tabs.has(tab.id)) return tabs.get(tab.id);
-  const entry = openTab(tab.id, tab.title, { type: tab.type, absPath: tab.absPath, pinned: true, noRevive: true, indexOnly: true });
+  const existing = tab.absPath ? findTabByFileIdentity(tab.absPath, tab.device || '') : null;
+  if (existing) return existing;
+  const entry = openTab(tab.id, tab.title, { type: tab.type, absPath: tab.absPath, device: tab.device || '', pinned: true, noRevive: true, indexOnly: true });
   if (!entry) return null;
   entry._lazyState = 'unloaded';
   if (tab.pinned === false) {
@@ -6646,30 +6697,39 @@ function sendFileRestoreRequests(fileTabs) {
   // #910 追补：命中生效墓碑的文件连 readFile 都不发 —— 请求本身就会让内容
   // 自动加载（作者报障「老是会加载我已经关闭的」），拒开闸在下游兜底，
   // 这里把浪费的取数与瞬时加载一起掐掉。
-  const fresh = fileTabs.filter((t) => (
-    (!tabs.has(`file:${t.absPath}`) || tabs.get(`file:${t.absPath}`)._lazyState === 'loading') &&
-    !tombstoneGateActive(`file:${t.absPath}`)
-  ));
+  const fresh = fileTabs.filter((t) => {
+    const existing = tabs.get(t.id) || findTabByFileIdentity(t.absPath, t.device || '');
+    if (existing && existing._lazyState !== 'loading') return false;
+    const rKey = canonicalFileKey(t.absPath, t.device || '') || t.absPath;
+    if (requestedFilePaths.has(rKey) || requestedFilePaths.has(t.absPath)) return false;
+    return !tombstoneGateActive(t.id) && !tombstoneGateActive(`file:${t.absPath}`);
+  });
   if (fresh.length === 0) return;
-  fresh.forEach((t) => requestedFilePaths.add(t.absPath));
+  fresh.forEach((t) => requestedFilePaths.add(canonicalFileKey(t.absPath, t.device || '') || t.absPath));
   // Defer WS import to avoid circular dependency.
   Promise.all([import('./ws.js'), import('./state.js')]).then(([{ sendWs, onReconnect }, stateMod]) => {
     const state = stateMod.default;
     const doSend = () => {
       fresh.forEach((tab) => {
+        const rKey = canonicalFileKey(tab.absPath, tab.device || '') || tab.absPath;
         // Mark this path as pinned so explorer's fileContent handler picks it up.
         window.dispatchEvent(new CustomEvent('explorer-preload-pinned', {
           detail: { path: tab.absPath, pinned: tab.pinned !== false }
         }));
         const managed = requestFile('pop.readFile', {}, tab.absPath, tab.id, (msg) => {
+          requestedFilePaths.delete(rKey);
           requestedFilePaths.delete(tab.absPath);
           void openWorkspaceItem({ id: tab.id, title: msg.fileName || tab.title, itemType: msg.itemType || 'code',
             content: msg.content || '', absPath: msg.absPath || tab.absPath, path: msg.path,
+            device: tab.device || msg.device || '',
             size: msg.size, stream: msg.stream, mtimeMs: msg.mtimeMs, error: msg.error,
             pinned: tab.pinned !== false, viaRestore: true, background: true });
         }, (requestId) => sendWs({ type: 'pop.readFile', path: tab.absPath, sessionId: undefined,
           ...(requestId ? { requestId } : {}) }));
-        if (managed) requestedFilePaths.delete(tab.absPath);
+        if (managed) {
+          requestedFilePaths.delete(rKey);
+          requestedFilePaths.delete(tab.absPath);
+        }
       });
       console.log('[restoreTabs] sent readFile for', fresh.length, 'file tabs');
     };
@@ -6699,7 +6759,8 @@ function restoreFromData(data) {
   // 且缓存写入不受服务端过滤（陈旧窗口回写会把已关页签写回缓存）。不过滤
   // 就是每次加载复活一次。全被压掉时如实返回 false（交 main.js 兜底）。
   const activeIds = activeTombstoneIdsFrom(data);
-  const alive = data.tabs.filter((t) => t && t.id && !activeIds.has(t.id));
+  const aliveRaw = data.tabs.filter((t) => t && t.id && !activeIds.has(t.id));
+  const { deduped: alive, idRemap } = dedupeArchiveTabs(aliveRaw);
   if (alive.length === 0) return false;
   // Retired panel types (legacy Teams/Flows, 2026-09-05) never re-open —
   // old server/localStorage archives may still carry them; drop silently.
@@ -6732,8 +6793,9 @@ function restoreFromData(data) {
     setActiveTab(alive[0].id);
     restoringOpen = false;
   }
-  if (data.activeTabId && alive.some(t => t.id === data.activeTabId)) {
-    restoreActiveId = data.activeTabId;
+  const mappedActive = data.activeTabId ? (idRemap.get(data.activeTabId) || data.activeTabId) : null;
+  if (mappedActive && alive.some(t => t.id === mappedActive)) {
+    restoreActiveId = mappedActive;
     if (tabs.has(restoreActiveId)) {
       restoringOpen = true;
       setActiveTab(restoreActiveId);
@@ -6747,10 +6809,11 @@ function restoreFromData(data) {
 // 本地已开的（避免破坏用户当前打开的标签）；刷新本地缓存。
 function reconcileFromServer(serverData) {
   if (!serverData || !Array.isArray(serverData.tabs) || serverData.tabs.length === 0) return false;
+  const { deduped: dedupedServerTabs } = dedupeArchiveTabs(serverData.tabs);
   const present = new Set([...tabs.keys()]);
   const panelToOpen = [];
   const fileToOpen = [];
-  for (const tab of serverData.tabs) {
+  for (const tab of dedupedServerTabs) {
     if (tab.type === 'flow-run') continue;
     // Retired legacy panel tabs (Teams/Flows) — server archive may still
     // carry them; never re-open (2026-09-05 旧 UI 退役).
@@ -6759,8 +6822,13 @@ function reconcileFromServer(serverData) {
     // 播种集合与响应不一致的窗口期也不复活）。
     if (tombstoneGateActive(tab.id)) continue;
     if (present.has(tab.id)) { readerLocalTabs.delete(tab.id); continue; }
-    if (tab.absPath) fileToOpen.push(tab);
-    else panelToOpen.push(tab);
+    if (tab.absPath) {
+      const existing = findTabByFileIdentity(tab.absPath, tab.device || '');
+      if (existing) { readerLocalTabs.delete(existing.id); continue; }
+      fileToOpen.push(tab);
+    } else {
+      panelToOpen.push(tab);
+    }
   }
   let openedAny = false;
   for (const tab of panelToOpen) {
@@ -6797,6 +6865,17 @@ function reconcileFromServer(serverData) {
  *  Finally the last active tab is re-activated.
  *  Returns a Promise<boolean> — true if any tab was restored; false means main.js
  *  should fall back to opening the Teams panel. */
+function resolveArchiveTabId(archive, targetId) {
+  if (!targetId) return null;
+  if (tabs.has(targetId)) return targetId;
+  const src = Array.isArray(archive?.tabs) ? archive.tabs.find(t => t && t.id === targetId) : null;
+  if (src && src.absPath) {
+    const existing = findTabByFileIdentity(src.absPath, src.device || '');
+    if (existing) return existing.id;
+  }
+  return targetId;
+}
+
 export function restoreTabs() {
   return new Promise((resolve) => {
     // UI 批⑧：独立卡窗不恢复主窗标签组（只承载 ?path= 单卡）；返回 true 让
@@ -6828,7 +6907,7 @@ export function restoreTabs() {
           pruneScrollRecords(parsed);
           const didServer = reconcileFromServer(parsed);
           if (parsed.activeTabId && parsed.tabs.some(t => t.id === parsed.activeTabId)) {
-            restoreActiveId = parsed.activeTabId;
+            restoreActiveId = resolveArchiveTabId(parsed, parsed.activeTabId);
             if (tabs.has(restoreActiveId)) {
               restoringOpen = true;
               setActiveTab(restoreActiveId);
@@ -6885,7 +6964,7 @@ function applyLiveTabsFrame(data) {
   reorderTabsToArchive(data);
   const want = localIntent && tabs.has(localIntent.id)
     ? localIntent.id
-    : (typeof data.activeTabId === 'string' ? data.activeTabId : null);
+    : (typeof data.activeTabId === 'string' ? resolveArchiveTabId(data, data.activeTabId) : null);
   if (want) {
     if (tabs.has(want)) {
       if (activeTabId !== want) setActiveTab(want);

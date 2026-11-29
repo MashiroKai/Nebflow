@@ -4,6 +4,8 @@
 // 标题快照 + 收藏时间；同文档去重——重复收藏 = 置顶（不产生第二条）。本模块只做
 // 形状与变换，存储与渲染在 canvasFavorites.js。纯函数，便于 node --test 直接覆盖。
 
+import { canonicalFileKey } from './canvasPath.js';
+
 /** 收藏上限（防止无界增长；超出时丢弃最旧的条目）。 */
 export const FAVORITES_MAX = 200;
 
@@ -14,8 +16,12 @@ export const FAVORITES_MAX = 200;
 /** @param {string} path @returns {string} 路径末段（标题缺省时的兜底名）。 */
 export function basenameOf(path) {
   const s = String(path || '');
-  const parts = s.split('/').filter(Boolean);
+  const parts = s.split(/[\\/]/).filter(Boolean);
   return parts.length ? parts[parts.length - 1] : s;
+}
+
+function favKeyOf(path) {
+  return canonicalFileKey(path, '');
 }
 
 /**
@@ -31,9 +37,10 @@ export function normalizeList(raw) {
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
     const path = typeof item.path === 'string' ? item.path.trim() : '';
-    if (!path || !path.startsWith('/')) continue;   // 收藏只认绝对路径（canvas 的 absPath 口径）
-    if (seen.has(path)) continue;
-    seen.add(path);
+    const key = favKeyOf(path);
+    if (!key) continue;   // 收藏只认绝对路径（canvas 的 absPath 口径，含 Windows 盘符/UNC）
+    if (seen.has(key)) continue;
+    seen.add(key);
     const title = typeof item.title === 'string' && item.title.trim() ? item.title.trim() : basenameOf(path);
     const savedAt = Number.isFinite(item.savedAt) ? Number(item.savedAt) : 0;
     out.push({ path, title, savedAt });
@@ -44,7 +51,8 @@ export function normalizeList(raw) {
 
 /** @param {FavoriteEntry[]} list @param {string} path */
 export function isFavorited(list, path) {
-  return list.some((e) => e.path === path);
+  const key = favKeyOf(path);
+  return key ? list.some((e) => favKeyOf(e.path) === key) : false;
 }
 
 /**
@@ -57,17 +65,20 @@ export function isFavorited(list, path) {
  */
 export function addFavorite(list, item, now) {
   const path = String(item.path || '').trim();
-  if (!path.startsWith('/')) return list.slice();
-  const prev = list.find((e) => e.path === path);
+  const key = favKeyOf(path);
+  if (!key) return list.slice();
+  const prev = list.find((e) => favKeyOf(e.path) === key);
   const title = (item.title && String(item.title).trim()) || (prev && prev.title) || basenameOf(path);
   const entry = { path, title, savedAt: prev ? prev.savedAt : now };
-  const rest = list.filter((e) => e.path !== path);
+  const rest = list.filter((e) => favKeyOf(e.path) !== key);
   return [entry, ...rest].slice(0, FAVORITES_MAX);
 }
 
 /** 取消收藏（按 path 删除；不存在则原样返回副本）。 */
 export function removeFavorite(list, path) {
-  return list.filter((e) => e.path !== path);
+  const key = favKeyOf(path);
+  if (!key) return list.slice();
+  return list.filter((e) => favKeyOf(e.path) !== key);
 }
 
 /**
