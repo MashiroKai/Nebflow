@@ -1440,18 +1440,19 @@ export function openTab(id, title, opts = {}) {
 
   if (!indexOnly && !noRevive && opts.absPath && hasPopFileRead(opts.absPath)) {
     entry._lazyState = 'loading';
+    if (entry.tabEl) entry.tabEl.dataset.nfLazyState = 'loading';
     sendFileRestoreRequests([entry]);
   }
   if (indexOnly) {
     // Index shells are created without activating or requesting content.
-  } else if (noRevive && restoreActiveId) {
-    if (id === restoreActiveId || !activeTabId) {
+  } else if (noRevive) {
+    if ((restoreActiveId && id === restoreActiveId) || !activeTabId) {
       restoringOpen = true;
-      setActiveTab(id);
+      withCanvasIntent('restore', () => setActiveTab(id));
       restoringOpen = false;
     }
   } else {
-    setActiveTab(id);
+    withCanvasIntent('user', () => setActiveTab(id));
   }
   persistTabs();
 
@@ -1947,6 +1948,26 @@ document.addEventListener('canvas-request-refresh', (e) => {
   }
 });
 
+let canvasIntent = 'user'; // 'user' | 'restore' | 'sync'
+
+function withCanvasIntent(kind, fn) {
+  const prev = canvasIntent;
+  canvasIntent = kind;
+  try {
+    return fn();
+  } finally {
+    canvasIntent = prev;
+  }
+}
+
+function noteCanvasSurfaceChange(why) {
+  if (canvasIntent !== 'user' || applyingLiveTabsFrame || restoringOpen) return;
+  try {
+    (/** @type {any} */ (window)).__nfPendingCanvasOpen = Date.now();
+    document.dispatchEvent(new CustomEvent('nf:canvas-open-intent', { detail: { why } }));
+  } catch { /* ignore */ }
+}
+
 /** Switch the active tab — shows its pane, hides all others.
  *  Also notifies Monaco editors when they become active (for Ctrl+S focus).
  *  @param {string} id — Tab identifier. */
@@ -1982,6 +2003,7 @@ export function setActiveTab(id) {
   const activated = tabs.get(id);
   if (activated?._lazyState === 'unloaded') {
     activated._lazyState = 'loading';
+    if (activated.tabEl) activated.tabEl.dataset.nfLazyState = 'loading';
     activated.paneEl.textContent = '加载中…';
     sendFileRestoreRequests([activated]);
   }
@@ -2002,6 +2024,7 @@ export function setActiveTab(id) {
   // （外部换签——agent 开文件 / 换入编排——都收敛到「新 canvas 在前景位」）。
   renderCanvasHeader();
   if (deck.open && !deck.finalizing && deck.ringActiveId !== id) deckRemountForActive();
+  noteCanvasSurfaceChange('set-active');
 }
 
 /** Retarget open file tabs after an explorer drag-to-move: update absPaths,
@@ -2339,12 +2362,14 @@ export async function openWorkspaceItem(item) {
       const lazyEntry = tabs.get(id);
       if (viaRestore && lazyEntry._lazyState === 'loading') {
         lazyEntry._lazyState = 'error';
+        if (lazyEntry.tabEl) lazyEntry.tabEl.dataset.nfLazyState = 'error';
         lazyEntry.paneEl.textContent = `读取失败：${item.error}`;
         const retry = document.createElement('button');
         retry.className = 'viewer-retry-btn';
         retry.textContent = '重试';
         retry.addEventListener('click', () => {
           lazyEntry._lazyState = 'loading';
+          if (lazyEntry.tabEl) lazyEntry.tabEl.dataset.nfLazyState = 'loading';
           lazyEntry.paneEl.textContent = '加载中…';
           sendFileRestoreRequests([lazyEntry]);
         });
@@ -2404,6 +2429,7 @@ export async function openWorkspaceItem(item) {
       await renderFile(entry.paneEl, restoreRenderCtx);
       if (tabs.get(id) !== entry) return;
       entry._lazyState = 'loaded';
+      if (entry.tabEl) entry.tabEl.dataset.nfLazyState = 'loaded';
       attachReadingPosition(entry);
       return;
     }
@@ -2514,10 +2540,7 @@ export async function openWorkspaceItem(item) {
     // background 腿仍不抢面板。
     if (!item.background) {
       if (!isCanvasOpen()) openCanvas();
-      try {
-        (/** @type {any} */ (window)).__nfPendingCanvasOpen = Date.now();
-        document.dispatchEvent(new CustomEvent('nf:canvas-open-intent'));
-      } catch { /* ignore */ }
+      withCanvasIntent('user', () => noteCanvasSurfaceChange('pop-open'));
     }
     // ── Pop 文件卡乐观打开（pop-optimistic-canvas 批 2026-11-18）──────────────
     // 唯一发射点 = popArtifacts/chat.popArtifact 的 openPopArtifact（detail 上的
@@ -6624,7 +6647,7 @@ function openPanelTab(tab) {
 // 这是 restoreFromData / reconcileFromServer 共用的文件恢复通道。
 // 用 requestedFilePaths 去重：本地恢复已派发的路径，服务端 reconcile 不再重复发。
 function lazyEligible(tab) {
-  return !!tab.absPath && /\.(md|markdown|txt)$/i.test(tab.absPath);
+  return !!tab.absPath;
 }
 
 function createFileIndex(tab) {
@@ -6632,6 +6655,7 @@ function createFileIndex(tab) {
   const entry = openTab(tab.id, tab.title, { type: tab.type, absPath: tab.absPath, pinned: true, noRevive: true, indexOnly: true });
   if (!entry) return null;
   entry._lazyState = 'unloaded';
+  if (entry.tabEl) entry.tabEl.dataset.nfLazyState = 'unloaded';
   if (tab.pinned === false) {
     entry.pinned = false;
     entry.tabEl.classList.add('preview');
@@ -6729,14 +6753,14 @@ function restoreFromData(data) {
   if (eager.length > 0) sendFileRestoreRequests(eager);
   if (!data.activeTabId && !activeTabId && alive.length) {
     restoringOpen = true;
-    setActiveTab(alive[0].id);
+    withCanvasIntent('restore', () => setActiveTab(alive[0].id));
     restoringOpen = false;
   }
   if (data.activeTabId && alive.some(t => t.id === data.activeTabId)) {
     restoreActiveId = data.activeTabId;
     if (tabs.has(restoreActiveId)) {
       restoringOpen = true;
-      setActiveTab(restoreActiveId);
+      withCanvasIntent('restore', () => setActiveTab(restoreActiveId));
       restoringOpen = false;
     }
   }
@@ -6831,7 +6855,7 @@ export function restoreTabs() {
             restoreActiveId = parsed.activeTabId;
             if (tabs.has(restoreActiveId)) {
               restoringOpen = true;
-              setActiveTab(restoreActiveId);
+              withCanvasIntent('restore', () => setActiveTab(restoreActiveId));
               restoringOpen = false;
             }
           }
@@ -6873,26 +6897,28 @@ function applyLiveTabsFrame(data) {
   const localIntent = pendingLocalActivation;
   applyingLiveTabsFrame = true;
   try {
-  seedKnownTombstones(data);
-  const removed = suppressTombstonedTabs();
-  // 被摘的可能正是激活签 → 邻位接管 / 末签收面板（closeTab 同语义的静默版）。
-  if (removed > 0 && activeTabId && !tabs.has(activeTabId)) {
-    const ids = [...tabs.keys()];
-    if (ids.length > 0) setActiveTab(ids[0]);
-    else if (isCanvasOpen()) closeCanvas();
-  }
-  reconcileFromServer(data);       // 空集合法（全部远端关闭）：reconcile 早退，摘除腿已收口
-  reorderTabsToArchive(data);
-  const want = localIntent && tabs.has(localIntent.id)
-    ? localIntent.id
-    : (typeof data.activeTabId === 'string' ? data.activeTabId : null);
-  if (want) {
-    if (tabs.has(want)) {
-      if (activeTabId !== want) setActiveTab(want);
-    } else if (!tombstoneGateActive(want)) {
-      lateSyncActive = { id: want, at: Date.now() }; // 文件签在途：落地时守卫接管
-    }
-  }
+    withCanvasIntent('sync', () => {
+      seedKnownTombstones(data);
+      const removed = suppressTombstonedTabs();
+      // 被摘的可能正是激活签 → 邻位接管 / 末签收面板（closeTab 同语义的静默版）。
+      if (removed > 0 && activeTabId && !tabs.has(activeTabId)) {
+        const ids = [...tabs.keys()];
+        if (ids.length > 0) setActiveTab(ids[0]);
+        else if (isCanvasOpen()) closeCanvas();
+      }
+      reconcileFromServer(data);       // 空集合法（全部远端关闭）：reconcile 早退，摘除腿已收口
+      reorderTabsToArchive(data);
+      const want = localIntent && tabs.has(localIntent.id)
+        ? localIntent.id
+        : (typeof data.activeTabId === 'string' ? data.activeTabId : null);
+      if (want) {
+        if (tabs.has(want)) {
+          if (activeTabId !== want) setActiveTab(want);
+        } else if (!tombstoneGateActive(want)) {
+          lateSyncActive = { id: want, at: Date.now() }; // 文件签在途：落地时守卫接管
+        }
+      }
+    });
   } finally {
     applyingLiveTabsFrame = false;
   }
