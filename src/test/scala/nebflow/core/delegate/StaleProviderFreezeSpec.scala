@@ -140,7 +140,15 @@ class StaleProviderFreezeSpec extends CatsEffectSuite:
     val g = ProviderFailureGroups.snapshot(List(ProviderFailureGroups.Task("t", "LLM stream inactive for 120s"))).head
     assertEquals(g.family, "unknown")
     assertEquals(g.provider, "unknown")
-    assertEquals(g.presentation, "unattributed", "with no attribution we must not claim 'provider unavailable'")
+    // provider-unknown-live-regression 批（2026-11-29 作者令「传输中断按可证类别区分」）：
+    // 「LLM stream inactive」是**我们自己的看门狗**写出的可证传输证据 ⇒ 呈现升级为
+    // transport（传输中断·等待恢复）。判据本意不变——绝不宣称「已证服务商宕机」，
+    // 且比 unattributed 更精确（正文词面机器可证）。
+    assertEquals(
+      g.presentation,
+      "transport",
+      "stream-inactivity is a provable transport fact, never a provider-outage claim"
+    )
   }
 
   // ── D: 边界 —— 旧回合无标记而盘面已被 openNewRound 推进到新标记时，不得误清 ──

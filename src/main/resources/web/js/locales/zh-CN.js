@@ -1005,6 +1005,9 @@ export default {
   'subagents.providerFailureGroupConfig': '后台 {count} 个任务待处理（鉴权/配额/模型） · {provider}',
   // 无归因（#3343，2026-11-29）：无已知族标签且正文无 provider 段 ⇒ 不说「服务商不可用」，只说等待恢复/未归因。
   'subagents.providerFailureGroupUnattributed': '后台 {count} 个任务等待恢复（未归因） · {provider}',
+  // 可证传输中断（provider-unknown-live-regression 批 2026-11-29 作者令）：流无输出看门狗 /
+  // chunked 流读错误等传输层证据 —— 说「传输中断（等待恢复）」，不宣称「服务商不可用」。
+  'subagents.providerFailureGroupTransport': '后台 {count} 个任务传输中断（等待恢复） · {provider}',
   'subagents.status.roundComplete': '本轮完成，可续用',
   'subagents.freezeDigestRecoverable': '{count} 条已冻结（可唤醒）',
   'subagents.freezeDigestNeedsHuman': '{count} 条冻结待你处理',

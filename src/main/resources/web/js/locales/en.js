@@ -1052,6 +1052,8 @@ export default {
   'subagents.providerFailureGroupConfig': '{count} background tasks need attention (auth/quota/model) · {provider}',
   // No attribution (#3343, 2026-11-29): no known family and no provider segment ⇒ say "waiting to recover (unattributed)", never claim a proven provider outage.
   'subagents.providerFailureGroupUnattributed': '{count} background tasks waiting to recover (unattributed) · {provider}',
+  // Provable transport interruption (2026-11-29): our stream-inactivity watchdog / JDK chunked-stream read errors — a transport-layer fact, not a proven provider outage.
+  'subagents.providerFailureGroupTransport': '{count} background tasks interrupted in transport (waiting to recover) · {provider}',
   'subagents.status.roundComplete': 'Round complete; available',
   'subagents.freezeDigestRecoverable': '{count} frozen (wakeable)',
   'subagents.freezeDigestNeedsHuman': '{count} frozen (needs you)',
