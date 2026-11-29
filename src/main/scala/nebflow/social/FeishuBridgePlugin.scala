@@ -142,7 +142,16 @@ final class FeishuBridgePlugin(
    */
   retryPolicy: RetryPolicy = RetryPolicy.Single,
   readBinding: os.Path => Either[String, InstanceRoleStore.DeviceBinding] = InstanceRoleStore.defaultReadBinding,
-  connectSeam: Option[() => Unit] = None
+  connectSeam: Option[() => Unit] = None,
+  /**
+   * (demotion-boundary batch) Bounded drain window for [[stop]]: after the
+   * close flags flip, stop waits at most this long for true-arm legs that
+   * already entered (past the arm re-entry check) to finish, so a leg admitted
+   * before the flip can never still be running when stop — and therefore the
+   * instance-role demotion return — completes. Production default; offline
+   * specs pin a small value for a deterministic timeout arm.
+   */
+  drainBoundMillis: Long = FeishuBridgePlugin.DrainBoundMillis
 ) extends BridgePlugin:
 
   private val logger = NebflowLogger.forName("nebflow.social.feishu-bridge")
@@ -283,6 +292,42 @@ final class FeishuBridgePlugin(
   private val stopped = new AtomicBoolean(false)
   private val generation = new AtomicLong(0L)
 
+  /**
+   * (demotion-boundary batch, #3416 §2.5(b) 窄修) True-arm accounting: the
+   * counter every ACT side (receive injection, card answer, outbound send)
+   * holds from its re-entry check to its completion. [[stop]] flips the close
+   * flags, then waits (bounded, [[drainBoundMillis]]) for this counter to
+   * reach zero BEFORE it tears the refs down and returns — so any leg admitted
+   * before the flip finishes before stop returns, and the demotion caller's
+   * success return linearizes after the last admitted act. A leg that reaches
+   * its true arm after the flip fails the re-entry check, rolls the count
+   * back, and takes the same closed arm as a post-stop caller. Entries are
+   * counted on every true arm of this plugin ([[intake]], [[onAgentEvent]],
+   * [[handleCardAction]], [[deliverRichAll]], [[reply]]), so the pacer-runner
+   * and card-callback legs are covered by the same drain.
+   */
+  private val inFlight = new java.util.concurrent.atomic.AtomicInteger(0)
+
+  /** True-arm entry: count FIRST, then re-read the close flag; a failed check rolls the count back. */
+  private def armEnter(): Boolean =
+    inFlight.incrementAndGet()
+    if stopped.get() then
+      inFlight.decrementAndGet()
+      false
+    else true
+
+  private def armExit(): Unit =
+    inFlight.decrementAndGet()
+    ()
+
+  /**
+   * Post-stop drain postcondition ([[BridgePlugin.drainSettled]]): true when
+   * no admitted leg is still executing. The instance-role demotion caller
+   * reads this after unregister to distinguish "stop settled" from "bounded
+   * drain timed out" and refuses to report success in the latter case.
+   */
+  override def drainSettled: Boolean = inFlight.get() == 0
+
   private def roleAllows: Boolean =
     !stopped.get() && InstanceRoleStore.allowsSocialChannels(root, readBinding)
 
@@ -320,8 +365,36 @@ final class FeishuBridgePlugin(
     }
 
   /**
+   * (demotion-boundary batch) The bounded wait between the close flags and the
+   * ref teardown. Returns with the counter at zero whenever every admitted leg
+   * finished inside the window; on timeout it leaves the stragglers counted
+   * ([[drainSettled]] answers false), logs loudly, and returns — the demotion
+   * route reports the shutdown as INCOMPLETE, never as success.
+   */
+  private def drainInFlight: IO[Unit] =
+    IO.blocking {
+      val deadline = System.currentTimeMillis() + drainBoundMillis
+      while inFlight.get() != 0 && System.currentTimeMillis() < deadline do
+        Thread.sleep(FeishuBridgePlugin.DrainPollMillis)
+      inFlight.get()
+    }.flatMap { outstanding =>
+      if outstanding > 0 then
+        logger.warn(
+          s"feishu bridge: stop drain timed out after $drainBoundMillis ms — $outstanding in-flight social leg(s) still outstanding; shutdown incomplete (drainSettled=false)"
+        )
+      else IO.unit
+    }
+
+  /**
    * Idempotent teardown — the single exit path (D-2②: the caller owns the
    * exit; here that means the BridgeManager, and stop is safe to call twice).
+   *
+   * (demotion-boundary batch) Ordering: close flags → bounded drain → ref
+   * teardown. The drain runs BEFORE the refs are cleared so an admitted leg
+   * keeps a valid ctx/routes view while it finishes — a gate-past act is never
+   * torn mid-run by its own teardown; and stop cannot return while one is
+   * still executing (short of the bounded timeout, which is reported, never
+   * reported as success).
    */
   val stop: IO[Unit] =
     IO {
@@ -334,7 +407,8 @@ final class FeishuBridgePlugin(
       listener = None
       creds = pinnedCreds
       starting.set(false)
-    } *> ctxRef.set(None)
+    } *> drainInFlight
+      *> ctxRef.set(None)
       *> pendingRef.set(Map.empty) // a torn turn is never a reply, also across restarts
       *> richRef.set(Map.empty) // …and neither is a rich product from a torn turn
       *> turnTextRef.set(Map.empty) // …nor a half-counted turn (the loss face reads these)
@@ -359,7 +433,10 @@ final class FeishuBridgePlugin(
       case false =>
         logger.info("feishu bridge: inbound dropped — instance role closes social channels or bridge stopped")
       case true =>
-        intakeWhenAllowed(ctx, in)
+        // (demotion-boundary batch) true-arm entry under the in-flight drain.
+        if !armEnter() then
+          logger.info("feishu bridge: inbound dropped — stop closed the bridge at true-arm entry")
+        else intakeWhenAllowed(ctx, in).guarantee(IO(armExit()))
     }
 
   private def intakeWhenAllowed(ctx: BridgeContext, in: FeishuMessage.Inbound): IO[Unit] =
@@ -810,7 +887,11 @@ final class FeishuBridgePlugin(
   def onAgentEvent(sessionId: String, event: Json): IO[Unit] =
     IO.blocking(roleAllows).flatMap {
       case false => IO.unit
-      case true  => onAgentEventWhenAllowed(sessionId, event)
+      case true =>
+        // (demotion-boundary batch) true-arm entry under the in-flight drain —
+        // the buffering/pacer-enqueue act is part of the turn the drain owes.
+        if !armEnter() then IO.unit
+        else onAgentEventWhenAllowed(sessionId, event).guarantee(IO(armExit()))
     }
 
   private def onAgentEventWhenAllowed(sessionId: String, event: Json): IO[Unit] =
@@ -1214,9 +1295,15 @@ final class FeishuBridgePlugin(
       case false =>
         IO.pure(FeishuChannel.CardActionResponse(toast = Some(FeishuAskCard.ToastCannotHandle), card = None))
       case true =>
-        if a.value.hcursor.downField("nf").as[String].toOption.contains(FeishuPermissionCard.namespace) then
-          permissionAction(ctx, a)
-        else handleAskCardAction(ctx, a)
+        // (demotion-boundary batch) true-arm entry under the in-flight drain.
+        if !armEnter() then
+          IO.pure(FeishuChannel.CardActionResponse(toast = Some(FeishuAskCard.ToastCannotHandle), card = None))
+        else
+          (
+            if a.value.hcursor.downField("nf").as[String].toOption.contains(FeishuPermissionCard.namespace) then
+              permissionAction(ctx, a)
+            else handleAskCardAction(ctx, a)
+          ).guarantee(IO(armExit()))
     }
 
   private def handleAskCardAction(
@@ -1463,7 +1550,13 @@ final class FeishuBridgePlugin(
   private def deliverRichAll(sessionId: String, richs: List[RichProduct]): IO[Unit] =
     IO.blocking(roleAllows).flatMap {
       case false => IO.unit
-      case true  => richs.foldLeft(IO.unit)((acc, rich) => acc *> deliverRich(sessionId, rich))
+      case true =>
+        // (demotion-boundary batch) true-arm entry under the in-flight drain.
+        if !armEnter() then IO.unit
+        else
+          richs
+            .foldLeft(IO.unit)((acc, rich) => acc *> deliverRich(sessionId, rich))
+            .guarantee(IO(armExit()))
     }
 
   /**
@@ -1655,7 +1748,12 @@ final class FeishuBridgePlugin(
   private[social] def reply(sessionId: String, text: String, isSegment: Boolean = false): IO[Unit] =
     IO.blocking(roleAllows).flatMap {
       case false => IO.unit
-      case true  => replyWhenAllowed(sessionId, text, isSegment)
+      case true =>
+        // (demotion-boundary batch) true-arm entry under the in-flight drain —
+        // the pacer-runner executes its queued sends through this gate, so the
+        // drain covers queued sends whose execution is mid-flight at stop.
+        if !armEnter() then IO.unit
+        else replyWhenAllowed(sessionId, text, isSegment).guarantee(IO(armExit()))
     }
 
   private def replyWhenAllowed(sessionId: String, text: String, isSegment: Boolean): IO[Unit] =
@@ -1700,6 +1798,11 @@ object FeishuBridgePlugin:
 
   /** BridgePlugin.name — also the platform key in SessionMeta.bridges. */
   val Name = "feishu"
+
+  /** (demotion-boundary batch) Production bound for the stop drain wait (§ stop). */
+  val DrainBoundMillis: Long = 2000L
+
+  private val DrainPollMillis: Long = 20L
 
   /** 通道健康面 strike 的稳定 reason 词（出站没送出去的统一键）。 */
   val ReasonOutboundSend = "outbound-send-failed"

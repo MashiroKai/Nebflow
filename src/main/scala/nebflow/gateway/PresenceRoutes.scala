@@ -2426,13 +2426,31 @@ private[gateway] object PresenceRoutes:
                         case Right(_) =>
                           val syncIo = sharedResources.bridgeManager match
                             case Some(m) => nebflow.social.SocialBridgeRoleSync.syncAll(m, PathUtil.dataRoot)
-                            case None    => IO.unit
-                          val applySync =
-                            if role.allowsSocialChannels then syncIo.start.void
-                            else syncIo
-                          applySync *> IO
-                            .blocking(nebflow.social.InstanceRoleStore.statusJson(PathUtil.dataRoot))
-                            .flatMap(Ok(_))
+                            case None    => IO.pure(nebflow.social.SocialBridgeRoleSync.Outcome(drainsSettled = true))
+                          if role.allowsSocialChannels then
+                            syncIo.start.void *> IO
+                              .blocking(nebflow.social.InstanceRoleStore.statusJson(PathUtil.dataRoot))
+                              .flatMap(Ok(_))
+                          else
+                            // (demotion-boundary batch, #3416 §2.5(b) 窄修) The role is persisted, but
+                            // the CHANNEL face is only demoted once the bounded in-flight drain has
+                            // settled: a timed-out drain means gate-past receive/send legs were still
+                            // executing when stop returned — that shutdown must NOT be reported as
+                            // success. The settled path keeps the pre-existing 200 + status shape
+                            // byte-for-byte.
+                            syncIo.flatMap { outcome =>
+                              IO.blocking(nebflow.social.InstanceRoleStore.statusJson(PathUtil.dataRoot)).flatMap { st =>
+                                if outcome.drainsSettled then Ok(st)
+                                else
+                                  ServiceUnavailable(
+                                    Json.obj(
+                                      "error" -> "demotion_incomplete".asJson,
+                                      "reason" -> s"role '${role.wireName}' persisted, but the social bridge shutdown did not settle within the bounded drain window — in-flight receive/send leg(s) were still executing when stop returned; the channel face is not fully demoted yet (sends already handed upstream are not retracted; read the status again before migrating)".asJson,
+                                      "status" -> st
+                                    )
+                                  )
+                              }
+                            }
                       }
               }
             case _ =>
