@@ -776,14 +776,37 @@ def pick_pointer_rollback_source(root, name, current):
     return latest_backup(root, name)
 
 
-def gc_versions(root, name, keep, protect):
-    """尽力而为 GC：保留最新 keep 个版本 stamp 目录 + 当前目标所在目录；占用/IO
-    失败静默跳过（版本树不可变 ⇒ GC 不掉无正确性影响，绝不动在位指针）。"""
+def gc_versions(root, name, keep, protect, grace_seconds=120):
+    """尽力而为 GC：只删「keep 个最新之外 ∧ 创建超过 grace_seconds」的版本 stamp 目录
+    （双条件）；当前目标所在目录永不删；占用/IO 失败静默跳过（版本树不可变 ⇒ GC
+    不掉无正确性影响，绝不动在位指针）。
+
+    grace 的必要性（隔离真实引擎竞态批实测，2026-11-30）：引擎全量重扫要 digest 全部
+    在册包（秒级）；纯 keep-N 在快速连续换装下会让 N-3 之外的**正在被扫描**的树被删，
+    引擎 loadPlugin 读到半删树 → 显式拒载被缓存 → 新会话撞 PLUGIN_NOT_FOUND。宽限
+    期（120s ≫ 扫描时延）保证任何在飞扫描读完才删——GC 从不与读者竞争。"""
+    now = time.time()
     protect_abs = os.path.abspath(protect) if protect else None
-    for stamp_dir in version_stamp_dirs(root, name)[keep:]:
+    stamp_dirs = version_stamp_dirs(root, name)
+    for stamp_dir in stamp_dirs[keep:]:
         if protect_abs and os.path.abspath(stamp_dir) == protect_abs:
             continue
+        created = _stamp_epoch(stamp_dir)
+        if created is None or now - created < grace_seconds:
+            continue
         shutil.rmtree(stamp_dir, ignore_errors=True)
+
+
+def _stamp_epoch(stamp_dir):
+    """stamp 目录名的 UTC 微秒时间戳（20 位 yyyyMMddHHmmssffffff）→ epoch 秒
+    （解析失败 = None，永不删）。"""
+    base = os.path.basename(stamp_dir).split("-")[0][:20]
+    try:
+        return datetime.datetime.strptime(base, "%Y%m%d%H%M%S%f").replace(
+            tzinfo=datetime.timezone.utc
+        ).timestamp()
+    except ValueError:
+        return None
 
 
 def change_package_pointer(root, cmd, source, name, dry_run):

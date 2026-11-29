@@ -173,15 +173,34 @@ class StandrefPointerTest(unittest.TestCase):
         self.assertEqual(data['plugins'], [])
         self.assertIn("does not match target manifest name", data['rejected'][0]['reason'])
 
-    def test_gc_keeps_three_and_protects_current(self):
+    def test_gc_grace_keeps_fresh_trees(self):
         for v in ('1', '2', '3', '4', '5'):
             build_pkg(self.base, version=v)
             r = self.run_cli('install', self.pkg)
             self.assertEqual(r.returncode, 0, r.stderr)
         stamps = sorted((self.root / 'plugins-versions' / 'demo').iterdir())
-        self.assertEqual(len(stamps), 3, 'GC 保留最近 3 个版本树')
+        self.assertEqual(len(stamps), 5, '宽限期内（全树新于 grace）GC 不删任何版本树')
         leaf = self.sidecar_leaf()
         self.assertTrue((leaf / 'plugin.json').is_file(), '当前目标永不被 GC')
+
+    def test_gc_deletes_only_old_trees_beyond_keep(self):
+        mod = load_cli_module()
+        for v in ('1', '2', '3', '4', '5'):
+            build_pkg(self.base, version=v)
+            self.run_cli('install', self.pkg)
+        # 把最老两棵树的 stamp 名改成 1 小时前（模拟年龄超过 grace），再跑 GC
+        import datetime
+        vroot = self.root / 'plugins-versions' / 'demo'
+        stamps = sorted(vroot.iterdir())
+        old_base = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)
+        for target in stamps[:2]:
+            new_name = old_base.strftime('%Y%m%d%H%M%S%f') + '-' + target.name.split('-', 1)[1]
+            target.rename(vroot / new_name)
+        protect = vroot / sorted(p.name for p in vroot.iterdir())[-1]
+        mod.gc_versions(str(self.root), 'demo', keep=3, protect=str(protect))
+        remaining = sorted(p.name for p in vroot.iterdir())
+        self.assertEqual(len(remaining), 3, f'超出 keep-3 且超过宽限期的树被删，got {remaining}')
+        self.assertTrue((protect / 'demo' / 'plugin.json').is_file(), '当前目标永不被 GC')
 
     def test_audit_records_pointer_mode(self):
         self.run_cli('install', self.pkg)

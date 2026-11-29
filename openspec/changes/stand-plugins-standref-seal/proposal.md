@@ -53,7 +53,8 @@ engine build containing this branch is deployed; no new runtime dependency is in
   by pointer name.
 - Crash safety: after a writer kill at any point, the registry stays coherent (previous or
   new complete version live); orphan version trees are inert and reclaimed by GC (newest 3
-  kept, current target protected).
+  kept, plus a 120s deletion grace so GC never races an in-flight registry scan; current
+  target protected).
 - Out of scope: production cutover execution, engine deployment scheduling, downgrade
   automation (returning a pointer-managed root to an old engine requires removing sidecars
   and restoring real directories from the kept backups — operational, documented, not

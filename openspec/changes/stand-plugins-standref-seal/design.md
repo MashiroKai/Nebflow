@@ -24,8 +24,14 @@ removes the whole failure class instead of narrowing the window:
   (post-migration), no crash trap (the pointer either names the old or the new complete
   tree — `os.replace` of a regular file is a metadata-level atomic operation on same-volume
   Windows, MoveFileEx REPLACE_EXISTING).
-- Rollback is a pointer flip; version trees are immutable so GC is lossy-safe (newest 3
-  kept, current target protected).
+- Rollback is a pointer flip; version trees are immutable so GC is lossy-safe: delete only
+  trees beyond keep-newest-3 **and** older than a 120s grace (grace measured against the
+  stamp timestamp). The grace exists because a registry rescan digests every live package
+  (seconds) and, under rapid successive swaps, a pure keep-N window can delete a tree an
+  in-flight scan is still walking — measured live in the isolated race batch (a digest read
+  failed on a tree GC had already removed; the engine surfaced an explicit rejection that
+  outlived one spawn). With the grace, GC never competes with a reader; disk cost of the
+  extra retention is trivial.
 - Engine read-side change is one resolution point (`PluginRegistry.snapshot`) — all
   downstream faces (injection, assets route, MCP, catalog) follow `PluginDef.dir`.
 
