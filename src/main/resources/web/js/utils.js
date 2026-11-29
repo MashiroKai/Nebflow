@@ -41,6 +41,8 @@ import { countUnread } from './unreadCount.js';
  * @property {string} [rootPath] - workspace root
  * @property {{pageStart?: number}} [anchor] - #303 C3: document-reference jump target (pdf page)
  * @property {FileRefWarning[]} [warnings] - unresolved local references (Pop's popFile item); rendered as the html-card-warning notice above the frame
+ * @property {string} [ticket] - nf-file byte-leg access ticket (browser-takeover viewer: mountBrowserTakeover(pane, ctx.ticket, ctx.correlationId)); real runtime field, previously undeclared → canvas.js renderFile call TS2353
+ * @property {string} [correlationId] - correlation id paired with `ticket` on the same leg (also used by openWorkspaceItem dedup keys)
  */
 
 /**
