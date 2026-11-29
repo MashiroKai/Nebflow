@@ -4,21 +4,43 @@ package nebflow.shared
 object ProviderFailureGroups:
   final case class Task(id: String, detail: String)
 
-  /** 失败族（FallbackExhaustedError 每行前置的 `[family]` 标签，2026-11-21 作者裁定）：
-    * 面板文案必须按族呈现——`format` 是「请求/响应形状不合规」（我们的请求与上游契约
-    * 不符），不是「服务商不可用」；后者只留给可用性一族（server/network/conn-reset/
-    * timeout/overload/provider）。未知标签一律归 `unknown`，沿用可用性文案，不臆测。 */
+  /**
+   * 失败族（FallbackExhaustedError 每行前置的 `[family]` 标签，2026-11-21 作者裁定）：
+   * 面板文案必须按族呈现——`format` 是「请求/响应形状不合规」（我们的请求与上游契约
+   * 不符），不是「服务商不可用」；后者只留给可用性一族（server/network/conn-reset/
+   * timeout/overload/provider）。未知标签一律归 `unknown`，沿用可用性文案，不臆测。
+   */
   final case class Group(provider: String, family: String, reason: String, taskIds: List[String]):
     def count: Int = taskIds.size
-    /** 呈现分组：availability（服务商不可用）/ shape（请求/响应格式不合规）/ config（鉴权·配额·模型）。 */
+
+    /**
+     * 呈现分组：availability（服务商不可用）/ shape（请求/响应格式不合规）/ config（鉴权·配额·模型）/
+     * unattributed（无归因——不臆测「已证服务商宕机」）。
+     */
     def presentation: String = family match
       case "format" | "image-capability" => "shape"
       case "auth" | "model" | "quota" => "config"
+      // 无归因（既无已知族标签、正文也无 `provider/model` 形状，如错误冻结的紧凑详情只有
+      // 一句「LLM stream inactive for 120s」）⇒ 不宣称「服务商不可用」，改呈现「未归因 /
+      // 等待恢复」（2026-11-29 补充：120s 无输出且无归因时不得当作已证服务商宕机）。
+      case "unknown" if provider == "unknown" => "unattributed"
       case _ => "availability"
 
   private val KnownFamilies: Set[String] =
-    Set("quota", "overload", "auth", "model", "format", "timeout", "conn-reset",
-      "network", "server", "empty", "provider", "image-capability")
+    Set(
+      "quota",
+      "overload",
+      "auth",
+      "model",
+      "format",
+      "timeout",
+      "conn-reset",
+      "network",
+      "server",
+      "empty",
+      "provider",
+      "image-capability"
+    )
 
   private val attempt = "(?m)^\\s*\\[([^]\\r\\n]+)\\]\\s+([^/\\s]+)/[^: \\r\\n]+:\\s*([^\\r\\n]+)".r
   private val SummaryFamilies = "(?i)families:\\s*([a-z0-9,\\- ]+)".r
@@ -35,7 +57,8 @@ object ProviderFailureGroups:
    * （换行已折叠成空格）⇒ 判据不依赖行首锚，`[tried|skipped]` 徽标按标记直接认。
    * 提取面 = **provider 段**（`/` 之前），与逐行明细腿的 `m.group(2)` 同口径。
    */
-  private val ProviderRef = "(?:\\[(?:tried|skipped)\\]\\s*|受限：|failed:\\s*)([A-Za-z0-9_.-]+)/[A-Za-z0-9_.-]+".r.unanchored
+  private val ProviderRef =
+    "(?:\\[(?:tried|skipped)\\]\\s*|受限：|failed:\\s*)([A-Za-z0-9_.-]+)/[A-Za-z0-9_.-]+".r.unanchored
 
   private def providerFallback(detail: String): String =
     ProviderRef.findFirstMatchIn(detail).map(_.group(1)).getOrElse("unknown")

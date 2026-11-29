@@ -238,7 +238,20 @@ object DelegateTerminal:
           case Left(e) => logger.warn(s"standby clear failed for $delegateId: ${e.getMessage}")
           case Right(_) => IO.unit
         }
-    verdictLine *> ledgerNote *> hostUnmount *> pluginRelease *> standbyClear *> graceRemoval
+    // 陈旧冻结告警修复批（#3343，2026-11-29）：终态 = 冻结宿主的合法归宿——同一次清理里
+    // 清掉**本回合**的冻结四槽（与 markCancelRequested 的终态联动同口径：否则 digest 的
+    // providerGroups 只读 frozenSince，会把已到终态的会话长期渲染成「服务商不可用」，配合
+    // 14 天保留期一挂就挂到保留期满）。**同轮护栏**：用入口读到的 `record` 回合指针做守卫，
+    // clearFrozenSameRound 现读落盘记录再判轮——若此刻记录已前进到新回合（新回合拥有自己
+    // 的冻结）⇒ 零写，迟到的旧终态清不掉新冻结。fail-soft：写失败只 WARN，绝不拖垮终态链。
+    val frozenClear: IO[Unit] =
+      IO.blocking(DelegateRegistry.clearFrozenSameRound(delegateId, record.flatMap(_.roundId).getOrElse("")))
+        .attempt
+        .flatMap {
+          case Left(e) => logger.warn(s"frozen clear failed for $delegateId: ${e.getMessage}")
+          case Right(_) => IO.unit
+        }
+    verdictLine *> ledgerNote *> hostUnmount *> pluginRelease *> standbyClear *> frozenClear *> graceRemoval
   end onTerminalCleanup
 
 end DelegateTerminal

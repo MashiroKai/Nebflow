@@ -1989,11 +1989,28 @@ object AgentActor extends AgentCore with AgentSession:
     reason: Option[String]
   ): IO[Unit] =
     sessionId.fold(IO.unit) { sid =>
-      resources.agentRegistry.modify { m =>
+      val memoryWrite = resources.agentRegistry.modify { m =>
         m.get(sid) match
           case Some(rec) => (m.updated(sid, rec.copy(frozenReason = reason)), ())
           case None => (m, ())
       }
+      // 陈旧冻结告警修复批（#3343，2026-11-29）：**恢复**（reason=None）时同步清掉落盘的
+      // `DelegateRegistry` 冻结四槽。旧世界这里只抹内存 `AgentRecord.frozenReason`——
+      // 错误冻结的自动退避恢复（CheckFreezeGate → backoff-elapsed）走的就是本方法，落盘
+      // frozenSince 无人清，配合 14 天保留期把已恢复/已完成的会话长期渲染成「服务商不可用」。
+      // 恢复腿处理的永远是当前轮（活 actor 不会同时开新轮）⇒ clearFrozen 无条件即同轮清除；
+      // fail-soft：无登记/写失败只 WARN，绝不阻断恢复主路径。
+      val persistedClear =
+        if reason.isEmpty then
+          IO.blocking(nebflow.core.delegate.DelegateRegistry.clearFrozen(sid))
+            .attempt
+            .flatMap {
+              case Right(Left(err)) => logger.warn(s"[freeze-recover] clearFrozen skipped for $sid: $err")
+              case Left(e) => logger.warn(s"[freeze-recover] clearFrozen failed for $sid: ${e.getMessage}")
+              case _ => IO.unit
+            }
+        else IO.unit
+      memoryWrite *> persistedClear
     }
 
   /**

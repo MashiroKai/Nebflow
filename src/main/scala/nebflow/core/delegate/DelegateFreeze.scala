@@ -566,6 +566,23 @@ object DelegateFreeze:
     val retain = retentionMs
     retain > 0L && now - frozenSince >= retain
 
+  /**
+   * 冻结标记是否**已陈旧**（陈旧冻结告警修复批 2026-11-29 · #3343 读面判据单点，纯函数）。
+   *
+   * 「陈旧」= 该标记不再代表当前轮的一次活动冻结，两种机械形态：
+   *   - 当前轮**已结算**（`settledAt` 在场）= 任务已到终态；冻结标记是终态未清的历史残留；
+   *   - 冻结早于当前轮起跑（`startedAt > frozenSince`）= 标记属于更早一轮。
+   * 台账缺失 / 无轮模型（旧盘面 `round = None`）= 不判陈旧（保守保留，绝不误藏真冻结）。
+   * **只读**判据：只用于聚合读面排除，不写盘（不篡改历史——盘上四槽原样留在旧记录里）。
+   */
+  def frozenMarkerStale(
+    record: DelegateRegistry.Record,
+    round: Option[DelegateRoundLedger.RoundRow]
+  ): Boolean =
+    (record.frozenSince, round) match
+      case (Some(fs), Some(r)) => r.settledAt.isDefined || (r.startedAt > 0L && r.startedAt > fs)
+      case _ => false
+
   /** 进程内提示/归档去重（重启后重发一次提醒 = 无害；归档本身幂等）。 */
   private val reminded = new java.util.concurrent.ConcurrentHashMap[String, java.lang.Boolean]()
 

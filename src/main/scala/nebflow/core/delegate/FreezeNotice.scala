@@ -296,6 +296,11 @@ object FreezeNotice:
     records
       .filter(r => r.frozenSince.isDefined && !r.frozenSince.exists(ts => DelegateFreeze.retentionExpired(ts, now)))
       .filter(r => DelegateFreeze.isFreezeWire(r.frozenReason.getOrElse("")))
+      // 陈旧告警兼容读面（#3343 修复批 2026-11-29）：当前轮已结算 / 冻结早于当前轮起跑的
+      // 冻结标记不再算「在冻」——已 completed 的记录即使盘上四槽未清也不得进入面板与告警
+      // 聚合（兼容存量脏记录，不写盘、不篡改历史）。台账缺失/无轮模型 = 不判陈旧，保守保留。
+      // 只在候选（已过 frozenSince + 本批冻结线值）上读台账，量级 = 少量冻结记录。
+      .filterNot(r => DelegateFreeze.frozenMarkerStale(r, DelegateRoundLedger.currentRound(r.id)))
       .filter { r =>
         windowMs <= 0L || now - r.frozenSince.getOrElse(now) <= windowMs
       }
