@@ -6,13 +6,7 @@ import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.core.delegate.DelegateRegistry
 import nebflow.shared.project.ProjectBinding
-import nebflow.core.project.{
-  ProjectDef,
-  ProjectOrigin,
-  ProjectRuntime,
-  ProjectRuntimeRegistry,
-  TargetEnvironment
-}
+import nebflow.core.project.{ProjectDef, ProjectOrigin, ProjectRuntime, ProjectRuntimeRegistry, TargetEnvironment}
 
 import scala.concurrent.duration.*
 import scala.util.Random
