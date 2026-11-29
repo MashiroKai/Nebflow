@@ -8,7 +8,7 @@ import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.RelayTunnelPort
 import nebflow.core.hotupdate.RemoteUpdateAction
-import nebflow.core.tools.{ToolContext, ToolRegistry}
+import nebflow.core.tools.{RemoteShellLane, ToolContext, ToolRegistry}
 import nebflow.neblink.core.*
 import nebflow.neblink.identity.*
 import nebflow.neblink.logto.*
@@ -1003,9 +1003,23 @@ final class NeblinkRelayTunnel(
               // 会话默认设备上下文注入）→ 对端会话初始 cwd——「派发任务的命令 cwd
               // 指向设备 workspace」。目录在对端不存在 ⇒ BashTool resolveCwdOrFail
               // fail-closed（与本地座椅同语义）。P2P 直连腿同款（NeblinkRoutes）。
-              val cwdOpt = params("cwd").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
-              val ctx = ToolContext(projectRoot = projectRoot, isRemoteExec = true, sessionCwd = cwdOpt)
-              tool.call(params, ctx).attempt.map {
+              //
+              // S1 收口批（2026-11-29）：本条起三个键**语义分开**（协议与判据单点 =
+              // [[nebflow.core.tools.RemoteShellLane]]）——`cwd` 仍是模型显式**单次**
+              // （按次起步、不写回），`seatCwd` 是引擎**座椅**（只决定会话初 cwd，
+              // 不抑制会话记账推进 ⇒ 绑定腿的 S1 才真的成立），`shellSession` 是
+              // **车道键**（= 接收端 shell 会话键，跨 delegate 零共享）。私有键在进
+              // 工具面前剥离，工具入参形态逐字不变。
+              val wire = RemoteShellLane.ofParams(params)
+              val ctx = ToolContext(
+                projectRoot = projectRoot,
+                isRemoteExec = true,
+                sessionCwd = wire.seatCwd.orElse(wire.oneShotCwd),
+                sessionId = wire.lane,
+                // 宿主代跑的后台作业：出读数、不推进会话记账（后台不回写）。
+                detachedExec = wire.detached
+              )
+              tool.call(wire.toolParams, ctx).attempt.map {
                 case Right(Right(result)) => (result, "")
                 case Right(Left(err)) => ("", err.message)
                 case Left(e) => ("", s"Tool execution failed: ${e.getMessage}")

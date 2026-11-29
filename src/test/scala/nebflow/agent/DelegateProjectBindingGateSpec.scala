@@ -320,14 +320,22 @@ class DelegateProjectBindingGateSpec extends CatsEffectSuite:
         bus4 = fix.relayExecBusinessCount
         biz4 = bodies(fix).lastOption.getOrElse(fail("the explicit-device leg must reach the wire"))
       yield
-        // ① 绑定设备真的被驱动，且线上 params.cwd = 绑定的项目根（设备盘路径，宿主不存在）。
+        // ① 绑定设备真的被驱动，且线上 `seatCwd` = 绑定的项目根（设备盘路径，宿主不存在）；
+        //    该根是**座椅**（会话首位起点），不再冒充模型显式单次 `cwd`（S1 收口批：一次性
+        //    cwd 会抑制会话记账推进 ⇒ 绑定腿的「保留 cwd」永不成立，见 RemoteShellLane）。
+        //    线上若出现 `cwd`，只允许是**逐字等于座椅**的旧面镜像（给未升级对端）。
         assert(!r1.isError, s"a bound device call must pass the fleet gate, got: ${r1.content}")
         assert(r1.content.contains("remote-ok"), s"the bound device leg must really execute there, got: ${r1.content}")
         assertEquals(bus1, 1, "exactly one business dispatch for the bound-device call")
         assertEquals(
-          paramsOf(biz1).apply("cwd").flatMap(_.asString).map(norm),
+          paramsOf(biz1).apply("seatCwd").flatMap(_.asString).map(norm),
           Some(norm(deviceRoot)),
-          s"the dispatched cwd must be the binding root (device-side path, never the host's); body=$biz1"
+          s"the dispatched seatCwd must be the binding root (device-side path, never the host's); body=$biz1"
+        )
+        assertEquals(
+          paramsOf(biz1).apply("cwd").flatMap(_.asString),
+          paramsOf(biz1).apply("seatCwd").flatMap(_.asString),
+          s"any `cwd` on a bound leg must be the byte-identical legacy mirror of the seat; body=$biz1"
         )
 
         // ② 本机绑定：零新增下发，cwd = 本机项目根。
@@ -357,6 +365,11 @@ class DelegateProjectBindingGateSpec extends CatsEffectSuite:
           paramsOf(biz4).apply("cwd").flatMap(_.asString),
           None,
           s"an explicit other device must NOT receive this binding's project root; body=$biz4"
+        )
+        assertEquals(
+          paramsOf(biz4).apply("seatCwd").flatMap(_.asString),
+          None,
+          s"nor as a seat (the path does not exist on that machine); body=$biz4"
         )
     }
   }

@@ -190,6 +190,15 @@ case class ToolContext(
   projectBinding: Option[nebflow.core.project.ProjectBinding] = None,
   /** Protected-only engine-state roots that JVM file tools must not write. */
   protectedExecutionRoots: List[java.nio.file.Path] = Nil,
+  /**
+   * **本条调用是宿主侧已接管的分离作业**（跨设备后台，S1 收口批 2026-11-29）：
+   * 宿主把 `run_in_background` / `persistent` 摘除、以**同步** exec 代跑并自行
+   * 通知，对端只看到一条普通同步命令。置位 ⇒ 照常执行、照常出读数，但**不**推进
+   * 会话 cwd 记账（「后台不回写」的 S1 判据必须在设备侧同样成立）。
+   * 只由远端接收面按线级键置位（[[RemoteShellLane.DetachedParam]]）；本机轨恒 false
+   * （本机走 [[ShellSession.executeBackground]] 的真后台，无需本旗）。
+   */
+  detachedExec: Boolean = false,
   /** Sealed runtime identity: only AgentSessionExecution can mint an authentic value. */
   private[nebflow] executionIdentity: Option[ToolExecutionIdentity] = None
 ):

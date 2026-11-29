@@ -945,7 +945,9 @@ Git safety:
                             execKey = execKey,
                             // S1：设备侧会话的显式单次 cwd（host 只在目标 = 绑定设备时注入
                             // 项目根；显式异设备调用不带项目根，绝不串目录）。
-                            oneShotCwd = oneShotCwd
+                            oneShotCwd = oneShotCwd,
+                            // 跨设备后台（宿主代跑同步 exec）：出读数但不推进记账。
+                            detached = ctx.detachedExec
                           )
                           .attempt
                           .start
@@ -1101,7 +1103,9 @@ Git safety:
       // budget side the execution fiber must survive for the adoption.
       result <- raceExec(
         shell,
-        shell.execute(command, 365.days, Some(health), oneShotCwd = oneShotCwd).attempt,
+        shell
+          .execute(command, 365.days, Some(health), oneShotCwd = oneShotCwd, detached = ctx.detachedExec)
+          .attempt,
         health,
         command,
         desc,

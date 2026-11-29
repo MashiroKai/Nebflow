@@ -2853,18 +2853,49 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         // 没有这条路径，注入 = 造「路径错觉」），也不污染本会话的 cwd 记账
                         // （本机壳会话根本没参与本次调用）。无绑定的节点轨沿用旧形态，
                         // 但同样加上「目标 = 会话默认设备」这一条，避免跨机路径错觉。
-                        if call.name == "Bash" && !remoteInput.contains("cwd") then
-                          val pinnedWorkspace: Option[String] =
+                        //
+                        // S1 收口批（2026-11-29）：绑定根是**座椅**（引擎默认起点），不是
+                        // 一次性 cwd——改前它走 `cwd` 键，接收面按「模型显式单次」处理 ⇒
+                        // 每条调用都被按次钉回项目根，S1（同一会话成功后保留 cwd）在绑定腿
+                        // 永不生效（缺陷本体与线级契约见 [[nebflow.core.tools.RemoteShellLane]]）。
+                        // 故绑定腿改写 `seatCwd`；节点轨（无绑定）仍走 `cwd`，逐字不变。
+                        //
+                        // 车道键**无条件**随 Bash 下发（含显式异设备腿与控制腿）：接收端据
+                        // 它分 shell 会话，跨 delegate 不再共用字面 "default"。取值只来自
+                        // 引擎侧会话身份（`ctx.sessionId`），不看模型参数、不看命令自报。
+                        if call.name == "Bash" then
+                          RemoteShellLane.laneKey(ctx.sessionId).foreach { key =>
+                            remoteInput = remoteInput.add(RemoteShellLane.SessionParam, key.asJson)
+                          }
+                          // 宿主代跑的分离作业（跨设备后台：宿主摘旗、代跑同步 exec、
+                          // 自行通知）⇒ 显式标记：对端照常执行/读数，但**不**推进会话
+                          // cwd 记账（否则一条 `cd x && …` 的设备后台任务会把车道挪走）。
+                          val detachedNow =
+                            remoteInput("run_in_background").flatMap(_.asBoolean).getOrElse(false) ||
+                              remoteInput("persistent").flatMap(_.asBoolean).getOrElse(false)
+                          if detachedNow then
+                            remoteInput = remoteInput.add(RemoteShellLane.DetachedParam, true.asJson)
+                          if !remoteInput.contains("cwd") then
                             ctx.projectBinding match
-                              case Some(b) if b.matchesDevice(deviceName) => Some(b.projectRoot)
-                              case Some(_) => None
+                              case Some(b) if b.matchesDevice(deviceName) =>
+                                b.projectRoot.trim match
+                                  case "" => ()
+                                  case boundRoot =>
+                                    // 座椅 + **旧面镜像**：镜像给未升级的对端（它不认识
+                                    // seatCwd，仍按旧语义读 cwd ⇒ 行为逐字不变，只是还没
+                                    // 有 S1）；已升级的对端把「cwd 逐字等于座椅」识别为镜像
+                                    // 并剥离（见 [[RemoteShellLane.ofParams]]），S1 才成立。
+                                    remoteInput = remoteInput
+                                      .add(RemoteShellLane.SeatCwdParam, boundRoot.asJson)
+                                      .add("cwd", boundRoot.asJson)
+                              case Some(_) => () // 显式异设备：不注入本绑定的根（无路径错觉）
                               case None =>
-                                ctx.sessionDeviceWorkspace.filter(_ =>
+                                val legacyWorkspace = ctx.sessionDeviceWorkspace.filter(_ =>
                                   ctx.sessionDevice.exists(s => AgentSessionExecution.sameDevice(s, deviceName))
                                 )
-                          pinnedWorkspace.map(_.trim).filter(_.nonEmpty).foreach { ws =>
-                            remoteInput = remoteInput.add("cwd", ws.asJson)
-                          }
+                                legacyWorkspace.map(_.trim).filter(_.nonEmpty).foreach { ws =>
+                                  remoteInput = remoteInput.add("cwd", ws.asJson)
+                                }
                         logger.info(s"$logCtx Remote tool: [${deviceName}] ${tool.summarize(remoteInput)}")
                         RemoteExecutor.current.get.execute(deviceName, call.name, remoteInput, Some(ctx)).flatMap {
                           case Right(result) =>

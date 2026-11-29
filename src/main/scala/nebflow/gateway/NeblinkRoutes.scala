@@ -1130,14 +1130,21 @@ private[gateway] object NeblinkRoutes:
                       // 发送侧会话默认设备上下文注入）→ 对端会话初始 cwd——「派发任务
                       // 的命令 cwd 指向设备 workspace」。目录不存在 ⇒ BashTool
                       // resolveCwdOrFail fail-closed。relay 腿同款（NeblinkRelayTunnel）。
-                      val cwdOpt =
-                        params("cwd").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+                      //
+                      // S1 收口批（2026-11-29）：三键语义分开（协议单点 =
+                      // [[nebflow.core.tools.RemoteShellLane]]）：`cwd` = 模型显式单次，
+                      // `seatCwd` = 引擎座椅（仅会话初 cwd），`shellSession` = 车道键
+                      // （= shell 会话键，跨 delegate 零共享）。私有键进工具面前剥离。
+                      val wire = nebflow.core.tools.RemoteShellLane.ofParams(params)
                       val ctx = nebflow.core.tools.ToolContext(
                         projectRoot = projectRoot,
                         isRemoteExec = true,
-                        sessionCwd = cwdOpt
+                        sessionCwd = wire.seatCwd.orElse(wire.oneShotCwd),
+                        sessionId = wire.lane,
+                        // 宿主代跑的后台作业：出读数、不推进会话记账（后台不回写）。
+                        detachedExec = wire.detached
                       )
-                      tool.call(params, ctx).attempt.flatMap {
+                      tool.call(wire.toolParams, ctx).attempt.flatMap {
                         case Right(Right(result)) => Ok(Json.obj("output" -> result.asJson))
                         case Right(Left(err)) => Ok(Json.obj("error" -> err.message.asJson, "output" -> "".asJson))
                         case Left(e) =>

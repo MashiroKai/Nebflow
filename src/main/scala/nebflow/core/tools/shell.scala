@@ -331,7 +331,14 @@ final class ShellSession private (
      * 默认）。None = 会话记账目录（旧行为起步点）。路径不可用 ⇒ 显式失败（禁静默
      * 回退）。跨设备腿：设备侧会话的路径，绝不与会话记账混用。
      */
-    oneShotCwd: Option[String] = None
+    oneShotCwd: Option[String] = None,
+    /**
+     * **宿主侧已接管的分离作业**（跨设备后台，S1 收口批）：本条 exec 是设备侧代宿主
+     * 同步跑的一条后台命令（宿主已摘除 `run_in_background` 并自行等结果/通知）。置位 ⇒
+     * 照常出读数（`(cwd:)` 仍是实测真实结束目录），但**不**推进会话记账（后台不回写）。
+     * 本机轨恒 false（本机后台走 [[executeBackground]]，压根不进本方法）。
+     */
+    detached: Boolean = false
   ): IO[ProcessResult] =
     for
       _ <- checkAlive *> touch
@@ -344,6 +351,7 @@ final class ShellSession private (
         observed <- probe.fold(IO.pure(Option.empty[String]))(_.read)
         // 回写判据单点（见方法注释）：任一条不满足 ⇒ 记账保持原值。
         writable = !isBackground &&
+          !detached &&
           !health.exists(_.adoptedAsBackground.get()) &&
           oneShotCwd.forall(_.trim.isEmpty) &&
           result.exitCode == 0
