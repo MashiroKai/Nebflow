@@ -8,7 +8,21 @@ import fs2.Stream
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorRef, ActorSystem, AgentCommand, AgentDef, AgentKind, AgentRecord, AgentStatus, Behavior, Behaviors, Escalation, escalation, messages, status}
+import nebflow.actor.{
+  ActorRef,
+  ActorSystem,
+  AgentCommand,
+  AgentDef,
+  AgentKind,
+  AgentRecord,
+  AgentStatus,
+  Behavior,
+  Behaviors,
+  Escalation,
+  escalation,
+  messages,
+  status
+}
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.processor.{FreezeScheduler, TaskStuckWatcher}
 import nebflow.core.schedule.{FreezeScheduleConfig, FreezeSegment}

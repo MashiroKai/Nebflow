@@ -5,7 +5,17 @@ import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorSystem, AgentCommand, AgentError, AgentErrorType, AgentEvent, AgentKind, AgentRecord, Behavior, Behaviors}
+import nebflow.actor.{
+  ActorSystem,
+  AgentCommand,
+  AgentError,
+  AgentErrorType,
+  AgentEvent,
+  AgentKind,
+  AgentRecord,
+  Behavior,
+  Behaviors
+}
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.delegate.{DelegateFreeze, DelegateJudge, DelegateRegistry}
 import nebflow.core.mail.SessionMailbox

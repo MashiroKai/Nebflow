@@ -5,7 +5,19 @@ import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorSystem, AgentCommand, AgentDef, AgentEvent, AgentKind, AgentRecord, AgentStatus, Behavior, Behaviors, sessionId, status}
+import nebflow.actor.{
+  ActorSystem,
+  AgentCommand,
+  AgentDef,
+  AgentEvent,
+  AgentKind,
+  AgentRecord,
+  AgentStatus,
+  Behavior,
+  Behaviors,
+  sessionId,
+  status
+}
 import nebflow.agent.*
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore

@@ -8,7 +8,16 @@ import fs2.Stream
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorSystem, AgentCommand, AgentDef, AgentKind, AgentRecord, AgentStatus, LoopDetectedError, status}
+import nebflow.actor.{
+  ActorSystem,
+  AgentCommand,
+  AgentDef,
+  AgentKind,
+  AgentRecord,
+  AgentStatus,
+  LoopDetectedError,
+  status
+}
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.schedule.FreezeScheduleConfig
 import nebflow.core.task.FileTaskStore

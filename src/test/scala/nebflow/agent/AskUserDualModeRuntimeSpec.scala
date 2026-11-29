@@ -7,7 +7,22 @@ import fs2.Stream
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorPath, ActorRef, ActorSystem, AgentCommand, AgentDef, AgentKind, AgentRecord, AgentStatus, Behavior, Behaviors, InteractionAnswered, InteractionHubCommand, messages, status}
+import nebflow.actor.{
+  ActorPath,
+  ActorRef,
+  ActorSystem,
+  AgentCommand,
+  AgentDef,
+  AgentKind,
+  AgentRecord,
+  AgentStatus,
+  Behavior,
+  Behaviors,
+  InteractionAnswered,
+  InteractionHubCommand,
+  messages,
+  status
+}
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.mail.SessionMailbox
 import nebflow.core.task.FileTaskStore

@@ -5,7 +5,13 @@ import io.circe.JsonObject
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.core.delegate.DelegateRegistry
-import nebflow.core.project.{ProjectBindingRevalidate, ProjectDef, ProjectOrigin, ProjectRuntime, ProjectRuntimeRegistry}
+import nebflow.core.project.{
+  ProjectBindingRevalidate,
+  ProjectDef,
+  ProjectOrigin,
+  ProjectRuntime,
+  ProjectRuntimeRegistry
+}
 import nebflow.shared.project.{ProjectBinding, TargetEnvironment}
 
 import scala.concurrent.duration.*

@@ -34,6 +34,7 @@ object EgressWhitelist:
   // 的 contains-match 腿跳过（fail-closed：只少放行不多放行；字面 self 判据不受影响）。
   private[nebflow] var selfIdRead: Option[Option[String]] = None
   private val selfIdWarned = new java.util.concurrent.atomic.AtomicBoolean(false)
+
   private def currentSelfId: Option[String] =
     selfIdRead match
       case Some(v) => v

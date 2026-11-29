@@ -4,7 +4,17 @@ import cats.effect.std.Dispatcher
 import cats.effect.{IO, Ref}
 import fs2.Stream
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorRef, ActorSystem, AgentCommand, AgentEvent, AgentKind, AgentRecord, AgentStatus, Behavior, Behaviors}
+import nebflow.actor.{
+  ActorRef,
+  ActorSystem,
+  AgentCommand,
+  AgentEvent,
+  AgentKind,
+  AgentRecord,
+  AgentStatus,
+  Behavior,
+  Behaviors
+}
 import nebflow.agent.{AgentLibrary, SharedResources}
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore

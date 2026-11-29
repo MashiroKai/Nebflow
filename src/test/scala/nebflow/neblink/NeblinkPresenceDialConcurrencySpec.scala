@@ -7,7 +7,16 @@ import cats.syntax.all.*
 import munit.CatsEffectSuite
 import nebflow.core.tools.{P2pPathDecision, P2pReachability}
 import nebflow.neblink.core.NeblinkService
-import nebflow.neblink.relay.{DialAddressClass, DialBudget, EvictionPolicy, NeblinkPresenceService, PresenceDialPool, PresenceDialRound, PresenceDialSchedule, PresenceDialThreadViolation}
+import nebflow.neblink.relay.{
+  DialAddressClass,
+  DialBudget,
+  EvictionPolicy,
+  NeblinkPresenceService,
+  PresenceDialPool,
+  PresenceDialRound,
+  PresenceDialSchedule,
+  PresenceDialThreadViolation
+}
 import nebflow.shared.{PathUtil, PeerInfo}
 
 import java.net.InetAddress

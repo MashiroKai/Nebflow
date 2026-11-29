@@ -5,7 +5,15 @@ import cats.effect.unsafe.implicits.global
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorSystem, AskOrigin, InteractionAnswered, InteractionHubCommand, InteractionKind, InteractionReply, InteractionRequest}
+import nebflow.actor.{
+  ActorSystem,
+  AskOrigin,
+  InteractionAnswered,
+  InteractionHubCommand,
+  InteractionKind,
+  InteractionReply,
+  InteractionRequest
+}
 import nebflow.agent.InteractionHub
 import nebflow.core.SessionStore
 import nebflow.gateway.*

@@ -7,13 +7,7 @@ import io.circe.parser.parse
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import munit.{AfterEach, FunSuite}
-import nebflow.actor.{
-  ActorSystem as NebActorSystem,
-  AgentCommand,
-  AgentKind,
-  AgentRecord,
-  Behaviors
-}
+import nebflow.actor.{ActorSystem as NebActorSystem, AgentCommand, AgentKind, AgentRecord, Behaviors}
 import nebflow.agent.SharedResources
 import nebflow.core.SessionStore
 import nebflow.core.tools.{FriendMessageTool, MailTool, ToolContext}

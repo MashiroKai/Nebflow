@@ -11,7 +11,19 @@ import cats.effect.unsafe.implicits.global
 import io.circe.Json
 import io.circe.syntax.*
 import munit.FunSuite
-import nebflow.actor.{AgentDef, AgentState, PingpongSReady, PingpongShadowJob, PingpongState, messages, withForkQueued, withPingpongCleared, withPpFailures, withSReadyPending, withShadowPending}
+import nebflow.actor.{
+  AgentDef,
+  AgentState,
+  PingpongSReady,
+  PingpongShadowJob,
+  PingpongState,
+  messages,
+  withForkQueued,
+  withPingpongCleared,
+  withPpFailures,
+  withSReadyPending,
+  withShadowPending
+}
 import nebflow.core.compact.{CompactConfig, FullCompact, PingpongConfig, TokenEstimator}
 import nebflow.shared.given
 import nebflow.shared.{Message, MessageRole, PathUtil}
