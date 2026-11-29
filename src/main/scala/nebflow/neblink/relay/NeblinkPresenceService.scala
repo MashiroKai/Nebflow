@@ -504,7 +504,20 @@ final class NeblinkPresenceService(
 
   end routeSkippedRound
 
-  /** 档位过滤后的真拨一轮（F-D 剔除窗 + 共用负缓存 + 并发拨号的既有语义，零改动）。 */
+  /**
+   * 档位过滤后的真拨一轮（F-D 剔除窗 + 共用负缓存 + 并发拨号的既有语义）。
+   *
+   * recfix 批（2026-11-29，恢复期负缓存拦截缺口）：**半开探测拍不再被共用负缓存拦截**。
+   * 改前的两份契约在这里互相矛盾：F-D 的契约是「全部候选都在剔除窗内时**仍每拍半开探测**
+   * 最优候选，绝不出现零拨号」（[[EvictionPolicy]] scaladoc）；而下面的共用负缓存分支在
+   * 账本为正时**先**把整拍折成零成本轮 ⇒ F-D 设计的那条 1×budget 恢复探测被完全吃掉，
+   * 对端恢复后（地址集不变 ⇒ [[P2pPathDecision.addressKey]] 不变 ⇒ 账本不失效）本腿
+   * 要等满升级窗（封顶 15 min，且每次全候选失败还会续期）才第一次真拨。2026-11-29 晚
+   * 连通事件的恢复（19:54:25）恰由候选表变更（地址集变 ⇒ 账本失效）侥幸触发——同地址
+   * 恢复没有这条兜底。修法 = 半开拍（`probeOnly`）**跳过**共用账本判定直接探测：
+   * 成本仍是 F-D 自己预算过的 1×budget/拍；失败不写账本（[[noteReachOutcome]] 既有口径）
+   * ⇒ 窗口不被探测续期；拨通即清账（[[noteReachOutcome]] 本批另一半）。
+   */
   private def dialGatedRound(
     peer: PeerInfo,
     plan: RoutePlan,
@@ -525,7 +538,9 @@ final class NeblinkPresenceService(
         )
       else IO.unit
     preamble *>
-      reachCacheHitMs(peer, startedAtMs).flatMap {
+      // recfix：probeOnly 拍不受共用负缓存拦截（恢复契约；成本与续期语义见上）。
+      // 非半开拍的零成本轮**逐字节保留**——砍探测税批的省税面不受影响。
+      (if probeOnly then IO.pure(None) else reachCacheHitMs(peer, startedAtMs)).flatMap {
         // P3：共用真源命中 ⇒ **零成本轮**（不拨任何候选、0ms）。改前这里要串行付满
         // 两个候选的预算（4500ms）才能得出同一结论。
         case Some(leftMs) => cacheSkippedRound(peer, gated, skipped, leftMs, plan)
@@ -642,12 +657,19 @@ final class NeblinkPresenceService(
   /**
    * P3 写面：本轮结论写回**共用账本**（`Success` ⇒ 立刻清账；全不通 ⇒ 负证据 +1 阶）。
    *
-   * `probeOnly`（全部候选都在 F-D 剔除窗内时的那一次半开探测）**不写账本**：否则每拍的
-   * 半开探测会把共用窗口无限续期，文件腿就永远等不到「该重探了」（与既有
-   * [[noteEndpointFailure]] 的 `probeOnly` 口径同一条理由）。
+   * recfix 批（2026-11-29）的另一半：**赢家 ⇒ 恒清账（含 `probeOnly` 半开探测的赢家）**。
+   * 改前 `probeOnly` 把成功与失败**一起**跳过——那只对失败面是对的（半开探测的失败不得把
+   * 共用窗口无限续期，理由见下）；成功面被一起跳过是误伤：`noteSuccess` 只会**清**账，
+   * 没有任何续期效应，而半开探测的赢家是一次**真实拨通**（真 WS 握手 + 发布），是账本
+   * 自身文档契约「任何一次成功 ⇒ `noteSuccess` 立刻清账」的标准输入。跳过它 ⇒ 恢复后的
+   * 首个执行面下发仍读到「known unreachable (negative cache)」⇒ 文件腿在传输已证通的
+   * 对端身上白走整个升级窗。`truncated` 无赢家 / 一个都没拨的既有跳过口径不变。
    *
-   * `truncated`（本轮只拨了并发上限内的一批，队尾还没试）同样**不写**：那批没试过的候选
-   * 里可能就有活的，写负证据会让下一拍直接跳过它们（判据只能基于「**全部**候选都试过」）。
+   * `probeOnly` 的**失败**仍不写账本：否则每拍的半开探测会把共用窗口无限续期，文件腿就
+   * 永远等不到「该重探了」（与既有 [[noteEndpointFailure]] 的 `probeOnly` 口径同一条理由）。
+   *
+   * `truncated`（本轮只拨了并发上限内的一批，队尾还没试）同样**不写失败**：那批没试过的
+   * 候选里可能就有活的，写负证据会让下一拍直接跳过它们（判据只能基于「**全部**候选都试过」）。
    */
   private def noteReachOutcome(
     peer: PeerInfo,
@@ -657,12 +679,13 @@ final class NeblinkPresenceService(
     reachLedger match
       case None => IO.pure(None)
       case Some(ledger) =>
-        if probeOnly || outcome.truncated || outcome.attempted.isEmpty then IO.pure(None)
-        else
-          outcome.winner match
-            case Some(_) =>
-              IO(ledger.noteSuccess(peer.deviceId)).as(None)
-            case None =>
+        outcome.winner match
+          // recfix：赢家恒清账——半开探测（probeOnly）的赢家同样是一次真实拨通，
+          // 是「对端回来了」的实证；负证据不可跨成功存活（账本自身的失效契约）。
+          case Some(_) => IO(ledger.noteSuccess(peer.deviceId)).as(None)
+          case None =>
+            if probeOnly || outcome.truncated || outcome.attempted.isEmpty then IO.pure(None)
+            else
               IO(
                 Some(
                   ledger.noteFailure(peer.deviceId, P2pPathDecision.addressKey(peer), System.currentTimeMillis())
