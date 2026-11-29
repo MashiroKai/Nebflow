@@ -143,8 +143,11 @@ export function mediaKind(item) {
 export function routeMediaClick(item, openCanvas, fallback, group, index) {
   const kind = mediaKind(item);
   if (!kind) {
-    if (item && item.path) openCanvas(item.path, item.name || String(item.path).split('/').pop());
-    else fallback();
+    if (item && item.path) {
+      // 跨机 Pop 批（2026-11-29）：远端引用件把来源身份一并上交（openPopArtifact
+      // 第 3/4 参缺省 = 本地件，行为与改前逐字节同值）。
+      openCanvas(item.path, item.name || String(item.path).split('/').pop(), item.device, item.remotePath);
+    } else fallback();
     return;
   }
   const list = (Array.isArray(group) && group.length ? group : [item]).filter(it => mediaKind(it));

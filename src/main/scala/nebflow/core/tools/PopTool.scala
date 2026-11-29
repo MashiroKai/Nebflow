@@ -1,6 +1,7 @@
 package nebflow.core.tools
 
 import cats.effect.IO
+import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.actor.RootAgentIdentity
@@ -136,6 +137,10 @@ Pop is Nebula-exclusive: only the Nebula root session may call it. Every other a
 - **Every other file** (documents, PDF, Office, markdown, code, HTML animations…) — rendered as a FILE CARD at the bottom of your message: filename + a forward button (hover: 「在 Canvas 打开」) that opens it in Canvas on click. The card survives the turn-process collapse. No Canvas tab opens by itself.
 - **HTTP/HTTPS URL** — opens a Canvas tab with an embedded iframe, as before. A URL may be the single string form or a lone array element; an array MIXING a URL with file paths is refused — pop URLs one call at a time, files may be batched.
 
+## Cross-device references
+
+A `filePath` array element may also be a JSON object `{"device": "<name-or-id>", "path": "<absolute path ON THAT DEVICE>"}` — the exact shape of a remote delegate result's `artifactPointers` entries. The file STAYS on its source device; Pop fetches it on demand through the device-authenticated browse channel (the peer's shared-root allowlist gates the read) and shows a locally served copy. Use this form when the artifact lives on another machine (device delegate results, cross-device work) — do NOT copy the file around first. A reference that names THIS device is read locally (disclosed in `notes`). A remote reference that cannot be served (peer offline / unpaired / outside the peer's browse allowlist / not found there) is reported in `warnings` — it is NEVER silently substituted with a local path, and a local path is never sent to a device. Reopening the card later re-checks the source: authorization and freshness are re-verified against the device at open time, not just once.
+
 ## When to use
 
 - You decide a finished result should be shown to the user.
@@ -154,12 +159,17 @@ Every path that could NOT be shown is reported in this tool's result under `warn
 
 ## Parameters
 
-- filePath (string OR array of strings, required): Absolute path(s) to show (supports `~` expansion), or a single HTTP/HTTPS URL. At most $MaxPopFiles paths per call.
+- filePath (string OR array, required): each element is ONE of
+  - an absolute path string (supports `~` expansion) on this machine;
+  - a reference object `{"device": "...", "path": "..."}` for a file on another device (same shape as remote delegate `artifactPointers`; the file stays on its source device);
+  - a single HTTP/HTTPS URL (single-string form or one lone array element).
+  At most $MaxPopFiles elements per call.
 - title (string, optional): Custom Canvas tab title — only meaningful for the single-URL form.
 
 Example (one photo): {"filePath": "/tmp/output.svg"}
 Example (a batch — the usual shape): {"filePath": ["~/projects/shot1.png", "~/projects/shot2.png", "~/projects/clip.mp4"]}
 Example (documents): {"filePath": ["~/projects/report.pdf", "~/projects/demo.html"]}
+Example (files on another device — remote delegate artifacts): {"filePath": [{"device": "DESKTOP-SPE3UDA", "path": "D:/jobs/report.pdf"}, {"device": "musk-mbp", "path": "/Users/me/out/demo.png"}]}
 Example (URL): {"filePath": "https://example.com"}"""
 
   /**
@@ -182,10 +192,22 @@ Example (URL): {"filePath": "https://example.com"}"""
       "properties" -> Json.obj(
         "filePath" -> Json.obj(
           "type" -> Json.arr("string".asJson, "array".asJson),
-          "items" -> Json.obj("type" -> "string".asJson),
+          "items" -> Json.obj(
+            "oneOf" -> Json.arr(
+              Json.obj("type" -> "string".asJson),
+              Json.obj(
+                "type" -> "object".asJson,
+                "properties" -> Json.obj(
+                  "device" -> Json.obj("type" -> "string".asJson),
+                  "path" -> Json.obj("type" -> "string".asJson)
+                ),
+                "required" -> Json.arr("device".asJson, "path".asJson)
+              )
+            )
+          ),
           "minItems" -> 1.asJson,
           "maxItems" -> MaxPopFiles.asJson,
-          "description" -> "Absolute path to show (supports ~ expansion), an array of such paths (batch, up to 20), or a single HTTP/HTTPS URL — the array must be a real JSON array, not a quoted array string".asJson
+          "description" -> "Absolute path to show (supports ~ expansion), an array of such paths and/or {\"device\",\"path\"} references to files on other devices (batch, up to 20), or a single HTTP/HTTPS URL — the array must be a real JSON array, not a quoted array string".asJson
         ),
         "title" -> Json.obj(
           "type" -> "string".asJson,
@@ -222,6 +244,26 @@ Example (URL): {"filePath": "https://example.com"}"""
   // ── input shape ───────────────────────────────────────────────────────────
 
   /**
+   * One resolved `filePath` element. Strings stay LOCAL (byte-for-byte today's
+   * semantics); objects `{"device","path"}` name a file on another device —
+   * the same shape as a remote delegate result's `artifactPointers` entries
+   * (跨机 Pop 批 2026-11-29). The raw JSON is kept verbatim so warnings can
+   * quote exactly what the model passed.
+   */
+  private sealed trait PopRef:
+    def rawJson: Json
+
+  private case class LocalRef(raw: String) extends PopRef:
+    val rawJson: Json = Json.fromString(raw)
+
+  /** `{device, path}` — device matches by deviceId OR deviceName (resolvePeer's layered match). */
+  private case class RemoteRef(device: String, path: String, rawObj: JsonObject) extends PopRef:
+    def rawJson: Json = Json.fromJsonObject(rawObj)
+
+  /** Compact display form of a remote reference (warnings.ref / notes). */
+  private def compactRef(ref: RemoteRef): String = ref.rawJson.noSpaces
+
+  /**
    * The reserved marker key the provider adapters inject when a tool call's
    * arguments JSON could not be parsed (`ToolInputJson.RawArgsKey`). Duplicated
    * as a literal on purpose: `nebflow.core` must not import `nebflow.llm`
@@ -256,11 +298,49 @@ Example (URL): {"filePath": "https://example.com"}"""
     io.circe.parser.parse(t).toOption.exists(_.isArray)
 
   /**
-   * `filePath` accepts the shipped single string OR an array of strings
-   * (pop-upgrade batch). Anything else (number/object/absent) is a usage error
+   * Parse ONE object element into a [[RemoteRef]]. Both keys must be non-empty
+   * strings — anything else is a readable shape error naming the missing key
+   * (never a silent drop: a silently dropped reference would be exactly the
+   * zcode-484 degradation class). Extra keys are tolerated: the delegate
+   * pointer entries carry `changeType` alongside and stay readable.
+   */
+  private def parseRemoteRef(elem: Json, index: Int): Either[ToolError, RemoteRef] =
+    val hc = elem.hcursor
+    val device = hc.downField("device").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    val path = hc.downField("path").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    (device, path) match
+      case (Some(d), Some(p)) =>
+        // 🔴 绝不把本机语义强加给远端引用：path 原样保存（`~` 是对端的家，
+        // 不做本地展开——展开与否由消费腿按来源决定）。
+        Right(RemoteRef(d, p, elem.asObject.getOrElse(JsonObject.empty)))
+      case (None, Some(_)) =>
+        Left(
+          ToolError(
+            s"Pop: filePath[$index] reference object must carry a non-empty `device` string " +
+              "(the source device's name or id) — missing `device`."
+          )
+        )
+      case (Some(_), None) =>
+        Left(
+          ToolError(
+            s"Pop: filePath[$index] reference object must carry a non-empty `path` string " +
+              "(an absolute path ON that device) — missing `path`."
+          )
+        )
+      case (None, None) =>
+        Left(
+          ToolError(
+            s"Pop: filePath[$index] reference object must carry non-empty `device` and `path` strings."
+          )
+        )
+
+  /**
+   * `filePath` accepts the shipped single string OR an array whose elements are
+   * path strings and/or `{device, path}` reference objects (pop-upgrade batch +
+   * 跨机 Pop 批). Anything else (number/array/absent) is a usage error
    * the model can act on.
    *
-   * zcode-484: the acceptance is now STRUCTURE-AWARE. The old walk used
+   * zcode-484: the acceptance is STRUCTURE-AWARE. The old walk used
    * `asArray.map(_.flatMap(_.asString))`, which silently dropped every non-string
    * element (`[1,"a"]` → `["a"]`, `[{}]` → `[]`) and then reported the generic
    * "non-empty filePath" error — an unreadable failure and the exact
@@ -269,7 +349,7 @@ Example (URL): {"filePath": "https://example.com"}"""
    * a marker object from `ToolInputJson` (unparseable arguments) is reported as
    * such instead of as a missing `filePath`.
    */
-  private def requestedPaths(input: JsonObject): Either[ToolError, (List[String], Option[String])] =
+  private def requestedPaths(input: JsonObject): Either[ToolError, (List[PopRef], Option[String])] =
     // Unparseable arguments: every field was dropped tool-side. Report the parse
     // failure itself (with the raw preview), never "filePath is missing" — the
     // misleading error issue #18 exists to prevent (PLAN §3.3-3).
@@ -293,56 +373,69 @@ Example (URL): {"filePath": "https://example.com"}"""
                   // §16 (2026-10-06 放行令): any array-ish string — well-formed or
                   // truncated — must parse into a real JSON array of strings or
                   // refuse with the guard; it never silently rides as ONE path.
-                  acceptQuotedArray(s).map((ps, note) => (ps, Some(note)))
-                else Right((List(s), None))
+                  acceptQuotedArray(s).map { case (ps, note) => (ps.map(LocalRef(_)), Some(note)) }
+                else Right((List(LocalRef(s)), None))
               case None =>
                 v.asArray match
                   case Some(elems) =>
-                    val offending = elems.zipWithIndex.collectFirst {
-                      case (e, i) if !e.isString => i -> jsonType(e)
-                    }
-                    offending match
-                      case Some((i, t)) =>
+                    // Walk elements IN ORDER: strings stay local, objects parse
+                    // into remote references, anything else is the readable
+                    // shape error (first offending element wins, same face).
+                    val parsed: Either[ToolError, List[PopRef]] =
+                      elems.zipWithIndex.foldLeft[Either[ToolError, List[PopRef]]](Right(Nil)) {
+                        case (acc @ Left(_), _) => acc
+                        case (Right(accList), (e, i)) =>
+                          e.asString match
+                            case Some(s) => Right(accList :+ LocalRef(s))
+                            case None =>
+                              e.asObject match
+                                case Some(_) => parseRemoteRef(e, i).map(accList :+ _)
+                                case None =>
+                                  Left(
+                                    ToolError(
+                                      s"Pop: filePath[$i] must be a plain path string or a " +
+                                        s"{\"device\",\"path\"} reference object (got ${jsonType(e)})."
+                                    )
+                                  )
+                      }
+                    parsed.flatMap { refs =>
+                      val usable = refs.filter {
+                        case LocalRef(s)   => s.trim.nonEmpty
+                        case _: RemoteRef  => true
+                      }
+                      if usable.isEmpty then
                         Left(
                           ToolError(
-                            s"Pop: filePath[$i] must be a plain path string (got $t) — " +
-                              "pass an array of strings, or one path per call."
+                            s"Pop: filePath array carried no usable path strings " +
+                              s"(${elems.length} entries) — pass plain path strings."
                           )
                         )
-                      case None =>
-                        val paths = elems.flatMap(_.asString).filter(_.trim.nonEmpty).toList
-                        if paths.isEmpty then
-                          Left(
-                            ToolError(
-                              s"Pop: filePath array carried no usable path strings " +
-                                s"(${elems.length} entries) — pass plain path strings."
-                            )
+                      else if usable.length > MaxPopFiles then
+                        Left(
+                          ToolError(
+                            s"Pop accepts at most $MaxPopFiles paths per call (got ${usable.length}) — split the batch across calls."
                           )
-                        else if paths.length > MaxPopFiles then
-                          Left(
-                            ToolError(
-                              s"Pop accepts at most $MaxPopFiles paths per call (got ${paths.length}) — split the batch across calls."
-                            )
-                          )
-                        else
-                          val arrayLiteral = paths.find(looksLikeJsonArrayString)
-                          arrayLiteral match
-                            case Some(_) =>
-                              Left(
-                                ToolError(
-                                  "Pop: `filePath` looks like a JSON array literal — pass a real JSON array, " +
-                                    "not a quoted array string (got a string starting with `[`)."
-                                )
+                        )
+                      else
+                        val arrayLiteral = usable.collectFirst { case LocalRef(s) if looksLikeJsonArrayString(s) => s }
+                        arrayLiteral match
+                          case Some(_) =>
+                            Left(
+                              ToolError(
+                                "Pop: `filePath` looks like a JSON array literal — pass a real JSON array, " +
+                                  "not a quoted array string (got a string starting with `[`)."
                               )
-                            case None => Right((paths, None))
-                        end if
-                    end match
+                            )
+                          case None => Right((usable, None))
+                        end match
+                    }
                   case None =>
                     Left(
                       ToolError(
                         s"Pop: `filePath` must be a path string or an array of path strings (got ${jsonType(v)})."
                       )
                     )
+    end match
   end requestedPaths
 
   /**
@@ -396,7 +489,16 @@ Example (URL): {"filePath": "https://example.com"}"""
     ext: Option[String] = None,
     itemType: Option[String] = None,
     /** Inlined bytes (`data:` URI) — present only for embedded images. */
-    src: Option[String] = None
+    src: Option[String] = None,
+    /**
+     * 跨机 Pop 批（2026-11-29）：来源披露（仅远端引用件携带）。`path` 是本机
+     * 可读的 pickup 副本（`uploads` 白名单子树，票据腿/前端零策略改动），
+     * `remotePath` + `device`/`deviceName` 保住来源身份——重开（文件卡/媒体腿）
+     * 经它们回到来源设备重验授权与新鲜度，绝不把 pickup 冒充原件路径。
+     */
+    device: Option[String] = None,
+    deviceName: Option[String] = None,
+    remotePath: Option[String] = None
   )
 
   private def itemJson(i: PopItem): Json = Json.fromFields(
@@ -408,7 +510,10 @@ Example (URL): {"filePath": "https://example.com"}"""
       i.size.map(s => "size" -> s.asJson).toList ++
       i.ext.map(e => "ext" -> e.asJson).toList ++
       i.itemType.map(t => "itemType" -> t.asJson).toList ++
-      i.src.map(u => "src" -> u.asJson).toList
+      i.src.map(u => "src" -> u.asJson).toList ++
+      i.device.map(d => "device" -> d.asJson).toList ++
+      i.deviceName.map(d => "deviceName" -> d.asJson).toList ++
+      i.remotePath.map(p => "remotePath" -> p.asJson).toList
   )
 
   /**
@@ -577,6 +682,124 @@ Example (URL): {"filePath": "https://example.com"}"""
     try Some(Files.size(path))
     catch case _: Exception => None
 
+  // ── cross-device reference legs (跨机 Pop 批 2026-11-29) ──────────────────
+
+  /** Basename of a REMOTE path (peer's separators, both families). */
+  private def remoteBasename(p: String): String =
+    p.replaceAll("""[/\\]""", "/").split("/").lastOption.getOrElse(p)
+
+  /** Disclosure note for a `{"device","path"}` reference that named THIS device. */
+  private def selfRefNote(ref: RemoteRef): String =
+    s"Pop: filePath reference ${compactRef(ref)} names THIS device — the path was read locally (no remote fetch)."
+
+  /**
+   * One `{"device","path"}` reference → payload item, with the SAME failure
+   * honesty the WS 腿 has: every failure surfaces as a `RejectedRef` carrying
+   * the peer's readable reason — never a silent fallback to the local disk
+   * (a reference that names a source device is not a local path's alias).
+   * Success = on-demand pickup through the existing scope=browse channel
+   * ([[RemotePickupFetch]]: peer EgressWhitelist gate + PointerPickup落盘 +
+   * probe-gated FileOpenCache); the SOURCE DEVICE keeps the original bytes.
+   */
+  private def fetchRemoteRef(ref: RemoteRef, budget: InlineBudget): IO[(Either[RejectedRef, PopItem], List[String])] =
+    def rejected(err: String): (Either[RejectedRef, PopItem], List[String]) =
+      (Left(RejectedRef(compactRef(ref), Some(ref.path), FileRefFailure.RemoteUnavailable, err)), Nil)
+    RemoteExecutor.current match
+      case None => IO.pure(rejected("remote executor not initialized (NebLink disabled?)"))
+      case Some(re) =>
+        re.resolveBrowseDevice(ref.device).flatMap {
+          case Left(err) => IO.pure(rejected(err))
+          case Right(None) =>
+            // 引用点名的就是本机（identity 的 deviceId/deviceName 命中）：按本机
+            // 腿读取 = 语义精确的直读而非回落；notes 披露这一解释。
+            IO.blocking {
+              val (item, note) = buildItem(ref.path, budget)
+              (item, note.toList :+ selfRefNote(ref))
+            }
+          case Right(Some(peer)) =>
+            RemotePickupFetch.fetch(re, peer, ref.path).flatMap {
+              case Left(err) => IO.pure(rejected(err))
+              case Right(fetched) => IO.blocking(remoteItemFrom(ref, peer, fetched, budget))
+            }
+        }
+
+  /**
+   * Build the payload item from a fetched pickup. `path` is ALWAYS the local
+   * pickup (an `uploads`-subtree copy the ticket leg can serve); the source
+   * identity rides `device` / `deviceName` / `remotePath` so every reopen goes
+   * back to the source device for authorization + freshness — the pickup is
+   * never presented as the original.
+   */
+  private def remoteItemFrom(
+    ref: RemoteRef,
+    peer: nebflow.shared.PeerInfo,
+    fetched: RemotePickupFetch.Fetched,
+    budget: InlineBudget
+  ): (Either[RejectedRef, PopItem], List[String]) =
+    val ext = fileExtension(ref.path)
+    val name = remoteBasename(ref.path)
+    val isVideo = VideoExtensions.contains(ext)
+    val isAudio = AudioExtensions.contains(ext)
+    val isImage = EmbeddableImageExtensions.contains(ext)
+    // pickup 是 os.Path；FileRefs 的展示/内联判据吃 java.nio.Path——单点转换。
+    val pickupNio = fetched.pickup.toNIO
+    def provenance(item: PopItem): PopItem =
+      item.copy(device = Some(peer.deviceId), deviceName = Some(peer.deviceName), remotePath = Some(ref.path))
+    def rejected(detail: String, failure: FileRefFailure): (Either[RejectedRef, PopItem], List[String]) =
+      (Left(RejectedRef(compactRef(ref), Some(ref.path), failure, detail)), Nil)
+    def referenced(kind: String): (Either[RejectedRef, PopItem], List[String]) =
+      (
+        Right(
+          provenance(
+            PopItem(kind, name, FileRefs.describe(pickupNio), size = Some(fetched.size), ext = Some(ext))
+          )
+        ),
+        Nil
+      )
+    if isVideo then referenced("video")
+    else if isAudio then referenced("audio")
+    else if isImage then
+      embedImage(pickupNio, budget) match
+        case Right(dataUri) =>
+          (
+            Right(
+              provenance(
+                PopItem(
+                  "image",
+                  name,
+                  FileRefs.describe(pickupNio),
+                  size = Some(fetched.size),
+                  ext = Some(ext),
+                  src = Some(dataUri)
+                )
+              )
+            ),
+            Nil
+          )
+        case Left(InlineSkip.Unreadable(detail)) => rejected(detail, FileRefFailure.Other)
+        case Left(_) =>
+          // Per-image gate miss or over budget: the pickup ticket leg still
+          // renders it — same verdict shape as a local referenced image.
+          referenced("image")
+    else
+      // File card: the bytes are in hand (the peer's allowlist gate already
+      // passed) — no local existence probe is needed, only the pickup path.
+      (
+        Right(
+          provenance(
+            PopItem(
+              "file",
+              name,
+              FileRefs.describe(pickupNio),
+              size = Some(fetched.size),
+              ext = Some(ext),
+              itemType = Some(nebflow.core.workspace.FileTypeRegistry.detect(ext).itemType)
+            )
+          )
+        ),
+        Nil
+      )
+
   private def notReadable(value: String, path: Path): RejectedRef =
     RejectedRef(
       value,
@@ -676,10 +899,10 @@ Example (URL): {"filePath": "https://example.com"}"""
   private def doCall(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     requestedPaths(input) match
       case Left(err) => IO.pure(Left(err))
-      case Right((paths, upfrontNotes)) =>
-        paths match
+      case Right((refs, upfrontNotes)) =>
+        refs match
           // Single HTTP/HTTPS URL: the Canvas iframe tab, exactly as shipped.
-          case List(single) if isHttpUrl(single.trim) =>
+          case List(LocalRef(single)) if isHttpUrl(single.trim) =>
             val url = single.trim
             val customTitle = input("title").flatMap(_.asString).getOrElse("")
             val tabTitle = if customTitle.nonEmpty then customTitle else extractHostname(url)
@@ -696,7 +919,7 @@ Example (URL): {"filePath": "https://example.com"}"""
             val sendIO = ctx.wsSend.getOrElse((_: Json) => IO.unit)
             sendIO(msg) >> IO.pure(Right(s"Opened $tabTitle in Canvas."))
           case _ =>
-            val urlItems = paths.filter(p => isHttpUrl(p.trim))
+            val urlItems = refs.collect { case LocalRef(s) if isHttpUrl(s.trim) => s }
             if urlItems.nonEmpty then
               IO.pure(
                 Left(
@@ -707,27 +930,36 @@ Example (URL): {"filePath": "https://example.com"}"""
                 )
               )
             else
-              IO.blocking {
-                // ONE budget per call (the FileRefs rule): the items of one
-                // batch share it in the order the paths appear.
-                val budget = InlineBudget()
+              // ONE budget per call (the FileRefs rule): the items of one batch
+              // share it in the order the elements appear — local and remote
+              // alike. Remote legs are IO (network); local legs ride
+              // IO.blocking; the list sequence keeps document order.
+              val budget = InlineBudget()
+              val perItem: List[IO[(Either[RejectedRef, PopItem], List[String])]] = refs.map {
+                case LocalRef(raw) =>
+                  IO.blocking {
+                    val (item, note) = buildItem(raw, budget)
+                    (item, note.toList)
+                  }
+                case r: RemoteRef => fetchRemoteRef(r, budget)
+              }
+              perItem.sequence.map { results =>
                 val notes = scala.collection.mutable.ListBuffer.empty[String]
                 // §16 upfront disclosure (quoted-array-string accept) seeds the
                 // buffer first, with the same contains-dedup the per-path notes use.
                 upfrontNotes.foreach(n => if !notes.contains(n) then notes += n)
                 val rejects = scala.collection.mutable.ListBuffer.empty[RejectedRef]
                 val items = scala.collection.mutable.ListBuffer.empty[PopItem]
-                paths.foreach { raw =>
-                  val (item, note) = buildItem(raw, budget)
+                results.foreach { case (item, itemNotes) =>
                   item match
                     case Right(ok) =>
                       items += ok
-                      note.foreach(n => if !notes.contains(n) then notes += n)
+                      itemNotes.foreach(n => if !notes.contains(n) then notes += n)
                     case Left(rejected) =>
                       // A decoded-form hit is DISCLOSED even when the item went
                       // on to fail for another reason (imgref batch: the result
                       // must say which form of the path was used).
-                      note.foreach(n => if !notes.contains(n) then notes += n)
+                      itemNotes.foreach(n => if !notes.contains(n) then notes += n)
                       rejects += rejected
                 }
                 val payload = payloadJson(items.toList, rejects.toList, notes.toList.distinct)
@@ -746,16 +978,21 @@ Example (URL): {"filePath": "https://example.com"}"""
   def summarize(input: JsonObject): String =
     val filePath = input("filePath")
     val title = input("title").flatMap(_.asString).getOrElse("")
+    // basename of ONE element, string or {"device","path"} object alike.
+    def labelOf(elem: Json): Option[String] =
+      elem.asString
+        .filter(_.trim.nonEmpty)
+        .orElse(elem.hcursor.downField("path").as[String].toOption.filter(_.trim.nonEmpty))
+        .map(p => p.split('/').lastOption.getOrElse(p))
     val label = filePath.flatMap(_.asString) match
       case Some(single) =>
         if title.nonEmpty then title
         else if isHttpUrl(single) then extractHostname(single)
         else single.split('/').lastOption.getOrElse(single)
       case None =>
-        filePath.flatMap(_.asArray).map(_.flatMap(_.asString).filter(_.trim.nonEmpty)) match
+        filePath.flatMap(_.asArray).map(_.flatMap(labelOf)) match
           case Some(paths) if paths.length > 1 =>
-            val first = paths.head.split('/').lastOption.getOrElse(paths.head)
-            s"$first +${paths.length - 1}"
+            s"${paths.head} +${paths.length - 1}"
           case _ => "?"
     s"Pop\n  ($label)"
 

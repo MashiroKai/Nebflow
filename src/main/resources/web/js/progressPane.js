@@ -157,7 +157,13 @@ export function describeLoadFailure(err, abortReason) {
   if (e.status === 429 || e.status === 503) return `${t('canvas.loadBusy')} (HTTP ${e.status})`;
   if (e.name === 'TypeError') return t('canvas.loadOffline');
   const suffix = e.status ? ` (HTTP ${e.status})` : '';
-  return `${t('canvas.loadFailed')}${suffix}`;
+  // 跨机 Pop 批（2026-11-29）：无 HTTP 码的腿（WS 来源取件等）把网关的可读
+  // 原话带上（设备解析不到 / 对端离线 / 取件超时）——诚实提示，细节各自不同，
+  // 不再「离线与未知同貌」。消息是网关判读文本，禁带凭据值（服务侧已保证）。
+  const detail = !e.status && typeof e.message === 'string' && e.message && e.message.length <= 200
+    ? ` — ${e.message}`
+    : '';
+  return `${t('canvas.loadFailed')}${suffix}${detail}`;
 }
 
 /**

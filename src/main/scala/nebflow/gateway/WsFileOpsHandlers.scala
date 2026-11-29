@@ -428,13 +428,18 @@ private[gateway] object WsFileOpsHandlers:
     wsSend: io.circe.Json => IO[Unit]
   ): IO[Unit] =
     import ctx.*
-    def errorFrame(msg: String, cancelled: Boolean = false): io.circe.Json =
-      val obj = io.circe.JsonObject(
+    def errorFrame(msg: String, cancelled: Boolean = false, absPath: Option[String] = None): io.circe.Json =
+      val obj0 = io.circe.JsonObject(
         "type" -> io.circe.Json.fromString("fileContent"),
         "error" -> io.circe.Json.fromString(msg),
         "path" -> io.circe.Json.fromString(remotePath),
         "device" -> io.circe.Json.fromString(device)
       )
+      // 跨机 Pop 批（2026-11-29）：拉取阶段的失败帧带确定性 pickup 落点
+      // （PointerPickup 幂等键可先算）——前端错误骨架据此落回 pickup 身份的
+      // 既有页签，而不是按远端路径新开一张串源骨架。解析阶段（peer 未定）
+      // 的失败帧无 absPath（没有可信落点，宁缺勿假）。
+      val obj = absPath.fold(obj0)(p => obj0.add("absPath", io.circe.Json.fromString(p)))
       io.circe.Json.fromJsonObject(if cancelled then obj.add("cancelled", io.circe.Json.True) else obj)
     def progressFrame(bytes: Long, total: Long, chunkMs: Long): io.circe.Json =
       io.circe.Json.obj(
@@ -527,7 +532,13 @@ private[gateway] object WsFileOpsHandlers:
                   0,
                   0
                 )
-            ) *> wsSend(errorFrame(err, cancelled = err == nebflow.core.tools.BrowseGetCursor.Cancelled))
+            ) *> wsSend(
+              errorFrame(
+                err,
+                cancelled = err == nebflow.core.tools.BrowseGetCursor.Cancelled,
+                absPath = Some(nebflow.core.tools.PointerPickup.pickupPath(peer.deviceId, remotePath).toString)
+              )
+            )
           case Right(res) =>
             IO.blocking {
               val bytes = os.read.bytes(res.path)
@@ -673,6 +684,30 @@ private[gateway] object WsFileOpsHandlers:
     def wsSend(frame: io.circe.Json): IO[Unit] =
       send(requestId.fold(frame)(id => frame.mapObject(_.add("requestId", id.asJson))))
     val popFilePathRaw = hc.downField("path").as[String].getOrElse("")
+    // 跨机 Pop 批（2026-11-29）：可选 `device` 键 —— 历史重开/文件卡打开对远端
+    // 引用走与文件浏览器 `readFile` device 腿**同一条**取件链（readRemoteFile：
+    // 对端 EgressWhitelist 闸 → PointerPickup 落盘 → 同构 fileContent 帧，additive
+    // device/wholeSha256/cached 读数键）。缺键 = 本地腿逐字节（存量零回归）。
+    // 🔴 远端腿不做本地 `~` 展开、不做本地绝对路径/存在性校验 —— `~` 是**对端**
+    // 的家，路径合法性由来源设备判；本机判据强加给远端引用 = 串源。
+    val popDevice = hc.downField("device").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    if popFilePathRaw.nonEmpty && popDevice.isDefined then
+      readRemoteFile(ctx, popDevice.get, popFilePathRaw, wsSend)
+    else popReadLocal(ctx, popFilePathRaw, wsSend)
+  end handlePopReadFile
+
+  /**
+   * `pop.readFile` 本地腿（2026-11-29 跨机 Pop 批从 handlePopReadFile 本体逐字节
+   * 迁入独立方法——行为零变化，只为给 `device` 分派让出方法头）。reads any
+   * absolute path without project root restriction; agent-created files
+   * (e.g. /tmp/output.svg) should always be readable.
+   */
+  private def popReadLocal(
+    ctx: WsDispatchCtx,
+    popFilePathRaw: String,
+    wsSend: io.circe.Json => IO[Unit]
+  ): IO[Unit] =
+    import ctx.*
     // Expand a leading `~` (home shorthand: `~`, `~/`, `~\`) to the
     // absolute home dir — historical Pop records may store `~/...`;
     // only the server (which knows user.home) can resolve it to an
@@ -790,7 +825,7 @@ private[gateway] object WsFileOpsHandlers:
         }
     else IO.unit
     end if
-  end handlePopReadFile
+  end popReadLocal
 
   private def handleTextWindow(
     ctx: WsDispatchCtx,

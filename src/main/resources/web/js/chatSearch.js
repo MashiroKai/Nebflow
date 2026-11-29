@@ -3088,7 +3088,10 @@ function mediaEntryCard(e) {
 
 function routeSelectedFile(file) {
   if (file.kind === 'file') {
-    openPopArtifact(file.filePath, file.title);
+    // 跨机 Pop 批（2026-11-29）：popArtifactFromInput 对引用对象回传 device ——
+    // 搜索结果重开远端件走同一唯一开面的来源取件腿；本地件行为逐字节不变。
+    if (file.device) openPopArtifact(file.filePath, file.title, file.device, file.filePath);
+    else openPopArtifact(file.filePath, file.title);
     return;
   }
   const resolver = file.source === 'user'

@@ -127,7 +127,7 @@ class PopToolSpec extends FunSuite:
         val video = itemsOf(p)(1)
         assertEquals(video.hcursor.get[String]("kind").toOption, Some("video"))
         assert(video.hcursor.get[String]("src").toOption.isEmpty, "a video is never inlined — ticket leg")
-        assertEquals(video.hcursor.get[String]("path").toOption, Some((dir / "b.mp4").toString))
+        assertEquals(video.hcursor.get[String]("path").toOption, Some((dir / "b.mp4").toString.replace('\\', '/')))
         val pdf = itemsOf(p)(2)
         assertEquals(pdf.hcursor.get[String]("itemType").toOption, Some("pdf"), "file cards carry the viewer itemType")
       case Left(err) => fail(s"Pop failed: ${err.message}")
@@ -160,7 +160,7 @@ class PopToolSpec extends FunSuite:
         val audio = itemsOf(p)(1)
         assertEquals(audio.hcursor.get[String]("kind").toOption, Some("audio"))
         assert(audio.hcursor.get[String]("src").toOption.isEmpty, "an audio is never inlined — ticket leg")
-        assertEquals(audio.hcursor.get[String]("path").toOption, Some((dir / "tone.mp3").toString))
+        assertEquals(audio.hcursor.get[String]("path").toOption, Some((dir / "tone.mp3").toString.replace('\\', '/')))
         val fileRefs = p.hcursor.downField("fileRefs")
         assertEquals(fileRefs.get[Int]("referenced").toOption, Some(1), "the audio is referenced media")
         assertEquals(fileRefs.get[Int]("failed").toOption, Some(0))
@@ -393,10 +393,16 @@ class PopToolSpec extends FunSuite:
     // (a) the DECLARATION carries the array bounds the walk enforces
     val declaredTypes = fp("type").flatMap(_.asArray).getOrElse(Nil).flatMap(_.asString)
     assertEquals(declaredTypes, List("string", "array"), "both supported forms are declared")
+    // 跨机 Pop 批（2026-11-29）：array 元素声明 = oneOf(string, {device,path} 引用
+    // 对象)——与行为同构（两形都收；其他形状仍拒）。
+    val itemsOneOf = fp("items").flatMap(_.asObject).flatMap(_("oneOf")).flatMap(_.asArray).toList.flatten
+    val itemKinds = itemsOneOf.flatMap(o => o.asObject.flatMap(_("type")).flatMap(_.asString))
+    assertEquals(itemKinds, List("string", "object"), "array elements accept string paths and {device,path} reference objects")
+    val refObj = itemsOneOf.flatMap(_.asObject).find(o => o("type").flatMap(_.asString).contains("object")).getOrElse(fail("reference-object branch must be declared"))
     assertEquals(
-      fp("items").flatMap(_.asObject).flatMap(_("type")).flatMap(_.asString),
-      Some("string"),
-      "the array element type is declared — the old schema promised arrays of ANYTHING"
+      refObj("required").flatMap(_.asArray).getOrElse(Nil).flatMap(_.asString),
+      List("device", "path"),
+      "the reference object declares its two required keys"
     )
     assertEquals(fp("minItems").flatMap(_.asNumber).flatMap(_.toInt), Option(1))
     assertEquals(fp("maxItems").flatMap(_.asNumber).flatMap(_.toInt), Option(PopTool.MaxPopFiles))
@@ -575,8 +581,166 @@ class PopToolSpec extends FunSuite:
       "a path may only accompany the Pop call, never replace it"
     )
 
+  // ====================================================================
+  // 跨机 Pop 批（2026-11-29）：{device, path} 引用对象
+  // ====================================================================
+
+  test("reference objects parse: mixed local+remote batch keeps document order, remote failure is an explicit warning with the verbatim ref"):
+    val dir = tempDir("xdev-mixed")
+    os.write.over(dir / "local.md", "# local")
+    val ref = Json.obj("device" -> "peer-box".asJson, "path" -> "/home/peer/report.pdf".asJson)
+    val buf = scala.collection.mutable.ListBuffer.empty[Json]
+    // 无 NebLink（executor 未初始化）⇒ 远端腿显式报 remote-unavailable；本地腿照常。
+    pop(JsonObject("filePath" -> Json.arr((dir / "local.md").toString.asJson, ref)), buf) match
+      case Right(raw) =>
+        val p = payloadOf(raw)
+        assertEquals(kindsOf(p), List("file"), "only the LOCAL item becomes a payload item")
+        val warnings = warningsOf(p)
+        assertEquals(warnings.size, 1, "exactly one warning for the un-servable remote ref")
+        val w = warnings.head
+        // ref = 引用对象的逐字压缩 JSON（模型拿它对位）；resolvedPath = 远端路径。
+        assertEquals(w.hcursor.get[String]("ref").toOption.map(_.replaceAll("\\s", "")),
+          Some(ref.noSpaces), "the warning quotes the exact reference object")
+        assertEquals(w.hcursor.get[String]("resolvedPath").toOption, Some("/home/peer/report.pdf"))
+        assertEquals(w.hcursor.get[String]("reason").toOption, Some("remote-unavailable"))
+        assert(
+          w.hcursor.get[String]("detail").toOption.exists(_.nonEmpty),
+          "the detail carries the readable transport/executor reason"
+        )
+        // 🔴 绝不静默回落本机：引用点名了来源设备，本机路径不存在也不造假 item。
+        assertEquals(
+          p.hcursor.downField("fileRefs").get[Int]("failed").toOption,
+          Some(1),
+          "the failed counter names the dropped remote ref"
+        )
+      case Left(err) => fail(s"mixed batch must be ACCEPTED (local leg unaffected): ${err.message}")
+
+  test("reference objects: executor present + unresolvable device → warning with the peer-resolution reason (never a local read)"):
+    val dir = tempDir("xdev-unresolvable")
+    os.write.over(dir / "ghost-target.md", "should never be read")
+    withExecutor(FakeNeblink(peerList = Nil)):
+      val ref = Json.obj("device" -> "no-such-device".asJson, "path" -> (dir / "ghost-target.md").toString.asJson)
+      val buf = scala.collection.mutable.ListBuffer.empty[Json]
+      // 声明域：引用对象只能作数组元素（顶层裸对象是 S5 明钉的形状拒绝），故包一层数组。
+      pop(JsonObject("filePath" -> Json.arr(ref)), buf) match
+        case Right(raw) =>
+          val p = payloadOf(raw)
+          assertEquals(itemsOf(p), Nil, "a remote ref that names no peer NEVER degrades into a local item")
+          val w = warningsOf(p).headOption.getOrElse(fail("warning expected"))
+          assertEquals(w.hcursor.get[String]("reason").toOption, Some("remote-unavailable"))
+          assert(
+            w.hcursor.get[String]("detail").toOption.exists(_.contains("no-such-device")),
+            "the detail names the unresolvable device"
+          )
+        case Left(err) => fail(s"unresolvable device must be a warning, not a refusal: ${err.message}")
+
+  test("reference objects: a ref naming THIS device reads locally and discloses it in notes"):
+    val dir = tempDir("xdev-self")
+    os.write.over(dir / "self.md", "# self-hosted")
+    withExecutor(FakeNeblink(selfName = "self-box")):
+      val ref = Json.obj("device" -> "self-box".asJson, "path" -> (dir / "self.md").toString.asJson)
+      val buf = scala.collection.mutable.ListBuffer.empty[Json]
+      // 声明域：同上——引用对象必须住在数组里。
+      pop(JsonObject("filePath" -> Json.arr(ref)), buf) match
+        case Right(raw) =>
+          val p = payloadOf(raw)
+          assertEquals(kindsOf(p), List("file"), "the self-named ref is read through the local leg")
+          val item = itemsOf(p).head
+          assertEquals(item.hcursor.get[String]("path").toOption, Some((dir / "self.md").toString.replace('\\', '/')))
+          assert(
+            item.hcursor.get[String]("device").toOption.isEmpty,
+            "a locally-read self ref carries NO provenance keys (it is not a remote artifact)"
+          )
+          val notes = p.hcursor.downField("notes").as[List[String]].toOption.getOrElse(Nil)
+          assert(
+            notes.exists(_.contains("names THIS device")),
+            "the self-interpretation is disclosed in notes"
+          )
+        case Left(err) => fail(s"self-named ref must be served locally: ${err.message}")
+
+  test("malformed reference objects are readable shape errors (missing device / missing path / blanks)"):
+    val buf = scala.collection.mutable.ListBuffer.empty[Json]
+    val cases = List(
+      (Json.obj("path" -> "/x".asJson), "missing `device`"),
+      (Json.obj("device" -> "d".asJson), "missing `path`"),
+      (Json.obj("device" -> "".asJson, "path" -> "/x".asJson), "missing `device`"),
+      (Json.obj("device" -> "d".asJson, "path" -> "  ".asJson), "missing `path`"),
+      (Json.obj(), "non-empty `device` and `path`")
+    )
+    cases.foreach { case (obj, expect) =>
+      pop(JsonObject("filePath" -> Json.arr(obj)), buf) match
+        case Left(err) =>
+          assert(err.message.contains("filePath[0]"), s"${err.message}")
+          assert(err.message.contains(expect), s"expected '$expect' in: ${err.message}")
+        case Right(_) => fail(s"malformed ref must be refused: $obj")
+    }
+
+  test("a non-string non-object array element is refused by name (number)"):
+    val buf = scala.collection.mutable.ListBuffer.empty[Json]
+    pop(JsonObject("filePath" -> Json.arr("a.png".asJson, 7.asJson)), buf) match
+      case Left(err) =>
+        assert(err.message.contains("filePath[1]"), err.message)
+        assert(err.message.contains("reference object"), err.message)
+        assert(err.message.contains("got number"), err.message)
+      case Right(_) => fail("a number element must be refused")
+
+  test("a URL batched with a reference object is refused (URL rule unchanged)"):
+    val buf = scala.collection.mutable.ListBuffer.empty[Json]
+    val ref = Json.obj("device" -> "peer".asJson, "path" -> "/x".asJson)
+    pop(JsonObject("filePath" -> Json.arr("https://example.com".asJson, ref)), buf) match
+      case Left(err) => assert(err.message.contains("URL cannot be batched"), err.message)
+      case Right(_) => fail("URL + reference must be refused")
+
+  test("a quoted array string carrying OBJECT elements rides the §16 guard (quoted arrays parse to strings only)"):
+    val buf = scala.collection.mutable.ListBuffer.empty[Json]
+    val quoted = """[{"device":"peer","path":"/x"}]"""
+    pop(JsonObject("filePath" -> quoted.asJson), buf) match
+      case Left(err) =>
+        assert(err.message.contains("JSON array literal"), "the quoted-array guard stands: " + err.message)
+      case Right(_) => fail("a quoted array string must stay on the §16 guard")
+
   override def afterEach(context: munit.AfterEach): Unit =
     // test artifacts under target/ are cleaned by sbt; nothing else to do
     ()
+
+  // ── 跨机 Pop 批测试接缝 ────────────────────────────────────────────────
+
+  /** 共享 Dispatcher（进程级一次；各测试完不关闭——套件生命周期内安全）。 */
+  private lazy val dispatcherAlloc: cats.effect.std.Dispatcher[IO] =
+    cats.effect.std.Dispatcher.parallel[IO].allocated.map(_._1).unsafeRunSync()
+
+  /**
+   * 全局 executor 接缝：initialize → 跑 → 复位（`resetForTests` 是既有测试缝，
+   * 生产零调用）。保证套件内其他测试（及同 JVM 后续套件）看到的仍是未初始化态。
+   */
+  private def withExecutor[A](fake: FakeNeblink)(thunk: => A): A =
+    try
+      RemoteExecutor.initialize(fake, dispatcherAlloc)
+      thunk
+    finally RemoteExecutor.resetForTests()
+
+  /** 窄假名册（只供 resolveBrowseDevice 消费：identity + peers 静态，零网络面）。 */
+  private final class FakeNeblink(
+    selfId: String = "self-device-id",
+    selfName: String = "self-box",
+    peerList: List[nebflow.shared.PeerInfo] = Nil
+  ) extends nebflow.core.NeblinkServicePort:
+    def identity: IO[nebflow.core.DeviceIdentityView] =
+      IO.pure(new nebflow.core.DeviceIdentityView:
+        def deviceId: String = selfId
+        def deviceName: String = selfName
+        def userDescription: String = ""
+        def platform: String = "test"
+        def capabilities: Map[String, String] = Map.empty
+      )
+    def peers: IO[List[nebflow.shared.PeerInfo]] = IO.pure(peerList)
+    def scanNow: IO[List[nebflow.shared.PeerInfo]] = IO.pure(peerList)
+    def addDataHandler(handler: Json => IO[Unit]): IO[Unit] = IO.unit
+    def sendData(deviceId: String, channel: String, payload: Json): IO[Boolean] = IO.pure(false)
+    def relayClientOpt: Option[nebflow.core.NeblinkClientPort] = None
+    private[nebflow] def httpBackend: sttp.client4.SyncBackend =
+      sttp.client4.httpclient.HttpClientSyncBackend()
+    def relayTunnelOpt: Option[nebflow.core.RelayTunnelPort] = None
+    def presenceServiceOpt: Option[nebflow.core.PresenceServicePort] = None
 
 end PopToolSpec

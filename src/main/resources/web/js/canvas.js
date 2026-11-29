@@ -1662,6 +1662,17 @@ function isTabDirty(entry) {
  *  re-render → setActiveTab loop). */
 const FILE_REFRESH_DEBOUNCE = 300;
 const FILE_REFRESH_COOLDOWN = 2000;
+
+/** 跨机 Pop 批（2026-11-29）：文件页签的**重读请求读数**单点。远端引用页签
+ *  （来源身份 `device` + `filePath`(=远端路径) 在场）刷新走**来源设备取件腿**
+ *  ——pop.readFile 带 `device` ⇒ 服务端探测→授权→新鲜字节（缓存只在指纹未变
+ *  时放行，绝不显示陈旧内容）；本地页签 = absPath 原样（行为逐字节不变）。
+ *  preload-pinned 的 path 与请求 path 同源（explorer 的应答认领按 msg.path）。 */
+function tabReadRequest(entry) {
+  if (entry.device && entry.filePath) return { path: entry.filePath, device: entry.device };
+  return { path: entry.absPath, device: undefined };
+}
+
 function scheduleFileRefresh(entry) {
   if (!entry.absPath) return;
   if (isTabDirty(entry)) return;
@@ -1678,13 +1689,14 @@ function scheduleFileRefresh(entry) {
     setTimeout(() => { entry._refreshing = false; }, 10000);
     import('./ws.js').then(({ sendWs }) => {
       if (!sendWs) { entry._refreshing = false; return; }
+      const req = tabReadRequest(entry);
       window.dispatchEvent(new CustomEvent('explorer-preload-pinned', {
         // refresh: true marks the readFile response as a background refresh —
         // openWorkspaceItem must not steal activation for it (and must not
         // reopen the tab if it was closed while the request was in flight).
-        detail: { path: entry.absPath, pinned: entry.pinned !== false, refresh: true }
+        detail: { path: req.path, pinned: entry.pinned !== false, refresh: true }
       }));
-      sendWs({ type: 'pop.readFile', path: entry.absPath, sessionId: undefined });
+      sendWs({ type: 'pop.readFile', path: req.path, device: req.device, sessionId: undefined });
     });
   }, FILE_REFRESH_DEBOUNCE);
 }
@@ -1718,10 +1730,11 @@ function rereadFileTab(entry) {
   import('./ws.js').then(({ sendWs }) => {
     if (!tabs.has(entry.id)) { settleFileRefresh(entry); return; }
     if (!sendWs) { settleFileRefresh(entry); return; }
+    const req = tabReadRequest(entry);
     window.dispatchEvent(new CustomEvent(EVENTS.EXPLORER_PRELOAD_PINNED, {
-      detail: { path: entry.absPath, pinned: entry.pinned !== false, refresh: true }
+      detail: { path: req.path, pinned: entry.pinned !== false, refresh: true }
     }));
-    sendWs({ type: 'pop.readFile', path: entry.absPath, sessionId: undefined });
+    sendWs({ type: 'pop.readFile', path: req.path, device: req.device, sessionId: undefined });
   }).catch(() => settleFileRefresh(entry));
 }
 
@@ -1789,12 +1802,13 @@ function refreshFileTab(entry, opts = {}) {
   ]).then(([{ sendWs }, { default: stateMod }]) => {
     if (!tabs.has(entry.id) || entry.paneEl !== pane) { settleFileRefresh(entry); return; }
     if (!sendWs) { settleFileRefresh(entry); return; }
+    const req = tabReadRequest(entry);
     // refresh:true ⇒ the response must not steal activation; manual:true ⇒
     // openWorkspaceItem re-renders even without inline content (binary legs).
     window.dispatchEvent(new CustomEvent('explorer-preload-pinned', {
-      detail: { path: entry.absPath, pinned: entry.pinned !== false, refresh: true, manual: true },
+      detail: { path: req.path, pinned: entry.pinned !== false, refresh: true, manual: true },
     }));
-    sendWs({ type: 'pop.readFile', path: entry.absPath, sessionId: stateMod?.activeSessionId });
+    sendWs({ type: 'pop.readFile', path: req.path, device: req.device, sessionId: stateMod?.activeSessionId });
   }).catch(() => { settleFileRefresh(entry); });
 }
 
@@ -2326,17 +2340,29 @@ const OPTIMISTIC_FILE_TIMEOUT_MS = 30000;
  *  `fetchBlobWithProgress` 流式读并回进度（Content-Length 可得 ⇒ 确定性环，否则
  *  不定环）；`nfFileCache` 账本命中 ⇒ 零取数直渲染（二次打开即显）。
  *  `signal` 由 previewWithProgress 下发：关页签 / 超时即**真 abort** 在飞 fetch。
- * @param {{ id: string, title: string, absPath: string, pinned: boolean }} p
+ *
+ *  跨机 Pop 批（2026-11-29）：`device` + `srcPath`（来源设备 + 远端绝对路径）
+ *  在场 = **来源取件腿**——先经 popReadRemote（pop.readFile {device}：服务端
+ *  探测→授权→新鲜 pickup 落点，绝不以 TTL 代替权限撤销）拿到**新鲜** pickup，
+ *  再走同一票据链取字节渲染；应答顺手把页签身份贴齐 pickup（absPath 修正，
+ *  后续刷新/去重/存档全部按 pickup 身份走）。取件失败/超时 = 占位页签可读
+ *  错误 + 重试（诚实提示），**绝不**静默回落本机 pickup 直读。本地件两参缺省
+ *  ⇒ 行为逐字节不变。
+ * @param {{ id: string, title: string, absPath: string, pinned: boolean,
+ *          device?: string, srcPath?: string }} p
  * @returns {Promise<'ok'|'unsupported'|'failed'|'aborted'>}
  */
-async function openOptimisticFile({ id, title, absPath, pinned }) {
+async function openOptimisticFile({ id, title, absPath, pinned, device, srcPath }) {
+  const remote = !!device && !!srcPath;
   const { previewWithProgress } = await import('./attachmentPreview.js');
-  return previewWithProgress({
+  const result = await previewWithProgress({
     id,
     title,
     fileName: (absPath && absPath.split(/[\\/]/).pop()) || title,
     absPath,
     pinned,
+    device: remote ? device : undefined,
+    srcPath: remote ? srcPath : undefined,
     cacheKey: 'nf:' + absPath,
     // Pop 交付件常是 HTML 动画：html 在附件预览腿被排除（不受信远端内容），
     // 但 Pop 文件是用户自己的本机交付件（explorer 双击同一文件即走同一 html
@@ -2348,19 +2374,35 @@ async function openOptimisticFile({ id, title, absPath, pinned }) {
         import('./nfTicket.js'),
         import('./nfFileCache.js'),
       ]);
+      // 远端腿：回来源设备重验授权/新鲜度 → 新鲜 pickup 落点 → 既有票据链。
+      let readablePath = absPath;
+      if (remote) {
+        const { popReadRemote } = await import('./popRemoteRead.js');
+        const msg = await popReadRemote(srcPath, device, id);
+        readablePath = msg.absPath || absPath;
+        // 页签身份贴齐 pickup（首次以来源路径为身份的入口——搜索结果重开腿——
+        // 由此归位；卡片腿本就以此身份打开，幂等）。刷新/去重/存档从此全按
+        // pickup 身份走，来源身份继续由 entry.device/filePath 承载。
+        const entry = tabs.get(id);
+        if (entry && readablePath !== entry.absPath) {
+          entry.absPath = readablePath;
+          entry._lastRefreshAt = Date.now();
+        }
+      }
       let res;
       try {
-        res = await fetchBlobWithProgress(await ticketUrl(absPath), onProgress, { signal });
+        res = await fetchBlobWithProgress(await ticketUrl(readablePath), onProgress, { signal });
       } catch (error) {
         // A gateway restart discards its in-memory tickets while this tab may
         // still consider one fresh. Retry only explicit ticket expiry/loss.
         if (signal.aborted || error.status !== 403 || !['invalid-ticket', 'expired'].includes(error.nfReason)) throw error;
-        const freshUrl = await reMint(absPath);
+        const freshUrl = await reMint(readablePath);
         res = await fetchBlobWithProgress(freshUrl, onProgress, { signal });
       }
       return { blob: res.blob, version: res.version };
     },
   });
+  return result;
 }
 
 /** Open a file or workspace item in a Canvas tab.
@@ -2482,6 +2524,13 @@ export async function openWorkspaceItem(item) {
     // 仍不抢激活（同下方 :1067 口径），面板开着的路径零变化。
     if (!item.background && !isCanvasOpen()) openCanvas();
     const entry = tabs.get(id);
+    // 跨机 Pop 批（2026-11-29）：应答帧带来源身份（远端引用件）⇒ 页签账面同步
+    // ——后续刷新（tabReadRequest）/存档按来源腿回到来源设备重验授权与新鲜度；
+    // 本地件两键缺省 = 零动作。
+    if (item.device && item.path) {
+      entry.device = item.device;
+      entry.filePath = item.path;
+    }
     if (viaRestore && entry._lazyState === 'loading') {
       const { renderFile } = await import('./fileViewers.js');
       /** @type {import('./utils.js').ViewerContext & {stream?: any, mtimeMs?: number, readOnly?: boolean}} */
@@ -2612,7 +2661,19 @@ export async function openWorkspaceItem(item) {
     // 不置该旗标 ⇒ 逐字走下方既有 pop.readFile 老路，零回归。
     if (item.optimisticOpen) {
       const fileName = title || absPath.split(/[\\/]/).pop() || absPath;
-      await openOptimisticFile({ id, title: fileName, absPath, pinned: !!pinned });
+      // 跨机 Pop 批（2026-11-29）：远端引用件（openPopArtifact / 搜索重开腿带
+      // 来源身份）走 openOptimisticFile 的**来源取件腿**（授权/新鲜度回来源
+      // 设备重验）；本地件两参缺省 ⇒ 行为逐字节不变。
+      const optDevice = item.optimisticDevice || item.device || '';
+      const optSrc = item.optimisticSrcPath || item.path || '';
+      await openOptimisticFile({
+        id,
+        title: fileName,
+        absPath,
+        pinned: !!pinned,
+        device: optDevice && optSrc ? optDevice : undefined,
+        srcPath: optDevice && optSrc ? optSrc : undefined,
+      });
       return;
     }
     // #303 C3: a document-reference jump carries a page anchor — stash it so
@@ -6516,6 +6577,9 @@ function collectSerializableTabs() {
       type: t.type,
       absPath: t.absPath || null,   // null for panel tabs (Teams/Flows)
       ...(t.device ? { device: t.device } : {}),
+      // 跨机 Pop 批（2026-11-29）：远端引用页签的来源路径随档（恢复请求按它
+      // 走来源取件腿；本地页签无此键 = 档形不变）。
+      ...(t.device && t.filePath ? { filePath: t.filePath } : {}),
       pinned: t.pinned,
       closable: t.closable !== false,  // default true
     });
@@ -6715,7 +6779,10 @@ function createFileIndex(tab) {
   if (tabs.has(tab.id)) return tabs.get(tab.id);
   const existing = tab.absPath ? findTabByFileIdentity(tab.absPath, tab.device || '') : null;
   if (existing) return existing;
-  const entry = openTab(tab.id, tab.title, { type: tab.type, absPath: tab.absPath, device: tab.device || '', pinned: true, noRevive: true, indexOnly: true });
+  const entry = openTab(tab.id, tab.title, { type: tab.type, absPath: tab.absPath, device: tab.device || '',
+    // 跨机 Pop 批：远端引用页签的来源路径随 shell 落账（恢复请求/刷新读数）。
+    filePath: tab.filePath || null,
+    pinned: true, noRevive: true, indexOnly: true });
   if (!entry) return null;
   entry._lazyState = 'unloaded';
   if (entry.tabEl) entry.tabEl.dataset.nfLazyState = 'unloaded';
@@ -6748,11 +6815,16 @@ function sendFileRestoreRequests(fileTabs) {
     const doSend = () => {
       fresh.forEach((tab) => {
         const rKey = canonicalFileKey(tab.absPath, tab.device || '') || tab.absPath;
+        // 跨机 Pop 批（2026-11-29）：远端引用页签（来源身份在场）恢复请求走
+        // **来源取件腿**（pop.readFile 带 device ⇒ 服务端探测→授权→新鲜 pickup），
+        // 请求身份与 flight 关联键同源；本地页签 = absPath 原样（逐字节不变）。
+        const isRemote = !!tab.device && !!tab.filePath;
+        const reqPath = isRemote ? tab.filePath : tab.absPath;
         // Mark this path as pinned so explorer's fileContent handler picks it up.
         window.dispatchEvent(new CustomEvent('explorer-preload-pinned', {
-          detail: { path: tab.absPath, pinned: tab.pinned !== false }
+          detail: { path: reqPath, pinned: tab.pinned !== false }
         }));
-        const managed = requestFile('pop.readFile', {}, tab.absPath, tab.id, (msg) => {
+        const managed = requestFile('pop.readFile', isRemote ? { device: tab.device } : {}, reqPath, tab.id, (msg) => {
           requestedFilePaths.delete(rKey);
           requestedFilePaths.delete(tab.absPath);
           void openWorkspaceItem({ id: tab.id, title: msg.fileName || tab.title, itemType: msg.itemType || 'code',
@@ -6760,7 +6832,8 @@ function sendFileRestoreRequests(fileTabs) {
             device: tab.device || msg.device || '',
             size: msg.size, stream: msg.stream, mtimeMs: msg.mtimeMs, error: msg.error,
             pinned: tab.pinned !== false, viaRestore: true, background: true });
-        }, (requestId) => sendWs({ type: 'pop.readFile', path: tab.absPath, sessionId: undefined,
+        }, (requestId) => sendWs({ type: 'pop.readFile', path: reqPath,
+          device: isRemote ? tab.device : undefined, sessionId: undefined,
           ...(requestId ? { requestId } : {}) }));
         if (managed) {
           requestedFilePaths.delete(rKey);
