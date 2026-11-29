@@ -8,11 +8,13 @@ test('desktop keyboard chat focus frame clears overlays at both scroll ends', as
   await page.setViewportSize({width:1280,height:800});
   await bootChat(page,{history:historyFixture(40)});
   await page.locator('#input').fill('Keyboard focus probe'); await page.locator('#input').press('Enter');
-  await expect(page.locator('#chat')).toBeFocused();
+  await expect(page.locator('#input')).toBeFocused();
+  const frame=page.locator('.nf-chat-focus-frame'); await expect(frame).toBeHidden();
+  await page.locator('#input').blur();
   await page.keyboard.press(']');
   if (!(await page.locator('#chat').evaluate(el=>el===document.activeElement))) await page.keyboard.press(']');
   await expect(page.locator('#chat')).toBeFocused();
-  const frame=page.locator('.nf-chat-focus-frame'); await expect(frame).toBeVisible();
+  await expect(frame).toBeVisible();
   const before=await page.locator('#chat .row').first().boundingBox();
   for(const [name,f] of [['top',0],['bottom',1]]) {
     await page.locator('#chat').evaluate((el,x)=>{el.style.scrollBehavior='auto';el.scrollTop=(el.scrollHeight-el.clientHeight)*x},f);
@@ -25,7 +27,8 @@ test('desktop keyboard chat focus frame clears overlays at both scroll ends', as
   const focused=await coordinates();
   const area=await frame.boundingBox();
   await page.keyboard.press('Space'); await expect(page.locator('#input')).toBeFocused(); await expect(frame).toBeHidden(); expect(await coordinates()).toEqual(focused);
-  await page.locator('#input').fill('resize probe'); await page.locator('#input').press('Enter'); await expect(frame).toBeVisible();
+  await page.locator('#input').fill('resize probe'); await page.locator('#input').press('Enter'); await expect(frame).toBeHidden();
+  await page.locator('#input').blur(); await page.keyboard.press(']'); await expect(frame).toBeVisible();
   await page.setViewportSize({width:1280,height:680}); await expect.poll(async()=>page.evaluate(()=>{const f=document.querySelector('.nf-chat-focus-frame').getBoundingClientRect(),h=document.querySelector('#header').getBoundingClientRect(),i=document.querySelector('#input-area').getBoundingClientRect();return f.top>=h.bottom && f.bottom<=i.top && f.height>0})).toBe(true);
   await page.keyboard.press('Space'); await expect(frame).toBeHidden();
   await page.mouse.click(area.x+20,(area.y+area.height/2)); await expect(frame).toBeHidden();
@@ -34,7 +37,8 @@ test('desktop keyboard chat focus frame clears overlays at both scroll ends', as
 test('baseline and fixed fixture geometry evidence', async ({page})=>{
   const phase=process.env.FOCUS_PHASE; if(!phase) test.skip();
   const mobile=process.env.FOCUS_MOBILE==='1'; await page.setViewportSize(mobile?{width:375,height:812}:{width:1280,height:800});
-  await bootChat(page,{history:historyFixture(40)}); await page.locator('#input').fill('Keyboard focus probe'); await page.locator('#input').press('Enter'); await expect(page.locator('#chat')).toBeFocused();
+  await bootChat(page,{history:historyFixture(40)}); await page.locator('#input').fill('Keyboard focus probe'); await page.locator('#input').press('Enter'); await expect(page.locator('#input')).toBeFocused();
+  await page.locator('#input').blur(); await page.keyboard.press(']'); await expect(page.locator('#chat')).toBeFocused();
   const results={};
   for(const [name,f] of [['top',0],['bottom',1]]) {
     await page.locator('#chat').evaluate((el,x)=>{el.style.scrollBehavior='auto';el.scrollTop=(el.scrollHeight-el.clientHeight)*x},f); await page.waitForTimeout(400);

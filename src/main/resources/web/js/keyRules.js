@@ -18,11 +18,10 @@
 // 逻辑必须贴着它的状态（树的 selectedPaths/roving、叠卡的 deck.pos）走，搬进本表
 // 只会制造第二份真相；本表拥有的是**键位与条件**这一层横切关注点。
 
-import { registerShortcut, setMode, getMode } from './keymap.js';
+import { registerShortcut } from './keymap.js';
 import { KEYS } from './keyContext.js';
-import { isImeComposing } from './imeGuard.js';
 import { togglePalette, openPalette } from './commandPalette.js';
-import { enterEdit, enterMeta, stepCenter, stepSidebar } from './mode.js';
+import { enterEdit, stepCenter, stepSidebar } from './mode.js';
 import { treeKeyAction, clearTreeSelection } from './explorer.js';
 import { deckKeyAction } from './canvas.js';
 import { videoKeyAction } from './viewers/video.js';
@@ -41,50 +40,7 @@ import { videoKeyAction } from './viewers/video.js';
  * @property {boolean} [stopPropagation]
  */
 
-// ── Enter 发送后 edit → meta（跨模块协议，状态机随规则一起搬到这里）─────────
-//
-// **capture 阶段**预读：`input.js:1846` 的 Enter 处理挂在元素 target 阶段，
-// `send()` 会同步清空 textarea —— 等文档 bubble 阶段再读 `input.value` 已经读不到
-// 「原本有没有内容」，只能靠猜。
-//
-// IME：`isImeComposing` 覆盖三种形态（`e.isComposing` / `keyCode 229` /
-// 元素级 `data-ime-composing`，见 imeGuard.js:88）。组字中的 Enter 是「上屏
-// 候选词」，这里既不消费也不标记 —— 那一次绝不能被当成发送。
-/** @type {boolean} 本次 Enter 是否是一次「有内容 · 非组字 · 无 Shift」的发送 */
-let enterSendPending = false;
-
-/**
- * @param {KeyboardEvent} e
- * @returns {void}
- */
-function onPreKeydownCapture(e) {
-  enterSendPending = false;
-  if (e.key !== 'Enter' || e.shiftKey) return;
-  const t = e.target;
-  if (!(t instanceof HTMLTextAreaElement) || t.id !== 'input') return;
-  if (isImeComposing(e, t)) return;
-  enterSendPending = t.value.trim() !== '';
-}
-
-document.addEventListener('keydown', onPreKeydownCapture, true);
-
-/**
- * edit 下的 Enter：**不阻止默认、不停止传播** —— input.js 的发送链路逐字不变；
- * 本规则只在发送那一拍之后把模式交回 meta。
- * @returns {void}
- */
-function onEnterSend() {
-  if (!enterSendPending) return;
-  enterSendPending = false;
-  // 退出一拍：让同一次事件里的 input.js send()（值已被它读走）先跑完
-  window.setTimeout(() => {
-    if (getMode() === 'edit') enterMeta();
-    else setMode('meta');
-  }, 0);
-}
-
 const META = `${KEYS.mode} == meta`;
-const EDIT = `${KEYS.mode} == edit`;
 
 /** @type {KeyRule[]} */
 export const KEY_RULES = [
@@ -131,13 +87,6 @@ export const KEY_RULES = [
     id: 'mode.enterEdit', key: '@Space',
     when: `${META} && !activatableFocus && !textInputFocus && !canvasVideoOpen`,
     group: '键盘', description: '进入输入模式（edit）', run: () => enterEdit(),
-  },
-  {
-    id: 'mode.sendToMeta', key: 'Enter', when: `${EDIT} && textInputFocus`,
-    group: '键盘', description: '发送并把焦点交回导航态',
-    // 观察者注册：Enter 的所有权在 input.js（它 preventDefault 并发 send）。
-    observe: true, preventDefault: false, stopPropagation: false,
-    run: () => onEnterSend(),
   },
 
   // ── ④ 文件树（原 explorer.js:2001 容器监听 → 规则）─────────────────────
