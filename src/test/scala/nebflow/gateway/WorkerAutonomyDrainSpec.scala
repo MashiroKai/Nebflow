@@ -8,10 +8,11 @@ import nebflow.core.ExecutorRoleGate
 import java.nio.file.Files
 import scala.concurrent.duration.*
 
-/** worker-executor-only 批：降级臂本地自主排水（gate 先关、漏斗在飞计数有界排空）
-  * 的离线合成回归。排不净 ⇒ false（路由面据此答 503 autonomous_drain_incomplete，
-  * 绝不谎报降级成功）；排净 ⇒ true。
-  */
+/**
+ * worker-executor-only 批：降级臂本地自主排水（gate 先关、漏斗在飞计数有界排空）
+ * 的离线合成回归。排不净 ⇒ false（路由面据此答 503 autonomous_drain_incomplete，
+ * 绝不谎报降级成功）；排净 ⇒ true。
+ */
 class WorkerAutonomyDrainSpec extends CatsEffectSuite:
 
   private def tmpRoot(): os.Path = os.Path(Files.createTempDirectory("nb-autonomy-drain-"))
@@ -60,8 +61,7 @@ class WorkerAutonomyDrainSpec extends CatsEffectSuite:
     yield ()
 
   test("zero inflight at close settles immediately"):
-    for
-      settled <- WorkerAutonomyDrain.closeAndDrain(
+    for settled <- WorkerAutonomyDrain.closeAndDrain(
         closeState = closeState,
         dataRoot = tmpRoot(),
         inflight = IO.pure(0),

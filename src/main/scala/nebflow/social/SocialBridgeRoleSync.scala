@@ -28,7 +28,8 @@ object SocialBridgeRoleSync:
     manager: BridgeManager,
     root: os.Path,
     readBinding: os.Path => Either[String, InstanceRoleStore.DeviceBinding] = InstanceRoleStore.defaultReadBinding,
-    feishuFactory: os.Path => BridgePlugin = r => new FeishuBridgePlugin(r, retryPolicy = FeishuBridgePlugin.DefaultRetryPolicy),
+    feishuFactory: os.Path => BridgePlugin = r =>
+      new FeishuBridgePlugin(r, retryPolicy = FeishuBridgePlugin.DefaultRetryPolicy),
     weixinFactory: os.Path => BridgePlugin = r => new WeixinIlinkBridgePlugin(r)
   ): IO[Outcome] =
     IO.blocking(InstanceRoleStore.resolve(root, readBinding)).flatMap { resolution =>
@@ -70,10 +71,12 @@ object SocialBridgeRoleSync:
         )
     }
 
-  /** Sidecar recording the drain outcome of the last demote arm that actually
-    * observed registered instances (`settled` / `unsettled`). Absent file ⇒
-    * settled (fresh instance, nothing pending). Read failures fail CLOSED
-    * (unsettled) — the defect class this guards against is a FALSE SUCCESS. */
+  /**
+   * Sidecar recording the drain outcome of the last demote arm that actually
+   * observed registered instances (`settled` / `unsettled`). Absent file ⇒
+   * settled (fresh instance, nothing pending). Read failures fail CLOSED
+   * (unsettled) — the defect class this guards against is a FALSE SUCCESS.
+   */
   private val DrainStateFileName = "instance-drain-state"
 
   private def writeDrainState(root: os.Path, settled: Boolean): Unit =

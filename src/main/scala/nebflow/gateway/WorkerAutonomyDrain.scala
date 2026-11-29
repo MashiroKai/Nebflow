@@ -29,7 +29,7 @@ import scala.concurrent.duration.*
 object WorkerAutonomyDrain:
 
   val DefaultBound: FiniteDuration = 2.seconds
-  val DefaultPoll: FiniteDuration  = 200.millis
+  val DefaultPoll: FiniteDuration = 200.millis
 
   /** true = funnel drained to zero within the bound (safe stop confirmed). */
   def closeAndDrain(

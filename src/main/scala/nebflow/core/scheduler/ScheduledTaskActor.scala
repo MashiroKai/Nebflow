@@ -168,7 +168,7 @@ class ScheduledTaskService(
     // 的 skip 线；节流 30s/键）。owner 升格后下一轮自然恢复。
     nebflow.core.ExecutorRoleGate.check("scheduler.fireDueTasks").attempt.flatMap {
       case Right(_) => fireDueTasksBody
-      case Left(_)  => IO(nebflow.core.ExecutorRoleGate.noteSkipped("scheduler.fireDueTasks"))
+      case Left(_) => IO(nebflow.core.ExecutorRoleGate.noteSkipped("scheduler.fireDueTasks"))
     }
 
   private[scheduler] def fireDueTasksBody: IO[Unit] =

@@ -66,11 +66,16 @@ class FollowerRoleOwnerGateSpec extends CatsEffectSuite:
         .noSpaces
     )
 
-  private def bindingFor(expectedRoot: os.Path, fp: String)(root: os.Path): Either[String, InstanceRoleStore.DeviceBinding] =
+  private def bindingFor(expectedRoot: os.Path, fp: String)(
+    root: os.Path
+  ): Either[String, InstanceRoleStore.DeviceBinding] =
     val devPath = root / "device.json"
     if !os.exists(devPath) then Left("missing device.json")
     else
-      io.circe.parser.parse(os.read(devPath)).toOption.flatMap(_.hcursor.downField("deviceId").as[String].toOption) match
+      io.circe.parser
+        .parse(os.read(devPath))
+        .toOption
+        .flatMap(_.hcursor.downField("deviceId").as[String].toOption) match
         case Some(id) if id.nonEmpty =>
           Right(InstanceRoleStore.DeviceBinding(id, Some(InstanceRoleStore.sha256Hex(fp))))
         case _ => Left("invalid device.json")
@@ -145,13 +150,15 @@ class FollowerRoleOwnerGateSpec extends CatsEffectSuite:
 
   private def run(routes: HttpRoutes[IO], req: Request[IO]): IO[(Response[IO], Json)] =
     routes(req).value.flatMap {
-      case None        => IO(fail(s"${req.method} /instance/role fell through"))
+      case None => IO(fail(s"${req.method} /instance/role fell through"))
       case Some(matched) => matched.as[Json].map(b => (matched, b))
     }
 
   // ── 1. Route owner gate (#3408: generic withAuth ≠ owner) ─────────────────
 
-  test("PUT /instance/role refuses a bearer token with owner_required and writes nothing; GET read face stays withAuth"):
+  test(
+    "PUT /instance/role refuses a bearer token with owner_required and writes nothing; GET read face stays withAuth"
+  ):
     val root = tmpRoot()
     withDataRoot(root) {
       for
@@ -165,7 +172,10 @@ class FollowerRoleOwnerGateSpec extends CatsEffectSuite:
         (getResp, getBody) <- run(routes, bearerReq(Method.GET, None))
         _ = assertEquals(getResp.status, Status.Ok)
         _ = assertEquals(getBody.hcursor.downField("status").as[String], Right("unregistered"))
-        _ = assert(getBody.hcursor.downField("machineFingerprintHash").focus.isEmpty, "fingerprint hash must never be exposed")
+        _ = assert(
+          getBody.hcursor.downField("machineFingerprintHash").focus.isEmpty,
+          "fingerprint hash must never be exposed"
+        )
         _ = assert(getBody.hcursor.downField("deviceSecret").focus.isEmpty, "device secret must never be exposed")
       yield ()
     }
@@ -229,7 +239,9 @@ class FollowerRoleOwnerGateSpec extends CatsEffectSuite:
 
   // ── 2. Persistence binding evidence (#3408 fail-closed) ───────────────────
 
-  test("registered record without machineFingerprintHash resolves device_mismatch (fail-closed, no deviceId-only pass)"):
+  test(
+    "registered record without machineFingerprintHash resolves device_mismatch (fail-closed, no deviceId-only pass)"
+  ):
     val root = tmpRoot("nb-hashless-")
     writeDevice(root, "dev-a")
     val resolver = bindingFor(root, "fp-machine-a")
@@ -237,7 +249,10 @@ class FollowerRoleOwnerGateSpec extends CatsEffectSuite:
     val res = InstanceRoleStore.resolve(root, resolver)
     assertEquals(res.statusWire, "device_mismatch")
     assert(!res.socialChannelsAllowed, "deviceId alone must not open social channels")
-    assert(res.reasonOpt.exists(_.contains("binding evidence")), s"reason must name the missing evidence: ${res.reasonOpt}")
+    assert(
+      res.reasonOpt.exists(_.contains("binding evidence")),
+      s"reason must name the missing evidence: ${res.reasonOpt}"
+    )
 
   test("record with hash against an unreadable local fingerprint resolves device_mismatch with the precise reason"):
     val root = tmpRoot("nb-fpunreadable-")
@@ -257,8 +272,12 @@ class FollowerRoleOwnerGateSpec extends CatsEffectSuite:
     assert(InstanceRoleStore.setRole(root, InstanceRoleStore.InstanceRole.Primary, "test", resolver).isRight)
     val before = os.read(InstanceRoleStore.rolePath(root))
     val refused =
-      InstanceRoleStore.setRole(root, InstanceRoleStore.InstanceRole.Follower, "test", _ =>
-        Right(InstanceRoleStore.DeviceBinding("dev-a", None)))
+      InstanceRoleStore.setRole(
+        root,
+        InstanceRoleStore.InstanceRole.Follower,
+        "test",
+        _ => Right(InstanceRoleStore.DeviceBinding("dev-a", None))
+      )
     assert(refused.isLeft, "hash-less binding must not mint a record resolve would reject")
     assertEquals(os.read(InstanceRoleStore.rolePath(root)), before)
     // The untouched record still resolves registered.
