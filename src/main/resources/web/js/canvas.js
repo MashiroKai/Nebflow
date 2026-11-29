@@ -6834,7 +6834,6 @@ function restoreFromData(data, opts = {}) {
     restoreActiveId = mappedActive;
     if (!deferActivate && tabs.has(restoreActiveId)) activateRestoredTab(restoreActiveId);
   }
-  }
   return true;
 }
 
