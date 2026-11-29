@@ -306,7 +306,13 @@ private[agent] object AgentFinishTurn:
     val isSubagent = parentRef.isDefined
     val sendText = !textAlreadyStreamed && text.nonEmpty
     val assistantContent = assistantContentOf(thinking, thinkingSignature, text)
-    val newMessages = normalizedState.messages :+ Message(MessageRole.Assistant, assistantContent)
+    // #3372 二次返修（2026-11-29，completion-turn-boundary 批）：本回合的**权威终稿**
+    // 在生产者手里——就是这里追加的最终 Assistant 消息（空烧轮 = thinking-only/空文
+    // 的 Assistant，同样是终稿事实）。它随 AgentEvent.Completed.turnFinal 与两债面
+    // （CompletionDebtStore / recordManagedCompletionDebt）显式携带，监督者判据
+    // 不再按 role/source 反推轮次（勿造平行轮次系统的最窄兼容载体）。
+    val turnFinalMessage = Message(MessageRole.Assistant, assistantContent)
+    val newMessages = normalizedState.messages :+ turnFinalMessage
     val sendTextIO =
       if sendText then
         emitStream(state.wsSend, AgentStreamEvent.TextDelta(text), isSubagent = isSubagent, state.sessionId)
@@ -362,7 +368,7 @@ private[agent] object AgentFinishTurn:
           state.sessionId,
           (replyTo.toList ++ state.execution.owedCompletion).distinct
         )
-        _ <- targets.traverse_(_ ! AgentEvent.Completed(sid, newMessages))
+        _ <- targets.traverse_(_ ! AgentEvent.Completed(sid, newMessages, turnFinal = Some(turnFinalMessage)))
       yield idle(agentDef, resources, depth, parentRef, normalizedState.withMessages(newMessages))
       end for
     else
@@ -377,6 +383,7 @@ private[agent] object AgentFinishTurn:
           normalizedState,
           replyTo,
           newMessages,
+          turnFinal = Some(turnFinalMessage),
           text,
           model,
           thinking,
@@ -451,6 +458,9 @@ private[agent] object AgentFinishTurn:
     state: AgentState,
     replyTo: Option[ActorRef[AgentEvent]],
     newMessages: List[Message],
+    // #3372 二次返修（2026-11-29）：本回合的权威终稿（生产者事实，见
+    // finishTurnBody 的 turnFinalMessage）——随 Completed/两债面显式携带。
+    turnFinal: Option[Message],
     text: String,
     model: Option[String],
     thinking: Option[String],
@@ -513,16 +523,16 @@ private[agent] object AgentFinishTurn:
                             ) && row.parentSessionId == rec.parentSessionId && row.runId.nonEmpty =>
                           def persist(attempts: Int): IO[Unit] =
                             resources.subAgentTaskStore
-                              .recordManagedCompletionDebt(row.parentSessionId, sid, row.runId.get, msgs)
+                              .recordManagedCompletionDebt(row.parentSessionId, sid, row.runId.get, msgs, turnFinal)
                               .void
                               .handleErrorWith(e => if attempts > 1 then persist(attempts - 1) else IO.raiseError(e))
                           persist(3)
                         case _ => IO.unit
                       }
                     case Some(rec) if rec.kind == AgentKind.Delegate && rec.parentSessionId.nonEmpty =>
-                      nebflow.core.mail.CompletionDebtStore.record(sid, rec.parentSessionId, msgs).void
+                      nebflow.core.mail.CompletionDebtStore.record(sid, rec.parentSessionId, msgs, turnFinal).void
                     case Some(rec) if rec.kind == AgentKind.Delegate =>
-                      nebflow.core.mail.CompletionDebtStore.record(sid, "", msgs).void
+                      nebflow.core.mail.CompletionDebtStore.record(sid, "", msgs, turnFinal).void
                     case _ => IO.unit // 非监督 Delegate / 未注册会话：无持久义务，不凭空造债
                 }
               }
@@ -534,7 +544,9 @@ private[agent] object AgentFinishTurn:
                   )
               )
             persistDebt *> targets.traverse_ { target =>
-              (target ! AgentEvent.Completed(state.sessionId.getOrElse(""), msgs))
+              // turnFinal 随信号同行（#3372 二次返修）：监督者判据的权威输出边界，
+              // 生产者事实、零反推。
+              (target ! AgentEvent.Completed(state.sessionId.getOrElse(""), msgs, turnFinal))
                 .handleErrorWith(e =>
                   NebflowLogger
                     .forName("nebflow.agent")
@@ -1088,6 +1100,7 @@ private[agent] object AgentFinishTurn:
                             ),
                             replyTo,
                             newMessages,
+                            turnFinal,
                             text,
                             model,
                             thinking,
@@ -1109,6 +1122,7 @@ private[agent] object AgentFinishTurn:
                   state.copy(execution = state.execution.copy(pendingMailQueueCount = 0)),
                   replyTo,
                   newMessages,
+                  turnFinal,
                   text,
                   model,
                   thinking,

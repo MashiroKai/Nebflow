@@ -1219,7 +1219,7 @@ object ProjectActor:
       event match
         // 刀一等待态计时消息：本 actor 不接（恒等行为）。
         case _: AgentEvent.BgCompletionCapTick => IO.pure(Behaviors.ignore)
-        case AgentEvent.Completed(_, messages) =>
+        case AgentEvent.Completed(_, messages, _) =>
           // 原子裁决（Q3-a 扩展，2026-09-11 收件规则批）：本 turn 消费了几件 =
           // 会话历史里带注入来源标签（task/dispatch）的消息**增量**——mid-turn 直投
           // 落地后一个 Completed 可能不等于一件（Q3-a 的 tools-complete 整队合批

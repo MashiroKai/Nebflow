@@ -171,18 +171,20 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
     assert(workedSilently.contains("toolCalls=2") && !workedSilently.contains("empty-run"), workedSilently)
   }
 
-  test("isEmptyBurnCompletion (turn-level): final turn zero tools + (no text | stub) = true; real text or final-turn tool = false") {
-    assert(BackoffSupervisor.isEmptyBurnCompletion(Nil), "no output at all is an empty final turn")
+  test(
+    "isEmptyBurnCompletion (turn-level): final turn zero tools + (no text | stub) = true; real text or final-turn tool = false"
+  ) {
+    assert(BackoffSupervisor.isEmptyBurnCompletion(Nil, None), "no output at all is an empty final turn")
     assert(
-      BackoffSupervisor.isEmptyBurnCompletion(thinkingOnlyMessages),
+      BackoffSupervisor.isEmptyBurnCompletion(thinkingOnlyMessages, None),
       "thinking-only turn-ended-empty is an empty final turn"
     )
     assert(
-      BackoffSupervisor.isEmptyBurnCompletion(stubMessages),
+      BackoffSupervisor.isEmptyBurnCompletion(stubMessages, None),
       "the max_tokens stub is NOT real output (the incident form)"
     )
     assert(
-      !BackoffSupervisor.isEmptyBurnCompletion(List(Message(MessageRole.Assistant, Left("did the work")))),
+      !BackoffSupervisor.isEmptyBurnCompletion(List(Message(MessageRole.Assistant, Left("did the work"))), None),
       "real text output is the judge's input, not an empty final turn"
     )
     assert(
@@ -190,13 +192,16 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
         thinkingOnlyMessages :+ Message(
           MessageRole.Assistant,
           Right(List(ContentBlock.ToolUse("t9", "Bash", io.circe.JsonObject.empty)))
-        )
+        ),
+        None
       ),
       "a tool call in the final turn is a normal intermediate state, not an empty final turn"
     )
   }
 
-  test("isEmptyBurnCompletion: 17-case form — heavy multi-tool session + thinking-only final turn IS an empty final turn") {
+  test(
+    "isEmptyBurnCompletion: 17-case form — heavy multi-tool session + thinking-only final turn IS an empty final turn"
+  ) {
     // 现场形态：会话里早已有大量工具调用（7–167 次），末轮只剩 reasoning、text 空、零工具。
     // 旧全会话判据在此被守卫放过（toolCalls>0 ⇒ 非空烧）；回合级判据必须判真。
     val heavySession = List(
@@ -209,13 +214,14 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
     )
     assertEquals(BackoffSupervisor.sessionToolCalls(heavySession), 2)
     assert(
-      BackoffSupervisor.isEmptyBurnCompletion(heavySession),
+      BackoffSupervisor.isEmptyBurnCompletion(heavySession, None),
       "earlier tool calls must NOT shield a thinking-only final turn (the 17-case root cause)"
     )
     // 反例：同一重会话若末轮给出真实终文 ⇒ 正常完成，不触发空终轮。
     assert(
       !BackoffSupervisor.isEmptyBurnCompletion(
-        heavySession :+ Message(MessageRole.Assistant, Left("all done, tests green"))
+        heavySession :+ Message(MessageRole.Assistant, Left("all done, tests green")),
+        None
       ),
       "a real final text after tool work is a normal completion"
     )
@@ -301,7 +307,11 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       // 预算耗尽腿（2026-11-22 语义修复）：空终轮 ⇒ **显式失败**终态（retryable），
       // 绝不静默 completed。payload 带可读原因 `empty-final-turn (...)`。
       val ext = mailed.collect { case e if e.event.eventType == "failed" => e }
-      assertEquals(ext.size, 1, s"exactly one terminal failure receipt expected, got: ${mailed.map(e => e.event.eventType)}")
+      assertEquals(
+        ext.size,
+        1,
+        s"exactly one terminal failure receipt expected, got: ${mailed.map(e => e.event.eventType)}"
+      )
       assert(
         !mailed.exists(_.event.eventType == "completed"),
         s"an empty final turn must NEVER be delivered as completed, got: ${mailed.map(e => e.event.eventType)}"
