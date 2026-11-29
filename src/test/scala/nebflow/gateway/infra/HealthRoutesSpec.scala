@@ -1,9 +1,5 @@
 package nebflow.gateway.infra
 
-import nebflow.gateway.*
-
-import nebflow.neblink.core.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.Json
@@ -12,7 +8,9 @@ import nebflow.agent.SharedResources
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
+import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
+import nebflow.neblink.core.*
 import nebflow.shared.*
 import org.http4s.*
 import org.http4s.server.Router
@@ -216,4 +214,121 @@ class HealthRoutesSpec extends FunSuite:
     val resp = serve(req(origin = Some(RelayOrigin), remote = Some(SpecRequests.Lan)))
     assertEquals(header(resp, "Access-Control-Allow-Origin"), None)
     assertEquals(header(resp, "Access-Control-Allow-Private-Network"), None)
+
+  // ── /api/shutdown 停机门安全契约（环回 ∧ 本机 Host ∧ 无 Origin ∧ BearerFileOnly）──
+
+  private val DefaultPort = nebflow.shared.Defaults.brandDefaultPort
+
+  private def mkShutdownTarget: (SharedResources, HttpApp[IO]) =
+    val res = mkResources
+    val sessions = GatewaySessionStore.create().unsafeRunSync()
+    val r = new RestApiRoutes(
+      tokenRef = cats.effect.Ref.unsafe[IO, String](TestToken),
+      sessions = sessions,
+      configRef = cats.effect.Ref.unsafe[IO, NebflowServiceConfig](
+        NebflowServiceConfig(llm = ServiceLlmConfig(providers = Map.empty))
+      ),
+      sharedResources = res,
+      sessionStore = null,
+      wsRoutes = null
+    )
+    (res, Router("/api" -> r.routes).orNotFound)
+
+  private def shutdownReq(
+    method: Method,
+    host: Option[String] = Some(s"127.0.0.1:$DefaultPort"),
+    origin: Option[String] = None,
+    bearer: Option[String] = None,
+    cookie: Option[String] = None,
+    remote: Option[com.comcast.ip4s.SocketAddress[com.comcast.ip4s.IpAddress]] = Some(SpecRequests.LoopbackV4)
+  ): Request[IO] =
+    val base = Request[IO](method, Uri.unsafeFromString("/api/shutdown"))
+    val withHost = host.fold(base)(h => base.putHeaders(Header.Raw(CIString("Host"), h)))
+    val withOrigin = origin.fold(withHost)(o => withHost.putHeaders(Header.Raw(CIString("Origin"), o)))
+    val withBearer =
+      bearer.fold(withOrigin)(t => withOrigin.putHeaders(Header.Raw(CIString("Authorization"), s"Bearer $t")))
+    val withCookie = cookie.fold(withBearer)(c => withBearer.addCookie(GatewaySessionStore.CookieName, c))
+    SpecRequests.withRemote(withCookie, remote)
+
+  test("POST /api/shutdown: unauthenticated or wrong bearer on loopback is 403 and does NOT trigger drain"):
+    val (res, target) = mkShutdownTarget
+    val anon = target(shutdownReq(Method.POST)).unsafeRunSync()
+    assertEquals(anon.status, Status.Forbidden)
+    assertEquals(res.gatewayShutdown.tryGet.unsafeRunSync(), None)
+
+    val wrong = target(shutdownReq(Method.POST, bearer = Some("wrong-synthetic-token"))).unsafeRunSync()
+    assertEquals(wrong.status, Status.Forbidden)
+    assertEquals(res.gatewayShutdown.tryGet.unsafeRunSync(), None)
+
+  test("POST /api/shutdown: session cookie is rejected (BearerFileOnly) without triggering drain"):
+    val res = mkResources
+    val sessions = GatewaySessionStore.create().unsafeRunSync()
+    val sid = sessions.create("owner-sub", GatewaySessionStore.OriginLocalTicket, "net-1").unsafeRunSync().sessionId
+    val r = new RestApiRoutes(
+      tokenRef = cats.effect.Ref.unsafe[IO, String](TestToken),
+      sessions = sessions,
+      configRef = cats.effect.Ref.unsafe[IO, NebflowServiceConfig](
+        NebflowServiceConfig(llm = ServiceLlmConfig(providers = Map.empty))
+      ),
+      sharedResources = res,
+      sessionStore = null,
+      wsRoutes = null
+    )
+    val target = Router("/api" -> r.routes).orNotFound
+    val resp = target(shutdownReq(Method.POST, cookie = Some(sid))).unsafeRunSync()
+    assertEquals(resp.status, Status.Forbidden)
+    assertEquals(res.gatewayShutdown.tryGet.unsafeRunSync(), None)
+
+  test("POST /api/shutdown: non-loopback, invalid Host, or Origin present are 403 even with valid Bearer"):
+    val (res, target) = mkShutdownTarget
+    val lan =
+      target(shutdownReq(Method.POST, bearer = Some(TestToken), remote = Some(SpecRequests.Lan))).unsafeRunSync()
+    assertEquals(lan.status, Status.Forbidden)
+
+    val badHost = target(shutdownReq(Method.POST, host = Some(s"evil.example:$DefaultPort"), bearer = Some(TestToken)))
+      .unsafeRunSync()
+    assertEquals(badHost.status, Status.Forbidden)
+
+    val missingHost = target(shutdownReq(Method.POST, host = None, bearer = Some(TestToken))).unsafeRunSync()
+    assertEquals(missingHost.status, Status.Forbidden)
+
+    val withOrigin =
+      target(shutdownReq(Method.POST, origin = Some(RelayOrigin), bearer = Some(TestToken))).unsafeRunSync()
+    assertEquals(withOrigin.status, Status.Forbidden)
+
+    assertEquals(res.gatewayShutdown.tryGet.unsafeRunSync(), None)
+
+  test("POST /api/shutdown: authorized loopback owner triggers drain and is idempotent"):
+    val (res, target) = mkShutdownTarget
+    val first =
+      target(shutdownReq(Method.POST, host = Some(s"localhost:$DefaultPort"), bearer = Some(TestToken))).unsafeRunSync()
+    assertEquals(first.status, Status.Accepted)
+    val j1 = bodyJson(first)
+    assertEquals(j1.hcursor.downField("draining").as[Boolean].toOption, Some(true))
+    assertEquals(j1.hcursor.downField("already").as[Boolean].toOption, Some(false))
+    assertEquals(res.gatewayShutdown.tryGet.unsafeRunSync(), Some(()))
+
+    val second =
+      target(shutdownReq(Method.POST, host = Some(s"127.0.0.1:$DefaultPort"), bearer = Some(TestToken))).unsafeRunSync()
+    assertEquals(second.status, Status.Accepted)
+    val j2 = bodyJson(second)
+    assertEquals(j2.hcursor.downField("draining").as[Boolean].toOption, Some(true))
+    assertEquals(j2.hcursor.downField("already").as[Boolean].toOption, Some(true))
+
+  test("GET /api/shutdown: read-only probe on loopback; rejected on non-loopback, bad Host, or Origin"):
+    val (_, target) = mkShutdownTarget
+    val ok = target(shutdownReq(Method.GET)).unsafeRunSync()
+    assertEquals(ok.status, Status.Ok)
+    assertEquals(bodyJson(ok).hcursor.downField("door").as[String].toOption, Some("drain-exit"))
+    assertEquals(bodyJson(ok).hcursor.downField("draining").as[Boolean].toOption, Some(false))
+
+    assertEquals(
+      target(shutdownReq(Method.GET, remote = Some(SpecRequests.Lan))).unsafeRunSync().status,
+      Status.Forbidden
+    )
+    assertEquals(
+      target(shutdownReq(Method.GET, host = Some("evil.example:6138"))).unsafeRunSync().status,
+      Status.Forbidden
+    )
+    assertEquals(target(shutdownReq(Method.GET, origin = Some(RelayOrigin))).unsafeRunSync().status, Status.Forbidden)
 end HealthRoutesSpec

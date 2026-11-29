@@ -87,6 +87,67 @@ private[gateway] object HealthRoutes:
           .flatMap(nearPathProbePayload(req, _))
           .flatMap(Ok(_).map(_.putHeaders(probeCorsHeaders(req)*)))
 
+      // ── 热重启「排水/退出」在带内门（jar 形态批 2026-11-29）────────────────────
+      // 为什么需要（不是又一套编排）: 已安装形态是**无控制台的分离 JVM**
+      // （CreateProcess(DETACHED_PROCESS)，见 ops/bin/stand.cmd 与 DaemonSpawn）。这种
+      // 进程在 Windows 上**收不到任何控制台控制事件**（CTRL_C/CTRL_BREAK 需要控制台），
+      // 唯一能用的停机手段就只剩 TerminateProcess = 硬杀：JVM 关机钩子不跑 ⇒
+      // GracefulInterruptHook 不跑 ⇒ 不写 shutdown-marker、在途节点不翻 interrupted。
+      // 因此外部接管者（ops/stand-restart.sh --hot）与 CLI 的分离应用面都需要一个
+      // **进程内、在带的**排水/退出门。本门只做一个动作：complete gatewayShutdown
+      // Deferred —— 与 HotRestart 的 [8] 步是**同一个** Deferred、同一条收尾链
+      // （GatewayMain waitForQuit race → Ember 优雅 stop → guarantee 链 → JVM 自然退出
+      // → 关机钩子），不 spawn 后继、不做版本判断，故不构成第二套重启编排。
+      //
+      // 两端语义:
+      //   GET  /api/shutdown → 只读能力探测（0 副作用）: {product,door,draining,pid}。
+      //        仅对本机环回腿（LoopbackLeg + 本机 Host + 无 Origin）暴露，防止 LAN/隧道/
+      //        浏览器页面枚举进程 pid 或探测停机门；保持只读无凭据兼容边界以供首跳前预检。
+      //   POST /api/shutdown → 请求排水退出: 202 {draining:true,pid,already}；重复请求幂等
+      //        （Deferred 已完成 ⇒ 仍 202 且标注 already）。
+      //        四重边界: 环回腿（LoopbackLeg）∧ 本机 Host（防 DNS 重绑定）∧ 无 Origin
+      //        （防浏览器跨站触发）∧ GatewayAuth.Rails.BearerFileOnly（仅接受 auth.json
+      //        本机 owner Bearer，拒绝无凭据、session cookie 与 PAT）。
+      case req @ GET -> Root / "shutdown" =>
+        if !isLoopbackAdminProbe(req, ctx.gatewayPort) then authRejected
+        else
+          sharedResources.gatewayShutdown.tryGet.flatMap { pending =>
+            Ok(
+              Json.obj(
+                "product" -> nebflow.shared.Branding.lowerName.asJson,
+                "door" -> "drain-exit".asJson,
+                "draining" -> pending.isDefined.asJson,
+                "pid" -> ProcessHandle.current().pid().asJson
+              )
+            )
+          }
+      case req @ POST -> Root / "shutdown" =>
+        if !isLoopbackAdminProbe(req, ctx.gatewayPort) then authRejected
+        else
+          tokenRef.get
+            .flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.BearerFileOnly))
+            .flatMap {
+              case None => authRejected
+              case Some(_) =>
+                sharedResources.gatewayShutdown.complete(()).attempt.flatMap {
+                  case Right(first) =>
+                    val body = Json.obj(
+                      "draining" -> true.asJson,
+                      "pid" -> ProcessHandle.current().pid().asJson,
+                      "already" -> (!first).asJson
+                    )
+                    if first then
+                      logger.info(
+                        s"shutdown door: drain/exit requested by authorized loopback owner (pid=${ProcessHandle.current().pid()})"
+                      ) *>
+                        Accepted(body)
+                    else Accepted(body)
+                  case Left(error) =>
+                    logger.warn(s"shutdown door: gatewayShutdown.complete failed: ${error.getMessage}") *>
+                      InternalServerError(Json.obj("error" -> "shutdown request failed".asJson))
+                }
+            }
+
       // 同机近路探测的预检腿（本地加速批 ②，v2 §3.3）：门户页（公网 https）
       // 探本机回环 /api/health 属 Private-Network 请求，Chromium 先发 OPTIONS
       // 预检；此前该路径落空（/api 树 404）⇒ 探测必败。应答同 probeCorsHeaders
@@ -428,5 +489,24 @@ private[gateway] object HealthRoutes:
           Some(port.fold(s"$s://$h")(p => s"$s://$h:$p"))
         case _ => None
     catch case _: Exception => None
+
+  /**
+   * 本机停机门网络与浏览器边界：
+   *  1. 真实环回 socket（[[LoopbackLeg]]，不可伪造）；
+   *  2. 无 `Origin` 请求头（拒绝浏览器跨站简单 POST / fetch）；
+   *  3. 单一 `Host` 头且严格匹配本机环回权威（`127.0.0.1:<port>` / `localhost:<port>` /
+   *     `[::1]:<port>`，防 DNS 重绑定）。
+   */
+  private[gateway] def isLoopbackAdminProbe(req: Request[IO], port: Int): Boolean =
+    val noOrigin = !req.headers.headers.exists(_.name == org.typelevel.ci.CIString("Origin"))
+    val validHost = req.headers.headers.filter(_.name == org.typelevel.ci.CIString("Host")) match
+      case List(h) =>
+        val raw = h.value.trim.toLowerCase
+        raw == s"127.0.0.1:$port" ||
+        raw == s"localhost:$port" ||
+        raw == s"[::1]:$port" ||
+        (port == 80 && (raw == "127.0.0.1" || raw == "localhost" || raw == "[::1]"))
+      case _ => false
+    LoopbackLeg.isLoopback(req) && noOrigin && validHost
 
 end HealthRoutes

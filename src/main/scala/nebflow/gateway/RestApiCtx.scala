@@ -77,7 +77,7 @@ final class RestApiCtx(
   private val AuthRejectedReason: Header.Raw =
     Header.Raw(CIString("X-Nf-Reason"), "credential-required")
 
-  private def authRejected: IO[Response[IO]] =
+  private[gateway] def authRejected: IO[Response[IO]] =
     Forbidden(Json.obj("error" -> "Unauthorized".asJson)).map(_.putHeaders(AuthRejectedReason))
 
   def withAuth(req: Request[IO])(f: => IO[Response[IO]]): IO[Response[IO]] =
