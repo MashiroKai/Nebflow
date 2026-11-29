@@ -101,7 +101,9 @@ object ImageGenProbe:
         val msg = Option(e.getMessage).filter(_.nonEmpty).getOrElse(e.getClass.getSimpleName)
         val lower = msg.toLowerCase
         if lower.contains("timed out") || lower.contains("timeout") then
-          Verdict.Failed(s"timeout after ${ProbeTimeoutMs}ms (bounded diagnosis wait)")
+          // 诊断自身的有界等待耗尽 ≠ 模型请求超时：文案与机判令牌单点
+          // （nebflow.shared.DiagnosisWait，作者令 2026-11-29 18:45）。
+          Verdict.Failed(nebflow.shared.DiagnosisWait.detail(ProbeTimeoutMs))
         else Verdict.Failed(sanitize(msg.take(300), token))
 
     end try

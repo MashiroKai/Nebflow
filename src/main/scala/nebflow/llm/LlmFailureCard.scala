@@ -2,7 +2,15 @@ package nebflow.llm
 
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.shared.{FallbackExhaustedError, ModelScheduleRestrictedError}
+import nebflow.shared.{
+  CandidateSkipCause,
+  FailoverReason,
+  FallbackAttempt,
+  FallbackExhaustedError,
+  ModelScheduleRestrictedError,
+  ProviderFailureDetail,
+  StreamInactivityTimeout
+}
 
 /**
  * LlmFailureCard —— LLM 失败卡片的**非阻塞**运行时（卡片批 2026-11-21；聚合键改造 2026-11-21 第 3 轮）。
@@ -54,6 +62,91 @@ object LlmFailureCard:
   def noAttemptOf(error: Throwable): Boolean = error match
     case f: FallbackExhaustedError => f.attempts.isEmpty
     case _ => false
+
+  // ── 失败阶段与可证原因投影（作者令 2026-11-29 18:45）──────────────────────
+  //
+  // 作者报障：LLM 错误卡上错误原因显示不清楚（「我需要具体一点的报错。这个我
+  // 分不清是什么原因」）。本段是**纯显示投影**：只改卡片摘要与分类线值，
+  // 回退 / 重试 / 收卡语义零变化。归因事实复用既有契约——FallbackAttempt
+  // （providerId/model/durationMs/reason/message）、CandidateDisposition
+  // （tried/skipped 账本）、ProviderFailureDetail（脱敏单点）；跳过候选只写
+  // 「未发起请求」，绝不写成调用失败；未知就照实写未知。
+
+  /**
+   * FailoverReason → 卡片失败分类线值（前端 FAILURE_CLASS 同键的类才映射；
+   * Format / ModelNotFound / Unknown 无既有键，**原样透传**——诚实优于造词）。
+   * 调用方：AgentProcessing 两条 recordFailure 腿
+   * `failureClassOf(error, reasonCardClass(errCls.reason))`。
+   */
+  def reasonCardClass(reason: FailoverReason): String = reason match
+    case FailoverReason.Auth => "llm-auth"
+    case FailoverReason.RateLimit => "llm-ratelimit"
+    case FailoverReason.Overloaded => "llm-overloaded"
+    case FailoverReason.Timeout => "llm-timeout"
+    case FailoverReason.NetworkUnreachable | FailoverReason.ConnectionReset => "llm-network"
+    case FailoverReason.ServerError | FailoverReason.EmptyStream | FailoverReason.ProviderError =>
+      "llm-transient"
+    case other => other.toString
+
+  /** 单条已尝试候选的一行可证事实：谁、试了多久、什么失败阶段、上游原话（脱敏截断）。 */
+  private def attemptLine(a: FallbackAttempt): String =
+    val stage = a.reason match
+      case Some(FailoverReason.Timeout) => "等待响应超时"
+      case Some(FailoverReason.NetworkUnreachable) => "网络不可达（请求未送达上游）"
+      case Some(FailoverReason.ConnectionReset) => "连接被重置/中断"
+      case Some(FailoverReason.Auth) => "上游拒绝：鉴权失败（401/403）"
+      case Some(FailoverReason.RateLimit) => "上游限流或额度（429）"
+      case Some(FailoverReason.Overloaded) => "上游过载（429/529）"
+      case Some(FailoverReason.ServerError) => "上游服务错误（5xx）"
+      case Some(FailoverReason.ModelNotFound) => "模型不存在（404）"
+      case Some(FailoverReason.Format) => "请求形状被拒（400）"
+      case Some(FailoverReason.EmptyStream) => "空响应（HTTP 200 无内容）"
+      case Some(FailoverReason.ProviderError) => "上游错误"
+      case Some(FailoverReason.Unknown) | None => "原因未知"
+    val secs = math.round(a.durationMs / 100.0) / 10.0
+    val tail =
+      a.message.filter(_.trim.nonEmpty).map(m => s"：${ProviderFailureDetail.sanitize(m).take(80)}").getOrElse("")
+    s"${a.providerId}/${a.model}（${secs}s，$stage$tail）"
+
+  /** 跳过候选的原因短语（跳过 ≠ 调用失败——零请求事实，只能写「未发起请求」）。 */
+  private def skipPhrase(c: CandidateSkipCause): String = c match
+    case CandidateSkipCause.HealthDown(d) => s"健康面判死：$d"
+    case CandidateSkipCause.SoftAvoid(ms, label) => s"软回避窗内（$label，约${math.max(1L, ms / 1000L)}s后回链）"
+    case CandidateSkipCause.ProviderFull(inUse, cap) => s"provider并发已满（$inUse/$cap）"
+    case CandidateSkipCause.ScheduleWindow(w) => s"时段窗受限（$w）"
+    case CandidateSkipCause.NotConfigured(d) => s"未配置：$d"
+    case CandidateSkipCause.SilentExclusion => "无原因记录（审计警报）"
+
+  /**
+   * 失败卡摘要（单点投影，≤300 字符，与旧 take(300) 上限一致）：
+   *   - 链穷尽：先写「已尝试 N 个候选全部失败」逐条（模型/服务商 + 耗时 + 失败阶段 +
+   *     脱敏上游原话）；有跳过候选再写「未发起请求即被跳过（不计入调用失败）」；
+   *     全跳过（attempts 空）写「未发起任何请求……不是模型调用失败」。
+   *   - 流中断（StreamInactivityTimeout）：阶段 + 最后分片年龄。
+   *   - 其余：沿用旧口径逐字（getMessage.take(300)，零行为变化）。
+   */
+  def summaryOf(error: Throwable): String =
+    error match
+      case f: FallbackExhaustedError =>
+        val parts = List.newBuilder[String]
+        if f.attempts.nonEmpty then
+          parts += s"已尝试 ${f.attempts.size} 个候选全部失败：${f.attempts.map(attemptLine).mkString("；")}"
+        f.disposition.foreach { d =>
+          val skips = d.skipped
+          if skips.nonEmpty then
+            val head =
+              if f.attempts.isEmpty then "未发起任何请求——候选全部被跳过（不是模型调用失败）"
+              else s"另有 ${skips.size} 个候选未发起请求即被跳过（不计入调用失败）"
+            parts += s"$head：${skips.map { case (ref, c) => s"$ref（${skipPhrase(c)}）" }.mkString("、")}"
+        }
+        val built = parts.result().mkString("；")
+        val text = if built.isEmpty then Option(f.getMessage).getOrElse("unknown") else built
+        text.replaceAll("\\s+", " ").trim.take(300)
+      case s: StreamInactivityTimeout =>
+        val quoted = ProviderFailureDetail.sanitize(Option(s.message).getOrElse(""))
+        s"流中断：上游输出停止（最后分片后 ${s.lastChunkAgeMs}ms 无新输出）：${quoted.take(160)}".take(300)
+      case other => Option(other.getMessage).getOrElse("unknown").take(300)
+
 
   /** 时段窗受限卡的失败分类线值（前端 FAILURE_CLASS 同键；唯一真源在此）。 */
   val ScheduleWindowClass: String = "llm-schedule-window"

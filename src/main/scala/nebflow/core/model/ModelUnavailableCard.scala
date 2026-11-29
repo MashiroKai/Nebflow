@@ -81,6 +81,8 @@ object ModelUnavailableCard:
     case HttpStatus(code: Int)
     case ProviderCode(code: String)
     case Timeout
+    /** 诊断探针自身的有界等待耗尽（DiagnosisWait 单点）——不是模型请求超时判定。 */
+    case DiagnosisWaitCap
     case Transport
     case EmptyReply
     case Unknown
@@ -92,6 +94,7 @@ object ModelUnavailableCard:
       case HttpStatus(_) => "http-status"
       case ProviderCode(_) => "provider-code"
       case Timeout => "timeout"
+      case DiagnosisWaitCap => "diagnosis-wait-cap"
       case Transport => "transport"
       case EmptyReply => "empty-reply"
       case Unknown => "unknown"
@@ -107,6 +110,7 @@ object ModelUnavailableCard:
       case HttpStatus(c) => s"HTTP $c"
       case ProviderCode(c) => s"provider error code $c"
       case Timeout => "timeout"
+      case DiagnosisWaitCap => "诊断等待上限（尚未确认模型请求失败原因）"
       case Transport => "transport/connection error"
       case EmptyReply => "empty reply (HTTP 200, empty body)"
       case Unknown => "unknown failure"
@@ -122,25 +126,31 @@ object ModelUnavailableCard:
     def fromDetail(detail: String): FailureClass =
       val d = Option(detail).getOrElse("")
       val low = d.toLowerCase
-      // 序：供应商错误码 → 显式关键字（超时/空回文，压过内嵌的 HTTP 状态码——
-      // `empty reply (HTTP 200, empty body)` 的真因是空回文，不是「HTTP 200 正常」）
-      // → HTTP 状态码 → 传输/未知。
-      CodeRe.findFirstMatchIn(d).map(m => ProviderCode(m.group(1))) match
-        case Some(pc) => pc
-        case None =>
-          if low.contains("timeout") || low.contains("timed out") then Timeout
-          else if low.contains("empty reply") || low.contains("empty body") then EmptyReply
-          else
-            HttpRe.findFirstMatchIn(d).map(m => HttpStatus(m.group(1).toInt)) match
-              case Some(hs) => hs
-              case None => if d.trim.isEmpty then Unknown else Transport
+      // 序：诊断等待上限（DiagnosisWait 机判令牌）→ 供应商错误码 → 显式关键字
+      // （超时/空回文，压过内嵌的 HTTP 状态码——`empty reply (HTTP 200, empty
+      // body)` 的真因是空回文，不是「HTTP 200 正常」）→ HTTP 状态码 → 传输/未知。
+      // 🔴 诊断等待上限压过一切：探针自身的 20s 有界等待耗尽不是模型请求超时
+      // （作者令 2026-11-29 18:45——「诊断等待耗尽不能冒充模型请求超时」）。
+      // 识别单点 DiagnosisWait.isCapDetail（新令牌 + 现网旧文案兼容）。
+      if nebflow.shared.DiagnosisWait.isCapDetail(d) then DiagnosisWaitCap
+      else
+        CodeRe.findFirstMatchIn(d).map(m => ProviderCode(m.group(1))) match
+          case Some(pc) => pc
+          case None =>
+            if low.contains("timeout") || low.contains("timed out") then Timeout
+            else if low.contains("empty reply") || low.contains("empty body") then EmptyReply
+            else
+              HttpRe.findFirstMatchIn(d).map(m => HttpStatus(m.group(1).toInt)) match
+                case Some(hs) => hs
+                case None => if d.trim.isEmpty then Unknown else Transport
 
     end fromDetail
 
     /**
      * 异常 → (分类, 一行详情)。沿 cause 链查传输/超时类（sttp 常把
      * `HttpTimeoutException` 包在 `IOException` 里——与 `LlmAllocator.isTimeoutOrTransport`
-     * 同口径）。
+     * 同口径）。诊断等待上限令牌（DiagnosisWait.Marker）沿链命中 ⇒
+     * [[DiagnosisWaitCap]]——探针等待上限被包装上抛时同样不得冒充模型请求超时。
      */
     def classify(e: Throwable): (FailureClass, String) =
       def chain(t: Throwable, depth: Int): List[Throwable] =
@@ -148,15 +158,20 @@ object ModelUnavailableCard:
         else t :: Option(t.getCause).map(c => chain(c, depth + 1)).getOrElse(Nil)
       val detail =
         Option(e).map(x => s"${x.getClass.getSimpleName}: ${Option(x.getMessage).getOrElse("")}").getOrElse("")
-      val hit = chain(e, 0).find { t =>
-        val cls = t.getClass.getName.toLowerCase
-        val msg = Option(t.getMessage).getOrElse("").toLowerCase
-        cls.contains("timeout") || msg.contains("timed out") || msg.contains("timeout")
-      }
+      val diagnosisCap =
+        chain(e, 0).exists(t => nebflow.shared.DiagnosisWait.isCapDetail(Option(t.getMessage).getOrElse("")))
+      val hit =
+        chain(e, 0).find { t =>
+          val cls = t.getClass.getName.toLowerCase
+          val msg = Option(t.getMessage).getOrElse("").toLowerCase
+          cls.contains("timeout") || msg.contains("timed out") || msg.contains("timeout")
+        }
       val fc =
-        hit match
-          case Some(_) => Timeout
-          case None => fromDetail(detail)
+        if diagnosisCap then DiagnosisWaitCap
+        else
+          hit match
+            case Some(_) => Timeout
+            case None => fromDetail(detail)
       (fc, detail)
     end classify
   end FailureClass

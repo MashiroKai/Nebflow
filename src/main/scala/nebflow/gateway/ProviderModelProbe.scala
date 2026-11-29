@@ -28,7 +28,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 private[gateway] object ProviderModelProbe:
 
-  /** 有界诊断超时（20s 量级，任务书 B 件 15–30s 区间中值）。 */
+  /**
+   * 有界诊断超时（20s 量级，任务书 B 件 15–30s 区间中值）。**这是诊断自身的
+   * 等待上限，不是模型请求超时判定**——耗尽时的文案由 [[nebflow.shared.DiagnosisWait]]
+   * 单点产出（作者令 2026-11-29 18:45：不得冒充模型侧超时）。
+   */
   val TimeoutMs: Long = 20_000
 
   sealed trait Verdict extends Product with Serializable
@@ -79,17 +83,29 @@ private[gateway] object ProviderModelProbe:
     }
 
   /**
-   * The one-shot probe. Runs the blocking HTTP call (caller wraps in
-   * IO.blocking / timeout). `Verdict.Failed` detail is ALREADY sanitized
-   * against `apiKey`; transport errors carry exception class + message only.
-   * Re-entry is allowed but pointless (each call is independent); `inFlight`
-   * is exposed for the route's double-click guard.
+   * 生产入口（20s 有界等待预算，原值不动）。
    */
   def call(
     protocol: LlmProtocol,
     baseUrl: String,
     apiKey: String,
     model: String
+  ): Verdict = call(protocol, baseUrl, apiKey, model, TimeoutMs)
+
+  /**
+   * 显式等待上限形态（spec 缝；生产恒走上方 4 参入口与 [[TimeoutMs]]，预算不变）。
+   * `Verdict.Failed` detail 已脱敏；失败阶段写明（作者令 2026-11-29 18:45：
+   * 「错误原因的显示……我需要具体一点的报错」）：
+   *   - 诊断等待耗尽 = [[nebflow.shared.DiagnosisWait.detail]]（不冒充模型请求超时）；
+   *   - 连接/DNS/TLS 类 = [[transportStage]] 阶段前缀（请求未送达上游，可证）；
+   *   - 其余沿用原样消息（不编造阶段，未知就照实显示未知）。
+   */
+  def call(
+    protocol: LlmProtocol,
+    baseUrl: String,
+    apiKey: String,
+    model: String,
+    timeoutMs: Long
   ): Verdict =
     val started = System.currentTimeMillis()
     val url = endpointFor(protocol, baseUrl)
@@ -97,7 +113,7 @@ private[gateway] object ProviderModelProbe:
       val builder = java.net.http.HttpRequest
         .newBuilder()
         .uri(java.net.URI.create(url))
-        .timeout(java.time.Duration.ofMillis(TimeoutMs))
+        .timeout(java.time.Duration.ofMillis(timeoutMs))
         .header("Content-Type", "application/json")
         .POST(java.net.http.HttpRequest.BodyPublishers.ofString(requestBody(protocol, model).noSpaces))
       authHeaders(protocol, apiKey).foreach { case (k, v) => builder.header(k, v) }
@@ -118,16 +134,54 @@ private[gateway] object ProviderModelProbe:
         Verdict.Failed(sanitize(s"HTTP $status: $detail", apiKey))
     catch
       case e: java.net.http.HttpTimeoutException =>
-        Verdict.Failed(s"timeout after ${TimeoutMs}ms (bounded diagnosis wait)")
+        // 请求已发出、等满诊断自身的等待上限仍未收到任何响应——这不是模型侧
+        // 超时判定。文案单点 = DiagnosisWait（「诊断等待超过N秒，尚未确认模型
+        // 请求失败原因」+ 机判令牌），归因面据此归 diagnosis-wait-cap。
+        Verdict.Failed(nebflow.shared.DiagnosisWait.detail(timeoutMs))
       case e: InterruptedException =>
         Thread.currentThread().interrupt()
         Verdict.Failed("interrupted")
       case e: Exception =>
-        Verdict.Failed(sanitize(Option(e.getMessage).filter(_.nonEmpty).getOrElse(e.getClass.getSimpleName), apiKey))
+        Verdict.Failed(sanitize(transportDetail(e), apiKey))
 
     end try
 
   end call
+
+  /**
+   * 传输层失败 → 可证阶段（类型化判定，非关键词）。连接被拒 / DNS 解析失败 /
+   * TLS 握手失败 / TCP 层超时都是「请求未送达上游 / 传输层失败」的可证阶段，
+   * 与「请求已发出、等待响应耗尽」必须分开写。返回 None = 无类型化证据
+   * （沿用原样消息，不编造阶段——未知就照实显示未知）。
+   */
+  private[gateway] def transportStage(e: Throwable): Option[String] =
+    e match
+      case _: java.net.ConnectException => Some("连接失败（请求未送达上游：连接被拒绝）")
+      case _: java.net.UnknownHostException => Some("域名解析失败（请求未送达上游：DNS 无解析）")
+      case _: javax.net.ssl.SSLException => Some("TLS 握手失败（请求未送达上游：证书/协议层）")
+      case _: java.net.SocketTimeoutException => Some("连接后等待超时（TCP 层无响应）")
+      case _ => None
+
+  /**
+   * 传输层失败的用户面一行：阶段前缀 + 沿 cause 链找到的首个非空异常消息
+   * （JDK 常把消息留在 cause 上，本层不丢）+ 类型名兜底。调用方负责脱敏。
+   */
+  private[gateway] def transportDetail(e: Throwable): String =
+    val chain =
+      Iterator
+        .iterate(Option(e))(opt => opt.flatMap(t => Option(t.getCause).filterNot(_ eq t)))
+        .take(8)
+        .flatten
+        .toList
+    // 类型化阶段沿 cause 链找（JDK/sttp 常把类型化异常包在 IOException 里）；
+    // 消息同链取首个非空。两者都没有 = 原样类型名（不编造）。
+    val stage = chain.view.map(transportStage).flatten.headOption
+    val where =
+      chain.flatMap(t => Option(t.getMessage).filter(_.trim.nonEmpty)).headOption
+        .getOrElse(e.getClass.getSimpleName)
+    stage match
+      case Some(s) => s"$s：$where"
+      case None => where
 
   /** Per-provider one-flight guard for the route (double-click). */
   final class Gate:
