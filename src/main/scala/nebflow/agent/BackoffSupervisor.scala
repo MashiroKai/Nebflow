@@ -2525,13 +2525,13 @@ object BackoffSupervisor:
    * 无任何消息（Nil）⇒ 视为空终轮（无产出即无终文）。
    */
   private[agent] def isEmptyBurnCompletion(messages: List[Message]): Boolean =
-    messages.lastOption match
+    messages.reverse.collectFirst { case msg if msg.role == MessageRole.Assistant => msg } match
       case None => true
-      case Some(lastMsg) =>
-        val lastToolCalls = lastMsg.content.toOption.getOrElse(Nil).count(_.isInstanceOf[ContentBlock.ToolUse])
+      case Some(lastAssistant) =>
+        val lastToolCalls = lastAssistant.content.toOption.getOrElse(Nil).count(_.isInstanceOf[ContentBlock.ToolUse])
         if lastToolCalls > 0 then false
         else
-          val text = lastMsg.textContent
+          val text = lastAssistant.textContent
           text.trim.isEmpty || text.trim == Defaults.MaxTokensStubText
 
   /**
