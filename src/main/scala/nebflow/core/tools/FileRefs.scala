@@ -204,6 +204,15 @@ private[tools] object FileRefs:
      */
     case NotServable extends FileRefFailure("not-servable", "the /api/nf-file endpoint cannot serve this location")
 
+    /**
+     * 跨机 Pop 批（2026-11-29）：`{device, path}` 引用在对端不可达/不可取——
+     * 设备解析不到（未配对/离线）、NebLink 未启用、对端出口白名单拒绝、对端
+     * 路径不存在、对端传输失败。`detail` 携带对端可读原话（🔴 绝不静默回落
+     * 本机路径——引用点名了来源设备，本机命中不是它的语义）。
+     */
+    case RemoteUnavailable
+        extends FileRefFailure("remote-unavailable", "the source device could not serve this file")
+
     /** 其它 */
     case Other extends FileRefFailure("other", "probing the file failed")
 

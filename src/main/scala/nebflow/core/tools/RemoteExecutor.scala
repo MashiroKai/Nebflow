@@ -1127,13 +1127,40 @@ class RemoteExecutor(
   /**
    * 按设备名解析 peer（与 `execute` 同一先例：名册可能陈旧 ⇒ 一次即时扫描重试）。
    * 解析不到 ⇒ None（调用方降级，不报错——回拉本就是尽力而为的附加面）。
+   *
+   * 跨机 Pop 批（2026-11-29）：可见域从 `private` 放宽到 `private[tools]`——
+   * PopTool 的远端引用取件与 gateway resolveBrowseTarget 同判据地消费本解析
+   * 单点（先 identity 后 peers 的次序由 [[resolveBrowseDevice]] 承载），禁第二份
+   * 分层匹配实现。
    */
-  private def resolvePeerByName(deviceName: String): IO[Option[PeerInfo]] =
+  private[tools] def resolvePeerByName(deviceName: String): IO[Option[PeerInfo]] =
     neblinkService.peers.flatMap { peers =>
       RemoteExecutor.resolvePeer(deviceName, peers) match
         case Right(peer) => IO.pure(Some(peer))
         case Left(_) =>
           neblinkService.scanNow.map(refreshed => RemoteExecutor.resolvePeer(deviceName, refreshed).toOption)
+    }
+
+  /**
+   * 浏览引用的设备解析单点（跨机 Pop 批 2026-11-29）：与 gateway
+   * `WsFileOpsHandlers.resolveBrowseTarget` 同序同判——①先对本机 identity
+   * （deviceId 或 deviceName 大小写不敏感命中 = self，`Right(None)`）；②再走
+   * [[resolvePeerByName]]（名册陈旧 ⇒ 一次即时扫描重试）。三种读数：
+   *   - `Left(msg)` —— NebLink 未启用 / 对端解析不到（msg 可读，调用方显式
+   *     报告绝不静默回落本机）；
+   *   - `Right(None)` —— 引用点名的就是本机（调用方走本机腿并披露）；
+   *   - `Right(Some(peer))` —— 对端 peer（取件走 scope=browse 既有腿）。
+   */
+  def resolveBrowseDevice(device: String): IO[Either[String, Option[PeerInfo]]] =
+    neblinkService.identity.flatMap { id =>
+      if device.equalsIgnoreCase(id.deviceId) || device.equalsIgnoreCase(id.deviceName) then
+        IO.pure(Right(None))
+      else
+        resolvePeerByName(device).map {
+          case Some(peer) => Right(Some(peer))
+          case None =>
+            Left(s"device '$device' not found among peers (already unpaired/offline?)")
+        }
     }
 
   /**

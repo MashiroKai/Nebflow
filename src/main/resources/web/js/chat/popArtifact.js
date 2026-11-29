@@ -1,46 +1,11 @@
 // chat.js 拆分(FE组件化批次三 2026-09-27):pop-artifact 三件套 可复用模块(行为保持)。
 import { escapeHtml, localizeToolLabel, localizeToolSummary } from '../utils.js';
+// Pop 族合流（A 侧 pop-upgrade 批单源化，chat.js:98 同口径）：判据与开面**唯一**
+// 真源 = ./popArtifacts.js——本模块曾自带第二份拷贝且已漂移（数组/对象 filePath
+// 在 .split 上崩）；跨机 Pop 批（2026-11-29）起收敛为 re-export，禁第二份实现。
+import { popArtifactFromInput, openPopArtifact } from '../popArtifacts.js';
 
-/**
- * Extract the Pop/Card artifact from a tool label + raw input — the SINGLE
- * detection predicate shared by the message-bubble Pop card (applyPopCard)
- * and the search-results click (chatSearch queue #2): a Pop or legacy-Card
- * tool whose input JSON carries a resolvable filePath. Returns
- * {filePath, title} or null (not an openable artifact → plain jump).
- */
-export function popArtifactFromInput(label, inputJson) {
-  const name = label ? label.split('(')[0].split('\n')[0].trim() : '';
-  if ((name !== 'Pop' && name !== 'Card') || !inputJson) return null;
-  let filePath = '';
-  let title = '';
-  try {
-    const inp = typeof inputJson === 'string' ? JSON.parse(inputJson) : inputJson;
-    filePath = inp.filePath || '';
-    title = inp.title || '';
-  } catch { /* malformed input → no openable artifact */ }
-  return filePath ? { filePath, title } : null;
-}
-
-/** Open a Pop artifact in the Canvas panel — the SINGLE open path shared by
- *  the message-bubble Pop card and the search-results click (queue #2).
- *  Dispatches the workspace-open-item event canvas.js listens for; the empty
- *  content + absPath shape makes canvas fetch the real content via readFile. */
-export function openPopArtifact(filePath, title) {
-  const fileName = filePath.split('/').pop() || filePath;
-  window.dispatchEvent(new CustomEvent('workspace-open-item', {
-    detail: {
-      id: 'file:' + filePath,
-      title: title || fileName,
-      itemType: '',
-      content: '',
-      absPath: filePath,
-      pinned: true,
-      // Pop 文件卡乐观打开（pop-optimistic-canvas 批 2026-11-18）：见
-      // popArtifacts.js::openPopArtifact 的同旗标注释 —— 两处发射点同一契约。
-      optimisticOpen: true
-    }
-  }));
-}
+export { popArtifactFromInput, openPopArtifact };
 
 /** Render a Pop tool card onto an existing card element.
  *  Shared between live renderTool and history restoreFromBackendHistory.
@@ -67,7 +32,13 @@ export function applyPopCard(card, label, summary, inputJson, isError) {
   card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
     '<div class="content"><div class="label">' + labelHtml + '</div></div>';
   if (popFilePath) {
-    card.addEventListener('click', () => openPopArtifact(popFilePath, popTitle));
+    // 跨机 Pop 批：远端引用对象（art.device 在场）把来源身份交给唯一开面 ——
+    // 此入口没有 pickup 路径，占位页签以来源路径为身份，应答后由
+    // openOptimisticFile 的落点修正贴齐 pickup 身份。
+    card.addEventListener('click', () => {
+      if (art.device) openPopArtifact(popFilePath, popTitle, art.device, popFilePath);
+      else openPopArtifact(popFilePath, popTitle);
+    });
   }
   return true;
 }

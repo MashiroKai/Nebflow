@@ -58,6 +58,9 @@ import { EVENTS } from './events.js';
 import state from './state.js';
 import { escapeHtml, smartScroll, localizeToolLabel, localizeToolSummary } from './utils.js';
 import { ticketUrl, reMint } from './nfTicket.js';
+// 跨机 Pop 批（2026-11-29）：远端引用件的媒体水合腿——每次渲染回来源设备重验
+// 授权/新鲜度后取新鲜 pickup 落点（叶子模块，零环）。
+import { popReadRemote } from './popRemoteRead.js';
 // 媒体点击统一批（P16 · 2026-11-11 作者令「电脑端的媒体统一都是canvas打开，手机端
 // 的媒体统一都是直接打开」）：媒体点击分流单点（手机系统直开 / 桌面 Canvas / 灯箱兜底）。
 import { routeMediaClick, mediaKind } from './mediaOpenRoute.js';
@@ -127,45 +130,79 @@ export function parsePopPayload(content) {
 
 /** The click-to-open path shared by the file-card face and search results —
  *  moved here from chat.js (chat.js re-exports it) so popArtifacts cannot
- *  import chat.js (that would close chat.js → popArtifacts → chat.js). */
-export function openPopArtifact(filePath, title) {
+ *  import chat.js (that would close chat.js → popArtifacts → chat.js).
+ *
+ *  跨机 Pop 批（2026-11-29）：远端引用件（payload item 带 device/remotePath）
+ *  的 `filePath` 是**本机 pickup 副本**——页签身份恒用 pickup（PointerPickup
+ *  幂等键按 (deviceId, path) 哈希 ⇒ 同路径不同来源天然不同页签，任何 dedupe
+ *  版本下都不串源）；`srcPath` + `device` 保来源身份，打开/刷新回到来源设备
+ *  重验授权与新鲜度（openOptimisticFile 的 device 腿），绝不把 pickup 冒充
+ *  原件路径。本地件四参缺省 ⇒ detail 形态与改前逐字节同值。 */
+export function openPopArtifact(filePath, title, device, srcPath) {
   const fileName = filePath.split(/[\\/]/).pop() || filePath;
-  window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, {
-    detail: {
-      id: 'file:' + filePath,
-      title: title || fileName,
-      itemType: '',
-      content: '',
-      absPath: filePath,
-      pinned: true,
-      // Pop 文件卡乐观打开（pop-optimistic-canvas 批 2026-11-18 · 作者令逐字
-      // 「先乐观打开在canvas占位防丢失 然后在canvas用一个环来显示加载进度」）：
-      // 这一个旗标把 openWorkspaceItem 的空内容腿切到 tab-first + 进度环单点
-      // （canvas.js::openOptimisticFile），而不是「等 pop.readFile 应答才开标签」。
-      // 手机端/其它端文件尚未取到、票过期、凭据判定拒绝时，用户看到的是**占位 +
-      // 可读原因 + 重试**，不再是「点了毫无反应」（动作丢失）。
-      optimisticOpen: true
-    }
-  }));
+  const remote = !!device && !!srcPath;
+  const detail = {
+    id: 'file:' + filePath,
+    title: title || fileName,
+    itemType: '',
+    content: '',
+    absPath: filePath,
+    pinned: true,
+    // Pop 文件卡乐观打开（pop-optimistic-canvas 批 2026-11-18 · 作者令逐字
+    // 「先乐观打开在canvas占位防丢失 然后在canvas用一个环来显示加载进度」）：
+    // 这一个旗标把 openWorkspaceItem 的空内容腿切到 tab-first + 进度环单点
+    // （canvas.js::openOptimisticFile），而不是「等 pop.readFile 应答才开标签」。
+    // 手机端/其它端文件尚未取到、票过期、凭据判定拒绝时，用户看到的是**占位 +
+    // 可读原因 + 重试**，不再是「点了毫无反应」（动作丢失）。
+    optimisticOpen: true
+  };
+  if (remote) {
+    detail.path = srcPath;   // 来源路径（远端绝对路径）
+    detail.device = device;  // 来源设备（id 或名字；服务端 identity→peers 同序解析）
+    detail.optimisticDevice = device;   // openOptimisticFile 的远端取件腿参数
+    detail.optimisticSrcPath = srcPath;
+  }
+  window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, { detail }));
 }
 
 /** The openable-artifact predicate shared with the search results click —
  *  array-aware for the batch face (a search hit opens the FIRST file of the
  *  batch). Legacy 'Card' labels stay accepted: old histories keep their
- *  pre-retirement rows searchable. */
+ *  pre-retirement rows searchable.
+ *
+ *  跨机 Pop 批：数组元素现在也接受 `{"device","path"}` 引用对象（字符串优先，
+ *  全无字符串时取第一个合法引用对象）——搜索结果重开远端件走同一 openPopArtifact
+ *  远端腿（此入口没有 pickup 路径，占位页签以来源路径为身份额，取到应答后由
+ *  openOptimisticFile 的落点修正贴齐 pickup 身份）。 */
 export function popArtifactFromInput(label, inputJson) {
   const name = label ? label.split('(')[0].split('\n')[0].trim() : '';
   if ((name !== 'Pop' && name !== 'Card') || !inputJson) return null;
   let filePath = '';
+  let device = '';
   let title = '';
   try {
     const inp = typeof inputJson === 'string' ? JSON.parse(inputJson) : inputJson;
     let v = inp.filePath || '';
-    if (Array.isArray(v)) v = v.find(p => typeof p === 'string' && p.trim()) || '';
-    filePath = v;
+    if (Array.isArray(v)) {
+      const str = v.find(p => typeof p === 'string' && p.trim()) || '';
+      if (str) v = str;
+      else {
+        const ref = v.find(p => p && typeof p === 'object' && typeof p.path === 'string' && p.path.trim()
+          && typeof p.device === 'string' && p.device.trim());
+        v = ref ? ref.path : '';
+        if (ref) device = ref.device;
+      }
+    } else if (v && typeof v === 'object') {
+      if (typeof v.path === 'string' && v.path.trim() && typeof v.device === 'string' && v.device.trim()) {
+        device = v.device;
+        v = v.path;
+      } else v = '';
+    }
+    filePath = typeof v === 'string' ? v : '';
     title = inp.title || '';
   } catch { /* malformed input → no openable artifact */ }
-  return filePath ? { filePath, title } : null;
+  if (!filePath) return null;
+  return device ? { filePath, title, device } : { filePath, title };
 }
 
 /* ─────────────── shared bits ─────────────── */
@@ -239,7 +276,13 @@ export function hydrateMedia(el, item, onFail) {
   // dry 面**零动作**（不挂 error 监听、不进任何取字节路），调用方随后直填 `el.src`；
   // load 事件照常驱动 `natural` 上报（fitLayer 出真比）。主会话链路零命中本分支。
   if (item.dry) return;
-  const path = item.path;
+  // 跨机 Pop 批（2026-11-29）：远端引用件每次渲染都先回到**来源设备**重验授权
+  // 与新鲜度（popReadRemote → 服务端探测/缓存-拉取腿 → 新鲜 pickup 落点），
+  // 再进既有票腿；绝不拿 payload 里的 pickup 直读——那是 Pop 时刻的旧字节，
+  // TTL 内可能已陈旧、来源授权可能已撤销（TTL 不是权限撤销的替代品）。
+  // 失败 = 可见失败态（诚实提示），绝不静默回落本机 pickup 直读。
+  // 本地件 `path` 语义不变（let 仅为远端腿的落点回填）。
+  let path = item.path;
   // A retry runs this function again for the same element: drop the listeners of the previous run so
   // handlers never stack (a stacked error handler would re-mint twice per failure).
   for (const [type, handler] of hydrationHandlers.get(el) || []) el.removeEventListener(type, handler);
@@ -255,6 +298,22 @@ export function hydrateMedia(el, item, onFail) {
     el.dataset.nfMediaFailed = '1';
     if (typeof onFail === 'function') onFail(el);
   };
+  // 跨机 Pop 批（2026-11-29）：远端引用件每次渲染都先回到**来源设备**重验授权
+  // 与新鲜度（popReadRemote → 服务端探测/缓存-拉取腿 → 新鲜 pickup 落点），
+  // 再进既有票腿；绝不拿 payload 里的 pickup 直读——那是 Pop 时刻的旧字节，
+  // TTL 内可能已陈旧、来源授权可能已撤销（TTL 不是权限撤销的替代品）。
+  // 失败 = 可见失败态（诚实提示），绝不静默回落本机 pickup 直读。
+  // 本地件 `path` 语义不变（let 仅为远端腿的落点回填）。
+  if (item.device && item.remotePath) {
+    popReadRemote(item.remotePath, item.device)
+      .then((msg) => {
+        if (!el.isConnected) return;
+        path = msg.absPath || path;
+        startTicketLeg();
+      })
+      .catch(() => fail());
+    return;
+  }
   // #491 主题三: user attachments ride the uploads route, NOT the nf-file
   // ticket — a resolver on the item replaces the ticket leg entirely.
   // 媒体统一适配批（2026-10-20）：resolver **拒答**（null）不再是终态 —— 该路径
@@ -1160,8 +1219,15 @@ function buildFileCard(item, opts) {
   sub.textContent = [String(icon.label), sizeText, (opts && opts.subNote) || ''].filter(Boolean).join(' · ');
   const trailing = opts && 'trailing' in opts ? opts.trailing : undefined;
   const click = opts && ('onOpen' in opts ? opts.onOpen : ('onClick' in opts ? opts.onClick : undefined));
-  /** 默认点击动作（主会话口径）：有 path 才动作；无 path 渲染但不动作。 */
-  const defaultOpen = () => { if (item.path) openPopArtifact(item.path, item.name); };
+  /** 默认点击动作（主会话口径）：有 path 才动作；无 path 渲染但不动作。
+   *  跨机 Pop 批：远端引用件（item.device/remotePath 在场）把来源身份一并交给
+   *  openPopArtifact —— `item.path`（pickup 副本）只是页签身份，打开/重开走
+   *  openOptimisticFile 的来源设备取件腿重验授权与新鲜度。 */
+  const defaultOpen = () => {
+    if (!item.path) return;
+    if (item.device && item.remotePath) openPopArtifact(item.path, item.name, item.device, item.remotePath);
+    else openPopArtifact(item.path, item.name);
+  };
   if (typeof click === 'function') card.addEventListener('click', () => click(item));
   else if (click === undefined) card.addEventListener('click', defaultOpen);
   let btn = trailing;

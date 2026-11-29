@@ -1947,8 +1947,12 @@ function handleFileContent(msg, fileContentBroadcast = true) {
     const isBackground = pendingRefresh.delete(msg.path);
     const isManual = pendingManual.delete(msg.path);
     const filePath = msg.path;
+    // 跨机 Pop 批（2026-11-29）：远端引用件的失败帧若带确定性 pickup 落点
+    // （readRemoteFile 拉取阶段错误帧带 absPath），错误骨架按 pickup 身份落回
+    // 既有页签——绝不按远端路径另开一张串源骨架。本地腿无 device 键 = 逐字节不变。
+    const errorTabPath = (msg.device && msg.absPath) ? msg.absPath : filePath;
     window.dispatchEvent(new CustomEvent('workspace-open-item', { detail: {
-      id: `file:${filePath}`,
+      id: `file:${errorTabPath}`,
       title: filePath ? filePath.split('/').pop() : filePath,
       itemType: 'code',
       content: '',
@@ -1978,7 +1982,11 @@ function handleFileContent(msg, fileContentBroadcast = true) {
       nfCacheNoteHash(msg.absPath, String(msg.wholeSha256));
     }).catch(() => {});
   }
-  const tabId = `file:${msg.path}`;
+  // 跨机 Pop 批（2026-11-29）：远端应答帧（device 在场）的页签身份按
+  // **pickup 落点**（msg.absPath）——PointerPickup 幂等键按 (deviceId, path)
+  // 哈希 ⇒ 同路径不同来源恒为不同页签（任何 dedupe 版本下不串源）；Pop 文件
+  // 卡乐观打开的占位页签同用此身份，应答落回同签。本地腿 = msg.path（逐字节不变）。
+  const tabId = msg.device && msg.absPath ? `file:${msg.absPath}` : `file:${msg.path}`;
   const pinned = pendingPinned.get(msg.path) || false;
   pendingPinned.delete(msg.path);
   // Background refresh responses (activation-triggered) re-render in place but

@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "change": "remote-pop-delivery",
+  "mappings": [
+    {
+      "requirement": "RPD-REQ-001",
+      "scenario": "RPD-SCN-001",
+      "implementation": ["src/main/scala/nebflow/core/tools/PopTool.scala"],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/tools/PopToolSpec.scala", "name": "reference objects parse: mixed local+remote batch keeps document order, remote failure is an explicit warning with the verbatim ref"},
+        {"path": "src/test/scala/nebflow/core/tools/PopToolSpec.scala", "name": "malformed reference objects are readable shape errors (missing device / missing path / blanks)"},
+        {"path": "src/test/scala/nebflow/core/tools/PopToolSpec.scala", "name": "a non-string non-object array element is refused by name (number)"},
+        {"path": "src/test/scala/nebflow/core/tools/PopToolSpec.scala", "name": "a URL batched with a reference object is refused (URL rule unchanged)"},
+        {"path": "src/test/scala/nebflow/core/tools/PopToolSpec.scala", "name": "a quoted array string carrying OBJECT elements rides the §16 guard (quoted arrays parse to strings only)"}
+      ]
+    },
+    {
+      "requirement": "RPD-REQ-002",
+      "scenario": "RPD-SCN-003",
+      "implementation": ["src/main/scala/nebflow/core/tools/PopTool.scala", "src/main/scala/nebflow/core/tools/RemoteExecutor.scala"],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/tools/PopToolSpec.scala", "name": "reference objects: executor present + unresolvable device → warning with the peer-resolution reason (never a local read)"},
+        {"path": "src/test/scala/nebflow/core/tools/PopToolSpec.scala", "name": "reference objects: a ref naming THIS device reads locally and discloses it in notes"},
+        {"path": "src/test/scala/nebflow/core/tools/PopToolSpec.scala", "name": "reference objects parse: mixed local+remote batch keeps document order, remote failure is an explicit warning with the verbatim ref"}
+      ]
+    },
+    {
+      "requirement": "RPD-REQ-003",
+      "scenario": "RPD-SCN-005",
+      "implementation": ["src/main/scala/nebflow/core/tools/RemotePickupFetch.scala", "src/main/scala/nebflow/core/tools/FileRefs.scala"],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/tools/RemotePickupFetchSpec.scala", "name": "probe failure NEVER serves the local persistent cache (revocation honesty — TTL is not revocation)"},
+        {"path": "src/test/scala/nebflow/core/tools/RemotePickupFetchSpec.scala", "name": "unreachable peer → Left with a readable transport reason (no silent local fallback)"}
+      ],
+      "manual": {"reason": "The direct-connection transport stack cannot be faked in a single JVM; the synthetic success pull is exercised by the existing M2 lane specs.", "steps": "Run the existing remote M2 lane specs (RemoteAttachmentsSpec / RemoteExecutor* family) plus the two RemotePickupFetchSpec probes.", "expected": "Honest failure semantics on this batch; the success pull lane remains covered by its existing specs, unchanged."}
+    },
+    {
+      "requirement": "RPD-REQ-004",
+      "scenario": "RPD-SCN-007",
+      "implementation": [
+        "src/main/resources/web/js/popRemoteRead.js",
+        "src/main/resources/web/js/popArtifacts.js",
+        "src/main/resources/web/js/canvas.js",
+        "src/main/resources/web/js/explorer.js",
+        "src/main/resources/web/js/mediaOpenRoute.js",
+        "src/main/resources/web/js/chatSearch.js",
+        "src/main/resources/web/js/chat/popArtifact.js",
+        "src/main/scala/nebflow/gateway/WsFileOpsHandlers.scala"
+      ],
+      "tests": [
+        {"path": "tests/remote-pop-delivery.spec.mjs", "name": "station 1 optimistic open (source-leg request, pickup ticket render, zero remote-path direct reads)"},
+        {"path": "tests/remote-pop-delivery.spec.mjs", "name": "station 2 same-name cross-device two tabs, contents never cross"},
+        {"path": "tests/remote-pop-delivery.spec.mjs", "name": "station 3 honest failure placeholder + zero nf-file fallback"},
+        {"path": "tests/remote-pop-delivery.spec.mjs", "name": "station 4 per-render source re-verification, bytes only via pickup"},
+        {"path": "tests/remote-pop-delivery.spec.mjs", "name": "station 5 local regression: no device key, ticket route unchanged"}
+      ],
+      "manual": {"reason": "No isolated real dual-device environment exists in this batch; the WS responder is synthetic and declared as such.", "steps": "Run node tests/remote-pop-delivery.spec.mjs (PORT 8163) on the worktree; optionally re-run tests/pop-optimistic-canvas.spec.mjs and node --test tests/canvas-path-dedup.test.mjs for the local-face regression.", "expected": "All stations PASS (exit 0); local faces byte-identical to the pre-change behavior."}
+    }
+  ]
+}
