@@ -150,11 +150,11 @@ object FeishuLiveProbe:
    *  rather than encoded here, so "handshake ok but nothing arrived" stays
    *  distinguishable from "could not connect".
    */
-  private def hold(listener: FeishuChannel.Listener, secs: Int, dir: File): Int =
+  private def hold(listener: FeishuChannel.Listener, secs: Int, dir: File): Int = scala.util.boundary:
     val connect = listener.start()
     write(dir, "connect.json", connect.toJson)
     println(s"[probe] CONNECT ok=${connect.ok} at=${connect.connectedAt.getOrElse("<none>")} detail=${connect.detail}")
-    if !connect.ok then return 4
+    if !connect.ok then scala.util.boundary.break(4)
 
     val deadline = System.currentTimeMillis() + secs * 1000L
     var n = 0

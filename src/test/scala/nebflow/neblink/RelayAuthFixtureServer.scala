@@ -648,7 +648,7 @@ final class RelayAuthFixtureServer extends AutoCloseable:
   end completeUpgrade
 
   /** Read one client→server RFC 6455 frame (masked). None = stream end. */
-  private def readFrame(in: InputStream): Option[(Int, Array[Byte])] =
+  private def readFrame(in: InputStream): Option[(Int, Array[Byte])] = scala.util.boundary:
     val h = in.readNBytes(2)
     if h.length < 2 then None
     else
@@ -657,11 +657,11 @@ final class RelayAuthFixtureServer extends AutoCloseable:
       var len = (h(1) & 0x7f).toLong
       if len == 126L then
         val e = in.readNBytes(2)
-        if e.length < 2 then return None
+        if e.length < 2 then scala.util.boundary.break(None)
         len = ((e(0) & 0xff) << 8 | (e(1) & 0xff)).toLong
       else if len == 127L then
         val e = in.readNBytes(8)
-        if e.length < 8 then return None
+        if e.length < 8 then scala.util.boundary.break(None)
         len = (0 until 8).foldLeft(0L)((acc, i) => (acc << 8) | (e(i) & 0xff).toLong)
       val mask = if masked then in.readNBytes(4) else Array.emptyByteArray
       val payloadBytes = if len > 0 then in.readNBytes(len.toInt) else Array.emptyByteArray
