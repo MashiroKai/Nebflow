@@ -1,12 +1,16 @@
+import { canonicalFileKey, hasAmbiguousDotSegments } from './canvasPath.js';
+
 // Correlate file reads without changing the access rules of their senders.
 const flights = new Map();
 const byId = new Map();
 
 function keyFor(kind, ident, path) {
-  if (typeof path !== 'string' || !path.startsWith('/') || /(^|\/)\.\.?($|\/)/.test(path)) return null;
-  if (kind === 'pop.readFile') return `${kind}\0local\0${path}`;
+  if (typeof path !== 'string' || hasAmbiguousDotSegments(path)) return null;
+  const cKey = canonicalFileKey(path, ident.device || '');
+  if (!cKey) return null;
+  if (kind === 'pop.readFile') return `${kind}\0local\0${cKey}`;
   if (kind !== 'readFile' || !ident.sessionId || !ident.rootPath) return null;
-  return [kind, ident.rootPath, ident.sessionId, ident.device || '', path].join('\0');
+  return [kind, ident.rootPath, ident.sessionId, cKey].join('\0');
 }
 
 export function requestFile(kind, ident, path, tabId, callback, send) {
