@@ -8,8 +8,9 @@
 // 🔴 诚实申报：这里不是生产服务端，是帧镜像；断言面 = 真实浏览器 + 真实模块图 +
 //   真实 CSS + 真实几何（getBoundingClientRect / getComputedStyle 读数），不靠肉眼。
 
+import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
-import { join, dirname, extname, normalize } from 'node:path';
+import { join, dirname, extname, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -22,7 +23,7 @@ export const WEB = process.env.CHATFACE_WEB_ROOT
 export const SID = 'chat-face-geom-session';
 
 const MIME = {
-  '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
+  '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon',
   '.json': 'application/json', '.woff2': 'font/woff2', '.woff': 'font/woff',
   '.ttf': 'font/ttf',
@@ -37,7 +38,7 @@ export function historyFixture(n = 8, { lastRole = 'ai' } = {}) {
     out.push({
       type: ai ? 'ai' : 'user',
       text: ai
-        ? `第 ${i + 1} 条助手消息：用于撑出可滚消息列并量末条气泡几何。`
+        ? `<report>\n第 ${i + 1} 条助手消息：用于撑出可滚消息列并量末条气泡几何。\n</report>`
         : `第 ${i + 1} 条用户消息：收到。`,
       timestamp: now - 600_000 + i * 10_000,
     });
@@ -46,7 +47,9 @@ export function historyFixture(n = 8, { lastRole = 'ai' } = {}) {
   if (lastRole && last.type !== lastRole) {
     out.push({
       type: lastRole,
-      text: `末条${lastRole === 'user' ? '用户' : '助手'}消息：本批判定对象。`,
+      text: lastRole === 'user'
+        ? '末条用户消息：本批判定对象。'
+        : '<report>\n末条助手消息：本批判定对象。\n</report>',
       timestamp: now,
     });
   }
@@ -61,6 +64,58 @@ export function historyFixture(n = 8, { lastRole = 'ai' } = {}) {
  *   **主动推帧**（如 `{type:'askUser', …}`）驱动真实 onMessage 分支 —— askuser-media
  *   批 2026-11-18 为「真 ask 卡」验收加的可选钩子；既有调用方不传 = 逐字不变。
  */
+const FAULT_MUTATIONS = {
+  text: ['chat.js', 'fillOptionText(body, label, desc, true);', "fillOptionText(body, label, desc, true); body.querySelector('.option-text').addEventListener('click', e => e.stopPropagation());"],
+  blank: ['chat.js', "btn.className = 'option-btn';", "btn.className = 'option-btn'; btn.addEventListener('click', e => { if (e.target === btn) e.stopImmediatePropagation(); });"],
+  swipe: ['popArtifacts.js', 'Math.abs(dx) > 38', 'Math.abs(dx) > 10000'],
+  expand: ['popArtifacts.js', "pill.addEventListener('click', () => setExpanded(!expanded));", "pill.addEventListener('click', () => {});"],
+  keyboard: ['popArtifacts.js', 'if (!stack.suppressClick) openItem(items[front], front);', 'if (!stack.suppressClick) return;'],
+};
+
+function startWebServer() {
+  const server = createServer((req, res) => {
+    const url = new URL(req.url || '/', 'http://127.0.0.1');
+    let p = decodeURIComponent(url.pathname);
+    if (p === '/') p = '/index.html';
+    if (p.startsWith('/api/')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(p === '/api/sessions'
+        ? JSON.stringify({ sessions: [{ id: SID, name: 'root', agentName: 'Nebula' }], activeId: SID })
+        : '{}');
+      return;
+    }
+    const file = normalize(join(WEB, p));
+    if (file !== WEB && !file.startsWith(WEB + sep)) {
+      res.writeHead(403);
+      res.end('forbidden');
+      return;
+    }
+    try {
+      let body = readFileSync(file);
+      const fault = process.env.ASK_HIT_FAULT;
+      if (fault && FAULT_MUTATIONS[fault] && p.endsWith('/' + FAULT_MUTATIONS[fault][0])) {
+        const [, from, to] = FAULT_MUTATIONS[fault];
+        const text = body.toString();
+        if (text.split(from).length !== 2) throw new Error(`Fault ${fault}: expected exactly one injection site`);
+        body = Buffer.from(text.replace(from, to));
+      }
+      res.writeHead(200, { 'Content-Type': MIME[extname(file)] || 'application/octet-stream' });
+      res.end(body);
+    } catch {
+      res.writeHead(404);
+      res.end('not found');
+    }
+  });
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      server.unref();
+      const addr = server.address();
+      resolve({ server, port: addr.port });
+    });
+  });
+}
+
 export async function bootChat(page, { history = historyFixture(), onWsRoute } = {}) {
   await page.addInitScript(() => {
     localStorage.setItem('nebflow_token', 'e2e-token');
@@ -71,41 +126,10 @@ export async function bootChat(page, { history = historyFixture(), onWsRoute } =
     }
   });
 
-  await page.route('**/*', (route) => {
-    const url = new URL(route.request().url());
-    let p = decodeURIComponent(url.pathname);
-    if (p === '/') p = '/index.html';
-    if (p.startsWith('/api/')) {
-      if (p === '/api/sessions') {
-        return route.fulfill({
-          status: 200, contentType: 'application/json',
-          body: JSON.stringify({ sessions: [{ id: SID, name: 'root', agentName: 'Nebula' }], activeId: SID }),
-        });
-      }
-      return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
-    }
-    const file = normalize(join(WEB, p));
-    if (!file.startsWith(WEB)) return route.fulfill({ status: 403, body: 'forbidden' });
-    try {
-      let body = readFileSync(file);
-      const fault = process.env.ASK_HIT_FAULT;
-      const mutations = {
-        text: ['chat.js', 'fillOptionText(body, label, desc, true);', "fillOptionText(body, label, desc, true); body.querySelector('.option-text').addEventListener('click', e => e.stopPropagation());"],
-        blank: ['chat.js', "btn.className = 'option-btn';", "btn.className = 'option-btn'; btn.addEventListener('click', e => { if (e.target === btn) e.stopImmediatePropagation(); });"],
-        swipe: ['popArtifacts.js', 'Math.abs(dx) > 38', 'Math.abs(dx) > 10000'],
-        expand: ['popArtifacts.js', "pill.addEventListener('click', () => setExpanded(!expanded));", "pill.addEventListener('click', () => {});"],
-        keyboard: ['popArtifacts.js', 'if (!stack.suppressClick) openItem(items[front], front);', 'if (!stack.suppressClick) return;'],
-      };
-      if (fault && mutations[fault] && p.endsWith('/' + mutations[fault][0])) {
-        const [, from, to] = mutations[fault];
-        const text = body.toString();
-        if (text.split(from).length !== 2) throw new Error(`Fault ${fault}: expected exactly one injection site`);
-        body = Buffer.from(text.replace(from, to));
-      }
-      return route.fulfill({ status: 200, contentType: MIME[extname(file)] || 'application/octet-stream', body });
-    } catch {
-      return route.fulfill({ status: 404, body: 'not found' });
-    }
+  const { server, port } = await startWebServer();
+  page.once('close', () => {
+    server.closeAllConnections?.();
+    server.close();
   });
 
   await page.routeWebSocket(/\/ws/, (ws) => {
@@ -133,7 +157,7 @@ export async function bootChat(page, { history = historyFixture(), onWsRoute } =
     });
   });
 
-  await page.goto('http://stand-fixture.test/');
+  await page.goto(`http://127.0.0.1:${port}/`);
   await page.waitForSelector('#chat .row', { timeout: 20000 });
   await page.waitForSelector('#input-bar', { state: 'visible', timeout: 20000 });
   await page.waitForTimeout(600); // 让位反算（chat padding-bottom）落地
