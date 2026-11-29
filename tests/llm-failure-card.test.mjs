@@ -159,3 +159,39 @@ test('卡内设置：快捷预设 = 一键清除 + 仅深夜 01:00-06:00（两�
     }
   }
 });
+
+// ── 无实际发起候选（attempts 为空 / 全跳过；#3362 错标修复）──
+
+test('无实际发起候选（noAttempt=true）：标题明确说明未发起请求/候选暂不可用，保留准确归因与动作', () => {
+  const m = buildLlmFailureModel({
+    layer: 'subtask',
+    modelRef: '',
+    noAttempt: true,
+    agents: ['nebflow'],
+    summary: 'No candidate was tried (0 attempt(s)) — every candidate was skipped',
+    failureClass: 'llm-timeout',
+  });
+  assert.equal(m.noAttempt, true);
+  assert.equal(m.title, '未发起请求：候选模型暂不可用');
+  assert.equal(m.key, 'subtask|');
+  assert.equal(m.layerLabel, '子任务');
+  assert.equal(m.failureLabel, '超时');
+  assert.equal(m.agentsText, 'nebflow');
+  assert.ok(m.summary.includes('No candidate was tried'));
+  assert.equal(m.waitLabel, '等待');
+  assert.equal(m.switchLabel, '换模型');
+});
+
+test('实际已尝试失败（noAttempt=false）：仍显示真实尝试的模型名', () => {
+  const m = buildLlmFailureModel({
+    layer: 'subtask',
+    modelRef: 'Irical/DeepSeek-V4.1-Flash-1017',
+    noAttempt: false,
+    agents: ['nebflow'],
+    summary: 'HTTP 502 Upstream service temporarily unavailable',
+    failureClass: 'llm-transient',
+  });
+  assert.equal(m.noAttempt, false);
+  assert.equal(m.title, 'Irical/DeepSeek-V4.1-Flash-1017 调用失败');
+  assert.equal(m.key, 'subtask|Irical/DeepSeek-V4.1-Flash-1017');
+});
