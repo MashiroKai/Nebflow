@@ -67,14 +67,33 @@ export function normalizePosixPath(raw) {
   return norm || '/';
 }
 
+/** True when a path carries `.` / `..` as whole segments. Such spellings are
+ *  lexically foldable but NOT identity-trustworthy without filesystem truth:
+ *  a reparse point (NTFS junction / symlink) sitting in a folded-away segment
+ *  can make the spelling resolve to a DIFFERENT file than the fold target
+ *  (junction traversal differs per device/platform — e.g. POSIX `symlink/..`
+ *  resolves against the target directory). Used by the tab identity layer and
+ *  the file-read flight layer so ambiguous spellings never reuse another
+ *  path's tab or content; reads always go out on the original spelling. */
+export function hasAmbiguousDotSegments(raw) {
+  return typeof raw === 'string' && /(^|[\\/])\.\.?($|[\\/])/.test(raw.trim());
+}
+
 /** Compute a canonical file identity key `(device, canonicalPath)` for Canvas
- *  tab deduplication. Returns `''` when `absPath` is empty or not an absolute
- *  path (e.g. relative paths or unexpanded `~/...`), so unrelated relative
- *  paths are never merged blindly. */
+ *  tab deduplication. Returns `''` when `absPath` is empty, not an absolute
+ *  path (e.g. relative paths or unexpanded `~/...`), or carries ambiguous
+ *  `.` / `..` dot segments — so unrelated relative paths are never merged
+ *  blindly and dot-segment spellings are never reused across paths. */
 export function canonicalFileKey(absPath, device = '') {
   if (typeof absPath !== 'string') return '';
   const raw = absPath.trim();
   if (!raw) return '';
+  // 边界修复（#3380 复验 Junction 反例）：含 `.` / `..` 点段的拼写不做词法折叠
+  // 身份 —— reparse point 可能让该拼写经实际文件读取得到与折叠目标不同的文件，
+  // 无可信文件身份时禁止跨路径复用标签或内容。已验证安全的普通 Windows 变体
+  // （大小写 / 斜杠 / `\\?\` `//?/` 扩展前缀，同设备、不含点段）仍照常折叠；
+  // 原路径读取口径不变，未知设备与 POSIX/UNC 形态不猜。
+  if (hasAmbiguousDotSegments(raw)) return '';
 
   const dev = typeof device === 'string' ? device.trim() : '';
   const win = normalizeWindowsPath(raw);

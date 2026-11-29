@@ -4,7 +4,7 @@
 // 标题快照 + 收藏时间；同文档去重——重复收藏 = 置顶（不产生第二条）。本模块只做
 // 形状与变换，存储与渲染在 canvasFavorites.js。纯函数，便于 node --test 直接覆盖。
 
-import { canonicalFileKey } from './canvasPath.js';
+import { canonicalFileKey, normalizeWindowsPath, normalizePosixPath } from './canvasPath.js';
 
 /** 收藏上限（防止无界增长；超出时丢弃最旧的条目）。 */
 export const FAVORITES_MAX = 200;
@@ -21,7 +21,13 @@ export function basenameOf(path) {
 }
 
 function favKeyOf(path) {
-  return canonicalFileKey(path, '');
+  const key = canonicalFileKey(path, '');
+  if (key) return key;
+  // 边界修复（#3380 复验）后含 `.` / `..` 点段的路径在页签/内容身份层不再有键；
+  // 收藏只是列表去重（不复用标签或内容），退回纯词法形以保持既有收藏行为不变。
+  const win = normalizeWindowsPath(path);
+  const norm = win !== null ? win : normalizePosixPath(path);
+  return norm ? `local\0${norm}` : '';
 }
 
 /**

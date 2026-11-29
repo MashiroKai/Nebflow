@@ -1,11 +1,11 @@
-import { canonicalFileKey } from './canvasPath.js';
+import { canonicalFileKey, hasAmbiguousDotSegments } from './canvasPath.js';
 
 // Correlate file reads without changing the access rules of their senders.
 const flights = new Map();
 const byId = new Map();
 
 function keyFor(kind, ident, path) {
-  if (typeof path !== 'string' || /(^|[\\/])\.\.?($|[\\/])/.test(path)) return null;
+  if (typeof path !== 'string' || hasAmbiguousDotSegments(path)) return null;
   const cKey = canonicalFileKey(path, ident.device || '');
   if (!cKey) return null;
   if (kind === 'pop.readFile') return `${kind}\0local\0${cKey}`;
