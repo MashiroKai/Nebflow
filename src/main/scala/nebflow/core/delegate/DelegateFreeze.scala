@@ -5,7 +5,9 @@ import cats.effect.std.AtomicCell
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
+import nebflow.actor.AgentCommand
 import nebflow.core.AgentRuntimePort
+import nebflow.core.mail.SessionMailbox
 import nebflow.shared.{Defaults, NebflowLogger}
 
 /**
@@ -306,7 +308,9 @@ object DelegateFreeze:
     detail: String,
     workspace: String
   ): String =
-    val why = compactDetail(detail)
+    // 监督回执批（2026-11-29）：正文先过凭据脱敏（api_key / Bearer / URL 凭据 →
+    // [redacted]，先脱敏后截断）——回执进父会话上下文，最小知情面不暴露密钥形态。
+    val why = compactDetail(nebflow.shared.ProviderFailureDetail.sanitize(detail))
     val ws = if workspace.trim.isEmpty then "(unknown)" else workspace
     s"""[delegate-frozen] "$description" (delegate #$delegateId) hit **${reasonLabelEn(
         reason
@@ -341,6 +345,201 @@ object DelegateFreeze:
        |【冻结唤醒】你在冻结点被唤醒（delegate #$delegateId，原因：$whyZh${
         if d.nonEmpty then s"——$d" else ""
       }）。完整历史在场：从冻结点继续，已完成的不重做。""".stripMargin
+
+  // ── 监督回执（2026-11-29 · actor-freeze-supervision-receipt 批）────────────
+  //
+  // 作者令逐字（2026-11-29 19:56 / 1795953387736）：「三个会话都已冻结。 这种静默失败
+  // 没通知你的是不可接受的，不满足我们的actor设计思想」＋ 硬门：监督层在冻结转移时发
+  // 结构化回执给发起/监督 Actor（根或项目真实路由，需人工操作时让负责席收到）；不依赖
+  // 子 Actor 活着或成功生成自然语言，也不要求父恰好活跃；暂不可达/进程崩溃时留下可恢
+  // 复的持久投递义务，受监督恢复后补投；同一冻结事件重试不刷屏，有凭据外的可核去重
+  // 标识，新冻结仍有独立回执；至少包含任务/会话、实际冻结原因或 unknown、是否需人/
+  // 安全恢复状态，不暴露工具参数/密钥；回执是 blocked 非终报；迟到通知与已解冻共存
+  // 需明确事件时态。
+  //
+  // 本节是回执的**构建 + 投递 + 身份**单点（三处消费：监督者冻结腿 BackoffSupervisor.
+  // freezeAndHold（转移现场）、FreezeAlertSweep.receiptTick（暂不可达/崩溃后补投腿，
+  // registry = 持久义务台账）、[[backDeliverResolvedReceipt]]（受监督恢复后的迟到补
+  // 投腿））。与 #3444（候选 254dba34b）的分工：**故障分组（classify）归 #3444**，
+  // 本批零改分类——回执按盘面如实投递，对具体原因码零依赖。
+
+  /** 回执 metadata 标记（重放面/时态调和面据此认件；旧盘面无标记件仍按 11-06 面丢弃）。 */
+  val SupervisionReceiptMarker: String = "supervisionReceipt"
+
+  /**
+   * 监督回执的入箱幂等身份（凭据外、可核去重标识）：同一冻结事件（同 delegate × 同
+   * frozenAt）重投恒同身份 ⇒ 邮箱幂等去重（重试不刷屏）；新冻结（新 frozenAt）= 新
+   * 身份 ⇒ 独立回执。
+   */
+  def receiptIdentity(delegateId: String, frozenAt: Long): String = s"frozen-$delegateId-$frozenAt"
+
+  /**
+   * 构建一条监督回执（纯函数）。`reason` 缺席（旧盘面四槽无本批原因码）= 诚实
+   * unknown 信封（首行仍带 `[delegate-frozen]` 标记，重放面解析语义不变）。
+   *
+   * @param tense `frozen`（冻结转移现场）| `resolved`（受监督恢复后的迟到补投）
+   */
+  def receiptEvent(
+    delegateId: String,
+    description: String,
+    reason: Option[Reason],
+    detail: String,
+    workspace: String,
+    frozenAt: Long,
+    parentSessionId: String,
+    tense: String = "frozen",
+    extraMetadata: io.circe.JsonObject = io.circe.JsonObject.empty
+  ): AgentCommand.ExternalEvent =
+    val safeDetail = nebflow.shared.ProviderFailureDetail.sanitize(detail)
+    val body = reason.fold(unknownReceiptText(delegateId, description, safeDetail, workspace))(r =>
+      receiptText(delegateId, description, r, safeDetail, workspace)
+    )
+    val resolved = tense == "resolved"
+    val payload =
+      if resolved then
+        s"""[freeze-resolved] The freeze of delegate #$delegateId reported below was ALREADY CLEARED (woken/recovered) before this notice landed — this is a historical notice, NOT a current fault.
+           |【冻结已解除】下面这条 delegate #$delegateId 的冻结在送达前已被唤醒/恢复——迟到补投的历史通知，不是当前故障。
+           |
+           |$body""".stripMargin
+      else body
+    val metadata = io.circe
+      .JsonObject(
+        "description" -> description.asJson,
+        "parentSessionId" -> parentSessionId.asJson,
+        "frozenDelegateId" -> delegateId.asJson,
+        "frozenReason" -> reason.fold("unknown")(wire).asJson,
+        "frozenReasonLabel" -> reason.fold("unknown")(reasonLabelZh).asJson,
+        "frozenDetail" -> safeDetail.asJson,
+        "needsHuman" -> reason
+          .fold(true)(r => FreezeNotice.tierOfReason(r, safeDetail) == FreezeNotice.Tier.Escalate)
+          .asJson,
+        "autoRecoverable" -> reason.exists(isProviderRecoverable).asJson,
+        "frozenAt" -> frozenAt.asJson,
+        "eventTense" -> tense.asJson,
+        SupervisionReceiptMarker -> true.asJson,
+        "wakeAddress" -> s"delegate:$delegateId".asJson,
+        "retryable" -> true.asJson,
+        "frozen" -> true.asJson
+      )
+      .deepMerge(extraMetadata)
+    AgentCommand.ExternalEvent(
+      source = "delegate",
+      eventType = "frozen",
+      payload = payload,
+      metadata = metadata,
+      correlationId = Some(s"delegate-frozen-$delegateId-$frozenAt")
+    )
+
+  /**
+   * **补投时点验收条**（#3455 作者令「验收务必区分新冻结与旧事件补投（旧事件不能
+   * 显示为本次新故障）」）：补投腿（sweep / 唤醒补投）投出的回执正文前加双语
+   * `backlog` 横幅，明示冻结**事件时刻**（`frozenAt`）与「本件是旧事件的欠账补投、
+   * 不是当前批次的新故障」——同一聚合里新冻结（新一代次）与既往冻结（未交付欠账）
+   * 的区分由 per-event 时刻锚 + 本横幅共同承担。时态仍按盘面真相（`resolved` 腿
+   * 另有 [[resolveTense]]/`[freeze-resolved]` 前缀）。
+   */
+  def backlogBanner(delegateId: String, frozenAt: Long): String =
+    val at = java.time.Instant.ofEpochMilli(frozenAt).toString
+    s"""[freeze-backlog] BACK-DELIVERY of an older freeze event: delegate #$delegateId froze at $at and this notice could not be delivered until now — this is the persisted obligation being honored, NOT a new fault of the current batch.
+       |【补投时点】旧事件欠账补投：delegate #$delegateId 的冻结发生在 $at，通知直至此刻才送达——这是在兑现持久投递义务，不是当前批次的新故障。""".stripMargin
+
+  /** 旧盘面/外来冻结族的「unknown」诚实信封（首行保留回执标记；绝不谎报具体原因）。 */
+  private def unknownReceiptText(
+    delegateId: String,
+    description: String,
+    detail: String,
+    workspace: String
+  ): String =
+    s"""[delegate-frozen] "$description" (delegate #$delegateId) was FROZEN (reason: unknown — the persisted record carries no parseable freeze reason).
+       |
+       |WHAT: delegate #$delegateId is in the frozen state (blocked, NOT a failure verdict; wake address `delegate:$delegateId` or the panel 唤醒 button).
+       |WHY: unknown — $detail
+       |KEPT: the full session transcript, the workspace $workspace, the task-ledger row, and this reason/context.
+       |
+       |【冻结回执】delegate #$delegateId（$description）已冻结，原因未知（盘面无可解析原因码，如实上报）：这不是失败判词。详情：$detail。唤醒：`delegate:$delegateId` 或面板「唤醒」。""".stripMargin
+
+  /**
+   * 监督回执的**唯一投递口**（core.mail 直投；父活跃门铃由 agent 层
+   * `MailboxProducer.deliver` 挂——冻结腿走那条；本口服务补投两腿，只负责「信必在
+   * 盘上」）。`deduplicateReceipts=true`：同 identity + 同载荷指纹的重投静默幂等
+   * （同一冻结事件重试不刷屏，墓碑台账为凭）。
+   */
+  def deliverSupervisionReceipt(
+    parentSessionId: String,
+    event: AgentCommand.ExternalEvent,
+    identity: String
+  ): IO[SessionMailbox.MailResult] =
+    if parentSessionId.trim.isEmpty then IO.pure(SessionMailbox.MailResult.Failed("no-parent-route"))
+    else if identity.trim.isEmpty then IO.pure(SessionMailbox.MailResult.Failed("no-identity"))
+    else
+      SessionMailbox.mailOnce(
+        parentSessionId,
+        event,
+        kind = "delegate-frozen",
+        identity = identity,
+        coalesce = false,
+        producer = "delegate-freeze",
+        deduplicateReceipts = true
+      )
+
+  /**
+   * 受监督恢复后的**迟到回执补投**（硬门：受监督恢复后补投 + 事件时态）：冻结回执在
+   * 父暂不可达窗口内没能入箱、而受监督方已经唤醒/恢复 ⇒ 在清槽**前**按 registry 四槽
+   * 补投一条 `eventTense=resolved` 的回执（`[freeze-resolved]` 前缀明示历史时态——
+   * 迟到通知绝不把已恢复显示成当前故障）。原回执若已在盘（tombstone / pending /
+   * taken 任一面）⇒ 幂等跳过，绝不重复。fail-soft：补投失败不阻断唤醒腿其余动作。
+   * 本槽即将被 onWoken 清空 ⇒ 这里是 registry 义务的最后补投机会（清槽后的残余由
+   * 注入面时态调和兜底）。
+   */
+  private def backDeliverResolvedReceipt(delegateId: String): IO[Unit] =
+    IO.blocking(DelegateRegistry.find(delegateId))
+      .attempt
+      .flatMap {
+        case Right(Some(rec)) =>
+          (rec.frozenSince, rec.parentSessionId) match
+            case (Some(at), parent) if at > 0L && parent.trim.nonEmpty =>
+              val identity = receiptIdentity(delegateId, at)
+              val ev = receiptEvent(
+                delegateId = delegateId,
+                description = Option(rec.title).getOrElse(""),
+                reason = parse(rec.frozenReason.getOrElse("")),
+                detail = rec.frozenDetail.getOrElse(""),
+                workspace = rec.worktree.getOrElse(rec.cwd),
+                frozenAt = at,
+                parentSessionId = parent,
+                tense = "resolved"
+              )
+              val onDisk =
+                SessionMailbox
+                  .deliveredContains(parent, Set(identity))
+                  .map(_.nonEmpty)
+                  .handleError(_ => false)
+              val inFlight = IO {
+                SessionMailbox.scanPendingSync(parent).exists(_.identity == identity) ||
+                SessionMailbox.scanTakenSync(parent).exists(_.identity == identity)
+              }.handleError(_ => false)
+              onDisk.flatMap { delivered =>
+                if delivered then IO.unit
+                else
+                  inFlight.flatMap { queued =>
+                    if queued then IO.unit
+                    else
+                      deliverSupervisionReceipt(parent, ev, identity).flatMap {
+                        case SessionMailbox.MailResult.Enqueued(_) =>
+                          logger.info(
+                            s"[delegate-freeze] LATE supervision receipt (tense=resolved) back-delivered for $delegateId → $parent (the frozen-window receipt never landed)"
+                          )
+                        case _ => IO.unit
+                      }
+                  }
+              }
+            case _ => IO.unit
+          end match
+        case _ => IO.unit
+      }
+      .handleErrorWith(e =>
+        logger.warn(s"[delegate-freeze] resolved receipt back-delivery skipped for $delegateId: ${e.getMessage}")
+      )
 
   // ── 冻结落盘（单写点）────────────────────────────────────────────────
 
@@ -406,6 +605,10 @@ object DelegateFreeze:
    * 唤醒后收口（Mail 唤醒 / 面板唤醒 / 同 id 复活三腿共用）：清冻结槽 + 审计行 +
    * 合并队列重排（道净后本成员自动重排，无留队僵尸）+ **状态变更帧**。fail-soft。
    *
+   * 监督回执批（2026-11-29）：清槽**前**先走 [[backDeliverResolvedReceipt]] ——冻结
+   * 回执若在父暂不可达窗口内始终没能入箱，这是 registry 义务的最后补投机会（时态
+   * `resolved`；原回执已在盘则幂等跳过）。
+   *
    * 冻结状态两套真相批（2026-11-05 10:42 报障「面板说要唤醒、点了说不需要」）：
    * 本动作是**唯一**把两侧冻结槽清空的地方，因此也是唯一必须发帧的地方——旧版没有
    * `wsSend` 参数，Mail 唤醒腿清完槽一声不响，面板那行的冻结标记（客户端单调累积）
@@ -420,6 +623,7 @@ object DelegateFreeze:
     wsSend: Option[Json => IO[Unit]] = None
   ): IO[Unit] =
     for
+      _ <- backDeliverResolvedReceipt(delegateId)
       _ <- IO
         .blocking(DelegateRegistry.clearFrozen(delegateId))
         .attempt

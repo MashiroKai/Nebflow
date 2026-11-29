@@ -10,7 +10,7 @@ import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentCommand, AgentDef, AgentKind, Behavior, Behaviors}
 import nebflow.core.FileChangeTracker
 import nebflow.core.compact.HistoryArchiver
-import nebflow.core.delegate.{DelegateFreeze, DelegateRegistry}
+import nebflow.core.delegate.{DelegateFreeze, DelegateRegistry, FreezeNotice}
 import nebflow.core.mail.SessionMailbox
 import nebflow.core.node.NodeRunner
 import nebflow.core.task.FileTaskStore
@@ -327,13 +327,25 @@ class DelegateFreezeE2ESpec extends CatsEffectSuite:
         // 唤醒事实 = 审计链行 `delegate-frozen-wake`（action=woken，由 DelegateFreeze.onWoken
         // 同步写入，续做完成链不删它）。取代原先读瞬时 registry 状态 / 台账行 —— 那两者会被
         // 续做轮完成清理改写（Idle→None、running→completed），属于竞态读数。事件是事实，不变。
-        wokeChain <- IO(nebflow.core.delegate.ChainStore.readSync(nebflow.core.delegate.ChainStore.keyFor(None, childSid)))
+        wokeChain <- IO(
+          nebflow.core.delegate.ChainStore.readSync(nebflow.core.delegate.ChainStore.keyFor(None, childSid))
+        )
         // ③ 续做轮：第二轮 LLM 请求必须带冻结前的 brief（上下文没丢）。
         _ <- waitUntil(30.seconds) {
           fx.requests.get.map(rs => rs.count(_.sessionId == childSid) >= 2)
         }
         resumedRequests <- fx.requests.get.map(_.filter(_.sessionId == childSid))
         resumedTurn = resumedRequests.last
+        // 转录落盘与 LLM 请求记录是两条异步链（base e452aa529 实证竞态红：请求记录在
+        // 先、supplement 落盘在后——本批隔离复跑 base 3 次同点稳定翻红）。断言对象自身
+        // 等定（transcript 含 supplement）再读——语义不变，只消除读数竞速（同
+        // BackoffSupervisorFreezeSpec B5 的「等断言目标本身成立」惯用）。
+        _ <- waitUntil(30.seconds) {
+          fx.resources.sessionStore.loadMessagesForSession(childSid).attempt.map {
+            case Right(ms) => ms.exists(m => m.textContent.contains("继续把 wiring 补完"))
+            case Left(_) => false
+          }
+        }
         wakeTranscript <- fx.resources.sessionStore.loadMessagesForSession(childSid)
         frames <- fx.frames.get
         childEvents <- parentEvents.get
@@ -369,11 +381,21 @@ class DelegateFreezeE2ESpec extends CatsEffectSuite:
           Nil,
           s"a frozen delegate must never produce a failure terminal, got: ${frozenMail.map(_.eventType)}"
         )
-        // fallback 废除批：父邮箱零条目——冻结回执不再投递（面板帧是唯一即时面）。
+        // 监督回执批（2026-11-29 作者令「静默失败没通知你…不可接受」——对 fallback
+        // 废除批「父邮箱零条目」的显式收窄）：恰**一条**冻结监督回执（model-unavailable
+        // 族 needsHuman=false、per-event 身份；terminal 面零判词不变）。
         assertEquals(
           frozenMail.map(_.eventType),
-          Nil,
-          s"zero-notify: no frozen receipt in the parent mailbox, got: ${frozenMail.map(_.eventType)}"
+          List("frozen"),
+          s"exactly one frozen supervision receipt in the parent mailbox, got: ${frozenMail.map(_.eventType)}"
+        )
+        assert(
+          frozenMail.nonEmpty && frozenMail.forall(FreezeNotice.isSupervisionReceipt),
+          s"the receipt carries the supervisionReceipt marker: $frozenMail"
+        )
+        assert(
+          frozenMail.forall(e => e.metadata("needsHuman").flatMap(_.asBoolean).getOrElse(false)),
+          s"model-unavailable (config-invalid family) reads needsHuman=true: ${frozenMail.map(_.metadata)}"
         )
         assert(
           frozenFrames.exists(_.hcursor.get[String]("type").toOption.contains("delegateFrozen")),

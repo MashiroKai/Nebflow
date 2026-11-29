@@ -6,6 +6,7 @@ import io.circe.Json
 import io.circe.syntax.*
 import nebflow.core.AgentRuntimePort
 import nebflow.core.delegate.{DelegateFreeze, DelegateRegistry, FreezeNotice}
+import nebflow.core.mail.SessionMailbox
 import nebflow.shared.{Defaults, HealthState, NebflowLogger}
 
 /**
@@ -15,7 +16,7 @@ import nebflow.shared.{Defaults, HealthState, NebflowLogger}
  * 是需要用户去处理的，我们引擎要做的就行检测恢复了能接着工作。所以不需要向上汇报。
  * 因为provider 故障上级也基本死了，汇报给上级没用。」）。
  *
- * 挂在 `FreezeScheduler` 的既有 30s 拍上（**零新增定时器**），三腿：
+ * 挂在 `FreezeScheduler` 的既有 30s 拍上（**零新增定时器**），四腿：
  *
  *   ① [[digestTick]] —— **面板显形**：读 registry 冻结记录 → `delegateFreezeDigest`
  *      帧（「N 条已冻结（可唤醒）」+ 原因码 + 自动续跑次数）。签名不变不重发。
@@ -28,7 +29,11 @@ import nebflow.shared.{Defaults, HealthState, NebflowLogger}
  *      抖动）。**不发任何通知**，只更新面板。
  *   ③ [[alertTick]] —— **只在需要人时发一条**：确定性缺陷（tool/engine）或 provider
  *      故障族的自动续跑次数**用尽** ⇒ 按父会话聚合成**一条**告警（去重键 = 父会话 +
- *      分类 + 冻结 id 集）。provider 故障族的正常冻结**零投递**。
+ *      分类 + 冻结 id 集）。provider 故障族的正常冻结由 ④ 的回执面必达（见下），
+ *      本腿不再额外逐条推（监督回执批 2026-11-29 收窄——「零向上投递」旧令被作者令
+ *      「这种静默失败没通知你是不可接受的」显式推翻，但聚合合并窗与去重原样保留）。
+ *   ④ [[receiptTick]] —— **监督回执补投**（持久投递义务扫描）：转移现场回执未入箱
+ *      的在冻记录逐条补投（per-event 身份幂等；陈旧标记跳过）。
  *
  * 纪律：全链 fail-soft（扫描器必须活着）；唤醒腿不消耗 supervisor 重启预算
  * （走 `UserInput` / `wakeFrozen`，不发 `RestartAgent`）。
@@ -274,7 +279,102 @@ object FreezeAlertSweep:
           })
       }
 
-  /** 一拍三腿（挂 `FreezeScheduler` 的既有 30s 拍）。 */
+  // ── ④ 监督回执补投（持久投递义务扫描；监督回执批 2026-11-29）────────────
+  //
+  // 作者令「三个会话都已冻结。 这种静默失败 没通知你的是不可接受的，不满足我们的
+  // actor设计思想」：冻结回执若在转移现场没能入箱（父暂不可达 / 监督者投递腿崩溃）
+  // ——registry 四槽（frozenSince/frozenReason/frozenDetail/frozenTrigger）= **持久
+  // 投递义务台账**：本腿每拍扫在冻记录，凡缺回执的逐条补投。与转移现场同一 per-event
+  // 身份（`frozen-<id>-<frozenAt>`）⇒ 邮箱幂等 + 墓碑为凭（同事件重试不刷屏）；
+  // 新冻结 = 新 frozenAt = 新身份 = 独立回执（不并入旧告警、不吞新事件）。
+  //
+  // 与 #3444（候选 254dba34b）同门：**陈旧冻结标记**（[[DelegateFreeze.frozenMarkerStale]]
+  // ——当前轮已结算 / 标记属更早一轮）一律跳过——绝不对已结算旧轮补通知刷屏（13 条
+  // 现场里 9 条已结算旧轮的历史教训），也绝不抑制真实新冻结（标记新鲜才补）。
+  //
+  // 静默总闸**不**旁路本腿：转移必达是硬门，总闸只关聚合告警腿（见 Defaults 文档）。
+  def receiptTick(resources: AgentRuntimePort): IO[Unit] =
+    if !Defaults.DelegateFreezeEnabled then IO.unit
+    else
+      records().flatMap { recs =>
+        val frozen = recs.filter(_.frozenSince.isDefined)
+        frozen.traverse_ { rec =>
+          val at = rec.frozenSince.getOrElse(0L)
+          val parent = rec.parentSessionId
+          if at <= 0L || parent.trim.isEmpty then IO.unit
+          else
+            IO(nebflow.core.delegate.DelegateRoundLedger.currentRound(rec.id))
+              .handleError(_ => None)
+              .flatMap { round =>
+                if DelegateFreeze.frozenMarkerStale(rec, round) then IO.unit
+                else
+                  val identity = DelegateFreeze.receiptIdentity(rec.id, at)
+                  val onDisk = SessionMailbox
+                    .deliveredContains(parent, Set(identity))
+                    .map(_.nonEmpty)
+                    .handleError(_ => false)
+                  val inFlight = IO {
+                    SessionMailbox.scanPendingSync(parent).exists(_.identity == identity) ||
+                    SessionMailbox.scanTakenSync(parent).exists(_.identity == identity)
+                  }.handleError(_ => false)
+                  onDisk.flatMap { delivered =>
+                    if delivered then IO.unit
+                    else
+                      inFlight.flatMap { queued =>
+                        if queued then IO.unit
+                        else
+                          // #3455 时点验收：补投件带 backlog 横幅 + deliveryMode=backlog
+                          // ——旧事件欠账绝不能读成当前批次的新故障（事件时刻以
+                          // frozenAt 锚明示）。
+                          val ev0 = DelegateFreeze.receiptEvent(
+                            delegateId = rec.id,
+                            description = Option(rec.title).getOrElse(""),
+                            reason = DelegateFreeze.parse(rec.frozenReason.getOrElse("")),
+                            detail = rec.frozenDetail.getOrElse(""),
+                            workspace = rec.worktree.getOrElse(rec.cwd),
+                            frozenAt = at,
+                            parentSessionId = parent,
+                            tense = "frozen"
+                          )
+                          val ev = ev0.copy(
+                            payload = s"${DelegateFreeze.backlogBanner(rec.id, at)}\n\n${ev0.payload}",
+                            metadata = ev0.metadata.add("deliveryMode", io.circe.Json.fromString("backlog"))
+                          )
+                          // 走生产者单点（在场判定 + mailOnce 幂等 + 就地重试 + 门铃）：
+                          // 父暂不可达 ⇒ Failed = 义务仍挂（registry 台账不清），下拍再来。
+                          MailboxProducer
+                            .deliver(
+                              resources,
+                              parent,
+                              ev,
+                              identity = identity,
+                              kind = "delegate-frozen",
+                              coalesce = false,
+                              producer = "freeze-alert-sweep"
+                            )
+                            .flatMap {
+                              case SessionMailbox.MailResult.Enqueued(_) =>
+                                logger.info(
+                                  s"[freeze-alert-sweep] supervision receipt back-delivered for ${rec.id} " +
+                                    s"(frozenAt=$at; missed at transition) → $parent"
+                                )
+                              case SessionMailbox.MailResult.AlreadyPresent => IO.unit
+                              case SessionMailbox.MailResult.Failed(why) =>
+                                logger.warn(
+                                  s"[freeze-alert-sweep] supervision receipt back-delivery still pending for ${rec.id}: $why (delivery obligation stays)"
+                                )
+                              case _ => IO.unit
+                            }
+                      }
+                  }
+              }
+              .handleErrorWith(e =>
+                logger.warn(s"[freeze-alert-sweep] receipt tick leg failed for ${rec.id}: ${e.getMessage}")
+              )
+        }
+      }
+
+  /** 一拍四腿（挂 `FreezeScheduler` 的既有 30s 拍）。 */
   def run(resources: AgentRuntimePort, wsSend: Option[Json => IO[Unit]] = None): IO[Unit] =
     episodeTick(resources)
       .handleErrorWith(e => logger.warn(s"[freeze-alert-sweep] episode tick failed: ${e.getMessage}"))
@@ -284,6 +384,8 @@ object FreezeAlertSweep:
       .handleErrorWith(e => logger.warn(s"[freeze-alert-sweep] auto-resume tick failed: ${e.getMessage}"))
       .flatMap(_ => alertTick(resources))
       .handleErrorWith(e => logger.warn(s"[freeze-alert-sweep] alert tick failed: ${e.getMessage}"))
+      .flatMap(_ => receiptTick(resources))
+      .handleErrorWith(e => logger.warn(s"[freeze-alert-sweep] receipt tick failed: ${e.getMessage}"))
 
   /**
    * 冻结轮次收口：退出冻结态的 delegate 从轮次台账清账（provider 故障降噪批）。
