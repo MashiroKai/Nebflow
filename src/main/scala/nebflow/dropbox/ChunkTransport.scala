@@ -312,15 +312,8 @@ object ChunkedSendLoop:
         )
     }
 
-  /** 不可重试项（契约 §3.7）：立即失败，不消耗重试额度。 */
+  /** 不可重试项（契约 §3.7，与 [[TransferContract.isRetryableCode]] 共源）：立即失败，不消耗重试额度。 */
   def isRetryable(err: AttachContract.AttachError): Boolean =
-    !Set(
-      AttachContract.Codes.AttachTooLarge,
-      AttachContract.Codes.AttachTooMany,
-      AttachContract.Codes.WholeDigestMismatch,
-      AttachContract.Codes.UnsupportedProtocol,
-      AttachContract.Codes.QueueFull,
-      AttachContract.Codes.InvalidArgument
-    ).contains(err.code)
+    nebflow.shared.TransferContract.isRetryableCode(err.code)
 
 end ChunkedSendLoop
