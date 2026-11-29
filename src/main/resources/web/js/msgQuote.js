@@ -306,14 +306,19 @@ const _btnMountRows = new Set();
 // 预算 = 有限窗（下面 MS）：补页被 onBuilt 作废（陈页丢弃）时行永不入 DOM，
 // 窗口到期即放手，不空转、不泄漏（表内只有行引用，清理即回收）。
 const BTN_MOUNT_RETRY_MS = 10000;
-let _btnMountDeadline = 0;
+// 收敛预算**按行**记（行 → 首次排期时刻），不设全表共用截止线（合入复验批
+// 2026-11-29）：共用一条截止线时，废页起的窗到期会把**刚刚开始构建、正跨过该
+// 时刻的下一页**一起作废 —— 实测 50 行页在窗到期前 120ms 开始即丢 16/50 枚钮
+// （等于本批要修的症状复现）。按行预算后每行只在**自己**排期后的有限窗内重试，
+// 跨页互不相干；行挂上/被放弃即回收，表空即停帧，仍不空转、不泄漏。
+const _btnMountSince = new WeakMap();
 
 /** rAF 合流的延迟挂钮（同一帧多行只排一次回调）。行已入 DOM ⇒ 本帧挂；
  *  行尚在脱管容器（分帧构建腿）⇒ 保留并逐帧重试，见上方收敛窗注。 */
 export function scheduleQuoteButtonMount(rowEl) {
   if (!rowEl) return;
+  if (!_btnMountSince.has(rowEl)) _btnMountSince.set(rowEl, Date.now());
   _btnMountRows.add(rowEl);
-  if (!_btnMountDeadline) _btnMountDeadline = Date.now() + BTN_MOUNT_RETRY_MS;
   if (_btnMountRaf) return;
   _btnMountRaf = requestAnimationFrame(drainQuoteButtonMounts);
 }
@@ -322,19 +327,21 @@ function drainQuoteButtonMounts() {
   _btnMountRaf = 0;
   const rows = Array.from(_btnMountRows);
   _btnMountRows.clear();
-  const expired = Date.now() >= _btnMountDeadline;
+  const now = Date.now();
   for (const row of rows) {
     if (!row.isConnected) {
-      if (!expired) _btnMountRows.add(row);
+      if (now - _btnMountSince.get(row) < BTN_MOUNT_RETRY_MS) _btnMountRows.add(row);
+      else _btnMountSince.delete(row);
       continue;
     }
+    _btnMountSince.delete(row);
     mountQuoteFooterButton(row);
     // 同一帧收敛本行引用块的可点性：脱管期挂的引用块（分页页里的 m.quote /
     // m.quotes 回放行）此前 syncQuoteJumpStates 整批跳过（`!box.isConnected`），
     // 入 DOM 这一刻才是「页内/跨页目标行是否在场」有答案的时刻。
     syncQuoteJumpStates(row);
   }
-  if (!_btnMountRows.size) { _btnMountDeadline = 0; return; }
+  if (!_btnMountRows.size) return;
   _btnMountRaf = requestAnimationFrame(drainQuoteButtonMounts);
 }
 
