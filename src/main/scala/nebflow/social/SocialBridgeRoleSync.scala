@@ -34,7 +34,8 @@ object SocialBridgeRoleSync:
     IO.blocking(InstanceRoleStore.resolve(root, readBinding)).flatMap { resolution =>
       if resolution.socialChannelsAllowed then
         (
-          FeishuBridgePlugin.sync(manager, root, feishuFactory, readBinding) *>
+          IO.blocking(writeDrainState(root, settled = true)).attempt *> // promotion clears any pending-unsettled marker
+            FeishuBridgePlugin.sync(manager, root, feishuFactory, readBinding) *>
             WeixinIlinkBridgePlugin.sync(manager, root, weixinFactory, readBinding)
         ).as(Outcome(drainsSettled = true))
       else
@@ -42,6 +43,16 @@ object SocialBridgeRoleSync:
         // unregister — the drain postcondition is read off the very objects
         // whose stop just ran (unregister removes them from the map, and its
         // error containment must stay untouched).
+        //
+        // (repeat-demotion fix, #3420 coexist verdict) A REPEATED demote call
+        // finds NO registered instances — but that absence is ambiguous: clean
+        // state, or a PREVIOUS demotion whose drain never settled. Answering
+        // `forall` over an empty set vacuously claims settled=true and masks
+        // the still-in-flight residual leg (empirically proven by
+        // RepeatDemotionVacuousSuccessSpec). The outcome of the LAST demote
+        // arm that actually observed instances is persisted in a sidecar
+        // (`instance-drain-state`) and CARRIED by instance-less repeat calls,
+        // so no false success is possible; promotion (primary arm) clears it.
         for
           feishuInst <- manager.plugin(FeishuBridgePlugin.Name)
           weixinInst <- manager.plugin(WeixinIlinkBridgePlugin.Name)
@@ -50,9 +61,29 @@ object SocialBridgeRoleSync:
           )
           _ <- manager.unregister(FeishuBridgePlugin.Name)
           _ <- manager.unregister(WeixinIlinkBridgePlugin.Name)
+          hadInstances = feishuInst.isDefined || weixinInst.isDefined
+          drainedNow = feishuInst.forall(_.drainSettled) && weixinInst.forall(_.drainSettled)
+          _ <- IO.whenA(hadInstances)(IO.blocking(writeDrainState(root, settled = drainedNow)).attempt.void)
+          carried <- IO.blocking(readDrainState(root))
         yield Outcome(
-          drainsSettled = feishuInst.forall(_.drainSettled) && weixinInst.forall(_.drainSettled)
+          drainsSettled = (if hadInstances then drainedNow else carried)
         )
     }
+
+  /** Sidecar recording the drain outcome of the last demote arm that actually
+    * observed registered instances (`settled` / `unsettled`). Absent file ⇒
+    * settled (fresh instance, nothing pending). Read failures fail CLOSED
+    * (unsettled) — the defect class this guards against is a FALSE SUCCESS. */
+  private val DrainStateFileName = "instance-drain-state"
+
+  private def writeDrainState(root: os.Path, settled: Boolean): Unit =
+    os.write.over(root / DrainStateFileName, if settled then "settled" else "unsettled", createFolders = true)
+
+  private def readDrainState(root: os.Path): Boolean =
+    val p = root / DrainStateFileName
+    if !os.exists(p) then true
+    else
+      try os.read(p).trim == "settled"
+      catch case _: Exception => false
 
 end SocialBridgeRoleSync
