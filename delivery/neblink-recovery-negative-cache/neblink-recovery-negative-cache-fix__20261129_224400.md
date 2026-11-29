@@ -4,7 +4,7 @@
 
 Neblink 断网恢复后，恢复期半开探测拍被共用负缓存折成零拨号、真拨通也不清账，对端明明回来了执行面仍陪跑满升级窗。本批两处修：半开拍穿透负缓存真拨；半开赢家恒清账。双基线对照：基线复现组 3 红、候选 11/11 绿，守卫 8 例两面同绿。
 
-**候选 SHA**：`de26c59bbc59a0901deb314bfa181728e238a619`（分支 `bug/neblink-recovery-negative-cache`，基 `e452aa529`；未推送、未合入、未操作生产）。
+**候选 SHA**：`de26c59bbc59a0901deb314bfa181728e238a619`（分支 `bug/neblink-recovery-negative-cache`，基 `e452aa529`；分支头 `4ccee7991` 含交付工件入库 `delivery/neblink-recovery-negative-cache/`；未推送、未合入、未操作生产）。MANIFEST：worktree `check-delivery --manifest-only` EXIT=0，delivery 4 件入库；primary checkout 报 SKIP（属正常）；evidence 8 件按仓库 gitignore 设计留 tmp 未入库。
 
 ## ② 缺口与证据
 
