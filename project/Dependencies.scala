@@ -1,6 +1,6 @@
-import sbt.*
+import sbt._
 
-object Dependencies:
+object Dependencies {
   // Versions
   val CatsEffectVer = "3.6.1"
   val CatsCoreVer = "2.13.0"
@@ -48,12 +48,12 @@ object Dependencies:
 
   // http4s (gateway server)
   val http4sEmberServer = "org.http4s" %% "http4s-ember-server" % Http4sVer
-  val http4sDsl = "org.http4s" %% "http4s-dsl" % Http4sVer
-  val http4sCirce = "org.http4s" %% "http4s-circe" % Http4sVer
+  val http4sDsl         = "org.http4s" %% "http4s-dsl"          % Http4sVer
+  val http4sCirce       = "org.http4s" %% "http4s-circe"        % Http4sVer
 
   // Logging
   val logbackClassic = "ch.qos.logback" % "logback-classic" % "1.5.16"
-  val logbackCore = "ch.qos.logback" % "logback-core" % "1.5.16"
+  val logbackCore    = "ch.qos.logback" % "logback-core" % "1.5.16"
 
   // Feishu (Lark) official Java SDK — oapi-sdk, long-connection (WebSocket) mode.
   // Coordinates `com.larksuite.oapi:oapi-sdk` verified against Maven Central
@@ -62,9 +62,9 @@ object Dependencies:
   // which cannot bind to logback 1.5.x (2.x ServiceLoader binding) — the
   // explicit slf4j-api pin below arbitrates that conflict (highest wins).
   val FeishuOapiSdkVer = "2.8.5"
-  val feishuOapiSdk = "com.larksuite.oapi" % "oapi-sdk" % FeishuOapiSdkVer
-  val Slf4jApiVer = "2.0.16"
-  val slf4jApi = "org.slf4j" % "slf4j-api" % Slf4jApiVer
+  val feishuOapiSdk    = "com.larksuite.oapi" % "oapi-sdk" % FeishuOapiSdkVer
+  val Slf4jApiVer      = "2.0.16"
+  val slf4jApi         = "org.slf4j" % "slf4j-api" % Slf4jApiVer
 
   // Browser automation (optional — "provided" scope, detected at runtime)
   val PlaywrightVer = "1.52.0"
@@ -78,7 +78,7 @@ object Dependencies:
   // sbt-assembly 打进 fat jar（SQLite 无官方纯-JDBC/无-native 变体可用；
   // 备选降级 = 纯 Scala 内存倒排，接口不变——见设计稿 R3）。
   val SqliteJdbcVer = "3.47.1.0"
-  val sqliteJdbc = "org.xerial" % "sqlite-jdbc" % SqliteJdbcVer
+  val sqliteJdbc    = "org.xerial" % "sqlite-jdbc" % SqliteJdbcVer
 
   // Testing
   val munit = "org.scalameta" %% "munit" % MunitVer % Test
@@ -86,3 +86,4 @@ object Dependencies:
   // 虚拟时钟（TestControl）——时间相关回归测试的缩阈模拟基建
   // （wait-timeout-fix：权限等待 6min / MCP 跨 120s 断言零真实等待）。
   val catsEffectTestkit = "org.typelevel" %% "cats-effect-testkit" % CatsEffectVer % Test
+}
