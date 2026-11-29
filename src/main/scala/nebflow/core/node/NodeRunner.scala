@@ -145,7 +145,7 @@ object NodeRunner:
      * 项目根」三元组，只在引擎侧构造（Delegate 派发腿），供工具路由门的授权与默认 cwd
      * 使用。None = 无绑定（节点轨/根会话，行为逐字节不变）。
      */
-    projectBinding: Option[nebflow.core.project.ProjectBinding] = None,
+    projectBinding: Option[nebflow.shared.project.ProjectBinding] = None,
     protectedExecution: Option[nebflow.core.ProtectedExecutionHandle] = None,
     /** Durable checkpoint state restored before the protected actor starts. */
     initialState: Option[AgentState] = None,

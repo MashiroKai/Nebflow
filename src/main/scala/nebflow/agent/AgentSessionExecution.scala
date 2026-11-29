@@ -2793,7 +2793,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                     binding match
                       case None => IO.pure(None)
                       case Some(b) =>
-                        nebflow.core.project.ProjectBinding.revalidate(b).map {
+                        nebflow.shared.project.ProjectBinding.revalidate(b).map {
                           case Right(_) => None
                           case Left(err) =>
                             Some(

@@ -1106,7 +1106,7 @@ class RemoteExecutor(
     val params = JsonObject(
       "direction" -> "probe".asJson,
       "path" -> remotePath.asJson,
-      "scope" -> nebflow.neblink.misc.FileTransferAction.ScopeXfer.asJson
+      "scope" -> nebflow.core.xfer.FileTransferAction.ScopeXfer.asJson
     )
     xferDispatch(peer, params, chunkBytes = 0L, directOnly = directOnly)
 
@@ -1135,7 +1135,7 @@ class RemoteExecutor(
       "direction" -> "put".asJson,
       "path" -> remotePath.asJson,
       "content" -> contentB64.asJson,
-      "scope" -> nebflow.neblink.misc.FileTransferAction.ScopeXfer.asJson,
+      "scope" -> nebflow.core.xfer.FileTransferAction.ScopeXfer.asJson,
       "transferId" -> transferId.asJson,
       "onConflict" -> onConflict.asJson,
       "overwrite" -> true.asJson,
@@ -1164,7 +1164,7 @@ class RemoteExecutor(
     val params = JsonObject(
       "direction" -> "get".asJson,
       "path" -> remotePath.asJson,
-      "scope" -> nebflow.neblink.misc.FileTransferAction.ScopeXfer.asJson,
+      "scope" -> nebflow.core.xfer.FileTransferAction.ScopeXfer.asJson,
       "chunkIndex" -> chunkIndex.asJson,
       "chunkSize" -> effectiveChunk.asJson,
       "wantWholeSha256" -> wantWholeSha256.asJson

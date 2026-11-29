@@ -1,4 +1,4 @@
-package nebflow.core.project
+package nebflow.shared.project
 
 import cats.effect.IO
 import io.circe.syntax.*

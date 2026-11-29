@@ -431,9 +431,9 @@ case class SessionContext(
   /**
    * **项目绑定**（delegate 项目绑定 + S1 Shell cwd 批，2026-11-29）：可信的
    * 「项目 × 设备 × 该设备上的项目根」三元组，spawn 侧由 Delegate 派发腿构造，
-   * 默认 None = 无绑定（详见 `nebflow.core.project.ProjectBinding`）。
+   * 默认 None = 无绑定（详见 `nebflow.shared.project.ProjectBinding`）。
    */
-  projectBinding: Option[nebflow.core.project.ProjectBinding] = None,
+  projectBinding: Option[nebflow.shared.project.ProjectBinding] = None,
   /** Last experience extraction timestamp. */
   lastExperienceAt: Option[Long] = None,
   /**
@@ -942,7 +942,7 @@ object AgentState:
      * 「项目 × 设备 × 该设备上的项目根」三元组，spawn 侧由 Delegate 派发腿构造，
      * 默认 None = 无绑定（详见 SessionContext.projectBinding）。
      */
-    projectBinding: Option[nebflow.core.project.ProjectBinding] = None,
+    projectBinding: Option[nebflow.shared.project.ProjectBinding] = None,
     /** 派发时刻钉定的模型链快照（provider-concurrency 批）。None = 不钉（既有行为零改动）。 */
     providerChainPin: Option[nebflow.llm.PinnedChain] = None,
     loopTurnKey: Long = 0L,
@@ -1138,7 +1138,7 @@ extension (s: AgentState)
    * **项目绑定**（delegate 项目绑定 + S1 批）：见 SessionContext.projectBinding。
    * 消费单点 = AgentCore → ToolContext.projectBinding → 工具路由门/默认 cwd/brief 环境行。
    */
-  def projectBinding: Option[nebflow.core.project.ProjectBinding] = s.session.projectBinding
+  def projectBinding: Option[nebflow.shared.project.ProjectBinding] = s.session.projectBinding
 
   /**
    * 项目会话信号（沙箱拆围栏批 S1/R8 解耦）：AGENTS.md 注入判据的来源，见

@@ -7,7 +7,8 @@ import io.circe.{Json, JsonObject}
 import io.circe.parser.parse
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.core.project.{ProjectBinding, ProjectDef, ProjectOrigin, ProjectRuntime, ProjectRuntimeRegistry}
+import nebflow.shared.project.ProjectBinding
+import nebflow.core.project.{ProjectDef, ProjectOrigin, ProjectRuntime, ProjectRuntimeRegistry}
 import nebflow.core.tools.{RemoteExecutor, ToolContext}
 import nebflow.neblink.RelayAuthFixtureServer
 import nebflow.neblink.core.*

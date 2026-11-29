@@ -8,7 +8,8 @@ import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.agent.ToolGateHarness
-import nebflow.core.project.{ProjectBinding, ProjectDef, ProjectOrigin, ProjectRuntime, ProjectRuntimeRegistry}
+import nebflow.shared.project.ProjectBinding
+import nebflow.core.project.{ProjectDef, ProjectOrigin, ProjectRuntime, ProjectRuntimeRegistry}
 import nebflow.core.tools.{RemoteExecutor, ShellSession, ToolContext}
 import nebflow.neblink.core.*
 import nebflow.neblink.relay.*

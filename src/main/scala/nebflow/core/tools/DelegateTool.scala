@@ -338,7 +338,7 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
        * （fleet 强制门被满足、默认 cwd = 项目根、环境提示取目标设备实测值）；
        * None = 一般 workspace 派发（无项目 ⇒ 无绑定 ⇒ 旧门逐字不变）。
        */
-      binding: Option[nebflow.core.project.ProjectBinding] = None
+      binding: Option[nebflow.shared.project.ProjectBinding] = None
     ) extends WorkspaceResolution
 
     /**

@@ -5,8 +5,8 @@ import io.circe.JsonObject
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.core.delegate.DelegateRegistry
+import nebflow.shared.project.ProjectBinding
 import nebflow.core.project.{
-  ProjectBinding,
   ProjectDef,
   ProjectOrigin,
   ProjectRuntime,

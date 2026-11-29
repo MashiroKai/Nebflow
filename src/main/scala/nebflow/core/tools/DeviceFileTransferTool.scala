@@ -4,7 +4,7 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
-import nebflow.neblink.misc.FileTransferAction
+import nebflow.core.xfer.FileTransferAction
 import nebflow.shared.{PathUtil, PeerInfo}
 
 /**

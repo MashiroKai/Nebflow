@@ -1175,7 +1175,7 @@ object AgentActor extends AgentCore with AgentSession:
      * 由 Delegate 派发腿构造 ∈ 引擎侧身份。None = 无绑定（节点轨/根会话，行为不变）。
      * 详见 SessionContext.projectBinding。
      */
-    projectBinding: Option[nebflow.core.project.ProjectBinding] = None,
+    projectBinding: Option[nebflow.shared.project.ProjectBinding] = None,
     /** 派发时刻钉定的模型链快照（provider-concurrency 批）。None = 不钉（既有行为）。唯一写入点 = SharedResources.spawnAgentActor。 */
     providerChainPin: Option[nebflow.llm.PinnedChain] = None,
     /** Explicit protected recovery restores the verified checkpoint execution state. */
