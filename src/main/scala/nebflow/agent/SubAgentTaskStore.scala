@@ -107,12 +107,7 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
       val channel = java.nio.channels.FileChannel.open(temp, java.nio.file.StandardOpenOption.WRITE)
       try channel.force(true)
       finally channel.close()
-      java.nio.file.Files.move(
-        temp,
-        target.toNIO,
-        java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-        java.nio.file.StandardCopyOption.REPLACE_EXISTING
-      )
+      SubAgentTaskStore.moveAtomicWithRetry(temp, target.toNIO)
       // Directory fsync is unavailable on some filesystems; atomic visibility still holds.
       try
         val directory = java.nio.channels.FileChannel.open(baseDir.toNIO, java.nio.file.StandardOpenOption.READ)
@@ -878,5 +873,44 @@ object SubAgentTaskStore:
 
   /** 剪行墓碑状态（#929：removeTask 外推专用值——对端退役行判据；不落盘）。 */
   val StatusRemoved: String = "removed"
+
+  private val moveRetryDelaysMs: List[Long] = List(50L, 150L, 450L)
+
+  /**
+   * Bounded backoff retry for `Files.move(..., ATOMIC_MOVE, REPLACE_EXISTING)` on
+   * transient `AccessDeniedException` (e.g. Windows reader without `FILE_SHARE_DELETE`).
+   * Real/persistent denials rethrow unchanged after exhausting the budget; never
+   * falls back to non-atomic overwrite.
+   */
+  private[agent] def moveAtomicWithRetry(
+    temp: java.nio.file.Path,
+    target: java.nio.file.Path,
+    delaysMs: List[Long] = moveRetryDelaysMs
+  ): Unit =
+    @annotation.tailrec
+    def attempt(remaining: List[Long]): Unit =
+      val outcome =
+        try
+          java.nio.file.Files.move(
+            temp,
+            target,
+            java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING
+          )
+          Right(())
+        catch case e: java.nio.file.AccessDeniedException => Left(e)
+      outcome match
+        case Right(()) => ()
+        case Left(e) =>
+          remaining match
+            case delayMs :: tail =>
+              try Thread.sleep(delayMs)
+              catch
+                case _: InterruptedException =>
+                  Thread.currentThread().interrupt()
+                  throw e
+              attempt(tail)
+            case Nil => throw e
+    attempt(delaysMs)
 
 end SubAgentTaskStore
