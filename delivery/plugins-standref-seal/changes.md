@@ -19,3 +19,11 @@ Windows 上旧两步 rename 存在换树缺席窗：并发会话 open 可能命�
 **Why**：独立复验实证固定秒数与先改名都不能证明在途路径还能读取（读者窗口在引擎时钟上，CLI 无握手），不可逆删除整体移出自动路径；回滚首个候选即弃让垃圾残骸单点阻塞可用性；降级恢复原为人工两步、非契约。详见 `remediation.md` 的降级正式契约。
 
 **Impact**：部署单元不变（引擎 assembly 重编，CLI 随仓走）；磁盘回收语义变化（自动删除停止，增长由 purge 显式回收）；F1 影没性质与首次迁移旧/新版可见性保持；sbt 门与 assembly 属 Beta 独占时段待办。提交：25c0c7743（实现）+ d516feacd（交付文档）+ 本批文档补齐。
+
+## Reader-retention（读者保留续支，2026-11-30，候选 a6c89d494 之上）
+
+**What**：`tools/stand-plugins` 三处移动面拆除——switch/rollback 的自动 `.trash-` 降格改名整体移除（`gc_versions` 删除，切换只写 retire 台账事件）；迁移真目录 `.shadowed-` 挪移移除（原地影没保留，退休落档）；`purge` 降格为预览 + 拒绝删除（点名候选与 keep-3 外在册树，零写入，`--dry-run` 同形状，降格树可手工改回恢复解析面资格）。测试改写后续支核心用例全绿，无效备份跳过与 recover-legacy 回归保持，44/44（standref 24 + install 12 + cli 8）。
+
+**Why**：补强批残留三处移动/删除面——`.trash-` 改名保字节但仍破坏在途按旧路径的 open；CLI 写锁、锁内复检、删前改名试锁与宽限秒数都只覆盖本进程或某一瞬间，不构成引擎读者独占证明（读者窗口在引擎时钟上，CLI 与引擎读侧无握手）。原约束（#3486）落地：无读者生命周期凭据时旧路径既不删也不改名。正式契约见 `retire-only.md`。
+
+**Impact**：部署单元不变（CLI 随仓走，引擎零触碰）；磁盘回收语义进一步收紧（自动降格停，purge 只预览，回收等引擎侧读者生命周期凭据）；首次迁移真目录从"尽力挪走"改为"恒原地影没"（recover-legacy 恢复源顺其残骸优先，语义更简）。openspec delta：`openspec/changes/stand-plugins-standref-reader-retention/`。
