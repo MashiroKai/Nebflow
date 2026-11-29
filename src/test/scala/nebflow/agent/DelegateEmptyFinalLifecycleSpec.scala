@@ -38,6 +38,7 @@ class DelegateEmptyFinalLifecycleSpec extends CatsEffectSuite:
   private class ScriptedLlm(streams: Ref[IO, List[Stream[IO, StreamChunk]]]) extends LlmHandle[IO]:
     val calls: Ref[IO, Int] = Ref.unsafe[IO, Int](0)
     def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new RuntimeException("send not expected"))
+
     def sendStream(
       req: LlmRequest,
       onAttempt: Option[FallbackAttempt => IO[Unit]] = None
@@ -210,7 +211,14 @@ class DelegateEmptyFinalLifecycleSpec extends CatsEffectSuite:
       )
       _ <- supVar.set(Some(sup))
       _ <- resources.agentRegistry.update(
-        _ + (childSid -> AgentRecord(childSid, firstChild, AgentKind.Delegate, parentSid, Some(parentRef), supervisorRef = Some(sup)))
+        _ + (childSid -> AgentRecord(
+          childSid,
+          firstChild,
+          AgentKind.Delegate,
+          parentSid,
+          Some(parentRef),
+          supervisorRef = Some(sup)
+        ))
       )
       _ <- firstChild ! AgentCommand.UserInput("start work", Some(sup), Some("msg-1"))
       // Wait until turn 1 is inside ScriptedLlm (blocked on gate), then inject an ExternalEvent
@@ -301,7 +309,14 @@ class DelegateEmptyFinalLifecycleSpec extends CatsEffectSuite:
         "sup-2"
       )
       _ <- resources.agentRegistry.update(
-        _ + (childSid -> AgentRecord(childSid, firstChild, AgentKind.Delegate, parentSid, Some(parentRef), supervisorRef = Some(sup)))
+        _ + (childSid -> AgentRecord(
+          childSid,
+          firstChild,
+          AgentKind.Delegate,
+          parentSid,
+          Some(parentRef),
+          supervisorRef = Some(sup)
+        ))
       )
       _ <- firstChild ! AgentCommand.UserInput("start work", Some(sup), Some("msg-1"))
       _ <- waitUntil(10.seconds)(llm.calls.get.map(_ == 1))
@@ -325,7 +340,9 @@ class DelegateEmptyFinalLifecycleSpec extends CatsEffectSuite:
 
   // ── 4. Substantive thinking-only failure: bounded retries, never completed ──
 
-  test("substantive thinking-only failure without continuation retries boundedly and settles failed (never completed)") {
+  test(
+    "substantive thinking-only failure without continuation retries boundedly and settles failed (never completed)"
+  ) {
     val streams = Ref.unsafe[IO, List[Stream[IO, StreamChunk]]](
       List.fill(5)(thinkingOnly("stuck in thinking"))
     )
@@ -375,7 +392,14 @@ class DelegateEmptyFinalLifecycleSpec extends CatsEffectSuite:
         "sup-3"
       )
       _ <- resources.agentRegistry.update(
-        _ + (childSid -> AgentRecord(childSid, firstChild, AgentKind.Delegate, parentSid, Some(parentRef), supervisorRef = Some(sup)))
+        _ + (childSid -> AgentRecord(
+          childSid,
+          firstChild,
+          AgentKind.Delegate,
+          parentSid,
+          Some(parentRef),
+          supervisorRef = Some(sup)
+        ))
       )
       _ <- firstChild ! AgentCommand.UserInput("start work", Some(sup), Some("msg-1"))
       _ <- waitUntil(20.seconds)(SessionMailbox.scanPending(parentSid).map(_.nonEmpty))
@@ -457,7 +481,14 @@ class DelegateEmptyFinalLifecycleSpec extends CatsEffectSuite:
         "sup-4a"
       )
       _ <- resources.agentRegistry.update(
-        _ + (childSidA -> AgentRecord(childSidA, firstChild, AgentKind.Delegate, parentSidA, Some(parentRef), supervisorRef = Some(sup)))
+        _ + (childSidA -> AgentRecord(
+          childSidA,
+          firstChild,
+          AgentKind.Delegate,
+          parentSidA,
+          Some(parentRef),
+          supervisorRef = Some(sup)
+        ))
       )
       _ <- firstChild ! AgentCommand.UserInput("read file", Some(sup), Some("msg-1"))
       _ <- waitUntil(15.seconds)(SessionMailbox.scanPending(parentSidA).map(_.nonEmpty))
@@ -473,7 +504,9 @@ class DelegateEmptyFinalLifecycleSpec extends CatsEffectSuite:
     val parentSidB = "defl-parent-4b"
     val childSidB = "delegate-defl-4b"
     val gateB = Deferred.unsafe[IO, Unit]
-    val cancelLlm = new ScriptedLlm(Ref.unsafe[IO, List[Stream[IO, StreamChunk]]](List(Stream.eval(gateB.get) >> textStream("never"))))
+    val cancelLlm = new ScriptedLlm(
+      Ref.unsafe[IO, List[Stream[IO, StreamChunk]]](List(Stream.eval(gateB.get) >> textStream("never")))
+    )
     val testCancel = for
       (system, _, resources) <- setupEnv("cancel-ok", cancelLlm)
       _ <- resources.sessionStore.getOrCreateSession(parentSidB, "parent")

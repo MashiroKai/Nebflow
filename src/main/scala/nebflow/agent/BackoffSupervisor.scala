@@ -2498,7 +2498,7 @@ object BackoffSupervisor:
       .toMillis + jitterMs()
 
   private def extractLastAssistantText(messages: List[Message]): String =
-    messages.reverse
+    currentTurnMessages(messages).reverse
       .collectFirst {
         case msg if msg.role == MessageRole.Assistant => msg.textContent
       }
@@ -2512,20 +2512,37 @@ object BackoffSupervisor:
     messages.flatMap(_.content.toOption).flatten.count(_.isInstanceOf[ContentBlock.ToolUse])
 
   /**
-   * 空终轮判据（回合级，2026-11-22 语义修复）：`messages` 末条即本轮收尾的
-   * assistant 回合（finishTurn 以 `messages :+ Assistant` 落盘）。它**本回合零
-   * tool_use** 且**终文不可用**——终文为空（thinking-only / 静默空轮，
-   * `turn-ended-empty` 形态）或止于 max_tokens 空烧 stub（[[Defaults.MaxTokensStubText]]）。
+   * 本轮切分（#3372 返修 2026-11-29，纯函数）：最后一条「开新轮」的 User 注入即本轮
+   * 输入边界，本轮段 = 该注入（含）到表尾；其前全部属既往轮。判定可证边界只看消息
+   * 序列本身：`source == Some("system")` 的轮末记账注入（[[AgentFinishTurn
+   * .bgTurnEndAccounting]] 合法尾部）不开新轮，其余 User 注入（用户输入 / mail /
+   * mail-queue / external / skill 等）一律开新轮。无任何 User 注入（如单条 Assistant
+   * 的终态重放、Nil）⇒ 全表即本轮。不引入 generation 记账，不按 source 字符串
+   * 白名单判切分。
+   */
+  private[agent] def currentTurnMessages(messages: List[Message]): List[Message] =
+    val boundary = messages.lastIndexWhere(m => m.role == MessageRole.User && !m.source.contains("system"))
+    if boundary < 0 then messages else messages.drop(boundary)
+
+  /**
+   * 空终轮判据（回合级，2026-11-22 语义修复；#3372 返修 2026-11-29 收窄为本轮）：
+   * 先以 [[currentTurnMessages]] 切出**当前轮**（尾部跳过 system 轮末记账，
+   * 新轮注入截断），判据作用在该段内**最后一条 assistant 回合**上
+   * （finishTurn 以 `messages :+ Assistant` 落盘）。它**本回合零 tool_use** 且
+   * **终文不可用**——终文为空（thinking-only / 静默空轮，`turn-ended-empty` 形态）
+   * 或止于 max_tokens 空烧 stub（[[Defaults.MaxTokensStubText]]）。
    *
    * 旧判据是全会话零工具，多工具重会话（7–167 次工具）末轮空烧被守卫整体放过、
    * 静默判 completed（17 例团灭根因）。回合级判据下：
-   *  - 末轮带 tool_use ⇒ 非空终轮（正常中间态，原样走完成闸）；
-   *  - 末轮有真实终文 ⇒ 非空终轮（判定机的正常输入）；
+   *  - 本轮（切分后）末条带 tool_use ⇒ 非空终轮（正常中间态，原样走完成闸）；
+   *  - 本轮有真实终文 ⇒ 非空终轮（判定机的正常输入）；
+   *  - 本轮**没有任何 Assistant 消息**（新轮注入后未产出即收，上一轮终稿在切分段外）
+   *    ⇒ 空终轮——绝不回退到上一轮终稿判非空、也绝不把上一轮终稿当本轮产出结算；
    *  - 之前回合有过工具调用**不再**豁免末轮空烧。
-   * 无任何消息（Nil）⇒ 视为空终轮（无产出即无终文）。
+   * 无任何消息（Nil / 切分段为空）⇒ 视为空终轮（无产出即无终文）。
    */
   private[agent] def isEmptyBurnCompletion(messages: List[Message]): Boolean =
-    messages.reverse.collectFirst { case msg if msg.role == MessageRole.Assistant => msg } match
+    currentTurnMessages(messages).reverse.collectFirst { case msg if msg.role == MessageRole.Assistant => msg } match
       case None => true
       case Some(lastAssistant) =>
         val lastToolCalls = lastAssistant.content.toOption.getOrElse(Nil).count(_.isInstanceOf[ContentBlock.ToolUse])
