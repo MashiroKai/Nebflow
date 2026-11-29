@@ -55,6 +55,15 @@ class ClearFrozenSameRoundSpec extends FunSuite:
     assert(DelegateRegistry.isFrozen("delegate-nebflow-round2"), "a newer round's freeze is preserved")
   }
 
+  test("an UNMARKED old round (empty want) must not clear a NEW round's freeze on disk") {
+    seed("delegate-nebflow-unmarked-old", Some("R2"))
+    assertEquals(DelegateRegistry.clearFrozenSameRound("delegate-nebflow-unmarked-old", ""), Right(()))
+    assert(
+      DelegateRegistry.isFrozen("delegate-nebflow-unmarked-old"),
+      "an unmarked old round must not clear a freeze already owned by R2"
+    )
+  }
+
   test("the SAME round clears the four slots") {
     seed("delegate-nebflow-round2b", Some("R2"))
     assertEquals(DelegateRegistry.clearFrozenSameRound("delegate-nebflow-round2b", "R2"), Right(()))
@@ -71,6 +80,25 @@ class ClearFrozenSameRoundSpec extends FunSuite:
     assertEquals(DelegateRegistry.isFrozen("delegate-nebflow-legacy"), false)
   }
 
+  test("legacy record without roundId and unmarked caller (both empty) is still cleared (compat)") {
+    seed("delegate-nebflow-legacy-unmarked", None)
+    assertEquals(DelegateRegistry.clearFrozenSameRound("delegate-nebflow-legacy-unmarked", ""), Right(()))
+    assertEquals(DelegateRegistry.isFrozen("delegate-nebflow-legacy-unmarked"), false)
+  }
+
+  test("live actor or frozen task row prevents openNewRound during un-tagged recovery") {
+    seed("delegate-nebflow-live-gate", Some("R1"))
+    val rec = DelegateRegistry.find("delegate-nebflow-live-gate").get
+    assertEquals(
+      DelegateRoundLedger.decideMailRound(rec, Some("frozen"), actorRegistered = true, identityClosed = false),
+      DelegateRoundLedger.MailRoundDecision.InjectCurrentRound
+    )
+    assertEquals(
+      DelegateRoundLedger.decideMailRound(rec, Some("frozen"), actorRegistered = false, identityClosed = true),
+      DelegateRoundLedger.MailRoundDecision.InjectCurrentRound
+    )
+  }
+
   test("idempotent: clearing an unfrozen / absent record is Right (zero write) or Left (no record)") {
     seed("delegate-nebflow-idem", Some("R1"))
     assertEquals(DelegateRegistry.clearFrozenSameRound("delegate-nebflow-idem", "R1"), Right(()))
@@ -80,12 +108,27 @@ class ClearFrozenSameRoundSpec extends FunSuite:
 
   test("frozenMarkerStale: settled round / pre-round freeze are stale; live freeze and no-ledger are not") {
     val frozen = DelegateRegistry.Record(
-      id = "x", executor = "nebflow", cwd = ".", project = None, taskId = None,
-      parentSessionId = "root", title = "t", createdAt = 1L,
-      roundNo = Some(1), roundId = Some("R1"), frozenSince = Some(1_000L)
+      id = "x",
+      executor = "nebflow",
+      cwd = ".",
+      project = None,
+      taskId = None,
+      parentSessionId = "root",
+      title = "t",
+      createdAt = 1L,
+      roundNo = Some(1),
+      roundId = Some("R1"),
+      frozenSince = Some(1_000L)
     )
     def row(settledAt: Option[Long], startedAt: Long) =
-      DelegateRoundLedger.RoundRow(DelegateRoundLedger.KindRound, 1, "R1", startedAt, DelegateRoundLedger.CauseSpawn, settledAt = settledAt)
+      DelegateRoundLedger.RoundRow(
+        DelegateRoundLedger.KindRound,
+        1,
+        "R1",
+        startedAt,
+        DelegateRoundLedger.CauseSpawn,
+        settledAt = settledAt
+      )
 
     assert(DelegateFreeze.frozenMarkerStale(frozen, Some(row(Some(2_000L), 500L))), "settled round ⇒ stale")
     assert(DelegateFreeze.frozenMarkerStale(frozen, Some(row(None, 1_500L))), "freeze predates round start ⇒ stale")

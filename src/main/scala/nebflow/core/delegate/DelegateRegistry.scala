@@ -598,8 +598,9 @@ object DelegateRegistry:
    *
    * **为什么需要护栏**：迟到的旧回合终态（崩溃恢复重放 / 旧代结算）可能在新回合已经
    * 重新冻结后才跑到清理点；无条件清会把**新回合刚落的冻结**抹掉，于是新故障被静音。
-   * `roundId` 空（未知轮）/ 记录 `roundId` 缺（旧盘面）⇒ 兼容情形照常清（幂等：非冻结 =
-   * `Right` 零写）。查无记录 = `Left`。写锁同缝串行（与 clearFrozen 同一临界区）。
+   * 记录 `roundId` 缺（旧盘面无轮标）⇒ 兼容情形照常清（幂等：非冻结 = `Right` 零写）；
+   * 若盘面已标新轮 `roundId` 而调用方未带轮标（`roundId` 空），亦不得误清盘面新轮冻结。
+   * 查无记录 = `Left`。写锁同缝串行（与 clearFrozen 同一临界区）。
    */
   def clearFrozenSameRound(id: String, roundId: String): Either[String, Unit] =
     if !validId(id) then Left(s"clearFrozenSameRound: invalid session id '$id'")
@@ -610,7 +611,7 @@ object DelegateRegistry:
           case Some(rec) =>
             val current = rec.roundId.map(_.trim).filter(_.nonEmpty)
             val want = Option(roundId).map(_.trim).filter(_.nonEmpty)
-            val newerRoundOwns = current.isDefined && want.isDefined && current.get != want.get
+            val newerRoundOwns = current.exists(c => !want.contains(c))
             if newerRoundOwns then Right(()) // 新回合拥有自己的冻结：这一轮不得清
             else if rec.frozenSince.isEmpty && rec.frozenReason.isEmpty && rec.frozenDetail.isEmpty && rec.frozenTrigger.isEmpty
             then Right(())

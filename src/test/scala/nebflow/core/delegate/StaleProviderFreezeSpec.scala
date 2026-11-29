@@ -46,6 +46,7 @@ class StaleProviderFreezeSpec extends CatsEffectSuite:
 
   private class SilentLlm extends LlmHandle[IO]:
     def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new RuntimeException("send not expected"))
+
     def sendStream(
       req: LlmRequest,
       onAttempt: Option[nebflow.shared.FallbackAttempt => IO[Unit]] = None
@@ -100,7 +101,9 @@ class StaleProviderFreezeSpec extends CatsEffectSuite:
 
   // ── B1: 读面 —— 当前轮已结算的陈旧冻结标记不得进入聚合（兼容已有脏记录，不篡改历史）──
 
-  test("B1: aggregation drops a frozen marker whose current round is settled (existing dirty records, no history rewrite)") {
+  test(
+    "B1: aggregation drops a frozen marker whose current round is settled (existing dirty records, no history rewrite)"
+  ) {
     val now = System.currentTimeMillis()
     seedFrozen("delegate-nebflow-dirty", Some("R1"), Some(1), Some(now - 120_000))
     DelegateRoundLedger.openRound("delegate-nebflow-dirty", 1, "R1", DelegateRoundLedger.CauseSpawn, None, None)
@@ -138,6 +141,30 @@ class StaleProviderFreezeSpec extends CatsEffectSuite:
     assertEquals(g.family, "unknown")
     assertEquals(g.provider, "unknown")
     assertEquals(g.presentation, "unattributed", "with no attribution we must not claim 'provider unavailable'")
+  }
+
+  // ── D: 边界 —— 旧回合无标记而盘面已被 openNewRound 推进到新标记时，不得误清 ──
+
+  test("D: unmarked old round cleanup must not clear a new round's freeze opened by openNewRound") {
+    seedFrozen("delegate-nebflow-legacy-race", None, None, None)
+    val legacyRec = DelegateRegistry.find("delegate-nebflow-legacy-race").get
+    val opened = DelegateRoundLedger.openNewRound(legacyRec)
+    assert(opened.isRight, s"openNewRound should succeed: $opened")
+    val parked = DelegateRegistry.parkFrozen(
+      "delegate-nebflow-legacy-race",
+      "delegate-frozen:llm-failure",
+      "provider 503",
+      "error-freeze"
+    )
+    assert(parked.isRight, s"parkFrozen should succeed: $parked")
+    // Old unmarked round's onTerminalCleanup calls clearFrozenSameRound with ""
+    assertEquals(DelegateRegistry.clearFrozenSameRound("delegate-nebflow-legacy-race", ""), Right(()))
+    assert(DelegateRegistry.isFrozen("delegate-nebflow-legacy-race"), "new round freeze must survive")
+    val digest = FreezeNotice.fullDigest(DelegateRegistry.list(), System.currentTimeMillis())
+    assert(
+      digest.items.exists(_.delegateId == "delegate-nebflow-legacy-race"),
+      "real ongoing freeze in new round must remain visible in digest"
+    )
   }
 
 end StaleProviderFreezeSpec
