@@ -676,4 +676,40 @@ class OpenAiChatShimSpec extends CatsEffectSuite:
       case Some(resp) => assertEquals(resp.status, Status.NotFound)
     }
   }
+  // worker-executor-only 批（作者令 2026-11-29 20:38：从机禁本地 LLM 运行时入口）：
+  // 引擎角色门关闭 ⇒ 三面（/v1/chat、/v1/chat/stream、OpenAI 兼容 /completions）
+  // 在**触到 LLM handle 之前**答 403 executor_role_denied；seen 空清单反证零外呼。
+  test("route: a CLOSED executor role gate answers 403 on every chat face before the LLM handle") {
+    val root = os.Path(java.nio.file.Files.createTempDirectory("nb-chat-role-gate-"))
+    val scripted = new ScriptedLlm(mkResponse())
+    val routes = new ChatRoutes(scripted, TokenRef, sessions).routes
+    val body =
+      """{"model":"paid/paid-model","messages":[{"role":"user","content":"ping"}],"sessionId":"s","agentId":"a","searchAllowed":true}"""
+    val faces = List(
+      req(body),
+      req(body).withUri(Uri.unsafeFromString("/v1/chat/stream")),
+      rawJsonRequest("/v1/chat", body).addCookie(GatewaySessionStore.CookieName, fixtureSid)
+    )
+    // NB: install/reset must ride the IO itself — a plain `try/finally` around
+    // the test body runs its `finally` when the IO VALUE is built, i.e. before
+    // any effect executes (the first draft of this test failed exactly that way).
+    (IO(
+      nebflow.core.ExecutorRoleGate.install(
+        nebflow.core.ExecutorRoleGate.Closed("follower", "pure executor", System.currentTimeMillis()),
+        root
+      )
+    ) *> faces
+      .foldLeft(IO.unit) { (acc, r) =>
+        acc *> routes(r).value.flatMap {
+          case None => IO(fail(s"${r.uri.path} fell through"))
+          case Some(resp) =>
+            respJson(resp).map { json =>
+              assertEquals(resp.status, Status.Forbidden, s"${r.uri.path} answered ${resp.status.code}: $json")
+              assertEquals(json.hcursor.downField("error").as[String], Right("executor_role_denied"))
+            }
+        }
+      } *> scripted.seen.get.map { seen =>
+      assertEquals(seen, Nil, "no LLM handle call may happen behind a closed gate")
+    }).guarantee(IO(nebflow.core.ExecutorRoleGate.resetForSpec()))
+  }
 end OpenAiChatShimSpec

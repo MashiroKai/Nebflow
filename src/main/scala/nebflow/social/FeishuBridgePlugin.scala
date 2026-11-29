@@ -10,7 +10,7 @@ import nebflow.neblink.core.*
 import nebflow.shared.{NebflowLogger, SessionMeta}
 import nebflow.social.outbound.*
 
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
 
 import scala.util.Try
 
@@ -140,7 +140,18 @@ final class FeishuBridgePlugin(
    * 鉴权/参数/目标不存在一类的确定性拒绝立刻停手（重试同一条只是拖时间），
    * 5xx / 限流一类才吃名额。次数与单次间隔都封顶 ⇒ 总等待有界。
    */
-  retryPolicy: RetryPolicy = RetryPolicy.Single
+  retryPolicy: RetryPolicy = RetryPolicy.Single,
+  readBinding: os.Path => Either[String, InstanceRoleStore.DeviceBinding] = InstanceRoleStore.defaultReadBinding,
+  connectSeam: Option[() => Unit] = None,
+  /**
+   * (demotion-boundary batch) Bounded drain window for [[stop]]: after the
+   * close flags flip, stop waits at most this long for true-arm legs that
+   * already entered (past the arm re-entry check) to finish, so a leg admitted
+   * before the flip can never still be running when stop — and therefore the
+   * instance-role demotion return — completes. Production default; offline
+   * specs pin a small value for a deterministic timeout arm.
+   */
+  drainBoundMillis: Long = FeishuBridgePlugin.DrainBoundMillis
 ) extends BridgePlugin:
 
   private val logger = NebflowLogger.forName("nebflow.social.feishu-bridge")
@@ -278,44 +289,117 @@ final class FeishuBridgePlugin(
    * second call must be a no-op, or two WebSocket listeners would open.
    */
   private val starting = new AtomicBoolean(false)
+  private val stopped = new AtomicBoolean(false)
+  private val generation = new AtomicLong(0L)
+
+  /**
+   * (demotion-boundary batch, #3416 §2.5(b) 窄修) True-arm accounting: the
+   * counter every ACT side (receive injection, card answer, outbound send)
+   * holds from its re-entry check to its completion. [[stop]] flips the close
+   * flags, then waits (bounded, [[drainBoundMillis]]) for this counter to
+   * reach zero BEFORE it tears the refs down and returns — so any leg admitted
+   * before the flip finishes before stop returns, and the demotion caller's
+   * success return linearizes after the last admitted act. A leg that reaches
+   * its true arm after the flip fails the re-entry check, rolls the count
+   * back, and takes the same closed arm as a post-stop caller. Entries are
+   * counted on every true arm of this plugin ([[intake]], [[onAgentEvent]],
+   * [[handleCardAction]], [[deliverRichAll]], [[reply]]), so the pacer-runner
+   * and card-callback legs are covered by the same drain.
+   */
+  private val inFlight = new java.util.concurrent.atomic.AtomicInteger(0)
+
+  /** True-arm entry: count FIRST, then re-read the close flag; a failed check rolls the count back. */
+  private def armEnter(): Boolean =
+    inFlight.incrementAndGet()
+    if stopped.get() then
+      inFlight.decrementAndGet()
+      false
+    else true
+
+  private def armExit(): Unit =
+    inFlight.decrementAndGet()
+    ()
+
+  /**
+   * Post-stop drain postcondition ([[BridgePlugin.drainSettled]]): true when
+   * no admitted leg is still executing. The instance-role demotion caller
+   * reads this after unregister to distinguish "stop settled" from "bounded
+   * drain timed out" and refuses to report success in the latter case.
+   */
+  override def drainSettled: Boolean = inFlight.get() == 0
+
+  private def roleAllows: Boolean =
+    !stopped.get() && InstanceRoleStore.allowsSocialChannels(root, readBinding)
 
   // ───────────────────────────── lifecycle ─────────────────────────────
   def start(ctx: BridgeContext): IO[Unit] =
-    if !starting.compareAndSet(false, true) then IO.unit
-    else
-      val body =
-        for
-          _ <- ctxRef.set(Some(ctx))
-          cfg <- IO.blocking(FeishuBridgePlugin.readChannelConfig(root))
-          _ = region = cfg.region
-          _ <- allowedRef.set(pinnedAllowedOpenIds.getOrElse(cfg.allowedOpenIds))
-          _ <- rebuildRoutes(ctx)
-          resolved <- IO.blocking(FeishuCredentials.resolve(root))
-          _ <- resolved match
-            case Right(c) => IO(openListener(ctx, c))
-            case Left(reason) =>
-              // The config gate (verified) should have caught this; defense in
-              // depth — stay registered but unconnected, never throw.
-              //
-              // 社交出站 P0 批（2026-11-21）：原文是 `IO(logger.warn(...))` ——
-              // IO[IO[Unit]] 死日志，内层 logback 永不执行。凭据缺失 ⇒ 桥
-              // 「注册但未连接」⇒ 出站整腿失效，而日志面一个字都没有：这正是
-              // 作者实证「重启后飞书一条都收不到、引擎日志零出站零报错」的
-              // 静默面之一。直落 IO 语法，并按作者铁律②升级 ERROR。
-              logger.error(
-                s"feishu bridge: no usable credential — registered but unconnected ($reason)"
-              )
-        yield ()
-      // 同上：原文 `IO(logger.error(...))` 是死日志（start 失败时零日志）。
-      body.handleErrorWith(e => logger.error(s"feishu bridge: start failed: ${e.getClass.getSimpleName}")) *>
-        IO(if listener.isEmpty then starting.set(false)) // failed start ⇒ a later sync may retry
+    IO.blocking(InstanceRoleStore.resolve(root, readBinding)).flatMap { roleRes =>
+      if !roleRes.socialChannelsAllowed then
+        logger.warn(
+          s"feishu bridge: start refused by instance role (${roleRes.statusWire}: ${roleRes.reasonOpt.getOrElse("blocked")})"
+        )
+      else if !starting.compareAndSet(false, true) then IO.unit
+      else
+        stopped.set(false)
+        val gen = generation.incrementAndGet()
+        val body =
+          for
+            _ <- ctxRef.set(Some(ctx))
+            cfg <- IO.blocking(FeishuBridgePlugin.readChannelConfig(root))
+            _ = region = cfg.region
+            _ <- allowedRef.set(pinnedAllowedOpenIds.getOrElse(cfg.allowedOpenIds))
+            _ <- rebuildRoutes(ctx)
+            resolved <- IO.blocking(FeishuCredentials.resolve(root))
+            _ <- resolved match
+              case Right(c) =>
+                if stopped.get() || generation.get() != gen || !InstanceRoleStore.allowsSocialChannels(root, readBinding) then
+                  logger.info("feishu bridge: start aborted after demotion/stop before listener open")
+                else IO(connectSeam.fold(openListener(ctx, c, gen))(_()))
+              case Left(reason) =>
+                logger.error(
+                  s"feishu bridge: no usable credential — registered but unconnected ($reason)"
+                )
+          yield ()
+        body.handleErrorWith(e => logger.error(s"feishu bridge: start failed: ${e.getClass.getSimpleName}")) *>
+          IO(if listener.isEmpty then starting.set(false)) // failed start ⇒ a later sync may retry
+    }
+
+  /**
+   * (demotion-boundary batch) The bounded wait between the close flags and the
+   * ref teardown. Returns with the counter at zero whenever every admitted leg
+   * finished inside the window; on timeout it leaves the stragglers counted
+   * ([[drainSettled]] answers false), logs loudly, and returns — the demotion
+   * route reports the shutdown as INCOMPLETE, never as success.
+   */
+  private def drainInFlight: IO[Unit] =
+    IO.blocking {
+      val deadline = System.currentTimeMillis() + drainBoundMillis
+      while inFlight.get() != 0 && System.currentTimeMillis() < deadline do
+        Thread.sleep(FeishuBridgePlugin.DrainPollMillis)
+      inFlight.get()
+    }.flatMap { outstanding =>
+      if outstanding > 0 then
+        logger.warn(
+          s"feishu bridge: stop drain timed out after $drainBoundMillis ms — $outstanding in-flight social leg(s) still outstanding; shutdown incomplete (drainSettled=false)"
+        )
+      else IO.unit
+    }
 
   /**
    * Idempotent teardown — the single exit path (D-2②: the caller owns the
    * exit; here that means the BridgeManager, and stop is safe to call twice).
+   *
+   * (demotion-boundary batch) Ordering: close flags → bounded drain → ref
+   * teardown. The drain runs BEFORE the refs are cleared so an admitted leg
+   * keeps a valid ctx/routes view while it finishes — a gate-past act is never
+   * torn mid-run by its own teardown; and stop cannot return while one is
+   * still executing (short of the bounded timeout, which is reported, never
+   * reported as success).
    */
   val stop: IO[Unit] =
     IO {
+      stopped.set(true)
+      generation.incrementAndGet()
       listener.foreach { l =>
         try l.stop()
         catch case _: Exception => () // Listener.stop is itself idempotent and contained
@@ -323,7 +407,9 @@ final class FeishuBridgePlugin(
       listener = None
       creds = pinnedCreds
       starting.set(false)
-    } *> pendingRef.set(Map.empty) // a torn turn is never a reply, also across restarts
+    } *> drainInFlight
+      *> ctxRef.set(None)
+      *> pendingRef.set(Map.empty) // a torn turn is never a reply, also across restarts
       *> richRef.set(Map.empty) // …and neither is a rich product from a torn turn
       *> turnTextRef.set(Map.empty) // …nor a half-counted turn (the loss face reads these)
       *> turnOutboundRef.set(Set.empty)
@@ -336,10 +422,24 @@ final class FeishuBridgePlugin(
    * contained by the dispatcher in [[FeishuChannel]] (they only mark
    * `lastError`), so a throwing injection cannot kill the socket.
    */
-  private def runIntake(ctx: BridgeContext, in: FeishuMessage.Inbound): Unit =
-    intake(ctx, in).unsafeRunSync()
+  private def runIntake(ctx: BridgeContext, in: FeishuMessage.Inbound, gen: Long): Unit =
+    if stopped.get() || generation.get() != gen || !InstanceRoleStore.allowsSocialChannels(root, readBinding) then
+      logger.infoSync("feishu bridge: late/demoted inbound callback dropped")
+    else
+      intake(ctx, in).unsafeRunSync()
 
   private[social] def intake(ctx: BridgeContext, in: FeishuMessage.Inbound): IO[Unit] =
+    IO.blocking(roleAllows).flatMap {
+      case false =>
+        logger.info("feishu bridge: inbound dropped — instance role closes social channels or bridge stopped")
+      case true =>
+        // (demotion-boundary batch) true-arm entry under the in-flight drain.
+        if !armEnter() then
+          logger.info("feishu bridge: inbound dropped — stop closed the bridge at true-arm entry")
+        else intakeWhenAllowed(ctx, in).guarantee(IO(armExit()))
+    }
+
+  private def intakeWhenAllowed(ctx: BridgeContext, in: FeishuMessage.Inbound): IO[Unit] =
     for
       allowed <- allowedRef.get
       routes <- routesRef.get
@@ -693,7 +793,7 @@ final class FeishuBridgePlugin(
    */
   def liveAppId: Option[String] = creds.map(_.appId)
 
-  private def openListener(ctx: BridgeContext, c: FeishuCredentials.Credential): Unit =
+  private def openListener(ctx: BridgeContext, c: FeishuCredentials.Credential, gen: Long): Unit =
     // askuser-remote P1: the callback credential pair rides the SAME
     // zero-leak resolution face; the VALUES go into the SDK builder only.
     val cb = FeishuCredentials.resolveCallbackCredentials(root)
@@ -703,8 +803,8 @@ final class FeishuBridgePlugin(
       region = region,
       verificationToken = cb.verificationToken.getOrElse(""),
       encryptKey = cb.encryptKey.getOrElse(""),
-      handler = in => runIntake(ctx, in),
-      cardHandler = a => runCardAction(ctx, a)
+      handler = in => runIntake(ctx, in, gen),
+      cardHandler = a => runCardAction(ctx, a, gen)
     )
     val res = l.start()
     if res.ok then
@@ -785,6 +885,16 @@ final class FeishuBridgePlugin(
    * rich 腿进同一队列、排在尾段之前（媒体先行、正文殿后保持）。
    */
   def onAgentEvent(sessionId: String, event: Json): IO[Unit] =
+    IO.blocking(roleAllows).flatMap {
+      case false => IO.unit
+      case true =>
+        // (demotion-boundary batch) true-arm entry under the in-flight drain —
+        // the buffering/pacer-enqueue act is part of the turn the drain owes.
+        if !armEnter() then IO.unit
+        else onAgentEventWhenAllowed(sessionId, event).guarantee(IO(armExit()))
+    }
+
+  private def onAgentEventWhenAllowed(sessionId: String, event: Json): IO[Unit] =
     val c = event.hcursor
     val rememberSource =
       c.downField("isRoot")
@@ -886,7 +996,7 @@ final class FeishuBridgePlugin(
         val rid = c.downField("requestId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
         rid.fold(IO.unit)(r => askChatRef.update(_ - r) *> permissionRoutes.update(_ - r))
       case _ => IO.unit)
-  end onAgentEvent
+  end onAgentEventWhenAllowed
 
   private[social] def onPermissionFrame(
     sessionId: String,
@@ -1159,8 +1269,16 @@ final class FeishuBridgePlugin(
    * through one `unsafeRunSync` here, error-contained upstream by
    * [[FeishuChannel]]'s dispatcher.
    */
-  private def runCardAction(ctx: BridgeContext, a: FeishuChannel.CardAction): FeishuChannel.CardActionResponse =
-    handleCardAction(ctx, a).unsafeRunSync()
+  private def runCardAction(
+    ctx: BridgeContext,
+    a: FeishuChannel.CardAction,
+    gen: Long
+  ): FeishuChannel.CardActionResponse =
+    if stopped.get() || generation.get() != gen || !InstanceRoleStore.allowsSocialChannels(root, readBinding) then
+      logger.infoSync("feishu bridge: late/demoted card callback dropped")
+      FeishuChannel.CardActionResponse(toast = Some(FeishuAskCard.ToastCannotHandle), card = None)
+    else
+      handleCardAction(ctx, a).unsafeRunSync()
 
   /**
    * The callback chain (A-4/A-5 拍板): allowlist gate → hub snapshot (the
@@ -1173,9 +1291,20 @@ final class FeishuBridgePlugin(
     ctx: BridgeContext,
     a: FeishuChannel.CardAction
   ): IO[FeishuChannel.CardActionResponse] =
-    if a.value.hcursor.downField("nf").as[String].toOption.contains(FeishuPermissionCard.namespace) then
-      permissionAction(ctx, a)
-    else handleAskCardAction(ctx, a)
+    IO.blocking(roleAllows).flatMap {
+      case false =>
+        IO.pure(FeishuChannel.CardActionResponse(toast = Some(FeishuAskCard.ToastCannotHandle), card = None))
+      case true =>
+        // (demotion-boundary batch) true-arm entry under the in-flight drain.
+        if !armEnter() then
+          IO.pure(FeishuChannel.CardActionResponse(toast = Some(FeishuAskCard.ToastCannotHandle), card = None))
+        else
+          (
+            if a.value.hcursor.downField("nf").as[String].toOption.contains(FeishuPermissionCard.namespace) then
+              permissionAction(ctx, a)
+            else handleAskCardAction(ctx, a)
+          ).guarantee(IO(armExit()))
+    }
 
   private def handleAskCardAction(
     ctx: BridgeContext,
@@ -1419,7 +1548,16 @@ final class FeishuBridgePlugin(
    * group's own per-item guards, never by re-raising here.
    */
   private def deliverRichAll(sessionId: String, richs: List[RichProduct]): IO[Unit] =
-    richs.foldLeft(IO.unit)((acc, rich) => acc *> deliverRich(sessionId, rich))
+    IO.blocking(roleAllows).flatMap {
+      case false => IO.unit
+      case true =>
+        // (demotion-boundary batch) true-arm entry under the in-flight drain.
+        if !armEnter() then IO.unit
+        else
+          richs
+            .foldLeft(IO.unit)((acc, rich) => acc *> deliverRich(sessionId, rich))
+            .guarantee(IO(armExit()))
+    }
 
   /**
    * pop multi-group fix: the raise-containment degrade face — one visible line
@@ -1608,6 +1746,17 @@ final class FeishuBridgePlugin(
       s.hcursor.downField("reason").as[String].toOption.contains(ReasonOutboundSend)
 
   private[social] def reply(sessionId: String, text: String, isSegment: Boolean = false): IO[Unit] =
+    IO.blocking(roleAllows).flatMap {
+      case false => IO.unit
+      case true =>
+        // (demotion-boundary batch) true-arm entry under the in-flight drain —
+        // the pacer-runner executes its queued sends through this gate, so the
+        // drain covers queued sends whose execution is mid-flight at stop.
+        if !armEnter() then IO.unit
+        else replyWhenAllowed(sessionId, text, isSegment).guarantee(IO(armExit()))
+    }
+
+  private def replyWhenAllowed(sessionId: String, text: String, isSegment: Boolean): IO[Unit] =
     routesRef.get.flatMap { routes =>
       routes.collectFirst { case (chatId, sid) if sid == sessionId => chatId } match
         case None => IO.unit // not a feishu-bound session — other events simply pass through
@@ -1649,6 +1798,11 @@ object FeishuBridgePlugin:
 
   /** BridgePlugin.name — also the platform key in SessionMeta.bridges. */
   val Name = "feishu"
+
+  /** (demotion-boundary batch) Production bound for the stop drain wait (§ stop). */
+  val DrainBoundMillis: Long = 2000L
+
+  private val DrainPollMillis: Long = 20L
 
   /** 通道健康面 strike 的稳定 reason 词（出站没送出去的统一键）。 */
   val ReasonOutboundSend = "outbound-send-failed"
@@ -1970,9 +2124,12 @@ object FeishuBridgePlugin:
     // 社交出站 P0 批（2026-11-21，作者令③）：**生产装配点**显式装有界退避
     // （3 次、0.5s 起、封顶 8s）。构造函数默认仍是 Single ⇒ 每一个直接 `new
     // FeishuBridgePlugin(...)` 的测试实例保持单次调用面；重试只在生产启用。
-    factory: os.Path => BridgePlugin = (r => new FeishuBridgePlugin(r, retryPolicy = DefaultRetryPolicy))
+    factory: os.Path => BridgePlugin = (r => new FeishuBridgePlugin(r, retryPolicy = DefaultRetryPolicy)),
+    readBinding: os.Path => Either[String, InstanceRoleStore.DeviceBinding] = InstanceRoleStore.defaultReadBinding
   ): IO[Unit] =
-    val want = IO.blocking(SocialChannels.isEnabled(root, Name) && SocialChannels.verified(root, Name))
+    val want = IO.blocking(
+      SocialChannels.isEffectivelyEnabled(root, Name, readBinding) && SocialChannels.verified(root, Name)
+    )
     want.flatMap {
       case true =>
         val plugin = factory(root)

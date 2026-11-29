@@ -85,6 +85,16 @@ private[gateway] object PresenceRoutes:
     model: String,
     sanitizePool: List[String]
   ): IO[Response[IO]] =
+    // worker-executor-only 批（作者令：从机禁探针/UI 模型调用）：门关闭 ⇒ 探测
+    // 不出网（配置读写不受影响，只是「测试连接」这类模型面被拒）。
+    if !nebflow.core.ExecutorRoleGate.allowed then
+      Forbidden(
+        Json.obj(
+          "error" -> "executor_role_denied".asJson,
+          "reason" -> s"this instance runs as a pure executor (${nebflow.core.ExecutorRoleGate.current.statusWire}); provider connectivity tests make real model calls and are refused".asJson
+        )
+      )
+    else
     if !modelTestGate.tryAcquire() then
       Conflict(Json.obj("error" -> "a test for this provider is already in flight".asJson))
     else
@@ -962,6 +972,17 @@ private[gateway] object PresenceRoutes:
       // 面板行状态随 revive 自身翻新。恢复依赖缺席（boot 装配前调用）⇒ 503。
       case req @ POST -> Root / "delegates" / "restore" =>
         withAuth(req) {
+          // worker-executor-only 批（作者令：从机不恢复旧主控作业）：门关闭时
+          // 恢复臂明确拒绝——从机上的旧主控 delegate 会话不被复活。
+          if !nebflow.core.ExecutorRoleGate.allowed then
+            IO(nebflow.core.ExecutorRoleGate.noteSkipped("route.delegates.restore")) *>
+              Forbidden(
+                Json.obj(
+                  "error" -> "executor_role_denied".asJson,
+                  "reason" -> s"this instance runs as a pure executor (${nebflow.core.ExecutorRoleGate.current.statusWire}); restoring old master-side delegate jobs is refused".asJson
+                )
+              )
+          else
           nebflow.gateway.ManualRevivalHost.current match
             case None =>
               InternalServerError(Json.obj("error" -> "manual-revival deps not installed yet".asJson))
@@ -982,6 +1003,16 @@ private[gateway] object PresenceRoutes:
       // 并发护栏批量复活。返回 {revived:[...], skipped:[[taskId, reason]...]}。
       case req @ POST -> Root / "delegates" / "restore-all" =>
         withAuth(req) {
+          // worker-executor-only 批：同 restore 单恢复臂——门关闭时拒绝批量复活。
+          if !nebflow.core.ExecutorRoleGate.allowed then
+            IO(nebflow.core.ExecutorRoleGate.noteSkipped("route.delegates.restore-all")) *>
+              Forbidden(
+                Json.obj(
+                  "error" -> "executor_role_denied".asJson,
+                  "reason" -> s"this instance runs as a pure executor (${nebflow.core.ExecutorRoleGate.current.statusWire}); restoring old master-side delegate jobs is refused".asJson
+                )
+              )
+          else
           nebflow.gateway.ManualRevivalHost.current match
             case None =>
               InternalServerError(Json.obj("error" -> "manual-revival deps not installed yet".asJson))
@@ -2379,6 +2410,118 @@ private[gateway] object PresenceRoutes:
           }
         }
 
+      case req @ GET -> Root / "instance" / "role" =>
+        withAuth(req) {
+          IO.blocking(nebflow.social.InstanceRoleStore.statusJson(PathUtil.dataRoot)).flatMap(Ok(_))
+        }
+
+      case req @ PUT -> Root / "instance" / "role" =>
+        withAuth(req) {
+          // (#3408 role-by-owner ruling) Generic withAuth is NOT the owner
+          // gate: any Bearer (file token / PAT) passes withAuth but carries an
+          // Unknown ownership principal. Changing this machine's instance role
+          // (including promotion that re-opens social channels) is an
+          // owner-scoped write, so it requires the owner capability — the same
+          // primitive as the owner-scoped attachment face: OwnerAccess
+          // authenticate + principal = Account (portal relay-mint session or
+          // local break-glass session).
+          OwnerAccess.authenticate(ctx, req).flatMap {
+            case Some(access) if access.principal != GatewayOwnership.Unknown =>
+              val updatedBy = access.principal match
+                case GatewayOwnership.Account(sub) => s"account:$sub"
+                case _                             => "owner-api" // unreachable above — kept defensive
+              req.as[Json].attempt.flatMap {
+                case Left(_) =>
+                  BadRequest(
+                    Json.obj(
+                      "error" -> "invalid_field".asJson,
+                      "reason" -> "request body must be a JSON object".asJson
+                    )
+                  )
+                case Right(body) =>
+                  val rawRole = body.hcursor.downField("role").as[String].getOrElse("").trim
+                  nebflow.social.InstanceRoleStore.InstanceRole.fromWire(rawRole) match
+                    case None =>
+                      BadRequest(
+                        Json.obj(
+                          "error" -> "invalid_role".asJson,
+                          "reason" -> s"role must be one of: standalone, primary, follower, migrating (got '$rawRole')".asJson
+                        )
+                      )
+                    case Some(role) =>
+                      IO.blocking(
+                        nebflow.social.InstanceRoleStore.setRole(PathUtil.dataRoot, role, updatedBy = updatedBy)
+                      ).flatMap {
+                        case Left(err) =>
+                          Conflict(Json.obj("error" -> "role_bind_failed".asJson, "reason" -> err.asJson))
+                        case Right(_) =>
+                          val syncIo = sharedResources.bridgeManager match
+                            case Some(m) => nebflow.social.SocialBridgeRoleSync.syncAll(m, PathUtil.dataRoot)
+                            case None    => IO.pure(nebflow.social.SocialBridgeRoleSync.Outcome(drainsSettled = true))
+                          if role.allowsSocialChannels then
+                            // worker-executor-only 批：升格=重开引擎角色门（自主能力
+                            // 恢复），审计走 install/refresh 事件。
+                            IO(
+                              nebflow.core.ExecutorRoleGate.openAs(role.wireName, PathUtil.dataRoot)
+                            ) *> syncIo.start.void *> IO
+                              .blocking(nebflow.social.InstanceRoleStore.statusJson(PathUtil.dataRoot))
+                              .flatMap(Ok(_))
+                          else
+                            // (demotion-boundary batch, #3416 §2.5(b) 窄修) The role is persisted, but
+                            // the CHANNEL face is only demoted once the bounded in-flight drain has
+                            // settled: a timed-out drain means gate-past receive/send legs were still
+                            // executing when stop returned — that shutdown must NOT be reported as
+                            // success. The settled path keeps the pre-existing 200 + status shape
+                            // byte-for-byte.
+                            //
+                            // (worker-executor-only 批，作者令 2026-11-29 20:38) 本地自主面
+                            // 同契约：先关引擎角色门（新 LLM 调用立即被拒、重试不再出网），
+                            // 再对 LLM 漏斗在飞计数做有界排水（2s，与 social 排水同界）。
+                            // 未排净 = 明确 503 autonomous_drain_incomplete（绝不谎报降级
+                            // 成功）；social 排水未净仍按既有 demotion_incomplete 形状逐字
+                            // 保留（FollowerDemotionBoundarySpec 契约零破坏）。
+                            WorkerAutonomyDrain.closeAndDrain(
+                              closeState = nebflow.core.ExecutorRoleGate.Closed(
+                                role.wireName,
+                                s"instance role '${role.wireName}' closes autonomous capability on this executor",
+                                System.currentTimeMillis()
+                              ),
+                              dataRoot = PathUtil.dataRoot
+                            ).flatMap { autonomySettled =>
+                              syncIo.flatMap { outcome =>
+                                IO.blocking(nebflow.social.InstanceRoleStore.statusJson(PathUtil.dataRoot)).flatMap { st =>
+                                  if !outcome.drainsSettled then
+                                    ServiceUnavailable(
+                                      Json.obj(
+                                        "error" -> "demotion_incomplete".asJson,
+                                        "reason" -> s"role '${role.wireName}' persisted, but the social bridge shutdown did not settle within the bounded drain window — in-flight receive/send leg(s) were still executing when stop returned; the channel face is not fully demoted yet (sends already handed upstream are not retracted; read the status again before migrating)".asJson,
+                                        "status" -> st
+                                      )
+                                    )
+                                  else if !autonomySettled then
+                                    ServiceUnavailable(
+                                      Json.obj(
+                                        "error" -> "autonomous_drain_incomplete".asJson,
+                                        "reason" -> s"role '${role.wireName}' persisted and the engine role gate is CLOSED (no new LLM/orchestration starts), but local in-flight LLM leg(s) were still running when the bounded drain window ended — the autonomous shutdown is not confirmed yet; read again or stop the residual session before treating this instance as demoted".asJson,
+                                        "status" -> st
+                                      )
+                                    )
+                                  else Ok(st)
+                                }
+                              }
+                            }
+                      }
+              }
+            case _ =>
+              Forbidden(
+                Json.obj(
+                  "error" -> "owner_required".asJson,
+                  "reason" -> "instance role writes require an authenticated owner account session (portal login or local break-glass); bearer tokens carry no owner principal".asJson
+                )
+              )
+          }
+        }
+
       // (r3 merge 2026-09-21) GET /flows/list stays RETIRED per the main-side
       // device-face hardening takedown above — the branch-side copy carried into
       // this conflict from the pre-takedown base was dropped, not resurrected.
@@ -2429,6 +2572,16 @@ private[gateway] object PresenceRoutes:
       // manual entry (失败降级).
       case req @ POST -> Root / "provider" / "models" =>
         withAuth(req) {
+          // worker-executor-only 批：模型列表发现=对 LLM 供应商的出站调用；门关闭
+          // 时明确拒绝（从机设置面板不向供应商发任何请求）。
+          if !nebflow.core.ExecutorRoleGate.allowed then
+            Forbidden(
+              Json.obj(
+                "error" -> "executor_role_denied".asJson,
+                "reason" -> s"this instance runs as a pure executor (${nebflow.core.ExecutorRoleGate.current.statusWire}); provider model discovery is an outbound provider call and is refused".asJson
+              )
+            )
+          else
           req.as[Json].flatMap { body =>
             val baseUrl = body.hcursor.downField("baseUrl").as[String].getOrElse("").trim
             val protocol = body.hcursor.downField("protocol").as[String].getOrElse("").trim
@@ -2554,6 +2707,15 @@ private[gateway] object PresenceRoutes:
       // 产物除外。
       case req @ POST -> Root / "imagegen" / "test" =>
         withAuth(req) {
+          // worker-executor-only 批：生图探针同为模型族出站调用；门关闭时拒绝。
+          if !nebflow.core.ExecutorRoleGate.allowed then
+            Forbidden(
+              Json.obj(
+                "error" -> "executor_role_denied".asJson,
+                "reason" -> s"this instance runs as a pure executor (${nebflow.core.ExecutorRoleGate.current.statusWire}); imagegen connectivity tests make real provider calls and are refused".asJson
+              )
+            )
+          else
           if !ImageGenSeal.CompiledIn then NotFound(Json.obj("error" -> "imagegen face is not compiled in".asJson))
           else
             req.as[Json].flatMap { body =>

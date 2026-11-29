@@ -662,6 +662,32 @@ object GatewayMain extends IOApp:
               // 判据(判据本体仍在 NfFilePolicy,实现不搬)。生产唯一装配点,早于一切
               // 工具执行;未接线的消费方按既有语义 fail-closed。
               FilePolicyPort.install(NfFilePolicy)
+              // worker-executor-only 批（作者令 2026-11-29 20:38：从机=纯执行器，
+              // 无编排/无 LLM/无自主）：引擎层角色门在任何自动任务之前安装——先于
+              // LLM 运行时（下方 createLlm）、保温（KeepWarmRuntime.install）、桥
+              // （bridgeManager.startAll）、调度（ScheduledTaskService.start）与
+              // 崩溃收殓（SubAgentStartupRecovery.sweep）。判据同 social 渠道护栏
+              // 的同一解析权（InstanceRoleStore.resolve：owner 管理+设备指纹绑定+
+              // fail-closed）；未注册=legacy Standalone 兼容照旧放行；解析异常
+              // fail-closed（Closed("resolve_failed")）。检查在**调用时**读取门态，
+              // PUT /instance/role 切换即时生效。
+              {
+                val gateState: nebflow.core.ExecutorRoleGate.State =
+                  try
+                    val resolution =
+                      nebflow.social.InstanceRoleStore.resolve(
+                        PathUtil.dataRoot,
+                        nebflow.social.InstanceRoleStore.defaultReadBinding
+                      )
+                    nebflow.core.ExecutorRoleGate.forResolution(
+                      allowed = resolution.socialChannelsAllowed,
+                      roleWire = resolution.effectiveRole.map(_.wireName),
+                      statusWire = resolution.statusWire,
+                      reasonOpt = resolution.reasonOpt
+                    )
+                  catch case _: Exception => nebflow.core.ExecutorRoleGate.failClosed()
+                nebflow.core.ExecutorRoleGate.install(gateState, PathUtil.dataRoot)
+              }
               // datalayer-spec 批 2026-10-30（C1）：数据层检索骨架的聊天面注册——
               // 索引文件落 `<dataRoot>/search-index/chat.db`（memory-db 目录先例
               // 同款；只读 sessions 真源，绝不回写）。写路径钩子 = 既有
@@ -1024,7 +1050,7 @@ object GatewayMain extends IOApp:
                                   // 记录/座位/转录/预算俱在）由 DelegateRevival 同 id 从
                                   // transcript checkpoint 续跑，父会话最终收续作结果；
                                   // 复活慢段 fork（并发护栏），收殓同步段不变。
-                                  val subagentCrashSweep: IO[Unit] =
+                                  val sweepWithRevivalDeps: IO[Unit] =
                                     // 手动恢复批（2026-11-06 20:36 作者令「不自动恢复…由用户手动恢复」）：
                                     // manual = true（缺省）⇒ 在飞孤儿标 pending-recovery、零复活零收殓零
                                     // 通知；恢复入口 = /api/delegates/restore{,-all}（ManualRevivalHost）。
@@ -1063,6 +1089,19 @@ object GatewayMain extends IOApp:
                                           case _ => IO.unit
                                         }
                                     }
+                                  // worker-executor-only 批（作者令：从机不恢复旧主控作业）：引擎角色门关闭
+                                  // （follower/migrating/歧义/解析失败）⇒ 收殓/复活 sweep 整体跳过——旧主控
+                                  // delegate 作业既不复活也不在此机收尾推进，等 owner 处理；ManualRevivalHost
+                                  // 仍安装（其 /api/delegates/restore{,-all} 路由臂按门态自拒）。
+                                  val subagentCrashSweep: IO[Unit] =
+                                    if nebflow.core.ExecutorRoleGate.allowed then sweepWithRevivalDeps
+                                    else
+                                      IO(nebflow.core.ExecutorRoleGate.noteSkipped("boot.crashSweep")) *>
+                                        logger
+                                          .warn(
+                                            "executor role gate: instance runs as pure executor — subagent crash sweep skipped (no revival, no terminalize of old master jobs)"
+                                          )
+                                          .void
                                   // ═══ 死 delegate TTL 清理（终态 7 天 TTL 批 2026-11-06）═══
                                   // 到期死条目（终态/保存态 ≥ 7 天）的登记移除 + 任务行剪行
                                   // + worktree 联动回收；在飞守卫在 sweep 内（活体/合并队列

@@ -23,6 +23,17 @@ trait BridgePlugin:
   def stop: IO[Unit]
 
   /**
+   * (demotion-boundary batch) Post-stop drain postcondition: true when no
+   * true-arm leg that entered before `stop` is still executing. Default `true`
+   * — only the role-gated social bridges hold an in-flight counter. The
+   * instance-role demotion caller ([[nebflow.social.SocialBridgeRoleSync]])
+   * reads this after unregister to distinguish "stop settled" from "the
+   * bounded drain timed out", and the demotion route refuses to report the
+   * shutdown as success in the latter case.
+   */
+  def drainSettled: Boolean = true
+
+  /**
    * Called when a Stand agent emits an event (AI response, tool call, etc.).
    * The plugin should forward relevant events to the bound remote chat.
    */
