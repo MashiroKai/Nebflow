@@ -2379,6 +2379,51 @@ private[gateway] object PresenceRoutes:
           }
         }
 
+      case req @ GET -> Root / "instance" / "role" =>
+        withAuth(req) {
+          IO.blocking(nebflow.social.InstanceRoleStore.statusJson(PathUtil.dataRoot)).flatMap(Ok(_))
+        }
+
+      case req @ PUT -> Root / "instance" / "role" =>
+        withAuth(req) {
+          req.as[Json].attempt.flatMap {
+            case Left(_) =>
+              BadRequest(
+                Json.obj(
+                  "error" -> "invalid_field".asJson,
+                  "reason" -> "request body must be a JSON object".asJson
+                )
+              )
+            case Right(body) =>
+              val rawRole = body.hcursor.downField("role").as[String].getOrElse("").trim
+              nebflow.social.InstanceRoleStore.InstanceRole.fromWire(rawRole) match
+                case None =>
+                  BadRequest(
+                    Json.obj(
+                      "error" -> "invalid_role".asJson,
+                      "reason" -> s"role must be one of: standalone, primary, follower, migrating (got '$rawRole')".asJson
+                    )
+                  )
+                case Some(role) =>
+                  IO.blocking(
+                    nebflow.social.InstanceRoleStore.setRole(PathUtil.dataRoot, role, updatedBy = "owner-api")
+                  ).flatMap {
+                    case Left(err) =>
+                      Conflict(Json.obj("error" -> "role_bind_failed".asJson, "reason" -> err.asJson))
+                    case Right(_) =>
+                      val syncIo = sharedResources.bridgeManager match
+                        case Some(m) => nebflow.social.SocialBridgeRoleSync.syncAll(m, PathUtil.dataRoot)
+                        case None    => IO.unit
+                      val applySync =
+                        if role.allowsSocialChannels then syncIo.start.void
+                        else syncIo
+                      applySync *> IO
+                        .blocking(nebflow.social.InstanceRoleStore.statusJson(PathUtil.dataRoot))
+                        .flatMap(Ok(_))
+                  }
+          }
+        }
+
       // (r3 merge 2026-09-21) GET /flows/list stays RETIRED per the main-side
       // device-face hardening takedown above — the branch-side copy carried into
       // this conflict from the pre-takedown base was dropped, not resurrected.

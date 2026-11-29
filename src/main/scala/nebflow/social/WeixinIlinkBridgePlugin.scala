@@ -156,7 +156,8 @@ final class WeixinIlinkBridgePlugin(
    * 随其文件腿一并退役——2026-10-20 裁定接管 2026-10-09 14:0x 的同名裁定面
    * （同字节 html 文件消息微信侧实测零到达，长图是作者点名的可看形态）。
    */
-  longshot: FileLongShot.Renderer = FileLongShot.NodeShot()
+  longshot: FileLongShot.Renderer = FileLongShot.NodeShot(),
+  readBinding: os.Path => Either[String, InstanceRoleStore.DeviceBinding] = InstanceRoleStore.defaultReadBinding
 ) extends BridgePlugin:
 
   import WeixinIlinkBridgePlugin.*
@@ -344,53 +345,61 @@ final class WeixinIlinkBridgePlugin(
    * second call must be a no-op.
    */
   private val starting = new AtomicBoolean(false)
+  private val stopped = new AtomicBoolean(false)
   @volatile private var started = false
+
+  private def roleAllows: Boolean =
+    !stopped.get() && InstanceRoleStore.allowsSocialChannels(root, readBinding)
 
   // ───────────────────────────── lifecycle ─────────────────────────────
   def start(ctx: BridgeContext): IO[Unit] =
-    if !starting.compareAndSet(false, true) then IO.unit
-    else
-      val body =
-        for
-          _ <- ctxRef.set(Some(ctx))
-          cfg <- IO.blocking(readChannelConfig(root))
-          _ <- allowedRef.set(pinnedAllowedIlinkUserIds.getOrElse(cfg.allowedIlinkUserIds))
-          _ <- rebuildRoutes(ctx)
-          // weixin-outbound batch: the SHARED TOKEN is minted lazily HERE (the
-          // enabled∧verified start path — design §0.2: a channel-less install
-          // never gains a secret file). Reuse on an existing mint, never
-          // rotate. A mint failure closes only the OUTBOUND leg (the send face
-          // answers shim_token_unconfigured); the inbound seam stays up.
-          _ <- WeixinOutboundAdapter.ensureToken(root).flatMap {
-            case Right(_) => IO.unit // minted or reused — the value is never logged
-            case Left(reason) =>
-              logger.warn(s"weixin-ilink bridge: outbound leg stays closed — could not ensure the shim token: $reason")
-          }
-          _ <- IO { started = true }
-          // weixin-inbound batch (2026-10-07): mint (or keep) the shim's ingress
-          // token at seam-up — the credential plane of the ingest route's track-2
-          // ([[WeixinIngressToken]]; design = batch report §1). Failure is logged
-          // and NOT fatal: the seam itself is passive and the admin track still
-          // serves the route; a missing token only means the shim's POSTs stay
-          // 403 until a later seam-up mints one.
-          _ <- WeixinIngressToken
-            .ensure(root)
-            .handleErrorWith(e =>
-              logger.error(
-                s"weixin-ilink bridge: ingress token mint failed (${e.getClass.getSimpleName}: ${e.getMessage}) — " +
-                  "shim ingress stays 403 until a later seam-up succeeds"
-              )
-            )
-          gate <- allowedRef.get
-          _ <- logger.info(
-            s"weixin-ilink bridge: seam up — routing table rebuilt, sender gate " +
-              (if gate.isEmpty then "unrestricted (allowed_ilink_user_ids is empty)"
-               else s"fail-closed (${gate.size} allowed sender id(s))")
-          )
-        yield ()
-      body.handleErrorWith(e =>
-        logger.error(s"weixin-ilink bridge: start failed: ${e.getClass.getSimpleName}: ${e.getMessage}")
-      ) *> IO(if !started then starting.set(false)) // failed start ⇒ a later sync may retry
+    IO.blocking(InstanceRoleStore.resolve(root, readBinding)).flatMap { roleRes =>
+      if !roleRes.socialChannelsAllowed then
+        logger.warn(
+          s"weixin-ilink bridge: start refused by instance role (${roleRes.statusWire}: ${roleRes.reasonOpt.getOrElse("blocked")})"
+        )
+      else if !starting.compareAndSet(false, true) then IO.unit
+      else
+        stopped.set(false)
+        val body =
+          for
+            _ <- ctxRef.set(Some(ctx))
+            cfg <- IO.blocking(readChannelConfig(root))
+            _ <- allowedRef.set(pinnedAllowedIlinkUserIds.getOrElse(cfg.allowedIlinkUserIds))
+            _ <- rebuildRoutes(ctx)
+            _ <- WeixinOutboundAdapter.ensureToken(root).flatMap {
+              case Right(_) => IO.unit // minted or reused — the value is never logged
+              case Left(reason) =>
+                logger.warn(s"weixin-ilink bridge: outbound leg stays closed — could not ensure the shim token: $reason")
+            }
+            _ <- IO {
+              if !stopped.get() && InstanceRoleStore.allowsSocialChannels(root, readBinding) then started = true
+            }
+            _ <-
+              if !started then IO.unit
+              else
+                WeixinIngressToken
+                  .ensure(root)
+                  .handleErrorWith(e =>
+                    logger.error(
+                      s"weixin-ilink bridge: ingress token mint failed (${e.getClass.getSimpleName}: ${e.getMessage}) — " +
+                        "shim ingress stays 403 until a later seam-up succeeds"
+                    )
+                  )
+            gate <- allowedRef.get
+            _ <-
+              if started then
+                logger.info(
+                  s"weixin-ilink bridge: seam up — routing table rebuilt, sender gate " +
+                    (if gate.isEmpty then "unrestricted (allowed_ilink_user_ids is empty)"
+                     else s"fail-closed (${gate.size} allowed sender id(s))")
+                )
+              else IO.unit
+          yield ()
+        body.handleErrorWith(e =>
+          logger.error(s"weixin-ilink bridge: start failed: ${e.getClass.getSimpleName}: ${e.getMessage}")
+        ) *> IO(if !started then starting.set(false)) // failed start ⇒ a later sync may retry
+    }
 
   /**
    * Idempotent teardown — the single exit path; safe to call twice. A torn
@@ -399,9 +408,11 @@ final class WeixinIlinkBridgePlugin(
    */
   val stop: IO[Unit] =
     IO {
+      stopped.set(true)
       started = false
       starting.set(false)
-    } *> pendingRef.set(Map.empty)
+    } *> ctxRef.set(None)
+      *> pendingRef.set(Map.empty)
       *> richRef.set(Map.empty)
       *> askLedgerRef.set(Map.empty)
       *> pullRef.set(Map.empty)
@@ -421,9 +432,15 @@ final class WeixinIlinkBridgePlugin(
    * answer with the verdict instead of failing the request.
    */
   def deliver(in: Inbound): IO[Verdict] =
-    ctxRef.get.flatMap {
-      case Some(ctx) => intake(ctx, in)
-      case None => IO.pure(Verdict.Dropped(ReasonNotStarted))
+    IO.blocking(roleAllows).flatMap {
+      case false => IO.pure(Verdict.Dropped(ReasonNotStarted))
+      case true =>
+        if !started then IO.pure(Verdict.Dropped(ReasonNotStarted))
+        else
+          ctxRef.get.flatMap {
+            case Some(ctx) => intake(ctx, in)
+            case None      => IO.pure(Verdict.Dropped(ReasonNotStarted))
+          }
     }
 
   /**
@@ -433,6 +450,12 @@ final class WeixinIlinkBridgePlugin(
    * any other Stand leg) down with it.
    */
   private[social] def intake(ctx: BridgeContext, in: Inbound): IO[Verdict] =
+    IO.blocking(roleAllows).flatMap {
+      case false => IO.pure(Verdict.Dropped("role-disabled"))
+      case true  => intakeWhenAllowed(ctx, in)
+    }
+
+  private def intakeWhenAllowed(ctx: BridgeContext, in: Inbound): IO[Verdict] =
     val body =
       for
         allowed <- allowedRef.get
@@ -512,7 +535,7 @@ final class WeixinIlinkBridgePlugin(
             s"(${e.getClass.getSimpleName}: ${e.getMessage}), contained, the seam stays up"
         ) *> IO.pure(Verdict.Dropped(ReasonInjectFailed))
       )
-  end intake
+  end intakeWhenAllowed
 
   // ───────── weixin-inbound-media batch: the media arm (intake 前置臂) ─────────
 
@@ -1124,6 +1147,12 @@ final class WeixinIlinkBridgePlugin(
    * feishu reply treatment); the in-session original is never rewritten.
    */
   def onAgentEvent(sessionId: String, event: Json): IO[Unit] =
+    IO.blocking(roleAllows).flatMap {
+      case false => IO.unit
+      case true  => onAgentEventWhenAllowed(sessionId, event)
+    }
+
+  private def onAgentEventWhenAllowed(sessionId: String, event: Json): IO[Unit] =
     val c = event.hcursor
     val rememberSource =
       c.downField("isRoot")
@@ -1184,7 +1213,7 @@ final class WeixinIlinkBridgePlugin(
       case "askUserClosed" => onAskClosedFrame(c)
       case _ => IO.unit)
 
-  end onAgentEvent
+  end onAgentEventWhenAllowed
 
   /**
    * 逐段即时推送批：把该会话当前缓冲的文本段作为一条独立消息推出。空段
@@ -1238,6 +1267,12 @@ final class WeixinIlinkBridgePlugin(
     }.flatten
 
   private[social] def reply(sessionId: String, text: String, isSegment: Boolean = false): IO[Unit] =
+    IO.blocking(roleAllows).flatMap {
+      case false => IO.unit
+      case true  => replyWhenAllowed(sessionId, text, isSegment)
+    }
+
+  private def replyWhenAllowed(sessionId: String, text: String, isSegment: Boolean): IO[Unit] =
     routesRef.get.flatMap { routes =>
       routes.collectFirst { case (sender, sid) if sid == sessionId => sender } match
         case None =>
@@ -2268,9 +2303,12 @@ object WeixinIlinkBridgePlugin:
   def sync(
     manager: BridgeManager,
     root: os.Path,
-    factory: os.Path => BridgePlugin = (r => new WeixinIlinkBridgePlugin(r))
+    factory: os.Path => BridgePlugin = (r => new WeixinIlinkBridgePlugin(r)),
+    readBinding: os.Path => Either[String, InstanceRoleStore.DeviceBinding] = InstanceRoleStore.defaultReadBinding
   ): IO[Unit] =
-    val want = IO.blocking(SocialChannels.isEnabled(root, Name) && SocialChannels.verified(root, Name))
+    val want = IO.blocking(
+      SocialChannels.isEffectivelyEnabled(root, Name, readBinding) && SocialChannels.verified(root, Name)
+    )
     want.flatMap {
       case true =>
         val plugin = factory(root)

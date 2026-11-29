@@ -506,17 +506,24 @@ object WeixinBindAutoWire:
   ): IO[Unit] =
     bridgeManager.fold(IO.unit)(m => WeixinIlinkBridgePlugin.sync(m, root)) *>
       defaultSessionLeg(root, listSessions) *>
-      provisionLeg(root, gatewayPort, runner, pwd, portProbe, healthProbe, sleeper).flatMap {
-        case Right(()) =>
-          IO.blocking(SocialChannels.setBindError(root, WeixinIlinkBridgePlugin.Name, None)).flatMap {
-            case Right(_) => IO.unit
-            case Left(err) =>
-              logger.warn(
-                s"weixin bind-through: bound, but the stale bindError could not be cleared (${renderFailure(err)})"
-              )
+      IO.blocking(InstanceRoleStore.resolve(root)).flatMap { roleRes =>
+        if !roleRes.socialChannelsAllowed then
+          logger.info(
+            s"weixin bind-through: sidecar provision skipped because instance role blocks social channels (${roleRes.statusWire})"
+          )
+        else
+          provisionLeg(root, gatewayPort, runner, pwd, portProbe, healthProbe, sleeper).flatMap {
+            case Right(()) =>
+              IO.blocking(SocialChannels.setBindError(root, WeixinIlinkBridgePlugin.Name, None)).flatMap {
+                case Right(_) => IO.unit
+                case Left(err) =>
+                  logger.warn(
+                    s"weixin bind-through: bound, but the stale bindError could not be cleared (${renderFailure(err)})"
+                  )
+              }
+            case Left(steps) =>
+              rollbackBinding(root, bridgeManager, steps) *> IO.raiseError(ProvisionFailedException(steps))
           }
-        case Left(steps) =>
-          rollbackBinding(root, bridgeManager, steps) *> IO.raiseError(ProvisionFailedException(steps))
       }
 
   // ───────────────────────── internals ─────────────────────────
