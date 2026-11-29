@@ -52,6 +52,9 @@ export function buildLlmFailureModel(msg) {
   const agents = Array.isArray(msg && msg.agents) ? msg.agents.map(String).filter(Boolean) : [];
   const raw = String((msg && msg.summary) || '').replace(/\s+/g, ' ').trim();
   const summary = raw.length > SUMMARY_MAX ? raw.slice(0, SUMMARY_MAX - 1) + '…' : raw;
+  // 完整摘要（不截断）：卡面只给一行紧凑摘要（作者令 2026-11-29 18:45：主原因简洁），
+  // 全量脱敏原文进 title（悬停可展开——「必要时展开脱敏详情」的落点，完整事实不丢）。
+  const summaryFull = raw;
   const cls = String((msg && msg.failureClass) || '');
   const meta = FAILURE_CLASS[cls] || { label: cls || '未分类', level: 1 };
   const shown = agents.slice(0, AGENTS_SHOW_MAX);
@@ -77,6 +80,7 @@ export function buildLlmFailureModel(msg) {
     agents,
     agentsText,
     summary: summary || '（无错误摘要）',
+    summaryFull: summaryFull || '',
     waitLabel: '等待',
     switchLabel: '换模型',
   };
@@ -259,10 +263,11 @@ export function renderLlmFailureCard(msg, deps) {
   agents.hidden = !m.agentsText;
   agents.append(iconEl('users'), document.createTextNode(m.agentsText));
 
-  // 摘要（小字，单行省略）。
+  // 摘要（小字，单行省略；完整原文进 title——悬停展开脱敏详情）。
   const sum = document.createElement('div');
   sum.className = 'llm-failure-summary';
   sum.textContent = m.summary;
+  if (m.summaryFull && m.summaryFull !== m.summary) sum.title = m.summaryFull;
 
   // 状态行（小字）。
   const status = document.createElement('div');

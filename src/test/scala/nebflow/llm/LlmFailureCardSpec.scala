@@ -9,7 +9,8 @@ import nebflow.shared.{
   FailoverReason,
   FallbackAttempt,
   FallbackExhaustedError,
-  ModelScheduleRestrictedError
+  ModelScheduleRestrictedError,
+  StreamInactivityTimeout
 }
 
 /**
@@ -222,6 +223,103 @@ class LlmFailureCardSpec extends FunSuite:
     assertEquals(rec2.flatMap(str(_, "type")), Some("llmFailureRecovered"))
     val recReal = LlmFailureCard.recordSuccess("s-skip", "sub-real")
     assertEquals(recReal.flatMap(str(_, "type")), Some("llmFailureRecovered"))
+  }
+
+  // ── 失败阶段与可证原因投影（作者令 2026-11-29 18:45：错误原因显示不清楚）──
+
+  test("reasonCardClass：FailoverReason 映射到前端 FAILURE_CLASS 同键；无键类原样透传（不造词）") {
+    assertEquals(LlmFailureCard.reasonCardClass(FailoverReason.Timeout), "llm-timeout")
+    assertEquals(LlmFailureCard.reasonCardClass(FailoverReason.NetworkUnreachable), "llm-network")
+    assertEquals(LlmFailureCard.reasonCardClass(FailoverReason.ConnectionReset), "llm-network")
+    assertEquals(LlmFailureCard.reasonCardClass(FailoverReason.Auth), "llm-auth")
+    assertEquals(LlmFailureCard.reasonCardClass(FailoverReason.RateLimit), "llm-ratelimit")
+    assertEquals(LlmFailureCard.reasonCardClass(FailoverReason.Overloaded), "llm-overloaded")
+    assertEquals(LlmFailureCard.reasonCardClass(FailoverReason.ServerError), "llm-transient")
+    assertEquals(LlmFailureCard.reasonCardClass(FailoverReason.EmptyStream), "llm-transient")
+    assertEquals(LlmFailureCard.reasonCardClass(FailoverReason.Format), "Format")
+    assertEquals(LlmFailureCard.reasonCardClass(FailoverReason.ModelNotFound), "ModelNotFound")
+    assertEquals(LlmFailureCard.reasonCardClass(FailoverReason.Unknown), "Unknown")
+  }
+
+  private def timeoutAttempt: FallbackAttempt = FallbackAttempt(
+    "UTSC",
+    "glm-5.3-flash",
+    Some(FailoverReason.Timeout),
+    Some(ErrorPermanence.Transient),
+    20000L,
+    0,
+    "2026-11-29T18:45:00Z",
+    Some("timeout")
+  )
+
+  test("summaryOf：已尝试候选带耗时与失败阶段；未知原因写未知") {
+    val unknown = FallbackAttempt(
+      "zhipu",
+      "glm-5.4",
+      None,
+      None,
+      1200L,
+      0,
+      "2026-11-29T18:45:00Z",
+      None
+    )
+    val s = LlmFailureCard.summaryOf(new FallbackExhaustedError(List(timeoutAttempt, unknown)))
+    assert(s.contains("已尝试 2 个候选全部失败"), s)
+    assert(s.contains("UTSC/glm-5.3-flash（20.0s，等待响应超时"), s)
+    assert(s.contains("zhipu/glm-5.4（1.2s，原因未知"), s)
+    assert(s.length <= 300, "摘要上限与旧口径一致（≤300）")
+  }
+
+  test("summaryOf：跳过候选写「未发起请求即被跳过（不计入调用失败）」，绝不写成调用失败") {
+    val err = new FallbackExhaustedError(
+      List(timeoutAttempt),
+      disposition = Some(
+        CandidateDisposition(
+          chain = List("UTSC/glm-5.3-flash", "kimi/k2", "Irical/gpt-x"),
+          tried = List("UTSC/glm-5.3-flash"),
+          skipped = List(
+            "kimi/k2" -> CandidateSkipCause.HealthDown("HTTP 502"),
+            "Irical/gpt-x" -> CandidateSkipCause.NotConfigured("disabled")
+          )
+        )
+      )
+    )
+    val s = LlmFailureCard.summaryOf(err)
+    assert(s.contains("另有 2 个候选未发起请求即被跳过（不计入调用失败）"), s)
+    assert(s.contains("kimi/k2（健康面判死：HTTP 502）"), s)
+    assert(s.contains("Irical/gpt-x（未配置：disabled）"), s)
+    assert(!s.contains("kimi/k2 调用失败") && !s.contains("kimi/k2：失败"), s)
+  }
+
+  test("summaryOf：全跳过（attempts 空）= 未发起任何请求，不是模型调用失败") {
+    val s = LlmFailureCard.summaryOf(allSkippedExhausted)
+    assert(s.contains("未发起任何请求"), s)
+    assert(s.contains("不是模型调用失败"), s)
+    assert(s.contains("Irical/DeepSeek-V4.1-Flash-1017（健康面判死：HTTP 502）"), s)
+  }
+
+  test("summaryOf：流中断带最后分片年龄；普通异常沿用旧口径逐字") {
+    val s1 = LlmFailureCard.summaryOf(StreamInactivityTimeout(61000L, "stall after 12 chunks"))
+    assert(s1.contains("流中断"), s1)
+    assert(s1.contains("61000ms"), s1)
+    val plain = new RuntimeException("boom boom")
+    assertEquals(LlmFailureCard.summaryOf(plain), "boom boom")
+  }
+
+  test("summaryOf：上游原话过 ProviderFailureDetail 脱敏（key 材料不出卡片面）") {
+    val leaking = FallbackAttempt(
+      "kimi",
+      "k2",
+      Some(FailoverReason.Auth),
+      Some(ErrorPermanence.Permanent),
+      300L,
+      0,
+      "2026-11-29T18:45:00Z",
+      Some("HTTP 401: invalid Bearer sk-live-abc12345 for account")
+    )
+    val s = LlmFailureCard.summaryOf(new FallbackExhaustedError(List(leaking)))
+    assert(!s.contains("sk-live-abc12345"), s"key 材料泄漏进卡片摘要: $s")
+    assert(s.contains("[redacted]"), s)
   }
 
 end LlmFailureCardSpec

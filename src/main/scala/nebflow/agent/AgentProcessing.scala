@@ -439,8 +439,10 @@ private[agent] object AgentProcessing:
                        nebflow.llm.LlmFailureCard.recordFailure(
                          sid,
                          agentDef.name,
-                         Option(error.getMessage).getOrElse("unknown").take(300),
-                         LlmFailureCard.failureClassOf(error, errCls.reason.toString),
+                         // 卡片摘要/分类走 LlmFailureCard 单点投影（作者令 2026-11-29 18:45：
+                         // 失败阶段 + 可证原因；跳过候选不写成调用失败；未知写未知）。
+                         nebflow.llm.LlmFailureCard.summaryOf(error),
+                         LlmFailureCard.failureClassOf(error, nebflow.llm.LlmFailureCard.reasonCardClass(errCls.reason)),
                          LlmFailureCard.layerOf(depth, replyTo.isEmpty && parentRef.isDefined),
                          LlmFailureCard.modelRefOf(error, agentDef.model.flatMap(_.preferred)),
                          LlmFailureCard.windowDescOf(error).getOrElse(""),
@@ -535,8 +537,10 @@ private[agent] object AgentProcessing:
                         nebflow.llm.LlmFailureCard.recordFailure(
                           sid,
                           agentDef.name,
-                          Option(error.getMessage).getOrElse("unknown").take(300),
-                          LlmFailureCard.failureClassOf(error, errCls.reason.toString),
+                          // 卡片摘要/分类走 LlmFailureCard 单点投影（作者令 2026-11-29 18:45，
+                          // 与上方冻结腿同口径：失败阶段 + 可证原因；语义零变化）。
+                          nebflow.llm.LlmFailureCard.summaryOf(error),
+                          LlmFailureCard.failureClassOf(error, nebflow.llm.LlmFailureCard.reasonCardClass(errCls.reason)),
                           LlmFailureCard.layerOf(depth, replyTo.isEmpty && parentRef.isDefined),
                           LlmFailureCard.modelRefOf(error, agentDef.model.flatMap(_.preferred)),
                           LlmFailureCard.windowDescOf(error).getOrElse(""),

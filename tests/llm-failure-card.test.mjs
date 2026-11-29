@@ -37,8 +37,7 @@ test('视图模型：代理列表超过上限折叠为「等 N 个」', () => {
 });
 
 test('视图模型：未知分类原样显示，缺失分类为「未分类」', () => {
-  assert.equal(buildLlmFailureModel({ modelRef: 'm', failureClass: 'weird-x' }).failureLabel, 'weird-x');
-  assert.equal(buildLlmFailureModel({ modelRef: 'm' }).failureLabel, '未分类');
+  assert.equal(buildLlmFailureModel({ modelRef: 'm', failureClass: 'weird-x' }).failureLabel, 'weird-x');  assert.equal(buildLlmFailureModel({ modelRef: 'm' }).failureLabel, '未分类');
 });
 
 test('视图模型：摘要折叠空白并截断到上限（含省略号）', () => {
@@ -54,6 +53,16 @@ test('视图模型：空摘要给占位文案，缺模型名给「未知模型�
   assert.equal(m.summary, '（无错误摘要）');
   assert.equal(m.title, '未知模型 调用失败');
   assert.ok(!JSON.stringify(m).includes('undefined'));
+});
+
+test('视图模型：summaryFull 携带不截断的完整摘要（卡面紧凑行 + 悬停展开脱敏详情，作者令 2026-11-29 18:45）', () => {
+  const long = 'y'.repeat(SUMMARY_MAX + 80);
+  const m = buildLlmFailureModel({ modelRef: 'm', summary: `超时阶段 ${long}` });
+  assert.equal(m.summary.length, SUMMARY_MAX, '卡面紧凑行仍按 SUMMARY_MAX 截断');
+  assert.ok(m.summaryFull.length > SUMMARY_MAX, 'summaryFull 不截断');
+  assert.ok(m.summaryFull.startsWith('超时阶段'), 'summaryFull 是全文');
+  const short = buildLlmFailureModel({ summary: '短摘要' });
+  assert.equal(short.summaryFull, '短摘要', '短摘要两值一致');
 });
 
 // ── 消失语义（2026-11-22 作者 23:24 报「点了不消失」）──
