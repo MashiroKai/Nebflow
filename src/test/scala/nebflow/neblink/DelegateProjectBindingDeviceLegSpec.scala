@@ -3,9 +3,9 @@ package nebflow.neblink
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
-import io.circe.{Json, JsonObject}
 import io.circe.parser.parse
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.agent.ToolGateHarness
 import nebflow.core.project.{ProjectBinding, ProjectDef, ProjectOrigin, ProjectRuntime, ProjectRuntimeRegistry}
@@ -36,11 +36,13 @@ import scala.jdk.CollectionConverters.*
  * 逐条对齐任务书判据（本文件覆盖面）：
  *  - **D①** 目标设备正确 + 首次 cwd = 登记根：宿主绑定腿下发恰好一次、对端实际起步目录
  *    逐字 = 登记根（读真 shell 的 `pwd`，不读请求体）；
- *  - **D②** 绑定根注入在接收面是**按次钉定**（per-call）：它**不**改写对端会话记账，
- *    下一调用仍从登记根起步（`cd` 不跨调用残留到绑定腿）——同时 `(cwd: …)` 读数如实
- *    报出该命令真实结束目录（不假成功、不隐瞒）；
- *  - **D③** 无注入（显式异设备腿）时对端的**实测推进**真的生效，且随后的绑定腿不被
- *    该推进污染（一次 cwd / 异设备调用不串目录）；
+ *  - **D②** 显式单次 `cwd`（本文件用它模拟「模型显式点名目录」那一路）在接收面是
+ *    **按次钉定**（per-call）：它**不**改写对端会话记账，下一调用仍从会话记账目录起步
+ *    ——同时 `(cwd: …)` 读数如实报出该命令真实结束目录（不假成功、不隐瞒）；
+ *    ⚠ **绑定腿的座椅语义不在这里**（`seatCwd` 不按次钉定、S1 真推进）：那条判据在
+ *    `DelegateProjectBindingRemoteLaneSpec` 的 L①（本文件只钉「一次性 cwd 不写回」）；
+ *  - **D③** 无注入（显式异设备腿）时对端的**实测推进**真的生效，且随后的单次 `cwd` 腿
+ *    不被该推进污染（一次 cwd / 异设备调用不串目录）；
  *  - **D④** 非零退出 / 后台 / wait / 观测失败（`exec` 取代 shell、命令自装 EXIT trap）
  *    一律**不**回写对端记账；退出码、stdout、stderr 逐字不被 cwd 观测改写；
  *  - **D⑤** 跨 delegate 隔离：两个绑定根不同的 delegate 在同一对端各自被钉在自己的根。
@@ -64,15 +66,21 @@ class DelegateProjectBindingDeviceLegSpec extends CatsEffectSuite:
     tmp = os.Path(Files.createTempDirectory("nb-binding-device-leg"))
     PathUtil.setDataRoot(tmp)
     // 强制门开：本 spec 的宿主腿走「有绑定 ⇒ 放行」的生产判据链，不是绕过它。
-    os.write.over(PathUtil.configJsonWritePath(tmp), """{"fleet":{"enforceExplicitDevice":true}}""", createFolders = true)
+    os.write.over(
+      PathUtil.configJsonWritePath(tmp),
+      """{"fleet":{"enforceExplicitDevice":true}}""",
+      createFolders = true
+    )
     RemoteExecutor.resetForTests()
     os.makeDir.all(root)
     // 接收面对端用自己的「默认」shell 会话（wire 上没有 session 身份）；每条用例从干净状态起。
     ShellSession.destroySession("default").unsafeRunSync()
+    ShellSession.destroySession("remote--relay--default").unsafeRunSync()
 
   override def afterEach(context: AfterEach): Unit =
     RemoteExecutor.resetForTests()
     ShellSession.destroySession("default").attempt.unsafeRunSync()
+    ShellSession.destroySession("remote--relay--default").attempt.unsafeRunSync()
     PathUtil.setDataRoot(savedRoot)
     try os.remove.all(tmp)
     catch case _: Exception => ()
@@ -83,15 +91,20 @@ class DelegateProjectBindingDeviceLegSpec extends CatsEffectSuite:
   /** 捕获上行帧的假 socket（`relay_response` 是本 spec 的唯一读数面）。 */
   private final class CaptureWs extends JdkWebSocket:
     val sent = new ConcurrentLinkedQueue[String]()
+
     override def sendText(data: CharSequence, last: Boolean): CompletableFuture[JdkWebSocket] =
       sent.add(data.toString)
       CompletableFuture.completedFuture(this)
+
     override def sendBinary(data: java.nio.ByteBuffer, last: Boolean): CompletableFuture[JdkWebSocket] =
       CompletableFuture.completedFuture(this)
+
     override def sendClose(code: Int, reason: String): CompletableFuture[JdkWebSocket] =
       CompletableFuture.completedFuture(this)
+
     override def sendPing(data: java.nio.ByteBuffer): CompletableFuture[JdkWebSocket] =
       CompletableFuture.completedFuture(this)
+
     override def sendPong(data: java.nio.ByteBuffer): CompletableFuture[JdkWebSocket] =
       CompletableFuture.completedFuture(this)
     override def request(n: Long): Unit = ()
@@ -183,81 +196,116 @@ class DelegateProjectBindingDeviceLegSpec extends CatsEffectSuite:
     val binding = ProjectBinding.forDevice("qa-e2e", "peer-1", "DEVQ", deviceRoot.toString).toOption.get
 
     IO.blocking(new RelayAuthFixtureServer()).flatMap { fix =>
-      Dispatcher.parallel[IO].use { dispatcher =>
-        for
-          ms <- NeblinkService.create(0, dispatcher)
-          client = new NeblinkClient(
-            NeblinkServerConfig(url = fix.url, networkId = Net, secret = "qa-secret"),
-            0,
-            identity = Some(IO.pure(DeviceIdentity(Device, "qa-host", "windows")))
-          )
-          _ <- client.login(Device, "qa-host", "windows", Nil)
-          _ <- IO(client.currentSessionToken.getOrElse(fail("client must hold a session")))
-          _ <- ms.updateConfig(
-            _.copy(
-              enabled = true,
-              neblinkServer = Some(NeblinkServerConfig(url = fix.url, networkId = Net, secret = "qa-secret"))
+      Dispatcher
+        .parallel[IO]
+        .use { dispatcher =>
+          for
+            ms <- NeblinkService.create(0, dispatcher)
+            client = new NeblinkClient(
+              NeblinkServerConfig(url = fix.url, networkId = Net, secret = "qa-secret"),
+              0,
+              identity = Some(IO.pure(DeviceIdentity(Device, "qa-host", "windows")))
             )
-          )
-          tunnel = new NeblinkRelayTunnel(ms, () => IO(client.currentSessionToken))(dispatcher)
-          _ = ms.setRelayClient(Some(client))
-          _ = ms.setRelayTunnel(tunnel)
-          fiber <- tunnel.connect().start
-          out <- (for
-            _ <- waitUntil(5.seconds)(IO(tunnel.isAlive))
-            _ <- IO(RemoteExecutor.initialize(ms, dispatcher, Some(client)))
-            // 目标设备名册：DEVQ = peer-1（P2P 地址不可达 ⇒ 走 relay 腿）
-            _ <- ms.upsertPeer(PeerInfo("peer-1", "DEVQ", "windows", "http://127.0.0.1:9"))
-            _ <- ProjectRuntimeRegistry.clear
-            _ <- ProjectRuntimeRegistry.register(
-              mkRuntime("qa-e2e", hostRoot.toString, Some(ProjectOrigin("peer-1", deviceRoot.toString)))
+            _ <- client.login(Device, "qa-host", "windows", Nil)
+            _ <- IO(client.currentSessionToken.getOrElse(fail("client must hold a session")))
+            _ <- ms.updateConfig(
+              _.copy(
+                enabled = true,
+                neblinkServer = Some(NeblinkServerConfig(url = fix.url, networkId = Net, secret = "qa-secret"))
+              )
             )
-            _ <- IO.sleep(2200.millis) // 强制门 2s 热读 memo 的确定性窗口
-            host <- ToolGateHarness.run(
-              ToolCall(id = "call-e1", name = "Bash", input = JsonObject("command" -> "pwd".asJson)),
-              ToolContext(projectRoot = tmp.toString, sessionId = Some("e1-host"), projectBinding = Some(binding))
-            )
-            _ <- IO(assert(!host.isError, s"a bound call must pass the fleet gate, got: ${host.content}"))
-            bodies = fix.relayExecBodies.iterator().asScala.toList
-            business = bodies.filterNot(_.contains("xdev read-only profile probe"))
-            _ <- IO(assertEquals(business.size, 1, s"exactly one business dispatch to the bound device; bodies=$bodies"))
-            wire = business.head
-            wireCwd <- IO(
-              parse(wire)
-                .toOption
-                .flatMap(_.hcursor.downField("params").downField("cwd").as[String].toOption)
-                .getOrElse(fail(s"the dispatch must carry cwd; wire=$wire"))
-            )
-            // 接收面：把宿主真正发出的那条请求体原样执行（受控对端 = 本机进程内独立接收实例）
-            recv <- replay(new NeblinkRelayTunnel(ms, () => IO.pure(Option.empty[String]))(dispatcher), new CaptureWs(), wire, "rid-e1")
-            (output, error) = recv
-            _ <- ProjectRuntimeRegistry.clear
-            _ <- ShellSession.destroySession("default")
-          yield
-            assertEquals(norm(wireCwd), norm(deviceRoot.toString), s"wire cwd must be the binding root; wire=$wire")
-            val o = ok(output, error, "the bound device leg")
-            assertEquals(
-              norm(cmdLines(o).headOption.getOrElse("")),
-              norm(deviceRoot.toString),
-              s"the receiving shell must REALLY start in the registered root; raw=$o"
-            )
-            assertEquals(cwdStamp(o), norm(deviceRoot.toString), s"and its readout must name that root; raw=$o")
-          ).guarantee(fiber.cancel *> tunnel.stop())
-        yield out
-      }.guarantee(IO(RemoteExecutor.resetForTests()))
+            tunnel = new NeblinkRelayTunnel(ms, () => IO(client.currentSessionToken))(dispatcher)
+            _ = ms.setRelayClient(Some(client))
+            _ = ms.setRelayTunnel(tunnel)
+            fiber <- tunnel.connect().start
+            out <- (for
+              _ <- waitUntil(5.seconds)(IO(tunnel.isAlive))
+              _ <- IO(RemoteExecutor.initialize(ms, dispatcher, Some(client)))
+              // 目标设备名册：DEVQ = peer-1（P2P 地址不可达 ⇒ 走 relay 腿）
+              _ <- ms.upsertPeer(PeerInfo("peer-1", "DEVQ", "windows", "http://127.0.0.1:9"))
+              _ <- ProjectRuntimeRegistry.clear
+              _ <- ProjectRuntimeRegistry.register(
+                mkRuntime("qa-e2e", hostRoot.toString, Some(ProjectOrigin("peer-1", deviceRoot.toString)))
+              )
+              _ <- IO.sleep(2200.millis) // 强制门 2s 热读 memo 的确定性窗口
+              host <- ToolGateHarness.run(
+                ToolCall(id = "call-e1", name = "Bash", input = JsonObject("command" -> "pwd".asJson)),
+                ToolContext(projectRoot = tmp.toString, sessionId = Some("e1-host"), projectBinding = Some(binding))
+              )
+              _ <- IO(assert(!host.isError, s"a bound call must pass the fleet gate, got: ${host.content}"))
+              bodies = fix.relayExecBodies.iterator().asScala.toList
+              business = bodies.filterNot(_.contains("xdev read-only profile probe"))
+              _ <- IO(
+                assertEquals(business.size, 1, s"exactly one business dispatch to the bound device; bodies=$bodies")
+              )
+              wire = business.head
+              wireCwd <- IO(
+                parse(wire).toOption
+                  .flatMap(_.hcursor.downField("params").downField("seatCwd").as[String].toOption)
+                  .getOrElse(fail(s"the dispatch must carry the binding seat; wire=$wire"))
+              )
+              wireOneShot = parse(wire).toOption.flatMap(
+                _.hcursor.downField("params").downField("cwd").as[String].toOption
+              )
+              wireLane = parse(wire).toOption.flatMap(
+                _.hcursor.downField("params").downField("shellSession").as[String].toOption
+              )
+              // 接收面：把宿主真正发出的那条请求体原样执行（受控对端 = 本机进程内独立接收实例）
+              recv <- replay(
+                new NeblinkRelayTunnel(ms, () => IO.pure(Option.empty[String]))(dispatcher),
+                new CaptureWs(),
+                wire,
+                "rid-e1"
+              )
+              (output, error) = recv
+              _ <- ProjectRuntimeRegistry.clear
+              _ <- ShellSession.destroySession("default")
+            yield
+              assertEquals(
+                norm(wireCwd),
+                norm(deviceRoot.toString),
+                s"the wire seat must be the binding root; wire=$wire"
+              )
+              assertEquals(
+                wireOneShot,
+                Some(wireCwd),
+                s"any `cwd` on a bound leg is only the seat's legacy mirror; wire=$wire"
+              )
+              assert(wireLane.exists(_.startsWith("remote:")), s"the dispatch must carry its lane key; wire=$wire")
+              val o = ok(output, error, "the bound device leg")
+              assertEquals(
+                norm(cmdLines(o).headOption.getOrElse("")),
+                norm(deviceRoot.toString),
+                s"the receiving shell must REALLY start in the registered root; raw=$o"
+              )
+              assertEquals(cwdStamp(o), norm(deviceRoot.toString), s"and its readout must name that root; raw=$o")
+            ).guarantee(fiber.cancel *> tunnel.stop())
+          yield out
+        }
+        .guarantee(IO(RemoteExecutor.resetForTests()))
     }
   }
 
   // ─────────────── D② 按次钉定：不写回对端记账 ───────────────
 
-  test("D② 绑定根是按次钉定：cd 不残留到下一调用，读数如实报真实结束目录") {
+  test("D② 显式单次 cwd 是按次钉定：cd 不残留到下一调用，读数如实报真实结束目录") {
     val deviceRoot = root / "pin" / "repo"
     os.makeDir.all(deviceRoot / "sub")
     withReceiver { (tunnel, ws) =>
       for
-        // 对端会话由第一条**带**绑定根 cwd 的请求创建（= 生产形态：宿主每条都注入）
-        first <- replay(tunnel, ws, wireBody("command" -> "cd sub".asJson, "cwd" -> deviceRoot.toString.asJson), "rid-d2a")
-        second <- replay(tunnel, ws, wireBody("command" -> "pwd".asJson, "cwd" -> deviceRoot.toString.asJson), "rid-d2b")
+        // 对端会话由第一条**带**显式 cwd 的请求创建（模型显式点名目录这一路的形态）
+        first <- replay(
+          tunnel,
+          ws,
+          wireBody("command" -> "cd sub".asJson, "cwd" -> deviceRoot.toString.asJson),
+          "rid-d2a"
+        )
+        second <- replay(
+          tunnel,
+          ws,
+          wireBody("command" -> "pwd".asJson, "cwd" -> deviceRoot.toString.asJson),
+          "rid-d2b"
+        )
       yield
         val a = ok(first._1, first._2, "cd under a pinned cwd")
         assertEquals(
@@ -276,7 +324,7 @@ class DelegateProjectBindingDeviceLegSpec extends CatsEffectSuite:
 
   // ─────────────── D③ 无注入时实测推进，且不污染绑定腿 ───────────────
 
-  test("D③ 异设备腿（无 cwd 注入）在对端实测推进；随后的绑定腿不受污染") {
+  test("D③ 异设备腿（无 cwd 注入）在对端实测推进；随后的单次 cwd 腿不受污染") {
     val deviceRoot = root / "drift" / "repo"
     val otherSeat = root / "other-seat"
     os.makeDir.all(deviceRoot / "sub")
@@ -287,11 +335,20 @@ class DelegateProjectBindingDeviceLegSpec extends CatsEffectSuite:
         // 无 cwd：模拟「显式点名另一台设备」那一路（宿主不注入绑定根）
         moved <- replay(tunnel, ws, wireBody("command" -> "cd sub".asJson), "rid-d3b")
         seen <- replay(tunnel, ws, wireBody("command" -> "pwd".asJson), "rid-d3c")
-        // 绑定腿再来一条：仍逐字回到登记根
-        pinned <- replay(tunnel, ws, wireBody("command" -> "pwd".asJson, "cwd" -> deviceRoot.toString.asJson), "rid-d3d")
+        // 再来一条**显式单次** cwd：仍逐字回到登记根（一次性不读会话记账）
+        pinned <- replay(
+          tunnel,
+          ws,
+          wireBody("command" -> "pwd".asJson, "cwd" -> deviceRoot.toString.asJson),
+          "rid-d3d"
+        )
       yield
         val s = ok(seed._1, seed._2, "seed")
-        assertEquals(norm(cmdLines(s).headOption.getOrElse("")), norm(deviceRoot.toString), s"seed must run at the root; raw=$s")
+        assertEquals(
+          norm(cmdLines(s).headOption.getOrElse("")),
+          norm(deviceRoot.toString),
+          s"seed must run at the root; raw=$s"
+        )
         val m = ok(moved._1, moved._2, "unpinned cd")
         assertEquals(cwdStamp(m), norm((deviceRoot / "sub").toString), s"the unpinned call really moved; raw=$m")
         val n = ok(seen._1, seen._2, "unpinned pwd")
@@ -304,7 +361,7 @@ class DelegateProjectBindingDeviceLegSpec extends CatsEffectSuite:
         assertEquals(
           norm(cmdLines(p).headOption.getOrElse("")),
           norm(deviceRoot.toString),
-          s"a pinned binding call must not be dragged by the drifted session; raw=$p"
+          s"a one-shot cwd call must not be dragged by the drifted session; raw=$p"
         )
     }
   }
@@ -323,7 +380,12 @@ class DelegateProjectBindingDeviceLegSpec extends CatsEffectSuite:
         failed <- replay(tunnel, ws, wireBody("command" -> "cd sub; echo OUT; echo ERR 1>&2; exit 3".asJson), "rid-d4b")
         afterFail <- replay(tunnel, ws, wireBody("command" -> "pwd".asJson), "rid-d4c")
         // 后台（run_in_background）：同样不写回
-        bg <- replay(tunnel, ws, wireBody("command" -> "cd bgdir && echo bg-ok".asJson, "run_in_background" -> true.asJson), "rid-d4d")
+        bg <- replay(
+          tunnel,
+          ws,
+          wireBody("command" -> "cd bgdir && echo bg-ok".asJson, "run_in_background" -> true.asJson),
+          "rid-d4d"
+        )
         bgId <- IO(jobIdOf(bg._1))
         afterBg <- replay(tunnel, ws, wireBody("command" -> "pwd".asJson), "rid-d4e")
         // wait（#3321 面）：wait 腿既不起进程也不换目录
@@ -342,13 +404,28 @@ class DelegateProjectBindingDeviceLegSpec extends CatsEffectSuite:
         )
         afterWait <- replay(tunnel, ws, wireBody("command" -> "pwd".asJson), "rid-d4g")
         // 观测失败 ①：exec 取代 shell（EXIT trap 不会跑）
-        execd <- replay(tunnel, ws, wireBody("command" -> s"exec sh -c 'cd ${seat.toString.replace('\\', '/')} && echo via-exec'".asJson), "rid-d4h")
+        execd <- replay(
+          tunnel,
+          ws,
+          wireBody("command" -> s"exec sh -c 'cd ${seat.toString.replace('\\', '/')} && echo via-exec'".asJson),
+          "rid-d4h"
+        )
         afterExec <- replay(tunnel, ws, wireBody("command" -> "pwd".asJson), "rid-d4i")
         // 观测失败 ②：命令自装 EXIT trap（覆盖观测 trap）
-        own <- replay(tunnel, ws, wireBody("command" -> "trap 'echo own-trap' EXIT; cd sub; echo body".asJson), "rid-d4j")
+        own <- replay(
+          tunnel,
+          ws,
+          wireBody("command" -> "trap 'echo own-trap' EXIT; cd sub; echo body".asJson),
+          "rid-d4j"
+        )
         afterOwn <- replay(tunnel, ws, wireBody("command" -> "pwd".asJson), "rid-d4k")
         // 取消（cancel 控制腿）：同样不吃 cwd、不动目录
-        bg2 <- replay(tunnel, ws, wireBody("command" -> "sleep 5".asJson, "run_in_background" -> true.asJson), "rid-d4l")
+        bg2 <- replay(
+          tunnel,
+          ws,
+          wireBody("command" -> "sleep 5".asJson, "run_in_background" -> true.asJson),
+          "rid-d4l"
+        )
         bg2Id <- IO(jobIdOf(bg2._1))
         cancelled <- replay(
           tunnel,
