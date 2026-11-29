@@ -19,7 +19,7 @@ import scala.util.control.NonFatal
  *
  * 一次热重启的编排（旧实例视角，设计 §3.1 [1]-[8]）：
  *  [1] 在飞五域判定（F1 running 节点 / F2 delegate-subtask / F3 活跃 turn / F4 在飞
- *      LLM / F5 等待型 bg 任务）——忙则拒绝（RejectIfBusy）或排队（WaitIdle）
+ *      LLM / F5 等待型 ∪ 服务型（本地+远端）bg 任务）——忙则拒绝（RejectIfBusy）或排队（WaitIdle）
  *  [2] draining 置位（工作准入闸关闭——WS 用户文本 / TriggerDispatcher 在单一
  *      choke 点拒绝，漏网兜底 = 崩溃恢复 sweep）
  *  [3] 状态落盘核验（既有持久面 flush：会话 UI/消息 2s debounce 清空；其余
@@ -618,8 +618,9 @@ end HotRestart
 
 /**
  * 在飞五域快照（设计 §3.4）：F1 running 节点 / F2 delegate-subtask / F3 活跃 turn /
- * F4 在飞 LLM / F5 等待型 bg 任务（生存边界批 2026-11-29 起 = 等待型 ∪ persistent
- * 本地服务型：后者拆列 [[serviceBgTasks]]，同为阻断域）。isIdle = 全部域空；
+ * F4 在飞 LLM / F5 bg 任务（生存边界批 2026-11-29 起 = 等待型 ∪ persistent 服务型；
+ * 复验裁定 2026-11-29 起服务型含**远端**——重启后本侧等待/取消/结果腿全失，对端
+ * 进程存活≠可接管；服务型拆列 [[serviceBgTasks]]，同为阻断域）。isIdle = 全部域空；
  * busy 时 detail 逐域列名（UI 可展示「2 个节点在跑：A、B」）。域读取失败按忙
  * 处理（fail-safe，错误文本入明细）。
  */
@@ -630,11 +631,12 @@ final case class QuiesceReport(
   inflightLlm: Int,
   waitingBgTasks: List[String],
   /**
-   * persistent 本地服务型任务（生存边界批）：它们不在等待集（无完成等待语义），
-   * 但重启同样杀/孤儿化它们且无接管面——按作者裁定「不能安全接管的活跃任务必须
-   * 阻止重启并列出原因」一并入阻断域，**拆列呈现**（与等待型原因不同：这一类
-   * 是「无持久面 + 无重接管原语」而非「等待未交付」）。缺省 Nil = 旧调用方
-   * （既有构造点/测试）逐字兼容。
+   * persistent 服务型任务（生存边界批，本地+远端）：它们不在等待集（无完成等待
+   * 语义），但重启同样令其失去安全接管面——本地：引擎退出被关机钩子 best-effort
+   * 强杀/孤儿化；远端：对端进程虽存活，本侧等待/取消/结果腿全失（无重接原语）。
+   * 按作者裁定「不能安全接管的活跃任务必须阻止重启并列出原因」一并入阻断域，
+   * **拆列呈现**（与等待型原因不同：这一类是「无持久面/无重接原语」而非「等待
+   * 未交付」）。缺省 Nil = 旧调用方（既有构造点/测试）逐字兼容。
    */
   serviceBgTasks: List[String] = Nil
 ):
@@ -653,7 +655,8 @@ final case class QuiesceReport(
       parts += s"${waitingBgTasks.size} waiting background task(s): ${waitingBgTasks.mkString(", ")}"
     if serviceBgTasks.nonEmpty then
       parts += s"${serviceBgTasks.size} service background task(s) that cannot survive a restart " +
-        "(would be killed or orphaned — no safe takeover; stop/cancel them first): " +
+        "(local: killed/orphaned by engine exit; remote: this side's wait/cancel/result legs are lost — " +
+        "peer-alive is not takeover; stop/cancel them first): " +
         serviceBgTasks.mkString(", ")
     parts.result().mkString("; ")
 end QuiesceReport

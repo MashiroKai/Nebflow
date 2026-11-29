@@ -131,30 +131,41 @@ private[gateway] object HealthRoutes:
               case None => authRejected
               case Some(_) =>
                 // 后台任务 × 热重启生存边界批（作者令 2026-11-29）：重启意图腿
-                //（`?intent=restart`，ops/stand-restart.sh --hot 交权腿专用）先过
-                // BgTaskRegistry.restartBlockers——等待型 ∪ persistent 本地服务型
-                // 任务在跑时 **fail-closed 409**（本件此前只做 complete gatewayShutdown，
+                // （`?intent=restart`，ops/stand-restart.sh --hot 交权腿专用）先过
+                // BgTaskRegistry.restartBlockers——等待型 ∪ persistent 服务型（本地
+                // +远端；复验裁定 2026-11-29 补 #3441 FAIL①：远端 persistent 重启后
+                // 本侧等待/取消/结果腿全失，对端进程存活≠可接管）在跑时
+                // **fail-closed 409**（本件此前只做 complete gatewayShutdown，
                 // 在跑后台任务被关机钩子 best-effort 强杀/孤儿化，无账无列出——
                 // 裁定：不能安全接管的活跃任务必须阻止重启并列出原因；脚本侧既有
                 // 非 2xx ⇒ exit 4 不降级强停语义直接承接）。纯停机腿（无 intent）
-                // 原语义放行（停机本意即结束进程），但 WARN 列出将亡任务（对账诚实面；
-                // 崩溃对账在下一次 boot 兜底）。
+                // 原语义放行（停机本意即结束进程），但 WARN 列出将失联任务（对账
+                // 诚实面；崩溃对账在下一次 boot 兜底）。
                 val restartIntent = req.uri.params.get("intent").exists(_.contains("restart"))
                 BgTaskRegistry.restartBlockers.flatMap { blockers =>
                   val waiting = blockers.filter(!_.persistent)
-                  val service = blockers.filter(_.persistent)
-                  val listing = (waiting.map(t => s"${t.jobId}:${t.description.take(50)}") ++
-                    service.map(t => s"${t.jobId}:${t.description.take(50)}")).mkString(", ")
+                  val svcLocal = blockers.filter(t => t.persistent && t.kind != "remote")
+                  val svcRemote = blockers.filter(t => t.persistent && t.kind == "remote")
+                  def nameRow(ts: List[BgTaskRegistry.ActiveTask]): String =
+                    ts.map(t => s"${t.jobId}:${t.description.take(50)}").mkString(", ")
+                  val listing =
+                    (waiting.map(t => s"${t.jobId}:${t.description.take(50)}") ++
+                      (svcLocal ++ svcRemote).map(t => s"${t.jobId}:${t.description.take(50)}")).mkString(", ")
                   if restartIntent && blockers.nonEmpty then
                     val detail =
-                      s"${blockers.size} background task(s) still running — restart refused (they would be " +
-                        "killed or orphaned by engine exit; no safe takeover exists): " +
-                        (if service.nonEmpty then
-                           s"${service.size} service task(s): ${service.map(t => s"${t.jobId}:${t.description.take(50)}").mkString(", ")}"
+                      s"${blockers.size} background task(s) still running — restart refused (no safe takeover " +
+                        "exists): " +
+                        (if svcLocal.nonEmpty then
+                           s"${svcLocal.size} local service task(s) would be killed/orphaned by engine exit: ${nameRow(svcLocal)}"
+                         else "") +
+                        (if svcRemote.nonEmpty then
+                           (if svcLocal.nonEmpty then "; " else "") +
+                             s"${svcRemote.size} remote service task(s) would lose this side's wait/cancel/result " +
+                             "legs on restart (peer process surviving is not takeover): " + nameRow(svcRemote)
                          else "") +
                         (if waiting.nonEmpty then
-                           (if service.nonEmpty then "; " else "") +
-                             s"${waiting.size} waiting task(s): ${waiting.map(t => s"${t.jobId}:${t.description.take(50)}").mkString(", ")}"
+                           (if svcLocal.nonEmpty || svcRemote.nonEmpty then "; " else "") +
+                             s"${waiting.size} waiting task(s) die with the engine: ${nameRow(waiting)}"
                          else "")
                     logger.warn(s"shutdown door: restart refused (intent=restart) — $detail") *>
                       Conflict(
@@ -169,8 +180,10 @@ private[gateway] object HealthRoutes:
                     val warnList =
                       if blockers.nonEmpty then
                         logger.warn(
-                          s"shutdown door: plain stop with ${blockers.size} background task(s) running — they will be " +
-                            "killed/orphaned by engine exit (ledgered for next-boot crash accounting): " + listing
+                          s"shutdown door: plain stop with ${blockers.size} background task(s) running — local " +
+                            "service/waiting tasks will be killed/orphaned by engine exit, remote service tasks " +
+                            "will lose this side's wait/cancel/result legs (ledgered for next-boot crash " +
+                            "accounting): " + listing
                         )
                       else IO.unit
                     warnList *>

@@ -839,9 +839,11 @@ stop_door_request() {
     return 2
   fi
   # 后台任务生存边界批（作者令 2026-11-29）：交权 POST 带 `?intent=restart`——引擎
-  # 停机门对重启意图先过「热重启阻断集」（等待型 ∪ persistent 本地服务型后台任务），
-  # 在跑即 409 fail-closed（body.detail 列明任务），本脚本沿用既有非 2xx ⇒ 失败关闭
-  # 语义（绝不降级强停）。纯停机调用方（无 intent）不受影响。
+  # 停机门对重启意图先过「热重启阻断集」（等待型 ∪ persistent 服务型后台任务，
+  # 本地+远端；复验裁定 2026-11-29：远端 persistent 重启后本侧等待/取消/结果腿
+  # 全失，对端存活≠可接管），在跑即 409 fail-closed（body.detail 列明任务），
+  # 本脚本沿用既有非 2xx ⇒ 失败关闭语义（绝不降级强停）。纯停机调用方（无
+  # intent）不受影响。
   body=$(printf 'header = "Authorization: Bearer %s"\n' "$token" | \
     curl -s -m 10 -X POST -K - -w '\n%{http_code}' "http://127.0.0.1:${port}/api/shutdown?intent=restart" 2>/dev/null)
   code=$(printf '%s' "$body" | tail -n 1)

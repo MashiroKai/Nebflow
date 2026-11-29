@@ -101,12 +101,11 @@ class BgTaskRestartSurvivalSpec extends CatsEffectSuite:
           s"nodes=${q.runningNodes} subtasks=${q.subtasks} turns=${q.activeTurns} llm=${q.inflightLlm}"
       )
       _ <- BgTaskRegistry.unregister("job-svc-red")
-    yield
-      assert(
-        !q.isIdle,
-        s"persistent local task cannot survive a restart (killed by the shutdown hook, no " +
-          s"re-takeover) — it must block restart; got idle=true detail='${q.detail}'"
-      )
+    yield assert(
+      !q.isIdle,
+      s"persistent local task cannot survive a restart (killed by the shutdown hook, no " +
+        s"re-takeover) — it must block restart; got idle=true detail='${q.detail}'"
+    )
 
   test("RED①b waiting local task still blocks (unchanged baseline)"):
     for
@@ -140,7 +139,7 @@ class BgTaskRestartSurvivalSpec extends CatsEffectSuite:
 
   // ── 绿面（修复后语义，逐条对齐作者裁定）──────────────────────────────────
 
-  test("GREEN① restartBlockers matrix: waiting(local+remote) and persistent-local block; persistent-remote does not"):
+  test("GREEN① restartBlockers matrix: waiting(local+remote) and persistent(local+remote) all block"):
     val ids = List("rb-wait-l", "rb-wait-r", "rb-svc-l", "rb-svc-r")
     for
       _ <- BgTaskRegistry.register("rb-wait-l", "s1", "build", "local")
@@ -149,14 +148,16 @@ class BgTaskRestartSurvivalSpec extends CatsEffectSuite:
       _ <- BgTaskRegistry.register("rb-svc-r", "s1", "remote server", "remote", persistent = true)
       rows <- BgTaskRegistry.restartBlockers
       _ <- ids.traverse_(BgTaskRegistry.unregister)
-    yield
-      assertEquals(
-        rows.map(_.jobId).toSet,
-        Set("rb-wait-l", "rb-wait-r", "rb-svc-l"),
-        "blockers = waiting(local+remote) ∪ persistent-local; persistent-remote survives on the peer"
-      )
+    yield assertEquals(
+      rows.map(_.jobId).toSet,
+      Set("rb-wait-l", "rb-wait-r", "rb-svc-l", "rb-svc-r"),
+      "blockers = waiting(local+remote) ∪ persistent(local+remote): after a restart the local side loses " +
+        "its wait/cancel/result legs to the remote task — peer-alive is not takeover (#3441 FAIL① ruling)"
+    )
 
-  test("GREEN③ start-meta lifecycle: open→running; recordPid patches; finalize flips terminal and keeps pid; late recordPid cannot downgrade"):
+  test(
+    "GREEN③ start-meta lifecycle: open→running; recordPid patches; finalize flips terminal and keeps pid; late recordPid cannot downgrade"
+  ):
     val dataDir = tempRoot / "data-green"
     BgTaskOutputStore.enablePersistence(dataDir)
     val dir = BgTaskOutputDisk.dir(dataDir)
@@ -190,12 +191,20 @@ class BgTaskRestartSurvivalSpec extends CatsEffectSuite:
       "a late pid patch must never downgrade a terminal meta back to running"
     )
 
-  test("GREEN④ boot crash accounting: alive orphan → session ledger + summary; dead/unknown classified; future rows excluded"):
+  test(
+    "GREEN④ boot crash accounting: alive orphan → session ledger + summary; dead/unknown classified; future rows excluded"
+  ):
     val dataDir = tempRoot / "data-reconcile"
     BgTaskOutputStore.enablePersistence(dataDir)
     val dir = BgTaskOutputDisk.dir(dataDir)
 
-    def writeStartMeta(jobId: String, pid: Option[Long], sessionId: Option[String], desc: String, startedAtMs: Long = 1000L): Unit =
+    def writeStartMeta(
+      jobId: String,
+      pid: Option[Long],
+      sessionId: Option[String],
+      desc: String,
+      startedAtMs: Long = 1000L
+    ): Unit =
       BgTaskOutputDisk.writeMeta(
         dir,
         BgTaskOutputDisk.Meta(
@@ -232,10 +241,14 @@ class BgTaskRestartSurvivalSpec extends CatsEffectSuite:
 
       val sessOrph = BgTaskLedger.pending("sess-orph").unsafeRunSync()
       val aliveEntry = sessOrph.find(_.jobId == "job-alive")
-      assert(aliveEntry.exists(_.kind == "orphan"), s"alive orphan must land in the owning session ledger; got: $sessOrph")
+      assert(
+        aliveEntry.exists(_.kind == "orphan"),
+        s"alive orphan must land in the owning session ledger; got: $sessOrph"
+      )
       assert(
         aliveEntry.flatMap(_.tailSnapshot).exists(_.contains("line-2")),
-        s"orphan entry carries the last-known output tail — entry=$aliveEntry all=${sessOrph.map(e => (e.jobId, e.tailSnapshot))}"
+        s"orphan entry carries the last-known output tail — entry=$aliveEntry all=${sessOrph
+            .map(e => (e.jobId, e.tailSnapshot))}"
       )
       assert(sessOrph.exists(_.jobId == "job-unknown"), "unknown-pid orphan is ledgered too (honest unknown)")
       assert(!sessOrph.exists(_.jobId == "job-future"), "this-boot guard excludes future-started rows")
@@ -245,7 +258,8 @@ class BgTaskRestartSurvivalSpec extends CatsEffectSuite:
         summary.hcursor
           .downField("tasks")
           .values
-          .toList.flatten
+          .toList
+          .flatten
           .find(_.hcursor.downField("jobId").as[String].toOption.contains(id))
           .flatMap(_.hcursor.downField("verdict").as[String].toOption)
       assertEquals(verdictOf("job-alive"), Some("orphan-alive"))

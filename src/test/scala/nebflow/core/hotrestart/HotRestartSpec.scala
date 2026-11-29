@@ -370,7 +370,9 @@ class HotRestartSpec extends CatsEffectSuite:
     yield ()
   }
 
-  test("quiesceReport F4+F5: in-flight LLM and waiting bg task → busy (persistent LOCAL service task now blocks too, cleanup restores idle)") {
+  test(
+    "quiesceReport F4+F5: in-flight LLM and waiting bg task → busy (persistent service tasks LOCAL+REMOTE block, cleanup restores idle)"
+  ) {
     for
       shutdownD <- Deferred[IO, Unit]
       res <- mkResources(shutdownD)
@@ -392,13 +394,24 @@ class HotRestartSpec extends CatsEffectSuite:
       _ = assert(qF5.serviceBgTasks.isEmpty, "waiting-only round: no service task yet")
       _ <- BgTaskRegistry.register("job-f5-p", "sess-1", "server", "local", persistent = true)
       qBoth <- hr.quiesceReport
-      _ = assertEquals(qBoth.serviceBgTasks.count(_.startsWith("job-f5-p")), 1, "persistent LOCAL service task must be listed as a restart blocker")
+      _ = assertEquals(
+        qBoth.serviceBgTasks.count(_.startsWith("job-f5-p")),
+        1,
+        "persistent LOCAL service task must be listed as a restart blocker"
+      )
       _ = assert(!qBoth.isIdle, s"service task must block: ${qBoth.detail}")
       _ = assert(qBoth.detail.contains("cannot survive a restart"), "service listing must carry the no-takeover reason")
-      // remote persistent 不阻断（对端进程不随本侧引擎死亡——远端生存边界）
+      // remote persistent 同样阻断（复验裁定 2026-11-29，#3441 FAIL①）：对端进程
+      // 确实不随本侧引擎死亡，但重启后本侧等待/取消/结果腿全失、无重接原语——
+      // 「对端存活」≠「本侧可接管」，旧断言「不阻断」正是缺口本体。
       _ <- BgTaskRegistry.register("job-f5-pr", "sess-1", "remote server", "remote", persistent = true)
       qRemote <- hr.quiesceReport
-      _ = assertEquals(qRemote.serviceBgTasks.count(_.startsWith("job-f5-pr")), 0, "persistent REMOTE task must NOT block (survives on the peer)")
+      _ = assertEquals(
+        qRemote.serviceBgTasks.count(_.startsWith("job-f5-pr")),
+        1,
+        "persistent REMOTE task must block (local wait/cancel/result legs are lost on restart)"
+      )
+      _ = assert(!qRemote.isIdle, s"remote persistent task must block: ${qRemote.detail}")
       _ <- BgTaskRegistry.unregister("job-f5")
       _ <- BgTaskRegistry.unregister("job-f5-p")
       _ <- BgTaskRegistry.unregister("job-f5-pr")

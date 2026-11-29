@@ -1163,8 +1163,11 @@ class RemoteExecutor(
    * 设备通道后台任务进统一账本（BgTaskRegistry）——① origin 类别 = 设备名
    * （[[BgTaskRegistry.deviceOrigin]]，「跑在哪」轴），注册与 WS 发射面同源；
    * ② `persistent=true`（服务型长驻，设备上的 dev server / watcher）同本地腿
-   * 语义——不纳入节点等待集/热重启静默闸/bg-wait 屏障（三处消费面同判
-   * ActiveTask.persistent），且 HTTP 等待豁免 1h 网络兜底
+   * 语义——不纳入节点等待集/bg-wait 屏障（persistent 过滤保持原样；节点完成闸
+   * 只回答「完成未交付」），但热重启自 2026-11-29 生存边界批起**入阻断集**
+   * （BgTaskRegistry.restartBlockers = 等待型 ∪ persistent 全 kind——远端
+   * persistent 重启后本侧等待/取消/结果腿全失、无重接原语，对端进程存活
+   * ≠可接管；复验裁定 #3441 FAIL① 2026-11-29），且 HTTP 等待豁免 1h 网络兜底
    * （[[RemoteExecutor.bgHttpWaitTimeout]]，对端 timeout 参数同值同源，防对端
    * 先杀）；③ `persistent` 是**本侧**生命周期旗标，与 `run_in_background` 同法
    * 在下发前摘除（[[RemoteExecutor.stripLocalBgFlags]]），不过线。

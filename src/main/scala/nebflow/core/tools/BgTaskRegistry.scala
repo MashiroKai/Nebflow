@@ -666,20 +666,25 @@ object BgTaskRegistry:
   /**
    * 热重启**阻断集**（后台任务 × 热重启生存边界批 · 作者令 2026-11-29「不能安全
    * 接管的活跃任务必须阻止重启并列出原因，不能靠强停后冒充保护」）：等待型（非
-   * persistent——进程内 Ref 无持久面，重启即亡）∪ persistent **本地**服务型任务
-   * （引擎退出时被关机钩子 best-effort 强杀，钩子输掉竞速则孤儿化——两态都无
-   * 重接管原语：非子进程无等待/退出码面）。
+   * persistent——进程内 Ref 无持久面，重启即亡）∪ persistent 服务型任务**全部
+   * kind**（本地+远端）。
    *
-   * remote persistent **不入集**：对端进程不随本侧引擎死亡（远端生存边界），
-   * 丢失的只是本侧等待腿与完成通知——崩溃对账账面（BgTaskOutputStore start-meta
-   * + reconcileInterruptedAtBoot）与会话手动恢复语义覆盖。
+   * remote persistent 同样入集（复验裁定 2026-11-29，补 #3441 FAIL① 缺口）：
+   * 对端进程确实不随本侧引擎死亡（远端生存边界），但重启后**本侧**失去全部控制
+   * 腿——等待腿（HTTP 等待 fiber/心跳随本进程消亡，无重接原语）、取消腿
+   * （RemoteExecCancelRegistry 内存句柄已亡）、结果/完成通知腿——只剩台账尾段
+   * 快照 + 人工恢复。「对端进程还活着」≠「本侧可接管」：不能证明重启后可再等待/
+   * 取消/取输出与结果的任务，不得以进程存活为由放行重启。崩溃对账账面
+   * （BgTaskOutputStore start-meta + reconcileInterruptedAtBoot）只负责如实呈报，
+   * 不构成放行理由。
    *
    * 消费点 = HotRestart.quiesceReport（F5 面）与 HealthRoutes 停机门
    * `?intent=restart`。**不**动 [[waitingTasks]]——BgTaskReaper / 节点完成闸的
-   * 「persistent 不在等待集」语义保持原样。
+   * 「persistent 不在等待集」语义保持原样（等待集只回答「完成未交付」，阻断集
+   * 回答「重启后失去控制」，两问不同界）。
    */
   def restartBlockers: IO[List[ActiveTask]] =
-    tasks.get.map(_.values.filter(t => !t.persistent || t.kind == "local").toList)
+    tasks.get.map(_.values.toList)
 
   /**
    * 节点完成闸终局记账：等待型任务被超时/停滞看护杀掉时登记（BashTool 完成回调
