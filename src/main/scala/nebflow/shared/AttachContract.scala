@@ -274,6 +274,36 @@ object AttachContract:
     /** 目标存在但是文件 / 无写权限 / 只读卷。`path` = canonical 目标。 */
     val TargetDirNotWritable: String = "TARGET_DIR_NOT_WRITABLE"
 
+    // ===== xfer 作用域码族（agent 跨设备文件传输批 #3425，2026-11-29）=====
+    //
+    // `FileTransferAction` 的 scope="xfer" 分支与 `DeviceXferService` 结构化回执共用
+    // 的判定词表；与上方 legacy 码同族（`AttachError` 承载，禁裸字符串散落）。
+
+    /**
+     * xfer 请求路径不在**本端**共享根白名单内（读闸与写闸同一码；判据先行——白名单外
+     * 的请求零字节、零元数据外泄，与 browse 同款纪律）。`path` = 被拒路径，
+     * `expected` = 拒绝理由（不外泄白名单表内容）。
+     */
+    val XferScopeDenied: String = "XFER_SCOPE_DENIED"
+
+    /**
+     * 提交撞名：目标已存在且 onConflict=fail（缺省）⇒ 拒绝 commit：零写零删目标；
+     * 本流的 temp part 保留（同 transferId 重试可续）。`path` = 目标路径。
+     */
+    val FileExists: String = "FILE_EXISTS"
+
+    /**
+     * 对端引擎太旧：xfer 回执缺 `scopeApplied="xfer"` 支持判据 ⇒ 显式失败，**禁静默
+     * 降级**到 legacy 任意路径腿（统一传输契约「能力不足不伪装」底线）。发送侧判。
+     */
+    val PeerTooOld: String = "PEER_TOO_OLD"
+
+    /**
+     * `directOnly=true` 且直连不可达 ⇒ 显式失败：错误体只带直连原因，**零 relay 字节**。
+     * 与 `PEER_UNREACHABLE` 分轴：后者 = 两腿都试过都不通；本码 = relay 腿被调用方显式禁用。
+     */
+    val RouteDirectOnlyUnavailable: String = "ROUTE_DIRECT_ONLY_UNAVAILABLE"
+
   end Codes
 
   /**

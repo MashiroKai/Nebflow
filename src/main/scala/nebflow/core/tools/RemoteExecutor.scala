@@ -262,6 +262,8 @@ class RemoteExecutor(
   private val bgWaitFibers = Ref.unsafe[IO, Map[String, Fiber[IO, Throwable, Unit]]](Map.empty)
 
   /** death-watch 读面：等待 fiber 是否在图（= 终态腿在飞）。未在图 ⇒ false。 */
+  import RemoteExecutor.XferDispatch
+
   private[tools] def bgWaitAlive(jobId: String): IO[Boolean] =
     bgWaitFibers.get.map(_.contains(jobId))
 
@@ -1031,6 +1033,143 @@ class RemoteExecutor(
     }
 
   end transferPutChunk
+
+  // ==== agent 跨设备文件传输批（#3425，2026-11-29）：scope="xfer" 派发三件 ====
+  //
+  // 设计：agent-cross-device-file-transfer-design__20261129_155541（§4.2 两条腿 / §4.5 路由）。
+  // wire 面 = 既有 `FileTransfer` 动作**多带一个 `scope="xfer"` 键**（put 另带 transferId /
+  // onConflict）——零新 action、零新路由、不占 AttachContract 协议号。
+  //   - 路由纪律：直连优先（P2P 先试）→ relay 回落；`directOnly=true` ⇒ **显式禁 relay
+  //     腿**（直连不通即失败，错误体带直连原因与 ROUTE_DIRECT_ONLY_UNAVAILABLE 码，零
+  //     relay 字节）；
+  //   - 每次调用返回 `(胜出腿, 对端回执)` —— 腿序列由 DeviceXferService 聚合进结构化
+  //     回执（route.legs，如实标注实际用过的腿），本层只报单次调用事实；
+  //   - 接收端 = FileTransferAction 的 scope=xfer 分支（P2P RestApiRoutes 与 relay
+  //     NeblinkRelayTunnel 两条腿同路由到它——与附件腿同一形态，零接收端新面）。
+  //
+  // 🔴 与 [[transferProbe]] / [[transferPutChunk]]（附件腿）的关系：并存、互不调用、
+  // 互不修改——附件腿语义逐字节不变（零回归）；本组三件只服务 DeviceXferService。
+
+  /**
+   * xfer 派发核心：P2P 优先 → relay 回落（与 [[fileTransferBestPath]] 同族判定形态，
+   * 独立实例——腿回执与 directOnly 是本组新增语义，禁复用旧入口再补丁）。
+   */
+  private def xferDispatch(
+    peer: PeerInfo,
+    params: JsonObject,
+    chunkBytes: Long,
+    directOnly: Boolean
+  ): IO[Either[String, XferDispatch]] =
+    p2pExecuteWithRetry(
+      peer,
+      "FileTransfer",
+      params,
+      AttachContract.p2pDeadline(chunkBytes, 0L),
+      "",
+      P2pPathDecision.probeBudget(false),
+      kind = "xfer"
+    ).flatMap {
+      case Right(out) =>
+        IO.blocking(decode[Json](out).left.map(err => s"decode: ${err.getMessage}")).map(_.map(XferDispatch("p2p", _)))
+      case Left(p2pErr) =>
+        if directOnly then
+          IO.pure(
+            Left(
+              s"[${AttachContract.Codes.RouteDirectOnlyUnavailable}] direct connection to ${peer.deviceName} failed " +
+                s"(${p2pErr.message.take(240)}) and directOnly=true disables the relay leg for this transfer — " +
+                "zero relay bytes were sent"
+            )
+          )
+        else
+          val markFailure = if shouldRelayFallback(p2pErr) then recordP2pFailure(peer) else IO.unit
+          markFailure *> currentRelayClient.flatMap {
+            case Some(client) =>
+              auditDispatch(peer, "FileTransfer", params, "", "relay", "xfer") *>
+                client.relayExec(peer.deviceId, "FileTransfer", params).flatMap {
+                  case Right(out) =>
+                    IO
+                      .blocking(decode[Json](out).left.map(err => s"decode: ${err.getMessage}"))
+                      .map(_.map(XferDispatch("relay", _)))
+                  case Left(relayErr) =>
+                    IO.pure(Left(s"p2p: ${p2pErr.message.take(120)}; relay: ${relayErr.take(300)}"))
+                }
+            case None => IO.pure(Left(s"p2p: ${p2pErr.message.take(200)} (no relay client)"))
+          }
+    }
+
+  /**
+   * xfer 续传/收口探针（`FileTransfer direction=probe, scope=xfer`）：对端从**它盘上的
+   * 字节**回 `bytesReceived` + 自算 `prefixSha256`，回执带 `scopeApplied` 支持判据
+   * （旧引擎无此键 ⇒ 发送侧显式 PEER_TOO_OLD，禁静默降级）。
+   */
+  def xferProbe(peer: PeerInfo, remotePath: String, directOnly: Boolean): IO[Either[String, XferDispatch]] =
+    val params = JsonObject(
+      "direction" -> "probe".asJson,
+      "path" -> remotePath.asJson,
+      "scope" -> nebflow.neblink.misc.FileTransferAction.ScopeXfer.asJson
+    )
+    xferDispatch(peer, params, chunkBytes = 0L, directOnly = directOnly)
+
+  /**
+   * xfer 分块 put（`FileTransfer direction=put, scope=xfer`）：分块契约（块长上限 /
+   * 死线）与附件腿同源（[[AttachContract]] 单点）；新增键 = `scope` / `transferId`
+   * （归属 token——接收端 temp part 名内嵌其前 8 位）/ `onConflict`（fail 缺省 /
+   * overwrite / autoRename，接收端 commit 点裁定）。
+   */
+  def xferPutChunk(
+    peer: PeerInfo,
+    remotePath: String,
+    contentB64: String,
+    chunkIndex: Int,
+    totalBytes: Long,
+    chunkSize: Int,
+    chunkSha256: String,
+    wholeSha256: String,
+    transferId: String,
+    onConflict: String,
+    directOnly: Boolean
+  ): IO[Either[String, XferDispatch]] =
+    val effectiveChunk = math.max(1, math.min(AttachContract.MaxChunkSize, chunkSize))
+    val chunkBytes = math.min(effectiveChunk.toLong, math.max(0L, totalBytes - chunkIndex.toLong * effectiveChunk))
+    val params = JsonObject(
+      "direction" -> "put".asJson,
+      "path" -> remotePath.asJson,
+      "content" -> contentB64.asJson,
+      "scope" -> nebflow.neblink.misc.FileTransferAction.ScopeXfer.asJson,
+      "transferId" -> transferId.asJson,
+      "onConflict" -> onConflict.asJson,
+      "overwrite" -> true.asJson,
+      "chunkIndex" -> chunkIndex.asJson,
+      "totalBytes" -> totalBytes.asJson,
+      "chunkSize" -> effectiveChunk.asJson,
+      "chunkSha256" -> chunkSha256.asJson,
+      "wholeSha256" -> wholeSha256.asJson
+    )
+    xferDispatch(peer, params, chunkBytes, directOnly)
+
+  /**
+   * xfer 分块 get（`FileTransfer direction=get, scope=xfer`）：pull 腿的逐块取数——
+   * 白名单读闸在对端（scope=xfer），`wantWholeSha256` 会话首请求付清整件摘要（与
+   * browse 取件腿同键同语义）。
+   */
+  def xferGetChunk(
+    peer: PeerInfo,
+    remotePath: String,
+    chunkIndex: Int,
+    chunkSize: Int,
+    wantWholeSha256: Boolean,
+    directOnly: Boolean
+  ): IO[Either[String, XferDispatch]] =
+    val effectiveChunk = math.max(1024, math.min(AttachContract.MaxChunkSize, chunkSize))
+    val params = JsonObject(
+      "direction" -> "get".asJson,
+      "path" -> remotePath.asJson,
+      "scope" -> nebflow.neblink.misc.FileTransferAction.ScopeXfer.asJson,
+      "chunkIndex" -> chunkIndex.asJson,
+      "chunkSize" -> effectiveChunk.asJson,
+      "wantWholeSha256" -> wantWholeSha256.asJson
+    )
+    xferDispatch(peer, params, chunkBytes = effectiveChunk.toLong, directOnly)
 
   /** `FileTransfer` 双腿派发（P2P 优先 → relay 回落；与 capture 腿**同一**判定形态）。 */
   private def fileTransferBestPath(
@@ -2404,6 +2543,10 @@ class RemoteExecutor(
 end RemoteExecutor
 
 object RemoteExecutor:
+
+  /** 单次 xfer 派发事实：实际承载腿（"p2p" | "relay"）+ 对端 JSON 回执。 */
+  final case class XferDispatch(leg: String, reply: Json)
+
   private val logger = NebflowLogger.forName("nebflow.remote-executor")
 
   @volatile private var instance: Option[RemoteExecutor] = None

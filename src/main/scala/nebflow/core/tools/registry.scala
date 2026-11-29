@@ -128,7 +128,18 @@ object ToolRegistry:
       // (#290). Authorization (阶段 2d, D.1-11): mechanism-fixed for Root
       // only (RootOrchestrationTools, 2c 起) — agent.json declaration
       // channel removed (buildAllowedToolSet strips the name from base).
+      // SendMessage = NebLink messaging tool: friends, groups, devices — nothing else;
+      // user-facing channel legs go through a normal reply / Pop (author ruling 2026-10-31).
       "SendMessage" -> FriendMessageTool,
+      // DeviceFileTransfer（agent 跨设备文件传输批 #3425，2026-11-29）：跨设备工作区
+      // 传输工具（push/pull/status/cancel）——第四条、**工作区语义**的传输通道（设计
+      // §5.3：SendMessage 人面 Downloads / NEBFLOW_PULL 截图回拉 / 派发附件三条存量
+      // 通道语义全部不动，不合并不迁移）。字节走既有 `FileTransfer` 分块通道
+      // （scope="xfer" 键——零新路由、零新传输协议）；授权面 = SendMessage 先例
+      // （RootOrchestrationTools 单点授能 + RootExclusiveTools 防声明逃逸 + 工具内
+      // isRootAgent 身份闸双保险）。插件白名单与 remoteableTools 均**不含**本件
+      // （不经远端工具下发面——传输编排只在本端引擎进程内）。
+      "DeviceFileTransfer" -> DeviceFileTransferTool,
       // ListFriends（好友消息改造批 ⑩，方案 `20260912_011320` §4.5 定稿）：Nebula
       // 编排面**只读**好友名册——`SendMessage` 的寻址前置（既有候选文案只在失败
       // 路径出现，且 displayName == username 时零区分力）。授权面 = 机制固定唯一
@@ -208,7 +219,7 @@ object ToolRegistry:
       // PDF note/ask 批（2026-11-18）：ask 会话绑定 PDF 的按需取页件（只读解析
       // 产物，不整篇载入；答案引用页码的取数面）。授权面同 ask_edit/ask_write
       // （AskExclusiveTools 剥除非 ask 角色；工具内侧 isAskSession 双保险）。
-      "PdfPage" -> PdfPageTool,
+      "PdfPage" -> PdfPageTool
     )
     // browser-verbs-p0 插件分发裁定（作者 2026-11-22）：浏览器九动词**不在** builtins——
     // 实现登记于此（执行查表用），默认工具面无名字；授权 = 项目派发挂载 browser-use 插件
@@ -285,7 +296,10 @@ object ToolRegistry:
     tools.put(tool.name, tool)
 
   def registerTools(newTools: List[Tool]): Unit =
-    require(!newTools.exists(_.name == "request_plugin_mount"), "request_plugin_mount is reserved for the host assembly")
+    require(
+      !newTools.exists(_.name == "request_plugin_mount"),
+      "request_plugin_mount is reserved for the host assembly"
+    )
     newTools.foreach(t => tools.put(t.name, t))
 
   /** Unregister a single tool by name. */

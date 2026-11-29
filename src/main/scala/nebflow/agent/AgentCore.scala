@@ -297,7 +297,12 @@ object AgentCore:
     // GenerateImage（imagegen 双层批 2026-10-24，调试状态）：Nebula 专属生图件——
     // 同享本集【防声明逃逸】通道（真实授能 = RootOrchestrationTools 单点；编译期
     // seal 关时经 imageGenSealedStrip 从交付面剥除且本集条目随之不可达）。
-    "GenerateImage"
+    "GenerateImage",
+    // DeviceFileTransfer（agent 跨设备文件传输批 #3425，2026-11-29）：跨设备工作区
+    // 传输件——同享本集【防声明逃逸】通道（真实授能 = RootOrchestrationTools 单点 +
+    // 工具内 isRootAgent 身份闸双保险；agent.json/插件声明含 "*" 对非 Nebula 身份
+    // 不授能）。
+    "DeviceFileTransfer"
   )
 
   // 观测/浏览器动词面（作者 2026-11-22「BU 和 CU 的能力都通过插件来分发，不落 agent 直接的默认
@@ -540,7 +545,14 @@ object AgentCore:
     // 语义）：Nebula 面阻塞生图件——调用挂起至图成、结果走 Pop 面原位直出；
     // 编译期 seal 关时由 imageGenSealedStrip 在本消费点剥除（静态集与件数常量
     // 不动，friends seal 同款条件化口径）。
-    "GenerateImage"
+    "GenerateImage",
+    // DeviceFileTransfer（agent 跨设备文件传输批 #3425，2026-11-29）：跨设备工作区
+    // 传输（push/pull/status/cancel）——SendMessage 设备腿的**第四条、工作区语义**
+    // 通道（设计 §5.3：人面 Downloads / 截图回拉 / 派发附件三条存量通道语义全部不动）。
+    // 授权面 = SendMessage 先例：本集单点授能 + RootExclusiveTools 防声明逃逸 +
+    // 工具内 isRootAgent 身份闸双保险（根会话专属起步；delegate 经项目绑定放宽是
+    // 待裁定项，不进本批——设计「待你决定的事 1」的缺省顺序）。
+    "DeviceFileTransfer"
   )
 
   /**
@@ -673,8 +685,14 @@ object AgentCore:
    * **托管树退场批**：−`MergerRequest` / −`WorktreeContext` / −`WorkspaceSummary` /
    * −`WorkspaceReconcile`（26 → 22）——managed workspace 与 merger 全链退役，四名
    * 离开本集并从注册表删除（RetiredToolGuides 墓碑接管旧名调用）。
+   *
+   * **agent 跨设备文件传输批（#3425，2026-11-29）**：+`DeviceFileTransfer`（22 → 23；
+   * 与既有 `request_plugin_mount` 注入面的 Phase2d 钉值冲突史实见该 spec 既有红）
+   * ——跨设备工作区传输件（push/pull/status/cancel），SendMessage 设备腿之外的
+   * 第四条、工作区语义通道；授权面 = SendMessage 先例（本集单点 + RootExclusiveTools
+   * 防声明逃逸 + 工具内身份闸）。
    */
-  val RootOrchestrationToolsExpectedSize: Int = 22
+  val RootOrchestrationToolsExpectedSize: Int = 23
 
   /**
    * 退役工具迁移指引表（R2「一个 Mail 统一」批，2026-09-12；设计件 §A.3 C-1）。
