@@ -2,6 +2,7 @@ package nebflow.core.browser
 
 import io.circe.Json
 import io.circe.syntax.*
+
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Caller serializes this object's operations away from the CDP listener thread. */

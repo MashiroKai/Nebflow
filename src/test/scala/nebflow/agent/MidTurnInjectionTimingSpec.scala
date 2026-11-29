@@ -1,13 +1,12 @@
 package nebflow.agent
 
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
 import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
-import nebflow.actor.ActorSystem
-import nebflow.actor.{AgentCommand, AgentDef, AgentKind, AgentRecord}
+import nebflow.actor.{ActorSystem, AgentCommand, AgentDef, AgentKind, AgentRecord}
 import nebflow.core.delegate.DelegateNotify
 import nebflow.core.project.{FlowMapStore, NodeDef, NodeEngine, NodeLifecycle}
 import nebflow.shared.{

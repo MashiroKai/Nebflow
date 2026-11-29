@@ -1,31 +1,18 @@
 package nebflow.agent
 
-import cats.effect.{IO, Ref}
 import cats.effect.std.Dispatcher
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
 import io.circe.JsonObject
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorSystem, Behavior, Behaviors}
-import nebflow.actor.{AgentCommand, AgentEvent, AgentKind, AgentRecord}
-import nebflow.core.FileChangeTracker
+import nebflow.actor.{ActorSystem, AgentCommand, AgentEvent, AgentKind, AgentRecord, Behavior, Behaviors}
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.{BgTaskLedger, BgTaskOutputStore, BgTaskRegistry, FileLockManager, ShellSession}
-import nebflow.core.{RateLimiter, SessionStore}
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
-import nebflow.shared.{
-  FallbackAttempt,
-  LlmHandle,
-  LlmRequest,
-  LlmResponse,
-  Message,
-  MessageRole,
-  PathUtil,
-  StreamChunk,
-  ThinkingConfig,
-  SubAgentTask
-}
+import nebflow.shared.{FallbackAttempt, LlmHandle, LlmRequest, LlmResponse, Message, MessageRole, PathUtil, StreamChunk, SubAgentTask, ThinkingConfig}
 
 import scala.concurrent.duration.*
 

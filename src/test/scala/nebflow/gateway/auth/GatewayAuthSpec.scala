@@ -1,10 +1,9 @@
 package nebflow.gateway.auth
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import com.comcast.ip4s.{IpAddress, SocketAddress}
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 import nebflow.shared.TunnelOriginMark
 import org.http4s.headers.Authorization
 import org.http4s.{AuthScheme, Credentials, Header, Method, Request, Uri}

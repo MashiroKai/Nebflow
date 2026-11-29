@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Paths}
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicBoolean
+
 import scala.jdk.CollectionConverters.*
 
 /**

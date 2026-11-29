@@ -3,10 +3,9 @@ package nebflow.perception
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
+import nebflow.perception.PerceptionModel.*
 
 import java.nio.file.Files
-// 域类型嵌在 PerceptionModel 对象内（单文件单对象纪律），测试面直接摊平引用。
-import PerceptionModel.*
 
 /**
  * 感知域核心纯逻辑 spec（mail-perception-impl 批）。

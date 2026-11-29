@@ -3,8 +3,7 @@ package nebflow.core
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
-import nebflow.shared.FallbackExhaustedError
-import nebflow.shared.*
+import nebflow.shared.{FallbackExhaustedError, *}
 
 import java.nio.file.Files as JFiles
 

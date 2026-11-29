@@ -1,11 +1,9 @@
 package nebflow.gateway.auth
 
-import nebflow.gateway.*
-
-import cats.effect.IO
-import cats.effect.Ref
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import munit.FunSuite
+import nebflow.gateway.*
 
 /**
  * D6 bind-confirm pending state (phase 3c plan §8 component ①) — the

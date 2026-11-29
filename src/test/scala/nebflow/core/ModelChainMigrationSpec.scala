@@ -5,8 +5,7 @@ import munit.FunSuite
 import nebflow.actor.AgentDef
 import nebflow.core.presets.{ModelChainRegistry, PresetStore}
 import nebflow.core.tools.PresetResolver
-import nebflow.shared.AgentModelConfig
-import nebflow.shared.PathUtil // W1 shim: main had nebflow.core.PathUtil; PR moved it to shared
+import nebflow.shared.{AgentModelConfig, PathUtil} // W1 shim: main had nebflow.core.PathUtil; PR moved it to shared
 
 /**
  * ModelChainMigration — one-time preset→chain migration (boot call,

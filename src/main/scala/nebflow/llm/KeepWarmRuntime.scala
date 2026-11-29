@@ -2,7 +2,7 @@ package nebflow.llm
 
 import cats.effect.IO
 import cats.syntax.all.*
-import CacheWarming.Economics
+import nebflow.llm.CacheWarming.Economics
 import nebflow.shared.{Message, MessageRole, NebflowLogger}
 
 import scala.collection.mutable

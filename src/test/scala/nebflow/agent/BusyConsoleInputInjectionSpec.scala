@@ -1,14 +1,12 @@
 package nebflow.agent
 
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
-import io.circe.Json
-import io.circe.JsonObject
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
-import nebflow.actor.ActorSystem
-import nebflow.actor.{AgentCommand, AgentDef}
+import nebflow.actor.{ActorSystem, AgentCommand, AgentDef}
 import nebflow.shared.{
   ContentBlock,
   FallbackAttempt,

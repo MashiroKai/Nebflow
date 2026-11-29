@@ -1,13 +1,13 @@
 package nebflow.llm.providers
 
-import cats.effect.IO
-import cats.effect.Ref
+import cats.effect.{IO, Ref}
 import munit.CatsEffectSuite
 import nebflow.llm.SendMessageParams
 import nebflow.shared.{Message, MessageRole, StreamChunk}
-import scala.jdk.CollectionConverters.*
 import sttp.capabilities.fs2.Fs2Streams
 import sttp.client4.{GenericRequest, Response, StreamBackend}
+
+import scala.jdk.CollectionConverters.*
 
 /**
  * #256 (author ruling 2026-09-13): the silent-drop path in AnthropicAdapter — a

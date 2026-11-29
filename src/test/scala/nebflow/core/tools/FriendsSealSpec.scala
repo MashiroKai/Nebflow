@@ -2,12 +2,12 @@ package nebflow.core.tools
 
 import cats.effect.IO
 import cats.syntax.all.*
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.FriendsSealKit
+import nebflow.actor.AgentDef
 import nebflow.agent.AgentCore
-import nebflow.actor.AgentDef // W1 shim: main had nebflow.agent.AgentDef; the merge moved it to actor
 import nebflow.core.FriendsSeal
 
 /**

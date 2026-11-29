@@ -1,20 +1,20 @@
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.agent.SharedResources
-import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
+import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{NebflowServiceConfig, ServiceLlmConfig, ThinkingConfig, UiMessage}
 
 import java.nio.file.{Files, Paths}
+
 import scala.concurrent.duration.*
 
 /**

@@ -1,10 +1,11 @@
 package nebflow.gateway.ws
 
-import cats.effect.{IO, Ref}
 import cats.effect.std.Queue
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import munit.Assertions.*
 import nebflow.actor.{ActorPath, ActorRef, AgentCommand}
+
 import scala.concurrent.duration.*
 
 /** Existing boundary assertions, run in order on the same actor and queues. */

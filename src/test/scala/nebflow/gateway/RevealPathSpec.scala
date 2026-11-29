@@ -12,6 +12,7 @@
 package nebflow.gateway
 
 import cats.effect.unsafe.implicits.global
+
 import java.nio.file.{Files, Path}
 
 class RevealPathSpec extends munit.FunSuite:

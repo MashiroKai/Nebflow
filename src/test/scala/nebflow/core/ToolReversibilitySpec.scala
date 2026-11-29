@@ -2,8 +2,8 @@ package nebflow.core
 
 import io.circe.JsonObject
 import io.circe.syntax.*
-import nebflow.core.tools.BashTool
 import munit.CatsEffectSuite
+import nebflow.core.tools.BashTool
 
 class ToolReversibilitySpec extends CatsEffectSuite:
 

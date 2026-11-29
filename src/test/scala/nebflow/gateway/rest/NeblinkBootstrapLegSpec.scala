@@ -1,9 +1,5 @@
 package nebflow.gateway.rest
 
-import nebflow.gateway.*
-
-import nebflow.neblink.core.*
-
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import io.circe.Json
@@ -13,9 +9,9 @@ import nebflow.agent.SharedResources
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
+import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
-import nebflow.neblink.core.LogtoConfig
-import nebflow.neblink.core.NeblinkService
+import nebflow.neblink.core.{LogtoConfig, NeblinkService, *}
 import nebflow.shared.*
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*

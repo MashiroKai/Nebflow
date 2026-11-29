@@ -1,10 +1,9 @@
 package nebflow.gateway.rest
 
-import nebflow.gateway.*
-
 import io.circe.Json
 import io.circe.syntax.*
 import munit.FunSuite
+import nebflow.gateway.*
 
 /**
  * #303 D1/D5 — RefResolver unit tests.

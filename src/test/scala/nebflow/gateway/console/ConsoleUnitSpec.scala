@@ -1,12 +1,11 @@
 package nebflow.gateway.console
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import fs2.Stream
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 import org.http4s.websocket.WebSocketFrame
 
 /**

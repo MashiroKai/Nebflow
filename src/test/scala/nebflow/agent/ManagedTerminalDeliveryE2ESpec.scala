@@ -1,17 +1,16 @@
 package nebflow.agent
 
-import cats.effect.{IO, Ref}
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import fs2.Stream
 import io.circe.Json
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorPath, ActorRef, ActorSystem, AgentCommand, AgentDef, AgentEvent, AgentKind, AgentRecord}
-import nebflow.core.FileChangeTracker
+import nebflow.core.mail.{CompletionDebtStore, SessionMailbox}
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
-import nebflow.core.{RateLimiter, SessionStore}
-import nebflow.core.mail.{CompletionDebtStore, SessionMailbox}
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{
   FallbackAttempt,

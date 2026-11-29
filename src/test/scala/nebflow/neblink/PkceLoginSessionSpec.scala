@@ -1,13 +1,12 @@
 package nebflow.neblink
 
-import nebflow.neblink.identity.*
-import nebflow.neblink.logto.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.Json
 import io.circe.syntax.*
 import munit.FunSuite
+import nebflow.neblink.identity.*
+import nebflow.neblink.logto.*
 
 /**
  * PKCE login single-flight state machine + DeviceCredential backward

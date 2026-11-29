@@ -7,6 +7,7 @@ import io.circe.Json
 import munit.FunSuite
 
 import java.util.UUID
+
 import scala.concurrent.duration.*
 
 /**

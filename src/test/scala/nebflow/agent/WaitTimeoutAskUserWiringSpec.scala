@@ -4,23 +4,10 @@ import cats.effect.std.Dispatcher
 import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
-import nebflow.actor.{
-  AgentCommand,
-  AgentDef,
-  AgentKind,
-  AgentRecord,
-  AgentStatus,
-  InteractionAnswered,
-  InteractionHubCommand,
-  InteractionKind,
-  InteractionReply,
-  InteractionRequest,
-  status
-}
-import nebflow.actor.{ActorRef, ActorSystem, Behavior, Behaviors}
+import nebflow.actor.{ActorRef, ActorSystem, AgentCommand, AgentDef, AgentKind, AgentRecord, AgentStatus, Behavior, Behaviors, InteractionAnswered, InteractionHubCommand, InteractionKind, InteractionReply, InteractionRequest, status}
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.processor.TaskStuckWatcher
 import nebflow.core.task.FileTaskStore

@@ -6,9 +6,9 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import scala.concurrent.duration.*
+import nebflow.pilogic.LoopTestKit.*
 
-import LoopTestKit.*
+import scala.concurrent.duration.*
 
 /**
  * 采纳 29 位点逐一适配（增量轮）：每位点在循环对应阶段的真实触发 + 效果消费 +

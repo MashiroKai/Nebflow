@@ -2,10 +2,9 @@ package nebflow.llm.providers
 
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
-import io.circe.Json
-import io.circe.JsonObject
 import io.circe.parser.parse
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.llm.{ProviderSearchKind, SendMessageParams}
 import nebflow.shared.*

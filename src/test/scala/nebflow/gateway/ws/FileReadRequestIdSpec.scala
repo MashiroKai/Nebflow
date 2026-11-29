@@ -1,11 +1,12 @@
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-import nebflow.shared.NebflowLogger
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import munit.CatsEffectSuite
+import nebflow.gateway.*
+import nebflow.shared.NebflowLogger
+
 import java.nio.file.Files
 
 class FileReadRequestIdSpec extends CatsEffectSuite:

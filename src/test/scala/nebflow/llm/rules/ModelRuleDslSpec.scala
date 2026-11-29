@@ -1,9 +1,9 @@
 package nebflow.llm.rules
 
-import java.time.LocalDateTime
-
 import munit.FunSuite
 import nebflow.llm.rules.ModelRuleDsl.*
+
+import java.time.LocalDateTime
 
 /**
  * 模型分配规则 DSL（P2）验收：

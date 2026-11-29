@@ -13,8 +13,8 @@ import nebflow.gateway.{GatewaySessionStore, RestApiRoutes}
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{NebflowServiceConfig, PathUtil, ServiceLlmConfig, ThinkingConfig}
 import org.http4s.circe.CirceEntityCodec.{circeEntityDecoder, circeEntityEncoder}
-import org.http4s.{Headers, HttpRoutes, Method, Request, Response, Status, Uri}
 import org.http4s.server.websocket.WebSocketBuilder2
+import org.http4s.{Headers, HttpRoutes, Method, Request, Response, Status, Uri}
 
 import java.nio.file.Files
 

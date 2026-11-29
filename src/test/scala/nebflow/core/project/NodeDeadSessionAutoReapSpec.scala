@@ -6,8 +6,7 @@ import fs2.Stream
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorSystem, Behaviors}
-import nebflow.actor.{AgentCommand, AgentEvent, AgentKind, AgentRecord}
+import nebflow.actor.{ActorSystem, AgentCommand, AgentEvent, AgentKind, AgentRecord, Behaviors}
 import nebflow.agent.{AgentLibrary, SharedResources, SpecResources}
 import nebflow.core.processor.TaskStuckWatcher
 import nebflow.core.task.FileTaskStore

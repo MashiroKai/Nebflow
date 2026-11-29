@@ -1,11 +1,12 @@
 package nebflow.agent
 
-import munit.FunSuite
 import cats.effect.unsafe.implicits.global
-import nebflow.actor.AgentCommand
 import io.circe.parser.decode
 import io.circe.syntax.*
+import munit.FunSuite
+import nebflow.actor.AgentCommand
 import nebflow.shared.PathUtil
+
 import scala.compiletime.uninitialized
 
 /**

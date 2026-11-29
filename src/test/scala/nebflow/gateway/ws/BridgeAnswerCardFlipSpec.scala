@@ -1,15 +1,15 @@
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.core.SessionStore
+import nebflow.gateway.*
 import nebflow.shared.UiMessage
 
 import java.nio.file.Files
+
 import scala.jdk.CollectionConverters.*
 
 /**

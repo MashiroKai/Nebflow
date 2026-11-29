@@ -1,8 +1,8 @@
 package nebflow.core.tools
 
 import cats.effect.{IO, Ref}
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorRef, ActorSystem, AgentCommand, Behavior, Behaviors}
 import nebflow.core.processor.LoopGuard

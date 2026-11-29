@@ -1,13 +1,14 @@
 package nebflow.shared
 
-import io.circe.Json
-import io.circe.syntax.*
 import cats.effect.IO
 import cats.syntax.all.*
+import io.circe.Json
+import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.core.SessionStore
 
 import java.nio.file.{Files, Path}
+
 import scala.jdk.CollectionConverters.*
 
 /**

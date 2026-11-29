@@ -1,7 +1,7 @@
 package nebflow.agent
 
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import munit.CatsEffectSuite
@@ -11,6 +11,7 @@ import nebflow.db.{Db, DbConfig, PendingStream, ReadResult}
 import nebflow.shared.UiMessage
 
 import java.nio.file.Files
+
 import scala.concurrent.duration.*
 
 /**

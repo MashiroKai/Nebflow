@@ -1,12 +1,11 @@
 package nebflow.gateway.rest
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 import nebflow.shared.*
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*

@@ -1,23 +1,20 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.relay.*
-
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
 import munit.CatsEffectSuite
 import nebflow.core.tools.{P2pPathDecision, P2pProbePolicy, P2pReachability}
-import nebflow.shared.PathUtil
-import nebflow.shared.PeerInfo
+import nebflow.neblink.core.*
+import nebflow.neblink.relay.*
+import nebflow.shared.{PathUtil, PeerInfo}
 
 import java.net.{InetAddress, InetSocketAddress, ServerSocket, Socket}
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths, StandardOpenOption}
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.{ConcurrentLinkedQueue, CopyOnWriteArrayList}
 
 import scala.concurrent.duration.*
 

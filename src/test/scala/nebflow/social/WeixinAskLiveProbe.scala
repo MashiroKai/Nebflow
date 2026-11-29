@@ -1,7 +1,7 @@
 package nebflow.social
 
-import cats.effect.{Deferred, IO}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{Deferred, IO}
 import com.sun.net.httpserver.{HttpExchange, HttpServer}
 import io.circe.Json
 import io.circe.syntax.*
@@ -13,6 +13,7 @@ import nebflow.shared.NebflowLogger
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Paths}
+
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 import scala.sys.process.*

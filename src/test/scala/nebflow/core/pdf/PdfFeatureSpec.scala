@@ -6,6 +6,7 @@ import cats.syntax.all.*
 import munit.CatsEffectSuite
 
 import java.nio.charset.StandardCharsets
+
 import scala.concurrent.duration.*
 
 /**

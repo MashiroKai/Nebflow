@@ -1,11 +1,10 @@
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import io.circe.Json
 import munit.FunSuite
+import nebflow.gateway.*
 import nebflow.shared.PathUtil
 
 /**

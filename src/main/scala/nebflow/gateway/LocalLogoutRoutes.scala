@@ -2,8 +2,8 @@ package nebflow.gateway
 
 import cats.effect.IO
 import cats.syntax.all.*
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import nebflow.neblink.identity.DeviceCredential
 import nebflow.neblink.logto.LogtoAuthCode
 import nebflow.shared.PathUtil

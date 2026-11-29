@@ -2,12 +2,12 @@ package nebflow.agent
 
 import cats.effect.IO
 import cats.syntax.all.*
-import io.circe.syntax.*
 import io.circe.Json
+import io.circe.syntax.*
+import munit.CatsEffectSuite
 import nebflow.actor.*
 import nebflow.pilogic.*
 import nebflow.shared.{StreamChunk, ToolCall, ToolExecResult}
-import munit.CatsEffectSuite
 
 import scala.collection.mutable
 

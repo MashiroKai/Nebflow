@@ -6,9 +6,9 @@ import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.agent.SharedResources
+import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.{FileLockManager, ScheduleTool, ToolContext, ToolError}
-import nebflow.core.compact.HistoryArchiver
 import nebflow.llm.ModelCandidate
 import nebflow.shared.ThinkingConfig
 

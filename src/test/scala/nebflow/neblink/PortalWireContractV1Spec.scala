@@ -1,10 +1,9 @@
 package nebflow.neblink
 
-import nebflow.neblink.portal.*
-
-import io.circe.{HCursor, Json, JsonObject}
 import io.circe.parser.parse
+import io.circe.{HCursor, Json, JsonObject}
 import munit.FunSuite
+import nebflow.neblink.portal.*
 
 import java.nio.charset.StandardCharsets.UTF_8
 import java.util.{Arrays, Base64}

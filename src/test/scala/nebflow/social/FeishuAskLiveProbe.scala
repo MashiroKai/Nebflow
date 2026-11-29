@@ -1,11 +1,11 @@
 package nebflow.social
 
-import cats.effect.{Deferred, IO}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{Deferred, IO}
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.agent.InteractionHub
 import nebflow.actor.*
+import nebflow.agent.InteractionHub
 import nebflow.shared.NebflowLogger
 
 import scala.concurrent.duration.*

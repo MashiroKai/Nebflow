@@ -1,11 +1,9 @@
 package nebflow.core.delegate
 
-import cats.effect.IO
-import cats.effect.Ref
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
-import io.circe.Json
 import io.circe.syntax.*
-import io.circe.JsonObject
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.actor.*
 import nebflow.core.*
@@ -17,6 +15,7 @@ import nebflow.gateway.{ProcessRecorder, WsHub}
 import nebflow.shared.*
 
 import java.nio.file.{Files, Paths}
+
 import scala.concurrent.duration.*
 
 /**

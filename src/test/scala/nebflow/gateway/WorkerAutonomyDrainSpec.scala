@@ -1,11 +1,12 @@
 package nebflow.gateway
 
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import munit.CatsEffectSuite
 import nebflow.core.ExecutorRoleGate
 
 import java.nio.file.Files
+
 import scala.concurrent.duration.*
 
 /**

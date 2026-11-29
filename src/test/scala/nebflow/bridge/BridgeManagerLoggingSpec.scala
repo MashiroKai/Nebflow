@@ -1,9 +1,8 @@
 package nebflow.bridge
 
 import cats.effect.{IO, Ref}
-import ch.qos.logback.classic.Level
-import ch.qos.logback.classic.Logger as LogbackLogger
 import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.classic.{Level, Logger as LogbackLogger}
 import ch.qos.logback.core.read.ListAppender
 import io.circe.Json
 import munit.CatsEffectSuite

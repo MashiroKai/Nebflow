@@ -1,18 +1,19 @@
 package nebflow.gateway
 
-import cats.effect.{IO, Ref}
 import cats.effect.std.Dispatcher
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import com.sun.net.httpserver.HttpServer
-import java.net.InetSocketAddress
-import java.nio.file.Files
-import java.util.concurrent.atomic.AtomicInteger
 import munit.CatsEffectSuite
 import nebflow.neblink.core.*
 import nebflow.neblink.identity.*
 import nebflow.shared.*
 import org.http4s.*
 import org.typelevel.ci.CIString
+
+import java.net.InetSocketAddress
+import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicInteger
 
 class AutoLoginCallbackIntegrationSpec extends CatsEffectSuite:
   private val target = "https://mystand.space/settings?x=1"

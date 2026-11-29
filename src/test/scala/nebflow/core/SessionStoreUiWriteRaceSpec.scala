@@ -1,12 +1,14 @@
 package nebflow.core
 
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.testkit.TestControl
-import scala.concurrent.duration.*
+import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import munit.CatsEffectSuite
 import nebflow.shared.UiMessage
+
 import java.nio.file.Files
+
+import scala.concurrent.duration.*
 
 class SessionStoreUiWriteRaceSpec extends CatsEffectSuite:
 

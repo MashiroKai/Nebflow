@@ -1,8 +1,9 @@
 package nebflow.llm
 
-import cats.effect.{Deferred, IO, Ref, Resource}
 import cats.effect.std.Mutex
+import cats.effect.{Deferred, IO, Ref, Resource}
 import cats.syntax.all.*
+
 import scala.concurrent.duration.*
 
 /** Independent in-memory FIFO admission prototype; a restart discards queued waiters. */

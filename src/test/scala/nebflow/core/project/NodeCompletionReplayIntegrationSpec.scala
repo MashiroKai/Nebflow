@@ -8,6 +8,7 @@ import munit.CatsEffectSuite
 import nebflow.actor.ActorSystem
 import nebflow.agent.SpecResources
 import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk}
+
 import scala.concurrent.duration.*
 
 /** E01's scripted, concurrent two-upstream/one-downstream fixture, adapted as an executable test. */

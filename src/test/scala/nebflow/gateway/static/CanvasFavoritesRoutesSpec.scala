@@ -1,10 +1,9 @@
 package nebflow.gateway.static
 
-import nebflow.gateway.*
-
 import io.circe.Json
 import io.circe.syntax.*
 import munit.FunSuite
+import nebflow.gateway.*
 
 /**
  * 文档收藏引擎侧归一化纯函数钉（项 5 · 2026-11-23）：

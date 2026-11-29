@@ -1,11 +1,12 @@
 package nebflow.agent
 
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
+import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
-import io.circe.{Json, JsonObject}
+import fs2.Stream
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.FunSuite
 import nebflow.actor.*
 import nebflow.core.ask.*
@@ -26,7 +27,7 @@ import nebflow.shared.{
   ThinkingConfig,
   ToolCall
 }
-import fs2.Stream
+
 import scala.concurrent.duration.*
 
 class AskDelegationIntegrationSpec extends FunSuite:

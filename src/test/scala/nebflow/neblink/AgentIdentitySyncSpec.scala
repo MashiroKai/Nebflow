@@ -1,12 +1,11 @@
 package nebflow.neblink
 
-import nebflow.neblink.sync.*
-
 import cats.effect.IO
-import io.circe.syntax.*
 import io.circe.Json
+import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.core.entity.AgentIdentityStore
+import nebflow.neblink.sync.*
 import nebflow.shared.PathUtil
 
 import java.util.Base64

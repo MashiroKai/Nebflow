@@ -2,18 +2,18 @@ package nebflow.neblink.logto
 
 import cats.effect.IO
 import cats.syntax.all.*
-import io.circe.{Json, parser}
 import io.circe.syntax.*
+import io.circe.{Json, parser}
 import nebflow.neblink.core.OutboundHttpClients
 import nebflow.shared.NebflowLogger
 
-import java.net.URI
-import java.net.URLEncoder
 import java.net.http.{HttpRequest, HttpResponse}
+import java.net.{URI, URLEncoder}
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
+
 import scala.concurrent.duration.*
 
 /**

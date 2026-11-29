@@ -1,9 +1,5 @@
 package nebflow.gateway.console
 
-import nebflow.gateway.*
-
-import nebflow.neblink.core.*
-
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import io.circe.Json
@@ -13,13 +9,13 @@ import nebflow.agent.SharedResources
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
+import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
-import nebflow.neblink.core.NeblinkService
+import nebflow.neblink.core.{NeblinkService, *}
 import nebflow.shared.*
-import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.headers.Authorization
-import org.http4s.{AuthScheme, Credentials, Method, Request, Status, Uri}
+import org.http4s.{AuthScheme, Credentials, Method, Request, Status, Uri, *}
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files

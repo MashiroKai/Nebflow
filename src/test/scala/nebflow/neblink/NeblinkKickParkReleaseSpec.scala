@@ -1,19 +1,19 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.identity.*
-import nebflow.neblink.logto.*
-import nebflow.neblink.relay.*
-
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
 import io.circe.Json
 import io.circe.parser.parse
 import munit.CatsEffectSuite
+import nebflow.neblink.core.*
+import nebflow.neblink.identity.*
+import nebflow.neblink.logto.*
+import nebflow.neblink.relay.*
 import nebflow.shared.PathUtil
 
 import java.nio.file.Files
+
 import scala.concurrent.duration.*
 
 /**

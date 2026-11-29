@@ -1,13 +1,13 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.logto.*
-
 import cats.effect.IO
 import io.circe.Json
 import munit.CatsEffectSuite
+import nebflow.neblink.core.*
+import nebflow.neblink.logto.*
 
 import java.nio.charset.StandardCharsets
+
 import scala.collection.mutable.ListBuffer
 
 /**

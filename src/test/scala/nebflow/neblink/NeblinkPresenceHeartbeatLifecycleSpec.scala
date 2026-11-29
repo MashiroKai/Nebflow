@@ -1,8 +1,5 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.relay.*
-
 import cats.effect.IO
 import cats.effect.kernel.Resource
 import cats.effect.std.Dispatcher
@@ -16,6 +13,8 @@ import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
 import nebflow.gateway.RestApiRoutes
 import nebflow.llm.ModelCandidate
+import nebflow.neblink.core.*
+import nebflow.neblink.relay.*
 import nebflow.shared.*
 import org.http4s.HttpApp
 import org.http4s.ember.server.EmberServerBuilder

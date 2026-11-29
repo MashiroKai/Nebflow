@@ -1,7 +1,7 @@
 package nebflow.llm
 
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import com.sun.net.httpserver.{HttpExchange, HttpServer}
 import io.circe.{Json, parser}
@@ -11,6 +11,7 @@ import nebflow.shared.*
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicReference
+
 import scala.concurrent.duration.*
 
 /**

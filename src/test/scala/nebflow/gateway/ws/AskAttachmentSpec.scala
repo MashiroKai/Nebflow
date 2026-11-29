@@ -1,12 +1,11 @@
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-
 import cats.effect.unsafe.implicits.global
 import io.circe.Json
 import io.circe.syntax.*
 import munit.FunSuite
 import nebflow.core.tools.ImageInject
+import nebflow.gateway.*
 import nebflow.shared.{ContentBlock, UiMessage}
 
 import java.util.Base64

@@ -13,18 +13,17 @@
  */
 package nebflow.core.project
 
-import cats.effect.{IO, Ref}
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import io.circe.Json
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentKind, AgentRecord}
 import nebflow.agent.SharedResources
-import nebflow.core.FileChangeTracker
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
-import nebflow.core.{RateLimiter, SessionStore}
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.ProviderHealthMonitor
 import nebflow.shared.{PathUtil, ThinkingConfig}
 

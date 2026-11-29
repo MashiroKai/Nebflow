@@ -6,10 +6,10 @@ import cats.syntax.all.*
 import io.circe.parser.parse
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
+import munit.CatsEffectSuite
 import nebflow.llm.SendMessageParams
 import nebflow.shared.*
 import nebflow.shared.given
-import munit.CatsEffectSuite
 import sttp.capabilities.fs2.Fs2Streams
 import sttp.client4.{GenericRequest, Response, StreamBackend}
 

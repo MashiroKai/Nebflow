@@ -1,10 +1,9 @@
 package nebflow.gateway.static
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.syntax.all.*
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 import org.http4s.*
 import org.http4s.dsl.io.*
 import org.http4s.headers.*

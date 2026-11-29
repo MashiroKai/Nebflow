@@ -1,8 +1,5 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.relay.*
-
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
@@ -11,6 +8,8 @@ import io.circe.parser.parse
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.core.tools.{RelayExecAudit, RemoteExecutor, ToolContext}
+import nebflow.neblink.core.*
+import nebflow.neblink.relay.*
 import nebflow.shared.{PathUtil, PeerInfo}
 
 import java.nio.file.Files

@@ -1,14 +1,14 @@
 package nebflow.neblink
 
+import cats.effect.IO
+import cats.effect.unsafe.implicits.global
+import com.sun.net.httpserver.{HttpExchange, HttpServer}
+import munit.FunSuite
 import nebflow.neblink.attachment.*
 import nebflow.neblink.core.*
 import nebflow.neblink.social.*
 
-import cats.effect.IO
-import cats.effect.unsafe.implicits.global
-import com.sun.net.httpserver.{HttpExchange, HttpServer}
 import java.net.InetSocketAddress
-import munit.FunSuite
 
 /**
  * 补件批 4b1 · 件①：**E4 回执调用点**（fail-closed 闸 + 唯一调用链）。

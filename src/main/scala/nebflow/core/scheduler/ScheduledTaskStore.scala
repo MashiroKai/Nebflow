@@ -1,7 +1,7 @@
 package nebflow.core.scheduler
 
-import cats.effect.{IO, Resource}
 import cats.effect.std.Semaphore
+import cats.effect.{IO, Resource}
 import cats.syntax.all.*
 import io.circe.parser.decode
 import io.circe.syntax.*

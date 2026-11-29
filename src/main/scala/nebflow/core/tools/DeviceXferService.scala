@@ -5,9 +5,7 @@ import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.delegate.RemoteAttachments
-import nebflow.core.xfer.XferDigest
-import nebflow.core.xfer.EgressWhitelist
-import nebflow.core.xfer.FileTransferAction
+import nebflow.core.xfer.{EgressWhitelist, FileTransferAction, XferDigest}
 import nebflow.shared.{AttachContract, NebflowLogger, PathUtil, PeerInfo}
 
 import java.util.Base64

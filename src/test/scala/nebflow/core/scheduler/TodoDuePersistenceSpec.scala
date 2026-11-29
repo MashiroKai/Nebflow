@@ -1,12 +1,13 @@
 package nebflow.core.scheduler
 
 import cats.effect.IO
+import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.parser.parse
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import cats.effect.unsafe.implicits.global
+
 import java.nio.file.Paths
 
 object TodoOccurrenceCrashChild:

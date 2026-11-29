@@ -4,11 +4,10 @@ import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import munit.CatsEffectSuite
 import nebflow.shared.*
-
-import scala.concurrent.duration.*
-
 import sttp.capabilities.fs2.Fs2Streams
 import sttp.client4.StreamBackend
+
+import scala.concurrent.duration.*
 
 /**
  * 统一模型层 golden（模型分配规则引擎 P1，行为等价）：新 `ModelDecision` 与旧直接调用逐项相等。

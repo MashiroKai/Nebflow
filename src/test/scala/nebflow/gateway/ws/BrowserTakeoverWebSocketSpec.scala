@@ -2,20 +2,22 @@ package nebflow.gateway.ws
 
 import cats.effect.{IO, Ref}
 import com.comcast.ip4s.*
+import io.circe.Json
 import munit.CatsEffectSuite
 import nebflow.agent.SharedResources
-import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.core.task.FileTaskStore
+import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.gateway.{BrowserTakeoverQueryFixture, GatewaySessionStore, OwnerIdentity, WebSocketRoutes, WsHub}
-import io.circe.Json
-import java.util.concurrent.atomic.AtomicInteger
 import nebflow.llm.ModelCandidate
 import nebflow.neblink.identity.{DeviceCredential, LogtoRefresh}
 import nebflow.shared.{NebflowServiceConfig, PathUtil, ServiceLlmConfig, ThinkingConfig}
 import org.http4s.ember.server.EmberServerBuilder
 import org.http4s.server.Router
+
 import java.nio.charset.StandardCharsets
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicInteger
+
 import scala.concurrent.duration.*
 
 /** Real HTTP upgrade and server-frame coverage; successful leased query requires a browser fixture. */

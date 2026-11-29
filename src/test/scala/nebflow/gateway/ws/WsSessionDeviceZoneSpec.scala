@@ -7,11 +7,12 @@ import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorPath, ActorRef, AgentCommand, AgentKind, AgentRecord, AgentStatus}
 import nebflow.agent.SharedResources
-import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.core.task.FileTaskStore
+import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.gateway.{GatewaySessionStore, WebSocketRoutes}
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{NebflowServiceConfig, PathUtil, ServiceLlmConfig, ThinkingConfig}
+
 import scala.concurrent.duration.*
 
 class WsSessionDeviceZoneSpec extends CatsEffectSuite:

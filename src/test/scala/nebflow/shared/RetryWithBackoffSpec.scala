@@ -1,10 +1,10 @@
 /* Phase 3 去重(行为保持重构,2026-09-25)。 */
 package nebflow.shared
 
-import Retry.*
 import cats.effect.IO
 import cats.effect.testkit.TestControl
 import munit.CatsEffectSuite
+import nebflow.shared.Retry.*
 
 import scala.concurrent.duration.*
 

@@ -1,28 +1,20 @@
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.actor.{
-  AskOrigin,
-  ActorSystem,
-  InteractionAnswered,
-  InteractionHubCommand,
-  InteractionKind,
-  InteractionReply,
-  InteractionRequest
-}
+import nebflow.actor.{ActorSystem, AskOrigin, InteractionAnswered, InteractionHubCommand, InteractionKind, InteractionReply, InteractionRequest}
 import nebflow.agent.InteractionHub
 import nebflow.core.SessionStore
+import nebflow.gateway.*
 import nebflow.shared.UiMessage
 
 import java.nio.file.{Files, Paths}
-import scala.jdk.CollectionConverters.*
+
 import scala.concurrent.duration.*
+import scala.jdk.CollectionConverters.*
 
 /**
  * 作答落库归属批（2026-11-03，作者报障「回答后台智能体的提问泄漏进主会话」）。

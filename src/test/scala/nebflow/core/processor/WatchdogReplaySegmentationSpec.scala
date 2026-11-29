@@ -2,8 +2,7 @@ package nebflow.core.processor
 
 import cats.effect.IO
 import munit.CatsEffectSuite
-
-import WatchdogReplayCore.{Result, Row, Status, Verdict}
+import nebflow.core.processor.WatchdogReplayCore.{Result, Row, Status, Verdict}
 
 /**
  * **分段断言的判别力实证**（2026-09-12 `wdreplayfix` 批，R1′）——「只让测试变绿 = 不通过」，

@@ -1,18 +1,17 @@
 package nebflow.neblink
 
+import io.circe.parser.parse
 import nebflow.neblink.core.*
 import nebflow.neblink.identity.*
 import nebflow.neblink.logto.*
-
-import io.circe.parser.parse
 
 import java.io.{BufferedInputStream, ByteArrayOutputStream, InputStream, OutputStream}
 import java.net.{InetAddress, ServerSocket, Socket, SocketException}
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Base64
-import java.util.concurrent.{ConcurrentHashMap, ConcurrentLinkedQueue, CopyOnWriteArrayList}
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.{ConcurrentHashMap, ConcurrentLinkedQueue, CopyOnWriteArrayList}
 
 /**
  * Local wire-accurate fixture for the NebLink Server's device + relay-ws

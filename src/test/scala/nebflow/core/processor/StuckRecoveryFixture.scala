@@ -5,16 +5,8 @@ import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorRef, ActorSystem, Behavior, Behaviors}
-import nebflow.actor.{AgentCommand, AgentEvent, AgentKind, AgentRecord, AgentStatus, sessionId}
+import nebflow.actor.{ActorRef, ActorSystem, AgentCommand, AgentDef, AgentEvent, AgentKind, AgentRecord, AgentStatus, Behavior, Behaviors, sessionId}
 import nebflow.agent.*
-import nebflow.actor.{
-  AgentCommand,
-  AgentDef,
-  AgentKind,
-  AgentRecord
-} // W1 shim: main exported these from nebflow.agent (protocol/AgentState); the merge moved them to actor
-import nebflow.core.FileChangeTracker
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.project.{
   FeedbackRouter,
@@ -30,7 +22,7 @@ import nebflow.core.project.{
 }
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
-import nebflow.core.{RateLimiter, SessionStore}
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.gateway.WsHub
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.{

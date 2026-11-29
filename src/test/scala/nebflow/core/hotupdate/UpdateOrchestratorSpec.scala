@@ -3,15 +3,14 @@ package nebflow.core.hotupdate
 import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import munit.CatsEffectSuite
-
-import scala.concurrent.duration.*
-
 import nebflow.agent.{AgentLibrary, SharedResources}
 import nebflow.core.hotrestart.{HotRestart, HotRestartIntent, RestartMode, SuccessorGate}
 import nebflow.core.project.{FlowMapStore, NodeDef, NodeLifecycle, ProjectDef, ProjectRuntime, ProjectRuntimeRegistry}
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.{LlmInterface, ModelCandidate}
 import nebflow.shared.{LlmHandle, PathUtil, ThinkingConfig}
+
+import scala.concurrent.duration.*
 
 /**
  * 统一更新编排器定向验收（hotupdate 批 1 · 设计 §4 / §11 批 1；裁定 2/4/7/9/10）。

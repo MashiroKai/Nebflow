@@ -1,7 +1,6 @@
 package nebflow.core.desktop
 
 import munit.FunSuite
-
 import nebflow.agent.AgentCore
 import nebflow.core.plugin.PluginRegistry
 import nebflow.core.tools.{BrowserVerbNames, DesktopVerbNames, ToolRegistry}

@@ -1,10 +1,12 @@
 package nebflow.gateway
 
-import cats.effect.{Async, Ref}
 import cats.effect.syntax.all.*
+import cats.effect.{Async, Ref}
 import cats.syntax.all.*
 import io.circe.Json
+
 import java.util.concurrent.atomic.AtomicReference
+
 import scala.concurrent.duration.FiniteDuration
 
 private[nebflow] object TakeoverSettler:

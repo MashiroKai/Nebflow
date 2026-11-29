@@ -1,11 +1,11 @@
 package nebflow.gateway
 
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
-import nebflow.shared.{NebflowServiceConfig, PathUtil}
-import org.http4s.implicits.*
+import cats.effect.{IO, Ref}
 import munit.FunSuite
+import nebflow.shared.{NebflowServiceConfig, PathUtil}
 import org.http4s.*
+import org.http4s.implicits.*
 import org.typelevel.ci.CIString
 
 class LocalAutoLoginSecuritySpec extends FunSuite:

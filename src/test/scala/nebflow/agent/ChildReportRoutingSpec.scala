@@ -3,9 +3,10 @@ package nebflow.agent
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
-import java.nio.file.Files
 import nebflow.core.mail.SessionMailbox
 import nebflow.shared.PathUtil
+
+import java.nio.file.Files
 
 /**
  * Behaviour-level spec for the TWO delivery legs of child progress and their ORDER

@@ -8,11 +8,11 @@ import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.agent.ToolGateHarness
-import nebflow.shared.project.ProjectBinding
 import nebflow.core.project.{ProjectDef, ProjectOrigin, ProjectRuntime, ProjectRuntimeRegistry}
 import nebflow.core.tools.{RemoteExecutor, ShellSession, ToolContext}
 import nebflow.neblink.core.*
 import nebflow.neblink.relay.*
+import nebflow.shared.project.ProjectBinding
 import nebflow.shared.{PathUtil, PeerInfo, ToolCall, ToolExecResult}
 
 import java.net.http.WebSocket as JdkWebSocket

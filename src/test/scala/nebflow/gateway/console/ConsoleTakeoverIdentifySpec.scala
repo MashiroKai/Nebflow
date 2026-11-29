@@ -1,11 +1,10 @@
 package nebflow.gateway.console
 
-import nebflow.gateway.*
-
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 
 /**
  * 控制台单实例 · **在带身份声明**（2026-11-03 作者报障「手机端和电脑端同时在线，

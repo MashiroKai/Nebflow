@@ -1,12 +1,12 @@
 package nebflow.agent
 
-import cats.effect.{IO, Ref}
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.FunSuite
 import nebflow.actor.*
 import nebflow.core.ask.*
@@ -16,6 +16,7 @@ import nebflow.core.tools.{FileLockManager, ShellSession}
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.*
+
 import scala.concurrent.duration.*
 
 /** Same workspace and ordinary pipeline; Ask differs only in its session definition and extras. */

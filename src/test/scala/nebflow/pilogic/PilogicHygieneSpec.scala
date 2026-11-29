@@ -1,8 +1,9 @@
 package nebflow.pilogic
 
+import munit.CatsEffectSuite
+
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Paths}
-import munit.CatsEffectSuite
 
 import scala.jdk.CollectionConverters.*
 

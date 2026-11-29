@@ -1,8 +1,8 @@
 package nebflow.llm
 
 import cats.syntax.functor.*
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import nebflow.shared.{NebflowLogger, StreamChunk, TokenUsage}
 
 import scala.collection.mutable

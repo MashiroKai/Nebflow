@@ -7,21 +7,11 @@ import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentCommand, AgentKind, AgentRecord, Behaviors}
 import nebflow.agent.SharedResources
-import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.core.tools.FileLockManager
+import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.ModelCandidate
-import nebflow.shared.{
-  Defaults,
-  LlmHandle,
-  LlmRequest,
-  LlmResponse,
-  Message,
-  MessageRole,
-  PathUtil,
-  StreamChunk,
-  ThinkingConfig
-}
 import nebflow.shared.given
+import nebflow.shared.{Defaults, LlmHandle, LlmRequest, LlmResponse, Message, MessageRole, PathUtil, StreamChunk, ThinkingConfig}
 
 import scala.concurrent.duration.*
 

@@ -5,8 +5,8 @@ import io.circe.Json
 import io.circe.syntax.*
 import munit.FunSuite
 
-import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.time.{LocalDateTime, ZoneId}
 import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}

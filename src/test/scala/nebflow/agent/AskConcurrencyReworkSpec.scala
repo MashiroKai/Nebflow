@@ -4,8 +4,7 @@ import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorRef, ActorSystem, Behaviors}
-import nebflow.actor.{InteractionAnswered, InteractionHubCommand, InteractionKind, InteractionReply, InteractionRequest}
+import nebflow.actor.{ActorRef, ActorSystem, Behaviors, InteractionAnswered, InteractionHubCommand, InteractionKind, InteractionReply, InteractionRequest}
 
 import scala.concurrent.duration.*
 

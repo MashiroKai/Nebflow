@@ -10,11 +10,12 @@ import nebflow.neblink.portal.{PortalHostFaces, PortalTunnelBridge, PortalWireCo
 import nebflow.neblink.relay.{NeblinkRelayTunnel, RelayTunnelDiagnostics}
 import org.http4s.{HttpApp, Response, Status}
 
-import java.net.{InetSocketAddress, ProxySelector}
 import java.net.http.WebSocket
+import java.net.{InetSocketAddress, ProxySelector}
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.util.concurrent.{CompletableFuture, ConcurrentLinkedQueue}
+
 import scala.concurrent.duration.*
 
 /**

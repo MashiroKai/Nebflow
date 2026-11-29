@@ -1,9 +1,9 @@
 package nebflow.neblink
 
+import munit.FunSuite
 import nebflow.neblink.core.*
 import nebflow.neblink.relay.*
 
-import munit.FunSuite
 import scala.concurrent.duration.*
 
 /**

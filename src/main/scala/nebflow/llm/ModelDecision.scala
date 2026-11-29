@@ -2,7 +2,6 @@ package nebflow.llm
 
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
-import java.time.LocalDateTime
 import nebflow.core.ModelRoles
 import nebflow.llm.kernel.LlmKernel
 import nebflow.llm.rules.{ModelRuleDsl, ModelRuleStore}

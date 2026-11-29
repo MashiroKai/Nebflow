@@ -5,6 +5,7 @@ import cats.effect.unsafe.implicits.global
 import fs2.Stream
 import munit.FunSuite
 import nebflow.actor.{ActorSystem, Behavior, Behaviors}
+
 import scala.concurrent.duration.*
 
 /** 二分：ActorContext.forkTurn + cancelCurrentTurn 在真实 actor 环境的行为。 */

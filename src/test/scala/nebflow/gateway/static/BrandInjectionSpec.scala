@@ -1,10 +1,8 @@
 package nebflow.gateway.static
 
-import nebflow.gateway.*
-
 import io.circe.parser
-
 import munit.FunSuite
+import nebflow.gateway.*
 
 class BrandInjectionSpec extends FunSuite:
 

@@ -1,9 +1,5 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.identity.*
-import nebflow.neblink.relay.*
-
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import com.sun.net.httpserver.{HttpExchange, HttpServer}
@@ -17,6 +13,9 @@ import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
 import nebflow.gateway.RestApiRoutes
 import nebflow.llm.ModelCandidate
+import nebflow.neblink.core.*
+import nebflow.neblink.identity.*
+import nebflow.neblink.relay.*
 import nebflow.shared.*
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*

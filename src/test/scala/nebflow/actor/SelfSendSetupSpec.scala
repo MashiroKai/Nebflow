@@ -3,6 +3,7 @@ package nebflow.actor
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
+
 import scala.concurrent.duration.*
 
 /**

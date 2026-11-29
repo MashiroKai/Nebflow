@@ -2,8 +2,8 @@ package nebflow.core.tools
 
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.core.delegate.{DelegateAttachments, RemoteAttachments}
 import nebflow.neblink.misc.FileTransferAction

@@ -1,12 +1,13 @@
 package nebflow.social
 
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{Deferred, IO, Ref}
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.bridge.{BridgeContext, BridgeManager}
 import nebflow.shared.SessionMeta
+
 import java.nio.file.{Files, Path}
 
 /**

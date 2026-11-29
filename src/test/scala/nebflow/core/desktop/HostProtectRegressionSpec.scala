@@ -4,7 +4,6 @@ import cats.syntax.traverse.*
 import io.circe.JsonObject
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-
 import nebflow.core.tools.{DesktopOpenTool, DesktopScreenshotTool, ToolContext}
 
 /*

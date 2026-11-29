@@ -5,8 +5,7 @@ import cats.syntax.all.*
 import io.circe.JsonObject
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorContext, ActorSystem, AgentCommand, AgentState, Behavior}
-import nebflow.actor.{messages, withMessages, withOutstandingSubagentResults}
+import nebflow.actor.{ActorContext, ActorSystem, AgentCommand, AgentState, Behavior, messages, withMessages, withOutstandingSubagentResults}
 import nebflow.core.mail.SessionMailbox
 import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, Message, MessageRole, PathUtil, StreamChunk}
 

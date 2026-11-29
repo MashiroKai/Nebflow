@@ -1,18 +1,18 @@
 package nebflow.agent
 
-import cats.effect.{IO, Ref}
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
-import io.circe.{Json, JsonObject}
+import cats.effect.{IO, Ref}
 import io.circe.parser.parse
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
-import nebflow.shared.project.ProjectBinding
 import nebflow.core.project.{ProjectDef, ProjectOrigin, ProjectRuntime, ProjectRuntimeRegistry}
 import nebflow.core.tools.{RemoteExecutor, ToolContext}
 import nebflow.neblink.RelayAuthFixtureServer
 import nebflow.neblink.core.*
 import nebflow.neblink.relay.*
+import nebflow.shared.project.ProjectBinding
 import nebflow.shared.{PathUtil, PeerInfo, ToolCall, ToolExecResult}
 
 import java.nio.file.Files

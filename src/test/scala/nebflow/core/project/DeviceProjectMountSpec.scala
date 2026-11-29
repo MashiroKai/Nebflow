@@ -1,7 +1,6 @@
 package nebflow.core.project
 
-import cats.effect.IO
-import cats.effect.Ref
+import cats.effect.{IO, Ref}
 import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.actor.*
@@ -13,6 +12,7 @@ import nebflow.core.tools.RemoteExecutor
 import nebflow.shared.*
 
 import java.nio.file.Files
+
 import scala.concurrent.duration.*
 
 /**

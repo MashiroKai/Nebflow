@@ -5,44 +5,16 @@ import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
 import fs2.Stream
+import io.circe.parser.decode
 import munit.FunSuite
-import nebflow.actor.{
-  AgentCommand,
-  AgentDef,
-  AgentEvent,
-  AgentState,
-  AgentStatus,
-  CompactionJob,
-  compactionFailures,
-  latestUsage,
-  messages,
-  pendingCompaction,
-  sessionId,
-  withCompactionFailures,
-  withLatestUsage,
-  withMessages,
-  withPendingCompaction
-}
-import nebflow.actor.{ActorPath, ActorRef, ActorSystem, Behavior, Behaviors}
-import nebflow.core.FileChangeTracker
+import nebflow.actor.{ActorPath, ActorRef, ActorSystem, AgentCommand, AgentDef, AgentEvent, AgentState, AgentStatus, Behavior, Behaviors, CompactionJob, compactionFailures, latestUsage, messages, pendingCompaction, sessionId, withCompactionFailures, withLatestUsage, withMessages, withPendingCompaction}
 import nebflow.core.compact.{CompactConfig, HistoryArchiver}
-import nebflow.shared.{CompactThreshold, PathUtil, ThinkingConfig}
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
-import nebflow.core.{RateLimiter, SessionStore}
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
-import nebflow.shared.{
-  FallbackAttempt,
-  LlmHandle,
-  LlmRequest,
-  LlmResponse,
-  Message,
-  MessageRole,
-  StreamChunk,
-  TokenUsage
-}
+import nebflow.shared.{CompactThreshold, FallbackAttempt, LlmHandle, LlmRequest, LlmResponse, Message, MessageRole, PathUtil, StreamChunk, ThinkingConfig, TokenUsage}
 
-import io.circe.parser.decode
 import scala.concurrent.duration.*
 
 /**

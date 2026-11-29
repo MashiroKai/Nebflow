@@ -4,10 +4,10 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.shared.NebflowLogger
-import nebflow.shared.PathUtil
+import nebflow.shared.{NebflowLogger, PathUtil}
 
 import java.nio.file.{Files, StandardCopyOption}
+
 import scala.util.Try
 
 /**

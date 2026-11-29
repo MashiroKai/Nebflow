@@ -1,7 +1,7 @@
 package nebflow.core.scheduler
 
-import io.circe.syntax.*
 import io.circe.parser.decode
+import io.circe.syntax.*
 import munit.FunSuite
 
 /**

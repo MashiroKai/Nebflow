@@ -11,8 +11,8 @@ import nebflow.core.delegate.*
 import nebflow.core.executor.ExecutorRegistry
 import nebflow.core.node.NodeRunner
 import nebflow.core.project.*
-import nebflow.shared.project.{ProjectBinding, TargetEnvironment}
 import nebflow.shared.*
+import nebflow.shared.project.{ProjectBinding, TargetEnvironment}
 
 /**
  * DelegateTool —— Nebula 唯一的派发入口（unified-delegate 批 2026-10-03）。

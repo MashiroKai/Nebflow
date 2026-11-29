@@ -1,12 +1,12 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import munit.CatsEffectSuite
+import nebflow.neblink.core.*
 
 import java.util.concurrent.atomic.AtomicInteger
+
 import scala.concurrent.duration.*
 
 /**

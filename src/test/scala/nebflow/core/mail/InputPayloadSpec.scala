@@ -1,7 +1,7 @@
 package nebflow.core.mail
 
-import io.circe.syntax.*
 import io.circe.parser.decode
+import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.actor.AgentCommand
 import nebflow.shared.ContentBlock

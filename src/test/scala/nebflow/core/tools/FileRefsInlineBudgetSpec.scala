@@ -2,14 +2,14 @@ package nebflow.core.tools
 
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.FunSuite
 
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
-import java.nio.file.StandardOpenOption as SO
-import java.nio.file.{Files, Path}
+import java.nio.file.{Files, Path, StandardOpenOption as SO}
+
 import scala.jdk.CollectionConverters.*
 
 /**

@@ -1,10 +1,9 @@
 package nebflow.gateway.infra
 
-import nebflow.gateway.*
-
 import cats.effect.ExitCode
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
+import nebflow.gateway.*
 
 /**
  * P0 2026-09-06 (09:07 host-kill incident): GatewayMain never parsed argv —

@@ -3,13 +3,12 @@ package nebflow.llm
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import munit.CatsEffectSuite
-import nebflow.shared.*
 import nebflow.llm.kernel.LlmKernel
-
-import scala.concurrent.duration.*
-
+import nebflow.shared.*
 import sttp.capabilities.fs2.Fs2Streams
 import sttp.client4.StreamBackend
+
+import scala.concurrent.duration.*
 
 /**
  * 统一模型层 golden 矩阵（P1 七类齐）：槽配置 / 时段内外 / 小模型 / 决策路由 / 静态断言 (d)。

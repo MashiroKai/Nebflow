@@ -1,13 +1,14 @@
 package nebflow.core.plugin
 
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import fs2.Stream
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentDef, Behavior}
 import nebflow.agent.{AgentLibrary, PluginExecutionGateProbe, SharedResources}
+import nebflow.core.RateLimiter
 import nebflow.core.entity.EntityLoader
 import nebflow.core.project.{
   FlowMapStore,
@@ -20,12 +21,11 @@ import nebflow.core.project.{
 }
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.{FileLockManager, NodeEditTool, ToolContext}
-import nebflow.core.RateLimiter
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
 
-import scala.concurrent.duration.*
 import scala.collection.concurrent.TrieMap
+import scala.concurrent.duration.*
 
 /**
  * 阶段 2b Plugins——动态分配全链 spec（§B.4 五步 + §B.8-1/2/3 + §G.2 回滚）。

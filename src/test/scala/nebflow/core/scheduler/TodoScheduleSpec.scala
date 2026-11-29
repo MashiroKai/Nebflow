@@ -1,21 +1,21 @@
 package nebflow.core.scheduler
 
-import cats.effect.IO
-import cats.effect.Ref
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
+import nebflow.actor.AgentCommand
 import nebflow.agent.SharedResources
 import nebflow.core.SessionStorePort
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.{FileLockManager, ScheduleTool, ToolContext, ToolError}
-import nebflow.actor.AgentCommand
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{PathUtil, SessionMeta, ThinkingConfig, UiMessage}
 
 import java.time.{Instant, ZoneId, ZonedDateTime}
+
 import scala.collection.mutable.ListBuffer
 
 /**

@@ -1,22 +1,21 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.portal.*
-import nebflow.neblink.relay.*
-
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
 import munit.CatsEffectSuite
+import nebflow.neblink.core.*
+import nebflow.neblink.portal.*
 import nebflow.neblink.portal.PortalWireCodec.*
+import nebflow.neblink.relay.*
 
 import java.io.BufferedInputStream
 import java.net.{InetAddress, ServerSocket, Socket}
 import java.nio.charset.StandardCharsets.UTF_8
 import java.security.MessageDigest
-import java.util.{Arrays, Base64}
 import java.util.concurrent.{CompletableFuture, ConcurrentLinkedQueue}
+import java.util.{Arrays, Base64}
 
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*

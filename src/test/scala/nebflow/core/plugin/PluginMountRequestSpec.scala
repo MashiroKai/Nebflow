@@ -1,9 +1,9 @@
 package nebflow.core.plugin
 
-import munit.FunSuite
-import io.circe.Json
-import nebflow.core.tools.{ToolContext, ToolRegistry}
 import cats.effect.unsafe.implicits.global
+import io.circe.Json
+import munit.FunSuite
+import nebflow.core.tools.{ToolContext, ToolRegistry}
 
 class PluginMountRequestSpec extends FunSuite:
 

@@ -1,9 +1,8 @@
 package nebflow.agent
 
 import cats.effect.unsafe.implicits.global
-import io.circe.Json
-import io.circe.JsonObject
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.FunSuite
 import nebflow.actor.AgentDef
 import nebflow.core.delegate.{DelegateRegistry, DualModeConfig}

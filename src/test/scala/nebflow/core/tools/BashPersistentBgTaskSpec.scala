@@ -2,8 +2,8 @@ package nebflow.core.tools
 
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
-import munit.CatsEffectSuite
 import io.circe.Json
+import munit.CatsEffectSuite
 
 import scala.concurrent.duration.*
 

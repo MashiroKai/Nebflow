@@ -1,8 +1,7 @@
 package nebflow.neblink
 
-import nebflow.neblink.relay.RelayTunnelDiagnostics
-
 import munit.FunSuite
+import nebflow.neblink.relay.RelayTunnelDiagnostics
 
 /**
  * 隧道诊断腿的凭据键覆盖（2026-11-04 两小件批 · 件一）。

@@ -1,14 +1,14 @@
 package nebflow.neblink
 
-import nebflow.neblink.identity.*
-import nebflow.neblink.logto.*
-
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
+import nebflow.neblink.identity.*
+import nebflow.neblink.logto.*
 import nebflow.shared.PathUtil
 
 import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.{Files, Path}
+
 import scala.jdk.CollectionConverters.*
 
 /**

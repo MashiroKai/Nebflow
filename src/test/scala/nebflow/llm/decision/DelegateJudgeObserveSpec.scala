@@ -1,9 +1,8 @@
 package nebflow.llm.decision
 
-import cats.effect.IO
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
-import cats.effect.Ref as CatsRef
+import cats.effect.{IO, Ref as CatsRef}
 import com.sun.net.httpserver.{HttpExchange, HttpServer}
 import munit.CatsEffectSuite
 import nebflow.core.delegate.DelegateJudge
@@ -14,6 +13,7 @@ import sttp.client4.httpclient.fs2.HttpClientFs2Backend
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicInteger
+
 import scala.concurrent.duration.*
 
 /**

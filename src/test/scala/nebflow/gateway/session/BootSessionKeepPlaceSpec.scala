@@ -1,12 +1,11 @@
 package nebflow.gateway.session
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.core.SessionStore
+import nebflow.gateway.*
 import nebflow.shared.{PathUtil, SessionMeta}
 
 import scala.concurrent.duration.*

@@ -4,8 +4,7 @@ import cats.effect.IO
 import munit.CatsEffectSuite
 import nebflow.core.hotrestart.InstallPointer
 
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
+import java.nio.file.{Files, StandardCopyOption}
 
 /**
  * 台账 #916 detached apply 面 spec：脚本渲染（事实注入齐全、两平台同构）、

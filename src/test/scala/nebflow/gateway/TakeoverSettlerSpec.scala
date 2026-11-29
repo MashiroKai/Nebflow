@@ -1,12 +1,13 @@
 package nebflow.gateway
 
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.std.Queue
 import cats.effect.testkit.TestControl
+import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import munit.CatsEffectSuite
 import nebflow.core.browser.BrowserScreencast
+
 import scala.concurrent.duration.*
 
 class TakeoverSettlerSpec extends CatsEffectSuite:

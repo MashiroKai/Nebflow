@@ -1,11 +1,5 @@
 package nebflow.gateway.static
 
-import nebflow.gateway.*
-
-import nebflow.neblink.core.*
-import nebflow.neblink.misc.*
-import nebflow.neblink.social.*
-
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import com.sun.net.httpserver.{HttpExchange, HttpServer}
@@ -16,13 +10,11 @@ import nebflow.agent.SharedResources
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
+import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
-import nebflow.neblink.core.AgentMessagingConfig
-import nebflow.neblink.misc.AvatarProxy
-import nebflow.neblink.social.FriendService
-import nebflow.neblink.core.NeblinkClient
-import nebflow.neblink.core.NeblinkServerConfig
-import nebflow.neblink.core.NeblinkService
+import nebflow.neblink.core.{AgentMessagingConfig, NeblinkClient, NeblinkServerConfig, NeblinkService, *}
+import nebflow.neblink.misc.{AvatarProxy, *}
+import nebflow.neblink.social.{FriendService, *}
 import nebflow.shared.{NebflowServiceConfig, PathUtil, ServiceLlmConfig, ThinkingConfig}
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*

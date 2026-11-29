@@ -1,8 +1,8 @@
 package nebflow.llm
 
-import cats.effect.{IO, Ref}
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
 import io.circe.Json
@@ -22,11 +22,10 @@ import nebflow.actor.{
 import nebflow.agent.{AgentActor, AgentLibrary, SharedResources, SubAgentTaskStore}
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.shared.*
-
-import scala.concurrent.duration.*
-
 import sttp.capabilities.fs2.Fs2Streams
 import sttp.client4.StreamBackend
+
+import scala.concurrent.duration.*
 
 /**
  * provider 并发上限 + 派发时刻 fallback 链快照 —— T1–T4（provider-concurrency 批）。

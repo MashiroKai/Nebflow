@@ -1,11 +1,10 @@
 package nebflow.gateway.infra
 
-import nebflow.gateway.*
-
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{Deferred, IO, Ref}
 import io.circe.Json
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 
 import scala.concurrent.duration.*
 

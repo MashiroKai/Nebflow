@@ -2,8 +2,8 @@ package nebflow.core.seed
 
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
-import nebflow.shared.PathUtil // W1 shim: main had nebflow.core.PathUtil; PR moved it to shared
 import nebflow.core.plugin.PluginRegistry
+import nebflow.shared.PathUtil
 
 import java.nio.file.Files
 

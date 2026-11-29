@@ -3,8 +3,7 @@ package nebflow.core.scheduler
 import cats.effect.IO
 import munit.CatsEffectSuite
 import nebflow.actor.AgentCommand
-import nebflow.core.ExecutorRoleGate
-import nebflow.core.SessionStorePort
+import nebflow.core.{ExecutorRoleGate, SessionStorePort}
 import nebflow.shared.{PathUtil, SessionMeta, UiMessage}
 
 import scala.collection.mutable.ListBuffer

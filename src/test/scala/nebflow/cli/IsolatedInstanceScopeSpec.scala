@@ -1,7 +1,7 @@
 package nebflow.cli
 
-import cats.effect.{ExitCode, IO}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{ExitCode, IO}
 import munit.FunSuite
 import nebflow.shared.{InstanceScope, PathUtil}
 

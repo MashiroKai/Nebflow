@@ -1,13 +1,14 @@
 package nebflow.core.scheduler
 
-import io.circe.{Codec, Decoder, DecodingFailure, Encoder, Json}
-import io.circe.syntax.*
+import cats.effect.IO
 import io.circe.derivation.{Configuration, ConfiguredCodec}
+import io.circe.syntax.*
+import io.circe.{Codec, Decoder, DecodingFailure, Encoder, Json}
 
 import java.time.{Instant, LocalDateTime, LocalTime, ZoneId, ZoneOffset, ZonedDateTime}
-import scala.util.Try
 import java.util.UUID
-import cats.effect.IO
+
+import scala.util.Try
 
 final case class DeviceZoneReport(deviceId: String, zoneId: String, reportedAt: Long, frameSource: String)
 final case class DueZoneSource(kind: String, deviceId: Option[String] = None, reportedAt: Option[Long] = None)

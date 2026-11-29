@@ -1,7 +1,7 @@
 package nebflow.llm
 
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import io.circe.Json
 import munit.CatsEffectSuite
 import nebflow.service.ConfigService

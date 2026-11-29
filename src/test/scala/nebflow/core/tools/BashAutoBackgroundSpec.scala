@@ -7,6 +7,7 @@ import io.circe.syntax.*
 import munit.CatsEffectSuite
 
 import java.util.concurrent.atomic.AtomicReference
+
 import scala.concurrent.duration.*
 
 /**

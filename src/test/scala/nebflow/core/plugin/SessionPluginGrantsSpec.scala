@@ -2,7 +2,9 @@ package nebflow.core.plugin
 
 import munit.FunSuite
 import nebflow.core.tools.ToolRegistry
+
 import java.nio.file.{Files, Path, Paths}
+
 import scala.jdk.CollectionConverters.*
 
 class PopulatedGrantReadonlySpec extends FunSuite:

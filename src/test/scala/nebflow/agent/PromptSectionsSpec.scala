@@ -1,8 +1,7 @@
 package nebflow.agent
 
-import nebflow.neblink.core.*
-
 import nebflow.agent.PromptSections.*
+import nebflow.neblink.core.*
 import nebflow.shared.PathUtil
 
 class PromptSectionsSpec extends munit.FunSuite:

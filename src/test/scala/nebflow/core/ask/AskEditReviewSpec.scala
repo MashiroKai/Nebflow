@@ -4,8 +4,8 @@ import cats.effect.IO
 import io.circe.JsonObject
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.core.tools.{AskEditTool, AskWriteTool, ToolContext}
 import nebflow.core.ask.AskEditReviews.ResolveResult
+import nebflow.core.tools.{AskEditTool, AskWriteTool, ToolContext}
 
 /**
  * canvas-inline-diff-review 绿面：直接落盘 + 聚合审阅生命周期（apply →

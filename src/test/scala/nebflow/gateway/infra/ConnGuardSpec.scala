@@ -1,10 +1,9 @@
 package nebflow.gateway.infra
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.syntax.all.*
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 
 /**
  * R-1b conn-guard 单元测试（纯 Ref 逻辑，零网络）。

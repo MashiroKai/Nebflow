@@ -1,6 +1,7 @@
 package nebflow.core.browser
 
 import java.util.concurrent.ConcurrentHashMap
+
 import scala.jdk.CollectionConverters.*
 
 /** Process-local session ownership and leases. Lock order: journal, then one session. */

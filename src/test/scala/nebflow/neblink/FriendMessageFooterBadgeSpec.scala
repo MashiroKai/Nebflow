@@ -1,10 +1,9 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-
 import io.circe.parser.parse
 import io.circe.syntax.*
 import munit.FunSuite
+import nebflow.neblink.core.*
 import nebflow.neblink.core.FriendCodecs.given
 
 import scala.io.Source

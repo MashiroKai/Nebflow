@@ -2,8 +2,8 @@ package nebflow.core.plugin
 
 import cats.effect.IO
 import io.circe.Json
-import nebflow.db.{DbHandle, PendingStream}
 import nebflow.db.format.PendingRecord
+import nebflow.db.{DbHandle, PendingStream}
 
 /** Durable mount records; ledger is not an authority. No card is emitted here. */
 private[nebflow] object MountPendingStore:

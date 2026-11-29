@@ -4,12 +4,11 @@ import cats.effect.IO
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
-
-import java.nio.file.Files
-
 import nebflow.actor.AgentDef
 import nebflow.agent.{AgentCore, SharedResources}
 import nebflow.core.tools.*
+
+import java.nio.file.Files
 
 /**
  * browser-verbs-p0 契约（P0 一等工具面）。

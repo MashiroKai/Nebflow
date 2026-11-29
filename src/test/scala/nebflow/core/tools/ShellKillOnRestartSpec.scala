@@ -1,7 +1,7 @@
 package nebflow.core.tools
 
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 

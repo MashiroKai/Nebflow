@@ -1,9 +1,10 @@
 package nebflow.llm
 
-import cats.effect.{Deferred, IO}
 import cats.effect.testkit.TestControl
+import cats.effect.{Deferred, IO}
 import cats.syntax.all.*
 import munit.CatsEffectSuite
+
 import scala.concurrent.duration.*
 
 class RuleDispatchQueueSpec extends CatsEffectSuite:

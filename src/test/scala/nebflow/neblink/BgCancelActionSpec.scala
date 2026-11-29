@@ -1,14 +1,13 @@
 package nebflow.neblink
 
-import nebflow.neblink.misc.*
-
-import cats.effect.{Fiber, IO}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{Fiber, IO}
 import cats.syntax.all.*
 import io.circe.JsonObject
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.core.tools.{RemoteExecCancelRegistry, ShellSession}
+import nebflow.neblink.misc.*
 
 import scala.concurrent.duration.*
 

@@ -1,7 +1,5 @@
 package nebflow.gateway.rest
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.Json
@@ -13,6 +11,7 @@ import nebflow.core.compact.HistoryArchiver
 import nebflow.core.search.SearchIndexService
 import nebflow.core.search.chat.ChatSearchAdapter
 import nebflow.core.tools.FileLockManager
+import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{UiMessage, *}
 import org.http4s.*

@@ -3,10 +3,11 @@ package nebflow.neblink.logto
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.Json
-import scala.concurrent.duration.*
 import munit.FunSuite
 
 import java.nio.file.Files
+
+import scala.concurrent.duration.*
 
 /**
  * Google 绑定真值通路的纯函数面（不打网络）：凭据文件解析、identities 响应解析、

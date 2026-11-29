@@ -1,7 +1,7 @@
 package nebflow.social
 
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{Deferred, IO, Ref}
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
@@ -14,8 +14,8 @@ import nebflow.gateway.{GatewaySessionStore, RestApiRoutes}
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{NebflowServiceConfig, PathUtil, ServiceLlmConfig, SessionMeta, ThinkingConfig}
 import org.http4s.circe.CirceEntityCodec.{circeEntityDecoder, circeEntityEncoder}
-import org.http4s.{Headers, HttpRoutes, Method, Request, Response, Status, Uri}
 import org.http4s.server.websocket.WebSocketBuilder2
+import org.http4s.{Headers, HttpRoutes, Method, Request, Response, Status, Uri}
 
 import java.nio.file.{Files, Path}
 

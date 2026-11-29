@@ -1,13 +1,9 @@
 package nebflow.gateway.auth
 
-import nebflow.gateway.*
-
-import nebflow.neblink.portal.*
-
 import cats.effect.IO
 import munit.CatsEffectSuite
-import nebflow.neblink.portal.ConsoleTicketStore
-import nebflow.neblink.portal.PortalHostFaces
+import nebflow.gateway.*
+import nebflow.neblink.portal.{ConsoleTicketStore, PortalHostFaces, *}
 import org.http4s.{Method, Request, Status, Uri}
 
 import scala.concurrent.duration.*

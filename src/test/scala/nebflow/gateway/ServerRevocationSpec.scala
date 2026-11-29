@@ -13,8 +13,8 @@ import nebflow.llm.ModelCandidate
 import nebflow.neblink.core.*
 import nebflow.neblink.identity.{DeviceCredential, LogtoRefresh}
 import nebflow.shared.*
-import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.*
+import org.http4s.circe.CirceEntityCodec.*
 
 import java.net.InetSocketAddress
 import java.nio.file.Files

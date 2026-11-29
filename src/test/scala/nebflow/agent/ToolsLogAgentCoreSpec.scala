@@ -2,18 +2,16 @@ package nebflow.agent
 
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
-import io.circe.JsonObject
-import io.circe.parser
 import io.circe.syntax.*
-import nebflow.shared.ToolExecResult
-import nebflow.core.ToolsLogWriter
-import nebflow.core.LlmLogWriter
-import nebflow.core.tools.ToolContext
-import nebflow.shared.{LlmRequest, ToolCall}
+import io.circe.{JsonObject, parser}
 import munit.FunSuite
+import nebflow.core.tools.ToolContext
+import nebflow.core.{LlmLogWriter, ToolsLogWriter}
+import nebflow.shared.{LlmRequest, ToolCall, ToolExecResult}
 
 import java.nio.file.{Files, Path}
 import java.time.Instant
+
 import scala.jdk.CollectionConverters.*
 
 /**

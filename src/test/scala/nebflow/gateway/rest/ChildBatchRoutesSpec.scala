@@ -1,7 +1,5 @@
 package nebflow.gateway.rest
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
@@ -12,6 +10,7 @@ import nebflow.core.SessionStore
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.delegate.DelegateRegistry
 import nebflow.core.tools.FileLockManager
+import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
 import nebflow.shared.*
 import org.http4s.*

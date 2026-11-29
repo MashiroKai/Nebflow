@@ -1,10 +1,9 @@
 package nebflow.gateway.session
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.syntax.all.*
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 
 /**
  * GatewaySessionStore persistence tests (portal 会话短命根修批, 2026-10-31 —

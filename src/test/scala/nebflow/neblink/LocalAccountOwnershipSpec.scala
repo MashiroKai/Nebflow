@@ -1,10 +1,11 @@
 package nebflow.neblink
 
 import cats.effect.unsafe.implicits.global
-import nebflow.neblink.identity.{DeviceCredential, LogtoRefresh}
 import io.circe.syntax.*
-import nebflow.shared.PathUtil
 import munit.FunSuite
+import nebflow.neblink.identity.{DeviceCredential, LogtoRefresh}
+import nebflow.shared.PathUtil
+
 import java.nio.file.Files
 
 class LocalAccountOwnershipSpec extends FunSuite:

@@ -3,9 +3,8 @@ package nebflow.social
 import io.circe.Json
 import io.circe.parser.parse
 import munit.FunSuite
-
 import nebflow.shared.{AskItem, AskOption}
-import nebflow.social.outbound.{AskPromptCodec, PromptView, PromptOption}
+import nebflow.social.outbound.{AskPromptCodec, PromptOption, PromptView}
 
 /**
  * Offline spec for the outbound ask-card mapping (askuser batch, 2026-10-01).

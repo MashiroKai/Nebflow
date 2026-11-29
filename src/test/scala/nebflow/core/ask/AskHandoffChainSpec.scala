@@ -1,9 +1,8 @@
 package nebflow.core.ask
 
 import cats.effect.IO
-import io.circe.Json
-import io.circe.JsonObject
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.actor.AgentDef
 import nebflow.core.AskHandoffPort

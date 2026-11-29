@@ -1,11 +1,10 @@
 package nebflow.core.tools
 
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import io.circe.Json
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorRef, ActorSystem, Behavior, Behaviors}
-import nebflow.actor.{AgentCommand, AgentKind, AgentRecord, AgentStatus}
+import nebflow.actor.{ActorRef, ActorSystem, AgentCommand, AgentKind, AgentRecord, AgentStatus, Behavior, Behaviors}
 import nebflow.agent.SharedResources
 import nebflow.core.processor.TaskStuckWatcher
 import nebflow.gateway.WsHub
@@ -13,6 +12,7 @@ import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.ThinkingConfig
 
 import java.io.File
+
 import scala.concurrent.duration.*
 
 /**

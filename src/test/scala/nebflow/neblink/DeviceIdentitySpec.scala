@@ -1,12 +1,11 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.identity.*
-
-import munit.FunSuite
+import cats.effect.unsafe.implicits.global
 import io.circe.parser.decode
 import io.circe.syntax.*
-import cats.effect.unsafe.implicits.global
+import munit.FunSuite
+import nebflow.neblink.core.*
+import nebflow.neblink.identity.*
 
 /**
  * DeviceIdentity decode regression (2026-08-30 E2E 403 root cause).

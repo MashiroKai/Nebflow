@@ -1,11 +1,11 @@
 package nebflow.gateway.nf
 
+import munit.FunSuite
 import nebflow.gateway.*
 
 import java.net.{InetAddress, URI}
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
-import munit.FunSuite
 
 /**
  * 判据面的逐格断言（external-open 批，2026-11-19）：SSRF 地址表、scheme/host 闸、

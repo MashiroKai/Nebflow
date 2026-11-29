@@ -2,9 +2,7 @@ package nebflow.llm.providers
 
 import io.circe.{Json, JsonObject}
 import munit.FunSuite
-import nebflow.llm.DynamicToolLoad
-import nebflow.llm.SendMessageParams
-import nebflow.llm.ToolLoadMode
+import nebflow.llm.{DynamicToolLoad, SendMessageParams, ToolLoadMode}
 import nebflow.shared.*
 
 /**

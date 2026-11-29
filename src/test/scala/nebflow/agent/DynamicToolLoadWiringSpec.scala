@@ -2,9 +2,7 @@ package nebflow.agent
 
 import munit.FunSuite
 import nebflow.actor.AgentDef
-import nebflow.core.tools.ExternalToolConfig
-import nebflow.core.tools.ScriptTool
-import nebflow.core.tools.ToolRegistry
+import nebflow.core.tools.{ExternalToolConfig, ScriptTool, ToolRegistry}
 import nebflow.llm.ToolLoadMode
 import nebflow.shared.AgentModelConfig
 
