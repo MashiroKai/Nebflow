@@ -2,7 +2,15 @@ package nebflow.llm
 
 import io.circe.Json
 import munit.FunSuite
-import nebflow.shared.ModelScheduleRestrictedError
+import nebflow.shared.{
+  CandidateDisposition,
+  CandidateSkipCause,
+  ErrorPermanence,
+  FailoverReason,
+  FallbackAttempt,
+  FallbackExhaustedError,
+  ModelScheduleRestrictedError
+}
 
 /**
  * LlmFailureCard 非阻塞运行时回归（卡片批 2026-11-21；聚合键「层级+模型」第 3 轮）。
@@ -118,6 +126,102 @@ class LlmFailureCardSpec extends FunSuite:
     assertEquals(f.hcursor.downField("windowDesc").as[String].toOption, Some(""))
     assertEquals(f.hcursor.downField("waitable").as[Boolean].toOption, Some(true))
     assertEquals(f.hcursor.downField("switchable").as[Boolean].toOption, Some(true))
+  }
+
+  // ── 无实际发起候选（attempts 为空 / 全跳过；#3362 错标修复）─────────────────
+
+  private def allSkippedExhausted =
+    new FallbackExhaustedError(
+      Nil,
+      disposition = Some(
+        CandidateDisposition(
+          chain = List("Irical/DeepSeek-V4.1-Flash-1017"),
+          tried = Nil,
+          skipped = List(
+            "Irical/DeepSeek-V4.1-Flash-1017" -> CandidateSkipCause.HealthDown("HTTP 502"),
+            "IricalClaude/claude-haiku-5-5" -> CandidateSkipCause.NotConfigured("disabled")
+          )
+        )
+      )
+    )
+
+  test("候选全跳过（attempts 为空）：modelRefOf 不回退陈旧 preferred，返回空串且 noAttemptOf=true") {
+    assertEquals(LlmFailureCard.modelRefOf(allSkippedExhausted, Some("IricalClaude/claude-haiku-5-5")), "")
+    assertEquals(LlmFailureCard.modelRefOf(allSkippedExhausted, None), "")
+    assertEquals(LlmFailureCard.noAttemptOf(allSkippedExhausted), true)
+  }
+
+  test("实际已尝试失败（attempts 非空）：modelRefOf 仍返回真实尝试的模型且 noAttemptOf=false") {
+    val tried = new FallbackExhaustedError(
+      List(
+        FallbackAttempt(
+          "Irical",
+          "DeepSeek-V4.1-Flash-1017",
+          Some(FailoverReason.ServerError),
+          Some(ErrorPermanence.Transient),
+          1200L,
+          0,
+          "2026-11-29T02:56:18Z",
+          Some("HTTP 502")
+        )
+      )
+    )
+    assertEquals(
+      LlmFailureCard.modelRefOf(tried, Some("IricalClaude/claude-haiku-5-5")),
+      "Irical/DeepSeek-V4.1-Flash-1017"
+    )
+    assertEquals(LlmFailureCard.noAttemptOf(tried), false)
+  }
+
+  test("非 FallbackExhaustedError 异常：modelRefOf 仍回退 preferred 且 noAttemptOf=false") {
+    val err = new RuntimeException("stream stall")
+    assertEquals(LlmFailureCard.modelRefOf(err, Some("p/preferred")), "p/preferred")
+    assertEquals(LlmFailureCard.noAttemptOf(err), false)
+  }
+
+  test("无实际发起候选的聚合、重试去重与恢复收卡，且不吞真实模型告警") {
+    val f1 = LlmFailureCard.recordFailure(
+      "s-skip",
+      "sub-a",
+      allSkippedExhausted.getMessage.take(300),
+      "Timeout",
+      "subtask",
+      LlmFailureCard.modelRefOf(allSkippedExhausted, Some("IricalClaude/claude-haiku-5-5")),
+      noAttempt = LlmFailureCard.noAttemptOf(allSkippedExhausted)
+    )
+    assertEquals(str(f1, "modelRef"), Some(""))
+    assertEquals(f1.hcursor.downField("noAttempt").as[Boolean].toOption, Some(true))
+    assertEquals(f1.hcursor.downField("waitable").as[Boolean].toOption, Some(true))
+    assertEquals(f1.hcursor.downField("switchable").as[Boolean].toOption, Some(true))
+    assertEquals(agents(f1), List("sub-a"))
+
+    // 同层级无模型候选再失败一个代理：聚合成一张卡，不重复出卡。
+    val f2 = LlmFailureCard.recordFailure("s-skip", "sub-b", "still skipped", "Timeout", "subtask", "")
+    assertEquals(agents(f2), List("sub-a", "sub-b"))
+
+    // 同代理重试再败：覆盖摘要但不重复列代理。
+    val fRetry = LlmFailureCard.recordFailure("s-skip", "sub-a", "retry still skipped", "Timeout", "subtask", "")
+    assertEquals(agents(fRetry), List("sub-b", "sub-a"))
+    assertEquals(str(fRetry, "summary"), Some("retry still skipped"))
+
+    // 真实尝试模型的告警独立成组，不被吞。
+    val realFail = LlmFailureCard.recordFailure(
+      "s-skip",
+      "sub-real",
+      "HTTP 502",
+      "ServerError",
+      "subtask",
+      "Irical/DeepSeek-V4.1-Flash-1017"
+    )
+    assertEquals(str(realFail, "modelRef"), Some("Irical/DeepSeek-V4.1-Flash-1017"))
+    assertEquals(agents(realFail), List("sub-real"))
+
+    val rec1 = LlmFailureCard.recordSuccess("s-skip", "sub-a")
+    assertEquals(rec1.flatMap(str(_, "type")), Some("llmFailure"))
+    val rec2 = LlmFailureCard.recordSuccess("s-skip", "sub-b")
+    assertEquals(rec2.flatMap(str(_, "type")), Some("llmFailureRecovered"))
+    val recReal = LlmFailureCard.recordSuccess("s-skip", "sub-real")
+    assertEquals(recReal.flatMap(str(_, "type")), Some("llmFailureRecovered"))
   }
 
 end LlmFailureCardSpec

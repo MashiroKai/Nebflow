@@ -443,7 +443,8 @@ private[agent] object AgentProcessing:
                          LlmFailureCard.failureClassOf(error, errCls.reason.toString),
                          LlmFailureCard.layerOf(depth, replyTo.isEmpty && parentRef.isDefined),
                          LlmFailureCard.modelRefOf(error, agentDef.model.flatMap(_.preferred)),
-                         LlmFailureCard.windowDescOf(error).getOrElse("")
+                         LlmFailureCard.windowDescOf(error).getOrElse(""),
+                         LlmFailureCard.noAttemptOf(error)
                        )
                      )
                      .handleErrorWith(_ => IO.unit)
@@ -538,7 +539,8 @@ private[agent] object AgentProcessing:
                           LlmFailureCard.failureClassOf(error, errCls.reason.toString),
                           LlmFailureCard.layerOf(depth, replyTo.isEmpty && parentRef.isDefined),
                           LlmFailureCard.modelRefOf(error, agentDef.model.flatMap(_.preferred)),
-                          LlmFailureCard.windowDescOf(error).getOrElse("")
+                          LlmFailureCard.windowDescOf(error).getOrElse(""),
+                          LlmFailureCard.noAttemptOf(error)
                         )
                       )
                       .handleErrorWith(_ => IO.unit)

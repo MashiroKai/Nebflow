@@ -43,11 +43,12 @@ export function llmFailureKey(layer, modelRef) {
 
 /**
  * 纯视图模型：把 llmFailure 组快照帧映射为卡片展示字段（无 DOM）。
- * @param {{layer?: string, modelRef?: string, agents?: string[], summary?: string, failureClass?: string, windowDesc?: string}} msg
+ * @param {{layer?: string, modelRef?: string, noAttempt?: boolean, agents?: string[], summary?: string, failureClass?: string, windowDesc?: string}} msg
  */
 export function buildLlmFailureModel(msg) {
   const layer = LAYER[msg && msg.layer] ? msg.layer : 'root';
   const modelRef = String((msg && msg.modelRef) || '');
+  const noAttempt = Boolean(msg && msg.noAttempt);
   const agents = Array.isArray(msg && msg.agents) ? msg.agents.map(String).filter(Boolean) : [];
   const raw = String((msg && msg.summary) || '').replace(/\s+/g, ' ').trim();
   const summary = raw.length > SUMMARY_MAX ? raw.slice(0, SUMMARY_MAX - 1) + '…' : raw;
@@ -67,9 +68,10 @@ export function buildLlmFailureModel(msg) {
     layerLabel: LAYER[layer].label,
     layerIcon: LAYER[layer].icon,
     modelRef,
+    noAttempt,
     isWindow,
     windowDesc,
-    title: `${modelRef || '未知模型'} 调用失败`,
+    title: noAttempt ? '未发起请求：候选模型暂不可用' : `${modelRef || '未知模型'} 调用失败`,
     failureLabel: meta.label,
     level: meta.level,
     agents,

@@ -24,7 +24,13 @@ import nebflow.shared.{FallbackExhaustedError, ModelScheduleRestrictedError}
 object LlmFailureCard:
 
   /** 组内单个失败代理。 */
-  final case class Member(agent: String, summary: String, failureClass: String, windowDesc: String = "")
+  final case class Member(
+    agent: String,
+    summary: String,
+    failureClass: String,
+    windowDesc: String = "",
+    noAttempt: Boolean = false
+  )
 
   private final case class Group(layer: String, modelRef: String, members: Vector[Member])
 
@@ -36,13 +42,18 @@ object LlmFailureCard:
   def layerOf(depth: Int, teamMember: Boolean): String =
     if depth <= 0 then "root" else if teamMember then "team" else "subtask"
 
-  /** 模型判定（单点）：链穷尽时取链上首个候选；时段窗受限取受限清单首个；
-    * 否则取代理首选；都没有给空串。 */
+  /** 模型判定（单点）：链穷尽且实际发起过请求时取链上首个候选；全跳过未发起（attempts 为空）
+    * 不回退陈旧 preferred，给空串；时段窗受限取受限清单首个；否则取代理首选；都没有给空串。 */
   def modelRefOf(error: Throwable, preferred: Option[String]): String = error match
     case f: FallbackExhaustedError =>
-      f.attempts.headOption.map(a => s"${a.providerId}/${a.model}").orElse(preferred).getOrElse("")
+      f.attempts.headOption.map(a => s"${a.providerId}/${a.model}").getOrElse("")
     case s: ModelScheduleRestrictedError => s.restricted.headOption.getOrElse(preferred.getOrElse(""))
     case _ => preferred.getOrElse("")
+
+  /** 是否属于「未实际发起任何候选请求（attempts 为空）」的链穷尽失败。 */
+  def noAttemptOf(error: Throwable): Boolean = error match
+    case f: FallbackExhaustedError => f.attempts.isEmpty
+    case _ => false
 
   /** 时段窗受限卡的失败分类线值（前端 FAILURE_CLASS 同键；唯一真源在此）。 */
   val ScheduleWindowClass: String = "llm-schedule-window"
@@ -67,6 +78,7 @@ object LlmFailureCard:
       "sessionId" -> sessionId.asJson,
       "layer" -> g.layer.asJson,
       "modelRef" -> g.modelRef.asJson,
+      "noAttempt" -> last.noAttempt.asJson,
       "agents" -> g.members.map(_.agent).asJson,
       "summary" -> last.summary.asJson,
       "failureClass" -> last.failureClass.asJson,
@@ -77,8 +89,12 @@ object LlmFailureCard:
 
   /** 单代理视角的失败帧（组快照；便于单测直接断言）。 */
   def failureFrame(sessionId: String, agentName: String, summary: String, failureClass: String,
-                   layer: String = "root", modelRef: String = "", windowDesc: String = ""): Json =
-    groupFrame(sessionId, Group(layer, modelRef, Vector(Member(agentName, summary, failureClass, windowDesc))))
+                   layer: String = "root", modelRef: String = "", windowDesc: String = "",
+                   noAttempt: Boolean = false): Json =
+    groupFrame(
+      sessionId,
+      Group(layer, modelRef, Vector(Member(agentName, summary, failureClass, windowDesc, noAttempt)))
+    )
 
   private def recoveredFrame(sessionId: String, layer: String, modelRef: String, agentName: String): Json =
     Json.obj(
@@ -91,11 +107,12 @@ object LlmFailureCard:
 
   /** 登记一次 LLM 类失败并返回应发出的 `llmFailure` 组快照帧。 */
   def recordFailure(sessionId: String, agentName: String, summary: String, failureClass: String,
-                    layer: String = "root", modelRef: String = "", windowDesc: String = ""): Json =
+                    layer: String = "root", modelRef: String = "", windowDesc: String = "",
+                    noAttempt: Boolean = false): Json =
     lock.synchronized {
       val key = (layer, modelRef)
       val existing = groups.get(key).map(_.members.filterNot(_.agent == agentName)).getOrElse(Vector.empty)
-      val g = Group(layer, modelRef, existing :+ Member(agentName, summary, failureClass, windowDesc))
+      val g = Group(layer, modelRef, existing :+ Member(agentName, summary, failureClass, windowDesc, noAttempt))
       groups = groups.updated(key, g)
       groupFrame(sessionId, g)
     }
