@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 # 插件目录查询与本地包安装：list/search/mounts 只读；install/rollback 修改指定数据根。
 # 安装不等于给当前 agent 挂载；引擎在下一次注册表读取时检测目录变化，已有注入不变。
+# Windows 全命令可用：写互斥走 msvcrt；替换用独占窗口两步 rename（非原子——目标
+# 目录短暂缺席、内容永不半成品；占用在开窗前拒绝，半途失败有证恢复或留证点名）；
+# 每次真写入（含拒绝/失败）追加 plugins-backups/.install-audit.jsonl 审计行。
 # 示例: tools/stand-plugins install /path/to/package --dry-run
 #       tools/stand-plugins rollback plugin-name --root /tmp/stand-test
 # 不可信插件可能执行任意操作，安装前请审查内容。
@@ -52,7 +55,6 @@
 import argparse
 import ctypes
 import datetime
-import fcntl
 import json
 import os
 import re
@@ -60,6 +62,13 @@ import shutil
 import sys
 import tempfile
 import time
+
+# Windows 没有 fcntl：写锁走 msvcrt（见 lock_exclusive），其余平台不变。
+ON_WINDOWS = sys.platform == "win32"
+if ON_WINDOWS:
+    import msvcrt
+else:
+    import fcntl
 
 CANONICAL_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 NOW = None  # 单次进程内的「当前时刻」（秒）；transition 过期判定用
@@ -521,11 +530,16 @@ def validate_package(path):
         errors.append("mcp.json must contain nonempty mcpServers object")
     if not found and not (isinstance(servers, dict) and servers):
         errors.append("at least one skills/<name>/SKILL.md or mcp.json mcpServers required")
+    isjunction = getattr(os.path, "isjunction", None)  # Windows junction（py3.12+ 才有）
     for base, dirs, files in os.walk(path, followlinks=False):
         for entry in dirs + files:
             p = os.path.join(base, entry)
-            if os.path.islink(p) or not (os.path.isdir(p) or os.path.isfile(p)):
-                errors.append(f"unsupported symlink or special file: {os.path.relpath(p, path)}")
+            if (
+                os.path.islink(p)
+                or (isjunction and isjunction(p))
+                or not (os.path.isdir(p) or os.path.isfile(p))
+            ):
+                errors.append(f"unsupported symlink/junction or special file: {os.path.relpath(p, path)}")
     return name, errors
 
 
@@ -545,6 +559,82 @@ def atomic_exchange(a, b):
     if result:
         err = ctypes.get_errno()
         raise OSError(err, os.strerror(err))
+
+
+def swap_mode():
+    """当前平台的替换机制名（dry-run 预览、真实输出、审计三处同一口径）。"""
+    if ON_WINDOWS:
+        return "exclusive-window rename dance (not atomic: destination briefly absent; content never partial)"
+    return "atomic directory exchange"
+
+
+def lock_exclusive(lock_file):
+    """本 CLI 写者互斥到进程退出。POSIX：fcntl.flock（阻塞等待）；Windows：无
+    fcntl，用 msvcrt.locking 锁首字节（LK_LOCK 约 10s 重试后放弃 = 并发写者被
+    拒绝而非交错）。外部写者不参与此锁（与原语义一致）。"""
+    lock_file.seek(0)
+    try:
+        if ON_WINDOWS:
+            msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            fcntl.flock(lock_file, fcntl.LOCK_EX)
+    except OSError as exc:
+        err = OSError(f"another writer holds the install lock; refused ({exc})")
+        err.refused = True
+        raise err from exc
+
+
+def replace_tree(staged, dest, stage, name):
+    """把 staged 换到 dest。失败只允许两种形态：可见变化发生前的拒绝，或带证据
+    的恢复——绝不无声地留下半成品。
+
+    darwin/linux：原子目录交换（RENAME_SWAP / RENAME_EXCHANGE），读者只看到
+    旧树或新树，无缺席窗口；换下的旧树落在 staged，由调用方清 stage。
+    Windows：不存在原子目录交换，走两步 rename 的独占窗口：dest →
+    stage/.replaced-<name>，再 staged → dest。dest 被占用（其下有打开句柄）时
+    第一步即失败 = 窗口未开就拒绝；第二步失败则把旧树 rename 回 dest（有证恢
+    复）；连恢复都失败时旧树保留在 stage、路径挂在异常 .preserve 上供响亮交
+    接。成功后清旧树占位（内容已另存时间戳备份）。"""
+    if not ON_WINDOWS:
+        atomic_exchange(staged, dest)
+        return
+    old = os.path.join(stage, ".replaced-" + name)
+    try:
+        os.rename(dest, old)
+    except OSError as exc:
+        err = OSError(f"destination is busy or unrenamable; refused before any visible change ({exc})")
+        err.refused = True
+        raise err from exc
+    try:
+        os.rename(staged, dest)
+    except OSError as exc:
+        try:
+            os.rename(old, dest)
+        except OSError as restore_exc:
+            err = OSError(
+                "swap failed and auto-restore failed; the previous tree is preserved "
+                f"at {old} and {dest} is absent until restored from it "
+                f"(swap failure: {exc}; restore failure: {restore_exc})"
+            )
+            err.preserve = old
+            raise err from restore_exc
+        raise OSError(f"swap failed; the previous tree was restored in place ({exc})") from exc
+    shutil.rmtree(old, ignore_errors=True)
+
+
+AUDIT_NAME = ".install-audit.jsonl"
+
+
+def audit_record(root, entry):
+    """向 <root>/plugins-backups/.install-audit.jsonl 追加一行 JSON 审计；成功、
+    拒绝、失败同表。只在真写入路径调用——dry-run 与预检拒绝不落任何文件。
+    审计写失败降级为 stderr 告警，不翻转已经发生的安装结果。"""
+    try:
+        os.makedirs(os.path.join(root, "plugins-backups"), exist_ok=True)
+        with open(os.path.join(root, "plugins-backups", AUDIT_NAME), "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
+    except OSError as exc:
+        print(f"stand-plugins: audit write failed: {exc}", file=sys.stderr)
 
 
 def backup_path(root, name):
@@ -584,38 +674,78 @@ def change_package(root, cmd, source, dry_run):
     if os.path.lexists(dest) and (os.path.islink(dest) or not os.path.isdir(dest)):
         raise ValueError("destination must be a real directory")
     if dry_run:
-        print(f"dry-run: {cmd} {source} -> {dest}; backup existing destination if present; no writes")
+        print(f"dry-run: {cmd} {source} -> {dest}; swap: {swap_mode()}; backup existing destination if present; no writes")
         print("rescan: engine checks tree changes on next registry read; no external forced reload")
         return 0
     os.makedirs(root, exist_ok=True)
-    # Serialize this CLI's writers; external writers do not participate in this lock.
-    with open(os.path.join(root, ".stand-plugins.lock"), "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        if cmd == "rollback":
-            source = latest_backup(root, name)
-            if not source:
-                raise ValueError(f"no backup found for {name}")
-        os.makedirs(os.path.join(root, "plugins"), exist_ok=True)
-        stage = tempfile.mkdtemp(prefix=".stand-plugin-stage-", dir=root)
-        staged = os.path.join(stage, name)
-        try:
-            shutil.copytree(source, staged, symlinks=True)
-            staged_name, errors = validate_package(staged)
-            if errors or staged_name != name:
-                raise ValueError("staged package invalid: " + "; ".join(errors or ["name changed"]))
-            if os.path.lexists(dest):
-                if os.path.islink(dest) or not os.path.isdir(dest):
-                    raise ValueError("destination must be a real directory")
-                os.makedirs(os.path.join(root, "plugins-backups"), exist_ok=True)
-                backup = backup_path(root, name)
-                shutil.copytree(dest, backup, symlinks=True)
-                atomic_exchange(staged, dest)
-                print(f"backup: {backup}")
-            else:
-                os.rename(staged, dest)
-            print(f"{cmd}: {name} -> {dest}")
-        finally:
-            shutil.rmtree(stage)
+    record = {
+        "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "cmd": cmd,
+        "name": name,
+        "outcome": "failed",
+        "mode": None,
+        "backup": None,
+        "detail": "",
+    }
+    try:
+        # Serialize this CLI's writers; external writers do not participate in this lock.
+        with open(os.path.join(root, ".stand-plugins.lock"), "a") as lock:
+            lock_exclusive(lock)
+            if cmd == "rollback":
+                source = latest_backup(root, name)
+                if not source:
+                    raise ValueError(f"no backup found for {name}")
+            os.makedirs(os.path.join(root, "plugins"), exist_ok=True)
+            stage = tempfile.mkdtemp(prefix=".stand-plugin-stage-", dir=root)
+            staged = os.path.join(stage, name)
+            keep_stage = False
+            try:
+                shutil.copytree(source, staged, symlinks=True)
+                staged_name, errors = validate_package(staged)
+                if errors or staged_name != name:
+                    raise ValueError("staged package invalid: " + "; ".join(errors or ["name changed"]))
+                if os.path.lexists(dest):
+                    if os.path.islink(dest) or not os.path.isdir(dest):
+                        raise ValueError("destination must be a real directory")
+                    os.makedirs(os.path.join(root, "plugins-backups"), exist_ok=True)
+                    record["backup"] = backup_path(root, name)
+                    shutil.copytree(dest, record["backup"], symlinks=True)
+                    print(f"backup: {record['backup']}")
+                    record["mode"] = swap_mode()
+                    replace_tree(staged, dest, stage, name)
+                else:
+                    record["mode"] = "rename into place (no existing destination)"
+                    os.rename(staged, dest)
+                print(f"{cmd}: {name} -> {dest}")
+                print(f"swap: {record['mode']}")
+                record["outcome"] = "ok"
+            except (OSError, ValueError) as exc:
+                record["outcome"] = (
+                    "refused"
+                    if isinstance(exc, ValueError) or getattr(exc, "refused", False)
+                    else "failed"
+                )
+                record["detail"] = str(exc)[:400]
+                keep_stage = getattr(exc, "preserve", None) is not None
+                raise
+            finally:
+                if keep_stage:
+                    # 双重失败：旧树留在 stage 作为证据；响亮点名，绝不静默清掉。
+                    print(f"stage kept as failure evidence: {stage}", file=sys.stderr)
+                else:
+                    shutil.rmtree(stage, ignore_errors=True)
+    except (OSError, ValueError) as exc:
+        if not record["detail"]:
+            # 只拦到外层（锁拒绝、锁内预检失败等）时才在此分类 outcome。
+            record["outcome"] = (
+                "refused"
+                if isinstance(exc, ValueError) or getattr(exc, "refused", False)
+                else "failed"
+            )
+        record["detail"] = record["detail"] or str(exc)[:400]
+        raise
+    finally:
+        audit_record(root, record)
     print("rescan: engine checks tree changes on next registry read; no external forced reload; running agents retain their injected content")
     return 0
 
