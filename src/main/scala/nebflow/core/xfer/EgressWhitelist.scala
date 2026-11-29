@@ -29,6 +29,19 @@ object EgressWhitelist:
 
   private val log = NebflowLogger.forName("nebflow.neblink.egress")
 
+  // #3491 M2：selfId 读缝（本文件迁 core.xfer 后不可直引 neblink DeviceIdentity）。
+  // 组合根（GatewayMain.runGateway）boot 一次性接线；None = 未接线 ⇒ origin.device
+  // 的 contains-match 腿跳过（fail-closed：只少放行不多放行；字面 self 判据不受影响）。
+  private[nebflow] var selfIdRead: Option[Option[String]] = None
+  private val selfIdWarned = new java.util.concurrent.atomic.AtomicBoolean(false)
+  private def currentSelfId: Option[String] =
+    selfIdRead match
+      case Some(v) => v
+      case None =>
+        if selfIdWarned.compareAndSet(false, true) then
+          log.warnSync("[egress] selfId provider 未接线——origin.device contains-match 腿降级跳过（字面 self 判据不受影响）")
+        None
+
   /** captures 根（与 `CapturePull.capturesRoot` 同值——彼处 private[tools]，此处按 spec 定值复刻并加锚点注释）。 */
   def capturesRoot: os.Path = PathUtil.dataRoot / "neblink" / "captures"
 
@@ -56,7 +69,7 @@ object EgressWhitelist:
   def collectRoots: IO[List[os.Path]] =
     ProjectStore.listAll().flatMap { defs =>
       IO.blocking {
-        val selfId = DeviceIdentity.readDeviceIdOnly
+        val selfId = currentSelfId
         val projectRoots = defs.flatMap { pd =>
           pd.origin match
             case None => Some(pd.workspace)
@@ -186,7 +199,7 @@ object EgressWhitelist:
             case Nil =>
               IO.pure(Left(s"project:<name> '$name' is not registered on this device — nothing to resolve"))
             case pd :: Nil =>
-              val selfId = DeviceIdentity.readDeviceIdOnly
+              val selfId = currentSelfId
               pd.origin match
                 case None => IO.pure(Right(Some(join(pd.workspace, relSegs))))
                 case Some(o) if nebflow.core.project.ProjectOrigin.isSelfLiteral(o.device) =>

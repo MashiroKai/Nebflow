@@ -579,7 +579,7 @@ object DeviceDelegate:
           projectName,
           selfId,
           workspace,
-          nebflow.core.project.TargetEnvironment(
+          nebflow.shared.project.TargetEnvironment(
             deviceName = selfId,
             platform = sys.props.getOrElse("os.name", ""),
             os = s"${sys.props.getOrElse("os.name", "")} ${sys.props.getOrElse("os.version", "")}".trim,

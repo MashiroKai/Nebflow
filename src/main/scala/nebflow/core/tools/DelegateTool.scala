@@ -11,6 +11,7 @@ import nebflow.core.delegate.*
 import nebflow.core.executor.ExecutorRegistry
 import nebflow.core.node.NodeRunner
 import nebflow.core.project.*
+import nebflow.shared.project.{ProjectBinding, TargetEnvironment}
 import nebflow.shared.*
 
 /**
