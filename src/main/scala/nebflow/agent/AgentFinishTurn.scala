@@ -825,8 +825,9 @@ private[agent] object AgentFinishTurn:
                 0,
                 state.execution.outstandingSubagentResults - MailboxDrain.takenSubagentSlots(mailboxTaken)
               ),
-              // #25: hold/replay the completion debt across this injection.
-              owedCompletion = owedAfter
+              // Continuation turn: preserve completionTargets across this injection
+              // so only the true terminal returnToIdle emits Completed.
+              owedCompletion = completionTargets
             )
         )
         .withNextLoopTurn // Block 3：turn 末事件注入 = 新 turn
@@ -864,11 +865,6 @@ private[agent] object AgentFinishTurn:
               )
           )
         )
-        _ <-
-          // #25: never signal turn-terminal Completed while sub-agents are in
-          // flight — park the debt (owedAfter) and keep the requester waiting.
-          // dispatcher 终态批：目标兜底见 [[emitCompletion]]。
-          emitCompletion(messagesWithPending)
         result <- pipeLlmCall(agentDef, resources, depth, parentRef, updatedState, None)
       yield result
       end for
@@ -929,8 +925,9 @@ private[agent] object AgentFinishTurn:
               // outstanding count survive the turn boundary.
               pendingEvents = state.execution.pendingEvents,
               outstandingSubagentResults = state.execution.outstandingSubagentResults,
-              // #25: hold/replay the completion debt across this injection.
-              owedCompletion = owedAfter
+              // Continuation turn: preserve completionTargets across this injection
+              // so only the true terminal returnToIdle emits Completed.
+              owedCompletion = completionTargets
             )
         )
         .withNextLoopTurn // Block 3：turn 末注入 = 新 turn（整批共享同一 turn）
@@ -973,10 +970,6 @@ private[agent] object AgentFinishTurn:
               )
           )
         )
-        _ <-
-          // #25: park the completion debt while sub-agents are in flight.
-          // dispatcher 终态批：目标兜底见 [[emitCompletion]]。
-          emitCompletion(messagesWithImmediate)
         result <- pipeLlmCall(agentDef, resources, depth, parentRef, updatedState, None)
       yield result
       end for
@@ -1031,8 +1024,9 @@ private[agent] object AgentFinishTurn:
                             // Sub-agent barrier: held results survive the turn boundary.
                             pendingEvents = state.execution.pendingEvents,
                             outstandingSubagentResults = state.execution.outstandingSubagentResults,
-                            // #25: hold/replay the completion debt across this injection.
-                            owedCompletion = owedAfter
+                            // Continuation turn: preserve completionTargets across this injection
+                            // so only the true terminal returnToIdle emits Completed.
+                            owedCompletion = completionTargets
                           )
                       )
                       .withNextLoopTurn // Block 3：Mail 队列投递 = 新 turn
@@ -1062,10 +1056,6 @@ private[agent] object AgentFinishTurn:
                           NebflowLogger.forName("nebflow.agent").warn(s"Save/flush session failed: ${e.getMessage}")
                         )
                     )
-                    _ <-
-                      // #25: park the completion debt while sub-agents are in flight.
-                      // dispatcher 终态批：目标兜底见 [[emitCompletion]]。
-                      emitCompletion(messagesWithQueue)
                     r <- pipeLlmCall(agentDef, resources, depth, parentRef, updatedState, None)
                   yield r
                 // Delivery-layer fingerprint dedup (P0): same sender+recipient+content
