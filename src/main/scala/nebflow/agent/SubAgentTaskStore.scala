@@ -898,8 +898,7 @@ object SubAgentTaskStore:
             java.nio.file.StandardCopyOption.REPLACE_EXISTING
           )
           Right(())
-        catch
-          case e: java.nio.file.AccessDeniedException => Left(e)
+        catch case e: java.nio.file.AccessDeniedException => Left(e)
       outcome match
         case Right(()) => ()
         case Left(e) =>
