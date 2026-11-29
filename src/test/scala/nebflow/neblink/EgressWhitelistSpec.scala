@@ -1,8 +1,8 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-
 import munit.CatsEffectSuite
+import nebflow.core.xfer.EgressWhitelist
+import nebflow.neblink.core.*
 import nebflow.shared.PathUtil
 
 import java.nio.file.Files
