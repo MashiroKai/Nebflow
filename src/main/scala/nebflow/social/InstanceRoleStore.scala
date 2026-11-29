@@ -22,8 +22,20 @@ import java.security.MessageDigest
  *     registration, no inbound, no outbound; user config/secrets/history stay
  *     intact).
  *   - Fail-closed on any ambiguity: unreadable/corrupt file, invalid role
- *     string, missing/unmatched `deviceId`, or mismatched machine fingerprint
- *     all refuse social channels and NEVER fall back to `standalone`.
+ *     string, missing/unmatched `deviceId`, missing binding evidence (a
+ *     registered record without `machineFingerprintHash`, or a local machine
+ *     whose fingerprint is unreadable), or mismatched machine fingerprint all
+ *     refuse social channels and NEVER fall back to `standalone`.
+ *
+ *   (#3408 role-by-owner ruling) A role record that only binds `deviceId`
+ *   without machine-fingerprint evidence is NOT a verified binding: a copied
+ *   `device.json` + `instance-role.json` pair used to pass on the deviceId
+ *   alone. Resolution now treats missing fingerprint evidence on either side
+ *   (record or local machine) as `device_mismatch`. The only writer
+ *   (`setRole`) refuses to mint a hash-less record, so hash-less records can
+ *   only come from hand edits — and they fail closed. Truly unregistered
+ *   instances (no `instance-role.json` at all) keep the legacy standalone
+ *   compatibility unchanged.
  */
 object InstanceRoleStore:
 
@@ -174,23 +186,33 @@ object InstanceRoleStore:
                     Some(role)
                   )
                 case Right(local) =>
-                  val fpOk = (fpHashOpt, local.machineFingerprintHash) match
-                    case (Some(expected), Some(actual)) => expected == actual
-                    case (Some(_), None)                => false
-                    case (None, _)                      => true
-                  if !fpOk then
-                    RoleResolution.DeviceMismatch("machine fingerprint mismatch (copied role record)", Some(role))
-                  else
-                    RoleResolution.Registered(
-                      RoleRecord(
-                        version = v,
-                        role = role,
-                        deviceId = recordedDevId,
-                        machineFingerprintHash = fpHashOpt,
-                        updatedAt = updatedAt,
-                        updatedBy = updatedBy
+                  // (#3408 fail-closed binding evidence) Both sides must carry
+                  // the fingerprint for the binding to be verified: a record
+                  // without the hash, or a machine whose fingerprint is
+                  // unreadable, can no longer pass on the deviceId alone.
+                  val fpVerdict: Option[String] = (fpHashOpt, local.machineFingerprintHash) match
+                    case (None, _) =>
+                      Some(
+                        s"$FileName carries no machineFingerprintHash binding evidence (fail-closed; re-register the role on this machine)"
                       )
-                    )
+                    case (Some(_), None) =>
+                      Some("local machine fingerprint unavailable: role binding cannot be verified")
+                    case (Some(expected), Some(actual)) if expected != actual =>
+                      Some("machine fingerprint mismatch (copied role record)")
+                    case _ => None
+                  fpVerdict match
+                    case Some(reason) => RoleResolution.DeviceMismatch(reason, Some(role))
+                    case None =>
+                      RoleResolution.Registered(
+                        RoleRecord(
+                          version = v,
+                          role = role,
+                          deviceId = recordedDevId,
+                          machineFingerprintHash = fpHashOpt,
+                          updatedAt = updatedAt,
+                          updatedBy = updatedBy
+                        )
+                      )
             case (Some(v), _, _) if v != CurrentVersion =>
               RoleResolution.Invalid(s"unsupported $FileName version: $v")
             case (_, None, _) =>
@@ -215,38 +237,48 @@ object InstanceRoleStore:
     ensureBinding(root).flatMap { binding =>
       if binding.deviceId.trim.isEmpty then Left("empty local deviceId")
       else
-        val now = System.currentTimeMillis() / 1000L
-        val record = RoleRecord(
-          version = CurrentVersion,
-          role = role,
-          deviceId = binding.deviceId.trim,
-          machineFingerprintHash = binding.machineFingerprintHash,
-          updatedAt = now,
-          updatedBy = updatedBy
-        )
-        val obj = JsonObject.fromIterable(
-          List(
-            "version" -> record.version.asJson,
-            "role" -> record.role.wireName.asJson,
-            "deviceId" -> record.deviceId.asJson
-          ) ++
-            record.machineFingerprintHash.map(h => "machineFingerprintHash" -> h.asJson).toList ++
-            List(
-              "updatedAt" -> record.updatedAt.asJson,
-              "updatedBy" -> record.updatedBy.asJson
+        binding.machineFingerprintHash match
+          // (#3408 fail-closed binding evidence) Resolve refuses hash-less
+          // records, so the single writer must never mint one: writing a
+          // record without machine-binding evidence would silently turn a
+          // working instance into a permanently device_mismatch one on the
+          // next resolve. Machines where the fingerprint is unreadable keep
+          // the legacy path (no role file ⇒ unregistered standalone).
+          case None =>
+            Left(
+              "cannot read the local machine fingerprint: role registration requires machine-binding evidence (fail-closed)"
             )
-        )
-        val p = rolePath(root)
-        try
-          Files.createDirectories(p.toNIO.getParent)
-          AtomicJson.writeSyncRestricted(p, Json.fromJsonObject(obj).noSpaces)
-          logger.infoSync(
-            s"instance-role: set role=${role.wireName} device=${record.deviceId.take(8)}... by=$updatedBy"
-          )
-          Right(record)
-        catch
-          case e: Exception =>
-            Left(s"failed to write $FileName: ${e.getMessage}")
+          case Some(fpHash) =>
+            val now = System.currentTimeMillis() / 1000L
+            val record = RoleRecord(
+              version = CurrentVersion,
+              role = role,
+              deviceId = binding.deviceId.trim,
+              machineFingerprintHash = Some(fpHash),
+              updatedAt = now,
+              updatedBy = updatedBy
+            )
+            val obj = JsonObject.fromIterable(
+              List(
+                "version" -> record.version.asJson,
+                "role" -> record.role.wireName.asJson,
+                "deviceId" -> record.deviceId.asJson,
+                "machineFingerprintHash" -> fpHash.asJson,
+                "updatedAt" -> record.updatedAt.asJson,
+                "updatedBy" -> record.updatedBy.asJson
+              )
+            )
+            val p = rolePath(root)
+            try
+              Files.createDirectories(p.toNIO.getParent)
+              AtomicJson.writeSyncRestricted(p, Json.fromJsonObject(obj).noSpaces)
+              logger.infoSync(
+                s"instance-role: set role=${role.wireName} device=${record.deviceId.take(8)}... by=$updatedBy"
+              )
+              Right(record)
+            catch
+              case e: Exception =>
+                Left(s"failed to write $FileName: ${e.getMessage}")
     }
 
   def statusJson(

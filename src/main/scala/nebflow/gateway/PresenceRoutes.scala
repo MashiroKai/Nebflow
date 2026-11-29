@@ -2386,41 +2386,62 @@ private[gateway] object PresenceRoutes:
 
       case req @ PUT -> Root / "instance" / "role" =>
         withAuth(req) {
-          req.as[Json].attempt.flatMap {
-            case Left(_) =>
-              BadRequest(
-                Json.obj(
-                  "error" -> "invalid_field".asJson,
-                  "reason" -> "request body must be a JSON object".asJson
-                )
-              )
-            case Right(body) =>
-              val rawRole = body.hcursor.downField("role").as[String].getOrElse("").trim
-              nebflow.social.InstanceRoleStore.InstanceRole.fromWire(rawRole) match
-                case None =>
+          // (#3408 role-by-owner ruling) Generic withAuth is NOT the owner
+          // gate: any Bearer (file token / PAT) passes withAuth but carries an
+          // Unknown ownership principal. Changing this machine's instance role
+          // (including promotion that re-opens social channels) is an
+          // owner-scoped write, so it requires the owner capability — the same
+          // primitive as the owner-scoped attachment face: OwnerAccess
+          // authenticate + principal = Account (portal relay-mint session or
+          // local break-glass session).
+          OwnerAccess.authenticate(ctx, req).flatMap {
+            case Some(access) if access.principal != GatewayOwnership.Unknown =>
+              val updatedBy = access.principal match
+                case GatewayOwnership.Account(sub) => s"account:$sub"
+                case _                             => "owner-api" // unreachable above — kept defensive
+              req.as[Json].attempt.flatMap {
+                case Left(_) =>
                   BadRequest(
                     Json.obj(
-                      "error" -> "invalid_role".asJson,
-                      "reason" -> s"role must be one of: standalone, primary, follower, migrating (got '$rawRole')".asJson
+                      "error" -> "invalid_field".asJson,
+                      "reason" -> "request body must be a JSON object".asJson
                     )
                   )
-                case Some(role) =>
-                  IO.blocking(
-                    nebflow.social.InstanceRoleStore.setRole(PathUtil.dataRoot, role, updatedBy = "owner-api")
-                  ).flatMap {
-                    case Left(err) =>
-                      Conflict(Json.obj("error" -> "role_bind_failed".asJson, "reason" -> err.asJson))
-                    case Right(_) =>
-                      val syncIo = sharedResources.bridgeManager match
-                        case Some(m) => nebflow.social.SocialBridgeRoleSync.syncAll(m, PathUtil.dataRoot)
-                        case None    => IO.unit
-                      val applySync =
-                        if role.allowsSocialChannels then syncIo.start.void
-                        else syncIo
-                      applySync *> IO
-                        .blocking(nebflow.social.InstanceRoleStore.statusJson(PathUtil.dataRoot))
-                        .flatMap(Ok(_))
-                  }
+                case Right(body) =>
+                  val rawRole = body.hcursor.downField("role").as[String].getOrElse("").trim
+                  nebflow.social.InstanceRoleStore.InstanceRole.fromWire(rawRole) match
+                    case None =>
+                      BadRequest(
+                        Json.obj(
+                          "error" -> "invalid_role".asJson,
+                          "reason" -> s"role must be one of: standalone, primary, follower, migrating (got '$rawRole')".asJson
+                        )
+                      )
+                    case Some(role) =>
+                      IO.blocking(
+                        nebflow.social.InstanceRoleStore.setRole(PathUtil.dataRoot, role, updatedBy = updatedBy)
+                      ).flatMap {
+                        case Left(err) =>
+                          Conflict(Json.obj("error" -> "role_bind_failed".asJson, "reason" -> err.asJson))
+                        case Right(_) =>
+                          val syncIo = sharedResources.bridgeManager match
+                            case Some(m) => nebflow.social.SocialBridgeRoleSync.syncAll(m, PathUtil.dataRoot)
+                            case None    => IO.unit
+                          val applySync =
+                            if role.allowsSocialChannels then syncIo.start.void
+                            else syncIo
+                          applySync *> IO
+                            .blocking(nebflow.social.InstanceRoleStore.statusJson(PathUtil.dataRoot))
+                            .flatMap(Ok(_))
+                      }
+              }
+            case _ =>
+              Forbidden(
+                Json.obj(
+                  "error" -> "owner_required".asJson,
+                  "reason" -> "instance role writes require an authenticated owner account session (portal login or local break-glass); bearer tokens carry no owner principal".asJson
+                )
+              )
           }
         }
 
