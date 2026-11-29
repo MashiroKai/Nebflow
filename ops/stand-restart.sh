@@ -830,7 +830,7 @@ preflight_exit_path() {
 # 退出动作: 有门就走门（返回 0 ⇒ 已受理，不并发 TERM；返回 1 ⇒ 无门或显式 term/kill；
 # 返回 2 ⇒ 有门但缺凭据/401/403/非 2xx，必须失败关闭，严禁降级强停）。
 stop_door_request() {
-  local port="$1" mode token code
+  local port="$1" mode token code body payload
   mode="${STOP_MODE:-auto}"
   [[ "$mode" == "kill" || "$mode" == "term" ]] && { STOP_ROUTE="term"; return 1; }
   if ! stop_door_probe "$port"; then STOP_ROUTE="absent"; return 1; fi
@@ -838,10 +838,21 @@ stop_door_request() {
     STOP_ROUTE="auth-missing"
     return 2
   fi
-  code=$(printf 'header = "Authorization: Bearer %s"\n' "$token" | \
-    curl -s -o /dev/null -w '%{http_code}' -m 10 -X POST -K - "http://127.0.0.1:${port}/api/shutdown" 2>/dev/null)
+  # 后台任务生存边界批（作者令 2026-11-29）：交权 POST 带 `?intent=restart`——引擎
+  # 停机门对重启意图先过「热重启阻断集」（等待型 ∪ persistent 本地服务型后台任务），
+  # 在跑即 409 fail-closed（body.detail 列明任务），本脚本沿用既有非 2xx ⇒ 失败关闭
+  # 语义（绝不降级强停）。纯停机调用方（无 intent）不受影响。
+  body=$(printf 'header = "Authorization: Bearer %s"\n' "$token" | \
+    curl -s -m 10 -X POST -K - -w '\n%{http_code}' "http://127.0.0.1:${port}/api/shutdown?intent=restart" 2>/dev/null)
+  code=$(printf '%s' "$body" | tail -n 1)
+  payload=$(printf '%s' "$body" | sed '${d}')
   case "$code" in
     200|202|204) STOP_ROUTE="door"; return 0 ;;
+    409)
+      STOP_ROUTE="door-busy:bg-tasks-running"
+      stage "[exit] ✗ 停机门拒绝重启（409）：在跑后台任务不可安全接管，失败关闭，旧实例未动"
+      [[ -n "$payload" ]] && stage "[exit]   引擎明细: $payload"
+      return 2 ;;
     401|403) STOP_ROUTE="door-rejected:${code}"; return 2 ;;
     *) STOP_ROUTE="door-failed:${code:-none}"; return 2 ;;
   esac

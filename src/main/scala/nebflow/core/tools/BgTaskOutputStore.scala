@@ -61,7 +61,13 @@ object BgTaskOutputStore:
     deviceName: String = "",
     outputPath: String = "",
     description: String = "",
-    startedAtMs: Long = 0L
+    startedAtMs: Long = 0L,
+    /**
+     * 后台任务 × 热重启生存边界批（作者令 2026-11-29）：开启本任务的会话 id——
+     * 随 start-meta 落盘，引擎死亡后 boot 对账据此把孤儿条目落所属会话
+     * BgTaskLedger（续会话手动恢复时拾取）。None = 调用方未传（旧行为零变化）。
+     */
+    sessionId: Option[String] = None
   )
 
   /** 单任务输出的只读快照（REST 响应载荷）。 */
@@ -101,6 +107,9 @@ object BgTaskOutputStore:
   )
 
   private val entries: Ref[IO, Map[String, Entry]] = Ref.unsafe(Map.empty)
+
+  /** 崩溃对账（生存边界批）的对账日志面（boot WARN 逐行）。 */
+  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.bg-crash-accounting")
 
   // ── 落盘面（输出查看补全批）：sink 线程直连的 writer 表 + 惰性开启的目录 ──
   @volatile private var persistDir: Option[os.Path] = None
@@ -184,11 +193,51 @@ object BgTaskOutputStore:
       ()
     } *> entries.modify { m =>
       m.get(jobId) match
-        case Some(e) => (m, e.buffer)
+        case Some(e) => (m, (e.buffer, false))
         case None =>
           val buf = new BgTaskOutputBuffer(CapBytes)
-          (m + (jobId -> Entry(buf, "running", None, None, None, 0L, origin)), buf)
+          (m + (jobId -> Entry(buf, "running", None, None, None, 0L, origin)), (buf, true))
+    }.flatTap { case (_, isNew) =>
+      // 后台任务 × 热重启生存边界批（作者令 2026-11-29）：**在册即落账**——新建
+      // 条目原子写 running start-meta（temp+move）。此前 meta 只在终态写：引擎在
+      // 任务运行中死亡（kill -9 / 断电 / 无门停机）= 盘上无账，后继无从对账。
+      // best-effort：写失败静默（回看兜底是尽力面，不反噬任务发起）。
+      IO.whenA(isNew)(IO {
+        persistDir.foreach { dir =>
+          origin.foreach { o =>
+            BgTaskOutputDisk.writeMeta(
+              dir,
+              BgTaskOutputDisk.Meta(
+                jobId = jobId,
+                status = "running",
+                startedAtMs = Some(if o.startedAtMs > 0L then o.startedAtMs else System.currentTimeMillis()),
+                description = if o.description.nonEmpty then Some(o.description) else None,
+                kind = Some(o.kind),
+                deviceName = if o.deviceName.nonEmpty then Some(o.deviceName) else None,
+                outputPath = if o.outputPath.nonEmpty then Some(o.outputPath) else None,
+                sessionId = o.sessionId
+              )
+            )
+          }
+        }
+      })
+    }.map(_._1)
+
+  /**
+   * OS 进程 id 补记（生存边界批）：spawn 落地时由 JobHealth 的 pidListener 调用
+   * （runProcess bracket 的 IO blocking 上下文——同步 best-effort）。仅当盘上
+   * meta 仍为 running 时改写——终态 meta 永不被 pid 补记降级回 running（首个
+   * 终态语义胜出，与 finalizeTask 幂等纪律同款）。
+   */
+  def recordPid(jobId: String, pid: Long): Unit =
+    persistDir.foreach { dir =>
+      BgTaskOutputDisk.readMeta(dir, jobId).foreach { m =>
+        if m.status == "running" then BgTaskOutputDisk.writeMeta(dir, m.copy(pid = Some(pid)))
+      }
     }
+
+  /** spec 清扫面：关闭落盘（enablePersistence 进程级单发，测试间不互相泄漏）。 */
+  private[tools] def disablePersistenceForTest(): Unit = persistDir = None
 
   /**
    * sink 同线程复合口：内存缓冲 append + 落盘行写（persistDir 未开启 = 纯内存）。
@@ -352,7 +401,11 @@ object BgTaskOutputStore:
                   persistTruncated = (w != null && w.persistTruncated),
                   kind = e.origin.map(_.kind),
                   deviceName = e.origin.map(_.deviceName).filter(_.nonEmpty),
-                  outputPath = e.origin.map(_.outputPath).filter(_.nonEmpty)
+                  outputPath = e.origin.map(_.outputPath).filter(_.nonEmpty),
+                  // 生存边界批：pid 从盘上 start-meta 带过来（recordPid 补记的判活
+                  // 输入不许被终态改写抹掉）；sessionId 随 origin 落终态账。
+                  pid = BgTaskOutputDisk.readMeta(dir, jobId).flatMap(_.pid),
+                  sessionId = e.origin.flatMap(_.sessionId)
                 )
               )
               BgTaskOutputDisk.sweep(dir)
@@ -380,6 +433,89 @@ object BgTaskOutputStore:
    */
   def lastOutputAt(jobId: String): IO[Option[Long]] =
     entries.get.map(_.get(jobId).map(_.buffer.lastAppendAt))
+
+  // ── 崩溃对账（后台任务 × 热重启生存边界批 · 作者令 2026-11-29）────────────
+  //
+  // 语义：boot 时扫描落盘 meta 里 status=running 的残留行——上一引擎在任务运行中
+  // 死亡（kill -9 / 断电 / 无门停机强退）留下的孤儿账。**只记账，零动作**：不杀
+  // 进程、不注册回内存 registry、不触发任何重跑（#3341 裁定精神：agent 手动恢复、
+  // 未决工具绝不重放——本对账同一精神：如实呈报，不代为决策）。
+  //
+  // 判类（ProcessHandle 跨平台活性探测；本地面 spawn 后 recordPid 补记 pid）：
+  //   - orphan-alive     = pid 仍存活：进程还在（stdout 泵已随旧引擎死亡，盘上 log
+  //     冻结；非子进程无等待原语/退出码，**不可接管**——重启门本应阻止这种越过，
+  //     这是崩溃/强停路径的兜底账面）。
+  //   - died-with-engine = pid 已死：随引擎一起终结（被关机钩子杀 / 管道断裂退出）。
+  //   - unknown-pid      = 无 pid 记录（极早死亡，未及补记）。
+  //
+  // 记账出口：逐行 WARN + `<dir>/reconcile-latest.json` 汇总（固定名覆盖写，每次
+  // boot 一份）+ 所属会话 BgTaskLedger.markOrphaned（续会话手动恢复时拾取——文本
+  // 记账，非工具重放）。
+  //
+  // 边界（如实申报）：① PID 复用可能把已死任务误判 alive——本对账只写日志/汇总，
+  // 不据此采取任何动作，误判影响面 = 一行日志口径；② 远端（kind=remote）任务进程
+  // 跑在对端设备，本侧 pid 缺席 ⇒ 一律 unknown-pid 口径，进程本身不受本侧重启影响
+  // （远端生存边界）；③ bootEpoch 前开启的行才入账（本 boot 新任务不误报）。
+  def reconcileInterruptedAtBoot: IO[Unit] =
+    val bootEpoch = System.currentTimeMillis()
+    persistDir match
+      case None => IO.unit
+      case Some(dir) =>
+        val scan = IO.blocking {
+          val rows =
+            if os.exists(dir) then
+              os.list(dir)
+                .filter(_.last.endsWith(".meta.json"))
+                .flatMap(p => BgTaskOutputDisk.readMeta(dir, p.last.stripSuffix(".meta.json")))
+                .filter(m => m.status == "running" && m.startedAtMs.forall(_ < bootEpoch))
+                .toList
+            else Nil
+          rows.map { m =>
+            val verdict = m.pid match
+              case Some(p) =>
+                val h = ProcessHandle.of(p)
+                if h.isPresent && h.get().isAlive then "orphan-alive" else "died-with-engine"
+              case None => "unknown-pid"
+            (m, verdict)
+          }
+        }
+        val account = (rows: List[(BgTaskOutputDisk.Meta, String)]) =>
+          val ledgerLeg: IO[Unit] = rows.traverse_ { case (m, verdict) =>
+            logger.warn(
+              s"[bg-crash-accounting] task ${m.jobId} (${m.description.getOrElse("background task")}) was RUNNING " +
+                s"when the previous engine died — verdict=$verdict pid=${m.pid.getOrElse(-1L)} " +
+                s"session=${m.sessionId.getOrElse("?")} kind=${m.kind.getOrElse("?")} — " +
+                "not re-attached, not re-run (manual revival only)"
+            ) *> m.sessionId.traverse_ { sid =>
+              BgTaskLedger.markOrphaned(
+                sid,
+                List((m.jobId, m.description.getOrElse("background task"), BgTaskOutputDisk.readTail(dir, m.jobId)))
+              )
+            }
+          }
+          val summaryLeg: IO[Unit] = IO {
+            val summary = io.circe.Json.obj(
+              "bootEpochMs" -> io.circe.Json.fromLong(bootEpoch),
+              "count" -> io.circe.Json.fromInt(rows.size),
+              "tasks" -> io.circe.Json.fromValues(rows.map { case (m, v) =>
+                io.circe.Json.obj(
+                  "jobId" -> io.circe.Json.fromString(m.jobId),
+                  "verdict" -> io.circe.Json.fromString(v),
+                  "pid" -> m.pid.map(p => io.circe.Json.fromLong(p)).getOrElse(io.circe.Json.Null),
+                  "sessionId" -> m.sessionId.map(io.circe.Json.fromString(_)).getOrElse(io.circe.Json.Null),
+                  "kind" -> m.kind.map(io.circe.Json.fromString(_)).getOrElse(io.circe.Json.Null),
+                  "description" -> m.description.map(io.circe.Json.fromString(_)).getOrElse(io.circe.Json.Null),
+                  "startedAtMs" -> m.startedAtMs.map(ms => io.circe.Json.fromLong(ms)).getOrElse(io.circe.Json.Null)
+                )
+              })
+            )
+            os.write.over(dir / "reconcile-latest.json", summary.noSpaces, createFolders = true)
+            ()
+          }
+          ledgerLeg *> summaryLeg
+        scan.flatMap(rows => if rows.isEmpty then IO.unit else account(rows))
+    end match
+  end reconcileInterruptedAtBoot
 end BgTaskOutputStore
 
 /**

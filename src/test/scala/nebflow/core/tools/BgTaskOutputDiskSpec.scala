@@ -235,4 +235,29 @@ class BgTaskOutputDiskSpec extends FunSuite:
       s"the named file must hold the output, got: ${onDisk.take(120)}"
     )
   }
+
+  test("meta pid/sessionId roundtrip + backward compatibility (old metas without the new keys decode fine)") {
+    val dir = os.temp.dir()
+    // 新字段 round-trip
+    BgTaskOutputDisk.writeMeta(
+      dir,
+      BgTaskOutputDisk.Meta(jobId = "job-np", status = "running", pid = Some(777L), sessionId = Some("sess-np"))
+    )
+    val m = BgTaskOutputDisk.readMeta(dir, "job-np")
+    assertEquals(m.flatMap(_.pid), Some(777L))
+    assertEquals(m.flatMap(_.sessionId), Some("sess-np"))
+    // 旧形态（新键缺席——历史 writer 以「全键 + null」落盘，缺新键即 None）不炸
+    os.write.over(
+      dir / "job-old.meta.json",
+      """{"jobId":"job-old","status":"completed","exitCode":0,"errorHint":null,"startedAtMs":null,"finishedAtMs":null,"description":null,"totalBytes":0,"totalLines":0,"headDropped":false,"persistTruncated":false,"kind":null,"deviceName":null,"outputPath":null}"""
+    )
+    val old = BgTaskOutputDisk.readMeta(dir, "job-old")
+    assertEquals(old.map(_.status), Some("completed"))
+    assertEquals(old.flatMap(_.pid), None)
+    assertEquals(old.flatMap(_.sessionId), None)
+    // readTail：尾段截取 + 缺文件 None
+    os.write.over(BgTaskOutputDisk.logPath(dir, "job-tail"), "head-1\nhead-2\ntail-line\n")
+    assertEquals(BgTaskOutputDisk.readTail(dir, "job-tail").map(_.endsWith("tail-line")), Some(true))
+    assertEquals(BgTaskOutputDisk.readTail(dir, "job-missing"), None)
+  }
 end BgTaskOutputDiskSpec

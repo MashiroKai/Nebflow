@@ -370,7 +370,7 @@ class HotRestartSpec extends CatsEffectSuite:
     yield ()
   }
 
-  test("quiesceReport F4+F5: in-flight LLM and waiting bg task → busy (persistent excluded, cleanup restores idle)") {
+  test("quiesceReport F4+F5: in-flight LLM and waiting bg task → busy (persistent LOCAL service task now blocks too, cleanup restores idle)") {
     for
       shutdownD <- Deferred[IO, Unit]
       res <- mkResources(shutdownD)
@@ -383,15 +383,25 @@ class HotRestartSpec extends CatsEffectSuite:
       _ = assert(!qF4.isIdle, s"LLM in-flight must be busy: ${qF4.detail}")
       _ = assert(qF4.inflightLlm >= 1)
       _ <- LlmInterface.cancelAllInflight()
-      // F5: 等待型 bg 任务（persistent=false 纳入；persistent=true 不纳入）
+      // F5: 等待型 bg 任务纳入；persistent 本地服务型任务自 2026-11-29 作者裁定起
+      // **同样阻断**（拆列 serviceBgTasks）——旧断言「persistent 不纳入」正是缺口
+      // 本体：它会被关机钩子 best-effort 强杀/孤儿化，无账无接管（生存边界批）。
       _ <- BgTaskRegistry.register("job-f5", "sess-1", "compile", "local")
       qF5 <- hr.quiesceReport
       _ = assert(!qF5.isIdle, s"waiting bg task must be busy: ${qF5.detail}")
+      _ = assert(qF5.serviceBgTasks.isEmpty, "waiting-only round: no service task yet")
       _ <- BgTaskRegistry.register("job-f5-p", "sess-1", "server", "local", persistent = true)
       qBoth <- hr.quiesceReport
-      _ = assertEquals(qBoth.waitingBgTasks.count(_.startsWith("job-f5-p")), 0, "persistent task must NOT count")
+      _ = assertEquals(qBoth.serviceBgTasks.count(_.startsWith("job-f5-p")), 1, "persistent LOCAL service task must be listed as a restart blocker")
+      _ = assert(!qBoth.isIdle, s"service task must block: ${qBoth.detail}")
+      _ = assert(qBoth.detail.contains("cannot survive a restart"), "service listing must carry the no-takeover reason")
+      // remote persistent 不阻断（对端进程不随本侧引擎死亡——远端生存边界）
+      _ <- BgTaskRegistry.register("job-f5-pr", "sess-1", "remote server", "remote", persistent = true)
+      qRemote <- hr.quiesceReport
+      _ = assertEquals(qRemote.serviceBgTasks.count(_.startsWith("job-f5-pr")), 0, "persistent REMOTE task must NOT block (survives on the peer)")
       _ <- BgTaskRegistry.unregister("job-f5")
       _ <- BgTaskRegistry.unregister("job-f5-p")
+      _ <- BgTaskRegistry.unregister("job-f5-pr")
       qIdle <- hr.quiesceReport
       _ = assert(qIdle.isIdle, s"cleanup must restore idle: ${qIdle.detail}")
     yield ()

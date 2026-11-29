@@ -860,7 +860,10 @@ Git safety:
                               BgTaskOutputStore.Origin(
                                 "local",
                                 description = bgDescription,
-                                startedAtMs = System.currentTimeMillis()
+                                startedAtMs = System.currentTimeMillis(),
+                                // 生存边界批：会话 id 随 start-meta 落盘——引擎死亡后
+                                // boot 对账把孤儿条目落所属会话 BgTaskLedger。
+                                sessionId = ctx.sessionId
                               )
                             )
                           )

@@ -7,7 +7,7 @@ import munit.FunSuite
 import nebflow.agent.SharedResources
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
-import nebflow.core.tools.FileLockManager
+import nebflow.core.tools.{BgTaskRegistry, FileLockManager}
 import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
 import nebflow.neblink.core.*
@@ -236,13 +236,14 @@ class HealthRoutesSpec extends FunSuite:
 
   private def shutdownReq(
     method: Method,
+    path: String = "/api/shutdown",
     host: Option[String] = Some(s"127.0.0.1:$DefaultPort"),
     origin: Option[String] = None,
     bearer: Option[String] = None,
     cookie: Option[String] = None,
     remote: Option[com.comcast.ip4s.SocketAddress[com.comcast.ip4s.IpAddress]] = Some(SpecRequests.LoopbackV4)
   ): Request[IO] =
-    val base = Request[IO](method, Uri.unsafeFromString("/api/shutdown"))
+    val base = Request[IO](method, Uri.unsafeFromString(path))
     val withHost = host.fold(base)(h => base.putHeaders(Header.Raw(CIString("Host"), h)))
     val withOrigin = origin.fold(withHost)(o => withHost.putHeaders(Header.Raw(CIString("Origin"), o)))
     val withBearer =
@@ -331,4 +332,71 @@ class HealthRoutesSpec extends FunSuite:
       Status.Forbidden
     )
     assertEquals(target(shutdownReq(Method.GET, origin = Some(RelayOrigin))).unsafeRunSync().status, Status.Forbidden)
+
+  // ── 停机门 × 在跑后台任务（作者令 2026-11-29「热重启必须保护在跑后台任务」）──
+  //
+  // 病灶（红②基线）：门 = 直接 complete gatewayShutdown（HealthRoutes POST /shutdown）
+  // ——**不做任何在飞判定** ⇒ ops/stand-restart.sh --hot 经门重启时，任何在跑后台
+  // 任务（等待型/服务型）都被 JVM 关机钩子（shell.scala ShellSession 伴生对象，
+  // unsafeRunAndForget 竞速）best-effort 强杀，或钩子输掉竞速时孤儿化——两态都
+  // 无账、无接管、无列出。裁定：不能安全接管的活跃任务必须**阻止重启并列出原因**。
+  // 修复语义：`?intent=restart`（脚本重启腿）在 BgTaskRegistry.restartBlockers
+  // 非空时 fail-closed 409（脚本既有非 2xx ⇒ exit 4 不降级强停）；无 intent
+  // （纯停机腿）保持 202 原语义（停机本意即结束进程，但补 WARN 列出将亡任务）。
+
+  test("RED② POST /api/shutdown?intent=restart must be 409 fail-closed while a background task runs"):
+    val (res, target) = mkShutdownTarget
+    BgTaskRegistry.register("job-door-red", "sess-door", "long build", "local").unsafeRunSync()
+    try
+      val resp = target(
+        shutdownReq(Method.POST, path = "/api/shutdown?intent=restart", bearer = Some(TestToken))
+      ).unsafeRunSync()
+      assertEquals(
+        resp.status,
+        Status.Conflict,
+        "restart-intent drain must refuse while a non-takeover-able task runs " +
+          s"(got ${resp.status}; the shutdown hook would silently kill it)"
+      )
+      assertEquals(
+        res.gatewayShutdown.tryGet.unsafeRunSync(),
+        None,
+        "the refusal must NOT trigger the drain Deferred (fail-closed)"
+      )
+      val detail = bodyJson(resp).hcursor.downField("detail").as[String].toOption.getOrElse("")
+      assert(detail.contains("job-door-red"), s"the 409 body must LIST the blocking task; got: $detail")
+      assert(detail.contains("no safe takeover"), "the 409 body must carry the no-takeover reason")
+    finally BgTaskRegistry.unregister("job-door-red").unsafeRunSync()
+
+  test("restart intent with a persistent LOCAL service task is 409 and lists the no-takeover reason"):
+    val (res, target) = mkShutdownTarget
+    BgTaskRegistry
+      .register("job-door-svc", "sess-door", "dev server", "local", persistent = true)
+      .unsafeRunSync()
+    try
+      val resp = target(
+        shutdownReq(Method.POST, path = "/api/shutdown?intent=restart", bearer = Some(TestToken))
+      ).unsafeRunSync()
+      assertEquals(resp.status, Status.Conflict, "persistent local service task must block a restart-intent drain")
+      val detail = bodyJson(resp).hcursor.downField("detail").as[String].toOption.getOrElse("")
+      assert(detail.contains("job-door-svc"), s"service task must be listed: $detail")
+      assertEquals(res.gatewayShutdown.tryGet.unsafeRunSync(), None)
+    finally BgTaskRegistry.unregister("job-door-svc").unsafeRunSync()
+
+  test("restart intent with NO background tasks proceeds (202 — the door gate is regression-free when idle)"):
+    val (res, target) = mkShutdownTarget
+    val resp = target(
+      shutdownReq(Method.POST, path = "/api/shutdown?intent=restart", bearer = Some(TestToken))
+    ).unsafeRunSync()
+    assertEquals(resp.status, Status.Accepted, "idle engine: restart-intent drain proceeds as before")
+    assertEquals(res.gatewayShutdown.tryGet.unsafeRunSync(), Some(()))
+
+  test("plain stop (no intent) keeps 202 semantics even with a background task running"):
+    val (res, target) = mkShutdownTarget
+    BgTaskRegistry.register("job-door-stop", "sess-door", "dev server", "local", persistent = true).unsafeRunSync()
+    try
+      val resp =
+        target(shutdownReq(Method.POST, bearer = Some(TestToken))).unsafeRunSync()
+      assertEquals(resp.status, Status.Accepted, "plain app-stop keeps its drain semantics")
+      assertEquals(res.gatewayShutdown.tryGet.unsafeRunSync(), Some(()))
+    finally BgTaskRegistry.unregister("job-door-stop").unsafeRunSync()
 end HealthRoutesSpec

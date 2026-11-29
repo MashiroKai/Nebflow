@@ -1203,6 +1203,17 @@ object GatewayMain extends IOApp:
                                           else IO.unit
                                         }
                                     else IO.unit
+                                  // 后台任务崩溃对账（生存边界批 · 作者令 2026-11-29）：boot 时
+                                  // 扫描 bg-task-logs 残留 running 账面——上一引擎死亡时在跑的后台
+                                  // 任务孤儿（判活 + WARN + 所属会话 BgTaskLedger 孤儿条目 +
+                                  // reconcile-latest.json 汇总）。**零动作记账**：不杀、不重跑、
+                                  // 不注册（agent 手动恢复、未决工具绝不重放语义不变）。落盘未
+                                  // 开启 = 空转；异常不阻塞 boot（同 sweep 的 handleError 纪律）。
+                                  val bgCrashAccounting: IO[Unit] =
+                                    nebflow.core.tools.BgTaskOutputStore.reconcileInterruptedAtBoot
+                                      .handleErrorWith(e =>
+                                        logger.warn(s"bg-task crash accounting failed: ${e.getMessage}")
+                                      )
                                   // N1 刀1（v3 §6/A2）：delegate 作用域 boot sweep——flow-maps/
                                   // 目录族扫描（已挂载项目 workspace ∪ general），有
                                   // Running/Interrupted 残留的作用域重挂宿主→同判据认领→慢段
@@ -1496,7 +1507,7 @@ object GatewayMain extends IOApp:
                                   // daemonService autoStart 块（构造序：dock 依赖
                                   // DaemonService 实例）。失败只 WARN 绝不阻塞启动的
                                   // 契约由 dock 腿逐字保持。
-                                  actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> projectCrashSweep *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> succeedPortGate(
+                                  actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> succeedPortGate(
                                     cfg,
                                     sharedResources.healthMonitor
                                   ) *> {

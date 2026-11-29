@@ -125,10 +125,18 @@ class HotRestart(
     val f3: IO[List[String]] = agentRegistry.processingSessionIds
       .handleErrorWith(e => IO.pure(List(s"<agent registry read error: ${e.getMessage}>")))
     val f4: IO[Int] = LlmRuntimePort.inflightCount.handleErrorWith(_ => IO.pure(Int.MaxValue))
-    val f5: IO[List[String]] = BgTaskRegistry.waitingTasks
-      .map(_.map(t => s"${t.jobId}:${t.description.take(60)}"))
-      .handleErrorWith(e => IO.pure(List(s"<bg registry read error: ${e.getMessage}>")))
-    (f1, f2, f3, f4, f5).mapN(QuiesceReport.apply)
+    val f5: IO[(List[String], List[String])] = BgTaskRegistry.restartBlockers
+      .map(_.partition(_.persistent))
+      .map { case (svc, waiting) =>
+        (
+          svc.map(t => s"${t.jobId}:${t.description.take(60)}"),
+          waiting.map(t => s"${t.jobId}:${t.description.take(60)}")
+        )
+      }
+      .handleErrorWith(_ => IO.pure((List("<bg registry read error>"), List("<bg registry read error>"))))
+    (f1, f2, f3, f4, f5).mapN { case (a, b, c, d, (svc, wait)) =>
+      QuiesceReport(a, b, c, d, waitingBgTasks = wait, serviceBgTasks = svc)
+    }
   end quiesceReport
 
   // ===== 请求入口（触发源解耦：Web UI / 后续 REST / 桌面菜单同走此门）=====
@@ -610,20 +618,30 @@ end HotRestart
 
 /**
  * 在飞五域快照（设计 §3.4）：F1 running 节点 / F2 delegate-subtask / F3 活跃 turn /
- * F4 在飞 LLM / F5 等待型 bg 任务。isIdle = 五域全空；busy 时 detail 逐域列名（UI
- * 可展示「2 个节点在跑：A、B」）。域读取失败按忙处理（fail-safe，错误文本入明细）。
+ * F4 在飞 LLM / F5 等待型 bg 任务（生存边界批 2026-11-29 起 = 等待型 ∪ persistent
+ * 本地服务型：后者拆列 [[serviceBgTasks]]，同为阻断域）。isIdle = 全部域空；
+ * busy 时 detail 逐域列名（UI 可展示「2 个节点在跑：A、B」）。域读取失败按忙
+ * 处理（fail-safe，错误文本入明细）。
  */
 final case class QuiesceReport(
   runningNodes: List[String],
   subtasks: List[String],
   activeTurns: List[String],
   inflightLlm: Int,
-  waitingBgTasks: List[String]
+  waitingBgTasks: List[String],
+  /**
+   * persistent 本地服务型任务（生存边界批）：它们不在等待集（无完成等待语义），
+   * 但重启同样杀/孤儿化它们且无接管面——按作者裁定「不能安全接管的活跃任务必须
+   * 阻止重启并列出原因」一并入阻断域，**拆列呈现**（与等待型原因不同：这一类
+   * 是「无持久面 + 无重接管原语」而非「等待未交付」）。缺省 Nil = 旧调用方
+   * （既有构造点/测试）逐字兼容。
+   */
+  serviceBgTasks: List[String] = Nil
 ):
 
   def isIdle: Boolean =
     runningNodes.isEmpty && subtasks.isEmpty && activeTurns.isEmpty &&
-      inflightLlm == 0 && waitingBgTasks.isEmpty
+      inflightLlm == 0 && waitingBgTasks.isEmpty && serviceBgTasks.isEmpty
 
   def detail: String =
     val parts = List.newBuilder[String]
@@ -633,6 +651,10 @@ final case class QuiesceReport(
     if inflightLlm > 0 then parts += s"$inflightLlm in-flight LLM request(s)"
     if waitingBgTasks.nonEmpty then
       parts += s"${waitingBgTasks.size} waiting background task(s): ${waitingBgTasks.mkString(", ")}"
+    if serviceBgTasks.nonEmpty then
+      parts += s"${serviceBgTasks.size} service background task(s) that cannot survive a restart " +
+        "(would be killed or orphaned — no safe takeover; stop/cancel them first): " +
+        serviceBgTasks.mkString(", ")
     parts.result().mkString("; ")
 end QuiesceReport
 

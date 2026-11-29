@@ -664,6 +664,24 @@ object BgTaskRegistry:
     tasks.get.map(_.values.filter(!_.persistent).toList)
 
   /**
+   * 热重启**阻断集**（后台任务 × 热重启生存边界批 · 作者令 2026-11-29「不能安全
+   * 接管的活跃任务必须阻止重启并列出原因，不能靠强停后冒充保护」）：等待型（非
+   * persistent——进程内 Ref 无持久面，重启即亡）∪ persistent **本地**服务型任务
+   * （引擎退出时被关机钩子 best-effort 强杀，钩子输掉竞速则孤儿化——两态都无
+   * 重接管原语：非子进程无等待/退出码面）。
+   *
+   * remote persistent **不入集**：对端进程不随本侧引擎死亡（远端生存边界），
+   * 丢失的只是本侧等待腿与完成通知——崩溃对账账面（BgTaskOutputStore start-meta
+   * + reconcileInterruptedAtBoot）与会话手动恢复语义覆盖。
+   *
+   * 消费点 = HotRestart.quiesceReport（F5 面）与 HealthRoutes 停机门
+   * `?intent=restart`。**不**动 [[waitingTasks]]——BgTaskReaper / 节点完成闸的
+   * 「persistent 不在等待集」语义保持原样。
+   */
+  def restartBlockers: IO[List[ActiveTask]] =
+    tasks.get.map(_.values.filter(t => !t.persistent || t.kind == "local").toList)
+
+  /**
    * 节点完成闸终局记账：等待型任务被超时/停滞看护杀掉时登记（BashTool 完成回调
    * Left(TimeoutException) 分支调用；persistent 与显式取消不入账——前者不在等待集，
    * 后者是 agent 自主决策）。
