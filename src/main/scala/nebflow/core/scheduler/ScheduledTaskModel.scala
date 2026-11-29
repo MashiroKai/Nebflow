@@ -11,6 +11,7 @@ import cats.effect.IO
 
 final case class DeviceZoneReport(deviceId: String, zoneId: String, reportedAt: Long, frameSource: String)
 final case class DueZoneSource(kind: String, deviceId: Option[String] = None, reportedAt: Option[Long] = None)
+
 object DueZoneSource:
   given Codec[DueZoneSource] = io.circe.generic.semiauto.deriveCodec
 
@@ -26,23 +27,27 @@ class DeviceZoneReports(root: os.Path):
   def recordIdentify(frame: Json, authenticated: Boolean, now: Long): IO[Unit] =
     val id = frame.hcursor.get[String]("clientId").toOption.map(_.trim).filter(s => s.nonEmpty && s.length <= 128)
     val zone = TodoDue.deviceZoneFromFrame(frame)
-    if !authenticated || !frame.hcursor.get[String]("type").toOption.contains("takeoverIdentify") || id.isEmpty || zone.isEmpty then IO.unit
-    else lock.withStoreLock(IO.blocking {
-      os.makeDir.all(root)
-      val deviceId = s"browser:${id.get}"
-      val previous = readReports()
-      val report = DeviceZoneReport(deviceId, zone.get, now, "takeoverIdentify")
-      val updated = previous.find(_.deviceId == deviceId) match
-        case Some(old) if old.reportedAt > now => previous
-        case _ => previous.filterNot(_.deviceId == deviceId) :+ report
-      val temp = root / s".device-zone-${UUID.randomUUID()}"
-      os.write(temp, updated.asJson.noSpaces)
-      os.move.over(temp, path, replaceExisting = true, atomicMove = true)
-    })
+    if !authenticated || !frame.hcursor
+        .get[String]("type")
+        .toOption
+        .contains("takeoverIdentify") || id.isEmpty || zone.isEmpty
+    then IO.unit
+    else
+      lock.withStoreLock(IO.blocking {
+        os.makeDir.all(root)
+        val deviceId = s"browser:${id.get}"
+        val previous = readReports()
+        val report = DeviceZoneReport(deviceId, zone.get, now, "takeoverIdentify")
+        val updated = previous.find(_.deviceId == deviceId) match
+          case Some(old) if old.reportedAt > now => previous
+          case _ => previous.filterNot(_.deviceId == deviceId) :+ report
+        val temp = root / s".device-zone-${UUID.randomUUID()}"
+        os.write(temp, updated.asJson.noSpaces)
+        os.move.over(temp, path, replaceExisting = true, atomicMove = true)
+      })
 
   def latest: IO[Option[DeviceZoneReport]] =
     lock.withStoreLock(IO.blocking(readReports().sortBy(r => (-r.reportedAt, r.deviceId)).headOption))
-
 
 // `TodoDecision` / `DecisionOption` / `DecisionMedia` 已迁至本包
 // [[TodoDecisionModel]]（待办数据模型与命名规范批 2026-11-18）：决策/选项/媒体
@@ -52,6 +57,7 @@ class DeviceZoneReports(root: os.Path):
 sealed trait TodoDue
 
 object TodoDue:
+
   def deviceZone(value: Option[String]): Option[String] =
     value.filter(ZoneId.getAvailableZoneIds.contains)
 
@@ -64,9 +70,13 @@ object TodoDue:
 
   def deviceZoneFromFrame(frame: Json): Option[String] =
     val cursor = frame.hcursor
-    val raw = cursor.downField("timeZone").as[String].toOption.orElse(
-      cursor.downField("device").downField("timeZone").as[String].toOption
-    )
+    val raw = cursor
+      .downField("timeZone")
+      .as[String]
+      .toOption
+      .orElse(
+        cursor.downField("device").downField("timeZone").as[String].toOption
+      )
     deviceZone(raw)
 
   def requireCreationZone(explicit: Option[String], device: Option[String]): Either[String, String] =
@@ -110,7 +120,10 @@ object TodoDue:
           for
             at <- c.get[Long]("dueAt")
             offset <- c.get[Option[String]]("originalOffset")
-            _ <- valid(offset.forall(value => Try(ZoneOffset.of(value)).isSuccess), "originalOffset must be a valid UTC offset")
+            _ <- valid(
+              offset.forall(value => Try(ZoneOffset.of(value)).isSuccess),
+              "originalOffset must be a valid UTC offset"
+            )
           yield Once(at, zone, wall, offset)
         case "weekly" =>
           for

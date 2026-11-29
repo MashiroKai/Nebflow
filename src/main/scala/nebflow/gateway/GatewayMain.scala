@@ -939,13 +939,11 @@ object GatewayMain extends IOApp:
                                   //   subagentCrashSweep/mailboxBootSweep）之后、startupMount
                                   //   （任何会话 actor spawn）之前，与既有 boot sweep 同款
                                   //   「失败只 WARN 绝不阻塞启动」纪律。
-                                  actorSystem.asInstanceOf[nebflow.actor.LocalActorSystem].providerSlotRelease = name =>
-                                    sharedResources.providerConcurrency.release(name)
+                                  actorSystem.asInstanceOf[nebflow.actor.LocalActorSystem].providerSlotRelease =
+                                    name => sharedResources.providerConcurrency.release(name)
                                   val providerSlotReconcile: IO[Unit] =
                                     sharedResources.agentRegistry.get
-                                      .flatMap(live =>
-                                        sharedResources.providerConcurrency.reconcileBoot(live.keySet)
-                                      )
+                                      .flatMap(live => sharedResources.providerConcurrency.reconcileBoot(live.keySet))
                                       .attempt
                                       .flatMap {
                                         case Right(_) => IO.unit
@@ -2503,7 +2501,9 @@ object GatewayMain extends IOApp:
                                                           // 收到 disconnect，`markServerRevoked` 只停摆 + WARN，
                                                           // 不会丢凭据。
                                                           neblinkService.setRevocationHook(
-                                                            AuthRoutes.performLocalLogout(neblinkService)(using restApiRoutes.restApiCtx)
+                                                            AuthRoutes.performLocalLogout(neblinkService)(using
+                                                              restApiRoutes.restApiCtx
+                                                            )
                                                           )
 
                                                           // Phase 3a lifted slice：`Router(...).orNotFound`

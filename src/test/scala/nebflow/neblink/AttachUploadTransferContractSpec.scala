@@ -103,18 +103,42 @@ class AttachUploadTransferContractSpec extends FunSuite:
 
   test("TransferContract.classifyHttpError separates permanent rejections from transient errors") {
     assertEquals(TransferContract.classifyHttpError(Some(400), "HTTP 400: bad"), TransferContract.RetryClass.Permanent)
-    assertEquals(TransferContract.classifyHttpError(Some(401), "HTTP 401: unauth"), TransferContract.RetryClass.Permanent)
-    assertEquals(TransferContract.classifyHttpError(Some(403), "HTTP 403: forbidden"), TransferContract.RetryClass.Permanent)
-    assertEquals(TransferContract.classifyHttpError(Some(404), "HTTP 404: missing"), TransferContract.RetryClass.Permanent)
-    assertEquals(TransferContract.classifyHttpError(Some(413), "HTTP 413: too large"), TransferContract.RetryClass.Permanent)
-    assertEquals(TransferContract.classifyHttpError(Some(422), "HTTP 422: invalid"), TransferContract.RetryClass.Permanent)
+    assertEquals(
+      TransferContract.classifyHttpError(Some(401), "HTTP 401: unauth"),
+      TransferContract.RetryClass.Permanent
+    )
+    assertEquals(
+      TransferContract.classifyHttpError(Some(403), "HTTP 403: forbidden"),
+      TransferContract.RetryClass.Permanent
+    )
+    assertEquals(
+      TransferContract.classifyHttpError(Some(404), "HTTP 404: missing"),
+      TransferContract.RetryClass.Permanent
+    )
+    assertEquals(
+      TransferContract.classifyHttpError(Some(413), "HTTP 413: too large"),
+      TransferContract.RetryClass.Permanent
+    )
+    assertEquals(
+      TransferContract.classifyHttpError(Some(422), "HTTP 422: invalid"),
+      TransferContract.RetryClass.Permanent
+    )
     assertEquals(TransferContract.classifyHttpError(None, "Not logged in"), TransferContract.RetryClass.Permanent)
 
-    assertEquals(TransferContract.classifyHttpError(Some(408), "HTTP 408: timeout"), TransferContract.RetryClass.Retryable)
-    assertEquals(TransferContract.classifyHttpError(Some(429), "HTTP 429: rate limit"), TransferContract.RetryClass.Retryable)
+    assertEquals(
+      TransferContract.classifyHttpError(Some(408), "HTTP 408: timeout"),
+      TransferContract.RetryClass.Retryable
+    )
+    assertEquals(
+      TransferContract.classifyHttpError(Some(429), "HTTP 429: rate limit"),
+      TransferContract.RetryClass.Retryable
+    )
     assertEquals(TransferContract.classifyHttpError(Some(500), "HTTP 500: err"), TransferContract.RetryClass.Retryable)
     assertEquals(TransferContract.classifyHttpError(Some(503), "HTTP 503: busy"), TransferContract.RetryClass.Retryable)
-    assertEquals(TransferContract.classifyHttpError(None, "Connection reset by peer"), TransferContract.RetryClass.Retryable)
+    assertEquals(
+      TransferContract.classifyHttpError(None, "Connection reset by peer"),
+      TransferContract.RetryClass.Retryable
+    )
   }
 
   test("TransferContract.decideResume enforces honest capability and whole-file integrity") {
@@ -122,11 +146,13 @@ class AttachUploadTransferContractSpec extends FunSuite:
     val other = "b" * 64
     assertEquals(
       TransferContract.decideResume(None, None, 100L, whole),
-      TransferContract.ResumeDecision.StartFresh(supported = false, "server did not report authoritative receivedBytes; starting from offset 0")
+      TransferContract.ResumeDecision
+        .StartFresh(supported = false, "server did not report authoritative receivedBytes; starting from offset 0")
     )
     assertEquals(
       TransferContract.decideResume(Some(0L), None, 100L, whole),
-      TransferContract.ResumeDecision.StartFresh(supported = true, "server reported receivedBytes=0; starting from offset 0")
+      TransferContract.ResumeDecision
+        .StartFresh(supported = true, "server reported receivedBytes=0; starting from offset 0")
     )
     assertEquals(
       TransferContract.decideResume(Some(50L), None, 100L, whole),
@@ -178,7 +204,8 @@ class AttachUploadTransferContractSpec extends FunSuite:
       try
         val seenProgress = ListBuffer.empty[AttachUpload.Progress]
         val hooks = AttachUpload.Hooks(onChunk = p => IO { seenProgress += p; () })
-        val res = AttachUpload.uploadFile(mkClient(url), "f1", path, "synthetic.bin", hooks, zeroDelayPolicy).unsafeRunSync()
+        val res =
+          AttachUpload.uploadFile(mkClient(url), "f1", path, "synthetic.bin", hooks, zeroDelayPolicy).unsafeRunSync()
         assertEquals(res, Right(AttachUpload.Uploaded("att-legacy", "synthetic.bin", size.toLong, sha)))
         assertEquals(stub.chunkRequests.map(_._1).toList, List(0L, AttachContract.ChunkSize.toLong))
         assertEquals(seenProgress.map(_.bytesSent).toList, List(AttachContract.ChunkSize.toLong, size.toLong))
@@ -191,14 +218,16 @@ class AttachUploadTransferContractSpec extends FunSuite:
     val data = Array.tabulate[Byte](size)(i => ((i * 7) % 251).toByte)
     withTempFile(data) { (path, sha) =>
       val stub = new StubAttachServer(
-        e1Response = (_, _, _) => (200, s"""{"attachmentId":"att-resume","receivedBytes":${AttachContract.ChunkSize}}"""),
+        e1Response =
+          (_, _, _) => (200, s"""{"attachmentId":"att-resume","receivedBytes":${AttachContract.ChunkSize}}"""),
         e2Handler = (_, _, _) => (200, s"""{"receivedBytes":$size,"wholeSha256":"$sha"}""")
       )
       val url = stub.start()
       try
         val seenProgress = ListBuffer.empty[AttachUpload.Progress]
         val hooks = AttachUpload.Hooks(onChunk = p => IO { seenProgress += p; () })
-        val res = AttachUpload.uploadFile(mkClient(url), "f1", path, "synthetic.bin", hooks, zeroDelayPolicy).unsafeRunSync()
+        val res =
+          AttachUpload.uploadFile(mkClient(url), "f1", path, "synthetic.bin", hooks, zeroDelayPolicy).unsafeRunSync()
         assertEquals(res, Right(AttachUpload.Uploaded("att-resume", "synthetic.bin", size.toLong, sha)))
         assertEquals(stub.chunkRequests.map(_._1).toList, List(AttachContract.ChunkSize.toLong))
         assertEquals(seenProgress.map(_.bytesSent).toList, List(size.toLong))
@@ -215,14 +244,18 @@ class AttachUploadTransferContractSpec extends FunSuite:
       )
       val url = stub.start()
       try
-        val res = AttachUpload.uploadFile(mkClient(url), "f1", path, "synthetic.bin", retryPolicy = zeroDelayPolicy).unsafeRunSync()
+        val res = AttachUpload
+          .uploadFile(mkClient(url), "f1", path, "synthetic.bin", retryPolicy = zeroDelayPolicy)
+          .unsafeRunSync()
         assertEquals(res, Right(AttachUpload.Uploaded("att-done", "synthetic.bin", data.length.toLong, sha)))
         assertEquals(stub.chunkRequests.size, 0)
       finally stub.stop()
     }
   }
 
-  test("AttachUpload refuses to fake completion when wholeSha256 is missing or mismatched, and rejects out-of-bounds offset") {
+  test(
+    "AttachUpload refuses to fake completion when wholeSha256 is missing or mismatched, and rejects out-of-bounds offset"
+  ) {
     val data = "integrity-check-payload".getBytes("UTF-8")
     withTempFile(data) { (path, sha) =>
       // Case A: receivedBytes == totalBytes WITHOUT wholeSha256 => must re-upload from 0, not fake completion
@@ -232,19 +265,24 @@ class AttachUploadTransferContractSpec extends FunSuite:
       )
       val urlA = stubNoDigest.start()
       try
-        val resA = AttachUpload.uploadFile(mkClient(urlA), "f1", path, "synthetic.bin", retryPolicy = zeroDelayPolicy).unsafeRunSync()
+        val resA = AttachUpload
+          .uploadFile(mkClient(urlA), "f1", path, "synthetic.bin", retryPolicy = zeroDelayPolicy)
+          .unsafeRunSync()
         assertEquals(resA, Right(AttachUpload.Uploaded("att-nodigest", "synthetic.bin", data.length.toLong, sha)))
         assertEquals(stubNoDigest.chunkRequests.map(_._1).toList, List(0L))
       finally stubNoDigest.stop()
 
       // Case B: receivedBytes == totalBytes WITH mismatched wholeSha256 => fail loudly, 0 chunks sent
       val stubMismatch = new StubAttachServer(
-        e1Response = (_, sz, _) => (200, s"""{"attachmentId":"att-badsha","receivedBytes":$sz,"wholeSha256":"${"0" * 64}"}"""),
+        e1Response =
+          (_, sz, _) => (200, s"""{"attachmentId":"att-badsha","receivedBytes":$sz,"wholeSha256":"${"0" * 64}"}"""),
         e2Handler = (_, _, _) => (500, """{"error":"should_not_be_called"}""")
       )
       val urlB = stubMismatch.start()
       try
-        val resB = AttachUpload.uploadFile(mkClient(urlB), "f1", path, "synthetic.bin", retryPolicy = zeroDelayPolicy).unsafeRunSync()
+        val resB = AttachUpload
+          .uploadFile(mkClient(urlB), "f1", path, "synthetic.bin", retryPolicy = zeroDelayPolicy)
+          .unsafeRunSync()
         resB match
           case Left(f @ AttachUpload.Failure.Failed(_)) if AttachUpload.errorCode(f) == "whole_digest_mismatch" => ()
           case other => fail(s"expected whole_digest_mismatch, got $other")
@@ -258,7 +296,9 @@ class AttachUploadTransferContractSpec extends FunSuite:
       )
       val urlC = stubOob.start()
       try
-        val resC = AttachUpload.uploadFile(mkClient(urlC), "f1", path, "synthetic.bin", retryPolicy = zeroDelayPolicy).unsafeRunSync()
+        val resC = AttachUpload
+          .uploadFile(mkClient(urlC), "f1", path, "synthetic.bin", retryPolicy = zeroDelayPolicy)
+          .unsafeRunSync()
         resC match
           case Left(f @ AttachUpload.Failure.Failed(_)) if AttachUpload.errorCode(f) == "invalid_attachment" => ()
           case other => fail(s"expected invalid_attachment, got $other")
@@ -277,7 +317,9 @@ class AttachUploadTransferContractSpec extends FunSuite:
       )
       val url403 = stub403.start()
       try
-        val res403 = AttachUpload.uploadFile(mkClient(url403), "f1", path, "synthetic.bin", retryPolicy = zeroDelayPolicy).unsafeRunSync()
+        val res403 = AttachUpload
+          .uploadFile(mkClient(url403), "f1", path, "synthetic.bin", retryPolicy = zeroDelayPolicy)
+          .unsafeRunSync()
         res403 match
           case Left(f @ AttachUpload.Failure.Failed(_)) if AttachUpload.errorCode(f) == "forbidden" => ()
           case other => fail(s"expected forbidden, got $other")
@@ -293,7 +335,9 @@ class AttachUploadTransferContractSpec extends FunSuite:
       )
       val url503 = stub503Recover.start()
       try
-        val res503 = AttachUpload.uploadFile(mkClient(url503), "f1", path, "synthetic.bin", retryPolicy = zeroDelayPolicy).unsafeRunSync()
+        val res503 = AttachUpload
+          .uploadFile(mkClient(url503), "f1", path, "synthetic.bin", retryPolicy = zeroDelayPolicy)
+          .unsafeRunSync()
         assertEquals(res503, Right(AttachUpload.Uploaded("att-503", "synthetic.bin", data.length.toLong, sha)))
         assertEquals(stub503Recover.chunkRequests.size, 3)
       finally stub503Recover.stop()
@@ -305,7 +349,9 @@ class AttachUploadTransferContractSpec extends FunSuite:
       )
       val url429 = stub429Exhaust.start()
       try
-        val res429 = AttachUpload.uploadFile(mkClient(url429), "f1", path, "synthetic.bin", retryPolicy = zeroDelayPolicy).unsafeRunSync()
+        val res429 = AttachUpload
+          .uploadFile(mkClient(url429), "f1", path, "synthetic.bin", retryPolicy = zeroDelayPolicy)
+          .unsafeRunSync()
         res429 match
           case Left(f @ AttachUpload.Failure.Failed(_)) if AttachUpload.errorCode(f) == "rate_limited" => ()
           case other => fail(s"expected rate_limited, got $other")
@@ -328,7 +374,8 @@ class AttachUploadTransferContractSpec extends FunSuite:
       val url = stub.start()
       try
         val hooks = AttachUpload.Hooks(cancelled = IO(cancelFlag.get()))
-        val res = AttachUpload.uploadFile(mkClient(url), "f1", path, "synthetic.bin", hooks, zeroDelayPolicy).unsafeRunSync()
+        val res =
+          AttachUpload.uploadFile(mkClient(url), "f1", path, "synthetic.bin", hooks, zeroDelayPolicy).unsafeRunSync()
         assertEquals(res, Left(AttachUpload.Failure.Cancelled))
         assertEquals(stub.chunkRequests.size, 1)
       finally stub.stop()

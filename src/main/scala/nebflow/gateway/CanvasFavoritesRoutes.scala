@@ -31,7 +31,12 @@ private[gateway] object CanvasFavoritesRoutes:
   def normalizeEntry(item: Json): Option[Json] =
     val c = item.hcursor
     c.downField("path").as[String].toOption.map(_.trim).filter(p => p.nonEmpty && p.startsWith("/")).map { path =>
-      val title = c.downField("title").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+      val title = c
+        .downField("title")
+        .as[String]
+        .toOption
+        .map(_.trim)
+        .filter(_.nonEmpty)
         .getOrElse(path.split('/').lastOption.getOrElse(path))
       val savedAt = c.downField("savedAt").as[Long].toOption.getOrElse(0L)
       Json.obj("path" -> path.asJson, "title" -> title.asJson, "savedAt" -> savedAt.asJson)
@@ -40,18 +45,27 @@ private[gateway] object CanvasFavoritesRoutes:
   /** 整表归一化（纯）：去重（按 path，保首见）、丢非法、截上限。 */
   def normalizeList(raw: Vector[Json]): Vector[Json] =
     val seen = scala.collection.mutable.Set.empty[String]
-    raw.flatMap(normalizeEntry).filter { e =>
-      val p = e.hcursor.downField("path").as[String].getOrElse("")
-      if seen.contains(p) then false else { seen += p; true }
-    }.take(MaxEntries)
+    raw
+      .flatMap(normalizeEntry)
+      .filter { e =>
+        val p = e.hcursor.downField("path").as[String].getOrElse("")
+        if seen.contains(p) then false
+        else
+          seen += p; true
+      }
+      .take(MaxEntries)
 
   private def readList(): Vector[Json] =
     val f = storeFile
     if !os.isFile(f) then Vector.empty
     else
-      io.circe.parser.parse(os.read(f)).toOption
+      io.circe.parser
+        .parse(os.read(f))
+        .toOption
         .flatMap(_.hcursor.downField("list").focus)
-        .flatMap(_.asArray).map(_.toVector).getOrElse(Vector.empty)
+        .flatMap(_.asArray)
+        .map(_.toVector)
+        .getOrElse(Vector.empty)
 
   private def writeList(list: Vector[Json]): Unit =
     val f = storeFile

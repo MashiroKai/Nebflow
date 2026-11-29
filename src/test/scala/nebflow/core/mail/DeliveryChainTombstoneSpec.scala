@@ -39,11 +39,23 @@ class DeliveryChainTombstoneSpec extends CatsEffectSuite:
   test("P0②: same identity + DIFFERENT payload after consumption is forced into the box") {
     val sid = "dct-sid-diff"
     for
-      _ <- SessionMailbox.mailOnce(sid, terminal("ROUND-ONE"), "delegate-terminal", "task-x", deduplicateReceipts = true)
+      _ <- SessionMailbox.mailOnce(
+        sid,
+        terminal("ROUND-ONE"),
+        "delegate-terminal",
+        "task-x",
+        deduplicateReceipts = true
+      )
       p1 <- SessionMailbox.scanPending(sid)
       _ <- SessionMailbox.take(sid, p1)
       _ <- SessionMailbox.unlinkTaken(sid, List("task-x"))
-      r2 <- SessionMailbox.mailOnce(sid, terminal("ROUND-TWO"), "delegate-terminal", "task-x", deduplicateReceipts = true)
+      r2 <- SessionMailbox.mailOnce(
+        sid,
+        terminal("ROUND-TWO"),
+        "delegate-terminal",
+        "task-x",
+        deduplicateReceipts = true
+      )
       pending <- SessionMailbox.scanPending(sid)
     yield
       assert(clue(r2).isInstanceOf[SessionMailbox.MailResult.Enqueued], clue(r2))

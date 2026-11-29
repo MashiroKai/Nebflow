@@ -23,25 +23,43 @@ private[gateway] object ConfigRoutes:
 
   /** P6 保存期校验目录：provider → 模型 id 集（取自配置；只读 id，不碰 key）。 */
   private[gateway] def modelRuleCatalog(cfgStr: String): nebflow.llm.rules.ModelRuleDsl.Catalog =
-    val providers = io.circe.parser.parse(cfgStr).toOption
+    val providers = io.circe.parser
+      .parse(cfgStr)
+      .toOption
       .flatMap(_.hcursor.downField("llm").downField("providers").focus)
       .flatMap(_.asObject)
       .map(_.toList)
       .getOrElse(Nil)
     nebflow.llm.rules.ModelRuleDsl.Catalog(providers.map { case (pid, pj) =>
-      val ids = pj.hcursor.downField("models").focus.flatMap(_.asArray).getOrElse(Vector.empty)
-        .flatMap(_.hcursor.downField("id").as[String].toOption).toSet
+      val ids = pj.hcursor
+        .downField("models")
+        .focus
+        .flatMap(_.asArray)
+        .getOrElse(Vector.empty)
+        .flatMap(_.hcursor.downField("id").as[String].toOption)
+        .toSet
       pid -> ids
     }.toMap)
 
   private def modelRuleDraftJson(d: nebflow.llm.rules.ModelRuleStaging.Draft): Json =
     Json.obj(
-      "id" -> d.id.asJson, "revision" -> d.revision.asJson, "path" -> d.path.toString.asJson,
-      "base" -> d.base.asJson, "candidate" -> d.candidate.asJson,
-      "hunks" -> nebflow.llm.rules.ModelRuleStaging.hunks(d).map(h => Json.obj(
-        "id" -> h.id.asJson, "oldStart" -> h.oldStart.asJson, "oldCount" -> h.oldCount.asJson,
-        "newStart" -> h.newStart.asJson, "newCount" -> h.newCount.asJson
-      )).asJson
+      "id" -> d.id.asJson,
+      "revision" -> d.revision.asJson,
+      "path" -> d.path.toString.asJson,
+      "base" -> d.base.asJson,
+      "candidate" -> d.candidate.asJson,
+      "hunks" -> nebflow.llm.rules.ModelRuleStaging
+        .hunks(d)
+        .map(h =>
+          Json.obj(
+            "id" -> h.id.asJson,
+            "oldStart" -> h.oldStart.asJson,
+            "oldCount" -> h.oldCount.asJson,
+            "newStart" -> h.newStart.asJson,
+            "newCount" -> h.newCount.asJson
+          )
+        )
+        .asJson
     )
 
   def routes(ctx: RestApiCtx): HttpRoutes[IO] =
@@ -350,7 +368,11 @@ private[gateway] object ConfigRoutes:
             val src = if os.exists(f) then os.read(f) else ""
             val loaded = nebflow.llm.rules.ModelRuleStore.load(root)
             val diagram = loaded.error match
-              case None => io.circe.parser.parse(nebflow.llm.rules.ModelRuleDsl.diagramJson(loaded.script)).toOption.getOrElse(Json.Null)
+              case None =>
+                io.circe.parser
+                  .parse(nebflow.llm.rules.ModelRuleDsl.diagramJson(loaded.script))
+                  .toOption
+                  .getOrElse(Json.Null)
               case Some(_) => Json.Null
             Json.obj(
               "source" -> src.asJson,
@@ -371,13 +393,23 @@ private[gateway] object ConfigRoutes:
                 ConfigService.getConfig.flatMap { cfgStr =>
                   IO.blocking(nebflow.llm.rules.ModelRuleDsl.check(src, modelRuleCatalog(cfgStr))).flatMap {
                     case Left(errs) =>
-                      UnprocessableEntity(Json.obj("errors" -> errs.map(e =>
-                        Json.obj("line" -> e.line.asJson, "message" -> e.message.asJson)).asJson))
-                    case Right(script) => Ok(Json.obj(
-                      "valid" -> true.asJson,
-                      "warnings" -> nebflow.llm.rules.ModelRuleDsl.warnings(script).map(e =>
-                        Json.obj("line" -> e.line.asJson, "message" -> e.message.asJson)).asJson
-                    ))
+                      UnprocessableEntity(
+                        Json.obj(
+                          "errors" -> errs
+                            .map(e => Json.obj("line" -> e.line.asJson, "message" -> e.message.asJson))
+                            .asJson
+                        )
+                      )
+                    case Right(script) =>
+                      Ok(
+                        Json.obj(
+                          "valid" -> true.asJson,
+                          "warnings" -> nebflow.llm.rules.ModelRuleDsl
+                            .warnings(script)
+                            .map(e => Json.obj("line" -> e.line.asJson, "message" -> e.message.asJson))
+                            .asJson
+                        )
+                      )
                   }
                 }
           }
@@ -388,10 +420,11 @@ private[gateway] object ConfigRoutes:
           req.as[Json].flatMap { body =>
             body.hcursor.get[String]("source") match
               case Left(_) => BadRequest(Json.obj("error" -> "source must be a string".asJson))
-              case Right(source) => IO.blocking(nebflow.llm.rules.ModelRuleStaging.create(PathUtil.dataRoot, source)).flatMap {
-                case Left(error) => BadRequest(Json.obj("error" -> error.asJson))
-                case Right(d) => Ok(modelRuleDraftJson(d))
-              }
+              case Right(source) =>
+                IO.blocking(nebflow.llm.rules.ModelRuleStaging.create(PathUtil.dataRoot, source)).flatMap {
+                  case Left(error) => BadRequest(Json.obj("error" -> error.asJson))
+                  case Right(d) => Ok(modelRuleDraftJson(d))
+                }
           }
         }
 
@@ -413,12 +446,16 @@ private[gateway] object ConfigRoutes:
                       case Some(svc) =>
                         val path = draft.path.toString
                         svc.registry.bind(path, draft.path.last).flatMap { binding =>
-                          nebflow.core.ask.AskEditReviews.applyChange(binding.id, binding, path, "ask_write", _ => Right(source)).flatMap {
-                            case Left(error) => BadRequest(Json.obj("error" -> error.asJson))
-                            case Right(review) =>
-                              val toolContext = nebflow.core.tools.ToolContext(projectRoot = PathUtil.dataRoot.toString, wsSend = Some(wsHub.broadcast))
-                              nebflow.core.tools.AskEditTools.pushAppliedFrame(review, toolContext) *> Ok(Json.obj("written" -> true.asJson))
-                          }
+                          nebflow.core.ask.AskEditReviews
+                            .applyChange(binding.id, binding, path, "ask_write", _ => Right(source))
+                            .flatMap {
+                              case Left(error) => BadRequest(Json.obj("error" -> error.asJson))
+                              case Right(review) =>
+                                val toolContext = nebflow.core.tools
+                                  .ToolContext(projectRoot = PathUtil.dataRoot.toString, wsSend = Some(wsHub.broadcast))
+                                nebflow.core.tools.AskEditTools
+                                  .pushAppliedFrame(review, toolContext) *> Ok(Json.obj("written" -> true.asJson))
+                            }
                         }
           }
         }
@@ -441,13 +478,21 @@ private[gateway] object ConfigRoutes:
                 ConfigService.getConfig.flatMap { cfgStr =>
                   IO.blocking {
                     val store = nebflow.llm.rules.ModelRuleStaging
-                    if action == "accept" then store.accept(PathUtil.dataRoot, id, revision, hunk, modelRuleCatalog(cfgStr))
+                    if action == "accept" then
+                      store.accept(PathUtil.dataRoot, id, revision, hunk, modelRuleCatalog(cfgStr))
                     else store.reject(id, revision, hunk).map(Right(_))
                   }.flatMap {
                     case Left(error) => Conflict(Json.obj("error" -> error.asJson))
-                    case Right(Left(errs)) => UnprocessableEntity(Json.obj("errors" -> errs.map(e =>
-                      Json.obj("line" -> e.line.asJson, "message" -> e.message.asJson)).asJson))
-                    case Right(Right(draft)) => Ok(draft.map(modelRuleDraftJson).getOrElse(Json.obj("resolved" -> true.asJson)))
+                    case Right(Left(errs)) =>
+                      UnprocessableEntity(
+                        Json.obj(
+                          "errors" -> errs
+                            .map(e => Json.obj("line" -> e.line.asJson, "message" -> e.message.asJson))
+                            .asJson
+                        )
+                      )
+                    case Right(Right(draft)) =>
+                      Ok(draft.map(modelRuleDraftJson).getOrElse(Json.obj("resolved" -> true.asJson)))
                   }
                 }
               case _ => BadRequest(Json.obj("error" -> "action and revision required".asJson))
@@ -460,11 +505,19 @@ private[gateway] object ConfigRoutes:
             (body.hcursor.downField("source").as[String], body.hcursor.downField("expectedSource").as[String]) match
               case (Right(src), Right(expected)) =>
                 ConfigService.getConfig.flatMap { cfgStr =>
-                  IO.blocking(nebflow.llm.rules.ModelRuleStore.saveIfUnchanged(PathUtil.dataRoot, expected, src, modelRuleCatalog(cfgStr))).flatMap {
+                  IO.blocking(
+                    nebflow.llm.rules.ModelRuleStore
+                      .saveIfUnchanged(PathUtil.dataRoot, expected, src, modelRuleCatalog(cfgStr))
+                  ).flatMap {
                     case Left(error) => Conflict(Json.obj("error" -> error.asJson))
                     case Right(Left(errs)) =>
-                      UnprocessableEntity(Json.obj("errors" -> errs.map(e =>
-                        Json.obj("line" -> e.line.asJson, "message" -> e.message.asJson)).asJson))
+                      UnprocessableEntity(
+                        Json.obj(
+                          "errors" -> errs
+                            .map(e => Json.obj("line" -> e.line.asJson, "message" -> e.message.asJson))
+                            .asJson
+                        )
+                      )
                     case Right(Right(_)) => Ok(Json.obj("saved" -> true.asJson))
                   }
                 }

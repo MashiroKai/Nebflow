@@ -34,7 +34,8 @@ class ConsoleTakeoverIdentifySpec extends CatsEffectSuite:
   private val logger = nebflow.shared.NebflowLogger.forName("test.console-takeover.identify")
 
   private def fixture(enabled: Boolean = true): IO[(ConsoleTakeover, Ref[IO, List[(String, Json)]])] =
-    for sent <- Ref.of[IO, List[(String, Json)]](Nil)
+    for
+      sent <- Ref.of[IO, List[(String, Json)]](Nil)
       reg = new ConsoleTakeover(
         (connId, json) => sent.update(_.prepended((connId, json))),
         logger,
@@ -181,8 +182,11 @@ class ConsoleTakeoverIdentifySpec extends CatsEffectSuite:
       assert(!ConsoleTakeover.isIdentifyFrame("""{"type":"takeoverRetake"}"""))
       assert(!ConsoleTakeover.isIdentifyFrame("""{"type":"identify"}"""), "不得与既有未知帧型混淆")
       assert(!ConsoleTakeover.isIdentifyFrame("not-json"))
-      assertEquals(ConsoleTakeover.declaredClientId("""{"type":"takeoverIdentify","clientId":"  c1  "}"""), Some("c1"),
-        "trim 后取用")
+      assertEquals(
+        ConsoleTakeover.declaredClientId("""{"type":"takeoverIdentify","clientId":"  c1  "}"""),
+        Some("c1"),
+        "trim 后取用"
+      )
       assertEquals(ConsoleTakeover.declaredClientId("""{"type":"takeoverIdentify"}"""), None, "缺席 ⇒ None")
       assertEquals(
         ConsoleTakeover.declaredClientId("""{"type":"takeoverIdentify","clientId":""" + "x" * 200 + "}"),
@@ -259,7 +263,10 @@ class ConsoleTakeoverIdentifySpec extends CatsEffectSuite:
       assertEquals(ownerNow, Some(hDesk), "所有权翻回")
       assert(outcome == ConsoleTakeover.RetakeOutcome.Ok(1), s"反向踢送达 1 连接（实际 $outcome）")
       assertEquals(phoneFrames, List("takeover"), "手机被反向踢")
-      assertEquals(ConsoleTakeover.identifyFrame("abc").hcursor.downField("type").as[String].toOption,
-        Some("takeoverIdentify"), "帧形由伴生对象单点钉（前端哨兵按同一字面量比对）")
+      assertEquals(
+        ConsoleTakeover.identifyFrame("abc").hcursor.downField("type").as[String].toOption,
+        Some("takeoverIdentify"),
+        "帧形由伴生对象单点钉（前端哨兵按同一字面量比对）"
+      )
 
 end ConsoleTakeoverIdentifySpec

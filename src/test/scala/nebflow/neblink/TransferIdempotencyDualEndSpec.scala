@@ -68,7 +68,7 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
       )
     catch case _: Throwable => ()
 
-  private def scenarioRecord(scenario: String, verdict: String, detail: Map[String, Any]): String = {
+  private def scenarioRecord(scenario: String, verdict: String, detail: Map[String, Any]): String =
     import io.circe.syntax.*
     io.circe.Json
       .obj(
@@ -76,17 +76,15 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
         "scenario" -> scenario.asJson,
         "verdict" -> verdict.asJson,
         "detail" -> io.circe.Json.fromFields(detail.map { case (k, v) =>
-          k -> (v match {
-            case s: String  => io.circe.Json.fromString(s)
+          k -> (v match
+            case s: String => io.circe.Json.fromString(s)
             case b: Boolean => io.circe.Json.fromBoolean(b)
-            case n: Int     => io.circe.Json.fromInt(n)
-            case n: Long    => io.circe.Json.fromLong(n)
-            case other      => io.circe.Json.fromString(String.valueOf(other))
-          })
+            case n: Int => io.circe.Json.fromInt(n)
+            case n: Long => io.circe.Json.fromLong(n)
+            case other => io.circe.Json.fromString(String.valueOf(other)))
         }.toList)
       )
       .noSpaces
-  }
 
   // ── 基础件：JWT / 临时目录 / 服务端进程 ─────────────────────────────────
 
@@ -144,6 +142,7 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
     val bin: Path,
     val logFile: Path
   ):
+
     def stop(): Unit =
       process.destroy()
       try process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)
@@ -153,8 +152,10 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
   private def freePort(): Int =
     Using.resource(new ServerSocket(0, 0, InetAddress.getLoopbackAddress)) { s => s.getLocalPort }
 
-  /** 末块的请求序号 = 1 (E1) + 块数（代理按转发序号计数，E1 也占一个序号；
-    * 实证：staged 会话重发末块 ⇒ 服务端 404 attachment_not_found）。 */
+  /**
+   * 末块的请求序号 = 1 (E1) + 块数（代理按转发序号计数，E1 也占一个序号；
+   * 实证：staged 会话重发末块 ⇒ 服务端 404 attachment_not_found）。
+   */
   private def finalChunkOrdinal(size: Long): Int =
     1 + math.max(1, ((size + AttachContract.ChunkSize - 1) / AttachContract.ChunkSize).toInt)
 
@@ -263,13 +264,17 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
     private val dropRules = ListBuffer.empty[(Int, String)]
     val droppedResponses: ListBuffer[String] = ListBuffer.empty
 
-    /** 预约吞掉「下一个匹配 path 的响应」，返回其请求序号（仅当它确实是
-      * 下一个请求时成立——E1 场景）。 */
+    /**
+     * 预约吞掉「下一个匹配 path 的响应」，返回其请求序号（仅当它确实是
+     * 下一个请求时成立——E1 场景）。
+     */
     def armDropOnce(pathContains: String): Int =
       armDropOrdinal(requestCount.get() + 1, pathContains)
 
-    /** 预约吞掉第 n 个匹配 path 的请求的响应。末块丢失必须显式给末块序号
-      * （= 块数）——「下一个请求」只对 E1 成立，E2 末块前面还有 n-1 块。 */
+    /**
+     * 预约吞掉第 n 个匹配 path 的请求的响应。末块丢失必须显式给末块序号
+     * （= 块数）——「下一个请求」只对 E1 成立，E2 末块前面还有 n-1 块。
+     */
     def armDropOrdinal(n: Int, pathContains: String): Int = synchronized {
       dropRules += ((n, pathContains))
       n
@@ -326,13 +331,17 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
               val path = headLine.split(" ").lift(1).getOrElse("")
               val drop = synchronized {
                 val hit = dropRules.find { (ord, contains) => ord == n && path.contains(contains) }
-                hit.foreach { _ => dropRules -= hit.get; droppedResponses.synchronized(droppedResponses += path) }
+                hit.foreach { _ =>
+                  dropRules -= hit.get; droppedResponses.synchronized(droppedResponses += path)
+                }
                 hit.isDefined
               }
               if drop then
                 // 读完上游响应（保持上游一致）但对客户端断开
-                if rLen >= 0 then { val _ = readExactly(fromServer, rLen) }
-                else { val _ = readUntilClose(fromServer) }
+                if rLen >= 0 then
+                  val _ = readExactly(fromServer, rLen)
+                else
+                  val _ = readUntilClose(fromServer)
                 serving = false
                 client.close()
               else
@@ -358,19 +367,22 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
         val byte = b.toByte
         buf += byte
         matched =
-          if (byte == '\r'.toByte && (matched == 0 || matched == 2)) then matched + 1
-          else if (byte == '\n'.toByte && (matched == 1 || matched == 3)) then matched + 1
+          if byte == '\r'.toByte && (matched == 0 || matched == 2) then matched + 1
+          else if byte == '\n'.toByte && (matched == 1 || matched == 3) then matched + 1
           else 0
     if eof && buf.isEmpty then None
     else
       val head = new String(buf.toArray, StandardCharsets.UTF_8)
       val lines = head.stripSuffix("\r\n\r\n").split("\r\n").toList
       val first = lines.headOption.getOrElse("HTTP/1.1 400 malformed")
-      val headers = lines.drop(1).flatMap { l =>
-        l.split(":", 2).toList match
-          case k :: v :: _ => Some(k.trim.toLowerCase -> v.trim)
-          case _           => None
-      }.toMap
+      val headers = lines
+        .drop(1)
+        .flatMap { l =>
+          l.split(":", 2).toList match
+            case k :: v :: _ => Some(k.trim.toLowerCase -> v.trim)
+            case _ => None
+        }
+        .toMap
       Some((first, headers))
 
   private def writeHead(out: OutputStream, line: String, headers: Map[String, String]): Unit =
@@ -391,7 +403,8 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
     val buf = ListBuffer.empty[Byte]
     try
       var b = in.read()
-      while b >= 0 do { buf += b.toByte; b = in.read() }
+      while b >= 0 do
+        buf += b.toByte; b = in.read()
     catch case _: Throwable => ()
     buf.toArray
 
@@ -409,9 +422,11 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
 
   private final class TempLedger:
     val dir: Path = Files.createTempDirectory("ut-idem-ledger-")
+
     val store: UploadOpKeyStore = new UploadOpKeyStore(
       os.Path(dir.resolve("op-keys.json"))
     )
+
     def release(): Unit =
       try Files.walk(dir).sorted(java.util.Comparator.reverseOrder[Path]()).forEach(p => Files.deleteIfExists(p))
       catch case _: Throwable => ()
@@ -440,13 +455,15 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
         val id = json.hcursor.get[String]("attachmentId").toOption.getOrElse("")
         legacyPushChunks(cli, id, os.Path(path), size, "synthetic.bin").map {
           case Left(errText) => Left(s"chunks: $errText"): Either[String, (String, String)]
-          case Right(_)      => Right((id, sha))
+          case Right(_) => Right((id, sha))
         }
     }
 
-  /** 4f19d0a5 旧链的 E2 逐字重放：无探测、无幂等键；transient 有界重试、
-    * 404/4xx 即死。末块回执被吞 ⇒ 传输层错误 ⇒ 同 offset 重试 ⇒ 服务端已
-    * staged（.part 移走）⇒ 404 ⇒ Left——旧链的诚实失败（红腿判据）。 */
+  /**
+   * 4f19d0a5 旧链的 E2 逐字重放：无探测、无幂等键；transient 有界重试、
+   * 404/4xx 即死。末块回执被吞 ⇒ 传输层错误 ⇒ 同 offset 重试 ⇒ 服务端已
+   * staged（.part 移走）⇒ 404 ⇒ Left——旧链的诚实失败（红腿判据）。
+   */
   private def legacyPushChunks(
     cli: NeblinkClient,
     id: String,
@@ -471,8 +488,8 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
       }
     AttachContract.plan(size).foldLeft[IO[Either[String, Unit]]](IO.pure(Right(()))) { (acc, chunk) =>
       acc.flatMap {
-        case Left(e)   => IO.pure(Left(e))
-        case Right(_)  => sendChunk(chunk, 2)
+        case Left(e) => IO.pure(Left(e))
+        case Right(_) => sendChunk(chunk, 2)
       }
     }
 
@@ -482,34 +499,49 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
 
   /** 缺二进制 ⇒ assume 失败 = munit 侧「已取消/被跳过」语义，不算通过也不算缺陷。 */
   private def skipUnlessBins(): Unit =
-    assume(bothBinsAvailable,
-      "UT_IDEM_SERVER_BIN / UT_IDEM_SERVER_BASE_BIN not set — build both server worktrees first (real binaries only)")
+    assume(
+      bothBinsAvailable,
+      "UT_IDEM_SERVER_BIN / UT_IDEM_SERVER_BASE_BIN not set — build both server worktrees first (real binaries only)"
+    )
 
   /** T1 (R6): 新对素上传 + 服务端落盘整件摘要验证。 */
   test("dual-end T1: new pair plain upload verifies the SERVER-side whole-file digest") {
     if !bothBinsAvailable then skipUnlessBins()
     val bin = newServerBin.get
     val server = startServer(bin, "t1")
-    try {
+    try
       seedFriendship(server.dbPath, "alice", "bob")
       val driver = mkDriver(server.port, "alice", server.secret)
       val (path, sha, _) = syntheticFile(AttachContract.ChunkSize + 777)
       val res = AttachUpload
-        .pushFile(driver, "bob", "synthetic.bin", AttachContract.ChunkSize + 777L, sha,
-          os.Path(path), retryPolicy = AttachUpload.RetryPolicy(maxRetries = 2, delay = _ => IO.unit))
+        .pushFile(
+          driver,
+          "bob",
+          "synthetic.bin",
+          AttachContract.ChunkSize + 777L,
+          sha,
+          os.Path(path),
+          retryPolicy = AttachUpload.RetryPolicy(maxRetries = 2, delay = _ => IO.unit)
+        )
         .unsafeRunSync()
       assert(res.isRight, s"T1 upload must succeed: $res")
       val blobs = blobShas(server.attachDir)
-      record("T1-newpair-plain", "GREEN", Map(
-        "attachmentId" -> res.fold(_.toString, _.attachmentId),
-        "blobCount" -> blobs.size,
-        "blobDigestMatch" -> blobs.values.exists(_.equalsIgnoreCase(sha)),
-        "port" -> server.port
-      ))
-      assert(blobs.values.exists(_.equalsIgnoreCase(sha)),
-        s"server blob digest must equal the declared sha256 ($sha); blobs=${blobs.keys}")
+      record(
+        "T1-newpair-plain",
+        "GREEN",
+        Map(
+          "attachmentId" -> res.fold(_.toString, _.attachmentId),
+          "blobCount" -> blobs.size,
+          "blobDigestMatch" -> blobs.values.exists(_.equalsIgnoreCase(sha)),
+          "port" -> server.port
+        )
+      )
+      assert(
+        blobs.values.exists(_.equalsIgnoreCase(sha)),
+        s"server blob digest must equal the declared sha256 ($sha); blobs=${blobs.keys}"
+      )
       assertEquals(res.fold(_ => "", _.sha256), sha, "client completion proof = server digest")
-    } finally server.stop()
+    finally server.stop()
   }
 
   /** T2 (R1): 首包回执丢失 —— 新对同键收敛；旧对（同判据）红 = 失败且孤儿会话落库。 */
@@ -520,7 +552,7 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
 
     // ── 红腿：旧客户端链 × 旧服务端，E1 回执被吞 ⇒ 直接失败（无重试）。──
     val server = startServer(baseBin, "t2-red")
-    try {
+    try
       seedFriendship(server.dbPath, "alice", "bob")
       val proxy = new LossyProxy(server.port)
       proxy.start()
@@ -529,17 +561,21 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
       val (path, sha, _) = syntheticFile(4096)
       val res = legacyUpload(driver, "bob", path, 4096L, sha).unsafeRunSync()
       proxy.shutdown()
-      record("T2-first-packet-loss-OLDPAIR", "RED", Map(
-        "failure" -> res.fold(err => err, _ => "unexpected-success"),
-        "droppedRequest" -> ord,
-        "port" -> server.port
-      ))
+      record(
+        "T2-first-packet-loss-OLDPAIR",
+        "RED",
+        Map(
+          "failure" -> res.fold(err => err, _ => "unexpected-success"),
+          "droppedRequest" -> ord,
+          "port" -> server.port
+        )
+      )
       assert(res.isLeft, "RED: old pair must fail on the lost E1 receipt (no retry exists)")
-    } finally server.stop()
+    finally server.stop()
 
     // ── 绿腿：新客户端（带账本）× 新服务端：先建能力证据，再吞 E1 回执 ⇒ 同键收敛。──
     val serverG = startServer(newBin, "t2-green")
-    try {
+    try
       seedFriendship(serverG.dbPath, "alice", "bob")
       val ledger = new TempLedger
       try
@@ -548,13 +584,20 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
         // 第一步：素上传一件（E1 响应携带能力头 ⇒ 账本记 evidence）。
         // uploadFile 自行 stat/sha256 并经账本铸键收口（生产真链路）。
         val first = AttachUpload
-          .uploadFile(driverA, "bob", os.Path(pathA), "synthetic.bin",
+          .uploadFile(
+            driverA,
+            "bob",
+            os.Path(pathA),
+            "synthetic.bin",
             retryPolicy = AttachUpload.RetryPolicy(maxRetries = 2, delay = _ => IO.unit),
-            opKeys = Some(ledger.store))
+            opKeys = Some(ledger.store)
+          )
           .unsafeRunSync()
         assert(first.isRight, s"capability-seeding upload must succeed: $first")
-        assert(ledger.store.capabilityKnown(driverA.serverOrigin).unsafeRunSync(),
-          "the ledger must hold capability evidence for this origin after a successful E1")
+        assert(
+          ledger.store.capabilityKnown(driverA.serverOrigin).unsafeRunSync(),
+          "the ledger must hold capability evidence for this origin after a successful E1"
+        )
 
         // 第二步：新驱动实例 + 代理吞 E1 回执 ⇒ 同键重试收敛（200 hit / ResumeAt）。
         val proxy = new LossyProxy(serverG.port)
@@ -566,24 +609,35 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
         // 这里预置「该 origin 的历史成功证据」（模拟客户端此前经同一代理成功过），
         // 再吞 E1 回执 ⇒ 同键重试获得许可。
         ledger.store.noteCapability(driverB.serverOrigin).unsafeRunSync()
-        assert(ledger.store.capabilityKnown(driverB.serverOrigin).unsafeRunSync(),
-          "proxy-origin evidence must be known after seeding")
+        assert(
+          ledger.store.capabilityKnown(driverB.serverOrigin).unsafeRunSync(),
+          "proxy-origin evidence must be known after seeding"
+        )
         val (pathB, _, _) = syntheticFile(12288)
         val res = AttachUpload
-          .uploadFile(driverB, "bob", os.Path(pathB), "receipt-loss.bin",
+          .uploadFile(
+            driverB,
+            "bob",
+            os.Path(pathB),
+            "receipt-loss.bin",
             retryPolicy = AttachUpload.RetryPolicy(maxRetries = 2, delay = _ => IO.unit),
-            opKeys = Some(ledger.store))
+            opKeys = Some(ledger.store)
+          )
           .unsafeRunSync()
         proxy.shutdown()
         assert(res.isRight, s"GREEN: same-key retry must converge after the lost E1 receipt: $res")
         assert(proxy.droppedResponses.nonEmpty, "the proxy must actually have swallowed the E1 response")
-        record("T2-first-packet-loss-NEWPAIR", "GREEN", Map(
-          "attachmentId" -> res.fold(_.toString, _.attachmentId),
-          "droppedRequest" -> ord,
-          "port" -> serverG.port
-        ))
+        record(
+          "T2-first-packet-loss-NEWPAIR",
+          "GREEN",
+          Map(
+            "attachmentId" -> res.fold(_.toString, _.attachmentId),
+            "droppedRequest" -> ord,
+            "port" -> serverG.port
+          )
+        )
       finally ledger.release()
-    } finally serverG.stop()
+    finally serverG.stop()
   }
 
   /** T3 (R2): 末块回执丢失 —— 新对探测收敛（staged+摘要）；旧对红 = 客户端失败而 blob 已 staged。 */
@@ -596,7 +650,7 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
 
     // ── 红腿：旧链 × 旧服务端：客户端失败，而服务端 blob 已完整 staged（缺口实录）。──
     val server = startServer(baseBin, "t3-red")
-    try {
+    try
       seedFriendship(server.dbPath, "alice", "bob")
       val proxy = new LossyProxy(server.port)
       proxy.start()
@@ -606,19 +660,25 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
       val res = legacyUpload(driver, "bob", path, size.toLong, sha).unsafeRunSync()
       proxy.shutdown()
       val blobs = blobShas(server.attachDir)
-      record("T3-final-chunk-loss-OLDPAIR", "RED", Map(
-        "failure" -> res.fold(err => err, _ => "unexpected-success"),
-        "stagedBlobOnServer" -> blobs.values.exists(_.equalsIgnoreCase(sha)),
-        "port" -> server.port
-      ))
+      record(
+        "T3-final-chunk-loss-OLDPAIR",
+        "RED",
+        Map(
+          "failure" -> res.fold(err => err, _ => "unexpected-success"),
+          "stagedBlobOnServer" -> blobs.values.exists(_.equalsIgnoreCase(sha)),
+          "port" -> server.port
+        )
+      )
       assert(res.isLeft, "RED: old chain must report permanent failure on the lost final receipt")
-      assert(blobs.values.exists(_.equalsIgnoreCase(sha)),
-        "RED evidence: the blob IS complete on the server while the client reports failure")
-    } finally server.stop()
+      assert(
+        blobs.values.exists(_.equalsIgnoreCase(sha)),
+        "RED evidence: the blob IS complete on the server while the client reports failure"
+      )
+    finally server.stop()
 
     // ── 绿腿：新客户端 × 新服务端：同判据 ⇒ 探测收敛 + 摘要自证。──
     val serverG = startServer(newBin, "t3-green")
-    try {
+    try
       seedFriendship(serverG.dbPath, "alice", "bob")
       val proxy = new LossyProxy(serverG.port)
       proxy.start()
@@ -628,8 +688,14 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
       try
         val (path, sha, _) = syntheticFile(size)
         val res = AttachUpload
-          .uploadFile(driver, "bob", os.Path(path), "final-loss.bin",
-            retryPolicy = zeroDelay, opKeys = Some(ledger.store))
+          .uploadFile(
+            driver,
+            "bob",
+            os.Path(path),
+            "final-loss.bin",
+            retryPolicy = zeroDelay,
+            opKeys = Some(ledger.store)
+          )
           .unsafeRunSync()
         proxy.shutdown()
         res match
@@ -637,18 +703,23 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
             assertEquals(up.sha256, sha, "completion proof = server-computed digest verified locally")
           case other => fail(s"GREEN: probe must converge on staged+digest, got $other")
         val blobs = blobShas(serverG.attachDir)
-        record("T3-final-chunk-loss-NEWPAIR", "GREEN", Map(
-          "attachmentId" -> res.fold(_.toString, _.attachmentId),
-          "blobDigestMatch" -> blobs.values.exists(_.equalsIgnoreCase(sha)),
-          "port" -> serverG.port
-        ))
+        record(
+          "T3-final-chunk-loss-NEWPAIR",
+          "GREEN",
+          Map(
+            "attachmentId" -> res.fold(_.toString, _.attachmentId),
+            "blobDigestMatch" -> blobs.values.exists(_.equalsIgnoreCase(sha)),
+            "port" -> serverG.port
+          )
+        )
       finally ledger.release()
-    } finally serverG.stop()
+    finally serverG.stop()
   }
 
   /** T4 (R3a): 客户端进程重启（新账本/新驱动实例，仅靠盘上文件）→ 同键 → 权威偏移续传。 */
   test("dual-end T4: client restart resumes from the authoritative offset under the SAME key") {
-    if newServerBin.isEmpty then assume(newServerBin.isDefined, "UT_IDEM_SERVER_BIN not set — build the new server worktree first")
+    if newServerBin.isEmpty then
+      assume(newServerBin.isDefined, "UT_IDEM_SERVER_BIN not set — build the new server worktree first")
     val server = startServer(newServerBin.get, "t4")
     val serverResource = server
     try
@@ -666,9 +737,15 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
           cancelled = IO(cancelled.get())
         )
         val resA = AttachUpload
-          .uploadFile(driverA, "bob", os.Path(path), "restart.bin",
-            hooks = hooksA, retryPolicy = AttachUpload.RetryPolicy(maxRetries = 0, delay = _ => IO.unit),
-            opKeys = Some(ledger.store))
+          .uploadFile(
+            driverA,
+            "bob",
+            os.Path(path),
+            "restart.bin",
+            hooks = hooksA,
+            retryPolicy = AttachUpload.RetryPolicy(maxRetries = 0, delay = _ => IO.unit),
+            opKeys = Some(ledger.store)
+          )
           .unsafeRunSync()
         assertEquals(resA, Left(AttachUpload.Failure.Cancelled), "process A must stop honestly at chunk 2")
 
@@ -678,9 +755,15 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
         val resumed = ListBuffer.empty[AttachUpload.Progress]
         val hooksB = AttachUpload.Hooks(onChunk = p => IO { resumed += p; () })
         val resB = AttachUpload
-          .uploadFile(driverB, "bob", os.Path(path), "restart.bin",
-            hooks = hooksB, retryPolicy = AttachUpload.RetryPolicy(maxRetries = 2, delay = _ => IO.unit),
-            opKeys = Some(storeB))
+          .uploadFile(
+            driverB,
+            "bob",
+            os.Path(path),
+            "restart.bin",
+            hooks = hooksB,
+            retryPolicy = AttachUpload.RetryPolicy(maxRetries = 2, delay = _ => IO.unit),
+            opKeys = Some(storeB)
+          )
           .unsafeRunSync()
         assert(resB.isRight, s"process B must resume and complete: $resB")
         assert(resumed.nonEmpty, "process B must send at least one chunk")
@@ -688,19 +771,24 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
           resumed.head.bytesSent > AttachContract.ChunkSize,
           s"resume must SKIP landed bytes: first confirmed prefix = ${resumed.head.bytesSent}"
         )
-        record("T4-client-restart-resume", "GREEN", Map(
-          "firstConfirmedPrefix" -> resumed.head.bytesSent,
-          "totalBytes" -> size.toLong,
-          "attachmentId" -> resB.fold(_.toString, _.attachmentId),
-          "port" -> serverResource.port
-        ))
+        record(
+          "T4-client-restart-resume",
+          "GREEN",
+          Map(
+            "firstConfirmedPrefix" -> resumed.head.bytesSent,
+            "totalBytes" -> size.toLong,
+            "attachmentId" -> resB.fold(_.toString, _.attachmentId),
+            "port" -> serverResource.port
+          )
+        )
       finally ledger.release()
     finally serverResource.stop()
   }
 
   /** T5 (R3b): 服务端进程重启（同库同目录重启）→ 上传链穿过停机窗口完成。 */
   test("dual-end T5: server restart mid-upload — the chain crosses the downtime and completes") {
-    if newServerBin.isEmpty then assume(newServerBin.isDefined, "UT_IDEM_SERVER_BIN not set — build the new server worktree first")
+    if newServerBin.isEmpty then
+      assume(newServerBin.isDefined, "UT_IDEM_SERVER_BIN not set — build the new server worktree first")
     val bin = newServerBin.get
     val size = AttachContract.ChunkSize * 3 + 99
     val (path, sha, _) = syntheticFile(size)
@@ -750,29 +838,43 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
         cancelled = IO.pure(false)
       )
       val res = AttachUpload
-        .pushFile(driver, "bob", "restart-srv.bin", size.toLong, sha, os.Path(path),
+        .pushFile(
+          driver,
+          "bob",
+          "restart-srv.bin",
+          size.toLong,
+          sha,
+          os.Path(path),
           hooks = hooks,
           // 重启窗口（Windows spawn + waitForHealth）可能 > 3.6 s ⇒ 预算加宽到 ~10 s。
-          retryPolicy = AttachUpload.RetryPolicy(maxRetries = 14, delay = _ => IO.sleep(700.millis)))
+          retryPolicy = AttachUpload.RetryPolicy(maxRetries = 14, delay = _ => IO.sleep(700.millis))
+        )
         .unsafeRunSync()
       assert(res.isRight, s"upload must cross the server restart: $res")
       val blobs = blobShas(attachDir)
-      assert(blobs.values.exists(_.equalsIgnoreCase(sha)), s"blob digest must match after restart-completion: ${blobs.keys}")
-      record("T5-server-restart-midupload", "GREEN", Map(
-        "attachmentId" -> res.fold(_.toString, _.attachmentId),
-        "blobDigestMatch" -> true,
-        "port" -> restarts.get().port
-      ))
+      assert(
+        blobs.values.exists(_.equalsIgnoreCase(sha)),
+        s"blob digest must match after restart-completion: ${blobs.keys}"
+      )
+      record(
+        "T5-server-restart-midupload",
+        "GREEN",
+        Map(
+          "attachmentId" -> res.fold(_.toString, _.attachmentId),
+          "blobDigestMatch" -> true,
+          "port" -> restarts.get().port
+        )
+      )
     finally
       restarts.get().stop()
-      try
-        Files.walk(root).sorted(java.util.Comparator.reverseOrder[Path]()).forEach(p => Files.deleteIfExists(p))
+      try Files.walk(root).sorted(java.util.Comparator.reverseOrder[Path]()).forEach(p => Files.deleteIfExists(p))
       catch case _: Throwable => ()
   }
 
   /** T6 (R4): 并发同键（双驱动同键同声明）→ 同一会话收敛。 */
   test("dual-end T6: concurrent same-key uploads converge to ONE session") {
-    if newServerBin.isEmpty then assume(newServerBin.isDefined, "UT_IDEM_SERVER_BIN not set — build the new server worktree first")
+    if newServerBin.isEmpty then
+      assume(newServerBin.isDefined, "UT_IDEM_SERVER_BIN not set — build the new server worktree first")
     val server = startServer(newServerBin.get, "t6")
     val serverResource = server
     try
@@ -785,9 +887,16 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
 
       def attempt(cli: NeblinkClient) =
         AttachUpload
-          .pushFile(cli, "bob", "same.bin", size.toLong, sha, os.Path(path),
+          .pushFile(
+            cli,
+            "bob",
+            "same.bin",
+            size.toLong,
+            sha,
+            os.Path(path),
             retryPolicy = AttachUpload.RetryPolicy(maxRetries = 3, delay = _ => IO.sleep(100.millis)),
-            idempotencyKey = Some(key))
+            idempotencyKey = Some(key)
+          )
 
       // 两个互不相识的客户端实例，同键并发（服务端唯一索引 + 插入或查回收敛）。
       val (res1, res2) = (attempt(driver1), attempt(driver2)).parMapN((a, b) => (a, b)).unsafeRunSync()
@@ -798,16 +907,21 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
       assertEquals(id1, id2, "concurrent same-key must share ONE session")
       val blobs = blobShas(serverResource.attachDir)
       assert(blobs.values.exists(_.equalsIgnoreCase(sha)), "the shared session's bytes are staged once")
-      record("T6-concurrent-same-key", "GREEN", Map(
-        "sharedId" -> id1,
-        "port" -> serverResource.port
-      ))
+      record(
+        "T6-concurrent-same-key",
+        "GREEN",
+        Map(
+          "sharedId" -> id1,
+          "port" -> serverResource.port
+        )
+      )
     finally serverResource.stop()
   }
 
   /** T7 (R5): 不同操作同内容 → 两个独立会话（键 ≠ 内容哈希）。 */
   test("dual-end T7: different operations with identical content produce independent sessions") {
-    if newServerBin.isEmpty then assume(newServerBin.isDefined, "UT_IDEM_SERVER_BIN not set — build the new server worktree first")
+    if newServerBin.isEmpty then
+      assume(newServerBin.isDefined, "UT_IDEM_SERVER_BIN not set — build the new server worktree first")
     val server = startServer(newServerBin.get, "t7")
     val serverResource = server
     try
@@ -818,31 +932,54 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
       val keyA = "88888888-8888-4888-8888-888888888888"
       val keyB = "88888889-8888-4888-8888-888888888889"
       val resA = AttachUpload
-        .pushFile(driver, "bob", "content.bin", size.toLong, sha, os.Path(path),
+        .pushFile(
+          driver,
+          "bob",
+          "content.bin",
+          size.toLong,
+          sha,
+          os.Path(path),
           retryPolicy = AttachUpload.RetryPolicy(maxRetries = 2, delay = _ => IO.unit),
-          idempotencyKey = Some(keyA))
+          idempotencyKey = Some(keyA)
+        )
         .unsafeRunSync()
       val resB = AttachUpload
-        .pushFile(driver, "bob", "content.bin", size.toLong, sha, os.Path(path),
+        .pushFile(
+          driver,
+          "bob",
+          "content.bin",
+          size.toLong,
+          sha,
+          os.Path(path),
           retryPolicy = AttachUpload.RetryPolicy(maxRetries = 2, delay = _ => IO.unit),
-          idempotencyKey = Some(keyB))
+          idempotencyKey = Some(keyB)
+        )
         .unsafeRunSync()
       assert(resA.isRight && resB.isRight, s"both operations must complete: $resA / $resB")
       val idA = resA.fold(_ => "", _.attachmentId)
       val idB = resB.fold(_ => "", _.attachmentId)
       assert(idA != idB, s"different keys must open independent sessions: $idA vs $idB")
       val blobs = blobShas(serverResource.attachDir)
-      assert(blobs.values.count(_.equalsIgnoreCase(sha)) >= 2,
-        s"both sessions' bytes must be on the server independently: ${blobs}")
-      record("T7-different-ops-same-content", "GREEN", Map(
-        "idA" -> idA, "idB" -> idB, "port" -> serverResource.port
-      ))
+      assert(
+        blobs.values.count(_.equalsIgnoreCase(sha)) >= 2,
+        s"both sessions' bytes must be on the server independently: ${blobs}"
+      )
+      record(
+        "T7-different-ops-same-content",
+        "GREEN",
+        Map(
+          "idA" -> idA,
+          "idB" -> idB,
+          "port" -> serverResource.port
+        )
+      )
     finally serverResource.stop()
   }
 
   /** T8 (R9): 新客户端 × 旧服务端 —— 探测得全新会话 ⇒ 有界全量回退完成。 */
   test("dual-end T8: new client × OLD server — final receipt loss falls back once and completes") {
-    if baseServerBin.isEmpty then assume(baseServerBin.isDefined, "UT_IDEM_SERVER_BASE_BIN not set — build the baseline server worktree first")
+    if baseServerBin.isEmpty then
+      assume(baseServerBin.isDefined, "UT_IDEM_SERVER_BASE_BIN not set — build the baseline server worktree first")
     val server = startServer(baseServerBin.get, "t8")
     val serverResource = server
     try
@@ -854,24 +991,36 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
       val driver = mkDriver(proxy.port, "alice", serverResource.secret)
       val (path, sha, _) = syntheticFile(size)
       val res = AttachUpload
-        .pushFile(driver, "bob", "old-server.bin", size.toLong, sha, os.Path(path),
+        .pushFile(
+          driver,
+          "bob",
+          "old-server.bin",
+          size.toLong,
+          sha,
+          os.Path(path),
           retryPolicy = AttachUpload.RetryPolicy(maxRetries = 2, delay = _ => IO.unit),
-          idempotencyKey = Some("66666666-6666-4666-8666-666666666666"))
+          idempotencyKey = Some("66666666-6666-4666-8666-666666666666")
+        )
         .unsafeRunSync()
       proxy.shutdown()
       assert(res.isRight, s"bounded fallback must complete against the old server: $res")
       val blobs = blobShas(serverResource.attachDir)
       assert(blobs.values.exists(_.equalsIgnoreCase(sha)), "the retried session's bytes must be staged")
-      record("T8-newclient-oldserver-fallback", "GREEN", Map(
-        "attachmentId" -> res.fold(_.toString, _.attachmentId),
-        "port" -> serverResource.port
-      ))
+      record(
+        "T8-newclient-oldserver-fallback",
+        "GREEN",
+        Map(
+          "attachmentId" -> res.fold(_.toString, _.attachmentId),
+          "port" -> serverResource.port
+        )
+      )
     finally serverResource.stop()
   }
 
   /** T9 (R7, red): 旧客户端链 × 旧服务端 —— 末块回执丢失 = 客户端失败而 blob 已 staged。 */
   test("dual-end T9 (RED pin): old chain × old server fails while the blob is already staged") {
-    if baseServerBin.isEmpty then assume(baseServerBin.isDefined, "UT_IDEM_SERVER_BASE_BIN not set — build the baseline server worktree first")
+    if baseServerBin.isEmpty then
+      assume(baseServerBin.isDefined, "UT_IDEM_SERVER_BASE_BIN not set — build the baseline server worktree first")
     val server = startServer(baseServerBin.get, "t9")
     val serverResource = server
     try
@@ -886,19 +1035,23 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
       proxy.shutdown()
       assert(res.isLeft, "RED: the old chain must fail (this is the documented gap)")
       val blobs = blobShas(serverResource.attachDir)
-      assert(blobs.values.exists(_.equalsIgnoreCase(sha)),
-        "RED: the server nonetheless holds the complete staged blob")
-      record("T9-oldchain-oldserver-red", "RED", Map(
-        "failure" -> res.fold(err => err, _ => "unexpected-success"),
-        "stagedBlobOnServer" -> true,
-        "port" -> serverResource.port
-      ))
+      assert(blobs.values.exists(_.equalsIgnoreCase(sha)), "RED: the server nonetheless holds the complete staged blob")
+      record(
+        "T9-oldchain-oldserver-red",
+        "RED",
+        Map(
+          "failure" -> res.fold(err => err, _ => "unexpected-success"),
+          "stagedBlobOnServer" -> true,
+          "port" -> serverResource.port
+        )
+      )
     finally serverResource.stop()
   }
 
   /** T10 (R8): 旧客户端链 × 新服务端 —— 行为零回归（同样的失败形状、同样 staged 落盘）。 */
   test("dual-end T10: legacy chain × NEW server behaves byte-identically to the old pair") {
-    if newServerBin.isEmpty then assume(newServerBin.isDefined, "UT_IDEM_SERVER_BIN not set — build the new server worktree first")
+    if newServerBin.isEmpty then
+      assume(newServerBin.isDefined, "UT_IDEM_SERVER_BIN not set — build the new server worktree first")
     val server = startServer(newServerBin.get, "t10")
     val serverResource = server
     try
@@ -920,14 +1073,21 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
       val res = legacyUpload(proxyDriver, "bob", path, size.toLong, sha).unsafeRunSync()
       proxy.shutdown()
       assert(res.isLeft, "legacy chain still fails on lost final receipts (server never fakes success)")
-      assert(res.fold(_.contains("404"), _ => false), s"failure shape identical to old pair: ${res.fold(err => err, _.toString)}")
+      assert(
+        res.fold(_.contains("404"), _ => false),
+        s"failure shape identical to old pair: ${res.fold(err => err, _.toString)}"
+      )
       val blobs = blobShas(serverResource.attachDir)
       assert(blobs.values.exists(_.equalsIgnoreCase(sha)), "the staged blob is on the server (unchanged)")
-      record("T10-legacy-newserver-regression-pin", "GREEN", Map(
-        "plainUpload" -> "ok",
-        "failureShape" -> res.fold(err => err, _.toString).take(120),
-        "port" -> serverResource.port
-      ))
+      record(
+        "T10-legacy-newserver-regression-pin",
+        "GREEN",
+        Map(
+          "plainUpload" -> "ok",
+          "failureShape" -> res.fold(err => err, _.toString).take(120),
+          "port" -> serverResource.port
+        )
+      )
     finally serverResource.stop()
   }
 

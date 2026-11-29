@@ -2,12 +2,14 @@ package nebflow.agent
 
 /** Pure user-gate transitions; storage and execution admission must serialize these transitions. */
 object PanelUserGate:
+
   enum State:
     case None, Requested, Paused
 
   final case class Snapshot(state: State, generation: Long)
 
   val initial: Snapshot = Snapshot(State.None, 0L)
+
   def requestPause(snapshot: Snapshot): Snapshot =
     if snapshot.state == State.None then Snapshot(State.Requested, snapshot.generation + 1L) else snapshot
 

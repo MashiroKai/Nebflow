@@ -6,8 +6,10 @@ import java.nio.file.{Files, Path, Paths}
 import scala.jdk.CollectionConverters.*
 
 class PopulatedGrantReadonlySpec extends FunSuite:
+
   test("CLI list and snapshot reads preserve populated session grants"):
-    val grant = SessionPluginGrants.Grant("populated-session", "example", "sha256:fixture", Set("tool:a", "permission:b"), "1.0")
+    val grant =
+      SessionPluginGrants.Grant("populated-session", "example", "sha256:fixture", Set("tool:a", "permission:b"), "1.0")
     val expected = SessionPluginGrants.Snapshot(7L, Set(grant))
     val ctor = classOf[SessionPluginGrants].getDeclaredConstructors.find(_.getParameterCount == 1).get
     ctor.setAccessible(true)
@@ -17,9 +19,12 @@ class PopulatedGrantReadonlySpec extends FunSuite:
       val before = state.snapshot("populated-session")
       assertEquals(before, expected)
       val process = new ProcessBuilder("python3", "tools/stand-plugins", "--data-root", root.toString, "list", "--json")
-        .redirectErrorStream(true).start()
+        .redirectErrorStream(true)
+        .start()
       val source = scala.io.Source.fromInputStream(process.getInputStream)
-      val output = try source.mkString finally source.close()
+      val output =
+        try source.mkString
+        finally source.close()
       assertEquals(process.waitFor(), 0, output)
       val after = state.snapshot("populated-session")
       assertEquals(after.version, expected.version)
@@ -33,6 +38,7 @@ class PopulatedGrantReadonlySpec extends FunSuite:
     finally os.remove.all(os.Path(root))
 
 class SessionPluginGrantsSpec extends FunSuite:
+
   private def grant(session: String = "s1", digest: String = "sha256:one") =
     SessionPluginGrants.Grant(session, "plugin", digest, Set("tool:a", "permission:b"), "1.0")
 
@@ -70,7 +76,10 @@ class SessionPluginGrantsSpec extends FunSuite:
     val root = Paths.get("src/main/scala")
     val stream = Files.walk(root)
     try
-      val forbidden = stream.iterator().asScala.filter(p => Files.isRegularFile(p) && p.toString.endsWith(".scala"))
+      val forbidden = stream
+        .iterator()
+        .asScala
+        .filter(p => Files.isRegularFile(p) && p.toString.endsWith(".scala"))
         .flatMap { p =>
           val text = Files.readString(p)
           val isStore = p.endsWith(Paths.get("nebflow/core/plugin/SessionPluginGrants.scala"))
@@ -78,7 +87,8 @@ class SessionPluginGrantsSpec extends FunSuite:
           val reflection = (text.contains("getDeclaredConstructor") || text.contains("setAccessible(")) &&
             text.contains("SessionPluginGrants")
           Option.when((!isStore && grantCall) || reflection)(p.toString)
-        }.toList
+        }
+        .toList
       assertEquals(forbidden, Nil)
     finally stream.close()
 

@@ -201,7 +201,9 @@ class ScheduledTaskStore(
   }
 
   /** Transform the authoritative payload once, then retire stale copies only after it lands. */
-  private def updateByIdUnlocked(taskId: String, allowOccurrenceReschedule: Boolean = false)(f: ScheduledTask => ScheduledTask): IO[Option[ScheduledTask]] =
+  private def updateByIdUnlocked(taskId: String, allowOccurrenceReschedule: Boolean = false)(
+    f: ScheduledTask => ScheduledTask
+  ): IO[Option[ScheduledTask]] =
     sessionIdsUnlocked.flatMap(_.traverse(sid => loadUnlocked(sid).map(sid -> _))).flatMap { sessions =>
       val copies = sessions.flatMap(_._2).filter(_.id == taskId)
       distinctById(copies).headOption match
@@ -210,8 +212,8 @@ class ScheduledTaskStore(
         case None => IO.pure(None)
         case Some(current) =>
           val requested = f(current)
-          if !allowOccurrenceReschedule && requested.due != current.due && requested.occurrences != current.occurrences then
-            throw new IllegalStateException("rule change cannot rewrite occurrences")
+          if !allowOccurrenceReschedule && requested.due != current.due && requested.occurrences != current.occurrences
+          then throw new IllegalStateException("rule change cannot rewrite occurrences")
           val changed = requested.copy(
             id = current.id,
             sessionId = current.sessionId,
@@ -355,15 +357,15 @@ class ScheduledTaskStore(
           )
           localStale || newer || equalConflict || invalidRuleHistory
         }
-        val rewritesInstances = tasks.exists(t =>
-          byId.get(t.id).exists(old => old.due != t.due && old.occurrences != t.occurrences)
-        )
+        val rewritesInstances =
+          tasks.exists(t => byId.get(t.id).exists(old => old.due != t.due && old.occurrences != t.occurrences))
         val deletesRows = existing.exists(old => !tasks.exists(_.id == old.id))
         if tasks.map(_.id).distinct.size != tasks.size then
           IO.raiseError(new IllegalArgumentException("duplicate task id"))
         else if stale then IO.raiseError(new IllegalStateException("stale task revision"))
         else if deletesRows then IO.raiseError(new IllegalStateException("direct save cannot delete tasks"))
-        else if rewritesInstances then IO.raiseError(new IllegalStateException("rule change cannot rewrite occurrences"))
+        else if rewritesInstances then
+          IO.raiseError(new IllegalStateException("rule change cannot rewrite occurrences"))
         else
           val adjusted = tasks.map { task =>
             byId.get(task.id) match
@@ -460,7 +462,13 @@ class ScheduledTaskStore(
   def changeCreationZone(taskId: String, zoneId: String, editNow: Long): IO[Unit] =
     changeCreationZoneWithHook(taskId, zoneId, editNow, IO.unit)
 
-  private[scheduler] def changeCreationZoneWithHook(taskId: String, zoneId: String, editNow: Long, onLocked: IO[Unit], onWait: IO[Unit] = IO.unit): IO[Unit] =
+  private[scheduler] def changeCreationZoneWithHook(
+    taskId: String,
+    zoneId: String,
+    editNow: Long,
+    onLocked: IO[Unit],
+    onWait: IO[Unit] = IO.unit
+  ): IO[Unit] =
     withStoreLock(
       onLocked *> updateByIdUnlocked(taskId, allowOccurrenceReschedule = true) { task =>
         val newZone = java.time.ZoneId.of(zoneId)
@@ -481,21 +489,27 @@ class ScheduledTaskStore(
           val moved = task.occurrences.map { occurrence =>
             if occurrence.settledAt.nonEmpty || occurrence.missedReason.nonEmpty then occurrence
             else
-              val bound = task.ruleForOccurrence(occurrence).getOrElse(
-                throw new IllegalStateException("missing bound occurrence rule"))
+              val bound = task
+                .ruleForOccurrence(occurrence)
+                .getOrElse(throw new IllegalStateException("missing bound occurrence rule"))
               val boundZone = java.time.ZoneId.of(bound match
                 case once: TodoDue.Once => once.zoneId
                 case weekly: TodoDue.Weekly => weekly.zoneId)
               val at = convertFrom(occurrence.scheduledAt, boundZone)
-              occurrence.copy(scheduledAt = at, ruleVersion = version, stableId = Some(occurrence.key),
-                missedReason = Option.when(at <= editNow)("zone-correction"))
+              occurrence.copy(
+                scheduledAt = at,
+                ruleVersion = version,
+                stableId = Some(occurrence.key),
+                missedReason = Option.when(at <= editNow)("zone-correction")
+              )
           }
           var cursor = task.nextDueAt.map(convert)
           var occurrences = moved
           while cursor.exists(_ <= editNow) do
             val at = cursor.get
             if !occurrences.exists(o => o.scheduledAt == at && o.settledAt.isEmpty) then
-              occurrences = occurrences :+ TodoOccurrence.create(task.id, at, version).copy(missedReason = Some("zone-correction"))
+              occurrences =
+                occurrences :+ TodoOccurrence.create(task.id, at, version).copy(missedReason = Some("zone-correction"))
             cursor = nextDue(newRule, at)
           task.copy(due = Some(newRule), nextDueAt = cursor, occurrences = occurrences)
       }.void,
@@ -505,19 +519,30 @@ class ScheduledTaskStore(
   def claimOccurrence(taskId: String, occurrenceId: String, now: Long): IO[Boolean] =
     claimOccurrenceWithHook(taskId, occurrenceId, now, IO.unit)
 
-  private[scheduler] def claimOccurrenceWithHook(taskId: String, occurrenceId: String, now: Long, onLocked: IO[Unit], onWait: IO[Unit] = IO.unit): IO[Boolean] =
+  private[scheduler] def claimOccurrenceWithHook(
+    taskId: String,
+    occurrenceId: String,
+    now: Long,
+    onLocked: IO[Unit],
+    onWait: IO[Unit] = IO.unit
+  ): IO[Boolean] =
     withStoreLock(
       onLocked *> scanUnlocked(_.id == taskId, sort = false).flatMap { copies =>
         distinctById(copies).headOption match
           case None if copies.nonEmpty => IO.raiseError(new IllegalStateException("conflicting task revisions"))
           case None => IO.pure(false)
           case Some(task) =>
-            val eligible = task.occurrences.exists(o => o.key == occurrenceId && o.settledAt.isEmpty &&
-              o.missedReason.isEmpty && o.scheduledAt <= now)
+            val eligible = task.occurrences.exists(o =>
+              o.key == occurrenceId && o.settledAt.isEmpty &&
+                o.missedReason.isEmpty && o.scheduledAt <= now
+            )
             if !eligible then IO.pure(false)
-            else updateByIdUnlocked(taskId)(t => t.copy(occurrences = t.occurrences.map { o =>
-              if o.key == occurrenceId then o.copy(settledAt = Some(now)) else o
-            })).as(true)
+            else
+              updateByIdUnlocked(taskId)(t =>
+                t.copy(occurrences = t.occurrences.map { o =>
+                  if o.key == occurrenceId then o.copy(settledAt = Some(now)) else o
+                })
+              ).as(true)
       },
       onMutexWait = onWait
     )
@@ -574,10 +599,12 @@ class ScheduledTaskStore(
       sessionIdsUnlocked.flatMap(_.traverse(sid => loadUnlocked(sid).map(sid -> _))).flatMap { sessions =>
         val copies = sessions.flatMap(_._2).filter(_.id == taskId)
         if copies.exists(_.isTodo) then IO.pure(false)
-        else sessions.filter(_._2.exists(_.id == taskId))
-          .sortBy { case (sid, rows) => (rows.filter(_.id == taskId).map(_.revision).max, sid) }
-          .traverse_ { case (sid, rows) => saveUnlocked(sid, rows.filterNot(_.id == taskId)) }
-          .as(true)
+        else
+          sessions
+            .filter(_._2.exists(_.id == taskId))
+            .sortBy { case (sid, rows) => (rows.filter(_.id == taskId).map(_.revision).max, sid) }
+            .traverse_ { case (sid, rows) => saveUnlocked(sid, rows.filterNot(_.id == taskId)) }
+            .as(true)
       }
     }
 
@@ -638,14 +665,21 @@ class ScheduledTaskStore(
   def getAllDueTasks: IO[List[ScheduledTask]] =
     withStoreLock {
       val now = System.currentTimeMillis()
-      readUnlocked(t => !t.triggered && t.triggerAt <= now && t.enabled && !t.isTodo && t.executionPolicy.isEmpty, sort = true)
+      readUnlocked(
+        t => !t.triggered && t.triggerAt <= now && t.enabled && !t.isTodo && t.executionPolicy.isEmpty,
+        sort = true
+      )
     }
 
   def getAllDueNotifications: IO[List[ScheduledTask]] =
     withStoreLock {
       val now = System.currentTimeMillis()
-      readUnlocked(t => !t.triggered && t.triggerAt <= now && t.enabled && !t.isTodo &&
-        t.executionPolicy.contains("notification"), sort = true)
+      readUnlocked(
+        t =>
+          !t.triggered && t.triggerAt <= now && t.enabled && !t.isTodo &&
+            t.executionPolicy.contains("notification"),
+        sort = true
+      )
     }
 
   /**
@@ -835,33 +869,33 @@ class ScheduledTaskStore(
                       )
                     (loadUnlocked(task.sessionId), scanUnlocked(_.id == old.id, sort = false)).tupled.flatMap {
                       (targetRows, allCopies) =>
-                      if allCopies.exists(copy => !owned.contains(copy)) then
-                        throw new IllegalStateException("task identity belongs to another named record")
-                      val sameSessionIds = owned.filter(_.sessionId == task.sessionId).map(_.id).toSet
-                      val target =
-                        targetRows.filterNot(t => t.id == persisted.id || sameSessionIds.contains(t.id)) :+ persisted
-                      // Step 1 (atomic, single file): the destination has the new record before
-                      // any source copy is dropped, so a failure here cannot lose it.
-                      saveUnlocked(task.sessionId, target).flatMap { _ =>
-                        // Step 2 (recoverable): drop the old/duplicate copies. A failure only
-                        // leaves the same id in two files; the next rearm converges it.
-                        owned
-                          .filter(_.sessionId != task.sessionId)
-                          .groupBy(_.sessionId)
-                          .toList
-                          .sortBy(_._1)
-                          .foldLeft(IO.unit) { case (acc, (sid, rows)) =>
-                            val ids = rows.map(_.id).toSet
-                            acc *> loadUnlocked(sid)
-                              .flatMap(current => saveUnlocked(sid, current.filterNot(t => ids.contains(t.id))))
-                              .handleErrorWith(e =>
-                                logger.warn(
-                                  s"rearm left a duplicate in session $sid (ids=${ids.mkString(",")}): ${e.getMessage}"
+                        if allCopies.exists(copy => !owned.contains(copy)) then
+                          throw new IllegalStateException("task identity belongs to another named record")
+                        val sameSessionIds = owned.filter(_.sessionId == task.sessionId).map(_.id).toSet
+                        val target =
+                          targetRows.filterNot(t => t.id == persisted.id || sameSessionIds.contains(t.id)) :+ persisted
+                        // Step 1 (atomic, single file): the destination has the new record before
+                        // any source copy is dropped, so a failure here cannot lose it.
+                        saveUnlocked(task.sessionId, target).flatMap { _ =>
+                          // Step 2 (recoverable): drop the old/duplicate copies. A failure only
+                          // leaves the same id in two files; the next rearm converges it.
+                          owned
+                            .filter(_.sessionId != task.sessionId)
+                            .groupBy(_.sessionId)
+                            .toList
+                            .sortBy(_._1)
+                            .foldLeft(IO.unit) { case (acc, (sid, rows)) =>
+                              val ids = rows.map(_.id).toSet
+                              acc *> loadUnlocked(sid)
+                                .flatMap(current => saveUnlocked(sid, current.filterNot(t => ids.contains(t.id))))
+                                .handleErrorWith(e =>
+                                  logger.warn(
+                                    s"rearm left a duplicate in session $sid (ids=${ids.mkString(",")}): ${e.getMessage}"
+                                  )
                                 )
-                              )
-                          }
-                          .as(Rearm(persisted, owned))
-                      }
+                            }
+                            .as(Rearm(persisted, owned))
+                        }
                     }
                 end match
               end if

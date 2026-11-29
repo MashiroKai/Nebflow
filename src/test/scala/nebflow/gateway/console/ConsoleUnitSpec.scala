@@ -44,7 +44,7 @@ class ConsoleUnitSpec extends CatsEffectSuite:
     assert(!ConsoleTakeover.isRetakeFrame("""{"type":"takeover"}"""))
     assert(!ConsoleTakeover.isRetakeFrame("""{"type":1}"""))
     assert(!ConsoleTakeover.isRetakeFrame("not json"))
-    assert(!ConsoleTakeover.isRetakeFrame("""{"type":"takeoverRetake" """ ), "truncated JSON")
+    assert(!ConsoleTakeover.isRetakeFrame("""{"type":"takeoverRetake" """), "truncated JSON")
 
   test("takeover frames carry their frozen wire shape"):
     assertEquals(ConsoleTakeover.takeoverFrame(42L).noSpaces, """{"type":"takeover","at":42}""")

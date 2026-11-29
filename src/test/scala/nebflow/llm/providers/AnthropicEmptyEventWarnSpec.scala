@@ -75,7 +75,12 @@ class AnthropicEmptyEventWarnSpec extends CatsEffectSuite:
     new AnthropicAdapter("https://api.example.com", "k", new CannedSseBackend(body))
 
   private val params =
-    SendMessageParams(List(Message(MessageRole.User, Left("hello"))), "GLM-5.3", sessionId = Some("sess-256"), agentId = Some("ag-256"))
+    SendMessageParams(
+      List(Message(MessageRole.User, Left("hello"))),
+      "GLM-5.3",
+      sessionId = Some("sess-256"),
+      agentId = Some("ag-256")
+    )
 
   /** Marker proving the payload text never reaches the log line. */
   private val marker = "SECRET_WIRE_MARKER_256"

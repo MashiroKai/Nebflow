@@ -16,19 +16,19 @@ import munit.FunSuite
 class CanvasFavoritesRoutesSpec extends FunSuite:
 
   private def entry(path: String, title: Option[String] = None): Json =
-    Json.obj("path" -> path.asJson) .deepMerge(
-      title.fold(Json.obj())(t => Json.obj("title" -> t.asJson)))
+    Json.obj("path" -> path.asJson).deepMerge(title.fold(Json.obj())(t => Json.obj("title" -> t.asJson)))
 
   test("非法条目丢弃：相对路径 / 空串 / 非对象") {
-    val out = CanvasFavoritesRoutes.normalizeList(Vector(
-      entry("relative/a.md"), entry("   "), Json.fromString("oops"), entry("/abs/ok.md")))
+    val out = CanvasFavoritesRoutes.normalizeList(
+      Vector(entry("relative/a.md"), entry("   "), Json.fromString("oops"), entry("/abs/ok.md"))
+    )
     assertEquals(out.size, 1)
     assertEquals(out.head.hcursor.downField("path").as[String].toOption, Some("/abs/ok.md"))
   }
 
   test("同 path 去重，保首见") {
-    val out = CanvasFavoritesRoutes.normalizeList(Vector(
-      entry("/x/a.md", Some("first")), entry("/x/a.md", Some("second"))))
+    val out =
+      CanvasFavoritesRoutes.normalizeList(Vector(entry("/x/a.md", Some("first")), entry("/x/a.md", Some("second"))))
     assertEquals(out.size, 1)
     assertEquals(out.head.hcursor.downField("title").as[String].toOption, Some("first"))
   }
@@ -43,4 +43,3 @@ class CanvasFavoritesRoutesSpec extends FunSuite:
     val raw = Vector.tabulate(CanvasFavoritesRoutes.MaxEntries + 25)(i => entry(s"/f/$i.md"))
     assertEquals(CanvasFavoritesRoutes.normalizeList(raw).size, CanvasFavoritesRoutes.MaxEntries)
   }
-

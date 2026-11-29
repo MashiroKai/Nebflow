@@ -177,8 +177,14 @@ class DelegateRevivalSpec extends CatsEffectSuite:
     withFx("engine-grant") { fx =>
       val dir = PathUtil.dataRoot / "plugins" / "browser-use"
       os.makeDir.all(dir / "skills" / "fixture")
-      os.write.over(dir / "skills" / "fixture" / "SKILL.md", "---\nname: fixture\ndescription: test fixture\n---\nfixture")
-      os.write.over(dir / "plugin.json", os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "browser-use" / "plugin.json"))
+      os.write.over(
+        dir / "skills" / "fixture" / "SKILL.md",
+        "---\nname: fixture\ndescription: test fixture\n---\nfixture"
+      )
+      os.write.over(
+        dir / "plugin.json",
+        os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "browser-use" / "plugin.json")
+      )
       os.write.over(dir / "Plugin.md", "# browser-use")
       val base = nebflow.actor.AgentDef(name = "general", description = "", tools = Nil)
       val record = mkRecord("engine-revival", "parent", fx.seat.toString).copy(plugins = Some(List("browser-use")))

@@ -397,8 +397,15 @@ class PopToolSpec extends FunSuite:
     // 对象)——与行为同构（两形都收；其他形状仍拒）。
     val itemsOneOf = fp("items").flatMap(_.asObject).flatMap(_("oneOf")).flatMap(_.asArray).toList.flatten
     val itemKinds = itemsOneOf.flatMap(o => o.asObject.flatMap(_("type")).flatMap(_.asString))
-    assertEquals(itemKinds, List("string", "object"), "array elements accept string paths and {device,path} reference objects")
-    val refObj = itemsOneOf.flatMap(_.asObject).find(o => o("type").flatMap(_.asString).contains("object")).getOrElse(fail("reference-object branch must be declared"))
+    assertEquals(
+      itemKinds,
+      List("string", "object"),
+      "array elements accept string paths and {device,path} reference objects"
+    )
+    val refObj = itemsOneOf
+      .flatMap(_.asObject)
+      .find(o => o("type").flatMap(_.asString).contains("object"))
+      .getOrElse(fail("reference-object branch must be declared"))
     assertEquals(
       refObj("required").flatMap(_.asArray).getOrElse(Nil).flatMap(_.asString),
       List("device", "path"),
@@ -585,7 +592,9 @@ class PopToolSpec extends FunSuite:
   // 跨机 Pop 批（2026-11-29）：{device, path} 引用对象
   // ====================================================================
 
-  test("reference objects parse: mixed local+remote batch keeps document order, remote failure is an explicit warning with the verbatim ref"):
+  test(
+    "reference objects parse: mixed local+remote batch keeps document order, remote failure is an explicit warning with the verbatim ref"
+  ):
     val dir = tempDir("xdev-mixed")
     os.write.over(dir / "local.md", "# local")
     val ref = Json.obj("device" -> "peer-box".asJson, "path" -> "/home/peer/report.pdf".asJson)
@@ -599,8 +608,11 @@ class PopToolSpec extends FunSuite:
         assertEquals(warnings.size, 1, "exactly one warning for the un-servable remote ref")
         val w = warnings.head
         // ref = 引用对象的逐字压缩 JSON（模型拿它对位）；resolvedPath = 远端路径。
-        assertEquals(w.hcursor.get[String]("ref").toOption.map(_.replaceAll("\\s", "")),
-          Some(ref.noSpaces), "the warning quotes the exact reference object")
+        assertEquals(
+          w.hcursor.get[String]("ref").toOption.map(_.replaceAll("\\s", "")),
+          Some(ref.noSpaces),
+          "the warning quotes the exact reference object"
+        )
         assertEquals(w.hcursor.get[String]("resolvedPath").toOption, Some("/home/peer/report.pdf"))
         assertEquals(w.hcursor.get[String]("reason").toOption, Some("remote-unavailable"))
         assert(
@@ -615,7 +627,9 @@ class PopToolSpec extends FunSuite:
         )
       case Left(err) => fail(s"mixed batch must be ACCEPTED (local leg unaffected): ${err.message}")
 
-  test("reference objects: executor present + unresolvable device → warning with the peer-resolution reason (never a local read)"):
+  test(
+    "reference objects: executor present + unresolvable device → warning with the peer-resolution reason (never a local read)"
+  ):
     val dir = tempDir("xdev-unresolvable")
     os.write.over(dir / "ghost-target.md", "should never be read")
     withExecutor(FakeNeblink(peerList = Nil)):
@@ -725,19 +739,20 @@ class PopToolSpec extends FunSuite:
     selfName: String = "self-box",
     peerList: List[nebflow.shared.PeerInfo] = Nil
   ) extends nebflow.core.NeblinkServicePort:
+
     def identity: IO[nebflow.core.DeviceIdentityView] =
       IO.pure(new nebflow.core.DeviceIdentityView:
         def deviceId: String = selfId
         def deviceName: String = selfName
         def userDescription: String = ""
         def platform: String = "test"
-        def capabilities: Map[String, String] = Map.empty
-      )
+        def capabilities: Map[String, String] = Map.empty)
     def peers: IO[List[nebflow.shared.PeerInfo]] = IO.pure(peerList)
     def scanNow: IO[List[nebflow.shared.PeerInfo]] = IO.pure(peerList)
     def addDataHandler(handler: Json => IO[Unit]): IO[Unit] = IO.unit
     def sendData(deviceId: String, channel: String, payload: Json): IO[Boolean] = IO.pure(false)
     def relayClientOpt: Option[nebflow.core.NeblinkClientPort] = None
+
     private[nebflow] def httpBackend: sttp.client4.SyncBackend =
       sttp.client4.httpclient.HttpClientSyncBackend()
     def relayTunnelOpt: Option[nebflow.core.RelayTunnelPort] = None

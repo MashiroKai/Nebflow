@@ -42,7 +42,10 @@ class BashToolForegroundSpec extends CatsEffectSuite:
       .call(
         JsonObject("background_job_id" -> jobId.asJson, "timeout" -> 1.asJson),
         // Test-only 1ms minimum keeps sampling fast; production default is BashResilienceConfig.DefaultBackgroundWaitMinimumMs.
-        ToolContext(projectRoot = "/tmp", bashConfig = nebflow.shared.BashResilienceConfig(backgroundWaitMinimumMs = 1L))
+        ToolContext(
+          projectRoot = "/tmp",
+          bashConfig = nebflow.shared.BashResilienceConfig(backgroundWaitMinimumMs = 1L)
+        )
       )
       .map {
         case Right(out) => out

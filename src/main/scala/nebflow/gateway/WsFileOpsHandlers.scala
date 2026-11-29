@@ -691,8 +691,7 @@ private[gateway] object WsFileOpsHandlers:
     // 🔴 远端腿不做本地 `~` 展开、不做本地绝对路径/存在性校验 —— `~` 是**对端**
     // 的家，路径合法性由来源设备判；本机判据强加给远端引用 = 串源。
     val popDevice = hc.downField("device").as[String].toOption.map(_.trim).filter(_.nonEmpty)
-    if popFilePathRaw.nonEmpty && popDevice.isDefined then
-      readRemoteFile(ctx, popDevice.get, popFilePathRaw, wsSend)
+    if popFilePathRaw.nonEmpty && popDevice.isDefined then readRemoteFile(ctx, popDevice.get, popFilePathRaw, wsSend)
     else popReadLocal(ctx, popFilePathRaw, wsSend)
   end handlePopReadFile
 

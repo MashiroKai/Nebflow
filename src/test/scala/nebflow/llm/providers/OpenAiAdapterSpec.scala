@@ -719,7 +719,9 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
     assert(fn.downField("description").as[String].exists(_.endsWith("[truncated for wire limit]")))
   }
 
-  test("serializeToolForWire: trims nested schema descriptions while preserving property named 'description' and structure") {
+  test(
+    "serializeToolForWire: trims nested schema descriptions while preserving property named 'description' and structure"
+  ) {
     val schema = io.circe.JsonObject(
       "type" -> "object".asJson,
       "properties" -> io.circe.Json.obj(
@@ -760,7 +762,10 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
     // Property literally named "description" must remain an object schema with type=string
     assertEquals(params.downField("properties").downField("description").downField("type").as[String], Right("string"))
     // Structural keys (enum, required, nested required) must stay intact
-    assertEquals(params.downField("properties").downField("mode").downField("enum").as[List[String]], Right(List("fast", "full")))
+    assertEquals(
+      params.downField("properties").downField("mode").downField("enum").as[List[String]],
+      Right(List("fast", "full"))
+    )
     assertEquals(params.downField("required").as[List[String]], Right(List("description", "mode")))
     assertEquals(
       params.downField("properties").downField("items").downField("items").downField("required").as[List[String]],
@@ -768,7 +773,9 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
     )
   }
 
-  test("wire gate: all Nebula root tools (including Mail, SendMessage, AskUserQuestion, Schedule) fit MaxWireToolsTotalBytes") {
+  test(
+    "wire gate: all Nebula root tools (including Mail, SendMessage, AskUserQuestion, Schedule) fit MaxWireToolsTotalBytes"
+  ) {
     val rootSet = nebflow.agent.AgentCore.RootOrchestrationTools
     val rootTools = nebflow.core.tools.ToolRegistry.ALL_TOOLS.filter(td => rootSet.contains(td.name))
     for required <- Seq("Mail", "SendMessage", "AskUserQuestion", "Schedule", "Delegate", "Project", "Task") do
@@ -784,7 +791,8 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
 
     val wireTools = body.hcursor.downField("tools").as[List[io.circe.Json]].getOrElse(Nil)
     assertEquals(wireTools.size, rootTools.size)
-    val byName = wireTools.map(t => t.hcursor.downField("function").downField("name").as[String].getOrElse("?") -> t).toMap
+    val byName =
+      wireTools.map(t => t.hcursor.downField("function").downField("name").as[String].getOrElse("?") -> t).toMap
     for t <- wireTools do
       val name = t.hcursor.downField("function").downField("name").as[String].getOrElse("?")
       val wireBytes = t.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
@@ -800,7 +808,11 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
   }
 
   test("serializeToolsForWire: water-filling leaves small tools untouched and caps oversized tools under budget") {
-    val small = ToolDefinition("SmallTool", "tiny desc", io.circe.JsonObject("type" -> "object".asJson, "properties" -> io.circe.Json.obj()))
+    val small = ToolDefinition(
+      "SmallTool",
+      "tiny desc",
+      io.circe.JsonObject("type" -> "object".asJson, "properties" -> io.circe.Json.obj())
+    )
     val bigSchema = io.circe.JsonObject(
       "type" -> "object".asJson,
       "properties" -> io.circe.Json.obj(

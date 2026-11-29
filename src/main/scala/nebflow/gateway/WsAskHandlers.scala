@@ -79,7 +79,12 @@ private[gateway] object WsAskHandlers:
         raw.hcursor.downField("name").as[String].getOrElse("file")
       )
     val mainSessionId = raw.hcursor.downField("mainSessionId").as[String].getOrElse("")
-    val device = raw.hcursor.downField("device").as[String].toOption.map(_.trim).filter(d => d.nonEmpty && !d.equalsIgnoreCase("local"))
+    val device = raw.hcursor
+      .downField("device")
+      .as[String]
+      .toOption
+      .map(_.trim)
+      .filter(d => d.nonEmpty && !d.equalsIgnoreCase("local"))
     // ── 分支管理问答批（gitviz，2026-11-19 第二轮）──────────────────────────
     // 同一个 askOpen 帧承载第二域：`kind="gitviz"` 时作用域 = **项目仓库根**（服务端
     // 由 ProjectStore 解析，不吃客户端报的路径 —— 与 git-graph 端点同一个解析面），
@@ -234,10 +239,12 @@ private[gateway] object WsAskHandlers:
         // Canvas Card tool results are already persisted in the UI journal.
         // Replay them as cards, while keeping unrelated tool rows invisible.
         val maxCardChars = 2 * 1024 * 1024
-        if t.content.length <= maxCardChars then
-          rows += Json.obj("role" -> "card".asJson, "text" -> t.content.asJson)
+        if t.content.length <= maxCardChars then rows += Json.obj("role" -> "card".asJson, "text" -> t.content.asJson)
         else
-          rows += Json.obj("role" -> "ai".asJson, "text" -> "Card too large to replay (limit: 2097152 characters).".asJson)
+          rows += Json.obj(
+            "role" -> "ai".asJson,
+            "text" -> "Card too large to replay (limit: 2097152 characters).".asJson
+          )
       case _ => () // other tool / agent / ask / system rows remain transparent
     }
     rows.toList

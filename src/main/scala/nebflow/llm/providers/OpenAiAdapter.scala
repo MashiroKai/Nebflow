@@ -1118,7 +1118,8 @@ object OpenAiAdapter:
       jsonArray = arr => arr.foldLeft(0)((acc, item) => math.max(acc, maxSchemaDescriptionLength(item))),
       jsonObject = obj =>
         obj.toList.foldLeft(0) { case (acc, (k, v)) =>
-          val cur = if k == "description" && v.isString then v.asString.fold(0)(_.length) else maxSchemaDescriptionLength(v)
+          val cur =
+            if k == "description" && v.isString then v.asString.fold(0)(_.length) else maxSchemaDescriptionLength(v)
           math.max(acc, cur)
         }
     )
@@ -1198,7 +1199,12 @@ object OpenAiAdapter:
         if utf8ByteLength(jsonAtFloor) <= maxBytes then
           val bestChars = maxFittingLimit(floorChars, desc0.length) { limit =>
             utf8ByteLength(
-              buildToolWireJson(t.name, truncateTextToLimit(desc0, limit, TruncationSuffix), t.inputSchema, t.deferLoading)
+              buildToolWireJson(
+                t.name,
+                truncateTextToLimit(desc0, limit, TruncationSuffix),
+                t.inputSchema,
+                t.deferLoading
+              )
             ) <= maxBytes
           }
           val bestDesc = truncateTextToLimit(desc0, bestChars, TruncationSuffix)
@@ -1213,13 +1219,26 @@ object OpenAiAdapter:
                 buildToolWireJson(t.name, descAtFloor, capSchemaDescriptionsObj(t.inputSchema, propCap), t.deferLoading)
               ) <= maxBytes
             }
-            (buildToolWireJson(t.name, descAtFloor, capSchemaDescriptionsObj(t.inputSchema, bestPropCap), t.deferLoading), true)
+            (
+              buildToolWireJson(
+                t.name,
+                descAtFloor,
+                capSchemaDescriptionsObj(t.inputSchema, bestPropCap),
+                t.deferLoading
+              ),
+              true
+            )
           else
             val bestDescChars =
               if utf8ByteLength(buildToolWireJson(t.name, "", paramsZero, t.deferLoading)) <= maxBytes then
                 maxFittingLimit(0, descAtFloor.length) { limit =>
                   utf8ByteLength(
-                    buildToolWireJson(t.name, truncateTextToLimit(descAtFloor, limit, TruncationSuffix), paramsZero, t.deferLoading)
+                    buildToolWireJson(
+                      t.name,
+                      truncateTextToLimit(descAtFloor, limit, TruncationSuffix),
+                      paramsZero,
+                      t.deferLoading
+                    )
                   ) <= maxBytes
                 }
               else 0
@@ -1264,8 +1283,7 @@ object OpenAiAdapter:
           utf8ByteLength(Json.fromValues(serializedAt(perToolCap))) <= maxTotalBytes
 
         val chosenCap =
-          if fitsAt(MinPerToolWireBytes) then
-            maxFittingLimit(MinPerToolWireBytes, MaxWireToolJsonBytes)(fitsAt)
+          if fitsAt(MinPerToolWireBytes) then maxFittingLimit(MinPerToolWireBytes, MaxWireToolJsonBytes)(fitsAt)
           else MinPerToolWireBytes
 
         val finalList = serializedAt(chosenCap)

@@ -9,22 +9,25 @@ import scala.concurrent.duration.FiniteDuration
 
 private[nebflow] object TakeoverSettler:
   type Active = (String, String, nebflow.core.browser.BrowserScreencast, () => Unit)
+
   enum Outcome:
     case NothingToSettle, SettledAsFailure, SettledNormally
 
-  def framePump[F[_]: Async, A](settler: Settler[F], interval: FiniteDuration)(take: Active => F[Option[A]]): fs2.Stream[F, A] =
-    fs2.Stream.awakeEvery[F](interval).evalMap(_ =>
-      settler.tick *> settler.current.flatMap(_.traverse(take))
-    ).collect { case Some(Some(frame)) => frame }
+  def framePump[F[_]: Async, A](settler: Settler[F], interval: FiniteDuration)(
+    take: Active => F[Option[A]]
+  ): fs2.Stream[F, A] =
+    fs2.Stream.awakeEvery[F](interval).evalMap(_ => settler.tick *> settler.current.flatMap(_.traverse(take))).collect {
+      case Some(Some(frame)) => frame
+    }
 
   final class Settler[F[_]: Async](
-      releaseResources: Active => F[Unit],
-      releaseLease: String => F[Unit],
-      recordFailure: String => F[Unit],
-      finishNormally: (String, String) => F[Unit],
-      send: Json => F[Unit],
-      frameTimeout: FiniteDuration,
-      logError: (String, Throwable) => F[Unit]
+    releaseResources: Active => F[Unit],
+    releaseLease: String => F[Unit],
+    recordFailure: String => F[Unit],
+    finishNormally: (String, String) => F[Unit],
+    send: Json => F[Unit],
+    frameTimeout: FiniteDuration,
+    logError: (String, Throwable) => F[Unit]
   ):
     private val state = Ref.unsafe[F, Option[Active]](None)
     private val failedStream = new AtomicReference[nebflow.core.browser.BrowserScreencast](null)
@@ -49,8 +52,14 @@ private[nebflow] object TakeoverSettler:
               case true =>
                 (attempted(releaseLease(id), s"takeover lease release failed: $id") *>
                   attempted(recordFailure(id), s"takeover failure ledger write failed: $id")).guarantee(release) *>
-                  (if sendFrame then poll(send(failureFrame).timeoutTo(frameTimeout,
-                    logError(s"takeover failure frame timed out: $id", new java.util.concurrent.TimeoutException))) else Async[F].unit) *>
+                  (if sendFrame then
+                     poll(
+                       send(failureFrame).timeoutTo(
+                         frameTimeout,
+                         logError(s"takeover failure frame timed out: $id", new java.util.concurrent.TimeoutException)
+                       )
+                     )
+                   else Async[F].unit) *>
                   Async[F].pure(Outcome.SettledAsFailure)
               case false => finishNormally(id, session).guarantee(release).as(Outcome.SettledNormally)
             }

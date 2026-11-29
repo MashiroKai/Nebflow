@@ -125,7 +125,11 @@ class NeblinkRemoteExecLaneSpec extends CatsEffectSuite:
     withDrive.replaceAll("/+", "/").stripSuffix("/").toLowerCase
 
   private def cmdLines(out: String): List[String] =
-    out.linesIterator.map(_.trim).filter(_.nonEmpty).filterNot(l => l.startsWith("(cwd:") || l.startsWith("(exit ")).toList
+    out.linesIterator
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .filterNot(l => l.startsWith("(cwd:") || l.startsWith("(exit "))
+      .toList
 
   private def signedPost(
     routes: org.http4s.HttpRoutes[IO],
@@ -283,7 +287,11 @@ class NeblinkRemoteExecLaneSpec extends CatsEffectSuite:
         assertEquals(cmdLines(rAfterBg._2).headOption.map(norm), Some(norm((repoA / "sub").toString)))
         assertEquals(rB._1, Status.Ok)
         assertEquals(cmdLines(rB._2).headOption.map(norm), Some(norm(repoB.toString)))
-        assertEquals(localDispatcherAfter, None, "remote peer must never create or collide with local dispatcher session")
+        assertEquals(
+          localDispatcherAfter,
+          None,
+          "remote peer must never create or collide with local dispatcher session"
+        )
         assert(scopedDispatcherAfter.isDefined, "remote peer session must be scoped under remote:<authSource>/")
     }
   }
@@ -296,7 +304,8 @@ class NeblinkRemoteExecLaneSpec extends CatsEffectSuite:
     withP2pRoutes { (_, routes) =>
       for
         _ <- IO(
-          os.write.over(tmp / nebflow.shared.Branding.configFileName, """{"deviceAuth": "required"}""", createFolders = true)
+          os.write
+            .over(tmp / nebflow.shared.Branding.configFileName, """{"deviceAuth": "required"}""", createFolders = true)
         )
         unauthResp <- signedPost(
           routes,

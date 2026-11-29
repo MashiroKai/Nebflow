@@ -67,10 +67,11 @@ abstract class BrowserVerbTool extends Tool:
         BrowserSessions.takeoverRegistry.withVerb(session) {
           BrowserSessions.withCreator(ctx.sessionId)(body(session))
         }
-      }.attempt.map[Either[ToolError, String]] {
-        case Right(out) => Right(out)
-        case Left(e) => Left(ToolError(s"$name: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"))
-      }
+      }.attempt
+        .map[Either[ToolError, String]] {
+          case Right(out) => Right(out)
+          case Left(e) => Left(ToolError(s"$name: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"))
+        }
 
   protected val sessionProp: (String, Json) =
     "session" -> Json.obj(
@@ -166,9 +167,10 @@ object BrowserFillTool extends BrowserVerbTool:
       // 先解析引用（早于会话查找语义上不变：guarded 已完成身份与会话名校验）；失败统一拒绝、不回显。
       val text =
         if !fromSecret then raw
-        else BrowserSecretRef.resolve(secretsDir, raw) match
-          case Right(v) => v
-          case Left(msg) => throw new IllegalArgumentException(msg)
+        else
+          BrowserSecretRef.resolve(secretsDir, raw) match
+            case Right(v) => v
+            case Left(msg) => throw new IllegalArgumentException(msg)
       BrowserSessions.fill(s, required(input, "ref"), text, allowPassword = fromSecret)
     }
 
@@ -264,6 +266,7 @@ object BrowserCloseTool extends BrowserVerbTool:
 
 /** 插件分发的引擎工具实现登记（browser-use 插件挂载后可用；不进 builtins 默认面）。 */
 object BrowserPluginTools:
+
   val All: Map[String, Tool] =
     List[Tool](
       BrowserOpenTool,
@@ -279,6 +282,7 @@ object BrowserPluginTools:
 
 /** 九动词名单（单点）：插件白名单（PluginRegistry.EngineToolWhitelist）、挂载面与测试共用。 */
 object BrowserVerbNames:
+
   val All: List[String] = List(
     BrowserOpenTool.Name,
     BrowserSnapshotTool.Name,

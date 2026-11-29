@@ -130,7 +130,9 @@ class UploadOpKeyStore(private val path: os.Path):
         val servers = readServers() + (origin -> ServerCapability(origin, now))
         writeDoc(readRecords(), servers, now)
       }
-    }.handleErrorWith(e => IO(logger.warn(s"capability note failed (degraded to in-process only): ${e.getMessage}")).void)
+    }.handleErrorWith(e =>
+      IO(logger.warn(s"capability note failed (degraded to in-process only): ${e.getMessage}")).void
+    )
 
   // ── 文件面（原子 tmp+rename，PendingAskLedger 先例）────────────────────
 
@@ -144,7 +146,8 @@ class UploadOpKeyStore(private val path: os.Path):
           now
         )
       }
-    }.handleErrorWith(e => IO(logger.warn(s"op key retire failed (stays pending): ${e.getMessage}"))).void
+    }.handleErrorWith(e => IO(logger.warn(s"op key retire failed (stays pending): ${e.getMessage}")))
+      .void
 
   /** TTL 清扫 + 条目上限：过期条目丢弃；超限时先丢最老的终态、再丢最老的 pending。 */
   private def purge(records: List[UploadOpRecord], now: Long): List[UploadOpRecord] =
@@ -162,8 +165,7 @@ class UploadOpKeyStore(private val path: os.Path):
       else keepT ++ pending
 
   private def readRecords(): List[UploadOpRecord] =
-    Try(os.read(path))
-      .toOption
+    Try(os.read(path)).toOption
       .flatMap(raw => io.circe.parser.parse(raw).toOption)
       .map(_.hcursor)
       .map { c =>
@@ -183,16 +185,19 @@ class UploadOpKeyStore(private val path: os.Path):
       .getOrElse(Nil)
 
   private def readServers(): Map[String, ServerCapability] =
-    Try(os.read(path))
-      .toOption
+    Try(os.read(path)).toOption
       .flatMap(raw => io.circe.parser.parse(raw).toOption)
       .map(_.hcursor)
       .map { c =>
-        c.downField("servers").focus.flatMap(_.asObject).map { obj =>
-          obj.toIterable.flatMap { case (origin, j) =>
-            j.hcursor.get[Long]("e1IdempotencyAt").toOption.map(at => origin -> ServerCapability(origin, at))
-          }.toMap
-        }.getOrElse(Map.empty)
+        c.downField("servers")
+          .focus
+          .flatMap(_.asObject)
+          .map { obj =>
+            obj.toIterable.flatMap { case (origin, j) =>
+              j.hcursor.get[Long]("e1IdempotencyAt").toOption.map(at => origin -> ServerCapability(origin, at))
+            }.toMap
+          }
+          .getOrElse(Map.empty)
       }
       .getOrElse(Map.empty)
 

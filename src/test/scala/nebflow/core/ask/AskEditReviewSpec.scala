@@ -35,14 +35,16 @@ final class AskEditReviewSpec extends CatsEffectSuite:
     val draft = nebflow.llm.rules.ModelRuleStaging.create(root, initial).toOption.get
     val registry = new AskSessionRegistry(root)
     val binding = registry.bind(draft.path.toString, draft.path.last).unsafeRunSync()
-    AskEditReviews.applyChange(binding.id, binding, binding.file, "ask_write", _ => Right("rule new { freeze }\n")).map { result =>
-      assert(result.isRight, result.toString)
-      val refreshed = nebflow.llm.rules.ModelRuleStaging.get(draft.id).get
-      assertEquals(refreshed.candidate, "rule new { freeze }\n")
-      assertEquals(refreshed.revision, 1L)
-      assertEquals(nebflow.llm.rules.ModelRuleStaging.hunks(refreshed).size, 1)
-      assertEquals(os.read(live), initial)
-    }
+    AskEditReviews
+      .applyChange(binding.id, binding, binding.file, "ask_write", _ => Right("rule new { freeze }\n"))
+      .map { result =>
+        assert(result.isRight, result.toString)
+        val refreshed = nebflow.llm.rules.ModelRuleStaging.get(draft.id).get
+        assertEquals(refreshed.candidate, "rule new { freeze }\n")
+        assertEquals(refreshed.revision, 1L)
+        assertEquals(nebflow.llm.rules.ModelRuleStaging.hunks(refreshed).size, 1)
+        assertEquals(os.read(live), initial)
+      }
   }
 
   // ── 直接落盘 + 聚合审阅 ──────────────────────────────────────────────────
@@ -222,14 +224,24 @@ final class AskEditReviewSpec extends CatsEffectSuite:
     val (_, _, _, binding) = setup("stale-reject")
     val file = os.Path(binding.file)
     val run = for
-      applied <- AskEditReviews.applyChange(binding.id, binding, binding.file, "ask_write", s => Right(s.replace("alpha", "ALPHA")))
+      applied <- AskEditReviews.applyChange(
+        binding.id,
+        binding,
+        binding.file,
+        "ask_write",
+        s => Right(s.replace("alpha", "ALPHA"))
+      )
       _ <- IO.blocking(os.write.over(file, "ALPHA\nbeta\ngamma\nexternal\n")) // 审阅期间外部追加
       rejected <- applied.fold(_ => IO.pure(Left("?")), _ => AskEditReviews.reject(binding.id, None))
     yield rejected
     run.map { rejected =>
       rejected match
         case Right(ResolveResult.Cleared(_)) =>
-          assertEquals(os.read(file), "alpha\nbeta\ngamma\nexternal\n", "reject keeps the external change and reverts only the agent block")
+          assertEquals(
+            os.read(file),
+            "alpha\nbeta\ngamma\nexternal\n",
+            "reject keeps the external change and reverts only the agent block"
+          )
         case other => fail(s"unexpected: $other")
     }
   }
@@ -238,7 +250,13 @@ final class AskEditReviewSpec extends CatsEffectSuite:
     val (_, _, _, binding) = setup("stale-accept")
     val file = os.Path(binding.file)
     val run = for
-      applied <- AskEditReviews.applyChange(binding.id, binding, binding.file, "ask_write", s => Right(s.replace("alpha", "ALPHA")))
+      applied <- AskEditReviews.applyChange(
+        binding.id,
+        binding,
+        binding.file,
+        "ask_write",
+        s => Right(s.replace("alpha", "ALPHA"))
+      )
       _ <- IO.blocking(os.write.over(file, "ALPHA\nbeta\ngamma\nexternal\n"))
       accepted <- applied.fold(_ => IO.pure(Left("?")), _ => AskEditReviews.accept(binding.id, None))
     yield accepted
@@ -254,7 +272,13 @@ final class AskEditReviewSpec extends CatsEffectSuite:
     val (_, _, _, binding) = setup("stale-reject-hunk")
     val file = os.Path(binding.file)
     val run = for
-      applied <- AskEditReviews.applyChange(binding.id, binding, binding.file, "ask_write", s => Right(s.replace("alpha", "ALPHA")))
+      applied <- AskEditReviews.applyChange(
+        binding.id,
+        binding,
+        binding.file,
+        "ask_write",
+        s => Right(s.replace("alpha", "ALPHA"))
+      )
       _ <- IO.blocking(os.write.over(file, "ALPHA\nbeta\ngamma\nexternal\n"))
       rejected <- applied.fold(_ => IO.pure(Left("?")), _ => AskEditReviews.reject(binding.id, Some("h0")))
     yield rejected
@@ -271,7 +295,13 @@ final class AskEditReviewSpec extends CatsEffectSuite:
     val (_, _, _, binding) = setup("stale-overlap")
     val file = os.Path(binding.file)
     val run = for
-      applied <- AskEditReviews.applyChange(binding.id, binding, binding.file, "ask_write", s => Right(s.replace("alpha", "ALPHA")))
+      applied <- AskEditReviews.applyChange(
+        binding.id,
+        binding,
+        binding.file,
+        "ask_write",
+        s => Right(s.replace("alpha", "ALPHA"))
+      )
       _ <- IO.blocking(os.write.over(file, "EXTERNAL\nbeta\ngamma\n")) // 改动落在审阅块上
       staleAccept <- applied.fold(_ => IO.pure(Left("?")), _ => AskEditReviews.accept(binding.id, None))
       staleReject <- applied.fold(_ => IO.pure(Left("?")), _ => AskEditReviews.reject(binding.id, None))
@@ -297,7 +327,13 @@ final class AskEditReviewSpec extends CatsEffectSuite:
     val (_, _, _, binding) = setup("resync")
     val file = os.Path(binding.file)
     val run = for
-      applied <- AskEditReviews.applyChange(binding.id, binding, binding.file, "ask_write", s => Right(s.replace("alpha", "ALPHA")))
+      applied <- AskEditReviews.applyChange(
+        binding.id,
+        binding,
+        binding.file,
+        "ask_write",
+        s => Right(s.replace("alpha", "ALPHA"))
+      )
       _ <- IO.blocking(os.write.over(file, "ALPHA\nbeta\ngamma\nexternal\n"))
       synced <- AskEditReviews.resync(binding.id)
     yield (applied, synced)

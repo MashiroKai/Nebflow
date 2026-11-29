@@ -4,6 +4,7 @@ import munit.FunSuite
 
 /** Pure transition checks; integration tests must additionally prove persistence and dispatch coverage. */
 class PanelUserGateSpec extends FunSuite:
+
   test("pause is requested until the matching safe-boundary acknowledgement") {
     val initial = PanelUserGate.initial
     val requested = PanelUserGate.requestPause(initial)

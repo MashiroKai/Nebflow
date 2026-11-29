@@ -126,7 +126,8 @@ class AskTranscriptReplaySpec extends CatsEffectSuite:
 
   test("Canvas replay preserves persisted Card payload and reports oversized cards") {
     withStore { (store, dir) =>
-      val payload = "___CARD_HTML___{\"html\":\"<img src='/api/nf-file?path=%2Ftmp%2Fx'>\",\"fileRefs\":{\"deferred\":1},\"warnings\":[]}"
+      val payload =
+        "___CARD_HTML___{\"html\":\"<img src='/api/nf-file?path=%2Ftmp%2Fx'>\",\"fileRefs\":{\"deferred\":1},\"warnings\":[]}"
       val rows = List(
         UiMessage.User("question"),
         UiMessage.Tool("Card", "card", payload),

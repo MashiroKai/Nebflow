@@ -56,9 +56,13 @@ object LogtoIdentityReader:
       .map { l =>
         val i = l.indexOf('=')
         val k = l.substring(0, i).trim.stripPrefix("export ").trim
-        val v = l.substring(i + 1).trim
-          .stripPrefix("\"").stripSuffix("\"")
-          .stripPrefix("'").stripSuffix("'")
+        val v = l
+          .substring(i + 1)
+          .trim
+          .stripPrefix("\"")
+          .stripSuffix("\"")
+          .stripPrefix("'")
+          .stripSuffix("'")
         k -> v
       }
       .toMap
@@ -85,9 +89,13 @@ object LogtoIdentityReader:
           case None => GoogleReading.Unbound
           case Some(g) =>
             val d = g.hcursor.downField("details")
-            val account = d.downField("email").as[String].toOption
+            val account = d
+              .downField("email")
+              .as[String]
+              .toOption
               .orElse(d.downField("name").as[String].toOption)
-              .map(_.trim).getOrElse("")
+              .map(_.trim)
+              .getOrElse("")
             GoogleReading.Bound(account)
       }
     }
@@ -141,10 +149,13 @@ object LogtoIdentityReader:
           "resource" -> m.resource,
           "scope" -> "all"
         )
-        http("POST", s"${m.endpoint.stripSuffix("/")}/oidc/token",
-          Some(form -> "application/x-www-form-urlencoded"), None).flatMap { case (code, body) =>
-          if code != 200 then
-            logger.warn("logto m2m token: not ok", "status" -> code.toString).as(None)
+        http(
+          "POST",
+          s"${m.endpoint.stripSuffix("/")}/oidc/token",
+          Some(form -> "application/x-www-form-urlencoded"),
+          None
+        ).flatMap { case (code, body) =>
+          if code != 200 then logger.warn("logto m2m token: not ok", "status" -> code.toString).as(None)
           else
             val parsed = parser.parse(body).toOption.map(_.hcursor)
             val tok = parsed.flatMap(_.downField("access_token").as[String].toOption).filter(_.nonEmpty)
@@ -162,8 +173,7 @@ object LogtoIdentityReader:
   private def fetchGoogle(m: M2M, tok: String, sub: String): IO[Option[GoogleReading]] =
     val url = s"${m.endpoint.stripSuffix("/")}/api/users/${URLEncoder.encode(sub, "UTF-8")}"
     http("GET", url, None, Some(tok)).flatMap { case (code, body) =>
-      if code != 200 then
-        logger.warn("logto identities: user read not ok", "status" -> code.toString).as(None)
+      if code != 200 then logger.warn("logto identities: user read not ok", "status" -> code.toString).as(None)
       else
         googleHttpResult(code, body) match
           case None => logger.warn("logto identities: body not parseable").as(None)
@@ -171,7 +181,12 @@ object LogtoIdentityReader:
     }
 
   /** 共享出站客户端；失败 ⇒ (0, "")，错误文本不外泄。 */
-  private def http(method: String, url: String, body: Option[(String, String)], bearer: Option[String]): IO[(Int, String)] =
+  private def http(
+    method: String,
+    url: String,
+    body: Option[(String, String)],
+    bearer: Option[String]
+  ): IO[(Int, String)] =
     IO.interruptibleMany {
       val client = OutboundHttpClients.client(OutboundHttpClients.Policy.Direct15s)
       val b = HttpRequest.newBuilder().uri(URI.create(url)).timeout(java.time.Duration.ofSeconds(15))

@@ -102,6 +102,7 @@ class AtomicJsonDurableSpec extends CatsEffectSuite:
       _ <- IO(os.write.append(j, """{"base":0,"state":{"v":2,"proj""")) // torn: no newline
       read <- IO(AtomicJson.readAll(f))
     yield assertEquals(read.records.map(_.note), List(rec(1)), "残尾（半条）被丢弃，只留成帧记录")
+
   test("an unreadable journal returns no records"):
     for
       dir <- IO(os.temp.dir())

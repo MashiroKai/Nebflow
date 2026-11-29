@@ -421,8 +421,7 @@ object AtomicJson:
     else
       val text =
         try Some(os.read(j))
-        catch
-          case _: Exception => None
+        catch case _: Exception => None
       text match
         case None => Nil
         case Some(value) =>

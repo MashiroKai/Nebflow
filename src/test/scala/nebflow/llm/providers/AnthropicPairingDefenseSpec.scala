@@ -44,8 +44,18 @@ class AnthropicPairingDefenseSpec extends FunSuite:
       }
 
   test("delegation metadata stays internal while Anthropic sees original call") {
-    val use = ContentBlock.ToolUse("ask-id", "ask_edit", io.circe.JsonObject.empty, Some(Json.obj("tool" -> Json.fromString("Edit"))))
-    val wire = messages(List(Message(MessageRole.Assistant, Right(List(use))), Message(MessageRole.User, Right(List(ContentBlock.ToolResult("ask-id", "ok")))))).map(_.noSpaces).mkString
+    val use = ContentBlock.ToolUse(
+      "ask-id",
+      "ask_edit",
+      io.circe.JsonObject.empty,
+      Some(Json.obj("tool" -> Json.fromString("Edit")))
+    )
+    val wire = messages(
+      List(
+        Message(MessageRole.Assistant, Right(List(use))),
+        Message(MessageRole.User, Right(List(ContentBlock.ToolResult("ask-id", "ok"))))
+      )
+    ).map(_.noSpaces).mkString
     assert(wire.contains("ask_edit"))
     assert(wire.contains("ask-id"))
     assert(!wire.contains("delegatedTo"))

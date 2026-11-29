@@ -347,10 +347,14 @@ private[gateway] object WsTasksWorkspaceHandlers:
       Left("triggerAt must be a future epoch-ms integer")
     else if mode == EventValidationMode.Create && !time.succeeded then Left("triggerAt is required")
     else if repeat.succeeded && !repeat.focus.exists(_.isNull) && repeat.as[String].toOption.forall { r =>
-      !(mode == EventValidationMode.Update && r.trim.isEmpty) && !ScheduleTool.validRepeat.contains(r.trim.toLowerCase)
-    } then Left("invalid repeat")
-    else if priority.succeeded && !(mode == EventValidationMode.Update && priority.focus.exists(_.isNull)) && priority.as[Int].toOption.forall(p => p < 0 || p > 3) then
-      Left("priority must be an integer from 0 to 3")
+        !(mode == EventValidationMode.Update && r.trim.isEmpty) && !ScheduleTool.validRepeat.contains(
+          r.trim.toLowerCase
+        )
+      }
+    then Left("invalid repeat")
+    else if priority.succeeded && !(mode == EventValidationMode.Update && priority.focus
+        .exists(_.isNull)) && priority.as[Int].toOption.forall(p => p < 0 || p > 3)
+    then Left("priority must be an integer from 0 to 3")
     else Right(())
 
   private def handleCreateScheduledTask(
@@ -422,23 +426,29 @@ private[gateway] object WsTasksWorkspaceHandlers:
     val executionPolicy = hc.get[String]("executionPolicy").toOption
     val validation = validateEventFields(json, EventValidationMode.Create, System.currentTimeMillis())
     if eventTaskRequested && validation.isLeft then
-      wsSend(io.circe.Json.obj(
-        "type" -> "error".asJson,
-        "msgType" -> "createScheduledTask".asJson,
-        "message" -> validation.left.toOption.get.asJson
-      ))
+      wsSend(
+        io.circe.Json.obj(
+          "type" -> "error".asJson,
+          "msgType" -> "createScheduledTask".asJson,
+          "message" -> validation.left.toOption.get.asJson
+        )
+      )
     else if eventTaskRequested && crRepeat.exists(r => !ScheduleTool.validRepeat.contains(r)) then
-      wsSend(io.circe.Json.obj(
-        "type" -> "error".asJson,
-        "msgType" -> "createScheduledTask".asJson,
-        "message" -> "Invalid repeat".asJson
-      ))
+      wsSend(
+        io.circe.Json.obj(
+          "type" -> "error".asJson,
+          "msgType" -> "createScheduledTask".asJson,
+          "message" -> "Invalid repeat".asJson
+        )
+      )
     else if eventTaskRequested && executionPolicy.exists(_ != "notification") then
-      wsSend(io.circe.Json.obj(
-        "type" -> "error".asJson,
-        "msgType" -> "createScheduledTask".asJson,
-        "message" -> "Unknown execution policy".asJson
-      ))
+      wsSend(
+        io.circe.Json.obj(
+          "type" -> "error".asJson,
+          "msgType" -> "createScheduledTask".asJson,
+          "message" -> "Unknown execution policy".asJson
+        )
+      )
     else if crDecisionViolation.isDefined then
       val v = crDecisionViolation.get
       logger.warnSync(s"Rejected createScheduledTask(decision): ${v.code} (session=$crSessionId)")
@@ -453,7 +463,8 @@ private[gateway] object WsTasksWorkspaceHandlers:
       )
     else if crKindTodo && crTriggerAt != 0L && nebflow.core.scheduler.TodoDue
         .requireCreationZone(None, nebflow.core.scheduler.TodoDue.deviceZoneFromFrame(json))
-        .isLeft then
+        .isLeft
+    then
       wsSend(
         io.circe.Json.obj(
           "type" -> "error".asJson,
@@ -502,7 +513,8 @@ private[gateway] object WsTasksWorkspaceHandlers:
       )
       val due = Option.when(crTriggerAt != 0L) {
         val zone = nebflow.core.scheduler.TodoDue.deviceZoneFromFrame(json).get
-        val wall = java.time.Instant.ofEpochMilli(crTriggerAt).atZone(java.time.ZoneId.of(zone)).toLocalDateTime.toString
+        val wall =
+          java.time.Instant.ofEpochMilli(crTriggerAt).atZone(java.time.ZoneId.of(zone)).toLocalDateTime.toString
         if crRepeat.contains("weekly") then
           val local = java.time.LocalDateTime.parse(wall)
           nebflow.core.scheduler.TodoDue.Weekly(local.getDayOfWeek.getValue, local.toLocalTime.toString, zone, wall)
@@ -585,22 +597,24 @@ private[gateway] object WsTasksWorkspaceHandlers:
       // 径由本批扩大：行为可逆——旧调用方不传 detail，detail 恒 None，逐字节不变）。
       // name 仍是 upsert 键（不参与展示），不在此设。
       val eventTask = hc.get[Boolean]("eventTask").getOrElse(false)
-      val task = nebflow.core.scheduler.ScheduledTask.create(
-        crSessionId,
-        crContent,
-        crTriggerAt,
-        crRefPath,
-        crRepeat,
-        name = Option.when(eventTask)(crName).flatten,
-        condition = Option.when(eventTask)(hc.get[String]("condition").toOption).flatten,
-        project = Option.when(eventTask)(crProject).flatten,
-        priority = if eventTask then crPriority else 0,
-        detail = crDetail
-      ).copy(
-        source = Option.when(eventTask)(nebflow.core.scheduler.TodoTaxonomy.SourceUser),
-        originalInput = Option.when(eventTask)(hc.get[String]("originalInput").toOption).flatten,
-        executionPolicy = Option.when(eventTask)(executionPolicy).flatten
-      )
+      val task = nebflow.core.scheduler.ScheduledTask
+        .create(
+          crSessionId,
+          crContent,
+          crTriggerAt,
+          crRefPath,
+          crRepeat,
+          name = Option.when(eventTask)(crName).flatten,
+          condition = Option.when(eventTask)(hc.get[String]("condition").toOption).flatten,
+          project = Option.when(eventTask)(crProject).flatten,
+          priority = if eventTask then crPriority else 0,
+          detail = crDetail
+        )
+        .copy(
+          source = Option.when(eventTask)(nebflow.core.scheduler.TodoTaxonomy.SourceUser),
+          originalInput = Option.when(eventTask)(hc.get[String]("originalInput").toOption).flatten,
+          executionPolicy = Option.when(eventTask)(executionPolicy).flatten
+        )
       sharedResources.scheduledTaskStore.addTask(task).flatMap { _ =>
         // Creation audit trail: without this line a lost WS create (fire-and-forget
         // client, no ack retry) is indistinguishable from a persistence failure —
@@ -689,17 +703,21 @@ private[gateway] object WsTasksWorkspaceHandlers:
             case Some("user") => "user"
             case Some("tool") => "agent"
             case _ => "unknown"
-          listTaskJson(t).deepMerge(io.circe.Json.obj(
-            "source" -> origin.asJson,
-            "condition" -> t.condition.asJson
-          ))
+          listTaskJson(t).deepMerge(
+            io.circe.Json.obj(
+              "source" -> origin.asJson,
+              "condition" -> t.condition.asJson
+            )
+          )
         }
-        wsSend(io.circe.Json.obj(
-          "type" -> "scheduledTaskList".asJson,
-          "tasks" -> tasks.asJson,
-          "sessionId" -> lrSessionId.asJson,
-          "scope" -> "event-tasks".asJson
-        ))
+        wsSend(
+          io.circe.Json.obj(
+            "type" -> "scheduledTaskList".asJson,
+            "tasks" -> tasks.asJson,
+            "sessionId" -> lrSessionId.asJson,
+            "scope" -> "event-tasks".asJson
+          )
+        )
       }
     else if scopeAll then
       val includeCompleted = json.hcursor
@@ -863,18 +881,31 @@ private[gateway] object WsTasksWorkspaceHandlers:
   ): IO[Unit] =
     val original = parsedJson(text).hcursor.get[String]("originalInput").getOrElse("")
     if original.isBlank then
-      wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "previewEventTask".asJson,
-        "message" -> "originalInput is required".asJson))
+      wsSend(
+        Json.obj(
+          "type" -> "error".asJson,
+          "msgType" -> "previewEventTask".asJson,
+          "message" -> "originalInput is required".asJson
+        )
+      )
     else
       val zone = nebflow.core.scheduler.TodoDue.deviceZoneFromFrame(parsedJson(text))
       val parsed = zone.toRight("A valid time zone is required").flatMap { z =>
         val now = System.currentTimeMillis()
-        ScheduleTool.parseTriggerAt(Some(original.asJson), now, java.time.ZoneId.of(z))
+        ScheduleTool
+          .parseTriggerAt(Some(original.asJson), now, java.time.ZoneId.of(z))
           .flatMap(at => Either.cond(at > now, at, "Time must be in the future"))
       }
       parsed match
-        case Right(at) => wsSend(Json.obj("type" -> "eventTaskPreview".asJson,
-          "originalInput" -> original.asJson, "triggerAt" -> at.asJson, "timeZone" -> zone.asJson))
+        case Right(at) =>
+          wsSend(
+            Json.obj(
+              "type" -> "eventTaskPreview".asJson,
+              "originalInput" -> original.asJson,
+              "triggerAt" -> at.asJson,
+              "timeZone" -> zone.asJson
+            )
+          )
         case Left(_) => wsSend(Json.obj("type" -> "eventTaskFormFallback".asJson, "originalInput" -> original.asJson))
 
   private def handleSetEventTaskState(
@@ -893,10 +924,17 @@ private[gateway] object WsTasksWorkspaceHandlers:
       case "cancel" if id.nonEmpty => store.cancelEventTask(id)
       case _ => IO.pure(false)
     operation.flatMap { success =>
-      if !success then wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "setEventTaskState".asJson,
-        "message" -> "Invalid action or task not found".asJson))
-      else ctx.sharedResources.scheduledTaskService.traverse_(_.notifyTaskChange()) *>
-        wsSend(Json.obj("type" -> "eventTaskState".asJson, "id" -> id.asJson, "action" -> action.asJson))
+      if !success then
+        wsSend(
+          Json.obj(
+            "type" -> "error".asJson,
+            "msgType" -> "setEventTaskState".asJson,
+            "message" -> "Invalid action or task not found".asJson
+          )
+        )
+      else
+        ctx.sharedResources.scheduledTaskService.traverse_(_.notifyTaskChange()) *>
+          wsSend(Json.obj("type" -> "eventTaskState".asJson, "id" -> id.asJson, "action" -> action.asJson))
     }
 
   private def handleUpdateScheduledTask(
@@ -921,7 +959,8 @@ private[gateway] object WsTasksWorkspaceHandlers:
     // priority 提供即生效（钳位 0..3；0 = 清空重要度）；缺席不改。
     val priorityOpt: Option[Int] =
       if json.hcursor.get[Boolean]("eventTask").getOrElse(false) &&
-          json.hcursor.downField("priority").focus.exists(_.isNull) then Some(0)
+        json.hcursor.downField("priority").focus.exists(_.isNull)
+      then Some(0)
       else json.hcursor.downField("priority").as[Int].toOption.map(nebflow.core.scheduler.ScheduledTask.clampPriority)
     // 两段化批（2026-11-05）：name / detail 进 patch 面（detail 传 "" = 清空）。
     val nameOpt: Option[Option[String]] =
@@ -984,8 +1023,7 @@ private[gateway] object WsTasksWorkspaceHandlers:
         )
       )
     val eventValidation = validateEventFields(json, EventValidationMode.Update, System.currentTimeMillis())
-    if eventEdit && eventValidation.isLeft then
-      failUpdate(eventValidation.left.toOption.get)
+    if eventEdit && eventValidation.isLeft then failUpdate(eventValidation.left.toOption.get)
     else if upId.isEmpty then
       failUpdate("updateScheduledTask requires id — call listScheduledTasks first, then pass the entry's id.")
     else if json.hcursor.downField("creationZone").succeeded then
@@ -1005,9 +1043,14 @@ private[gateway] object WsTasksWorkspaceHandlers:
               saved <- sharedResources.scheduledTaskStore.findTaskById(upId)
               _ <- sharedResources.scheduledTaskService.traverse_(_.notifyTaskChange())
               _ <- saved match
-                case Some(task) => wsSend(io.circe.Json.obj(
-                  "type" -> "scheduledTaskUpdated".asJson, "sessionId" -> task.sessionId.asJson,
-                  "task" -> listTaskJson(task)))
+                case Some(task) =>
+                  wsSend(
+                    io.circe.Json.obj(
+                      "type" -> "scheduledTaskUpdated".asJson,
+                      "sessionId" -> task.sessionId.asJson,
+                      "task" -> listTaskJson(task)
+                    )
+                  )
                 case None => failUpdate("entry no longer exists")
             yield ()).handleErrorWith(e => failUpdate(s"creationZone correction failed: ${e.getMessage}"))
         }
@@ -1069,7 +1112,8 @@ private[gateway] object WsTasksWorkspaceHandlers:
         s"triggerAt must be in the future (got ${triggerAtOpt.getOrElse(now)}) — pick a later time."
       )
     else
-      sharedResources.scheduledTaskStore.updateTaskAndGet(upId) { t =>
+      sharedResources.scheduledTaskStore
+        .updateTaskAndGet(upId) { t =>
           t.copy(
             content = contentOpt.getOrElse(t.content),
             project = projectOpt.getOrElse(t.project),
@@ -1085,36 +1129,41 @@ private[gateway] object WsTasksWorkspaceHandlers:
             // 原口径「task 面恒不变」由本批合并，两面同 patch 语义；"" = 清空）。
             detail = detailOpt.getOrElse(t.detail)
           )
-      }.flatMap {
-        case Some(updated) =>
-              for
-                _ <- sharedResources.scheduledTaskService.traverse_(_.notifyTaskChange())
-                // 单点行 JSON（listTaskJson）：新增三键自动随广播带出，且与 list
-                // 面逐字段同形——两处各自手写 JSON 是漂移源。
-                _ <- wsSend(
-                  io.circe.Json.obj(
-                    "type" -> "scheduledTaskUpdated".asJson,
-                    "sessionId" -> updated.sessionId.asJson,
-                    "task" -> (if eventEdit then listTaskJson(updated).deepMerge(Json.obj(
-                      "condition" -> updated.condition.asJson
-                    )) else listTaskJson(updated))
-                  )
+        }
+        .flatMap {
+          case Some(updated) =>
+            for
+              _ <- sharedResources.scheduledTaskService.traverse_(_.notifyTaskChange())
+              // 单点行 JSON（listTaskJson）：新增三键自动随广播带出，且与 list
+              // 面逐字段同形——两处各自手写 JSON 是漂移源。
+              _ <- wsSend(
+                io.circe.Json.obj(
+                  "type" -> "scheduledTaskUpdated".asJson,
+                  "sessionId" -> updated.sessionId.asJson,
+                  "task" -> (if eventEdit then
+                               listTaskJson(updated).deepMerge(
+                                 Json.obj(
+                                   "condition" -> updated.condition.asJson
+                                 )
+                               )
+                             else listTaskJson(updated))
                 )
-              yield ()
-        case None =>
-          // 幂等宽容：行已不在 ⇒ 回 deleted 帧让 UI 收敛到同态；**同时**回错误帧
-          // （schedule-created-card 批）：卡片必须就地说「条目已不存在」，不许把
-          // 这次编辑渲染成「已保存」（失败可见 = 本批验收第 5 条）。
-          wsSend(
-            io.circe.Json.obj(
-              "type" -> "scheduledTaskDeleted".asJson,
-              "id" -> upId.asJson,
-              "sessionId" -> upSessionId.asJson
+              )
+            yield ()
+          case None =>
+            // 幂等宽容：行已不在 ⇒ 回 deleted 帧让 UI 收敛到同态；**同时**回错误帧
+            // （schedule-created-card 批）：卡片必须就地说「条目已不存在」，不许把
+            // 这次编辑渲染成「已保存」（失败可见 = 本批验收第 5 条）。
+            wsSend(
+              io.circe.Json.obj(
+                "type" -> "scheduledTaskDeleted".asJson,
+                "id" -> upId.asJson,
+                "sessionId" -> upSessionId.asJson
+              )
+            ) *> failUpdate(
+              s"No entry with id \"$upId\" — it was cancelled or completed elsewhere; nothing was saved."
             )
-          ) *> failUpdate(
-            s"No entry with id \"$upId\" — it was cancelled or completed elsewhere; nothing was saved."
-          )
-      }
+        }
     end if
   end applyUpdate
 

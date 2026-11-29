@@ -83,8 +83,9 @@ class FileTransferChunkSpec extends CatsEffectSuite:
       override def release(path: os.Path): Unit =
         if path == p then releases += 1
         super.release(path)
-    val params = putParams(p.toString, payload, 0, 16L, if stage == "remove" then "bad" else ChunkedTransfer.sha256Hex(payload))
-      .add("transferId", tid.asJson)
+    val params =
+      putParams(p.toString, payload, 0, 16L, if stage == "remove" then "bad" else ChunkedTransfer.sha256Hex(payload))
+        .add("transferId", tid.asJson)
     try
       val result = scala.util.Try(FileTransferAction.chunkedPut(params, p, b64(payload), true, ops))
       assert(result.isFailure || result.toOption.exists(_.isLeft), s"expected failure: $result")
@@ -164,13 +165,17 @@ class FileTransferChunkSpec extends CatsEffectSuite:
         removes += 1
         super.remove(path)
     try
-      assert(FileTransferAction.chunkedPut(putParams(p.toString, first, 0, 32L, whole), p, b64(first), true, ops).isRight)
+      assert(
+        FileTransferAction.chunkedPut(putParams(p.toString, first, 0, 32L, whole), p, b64(first), true, ops).isRight
+      )
       val foreign = putParams(p.toString, second, 1, 48L, whole)
       assert(FileTransferAction.chunkedPut(foreign, p, b64(second), true, ops).isLeft)
       assertEquals(releases, 0, "foreign request must not release claim")
       assertEquals(removes, 0)
       assertEquals(os.read.bytes(p).toList, first.toList)
-      assert(FileTransferAction.chunkedPut(putParams(p.toString, second, 1, 32L, whole), p, b64(second), true, ops).isRight)
+      assert(
+        FileTransferAction.chunkedPut(putParams(p.toString, second, 1, 32L, whole), p, b64(second), true, ops).isRight
+      )
     finally os.remove.all(dir)
   }
 
@@ -196,7 +201,10 @@ class FileTransferChunkSpec extends CatsEffectSuite:
       assertEquals(error.getMessage, "primary hash")
       assertEquals(releases, 1)
       assert(error.getSuppressed.exists(_.getMessage == "restore failure"), "restore failure must be preserved")
-      assert(error.getSuppressed.exists(_.getSuppressed.exists(_.getMessage == "release failure")), "release failure must be preserved")
+      assert(
+        error.getSuppressed.exists(_.getSuppressed.exists(_.getMessage == "release failure")),
+        "release failure must be preserved"
+      )
     finally os.remove.all(dir)
   }
 
@@ -276,7 +284,9 @@ class FileTransferChunkSpec extends CatsEffectSuite:
       val bytes = Array.tabulate[Byte](Chunk)(_.toByte)
       for
         _ <- IO.blocking(os.write(blocker, "keep"))
-        result <- FileTransferAction.handle(putParams(target.toString, bytes, 0, Chunk.toLong, ChunkedTransfer.sha256Hex(bytes)))
+        result <- FileTransferAction.handle(
+          putParams(target.toString, bytes, 0, Chunk.toLong, ChunkedTransfer.sha256Hex(bytes))
+        )
       yield
         assert(result.isLeft, result.toString)
         assertEquals(os.read(blocker), "keep")

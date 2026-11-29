@@ -172,12 +172,14 @@ class AskAttachmentSpec extends FunSuite:
   }
 
   test("replay: user/ai rows carry timestamp only when > 0; merged ai segments keep the first segment's time") {
-    val rows = WsAskHandlers.encodeTranscript(List(
-      UiMessage.User(text = "问", timestamp = 1793678548660L),
-      UiMessage.Ai(text = "段一", timestamp = 1793678550000L),
-      UiMessage.Ai(text = "段二", timestamp = 1793678560000L),
-      UiMessage.User(text = "无时间", timestamp = 0L),
-    ))
+    val rows = WsAskHandlers.encodeTranscript(
+      List(
+        UiMessage.User(text = "问", timestamp = 1793678548660L),
+        UiMessage.Ai(text = "段一", timestamp = 1793678550000L),
+        UiMessage.Ai(text = "段二", timestamp = 1793678560000L),
+        UiMessage.User(text = "无时间", timestamp = 0L)
+      )
+    )
     assertEquals(rows.size, 3)
     assertEquals(rows(0).hcursor.downField("timestamp").as[Long], Right(1793678548660L))
     assertEquals(rows(1).hcursor.downField("text").as[String], Right("段一段二"))

@@ -395,11 +395,27 @@ class DelegatePluginAllocationSpec extends CatsEffectSuite:
   test("kernel spawn advertises every allocated browser engine verb to its worker") {
     val dir = tempRoot / "plugins" / "browser-use"
     os.makeDir.all(dir / "skills" / "fixture")
-    os.write.over(dir / "skills" / "fixture" / "SKILL.md", "---\nname: fixture\ndescription: test fixture\n---\nfixture")
-    os.write.over(dir / "plugin.json", os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "browser-use" / "plugin.json"))
+    os.write.over(
+      dir / "skills" / "fixture" / "SKILL.md",
+      "---\nname: fixture\ndescription: test fixture\n---\nfixture"
+    )
+    os.write.over(
+      dir / "plugin.json",
+      os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "browser-use" / "plugin.json")
+    )
     os.write.over(dir / "Plugin.md", "# browser-use")
     val capture = TrieMap[String, LlmRequest]()
-    val verbs = Set("browser_open", "browser_snapshot", "browser_click", "browser_fill", "browser_wait", "browser_screenshot", "browser_download", "browser_state", "browser_close")
+    val verbs = Set(
+      "browser_open",
+      "browser_snapshot",
+      "browser_click",
+      "browser_fill",
+      "browser_wait",
+      "browser_screenshot",
+      "browser_download",
+      "browser_state",
+      "browser_close"
+    )
     (cats.effect.Resource.eval(IO.blocking(os.makeDir.all(tempRoot / "sessions"))) *>
       ExecutionCommitStore.resource((tempRoot / "sessions").toNIO)).use { authority =>
       for
@@ -412,7 +428,8 @@ class DelegatePluginAllocationSpec extends CatsEffectSuite:
         req = capture.values.head
         _ <- shutdown
       yield
-        val visible = req.tools.getOrElse(Nil).map(_.name).mkString(" ") + req.requestOnlyContext.map(_.textContent).mkString(" ")
+        val visible =
+          req.tools.getOrElse(Nil).map(_.name).mkString(" ") + req.requestOnlyContext.map(_.textContent).mkString(" ")
         assert(verbs.forall(visible.contains), s"worker tool exposure missing ${verbs.filterNot(visible.contains)}")
     }
   }

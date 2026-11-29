@@ -549,7 +549,7 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
           groupedContext.copy(sessionId = Some("askhost-worker-2"))
         )
         .start
-      pending <- {
+      pending <-
         def awaitTwo(remaining: Int): IO[List[SessionMailbox.Entry]] =
           SessionMailbox.scanPending("askhost-root-session").flatMap { entries =>
             if entries.size >= 2 then IO.pure(entries)
@@ -557,7 +557,6 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
             else IO.sleep(50.millis) >> awaitTwo(remaining - 1)
           }
         awaitTwo(100)
-      }
       rows <- AskHostLedger.recover
       _ = assertEquals(rows.size, 2, "不同 worker 的请求必须独立记录")
       _ = assertEquals(pending.size, 2, "不同 worker 的请求必须分别投递")

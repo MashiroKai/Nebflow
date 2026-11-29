@@ -1292,8 +1292,7 @@ class RemoteExecutor(
    */
   def resolveBrowseDevice(device: String): IO[Either[String, Option[PeerInfo]]] =
     neblinkService.identity.flatMap { id =>
-      if device.equalsIgnoreCase(id.deviceId) || device.equalsIgnoreCase(id.deviceName) then
-        IO.pure(Right(None))
+      if device.equalsIgnoreCase(id.deviceId) || device.equalsIgnoreCase(id.deviceName) then IO.pure(Right(None))
       else
         resolvePeerByName(device).map {
           case Some(peer) => Right(Some(peer))

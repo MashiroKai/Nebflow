@@ -47,7 +47,9 @@ class DualModeToolFaceSpec extends FunSuite:
       def graphVersion = cats.effect.IO.pure("")
     val services = nebflow.core.ask.AskServices(registry, sources, new nebflow.core.ask.AskPromptCache)
     val fileBinding = registry.bind(file.toString, file.last).unsafeRunSync()
-    val gvBinding = registry.bind(tmp.toString, "project", explicitId = "ask-gv-12345678", kind = nebflow.core.ask.AskBinding.KindGitViz).unsafeRunSync()
+    val gvBinding = registry
+      .bind(tmp.toString, "project", explicitId = "ask-gv-12345678", kind = nebflow.core.ask.AskBinding.KindGitViz)
+      .unsafeRunSync()
     val ask = services.agentDefFor(fileBinding.id).unsafeRunSync()
     val gitviz = services.agentDefFor(gvBinding.id).unsafeRunSync()
     val standalone = AgentDef(name = "ordinary-standalone", description = "", tools = Nil)
@@ -303,7 +305,10 @@ class DualModeToolFaceSpec extends FunSuite:
       line.contains("creates and manages its own branch/worktree"),
       "on-demand node-level self-isolation is stated"
     )
-    assert(line.contains("follows the target repository's branch and commit rules and the branch named in its task"), "repository-specific branch discipline")
+    assert(
+      line.contains("follows the target repository's branch and commit rules and the branch named in its task"),
+      "repository-specific branch discipline"
+    )
     assert(line.contains("`deps`"), "the write-scope serialization discipline stays")
   }
 
@@ -379,11 +384,17 @@ class DualModeToolFaceSpec extends FunSuite:
     val delegate = nebflow.prompts.PromptCatalog.Roles.NebflowDelegatePrompt
     val dispatcher = nebflow.core.tools.DelegateTool.DispatcherDisciplineLine
     assert(node.contains("Follow the target repository's branch and commit rules and the branch named in the brief"))
-    assert(delegate.contains("Branch discipline: follow the target repository's branch and commit rules and the branch named in the brief"))
+    assert(
+      delegate.contains(
+        "Branch discipline: follow the target repository's branch and commit rules and the branch named in the brief"
+      )
+    )
     for (name, face) <- List("node" -> node, "delegate" -> delegate) do
       assert(face.contains("create and manage your own branch/worktree with git"), s"[$name] self-isolation")
       assert(!face.contains("never commit straight to"), s"[$name] no generic main-branch ban")
-    assert(dispatcher.contains("follows the target repository's branch and commit rules and the branch named in its task"))
+    assert(
+      dispatcher.contains("follows the target repository's branch and commit rules and the branch named in its task")
+    )
     for (name, face) <- List("node" -> node, "delegate" -> delegate, "dispatcher" -> dispatcher) do
       assert(!"never commits? straight to".r.findFirstIn(face).isDefined, s"[$name] no generic direct-commit ban")
       assert(face.contains("own branch/worktree"), s"[$name] on-demand self-isolation")

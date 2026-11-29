@@ -69,8 +69,14 @@ class PluginInjectionSpec extends CatsEffectSuite:
   private def writeEnginePlugin(name: String): Unit =
     val dir = tempRoot / "plugins" / name
     os.makeDir.all(dir / "skills" / "fixture")
-    os.write.over(dir / "skills" / "fixture" / "SKILL.md", "---\nname: fixture\ndescription: test fixture\n---\nfixture")
-    os.write.over(dir / "plugin.json", os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / name / "plugin.json"))
+    os.write.over(
+      dir / "skills" / "fixture" / "SKILL.md",
+      "---\nname: fixture\ndescription: test fixture\n---\nfixture"
+    )
+    os.write.over(
+      dir / "plugin.json",
+      os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / name / "plugin.json")
+    )
     os.write.over(dir / "Plugin.md", s"# $name")
 
   test("engine-only allocation and node declarations reach acquisition and execution gate") {
@@ -78,7 +84,17 @@ class PluginInjectionSpec extends CatsEffectSuite:
     writeEnginePlugin("browser-use")
     writeEnginePlugin("computer-use")
     installStub(List("browser-use"))
-    val expected = Set("browser_open", "browser_snapshot", "browser_click", "browser_fill", "browser_wait", "browser_screenshot", "browser_download", "browser_state", "browser_close")
+    val expected = Set(
+      "browser_open",
+      "browser_snapshot",
+      "browser_click",
+      "browser_fill",
+      "browser_wait",
+      "browser_screenshot",
+      "browser_download",
+      "browser_state",
+      "browser_close"
+    )
     for
       allocated <- PluginInjection.allocatePreparation("kernel-engine", "browser task")
       chain <- PluginInjection.forNode(node.copy(plugins = List("browser-use")), true, "chain")
@@ -100,14 +116,20 @@ class PluginInjectionSpec extends CatsEffectSuite:
       val desktopIds = desktopGrant.toOption.get.serverIds
       assertEquals(desktopIds, List("plugin_computer-use_engine"))
       assert(!nebflow.core.plugin.PluginRegistry.engineGrantFor(desktopIds).exists(expected.contains))
-      assert(nebflow.core.plugin.PluginRegistry.engineGrantFor(ids).intersect(nebflow.core.plugin.PluginRegistry.engineGrantFor(desktopIds)).isEmpty)
+      assert(
+        nebflow.core.plugin.PluginRegistry
+          .engineGrantFor(ids)
+          .intersect(nebflow.core.plugin.PluginRegistry.engineGrantFor(desktopIds))
+          .isEmpty
+      )
   }
 
   test("engine eligibility is per package for mixed and co-selected MCP definitions") {
     setPluginsEnabled(true)
     writeEnginePlugin("browser-use")
     writeSkillPlugin("other-mcp", "OTHER")
-    val mcp = s"""{"$$schema":"${nebflow.core.plugin.PluginRegistry.CanonicalMcpSchema}","mcpServers":{"srv":{"type":"stdio","command":"python3","args":["fixture.py"]}}}"""
+    val mcp =
+      s"""{"$$schema":"${nebflow.core.plugin.PluginRegistry.CanonicalMcpSchema}","mcpServers":{"srv":{"type":"stdio","command":"python3","args":["fixture.py"]}}}"""
     os.write.over(tempRoot / "plugins" / "other-mcp" / "mcp.json", mcp)
     for
       selected <- PluginInjection.resolvePreparation(List("browser-use", "other-mcp"))
@@ -124,7 +146,10 @@ class PluginInjectionSpec extends CatsEffectSuite:
   test("malformed engine-only manifest is rejected without throwing or granting") {
     setPluginsEnabled(true)
     writeEnginePlugin("browser-use")
-    os.write.over(tempRoot / "plugins" / "browser-use" / "plugin.json", """{"name":"browser-use","extensions":{"org.nebflow/engine-tools":["browser_open"]}}""")
+    os.write.over(
+      tempRoot / "plugins" / "browser-use" / "plugin.json",
+      """{"name":"browser-use","extensions":{"org.nebflow/engine-tools":["browser_open"]}}"""
+    )
     for
       result <- PluginInjection.resolvePreparation(List("browser-use")).attempt
       scanned <- nebflow.core.plugin.PluginRegistry.listWithRejected()

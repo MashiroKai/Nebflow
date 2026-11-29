@@ -113,7 +113,13 @@ class LlmFailureCardSpec extends FunSuite:
 
   test("窗口受限卡：waitable / switchable 双 false；帧携带 windowDesc 与分类线值") {
     val f = LlmFailureCard.recordFailure(
-      "s-8", "agent-w", "当前时段（06:00-01:00）全部候选模型受限", "llm-schedule-window", "root", "UTSC/glm-5.3-flash", "06:00-01:00"
+      "s-8",
+      "agent-w",
+      "当前时段（06:00-01:00）全部候选模型受限",
+      "llm-schedule-window",
+      "root",
+      "UTSC/glm-5.3-flash",
+      "06:00-01:00"
     )
     assertEquals(f.hcursor.downField("waitable").as[Boolean].toOption, Some(false))
     assertEquals(f.hcursor.downField("switchable").as[Boolean].toOption, Some(false))

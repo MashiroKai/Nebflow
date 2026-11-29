@@ -1163,9 +1163,7 @@ private[gateway] object PresenceRoutes:
                   IO.blocking(nebflow.core.delegate.DelegateRegistry.find(id)).flatMap {
                     case None => IO.pure(none[Json])
                     case Some(_) =>
-                      sharedResources.subAgentTaskStore.findByParent(id).map(children =>
-                        Some(children.asJson)
-                      )
+                      sharedResources.subAgentTaskStore.findByParent(id).map(children => Some(children.asJson))
                   }
               }
               .flatMap { found =>

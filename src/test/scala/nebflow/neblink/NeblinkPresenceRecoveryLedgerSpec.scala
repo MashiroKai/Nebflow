@@ -137,6 +137,7 @@ class NeblinkPresenceRecoveryLedgerSpec extends CatsEffectSuite:
     private val requests = new ConcurrentLinkedQueue[String]()
     private val handshakes = new AtomicInteger(0)
     @volatile private var stopped = false
+
     private def acceptLoop(): Unit =
       while !stopped do
         try
@@ -147,6 +148,7 @@ class NeblinkPresenceRecoveryLedgerSpec extends CatsEffectSuite:
           handlers.add(h)
           h.start()
         catch case _: Throwable => ()
+
     /** 每次恢复（start）都要一颗**新**acceptor：旧线程随 stop 的循环退出已终结。 */
     private def spawnAcceptor(): Unit =
       val t = new Thread(() => acceptLoop(), "recfix-peer-accept")
@@ -166,7 +168,10 @@ class NeblinkPresenceRecoveryLedgerSpec extends CatsEffectSuite:
       stopped = true
       try listener.close()
       catch case _: Throwable => ()
-      clients.forEach(s => try s.close() catch case _: Throwable => ())
+      clients.forEach(s =>
+        try s.close()
+        catch case _: Throwable => ()
+      )
       handlers.forEach(_.interrupt())
     }
 
@@ -197,7 +202,7 @@ class NeblinkPresenceRecoveryLedgerSpec extends CatsEffectSuite:
             case (1, '\n') => 2
             case (2, '\r') => 3
             case (3, '\n') => 4
-            case _         => 0
+            case _ => 0
           if state < 4 then b = in.read()
         requests.add(sb.toString.linesIterator.nextOption().getOrElse("(empty)"))
         if !stopped then
@@ -229,11 +234,12 @@ class NeblinkPresenceRecoveryLedgerSpec extends CatsEffectSuite:
   end RestartablePeer
 
   /** 静默黑洞夹具：接受 TCP 但永不回包 ⇒ 拨号预算耗尽 = Timeout 轴（本机环回会把 */
-  /** 关闭端口折成 refused，Timeout 轴只能由「在听但哑」构造，同 BudgetSpec T1 教训）。*/
+  /** 关闭端口折成 refused，Timeout 轴只能由「在听但哑」构造，同 BudgetSpec T1 教训）。 */
   private[neblink] final class SilentPeer:
     private val ss = new ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
     private val held = new CopyOnWriteArrayList[Socket]()
     @volatile private var stopped = false
+
     private val acceptor = new Thread(
       () =>
         while !stopped do
@@ -249,11 +255,15 @@ class NeblinkPresenceRecoveryLedgerSpec extends CatsEffectSuite:
 
     def port: Int = ss.getLocalPort
     def endpoint: String = s"http://127.0.0.1:$port"
+
     def close(): Unit =
       stopped = true
       try ss.close()
       catch case _: Throwable => ()
-      held.forEach(s => try s.close() catch case _: Throwable => ())
+      held.forEach(s =>
+        try s.close()
+        catch case _: Throwable => ()
+      )
   end SilentPeer
 
   /** 拨号方实例：自有 home（独立 dataRoot）+ 注入式账本/剔除参数（判据复现口径）。 */
@@ -377,30 +387,39 @@ class NeblinkPresenceRecoveryLedgerSpec extends CatsEffectSuite:
     }
       .guarantee(IO { peerA.close(); peerB.close() })
       .map {
-        case (healthy, blockedAfterOutage, stillBlocked, leftAfterProbe, probeRound, afterConnected, afterBlocked, round) =>
-        assert(healthy, "健康期真拨通")
-        assert(blockedAfterOutage, "拍1 全败 ⇒ 账本为正（毒化）")
-        // 断网中：失败的半开探测**不**清账（左窗保持为正）
-        assert(stillBlocked, "断网中半开探测失败 ⇒ 账本仍为正（失败不清账）")
-        val pre = leftAfterProbe.getOrElse(fail("断网中账本应有剩余窗"))
-        assert(pre > 0, "剩余窗必须仍为正")
-        // 拍2 断言（复现组）：半开探测拍必须真拨最优候选（改前 = 零拨号的 relay-negative-cache ⇒ 红）
-        assertEquals(
-          probeRound.map(_.attempted),
-          Some(List(peerA.endpoint)),
-          s"断网中的半开探测拍必须真拨（F-D 契约「抑制窗内绝不零拨号」；改前被共用负缓存拦截）: $probeRound"
-        )
-        // 恢复拍（本批判据）：半开探测真拨通 ⇒ WS 在册 ∧ 执行面立即可用 P2P
-        assertEquals(
-          round.map(_.attempted),
-          Some(List(peerA.endpoint)),
-          s"恢复拍必须真拨最优候选: $round"
-        )
-        assert(afterConnected, "恢复拍后 WS 必须在册（传输面已证通）")
-        assert(
-          !afterBlocked,
-          s"恢复拍后执行面必须立即可用 P2P（shouldSkip=false；改前陪跑满升级窗，本窗实测剩 ${pre}ms）"
-        )
+        case (
+              healthy,
+              blockedAfterOutage,
+              stillBlocked,
+              leftAfterProbe,
+              probeRound,
+              afterConnected,
+              afterBlocked,
+              round
+            ) =>
+          assert(healthy, "健康期真拨通")
+          assert(blockedAfterOutage, "拍1 全败 ⇒ 账本为正（毒化）")
+          // 断网中：失败的半开探测**不**清账（左窗保持为正）
+          assert(stillBlocked, "断网中半开探测失败 ⇒ 账本仍为正（失败不清账）")
+          val pre = leftAfterProbe.getOrElse(fail("断网中账本应有剩余窗"))
+          assert(pre > 0, "剩余窗必须仍为正")
+          // 拍2 断言（复现组）：半开探测拍必须真拨最优候选（改前 = 零拨号的 relay-negative-cache ⇒ 红）
+          assertEquals(
+            probeRound.map(_.attempted),
+            Some(List(peerA.endpoint)),
+            s"断网中的半开探测拍必须真拨（F-D 契约「抑制窗内绝不零拨号」；改前被共用负缓存拦截）: $probeRound"
+          )
+          // 恢复拍（本批判据）：半开探测真拨通 ⇒ WS 在册 ∧ 执行面立即可用 P2P
+          assertEquals(
+            round.map(_.attempted),
+            Some(List(peerA.endpoint)),
+            s"恢复拍必须真拨最优候选: $round"
+          )
+          assert(afterConnected, "恢复拍后 WS 必须在册（传输面已证通）")
+          assert(
+            !afterBlocked,
+            s"恢复拍后执行面必须立即可用 P2P（shouldSkip=false；改前陪跑满升级窗，本窗实测剩 ${pre}ms）"
+          )
       }
   }
 
@@ -413,11 +432,10 @@ class NeblinkPresenceRecoveryLedgerSpec extends CatsEffectSuite:
     // 拨号腿注缝（既有测试缝 dialResultOverride；它不发布连接——本用例只判账本面，
     // 「真握手 + 发布 + 清账」的连接面由复现组①覆盖）：前 2 拍必败（timeout 轴），此后必成。
     val legCounter = new AtomicInteger(0)
-    val legs: (String, Long) => Either[DialFailure, Unit] = { (_, _) =>
+    val legs: (String, Long) => Either[DialFailure, Unit] = (_, _) =>
       if legCounter.incrementAndGet() <= 2 then
         Left(DialFailure(s"timeout after ${TestBudget.roundBudgetMs}ms", DialFailureClass.Timeout))
       else Right(())
-    }
     withStack(ledger, dialResultOverride = Some(legs)) { (_, ps) =>
       for
         // 拍1：真拨全败（Timeout 轴）⇒ 账本 #1 ∧ F-D timeout 1/1 ⇒ 两面同置
@@ -482,15 +500,14 @@ class NeblinkPresenceRecoveryLedgerSpec extends CatsEffectSuite:
     val ledger = new P2pReachability
     val dead = new RestartablePeer
     val p = peer("rec-taxcut", List(dead.endpoint))
-    withStack(ledger, EvictionPolicy(refusalStrikes = 99, timeoutStrikes = 99, suppressedTtlMs = 120_000L)) {
-      (_, ps) =>
-        for
-          _ <- IO(ledger.noteFailure(p.deviceId, keyOf(p), System.currentTimeMillis()))
-          t0 <- IO.monotonic
-          _ <- ps.connect(p) // F-D 未抑制 + 账本命中 ⇒ 零成本轮（既有 P3 契约）
-          ms <- IO.monotonic.map(d => (d - t0).toMillis)
-          round <- IO(ps.lastDialRound(p.deviceId))
-        yield (ms, round)
+    withStack(ledger, EvictionPolicy(refusalStrikes = 99, timeoutStrikes = 99, suppressedTtlMs = 120_000L)) { (_, ps) =>
+      for
+        _ <- IO(ledger.noteFailure(p.deviceId, keyOf(p), System.currentTimeMillis()))
+        t0 <- IO.monotonic
+        _ <- ps.connect(p) // F-D 未抑制 + 账本命中 ⇒ 零成本轮（既有 P3 契约）
+        ms <- IO.monotonic.map(d => (d - t0).toMillis)
+        round <- IO(ps.lastDialRound(p.deviceId))
+      yield (ms, round)
     }
       .guarantee(IO(dead.close()))
       .map { case (ms, round) =>

@@ -6,32 +6,63 @@ import nebflow.core.tools.{ToolContext, ToolRegistry}
 import cats.effect.unsafe.implicits.global
 
 class PluginMountRequestSpec extends FunSuite:
-  private def input(digest: String = "sha256:" + "a" * 64, purpose: String = "test") = Json.obj(
-    "plugin" -> Json.fromString("sample"),
-    "source" -> Json.fromString("installed"),
-    "digest" -> Json.fromString(digest),
-    "version" -> Json.fromString("1"),
-    "tools" -> Json.arr(Json.fromString("sample_tool")),
-    "permissions" -> Json.arr(Json.fromString("read")),
-    "purpose" -> Json.fromString(purpose)
-  ).asObject.get
+
+  private def input(digest: String = "sha256:" + "a" * 64, purpose: String = "test") = Json
+    .obj(
+      "plugin" -> Json.fromString("sample"),
+      "source" -> Json.fromString("installed"),
+      "digest" -> Json.fromString(digest),
+      "version" -> Json.fromString("1"),
+      "tools" -> Json.arr(Json.fromString("sample_tool")),
+      "permissions" -> Json.arr(Json.fromString("read")),
+      "purpose" -> Json.fromString(purpose)
+    )
+    .asObject
+    .get
   private val system = nebflow.actor.ActorSystem("mount-request-spec")
+
   private val idle = new nebflow.actor.Behavior[nebflow.actor.AgentCommand]:
-    def receive(ctx: nebflow.actor.ActorContext[nebflow.actor.AgentCommand], msg: nebflow.actor.AgentCommand) = cats.effect.IO.pure(this)
+    def receive(ctx: nebflow.actor.ActorContext[nebflow.actor.AgentCommand], msg: nebflow.actor.AgentCommand) =
+      cats.effect.IO.pure(this)
   private val actor = system.spawn(idle, "session").unsafeRunSync()
+
   private val resources = nebflow.agent.SharedResources(
-    llm = null, dispatcher = null, sessionStore = null, projectRoot = os.pwd,
-    thinkingConfigRef = null, rateLimiter = null, fileChangeTracker = null,
-    contextWindow = 100000, agentLibrary = null, taskStore = null, historyArchiver = null,
-    fileLockManager = null, sessionModelOverrides = cats.effect.Ref.unsafe(Map.empty[String, nebflow.llm.ModelCandidate]),
-    providerRegistry = null, healthMonitor = null, actorSystem = system, voiceMutedRef = cats.effect.Ref.unsafe(false)
+    llm = null,
+    dispatcher = null,
+    sessionStore = null,
+    projectRoot = os.pwd,
+    thinkingConfigRef = null,
+    rateLimiter = null,
+    fileChangeTracker = null,
+    contextWindow = 100000,
+    agentLibrary = null,
+    taskStore = null,
+    historyArchiver = null,
+    fileLockManager = null,
+    sessionModelOverrides = cats.effect.Ref.unsafe(Map.empty[String, nebflow.llm.ModelCandidate]),
+    providerRegistry = null,
+    healthMonitor = null,
+    actorSystem = system,
+    voiceMutedRef = cats.effect.Ref.unsafe(false)
   )
   override def afterAll(): Unit = system.stopAll.unsafeRunSync()
+
   private def liveContext(sid: String, id: String = "request-1"): ToolContext =
-    resources.agentRegistry.update(_.updated(sid, nebflow.actor.AgentRecord(sid, actor, nebflow.actor.AgentKind.Flow, sid))).unsafeRunSync()
-    ToolContext(projectRoot = "/", sessionId = Some(sid), toolCallId = id, agentActorRef = Some(actor), sharedResources = Some(resources), actorSystem = Some(system))
+    resources.agentRegistry
+      .update(_.updated(sid, nebflow.actor.AgentRecord(sid, actor, nebflow.actor.AgentKind.Flow, sid)))
+      .unsafeRunSync()
+    ToolContext(
+      projectRoot = "/",
+      sessionId = Some(sid),
+      toolCallId = id,
+      agentActorRef = Some(actor),
+      sharedResources = Some(resources),
+      actorSystem = Some(system)
+    )
   private def context = liveContext("mount-test")
-  private def call(in: io.circe.JsonObject = input()) = SessionPluginGrants.assembleMountRequestTool().call(in, context).unsafeRunSync()
+
+  private def call(in: io.circe.JsonObject = input()) =
+    SessionPluginGrants.assembleMountRequestTool().call(in, context).unsafeRunSync()
 
   test("actor liveness rejects stopped and replaced incarnations"):
     import nebflow.actor.*
@@ -62,17 +93,33 @@ class PluginMountRequestSpec extends FunSuite:
     val idle = new Behavior[AgentCommand]:
       def receive(ctx: ActorContext[AgentCommand], msg: AgentCommand): IO[Behavior[AgentCommand]] = IO.pure(this)
     val resources = nebflow.agent.SharedResources(
-      llm = null, dispatcher = null, sessionStore = null, projectRoot = os.pwd,
-      thinkingConfigRef = null, rateLimiter = null, fileChangeTracker = null,
-      contextWindow = 100000, agentLibrary = null, taskStore = null, historyArchiver = null,
-      fileLockManager = null, sessionModelOverrides = cats.effect.Ref.unsafe(Map.empty[String, nebflow.llm.ModelCandidate]),
-      providerRegistry = null, healthMonitor = null, actorSystem = system,
+      llm = null,
+      dispatcher = null,
+      sessionStore = null,
+      projectRoot = os.pwd,
+      thinkingConfigRef = null,
+      rateLimiter = null,
+      fileChangeTracker = null,
+      contextWindow = 100000,
+      agentLibrary = null,
+      taskStore = null,
+      historyArchiver = null,
+      fileLockManager = null,
+      sessionModelOverrides = cats.effect.Ref.unsafe(Map.empty[String, nebflow.llm.ModelCandidate]),
+      providerRegistry = null,
+      healthMonitor = null,
+      actorSystem = system,
       voiceMutedRef = cats.effect.Ref.unsafe(false)
     )
     val program = for
       old <- system.spawn(idle, "same")
       _ <- resources.agentRegistry.set(Map("dual" -> AgentRecord("dual", old, AgentKind.Flow, "dual")))
-      ctx = context.copy(sessionId = Some("dual"), agentActorRef = Some(old), sharedResources = Some(resources), actorSystem = Some(system))
+      ctx = context.copy(
+        sessionId = Some("dual"),
+        agentActorRef = Some(old),
+        sharedResources = Some(resources),
+        actorSystem = Some(system)
+      )
       live <- nebflow.core.tools.MountSessionLiveness.isLive(ctx)
       _ <- resources.agentRegistry.set(Map.empty)
       noAgent <- nebflow.core.tools.MountSessionLiveness.isLive(ctx)
@@ -92,7 +139,10 @@ class PluginMountRequestSpec extends FunSuite:
     program.guarantee(system.stopAll).unsafeRunSync()
 
   test("request fails without authoritative session liveness"):
-    val result = SessionPluginGrants.assembleMountRequestTool().call(input(), ToolContext(projectRoot = "/", sessionId = Some("missing-authority"), toolCallId = "id")).unsafeRunSync()
+    val result = SessionPluginGrants
+      .assembleMountRequestTool()
+      .call(input(), ToolContext(projectRoot = "/", sessionId = Some("missing-authority"), toolCallId = "id"))
+      .unsafeRunSync()
     assert(result.isLeft)
     assertEquals(SessionPluginGrants.validationRejections("missing-authority", "id"), Vector.empty)
 
@@ -108,12 +158,17 @@ class PluginMountRequestSpec extends FunSuite:
     val tool = SessionPluginGrants.assembleMountRequestTool()
     val longId = "x" * 257
     assert(tool.call(input(), context.copy(sessionId = Some(longId))).unsafeRunSync().isLeft)
-    assert(tool.call(input(), context.copy(sessionId = Some("bounded-ids"), toolCallId = longId)).unsafeRunSync().isLeft)
+    assert(
+      tool.call(input(), context.copy(sessionId = Some("bounded-ids"), toolCallId = longId)).unsafeRunSync().isLeft
+    )
     assertEquals(SessionPluginGrants.validationRejections("bounded-ids", longId), Vector.empty)
 
   test("oversized parsed object is rejected without recording"):
     val sid = "oversized-payload"
-    val result = SessionPluginGrants.assembleMountRequestTool().call(input(purpose = "x" * 65537), liveContext(sid)).unsafeRunSync()
+    val result = SessionPluginGrants
+      .assembleMountRequestTool()
+      .call(input(purpose = "x" * 65537), liveContext(sid))
+      .unsafeRunSync()
     assert(result.isLeft)
     assertEquals(SessionPluginGrants.validationRejections(sid, "request-1"), Vector.empty)
 
@@ -123,7 +178,8 @@ class PluginMountRequestSpec extends FunSuite:
 
   test("validation rejection is retained, retry is idempotent and new id re-evaluates"):
     val invalidCtx = liveContext("invalid-session", "first")
-    def invoke(value: io.circe.JsonObject, ctx: ToolContext) = SessionPluginGrants.assembleMountRequestTool().call(value, ctx).unsafeRunSync()
+    def invoke(value: io.circe.JsonObject, ctx: ToolContext) =
+      SessionPluginGrants.assembleMountRequestTool().call(value, ctx).unsafeRunSync()
     val invalid = input(digest = "bad")
     val first = invoke(invalid, invalidCtx)
     assert(first.isLeft)
@@ -164,7 +220,8 @@ class PluginMountRequestSpec extends FunSuite:
     val ctor = cls.getDeclaredConstructors.head
     ctor.setAccessible(true)
     for limit <- List(3, 5) do
-      val state = ctor.newInstance(SessionPluginGrants.RequestStateConfig(limit)).asInstanceOf[SessionPluginGrants.MountSink]
+      val state =
+        ctor.newInstance(SessionPluginGrants.RequestStateConfig(limit)).asInstanceOf[SessionPluginGrants.MountSink]
       val tool = new nebflow.core.tools.RequestPluginMountTool(state)
       val sid = s"injected-$limit"
       for i <- 0 to limit do
@@ -181,7 +238,8 @@ class PluginMountRequestSpec extends FunSuite:
     val ctor = cls.getDeclaredConstructors.head
     ctor.setAccessible(true)
     for limit <- List(3, 5) do
-      val state = ctor.newInstance(SessionPluginGrants.RequestStateConfig(32, limit)).asInstanceOf[SessionPluginGrants.MountSink]
+      val state =
+        ctor.newInstance(SessionPluginGrants.RequestStateConfig(32, limit)).asInstanceOf[SessionPluginGrants.MountSink]
       val close = cls.getDeclaredMethods.find(m => m.getName == "close" && m.getParameterCount == 1).get
       val audit = cls.getDeclaredMethods.find(m => m.getName == "closedAudit" && m.getParameterCount == 0).get
       close.setAccessible(true)
@@ -213,7 +271,9 @@ class PluginMountRequestSpec extends FunSuite:
     assertEquals(SessionPluginGrants.requestStateConfigFrom(None).maxRejectionsPerSession, 32)
 
   test("initial registry map rejects the reserved entry"):
-    val method = ToolRegistry.getClass.getDeclaredMethods.find(m => m.getName.contains("validateInitialTools") && m.getParameterCount == 1).get
+    val method = ToolRegistry.getClass.getDeclaredMethods
+      .find(m => m.getName.contains("validateInitialTools") && m.getParameterCount == 1)
+      .get
     method.setAccessible(true)
     val error = intercept[java.lang.reflect.InvocationTargetException] {
       method.invoke(ToolRegistry, Map("request_plugin_mount" -> SessionPluginGrants.assembleMountRequestTool()))
@@ -230,7 +290,9 @@ class PluginMountRequestSpec extends FunSuite:
     nameField.setAccessible(true)
     nameField.set(tampered, "mount-test-tampered-name")
     assertEquals(tampered.name, "mount-test-tampered-name")
-    val method = ToolRegistry.getClass.getDeclaredMethods.find(m => m.getName.contains("registerHostMountTool") && m.getParameterCount == 1).get
+    val method = ToolRegistry.getClass.getDeclaredMethods
+      .find(m => m.getName.contains("registerHostMountTool") && m.getParameterCount == 1)
+      .get
     method.setAccessible(true)
     try
       val error = intercept[java.lang.reflect.InvocationTargetException] { method.invoke(ToolRegistry, tampered) }
@@ -240,7 +302,9 @@ class PluginMountRequestSpec extends FunSuite:
 
   test("private host registration refuses to replace existing tool"):
     val assembled = SessionPluginGrants.assembleMountRequestTool()
-    val method = ToolRegistry.getClass.getDeclaredMethods.find(m => m.getName.contains("registerHostMountTool") && m.getParameterCount == 1).get
+    val method = ToolRegistry.getClass.getDeclaredMethods
+      .find(m => m.getName.contains("registerHostMountTool") && m.getParameterCount == 1)
+      .get
     method.setAccessible(true)
     val error = intercept[java.lang.reflect.InvocationTargetException] {
       method.invoke(ToolRegistry, assembled)

@@ -369,7 +369,7 @@ object AskEditReviews:
           case None => Right(Some((r, None)))
           case Some(hid) =>
             review0.hunks.find(_.id == hid) match
-              case None => Right(Some((r, Some(hid))))   // 交由调用方报「无此块」
+              case None => Right(Some((r, Some(hid)))) // 交由调用方报「无此块」
               case Some(old) =>
                 val oldCur = splitLines(review0.currentText)
                 val oldBase = splitLines(review0.baseText)
@@ -381,7 +381,8 @@ object AskEditReviews:
                 val found = r.hunks.filter(h => sig(h, newBase, newCur) == want)
                 found match
                   case List(h) => Right(Some((r, Some(h.id))))
-                  case _ => Left("file changed during review — the block list was refreshed from disk; pick the block again")
+                  case _ =>
+                    Left("file changed during review — the block list was refreshed from disk; pick the block again")
     }
 
   /**

@@ -141,8 +141,7 @@ class ProviderModelProbeSpec extends munit.FunSuite:
     socket.close()
     ProviderModelProbe.call(LlmProtocol.OpenAI, s"http://127.0.0.1:$deadPort", "k", "m") match
       case ProviderModelProbe.Verdict.Failed(detail) =>
-        assert(detail.contains("连接失败") || detail.contains("请求未送达"),
-          s"连接失败必须写明阶段（请求未送达上游），旧文本无法归因: $detail")
+        assert(detail.contains("连接失败") || detail.contains("请求未送达"), s"连接失败必须写明阶段（请求未送达上游），旧文本无法归因: $detail")
         assert(!detail.toLowerCase.contains("timeout"), s"连接失败不得写成超时: $detail")
       case ProviderModelProbe.Verdict.Ok(_, _) => fail("dead endpoint must not read as Ok")
   }
@@ -161,7 +160,9 @@ class ProviderModelProbeSpec extends munit.FunSuite:
       "SSLException → TLS 握手失败"
     )
     assert(
-      ProviderModelProbe.transportStage(new java.net.SocketTimeoutException("read timed out")).exists(_.contains("TCP")),
+      ProviderModelProbe
+        .transportStage(new java.net.SocketTimeoutException("read timed out"))
+        .exists(_.contains("TCP")),
       "SocketTimeoutException → 连接后等待超时（TCP 层）"
     )
     assertEquals(ProviderModelProbe.transportStage(new RuntimeException("weird")), None, "无类型化证据不编造阶段")

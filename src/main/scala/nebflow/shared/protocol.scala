@@ -16,7 +16,8 @@ object ContentBlock:
   case class Image(data: String, mediaType: String) extends ContentBlock:
     val `type` = "image"
 
-  case class ToolUse(id: String, name: String, input: JsonObject, delegatedTo: Option[Json] = None) extends ContentBlock:
+  case class ToolUse(id: String, name: String, input: JsonObject, delegatedTo: Option[Json] = None)
+      extends ContentBlock:
     val `type` = "tool_use"
 
   case class ToolResult(toolUseId: String, content: String, isError: Option[Boolean] = None) extends ContentBlock:

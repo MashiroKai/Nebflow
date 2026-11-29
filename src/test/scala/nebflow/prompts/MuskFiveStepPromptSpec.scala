@@ -48,7 +48,10 @@ class MuskFiveStepPromptSpec extends FunSuite:
       assert(text.contains("Step 3 — Simplify & optimize"), s"$face missing Step 3")
       assert(text.contains("Step 4 — Accelerate cycle time"), s"$face missing Step 4")
       assert(text.contains("Step 5 — Automate (only after Steps 2–4)"), s"$face missing Step 5")
-      assert(text.contains("Never automate a step you haven't tried to delete first."), s"$face missing automate-after-delete guard")
+      assert(
+        text.contains("Never automate a step you haven't tried to delete first."),
+        s"$face missing automate-after-delete guard"
+      )
 
     assert(nodeText != delegateText, "node and delegate prompts must remain distinct")
 

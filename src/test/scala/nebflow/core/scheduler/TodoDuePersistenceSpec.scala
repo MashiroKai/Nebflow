@@ -65,9 +65,15 @@ class TodoDuePersistenceSpec extends CatsEffectSuite:
     val at = java.time.Instant.parse("2035-01-01T09:00:00Z").toEpochMilli
     val converted = java.time.Instant.parse("2035-01-01T00:00:00Z").toEpochMilli
     val pending = TodoOccurrence.create("old", at, 0L)
-    val initial = legacy.as[ScheduledTask].toOption.get.copy(
-      due = Some(TodoDue.Weekly(1, "09:00", "Europe/London", "2035-01-01T09:00")),
-      nextDueAt = Some(at), occurrences = List(pending))
+    val initial = legacy
+      .as[ScheduledTask]
+      .toOption
+      .get
+      .copy(
+        due = Some(TodoDue.Weekly(1, "09:00", "Europe/London", "2035-01-01T09:00")),
+        nextDueAt = Some(at),
+        occurrences = List(pending)
+      )
     for
       _ <- store.addTask(initial)
       _ <- store.changeCreationZone("old", "Asia/Tokyo", converted + 1L)
@@ -83,9 +89,11 @@ class TodoDuePersistenceSpec extends CatsEffectSuite:
     val store = new ScheduledTaskStore(dir)
     val at = java.time.Instant.parse("2035-01-01T09:00:00Z").toEpochMilli
     val converted = java.time.Instant.parse("2035-01-01T00:00:00Z").toEpochMilli
-    val initial = legacy.as[ScheduledTask].toOption.get.copy(
-      due = Some(TodoDue.Weekly(1, "09:00", "Europe/London", "2035-01-01T09:00")),
-      nextDueAt = Some(at))
+    val initial = legacy
+      .as[ScheduledTask]
+      .toOption
+      .get
+      .copy(due = Some(TodoDue.Weekly(1, "09:00", "Europe/London", "2035-01-01T09:00")), nextDueAt = Some(at))
     for
       _ <- store.addTask(initial)
       _ <- store.changeCreationZone("old", "Asia/Tokyo", converted - 1L)
@@ -99,9 +107,11 @@ class TodoDuePersistenceSpec extends CatsEffectSuite:
     val at = java.time.Instant.parse("2035-01-01T09:00:00Z").toEpochMilli
     val converted = java.time.Instant.parse("2035-01-01T00:00:00Z").toEpochMilli
     val week = 7L * 86400000L
-    val initial = legacy.as[ScheduledTask].toOption.get.copy(
-      due = Some(TodoDue.Weekly(1, "09:00", "Europe/London", "2035-01-01T09:00")),
-      nextDueAt = Some(at))
+    val initial = legacy
+      .as[ScheduledTask]
+      .toOption
+      .get
+      .copy(due = Some(TodoDue.Weekly(1, "09:00", "Europe/London", "2035-01-01T09:00")), nextDueAt = Some(at))
     for
       _ <- store.addTask(initial)
       _ <- store.changeCreationZone("old", "Asia/Tokyo", converted + 2L * week + 1L)
@@ -120,8 +130,14 @@ class TodoDuePersistenceSpec extends CatsEffectSuite:
     val changed = java.time.Instant.parse("2035-01-01T00:00:00Z").toEpochMilli
     val pending = TodoOccurrence.create("old", at, 0L)
     val settled = TodoOccurrence.create("old", at - 86400000L, 0L).copy(settledAt = Some(at - 86400000L))
-    val initial = legacy.as[ScheduledTask].toOption.get.copy(
-      due = Some(TodoDue.Once(at, "Europe/London", "2035-01-01T09:00", None)), occurrences = List(pending, settled))
+    val initial = legacy
+      .as[ScheduledTask]
+      .toOption
+      .get
+      .copy(
+        due = Some(TodoDue.Once(at, "Europe/London", "2035-01-01T09:00", None)),
+        occurrences = List(pending, settled)
+      )
     for
       _ <- store.addTask(initial)
       _ <- new ScheduledTaskStore(dir).changeCreationZone("old", "Asia/Tokyo", changed + 1L)
@@ -141,8 +157,11 @@ class TodoDuePersistenceSpec extends CatsEffectSuite:
     val changed = java.time.Instant.parse("2035-01-01T00:00:00Z").toEpochMilli
     val editAt = changed - 1000L
     val occurrence = TodoOccurrence.create("old", at, 0L)
-    val initial = legacy.as[ScheduledTask].toOption.get.copy(
-      due = Some(TodoDue.Once(at, "Europe/London", "2035-01-01T09:00", None)), occurrences = List(occurrence))
+    val initial = legacy
+      .as[ScheduledTask]
+      .toOption
+      .get
+      .copy(due = Some(TodoDue.Once(at, "Europe/London", "2035-01-01T09:00", None)), occurrences = List(occurrence))
     for
       _ <- store.addTask(initial)
       _ <- store.changeCreationZone("old", "Asia/Tokyo", editAt)
@@ -161,8 +180,11 @@ class TodoDuePersistenceSpec extends CatsEffectSuite:
     val at = java.time.Instant.parse("2035-01-01T00:00:00Z").toEpochMilli
     val changed = java.time.Instant.parse("2035-01-01T09:00:00Z").toEpochMilli
     val occurrence = TodoOccurrence.create("old", at, 0L)
-    val initial = legacy.as[ScheduledTask].toOption.get.copy(
-      due = Some(TodoDue.Once(at, "Asia/Tokyo", "2035-01-01T09:00", None)), occurrences = List(occurrence))
+    val initial = legacy
+      .as[ScheduledTask]
+      .toOption
+      .get
+      .copy(due = Some(TodoDue.Once(at, "Asia/Tokyo", "2035-01-01T09:00", None)), occurrences = List(occurrence))
     for
       _ <- store.addTask(initial)
       _ <- store.changeCreationZone("old", "Europe/London", at + 1L)
@@ -181,26 +203,48 @@ class TodoDuePersistenceSpec extends CatsEffectSuite:
     val at = java.time.Instant.parse("2035-01-01T00:00:00Z").toEpochMilli
     val old = TodoDue.Once(at, "Asia/Tokyo", "2035-01-01T09:00", None)
     val current = TodoDue.Once(at, "America/New_York", "2034-12-31T19:00", None)
-    val initial = legacy.as[ScheduledTask].toOption.get.copy(due = Some(current), dueRuleVersion = 1L,
-      dueRuleHistory = List(TodoRuleSnapshot(0L, old)), occurrences = List(TodoOccurrence.create("old", at, 0L)))
+    val initial = legacy
+      .as[ScheduledTask]
+      .toOption
+      .get
+      .copy(
+        due = Some(current),
+        dueRuleVersion = 1L,
+        dueRuleHistory = List(TodoRuleSnapshot(0L, old)),
+        occurrences = List(TodoOccurrence.create("old", at, 0L))
+      )
     for
       _ <- store.addTask(initial)
       _ <- store.changeCreationZone("old", "Europe/London", at - 1L)
       saved <- store.loadTasks("s1")
-    yield assertEquals(saved.head.occurrences.head.scheduledAt,
-      java.time.Instant.parse("2035-01-01T09:00:00Z").toEpochMilli)
+    yield assertEquals(
+      saved.head.occurrences.head.scheduledAt,
+      java.time.Instant.parse("2035-01-01T09:00:00Z").toEpochMilli
+    )
 
   test("zone correction uses the materializer gap and overlap resolution"):
     val dir = os.temp.dir(prefix = "occurrence-edit-dst-")
     val store = new ScheduledTaskStore(dir)
     val gap = java.time.Instant.parse("2025-03-09T02:30:00Z").toEpochMilli
     val overlap = java.time.Instant.parse("2025-11-02T01:30:00Z").toEpochMilli
-    val first = legacy.as[ScheduledTask].toOption.get.copy(id = "gap",
-      due = Some(TodoDue.Once(gap, "Europe/London", "2025-03-09T02:30", None)),
-      occurrences = List(TodoOccurrence.create("gap", gap, 0L)))
-    val second = legacy.as[ScheduledTask].toOption.get.copy(id = "overlap",
-      due = Some(TodoDue.Once(overlap, "Europe/London", "2025-11-02T01:30", None)),
-      occurrences = List(TodoOccurrence.create("overlap", overlap, 0L)))
+    val first = legacy
+      .as[ScheduledTask]
+      .toOption
+      .get
+      .copy(
+        id = "gap",
+        due = Some(TodoDue.Once(gap, "Europe/London", "2025-03-09T02:30", None)),
+        occurrences = List(TodoOccurrence.create("gap", gap, 0L))
+      )
+    val second = legacy
+      .as[ScheduledTask]
+      .toOption
+      .get
+      .copy(
+        id = "overlap",
+        due = Some(TodoDue.Once(overlap, "Europe/London", "2025-11-02T01:30", None)),
+        occurrences = List(TodoOccurrence.create("overlap", overlap, 0L))
+      )
     for
       _ <- store.addTask(first)
       _ <- store.addTask(second)
@@ -208,28 +252,37 @@ class TodoDuePersistenceSpec extends CatsEffectSuite:
       _ <- store.changeCreationZone("overlap", "America/New_York", 0L)
       rows <- store.loadTasks("s1")
     yield
-      assertEquals(rows.find(_.id == "gap").get.occurrences.head.scheduledAt,
-        java.time.Instant.parse("2025-03-09T07:00:00Z").toEpochMilli)
-      assertEquals(rows.find(_.id == "overlap").get.occurrences.head.scheduledAt,
-        java.time.Instant.parse("2025-11-02T05:30:00Z").toEpochMilli)
+      assertEquals(
+        rows.find(_.id == "gap").get.occurrences.head.scheduledAt,
+        java.time.Instant.parse("2025-03-09T07:00:00Z").toEpochMilli
+      )
+      assertEquals(
+        rows.find(_.id == "overlap").get.occurrences.head.scheduledAt,
+        java.time.Instant.parse("2025-11-02T05:30:00Z").toEpochMilli
+      )
 
   test("claim holds the store lock while a competing zone correction waits"):
     val dir = os.temp.dir(prefix = "occurrence-claim-lock-")
     val store = new ScheduledTaskStore(dir)
     val at = java.time.Instant.parse("2035-01-01T09:00:00Z").toEpochMilli
     val occurrence = TodoOccurrence.create("old", at, 0L)
-    val initial = legacy.as[ScheduledTask].toOption.get.copy(
-      due = Some(TodoDue.Once(at, "Europe/London", "2035-01-01T09:00", None)), occurrences = List(occurrence))
+    val initial = legacy
+      .as[ScheduledTask]
+      .toOption
+      .get
+      .copy(due = Some(TodoDue.Once(at, "Europe/London", "2035-01-01T09:00", None)), occurrences = List(occurrence))
     for
       _ <- store.addTask(initial)
       entered <- cats.effect.Deferred[IO, Unit]
       release <- cats.effect.Deferred[IO, Unit]
       editStarted <- cats.effect.Deferred[IO, Unit]
-      claimant <- store.claimOccurrenceWithHook("old", occurrence.key, at,
-        entered.complete(()).void *> release.get).start
+      claimant <- store
+        .claimOccurrenceWithHook("old", occurrence.key, at, entered.complete(()).void *> release.get)
+        .start
       _ <- entered.get
-      editor <- new ScheduledTaskStore(dir).changeCreationZoneWithHook("old", "Asia/Tokyo", at,
-        IO.unit, editStarted.complete(()).void).start
+      editor <- new ScheduledTaskStore(dir)
+        .changeCreationZoneWithHook("old", "Asia/Tokyo", at, IO.unit, editStarted.complete(()).void)
+        .start
       _ <- editStarted.get
       _ <- release.complete(())
       claimed <- claimant.joinWithNever
@@ -245,18 +298,23 @@ class TodoDuePersistenceSpec extends CatsEffectSuite:
     val at = java.time.Instant.parse("2035-01-01T09:00:00Z").toEpochMilli
     val changed = java.time.Instant.parse("2035-01-01T00:00:00Z").toEpochMilli
     val occurrence = TodoOccurrence.create("old", at, 0L)
-    val initial = legacy.as[ScheduledTask].toOption.get.copy(
-      due = Some(TodoDue.Once(at, "Europe/London", "2035-01-01T09:00", None)), occurrences = List(occurrence))
+    val initial = legacy
+      .as[ScheduledTask]
+      .toOption
+      .get
+      .copy(due = Some(TodoDue.Once(at, "Europe/London", "2035-01-01T09:00", None)), occurrences = List(occurrence))
     for
       _ <- store.addTask(initial)
       entered <- cats.effect.Deferred[IO, Unit]
       release <- cats.effect.Deferred[IO, Unit]
       claimStarted <- cats.effect.Deferred[IO, Unit]
-      editor <- store.changeCreationZoneWithHook("old", "Asia/Tokyo", changed,
-        entered.complete(()).void *> release.get).start
+      editor <- store
+        .changeCreationZoneWithHook("old", "Asia/Tokyo", changed, entered.complete(()).void *> release.get)
+        .start
       _ <- entered.get
-      claimant <- new ScheduledTaskStore(dir).claimOccurrenceWithHook("old", occurrence.key, at,
-        IO.unit, claimStarted.complete(()).void).start
+      claimant <- new ScheduledTaskStore(dir)
+        .claimOccurrenceWithHook("old", occurrence.key, at, IO.unit, claimStarted.complete(()).void)
+        .start
       _ <- claimStarted.get
       _ <- release.complete(())
       _ <- editor.joinWithNever
@@ -272,8 +330,11 @@ class TodoDuePersistenceSpec extends CatsEffectSuite:
     val at = java.time.Instant.parse("2035-01-01T09:00:00Z").toEpochMilli
     val changed = java.time.Instant.parse("2035-01-01T00:00:00Z").toEpochMilli
     val occurrence = TodoOccurrence.create("old", at, 0L)
-    val initial = legacy.as[ScheduledTask].toOption.get.copy(
-      due = Some(TodoDue.Once(at, "Europe/London", "2035-01-01T09:00", None)), occurrences = List(occurrence))
+    val initial = legacy
+      .as[ScheduledTask]
+      .toOption
+      .get
+      .copy(due = Some(TodoDue.Once(at, "Europe/London", "2035-01-01T09:00", None)), occurrences = List(occurrence))
     for
       _ <- store.addTask(initial)
       _ <- store.changeCreationZone("old", "Asia/Tokyo", changed)
@@ -289,8 +350,11 @@ class TodoDuePersistenceSpec extends CatsEffectSuite:
     val store = new ScheduledTaskStore(dir)
     val at = java.time.Instant.parse("2035-01-01T09:00:00Z").toEpochMilli
     val occurrence = TodoOccurrence.create("old", at, 0L)
-    val initial = legacy.as[ScheduledTask].toOption.get.copy(
-      due = Some(TodoDue.Once(at, "Europe/London", "2035-01-01T09:00", None)), occurrences = List(occurrence))
+    val initial = legacy
+      .as[ScheduledTask]
+      .toOption
+      .get
+      .copy(due = Some(TodoDue.Once(at, "Europe/London", "2035-01-01T09:00", None)), occurrences = List(occurrence))
     for
       _ <- store.addTask(initial)
       claimed <- store.claimOccurrence("old", occurrence.key, at)
@@ -345,7 +409,10 @@ class TodoDuePersistenceSpec extends CatsEffectSuite:
     assertEquals(decoded.asJson.hcursor.get[String]("originalOffset").toOption, Some("-05:00"))
     val noOffset = once.mapObject(_.remove("originalOffset"))
     assert(noOffset.as[TodoDue].isRight, "missing originalOffset must decode")
-    assertEquals(noOffset.as[TodoDue].toOption.get.asJson.hcursor.get[Option[String]]("originalOffset").toOption, Some(None))
+    assertEquals(
+      noOffset.as[TodoDue].toOption.get.asJson.hcursor.get[Option[String]]("originalOffset").toOption,
+      Some(None)
+    )
     assert(once.deepMerge(Json.obj("originalOffset" -> Json.Null)).as[TodoDue].isRight)
     assert(once.deepMerge(Json.obj("originalOffset" -> Json.fromString("invalid"))).as[TodoDue].isLeft)
     assert(once.mapObject(_.remove("zoneId")).as[TodoDue].isLeft)
@@ -484,9 +551,16 @@ class TodoDuePersistenceSpec extends CatsEffectSuite:
     val first = TodoDue.Weekly(1, "09:00", "Europe/London", "2024-01-01T09:00")
     val changed = TodoDue.Weekly(2, "09:00", "Europe/London", "2024-01-02T09:00")
     val occurrence = TodoOccurrence.create("old", 1000L, 0L).copy(nextReminderAt = Some(1200L))
-    val initial = legacy.as[ScheduledTask].toOption.get.copy(
-      name = Some("series"), source = Some("engine"), due = Some(first), occurrences = List(occurrence)
-    )
+    val initial = legacy
+      .as[ScheduledTask]
+      .toOption
+      .get
+      .copy(
+        name = Some("series"),
+        source = Some("engine"),
+        due = Some(first),
+        occurrences = List(occurrence)
+      )
     for
       _ <- store.addTask(initial)
       rearm <- store.upsertTaskByName(initial.copy(sessionId = "s2", due = Some(changed), occurrences = Nil))
@@ -739,8 +813,14 @@ class TodoDuePersistenceSpec extends CatsEffectSuite:
     val changed = TodoDue.Weekly(2, "09:00", "Europe/London", "2024-01-02T09:00")
     val occurrence = TodoOccurrence.create("old", 1000L, 0L)
     val original = legacy.as[ScheduledTask].toOption.get.copy(due = Some(first), occurrences = List(occurrence))
-    val propagated = original.copy(sessionId = "s2", revision = 1L, due = Some(changed), dueRuleVersion = 1L,
-      dueRuleHistory = List(TodoRuleSnapshot(0L, first)), occurrences = Nil)
+    val propagated = original.copy(
+      sessionId = "s2",
+      revision = 1L,
+      due = Some(changed),
+      dueRuleVersion = 1L,
+      dueRuleHistory = List(TodoRuleSnapshot(0L, first)),
+      occurrences = Nil
+    )
     for
       _ <- store.addTask(original)
       result <- store.saveTasks("s2", List(propagated)).attempt

@@ -14,7 +14,15 @@ private[nebflow] object MountPendingStore:
     case Approved, Rejected, Expired, Superseded
 
   def open(db: DbHandle, requestId: String, root: String, session: String, agent: String, payload: Json): IO[Long] =
-    db.openPending(PendingRecord.PendingCard(requestId, PendingRecord.KindPluginMount, root, session, agent, "Plugin mount", payload))
+    db.openPending(
+      PendingRecord.PendingCard(requestId, PendingRecord.KindPluginMount, root, session, agent, "Plugin mount", payload)
+    )
 
   def close(db: DbHandle, requestId: String, terminal: Terminal, now: Long): IO[Boolean] =
-    db.closePending(PendingStream.Permission, requestId, "mount-approval", terminal.toString.toLowerCase(java.util.Locale.ROOT), now)
+    db.closePending(
+      PendingStream.Permission,
+      requestId,
+      "mount-approval",
+      terminal.toString.toLowerCase(java.util.Locale.ROOT),
+      now
+    )

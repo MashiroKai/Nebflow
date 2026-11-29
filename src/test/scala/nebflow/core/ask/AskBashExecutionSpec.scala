@@ -196,7 +196,7 @@ final class AskBashExecutionSpec extends CatsEffectSuite:
     }
   }
 
-  */
+   */
   test("Ask executes ordinary Bash including printf and returns output") {
     fixture.use { root =>
       val system = ActorSystem("ask-bash-execution")

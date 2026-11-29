@@ -365,7 +365,7 @@ class WikiServiceSpec extends CatsEffectSuite:
       mkRel <- svc.docMeta(Some("alpha"), Some("meta-marker.md"), None)
       none0 <- svc.docMeta(Some("alpha"), Some("a.md"), None)
       outside <- svc.docMeta(None, None, Some("/tmp/not-a-vault/x.md"))
-    yield {
+    yield
       val fmj = fm.toOption.get
       assert(
         fmj.hcursor.get[String]("summarySource").toOption.contains("frontmatter"),
@@ -394,7 +394,7 @@ class WikiServiceSpec extends CatsEffectSuite:
 
       // vault 外的路径 ⇒ 明确报错，不猜
       assert(outside.isLeft)
-    }).guarantee(IO {
+    ).guarantee(IO {
       os.remove(fmDoc)
       os.remove(mkDoc)
       os.remove.all(gammaRoot)

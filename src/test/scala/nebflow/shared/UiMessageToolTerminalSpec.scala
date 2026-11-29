@@ -55,9 +55,11 @@ class UiMessageToolTerminalSpec extends CatsEffectSuite:
 
   test("旧版读含假设字段的 UI 存档并写回时保留已知字段而丢弃未知字段"):
     val plain = Json.obj("type" -> "user".asJson, "text" -> "fixture".asJson)
-    val withFuture = plain.deepMerge(Json.obj(
-      "askTurn" -> Json.obj("turnId" -> "t1".asJson, "status" -> "running".asJson)
-    ))
+    val withFuture = plain.deepMerge(
+      Json.obj(
+        "askTurn" -> Json.obj("turnId" -> "t1".asJson, "status" -> "running".asJson)
+      )
+    )
     val input = tmp / "compat-input.ui.json"
     val output = tmp / "compat-output.ui.json"
     os.write.over(input, Json.arr(withFuture).noSpaces, createFolders = true)

@@ -54,7 +54,10 @@ class PluginMcpManager private (
     // （无子进程、不进 serverRefs/sessionRefs——工具实现在引擎内，挂载即授权）。
     // release 对 engine-only 是安全 no-op；权限随持有 ID 的会话定义消亡，旧 ID 本身不被撤销。
     val engineIds: List[String] =
-      plugins.filter(_.engineTools.nonEmpty).map(p => PluginMcpManager.serverIdFor(p.name, PluginRegistry.EngineServerName)).distinct
+      plugins
+        .filter(_.engineTools.nonEmpty)
+        .map(p => PluginMcpManager.serverIdFor(p.name, PluginRegistry.EngineServerName))
+        .distinct
     if wanted.isEmpty then IO.pure(Right(PluginMcpManager.Grant(engineIds)))
     else
       for

@@ -43,8 +43,10 @@ class LogtoIdentityReaderSpec extends FunSuite:
     val dir = Files.createTempDirectory("ppc-m2m")
     val f = dir.resolve("m2m.env")
     assertEquals(LogtoIdentityReader.loadM2M(f).isDefined, false)
-    Files.writeString(f,
-      "LOGTO_ENDPOINT=https://auth.example\nLOGTO_M2M_CLIENT_ID=id1\nLOGTO_M2M_CLIENT_SECRET=sec1\nLOGTO_MANAGEMENT_RESOURCE=https://auth.example/api\n")
+    Files.writeString(
+      f,
+      "LOGTO_ENDPOINT=https://auth.example\nLOGTO_M2M_CLIENT_ID=id1\nLOGTO_M2M_CLIENT_SECRET=sec1\nLOGTO_MANAGEMENT_RESOURCE=https://auth.example/api\n"
+    )
     val m = LogtoIdentityReader.loadM2M(f)
     assert(m.isDefined)
     assert(!m.get.toString.contains("sec1"))
@@ -59,10 +61,12 @@ class LogtoIdentityReaderSpec extends FunSuite:
   test("parseGoogle：无 google 键 ⇒ 未绑定；无 email 时账号为空串"):
     assertEquals(
       LogtoIdentityReader.parseGoogle("""{"identities":{"github":{"userId":"g"}}}"""),
-      Some(LogtoIdentityReader.GoogleReading.Unbound))
+      Some(LogtoIdentityReader.GoogleReading.Unbound)
+    )
     assertEquals(
       LogtoIdentityReader.parseGoogle("""{"identities":{"google":{"userId":"u"}}}"""),
-      Some(LogtoIdentityReader.GoogleReading.Bound("")))
+      Some(LogtoIdentityReader.GoogleReading.Bound(""))
+    )
 
   test("parseGoogle：非 JSON / 缺 identities ⇒ None（未知）"):
     assertEquals(LogtoIdentityReader.parseGoogle("not json"), None)
@@ -71,7 +75,9 @@ class LogtoIdentityReaderSpec extends FunSuite:
   test("toStatusJson 线上形态：绑定带 account，未绑定只有 bound=false"):
     assertEquals(
       LogtoIdentityReader.toStatusJson(LogtoIdentityReader.GoogleReading.Bound("a@b.c")),
-      Json.obj("bound" -> Json.True, "account" -> Json.fromString("a@b.c")))
+      Json.obj("bound" -> Json.True, "account" -> Json.fromString("a@b.c"))
+    )
     assertEquals(
       LogtoIdentityReader.toStatusJson(LogtoIdentityReader.GoogleReading.Unbound),
-      Json.obj("bound" -> Json.False))
+      Json.obj("bound" -> Json.False)
+    )

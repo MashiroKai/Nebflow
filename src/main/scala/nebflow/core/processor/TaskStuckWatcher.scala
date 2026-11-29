@@ -801,7 +801,9 @@ object TaskStuckWatcher:
                     // 预算」（与 stopCounts 同点、同纪律）；全链预算 / 冷却窗 / 互斥点 2 状态
                     // **保留**（它们的语义是跨代次的）。
                     ledger.update(m =>
-                      m.view.map { case (k, l) => (k, if activeStuckIds.contains(k) then l else l.copy(genAttempts = 0)) }.toMap
+                      m.view.map { case (k, l) =>
+                        (k, if activeStuckIds.contains(k) then l else l.copy(genAttempts = 0))
+                      }.toMap
                     ) *>
                     // ── node-stuck 通报（node-stuck-notify 批，2026-09-11）──────────────────
                     // 排在恢复链**之前**：先在**同一拍**里把「这个节点卡了/挂了多久、你有哪些
@@ -856,7 +858,8 @@ object TaskStuckWatcher:
                           val toolPhaseMs = if rec.currentToolStartedAt > 0 then now - rec.currentToolStartedAt else 0L
                           val assessment = StuckAssessment(
                             secs = idleMs / 1000,
-                            reason = s"runtime cwd gone, session silent for ${idleMs / 1000}s (env-lost probe; class 3)",
+                            reason =
+                              s"runtime cwd gone, session silent for ${idleMs / 1000}s (env-lost probe; class 3)",
                             branch = BranchEnvLost,
                             agentIdleMs = idleMs,
                             toolPhaseMs = toolPhaseMs,
@@ -1765,7 +1768,14 @@ object TaskStuckWatcher:
                               s"TaskStuckWatcher: ${rec.sessionId} still stuck (attempt $attempts) and supervisor is dead — " +
                                 "forcing terminal settlement directly"
                             ) *>
-                              forceSettleDeadSession(resources, wsHub, rec, stopCounts, detail, System.currentTimeMillis())
+                              forceSettleDeadSession(
+                                resources,
+                                wsHub,
+                                rec,
+                                stopCounts,
+                                detail,
+                                System.currentTimeMillis()
+                              )
                         }
                       case None =>
                         logger.warn(

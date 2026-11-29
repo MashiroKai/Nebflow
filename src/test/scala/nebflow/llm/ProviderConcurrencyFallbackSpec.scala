@@ -85,11 +85,18 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     assertEquals(occupied.size, owners.size)
     assertEquals(occupied.toSet, owners)
     assertEquals(queued.distinct.size, queued.size)
-    assert(queued.forall(actor => c.ruleReferences.get(actor).exists(refs => refs.pin.isEmpty && refs.references.nonEmpty)))
+    assert(
+      queued.forall(actor => c.ruleReferences.get(actor).exists(refs => refs.pin.isEmpty && refs.references.nonEmpty))
+    )
     assert(queued.forall(actor => !owners.contains(actor)))
     assertEquals(occupied.distinct.size, occupied.size)
 
-  private def productionSpawnFixture(system: ActorSystem, ledgerFactory: IO[ProviderConcurrency] = ProviderConcurrency.create(), beforeTicketedSpawn: IO[Unit] = IO.unit, beforeTicketRelease: IO[Unit] = IO.unit)(check: (SharedResources, nebflow.core.node.NodeRunner.SpawnParams, ProviderConcurrency) => IO[Unit]): Unit = {
+  private def productionSpawnFixture(
+    system: ActorSystem,
+    ledgerFactory: IO[ProviderConcurrency] = ProviderConcurrency.create(),
+    beforeTicketedSpawn: IO[Unit] = IO.unit,
+    beforeTicketRelease: IO[Unit] = IO.unit
+  )(check: (SharedResources, nebflow.core.node.NodeRunner.SpawnParams, ProviderConcurrency) => IO[Unit]): Unit =
     val root = os.temp.dir(prefix = "rule-spawn-")
     val previous = PathUtil.dataRoot
     PathUtil.setDataRoot(root)
@@ -106,27 +113,49 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
         overrides <- IO.ref(Map.empty[String, ModelCandidate])
         muted <- IO.ref(false)
         resources = SharedResources(
-          llm = null, dispatcher = dispatcher, sessionStore = SessionStore(root / "sessions", root / "tasks"),
-          projectRoot = os.pwd, thinkingConfigRef = thinking, rateLimiter = rateLimiter,
-          fileChangeTracker = tracker, contextWindow = 100000, agentLibrary = new AgentLibrary(root / "agents"),
-          taskStore = nebflow.core.task.FileTaskStore, historyArchiver = nebflow.core.compact.HistoryArchiver.fileSystem(root / "archives"),
-          fileLockManager = locks, sessionModelOverrides = overrides,
-          providerRegistry = new ProviderRegistry(configRef, NullBackend), providerConcurrency = ledger,
-          healthMonitor = nebflow.llm.ProviderHealthMonitor(null), actorSystem = system,
-          subAgentTaskStore = new SubAgentTaskStore(root / "subagent-tasks"), voiceMutedRef = muted,
-          beforeTicketedSpawn = beforeTicketedSpawn, beforeTicketRelease = beforeTicketRelease
+          llm = null,
+          dispatcher = dispatcher,
+          sessionStore = SessionStore(root / "sessions", root / "tasks"),
+          projectRoot = os.pwd,
+          thinkingConfigRef = thinking,
+          rateLimiter = rateLimiter,
+          fileChangeTracker = tracker,
+          contextWindow = 100000,
+          agentLibrary = new AgentLibrary(root / "agents"),
+          taskStore = nebflow.core.task.FileTaskStore,
+          historyArchiver = nebflow.core.compact.HistoryArchiver.fileSystem(root / "archives"),
+          fileLockManager = locks,
+          sessionModelOverrides = overrides,
+          providerRegistry = new ProviderRegistry(configRef, NullBackend),
+          providerConcurrency = ledger,
+          healthMonitor = nebflow.llm.ProviderHealthMonitor(null),
+          actorSystem = system,
+          subAgentTaskStore = new SubAgentTaskStore(root / "subagent-tasks"),
+          voiceMutedRef = muted,
+          beforeTicketedSpawn = beforeTicketedSpawn,
+          beforeTicketRelease = beforeTicketRelease
         )
         params = nebflow.core.node.NodeRunner.SpawnParams(
-          agentDef = AgentDef(name = "rule-spawn", description = "test", tools = Nil, model = Some(AgentModelConfig(Some("a/m1"), Nil))),
-          resources = resources, sessionId = "rule-spawn", sessionName = "rule-spawn", depth = 0,
-          parentRef = None, wsSend = _ => IO.unit, admissionGuard = false, ruleKind = AgentKind.Root
+          agentDef = AgentDef(
+            name = "rule-spawn",
+            description = "test",
+            tools = Nil,
+            model = Some(AgentModelConfig(Some("a/m1"), Nil))
+          ),
+          resources = resources,
+          sessionId = "rule-spawn",
+          sessionName = "rule-spawn",
+          depth = 0,
+          parentRef = None,
+          wsSend = _ => IO.unit,
+          admissionGuard = false,
+          ruleKind = AgentKind.Root
         )
         _ <- check(resources, params, ledger)
       yield ()
     }
     try program.guarantee(system.stopAll).unsafeRunSync()
     finally PathUtil.setDataRoot(previous)
-  }
 
   test("real ticketed spawn rejects an independent request in the reserved window") {
     val entered = cats.effect.Deferred.unsafe[IO, Unit]
@@ -146,10 +175,21 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
           _ <- system.stop(ref)
           done <- ledger.ruleSnapshot
         yield
-          assert(duplicate.swap.toOption.exists(_.getMessage.contains("spawn-already-reserved")), "independent duplicate must be rejected while reserved")
+          assert(
+            duplicate.swap.toOption.exists(_.getMessage.contains("spawn-already-reserved")),
+            "independent duplicate must be rejected while reserved"
+          )
           assertEquals(count, 1, "duplicate must not reach actor creation")
-          assert(reserved._1.ruleReferences.get("rule-spawn").flatMap(_.spawnState).exists(_.isInstanceOf[ProviderConcurrency.Reserved]))
-          assert(done._1.byProvider.isEmpty && done._1.ruleReferences.isEmpty, "terminal release must clear the reservation")
+          assert(
+            reserved._1.ruleReferences
+              .get("rule-spawn")
+              .flatMap(_.spawnState)
+              .exists(_.isInstanceOf[ProviderConcurrency.Reserved])
+          )
+          assert(
+            done._1.byProvider.isEmpty && done._1.ruleReferences.isEmpty,
+            "terminal release must clear the reservation"
+          )
         ).guarantee(gate.complete(()).void *> first.cancel)
       }
     }
@@ -159,9 +199,14 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     val attempts = Ref.unsafe[IO, Int](0)
     val settlements = Ref.unsafe[IO, Int](0)
     val system = ActorSystem("failure-window")
-    val hook = attempts.getAndUpdate(_ + 1).flatMap(n => if n == 0 then IO.raiseError(new RuntimeException("injected-before-create")) else IO.unit)
-    val factory = ProviderConcurrency.createWithClock(ProviderConcurrency.empty, IO.monotonic,
-      afterLock = name => if name == "spawn-settled" then settlements.update(_ + 1) else IO.unit)
+    val hook = attempts
+      .getAndUpdate(_ + 1)
+      .flatMap(n => if n == 0 then IO.raiseError(new RuntimeException("injected-before-create")) else IO.unit)
+    val factory = ProviderConcurrency.createWithClock(
+      ProviderConcurrency.empty,
+      IO.monotonic,
+      afterLock = name => if name == "spawn-settled" then settlements.update(_ + 1) else IO.unit
+    )
     productionSpawnFixture(system, factory, hook) { (resources, params, ledger) =>
       for
         failed <- resources.spawnAgentActor(system, params).attempt
@@ -173,7 +218,10 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       yield
         assert(failed.swap.toOption.exists(_.getMessage == "injected-before-create"))
         assertEquals(settled, 1, "failed reservation settles exactly once")
-        assert(released._1.byProvider.isEmpty && released._1.ruleReferences.isEmpty, "failure must clear the reservation")
+        assert(
+          released._1.byProvider.isEmpty && released._1.ruleReferences.isEmpty,
+          "failure must clear the reservation"
+        )
         assert(retried.isRight, s"same-key retry must succeed: $retried")
         assert(done._1.byProvider.isEmpty && done._1.ruleReferences.isEmpty, "retry termination must clear the ledger")
     }
@@ -185,9 +233,13 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     val attempts = Ref.unsafe[IO, Int](0)
     val settlements = Ref.unsafe[IO, Int](0)
     val system = ActorSystem("cancel-window")
-    val hook = attempts.getAndUpdate(_ + 1).flatMap(n => if n == 0 then entered.complete(()).void *> gate.get else IO.unit)
-    val factory = ProviderConcurrency.createWithClock(ProviderConcurrency.empty, IO.monotonic,
-      afterLock = name => if name == "spawn-settled" then settlements.update(_ + 1) else IO.unit)
+    val hook =
+      attempts.getAndUpdate(_ + 1).flatMap(n => if n == 0 then entered.complete(()).void *> gate.get else IO.unit)
+    val factory = ProviderConcurrency.createWithClock(
+      ProviderConcurrency.empty,
+      IO.monotonic,
+      afterLock = name => if name == "spawn-settled" then settlements.update(_ + 1) else IO.unit
+    )
     productionSpawnFixture(system, factory, hook) { (resources, params, ledger) =>
       resources.spawnAgentActor(system, params).start.flatMap { first =>
         (for
@@ -202,9 +254,15 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
         yield
           assert(outcome.isInstanceOf[cats.effect.kernel.Outcome.Canceled[?, ?, ?]])
           assertEquals(settled, 1, "canceled reservation settles exactly once")
-          assert(released._1.byProvider.isEmpty && released._1.ruleReferences.isEmpty, "cancellation must clear the reservation")
+          assert(
+            released._1.byProvider.isEmpty && released._1.ruleReferences.isEmpty,
+            "cancellation must clear the reservation"
+          )
           assert(retried.isRight, s"same-key retry must succeed: $retried")
-          assert(done._1.byProvider.isEmpty && done._1.ruleReferences.isEmpty, "retry termination must clear the ledger")
+          assert(
+            done._1.byProvider.isEmpty && done._1.ruleReferences.isEmpty,
+            "retry termination must clear the ledger"
+          )
         ).guarantee(gate.complete(()).void *> first.cancel)
       }
     }
@@ -217,32 +275,65 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     val restartResult = cats.effect.Deferred.unsafe[IO, Either[Throwable, nebflow.actor.ActorRef[AgentCommand]]]
     val settlements = Ref.unsafe[IO, Int](0)
     val releaseHook = entered.complete(()).void *> gate.get
-    val factory = ProviderConcurrency.createWithClock(ProviderConcurrency.empty, IO.monotonic,
-      afterLock = name => if name == "spawn-settled" then settlements.update(_ + 1) else IO.unit)
+    val factory = ProviderConcurrency.createWithClock(
+      ProviderConcurrency.empty,
+      IO.monotonic,
+      afterLock = name => if name == "spawn-settled" then settlements.update(_ + 1) else IO.unit
+    )
     productionSpawnFixture(system, factory, beforeTicketRelease = releaseHook) { (resources, original, ledger) =>
       val params = original.copy(ruleKind = AgentKind.Delegate)
       val parent = "supervised-parent"
       val child = params.sessionId
       (for
-        _ <- resources.subAgentTaskStore.recordTask(SubAgentTask(
-          taskId = child, parentSessionId = parent, agentName = "rule-spawn", prompt = "test",
-          description = "test", status = "running", retryCount = 0,
-          spawnedAt = System.currentTimeMillis(), completedAt = None, lastError = None, source = "subtask"))
+        _ <- resources.subAgentTaskStore.recordTask(
+          SubAgentTask(
+            taskId = child,
+            parentSessionId = parent,
+            agentName = "rule-spawn",
+            prompt = "test",
+            description = "test",
+            status = "running",
+            retryCount = 0,
+            spawnedAt = System.currentTimeMillis(),
+            completedAt = None,
+            lastError = None,
+            source = "subtask"
+          )
+        )
         first <- resources.spawnAgentActor(system, params)
-        supervisor <- system.spawn(nebflow.agent.BackoffSupervisor(
-          childRef = first,
-          childSpawnFn = (sys, messages) => resources.spawnAgentActor(sys, params.copy(initialMessages = messages, withTracking = false))
-            .attempt.flatTap(r => restartResult.complete(r).void).rethrow,
-          childName = child, parentRef = None, description = "test", agentName = "rule-spawn",
-          subagentId = child, parentSessionId = parent, resources = resources, initialPrompt = "test",
-          source = "subtask", minBackoff = 1.millis, maxBackoff = 1.millis), "supervised-window-parent")
+        supervisor <- system.spawn(
+          nebflow.agent.BackoffSupervisor(
+            childRef = first,
+            childSpawnFn = (sys, messages) =>
+              resources
+                .spawnAgentActor(sys, params.copy(initialMessages = messages, withTracking = false))
+                .attempt
+                .flatTap(r => restartResult.complete(r).void)
+                .rethrow,
+            childName = child,
+            parentRef = None,
+            description = "test",
+            agentName = "rule-spawn",
+            subagentId = child,
+            parentSessionId = parent,
+            resources = resources,
+            initialPrompt = "test",
+            source = "subtask",
+            minBackoff = 1.millis,
+            maxBackoff = 1.millis
+          ),
+          "supervised-window-parent"
+        )
         _ <- first ! AgentCommand.Stop("test-stop")
         _ <- entered.get.timeout(10.seconds)
         held <- ledger.ruleSnapshot
         _ <- gate.complete(())
         result <- restartResult.get.timeout(15.seconds)
         settled <- settlements.get
-        _ = assert(held._1.ruleReferences.get(child).flatMap(_.spawnState).exists(_.isInstanceOf[ProviderConcurrency.Live]), "old ticket remains live until release gate opens")
+        _ = assert(
+          held._1.ruleReferences.get(child).flatMap(_.spawnState).exists(_.isInstanceOf[ProviderConcurrency.Live]),
+          "old ticket remains live until release gate opens"
+        )
         _ = assert(result.isRight, s"supervised restart must not fail while old ticket releases: $result")
         _ = assertEquals(settled, 1, "the old ticket must settle exactly once before restart")
         _ <- system.stop(supervisor)
@@ -256,10 +347,19 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       for
         ref <- resources.spawnAgentActor(system, params)
         live <- ledger.ruleSnapshot
-        _ = assert(live._1.ruleReferences.get("rule-spawn").flatMap(_.spawnState).exists(_.isInstanceOf[ProviderConcurrency.Live]), "production spawn must promote rule reservation to Live")
+        _ = assert(
+          live._1.ruleReferences
+            .get("rule-spawn")
+            .flatMap(_.spawnState)
+            .exists(_.isInstanceOf[ProviderConcurrency.Live]),
+          "production spawn must promote rule reservation to Live"
+        )
         _ <- system.stop(ref)
         done <- ledger.ruleSnapshot
-        _ = assert(done._1.byProvider.isEmpty && done._1.ruleReferences.isEmpty, "actor termination must release rule quota")
+        _ = assert(
+          done._1.byProvider.isEmpty && done._1.ruleReferences.isEmpty,
+          "actor termination must release rule quota"
+        )
       yield ()
     }
   }
@@ -268,7 +368,12 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     val system = new ActorSystem:
       private val delegate = ActorSystem("failure")
       def localDevice = delegate.localDevice
-      def spawn[Msg](behavior: Behavior[Msg], name: String, ttl: Option[FiniteDuration], onTerminate: IO[Unit]): IO[nebflow.actor.ActorRef[Msg]] =
+      def spawn[Msg](
+        behavior: Behavior[Msg],
+        name: String,
+        ttl: Option[FiniteDuration],
+        onTerminate: IO[Unit]
+      ): IO[nebflow.actor.ActorRef[Msg]] =
         IO.raiseError(new RuntimeException("expected spawn failure"))
       def resolve[Msg](path: String): IO[nebflow.actor.ActorRef[Msg]] = delegate.resolve(path)
       def stop(ref: nebflow.actor.ActorRef[?]) = delegate.stop(ref)
@@ -284,7 +389,10 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
         state <- ledger.ruleSnapshot
       yield
         assert(result.swap.toOption.exists(_.getMessage == "expected spawn failure"))
-        assert(state._1.byProvider.isEmpty && state._1.ruleReferences.isEmpty, "failed spawn must release reserved quota")
+        assert(
+          state._1.byProvider.isEmpty && state._1.ruleReferences.isEmpty,
+          "failed spawn must release reserved quota"
+        )
     }
   }
 
@@ -293,7 +401,12 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     val system = new ActorSystem:
       private val delegate = ActorSystem("cancel-spawn")
       def localDevice = delegate.localDevice
-      def spawn[Msg](behavior: Behavior[Msg], name: String, ttl: Option[FiniteDuration], onTerminate: IO[Unit]): IO[nebflow.actor.ActorRef[Msg]] =
+      def spawn[Msg](
+        behavior: Behavior[Msg],
+        name: String,
+        ttl: Option[FiniteDuration],
+        onTerminate: IO[Unit]
+      ): IO[nebflow.actor.ActorRef[Msg]] =
         entered.complete(()).void *> IO.never
       def resolve[Msg](path: String): IO[nebflow.actor.ActorRef[Msg]] = delegate.resolve(path)
       def stop(ref: nebflow.actor.ActorRef[?]) = delegate.stop(ref)
@@ -308,13 +421,22 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
         fiber <- resources.spawnAgentActor(system, params).start
         _ <- entered.get.timeout(10.seconds)
         reserved <- ledger.ruleSnapshot
-        _ = assert(reserved._1.ruleReferences.get("rule-spawn").flatMap(_.spawnState).exists(_.isInstanceOf[ProviderConcurrency.Reserved]), "spawn must have reserved before cancellation")
+        _ = assert(
+          reserved._1.ruleReferences
+            .get("rule-spawn")
+            .flatMap(_.spawnState)
+            .exists(_.isInstanceOf[ProviderConcurrency.Reserved]),
+          "spawn must have reserved before cancellation"
+        )
         _ <- fiber.cancel
         outcome <- fiber.join
         state <- ledger.ruleSnapshot
       yield
         assert(outcome.isInstanceOf[cats.effect.kernel.Outcome.Canceled[?, ?, ?]], "spawn must actually be canceled")
-        assert(state._1.byProvider.isEmpty && state._1.ruleReferences.isEmpty, "canceled spawn must release reserved quota")
+        assert(
+          state._1.byProvider.isEmpty && state._1.ruleReferences.isEmpty,
+          "canceled spawn must release reserved quota"
+        )
     }
   }
 
@@ -324,8 +446,15 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     val system = new ActorSystem:
       private val delegate = ActorSystem("early-spawn")
       def localDevice = delegate.localDevice
-      def spawn[Msg](behavior: Behavior[Msg], name: String, ttl: Option[FiniteDuration], onTerminate: IO[Unit]): IO[nebflow.actor.ActorRef[Msg]] =
-        delegate.spawn(behavior, name, ttl, observed.update(_ + 1) *> onTerminate).flatMap(ref => delegate.stop(ref) *> onTerminate.as(ref))
+      def spawn[Msg](
+        behavior: Behavior[Msg],
+        name: String,
+        ttl: Option[FiniteDuration],
+        onTerminate: IO[Unit]
+      ): IO[nebflow.actor.ActorRef[Msg]] =
+        delegate
+          .spawn(behavior, name, ttl, observed.update(_ + 1) *> onTerminate)
+          .flatMap(ref => delegate.stop(ref) *> onTerminate.as(ref))
       def resolve[Msg](path: String): IO[nebflow.actor.ActorRef[Msg]] = delegate.resolve(path)
       def stop(ref: nebflow.actor.ActorRef[?]) = delegate.stop(ref)
       def stopAll = delegate.stopAll
@@ -334,7 +463,11 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       def unwatch(watcher: ActorPath, target: ActorPath) = delegate.unwatch(watcher, target)
       def deadLetterCount = delegate.deadLetterCount
       def replayWatches = delegate.replayWatches
-    val factory = ProviderConcurrency.createWithClock(ProviderConcurrency.empty, IO.monotonic, afterLock = name => if name == "spawn-settled" then settled.update(_ + 1) else IO.unit)
+    val factory = ProviderConcurrency.createWithClock(
+      ProviderConcurrency.empty,
+      IO.monotonic,
+      afterLock = name => if name == "spawn-settled" then settled.update(_ + 1) else IO.unit
+    )
     productionSpawnFixture(system, factory) { (resources, params, ledger) =>
       for
         _ <- resources.spawnAgentActor(system, params)
@@ -344,15 +477,21 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       yield
         assertEquals(count, 1, "actor terminal effect must execute once before spawn returns")
         assertEquals(settlements, 1, "duplicate terminal release and late promotion must settle quota exactly once")
-        assert(state._1.byProvider.isEmpty && state._1.ruleReferences.isEmpty, "late promotion must not resurrect a terminated actor reservation")
+        assert(
+          state._1.byProvider.isEmpty && state._1.ruleReferences.isEmpty,
+          "late promotion must not resurrect a terminated actor reservation"
+        )
     }
   }
 
   test("boot reconcile reclaims reserved and absent live while preserving live owners") {
     cats.effect.testkit.TestControl.executeEmbed(for
       settlements <- Ref.of[IO, Int](0)
-      ledger <- ProviderConcurrency.createWithClock(ProviderConcurrency.empty, IO.monotonic,
-        afterLock = name => if name == "spawn-settled" then settlements.update(_ + 1) else IO.unit)
+      ledger <- ProviderConcurrency.createWithClock(
+        ProviderConcurrency.empty,
+        IO.monotonic,
+        afterLock = name => if name == "spawn-settled" then settlements.update(_ + 1) else IO.unit
+      )
       candidates = List(ProviderConcurrency.RuleCandidate("a", "m", None))
       reserved <- ledger.acquireRule("reserved", "g", "r", candidates, 10.seconds)
       reservedTicket <- ledger.reserveSpawn(reserved.token)
@@ -380,10 +519,22 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
   test("duplicate spawn reservation rejects without replacing reserved or live state") {
     cats.effect.testkit.TestControl.executeEmbed(for
       ledger <- ProviderConcurrency.create()
-      acquired <- ledger.acquireRule("duplicate", "g", "r", List(ProviderConcurrency.RuleCandidate("a", "m", Some(1))), 10.seconds)
+      acquired <- ledger.acquireRule(
+        "duplicate",
+        "g",
+        "r",
+        List(ProviderConcurrency.RuleCandidate("a", "m", Some(1))),
+        10.seconds
+      )
       ticket <- ledger.reserveSpawn(acquired.token)
       before <- ledger.ruleSnapshot
-      other <- ledger.acquireRule("duplicate", "g", "r", List(ProviderConcurrency.RuleCandidate("a", "m", Some(1))), 10.seconds)
+      other <- ledger.acquireRule(
+        "duplicate",
+        "g",
+        "r",
+        List(ProviderConcurrency.RuleCandidate("a", "m", Some(1))),
+        10.seconds
+      )
       beforeOther <- ledger.ruleSnapshot
       reservedAgain <- ledger.reserveSpawn(other.token).attempt
       after <- ledger.ruleSnapshot
@@ -395,12 +546,17 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       liveAfter <- ledger.ruleSnapshot
       _ <- ledger.release(other.token) *> ledger.release(acquired.token) *> system.stopAll
     yield
-      assert(reservedAgain.swap.toOption.exists(_.getMessage.contains("spawn-already-reserved")), "duplicate Reserved must name its state")
+      assert(
+        reservedAgain.swap.toOption.exists(_.getMessage.contains("spawn-already-reserved")),
+        "duplicate Reserved must name its state"
+      )
       assertEquals(after._1, beforeOther._1)
       assert(promoted)
-      assert(liveAgain.swap.toOption.exists(_.getMessage.contains("spawn-already-live")), "duplicate Live must name its state")
-      assertEquals(liveAfter._1, liveBefore._1)
-    )
+      assert(
+        liveAgain.swap.toOption.exists(_.getMessage.contains("spawn-already-live")),
+        "duplicate Live must name its state"
+      )
+      assertEquals(liveAfter._1, liveBefore._1))
   }
 
   test("terminal generation release removes all same-generation references but not a successor") {
@@ -412,7 +568,10 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       firstTicket <- ledger.reserveSpawn(first.token)
       _ <- ledger.releaseSpawn(firstTicket)
       empty <- ledger.ruleSnapshot
-      _ = assert(empty._1.byProvider.isEmpty && empty._1.ruleReferences.isEmpty, "terminal release must settle every same-generation reference")
+      _ = assert(
+        empty._1.byProvider.isEmpty && empty._1.ruleReferences.isEmpty,
+        "terminal release must settle every same-generation reference"
+      )
       successor <- ledger.acquireRule("actor", "g2", "r", candidates, 10.seconds)
       successorTicket <- ledger.reserveSpawn(successor.token)
       _ <- ledger.releaseSpawn(firstTicket)
@@ -420,11 +579,13 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       _ <- ledger.releaseSpawn(successorTicket)
       done <- ledger.ruleSnapshot
     yield
-      assert(empty._1.byProvider.isEmpty && empty._1.ruleReferences.isEmpty, "terminal release must settle every same-generation reference")
+      assert(
+        empty._1.byProvider.isEmpty && empty._1.ruleReferences.isEmpty,
+        "terminal release must settle every same-generation reference"
+      )
       assertEquals(held._1.byProvider, Map("a" -> Set("actor")))
       assertEquals(held._1.ruleReferences("actor").generation, "g2")
-      assert(done._1.byProvider.isEmpty)
-    )
+      assert(done._1.byProvider.isEmpty))
   }
 
   test("late terminal release cannot release a successor in the same generation") {
@@ -438,7 +599,11 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       successorTicket <- ledger.reserveSpawn(successor.token)
       _ <- ledger.releaseSpawn(firstTicket)
       held <- ledger.ruleSnapshot
-      _ = assertEquals(held._1.byProvider, Map("a" -> Set("same-generation")), "late old terminal release must not release the successor")
+      _ = assertEquals(
+        held._1.byProvider,
+        Map("a" -> Set("same-generation")),
+        "late old terminal release must not release the successor"
+      )
       _ <- ledger.releaseSpawn(successorTicket)
     yield ())
   }
@@ -446,7 +611,13 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
   test("terminal release before promotion cannot resurrect a reserved token") {
     cats.effect.testkit.TestControl.executeEmbed(for
       ledger <- ProviderConcurrency.create()
-      token <- ledger.acquireRule("early", "g", "r", List(ProviderConcurrency.RuleCandidate("a", "m", Some(1))), 10.seconds)
+      token <- ledger.acquireRule(
+        "early",
+        "g",
+        "r",
+        List(ProviderConcurrency.RuleCandidate("a", "m", Some(1))),
+        10.seconds
+      )
       ticket <- ledger.reserveSpawn(token.token)
       _ <- ledger.release(token.token)
       system = ActorSystem("promotion-test")
@@ -456,8 +627,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       _ <- system.stopAll
     yield
       assert(!promoted, "late promotion must not resurrect an already released reservation")
-      assert(state._1.byProvider.isEmpty)
-    )
+      assert(state._1.byProvider.isEmpty))
   }
 
   test("admission samples deadline after acquiring the ledger lock") {
@@ -482,8 +652,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       state <- ledger.ruleSnapshot
       next <- acquiring.joinWithNever
       _ <- ledger.release(next.token)
-    yield assertEquals(state._1.ruleReferences("next").references.values.toList, List(13.seconds))
-    )
+    yield assertEquals(state._1.ruleReferences("next").references.values.toList, List(13.seconds)))
   }
 
   test("zero timeout succeeds immediately with an empty slot and expires when queued") {
@@ -501,8 +670,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       assert(queued.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]))
       List(state, after, finalState).foreach(s => assertRuleInvariants(s._1))
       assertEquals(after._2, Nil)
-      assertEquals(finalState._1.byProvider, Map.empty[String, Set[String]])
-    )
+      assertEquals(finalState._1.byProvider, Map.empty[String, Set[String]]))
   }
 
   test("same generation reenters an occupied pin without consuming another slot") {
@@ -524,8 +692,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       assertEquals(reentered._1.byProvider, Map("a" -> Set("actor")))
       assertEquals(reentered._1.ruleReferences("actor").references.size, 2)
       assertEquals(held._1.byProvider, Map("a" -> Set("actor")))
-      assertEquals(done._1.byProvider, Map.empty[String, Set[String]])
-    )
+      assertEquals(done._1.byProvider, Map.empty[String, Set[String]]))
   }
 
   test("early timer wake rechecks clock and sleeps only remaining duration") {
@@ -534,10 +701,11 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       awake <- cats.effect.Deferred[IO, Unit]
       early <- cats.effect.Deferred[IO, Unit]
       secondSleep <- cats.effect.Deferred[IO, Unit]
-      timer = (duration: scala.concurrent.duration.FiniteDuration) => recorded.modify(xs => (xs :+ duration, xs.isEmpty)).flatMap {
-        case true => awake.complete(()).void *> early.get
-        case false => secondSleep.complete(()).void *> IO.sleep(duration)
-      }
+      timer = (duration: scala.concurrent.duration.FiniteDuration) =>
+        recorded.modify(xs => (xs :+ duration, xs.isEmpty)).flatMap {
+          case true => awake.complete(()).void *> early.get
+          case false => secondSleep.complete(()).void *> IO.sleep(duration)
+        }
       ledger <- ProviderConcurrency.createWithClock(ProviderConcurrency.empty, IO.monotonic, timer)
       candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
       owner <- ledger.acquireRule("owner", "g0", "r", candidates, 20.seconds)
@@ -553,8 +721,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       assert(event.isLeft, "early timer wake must not time out before the deadline")
       assertEquals(waits, Vector(10.seconds, 7.seconds))
       assertEquals(state._2, List("waiter"))
-      assert(result.isRight)
-    )
+      assert(result.isRight))
   }
 
   test("mutex contention black-box witness") {
@@ -570,8 +737,12 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
         holder <- mutex.lock.surround(entered.complete(()).void *> release.get).start
         _ <- entered.get
         // After the start signal the only possible suspension is this mutex lock.
-        waiter <- (started.complete(()).void *> mutex.lock.surround(IO.unit)).guarantee(waiterDone.complete(()).void).start
-        probe <- (probeStarted.complete(()).void *> mutex.lock.surround(IO.unit)).guarantee(probeDone.complete(()).void).start
+        waiter <- (started.complete(()).void *> mutex.lock.surround(IO.unit))
+          .guarantee(waiterDone.complete(()).void)
+          .start
+        probe <- (probeStarted.complete(()).void *> mutex.lock.surround(IO.unit))
+          .guarantee(probeDone.complete(()).void)
+          .start
         _ <- holder.joinWithNever *> waiter.joinWithNever *> probe.joinWithNever
       yield ())
       _ <- control.tick
@@ -700,7 +871,11 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
         candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
         owner <- ledger.acquireRule("owner", "g0", "r", candidates, 20.seconds)
         ready <- cats.effect.Deferred[IO, Unit]
-        waiter <- ledger.acquireRule("waiter", "g1", "r", candidates, 1.second, ready.complete(()).void).attempt.guarantee(finished.complete(()).void).start
+        waiter <- ledger
+          .acquireRule("waiter", "g1", "r", candidates, 1.second, ready.complete(()).void)
+          .attempt
+          .guarantee(finished.complete(()).void)
+          .start
         _ <- ready.get *> armed.set(true)
         holder <- ledger.acquireRule("holder", "g2", "r", candidates, 20.seconds).start
         _ <- locked.get
@@ -713,7 +888,9 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       inside <- entered.tryGet
       pending <- finished.tryGet
       closed <- gate.tryGet
-      _ <- IO { assert(seen.nonEmpty); assertEquals(inside, None); assertEquals(pending, None); assertEquals(closed, None) }
+      _ <- IO {
+        assert(seen.nonEmpty); assertEquals(inside, None); assertEquals(pending, None); assertEquals(closed, None)
+      }
       _ <- gate.complete(()) *> control.tick
       insideAfter <- entered.tryGet
       done <- finished.tryGet
@@ -739,23 +916,43 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
         arrivals <- Ref.of[IO, Int](0)
         entries <- Ref.of[IO, Int](0)
         firstRelease <- Ref.of[IO, Boolean](true)
-        before = (op: String) => op match
-          case "release" => releaseArrived.complete(()).void
-          case "timeout" => arrivals.update(_ + 1)
-          case _ => IO.unit
-        after = (op: String) => op match
-          case "release" => releaseEntered.complete(()).void *> firstRelease.getAndSet(false).flatMap(first => if first && releaseFirst then gate.get else IO.unit)
-          case "timeout" => entries.updateAndGet(_ + 1).flatMap(n => if !releaseFirst && n == 1 then gate.get else IO.unit)
-          case _ => IO.unit
+        before = (op: String) =>
+          op match
+            case "release" => releaseArrived.complete(()).void
+            case "timeout" => arrivals.update(_ + 1)
+            case _ => IO.unit
+        after = (op: String) =>
+          op match
+            case "release" =>
+              releaseEntered.complete(()).void *> firstRelease
+                .getAndSet(false)
+                .flatMap(first => if first && releaseFirst then gate.get else IO.unit)
+            case "timeout" =>
+              entries.updateAndGet(_ + 1).flatMap(n => if !releaseFirst && n == 1 then gate.get else IO.unit)
+            case _ => IO.unit
         control <- cats.effect.testkit.TestControl.execute(for
-          ledger <- ProviderConcurrency.createWithClock(ProviderConcurrency.empty, IO.monotonic, IO.sleep, before, after)
+          ledger <- ProviderConcurrency.createWithClock(
+            ProviderConcurrency.empty,
+            IO.monotonic,
+            IO.sleep,
+            before,
+            after
+          )
           candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
           owner <- ledger.acquireRule("owner", "g0", "r", candidates, 20.seconds)
           admitted1 <- Deferred[IO, Unit]
           admitted2 <- Deferred[IO, Unit]
-          w1 <- ledger.acquireRule("w1", "g1", "r", candidates, 1.second, admitted1.complete(()).void).attempt.flatTap(_ => done1.complete(true).flatMap(first => IO(assert(first)))).start
+          w1 <- ledger
+            .acquireRule("w1", "g1", "r", candidates, 1.second, admitted1.complete(()).void)
+            .attempt
+            .flatTap(_ => done1.complete(true).flatMap(first => IO(assert(first))))
+            .start
           _ <- admitted1.get
-          w2 <- ledger.acquireRule("w2", "g2", "r", candidates, 1.second, admitted2.complete(()).void).attempt.flatTap(_ => done2.complete(true).flatMap(first => IO(assert(first)))).start
+          w2 <- ledger
+            .acquireRule("w2", "g2", "r", candidates, 1.second, admitted2.complete(()).void)
+            .attempt
+            .flatTap(_ => done2.complete(true).flatMap(first => IO(assert(first))))
+            .start
           _ <- admitted2.get
           queued <- ledger.ruleSnapshot
           _ <- IO(assertEquals(queued._2, List("w1", "w2"))) *> ready.complete(())
@@ -769,8 +966,11 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
           fresh <- ledger.acquireRule("fresh", "g3", "r", candidates, 1.second)
           _ <- ledger.release(fresh.token)
           finalState <- ledger.ruleSnapshot
-          expired = List(result1, result2).map(_.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]))
-          clean = state._1.byProvider.isEmpty && state._2.isEmpty && state._1.ruleReferences.isEmpty && repeated == state && finalState._1.byProvider.isEmpty && finalState._1.ruleReferences.isEmpty && fresh.pin.pinnedProviderId == "a"
+          expired = List(result1, result2).map(
+            _.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException])
+          )
+          clean =
+            state._1.byProvider.isEmpty && state._2.isEmpty && state._1.ruleReferences.isEmpty && repeated == state && finalState._1.byProvider.isEmpty && finalState._1.ruleReferences.isEmpty && fresh.pin.pinnedProviderId == "a"
           _ <- output.complete(expired.map(_ && clean))
         yield ())
         _ <- control.tick
@@ -784,7 +984,11 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
         entered <- entries.get
         pending1 <- done1.tryGet
         pending2 <- done2.tryGet
-        _ <- IO { assertEquals(arrived, 2, "both timeout paths must reach lock"); assertEquals(entered, if releaseFirst then 0 else 1, "timeout lock entries before owner release"); assertEquals(pending1, None); assertEquals(pending2, None) }
+        _ <- IO {
+          assertEquals(arrived, 2, "both timeout paths must reach lock");
+          assertEquals(entered, if releaseFirst then 0 else 1, "timeout lock entries before owner release");
+          assertEquals(pending1, None); assertEquals(pending2, None)
+        }
         _ <- gate.complete(()) *> control.tick
         _ <- (if releaseFirst then IO.unit else startRelease.complete(()).void *> control.tick)
         left <- entries.get
@@ -811,7 +1015,11 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
   test("deadline handoff first expires queued reference and advances next") {
     cats.effect.testkit.TestControl.executeEmbed(for
       timerGate <- cats.effect.Deferred[IO, Unit]
-      ledger <- ProviderConcurrency.createWithClock(ProviderConcurrency.empty, IO.monotonic, d => IO.sleep(d) *> timerGate.get)
+      ledger <- ProviderConcurrency.createWithClock(
+        ProviderConcurrency.empty,
+        IO.monotonic,
+        d => IO.sleep(d) *> timerGate.get
+      )
       candidates = List(ProviderConcurrency.RuleCandidate("a", "m", Some(1)))
       owner <- ledger.acquireRule("owner", "g0", "r", candidates, 20.seconds)
       ready <- cats.effect.Deferred[IO, Unit]
@@ -828,8 +1036,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       assert(acquired.isLeft, "到截止等时仍未过期／未推进")
       assert(result.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]))
       assertEquals(state._1.byProvider, Map("a" -> Set("next")))
-      assertRuleInvariants(state._1)
-    )
+      assertRuleInvariants(state._1))
   }
 
   test("deadline timeout first expires queued reference and advances next") {
@@ -853,8 +1060,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       assert(result.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]))
       assertEquals(before._2, List("next"))
       assertEquals(state._1.byProvider, Map("a" -> Set("next")))
-      List(before, state).foreach(s => assertRuleInvariants(s._1))
-    )
+      List(before, state).foreach(s => assertRuleInvariants(s._1)))
   }
 
   test("handoff before deadline remains owned after deadline and drain") {
@@ -864,7 +1070,10 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       owner <- ledger.acquireRule("owner", "g0", "r", candidates, 20.seconds)
       ready <- cats.effect.Deferred[IO, Unit]
       gate <- cats.effect.Deferred[IO, Unit]
-      waiter <- ledger.acquireRule("waiter", "g1", "r", candidates, 2.seconds, ready.complete(()).void *> gate.get).attempt.start
+      waiter <- ledger
+        .acquireRule("waiter", "g1", "r", candidates, 2.seconds, ready.complete(()).void *> gate.get)
+        .attempt
+        .start
       _ <- ready.get *> IO.sleep(1.second) *> ledger.release(owner.token)
       handed <- ledger.ruleSnapshot
       _ <- IO.sleep(2.seconds) *> ledger.reconcile(Set.empty)
@@ -876,8 +1085,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       assertEquals(handed._1.ruleReferences("waiter").handedAt, Some(1.second))
       assertEquals(after._1.byProvider, Map("a" -> Set("waiter")))
       assert(result.isRight)
-      List(handed, after).foreach(s => assertRuleInvariants(s._1))
-    )
+      List(handed, after).foreach(s => assertRuleInvariants(s._1)))
   }
 
   test("shared reference equality and later result use the locked handoff time") {
@@ -891,7 +1099,9 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       ready <- Deferred[IO, Unit]
       results <- Deferred[IO, (Boolean, Boolean, Boolean)]
       returnGate <- Deferred[IO, Unit]
-      clock = armed.getAndSet(false).flatMap(x => if x then locked.complete(()).void *> unlock.get *> IO.monotonic else IO.monotonic)
+      clock = armed
+        .getAndSet(false)
+        .flatMap(x => if x then locked.complete(()).void *> unlock.get *> IO.monotonic else IO.monotonic)
       before = (op: String) => if op == "release" then arrived.complete(()).void else IO.unit
       after = (op: String) => if op == "release" then entered.complete(()).void else IO.unit
       control <- cats.effect.testkit.TestControl.execute(for
@@ -900,9 +1110,15 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
         owner <- ledger.acquireRule("owner", "g0", "r", candidates, 20.seconds)
         a <- Deferred[IO, Unit]
         b <- Deferred[IO, Unit]
-        first <- ledger.acquireRule("waiter", "g1", "r", candidates, 1.second, a.complete(()).void *> returnGate.get).attempt.start
+        first <- ledger
+          .acquireRule("waiter", "g1", "r", candidates, 1.second, a.complete(()).void *> returnGate.get)
+          .attempt
+          .start
         _ <- a.get
-        second <- ledger.acquireRule("waiter", "g1", "r", candidates, 3.seconds, b.complete(()).void *> returnGate.get).attempt.start
+        second <- ledger
+          .acquireRule("waiter", "g1", "r", candidates, 3.seconds, b.complete(()).void *> returnGate.get)
+          .attempt
+          .start
         _ <- b.get *> armed.set(true)
         holder <- ledger.acquireRule("holder", "g2", "r", candidates, 20.seconds).start
         _ <- locked.get
@@ -914,7 +1130,17 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
         r2 <- second.joinWithNever
         _ <- r2.fold(_ => IO.unit, x => ledger.release(x.token)) *> holder.cancel
         end <- ledger.ruleSnapshot
-        _ <- results.complete((r1.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]), r2.isRight, state._1.ruleReferences.get("waiter").exists(r => r.handedAt.contains(1.second) && r.references.values.toList == List(3.seconds)) && end._1.byProvider.isEmpty && end._1.ruleReferences.isEmpty))
+        _ <- results.complete(
+          (
+            r1.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]),
+            r2.isRight,
+            state._1.ruleReferences
+              .get("waiter")
+              .exists(r =>
+                r.handedAt.contains(1.second) && r.references.values.toList == List(3.seconds)
+              ) && end._1.byProvider.isEmpty && end._1.ruleReferences.isEmpty
+          )
+        )
       yield ())
       _ <- control.tick
       wasReady <- ready.tryGet
@@ -923,7 +1149,9 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       _ <- IO { assert(wasReady.nonEmpty); assert(seen.nonEmpty); assertEquals(inside, None) }
       _ <- control.advanceAndTick(1.second) *> unlock.complete(()) *> control.tick
       gotLock <- entered.tryGet
-      _ <- control.advanceAndTick(3.seconds) *> returnGate.complete(()) *> control.tick *> control.advanceAndTick(2.seconds)
+      _ <- control.advanceAndTick(3.seconds) *> returnGate.complete(()) *> control.tick *> control.advanceAndTick(
+        2.seconds
+      )
       result <- results.tryGet
     yield
       assert(gotLock.nonEmpty, "release did not enter ledger lock")
@@ -938,9 +1166,15 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       ready1 <- cats.effect.Deferred[IO, Unit]
       ready2 <- cats.effect.Deferred[IO, Unit]
       gate <- cats.effect.Deferred[IO, Unit]
-      first <- ledger.acquireRule("waiter", "g1", "r", candidates, 1.second, ready1.complete(()).void *> gate.get).attempt.start
+      first <- ledger
+        .acquireRule("waiter", "g1", "r", candidates, 1.second, ready1.complete(()).void *> gate.get)
+        .attempt
+        .start
       _ <- ready1.get
-      second <- ledger.acquireRule("waiter", "g1", "r", candidates, 3.seconds, ready2.complete(()).void *> gate.get).attempt.start
+      second <- ledger
+        .acquireRule("waiter", "g1", "r", candidates, 3.seconds, ready2.complete(()).void *> gate.get)
+        .attempt
+        .start
       _ <- ready2.get *> IO.sleep(2.seconds) *> ledger.release(owner.token)
       handed <- ledger.ruleSnapshot
       _ <- IO.sleep(2.seconds) *> gate.complete(())
@@ -952,8 +1186,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       assertEquals(handed._1.ruleReferences("waiter").references.values.toList, List(3.seconds))
       assert(expired.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]))
       assert(acquired.isRight)
-      assertRuleInvariants(handed._1)
-    )
+      assertRuleInvariants(handed._1))
   }
 
   test("queued cancellation precedes handoff with invariant checks") {
@@ -979,12 +1212,13 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       _ <- ledger.release(acquired.token)
       finished <- ledger.ruleSnapshot
     yield
-      List(initial, occupied, firstQueued, bothQueued, cancelled, handed, finished).foreach(s => assertRuleInvariants(s._1))
+      List(initial, occupied, firstQueued, bothQueued, cancelled, handed, finished).foreach(s =>
+        assertRuleInvariants(s._1)
+      )
       assertEquals(bothQueued._2, List("first", "second"))
       assertEquals(cancelled._2, List("second"))
       assertEquals(handed._1.byProvider, Map("a" -> Set("second")))
-      assertEquals(finished._1.byProvider, Map.empty[String, Set[String]])
-    )
+      assertEquals(finished._1.byProvider, Map.empty[String, Set[String]]))
   }
 
   test("handed off waiter cancellation passes its pin to next waiter") {
@@ -997,7 +1231,17 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       firstReady <- cats.effect.Deferred[IO, Unit]
       handedOff <- cats.effect.Deferred[IO, Unit]
       hold <- cats.effect.Deferred[IO, Unit]
-      first <- ledger.acquireRule("first", "g1", "r", candidates, 10.seconds, firstReady.complete(()).void, handedOff.complete(()).void *> hold.get).start
+      first <- ledger
+        .acquireRule(
+          "first",
+          "g1",
+          "r",
+          candidates,
+          10.seconds,
+          firstReady.complete(()).void,
+          handedOff.complete(()).void *> hold.get
+        )
+        .start
       _ <- firstReady.get
       firstQueued <- ledger.ruleSnapshot
       secondReady <- cats.effect.Deferred[IO, Unit]
@@ -1012,12 +1256,13 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       _ <- ledger.release(acquired.token)
       finished <- ledger.ruleSnapshot
     yield
-      List(initial, occupied, firstQueued, bothQueued, handed, afterCancel, finished).foreach(s => assertRuleInvariants(s._1))
+      List(initial, occupied, firstQueued, bothQueued, handed, afterCancel, finished).foreach(s =>
+        assertRuleInvariants(s._1)
+      )
       assertEquals(handed._1.byProvider, Map("a" -> Set("first")))
       assertEquals(handed._2, List("second"))
       assertEquals(afterCancel._1.byProvider, Map("a" -> Set("second")))
-      assertEquals(finished._1.byProvider, Map.empty[String, Set[String]])
-    )
+      assertEquals(finished._1.byProvider, Map.empty[String, Set[String]]))
   }
 
   test("rule release hands the occupied slot directly to the FIFO head") {
@@ -1026,7 +1271,9 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       candidate = List(ProviderConcurrency.RuleCandidate("a", "m1", Some(1)))
       owner <- ledger.acquireRule("owner", "gen-owner", "rule", candidate, 10.seconds)
       entered <- cats.effect.Deferred[IO, Unit]
-      waiter <- ledger.acquireRule("waiter", "gen-waiter", "rule", candidate, 10.seconds, entered.complete(()).void).start
+      waiter <- ledger
+        .acquireRule("waiter", "gen-waiter", "rule", candidate, 10.seconds, entered.complete(()).void)
+        .start
       _ <- entered.get
       before <- ledger.ruleSnapshot
       _ <- ledger.release(owner.token)
@@ -1039,8 +1286,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       assertEquals(pin.pin.headRef, "a/m1")
       assertEquals(pin.pin.pinnedProviderId, "a")
       assertEquals(after._1.byProvider, Map("a" -> Set("waiter")))
-      assertEquals(after._2, Nil)
-    )
+      assertEquals(after._2, Nil))
   }
 
   test("removing FIFO head and cancelling a handed-off owner advances the queue") {
@@ -1066,8 +1312,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       assertEquals(held._2, Nil)
       assertEquals(unchanged._1.byProvider, held._1.byProvider)
       assertEquals(done._1.byProvider, Map.empty[String, Set[String]])
-      assertEquals(done._2, Nil)
-    )
+      assertEquals(done._2, Nil))
   }
 
   test("real fiber cancellation removes the waiter") {
@@ -1081,8 +1326,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       snapshot <- ledger.ruleSnapshot
     yield
       assertEquals(snapshot._1.byProvider, Map("a" -> Set("owner")))
-      assertEquals(snapshot._2, Nil)
-    )
+      assertEquals(snapshot._2, Nil))
   }
 
   test("frozen deadline removes expired head and hands off to next") {
@@ -1103,8 +1347,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       assert(expired.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]))
       assertEquals(pin.pin.headRef, "a/m1")
       assertEquals(snapshot._1.byProvider, Map("a" -> Set("next")))
-      assertEquals(snapshot._2, Nil)
-    )
+      assertEquals(snapshot._2, Nil))
   }
 
   test("cancellation after handoff before await returns transfers to next") {
@@ -1114,7 +1357,9 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       owner <- ledger.acquireRule("owner", "g0", "r", candidate, 10.seconds)
       entered <- cats.effect.Deferred[IO, Unit]
       gate <- cats.effect.Deferred[IO, Unit]
-      first <- ledger.acquireRule("first", "g1", "r", candidate, 10.seconds, entered.complete(()).void *> gate.get).start
+      first <- ledger
+        .acquireRule("first", "g1", "r", candidate, 10.seconds, entered.complete(()).void *> gate.get)
+        .start
       _ <- entered.get
       ready <- cats.effect.Deferred[IO, Unit]
       second <- ledger.acquireRule("second", "g2", "r", candidate, 10.seconds, ready.complete(()).void).start
@@ -1131,8 +1376,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       assertEquals(handed._2, List("second"))
       assertEquals(pin.pin.headRef, "a/m1")
       assertEquals(finalState._1.byProvider, Map("a" -> Set("second")))
-      assertEquals(finalState._2, Nil)
-    )
+      assertEquals(finalState._2, Nil))
   }
 
   test("duplicate actor cannot queue or occupy twice") {
@@ -1147,10 +1391,13 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       state <- ledger.ruleSnapshot
       _ <- first.cancel
     yield
-      assert(duplicate.swap.toOption.exists(e => e.isInstanceOf[IllegalStateException] && e.getMessage.contains("superseded-by-active-generation")))
+      assert(
+        duplicate.swap.toOption.exists(e =>
+          e.isInstanceOf[IllegalStateException] && e.getMessage.contains("superseded-by-active-generation")
+        )
+      )
       assertEquals(state._1.byProvider, Map("a" -> Set("owner")))
-      assertEquals(state._2, List("first"))
-    )
+      assertEquals(state._2, List("first")))
   }
 
   test("handoff at deadline never duplicates or leaks the slot") {
@@ -1177,8 +1424,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       assert(middle._1.byProvider.getOrElse("a", Set.empty).size <= 1)
       assertEquals(secondPin.pin.headRef, "a/m1")
       assertEquals(finalState._1.byProvider, Map("a" -> Set("second")))
-      assertEquals(finalState._2, Nil)
-    )
+      assertEquals(finalState._2, Nil))
   }
 
   test("cancellation after enqueue before waiting clears the queued slot") {
@@ -1188,7 +1434,9 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       owner <- ledger.acquireRule("owner", "g0", "r", candidates, 10.seconds)
       entered <- cats.effect.Deferred[IO, Unit]
       proceed <- cats.effect.Deferred[IO, Unit]
-      waiter <- ledger.acquireRule("waiter", "g1", "r", candidates, 10.seconds, entered.complete(()).void *> proceed.get).start
+      waiter <- ledger
+        .acquireRule("waiter", "g1", "r", candidates, 10.seconds, entered.complete(()).void *> proceed.get)
+        .start
       _ <- entered.get
       canceler <- waiter.cancel.start
       _ <- IO.sleep(1.millis) *> proceed.complete(()) *> canceler.joinWithNever
@@ -1201,8 +1449,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       assert(outcome.isInstanceOf[cats.effect.kernel.Outcome.Canceled[?, ?, ?]])
       assertEquals(snapshot._1.byProvider, Map("a" -> Set("owner")))
       assertEquals(snapshot._2, Nil)
-      assertEquals(next.pin.headRef, "a/m1")
-    )
+      assertEquals(next.pin.headRef, "a/m1"))
   }
 
   test("same generation references survive one cancellation and release idempotently") {
@@ -1232,8 +1479,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       assertEquals(queued._1.ruleReferences("waiter").references.size, 1)
       assertEquals(held._1.byProvider, Map("a" -> Set("waiter")))
       assertEquals(held._1.ruleReferences("waiter").references.size, 1)
-      assertEquals(done._1.byProvider, Map.empty[String, Set[String]])
-    )
+      assertEquals(done._1.byProvider, Map.empty[String, Set[String]]))
   }
 
   test("two held references release once and hand off to the next waiter") {
@@ -1253,8 +1499,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       assertEquals(held._1.byProvider, Map("a" -> Set("owner")))
       assertEquals(held._1.ruleReferences("owner").references.size, 1)
       assertEquals(handed.pin.headRef, "a/m")
-      assertEquals(state._1.byProvider, Map("a" -> Set("next")))
-    )
+      assertEquals(state._1.byProvider, Map("a" -> Set("next"))))
   }
 
   test("one reference timeout waits for ledger lock and preserves the other reference") {
@@ -1266,7 +1511,9 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       arrived <- Deferred[IO, Unit]
       entered <- Deferred[IO, Unit]
       finished <- Deferred[IO, Boolean]
-      clock = armed.getAndSet(false).flatMap(x => if x then locked.complete(()).void *> gate.get *> IO.monotonic else IO.monotonic)
+      clock = armed
+        .getAndSet(false)
+        .flatMap(x => if x then locked.complete(()).void *> gate.get *> IO.monotonic else IO.monotonic)
       before = (op: String) => if op == "timeout" then arrived.complete(()).void else IO.unit
       after = (op: String) => if op == "timeout" then entered.complete(()).void else IO.unit
       control <- cats.effect.testkit.TestControl.execute(for
@@ -1291,7 +1538,13 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
         finalState <- ledger.ruleSnapshot
         old = initial._1.ruleReferences("waiter").references
         now = remaining._1.ruleReferences("waiter").references
-        _ <- finished.complete(expired.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]) && now == old.filter(_._2 == 10.seconds) && remaining._2.contains("waiter") && acquired.isRight && finalState._1.byProvider.isEmpty && finalState._1.ruleReferences.isEmpty && finalState._2.isEmpty)
+        _ <- finished.complete(
+          expired.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]) && now == old.filter(
+            _._2 == 10.seconds
+          ) && remaining._2.contains(
+            "waiter"
+          ) && acquired.isRight && finalState._1.byProvider.isEmpty && finalState._1.ruleReferences.isEmpty && finalState._2.isEmpty
+        )
       yield ())
       _ <- control.tick *> control.advanceAndTick(1.second)
       seen <- arrived.tryGet
@@ -1315,7 +1568,10 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       secondReady <- cats.effect.Deferred[IO, Unit]
       first <- ledger.acquireRule("waiter", "g1", "r", candidates, 1.second, firstReady.complete(()).void).attempt.start
       _ <- firstReady.get
-      second <- ledger.acquireRule("waiter", "g1", "r", candidates, 10.seconds, secondReady.complete(()).void).attempt.start
+      second <- ledger
+        .acquireRule("waiter", "g1", "r", candidates, 10.seconds, secondReady.complete(()).void)
+        .attempt
+        .start
       _ <- secondReady.get
       expired <- first.joinWithNever
       state <- ledger.ruleSnapshot
@@ -1325,8 +1581,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       assert(expired.swap.toOption.exists(_.isInstanceOf[java.util.concurrent.TimeoutException]))
       assertEquals(state._2, List("waiter"))
       assertEquals(state._1.ruleReferences("waiter").references.size, 1)
-      assertEquals(acquired.map(_.pin.headRef), Right("a/m"))
-    )
+      assertEquals(acquired.map(_.pin.headRef), Right("a/m")))
   }
 
   test("reconcile cannot reclaim a handed-off pin before spawn registers") {
@@ -1336,7 +1591,9 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       owner <- ledger.acquireRule("owner", "g0", "r", candidates, 10.seconds)
       ready <- cats.effect.Deferred[IO, Unit]
       gate <- cats.effect.Deferred[IO, Unit]
-      spawning <- ledger.acquireRule("spawning", "g1", "r", candidates, 10.seconds, ready.complete(()).void *> gate.get).start
+      spawning <- ledger
+        .acquireRule("spawning", "g1", "r", candidates, 10.seconds, ready.complete(()).void *> gate.get)
+        .start
       _ <- ready.get *> ledger.release(owner.token)
       handed <- ledger.ruleSnapshot
       _ <- ledger.reconcile(Set.empty)
@@ -1348,8 +1605,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       assertRuleInvariants(reconciled._1)
       assertEquals(handed._1.byProvider, Map("a" -> Set("spawning")))
       assertEquals(reconciled._1.byProvider, Map("a" -> Set("spawning")))
-      assertEquals(acquired.pin.headRef, "a/m")
-    )
+      assertEquals(acquired.pin.headRef, "a/m"))
   }
 
   test("in-flight pin survives reconcile and registers before handoff") {
@@ -1380,8 +1636,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       assertEquals(registered._1.ruleReferences("session").registeredActor, Some("actor-name"))
       assertEquals(live._1.byProvider, Map("a" -> Set("session")))
       assertEquals(acquired.pin.headRef, "a/m")
-      assertEquals(finalState._1.byProvider, Map("a" -> Set("next")))
-    )
+      assertEquals(finalState._1.byProvider, Map("a" -> Set("next"))))
   }
 
   test("failed spawn releases in-flight pin and hands off") {
@@ -1394,15 +1649,17 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       next <- ledger.acquireRule("next", "g2", "r", candidates, 10.seconds, ready.complete(()).void).start
       _ <- ready.get
       queued <- ledger.ruleSnapshot
-      failure <- (IO.raiseError[Unit](new RuntimeException("spawn rejected"))).guarantee(ledger.release(first.token)).attempt
+      failure <- (IO
+        .raiseError[Unit](new RuntimeException("spawn rejected")))
+        .guarantee(ledger.release(first.token))
+        .attempt
       acquired <- next.joinWithNever
       finalState <- ledger.ruleSnapshot
     yield
       List(initial, queued, finalState).foreach(s => assertRuleInvariants(s._1))
       assert(failure.isLeft)
       assertEquals(finalState._1.byProvider, Map("a" -> Set("next")))
-      assertEquals(acquired.pin.headRef, "a/m")
-    )
+      assertEquals(acquired.pin.headRef, "a/m"))
   }
 
   test("reconcile drops dead owners but preserves queued requests and hands off") {
@@ -1425,8 +1682,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       assertEquals(state._1.ruleReferences.keySet, Set("waiting"))
       assertEquals(state._1.ruleReferences("waiting").references.size, 1)
       assertEquals(state._2, Nil)
-      assertEquals(unchanged._1.byProvider, state._1.byProvider)
-    )
+      assertEquals(unchanged._1.byProvider, state._1.byProvider))
   }
 
   test("both queued references cancel before handoff") {
@@ -1448,8 +1704,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     yield
       assertEquals(acquired.pin.headRef, "a/m")
       assertEquals(state._1.byProvider, Map("a" -> Set("next")))
-      assertEquals(state._2, Nil)
-    )
+      assertEquals(state._2, Nil))
   }
 
   test("new generation is rejected while occupied then admitted after release") {
@@ -1462,8 +1717,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       fresh <- ledger.acquireRule("actor", "new", "r", candidates, 10.seconds)
     yield
       assert(rejected.swap.toOption.exists(_.getMessage.contains("superseded-by-active-generation")))
-      assertEquals(fresh.pin.headRef, "a/m")
-    )
+      assertEquals(fresh.pin.headRef, "a/m"))
   }
 
   private val NullBackend = null.asInstanceOf[StreamBackend[IO, Fs2Streams[IO]]]
@@ -1545,26 +1799,53 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
   test("legacy assign matches baseline in empty full available and reassign scenarios") {
     // Baseline oracle: feat/base ProviderConcurrency.assign, projected onto the
     // legacy result and ledger fields; rule-only fields must remain empty.
-    def baseline(initial: ProviderConcurrency.Counts, actor: String, chain: List[(String, String)]): (Option[PinnedChain], ProviderConcurrency.Counts) =
+    def baseline(
+      initial: ProviderConcurrency.Counts,
+      actor: String,
+      chain: List[(String, String)]
+    ): (Option[PinnedChain], ProviderConcurrency.Counts) =
       initial.byProvider.collectFirst { case (pid, ids) if ids.contains(actor) => pid } match
         case Some(pid) =>
           val idx = chain.indexWhere(_._1 == pid)
-          (Option.when(idx >= 0)(ProviderConcurrency.pinAt(chain, idx).copy(preExcluded = initial.pinExclusions.getOrElse(actor, Nil))), initial)
+          (
+            Option.when(idx >= 0)(
+              ProviderConcurrency.pinAt(chain, idx).copy(preExcluded = initial.pinExclusions.getOrElse(actor, Nil))
+            ),
+            initial
+          )
         case None =>
           val scan = chain.zipWithIndex.map { case ((pid, _), idx) =>
-            (pid, idx, capCfg.llm.providers.get(pid).flatMap(ProviderConcurrency.capOf), initial.byProvider.getOrElse(pid, Set.empty).size)
+            (
+              pid,
+              idx,
+              capCfg.llm.providers.get(pid).flatMap(ProviderConcurrency.capOf),
+              initial.byProvider.getOrElse(pid, Set.empty).size
+            )
           }
           val (before, rest) = scan.span(x => !x._3.forall(x._4 < _))
           rest.headOption match
             case None => (None, initial.copy(pinExclusions = initial.pinExclusions - actor))
             case Some((pid, idx, _, _)) =>
-              val excluded = before.collect { case (p, i, Some(cap), used) => s"$p/${chain(i)._2}" -> CandidateSkipCause.ProviderFull(used, cap) }
+              val excluded = before.collect { case (p, i, Some(cap), used) =>
+                s"$p/${chain(i)._2}" -> CandidateSkipCause.ProviderFull(used, cap)
+              }
               val pin = ProviderConcurrency.pinAt(chain, idx).copy(preExcluded = excluded)
-              (Some(pin), initial.copy(byProvider = initial.byProvider.updated(pid, initial.byProvider.getOrElse(pid, Set.empty) + actor), pinExclusions = initial.pinExclusions.updated(actor, excluded)))
+              (
+                Some(pin),
+                initial.copy(
+                  byProvider = initial.byProvider.updated(pid, initial.byProvider.getOrElse(pid, Set.empty) + actor),
+                  pinExclusions = initial.pinExclusions.updated(actor, excluded)
+                )
+              )
     val full = ProviderConcurrency.empty.copy(byProvider = Map("a" -> (1 to 10).map(i => s"owner-$i").toSet))
     val occupied = ProviderConcurrency.empty.copy(byProvider = Map("a" -> Set("existing")))
     val chain = List("a" -> "m1")
-    val cases = List(("empty", ProviderConcurrency.empty, "new", Nil), ("full", full, "new", chain), ("available", ProviderConcurrency.empty, "new", chain), ("reassign", occupied, "existing", chain))
+    val cases = List(
+      ("empty", ProviderConcurrency.empty, "new", Nil),
+      ("full", full, "new", chain),
+      ("available", ProviderConcurrency.empty, "new", chain),
+      ("reassign", occupied, "existing", chain)
+    )
     cases.traverse_ { case (label, initial, actor, candidates) =>
       for
         ledger <- ProviderConcurrency.create(initial)
@@ -1905,7 +2186,8 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
       chain <- orderedChainOf(reg)
       counts <- countsRef
       _ <- (1 to 5).toList.traverse { r =>
-        counts.assign(capCfg, s"round-$r", chain)
+        counts
+          .assign(capCfg, s"round-$r", chain)
           .flatMap(p =>
             counts.release(s"round-$r") *> IO {
               assert(p.isDefined, s"第 $r 轮 assign 必须成功")

@@ -469,7 +469,13 @@ class LogtoPasswordFlowSpec extends CatsEffectSuite:
           LogtoPasswordFlow.Resp(200, Nil, None, s"""{"redirectTo":"$endpoint/oidc/auth/resume?x=1"}""")
         else if req.url.contains("/oidc/auth/resume") then
           val n = resumes.incrementAndGet()
-          if mode == "loop" || n == 1 then LogtoPasswordFlow.Resp(302, List("_interaction=I2; Path=/", "_session=S1; Path=/"), Some("/consent?i=I1"), "")
+          if mode == "loop" || n == 1 then
+            LogtoPasswordFlow.Resp(
+              302,
+              List("_interaction=I2; Path=/", "_session=S1; Path=/"),
+              Some("/consent?i=I1"),
+              ""
+            )
           else
             assertEquals(jar, "_interaction=I2; _session=S1; _consent=K1")
             LogtoPasswordFlow.Resp(303, Nil, Some(s"$redirectUri?code=cc&state=$state"), "")

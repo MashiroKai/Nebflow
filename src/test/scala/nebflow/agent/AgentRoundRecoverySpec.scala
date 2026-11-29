@@ -503,16 +503,55 @@ class AgentRoundRecoverySpec extends CatsEffectSuite:
             def reconcileTransition(c: ExecutionTransition) = store.reconcileTransition(c)
             def observeChain(s: String, e: String) = store.observeChain(s, e)
             override def commitRound(c: ExecutionTransition) = store.commitRound(c)
-          val admission = ExecutionAdmission(sid, "run", "admission", "request", "attempt", "incarnation", "owner", "business", "audit", Json.fromString("initial"), "initial")
+          val admission = ExecutionAdmission(
+            sid,
+            "run",
+            "admission",
+            "request",
+            "attempt",
+            "incarnation",
+            "owner",
+            "business",
+            "audit",
+            Json.fromString("initial"),
+            "initial"
+          )
           val llm = new LlmHandle[IO]:
             def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new IllegalStateException("unexpected send"))
-            def sendStream(req: LlmRequest, onAttempt: Option[FallbackAttempt => IO[Unit]] = None): Stream[IO, StreamChunk] =
-              Stream(StreamChunk.ToolCallChunk(ToolCall("ask-call", "ask_write", JsonObject("path" -> Json.fromString((root / "other.md").toString), "content" -> Json.fromString("changed")))), StreamChunk.Done(None, None))
+            def sendStream(req: LlmRequest, onAttempt: Option[FallbackAttempt => IO[Unit]] = None)
+              : Stream[IO, StreamChunk] =
+              Stream(
+                StreamChunk.ToolCallChunk(
+                  ToolCall(
+                    "ask-call",
+                    "ask_write",
+                    JsonObject(
+                      "path" -> Json.fromString((root / "other.md").toString),
+                      "content" -> Json.fromString("changed")
+                    )
+                  )
+                ),
+                StreamChunk.Done(None, None)
+              )
           for
             bound <- ExecutionCommitPort.admitHandle(authority, admission)
             handle = bound.toOption.get
-            _ <- store.transition(ExecutionTransition(sid, "run", "start", "start", handle.ref, "attempt", "incarnation", ExecutionEvent.AttemptStarted))
-            _ <- (store.registerRunner(ExecutionRunner.Attempt(sid, "run", "attempt", "incarnation")), Dispatcher.parallel[IO]).tupled.use { (registered, dispatcher) =>
+            _ <- store.transition(
+              ExecutionTransition(
+                sid,
+                "run",
+                "start",
+                "start",
+                handle.ref,
+                "attempt",
+                "incarnation",
+                ExecutionEvent.AttemptStarted
+              )
+            )
+            _ <- (
+              store.registerRunner(ExecutionRunner.Attempt(sid, "run", "attempt", "incarnation")),
+              Dispatcher.parallel[IO]
+            ).tupled.use { (registered, dispatcher) =>
               val runner = registered.toOption.get
               (for
                 limiter <- RateLimiter.create()
@@ -521,8 +560,30 @@ class AgentRoundRecoverySpec extends CatsEffectSuite:
                 thinking <- Ref.of[IO, ThinkingConfig](ThinkingConfig())
                 overrides <- Ref.of[IO, Map[String, ModelCandidate]](Map.empty)
                 muted <- Ref.of[IO, Boolean](false)
-                base = SharedResources(llm = llm, dispatcher = dispatcher, sessionStore = SessionStore(root / "sessions", root / "tasks"), projectRoot = root, thinkingConfigRef = thinking, rateLimiter = limiter, fileChangeTracker = tracker, contextWindow = 100000, agentLibrary = new AgentLibrary(root / "agents"), taskStore = FileTaskStore, historyArchiver = null, fileLockManager = locks, sessionModelOverrides = overrides, providerRegistry = null, healthMonitor = null, actorSystem = system, voiceMutedRef = muted)
-                resources = base.copy(executionCommitPort = authority, protectedExecutions = Map(sid -> handle), protectedRunners = Map(sid -> runner))
+                base = SharedResources(
+                  llm = llm,
+                  dispatcher = dispatcher,
+                  sessionStore = SessionStore(root / "sessions", root / "tasks"),
+                  projectRoot = root,
+                  thinkingConfigRef = thinking,
+                  rateLimiter = limiter,
+                  fileChangeTracker = tracker,
+                  contextWindow = 100000,
+                  agentLibrary = new AgentLibrary(root / "agents"),
+                  taskStore = FileTaskStore,
+                  historyArchiver = null,
+                  fileLockManager = locks,
+                  sessionModelOverrides = overrides,
+                  providerRegistry = null,
+                  healthMonitor = null,
+                  actorSystem = system,
+                  voiceMutedRef = muted
+                )
+                resources = base.copy(
+                  executionCommitPort = authority,
+                  protectedExecutions = Map(sid -> handle),
+                  protectedRunners = Map(sid -> runner)
+                )
                 definition = AgentDef("ask", "ask", tools = Nil, category = "standalone")
                 actor <- system.spawn(AgentActor(definition, resources, _ => IO.unit, 1, sessionId = Some(sid)), sid)
                 _ <- actor ! AgentCommand.UserInput("write", clientMessageId = Some("input"))

@@ -33,8 +33,14 @@ class DynamicToolLoadWiringSpec extends FunSuite:
       buildAllowedToolSet(defn, isFlowNode = isFlowNode)
 
     def roleAllowed(defn: AgentDef, role: String): Set[String] =
-      buildAllowedToolSet(defn, isFlowNode = role == "flow", isDispatcher = role == "dispatcher",
-        delegateSession = role == "delegate", askSession = role == "ask", askGitViz = role == "ask-gitviz")
+      buildAllowedToolSet(
+        defn,
+        isFlowNode = role == "flow",
+        isDispatcher = role == "dispatcher",
+        delegateSession = role == "delegate",
+        askSession = role == "ask",
+        askGitViz = role == "ask-gitviz"
+      )
 
   private val probe = "mcp__plugin_dynload_probe__probe_tool"
 

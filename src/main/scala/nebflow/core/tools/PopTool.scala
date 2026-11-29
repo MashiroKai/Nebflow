@@ -400,8 +400,8 @@ Example (URL): {"filePath": "https://example.com"}"""
                       }
                     parsed.flatMap { refs =>
                       val usable = refs.filter {
-                        case LocalRef(s)   => s.trim.nonEmpty
-                        case _: RemoteRef  => true
+                        case LocalRef(s) => s.trim.nonEmpty
+                        case _: RemoteRef => true
                       }
                       if usable.isEmpty then
                         Left(
@@ -943,28 +943,30 @@ Example (URL): {"filePath": "https://example.com"}"""
                   }
                 case r: RemoteRef => fetchRemoteRef(r, budget)
               }
-              perItem.sequence.map { results =>
-                val notes = scala.collection.mutable.ListBuffer.empty[String]
-                // §16 upfront disclosure (quoted-array-string accept) seeds the
-                // buffer first, with the same contains-dedup the per-path notes use.
-                upfrontNotes.foreach(n => if !notes.contains(n) then notes += n)
-                val rejects = scala.collection.mutable.ListBuffer.empty[RejectedRef]
-                val items = scala.collection.mutable.ListBuffer.empty[PopItem]
-                results.foreach { case (item, itemNotes) =>
-                  item match
-                    case Right(ok) =>
-                      items += ok
-                      itemNotes.foreach(n => if !notes.contains(n) then notes += n)
-                    case Left(rejected) =>
-                      // A decoded-form hit is DISCLOSED even when the item went
-                      // on to fail for another reason (imgref batch: the result
-                      // must say which form of the path was used).
-                      itemNotes.foreach(n => if !notes.contains(n) then notes += n)
-                      rejects += rejected
+              perItem.sequence
+                .map { results =>
+                  val notes = scala.collection.mutable.ListBuffer.empty[String]
+                  // §16 upfront disclosure (quoted-array-string accept) seeds the
+                  // buffer first, with the same contains-dedup the per-path notes use.
+                  upfrontNotes.foreach(n => if !notes.contains(n) then notes += n)
+                  val rejects = scala.collection.mutable.ListBuffer.empty[RejectedRef]
+                  val items = scala.collection.mutable.ListBuffer.empty[PopItem]
+                  results.foreach { case (item, itemNotes) =>
+                    item match
+                      case Right(ok) =>
+                        items += ok
+                        itemNotes.foreach(n => if !notes.contains(n) then notes += n)
+                      case Left(rejected) =>
+                        // A decoded-form hit is DISCLOSED even when the item went
+                        // on to fail for another reason (imgref batch: the result
+                        // must say which form of the path was used).
+                        itemNotes.foreach(n => if !notes.contains(n) then notes += n)
+                        rejects += rejected
+                  }
+                  val payload = payloadJson(items.toList, rejects.toList, notes.toList.distinct)
+                  s"$Sentinel${payload.noSpaces}"
                 }
-                val payload = payloadJson(items.toList, rejects.toList, notes.toList.distinct)
-                s"$Sentinel${payload.noSpaces}"
-              }.map(Right(_))
+                .map(Right(_))
             end if
     end match
   end doCall

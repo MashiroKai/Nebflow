@@ -346,7 +346,6 @@ class ServerRevocationSpec extends CatsEffectSuite:
       }
     }
 
-
   // ── 「顺手清死 token」后的两条 boot 形状（2026-11-26 作者裁定）───────────────
 
   test("post-logout config carries no device credential ⇒ boot uses the legacy leg, never the credential leg"):

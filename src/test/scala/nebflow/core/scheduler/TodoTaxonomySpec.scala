@@ -263,11 +263,22 @@ class TodoTaxonomySpec extends CatsEffectSuite:
 
   test("Schedule zone correction rejects mixed content without partial changes"):
     val at = java.time.Instant.parse("2035-01-01T09:00:00Z").toEpochMilli
-    val task = ScheduledTask(id = "mixed-zone", sessionId = "s1", content = "original", triggerAt = at,
-      createdAt = 1L, kind = Some(ScheduledTask.KindTodo),
-      due = Some(TodoDue.Once(at, "Europe/London", "2035-01-01T09:00", None)), nextDueAt = Some(at))
-    val input = Json.obj("action" -> "edit".asJson, "id" -> task.id.asJson,
-      "creationZone" -> "Asia/Tokyo".asJson, "content" -> "changed".asJson)
+    val task = ScheduledTask(
+      id = "mixed-zone",
+      sessionId = "s1",
+      content = "original",
+      triggerAt = at,
+      createdAt = 1L,
+      kind = Some(ScheduledTask.KindTodo),
+      due = Some(TodoDue.Once(at, "Europe/London", "2035-01-01T09:00", None)),
+      nextDueAt = Some(at)
+    )
+    val input = Json.obj(
+      "action" -> "edit".asJson,
+      "id" -> task.id.asJson,
+      "creationZone" -> "Asia/Tokyo".asJson,
+      "content" -> "changed".asJson
+    )
     for
       _ <- reset()
       _ <- taskStore.addTask(task)
@@ -282,10 +293,17 @@ class TodoTaxonomySpec extends CatsEffectSuite:
     val at = java.time.Instant.parse("2035-01-01T09:00:00Z").toEpochMilli
     val moved = java.time.Instant.parse("2035-01-01T00:00:00Z").toEpochMilli
     val occurrence = TodoOccurrence.create("correct-zone", at, 0L)
-    val task = ScheduledTask(id = "correct-zone", sessionId = "s1", content = "remind", triggerAt = at,
-      createdAt = 1L, kind = Some(ScheduledTask.KindTodo),
+    val task = ScheduledTask(
+      id = "correct-zone",
+      sessionId = "s1",
+      content = "remind",
+      triggerAt = at,
+      createdAt = 1L,
+      kind = Some(ScheduledTask.KindTodo),
       due = Some(TodoDue.Once(at, "Europe/London", "2035-01-01T09:00", None)),
-      nextDueAt = Some(at), occurrences = List(occurrence))
+      nextDueAt = Some(at),
+      occurrences = List(occurrence)
+    )
     val input = Json.obj("action" -> "edit".asJson, "id" -> task.id.asJson, "creationZone" -> "Asia/Tokyo".asJson)
     for
       _ <- reset()
@@ -299,11 +317,19 @@ class TodoTaxonomySpec extends CatsEffectSuite:
 
   test("explicitly sourceless tool turn uses the latest reported device with auditable provenance"):
     val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
-    val input = Json.obj("kind" -> "todo".asJson, "content" -> "remind".asJson, "decision" -> decision, "triggerAt" -> "2035-01-01T09:00".asJson)
+    val input = Json.obj(
+      "kind" -> "todo".asJson,
+      "content" -> "remind".asJson,
+      "decision" -> decision,
+      "triggerAt" -> "2035-01-01T09:00".asJson
+    )
     val report = DeviceZoneReport("browser:test", "Asia/Tokyo", 123L, "takeoverIdentify")
     for
       _ <- reset()
-      result <- ScheduleTool.call(input.asObject.get, mkCtx().copy(recentDeviceZone = Some(report), deviceZoneFallbackAllowed = true))
+      result <- ScheduleTool.call(
+        input.asObject.get,
+        mkCtx().copy(recentDeviceZone = Some(report), deviceZoneFallbackAllowed = true)
+      )
       stored <- taskStore.getAllTodos
     yield
       assert(result.isRight, s"a known recent device should permit creation: $result")
@@ -314,8 +340,12 @@ class TodoTaxonomySpec extends CatsEffectSuite:
 
   test("tool offset with explicit region preserves the input instant and original offset"):
     val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
-    val input = Json.obj("kind" -> "todo".asJson, "content" -> "remind".asJson, "decision" -> decision,
-      "triggerAt" -> "2035-01-01T09:00:00+08:00[Europe/Paris]".asJson)
+    val input = Json.obj(
+      "kind" -> "todo".asJson,
+      "content" -> "remind".asJson,
+      "decision" -> decision,
+      "triggerAt" -> "2035-01-01T09:00:00+08:00[Europe/Paris]".asJson
+    )
     for
       _ <- reset()
       result <- ScheduleTool.call(input.asObject.get, mkCtx())
@@ -329,8 +359,13 @@ class TodoTaxonomySpec extends CatsEffectSuite:
 
   test("tool weekly todo persists a wall-clock rule in the device zone"):
     val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
-    val input = Json.obj("kind" -> "todo".asJson, "content" -> "remind".asJson, "decision" -> decision,
-      "triggerAt" -> "2035-01-01T09:00".asJson, "repeat" -> "weekly".asJson)
+    val input = Json.obj(
+      "kind" -> "todo".asJson,
+      "content" -> "remind".asJson,
+      "decision" -> decision,
+      "triggerAt" -> "2035-01-01T09:00".asJson,
+      "repeat" -> "weekly".asJson
+    )
     for
       _ <- reset()
       result <- ScheduleTool.call(input.asObject.get, mkCtx().copy(deviceZone = Some("Asia/Tokyo")))
@@ -345,7 +380,12 @@ class TodoTaxonomySpec extends CatsEffectSuite:
 
   test("tool todo overlap selects earlier instant and exposes chosen offset"):
     val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
-    val input = Json.obj("kind" -> "todo".asJson, "content" -> "remind".asJson, "decision" -> decision, "triggerAt" -> "2035-11-04T01:30".asJson)
+    val input = Json.obj(
+      "kind" -> "todo".asJson,
+      "content" -> "remind".asJson,
+      "decision" -> decision,
+      "triggerAt" -> "2035-11-04T01:30".asJson
+    )
     for
       _ <- reset()
       result <- ScheduleTool.call(input.asObject.get, mkCtx().copy(deviceZone = Some("America/New_York")))
@@ -357,7 +397,12 @@ class TodoTaxonomySpec extends CatsEffectSuite:
 
   test("tool todo gap resolves to the first valid local instant"):
     val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
-    val input = Json.obj("kind" -> "todo".asJson, "content" -> "remind".asJson, "decision" -> decision, "triggerAt" -> "2035-03-11T02:30".asJson)
+    val input = Json.obj(
+      "kind" -> "todo".asJson,
+      "content" -> "remind".asJson,
+      "decision" -> decision,
+      "triggerAt" -> "2035-03-11T02:30".asJson
+    )
     for
       _ <- reset()
       result <- ScheduleTool.call(input.asObject.get, mkCtx().copy(deviceZone = Some("America/New_York")))
@@ -370,7 +415,12 @@ class TodoTaxonomySpec extends CatsEffectSuite:
 
   test("tool todo relative tomorrow resolves using its device region"):
     val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
-    val input = Json.obj("kind" -> "todo".asJson, "content" -> "remind".asJson, "decision" -> decision, "triggerAt" -> "tomorrow at 09:00".asJson)
+    val input = Json.obj(
+      "kind" -> "todo".asJson,
+      "content" -> "remind".asJson,
+      "decision" -> decision,
+      "triggerAt" -> "tomorrow at 09:00".asJson
+    )
     val zone = java.time.ZoneId.of("Asia/Tokyo")
     val expectedDate = java.time.LocalDate.now(zone).plusDays(1)
     for
@@ -385,7 +435,12 @@ class TodoTaxonomySpec extends CatsEffectSuite:
 
   test("tool todo offset fixes instant but cannot substitute for a device region"):
     val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
-    val input = Json.obj("kind" -> "todo".asJson, "content" -> "remind".asJson, "decision" -> decision, "triggerAt" -> "2035-01-01T09:00:00+08:00".asJson)
+    val input = Json.obj(
+      "kind" -> "todo".asJson,
+      "content" -> "remind".asJson,
+      "decision" -> decision,
+      "triggerAt" -> "2035-01-01T09:00:00+08:00".asJson
+    )
     for
       _ <- reset()
       missing <- ScheduleTool.call(input.asObject.get, mkCtx())
@@ -402,7 +457,12 @@ class TodoTaxonomySpec extends CatsEffectSuite:
 
   test("tool todo explicit IANA zone overrides device region"):
     val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
-    val input = Json.obj("kind" -> "todo".asJson, "content" -> "remind".asJson, "decision" -> decision, "triggerAt" -> "2035-01-01T09:00:00+01:00[Europe/Paris]".asJson)
+    val input = Json.obj(
+      "kind" -> "todo".asJson,
+      "content" -> "remind".asJson,
+      "decision" -> decision,
+      "triggerAt" -> "2035-01-01T09:00:00+01:00[Europe/Paris]".asJson
+    )
     for
       _ <- reset()
       result <- ScheduleTool.call(input.asObject.get, mkCtx().copy(deviceZone = Some("Asia/Tokyo")))
@@ -417,7 +477,12 @@ class TodoTaxonomySpec extends CatsEffectSuite:
 
   test("tool todo local due uses the device region and preserves no offset"):
     val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
-    val input = Json.obj("kind" -> "todo".asJson, "content" -> "remind".asJson, "decision" -> decision, "triggerAt" -> "2035-01-01T09:00".asJson)
+    val input = Json.obj(
+      "kind" -> "todo".asJson,
+      "content" -> "remind".asJson,
+      "decision" -> decision,
+      "triggerAt" -> "2035-01-01T09:00".asJson
+    )
     for
       _ <- reset()
       result <- ScheduleTool.call(input.asObject.get, mkCtx().copy(deviceZone = Some("Asia/Tokyo")))
@@ -432,7 +497,12 @@ class TodoTaxonomySpec extends CatsEffectSuite:
 
   test("tool todo due without a region requests clarification"):
     val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
-    val input = Json.obj("kind" -> "todo".asJson, "content" -> "remind".asJson, "decision" -> decision, "triggerAt" -> "2035-01-01T09:00".asJson)
+    val input = Json.obj(
+      "kind" -> "todo".asJson,
+      "content" -> "remind".asJson,
+      "decision" -> decision,
+      "triggerAt" -> "2035-01-01T09:00".asJson
+    )
     for
       _ <- reset()
       result <- IO(callTool(input))

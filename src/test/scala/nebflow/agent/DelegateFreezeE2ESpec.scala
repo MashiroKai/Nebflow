@@ -327,7 +327,9 @@ class DelegateFreezeE2ESpec extends CatsEffectSuite:
         // 唤醒事实 = 审计链行 `delegate-frozen-wake`（action=woken，由 DelegateFreeze.onWoken
         // 同步写入，续做完成链不删它）。取代原先读瞬时 registry 状态 / 台账行 —— 那两者会被
         // 续做轮完成清理改写（Idle→None、running→completed），属于竞态读数。事件是事实，不变。
-        wokeChain <- IO(nebflow.core.delegate.ChainStore.readSync(nebflow.core.delegate.ChainStore.keyFor(None, childSid)))
+        wokeChain <- IO(
+          nebflow.core.delegate.ChainStore.readSync(nebflow.core.delegate.ChainStore.keyFor(None, childSid))
+        )
         // ③ 续做轮：第二轮 LLM 请求必须带冻结前的 brief（上下文没丢）。
         _ <- waitUntil(30.seconds) {
           fx.requests.get.map(rs => rs.count(_.sessionId == childSid) >= 2)

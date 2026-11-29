@@ -14,12 +14,14 @@ import nebflow.llm.rules.ModelRuleDsl.*
  */
 class ModelRuleDslSpec extends FunSuite:
 
-  private val catalog = Catalog(Map(
-    "Irical" -> Set("gpt-6.1-terra"),
-    "deepseek" -> Set("deepseek-flash"),
-    "zhipu" -> Set("glm-5"),
-    "kimi" -> Set("k2")
-  ))
+  private val catalog = Catalog(
+    Map(
+      "Irical" -> Set("gpt-6.1-terra"),
+      "deepseek" -> Set("deepseek-flash"),
+      "zhipu" -> Set("glm-5"),
+      "kimi" -> Set("k2")
+    )
+  )
 
   /** 基线候选链（无规则时的现行链）。 */
   private val base = List("Irical/gpt-6.1-terra", "deepseek/deepseek-flash", "zhipu/glm-5", "kimi/k2")
@@ -139,10 +141,14 @@ rule 白天转便宜模型 { priority 50 when time 18:00..23:00 level team switc
   test("(a) 例 3 夜间子任务降档：跨午夜，晚腿与清晨腿均命中，07:00 整不命中") {
     checkOk(Ex3)
     val s = scriptOf(Ex3)
-    assertEquals(evaluate(s, sess(Some("subtask"), "delegate", at(Mon, 23, 30)), base).head,
-      Some("deepseek/deepseek-flash"))
-    assertEquals(evaluate(s, sess(Some("node"), "delegate", at(Mon, 6, 59)), base).head,
-      Some("deepseek/deepseek-flash"))
+    assertEquals(
+      evaluate(s, sess(Some("subtask"), "delegate", at(Mon, 23, 30)), base).head,
+      Some("deepseek/deepseek-flash")
+    )
+    assertEquals(
+      evaluate(s, sess(Some("node"), "delegate", at(Mon, 6, 59)), base).head,
+      Some("deepseek/deepseek-flash")
+    )
     assertEquals(evaluate(s, sess(Some("node"), "delegate", at(Mon, 7, 0)), base).candidates, base)
     assertEquals(evaluate(s, sess(Some("root"), "main-chat", at(Mon, 23, 30)), base).candidates, base)
   }
@@ -171,8 +177,10 @@ rule 白天转便宜模型 { priority 50 when time 18:00..23:00 level team switc
   test("(a) 例 6 按模型 × 按层级冻结：仅子任务层在 14–18 点剔除 zhipu/kimi") {
     checkOk(Ex6)
     val s = scriptOf(Ex6)
-    assertEquals(evaluate(s, sess(Some("subtask"), "delegate", at(Mon, 15, 0)), base).candidates,
-      List("Irical/gpt-6.1-terra", "deepseek/deepseek-flash"))
+    assertEquals(
+      evaluate(s, sess(Some("subtask"), "delegate", at(Mon, 15, 0)), base).candidates,
+      List("Irical/gpt-6.1-terra", "deepseek/deepseek-flash")
+    )
     assertEquals(evaluate(s, sess(Some("root"), "main-chat", at(Mon, 15, 0)), base).candidates, base)
     assertEquals(evaluate(s, sess(Some("subtask"), "delegate", at(Mon, 18, 0)), base).candidates, base)
   }
@@ -253,9 +261,11 @@ rule 白天转便宜模型 { priority 50 when time 18:00..23:00 level team switc
   }
 
   test("(b) 同 provider 的 concurrency 作用域重叠 ⇒ 冲突；不同 provider ⇒ 不冲突") {
-    assert(checkErr("""rule A { concurrency Irical = 5 }
+    assert(
+      checkErr("""rule A { concurrency Irical = 5 }
                       |rule B { concurrency Irical = 9 }""".stripMargin)
-      .exists(_.message.contains("concurrency")))
+        .exists(_.message.contains("concurrency"))
+    )
     checkOk("""rule A { concurrency Irical = 5 }
               |rule B { concurrency deepseek = 9 }""".stripMargin)
   }
@@ -267,10 +277,14 @@ rule 白天转便宜模型 { priority 50 when time 18:00..23:00 level team switc
 
   test("(b) 零长度时段、重名规则、单值子句重复、非法星期均报错") {
     assert(checkErr("rule r { when time 10:00..10:00 model Irical/gpt-6.1-terra }").exists(_.message.contains("零长度")))
-    assert(checkErr("rule r { model Irical/gpt-6.1-terra }\nrule r { model Irical/gpt-6.1-terra }")
-      .exists(_.message.contains("规则名重复")))
-    assert(checkErr("rule r { model Irical/gpt-6.1-terra model Irical/gpt-6.1-terra }")
-      .exists(_.message.contains("重复")))
+    assert(
+      checkErr("rule r { model Irical/gpt-6.1-terra }\nrule r { model Irical/gpt-6.1-terra }")
+        .exists(_.message.contains("规则名重复"))
+    )
+    assert(
+      checkErr("rule r { model Irical/gpt-6.1-terra model Irical/gpt-6.1-terra }")
+        .exists(_.message.contains("重复"))
+    )
     assert(checkErr("rule r { when weekday 8 freeze }").exists(_.message.contains("1..7")))
   }
 
@@ -358,14 +372,18 @@ rule 白天转便宜模型 { priority 50 when time 18:00..23:00 level team switc
 
   test("unavailable 的 provider/* 模式与精确 ref 模式") {
     val s = scriptOf("rule r { unavailable Irical/gpt-6.1-terra }")
-    assertEquals(evaluate(s, sess(None, "main-chat", at(Mon, 1, 0)), base).candidates,
-      List("deepseek/deepseek-flash", "zhipu/glm-5", "kimi/k2"))
+    assertEquals(
+      evaluate(s, sess(None, "main-chat", at(Mon, 1, 0)), base).candidates,
+      List("deepseek/deepseek-flash", "zhipu/glm-5", "kimi/k2")
+    )
   }
 
   test("freeze 的 model 子句作用于候选并与 unavailable 取并集") {
     val s = scriptOf("rule a { freeze model zhipu/* }\nrule b { unavailable kimi/* }")
-    assertEquals(evaluate(s, sess(None, "main-chat", at(Mon, 1, 0)), base).candidates,
-      List("Irical/gpt-6.1-terra", "deepseek/deepseek-flash"))
+    assertEquals(
+      evaluate(s, sess(None, "main-chat", at(Mon, 1, 0)), base).candidates,
+      List("Irical/gpt-6.1-terra", "deepseek/deepseek-flash")
+    )
   }
 
   test("when 跨午夜归属：周一 weekday 限定时，周二清晨属于周一的腿") {
@@ -377,8 +395,7 @@ rule 白天转便宜模型 { priority 50 when time 18:00..23:00 level team switc
   }
 
   test("model 链首 = priority 最高者；同级按文件序") {
-    val s = scriptOf(
-      """rule low { when time 09:00..10:00 model deepseek/deepseek-flash }
+    val s = scriptOf("""rule low { when time 09:00..10:00 model deepseek/deepseek-flash }
         |rule hi { priority 5 when time 09:00..10:00 model zhipu/glm-5 }
         |rule same { priority 5 when time 09:00..10:00 level root model kimi/k2 }""".stripMargin)
     val r = evaluate(s, sess(Some("root"), "main-chat", at(Mon, 9, 30)), base)

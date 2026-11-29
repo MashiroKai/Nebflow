@@ -143,7 +143,8 @@ class NfTicketRoutesSpec extends CatsEffectSuite:
         assertEquals(resp.status, Status.Forbidden)
         assertEquals(reasonOf(resp), "invalid-ticket")
         val freshTicket = restartedStore.issue("spec", file.toRealPath().toString).unsafeRunSync().token
-        val freshReq = Request[IO](Method.GET, Uri.unsafeFromString(s"/api/nf-file?path=${url(file)}&ticket=$freshTicket"))
+        val freshReq =
+          Request[IO](Method.GET, Uri.unsafeFromString(s"/api/nf-file?path=${url(file)}&ticket=$freshTicket"))
         val freshResp = NfFileRoutes.nfFileRoutes(restartedStore, env.policy)(freshReq).value.unsafeRunSync().get
         assertEquals(freshResp.status, Status.Ok)
       }

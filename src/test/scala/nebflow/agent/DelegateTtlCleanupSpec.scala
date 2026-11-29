@@ -660,7 +660,9 @@ class DelegateTtlCleanupSpec extends CatsEffectSuite:
     val owner = "delegate-ttl-owner"
     val merger = "delegate-ttl-merger"
     val ledger = WorkspaceLedger.State(
-      workspaces = List(WorkspaceLedger.Workspace("id", "project", "repo", "/unused", "branch", "main", "base", owner, "delegate")),
+      workspaces = List(
+        WorkspaceLedger.Workspace("id", "project", "repo", "/unused", "branch", "main", "base", owner, "delegate")
+      ),
       mergers = List(WorkspaceLedger.Merger("project", "repo", merger))
     )
     try
@@ -672,7 +674,10 @@ class DelegateTtlCleanupSpec extends CatsEffectSuite:
       val mergerRec = mkRecord(merger, "parent", "/unused")
       assertEquals(DelegateTerminalTtl.verdict(ownerRec, None, now, snap), DelegateTerminalTtl.InFlight)
       assertEquals(DelegateTerminalTtl.verdict(mergerRec, None, now, snap), DelegateTerminalTtl.InFlight)
-      assertEquals(DelegateTerminalTtl.verdict(ownerRec.copy(pinnedAt = Some(now)), None, now, snap), DelegateTerminalTtl.Pinned)
+      assertEquals(
+        DelegateTerminalTtl.verdict(ownerRec.copy(pinnedAt = Some(now)), None, now, snap),
+        DelegateTerminalTtl.Pinned
+      )
     finally
       PathUtil.setDataRoot(oldRoot)
       os.remove.all(root)

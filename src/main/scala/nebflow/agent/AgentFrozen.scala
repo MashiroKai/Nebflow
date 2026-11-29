@@ -22,12 +22,13 @@ import nebflow.shared.{NebflowLogger, *}
 private[agent] object AgentFrozen:
   import nebflow.agent.AgentActor.*
 
-  /** agent 层冻结原因 → delegate 台账原因（可观测性补洞 2026-11-21）：模型/provider 族
-    * 一律归 LlmFailure（面板与 digest 按此族的 wire 值呈现），循环检测归 EngineFault。 */
+  /**
+   * agent 层冻结原因 → delegate 台账原因（可观测性补洞 2026-11-21）：模型/provider 族
+   * 一律归 LlmFailure（面板与 digest 按此族的 wire 值呈现），循环检测归 EngineFault。
+   */
   private[agent] def delegateFreezeReasonOf(reason: FreezeReason): nebflow.core.delegate.DelegateFreeze.Reason =
     reason match
-      case FreezeReason.LlmTransient | FreezeReason.Network | FreezeReason.ProviderDown |
-          FreezeReason.WaitingNetwork =>
+      case FreezeReason.LlmTransient | FreezeReason.Network | FreezeReason.ProviderDown | FreezeReason.WaitingNetwork =>
         nebflow.core.delegate.DelegateFreeze.Reason.LlmFailure
       case _ => nebflow.core.delegate.DelegateFreeze.Reason.EngineFault
 
@@ -101,22 +102,22 @@ private[agent] object AgentFrozen:
         )
         parentOf.flatMap(parent =>
           nebflow.core.delegate.DelegateFreeze
-          .park(
-            resources,
-            sid,
-            parent,
-            delegateFreezeReasonOf(reason),
-            Option(error.getMessage).getOrElse("unknown").take(300),
-            trigger = "error-freeze"
-          )
-          .flatMap(_ =>
-            nebflow.core.delegate.DelegateFreeze
-              .markRegistryState(resources, sid, delegateFreezeReasonOf(reason))
-              .handleErrorWith(_ => IO.unit)
-          )
-          .handleErrorWith(e =>
-            IO(AgentActor.logger.warn(s"[error-freeze] delegate park skipped for $sid: ${e.getMessage}"))
-          )
+            .park(
+              resources,
+              sid,
+              parent,
+              delegateFreezeReasonOf(reason),
+              Option(error.getMessage).getOrElse("unknown").take(300),
+              trigger = "error-freeze"
+            )
+            .flatMap(_ =>
+              nebflow.core.delegate.DelegateFreeze
+                .markRegistryState(resources, sid, delegateFreezeReasonOf(reason))
+                .handleErrorWith(_ => IO.unit)
+            )
+            .handleErrorWith(e =>
+              IO(AgentActor.logger.warn(s"[error-freeze] delegate park skipped for $sid: ${e.getMessage}"))
+            )
         )
       }
       _ <- IO {

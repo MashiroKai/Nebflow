@@ -131,7 +131,10 @@ class PluginMcpManagerSpec extends CatsEffectSuite:
       assertEquals(runningDuring, Map.empty[String, Int])
       assertEquals(holdsAfter, Map.empty[String, Set[String]])
       assertEquals(runningAfter, Map.empty[String, Int])
-      assert(PluginRegistry.engineGrantFor(granted.toOption.get.serverIds).contains("browser_open"), "old ID is a static mapping, not a revocation token")
+      assert(
+        PluginRegistry.engineGrantFor(granted.toOption.get.serverIds).contains("browser_open"),
+        "old ID is a static mapping, not a revocation token"
+      )
   }
 
   test("engine-only and mixed packages return their distinct grant IDs and release cleanly") {

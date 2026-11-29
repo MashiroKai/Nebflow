@@ -137,8 +137,7 @@ object DelegateTerminalTtl:
     if rec.pinnedAt.isDefined then Pinned
     else
       val managed = WorkspaceLedger.default.snapshot
-      if managed.workspaces.exists(_.owner == rec.id) || managed.mergers.exists(_.delegateId == rec.id) then
-        InFlight
+      if managed.workspaces.exists(_.owner == rec.id) || managed.mergers.exists(_.delegateId == rec.id) then InFlight
       // 存量 worktree 归属：只有**现场仍在**（目录在盘 ∧ 仍被 git 登记）才认作在飞。
       else if DelegateWorktreeRegistry.presenceOf(rec, worktrees) == DelegateWorktreeRegistry.Presence.Live then
         InFlight

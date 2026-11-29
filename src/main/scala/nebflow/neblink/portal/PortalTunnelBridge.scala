@@ -13,7 +13,14 @@ import org.typelevel.ci.CIString
 import java.net.URI
 import java.net.http.{HttpClient, WebSocket, WebSocketHandshakeException}
 import java.nio.charset.StandardCharsets.UTF_8
-import java.util.concurrent.{CompletableFuture, CompletionStage, ConcurrentHashMap, ExecutionException, TimeUnit, TimeoutException}
+import java.util.concurrent.{
+  CompletableFuture,
+  CompletionStage,
+  ConcurrentHashMap,
+  ExecutionException,
+  TimeUnit,
+  TimeoutException
+}
 
 /**
  * Portal frame bridge for ONE relay WebSocket connection (phase 3a design

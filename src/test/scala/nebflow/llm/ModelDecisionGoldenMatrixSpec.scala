@@ -68,9 +68,18 @@ class ModelDecisionGoldenMatrixSpec extends CatsEffectSuite:
       for
         r <- regWith(cfgWith())
         legacySlot = nebflow.core.ModelRoles.slotChainOf(sid, None)
-        (composed, hits) = ModelDecision.composeAgentModel(sid, None, Some(AgentModelConfig(Some("a/m1"), Nil)), Some(pin))
+        (composed, hits) = ModelDecision.composeAgentModel(
+          sid,
+          None,
+          Some(AgentModelConfig(Some("a/m1"), Nil)),
+          Some(pin)
+        )
         legacyCands <- r.getCandidatesForAgent(legacySlot)
-        d <- ModelDecision.resolveRequest(r, ModelDecision.RequestCtx(sid, pinnedChain = Some(pin)), Some(AgentModelConfig(Some("a/m1"), Nil)))
+        d <- ModelDecision.resolveRequest(
+          r,
+          ModelDecision.RequestCtx(sid, pinnedChain = Some(pin)),
+          Some(AgentModelConfig(Some("a/m1"), Nil))
+        )
       yield
         assertEquals(legacySlot.map(_.preferred), Some(Some("b/m1")))
         assertEquals(composed, legacySlot, "槽必须压过钉链与 base")
@@ -85,7 +94,7 @@ class ModelDecisionGoldenMatrixSpec extends CatsEffectSuite:
     import java.time.{Instant, ZoneId}
     val zone = ZoneId.of("Asia/Shanghai")
     val w = UnavailableWindow("14:00", "18:00")
-    val inside = Instant.parse("2026-11-21T07:00:00Z").toEpochMilli  // 15:00 +08
+    val inside = Instant.parse("2026-11-21T07:00:00Z").toEpochMilli // 15:00 +08
     val outside = Instant.parse("2026-11-21T11:00:00Z").toEpochMilli // 19:00 +08
     assert(nebflow.shared.ModelAvailability.covers(w, inside, zone), "15:00 应在 14:00-18:00 窗内")
     assert(!nebflow.shared.ModelAvailability.covers(w, outside, zone), "19:00 应在窗外")
@@ -105,8 +114,10 @@ class ModelDecisionGoldenMatrixSpec extends CatsEffectSuite:
         assertEquals(keys(viaUnified), keys(legacy))
         val askCtx = ModelDecision.RequestCtx(Some("ask-x"), isAskSession = true)
         assertEquals(ModelDecision.smallLlmRoute(askCtx), Some(nebflow.core.SchemePolicy.smallLlmModel()))
-        assertEquals(ModelDecision.smallLlmRoute(ModelDecision.RequestCtx(None, callPoint = Some("small-llm"))),
-          Some(nebflow.core.SchemePolicy.smallLlmModel()))
+        assertEquals(
+          ModelDecision.smallLlmRoute(ModelDecision.RequestCtx(None, callPoint = Some("small-llm"))),
+          Some(nebflow.core.SchemePolicy.smallLlmModel())
+        )
         assertEquals(ModelDecision.smallLlmRoute(ModelDecision.RequestCtx(None)), None)
     }
   }
@@ -170,7 +181,12 @@ class ModelDecisionGoldenMatrixSpec extends CatsEffectSuite:
 
   test("G-static (d) LlmKernel 不再自组合：源码不含 registry.getCandidatesForAgent / getCandidates() / nebulaChain() 直调") {
     val src = os.read(os.pwd / "src" / "main" / "scala" / "nebflow" / "llm" / "kernel" / "LlmKernel.scala")
-    val banned = List("registry.getCandidatesForAgent(", "registry.getCandidates()", "SchemePolicy.nebulaChain()", "SchemePolicy.smallLlmModel()")
+    val banned = List(
+      "registry.getCandidatesForAgent(",
+      "registry.getCandidates()",
+      "SchemePolicy.nebulaChain()",
+      "SchemePolicy.smallLlmModel()"
+    )
     banned.foreach { pat =>
       assertEquals(src.split(java.util.regex.Pattern.quote(pat), -1).length - 1, 0, s"LlmKernel 仍直调：$pat")
     }

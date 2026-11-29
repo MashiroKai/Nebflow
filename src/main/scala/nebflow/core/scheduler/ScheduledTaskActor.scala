@@ -443,20 +443,27 @@ class ScheduledTaskService(
 
   private def fireNotification(task: ScheduledTask): IO[Unit] =
     val settle = task.repeat.filter(nextPeriodMs(_).isDefined) match
-      case Some(repeat) => taskStore.rescheduleTask(task.sessionId, task.id, snapNextTrigger(task.triggerAt, repeat, System.currentTimeMillis()))
+      case Some(repeat) =>
+        taskStore.rescheduleTask(
+          task.sessionId,
+          task.id,
+          snapNextTrigger(task.triggerAt, repeat, System.currentTimeMillis())
+        )
       case None => taskStore.deleteTask(task.sessionId, task.id)
-    broadcast(Json.obj(
-      "type" -> "scheduledTaskTriggered".asJson,
-      "sessionId" -> task.sessionId.asJson,
-      "task" -> Json.obj(
-        "id" -> task.id.asJson,
-        "content" -> task.content.asJson,
-        "triggerAt" -> task.triggerAt.asJson,
-        "referencePath" -> task.referencePath.asJson,
-        "repeat" -> task.repeat.asJson,
-        "formattedTime" -> formatTime(task.triggerAt).asJson
+    broadcast(
+      Json.obj(
+        "type" -> "scheduledTaskTriggered".asJson,
+        "sessionId" -> task.sessionId.asJson,
+        "task" -> Json.obj(
+          "id" -> task.id.asJson,
+          "content" -> task.content.asJson,
+          "triggerAt" -> task.triggerAt.asJson,
+          "referencePath" -> task.referencePath.asJson,
+          "repeat" -> task.repeat.asJson,
+          "formattedTime" -> formatTime(task.triggerAt).asJson
+        )
       )
-    )) *> settle
+    ) *> settle
 
   private def fireTask(task: ScheduledTask, extraNote: String): IO[Unit] =
     val formattedTime = formatTime(task.triggerAt)

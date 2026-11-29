@@ -74,7 +74,10 @@ class HostProtectRegressionSpec extends CatsEffectSuite:
 
   test("过度拒绝（已知，记录）：名含宿主子串的普通应用同样被拒（fail-closed 设计）") {
     DesktopOpenTool.call(JsonObject("app" -> "JavaScript Editor".asJson), ctx).map { r =>
-      assert(r.left.toOption.exists(_.message.contains("HOST-PROTECTED")), "over-refusal expected under fail-closed policy")
+      assert(
+        r.left.toOption.exists(_.message.contains("HOST-PROTECTED")),
+        "over-refusal expected under fail-closed policy"
+      )
     }
   }
 

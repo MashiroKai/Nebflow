@@ -992,7 +992,13 @@ object AgentState:
         sessionDeviceWorkspace = sessionDeviceWorkspace,
         projectBinding = projectBinding
       ),
-      ExecutionContext(messages = messages, status = status, turnIdx = turnIdx, currentTurnId = 0L, interaction = interaction),
+      ExecutionContext(
+        messages = messages,
+        status = status,
+        turnIdx = turnIdx,
+        currentTurnId = 0L,
+        interaction = interaction
+      ),
       CompactionState(pendingCompaction, compactionFailures, 0L, latestUsage),
       Nil,
       None,

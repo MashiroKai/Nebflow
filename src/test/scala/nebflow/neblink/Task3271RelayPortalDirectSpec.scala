@@ -54,10 +54,13 @@ class Task3271RelayPortalDirectSpec extends CatsEffectSuite:
 
     override def sendBinary(data: ByteBuffer, last: Boolean): CompletableFuture[WebSocket] =
       CompletableFuture.completedFuture(this)
+
     override def sendPing(message: ByteBuffer): CompletableFuture[WebSocket] =
       CompletableFuture.completedFuture(this)
+
     override def sendPong(message: ByteBuffer): CompletableFuture[WebSocket] =
       CompletableFuture.completedFuture(this)
+
     override def sendClose(statusCode: Int, reason: String): CompletableFuture[WebSocket] =
       CompletableFuture.completedFuture(this)
     override def request(n: Long): Unit = ()
@@ -66,7 +69,9 @@ class Task3271RelayPortalDirectSpec extends CatsEffectSuite:
     override def isInputClosed: Boolean = false
     override def abort(): Unit = ()
 
-  test("1. NeblinkRelayTunnel.sendTextSerialized serializes behind in-flight RelayFrameSender without Send pending drop") {
+  test(
+    "1. NeblinkRelayTunnel.sendTextSerialized serializes behind in-flight RelayFrameSender without Send pending drop"
+  ) {
     Dispatcher.parallel[IO].use { dispatcher =>
       for
         svc <- NeblinkService.create(0, dispatcher)
@@ -120,12 +125,11 @@ class Task3271RelayPortalDirectSpec extends CatsEffectSuite:
     val server = com.sun.net.httpserver.HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0)
     server.createContext(
       "/api/health",
-      ex => {
+      ex =>
         val bytes = "ok".getBytes("UTF-8")
         ex.sendResponseHeaders(200, bytes.length.toLong)
         ex.getResponseBody.write(bytes)
         ex.close()
-      }
     )
     server.start()
     val port = server.getAddress.getPort

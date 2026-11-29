@@ -279,7 +279,8 @@ class DeviceFaceHardeningRoutesSpec extends FunSuite:
     def read() = snapshot.invoke(live, "dispatch-snapshot-session")
     val before = read()
     val cli = new ProcessBuilder("python3", "tools/stand-plugins", "--data-root", tempRoot.toString, "list", "--json")
-      .redirectErrorStream(true).start()
+      .redirectErrorStream(true)
+      .start()
     val cliOutput = scala.io.Source.fromInputStream(cli.getInputStream).mkString
     assertEquals(cli.waitFor(), 0, cliOutput)
     assertEquals(read(), before)
