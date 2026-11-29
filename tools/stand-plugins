@@ -29,6 +29,16 @@
 #   执行）：协议标记只写不删、无新鲜度信号，不能证明在跑引擎支持指针模式；本命
 #   令还原真目录并移除 sidecar，把隔离预演第 8 阶段的人工恢复升格为回滚契约。
 #
+# 读者保留续支（2026-11-30，候选 a6c89d494 之上，#3486 剩余缺口，CLI-only）：
+#   CLI 写锁、锁内复检、删前改名试锁与宽限秒数都只约束/观测本进程或某一瞬间，
+#   不构成引擎读者独占的证明——读者窗口（按旧路径解析到打开）活在引擎时钟上，
+#   CLI 与引擎读侧无握手。因此：正常 install/rollback 只在退休台账落档（retire
+#   事件），自动 .trash- 降格改名与迁移真目录 .shadowed- 挪移整体移除——旧路径
+#   （版本树/真目录）永不改名或删除，在途按旧路径打开的读者跨任意多轮切换仍能
+#   完成读取；purge 降格为预览 + 拒绝删除（零写入），磁盘回收等待受支持的读者
+#   生命周期凭据（引擎侧批）。recover-legacy 保持原语义（其 sidecar unlink 是
+#   受支持的可见性切换，版本树/备份/残骸零触碰）。
+#
 # 用途：把「本实例已装插件的能力面」做成可检索目录——agent（delegate / 节点 /
 #       分发器 / root）派发时没被挂上足够的插件时，可自主查询有什么可用
 #       （作者令 2026-10-23：像记忆检索一样做成 cli，在各级提示词里告诉用法；
@@ -98,9 +108,8 @@ NOW = None  # 单次进程内的「当前时刻」（秒）；transition 过期�
 STANDREF_SUFFIX = ".standref"
 VERSIONS_DIR = "plugins-versions"
 PROTOCOL_MARKER = ".stand-plugins-protocol.json"
-# 补强批：GC 只降格不删除——降格树改为此前缀（退出扫描面/回滚候选面）；真实
-# 删除仅 purge 维护路径。退休台账记录「停止作为指针目标」的时刻（读者窗口的
-# 唯一可用代理时钟）。
+# 读者保留续支：退休台账记录「停止作为指针目标」的时刻——switch/rollback 只落档
+# 不移动；TRASH_PREFIX 树只可能来自操作者手动改名，purge 预览点名但永不删除。
 TRASH_PREFIX = ".trash-"
 RETIRE_LEDGER = ".retired.jsonl"
 
@@ -765,8 +774,8 @@ def current_pointer_target(root, name):
 
 def version_stamp_dirs(root, name):
     """→ [abs_path] 版本 stamp 目录按名（时间戳前缀）倒序；每个含 manifest-name 叶目录。
-    点名目录（TRASH_PREFIX 降格树、.purge 残余等）整体排除——降格 = 退出全部解析面
-    （扫描候选、回滚候选、GC 资格），这正是降格而非删除的安全前提。"""
+    点前缀目录（操作者手动改名的 TRASH_PREFIX 树、历史 .purge 残余等）整体排除——
+    点名即退出全部解析面（扫描候选、回滚候选），这是「退出解析面 ≠ 删除」的依据。"""
     vroot = os.path.join(root, VERSIONS_DIR, name)
     if not os.path.isdir(vroot):
         return []
@@ -820,11 +829,11 @@ def retire_ledger_path(root, name):
 
 
 def ledger_retire(root, name, stamp_rel, event="retire"):
-    """退休台账（尽力而为）：把一棵版本树停止作为指针目标的时刻记档——CLI 与引擎
-    读侧无跨进程握手，这是删除/降格许可唯一可用的读者窗口代理时钟。事件在指针
-    翻转**之前**落笔（隔离复验 F2 建议的原序）：翻转失败时事件多余但无害——当前
-    目标永受保护、purge 只碰降格名。写失败降级 stderr 告警不阻塞换装；台账缺失
-    时该树降格资格落回创建年龄经验规则。"""
+    """退休台账（尽力而为）：把一棵版本树（或迁移在场的真目录）停止作为指针目标
+    的时刻记档。读者保留续支后 switch/rollback **只落档不移动**——本条目是退休
+    事实的记录，不再是任何降格/删除资格的时钟：CLI 与引擎读侧无跨进程握手，任何
+    本地时钟都代理不了读者窗口。事件在指针翻转**之前**落笔：翻转失败时事件多余
+    但无害——当前目标永受保护。写失败降级 stderr 告警不阻塞换装。"""
     entry = {
         "event": event,
         "stamp": stamp_rel,
@@ -866,60 +875,12 @@ def ledger_retired_at(root, name, stamp_dir):
     return retired
 
 
-def gc_versions(root, name, keep, protect, grace_seconds=120):
-    """退休降格 GC（2026-11-30 补强批，#3480 F2 最低风险方案）：**永不自动删除**
-    版本树。资格 = 「keep 个最新之外 ∧ 已退休超过 grace_seconds（退休台账时钟，
-    即停止作为指针目标的时长）」；台账无记录的树按创建年龄经验规则处理（只覆盖
-    从未翻转成功的半截树与补强批之前的存量）。满足资格者只做同卷原子改名降格
-    （TRASH_PREFIX 前缀）——降格后引擎/CLI 扫描面与回滚候选面都天然看不见它；
-    改名失败（Windows 开句柄占用等）= 本轮跳过，树保持完整在册。当前目标永不
-    降格；时间戳解析失败永不降格。
-
-    为什么自动删除被整体撤回（独立复验 #3480 F2）：固定宽限秒数与先改名都不能
-    **证明**在途路径还能读取——读者窗口（引擎全量重扫的起点与时长）活在另一个
-    时钟上，CLI 与引擎读侧无任何跨进程握手；删除不可逆，而版本树不可变、不删
-    无任何正确性影响。失败方向安全原则下，不可逆动作整体移出自动路径，磁盘回收
-    由显式维护路径 purge 承担（逐树独占检查后才删）。"""
-    now = time.time()
-    protect_abs = os.path.abspath(protect) if protect else None
-    for stamp_dir in version_stamp_dirs(root, name)[keep:]:
-        if protect_abs and os.path.abspath(stamp_dir) == protect_abs:
-            continue
-        retired_at = ledger_retired_at(root, name, stamp_dir)
-        if retired_at is not None:
-            if now - retired_at < grace_seconds:
-                continue
-        else:
-            created = _stamp_epoch(stamp_dir)
-            if created is None or now - created < grace_seconds:
-                continue
-        trash = os.path.join(os.path.dirname(stamp_dir), TRASH_PREFIX + os.path.basename(stamp_dir))
-        try:
-            os.rename(stamp_dir, trash)
-        except OSError:
-            continue  # 占用/IO 失败 = 本轮跳过；树完整在册，绝不部分删除
-        ledger_retire(
-            root, name, os.path.relpath(stamp_dir, root).replace(os.sep, "/"), event="trash"
-        )
-
-
-def _stamp_epoch(stamp_dir):
-    """stamp 目录名的 UTC 微秒时间戳（20 位 yyyyMMddHHmmssffffff）→ epoch 秒
-    （解析失败 = None，永不删）。"""
-    base = os.path.basename(stamp_dir).split("-")[0][:20]
-    try:
-        return datetime.datetime.strptime(base, "%Y%m%d%H%M%S%f").replace(
-            tzinfo=datetime.timezone.utc
-        ).timestamp()
-    except ValueError:
-        return None
-
-
 def change_package_pointer(root, cmd, source, name, dry_run):
     """standref 指针换装：版本树不可变、指针原子翻转、在位树零 rename。真目录首次
-    在场（迁移）先留 legacy 备份证据再翻转；翻转后尽力把真目录挪去 .shadowed-*
-    （占用挪不动 = 留在原地——引擎/CLI 两侧影没规则使其无害，绝不阻塞换装成功）。
-    rollback 源（上一版本/legacy 备份）锁内自选并整包校验。"""
+    在场（迁移）先留 legacy 备份证据再翻转；**读者保留续支：真目录原地影没保留，
+    绝不挪移（.shadowed- 挪移已移除）**——引擎/CLI 两侧影没规则使其无害，退休台账
+    落档。旧路径（版本树/真目录）永不改名或删除：在途按旧路径打开的读者跨任意多
+    轮切换仍能完成读取。rollback 源（上一版本/legacy 备份）锁内自选并整包校验。"""
     dest = os.path.join(root, "plugins", name)
     if dry_run:
         print(f"dry-run: {cmd} -> standref pointer mode; swap: {POINTER_SWAP_MODE}; no writes")
@@ -981,9 +942,10 @@ def change_package_pointer(root, cmd, source, name, dry_run):
                 record["backup"] = backup_path(root, name)
                 shutil.copytree(dest, record["backup"], symlinks=True)
                 print(f"backup: {record['backup']}")
-            # 退休台账先于翻转落笔（#3480 F2）：上一目标停止作为指针目标的时刻，
-            # 是它后续降格资格的时钟起点。翻转失败时事件多余但无害（当前目标永受
-            # 保护、purge 只碰降格名）。
+            # 退休台账先于翻转落笔：上一目标（版本 stamp 树；迁移时含在场的真目录）
+            # 停止作为指针目标的时刻落档。读者保留续支：**只落档，不移动不删除**——
+            # 在途按旧路径打开的读者跨任意多轮切换仍能完成读取。翻转失败时事件多余
+            # 但无害（当前目标永受保护）。
             previous = current if cmd == "rollback" else current_pointer_target(root, name)
             if previous is not None:
                 prev_stamp = os.path.dirname(os.path.abspath(previous))
@@ -991,6 +953,8 @@ def change_package_pointer(root, cmd, source, name, dry_run):
                     ledger_retire(
                         root, name, os.path.relpath(prev_stamp, root).replace(os.sep, "/")
                     )
+            if had_real_dir:
+                ledger_retire(root, name, os.path.relpath(dest, root).replace(os.sep, "/"))
             write_sidecar_atomic(
                 root, name, os.path.relpath(leaf, root).replace(os.sep, "/"), package_version_of(leaf)
             )
@@ -998,16 +962,11 @@ def change_package_pointer(root, cmd, source, name, dry_run):
             print(f"{cmd}: {name} -> standref pointer {os.path.relpath(leaf, root)}")
             print(f"swap: {record['mode']}")
             if had_real_dir:
-                shadow = os.path.join(root, "plugins-backups", f".shadowed-{name}-{stamp}")
-                try:
-                    os.rename(dest, shadow)
-                    print(f"legacy real dir moved out of the way: {shadow}")
-                except OSError as exc:
-                    print(
-                        f"stand-plugins: legacy real dir at {dest} stays in place ({exc}); "
-                        "the standref pointer shadows it on engine and CLI scans — harmless leftover"
-                    )
-            gc_versions(root, name, keep=3, protect=stamp_dir)
+                print(
+                    f"legacy real dir stays in place: {os.path.relpath(dest, root)} "
+                    "(shadowed by the pointer on engine and CLI scans; retirement recorded; "
+                    "nothing moved or deleted)"
+                )
             if cmd == "rollback":
                 # 回滚契约（#3480 F4）：协议标记只写不删、无新鲜度信号——指针翻转
                 # 只保证「数据面可回」，不证明在跑引擎支持指针模式。运行旧 jar 前
@@ -1156,88 +1115,61 @@ def recover_legacy(root, name, dry_run=False):
 
 
 def purge_versions(root, name, dry_run=False):
-    """显式维护路径（2026-11-30 补强批，#3480 F2）：清理已降格（TRASH_PREFIX 前缀、
-    已退出全部解析面）的版本树——**唯一删除入口**。自动 GC 从不删除；本命令每棵
-    树要求明确独占证据：
-      (1) 已是降格名——自动 GC 改名成功（未遇占用）才可能出现在删除集，解析面
-          看不见它是前提；
-      (2) 当前指针目标绝不删（锁内防御性复检，降格名照常比对）；
-      (3) 删除前先把降格名再改一名（.purge 后缀）——Windows 开句柄占用时改名失败
-          = 本轮跳过、绝不部分删除；rmtree 中途失败则 .purge 残余留在原地名下
-          （仍是点前缀、仍在解析面之外）并在输出点名。
-    未降格的树（含 keep-3 之外的新树）purge 不碰——降格资格由自动 GC 的退休时钟
-    判定；操作者手动改名为 TRASH_PREFIX 前缀同样构成显式独占判断（改名即声明）。
-    磁盘回收语义明确：降格树在 purge 之前恒以完整形态在册（可手工改回原名恢复
-    解析面资格，回滚候选面亦复见）。"""
+    """维护预览路径（2026-11-30 读者保留续支）：**只预览，永不删除、永不改名**。
+
+    原约束：无受支持的读者生命周期凭据时，不得删除或改名仍可能被引用的旧路径。
+    本命令此前以「已降格 + 锁内复检非当前 + 删前改名试锁」为逐树独占证据——三者
+    都只约束/观测本 CLI 进程或某一瞬间：CLI 写锁不含引擎读者；试改名只证明那一瞬
+    无占用句柄，证明不了此后再无按旧路径打开的读者；宽限秒数是经验代理而非证据。
+    读者窗口（引擎全量重扫的起点与时长）活在引擎时钟上，CLI 与引擎读侧无握手，
+    因此删除从本命令中整体移除，现语义为：
+      (1) 点名删除候选——TRASH_PREFIX 前缀树（自动降格已随续支移除，只可能来自
+          操作者手动改名），只读复检剔除当前指针目标（无写入，不取写锁）；
+      (2) 点名 keep-3 之外在册的树（退休台账时刻或创建年龄来源），说明保留原因；
+      (3) 显式拒绝删除：磁盘回收等待受支持的读者生命周期凭据（引擎侧握手，后续
+          引擎批）。零写入（预检拒绝不落审计，与既有约定一致）；--dry-run 同形状；
+          降格树手工改回原名即恢复解析面资格（可逆）。"""
     root = os.path.abspath(os.path.expanduser(root))
     if not NAME_RE.fullmatch(name):
         raise ValueError("unsafe plugin name")
     vroot = os.path.join(root, VERSIONS_DIR, name)
-    targets = []
+    keep = 3
+    candidates, beyond_keep = [], []
     if os.path.isdir(vroot):
+        current = current_pointer_target(root, name)
+        cur_stamp = os.path.dirname(os.path.abspath(current)) if current else None
         for d in sorted(os.listdir(vroot)):
-            if not d.startswith(TRASH_PREFIX):
-                continue
             path = os.path.join(vroot, d)
-            if os.path.isdir(path) and not os.path.islink(path):
-                targets.append(path)
-    if dry_run:
-        for t in targets:
-            print(f"would purge: {os.path.relpath(t, root)}")
-        print(f"purge dry-run: {len(targets)} demoted tree(s); nothing written")
-        return 0
-    record = {
-        "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-        "cmd": "purge",
-        "name": name,
-        "outcome": "failed",
-        "mode": None,
-        "backup": None,
-        "detail": "",
-    }
-    purged, skipped = [], []
-    try:
-        with open(os.path.join(root, ".stand-plugins.lock"), "a") as lock:
-            lock_exclusive(lock)
-            current = current_pointer_target(root, name)
-            cur_stamp = os.path.dirname(os.path.abspath(current)) if current else None
-            for path in targets:
-                if cur_stamp and os.path.abspath(path) == cur_stamp:
-                    skipped.append((path, "is the current pointer target (never purged)"))
-                    continue
-                base = path[: -len(".purge")] if path.endswith(".purge") else path
-                probe = base + ".purge"
-                if os.path.abspath(probe) != os.path.abspath(path):
-                    try:
-                        os.rename(path, probe)
-                    except OSError as exc:
-                        skipped.append((path, f"occupied or unrenamable, skipped this round ({exc})"))
-                        continue
-                try:
-                    shutil.rmtree(probe)
-                    purged.append(probe)
-                except OSError as exc:
-                    skipped.append((probe, f"partial delete left in place ({exc})"))
-            record["outcome"] = "ok"
-    except OSError as exc:
-        record["outcome"] = "refused" if getattr(exc, "refused", False) else "failed"
-        record["detail"] = str(exc)[:400]
-        raise
-    finally:
-        if purged or skipped or record["detail"]:
-            record["mode"] = f"purged={len(purged)} skipped={len(skipped)}"
-            record["detail"] = record["detail"] or "; ".join(
-                f"skip {os.path.relpath(p, root)}: {r}" for p, r in skipped
-            )[:400]
-            audit_record(root, record)
-    for p in purged:
-        print(f"purged: {os.path.relpath(p, root)}")
-    for p, reason in skipped:
-        print(f"purge: skipped {os.path.relpath(p, root)} ({reason})", file=sys.stderr)
-    if not purged and not skipped:
-        print(f"purge: {name} -> nothing to purge (no demoted trees)")
-    else:
-        print(f"purge: {name} -> {len(purged)} tree(s) removed, {len(skipped)} skipped")
+            if not (d.startswith(TRASH_PREFIX) and os.path.isdir(path) and not os.path.islink(path)):
+                continue
+            if cur_stamp and os.path.abspath(path) == cur_stamp:
+                continue  # 防御性复检：当前指针目标永不出现在删除候选里
+            candidates.append(path)
+        for stamp_dir in version_stamp_dirs(root, name)[keep:]:
+            if cur_stamp and os.path.abspath(stamp_dir) == cur_stamp:
+                continue
+            beyond_keep.append((stamp_dir, ledger_retired_at(root, name, stamp_dir)))
+    label = "dry-run preview" if dry_run else "preview"
+    print(f"purge {label}: {name} — deletion REFUSED (no supported reader-coordination credential)")
+    for t in candidates:
+        print(f"would-purge candidate (demoted, files intact): {os.path.relpath(t, root)}")
+    for stamp_dir, retired_at in beyond_keep:
+        when = (
+            "retired " + datetime.datetime.fromtimestamp(
+                retired_at, datetime.timezone.utc
+            ).isoformat(timespec="seconds")
+            if retired_at is not None
+            else "no retirement entry (creation-aged stock)"
+        )
+        print(f"retired on disk beyond keep-{keep}: {os.path.relpath(stamp_dir, root)} ({when})")
+    if not candidates and not beyond_keep:
+        print(f"nothing beyond the keep window and no demoted trees for {name}")
+    print(
+        "nothing was deleted or renamed: the CLI lock, rename probes and grace periods do "
+        "not prove engine-reader exclusivity; disk reclamation awaits an engine-side "
+        "reader-lifecycle credential (future engine batch). Demoted trees stay recoverable "
+        "by renaming them back."
+    )
     return 0
 
 
@@ -1463,7 +1395,7 @@ def main(argv=None):
     rb.add_argument("name", help="插件名")
     pg = sub.add_parser(
         "purge",
-        help="显式维护：清理已降格（.trash- 前缀）版本树——唯一删除入口，逐树独占检查",
+        help="维护预览：点名删除候选与在册退休树，拒绝删除（无受支持读者协调凭据）",
     )
     pg.add_argument("name", help="插件名")
     rl = sub.add_parser(

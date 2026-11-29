@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """standref 指针换装面测试（2026-11-30 切换封口批，#3475 续席；同日补强批
-#3480 复验 F2/F3/F4 最低风险方案）。
+#3480 复验 F2/F3/F4；读者保留续支：switch/rollback 只退休、purge 只预览拒绝删除）。
 
 覆盖：协议标记协商（无标记 = legacy 逐字节行为）、指针安装/替换/迁移/回滚、
-悬空与坏指针显式拒载（绝不静默）、GC 退休降格（永不自动删除；退休台账时钟）
-与显式 purge 维护路径、回滚逐候选校验（较新无效候选不阻塞更老有效备份）、
-recover-legacy 受支持恢复（运行旧 jar 前的正式降级路径）、目录占用下换装仍成功
-（指针面不依赖 rename）、并发翻转读侧无撕裂（os.replace 原子性）。"""
+悬空与坏指针显式拒载（绝不静默）、读者保留约束（切换/回滚永不改名或删除旧路径——
+读者按旧路径解析后跨多轮切换仍能完成读取；退休只落台账）、purge 预览拒绝删除
+（写锁/试改名/宽限不证明引擎读者独占）、迁移真目录原地影没保留、回滚逐候选校验
+（较新无效候选不阻塞更老有效备份）、recover-legacy 受支持恢复（运行旧 jar 前的
+正式降级路径）、目录占用下换装仍成功（指针面不依赖 rename）、并发翻转读侧无撕裂
+（os.replace 原子性）。"""
 import importlib.machinery
 import importlib.util
 import json
@@ -106,18 +108,28 @@ class StandrefPointerTest(unittest.TestCase):
         self.assertEqual(len(stamps), 2, '两个版本树都保留（回滚面）')
         self.assertEqual(self.list_json()['plugins'][0]['version'], '2')
 
-    def test_pointer_migration_from_real_dir(self):
+    def test_pointer_migration_keeps_real_dir_in_place(self):
         (self.root / '.stand-plugins-protocol.json').unlink()
         r = self.run_cli('install', self.pkg)  # legacy 先装 v1（真目录）
         self.assertEqual(r.returncode, 0, r.stderr)
+        real_manifest = self.root / 'plugins' / 'demo' / 'plugin.json'
+        v1_bytes = real_manifest.read_bytes()
         (self.root / '.stand-plugins-protocol.json').write_text(json.dumps(MARKER))
         build_pkg(self.base, version='2')
         r = self.run_cli('install', self.pkg)  # 引擎升级后指针化迁移
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.list_json()['plugins'][0]['version'], '2')
+        # 读者保留续支：真目录原地影没保留，绝不挪移/删除（备份副本 ≠ 移动）
+        self.assertEqual(real_manifest.read_bytes(), v1_bytes, '真目录原地原字节')
+        self.assertFalse(list((self.root / 'plugins-backups').glob('.shadowed-*')),
+                         '.shadowed- 挪移已整体移除')
         backups = list((self.root / 'plugins-backups').glob('.backup-demo-*'))
-        self.assertEqual(len(backups), 1, '迁移先留 legacy 备份证据再翻转')
+        self.assertEqual(len(backups), 1, '迁移先留 legacy 备份证据副本再翻转')
         self.assertEqual(json.loads(backups[0].joinpath('plugin.json').read_text())['version'], '1')
+        ledger = [json.loads(l) for l in (self.root / 'plugins-versions' / 'demo' / '.retired.jsonl')
+                  .read_text(encoding='utf-8').splitlines()]
+        self.assertIn(('retire', 'plugins/demo'), [(e['event'], e['stamp']) for e in ledger],
+                      '真目录退休落档')
 
     def test_pointer_rollback_to_previous_version(self):
         self.run_cli('install', self.pkg)
@@ -216,97 +228,72 @@ class StandrefPointerTest(unittest.TestCase):
         self.assertEqual(data['plugins'], [])
         self.assertIn("does not match target manifest name", data['rejected'][0]['reason'])
 
-    def test_gc_grace_keeps_fresh_trees(self):
+    def test_switch_rounds_keep_all_trees_and_retire_in_ledger(self):
+        """读者保留续支：切换只增树 + 台账 retire。超出 keep 窗口的树不再降格——
+        自动 .trash- 改名整体移除，旧树全部原样在册。"""
         for v in ('1', '2', '3', '4', '5'):
             build_pkg(self.base, version=v)
             r = self.run_cli('install', self.pkg)
             self.assertEqual(r.returncode, 0, r.stderr)
-        stamps = [p for p in (self.root / 'plugins-versions' / 'demo').iterdir() if p.is_dir()]
-        self.assertEqual(len(stamps), 5, '宽限期内（全树新于 grace）GC 不降格任何版本树')
+        vroot = self.root / 'plugins-versions' / 'demo'
+        dirs = [p.name for p in vroot.iterdir() if p.is_dir()]
+        self.assertEqual(len(dirs), 5, f'5 棵版本树全部在册（keep 窗口外不降格不删除）: {dirs}')
+        self.assertTrue(all(not n.startswith('.') for n in dirs),
+                        f'无任何降格/隐藏改名: {dirs}')
+        ledger = [json.loads(l) for l in
+                  (vroot / '.retired.jsonl').read_text(encoding='utf-8').splitlines()]
+        self.assertEqual([e['event'] for e in ledger], ['retire'] * 4,
+                         '每次翻转只落 retire 档，永不落 trash 事件')
+        for e in ledger:
+            self.assertTrue((self.root / e['stamp']).is_dir(),
+                            f"台账点名的树 {e['stamp']} 必须完整在册（退休 ≠ 移动）")
         leaf = self.sidecar_leaf()
-        self.assertTrue((leaf / 'plugin.json').is_file(), '当前目标永不被 GC')
+        self.assertEqual(json.loads((leaf / 'plugin.json').read_text())['version'], '5',
+                         '当前目标原样')
+        self.assertTrue((leaf / 'plugin.json').is_file(), '当前目标存在')
 
-    def test_gc_demotes_beyond_keep_never_deletes(self):
-        """补强批核心语义（#3480 F2）：超出 keep-3 且超过退休时钟的树只改名降格，
-        文件原样在册（永不自动删除）；降格名退出解析面；当前目标不动。"""
-        mod = load_cli_module()
-        for v in ('1', '2', '3', '4', '5'):
+    def test_reader_resolved_path_completes_across_switch_rounds(self):
+        """续支核心：读者按旧路径解析后，跨多轮切换（含回滚）仍能完成按旧路径的
+        打开与读取。把台账退休时刻拨老以命中任何残留的「宽限+降格」自动路径——
+        下一轮切换若还会降格改名，读者按旧路径打开即失败；续支语义下永不失败。"""
+        self.run_cli('install', self.pkg)                     # v1
+        vroot = self.root / 'plugins-versions' / 'demo'
+        stamp1 = sorted(p for p in vroot.iterdir() if p.is_dir())[0]
+        resolved = stamp1 / 'demo'                            # 读者解析到的旧路径
+        manifest_bytes = (resolved / 'plugin.json').read_bytes()
+        skill_bytes = (resolved / 'skills' / 'demo' / 'SKILL.md').read_bytes()
+        for v in ('2', '3', '4'):
             build_pkg(self.base, version=v)
-            self.run_cli('install', self.pkg)
-        # 把最老两棵树的 stamp 名改成 1 小时前（模拟台账缺失存量按创建年龄判定）
-        import datetime
-        vroot = self.root / 'plugins-versions' / 'demo'
-        stamps = sorted(p for p in vroot.iterdir() if p.is_dir())
-        old_base = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)
-        aged = []
-        for target in stamps[:2]:
-            new_name = old_base.strftime('%Y%m%d%H%M%S%f') + '-' + target.name.split('-', 1)[1]
-            renamed = vroot / new_name
-            target.rename(renamed)
-            aged.append(renamed)
-        protect = vroot / sorted(p.name for p in vroot.iterdir() if p.is_dir())[-1]
-        mod.gc_versions(str(self.root), 'demo', keep=3, protect=str(protect))
-        live = sorted(p.name for p in vroot.iterdir() if p.is_dir() and not p.name.startswith('.trash-'))
-        trashed = sorted(p.name for p in vroot.iterdir() if p.name.startswith('.trash-'))
-        self.assertEqual(len(live), 3, f'超出 keep 的树降格出解析面，live={live}')
-        self.assertEqual(len(trashed), 2, f'降格 = 改名（.trash- 前缀），不是删除: {trashed}')
-        for t in vroot.glob('.trash-*'):
-            self.assertTrue((t / 'demo' / 'plugin.json').is_file(),
-                            f'降格树 {t.name} 文件原样在册（永不自动删除）')
-        self.assertTrue((protect / 'demo' / 'plugin.json').is_file(), '当前目标永不降格')
-        trash_names = {p.name for p in vroot.iterdir() if p.name.startswith('.trash-')}
-        for stamp_dir in mod.version_stamp_dirs(str(self.root), 'demo'):
-            self.assertNotIn(os.path.basename(stamp_dir), trash_names,
-                             '降格名必须退出 version_stamp_dirs（解析面）')
-        ledger = json.loads((vroot / '.retired.jsonl').read_text(encoding='utf-8').splitlines()[-1])
-        self.assertEqual(ledger['event'], 'trash', '降格动作落台账')
-
-    def test_gc_ledger_clock_governs_demotion(self):
-        """退休台账是降格资格的时钟：树很新但退休已超宽限 → 降格；树老但退休
-        未超宽限 → 不降格（读者窗口从「停止作为指针目标」起算）。"""
-        mod = load_cli_module()
-        import datetime
-        build_pkg(self.base, version='1')
-        self.run_cli('install', self.pkg)
-        build_pkg(self.base, version='2')
-        self.run_cli('install', self.pkg)  # v1 在此翻转中退休（台账落笔）
-        vroot = self.root / 'plugins-versions' / 'demo'
-        stamps = sorted(p.name for p in vroot.iterdir() if p.is_dir())
-        v1_stamp, v2_stamp = stamps[0], stamps[1]
-        # 只把 v1 的台账退休时刻拨到 1 小时前（创建时刻保持新鲜）
+            r = self.run_cli('install', self.pkg)
+            self.assertEqual(r.returncode, 0, r.stderr)
         ledger_path = vroot / '.retired.jsonl'
         lines = []
         for line in ledger_path.read_text(encoding='utf-8').splitlines():
-            entry = json.loads(line)
-            if entry['event'] == 'retire' and v1_stamp in entry['stamp']:
-                entry['epoch'] = time.time() - 3600
-            lines.append(json.dumps(entry, ensure_ascii=False, sort_keys=True))
+            e = json.loads(line)
+            e['epoch'] = time.time() - 3600                   # 退休时刻拨到 1 小时前
+            lines.append(json.dumps(e, ensure_ascii=False, sort_keys=True))
         ledger_path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
-        mod.gc_versions(str(self.root), 'demo', keep=1, protect=str(vroot / v2_stamp))
-        live = {p.name for p in vroot.iterdir() if p.is_dir() and not p.name.startswith('.trash-')}
-        self.assertIn(v2_stamp, live, '当前目标永不降格')
-        self.assertNotIn(v1_stamp, live, '退休时钟超宽限 ⇒ 降格（即使创建时刻很新）')
-        self.assertTrue(any(n.startswith('.trash-') for n in {p.name for p in vroot.iterdir()}),
-                        '降格而非删除')
-        # 反向：退休时刻拨回新鲜（台账指向改名后的路径），创建时刻拨老 → 仍不降格
-        trash = next(p for p in vroot.iterdir() if p.name.startswith('.trash-'))
-        trash.rename(vroot / v1_stamp)  # 还原名，准备反向用例
-        old = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)
-               ).strftime('%Y%m%d%H%M%S%f')
-        aged = vroot / (old + '-' + v1_stamp.split('-', 1)[1])
-        (vroot / v1_stamp).rename(aged)
-        led = []
-        for line in (vroot / '.retired.jsonl').read_text(encoding='utf-8').splitlines():
-            entry = json.loads(line)
-            if entry['event'] in ('retire', 'trash') and v1_stamp in entry.get('stamp', ''):
-                entry['event'] = 'trash'
-                entry['stamp'] = f'plugins-versions/demo/{aged.name}'
-                entry['epoch'] = time.time() - 1  # 刚退休 = 退休时钟新鲜
-            led.append(json.dumps(entry, ensure_ascii=False, sort_keys=True))
-        (vroot / '.retired.jsonl').write_text('\n'.join(led) + '\n', encoding='utf-8')
-        mod.gc_versions(str(self.root), 'demo', keep=1, protect=str(vroot / v2_stamp))
-        live = {p.name for p in vroot.iterdir() if p.is_dir() and not p.name.startswith('.trash-')}
-        self.assertIn(aged.name, live, '退休时钟未超宽限 ⇒ 不降格（即使创建时刻很老）')
+        build_pkg(self.base, version='5')
+        r = self.run_cli('install', self.pkg)                 # 第 5 轮切换（keep-3 外 2 棵）
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.run_cli('rollback', 'demo')                  # 回滚也是一次正常切换
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # 在途读者此刻按旧路径完成打开与读取
+        self.assertEqual((resolved / 'plugin.json').read_bytes(), manifest_bytes,
+                         '旧路径字节原样，读者完成读取')
+        self.assertEqual((resolved / 'skills' / 'demo' / 'SKILL.md').read_bytes(), skill_bytes)
+        dirs = [p.name for p in vroot.iterdir() if p.is_dir()]
+        self.assertEqual(len(dirs), 6, f'每轮切换只增不删不改名（5 装 + 1 回滚）: {dirs}')
+        self.assertTrue(all(not n.startswith('.') for n in dirs),
+                        f'无降格改名、无 .trash- 树: {dirs}')
+        self.assertFalse(list((self.root / 'plugins-backups').glob('.shadowed-*')),
+                         '真目录挪移已移除（兜底断言）')
+        events = [json.loads(l)['event'] for l in
+                  ledger_path.read_text(encoding='utf-8').splitlines()]
+        self.assertEqual(set(events), {'retire'}, f'切换只落退休档，无任何 trash 事件: {events}')
+        leaf = self.sidecar_leaf()
+        self.assertEqual(json.loads((leaf / 'plugin.json').read_text())['version'], '4',
+                         '回滚翻回上一有效版本')
 
     def test_audit_records_pointer_mode(self):
         self.run_cli('install', self.pkg)
@@ -317,52 +304,46 @@ class StandrefPointerTest(unittest.TestCase):
         self.assertEqual(entries[0]['outcome'], 'ok')
         self.assertIn('standref-pointer', entries[0]['mode'])
 
-    # ── 补强批：显式 purge 维护路径（唯一删除入口） ────────────────────────────
+    # ── 读者保留续支：purge 只预览并拒绝删除 ─────────────────────────────────
 
-    def _make_two_demoted_trees(self):
-        """装 5 版 → 最老两棵按创建年龄拨老 → GC 降格（台账缺失存量走创建年龄分支）。"""
-        mod = load_cli_module()
-        import datetime
+    def _beyond_keep_and_one_demoted(self):
+        """装 5 版（keep-3 外 2 棵）→ 操作者手动把最老一棵改名为 .trash-（自动降格
+        已随续支移除，手动改名是降格树的唯一来源）。→ (vroot, 降格树名)。"""
         for v in ('1', '2', '3', '4', '5'):
             build_pkg(self.base, version=v)
             self.run_cli('install', self.pkg)
         vroot = self.root / 'plugins-versions' / 'demo'
         stamps = sorted(p for p in vroot.iterdir() if p.is_dir())
-        old_base = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)
-        for target in stamps[:2]:
-            new_name = old_base.strftime('%Y%m%d%H%M%S%f') + '-' + target.name.split('-', 1)[1]
-            target.rename(vroot / new_name)
-        protect = vroot / sorted(p.name for p in vroot.iterdir() if p.is_dir())[-1]
-        mod.gc_versions(str(self.root), 'demo', keep=3, protect=str(protect))
-        return mod, vroot
+        demoted = '.trash-' + stamps[0].name
+        stamps[0].rename(vroot / demoted)
+        return vroot, demoted
 
-    def test_purge_removes_only_demoted_trees(self):
-        self._make_two_demoted_trees()
-        vroot = self.root / 'plugins-versions' / 'demo'
-        live_before = sorted(p.name for p in vroot.iterdir() if p.is_dir() and not p.name.startswith('.trash-'))
-        r = self.run_cli('purge', 'demo')
-        self.assertEqual(r.returncode, 0, r.stderr)
-        trashed = sorted(p.name for p in vroot.iterdir() if p.name.startswith('.trash-'))
-        self.assertEqual(trashed, [], '降格树经显式 purge 后删除')
-        live_after = sorted(p.name for p in vroot.iterdir() if p.is_dir() and not p.name.startswith('.trash-'))
-        self.assertEqual(live_after, live_before, '未降格的树 purge 绝不碰')
-        self.assertTrue((self.sidecar_leaf() / 'plugin.json').is_file(), '当前目标原样')
-        self.assertIn('2 tree(s) removed', r.stdout)
-        audit = [json.loads(line) for line in
-                 (self.root / 'plugins-backups' / '.install-audit.jsonl').read_text(encoding='utf-8').splitlines()]
-        self.assertEqual(audit[-1]['cmd'], 'purge', '维护删除落审计')
-        self.assertEqual(audit[-1]['outcome'], 'ok')
-        r2 = self.run_cli('purge', 'demo')
-        self.assertEqual(r2.returncode, 0, r2.stderr)
-        self.assertIn('nothing to purge', r2.stdout, '幂等：无降格树 = 空操作成功')
-
-    def test_purge_dry_run_writes_nothing(self):
-        self._make_two_demoted_trees()
-        vroot = self.root / 'plugins-versions' / 'demo'
+    def test_purge_previews_and_refuses_deletion(self):
+        """续支核心语义：purge 只预览 + 拒绝删除——CLI 写锁、试改名与宽限都不证明
+        引擎读者独占；删除候选与在册退休树原样保留（零写入，含审计）。"""
+        vroot, demoted = self._beyond_keep_and_one_demoted()
         before = sorted(p.name for p in vroot.iterdir())
-        r = self.run_cli('purge', 'demo', '--dry-run')
+        audit = self.root / 'plugins-backups' / '.install-audit.jsonl'
+        audit_before = audit.read_bytes() if audit.exists() else b''
+        r = self.run_cli('purge', 'demo')          # 无 --dry-run 也必须只预览
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn('would purge', r.stdout)
+        self.assertIn('deletion REFUSED', r.stdout, '显式拒绝删除')
+        self.assertIn('would-purge candidate (demoted, files intact)', r.stdout,
+                      '降格树进入删除候选点名')
+        self.assertIn(demoted, r.stdout, '降格树按相对路径点名')
+        self.assertIn('retired on disk beyond keep-3', r.stdout, 'keep 外在册树点名')
+        self.assertEqual(sorted(p.name for p in vroot.iterdir()), before,
+                         '预览零写入：没有任何树被改名或删除')
+        self.assertTrue((vroot / demoted / 'demo' / 'plugin.json').is_file(),
+                        '降格树文件原样（未删除未再改名）')
+        self.assertFalse([p for p in vroot.iterdir() if '.purge' in p.name],
+                         '不再有试改名 .purge 探测')
+        self.assertEqual(audit.read_bytes() if audit.exists() else b'', audit_before,
+                         '预检拒绝不落审计（零写入）')
+        self.assertTrue((self.sidecar_leaf() / 'plugin.json').is_file(), '当前目标原样')
+        r2 = self.run_cli('purge', 'demo', '--dry-run')
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn('deletion REFUSED', r2.stdout, 'dry-run 同形状：拒绝删除是唯一语义')
         self.assertEqual(sorted(p.name for p in vroot.iterdir()), before, 'dry-run 零写入')
 
     def test_purge_refuses_unsafe_name(self):
@@ -372,21 +353,21 @@ class StandrefPointerTest(unittest.TestCase):
 
     # ── 补强批：recover-legacy 受支持恢复（运行旧 jar 前的正式降级路径） ──────
 
-    def test_recover_legacy_restores_premigration_backup(self):
-        # legacy v1 → 引擎升级（标记出现）→ 指针化迁移到 v2
+    def test_recover_legacy_prefers_in_place_remnant(self):
+        # legacy v1 → 引擎升级（标记出现）→ 指针化迁移到 v2（续支：真目录原地保留）
         (self.root / '.stand-plugins-protocol.json').unlink()
         self.run_cli('install', self.pkg)
         (self.root / '.stand-plugins-protocol.json').write_text(json.dumps(MARKER))
         build_pkg(self.base, version='2')
         self.run_cli('install', self.pkg)
-        self.assertFalse((self.root / 'plugins' / 'demo').exists(), '迁移把真目录挪去备份区')
+        real = self.root / 'plugins' / 'demo'
+        self.assertTrue(real.is_dir(), '迁移后真目录原地保留（续支语义）')
+        v1_bytes = (real / 'plugin.json').read_bytes()
         r = self.run_cli('recover-legacy', 'demo')
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn('migration-backup', r.stdout, '恢复源 = 迁移备份')
+        self.assertIn('real-dir-remnant', r.stdout, '恢复源 = 在场真目录残骸')
         self.assertIn('downgrade contract', r.stdout, '降级契约随恢复输出')
-        real = self.root / 'plugins' / 'demo'
-        self.assertEqual(json.loads((real / 'plugin.json').read_text())['version'], '1',
-                         '真目录还原为 pre-指针版本')
+        self.assertEqual((real / 'plugin.json').read_bytes(), v1_bytes, '残骸零触碰')
         self.assertFalse((self.root / 'plugins' / 'demo.standref').exists(), 'sidecar 移除')
         data = self.list_json()
         self.assertEqual([p['version'] for p in data['plugins']], ['1'])
@@ -508,62 +489,6 @@ class OccupationImmunityTest(unittest.TestCase):
             listed = json.loads(self.run_cli('list', '--json').stdout)
             self.assertEqual([p['version'] for p in listed['plugins']], ['2'],
                              '真目录残骸必须被指针影没，list 只见新版本')
-
-
-@unittest.skipUnless(sys.platform == 'win32', 'Windows 开句柄占用语义（进程 cwd 锁目录改名）')
-class PurgeOccupationTest(unittest.TestCase):
-    """降格树被占用（进程 cwd 在其内锁改名）时 purge 跳过该树、绝不部分删除；
-    其余降格树照常清理。自动 GC 对同一占用形态 = 改名失败本轮跳过（降格而非
-    删除 ⇒ 占用在自动路径上同样无害）。"""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.base = Path(self.tmp.name)
-        self.root = self.base / 'root'
-        self.root.mkdir()
-        (self.root / '.stand-plugins-protocol.json').write_text(json.dumps(MARKER))
-        self.pkg = build_pkg(self.base)
-
-    def run_cli(self, *args):
-        flag = '--root' if args and args[0] in ('install', 'rollback', 'purge', 'recover-legacy') else '--data-root'
-        return subprocess.run([sys.executable, str(CLI), *map(str, args), flag, str(self.root)],
-                              capture_output=True, text=True, timeout=120)
-
-    def test_occupied_demoted_tree_skipped_not_partially_deleted(self):
-        mod = load_cli_module()
-        import datetime
-        for v in ('1', '2', '3', '4', '5'):
-            build_pkg(self.base, version=v)
-            self.run_cli('install', self.pkg)
-        vroot = self.root / 'plugins-versions' / 'demo'
-        stamps = sorted(p for p in vroot.iterdir() if p.is_dir())
-        old_base = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)
-        for target in stamps[:2]:
-            new_name = old_base.strftime('%Y%m%d%H%M%S%f') + '-' + target.name.split('-', 1)[1]
-            target.rename(vroot / new_name)
-        protect = vroot / sorted(p.name for p in vroot.iterdir() if p.is_dir())[-1]
-        mod.gc_versions(str(self.root), 'demo', keep=3, protect=str(protect))
-        trashed = sorted(p for p in vroot.iterdir() if p.name.startswith('.trash-'))
-        self.assertEqual(len(trashed), 2)
-        occupied, free = trashed[0], trashed[1]
-        holder_code = (
-            "import os, time\n"
-            f"os.chdir({str(occupied)!r})\n"
-            "time.sleep(8)\n"
-        )
-        holder = subprocess.Popen([sys.executable, '-c', holder_code])
-        try:
-            time.sleep(1.5)  # 等 holder 落座 cwd
-            r = self.run_cli('purge', 'demo')
-            self.assertEqual(r.returncode, 0, f'占用树跳过不失败: {r.stderr}')
-            self.assertIn('occupied or unrenamable', r.stderr, '占用树本轮跳过并点名')
-            self.assertTrue((occupied / 'demo' / 'plugin.json').is_file(),
-                            '被占用降格树完整在册（绝不部分删除）')
-            self.assertFalse(free.exists(), '未被占用的降格树照常清理')
-        finally:
-            holder.kill()
-            holder.wait()
 
 
 class AtomicFlipTest(unittest.TestCase):
