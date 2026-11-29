@@ -88,19 +88,33 @@ private[gateway] object WsAskHandlers:
     // 前端给确定性 id、后端只校验形状（防任意键进 index.json），形状不合法则后端派生。
     val kindReq = raw.hcursor.downField("kind").as[String].getOrElse("").trim
     val projectReq = raw.hcursor.downField("project").as[String].getOrElse("").trim
+    val requestId = raw.hcursor.downField("requestId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    def withRequestId(obj: Json): Json =
+      requestId.fold(obj)(rid => obj.deepMerge(Json.obj("requestId" -> rid.asJson)))
+    def openError(sid: String, msg: String): IO[Unit] =
+      send(
+        wsSend,
+        withRequestId(
+          Json.obj(
+            "type" -> "askError".asJson,
+            "sessionId" -> sid.asJson,
+            "message" -> msg.asJson
+          )
+        )
+      )
 
     if kindReq == "gitviz" then
       val clientSid = raw.hcursor.downField("sessionId").as[String].getOrElse("")
       val sid0 =
         if AskSessions.isGitVizSessionIdShape(clientSid) then clientSid
         else AskSessions.gitVizSessionIdFor(projectReq)
-      if projectReq.isEmpty then askError(wsSend, sid0, "askOpen(gitviz): project is required")
+      if projectReq.isEmpty then openError(sid0, "askOpen(gitviz): project is required")
       else
         AskGatewayServices.instance match
-          case None => askError(wsSend, sid0, "ask mode unavailable on this instance")
+          case None => openError(sid0, "ask mode unavailable on this instance")
           case Some(svc) =>
             nebflow.core.project.ProjectStore.load(projectReq).flatMap {
-              case None => askError(wsSend, sid0, s"askOpen(gitviz): project '$projectReq' not found")
+              case None => openError(sid0, s"askOpen(gitviz): project '$projectReq' not found")
               case Some(pd) =>
                 val root = nebflow.core.project.ProjectStore.brainWorkspace(pd)
                 for
@@ -116,25 +130,27 @@ private[gateway] object WsAskHandlers:
                   msgs <- sessionStore.getUiMessages(sid, 0, 200).map(_._1)
                   _ <- send(
                     wsSend,
-                    Json.obj(
-                      "type" -> "askState".asJson,
-                      "sessionId" -> sid.asJson,
-                      "kind" -> "gitviz".asJson,
-                      "project" -> projectReq.asJson,
-                      "file" -> binding.file.asJson,
-                      "fileName" -> binding.fileName.asJson,
-                      "mailAddress" -> (nebflow.core.delegate.MailAddress.AskPrefix + sid).asJson,
-                      "messages" -> encodeTranscript(msgs).asJson
+                    withRequestId(
+                      Json.obj(
+                        "type" -> "askState".asJson,
+                        "sessionId" -> sid.asJson,
+                        "kind" -> "gitviz".asJson,
+                        "project" -> projectReq.asJson,
+                        "file" -> binding.file.asJson,
+                        "fileName" -> binding.fileName.asJson,
+                        "mailAddress" -> (nebflow.core.delegate.MailAddress.AskPrefix + sid).asJson,
+                        "messages" -> encodeTranscript(msgs).asJson
+                      )
                     )
                   )
                 yield ()
                 end for
             }
       end if
-    else if absPath.trim.isEmpty then askError(wsSend, "", "askOpen: file.absPath is required")
+    else if absPath.trim.isEmpty then openError("", "askOpen: file.absPath is required")
     else
       AskGatewayServices.instance match
-        case None => askError(wsSend, "", "ask mode unavailable on this instance")
+        case None => openError("", "ask mode unavailable on this instance")
         case Some(svc) =>
           val canonical = ctx.expandTilde(absPath.trim)
           // 可问面硬闸（设计稿 §2；调研稿 §7-A2；批⑩ 2026-10-31 扩列电子书
@@ -142,8 +158,7 @@ private[gateway] object WsAskHandlers:
           // askError 通道，绑定表零写入（仅闸新问题：存量绑定不清理，自然
           // 衰减 §9-8）。
           if !AskSessions.isAskable(canonical) then
-            askError(
-              wsSend,
+            openError(
               "",
               s"askOpen: file type not askable (allowed: ${(AskSessions.AskableExtensions ++ AskSessions.AskableEbookExtensions).toList.sorted.mkString(",")}): $fileName"
             )
@@ -159,21 +174,23 @@ private[gateway] object WsAskHandlers:
               msgs <- sessionStore.getUiMessages(sid, 0, 200).map(_._1)
               _ <- send(
                 wsSend,
-                Json.obj(
-                  "type" -> "askState".asJson,
-                  "sessionId" -> sid.asJson,
-                  "sessionKey" -> AskSessions.displayKey(canonical).asJson,
-                  "file" -> freshBinding.file.asJson,
-                  "fileName" -> freshBinding.fileName.asJson,
-                  // ask-mail 批（2026-11-16）：会话的 Mail 续聊地址（单源 =
-                  // MailAddress.AskPrefix + sid）——dock 头部渲染可复制地址行，
-                  // 编排方/用户可经 Mail(ask:<会话id>) 续聊。
-                  "mailAddress" -> (nebflow.core.delegate.MailAddress.AskPrefix + sid).asJson,
-                  "messages" -> encodeCanvasTranscript(msgs).asJson,
-                  // canvas-inline-diff-review：在列审阅态随回放下发（重载/换端后
-                  // canvas 审阅页签重建；引擎为权威——服务端重启即清零，前端本
-                  // 地态让位）。
-                  "review" -> encodePendingReview(sid)
+                withRequestId(
+                  Json.obj(
+                    "type" -> "askState".asJson,
+                    "sessionId" -> sid.asJson,
+                    "sessionKey" -> AskSessions.displayKey(canonical).asJson,
+                    "file" -> freshBinding.file.asJson,
+                    "fileName" -> freshBinding.fileName.asJson,
+                    // ask-mail 批（2026-11-16）：会话的 Mail 续聊地址（单源 =
+                    // MailAddress.AskPrefix + sid）——dock 头部渲染可复制地址行，
+                    // 编排方/用户可经 Mail(ask:<会话id>) 续聊。
+                    "mailAddress" -> (nebflow.core.delegate.MailAddress.AskPrefix + sid).asJson,
+                    "messages" -> encodeCanvasTranscript(msgs).asJson,
+                    // canvas-inline-diff-review：在列审阅态随回放下发（重载/换端后
+                    // canvas 审阅页签重建；引擎为权威——服务端重启即清零，前端本
+                    // 地态让位）。
+                    "review" -> encodePendingReview(sid)
+                  )
                 )
               )
             yield ()

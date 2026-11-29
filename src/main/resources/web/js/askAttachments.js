@@ -32,6 +32,8 @@ function installPasteListener() {
   if (pasteListenerInstalled) return;
   pasteListenerInstalled = true;
   document.addEventListener('paste', (e) => {
+    if (e.defaultPrevented) return;
+    if (e.target instanceof Element && e.target.closest('.ask-dock, .selection-dock, .note-dock')) return;
     if (!liveCards.size) return;
     // 自清：卡已被替换/移除（reclaimAskUserCards / closeAskUserCard 走 DOM 移除，
     // 不逐个调 destroy）⇒ 断连卡就地出册，注册表不随会话时长泄漏。
