@@ -130,4 +130,43 @@ object TransferContract:
           s"${AttachContract.Codes.WholeDigestMismatch}: server wholeSha256='$actual' != expected='$expectedWholeSha256'"
         )
 
+  // ===== 统一传输幂等续传 · 加法面（设计件 `unified-transfer-idempotency` §3.1/§3.3）=====
+  //
+  // 本节只新增常量与纯函数；上方既有纯逻辑（decideResume / classifyHttpError /
+  // verifyOptionalWholeSha256 / RetryClass）保持逐字不动（候选 4f19d0a5 语义冻结）。
+
+  /** E1 幂等键请求头（可选；服务端无效形态按无键处理）。 */
+  val IdempotencyKeyHeader: String = "X-Idempotency-Key"
+
+  /** E1 能力明示响应头（成功与错误响应都携带）。 */
+  val CapabilitiesHeader: String = "X-Transfer-Capabilities"
+
+  val CapabilityE1Idempotency: String = "e1-idempotency"
+  val CapabilityAuthoritativeOffset: String = "authoritative-offset"
+  val CapabilityWholeSha256Echo: String = "whole-sha256-echo"
+
+  /** 「该服务端支持幂等建会话」的完整能力集（三者齐备才放开同键重试）。 */
+  val RequiredCapabilities: Set[String] =
+    Set(CapabilityE1Idempotency, CapabilityAuthoritativeOffset, CapabilityWholeSha256Echo)
+
+  /** `X-Transfer-Capabilities: a,b,c` → 小写集合；头缺席/不可读 ⇒ 空集（能力未知）。 */
+  def parseCapabilities(raw: Option[String]): Set[String] =
+    raw match
+      case None => Set.empty
+      case Some(v) =>
+        v.split(',').map(_.trim.toLowerCase).filter(_.nonEmpty).toSet
+
+  /** 能力明示是否证明「带键 E1 可以安全地 create-or-status + 同键重试」。 */
+  def supportsKeyedCreate(caps: Set[String]): Boolean =
+    RequiredCapabilities.subsetOf(caps)
+
+  /**
+   * 有界预算（设计 §3.3 #3，固定值，不配置化）：
+   *   - 末块回执丢失后的探测预算 = 1 次（同键重发 E1）；
+   *   - 全量回退（全新会话从 0 重传）预算 = 1 次；重传后再遇末块 404 ⇒ 永久失败。
+   * 孤立 worst case 额外建会话 ≤ 2 次、字节开销 ≤ 2× 文件大小（设计 §3.3 末段）。
+   */
+  val ProbeBudget: Int = 1
+  val FreshRestartBudget: Int = 1
+
 end TransferContract
