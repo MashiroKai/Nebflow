@@ -2873,7 +2873,9 @@ export function renderBgAgentDropdown() {
         ? 'subagents.providerFailureGroupShape'
         : group.presentation === 'config'
           ? 'subagents.providerFailureGroupConfig'
-          : 'subagents.providerFailureGroup';
+          : group.presentation === 'unattributed'
+            ? 'subagents.providerFailureGroupUnattributed'
+            : 'subagents.providerFailureGroup';
       line.textContent = t(key, {
         provider: resolveProviderLabel(group), count: group.count,
       });

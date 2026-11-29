@@ -1050,6 +1050,8 @@ export default {
   // the availability family; shape and config families say what actually went wrong.
   'subagents.providerFailureGroupShape': '{count} background tasks blocked by an invalid request/response format · {provider}',
   'subagents.providerFailureGroupConfig': '{count} background tasks need attention (auth/quota/model) · {provider}',
+  // No attribution (#3343, 2026-11-29): no known family and no provider segment ⇒ say "waiting to recover (unattributed)", never claim a proven provider outage.
+  'subagents.providerFailureGroupUnattributed': '{count} background tasks waiting to recover (unattributed) · {provider}',
   'subagents.status.roundComplete': 'Round complete; available',
   'subagents.freezeDigestRecoverable': '{count} frozen (wakeable)',
   'subagents.freezeDigestNeedsHuman': '{count} frozen (needs you)',

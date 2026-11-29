@@ -591,6 +591,37 @@ object DelegateRegistry:
               catch case e: Throwable => Left(s"clearFrozen: write failed: ${e.getMessage}")
       }
 
+  /**
+   * 冻结槽**同轮清除**（陈旧冻结告警修复批 2026-11-29 · #3343）：终态/恢复在清冻结四槽前
+   * 必须确认「这个冻结仍属于要被清除的那一轮」——只在记录当前 `roundId` == 指定轮时清，
+   * 否则零写。
+   *
+   * **为什么需要护栏**：迟到的旧回合终态（崩溃恢复重放 / 旧代结算）可能在新回合已经
+   * 重新冻结后才跑到清理点；无条件清会把**新回合刚落的冻结**抹掉，于是新故障被静音。
+   * 记录 `roundId` 缺（旧盘面无轮标）⇒ 兼容情形照常清（幂等：非冻结 = `Right` 零写）；
+   * 若盘面已标新轮 `roundId` 而调用方未带轮标（`roundId` 空），亦不得误清盘面新轮冻结。
+   * 查无记录 = `Left`。写锁同缝串行（与 clearFrozen 同一临界区）。
+   */
+  def clearFrozenSameRound(id: String, roundId: String): Either[String, Unit] =
+    if !validId(id) then Left(s"clearFrozenSameRound: invalid session id '$id'")
+    else
+      writeLock.synchronized {
+        find(id) match
+          case None => Left(s"clearFrozenSameRound: no registry record for '$id'")
+          case Some(rec) =>
+            val current = rec.roundId.map(_.trim).filter(_.nonEmpty)
+            val want = Option(roundId).map(_.trim).filter(_.nonEmpty)
+            val newerRoundOwns = current.exists(c => !want.contains(c))
+            if newerRoundOwns then Right(()) // 新回合拥有自己的冻结：这一轮不得清
+            else if rec.frozenSince.isEmpty && rec.frozenReason.isEmpty && rec.frozenDetail.isEmpty && rec.frozenTrigger.isEmpty
+            then Right(())
+            else
+              try
+                put(rec.copy(frozenSince = None, frozenReason = None, frozenDetail = None, frozenTrigger = None))
+                Right(())
+              catch case e: Throwable => Left(s"clearFrozenSameRound: write failed: ${e.getMessage}")
+      }
+
   /** 冻结态读数（纯查盘；面板快照 / Mail 腿 / 复活资格共用单点判据）。 */
   def frozenOf(id: String): Option[(Long, String, String)] =
     find(id).flatMap(r => r.frozenSince.map(ts => (ts, r.frozenReason.getOrElse(""), r.frozenDetail.getOrElse(""))))
@@ -794,14 +825,16 @@ object DelegateRegistry:
                   val ts = System.currentTimeMillis()
                   // 终态联动（2026-11-21 冻结三路恢复批）：取消即终止，同一次写里清冻结四槽——
                   // 否则 digest（providerGroups 只读 frozenSince）会把已终止会话继续当在冻项展示。
-                  put(rec.copy(
-                    cancelRequestedAt = Some(ts),
-                    cancelRequestedBy = Some(by),
-                    frozenSince = None,
-                    frozenReason = None,
-                    frozenDetail = None,
-                    frozenTrigger = None
-                  ))
+                  put(
+                    rec.copy(
+                      cancelRequestedAt = Some(ts),
+                      cancelRequestedBy = Some(by),
+                      frozenSince = None,
+                      frozenReason = None,
+                      frozenDetail = None,
+                      frozenTrigger = None
+                    )
+                  )
                   Right(ts)
                 catch case e: Throwable => Left(s"markCancelRequested: write failed: ${e.getMessage}")
       }

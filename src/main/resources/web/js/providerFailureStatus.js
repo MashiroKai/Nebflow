@@ -35,7 +35,11 @@ function titleKey(presentation) {
     ? 'subagents.providerFailureGroupShape'
     : presentation === 'config'
       ? 'subagents.providerFailureGroupConfig'
-      : 'subagents.providerFailureGroup';
+      : presentation === 'unattributed'
+        // 无归因（#3343，2026-11-29）：120s 无输出且正文无 provider 段时，不宣称「服务商
+        // 不可用」——呈现「等待恢复（未归因）」，绝不把未证当成已证服务商宕机。
+        ? 'subagents.providerFailureGroupUnattributed'
+        : 'subagents.providerFailureGroup';
 }
 
 /**
@@ -97,7 +101,7 @@ function groupCard(group, items, openTask, isExpired) {
     h('span', { class: 'perm-reason-label', text: group.reason }),
   ]);
   const cardBody = /** @type {HTMLElement[]} */ ([title, reason]);
-  if (group.presentation === 'availability' && !allExpired) {
+  if ((group.presentation === 'availability' || group.presentation === 'unattributed') && !allExpired) {
     // 服务商不可用族：恢复预期（引擎退避重试/探测恢复，不是任务失败）。全组过期后撤掉。
     cardBody.push(h('div', { class: 'llm-failure-summary', text: t('subagents.providerFailureRecovering') }));
   }

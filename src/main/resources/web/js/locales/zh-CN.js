@@ -1003,6 +1003,8 @@ export default {
   // 各说各的，避免把「我们的请求不合契约」读成「服务商挂了」。
   'subagents.providerFailureGroupShape': '后台 {count} 个任务因请求/响应格式不合规未完成 · {provider}',
   'subagents.providerFailureGroupConfig': '后台 {count} 个任务待处理（鉴权/配额/模型） · {provider}',
+  // 无归因（#3343，2026-11-29）：无已知族标签且正文无 provider 段 ⇒ 不说「服务商不可用」，只说等待恢复/未归因。
+  'subagents.providerFailureGroupUnattributed': '后台 {count} 个任务等待恢复（未归因） · {provider}',
   'subagents.status.roundComplete': '本轮完成，可续用',
   'subagents.freezeDigestRecoverable': '{count} 条已冻结（可唤醒）',
   'subagents.freezeDigestNeedsHuman': '{count} 条冻结待你处理',
