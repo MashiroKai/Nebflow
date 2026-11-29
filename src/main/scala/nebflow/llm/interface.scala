@@ -706,6 +706,10 @@ object LlmInterface extends LlmRuntime:
 
             def send(req: LlmRequest): IO[LlmResponse] =
               val start = System.currentTimeMillis()
+              // worker-executor-only 批（作者令 2026-11-29 20:38：从机禁 LLM）：
+              // 引擎层角色门在**任何供应商接触之前**拒绝——不靠 prompt/UI/无 key，
+              // 从机即使配好了 providers 也在此被拒。Uninstalled（spec 树）放行。
+              nebflow.core.ExecutorRoleGate.check(s"llm.runtime.send:${req.sessionId}").flatMap { _ =>
               (for
                 overrides <- sessionOverrides.get
                 // 🔴 请求路径取**未滤**链（model-schedule-unavailable 批）：全受限
@@ -888,12 +892,19 @@ object LlmInterface extends LlmRuntime:
                   )
                 )
               }
+              }
             end send
 
             def sendStream(
               req: LlmRequest,
               onAttempt: Option[nebflow.shared.FallbackAttempt => IO[Unit]] = None
             ): fs2.Stream[IO, StreamChunk] =
+              // worker-executor-only 批（作者令 2026-11-29 20:38：从机禁 LLM）：
+              // 流式腿同一门——拒绝发生在 registerInflight/供应商装配之前，
+              // 从机上没有任何模型流量出网。Uninstalled（spec 树）放行。
+              fs2.Stream
+                .eval(nebflow.core.ExecutorRoleGate.check(s"llm.runtime.sendStream:${req.sessionId}"))
+                .flatMap { _ =>
               // Shutdown-abort wiring (Task 2): register an abort signal for
               // this request; a JVM shutdown hook / graceful-cleanup guarantee
               // completes it, interrupting the stream (and the underlying
@@ -1685,6 +1696,7 @@ object LlmInterface extends LlmRuntime:
                     )
                     .interruptWhen(halt.get)
                     .onFinalize(unregisterInflight(key))
+                }
                 }
             end sendStream
 
