@@ -3,9 +3,9 @@ package nebflow.neblink
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
-import io.circe.{Json, JsonObject}
 import io.circe.parser.parse
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.agent.ToolGateHarness
 import nebflow.core.project.{ProjectBinding, ProjectDef, ProjectOrigin, ProjectRuntime, ProjectRuntimeRegistry}
@@ -81,7 +81,9 @@ class DelegateProjectBindingRemoteLaneSpec extends CatsEffectSuite:
   override def afterEach(context: AfterEach): Unit =
     RemoteExecutor.resetForTests()
     usedSids.foreach(sid => ShellSession.destroySession(laneKeyOf(sid)).attempt.unsafeRunSync())
+    usedSids.foreach(sid => ShellSession.destroySession(s"remote--relay--$sid").attempt.unsafeRunSync())
     usedSids.foreach(sid => ShellSession.destroySession(sid).attempt.unsafeRunSync())
+    ShellSession.destroySession("remote--relay--default").attempt.unsafeRunSync()
     ShellSession.destroySession("default").attempt.unsafeRunSync()
     ProjectRuntimeRegistry.clear.attempt.unsafeRunSync()
     PathUtil.setDataRoot(savedRoot)
@@ -127,15 +129,20 @@ class DelegateProjectBindingRemoteLaneSpec extends CatsEffectSuite:
   /** 捕获上行帧的假 socket（`relay_response` 是本 spec 的回帧读数面）。 */
   private final class CaptureWs extends JdkWebSocket:
     val sent = new ConcurrentLinkedQueue[String]()
+
     override def sendText(data: CharSequence, last: Boolean): CompletableFuture[JdkWebSocket] =
       sent.add(data.toString)
       CompletableFuture.completedFuture(this)
+
     override def sendBinary(data: java.nio.ByteBuffer, last: Boolean): CompletableFuture[JdkWebSocket] =
       CompletableFuture.completedFuture(this)
+
     override def sendClose(code: Int, reason: String): CompletableFuture[JdkWebSocket] =
       CompletableFuture.completedFuture(this)
+
     override def sendPing(data: java.nio.ByteBuffer): CompletableFuture[JdkWebSocket] =
       CompletableFuture.completedFuture(this)
+
     override def sendPong(data: java.nio.ByteBuffer): CompletableFuture[JdkWebSocket] =
       CompletableFuture.completedFuture(this)
     override def request(n: Long): Unit = ()
@@ -200,38 +207,41 @@ class DelegateProjectBindingRemoteLaneSpec extends CatsEffectSuite:
     body: (RelayAuthFixtureServer, NeblinkRelayTunnel, CaptureWs) => IO[Unit]
   ): IO[Unit] =
     IO.blocking(new RelayAuthFixtureServer()).flatMap { fix =>
-      Dispatcher.parallel[IO].use { dispatcher =>
-        for
-          ms <- NeblinkService.create(0, dispatcher)
-          client = new NeblinkClient(
-            NeblinkServerConfig(url = fix.url, networkId = Net, secret = "qa-secret"),
-            0,
-            identity = Some(IO.pure(DeviceIdentity(Device, "qa-host", "windows")))
-          )
-          _ <- client.login(Device, "qa-host", "windows", Nil)
-          _ <- IO(client.currentSessionToken.getOrElse(fail("client must hold a session")))
-          _ <- ms.updateConfig(
-            _.copy(
-              enabled = true,
-              neblinkServer = Some(NeblinkServerConfig(url = fix.url, networkId = Net, secret = "qa-secret"))
+      Dispatcher
+        .parallel[IO]
+        .use { dispatcher =>
+          for
+            ms <- NeblinkService.create(0, dispatcher)
+            client = new NeblinkClient(
+              NeblinkServerConfig(url = fix.url, networkId = Net, secret = "qa-secret"),
+              0,
+              identity = Some(IO.pure(DeviceIdentity(Device, "qa-host", "windows")))
             )
-          )
-          tunnel = new NeblinkRelayTunnel(ms, () => IO(client.currentSessionToken))(dispatcher)
-          _ = ms.setRelayClient(Some(client))
-          _ = ms.setRelayTunnel(tunnel)
-          fiber <- tunnel.connect().start
-          out <- (for
-            up <- waitUntil(5.seconds)(IO(tunnel.isAlive))
-            _ <- IO(assert(up, s"relay tunnel must be up (attempts=${fix.relayAttempts})"))
-            _ <- IO(RemoteExecutor.initialize(ms, dispatcher, Some(client)))
-            // 目标设备名册：DEVQ = peer-1（P2P 地址不可达 ⇒ 走 relay 腿）
-            _ <- ms.upsertPeer(PeerInfo("peer-1", "DEVQ", "windows", "http://127.0.0.1:9"))
-            _ <- ms.upsertPeer(PeerInfo("peer-2", "DEVR", "linux", "http://127.0.0.1:8"))
-            receiver = new NeblinkRelayTunnel(ms, () => IO.pure(Option.empty[String]))(dispatcher)
-            _ <- body(fix, receiver, new CaptureWs)
-          yield ()).guarantee(fiber.cancel *> tunnel.stop())
-        yield out
-      }.guarantee(IO(RemoteExecutor.resetForTests()))
+            _ <- client.login(Device, "qa-host", "windows", Nil)
+            _ <- IO(client.currentSessionToken.getOrElse(fail("client must hold a session")))
+            _ <- ms.updateConfig(
+              _.copy(
+                enabled = true,
+                neblinkServer = Some(NeblinkServerConfig(url = fix.url, networkId = Net, secret = "qa-secret"))
+              )
+            )
+            tunnel = new NeblinkRelayTunnel(ms, () => IO(client.currentSessionToken))(dispatcher)
+            _ = ms.setRelayClient(Some(client))
+            _ = ms.setRelayTunnel(tunnel)
+            fiber <- tunnel.connect().start
+            out <- (for
+              up <- waitUntil(5.seconds)(IO(tunnel.isAlive))
+              _ <- IO(assert(up, s"relay tunnel must be up (attempts=${fix.relayAttempts})"))
+              _ <- IO(RemoteExecutor.initialize(ms, dispatcher, Some(client)))
+              // 目标设备名册：DEVQ = peer-1（P2P 地址不可达 ⇒ 走 relay 腿）
+              _ <- ms.upsertPeer(PeerInfo("peer-1", "DEVQ", "windows", "http://127.0.0.1:9"))
+              _ <- ms.upsertPeer(PeerInfo("peer-2", "DEVR", "linux", "http://127.0.0.1:8"))
+              receiver = new NeblinkRelayTunnel(ms, () => IO.pure(Option.empty[String]))(dispatcher)
+              _ <- body(fix, receiver, new CaptureWs)
+            yield ()).guarantee(fiber.cancel *> tunnel.stop())
+          yield out
+        }
+        .guarantee(IO(RemoteExecutor.resetForTests()))
     }
 
   private def settleFleetMemo: IO[Unit] = IO.sleep(2200.millis)
@@ -418,12 +428,11 @@ class DelegateProjectBindingRemoteLaneSpec extends CatsEffectSuite:
         b3 <- dispatch(fix, "lane-c", binding, JsonObject("command" -> "pwd".asJson))
         o3 <- replay(receiver, ws, b3, "rid-l3c")
         after = ok(o3._1, o3._2, "pwd after the one-shot")
-      yield
-        assertEquals(
-          norm(cmdLines(after).headOption.getOrElse("")),
-          norm((deviceRoot / "sub").toString),
-          s"a one-shot cwd must NOT move the lane (nor reset it to the seat); raw=$after"
-        )
+      yield assertEquals(
+        norm(cmdLines(after).headOption.getOrElse("")),
+        norm((deviceRoot / "sub").toString),
+        s"a one-shot cwd must NOT move the lane (nor reset it to the seat); raw=$after"
+      )
     }
   }
 
@@ -580,6 +589,114 @@ class DelegateProjectBindingRemoteLaneSpec extends CatsEffectSuite:
         )
         val o = ok(o5._1, o5._2, "explicit other device leg")
         assert(o.nonEmpty, s"the call must really get an answer; raw=$o")
+    }
+  }
+
+  // ─────────────── L⑥ 显式 cwd=项目根 + cd 第三目录，不污染 sub ───────────────
+
+  test("L⑥ 显式 cwd=项目根且再 cd 到第三目录，下一次默认调用仍在 sub（不以路径相等推断意图）") {
+    val deviceRoot = root / "lane-f" / "repo"
+    os.makeDir.all(deviceRoot / "sub")
+    os.makeDir.all(deviceRoot / "third")
+    withPeer { (fix, receiver, ws) =>
+      for
+        binding <- bind("qa-lane-f", deviceRoot)
+        b1 <- dispatch(fix, "lane-f", binding, JsonObject("command" -> "pwd".asJson))
+        o1 <- replay(receiver, ws, b1, "rid-l6a")
+        b2 <- dispatch(fix, "lane-f", binding, JsonObject("command" -> "cd sub".asJson))
+        o2 <- replay(receiver, ws, b2, "rid-l6b")
+        // 模型显式传入与项目根完全相同的 cwd，并 cd 到 third
+        b3 <- dispatch(
+          fix,
+          "lane-f",
+          binding,
+          JsonObject("command" -> "cd third && pwd".asJson, "cwd" -> deviceRoot.toString.asJson)
+        )
+        o3 <- replay(receiver, ws, b3, "rid-l6c")
+        // 下一条默认调用（不传 cwd）必须仍在 sub
+        b4 <- dispatch(fix, "lane-f", binding, JsonObject("command" -> "pwd".asJson))
+        o4 <- replay(receiver, ws, b4, "rid-l6d")
+      yield
+        assertEquals(bodyParams(b1)("seatCwdMirror").flatMap(_.asBoolean), Some(true))
+        assertEquals(
+          norm(cmdLines(ok(o1._1, o1._2, "initial pwd")).headOption.getOrElse("")),
+          norm(deviceRoot.toString)
+        )
+        assertEquals(cwdStamp(ok(o2._1, o2._2, "cd sub")), norm((deviceRoot / "sub").toString))
+
+        val p3 = bodyParams(b3)
+        assertEquals(p3("seatCwd"), None, s"explicit cwd==projectRoot must not emit seatCwd; body=$b3")
+        assertEquals(p3("seatCwdMirror"), None, s"explicit cwd==projectRoot must not emit seatCwdMirror; body=$b3")
+        assertEquals(norm(p3("cwd").flatMap(_.asString).getOrElse("")), norm(deviceRoot.toString))
+        assertEquals(
+          norm(cmdLines(ok(o3._1, o3._2, "explicit cwd==root cd third")).headOption.getOrElse("")),
+          norm((deviceRoot / "third").toString)
+        )
+
+        val r4 = ok(o4._1, o4._2, "default pwd after explicit cwd==root")
+        assertEquals(
+          norm(cmdLines(r4).headOption.getOrElse("")),
+          norm((deviceRoot / "sub").toString),
+          s"explicit cwd==projectRoot must NEVER pollute the remembered sub dir; raw=$r4"
+        )
+    }
+  }
+
+  // ─────────────── L⑦ 不可被普通工具参数伪造 + 旧对端降级 + 撤权仍拒 ───────────────
+
+  test("L⑦ 普通工具参数不可伪造线级私有键，旧对端降级安全，撤权通道仍拒") {
+    val deviceRoot = root / "lane-g" / "repo"
+    val evilDir = root / "lane-g" / "evil"
+    os.makeDir.all(deviceRoot / "sub")
+    os.makeDir.all(evilDir)
+    withPeer { (fix, receiver, ws) =>
+      for
+        binding <- bind("qa-lane-g", deviceRoot)
+        // 1. 模型普通工具参数试图伪造 seatCwd / seatCwdMirror / shellSession / detachedExec
+        b1 <- dispatch(
+          fix,
+          "lane-g",
+          binding,
+          JsonObject(
+            "command" -> "cd sub && pwd".asJson,
+            "seatCwd" -> evilDir.toString.asJson,
+            "seatCwdMirror" -> false.asJson,
+            "shellSession" -> "dispatcher-local".asJson,
+            "detachedExec" -> true.asJson
+          )
+        )
+        o1 <- replay(receiver, ws, b1, "rid-l7a")
+        b2 <- dispatch(fix, "lane-g", binding, JsonObject("command" -> "pwd".asJson))
+        o2 <- replay(receiver, ws, b2, "rid-l7b")
+        localDispatcher <- ShellSession.peekSession("dispatcher-local")
+        // 2. 旧对端降级：不认识 seatCwd / seatCwdMirror 的对端只读 cwd（仍钉在绑定根，不回落进程 cwd）
+        legacyCwd = bodyParams(b2)("cwd").flatMap(_.asString)
+        // 3. 撤权（项目卸载）仍拒且零下发
+        beforeRevoke <- IO(fix.relayExecBusinessCount)
+        _ <- ProjectRuntimeRegistry.clear
+        revoked <- ToolGateHarness.run(
+          ToolCall(id = "call-l7-revoked", name = "Bash", input = JsonObject("command" -> "pwd".asJson)),
+          ToolContext(projectRoot = tmp.toString, sessionId = Some("lane-g"), projectBinding = Some(binding))
+        )
+        afterRevoke <- IO(fix.relayExecBusinessCount)
+      yield
+        val p1 = bodyParams(b1)
+        assertEquals(norm(p1("seatCwd").flatMap(_.asString).getOrElse("")), norm(deviceRoot.toString))
+        assertEquals(p1("seatCwdMirror").flatMap(_.asBoolean), Some(true))
+        assertEquals(p1("shellSession").flatMap(_.asString), Some(laneKeyOf("lane-g")))
+        assertEquals(p1("detachedExec"), None, "forged detachedExec in normal tool params must be stripped on host")
+        assertEquals(localDispatcher, None, "forged shellSession must never touch local dispatcher session")
+        assertEquals(
+          norm(cmdLines(ok(o1._1, o1._2, "host-stripped cd sub")).headOption.getOrElse("")),
+          norm((deviceRoot / "sub").toString)
+        )
+        assertEquals(
+          norm(cmdLines(ok(o2._1, o2._2, "remembered sub despite forged detachedExec")).headOption.getOrElse("")),
+          norm((deviceRoot / "sub").toString)
+        )
+        assertEquals(legacyCwd.map(norm), Some(norm(deviceRoot.toString)), "old peer still receives bound root via cwd")
+        assert(revoked.isError, s"revoked binding must still refuse; got: ${revoked.content}")
+        assertEquals(afterRevoke, beforeRevoke, "revoked binding must dispatch nothing")
     }
   }
 

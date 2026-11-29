@@ -1010,16 +1010,8 @@ final class NeblinkRelayTunnel(
               // 不抑制会话记账推进 ⇒ 绑定腿的 S1 才真的成立），`shellSession` 是
               // **车道键**（= 接收端 shell 会话键，跨 delegate 零共享）。私有键在进
               // 工具面前剥离，工具入参形态逐字不变。
-              val wire = RemoteShellLane.ofParams(params)
-              val ctx = ToolContext(
-                projectRoot = projectRoot,
-                isRemoteExec = true,
-                sessionCwd = wire.seatCwd.orElse(wire.oneShotCwd),
-                sessionId = wire.lane,
-                // 宿主代跑的后台作业：出读数、不推进会话记账（后台不回写）。
-                detachedExec = wire.detached
-              )
-              tool.call(wire.toolParams, ctx).attempt.map {
+              val (toolParams, ctx) = RemoteShellLane.receiverContext(params, action, projectRoot, "relay")
+              tool.call(toolParams, ctx).attempt.map {
                 case Right(Right(result)) => (result, "")
                 case Right(Left(err)) => ("", err.message)
                 case Left(e) => ("", s"Tool execution failed: ${e.getMessage}")
@@ -1128,7 +1120,9 @@ final class NeblinkRelayTunnel(
                 val fut = w.sendText(payload, true)
                 fut.whenComplete { (_, err) =>
                   if err != null then
-                    logger.debugSync(s"$label frame write reported async failure: ${NeblinkRelayTunnel.describeErr(err)}")
+                    logger.debugSync(
+                      s"$label frame write reported async failure: ${NeblinkRelayTunnel.describeErr(err)}"
+                    )
                 }
                 AckOutcome.Sent
               catch

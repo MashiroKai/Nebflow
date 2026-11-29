@@ -662,8 +662,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           // 压缩轮/ask 轮/受保护执行跳过（与 L0 的排除面逐项一致）。
           coldCfg <- resources.cacheGovernanceRef.get
           coldOutcome <-
-            if isCompactTurn || isAskTurn || protectedHandle.nonEmpty then
-              IO.pure(None: Option[ColdPreCompact.Outcome])
+            if isCompactTurn || isAskTurn || protectedHandle.nonEmpty then IO.pure(None: Option[ColdPreCompact.Outcome])
             else
               ColdPreCompaction.run(
                 messages = stateForLlm.messages,
@@ -1205,8 +1204,11 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               !(isCompactTurn || isAskTurn || sessionIdOpt.exists(resources.protectedExecutions.contains)),
             requestId = Some(llmRequestId),
             ruleContext = nebflow.llm.ModelDecision.ruleContext(
-              stateForLlm.session.ruleKind, stateForLlm.isFlowNode, stateForLlm.isDispatcher,
-              stateForLlm.sessionId, nebflow.core.delegate.DelegateRegistry.rawModeOf(stateForLlm.sessionId)
+              stateForLlm.session.ruleKind,
+              stateForLlm.isFlowNode,
+              stateForLlm.isDispatcher,
+              stateForLlm.sessionId,
+              nebflow.core.delegate.DelegateRegistry.rawModeOf(stateForLlm.sessionId)
             ),
             rulePinned = effectivePin.exists(_.ruleAssigned)
           )
@@ -1527,10 +1529,11 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             )
           }
         else IO.unit
-      _ <- if sessionIdOpt.exists(resources.protectedExecutions.contains) &&
-          result.toolCalls.exists(c => c.name == "ask_edit" || c.name == "ask_write") then
-        IO.raiseError(new IllegalStateException("受保护执行模式下的 Ask 委托暂未支持"))
-      else IO.unit
+      _ <-
+        if sessionIdOpt.exists(resources.protectedExecutions.contains) &&
+          result.toolCalls.exists(c => c.name == "ask_edit" || c.name == "ask_write")
+        then IO.raiseError(new IllegalStateException("受保护执行模式下的 Ask 委托暂未支持"))
+        else IO.unit
       normalizedCalls <- result.toolCalls.traverse { call =>
         val sid = state.sessionId.getOrElse("")
         val isAskEdit = nebflow.core.ask.AskSessions.isAskSession(sid) &&
@@ -1539,37 +1542,57 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         else
           nebflow.core.ask.AskGatewayServices.instance match
             case None => IO.pure(call)
-            case Some(services) => services.registry.byId(sid).map {
-              case Some(binding) if {
-                val explicit = call.input("device").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
-                val effective = explicit match
-                  case Some(d) if d.equalsIgnoreCase("local") => None
-                  case Some(d) => Some(d)
-                  case None => state.session.sessionDevice.map(_.trim).filter(_.nonEmpty)
-                // Remote inline review is not implemented; even a matching remote binding delegates.
-                effective.nonEmpty || binding.device != effective || !nebflow.core.ask.AskPathBoundary.isBoundDocument(
-                  binding.file, call.input("path").flatMap(_.asString).getOrElse("")
-                )
-              } =>
-                val rename = if call.name == "ask_edit" then
-                  List("path" -> "file_path", "old_str" -> "old_string", "new_str" -> "new_string")
-                else List("path" -> "file_path")
-                val mapped = rename.foldLeft(call.input) { case (input, (from, to)) =>
-                  input(from).fold(input)(value => input.remove(from).add(to, value))
-                }
-                call.copy(name = if call.name == "ask_edit" then "Edit" else "Write", input = mapped, rawArguments = None)
-              case _ => call
-            }
+            case Some(services) =>
+              services.registry.byId(sid).map {
+                case Some(binding) if {
+                      val explicit = call.input("device").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+                      val effective = explicit match
+                        case Some(d) if d.equalsIgnoreCase("local") => None
+                        case Some(d) => Some(d)
+                        case None => state.session.sessionDevice.map(_.trim).filter(_.nonEmpty)
+                      // Remote inline review is not implemented; even a matching remote binding delegates.
+                      effective.nonEmpty || binding.device != effective || !nebflow.core.ask.AskPathBoundary
+                        .isBoundDocument(
+                          binding.file,
+                          call.input("path").flatMap(_.asString).getOrElse("")
+                        )
+                    } =>
+                  val rename =
+                    if call.name == "ask_edit" then
+                      List("path" -> "file_path", "old_str" -> "old_string", "new_str" -> "new_string")
+                    else List("path" -> "file_path")
+                  val mapped = rename.foldLeft(call.input) { case (input, (from, to)) =>
+                    input(from).fold(input)(value => input.remove(from).add(to, value))
+                  }
+                  call.copy(
+                    name = if call.name == "ask_edit" then "Edit" else "Write",
+                    input = mapped,
+                    rawArguments = None
+                  )
+                case _ => call
+              }
       }
       _ <- normalizedCalls.zip(result.toolCalls).traverse_ { (actual, original) =>
         if actual.name == original.name then IO.unit
-        else IO(logAgentEvent(agentDef, depth, state.sessionId, state.sessionName, "tool-delegation", Json.obj(
-          "toolUseId" -> original.id.asJson,
-          "originalTool" -> original.name.asJson,
-          "delegatedTo" -> actual.name.asJson,
-          "path" -> actual.input("file_path").getOrElse(Json.Null),
-          "device" -> actual.input("device").getOrElse(Json.Null)
-        ).noSpaces))
+        else
+          IO(
+            logAgentEvent(
+              agentDef,
+              depth,
+              state.sessionId,
+              state.sessionName,
+              "tool-delegation",
+              Json
+                .obj(
+                  "toolUseId" -> original.id.asJson,
+                  "originalTool" -> original.name.asJson,
+                  "delegatedTo" -> actual.name.asJson,
+                  "path" -> actual.input("file_path").getOrElse(Json.Null),
+                  "device" -> actual.input("device").getOrElse(Json.Null)
+                )
+                .noSpaces
+            )
+          )
       }
       (filteredCalls, droppedCalls) =
         // WebSearch P0: kimi's native $web_search tool call bypasses the
@@ -1634,9 +1657,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 )
               nebflow.core.sandbox.SandboxPolicy.off
         else nebflow.core.sandbox.SandboxPolicy.off
-      recentDeviceZone <- if state.execution.deviceZoneFallbackAllowed then
-        new nebflow.core.scheduler.DeviceZoneReports(nebflow.shared.PathUtil.dataRoot).latest
-      else IO.pure(None)
+      recentDeviceZone <-
+        if state.execution.deviceZoneFallbackAllowed then
+          new nebflow.core.scheduler.DeviceZoneReports(nebflow.shared.PathUtil.dataRoot).latest
+        else IO.pure(None)
       toolCtx = ToolContext(
         projectRoot = effectiveProjectRoot,
         deviceZone = state.execution.deviceZone,
@@ -1861,13 +1885,17 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         val r = ToolExecResult(s"Tool not available: ${call.name}", isError = true)
         logToolStructured(call, toolCtx, r).as((call, r))
       }
-      delegationDetails = normalizedCalls.zip(result.toolCalls).collect {
-        case (actual, original) if actual.name != original.name => original.id -> Json.obj(
-          "tool" -> actual.name.asJson,
-          "path" -> actual.input("file_path").getOrElse(Json.Null),
-          "device" -> actual.input("device").getOrElse(state.session.sessionDevice.asJson)
-        )
-      }.toMap
+      delegationDetails = normalizedCalls
+        .zip(result.toolCalls)
+        .collect {
+          case (actual, original) if actual.name != original.name =>
+            original.id -> Json.obj(
+              "tool" -> actual.name.asJson,
+              "path" -> actual.input("file_path").getOrElse(Json.Null),
+              "device" -> actual.input("device").getOrElse(state.session.sessionDevice.asJson)
+            )
+        }
+        .toMap
       originalCallsById = result.toolCalls.map(c => c.id -> c).toMap
       transcriptResults = (guardedBatch ++ droppedResults).map { (call, output) =>
         (originalCallsById.getOrElse(call.id, call), output)
@@ -2016,8 +2044,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                       admission.attemptId,
                       admission.incarnationId,
                       nebflow.shared.ExecutionEvent.Suspended(
-                        if msg.contains("受保护执行模式下的 Ask 委托暂未支持") then
-                          "受保护执行模式下的 Ask 委托暂未支持"
+                        if msg.contains("受保护执行模式下的 Ask 委托暂未支持") then "受保护执行模式下的 Ask 委托暂未支持"
                         else "tool-pipeline-review-required"
                       )
                     )
@@ -2838,179 +2865,177 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                       case Some(target) => peerIfNotSelf(target)
                       case None => IO.pure(None)
                 }
-                val localOrRemoteExec: IO[ToolExecResult] = resolvedDevice.flatMap {
-                  resolved =>
-                    resolved match
-                      case Some(deviceName) if RemoteExecutor.current.isDefined =>
-                        var remoteInput = finalInput.remove("device")
-                        // 「命令 cwd 指向设备 workspace」（跨设备批 2026-10-25）：会话默认
-                        // 设备上下文在场时，Bash 下发注入 `cwd` = 设备盘 workspace——对端
-                        // 接收面（remote-exec/relay 的 params.cwd → ToolContext.sessionCwd）
-                        // 使对端 shell 初 cwd 即设备工作区。模型显式给了 cwd 则不覆盖。
-                        //
-                        // 项目绑定批（2026-11-29）加固：**只在目标就是本绑定设备时**注入
-                        // 绑定根——显式点名另一台设备的调用不复用项目 cwd（那台机器上
-                        // 没有这条路径，注入 = 造「路径错觉」），也不污染本会话的 cwd 记账
-                        // （本机壳会话根本没参与本次调用）。无绑定的节点轨沿用旧形态，
-                        // 但同样加上「目标 = 会话默认设备」这一条，避免跨机路径错觉。
-                        //
-                        // S1 收口批（2026-11-29）：绑定根是**座椅**（引擎默认起点），不是
-                        // 一次性 cwd——改前它走 `cwd` 键，接收面按「模型显式单次」处理 ⇒
-                        // 每条调用都被按次钉回项目根，S1（同一会话成功后保留 cwd）在绑定腿
-                        // 永不生效（缺陷本体与线级契约见 [[nebflow.core.tools.RemoteShellLane]]）。
-                        // 故绑定腿改写 `seatCwd`；节点轨（无绑定）仍走 `cwd`，逐字不变。
-                        //
-                        // 车道键**无条件**随 Bash 下发（含显式异设备腿与控制腿）：接收端据
-                        // 它分 shell 会话，跨 delegate 不再共用字面 "default"。取值只来自
-                        // 引擎侧会话身份（`ctx.sessionId`），不看模型参数、不看命令自报。
-                        if call.name == "Bash" then
-                          RemoteShellLane.laneKey(ctx.sessionId).foreach { key =>
-                            remoteInput = remoteInput.add(RemoteShellLane.SessionParam, key.asJson)
-                          }
-                          // 宿主代跑的分离作业（跨设备后台：宿主摘旗、代跑同步 exec、
-                          // 自行通知）⇒ 显式标记：对端照常执行/读数，但**不**推进会话
-                          // cwd 记账（否则一条 `cd x && …` 的设备后台任务会把车道挪走）。
-                          val detachedNow =
-                            remoteInput("run_in_background").flatMap(_.asBoolean).getOrElse(false) ||
-                              remoteInput("persistent").flatMap(_.asBoolean).getOrElse(false)
-                          if detachedNow then
-                            remoteInput = remoteInput.add(RemoteShellLane.DetachedParam, true.asJson)
-                          if !remoteInput.contains("cwd") then
-                            ctx.projectBinding match
-                              case Some(b) if b.matchesDevice(deviceName) =>
-                                b.projectRoot.trim match
-                                  case "" => ()
-                                  case boundRoot =>
-                                    // 座椅 + **旧面镜像**：镜像给未升级的对端（它不认识
-                                    // seatCwd，仍按旧语义读 cwd ⇒ 行为逐字不变，只是还没
-                                    // 有 S1）；已升级的对端把「cwd 逐字等于座椅」识别为镜像
-                                    // 并剥离（见 [[RemoteShellLane.ofParams]]），S1 才成立。
-                                    remoteInput = remoteInput
-                                      .add(RemoteShellLane.SeatCwdParam, boundRoot.asJson)
-                                      .add("cwd", boundRoot.asJson)
-                              case Some(_) => () // 显式异设备：不注入本绑定的根（无路径错觉）
-                              case None =>
-                                val legacyWorkspace = ctx.sessionDeviceWorkspace.filter(_ =>
-                                  ctx.sessionDevice.exists(s => AgentSessionExecution.sameDevice(s, deviceName))
-                                )
-                                legacyWorkspace.map(_.trim).filter(_.nonEmpty).foreach { ws =>
-                                  remoteInput = remoteInput.add("cwd", ws.asJson)
-                                }
-                        logger.info(s"$logCtx Remote tool: [${deviceName}] ${tool.summarize(remoteInput)}")
-                        RemoteExecutor.current.get.execute(deviceName, call.name, remoteInput, Some(ctx)).flatMap {
-                          case Right(result) =>
-                            // A1（作者裁定 2026-09-16）：设备腿的结果域恒为 `String`（视觉块
-                            // **从未产生**），故远端结果命中 `[image: …]` 标记时经**既有**
-                            // FileTransfer 回拉字节并在**调用侧**构块——即判词 L6（调用侧注入
-                            // 缺失）的补点。形态与本地分支对齐（:1763 取块 / :1774 置块），
-                            // 不复刻机制：回拉/解码/超限一律降级为 None（该方法内自吞 + WARN），
-                            // 🔴 绝不让取字节失败把工具调用整体打挂或吞掉原输出。
-                            RemoteExecutor.current.get
-                              .remoteReadImages(deviceName, call.name, remoteInput, result)
-                              .flatMap { imageBlocks =>
-                                hookEngine.afterTool(call.name, finalInput, result, true, hookCtx).map { postResult =>
-                                  val hookSuffix = postResult.additionalContext.getOrElse("")
-                                  ToolExecResult(
-                                    result + (if hookSuffix.nonEmpty then s"\n\n$hookSuffix" else ""),
-                                    frontendContent = Some(result),
-                                    imageBlocks = imageBlocks
-                                  )
-                                }
-                              }
-                          case Left(err) =>
-                            hookEngine.afterToolFailure(call.name, finalInput, err.message, hookCtx).map { postResult =>
-                              val appended = postResult.additionalContext match
-                                case Some(r) => s"${err.message}\n\n$r"
-                                case None => err.message
-                              ToolExecResult(appended, isError = true)
-                            }
+                val localOrRemoteExec: IO[ToolExecResult] = resolvedDevice.flatMap { resolved =>
+                  resolved match
+                    case Some(deviceName) if RemoteExecutor.current.isDefined =>
+                      var remoteInput = RemoteShellLane.stripPrivateKeys(finalInput.remove("device"))
+                      // 「命令 cwd 指向设备 workspace」（跨设备批 2026-10-25）：会话默认
+                      // 设备上下文在场时，Bash 下发注入 `cwd` = 设备盘 workspace——对端
+                      // 接收面（remote-exec/relay 的 params.cwd → ToolContext.sessionCwd）
+                      // 使对端 shell 初 cwd 即设备工作区。模型显式给了 cwd 则不覆盖。
+                      //
+                      // 项目绑定批（2026-11-29）加固：**只在目标就是本绑定设备时**注入
+                      // 绑定根——显式点名另一台设备的调用不复用项目 cwd（那台机器上
+                      // 没有这条路径，注入 = 造「路径错觉」），也不污染本会话的 cwd 记账
+                      // （本机壳会话根本没参与本次调用）。无绑定的节点轨沿用旧形态，
+                      // 但同样加上「目标 = 会话默认设备」这一条，避免跨机路径错觉。
+                      //
+                      // S1 收口批（2026-11-29）：绑定根是**座椅**（引擎默认起点），不是
+                      // 一次性 cwd——改前它走 `cwd` 键，接收面按「模型显式单次」处理 ⇒
+                      // 每条调用都被按次钉回项目根，S1（同一会话成功后保留 cwd）在绑定腿
+                      // 永不生效（缺陷本体与线级契约见 [[nebflow.core.tools.RemoteShellLane]]）。
+                      // 故绑定腿改写 `seatCwd`；节点轨（无绑定）仍走 `cwd`，逐字不变。
+                      //
+                      // 车道键**无条件**随 Bash 下发（含显式异设备腿与控制腿）：接收端据
+                      // 它分 shell 会话，跨 delegate 不再共用字面 "default"。取值只来自
+                      // 引擎侧会话身份（`ctx.sessionId`），不看模型参数、不看命令自报。
+                      if call.name == "Bash" then
+                        RemoteShellLane.laneKey(ctx.sessionId).foreach { key =>
+                          remoteInput = remoteInput.add(RemoteShellLane.SessionParam, key.asJson)
                         }
-                      case Some(deviceName) =>
-                        IO.pure(
-                          ToolExecResult(
-                            s"Device '$deviceName' cannot be routed: remote executor is unavailable.",
-                            isError = true
-                          )
-                        )
-                      case None =>
-                        // 非 remoteable 工具带 `device`（stray 输入：旧提示词 / 外部客户端 /
-                        // hook 注入）⇒ 作者逐字三条语义，🔴 禁实现成「静默忽略」或「自动改写目标」：
-                        //   ① **不投对端**——remoteDeviceOpt 对非名单工具恒 None，永不进远端分支；
-                        //   ② **参数原样传给工具**——下面 `tool.call(finalInput, ctx)` 用的
-                        //      `finalInput` **未改写、未删除 device 键**（禁改写 / 禁丢弃）；
-                        //   ③ **WARN + 事件（可见）**——WARN 落 stand.log，事件经
-                        //      AgentCommand.ExternalEvent 进 agent 事件面（logAgentEvent +
-                        //      可见外部事件注入），不静默。
-                        val strayDeviceNotice: IO[Unit] = strayDeviceOpt match
-                          case None => IO.unit
-                          case Some(strayDevice) =>
-                            val remoteableList = RemoteExecutor.remoteableTools.toList.sorted.mkString("/")
-                            val warnIO: IO[Unit] = logger.warn(
-                              s"$logCtx device=\"$strayDevice\" on non-remoteable tool '${call.name}' — " +
-                                s"NOT routed to the peer (remoteable = $remoteableList); " +
-                                "the parameter is passed to the tool UNCHANGED (S3: no silent ignore, no target rewrite)."
-                            )
-                            // 🔴 `ActorRef.!` 返回的是**惰性 `IO[Unit]`**（见 actor/ActorRef.scala）
-                            // ——必须在本 IO 链里被真正执行，禁用 `foreach`/丢弃式调用（那等于不发）。
-                            val eventIO: IO[Unit] = ctx.agentActorRef match
-                              case Some(ref) =>
-                                ref ! AgentCommand.ExternalEvent(
-                                  source = "engine",
-                                  eventType = "device-stray",
-                                  payload =
-                                    s"""device="$strayDevice" was passed to '${call.name}', which is NOT a remoteable tool """ +
-                                      s"""(remoteable = $remoteableList). """ +
-                                      "The call was executed locally and the parameter was passed to the tool UNCHANGED — nothing was routed to that device.",
-                                  metadata = JsonObject(
-                                    "tool" -> call.name.asJson,
-                                    "device" -> strayDevice.asJson,
-                                    "reason" -> "not-remoteable".asJson
-                                  )
-                                )
-                              case None => IO.unit
-                            warnIO *> eventIO
-                        // WebSearch P0: Tier 2 routing — capable provider executes
-                        // the search natively (SLA-backed, with provenance); any
-                        // miss degrades to the builtin aggregation (Tier 3).
-                        val baseCall: IO[Either[ToolError, String]] = tool.call(finalInput, ctx)
-                        val routedCall: IO[Either[ToolError, String]] =
-                          if call.name == "WebSearch" then routeWebSearchThroughProvider(finalInput, ctx, baseCall)
-                          else baseCall
-                        strayDeviceNotice *> routedCall.flatMap {
-                          case Left(err) =>
-                            hookEngine.afterToolFailure(call.name, finalInput, err.message, hookCtx).map { postResult =>
-                              val appended = postResult.additionalContext match
-                                case Some(r) => s"${err.message}\n\n$r"
-                                case None => err.message
-                              ToolExecResult(appended, isError = true)
-                            }
-                          case Right(result) =>
-                            val isFileEdit = call.name == "Edit" || call.name == "Write"
-                            val imageBlocks = tool.extractImages(finalInput, result)
-                            hookEngine.afterTool(call.name, finalInput, result, true, hookCtx).map { postResult =>
-                              val hookSuffix = postResult.additionalContext.getOrElse("")
-                              // 模型面-用户面分离（imgticket 批 ii，作者 #687-D 2026-09-16）：
-                              // `result` 是工具的原样返回 —— 它同时是**用户面**（下面的
-                              // `frontendContent`，逐字进 ToolEnd 帧与 .ui.json）与模型面的
-                              // 起点。工具可以用 `modelFacingResult` 只收窄**模型面**
-                              // （Card：整张卡片载荷 → 计数 + warnings 摘要），用户面一字不动。
-                              // 🔴 此前 Card 的模型面恒为整张载荷（本行原有一个 `if false`
-                              // 常量假分支写着 `"Card (title) rendered"`，从未生效）——
-                              // 那段死码由本批删除：模型面现在是工具自己声明的投影，不再
-                              // 由引擎对工具名做特判（引擎不复制任何工具的载荷知识）。
-                              val llmContent =
-                                if isFileEdit then nebflow.core.summarizeToolResult(call, result)
-                                else tool.modelFacingResult(result)
-                              ToolExecResult(
-                                llmContent + (if hookSuffix.nonEmpty then s"\n\n$hookSuffix" else ""),
-                                frontendContent =
-                                  Some(result + (if hookSuffix.nonEmpty then s"\n\n$hookSuffix" else "")),
-                                imageBlocks = imageBlocks,
-                                subagentBoundaryReturn =
-                                  call.name == "Subagent" && (tool eq nebflow.core.tools.SubagentTool)
+                        // 宿主代跑的分离作业（跨设备后台：宿主摘旗、代跑同步 exec、
+                        // 自行通知）⇒ 显式标记：对端照常执行/读数，但**不**推进会话
+                        // cwd 记账（否则一条 `cd x && …` 的设备后台任务会把车道挪走）。
+                        val detachedNow =
+                          remoteInput("run_in_background").flatMap(_.asBoolean).getOrElse(false) ||
+                            remoteInput("persistent").flatMap(_.asBoolean).getOrElse(false)
+                        if detachedNow then remoteInput = remoteInput.add(RemoteShellLane.DetachedParam, true.asJson)
+                        if !remoteInput.contains("cwd") then
+                          ctx.projectBinding match
+                            case Some(b) if b.matchesDevice(deviceName) =>
+                              b.projectRoot.trim match
+                                case "" => ()
+                                case boundRoot =>
+                                  // 座椅 + **旧面镜像**：镜像给未升级的对端（它不认识
+                                  // seatCwd，仍按旧语义读 cwd ⇒ 行为逐字不变，只是还没
+                                  // 有 S1）；已升级的对端把「cwd 逐字等于座椅」识别为镜像
+                                  // 并剥离（见 [[RemoteShellLane.ofParams]]），S1 才成立。
+                                  remoteInput = remoteInput
+                                    .add(RemoteShellLane.SeatCwdParam, boundRoot.asJson)
+                                    .add(RemoteShellLane.SeatMirrorParam, true.asJson)
+                                    .add("cwd", boundRoot.asJson)
+                            case Some(_) => () // 显式异设备：不注入本绑定的根（无路径错觉）
+                            case None =>
+                              val legacyWorkspace = ctx.sessionDeviceWorkspace.filter(_ =>
+                                ctx.sessionDevice.exists(s => AgentSessionExecution.sameDevice(s, deviceName))
                               )
+                              legacyWorkspace.map(_.trim).filter(_.nonEmpty).foreach { ws =>
+                                remoteInput = remoteInput.add("cwd", ws.asJson)
+                              }
+                      logger.info(s"$logCtx Remote tool: [${deviceName}] ${tool.summarize(remoteInput)}")
+                      RemoteExecutor.current.get.execute(deviceName, call.name, remoteInput, Some(ctx)).flatMap {
+                        case Right(result) =>
+                          // A1（作者裁定 2026-09-16）：设备腿的结果域恒为 `String`（视觉块
+                          // **从未产生**），故远端结果命中 `[image: …]` 标记时经**既有**
+                          // FileTransfer 回拉字节并在**调用侧**构块——即判词 L6（调用侧注入
+                          // 缺失）的补点。形态与本地分支对齐（:1763 取块 / :1774 置块），
+                          // 不复刻机制：回拉/解码/超限一律降级为 None（该方法内自吞 + WARN），
+                          // 🔴 绝不让取字节失败把工具调用整体打挂或吞掉原输出。
+                          RemoteExecutor.current.get
+                            .remoteReadImages(deviceName, call.name, remoteInput, result)
+                            .flatMap { imageBlocks =>
+                              hookEngine.afterTool(call.name, finalInput, result, true, hookCtx).map { postResult =>
+                                val hookSuffix = postResult.additionalContext.getOrElse("")
+                                ToolExecResult(
+                                  result + (if hookSuffix.nonEmpty then s"\n\n$hookSuffix" else ""),
+                                  frontendContent = Some(result),
+                                  imageBlocks = imageBlocks
+                                )
+                              }
                             }
-                        }
+                        case Left(err) =>
+                          hookEngine.afterToolFailure(call.name, finalInput, err.message, hookCtx).map { postResult =>
+                            val appended = postResult.additionalContext match
+                              case Some(r) => s"${err.message}\n\n$r"
+                              case None => err.message
+                            ToolExecResult(appended, isError = true)
+                          }
+                      }
+                    case Some(deviceName) =>
+                      IO.pure(
+                        ToolExecResult(
+                          s"Device '$deviceName' cannot be routed: remote executor is unavailable.",
+                          isError = true
+                        )
+                      )
+                    case None =>
+                      // 非 remoteable 工具带 `device`（stray 输入：旧提示词 / 外部客户端 /
+                      // hook 注入）⇒ 作者逐字三条语义，🔴 禁实现成「静默忽略」或「自动改写目标」：
+                      //   ① **不投对端**——remoteDeviceOpt 对非名单工具恒 None，永不进远端分支；
+                      //   ② **参数原样传给工具**——下面 `tool.call(finalInput, ctx)` 用的
+                      //      `finalInput` **未改写、未删除 device 键**（禁改写 / 禁丢弃）；
+                      //   ③ **WARN + 事件（可见）**——WARN 落 stand.log，事件经
+                      //      AgentCommand.ExternalEvent 进 agent 事件面（logAgentEvent +
+                      //      可见外部事件注入），不静默。
+                      val strayDeviceNotice: IO[Unit] = strayDeviceOpt match
+                        case None => IO.unit
+                        case Some(strayDevice) =>
+                          val remoteableList = RemoteExecutor.remoteableTools.toList.sorted.mkString("/")
+                          val warnIO: IO[Unit] = logger.warn(
+                            s"$logCtx device=\"$strayDevice\" on non-remoteable tool '${call.name}' — " +
+                              s"NOT routed to the peer (remoteable = $remoteableList); " +
+                              "the parameter is passed to the tool UNCHANGED (S3: no silent ignore, no target rewrite)."
+                          )
+                          // 🔴 `ActorRef.!` 返回的是**惰性 `IO[Unit]`**（见 actor/ActorRef.scala）
+                          // ——必须在本 IO 链里被真正执行，禁用 `foreach`/丢弃式调用（那等于不发）。
+                          val eventIO: IO[Unit] = ctx.agentActorRef match
+                            case Some(ref) =>
+                              ref ! AgentCommand.ExternalEvent(
+                                source = "engine",
+                                eventType = "device-stray",
+                                payload =
+                                  s"""device="$strayDevice" was passed to '${call.name}', which is NOT a remoteable tool """ +
+                                    s"""(remoteable = $remoteableList). """ +
+                                    "The call was executed locally and the parameter was passed to the tool UNCHANGED — nothing was routed to that device.",
+                                metadata = JsonObject(
+                                  "tool" -> call.name.asJson,
+                                  "device" -> strayDevice.asJson,
+                                  "reason" -> "not-remoteable".asJson
+                                )
+                              )
+                            case None => IO.unit
+                          warnIO *> eventIO
+                      // WebSearch P0: Tier 2 routing — capable provider executes
+                      // the search natively (SLA-backed, with provenance); any
+                      // miss degrades to the builtin aggregation (Tier 3).
+                      val baseCall: IO[Either[ToolError, String]] = tool.call(finalInput, ctx)
+                      val routedCall: IO[Either[ToolError, String]] =
+                        if call.name == "WebSearch" then routeWebSearchThroughProvider(finalInput, ctx, baseCall)
+                        else baseCall
+                      strayDeviceNotice *> routedCall.flatMap {
+                        case Left(err) =>
+                          hookEngine.afterToolFailure(call.name, finalInput, err.message, hookCtx).map { postResult =>
+                            val appended = postResult.additionalContext match
+                              case Some(r) => s"${err.message}\n\n$r"
+                              case None => err.message
+                            ToolExecResult(appended, isError = true)
+                          }
+                        case Right(result) =>
+                          val isFileEdit = call.name == "Edit" || call.name == "Write"
+                          val imageBlocks = tool.extractImages(finalInput, result)
+                          hookEngine.afterTool(call.name, finalInput, result, true, hookCtx).map { postResult =>
+                            val hookSuffix = postResult.additionalContext.getOrElse("")
+                            // 模型面-用户面分离（imgticket 批 ii，作者 #687-D 2026-09-16）：
+                            // `result` 是工具的原样返回 —— 它同时是**用户面**（下面的
+                            // `frontendContent`，逐字进 ToolEnd 帧与 .ui.json）与模型面的
+                            // 起点。工具可以用 `modelFacingResult` 只收窄**模型面**
+                            // （Card：整张卡片载荷 → 计数 + warnings 摘要），用户面一字不动。
+                            // 🔴 此前 Card 的模型面恒为整张载荷（本行原有一个 `if false`
+                            // 常量假分支写着 `"Card (title) rendered"`，从未生效）——
+                            // 那段死码由本批删除：模型面现在是工具自己声明的投影，不再
+                            // 由引擎对工具名做特判（引擎不复制任何工具的载荷知识）。
+                            val llmContent =
+                              if isFileEdit then nebflow.core.summarizeToolResult(call, result)
+                              else tool.modelFacingResult(result)
+                            ToolExecResult(
+                              llmContent + (if hookSuffix.nonEmpty then s"\n\n$hookSuffix" else ""),
+                              frontendContent = Some(result + (if hookSuffix.nonEmpty then s"\n\n$hookSuffix" else "")),
+                              imageBlocks = imageBlocks,
+                              subagentBoundaryReturn =
+                                call.name == "Subagent" && (tool eq nebflow.core.tools.SubagentTool)
+                            )
+                          }
+                      }
                 } // resolved device and enforcement
                 val execIO: IO[ToolExecResult] = enforceRefusal.getOrElse(
                   // 项目绑定再校验先于一切投递（失效的绑定不得静默继续；零执行、零误投）。
@@ -3278,7 +3303,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // EngineToolWhitelist（现即九动词；挂载判据是插件有 engine-tools 声明，粒度为白名单整集——
     // 按插件逐名授予需 AgentDef 新增字段，留作后续）；无挂载 ⇒ 空集（默认工具面无名字）。不看身份名单。
     val pluginEngineGrant = nebflow.core.plugin.PluginRegistry.engineGrantFor(agentDef.pluginMcpServers)
-    val ordinary = ((withDelegateMail ++ pluginEngineGrant) -- nebflow.core.ask.AskSessions.AskExclusiveTools) + "request_plugin_mount"
+    val ordinary =
+      ((withDelegateMail ++ pluginEngineGrant) -- nebflow.core.ask.AskSessions.AskExclusiveTools) + "request_plugin_mount"
     if askGitViz then ordinary ++ Set("gitviz_graph", "gitviz_handoff")
     else if askSession then ordinary ++ nebflow.core.ask.AskSessions.AskExclusiveTools
     else ordinary

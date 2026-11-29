@@ -1092,9 +1092,9 @@ private[gateway] object NeblinkRoutes:
 
       // Peer notification — lightweight ping to trigger immediate sync
       case req @ POST -> Root / "neblink" / "remote-exec" =>
-        verifyPeerAccess(req).flatMap {
+        verifyPeerAccessWithSource(req).flatMap {
           case Left(resp) => IO.pure(resp)
-          case Right((ms, req)) =>
+          case Right((ms, req, authSource)) =>
             req.as[Json].flatMap { body =>
               val hc = body.hcursor
               val action = hc.downField("action").as[String].getOrElse("")
@@ -1135,16 +1135,9 @@ private[gateway] object NeblinkRoutes:
                       // [[nebflow.core.tools.RemoteShellLane]]）：`cwd` = 模型显式单次，
                       // `seatCwd` = 引擎座椅（仅会话初 cwd），`shellSession` = 车道键
                       // （= shell 会话键，跨 delegate 零共享）。私有键进工具面前剥离。
-                      val wire = nebflow.core.tools.RemoteShellLane.ofParams(params)
-                      val ctx = nebflow.core.tools.ToolContext(
-                        projectRoot = projectRoot,
-                        isRemoteExec = true,
-                        sessionCwd = wire.seatCwd.orElse(wire.oneShotCwd),
-                        sessionId = wire.lane,
-                        // 宿主代跑的后台作业：出读数、不推进会话记账（后台不回写）。
-                        detachedExec = wire.detached
-                      )
-                      tool.call(wire.toolParams, ctx).attempt.flatMap {
+                      val (toolParams, ctx) =
+                        nebflow.core.tools.RemoteShellLane.receiverContext(params, action, projectRoot, authSource)
+                      tool.call(toolParams, ctx).attempt.flatMap {
                         case Right(Right(result)) => Ok(Json.obj("output" -> result.asJson))
                         case Right(Left(err)) => Ok(Json.obj("error" -> err.message.asJson, "output" -> "".asJson))
                         case Left(e) =>
@@ -1502,16 +1495,21 @@ private[gateway] object NeblinkRoutes:
   private def verifyPeerAccess(req: Request[IO])(using
     ctx: RestApiCtx
   ): IO[Either[Response[IO], (NeblinkService, Request[IO])]] =
+    verifyPeerAccessWithSource(req).map(_.map { case (ms, r, _) => (ms, r) })
+
+  private def verifyPeerAccessWithSource(req: Request[IO])(using
+    ctx: RestApiCtx
+  ): IO[Either[Response[IO], (NeblinkService, Request[IO], String)]] =
     import ctx.*
 
-    // 既有 IP/网络判据（原体逐字，返回形按新签名包一层 (ms, req)；ms 显式入参——
+    // 既有 IP/网络判据（原体逐字，返回形按新签名包一层 (ms, req, authSource)；ms 显式入参——
     // 本 helper 定义在 neblinkService match 之前，不捕获 case 绑定）。
     def trustByIp(
       ms: NeblinkService,
       req: Request[IO]
-    ): IO[Either[Response[IO], (NeblinkService, Request[IO])]] =
+    ): IO[Either[Response[IO], (NeblinkService, Request[IO], String)]] =
       val remoteIp = req.remoteAddr.fold("")(a => a.toString)
-      if ms.isTrustedPeer(remoteIp) then IO.pure(Right((ms, req)))
+      if ms.isTrustedPeer(remoteIp) then IO.pure(Right((ms, req, s"p2p-ip-$remoteIp")))
       else
         val callerDeviceId =
           req.headers.get(CIString("x-neblink-device")).map(_.head.value).getOrElse("")
@@ -1519,7 +1517,7 @@ private[gateway] object NeblinkRoutes:
           case true =>
             logger.info(
               s"Peer $callerDeviceId trusted by device-ID membership (IP $remoteIp not in trusted list)"
-            ) *> IO.pure(Right((ms, req)))
+            ) *> IO.pure(Right((ms, req, s"p2p-dev-${callerDeviceId.trim}")))
           case false =>
             IO.pure(
               Left(
@@ -1546,7 +1544,7 @@ private[gateway] object NeblinkRoutes:
             val reqPath = req.uri.path.toString
             val reqMethod = req.method.name
 
-            def hmacReject(reason: String): IO[Either[Response[IO], (NeblinkService, Request[IO])]] =
+            def hmacReject(reason: String): IO[Either[Response[IO], (NeblinkService, Request[IO], String)]] =
               mode match
                 case nebflow.core.device.DeviceAuthMode.Required =>
                   logger.warn(
@@ -1563,10 +1561,10 @@ private[gateway] object NeblinkRoutes:
                       s"reason=$reason — accepted by existing IP criteria (would 401 under required)"
                   ) *> trustByIp(ms, req)
 
-            def hmacValid(req2: Request[IO]): IO[Either[Response[IO], (NeblinkService, Request[IO])]] =
+            def hmacValid(req2: Request[IO]): IO[Either[Response[IO], (NeblinkService, Request[IO], String)]] =
               logger.info(
                 s"[deviceAuth] mode=$mode hmac=valid device=$hdrDevice ip=$remoteIp path=$reqMethod $reqPath — trusted by paired signature (IP criteria bypassed)"
-              ) *> IO.pure(Right((ms, req2)))
+              ) *> IO.pure(Right((ms, req2, s"p2p-dev-${hdrDevice.trim}")))
 
             if hdrTs.isEmpty && hdrNonce.isEmpty && hdrSig.isEmpty then
               // 无头：audit = 观察行 + 既有判据；required = fail-closed 401（不读体——判据不需要）。
@@ -1613,7 +1611,7 @@ private[gateway] object NeblinkRoutes:
 
     end match
 
-  end verifyPeerAccess
+  end verifyPeerAccessWithSource
 
   /**
    * 解析 Dropbox 分块头。**只有** `X-Dropbox-Proto` 明确为 1（且其余必需头齐备）时才

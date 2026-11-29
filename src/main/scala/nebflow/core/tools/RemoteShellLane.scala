@@ -41,7 +41,14 @@ object RemoteShellLane:
   /** 座椅 cwd（引擎侧默认起步目录；只在会话创建时生效）。 */
   val SeatCwdParam: String = "seatCwd"
 
-  /** 车道键（发送侧引擎会话身份；接收端 = shell 会话键）。 */
+  /**
+   * 旧面镜像显式标记：绑定腿为未升级对端同时下发 `cwd = boundRoot` 时置为 `true`。
+   * 已升级接收端只认本显式标记，**绝不**以 `cwd == seatCwd` 路径相等推断用户意图
+   * （模型显式传 `cwd = boundRoot` 时本标记缺席，按一次性 `oneShotCwd` 处理、不推进记账）。
+   */
+  val SeatMirrorParam: String = "seatCwdMirror"
+
+  /** 车道键（发送侧引擎会话身份；接收端按 `(已认证来源, 会话)` 绑定）。 */
   val SessionParam: String = "shellSession"
 
   /**
@@ -60,12 +67,34 @@ object RemoteShellLane:
    */
   val DetachedParam: String = "detachedExec"
 
+  /** 线级私有键集合：模型工具入参禁止携带/伪造，进工具面前一律剥离。 */
+  val PrivateKeys: Set[String] = Set(SeatCwdParam, SeatMirrorParam, SessionParam, DetachedParam)
+
+  /** 剥离所有线级私有键（宿主派发前与接收端进工具前共用）。 */
+  def stripPrivateKeys(params: JsonObject): JsonObject =
+    PrivateKeys.foldLeft(params)((acc, k) => acc.remove(k))
+
   /**
    * 车道键的唯一构造点：入参只接受**引擎侧**会话身份（None/空 ⇒ None = 旧行为，
-   * 接收端照旧回落 `"default"`）。
+   * 接收端按已认证来源隔离的默认车道运行）。
    */
   def laneKey(sessionId: Option[String]): Option[String] =
     sessionId.map(_.trim).filter(_.nonEmpty).map(id => KeyPrefix + id)
+
+  private def sanitizeSegment(raw: String, fallback: String): String =
+    val cleaned = raw.trim.replace('/', '_').replace(':', '_')
+    if cleaned.isEmpty then fallback else cleaned
+
+  /**
+   * 接收端唯一会话键构造点：隔离范围绑定 `(已认证来源, 会话)`，且恒带 `remote--` 前缀。
+   * 绝不直接采用对端传入的裸 `shellSession`，防止伪造 `default` / `node-*` /
+   * `dispatcher-*` 或跨来源串目录。段间用 `--`（禁 `:`、`/` 等路径非法/分隔符，避免 Windows 落盘报错）。
+   */
+  def scopedSessionId(authSource: String, lane: Option[String]): String =
+    val src = sanitizeSegment(authSource, "unknown")
+    val rawLane = lane.map(_.trim).filter(_.nonEmpty).map(_.stripPrefix(KeyPrefix)).getOrElse("default")
+    val laneSeg = sanitizeSegment(rawLane, "default")
+    s"remote--$src--$laneSeg"
 
   /**
    * 接收面解析结果：座椅 / 车道 / **模型显式单次 cwd** / **剥离了本契约私有键的工具入参**
@@ -86,21 +115,38 @@ object RemoteShellLane:
       params(key).flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
     val seat = str(SeatCwdParam)
     val oneShot = str("cwd")
-    // 旧面镜像的判据（唯一一处）：座椅存在且 `cwd` **逐字等于**座椅 ⇒ 这份 `cwd` 是
-    // 绑定腿给未升级对端留的镜像，属**座椅**而非一次性（剥离之，否则它会把 S1 再按次
-    // 钉死）。发送侧对这两个键写的是同一个字面量，故等值判定不依赖任何路径归一。
-    // 反过来说：模型显式给的 cwd 只有在**恰好等于**登记根时才会被读成座椅——此时两种
-    // 读法的唯一差别是「这条命令之后车道是否推进」，且两种都不越权、都不离开该目录。
-    val mirrored = seat.exists(s => oneShot.exists(_ == s))
+    // 仅当显式镜像标记为 true 且座椅存在时剥离兼容镜像 `cwd`；绝不以 `cwd == seatCwd`
+    // 推断用户意图（模型显式传 `cwd = 项目根` 时无镜像标记，恒保留为一次性 `oneShotCwd`）。
+    val mirrorFlag = params(SeatMirrorParam).flatMap(_.asBoolean).getOrElse(false)
+    val mirrored = seat.isDefined && mirrorFlag
     Wire(
       seatCwd = seat,
       lane = str(SessionParam),
       oneShotCwd = if mirrored then None else oneShot,
       detached = params(DetachedParam).flatMap(_.asBoolean).getOrElse(false),
-      toolParams = (if mirrored then params.remove("cwd") else params)
-        .remove(SeatCwdParam)
-        .remove(SessionParam)
-        .remove(DetachedParam)
+      toolParams = stripPrivateKeys(if mirrored then params.remove("cwd") else params)
     )
+
+  /**
+   * 接收端统一构造工具入参与 `ToolContext`（P2P 与 relay 两条接收面共用，零重复）。
+   * 非 `Bash` 工具不注入 shell 车道上下文，但同样剥离私有键。
+   */
+  def receiverContext(
+    params: JsonObject,
+    action: String,
+    projectRoot: String,
+    authSource: String
+  ): (JsonObject, ToolContext) =
+    val wire = ofParams(params)
+    if action == "Bash" then
+      val ctx = ToolContext(
+        projectRoot = projectRoot,
+        isRemoteExec = true,
+        sessionCwd = wire.seatCwd.orElse(wire.oneShotCwd),
+        sessionId = Some(scopedSessionId(authSource, wire.lane)),
+        detachedExec = wire.detached
+      )
+      (wire.toolParams, ctx)
+    else (wire.toolParams, ToolContext(projectRoot = projectRoot, isRemoteExec = true))
 
 end RemoteShellLane
