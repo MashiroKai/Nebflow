@@ -20,6 +20,7 @@
 import { t } from './i18n.js';
 import { isMobileLayer } from './mobile/popSheet.js';
 import { openMediaDirect } from './mediaOpenRoute.js';
+import { extractClipboardFiles } from './input/pasteDrop.js';
 
 const MAX_FILES = 9;
 const MAX_BYTES = 100 * 1024 * 1024; // 100MB（与后端 MaxAttachmentBytes 同值口径）
@@ -39,7 +40,7 @@ function installPasteListener() {
     // 不逐个调 destroy）⇒ 断连卡就地出册，注册表不随会话时长泄漏。
     [...liveCards].forEach(c => { if (!c.box.isConnected) liveCards.delete(c); });
     if (!liveCards.size) return;
-    const files = filesFromClipboard(e);
+    const files = extractClipboardFiles(e);
     if (!files.length) return; // 文本粘贴走浏览器默认，不拦（设计稿 §2.4）
     const target =
       [...liveCards].find(c => c.box.contains(document.activeElement)) ||
@@ -48,18 +49,6 @@ function installPasteListener() {
     e.preventDefault(); // 命中活卡（焦点或悬停）⇒ 文件进附件管线
     enqueueFiles(target, files);
   });
-}
-
-function filesFromClipboard(e) {
-  const out = [];
-  const items = (e.clipboardData && e.clipboardData.items) || [];
-  for (const item of items) {
-    if (item && item.kind === 'file') {
-      const f = item.getAsFile();
-      if (f) out.push(f);
-    }
-  }
-  return out;
 }
 
 /** 卡是否可以有附件入口（修正①②的单一判据；渲染与拖拽 armed 共用）。 */

@@ -58,16 +58,19 @@ export function mountInMain(parts) {
   const header = document.getElementById('header');
   const center = document.querySelector('#header .header-center');
   if (!main || !header || !center) return;
-  releaseHost();
+  const replacing = !!active;
+  if (replacing) detachHost(active);
 
   parts.overlay.classList.add(HOST_CLASS);
   main.appendChild(parts.overlay);
   parts.head.classList.add('fm-main-head');
   center.appendChild(parts.head);
-  main.classList.add(ACTIVE_CLASS);
-  for (const id of AGENT_VIEW_IDS) {
-    const node = document.getElementById(id);
-    if (node) node.toggleAttribute('inert', true);
+  if (!replacing) {
+    main.classList.add(ACTIVE_CLASS);
+    for (const id of AGENT_VIEW_IDS) {
+      const node = document.getElementById(id);
+      if (node) node.toggleAttribute('inert', true);
+    }
   }
 
   /** @type {ActiveHost} */
@@ -104,14 +107,19 @@ export function unmountFromMain() {
   restoreAvatarAccountFace();
 }
 
-/** Detach whatever is mounted without touching the avatar face (shared by unmount and re-mount). */
-function releaseHost() {
-  const host = active;
-  if (!host) return;
+/** Detach the active host nodes/observer without restoring Agent chrome (used when replacing in-place). */
+function detachHost(host) {
   active = null;
   if (host.observer) host.observer.disconnect();
   host.head.remove();
   host.overlay.remove();
+}
+
+/** Detach whatever is mounted without touching the avatar face (shared by unmount). */
+function releaseHost() {
+  const host = active;
+  if (!host) return;
+  detachHost(host);
   const main = document.getElementById('main');
   if (main) main.classList.remove(ACTIVE_CLASS);
   for (const id of AGENT_VIEW_IDS) {
