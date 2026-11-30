@@ -243,6 +243,74 @@ class BranchGovernanceTests(unittest.TestCase):
             reg_c = json.loads((repo / '.stand' / 'registry' / 'demo-c.json').read_text(encoding='utf-8'))
             self.assertEqual(reg_c['state'], 'merged')
 
+    def test_gc_ttl_expired_unmerged_demotes_to_branch_only_and_protects_dirty(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            run = make_runner(self, repo)
+            init_repo(run, repo)
+
+            old_env = {'GIT_AUTHOR_DATE': '2020-01-01T00:00:00Z', 'GIT_COMMITTER_DATE': '2020-01-01T00:00:00Z'}
+
+            # 1. Clean unmerged worktree past 7-day TTL -> gc --apply removes WT, keeps branch, sets state=branch_only
+            run('python3', TOOL, '--root', str(repo), 'new', 'ttl-clean', '--purpose', 'stale feature', '--task', 'task-ttl-1')
+            wt_clean = repo / '.stand' / 'worktrees' / 'ttl-clean'
+            (wt_clean / 'work.txt').write_text('unmerged work\n', encoding='utf-8')
+            run('git', 'add', 'work.txt', cwd=wt_clean)
+            run('git', 'commit', '-qm', 'old unmerged commit', cwd=wt_clean, env=old_env)
+
+            # 2. Dirty unmerged worktree past 7-day TTL -> must be skipped to protect WIP
+            run('python3', TOOL, '--root', str(repo), 'new', 'ttl-dirty', '--purpose', 'dirty stale feature', '--task', 'task-ttl-2')
+            wt_dirty = repo / '.stand' / 'worktrees' / 'ttl-dirty'
+            (wt_dirty / 'dirty.txt').write_text('old commit\n', encoding='utf-8')
+            run('git', 'add', 'dirty.txt', cwd=wt_dirty)
+            run('git', 'commit', '-qm', 'old commit', cwd=wt_dirty, env=old_env)
+            (wt_dirty / 'wip.txt').write_text('uncommitted wip\n', encoding='utf-8')
+
+            # 3. Pinned unmerged worktree past 7-day TTL -> must be skipped
+            run('python3', TOOL, '--root', str(repo), 'new', 'ttl-pinned', '--purpose', 'pinned stale', '--pin', '--pin-reason', 'keep wt')
+            wt_pinned = repo / '.stand' / 'worktrees' / 'ttl-pinned'
+            (wt_pinned / 'pin.txt').write_text('pinned\n', encoding='utf-8')
+            run('git', 'add', 'pin.txt', cwd=wt_pinned)
+            run('git', 'commit', '-qm', 'old pinned commit', cwd=wt_pinned, env=old_env)
+
+            # Dry-run previews ttl-clean without removing it.
+            dry_out = run('python3', TOOL, '--root', str(repo), 'gc')
+            self.assertIn('DRY-RUN ttl-expired worktree ttl-clean', dry_out)
+            self.assertIn('keeping branch feat/ttl-clean (branch_only)', dry_out)
+            self.assertIn('SKIP worktree (ttl) ttl-dirty (feat/ttl-dirty): dirty=True', dry_out)
+            self.assertIn('SKIP worktree (ttl) ttl-pinned (feat/ttl-pinned): pinned (keep wt)', dry_out)
+            self.assertTrue(wt_clean.exists())
+
+            # Before apply: 3 in-use worktrees
+            status_before = json.loads(run('python3', TOOL, '--root', str(repo), 'status', '--json'))
+            self.assertEqual(status_before['summary']['in_use_worktrees'], 3)
+
+            # Apply: removes ttl-clean WT only, keeps feat/ttl-clean branch, updates registry to branch_only
+            apply_out = run('python3', TOOL, '--root', str(repo), 'gc', '--apply')
+            self.assertIn('DELETE ttl-expired worktree ttl-clean', apply_out)
+            self.assertIn('keeping branch feat/ttl-clean (branch_only)', apply_out)
+            self.assertIn('removed_worktrees=1 removed_branches=0', apply_out)
+            self.assertFalse(wt_clean.exists())
+            run('git', 'show-ref', '--verify', '--quiet', 'refs/heads/feat/ttl-clean')
+
+            reg_clean = json.loads((repo / '.stand' / 'registry' / 'ttl-clean.json').read_text(encoding='utf-8'))
+            self.assertEqual(reg_clean['state'], 'branch_only')
+            self.assertEqual(reg_clean['purpose'], 'stale feature')
+            self.assertEqual(reg_clean['task_id'], 'task-ttl-1')
+            self.assertIn('demoted_at', reg_clean)
+
+            # Dirty and pinned worktrees remain intact.
+            self.assertTrue(wt_dirty.exists())
+            self.assertTrue(wt_pinned.exists())
+
+            # After apply: in_use_worktrees drops to 2, and feat/ttl-clean appears in unlinked_branches with state=branch_only
+            status_after = json.loads(run('python3', TOOL, '--root', str(repo), 'status', '--json'))
+            self.assertEqual(status_after['summary']['in_use_worktrees'], 2)
+            unlinked = {b['branch']: b for b in status_after['unlinked_branches']}
+            self.assertIn('feat/ttl-clean', unlinked)
+            self.assertEqual(unlinked['feat/ttl-clean']['state'], 'branch_only')
+            self.assertEqual(unlinked['feat/ttl-clean']['purpose'], 'stale feature')
+
 
 if __name__ == '__main__':
     unittest.main()

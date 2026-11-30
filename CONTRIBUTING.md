@@ -222,6 +222,14 @@ reclaim in one step**.
    - **only `pin=true` is exempt** — an author-designated demo/pinned branch (`stand-wt.py new ... --pin`, recorded in `.stand/registry/<wt>.json`) keeps its worktree and branch after landing;
    - the landing report records which trees/branches were removed, how much was reclaimed, and which trees were
      skipped with the reason (including `pin=true`).
+3. **Demote unmerged worktrees past the 7-day TTL to branch-only (超 7 天 TTL 自动清 WT 留分支).**
+   When an unmerged worktree has no activity past its TTL (default 7 days, configured per-tree in
+   `.stand/registry/<wt>.json`), `stand-wt.py gc --apply` reclaims only the worktree directory
+   (`git worktree remove <path>`, never `--force`) to free disk and the 10-worktree cap slot, while
+   **keeping the Git branch** and updating `.stand/registry/<wt>.json` to `state: "branch_only"`
+   (retaining `purpose`, `task_id`, `base_sha`, etc.). The same three safety preconditions apply
+   (clean status, no open process, no in-flight git op) and `pin=true` is exempt; dirty worktrees
+   are skipped with a warning so uncommitted WIP is never lost.
 
 The guard behind rule 2 is `scripts/check-worktree-cleanup.mjs`, run through
 `node scripts/run-checks.mjs --profile worktree` (an opt-in profile: a machine carrying the leftover

@@ -37,6 +37,7 @@ VALID_REGISTRY_STATES = frozenset({
     'ready-to-merge',
     'merged',
     'merged_pending_clean',
+    'branch_only',
     'stale',
     'abandoned',
 })
@@ -396,6 +397,7 @@ def cmd_status(project, base_ref='feat/base', stale_days=DEFAULT_STALE_DAYS, dri
             'pin': pinned,
             'purpose': reg.get('purpose', ''),
             'task_id': reg.get('task_id', ''),
+            'state': reg.get('state', 'unregistered'),
             'flags': flags,
         })
 
@@ -437,7 +439,8 @@ def cmd_status(project, base_ref='feat/base', stale_days=DEFAULT_STALE_DAYS, dri
     return 0
 
 
-def cmd_gc(project, base_ref='feat/base', apply=False, include_detached=False, registry_ttl_days=TTL_DAYS):
+def cmd_gc(project, base_ref='feat/base', apply=False, include_detached=False, ttl_days=TTL_DAYS, registry_ttl_days=TTL_DAYS):
+    now_ts = time.time()
     registries = load_all_registries(project)
     base_sha = git('rev-parse', '--verify', f'refs/heads/{base_ref}^{{commit}}', cwd=project)
     worktrees = list_worktrees(project)
@@ -478,6 +481,30 @@ def cmd_gc(project, base_ref='feat/base', apply=False, include_detached=False, r
             continue
 
         if not is_ancestor(project, branch, base_sha):
+            reg = registries.get(wt) or {}
+            try:
+                wt_ttl = float(reg.get('ttl_days', ttl_days))
+            except (TypeError, ValueError):
+                wt_ttl = float(ttl_days)
+            age_days = commit_age_days(project, branch, now_ts)
+            if age_days is None or age_days <= wt_ttl:
+                continue
+            if pinned:
+                skipped.append(('worktree (ttl)', f'{wt} ({branch})', f'pinned ({pin_reason})'))
+                continue
+            dirty = is_worktree_dirty(entry['path'])
+            if dirty is True or dirty == 'unknown':
+                skipped.append(('worktree (ttl)', f'{wt} ({branch})', f'dirty={dirty}'))
+                continue
+            in_flight, reason = has_in_flight_git_op(entry['path'])
+            if in_flight:
+                skipped.append(('worktree (ttl)', f'{wt} ({branch})', reason))
+                continue
+            in_use, use_reason = is_path_in_use_by_process(entry['path'])
+            if in_use:
+                skipped.append(('worktree (ttl)', f'{wt} ({branch})', use_reason))
+                continue
+            wt_actions.append(('ttl_branch_only', entry))
             continue
         if pinned:
             skipped.append(('worktree+branch', f'{wt} ({branch})', f'pinned ({pin_reason})'))
@@ -523,6 +550,17 @@ def cmd_gc(project, base_ref='feat/base', apply=False, include_detached=False, r
             if apply:
                 subprocess.run(['git', 'worktree', 'remove', str(entry['path'])], cwd=project, check=True)
                 removed_wts += 1
+        elif kind == 'ttl_branch_only':
+            print(f'{mode} ttl-expired worktree {wt} ({entry["path"]}); keeping branch {branch} (branch_only)')
+            if apply:
+                subprocess.run(['git', 'worktree', 'remove', str(entry['path'])], cwd=project, check=True)
+                removed_wts += 1
+                reg = read_registry(project, wt)
+                if reg is None:
+                    reg = {'wt': wt, 'branch': branch, 'purpose': '', 'task_id': '', 'base_ref': base_ref}
+                reg['state'] = 'branch_only'
+                reg['demoted_at'] = dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
+                write_registry(project, wt, reg)
         else:
             print(f'{mode} merged worktree {wt} ({entry["path"]}) and branch {branch}')
             if apply:
@@ -718,7 +756,7 @@ def main():
     p.add_argument('--emergency', action='store_true', help=f'override the {MAX_IN_USE_WORKTREES}-worktree cap in an emergency')
     sub.add_parser('list')
     p = sub.add_parser('status'); p.add_argument('--base', default='feat/base'); p.add_argument('--stale-days', type=float, default=DEFAULT_STALE_DAYS); p.add_argument('--drift-commits', type=int, default=DEFAULT_DRIFT_COMMITS); p.add_argument('--json', action='store_true')
-    p = sub.add_parser('gc'); p.add_argument('--base', default='feat/base'); p.add_argument('--apply', action='store_true'); p.add_argument('--dry-run', action='store_true'); p.add_argument('--include-detached', action='store_true'); p.add_argument('--registry-ttl-days', type=float, default=TTL_DAYS)
+    p = sub.add_parser('gc'); p.add_argument('--base', default='feat/base'); p.add_argument('--apply', action='store_true'); p.add_argument('--dry-run', action='store_true'); p.add_argument('--include-detached', action='store_true'); p.add_argument('--ttl-days', type=float, default=TTL_DAYS); p.add_argument('--registry-ttl-days', type=float, default=TTL_DAYS)
     p = sub.add_parser('land'); p.add_argument('name', type=name); p.add_argument('--target', default=None); p.add_argument('--dry-run', action='store_true'); p.add_argument('--gate-cmd', default=None)
     p = sub.add_parser('audit'); p.add_argument('name', nargs='?', type=name)
     p = sub.add_parser('clean'); p.add_argument('--ttl-days', type=float, default=TTL_DAYS); p.add_argument('--apply', action='store_true'); p.add_argument('--force', action='store_true'); p.add_argument('--dry-run', action='store_true')
@@ -826,6 +864,7 @@ def main():
             base_ref=args.base,
             apply=args.apply,
             include_detached=args.include_detached,
+            ttl_days=args.ttl_days,
             registry_ttl_days=args.registry_ttl_days,
         )
     elif args.command == 'land':

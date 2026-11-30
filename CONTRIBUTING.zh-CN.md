@@ -114,6 +114,7 @@ CI 以新构建的 JAR 跑 smoke 套件，因此前端改动的门槛 = 本地�
      （`lsof +D <path>` 无结果）、无未完成操作（`MERGE_HEAD`、`rebase-*`、`CHERRY_PICK_HEAD`）；
    - **仅 `pin=true` 例外**——作者明确指定的 demo/保留支（`stand-wt.py new ... --pin`，记录于 `.stand/registry/<wt>.json`）合入后保留工作树与分支；
    - 落支报告里记录：删了哪棵树与分支、回收多少、跳过了哪棵及原因（含 `pin=true`）。
+3. **未合入超 7 天 TTL 自动清 WT 留分支。** 未合入的工作树超过 TTL（默认 7 天未动，按 `.stand/registry/<wt>.json` 记录）且满足上述三个安全前置条件、非 `pin=true` 时，`stand-wt.py gc --apply` 自动执行 `git worktree remove <path>`（不加 `--force`）释放目录与 10 棵在用工作树名额，**保留对应 Git 分支不删**，并将台账状态更新为 `branch_only`（保留用途、任务号、基线 SHA 等元数据）；脏工作树依然跳过并提示，绝不丢失未提交改动。
 
 第 2 条的闸是 `scripts/check-worktree-cleanup.mjs`，经 `node scripts/run-checks.mjs --profile worktree`
 运行（单列的可选档：留着存量工作树的机器在这条上恒红，这种存量红不许混进 `static` 档）。它把
