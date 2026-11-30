@@ -54,4 +54,29 @@ object StopSupport:
           .distinct
       catch case _: Exception => List.empty
 
+  /**
+   * 端口→监听 PID 反查（pid-file 盲停批 2026-12-01 · #3606 阶段二）——
+   * [[pidListeningPorts]] 的对偶腿：台账缺失/过期时按端口找在役实例的证据。
+   * Windows = `netstat -ano` 行的 [[WindowsProcs.listenerPidsOf]]；POSIX =
+   * `lsof -t` 首个监听 pid。探测失败/无人监听 = None（fail-open 给「真没在跑」，
+   * 绝不把探测失败当成「端口被人占」）。
+   */
+  def pidListeningOn(port: Int): Option[Long] =
+    if WindowsProcs.isWindows then WindowsProcs.listenerPidsOf(port).headOption
+    else
+      try
+        val pb = new ProcessBuilder(
+          "lsof",
+          "-nP",
+          "-iTCP:" + port,
+          "-sTCP:LISTEN",
+          "-t"
+        )
+        pb.redirectErrorStream(true)
+        val p = pb.start()
+        val out = new String(p.getInputStream.readAllBytes(), "UTF-8")
+        p.waitFor()
+        out.linesIterator.flatMap(_.trim.toLongOption).nextOption()
+      catch case _: Exception => None
+
 end StopSupport

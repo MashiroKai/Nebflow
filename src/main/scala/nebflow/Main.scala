@@ -506,9 +506,12 @@ private object MainBoot:
           IO.pure(ExitCode.Error)
       case Right(ctx) =>
         nebflow.core.hotrestart.SuccessorContext.set(ctx)
+        val selfPid = java.lang.ProcessHandle.current().pid()
         // Hooks mirror bootGateway (pid cleanup + graceful-interrupt on
         // SIGINT/SIGTERM) — minus the eager pid write (see doc above).
-        Runtime.getRuntime.addShutdownHook(new Thread(() => ProcessManager.removePid()))
+        // 归属校验清账（pid-file 盲停批 2026-12-01 · #3606）：只在台账记的是
+        // 自己时才删——热换装窗口里旧实例的退出钩子绝不能误删后继刚写的台账。
+        Runtime.getRuntime.addShutdownHook(new Thread(() => ProcessManager.removePidIfSelf(selfPid)))
         // Single graceful-interrupt hook (中断恢复语义批 2026-09-13, spec
         // 20260908_interrupt-recovery-semantics §2.3-2): draining flag →
         // Running → interrupted CAS per node → in-flight LLM abort (the
@@ -525,7 +528,7 @@ private object MainBoot:
         // clean handover.
         nebflow.gateway.GatewayMain
           .run(Nil)
-          .guarantee(IO.blocking(ProcessManager.removePid()))
+          .guarantee(IO.blocking(ProcessManager.removePidIfSelf(selfPid)))
     }
 
   private def bootGateway(startedBy: String, mode: String): IO[ExitCode] =
@@ -537,7 +540,9 @@ private object MainBoot:
     PidMeta.writeFresh(startedBy, mode)
     ProcessManager.writePid(pid)
     // JVM shutdown hook as backup — ensures PID file cleanup even on SIGINT/SIGTERM
-    Runtime.getRuntime.addShutdownHook(new Thread(() => ProcessManager.removePid()))
+    // （#3606：只在台账记的是自己时才删——同根异口第二实例覆写台账后，本实例
+    // 的退出钩子不得把别人的账整条删掉）
+    Runtime.getRuntime.addShutdownHook(new Thread(() => ProcessManager.removePidIfSelf(pid)))
     // P0 (2026-08-19): Ctrl+C left in-flight LLM HTTP requests running while
     // the JVM drained — a token-burn path (2亿 token 事故潜在路径). Abort
     // every active FS2/sttp stream on shutdown so no request continues past
@@ -564,7 +569,7 @@ private object MainBoot:
     // start" as a normal exit.
     nebflow.gateway.GatewayMain
       .run(Nil)
-      .guarantee(IO.blocking(ProcessManager.removePid()))
+      .guarantee(IO.blocking(ProcessManager.removePidIfSelf(pid)))
   end bootGateway
 end MainBoot
 

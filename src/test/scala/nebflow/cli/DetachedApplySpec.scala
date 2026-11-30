@@ -3,6 +3,7 @@ package nebflow.cli
 import cats.effect.IO
 import munit.CatsEffectSuite
 import nebflow.core.hotrestart.InstallPointer
+import nebflow.shared.PathUtil
 
 import java.nio.file.{Files, StandardCopyOption}
 
@@ -447,6 +448,179 @@ class DetachedApplySpec extends CatsEffectSuite:
       targetVersion = Some("2026.10.27-beta.1")
     )
     assertEquals(plan.layout, DetachedApply.Layout.Pointer)
+  }
+
+  // ── C1 子进程输出解码 + rc 权威（GBK 控制台批 2026-12-01 · #3606 阶段二）──
+
+  private val isWin: Boolean = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+
+  test("decodeChildOutput: GBK console bytes (schtasks 中文文案) decode correctly") {
+    // #3605 事故缺陷一：中文 Windows 的 schtasks 控制台输出是 GBK 字节，旧实现
+    // 按 UTF-8 严格解码抛 MalformedInputException，把 rc=0 的成功误判成注册失败。
+    val text = "成功: 计划任务 \"StandApplyRestart\" 已创建。"
+    val gbk = text.getBytes("GBK")
+    // 前置：这批字节不是合法严格 UTF-8（否则用例测不到 fall-through 腿）
+    assert(!java.util.Arrays.equals(gbk, text.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+    assertEquals(DetachedApply.decodeChildOutput(gbk), text)
+  }
+
+  test("decodeChildOutput: REAL captured schtasks console bytes (chcp 936) decode via the GBK leg") {
+    // 实机捕获 evidence/schtasks-raw.bin（2026-12-01，chcp=936）前 64 字节；
+    // PowerShell 严格 UTF-8 解码实证抛异常（evidence/strict-utf8-throw.out.txt）。
+    val hex =
+      "0d0acec4bcfebcd03a205c0d0ad6f7bb" +
+        "fac3fb3a20202020202020204445534b54" +
+        "4f502d535045335544410d0ac8cecef1" +
+        "c3fb3a20202020202020205c5374616e64"
+    val bytes = hex.grouped(2).map(Integer.parseInt(_, 16).toByte).toArray
+    assertEquals(bytes.length, 64)
+    assertEquals(
+      DetachedApply.decodeChildOutput(bytes),
+      "\r\n文件夹: \\\r\n主机名:       DESKTOP-SPE3UDA\r\n任务名:       \\Stand"
+    )
+  }
+
+  test("decodeChildOutput: strict UTF-8 round-trips byte-exact; empty ⇒ empty; garbage never throws") {
+    val text = "stand update ok — 中文版本 2026.12.01"
+    assertEquals(DetachedApply.decodeChildOutput(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)), text)
+    assertEquals(DetachedApply.decodeChildOutput(Array.emptyByteArray), "")
+    // 永不抛（ISO-8859-1 兜底腿）：任意非法字节序列都有答案
+    val _ = DetachedApply.decodeChildOutput(Array[Byte](0xFF.toByte, 0x81.toByte))
+  }
+
+  test("liveRun: exit code is the sole authority — rc=0 with noisy output ⇒ Right") {
+    val cmd = if isWin then List("cmd", "/c", "echo ok") else List("sh", "-c", "echo ok")
+    for
+      r <- DetachedApply.liveRun(cmd)
+      _ = r match
+        case Right(out) => assert(out.contains("ok"), out)
+        case Left(e)    => fail(s"rc=0 must be Right, got: $e")
+    yield ()
+  }
+
+  test("liveRun: rc≠0 ⇒ Left carrying the exit code AND the raw output fragment") {
+    val cmd = if isWin then List("cmd", "/c", "echo boom & exit /b 1") else List("sh", "-c", "echo boom; exit 1")
+    for
+      r <- DetachedApply.liveRun(cmd)
+      _ = r match
+        case Left(e) =>
+          assert(e.contains("rc=1"), s"error text must carry the exit code: $e")
+          assert(e.contains("boom"), s"error text must carry the raw output fragment: $e")
+        case Right(out) => fail(s"rc=1 must be Left, got: $out")
+    yield ()
+  }
+
+  // ── C3 回滚版本门（#3605 事故缺陷三）+ 归属删任务（残留任务批）─────────
+
+  test("ps1: rollback version rides the plan and gates BOTH legs (start=Target, rollback=Rollback)") {
+    val p = planIn(sandbox(), DetachedApply.Kind.Update)
+      .copy(targetVersion = Some("2026.10.27-beta.1"), rollbackVersion = Some("2026.10.26-beta.1"))
+    val s = DetachedApply.renderPowerShell(p)
+    assert(s.contains("$RollbackVersion = '2026.10.26-beta.1'"), "rollback version literal must be injected")
+    assert(
+      s.contains("WaitHealth $HealthDeadlineSec 'rollback leg' $RollbackVersion"),
+      "rollback leg health gate must assert the ROLLBACK version"
+    )
+    assert(
+      s.contains("WaitHealth $HealthDeadlineSec 'start leg' $TargetVersion"),
+      "start leg health gate must assert the TARGET version"
+    )
+    assert(s.contains("rollback version gate:"), "the gate line must name which version it asserted")
+  }
+
+  test("ps1: no rollback version ⇒ status-only gate (never fabricates a version)") {
+    val p = planIn(sandbox(), DetachedApply.Kind.Update)
+    val s = DetachedApply.renderPowerShell(p)
+    assert(s.contains("$RollbackVersion = $null"), "absence must render an explicit null")
+    assert(s.contains("'status-only'"), "health gate degrades to status-only, never invents a version")
+  }
+
+  test("bash mirrors the rollback version gate (expect-version arg on health_ok/wait_health)") {
+    val p = planIn(sandbox(), DetachedApply.Kind.Update).copy(rollbackVersion = Some("2026.10.26-beta.1"))
+    val s = DetachedApply.renderBash(p)
+    assert(s.contains("ROLLBACK_VERSION='2026.10.26-beta.1'"))
+    assert(s.contains("\"$LAUNCHER\" start --port \"$PORT\""), "bash mirror: explicit-port start leg")
+    assert(s.contains("wait_health \"$HEALTH_DEADLINE\" \"rollback leg\" \"$ROLLBACK_VERSION\""))
+    assert(s.contains("wait_health \"$HEALTH_DEADLINE\" \"start leg\" \"$TARGET_VERSION\""))
+    assert(s.contains("if health_ok \"$3\""), "health gate reads the expect-version argument")
+  }
+
+  test("ps1: update failure paths delete ONLY an owned task (path-guard before /Delete)") {
+    val p = planIn(sandbox(), DetachedApply.Kind.Update)
+    val s = DetachedApply.renderPowerShell(p)
+    assert(s.contains("function Remove-TaskIfOurs"), "owned-guard cleanup function must exist")
+    assert(s.contains("Join-Path $ApplyDir 'apply-restart.ps1'"), "ownership = Exec path of THIS apply script")
+    assert(s.contains("$xml.Contains($ownPath)"), "query result must match the owner path before deleting")
+    assert(s.contains("schtasks /Query /TN $TaskName /XML"), "ownership proof comes from the /XML query")
+    // 两条 update 失败腿先清自己的任务再退出（残留任务批 2026-12-01）
+    assert(s.contains("Remove-TaskIfOurs; exit 3"), "stop-leg failure path must clean the owned task")
+    assert(s.contains("Remove-TaskIfOurs; exit 4"), "health-gate failure path must clean the owned task")
+    // restart 腿仍是无条件删（本 apply 的任务本来就是自己注册的，语义不变）
+    assert(s.contains("schtasks /Delete /F /TN"))
+  }
+
+  test("registration refuses an unsafe rollback version literal (zero OS commands)") {
+    val p = planIn(sandbox(), DetachedApply.Kind.Update).copy(rollbackVersion = Some("bad'; rm -rf ~"))
+    val cmds = scala.collection.mutable.ListBuffer.empty[List[String]]
+    for
+      r <- DetachedApply.register(p, c => IO { cmds += c; Right("ok") })
+      _ = assert(r.isLeft, "unsafe rollback version must be refused")
+      _ = assert(r.swap.toOption.getOrElse("").contains("invalid rollback version literal"), r)
+      _ = assert(cmds.isEmpty, "no OS command may run for an unsafe plan")
+    yield ()
+  }
+
+  test("twoPhaseLocal: health version snapshot rides the registered plan as rollbackVersion") {
+    // defaultPlan 经 sys.env 解析 launcher（不可注入）⇒ 装配臂只在已装 launcher
+    // 的宿主上跑；宿主无关的契约由上面渲染/注册面用例覆盖。
+    val launcherOpt = DetachedApply.resolveLauncher(sys.env, sys.props.getOrElse("user.home", ""), isWin)
+    assume(launcherOpt.isDefined, "no launcher resolvable in sys.env — assembly arm not runnable on this host")
+    val root = sandbox()
+    val bin = root / "bin"
+    os.makeDir.all(bin)
+    val jar = root / "stand-assembly-2026.12.01-beta.1.jar"
+    os.write.over(jar, "JARBYTES-TPL")
+    var captured: Option[DetachedApply.Plan] = None
+    val original = PathUtil.dataRoot
+    val io = for
+      _ <- IO {
+        PathUtil.setDataRoot(root / "data")
+        // 引擎在跑的形状：台账记着自己（活 pid）——快路径，零端口探测
+        os.write.over(
+          root / "data" / ".pid",
+          s"${java.lang.ProcessHandle.current().pid()}\n",
+          createFolders = true
+        )
+        // stand.json 端口 61899：connectProbeAccepted 落在沙箱口，绝不碰 6138
+        os.write.over(root / "data" / "stand.json", """{"port":61899}""", createFolders = true)
+      }
+      staged = UpdateStage.Staged(
+        version = "2026.12.01-beta.1",
+        sha256 = "abc123",
+        jarName = "stand-assembly-2026.12.01-beta.1.jar",
+        stagedPath = (bin / "stand-assembly-2026.12.01-beta.1.jar").toString,
+        layout = DetachedApply.Layout.WinsortFlat,
+        idempotentHit = false
+      )
+      outcome <- SystemCommands.UpdateCommand.UpdateRun.twoPhaseLocal(
+        jar,
+        stageOnly = false,
+        resolveL = () => Some((bin / "stand.cmd").toString), // 沙箱安装根（无 current-version ⇒ winsort ⇒ promote 无写面）
+        doStage = (_, _, _) => IO.pure(Right(staged)),
+        doRegister = p => IO { captured = Some(p); Right("registered") },
+        fetchHealthVersion = IO.pure(Some("2026.10.26-beta.1"))
+      )
+      _ = assert(captured.isDefined, "doRegister was never called — engineRunning arm did not fire")
+      plan = captured.get
+      _ = assertEquals(plan.rollbackVersion, Some("2026.10.26-beta.1"))
+      _ = assertEquals(plan.port, 61899)
+      _ = assertEquals(plan.targetVersion, Some("2026.12.01-beta.1"))
+      _ = outcome match
+        case CliResult.Text(lines) => assert(lines.mkString("\n").contains("detached apply registered"), lines)
+        case CliResult.Error(msg, _) => fail(s"expected success face, got error: $msg")
+        case other => fail(s"unexpected CliResult: $other")
+    yield ()
+    io.guarantee(IO { PathUtil.setDataRoot(original) })
   }
 
 end DetachedApplySpec

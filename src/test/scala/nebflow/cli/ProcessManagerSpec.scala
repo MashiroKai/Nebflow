@@ -78,7 +78,8 @@ class ProcessManagerSpec extends FunSuite:
     gatewayPortOverride: Option[Int] = Some(18108),
     homeProof: (Long, Option[String]) => nebflow.shared.InstanceScope.HomeProof = sameHomeProof,
     homeSweep: () => List[Long] = () => Nil,
-    sweepWaitMs: Long = 0L
+    sweepWaitMs: Long = 0L,
+    pidListeningOn: Int => Option[Long] = _ => None
   ): (ProcessManager.StopDeps, Recorder) =
     val rec = new Recorder
     val deps = ProcessManager.StopDeps(
@@ -99,7 +100,8 @@ class ProcessManagerSpec extends FunSuite:
       gatewayPortOverride = gatewayPortOverride,
       homeProof = homeProof,
       homeSweep = homeSweep,
-      sweepWaitMs = sweepWaitMs
+      sweepWaitMs = sweepWaitMs,
+      pidListeningOn = pidListeningOn
     )
     (deps, rec)
 
@@ -187,6 +189,138 @@ class ProcessManagerSpec extends FunSuite:
       assert(!os.exists(PathUtil.dataRoot / ".pid"))
       assert(rec.destroyed.isEmpty)
     }
+  }
+
+  // ── pid ledger × port fallback (pid-file 盲停批 2026-12-01 · #3606 阶段二) ──
+
+  test("removePidIfSelf: ledger recording SELF is deleted") {
+    withTempRoot {
+      ProcessManager.writePid(selfPid())
+      ProcessManager.removePidIfSelf(selfPid())
+      assert(!os.exists(PathUtil.dataRoot / ".pid"))
+    }
+  }
+
+  test("removePidIfSelf: FOREIGN or missing ledger is never touched") {
+    withTempRoot {
+      val foreign = deadPid()
+      ProcessManager.writePid(foreign)
+      ProcessManager.removePidIfSelf(selfPid())
+      assert(os.exists(PathUtil.dataRoot / ".pid"), "foreign record must survive")
+      assertEquals(ProcessManager.readPid(), Some(foreign))
+    }
+  }
+
+  test("ledger verdict: stale record + port served by an unverified listener ⇒ Failed, ledger preserved") {
+    withTempRoot {
+      ProcessManager.writePid(deadPid())
+      val (deps, rec) = stubDeps(
+        readCmd = _ => Some("svchost.exe -k netsvcs -p 65001"),
+        pidListeningOn = _ => Some(770004L)
+      )
+      runStop(ProcessManager.StopOptions(), deps) match
+        case ProcessManager.StopOutcome.Failed(reason) =>
+          assert(reason.contains("18108"), reason)
+          assert(reason.contains("cleanup refused"), reason)
+          assert(reason.contains("netstat -ano | findstr :18108"), reason)
+        case other => fail(s"expected Failed (cleanup refused), got $other")
+      assert(os.exists(PathUtil.dataRoot / ".pid"), "live-port suspicion must preserve the ledger")
+      assert(rec.destroyed.isEmpty, "no signal on a refused ledger cleanup")
+    }
+  }
+
+  test("ledger verdict: missing ledger + port listener proves itself ours ⇒ fallback gentle chain stops it") {
+    withTempRoot {
+      // 台账缺失（.pid 不写），端口反查命中 770003，命令行含 nebflow.Main +
+      // 对应 --port ⇒ 兜底 Ours，走既有温和停止链（--force 解未知 owner 门）。
+      val (deps, rec) = stubDeps(
+        readCmd = _ => Some("java -cp app.jar nebflow.Main start --port 18108"),
+        pidListeningOn = _ => Some(770003L)
+      )
+      runStop(ProcessManager.StopOptions(force = true), deps) match
+        case ProcessManager.StopOutcome.Stopped(msg) => assert(msg.contains("770003"), msg)
+        case other                                   => fail(s"expected Stopped via port fallback, got $other")
+      assert(rec.destroyed.contains(770003L), s"fallback target must be destroyed, got ${rec.destroyed}")
+    }
+  }
+
+  test("ledger verdict: missing ledger + FOREIGN listener (svchost) ⇒ Refused naming port/pid/ledger, zero destroy") {
+    withTempRoot {
+      val (deps, rec) = stubDeps(
+        readCmd = _ => Some("svchost.exe -k netsvcs -p 65001"),
+        pidListeningOn = _ => Some(770001L)
+      )
+      runStop(ProcessManager.StopOptions(), deps) match
+        case ProcessManager.StopOutcome.Refused(reason) =>
+          assert(reason.contains("18108"), reason)
+          assert(reason.contains("770001"), reason)
+          assert(reason.contains("65001"), reason)
+          assert(reason.contains("ledger"), reason)
+          assert(reason.contains("refusing"), reason)
+        case other => fail(s"expected Refused (foreign listener), got $other")
+      assert(rec.destroyed.isEmpty, "zero signal against a foreign listener")
+    }
+  }
+
+  test("ledger verdict: missing ledger + unreadable listener cmdline ⇒ Refused fail-closed, zero destroy") {
+    withTempRoot {
+      val (deps, rec) = stubDeps(
+        readCmd = _ => None,
+        pidListeningOn = _ => Some(770002L)
+      )
+      runStop(ProcessManager.StopOptions(), deps) match
+        case ProcessManager.StopOutcome.Refused(reason) =>
+          assert(reason.contains("18108"), reason)
+          assert(reason.contains("770002"), reason)
+          assert(reason.contains("cannot be verified"), reason)
+        case other => fail(s"expected Refused (unverifiable listener), got $other")
+      assert(rec.destroyed.isEmpty, "fail-closed: no signal when identity cannot be proven")
+    }
+  }
+
+  test("ledgerVerdict: the six states classify purely") {
+    import ProcessManager.LedgerVerdict
+    // alive ledger ⇒ Ours (recorded)
+    assertEquals(ProcessManager.ledgerVerdict(Some(10L), true, Some(6138), None, None, "r"), LedgerVerdict.Ours(10L))
+    // stale + no listener ⇒ CleanableStale
+    assertEquals(
+      ProcessManager.ledgerVerdict(Some(10L), false, Some(6138), None, None, "r"),
+      LedgerVerdict.CleanableStale(10L)
+    )
+    // stale + foreign listener ⇒ StaleButPortServed (cleanup refused)
+    assertEquals(
+      ProcessManager.ledgerVerdict(Some(10L), false, Some(6138), Some(11L), Some("svchost.exe"), "r"),
+      LedgerVerdict.StaleButPortServed(10L, 6138)
+    )
+    // stale + verified-ours listener ⇒ Ours(listener)
+    assertEquals(
+      ProcessManager.ledgerVerdict(Some(10L), false, Some(6138), Some(11L), Some("nebflow.Main --port 6138"), "r"),
+      LedgerVerdict.Ours(11L)
+    )
+    // missing ledger + no listener ⇒ NoListener (真「没在跑」)
+    assertEquals(ProcessManager.ledgerVerdict(None, false, Some(6138), None, None, "r"), LedgerVerdict.NoListener)
+    // missing ledger + foreign listener ⇒ ForeignListener
+    assertEquals(
+      ProcessManager.ledgerVerdict(None, false, Some(6138), Some(11L), Some("svchost.exe"), "r"),
+      LedgerVerdict.ForeignListener(6138, 11L, "svchost.exe")
+    )
+    // missing ledger + unreadable listener ⇒ UnverifiedListener
+    assertEquals(
+      ProcessManager.ledgerVerdict(None, false, Some(6138), Some(11L), None, "r"),
+      LedgerVerdict.UnverifiedListener(6138, 11L, "command line unreadable (Windows foreign-pid shape or hardened sandbox)")
+    )
+  }
+
+  test("listenerVerifiedOurs: nebflow.Main + --port spelling or root path verifies; bare/foreign does not") {
+    val root = "C:/some/stand-root"
+    val base = "java -cp app.jar nebflow.Main start"
+    assert(ProcessManager.listenerVerifiedOurs(base + " --port 6138", Some(6138), root))
+    assert(ProcessManager.listenerVerifiedOurs(base + " --port=6138", Some(6138), root))
+    assert(ProcessManager.listenerVerifiedOurs(s"java -Duser.home=$root -cp app.jar nebflow.Main", Some(6138), root))
+    assert(!ProcessManager.listenerVerifiedOurs(base, Some(6138), root), "no port, no root ⇒ unproven")
+    assert(!ProcessManager.listenerVerifiedOurs("svchost.exe -k netsvcs --port 6138", Some(6138), root))
+    // 无端口上下文时只剩根路径腿（fail-closed：不因端口缺失而放开 --port 腿）
+    assert(!ProcessManager.listenerVerifiedOurs(base, None, root))
   }
 
   test("foreign pid (sleep-like cmdline) ⇒ Refused with zero destroy") {
