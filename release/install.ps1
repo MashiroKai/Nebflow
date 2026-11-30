@@ -1068,11 +1068,14 @@ set "JAVA_DIR="
 if exist "%LOCALAPPDATA%\$HomeDir\jdk-21\bin\java.exe" set "JAVA_DIR=%LOCALAPPDATA%\$HomeDir\jdk-21\bin"
 if not defined JAVA_DIR for /d %%d in ("C:\Program Files\Eclipse Adoptium\jdk-21*") do if not defined JAVA_DIR if exist "%%~d\bin\java.exe" set "JAVA_DIR=%%~d\bin"
 if not defined JAVA_DIR for /d %%d in ("C:\Program Files\Temurin\jdk-21*" "C:\Program Files\Java\jdk-21*") do if not defined JAVA_DIR if exist "%%~d\bin\java.exe" set "JAVA_DIR=%%~d\bin"
+set "JAVA_EXE=java"
+if defined JAVA_DIR set "JAVA_EXE=%JAVA_DIR%\java.exe"
 if defined JAVA_DIR pushd "%JAVA_DIR%"
 set "JVERFILE=%TEMP%\nebflow_java_ver.txt"
 if "%TEMP%"=="" set "JVERFILE=%USERPROFILE%\nebflow_java_ver.txt"
 set "JV="
-java -version > "%JVERFILE%" 2>&1
+"%JAVA_EXE%" -version > "%JVERFILE%" 2>&1
+if defined JAVA_DIR popd
 for /f "tokens=3" %%v in ('findstr /i version "%JVERFILE%"') do if not defined JV set "JV=%%~v"
 del "%JVERFILE%" 2>nul
 if not defined JV set "JV=not found"
@@ -1089,7 +1092,7 @@ if "%JAR%"=="" (
     echo ERROR: %~dp0 JAR not found
     exit /b 1
 )
-java --add-opens java.base/java.lang=ALL-UNNAMED -jar "%JAR%" %*
+"%JAVA_EXE%" --add-opens java.base/java.lang=ALL-UNNAMED -jar "%JAR%" %*
 exit /b %ERRORLEVEL%
 
 :java_too_old

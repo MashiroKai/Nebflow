@@ -173,15 +173,36 @@ object WebPageShot:
      * 的 md 腿用同一走查规则发现 `social-md-shot.mjs`，本方法退化为具名一读，
      * 不再有第二份向上走查。
      */
+    /**
+     * 安全向上走查 `maxLevels` 级（含 `start` 自身）寻找 `start / ... / rel`：
+     * 到达文件系统根目录（`p.segmentCount == 0`，如 `C:\` 或 `/`）时立即停止，
+     * 绝不越界调用 `p / os.up` 抛出 `AbsolutePathOutsideRoot`。
+     */
+    private[outbound] def findScriptUpward(
+      start: os.Path,
+      rel: os.RelPath,
+      maxLevels: Int = 6
+    ): Option[os.Path] =
+      Iterator
+        .unfold((Option(start), maxLevels)) {
+          case (Some(p), rem) if rem > 0 =>
+            val next = if p.segmentCount > 0 then Some(p / os.up) else None
+            Some((p, (next, rem - 1)))
+          case _ => None
+        }
+        .map(_ / rel)
+        .find(os.exists)
+
     def detectScriptNamed(name: String): Option[os.Path] =
       val rel = os.rel / "scripts" / name
       val byProp = Option(System.getProperty("nebflow.social.webshot.script"))
         .flatMap(p => Try(os.Path(p, os.pwd)).toOption)
-      def up(start: os.Path): Option[os.Path] =
-        Iterator.iterate(start)(p => p / os.up).take(6).map(_ / rel).find(os.exists)
+      val byUserDir = Option(System.getProperty("user.dir"))
+        .flatMap(p => Try(os.Path(p, os.pwd)).toOption)
+        .flatMap(findScriptUpward(_, rel))
       byProp
-        .orElse(up(os.Path(System.getProperty("user.dir"), os.pwd)))
-        .orElse(up(os.pwd))
+        .orElse(byUserDir)
+        .orElse(findScriptUpward(os.pwd, rel))
 
     def detectScript: Option[os.Path] = detectScriptNamed("social-html-shot.mjs")
   end NodePlaywright
