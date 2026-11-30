@@ -591,10 +591,16 @@ private[gateway] object PresenceRoutes:
                             connGuard = connGuard,
                             ip = wsIpNorm,
                             deviceId = peerDeviceId,
+                            // rosterflag 批（2026-12-01 设备在线态口径修复 A2 · 入站腿）：会话
+                            // 收尾钩子从 removePeer（出册）改为打 offline 旗标（applyServerPeerStatus
+                            // 同语义：行保留、lastSeen=0、notify 照发）。同一抖动拓扑里 WS 双向都有
+                            //（诊断报告 #3609 §7 实测对端→本机入站 ESTABLISHED），只修出站腿会让
+                            // 入站收尾继续把行拍出名册。代际闸（finish）语义不变：被顶替的旧会话
+                            // 不得动新注册。恢复 = 名册刷新 / 入站重连的 upsert（:577）天然翻回。
                             removePeer = id =>
                               presenceSessions.finish(id, gen).flatMap {
-                                case true => ms.removePeer(id).handleErrorWith(_ => IO.unit)
-                                case false => IO.unit // 被顶替的旧会话不得摘除新注册
+                                case true => ms.applyServerPeerStatus(id, online = false).handleErrorWith(_ => IO.unit)
+                                case false => IO.unit // 被顶替的旧会话不得动新注册
                               },
                             handleData = ms.handleDataMessage,
                             onZombieRecycle = silentMs =>

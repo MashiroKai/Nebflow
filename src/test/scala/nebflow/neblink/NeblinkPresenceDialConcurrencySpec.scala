@@ -603,7 +603,7 @@ class NeblinkPresenceDialConcurrencySpec extends CatsEffectSuite:
 
   // ===== P3 单一可达性真源 =====
 
-  test("P3 零成本轮：共用真源命中负缓存 ⇒ 不拨任何候选、0ms、不覆盖 dialStatus") {
+  test("P3 写读面（D8 改钉）：共用账本热 ⇒ presence 照常真拨（读面退场）；真拨结论照写 dialStatus 与账本") {
     val ledger = new P2pReachability
     val port = closedPort()
     val ep = s"http://127.0.0.1:$port"
@@ -612,21 +612,23 @@ class NeblinkPresenceDialConcurrencySpec extends CatsEffectSuite:
       for
         n <- IO(ledger.noteFailure(p.deviceId, P2pPathDecision.addressKey(p), System.currentTimeMillis()))
         _ <- IO(ps.resetDialThreadStats())
-        t0 <- IO.monotonic
-        _ <- ps.connect(p)
-        ms <- IO.monotonic.map(d => (d - t0).toMillis)
+        _ <- ps.connect(p) // D8：热账本不再折成零成本轮 ⇒ 真拨（closedPort ⇒ refused 全败）
         round <- IO(roundOf(ps, "shared"))
         st <- IO(ps.dialStatus("shared"))
         stats <- IO(ps.dialThreadStats)
-        ledgerStats <- IO(ledger.stats)
-      yield (n, ms, round, st, stats, ledgerStats)
-    }.map { case (n, ms, round, st, stats, ledgerStats) =>
+        stillBlocked <- IO(ledger.shouldSkip(p.deviceId, P2pPathDecision.addressKey(p), System.currentTimeMillis()))
+      yield (n, round, st, stats, stillBlocked)
+    }.map { case (n, round, st, stats, stillBlocked) =>
       assertEquals(n, 1)
-      assertEquals(round.attempted, Nil, "命中共用负缓存 ⇒ 一个字节都不拨")
-      assert(ms < 200L, s"零成本轮实测 ${ms}ms（应到 0ms 量级；改前同结论要付满预算）")
-      assertEquals(stats._1, 0, "零成本轮不得产生任何拨号体（读数面）")
-      assertEquals(st, None, "没拨就不写 dialStatus（C3 语义：那条记录的含义是『拨过』）")
-      assert(ledgerStats._3 >= 1, "旁路计数已入账（读数面）")
+      assertEquals(
+        round.attempted,
+        List(ep),
+        "🔴 D8：账本热的正常拍照常真拨（改前 = relay-negative-cache 零成本轮 attempted=Nil ⇒ 红）"
+      )
+      assert(stats._1 >= 1, "真拨 ⇒ 拨号体读数 ≥1（改前 = 0）")
+      assert(st.isDefined, "真拨 ⇒ 轮收口写 dialStatus（C3 语义：拨过、结论是这个）")
+      assert(st.flatMap(_.error).isDefined, "全败 ⇒ dialStatus 带失败结论")
+      assert(stillBlocked, "写面照旧：真拨全败 ⇒ 负证据仍在（工具腿零成本旁路不受 D8 影响）")
     }
   }
 
@@ -703,7 +705,7 @@ class NeblinkPresenceDialConcurrencySpec extends CatsEffectSuite:
     }
   }
 
-  test("P4 零成本轮也留一条结构化行（decision=relay-negative-cache），重复决策不再发 INFO") {
+  test("P4 结构化行（D8 改钉）：共享账本热的拍照常真拨（cacheHit=false），重复决策不再发 INFO") {
     val ledger = new P2pReachability
     val port = closedPort()
     val ep = s"http://127.0.0.1:$port"
@@ -711,17 +713,21 @@ class NeblinkPresenceDialConcurrencySpec extends CatsEffectSuite:
       val p = peer("cachedlog", List(ep))
       for
         _ <- IO(ledger.noteFailure(p.deviceId, P2pPathDecision.addressKey(p), System.currentTimeMillis()))
+        // 热账本拍：改前 = relay-negative-cache 零成本轮（dialed=0）；改后（D8）= 真拨（refused 全败）
         _ <- ps.connect(p)
-        _ <- ps.connect(p) // 同决策第二拍（仍命中）
+        first <- awaitRoundWhere(ps, "cachedlog", _.attempted.nonEmpty)
+        _ <- ps.connect(p) // 同决策第二拍（仍真拨、仍全败）
+        _ <- awaitRoundWhere(ps, "cachedlog", _.atMs > first.atMs)
       yield ()
     }
     withPresenceLogs(action).map { case (_, lines) =>
       val structured = lines.filter(_.contains("[presence-dial]"))
       assertEquals(structured.count(_.contains("INFO")), 1, "决策不变 ⇒ 只有一条 INFO（首条），其余 DEBUG")
       val head = structured.find(_.contains("INFO")).getOrElse("")
-      assert(head.contains("cacheHit=true"), "缓存命中读数")
-      assert(head.contains("decision=relay-negative-cache"), "零成本轮结论")
-      assert(head.contains("dialMs="), "零成本轮也有耗时读数（≈0）")
+      assert(head.contains("cacheHit=false"), "🔴 D8：presence 不再读共享负缓存 ⇒ cacheHit 恒 false（改前 = true ⇒ 红）")
+      assert(head.contains("dialed=1"), "🔴 D8：热账本拍真拨了候选（改前 dialed=0 ⇒ 红）")
+      assert(head.contains("decision=relay-no-answer"), "真拨全败 ⇒ 决策读数（改前 = relay-negative-cache ⇒ 红）")
+      assert(head.contains("dialMs="), "耗时读数照留")
     }
   }
 

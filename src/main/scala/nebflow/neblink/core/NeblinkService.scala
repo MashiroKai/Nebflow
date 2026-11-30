@@ -448,6 +448,10 @@ class NeblinkService private (
 
   def neblinkConfig: IO[NeblinkConfig] = configRef.get
 
+  /** rosterflag 批（2026-12-01 A1）：窄口 [[nebflow.core.ports.NeblinkServicePort.syncIntervalSec]]
+    * 的实现面——新鲜度谓词窗口参数单一真源（[[isPeerOnline]] / [[onlineFreshnessMs]] 同源）。 */
+  def syncIntervalSec: IO[Int] = configRef.get.map(_.syncIntervalSec)
+
   /**
    * 活动面闸（腿 A「`enabled=false` 不得跨重启」；作者 2026-09-22 二择裁定 A 腿）。
    *

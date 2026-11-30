@@ -271,15 +271,15 @@ final class NeblinkPresenceService(
    */
   schedule: PresenceDialSchedule = PresenceDialSchedule.Production,
   /**
-   * 可达性**共用真源**（同批 P3）：与文件腿（`RemoteExecutor.resolveP2pEndpoint`）共用
-   * 同一份负缓存与 TTL。
+   * 可达性账本（P3 同源；**D8 后 = 写面专用**，rosterflag 批 2026-12-01）：与文件腿
+   * （`RemoteExecutor.resolveP2pEndpoint`）共用同一份负缓存与 TTL。
    *
    * - `Some(P2pReachability.current)`：**生产的唯一装配**（`GatewayMain` 显式传，见源码护栏
-   *   `NeblinkPresenceDialConcurrencySpec`）。负证据在两条腿之间**互相看见**——文件腿 pay 过
-   *   的探测税，presence 不再 pay 第二遍（这正是今天「探测税 + 拨号税」重复付费的根）；
-   *   反过来 presence 拨不通也立刻让文件腿零成本走 relay。
-   * - `None`（缺省）：**只**用于排程类 spec 的隔离——那些用例逐拍断言「第 N 拍拨了哪几个
-   *   候选」，共用账本会让第 2 拍起被负缓存跳过，测的就不是排程了。
+   *   `NeblinkPresenceDialConcurrencySpec`）。presence 拨号的结论**写进**账本（赢家清账 /
+   *   真拨全败记负证据，[[noteReachOutcome]]），文件腿据此零成本旁路；**读面已退场**——
+   *   presence 拨号不再被账本拦成零成本轮（改前 00:02–00:09 整段 `dialed=0` 的形态，
+   *   诊断报告 #3609 §3/§5 D8），恢复窗口只由 F-D 自有的 [[EvictionPolicy]] 承载。
+   * - `None`（缺省）：spec 隔离（逐拍断言拨号轮的用例 + 不碰账本面的用例）。
    *
    * 🔴 为什么缺省是 `None` 而不是 `Some(current)`：这条路在**进程内单例**上，若缺省就共享，
    * 20 个既有 spec 会在同一个账本上互相投毒（`Test / parallelExecution := false` 但 JVM 不换），
@@ -496,7 +496,6 @@ final class NeblinkPresenceService(
         endpoints = candidates.size,
         dialed = 0,
         dialMs = 0L,
-        cacheHit = false,
         decision = s"relay-route(${plan.reasons.mkString(",")})",
         ledgerNote = None,
         route = Some(plan.summary)
@@ -505,18 +504,17 @@ final class NeblinkPresenceService(
   end routeSkippedRound
 
   /**
-   * 档位过滤后的真拨一轮（F-D 剔除窗 + 共用负缓存 + 并发拨号的既有语义）。
+   * 档位过滤后的真拨一轮（F-D 剔除窗 + 并发拨号的既有语义；共用负缓存读面已退场，见下）。
    *
-   * recfix 批（2026-11-29，恢复期负缓存拦截缺口）：**半开探测拍不再被共用负缓存拦截**。
-   * 改前的两份契约在这里互相矛盾：F-D 的契约是「全部候选都在剔除窗内时**仍每拍半开探测**
-   * 最优候选，绝不出现零拨号」（[[EvictionPolicy]] scaladoc）；而下面的共用负缓存分支在
-   * 账本为正时**先**把整拍折成零成本轮 ⇒ F-D 设计的那条 1×budget 恢复探测被完全吃掉，
-   * 对端恢复后（地址集不变 ⇒ [[P2pPathDecision.addressKey]] 不变 ⇒ 账本不失效）本腿
-   * 要等满升级窗（封顶 15 min，且每次全候选失败还会续期）才第一次真拨。2026-11-29 晚
-   * 连通事件的恢复（19:54:25）恰由候选表变更（地址集变 ⇒ 账本失效）侥幸触发——同地址
-   * 恢复没有这条兜底。修法 = 半开拍（`probeOnly`）**跳过**共用账本判定直接探测：
-   * 成本仍是 F-D 自己预算过的 1×budget/拍；失败不写账本（[[noteReachOutcome]] 既有口径）
-   * ⇒ 窗口不被探测续期；拨通即清账（[[noteReachOutcome]] 本批另一半）。
+   * rosterflag 批（2026-12-01 设备在线态口径修复 D8）：**presence 腿退出共享负缓存的读面**。
+   * 演进链：砍探测税批（2026-11-04）给非半开拍引入「账本命中 ⇒ 零成本轮」；recfix 批
+   * （2026-11-29）修掉它与 F-D「抑制窗内每拍半开探测」契约的矛盾面（半开拍跳过账本），
+   * 并在其 scaladoc 点名「两份契约矛盾」只是收窄而非收口。本批把口收死：非半开拍**同样
+   * 不再读**共用账本——改前账本为正时整拍折成 relay-negative-cache 零成本轮（dialed=0），
+   * 「直连恢复」被工具腿的 60s→×2→900s 窗口推迟到 15 分钟尺度（2026-11-30 00:02–00:09
+   * 整段 dialed=0 实证，诊断报告 #3609 §3）。成本面回到 F-D 自有预算（[[EvictionPolicy]]
+   * 抑制 + 全候选被抑制时半开探测 1×budget/拍）。写面（[[noteReachOutcome]]）与工具腿
+   * 读面（`RemoteExecutor.shouldSkip`）零改动——工具腿省的仍是真税。
    */
   private def dialGatedRound(
     peer: PeerInfo,
@@ -538,62 +536,12 @@ final class NeblinkPresenceService(
         )
       else IO.unit
     preamble *>
-      // recfix：probeOnly 拍不受共用负缓存拦截（恢复契约；成本与续期语义见上）。
-      // 非半开拍的零成本轮**逐字节保留**——砍探测税批的省税面不受影响。
-      (if probeOnly then IO.pure(None) else reachCacheHitMs(peer, startedAtMs)).flatMap {
-        // P3：共用真源命中 ⇒ **零成本轮**（不拨任何候选、0ms）。改前这里要串行付满
-        // 两个候选的预算（4500ms）才能得出同一结论。
-        case Some(leftMs) => cacheSkippedRound(peer, gated, skipped, leftMs, plan)
-        case None => liveRound(peer, toTry, skipped, id, startedAtMs, probeOnly, plan)
-      }
+      // D8（2026-12-01 设备在线态口径批）：共用负缓存读面退场——每拍都 liveRound 真拨
+      //（probeOnly 语义不变：全候选被 F-D 抑制时半开探测最优候选；`probeOnly` 仍传入
+      // liveRound，记日志与「失败不写账本」的口径都靠它）。
+      liveRound(peer, toTry, skipped, id, startedAtMs, probeOnly, plan)
 
   end dialGatedRound
-
-  /**
-   * P3：共用可达性真源命中？返回**剩余窗口**（ms）；`None` = 无负证据 / 未接账本。
-   *
-   * 判据只有一处定义（`P2pPathDecision.addressKey` + `P2pReachability.negativeRemainingMs`），
-   * presence 与文件腿读的是**同一份**账本、**同一条**退避曲线（[[P2pProbePolicy.negativeWindowMs]]），
-   * 绝不各造一套探测。
-   */
-  private def reachCacheHitMs(peer: PeerInfo, nowMs: Long): IO[Option[Long]] =
-    reachLedger match
-      case None => IO.pure(None)
-      case Some(ledger) =>
-        IO(ledger.negativeRemainingMs(peer.deviceId, P2pPathDecision.addressKey(peer), nowMs)).map {
-          case hit @ Some(_) =>
-            ledger.noteSkip()
-            hit
-          case None => None
-        }
-
-  /**
-   * 负缓存命中面的一轮：**一个字节都不拨**（耗时 ≈0ms）。
-   *
-   * 为什么不写 `dialStatus`：C3 语义里那条记录的含义是「**拨过**、结论是这个」；本拍没拨，
-   * 写进去会让「直连腿为何没成」的归因面撒谎。留痕走结构化行（`decision=relay-negative-cache`）。
-   */
-  private def cacheSkippedRound(
-    peer: PeerInfo,
-    candidates: List[String],
-    skipped: List[String],
-    leftMs: Long,
-    plan: RoutePlan
-  ): IO[Unit] =
-    val round = PresenceDialRound(Nil, skipped, truncated = false, Nil, System.currentTimeMillis())
-    IO(dialRounds.put(peer.deviceId, round)) *>
-      dialRoundLog(
-        peer,
-        endpoints = candidates.size,
-        dialed = 0,
-        dialMs = 0L,
-        cacheHit = true,
-        decision = s"relay-negative-cache(${leftMs}ms left)",
-        ledgerNote = None,
-        route = Some(plan.summary)
-      )
-
-  end cacheSkippedRound
 
   /** 真拨一轮：跑候选 → 写轮记录 → 写共用账本 → 一条结构化行（P4）。 */
   private def liveRound(
@@ -634,7 +582,6 @@ final class NeblinkPresenceService(
             endpoints = toTry.size,
             dialed = outcome.attempted.size,
             dialMs = dialMs,
-            cacheHit = false,
             decision =
               if outcome.winner.isDefined then "p2p"
               else if probeOnly then "relay-half-open-no-answer"
@@ -656,6 +603,10 @@ final class NeblinkPresenceService(
 
   /**
    * P3 写面：本轮结论写回**共用账本**（`Success` ⇒ 立刻清账；全不通 ⇒ 负证据 +1 阶）。
+   *
+   * D8（2026-12-01 设备在线态口径批）：这是 presence 与共用账本的**唯一**接触面——读面
+   * 已从 [[dialGatedRound]] 退场（写面保留的理由：文件腿据此零成本旁路「presence 真拨
+   * 全败」的设备，省的是真税；赢家清账口径不变）。
    *
    * recfix 批（2026-11-29）的另一半：**赢家 ⇒ 恒清账（含 `probeOnly` 半开探测的赢家）**。
    * 改前 `probeOnly` 把成功与失败**一起**跳过——那只对失败面是对的（半开探测的失败不得把
@@ -696,16 +647,18 @@ final class NeblinkPresenceService(
    * P4：**一条**结构化拨号行 —— 端点数 / 并发耗时 / 命中缓存与否 / 结论。
    *
    * 🔴 行数纪律：今天日志刚降完噪，这里绝不再刷。判据 = **决策迁移边**：
-   * 决策（含 cacheHit/concurrent 两项口径）与上一条相同 ⇒ 只落 DEBUG；变了 ⇒ 落一行 INFO。
+   * 决策（含 concurrent 口径）与上一条相同 ⇒ 只落 DEBUG；变了 ⇒ 落一行 INFO。
    * 后果：一台连不上的设备**每天至多个位数** INFO 行（改前 `Presence dial failed` 一天
    * 101–175 条），拨号耗时读数则随时可用 `debug` 打开。
+   *
+   * D8（2026-12-01 设备在线态口径批）：`cacheHit` 读数随 presence 读面退场恒为 false——
+   * 字段保留（行格式连续性/取证面），参数摘除（恒值参数即死机器）。
    */
   private def dialRoundLog(
     peer: PeerInfo,
     endpoints: Int,
     dialed: Int,
     dialMs: Long,
-    cacheHit: Boolean,
     decision: String,
     ledgerNote: Option[Int],
     /**
@@ -722,13 +675,13 @@ final class NeblinkPresenceService(
     val routeTail = route.map(r => s" route[$r]").getOrElse("")
     val line =
       s"[presence-dial] device=${peer.deviceName} endpoints=$endpoints dialed=$dialed " +
-        s"concurrent=${schedule.concurrent} pool=$poolLabel dialMs=$dialMs cacheHit=$cacheHit " +
+        s"concurrent=${schedule.concurrent} pool=$poolLabel dialMs=$dialMs cacheHit=false " +
         s"decision=$decision$tail$routeTail"
-    // 去重键只取**决策类别**（`relay-negative-cache(84213ms left)` 里的剩余毫秒每拍都变，
+    // 去重键只取**决策类别**（改前 `relay-negative-cache(84213ms left)` 里的剩余毫秒每拍都变，
     // 拿整条当键 ⇒ 每拍都算「迁移」⇒ 每拍发 INFO，行数纪律当场失效）。
     val decisionKey = decision.takeWhile(_ != '(')
     val stateKey =
-      s"$decisionKey|hit=$cacheHit|concurrent=${schedule.concurrent}" + route.map(r => s"|$r").getOrElse("")
+      s"$decisionKey|hit=false|concurrent=${schedule.concurrent}" + route.map(r => s"|$r").getOrElse("")
     val changed = Option(lastLoggedRoundKey.put(peer.deviceId, stateKey)).forall(_ != stateKey)
     if changed then logger.info(line) else logger.debug(line)
 
@@ -1125,9 +1078,14 @@ final class NeblinkPresenceService(
                       // Force immediate cleanup — don't rely on onClose (may never fire
                       // if the TCP connection is broken, e.g. after sleep/wake)
                       retireConnection(conn, "heartbeat timeout")
-                      // Remove peer and trigger auto-reconnect
+                      // rosterflag 批（2026-12-01 设备在线态口径修复 A2）：掉线打 offline 旗标
+                      //（[[NeblinkService.applyServerPeerStatus]] 同语义：行保留、lastSeen=0、
+                      // notify 照发），**不再出名册**——设备事实在线与否由 link-server 心跳承载
+                      //（server 报 online ⇒ 每 30s 拍刷新 lastSeen ⇒ 名册在线），直连抖动只降级
+                      // 直连面（提示词名册 relay 标记），不制造「设备从名册消失」的强事件。
+                      // 重连照旧；恢复拨通时 upsertPeer / 名册刷新天然翻回 online。
                       dispatcher.unsafeRunAndForget(
-                        neblinkService.removePeer(peer.deviceId) *>
+                        neblinkService.applyServerPeerStatus(peer.deviceId, online = false) *>
                           logger.info(s"Heartbeat timeout: ${peer.deviceName}, auto-reconnecting...") *>
                           startReconnect(peer)
                       )
@@ -1486,9 +1444,11 @@ final class NeblinkPresenceService(
       val wasCurrent = removeIfCurrent(peer.deviceId, conn)
       retireConnection(conn, "closed")
       if wasCurrent && wasAlive then
-        // Unexpected close — remove peer and auto-reconnect
+        // rosterflag 批（2026-12-01 设备在线态口径修复 A2）：真掉线 = 打 offline 旗标
+        //（applyServerPeerStatus：行保留、lastSeen=0、notify 照发）+ 自动重连——不再
+        // removePeer 出册（语义与注释同 [[openConnection]] 的心跳超时分支）。
         dispatcher.unsafeRunAndForget(
-          neblinkService.removePeer(peer.deviceId) *>
+          neblinkService.applyServerPeerStatus(peer.deviceId, online = false) *>
             logger.info(s"Presence disconnected: ${peer.deviceName}, auto-reconnecting...") *>
             startReconnect(peer)
         )

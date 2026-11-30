@@ -150,7 +150,7 @@ class NeblinkPresenceServiceSpec extends CatsEffectSuite:
    * 的挂载形），只绑 `127.0.0.1:<port>`（loopback 纪律）。
    */
   private def serve(ms: NeblinkService, ps: NeblinkPresenceService, port: Int): Resource[IO, Unit] =
-    Resource.eval(IO(ms.updateTrustedIps(Set("127.0.0.1", "::1", InetAddress.getByName("127.0.0.1").toString)))) *>
+    Resource.eval(ms.updateTrustedIps(Set("127.0.0.1", "::1", InetAddress.getByName("127.0.0.1").toString))) *>
       EmberServerBuilder
         .default[IO]
         .withHost(ipv4"127.0.0.1")

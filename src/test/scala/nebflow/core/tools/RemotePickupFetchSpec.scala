@@ -57,6 +57,7 @@ class RemotePickupFetchSpec extends FunSuite:
       sttp.client4.httpclient.HttpClientSyncBackend()
     def relayTunnelOpt: Option[RelayTunnelPort] = None
     def presenceServiceOpt: Option[PresenceServicePort] = None
+    def syncIntervalSec: IO[Int] = IO.pure(45) // rosterflag 批 A1 端口成员：stub 与谓词无关，给中性窗口
 
   // dataRoot 隔离（FileOpenCache 持久层全进临时根；套件间零串扰）——LaneSpec 同款。
   private var savedRoot: os.Path = os.pwd
