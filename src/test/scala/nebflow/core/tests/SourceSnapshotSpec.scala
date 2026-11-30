@@ -105,7 +105,7 @@ class SourceSnapshotSpec extends CatsEffectSuite:
             )
           ).flatMap(_ => SourceSnapshot.capture(root, snapshotRoot = store).map(c => Some(c)))
     yield
-      val ids = List(Some(base), Some(afterEdit), Some(afterDelete), Some(afterRename), afterMode).flatten.map(_.id)
+      val ids = List(Some(base), Some(afterEdit), Some(afterDelete), Some(afterRename), afterMode).flatten.map(_.toOption.get.id)
       assertEquals(
         ids.distinct.size,
         if isWin then 4 else 5,
@@ -114,7 +114,7 @@ class SourceSnapshotSpec extends CatsEffectSuite:
       // 两次「同一内容」的中间态仍然稳定：改回去再捕获应与「当前树形态」的上一
       // 次捕获一致（POSIX：模式翻转后的形态 = ids.last；Windows：模式腿不执行、
       // 其余变更都已改回 ⇒ 原始形态 = base.id）。
-      val lastStateId = if isWin then base.id else ids.last
+      val lastStateId = if isWin then base.toOption.get.id else ids.last
       val restored = SourceSnapshot.capture(root, snapshotRoot = store).unsafeRunSync()
       assertEquals(restored.toOption.get.id, lastStateId)
   }
