@@ -130,12 +130,27 @@ object AtomicJson:
         java.nio.file.StandardOpenOption.WRITE
       )
       CredentialFileAcl.restrict(tmp.toNIO) // ② the authoritative narrowing step
-      java.nio.file.Files.move(
-        tmp.toNIO,
-        path.toNIO,
-        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-        java.nio.file.StandardCopyOption.ATOMIC_MOVE
-      )
+      // Windows 句柄竞态退避重试 — 与 [[writeSync]] 同梯同预算（2026-10-25 先例）：
+      // ATOMIC_MOVE 在目标/源被并发句柄短暂占用（AV 扫描/读进程未放）时抛
+      // AccessDeniedException——同一 inode 的瞬时态，退避后重试即过。重试只发生在
+      // move 一步：tmp 此刻已完成 ①创建属性 + ②restrict 收窄，退避期间 tmp 的
+      // owner-only 形态不变 ⇒ SocialChannels F1 时序保证（无「先宽后窄」窗口）不受
+      // 重试影响。Gate F `7bed694f1` 实测：本方法 move 处 AccessDenied 124 例
+      // （writeSync 自 2026-10-25 起已有此梯，writeSyncRestricted 一直缺位）。
+      @scala.annotation.tailrec
+      def attempt(n: Int, backoffMs: Long): Unit =
+        try
+          java.nio.file.Files.move(
+            tmp.toNIO,
+            path.toNIO,
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            java.nio.file.StandardCopyOption.ATOMIC_MOVE
+          )
+        catch
+          case _: java.nio.file.AccessDeniedException if n > 0 =>
+            Thread.sleep(backoffMs)
+            attempt(n - 1, backoffMs * 3)
+      attempt(2, 50L)
     catch
       case e: Throwable =>
         try if os.exists(tmp) then os.remove(tmp)
