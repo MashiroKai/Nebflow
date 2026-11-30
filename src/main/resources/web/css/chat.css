@@ -6791,6 +6791,27 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
+.msg-token-fallback {
+  display: inline-block;
+  max-width: 100%;
+  padding: var(--ds-space-hair) var(--ds-space-2);
+  margin: 0 var(--ds-space-hair);
+  border-radius: var(--ds-radius-input);
+  border: 1px dashed var(--glass-etched-border, rgba(91, 127, 191, 0.14));
+  background: rgba(0, 0, 0, 0.03);
+  color: var(--color-text-muted, #6b7280);
+  font-size: var(--ds-fs-hint);
+  font-weight: 500;
+  line-height: 1.5;
+  cursor: default;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: baseline;
+}
+@media (prefers-color-scheme: dark) {
+  .msg-token-fallback { background: rgba(255, 255, 255, 0.045); }
+}
 
 /* ── msg-token popover（原消息小窗；🔴 无 overlay 遮罩层——visual-style 铁律 1：
    面板本身毛玻璃（.glass），点外关闭走文档级 pointerdown 判定，零背景暗化/模糊）─ */

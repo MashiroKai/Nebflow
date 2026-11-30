@@ -229,10 +229,13 @@ async function runSuite(engineName, browser) {
     await ctx.close();
   }
 
-  // ── T2 畸形矩阵 ──
+  // ── T2 畸形矩阵（含 {{msg:未知|模型比较}} 等占位/无效牌降级，绝不裸露 {{msg:...}}）──
   {
     const { ctx, page, errors } = await boot(browser, { viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
     const malformed = [
+      `{{msg:未知|模型比较}}`,
+      `{{msg:未知}}`,
+      `{{msg:unknown|test}}`,
       `{{msg:zzzzzzzz-000001|坏sid8}}`,
       `{{msg:${sid8(SID)}-0001|短seq}}`,
       `{{msg:${sid8(SID)}-000001|}}`,
@@ -249,7 +252,13 @@ async function runSuite(engineName, browser) {
       const rows = document.querySelectorAll('#chat .row.ai');
       return rows[rows.length - 1].querySelector('.bubble.ai').textContent;
     });
-    ok(malformed.every(m => txt.includes(m)), 'T2 全部畸形形态字面透传');
+    ok(!txt.includes('{{msg:'), 'T2 畸形矩阵绝不裸露 {{msg: 原始标记');
+    ok(!txt.includes('{{msg|'), 'T2 畸形矩阵绝不裸露 {{msg| 原始标记');
+    const fallbacks = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('.msg-token-fallback')).map((el) => el.textContent)
+    );
+    ok(fallbacks.includes('模型比较'), 'T2 {{msg:未知|模型比较}} 降级保留可读标签「模型比较」');
+    ok(fallbacks.includes('坏sid8') && fallbacks.includes('短seq') && fallbacks.includes('无核心'), 'T2 其余带标签畸形牌保留标签');
     eq(errors.length, 0, `T2 畸形零 console/page error（不许崩）`);
     await ctx.close();
   }

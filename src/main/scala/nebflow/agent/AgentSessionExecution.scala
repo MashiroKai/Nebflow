@@ -936,7 +936,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           msgTokenReminder <-
             if isRealUserTurn then
               (stateForLlm.sessionId, lastMsgOpt.flatMap(_.content.swap.toOption)) match
-                case (Some(sid), Some(text)) => resources.msgTokens.reminderFor(sid, text)
+                case (Some(sid), Some(text)) => resources.msgTokens.reminderFor(sid, AgentActor.stripUserClock(text))
                 case _ => IO.pure(None)
             else IO.pure(None)
           // Branch change: persist synchronously (no async message needed)

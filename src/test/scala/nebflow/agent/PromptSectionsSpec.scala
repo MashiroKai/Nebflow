@@ -590,10 +590,31 @@ class PromptSectionsSpec extends munit.FunSuite:
       val body = nebflow.shared.Defaults.MsgQuoteRule
       assert(
         body.contains("{{msg:<sid8>-<seq>|<short-name>}}") && body.contains("cites each one separately")
-          && body.contains("do NOT restate the original text"),
+          && body.contains("do NOT restate the original text")
+          && body.contains("NEVER invent or placeholder-fill an ID"),
         body
       )
     }
+
+  test("AgentActor.stripUserClock restores raw user text so MsgTokenRegistry.reminderFor hits after withUserClock"):
+    import cats.effect.unsafe.implicits.global
+    import nebflow.shared.{Message, MessageRole}
+    val tmp = java.nio.file.Files.createTempDirectory("nebflow-clock-msgtoken")
+    try
+      val reg = new nebflow.core.msgtokens.MsgTokenRegistry(os.Path(tmp) / "sessions", () => true)
+      val sid = "11111111-2222-3333-4444-555555555555"
+      val rawText = "你和deepseek harness谁聪明"
+      val minted = reg.mint(Some(sid), rawText).unsafeRunSync()
+      assert(minted.isDefined)
+      val clocked = AgentActor.withUserClock(Message(MessageRole.User, Left(rawText)), realUser = true)
+      val clockedText = clocked.content.swap.toOption.get
+      assert(clockedText != rawText, "withUserClock prepends clock line")
+      // Without stripUserClock, reminderFor misses; with stripUserClock, it hits!
+      assert(reg.reminderFor(sid, clockedText).unsafeRunSync().isEmpty)
+      val rem = reg.reminderFor(sid, AgentActor.stripUserClock(clockedText)).unsafeRunSync()
+      assert(rem.isDefined, "reminderFor must hit after stripUserClock")
+      assert(rem.get.content.contains(minted.get.token))
+    finally os.remove.all(os.Path(tmp))
 
   test("Msg quote doctrine section is a static always-on section (stable-prefix reading)"):
     val s378 = PromptSections.all.filter(_.order == 378)
