@@ -422,6 +422,9 @@ export default {
   'contacts.createGroupTitle': '发起群聊',
   // 统一面板批（2026-11-06）：顶栏返回圆钮的读屏/悬浮文案（原右上 X 无文案面）。
   'contacts.back': '返回',
+  // 手机面板顶栏单源批（2026-11-30）：共享工厂 panelHeader.js 的返回键文案
+  // （原各页自取 '返回'，随顶栏 DOM 单源一并收编为通用键）。
+  'nav.back': '返回',
   'contacts.createGroupName': '群名称',
   // 建群面板骨架四段（2026-09-16 视觉重做）：输入区示例占位 / 列表区章节标签 /
   // 空态引导。三键与 en 同批落地（禁死键）。
@@ -2336,7 +2339,6 @@ export default {
   'canvas.fav.open': '收藏',
   'canvas.favPage.open': '打开收藏页',
   'canvas.favPage.title': '收藏',
-  'canvas.favPage.back': '返回',
   'canvas.favPage.search': '搜索收藏',
   'canvas.favPage.empty': '还没有收藏。在文档顶部点星标即可收藏。',
   'canvas.favPage.noMatch': '没有匹配的收藏',

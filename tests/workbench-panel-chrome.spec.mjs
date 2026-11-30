@@ -77,15 +77,17 @@ for (const inset of [0, 47, 59]) {
     });
     await session.boot({ config: { llm: { providers: {} }, features: {} } });
     await session.page.evaluate(async () => { (await import('/js/canvasFavoritesPage.js')).openFavoritesPage(); });
-    await session.page.locator('#canvas-fav-page .cfp-back').waitFor({ state: 'visible' });
+    // 手机面板顶栏单源批（2026-11-30）：收藏页顶栏 = 共享工厂壳（.mobile-back-btn
+    // + .mobile-panel-capsule + .mobile-panel-actions），与其它详情页同一组件。
+    await session.page.locator('#canvas-fav-page .mobile-back-btn').waitFor({ state: 'visible' });
     await settle(session.page, 300);
     const result = await session.page.evaluate((safe) => {
       const root = document.querySelector('#canvas-fav-page');
-      const back = root.querySelector('.cfp-back').getBoundingClientRect();
-      const titleEl = root.querySelector('.cfp-title');
+      const back = root.querySelector('.mobile-back-btn').getBoundingClientRect();
+      const titleEl = root.querySelector('.mobile-panel-capsule');
       const title = titleEl.getBoundingClientRect();
       const search = root.querySelector('.cfp-search').getBoundingClientRect();
-      const rightEl = root.querySelector('.cfp-actions');
+      const rightEl = root.querySelector('.mobile-panel-actions');
       const right = rightEl?.getBoundingClientRect();
       const range = document.createRange();
       range.selectNodeContents(titleEl);
@@ -93,13 +95,16 @@ for (const inset of [0, 47, 59]) {
       const center = texts.length ? (texts[0].left + texts[0].right) / 2 : null;
       const overlap = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
       const textClear = texts.length > 0 && [...(rightEl?.children || [])].every((child) => texts.every((rect) => !overlap(rect, child.getBoundingClientRect())));
-      const expectedCenter = (back.right + right.right) / 2;
+      // 共享壳的居中契约 = 胶囊相对页面居中（left:50% + translateX(-50%)），
+      // 且整颗胶囊收在返回键与动作槽之间。
+      const pageRect = root.getBoundingClientRect();
+      const expectedCenter = pageRect.left + pageRect.width / 2;
       return { clearance: back.top >= safe && search.top >= back.bottom, chrome: !!right && title.left >= back.right && title.right <= right.left && textClear && Math.abs(center - expectedCenter) <= 0.5 };
     }, inset);
     for (const key of ['clearance', 'chrome']) { console.log(`${result[key] ? 'PASS' : 'FAIL'} favorites safe=${inset} ${key}`); if (!result[key]) failures++; }
     const longTitleClear = await session.page.evaluate(() => {
-      const title = document.querySelector('#canvas-fav-page .cfp-title');
-      const slot = document.querySelector('#canvas-fav-page .cfp-actions');
+      const title = document.querySelector('#canvas-fav-page .mobile-panel-capsule');
+      const slot = document.querySelector('#canvas-fav-page .mobile-panel-actions');
       title.textContent = '这是用于检验右侧按钮安全净空的较长标题';
       const child = document.createElement('button');
       child.style.cssText = 'display:block;width:100%;height:100%';

@@ -13,7 +13,7 @@ const { browser } = await launchBrowser(loadPlaywright().mod);
 async function measure(page, root) {
   return page.evaluate((sel) => {
     const root = document.querySelector(sel);
-    const text = [...root.querySelectorAll('.cfp-title,.cfp-row-title,.cfp-row-src,.cfp-row-date,.cfp-empty,.explorer-empty')].map(el => ({name: el.className, sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight, overflow: getComputedStyle(el).textOverflow}));
+    const text = [...root.querySelectorAll('.mobile-panel-capsule,.panel-title,.panel-header,.cfp-row-title,.cfp-row-src,.cfp-row-date,.cfp-empty,.explorer-empty')].map(el => ({name: el.className, sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight, overflow: getComputedStyle(el).textOverflow, oy: getComputedStyle(el).overflowY}));
     const pairs = [];
     // Compare visible, non-ancestor leaf elements clipped by each overflow ancestor.
     // Ancestor/descendant pairs are intentional containment, not overlap.
@@ -46,12 +46,21 @@ async function measure(page, root) {
     }
     const rows = [...root.querySelectorAll('.cfp-row')].map(el => el.getBoundingClientRect());
     for (let i=1;i<rows.length;i++) if (rows[i-1].bottom > rows[i].top+1) pairs.push(['row','row']);
-    const sections = [...root.querySelectorAll('.cfp-bar,.cfp-search,.cfp-tabs,.cfp-body')].filter(el => el.getBoundingClientRect().height>0).map(el=>({n:el.className,r:el.getBoundingClientRect()}));
-    for(let i=0;i<sections.length;i++) for(let j=i+1;j<sections.length;j++) { const a=sections[i],b=sections[j]; if(Math.min(a.r.bottom,b.r.bottom)-Math.max(a.r.top,b.r.top)>1) pairs.push([a.n,b.n]); }
+    const sections = [...root.querySelectorAll('.mobile-panel-capsule,.mobile-back-btn,.cfp-search,.cfp-tabs,.cfp-body')].filter(el => el.getBoundingClientRect().height>0).map(el=>({n:el.className,r:el.getBoundingClientRect()}));
+    // 手机面板顶栏单源批（2026-11-30）：sections 含共享壳的横向同排件（左返回键
+    // ↔ 中胶囊）——重叠判据改为双轴矩形相交（与上方 rows 判据同尺）；旧单轴
+    // 纵向比较只对流内堆叠 sections 成立，悬浮壳会误报。
+    for(let i=0;i<sections.length;i++) for(let j=i+1;j<sections.length;j++) { const a=sections[i],b=sections[j]; if(Math.min(a.r.right,b.r.right)-Math.max(a.r.left,b.r.left)>1 && Math.min(a.r.bottom,b.r.bottom)-Math.max(a.r.top,b.r.top)>1) pairs.push([a.n,b.n]); }
     return { text, pairs };
   }, root);
 }
-function assertText(result) { for (const e of result.text) { if (e.name === 'cfp-row-src') continue; assert(e.sw <= e.cw+1 && e.sh <= e.ch+1 && e.overflow !== 'ellipsis', `clipped ${JSON.stringify(e)}`); } }
+function assertText(result) { for (const e of result.text) {
+    if (e.name === 'cfp-row-src') continue;   // 作者 2026-11-25 裁定：路径行折叠 + 点开
+    const scrolls = /auto|scroll/.test(e.oy || '');
+    assert(e.sw <= e.cw+1, `clipped ${JSON.stringify(e)}`);
+    if (!scrolls) assert(e.sh <= e.ch+1, `clipped ${JSON.stringify(e)}`);   // 竖向可滚盒 = 完整可读
+    assert(e.overflow !== 'ellipsis', `clipped ${JSON.stringify(e)}`);
+  } }
 function assertNoOverlap(result) { assert.deepEqual(result.pairs, [], 'independent visible siblings overlap'); }
 async function negativeOverlap(page, root, selector) {
   await page.locator(selector).first().evaluate(el=>{const r=el.getBoundingClientRect(),root=el.closest('#panel-sessions,.cfp-page');const blocker=document.createElement('span');blocker.id='injected-overlap';blocker.textContent='X';Object.assign(blocker.style,{position:'fixed',left:r.left+'px',top:r.top+'px',width:Math.max(r.width,20)+'px',height:Math.max(r.height,20)+'px',zIndex:'999999'});root.appendChild(blocker);});
@@ -119,31 +128,42 @@ try {
       console.log(`PASS category label index=${index} width=${width}`);
       }
       if (width<500) {
-        const back=s.page.locator(`${root} .cfp-back`);
-        const original=await back.textContent();
-        for (const sample of samples.slice(0,3)) {
-          await back.evaluate((el,text)=>{el.textContent=text;},sample);
-          const size=await back.evaluate(el=>({sw:el.scrollWidth,cw:el.clientWidth}));
-          assert(size.sw<=size.cw,`back button label overflow ${JSON.stringify(size)}`);
-          assertNoOverlap(await measure(s.page,root));
-          await back.evaluate(el=>{el.style.whiteSpace='nowrap';el.style.overflowWrap='normal';});
-          const broken=await back.evaluate(el=>({sw:el.scrollWidth,cw:el.clientWidth}));
-          assert.throws(()=>assert(broken.sw<=broken.cw,'back button label overflow'),/back button label overflow/);
-          await back.evaluate(el=>el.removeAttribute('style'));
-        }
-        await back.evaluate((el,text)=>{el.removeAttribute('style');el.textContent=text;},original);
-        console.log(`PASS back button long label and negative control width=${width}`);
+        // 手机面板顶栏单源批（2026-11-30）：页面返回键 = 共享 48 圆 g2-fab（图标键，
+        // 无文字标签可压）；钉共享几何 + 图标在场，负控用长标签塞胶囊验证。
+        const back=s.page.locator(`${root} .mobile-back-btn`);
+        const backBox=await back.evaluate(el=>({w:el.getBoundingClientRect().width,h:el.getBoundingClientRect().height,icon:!!el.querySelector('svg, .lucide, i[data-lucide]')}));
+        assert(Math.abs(backBox.w-48)<1 && Math.abs(backBox.h-48)<1 && backBox.icon,`shared back geometry ${JSON.stringify(backBox)}`);
+        assertNoOverlap(await measure(s.page,root));
+        console.log(`PASS shared back geometry width=${width}`);
       }
-      const pageTitle=s.page.locator(`${root} .cfp-title`);
+      const pageTitle=s.page.locator(`${root} .mobile-panel-capsule, ${root} .panel-title`);
       const originalTitle=await pageTitle.textContent();
       for(const sample of samples.slice(0,3)) {
         await pageTitle.evaluate((el,text)=>{el.textContent=text;},sample);
         assertText(await measure(s.page,root));
-        assertNoOverlap(await measure(s.page,root));
+        // 手机面板顶栏单源批（2026-11-30）：悬浮胶囊对滚动内容 = 浮层语义（与返回钮
+        // 悬浮于滚过内容同类）；胶囊的硬契约 = 收在返回键与动作槽之间，不横出 chrome 行。
+        if (width < 500) {
+          const contained=await s.page.evaluate(()=>{
+            const root=document.querySelector('#canvas-fav-page');
+            const c=root.querySelector('.mobile-panel-capsule').getBoundingClientRect();
+            const b=root.querySelector('.mobile-back-btn').getBoundingClientRect();
+            const a=root.querySelector('.mobile-panel-actions').getBoundingClientRect();
+            return c.left>=b.right-1 && c.right<=a.left+1;
+          });
+          assert(contained,'capsule escapes chrome row');
+        } else {
+          assertNoOverlap(await measure(s.page,root));
+        }
       }
-      await pageTitle.evaluate(el=>{el.style.whiteSpace='nowrap';el.style.overflowWrap='normal';});
+      // 负控压在块级盒上：手机 = 胶囊（绝对定位盒）；桌面侧栏 .panel-title 是
+      // 内联 span（scrollWidth 不反映溢出），压其块级容器 .panel-header。
+      const clipTarget = width < 500 ? `${root} .mobile-panel-capsule` : `${root} .panel-header`;
+      const originalClipHtml = await s.page.locator(clipTarget).evaluate(el => el.getAttribute('style') || '');
+      await s.page.locator(clipTarget).evaluate(el=>{el.style.whiteSpace='nowrap';el.style.overflowWrap='normal';});
       const badTitle=await measure(s.page,root);
       assert.throws(()=>assertText(badTitle),/clipped/);
+      await s.page.locator(clipTarget).evaluate((el,style)=>{style?el.setAttribute('style',style):el.removeAttribute('style');},originalClipHtml);
       await pageTitle.evaluate((el,text)=>{el.removeAttribute('style');el.textContent=text;},originalTitle);
       if(width>=1000) {
         for(const sidebarWidth of [180,236]) {

@@ -10,11 +10,16 @@ const errors = [];
 for (const [file, patterns] of [
   ['index.html', [/id="panel-messages"/, /class="panel-header"/, /class="panel-title"/]],
   ['js/panelSearch.js', [/fm-msg-search panel-top-search/, /buildFieldShell\(input/]],
-  ['js/canvasFavoritesPage.js', [/cfp-title panel-title/, /classList\.add\('panel-header'\)/, /classList\.add\('panel-top-search'\)/, /buildFieldShell\(input/]],
+  // 手机面板顶栏单源批（2026-11-30）：侧栏实例整头替换为 panel-header/panel-title
+  // 共享族（不再 cfp-title 复用改造）。
+  ['js/canvasFavoritesPage.js', [/className = 'panel-header'/, /className = 'panel-title'/, /classList\.add\('panel-top-search'\)/, /buildFieldShell\(input/]],
 ]) for (const pattern of patterns) if (!pattern.test(read(file))) errors.push(`${file}: 缺少 ${pattern}`);
 // 旧文件树标题只允许逐条原样存在；基线随位置、值变化立即报红，不自动更新。
+// 行号重钉（2026-12-01，mobile-no-truncate 批）：browser-takeover 批在 split.css
+// 头部前置 .takeover-* 块（base 497c51e56 已含），.explorer-header 10 → 40 行；
+// 声明值逐字未变（padding 同值），按闸纪律人工核值后重钉行号。
 const baseline = [
-  { file: 'split.css', line: 10, selector: '.explorer-header', prop: 'padding', value: 'var(--ds-space-block-y) 14px var(--ds-space-1)', reason: '文件树标题旧水平间距，待作者决定是否统一' },
+  { file: 'split.css', line: 40, selector: '.explorer-header', prop: 'padding', value: 'var(--ds-space-block-y) 14px var(--ds-space-1)', reason: '文件树标题旧水平间距，待作者决定是否统一' },
 ];
 const seen = new Set();
 const dir = join(web, 'css');

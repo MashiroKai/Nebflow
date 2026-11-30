@@ -914,7 +914,13 @@ body.mobile-layer .mobile-panel-capsule {
   top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
   left: 50%;
   transform: translateX(-50%);
-  height: var(--band-d, 48px);
+  /* 无截断（mobile-no-truncate 批 2026-11-30，标准参照 = 个人主页）：固定高
+     会把长页名竖向裁掉 —— 下限 48 档 + 两行上限配可滚轴（铁律 9 合法档：
+     高度上限必配滚动，禁静默裁切）；短名（个人主页/项目/收藏…）几何零变化。 */
+  min-height: var(--band-d, 48px);
+  max-height: calc(var(--band-d, 48px) * 2);
+  overflow-y: auto;
+  scrollbar-width: none;
   max-width: calc(100% - 160px);
   padding: 0 var(--ds-space-4);
   border-radius: var(--ds-radius-pill);
@@ -925,6 +931,7 @@ body.mobile-layer .mobile-panel-capsule {
   overflow-wrap: anywhere;
   pointer-events: none;
 }
+body.mobile-layer .mobile-panel-capsule::-webkit-scrollbar { display: none; }
 body.mobile-layer .mobile-panel-actions {
   position: absolute;
   top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
@@ -2164,6 +2171,23 @@ body.mobile-layer .mf-strip-chip::before {
 body.mobile-layer .mf-strip-chip.on {
   z-index: 2;
   max-width: 112px;
+  /* 完整文件名批（作者令 2026-12-01 00:28「标题胶囊完整文件名无省略号，放不下
+     加宽/缩字/换行」）：高度放开为随行数长高（单行档仍是 32 = min-height）。
+     环几何零变化：签心仍 top 40 + translateY(-50%)（纵向零偏移铁律），稳态档仍
+     钉 112px（现行常态 = 展开腿在场，预算由 `.is-expanded` 档接管：邻签内缘
+     64.8 vs 中签渲染半宽的 4px 缝隙判据是「不许再宽」的依据 —— 加宽会吞工具条
+     两角 ✕/堆叠的命中面，故「放不下」走**换行**这条例权而非加宽）；::after
+     材质层 inset:0 跟盒、::before 44×44 热区随盒放大。修前读数（375×812 实测）：
+     label 内联 max-width 91.5px、scrollWidth 164 > clientWidth 92 =
+     「wireframe-desk」硬截 —— 即作者截图形态。
+     width:max-content（同批补）：签是 absolute + left:50% 的收缩适宽盒，其
+     「可用宽」只算到包容块右半屏（187.5）—— 375 视口下 210 预算吃不满，label
+     被挤到 75px 窄列、文件名在词中硬断（「desktop.ht/ml」）。max-content 让签
+     先取内容自然宽再被既有 max-width（展开腿 229/260 预算）钳住：星标 + 全名 +
+     引用钮一行摆开，换行只发生在必要处（连字符后的「wireframe-」）。 */
+  width: max-content;
+  height: auto;
+  min-height: 32px;
 }
 /* 文本层：**零省略号**（作者令「不用…号，直接模糊隐藏了」）。超宽部分不是被
    截断加「…」，而是用 mask 做水平 alpha 渐隐 —— 文字在签的内衬里匀速化开，读作
@@ -2261,6 +2285,22 @@ body.mobile-layer .mf-strip-label {
      text-overflow 显式钉 clip：任何继承或浏览器默认都不会再画「…」。 */
   -webkit-mask-image: none;
   mask-image: none;
+}
+/* 中签 label = 完整文件名换行档（完整文件名批，作者令 2026-12-01 00:28；几何
+   依据见上方 `.mf-strip-chip.on` 块注）。只放开中签：邻签仍 nowrap + 整字收束
+   （fitChipLabel 的 .on 短路见 navController.js，两侧签视觉零变化）。
+   text-overflow 语义保持 clip：换行档没有溢出行；万一（病态超长 + 未来有人改
+   回 nowrap）也绝不画省略号（作者令「不用…号」）。 */
+body.mobile-layer .mf-strip-chip.on .mf-strip-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+  text-overflow: clip;
+  /* 换行后的多行文件名在 label 盒内居中排（单行档视觉不变：盒随内容收缩）。
+     flex: 1 1 auto = 展开腿既有档（.is-expanded .mf-strip-label）的稳态兜底：
+     签内星标/引用钮是 0 收缩件，label 吃完剩余宽度再换行，不在窄列里断行。 */
+  flex: 1 1 auto;
+  text-align: center;
 }
 /* 防复活钉（水平渐隐）：签视觉层 / 展开腿在旧档里各挂过方向 mask，本批一并归零。
    scripts/check-mobile-canvas-strip.mjs S2 同时会红 —— 想再加水平羽化，先改本块
@@ -3465,9 +3505,10 @@ body.mobile-layer #mobile-pages .team-card-title {
   gap: var(--ds-space-1h);
 }
 body.mobile-layer #mobile-pages .project-card-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* 无截断受规面（check-no-truncate-faces F2；作者令 2026-11-30 23:02/23:47
+     标准参照 = 个人主页）：卡名不省略、不裁切 —— 长名换行增高。 */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 body.mobile-layer #mobile-pages .team-card-summary {
   font-size: var(--mfs-sub);
@@ -3484,9 +3525,19 @@ body.mobile-layer #mobile-pages .project-field {
   min-width: 0;
 }
 body.mobile-layer #mobile-pages .project-field-value {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* 无截断受规面（check-no-truncate-faces F1；IMG_2118：项目卡「描述」被
+     省略号截断，作者令 2026-11-30 23:02，标准参照 = 个人主页「标签左 /
+     完整值右、长值换行」）：值不省略、不裁切 —— 换行增高；占满标签右侧
+     余宽（与桌面 .project-desc-row 值槽同一机制），编辑钮保持右置。
+     白空间/溢出/省略三通道显式翻到「不截断」档：桌面基规则
+     （projectPanel.css .project-field-value 的 nowrap+hidden+ellipsis）
+     不再能级联穿透手机卡面。 */
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
 
@@ -5453,6 +5504,34 @@ body.mobile-layer .epub-reader-viewport {
   margin-bottom: max(calc(var(--mf-ctrl-row, 64px) + 12px), var(--canvas-bottom-clearance, 0px));
   padding-bottom: 12px;
   scroll-padding-bottom: 12px;
+}
+
+/* ── 代码(Monaco) / PDF / HTML(iframe) 面：滚动盒底边抬到工具条顶之上 ──────
+   作者令 2026-12-01 00:28「canvas手机端 打开html文件 底部也是截断的」+「同类
+   排查其它查看器…同样截断的一并修」。修前实测（375×812 visual-harness，滚到
+   最底）：底部工具条顶 686 ——
+     · code(Monaco) 末行 bottom 824 ⇒ 重叠 138（编辑面从无让位档；
+       split.css 2026-11-05 批的覆盖面清单本就点名不含 monaco/pdf/iframe）；
+     · pdf 末页 bottom 796 ⇒ 重叠 110（.pdf-pages 只有 16px 底衬）；
+     · html iframe 底边 812 ⇒ 容器整条穿过工具条带（帧内 192px 底盘只保证
+       「滚到最底末段可见」，滚动途中正文与帧内 fixed 元素仍从钮带/dock 底下
+       穿过 —— 即 IMG_2123 的读法）。
+   机制（三面同一条）：这三面的滚动盒都是 pane 的**流内子件链**
+   （.canvas-monaco-container height:100% / .canvas-pdf-viewer height:100% >
+   .pdf-pages flex:1 / iframe height:100%）⇒ 给 pane 自身垫 padding-bottom =
+   让位带，子件内容盒随之收短
+   （Monaco automaticLayout / flex 重排即时跟随）——滚动盒底边落在工具条顶之上
+   = 作者判据**形状①**（「预览滚动容器底边 ≥ 工具条顶边」直接在元素上成立）。
+   绝对定位子件（find/ref 圆钮、md/txt 滚动面）的包含块是 pane 的 padding 盒，
+   bottom 语义不变 ⇒ 各自既有让位档零波及。
+   桌面零触碰（body.mobile-layer + #mobile-pages 双重限定；桌面侧仍走
+   split.css 文件尾 --canvas-bottom-clearance 既有判据）。 */
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane:is(
+  :has(> .canvas-monaco-container),
+  :has(> .canvas-pdf-viewer),
+  :has(> iframe[data-nf-canvas-html])
+) {
+  padding-bottom: max(calc(var(--mf-ctrl-row, 64px) + 12px), var(--canvas-bottom-clearance, 0px));
 }
 
 /* ── ④ 手机端阅读面字档（本批硬约束：正文 ≥17px / 辅助字 ≥13px）──────────

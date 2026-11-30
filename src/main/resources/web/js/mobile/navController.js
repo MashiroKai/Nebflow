@@ -72,6 +72,10 @@ import { logEvent, navLayerEvents } from './navEvents.js';
 import { buildMeFace } from './meFace.js';
 // 弹窗退场批③（2026-10-31）：设置页折叠配置项 → 层级子页（meFace 同款注入式）。
 import { buildSettingsSubFace, syncSettingsSubFaces, initSettingsSub, SETTINGS_SUB } from './settingsSub.js';
+// 手机面板顶栏单源批（2026-11-30 作者反馈 IMG_2117）：详情页顶栏 DOM 构造单源
+// = panelHeader.js 工厂（收藏页 overlay 同源消费；本模块不再内联建顶栏，
+// check-panel-header-single-source 闸钉死「构造只许在工厂」）。
+import { buildPanelPageHeader, buildPanelBackButton } from './panelHeader.js';
 import { showLoginModal } from '../activityBar.js';
 import { avatarViewState, noteAvatarFailure, paintAvatarSlot, getNeblinkState, onNeblinkStatus, fetchNeblinkStatus } from '../neblink.js';
 import { brand } from '../brand.js';
@@ -286,37 +290,24 @@ function buildSection(def) {
   //  滚动收缩探针（bindRollProbe/applyRoll/measureTitleStill）随之整链退役。
   //  dock 根页无页头不变。
   if (!def.dock) {
-    const head = document.createElement('div');
-    // 零底带类 = design-system.css 单源（透传悬浮批 2026-11-03：与聊天根
-    // #mobile-fab-layer / canvas 工具条同一族，一处定义处处引用）。
-    head.className = ME_PAGE_IDS.has(def.id) ? 'mobile-page-header ds-chrome-band sp-panel-header' : 'mobile-page-header ds-chrome-band';
-    const back = document.createElement('button');
-    back.type = 'button';
-    // 悬浮钮统一批（作者令 10-31 16:03）：「<」归 48px g2-fab 基准材质，
-    // 悬浮位/几何由 mobileLayer.css 页面悬浮带块承担；单元素化批后吸附态几何
-    // 不变（标题左缘恒 72 = 钮右缘 64 + 缝 8），吸附态保持可点。
-    back.className = 'mobile-back-btn g2-fab';
-    back.title = backLabel();
-    back.setAttribute('aria-label', backLabel());
-    back.innerHTML = '<i data-lucide="chevron-left"></i>';
-    back.addEventListener('click', () => backOut());
-    head.append(back);
+    // 顶栏 = 共享工厂单源（panel-header-single-source 闸 2026-11-30）。
+    // workbenchDetails 面（工作台成员详情 + me + 设置子页）= 返回键 + 居中胶囊
+    // 页名 + 右动作槽——作者 23:47 指定的标准参照形态（个人主页那套）；其余
+    // 详情页 = 仅返回键悬浮带。悬浮钮统一批（作者令 10-31 16:03）的几何
+    // 口径（48px g2-fab 基准、左 16 / top 16+safe）由 mobileLayer.css 既有块
+    // 承担，本壳只经工厂保证 DOM 结构同源。
     const workbenchDetails = new Set([...HUB_ROWS.map((row) => row.page), 'me', ...SETTINGS_SUB.map((item) => item.id)]);
-    if (workbenchDetails.has(def.id)) {
-      const capsule = document.createElement('div');
-      capsule.className = 'mobile-panel-capsule nf-glass';
-      capsule.textContent = tt(def.zh, def.en);
-      const actions = document.createElement('div');
-      actions.className = 'mobile-panel-actions';
-      head.append(capsule, actions);
-    }
-    if (typeof lucide !== 'undefined') createIconsIn(head);
+    const head = buildPanelPageHeader({
+      label: workbenchDetails.has(def.id) ? tt(def.zh, def.en) : '',
+      onBack: () => backOut(),
+      extraClass: ME_PAGE_IDS.has(def.id) ? 'sp-panel-header' : '',
+    });
     // 大标题退役（ui-unify-panels B 批 2026-11-17 作者令「一级与次级面板都不渲染
     // 大标题」）：页壳不再建页名节点 .mobile-page-title（原两态 = 静止流内大标题
-    // → 吸附毛玻璃胶囊，随节点一并退役）。顶区 = 仅左上返回钮悬浮带；页名信息
-    // 由 section aria-label 承担（读屏照常播报）。首件内容让位改由页体自身
-    // padding-top 承担（mobileLayer.css 详情页规则，= --mchrome-clear 72 + safe，
-    // 与 tasks/todo-apple 三页既有口径合流）。
+    // → 吸附毛玻璃胶囊，随节点一并退役）。页名信息由 section aria-label 承担
+    // （读屏照常播报）。首件内容让位改由页体自身 padding-top 承担
+    // （mobileLayer.css 详情页规则，= --mchrome-clear 72 + safe，与 tasks/
+    // todo-apple 三页既有口径合流）。
     section.append(head, body);
   } else {
     // 顶栏批：根页无页头 —— 壳级标记 = 安全区顶距由页面壳自管（mobileLayer.css）。
@@ -1085,11 +1076,20 @@ function chipInnerWidth(chip) {
   return inner;
 }
 
-/** 把某枚签的 label 收到整字边界（幂等：先回原始态再量，收束只压绘制宽）。 */
+/** 把某枚签的 label 收到整字边界（幂等：先回原始态再量，收束只压绘制宽）。
+ *  完整文件名批（作者令 2026-12-01 00:28「canvas手机端 打开html文件 底部也是
+ *  截断的」附「标题胶囊完整文件名无省略号，放不下加宽/缩字/换行」）：**中签
+ *  （.on）不收束** —— 内联 max-width 清空即返回，全名由 CSS 换行档承载
+ *  （`.mf-strip-chip.on .mf-strip-label` white-space:normal + overflow-wrap:
+ *  anywhere，见 mobileLayer.css 同批块；环几何不动：cap 仍 112px、缝隙 4px、
+ *  邻签仍整字收束）。旧档收中签到字界 = 「wireframe-desk」硬截，正是作者点名
+ *  的反面。 */
 function fitChipLabel(chip) {
   const label = /** @type {HTMLElement|null} */ (chip.querySelector('.mf-strip-label'));
   if (!label) return;
   label.style.maxWidth = '';                    // 回原始态：量到的是「未收束」的真实排版
+  // 中签不收束（完整文件名批，理由见函数头注）：换行档 CSS 承载全名。
+  if (chip.classList.contains('on')) return;
   const avail = chipInnerWidth(chip);           // 签能容纳的文本上限（CSS px）
   if (avail <= 0) return;
   const chars = graphemes(label.textContent || '');
@@ -2599,17 +2599,15 @@ const injectedBacks = [];
 function ensureInjectedBack(hostSel, pageId) {
   const host = document.querySelector(hostSel);
   if (!host || host.querySelector('.mobile-back-injected')) return;
-  const back = document.createElement('button');
-  back.type = 'button';
-  // 统一批：注入返回钮同 g2-fab 基准（与页面壳「<」同材质同几何）。
-  back.className = 'mobile-back-btn mobile-back-injected g2-fab';
-  back.dataset.page = pageId;
-  back.title = backLabel();
-  back.setAttribute('aria-label', backLabel());
-  back.innerHTML = '<i data-lucide="chevron-left"></i>';
-  back.addEventListener('click', () => {
-    if (stack[stack.length - 1] === pageId) popPage();
-    else popToPage(pageId);
+  // 注入返回钮 = 工厂单源构造（panel-header-single-source 闸）：与页面壳「<」
+  // 同材质同几何（g2-fab 基准），差档 = mobile-back-injected（拆层移除标记）。
+  const back = buildPanelBackButton({
+    onBack: () => {
+      if (stack[stack.length - 1] === pageId) popPage();
+      else popToPage(pageId);
+    },
+    extraClass: 'mobile-back-injected',
+    dataset: { page: pageId },
   });
   host.insertBefore(back, host.firstChild);
   injectedBacks.push(back);

@@ -4,13 +4,25 @@
 // 分类 tab（笔记 / 图片与视频 / 文件 / 链接——仅显示实际存在的类型）、条目卡片列表
 // （标题 + 摘要两行 + 来源 + 日期 + 右侧缩略图 / 类型角标）；点条目 = canvas 打开。
 // 数据与失效判定复用 canvasFavorites.js（单源）；分类/过滤纯逻辑在 canvasFavoritesCore.js。
+//
+// 手机面板顶栏单源批（2026-11-30 作者反馈 IMG_2117 + 23:47 标准参照 = 个人主页）：
+// 页面顶栏不再自建 `.cfp-bar`（朴素 ‹ + 居中标题与其它详情页明显不一致），改经
+// 共享工厂 buildPanelPageHeader 挂悬浮胶囊壳（返回键 + 页名胶囊 + 动作槽）；
+// 桌面侧栏实例改挂 panel-header / panel-title 共享族。单源闸
+// scripts/check-panel-header-single-source.mjs 钉死本纪律。
+//
+// 路径显示批（同日 IMG_2117）：条目来源行不再原样渲染引擎归一化后的扩展长度
+// 前缀绝对路径（`\\?\…` / `//?/…`）——显示层走 displayPath 短路径（身份键与
+// 存储不动，路径身份归一在 bug/canvas-ask-file-binding 批）；完整原始路径仍经
+// title / 悬浮 / 长按可读。
 import { t } from './i18n.js';
 import { createIconsIn } from './utils.js';
 import {
   loadFavorites, openFavorite, onFavoritesChange, syncFavoritesFromEngine, checkFavoriteStatus, removeFavoriteFromPage,
 } from './canvasFavorites.js';
-import { favKind, presentTabs, filterFavorites, extOf } from './canvasFavoritesCore.js';
+import { favKind, presentTabs, filterFavorites, extOf, displayPath } from './canvasFavoritesCore.js';
 import { buildFieldShell } from './socialSearchCore.js';
+import { buildPanelPageHeader } from './mobile/panelHeader.js';
 
 const PAGE_ID = 'canvas-fav-page';
 /** 无限滚动：每批渲染条数。 */
@@ -103,23 +115,9 @@ function buildPage(onClose, onOpened) {
   page.setAttribute('role', 'dialog');
   page.setAttribute('aria-label', t('canvas.favPage.title'));
 
-  // 顶栏：返回 + 标题（微信收藏顶栏）。
-  const bar = document.createElement('header');
-  bar.className = 'cfp-bar';
-  const back = document.createElement('button');
-  back.type = 'button';
-  back.className = 'cfp-back page-back';
-  back.setAttribute('aria-label', t('canvas.favPage.back'));
-  back.title = t('canvas.favPage.back');
-  back.textContent = '‹';
-  back.addEventListener('click', () => onClose());
-  const title = document.createElement('h2');
-  title.className = 'cfp-title';
-  title.textContent = t('canvas.favPage.title');
-  const actions = document.createElement('div');
-  actions.className = 'cfp-actions';
-  actions.setAttribute('aria-hidden', 'true');
-  bar.append(back, title, actions);
+  // 顶栏 = 共享悬浮胶囊壳（panel-header-single-source 闸；作者 23:47 标准参照
+  // = 个人主页）：左 48 圆返回键 + 居中页名胶囊 + 右动作槽。返回语义 = 关页。
+  const bar = buildPanelPageHeader({ label: t('canvas.favPage.title'), onBack: () => onClose() });
 
   // 搜索框。
   const search = document.createElement('div');
@@ -195,7 +193,10 @@ function buildPage(onClose, onOpened) {
       meta.className = 'cfp-row-meta';
       const src = document.createElement('span');
       src.className = 'cfp-row-src';
-      src.textContent = entry.path;
+      // 显示层走短路径（去 \\?\ 前缀 + 数据根内折叠为 projects/<proj>/…）；
+      // 身份键（dataset.favPath / 点击打开）与悬浮面（title / tooltip）恒为
+      // 原始完整路径——存储与身份归一不在本批（bug/canvas-ask-file-binding）。
+      src.textContent = displayPath(entry.path);
       src.title = entry.path;
       src.addEventListener('click', (event) => {
         if (!matchMedia('(hover: none)').matches) return;
@@ -291,14 +292,16 @@ export function mountFavoritesSidebar() {
   const panel = document.getElementById('panel-favorites');
   if (!panel || panel.firstElementChild) return;
   const built = buildPage(() => {});
-  built.el.querySelector('.cfp-back')?.remove();
-  const bar = built.el.querySelector('.cfp-bar');
-  const title = built.el.querySelector('.cfp-title');
+  // 桌面侧栏头 = panel-header / panel-title 共享族（sidebar.css 单源，与
+  // #panel-messages 等面板同款）；手机悬浮胶囊壳只属于页面 overlay，在此
+  // 整体替换 —— 收藏页零自建顶栏件（check-panel-header-single-source I2/I3）。
+  const header = document.createElement('div');
+  header.className = 'panel-header';
   const label = document.createElement('span');
-  label.className = 'cfp-title panel-title';
-  label.textContent = title.textContent;
-  title.replaceWith(label);
-  bar.classList.add('panel-header');
+  label.className = 'panel-title';
+  label.textContent = t('canvas.favPage.title');
+  header.append(label);
+  built.el.firstElementChild.replaceWith(header);
   built.el.querySelector('.cfp-search').classList.add('panel-top-search');
   built.el.id = 'canvas-fav-sidebar-page';
   built.el.classList.add('cfp-sidebar', 'is-open');
@@ -324,7 +327,7 @@ export function openFavoritesPage(opts = {}) {
   current = { ...built, previousFocus };
   requestAnimationFrame(() => {
     built.el.classList.add('is-open');
-    const back = built.el.querySelector('.cfp-back');
+    const back = built.el.querySelector('.mobile-back-btn');
     if (back instanceof HTMLElement) back.focus();
   });
   document.addEventListener('keydown', onKey);

@@ -21,7 +21,7 @@ try {
    results[theme]={};
    for (const [name,btn,panel,header,title,search] of [
     ['messages','#messages-btn','#panel-messages','.panel-header','.panel-title','.fm-msg-search'],
-    ['favorites','#favorites-btn','#panel-favorites','.cfp-bar','.cfp-title','.cfp-search'],
+    ['favorites','#favorites-btn','#panel-favorites','.panel-header','.panel-title','.cfp-search'],
     ['contacts','#contacts-btn','#panel-contacts','.panel-header','.panel-title','.fm-search-block'],
     ['files','#files-btn','#panel-sessions','.explorer-header','.explorer-title','.explorer-search-row']]) {
      await s.page.click(btn); await s.page.waitForSelector(`${panel}.active`,{state:'visible'});

@@ -18,7 +18,7 @@ try {
       readings[theme] = {};
       for (const [name, button, panel, header, title, search] of [
         ['messages', '#messages-btn', '#panel-messages', '.panel-header', '.panel-title', '.fm-msg-search'],
-        ['favorites', '#favorites-btn', '#panel-favorites', '.cfp-bar', '.cfp-title', '.cfp-search'],
+        ['favorites', '#favorites-btn', '#panel-favorites', '.panel-header', '.panel-title', '.cfp-search'],
       ]) {
         await s.page.click(button);
         await s.page.waitForSelector(`${panel}.active`, { state: 'visible' });
