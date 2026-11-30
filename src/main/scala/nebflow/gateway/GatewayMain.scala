@@ -542,8 +542,15 @@ object GatewayMain extends IOApp:
           val configRef: Ref[IO, NebflowServiceConfig] = Ref.unsafe {
             try
               val cfg = Config.loadServiceConfig()
-              // Save snapshot on successful load (fire-and-forget)
-              ConfigSnapshot.save().unsafeRunSync()
+              // 快照 best-effort（2026-12-01 E2E 实测缺陷批）：快照是崩溃恢复的糖，
+              // Windows 上 tmp→final rename 可被 AccessDenied 拒（AtomicJson/os.move
+              // 实测）——save 失败绝不能连坐作废一次成功的配置加载（改前 save 在同
+              // 一 try 内，失败 ⇒ defaultConfig ⇒ providers 清空 ⇒ 一切 LLM 派发
+              // chain=0）。load 失败的原语义不动：仍走快照恢复/缺省。
+              scala.util.Try(ConfigSnapshot.save().unsafeRunSync()) match
+                case scala.util.Failure(e) =>
+                  logger.warn(s"Config snapshot save failed (best-effort, config load unaffected): ${e.getMessage}")
+                case _ => ()
               cfg
             catch
               case e: Exception =>
