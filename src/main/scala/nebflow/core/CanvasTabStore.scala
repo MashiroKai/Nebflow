@@ -179,6 +179,68 @@ object CanvasTabs:
       yield ReopenEv(id, reopenedAt)
     }
 
+  private val dotSegmentRx = """(^|[\\/])\.\.?($|[\\/])""".r
+  private val extUncRx = """^(?i)(?://\?/|\\\\\?\\)UNC[\\/](.*)$""".r
+  private val extDriveRx = """^(?://\?/|\\\\\?\\)([a-zA-Z]:[\\/].*)$""".r
+  private val winDriveRx = """^([a-zA-Z]:[\\/])(.*)$""".r
+  private val uncRx = """^\\\\([^\\/]+)[\\/]([^\\/]+)(.*)$""".r
+
+  private def normalizeSegments(prefix: String, rest: String): String =
+    val out = scala.collection.mutable.ArrayBuffer.empty[String]
+    for part <- rest.split('/') do
+      if part.nonEmpty && part != "." then
+        if part == ".." then
+          if out.nonEmpty then out.remove(out.length - 1)
+        else out.addOne(part)
+    prefix + out.mkString("/")
+
+  private def normalizeWindowsPath(raw: String): Option[String] =
+    val trimmed = raw.trim
+    if trimmed.isEmpty then None
+    else
+      val s = trimmed match
+        case extUncRx(rest) => "\\\\" + rest
+        case extDriveRx(drive) => drive
+        case other => other
+      s match
+        case winDriveRx(prefix, rest) =>
+          Some(normalizeSegments(prefix.replace('\\', '/').toLowerCase, rest.replace('\\', '/').toLowerCase))
+        case uncRx(host, share, rest) =>
+          val h = host.toLowerCase
+          val sh = share.toLowerCase
+          val cleanedRest = rest.replace('\\', '/').toLowerCase
+          if cleanedRest.isEmpty || cleanedRest == "/" then Some(s"//$h/$sh")
+          else Some(normalizeSegments(s"//$h/$sh/", cleanedRest))
+        case _ => None
+
+  private def normalizePosixPath(raw: String): Option[String] =
+    val s = raw.trim
+    if !s.startsWith("/") || s.startsWith("//?/") then None
+    else
+      val norm = normalizeSegments("/", s.drop(1))
+      Some(if norm.isEmpty then "/" else norm)
+
+  private[core] def canonicalFileKey(absPath: String, device: String = ""): Option[String] =
+    val raw = absPath.trim
+    if raw.isEmpty || dotSegmentRx.findFirstIn(raw).isDefined then None
+    else
+      val normOpt = normalizeWindowsPath(raw).orElse(normalizePosixPath(raw))
+      normOpt.map { norm =>
+        val dev = device.trim
+        if dev.nonEmpty then s"device:$dev\u0000$norm" else s"local\u0000$norm"
+      }
+
+  private def canonicalKeyForTab(tab: Json): Option[String] =
+    val hc = tab.hcursor
+    val dev = hc.downField("device").as[Option[String]].toOption.flatten.getOrElse("")
+    hc.downField("absPath").as[Option[String]].toOption.flatten
+      .flatMap(p => canonicalFileKey(p, dev))
+      .orElse(hc.downField("id").as[String].toOption.flatMap(canonicalKeyForId))
+
+  private def canonicalKeyForId(id: String): Option[String] =
+    if id.startsWith("file:") then canonicalFileKey(id.stripPrefix("file:"), "")
+    else None
+
   /** TTL 回收 + 数量上限（淘汰 latestTs 最旧）。 */
   private def gcTombstones(map: scala.collection.mutable.LinkedHashMap[String, Tomb], nowMs: Long): Unit =
     map.filterInPlace((_, t) => t.latestTs >= nowMs - TombstoneTtlMs)
@@ -211,31 +273,61 @@ object CanvasTabs:
         case None => t
     }
     parseReopens(put).foreach { r =>
-      map.get(r.id).foreach { old =>
-        map(r.id) = old.copy(reopenedAt = Some(math.max(old.reopenedAt.getOrElse(Long.MinValue), r.reopenedAt)))
+      val reopenCanon = canonicalKeyForId(r.id)
+      val matchingIds = map.keys.filter { existingId =>
+        existingId == r.id || (reopenCanon.isDefined && canonicalKeyForId(existingId) == reopenCanon)
+      }.toVector
+      matchingIds.foreach { targetId =>
+        map.get(targetId).foreach { old =>
+          map(targetId) = old.copy(reopenedAt = Some(math.max(old.reopenedAt.getOrElse(Long.MinValue), r.reopenedAt)))
+        }
       }
     }
     gcTombstones(map, nowMs)
     val activeIds = map.values.filter(_.active).map(_.id).toSet
-    val seen = scala.collection.mutable.LinkedHashSet[String]()
     val putTabs = arrField(put, "tabs")
+    val prevTabs = prev.map(arrField(_, "tabs")).getOrElse(Vector.empty)
+    val tabCanonById = (prevTabs ++ putTabs).flatMap { t =>
+      for
+        id <- t.hcursor.downField("id").as[String].toOption if id.nonEmpty
+        key <- canonicalKeyForTab(t)
+      yield id -> key
+    }.toMap
+    val activeCanonicalKeys = activeIds.flatMap(id => tabCanonById.get(id).orElse(canonicalKeyForId(id)))
+    val seen = scala.collection.mutable.LinkedHashSet[String]()
+    val seenCanonical = scala.collection.mutable.HashSet[String]()
+    val canonicalSurvivorId = scala.collection.mutable.HashMap[String, String]()
     val kept = scala.collection.mutable.ArrayBuffer.empty[Json]
     for t <- putTabs do
       t.hcursor.downField("id").as[String].toOption match
         case Some(id) if id.nonEmpty && !activeIds(id) && !seen(id) =>
-          seen.add(id)
-          kept.addOne(t)
+          val canon = canonicalKeyForTab(t)
+          val blockedByCanonTombstone = canon.exists(activeCanonicalKeys)
+          val duplicateCanon = canon.exists(seenCanonical)
+          if !blockedByCanonTombstone && !duplicateCanon then
+            seen.add(id)
+            canon.foreach { k =>
+              seenCanonical.add(k)
+              canonicalSurvivorId(k) = id
+            }
+            kept.addOne(t)
         case _ => ()
     val tabs = kept.toVector
     val prevActive =
       prev.flatMap(_.hcursor.downField("activeTabId").as[Option[String]].toOption.flatten)
-    val activeId = put.hcursor
+    val rawActiveId = put.hcursor
       .downField("activeTabId")
       .as[Option[String]]
       .toOption
       .flatten
       .orElse(prevActive)
-      .filter(id => !activeIds(id) && id.nonEmpty)
+      .filter(_.nonEmpty)
+    val activeId = rawActiveId.flatMap { id =>
+      val canon = tabCanonById.get(id).orElse(canonicalKeyForId(id))
+      if activeIds(id) || canon.exists(activeCanonicalKeys) then None
+      else if seen(id) then Some(id)
+      else canon.flatMap(canonicalSurvivorId.get).orElse(Some(id))
+    }
     val tombJson = map.values.toVector.sortBy(_.latestTs).map { t =>
       Json
         .obj("id" -> Json.fromString(t.id), "closedAt" -> Json.fromLong(t.closedAt))
