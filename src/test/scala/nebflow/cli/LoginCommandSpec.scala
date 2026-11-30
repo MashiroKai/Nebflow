@@ -60,18 +60,19 @@ class LoginCommandSpec extends FunSuite:
     assertEquals(CommandRegistry.get("whoami").map(_.description), Some(LoginCopy.WhoamiDesc))
   }
 
-  test("三命令各恰一个子命令（裸 `stand login` 因此可直接执行）；login 参数面 = --switch/--takeover 两项，--device-code 仍退役") {
+  test("三命令各恰一个子命令（裸 `stand login` 因此可直接执行）；login 参数面 = --headless/--switch/--takeover 三项，--device-code 仍退役") {
     for n <- List("login", "logout", "whoami") do assertEquals(CommandRegistry.get(n).map(_.subcommands.size), Some(1))
-    // 同机换账号（2026-11-26 作者令 18:20「那我们不应该有切换账号这样的操作吗」+「新登录即抢占」）：
-    // 参数面是**有意新增**的两位，不再是空表 —— 但只许这两位；设备码时代的 `--device-code`
+    // 同机换账号 + 网页默认登录（#3451 批 A）：
+    // 参数面包含 `headless` / `switch` / `takeover`；设备码时代的 `--device-code`
     // 仍在退役名单上，不许随这次扩容悄悄回潮。
     val names = CommandRegistry.get("login").map(_.subcommands.flatMap(_.params).map(_.name)).getOrElse(Nil)
-    for required <- List("switch", "takeover") do assert(names.contains(required), s"缺参数面 $required: $names")
+    for required <- List("headless", "switch", "takeover") do
+      assert(names.contains(required), s"缺参数面 $required: $names")
     assert(!names.contains("device-code"), s"--device-code 已退役，不得回潮: $names")
     assertEquals(names.distinct.size, names.size, s"参数不得重复: $names")
     assertEquals(
       CommandRegistry.get("login").map(_.examples),
-      Some(List("stand login", "stand login --switch"))
+      Some(List("stand login", "stand login --headless", "stand login --switch"))
     )
   }
 
@@ -705,6 +706,180 @@ class LoginCommandSpec extends FunSuite:
   test("非登录面的失败行也带稳定码（同一闭集词汇）") {
     assert(LoginCopy.statusFailedLine("r", "c").contains("(code: c)"))
     assert(LoginCopy.signOutFailedLine("r", "c").contains("(code: c)"))
+  }
+
+  // ── J. 网页默认登录（#3451 批 A：signInWebWith + browserLauncherCommand） ──────
+
+  test("signInWebWith happy path：POST /api/neblink/auth/start → 打开登录页 → 轮询 auth/state → GET status → H3 成功行") {
+    val events = ListBuffer.empty[String]
+    val pollSeq = Iterator("pending", "pending", "success")
+    val result = LoginFlow
+      .signInWebWith(
+        CliContext.offline(),
+        post = (path, body) =>
+          IO {
+            events += s"POST $path:${body.hcursor.downField("forceLogin").as[Boolean].getOrElse(false)}"
+            Right(json("""{"status":"pending"}"""))
+          },
+        getAuthState = () =>
+          IO {
+            val st = if pollSeq.hasNext then pollSeq.next() else "success"
+            events += s"STATE:$st"
+            Right(json(s"""{"status":"$st"}"""))
+          },
+        getStatus = () =>
+          IO {
+            events += s"GET ${LoginFlow.StatusPath}"
+            Right(json(statusJson))
+          },
+        openBrowser = url =>
+          IO {
+            events += s"OPEN:$url"
+            Right(())
+          },
+        loginGate = _ => IO { events += "GATE"; Right(()) },
+        loginUrl = "https://example.invalid/login",
+        pollInterval = scala.concurrent.duration.Duration.Zero
+      )
+      .unsafeRunSync()
+
+    assertEquals(
+      events.toList,
+      List(
+        "GATE",
+        s"POST ${LoginFlow.AuthStartPath}:false",
+        "OPEN:https://example.invalid/login",
+        "STATE:pending",
+        "STATE:pending",
+        "STATE:success",
+        s"GET ${LoginFlow.StatusPath}"
+      )
+    )
+    assertEquals(result, CliResult.Text(List("Signed in as kai@example.com.")))
+  }
+
+  test("signInWebWith --json：网页登录成功后输出 {signedIn:true,account}") {
+    val ctx = CliContext.offline().copy(json = true)
+    val result = LoginFlow
+      .signInWebWith(
+        ctx,
+        post = (_, _) => IO.pure(Right(json("""{"status":"pending"}"""))),
+        getAuthState = () => IO.pure(Right(json("""{"status":"success"}"""))),
+        getStatus = () => IO.pure(Right(json(statusJson))),
+        openBrowser = _ => IO.pure(Right(())),
+        loginGate = _ => IO.pure(Right(())),
+        loginUrl = "https://example.invalid/login",
+        pollInterval = scala.concurrent.duration.Duration.Zero
+      )
+      .unsafeRunSync()
+    result match
+      case CliResult.Json(j) =>
+        assertEquals(j.hcursor.downField("signedIn").as[Boolean].toOption, Some(true))
+        assertEquals(j.hcursor.downField("account").as[String].toOption, Some("kai@example.com"))
+      case other => fail(s"expected json face, got $other")
+  }
+
+  test("signInWebWith：无浏览器 / 打开失败 ⇒ browser_unavailable + 指引 --headless（严禁静默降级）") {
+    var statePolls = 0
+    val result = LoginFlow
+      .signInWebWith(
+        CliContext.offline(),
+        post = (_, _) => IO.pure(Right(json("""{"status":"pending"}"""))),
+        getAuthState = () => IO { statePolls += 1; Right(json("""{"status":"success"}""")) },
+        getStatus = () => IO.pure(Right(json(statusJson))),
+        openBrowser = _ => IO.pure(Left("no graphical display session detected")),
+        loginGate = _ => IO.pure(Right(())),
+        loginUrl = "https://example.invalid/login"
+      )
+      .unsafeRunSync()
+    assertEquals(statePolls, 0, "打开浏览器失败后不得继续轮询 auth/state")
+    result match
+      case CliResult.Error(msg, 1) =>
+        assert(msg.contains("(code: browser_unavailable)"), msg)
+        assert(msg.contains("stand login --headless"), s"必须明确指引 --headless: $msg")
+        assert(msg.contains("server: no graphical display session detected"), msg)
+      case other => fail(s"expected browser_unavailable Error, got $other")
+  }
+
+  test("signInWebWith：auth/state 返回 error ⇒ 分类失败码并透传服务端细节，不读 status") {
+    var statusCalls = 0
+    val result = LoginFlow
+      .signInWebWith(
+        CliContext.offline(),
+        post = (_, _) => IO.pure(Right(json("""{"status":"pending"}"""))),
+        getAuthState = () =>
+          IO.pure(Right(json("""{"status":"error","code":"device_bound_other_account","error":"bound elsewhere"}"""))),
+        getStatus = () => IO { statusCalls += 1; Right(json(statusJson)) },
+        openBrowser = _ => IO.pure(Right(())),
+        loginGate = _ => IO.pure(Right(())),
+        loginUrl = "https://example.invalid/login",
+        pollInterval = scala.concurrent.duration.Duration.Zero
+      )
+      .unsafeRunSync()
+    assertEquals(statusCalls, 0)
+    result match
+      case CliResult.Error(msg, 1) =>
+        assert(msg.contains("(code: device_bound_other_account)"), msg)
+        assert(msg.contains("stand login --takeover"), msg)
+      case other => fail(s"expected device_bound_other_account Error, got $other")
+  }
+
+  test("signInWebWith：轮询超时 ⇒ web_login_timed_out") {
+    val result = LoginFlow
+      .signInWebWith(
+        CliContext.offline(),
+        post = (_, _) => IO.pure(Right(json("""{"status":"pending"}"""))),
+        getAuthState = () => IO.pure(Right(json("""{"status":"pending"}"""))),
+        getStatus = () => IO.pure(Right(json(statusJson))),
+        openBrowser = _ => IO.pure(Right(())),
+        loginGate = _ => IO.pure(Right(())),
+        loginUrl = "https://example.invalid/login",
+        pollInterval = scala.concurrent.duration.Duration.Zero,
+        timeout = scala.concurrent.duration.Duration.Zero
+      )
+      .unsafeRunSync()
+    result match
+      case CliResult.Error(msg, 1) => assert(msg.contains("(code: web_login_timed_out)"), msg)
+      case other => fail(s"expected web_login_timed_out Error, got $other")
+  }
+
+  test("browserLauncherCommand：Mac / Win / Linux 有图形会话 / Linux 无头 / 显式覆盖") {
+    assertEquals(
+      LoginFlow.browserLauncherCommand(osName = "Mac OS X", openBrowserOverride = None),
+      Right(Seq("open"))
+    )
+    assertEquals(
+      LoginFlow.browserLauncherCommand(osName = "Windows 11", openBrowserOverride = None),
+      Right(Seq("rundll32", "url.dll,FileProtocolHandler"))
+    )
+    assertEquals(
+      LoginFlow.browserLauncherCommand(
+        osName = "Linux",
+        openBrowserOverride = None,
+        displayEnv = Some(":0"),
+        waylandEnv = None
+      ),
+      Right(Seq("xdg-open"))
+    )
+    assert(
+      LoginFlow
+        .browserLauncherCommand(
+          osName = "Linux",
+          openBrowserOverride = None,
+          displayEnv = None,
+          waylandEnv = None
+        )
+        .isLeft
+    )
+    assertEquals(
+      LoginFlow.browserLauncherCommand(
+        osName = "Linux",
+        openBrowserOverride = Some("/usr/bin/custom-browser"),
+        displayEnv = None,
+        waylandEnv = None
+      ),
+      Right(Seq("/usr/bin/custom-browser"))
+    )
   }
 
 end LoginCommandSpec
