@@ -37,6 +37,20 @@ private[tools] object RemoteScaffoldCommand:
   /** 版本闸门：与旧命令逐字节同一段（>= 3.6），只是改由真实执行来判定。 */
   private[tools] val VersionProbe: String = "import sys;sys.exit(sys.version_info < (3, 6))"
 
+  /** 全不可用标记词（JVM 侧据此把远端原行透传进拒绝文案，见 [[unavailableMessage]]）。 */
+  private[tools] val UnavailableMarker: String = "REMOTE_SCAFFOLD_PYTHON_UNAVAILABLE"
+
+  /**
+   * JVM 侧拒绝文案：透传远端实际打印的 marker **原行**（含逐候选 rc 台账），不再
+   * 丢弃后改发静态句（2026-12-01 复发批：作者看到的拒绝里连 `(tried: …)` 都没有，
+   * 「存根遮蔽真解释器」这种现场只能上机排查）。拿不到原行（输出被截/改）时退回
+   * 旧静态句，不劣于修复前。
+   */
+  private[tools] def unavailableMessage(device: String, workspace: String, markerLine: String): String =
+    if markerLine.isBlank then
+      s"device '$device', path '$workspace': python3 >= 3.6 is unavailable; remote scaffold not started"
+    else s"device '$device', path '$workspace': $markerLine"
+
   /**
    * 远端 scaffold 前置命令。
    *
@@ -49,19 +63,37 @@ private[tools] object RemoteScaffoldCommand:
    * 只能跑一次——所以先逐候选探针，命中者再用**同一 argv 组**执行原 payload。
    * WHY 函数 + `"$@"`：候选 argv 与 payload 参数（workspace / device 可能含空格、
    * 引号）必须逐字落到 argv 边界上；不用 `eval`，不靠字符串拆词。
+   * WHY `_scaffold_py_ok` 台账（2026-12-01 复发批）：探针后把「标签:rc=退出码」追加进
+   * `_scaffold_py_tried`，全不可用时的 marker 从「只有候选名」变成「逐候选 rc」——
+   * `rc=49` 是商店存根、`rc=127` 是命令缺失，「存根遮蔽」与「真没装」一眼可分。
+   * 条件结构仍是 if/elif 短路：探测次序、次数、payload 边界全部不变。
+   *
+   * WHY 全文**只允许一处 `"$@"`、其余零双引号**：本仓 spec 的隔离桩实证（2026-12-01
+   * DIAG 批），同一 `sh -c` 文本经 JVM ProcessBuilder → Windows 命令行 → MSYS argv
+   * 解码后，红基线形态（单引号字面量 + 恰好一个 `"$@"`）可完整存活，而「两处
+   * `"$@"` 或带展开的双引号串」会被解码破坏成语法错（`rc=2`，见 spec 诊断记录与
+   * `evidence-sbt-green.log`）。因此：台账变量全部无空格（label 内联逗号分隔、
+   * `py -3` 显示为 `py-3`），拼接走 UNQUOTED 变量展开；`py` 的 argv 仍按组落
+   * （条件与 payload 里的字面量均由 build 逐字给出）。远端真机走同一条 JVM 管道
+   * 发命令 ⇒ 同一约束，不是 spec 私有怪癖。
    */
   def build(encoded: String, workspace: String, device: String): String =
     def quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
     val payload = quote("import base64;exec(base64.b64decode('" + encoded + "'))")
     val probeFn =
-      s"_scaffold_py_ok() { \"$$@\" -c ${quote(VersionProbe)} >/dev/null 2>&1; }; "
+      "_scaffold_py_tried=''; " +
+        "_scaffold_py_ok() { _scaffold_py_label=$1; shift; \"$@\" -c " +
+        quote(VersionProbe) + " >/dev/null 2>&1; _scaffold_py_rc=$?; " +
+        "_scaffold_py_tried=$_scaffold_py_tried$_scaffold_py_label:rc=$_scaffold_py_rc; " +
+        "return $_scaffold_py_rc; }; "
     val attempts = Candidates.zipWithIndex.map { case (argv, index) =>
-      val interp = argv.map(quote).mkString(" ")
+      val interp = argv.mkString(" ")
+      val label = if index == 0 then argv.head else "," + argv.mkString("")
       val keyword = if index == 0 then "if" else "elif"
-      s"$keyword _scaffold_py_ok $interp; then $interp -c $payload ${quote(workspace)} ${quote(device)}"
+      s"$keyword _scaffold_py_ok $label $interp; then $interp -c $payload ${quote(workspace)} ${quote(device)}"
     }
     val unavailable =
-      quote("REMOTE_SCAFFOLD_PYTHON_UNAVAILABLE: python3 >= 3.6 is required (tried: python3, python, py -3)")
+      "'" + UnavailableMarker + ": python3 >= 3.6 is required (tried:'$_scaffold_py_tried')'"
     probeFn + attempts.mkString("; ") + s"; else printf '%s\\n' $unavailable; fi"
 end RemoteScaffoldCommand
 
@@ -883,10 +915,11 @@ class RemoteExecutor(
       case Right(output) =>
         val marker = "REMOTE_SCAFFOLD_RESULT="
         output.linesIterator.find(_.startsWith(marker)) match
-          case None if output.contains("REMOTE_SCAFFOLD_PYTHON_UNAVAILABLE") =>
-            Left(
-              s"device '${peer.deviceName}', path '$workspace': python3 >= 3.6 is unavailable; remote scaffold not started"
-            )
+          case None if output.contains(RemoteScaffoldCommand.UnavailableMarker) =>
+            val unavailableLine = output.linesIterator
+              .find(_.contains(RemoteScaffoldCommand.UnavailableMarker))
+              .getOrElse("")
+            Left(RemoteScaffoldCommand.unavailableMessage(peer.deviceName, workspace, unavailableLine))
           case None =>
             Left(
               s"device '${peer.deviceName}', path '$workspace': missing scaffold result: $output; all items unconfirmed"

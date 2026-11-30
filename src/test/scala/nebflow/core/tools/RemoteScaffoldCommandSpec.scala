@@ -210,6 +210,34 @@ class RemoteScaffoldCommandSpec extends munit.FunSuite:
     finally drop(sb)
   }
 
+  test("全部不可用 ⇒ marker 台账逐候选带 rc（tried: name:rc=N）") {
+    assumePosixShell()
+    val sb = sandbox()
+    try
+      // 现场模型（2026-12-01 复发）：python3/python 均为商店存根（rc=49）、py 缺失（rc=127）
+      stub(sb, "python3", 49); stub(sb, "python", 49); stub(sb, "py", 127)
+      val (code, out) = run(build(), sb)
+      assertRefused(sb, code, out)
+      val line = out.linesIterator.find(_.contains(Marker)).getOrElse("")
+      assert(line.contains("python3:rc=49"), line)
+      assert(line.contains("python:rc=49"), line)
+      assert(line.contains("py-3:rc=127"), line)
+    finally drop(sb)
+  }
+
+  test("JVM 侧拒绝文案透传 marker 原行；拿不到原行退回旧静态句") {
+    val line =
+      "REMOTE_SCAFFOLD_PYTHON_UNAVAILABLE: python3 >= 3.6 is required (tried: python3:rc=49 python:rc=49 py -3:rc=127)"
+    val msg = RemoteScaffoldCommand.unavailableMessage("DESKTOP-V7EUCHT", """D:\dostel""", line)
+    assertEquals(
+      msg,
+      s"device 'DESKTOP-V7EUCHT', path 'D:\\dostel': $line",
+      msg
+    )
+    val fallback = RemoteScaffoldCommand.unavailableMessage("dev", "/p", "")
+    assert(fallback.contains("python3 >= 3.6 is unavailable; remote scaffold not started"), fallback)
+  }
+
   test("含空格与单引号的 workspace/device 逐字成为单个 argv（参数边界）") {
     assumePosixShell()
     val sb = sandbox()
@@ -237,7 +265,8 @@ class RemoteScaffoldCommandSpec extends munit.FunSuite:
     val command = build()
     println(s"SCAFFOLD COMMAND: $command")
     assert(!command.contains("eval"), command)
-    assert(command.contains("'py' '-3'"), command)
+    // py 组 argv 在条件与 payload 两处都逐字相邻（-3 不被拆坏）
+    assert(command.contains(",py-3 py -3; then py -3 -c"), command)
     assertEquals(command.split("elif").length, 3, command)
   }
 end RemoteScaffoldCommandSpec
