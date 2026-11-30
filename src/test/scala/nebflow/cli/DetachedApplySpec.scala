@@ -469,9 +469,9 @@ class DetachedApplySpec extends CatsEffectSuite:
     // PowerShell 严格 UTF-8 解码实证抛异常（evidence/strict-utf8-throw.out.txt）。
     val hex =
       "0d0acec4bcfebcd03a205c0d0ad6f7bb" +
-        "fac3fb3a20202020202020204445534b54" +
+        "fac3fb3a202020202020204445534b54" +
         "4f502d535045335544410d0ac8cecef1" +
-        "c3fb3a20202020202020205c5374616e64"
+        "c3fb3a202020202020205c5374616e64"
     val bytes = hex.grouped(2).map(Integer.parseInt(_, 16).toByte).toArray
     assertEquals(bytes.length, 64)
     assertEquals(
@@ -602,7 +602,7 @@ class DetachedApplySpec extends CatsEffectSuite:
         layout = DetachedApply.Layout.WinsortFlat,
         idempotentHit = false
       )
-      outcome <- SystemCommands.UpdateCommand.UpdateRun.twoPhaseLocal(
+      outcome <- UpdateCommand.UpdateRun.twoPhaseLocal(
         jar,
         stageOnly = false,
         resolveL = () => Some((bin / "stand.cmd").toString), // 沙箱安装根（无 current-version ⇒ winsort ⇒ promote 无写面）

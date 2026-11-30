@@ -185,7 +185,10 @@ object ProcessManager:
                 deps.pidListeningOn(p).filter(_ != java.lang.ProcessHandle.current().pid())
               }
           val listenerCmd = listener.flatMap(deps.readCmd)
-          ledgerVerdict(
+          // 显式期望类型：Right(pid)/Left(...) 各臂的 lub 会被 Scala 3 退化成
+          // Either[Any, Any]（Right[Nothing, Long] ⊔ Left[StopOutcome, Nothing]），
+          // 下游 `case Right(pid)` 的 pid 就成 Any——ascription 是单一修复点。
+          val verdict: Either[StopOutcome, Long] = ledgerVerdict(
             recorded = recorded,
             recordedAlive = recordedAlive,
             port = portOpt,
@@ -209,7 +212,8 @@ object ProcessManager:
               // 登记缺失 + 端口无人监听 = 真「没在跑」（幂等成功面，语义不变）。
               Left(StopOutcome.NotRunning)
             case LedgerVerdict.ForeignListener(p, lpid, cmd) =>
-              val detail = cmd.map(c => s"command: ${StaleProcessGuard.truncate(c)}").getOrElse("command line unreadable")
+              // ForeignListener 恒带可读命令行（不可证的外人走 UnverifiedListener）
+              val detail = s"command: ${StaleProcessGuard.truncate(cmd)}"
               Left(
                 StopOutcome.Refused(
                   s"the pid ledger (<root>/.pid) is missing but port $p is served by pid $lpid which is NOT a " +
@@ -223,6 +227,7 @@ object ProcessManager:
                     s"this instance ($why) — refusing, no signal; restore the ledger or stop it from its own face"
                 )
               )
+          verdict
         }
         .flatMap {
           case Left(early) => IO.pure(early)
@@ -281,28 +286,36 @@ object ProcessManager:
   ): LedgerVerdict =
     if recordedAlive then LedgerVerdict.Ours(recorded.get)
     else
-      (recorded, port, listener) match
-        case (_, Some(p), Some(lpid)) =>
-          listenerCmd match
-            case Some(cmd) if listenerVerifiedOurs(cmd, port, dataRoot) =>
-              LedgerVerdict.Ours(lpid)
-            case Some(cmd) =>
-              recorded match
-                case Some(pid) => LedgerVerdict.StaleButPortServed(pid, p)
-                case None      => LedgerVerdict.ForeignListener(p, lpid, cmd)
-            case None =>
-              recorded match
-                case Some(pid) => LedgerVerdict.StaleButPortServed(pid, p)
-                case None =>
-                  LedgerVerdict.UnverifiedListener(
-                    p,
-                    lpid,
-                    "command line unreadable (Windows foreign-pid shape or hardened sandbox)"
-                  )
-        case (_, _, None) =>
+      port match
+        case None =>
+          // 反查只在 stopHardened 的 portOpt.flatMap 里发生 ⇒ port=None 时
+          // listener 必为 None；分穷尽式仍显式处理（构造不变式不进类型）。
           recorded match
             case Some(pid) => LedgerVerdict.CleanableStale(pid)
             case None      => LedgerVerdict.NoListener
+        case Some(p) =>
+          listener match
+            case Some(lpid) =>
+              listenerCmd match
+                case Some(cmd) if listenerVerifiedOurs(cmd, port, dataRoot) =>
+                  LedgerVerdict.Ours(lpid)
+                case Some(cmd) =>
+                  recorded match
+                    case Some(pid) => LedgerVerdict.StaleButPortServed(pid, p)
+                    case None      => LedgerVerdict.ForeignListener(p, lpid, cmd)
+                case None =>
+                  recorded match
+                    case Some(pid) => LedgerVerdict.StaleButPortServed(pid, p)
+                    case None =>
+                      LedgerVerdict.UnverifiedListener(
+                        p,
+                        lpid,
+                        "command line unreadable (Windows foreign-pid shape or hardened sandbox)"
+                      )
+            case None =>
+              recorded match
+                case Some(pid) => LedgerVerdict.CleanableStale(pid)
+                case None      => LedgerVerdict.NoListener
 
   /**
    * 端口反查命中者的归属谓词：命令行含 nebflow.Main 且带与端口对应的
