@@ -4,6 +4,7 @@
 // chips, pure-badge notifications (no sound/banner/title — [U3]).
 import { t } from './i18n.js';
 import { fmBubbleRowClass } from './chatUi.js';
+import { bindComposerDrop } from './input/pasteDrop.js';
 // 消息条目统一批 2026-11-18：气泡节点 / 附件区 / footer 基座 / 叠卡 footer 分态
 // 四条腿的基座单点（chatItem.js）——本文件只给字段与排列变体。
 import { messageFooter, messageBubbleNode, attachmentArea, stackGroupFooter, stackCardFooter } from './chatItem.js';
@@ -1210,7 +1211,7 @@ export async function openConversation(conversationId, rowEl) {
   const conv = conversations.find(c => c.conversationId === conversationId);
   if (!conv) return;
   // Already shown in the main area: nothing to rebuild, the live window keeps its draft and position.
-  if (modalEls && modalEls.inMain && openConvId === conversationId) { modalEls.input.focus(); return; }
+  if (modalEls && modalEls.inMain && openConvId === conversationId) { modalEls.input.focus({ preventScroll: true }); return; }
   // 设备会话（MVP-1）：同窗骨架、另一条数据面（网关本机 dropbox 腿）⇒ 走设备分支。
   if (conv.kind === 'device') { openDeviceConversation(conv, rowEl); return; }
   triggeringRow = rowEl || null;
@@ -1232,7 +1233,7 @@ export async function openConversation(conversationId, rowEl) {
     renderMessages(chatMsgs);
     void refreshConvReceipts(conv); // R5 两格：回执面（E1）随开窗取一次（真相源）
     markConvRead(conv);
-    if (modalEls) modalEls.input.focus();
+    if (modalEls) modalEls.input.focus({ preventScroll: true });
     if (chatMsgs.length && oldestLoadedId > 1) probeOlderHistory(conversationId, oldestLoadedId);
     // TTL 过期 ⇒ 条目「可疑」⇒ 允许多补几页（仍全部是增量页，绝无尾窗）。
     await syncConversation(conversationId, { pages: cached.fresh ? 1 : MAX_SYNC_PAGES, trigger: 'open_cached' });
@@ -1265,7 +1266,7 @@ export async function openConversation(conversationId, rowEl) {
   renderMessages(chatMsgs);
   void refreshConvReceipts(conv); // R5 两格：回执面（E1）随开窗取一次（真相源）
   markConvRead(conv);
-  if (modalEls) modalEls.input.focus();
+  if (modalEls) modalEls.input.focus({ preventScroll: true });
   // 确定态 ①：本会话第一条 id = 表首 id(1) ⇒ 确定没有更早，探针无需发。
   // 否则后台探针（与首屏解耦：气泡已渲染，按钮命中后再插入）。
   if (chatMsgs.length && oldestLoadedId > 1) {
@@ -1807,16 +1808,12 @@ function renderChatModal(conv) {
   // 4b 腿 A 更新：附件**接收/呈现/下载**面本批已通（附件卡片 + 鉴权下载路由），
   // 但**本窗仍无发送入口**（发送面走 SendMessage 工具 / agent 腿）⇒ 该提示保留，
   // 文案已改为不误导的说法（原文「好友消息暂不支持附件」已不成立）。
-  overlay.addEventListener('dragover', (e) => {
-    if (hasFiles(e)) e.preventDefault();
-  });
-  overlay.addEventListener('drop', (e) => {
-    if (!hasFiles(e)) return;
-    e.preventDefault();
-    // 拖放与纸夹 = **同一实现**（同一 `dispatchFiles`）：闸位 / 上限 / 受理面三面同源，
-    // 禁两条腿各写一套（§4.1-#3）。不可用面（既非设备窗、又无附件寻址面）⇒ 可见提示，
-    // 静默吞文件不可接受（`messages.attachUnsupported` 键保留仅为兼容旧读数）。
-    dispatchFiles(conv, e.dataTransfer.files);
+  // 拖放与粘贴/纸夹 = **同一实现**（同一 `dispatchFiles` + 共享 `bindComposerDrop` 原语）：
+  // 闸位 / 上限 / 受理面三面同源，不可用面（既非设备窗、又无附件寻址面）⇒ 可见提示。
+  bindComposerDrop(overlay, {
+    highlightEl: bar,
+    activeClass: 'drag-over',
+    onFiles: (files) => dispatchFiles(conv, files),
   });
 
   // 发送入口**单一分派**（§4.1-#1）：`conv.kind` 的适配器选择只在本函数内出现一次 ——
@@ -6199,7 +6196,7 @@ export async function openChatWithFriend(friend) {
     triggeringConvId = null;
     openConvId = '__pending__' + friend.userId;
     renderChatModal(conv);
-    if (modalEls) modalEls.input.focus();
+    if (modalEls) modalEls.input.focus({ preventScroll: true });
     return;
   }
   openConversation(conv.conversationId, null);
@@ -7357,7 +7354,7 @@ function onDeviceMessageChanged(deviceId) {
  *  · 否则（peers 派生行 / 旧网关）：legacy dropbox 腿原样保留 —— 网关本机
  *    `~/.nebflow/dropbox/messages.json` 的全量帧（判红④的降级展示面）。 */
 async function openDeviceConversation(conv, rowEl) {
-  if (modalEls && modalEls.inMain && openConvId === conv.conversationId) { modalEls.input.focus(); return; }
+  if (modalEls && modalEls.inMain && openConvId === conv.conversationId) { modalEls.input.focus({ preventScroll: true }); return; }
   triggeringRow = rowEl || null;
   triggeringConvId = conv.conversationId;
   openConvId = conv.conversationId;
@@ -7373,7 +7370,7 @@ async function openDeviceConversation(conv, rowEl) {
     if (openConvId !== conv.conversationId) return;
     renderMessages(deviceMsgs);
     markDeviceConvRead(conv); // 窗开着 ⇒ 已读（同时触发回执读面刷新）
-    if (modalEls) modalEls.input.focus();
+    if (modalEls) modalEls.input.focus({ preventScroll: true });
     return;
   }
   const deviceId = conv.device.deviceId;
@@ -7389,7 +7386,7 @@ async function openDeviceConversation(conv, rowEl) {
   renderMessages(deviceMsgs);
   if (!hydrated && deviceHistoryPending(deviceId)) showFlowLoading(); // 无缓存 ⇒ 可见加载态
   requestDeviceHistory(deviceId);
-  if (modalEls) modalEls.input.focus();
+  if (modalEls) modalEls.input.focus({ preventScroll: true });
 }
 
 /** 设备行/联系人设备段的共用开窗入口（联系人面板与消息面板都调它）。 */

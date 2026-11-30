@@ -2782,6 +2782,7 @@ body:not(.mobile-layer) #profile-face-overlay {
   gap: var(--ds-space-2);
   min-width: 0;
   max-width: 100%;
+  overflow: hidden;
 }
 #header .fm-main-head > .fm-modal-avatar { zoom: 0.7; }   /* the 40px identity avatar becomes the header's 28px icon */
 #header .fm-main-head > .fm-modal-title { flex: 0 1 auto; align-items: center; min-width: 0; }

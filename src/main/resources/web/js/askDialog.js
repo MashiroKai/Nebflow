@@ -31,6 +31,7 @@
 import { h } from './dom.js';
 import { startWorklineDots, thinkingWorklineItem, startWorklineItem, worklineToolDetail, doneWorklineItem, failWorklineItem, removeWorkline } from './workline.js';
 import { askBubbleClass, chatComposerClass } from './chatUi.js';
+import { bindComposerPaste, bindComposerDrop } from './input/pasteDrop.js';
 import { createIconsIn } from './utils.js';
 import './mdRender.js';
 // 图片附件（ask 附图批）：压缩管线 = 主会话同款（input/attachments.js 单点导出），
@@ -415,30 +416,19 @@ export function createAskDialog(cfg) {
       wired = true;
       panel.addEventListener('click', (e) => e.stopPropagation());
       panel.addEventListener('pointerdown', (e) => e.stopPropagation());
-      // 粘贴图片进输入框 = 附图（纯文本粘贴零拦截，走浏览器默认；图片已消费则阻断冒泡防串入主会话）。
-      input.addEventListener('paste', (e) => {
-        const files = [];
-        for (const item of Array.from((e.clipboardData && e.clipboardData.items) || [])) {
-          if (item.kind === 'file' && /^image\//.test(item.type || '')) {
-            const f = item.getAsFile();
-            if (f) files.push(f);
-          }
-        }
-        if (!files.length) return;
-        e.preventDefault();
-        e.stopPropagation();
-        media.add(files);
+      // 粘贴/拖放图片 = 共享原语（js/input/pasteDrop.js），按 Ask 后端支持面限定 /^image\//（非图片与纯文本零拦截，阻断冒泡防串入画布/主会话）。
+      const isImageFile = (f) => /^image\//.test(f.type || '');
+      bindComposerPaste(input, {
+        filter: isImageFile,
+        stopPropagation: true,
+        onFiles: (files) => media.add(files),
       });
-      // 拖放图片到面板 = 附图（非图片文件不接，不拦浏览器默认；文件拖放阻断冒泡防串入画布/主会话）。
-      const hasFiles = (e) => !!(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files'));
-      panel.addEventListener('dragover', (e) => { if (hasFiles(e)) { e.preventDefault(); e.stopPropagation(); } });
-      panel.addEventListener('drop', (e) => {
-        if (!hasFiles(e)) return;
-        const files = Array.from(e.dataTransfer.files || []).filter((f) => /^image\//.test(f.type || ''));
-        if (!files.length) return;
-        e.preventDefault();
-        e.stopPropagation();
-        media.add(files);
+      bindComposerDrop(panel, {
+        filter: isImageFile,
+        stopPropagation: true,
+        highlightEl: inputRow,
+        activeClass: 'drag-over',
+        onFiles: (files) => media.add(files),
       });
       turnToggle = createTurnToggle({
         sendBtn: /** @type {HTMLElement} */ (send),

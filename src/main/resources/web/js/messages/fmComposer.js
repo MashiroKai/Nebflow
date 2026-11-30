@@ -42,6 +42,7 @@ import { getMicOrb } from '../micOrb.js';
 // 那一份契约（组字前置短路 → cascade → commitEnter），Shift+Enter 交还浏览器默认
 // 换行（textarea），本文件只留 `onSend` 接线；autosize 同走 `growComposerInput`。
 import { bindComposerKeys, growComposerInput, setComposerText, composerPlaceholder } from '../input/composer.js';
+import { bindComposerPaste } from '../input/pasteDrop.js';
 
 /**
  * 装配一条 fm 输入条（三面同款）。返回引用给宿主（messages.js）挂状态收敛。
@@ -232,6 +233,14 @@ export function buildFmComposer(opts) {
   // 期间每一个键都属于输入法（中文 IME 确认候选的 Enter 绝不触发发送），裸 Enter
   // 提交、Shift+Enter 走浏览器默认换行 —— 与主输入条逐条同序，禁本面另写一份判定。
   bindComposerKeys(input, { onSend: () => onSend() });
+  // ⑥ 粘贴附件 = 与主会话 / Ask 对话框同一底层原语（js/input/pasteDrop.js）：
+  //    纯文本粘贴零拦截（browser default → input 事件自增高 + onTextChange）；
+  //    剪贴板含图片/文件 ⇒ 走宿主 opts.onFiles（= dispatchFiles 单点，不可用面可见 toast）。
+  bindComposerPaste(input, {
+    stopPropagation: true,
+    isEnabled: () => !input.disabled,
+    onFiles: (files) => opts.onFiles(files),
+  });
 
   // 关窗收敛：光球面注销（渲染器 pause、contextlost 监听解绑）—— 与 stopVoice 同拍
   // 由宿主 closeChat 调用，零跨窗残留（渲染上下文不累积）。

@@ -4524,8 +4524,9 @@ onMessage('forkComplete', (msg, view) => {
       const f = fit(0);
       const center = centerEl();
       const mem = byId('memory-btn');
-      center.style.maxWidth = Math.max(f.need, f.safe) + 'px';
-      center.style.minWidth = (inContent(mem) ? mem.offsetWidth : 0) + 'px';
+      const isSocial = !!mainEl?.classList.contains('fm-social-main');
+      center.style.maxWidth = (isSocial ? Math.max(0, f.safe) : Math.max(f.need, f.safe)) + 'px';
+      center.style.minWidth = (isSocial ? 0 : (inContent(mem) ? mem.offsetWidth : 0)) + 'px';
       // Test observability contract (scripts/e2e-header-collision.cjs): the
       // settled cut + last measurements. Plain data — nothing reads it in
       // production code.
