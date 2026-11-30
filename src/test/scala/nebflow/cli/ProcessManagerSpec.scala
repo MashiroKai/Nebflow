@@ -36,8 +36,16 @@ class ProcessManagerSpec extends FunSuite:
       PathUtil.setDataRoot(original)
       os.remove.all(tmp)
 
+  /**
+   * C4 窄修（Gate F 批2 §五）：「死 pid」夹具的占位进程 —— POSIX `true` 逐字保持，
+   * Windows 臂 `cmd /c exit 0`（即刻退出码 0；探针 P3 实证，evidence/
+   * FixtureCarrierProbe.out.txt）。被测语义 = 死 pid 的记账，载体可换。
+   */
   private def deadPid(): Long =
-    val p = new ProcessBuilder("true").start()
+    val p =
+      if sys.props.getOrElse("os.name", "").toLowerCase.contains("win") then
+        new ProcessBuilder("cmd", "/c", "exit", "0").start()
+      else new ProcessBuilder("true").start()
     p.waitFor()
     p.pid()
 

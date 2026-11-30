@@ -52,11 +52,21 @@ class BashActivityBridgeSpec extends CatsEffectSuite:
       agentRegistry = registry
     )
 
+  private def isWin: Boolean = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+
+  /** 平台 null 设备（ProcessBuilder redirectInput；探针 P2 同宿主实证）。 */
+  private def devNull: String = if isWin then "nul" else "/dev/null"
+
   /** 启动真实进程，返回 proc 供 processRef 手动注入。 */
   private def startProc(cmd: String): IO[Process] =
     IO.blocking {
-      val pb = new ProcessBuilder("bash", "-c", cmd)
-      pb.redirectInput(new File("/dev/null"))
+      val pb =
+        if isWin then
+          // C4 窄修（Gate F 批2 §五）：Windows 无 bash —— D-2 的唯一调用形是
+          // 「python 忙循环」，直派 argv 等价载体，shell 包装仅 POSIX 需要。
+          new ProcessBuilder(pythonCmd, "-c", "while True: pass")
+        else new ProcessBuilder("bash", "-c", cmd)
+      pb.redirectInput(new File(devNull))
       pb.redirectOutput(ProcessBuilder.Redirect.DISCARD)
       pb.redirectError(ProcessBuilder.Redirect.DISCARD)
       pb.start()
@@ -66,11 +76,16 @@ class BashActivityBridgeSpec extends CatsEffectSuite:
    * 纯 sleep 进程（不经 bash——bash 启动开销 CPU 累计可能 ≥10ms，首轮采样
    * lastCpu=0 时误判 cpuActive，污染「零 CPU 不 touch」断言）。sleep 是原生
    * C 程序，启动开销 <1ms。
+   * C4 窄修：Windows 臂 = `ping -n N 127.0.0.1`（原生 ping、零输出、每 1s 一跳，
+   * 单窗 CPU ≪ 10ms 阈——保住 D-1 的「零进展」前提；`timeout /t` 因 stdin 重定向
+   * 限制排除）。探针 P2 实证（evidence/FixtureCarrierProbe.out.txt）。
    */
   private def startSleepProc(secs: Int): IO[Process] =
     IO.blocking {
-      val pb = new ProcessBuilder("sleep", secs.toString)
-      pb.redirectInput(new File("/dev/null"))
+      val pb =
+        if isWin then new ProcessBuilder("ping", "-n", (secs + 1).toString, "127.0.0.1")
+        else new ProcessBuilder("sleep", secs.toString)
+      pb.redirectInput(new File(devNull))
       pb.redirectOutput(ProcessBuilder.Redirect.DISCARD)
       pb.redirectError(ProcessBuilder.Redirect.DISCARD)
       pb.start()

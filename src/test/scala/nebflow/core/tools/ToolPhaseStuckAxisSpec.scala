@@ -88,11 +88,42 @@ class ToolPhaseStuckAxisSpec extends CatsEffectSuite:
       Behaviors.receiveMessage[AgentCommand](cmd => record.update(_ :+ cmd).as(loop))
     loop
 
-  /** 起一个真实进程（前台长跑命令的进程本体）。 */
+  /** 起一个真实进程（前台长跑命令的进程本体）。
+   *
+   * C4 窄修（Gate F 批2 §五）：POSIX 臂经 `bash -c` 逐字保持；Windows 臂在调用位
+   * 直派 argv 等价载体（无 bash、`nul` 替 `/dev/null`；python3/python/py 解析沿
+   * BashActivityBridgeSpec 同款惯例）。断言逐字不动；探针 P2 实证
+   * （evidence/FixtureCarrierProbe.out.txt）。
+   */
+  private def isWin: Boolean = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+
+  private def devNull: String = if isWin then "nul" else "/dev/null"
+
+  /** python 解释器解析（Windows 无 python3 可执行名 ⇒ python/py 回退；Mac 恒 python3）。 */
+  private lazy val pythonCmd: String =
+    List("python3", "python", "py")
+      .find { c =>
+        try
+          new ProcessBuilder(c, "--version").start().waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
+          true
+        catch case _: Throwable => false
+      }
+      .getOrElse("python3")
+
   private def startProc(cmd: String): IO[Process] =
     IO.blocking {
       val pb = new ProcessBuilder("bash", "-c", cmd)
-      pb.redirectInput(new File("/dev/null"))
+      pb.redirectInput(new File(devNull))
+      pb.redirectOutput(ProcessBuilder.Redirect.DISCARD)
+      pb.redirectError(ProcessBuilder.Redirect.DISCARD)
+      pb.start()
+    }
+
+  /** Windows 臂的直派 argv 载体（无 bash；`nul` 替 `/dev/null`）。 */
+  private def startProcWin(argv: List[String]): IO[Process] =
+    IO.blocking {
+      val pb = new ProcessBuilder(argv*)
+      pb.redirectInput(new File(devNull))
       pb.redirectOutput(ProcessBuilder.Redirect.DISCARD)
       pb.redirectError(ProcessBuilder.Redirect.DISCARD)
       pb.start()
@@ -167,7 +198,9 @@ class ToolPhaseStuckAxisSpec extends CatsEffectSuite:
       resources = mkResources(registry)
       ctx = ToolContext(projectRoot = "/tmp", sessionId = Some(Sid), sharedResources = Some(resources))
       // sleep-like 前台命令：驱动桥的 hasProgress 分支（确定性，不依赖 CPU 采样）
-      proc <- startProc("sleep 30")
+      proc <-
+        if isWin then startProcWin(List("ping", "-n", "31", "127.0.0.1")) // sleep 的 Windows 等价占位
+        else startProc("sleep 30")
       _ <- runBridge(proc, ctx, sessionKey, "sleep 30", ticks = 2)
         .guarantee(IO(proc.destroyForcibly()))
       after <- recordOf(registry)
@@ -228,7 +261,9 @@ class ToolPhaseStuckAxisSpec extends CatsEffectSuite:
           )
         )
         // 真进程：零输出、CPU 持续动（事故同象限：dev server 形态）
-        proc <- startProc("python3 -c 'while True: pass'")
+        proc <-
+          if isWin then startProcWin(List(pythonCmd, "-c", "while True: pass"))
+          else startProc("python3 -c 'while True: pass'")
         _ <- runBridge(
           proc,
           ctx = ToolContext(

@@ -99,6 +99,16 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
   private def get(rt: org.http4s.HttpRoutes[IO], path: String) =
     rt(Request[IO](Method.GET, Uri.unsafeFromString(path))).value.unsafeRunSync()
 
+  /**
+   * C7 窄修（Gate F 批2 §五）：query 里的路径值一律走仓内正规编码
+   * [[nebflow.core.PathParamCodec.encode]]（作者令 2026-09-18「filesystem path ⇄ URL
+   * query 的 ONE source of truth」；生产判定链 `NfFilePolicy` 经 `candidates` 消费该形态）。
+   * 裸插值 `${f}` 在 Windows 8.3 短路径宿主（TEMP=D:\STAND-~3）下含反斜杠 ⇒
+   * `Uri.unsafeFromString` ParseFailure —— 是夹具形态缺口，不是路由行为缺口；
+   * 编码后生产语义零改动。先例：NfTicketRoutesSpec `url()` 同位用法。
+   */
+  private def url(path: Path): String = nebflow.core.PathParamCodec.encode(path.toString)
+
   private def headerOf(resp: org.http4s.Response[IO], name: String): String =
     resp.headers.get(org.typelevel.ci.CIString(name)).map(_.head.value).getOrElse("")
 
@@ -111,7 +121,7 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
   test("missing ticket → 401 with X-Nf-Reason") {
     withTempCache { cache =>
       withSeedFile("a.pptx", "PK".getBytes) { (f, _) =>
-        val resp = get(routes(noLegs, cache), s"/api/nf-office?path=${f}").get
+        val resp = get(routes(noLegs, cache), s"/api/nf-office?path=${url(f)}").get
         assertEquals(resp.status, Status.Unauthorized)
         assertEquals(headerOf(resp, "X-Nf-Reason"), "missing-ticket")
       }
@@ -129,7 +139,7 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
   test("unsupported extension → 415 unsupported-type") {
     withTempCache { cache =>
       withSeedFile("notes.txt", "hi".getBytes) { (f, ticket) =>
-        val resp = get(routes(noLegs, cache), s"/api/nf-office?path=${f}&ticket=$ticket").get
+        val resp = get(routes(noLegs, cache), s"/api/nf-office?path=${url(f)}&ticket=$ticket").get
         assertEquals(resp.status, Status.UnsupportedMediaType)
         assertEquals(headerOf(resp, "X-Nf-Reason"), "unsupported-type")
       }
@@ -139,7 +149,7 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
   test("converter absent → 501 converter-absent") {
     withTempCache { cache =>
       withSeedFile("deck.pptx", "PK".getBytes) { (f, ticket) =>
-        val resp = get(routes(noLegs, cache), s"/api/nf-office?path=${f}&ticket=$ticket").get
+        val resp = get(routes(noLegs, cache), s"/api/nf-office?path=${url(f)}&ticket=$ticket").get
         assertEquals(resp.status, Status.NotImplemented)
         assertEquals(headerOf(resp, "X-Nf-Reason"), "converter-absent")
       }
@@ -151,7 +161,7 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
       withSeedFile("deck.pptx", "PK".getBytes) { (f, ticket) =>
         val ledger = Ledger()
         val rt = routes(legsOf(List(pdfLeg(ledger))), cache)
-        val resp = get(rt, s"/api/nf-office?path=${f}&ticket=$ticket").get
+        val resp = get(rt, s"/api/nf-office?path=${url(f)}&ticket=$ticket").get
         assertEquals(resp.status, Status.Ok)
         assertEquals(headerOf(resp, "X-Nf-Office-Converter"), "fake-pdf")
         assertEquals(headerOf(resp, "X-Nf-Office-Cache"), "miss")
@@ -167,8 +177,8 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
       withSeedFile("deck.pptx", "PK".getBytes) { (f, ticket) =>
         val ledger = Ledger()
         val rt = routes(legsOf(List(pdfLeg(ledger))), cache)
-        val r1 = get(rt, s"/api/nf-office?path=${f}&ticket=$ticket").get
-        val r2 = get(rt, s"/api/nf-office?path=${f}&ticket=$ticket").get
+        val r1 = get(rt, s"/api/nf-office?path=${url(f)}&ticket=$ticket").get
+        val r2 = get(rt, s"/api/nf-office?path=${url(f)}&ticket=$ticket").get
         assertEquals(r1.status, Status.Ok)
         assertEquals(r2.status, Status.Ok)
         assertEquals(headerOf(r2, "X-Nf-Office-Cache"), "hit")
@@ -182,11 +192,11 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
       withSeedFile("deck.pptx", "PK".getBytes) { (f, ticket) =>
         val ledger = Ledger()
         val rt = routes(legsOf(List(pdfLeg(ledger))), cache)
-        assertEquals(get(rt, s"/api/nf-office?path=${f}&ticket=$ticket").get.status, Status.Ok)
+        assertEquals(get(rt, s"/api/nf-office?path=${url(f)}&ticket=$ticket").get.status, Status.Ok)
         // bump mtime by a whole second (mtime resolution safety)
         val p = f.toFile
         p.setLastModified(p.lastModified() + 5000)
-        val r2 = get(rt, s"/api/nf-office?path=${f}&ticket=$ticket").get
+        val r2 = get(rt, s"/api/nf-office?path=${url(f)}&ticket=$ticket").get
         assertEquals(headerOf(r2, "X-Nf-Office-Cache"), "hit")
         assertEquals(ledger.count, 1)
       }
@@ -198,7 +208,7 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
       withSeedFile("deck.pptx", "PK".getBytes) { (f, ticket) =>
         val ledger = Ledger()
         val rt = routes(legsOf(List(failingLeg(ledger), pngLeg(ledger, "qlmanage"))), cache)
-        val resp = get(rt, s"/api/nf-office?path=${f}&ticket=$ticket").get
+        val resp = get(rt, s"/api/nf-office?path=${url(f)}&ticket=$ticket").get
         assertEquals(resp.status, Status.Ok)
         assertEquals(headerOf(resp, "X-Nf-Office-Converter"), "qlmanage")
         assertEquals(resp.contentType.map(_.mediaType.subType), Some("png"))
@@ -212,7 +222,7 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
       withSeedFile("deck.pptx", "PK".getBytes) { (f, ticket) =>
         val ledger = Ledger()
         val rt = routes(legsOf(List(failingLeg(ledger), failingLeg(ledger, "failing2"))), cache)
-        val resp = get(rt, s"/api/nf-office?path=${f}&ticket=$ticket").get
+        val resp = get(rt, s"/api/nf-office?path=${url(f)}&ticket=$ticket").get
         assertEquals(resp.status, Status.BadGateway)
         assertEquals(headerOf(resp, "X-Nf-Reason"), "conversion-failed")
       }
@@ -223,7 +233,7 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
     withTempCache { cache =>
       withSeedFile("deck.pptx", "PK".getBytes) { (f, _) =>
         val other = store.issue("spec", "/some/other/file.pptx").unsafeRunSync().token
-        val resp = get(routes(noLegs, cache), s"/api/nf-office?path=${f}&ticket=$other").get
+        val resp = get(routes(noLegs, cache), s"/api/nf-office?path=${url(f)}&ticket=$other").get
         assertEquals(resp.status, Status.Forbidden)
         assertEquals(headerOf(resp, "X-Nf-Reason"), "path-mismatch")
       }

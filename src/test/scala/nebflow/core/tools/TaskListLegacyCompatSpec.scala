@@ -88,8 +88,19 @@ class TaskListLegacyCompatSpec extends FunSuite:
   /** 旧顶层：`version` + `tasks`，**无 `nextId`**。 */
   private def legacyDoc: String = s"""{"version":1,"tasks":[$legacyEntry,$legacyEntry2,$legacyEntry3]}"""
 
+  /**
+   * C4 窄修（Gate F 批2 §五）：旧件 sha 记账的载体替换 —— 原外部载体 `shasum`
+   * 是 POSIX 工具（Windows CreateProcess error=2）；被测语义是「legacy doc 的 sha
+   * 记账一致性」，与哈希载体无关。进程内 MessageDigest 同算法同输出形态（小写 hex
+   * 首列 == `shasum -a 256` 首列；== certutil 哈希行，探针 P7 实证，
+   * evidence/FixtureCarrierProbe.out.txt）。
+   */
   private def sha(p: os.Path): String =
-    os.proc("shasum", "-a", "256", p.toString).call().out.text().trim.split(" ").head
+    java.security.MessageDigest
+      .getInstance("SHA-256")
+      .digest(os.read.bytes(p))
+      .map(b => f"$b%02x")
+      .mkString
 
   // ===== ① 旧 9 键零迁移解码 =====
 
