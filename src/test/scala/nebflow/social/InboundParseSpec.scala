@@ -108,11 +108,15 @@ class InboundParseSpec extends FunSuite:
     assertEquals(InboundParse.unrecognized("image", "om_9", """{"image_key":"img_v2_abc"}"""), expected)
   }
 
-  test("IP-9b every non-text, non-post type lands in the placeholder") {
-    assertEquals(
-      InboundParse.bodyOf("file", "om_10", """{"file_key":"file_v2_x"}"""),
-      Option(InboundParse.unrecognized("file", "om_10", """{"file_key":"file_v2_x"}"""))
-    )
+  test("IP-9b file has its own arm since the feishu-inbound-file batch; the truly unknown still land in the placeholder") {
+    // feishu-inbound-file 批（2026-11-30）: `file` left the placeholder class
+    // the same way `image` did (feishu-inbound-image batch) — the channel's
+    // file arm owns the body, so the parse layer answers None. The OLD
+    // assertion here pinned file → placeholder, which was exactly the defect
+    // that batch removes (the 2026-11-30 09:17 incident: a Feishu file reached
+    // the session as 「[未识别的消息类型：file] message_id=om_…」 and no
+    // download ever fired).
+    assertEquals(InboundParse.bodyOf("file", "om_10", """{"file_key":"file_v2_x"}"""), None)
     assert(InboundParse.bodyOf("sticker", "om_11", "{}").exists(_.contains("[未识别的消息类型：sticker]")))
   }
 
