@@ -115,6 +115,7 @@ function createCanvasWriterClient(transport) {
 const canvasTabInstanceId = globalThis.crypto?.randomUUID?.() || `tab-${Date.now()}-${Math.random()}`;
 const canvasIdentity = () => ({ clientId: deviceClientId(), tabInstanceId: canvasTabInstanceId });
 let localUnsynced = false;
+let lastAckedPayloadJson = null;
 function writerChanged(role, lost = false) {
   // A writer transition is not proof of another console. Preserve local data
   // without presenting the console conflict dialog.
@@ -130,6 +131,7 @@ function writerChanged(role, lost = false) {
     serverPersistTimer = null;
     pendingPersistPayload = null;
     persistDirty = false;
+    lastAckedPayloadJson = null;
   }
 }
 // 保存失败**静默**保留（作者令 2026-11-22 20:41「删掉这个弹窗」）：不弹任何通知；
@@ -1407,7 +1409,7 @@ export function openTab(id, title, opts = {}) {
   // =这次复活变永久复活（2026-10-27 11:19 33 个已关页签被自动重开并永久
   // 固化的根因链）。显式打开（用户点开）不走此闸，重开账照落（见下方
   // journal 块），墓碑按时间戳让位 —— 「显式重开才恢复」原语义不变。
-  if (noRevive && tombstoneGateActive(id)) return null;
+  if (noRevive && tombstoneGateActive(id, opts.absPath || '', device || '')) return null;
 
   // VS Code preview behavior: opening a new preview tab replaces the
   // existing preview tab in the same group (if any). Pinned tabs are not
@@ -1424,7 +1426,7 @@ export function openTab(id, title, opts = {}) {
         oldEntry.tabEl.remove();
         tabs.delete(oldPreviewId);
         const wasReaderLocal = readerLocalTabs.delete(oldPreviewId);
-        if (!wasReaderLocal && canvasWriter.role() === 'writer' && !localUnsynced) recordTombstone(oldPreviewId);
+        if (!wasReaderLocal && !localUnsynced) recordTombstone(oldPreviewId, oldEntry);
         previewTabs.delete(previewKey);
         persistTabs();
       }
@@ -1484,12 +1486,23 @@ export function openTab(id, title, opts = {}) {
   // 带墓碑、缓存会被陈旧窗口回写）。恢复腿（noRevive）不落账；显式腿落账并
   // 同步镜像本会话墓碑的 reopenedAt（服务端同款时间戳裁决，localStorage 里
   // 的墓碑账随之保持有效态，跨会话恢复过滤才有正确判据）。
-  if (!noRevive && canvasWriter.role() === 'writer' && !localUnsynced) {
+  if (!noRevive && !localUnsynced) {
     const reopenedAt = Date.now();
     sessionReopens.set(id, { id, reopenedAt });
     const st = sessionTombstones.get(id);
     if (st && reopenedAt > st.closedAt) sessionTombstones.set(id, { ...st, reopenedAt });
     knownActiveTombstones.delete(id);
+    const ck = canonicalKeyForTombstone(id, opts.absPath || '', device || '');
+    if (ck) {
+      knownActiveCanonicalTombstones.delete(ck);
+      for (const [tid, tst] of sessionTombstones) {
+        if (tst._canonKey === ck && reopenedAt > tst.closedAt) {
+          sessionTombstones.set(tid, { ...tst, reopenedAt });
+          sessionReopens.set(tid, { id: tid, reopenedAt });
+          knownActiveTombstones.delete(tid);
+        }
+      }
+    }
   }
   if (sessionReopens.size > SESSION_LEDGER_CAP) {
     sessionReopens.delete(sessionReopens.keys().next().value); // 最旧
@@ -1552,7 +1565,7 @@ function teardownTab(id, opts = {}) {
   entry.tabEl.remove();
   tabs.delete(id);
   const wasReaderLocal = readerLocalTabs.delete(id);
-  if (!opts.silent && !wasReaderLocal && canvasWriter.role() === 'writer') recordTombstone(id);
+  if (!opts.silent && !wasReaderLocal && !localUnsynced) recordTombstone(id, entry);
   for (const [k, v] of previewTabs) { if (v === id) previewTabs.delete(k); }
   persistTabs();
   deckNotifyRemoved(id);
@@ -2055,6 +2068,7 @@ export function setActiveTab(id) {
     pendingLocalActivation = { id, at: Date.now(), generation: ++activationGeneration };
     lateSyncActive = null;
   }
+  const prevActiveId = activeTabId;
   activeTabId = id;
   tabs.forEach(t => {
     t.paneEl.classList.toggle('active', t.id === id);
@@ -2088,7 +2102,7 @@ export function setActiveTab(id) {
     activated.tabEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
   }
   document.dispatchEvent(new CustomEvent('canvas-tab-switched', { detail: { id } }));
-  persistTabs();
+  if (prevActiveId !== id) persistTabs();
   syncCanvasPanelButtons();
 
   // 自动刷新（迟滞引擎）：后台布防的变更若静默窗（含最小间隔）已满，切到前台
@@ -2731,7 +2745,7 @@ export async function openWorkspaceItem(item) {
       oldEntry.tabEl.remove();
       tabs.delete(oldPreviewId);
       const wasReaderLocal = readerLocalTabs.delete(oldPreviewId);
-      if (!wasReaderLocal && canvasWriter.role() === 'writer' && !localUnsynced) recordTombstone(oldPreviewId);
+      if (!wasReaderLocal && !localUnsynced) recordTombstone(oldPreviewId, oldEntry);
       previewTabs.delete(itemPreviewKey);
       persistTabs();
     }
@@ -4695,7 +4709,7 @@ function deckCloseOthers(keepId) {
     entry.paneEl.remove();
     entry.tabEl.remove();
     tabs.delete(id);
-    recordTombstone(id); // #910: 关闭其他=每张被关卡都是显式关闭意图
+    recordTombstone(id, entry); // #910: 关闭其他=每张被关卡都是显式关闭意图
     for (const [k, v] of previewTabs) { if (v === id) previewTabs.delete(k); }
   }
   activeTabId = keepId;
@@ -6475,17 +6489,41 @@ const SESSION_LEDGER_CAP = 2000;     // 与服务端 MaxTombstoneInput 一致
 // 参与本会话的恢复闸（tombstoneGateActive）与迟到清扫（suppressTombstonedTabs）
 // ——修「先恢复、后到墓碑压不掉」的时序洞。
 const knownActiveTombstones = new Set();
+const knownActiveCanonicalTombstones = new Set();
+
+function canonicalKeyForTombstone(id, absPath = '', device = '') {
+  if (absPath) {
+    const ck = canonicalFileKey(absPath, device);
+    if (ck) return ck;
+  }
+  if (typeof id === 'string' && id.startsWith('file:')) {
+    return canonicalFileKey(id.slice(5), device);
+  }
+  return '';
+}
 
 /** 生效墓碑闸：id 是否带着「本端已知的生效关闭意图」。三源：
  *  ① 服务端 GET 播种的 knownActiveTombstones（权威）；
  *  ② 本会话关闭账 sessionTombstones（未被本会话更晚重开压掉）；
  *  ③ 由调用方把 localStorage/服务端存档自带墓碑并入（activeTombstoneIds）。 */
-function tombstoneGateActive(id) {
+function tombstoneGateActive(id, absPath = '', device = '') {
   if (knownActiveTombstones.has(id)) return true;
+  const ck = canonicalKeyForTombstone(id, absPath, device);
+  if (ck && knownActiveCanonicalTombstones.has(ck)) return true;
   const st = sessionTombstones.get(id);
-  if (!st) return false;
-  const r = sessionReopens.get(id);
-  return !r || r.reopenedAt <= st.closedAt;
+  if (st) {
+    const r = sessionReopens.get(id);
+    if (!r || r.reopenedAt <= st.closedAt) return true;
+  }
+  if (ck) {
+    for (const [tid, tst] of sessionTombstones) {
+      if (tst._canonKey === ck) {
+        const r = sessionReopens.get(tid);
+        if (!r || r.reopenedAt <= tst.closedAt) return true;
+      }
+    }
+  }
+  return false;
 }
 
 /** 从一份存档（localStorage 记录 / 服务端 GET）提取生效墓碑 id 集：条目
@@ -6508,15 +6546,55 @@ function activeTombstoneIdsFrom(data) {
   return ids;
 }
 
+function activeTombstoneCanonKeysFrom(data) {
+  const keys = new Set(knownActiveCanonicalTombstones);
+  for (const [id, st] of sessionTombstones) {
+    const r = sessionReopens.get(id);
+    if ((!r || r.reopenedAt <= st.closedAt) && st._canonKey) keys.add(st._canonKey);
+  }
+  const recs = Array.isArray(data?.tombstones) ? data.tombstones : [];
+  const ckLatest = new Map();
+  for (const t of recs) {
+    if (!t || typeof t.id !== 'string' || !t.id) continue;
+    const ck = canonicalKeyForTombstone(t.id);
+    if (!ck) continue;
+    const closedAt = typeof t.closedAt === 'number' ? t.closedAt : 0;
+    const reopenedAt = typeof t.reopenedAt === 'number' ? t.reopenedAt : -Infinity;
+    const prev = ckLatest.get(ck);
+    ckLatest.set(ck, {
+      closedAt: prev ? Math.max(prev.closedAt, closedAt) : closedAt,
+      reopenedAt: prev ? Math.max(prev.reopenedAt, reopenedAt) : reopenedAt,
+    });
+  }
+  for (const [ck, ts] of ckLatest) {
+    if (ts.closedAt > ts.reopenedAt) keys.add(ck);
+    else keys.delete(ck);
+  }
+  return keys;
+}
+
 /** 服务端 GET 到达后播种生效墓碑集合（权威覆盖）。 */
 function seedKnownTombstones(data) {
   const recs = Array.isArray(data?.tombstones) ? data.tombstones : [];
+  const ckLatest = new Map();
   for (const t of recs) {
     if (!t || typeof t.id !== 'string' || !t.id) continue;
     const closedAt = typeof t.closedAt === 'number' ? t.closedAt : 0;
     const reopenedAt = typeof t.reopenedAt === 'number' ? t.reopenedAt : -Infinity;
     if (closedAt > reopenedAt) knownActiveTombstones.add(t.id);
     else knownActiveTombstones.delete(t.id);
+    const ck = canonicalKeyForTombstone(t.id);
+    if (ck) {
+      const prev = ckLatest.get(ck);
+      ckLatest.set(ck, {
+        closedAt: prev ? Math.max(prev.closedAt, closedAt) : closedAt,
+        reopenedAt: prev ? Math.max(prev.reopenedAt, reopenedAt) : reopenedAt,
+      });
+    }
+  }
+  for (const [ck, ts] of ckLatest) {
+    if (ts.closedAt > ts.reopenedAt) knownActiveCanonicalTombstones.add(ck);
+    else knownActiveCanonicalTombstones.delete(ck);
   }
 }
 
@@ -6526,9 +6604,11 @@ function seedKnownTombstones(data) {
   *  重开账在途，服务端墓碑即将让位）。 */
 function suppressTombstonedTabs() {
   let removed = 0;
-  for (const id of [...tabs.keys()]) {
-    if (!tombstoneGateActive(id)) continue;
+  for (const [id, entry] of [...tabs]) {
+    if (!tombstoneGateActive(id, entry?.absPath || '', entry?.device || '')) continue;
     if (sessionReopens.has(id)) continue;
+    const ck = canonicalKeyForTombstone(id, entry?.absPath || '', entry?.device || '');
+    if (ck && [...sessionReopens.values()].some(r => canonicalKeyForTombstone(r.id) === ck)) continue;
     teardownTab(id, { silent: true });
     removed++;
   }
@@ -6538,10 +6618,26 @@ function suppressTombstonedTabs() {
 // 所有显式关闭路径的记账点（× 按钮 / deck 侧滑 / 关闭其他 / 预览替换——
 // 各站点在 tabs.delete 后、persistTabs 前调用）。拖拽排序与文件改名不是
 // 关闭（tabs 重建/换 id），不记账。
-function recordTombstone(id) {
+function recordTombstone(id, entry = null) {
   if (!id) return;
-  sessionTombstones.set(id, { id, closedAt: Date.now(), dev: navigator.platform || 'unknown' });
+  const closedAt = Date.now();
+  const ck = canonicalKeyForTombstone(id, entry?.absPath || '', entry?.device || '');
+  sessionTombstones.set(id, {
+    id,
+    closedAt,
+    dev: navigator.platform || 'unknown',
+    ...(ck ? { _canonKey: ck } : {}),
+  });
   knownActiveTombstones.add(id); // 本会话关闭意图即刻参与恢复闸
+  if (ck) {
+    knownActiveCanonicalTombstones.add(ck);
+    for (const [tid, tst] of sessionTombstones) {
+      if (tid !== id && tst._canonKey === ck) {
+        sessionTombstones.set(tid, { ...tst, closedAt });
+        knownActiveTombstones.add(tid);
+      }
+    }
+  }
   if (sessionTombstones.size > SESSION_LEDGER_CAP) {
     sessionTombstones.delete(sessionTombstones.keys().next().value); // 最旧
   }
@@ -6607,7 +6703,10 @@ function persistTabs() {
     const payload = { v: 2, tabs: serializable };
     if (activeTabId && !readerLocalTabs.has(activeTabId)) payload.activeTabId = activeTabId;
     // #910: 附带本会话关闭/重开意图账（服务端墓碑合并；账幂等可重放）。
-    if (sessionTombstones.size > 0) payload.tombstones = [...sessionTombstones.values()];
+    const wireTombstones = sessionTombstones.size > 0
+      ? [...sessionTombstones.values()].map(({ _canonKey, ...rest }) => rest)
+      : null;
+    if (wireTombstones) payload.tombstones = wireTombstones;
     if (sessionReopens.size > 0) payload.reopened = [...sessionReopens.values()];
     // localStorage 仅作降级缓存（Safari 无痕/清空后仍可从服务端恢复）。
     // #910 追补（2026-10-27）：缓存必须自带墓碑账 —— 缓存写入不受服务端
@@ -6615,10 +6714,19 @@ function persistTabs() {
     // 腿无从识别关闭意图，页签每次加载复活一次（本次报障链）。重开镜像进
     // tombstones 条目（openTab 显式腿已并入），跨会话重开态判据正确。
     const lsRecord = { v: 2, tabs: serializable, activeTabId: readerLocalTabs.has(activeTabId) ? null : activeTabId };
-    if (sessionTombstones.size > 0) lsRecord.tombstones = [...sessionTombstones.values()];
+    if (wireTombstones) lsRecord.tombstones = wireTombstones;
     localStorage.setItem(LS_TABS_KEY, JSON.stringify(lsRecord));
     console.log('[persistTabs] saved', serializable.length, 'tabs', serializable.map(t => t.id));
     // F1 (2026-08-30 作者裁定 + 方案 §8.4 F1): 服务端权威存档，防抖 PUT。
+    const payloadJson = JSON.stringify(payload);
+    if (!persistDirty && payloadJson === lastAckedPayloadJson) {
+      if (serverPersistTimer) {
+        clearTimeout(serverPersistTimer);
+        serverPersistTimer = null;
+      }
+      pendingPersistPayload = null;
+      return;
+    }
     scheduleServerPersist(payload);
   } catch (e) { /* storage full — non-critical */ }
 }
@@ -6649,9 +6757,12 @@ function scheduleServerPersist(payload) {
 // Bearer 头，而 /api/canvas-tabs 走 withAuth（无 token 会 403）。
 function sendServerPersist(payload, keepalive) {
   if (!payload) return;
+  const payloadJson = JSON.stringify(payload);
+  if (!persistDirty && payloadJson === lastAckedPayloadJson) return;
   canvasWriter.put(payload)
     .then((ok) => {
       if (ok) {
+        lastAckedPayloadJson = payloadJson;
         persistDirty = false;
         if (pendingLocalActivation &&
             persistActivationGeneration.get(payload) === pendingLocalActivation.generation) {
@@ -6805,7 +6916,8 @@ function sendFileRestoreRequests(fileTabs) {
     if (existing && existing._lazyState !== 'loading') return false;
     const rKey = canonicalFileKey(t.absPath, t.device || '') || t.absPath;
     if (requestedFilePaths.has(rKey) || requestedFilePaths.has(t.absPath)) return false;
-    return !tombstoneGateActive(t.id) && !tombstoneGateActive(`file:${t.absPath}`);
+    return !tombstoneGateActive(t.id, t.absPath || '', t.device || '') &&
+      !tombstoneGateActive(`file:${t.absPath}`, t.absPath || '', t.device || '');
   });
   if (fresh.length === 0) return;
   fresh.forEach((t) => requestedFilePaths.add(canonicalFileKey(t.absPath, t.device || '') || t.absPath));
@@ -6869,7 +6981,12 @@ function restoreFromData(data, opts = {}) {
   // 且缓存写入不受服务端过滤（陈旧窗口回写会把已关页签写回缓存）。不过滤
   // 就是每次加载复活一次。全被压掉时如实返回 false（交 main.js 兜底）。
   const activeIds = activeTombstoneIdsFrom(data);
-  const aliveRaw = data.tabs.filter((t) => t && t.id && !activeIds.has(t.id));
+  const activeCanonKeys = activeTombstoneCanonKeysFrom(data);
+  const aliveRaw = data.tabs.filter((t) => {
+    if (!t || !t.id || activeIds.has(t.id)) return false;
+    const ck = canonicalKeyForTombstone(t.id, t.absPath || '', t.device || '');
+    return !ck || !activeCanonKeys.has(ck);
+  });
   const { deduped: alive, idRemap } = dedupeArchiveTabs(aliveRaw);
   if (alive.length === 0) return false;
   // Retired panel types (legacy Teams/Flows, 2026-09-05) never re-open —
@@ -6935,7 +7052,7 @@ function reconcileFromServer(serverData, opts = {}) {
     if (tab.type === 'teams' || tab.type === 'flows') continue;
     // #910 追补：命中生效墓碑一律不开（服务端已过滤，此为纵深防御——
     // 播种集合与响应不一致的窗口期也不复活）。
-    if (tombstoneGateActive(tab.id)) continue;
+    if (tombstoneGateActive(tab.id, tab.absPath || '', tab.device || '')) continue;
     if (present.has(tab.id)) { readerLocalTabs.delete(tab.id); continue; }
     if (tab.absPath) {
       const existing = findTabByFileIdentity(tab.absPath, tab.device || '');
@@ -7102,9 +7219,10 @@ function applyLiveTabsFrame(data) {
         ? localIntent.id
         : (typeof data.activeTabId === 'string' ? resolveArchiveTabId(data, data.activeTabId) : null);
       if (want) {
+        const wantTab = Array.isArray(data?.tabs) ? data.tabs.find(t => t && t.id === want) : null;
         if (tabs.has(want)) {
           if (activeTabId !== want) setActiveTab(want);
-        } else if (!tombstoneGateActive(want)) {
+        } else if (!tombstoneGateActive(want, wantTab?.absPath || '', wantTab?.device || '')) {
           lateSyncActive = { id: want, at: Date.now() }; // 文件签在途：落地时守卫接管
         }
       }

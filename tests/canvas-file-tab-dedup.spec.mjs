@@ -327,3 +327,50 @@ test('restore: duplicate entries in persisted archive deduplicate on reload and 
   }
   console.log('[#3380-obs] tabsInfo=', JSON.stringify(tabsInfo), 'askErrors=', JSON.stringify(client.askErrors));
 });
+
+test('close: closing a Windows file tab suppresses slash alias across reload and avoids idle PUT storm', async () => {
+  const { page } = client;
+  const winBackslash = join(server.wsDir, 'alpha.md').replace(/\//g, '\\');
+  const winForward = winBackslash.replace(/\\/g, '/');
+  const subForward = join(server.wsDir, 'sub', 'alpha.md').replace(/\\/g, '/');
+
+  // Seed canvas_tabs.json directly with pre-existing backslash + forward-slash duplicates
+  writeFileSync(join(server.data, 'canvas_tabs.json'), JSON.stringify({
+    v: 2,
+    tabs: [
+      { id: `file:${winBackslash}`, title: 'alpha.md', type: 'markdown', absPath: winBackslash, pinned: false, closable: true },
+      { id: `file:${winForward}`, title: 'alpha.md', type: 'markdown', absPath: winForward, pinned: true, closable: true },
+      { id: `file:${subForward}`, title: 'sub-alpha.md', type: 'markdown', absPath: subForward, pinned: true, closable: true },
+    ],
+    activeTabId: `file:${winForward}`,
+    tombstones: [],
+  }));
+
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#activity-bar', { state: 'attached', timeout: 30000 });
+  await expect.poll(() => getTabCount(page)).toBe(2);
+
+  let putCount = 0;
+  const onReq = (req) => {
+    if (req.method() === 'PUT' && req.url().includes('/api/canvas-tabs')) putCount++;
+  };
+  page.on('request', onReq);
+
+  // Close the deduplicated alpha.md tab
+  const alphaTab = page.locator('.canvas-tab', { hasText: 'alpha.md' }).first();
+  await alphaTab.locator('.canvas-tab-close').dispatchEvent('click');
+  await expect.poll(() => getTabCount(page)).toBe(1);
+
+  // Wait > 2x debounce window (500ms) and verify no repeated PUT storm
+  await page.waitForTimeout(1600);
+  page.off('request', onReq);
+  expect(putCount).toBeLessThanOrEqual(1);
+
+  // Reload and verify neither backslash nor forward-slash alpha.md revives
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#activity-bar', { state: 'attached', timeout: 30000 });
+  await page.waitForTimeout(1000);
+  const tabsAfter = await getTabsInfo(page);
+  expect(tabsAfter).toHaveLength(1);
+  expect(tabsAfter[0].id).toBe(`file:${subForward}`);
+});
