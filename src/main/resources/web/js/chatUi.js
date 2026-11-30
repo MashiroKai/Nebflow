@@ -167,6 +167,19 @@ function compactComposer(opts) {
   input.placeholder = opts.placeholder || '';
   input.maxLength = 2000;
   input.autocomplete = 'off';
+  // 预发送附件条（社交同标准批 2026-11-30，作者令「附件……跟主会话使用一个标准
+  // 最好是复用」）：结构与主会话同形 —— `#input-wrap`（列向：条带在上、输入件在
+  // 下）的 compact 镜像 `.fm-input-wrap`，条带 = `.fm-att-strip`（与
+  // `#attachment-preview` 同一条带声明块，css/input.css 单块供两宿主）。
+  // chip 本体由 js/chat/attachmentFace.js 单源产出（`.att-thumb`/`.att-file`/
+  // `.att-remove`，与主会话逐字节同类）；接线（队列/移除/发送）在消费方
+  // fmComposer.js。条带恒挂（不随 canAttach 分叉）：不可用面没有入口也没有队列，
+  // 空条带 `:empty` 零占位（input.css 同块），故恒挂零几何成本。
+  const attStrip = document.createElement('div');
+  attStrip.className = 'fm-att-strip';
+  const inputWrap = document.createElement('div');
+  inputWrap.className = 'fm-input-wrap';
+  inputWrap.append(attStrip, input);
   let attachBtn = null;
   let attachInput = null;
   if (opts.canAttach) {
@@ -193,10 +206,10 @@ function compactComposer(opts) {
   sendBtn.title = opts.sendLabel || '';
   sendBtn.setAttribute('aria-label', opts.sendLabel || '');
   sendBtn.appendChild(lucideIcon('send'));
-  bar.append(micWrap, input);
+  bar.append(micWrap, inputWrap);
   if (attachBtn && attachInput) bar.append(attachBtn, attachInput);
   bar.append(sendBtn);
-  return { bar, input, micBtn, micWrap, sendBtn, attachBtn, attachInput };
+  return { bar, input, attStrip, micBtn, micWrap, sendBtn, attachBtn, attachInput };
 }
 
 // lucide 字形节点：全站唯一字形源的装配形态（节点装配，不写裸 innerHTML —— 组件契约 R5）。

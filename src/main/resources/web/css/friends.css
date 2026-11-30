@@ -1049,6 +1049,13 @@ button.fm-req-decline:focus-visible {
 .fm-flow {
   flex: 1;
   overflow-y: auto;
+  /* Scrollbar hidden — the same standard as the main chat scrollport
+     (css/base.css `#chat { scrollbar-width: none }`). A classic scrollbar here
+     consumed ~15px of layout width the moment messages finished loading, so
+     every bubble row shifted horizontally between the loading state and the
+     loaded flow (the width-shift family). Layout width is now constant from
+     the first frame; wheel/touch scrolling unchanged. */
+  scrollbar-width: none;
   display: flex;
   flex-direction: column;
   gap: var(--ds-space-inline-gap);
@@ -1063,6 +1070,7 @@ button.fm-req-decline:focus-visible {
      靠间距分开，无第二条线依赖它。 */
   padding: var(--fm-head-clear) var(--ds-space-4) var(--ds-space-block-y);
 }
+.fm-flow::-webkit-scrollbar { display: none; }   /* 与 #chat 同标准（见上） */
 
 /* ⑩ 消息流状态行（作者 2026-09-14 17:21 令「不要空白」）：消息区**永不为空** ——
    无本地缓存且尾窗在飞 ⇒ 「加载中…」；回包为空 ⇒ 「暂无消息」。
@@ -2057,7 +2065,11 @@ body:not(.mobile-layer) #profile-face-overlay {
   margin: 0 var(--ds-space-3) var(--ds-space-3);
 }
 
-.fm-input { flex: 1; min-width: 0; }
+/* 社交同标准批（2026-11-30）：输入件移入 `.fm-input-wrap`（列向：附件条在上、
+   输入件在下 —— 与主会话 `#input-wrap` 同形）。列内**不许** flex-grow（主会话
+   `#input` 同款不带）：行高由 growComposerInput 的显式 height 驱动，横排占位
+   由包裹层 `flex:1`（行内）+ 输入件 `width:100%`（input.css 共块）承担。 */
+.fm-input { flex: 0 0 auto; min-width: 0; }
 .fm-input:disabled { opacity: 0.5; cursor: not-allowed; }
 /* voicefix 批 腿 B（作者 2026-09-21 14:0x ③）→ social-chat-input-unify 批
    （2026-11-21，作者令「社交对话窗口的输入框完全与主会话输入框保持一致——包括

@@ -43,6 +43,10 @@ import { getMicOrb } from '../micOrb.js';
 // 换行（textarea），本文件只留 `onSend` 接线；autosize 同走 `growComposerInput`。
 import { bindComposerKeys, growComposerInput, setComposerText, composerPlaceholder } from '../input/composer.js';
 import { bindComposerPaste } from '../input/pasteDrop.js';
+// 预发送附件条（社交同标准批 2026-11-30）：chip 面与主会话附件条**同一组件**
+// （js/chat/attachmentFace.js 单源 `.att-thumb`/`.att-file`/`.att-remove`）。
+// 队列/发送时机是本面行为；通道与闸位仍在宿主（dispatchFiles / attachAvailable 单点）。
+import { renderAttachmentFace, attachmentRemoveButton } from '../chat/attachmentFace.js';
 
 /**
  * 装配一条 fm 输入条（三面同款）。返回引用给宿主（messages.js）挂状态收敛。
@@ -50,16 +54,21 @@ import { bindComposerPaste } from '../input/pasteDrop.js';
  * @param {{
  *   canAttach: boolean,                       // 附件入口可用面（设备窗恒 true；好友/群 = attachAvailable(conv)）
  *   onSend: () => void,                       // 发送动作（= 宿主 dispatchSend 单点）
- *   onFiles: (files: FileList) => void,       // 附件动作（= 宿主 dispatchFiles 单点）
+ *   onFiles: (files: FileList) => void,       // 附件动作（= 宿主 queueFmFiles 单点：闸位判定后入队）
  *   onTextChange?: () => void,                // 文本/语音写入后的可用态收敛（= 宿主 syncComposerSend）
  *   toast?: (msg: string) => void,            // 语音错误面（= 宿主 modalToast；缺省静默降级到 console）
  * }} opts
  * @returns {{
  *   bar: HTMLElement,
  *   input: HTMLInputElement,
+ *   attStrip: HTMLElement,                    // 预发送附件条宿主（.fm-att-strip，与主会话 #attachment-preview 同块）
  *   sendBtn: HTMLButtonElement,
  *   stopVoice: () => void,
  *   dispose: () => void,
+ *   queueFiles: (files: FileList) => void,    // 文件入队（宿主闸位通过后调用；chip 面 = attachmentFace 单源）
+ *   takePendingFiles: () => File[] | null,    // 发送腿取走队列（不移除；成功后 clearPendingFiles）
+ *   clearPendingFiles: () => void,            // 清队 + 回收缩略 objectURL
+ *   hasPendingFiles: () => boolean,
  * }} 宿主挂 `modalEls.{input,sendBtn,stopVoice}` + 收窗时调 `stopVoice()`。
  */
 export function buildFmComposer(opts) {
@@ -81,7 +90,7 @@ export function buildFmComposer(opts) {
   //     只留字与 caret —— 与主会话 `#input` 同档，禁「框里套框」。
   // 禁第二个类名/第二份材质：换个名字再画一遍就是「第二种输入面」（check-input-surface
   // 的 I2 与 check-glass-unify 的 G1 都会红）。
-  const { bar, input, micBtn, micWrap, sendBtn, attachBtn, attachInput } = composer({
+  const { bar, input, attStrip, micBtn, micWrap, sendBtn, attachBtn, attachInput } = composer({
     variant: 'compact',
     micLabel: t('messages.voiceInput'),
     placeholder: composerPlaceholder({ baseToken: 'messages.inputPlaceholder' }),
@@ -89,6 +98,55 @@ export function buildFmComposer(opts) {
     attachLabel: t('dropbox.attachFile'),
     canAttach: opts.canAttach === true,
   });
+
+  // ── 预发送附件条（③的「跟主会话一个标准」面，社交同标准批 2026-11-30）──────
+  // 改前：纸夹/粘贴选中文件 ⇒ 宿主 dispatchFiles **立即**上传发送 —— 与主会话
+  // 「选中 → 预览/缩略/可移除 → 随正文一起发送」的标准不同，正是作者点名的差异。
+  // 现在：选中/粘贴的文件先进 pending 队列，chip 面由 attachmentFace 单源产出
+  // （图片 = `.att-thumb` 真缩略帧，其余 = `.att-file` 图标 chip，✕ 圆盘同款），
+  // 点发送时由宿主从 `takePendingFiles()` 取走、走**原有发送通道**
+  // （好友/群 = sendFiles；设备 = sendDeviceFiles —— 通道与上限判据零改动）。
+  // 数据模型对齐主会话 pendingAttachments 的文件档（name/mime/file + blob URL）。
+  const pendingFiles = [];
+  const pendingUrls = new Map(); // File -> objectURL（缩略字节源；移除/清空时回收）
+  const renderPending = () => {
+    attStrip.innerHTML = '';
+    for (const item of pendingFiles) {
+      const rm = attachmentRemoveButton(() => {
+        const i = pendingFiles.indexOf(item);
+        if (i >= 0) pendingFiles.splice(i, 1);
+        const url = pendingUrls.get(item.file);
+        if (url) { URL.revokeObjectURL(url); pendingUrls.delete(item.file); }
+        renderPending();
+        onTextChange();
+      });
+      attStrip.appendChild(renderAttachmentFace(
+        { name: item.file.name, src: pendingUrls.get(item.file) || '', mime: item.file.type || '' },
+        { rm },
+      ));
+    }
+  };
+  /** 宿主选中/粘贴的文件入队（入口闸在宿主：dispatchFiles 同判据单点）。 */
+  const queueFiles = (fileList) => {
+    for (const f of Array.from(fileList || [])) {
+      if (!f) continue;
+      pendingFiles.push({ file: f });
+      if (/^image\//.test(f.type || '') || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(f.name || '')) {
+        try { pendingUrls.set(f, URL.createObjectURL(f)); } catch { /* 无缩略源 = 文件 chip 档 */ }
+      }
+    }
+    renderPending();
+    onTextChange();
+  };
+  /** 发送腿取走队列（成功路径由宿主调 `clearPendingFiles()`；失败保留可重试）。 */
+  const takePendingFiles = () => (pendingFiles.length ? pendingFiles.map((p) => p.file) : null);
+  const clearPendingFiles = () => {
+    pendingFiles.length = 0;
+    for (const url of pendingUrls.values()) URL.revokeObjectURL(url);
+    pendingUrls.clear();
+    renderPending();
+  };
+  const hasPendingFiles = () => pendingFiles.length > 0;
 
   // ── 语音输入（②；三面同挂 —— 设备面 2026-11-02 补齐）────────────────────────
   //  形态 = **主会话同一枚液态光球**（social-chat-input-unify 批 2026-11-21，作者令
@@ -235,19 +293,21 @@ export function buildFmComposer(opts) {
   bindComposerKeys(input, { onSend: () => onSend() });
   // ⑥ 粘贴附件 = 与主会话 / Ask 对话框同一底层原语（js/input/pasteDrop.js）：
   //    纯文本粘贴零拦截（browser default → input 事件自增高 + onTextChange）；
-  //    剪贴板含图片/文件 ⇒ 走宿主 opts.onFiles（= dispatchFiles 单点，不可用面可见 toast）。
+  //    剪贴板含图片/文件 ⇒ 走宿主 opts.onFiles（= queueFmFiles 单点：闸位判定后
+  //    入预发送队列 —— 与主会话同标准，点发送才走通道；不可用面可见 toast）。
   bindComposerPaste(input, {
     stopPropagation: true,
     isEnabled: () => !input.disabled,
     onFiles: (files) => opts.onFiles(files),
   });
 
-  // 关窗收敛：光球面注销（渲染器 pause、contextlost 监听解绑）—— 与 stopVoice 同拍
-  // 由宿主 closeChat 调用，零跨窗残留（渲染上下文不累积）。
+  // 关窗收敛：光球面注销（渲染器 pause、contextlost 监听解绑）+ 附件队列字节回收
+  // —— 与 stopVoice 同拍由宿主 closeChat 调用，零跨窗残留（渲染上下文/对象 URL 不累积）。
   const dispose = () => {
     if (voiceActive) stopVoice();
     if (orb) orb.unregisterSurface(micWrap);
+    clearPendingFiles();
   };
 
-  return { bar, input, sendBtn, stopVoice, dispose };
+  return { bar, input, attStrip, sendBtn, stopVoice, dispose, queueFiles, takePendingFiles, clearPendingFiles, hasPendingFiles };
 }
