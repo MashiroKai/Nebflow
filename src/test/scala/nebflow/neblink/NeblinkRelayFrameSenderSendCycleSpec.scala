@@ -339,7 +339,7 @@ class NeblinkRelayFrameSenderSendCycleSpec extends CatsEffectSuite:
 
     end acceptor
 
-    private def serve(s: Socket): Unit =
+    private def serve(s: Socket): Unit = scala.util.boundary:
       try
         val request = readHeaders(s.getInputStream)
         s.getOutputStream.write(handshakeResponse(request).getBytes(StandardCharsets.ISO_8859_1))
@@ -350,7 +350,7 @@ class NeblinkRelayFrameSenderSendCycleSpec extends CatsEffectSuite:
         val buf = new Array[Byte](64 * 1024)
         while !stopped do
           val n = s.getInputStream.read(buf)
-          if n < 0 then return
+          if n < 0 then scala.util.boundary.break()
       catch case _: Throwable => ()
       finally
         try s.close()
