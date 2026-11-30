@@ -195,14 +195,39 @@ final class AskNoteStoreSpec extends munit.FunSuite:
     val (s, root) = store()
     val v1 = versionOf(put(s, Sid, "kept", Some(0L)))
     val notes = root / "ask" / "notes"
-    val readOnly = java.nio.file.attribute.PosixFilePermissions.fromString("r-xr-xr-x")
-    val writable = java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x")
-    Files.setPosixFilePermissions(notes.toNIO, readOnly)
+    val record = (notes / s"$Sid.json").toNIO
+    /**
+     * C13-UOE 窄修（Gate F 批2 §五）：原脚手架用 POSIX 目录位（r-x）逼停写路径，
+     * Windows 无 POSIX 属性视图 ⇒ UOE。平台分支替换**失败注入手段**，被测语义
+     * （写失败 ⇒ Failed + 存量原样 + 无 tmp 残留）两臂逐字同判：
+     *   POSIX 臂 = 目录位（逐字原样）；Windows 臂 = 记录文件 DOS 只读位 ——
+     *   AtomicJson.writeSync 的 tmp+ATOMIC_MOVE(REPLACE_EXISTING) 在只读目标上
+     *   必然 AccessDenied（backoff 重试穷尽后走 catch 清理 tmp 再抛），探针 P4
+     *   实证（evidence/FixtureCarrierProbe.out.txt）。无特权要求，无需 skip。
+     */
+    val isWin = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+    def denyWrite(): Unit =
+      if isWin then
+        val dos = Files.getFileAttributeView(record, classOf[java.nio.file.attribute.DosFileAttributeView])
+        if dos == null then fail("expected a DOS view on the note record (Windows arm)")
+        dos.setReadOnly(true)
+      else
+        val readOnly = java.nio.file.attribute.PosixFilePermissions.fromString("r-xr-xr-x")
+        Files.setPosixFilePermissions(notes.toNIO, readOnly)
+    def allowWrite(): Unit =
+      if isWin then
+        Files
+          .getFileAttributeView(record, classOf[java.nio.file.attribute.DosFileAttributeView])
+          .setReadOnly(false)
+      else
+        val writable = java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x")
+        Files.setPosixFilePermissions(notes.toNIO, writable)
+    denyWrite()
     try
       put(s, Sid, "lost", Some(v1)) match
         case AskNoteWrite.Failed(_) => ()
         case other => fail(s"expected Failed, got $other")
-    finally Files.setPosixFilePermissions(notes.toNIO, writable)
+    finally allowWrite()
     assertEquals(s.read(Sid).unsafeRunSync().text, "kept")
     assertEquals(s.read(Sid).unsafeRunSync().version, v1)
     assertEquals(recordFiles(root), List(s"$Sid.json"))

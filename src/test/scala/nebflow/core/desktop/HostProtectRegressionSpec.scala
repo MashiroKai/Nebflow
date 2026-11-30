@@ -62,7 +62,21 @@ class HostProtectRegressionSpec extends CatsEffectSuite:
       }
   }
 
+  /**
+   * C4 窄修（Gate F 批2 §五）· macOS 观测面能力门：list_apps 的执行体是
+   * osascript（组件头自述「零件全是 macOS 自带只读 CLI」—— macOS 契约面）。
+   * 无 osascript 的宿主 ⇒ 记 Skipped（能力门，如实记能力缺口）；osascript 在场
+   * （macOS）逐字全跑、覆盖零缩减。同 suite 的宿主永拒三腿平台中立（拒绝发生在
+   * 任何系统调用之前），在 Windows 照常全跑 —— 此门不掩盖引擎行为缺口。
+   */
+  private lazy val osascriptPresent: Boolean =
+    try
+      new ProcessBuilder("osascript", "-e", "return 1").start().waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
+      true
+    catch case _: Throwable => false
+
   test("宿主剔除（清单路径）：list_apps 真实输出不含宿主进程名") {
+    assume(osascriptPresent, "list_apps real-output leg needs osascript (DesktopObserve is macOS-only by contract)")
     DesktopObserve.listApps.map {
       case Left(e) => fail(s"list_apps failed: $e")
       case Right(apps) =>

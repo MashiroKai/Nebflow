@@ -221,7 +221,30 @@ final class AskBashGuardSpec extends CatsEffectSuite:
   private def tempDir(name: String): os.Path =
     os.Path(os.temp.dir(prefix = s"ask-guard-$name-").toNIO.toRealPath())
 
+  /**
+   * C4 窄修（Gate F 批2 §五）· 查询工具能力门：grep/cat 是**生产 allowlist 的契约
+   * 工具名**（AskBashGuard.validate 的 query-only 白名单，POSIX 工具族），夹具不可
+   * 换名（换名即改生产面）。本机无该工具 ⇒ 记 Skipped（能力门，同 symlink 探针
+   * 惯例）；工具在场的宿主逐字全跑、覆盖零缩减。执行器本体（cwd/管道串接/环境钉/
+   * 失败面）平台中立，git 族腿（同 suite）在无 grep/cat 宿主照常全跑 —— 此门不掩盖
+   * 任何生产面缺口（执行器在 Windows 对在册可执行命令完全可用，git 腿即证）。
+   */
+  private lazy val queryToolsPresent: Boolean =
+    def toolPresent(name: String): Boolean =
+      try
+        new ProcessBuilder(name, "--version").start().waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
+        true // 进程起得来 = 工具在场（退出码无关：BSD cat 拒 --version 也在场）
+      catch case _: Throwable => false // CreateProcess error=2 = 不在场
+    toolPresent("grep") && toolPresent("cat")
+
+  private def assumeQueryToolsPresent(): Unit =
+    assume(
+      queryToolsPresent,
+      "allowlisted query tools grep/cat not present on this host's PATH (allowlist names are the production contract; executor semantics stay covered by the git-family legs)"
+    )
+
   test("executor runs an allowlisted command in the given cwd") {
+    assumeQueryToolsPresent()
     val dir = tempDir("cwd")
     // -r：输出回显 ./notes.md 路径——裸相对名命中即 cwd 证据（单文件 grep
     // 不回显文件名，-rn 直查目录才带）。
@@ -239,6 +262,7 @@ final class AskBashGuardSpec extends CatsEffectSuite:
   }
 
   test("executor chains pipeline segments stdout to stdin") {
+    assumeQueryToolsPresent()
     val dir = tempDir("pipe")
     val run = for
       _ <- IO.blocking(os.write(dir / "notes.md", "MARK\nplain\nMARK\n"))
@@ -275,6 +299,7 @@ final class AskBashGuardSpec extends CatsEffectSuite:
   }
 
   test("executor reports non-zero exits as explicit failures") {
+    assumeQueryToolsPresent()
     val dir = tempDir("fail")
     val run = AskBashGuard.validate("cat missing-file.md") match
       case Right(v) => AskBashExecutor.run(v, Some(dir.toString), 5000)

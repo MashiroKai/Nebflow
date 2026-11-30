@@ -96,19 +96,43 @@ class ExternalExecutorSpec extends CatsEffectSuite:
   }
 
   test("runtime catalog protocol and fresh/resume traces from a fake CLI") {
+    // C13-UOE 窄修（Gate F 批2 §五）· 平台分支桩（同 withFakeBin 惯例的延续位）：
+    // 被测语义 = runtime() 的 stdio JSON-RPC 协议（initialize → tools/list → levels
+    // 抽取），与载体脚本形态无关。POSIX 臂 = `#!/bin/sh` 桩 + 置位（逐字原样）；
+    // Windows 臂 = 同协议的 .cmd 桩（ProcessBuilder 对 .cmd 走 cmd.exe 包装，Java
+    // 标准行为；探针 P5 实测应答形态逐字段一致，evidence/FixtureCarrierProbe.out.txt）
+    // —— 无 POSIX 属性视图 ⇒ os.perms.set 跳过（.cmd 无执行位概念）。零 skip。
+    val isWin = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
     val dir = os.temp.dir(prefix = "codex-catalog-test-")
-    val bin = dir / "codex"
-    os.write(
-      bin,
-      """#!/bin/sh
+    val catalogList =
+      """{"model":"m","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"ultra"}]}"""
+    val bin =
+      if isWin then
+        val b = dir / "codex.cmd"
+        os.write(
+          b,
+          s"""@echo off
+             |set /p REQ1=
+             |echo {"id":1,"result":{}}
+             |set /p REQ2=
+             |echo {"id":2,"result":{"data":[$catalogList],"nextCursor":null}}
+             |""".stripMargin.replace("\n", "\r\n")
+        )
+        b
+      else
+        val b = dir / "codex"
+        os.write(
+          b,
+          s"""#!/bin/sh
 read first
-printf '%s\n' '{"id":1,"result":{}}'
+printf '%s\\n' '{"id":1,"result":{}}'
 read initialized
 read list
-printf '%s\n' '{"id":2,"result":{"data":[{"model":"m","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"ultra"}]}],"nextCursor":null}}'
+printf '%s\\n' '{"id":2,"result":{"data":[$catalogList],"nextCursor":null}}'
 """
-    )
-    os.perms.set(bin, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"))
+        )
+        os.perms.set(b, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"))
+        b
     val catalog = ExternalReasoning.runtime(bin.toString, "m")
     assertEquals(catalog.map(_.levels), Some(List("low", "ultra")))
     assertEquals(catalog.map(_.source), Some("runtime"))
