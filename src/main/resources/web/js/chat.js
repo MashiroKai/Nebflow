@@ -31,7 +31,10 @@ import { saveFileBlob, notifyLanding } from './downloadSave.js';
 import { stripChannelProvenance } from './channelProvenance.js';
 import { sendWs, onMessage } from './ws.js';
 import { askSourceParts, removePendingAsk, askAnswerFrame, cancelAskFrame, notifyAskPlacement } from './askPending.js';
-import { renderRefBlock, normalizeTaskRef, parseTaskReturnText, buildTaskRefLine, CLOSE_X_SVG } from './reference.js';
+import { renderRefBlock, normalizeTaskRef, parseTaskReturnText, buildTaskRefLine } from './reference.js';
+// 附件面单源组件（社交同标准批 2026-11-30）：主会话附件条 / AskUser 卡附件区 /
+// 消息窗三面 composer 预发送条消费同一实现（js/chat/attachmentFace.js，纯 DOM 叶子）。
+import { renderAttachmentFace as attachmentFace, attachmentRemoveButton } from './chat/attachmentFace.js';
 // quote-message 一期（spec §7）：主聊天区右键引用 —— 菜单/引用条/引用块/跳转收口在
 // msgQuote.js 单模块（chat.js 只挂点，不复制逻辑）。
 import { attachQuoteMenu, renderQuoteBlock, quoteFromRef, nextChatMsgId, syncQuoteJumpStates, scheduleQuoteButtonMount, revealQuoteTarget } from './msgQuote.js';
@@ -4242,113 +4245,13 @@ export function renderAttachmentPreview(target) {
   return withFocusKey(box instanceof HTMLElement ? box : null, () => renderAttachmentPreviewInner(target));
 }
 
-/** ── 附件面单源组件（ui-unification-20261103-askuser-attach）──────────────
- *  输入框附件条（renderAttachmentPreviewInner）与 AskUser 卡附件区
- *  （renderAskAttachments）**同一函数**产出附件面 —— 机械断言 a)「两处附件渲染
- *  共用同一组件/函数（grep 无第二份实现）」的本体：
- *   · 图片档 ⇒ `.att-thumb` 真缩略帧（同一 28px 几何档，桌面/手机层各自由 CSS
- *     接管尺寸）。字节源两档同构：`src` = data:/blob: 直显（输入框即时选中的
- *     本地 File）；`path` = 绝对路径（卡区）⇒ 同一 `hydrateMedia` 账本腿取字节
- *     —— 与灯箱共用一份字节，预览后再点开零重复抓取。
- *   · 其余/图无源 ⇒ `.att-file` chip（glyph + 色族块 `.fc-icon` + 文件名；图标
- *     语言 = fileIcon.js 色族单源）。
- *  attachment-thumb-unify 批（作者令 2026-11-05 12:57：「附件这里添加的图片文件等
- *  应该用我们输入框同款的小图标/缩略图」）：卡区媒体档改走本函数的图片档（此前
- *  走卡语言 220px 媒体卡 —— 竖图被放大成 220×476 的大卡，见批文档前后对照）。
- *  可点面（role/tabIndex/Enter·Space）与 ✕ 角标**两档同法**挂根元素 ⇒ 图片档与
- *  文件档的交互语义同源，不各写一套。
- *  @param {{name:string, src?:string, mime?:string, path?:string}} att
- *    src = data:/blob: 直显源；path = 绝对路径（卡区；src 缺省时走票腿）
- *  @param {{rm?:Element, className?:string, ariaLabel?:string,
- *           onClick?:Function}} opts
- *    rm        输入框条传入 ✕ 圆盘（卡区不传——只读面无删除语义）
- *    className 宿主差异类（卡区传 'ask-att-thumb'：卡区作用域样式在 css/chat.css，
- *              输入条逐像素形态不受影响） */
-function renderAttachmentFace(att, opts) {
-  const o = opts || {};
-  const nameText = String(att.name || '');
-  const src = String(att.src || '');
-  const pathText = String(att.path || '');
-  const isMedia = /^image\//.test(String(att.mime || '')) || itemTypeForFileName(nameText) === 'image';
-  const withClass = (cls) => cls + (o.className ? ' ' + o.className : '');
-  let root;
-  if (isMedia && (src || pathText)) {
-    root = document.createElement('div');
-    root.className = withClass('att-thumb-wrap');
-    const img = document.createElement('img');
-    img.className = 'att-thumb';
-    img.alt = nameText;
-    img.draggable = false;
-    const thumbRoot = root;
-    // A thumbnail that cannot be shown stays in the strip as a failed item; its retry control loads this
-    // one thumbnail again and touches nothing else.
-    const showThumbFailed = () => {
-      if (thumbRoot.classList.contains('is-failed')) return;
-      thumbRoot.classList.add('is-failed');
-      img.style.display = 'none';
-      const retry = document.createElement('button');
-      retry.type = 'button';
-      retry.className = 'att-thumb-retry';
-      retry.title = t('messages.retry');
-      retry.setAttribute('aria-label', t('messages.retry') + (nameText ? ' ' + nameText : ''));
-      const svgNs = 'http://www.w3.org/2000/svg';
-      const icon = document.createElementNS(svgNs, 'svg');
-      for (const [name, value] of Object.entries({
-        viewBox: '0 0 24 24', width: '14', height: '14', fill: 'none', stroke: 'currentColor',
-        'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true',
-      })) icon.setAttribute(name, value);
-      for (const d of ['M21 12a9 9 0 1 1-3-6.7', 'M21 3v6h-6']) {
-        const path = document.createElementNS(svgNs, 'path');
-        path.setAttribute('d', d);
-        icon.appendChild(path);
-      }
-      retry.appendChild(icon);
-      retry.addEventListener('click', (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        retry.remove();
-        thumbRoot.classList.remove('is-failed');
-        img.style.display = '';
-        if (src) {
-          img.removeAttribute('src');
-          img.src = src;
-        } else {
-          clearMediaFailure(img);
-          hydrateMedia(img, { path: pathText }, showThumbFailed);
-        }
-      });
-      thumbRoot.appendChild(retry);
-    };
-    if (src) {
-      img.src = src;
-      img.onerror = showThumbFailed;
-    } else {
-      // Ticket / ledger leg (popArtifacts.hydrateMedia); its terminal failure lands in the same failed item.
-      hydrateMedia(img, { path: pathText }, showThumbFailed);
-    }
-    root.appendChild(img);
-  } else {
-    root = document.createElement('div');
-    root.className = withClass('att-file');
-    const iconSpec = fileIconStyle(extOf(nameText));
-    root.title = nameText;
-    root.innerHTML = '<svg class="att-file-glyph" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>'
-      + '<span class="att-file-icon fc-icon ' + iconSpec.cls + '" aria-hidden="true">' + escapeHtml(iconSpec.label) + '</span>'
-      + '<span class="att-file-name">' + escapeHtml(nameText) + '</span>';
-  }
-  if (o.onClick) {
-    root.classList.add('is-clickable');
-    root.setAttribute('role', 'button');
-    root.tabIndex = 0;
-    if (o.ariaLabel) root.setAttribute('aria-label', o.ariaLabel);
-    root.addEventListener('click', /** @type {EventListener} */ (/** @type {any} */ (o.onClick)));
-    root.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); o.onClick(e); }
-    });
-  }
-  if (o.rm) root.appendChild(o.rm);
-  return root;
-}
+/** ── 附件面单源组件 ──────────────────────────────────────────────────────────
+ *  社交同标准批（2026-11-30，作者令「附件……跟主会话使用一个标准 最好是复用」）：
+ *  实现上收至 js/chat/attachmentFace.js（纯 DOM 叶子模块）—— 主会话附件条 /
+ *  AskUser 卡附件区 / 消息窗三面 composer 预发送条 **同一函数**产出附件面
+ *  （机械断言「多处附件渲染共用同一组件（grep 无第二份实现）」的本体随之跨面成立）。
+ *  本文件保留同名转发绑定，既有调用点（输入条附件条 / AskUser 卡）零改动。 */
+const renderAttachmentFace = attachmentFace;
 
 /** 附件条重建本体（重渲保焦包装见 renderAttachmentPreview）。
  *  target: optional { attPreviewEl, attachments } for non-primary windows.
@@ -4405,18 +4308,11 @@ function renderAttachmentPreviewInner(target) {
         remove);
       attPreview.appendChild(card);
     } else if (att.type === 'image' && att.preview && typeof att.preview === 'string' && att.preview.startsWith('data:')) {
-      const rm = document.createElement('div');
-      rm.className = 'att-remove';
-      // 修正②（作者 2026-09-19 04:22）：图形由文本字符 'x' 改为**几何对称 SVG ✕**
-      // ⇒ 形心 == 圆盘中心（旧形态偏心 1px/16px，见 input.css 的 `.att-remove` 段）。
-      rm.innerHTML = CLOSE_X_SVG;
-      rm.setAttribute('role', 'button');
-      rm.setAttribute('aria-label', t('common.remove'));
-      rm.title = t('common.remove');
-      rm.onclick = () => {
+      // ✕ 圆盘 = attachmentFace 单源（几何对称 SVG ✕；修正②语义同前）。
+      const rm = attachmentRemoveButton(() => {
         attachments.splice(idx, 1);
         renderAttachmentPreview(target);
-      };
+      });
       // 面本体 = 单源组件（图片档 ⇒ .att-thumb 真缩略帧 + ✕；卡区同函数同面）。
       attPreview.appendChild(renderAttachmentFace(
         { name: String(att.name || ''), src: att.preview, mime: att.mimeType || 'image/jpeg' },
@@ -4435,16 +4331,10 @@ function renderAttachmentPreviewInner(target) {
       //  · 文件名信息不丢：名字进 chip 的 title（指针悬停）与 aria-label（读屏），
       //    只褪出条面；✕ 删除角标与图片附件逐字同族。
       const nameText = String(att.name || '');
-      const rm = document.createElement('div');
-      rm.className = 'att-remove';
-      rm.innerHTML = CLOSE_X_SVG;   // 修正②：几何对称 ✕（同图片附件键）
-      rm.setAttribute('role', 'button');
-      rm.setAttribute('aria-label', t('common.remove'));
-      rm.title = t('common.remove');
-      rm.onclick = () => {
+      const rm = attachmentRemoveButton(() => {
         attachments.splice(idx, 1);
         renderAttachmentPreview(target);
-      };
+      });
       const wrap = renderAttachmentFace({ name: nameText }, { rm });
       attPreview.appendChild(wrap);
     }

@@ -4470,10 +4470,21 @@ onMessage('forkComplete', (msg, view) => {
   function fit(slack) {
     const center = centerEl();
     if (!center) return { ok: true, free: Infinity, need: 0, safe: 0 };
+    // Intrinsic probe: neutralize every clamp this module itself may have
+    // applied — including the exact width social mode now pins (see layout()
+    // below) — so `need` stays the content's own width no matter what the
+    // previous pass wrote. Without the width/minWidth reset the probe would
+    // read back its own output and the hide chain would stall.
     const prevMax = center.style.maxWidth;
+    const prevMin = center.style.minWidth;
+    const prevW = center.style.width;
     center.style.maxWidth = 'none';
+    center.style.minWidth = '0';
+    center.style.width = 'auto';
     const need = center.offsetWidth;               // intrinsic (name + gap + mem)
     center.style.maxWidth = prevMax;
+    center.style.minWidth = prevMin;
+    center.style.width = prevW;
     const hr = header.getBoundingClientRect();
     const cx = hr.left + hr.width / 2;             // center of the sticky box
     const leftR = leftEl() ? leftEl().getBoundingClientRect() : { right: cx };
@@ -4483,7 +4494,16 @@ onMessage('forkComplete', (msg, view) => {
     const safe = Math.min(leftRoom, rightRoom);
     const leftW = leftEl() ? leftEl().offsetWidth : 0;
     const rightW = rightEl() ? rightEl().offsetWidth : 0;
-    const free = Math.min(safe - need, header.clientWidth - leftW - rightW);
+    // Social mode: the identity block owns a FIXED width (safe, see layout())
+    // that by construction cannot reach either cluster, so it must not also
+    // charge the icon row for the conversation's name length. Charging `need`
+    // here made the hide cut follow each friend/group name — long names hid
+    // search/clock icons and re-seated the rest on EVERY switch (the visible
+    // left-right stretch of the top bar). Demand 0 = the cut depends only on
+    // header/cluster geometry, identical for every conversation.
+    const isSocial = !!mainEl?.classList.contains('fm-social-main');
+    const demand = isSocial ? 0 : need;
+    const free = Math.min(safe - demand, header.clientWidth - leftW - rightW);
     return { ok: free >= slack, free, need, safe };
   }
 
@@ -4521,12 +4541,26 @@ onMessage('forkComplete', (msg, view) => {
       // Final clamp: the center never shrinks below its intrinsic content
       // (full name + memory button), so the name cannot truncate. min-width =
       // measured memory-button width (no fallback constant).
+      // Social mode pins an EXACT width (safe) instead of a content-driven
+      // clamp: the centered identity block re-centres inside a fixed box
+      // (.header-center stays justify-content:center), so opening or switching
+      // conversations can never move or resize it — the box width is a pure
+      // function of header geometry, identical for every conversation. The
+      // name truncates against the same effective clamp as before
+      // (min(safe, the CSS max-width:70%)); only the box-hugging is gone.
       const f = fit(0);
       const center = centerEl();
       const mem = byId('memory-btn');
       const isSocial = !!mainEl?.classList.contains('fm-social-main');
-      center.style.maxWidth = (isSocial ? Math.max(0, f.safe) : Math.max(f.need, f.safe)) + 'px';
-      center.style.minWidth = (isSocial ? 0 : (inContent(mem) ? mem.offsetWidth : 0)) + 'px';
+      if (isSocial) {
+        center.style.width = Math.max(0, f.safe) + 'px';
+        center.style.minWidth = '0';
+        center.style.maxWidth = 'none';
+      } else {
+        center.style.width = '';
+        center.style.maxWidth = Math.max(f.need, f.safe) + 'px';
+        center.style.minWidth = (inContent(mem) ? mem.offsetWidth : 0) + 'px';
+      }
       // Test observability contract (scripts/e2e-header-collision.cjs): the
       // settled cut + last measurements. Plain data — nothing reads it in
       // production code.
