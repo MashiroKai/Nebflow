@@ -81,6 +81,7 @@ object ModelUnavailableCard:
     case HttpStatus(code: Int)
     case ProviderCode(code: String)
     case Timeout
+
     /** 诊断探针自身的有界等待耗尽（DiagnosisWait 单点）——不是模型请求超时判定。 */
     case DiagnosisWaitCap
     case Transport

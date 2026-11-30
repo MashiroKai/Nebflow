@@ -1,12 +1,11 @@
 package nebflow.neblink
 
-import nebflow.neblink.portal.*
-
 import cats.effect.IO
 import munit.CatsEffectSuite
+import nebflow.neblink.portal.*
 
-import java.net.{InetAddress, ServerSocket, Socket, URI}
 import java.net.http.{HttpClient, WebSocket}
+import java.net.{InetAddress, ServerSocket, Socket, URI}
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Paths}
 import java.security.MessageDigest
@@ -156,7 +155,7 @@ class RelayFrameSenderTimingHarness extends CatsEffectSuite:
 
     end acceptor
 
-    private def serve(s: Socket): Unit =
+    private def serve(s: Socket): Unit = scala.util.boundary:
       try
         val request = readHeaders(s.getInputStream)
         s.getOutputStream.write(handshakeResponse(request).getBytes(StandardCharsets.ISO_8859_1))
@@ -164,7 +163,7 @@ class RelayFrameSenderTimingHarness extends CatsEffectSuite:
         val buf = new Array[Byte](32 * 1024)
         while !stopped do
           val n = s.getInputStream.read(buf)
-          if n < 0 then return
+          if n < 0 then scala.util.boundary.break()
           if n > 0 then Thread.sleep(readSleepMs) // 受限排空 = 慢上行
       catch case _: Throwable => ()
       finally

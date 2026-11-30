@@ -151,14 +151,23 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
 
   test("human event task priority persists, edits and clears") {
     withRig { (c, res) =>
-      val frame = s"""{"type":"createScheduledTask","sessionId":"s1","eventTask":true,"content":"task","triggerAt":${now + 3600000L},"priority":2}"""
+      val frame =
+        s"""{"type":"createScheduledTask","sessionId":"s1","eventTask":true,"content":"task","triggerAt":${now + 3600000L},"priority":2}"""
       for
         _ <- send(c, "createScheduledTask", frame)
         created <- res.scheduledTaskStore.loadTasks("s1")
         id = created.head.id
-        _ <- send(c, "updateScheduledTask", s"""{"type":"updateScheduledTask","eventTask":true,"id":"$id","priority":3}""")
+        _ <- send(
+          c,
+          "updateScheduledTask",
+          s"""{"type":"updateScheduledTask","eventTask":true,"id":"$id","priority":3}"""
+        )
         updated <- res.scheduledTaskStore.loadTasks("s1")
-        _ <- send(c, "updateScheduledTask", s"""{"type":"updateScheduledTask","eventTask":true,"id":"$id","priority":null}""")
+        _ <- send(
+          c,
+          "updateScheduledTask",
+          s"""{"type":"updateScheduledTask","eventTask":true,"id":"$id","priority":null}"""
+        )
         cleared <- res.scheduledTaskStore.loadTasks("s1")
       yield
         assertEquals(created.head.priority, 2)
@@ -169,7 +178,8 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
 
   test("event task creation rejects priority outside the accepted range") {
     withRig { (c, res) =>
-      val frame = s"""{"type":"createScheduledTask","sessionId":"s1","eventTask":true,"content":"task","triggerAt":${now + 3600000L},"priority":4}"""
+      val frame =
+        s"""{"type":"createScheduledTask","sessionId":"s1","eventTask":true,"content":"task","triggerAt":${now + 3600000L},"priority":4}"""
       for
         result <- send(c, "createScheduledTask", frame)
         rows <- res.scheduledTaskStore.loadTasks("s1")
@@ -181,7 +191,8 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
 
   test("event task creation rejects an explicitly blank condition") {
     withRig { (c, res) =>
-      val frame = s"""{"type":"createScheduledTask","sessionId":"s1","eventTask":true,"content":"task","triggerAt":${now + 3600000L},"condition":"   "}"""
+      val frame =
+        s"""{"type":"createScheduledTask","sessionId":"s1","eventTask":true,"content":"task","triggerAt":${now + 3600000L},"condition":"   "}"""
       for
         result <- send(c, "createScheduledTask", frame)
         rows <- res.scheduledTaskStore.loadTasks("s1")
@@ -193,8 +204,13 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
 
   test("event task preview parses explicit time without writing a task") {
     withRig { (c, res) =>
-      val frame = Json.obj("type" -> "previewEventTask".asJson,
-        "originalInput" -> "in 2 hours".asJson, "timeZone" -> "Asia/Shanghai".asJson).noSpaces
+      val frame = Json
+        .obj(
+          "type" -> "previewEventTask".asJson,
+          "originalInput" -> "in 2 hours".asJson,
+          "timeZone" -> "Asia/Shanghai".asJson
+        )
+        .noSpaces
       for
         result <- send(c, "previewEventTask", frame)
         rows <- res.scheduledTaskStore.getAllPendingTasks
@@ -209,8 +225,9 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
   test("event task parse fallback preserves original input without guessing a schedule") {
     withRig { (c, res) =>
       val text = "remind me whenever it feels right"
-      val frame = Json.obj("type" -> "previewEventTask".asJson, "sessionId" -> "s1".asJson,
-        "originalInput" -> text.asJson).noSpaces
+      val frame = Json
+        .obj("type" -> "previewEventTask".asJson, "sessionId" -> "s1".asJson, "originalInput" -> text.asJson)
+        .noSpaces
       for
         _ <- IO(assert(WsDispatch.handlers.contains("previewEventTask"), "preview handler must exist"))
         result <- send(c, "previewEventTask", frame)
@@ -229,7 +246,11 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
       val task = ScheduledTask("repeat-legacy", "s1", "before", now + 3600000L, now, repeat = Some("daily"))
       for
         _ <- res.scheduledTaskStore.addTask(task)
-        result <- send(c, "updateScheduledTask", """{"type":"updateScheduledTask","id":"repeat-legacy","repeat":"bad-repeat"}""")
+        result <- send(
+          c,
+          "updateScheduledTask",
+          """{"type":"updateScheduledTask","id":"repeat-legacy","repeat":"bad-repeat"}"""
+        )
         saved <- res.scheduledTaskStore.loadTasks("s1")
       yield
         assertEquals(types(result), List("error"))
@@ -252,10 +273,20 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
               count.updateAndGet(_ + 1).flatMap(n => if n == 2 then bothRead.complete(()).void else bothRead.get)
             }
         raceCtx = ctx(res.copy(scheduledTaskStore = racing))
-        _ <- TestControl.executeEmbed((
-          send(raceCtx, "updateScheduledTask", """{"type":"updateScheduledTask","id":"patch-race","eventTask":true,"name":"new"}"""),
-          send(raceCtx, "updateScheduledTask", """{"type":"updateScheduledTask","id":"patch-race","eventTask":true,"condition":"git-tip:/repo"}""")
-        ).parTupled)
+        _ <- TestControl.executeEmbed(
+          (
+            send(
+              raceCtx,
+              "updateScheduledTask",
+              """{"type":"updateScheduledTask","id":"patch-race","eventTask":true,"name":"new"}"""
+            ),
+            send(
+              raceCtx,
+              "updateScheduledTask",
+              """{"type":"updateScheduledTask","id":"patch-race","eventTask":true,"condition":"git-tip:/repo"}"""
+            )
+          ).parTupled
+        )
         saved <- res.scheduledTaskStore.loadTasks("s1")
       yield
         assertEquals(saved.head.name, Some("new"))
@@ -268,7 +299,11 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
       val task = ScheduledTask("edit-condition", "s1", "before", now + 3600000L, now, source = Some("user"))
       for
         _ <- res.scheduledTaskStore.addTask(task)
-        frames <- send(c, "updateScheduledTask", """{"type":"updateScheduledTask","id":"edit-condition","eventTask":true,"condition":"git-tip:/repo"}""")
+        frames <- send(
+          c,
+          "updateScheduledTask",
+          """{"type":"updateScheduledTask","id":"edit-condition","eventTask":true,"condition":"git-tip:/repo"}"""
+        )
       yield
         assertEquals(types(frames), List("scheduledTaskUpdated"))
         assertEquals(rowOf(frames).hcursor.get[String]("condition").toOption, Some("git-tip:/repo"))
@@ -277,7 +312,8 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
 
   test("human event task rejects invalid repeat rather than persisting it") {
     withRig { (c, res) =>
-      val frame = s"""{"type":"createScheduledTask","sessionId":"s1","eventTask":true,"content":"task","triggerAt":${now + 3600000L},"repeat":"bad-repeat"}"""
+      val frame =
+        s"""{"type":"createScheduledTask","sessionId":"s1","eventTask":true,"content":"task","triggerAt":${now + 3600000L},"repeat":"bad-repeat"}"""
       for
         result <- send(c, "createScheduledTask", frame)
         saved <- res.scheduledTaskStore.loadTasks("s1")
@@ -292,7 +328,9 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
       val task = ScheduledTask("control-event", "s1", "content", now + 3600000L, now, source = Some("user"))
       def frame(action: String) = s"""{"type":"setEventTaskState","id":"control-event","action":"$action"}"""
       for
-        _ <- IO(assert(WsDispatch.handlers.contains("setEventTaskState"), "event task control handler must be registered"))
+        _ <- IO(
+          assert(WsDispatch.handlers.contains("setEventTaskState"), "event task control handler must be registered")
+        )
         _ <- res.scheduledTaskStore.addTask(task)
         pause <- send(c, "setEventTaskState", frame("pause"))
         pauseAgain <- send(c, "setEventTaskState", frame("pause"))
@@ -318,11 +356,23 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
 
   test("human event task edit updates name and condition and preserves origin") {
     withRig { (c, res) =>
-      val task = ScheduledTask("edit-event", "s1", "before", now + 3600000L, now,
-        source = Some("user"), name = Some("old"), condition = Some("old condition"))
+      val task = ScheduledTask(
+        "edit-event",
+        "s1",
+        "before",
+        now + 3600000L,
+        now,
+        source = Some("user"),
+        name = Some("old"),
+        condition = Some("old condition")
+      )
       for
         _ <- res.scheduledTaskStore.addTask(task)
-        frames <- send(c, "updateScheduledTask", """{"type":"updateScheduledTask","id":"edit-event","eventTask":true,"name":"new","condition":"git-tip:/repo"}""")
+        frames <- send(
+          c,
+          "updateScheduledTask",
+          """{"type":"updateScheduledTask","id":"edit-event","eventTask":true,"name":"new","condition":"git-tip:/repo"}"""
+        )
         saved <- res.scheduledTaskStore.loadTasks("s1")
       yield
         assertEquals(types(frames), List("scheduledTaskUpdated"))
@@ -335,10 +385,19 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
   test("human notification task creation preserves policy and rejects unknown policies") {
     withRig { (c, res) =>
       val trigger = now + 3600000L
-      val base = s""""sessionId":"s1","eventTask":true,"content":"remind me","originalInput":"remind me later","triggerAt":$trigger"""
+      val base =
+        s""""sessionId":"s1","eventTask":true,"content":"remind me","originalInput":"remind me later","triggerAt":$trigger"""
       for
-        good <- send(c, "createScheduledTask", s"""{"type":"createScheduledTask",$base,"executionPolicy":"notification"}""")
-        bad <- send(c, "createScheduledTask", s"""{"type":"createScheduledTask",$base,"executionPolicy":"unexpected"}""")
+        good <- send(
+          c,
+          "createScheduledTask",
+          s"""{"type":"createScheduledTask",$base,"executionPolicy":"notification"}"""
+        )
+        bad <- send(
+          c,
+          "createScheduledTask",
+          s"""{"type":"createScheduledTask",$base,"executionPolicy":"unexpected"}"""
+        )
         saved <- res.scheduledTaskStore.loadTasks("s1")
       yield
         assertEquals(types(good), List("scheduledTaskCreated"))
@@ -351,7 +410,8 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
   test("human event task creation persists original input and validated schedule") {
     withRig { (c, res) =>
       val trigger = now + 3600000L
-      val frame = s"""{"type":"createScheduledTask","sessionId":"s1","eventTask":true,"content":"review","originalInput":"review tomorrow","triggerAt":$trigger,"repeat":"daily","condition":"git-tip:/repo"}"""
+      val frame =
+        s"""{"type":"createScheduledTask","sessionId":"s1","eventTask":true,"content":"review","originalInput":"review tomorrow","triggerAt":$trigger,"repeat":"daily","condition":"git-tip:/repo"}"""
       for
         frames <- send(c, "createScheduledTask", frame)
         saved <- res.scheduledTaskStore.loadTasks("s1")
@@ -366,8 +426,17 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
   test("event task scope includes cross-session paused and conditional tasks without changing legacy lists") {
     withRig { (c, res) =>
       val once = ScheduledTask("event-once", "s1", "once", past, 1000L, source = Some("tool"))
-      val recurring = ScheduledTask("event-repeat", "s2", "repeat", past, 1001L,
-        repeat = Some("daily"), enabled = false, condition = Some("git-tip:/repo"), source = Some("user"))
+      val recurring = ScheduledTask(
+        "event-repeat",
+        "s2",
+        "repeat",
+        past,
+        1001L,
+        repeat = Some("daily"),
+        enabled = false,
+        condition = Some("git-tip:/repo"),
+        source = Some("user")
+      )
       val legacy = ScheduledTask("event-legacy", "s2", "old", past, 1002L)
       val reminder = todo("legacy-todo")
       for
@@ -382,13 +451,32 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
         assertEquals(sessionBefore, sessionAfter)
         assertEquals(result.size, 1, "event task query must return one response")
         val rows = result.head.hcursor.downField("tasks").as[List[Json]].toOption.getOrElse(Nil)
-        assertEquals(rows.flatMap(_.hcursor.get[String]("id").toOption).toSet, Set("event-once", "event-repeat", "event-legacy"))
+        assertEquals(
+          rows.flatMap(_.hcursor.get[String]("id").toOption).toSet,
+          Set("event-once", "event-repeat", "event-legacy")
+        )
         val repeat = rows.find(_.hcursor.get[String]("id").toOption.contains("event-repeat")).get
         assertEquals(repeat.hcursor.get[Boolean]("enabled").toOption, Some(false))
         assertEquals(repeat.hcursor.get[String]("condition").toOption, Some("git-tip:/repo"))
         assertEquals(repeat.hcursor.get[String]("source").toOption, Some("user"))
-        assertEquals(rows.find(_.hcursor.get[String]("id").toOption.contains("event-once")).get.hcursor.get[String]("source").toOption, Some("agent"))
-        assertEquals(rows.find(_.hcursor.get[String]("id").toOption.contains("event-legacy")).get.hcursor.get[String]("source").toOption, Some("unknown"))
+        assertEquals(
+          rows
+            .find(_.hcursor.get[String]("id").toOption.contains("event-once"))
+            .get
+            .hcursor
+            .get[String]("source")
+            .toOption,
+          Some("agent")
+        )
+        assertEquals(
+          rows
+            .find(_.hcursor.get[String]("id").toOption.contains("event-legacy"))
+            .get
+            .hcursor
+            .get[String]("source")
+            .toOption,
+          Some("unknown")
+        )
     }
   }
 
@@ -401,10 +489,15 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
       val at = java.time.Instant.parse("2035-01-01T09:00:00Z").toEpochMilli
       val task = todo("invalid-zone").copy(
         due = Some(nebflow.core.scheduler.TodoDue.Once(at, "Europe/London", "2035-01-01T09:00", None)),
-        nextDueAt = Some(at))
+        nextDueAt = Some(at)
+      )
       for
         _ <- res.scheduledTaskStore.addTask(task)
-        frames <- send(c, "updateScheduledTask", """{"type":"updateScheduledTask","id":"invalid-zone","creationZone":"+09:00"}""")
+        frames <- send(
+          c,
+          "updateScheduledTask",
+          """{"type":"updateScheduledTask","id":"invalid-zone","creationZone":"+09:00"}"""
+        )
         saved <- res.scheduledTaskStore.loadTasks("s1")
       yield
         assert(types(frames).contains("error"))
@@ -417,7 +510,11 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
       val task = todo("no-zone-rule")
       for
         _ <- res.scheduledTaskStore.addTask(task)
-        frames <- send(c, "updateScheduledTask", """{"type":"updateScheduledTask","id":"no-zone-rule","creationZone":"Asia/Tokyo"}""")
+        frames <- send(
+          c,
+          "updateScheduledTask",
+          """{"type":"updateScheduledTask","id":"no-zone-rule","creationZone":"Asia/Tokyo"}"""
+        )
         saved <- res.scheduledTaskStore.loadTasks("s1")
       yield
         assert(types(frames).contains("error"))
@@ -430,10 +527,15 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
       val at = java.time.Instant.parse("2035-01-01T09:00:00Z").toEpochMilli
       val task = todo("mixed-zone").copy(
         due = Some(nebflow.core.scheduler.TodoDue.Once(at, "Europe/London", "2035-01-01T09:00", None)),
-        nextDueAt = Some(at))
+        nextDueAt = Some(at)
+      )
       for
         _ <- res.scheduledTaskStore.addTask(task)
-        frames <- send(c, "updateScheduledTask", """{"type":"updateScheduledTask","id":"mixed-zone","creationZone":"Asia/Tokyo","content":"changed"}""")
+        frames <- send(
+          c,
+          "updateScheduledTask",
+          """{"type":"updateScheduledTask","id":"mixed-zone","creationZone":"Asia/Tokyo","content":"changed"}"""
+        )
         saved <- res.scheduledTaskStore.loadTasks("s1")
       yield
         assert(types(frames).contains("error"))
@@ -449,10 +551,16 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
       val occurrence = nebflow.core.scheduler.TodoOccurrence.create("zone-edit", at, 0L)
       val task = todo("zone-edit").copy(
         due = Some(nebflow.core.scheduler.TodoDue.Once(at, "Europe/London", "2035-01-01T09:00", None)),
-        nextDueAt = Some(at), occurrences = List(occurrence))
+        nextDueAt = Some(at),
+        occurrences = List(occurrence)
+      )
       for
         _ <- res.scheduledTaskStore.addTask(task)
-        frames <- send(c, "updateScheduledTask", """{"type":"updateScheduledTask","id":"zone-edit","sessionId":"s1","creationZone":"Asia/Tokyo"}""")
+        frames <- send(
+          c,
+          "updateScheduledTask",
+          """{"type":"updateScheduledTask","id":"zone-edit","sessionId":"s1","creationZone":"Asia/Tokyo"}"""
+        )
         saved <- res.scheduledTaskStore.loadTasks("s1")
       yield
         assert(types(frames).contains("scheduledTaskUpdated"), s"frames: $frames")
@@ -466,9 +574,14 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
       val id = "a2b4c6d8-1234-4abc-8def-123456789abc"
       val at = now - 60000L
       val wall = java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.of("Asia/Tokyo")).toLocalDateTime.toString
-      val row = todo(id, sessionId = "s1").copy(content = "remind me", source = Some("user"),
-        due = Some(nebflow.core.scheduler.TodoDue.Once(at, "Asia/Tokyo", wall, None)), nextDueAt = Some(at))
-      val frame = s"""{"type":"createScheduledTask","sessionId":"s1","requestId":"$id","kind":"todo","content":"remind me","triggerAt":$at,"device":{"timeZone":"Asia/Tokyo"}}"""
+      val row = todo(id, sessionId = "s1").copy(
+        content = "remind me",
+        source = Some("user"),
+        due = Some(nebflow.core.scheduler.TodoDue.Once(at, "Asia/Tokyo", wall, None)),
+        nextDueAt = Some(at)
+      )
+      val frame =
+        s"""{"type":"createScheduledTask","sessionId":"s1","requestId":"$id","kind":"todo","content":"remind me","triggerAt":$at,"device":{"timeZone":"Asia/Tokyo"}}"""
       for
         _ <- res.scheduledTaskStore.addTask(row)
         frames <- send(c, "createScheduledTask", frame)
@@ -481,7 +594,8 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
 
   test("user deadline rejects a past instant instead of creating an overdue reminder") {
     withRig { (c, res) =>
-      val frame = s"""{"type":"createScheduledTask","sessionId":"s1","kind":"todo","content":"remind me","triggerAt":${now - 3600000L},"device":{"timeZone":"Asia/Tokyo"}}"""
+      val frame =
+        s"""{"type":"createScheduledTask","sessionId":"s1","kind":"todo","content":"remind me","triggerAt":${now - 3600000L},"device":{"timeZone":"Asia/Tokyo"}}"""
       for
         frames <- send(c, "createScheduledTask", frame)
         saved <- res.scheduledTaskStore.loadTasks("s1")
@@ -493,7 +607,8 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
 
   test("user deadline rejects unsupported repeat instead of silently creating once") {
     withRig { (c, res) =>
-      val frame = s"""{"type":"createScheduledTask","sessionId":"s1","kind":"todo","content":"remind me","triggerAt":${now + 3600000L},"repeat":"daily","device":{"timeZone":"Asia/Tokyo"}}"""
+      val frame =
+        s"""{"type":"createScheduledTask","sessionId":"s1","kind":"todo","content":"remind me","triggerAt":${now + 3600000L},"repeat":"daily","device":{"timeZone":"Asia/Tokyo"}}"""
       for
         frames <- send(c, "createScheduledTask", frame)
         saved <- res.scheduledTaskStore.loadTasks("s1")
@@ -506,7 +621,8 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
   test("weekly user deadline rejects non-minute instant with a named error") {
     withRig { (c, res) =>
       val at = (now / 60000L + 60L) * 60000L + 1L
-      val frame = s"""{"type":"createScheduledTask","sessionId":"s1","kind":"todo","content":"remind me","triggerAt":$at,"repeat":"weekly","device":{"timeZone":"Asia/Tokyo"}}"""
+      val frame =
+        s"""{"type":"createScheduledTask","sessionId":"s1","kind":"todo","content":"remind me","triggerAt":$at,"repeat":"weekly","device":{"timeZone":"Asia/Tokyo"}}"""
       for
         frames <- send(c, "createScheduledTask", frame)
         saved <- res.scheduledTaskStore.loadTasks("s1")
@@ -521,7 +637,8 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
   test("sourced user weekly deadline persists a weekly rule") {
     withRig { (c, res) =>
       val at = (now / 60000L + 60L) * 60000L
-      val frame = s"""{"type":"createScheduledTask","sessionId":"s1","kind":"todo","content":"remind me","triggerAt":$at,"repeat":"weekly","device":{"timeZone":"Asia/Tokyo"}}"""
+      val frame =
+        s"""{"type":"createScheduledTask","sessionId":"s1","kind":"todo","content":"remind me","triggerAt":$at,"repeat":"weekly","device":{"timeZone":"Asia/Tokyo"}}"""
       for
         frames <- send(c, "createScheduledTask", frame)
         saved <- res.scheduledTaskStore.loadTasks("s1")
@@ -537,7 +654,8 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
   test("user create retry rejects a changed reminder deadline") {
     withRig { (c, res) =>
       val id = "a2b4c6d8-1234-4abc-8def-123456789abc"
-      def frame(at: Long) = s"""{"type":"createScheduledTask","sessionId":"s1","requestId":"$id","kind":"todo","content":"remind me","triggerAt":$at,"device":{"timeZone":"Asia/Tokyo"}}"""
+      def frame(at: Long) =
+        s"""{"type":"createScheduledTask","sessionId":"s1","requestId":"$id","kind":"todo","content":"remind me","triggerAt":$at,"device":{"timeZone":"Asia/Tokyo"}}"""
       for
         first <- send(c, "createScheduledTask", frame(now + 3600000L))
         retry <- send(c, "createScheduledTask", frame(now + 7200000L))
@@ -553,7 +671,8 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
   test("sourced todo due persists its instant and device region without an invented offset") {
     withRig { (c, res) =>
       val at = now + 3600000L
-      val frame = s"""{"type":"createScheduledTask","sessionId":"s1","kind":"todo","content":"remind me","triggerAt":$at,"device":{"timeZone":"Asia/Tokyo"}}"""
+      val frame =
+        s"""{"type":"createScheduledTask","sessionId":"s1","kind":"todo","content":"remind me","triggerAt":$at,"device":{"timeZone":"Asia/Tokyo"}}"""
       for
         frames <- send(c, "createScheduledTask", frame)
         saved <- res.scheduledTaskStore.loadTasks("s1")
@@ -570,7 +689,8 @@ class TodoUnifyFramesSpec extends CatsEffectSuite:
 
   test("todo due creation without device provenance requests clarification") {
     withRig { (c, res) =>
-      val frame = s"""{"type":"createScheduledTask","sessionId":"s1","kind":"todo","content":"remind me","triggerAt":${now + 3600000L}}"""
+      val frame =
+        s"""{"type":"createScheduledTask","sessionId":"s1","kind":"todo","content":"remind me","triggerAt":${now + 3600000L}}"""
       for
         frames <- send(c, "createScheduledTask", frame)
         saved <- res.scheduledTaskStore.loadTasks("s1")

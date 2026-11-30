@@ -1,0 +1,4 @@
+# dotty 全量 test-compile 在默认 16m 栈 StackOverflowError（PostTyper 深递归）；32m 稳定全绿。
+# 写席在途工作 .jvmopts -Xss32m 两轮 6 次边界一致的在库等价落位（C1）。
+# 注意：launcher 只认 -J 前缀进 JVM 参数（bin/sbt:712 addJava 剥离）；裸 -Xss32m 会走 :713 residual 误入 sbt app 参数。
+-J-Xss32m

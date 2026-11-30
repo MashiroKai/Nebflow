@@ -352,8 +352,9 @@ final class FeishuBridgePlugin(
             resolved <- IO.blocking(FeishuCredentials.resolve(root))
             _ <- resolved match
               case Right(c) =>
-                if stopped.get() || generation.get() != gen || !InstanceRoleStore.allowsSocialChannels(root, readBinding) then
-                  logger.info("feishu bridge: start aborted after demotion/stop before listener open")
+                if stopped
+                    .get() || generation.get() != gen || !InstanceRoleStore.allowsSocialChannels(root, readBinding)
+                then logger.info("feishu bridge: start aborted after demotion/stop before listener open")
                 else IO(connectSeam.fold(openListener(ctx, c, gen))(_()))
               case Left(reason) =>
                 logger.error(
@@ -425,8 +426,7 @@ final class FeishuBridgePlugin(
   private def runIntake(ctx: BridgeContext, in: FeishuMessage.Inbound, gen: Long): Unit =
     if stopped.get() || generation.get() != gen || !InstanceRoleStore.allowsSocialChannels(root, readBinding) then
       logger.infoSync("feishu bridge: late/demoted inbound callback dropped")
-    else
-      intake(ctx, in).unsafeRunSync()
+    else intake(ctx, in).unsafeRunSync()
 
   private[social] def intake(ctx: BridgeContext, in: FeishuMessage.Inbound): IO[Unit] =
     IO.blocking(roleAllows).flatMap {
@@ -434,8 +434,7 @@ final class FeishuBridgePlugin(
         logger.info("feishu bridge: inbound dropped — instance role closes social channels or bridge stopped")
       case true =>
         // (demotion-boundary batch) true-arm entry under the in-flight drain.
-        if !armEnter() then
-          logger.info("feishu bridge: inbound dropped — stop closed the bridge at true-arm entry")
+        if !armEnter() then logger.info("feishu bridge: inbound dropped — stop closed the bridge at true-arm entry")
         else intakeWhenAllowed(ctx, in).guarantee(IO(armExit()))
     }
 
@@ -456,12 +455,18 @@ final class FeishuBridgePlugin(
       // feishu-image-endpoint 批（2026-11-07）: 那次取用走的是
       // `im/v1/messages/:message_id/resources/:file_key?type=image`,不再是
       // 只认机器人自传图的 `im/v1/images/:image_key`。
+      // feishu-inbound-file 批（2026-11-30）: 第四元素从 image 布尔升级为媒体臂
+      // 分型（[[FeishuBridgePlugin.mediaArmKindOf]]）——`file` 同样离开占位类，
+      // 路由到专属 FILE ARM（同一条 messages/resources 下载腿、`type=file`）。
+      // 2026-11-30 09:17 本案：file 事件此前落文本臂、降级为
+      // `[未识别的消息类型：file]` 占位，下载腿对 file 结构不可达。
       body = renderedBody(in)
+      kind = FeishuBridgePlugin.mediaArmKindOf(in.messageType)
       _ <- (
         allowed.isEmpty || in.senderId.exists(allowed.contains),
         routes.get(in.chatId),
         body,
-        in.messageType == "image"
+        kind
       ) match
         case (false, _, _, _) =>
           // Fail-closed when the list is non-empty: an absent/unresolvable
@@ -476,12 +481,17 @@ final class FeishuBridgePlugin(
           logger.warn("feishu bridge: message dropped — sender is not on the member allowlist")
         case (_, None, _, _) =>
           autoBind(ctx, in)
-        case (_, Some(sessionId), None, true) =>
+        case (_, Some(sessionId), None, Some("image")) =>
           // The IMAGE ARM (bound chat): the download → land → inject leg. The
           // unrecognised-type placeholder is unreachable here by construction —
           // every outcome is either the landed-file media line or an honest
           // failure line (never silence, never a fabricated body).
           imageArm(ctx, in, sessionId)
+        case (_, Some(sessionId), None, Some("file")) =>
+          // The FILE ARM（feishu-inbound-file 批，bound chat）：与图片臂同一契约
+          // 的下载 → 落盘 → 注入腿，走 `type=file`、保留原始文件名。占位在本臂
+          // 同样结构性不可达——每个结局要么是落盘媒体线，要么是诚实失败线。
+          fileArm(ctx, in, sessionId)
         case (_, _, None, _) =>
           logger.info("feishu bridge: message has no readable body — nothing injected")
         case (_, Some(sessionId), Some(text), _) =>
@@ -717,6 +727,93 @@ final class FeishuBridgePlugin(
     end match
   end imageArm
 
+  // ───────── feishu-inbound-file 批（2026-11-30）: the file arm（intake 前置臂） ─────────
+
+  /**
+   * The FILE ARM: a `message_type=file` event fetches its bytes by the
+   * message's own resource key through the SAME [[fetchResource]] seam the
+   * image arm rides (production = the bot credential face
+   * [[FeishuChannel.getInboundResource]] →
+   * `im/v1/messages/:message_id/resources/:file_key?type=file` — the `type=file`
+   * query value the seam already serves; [[FeishuChannel.ResourceKind]] had
+   * mapped `file` since the feishu-image-endpoint batch, but the only caller was
+   * inside [[imageArm]], structurally unreachable for a `file` message — the
+   * 2026-11-30 09:17 incident: the event degraded to the
+   * `[未识别的消息类型：file]` placeholder and NO download ever fired), lands
+   * them under `<root>/uploads/<sessionId>/feishu-<messageId>-<清洗后原始文件名>`
+   * （原始文件名来自事件 `file_name`，清洗见 [[FeishuBridgePlugin.sanitizeFileName]]，
+   * 扩展名跟随原文件名——pptx/docx 的魔数是 ZIP，按字节猜扩展名必然撒谎），and
+   * injects the SAME one-line form the image arm injects
+   * ([[WeixinIlinkBridgePlugin.mediaLine]] with the original file name), through
+   * the unified media seam ([[BridgeContext.injectMessageWithMedia]] — the
+   * `(path, name, mime)` pointer rides the same registration/vision pipeline the
+   * weixin leg uses; that seam's default degrade is exactly the plain media
+   * line, so a spec context without the override sees the same wording).
+   *
+   * Every failure has the image arm's HONEST session-visible face — the line
+   * NAMES the failure, and carries neither identifiers nor upstream text — plus
+   * a WARN log line (no key, no content, no credential, no URL — the fetch
+   * reason is upstream-derived, so it is dropped, never echoed):
+   *
+   *   · no credential resolved  → 「渠道凭据未就绪」
+   *   · no resource key on the wire → 「事件未携带 file_key」
+   *   · the fetch failed         → 「下载失败」
+   *   · over [[FeishuBridgePlugin.MaxInboundFileBytes]] → 「大小超限」，not landed
+   *
+   * A failed download lands NOTHING (no half file). The unrecognised-type
+   * placeholder is unreachable for file by construction (the parse layer answers
+   * `None` for `file` since the feishu-inbound-file batch).
+   */
+  private[social] def fileArm(ctx: BridgeContext, in: FeishuMessage.Inbound, sessionId: String): IO[Unit] =
+    val inject: String => IO[Unit] = line => ctx.injectMessage(sessionId, line, in.senderId, originOf(in))
+    val mid = in.messageId
+    creds match
+      case None =>
+        logger.warn("feishu bridge: file not fetched — no credential resolved") *>
+          inject("[文件未取得] 渠道凭据未就绪")
+      case Some(c) =>
+        FeishuBridgePlugin.resourceKeyOf(in.messageType, in.contentRaw) match
+          case None =>
+            logger.warn("feishu bridge: file carries no file_key — nothing to fetch") *>
+              inject("[文件未取得] 事件未携带 file_key")
+          case Some(key) =>
+            val name = FeishuBridgePlugin.fileNameOf(in.contentRaw)
+            val req = FeishuBridgePlugin.ResourceRequest(
+              c.appId,
+              c.appSecret,
+              region,
+              mid,
+              key,
+              FeishuBridgePlugin.resourceTypeOf(in.messageType)
+            )
+            fetchResource(req).flatMap {
+              case Left(_) =>
+                logger.warn("feishu bridge: file download failed") *>
+                  inject("[文件未取得] 下载失败")
+              case Right(bytes) =>
+                if bytes.length.toLong > FeishuBridgePlugin.MaxInboundFileBytes then
+                  logger.warn(
+                    s"feishu bridge: file over the inbound cap " +
+                      s"(${bytes.length} > ${FeishuBridgePlugin.MaxInboundFileBytes} bytes) — not landed"
+                  ) *>
+                    inject(
+                      s"[文件未保存] 大小超限（${bytes.length} 字节 > 上限 ${FeishuBridgePlugin.MaxInboundFileBytes} 字节）"
+                    )
+                else
+                  IO.blocking(FeishuBridgePlugin.landInboundFile(root, sessionId, mid, name, bytes)).flatMap { path =>
+                    logger.info(s"feishu bridge: file landed (${bytes.length} bytes)") *>
+                      ctx.injectMessageWithMedia(
+                        sessionId,
+                        WeixinIlinkBridgePlugin.mediaLine(path.toString, Some("file"), name),
+                        in.senderId,
+                        originOf(in),
+                        List(nebflow.bridge.BridgeAttachment(path.toString, name, None))
+                      )
+                  }
+            }
+    end match
+  end fileArm
+
   /**
    * The bridge-side readable body: quote段 then body, in the composition order
    * the design card fixes (§10.4). The source-marker block is NOT prepended
@@ -776,6 +873,9 @@ final class FeishuBridgePlugin(
           (renderedBody(in) match
             case Some(text) => ctx.injectMessage(sessionId, text, in.senderId, originOf(in))
             case None if in.messageType == "image" => imageArm(ctx, in, sessionId)
+            // feishu-inbound-file 批：首件文件同权绑定（与上方图片批同形——
+            // 首个文件也绑定、注入落盘媒体线，绝不静默消失）。
+            case None if in.messageType == "file" => fileArm(ctx, in, sessionId)
             case None => IO.unit)
       case None =>
         logger.info("feishu bridge: no bound or default session — message dropped")
@@ -1277,8 +1377,7 @@ final class FeishuBridgePlugin(
     if stopped.get() || generation.get() != gen || !InstanceRoleStore.allowsSocialChannels(root, readBinding) then
       logger.infoSync("feishu bridge: late/demoted card callback dropped")
       FeishuChannel.CardActionResponse(toast = Some(FeishuAskCard.ToastCannotHandle), card = None)
-    else
-      handleCardAction(ctx, a).unsafeRunSync()
+    else handleCardAction(ctx, a).unsafeRunSync()
 
   /**
    * The callback chain (A-4/A-5 拍板): allowlist gate → hub snapshot (the
@@ -1971,8 +2070,8 @@ object FeishuBridgePlugin:
 
   /**
    * 资源类型（官方 `type` 查询参数）：图片消息 = image，文件/语音/视频消息 =
-   * file。未知类型退回 image —— 本臂的触发条件本身就是 message_type=image，
-   * 这里只做显式化，不引入第二种猜测。
+   * file。未知类型退回 image —— 调用点（图片臂/文件臂）的触发条件本身限定
+   * message_type ∈ {image, file}，这里只做显式化，不引入第二种猜测。
    */
   def resourceTypeOf(messageType: String): String =
     FeishuChannel.ResourceKind.ofMessageType(messageType).getOrElse(FeishuChannel.ResourceKind.Image)
@@ -2021,11 +2120,64 @@ object FeishuBridgePlugin:
   val MaxInboundImageBytes: Long = 32L * 1024 * 1024
 
   /**
+   * feishu-inbound-file 批（2026-11-30）：入站媒体臂分型——`image` 走图片臂
+   * （[[imageArm]]），`file` 走文件臂（[[fileArm]]），其余类型无臂（照旧走
+   * 占位/文本臂）。纯函数，intake 第四选择器元素的本体。
+   */
+  def mediaArmKindOf(messageType: String): Option[String] =
+    messageType match
+      case "image" => Some("image")
+      case "file" => Some("file")
+      case _ => None
+
+  /**
+   * A `file` message's original file name (`{"file_name": …}`). Absent, blank
+   * or a non-JSON payload ⇒ `None` — the arm then lands under the message-id
+   * stem alone and the injected media line carries no name clause.
+   */
+  def fileNameOf(contentRaw: String): Option[String] =
+    io.circe.parser
+      .parse(contentRaw)
+      .toOption
+      .flatMap(_.hcursor.downField("file_name").as[String].toOption)
+      .map(_.trim)
+      .filter(_.nonEmpty)
+
+  /**
+   * 文件名清洗（feishu-inbound-file 批，落盘名唯一出口）：落地名永不携带路径
+   * 结构或宿主文件系统不认的字节——`/` `\` 与 Windows 保留字符、控制字符一律
+   * 换 `_`（路径穿越在分隔符处即死，`..` 残文不再是路径）；首尾点/空格剥掉
+   * （隐藏文件、Windows 尾点/尾空格非法）；超长截断但保留最后一个扩展名
+   * （agent 的 Read 按扩展名映射 MIME，落地名不得在类型上撒谎）。清洗后为空
+   * ⇒ `file`。纯函数。
+   */
+  def sanitizeFileName(raw: String): String =
+    val cleaned = raw.replaceAll("[\\\\/:*?\"<>|\\u0000-\\u001f]", "_")
+    val noEdge = cleaned.replaceAll("^[. ]+", "").replaceAll("[. ]+$", "").trim
+    val safe = if noEdge.isEmpty then "file" else noEdge
+    if safe.length <= 120 then safe
+    else
+      val dot = safe.lastIndexOf('.')
+      val ext = if dot > 0 && dot >= safe.length - 16 then safe.substring(dot) else ""
+      val stem = if ext.isEmpty then safe else safe.substring(0, dot)
+      stem.take(math.max(1, 120 - ext.length)) + ext
+  end sanitizeFileName
+
+  /**
+   * The single-inbound-file budget (feishu-inbound-file 批): 100 MiB，独立于
+   * [[MaxInboundImageBytes]] 的 32 MiB 图片帽——文件消息的合法体积远大于截图
+   * （作者本案实测最大 4.44 MB；飞书文件消息自身口径 100 MB 级）。下载先全量
+   * 进内存再判——与图片腿同一执行模型，预算即内存上界。超预算不落盘。Tunable
+   * here and nowhere else.
+   */
+  val MaxInboundFileBytes: Long = 100L * 1024 * 1024
+
+  /**
    * The inbound-image landing directory: the data root's uploads face,
    * session-scoped — the same face the web leg's paste-save writes
    * (`uploads/<sid>/…`, WebSocketRoutes) and the uploads serve route reads
    * (StaticRoutes.uploadsRoutes), and the whole tree the egress whitelist
-   * already covers ([[nebflow.neblink.core.EgressWhitelist.uploadsRoot]]).
+   * already covers ([[nebflow.core.xfer.EgressWhitelist.uploadsRoot]]).
    */
   def uploadsDir(root: os.Path, sessionId: String): os.Path = root / "uploads" / sessionId
 
@@ -2041,6 +2193,29 @@ object FeishuBridgePlugin:
     os.makeDir.all(dir)
     val stem = s"feishu-${messageId.replaceAll("[^A-Za-z0-9._-]", "_")}"
     val file = dir / s"$stem${imageExtOf(bytes)}"
+    os.write.over(file, bytes)
+    file
+
+  /**
+   * Land one inbound file（feishu-inbound-file 批）。落盘名形如
+   * `feishu-<message_id>-<清洗后原始文件名>`：message-id 前缀与图片腿同构
+   * （同一事件重推覆盖同一路径 = 幂等，前缀也结构性地排除了 Windows 保留设备
+   * 名与空名）；扩展名跟随原始文件名（pptx/docx 的魔数是 ZIP——按字节猜扩展
+   * 名必然撒谎，名字才不撒谎）；清洗唯一出口是 [[sanitizeFileName]]。
+   * `originalName` 缺失/清洗后为空 ⇒ 退 `file`。
+   */
+  def landInboundFile(
+    root: os.Path,
+    sessionId: String,
+    messageId: String,
+    originalName: Option[String],
+    bytes: Array[Byte]
+  ): os.Path =
+    val dir = uploadsDir(root, sessionId)
+    os.makeDir.all(dir)
+    val mid = messageId.replaceAll("[^A-Za-z0-9._-]", "_")
+    val name = originalName.map(sanitizeFileName).filter(_.nonEmpty).getOrElse("file")
+    val file = dir / s"feishu-$mid-$name"
     os.write.over(file, bytes)
     file
 

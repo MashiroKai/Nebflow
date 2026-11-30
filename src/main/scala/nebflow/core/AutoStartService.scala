@@ -220,9 +220,11 @@ X-GNOME-Autostart-enabled=true
    */
   private def autostartHome: Option[os.Path] = Some(PathUtil.machineRoot)
 
-  /** 端口：与 CLI `GatewayClient.readPort` / 网关 `GatewayConfig` 同一**单一实现**
+  /**
+   * 端口：与 CLI `GatewayClient.readPort` / 网关 `GatewayConfig` 同一**单一实现**
    *  `InstanceScope.decide`（不另抄一份判定链）。隔离根拿不到合法端口（Refused）⇒
-   *  `None`，命令里就不写 `--port`，由引擎自己按同一链再判一次（绝不猜缺省口）。 */
+   *  `None`，命令里就不写 `--port`，由引擎自己按同一链再判一次（绝不猜缺省口）。
+   */
   private def autostartPort: Option[Int] =
     nebflow.shared.InstanceScope.decide(
       nebflow.shared.InstanceScope.PortInputs(
@@ -341,10 +343,11 @@ X-GNOME-Autostart-enabled=true
     // 同一根因改走 XML（DetachedApply.registerWindows 注释逐字写明「会剥掉内层引号
     // （带空格路径即碎）」），这里复用同一手法：XML 逐字面存参 + 显式关断电池闸。
     val xmlPath = dir / s"${RestartHelper.WinTaskName}.xml"
-    val writeXml = try
-      writeWindowsTaskXml(xmlPath, renderWindowsTaskXml(cmd))
-      Right(())
-    catch case e: Exception => Left(Option(e.getMessage).getOrElse(e.toString))
+    val writeXml =
+      try
+        writeWindowsTaskXml(xmlPath, renderWindowsTaskXml(cmd))
+        Right(())
+      catch case e: Exception => Left(Option(e.getMessage).getOrElse(e.toString))
     writeXml match
       case Left(err) => OpResult(ok = false, s"Failed to write task XML (${xmlPath}): $err")
       case Right(_) =>

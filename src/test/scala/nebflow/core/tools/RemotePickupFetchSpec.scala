@@ -40,18 +40,19 @@ class RemotePickupFetchSpec extends FunSuite:
 
   /** 静态假名册：identity 是「本机」，peers 恒返回那个不可达合成对端。 */
   private final class StaticNeblink extends NeblinkServicePort:
+
     def identity: IO[DeviceIdentityView] = IO.pure(new DeviceIdentityView:
       def deviceId: String = "self-device-id"
       def deviceName: String = "self-box"
       def userDescription: String = ""
       def platform: String = "test"
-      def capabilities: Map[String, String] = Map.empty
-    )
+      def capabilities: Map[String, String] = Map.empty)
     def peers: IO[List[PeerInfo]] = IO.pure(List(Peer))
     def scanNow: IO[List[PeerInfo]] = IO.pure(List(Peer))
     def addDataHandler(handler: Json => IO[Unit]): IO[Unit] = IO.unit
     def sendData(deviceId: String, channel: String, payload: Json): IO[Boolean] = IO.pure(false)
     def relayClientOpt: Option[NeblinkClientPort] = None
+
     private[nebflow] def httpBackend: sttp.client4.SyncBackend =
       sttp.client4.httpclient.HttpClientSyncBackend()
     def relayTunnelOpt: Option[RelayTunnelPort] = None

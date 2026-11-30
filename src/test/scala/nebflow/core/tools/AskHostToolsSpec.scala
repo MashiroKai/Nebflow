@@ -19,8 +19,20 @@ class AskHostToolsSpec extends CatsEffectSuite:
     registry.created("work", "worker")
     assert(AskHostTool.admitBrowserTakeover(false, "root", Some(marked), "work", registry).isLeft)
     assert(AskHostTool.admitBrowserTakeover(true, "other-root", Some(marked), "work", registry).isLeft)
-    assert(AskHostTool.admitBrowserTakeover(true, "root", Some(marked.copy(question = "ordinary")), "work", registry).isLeft)
-    assert(AskHostTool.admitBrowserTakeover(true, "root", Some(marked.copy(terminal = Some(AskHostLedger.Terminal.Answered("done")))), "work", registry).isLeft)
+    assert(
+      AskHostTool.admitBrowserTakeover(true, "root", Some(marked.copy(question = "ordinary")), "work", registry).isLeft
+    )
+    assert(
+      AskHostTool
+        .admitBrowserTakeover(
+          true,
+          "root",
+          Some(marked.copy(terminal = Some(AskHostLedger.Terminal.Answered("done")))),
+          "work",
+          registry
+        )
+        .isLeft
+    )
     assert(AskHostTool.admitBrowserTakeover(true, "root", Some(marked), "unknown", registry).isLeft)
     val other = marked.copy(pending = pending.copy(workerSession = "intruder"))
     assert(AskHostTool.admitBrowserTakeover(true, "root", Some(other), "work", registry).isLeft)
@@ -35,12 +47,20 @@ class AskHostToolsSpec extends CatsEffectSuite:
     val session = "timeout-test-" + java.util.UUID.randomUUID().toString.take(8)
     registry.created(session, "worker")
     (for
-      (request, _) <- AskHostLedger.beginForCall("worker", "root", "agent", s"[BU-TAKEOVER]\nsession: $session", "timeout-gate-call")
+      (request, _) <- AskHostLedger.beginForCall(
+        "worker",
+        "root",
+        "agent",
+        s"[BU-TAKEOVER]\nsession: $session",
+        "timeout-gate-call"
+      )
       _ <- AskHostLedger.admitTakeoverCurrent(request.correlationId, "root", session, registry)
       _ = assertEquals(registry.withInput(session, request.correlationId)("sent"), Right("sent"))
       _ <- AskHostLedger.releaseOnTimeout(request.correlationId, "timeout")
       _ = assert(registry.withInput(session, request.correlationId)("sent").isLeft)
-    yield ()).guarantee(IO { registry.remove(session); PathUtil.setDataRoot(previous); AskHostLedger.clearForTests(); os.remove.all(tmp) })
+    yield ()).guarantee(IO {
+      registry.remove(session); PathUtil.setDataRoot(previous); AskHostLedger.clearForTests(); os.remove.all(tmp)
+    })
   }
 
   test("takeover finish answers pending once and releases lease") {
@@ -50,7 +70,13 @@ class AskHostToolsSpec extends CatsEffectSuite:
     val registry = new nebflow.core.browser.BrowserTakeoverRegistry
     registry.created("work", "worker")
     (for
-      (request, waiter) <- AskHostLedger.beginForCall("worker", "root", "agent", "[BU-TAKEOVER]\nsession: work", "finish-call")
+      (request, waiter) <- AskHostLedger.beginForCall(
+        "worker",
+        "root",
+        "agent",
+        "[BU-TAKEOVER]\nsession: work",
+        "finish-call"
+      )
       _ <- AskHostLedger.admitTakeoverCurrent(request.correlationId, "root", "work", registry)
       first <- AskHostLedger.finishTakeover(request.correlationId, "work", registry)
       second <- AskHostLedger.finishTakeover(request.correlationId, "work", registry)
@@ -69,7 +95,13 @@ class AskHostToolsSpec extends CatsEffectSuite:
     val registry = new nebflow.core.browser.BrowserTakeoverRegistry
     registry.created("work", "worker")
     (for
-      (request, _) <- AskHostLedger.beginForCall("worker", "root", "agent", "[BU-TAKEOVER]\nsession: work", "late-finish-call")
+      (request, _) <- AskHostLedger.beginForCall(
+        "worker",
+        "root",
+        "agent",
+        "[BU-TAKEOVER]\nsession: work",
+        "late-finish-call"
+      )
       _ <- AskHostLedger.releaseOnTimeout(request.correlationId, "timeout")
       _ <- AskHostLedger.admitTakeoverCurrent(request.correlationId, "root", "work", registry)
       _ = assert(registry.withInput("work", request.correlationId)("event").isLeft)
@@ -89,7 +121,13 @@ class AskHostToolsSpec extends CatsEffectSuite:
     val registry = new nebflow.core.browser.BrowserTakeoverRegistry
     registry.created("work", "worker")
     (for
-      (answered, _) <- AskHostLedger.beginForCall("worker", "root", "agent", "[BU-TAKEOVER]\nsession: work", "answer-call")
+      (answered, _) <- AskHostLedger.beginForCall(
+        "worker",
+        "root",
+        "agent",
+        "[BU-TAKEOVER]\nsession: work",
+        "answer-call"
+      )
       staleAnswer <- AskHostLedger.requestState(answered.correlationId)
       accepted <- AskHostLedger.answer(answered.correlationId, "done")
       duplicate <- AskHostLedger.answer(answered.correlationId, "done")
@@ -97,7 +135,13 @@ class AskHostToolsSpec extends CatsEffectSuite:
       refusedAnswer <- AskHostLedger.admitTakeoverCurrent(answered.correlationId, "root", "work", registry)
       _ = assert(staleAnswer.exists(_.terminal.isEmpty))
       _ = assert(refusedAnswer.isLeft)
-      (cancelled, _) <- AskHostLedger.beginForCall("worker", "root", "agent", "[BU-TAKEOVER]\nsession: work", "cancel-call")
+      (cancelled, _) <- AskHostLedger.beginForCall(
+        "worker",
+        "root",
+        "agent",
+        "[BU-TAKEOVER]\nsession: work",
+        "cancel-call"
+      )
       staleCancel <- AskHostLedger.requestState(cancelled.correlationId)
       cancelledOnce <- AskHostLedger.cancel(cancelled.correlationId, "cancelled")
       cancelledTwice <- AskHostLedger.cancel(cancelled.correlationId, "cancelled")
@@ -450,7 +494,9 @@ class AskHostToolsSpec extends CatsEffectSuite:
   }
 
   test("takeover instructions require a fresh snapshot after completion") {
-    val instructions = os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "browser-use" / "skills" / "browser-session" / "SKILL.md")
+    val instructions = os.read(
+      os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "browser-use" / "skills" / "browser-session" / "SKILL.md"
+    )
     val handoff = instructions.split("## BU 动词阻塞接管", 2)(1).split("## 三、", 2)(0)
     assert(handoff.contains("收到答复（含迟答）后先重新 browser_snapshot"))
     assert(handoff.contains("作者直接操作页面"))

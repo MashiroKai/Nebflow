@@ -574,12 +574,12 @@ object DeviceDelegate:
       // 项目绑定批（2026-11-29）：**设备侧**的 delegate 坐在该设备的项目根上，构造本机
       // 绑定（deviceId = self）——工具路由门据它满足 fleet 强制、Bash 默认 cwd = 项目根、
       // 环境提示取本机真实值。项目根不可用 = 显式失败（不回退宿主，也不「先跑再说」）。
-      binding <- nebflow.core.project.ProjectBinding
+      binding <- nebflow.shared.project.ProjectBinding
         .local(
           projectName,
           selfId,
           workspace,
-          nebflow.core.project.TargetEnvironment(
+          nebflow.shared.project.TargetEnvironment(
             deviceName = selfId,
             platform = sys.props.getOrElse("os.name", ""),
             os = s"${sys.props.getOrElse("os.name", "")} ${sys.props.getOrElse("os.version", "")}".trim,
@@ -587,10 +587,10 @@ object DeviceDelegate:
           )
         )
         .fold(
-          err => IO.raiseError[nebflow.core.project.ProjectBinding](new IllegalStateException(err.render)),
+          err => IO.raiseError[nebflow.shared.project.ProjectBinding](new IllegalStateException(err.render)),
           b => IO.pure(b)
         )
-      environmentLine = nebflow.core.project.ProjectBinding.renderEnvironmentLine(binding)
+      environmentLine = nebflow.shared.project.ProjectBinding.renderEnvironmentLine(binding)
       brief =
         s"""[workspace] $workspace (file tools need absolute paths; Bash starts there and follows a foreground `cd`)
 $environmentLine

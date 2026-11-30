@@ -2,9 +2,9 @@ package nebflow.core.mcp
 
 import cats.effect.IO
 import cats.effect.testkit.TestControl
-import io.circe.{Json, JsonObject}
 import io.circe.parser.decode
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.shared.McpServerConfig
 

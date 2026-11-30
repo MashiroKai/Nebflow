@@ -1,11 +1,11 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.misc.*
-
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
+import nebflow.core.xfer.EgressWhitelist
+import nebflow.neblink.core.*
+import nebflow.neblink.misc.*
 import nebflow.shared.PathUtil
 
 import java.nio.file.Files

@@ -46,11 +46,16 @@ class FollowerSocialChannelGuardSpec extends CatsEffectSuite:
         .noSpaces
     )
 
-  private def bindingFor(expectedRoot: os.Path, fp: String)(root: os.Path): Either[String, InstanceRoleStore.DeviceBinding] =
+  private def bindingFor(expectedRoot: os.Path, fp: String)(
+    root: os.Path
+  ): Either[String, InstanceRoleStore.DeviceBinding] =
     val devPath = root / "device.json"
     if !os.exists(devPath) then Left("missing device.json")
     else
-      io.circe.parser.parse(os.read(devPath)).toOption.flatMap(_.hcursor.downField("deviceId").as[String].toOption) match
+      io.circe.parser
+        .parse(os.read(devPath))
+        .toOption
+        .flatMap(_.hcursor.downField("deviceId").as[String].toOption) match
         case Some(id) if id.nonEmpty =>
           Right(InstanceRoleStore.DeviceBinding(id, Some(InstanceRoleStore.sha256Hex(fp))))
         case _ => Left("invalid device.json")
@@ -174,7 +179,9 @@ class FollowerSocialChannelGuardSpec extends CatsEffectSuite:
     assert(!badRole.socialChannelsAllowed)
   }
 
-  test("Synthetic dual-instance positive control: primary active, follower closed, no dual-receive, NebLink unaffected") {
+  test(
+    "Synthetic dual-instance positive control: primary active, follower closed, no dual-receive, NebLink unaffected"
+  ) {
     val primaryRoot = tmpRoot("nb-primary-")
     val followerRoot = tmpRoot("nb-follower-")
     writeDevice(primaryRoot, "dev-win")
@@ -186,7 +193,9 @@ class FollowerSocialChannelGuardSpec extends CatsEffectSuite:
     seedBothChannels(followerRoot)
 
     assert(InstanceRoleStore.setRole(primaryRoot, InstanceRoleStore.InstanceRole.Primary, "test", primaryBind).isRight)
-    assert(InstanceRoleStore.setRole(followerRoot, InstanceRoleStore.InstanceRole.Follower, "test", followerBind).isRight)
+    assert(
+      InstanceRoleStore.setRole(followerRoot, InstanceRoleStore.InstanceRole.Follower, "test", followerBind).isRight
+    )
 
     // Config preserved on follower even though effective enablement is false
     assert(SocialChannels.isEnabled(followerRoot, "feishu"))
@@ -230,7 +239,9 @@ class FollowerSocialChannelGuardSpec extends CatsEffectSuite:
       pFeishu = new FeishuBridgePlugin(
         primaryRoot,
         send = (_, _, _, chatId, text) =>
-          primarySent.update(_ :+ ("feishu", s"$chatId:$text")).as(FeishuChannel.SendResult(true, Some("fm-1"), 0, "ok", "", "chat_id")),
+          primarySent
+            .update(_ :+ ("feishu", s"$chatId:$text"))
+            .as(FeishuChannel.SendResult(true, Some("fm-1"), 0, "ok", "", "chat_id")),
         pinnedCreds = Some(FeishuCredentials.Credential("cli_synth", "sec", "test")),
         readBinding = primaryBind,
         connectSeam = Some(() => ())
@@ -238,19 +249,29 @@ class FollowerSocialChannelGuardSpec extends CatsEffectSuite:
       fFeishu = new FeishuBridgePlugin(
         followerRoot,
         send = (_, _, _, chatId, text) =>
-          followerSent.update(_ :+ ("feishu", s"$chatId:$text")).as(FeishuChannel.SendResult(true, Some("fm-2"), 0, "ok", "", "chat_id")),
+          followerSent
+            .update(_ :+ ("feishu", s"$chatId:$text"))
+            .as(FeishuChannel.SendResult(true, Some("fm-2"), 0, "ok", "", "chat_id")),
         pinnedCreds = Some(FeishuCredentials.Credential("cli_synth", "sec", "test")),
         readBinding = followerBind,
         connectSeam = Some(() => ())
       )
       pWeixin = new WeixinIlinkBridgePlugin(
         primaryRoot,
-        send = _ => (to, text) => primarySent.update(_ :+ ("weixin-ilink", s"$to:$text")).as(WeixinOutboundAdapter.SendResult(true, true, Some("wm-1"), 0, "ok")),
+        send = _ =>
+          (to, text) =>
+            primarySent
+              .update(_ :+ ("weixin-ilink", s"$to:$text"))
+              .as(WeixinOutboundAdapter.SendResult(true, true, Some("wm-1"), 0, "ok")),
         readBinding = primaryBind
       )
       fWeixin = new WeixinIlinkBridgePlugin(
         followerRoot,
-        send = _ => (to, text) => followerSent.update(_ :+ ("weixin-ilink", s"$to:$text")).as(WeixinOutboundAdapter.SendResult(true, true, Some("wm-2"), 0, "ok")),
+        send = _ =>
+          (to, text) =>
+            followerSent
+              .update(_ :+ ("weixin-ilink", s"$to:$text"))
+              .as(WeixinOutboundAdapter.SendResult(true, true, Some("wm-2"), 0, "ok")),
         readBinding = followerBind
       )
       // Sync both managers via SocialBridgeRoleSync (using offline plugin factories)
@@ -315,7 +336,9 @@ class FollowerSocialChannelGuardSpec extends CatsEffectSuite:
     yield ()
   }
 
-  test("Demotion immediately stops active bridges, drops late callbacks/outbound, preserves config, and explicit promotion re-enables without replay") {
+  test(
+    "Demotion immediately stops active bridges, drops late callbacks/outbound, preserves config, and explicit promotion re-enables without replay"
+  ) {
     val root = tmpRoot("nb-demote-")
     writeDevice(root, "dev-switch")
     val bind = bindingFor(root, "fp-switch")
@@ -332,14 +355,20 @@ class FollowerSocialChannelGuardSpec extends CatsEffectSuite:
       feishu = new FeishuBridgePlugin(
         root,
         send = (_, _, _, chatId, text) =>
-          sent.update(_ :+ ("feishu", s"$chatId:$text")).as(FeishuChannel.SendResult(true, Some("fm-3"), 0, "ok", "", "chat_id")),
+          sent
+            .update(_ :+ ("feishu", s"$chatId:$text"))
+            .as(FeishuChannel.SendResult(true, Some("fm-3"), 0, "ok", "", "chat_id")),
         pinnedCreds = Some(FeishuCredentials.Credential("cli_synth", "sec", "test")),
         readBinding = bind,
         connectSeam = Some(() => ())
       )
       weixin = new WeixinIlinkBridgePlugin(
         root,
-        send = _ => (to, text) => sent.update(_ :+ ("weixin-ilink", s"$to:$text")).as(WeixinOutboundAdapter.SendResult(true, true, Some("wm-3"), 0, "ok")),
+        send = _ =>
+          (to, text) =>
+            sent
+              .update(_ :+ ("weixin-ilink", s"$to:$text"))
+              .as(WeixinOutboundAdapter.SendResult(true, true, Some("wm-3"), 0, "ok")),
         readBinding = bind
       )
       _ <- SocialBridgeRoleSync.syncAll(
@@ -387,7 +416,10 @@ class FollowerSocialChannelGuardSpec extends CatsEffectSuite:
       _ = assertEquals(cardResp.toast, Some(FeishuAskCard.ToastCannotHandle))
       vLateWx <- weixin.deliver(WeixinIlinkBridgePlugin.Inbound(Some("wx_u1"), Some("late wx"), Some("wm-late")))
       _ = assertEquals(vLateWx, WeixinIlinkBridgePlugin.Verdict.Dropped("adapter-not-started"))
-      vLateWxDirect <- weixin.intake(ctx, WeixinIlinkBridgePlugin.Inbound(Some("wx_u1"), Some("late wx"), Some("wm-late")))
+      vLateWxDirect <- weixin.intake(
+        ctx,
+        WeixinIlinkBridgePlugin.Inbound(Some("wx_u1"), Some("late wx"), Some("wm-late"))
+      )
       _ = assertEquals(vLateWxDirect, WeixinIlinkBridgePlugin.Verdict.Dropped("role-disabled"))
       _ <- feishu.reply("s1", "late-outbound-feishu")
       _ <- weixin.reply("s1", "late-outbound-weixin")
@@ -415,19 +447,27 @@ class FollowerSocialChannelGuardSpec extends CatsEffectSuite:
         mgr,
         root,
         readBinding = bind,
-        feishuFactory = _ => new FeishuBridgePlugin(
-          root,
-          send = (_, _, _, chatId, text) =>
-            sent.update(_ :+ ("feishu", s"$chatId:$text")).as(FeishuChannel.SendResult(true, Some("fm-4"), 0, "ok", "", "chat_id")),
-          pinnedCreds = Some(FeishuCredentials.Credential("cli_synth", "sec", "test")),
-          readBinding = bind,
-          connectSeam = Some(() => ())
-        ),
-        weixinFactory = _ => new WeixinIlinkBridgePlugin(
-          root,
-          send = _ => (to, text) => sent.update(_ :+ ("weixin-ilink", s"$to:$text")).as(WeixinOutboundAdapter.SendResult(true, true, Some("wm-4"), 0, "ok")),
-          readBinding = bind
-        )
+        feishuFactory = _ =>
+          new FeishuBridgePlugin(
+            root,
+            send = (_, _, _, chatId, text) =>
+              sent
+                .update(_ :+ ("feishu", s"$chatId:$text"))
+                .as(FeishuChannel.SendResult(true, Some("fm-4"), 0, "ok", "", "chat_id")),
+            pinnedCreds = Some(FeishuCredentials.Credential("cli_synth", "sec", "test")),
+            readBinding = bind,
+            connectSeam = Some(() => ())
+          ),
+        weixinFactory = _ =>
+          new WeixinIlinkBridgePlugin(
+            root,
+            send = _ =>
+              (to, text) =>
+                sent
+                  .update(_ :+ ("weixin-ilink", s"$to:$text"))
+                  .as(WeixinOutboundAdapter.SendResult(true, true, Some("wm-4"), 0, "ok")),
+            readBinding = bind
+          )
       )
       namesAfterPromote <- mgr.registeredNames
       _ = assertEquals(namesAfterPromote, Set("feishu", "weixin-ilink"))

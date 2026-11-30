@@ -1,8 +1,7 @@
 package nebflow.social
 
-import cats.effect.IO
-import cats.effect.Ref
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
@@ -10,6 +9,7 @@ import nebflow.shared.SessionMeta
 
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
+
 import scala.concurrent.duration.DurationInt
 
 /**

@@ -7,12 +7,12 @@ import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentCommand, AgentKind, AgentRecord, Behaviors}
 import nebflow.agent.SharedResources
-import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.core.delegate.DelegateRegistry
 import nebflow.core.tools.FileLockManager
+import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.ModelCandidate
-import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, Message, MessageRole, PathUtil, StreamChunk, ThinkingConfig}
 import nebflow.shared.given
+import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, Message, MessageRole, PathUtil, StreamChunk, ThinkingConfig}
 
 import scala.concurrent.duration.*
 
@@ -89,6 +89,7 @@ class DispatcherWakeWatchdogSpec extends CatsEffectSuite:
     )
 
   private class ScriptLlm(respond: String => String):
+
     def handle: LlmHandle[IO] = new LlmHandle[IO]:
       def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new RuntimeException("send not expected"))
       def sendStream(
@@ -260,7 +261,7 @@ class DispatcherWakeWatchdogSpec extends CatsEffectSuite:
       _ <- waitUntil(10.seconds)(
         recorded.get.map(_.exists {
           case m: AgentCommand.ImmediateInput => m.text.contains("[Node 'node-n-g1' completed]")
-          case _                              => false
+          case _ => false
         })
       )
       imms <- recorded.get.map(_.collect { case m: AgentCommand.ImmediateInput => m })
@@ -279,7 +280,9 @@ class DispatcherWakeWatchdogSpec extends CatsEffectSuite:
 
   // ── G2：failed / cancelled → 唤醒 ─────────────────────────────────────────
 
-  test("G2: failed and cancelled terminal states both reach the dispatcher (root failure notice + DispatchNotify leg)") {
+  test(
+    "G2: failed and cancelled terminal states both reach the dispatcher (root failure notice + DispatchNotify leg)"
+  ) {
     val ws = os.temp.dir(prefix = "nb-dww-g2-", deleteOnExit = false)
     val system = ActorSystem(s"dww-g2-${scala.util.Random.nextInt(1000000)}")
     val delegateId = "delegate-general-dwwg2bb"
@@ -298,7 +301,7 @@ class DispatcherWakeWatchdogSpec extends CatsEffectSuite:
       _ <- waitUntil(30.seconds)(
         recorded.get.map(_.exists {
           case m: AgentCommand.ImmediateInput => m.text.contains("failed") && m.text.contains("node-n-g2f")
-          case _                              => false
+          case _ => false
         })
       )
       // This synthetic running row has no execution fiber; reap the stale row rather
@@ -309,7 +312,7 @@ class DispatcherWakeWatchdogSpec extends CatsEffectSuite:
       _ <- waitUntil(30.seconds)(
         recorded.get.map(_.exists {
           case m: AgentCommand.ImmediateInput => m.text.contains("cancelled") && m.text.contains("node-n-g2c")
-          case _                              => false
+          case _ => false
         })
       )
       imms <- recorded.get.map(_.collect { case m: AgentCommand.ImmediateInput => m })
@@ -334,7 +337,9 @@ class DispatcherWakeWatchdogSpec extends CatsEffectSuite:
 
   // ── G3：长期无事件 → 看门狗兜底（有界 + 可读结论 + 预算重置 + 项目面零触碰）──
 
-  test("G3: long no-advance triggers the bounded fallback wake, then a readable exhausted conclusion; progress resets the budget; per-project face untouched") {
+  test(
+    "G3: long no-advance triggers the bounded fallback wake, then a readable exhausted conclusion; progress resets the budget; per-project face untouched"
+  ) {
     val ws = os.temp.dir(prefix = "nb-dww-g3-", deleteOnExit = false)
     val system = ActorSystem(s"dww-g3-${scala.util.Random.nextInt(1000000)}")
     val delegateId = "delegate-general-dwwg3cc"
@@ -357,36 +362,41 @@ class DispatcherWakeWatchdogSpec extends CatsEffectSuite:
         NodeLifecycle.Completed,
         List(OutEdge.root),
         3_600_000L,
-        _.copy(result = Some("G3 delivered-but-unconsumed"), nebulaDeliveredAt = Some(System.currentTimeMillis() - 3_600_000L))
+        _.copy(
+          result = Some("G3 delivered-but-unconsumed"),
+          nebulaDeliveredAt = Some(System.currentTimeMillis() - 3_600_000L)
+        )
       )
       _ <- h.engine.dispatcherWakeWatchdog()
       w1 <- recorded.get.map(_.count {
         case m: AgentCommand.ImmediateInput => m.text.contains("dispatcher-wake-watchdog wake #1/")
-        case _                              => false
+        case _ => false
       })
       _ <- h.engine.dispatcherWakeWatchdog()
       _ <- h.engine.dispatcherWakeWatchdog()
       w3 <- recorded.get.map(_.count {
         case m: AgentCommand.ImmediateInput => m.text.contains("dispatcher-wake-watchdog wake #3/")
-        case _                              => false
+        case _ => false
       })
       // 预算耗尽：第 4 拍不再注入，落 outcome=exhausted 可读结论。
       _ <- h.engine.dispatcherWakeWatchdog()
-      exhaustedSeen <- waitUntil(5.seconds)(readEvents(ws).map(_.exists(l =>
-        l.contains(NodeEngine.DispatcherWakeWatchdogEventType) && l.contains("outcome=exhausted")
-      ))).attempt.map(_.isRight)
+      exhaustedSeen <- waitUntil(5.seconds)(
+        readEvents(ws).map(
+          _.exists(l => l.contains(NodeEngine.DispatcherWakeWatchdogEventType) && l.contains("outcome=exhausted"))
+        )
+      ).attempt.map(_.isRight)
       wAny <- recorded.get.map(_.count {
         case m: AgentCommand.ImmediateInput => m.text.contains("dispatcher-wake-watchdog wake #")
-        case _                              => false
+        case _ => false
       })
       _ <- h.engine.dispatcherWakeWatchdog() // concluded ⇒ 第 5 拍零动作
       wStill <- recorded.get.map(_.count {
         case m: AgentCommand.ImmediateInput => m.text.contains("dispatcher-wake-watchdog wake #")
-        case _                              => false
+        case _ => false
       })
-      wakeEvents <- readEvents(ws).map(_.count(l =>
-        l.contains(NodeEngine.DispatcherWakeWatchdogEventType) && l.contains("outcome=wake")
-      ))
+      wakeEvents <- readEvents(ws).map(
+        _.count(l => l.contains(NodeEngine.DispatcherWakeWatchdogEventType) && l.contains("outcome=wake"))
+      )
       // 预算重置：链面有进展（锚点前进）⇒ 新静默期，重新给预算。
       _ <- seedNode(
         h,
@@ -400,13 +410,13 @@ class DispatcherWakeWatchdogSpec extends CatsEffectSuite:
       _ <- h.engine.dispatcherWakeWatchdog()
       wReset <- recorded.get.map(_.count {
         case m: AgentCommand.ImmediateInput => m.text.contains("dispatcher-wake-watchdog wake #1/")
-        case _                              => false
+        case _ => false
       })
       // per-project 面（ProjectRoot）结构性零触碰。
       _ <- carrier.engine.dispatcherWakeWatchdog()
-      carrierEvents <- readEvents(ws).map(_.count(l =>
-        l.contains(NodeEngine.DispatcherWakeWatchdogEventType) && l.contains("root=nebula-root")
-      ))
+      carrierEvents <- readEvents(ws).map(
+        _.count(l => l.contains(NodeEngine.DispatcherWakeWatchdogEventType) && l.contains("root=nebula-root"))
+      )
       _ <- DelegateFlowHosts.unmount(delegateId)
       _ <- system.stopAll.handleErrorWith(_ => IO.unit)
       _ <- IO {

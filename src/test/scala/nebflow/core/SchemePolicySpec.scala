@@ -1,8 +1,7 @@
 package nebflow.core
 
 import munit.FunSuite
-import nebflow.shared.AgentModelConfig
-import nebflow.shared.PathUtil // W1 shim: main had nebflow.core.PathUtil; PR moved it to shared
+import nebflow.shared.{AgentModelConfig, PathUtil} // W1 shim: main had nebflow.core.PathUtil; PR moved it to shared
 
 /**
  * SchemePolicy v2 — role-based model-chain resolution:

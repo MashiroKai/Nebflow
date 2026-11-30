@@ -1,7 +1,7 @@
 package nebflow.pilogic
 
-import io.circe.{Json, parser}
 import io.circe.syntax.*
+import io.circe.{Json, parser}
 import munit.CatsEffectSuite
 
 /** envelope 编解码（本轮必测项一）：wire 名对拍 db §D-12。 */

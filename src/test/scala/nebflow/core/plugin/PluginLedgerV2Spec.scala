@@ -1,8 +1,8 @@
 package nebflow.core.plugin
 
 import munit.FunSuite
+import nebflow.core.plugin.PluginDistributionTrust.*
 import nebflow.shared.PathUtil
-import PluginDistributionTrust.*
 
 import java.nio.file.Files
 

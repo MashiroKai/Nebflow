@@ -1,12 +1,12 @@
 package nebflow.social
 
 import io.circe.Json
-import nebflow.shared.PathUtil // W1 shim: main had nebflow.core.PathUtil; PR moved it to shared
+import nebflow.shared.PathUtil
 
 import java.io.{File, PrintWriter}
 import java.time.format.DateTimeFormatter
-import java.time.{Instant, ZoneOffset}
 import java.time.temporal.ChronoUnit
+import java.time.{Instant, ZoneOffset}
 
 /**
  * Manual live probe for the Feishu long-connection channel (feishu-chan,
@@ -150,11 +150,11 @@ object FeishuLiveProbe:
    *  rather than encoded here, so "handshake ok but nothing arrived" stays
    *  distinguishable from "could not connect".
    */
-  private def hold(listener: FeishuChannel.Listener, secs: Int, dir: File): Int =
+  private def hold(listener: FeishuChannel.Listener, secs: Int, dir: File): Int = scala.util.boundary:
     val connect = listener.start()
     write(dir, "connect.json", connect.toJson)
     println(s"[probe] CONNECT ok=${connect.ok} at=${connect.connectedAt.getOrElse("<none>")} detail=${connect.detail}")
-    if !connect.ok then return 4
+    if !connect.ok then scala.util.boundary.break(4)
 
     val deadline = System.currentTimeMillis() + secs * 1000L
     var n = 0

@@ -1,11 +1,10 @@
 package nebflow.neblink
 
+import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
+import munit.CatsEffectSuite
 import nebflow.neblink.core.*
 import nebflow.neblink.social.*
-
-import cats.effect.{IO, Ref}
-import cats.effect.unsafe.implicits.global
-import munit.CatsEffectSuite
 import nebflow.shared.PathUtil
 
 import java.nio.file.Files

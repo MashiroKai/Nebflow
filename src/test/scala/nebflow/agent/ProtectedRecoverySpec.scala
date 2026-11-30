@@ -1,15 +1,15 @@
 package nebflow.agent
 
-import cats.effect.{Deferred, IO, Resource}
 import cats.effect.std.Dispatcher
+import cats.effect.{Deferred, IO, Resource}
 import cats.syntax.all.*
 import fs2.Stream
 import io.circe.Json
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentCommand, AgentKind, AgentState, Behavior}
-import nebflow.core.{ExecutionCommitPort, FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
+import nebflow.core.{ExecutionCommitPort, FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.ModelCandidate
 import nebflow.shared.*
 

@@ -47,7 +47,9 @@ object Recovery:
   def planPendingRecovery(latest: List[PendingRecord]): PendingPlan =
     val open = latest.filter(_.state == PendingRecord.StateOpen)
     PendingPlan(
-      reinstall = open.filter(r => r.kind == PendingRecord.KindPermission || r.kind == PendingRecord.KindMcpPermission || r.kind == PendingRecord.KindPluginMount),
+      reinstall = open.filter(r =>
+        r.kind == PendingRecord.KindPermission || r.kind == PendingRecord.KindMcpPermission || r.kind == PendingRecord.KindPluginMount
+      ),
       expiredAsks = open.filter(_.kind == PendingRecord.KindAskUser)
     )
 

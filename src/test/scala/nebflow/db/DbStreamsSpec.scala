@@ -1,11 +1,12 @@
 package nebflow.db
 
 import cats.effect.IO
-import io.circe.{Json, parser}
 import io.circe.syntax.*
+import io.circe.{Json, parser}
 import munit.CatsEffectSuite
 
 import java.nio.file.{Files, Path}
+
 import scala.concurrent.duration.*
 
 /**

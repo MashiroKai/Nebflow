@@ -1,9 +1,8 @@
 package nebflow.dropbox
 
-import nebflow.neblink.misc.*
-
 import cats.effect.IO
 import munit.CatsEffectSuite
+import nebflow.neblink.misc.*
 import nebflow.shared.{AttachContract, FileTransfer}
 
 import java.security.MessageDigest

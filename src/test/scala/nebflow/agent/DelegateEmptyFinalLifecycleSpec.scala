@@ -1,10 +1,10 @@
 package nebflow.agent
 
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{Deferred, IO, Ref}
 import fs2.Stream
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorRef, ActorSystem, AgentCommand, AgentDef, AgentEvent, AgentKind, AgentRecord}
 import nebflow.core.delegate.ChainStore

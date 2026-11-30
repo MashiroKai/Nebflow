@@ -508,6 +508,10 @@ object GatewayMain extends IOApp:
         logger.info(s"[root] owner check skipped (root layer=${other.name})")
 
   private def runGateway: IO[Unit] =
+    // #3491 M2：EgressWhitelist selfId 读缝接线（组合根；gateway→neblink 向下合法）。
+    // EW 迁 core.xfer 后不可直引 neblink DeviceIdentity；boot 一次接线，未接线 ⇒
+    // origin.device contains-match 腿 fail-closed 跳过（字面 self 判据不受影响）。
+    nebflow.core.xfer.EgressWhitelist.selfIdRead = Some(nebflow.neblink.core.DeviceIdentity.readDeviceIdOnly)
     // 三层数据根批（b1-guards）：owner 闸先于一切 HTTP 面（T2 拒启 —— 占位注释
     // Main.scala:189-193 的落地，真实 boot 面就是这里）。
     ownerGate(RootLadder.current, OwnerIdentity.localAnchor) *>
@@ -939,13 +943,11 @@ object GatewayMain extends IOApp:
                                   //   subagentCrashSweep/mailboxBootSweep）之后、startupMount
                                   //   （任何会话 actor spawn）之前，与既有 boot sweep 同款
                                   //   「失败只 WARN 绝不阻塞启动」纪律。
-                                  actorSystem.asInstanceOf[nebflow.actor.LocalActorSystem].providerSlotRelease = name =>
-                                    sharedResources.providerConcurrency.release(name)
+                                  actorSystem.asInstanceOf[nebflow.actor.LocalActorSystem].providerSlotRelease =
+                                    name => sharedResources.providerConcurrency.release(name)
                                   val providerSlotReconcile: IO[Unit] =
                                     sharedResources.agentRegistry.get
-                                      .flatMap(live =>
-                                        sharedResources.providerConcurrency.reconcileBoot(live.keySet)
-                                      )
+                                      .flatMap(live => sharedResources.providerConcurrency.reconcileBoot(live.keySet))
                                       .attempt
                                       .flatMap {
                                         case Right(_) => IO.unit
@@ -1242,6 +1244,17 @@ object GatewayMain extends IOApp:
                                           else IO.unit
                                         }
                                     else IO.unit
+                                  // 后台任务崩溃对账（生存边界批 · 作者令 2026-11-29）：boot 时
+                                  // 扫描 bg-task-logs 残留 running 账面——上一引擎死亡时在跑的后台
+                                  // 任务孤儿（判活 + WARN + 所属会话 BgTaskLedger 孤儿条目 +
+                                  // reconcile-latest.json 汇总）。**零动作记账**：不杀、不重跑、
+                                  // 不注册（agent 手动恢复、未决工具绝不重放语义不变）。落盘未
+                                  // 开启 = 空转；异常不阻塞 boot（同 sweep 的 handleError 纪律）。
+                                  val bgCrashAccounting: IO[Unit] =
+                                    nebflow.core.tools.BgTaskOutputStore.reconcileInterruptedAtBoot
+                                      .handleErrorWith(e =>
+                                        logger.warn(s"bg-task crash accounting failed: ${e.getMessage}")
+                                      )
                                   // N1 刀1（v3 §6/A2）：delegate 作用域 boot sweep——flow-maps/
                                   // 目录族扫描（已挂载项目 workspace ∪ general），有
                                   // Running/Interrupted 残留的作用域重挂宿主→同判据认领→慢段
@@ -1535,7 +1548,7 @@ object GatewayMain extends IOApp:
                                   // daemonService autoStart 块（构造序：dock 依赖
                                   // DaemonService 实例）。失败只 WARN 绝不阻塞启动的
                                   // 契约由 dock 腿逐字保持。
-                                  actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> projectCrashSweep *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> succeedPortGate(
+                                  actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> succeedPortGate(
                                     cfg,
                                     sharedResources.healthMonitor
                                   ) *> {
@@ -2503,7 +2516,9 @@ object GatewayMain extends IOApp:
                                                           // 收到 disconnect，`markServerRevoked` 只停摆 + WARN，
                                                           // 不会丢凭据。
                                                           neblinkService.setRevocationHook(
-                                                            AuthRoutes.performLocalLogout(neblinkService)(using restApiRoutes.restApiCtx)
+                                                            AuthRoutes.performLocalLogout(neblinkService)(using
+                                                              restApiRoutes.restApiCtx
+                                                            )
                                                           )
 
                                                           // Phase 3a lifted slice：`Router(...).orNotFound`

@@ -2,8 +2,8 @@ package nebflow.gateway
 
 import cats.effect.IO
 import cats.syntax.all.*
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import nebflow.neblink.identity.DeviceCredential
 import nebflow.neblink.logto.LogtoAuthCode
 import nebflow.shared.PathUtil
@@ -53,6 +53,7 @@ private[gateway] object LocalLogoutRoutes:
   final case class LogoutRequest(proof: Option[String], accountSub: Option[String])
 
   object LogoutRequest:
+
     /**
      * 严格解析：非对象 / 字段类型不对 ⇒ `None`（调用方回 400 `{"error":"error"}`，
      * 与回环自动登录面的坏 body 应答同形）。**未知键忽略**（前向兼容：官网以后
@@ -132,7 +133,8 @@ private[gateway] object LocalLogoutRoutes:
                   )
                   _ <- teardown(ctx)
                 yield Response[IO](Status.Ok).withEntity(
-                  Json.obj("loggedOut" -> true.asJson)
+                  Json
+                    .obj("loggedOut" -> true.asJson)
                     .deepMerge(accountSub.fold(Json.obj())(s => Json.obj("accountSub" -> s.asJson)))
                 )
           yield resp.putHeaders(cors*)
@@ -192,6 +194,7 @@ private[gateway] object LocalLogoutRoutes:
 
   /** 机器层指针读面（抽出来只为测试可替换；生产恒读 `PathUtil.machineRoot`）。 */
   private[gateway] object AccountRootPointer:
+
     def sub: Option[String] =
       nebflow.core.root.AccountRoot
         .readPointer(PathUtil.machineRoot)

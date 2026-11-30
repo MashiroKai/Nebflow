@@ -1,11 +1,10 @@
 package nebflow.gateway.nf
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 import org.http4s.{HttpRoutes, Method, Request, Status, Uri}
 import org.typelevel.ci.CIString
 

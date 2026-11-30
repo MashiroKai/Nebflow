@@ -321,16 +321,17 @@ class PendingAskLedger(
             val reinstall = plan.reinstall.traverse_ { row =>
               if !PendingAskLedger.mayReinstallAsOrdinaryCard(row) then
                 logger.warn(s"mount approval recovery unavailable; retained without card requestId=${row.requestId}")
-              else reinstallSink match
-                case Some(sink) =>
-                  (sink ! InteractionHubCommand.Request(rebuiltRequest(row))).void
-                    .handleErrorWith(err =>
-                      logger.warn(s"db pending reinstall tell failed requestId=${row.requestId}: ${err.getMessage}")
+              else
+                reinstallSink match
+                  case Some(sink) =>
+                    (sink ! InteractionHubCommand.Request(rebuiltRequest(row))).void
+                      .handleErrorWith(err =>
+                        logger.warn(s"db pending reinstall tell failed requestId=${row.requestId}: ${err.getMessage}")
+                      )
+                  case None =>
+                    logger.warn(
+                      s"db pending reinstall skipped (hub sink 未注册——InteractionHub 未装配): 单留库不丢 requestId=${row.requestId}"
                     )
-                case None =>
-                  logger.warn(
-                    s"db pending reinstall skipped (hub sink 未注册——InteractionHub 未装配): 单留库不丢 requestId=${row.requestId}"
-                  )
             }
             (askExpired *> reinstall) *>
               logger

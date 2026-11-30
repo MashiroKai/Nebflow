@@ -4,14 +4,22 @@ import cats.effect.std.Dispatcher
 import cats.effect.{IO, Ref}
 import fs2.Stream
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorRef, ActorSystem, Behavior, Behaviors}
-import nebflow.actor.{AgentCommand, AgentEvent, AgentKind, AgentRecord, AgentStatus}
+import nebflow.actor.{
+  ActorRef,
+  ActorSystem,
+  AgentCommand,
+  AgentEvent,
+  AgentKind,
+  AgentRecord,
+  AgentStatus,
+  Behavior,
+  Behaviors
+}
 import nebflow.agent.{AgentLibrary, SharedResources}
-import nebflow.core.FileChangeTracker
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
-import nebflow.core.{RateLimiter, SessionStore}
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.gateway.WsHub
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.{FallbackAttempt, LlmHandle, LlmRequest, LlmResponse, StreamChunk, ThinkingConfig}

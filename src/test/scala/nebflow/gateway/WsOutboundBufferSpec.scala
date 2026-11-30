@@ -4,6 +4,7 @@ import munit.CatsEffectSuite
 import org.http4s.websocket.WebSocketFrame
 
 class WsOutboundBufferSpec extends CatsEffectSuite:
+
   test("满队时新流帧只淘汰最旧流帧，不丢队首终态") {
     val terminal = WebSocketFrame.Text("done")
     val old = WebSocketFrame.Text("old delta")

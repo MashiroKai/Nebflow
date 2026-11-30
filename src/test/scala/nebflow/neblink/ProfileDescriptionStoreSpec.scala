@@ -1,20 +1,10 @@
 package nebflow.neblink
 
-import nebflow.neblink.social.ProfileDescriptionStore
-
-import nebflow.neblink.social.ProfileDescriptions
-
-import nebflow.neblink.core.NeblinkServerConfig
-
-import nebflow.neblink.core.AgentMessagingConfig
-
-import nebflow.neblink.social.FriendService
-
-import nebflow.neblink.core.NeblinkClient
-
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import munit.CatsEffectSuite
+import nebflow.neblink.core.{AgentMessagingConfig, NeblinkClient, NeblinkServerConfig}
+import nebflow.neblink.social.{FriendService, ProfileDescriptionStore, ProfileDescriptions}
 import nebflow.shared.{FriendListResponse, FriendSummary, GroupSummary, PathUtil}
 
 import java.nio.file.Files

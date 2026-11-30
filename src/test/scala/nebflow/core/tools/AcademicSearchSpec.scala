@@ -1,9 +1,9 @@
 package nebflow.core.tools
 
 import cats.effect.unsafe.implicits.global
-import munit.CatsEffectSuite
 import io.circe.JsonObject
 import io.circe.syntax.*
+import munit.CatsEffectSuite
 
 class AcademicSearchSpec extends CatsEffectSuite:
 

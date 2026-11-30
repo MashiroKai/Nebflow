@@ -1,19 +1,18 @@
 package nebflow.agent
 
-import cats.effect.{IO, Ref}
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.actor.{AgentCommand, AgentKind}
-import nebflow.core.FileChangeTracker
-import nebflow.core.project.ScopeHandover
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.mail.SessionMailbox
+import nebflow.core.project.ScopeHandover
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
-import nebflow.core.{RateLimiter, SessionStore}
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.{Message, MessageRole, PathUtil, StreamChunk, SubAgentTask, ThinkingConfig}
 
@@ -177,8 +176,14 @@ class DelegateRevivalSpec extends CatsEffectSuite:
     withFx("engine-grant") { fx =>
       val dir = PathUtil.dataRoot / "plugins" / "browser-use"
       os.makeDir.all(dir / "skills" / "fixture")
-      os.write.over(dir / "skills" / "fixture" / "SKILL.md", "---\nname: fixture\ndescription: test fixture\n---\nfixture")
-      os.write.over(dir / "plugin.json", os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "browser-use" / "plugin.json"))
+      os.write.over(
+        dir / "skills" / "fixture" / "SKILL.md",
+        "---\nname: fixture\ndescription: test fixture\n---\nfixture"
+      )
+      os.write.over(
+        dir / "plugin.json",
+        os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "browser-use" / "plugin.json")
+      )
       os.write.over(dir / "Plugin.md", "# browser-use")
       val base = nebflow.actor.AgentDef(name = "general", description = "", tools = Nil)
       val record = mkRecord("engine-revival", "parent", fx.seat.toString).copy(plugins = Some(List("browser-use")))

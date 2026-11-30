@@ -519,6 +519,7 @@ export function initCanvasDrop(contentEl, resolvePane, tabBarEl) {
   };
   const overCanvas = (e) => overRect(contentEl, e);
   const overTabBar = (e) => overRect(tabBarEl, e);
+  const inAskOverlay = (e) => e.target instanceof Element && !!e.target.closest('.ask-dock, .note-dock, .selection-dock, .ask-fab, .note-fab');
   /** Innermost pane under the cursor, falling back to the active tab's pane. */
   const paneAt = (e) => {
     const hit = e.target instanceof Element ? e.target.closest('.canvas-tab-pane') : null;
@@ -547,7 +548,7 @@ export function initCanvasDrop(contentEl, resolvePane, tabBarEl) {
       highlight(tabBarEl);
       return;
     }
-    if (!overCanvas(e)) return;
+    if (inAskOverlay(e) || !overCanvas(e)) return;
     const pane = paneAt(e);
     if (!pane) return;
     e.preventDefault();
@@ -565,7 +566,7 @@ export function initCanvasDrop(contentEl, resolvePane, tabBarEl) {
   }, true);
 
   document.addEventListener('drop', (e) => {
-    if (!hasExternalDrag(e)) return;
+    if (!hasExternalDrag(e) || inAskOverlay(e)) return;
     const onTabBar = overTabBar(e);
     if (!onTabBar && !overCanvas(e)) return;
     // Own the drop: suppress the document-level swallow (input.js) and the
@@ -585,6 +586,7 @@ export function initCanvasDrop(contentEl, resolvePane, tabBarEl) {
   // same pipeline as a drop. Only pastes that land INSIDE the Canvas are ours:
   // everything else (chat input, other panels) stays with its own handler.
   document.addEventListener('paste', (e) => {
+    if (e.defaultPrevented || inAskOverlay(e)) return;
     const dt = /** @type {ClipboardEvent} */ (e).clipboardData;
     if (!dt) return;
     // Paste has no coordinates, so the focus target decides: anything outside

@@ -1,7 +1,5 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import ch.qos.logback.classic.Logger as LogbackLogger
@@ -9,11 +7,13 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import com.sun.net.httpserver.{HttpExchange, HttpServer}
 import munit.FunSuite
+import nebflow.neblink.core.*
 import org.slf4j.LoggerFactory
 
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
 import java.net.{InetAddress, InetSocketAddress, ServerSocket}
 import java.util.concurrent.ConcurrentLinkedQueue
+
 import scala.jdk.CollectionConverters.*
 
 /**

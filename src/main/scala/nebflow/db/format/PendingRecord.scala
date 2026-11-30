@@ -88,21 +88,23 @@ object PendingRecord:
 
   // 字段序 = 设计 §3.4(c) 样例序（对拍面）。
   given Encoder[PendingRecord] = r =>
-    Json.obj(
-      "seq" -> Json.fromLong(r.seq),
-      "requestId" -> Json.fromString(r.requestId),
-      "kind" -> Json.fromString(r.kind),
-      "rootSessionId" -> Json.fromString(r.rootSessionId),
-      "sourceSession" -> Json.fromString(r.sourceSession),
-      "sourceAgent" -> Json.fromString(r.sourceAgent),
-      "firstQuestion" -> Json.fromString(r.firstQuestion),
-      "payloadDigest" -> Json.fromString(r.payloadDigest),
-      "createdAt" -> Json.fromLong(r.createdAt),
-      "state" -> Json.fromString(r.state),
-      "closedAt" -> r.closedAt.asJson,
-      "closedBy" -> r.closedBy.asJson,
-      "closeReason" -> r.closeReason.asJson
-    ).deepMerge(r.mountPayload.fold(Json.obj())(payload => Json.obj("mountPayload" -> payload)))
+    Json
+      .obj(
+        "seq" -> Json.fromLong(r.seq),
+        "requestId" -> Json.fromString(r.requestId),
+        "kind" -> Json.fromString(r.kind),
+        "rootSessionId" -> Json.fromString(r.rootSessionId),
+        "sourceSession" -> Json.fromString(r.sourceSession),
+        "sourceAgent" -> Json.fromString(r.sourceAgent),
+        "firstQuestion" -> Json.fromString(r.firstQuestion),
+        "payloadDigest" -> Json.fromString(r.payloadDigest),
+        "createdAt" -> Json.fromLong(r.createdAt),
+        "state" -> Json.fromString(r.state),
+        "closedAt" -> r.closedAt.asJson,
+        "closedBy" -> r.closedBy.asJson,
+        "closeReason" -> r.closeReason.asJson
+      )
+      .deepMerge(r.mountPayload.fold(Json.obj())(payload => Json.obj("mountPayload" -> payload)))
 
   given Decoder[PendingRecord] = c =>
     for

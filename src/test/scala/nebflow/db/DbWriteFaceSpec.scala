@@ -3,6 +3,7 @@ package nebflow.db
 import munit.FunSuite
 
 import java.nio.file.{Files, Path}
+
 import scala.jdk.CollectionConverters.*
 
 /**
@@ -122,7 +123,14 @@ class DbWriteFaceSpec extends FunSuite:
     val frame = "a" * 8200
     Files.writeString(f, s"older\n$frame\ntorn")
     var seen = ""
-    assertEquals(WriteFace.prepareAppend(f, line => { seen = line; Right(()) }), WriteFace.TailState.RepairedTornTail(4L))
+    assertEquals(
+      WriteFace.prepareAppend(
+        f,
+        line =>
+          seen = line; Right(())
+      ),
+      WriteFace.TailState.RepairedTornTail(4L)
+    )
     assertEquals(seen, frame)
     assertEquals(Files.readString(f), s"older\n$frame\n")
 
@@ -132,7 +140,11 @@ class DbWriteFaceSpec extends FunSuite:
     val torn = "x" * 8193
     Files.writeString(f, s"older\nlast-frame\n$torn")
     val seen = scala.collection.mutable.ListBuffer.empty[String]
-    val state = WriteFace.prepareAppend(f, line => { seen += line; Right(()) })
+    val state = WriteFace.prepareAppend(
+      f,
+      line =>
+        seen += line; Right(())
+    )
     assertEquals(state, WriteFace.TailState.RepairedTornTail(8193L))
     assertEquals(seen.toList, List("last-frame"))
     assertEquals(Files.readString(f), "older\nlast-frame\n")

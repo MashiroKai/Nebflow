@@ -4,7 +4,6 @@ import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.parser.decode
 import munit.FunSuite
-
 import nebflow.core.SessionStore
 import nebflow.shared.UiMessage
 

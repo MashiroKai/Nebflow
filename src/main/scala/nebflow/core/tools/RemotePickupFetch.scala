@@ -60,27 +60,29 @@ object RemotePickupFetch:
           case Right(js) =>
             IO.pure(FileOpenCache.fingerprintFromListing(js, normalized.substring(slash + 1)))
         }
-    probeFp.flatMap {
-      case None => pull(re, peer, remotePath, None, onProgress)
-      case Some(fp) =>
-        IO.blocking(FileOpenCache.lookupRemote(peer.deviceId, remotePath, fp)).flatMap {
-          case None => pull(re, peer, remotePath, Some(fp), onProgress)
-          case Some(hit) =>
-            IO.blocking {
-              val pickup = FileOpenCache.ensurePickup(peer.deviceId, remotePath, hit.bytes)
-              Fetched(
-                pickup,
-                hit.bytes,
-                hit.bytes.length.toLong,
-                Try(os.mtime(pickup)).getOrElse(0L),
-                hit.sha16,
-                cached = true
-              )
-            }.map(Right(_))
-        }
-    }.handleErrorWith { e =>
-      IO.pure(Left(Option(e.getMessage).getOrElse(e.getClass.getSimpleName)))
-    }
+    probeFp
+      .flatMap {
+        case None => pull(re, peer, remotePath, None, onProgress)
+        case Some(fp) =>
+          IO.blocking(FileOpenCache.lookupRemote(peer.deviceId, remotePath, fp)).flatMap {
+            case None => pull(re, peer, remotePath, Some(fp), onProgress)
+            case Some(hit) =>
+              IO.blocking {
+                val pickup = FileOpenCache.ensurePickup(peer.deviceId, remotePath, hit.bytes)
+                Fetched(
+                  pickup,
+                  hit.bytes,
+                  hit.bytes.length.toLong,
+                  Try(os.mtime(pickup)).getOrElse(0L),
+                  hit.sha16,
+                  cached = true
+                )
+              }.map(Right(_))
+          }
+      }
+      .handleErrorWith { e =>
+        IO.pure(Left(Option(e.getMessage).getOrElse(e.getClass.getSimpleName)))
+      }
 
   /** 全量分块拉取腿（探测旁路 / 指纹不符 / 无缓存）。落盘幂等 = PointerPickup 单点。 */
   private def pull(

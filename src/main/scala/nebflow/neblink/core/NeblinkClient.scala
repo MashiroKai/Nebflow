@@ -578,9 +578,13 @@ class NeblinkClient(
             // 凭据族拒收 = 真值已变（被吊销或被顶掉），无论本腿能否自愈都要**上报一次**
             // （真机往返补丁：吊销后服务端只给 403，不给 disconnect 帧 ⇒ 这是唯一接缝）。
             // 上报失败不改变本腿结果（登录结果照旧由 token 决定）。
-            val report = onCredentialRejected.fold(IO.unit)(_.handleErrorWith(e =>
-              logger.debug(s"credential-rejected report failed (login result unaffected): ${e.getClass.getSimpleName}")
-            ))
+            val report = onCredentialRejected.fold(IO.unit)(
+              _.handleErrorWith(e =>
+                logger.debug(
+                  s"credential-rejected report failed (login result unaffected): ${e.getClass.getSimpleName}"
+                )
+              )
+            )
             report *>
               (onDeviceTokenRejected match
                 case None => IO.pure(Left(err))
@@ -1108,7 +1112,7 @@ class NeblinkClient(
             if reply.status >= 200 && reply.status < 300 then
               decode[Json](reply.body) match
                 case Right(j) => Right(AttachmentCreateReply(j, caps))
-                case Left(e)  => Left(AttachmentCreateErr(e.getMessage, Some(reply.status), caps))
+                case Left(e) => Left(AttachmentCreateErr(e.getMessage, Some(reply.status), caps))
             else Left(AttachmentCreateErr(s"HTTP ${reply.status}: ${reply.body}", Some(reply.status), caps))
         }
 

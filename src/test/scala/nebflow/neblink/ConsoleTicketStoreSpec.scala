@@ -1,9 +1,8 @@
 package nebflow.neblink
 
-import nebflow.neblink.portal.*
-
 import cats.effect.IO
 import munit.CatsEffectSuite
+import nebflow.neblink.portal.*
 
 import scala.concurrent.duration.*
 

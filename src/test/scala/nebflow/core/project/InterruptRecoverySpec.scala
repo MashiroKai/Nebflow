@@ -5,24 +5,13 @@ import cats.syntax.all.*
 import fs2.Stream
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorSystem, Behaviors}
-import nebflow.actor.{AgentCommand, AgentKind, AgentRecord}
+import nebflow.actor.{ActorSystem, AgentCommand, AgentKind, AgentRecord, Behaviors}
 import nebflow.agent.{AgentLibrary, SharedResources}
 import nebflow.core.tools.{FileLockManager, NodeEditTool, ToolContext}
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.ModelCandidate
-import nebflow.shared.{
-  Defaults,
-  LlmHandle,
-  LlmRequest,
-  LlmResponse,
-  Message,
-  MessageRole,
-  PathUtil,
-  StreamChunk,
-  ThinkingConfig
-}
 import nebflow.shared.given
+import nebflow.shared.{Defaults, LlmHandle, LlmRequest, LlmResponse, Message, MessageRole, PathUtil, StreamChunk, ThinkingConfig}
 
 import scala.concurrent.duration.*
 

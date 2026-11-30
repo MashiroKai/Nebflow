@@ -4,6 +4,7 @@ import munit.FunSuite
 
 import java.net.JarURLConnection
 import java.nio.charset.StandardCharsets.UTF_8
+
 import scala.jdk.CollectionConverters.*
 
 /**

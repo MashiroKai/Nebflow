@@ -1,10 +1,9 @@
 package nebflow.gateway.session
 
-import nebflow.gateway.*
-
 import cats.effect.IO
-import munit.CatsEffectSuite
 import cats.syntax.all.*
+import munit.CatsEffectSuite
+import nebflow.gateway.*
 
 import scala.concurrent.duration.*
 

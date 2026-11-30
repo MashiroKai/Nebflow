@@ -2,9 +2,11 @@ package nebflow.agent
 
 import munit.FunSuite
 import nebflow.shared.PathUtil
+
 import java.nio.file.{Files, Path}
-import scala.concurrent.{ExecutionContext, Future}
+
 import scala.concurrent.duration.*
+import scala.concurrent.{ExecutionContext, Future}
 
 class TaskLedgerPassiveReminderSpec extends FunSuite:
   private val home = os.Path(Files.createTempDirectory("task-ledger-passive-reminder"))

@@ -1,12 +1,10 @@
 package nebflow.llm.providers
 
 import cats.effect.IO
-import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.classic.Logger as JbLogger
+import ch.qos.logback.classic.{Level, Logger as JbLogger}
 import ch.qos.logback.core.read.ListAppender
-import io.circe.Json
-import io.circe.JsonObject
+import io.circe.{Json, JsonObject}
 import munit.FunSuite
 import nebflow.llm.{CacheStats, SendMessageParams}
 import nebflow.shared.*

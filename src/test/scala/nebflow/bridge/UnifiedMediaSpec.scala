@@ -6,10 +6,8 @@ import io.circe.parser.decode
 import io.circe.syntax.*
 import munit.FunSuite
 import nebflow.actor.AgentCommand
-import nebflow.shared.ContentBlock
-import nebflow.shared.SessionMeta
-// ExternalEvent 的持久化编解码 given 唯一落点（CompactionQueueStore 手写编解码）。
 import nebflow.agent.CompactionQueueStore.given
+import nebflow.shared.{ContentBlock, SessionMeta}
 
 import java.nio.file.Files
 import java.util.Base64

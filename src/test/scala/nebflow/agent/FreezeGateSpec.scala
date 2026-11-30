@@ -9,24 +9,26 @@ import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.actor.{
+  ActorRef,
+  ActorSystem,
   AgentCommand,
   AgentDef,
   AgentKind,
   AgentRecord,
   AgentStatus,
+  Behavior,
+  Behaviors,
   Escalation,
   escalation,
   messages,
   status
 }
-import nebflow.actor.{ActorRef, ActorSystem, Behavior, Behaviors}
-import nebflow.core.FileChangeTracker
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.processor.{FreezeScheduler, TaskStuckWatcher}
 import nebflow.core.schedule.{FreezeScheduleConfig, FreezeSegment}
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
-import nebflow.core.{RateLimiter, SessionStore}
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.gateway.WsHub
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.{

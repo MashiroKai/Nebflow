@@ -1,9 +1,9 @@
 package nebflow.core.tools
 
 import cats.effect.unsafe.implicits.global
-import io.circe.{Json, JsonObject}
 import io.circe.parser.decode
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.FunSuite
 import nebflow.actor.AgentDef
 import nebflow.shared.PathUtil

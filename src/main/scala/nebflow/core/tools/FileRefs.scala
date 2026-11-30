@@ -210,8 +210,7 @@ private[tools] object FileRefs:
      * 路径不存在、对端传输失败。`detail` 携带对端可读原话（🔴 绝不静默回落
      * 本机路径——引用点名了来源设备，本机命中不是它的语义）。
      */
-    case RemoteUnavailable
-        extends FileRefFailure("remote-unavailable", "the source device could not serve this file")
+    case RemoteUnavailable extends FileRefFailure("remote-unavailable", "the source device could not serve this file")
 
     /** 其它 */
     case Other extends FileRefFailure("other", "probing the file failed")

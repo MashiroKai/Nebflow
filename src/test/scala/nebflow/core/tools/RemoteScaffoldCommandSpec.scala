@@ -2,6 +2,7 @@ package nebflow.core.tools
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
+
 import scala.jdk.CollectionConverters.*
 
 /**
@@ -65,6 +66,27 @@ class RemoteScaffoldCommandSpec extends munit.FunSuite:
     else Nil
 
   /**
+   * C4 窄修（Gate F 批2 §五）· POSIX shell 能力门：本 spec 的桩解释器是 `#!/bin/sh`
+   * 脚本、执行载体是 `sh -c`，而**被测对象**（`RemoteScaffoldCommand.build` 产出的
+   * scaffold 命令文本）按契约就是发往远端 POSIX 宿主的 shell 文本 —— 本地执行是
+   * 测试脚手架，POSIX 专属。无本地 `sh` 的宿主 ⇒ 记 Skipped（munit 假设语义，
+   * 失败方向如实：记的是能力缺口不是引擎行为）；有 `sh` 的宿主（Linux/macOS/带
+   * Git-Bash 的 Windows）逐字全跑、覆盖零缩减。进程级缓存（parallelExecution := false）。
+   */
+  private lazy val posixShellAvailable: Boolean =
+    try
+      val p = new ProcessBuilder("sh", "-c", "true").start()
+      p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
+      true // 进程起得来 = 载体在场（退出码无关）
+    catch case _: Throwable => false
+
+  private def assumePosixShell(): Unit =
+    assume(
+      posixShellAvailable,
+      "POSIX shell scaffolding: `sh` not resolvable on this host's PATH (the scaffold command text under test is POSIX by contract)"
+    )
+
+  /**
    * PATH 只含桩目录：命令里除 shell 内建外不得依赖任何外部工具（真实对端也是
    * `sh` 内建 + 解释器即可）。WHY 用裸 `sh` 而不是 `/bin/sh`：Windows JVM 的
    * CreateProcess 认不出 POSIX 绝对路径（本机基线即 `CreateProcess error=2`），
@@ -90,6 +112,7 @@ class RemoteScaffoldCommandSpec extends munit.FunSuite:
     assert(!invocations(sb).exists(_.startsWith("PAYLOAD")), s"payload 不得执行: ${invocations(sb)}")
 
   test("可用 python3 优先，payload 只执行一次") {
+    assumePosixShell()
     val sb = sandbox()
     try
       stub(sb, "python3", 0); stub(sb, "python", 0); stub(sb, "py", 0)
@@ -110,6 +133,7 @@ class RemoteScaffoldCommandSpec extends munit.FunSuite:
   }
 
   test("#3303 现场：python3 是存根（找得到、执行失败）⇒ 回退 python") {
+    assumePosixShell()
     val sb = sandbox()
     try
       stub(sb, "python3", 127); stub(sb, "python", 0); stub(sb, "py", 0)
@@ -128,6 +152,7 @@ class RemoteScaffoldCommandSpec extends munit.FunSuite:
   }
 
   test("旧版 python3 不阻塞可用 python（版本闸门按候选独立判定）") {
+    assumePosixShell()
     val sb = sandbox()
     try
       stub(sb, "python3", 1); stub(sb, "python", 0); stub(sb, "py", 0)
@@ -139,6 +164,7 @@ class RemoteScaffoldCommandSpec extends munit.FunSuite:
   }
 
   test("python3 / python 均不可用 ⇒ py -3 回退，-3 与 -c 边界不被拆坏") {
+    assumePosixShell()
     val sb = sandbox()
     try
       stub(sb, "python3", 127); stub(sb, "python", 1); stub(sb, "py", 0)
@@ -161,6 +187,7 @@ class RemoteScaffoldCommandSpec extends munit.FunSuite:
   }
 
   test("全部候选版本不足 ⇒ 只落 marker，不执行 payload") {
+    assumePosixShell()
     val sb = sandbox()
     try
       stub(sb, "python3", 1); stub(sb, "python", 1); stub(sb, "py", 1)
@@ -174,6 +201,7 @@ class RemoteScaffoldCommandSpec extends munit.FunSuite:
   }
 
   test("一个解释器都没有 ⇒ 只落 marker，不执行 payload") {
+    assumePosixShell()
     val sb = sandbox()
     try
       val (code, out) = run(build(), sb)
@@ -183,6 +211,7 @@ class RemoteScaffoldCommandSpec extends munit.FunSuite:
   }
 
   test("含空格与单引号的 workspace/device 逐字成为单个 argv（参数边界）") {
+    assumePosixShell()
     val sb = sandbox()
     try
       stub(sb, "python3", 0)

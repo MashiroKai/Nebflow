@@ -1,16 +1,17 @@
 package nebflow.agent
 
-import cats.effect.{IO, Ref}
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
+import munit.FunSuite
 import nebflow.actor.*
-import nebflow.core.{InjectionChannel, RateLimiter, SessionStore}
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
+import nebflow.core.{InjectionChannel, RateLimiter, SessionStore}
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.{NebflowLogger, ThinkingConfig, UiMessage}
-import munit.FunSuite
+
 import scala.concurrent.duration.FiniteDuration
 
 class InboxMirrorDeliveryRiskSpec extends FunSuite:

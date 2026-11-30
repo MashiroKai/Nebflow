@@ -1,8 +1,8 @@
 /* Phase 3 去重(行为保持重构,2026-09-25)。 */
 package nebflow.core.daemon
 
-import cats.effect.std.Dispatcher
 import cats.effect.IO
+import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
 

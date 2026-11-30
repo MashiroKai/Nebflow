@@ -1,12 +1,11 @@
 package nebflow.service
 
-import nebflow.neblink.core.*
-
 import cats.effect.unsafe.implicits.global
+import io.circe.Json
 import io.circe.parser.parse
 import io.circe.syntax.*
-import io.circe.Json
 import munit.FunSuite
+import nebflow.neblink.core.*
 import nebflow.shared.PathUtil
 
 import scala.compiletime.uninitialized

@@ -11,6 +11,7 @@ import nebflow.shared.{AttachContract, TransferContract}
 
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger
+
 import scala.collection.mutable.ListBuffer
 
 /**
@@ -73,7 +74,7 @@ class AttachUploadIdempotencySpec extends FunSuite:
 
     private def caps: Map[String, String] = capabilitiesHeader match
       case Some(v) if v.nonEmpty => Map(TransferContract.CapabilitiesHeader -> v)
-      case _                     => Map.empty
+      case _ => Map.empty
 
     private def respond(ex: HttpExchange, code: Int, json: String): Unit =
       val out = json.getBytes("UTF-8")
@@ -102,8 +103,8 @@ class AttachUploadIdempotencySpec extends FunSuite:
           else
             sessions.find(s => s.size == size && s.sha == sha) match
               case Some(hit) if !firstUse && freshSessionOnProbe => Right((newSession(size, sha), true)) // 键已消亡形态
-              case Some(hit)                                     => Right((hit, firstUse))
-              case None                                          => Right((newSession(size, sha), true))
+              case Some(hit) => Right((hit, firstUse))
+              case None => Right((newSession(size, sha), true))
 
     private def newSession(size: Long, sha: String): Session =
       seq += 1
@@ -137,7 +138,8 @@ class AttachUploadIdempotencySpec extends FunSuite:
                 case Left(other) =>
                   respond(ex, 500, s"""{"error":"stub-view-failure","detail":"$other"}""")
                 case Right((hit, isNew)) =>
-                  if isNew then respond(ex, 201, s"""{"attachmentId":"${hit.id}","receivedBytes":0,"state":"uploading"}""")
+                  if isNew then
+                    respond(ex, 201, s"""{"attachmentId":"${hit.id}","receivedBytes":0,"state":"uploading"}""")
                   else
                     val digest = if hit.state == "staged" then s""","wholeSha256":"${hit.sha}"""" else ""
                     respond(
@@ -168,7 +170,11 @@ class AttachUploadIdempotencySpec extends FunSuite:
                 dropped = true
                 hit.received = newReceived
                 hit.state = "staged" // 服务端已收完并 staged；回执丢失
-                dropResponse(ex, 200, s"""{"receivedBytes":$newReceived,"complete":true,"state":"staged","wholeSha256":"${hit.sha}"}""")
+                dropResponse(
+                  ex,
+                  200,
+                  s"""{"receivedBytes":$newReceived,"complete":true,"state":"staged","wholeSha256":"${hit.sha}"}"""
+                )
               else if isFinal then
                 hit.received = newReceived
                 hit.state = "staged"
@@ -212,8 +218,17 @@ class AttachUploadIdempotencySpec extends FunSuite:
   ): Either[AttachUpload.Failure, AttachUpload.Uploaded] =
     withTempFileBytes(data) { (path, _) =>
       AttachUpload
-        .pushFile(mkClient(url), "friend-1", "synthetic.bin", data.length.toLong, sha, path,
-          hooks = hooks, retryPolicy = zeroDelayPolicy, idempotencyKey = key)
+        .pushFile(
+          mkClient(url),
+          "friend-1",
+          "synthetic.bin",
+          data.length.toLong,
+          sha,
+          path,
+          hooks = hooks,
+          retryPolicy = zeroDelayPolicy,
+          idempotencyKey = key
+        )
         .unsafeRunSync()
     }
 
@@ -240,8 +255,10 @@ class AttachUploadIdempotencySpec extends FunSuite:
         val res = upload(url, data, sha, hooks = hooks)
         assert(res.isRight, s"upload must succeed: $res")
         assertEquals(stub.e1Keys.toList, List(Some(TestKey)), "E1 must carry the operation key")
-        assert(seenCaps.nonEmpty && seenCaps.head == TransferContract.RequiredCapabilities,
-          "capability advertisement must reach the hook")
+        assert(
+          seenCaps.nonEmpty && seenCaps.head == TransferContract.RequiredCapabilities,
+          "capability advertisement must reach the hook"
+        )
       finally stub.stop()
     }
   }

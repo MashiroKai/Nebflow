@@ -5,6 +5,7 @@ import com.sun.net.httpserver.{HttpExchange, HttpServer}
 
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
+
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 import scala.sys.process.*
@@ -161,7 +162,7 @@ object WeixinOutboundLiveProbe:
     try s.getLocalPort
     finally s.close()
 
-  private def awaitHealthy(base: String, deadline: Deadline): Unit =
+  private def awaitHealthy(base: String, deadline: Deadline): Unit = scala.util.boundary:
     val client = java.net.http.HttpClient.newHttpClient()
     while deadline.hasTimeLeft do
       try
@@ -169,7 +170,7 @@ object WeixinOutboundLiveProbe:
           java.net.http.HttpRequest.newBuilder(java.net.URI.create(s"$base/healthz")).GET().build(),
           java.net.http.HttpResponse.BodyHandlers.ofString()
         )
-        if resp.statusCode() == 200 then return
+        if resp.statusCode() == 200 then scala.util.boundary.break()
       catch case _: Exception => ()
       Thread.sleep(200)
     throw new IllegalStateException(s"shim never became healthy at $base")

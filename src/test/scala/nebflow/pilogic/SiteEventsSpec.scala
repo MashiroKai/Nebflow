@@ -1,7 +1,7 @@
 package nebflow.pilogic
 
-import io.circe.syntax.*
 import io.circe.Json
+import io.circe.syntax.*
 import munit.CatsEffectSuite
 
 /**

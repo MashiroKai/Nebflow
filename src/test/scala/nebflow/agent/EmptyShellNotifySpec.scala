@@ -6,13 +6,12 @@ import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
 import munit.CatsEffectSuite
 import nebflow.actor.*
-import nebflow.core.FileChangeTracker
-import nebflow.core.mail.SessionMailbox
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.delegate.{DelegateJudge, DelegateRegistry}
+import nebflow.core.mail.SessionMailbox
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
-import nebflow.core.{RateLimiter, SessionStore}
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.{ContentBlock, Message, MessageRole, PathUtil, SubAgentTask, ThinkingConfig}
 

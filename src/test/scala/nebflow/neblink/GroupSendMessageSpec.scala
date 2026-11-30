@@ -1,8 +1,5 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.social.*
-
 import cats.effect.std.Dispatcher
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
@@ -10,21 +7,17 @@ import fs2.Stream
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
-import nebflow.actor.{AgentDef, InteractionHubCommand}
+import nebflow.actor.{AgentCommand, AgentDef, AgentKind, AgentRecord, InteractionHubCommand}
 import nebflow.agent.*
-import nebflow.actor.{
-  AgentCommand,
-  AgentDef,
-  AgentKind,
-  AgentRecord
-} // W1 shim: main exported these from nebflow.agent (protocol/AgentState); the merge moved them to actor
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.*
 import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
-import nebflow.shared.*
+import nebflow.neblink.core.*
 import nebflow.neblink.core.FriendCodecs.given
+import nebflow.neblink.social.*
+import nebflow.shared.*
 
 import scala.concurrent.duration.*
 

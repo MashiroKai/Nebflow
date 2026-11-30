@@ -8,11 +8,12 @@ import munit.CatsEffectSuite
 
 import java.nio.file.Files
 
-/** worker-executor-only 批：引擎层角色门状态机/映射/审计的离线合成回归。
-  *
-  * 钉死：未安装=放行（spec 树零回归面）；follower/migrating/歧义/解析失败
-  * 全部判拒绝（fail-closed）；审计 journal 落行；拒绝异常可分类。
-  */
+/**
+ * worker-executor-only 批：引擎层角色门状态机/映射/审计的离线合成回归。
+ *
+ * 钉死：未安装=放行（spec 树零回归面）；follower/migrating/歧义/解析失败
+ * 全部判拒绝（fail-closed）；审计 journal 落行；拒绝异常可分类。
+ */
 class ExecutorRoleGateSpec extends CatsEffectSuite:
 
   private def tmpRoot(): os.Path = os.Path(Files.createTempDirectory("nb-executor-gate-"))
@@ -40,11 +41,11 @@ class ExecutorRoleGateSpec extends CatsEffectSuite:
       _ <- IO(assert(denied.isLeft, "checkSync must deny when closed"))
       _ <- IO {
         denied.fold(
-          d => {
+          d =>
             assertEquals(d.site, "probe.face")
             assertEquals(d.statusWire, "follower")
             assert(d.getMessage.contains("pure executor"), "denial message must name the executor boundary")
-          },
+          ,
           _ => fail("expected denial")
         )
       }
@@ -58,10 +59,24 @@ class ExecutorRoleGateSpec extends CatsEffectSuite:
 
   // ── resolution 映射（纯函数）─────────────────────────────────────────────
 
-  test("forResolution maps social-allowed resolutions to Open (unregistered legacy standalone + registered standalone/primary)"):
-    val open1 = ExecutorRoleGate.forResolution(allowed = true, roleWire = Some("standalone"), statusWire = "unregistered", reasonOpt = None, nowMs = 10L)
+  test(
+    "forResolution maps social-allowed resolutions to Open (unregistered legacy standalone + registered standalone/primary)"
+  ):
+    val open1 = ExecutorRoleGate.forResolution(
+      allowed = true,
+      roleWire = Some("standalone"),
+      statusWire = "unregistered",
+      reasonOpt = None,
+      nowMs = 10L
+    )
     assertEquals(open1, ExecutorRoleGate.Open("standalone", 10L))
-    val open2 = ExecutorRoleGate.forResolution(allowed = true, roleWire = Some("primary"), statusWire = "registered", reasonOpt = None, nowMs = 11L)
+    val open2 = ExecutorRoleGate.forResolution(
+      allowed = true,
+      roleWire = Some("primary"),
+      statusWire = "registered",
+      reasonOpt = None,
+      nowMs = 11L
+    )
     assertEquals(open2, ExecutorRoleGate.Open("primary", 11L))
 
   test("forResolution maps every non-allowed shape to Closed with its reason (fail-closed)"):
@@ -72,7 +87,13 @@ class ExecutorRoleGateSpec extends CatsEffectSuite:
       (None, "invalid", Some("corrupt record"))
     )
     shapes.foreach { case (roleWire, statusWire, reason) =>
-      val st = ExecutorRoleGate.forResolution(allowed = false, roleWire = roleWire, statusWire = statusWire, reasonOpt = reason, nowMs = 12L)
+      val st = ExecutorRoleGate.forResolution(
+        allowed = false,
+        roleWire = roleWire,
+        statusWire = statusWire,
+        reasonOpt = reason,
+        nowMs = 12L
+      )
       st match
         case ExecutorRoleGate.Closed(s, r, _) =>
           assertEquals(s, statusWire)

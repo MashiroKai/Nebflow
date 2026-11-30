@@ -22,10 +22,18 @@ object ModelRuleDsl:
 
   val LevelValues: Set[String] = Set("root", "team", "subtask", "node")
   val SlotValues: Set[String] = Set("main", "dispatcher", "kernel", "node", "subagent", "small-llm")
+
   val CallValues: Set[String] = Set(
-    "main-chat", "delegate", "subagent", "canvas-ask", "selection-ask",
-    "model-config-ask", "small-llm", "decision-route"
+    "main-chat",
+    "delegate",
+    "subagent",
+    "canvas-ask",
+    "selection-ask",
+    "model-config-ask",
+    "small-llm",
+    "decision-route"
   )
+
   /** 星期 1..7（ISO：周一=1，周日=7）。 */
   val DayCount: Int = 7
   val MinutesPerDay: Int = 1440
@@ -49,30 +57,41 @@ object ModelRuleDsl:
 
   final case class Priority(value: Int, line: Int) extends Clause:
     def kind: String = "priority"
+
   final case class When(time: Option[TimeCond], weekdays: Option[Set[Int]], line: Int) extends Clause:
     def kind: String = "when"
+
   final case class Level(values: List[String], line: Int) extends Clause:
     def kind: String = "level"
+
   final case class Slot(values: List[String], line: Int) extends Clause:
     def kind: String = "slot"
+
   final case class Call(values: List[String], line: Int) extends Clause:
     def kind: String = "call"
+
   /** 动作：链首模型，值为 `provider/model`。 */
   final case class ModelAct(ref: String, line: Int) extends Clause:
     def kind: String = "model"
+
   final case class Concurrency(provider: String, limit: Int, line: Int) extends Clause:
     def kind: String = "concurrency"
+
   /** 动作：新 agent actor 超并发去处（仅派发时，约束 A）。 */
   final case class OverflowAct(ref: String, line: Int) extends Clause:
     def kind: String = "overflow"
+
   final case class QueueSeconds(value: Int, line: Int) extends Clause:
     def kind: String = "queue-seconds"
+
   /** 动作：该时段不可用的模式（provider 通配，或精确 `provider/model`）。 */
   final case class Unavailable(patterns: List[String], line: Int) extends Clause:
     def kind: String = "unavailable"
+
   /** 动作：计划性冻结；None = 全部模型（`*`）。 */
   final case class Freeze(patterns: Option[List[String]], line: Int) extends Clause:
     def kind: String = "freeze"
+
   /** 动作：会话内切模型提议（N2，必须 confirm）。 */
   final case class SwitchAct(ref: String, line: Int) extends Clause:
     def kind: String = "switch"
@@ -197,7 +216,8 @@ object ModelRuleDsl:
           QueueSeconds(seconds, ln)
         case "concurrency" =>
           val p = next("provider")
-          if p.text.contains('/') || p.text == "=" || p.text == "," then fail(p.line, s"concurrency 的 provider 非法：'${p.text}'")
+          if p.text.contains('/') || p.text == "=" || p.text == "," then
+            fail(p.line, s"concurrency 的 provider 非法：'${p.text}'")
           expect("=")
           val n = intOf(next("并发上限"))
           if n < 1 then fail(ln, s"并发上限须 ≥ 1：$n")
@@ -233,11 +253,8 @@ object ModelRuleDsl:
 
   /** 解析脚本文本（语法层）。失败为首个错误（fail-fast）。 */
   def parse(src: String): Either[List[RuleError], Script] =
-    try
-      Right(Script(new Parser(tokenize(src).toVector).parseAll()))
-    catch {
-      case e: ParseFail => Left(List(RuleError(e.line, e.getMessage)))
-    }
+    try Right(Script(new Parser(tokenize(src).toVector).parseAll()))
+    catch case e: ParseFail => Left(List(RuleError(e.line, e.getMessage)))
 
   // ── 校验（保存期）────────────────────────────────────────────────────────
 
@@ -314,9 +331,12 @@ object ModelRuleDsl:
 
   /** 两条动作子句是否冲突：同 priority、同动作类型、作用域重叠（concurrency 另需同 provider）。 */
   private def actionsConflict(
-    ca: Clause, cb: Clause,
-    sa: Scope, sb: Scope,
-    pa: Int, pb: Int
+    ca: Clause,
+    cb: Clause,
+    sa: Scope,
+    sb: Scope,
+    pa: Int,
+    pb: Int
   ): Boolean =
     val sameProvider = (ca, cb) match
       case (Concurrency(x, _, _), Concurrency(y, _, _)) => x == y
@@ -332,7 +352,14 @@ object ModelRuleDsl:
       i <- occ.indices.toList
       j <- ((i + 1) until occ.size).toList
       if occ(i)._1 != occ(j)._1 || (occ(i)._3.kind == "concurrency" && occ(j)._3.kind == "concurrency")
-      if actionsConflict(occ(i)._3, occ(j)._3, scopes(occ(i)._1), scopes(occ(j)._1), occ(i)._2.priority, occ(j)._2.priority)
+      if actionsConflict(
+        occ(i)._3,
+        occ(j)._3,
+        scopes(occ(i)._1),
+        scopes(occ(j)._1),
+        occ(i)._2.priority,
+        occ(j)._2.priority
+      )
     yield (occ(i), occ(j))
     pairs.map { case ((_, ra, ca), (_, _, cb)) =>
       RuleError(
@@ -440,7 +467,8 @@ object ModelRuleDsl:
       .map(_._1)
 
     val heads: List[(String, String)] = hits.flatMap(r => r.clauses.collect { case ModelAct(ref, _) => (r.name, ref) })
-    val overflows: List[(String, String)] = hits.flatMap(r => r.clauses.collect { case OverflowAct(ref, _) => (r.name, ref) })
+    val overflows: List[(String, String)] =
+      hits.flatMap(r => r.clauses.collect { case OverflowAct(ref, _) => (r.name, ref) })
     val concs: Map[String, (Int, String)] = hits
       .flatMap(r => r.clauses.collect { case Concurrency(p, n, _) => (r.name, p, n) })
       .foldLeft(Map.empty[String, (Int, String)]) { case (acc, (rn, p, n)) =>
@@ -451,7 +479,9 @@ object ModelRuleDsl:
     val unav: List[(String, String)] =
       hits.flatMap(r => r.clauses.collect { case Unavailable(ps, _) => ps.map(p => (r.name, p)) }.flatten)
     val frz: List[(String, String)] =
-      hits.flatMap(r => r.clauses.collect { case Freeze(ps, _) => ps.getOrElse(List("*")).map(p => (r.name, p)) }.flatten)
+      hits.flatMap(r =>
+        r.clauses.collect { case Freeze(ps, _) => ps.getOrElse(List("*")).map(p => (r.name, p)) }.flatten
+      )
 
     val headOpt = heads.headOption
     val withHead: List[String] = headOpt match
@@ -475,7 +505,12 @@ object ModelRuleDsl:
       switches = switches,
       matched = hits.map(_.name),
       trace = unknownSteps ++ headSteps ++ overflowSteps ++ concSteps ++ switchSteps ++ frozenSteps ++ unavSteps,
-      queueSeconds = hits.iterator.flatMap(_.clauses.collect { case QueueSeconds(value, _) => value }).take(1).toList.headOption.getOrElse(60)
+      queueSeconds = hits.iterator
+        .flatMap(_.clauses.collect { case QueueSeconds(value, _) => value })
+        .take(1)
+        .toList
+        .headOption
+        .getOrElse(60)
     )
 
   // ── 框图 JSON 导出（DSL → 图）──────────────────────────────────────────
@@ -518,8 +553,8 @@ object ModelRuleDsl:
       (nodes, edges)
     }
     val priorityNodes = perRule.flatMap(_._1).filter(_.kind == "priority")
-    val priorityEdges = priorityNodes.sliding(2).toList.collect {
-      case List(a, b) => Edge(a.id, b.id, "priority")
+    val priorityEdges = priorityNodes.sliding(2).toList.collect { case List(a, b) =>
+      Edge(a.id, b.id, "priority")
     }
     (perRule.flatMap(_._1), perRule.flatMap(_._2) ++ priorityEdges)
 
@@ -543,13 +578,15 @@ object ModelRuleDsl:
   def diagramJson(script: Script): String =
     val (nodes, edges) = graph(script)
     val ns = nodes.map { n =>
-      jobj(List(
-        "id" -> jstr(n.id),
-        "kind" -> jstr(n.kind),
-        "label" -> jstr(n.label),
-        "ruleId" -> jstr(n.ruleId),
-        "srcLine" -> n.srcLine.toString
-      ))
+      jobj(
+        List(
+          "id" -> jstr(n.id),
+          "kind" -> jstr(n.kind),
+          "label" -> jstr(n.label),
+          "ruleId" -> jstr(n.ruleId),
+          "srcLine" -> n.srcLine.toString
+        )
+      )
     }
     val es = edges.map { e =>
       jobj(List("from" -> jstr(e.from), "to" -> jstr(e.to), "kind" -> jstr(e.kind)))

@@ -4,16 +4,10 @@ import cats.effect.unsafe.implicits.global
 import cats.effect.{IO, Ref}
 import io.circe.{Json, JsonObject}
 import munit.FunSuite
-import nebflow.actor.ActorSystem
-import nebflow.actor.AgentDef
+import nebflow.actor.{ActorSystem, AgentCommand, AgentDef, AgentKind, AgentRecord}
 import nebflow.agent.*
-import nebflow.actor.{
-  AgentCommand,
-  AgentDef,
-  AgentKind,
-  AgentRecord
-} // W1 shim: main exported these from nebflow.agent (protocol/AgentState); the merge moved them to actor
 import nebflow.shared.PathUtil
+
 import scala.concurrent.duration.*
 
 /**

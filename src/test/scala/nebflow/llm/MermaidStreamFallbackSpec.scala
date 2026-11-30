@@ -2,12 +2,12 @@ package nebflow.llm
 
 import cats.effect.{IO, Ref, Resource}
 import cats.syntax.all.*
+import com.sun.net.httpserver.{HttpExchange, HttpServer}
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.shared.*
 
-import com.sun.net.httpserver.{HttpExchange, HttpServer}
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets.UTF_8
 

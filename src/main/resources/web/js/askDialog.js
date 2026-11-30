@@ -180,10 +180,17 @@ const ASK_MEDIA_MAX_BYTES = 10 * 1024 * 1024;
  * 每件 = {name, url(本地 objectURL 供气泡即时显示), payload(Promise，压缩后的 WS 载荷)}。
  * take() 把待发件一次性交出（压缩未完成的等它完成；失败件静默出册并 toast）。
  * @param {(zh:string,en:string)=>string} tt
+ * @param {() => string} [getDraftKey]
  */
-function createMediaTray(tt) {
-  /** @type {{name:string, url:string, payload:Promise<any>}[]} */
-  let items = [];
+function createMediaTray(tt, getDraftKey) {
+  /** @type {Map<string, {name:string, url:string, payload:Promise<any>, cancelled:boolean}[]>} */
+  const drafts = new Map();
+  const keyOf = (k) => k || (getDraftKey ? getDraftKey() : '') || '__default__';
+  const itemsOf = (k) => {
+    const dk = keyOf(k);
+    if (!drafts.has(dk)) drafts.set(dk, []);
+    return /** @type {{name:string, url:string, payload:Promise<any>, cancelled:boolean}[]} */ (drafts.get(dk));
+  };
   const strip = h('div', { class: 'ask-media-strip', 'data-ask-media-strip': true });
   strip.style.display = 'none';
   const fileInput = h('input', { type: 'file', accept: 'image/*', multiple: true, 'aria-hidden': 'true' });
@@ -200,29 +207,39 @@ function createMediaTray(tt) {
   attachBtn.addEventListener('click', () => fileInput.click());
 
   const render = () => {
+    const dk = keyOf();
+    const list = drafts.get(dk) || [];
     strip.replaceChildren();
-    items.forEach((it) => {
+    list.forEach((it) => {
       const img = h('img', { class: 'ask-media-thumb', src: it.url, alt: it.name, title: it.name });
       const rm = h('button', {
         type: 'button',
         class: 'ask-media-rm',
         'aria-label': tt('移除 ', 'Remove ') + it.name,
         'on:click': () => {
+          it.cancelled = true;
           URL.revokeObjectURL(it.url);
-          items = items.filter((x) => x !== it);
-          render();
+          const cur = drafts.get(dk);
+          if (cur) {
+            const next = cur.filter((x) => x !== it);
+            if (next.length) drafts.set(dk, next);
+            else drafts.delete(dk);
+          }
+          if (dk === keyOf()) render();
         },
       }, ['×']);
       strip.appendChild(h('div', { class: 'ask-media-chip' }, [img, rm]));
     });
-    strip.style.display = items.length ? '' : 'none';
+    strip.style.display = list.length ? '' : 'none';
   };
 
-  const add = (files) => {
+  const add = (files, k) => {
     const imgs = Array.from(files || []).filter((f) => /^image\//.test(f.type || ''));
     if (!imgs.length) return;
+    const dk = keyOf(k);
+    const list = itemsOf(dk);
     for (const file of imgs) {
-      if (items.length >= ASK_MEDIA_MAX) {
+      if (list.length >= ASK_MEDIA_MAX) {
         window.__showToast?.(tt(`最多附 ${ASK_MEDIA_MAX} 张图片`, `At most ${ASK_MEDIA_MAX} images`), 'error');
         break;
       }
@@ -230,14 +247,20 @@ function createMediaTray(tt) {
         window.__showToast?.(tt(`图片过大（上限 10MB）：${file.name}`, `Image too large (max 10MB): ${file.name}`), 'error');
         continue;
       }
-      const payload = imageAttachmentPayload(file);
-      // 失败件：静默出册 + toast（take() 会跳过它）。
-      payload.catch(() => {
-        window.__showToast?.(tt(`图片读取失败：${file.name}`, `Failed to read image: ${file.name}`), 'error');
-      });
-      items.push({ name: file.name, url: URL.createObjectURL(file), payload });
+      const item = { name: file.name, url: URL.createObjectURL(file), payload: /** @type {Promise<any>} */ (Promise.resolve(null)), cancelled: false };
+      // 失败件：静默出册 + toast（已移除/取消的条目不再弹窗；take() 会跳过它）。
+      item.payload = imageAttachmentPayload(file).then(
+        (p) => (item.cancelled ? null : p),
+        () => {
+          if (!item.cancelled) {
+            window.__showToast?.(tt(`图片读取失败：${file.name}`, `Failed to read image: ${file.name}`), 'error');
+          }
+          return null;
+        },
+      );
+      list.push(item);
     }
-    render();
+    if (dk === keyOf()) render();
   };
 
   fileInput.addEventListener('change', () => {
@@ -248,20 +271,27 @@ function createMediaTray(tt) {
   return {
     strip, fileInput, attachBtn,
     add,
-    count: () => items.length,
+    sync: render,
+    count: (k) => (drafts.get(keyOf(k)) || []).length,
     /** 交出待发件（载荷 + 本地预览 url；tray 清空，url 归气泡所有、不在此回收）。 */
-    async take() {
-      const taken = items;
-      items = [];
-      render();
+    async take(k) {
+      const dk = keyOf(k);
+      const taken = (drafts.get(dk) || []).slice();
+      drafts.delete(dk);
+      if (dk === keyOf()) render();
       const settled = await Promise.all(taken.map((it) =>
-        it.payload.then((p) => ({ ...p, url: it.url }), () => null)));
+        it.payload.then((p) => (it.cancelled || !p ? null : { ...p, url: it.url }), () => null)));
       return settled.filter(Boolean);
     },
-    clear() {
-      items.forEach((it) => URL.revokeObjectURL(it.url));
-      items = [];
-      render();
+    clear(k) {
+      const dk = keyOf(k);
+      const list = drafts.get(dk) || [];
+      list.forEach((it) => {
+        it.cancelled = true;
+        URL.revokeObjectURL(it.url);
+      });
+      drafts.delete(dk);
+      if (dk === keyOf()) render();
     },
   };
 }
@@ -333,7 +363,8 @@ export function createAskDialog(cfg) {
   // 附图入口（ask 附图批）：附件钮位于输入条内「文本框之后、发送钮之前」——与主会话
   // `#input-bar` 的 DOM 次序逐一对齐（textarea → attach → send/stop，UI 小修 2026-11 作者令
   // 「以主会话为基准」）；缩略件条在输入条之上。
-  const media = createMediaTray(tt);
+  const mediaKeyFor = (s) => (cfg.mediaKey ? cfg.mediaKey(s) : (s && s.sid) || '');
+  const media = createMediaTray(tt, () => mediaKeyFor(cfg.activeSession()));
   inputRow.insertBefore(media.attachBtn, send);
   inputRow.appendChild(media.fileInput);
   const col = h('div', { class: 'ask-col' });
@@ -377,13 +408,14 @@ export function createAskDialog(cfg) {
     closeDom() { panel.classList.add('closed'); },
     isOpen() { return !panel.classList.contains('closed'); },
     hideOnClose() { panel.classList.add('closed'); },
+    syncMedia() { media.sync(); },
 
     wire() {
       if (wired) return;
       wired = true;
       panel.addEventListener('click', (e) => e.stopPropagation());
       panel.addEventListener('pointerdown', (e) => e.stopPropagation());
-      // 粘贴图片进输入框 = 附图（纯文本粘贴零拦截，走浏览器默认）。
+      // 粘贴图片进输入框 = 附图（纯文本粘贴零拦截，走浏览器默认；图片已消费则阻断冒泡防串入主会话）。
       input.addEventListener('paste', (e) => {
         const files = [];
         for (const item of Array.from((e.clipboardData && e.clipboardData.items) || [])) {
@@ -394,16 +426,18 @@ export function createAskDialog(cfg) {
         }
         if (!files.length) return;
         e.preventDefault();
+        e.stopPropagation();
         media.add(files);
       });
-      // 拖放图片到面板 = 附图（非图片文件不接，不拦浏览器默认）。
+      // 拖放图片到面板 = 附图（非图片文件不接，不拦浏览器默认；文件拖放阻断冒泡防串入画布/主会话）。
       const hasFiles = (e) => !!(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files'));
-      panel.addEventListener('dragover', (e) => { if (hasFiles(e)) { e.preventDefault(); } });
+      panel.addEventListener('dragover', (e) => { if (hasFiles(e)) { e.preventDefault(); e.stopPropagation(); } });
       panel.addEventListener('drop', (e) => {
         if (!hasFiles(e)) return;
         const files = Array.from(e.dataTransfer.files || []).filter((f) => /^image\//.test(f.type || ''));
         if (!files.length) return;
         e.preventDefault();
+        e.stopPropagation();
         media.add(files);
       });
       turnToggle = createTurnToggle({
@@ -757,9 +791,11 @@ export function createAskDialog(cfg) {
       const body = input.value.trim();
       const references = cfg.draftReferences?.() || '';
       const v = [body, references].filter(Boolean).join('\n\n');
+      const draftKey = mediaKeyFor(s);
       // 附图批：图片是输入的一部分——「有图无字」也是一条可发的提问（有图不算空）。
-      const picked = await media.take();
+      const picked = await media.take(draftKey);
       if (!v && !picked.length) return;
+      const isActive = () => s === cfg.activeSession();
       cfg.clearDraftReferences?.();
       input.value = '';
       input.style.height = 'auto';
@@ -769,11 +805,20 @@ export function createAskDialog(cfg) {
       if (picked.length) userRow.images = picked.map((p) => ({ name: p.name, url: p.url }));
       s.msgs.push(userRow);
       cfg.onPersist?.(s);
-      dlg.render();
-      dlg.settleCol([{ role: 'user', self: true }]); // Local sends are not unseen.
-      dlg.appendTyping();
+      if (isActive()) {
+        dlg.render();
+        dlg.settleCol([{ role: 'user', self: true }]); // Local sends are not unseen.
+        dlg.appendTyping();
+      }
       dlg.armTurn(s);
-      if (!s.stateSent) cfg.ensureBound(s);
+      if (!s.stateSent || s.bound === false) {
+        const boundOk = await cfg.ensureBound(s);
+        if (boundOk === false) {
+          dlg.settleTurn(s, 'failed');
+          if (isActive()) { dlg.removeTyping(); dlg.render(); }
+          return;
+        }
+      }
       // 状态可见性批（通用挂钩）：send 的返回值原样回传消费者——canvas 档据它落
       // 「已提交排队 / 会话未连接」态；改前这个返回值在消费侧被当场丢弃。
       // 附图批：第三参 = 图片载荷（WS 帧 attachments 同形；无图 = []）。

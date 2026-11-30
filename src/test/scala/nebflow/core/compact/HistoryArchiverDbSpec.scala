@@ -5,8 +5,8 @@ import cats.effect.unsafe.implicits.global
 import io.circe.syntax.*
 import munit.FunSuite
 import nebflow.db.{DbHost, ReadResult}
-import nebflow.shared.{Message, MessageRole, PathUtil}
 import nebflow.shared.given
+import nebflow.shared.{Message, MessageRole, PathUtil}
 
 import java.nio.file.Files
 

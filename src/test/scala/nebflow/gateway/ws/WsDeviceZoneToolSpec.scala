@@ -1,19 +1,19 @@
 package nebflow.gateway.ws
 
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.std.{Dispatcher, Queue}
+import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentCommand, AgentDef, AgentKind, AgentRecord, AgentStatus}
 import nebflow.agent.{AgentActor, AgentLibrary, CompactionQueueStore, SharedResources, SubAgentTaskStore}
-import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.schedule.{FreezeScheduleConfig, FreezeSegment}
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.{FileLockManager, Tool, ToolContext, ToolError, ToolRegistry}
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.gateway.{GatewaySessionStore, WebSocketRoutes}
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.{
@@ -28,6 +28,7 @@ import nebflow.shared.{
   ThinkingConfig,
   ToolCall
 }
+
 import scala.concurrent.duration.*
 
 class WsDeviceZoneToolSpec extends CatsEffectSuite:

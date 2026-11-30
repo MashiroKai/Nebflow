@@ -1,14 +1,14 @@
 package nebflow.gateway.nf
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 import org.http4s.{Method, Request, Status, Uri}
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
+
 import scala.jdk.CollectionConverters.*
 
 /**
@@ -105,6 +105,16 @@ class NfFileRoutesSpec extends CatsEffectSuite:
     val req = Request[IO](Method.GET, Uri.unsafeFromString(path))
     NfFileRoutes.nfFileRoutes(store, policy)(req).value.unsafeRunSync()
 
+  /**
+   * C7 窄修（Gate F 批2 §五）：query 里的路径值一律走仓内正规编码
+   * [[nebflow.core.PathParamCodec.encode]]（「filesystem path ⇄ URL query」的 ONE
+   * source of truth，作者令 2026-09-18；生产判定链 `NfFilePolicy` 经 `candidates`
+   * 消费该形态）。裸插值在 Windows 8.3 短路径宿主（TEMP=D:\STAND-~3）下含反斜杠
+   * ⇒ `Uri.unsafeFromString` ParseFailure —— 夹具形态缺口，路由行为零改动。
+   * 先例：NfTicketRoutesSpec `url()` 同位用法。
+   */
+  private def url(path: os.Path | Path): String = nebflow.core.PathParamCodec.encode(String.valueOf(path))
+
   private def bodyOf(resp: org.http4s.Response[IO]): String =
     resp.bodyText.compile.string.unsafeRunSync()
 
@@ -112,7 +122,7 @@ class NfFileRoutesSpec extends CatsEffectSuite:
     withTempFiles { dir =>
       IO {
         assertEquals(
-          get(s"/api/nf-file?path=${dir / "data.js"}").get.status,
+          get(s"/api/nf-file?path=${url(dir / "data.js")}").get.status,
           Status.Unauthorized
         )
       }
@@ -123,7 +133,7 @@ class NfFileRoutesSpec extends CatsEffectSuite:
     withTempFiles { dir =>
       IO {
         assertEquals(
-          get(s"/api/nf-file?path=${dir / "data.js"}&token=$gatewayToken").get.status,
+          get(s"/api/nf-file?path=${url(dir / "data.js")}&token=$gatewayToken").get.status,
           Status.Unauthorized
         )
       }
@@ -133,7 +143,7 @@ class NfFileRoutesSpec extends CatsEffectSuite:
   test("serves a companion .js module (Canvas interactive-HTML fix core)") {
     withSeedFile("snapshot-data.js", "window.FM_SNAPSHOT={active:[]};".getBytes(StandardCharsets.UTF_8)) { js =>
       IO {
-        val resp = get(s"/api/nf-file?path=${js.toString}&ticket=${ticketFor(js.toString)}").get
+        val resp = get(s"/api/nf-file?path=${url(js)}&ticket=${ticketFor(js.toString)}").get
         assertEquals(resp.status, Status.Ok)
         assertEquals(bodyOf(resp), "window.FM_SNAPSHOT={active:[]};")
       }
@@ -144,11 +154,15 @@ class NfFileRoutesSpec extends CatsEffectSuite:
     withTempFiles { dir =>
       IO {
         assertEquals(
-          get(s"/api/nf-file?path=${dir / "style.css"}&ticket=${ticketFor((dir / "style.css").toString)}").get.status,
+          get(
+            s"/api/nf-file?path=${url(dir / "style.css")}&ticket=${ticketFor((dir / "style.css").toString)}"
+          ).get.status,
           Status.Ok
         )
         assertEquals(
-          get(s"/api/nf-file?path=${dir / "data.json"}&ticket=${ticketFor((dir / "data.json").toString)}").get.status,
+          get(
+            s"/api/nf-file?path=${url(dir / "data.json")}&ticket=${ticketFor((dir / "data.json").toString)}"
+          ).get.status,
           Status.Ok
         )
       }
@@ -158,7 +172,7 @@ class NfFileRoutesSpec extends CatsEffectSuite:
   test("still serves whitelisted media (png regression guard)") {
     withSeedFile("shot.png", Array[Byte](1, 2, 3)) { png =>
       IO {
-        val resp = get(s"/api/nf-file?path=${png.toString}&ticket=${ticketFor(png.toString)}").get
+        val resp = get(s"/api/nf-file?path=${url(png)}&ticket=${ticketFor(png.toString)}").get
         assertEquals(resp.status, Status.Ok)
         val bytes = resp.body.compile.toVector.unsafeRunSync().toArray
         assert(java.util.Arrays.equals(bytes, Array[Byte](1, 2, 3)))
@@ -173,7 +187,7 @@ class NfFileRoutesSpec extends CatsEffectSuite:
         // longer a gate — the bytes of any credential-clean local file serve
         // (the Canvas open face renders registered types and downloads the
         // rest; this endpoint is the byte transport for both).
-        val resp = get(s"/api/nf-file?path=${sh.toString}&ticket=${ticketFor(sh.toString)}").get
+        val resp = get(s"/api/nf-file?path=${url(sh)}&ticket=${ticketFor(sh.toString)}").get
         assertEquals(resp.status, Status.Ok)
         assertEquals(bodyOf(resp), "#!/bin/sh\n")
       }
@@ -337,7 +351,7 @@ class NfFileRoutesSpec extends CatsEffectSuite:
     seeds.foreach { case (name, bytes) =>
       withSeedFile(name, bytes) { p =>
         IO {
-          val resp = get(s"/api/nf-file?path=${p.toString}&ticket=${ticketFor(p.toString)}").get
+          val resp = get(s"/api/nf-file?path=${url(p)}&ticket=${ticketFor(p.toString)}").get
           assertEquals(resp.status, Status.Ok, s"$name must be servable after the nfext batch")
           val served = resp.body.compile.toVector.unsafeRunSync().toArray
           assert(java.util.Arrays.equals(served, bytes), s"$name must be served byte-identically")
@@ -360,7 +374,7 @@ class NfFileRoutesSpec extends CatsEffectSuite:
     List("macro.docm", "evil.exe").foreach { name =>
       withSeedFile(name, Array[Byte](1, 2, 3)) { p =>
         IO {
-          val resp = get(s"/api/nf-file?path=${p.toString}&ticket=${ticketFor(p.toString)}").get
+          val resp = get(s"/api/nf-file?path=${url(p)}&ticket=${ticketFor(p.toString)}").get
           assertEquals(resp.status, Status.Ok, s"$name must be served (extension gate retired)")
           val served = resp.body.compile.toVector.unsafeRunSync().toArray
           assert(java.util.Arrays.equals(served, Array[Byte](1, 2, 3)), s"$name must be byte-identical")
@@ -402,7 +416,7 @@ class NfFileRoutesSpec extends CatsEffectSuite:
   test("serves .mp4 with the video/mp4 Content-Type + Accept-Ranges (the video viewer's primary case)") {
     withSeedFile("clip.mp4", Array.fill[Byte](4096)(7)) { mp4 =>
       IO {
-        val resp = get(s"/api/nf-file?path=${mp4.toString}&ticket=${ticketFor(mp4.toString)}").get
+        val resp = get(s"/api/nf-file?path=${url(mp4)}&ticket=${ticketFor(mp4.toString)}").get
         assertEquals(resp.status, Status.Ok)
         assertEquals(
           headerOf(resp, "Content-Type"),
@@ -421,7 +435,7 @@ class NfFileRoutesSpec extends CatsEffectSuite:
   test("answers Range: bytes=0-1023 with 206 Partial Content + Content-Range (video seeking)") {
     withSeedFile("clip.mp4", Array.fill[Byte](4096)(7)) { mp4 =>
       IO {
-        val resp = getRange(s"/api/nf-file?path=${mp4.toString}&ticket=${ticketFor(mp4.toString)}", "bytes=0-1023").get
+        val resp = getRange(s"/api/nf-file?path=${url(mp4)}&ticket=${ticketFor(mp4.toString)}", "bytes=0-1023").get
         assertEquals(resp.status, Status.PartialContent, "a single Range request must be answered 206, not 200")
         assertEquals(
           headerOf(resp, "Content-Range"),
@@ -437,7 +451,7 @@ class NfFileRoutesSpec extends CatsEffectSuite:
   test("answers an open-ended Range (bytes=1024-) with 206 and the rest of the file") {
     withSeedFile("clip.mp4", Array.fill[Byte](4096)(7)) { mp4 =>
       IO {
-        val resp = getRange(s"/api/nf-file?path=${mp4.toString}&ticket=${ticketFor(mp4.toString)}", "bytes=1024-").get
+        val resp = getRange(s"/api/nf-file?path=${url(mp4)}&ticket=${ticketFor(mp4.toString)}", "bytes=1024-").get
         assertEquals(resp.status, Status.PartialContent)
         assertEquals(headerOf(resp, "Content-Range"), Some("bytes 1024-4095/4096"))
         val served = resp.body.compile.toVector.unsafeRunSync()
@@ -466,7 +480,7 @@ class NfFileRoutesSpec extends CatsEffectSuite:
     seeds.foreach { case (name, expected) =>
       withSeedFile(name, Array[Byte](1, 2, 3)) { p =>
         IO {
-          val resp = get(s"/api/nf-file?path=${p.toString}&ticket=${ticketFor(p.toString)}").get
+          val resp = get(s"/api/nf-file?path=${url(p)}&ticket=${ticketFor(p.toString)}").get
           assertEquals(resp.status, Status.Ok, s"$name must be servable")
           val ct = headerOf(resp, "Content-Type")
           println(s"[video-canvas] $name Content-Type=$ct (expected=$expected)")
@@ -488,7 +502,7 @@ class NfFileRoutesSpec extends CatsEffectSuite:
   test("#538: the 200 whole-file leg carries Cache-Control: private, max-age=300") {
     withSeedFile("shot.png", Array[Byte](1, 2, 3)) { p =>
       IO {
-        val resp = get(s"/api/nf-file?path=${p.toString}&ticket=${ticketFor(p.toString)}").get
+        val resp = get(s"/api/nf-file?path=${url(p)}&ticket=${ticketFor(p.toString)}").get
         assertEquals(resp.status, Status.Ok)
         assertEquals(headerOf(resp, "Cache-Control"), Some("private, max-age=300"))
       }
@@ -498,7 +512,7 @@ class NfFileRoutesSpec extends CatsEffectSuite:
   test("#538: the 206 Range leg carries the same Cache-Control directive") {
     withSeedFile("clip.mp4", Array.fill[Byte](4096)(7)) { mp4 =>
       IO {
-        val resp = getRange(s"/api/nf-file?path=${mp4.toString}&ticket=${ticketFor(mp4.toString)}", "bytes=0-1023").get
+        val resp = getRange(s"/api/nf-file?path=${url(mp4)}&ticket=${ticketFor(mp4.toString)}", "bytes=0-1023").get
         assertEquals(resp.status, Status.PartialContent)
         assertEquals(headerOf(resp, "Cache-Control"), Some("private, max-age=300"))
       }
@@ -508,12 +522,12 @@ class NfFileRoutesSpec extends CatsEffectSuite:
   test("#538: the 304 revalidation leg 304s and restates the cache policy") {
     withSeedFile("shot.png", Array[Byte](1, 2, 3)) { p =>
       IO {
-        val first = get(s"/api/nf-file?path=${p.toString}&ticket=${ticketFor(p.toString)}").get
+        val first = get(s"/api/nf-file?path=${url(p)}&ticket=${ticketFor(p.toString)}").get
         val etag = headerOf(first, "ETag")
         assert(etag.isDefined, "ETag must be present for conditional revalidation")
         val req = Request[IO](
           Method.GET,
-          Uri.unsafeFromString(s"/api/nf-file?path=${p.toString}&ticket=${ticketFor(p.toString)}")
+          Uri.unsafeFromString(s"/api/nf-file?path=${url(p)}&ticket=${ticketFor(p.toString)}")
         )
           .putHeaders(org.http4s.Header.Raw(org.typelevel.ci.CIString("If-None-Match"), etag.get))
         val second = NfFileRoutes.nfFileRoutes(store, policy)(req).value.unsafeRunSync().get
@@ -534,10 +548,10 @@ class NfFileRoutesSpec extends CatsEffectSuite:
   test("#538: credential refusals are no-store (a 401/403 must never park in a cache)") {
     withTempFiles { dir =>
       IO {
-        val noTicket = get(s"/api/nf-file?path=${(dir / "shot.png").toString}").get
+        val noTicket = get(s"/api/nf-file?path=${url(dir / "shot.png")}").get
         assertEquals(noTicket.status, Status.Unauthorized)
         assertEquals(headerOf(noTicket, "Cache-Control"), Some("no-store"))
-        val badTicket = get(s"/api/nf-file?path=${(dir / "shot.png").toString}&ticket=not-a-ticket").get
+        val badTicket = get(s"/api/nf-file?path=${url(dir / "shot.png")}&ticket=not-a-ticket").get
         assertEquals(badTicket.status, Status.Forbidden)
         assertEquals(headerOf(badTicket, "Cache-Control"), Some("no-store"))
       }

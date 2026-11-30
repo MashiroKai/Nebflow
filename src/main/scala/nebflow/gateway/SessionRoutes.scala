@@ -111,7 +111,8 @@ private[gateway] object SessionRoutes:
             if latest then math.max(1, math.min(rawLimit.flatMap(_.toIntOption).getOrElse(4000), 4000))
             else if unlimited then 0
             else WsSessionChatHandlers.clampHistoryLimit(rawLimit.flatMap(_.toIntOption))
-          val offset = if latest then -1 else req.params.get("offset").flatMap(_.toIntOption).filter(_ >= 0).getOrElse(0)
+          val offset =
+            if latest then -1 else req.params.get("offset").flatMap(_.toIntOption).filter(_ >= 0).getOrElse(0)
           sessionStore.getUiMessages(sessionId, offset, limit).flatMap { case (messages, total) =>
             val start = if latest then math.max(0, total - limit) else math.min(offset, total)
             val returned = messages.size

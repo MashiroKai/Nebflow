@@ -5,10 +5,9 @@ import cats.syntax.all.*
 import munit.CatsEffectSuite
 import nebflow.shared.SubAgentTask
 
-import java.nio.file.{AccessDeniedException, Files, Path}
 import java.nio.file.attribute.DosFileAttributeView
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
+import java.nio.file.{AccessDeniedException, Files, Path}
+import java.util.concurrent.{CountDownLatch, TimeUnit}
 
 /**
  * Regression tests for Windows `AccessDeniedException` on `SubAgentTaskStore`

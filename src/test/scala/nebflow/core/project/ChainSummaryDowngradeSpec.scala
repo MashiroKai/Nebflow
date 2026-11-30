@@ -5,8 +5,7 @@ import cats.syntax.all.*
 import fs2.Stream
 import io.circe.Json
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorSystem, Behaviors, Behavior}
-import nebflow.actor.{AgentCommand, AgentKind, AgentRecord}
+import nebflow.actor.{ActorSystem, AgentCommand, AgentKind, AgentRecord, Behavior, Behaviors}
 import nebflow.agent.{AgentLibrary, SharedResources}
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager

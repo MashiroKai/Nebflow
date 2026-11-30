@@ -155,7 +155,9 @@ class LoginCommandSpec extends FunSuite:
     )
   }
 
-  test("failureOfDetail：register 机器闸 reason → 各自稳定码（不再糊成 register_failed）；NebLink 未启用 → neblink_unavailable；未识别 → 兜底码") {
+  test(
+    "failureOfDetail：register 机器闸 reason → 各自稳定码（不再糊成 register_failed）；NebLink 未启用 → neblink_unavailable；未识别 → 兜底码"
+  ) {
     // 2026-11-26 作者令：闸的原因是**具体可执行的**（同机另一账号 / 同机同账号另一实例），
     // 塌成 register_failed 会让 CLI 只会说「run 'stand login' to retry」而重跑还是同一个 409。
     assertEquals(
@@ -347,8 +349,8 @@ class LoginCommandSpec extends FunSuite:
 
   test("signInWith：机器闸 409 + 用户拒绝 → 不重打，失败行给出 --takeover 这条可执行出路") {
     var calls = 0
-    val post: (String, Json) => IO[Either[Throwable, Json]] = (_, _) =>
-      IO { calls += 1; Left(new RuntimeException(gateWrapper)) }
+    val post: (String, Json) => IO[Either[Throwable, Json]] =
+      (_, _) => IO { calls += 1; Left(new RuntimeException(gateWrapper)) }
     val result = LoginFlow
       .signInWith(
         CliContext.offline(),
@@ -406,8 +408,11 @@ class LoginCommandSpec extends FunSuite:
         order += path
         if path == LoginFlow.LogoutPath then Right(json("""{"ok":true}"""))
         else
-          assertEquals(body.hcursor.downField("takeover").as[Boolean].toOption, Some(true),
-            "--switch must claim the machine on the register leg")
+          assertEquals(
+            body.hcursor.downField("takeover").as[Boolean].toOption,
+            Some(true),
+            "--switch must claim the machine on the register leg"
+          )
           Right(json(statusJson))
       }
     val result = LoginFlow

@@ -1,12 +1,11 @@
 package nebflow.gateway.rest
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 import nebflow.shared.*
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
@@ -676,6 +675,7 @@ class OpenAiChatShimSpec extends CatsEffectSuite:
       case Some(resp) => assertEquals(resp.status, Status.NotFound)
     }
   }
+
   // worker-executor-only 批（作者令 2026-11-29 20:38：从机禁本地 LLM 运行时入口）：
   // 引擎角色门关闭 ⇒ 三面（/v1/chat、/v1/chat/stream、OpenAI 兼容 /completions）
   // 在**触到 LLM handle 之前**答 403 executor_role_denied；seen 空清单反证零外呼。

@@ -1,7 +1,5 @@
 package nebflow.neblink
 
-import nebflow.neblink.social.*
-
 import cats.effect.IO
 import cats.effect.unsafe.IORuntime
 import cats.effect.unsafe.implicits.global
@@ -11,10 +9,12 @@ import ch.qos.logback.core.read.ListAppender
 import io.circe.Json
 import io.circe.parser.parse
 import munit.{AfterEach, FunSuite}
+import nebflow.neblink.social.*
 import nebflow.shared.PathUtil
 import org.slf4j.LoggerFactory
 
 import java.util.concurrent.Executors
+
 import scala.concurrent.ExecutionContext
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*

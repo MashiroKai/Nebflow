@@ -1,10 +1,9 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-
 import io.circe.parser.parse
 import io.circe.syntax.*
 import munit.FunSuite
+import nebflow.neblink.core.*
 import nebflow.neblink.core.FriendCodecs.given
 
 import scala.io.Source
@@ -132,7 +131,7 @@ class FriendMessageFooterBadgeSpec extends FunSuite:
       .mkString("\n")
 
   /** 取顶层 `function <name>(…)` 的函数体（花括号配平扫描）—— **不依赖行号**。 */
-  private def functionBody(src: String, name: String): String =
+  private def functionBody(src: String, name: String): String = scala.util.boundary:
     val marker = s"function $name("
     val head = src.indexOf(marker)
     assert(head >= 0, s"未找到顶层函数 $name（判据锚已漂移）")
@@ -145,7 +144,7 @@ class FriendMessageFooterBadgeSpec extends FunSuite:
         case '{' => depth += 1
         case '}' =>
           depth -= 1
-          if depth == 0 then return src.substring(open + 1, i)
+          if depth == 0 then scala.util.boundary.break(src.substring(open + 1, i))
         case _ => ()
       i += 1
     fail(s"$name 的函数体花括号不配平（判据无法判读）")

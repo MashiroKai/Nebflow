@@ -1,8 +1,7 @@
 package nebflow.llm
 
-import io.circe.Json
-import io.circe.JsonObject
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.FunSuite
 import nebflow.shared.*
 

@@ -1,10 +1,9 @@
 package nebflow.gateway.static
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
+import nebflow.gateway.*
 import org.http4s.{Method, Request, Uri}
 import org.typelevel.ci.CIString
 

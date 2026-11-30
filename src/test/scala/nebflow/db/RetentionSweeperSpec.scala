@@ -6,6 +6,7 @@ import munit.CatsEffectSuite
 import nebflow.db.format.EventEnvelope
 
 import java.nio.file.{Files, Path}
+
 import scala.concurrent.duration.*
 
 /**

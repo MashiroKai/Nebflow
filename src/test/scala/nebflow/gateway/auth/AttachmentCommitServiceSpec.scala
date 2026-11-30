@@ -1,9 +1,8 @@
 package nebflow.gateway.auth
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 import org.http4s.{Request, Uri}
 
 import java.io.ByteArrayInputStream

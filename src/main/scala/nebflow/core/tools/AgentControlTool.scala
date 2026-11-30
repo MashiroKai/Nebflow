@@ -943,8 +943,7 @@ When to use:
               // ≤2 或后缀包含），先防误判再谈记录（记录从未消失）。
               didYouMean(resources, registry, sessionId).map { suggestions =>
                 val hint =
-                  if suggestions.nonEmpty then
-                    s" Did you mean: ${suggestions.map(s => s"'$s'").mkString(", ")}?"
+                  if suggestions.nonEmpty then s" Did you mean: ${suggestions.map(s => s"'$s'").mkString(", ")}?"
                   else ""
                 Left(
                   ToolError(
@@ -1018,11 +1017,13 @@ When to use:
     registry: Map[String, AgentRecord],
     query: String
   ): IO[List[String]] =
-    resources.subAgentTaskStore.findAllTasks()
+    resources.subAgentTaskStore
+      .findAllTasks()
       .map(tasks => didYouMeanCandidates(query, registry.keys ++ tasks.map(_.taskId)))
       .handleErrorWith(_ => IO.pure(didYouMeanCandidates(query, registry.keys)))
 
-  /** 外部 delegate 的 status 详情（进度缓冲 + 地址簿记录 + mailbox 深度）。 */  private def externalStatusBody(sessionId: String): IO[Either[ToolError, String]] =
+  /** 外部 delegate 的 status 详情（进度缓冲 + 地址簿记录 + mailbox 深度）。 */
+  private def externalStatusBody(sessionId: String): IO[Either[ToolError, String]] =
     nebflow.core.executor.ExternalOutputStore.read(sessionId, 0).flatMap {
       case None =>
         nebflow.core.delegate.DelegateRegistry.find(sessionId) match
@@ -1370,7 +1371,9 @@ When to use:
               val verifyBudget = nebflow.core.delegate.CancelReceipt.verifyBudgetMs
               tombstoneWrite *> (sup ! AgentEvent.Cancelled(rec.sessionId, reason)).flatMap { _ =>
                 val panelFrame =
-                  if rec.kind == AgentKind.Flow && rec.sessionId.startsWith(nebflow.core.project.NodeEngine.SessionPrefix)
+                  if rec.kind == AgentKind.Flow && rec.sessionId.startsWith(
+                      nebflow.core.project.NodeEngine.SessionPrefix
+                    )
                   then
                     notifyWs.fold(IO.unit)(ws =>
                       nebflow.core.node.NodeRunner

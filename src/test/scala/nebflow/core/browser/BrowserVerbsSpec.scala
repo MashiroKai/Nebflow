@@ -4,12 +4,11 @@ import cats.effect.IO
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
-
-import java.nio.file.Files
-
 import nebflow.actor.AgentDef
 import nebflow.agent.{AgentCore, SharedResources}
 import nebflow.core.tools.*
+
+import java.nio.file.Files
 
 /**
  * browser-verbs-p0 契约（P0 一等工具面）。
@@ -33,8 +32,18 @@ class BrowserVerbsSpec extends CatsEffectSuite:
   test("element query returns data only for the active input lease") {
     val registry = new BrowserTakeoverRegistry
     var calls = 0
-    val result = Json.arr(Json.obj("x" -> 10.asJson, "y" -> 20.asJson, "w" -> 30.asJson, "h" -> 40.asJson, "label" -> "button".asJson, "role" -> "button".asJson))
-    def query(session: String): Json = { calls += 1; assertEquals(session, "work"); result }
+    val result = Json.arr(
+      Json.obj(
+        "x" -> 10.asJson,
+        "y" -> 20.asJson,
+        "w" -> 30.asJson,
+        "h" -> 40.asJson,
+        "label" -> "button".asJson,
+        "role" -> "button".asJson
+      )
+    )
+    def query(session: String): Json =
+      calls += 1; assertEquals(session, "work"); result
     assert(BrowserSessions.takeoverElementsWith(registry, "work", "req")(query).isLeft)
     assertEquals(calls, 0)
     registry.created("work", "worker")
@@ -76,7 +85,11 @@ class BrowserVerbsSpec extends CatsEffectSuite:
   test("screencast lifecycle sends start, acknowledges frames asynchronously and stops once") {
     val calls = scala.collection.mutable.ListBuffer.empty[(String, Json)]
     val ack = new java.util.concurrent.CountDownLatch(1)
-    val stream = new BrowserScreencast((method, params) => calls.synchronized { calls += ((method, params)); if method == "Page.screencastFrameAck" then ack.countDown(); () })
+    val stream = new BrowserScreencast((method, params) =>
+      calls.synchronized {
+        calls += ((method, params)); if method == "Page.screencastFrameAck" then ack.countDown(); ()
+      }
+    )
     stream.start()
     stream.frame(Json.obj("sessionId" -> 7.asJson, "data" -> "frame".asJson))
     assert(ack.await(2, java.util.concurrent.TimeUnit.SECONDS))
@@ -84,7 +97,10 @@ class BrowserVerbsSpec extends CatsEffectSuite:
     stream.close()
     assertEquals(calls.toList.map(_._1), List("Page.startScreencast", "Page.screencastFrameAck", "Page.stopScreencast"))
     assertEquals(calls(1)._2.hcursor.get[Int]("sessionId").toOption, Some(7))
-    assertEquals(stream.take().flatMap(io.circe.parser.parse(_).toOption).flatMap(_.hcursor.get[String]("data").toOption), Some("frame"))
+    assertEquals(
+      stream.take().flatMap(io.circe.parser.parse(_).toOption).flatMap(_.hcursor.get[String]("data").toOption),
+      Some("frame")
+    )
   }
 
   test("takeover viewport conversion uses remote viewport rather than screenshot pixels") {
@@ -93,7 +109,9 @@ class BrowserVerbsSpec extends CatsEffectSuite:
 
   test("takeover input translates only validated actions to CDP methods") {
     val calls = scala.collection.mutable.ListBuffer.empty[String]
-    val stream = new BrowserScreencast((method, _) => { calls += method; () })
+    val stream = new BrowserScreencast((method, _) =>
+      calls += method; ()
+    )
     stream.input(Json.obj("type" -> "insertText".asJson, "text" -> "a".asJson))
     stream.input(Json.obj("type" -> "keyDown".asJson, "key" -> "Enter".asJson))
     intercept[IllegalArgumentException](stream.input(Json.obj("type" -> "Runtime.evaluate".asJson)))
@@ -109,8 +127,11 @@ class BrowserVerbsSpec extends CatsEffectSuite:
 
   test("ACK failure signals without allowing callback exceptions to escape") {
     val signalled = new java.util.concurrent.CountDownLatch(1)
-    val stream = new BrowserScreencast((method, _) => if method == "Page.screencastFrameAck" then throw new RuntimeException("ack"),
-      () => { signalled.countDown(); throw new RuntimeException("callback") })
+    val stream = new BrowserScreencast(
+      (method, _) => if method == "Page.screencastFrameAck" then throw new RuntimeException("ack"),
+      () =>
+        signalled.countDown(); throw new RuntimeException("callback")
+    )
     stream.frame(Json.obj("sessionId" -> 1.asJson, "data" -> "frame".asJson))
     assert(signalled.await(2, java.util.concurrent.TimeUnit.SECONDS))
     stream.close()
@@ -138,7 +159,9 @@ class BrowserVerbsSpec extends CatsEffectSuite:
   test("failure after registration and during cleanup still cleans exactly once") {
     val lifecycle = new BrowserFailureLatch
     var cleanups = 0
-    lifecycle.register(() => { cleanups += 1; lifecycle.fail() })
+    lifecycle.register(() =>
+      cleanups += 1; lifecycle.fail()
+    )
     lifecycle.fail()
     lifecycle.finish()
     assertEquals(cleanups, 1)
@@ -176,7 +199,10 @@ class BrowserVerbsSpec extends CatsEffectSuite:
   test("CDP event subscribers receive only their event and can unsubscribe") {
     val events = new CdpEventSubscriptions
     var received = List.empty[Int]
-    val cancel = events.subscribe("Page.screencastFrame", json => received = received :+ json.hcursor.get[Int]("sessionId").toOption.get)
+    val cancel = events.subscribe(
+      "Page.screencastFrame",
+      json => received = received :+ json.hcursor.get[Int]("sessionId").toOption.get
+    )
     events.dispatch("Other", Json.obj("sessionId" -> 1.asJson))
     events.dispatch("Page.screencastFrame", Json.obj("sessionId" -> 2.asJson))
     cancel()
@@ -259,13 +285,25 @@ class BrowserVerbsSpec extends CatsEffectSuite:
   }
 
   test("页面状态分类：拦截 / 登录 / 验证码 / 正常；探针 marker 在正文充实时不误报（回归）") {
-    assertEquals(BrowserPolicy.classify(List("cloudflare"), 80, hasPassword = false, "https://x/a", hasCaptcha = false), "ANTIBOT")
+    assertEquals(
+      BrowserPolicy.classify(List("cloudflare"), 80, hasPassword = false, "https://x/a", hasCaptcha = false),
+      "ANTIBOT"
+    )
     assertEquals(BrowserPolicy.classify(Nil, 3000, hasPassword = true, "https://x/a", hasCaptcha = false), "LOGIN")
-    assertEquals(BrowserPolicy.classify(Nil, 3000, hasPassword = false, "https://x/login?next=1", hasCaptcha = false), "LOGIN")
+    assertEquals(
+      BrowserPolicy.classify(Nil, 3000, hasPassword = false, "https://x/login?next=1", hasCaptcha = false),
+      "LOGIN"
+    )
     assertEquals(BrowserPolicy.classify(Nil, 3000, hasPassword = false, "https://x/a", hasCaptcha = true), "CAPTCHA")
     // 文章页内嵌 PerimeterX 探针但正文充实：marker 只随报告，不改变状态（与种子 pageState 同口径）
-    assertEquals(BrowserPolicy.classify(List("perimeterx"), 3000, hasPassword = false, "https://x/a", hasCaptcha = false), "OK")
-    assertEquals(BrowserPolicy.classify(List("challenge-text"), 9000, hasPassword = false, "https://x/a", hasCaptcha = false), "ANTIBOT")
+    assertEquals(
+      BrowserPolicy.classify(List("perimeterx"), 3000, hasPassword = false, "https://x/a", hasCaptcha = false),
+      "OK"
+    )
+    assertEquals(
+      BrowserPolicy.classify(List("challenge-text"), 9000, hasPassword = false, "https://x/a", hasCaptcha = false),
+      "ANTIBOT"
+    )
     assertEquals(BrowserPolicy.classify(Nil, 3000, hasPassword = false, "https://x/a", hasCaptcha = false), "OK")
   }
 
@@ -278,7 +316,10 @@ class BrowserVerbsSpec extends CatsEffectSuite:
 
   test("Chrome 候选：环境变量覆盖优先；mac / linux 内置位置") {
     val none: String => Option[String] = _ => None
-    assertEquals(BrowserPolicy.chromeCandidates(none, "Mac OS X").head, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    assertEquals(
+      BrowserPolicy.chromeCandidates(none, "Mac OS X").head,
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    )
     assertEquals(BrowserPolicy.chromeCandidates(none, "Linux").head, "/usr/bin/google-chrome")
     val ov: String => Option[String] = k => if k == "NEBFLOW_BROWSER_USE_CHROME" then Some("/x/chrome") else None
     assertEquals(BrowserPolicy.chromeCandidates(ov, "Mac OS X").head, "/x/chrome")
@@ -286,7 +327,14 @@ class BrowserVerbsSpec extends CatsEffectSuite:
 
   // ══════════ 2. 无障碍树 ══════════
 
-  private def axNode(id: String, role: String, name: String, bid: Option[Int], children: List[String], ignored: Boolean = false): Json =
+  private def axNode(
+    id: String,
+    role: String,
+    name: String,
+    bid: Option[Int],
+    children: List[String],
+    ignored: Boolean = false
+  ): Json =
     Json.obj(
       "nodeId" -> id.asJson,
       "ignored" -> ignored.asJson,
@@ -307,7 +355,10 @@ class BrowserVerbsSpec extends CatsEffectSuite:
 
   test("AX 解析：字段拍平（role/name 取 value，backendDOMNodeId 可缺）") {
     val parsed = BrowserPolicy.parseAx(sampleTree)
-    assertEquals(parsed.head, BrowserPolicy.AxNode("1", ignored = false, "RootWebArea", "Demo", Some(10), List("2", "3", "4")))
+    assertEquals(
+      parsed.head,
+      BrowserPolicy.AxNode("1", ignored = false, "RootWebArea", "Demo", Some(10), List("2", "3", "4"))
+    )
     assertEquals(parsed(1).backendId, None)
   }
 
@@ -382,7 +433,10 @@ class BrowserVerbsSpec extends CatsEffectSuite:
 
   test("授权（分域，回灌 8f3521b6a）：未登记插件的 _engine 前缀不串授浏览器九动词") {
     // 旧实现对任一 `_engine` 前缀授予整张白名单；分域后，未登记插件一个不授。
-    assertEquals(nebflow.core.plugin.PluginRegistry.engineGrantFor(List("plugin_other-plugin_engine")), Set.empty[String])
+    assertEquals(
+      nebflow.core.plugin.PluginRegistry.engineGrantFor(List("plugin_other-plugin_engine")),
+      Set.empty[String]
+    )
     assertEquals(nebflow.core.plugin.PluginRegistry.EngineToolsByPlugin("browser-use"), nineNames)
   }
 
@@ -430,7 +484,10 @@ class BrowserVerbsSpec extends CatsEffectSuite:
   test("凭据守卫先于会话查找：fill 输入不存在的 secret 引用即刻统一拒绝，不回显、不尝试连接浏览器") {
     // 名称必须确定不存在（用户真实 secrets 库里若有同名项，本用例会误触发会话路径）。
     BrowserFillTool
-      .call(JsonObject("ref" -> "e1".asJson, "text" -> "secret:cubu-no-such-secret-xyz".asJson), ctxOf(Some("Nebula"), None))
+      .call(
+        JsonObject("ref" -> "e1".asJson, "text" -> "secret:cubu-no-such-secret-xyz".asJson),
+        ctxOf(Some("Nebula"), None)
+      )
       .map { res =>
         assert(res.isLeft)
         val msg = res.left.toOption.get.message

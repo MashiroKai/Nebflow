@@ -167,7 +167,20 @@ private[tools] class JobHealth(
    * 「转后台不杀进程、后台任务豁免停滞杀」。
    */
   val adoptedAsBackground: AtomicBoolean = new AtomicBoolean(false)
-)
+):
+  /**
+   * 后台任务 × 热重启生存边界批（作者令 2026-11-29）：OS 进程 id + 补记监听——
+   * runProcess 的 bracket 获得点（processRef 同点）调 [[notePid]]；executeBackground
+   * 装配 pidListener 把 pid 补进 BgTaskOutputDisk 的 running start-meta（引擎在
+   * 任务运行中死亡时，后继 boot 崩溃对账据此判活）。前台路径无监听（默认 None，
+   * 零行为变化）。
+   */
+  @volatile var pid: Option[Long] = None
+  @volatile var pidListener: Option[Long => Unit] = None
+
+  def notePid(p: Long): Unit =
+    pid = Some(p)
+    pidListener.foreach(f => f(p))
 
 /** Snapshot of a running background job's health. */
 case class BackgroundJobHealth(
@@ -415,6 +428,8 @@ final class ShellSession private (
         jobId <- jobIdOverride.fold(IO.randomUUID.map(_.toString.take(8)))(IO.pure)
         deferred <- Deferred[IO, Either[Throwable, ProcessResult]]
         health = new JobHealth(outputSink = outputSink.getOrElse(_ => ()))
+        // 生存边界批：spawn 落地即把 pid 补进 running start-meta（崩溃对账判活输入）。
+        _ = health.pidListener = Some(pid => BgTaskOutputStore.recordPid(jobId, pid))
         fiber <-
           val body = backgroundExecute(command, deferred, health, on_complete, oneShotCwd)
           releaseAtTerminal.fold(body)(release => body.guarantee(release.attempt.void)).start
@@ -1002,7 +1017,10 @@ final class ShellSession private (
           )
     }.bracket { proc =>
       val h = health.getOrElse(new JobHealth())
-      val storeProc = IO(h.processRef.set(proc))
+      // 生存边界批：processRef 落地同点补记 pid（pidListener 由 executeBackground
+      // 装配 → BgTaskOutputStore.recordPid 写进 running start-meta；前台无监听
+      // = no-op）。
+      val storeProc = IO { h.processRef.set(proc); h.notePid(proc.pid()) }
       // 机制 E：进程启动即注册进 session 活动表（前台 + 后台），bracket
       // release 注销——restart/Stop 时 killSessionProcesses 靠它杀进程树。
       val registerActive = activeProcesses.update(_ + proc)

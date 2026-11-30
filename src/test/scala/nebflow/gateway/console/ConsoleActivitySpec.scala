@@ -1,10 +1,9 @@
 package nebflow.gateway.console
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
+import nebflow.gateway.*
 
 import java.nio.file.{Files, Path, StandardOpenOption}
 

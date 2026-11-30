@@ -3,6 +3,7 @@ package nebflow.neblink.misc
 import cats.effect.IO
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
+import nebflow.core.xfer.EgressWhitelist
 import nebflow.dropbox.{ChunkedTransfer, DropboxUtil}
 import nebflow.neblink.core.*
 import nebflow.neblink.relay.*
@@ -56,16 +57,10 @@ object FileTransferAction:
    * 与 browse 同源一张表），put 另走 temp 落盘 + 整件摘要校验后 commit 的安全落盘
    * 分支；**不带此键的既有调用逐字节不变**（双轨灰度，browse 批先例）。
    */
-  val ScopeXfer = "xfer"
-
-  /**
-   * xfer 作用域 put 的 temp part 命名（唯一算名点）：`<名>.__xfer-<tid8>.part`。
-   * 名内嵌 transferId 前 8 位 = **归属自证**（`pathOwnedBy` 判据），接收端重启后
-   * 仍可续传；末块整件摘要通过后 commit 到目标名（同目录 move）。
-   */
-  def xferPartName(fileName: String, transferId: String): String =
-    val tid = Option(transferId).map(_.trim).filter(_.nonEmpty).map(_.take(8)).getOrElse("unknown")
-    s"$fileName.__xfer-$tid.part"
+  // #3491 M2 层修复：ScopeXfer / xferPartName / XferConflictPolicy 上提至
+  // nebflow.core.xfer.FileTransferAction 单源（core.tools 改引 core；本对象经
+  // export 保持 API 逐字节不变——neblink 内部与测试零涟漪）。
+  export nebflow.core.xfer.FileTransferAction.{ScopeXfer, xferPartName, XferConflictPolicy}
 
   /** xfer part 文件判据（词法；孤儿清点用——`<名>.__xfer-<tid8>.part`）。 */
   private def isXferPartName(name: String): Boolean =
@@ -172,28 +167,7 @@ object FileTransferAction:
   // 回执一律带 `scopeApplied="xfer"`（**对端引擎支持判据**——旧引擎无此键，发送侧据此
   // 显式 `PEER_TOO_OLD`，禁静默降级 legacy 任意路径腿）。
 
-  /** xfer 冲突三策略（工具/服务与接收端共用的解析单点；缺省 fail）。 */
-  sealed trait XferConflictPolicy
-
-  object XferConflictPolicy:
-    case object Fail extends XferConflictPolicy
-    case object Overwrite extends XferConflictPolicy
-    case object AutoRename extends XferConflictPolicy
-
-    /**
-     * 解析（单点）：`onConflict` 键优先（fail / overwrite / autoRename，大小写不敏感）；
-     * 键缺席时 `overwrite=true` 视为显式覆盖的简写（legacy 键兼容），否则缺省 Fail。
-     * 非法值 ⇒ 结构化拒绝（禁静默改缺省）。
-     */
-    def parse(params: JsonObject, overwrite: Boolean): Either[String, XferConflictPolicy] =
-      params("onConflict").flatMap(_.asString).map(_.trim.toLowerCase) match
-        case Some("fail") => Right(Fail)
-        case Some("overwrite") => Right(Overwrite)
-        case Some("autorename") => Right(AutoRename)
-        case Some(other) => Left(s"invalid onConflict '$other' (one of: fail, overwrite, autoRename)")
-        case None => if overwrite then Right(Overwrite) else Right(Fail)
-    end parse
-  end XferConflictPolicy
+  // （XferConflictPolicy 已随上方 export 单源化至 nebflow.core.xfer.FileTransferAction。）
 
   /** xfer 结构化错误体（`AttachError` JSON 串；禁裸文案——发送侧按码分类）。 */
   private def xferError(

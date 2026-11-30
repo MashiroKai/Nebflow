@@ -6,7 +6,14 @@ import io.circe.{Json, parser}
 import java.net.URI
 import java.net.http.{HttpClient, HttpRequest, HttpResponse, WebSocket}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
-import java.util.concurrent.{CompletableFuture, CompletionStage, ConcurrentHashMap, ExecutionException, TimeUnit, TimeoutException}
+import java.util.concurrent.{
+  CompletableFuture,
+  CompletionStage,
+  ConcurrentHashMap,
+  ExecutionException,
+  TimeUnit,
+  TimeoutException
+}
 
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
@@ -14,10 +21,13 @@ import scala.jdk.CollectionConverters.*
 /** Event callbacks must be non-blocking; never call synchronous CDP send in a listener. */
 private[browser] final class CdpEventSubscriptions:
   private val listeners = new ConcurrentHashMap[String, java.util.concurrent.CopyOnWriteArrayList[Json => Unit]]()
+
   def subscribe(method: String, callback: Json => Unit): () => Unit =
     val list = listeners.computeIfAbsent(method, _ => new java.util.concurrent.CopyOnWriteArrayList[Json => Unit]())
     list.add(callback)
-    () => { list.remove(callback); () }
+    () =>
+      list.remove(callback); ()
+
   def dispatch(method: String, params: Json): Unit =
     Option(listeners.get(method)).foreach(_.asScala.foreach(cb => scala.util.Try(cb(params))))
 
@@ -106,9 +116,10 @@ object CdpConnection:
         parser.parse(text).toOption.foreach { j =>
           j.hcursor.get[Long]("id").toOption match
             case Some(id) => Option(pending.remove(id)).foreach(_.complete(j))
-            case None => j.hcursor.get[String]("method").toOption.foreach { method =>
-              events.dispatch(method, j.hcursor.downField("params").focus.getOrElse(Json.obj()))
-            }
+            case None =>
+              j.hcursor.get[String]("method").toOption.foreach { method =>
+                events.dispatch(method, j.hcursor.downField("params").focus.getOrElse(Json.obj()))
+              }
         }
       webSocket.request(1)
       null
@@ -133,7 +144,8 @@ object CdpConnection:
     val events = new CdpEventSubscriptions
     val listener = new Listener(pending, closedFlag, events)
     val ws =
-      try http.newWebSocketBuilder().buildAsync(URI.create(wsUrl), listener).get(timeout.toMillis, TimeUnit.MILLISECONDS)
+      try
+        http.newWebSocketBuilder().buildAsync(URI.create(wsUrl), listener).get(timeout.toMillis, TimeUnit.MILLISECONDS)
       catch case _: Exception => throw new CdpException("CDP WebSocket 连接失败")
     new CdpConnection(wsUrl, ws, pending, closedFlag, events)
 

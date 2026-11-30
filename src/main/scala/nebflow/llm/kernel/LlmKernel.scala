@@ -348,21 +348,21 @@ object LlmKernel:
       .check(s"llm.kernel.stream:${call.sessionId.orElse(Some(call.site)).getOrElse(call.site)}")
       .flatMap { _ =>
         candidates(registry, call.source).flatMap {
-      case Nil =>
-        IO.raiseError(new RuntimeException(s"${call.purpose}: no candidate available for a streaming call"))
-      case cand :: _ =>
-        adapterFor(registry, call, cand.providerId).map { adapter =>
-          CacheAttribution.accountStream(
-            adapter.sendMessageStream(assemble(call, cand)),
-            call.sessionId.orElse(Some(call.purpose)).getOrElse(call.purpose),
-            cand.providerId,
-            cand.model,
-            None,
-            if call.meterKind == MeterKind.Probe then "warmup" else "business"
-          )
+          case Nil =>
+            IO.raiseError(new RuntimeException(s"${call.purpose}: no candidate available for a streaming call"))
+          case cand :: _ =>
+            adapterFor(registry, call, cand.providerId).map { adapter =>
+              CacheAttribution.accountStream(
+                adapter.sendMessageStream(assemble(call, cand)),
+                call.sessionId.orElse(Some(call.purpose)).getOrElse(call.purpose),
+                cand.providerId,
+                cand.model,
+                None,
+                if call.meterKind == MeterKind.Probe then "warmup" else "business"
+              )
+            }
         }
       }
-    }
 
   // ── 超时/传输类异常判定（缺陷① 重试闸，2026-11-02；自 `LlmAllocator` 迁入单点）──
 

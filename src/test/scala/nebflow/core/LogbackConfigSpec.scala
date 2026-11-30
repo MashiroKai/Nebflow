@@ -1,8 +1,8 @@
 package nebflow.core
 
+import ch.qos.logback.classic.Logger as LogbackLogger
 import munit.FunSuite
 import org.slf4j.{Logger, LoggerFactory}
-import ch.qos.logback.classic.Logger as LogbackLogger
 
 /**
  * #36: the test classpath must resolve to logback-test.xml (console only),

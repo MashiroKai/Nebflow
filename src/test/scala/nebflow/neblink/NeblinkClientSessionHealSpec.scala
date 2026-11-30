@@ -1,14 +1,12 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
 import munit.FunSuite
+import nebflow.neblink.core.*
 
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
 
 /**
  * F2 of the 2026-09-10 friend-search incident: API-level session self-heal.

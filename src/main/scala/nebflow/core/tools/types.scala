@@ -181,13 +181,13 @@ case class ToolContext(
    *     放宽开关；开关对无绑定会话逐字不变）；
    *   - 默认 cwd = 绑定的项目根（本机绑定 = 本机 shell 起步目录；设备绑定 = 下发
    *     注入的单次 cwd，且只在「目标就是绑定设备」时注入——显式异设备调用绝不串目录）；
-   *   - 每次调用前经 `nebflow.core.project.ProjectBinding.revalidate` 再校验
+   *   - 每次调用前经 `nebflow.core.project.ProjectBindingRevalidate.revalidate` 再校验
    *     （卸载/换设备/换根 ⇒ 显式失败，不回退宿主、也不当成未绑定）；
    *   - 子 Agent 的环境提示见 `ProjectBinding.renderEnvironmentLine`。
    * None = 无绑定（节点轨/根会话/一般 workspace 派发）：显式 device 强制与现有权限
    * 逐字节不变。
    */
-  projectBinding: Option[nebflow.core.project.ProjectBinding] = None,
+  projectBinding: Option[nebflow.shared.project.ProjectBinding] = None,
   /** Protected-only engine-state roots that JVM file tools must not write. */
   protectedExecutionRoots: List[java.nio.file.Path] = Nil,
   /**

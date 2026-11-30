@@ -1,19 +1,27 @@
 package nebflow.agent
 
-import cats.effect.{IO, Ref}
 import cats.effect.std.Dispatcher
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorSystem, Behavior, Behaviors}
-import nebflow.actor.{AgentCommand, AgentEvent, AgentError, AgentErrorType, AgentKind, AgentRecord}
-import nebflow.core.FileChangeTracker
+import nebflow.actor.{
+  ActorSystem,
+  AgentCommand,
+  AgentError,
+  AgentErrorType,
+  AgentEvent,
+  AgentKind,
+  AgentRecord,
+  Behavior,
+  Behaviors
+}
 import nebflow.core.compact.HistoryArchiver
-import nebflow.core.delegate.{DelegateFreeze, DelegateJudge, DelegateRegistry}
+import nebflow.core.delegate.{DelegateFreeze, DelegateJudge, DelegateRegistry, FreezeNotice}
 import nebflow.core.mail.SessionMailbox
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
-import nebflow.core.{RateLimiter, SessionStore}
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.*
 
@@ -235,11 +243,29 @@ class BackoffSupervisorFreezeSpec extends CatsEffectSuite:
         Nil,
         s"the legacy push chain must not carry a terminal either, got: $refEvents"
       )
-      // ② 上报：provider 故障（llm-failure）**零向上通知**（冻结通知策略批 2026-11-05：
-      // 基础设施故障不是任务失败，上级多半也在同一波里挨饿）。回执正文仍由
-      // `receiptText` 单点提供（升级/回滚路径与审计面用它），故按纯函数断言其判词诚实。
+      // ② 上报（监督回执批 2026-11-29 作者令「静默失败没通知你…不可接受」——对
+      // 11-05「provider 族零通知」旧令的显式收窄）：转移必达——恰**一条**结构化
+      // 冻结回执（per-event 身份 + supervisionReceipt 标记；provider 族
+      // needsHuman=false 如实标注、无终端判词）。回执正文仍由 `receiptText` 单点
+      // 提供（升级/回滚路径与审计面用它），故按纯函数断言其判词诚实。
       val receipts = events.filter(e => e.eventType == "frozen" && e.source == "delegate")
-      assertEquals(receipts, Nil, s"a provider-fault freeze must NOT mail the parent, got: ${events.map(_.eventType)}")
+      assertEquals(
+        receipts.map(_.eventType),
+        List("frozen"),
+        s"a provider-fault freeze must deliver exactly ONE supervision receipt, got: ${events.map(_.eventType)}"
+      )
+      assert(
+        receipts.forall(FreezeNotice.isSupervisionReceipt),
+        s"the receipt carries the supervision marker: $receipts"
+      )
+      assert(
+        receipts.forall(e => !e.metadata("needsHuman").flatMap(_.asBoolean).getOrElse(true)),
+        s"provider family reads needsHuman=false: ${receipts.map(_.metadata)}"
+      )
+      assert(
+        receipts.head.metadata("frozenAt").flatMap(_.asNumber).isDefined,
+        s"the receipt anchors the per-event identity at frozenAt: ${receipts.head.metadata}"
+      )
       val honestText = DelegateFreeze.receiptText(
         childSid,
         "wire up the image pipeline",
@@ -371,13 +397,26 @@ class BackoffSupervisorFreezeSpec extends CatsEffectSuite:
         "a quota-exhausted cancel freezes with its own reason code"
       )
       assert(quotaRec.frozenSince.isDefined)
-      // 冻结通知策略批（2026-11-05）：配额耗尽同属 provider 故障族（基础设施故障）⇒
-      // 同样**零向上通知**（由面板徽标 + 静默统计 + 引擎自愈续跑接管）。
+      // 冻结通知策略批（2026-11-05）+ 监督回执批收窄（2026-11-29 作者令「静默失败
+      // 没通知你…不可接受」）：配额耗尽同属 provider 故障族 ⇒ 不发聚合告警（呈现面
+      // 靠面板徽标 + 引擎自愈续跑），但**转移回执必达**——恰一条 cancelled-by-quota
+      // 冻结回执（needsHuman=false，无终端判词）。
+      val quotaReceipts = events.filter(e =>
+        e.eventType == "frozen" && e.metadata("frozenReason").flatMap(_.asString).contains("cancelled-by-quota")
+      )
+      assertEquals(
+        quotaReceipts.map(_.eventType),
+        List("frozen"),
+        s"a quota freeze delivers its supervision receipt, got: ${events
+            .map(e => e.eventType -> e.metadata("frozenReason"))}"
+      )
       assert(
-        !events.exists(e =>
-          e.eventType == "frozen" && e.metadata("frozenReason").flatMap(_.asString).contains("cancelled-by-quota")
-        ),
-        s"a quota freeze must stay silent too, got: ${events.map(e => e.eventType -> e.metadata("frozenReason"))}"
+        quotaReceipts.forall(e => !e.metadata("needsHuman").flatMap(_.asBoolean).getOrElse(true)),
+        s"quota family reads needsHuman=false: ${quotaReceipts.map(_.metadata)}"
+      )
+      assert(
+        !events.exists(e => e.eventType == "freeze-alert"),
+        s"no aggregated alert for a quota freeze, got: ${events.map(_.eventType)}"
       )
       // 显式取消 ⇒ 既有 cancelled 终态（逐字不变：取消意图必须落地）。
       assertEquals(cancelRec.frozenSince, None, "an explicit cancel is never frozen (the intent must land)")

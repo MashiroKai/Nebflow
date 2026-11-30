@@ -1,10 +1,10 @@
 package nebflow.agent
 
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{Deferred, IO, Ref}
 import fs2.Stream
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentCommand, AgentDef, AgentEvent, AgentKind, AgentRecord, Behaviors}
 import nebflow.core.flow.MailQueueStore
@@ -50,6 +50,7 @@ class DelegateCompletionTurnBoundarySpec extends CatsEffectSuite:
   private class ScriptedLlm(streams: Ref[IO, List[Stream[IO, StreamChunk]]]) extends LlmHandle[IO]:
     val calls: Ref[IO, Int] = Ref.unsafe[IO, Int](0)
     def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new RuntimeException("send not expected"))
+
     def sendStream(
       req: LlmRequest,
       onAttempt: Option[FallbackAttempt => IO[Unit]] = None
@@ -250,7 +251,14 @@ class DelegateCompletionTurnBoundarySpec extends CatsEffectSuite:
       firstChild <- spawnWorker(system, resources, childSid)
       sup <- spawnSupervisor(system, resources, firstChild, parentRef, parentSid, childSid, llm)
       _ <- resources.agentRegistry.update(
-        _ + (childSid -> AgentRecord(childSid, firstChild, AgentKind.Delegate, parentSid, Some(parentRef), supervisorRef = Some(sup)))
+        _ + (childSid -> AgentRecord(
+          childSid,
+          firstChild,
+          AgentKind.Delegate,
+          parentSid,
+          Some(parentRef),
+          supervisorRef = Some(sup)
+        ))
       )
       _ <- firstChild ! AgentCommand.UserInput("start work", Some(sup), Some("msg-1"))
       _ <- waitUntil(10.seconds)(llm.calls.get.map(_ == 1))
@@ -285,7 +293,9 @@ class DelegateCompletionTurnBoundarySpec extends CatsEffectSuite:
       )
   }
 
-  test("mail continuation into an EMPTY turn-2 NEVER settles with turn-1's final: retry nudge lands turn-2's honest output") {
+  test(
+    "mail continuation into an EMPTY turn-2 NEVER settles with turn-1's final: retry nudge lands turn-2's honest output"
+  ) {
     val gate1 = Deferred.unsafe[IO, Unit]
     val gate2 = Deferred.unsafe[IO, Unit]
     val streams = Ref.unsafe[IO, List[Stream[IO, StreamChunk]]](
@@ -307,7 +317,14 @@ class DelegateCompletionTurnBoundarySpec extends CatsEffectSuite:
       firstChild <- spawnWorker(system, resources, childSid)
       sup <- spawnSupervisor(system, resources, firstChild, parentRef, parentSid, childSid, llm)
       _ <- resources.agentRegistry.update(
-        _ + (childSid -> AgentRecord(childSid, firstChild, AgentKind.Delegate, parentSid, Some(parentRef), supervisorRef = Some(sup)))
+        _ + (childSid -> AgentRecord(
+          childSid,
+          firstChild,
+          AgentKind.Delegate,
+          parentSid,
+          Some(parentRef),
+          supervisorRef = Some(sup)
+        ))
       )
       _ <- firstChild ! AgentCommand.UserInput("start work", Some(sup), Some("msg-1"))
       _ <- waitUntil(10.seconds)(llm.calls.get.map(_ == 1))
@@ -346,7 +363,9 @@ class DelegateCompletionTurnBoundarySpec extends CatsEffectSuite:
 
   // ── 3. 多跳续跑：合法终稿不丢 + 只结算一次 + 不重放未决工具 ─────────────
 
-  test("multi-hop across boundaryEvents/immediate/mailQueue keeps exactly one settlement carrying the legal final, no tool replay") {
+  test(
+    "multi-hop across boundaryEvents/immediate/mailQueue keeps exactly one settlement carrying the legal final, no tool replay"
+  ) {
     val dir = tempRoot / "mh-boundary"
     os.makeDir.all(dir)
     val probeFile = dir / "probe.txt"
@@ -383,7 +402,14 @@ class DelegateCompletionTurnBoundarySpec extends CatsEffectSuite:
       sup <- spawnSupervisor(system, resources, firstChild, parentRef, parentSid, childSid, llm)
       supSpy <- system.spawn(mkCompletionSpy(sup, supEvents), "sup-spy-mh")
       _ <- resources.agentRegistry.update(
-        _ + (childSid -> AgentRecord(childSid, firstChild, AgentKind.Delegate, parentSid, Some(parentRef), supervisorRef = Some(supSpy)))
+        _ + (childSid -> AgentRecord(
+          childSid,
+          firstChild,
+          AgentKind.Delegate,
+          parentSid,
+          Some(parentRef),
+          supervisorRef = Some(supSpy)
+        ))
       )
       _ <- firstChild ! AgentCommand.UserInput("start work", Some(supSpy), Some("msg-1"))
       _ <- waitUntil(10.seconds)(llm.calls.get.map(_ == 2))
@@ -468,7 +494,14 @@ class DelegateCompletionTurnBoundarySpec extends CatsEffectSuite:
       // 监督者重建（模拟监督者重启）：setup 债重放 ⇒ 空烧判据 ⇒ retry ⇒ nudge 轮
       sup <- spawnSupervisor(system, resources, firstChild, parentRef, parentSid, childSid, llm)
       _ <- resources.agentRegistry.update(
-        _ + (childSid -> AgentRecord(childSid, firstChild, AgentKind.Delegate, parentSid, Some(parentRef), supervisorRef = Some(sup)))
+        _ + (childSid -> AgentRecord(
+          childSid,
+          firstChild,
+          AgentKind.Delegate,
+          parentSid,
+          Some(parentRef),
+          supervisorRef = Some(sup)
+        ))
       )
       _ <- waitUntil(20.seconds)(SessionMailbox.scanPending(parentSid).map(_.nonEmpty))
       _ <- IO.sleep(150.millis)
@@ -478,7 +511,7 @@ class DelegateCompletionTurnBoundarySpec extends CatsEffectSuite:
     yield
       aDebt match
         case Right(Some(d)) => assertEquals(d.turnFinal.map(_.textContent), Some("ROUND-A-STALE-FINAL"))
-        case other          => fail(s"round A debt expected, got $other")
+        case other => fail(s"round A debt expected, got $other")
       bDebt match
         case Right(Some(d)) =>
           assert(
@@ -526,7 +559,14 @@ class DelegateCompletionTurnBoundarySpec extends CatsEffectSuite:
       firstChild <- spawnWorker(system, resources, childSid)
       sup <- spawnSupervisor(system, resources, firstChild, parentRef, parentSid, childSid, llm)
       _ <- resources.agentRegistry.update(
-        _ + (childSid -> AgentRecord(childSid, firstChild, AgentKind.Delegate, parentSid, Some(parentRef), supervisorRef = Some(sup)))
+        _ + (childSid -> AgentRecord(
+          childSid,
+          firstChild,
+          AgentKind.Delegate,
+          parentSid,
+          Some(parentRef),
+          supervisorRef = Some(sup)
+        ))
       )
       _ <- waitUntil(15.seconds)(SessionMailbox.scanPending(parentSid).map(_.nonEmpty))
       _ <- IO.sleep(150.millis)

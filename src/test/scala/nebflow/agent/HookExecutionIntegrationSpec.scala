@@ -4,11 +4,10 @@ import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.JsonObject
 import io.circe.syntax.*
-import nebflow.shared.ToolExecResult
+import munit.FunSuite
 import nebflow.core.hooks.*
 import nebflow.core.tools.ToolContext
-import nebflow.shared.ToolCall
-import munit.FunSuite
+import nebflow.shared.{ToolCall, ToolExecResult}
 
 import java.nio.file.Files as JFiles
 

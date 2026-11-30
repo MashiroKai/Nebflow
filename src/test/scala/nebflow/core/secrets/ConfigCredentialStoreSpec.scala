@@ -1,9 +1,11 @@
 package nebflow.core.secrets
 
+import munit.FunSuite
+
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermission
+
 import scala.jdk.CollectionConverters.*
-import munit.FunSuite
 
 class ConfigCredentialStoreSpec extends FunSuite:
 

@@ -389,6 +389,10 @@ private[agent] object MailboxDrain:
    * 把邮箱条目装配成**独立注入轮**（单件/合批消息 + 气泡 + 屏障会计 + unlink +
    * pipeLlmCall）。空集 = None（调用方逐字现状）。delegate 轨完成事件的续跑
    * replyTo 与 idle 直投腿同判据（屏障依赖唤醒轮的 Completed 复检投递集）。
+   *
+   * 监督回执批（2026-11-29）：装配**前**先过 [[nebflow.core.delegate.FreezeNotice.reconcileReceiptTense]]
+   * ——迟到监督回执与已解冻共存时改判 `resolved`（硬门：不把已恢复显示成当前故障）。
+   * W1/W3/W5 共用本入口，改一处即三处生效。
    */
   def injectIdleTurn(
     agentDef: AgentDef,
@@ -400,9 +404,11 @@ private[agent] object MailboxDrain:
   )(using ctx: ActorContext[AgentCommand]): IO[Option[Behavior[AgentCommand]]] =
     if events.isEmpty then IO.pure(None)
     else
-      automaticInjectionAllowed(resources, baseState.sessionId).flatMap {
-        case false => IO.pure(None)
-        case true => injectIdleTurnAdmitted(agentDef, resources, depth, parentRef, baseState, events)
+      nebflow.core.delegate.FreezeNotice.reconcileReceiptTense(events).flatMap { events =>
+        automaticInjectionAllowed(resources, baseState.sessionId).flatMap {
+          case false => IO.pure(None)
+          case true => injectIdleTurnAdmitted(agentDef, resources, depth, parentRef, baseState, events)
+        }
       }
 
   private def injectIdleTurnAdmitted(
@@ -513,7 +519,12 @@ private[agent] object MailboxDrain:
         // 同因只播一次 + 跨因合一个蓝气泡（修复批 2026-11-06 16:14 作者令）：
         // 集合未变零重播、成员增减/解冻恢复才再播、多族合成一条——必须在
         // visibility 之前（见 `FreezeNotice.suppressRepeatedWaiting` 头注 ⑦）。
-        (events, suppressedWaiting) <- nebflow.core.delegate.FreezeNotice.suppressRepeatedWaiting(collapsed1)
+        (events0, suppressedWaiting) <- nebflow.core.delegate.FreezeNotice.suppressRepeatedWaiting(collapsed1)
+        // 迟到监督回执的事件时态调和（监督回执批 2026-11-29）：解冻面恰恰是「迟到回执
+        // 与已解冻共存」的现场——注入/播报前对照 registry 改判 `resolved`（硬门：绝不
+        // 把已恢复显示成当前故障）。W4 独立路径，故在 `injectIdleTurn` 共用入口之外
+        // 单独挂一次。
+        events <- nebflow.core.delegate.FreezeNotice.reconcileReceiptTense(events0)
         _ <- IO.whenA(events.nonEmpty || suppressedWaiting > 0)(
           IO(
             logAgentEvent(

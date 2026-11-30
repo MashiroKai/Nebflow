@@ -8,11 +8,10 @@
  */
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-
 import io.circe.Json
 import io.circe.syntax.*
 import munit.FunSuite
+import nebflow.gateway.*
 
 class CompactFrameRecordSpec extends FunSuite:
 

@@ -17,8 +17,20 @@ import scala.concurrent.duration.FiniteDuration
  */
 trait ActorSystem:
   def localDevice: String
-  def spawn[Msg](behavior: Behavior[Msg], name: String, ttl: Option[FiniteDuration] = None, onTerminate: IO[Unit] = IO.unit): IO[ActorRef[Msg]]
-  def spawnWithTicket[Msg](behavior: Behavior[Msg], name: String, ttl: Option[FiniteDuration] = None, onTerminate: IO[Unit] = IO.unit): IO[ActorRef[Msg]] =
+
+  def spawn[Msg](
+    behavior: Behavior[Msg],
+    name: String,
+    ttl: Option[FiniteDuration] = None,
+    onTerminate: IO[Unit] = IO.unit
+  ): IO[ActorRef[Msg]]
+
+  def spawnWithTicket[Msg](
+    behavior: Behavior[Msg],
+    name: String,
+    ttl: Option[FiniteDuration] = None,
+    onTerminate: IO[Unit] = IO.unit
+  ): IO[ActorRef[Msg]] =
     spawn(behavior, name, ttl, onTerminate)
   def resolve[Msg](path: String): IO[ActorRef[Msg]]
   def stop(ref: ActorRef[?]): IO[Unit]
@@ -171,10 +183,20 @@ final class LocalActorSystem(
   private[nebflow] var providerSlotRelease: String => IO[Unit] = _ => IO.unit
   private[actor] var afterSpawnFiberStarted: IO[Unit] = IO.unit
 
-  def spawn[Msg](behavior: Behavior[Msg], name: String, ttl: Option[FiniteDuration], onTerminate: IO[Unit]): IO[ActorRef[Msg]] =
+  def spawn[Msg](
+    behavior: Behavior[Msg],
+    name: String,
+    ttl: Option[FiniteDuration],
+    onTerminate: IO[Unit]
+  ): IO[ActorRef[Msg]] =
     spawnCore(behavior, name, ttl, onTerminate, releaseByName = true)
 
-  override def spawnWithTicket[Msg](behavior: Behavior[Msg], name: String, ttl: Option[FiniteDuration], onTerminate: IO[Unit]): IO[ActorRef[Msg]] =
+  override def spawnWithTicket[Msg](
+    behavior: Behavior[Msg],
+    name: String,
+    ttl: Option[FiniteDuration],
+    onTerminate: IO[Unit]
+  ): IO[ActorRef[Msg]] =
     spawnCore(behavior, name, ttl, onTerminate, releaseByName = false)
 
   private def spawnCore[Msg](
@@ -200,13 +222,25 @@ final class LocalActorSystem(
       initBehavior <- behavior.onStart(ctx)
       behaviorRef <- Ref.of[IO, Behavior[Msg]](initBehavior)
       published <- Deferred[IO, Unit]
-      terminateOnce <- if releaseByName then IO.pure(onTerminate) else
-        Ref.of[IO, Boolean](false).map { claimed =>
-          claimed.getAndSet(true).flatMap(already => if already then IO.unit else onTerminate)
-        }
+      terminateOnce <-
+        if releaseByName then IO.pure(onTerminate)
+        else
+          Ref.of[IO, Boolean](false).map { claimed =>
+            claimed.getAndSet(true).flatMap(already => if already then IO.unit else onTerminate)
+          }
       _ <- IO.uncancelable { _ =>
         for
-          fiber <- (published.get *> actorLoop(path, ctx, queue, sysQueue, behaviorRef, ttl, childrenRef, releaseByName, terminateOnce)).guarantee(terminateOnce).start
+          fiber <- (published.get *> actorLoop(
+            path,
+            ctx,
+            queue,
+            sysQueue,
+            behaviorRef,
+            ttl,
+            childrenRef,
+            releaseByName,
+            terminateOnce
+          )).guarantee(terminateOnce).start
           _ <- afterSpawnFiberStarted
           _ <- fiberPromise.complete(fiber)
           _ <- registry.update(_.updated(path.toString, RegistryEntry(ref, fiber, sysQueue)))
@@ -428,12 +462,14 @@ final class LocalActorSystem(
         // provider 并发占坑释放（provider-concurrency 批）：onStop 之后、notifyWatchers
         // 之前——所有退出路径（正常/崩溃/TTL/cancel/stopAll）唯一收尸点。失败只
         // WARN（释放失败不得拖垮收尸链；启动 reconcile + 幂等 release 双兜底）。
-        _ <- IO.whenA(releaseByName)(providerSlotRelease(path.name).handleErrorWith(e =>
-          ctx.log.warn(s"providerSlotRelease failed: ${e.getMessage}").void
-        ))
-        _ <- IO.whenA(!releaseByName)(onTerminate.handleErrorWith(e =>
-          ctx.log.warn(s"ticket termination release failed: ${e.getMessage}").void
-        ))
+        _ <- IO.whenA(releaseByName)(
+          providerSlotRelease(path.name).handleErrorWith(e =>
+            ctx.log.warn(s"providerSlotRelease failed: ${e.getMessage}").void
+          )
+        )
+        _ <- IO.whenA(!releaseByName)(
+          onTerminate.handleErrorWith(e => ctx.log.warn(s"ticket termination release failed: ${e.getMessage}").void)
+        )
         _ <- notifyWatchers(path.toString, ctx.self)
         _ <- afterNotifyWatchers
       yield ()

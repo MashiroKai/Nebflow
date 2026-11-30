@@ -2,7 +2,6 @@ package nebflow.core.browser
 
 import io.circe.Json
 
-
 /**
  * 浏览器动词面的纯策略（无 IO，可单测）。
  *
@@ -69,8 +68,7 @@ object BrowserPolicy:
    * BrowserSecretRef 解析为明文，明文若恰以 `secret:` 开头同样拒绝（防二次引用展开）。
    */
   def fillRefusal(text: String): Option[String] =
-    if text.trim.startsWith("secret:") then
-      Some("secret: 保留前缀的文本不允许直接填入（secret 引用须由引擎解析，不回显）。")
+    if text.trim.startsWith("secret:") then Some("secret: 保留前缀的文本不允许直接填入（secret 引用须由引擎解析，不回显）。")
     else None
 
   /** Chrome 候选路径：显式环境变量优先，其后按平台内置位置。调用方取第一个存在的。 */
@@ -149,10 +147,9 @@ object BrowserPolicy:
         def walk(id: String, depth: Int): Unit =
           if !truncated && seen.add(id) then
             byId.get(id).foreach { n =>
-              if emits(n) then {
-                if refs.size >= maxNodes then {
-                  truncated = true
-                } else {
+              if emits(n) then
+                if refs.size >= maxNodes then truncated = true
+                else
                   val ref: Option[String] = n.backendId.map { bid =>
                     val r = "e" + (refs.size + 1)
                     refs += (r -> bid)
@@ -162,10 +159,7 @@ object BrowserPolicy:
                   val refTxt = ref.map(r => " [ref=" + r + "]").getOrElse("")
                   lines += ("  " * depth) + "- " + n.role + nameTxt + refTxt
                   n.childIds.foreach(walk(_, depth + 1))
-                }
-              } else {
-                n.childIds.foreach(walk(_, depth))
-              }
+              else n.childIds.foreach(walk(_, depth))
             }
 
         walk(root.id, 0)

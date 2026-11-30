@@ -1,6 +1,7 @@
 package nebflow.agent
 
 import munit.FunSuite
+
 import java.nio.file.Files
 
 class ChildReportRecoveryProtocolSpec extends FunSuite:

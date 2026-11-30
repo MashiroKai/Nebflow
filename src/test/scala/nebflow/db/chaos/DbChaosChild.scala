@@ -2,8 +2,8 @@ package nebflow.db.chaos
 
 import cats.effect.unsafe.implicits.global
 import io.circe.Json
-import nebflow.db.{Db, DbConfig, DbHandle, PendingRecordTest}
 import nebflow.db.format.GuardDocs
+import nebflow.db.{Db, DbConfig, DbHandle, PendingRecordTest}
 
 import java.nio.file.{Files, Path, StandardCopyOption}
 

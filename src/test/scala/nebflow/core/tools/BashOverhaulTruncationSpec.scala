@@ -7,6 +7,7 @@ import munit.CatsEffectSuite
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Paths}
+
 import scala.concurrent.duration.*
 
 /**

@@ -21,8 +21,7 @@ object ConfigCredentialStore:
     val tmp = dir.resolve("." + name + ".tmp")
     val target = dir.resolve(name)
     try
-      try
-        Files.createFile(tmp, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+      try Files.createFile(tmp, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
       catch
         // 无 POSIX 属性视图（Windows）：先用继承 ACL 建空文件，随后的
         // CredentialFileAcl.restrict 是声明的收窄步（与 SecretsStore.createOwnerOnly 同形）。

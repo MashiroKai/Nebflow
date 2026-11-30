@@ -54,27 +54,36 @@ class LocalProofSpec extends FunSuite:
        |"x":"${b64Int(w.getAffineX)}","y":"${b64Int(w.getAffineY)}"}]}""".stripMargin
 
   private def jwt(header: String, payload: String, sign: Array[Byte] => Array[Byte]): String =
-    val signingInput = s"${b64(header.getBytes(StandardCharsets.UTF_8))}.${b64(payload.getBytes(StandardCharsets.UTF_8))}"
+    val signingInput =
+      s"${b64(header.getBytes(StandardCharsets.UTF_8))}.${b64(payload.getBytes(StandardCharsets.UTF_8))}"
     s"$signingInput.${b64(sign(signingInput.getBytes(StandardCharsets.UTF_8)))}"
 
   private def claims(sub: String, iss: String = Issuer, exp: Long = NowSec + 300, extra: String = ""): String =
     s"""{"iss":"$iss","sub":"$sub","exp":$exp,"iat":$NowSec$extra}"""
 
   private def rsaToken(pair: KeyPair, kid: String, payload: String): String =
-    jwt(s"""{"alg":"RS256","kid":"$kid","typ":"JWT"}""", payload, { input =>
-      val s = Signature.getInstance("SHA256withRSA")
-      s.initSign(pair.getPrivate)
-      s.update(input)
-      s.sign()
-    })
+    jwt(
+      s"""{"alg":"RS256","kid":"$kid","typ":"JWT"}""",
+      payload,
+      { input =>
+        val s = Signature.getInstance("SHA256withRSA")
+        s.initSign(pair.getPrivate)
+        s.update(input)
+        s.sign()
+      }
+    )
 
   private def ecToken(pair: KeyPair, kid: String, payload: String): String =
-    jwt(s"""{"alg":"ES384","kid":"$kid","typ":"JWT"}""", payload, { input =>
-      val s = Signature.getInstance("SHA384withECDSA")
-      s.initSign(pair.getPrivate)
-      s.update(input)
-      derToRawEcdsa(s.sign())
-    })
+    jwt(
+      s"""{"alg":"ES384","kid":"$kid","typ":"JWT"}""",
+      payload,
+      { input =>
+        val s = Signature.getInstance("SHA384withECDSA")
+        s.initSign(pair.getPrivate)
+        s.update(input)
+        derToRawEcdsa(s.sign())
+      }
+    )
 
   /** JCA 输出 DER（SEQUENCE{d INTEGER r, INTEGER s}）⇒ JWS 要的裸 r‖s（各 48 B）。 */
   private def derToRawEcdsa(der: Array[Byte]): Array[Byte] =
@@ -185,7 +194,9 @@ class LocalProofSpec extends FunSuite:
     val result = LocalProof.subOfBlocking(
       token,
       Some(Issuer),
-      _ => { fetched.incrementAndGet(); Right(jwks) },
+      _ =>
+        fetched.incrementAndGet(); Right(jwks)
+      ,
       () => NowSec
     )
     assertEquals(result, None)
@@ -196,7 +207,9 @@ class LocalProofSpec extends FunSuite:
     val result = LocalProof.subOfBlocking(
       "not-a-jwt",
       Some(Issuer),
-      _ => { fetched.incrementAndGet(); Right("""{"keys":[]}""") },
+      _ =>
+        fetched.incrementAndGet(); Right("""{"keys":[]}""")
+      ,
       () => NowSec
     )
     assertEquals(result, None)
@@ -209,7 +222,10 @@ class LocalProofSpec extends FunSuite:
     val result = LocalProof.subOfBlocking(
       token,
       None,
-      _ => { fetched.incrementAndGet(); Right(rsaJwks("k1", pair.getPublic.asInstanceOf[java.security.interfaces.RSAPublicKey])) },
+      _ =>
+        fetched.incrementAndGet();
+        Right(rsaJwks("k1", pair.getPublic.asInstanceOf[java.security.interfaces.RSAPublicKey]))
+      ,
       () => NowSec
     )
     assertEquals(result, None)

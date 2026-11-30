@@ -2,8 +2,8 @@ package nebflow.core.ask
 
 import cats.effect.{Deferred, IO, Resource}
 import fs2.Stream
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentCommand, AgentDef}
 import nebflow.agent.{AgentActor, SpecResources}
@@ -196,7 +196,7 @@ final class AskBashExecutionSpec extends CatsEffectSuite:
     }
   }
 
-  */
+   */
   test("Ask executes ordinary Bash including printf and returns output") {
     fixture.use { root =>
       val system = ActorSystem("ask-bash-execution")

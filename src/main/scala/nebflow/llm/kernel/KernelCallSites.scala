@@ -92,8 +92,10 @@ object KernelCallSites:
     "cold pre-compact: one-off structured summary; the constant instruction rides in the message tail, " +
       "there is no cross-call shared system prefix"
 
-  /** 选区解释腿（`SelectionExplain`；small-llm 调用点，单次解释、非会话式）。
-   *  前缀 = 解释指令常量整体入 system（稳定前缀可复用）；选区正文留在 user 消息。 */
+  /**
+   * 选区解释腿（`SelectionExplain`；small-llm 调用点，单次解释、非会话式）。
+   *  前缀 = 解释指令常量整体入 system（稳定前缀可复用）；选区正文留在 user 消息。
+   */
   val SelectionExplain: Site = Site(
     id = "selection-explain",
     logName = "nebflow.llm.selection-explain",

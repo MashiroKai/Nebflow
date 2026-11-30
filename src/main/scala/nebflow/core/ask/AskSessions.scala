@@ -384,10 +384,12 @@ final class AskSessionRegistry(dataRoot: os.Path):
     kind: String = AskBinding.KindFile,
     device: Option[String] = None
   ): IO[AskBinding] =
-    val id = if explicitId.trim.nonEmpty then explicitId
-      else device match
-        case Some(remote) => AskSessions.sessionIdFor(s"device:${remote.length}:$remote:$canonicalFile")
-        case None => AskSessions.sessionIdFor(canonicalFile)
+    val id =
+      if explicitId.trim.nonEmpty then explicitId
+      else
+        device match
+          case Some(remote) => AskSessions.sessionIdFor(s"device:${remote.length}:$remote:$canonicalFile")
+          case None => AskSessions.sessionIdFor(canonicalFile)
     IO {
       bindingsRef.get.get(id) match
         case Some(existing) =>

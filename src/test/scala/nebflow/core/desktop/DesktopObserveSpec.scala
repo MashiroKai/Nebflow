@@ -1,7 +1,6 @@
 package nebflow.core.desktop
 
 import munit.FunSuite
-
 import nebflow.agent.AgentCore
 import nebflow.core.plugin.PluginRegistry
 import nebflow.core.tools.{BrowserVerbNames, DesktopVerbNames, ToolRegistry}
@@ -94,7 +93,8 @@ class DesktopObserveSpec extends FunSuite:
   }
 
   test("红线：观测面不含任何写类动词名") {
-    val writeish = List("click", "type", "key", "drag", "scroll", "move", "resize", "close", "focus", "set_value", "perform")
+    val writeish =
+      List("click", "type", "key", "drag", "scroll", "move", "resize", "close", "focus", "set_value", "perform")
     DesktopVerbNames.All.foreach { n =>
       writeish.foreach(w => assert(!n.contains(w), s"write-class token `$w` leaked into `$n`"))
     }

@@ -210,18 +210,26 @@ reclaim in one step**.
    **never** hand-write `git worktree add <self-chosen path>`: hand-rolled trees scatter over
    `/private/tmp`, `~/stand-wt` and ad-hoc paths, and a tree outside `.stand/worktrees/` is invisible
    to `stand-wt.py list`, to the artifact manifest and to the reclamation below.
-2. **Reclaim the tree as soon as the branch lands (合并就清树).** When a branch has landed on the
-   integration line (`feat/base` or `main` — the branch tip is now an ancestor of it), its worktree is
-   reclaimed immediately as part of that landing action:
-   - the action is `git worktree remove <path>`, **never with `--force`**;
+2. **Reclaim the tree and branch as soon as the branch lands (合入即清树删支).** When a branch has landed on the
+   integration line (`feat/base` or `main` — the branch tip is now an ancestor of it), both its worktree
+   and its branch are reclaimed immediately by default as part of that landing action (via `stand-wt.py land`
+   or `stand-wt.py gc --apply`):
+   - the actions are `git worktree remove <path>` (**never with `--force`**) followed by `git branch -d <branch>` (**never with `-D`**);
    - three preconditions, any one of which **skips and names** the tree instead of deleting it:
      `git status --porcelain` in that tree is empty, no process holds it (`lsof +D <path>` returns
      nothing), and the tree carries no in-flight operation (`MERGE_HEAD`, `rebase-*`,
      `CHERRY_PICK_HEAD`);
-   - **the branch is always kept** — `git branch -d` is a separate retirement decision and is not part
-     of this rule;
-   - the landing report records which trees were removed, how much was reclaimed, and which trees were
-     skipped with the reason.
+   - **only `pin=true` is exempt** — an author-designated demo/pinned branch (`stand-wt.py new ... --pin`, recorded in `.stand/registry/<wt>.json`) keeps its worktree and branch after landing;
+   - the landing report records which trees/branches were removed, how much was reclaimed, and which trees were
+     skipped with the reason (including `pin=true`).
+3. **Demote unmerged worktrees past the 7-day TTL to branch-only (超 7 天 TTL 自动清 WT 留分支).**
+   When an unmerged worktree has no activity past its TTL (default 7 days, configured per-tree in
+   `.stand/registry/<wt>.json`), `stand-wt.py gc --apply` reclaims only the worktree directory
+   (`git worktree remove <path>`, never `--force`) to free disk and the 10-worktree cap slot, while
+   **keeping the Git branch** and updating `.stand/registry/<wt>.json` to `state: "branch_only"`
+   (retaining `purpose`, `task_id`, `base_sha`, etc.). The same three safety preconditions apply
+   (clean status, no open process, no in-flight git op) and `pin=true` is exempt; dirty worktrees
+   are skipped with a warning so uncommitted WIP is never lost.
 
 The guard behind rule 2 is `scripts/check-worktree-cleanup.mjs`, run through
 `node scripts/run-checks.mjs --profile worktree` (an opt-in profile: a machine carrying the leftover
@@ -242,16 +250,15 @@ Author ruling, verbatim: 「除了我们这些固定的分支之外，就是在�
 2. **Cap: at most 10 in-use worktree branches.** When the count exceeds 10, each excess branch must
    either be **merged** into `feat/base` (landing, then reclaim the tree under rule 2 above) or
    **cleaned up** (tree removed and branch retired). Neither may wait indefinitely.
-   Exception to "the branch is always kept" (rule 2 above): a patch-equivalent branch
-   (`git cherry feat/base <branch>` shows 0 unlanded patches) that has been explicitly authorized
-   may be deleted with `git branch -D`. Re-run the `git cherry` check immediately before each
-   deletion; skip and record any branch that is no longer at 0.
-3. **Retirement of merged branches.** This cap ruling refines rule 2 above for branches whose tip is
-   an ancestor of `feat/base`: after `git worktree remove` (never `--force`), `git branch -d` (never
-   `-D`) may retire the branch. Branches not merged into `feat/base` are not retired by this rule
-   and are listed for an author decision instead.
-4. **Protected in-flight branches** are never removed by a cleanup pass until the author releases
-   them.
+   A patch-equivalent branch (`git cherry feat/base <branch>` shows 0 unlanded patches) that has been
+   explicitly authorized may be deleted with `git branch -D`. Re-run the `git cherry` check immediately
+   before each deletion; skip and record any branch that is no longer at 0.
+3. **Retirement of merged branches.** Merged branches (tip is an ancestor of `feat/base`) are retired
+   by default together with their worktree under rule 2 above (`git worktree remove`, never `--force`,
+   followed by `git branch -d`, never `-D`), unless `pin=true` in `.stand/registry/<wt>.json`. Branches
+   not merged into `feat/base` are not retired by this rule and are listed for an author decision instead.
+4. **Protected / pinned branches** (`pin=true` or protected in-flight branches) are never removed by a
+   cleanup pass until the author releases them.
 
 #### Current-state anchors (现状锚点 — 2026-11-19)
 

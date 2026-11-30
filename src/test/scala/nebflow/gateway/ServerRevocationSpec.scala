@@ -13,8 +13,8 @@ import nebflow.llm.ModelCandidate
 import nebflow.neblink.core.*
 import nebflow.neblink.identity.{DeviceCredential, LogtoRefresh}
 import nebflow.shared.*
-import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.*
+import org.http4s.circe.CirceEntityCodec.*
 
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -345,7 +345,6 @@ class ServerRevocationSpec extends CatsEffectSuite:
           assertEquals(cred, None, "清凭据（含 refresh token / id token）")
       }
     }
-
 
   // ── 「顺手清死 token」后的两条 boot 形状（2026-11-26 作者裁定）───────────────
 

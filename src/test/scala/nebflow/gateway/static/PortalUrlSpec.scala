@@ -1,15 +1,12 @@
 package nebflow.gateway.static
 
-import nebflow.gateway.*
-
-import nebflow.neblink.core.*
-import nebflow.neblink.identity.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.parser.*
 import munit.FunSuite
-import nebflow.neblink.core.NeblinkConfig
+import nebflow.gateway.*
+import nebflow.neblink.core.{NeblinkConfig, *}
+import nebflow.neblink.identity.*
 import nebflow.shared.{Branding, PathUtil}
 
 import java.nio.file.Files

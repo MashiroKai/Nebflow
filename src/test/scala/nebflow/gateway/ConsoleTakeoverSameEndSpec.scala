@@ -36,8 +36,10 @@ class ConsoleTakeoverSameEndSpec extends CatsEffectSuite:
   private val uaPhone =
     "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
   private val uaPhoneSameOtherOrigin = uaPhone // 同一台手机的另一条入口（link.mystand.space vs 直连）UA 逐字相同
+
   private val uaDesk =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+
   private val uaHeadless =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36"
 
@@ -46,7 +48,8 @@ class ConsoleTakeoverSameEndSpec extends CatsEffectSuite:
     activityTtlMs: Long = ConsoleTakeover.ActivityTtlMs,
     automationSpectator: Boolean = true
   ): IO[(ConsoleTakeover, Ref[IO, List[(String, Json)]])] =
-    for sent <- Ref.of[IO, List[(String, Json)]](Nil)
+    for
+      sent <- Ref.of[IO, List[(String, Json)]](Nil)
       reg = new ConsoleTakeover(
         (connId, json) => sent.update(_.prepended((connId, json))),
         logger,
@@ -62,8 +65,12 @@ class ConsoleTakeoverSameEndSpec extends CatsEffectSuite:
   private def typesOf(sent: Ref[IO, List[(String, Json)]]): IO[List[(String, String)]] =
     sent.get.map(_.reverse.map { case (c, j) => c -> j.hcursor.downField("type").as[String].getOrElse("?") })
 
-  private def meta(cid: String, ua: String, ip: String = "10.0.0.9",
-                   automated: Boolean = false): ConsoleTakeover.ClientMeta =
+  private def meta(
+    cid: String,
+    ua: String,
+    ip: String = "10.0.0.9",
+    automated: Boolean = false
+  ): ConsoleTakeover.ClientMeta =
     ConsoleTakeover.ClientMeta(Some(cid), Some(ua), Some(ip), automated)
 
   // 手机端（报障现场）：clientId 68fb20e7 同形，两条不同会话 id。
@@ -97,8 +104,11 @@ class ConsoleTakeoverSameEndSpec extends CatsEffectSuite:
       types <- typesOf(sent)
     yield
       assertEquals(ownerNow, Some("c:desk-cid-1"))
-      assertEquals(phoneFrames.map(_.hcursor.downField("type").as[String].toOption), List(Some("takeover")),
-        "可证不同的活跃端接入 ⇒ 被顶端收提示（单实例语义不变）")
+      assertEquals(
+        phoneFrames.map(_.hcursor.downField("type").as[String].toOption),
+        List(Some("takeover")),
+        "可证不同的活跃端接入 ⇒ 被顶端收提示（单实例语义不变）"
+      )
       assertEquals(types, List(("conn-phone-1", "takeover")), "接管方零帧")
 
   // ── W3 重启后旧会话记录不算第二端 ─────────────────────────────────────────
@@ -107,8 +117,7 @@ class ConsoleTakeoverSameEndSpec extends CatsEffectSuite:
     for
       (reg, sent) <- fixture()
       // 重启后首条连接：门户腿不带 clientId ⇒ 以会话 id 入账（日志实证 _iBo-TWM 形态）
-      _ <- reg.onConnect(sidPhone, "conn-legacy",
-        ConsoleTakeover.ClientMeta(None, Some(uaPhone), Some("192.168.1.20")))
+      _ <- reg.onConnect(sidPhone, "conn-legacy", ConsoleTakeover.ClientMeta(None, Some(uaPhone), Some("192.168.1.20")))
       firstOwner <- reg.owner
       // 同一台手机随后带 clientId 连回（localStorage 里本来就有）
       _ <- reg.onConnect(sidPhone2, "conn-phone-2", meta(cidPhone, uaPhoneSameOtherOrigin))
@@ -116,8 +125,7 @@ class ConsoleTakeoverSameEndSpec extends CatsEffectSuite:
       types <- typesOf(sent)
     yield
       assertEquals(firstOwner, Some(sidPhone), "重启后首实例以会话键即位（无 clientId 的引导窗）")
-      assertEquals(ownerNow, Some("c:" + cidPhone),
-        "同端（UA 指纹相同）⇒ 静默让位给带身份的连接：所有权平滑移交，不是被「另一个端」抢")
+      assertEquals(ownerNow, Some("c:" + cidPhone), "同端（UA 指纹相同）⇒ 静默让位给带身份的连接：所有权平滑移交，不是被「另一个端」抢")
       assertEquals(types, Nil, "旧会话记录不算第二端：一条帧都不许发")
 
   // ── W4 旧端无可见活动 ⇒ 仍推帧（2026-11-21 作者令：推所有已知旧连接，不限活动窗；
@@ -158,36 +166,46 @@ class ConsoleTakeoverSameEndSpec extends CatsEffectSuite:
       _ <- reg.onConnect(sidPhone, "conn-phone-4", meta(cidPhone, uaPhone))
       cleared <- framesTo(sent, "conn-phone-4")
     yield
-      assertEquals(phone2.map(_.hcursor.downField("type").as[String].getOrElse("?")), List("takeover"),
-        "重连补推：本连接收一次接管帧")
+      assertEquals(
+        phone2.map(_.hcursor.downField("type").as[String].getOrElse("?")),
+        List("takeover"),
+        "重连补推：本连接收一次接管帧"
+      )
       assert(at > 0L, "补推帧携带接管时刻 at")
-      assertEquals(stillPending.map(_.hcursor.downField("type").as[String].getOrElse("?")), List("takeover"),
-        "错误 at 的确认不清账：下次连接仍补推")
+      assertEquals(
+        stillPending.map(_.hcursor.downField("type").as[String].getOrElse("?")),
+        List("takeover"),
+        "错误 at 的确认不清账：下次连接仍补推"
+      )
       // 清账后仍有一帧：既有「旧主回连 ⇒ superseded 通知」（past 分支，回连非 owner 的
       // 被踢面出路）不随 ack 消失——补推账只管「错过的那次」，不改回连既有语义。
-      assertEquals(cleared.map(_.hcursor.downField("type").as[String].getOrElse("?")), List("takeover"),
-        "清账后回连仍由既有 past 分支给一次 superseded 通知（非补推账）")
+      assertEquals(
+        cleared.map(_.hcursor.downField("type").as[String].getOrElse("?")),
+        List("takeover"),
+        "清账后回连仍由既有 past 分支给一次 superseded 通知（非补推账）"
+      )
 
   test("W7 pending ledger survives an engine restart: the missed notice is replayed after reboot"):
     val path = java.nio.file.Files.createTempDirectory("tbf-pending").resolve("console-takeover-pending.json")
     for
       sent1 <- Ref.of[IO, List[(String, Json)]](Nil)
-      reg1 = new ConsoleTakeover(
-        (c, j) => sent1.update(_.prepended((c, j))), logger, pendingStorePath = Some(path))
+      reg1 = new ConsoleTakeover((c, j) => sent1.update(_.prepended((c, j))), logger, pendingStorePath = Some(path))
       _ <- reg1.onConnect(sidPhone, "conn-phone-1", meta(cidPhone, uaPhone))
       _ <- reg1.onDisconnect("conn-phone-1")
       _ <- reg1.onConnect("sid-desk-1", "conn-desk-1", meta("desk-cid-1", uaDesk)) // 电脑接管，手机离线
       fileExists <- IO(java.nio.file.Files.exists(path))
       // 引擎重启：新实例、同一账本文件，旧内存全部丢弃
       sent2 <- Ref.of[IO, List[(String, Json)]](Nil)
-      reg2 = new ConsoleTakeover(
-        (c, j) => sent2.update(_.prepended((c, j))), logger, pendingStorePath = Some(path))
+      reg2 = new ConsoleTakeover((c, j) => sent2.update(_.prepended((c, j))), logger, pendingStorePath = Some(path))
       _ <- reg2.onConnect(sidPhone, "conn-phone-2", meta(cidPhone, uaPhone))
       phone2 <- framesTo(sent2, "conn-phone-2")
     yield
       assert(fileExists, "接管时账本已原子落盘")
-      assertEquals(phone2.map(_.hcursor.downField("type").as[String].getOrElse("?")), List("takeover"),
-        "引擎重启后补推仍生效（账本从盘读回）")
+      assertEquals(
+        phone2.map(_.hcursor.downField("type").as[String].getOrElse("?")),
+        List("takeover"),
+        "引擎重启后补推仍生效（账本从盘读回）"
+      )
 
   test("W5 noteActivity keeps a watching incumbent live — the takeover frame IS pushed then"):
     for
@@ -197,8 +215,7 @@ class ConsoleTakeoverSameEndSpec extends CatsEffectSuite:
       _ <- reg.noteActivity("conn-phone-1") // 心跳/交互帧
       _ <- reg.onConnect("sid-desk-1", "conn-desk-1", meta("desk-cid-1", uaDesk))
       types <- typesOf(sent)
-    yield assertEquals(types, List(("conn-phone-1", "takeover")),
-      "真有可见活动的旧端才提示（判据 = ActivityTtlMs 内有过入站帧）")
+    yield assertEquals(types, List(("conn-phone-1", "takeover")), "真有可见活动的旧端才提示（判据 = ActivityTtlMs 内有过入站帧）")
 
   // ── W6 自动化端不夺作者的控制台 ───────────────────────────────────────────
 
@@ -261,8 +278,10 @@ class ConsoleTakeoverSameEndSpec extends CatsEffectSuite:
     assert(p1 != d1, "不同 UA ⇒ 不同端指纹")
     assertEquals(ConsoleTakeover.verdict(Some("a"), Some("b"), p1, p2), ConsoleTakeover.Verdict.SameEnd)
     assertEquals(ConsoleTakeover.verdict(Some("a"), Some("b"), p1, d1), ConsoleTakeover.Verdict.Conflict)
-    assertEquals(ConsoleTakeover.verdict(None, Some("b"), None, d1),
-      ConsoleTakeover.Verdict.Undecidable("joining page carries no client id (legacy cache)"))
+    assertEquals(
+      ConsoleTakeover.verdict(None, Some("b"), None, d1),
+      ConsoleTakeover.Verdict.Undecidable("joining page carries no client id (legacy cache)")
+    )
     assertEquals(ConsoleTakeover.uaClass(Some(uaPhone)), "iphone")
     assertEquals(ConsoleTakeover.uaClass(Some(uaHeadless)), "headless-browser")
     assert(ConsoleTakeover.uaLooksAutomated(Some(uaHeadless)))
@@ -273,8 +292,17 @@ class ConsoleTakeoverSameEndSpec extends CatsEffectSuite:
   // ── W11 日志证据位（批③最小埋点）：描述串包含 sid/ip/ua 类/端指纹/自动化 ──
 
   test("W11 describe() carries the evidence fields used to attribute a supersede"):
-    val inst = ConsoleTakeover.Instance("c:abc", "session-xyz-1", Some("abc"), Set("conn-1"), 0L,
-      endprint = Some("0f1e2d3c4b5a"), uaClass = "iphone", ip = Some("192.168.1.20"), automated = false)
+    val inst = ConsoleTakeover.Instance(
+      "c:abc",
+      "session-xyz-1",
+      Some("abc"),
+      Set("conn-1"),
+      0L,
+      endprint = Some("0f1e2d3c4b5a"),
+      uaClass = "iphone",
+      ip = Some("192.168.1.20"),
+      automated = false
+    )
     val line = ConsoleTakeover.describe(Some(inst))
     assert(line.contains("sid=session-"), line)
     assert(line.contains("ip=192.168.1.20"), line)
@@ -357,8 +385,14 @@ class ConsoleTakeoverSameEndSpec extends CatsEffectSuite:
       desk2Frames <- framesTo(sent, "conn-desk-2")
     yield
       assertEquals(retakeRes, ConsoleTakeover.RetakeOutcome.Ok(1))
-      assertEquals(deskFrames.map(_.hcursor.downField("type").as[String].toOption), List(Some("takeover")),
-        "闲置中的电脑端在手机重新接管时必须收到 takeover 帧")
+      assertEquals(
+        deskFrames.map(_.hcursor.downField("type").as[String].toOption),
+        List(Some("takeover")),
+        "闲置中的电脑端在手机重新接管时必须收到 takeover 帧"
+      )
       assertEquals(phone2Frames, Nil, "新主重连不得因历史 pendingNotice 自踢")
-      assertEquals(desk2Frames.map(_.hcursor.downField("type").as[String].toOption), List(Some("takeover")),
-        "被顶下的电脑端重连时仍收到 takeover 帧")
+      assertEquals(
+        desk2Frames.map(_.hcursor.downField("type").as[String].toOption),
+        List(Some("takeover")),
+        "被顶下的电脑端重连时仍收到 takeover 帧"
+      )

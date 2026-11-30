@@ -1,7 +1,5 @@
 package nebflow.gateway.rest
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
@@ -12,6 +10,7 @@ import nebflow.core.SessionStore
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.delegate.DelegateRegistry
 import nebflow.core.tools.FileLockManager
+import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
 import nebflow.shared.*
 import org.http4s.*
@@ -56,9 +55,11 @@ class ChildBatchRoutesSpec extends CatsEffectSuite:
     wsRoutes = null
   )
 
-  /** `SharedResources` has 30+ dependencies; only the two this route reads matter.
+  /**
+   * `SharedResources` has 30+ dependencies; only the two this route reads matter.
    *  A null-filled projection is honest here because the spec asserts the route's
-   *  aggregation semantics, not the whole engine (same approach as peer route specs). */
+   *  aggregation semantics, not the whole engine (same approach as peer route specs).
+   */
   private def mkResources: SharedResources =
     SharedResources(
       llm = null,
@@ -102,8 +103,10 @@ class ChildBatchRoutesSpec extends CatsEffectSuite:
     Request[IO](Method.GET, Uri.unsafeFromString(path))
       .putHeaders(Header.Raw(CIString("Authorization"), s"Bearer $TestToken"))
 
-  /** `/child-batch` 住在 presence 表（与 `/session-children`、`/subagent-tasks` 同表），
-   *  单探 `routes.routes` 会全量 fall through——挂载面必须两表并上。 */
+  /**
+   * `/child-batch` 住在 presence 表（与 `/session-children`、`/subagent-tasks` 同表），
+   *  单探 `routes.routes` 会全量 fall through——挂载面必须两表并上。
+   */
   private lazy val mounted: HttpRoutes[IO] =
     routes.routes <+> routes.presenceWsRoutes(
       null.asInstanceOf[org.http4s.server.websocket.WebSocketBuilder2[IO]]

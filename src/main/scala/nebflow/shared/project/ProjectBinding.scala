@@ -1,4 +1,4 @@
-package nebflow.core.project
+package nebflow.shared.project
 
 import cats.effect.IO
 import io.circe.syntax.*
@@ -30,7 +30,7 @@ final case class ProjectBinding(
   /** 已登记项目名（注册表里的 canonical 名）。 */
   project: String,
   /**
-   * 设备身份**登记形态**：`self` 字面量 = 编排权威本机（[[ProjectOrigin.Self]]），
+   * 设备身份**登记形态**：`self` 字面量 = 编排权威本机（[[DeviceSelfMark.Self]]），
    * 其余 = 项目身份证上的对端 deviceId（与 `project.json` 的 `origin.device` 同形）。
    */
   deviceId: String,
@@ -44,7 +44,7 @@ final case class ProjectBinding(
   environment: TargetEnvironment = TargetEnvironment()
 ):
 
-  def isLocal: Boolean = ProjectOrigin.isSelfLiteral(deviceId)
+  def isLocal: Boolean = DeviceSelfMark.isSelfLiteral(deviceId)
 
   /**
    * 「本次调用目标是不是本绑定设备」——单次 cwd 注入与「显式异设备不串」的判据。
@@ -126,7 +126,7 @@ object ProjectBinding:
         Right(
           ProjectBinding(
             project = project,
-            deviceId = ProjectOrigin.Self,
+            deviceId = DeviceSelfMark.Self,
             deviceName = Option(deviceName).map(_.trim).getOrElse(""),
             projectRoot = projectRoot.trim,
             environment = environment
@@ -146,7 +146,7 @@ object ProjectBinding:
     projectRoot: String,
     environment: TargetEnvironment = TargetEnvironment()
   ): Either[BindingError, ProjectBinding] =
-    if ProjectOrigin.isSelfLiteral(deviceId) then local(project, deviceName, projectRoot, environment)
+    if DeviceSelfMark.isSelfLiteral(deviceId) then local(project, deviceName, projectRoot, environment)
     else
       pathProblem(projectRoot) match
         case Some(reason) =>
@@ -162,61 +162,9 @@ object ProjectBinding:
             )
           )
 
-  /**
-   * **每次调用前的再校验**（权限面，`executeToolInner` 消费）：绑定不是一次性许可——
-   * 挂载被卸、origin 设备被改、项目根被改，都意味着**授权变了**，必须显式失败，
-   * 既不落回宿主、也不当成「未绑定」继续跑。
-   *
-   * 判据源 = 挂载运行时（内存态，零磁盘 IO，可承受每次六件调用一次）：
-   *   - 项目不在挂载表 ⇒ [[ProjectNotMounted]]（卸载即撤权）；
-   *   - origin 设备与本绑定不一致 ⇒ [[AuthorizationLost]]（换设备 = 换了执行地）；
-   *   - 项目根本绑定不一致（本机项比 workspace，设备项目比 origin.path）⇒
-   *     [[AuthorizationLost]]。
-   * 设备**在线性**不在这里判（那是路由面的即时事实，见 `executeToolInner`）。
-   */
-  def revalidate(binding: ProjectBinding): IO[Either[BindingError, Unit]] =
-    ProjectRuntimeRegistry
-      .get(binding.project)
-      .map {
-        case None =>
-          Left(
-            BindingError(
-              ProjectNotMounted,
-              s"项目 '${binding.project}' 已不在挂载表（未挂载/已卸载）——绑定失效，本会话不回退宿主"
-            )
-          )
-        case Some(rt) =>
-          val defn = rt.project
-          val originDevice = defn.origin.map(_.device).getOrElse(ProjectOrigin.Self)
-          val expectedRoot =
-            if ProjectOrigin.isSelfLiteral(originDevice) then defn.workspace else defn.origin.map(_.path).getOrElse("")
-          if ProjectOrigin.isSelfLiteral(originDevice) != binding.isLocal then
-            Left(
-              BindingError(
-                AuthorizationLost,
-                s"项目 '${binding.project}' 的设备归属已变（身份证 origin=$originDevice，本会话绑定='${binding.deviceId}'）"
-              )
-            )
-          else if !binding.isLocal && !originDevice.equalsIgnoreCase(binding.deviceId) then
-            Left(
-              BindingError(
-                AuthorizationLost,
-                s"项目 '${binding.project}' 的 origin 设备已变（现值 $originDevice，本会话绑定='${binding.deviceId}'）"
-              )
-            )
-          else if expectedRoot.trim.nonEmpty && expectedRoot.trim != binding.projectRoot then
-            Left(
-              BindingError(
-                AuthorizationLost,
-                s"项目 '${binding.project}' 的项目根已变（现值 $expectedRoot，本会话绑定='${binding.projectRoot}'）"
-              )
-            )
-          else Right(())
-      }
-      .handleErrorWith(e =>
-        // 读面故障不得静默放行（那会把授权面变成「读不到就随便跑」）：如实失败。
-        IO.pure(Left(BindingError(AuthorizationLost, s"项目 '${binding.project}' 绑定校验读取失败：${e.getMessage}")))
-      )
+  // #3491 M2：revalidate 拆回 core 单源（nebflow.core.project.ProjectBindingRevalidate）——
+  // 判据需 ProjectRuntimeRegistry 挂载运行时（core 态），shared 层不可承载；调用方
+  // （AgentSessionExecution 等）经新对象引用（agent→core 向下合法）。判据逐字未变。
 
   /**
    * 子 Agent 的**目标环境提示**行（brief 面）：把「工具默认跑在哪台机器、那台机器
@@ -259,7 +207,7 @@ object ProjectBinding:
   given Decoder[ProjectBinding] = Decoder.instance { c =>
     for
       project <- c.downField("project").as[String]
-      deviceId <- c.downField("deviceId").as[Option[String]].map(_.getOrElse(ProjectOrigin.Self))
+      deviceId <- c.downField("deviceId").as[Option[String]].map(_.getOrElse(DeviceSelfMark.Self))
       deviceName <- c.downField("deviceName").as[Option[String]].map(_.getOrElse(""))
       projectRoot <- c.downField("projectRoot").as[String]
       environment <- c.downField("environment").as[Option[TargetEnvironment]].map(_.getOrElse(TargetEnvironment()))
@@ -267,3 +215,13 @@ object ProjectBinding:
   }
 
 end ProjectBinding
+
+/** 设备 self 字面约定（单源：core 侧 ProjectOrigin.Self / isSelfLiteral 经委托引用同一判据）。 */
+object DeviceSelfMark:
+  /** 字面 self 标记（= 编排权威本机）。 */
+  val Self: String = "self"
+
+  /** self 字面判据（`self` / 空 = 本机；其余按对端 deviceId 处理）。 */
+  def isSelfLiteral(device: String): Boolean =
+    device.trim.isEmpty || device.trim.equalsIgnoreCase(Self)
+end DeviceSelfMark

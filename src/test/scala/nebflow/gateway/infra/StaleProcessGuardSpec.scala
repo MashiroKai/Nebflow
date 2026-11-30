@@ -1,8 +1,7 @@
 package nebflow.gateway.infra
 
-import nebflow.gateway.*
-
 import munit.FunSuite
+import nebflow.gateway.*
 
 import java.net.{InetSocketAddress, ServerSocket}
 

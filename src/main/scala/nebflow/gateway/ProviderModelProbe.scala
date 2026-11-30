@@ -82,9 +82,7 @@ private[gateway] object ProviderModelProbe:
       if s.trim.isEmpty then acc else acc.replace(s, "***")
     }
 
-  /**
-   * 生产入口（20s 有界等待预算，原值不动）。
-   */
+  /** 生产入口（20s 有界等待预算，原值不动）。 */
   def call(
     protocol: LlmProtocol,
     baseUrl: String,
@@ -177,7 +175,9 @@ private[gateway] object ProviderModelProbe:
     // 消息同链取首个非空。两者都没有 = 原样类型名（不编造）。
     val stage = chain.view.map(transportStage).flatten.headOption
     val where =
-      chain.flatMap(t => Option(t.getMessage).filter(_.trim.nonEmpty)).headOption
+      chain
+        .flatMap(t => Option(t.getMessage).filter(_.trim.nonEmpty))
+        .headOption
         .getOrElse(e.getClass.getSimpleName)
     stage match
       case Some(s) => s"$s：$where"

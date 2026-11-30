@@ -1,10 +1,8 @@
 package nebflow.gateway.session
 
-import nebflow.gateway.*
-
 import munit.CatsEffectSuite
-import nebflow.core.SessionStore
-import nebflow.core.{GlobalSafety, SafetyMode}
+import nebflow.core.{GlobalSafety, SafetyMode, SessionStore}
+import nebflow.gateway.*
 import nebflow.shared.{PathUtil, SessionMeta}
 
 import java.nio.file.Files

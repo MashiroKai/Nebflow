@@ -2,8 +2,8 @@ package nebflow.core.plugin
 
 import cats.effect.IO
 import io.circe.Json
-import nebflow.db.{DbHandle, PendingStream}
 import nebflow.db.format.PendingRecord
+import nebflow.db.{DbHandle, PendingStream}
 
 /** Durable mount records; ledger is not an authority. No card is emitted here. */
 private[nebflow] object MountPendingStore:
@@ -14,7 +14,15 @@ private[nebflow] object MountPendingStore:
     case Approved, Rejected, Expired, Superseded
 
   def open(db: DbHandle, requestId: String, root: String, session: String, agent: String, payload: Json): IO[Long] =
-    db.openPending(PendingRecord.PendingCard(requestId, PendingRecord.KindPluginMount, root, session, agent, "Plugin mount", payload))
+    db.openPending(
+      PendingRecord.PendingCard(requestId, PendingRecord.KindPluginMount, root, session, agent, "Plugin mount", payload)
+    )
 
   def close(db: DbHandle, requestId: String, terminal: Terminal, now: Long): IO[Boolean] =
-    db.closePending(PendingStream.Permission, requestId, "mount-approval", terminal.toString.toLowerCase(java.util.Locale.ROOT), now)
+    db.closePending(
+      PendingStream.Permission,
+      requestId,
+      "mount-approval",
+      terminal.toString.toLowerCase(java.util.Locale.ROOT),
+      now
+    )

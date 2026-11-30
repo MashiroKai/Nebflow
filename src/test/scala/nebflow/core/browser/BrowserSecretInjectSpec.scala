@@ -17,6 +17,7 @@ class BrowserSecretInjectSpec extends CatsEffectSuite:
     scala.concurrent.duration.Duration(5, "min")
 
   private val refRe = """\[ref=(e\d+)\]""".r
+
   private def refsOf(snap: String, role: String): List[String] =
     snap.linesIterator
       .filter(_.contains(s"- $role "))

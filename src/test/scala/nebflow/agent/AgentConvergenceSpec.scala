@@ -1,9 +1,8 @@
 package nebflow.agent
 
-import io.circe.Json
-import io.circe.syntax.*
-import io.circe.JsonObject
 import cats.effect.unsafe.implicits.global
+import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.FunSuite
 import nebflow.actor.AgentDef
 import nebflow.core.sandbox.{SandboxConfig, SandboxPolicy}

@@ -1,8 +1,8 @@
 package nebflow.core.project
 
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.std.Queue
 import cats.effect.unsafe.implicits.global
+import cats.effect.{Deferred, IO, Ref}
 import fs2.Stream
 import io.circe.syntax.*
 import munit.CatsEffectSuite

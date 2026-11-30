@@ -8,6 +8,7 @@ import io.circe.syntax.*
 import munit.FunSuite
 
 import java.nio.charset.StandardCharsets
+
 import scala.jdk.StreamConverters.*
 
 /**
@@ -41,6 +42,19 @@ class DaemonLifecycleSpec extends FunSuite:
   private def isAlive(pid: Long): Boolean =
     Option(ProcessHandle.of(pid).orElse(null)).exists(_.isAlive)
 
+  /**
+   * C4 窄修（Gate F 批2 §五）：被测语义是进程控制（marker 持久化 / 陈旧回收 /
+   * reconcile / 端口探测），载体进程可换、断言逐字不动。POSIX 臂保持 `sleep` 逐字；
+   * Windows 臂 = `ping -n N 127.0.0.1`（headless 可用、≈1s/跳、destroyForcibly
+   * 可杀；`timeout /t` 因 stdin 重定向限制排除）—— 离线探针 P2 实证（evidence/
+   * FixtureCarrierProbe.out.txt）。
+   */
+  private def isWin: Boolean = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+
+  private def sleeperArgv(secs: Int): List[String] =
+    if isWin then List("ping", "-n", (secs + 1).toString, "127.0.0.1")
+    else List("sleep", secs.toString)
+
   private def markerMap(path: os.Path): Map[String, DaemonPidMarker] =
     if !os.exists(path) then Map.empty
     else
@@ -54,7 +68,7 @@ class DaemonLifecycleSpec extends FunSuite:
       val dir = tmpDir("marker-lifecycle")
       val markerFile = dir / "daemon-pids.json"
       val svc = new DaemonService(disp, markerFile)
-      val cfg = DaemonConfig("sleeper", "Sleeper", List("sleep", "30"))
+      val cfg = DaemonConfig("sleeper", "Sleeper", sleeperArgv(30))
       val state = svc.start(cfg).unsafeRunSync()
       assertEquals(state.status, DaemonStatus.Running)
       val pid = state.pid.getOrElse(fail("expected a pid"))
@@ -76,7 +90,7 @@ class DaemonLifecycleSpec extends FunSuite:
       val dir = tmpDir("marker-crash")
       val markerFile = dir / "daemon-pids.json"
       val svc = new DaemonService(disp, markerFile)
-      val cfg = DaemonConfig("crashy", "Crashy", List("sleep", "60"))
+      val cfg = DaemonConfig("crashy", "Crashy", sleeperArgv(60))
       val state = svc.start(cfg).unsafeRunSync()
       assertEquals(state.status, DaemonStatus.Running)
       assert(await(markerMap(markerFile).contains("crashy")))
@@ -108,14 +122,14 @@ class DaemonLifecycleSpec extends FunSuite:
       // recorded, then died without running its shutdown hook (SIGKILL).
       // No port configured — the reclaim works on pid+start-time alone and the
       // subsequent autoStart spawn is deterministic (no port-probe race).
-      val staleProc = new ProcessBuilder("sleep", "60").start()
+      val staleProc = new ProcessBuilder(sleeperArgv(60)*).start()
       val stalePid = staleProc.pid()
       val staleStart = staleProc.toHandle.info.startInstant().get().toEpochMilli
       val marker = DaemonPidMarker("web", stalePid, "Stale Web", None, staleStart)
       os.write(markerFile, DaemonPidMarkerFile(List(marker)).asJson.noSpaces, createFolders = true)
       assert(isAlive(stalePid), "precondition: stale process alive")
 
-      store.add(DaemonConfig("web", "Web", List("sleep", "30"), autoStart = true)).unsafeRunSync()
+      store.add(DaemonConfig("web", "Web", sleeperArgv(30), autoStart = true)).unsafeRunSync()
 
       val svc = new DaemonService(disp, markerFile)
       svc.autoStart(store).unsafeRunSync()
@@ -142,7 +156,7 @@ class DaemonLifecycleSpec extends FunSuite:
 
       // A live process the marker WRONGLY points at (pid reused / foreign):
       // startedAt is deliberately 60s in the past → start-time mismatch.
-      val foreign = new ProcessBuilder("sleep", "60").start()
+      val foreign = new ProcessBuilder(sleeperArgv(60)*).start()
       val foreignPid = foreign.pid()
       val wrongStart = System.currentTimeMillis() - 60000
       os.write(
@@ -151,7 +165,7 @@ class DaemonLifecycleSpec extends FunSuite:
         createFolders = true
       )
 
-      store.add(DaemonConfig("web", "Web", List("sleep", "30"), autoStart = true)).unsafeRunSync()
+      store.add(DaemonConfig("web", "Web", sleeperArgv(30), autoStart = true)).unsafeRunSync()
 
       val svc = new DaemonService(disp, markerFile)
       svc.autoStart(store).unsafeRunSync()
@@ -177,7 +191,7 @@ class DaemonLifecycleSpec extends FunSuite:
       val dir = tmpDir("reconcile-removed")
       val markerFile = dir / "daemon-pids.json"
       val store = new DaemonStore(dir / "daemons.json")
-      val cfg = DaemonConfig("web", "Web", List("sleep", "30"), autoStart = true)
+      val cfg = DaemonConfig("web", "Web", sleeperArgv(30), autoStart = true)
       store.add(cfg).unsafeRunSync()
 
       val svc = new DaemonService(disp, markerFile)
@@ -201,7 +215,7 @@ class DaemonLifecycleSpec extends FunSuite:
       val dir = tmpDir("reconcile-changed")
       val markerFile = dir / "daemon-pids.json"
       val store = new DaemonStore(dir / "daemons.json")
-      val oldCfg = DaemonConfig("web", "Web", List("sleep", "30"), autoStart = true)
+      val oldCfg = DaemonConfig("web", "Web", sleeperArgv(30), autoStart = true)
       store.add(oldCfg).unsafeRunSync()
 
       val svc = new DaemonService(disp, markerFile)
@@ -210,7 +224,7 @@ class DaemonLifecycleSpec extends FunSuite:
       assert(await(markerMap(markerFile).contains("web")))
 
       // Hot-edit: same id, different command.
-      val newCfg = oldCfg.copy(command = List("sleep", "45"))
+      val newCfg = oldCfg.copy(command = sleeperArgv(45))
       store.update("web", _ => newCfg).unsafeRunSync()
       svc.reconcile(store.load().unsafeRunSync()).unsafeRunSync()
 
@@ -230,7 +244,7 @@ class DaemonLifecycleSpec extends FunSuite:
       val dir = tmpDir("remove")
       val markerFile = dir / "daemon-pids.json"
       val store = new DaemonStore(dir / "daemons.json")
-      val cfg = DaemonConfig("web", "Web", List("sleep", "30"), autoStart = true)
+      val cfg = DaemonConfig("web", "Web", sleeperArgv(30), autoStart = true)
       store.add(cfg).unsafeRunSync()
 
       val svc = new DaemonService(disp, markerFile)
@@ -255,7 +269,7 @@ class DaemonLifecycleSpec extends FunSuite:
       ss.bind(new java.net.InetSocketAddress("127.0.0.1", 0))
       val port = ss.getLocalPort
       try
-        val state = svc.start(DaemonConfig("web", "Web", List("sleep", "30"), port = Some(port))).unsafeRunSync()
+        val state = svc.start(DaemonConfig("web", "Web", sleeperArgv(30), port = Some(port))).unsafeRunSync()
         assertEquals(state.status, DaemonStatus.Stopped, s"port $port is held by a real listener — must not spawn")
         assertEquals(state.portOpen, Some(true))
       finally ss.close()
@@ -277,7 +291,7 @@ class DaemonLifecycleSpec extends FunSuite:
           ss.bind(new java.net.InetSocketAddress("127.0.0.1", 0))
           ss.getLocalPort
         finally ss.close()
-      val state = svc.start(DaemonConfig("web", "Web", List("sleep", "30"), port = Some(port))).unsafeRunSync()
+      val state = svc.start(DaemonConfig("web", "Web", sleeperArgv(30), port = Some(port))).unsafeRunSync()
       assertEquals(state.status, DaemonStatus.Running, s"port $port is free — daemon must start (got $state)")
       svc.stopAll().unsafeRunSync()
     }

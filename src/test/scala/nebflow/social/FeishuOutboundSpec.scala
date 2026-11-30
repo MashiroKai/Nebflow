@@ -5,9 +5,8 @@ import io.circe.Json
 import munit.CatsEffectSuite
 import nebflow.bridge.BridgeContext
 import nebflow.gateway.NfFilePolicy
+import nebflow.shared.{AttachContract, SessionMeta}
 import nebflow.social.outbound.*
-import nebflow.shared.AttachContract
-import nebflow.shared.SessionMeta
 
 /**
  * Offline spec for the outbound rich-content definition layer + the Feishu text

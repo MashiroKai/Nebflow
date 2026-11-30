@@ -1,8 +1,8 @@
 package nebflow.core.tools
 
 import cats.effect.{IO, Ref}
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorRef, ActorSystem, AgentCommand, Behavior, Behaviors}
 import nebflow.core.processor.LoopGuard
@@ -98,7 +98,8 @@ class BashOverhaulEndToEndSpec extends CatsEffectSuite:
       .call(
         JsonObject("background_job_id" -> jobId.asJson, "timeout" -> 1.asJson),
         // Test-only 1ms minimum keeps sampling fast; production default is BashResilienceConfig.DefaultBackgroundWaitMinimumMs.
-        ctxOf(sid, 2000).copy(bashConfig = BashResilienceConfig(foregroundWaitBudgetMs = 2000, backgroundWaitMinimumMs = 1L))
+        ctxOf(sid, 2000)
+          .copy(bashConfig = BashResilienceConfig(foregroundWaitBudgetMs = 2000, backgroundWaitMinimumMs = 1L))
       )
       .map {
         case Right(out) => out

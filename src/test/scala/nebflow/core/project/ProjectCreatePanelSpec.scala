@@ -1,27 +1,12 @@
 package nebflow.core.project
 
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{Deferred, IO, Ref}
 import fs2.Stream
 import io.circe.Json
 import munit.CatsEffectSuite
-import nebflow.actor.{
-  AgentCommand,
-  InteractionAnswered,
-  InteractionHubCommand,
-  InteractionKind,
-  InteractionReply,
-  InteractionRequest,
-  rootSessionId
-}
-import nebflow.actor.{ActorRef, ActorSystem, Behavior, Behaviors}
+import nebflow.actor.{ActorRef, ActorSystem, AgentCommand, AgentDef, AgentKind, AgentRecord, Behavior, Behaviors, InteractionAnswered, InteractionHubCommand, InteractionKind, InteractionReply, InteractionRequest, rootSessionId}
 import nebflow.agent.*
-import nebflow.actor.{
-  AgentCommand,
-  AgentDef,
-  AgentKind,
-  AgentRecord
-} // W1 shim: main exported these from nebflow.agent (protocol/AgentState); the merge moved them to actor
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.{FileLockManager, NodeTools, ProjectTool, ToolContext}
 import nebflow.core.{RateLimiter, SessionStore}

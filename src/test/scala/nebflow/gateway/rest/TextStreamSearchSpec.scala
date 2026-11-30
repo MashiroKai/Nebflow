@@ -1,8 +1,7 @@
 package nebflow.gateway.rest
 
-import nebflow.gateway.*
-
 import munit.FunSuite
+import nebflow.gateway.*
 
 /**
  * Literal scanner of the text-stream search leg (design card §三.1 / §五 step ①).

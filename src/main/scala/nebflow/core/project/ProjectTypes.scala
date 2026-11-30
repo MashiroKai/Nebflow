@@ -1604,12 +1604,11 @@ final case class ProjectOrigin(
 
 object ProjectOrigin:
 
-  /** 字面 self 标记（= 编排权威本机）。 */
-  val Self: String = "self"
+  /** 字面 self 标记（= 编排权威本机；单源 = nebflow.shared.project.DeviceSelfMark）。 */
+  def Self: String = nebflow.shared.project.DeviceSelfMark.Self
 
   /** self 字面判据（`self` / 空 = 本机；其余按对端 deviceId 处理）。 */
-  def isSelfLiteral(device: String): Boolean =
-    device.trim.isEmpty || device.trim.equalsIgnoreCase(Self)
+  def isSelfLiteral(device: String): Boolean = nebflow.shared.project.DeviceSelfMark.isSelfLiteral(device)
 
   /**
    * codec（两键定形）：伴生对象 give ⇒ `ProjectDef` 的 ConfiguredCodec.derived

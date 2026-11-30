@@ -1,9 +1,8 @@
 package nebflow.gateway.auth
 
-import nebflow.gateway.{Credential, GatewaySessionStore, OwnerStore}
-
 import cats.effect.IO
 import munit.CatsEffectSuite
+import nebflow.gateway.{Credential, GatewaySessionStore, OwnerStore}
 
 import java.nio.file.Files
 

@@ -1,12 +1,11 @@
 package nebflow.gateway.console
 
-import nebflow.gateway.*
-
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 
 /**
  * 控制台单实例 · 接管注册表 spec（2026-10-27 批，设计稿
@@ -22,7 +21,8 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
 
   /** 假发送缝：connId → 已收帧列表（序即送达序）。 */
   private def fixture(enabled: Boolean = true): IO[(ConsoleTakeover, Ref[IO, List[(String, Json)]])] =
-    for sent <- Ref.of[IO, List[(String, Json)]](Nil)
+    for
+      sent <- Ref.of[IO, List[(String, Json)]](Nil)
       reg = new ConsoleTakeover(
         (connId, json) => sent.update(_.prepended((connId, json))),
         logger,
@@ -50,7 +50,8 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
   // ── A1 二进一踢：B fresh claim ⇒ owner 翻位 + A 活跃连接收 takeover 帧 ──
 
   test("A1 second fresh session takes over: owner flips, old owner's live conns get takeover frame"):
-    for (reg, sent) <- fixture()
+    for
+      (reg, sent) <- fixture()
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA))
       _ <- reg.onConnect(sidB, "conn-b1", Some(cidB))
       ownerNow <- reg.owner
@@ -65,7 +66,8 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
   // ── A2 刷新不自杀：同会话重连静默续位，零帧 ──
 
   test("A2 same-session reconnect (refresh) silently resumes: no frame, owner unchanged"):
-    for (reg, sent) <- fixture()
+    for
+      (reg, sent) <- fixture()
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA))
       _ <- reg.onConnect(sidA, "conn-a2", Some(cidA)) // 刷新后新连接（旧连接未及离场也无妨）
       ownerNow <- reg.owner
@@ -77,7 +79,8 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
   // ── A3 断线宽限不误踢：owner 掉线不摘位；同会话重连零帧 ──
 
   test("A3 owner drop never yields: disconnect keeps ownership, resume is silent"):
-    for (reg, sent) <- fixture()
+    for
+      (reg, sent) <- fixture()
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA))
       _ <- reg.onDisconnect("conn-a1") // 掉线（含 #960 判死回收路径）
       ownerAfterDrop <- reg.owner
@@ -96,7 +99,8 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
   // 未命中键整键丢弃 ⇒ 反向踢读空集 ⇒ 旧端无感继续看 =「重新接管不一定生效」）。
 
   test("A3b a session's disconnect must not wipe other sessions' conn ledger (reverse-kick targets survive)"):
-    for (reg, _) <- fixture()
+    for
+      (reg, _) <- fixture()
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA))
       _ <- reg.onConnect(sidB, "conn-b1", Some(cidB))
       _ <- reg.onDisconnect("conn-a1") // A 掉线（其键应整键摘除）
@@ -109,7 +113,8 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
   // ── A4 重新接管反向踢 ──
 
   test("A4 retake flips ownership back and reverse-kicks the new owner"):
-    for (reg, sent) <- fixture()
+    for
+      (reg, sent) <- fixture()
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA))
       _ <- reg.onConnect(sidB, "conn-b1", Some(cidB)) // B 接管，A 落 superseded
       replies <- Ref.of[IO, List[Json]](Nil)
@@ -133,7 +138,8 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
   // ── A5 旧主回连不反抢：pastOwner 重连落 superseded（本连接收帧，owner 不动）──
 
   test("A5 past-owner reconnect does NOT auto-reclaim: it lands superseded, owner untouched"):
-    for (reg, sent) <- fixture()
+    for
+      (reg, sent) <- fixture()
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA))
       _ <- reg.onConnect(sidB, "conn-b1", Some(cidB)) // B 接管
       _ <- reg.onDisconnect("conn-a1")
@@ -156,7 +162,8 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
   // ── A6 僵尸回收不触发提示：回收只摘连接账、无任何帧 ──
 
   test("A6 zombie recycle (disconnect of every conn) emits zero frames and keeps ownership"):
-    for (reg, sent) <- fixture()
+    for
+      (reg, sent) <- fixture()
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA))
       _ <- reg.onConnect(sidA, "conn-a2", Some(cidA))
       _ <- reg.onDisconnect("conn-a1") *> reg.onDisconnect("conn-a2") // 判死回收全场连接
@@ -171,7 +178,8 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
   // ── A4b HTTP 腿（接管必达批 2026-11-01 作者令①）：retakeBySession 同核翻位+反向踢 ──
 
   test("A4b http-leg retakeBySession flips ownership and reverse-kicks (same core as ws leg)"):
-    for (reg, sent) <- fixture()
+    for
+      (reg, sent) <- fixture()
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA))
       _ <- reg.onConnect(sidB, "conn-b1", Some(cidB)) // B 接管，A 落 superseded
       outcome <- reg.retakeBySession(sidA, Some(cidA))
@@ -189,7 +197,8 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
   // ── A4c HTTP 腿必达语义：本会话零活连接（ws 死/僵尸/重连窗）照样夺回 ──
 
   test("A4c http-leg retake lands even with NO live conn for the retaking session"):
-    for (reg, sent) <- fixture()
+    for
+      (reg, sent) <- fixture()
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA))
       _ <- reg.onConnect(sidB, "conn-b1", Some(cidB)) // B 接管
       _ <- reg.onDisconnect("conn-a1") // A 的 ws 死了（后台标签/僵尸回收）
@@ -208,7 +217,8 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
   // ── A4d already-owner 竞态腿：幂等成功零帧 ──
 
   test("A4d http-leg retake when already owner is idempotent Ok(0) with zero frames"):
-    for (reg, sent) <- fixture()
+    for
+      (reg, sent) <- fixture()
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA)) // A 即 owner
       outcome <- reg.retakeBySession(sidA, Some(cidA))
       ownerNow <- reg.owner
@@ -221,7 +231,8 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
   // ── A7 总闸关闭 = 现行为零漂移 ──
 
   test("A7 master switch off: registry is a full no-op (no claims, no frames)"):
-    for (reg, sent) <- fixture(enabled = false)
+    for
+      (reg, sent) <- fixture(enabled = false)
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA))
       _ <- reg.onConnect(sidB, "conn-b1", Some(cidB))
       replies <- Ref.of[IO, List[Json]](Nil)
@@ -237,15 +248,19 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
       assertEquals(ownerNow, None, "总闸关闭不记账")
       assertEquals(types, Nil, "零帧")
       assertEquals(replyList, Nil, "retake 亦 no-op（路由侧关闭时根本不拦截，双保险）")
-      assertEquals(httpOutcome, ConsoleTakeover.RetakeOutcome.Disabled: ConsoleTakeover.RetakeOutcome,
-        "总闸关闭 ⇒ HTTP 腿 Disabled")
+      assertEquals(
+        httpOutcome,
+        ConsoleTakeover.RetakeOutcome.Disabled: ConsoleTakeover.RetakeOutcome,
+        "总闸关闭 ⇒ HTTP 腿 Disabled"
+      )
       assertEquals(httpOwner, None)
       assertEquals(httpTypes, Nil, "HTTP 腿零帧零记账")
 
   // ── A8 Bearer 直通 + 帧形/判别函数钉 ──
 
   test("A8 unregistered conn (bearer rail bypass) retake is refused; frame shapes pinned"):
-    for (reg, sent) <- fixture()
+    for
+      (reg, sent) <- fixture()
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA))
       replies <- Ref.of[IO, List[Json]](Nil)
       _ <- reg.handleRetake("conn-ghost", j => replies.update(_.prepended(j))) // 未注册连接
@@ -271,7 +286,8 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
   // ── A9 fresh claim 对无活连接的旧主必胜（旧主不在场 = 推送尽力而为）──
 
   test("A9 fresh claim wins even when the incumbent has no live conn (best-effort push)"):
-    for (reg, sent) <- fixture()
+    for
+      (reg, sent) <- fixture()
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA))
       _ <- reg.onDisconnect("conn-a1") // 旧主已死（休眠/回收）
       _ <- reg.onConnect(sidC, "conn-c1", Some(cidC)) // 第三台进入
@@ -284,7 +300,8 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
   // ── A10 多标签同会话集体被踢 + retake 面向全会话广播 ──
 
   test("A10 takeover pushes reach every live conn of the displaced session"):
-    for (reg, sent) <- fixture()
+    for
+      (reg, sent) <- fixture()
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA))
       _ <- reg.onConnect(sidA, "conn-a2", Some(cidA)) // 同浏览器第二标签
       _ <- reg.onConnect(sidB, "conn-b1", Some(cidB))
@@ -292,40 +309,47 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
       a2Frames <- framesTo(sent, "conn-a2")
     yield
       assertEquals(aFrames.map(_.hcursor.downField("type").as[String].getOrElse("?")), List("takeover"))
-      assertEquals(a2Frames.map(_.hcursor.downField("type").as[String].getOrElse("?")), List("takeover"),
-        "同会话全部活跃连接都收接管帧（模态在两个标签都弹）")
+      assertEquals(
+        a2Frames.map(_.hcursor.downField("type").as[String].getOrElse("?")),
+        List("takeover"),
+        "同会话全部活跃连接都收接管帧（模态在两个标签都弹）"
+      )
 
   // ── B1 内容帧闸（2026-10-29 作者令四修 · 隐私面）：superseded 会话断喂内容帧 ──
 
   test("B1 content gate: superseded session stops receiving data frames; takeover protocol still passes"):
-    for (reg, _) <- fixture()
+    for
+      (reg, _) <- fixture()
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA))
       _ <- reg.onConnect(sidB, "conn-b1", Some(cidB)) // B 接管，A 落 superseded
-      msgOk   <- reg.gateFrame(hA, """{"type":"message","text":"hi"}""")
+      msgOk <- reg.gateFrame(hA, """{"type":"message","text":"hi"}""")
       deltaOk <- reg.gateFrame(hA, """{"type":"textDelta","text":"hi"}""")
-      listOk  <- reg.gateFrame(hA, """{"type":"sessionList","sessions":[]}""")
-      takeOk  <- reg.gateFrame(hA, """{"type":"takeover","at":1}""")
-      resOk   <- reg.gateFrame(hA, """{"type":"takeoverResult","ok":true}""")
-      badOk   <- reg.gateFrame(hA, "not-json")
+      listOk <- reg.gateFrame(hA, """{"type":"sessionList","sessions":[]}""")
+      takeOk <- reg.gateFrame(hA, """{"type":"takeover","at":1}""")
+      resOk <- reg.gateFrame(hA, """{"type":"takeoverResult","ok":true}""")
+      badOk <- reg.gateFrame(hA, "not-json")
     yield
       assert(!msgOk && !deltaOk && !listOk, "superseded：消息/流式/数据面帧一律断喂（隐私面）")
       assert(takeOk && resOk, "接管协议帧放行（重弹 superseded / retake 裁决回执）")
       assert(!badOk, "不可解析帧 fail-closed（隐私面宁断不放）")
 
   test("B2 content gate: owner session passes every frame"):
-    for (reg, _) <- fixture()
+    for
+      (reg, _) <- fixture()
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA))
       _ <- reg.onConnect(sidB, "conn-b1", Some(cidB)) // B 接管，但 A 仍问 B 自己的帧
       bMsg <- reg.gateFrame(hB, """{"type":"textDelta","text":"hi"}""")
     yield assert(bMsg, "owner 会话全放行（热路径零解析）")
 
   test("B3 content gate: master switch off is identity (zero drift)"):
-    for (reg, _) <- fixture(enabled = false)
+    for
+      (reg, _) <- fixture(enabled = false)
       gated <- reg.gateFrame(sidA, """{"type":"textDelta","text":"hi"}""")
     yield assert(gated, "总闸关闭 ⇒ 恒放行（未连接/未注册亦同）")
 
   test("B4 content gate: owner-unset connect window passes bootstrap frames"):
-    for (reg, _) <- fixture()
+    for
+      (reg, _) <- fixture()
       gated <- reg.gateFrame(sidA, """{"type":"serverConfig","version":"x"}""")
     yield assert(gated, "owner 未定（claim 前引导窗）⇒ 放行——首实例就位前不饿引导帧")
 
@@ -341,7 +365,7 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
       gated = (sid: String, inbox: Ref[IO, List[String]]) =>
         (text: String, isStream: Boolean) =>
           reg.gateFrame(sid, text).flatMap {
-            case true  => inbox.update(_ :+ text)
+            case true => inbox.update(_ :+ text)
             case false => IO.unit
           }
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA))
@@ -358,8 +382,11 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
       a2 <- aInbox.get
       b2 <- bInbox.get
     yield
-      assertEquals(a1.map(io.circe.parser.parse(_).flatMap(_.hcursor.downField("type").as[String]).getOrElse("?")),
-        List("takeover"), "superseded：内容帧断喂，唯 takeover 帧可达")
+      assertEquals(
+        a1.map(io.circe.parser.parse(_).flatMap(_.hcursor.downField("type").as[String]).getOrElse("?")),
+        List("takeover"),
+        "superseded：内容帧断喂，唯 takeover 帧可达"
+      )
       assertEquals(b1.length, 1, "owner（B）照常收到内容帧")
       assert(a2.exists(_.contains("secret-2")), "retake 后 owner 闸自动放开（A 收到新内容帧）")
       assert(b2.length == 1, "B 被反向踢后断喂（第二帧未达 B）")
@@ -374,7 +401,8 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
   // ═══════════════════════════════════════════════════════════════════════
 
   test("A11 single instance never sees a takeover frame (no self-conflict)"):
-    for (reg, sent) <- fixture()
+    for
+      (reg, sent) <- fixture()
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA))
       ownerNow <- reg.owner
       types <- typesOf(sent)
@@ -385,7 +413,8 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
   // ── A12 静默重座：同 clientId + **新会话 id** ⇒ 静默续位（旧口径的误报主链）──
 
   test("A12 silent reseat (same clientId, NEW session id) resumes silently — the false-positive root"):
-    for (reg, sent) <- fixture()
+    for
+      (reg, sent) <- fixture()
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA))
       // 会话过期 ⇒ ws.js remintHostSessionAndReload ⇒ 新会话兑换 ⇒ 同一浏览器新连接
       _ <- reg.onDisconnect("conn-a1")
@@ -399,7 +428,8 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
   // ── A13 后台恢复/刷新：同 clientId 重连、旧连接尚未离场 ⇒ 零帧 ──
 
   test("A13 background resume / refresh: same clientId reconnect with stale conn alive stays silent"):
-    for (reg, sent) <- fixture()
+    for
+      (reg, sent) <- fixture()
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA))
       _ <- reg.onConnect(sidA, "conn-a2", Some(cidA)) // 旧连接未及离场（刷新竞态窗）
       ownerNow <- reg.owner
@@ -413,7 +443,8 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
   // ── A14 真抢占：两个可证不同的 clientId ⇒ 必须提示，且让出的是**旧的**那个 ──
 
   test("A14 genuine takeover: two distinct clientIds ⇒ takeover frame to the OLD client only"):
-    for (reg, sent) <- fixture()
+    for
+      (reg, sent) <- fixture()
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA))
       _ <- reg.onConnect(sidB, "conn-b1", Some(cidB)) // 另一台浏览器
       ownerNow <- reg.owner
@@ -421,14 +452,18 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
       bFrames <- framesTo(sent, "conn-b1")
     yield
       assertEquals(ownerNow, Some("c:" + cidB), "最后写入者胜")
-      assertEquals(aFrames.map(_.hcursor.downField("type").as[String].getOrElse("?")), List("takeover"),
-        "被让出的是旧客户端（A 收 takeover 帧）")
+      assertEquals(
+        aFrames.map(_.hcursor.downField("type").as[String].getOrElse("?")),
+        List("takeover"),
+        "被让出的是旧客户端（A 收 takeover 帧）"
+      )
       assertEquals(bFrames, Nil, "接管方零帧（它不是被踢的一方）")
 
   // ── A15 身份不可证 ⇒ 不提示不踢（假阴性可接受，假阳性不可接受）──
 
   test("A15 undecidable identity (either side without clientId) never prompts and never kicks"):
-    for (reg, sent) <- fixture()
+    for
+      (reg, sent) <- fixture()
       // ① 新任一方无 clientId（老缓存页）
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA))
       _ <- reg.onConnect(sidB, "conn-b1", None)
@@ -473,7 +508,8 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
   // ── A17 内容帧闸跟身份走：可证不同才断喂；不可证照常放行 ──
 
   test("A17 content gate follows identity: proven-different gated, unprovable passes"):
-    for (reg, _) <- fixture()
+    for
+      (reg, _) <- fixture()
       _ <- reg.onConnect(sidA, "conn-a1", Some(cidA))
       _ <- reg.onConnect(sidB, "conn-b1", Some(cidB)) // B 接管，A superseded（可证不同）
       aMsg <- reg.gateFrame("c:" + cidA, """{"type":"textDelta","text":"hi"}""")

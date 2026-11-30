@@ -1,12 +1,12 @@
 package nebflow.neblink
 
+import munit.FunSuite
 import nebflow.neblink.core.*
 import nebflow.neblink.logto.*
 
-import munit.FunSuite
-
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
+
 import scala.jdk.CollectionConverters.*
 
 /**

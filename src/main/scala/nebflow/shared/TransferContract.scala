@@ -112,7 +112,8 @@ object TransferContract:
             case None =>
               ResumeDecision.StartFresh(
                 supported = false,
-                reason = s"server reported receivedBytes=$totalBytes without wholeSha256; cannot verify integrity without re-uploading"
+                reason =
+                  s"server reported receivedBytes=$totalBytes without wholeSha256; cannot verify integrity without re-uploading"
               )
         case Some(received) =>
           ResumeDecision.ResumeAt(received)

@@ -181,7 +181,8 @@ class DelegateCancelTombstoneSettledSpec extends FunSuite:
     seedSettledRoundFile()
     assert(DelegateVisibility.readOf(id).settled)
 
-    val verdict = SessionResumption.judge(DelegateRegistry.find(id).get, transcriptLoadError = None, transcriptMessages = 3)
+    val verdict =
+      SessionResumption.judge(DelegateRegistry.find(id).get, transcriptLoadError = None, transcriptMessages = 3)
     verdict match
       case SessionResumption.Verdict.Refuse(reason) =>
         assert(reason.contains("cancel tombstone"), reason)

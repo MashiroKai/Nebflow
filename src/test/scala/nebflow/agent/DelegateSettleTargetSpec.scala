@@ -1,10 +1,9 @@
 package nebflow.agent
 
-import cats.effect.IO
-import cats.effect.Ref
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorPath, AgentRecord, ActorRef, AgentCommand, AgentEvent, AgentKind}
+import nebflow.actor.{ActorPath, ActorRef, AgentCommand, AgentEvent, AgentKind, AgentRecord}
 
 import scala.concurrent.duration.FiniteDuration
 

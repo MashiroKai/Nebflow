@@ -2,9 +2,7 @@ package nebflow.agent
 
 import munit.FunSuite
 import nebflow.actor.AgentDef
-import nebflow.core.tools.ExternalToolConfig
-import nebflow.core.tools.ScriptTool
-import nebflow.core.tools.ToolRegistry
+import nebflow.core.tools.{ExternalToolConfig, ScriptTool, ToolRegistry}
 import nebflow.llm.ToolLoadMode
 import nebflow.shared.AgentModelConfig
 
@@ -33,8 +31,14 @@ class DynamicToolLoadWiringSpec extends FunSuite:
       buildAllowedToolSet(defn, isFlowNode = isFlowNode)
 
     def roleAllowed(defn: AgentDef, role: String): Set[String] =
-      buildAllowedToolSet(defn, isFlowNode = role == "flow", isDispatcher = role == "dispatcher",
-        delegateSession = role == "delegate", askSession = role == "ask", askGitViz = role == "ask-gitviz")
+      buildAllowedToolSet(
+        defn,
+        isFlowNode = role == "flow",
+        isDispatcher = role == "dispatcher",
+        delegateSession = role == "delegate",
+        askSession = role == "ask",
+        askGitViz = role == "ask-gitviz"
+      )
 
   private val probe = "mcp__plugin_dynload_probe__probe_tool"
 

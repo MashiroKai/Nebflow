@@ -1,8 +1,7 @@
 package nebflow.llm.providers
 
-import cats.effect.IO
-import cats.effect.Ref
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import munit.FunSuite
 import nebflow.llm.SendMessageParams

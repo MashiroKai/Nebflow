@@ -1,13 +1,12 @@
 package nebflow.gateway.auth
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.agent.SharedResources
+import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{NebflowServiceConfig, ServiceLlmConfig}
 import org.http4s.*

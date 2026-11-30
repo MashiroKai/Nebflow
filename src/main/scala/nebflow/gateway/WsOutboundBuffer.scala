@@ -12,29 +12,34 @@ private[gateway] final class WsOutboundBuffer private (
   import WsOutboundBuffer.*
 
   def enqueue(frame: WebSocketFrame, isStream: Boolean): IO[Result] =
-    IO.uncancelable { _ => state.modify { s =>
-      val entry = (frame, isStream)
-      if s.frames.size < capacity then (s.copy(frames = s.frames :+ entry), (Accepted, Some(s.ready)))
-      else if isStream then
-        val index = s.frames.indexWhere(_._2)
-        if index >= 0 then
-          (s.copy(frames = s.frames.patch(index, Nil, 1) :+ entry), (Evicted, None))
-        else (s, (Full, None))
-      else (s, (Full, None))
-    }.flatMap { case (result, wake) => wake.traverse_(_.complete(()).void).as(result) } }
+    IO.uncancelable { _ =>
+      state
+        .modify { s =>
+          val entry = (frame, isStream)
+          if s.frames.size < capacity then (s.copy(frames = s.frames :+ entry), (Accepted, Some(s.ready)))
+          else if isStream then
+            val index = s.frames.indexWhere(_._2)
+            if index >= 0 then (s.copy(frames = s.frames.patch(index, Nil, 1) :+ entry), (Evicted, None))
+            else (s, (Full, None))
+          else (s, (Full, None))
+        }
+        .flatMap { case (result, wake) => wake.traverse_(_.complete(()).void).as(result) }
+    }
 
   def take: IO[WebSocketFrame] =
     Deferred[IO, Unit].flatMap { nextReady =>
-      state.modify { s =>
-        s.frames.headOption match
-          case Some((frame, _)) =>
-            val rest = s.frames.tail
-            (s.copy(frames = rest, ready = if rest.isEmpty then nextReady else s.ready), Right(frame))
-          case None => (s, Left(s.ready))
-      }.flatMap {
-        case Right(frame) => IO.pure(frame)
-        case Left(ready) => ready.get *> take
-      }
+      state
+        .modify { s =>
+          s.frames.headOption match
+            case Some((frame, _)) =>
+              val rest = s.frames.tail
+              (s.copy(frames = rest, ready = if rest.isEmpty then nextReady else s.ready), Right(frame))
+            case None => (s, Left(s.ready))
+        }
+        .flatMap {
+          case Right(frame) => IO.pure(frame)
+          case Left(ready) => ready.get *> take
+        }
     }
 
 private[gateway] object WsOutboundBuffer:

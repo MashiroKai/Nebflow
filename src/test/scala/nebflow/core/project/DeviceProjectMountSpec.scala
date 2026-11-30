@@ -1,7 +1,6 @@
 package nebflow.core.project
 
-import cats.effect.IO
-import cats.effect.Ref
+import cats.effect.{IO, Ref}
 import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.actor.*
@@ -13,6 +12,7 @@ import nebflow.core.tools.RemoteExecutor
 import nebflow.shared.*
 
 import java.nio.file.Files
+
 import scala.concurrent.duration.*
 
 /**
@@ -142,7 +142,7 @@ class DeviceProjectMountSpec extends CatsEffectSuite:
         compactThresholdRatio: Option[Double] = None,
         sessionDevice: Option[String] = None,
         sessionDeviceWorkspace: Option[String] = None,
-        projectBinding: Option[nebflow.core.project.ProjectBinding] = None
+        projectBinding: Option[nebflow.shared.project.ProjectBinding] = None
       ): Behavior[AgentCommand] = throw boom
       def agentRegistry: Ref[IO, Map[String, AgentRecord]] = throw boom
       def processingSessionIds: IO[List[String]] = throw boom

@@ -1,7 +1,5 @@
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
@@ -9,6 +7,7 @@ import munit.CatsEffectSuite
 import nebflow.actor.ActorSystem
 import nebflow.agent.{SharedResources, SpecResources, StubLlm}
 import nebflow.core.project.*
+import nebflow.gateway.*
 import nebflow.service.ConfigService
 import nebflow.shared.{NebflowLogger, PathUtil}
 

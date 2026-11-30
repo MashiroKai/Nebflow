@@ -2,6 +2,7 @@ package nebflow.gateway
 
 /** The session subject comes only from a validated ViaSession credential, never a client frame. */
 private[gateway] object BrowserTakeoverAuth:
+
   def validOrigin(origin: Option[String], expectedAuthority: String, allowed: Set[String]): Boolean =
     origin.exists { value =>
       try
@@ -11,7 +12,9 @@ private[gateway] object BrowserTakeoverAuth:
           uri.getUserInfo == null && (uri.getRawPath == null || uri.getRawPath.isEmpty) &&
           uri.getRawQuery == null && uri.getRawFragment == null
         val canonical = HealthRoutes.canonicalOrigin(value)
-        valid && canonical.exists(o => allowed.contains(o) || HealthRoutes.canonicalOrigin(s"$scheme://$expectedAuthority").contains(o))
+        valid && canonical.exists(o =>
+          allowed.contains(o) || HealthRoutes.canonicalOrigin(s"$scheme://$expectedAuthority").contains(o)
+        )
       catch case _: Exception => false
     }
 

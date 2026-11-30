@@ -70,26 +70,26 @@ object ExecutorRoleGate:
 
   /** Nothing installed yet: spec trees / non-boot consumers. Allow (zero-regression). */
   case object Uninstalled extends State:
-    val allowed: Boolean          = true
-    val roleWire: Option[String]  = None
-    val statusWire: String        = "uninstalled"
-    val reason: String            = ""
-    val sinceMs: Long             = 0L
+    val allowed: Boolean = true
+    val roleWire: Option[String] = None
+    val statusWire: String = "uninstalled"
+    val reason: String = ""
+    val sinceMs: Long = 0L
 
   /** Autonomy allowed: unregistered legacy standalone, or registered standalone/primary. */
   final case class Open(role: String, sinceMs: Long) extends State:
-    val allowed: Boolean          = true
-    val roleWire: Option[String]  = Some(role)
-    val statusWire: String        = role
-    val reason: String            = ""
+    val allowed: Boolean = true
+    val roleWire: Option[String] = Some(role)
+    val statusWire: String = role
+    val reason: String = ""
     def withSince(ms: Long): Open = copy(sinceMs = ms)
 
   /** Autonomy refused: follower/migrating, device_mismatch, invalid, resolve_failed. */
   final case class Closed(status: String, reason: String, sinceMs: Long) extends State:
-    val allowed: Boolean                    = false
-    val roleWire: Option[String]            = None
-    val statusWire: String                  = status
-    def withSince(ms: Long): Closed         = copy(sinceMs = ms)
+    val allowed: Boolean = false
+    val roleWire: Option[String] = None
+    val statusWire: String = status
+    def withSince(ms: Long): Closed = copy(sinceMs = ms)
 
   /** Pure mapping from a role resolution to gate state (primitives only — core must not import nebflow.social). */
   def forResolution(
@@ -99,10 +99,8 @@ object ExecutorRoleGate:
     reasonOpt: Option[String],
     nowMs: Long = System.currentTimeMillis()
   ): State =
-    if allowed then
-      Open(roleWire.filter(_.nonEmpty).getOrElse("standalone"), nowMs)
-    else
-      Closed(statusWire, reasonOpt.getOrElse("instance role closes autonomous capability on this executor"), nowMs)
+    if allowed then Open(roleWire.filter(_.nonEmpty).getOrElse("standalone"), nowMs)
+    else Closed(statusWire, reasonOpt.getOrElse("instance role closes autonomous capability on this executor"), nowMs)
 
   /** Fail-closed state used when the role record itself cannot be resolved. */
   def failClosed(nowMs: Long = System.currentTimeMillis()): State =
@@ -114,10 +112,10 @@ object ExecutorRoleGate:
 
   // ── audit ────────────────────────────────────────────────────────────────
   private var auditRootOpt: Option[os.Path] = None
-  private val auditLock                     = new Object
-  private val lastAuditMs                   = new ConcurrentHashMap[String, java.lang.Long]()
-  private val DenialThrottleMs              = 1000L   // per (event, site): retry loops must not flood the journal
-  private val SkipThrottleMs                = 30000L  // per-cycle skips (scheduler poll) stay quiet
+  private val auditLock = new Object
+  private val lastAuditMs = new ConcurrentHashMap[String, java.lang.Long]()
+  private val DenialThrottleMs = 1000L // per (event, site): retry loops must not flood the journal
+  private val SkipThrottleMs = 30000L // per-cycle skips (scheduler poll) stay quiet
 
   private def auditFile: Option[os.Path] = auditRootOpt.map(_ / "role-gate-audit.jsonl")
 
@@ -127,15 +125,15 @@ object ExecutorRoleGate:
         case None => ()
         case Some(f) =>
           val row = Json.obj(
-            "ts"        -> System.currentTimeMillis().asJson,
-            "event"     -> event.asJson,
-            "allowed"   -> st.allowed.asJson,
-            "status"    -> st.statusWire.asJson,
-            "role"      -> st.roleWire.asJson,
-            "sinceMs"   -> st.sinceMs.asJson,
-            "site"      -> site.asJson,
-            "reason"    -> st.reason.asJson,
-            "detail"    -> detail
+            "ts" -> System.currentTimeMillis().asJson,
+            "event" -> event.asJson,
+            "allowed" -> st.allowed.asJson,
+            "status" -> st.statusWire.asJson,
+            "role" -> st.roleWire.asJson,
+            "sinceMs" -> st.sinceMs.asJson,
+            "site" -> site.asJson,
+            "reason" -> st.reason.asJson,
+            "detail" -> detail
           )
           try os.write.append(f, row.noSpaces + "\n", createFolders = true)
           catch case _: Exception => () // audit must never break the gate decision path
@@ -143,9 +141,9 @@ object ExecutorRoleGate:
 
   /** Throttled denial/skip record: first hit always writes; repeats inside the window are dropped. */
   private def auditThrottled(event: String, st: State, site: String, throttleMs: Long, detail: Json = Json.Null): Unit =
-    val key     = s"$event|$site|$st"
-    val now     = System.currentTimeMillis()
-    val prev    = lastAuditMs.get(key)
+    val key = s"$event|$site|$st"
+    val now = System.currentTimeMillis()
+    val prev = lastAuditMs.get(key)
     if prev == null || now - prev.longValue() >= throttleMs then
       lastAuditMs.put(key, java.lang.Long.valueOf(now))
       writeAudit(event, st, site, detail)
@@ -158,7 +156,9 @@ object ExecutorRoleGate:
     auditRootOpt = Some(dataRoot)
     val event = if prev == Uninstalled then "install" else "refresh"
     writeAudit(event, next, site = "gate", detail = Json.obj("previous" -> prev.statusWire.asJson))
-    logger.info(s"executor role gate: $event -> ${next.statusWire} (allowed=${next.allowed}, previous=${prev.statusWire})")
+    logger.info(
+      s"executor role gate: $event -> ${next.statusWire} (allowed=${next.allowed}, previous=${prev.statusWire})"
+    )
 
   /** Promote arm shorthand: open for the given role wire name. */
   def openAs(role: String, dataRoot: os.Path): Unit = install(Open(role, System.currentTimeMillis()), dataRoot)
@@ -169,8 +169,8 @@ object ExecutorRoleGate:
 
   // ── consultation ────────────────────────────────────────────────────────
 
-  def current: State    = state.get
-  def allowed: Boolean  = current.allowed
+  def current: State = state.get
+  def allowed: Boolean = current.allowed
 
   /** IO-context check: raises [[ExecutorRoleDenied]] when closed; unit otherwise. Audits denials. */
   def check(site: String): IO[Unit] =
@@ -199,13 +199,13 @@ object ExecutorRoleGate:
   def statusJson: Json =
     val st = state.get
     Json.obj(
-      "gate"       -> "executor-role".asJson,
-      "allowed"    -> st.allowed.asJson,
-      "status"     -> st.statusWire.asJson,
-      "role"       -> st.roleWire.asJson,
-      "reason"     -> (if st.reason.isEmpty then Json.Null else st.reason.asJson),
-      "installed"  -> (st != Uninstalled).asJson,
-      "sinceMs"    -> (if st == Uninstalled then Json.Null else st.sinceMs.asJson)
+      "gate" -> "executor-role".asJson,
+      "allowed" -> st.allowed.asJson,
+      "status" -> st.statusWire.asJson,
+      "role" -> st.roleWire.asJson,
+      "reason" -> (if st.reason.isEmpty then Json.Null else st.reason.asJson),
+      "installed" -> (st != Uninstalled).asJson,
+      "sinceMs" -> (if st == Uninstalled then Json.Null else st.sinceMs.asJson)
     )
 
   /** Test hook: reset to Uninstalled. Specs MUST call this in their finally. Not used by production code. */

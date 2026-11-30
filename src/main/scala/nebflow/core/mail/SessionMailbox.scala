@@ -271,8 +271,12 @@ object SessionMailbox:
           if conflicting then
             logger.errorSync(
               s"SessionMailbox: identity '$identity' for '$recipientSid' is already consumed/taken with a DIFFERENT " +
-                s"payload fingerprint (incoming=$payloadPrint${if tombPrints.nonEmpty then s", tombstone=${tombPrints.head}" else ""}" +
-                s"${if takenPrints.nonEmpty then s", taken=${takenPrints.mkString(",")}" else ""}) — forcing enqueue as " +
+                s"payload fingerprint (incoming=$payloadPrint${
+                    if tombPrints.nonEmpty then s", tombstone=${tombPrints.head}" else ""
+                  }" +
+                s"${
+                    if takenPrints.nonEmpty then s", taken=${takenPrints.mkString(",")}" else ""
+                  }) — forcing enqueue as " +
                 s"'$effectiveIdentity' (new content must never be swallowed by an old tombstone)"
             )
           val takenEff = if conflicting then takenHitOf(effectiveIdentity) else takenAtRequested
@@ -509,6 +513,7 @@ object SessionMailbox:
   )
 
   object Delivered:
+
     given Encoder[Delivered] = Encoder.instance(d =>
       Json.obj(
         "v" -> d.v.asJson,

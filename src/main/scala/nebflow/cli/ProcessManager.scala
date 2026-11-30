@@ -81,14 +81,20 @@ object ProcessManager:
       val self = ProcessHandle.current().pid()
       val root = PathUtil.dataRoot.toString
       val recorded = readPid()
-      ProcessHandle.allProcesses().iterator().asScala.map(_.pid()).filter { pid =>
-        pid != self && (StaleProcessGuard.readCommandLine(pid) match
-          case Some(cmd) if StaleProcessGuard.isNebflowCommandLine(cmd) =>
-            InstanceScope.proveHome(Some(cmd), pid, root, recorded) match
-              case InstanceScope.HomeProof.Same(_, _) => true
-              case _ => false
-          case _ => false)
-      }.toList
+      ProcessHandle
+        .allProcesses()
+        .iterator()
+        .asScala
+        .map(_.pid())
+        .filter { pid =>
+          pid != self && (StaleProcessGuard.readCommandLine(pid) match
+            case Some(cmd) if StaleProcessGuard.isNebflowCommandLine(cmd) =>
+              InstanceScope.proveHome(Some(cmd), pid, root, recorded) match
+                case InstanceScope.HomeProof.Same(_, _) => true
+                case _ => false
+            case _ => false)
+        }
+        .toList
     catch case _: Exception => Nil
 
   sealed trait StopOutcome
@@ -396,68 +402,64 @@ object ProcessManager:
           s"command line (${StaleProcessGuard.truncate(cmd)}) — refusing; this gate is not bypassable " +
           "with --force (dev host instances are managed by their own session)"
       )
-    else {
-    // Ownership gate (piece 2): only launcher-started instances are managed
-    // by default; --force skips this gate only, --tree also unlocks it and
-    // extends the kill set. Piece 1 and the hard gate are never bypassed.
-    val startedBy = PidMeta.read().map(_.startedBy).getOrElse(PidMeta.StartedByUnknown)
-    if startedBy != PidMeta.StartedByLauncher && !opts.force && !opts.tree then
-      val hint = startedBy match
-        case PidMeta.StartedBySbt =>
-          "instance was started by an sbt session — stop it there, or rerun with --tree (kills the sbt chain) or --force"
-        case PidMeta.StartedByRestartScript =>
-          "instance was started by nebflow-restart.sh — use that script to manage it, or rerun with --tree/--force"
-        case _ =>
-          "instance ownership is unknown — rerun with --tree or --force if you really own this process"
-      StopOutcome.Refused(s"refusing to stop pid $pid: $hint")
-    else {
-    val targetsEither =
-      if opts.tree then treeTargets(pid, deps)
-      else Right((List(pid), None))
-    targetsEither match
-      case Left(refusal) =>
-        StopOutcome.Refused(s"refusing tree stop of pid $pid: $refusal")
-      case Right((targets, declaration)) =>
-        // Restart/update safety: never escalate a graceful stop to SIGKILL.
-        // A draining child may be doing user work; preserve the running service
-        // and fail closed if it does not exit within the grace window.
-        targets.foreach(deps.destroy)
-        val gracefulDied = waitUntil(deps, pid, deps.graceTimeoutMs)
-        if !gracefulDied then StopOutcome.Failed(s"process $pid did not exit after graceful stop; left running")
-        else {
-        // Piece 3: port-release confirmation from the TARGET pid's own
-        // listener set. Empty after death (or lsof unavailable) = released /
-        // fail-open — a broken probe never blocks a stop.
-        val remaining = deps.listeningPortsOf(pid)
-        val busy =
-          if remaining.nonEmpty then
-            val deadline = System.currentTimeMillis() + deps.drainTimeoutMs
-            var active = remaining.filter(deps.listenerAlive)
-            while active.nonEmpty && System.currentTimeMillis() < deadline do
-              if deps.pollMs > 0 then Thread.sleep(deps.pollMs)
-              active = remaining.filter(deps.listenerAlive)
-            active
-          else remaining
-        if busy.nonEmpty then StopOutcome.Failed(s"ports still served after stop: ${busy.mkString(", ")}")
-        else {
-        // Post-stop sweep (cli-lifecycle round2): the pid file names ONE process;
-        // a same-home stand jar that is still alive keeps its jar locked and is
-        // a residue, not a successful stop. Residue ⇒ Failed with the PIDs listed.
-        val residue = waitSweep(deps)
-        if residue.nonEmpty then
-          StopOutcome.Failed(
-            s"stopped pid $pid, but same-home ${nebflow.shared.Branding.productName} process(es) still running: " +
-              s"pids ${residue.mkString(", ")} (their jars stay locked; stop them and re-run)"
-          )
-        else
-          removePid()
-          val base = declaration.getOrElse(s"${nebflow.shared.Branding.productName} stopped (pid $pid)")
-          StopOutcome.Stopped(degradedVia.fold(base)(via => s"$base — identity via degraded chain: $via"))
-        }
-        }
-    end match
-    }
-    }
+    else
+      // Ownership gate (piece 2): only launcher-started instances are managed
+      // by default; --force skips this gate only, --tree also unlocks it and
+      // extends the kill set. Piece 1 and the hard gate are never bypassed.
+      val startedBy = PidMeta.read().map(_.startedBy).getOrElse(PidMeta.StartedByUnknown)
+      if startedBy != PidMeta.StartedByLauncher && !opts.force && !opts.tree then
+        val hint = startedBy match
+          case PidMeta.StartedBySbt =>
+            "instance was started by an sbt session — stop it there, or rerun with --tree (kills the sbt chain) or --force"
+          case PidMeta.StartedByRestartScript =>
+            "instance was started by nebflow-restart.sh — use that script to manage it, or rerun with --tree/--force"
+          case _ =>
+            "instance ownership is unknown — rerun with --tree or --force if you really own this process"
+        StopOutcome.Refused(s"refusing to stop pid $pid: $hint")
+      else
+        val targetsEither =
+          if opts.tree then treeTargets(pid, deps)
+          else Right((List(pid), None))
+        targetsEither match
+          case Left(refusal) =>
+            StopOutcome.Refused(s"refusing tree stop of pid $pid: $refusal")
+          case Right((targets, declaration)) =>
+            // Restart/update safety: never escalate a graceful stop to SIGKILL.
+            // A draining child may be doing user work; preserve the running service
+            // and fail closed if it does not exit within the grace window.
+            targets.foreach(deps.destroy)
+            val gracefulDied = waitUntil(deps, pid, deps.graceTimeoutMs)
+            if !gracefulDied then StopOutcome.Failed(s"process $pid did not exit after graceful stop; left running")
+            else
+              // Piece 3: port-release confirmation from the TARGET pid's own
+              // listener set. Empty after death (or lsof unavailable) = released /
+              // fail-open — a broken probe never blocks a stop.
+              val remaining = deps.listeningPortsOf(pid)
+              val busy =
+                if remaining.nonEmpty then
+                  val deadline = System.currentTimeMillis() + deps.drainTimeoutMs
+                  var active = remaining.filter(deps.listenerAlive)
+                  while active.nonEmpty && System.currentTimeMillis() < deadline do
+                    if deps.pollMs > 0 then Thread.sleep(deps.pollMs)
+                    active = remaining.filter(deps.listenerAlive)
+                  active
+                else remaining
+              if busy.nonEmpty then StopOutcome.Failed(s"ports still served after stop: ${busy.mkString(", ")}")
+              else
+                // Post-stop sweep (cli-lifecycle round2): the pid file names ONE process;
+                // a same-home stand jar that is still alive keeps its jar locked and is
+                // a residue, not a successful stop. Residue ⇒ Failed with the PIDs listed.
+                val residue = waitSweep(deps)
+                if residue.nonEmpty then
+                  StopOutcome.Failed(
+                    s"stopped pid $pid, but same-home ${nebflow.shared.Branding.productName} process(es) still running: " +
+                      s"pids ${residue.mkString(", ")} (their jars stay locked; stop them and re-run)"
+                  )
+                else
+                  removePid()
+                  val base = declaration.getOrElse(s"${nebflow.shared.Branding.productName} stopped (pid $pid)")
+                  StopOutcome.Stopped(degradedVia.fold(base)(via => s"$base — identity via degraded chain: $via"))
+        end match
 
   end stopVerified
 

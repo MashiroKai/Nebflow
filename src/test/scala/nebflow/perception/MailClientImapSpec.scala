@@ -3,11 +3,12 @@ package nebflow.perception
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
-import scala.concurrent.duration.*
 
-import java.net.{InetAddress, ServerSocket, Socket}
 import java.io.{BufferedReader, InputStreamReader, PrintStream}
+import java.net.{InetAddress, ServerSocket, Socket}
 import java.util.concurrent.atomic.AtomicBoolean
+
+import scala.concurrent.duration.*
 
 /**
  * IMAP 判定 spec（报障 2026-10-28：「连接邮箱」把 SELECT 的成功响应当错误

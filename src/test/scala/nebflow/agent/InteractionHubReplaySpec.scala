@@ -4,9 +4,9 @@ import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import munit.CatsEffectSuite
+import nebflow.actor.{InteractionAnswered, InteractionHubCommand, InteractionKind, InteractionReply, InteractionRequest}
 
 import scala.concurrent.duration.*
-import nebflow.actor.{InteractionAnswered, InteractionHubCommand, InteractionKind, InteractionReply, InteractionRequest}
 
 /**
  * 刷新存活（2026-09-03，#43 同任务域补充 case）— pending AskUser 在浏览器刷新

@@ -10,6 +10,7 @@ import sttp.client4.httpclient.fs2.HttpClientFs2Backend
 
 import java.net.InetSocketAddress
 import java.util.concurrent.CountDownLatch
+
 import scala.concurrent.duration.*
 
 /**

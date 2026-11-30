@@ -4,11 +4,11 @@ import cats.effect.{IO, Ref}
 import io.circe.JsonObject
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorRef, AgentCommand, ActorSystem, AgentRecord, Behavior, Behaviors}
+import nebflow.actor.{ActorRef, ActorSystem, AgentCommand, AgentRecord, Behavior, Behaviors}
 import nebflow.agent.{AgentLibrary, CompactionQueueStore, SharedResources}
-import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.{FallbackAttempt, LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
 

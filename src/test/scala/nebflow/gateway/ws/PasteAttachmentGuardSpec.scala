@@ -1,8 +1,7 @@
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-
 import munit.FunSuite
+import nebflow.gateway.*
 
 /**
  * P1 2026-08-27 paste-attachment-loss regression guard.

@@ -1,15 +1,14 @@
 package nebflow.gateway.rest
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.agent.SharedResources
 import nebflow.core.compact.HistoryArchiver
-import nebflow.core.project.{ProjectStore, ProjectRuntimeRegistry}
+import nebflow.core.project.{ProjectRuntimeRegistry, ProjectStore}
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
+import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{NebflowServiceConfig, PathUtil, ServiceLlmConfig, ThinkingConfig}
 import org.http4s.*

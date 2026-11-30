@@ -3,11 +3,12 @@ package nebflow.llm
 import cats.effect.IO
 import cats.effect.kernel.Ref
 import munit.CatsEffectSuite
-import nebflow.db.{Db, DbConfig, DbHandle, ReadResult}
 import nebflow.db.format.GuardDocs
+import nebflow.db.{Db, DbConfig, DbHandle, ReadResult}
 import nebflow.shared.*
 
 import java.nio.file.{Files, Path}
+
 import scala.concurrent.duration.*
 
 /**

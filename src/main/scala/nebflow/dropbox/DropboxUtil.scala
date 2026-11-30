@@ -145,19 +145,8 @@ object DropboxUtil:
   /** 「缺省 Downloads」的**字面形态** —— 与历史 relay 腿写法逐字一致（`~` 由**接收端**展开）。 */
   val RelayDefaultDirTilde: String = "~/Downloads"
 
-  /**
-   * 第 k 候选名（k=0 ⇒ 裸名；k=1 ⇒ 历史冲突口径；k≥2 ⇒ 序号后缀）。**纯函数，不触盘**。
-   *
-   * k=1 与历史口径**逐字符一致** ⇒ 历史名形态、既有 spec 的形态断言全部不变；
-   * 新序号后缀（`_<k>`）只在**第二次以上**冲突时出现。
-   */
-  def finalNameCandidate(fileName: String, k: Int, now: ZonedDateTime): String =
-    if k == 0 then fileName
-    else
-      val dot = fileName.lastIndexOf('.')
-      val (base, ext) = if dot > 0 then (fileName.substring(0, dot), fileName.substring(dot)) else (fileName, "")
-      val ts = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss").format(now)
-      if k == 1 then s"${base}_$ts$ext" else s"${base}_${ts}_$k$ext"
+  // #3491 M2 层修复：finalNameCandidate / occupyConflictFreeName 上提至
+  // nebflow.core.xfer.XferDigest 单源（算名点保持单源；见下方 export）。
 
   /**
    * 接收端 temp 名（`.<名>.dropbox-<tid8>`）—— **唯一 temp 名生成器**：
@@ -293,40 +282,9 @@ object DropboxUtil:
 
   end reserveAndPlace
 
-  /**
-   * 撞名时的**改名落点**（单次请求内可用的原子占据；调用方随后把内容写进去）。
-   * 名字仍由 [[finalNameCandidate]] 一处生成 ⇒ **不新增算名点**。
-   * 用于 legacy 整件 put 的「撞已有件 ⇒ 改名保留新件、原件零损」。
-   */
-  def occupyConflictFreeName(
-    dir: os.Path,
-    fileName: String,
-    now: ZonedDateTime,
-    maxTries: Int = 64
-  ): Either[String, os.Path] =
-    def tryAt(k: Int): Either[String, os.Path] =
-      if k >= maxTries then Left(s"cannot reserve a unique name for '$fileName' in $dir after $maxTries tries")
-      else
-        val cand = dir / finalNameCandidate(fileName, k, now)
-        try
-          java.nio.file.Files
-            .newByteChannel(
-              cand.toNIO,
-              java.nio.file.StandardOpenOption.CREATE_NEW,
-              java.nio.file.StandardOpenOption.WRITE
-            )
-            .close()
-          Right(cand)
-        catch
-          case _: java.nio.file.FileAlreadyExistsException => tryAt(k + 1)
-          case e: java.io.IOException =>
-            Left(
-              s"cannot occupy a conflict-free name for '$fileName' in $dir: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"
-            )
-        end try
-    tryAt(0)
-
-  end occupyConflictFreeName
+  // #3491 M2 层修复：finalNameCandidate / occupyConflictFreeName 上提至
+  // nebflow.core.xfer.XferDigest 单源（算名点保持单源；本对象经 export 保持 API 不变）。
+  export nebflow.core.xfer.XferDigest.{finalNameCandidate, occupyConflictFreeName}
 
   /**
    * Resolve the final save path, appending a timestamp suffix if the name already exists.

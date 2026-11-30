@@ -1,9 +1,8 @@
 package nebflow.gateway.infra
 
-import nebflow.gateway.*
-
 import com.comcast.ip4s.{IpAddress, Port}
 import munit.FunSuite
+import nebflow.gateway.*
 import nebflow.shared.Defaults
 
 /**

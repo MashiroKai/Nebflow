@@ -1,24 +1,26 @@
 package nebflow.gateway.ws
 
 import cats.effect.{IO, Ref}
+import cats.syntax.all.*
+import com.comcast.ip4s.*
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorPath, ActorRef, AgentCommand, AgentKind, AgentRecord, AgentStatus}
 import nebflow.agent.SharedResources
-import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.core.task.FileTaskStore
+import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.gateway.{GatewaySessionStore, WebSocketRoutes}
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{ContentBlock, NebflowServiceConfig, PathUtil, ServiceLlmConfig, ThinkingConfig}
-import scala.concurrent.duration.*
-import cats.syntax.all.*
-import com.comcast.ip4s.*
 import org.http4s.*
 import org.http4s.dsl.io.*
 import org.http4s.ember.server.EmberServerBuilder
 import org.http4s.server.Router
+
 import java.nio.file.Files
+
+import scala.concurrent.duration.*
 
 class ConsoleQuoteDeliverySpec extends CatsEffectSuite:
 

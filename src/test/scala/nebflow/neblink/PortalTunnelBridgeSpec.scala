@@ -1,17 +1,15 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.portal.*
-
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
 import fs2.Stream
 import munit.CatsEffectSuite
+import nebflow.neblink.core.*
+import nebflow.neblink.portal.*
 import nebflow.neblink.portal.PortalWireCodec.*
-import nebflow.shared.PathUtil
-import nebflow.shared.TunnelOriginMark
+import nebflow.shared.{PathUtil, TunnelOriginMark}
 import org.http4s.{Header, Headers, HttpApp, Request, Response, Status}
 import org.typelevel.ci.CIString
 

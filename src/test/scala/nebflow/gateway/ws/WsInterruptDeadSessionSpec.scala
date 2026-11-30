@@ -18,9 +18,7 @@ import nebflow.shared.{NebflowLogger, SubAgentTask, ThinkingConfig}
 
 import scala.concurrent.duration.*
 
-/**
- * Task #3264: UI/WS Stop (`interrupt`) and panel `cancelAgent` on dead/orphan sessions.
- */
+/** Task #3264: UI/WS Stop (`interrupt`) and panel `cancelAgent` on dead/orphan sessions. */
 class WsInterruptDeadSessionSpec extends CatsEffectSuite:
 
   override def munitIOTimeout: FiniteDuration = 30.seconds

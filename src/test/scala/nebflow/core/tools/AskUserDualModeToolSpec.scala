@@ -1,15 +1,15 @@
 package nebflow.core.tools
 
-import cats.effect.{Deferred, IO}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{Deferred, IO}
 import io.circe.JsonObject
 import io.circe.syntax.*
 import munit.FunSuite
-import nebflow.actor.{ActorPath, ActorRef}
-import nebflow.actor.{AgentCommand, AgentDef}
+import nebflow.actor.{ActorPath, ActorRef, AgentCommand, AgentDef}
 import nebflow.shared.{AttachContract, PathUtil}
 
 import java.nio.file.{Files, Path}
+
 import scala.concurrent.duration.*
 
 /**

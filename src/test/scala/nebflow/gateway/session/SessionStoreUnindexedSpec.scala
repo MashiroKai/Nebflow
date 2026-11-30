@@ -1,16 +1,16 @@
 package nebflow.gateway.session
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
 import munit.CatsEffectSuite
 import nebflow.core.SessionStore
+import nebflow.gateway.*
 import nebflow.shared.{SessionMeta, UiMessage}
 
-import java.nio.file.{Files, Path}
 import java.nio.file.attribute.FileTime
+import java.nio.file.{Files, Path}
+
 import scala.jdk.CollectionConverters.*
 
 /**

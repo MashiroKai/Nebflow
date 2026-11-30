@@ -1,14 +1,14 @@
 package nebflow.neblink
 
-import nebflow.neblink.identity.*
-
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
 import nebflow.core.CredentialFileAcl
+import nebflow.neblink.identity.*
 import nebflow.shared.PathUtil
 
 import java.nio.file.attribute.{AclEntryPermission, PosixFilePermissions}
 import java.nio.file.{Files, Path}
+
 import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters.*
 

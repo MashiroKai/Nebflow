@@ -97,10 +97,12 @@ object DesktopListWindowsTool extends DesktopVerbTool:
   override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     val app = str(input, "app")
     guarded(ctx) {
-      DesktopObserve.listWindows(app).map(_.map { ws =>
-        if ws.isEmpty then "no visible windows"
-        else ws.map(w => s"${w.app} · ${w.title} · ${w.x},${w.y},${w.w},${w.h}").mkString("\n")
-      })
+      DesktopObserve
+        .listWindows(app)
+        .map(_.map { ws =>
+          if ws.isEmpty then "no visible windows"
+          else ws.map(w => s"${w.app} · ${w.title} · ${w.x},${w.y},${w.w},${w.h}").mkString("\n")
+        })
     }
 
 object DesktopScreenshotTool extends DesktopVerbTool:
@@ -127,7 +129,11 @@ object DesktopScreenshotTool extends DesktopVerbTool:
     guarded(ctx) {
       mode match
         case "full" =>
-          IO.pure(Left("mode=full is not available yet: full-screen capture awaits the masking mechanism (host private windows would be exposed). Use mode=region or mode=window."))
+          IO.pure(
+            Left(
+              "mode=full is not available yet: full-screen capture awaits the masking mechanism (host private windows would be exposed). Use mode=region or mode=window."
+            )
+          )
         case "region" =>
           region.flatMap(DesktopPolicy.parseRegion) match
             case Some((x, y, w, h)) => DesktopObserve.screenshotRegion(x, y, w, h).map(_.map(fmt))
@@ -181,9 +187,11 @@ object DesktopOpenTool extends DesktopVerbTool:
     val app = str(input, "app").getOrElse("")
     guarded(ctx) {
       if DesktopPolicy.isHostName(app) then IO.pure(Left(hostRefusal(s"app `$app`")))
-      else DesktopPolicy.validAppName(app) match
-        case None => IO.pure(Left("`app` must be a plain application name (letters, digits, space . + _ -, 1-80 chars)"))
-        case Some(a) => DesktopObserve.openApp(a)
+      else
+        DesktopPolicy.validAppName(app) match
+          case None =>
+            IO.pure(Left("`app` must be a plain application name (letters, digits, space . + _ -, 1-80 chars)"))
+          case Some(a) => DesktopObserve.openApp(a)
     }
 
 object DesktopDisplaysTool extends DesktopVerbTool:
@@ -202,6 +210,7 @@ object DesktopDisplaysTool extends DesktopVerbTool:
 
 /** 插件分发的桌面工具实现登记（computer-use 插件挂载后可用；不进 builtins 默认面）。 */
 object DesktopPluginTools:
+
   val All: Map[String, Tool] =
     List[Tool](
       DesktopListAppsTool,
@@ -214,6 +223,7 @@ object DesktopPluginTools:
 
 /** 桌面观测动词名单（单点）：插件白名单（PluginRegistry.EngineToolsByPlugin）与测试共用。 */
 object DesktopVerbNames:
+
   val All: List[String] = List(
     DesktopListAppsTool.Name,
     DesktopListWindowsTool.Name,

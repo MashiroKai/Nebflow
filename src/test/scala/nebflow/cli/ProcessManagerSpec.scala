@@ -36,8 +36,16 @@ class ProcessManagerSpec extends FunSuite:
       PathUtil.setDataRoot(original)
       os.remove.all(tmp)
 
+  /**
+   * C4 窄修（Gate F 批2 §五）：「死 pid」夹具的占位进程 —— POSIX `true` 逐字保持，
+   * Windows 臂 `cmd /c exit 0`（即刻退出码 0；探针 P3 实证，evidence/
+   * FixtureCarrierProbe.out.txt）。被测语义 = 死 pid 的记账，载体可换。
+   */
   private def deadPid(): Long =
-    val p = new ProcessBuilder("true").start()
+    val p =
+      if sys.props.getOrElse("os.name", "").toLowerCase.contains("win") then
+        new ProcessBuilder("cmd", "/c", "exit", "0").start()
+      else new ProcessBuilder("true").start()
     p.waitFor()
     p.pid()
 
@@ -150,7 +158,9 @@ class ProcessManagerSpec extends FunSuite:
       launcherOwned(selfPid())
       var calls = 0
       val (deps, _) = stubDeps(
-        homeSweep = () => { calls += 1; if calls == 1 then List(4242L) else Nil },
+        homeSweep = () =>
+          calls += 1; if calls == 1 then List(4242L) else Nil
+        ,
         sweepWaitMs = 2000L
       )
       runStop(ProcessManager.StopOptions(), deps) match
@@ -217,7 +227,8 @@ class ProcessManagerSpec extends FunSuite:
       val (deps, rec) = stubDeps(
         readCmd = _ => Some(SbtDevCmd),
         portsOf = _ => List(8080),
-        homeSweep = () => { sweeps += 1; Nil }
+        homeSweep = () =>
+          sweeps += 1; Nil
       )
       runStop(ProcessManager.StopOptions(force = true), deps) match
         case ProcessManager.StopOutcome.Refused(reason) =>
@@ -357,8 +368,11 @@ class ProcessManagerSpec extends FunSuite:
       var sweeps = 0
       val (deps, rec) = stubDeps(
         isAliveOverride = Some(_ => true),
-        portsOf = _ => { portReads += 1; Nil },
-        homeSweep = () => { sweeps += 1; Nil }
+        portsOf = _ =>
+          portReads += 1; Nil
+        ,
+        homeSweep = () =>
+          sweeps += 1; Nil
       )
       runStop(ProcessManager.StopOptions(), deps) match
         case ProcessManager.StopOutcome.Failed(reason) => assert(reason.contains("did not exit"), reason)
@@ -396,7 +410,8 @@ class ProcessManagerSpec extends FunSuite:
       val (deps, rec) = stubDeps(
         portsOf = _ => List(8110),
         listenerAliveResult = true, // never releases
-        homeSweep = () => { sweeps += 1; Nil }
+        homeSweep = () =>
+          sweeps += 1; Nil
       )
       val out = runStop(ProcessManager.StopOptions(), deps.copy(drainTimeoutMs = 0L))
       assert(out.isInstanceOf[ProcessManager.StopOutcome.Failed], out.toString)

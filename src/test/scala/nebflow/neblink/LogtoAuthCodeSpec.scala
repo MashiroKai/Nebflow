@@ -1,11 +1,10 @@
 package nebflow.neblink
 
-import nebflow.neblink.logto.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.parser.parse
 import munit.FunSuite
+import nebflow.neblink.logto.*
 
 /**
  * Logto AC+PKCE (stage 2, 2026-08-28) pure builders + scripted transport.

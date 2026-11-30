@@ -1529,8 +1529,8 @@ class SessionStore(
             val mt = sessionsDir / id / "msg-tokens.jsonl"
             if os.exists(mt) then os.remove(mt)
           } *> deleteUiMessages(id) *> (if wasActive && newActiveId.nonEmpty then
-                  loadSessionMessages(newActiveId).flatMap(msgs => activeMessagesRef.set(msgs))
-                else IO.unit) *> TurnStateStore.clear(id) *> saveIndex
+                                          loadSessionMessages(newActiveId).flatMap(msgs => activeMessagesRef.set(msgs))
+                                        else IO.unit) *> TurnStateStore.clear(id) *> saveIndex
       }
 
   def markUnread(id: String): IO[Unit] =
@@ -1942,16 +1942,18 @@ class SessionStore(
 
   private[core] var beforeUiLockInstall: String => IO[Unit] = _ => IO.unit
   private[core] var beforeUiFlushWrite: String => IO[Unit] = _ => IO.unit
+
   private def getAppendSemaphore(sessionId: String): IO[Semaphore[IO]] =
     appendSemaphores.get.flatMap(_.get(sessionId) match
       case Some(sem) => IO.pure(sem)
-      case None => Semaphore[IO](1).flatMap { fresh =>
-        beforeUiLockInstall(sessionId) *> appendSemaphores.modify { all =>
-          all.get(sessionId) match
-            case Some(existing) => (all, existing)
-            case None => (all.updated(sessionId, fresh), fresh)
-        }
-      })
+      case None =>
+        Semaphore[IO](1).flatMap { fresh =>
+          beforeUiLockInstall(sessionId) *> appendSemaphores.modify { all =>
+            all.get(sessionId) match
+              case Some(existing) => (all, existing)
+              case None => (all.updated(sessionId, fresh), fresh)
+          }
+        })
 
   /**
    * Cap oversized tool `content` before persisting to `.ui.json`.
@@ -2157,17 +2159,20 @@ class SessionStore(
     uiCacheState.get.flatMap(_.dirty.headOption match
       case None => IO.pure(None)
       case Some(sid) =>
-        getAppendSemaphore(sid).flatMap(_.permit.use { _ =>
-          uiCacheState.modify { st =>
-            if st.dirty.contains(sid) then (st, st.get(sid)) else (st, None)
-          }.flatMap {
-            case Some(msgs) =>
-              (beforeUiFlushWrite(sid) *> writeUiMessagesToDisk(sid, msgs)).uncancelable *>
-                uiCacheState.update(_.clearDirty(sid))
-            case None => IO.unit
-          }
-        }).as(Some(sid))
-    )
+        getAppendSemaphore(sid)
+          .flatMap(_.permit.use { _ =>
+            uiCacheState
+              .modify { st =>
+                if st.dirty.contains(sid) then (st, st.get(sid)) else (st, None)
+              }
+              .flatMap {
+                case Some(msgs) =>
+                  (beforeUiFlushWrite(sid) *> writeUiMessagesToDisk(sid, msgs)).uncancelable *>
+                    uiCacheState.update(_.clearDirty(sid))
+                case None => IO.unit
+              }
+          })
+          .as(Some(sid)))
 
   /**
    * Recursively drain every dirty session to disk. Errors are logged and the
@@ -2320,34 +2325,36 @@ class SessionStore(
    * Returns true if a message was deleted, false otherwise.
    */
   def deleteLastUserMessage(sessionId: String): IO[Boolean] =
-    getAppendSemaphore(sessionId).flatMap { sem =>
-      sem.permit.use { _ =>
-        loadUiMessages(sessionId).flatMap { msgs =>
-          if msgs.isEmpty then IO.pure(false)
-          else
-            // Find the last User message (skip trailing system/tool messages)
-            val lastUserIdx = msgs.lastIndexWhere {
-              case _: UiMessage.User => true
-              case _ => false
-            }
-            if lastUserIdx < 0 then IO.pure(false)
+    getAppendSemaphore(sessionId)
+      .flatMap { sem =>
+        sem.permit.use { _ =>
+          loadUiMessages(sessionId).flatMap { msgs =>
+            if msgs.isEmpty then IO.pure(false)
             else
-              // Only allow recall if there's no AI message AFTER the user message
-              // (i.e. the AI hasn't responded yet)
-              val hasAiAfter = msgs.indexWhere(
-                {
-                  case _: UiMessage.Ai => true
-                  case _ => false
-                },
-                lastUserIdx + 1
-              ) >= 0
-              if hasAiAfter then IO.pure(false)
+              // Find the last User message (skip trailing system/tool messages)
+              val lastUserIdx = msgs.lastIndexWhere {
+                case _: UiMessage.User => true
+                case _ => false
+              }
+              if lastUserIdx < 0 then IO.pure(false)
               else
-                val trimmed = msgs.take(lastUserIdx) ++ msgs.drop(lastUserIdx + 1)
-                updateUiCache(sessionId, trimmed, dirty = true).as(true)
-            end if
+                // Only allow recall if there's no AI message AFTER the user message
+                // (i.e. the AI hasn't responded yet)
+                val hasAiAfter = msgs.indexWhere(
+                  {
+                    case _: UiMessage.Ai => true
+                    case _ => false
+                  },
+                  lastUserIdx + 1
+                ) >= 0
+                if hasAiAfter then IO.pure(false)
+                else
+                  val trimmed = msgs.take(lastUserIdx) ++ msgs.drop(lastUserIdx + 1)
+                  updateUiCache(sessionId, trimmed, dirty = true).as(true)
+              end if
+          }
         }
       }
-    }.flatTap(changed => if changed then scheduleFlush else IO.unit)
+      .flatTap(changed => if changed then scheduleFlush else IO.unit)
 
 end SessionStore

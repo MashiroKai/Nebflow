@@ -27,6 +27,7 @@ final case class BrowserRecord(
   userDataDir: String,
   startedAt: String
 ):
+
   def toJson: Json = Json.obj(
     "name" -> name.asJson,
     "port" -> port.asJson,
@@ -236,12 +237,17 @@ object BrowserSessions:
 
   /** Fixed, read-only query; caller must hold the request's input lease. */
   private[nebflow] def takeoverElements(name: String, request: String): Either[String, Json] =
-    takeoverElementsWith(takeoverRegistry, name, request)(page => evalValue(takeoverPage(page), takeoverElementsExpression))
+    takeoverElementsWith(takeoverRegistry, name, request)(page =>
+      evalValue(takeoverPage(page), takeoverElementsExpression)
+    )
 
-  private[nebflow] def takeoverElementsWith(registry: BrowserTakeoverRegistry, name: String, request: String)(query: String => Json): Either[String, Json] =
+  private[nebflow] def takeoverElementsWith(registry: BrowserTakeoverRegistry, name: String, request: String)(
+    query: String => Json
+  ): Either[String, Json] =
     registry.withInput(name, request)(query(name))
 
-  private val takeoverElementsExpression = """(() => Array.from(document.querySelectorAll('a,button,input,select,textarea,[role=button],[onclick]')).slice(0,500).flatMap(e => { const r=e.getBoundingClientRect(), s=getComputedStyle(e); if (!r.width || !r.height || s.visibility==='hidden' || s.display==='none' || r.bottom<=0 || r.right<=0 || r.top>=innerHeight || r.left>=innerWidth) return []; return [{x:r.x,y:r.y,w:r.width,h:r.height,label:(e.getAttribute('aria-label') || e.innerText || e.getAttribute('placeholder') || e.tagName).slice(0,160),role:e.getAttribute('role') || e.tagName.toLowerCase()}]; }))()"""
+  private val takeoverElementsExpression =
+    """(() => Array.from(document.querySelectorAll('a,button,input,select,textarea,[role=button],[onclick]')).slice(0,500).flatMap(e => { const r=e.getBoundingClientRect(), s=getComputedStyle(e); if (!r.width || !r.height || s.visibility==='hidden' || s.display==='none' || r.bottom<=0 || r.right<=0 || r.top>=innerHeight || r.left>=innerWidth) return []; return [{x:r.x,y:r.y,w:r.width,h:r.height,label:(e.getAttribute('aria-label') || e.innerText || e.getAttribute('placeholder') || e.tagName).slice(0,160),role:e.getAttribute('role') || e.tagName.toLowerCase()}]; }))()"""
 
   // ── 页面读数 ────────────────────────────────────────────────────────
 
@@ -322,8 +328,7 @@ object BrowserSessions:
     Try(h.page.send("DOM.scrollIntoViewIfNeeded", Json.obj("backendNodeId" -> bid.asJson)))
     val box = Try(h.page.send("DOM.getBoxModel", Json.obj("backendNodeId" -> bid.asJson))).getOrElse(staleRef())
     val quad = box.hcursor.downField("model").get[List[Double]]("content").getOrElse(Nil)
-    if quad.size < 8 then
-      throw new IllegalStateException("元素无几何信息（可能隐藏或不在视口内）。先 browser_snapshot 或滚动后重试。")
+    if quad.size < 8 then throw new IllegalStateException("元素无几何信息（可能隐藏或不在视口内）。先 browser_snapshot 或滚动后重试。")
     val x = (quad(0) + quad(2) + quad(4) + quad(6)) / 4
     val y = (quad(1) + quad(3) + quad(5) + quad(7)) / 4
     def mouse(kind: String, extra: (String, Json)*): Unit =
@@ -378,8 +383,7 @@ object BrowserSessions:
     val kind = callOn(h, oid, "function () { return String(this.type || '').toLowerCase(); }").asString.getOrElse("")
     if allowPassword then
       // secret 注入只许进入 password 字段：防止凭据被填进普通输入框后经页面外泄。
-      if kind != "password" then
-        throw new IllegalArgumentException("secret 引用只能注入 password 字段（凭据不得进入普通输入框）。")
+      if kind != "password" then throw new IllegalArgumentException("secret 引用只能注入 password 字段（凭据不得进入普通输入框）。")
     else if kind == "password" then
       throw new IllegalArgumentException(
         "凭据类字段（type=password）不接受模型直接键入。请改用 secret 引用（text=\"secret:<name>\"）由引擎注入，或由人在可见浏览器中完成登录。"
@@ -397,7 +401,13 @@ object BrowserSessions:
    * browser_wait：等待 text 出现在页面正文 / url_contains 出现在地址中（两者 AND）；
    * 二者皆空则仅停顿 ms。预算上限 30 秒，超时显式报错（不静默通过）。
    */
-  def wait(name: String, text: Option[String], urlContains: Option[String], ms: Option[Long], home: Path = homeRoot()): String =
+  def wait(
+    name: String,
+    text: Option[String],
+    urlContains: Option[String],
+    ms: Option[Long],
+    home: Path = homeRoot()
+  ): String =
     val h = existing(name, home)
     val budget = BrowserPolicy.clampLong(ms.getOrElse(BrowserPolicy.DefaultWaitMs), 0L, BrowserPolicy.MaxWaitMs)
     if text.isEmpty && urlContains.isEmpty then
@@ -424,8 +434,7 @@ object BrowserSessions:
       val attrs = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
       Files.createFile(file, attrs)
       Files.write(file, bytes)
-    else
-      Files.write(file, bytes)
+    else Files.write(file, bytes)
     ()
 
   /** browser_screenshot：PNG 落盘到 screenshots/<session>/，返回绝对路径（视觉判定请用 Read 打开）。 */
@@ -528,13 +537,13 @@ object BrowserSessions:
           CdpConnection.browserWsUrl(r.port).foreach { u =>
             Try {
               val c = CdpConnection.connect(u)
-              try c.send("Browser.close") finally c.close()
+              try c.send("Browser.close")
+              finally c.close()
             }
           }
         waitUntil(5000L)(!r.pid.exists(pidAlive))
         r.pid.foreach { pid =>
-          if pidAlive(pid) && commandOf(pid) == r.chromePath then
-            ProcessHandle.of(pid).get.destroy()
+          if pidAlive(pid) && commandOf(pid) == r.chromePath then ProcessHandle.of(pid).get.destroy()
         }
         val pidGone = waitUntil(3000L)(!r.pid.exists(pidAlive))
         val portFree = waitUntil(3000L)(!CdpConnection.cdpAlive(r.port))

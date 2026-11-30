@@ -111,13 +111,22 @@ object DesktopObserve:
     IO.blocking {
       val dir = captureDir
       os.makeDir.all(dir)
-      val stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS"))
+      val stamp =
+        java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS"))
       val file = dir / s"desktop_$stamp.png"
       val base = List("screencapture", "-x")
       val cmd = region match
         case None => base :+ file.toString
         case Some((x, y, w, h)) => base ++ List("-R", s"$x,$y,$w,$h", file.toString)
-      exec(cmd).flatMap(_ => scala.util.Try(os.size(file)).toEither.left.map(_ => "screencapture produced no file (Screen Recording not granted?)")).map(size => (file.toString, size))
+      exec(cmd)
+        .flatMap(_ =>
+          scala.util
+            .Try(os.size(file))
+            .toEither
+            .left
+            .map(_ => "screencapture produced no file (Screen Recording not granted?)")
+        )
+        .map(size => (file.toString, size))
     }
 
   /** 显示器清单（system_profiler -json 的 SPDisplaysDataType 精简字段）。 */
@@ -127,17 +136,19 @@ object DesktopObserve:
         parser.parse(out).left.map(e => s"system_profiler json parse: ${e.getMessage}").map { json =>
           val cursor = json.hcursor.downField("SPDisplaysDataType")
           val entries = cursor.focus.flatMap(_.asArray).getOrElse(Vector.empty)
-          entries.map { e =>
-            val gpu = e.hcursor.downField("sppci_model").as[String].getOrElse("?")
-            val ndrvs = e.hcursor.downField("spdisplays_ndrvs").focus.flatMap(_.asArray).getOrElse(Vector.empty)
-            val disps = ndrvs.map { d =>
-              val name = d.hcursor.downField("_name").as[String].getOrElse("?")
-              val res = d.hcursor.downField("_spdisplays_resolution").as[String].getOrElse("?")
-              val main = d.hcursor.downField("spdisplays_main").as[String].getOrElse("")
-              s"  - $name · $res${if main.nonEmpty then " · main" else ""}"
+          entries
+            .map { e =>
+              val gpu = e.hcursor.downField("sppci_model").as[String].getOrElse("?")
+              val ndrvs = e.hcursor.downField("spdisplays_ndrvs").focus.flatMap(_.asArray).getOrElse(Vector.empty)
+              val disps = ndrvs.map { d =>
+                val name = d.hcursor.downField("_name").as[String].getOrElse("?")
+                val res = d.hcursor.downField("_spdisplays_resolution").as[String].getOrElse("?")
+                val main = d.hcursor.downField("spdisplays_main").as[String].getOrElse("")
+                s"  - $name · $res${if main.nonEmpty then " · main" else ""}"
+              }
+              (s"GPU $gpu" +: disps.toList).mkString("\n")
             }
-            (s"GPU $gpu" +: disps.toList).mkString("\n")
-          }.mkString("\n")
+            .mkString("\n")
         }
       }
     }

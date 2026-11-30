@@ -1,8 +1,7 @@
 package nebflow.gateway.nf
 
-import nebflow.gateway.NfThumb
-
 import munit.FunSuite
+import nebflow.gateway.NfThumb
 
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime

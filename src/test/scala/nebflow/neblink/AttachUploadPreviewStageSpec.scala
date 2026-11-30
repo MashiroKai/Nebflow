@@ -1,11 +1,10 @@
 package nebflow.neblink
 
-import nebflow.neblink.attachment.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.parser.parse
 import munit.FunSuite
+import nebflow.neblink.attachment.*
 
 /**
  * 预览申报**暂存面 + 发面方言收敛**单测 —— 字段方言双兼容批（2026-09-22）。
