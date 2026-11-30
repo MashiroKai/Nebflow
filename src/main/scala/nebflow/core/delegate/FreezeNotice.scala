@@ -196,12 +196,29 @@ object FreezeNotice:
     e.source == "delegate" && e.eventType == "frozen" && receiptSilent(e.payload)
 
   /**
+   * **监督回执认件**（监督回执批 2026-11-29）：携带 `supervisionReceipt` 标记的冻结
+   * 回执是**监督数据**（作者令「静默失败没通知你是不可接受的，不满足我们的actor设计
+   * 思想」）——重放面/丢弃面**绝不**碰它；它的一次性注入由邮箱身份
+   * （`frozen-<id>-<frozenAt>`）+ 消费墓碑保证（同事件重试不刷屏，注入恰一次）。
+   */
+  def isSupervisionReceipt(e: AgentCommand.ExternalEvent): Boolean =
+    e.metadata(DelegateFreeze.SupervisionReceiptMarker).exists(_.asBoolean.getOrElse(false))
+
+  /**
    * 返回 (保留集, 被丢弃的静默回执数)。
    *
    * **fallback 废除批改语义（2026-11-06 20:36 作者令「只在子agent面板里显示……
    * 不再向上通知」）**：静默族回执不再折叠成 frozen-waiting 状态行（那仍是一条向上
    * 注入/冒泡的件），而是**整段丢弃**——provider 故障族的呈现面只有子 agent 面板，
    * 父会话上下文零注入。非静默事件原样保序。真失败（确定性缺陷）回执逐条保留。
+   *
+   * **监督回执批豁免（2026-11-29 作者令「静默失败没通知你是不可接受的，不满足我们的
+   * actor设计思想」——对该面 11-05/11-06 旧令的显式收窄）**：携带
+   * `supervisionReceipt` 标记的回执（[[nebflow.core.delegate.DelegateFreeze.receiptEvent]]
+   * 产物，per-event 邮箱身份 + 墓碑去重）是监督数据，**不再整段丢弃**——丢弃不
+   * unlink 会把条目变成 taken 永久僵尸、监督席永远收不到（正是 11-06「一刷 15 条」
+   * 的机械根源）。无标记的**存量盘面**回执（本批之前落盘的旧形态）照旧整段丢弃，
+   * 11-06 反噪声面原样保留。
    *
    * 历史（保留供追溯）：本函数曾把 N 条静默回执收成「每族一条」的 frozen-waiting
    * 行（frozen-waiting 播报面 ⑦ 的前身）；该面随本批退役——`suppressRepeatedWaiting`
@@ -211,12 +228,68 @@ object FreezeNotice:
   def collapseSilentReceipts(
     events: List[AgentCommand.ExternalEvent]
   ): (List[AgentCommand.ExternalEvent], Int) =
-    val quietIdxs = events.zipWithIndex.collect { case (e, i) if isSilentReceipt(e) => i }
+    val quietIdxs = events.zipWithIndex.collect { case (e, i) if isSilentReceipt(e) && !isSupervisionReceipt(e) => i }
     if quietIdxs.isEmpty then (events, 0)
     else
       val gone = quietIdxs.toSet
       (events.zipWithIndex.flatMap { case (e, i) => if gone.contains(i) then Nil else List(e) }, quietIdxs.size)
   end collapseSilentReceipts
+
+  // ── 迟到回执的事件时态调和（监督回执批 2026-11-29）───────────────────────
+  //
+  // 硬门：迟到通知与已解冻共存必须明确事件时态，**不能把已恢复显示成当前故障**。
+  //
+  // 注入面（W1/W3/W4/W5 任一唤醒点的注入装配处）在注入前调用本函数：带
+  // `supervisionReceipt` 标记且时态仍为 `frozen` 的回执，逐条对照 registry 真相——
+  //   - `frozenSince == frozenAt`（仍在冻这**同一事件**）⇒ 保持 frozen（当前故障）；
+  //   - 记录已清槽（恢复/终态收口）或已换新冻结代次 ⇒ 改判 `resolved` + 正文
+  //     `[freeze-resolved]` 前缀（历史通知面）；
+  //   - 记录缺席（归档）⇒ resolved；registry 读失败 ⇒ **保守保持原文**（宁可时态
+  //     存疑，绝不误改判）。
+  // 非 supervision 回执（含存量件）原样保序。
+
+  /** 回执 metadata 的时态读数（缺省 frozen——旧形态安全侧）。 */
+  private def tenseOf(e: AgentCommand.ExternalEvent): String =
+    e.metadata("eventTense").flatMap(_.asString).getOrElse("frozen")
+
+  /** 时态改判 resolved（metadata + 正文前缀双面），不重排、不改写其余字段。 */
+  private def resolveTense(e: AgentCommand.ExternalEvent): AgentCommand.ExternalEvent =
+    val id = e.metadata("frozenDelegateId").flatMap(_.asString).getOrElse("(unknown)")
+    e.copy(
+      payload =
+        s"[freeze-resolved] This freeze notice landed after delegate #$id was already woken/recovered — historical notice, NOT a current fault.\n【冻结已解除】本回执送达时 delegate #$id 已被唤醒/恢复——历史通知，不是当前故障。\n\n${e.payload}",
+      metadata = e.metadata.add("eventTense", io.circe.Json.fromString("resolved"))
+    )
+
+  def reconcileReceiptTense(events: List[AgentCommand.ExternalEvent]): IO[List[AgentCommand.ExternalEvent]] =
+    val need = events.zipWithIndex.collect {
+      case (e, i) if isSupervisionReceipt(e) && tenseOf(e) == "frozen" => (e, i)
+    }
+    if need.isEmpty then IO.pure(events)
+    else
+      need
+        .traverse { case (e, i) =>
+          val id = e.metadata("frozenDelegateId").flatMap(_.asString).getOrElse("")
+          val at = e.metadata("frozenAt").flatMap(_.asNumber.flatMap(_.toLong)).getOrElse(0L)
+          if id.trim.isEmpty || at <= 0L then IO.pure((i, false))
+          else
+            IO
+              .blocking(DelegateRegistry.find(id))
+              .attempt
+              .map {
+                case Right(Some(rec)) if rec.frozenSince.contains(at) => (i, false) // 同一代次仍在冻
+                case Right(Some(_)) => (i, true) // 槽已清 / 已换新代次
+                case Right(None) => (i, true) // 记录缺席（归档）
+                case Left(_) => (i, false) // 读失败保守保持原文
+              }
+              .handleError(_ => IO.pure((i, false)))
+        }
+        .map { verdicts =>
+          val resolved = verdicts.collect { case (i, true) => i }.toSet
+          events.zipWithIndex.map { case (e, i) => if resolved.contains(i) then resolveTense(e) else e }
+        }
+
+  end reconcileReceiptTense
 
   // （原 collapsedReceipt——静默回执的 frozen-waiting 合并件——已退役：fallback 废除
   //  批（2026-11-06 20:36 作者令「不再向上通知」）改静默回执为整段丢弃，不再折叠

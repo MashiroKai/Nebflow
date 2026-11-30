@@ -1184,6 +1184,13 @@ object Defaults:
    * true = 按 [[nebflow.core.delegate.FreezeNotice]] 的判定表分流：**可恢复类冻结
    * 不推任何消息**（面板就地标记 + 静默统计），**需人处理类合并成一条聚合告警**；
    * false = 逐字节回本批前行为（每次冻结一条冻结回执直投父会话）。
+   *
+   * **监督回执批收窄（2026-11-29 作者令「三个会话都已冻结。 这种静默失败 没通知你
+   * 的是不可接受的，不满足我们的actor设计思想」——对 11-05 本闸的显式修订）**：本闸
+   * 现在只旁路**聚合告警腿**（`FreezeAlertSweep.alertTick`，合并窗语义原样）；
+   * **监督回执面不受其影响**——冻结转移必达回执（`BackoffSupervisor.freezeAndHold`
+   * 转移现场 + `FreezeAlertSweep.receiptTick` 补投腿 + registry 四槽 = 持久投递义务）
+   * 无论闸开闸关都投（needsHuman 按呈现面分类如实标注，provider 族 needsHuman=false）。
    */
   def DelegateFreezeSilence: Boolean =
     sys.props.getOrElse("nebflow.delegate.freeze.silence", "true").toBoolean

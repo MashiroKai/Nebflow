@@ -1405,46 +1405,19 @@ object BackoffSupervisor:
           .find(subagentId)
           .map(r => r.worktree.getOrElse(r.cwd))
           .getOrElse("")
-        val receipt =
-          nebflow.core.delegate.DelegateFreeze.receiptText(
-            delegateId = subagentId,
-            description = description,
-            reason = reason,
-            detail = d,
-            workspace = workspace
-          )
         // 冻结通知策略批（2026-11-05 作者令两连：「然后frozen这种可恢复的，不需要通知，」
-        // + 10:36「不论是节点还是delegate，由于provider 故障，都不需要向上通知，冻结等待
-        // 恢复就行…因为provider 故障上级也基本死了，汇报给上级没用」）：
-        // 分类单点 = `FreezeDisplay`（经 `FreezeNotice`）——**provider 故障族**
-        // （llm-failure / cancelled-by-quota）⇒ **零向上投递**（父会话收不到任何东西），
-        // 面板标「已冻结 · 待你处理」，引擎自己探测恢复后续跑（次数上限 + 递增间隔）；
-        // **确定性缺陷**（tool-failure / engine-fault）⇒ 也不逐条推，交给同波聚合
-        // （`FreezeAlertSweep` 一拍内合并成一条）。静默总闸关闭（回滚开关）时保留旧回执。
+        // + 10:36「不论是节点还是delegate，由于provider 故障，都不需要向上通知……」）
+        // 的**收窄修订**（监督回执批 2026-11-29 作者令逐字「三个会话都已冻结。 这种静默
+        // 失败 没通知你的是不可接受的，不满足我们的actor设计思想」）：provider 族不再
+        // 零投递——**任何原因族的冻结转移都必须给发起/监督 Actor 一条结构化回执**
+        // （per-event，needsHuman 标注；硬门详见 `DelegateFreeze` 监督回执节头注）。
+        // 呈现面分类（FreezeNotice.Tier）原样保留：provider 族 needsHuman=false（面板
+        // 「等待恢复」口径不变，自动续跑不变），确定性缺陷 needsHuman=true 且聚合告警
+        // 照常由 `FreezeAlertSweep.alertTick` 发（既有去重 claimAlert + 邮箱墓碑，
+        // 与回执面零双发——两类身份各自独立去重）。静默总闸关闭（回滚开关）= 只省
+        // 聚合告警腿，回执面不受其影响（转移必达是本批硬门）。
         val tier = nebflow.core.delegate.FreezeNotice.tierOfReason(reason, d)
         val quiet = nebflow.shared.Defaults.DelegateFreezeSilence
-        val frozenEvent = AgentCommand.ExternalEvent(
-          source = "delegate",
-          eventType = "frozen",
-          payload = receipt,
-          metadata = JsonObject(
-            "description" -> description.asJson,
-            "agentName" -> agentName.asJson,
-            "frozenDelegateId" -> subagentId.asJson,
-            "frozenReason" -> nebflow.core.delegate.DelegateFreeze.wire(reason).asJson,
-            "frozenReasonLabel" -> nebflow.core.delegate.DelegateFreeze.reasonLabelZh(reason).asJson,
-            "noticeTier" -> nebflow.core.delegate.FreezeNotice.tierWire(tier).asJson,
-            "frozenDetail" -> d.asJson,
-            "wakeAddress" -> s"delegate:$subagentId".asJson,
-            "retryable" -> true.asJson,
-            "frozen" -> true.asJson
-          ).deepMerge(extraMetadata),
-          // 身份键带冻结序号（`restartHistory.size`）：同一 delegate 二次冻结是**另
-          // 一份回执**（唤醒后又冻了一次必须让父会话看见），若沿用裸 id 会被
-          // `DeliveredReceiptLedger` 的不过时 intake 闸当重复件吞掉，父会话永远
-          // 不知道第二次冻结。seq=0（首冻）与既有形态同长。
-          correlationId = Some(s"delegate-frozen-$subagentId-${restartHistory.size}")
-        )
         val persistAndAnnounce =
           nebflow.core.delegate.DelegateFreeze
             .park(
@@ -1457,31 +1430,56 @@ object BackoffSupervisor:
               expectedRunId = extraMetadata("taskRunId").flatMap(_.asString)
             )
             .flatMap { frozenAt =>
+              // 回执在 park **之后**构建：frozenAt（冻结事件时刻）是 per-event 身份锚
+              // （`frozen-<id>-<frozenAt>`，凭据外可核去重标识；同一冻结事件重试幂等，
+              // 新冻结 = 新 frozenAt = 独立回执）。结构化 metadata 携带任务/会话、
+              // 实际原因、needsHuman、时态；正文经 ProviderFailureDetail.sanitize。
+              val at = frozenAt.getOrElse(System.currentTimeMillis())
+              val receiptEvent = nebflow.core.delegate.DelegateFreeze.receiptEvent(
+                delegateId = subagentId,
+                description = description,
+                reason = Some(reason),
+                detail = d,
+                workspace = workspace,
+                frozenAt = at,
+                parentSessionId = parentSessionId,
+                tense = "frozen",
+                extraMetadata = extraMetadata.deepMerge(
+                  JsonObject(
+                    "agentName" -> agentName.asJson,
+                    "noticeTier" -> nebflow.core.delegate.FreezeNotice.tierWire(tier).asJson
+                  )
+                )
+              )
               nebflow.core.delegate.DelegateFreeze.markRegistryState(resources, subagentId, reason) *>
                 DelegateBudget.release(subagentId) *>
-                // 通知面：静默总闸开 ⇒ 监督者**一条都不推**（provider 故障族靠面板 +
-                // 引擎自愈；确定性缺陷由同波聚合发一条）；只记一行 INFO（静默不等于
-                // 无声，日志与面板可查）。总闸关（回滚开关）⇒ 逐字节回旧回执行为。
-                (if quiet then
-                   logger.info(
-                     s"[delegate-freeze] $subagentId frozen (${nebflow.core.delegate.DelegateFreeze.wire(reason)}, " +
-                       s"tier=${nebflow.core.delegate.FreezeNotice.tierWire(tier)}) — no upward notification by design " +
-                       "(provider faults are infrastructure faults, not task failures); the panel badge + panel digest carry it"
-                   )
-                 else
-                   MailboxProducer
-                     .deliver(
-                       resources,
-                       parentSessionId,
-                       frozenEvent,
-                       identity = s"frozen-$subagentId-${frozenAt.getOrElse(0L)}",
-                       kind = "delegate-frozen",
-                       coalesce = false,
-                       producer = "backoff-supervisor"
-                     )
-                     .handleErrorWith(e =>
-                       logger.warn(s"[delegate-freeze] frozen receipt delivery failed for $subagentId: ${e.getMessage}")
-                     )) *>
+                // 监督回执必达（转移现场；不分原因族）：投递经 MailboxProducer ——
+                // 父在盘判定 + mailOnce 幂等入箱 + 就地有限重试 + **门铃**（idle 父
+                // 无需任何人发消息即被 W5 扫箱注入）；身份 = per-event，重试不刷屏。
+                // 失败不阻断冻结腿其余动作——registry 四槽已落盘 = 持久投递义务，
+                // `FreezeAlertSweep.receiptTick` 每拍补投直至墓碑确认送达。
+                MailboxProducer
+                  .deliver(
+                    resources,
+                    parentSessionId,
+                    receiptEvent,
+                    identity = nebflow.core.delegate.DelegateFreeze.receiptIdentity(subagentId, at),
+                    kind = "delegate-frozen",
+                    coalesce = false,
+                    producer = "backoff-supervisor"
+                  )
+                  .flatMap { r =>
+                    logger.info(
+                      s"[delegate-freeze] supervision receipt for $subagentId (" +
+                        s"${nebflow.core.delegate.DelegateFreeze.wire(reason)}, tier=${nebflow.core.delegate.FreezeNotice
+                            .tierWire(tier)}, needsHuman=${tier == nebflow.core.delegate.FreezeNotice.Tier.Escalate}) " +
+                        s"→ parent $parentSessionId result=$r (per-event identity anchored at frozenAt=$at)"
+                    )
+                  }
+                  .handleErrorWith(e =>
+                    logger
+                      .warn(s"[delegate-freeze] supervision receipt delivery failed for $subagentId: ${e.getMessage}")
+                  ) *>
                 // 面板即时读数（静默统计帧）：冻结一落盘就刷新「N 条已冻结（可唤醒）」。
                 FreezeAlertSweep
                   .digestTick(resources, wsSend)
@@ -1500,7 +1498,7 @@ object BackoffSupervisor:
                       "frozenReasonLabel" -> nebflow.core.delegate.DelegateFreeze.reasonLabelZh(reason).asJson,
                       "noticeTier" -> nebflow.core.delegate.FreezeNotice.tierWire(tier).asJson,
                       "tierLabel" -> nebflow.core.delegate.FreezeNotice.tierLabelZh(tier).asJson,
-                      "notified" -> (!quiet).asJson,
+                      "notified" -> true.asJson,
                       "frozenDetail" -> d.asJson,
                       "wakeAddress" -> s"delegate:$subagentId".asJson,
                       "childAlive" -> childAlive.asJson
