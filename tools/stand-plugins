@@ -4,9 +4,40 @@
 # Windows 全命令可用：写互斥走 msvcrt；替换用独占窗口两步 rename（非原子——目标
 # 目录短暂缺席、内容永不半成品；占用在开窗前拒绝，半途失败有证恢复或留证点名）；
 # 每次真写入（含拒绝/失败）追加 plugins-backups/.install-audit.jsonl 审计行。
+#
+# 指针换装模式（standref，2026-11-30 切换封口批）：数据根存在引擎自述标记
+# .stand-plugins-protocol.json（standref:true——引擎写、本 CLI 只读）时，install
+# 与「有 .standref 指针的 rollback」走「版本不可变树 + 原子指针」：新树整体写入
+# plugins-versions/<name>/<stamp>-<ver>/<name>/，然后 os.replace 原子翻转
+# plugins/<name>.standref 指针文件（同卷文件替换 = 元数据级原子）。在位树从不
+# rename ⇒ 无缺席窗（并发新会话只见完整旧/新版）、不受目录占用拒绝、写者中途
+# 崩溃后指针恒指完整树（旧或新），回滚 = 翻回上一版本。标记缺/坏（旧引擎在跑）
+# ⇒ 自动落回上面的两步 rename legacy 路径，行为与旧版一致。
 # 示例: tools/stand-plugins install /path/to/package --dry-run
 #       tools/stand-plugins rollback plugin-name --root /tmp/stand-test
+#       tools/stand-plugins recover-legacy plugin-name --root /tmp/stand-test
+#       tools/stand-plugins purge plugin-name --root /tmp/stand-test
 # 不可信插件可能执行任意操作，安装前请审查内容。
+#
+# 补强批（2026-11-30，#3480 独立复验 F2/F3/F4 最低风险方案，CLI-only）：
+#   GC 撤回自动删除——「keep-3 之外 ∧ 已退休超宽限期」的版本树只做同卷原子改名
+#   降格（TRASH_PREFIX 前缀，退出全部解析面），真实删除只走显式维护路径 purge
+#   （逐树独占检查）。固定秒数与先改名都不能证明在途路径还能读取（读者窗口活在
+#   引擎时钟上，CLI 与引擎读侧无握手），不可逆动作整体移出自动路径。回滚源改为
+#   逐候选整包校验取首个有效——较新的崩溃残骸/半删旧树不再阻塞更老的有效备份，
+#   候选验证通过后才原子翻转指针。新增 recover-legacy 受支持恢复（运行旧 jar 前
+#   执行）：协议标记只写不删、无新鲜度信号，不能证明在跑引擎支持指针模式；本命
+#   令还原真目录并移除 sidecar，把隔离预演第 8 阶段的人工恢复升格为回滚契约。
+#
+# 读者保留续支（2026-11-30，候选 a6c89d494 之上，#3486 剩余缺口，CLI-only）：
+#   CLI 写锁、锁内复检、删前改名试锁与宽限秒数都只约束/观测本进程或某一瞬间，
+#   不构成引擎读者独占的证明——读者窗口（按旧路径解析到打开）活在引擎时钟上，
+#   CLI 与引擎读侧无握手。因此：正常 install/rollback 只在退休台账落档（retire
+#   事件），自动 .trash- 降格改名与迁移真目录 .shadowed- 挪移整体移除——旧路径
+#   （版本树/真目录）永不改名或删除，在途按旧路径打开的读者跨任意多轮切换仍能
+#   完成读取；purge 降格为预览 + 拒绝删除（零写入），磁盘回收等待受支持的读者
+#   生命周期凭据（引擎侧批）。recover-legacy 保持原语义（其 sidecar unlink 是
+#   受支持的可见性切换，版本树/备份/残骸零触碰）。
 #
 # 用途：把「本实例已装插件的能力面」做成可检索目录——agent（delegate / 节点 /
 #       分发器 / root）派发时没被挂上足够的插件时，可自主查询有什么可用
@@ -72,6 +103,15 @@ else:
 
 CANONICAL_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 NOW = None  # 单次进程内的「当前时刻」（秒）；transition 过期判定用
+
+# standref 指针换装面（镜像引擎 PluginRegistry.StandrefSuffix / StandrefVersionsDir）
+STANDREF_SUFFIX = ".standref"
+VERSIONS_DIR = "plugins-versions"
+PROTOCOL_MARKER = ".stand-plugins-protocol.json"
+# 读者保留续支：退休台账记录「停止作为指针目标」的时刻——switch/rollback 只落档
+# 不移动；TRASH_PREFIX 树只可能来自操作者手动改名，purge 预览点名但永不删除。
+TRASH_PREFIX = ".trash-"
+RETIRE_LEDGER = ".retired.jsonl"
 
 
 # ── 数据根解析（stand-recall 同序；引擎 STAND_HOME 品牌前缀 env 兼容读）────────
@@ -250,7 +290,13 @@ def scan_registry(root):
     cfg = cfg_plugins(root)
     removed = cfg.get("removed") if isinstance(cfg.get("removed"), dict) else {}
     if os.path.isdir(plugins_dir):
-        for sub in sorted(os.listdir(plugins_dir)):
+        entries = sorted(os.listdir(plugins_dir))
+        sidecars = {
+            e[: -len(STANDREF_SUFFIX)]: os.path.join(plugins_dir, e)
+            for e in entries
+            if e.endswith(STANDREF_SUFFIX) and os.path.isfile(os.path.join(plugins_dir, e))
+        }
+        for sub in entries:
             d = os.path.join(plugins_dir, sub)
             if not os.path.isdir(d):
                 continue
@@ -258,11 +304,21 @@ def scan_registry(root):
                 continue  # 备份/点目录整体隐身（镜像 PluginRegistry.scanExcluded）
             if sub in removed:
                 continue  # 卸载出册（镜像 plugins.removed 过滤：出册 = 零声音）
+            if sub in sidecars:
+                continue  # 指针在场 = 真目录影没（迁移残骸不是第二候选）
             p, err = load_plugin(d)
             if p:
                 plugins.append(p)
             else:
                 rejected.append({"name": sub, "reason": err})
+        for stem in sorted(sidecars):
+            if stem in removed:
+                continue  # 卸载出册按指针名过滤 = 整体消失（镜像引擎）
+            p, err = load_sidecar_plugin(root, stem, sidecars[stem])
+            if p:
+                plugins.append(p)
+            else:
+                rejected.append(err)
     # 重复身份全拒（镜像引擎 ambiguous-identity 面）：点名 manifest 名 + 全部冲突目录
     by_name = {}
     for p in plugins:
@@ -568,6 +624,555 @@ def swap_mode():
     return "atomic directory exchange"
 
 
+POINTER_SWAP_MODE = (
+    "standref-pointer: write version tree then atomically replace <name>.standref "
+    "(live tree never renamed; no absence window)"
+)
+
+
+# ── standref 指针换装（版本不可变树 + 原子指针；引擎标记协商，2026-11-30）──────
+
+
+def protocol_marker_active(root):
+    """数据根协议标记：引擎写、本 CLI 只读。standref=true ⇒ 指针模式；缺/坏 ⇒ legacy。"""
+    d = read_json(os.path.join(root, PROTOCOL_MARKER))
+    return isinstance(d, dict) and d.get("standref") is True
+
+
+def sidecar_path(root, name):
+    return os.path.join(root, "plugins", name + STANDREF_SUFFIX)
+
+
+def resolve_sidecar_target(root, rel):
+    """镜像引擎 resolveSidecarTarget：→ (abs_target|None, reject_reason|None)。"""
+    if not isinstance(rel, str) or not rel or os.path.isabs(rel):
+        return None, f"standref pointer target is not a safe relative path: {rel!r}"
+    parts = rel.replace("\\", "/").split("/")
+    if any(p in ("", ".", "..") for p in parts):
+        return None, f"standref pointer target is not a safe relative path: {rel!r}"
+    root_abs = os.path.abspath(root)
+    target = os.path.abspath(os.path.join(root_abs, rel))
+    if not os.path.normcase(target).startswith(os.path.normcase(root_abs) + os.sep):
+        return None, f"standref pointer target escapes data root: {rel}"
+    if not os.path.isdir(target):
+        return None, f"standref pointer dangling: target {rel} missing (explicit rejection, never a silent skip)"
+    return target, None
+
+
+def read_sidecar_entry(spath):
+    """→ (entry|None, transient_failed_exc|None)。指针文件读侧有界重试（4×20ms）：
+    只重试 IO 层瞬时失败（并发翻转的 NTFS 内核替换窗）；JSON 撕裂/坏内容不重试
+    ——os.replace 原子 ⇒ 读者只见完整旧/新内容，坏 JSON = 确定性问题。"""
+    last = None
+    for _ in range(4):
+        try:
+            with open(spath, encoding="utf-8") as f:
+                return json.load(f), None
+        except (PermissionError, FileNotFoundError) as exc:
+            last = exc
+            time.sleep(0.02)
+        except json.JSONDecodeError:
+            return None, None
+    return None, last
+
+
+def load_sidecar_plugin(root, stem, spath):
+    """→ (plugin|None, rejected_reason|None)。镜像引擎 standref 装载语义（list 面）。"""
+    entry, transient = read_sidecar_entry(spath)
+    if entry is None and transient is not None:
+        return None, {
+            "name": stem,
+            "reason": f"standref pointer unreadable after retries under concurrent flip: {transient}",
+        }
+    if entry is None:
+        return None, {"name": stem, "reason": "standref pointer unreadable (invalid JSON)"}
+    if not isinstance(entry, dict):
+        return None, {"name": stem, "reason": "standref pointer is not a JSON object"}
+    rel = entry.get("target")
+    if not isinstance(rel, str) or not rel:
+        return None, {"name": stem, "reason": "standref pointer missing string field 'target'"}
+    target, err = resolve_sidecar_target(root, rel)
+    if err:
+        return None, {"name": stem, "reason": err}
+    p, lerr = load_plugin(target)
+    if lerr:
+        return None, {"name": stem, "reason": f"standref target rejected: {lerr}"}
+    if p["name"] != stem:
+        return None, {
+            "name": stem,
+            "reason": (
+                f"standref pointer stem '{stem}' does not match target manifest name "
+                f"'{p['name']}' — pointer name must equal the target identity"
+            ),
+        }
+    p["standref"] = True
+    return p, None
+
+
+def safe_version_tag(version):
+    tag = re.sub(r"[^A-Za-z0-9._-]+", "_", first_text(version)).strip("._-")
+    return (tag or "unknown")[:40]
+
+
+def package_version_of(path):
+    m = read_json(os.path.join(path, "plugin.json"))
+    return first_text(m.get("version")) if isinstance(m, dict) else ""
+
+
+def write_sidecar_atomic(root, name, rel, version):
+    """原子翻转指针：同卷临时文件 fsync 后 os.replace（Windows = MoveFileEx
+    REPLACE_EXISTING，同卷文件替换是元数据级原子操作）——进程崩溃后指针要么旧
+    要么新，从不撕裂、从不缺席。
+
+    读侧瞬时占用容忍：无 FILE_SHARE_DELETE 的打开者（如别的 Python 读方）在替换
+    瞬间会让 MoveFileEx 报 PermissionError(13)。带界重试（50×20ms ≈ 1s）只平滑这种
+    毫秒级读窗；重试耗尽 = 显式失败并清理临时件——指针保持旧值完整（旧版本仍
+    在册），失败方向是「换装未发生」，绝不是半态。JVM 引擎读侧按
+    FILE_SHARE_READ|WRITE|DELETE 打开，不构成翻转阻塞（真实引擎竞态批另行实证）。"""
+    final = sidecar_path(root, name)
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d%H%M%S%f")
+    tmp = os.path.join(root, f".standref-tmp-{os.getpid()}-{stamp}")
+    entry = {
+        "v": 1,
+        "target": rel,
+        "version": first_text(version),
+        "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+    }
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(entry, f, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
+    last = None
+    for _ in range(50):
+        try:
+            os.replace(tmp, final)
+            return final
+        except PermissionError as exc:
+            last = exc
+            time.sleep(0.02)
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    raise OSError(
+        f"sidecar replace kept failing under concurrent readers; the pointer still names "
+        f"the previous complete version (install did not happen): {last}"
+    ) from last
+
+
+def current_pointer_target(root, name):
+    """→ 当前指针解析出的绝对目标（坏/悬空 = None——装载面会显式拒载，不在此静默）。"""
+    spath = sidecar_path(root, name)
+    if not os.path.isfile(spath):
+        return None
+    entry = read_json(spath)
+    rel = entry.get("target") if isinstance(entry, dict) else None
+    if not isinstance(rel, str):
+        return None
+    return resolve_sidecar_target(root, rel)[0]
+
+
+def version_stamp_dirs(root, name):
+    """→ [abs_path] 版本 stamp 目录按名（时间戳前缀）倒序；每个含 manifest-name 叶目录。
+    点前缀目录（操作者手动改名的 TRASH_PREFIX 树、历史 .purge 残余等）整体排除——
+    点名即退出全部解析面（扫描候选、回滚候选），这是「退出解析面 ≠ 删除」的依据。"""
+    vroot = os.path.join(root, VERSIONS_DIR, name)
+    if not os.path.isdir(vroot):
+        return []
+    return sorted(
+        (
+            os.path.join(vroot, d)
+            for d in os.listdir(vroot)
+            if os.path.isdir(os.path.join(vroot, d)) and not d.startswith(".")
+        ),
+        reverse=True,
+    )
+
+
+def leaf_version_dir(stamp_dir, name):
+    leaf = os.path.join(stamp_dir, name)
+    return leaf if os.path.isdir(leaf) else None
+
+
+def pointer_rollback_candidates(root, name, current):
+    """回滚候选流（新 → 旧）：非当前版本叶目录，然后 legacy 迁移备份副本（时间戳
+    倒序）。调用方逐个整包校验、取首个有效候选——较新的无效候选（崩溃残骸/半删
+    旧树）绝不阻塞更老的有效备份（#3480 F3）。无版本树时回落备份面（pre-指针状态
+    的证据副本）；坏指针（current=None）时最新版本即修复路径。比较按当前叶的
+    **stamp 父目录**（叶永不等于 stamp 目录本身）。"""
+    cur_stamp = os.path.dirname(os.path.abspath(current)) if current else None
+    for stamp_dir in version_stamp_dirs(root, name):
+        if cur_stamp and os.path.abspath(stamp_dir) == cur_stamp:
+            continue
+        leaf = leaf_version_dir(stamp_dir, name)
+        if leaf:
+            yield leaf
+    directory = os.path.join(root, "plugins-backups")
+    if not os.path.isdir(directory):
+        return
+    pattern = re.compile(r"^\.backup-" + re.escape(name) + r"-\d+$")
+    for entry in sorted(
+        (
+            x
+            for x in os.listdir(directory)
+            if pattern.fullmatch(x)
+            and os.path.isdir(os.path.join(directory, x))
+            and not os.path.islink(os.path.join(directory, x))
+        ),
+        reverse=True,
+    ):
+        yield os.path.join(directory, entry)
+
+
+def retire_ledger_path(root, name):
+    return os.path.join(root, VERSIONS_DIR, name, RETIRE_LEDGER)
+
+
+def ledger_retire(root, name, stamp_rel, event="retire"):
+    """退休台账（尽力而为）：把一棵版本树（或迁移在场的真目录）停止作为指针目标
+    的时刻记档。读者保留续支后 switch/rollback **只落档不移动**——本条目是退休
+    事实的记录，不再是任何降格/删除资格的时钟：CLI 与引擎读侧无跨进程握手，任何
+    本地时钟都代理不了读者窗口。事件在指针翻转**之前**落笔：翻转失败时事件多余
+    但无害——当前目标永受保护。写失败降级 stderr 告警不阻塞换装。"""
+    entry = {
+        "event": event,
+        "stamp": stamp_rel,
+        "epoch": time.time(),
+        "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+    }
+    try:
+        os.makedirs(os.path.dirname(retire_ledger_path(root, name)), exist_ok=True)
+        with open(retire_ledger_path(root, name), "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
+    except OSError as exc:
+        print(f"stand-plugins: retire ledger write failed: {exc}", file=sys.stderr)
+
+
+def ledger_retired_at(root, name, stamp_dir):
+    """→ 台账中该 stamp 树的最近一次退休时刻（epoch 秒）；无记录 = None。
+    按树的根目录相对路径匹配（降格改名后仍按原 stamp 名检索）。"""
+    path = retire_ledger_path(root, name)
+    stamp_abs = os.path.abspath(stamp_dir)
+    retired = None
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    continue  # 撕裂/手坏行跳过，不拖垮整本台账
+                if not isinstance(entry, dict) or entry.get("event") not in ("retire", "trash"):
+                    continue
+                stamp = entry.get("stamp")
+                if (
+                    isinstance(stamp, str)
+                    and os.path.abspath(os.path.join(root, stamp)) == stamp_abs
+                    and isinstance(entry.get("epoch"), (int, float))
+                ):
+                    retired = entry["epoch"]
+    except OSError:
+        return None
+    return retired
+
+
+def change_package_pointer(root, cmd, source, name, dry_run):
+    """standref 指针换装：版本树不可变、指针原子翻转、在位树零 rename。真目录首次
+    在场（迁移）先留 legacy 备份证据再翻转；**读者保留续支：真目录原地影没保留，
+    绝不挪移（.shadowed- 挪移已移除）**——引擎/CLI 两侧影没规则使其无害，退休台账
+    落档。旧路径（版本树/真目录）永不改名或删除：在途按旧路径打开的读者跨任意多
+    轮切换仍能完成读取。rollback 源（上一版本/legacy 备份）锁内自选并整包校验。"""
+    dest = os.path.join(root, "plugins", name)
+    if dry_run:
+        print(f"dry-run: {cmd} -> standref pointer mode; swap: {POINTER_SWAP_MODE}; no writes")
+        print("rescan: engine checks tree changes on next registry read; no external forced reload")
+        return 0
+    record = {
+        "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "cmd": cmd,
+        "name": name,
+        "outcome": "failed",
+        "mode": None,
+        "backup": None,
+        "detail": "",
+    }
+    try:
+        with open(os.path.join(root, ".stand-plugins.lock"), "a") as lock:
+            lock_exclusive(lock)
+            if cmd == "rollback":
+                current = current_pointer_target(root, name)
+                # 逐候选整包校验、取首个有效（#3480 F3）：较新的崩溃残骸/半删旧树
+                # 只跳过点名，绝不阻塞更老的有效备份；全无效 = 显式拒绝，指针不动。
+                skipped = []
+                source = None
+                for candidate in pointer_rollback_candidates(root, name, current):
+                    actual, errors = validate_package(candidate)
+                    if actual != name:
+                        errors.append("candidate manifest name does not match requested plugin")
+                    if errors:
+                        skipped.append((candidate, errors))
+                        continue
+                    source = candidate
+                    break
+                for candidate, errors in skipped:
+                    print(
+                        f"rollback: candidate skipped (invalid, trying older): "
+                        f"{os.path.relpath(candidate, root)}: " + "; ".join(errors[:3]),
+                        file=sys.stderr,
+                    )
+                if not source:
+                    raise ValueError(
+                        f"no valid rollback source for {name} "
+                        f"(every candidate failed validation or none exists in "
+                        f"plugins-versions/{name}/ and plugins-backups/)"
+                    )
+            os.makedirs(os.path.join(root, "plugins"), exist_ok=True)
+            os.makedirs(os.path.join(root, VERSIONS_DIR, name), exist_ok=True)
+            stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d%H%M%S%f")
+            stamp_dir = os.path.join(
+                root, VERSIONS_DIR, name, f"{stamp}-{safe_version_tag(package_version_of(source))}"
+            )
+            leaf = os.path.join(stamp_dir, name)
+            shutil.copytree(source, leaf, symlinks=True)
+            staged_name, errors = validate_package(leaf)
+            if errors or staged_name != name:
+                raise ValueError("staged version invalid: " + "; ".join(errors or ["name changed"]))
+            had_real_dir = os.path.isdir(dest)
+            if had_real_dir:
+                os.makedirs(os.path.join(root, "plugins-backups"), exist_ok=True)
+                record["backup"] = backup_path(root, name)
+                shutil.copytree(dest, record["backup"], symlinks=True)
+                print(f"backup: {record['backup']}")
+            # 退休台账先于翻转落笔：上一目标（版本 stamp 树；迁移时含在场的真目录）
+            # 停止作为指针目标的时刻落档。读者保留续支：**只落档，不移动不删除**——
+            # 在途按旧路径打开的读者跨任意多轮切换仍能完成读取。翻转失败时事件多余
+            # 但无害（当前目标永受保护）。
+            previous = current if cmd == "rollback" else current_pointer_target(root, name)
+            if previous is not None:
+                prev_stamp = os.path.dirname(os.path.abspath(previous))
+                if os.path.abspath(prev_stamp) != os.path.abspath(stamp_dir):
+                    ledger_retire(
+                        root, name, os.path.relpath(prev_stamp, root).replace(os.sep, "/")
+                    )
+            if had_real_dir:
+                ledger_retire(root, name, os.path.relpath(dest, root).replace(os.sep, "/"))
+            write_sidecar_atomic(
+                root, name, os.path.relpath(leaf, root).replace(os.sep, "/"), package_version_of(leaf)
+            )
+            record["mode"] = POINTER_SWAP_MODE
+            print(f"{cmd}: {name} -> standref pointer {os.path.relpath(leaf, root)}")
+            print(f"swap: {record['mode']}")
+            if had_real_dir:
+                print(
+                    f"legacy real dir stays in place: {os.path.relpath(dest, root)} "
+                    "(shadowed by the pointer on engine and CLI scans; retirement recorded; "
+                    "nothing moved or deleted)"
+                )
+            if cmd == "rollback":
+                # 回滚契约（#3480 F4）：协议标记只写不删、无新鲜度信号——指针翻转
+                # 只保证「数据面可回」，不证明在跑引擎支持指针模式。运行旧 jar 前
+                # 必须走受支持恢复 recover-legacy（还原真目录 + 移除 sidecar）。
+                print(
+                    "rollback contract: the protocol marker is write-only with no freshness "
+                    "signal and does not prove the running engine supports pointer mode; "
+                    "before starting an OLD jar run `stand-plugins recover-legacy <name>` "
+                    "(restores the legacy real dir, removes the sidecar)"
+                )
+            record["outcome"] = "ok"
+    except (OSError, ValueError) as exc:
+        record["outcome"] = (
+            "refused" if isinstance(exc, ValueError) or getattr(exc, "refused", False) else "failed"
+        )
+        record["detail"] = str(exc)[:400]
+        raise
+    finally:
+        audit_record(root, record)
+    print("rescan: engine checks tree changes on next registry read; no external forced reload; running agents retain their injected content")
+    return 0
+
+
+def recover_legacy(root, name, dry_run=False):
+    """standref → legacy 受支持恢复（2026-11-30 补强批，#3480 F4 契约的命令化）。
+    **运行旧 jar 之前执行**：协议标记只写不删、内容恒定、无引擎身份/启动时刻等
+    新鲜度信号——标记在场不能证明在跑引擎支持指针模式；降级场景里旧引擎盲读真
+    目录而 CLI 看标记继续指针模式 = 两侧视图分叉（引擎不可见/CLI 可见）。本命令
+    把隔离预演第 8 阶段实证的人工两步恢复升格为受支持路径：恢复真目录 → 移除
+    sidecar → 此后 CLI 与（旧）引擎同读真目录，标记可留（无 sidecar 时 CLI 的
+    legacy 清单与旧引擎视图一致）。
+
+    检查先行：恢复源整包校验、真目录占用探测都在任何可见变化之前完成——失败
+    方向 = 拒绝，无半态。恢复源优先级：在位真目录残骸（迁移时占用挪不动的旧版
+    本体——它就是 pre-指针状态，且与迁移备份同源）→ 最新有效迁移备份 → 指针目
+    标叶（新装无迁移备份时物化当前内容）。物化走「真目录先就位（sidecar 仍在
+    场 = 影没，无可见变化）、最后一步 os.unlink(sidecar)（单文件原子）一次性切
+    换可见性」的顺序；物化与去影没之间崩溃 = 真目录被影没的原状，重跑自愈。
+    永不删除版本树/备份/残骸：纯降格，首次迁移的旧/新版完整可见性原样保留。"""
+    root = os.path.abspath(os.path.expanduser(root))
+    if not NAME_RE.fullmatch(name):
+        raise ValueError("unsafe plugin name")
+    spath = sidecar_path(root, name)
+    dest = os.path.join(root, "plugins", name)
+    if not os.path.isfile(spath):
+        if os.path.isdir(dest):
+            print(f"recover-legacy: {name} already legacy (no sidecar, real dir present); nothing to do")
+            return 0
+        raise ValueError(
+            f"nothing to recover for {name}: no sidecar and no real directory "
+            f"(the plugin is absent from both views; install it instead)"
+        )
+
+    def recovery_source():
+        """→ (source|None, kind|None, reject|None)。预检恢复源，全部只读。"""
+        if os.path.isdir(dest) and not os.path.islink(dest):
+            actual, errors = validate_package(dest)
+            if not errors and actual == name:
+                return dest, "real-dir-remnant", None
+            return None, None, (
+                f"real dir remnant at plugins/{name} is occupied-less but invalid "
+                f"({'; '.join(errors[:3]) or 'name mismatch'}); refusing before any visible change"
+            )
+        directory = os.path.join(root, "plugins-backups")
+        if os.path.isdir(directory):
+            pattern = re.compile(r"^\.backup-" + re.escape(name) + r"-\d+$")
+            for entry in sorted(
+                (
+                    x
+                    for x in os.listdir(directory)
+                    if pattern.fullmatch(x)
+                    and os.path.isdir(os.path.join(directory, x))
+                    and not os.path.islink(os.path.join(directory, x))
+                ),
+                reverse=True,
+            ):
+                cand = os.path.join(directory, entry)
+                actual, errors = validate_package(cand)
+                if not errors and actual == name:
+                    return cand, "migration-backup", None
+        target = current_pointer_target(root, name)
+        if target is not None:
+            actual, errors = validate_package(target)
+            if not errors and actual == name:
+                return target, "pointer-target", None
+        return None, None, (
+            f"no valid recovery source for {name} (no valid plugins-backups/.backup-{name}-* "
+            f"copy and pointer target missing or invalid)"
+        )
+
+    source, kind, reject = recovery_source()
+    if reject:
+        raise ValueError(reject + "; refusing before any visible change")
+    if dry_run:
+        print(f"dry-run: recover-legacy {name}; source ({kind}): {os.path.relpath(source, root)}")
+        print("steps: restore real dir while the sidecar still shadows it, then unlink the sidecar; nothing is deleted")
+        return 0
+    record = {
+        "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "cmd": "recover-legacy",
+        "name": name,
+        "outcome": "failed",
+        "mode": None,
+        "backup": None,
+        "detail": "",
+    }
+    try:
+        with open(os.path.join(root, ".stand-plugins.lock"), "a") as lock:
+            lock_exclusive(lock)
+            source, kind, reject = recovery_source()  # 锁内重检（防预检-执行间变化）
+            if reject:
+                raise ValueError(reject)
+            if kind != "real-dir-remnant":
+                os.makedirs(os.path.join(root, "plugins"), exist_ok=True)
+                stage = tempfile.mkdtemp(prefix=".stand-recover-stage-", dir=root)
+                staged = os.path.join(stage, name)
+                try:
+                    shutil.copytree(source, staged, symlinks=True)
+                    staged_name, errors = validate_package(staged)
+                    if errors or staged_name != name:
+                        raise ValueError("recovery materialization invalid: " + "; ".join(errors or ["name changed"]))
+                    if os.path.lexists(dest):
+                        raise ValueError("real dir appeared during recovery; refusing (rerun to take the remnant path)")
+                    os.rename(staged, dest)
+                finally:
+                    shutil.rmtree(stage, ignore_errors=True)
+            record["mode"] = f"source={kind}"
+            os.unlink(spath)  # 最后一步：单文件原子去影没——可见变化恰好发生一次
+            record["outcome"] = "ok"
+    except (OSError, ValueError) as exc:
+        record["outcome"] = (
+            "refused" if isinstance(exc, ValueError) or getattr(exc, "refused", False) else "failed"
+        )
+        record["detail"] = str(exc)[:400]
+        raise
+    finally:
+        if record["outcome"] == "ok" or record["detail"]:
+            audit_record(root, record)
+    print(f"recover-legacy: {name} -> legacy real dir at plugins/{name} (source: {kind} {os.path.relpath(source, root)})")
+    print(
+        "downgrade contract: a legacy jar may start now; avoid installing plugins until a "
+        "standref-capable engine runs again (the protocol marker may remain — the CLI falls "
+        "back to the legacy scan with no sidecar present); version trees and backups were not touched"
+    )
+    return 0
+
+
+def purge_versions(root, name, dry_run=False):
+    """维护预览路径（2026-11-30 读者保留续支）：**只预览，永不删除、永不改名**。
+
+    原约束：无受支持的读者生命周期凭据时，不得删除或改名仍可能被引用的旧路径。
+    本命令此前以「已降格 + 锁内复检非当前 + 删前改名试锁」为逐树独占证据——三者
+    都只约束/观测本 CLI 进程或某一瞬间：CLI 写锁不含引擎读者；试改名只证明那一瞬
+    无占用句柄，证明不了此后再无按旧路径打开的读者；宽限秒数是经验代理而非证据。
+    读者窗口（引擎全量重扫的起点与时长）活在引擎时钟上，CLI 与引擎读侧无握手，
+    因此删除从本命令中整体移除，现语义为：
+      (1) 点名删除候选——TRASH_PREFIX 前缀树（自动降格已随续支移除，只可能来自
+          操作者手动改名），只读复检剔除当前指针目标（无写入，不取写锁）；
+      (2) 点名 keep-3 之外在册的树（退休台账时刻或创建年龄来源），说明保留原因；
+      (3) 显式拒绝删除：磁盘回收等待受支持的读者生命周期凭据（引擎侧握手，后续
+          引擎批）。零写入（预检拒绝不落审计，与既有约定一致）；--dry-run 同形状；
+          降格树手工改回原名即恢复解析面资格（可逆）。"""
+    root = os.path.abspath(os.path.expanduser(root))
+    if not NAME_RE.fullmatch(name):
+        raise ValueError("unsafe plugin name")
+    vroot = os.path.join(root, VERSIONS_DIR, name)
+    keep = 3
+    candidates, beyond_keep = [], []
+    if os.path.isdir(vroot):
+        current = current_pointer_target(root, name)
+        cur_stamp = os.path.dirname(os.path.abspath(current)) if current else None
+        for d in sorted(os.listdir(vroot)):
+            path = os.path.join(vroot, d)
+            if not (d.startswith(TRASH_PREFIX) and os.path.isdir(path) and not os.path.islink(path)):
+                continue
+            if cur_stamp and os.path.abspath(path) == cur_stamp:
+                continue  # 防御性复检：当前指针目标永不出现在删除候选里
+            candidates.append(path)
+        for stamp_dir in version_stamp_dirs(root, name)[keep:]:
+            if cur_stamp and os.path.abspath(stamp_dir) == cur_stamp:
+                continue
+            beyond_keep.append((stamp_dir, ledger_retired_at(root, name, stamp_dir)))
+    label = "dry-run preview" if dry_run else "preview"
+    print(f"purge {label}: {name} — deletion REFUSED (no supported reader-coordination credential)")
+    for t in candidates:
+        print(f"would-purge candidate (demoted, files intact): {os.path.relpath(t, root)}")
+    for stamp_dir, retired_at in beyond_keep:
+        when = (
+            "retired " + datetime.datetime.fromtimestamp(
+                retired_at, datetime.timezone.utc
+            ).isoformat(timespec="seconds")
+            if retired_at is not None
+            else "no retirement entry (creation-aged stock)"
+        )
+        print(f"retired on disk beyond keep-{keep}: {os.path.relpath(stamp_dir, root)} ({when})")
+    if not candidates and not beyond_keep:
+        print(f"nothing beyond the keep window and no demoted trees for {name}")
+    print(
+        "nothing was deleted or renamed: the CLI lock, rename probes and grace periods do "
+        "not prove engine-reader exclusivity; disk reclamation awaits an engine-side "
+        "reader-lifecycle credential (future engine batch). Demoted trees stay recoverable "
+        "by renaming them back."
+    )
+    return 0
+
+
 def lock_exclusive(lock_file):
     """本 CLI 写者互斥到进程退出。POSIX：fcntl.flock（阻塞等待）；Windows：无
     fcntl，用 msvcrt.locking 锁首字节（LK_LOCK 约 10s 重试后放弃 = 并发写者被
@@ -658,6 +1263,9 @@ def change_package(root, cmd, source, dry_run):
         if not NAME_RE.fullmatch(source):
             raise ValueError("unsafe plugin name")
         name = source
+        if protocol_marker_active(root) and os.path.isfile(sidecar_path(root, name)):
+            # 指针模式回滚：源（上一版本/legacy 备份）在锁内自选并整包校验
+            return change_package_pointer(root, cmd, None, name, dry_run)
         source = latest_backup(root, name)
         if not source:
             raise ValueError(f"no backup found for {name}")
@@ -673,6 +1281,10 @@ def change_package(root, cmd, source, dry_run):
     dest = os.path.join(root, "plugins", name)
     if os.path.lexists(dest) and (os.path.islink(dest) or not os.path.isdir(dest)):
         raise ValueError("destination must be a real directory")
+    if protocol_marker_active(root):
+        # 指针模式安装（引擎自述标记在场；真目录在场 = 迁移路径，同函数处理）。
+        # 无标记（旧引擎在跑）⇒ 落到下方 legacy 路径，行为与旧版逐字节一致。
+        return change_package_pointer(root, cmd, source, name, dry_run)
     if dry_run:
         print(f"dry-run: {cmd} {source} -> {dest}; swap: {swap_mode()}; backup existing destination if present; no writes")
         print("rescan: engine checks tree changes on next registry read; no external forced reload")
@@ -781,13 +1393,23 @@ def main(argv=None):
     ins.add_argument("package", help="插件包目录（非压缩包）")
     rb = sub.add_parser("rollback", help="恢复指定插件最近的时间戳备份")
     rb.add_argument("name", help="插件名")
-    for parser in (ins, rb):
+    pg = sub.add_parser(
+        "purge",
+        help="维护预览：点名删除候选与在册退休树，拒绝删除（无受支持读者协调凭据）",
+    )
+    pg.add_argument("name", help="插件名")
+    rl = sub.add_parser(
+        "recover-legacy",
+        help="standref→legacy 受支持恢复：还原真目录并移除 sidecar（运行旧 jar 前执行）",
+    )
+    rl.add_argument("name", help="插件名")
+    for parser in (ins, rb, pg, rl):
         parser.add_argument("--root", help="数据根（默认环境变量或 ~/.stand；用于沙箱隔离）")
         parser.add_argument("--dry-run", action="store_true", help="只校验和预览，零写入")
     args = ap.parse_args(argv)
 
     if not args.cmd:
-        ap.error("需要子命令：list / search / mounts / install / rollback")
+        ap.error("需要子命令：list / search / mounts / install / rollback / purge / recover-legacy")
 
     global NOW
     NOW = time.time()
@@ -795,6 +1417,15 @@ def main(argv=None):
         root = resolve_data_root(args.root or args.data_root)
         try:
             return change_package(root, args.cmd, args.package if args.cmd == "install" else args.name, args.dry_run)
+        except (OSError, ValueError, AttributeError) as exc:
+            print(f"stand-plugins: {exc}", file=sys.stderr)
+            return 1
+    if args.cmd in ("purge", "recover-legacy"):
+        root = resolve_data_root(args.root or args.data_root)
+        try:
+            if args.cmd == "purge":
+                return purge_versions(root, args.name, args.dry_run)
+            return recover_legacy(root, args.name, args.dry_run)
         except (OSError, ValueError, AttributeError) as exc:
             print(f"stand-plugins: {exc}", file=sys.stderr)
             return 1
