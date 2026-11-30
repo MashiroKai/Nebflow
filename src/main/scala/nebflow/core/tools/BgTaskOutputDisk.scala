@@ -49,7 +49,20 @@ object BgTaskOutputDisk:
     persistTruncated: Boolean = false,
     kind: Option[String] = None,
     deviceName: Option[String] = None,
-    outputPath: Option[String] = None
+    outputPath: Option[String] = None,
+    /**
+     * 后台任务 × 热重启生存边界批（作者令 2026-11-29）：OS 进程 id——任务**在册即
+     * 落账**（start-meta）后由 [[BgTaskOutputStore.recordPid]] 在 spawn 落地时补记。
+     * 引擎在任务运行中死亡时，后继 boot 的崩溃对账据此判活（ProcessHandle 跨平台）。
+     * None = 未及捕获（极早死亡）。旧行为兼容：本字段缺席 = None，读面零回归。
+     */
+    pid: Option[Long] = None,
+    /**
+     * 开启本任务的会话 id（崩溃对账批）：后继 boot 把孤儿账面落到所属会话的
+     * BgTaskLedger（markOrphaned）——续会话手动恢复时拾取，**文本记账而非工具
+     * 重放**（#3341 裁定精神：agent 手动恢复、绝不自动复跑）。
+     */
+    sessionId: Option[String] = None
   )
 
   given Encoder[Meta] = deriveEncoder
@@ -178,6 +191,31 @@ object BgTaskOutputDisk:
           end if
         end if
       end if
+    catch case _: Throwable => None
+
+  /**
+   * log 尾段读（后台任务 × 热重启生存边界批：崩溃对账孤儿条目的输出尾快照——
+   * 引擎死亡后 stdout 泵已断，盘上 log 冻结在死亡时刻，尾段就是「最后已知输出」。
+   * 缺文件 / 失败 = None，best-effort 不反噬对账主流程）。
+   */
+  def readTail(dir: os.Path, jobId: String, maxBytes: Int = 2048): Option[String] =
+    try
+      val p = logPath(dir, jobId)
+      if !os.exists(p) then None
+      else
+        val size = os.size(p)
+        val len = math.min(maxBytes.toLong, size).toInt
+        val bytes = new Array[Byte](len)
+        val is = Files.newInputStream(Paths.get(p.toString))
+        try
+          is.skip(size - len)
+          var read = 0
+          while read < len do
+            val r = is.read(bytes, read, len - read)
+            if r < 0 then read = len
+            else read += r
+        finally is.close()
+        Some(new String(bytes, 0, len, StandardCharsets.UTF_8).trim).filter(_.nonEmpty)
     catch case _: Throwable => None
 
   /**

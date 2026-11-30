@@ -1328,8 +1328,11 @@ class RemoteExecutor(
    * 设备通道后台任务进统一账本（BgTaskRegistry）——① origin 类别 = 设备名
    * （[[BgTaskRegistry.deviceOrigin]]，「跑在哪」轴），注册与 WS 发射面同源；
    * ② `persistent=true`（服务型长驻，设备上的 dev server / watcher）同本地腿
-   * 语义——不纳入节点等待集/热重启静默闸/bg-wait 屏障（三处消费面同判
-   * ActiveTask.persistent），且 HTTP 等待豁免 1h 网络兜底
+   * 语义——不纳入节点等待集/bg-wait 屏障（persistent 过滤保持原样；节点完成闸
+   * 只回答「完成未交付」），但热重启自 2026-11-29 生存边界批起**入阻断集**
+   * （BgTaskRegistry.restartBlockers = 等待型 ∪ persistent 全 kind——远端
+   * persistent 重启后本侧等待/取消/结果腿全失、无重接原语，对端进程存活
+   * ≠可接管；复验裁定 #3441 FAIL① 2026-11-29），且 HTTP 等待豁免 1h 网络兜底
    * （[[RemoteExecutor.bgHttpWaitTimeout]]，对端 timeout 参数同值同源，防对端
    * 先杀）；③ `persistent` 是**本侧**生命周期旗标，与 `run_in_background` 同法
    * 在下发前摘除（[[RemoteExecutor.stripLocalBgFlags]]），不过线。
@@ -1389,6 +1392,25 @@ class RemoteExecutor(
         // 后台任务归属批（2026-10-31）：开启会话的 delegate 批次短名（注册面
         // 与 WS 信封同源，见 emitBgTaskStarted）。
         nebflow.core.delegate.DelegateRegistry.ownerNameOf(ctx.sessionId).getOrElse("")
+      )
+      // 生存边界批（作者令 2026-11-29）：远端任务**在册即落账**——open 建 running
+      // start-meta（本侧落盘：kind/device/outputPath/sessionId）。本侧引擎死亡后，
+      // 后继 boot 对账可如实呈报「曾有什么在对端跑」；对端进程不受本侧重启影响
+      // （远端生存边界），丢失的是本侧等待腿与完成通知——账面让它续会话可见，
+      // 不代为决策（不自动重查、不自动重跑）。fillRemote 终态灌账时 open 幂等
+      // 复用本条目（origin 不覆盖既有条目）。
+      _ <- BgTaskOutputStore.open(
+        jobId,
+        Some(
+          BgTaskOutputStore.Origin(
+            "remote",
+            deviceName = peer.deviceName,
+            outputPath = bgOutputPath,
+            description = description,
+            startedAtMs = bgStartedAtMs,
+            sessionId = ctx.sessionId
+          )
+        )
       )
       // 2. Start heartbeat so frontend shows progress (remote tasks have no process-level health)
       doneRef <- IO.ref(false)
@@ -1616,6 +1638,21 @@ class RemoteExecutor(
         outputPath,
         nebflow.core.delegate.DelegateRegistry.modeFaceOf(ctx.sessionId).getOrElse(""),
         nebflow.core.delegate.DelegateRegistry.ownerNameOf(ctx.sessionId).getOrElse("")
+      )
+      // 生存边界批：收编腿同样在册即落账（收编时命令已在对端跑——startedAtMs 为
+      // 真实起点；本侧引擎死亡后 boot 对账如实呈报，不代为决策）。
+      _ <- BgTaskOutputStore.open(
+        jobId,
+        Some(
+          BgTaskOutputStore.Origin(
+            "remote",
+            deviceName = peer.deviceName,
+            outputPath = outputPath,
+            description = description,
+            startedAtMs = startedAtMs,
+            sessionId = ctx.sessionId
+          )
+        )
       )
       doneRef <- IO.ref(false)
       _ <- startRemoteHeartbeat(ctx, jobId, description, doneRef)
