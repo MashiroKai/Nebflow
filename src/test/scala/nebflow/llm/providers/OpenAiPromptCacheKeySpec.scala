@@ -131,12 +131,13 @@ class OpenAiPromptCacheKeySpec extends FunSuite:
 
   // ── C-OBS-13：显式开启才发 ───────────────────────────────────────────
 
-  test("C-OBS-13 explicit opt-in attaches prompt_cache_key = session identity"):
+  test("C-OBS-13 explicit opt-in attaches prompt_cache_key = normalized session UUID"):
     import cats.effect.unsafe.implicits.global
     val backend = jsonBackend
+    val expectedUuid = SessionIdWire.normalize(Some("sess-cache-1")).get
     adapter(promptCacheKey = true, backend).sendMessage(params(Some("sess-cache-1"))).attempt.unsafeRunSync()
     val body = backend.bodies.head
-    assert(body.contains("\"prompt_cache_key\":\"sess-cache-1\""), body)
+    assert(body.contains(s"\"prompt_cache_key\":\"$expectedUuid\""), body)
 
   test("C-OBS-13 auxiliary faces without a session never carry the key"):
     import cats.effect.unsafe.implicits.global
@@ -144,19 +145,21 @@ class OpenAiPromptCacheKeySpec extends FunSuite:
     adapter(promptCacheKey = true, backend).sendMessage(params(None)).attempt.unsafeRunSync()
     assert(!backend.bodies.head.contains("prompt_cache_key"), backend.bodies.head)
 
-  test("C-OBS-13 streaming leg attaches the key when opted in"):
+  test("C-OBS-13 streaming leg attaches the normalized UUID key when opted in"):
     import cats.effect.unsafe.implicits.global
     val backend = sseBackend("""{"choices":[{"index":0,"delta":{"content":"OK"},"finish_reason":"stop"}]}""", "[DONE]")
+    val expectedUuid = SessionIdWire.normalize(Some("sess-cache-1")).get
     adapter(promptCacheKey = true, backend).sendMessageStream(params()).compile.drain.attempt.unsafeRunSync()
-    assert(backend.bodies.head.contains("\"prompt_cache_key\":\"sess-cache-1\""), backend.bodies.head)
+    assert(backend.bodies.head.contains(s"\"prompt_cache_key\":\"$expectedUuid\""), backend.bodies.head)
 
   // ── C-OBS-14：值不泄密 ──────────────────────────────────────────────
 
-  test("C-OBS-14 the key value is the session identity, never the api key or message text"):
+  test("C-OBS-14 the key value is the normalized session UUID, never the api key or message text"):
     val body = "{}".asJson // 纯装配面：不触网
     val p = params(Some("sess-cache-1"))
+    val expectedUuid = SessionIdWire.normalize(Some("sess-cache-1")).get
     val withKey = adapter(promptCacheKey = true, jsonBackend).withCacheKey(body, p)
-    assertEquals(withKey.hcursor.get[String]("prompt_cache_key").toOption, Some("sess-cache-1"))
+    assertEquals(withKey.hcursor.get[String]("prompt_cache_key").toOption, Some(expectedUuid))
     val serialized = withKey.noSpaces
     assert(!serialized.contains("sk-test-key"), serialized)
     assert(!serialized.contains("hello"), serialized)
