@@ -1049,6 +1049,13 @@ button.fm-req-decline:focus-visible {
 .fm-flow {
   flex: 1;
   overflow-y: auto;
+  /* Scrollbar hidden — the same standard as the main chat scrollport
+     (css/base.css `#chat { scrollbar-width: none }`). A classic scrollbar here
+     consumed ~15px of layout width the moment messages finished loading, so
+     every bubble row shifted horizontally between the loading state and the
+     loaded flow (the width-shift family). Layout width is now constant from
+     the first frame; wheel/touch scrolling unchanged. */
+  scrollbar-width: none;
   display: flex;
   flex-direction: column;
   gap: var(--ds-space-inline-gap);
@@ -1063,6 +1070,7 @@ button.fm-req-decline:focus-visible {
      靠间距分开，无第二条线依赖它。 */
   padding: var(--fm-head-clear) var(--ds-space-4) var(--ds-space-block-y);
 }
+.fm-flow::-webkit-scrollbar { display: none; }   /* 与 #chat 同标准（见上） */
 
 /* ⑩ 消息流状态行（作者 2026-09-14 17:21 令「不要空白」）：消息区**永不为空** ——
    无本地缓存且尾窗在飞 ⇒ 「加载中…」；回包为空 ⇒ 「暂无消息」。
