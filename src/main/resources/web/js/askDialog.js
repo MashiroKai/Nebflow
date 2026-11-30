@@ -379,6 +379,29 @@ export function createAskDialog(cfg) {
   let colSnapped = true;
   let colUnseen = 0;
 
+  // ask-file-identity 批（2026-11-30）：最近一次发问的事实（会话/正文/附图）。
+  // 供 no-binding 自愈腿原句重发（见 consume 的 error 分支）；不在回合间清理 ——
+  // 自愈以 `entry._reboundRetry`（每回合 submit 重置）为唯一闸，旧事实不会二次触发。
+  let lastSend = null;
+
+  /**
+   * 错误落泡收口（v2.1 错误面原样抽局部函数；no-binding 自愈失败腿与普通错误腿
+   * 共用同一呈现，失败可见、文案逐字不变）。
+   */
+  function finishErrorBubble(entry, message) {
+    if (!(entry === cfg.activeSession() && dlg.isOpen())) entry.unread = true;
+    dlg.settleTurn(entry, 'failed');
+    const last = entry.msgs[entry.msgs.length - 1];
+    const errText = tt('出错了：', 'Error: ') + (message || 'unknown');
+    if (last && last.role === 'ai' && !last.text) last.text = errText;
+    else entry.msgs.push({ role: 'ai', text: errText, ts: Date.now() });
+    cfg.onPersist?.(entry);
+    if (entry === cfg.activeSession()) {
+      if (dlg.isOpen()) { dlg.removeTyping(); dlg.render(); dlg.settleCol([{ role: 'ai' }]); } // Error bubble.
+      cfg.onUnread?.(entry);
+    }
+  }
+
   // ── 回答正文相对路径图片（ask-image-ticket 批 2026-11-24）──────────────────
   // 竞争闸：Ask 的正文会**多次重渲**（流式 done / askState 回放 / 切文档都重建
   // 气泡）。每渲染轮持一个 epoch；铸票/取数是异步的，迟到的旧轮结果一律弃写
@@ -778,6 +801,8 @@ export function createAskDialog(cfg) {
       if (!s0 || !cfg.canSubmit(s0)) return;
       const s = await cfg.ensureSession();
       if (!s) return;
+      // ask-file-identity 批（2026-11-30）：自愈重试旗标按回合重置（每回合至多一次）。
+      s._reboundRetry = false;
       const body = input.value.trim();
       const references = cfg.draftReferences?.() || '';
       const v = [body, references].filter(Boolean).join('\n\n');
@@ -812,7 +837,9 @@ export function createAskDialog(cfg) {
       // 状态可见性批（通用挂钩）：send 的返回值原样回传消费者——canvas 档据它落
       // 「已提交排队 / 会话未连接」态；改前这个返回值在消费侧被当场丢弃。
       // 附图批：第三参 = 图片载荷（WS 帧 attachments 同形；无图 = []）。
-      const sent = cfg.send(s, v, picked.map(({ name, mimeType, data, size }) => ({ name, mimeType, data, size })));
+      const payload = picked.map(({ name, mimeType, data, size }) => ({ name, mimeType, data, size }));
+      lastSend = { s, text: v, attachments: payload };
+      const sent = cfg.send(s, v, payload);
       cfg.onQueued?.(s, sent);
     },
 
@@ -973,17 +1000,29 @@ export function createAskDialog(cfg) {
           return consumed();
         }
         case 'error': {
-          // v2.1：错误不再起 sys 气泡——文本落助手气泡槽（问答面只出两族）。
-          if (!(entry === cfg.activeSession() && dlg.isOpen())) entry.unread = true;
-          dlg.settleTurn(entry, 'failed');
-          const last = entry.msgs[entry.msgs.length - 1];
-          const errText = tt('出错了：', 'Error: ') + (msg.message || 'unknown');
-          if (last && last.role === 'ai' && !last.text) last.text = errText;
-          else entry.msgs.push({ role: 'ai', text: errText, ts: Date.now() });
-          cfg.onPersist?.(entry);
-          if (entry === cfg.activeSession()) {
-            if (dlg.isOpen()) { dlg.removeTyping(); dlg.render(); dlg.settleCol([{ role: 'ai' }]); } // Error bubble.
-            cfg.onUnread?.(entry);
+          // ask-file-identity 批（2026-11-30）· no-binding 自愈腿：服务端没有该 sid
+          // 的文件绑定（根因 = 改前会话号按路径拼写原串派生：`D:/…`/`D:\…`/`\\?\…`/
+          // Junction 别名各生一个 id；或 askOpen 5s 超时假成功后发问抢跑）。**错误面
+          // 照常完整呈现**（失败可见纪律不动：错误泡 + 终态 + 消费者失败上报），随后
+          // **自动重绑重发一次**：清绑定态 → ensureBound（askState 回帧把服务端权威
+          // sid 回填 entry.sid）→ 原句重发。每回合至多一次（`_reboundRetry`，submit
+          // 重置）；重试再失败 = 正常错误面，绝不循环。
+          finishErrorBubble(entry, msg.message);
+          const bindingMiss = typeof msg.message === 'string' && /no file binding/i.test(msg.message);
+          if (bindingMiss && lastSend && lastSend.s === entry && !entry._reboundRetry) {
+            entry._reboundRetry = true;
+            entry.bound = false;
+            entry.stateSent = false;
+            const retry = lastSend;
+            void (async () => {
+              let boundOk = false;
+              try { boundOk = (await cfg.ensureBound(entry)) !== false && entry.bound !== false; }
+              catch { boundOk = false; }
+              if (!boundOk) return; // 重绑失败：失败态已呈现，不再重复收口
+              const sent = cfg.send(entry, retry.text, retry.attachments);
+              cfg.onQueued?.(entry, sent);
+              dlg.armTurn(entry); // 重发即重臂（busy 位回来；回合事实按消费者的 arm 记）
+            })();
           }
           return consumed();
         }

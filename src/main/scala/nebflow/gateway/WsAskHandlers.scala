@@ -183,7 +183,7 @@ private[gateway] object WsAskHandlers:
                   Json.obj(
                     "type" -> "askState".asJson,
                     "sessionId" -> sid.asJson,
-                    "sessionKey" -> AskSessions.displayKey(canonical).asJson,
+                    "sessionKey" -> AskSessions.displayKey(AskSessions.canonicalOrSelf(canonical)).asJson,
                     "file" -> freshBinding.file.asJson,
                     "fileName" -> freshBinding.fileName.asJson,
                     // ask-mail 批（2026-11-16）：会话的 Mail 续聊地址（单源 =

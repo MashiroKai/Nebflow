@@ -35,6 +35,16 @@ import scala.io.Source
 /** 文件操作域(文件操作):文件树、watch、读写删移、文本流(textWindow/Index/Search)。 */
 private[gateway] object WsFileOpsHandlers:
 
+  /**
+   * 跨分隔符文件名（ask-file-identity 批 2026-11-30）：fileContent 帧的 `fileName`
+   * 一律取**basename**。改前 `split('/').last` 对 Windows 反斜杠路径（含 `\\?\D:\…`
+   * 扩展前缀拼写）取到**整条路径**，前端标签标题随之露路径（IMG_2116「标签页标题
+   * 怎么是路径」）——正/反斜杠统一按分隔符集切。
+   */
+  private def baseNameOf(path: String): String =
+    val norm = path.replace('\\', '/')
+    norm.substring(norm.lastIndexOf('/') + 1)
+
   private[gateway] val handlers: Map[String, WsDispatch.WsHandler] = Map(
     "listDir" -> handleListDir,
     "watchSubscribe" -> handleWatchSubscribe,
@@ -361,7 +371,7 @@ private[gateway] object WsFileOpsHandlers:
                 "path" -> filePath.asJson,
                 "absPath" -> absPath.asJson,
                 "itemType" -> itemType.asJson,
-                "fileName" -> filePath.split('/').last.asJson,
+                "fileName" -> baseNameOf(filePath).asJson,
                 "size" -> fileSize.asJson
               )
             )
@@ -374,7 +384,7 @@ private[gateway] object WsFileOpsHandlers:
                 "path" -> filePath.asJson,
                 "absPath" -> absPath.asJson,
                 "itemType" -> itemType.asJson,
-                "fileName" -> filePath.split('/').last.asJson,
+                "fileName" -> baseNameOf(filePath).asJson,
                 "size" -> fileSize.asJson,
                 "mtimeMs" -> mtimeMs.asJson,
                 "stream" -> io.circe.Json.obj("v" -> io.circe.Json.fromInt(1), "kind" -> "text".asJson)
@@ -388,7 +398,7 @@ private[gateway] object WsFileOpsHandlers:
                 "absPath" -> absPath.asJson,
                 "content" -> content.asJson,
                 "itemType" -> itemType.asJson,
-                "fileName" -> filePath.split('/').last.asJson,
+                "fileName" -> baseNameOf(filePath).asJson,
                 "size" -> fileSize.asJson
               )
             )
@@ -776,7 +786,7 @@ private[gateway] object WsFileOpsHandlers:
                 "path" -> origPath.asJson,
                 "absPath" -> absPath.asJson,
                 "itemType" -> itemType.asJson,
-                "fileName" -> origPath.split('/').last.asJson,
+                "fileName" -> baseNameOf(origPath).asJson,
                 "size" -> fileSize.asJson
               )
             )
@@ -791,7 +801,7 @@ private[gateway] object WsFileOpsHandlers:
                 "path" -> origPath.asJson,
                 "absPath" -> absPath.asJson,
                 "itemType" -> itemType.asJson,
-                "fileName" -> origPath.split('/').last.asJson,
+                "fileName" -> baseNameOf(origPath).asJson,
                 "size" -> fileSize.asJson,
                 "mtimeMs" -> mtimeMs.asJson,
                 "stream" -> io.circe.Json.obj("v" -> io.circe.Json.fromInt(1), "kind" -> "text".asJson)
@@ -805,7 +815,7 @@ private[gateway] object WsFileOpsHandlers:
                 "absPath" -> absPath.asJson,
                 "content" -> content.asJson,
                 "itemType" -> itemType.asJson,
-                "fileName" -> origPath.split('/').last.asJson,
+                "fileName" -> baseNameOf(origPath).asJson,
                 "size" -> fileSize.asJson
               )
             )

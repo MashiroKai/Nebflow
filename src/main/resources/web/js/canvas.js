@@ -2480,7 +2480,12 @@ export async function openWorkspaceItem(item) {
     // 已有该路径标签（后台刷新失败）→ 保留原内容，不覆盖成错误提示。
     if (tabs.has(id)) {
       const lazyEntry = tabs.get(id);
-      if (viaRestore && lazyEntry._lazyState === 'loading') {
+      // ask-file-identity 批（2026-11-30）：**任何**处于 loading 态的页签收到错误
+      // 应答都必须退出加载态（骨架 + 真实原因 + 重试）。改前闸在 `viaRestore` 上，
+      // 非恢复腿的 loading 页签（手机端激活腿 setActiveTab 置的「加载中…」在应答
+      // 走别腿时）永远等不到清除 = 作者报的「加载中... 卡住」。背景刷新（页签已有
+      // 内容、不在 loading）照旧保留原内容静默（F3 纪律不变）。
+      if (lazyEntry._lazyState === 'loading') {
         lazyEntry._lazyState = 'error';
         if (lazyEntry.tabEl) lazyEntry.tabEl.dataset.nfLazyState = 'error';
         lazyEntry.paneEl.textContent = `读取失败：${item.error}`;
@@ -6905,6 +6910,15 @@ function createFileIndex(tab) {
   return entry;
 }
 
+// ask-file-identity 批（2026-11-30）：历史存档标题可能存了整条路径（含 `\\?\` 扩展
+// 前缀 / 反斜杠，IMG_2116「标签标题怎么是路径」）。恢复腿的标题兜底一律取 basename；
+// 已是纯文件名的标题逐字不变。
+function basenameLike(title) {
+  const s = String(title || '');
+  if (!s.includes('/') && !s.includes('\\')) return s;
+  return s.split(/[\\/]/).pop() || s;
+}
+
 function sendFileRestoreRequests(fileTabs) {
   if (fileTabs.length === 0) return;
   // 只发送「未派发过」且「标签尚未打开」的文件，避免本地/服务端双通道重复请求。
@@ -6939,7 +6953,7 @@ function sendFileRestoreRequests(fileTabs) {
         const managed = requestFile('pop.readFile', isRemote ? { device: tab.device } : {}, reqPath, tab.id, (msg) => {
           requestedFilePaths.delete(rKey);
           requestedFilePaths.delete(tab.absPath);
-          void openWorkspaceItem({ id: tab.id, title: msg.fileName || tab.title, itemType: msg.itemType || 'code',
+          void openWorkspaceItem({ id: tab.id, title: msg.fileName || basenameLike(tab.title), itemType: msg.itemType || 'code',
             content: msg.content || '', absPath: msg.absPath || tab.absPath, path: msg.path,
             device: tab.device || msg.device || '',
             size: msg.size, stream: msg.stream, mtimeMs: msg.mtimeMs, error: msg.error,
