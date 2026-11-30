@@ -193,8 +193,11 @@ object InboundParse:
    * an empty text payload, or — since the feishu-inbound-image batch
    * (2026-10-11) — an `image` message, whose body is not a text render at
    * all: the channel's media arm owns it (fetch the bytes by `image_key` →
-   * land under uploads → inject the 「已存至」 media line). Every type with
-   * no dedicated arm still has an explicit degradation: the unrecognised-type
+   * land under uploads → inject the 「已存至」 media line). Or — since the
+   * feishu-inbound-file 批（2026-11-30） — a `file` message, which the
+   * channel's file arm owns the same way (fetch the bytes by `file_key` →
+   * land under uploads → inject the media line). Every type with no
+   * dedicated arm still has an explicit degradation: the unrecognised-type
    * placeholder below.
    */
   def bodyOf(
@@ -209,7 +212,11 @@ object InboundParse:
     // fabricated here, and the placeholder is unreachable for image — the arm
     // answers either the landed-file line or an honest failure line. Still a
     // TOTAL function: no IO, no network at this layer.
-    if messageType == "image" then None
+    // feishu-inbound-file 批（2026-11-30）: `file` leaves the same way — the
+    // channel's file arm owns the body (fetch the bytes by `file_key` → land
+    // under uploads → inject the media line); the placeholder is unreachable
+    // for file too.
+    if messageType == "image" || messageType == "file" then None
     else
       val rendered = messageType match
         case "post" =>
