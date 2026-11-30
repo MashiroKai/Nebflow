@@ -626,6 +626,37 @@ object CredentialFileAcl:
     else port.ownerOnlyPosix(path)
 
   /**
+   * Windows-native owner-only PROOF for a file `restrict` just narrowed — the
+   * verification leg for fail-closed doubles on hosts with no POSIX view
+   * (2026-11-30, assertion-triage 批3 F1).
+   *
+   * Verdict (ALL must hold): the DACL carries an owner ALLOW ACE covering
+   * [[expectedBits]] with nothing missing AND no non-owner ACE (the Q2 "exactly
+   * one owner ACE" shape), AND a REAL open ([[WindowsAcl.proveUsable]]) succeeds.
+   * Anything unprovable ⇒ `false` — the same fail-closed direction as the POSIX
+   * bit comparison this complements. Why this exists: `Files.getPosixFilePermissions`
+   * throws `UnsupportedOperationException` on Windows, so every fail-closed
+   * double keyed on that read (`SecretsStore.fileIsTight`, `AskUserSecretSink`
+   * 同型复刻) used to refuse unconditionally on Windows — step ④ DID narrow the
+   * file, the verifier just had no leg to prove it. This is that leg; it
+   * widens nothing (a file `restrict` cannot narrow still refuses).
+   *
+   * Non-Windows hosts: `false` — callers reach this only through the
+   * `UnsupportedOperationException` catch and keep the POSIX leg authoritative
+   * there.
+   */
+  def windowsTight(path: Path, osName: String = currentOsName): Boolean =
+    if !isWindows(osName) then false
+    else
+      systemWindowsAcl.readAcl(path) match
+        case Some(mask) if mask.hasOwnerAce && mask.missing(expectedBits).isEmpty && mask.nonOwnerAces == 0 =>
+          try
+            systemWindowsAcl.proveUsable(path)
+            true
+          catch case _: Exception => false
+        case _ => false
+
+  /**
    * Leave no `group`/`other` bit set — i.e. this directory is ALREADY
    * owner-only and narrowing it would be a no-op. Read-only probe; a filesystem
    * without a POSIX view (Windows) throws, and the caller treats that as
