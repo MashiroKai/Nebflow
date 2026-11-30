@@ -220,15 +220,24 @@ object CanvasTabs:
       val norm = normalizeSegments("/", s.drop(1))
       Some(if norm.isEmpty then "/" else norm)
 
-  private[core] def canonicalFileKey(absPath: String, device: String = ""): Option[String] =
+  /**
+   * 规范文件拼写（词法层，ask-file-identity 批 2026-11-30 抽取）：`local\0` /
+   * `device:<name>\0` 前缀之前的**规范化路径段**。正/反斜杠、盘符大小写、
+   * `\\?\` / `//?/` 扩展前缀在此折叠；点段拼写不做词法折叠（reparse 反例，
+   * 同 [[canonicalFileKey]] 口径）。Ask 会话号、绑定复用、读取关联三处共用
+   * 本函数 —— 禁再写第二份归一实现。
+   * 返回 None = 无法规范（空串 / 相对路径 / 含 `.` `..` 点段）→ 调用方保留原串。
+   */
+  private[core] def canonicalPathNorm(absPath: String): Option[String] =
     val raw = absPath.trim
     if raw.isEmpty || dotSegmentRx.findFirstIn(raw).isDefined then None
-    else
-      val normOpt = normalizeWindowsPath(raw).orElse(normalizePosixPath(raw))
-      normOpt.map { norm =>
-        val dev = device.trim
-        if dev.nonEmpty then s"device:$dev\u0000$norm" else s"local\u0000$norm"
-      }
+    else normalizeWindowsPath(raw).orElse(normalizePosixPath(raw))
+
+  private[core] def canonicalFileKey(absPath: String, device: String = ""): Option[String] =
+    canonicalPathNorm(absPath).map { norm =>
+      val dev = device.trim
+      if dev.nonEmpty then s"device:$dev\u0000$norm" else s"local\u0000$norm"
+    }
 
   private def canonicalKeyForTab(tab: Json): Option[String] =
     val hc = tab.hcursor

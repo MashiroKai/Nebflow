@@ -94,6 +94,8 @@ import state from './state.js';
 import { sendWs, setAskFrameSink, onReconnect, onDisconnect } from './ws.js';
 import { activeCanvasEntry, activeCanvasPane } from './canvas.js';
 import { isAskableFile, isPdfFile } from './mdHtmlGate.js';
+// ask-file-identity 批（2026-11-30）：会话号派生单点（规范拼写哈希，服务端同口径）。
+import { askSidFor } from './askSid.js';
 // PDF note/ask 批残留面收口（文本层批 2026-11-19）：侧边栏面板全链已删净（见
 // scripts/check-pdf-entry-single-source.mjs），PDF 的 note/ask 只剩本文件这两颗钮。
 // 页锚备注走既有 /api/pdf 域（复用路由，零新增），认证头走 flowHelpers 单点
@@ -353,21 +355,14 @@ function pruneSessionStore() {
   } catch { /* ignore */ }
 }
 
-// 会话 id = 后端 AskSessions 单点（sha256(absPath) 前 8 hex，前缀 ask-）——
-// 客户端同式派生（crypto.subtle），绑定面零额外往返。
+// 会话 id = 后端 AskSessions 单点（ask-file-identity 批 2026-11-30：**规范拼写**的
+// sha256 前 8 hex，前缀 ask-）——派生实现整段移入 js/askSid.js 单点（词法归一复用
+// canvasPath.canonicalFileKey，与服务端 AskSessions.canonicalSpelling 同口径），
+// 本文件只留按 absPath 的 memo。
 const sidPromises = new Map();
 function ensureSid(absPath) {
   if (!sidPromises.has(absPath)) {
-    sidPromises.set(
-      absPath,
-      crypto.subtle
-        .digest('SHA-256', new TextEncoder().encode(absPath))
-        .then((buf) => {
-          const hex = Array.from(new Uint8Array(buf).slice(0, 4)).map((b) => b.toString(16).padStart(2, '0')).join('');
-          return 'ask-' + hex;
-        })
-        .catch(() => ''),
-    );
+    sidPromises.set(absPath, askSidFor(absPath));
   }
   return sidPromises.get(absPath);
 }
