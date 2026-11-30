@@ -71,7 +71,11 @@
     opacity 0.24s ease,
     transform 0.26s cubic-bezier(0.4, 0, 0.2, 1);
 }
-#input-wrap {
+/* 输入件列向包裹 = **两宿主同块**（社交同标准批 2026-11-30）：主会话
+   `#input-wrap`（index.html 静态壳）与消息窗三面 `.fm-input-wrap`
+   （chatUi compactComposer 装配）—— 条带在上、输入件在下，同一份几何。 */
+#input-wrap,
+.fm-input-wrap {
   flex: 1;
   /* A flex item's default min-width:auto keeps its content's min-content
      width. A reference block (.att-ref) inside #attachment-preview sets a
@@ -310,7 +314,12 @@
      mobileLayer.css；折叠腿单点 = js/attachStripFold.js）。
    · 不裁切：行自身保持 overflow:visible —— ✕ 圆盘的 -4px 悬出（既有形态）
      不被条带裁顶；手机层展开态（.mh-att-expanded）才开横向滚动。 */
-#attachment-preview {
+/* 条带容器声明 = **两宿主同块**（社交同标准批 2026-11-30，作者令「附件……跟主
+   会话使用一个标准 最好是复用」）：主会话 `#attachment-preview` 与消息窗三面
+   composer 预发送条 `.fm-att-strip`（chatUi compactComposer 装配，`#input-wrap`
+   的 compact 镜像 `.fm-input-wrap` 内）—— 几何/间距/换行逐值同一份声明，禁第二套。 */
+#attachment-preview,
+.fm-att-strip {
   display: flex;
   align-items: center;
   gap: var(--ds-space-1h);
@@ -321,8 +330,10 @@
   scrollbar-width: none;
 }
 /* 空条带不占任何行高/边距（发送清空后 composer 高度精确回落）。 */
-#attachment-preview:empty { margin: 0; }
-#attachment-preview::-webkit-scrollbar { display: none; }
+#attachment-preview:empty,
+.fm-att-strip:empty { margin: 0; }
+#attachment-preview::-webkit-scrollbar,
+.fm-att-strip::-webkit-scrollbar { display: none; }
 /* +N 折叠键（手机层折叠腿 attachStripFold.js 建；样式为两层基座）。 */
 #attachment-preview.mh-att-expanded { overflow-x: auto; }
 .mh-att-more {
@@ -827,8 +838,9 @@
 /* 输入件**单一定义**（composer 统一批 2026-11-18）：主会话 `#input` 与消息面
    `.fm-input` 是同一个件 —— `<textarea rows="1">`、同裸件档、同字阶/行高/内距、
    同 `max-height: 200px` 自适应上限（js/input/composer.js growComposerInput 同档）。
-   `.fm-input` 额外由 friends.css 补 `flex:1; min-width:0`（横排占位——那是**容器**
-   差异，不是件差异）。 */
+   社交同标准批（2026-11-30）：`.fm-input` 与 `#input` 同处各自的列向包裹
+   （`.fm-input-wrap` / `#input-wrap`）内，friends.css 只补 `min-width:0`
+   （可收缩截断；横排占位由包裹层承担 —— 那是**容器**差异，不是件差异）。 */
 #input,
 .fm-input {
   /* 瘦身批：垂直内 padding 8px → 6px（横向 14px 不动；多行增长逻辑读

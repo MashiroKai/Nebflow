@@ -257,7 +257,11 @@ try {
   const fmValRestored = await fmInput.inputValue();
   ok('social composer preserves draft across conversation switch', fmValRestored === fmValBefore, JSON.stringify(fmValRestored));
 
-  // 在好友面粘贴图片：触发统一粘贴管线 -> dispatchFiles -> 不可用面可见提示 toast（非静默吞掉）
+  // 在好友面粘贴图片：社交同标准批（2026-11-30，作者令「附件……跟主会话使用一个
+  // 标准 最好是复用」）改掉了旧即时上传语义 —— 粘贴现在**入队**预发送附件条
+  // （与主会话同款 `.att-thumb`/`.att-file`/`.att-remove` chip，点发送才走原通道）。
+  // 旧断言（「粘贴即 dispatchFiles → toast」）编码的是被本批取代的即时上传行为，
+  // 随行为更新为队列断言；不可用面的可见提示仍由 queueFmFiles 保留（同一闸位）。
   await page.evaluate(() => {
     const dt = new DataTransfer();
     const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -266,11 +270,11 @@ try {
     document.querySelector('.fm-input-bar .fm-input').dispatchEvent(ev);
   });
   await page.waitForTimeout(350);
-  const toastVisible = await page.evaluate(() => {
-    const t = document.querySelector('.fm-modal-toast');
-    return !!t && !t.hidden && t.textContent.trim().length > 0;
+  const pendingChips = await page.evaluate(() => {
+    const strip = document.querySelector('.fm-input-bar .fm-att-strip');
+    return strip ? strip.querySelectorAll('.att-thumb-wrap, .att-file').length : -1;
   });
-  ok('social composer paste image routes through dispatchFiles (visible toast when unsupported)', toastVisible);
+  ok('social composer paste image queues a pending attachment in the shared strip (main-session standard)', pendingChips >= 1, `chips=${pendingChips}`);
 
   // 2c. 验证 Ask 对话框内核使用同一 pasteDrop 管线（图片粘贴进 mediaTray，非图片不拦截）
   const askPasteOk = await page.evaluate(async () => {

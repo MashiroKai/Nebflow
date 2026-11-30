@@ -193,33 +193,36 @@ try {
     const { page } = session;
     await page.waitForTimeout(300);
     const footprints = await page.evaluate(async (fixed) => {
-      // 主会话 footer：走真实 chatItem.messageFooter 装配
+      // 主会话 footer：走真实 chatItem.messageFooter 装配（durationBadges = A 侧字段映射）
       const { createMsgFooterBadge } = await import('/js/chat/durationBadges.js');
       // 社交 footer：走真实 bubbleEl 依赖的 chatItem.messageFooter（经 messages.js 的 spec 面）
       const { messageFooter } = await import('/js/chatItem.js');
       const mod = await import('/js/chatUi.js');
-      const mainFoot = createMsgFooterBadge({ timestamp: fixed, timeFormat: 'day', copyText: 'x' });
+      const mainFoot = createMsgFooterBadge(fixed, 'hello world');
       const socialFoot = messageFooter({
         extraClass: 'fm-msg-meta', dividerClass: 'fm-msg-divider', timeClass: 'fm-msg-time',
         alwaysTime: true, timestamp: fixed, timeFormat: 'clock', timeText: '09:00',
+        copyText: 'hello world',
       });
       const shape = (el) => ({
         root: el.className,
         hasTime: !!el.querySelector('.duration-badge-time, .fm-msg-time'),
         timeIsDurationBadgeTime: !!el.querySelector('.duration-badge-time'),
         hasDivider: !!el.querySelector('.duration-badge-divider, .fm-msg-divider'),
+        hasCopy: !!el.querySelector('.msg-copy'),
       });
       return { main: shape(mainFoot), social: shape(socialFoot), sameFactory: typeof mod.chatFooter === 'function' };
     }, FIXED);
     ok('stage B: footer time uses the shared duration-badge-time element on BOTH sides', footprints.main.timeIsDurationBadgeTime && footprints.social.timeIsDurationBadgeTime, JSON.stringify(footprints));
     ok('stage B: both footers carry the divider element from the shared base', footprints.main.hasDivider && footprints.social.hasDivider);
+    ok('stage B: both footers carry the shared copy button', footprints.main.hasCopy && footprints.social.hasCopy);
 
     // 2b. 附件预览共享模块：主会话与社交 composer 消费同一 renderAttachmentFace 面
     const att = await page.evaluate(async () => {
-      const { renderAttachmentFace } = await import('/js/chat/attachmentFace.js');
+      const { renderAttachmentFace, attachmentRemoveButton } = await import('/js/chat/attachmentFace.js');
       const mk = (a) => {
         const host = document.createElement('div');
-        host.appendChild(renderAttachmentFace(a, { rm: () => {} }));
+        host.appendChild(renderAttachmentFace(a, { rm: attachmentRemoveButton(() => {}) }));
         return {
           thumb: !!host.querySelector('.att-thumb-wrap > img.att-thumb'),
           file: !!host.querySelector('.att-file .att-file-name'),
@@ -227,7 +230,7 @@ try {
         };
       };
       return {
-        image: mk({ type: 'image', name: 'a.png', preview: 'data:image/png;base64,AAAA' }),
+        image: mk({ type: 'image', name: 'a.png', src: 'data:image/png;base64,AAAA', mime: 'image/png' }),
         file: mk({ type: 'file', name: 'b.pdf', size: 1234 }),
       };
     }).catch((e) => ({ error: String(e && e.message || e) }));

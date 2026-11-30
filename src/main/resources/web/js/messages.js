@@ -1401,6 +1401,9 @@ async function hydrateGroupSenderNames(conv) {
 function renderChatModal(conv) {
   // Replacing the conversation that is shown: it keeps its draft and reading position.
   rememberConvUi();
+  // 社交同标准批：换窗重建 composer ⇒ 旧窗预发送队列就地作废（缩略 objectURL 回收，
+  // 禁跨窗残留；文本草稿的保留腿不受影响 —— 队列本就不进草稿）。
+  if (modalEls && modalEls.composer) modalEls.composer.clearPendingFiles();
   document.getElementById('fm-chat-overlay')?.remove();
 
   // Desktop shows the conversation in the main chat area; the mobile layer keeps the dialog shell that its page
@@ -1745,7 +1748,7 @@ function renderChatModal(conv) {
     // `attachAvailable(conv)` 判（寻址面在 `attachTargetOf` 单点）。不可用面不挂假入口。
     canAttach: conv.kind === 'device' || attachAvailable(conv),
     onSend: () => dispatchSend(conv),
-    onFiles: (files) => dispatchFiles(conv, files),
+    onFiles: (files) => queueFmFiles(conv, files),
     onTextChange: syncComposerSend,
     toast: modalToast,
   });
@@ -1770,7 +1773,7 @@ function renderChatModal(conv) {
   } else {
     document.body.appendChild(overlay);
   }
-  modalEls = { overlay, modal, flow, input, sendBtn, toast, offline, conv, quoteStrip, selectBar, selectCount, selectForward, selectForwardEach, selectForwardMerge, stopVoice: composer.stopVoice, disposeComposer: composer.dispose, idHead, head: header, inMain, restore: null };
+  modalEls = { overlay, modal, flow, input, sendBtn, toast, offline, conv, quoteStrip, selectBar, selectCount, selectForward, selectForwardEach, selectForwardMerge, stopVoice: composer.stopVoice, disposeComposer: composer.dispose, composer, idHead, head: header, inMain, restore: null };
   // （渐隐解绑器 `unbindFade` 已随身份头常显批 2026-11-04 删除 —— 身份头不再有
   // 滚动监听，故 modalEls 无需解绑字段，closeChat 也没有对应的解绑腿。）
   // Fresh modal → reset history-window state (a stale older conversation's
@@ -1813,7 +1816,7 @@ function renderChatModal(conv) {
   bindComposerDrop(overlay, {
     highlightEl: bar,
     activeClass: 'drag-over',
-    onFiles: (files) => dispatchFiles(conv, files),
+    onFiles: (files) => queueFmFiles(conv, files),
   });
 
   // 发送入口**单一分派**（§4.1-#1）：`conv.kind` 的适配器选择只在本函数内出现一次 ——
@@ -5120,21 +5123,49 @@ let deviceRetry = null; // { convId, body, clientMsgId } | null
 
 // ── Send (§6.2 sending/delivered/failed) ─────────────────
 /** 文本腿**单一分派**（§4.1-#1）：三面的传输适配器选择只在此处出现一次
- *  （`conv.kind` 的另一处消费面 = `dispatchFiles` 的同名判据 —— 两处都是「入口」）。 */
-function dispatchSend(conv) {
-  return conv.kind === 'device' ? sendDeviceCurrent(conv) : sendCurrent(conv);
+ *  （`conv.kind` 的另一处消费面 = `dispatchFiles` 的同名判据 —— 两处都是「入口」）。
+ *  社交同标准批（2026-11-30）：发送键同时是预发送附件队列的出队口 —— 队列非空
+ *  ⇒ 附件腿先行（好友/群 = `sendAttachCurrent`，与主会话同款：正文随附件一起走；
+ *  设备 = `sendDeviceFiles`，设备腿只传件、正文留在输入框由下一次发送带出）；
+ *  发送成功才清队，失败保留（可重试，与正文失败回填同语义）。 */
+async function dispatchSend(conv) {
+  const pending = modalEls && modalEls.composer ? modalEls.composer.takePendingFiles() : null;
+  if (pending && pending.length) {
+    const sent = await dispatchFiles(conv, pending);
+    if (sent && modalEls && modalEls.composer) modalEls.composer.clearPendingFiles();
+    if (!sent) return; // 通道被拒/失败：队列保留，正文腿不动（失败面已可见提示）
+  }
+  if (conv.kind === 'device') return sendDeviceCurrent(conv);
+  return sendCurrent(conv);
 }
 
 /** 附件腿**单一分派**（§4.1-#2 纸夹 / #3 拖放 共用）：闸位、上限、受理面三面同源。
- *  不可用面（既非设备窗、又无附件寻址）⇒ 可见提示（禁静默吞文件）。 */
+ *  不可用面（既非设备窗、又无附件寻址）⇒ 可见提示（禁静默吞文件）。
+ *  社交同标准批（2026-11-30）：返回发送腿 promise（发送动作 = dispatchSend 需要
+ *  成败以收口预发送队列）；返回 false = 不可用面被拒（无通道可走）。 */
 function dispatchFiles(conv, fileList) {
-  if (!conv) return;
+  if (!conv) return Promise.resolve(false);
   if (conv.kind === 'device') {
+    // 设备腿 = 即发即忘（传输台账自带状态面，dropbox.sendDeviceFiles 单点返回 void）
+    // ⇒ 入队即受理，队列随之收口。
     sendDeviceFiles(conv.device.deviceId, fileList);
-    return;
+    return Promise.resolve(true);
   }
   if (attachAvailable(conv)) {
-    void sendAttachCurrent(conv, fileList);
+    return sendAttachCurrent(conv, fileList).then((sent) => sent !== false);
+  }
+  modalToast(t('messages.attachUnsupported'));
+  return Promise.resolve(false);
+}
+
+/** 附件**入口闸**（社交同标准批 2026-11-30）：纸夹/粘贴/拖放三入口共用 —— 与
+ *  `dispatchFiles` 同一份判据（设备窗恒可 / 好友群 `attachAvailable` 单点），通过
+ *  ⇒ 文件进 composer 的预发送队列（与主会话同标准：先预览/可移除，点发送才走
+ *  通道）；不可用面 ⇒ 同一枚可见提示（禁静默吞文件）。发送通道本身零改动。 */
+function queueFmFiles(conv, fileList) {
+  if (!conv || !modalEls || !fileList || fileList.length === 0) return;
+  if (conv.kind === 'device' || attachAvailable(conv)) {
+    modalEls.composer.queueFiles(fileList);
     return;
   }
   modalToast(t('messages.attachUnsupported'));
@@ -5348,7 +5379,7 @@ function resortAndRender() {
  * @returns {Promise<void>}
  */
 async function sendAttachCurrent(conv, fileList) {
-  if (!modalEls || !conv) return;
+  if (!modalEls || !conv) return false; // 社交同标准批：早退 = 未受理（队列保留）
   const text = modalEls.input.value.trim();
   // 件集在**第一个 await 之前**取定：调用方（纸夹 input）随后即清 `value`，
   // 而 `File` 对象本身在本次任务内保持有效。
@@ -5374,7 +5405,8 @@ async function sendAttachCurrent(conv, fileList) {
   if (!res.ok) {
     if (pending) rollbackOptimisticAttach(pending, text);
     modalToast(res.reason || t('messages.attachFailed'));
-    return; // 正文回填见 rollbackOptimisticAttach（与 sendCurrent 的失败面同语义：正文不丢）
+    return false; // 正文回填见 rollbackOptimisticAttach（与 sendCurrent 的失败面同语义：正文不丢）；
+    // 社交同标准批：失败也如实上报 ⇒ dispatchSend 保留预发送队列（可重试）。
   }
   modalEls.input.value = '';
   syncComposerSend();
@@ -5397,6 +5429,7 @@ async function sendAttachCurrent(conv, fileList) {
   // 气泡与上传卡的短暂并存是作者在卡片「冲突说明在场」下选 A1-full 时**已知并接受**的
   // 那一项（卡件 §二 A1-full 行 + §附录 A），不再是违令面。
   clearSettledUploads(conv.conversationId);
+  return true; // 社交同标准批：成功如实上报 ⇒ dispatchSend 收口预发送队列。
 }
 
 /** ①A1-full **范围闸（唯一判据点）**：仅「无设备面的会话 + 本批件全部是图片」走乐观面。
