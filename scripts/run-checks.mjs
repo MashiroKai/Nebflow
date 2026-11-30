@@ -47,6 +47,20 @@ export const CHECKS = [
   nodeCheck('noclip-floating', 'check-noclip-floating'),
   { name: 'noclip-floating-geometry', profiles: ['frontend'], timeoutMs: 240_000,
     argv: [process.execPath, 'tests/noclip-floating-geometry.spec.mjs'] },
+  // 无截断受规面点名闸（作者令 2026-11-30 23:02/23:47，标准参照 = 个人主页）：
+  // noclip-floating 的台账允许历史违规登记在案（绿），作者裁定到达后需要「点名
+  // 面必须干净」的硬闸——工作台项目卡（含描述）/ 项目卡名 / 收藏条目标题在 CSS
+  // 里不得出现 ellipsis / line-clamp / overflow 裁断（无台账、无豁免）。
+  nodeCheck('no-truncate-faces', 'check-no-truncate-faces'),
+  // 手机面板顶栏单源闸（IMG_2117：收藏页自建顶栏与其它页不一致，无闸能拦）：
+  // 顶栏 DOM 构造单源 js/mobile/panelHeader.js（buildPanelPageHeader 工厂），
+  // 收藏页必须经工厂挂载，cfp-* 页面顶栏件在 JS/CSS 双侧退役。
+  nodeCheck('panel-header-single-source', 'check-panel-header-single-source'),
+  // 上两闸的运行时腿：真 Chromium iPhone 档（390×844 / 375×812）——O1 标准样例
+  // （个人主页读数行）+ O2 工作台项目卡完整可见 + O3 收藏页共享顶栏与路径显示；
+  // 修前必红（负控），录屏 .webm 随 evidence 归档。
+  { name: 'mobile-no-truncate', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: [process.execPath, 'tests/mobile-no-truncate.spec.mjs'] },
   // 截断/重叠巡检闸（作者令 2026-11-24 09:54 + 继续令「一次建全」2026-11-25）：
   // 真 Chromium 390×844 量全面板清册——发起群聊 / 后台 agent 弹窗 / 主会话消息流 /
   // 联系人 / 设置 / 待办列表 / 看板文档阅读面 / AskUser 决策卡（P1–P8），另加桌面

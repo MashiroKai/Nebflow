@@ -148,6 +148,10 @@ export async function createSession(browser, opts = {}) {
     locale: opts.locale ?? 'zh-CN',
     timezoneId: 'Asia/Shanghai',
     reducedMotion: 'reduce',
+    // 录屏透传（mobile-no-truncate 闸 2026-11-30）：修前/修后 .webm 对照用。
+    // 传 { dir, size } 时 newPage 隐式 context 会落盘视频；page.close() 后经
+    // page.video().path() 取回，调用方自行改名归档。
+    ...(opts.recordVideo ? { recordVideo: opts.recordVideo } : {}),
     // prefers-reduced-motion: reduce 是给产品侧的确定性开关的一半（另一半是
     // 截图期的 animations:'disabled'）；产品目前不读它，但留给后续批。
   });
