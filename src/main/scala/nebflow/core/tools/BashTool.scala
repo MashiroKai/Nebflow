@@ -549,11 +549,12 @@ Git safety:
     bgJobId match
       case Some(id) =>
         if input("cancel_background_job").flatMap(_.asBoolean).contains(true) then s"Bash(bgcancel $id)"
-        else input("timeout").flatMap(_.asNumber) match
-          case Some(ms) =>
-            val seconds = ms.toBigDecimal.map(_ / 1000).getOrElse(BigDecimal(0))
-            s"Bash(bgwait $id, ${seconds.bigDecimal.stripTrailingZeros.toPlainString}s)"
-          case None => s"Bash(bgwait $id, default)"
+        else
+          input("timeout").flatMap(_.asNumber) match
+            case Some(ms) =>
+              val seconds = ms.toBigDecimal.map(_ / 1000).getOrElse(BigDecimal(0))
+              s"Bash(bgwait $id, ${seconds.bigDecimal.stripTrailingZeros.toPlainString}s)"
+            case None => s"Bash(bgwait $id, default)"
       case _ =>
         val firstLine = cmd.split('\n').headOption.getOrElse(cmd)
         if firstLine.isEmpty then "Bash(empty)"
@@ -654,11 +655,11 @@ Git safety:
     val oneShotCwdFace: Either[ToolError, Option[String]] = oneShotCwdRaw match
       case None => Right(None)
       case Some(raw) =>
-        if !new java.io.File(raw).isAbsolute then
-          Left(ToolError(s"Bash cwd must be an ABSOLUTE path, got: $raw"))
+        if !new java.io.File(raw).isAbsolute then Left(ToolError(s"Bash cwd must be an ABSOLUTE path, got: $raw"))
         else
           try Right(Some(ShellSession.resolveCwdOrFail(raw, CwdParamSite)))
           catch case e: InvalidCwdError => Left(ToolError(e.getMessage))
+
     /** 已校验的单次 cwd（Left 面由下方 `gated` 在命令腿短路，wait/cancel 腿不吃 cwd）。 */
     val oneShotCwd: Option[String] = oneShotCwdFace.toOption.flatten
     val background = input("run_in_background").flatMap(_.asBoolean).getOrElse(false)
@@ -716,8 +717,7 @@ Git safety:
       explicitTimeout = explicitTimeoutMs.isDefined
     )
     val runPlan =
-      if invalidModeFields.nonEmpty then
-        IO.pure(Left(ToolError(BashTool.modeConflictMessage(invalidModeFields))))
+      if invalidModeFields.nonEmpty then IO.pure(Left(ToolError(BashTool.modeConflictMessage(invalidModeFields))))
       else
         bgJobId match
           case Some(jobId) =>
@@ -754,11 +754,13 @@ Git safety:
                   }
                 else
                   val minimumMs = math.max(1L, ctx.bashConfig.backgroundWaitMinimumMs).min(MAX_TIMEOUT)
-                  val waitMs = explicitTimeoutMs.map(_.max(minimumMs))
+                  val waitMs = explicitTimeoutMs
+                    .map(_.max(minimumMs))
                     .getOrElse(math.max(1L, ctx.bashConfig.foregroundWaitBudgetMs))
-                  val clampNote = if explicitTimeoutMs.exists(_ < minimumMs) then
-                    s"[Background wait timeout clamped to minimum ${minimumMs}ms]\n"
-                  else ""
+                  val clampNote =
+                    if explicitTimeoutMs.exists(_ < minimumMs) then
+                      s"[Background wait timeout clamped to minimum ${minimumMs}ms]\n"
+                    else ""
                   (shell.waitBackgroundResults(Seq(jobId), waitMs).void *>
                     shell.getBackgroundResult(jobId).flatMap {
                       case None =>

@@ -2,8 +2,8 @@ package nebflow.core.entity
 
 import cats.effect.IO
 import cats.syntax.all.*
-import io.circe.syntax.*
 import io.circe.Json
+import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.shared.PathUtil
 

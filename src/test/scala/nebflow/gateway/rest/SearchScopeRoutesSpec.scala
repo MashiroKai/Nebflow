@@ -1,7 +1,5 @@
 package nebflow.gateway.rest
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.Json
@@ -13,6 +11,7 @@ import nebflow.core.compact.HistoryArchiver
 import nebflow.core.search.SearchIndexService
 import nebflow.core.search.chat.ChatSearchAdapter
 import nebflow.core.tools.FileLockManager
+import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{UiMessage, *}
 import org.http4s.*
@@ -185,7 +184,9 @@ class SearchScopeRoutesSpec extends CatsEffectSuite:
 
   test("history latest route returns bounded newest messages and preserves default paging") {
     val id = store.createSession("history paging route").unsafeRunSync().id
-    store.appendUiMessages(id, (1 to 120).toList.map(i => UiMessage.User(text = s"row-$i", timestamp = i.toLong))).unsafeRunSync()
+    store
+      .appendUiMessages(id, (1 to 120).toList.map(i => UiMessage.User(text = s"row-$i", timestamp = i.toLong)))
+      .unsafeRunSync()
     val latest = serve(s"/api/sessions/$id/history?latest=true&limit=10").hcursor
     val items = latest.downField("messages").as[List[Json]].toOption.get
     assertEquals(items.size, 10)

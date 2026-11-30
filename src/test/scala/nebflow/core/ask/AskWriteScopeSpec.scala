@@ -235,7 +235,7 @@ final class AskWriteScopeSpec extends munit.FunSuite:
     assert(prompt.contains("expected = 期望产出"), "the structured handoff fields must be named")
   }
 
-  */
+   */
   test("F: handoff is optional and no obsolete Ask-only restriction is advertised") {
     val prompt = AskContextAssembler.promptFor("notes.md", "/vault/notes.md", "CONTEXT")
     assert(prompt.contains("转交是可选的"))

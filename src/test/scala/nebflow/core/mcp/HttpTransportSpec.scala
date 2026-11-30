@@ -1,12 +1,11 @@
 package nebflow.core.mcp
 
-import nebflow.neblink.core.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import com.sun.net.httpserver.HttpServer
 import io.circe.Json
 import munit.FunSuite
+import nebflow.neblink.core.*
 
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentLinkedQueue

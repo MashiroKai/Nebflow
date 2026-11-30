@@ -1,11 +1,10 @@
 package nebflow.neblink
 
-import nebflow.neblink.portal.*
-import nebflow.neblink.relay.*
-
 import cats.effect.unsafe.implicits.global
 import io.circe.parser.parse
 import munit.FunSuite
+import nebflow.neblink.portal.*
+import nebflow.neblink.relay.*
 
 /**
  * D6 bind-confirm uplink frame (phase 3c plan §8 component ①) — the shape

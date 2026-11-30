@@ -1,16 +1,17 @@
 package nebflow.gateway
 
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
+import cats.syntax.semigroupk.*
 import com.comcast.ip4s.*
+import io.circe.Json
+import io.circe.syntax.*
 import munit.FunSuite
 import nebflow.core.secrets.ConfigCredentialStore
 import nebflow.shared.*
 import org.http4s.ember.server.EmberServerBuilder
 import org.http4s.implicits.*
-import cats.syntax.semigroupk.*
-import io.circe.Json
-import io.circe.syntax.*
+
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions

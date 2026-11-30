@@ -1,11 +1,9 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-
 import io.circe.parser.*
 import munit.FunSuite
-
-import NeblinkCodecs.{given, *}
+import nebflow.neblink.core.*
+import nebflow.neblink.core.NeblinkCodecs.{*, given}
 
 /**
  * 统一更新系统 M3 ③ 线格式定向验收：心跳响应 `update.target` 解码 + 心跳请求

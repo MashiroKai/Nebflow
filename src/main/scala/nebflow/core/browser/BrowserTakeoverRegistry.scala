@@ -1,10 +1,12 @@
 package nebflow.core.browser
 
 import java.util.concurrent.ConcurrentHashMap
+
 import scala.jdk.CollectionConverters.*
 
 /** Process-local session ownership and leases. Lock order: journal, then one session. */
 final class BrowserTakeoverRegistry:
+
   private final class State:
     var owner: Option[String] = None
     var lease: Option[String] = None
@@ -63,5 +65,8 @@ final class BrowserTakeoverRegistry:
 
   def finish(request: String): Unit =
     states.values().asScala.foreach { s =>
-      s.synchronized { if s.lease.contains(request) then { s.inputEnabled = false; s.lease = None } }
+      s.synchronized {
+        if s.lease.contains(request) then
+          s.inputEnabled = false; s.lease = None
+      }
     }

@@ -2,8 +2,7 @@ package nebflow.core.processor
 
 import cats.effect.IO
 import munit.CatsEffectSuite
-
-import WatchdogReplayCore.{Result, SessionCase, SessionExpectation, Status}
+import nebflow.core.processor.WatchdogReplayCore.{Result, SessionCase, SessionExpectation, Status}
 
 /**
  * **wd-fix 批离线回归器**（2026-09-12，作者裁定「只做方向 A」）——看门狗假阳修复的

@@ -1,8 +1,7 @@
 package nebflow.gateway.rest
 
-import nebflow.gateway.*
-
 import munit.FunSuite
+import nebflow.gateway.*
 
 /**
  * 细粒度单元（rest 模块）：响应信封字面 + 引用注入块的纯清洗面。

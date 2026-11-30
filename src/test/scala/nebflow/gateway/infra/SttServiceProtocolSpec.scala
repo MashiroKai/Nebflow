@@ -1,16 +1,16 @@
 package nebflow.gateway.infra
 
-import nebflow.gateway.*
-
 import cats.effect.unsafe.implicits.global
 import com.sun.net.httpserver.{HttpExchange, HttpHandler, HttpServer}
 import io.circe.parser.parse
 import munit.FunSuite
+import nebflow.gateway.*
 
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.concurrent.Executors
+
 import scala.jdk.CollectionConverters.*
 
 /**

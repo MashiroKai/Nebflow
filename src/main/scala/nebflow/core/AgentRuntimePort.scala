@@ -200,7 +200,7 @@ trait AgentRuntimePort extends AgentRegistryPort:
      * 的同名形参，默认 None = 无绑定（现状零变化）。**必须**与实现侧逐字一致——
      * 少一个形参就退化成「重载 + 双重默认值」（`SharedResources` 编译报错的那条纪律）。
      */
-    projectBinding: Option[nebflow.core.project.ProjectBinding] = None
+    projectBinding: Option[nebflow.shared.project.ProjectBinding] = None
   ): Behavior[AgentCommand]
   end agentActorBehavior
 end AgentRuntimePort

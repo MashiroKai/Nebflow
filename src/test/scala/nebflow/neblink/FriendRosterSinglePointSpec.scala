@@ -1,9 +1,8 @@
 package nebflow.neblink
 
+import munit.FunSuite
 import nebflow.neblink.core.*
 import nebflow.neblink.social.*
-
-import munit.FunSuite
 
 /**
  * 好友面「候选文案 / 解析单点」只读哨兵 spec（2026-09-12 好友消息改造批 ⑦，

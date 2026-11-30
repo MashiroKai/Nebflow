@@ -4,10 +4,9 @@ import cats.effect.{IO, Ref}
 import fs2.Stream
 import io.circe.Json
 import munit.CatsEffectSuite
+import nebflow.shared.StreamChunk
 
 import scala.concurrent.duration.*
-
-import nebflow.shared.StreamChunk
 
 /**
  * StreamBatching 回归（2026-09-07 B-after-A 冒烟悬案修复）：

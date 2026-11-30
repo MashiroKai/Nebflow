@@ -2,8 +2,8 @@ package nebflow.llm
 
 import munit.FunSuite
 import nebflow.shared.*
-import nebflow.shared.FailoverReason.*
 import nebflow.shared.ErrorPermanence.*
+import nebflow.shared.FailoverReason.*
 
 /**
  * Token incident (2026-08-18) retry-policy tests:

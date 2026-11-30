@@ -3,8 +3,8 @@ package nebflow.agent
 import munit.FunSuite
 import nebflow.shared.PathUtil
 
-import java.nio.file.{Files, Paths}
 import java.nio.file.attribute.FileTime
+import java.nio.file.{Files, Paths}
 
 /**
  * 宿主 PID 环境注入 spec（进程残留治理 2026-09-05 批次）——钉死注入链路契约：

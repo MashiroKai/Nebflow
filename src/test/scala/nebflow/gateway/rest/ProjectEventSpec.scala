@@ -1,9 +1,7 @@
 package nebflow.gateway.rest
 
-import nebflow.gateway.*
-
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
@@ -13,6 +11,7 @@ import nebflow.core.compact.HistoryArchiver
 import nebflow.core.project.{ProjectActor, ProjectDef, ProjectRuntimeRegistry, ProjectStore}
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.{FileLockManager, ProjectTool, ToolContext}
+import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{NebflowServiceConfig, PathUtil, ServiceLlmConfig, ThinkingConfig}
 import org.http4s.*

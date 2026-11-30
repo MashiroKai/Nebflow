@@ -51,13 +51,14 @@ object InstanceRoleStore:
     case Migrating extends InstanceRole("migrating", false)
 
   object InstanceRole:
+
     def fromWire(raw: String): Option[InstanceRole] =
       raw.trim.toLowerCase match
         case "standalone" => Some(Standalone)
-        case "primary"    => Some(Primary)
-        case "follower"   => Some(Follower)
-        case "migrating"  => Some(Migrating)
-        case _            => None
+        case "primary" => Some(Primary)
+        case "follower" => Some(Follower)
+        case "migrating" => Some(Migrating)
+        case _ => None
 
   case class DeviceBinding(
     deviceId: String,
@@ -80,29 +81,29 @@ object InstanceRoleStore:
     case Invalid(reason: String)
 
     def socialChannelsAllowed: Boolean = this match
-      case Unregistered       => true
+      case Unregistered => true
       case Registered(record) => record.role.allowsSocialChannels
       case DeviceMismatch(_, _) => false
-      case Invalid(_)         => false
+      case Invalid(_) => false
 
     def effectiveRole: Option[InstanceRole] = this match
-      case Unregistered       => Some(InstanceRole.Standalone)
+      case Unregistered => Some(InstanceRole.Standalone)
       case Registered(record) => Some(record.role)
       case DeviceMismatch(_, _) => None
-      case Invalid(_)         => None
+      case Invalid(_) => None
 
     def statusWire: String = this match
-      case Unregistered         => "unregistered"
-      case Registered(_)        => "registered"
+      case Unregistered => "unregistered"
+      case Registered(_) => "registered"
       case DeviceMismatch(_, _) => "device_mismatch"
-      case Invalid(_)           => "invalid"
+      case Invalid(_) => "invalid"
 
     def reasonOpt: Option[String] = this match
-      case Unregistered              => None
+      case Unregistered => None
       case Registered(r) if r.role.allowsSocialChannels => None
-      case Registered(r)             => Some(s"instance role '${r.role.wireName}' closes social channels")
+      case Registered(r) => Some(s"instance role '${r.role.wireName}' closes social channels")
       case DeviceMismatch(reason, _) => Some(reason)
-      case Invalid(reason)           => Some(reason)
+      case Invalid(reason) => Some(reason)
 
   def rolePath(root: os.Path): os.Path = root / FileName
 
@@ -117,8 +118,7 @@ object InstanceRoleStore:
    */
   def defaultReadBinding(root: os.Path): Either[String, DeviceBinding] =
     val devPath = root / "device.json"
-    if !os.exists(devPath) then
-      Left(s"missing device.json at $devPath")
+    if !os.exists(devPath) then Left(s"missing device.json at $devPath")
     else
       try
         io.circe.parser.decode[DeviceIdentity](os.read(devPath)) match

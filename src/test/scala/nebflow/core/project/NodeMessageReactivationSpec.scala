@@ -3,14 +3,13 @@ package nebflow.core.project
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorSystem, Behaviors}
-import nebflow.actor.{AgentCommand, AgentKind, AgentRecord}
+import nebflow.actor.{ActorSystem, AgentCommand, AgentKind, AgentRecord, Behaviors}
 import nebflow.agent.{AgentLibrary, SharedResources}
 import nebflow.core.tools.{FileLockManager, ToolContext}
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.ModelCandidate
-import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
 import nebflow.shared.given
+import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
 
 import scala.concurrent.duration.*
 

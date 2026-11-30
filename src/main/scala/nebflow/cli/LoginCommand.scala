@@ -44,7 +44,12 @@ object LoginCommand extends CliCommand:
     //     登录新账号 —— 命中「同机已有别的账号」时直接可用，不必先吃一次报错；
     //   · `--takeover` = 低阶接管位（保留给「报错后按提示重试」那条兜底路径）。
     def params = List(
-      CliParam("switch", None, "Switch this machine to another account (clears the local sign-in first)", required = false),
+      CliParam(
+        "switch",
+        None,
+        "Switch this machine to another account (clears the local sign-in first)",
+        required = false
+      ),
       CliParam("takeover", None, "Take over this machine from the account signed in here", required = false)
     )
 
@@ -190,6 +195,7 @@ private[cli] object SignInFailure:
    */
   val DeviceBoundOtherAccount =
     Failure("device_bound_other_account", "this machine is signed in to a different account")
+
   val DeviceAlreadyLoggedIn =
     Failure("device_already_logged_in", "this account is already signed in on another instance of this machine")
 

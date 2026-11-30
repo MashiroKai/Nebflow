@@ -68,25 +68,34 @@ object ModelRuleStore:
       os.move(tmp, f, replaceExisting = true, atomicMove = true)
     finally if os.exists(tmp) then os.remove(tmp)
 
-  /** Save only if the script is still the caller's base. The comparison and write
-    * share the same lock for all in-process rule writers. */
-  def saveIfUnchanged(root: os.Path, expected: String, source: String, catalog: ModelRuleDsl.Catalog): Either[String, Either[List[ModelRuleDsl.RuleError], Unit]] = synchronized {
+  /**
+   * Save only if the script is still the caller's base. The comparison and write
+   * share the same lock for all in-process rule writers.
+   */
+  def saveIfUnchanged(
+    root: os.Path,
+    expected: String,
+    source: String,
+    catalog: ModelRuleDsl.Catalog
+  ): Either[String, Either[List[ModelRuleDsl.RuleError], Unit]] = synchronized {
     val file = scriptOf(root)
     val current = if os.exists(file) then os.read(file) else ""
     if current != expected then Left("model rules changed during review")
-    else Right(ModelRuleDsl.check(source, catalog).map { _ =>
-      atomicWrite(file, source)
-      cache = None
-    })
+    else
+      Right(ModelRuleDsl.check(source, catalog).map { _ =>
+        atomicWrite(file, source)
+        cache = None
+      })
   }
 
   /** 保存校验 + 落盘。Left = 行号化错误列表（不写盘）。 */
-  def save(root: os.Path, source: String, catalog: ModelRuleDsl.Catalog): Either[List[ModelRuleDsl.RuleError], Unit] = synchronized {
-    ModelRuleDsl.check(source, catalog).map { _ =>
-      atomicWrite(scriptOf(root), source)
-      cache = None
+  def save(root: os.Path, source: String, catalog: ModelRuleDsl.Catalog): Either[List[ModelRuleDsl.RuleError], Unit] =
+    synchronized {
+      ModelRuleDsl.check(source, catalog).map { _ =>
+        atomicWrite(scriptOf(root), source)
+        cache = None
+      }
     }
-  }
 
   def setMode(root: os.Path, m: String): Either[String, Unit] =
     if !Modes.contains(m) then Left(s"unknown mode '$m' — valid: ${Modes.mkString(", ")}")

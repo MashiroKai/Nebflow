@@ -1,9 +1,9 @@
 package nebflow.llm
 
-import java.net.{Proxy, ProxySelector, URI}
-
 import munit.FunSuite
 import nebflow.shared.*
+
+import java.net.{Proxy, ProxySelector, URI}
 
 /** direct-connect 批（2026-11-19）: [[LlmProxyRouting]] 的 host 路由与开关语义。 */
 class LlmProxyRoutingSpec extends FunSuite:

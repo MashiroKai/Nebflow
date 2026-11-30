@@ -71,7 +71,7 @@ object DelegateRegistry:
      * 丢了它续聊会话会退回「无绑定」的旧门（设备项目的六件调用立刻被拒）。
      * 缺省 None：旧盘面记录照常解码（cliSessionId 同款纪律）⇒ 旧 delegate 行为零变化。
      */
-    projectBinding: Option[nebflow.core.project.ProjectBinding] = None,
+    projectBinding: Option[nebflow.shared.project.ProjectBinding] = None,
     /** 关联的 TaskLedger 条目 id（"12" 形态，无 #）。 */
     taskId: Option[String],
     /** 派发者（Nebula 根）会话 id——结果回投与 Mail 排队路由锚点。 */
@@ -954,7 +954,7 @@ object DelegateRegistry:
       executor <- c.get[String]("executor")
       cwd <- c.get[String]("cwd")
       project <- c.get[Option[String]]("project")
-      projectBinding <- c.get[Option[nebflow.core.project.ProjectBinding]]("projectBinding")
+      projectBinding <- c.get[Option[nebflow.shared.project.ProjectBinding]]("projectBinding")
       taskId <- c.get[Option[String]]("taskId")
       parentSessionId <- c.get[String]("parentSessionId")
       title <- c.get[String]("title")

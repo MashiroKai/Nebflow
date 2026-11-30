@@ -5,13 +5,14 @@ import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
 import com.sun.net.httpserver.{HttpExchange, HttpServer}
 import munit.CatsEffectSuite
-import nebflow.shared.*
 import nebflow.llm.{ProviderAdapter, SendMessageParams}
+import nebflow.shared.*
 
 import java.net.InetSocketAddress
-import scala.jdk.CollectionConverters.*
 import java.nio.charset.StandardCharsets
+
 import scala.concurrent.duration.*
+import scala.jdk.CollectionConverters.*
 
 /**
  * 假 DOWN 批（2026-11-05）判据 A 的**回归闸**：请求的 Content-Type 只能有一个。

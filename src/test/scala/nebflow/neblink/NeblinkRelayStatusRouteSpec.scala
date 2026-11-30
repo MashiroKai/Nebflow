@@ -1,9 +1,5 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.identity.*
-import nebflow.neblink.relay.*
-
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
@@ -15,11 +11,15 @@ import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
 import nebflow.gateway.RestApiRoutes
 import nebflow.llm.ModelCandidate
+import nebflow.neblink.core.*
+import nebflow.neblink.identity.*
+import nebflow.neblink.relay.*
 import nebflow.shared.{NebflowServiceConfig, PathUtil, ServiceLlmConfig, ThinkingConfig}
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 
 import java.nio.file.Files
+
 import scala.concurrent.duration.*
 
 /**

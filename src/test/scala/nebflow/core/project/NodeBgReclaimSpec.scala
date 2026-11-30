@@ -6,15 +6,8 @@ import fs2.Stream
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorSystem, Behaviors}
-import nebflow.actor.{AgentEvent, AgentKind, messages, sessionId, status}
+import nebflow.actor.{ActorSystem, AgentCommand, AgentDef, AgentEvent, AgentKind, AgentRecord, Behaviors, messages, sessionId, status}
 import nebflow.agent.*
-import nebflow.actor.{
-  AgentCommand,
-  AgentDef,
-  AgentKind,
-  AgentRecord
-} // W1 shim: main exported these from nebflow.agent (protocol/AgentState); the merge moved them to actor
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.{BgTaskRegistry, FileLockManager, NodeEditTool, ShellSession, ToolContext}
 import nebflow.core.{RateLimiter, SessionStore}

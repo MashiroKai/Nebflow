@@ -1,9 +1,8 @@
 package nebflow.gateway.session
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 import nebflow.shared.Branding
 
 /**

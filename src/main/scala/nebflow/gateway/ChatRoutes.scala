@@ -60,7 +60,7 @@ class ChatRoutes(
   private def gateBoth(req: org.http4s.Request[IO]): IO[Either[org.http4s.Response[IO], Unit]] =
     checkAuth(req).flatMap {
       case Left(resp) => IO.pure(Left(resp))
-      case Right(_)   => checkRole(req)
+      case Right(_) => checkRole(req)
     }
 
   private def checkAuth(req: org.http4s.Request[IO]): IO[Either[org.http4s.Response[IO], Unit]] =

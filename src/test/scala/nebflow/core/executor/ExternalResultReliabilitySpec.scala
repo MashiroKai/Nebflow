@@ -1,22 +1,23 @@
 package nebflow.core.executor
 
-import cats.effect.{IO, Ref, Resource}
 import cats.effect.std.Dispatcher
+import cats.effect.{IO, Ref, Resource}
 import cats.syntax.all.*
 import io.circe.Json
 import munit.CatsEffectSuite
 import nebflow.actor.ActorSystem
 import nebflow.agent.{AgentLibrary, SharedResources, SubAgentTaskStore}
-import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.mail.SessionMailbox
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.db.DbHost
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.{Message, MessageRole, PathUtil, SubAgentTask, ThinkingConfig}
 
 import java.util.concurrent.TimeUnit
+
 import scala.concurrent.duration.*
 
 /** Real subprocess integration tests; fixtures never invoke an installed CLI or a provider. */

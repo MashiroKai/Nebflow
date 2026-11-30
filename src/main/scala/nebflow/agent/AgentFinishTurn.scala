@@ -237,7 +237,19 @@ private[agent] object AgentFinishTurn:
     model: Option[String] = None
   )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
     recoverLlmFailureCard(agentDef.name, state) *>
-      finishTurnBody(agentDef, resources, depth, parentRef, state, replyTo, text, thinking, thinkingSignature, textAlreadyStreamed, model)
+      finishTurnBody(
+        agentDef,
+        resources,
+        depth,
+        parentRef,
+        state,
+        replyTo,
+        text,
+        thinking,
+        thinkingSignature,
+        textAlreadyStreamed,
+        model
+      )
 
   private def finishTurnBody(
     agentDef: AgentDef,

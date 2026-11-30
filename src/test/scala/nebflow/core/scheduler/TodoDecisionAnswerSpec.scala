@@ -1,7 +1,7 @@
 package nebflow.core.scheduler
 
-import io.circe.syntax.*
 import io.circe.parser.decode
+import io.circe.syntax.*
 import munit.FunSuite
 
 /**
@@ -62,15 +62,24 @@ class TodoDecisionAnswerSpec extends FunSuite:
   }
 
   test("选与填皆空 → decision_answer_empty（空白文本视为空）") {
-    assertEquals(code(DecisionAnswerRules.validate(dec(other = true), Nil, Some("   "), now, "")), "decision_answer_empty")
+    assertEquals(
+      code(DecisionAnswerRules.validate(dec(other = true), Nil, Some("   "), now, "")),
+      "decision_answer_empty"
+    )
   }
 
   test("secret 题 → decision_secret_unsupported（本期禁作答）") {
-    assertEquals(code(DecisionAnswerRules.validate(dec(secret = true), List("o1"), None, now, "")), "decision_secret_unsupported")
+    assertEquals(
+      code(DecisionAnswerRules.validate(dec(secret = true), List("o1"), None, now, "")),
+      "decision_secret_unsupported"
+    )
   }
 
   test("过期 → decision_expired；截止未到通过") {
-    assertEquals(code(DecisionAnswerRules.validate(dec(exp = Some(now - 1)), List("o1"), None, now, "")), "decision_expired")
+    assertEquals(
+      code(DecisionAnswerRules.validate(dec(exp = Some(now - 1)), List("o1"), None, now, "")),
+      "decision_expired"
+    )
     assertEquals(code(DecisionAnswerRules.validate(dec(exp = Some(now + 1)), List("o1"), None, now, "")), "ok")
   }
 

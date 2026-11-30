@@ -1,14 +1,14 @@
 package nebflow.gateway.static
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import munit.CatsEffectSuite
-import org.http4s.{Method, Request, Status, Uri}
+import nebflow.gateway.*
 import org.http4s.server.Router
+import org.http4s.{Method, Request, Status, Uri}
 
 import java.nio.file.Files
+
 import scala.jdk.CollectionConverters.*
 
 /**

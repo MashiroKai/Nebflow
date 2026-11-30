@@ -1,8 +1,7 @@
 package nebflow.gateway.rest
 
-import nebflow.gateway.*
-
 import munit.FunSuite
+import nebflow.gateway.*
 
 /** [[ReaderAnnoStore]] 纯核钉扎（reader P3 批，设计稿 20261030_181655 §4.2 存储面）。 */
 class ReaderAnnoStoreSpec extends FunSuite:

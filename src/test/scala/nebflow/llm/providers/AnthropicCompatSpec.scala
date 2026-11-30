@@ -11,6 +11,7 @@ import sttp.capabilities.fs2.Fs2Streams
 import sttp.client4.{GenericRequest, Response, StreamBackend}
 
 import java.util.concurrent.ConcurrentLinkedQueue
+
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 

@@ -1,7 +1,7 @@
 package nebflow.agent
 
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.testkit.TestControl
+import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import munit.CatsEffectSuite

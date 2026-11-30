@@ -1,7 +1,5 @@
 package nebflow.neblink
 
-import nebflow.neblink.social.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import ch.qos.logback.classic.Level
@@ -9,6 +7,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import io.circe.parser.parse
 import munit.{AfterEach, FunSuite}
+import nebflow.neblink.social.*
 import nebflow.shared.PathUtil
 import org.slf4j.LoggerFactory
 

@@ -4,10 +4,10 @@ import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import munit.CatsEffectSuite
-
-import scala.concurrent.duration.*
 import nebflow.actor.{InteractionAnswered, InteractionHubCommand, InteractionKind, InteractionReply, InteractionRequest}
 import nebflow.core.scheduler.{AskTodoBridge, ScheduledTask, ScheduledTaskStore}
+
+import scala.concurrent.duration.*
 
 /**
  * Ask→待办 hub 接线钉（待办分家批 2026-10-30，作者令「待办接 AskUserQuestion，

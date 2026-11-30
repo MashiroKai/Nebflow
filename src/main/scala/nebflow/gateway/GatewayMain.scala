@@ -508,6 +508,10 @@ object GatewayMain extends IOApp:
         logger.info(s"[root] owner check skipped (root layer=${other.name})")
 
   private def runGateway: IO[Unit] =
+    // #3491 M2：EgressWhitelist selfId 读缝接线（组合根；gateway→neblink 向下合法）。
+    // EW 迁 core.xfer 后不可直引 neblink DeviceIdentity；boot 一次接线，未接线 ⇒
+    // origin.device contains-match 腿 fail-closed 跳过（字面 self 判据不受影响）。
+    nebflow.core.xfer.EgressWhitelist.selfIdRead = Some(nebflow.neblink.core.DeviceIdentity.readDeviceIdOnly)
     // 三层数据根批（b1-guards）：owner 闸先于一切 HTTP 面（T2 拒启 —— 占位注释
     // Main.scala:189-193 的落地，真实 boot 面就是这里）。
     ownerGate(RootLadder.current, OwnerIdentity.localAnchor) *>
@@ -939,13 +943,11 @@ object GatewayMain extends IOApp:
                                   //   subagentCrashSweep/mailboxBootSweep）之后、startupMount
                                   //   （任何会话 actor spawn）之前，与既有 boot sweep 同款
                                   //   「失败只 WARN 绝不阻塞启动」纪律。
-                                  actorSystem.asInstanceOf[nebflow.actor.LocalActorSystem].providerSlotRelease = name =>
-                                    sharedResources.providerConcurrency.release(name)
+                                  actorSystem.asInstanceOf[nebflow.actor.LocalActorSystem].providerSlotRelease =
+                                    name => sharedResources.providerConcurrency.release(name)
                                   val providerSlotReconcile: IO[Unit] =
                                     sharedResources.agentRegistry.get
-                                      .flatMap(live =>
-                                        sharedResources.providerConcurrency.reconcileBoot(live.keySet)
-                                      )
+                                      .flatMap(live => sharedResources.providerConcurrency.reconcileBoot(live.keySet))
                                       .attempt
                                       .flatMap {
                                         case Right(_) => IO.unit
@@ -2503,7 +2505,9 @@ object GatewayMain extends IOApp:
                                                           // 收到 disconnect，`markServerRevoked` 只停摆 + WARN，
                                                           // 不会丢凭据。
                                                           neblinkService.setRevocationHook(
-                                                            AuthRoutes.performLocalLogout(neblinkService)(using restApiRoutes.restApiCtx)
+                                                            AuthRoutes.performLocalLogout(neblinkService)(using
+                                                              restApiRoutes.restApiCtx
+                                                            )
                                                           )
 
                                                           // Phase 3a lifted slice：`Router(...).orNotFound`

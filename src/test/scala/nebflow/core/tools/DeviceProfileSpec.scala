@@ -1,9 +1,8 @@
 package nebflow.core.tools
 
-import nebflow.neblink.misc.*
-
 import io.circe.parser.decode
 import munit.FunSuite
+import nebflow.neblink.misc.*
 import nebflow.shared.{PathUtil, PeerInfo}
 
 import java.nio.charset.StandardCharsets

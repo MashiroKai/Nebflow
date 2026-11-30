@@ -1,12 +1,13 @@
 package nebflow.llm
 
-import cats.effect.{IO, Ref}
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import com.sun.net.httpserver.{HttpExchange, HttpServer}
 import munit.FunSuite
 import nebflow.core.secrets.ConfigCredentialStore
 import nebflow.shared.*
+
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files

@@ -1,10 +1,5 @@
 package nebflow.gateway.rest
 
-import nebflow.gateway.*
-
-import nebflow.neblink.core.*
-import nebflow.neblink.social.*
-
 import cats.effect.IO
 import cats.syntax.all.*
 import com.sun.net.httpserver.{HttpExchange, HttpServer}
@@ -15,12 +10,11 @@ import nebflow.agent.SharedResources
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
+import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
+import nebflow.neblink.core.{AgentMessagingConfig, NeblinkClient, NeblinkServerConfig, *}
+import nebflow.neblink.social.{FriendService, *}
 import nebflow.shared.{NebflowServiceConfig, ServiceLlmConfig, ThinkingConfig}
-import nebflow.neblink.core.AgentMessagingConfig
-import nebflow.neblink.social.FriendService
-import nebflow.neblink.core.NeblinkClient
-import nebflow.neblink.core.NeblinkServerConfig
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.io.*

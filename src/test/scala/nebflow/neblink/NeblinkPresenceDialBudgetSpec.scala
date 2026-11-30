@@ -1,12 +1,11 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.relay.*
-
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
 import munit.CatsEffectSuite
+import nebflow.neblink.core.*
+import nebflow.neblink.relay.*
 import nebflow.shared.{PathUtil, PeerInfo}
 
 import java.io.InputStream

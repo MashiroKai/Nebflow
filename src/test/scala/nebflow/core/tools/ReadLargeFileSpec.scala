@@ -1,8 +1,7 @@
 package nebflow.core.tools
 
 import cats.effect.unsafe.implicits.global
-import io.circe.Json
-import io.circe.JsonObject
+import io.circe.{Json, JsonObject}
 import munit.FunSuite
 
 import java.nio.charset.StandardCharsets

@@ -1,7 +1,5 @@
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-
 import cats.effect.std.Dispatcher
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
@@ -9,14 +7,13 @@ import fs2.Stream
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorSystem, Behaviors}
-import nebflow.actor.{AgentCommand, AgentDef}
+import nebflow.actor.{ActorSystem, AgentCommand, AgentDef, Behaviors}
 import nebflow.agent.{AgentActor, AgentLibrary, SharedResources, SubAgentTaskStore}
-import nebflow.core.FileChangeTracker
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
-import nebflow.core.{RateLimiter, SessionStore}
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
+import nebflow.gateway.*
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig, UiMessage}
 import org.http4s.circe.CirceEntityCodec.*

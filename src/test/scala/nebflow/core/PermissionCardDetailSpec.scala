@@ -2,9 +2,9 @@ package nebflow.core
 
 import io.circe.JsonObject
 import io.circe.syntax.*
+import munit.CatsEffectSuite
 import nebflow.core.tools.BashTool
 import nebflow.shared.ToolCall
-import munit.CatsEffectSuite
 
 /**
  * 审批卡三要素（报障批 2026-11-19）：**命令正文 / 为什么危险 / 作用域**。

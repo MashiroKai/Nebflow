@@ -8,6 +8,7 @@ import nebflow.db.{Db, DbConfig, DbHandle}
 import nebflow.shared.*
 
 import java.nio.file.Files
+
 import scala.concurrent.duration.*
 
 class HealthMonitorSpec extends CatsEffectSuite:

@@ -1,8 +1,8 @@
 package nebflow.core
 
-import io.circe.Json
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
+import io.circe.Json
 import munit.FunSuite
 import nebflow.agent.PromptSections
 import nebflow.core.entity.AgentIdentityStore

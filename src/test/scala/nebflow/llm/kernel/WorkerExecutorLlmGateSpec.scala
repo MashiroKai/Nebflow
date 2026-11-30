@@ -7,13 +7,14 @@ import nebflow.llm.ProviderRegistry
 
 import java.nio.file.Files
 
-/** worker-executor-only 批：内核漏斗（run/stream）在门关闭时**先于候选解析**拒绝。
-  *
-  * 注册器=null 存根：一旦门漏掉、执行触到注册器立即 NPE——测试以此反证「拒绝发生
-  * 在任何供应商接触之前」。门未安装（spec 树零回归面）时放行到既有语义：
-  * Explicit(空链) ⇒ stream 报内核自己的 no-candidate 错、run 走空链返回 None，
-  * 两者都不触注册器（ModelDecision.resolveSource 的 Explicit 臂 = IO.pure(list)）。
-  */
+/**
+ * worker-executor-only 批：内核漏斗（run/stream）在门关闭时**先于候选解析**拒绝。
+ *
+ * 注册器=null 存根：一旦门漏掉、执行触到注册器立即 NPE——测试以此反证「拒绝发生
+ * 在任何供应商接触之前」。门未安装（spec 树零回归面）时放行到既有语义：
+ * Explicit(空链) ⇒ stream 报内核自己的 no-candidate 错、run 走空链返回 None，
+ * 两者都不触注册器（ModelDecision.resolveSource 的 Explicit 臂 = IO.pure(list)）。
+ */
 class WorkerExecutorLlmGateSpec extends CatsEffectSuite:
 
   private def tmpRoot(): os.Path = os.Path(Files.createTempDirectory("nb-exec-llm-gate-"))
@@ -38,7 +39,7 @@ class WorkerExecutorLlmGateSpec extends CatsEffectSuite:
 
   private def interceptAttempt[A](io: IO[A]): IO[Option[Throwable]] =
     io.attempt.map {
-      case Left(e)  => Some(e)
+      case Left(e) => Some(e)
       case Right(_) => None
     }
 
@@ -67,10 +68,16 @@ class WorkerExecutorLlmGateSpec extends CatsEffectSuite:
           streamErr.forall(!_.isInstanceOf[ExecutorRoleGate.ExecutorRoleDenied]),
           "gate must not deny when uninstalled"
         )
-        streamErr.foreach(e => assert(e.getMessage.contains("no candidate"), s"unexpected kernel error: ${e.getMessage}"))
+        streamErr.foreach(e =>
+          assert(e.getMessage.contains("no candidate"), s"unexpected kernel error: ${e.getMessage}")
+        )
         // runOutcome：Right(None)=空显式链的正常语义；Left 则可能意味着门误拦或内核错——
         // 由 isRight 断言统一排除（门拒绝必为 Left[ExecutorRoleDenied]）。
-        assertEquals(runOutcome.isRight, true, "run on an empty explicit chain resolves to None without touching the registry")
+        assertEquals(
+          runOutcome.isRight,
+          true,
+          "run on an empty explicit chain resolves to None without touching the registry"
+        )
       }
     yield ()
 

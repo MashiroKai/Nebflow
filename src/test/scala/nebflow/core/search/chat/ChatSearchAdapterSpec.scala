@@ -1,9 +1,9 @@
 package nebflow.core.search.chat
 
+import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.core.search.SearchIndexService
 import nebflow.shared.{UiMessage, *}
-import io.circe.syntax.*
 
 import java.nio.charset.StandardCharsets
 

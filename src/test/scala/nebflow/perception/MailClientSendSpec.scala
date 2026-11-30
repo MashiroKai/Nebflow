@@ -1,10 +1,9 @@
 package nebflow.perception
 
 import munit.FunSuite
-
 import nebflow.perception.PerceptionModel.SendFailure
 
-import java.io.{BufferedReader, BufferedOutputStream, InputStreamReader, PrintStream}
+import java.io.{BufferedOutputStream, BufferedReader, InputStreamReader, PrintStream}
 import java.net.{InetAddress, ServerSocket, Socket}
 import java.util.concurrent.atomic.AtomicBoolean
 

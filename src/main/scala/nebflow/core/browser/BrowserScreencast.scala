@@ -2,6 +2,7 @@ package nebflow.core.browser
 
 import io.circe.Json
 import io.circe.syntax.*
+
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Caller serializes this object's operations away from the CDP listener thread. */
@@ -12,8 +13,16 @@ private[nebflow] final class BrowserScreencast(send: (String, Json) => Unit, onF
   private val failure = new AtomicBoolean(false)
 
   def start(): Unit =
-    send("Page.startScreencast", Json.obj("format" -> "jpeg".asJson, "quality" -> 60.asJson,
-      "maxWidth" -> 1280.asJson, "maxHeight" -> 1280.asJson, "everyNthFrame" -> 1.asJson))
+    send(
+      "Page.startScreencast",
+      Json.obj(
+        "format" -> "jpeg".asJson,
+        "quality" -> 60.asJson,
+        "maxWidth" -> 1280.asJson,
+        "maxHeight" -> 1280.asJson,
+        "everyNthFrame" -> 1.asJson
+      )
+    )
 
   def input(params: Json): Unit =
     if !BrowserTakeoverInput.valid(params) then throw new IllegalArgumentException("invalid browser input")

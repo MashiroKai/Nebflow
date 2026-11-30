@@ -1,28 +1,30 @@
 package nebflow.social
 
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{Deferred, IO, Ref}
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.bridge.{BridgeContext, BridgeManager}
 import nebflow.shared.SessionMeta
+
 import java.nio.file.{Files, Path}
 
-/** Scratch verification (merge-queue node, 2026-11-29, coexist tree
-  * guard 8d94890c7 + video 24f9706ed): REPEATED demotion while the first
-  * bounded drain is still unsettled must NOT answer success.
-  *
-  * This spec DEMONSTRATES the suspected defect shape: demote #1 times out on
-  * the bounded drain (503 face, bridges already unregistered); a demote #2
-  * issued while the residual leg is still in flight finds NO registered
-  * instances, so `feishuInst.forall(...)` is vacuously true and the caller is
-  * told the shutdown settled — while a send is still on the wire.
-  *
-  * The last assertion states the CORRECT semantics; its failure is the
-  * evidence that blocks this combo. Synthetic only: no real channels, no
-  * credentials, no ports, no bypass probes.
-  */
+/**
+ * Scratch verification (merge-queue node, 2026-11-29, coexist tree
+ * guard 8d94890c7 + video 24f9706ed): REPEATED demotion while the first
+ * bounded drain is still unsettled must NOT answer success.
+ *
+ * This spec DEMONSTRATES the suspected defect shape: demote #1 times out on
+ * the bounded drain (503 face, bridges already unregistered); a demote #2
+ * issued while the residual leg is still in flight finds NO registered
+ * instances, so `feishuInst.forall(...)` is vacuously true and the caller is
+ * told the shutdown settled — while a send is still on the wire.
+ *
+ * The last assertion states the CORRECT semantics; its failure is the
+ * evidence that blocks this combo. Synthetic only: no real channels, no
+ * credentials, no ports, no bypass probes.
+ */
 class RepeatDemotionVacuousSuccessSpec extends CatsEffectSuite:
 
   private def tmpRoot(prefix: String = "nb-repeat-demote-"): os.Path =
@@ -45,7 +47,10 @@ class RepeatDemotionVacuousSuccessSpec extends CatsEffectSuite:
     val devPath = root / "device.json"
     if !os.exists(devPath) then Left("missing device.json")
     else
-      io.circe.parser.parse(os.read(devPath)).toOption.flatMap(_.hcursor.downField("deviceId").as[String].toOption) match
+      io.circe.parser
+        .parse(os.read(devPath))
+        .toOption
+        .flatMap(_.hcursor.downField("deviceId").as[String].toOption) match
         case Some(id) if id.nonEmpty =>
           Right(InstanceRoleStore.DeviceBinding(id, Some(InstanceRoleStore.sha256Hex(fp))))
         case _ => Left("invalid device.json")
@@ -85,15 +90,15 @@ class RepeatDemotionVacuousSuccessSpec extends CatsEffectSuite:
     )
 
   private def recordingInjectContext(
-      sessions: List[SessionMeta],
-      log: Ref[IO, List[String]]
+    sessions: List[SessionMeta],
+    log: Ref[IO, List[String]]
   ): BridgeContext =
     new BridgeContext:
       def injectMessage(
-          sessionId: String,
-          content: String,
-          senderId: Option[String],
-          origin: Option[nebflow.bridge.BridgeOrigin]
+        sessionId: String,
+        content: String,
+        senderId: Option[String],
+        origin: Option[nebflow.bridge.BridgeOrigin]
       ): IO[Unit] = log.update(_ :+ s"injection-done:$sessionId")
       def interruptAgent(sessionId: String): IO[Unit] = IO.unit
       def listSessions: IO[List[SessionMeta]] = IO.pure(sessions)
@@ -116,9 +121,10 @@ class RepeatDemotionVacuousSuccessSpec extends CatsEffectSuite:
       mgr <- BridgeManager.create(ctx)
       weixin = new WeixinIlinkBridgePlugin(
         root,
-        send = _ => (to, text) =>
-          entered.complete(()).void *> release.get *> released.set(true) *>
-            IO.pure(WeixinOutboundAdapter.SendResult(true, true, Some("wm-r"), 0, "ok")),
+        send = _ =>
+          (to, text) =>
+            entered.complete(()).void *> release.get *> released.set(true) *>
+              IO.pure(WeixinOutboundAdapter.SendResult(true, true, Some("wm-r"), 0, "ok")),
         readBinding = bind,
         drainBoundMillis = 150L // tiny offline bound for the deterministic timeout
       )

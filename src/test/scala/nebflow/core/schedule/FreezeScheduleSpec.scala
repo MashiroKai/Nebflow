@@ -1,10 +1,10 @@
 package nebflow.core.schedule
 
+import cats.effect.unsafe.implicits.global
 import io.circe.parser.parse
 import io.circe.syntax.*
-import cats.effect.unsafe.implicits.global
-import FreezeSchedule.given
 import munit.FunSuite
+import nebflow.core.schedule.FreezeSchedule.given
 
 /**
  * freeze-schedule spec §6 B8/B9（#337 v1.2 黑名单语义）：FreezeSchedule 纯函数

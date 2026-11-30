@@ -7,6 +7,7 @@ import org.apache.pekko.actor.typed.PostStop
 import org.apache.pekko.actor.typed.scaladsl.Behaviors as TypedBehaviors
 
 import java.util.concurrent.{CountDownLatch, TimeUnit}
+
 import scala.concurrent.duration.*
 
 class NativeActorRuntimeSpec extends CatsEffectSuite:

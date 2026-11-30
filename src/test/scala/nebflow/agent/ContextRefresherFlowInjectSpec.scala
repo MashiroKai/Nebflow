@@ -1,17 +1,15 @@
 package nebflow.agent
 
 import cats.effect.std.Dispatcher
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import fs2.Stream
 import munit.CatsEffectSuite
-import nebflow.actor.ActorSystem
-import nebflow.actor.{AgentDef, FlowNodeContract}
-import nebflow.core.FileChangeTracker
+import nebflow.actor.{ActorSystem, AgentDef, FlowNodeContract}
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
-import nebflow.core.{RateLimiter, SessionStore}
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.{
   AgentModelConfig,

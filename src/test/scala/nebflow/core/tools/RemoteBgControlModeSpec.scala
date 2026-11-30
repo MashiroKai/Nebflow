@@ -1,7 +1,7 @@
 package nebflow.core.tools
 
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.FunSuite
 import nebflow.shared.PathUtil
 

@@ -1,18 +1,18 @@
 package nebflow.gateway.static
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.Json
 import io.circe.parser.parse
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.headers.Authorization
 import org.http4s.{AuthScheme, Credentials, Method, Request, Status, Uri}
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
+
 import scala.jdk.CollectionConverters.*
 
 /**

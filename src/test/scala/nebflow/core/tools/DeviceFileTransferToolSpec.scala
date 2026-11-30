@@ -1,8 +1,8 @@
 package nebflow.core.tools
 
 import cats.effect.IO
-import io.circe.syntax.*
 import io.circe.JsonObject
+import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.actor.{AgentDef, RootAgentIdentity}
 import nebflow.agent.AgentCore

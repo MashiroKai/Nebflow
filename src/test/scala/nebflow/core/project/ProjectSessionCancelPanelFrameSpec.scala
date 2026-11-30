@@ -1,12 +1,11 @@
 package nebflow.core.project
 
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import fs2.Stream
 import io.circe.Json
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorSystem, Behaviors}
-import nebflow.actor.{AgentKind, AgentRecord, AgentStatus}
+import nebflow.actor.{ActorSystem, AgentKind, AgentRecord, AgentStatus, Behaviors}
 import nebflow.agent.{AgentLibrary, SharedResources}
 import nebflow.core.processor.TaskStuckWatcher
 import nebflow.core.task.FileTaskStore

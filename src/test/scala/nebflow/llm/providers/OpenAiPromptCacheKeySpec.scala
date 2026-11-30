@@ -50,6 +50,7 @@ class OpenAiPromptCacheKeySpec extends FunSuite:
 
   /** 非流腿：payload 是完整 JSON 字符串。 */
   private class JsonCaptureBackend(payload: String) extends CaptureBase:
+
     def send[T](request: GenericRequest[T, Fs2Streams[IO] & sttp.capabilities.Effect[IO]]): IO[Response[T]] =
       IO.delay {
         record(request)
@@ -58,6 +59,7 @@ class OpenAiPromptCacheKeySpec extends FunSuite:
 
   /** 流腿：payload 是 SSE 字节流。 */
   private class SseCaptureBackend(payload: Stream[IO, Byte]) extends CaptureBase:
+
     def send[T](request: GenericRequest[T, Fs2Streams[IO] & sttp.capabilities.Effect[IO]]): IO[Response[T]] =
       IO.delay {
         record(request)

@@ -3,8 +3,8 @@ package nebflow.agent
 import munit.FunSuite
 import nebflow.actor.ToolPipelineError
 import nebflow.llm.Fallback
-import nebflow.shared.FallbackExhaustedError
-import nebflow.shared.*
+import nebflow.shared.{FallbackExhaustedError, *}
+
 import scala.concurrent.duration.*
 
 /**

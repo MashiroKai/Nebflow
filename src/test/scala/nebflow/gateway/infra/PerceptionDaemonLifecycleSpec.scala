@@ -1,7 +1,5 @@
 package nebflow.gateway.infra
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
@@ -9,12 +7,14 @@ import cats.syntax.all.*
 import io.circe.parser.decode
 import munit.FunSuite
 import nebflow.core.daemon.{DaemonConfig, DaemonService, DaemonStatus, DaemonStore}
+import nebflow.gateway.*
 import nebflow.perception.PerceptionClient
 import nebflow.shared.PathUtil
 
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
 import java.nio.file.attribute.PosixFilePermissions
 import java.time.Duration
+
 import scala.jdk.StreamConverters.*
 
 /**

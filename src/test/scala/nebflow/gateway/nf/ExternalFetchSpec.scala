@@ -1,13 +1,13 @@
 package nebflow.gateway.nf
 
 import cats.effect.unsafe.implicits.global
+import munit.FunSuite
 import nebflow.gateway.*
 
 import java.io.{InputStream, OutputStream}
 import java.net.{InetAddress, ServerSocket}
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
-import munit.FunSuite
 
 /**
  * 拉取动作面的端到端断言（external-open 批，2026-11-19）：真 socket、真 HTTP/1.1

@@ -1,23 +1,21 @@
 package nebflow.agent
 
-import cats.effect.{IO, Ref}
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
+import fs2.Stream
 import io.circe.Json
 import munit.CatsEffectSuite
-import nebflow.actor.ActorSystem
-import nebflow.actor.{AgentCommand, AgentDef, AgentKind, AgentRecord, messages}
+import nebflow.actor.{ActorSystem, AgentCommand, AgentDef, AgentKind, AgentRecord, messages}
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.{FallbackAttempt, LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
-import fs2.Stream
 
-import scala.concurrent.duration.FiniteDuration
-import scala.concurrent.duration.*
+import scala.concurrent.duration.{FiniteDuration, *}
 
 /**
  * 生产装配链契约（cache-warmup 批 2026-11-06，作者补充令 §二.1）——

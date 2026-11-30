@@ -1,7 +1,5 @@
 package nebflow.gateway.rest
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
@@ -10,6 +8,7 @@ import io.circe.Json
 import io.circe.parser.parse
 import munit.FunSuite
 import nebflow.agent.SharedResources
+import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{NebflowServiceConfig, PathUtil, ServiceLlmConfig}
 import org.http4s.*
@@ -17,6 +16,7 @@ import org.http4s.server.websocket.WebSocketBuilder2
 import org.typelevel.ci.CIString
 
 import java.nio.file.Files
+
 import scala.jdk.CollectionConverters.*
 
 /**

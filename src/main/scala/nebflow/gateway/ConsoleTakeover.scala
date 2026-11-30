@@ -277,7 +277,11 @@ final class ConsoleTakeover(
     }
 
   private def updatePending(f: Map[String, Long] => Map[String, Long]): IO[Unit] =
-    pendingNoticeRef.modify(m => { val n = f(m); (n, n) }).flatMap(persistPending)
+    pendingNoticeRef
+      .modify(m =>
+        val n = f(m); (n, n)
+      )
+      .flatMap(persistPending)
 
   /** 补推：若 key 有未确认通知，经 connId 重发一次 takeover 帧（幂等，客户端 show() 不叠弹）。 */
   private def replayPending(key: String, connId: String): IO[Unit] =
@@ -494,9 +498,7 @@ final class ConsoleTakeover(
             }
       }
 
-  /**
-   * 旧会话 retake 方法：HTTP 路由已移除，方法暂留待后端状态机收敛。
-   */
+  /** 旧会话 retake 方法：HTTP 路由已移除，方法暂留待后端状态机收敛。 */
   def retakeBySession(sessionId: String, clientId: Option[String] = None): IO[ConsoleTakeover.RetakeOutcome] =
     if !enabled then IO.pure(ConsoleTakeover.RetakeOutcome.Disabled)
     else
@@ -946,6 +948,7 @@ object ConsoleTakeover:
 
   /** 【重新接管】HTTP 腿的裁决（`retakeBySession`）：Ok 带反向踢送达连接数；Disabled = 总闸关。 */
   sealed trait RetakeOutcome extends Product with Serializable
+
   object RetakeOutcome:
     final case class Ok(kickedConns: Int) extends RetakeOutcome
     case object Disabled extends RetakeOutcome

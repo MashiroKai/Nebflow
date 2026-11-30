@@ -5,15 +5,15 @@ import cats.syntax.all.*
 import fs2.Stream
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorSystem, AgentKind, AgentRecord, AgentCommand}
+import nebflow.actor.{ActorSystem, AgentCommand, AgentKind, AgentRecord}
 import nebflow.agent.SharedResources
-import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.core.delegate.{ChainStore, DelegateRegistry}
 import nebflow.core.project.DelegateFlowHosts
 import nebflow.core.tools.FileLockManager
+import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.ModelCandidate
-import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
 import nebflow.shared.given
+import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
 
 import scala.concurrent.duration.*
 

@@ -1,8 +1,7 @@
 package nebflow.gateway.static
 
-import nebflow.gateway.*
-
 import munit.FunSuite
+import nebflow.gateway.*
 
 /**
  * 陈旧 SPA 指纹提示批（方案 B 小刀③，2026-10-28）——服务端半面的结构钉。

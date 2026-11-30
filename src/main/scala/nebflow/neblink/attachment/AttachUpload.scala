@@ -120,16 +120,17 @@ object AttachUpload:
       size <- IO.blocking(os.stat(path).size)
       whole <- IO.blocking(NeblinkFiles.sha256OfFile(path))
       keyOpt <- opKeys match
-        case None    => IO.pure(None)
+        case None => IO.pure(None)
         case Some(s) => s.resolveOpKey(conversationId, displayName, size, whole).map(Some.apply).handleError(_ => None)
       capKnown <- opKeys match
-        case None    => IO.pure(false)
+        case None => IO.pure(false)
         case Some(s) => s.capabilityKnown(cli.serverOrigin)
       wiredHooks = hooks.copy(
         initialIdempotencyKnown = capKnown,
-        onCapabilities = caps => hooks.onCapabilities(caps) *> (opKeys match
-          case None    => IO.unit
-          case Some(s) => s.noteCapability(cli.serverOrigin))
+        onCapabilities = caps =>
+          hooks.onCapabilities(caps) *> (opKeys match
+            case None => IO.unit
+            case Some(s) => s.noteCapability(cli.serverOrigin))
       )
       out <- pushFile(
         cli,
@@ -145,9 +146,8 @@ object AttachUpload:
       )
       _ <- (keyOpt, opKeys, out) match
         case (Some(k), Some(s), Right(_)) => s.markCompleted(k)
-        case (Some(k), Some(s), Left(f: Failure.Failed)) if UploadOpKeyStore.abandonCodeWords.exists(word =>
-              f.render.contains(word)
-            ) =>
+        case (Some(k), Some(s), Left(f: Failure.Failed))
+            if UploadOpKeyStore.abandonCodeWords.exists(word => f.render.contains(word)) =>
           s.markAbandoned(k)
         case _ => IO.unit
     yield out
@@ -169,7 +169,7 @@ object AttachUpload:
    *  1. **门控建会话重试**（§3.3 #2）：能力已被证实（本进程旗标 / 钩子注入的
    *     账本证据 / **本条响应**携带能力头）且失败属瞬态（408/429/5xx/无状态码）⇒
    *     以**同键**按 [[RetryPolicy]] 有界重试；能力未知 ⇒ 保持现状保守失败
-     *     （禁盲重试 = 禁孤儿会话）。409 永久拒绝零重试。
+   *     （禁盲重试 = 禁孤儿会话）。409 永久拒绝零重试。
    *  2. **末块 404 有界探测**（§3.3 #3）：末块回执丢失后（重试分类 = Permanent，
    *     现状直接判死）以同键重发一次 E1，按权威视图分流——
    *     `staged/stored + 摘要验证` ⇒ AlreadyComplete；`uploading` ⇒ 权威偏移续传；
@@ -240,7 +240,8 @@ object AttachUpload:
                     Left(
                       s"attachment upload failed for '$displayName': server response has no attachmentId (${reply.json.noSpaces})"
                     )
-                  case Some(id) => Right(E1View(id, received = viewBytes(reply.json), serverWhole = viewSha(reply.json)))
+                  case Some(id) =>
+                    Right(E1View(id, received = viewBytes(reply.json), serverWhole = viewSha(reply.json)))
               )
         }
 
@@ -263,8 +264,8 @@ object AttachUpload:
         retryPolicy = retryPolicy
       ).flatMap {
         case Right(()) => IO.pure(Right(Uploaded(sessionId, displayName, size, whole)))
-        case Left(Broke.Cancelled)      => IO.pure(Left(Failure.Cancelled))
-        case Left(Broke.Failed(msg))    => IO.pure(Left(Failure.Failed(msg)))
+        case Left(Broke.Cancelled) => IO.pure(Left(Failure.Cancelled))
+        case Left(Broke.Failed(msg)) => IO.pure(Left(Failure.Failed(msg)))
         case Left(Broke.FinalChunkGone(offset, err)) if probesLeft > 0 =>
           // 有界探测：同键重发一次 E1，按权威视图分流（复用 decideResume，零新判定）。
           cli
@@ -303,7 +304,9 @@ object AttachUpload:
                           // 全新会话（旧服务端 / 键已消亡）或同会话从 0：有界全量回退。
                           drive(pid, 0L, probesLeft - 1, restartsLeft - 1)
                         case TransferContract.ResumeDecision.InvalidResumeState(code, reason) =>
-                          IO.pure(Left(Failure.Failed(s"attachment upload failed for '$displayName' ($code): $reason"))))
+                          IO.pure(
+                            Left(Failure.Failed(s"attachment upload failed for '$displayName' ($code): $reason"))
+                          ))
               case Left(perr) =>
                 // 推测预算未耗（探测没发成不耗预算）：如实报原失败，下一次重试可再探。
                 IO.pure(
@@ -317,7 +320,7 @@ object AttachUpload:
         case Left(Broke.FinalChunkGone(_, err)) =>
           // 预算耗尽：永久失败（绝不把 404 映射成成功）。
           IO.pure(Left(Failure.Failed(err)))
-    }
+      }
 
     createWithGate(0).flatMap {
       case Left(err) =>
@@ -367,9 +370,9 @@ object AttachUpload:
     retryPolicy: RetryPolicy = RetryPolicy.default
   ): IO[Either[Failure, Unit]] =
     pushChunksDetailed(cli, id, path, size, displayName, hooks, startOffset, expectedWholeSha256, retryPolicy).map {
-      case Right(())                 => Right(())
-      case Left(Broke.Cancelled)     => Left(Failure.Cancelled)
-      case Left(Broke.Failed(m))     => Left(Failure.Failed(m))
+      case Right(()) => Right(())
+      case Left(Broke.Cancelled) => Left(Failure.Cancelled)
+      case Left(Broke.Failed(m)) => Left(Failure.Failed(m))
       case Left(Broke.FinalChunkGone(offset, err)) =>
         // 无探测编排的裸调用（公开出口）：折叠回既有失败文本形态（逐字同形）。
         Left(Failure.Failed(s"attachment upload failed for '$displayName' at offset $offset: $err"))

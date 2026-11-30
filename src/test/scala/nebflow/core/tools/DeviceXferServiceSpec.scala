@@ -5,7 +5,7 @@ import cats.effect.unsafe.implicits.global
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
-import nebflow.neblink.core.EgressWhitelist
+import nebflow.core.xfer.EgressWhitelist
 import nebflow.neblink.misc.FileTransferAction
 import nebflow.shared.{AttachContract, PeerInfo}
 

@@ -414,7 +414,9 @@ final class WeixinIlinkBridgePlugin(
             _ <- WeixinOutboundAdapter.ensureToken(root).flatMap {
               case Right(_) => IO.unit // minted or reused — the value is never logged
               case Left(reason) =>
-                logger.warn(s"weixin-ilink bridge: outbound leg stays closed — could not ensure the shim token: $reason")
+                logger.warn(
+                  s"weixin-ilink bridge: outbound leg stays closed — could not ensure the shim token: $reason"
+                )
             }
             _ <- IO {
               if !stopped.get() && InstanceRoleStore.allowsSocialChannels(root, readBinding) then started = true
@@ -516,7 +518,7 @@ final class WeixinIlinkBridgePlugin(
           else
             ctxRef.get.flatMap {
               case Some(ctx) => intake(ctx, in)
-              case None      => IO.pure(Verdict.Dropped(ReasonNotStarted))
+              case None => IO.pure(Verdict.Dropped(ReasonNotStarted))
             }
         if !armEnter(stopped.get() || !started) then IO.pure(Verdict.Dropped(ReasonNotStarted))
         else act.guarantee(IO(armExit()))

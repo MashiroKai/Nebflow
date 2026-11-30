@@ -13,7 +13,17 @@ import nebflow.core.tools.{AgentControlTool, FileLockManager, ToolContext}
 import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.gateway.WsHub
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
-import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, Message, MessageRole, PathUtil, StreamChunk, SubAgentTask, ThinkingConfig}
+import nebflow.shared.{
+  LlmHandle,
+  LlmRequest,
+  LlmResponse,
+  Message,
+  MessageRole,
+  PathUtil,
+  StreamChunk,
+  SubAgentTask,
+  ThinkingConfig
+}
 
 import scala.concurrent.duration.*
 
@@ -120,7 +130,14 @@ class HungSessionNoHandleSpec extends CatsEffectSuite:
       _ <- resources.subAgentTaskStore.saveTasks("root-w1", List(mkTask("root-w1", "delegate-nebflow-dead1")))
       _ <- resources.agentRegistry.set(
         Map(
-          "root-w1" -> AgentRecord(sessionId = "root-w1", ref = parentRef, kind = AgentKind.Root, rootSessionId = "root-w1", status = AgentStatus.Idle, startedAt = now),
+          "root-w1" -> AgentRecord(
+            sessionId = "root-w1",
+            ref = parentRef,
+            kind = AgentKind.Root,
+            rootSessionId = "root-w1",
+            status = AgentStatus.Idle,
+            startedAt = now
+          ),
           "delegate-nebflow-dead1" -> AgentRecord(
             sessionId = "delegate-nebflow-dead1",
             kind = AgentKind.Delegate,
@@ -213,7 +230,13 @@ class HungSessionNoHandleSpec extends CatsEffectSuite:
       )
       _ <- resources.agentRegistry.set(
         Map(
-          "root-c1" -> AgentRecord(sessionId = "root-c1", ref = parentRef, kind = AgentKind.Root, rootSessionId = "root-c1", status = AgentStatus.Idle),
+          "root-c1" -> AgentRecord(
+            sessionId = "root-c1",
+            ref = parentRef,
+            kind = AgentKind.Root,
+            rootSessionId = "root-c1",
+            status = AgentStatus.Idle
+          ),
           "delegate-nebflow-c1" -> AgentRecord(
             sessionId = "delegate-nebflow-c1",
             kind = AgentKind.Delegate,
@@ -258,9 +281,23 @@ class HungSessionNoHandleSpec extends CatsEffectSuite:
       resources <- mkResources(system, tmp)
       parentCmds <- Ref.of[IO, List[AgentCommand]](Nil)
       parentRef <- system.spawn(mkRecordingCmd(parentCmds), "root-c2")
-      _ <- resources.subAgentTaskStore.saveTasks("root-c2", List(mkTask("root-c2", "delegate-nebflow-orphan"), mkTask("root-c2", "delegate-nebflow-done", status = "completed")))
+      _ <- resources.subAgentTaskStore.saveTasks(
+        "root-c2",
+        List(
+          mkTask("root-c2", "delegate-nebflow-orphan"),
+          mkTask("root-c2", "delegate-nebflow-done", status = "completed")
+        )
+      )
       _ <- resources.agentRegistry.set(
-        Map("root-c2" -> AgentRecord(sessionId = "root-c2", ref = parentRef, kind = AgentKind.Root, rootSessionId = "root-c2", status = AgentStatus.Idle))
+        Map(
+          "root-c2" -> AgentRecord(
+            sessionId = "root-c2",
+            ref = parentRef,
+            kind = AgentKind.Root,
+            rootSessionId = "root-c2",
+            status = AgentStatus.Idle
+          )
+        )
       )
       ctx = ToolContext(projectRoot = tmp.toString, sessionId = Some("root-c2"), sharedResources = Some(resources))
       res <- AgentControlTool.call(
@@ -322,7 +359,13 @@ class HungSessionNoHandleSpec extends CatsEffectSuite:
       )
       _ <- resources.agentRegistry.set(
         Map(
-          "root-r1" -> AgentRecord(sessionId = "root-r1", ref = parentRef, kind = AgentKind.Root, rootSessionId = "root-r1", status = AgentStatus.Idle),
+          "root-r1" -> AgentRecord(
+            sessionId = "root-r1",
+            ref = parentRef,
+            kind = AgentKind.Root,
+            rootSessionId = "root-r1",
+            status = AgentStatus.Idle
+          ),
           sid -> AgentRecord(
             sessionId = sid,
             kind = AgentKind.Delegate,

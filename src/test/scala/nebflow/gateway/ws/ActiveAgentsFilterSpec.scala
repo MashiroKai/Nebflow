@@ -1,12 +1,10 @@
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
-import nebflow.actor.{AgentCommand, AgentKind, AgentRecord, AgentStatus}
-import nebflow.actor.ActorRef
+import nebflow.actor.{ActorRef, AgentCommand, AgentKind, AgentRecord, AgentStatus}
+import nebflow.gateway.*
 
 /**
  * `filterActiveAgents` — the in-flight agent list behind getActiveAgents /

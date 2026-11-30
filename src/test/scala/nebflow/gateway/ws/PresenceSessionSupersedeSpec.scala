@@ -1,11 +1,10 @@
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 import org.http4s.websocket.WebSocketFrame
 
 import scala.concurrent.duration.*

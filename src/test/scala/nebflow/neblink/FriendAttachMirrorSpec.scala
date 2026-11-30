@@ -1,9 +1,8 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-
 import io.circe.parser.parse
 import munit.FunSuite
+import nebflow.neblink.core.*
 import nebflow.neblink.core.FriendCodecs.given
 
 /**

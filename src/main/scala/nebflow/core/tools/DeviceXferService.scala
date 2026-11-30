@@ -5,9 +5,7 @@ import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.delegate.RemoteAttachments
-import nebflow.dropbox.ChunkedTransfer
-import nebflow.neblink.core.EgressWhitelist
-import nebflow.neblink.misc.FileTransferAction
+import nebflow.core.xfer.{EgressWhitelist, FileTransferAction, XferDigest}
 import nebflow.shared.{AttachContract, NebflowLogger, PathUtil, PeerInfo}
 
 import java.util.Base64
@@ -215,7 +213,7 @@ class DeviceXferService(
     }.flatMap {
       case Left(err) => fail(AttachContract.Codes.InvalidArgument, err, 0L)
       case Right(size) =>
-        IO.blocking(ChunkedTransfer.hashFileStreaming(entry.local)).flatMap { wholeSha =>
+        IO.blocking(XferDigest.hashFileStreaming(entry.local)).flatMap { wholeSha =>
           ledger
             .append(row("running", 0L, wholeSha, "", None))
             .flatMap { _ =>
@@ -444,7 +442,7 @@ class DeviceXferService(
   ): IO[DeviceXferService.ChunkResult] =
     IO.blocking {
       val payload = DeviceXferService.readRange(entry.local.toString, chunk.offset, chunk.bytes)
-      payload -> ChunkedTransfer.sha256Hex(payload)
+      payload -> XferDigest.sha256Hex(payload)
     }.attempt
       .flatMap {
         case Left(e) =>
@@ -1638,7 +1636,7 @@ object DeviceXferService:
   private object DropboxUtilBridge:
 
     def occupy(target: os.Path): Option[os.Path] =
-      nebflow.dropbox.DropboxUtil
+      nebflow.core.xfer.XferDigest
         .occupyConflictFreeName(target / os.up, target.last, java.time.ZonedDateTime.now())
         .toOption
 

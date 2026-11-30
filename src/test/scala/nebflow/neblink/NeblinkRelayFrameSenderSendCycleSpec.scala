@@ -1,20 +1,20 @@
 package nebflow.neblink
 
-import nebflow.neblink.portal.*
-import nebflow.neblink.relay.*
-
 import cats.effect.{FiberIO, IO, Outcome}
 import cats.syntax.all.*
 import munit.CatsEffectSuite
+import nebflow.neblink.portal.*
+import nebflow.neblink.relay.*
 
 import java.io.IOException
-import java.net.{InetAddress, ServerSocket, Socket, URI}
 import java.net.http.{HttpClient, WebSocket}
+import java.net.{InetAddress, ServerSocket, Socket, URI}
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Base64
-import java.util.concurrent.{CompletableFuture, ConcurrentLinkedQueue, TimeoutException, TimeUnit}
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.{CompletableFuture, ConcurrentLinkedQueue, TimeUnit, TimeoutException}
+
 import scala.concurrent.duration.*
 
 /**

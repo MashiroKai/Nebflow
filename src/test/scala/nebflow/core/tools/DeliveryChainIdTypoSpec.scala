@@ -20,7 +20,10 @@ class DeliveryChainIdTypoSpec extends FunSuite:
   }
 
   test("P1⑥: unrelated id yields no suggestion; too-short query yields none") {
-    assertEquals(AgentControlTool.didYouMeanCandidates("delegate-nebflow-ffffffff", List("delegate-nebflow-23c910c6")), Nil)
+    assertEquals(
+      AgentControlTool.didYouMeanCandidates("delegate-nebflow-ffffffff", List("delegate-nebflow-23c910c6")),
+      Nil
+    )
     assertEquals(AgentControlTool.didYouMeanCandidates("ab", List("abc")), Nil)
   }
 

@@ -1,14 +1,12 @@
 package nebflow.neblink
 
-import nebflow.neblink.misc.AvatarByteCache
-
-import nebflow.neblink.misc.AvatarProxy
-
 import cats.effect.IO
 import com.sun.net.httpserver.{HttpExchange, HttpServer}
 import munit.CatsEffectSuite
+import nebflow.neblink.misc.{AvatarByteCache, AvatarProxy}
 
 import java.net.{InetSocketAddress, URI}
+
 import scala.concurrent.duration.*
 
 /**

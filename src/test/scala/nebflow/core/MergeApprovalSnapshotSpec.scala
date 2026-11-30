@@ -1,6 +1,7 @@
 package nebflow.core
 
 class MergeApprovalSnapshotSpec extends munit.FunSuite:
+
   test("approval rechecks target and selected sources and rejects stale refs"):
     val dir = os.temp.dir(prefix = "merge-approval-")
     try
@@ -18,12 +19,18 @@ class MergeApprovalSnapshotSpec extends munit.FunSuite:
       val snapshot = MergeApprovalSnapshot.prepare(dir, "refs/heads/target", List("refs/heads/source")).toOption.get
       assertEquals(MergeApprovalSnapshot.validate(dir, snapshot, List("refs/heads/source")), Right(()))
       assertEquals(MergeApprovalSnapshot.validate(dir, snapshot, Nil), Left("MERGE_SELECTION_INVALID"))
-      assertEquals(MergeApprovalSnapshot.validate(dir, snapshot, List("refs/heads/other")), Left("MERGE_SELECTION_INVALID"))
+      assertEquals(
+        MergeApprovalSnapshot.validate(dir, snapshot, List("refs/heads/other")),
+        Left("MERGE_SELECTION_INVALID")
+      )
       os.write.over(dir / "file", "two")
       git("add", "file")
       git("commit", "-qm", "second")
       git("branch", "-f", "source", "HEAD")
-      assertEquals(MergeApprovalSnapshot.validate(dir, snapshot, List("refs/heads/source")), Left("MERGE_SNAPSHOT_STALE"))
+      assertEquals(
+        MergeApprovalSnapshot.validate(dir, snapshot, List("refs/heads/source")),
+        Left("MERGE_SNAPSHOT_STALE")
+      )
       assert(MergeApprovalSnapshot.prepare(dir, "refs/heads/target", List("refs/heads/missing")).isLeft)
       assert(MergeApprovalSnapshot.prepare(dir, "--bad", List("refs/heads/source")).isLeft)
     finally os.remove.all(dir)

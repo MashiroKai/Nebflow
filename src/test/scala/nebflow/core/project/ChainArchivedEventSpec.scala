@@ -1,7 +1,7 @@
 package nebflow.core.project
 
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import fs2.Stream
 import io.circe.Json
 import io.circe.parser.parse as jsonParse
@@ -14,9 +14,8 @@ import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
 
-import java.nio.file.Files as NFiles
-import java.nio.file.Paths as NPaths
 import java.nio.file.attribute.PosixFilePermission as Perm
+import java.nio.file.{Files as NFiles, Paths as NPaths}
 import java.util.Set as JSet
 
 import scala.concurrent.duration.*

@@ -5,6 +5,7 @@ import io.circe.syntax.*
 import munit.CatsEffectSuite
 
 import java.nio.file.{Files, Path}
+
 import scala.concurrent.duration.*
 
 /**
@@ -78,7 +79,11 @@ class DbRecoverySpec extends CatsEffectSuite:
   test("mount approval full payload survives restart without changing ordinary recovery"):
     val root = Files.createTempDirectory("db-recovery-mount")
     val a = openDb(root)
-    val payload = Json.obj("session" -> Json.fromString("s"), "generation" -> Json.fromString("uuid"), "deadline" -> Json.fromLong(12345))
+    val payload = Json.obj(
+      "session" -> Json.fromString("s"),
+      "generation" -> Json.fromString("uuid"),
+      "deadline" -> Json.fromLong(12345)
+    )
     val card = PendingRecordTest.card("mount-1", kind = "PluginMount").copy(payload = payload)
     a.openPending(card).unsafeRunSync()
     a.openPending(PendingRecordTest.card("ask-1", kind = "AskUser")).unsafeRunSync()

@@ -1,9 +1,8 @@
 package nebflow.neblink
 
-import nebflow.neblink.logto.*
-
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
+import nebflow.neblink.logto.*
 
 /**
  * 无头登录 E2E（台账 #924 spec 面）：`LogtoPasswordFlow.signIn` 对**真实部署租户**

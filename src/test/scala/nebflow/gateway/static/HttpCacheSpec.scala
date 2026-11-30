@@ -1,9 +1,8 @@
 package nebflow.gateway.static
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 import org.http4s.*
 import org.http4s.syntax.literals.uri
 import org.typelevel.ci.CIString

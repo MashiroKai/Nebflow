@@ -35,10 +35,9 @@ object DiagnosisWait:
   val LegacyMarker: String = "bounded diagnosis wait"
 
   /** 该错误详情是否为「诊断等待上限」形态（新令牌或现网旧文案）。 */
-  def isCapDetail(detail: String): Boolean = {
+  def isCapDetail(detail: String): Boolean =
     val d = Option(detail).getOrElse("")
     d.contains(Marker) || d.contains(LegacyMarker)
-  }
 
   /**
    * 诊断等待耗尽的用户面文案。`waitMs` = 本次诊断的实际等待上限（探针各自的

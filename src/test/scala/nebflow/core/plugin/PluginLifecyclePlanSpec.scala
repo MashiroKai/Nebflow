@@ -1,7 +1,7 @@
 package nebflow.core.plugin
 
 import munit.FunSuite
-import PluginLifecyclePlan.*
+import nebflow.core.plugin.PluginLifecyclePlan.*
 
 /**
  * 统一生命周期计划（插件分发与生命周期协议升级草案 §6.3 + §9 A 行「把已有安装

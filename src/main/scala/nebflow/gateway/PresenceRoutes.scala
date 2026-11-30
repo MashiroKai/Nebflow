@@ -94,8 +94,7 @@ private[gateway] object PresenceRoutes:
           "reason" -> s"this instance runs as a pure executor (${nebflow.core.ExecutorRoleGate.current.statusWire}); provider connectivity tests make real model calls and are refused".asJson
         )
       )
-    else
-    if !modelTestGate.tryAcquire() then
+    else if !modelTestGate.tryAcquire() then
       Conflict(Json.obj("error" -> "a test for this provider is already in flight".asJson))
     else
       val verdict = IO.blocking(
@@ -983,19 +982,19 @@ private[gateway] object PresenceRoutes:
                 )
               )
           else
-          nebflow.gateway.ManualRevivalHost.current match
-            case None =>
-              InternalServerError(Json.obj("error" -> "manual-revival deps not installed yet".asJson))
-            case Some(deps) =>
-              req.as[Json].flatMap { body =>
-                val taskId = body.hcursor.downField("taskId").as[String].getOrElse("").trim
-                if taskId.isEmpty then BadRequest(Json.obj("error" -> "missing taskId".asJson))
-                else
-                  nebflow.agent.ManualRevival.restoreOne(deps, sharedResources.subAgentTaskStore, taskId).flatMap {
-                    case Right(()) => Ok(Json.obj("ok" -> true.asJson, "taskId" -> taskId.asJson))
-                    case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
-                  }
-              }
+            nebflow.gateway.ManualRevivalHost.current match
+              case None =>
+                InternalServerError(Json.obj("error" -> "manual-revival deps not installed yet".asJson))
+              case Some(deps) =>
+                req.as[Json].flatMap { body =>
+                  val taskId = body.hcursor.downField("taskId").as[String].getOrElse("").trim
+                  if taskId.isEmpty then BadRequest(Json.obj("error" -> "missing taskId".asJson))
+                  else
+                    nebflow.agent.ManualRevival.restoreOne(deps, sharedResources.subAgentTaskStore, taskId).flatMap {
+                      case Right(()) => Ok(Json.obj("ok" -> true.asJson, "taskId" -> taskId.asJson))
+                      case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                    }
+                }
         }
 
       // POST /delegates/restore-all — 一键全部恢复（同批作者令「也可以是子agent面板
@@ -1013,21 +1012,21 @@ private[gateway] object PresenceRoutes:
                 )
               )
           else
-          nebflow.gateway.ManualRevivalHost.current match
-            case None =>
-              InternalServerError(Json.obj("error" -> "manual-revival deps not installed yet".asJson))
-            case Some(deps) =>
-              nebflow.agent.ManualRevival
-                .restoreAll(deps, sharedResources.subAgentTaskStore)
-                .flatMap { case (revived, skipped) =>
-                  Ok(
-                    Json.obj(
-                      "ok" -> true.asJson,
-                      "revived" -> revived.map(_.asJson).asJson,
-                      "skipped" -> skipped.map { case (id, r) => Json.arr(id.asJson, r.asJson) }.asJson
+            nebflow.gateway.ManualRevivalHost.current match
+              case None =>
+                InternalServerError(Json.obj("error" -> "manual-revival deps not installed yet".asJson))
+              case Some(deps) =>
+                nebflow.agent.ManualRevival
+                  .restoreAll(deps, sharedResources.subAgentTaskStore)
+                  .flatMap { case (revived, skipped) =>
+                    Ok(
+                      Json.obj(
+                        "ok" -> true.asJson,
+                        "revived" -> revived.map(_.asJson).asJson,
+                        "skipped" -> skipped.map { case (id, r) => Json.arr(id.asJson, r.asJson) }.asJson
+                      )
                     )
-                  )
-                }
+                  }
         }
 
       // GET /delegates — delegate 列表读面（delegate 视图重设计实施批 2026-10-21 ·
@@ -1163,9 +1162,7 @@ private[gateway] object PresenceRoutes:
                   IO.blocking(nebflow.core.delegate.DelegateRegistry.find(id)).flatMap {
                     case None => IO.pure(none[Json])
                     case Some(_) =>
-                      sharedResources.subAgentTaskStore.findByParent(id).map(children =>
-                        Some(children.asJson)
-                      )
+                      sharedResources.subAgentTaskStore.findByParent(id).map(children => Some(children.asJson))
                   }
               }
               .flatMap { found =>
@@ -2429,7 +2426,7 @@ private[gateway] object PresenceRoutes:
             case Some(access) if access.principal != GatewayOwnership.Unknown =>
               val updatedBy = access.principal match
                 case GatewayOwnership.Account(sub) => s"account:$sub"
-                case _                             => "owner-api" // unreachable above — kept defensive
+                case _ => "owner-api" // unreachable above — kept defensive
               req.as[Json].attempt.flatMap {
                 case Left(_) =>
                   BadRequest(
@@ -2457,7 +2454,7 @@ private[gateway] object PresenceRoutes:
                         case Right(_) =>
                           val syncIo = sharedResources.bridgeManager match
                             case Some(m) => nebflow.social.SocialBridgeRoleSync.syncAll(m, PathUtil.dataRoot)
-                            case None    => IO.pure(nebflow.social.SocialBridgeRoleSync.Outcome(drainsSettled = true))
+                            case None => IO.pure(nebflow.social.SocialBridgeRoleSync.Outcome(drainsSettled = true))
                           if role.allowsSocialChannels then
                             // worker-executor-only 批：升格=重开引擎角色门（自主能力
                             // 恢复），审计走 install/refresh 事件。
@@ -2480,36 +2477,39 @@ private[gateway] object PresenceRoutes:
                             // 未排净 = 明确 503 autonomous_drain_incomplete（绝不谎报降级
                             // 成功）；social 排水未净仍按既有 demotion_incomplete 形状逐字
                             // 保留（FollowerDemotionBoundarySpec 契约零破坏）。
-                            WorkerAutonomyDrain.closeAndDrain(
-                              closeState = nebflow.core.ExecutorRoleGate.Closed(
-                                role.wireName,
-                                s"instance role '${role.wireName}' closes autonomous capability on this executor",
-                                System.currentTimeMillis()
-                              ),
-                              dataRoot = PathUtil.dataRoot
-                            ).flatMap { autonomySettled =>
-                              syncIo.flatMap { outcome =>
-                                IO.blocking(nebflow.social.InstanceRoleStore.statusJson(PathUtil.dataRoot)).flatMap { st =>
-                                  if !outcome.drainsSettled then
-                                    ServiceUnavailable(
-                                      Json.obj(
-                                        "error" -> "demotion_incomplete".asJson,
-                                        "reason" -> s"role '${role.wireName}' persisted, but the social bridge shutdown did not settle within the bounded drain window — in-flight receive/send leg(s) were still executing when stop returned; the channel face is not fully demoted yet (sends already handed upstream are not retracted; read the status again before migrating)".asJson,
-                                        "status" -> st
-                                      )
-                                    )
-                                  else if !autonomySettled then
-                                    ServiceUnavailable(
-                                      Json.obj(
-                                        "error" -> "autonomous_drain_incomplete".asJson,
-                                        "reason" -> s"role '${role.wireName}' persisted and the engine role gate is CLOSED (no new LLM/orchestration starts), but local in-flight LLM leg(s) were still running when the bounded drain window ended — the autonomous shutdown is not confirmed yet; read again or stop the residual session before treating this instance as demoted".asJson,
-                                        "status" -> st
-                                      )
-                                    )
-                                  else Ok(st)
+                            WorkerAutonomyDrain
+                              .closeAndDrain(
+                                closeState = nebflow.core.ExecutorRoleGate.Closed(
+                                  role.wireName,
+                                  s"instance role '${role.wireName}' closes autonomous capability on this executor",
+                                  System.currentTimeMillis()
+                                ),
+                                dataRoot = PathUtil.dataRoot
+                              )
+                              .flatMap { autonomySettled =>
+                                syncIo.flatMap { outcome =>
+                                  IO.blocking(nebflow.social.InstanceRoleStore.statusJson(PathUtil.dataRoot)).flatMap {
+                                    st =>
+                                      if !outcome.drainsSettled then
+                                        ServiceUnavailable(
+                                          Json.obj(
+                                            "error" -> "demotion_incomplete".asJson,
+                                            "reason" -> s"role '${role.wireName}' persisted, but the social bridge shutdown did not settle within the bounded drain window — in-flight receive/send leg(s) were still executing when stop returned; the channel face is not fully demoted yet (sends already handed upstream are not retracted; read the status again before migrating)".asJson,
+                                            "status" -> st
+                                          )
+                                        )
+                                      else if !autonomySettled then
+                                        ServiceUnavailable(
+                                          Json.obj(
+                                            "error" -> "autonomous_drain_incomplete".asJson,
+                                            "reason" -> s"role '${role.wireName}' persisted and the engine role gate is CLOSED (no new LLM/orchestration starts), but local in-flight LLM leg(s) were still running when the bounded drain window ended — the autonomous shutdown is not confirmed yet; read again or stop the residual session before treating this instance as demoted".asJson,
+                                            "status" -> st
+                                          )
+                                        )
+                                      else Ok(st)
+                                  }
                                 }
                               }
-                            }
                       }
               }
             case _ =>
@@ -2582,52 +2582,52 @@ private[gateway] object PresenceRoutes:
               )
             )
           else
-          req.as[Json].flatMap { body =>
-            val baseUrl = body.hcursor.downField("baseUrl").as[String].getOrElse("").trim
-            val protocol = body.hcursor.downField("protocol").as[String].getOrElse("").trim
-            val name = body.hcursor.downField("name").as[String].toOption.filter(_.nonEmpty)
-            if baseUrl.isEmpty then BadRequest(Json.obj("error" -> "Missing required field: baseUrl".asJson))
-            else
-              checkHttpBaseUrl(baseUrl) match
-                case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
-                case Right(base) =>
-                  configRef.get
-                    .flatMap { cfg =>
-                      val stored = name
-                        .flatMap(n => cfg.llm.providers.get(n))
-                        .orElse(cfg.llm.providers.values.find(_.baseUrl.replaceAll("/+$", "") == base))
-                      val face =
-                        if protocol == "openai" then LlmProtocol.OpenAI
-                        else if protocol == "anthropic" then LlmProtocol.Anthropic
-                        else stored.map(_.protocol).getOrElse(LlmProtocol.Anthropic)
-                      val rawKey = body.hcursor.downField("apiKey").as[String].toOption.map(_.trim).getOrElse("")
-                      val apiKey =
-                        // Masked key from the edit dialog — fall back to the stored one.
-                        if rawKey.nonEmpty && rawKey != "***" then rawKey
-                        else
-                          stored
-                            .map(p =>
-                              nebflow.core.secrets.ConfigCredentialStore
-                                .resolveManaged(nebflow.shared.PathUtil.dataRoot, p.apiKey, "provider-model-list")
-                            )
-                            .getOrElse("")
-                      ModelListFaces.models(face, base) match
-                        case Nil => BadGateway(Json.obj("error" -> ModelListFaces.noEndpointMessage(face).asJson))
-                        case urls =>
-                          ProviderProbe.fetchProviderModels(urls, apiKey, face.name).flatMap {
-                            case Right(models) => Ok(Json.obj("models" -> models.asJson))
-                            case Left(err) => BadGateway(Json.obj("error" -> err.asJson))
-                          }
-                    }
-                    .handleErrorWith {
-                      case e: IllegalStateException if e.getMessage == "Credential reference is missing" =>
-                        BadRequest(Json.obj("error" -> "Credential reference is missing".asJson))
-                      case e: IllegalStateException if e.getMessage == "Credential reference is unreadable" =>
-                        BadRequest(Json.obj("error" -> "Credential reference is unreadable".asJson))
-                      case e => IO.raiseError(e)
-                    }
-            end if
-          }
+            req.as[Json].flatMap { body =>
+              val baseUrl = body.hcursor.downField("baseUrl").as[String].getOrElse("").trim
+              val protocol = body.hcursor.downField("protocol").as[String].getOrElse("").trim
+              val name = body.hcursor.downField("name").as[String].toOption.filter(_.nonEmpty)
+              if baseUrl.isEmpty then BadRequest(Json.obj("error" -> "Missing required field: baseUrl".asJson))
+              else
+                checkHttpBaseUrl(baseUrl) match
+                  case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                  case Right(base) =>
+                    configRef.get
+                      .flatMap { cfg =>
+                        val stored = name
+                          .flatMap(n => cfg.llm.providers.get(n))
+                          .orElse(cfg.llm.providers.values.find(_.baseUrl.replaceAll("/+$", "") == base))
+                        val face =
+                          if protocol == "openai" then LlmProtocol.OpenAI
+                          else if protocol == "anthropic" then LlmProtocol.Anthropic
+                          else stored.map(_.protocol).getOrElse(LlmProtocol.Anthropic)
+                        val rawKey = body.hcursor.downField("apiKey").as[String].toOption.map(_.trim).getOrElse("")
+                        val apiKey =
+                          // Masked key from the edit dialog — fall back to the stored one.
+                          if rawKey.nonEmpty && rawKey != "***" then rawKey
+                          else
+                            stored
+                              .map(p =>
+                                nebflow.core.secrets.ConfigCredentialStore
+                                  .resolveManaged(nebflow.shared.PathUtil.dataRoot, p.apiKey, "provider-model-list")
+                              )
+                              .getOrElse("")
+                        ModelListFaces.models(face, base) match
+                          case Nil => BadGateway(Json.obj("error" -> ModelListFaces.noEndpointMessage(face).asJson))
+                          case urls =>
+                            ProviderProbe.fetchProviderModels(urls, apiKey, face.name).flatMap {
+                              case Right(models) => Ok(Json.obj("models" -> models.asJson))
+                              case Left(err) => BadGateway(Json.obj("error" -> err.asJson))
+                            }
+                      }
+                      .handleErrorWith {
+                        case e: IllegalStateException if e.getMessage == "Credential reference is missing" =>
+                          BadRequest(Json.obj("error" -> "Credential reference is missing".asJson))
+                        case e: IllegalStateException if e.getMessage == "Credential reference is unreadable" =>
+                          BadRequest(Json.obj("error" -> "Credential reference is unreadable".asJson))
+                        case e => IO.raiseError(e)
+                      }
+              end if
+            }
         }
 
       // POST /provider/test — per-model connectivity test (settings-panel batch
@@ -2715,8 +2715,7 @@ private[gateway] object PresenceRoutes:
                 "reason" -> s"this instance runs as a pure executor (${nebflow.core.ExecutorRoleGate.current.statusWire}); imagegen connectivity tests make real provider calls and are refused".asJson
               )
             )
-          else
-          if !ImageGenSeal.CompiledIn then NotFound(Json.obj("error" -> "imagegen face is not compiled in".asJson))
+          else if !ImageGenSeal.CompiledIn then NotFound(Json.obj("error" -> "imagegen face is not compiled in".asJson))
           else
             req.as[Json].flatMap { body =>
               val name = body.hcursor.downField("provider").as[String].toOption.map(_.trim).getOrElse("")

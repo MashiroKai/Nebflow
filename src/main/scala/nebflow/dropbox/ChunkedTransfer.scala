@@ -60,34 +60,9 @@ object ChunkedTransfer:
     case AlreadyApplied
     case Proceed
 
-  // ===== 摘要工具 =====
-
-  def sha256Hex(bytes: Array[Byte]): String =
-    MessageDigest.getInstance("SHA-256").digest(bytes).map(b => f"$b%02x").mkString
-
-  def sha256Hex(text: String): String = sha256Hex(text.getBytes("UTF-8"))
-
-  def newDigest: MessageDigest = MessageDigest.getInstance("SHA-256")
-
-  def digestHex(d: MessageDigest): String = d.digest().map(b => f"$b%02x").mkString
-
-  /** 流式算一个文件（或文件前 n 字节）的 sha256 —— 有界内存，禁整件读入。 */
-  def hashFileStreaming(path: os.Path, limit: Long = -1L): String =
-    val digest = newDigest
-    if os.exists(path) then
-      val in = os.read.inputStream(path)
-      try
-        val buf = new Array[Byte](64 * 1024)
-        var remaining = if limit < 0 then Long.MaxValue else limit
-        var n = if remaining > 0 then in.read(buf) else -1
-        while n > 0 do
-          val take = math.min(n.toLong, remaining).toInt
-          digest.update(buf, 0, take)
-          remaining -= take
-          n = if remaining > 0 then in.read(buf) else -1
-      finally in.close()
-    digestHex(digest)
-  end hashFileStreaming
+  // #3491 M2 层修复：摘要工具节上提至 nebflow.core.xfer.XferDigest 单源
+  // （core.tools 改引 core；本对象经 export 保持 API 逐字节不变——dropbox→core 向下合法）。
+  export nebflow.core.xfer.XferDigest.{sha256Hex, newDigest, digestHex, hashFileStreaming}
 
   // ===== 校验（纯函数，可单测）=====
 

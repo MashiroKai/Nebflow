@@ -4,8 +4,8 @@ import cats.effect.unsafe.implicits.global
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
-import nebflow.shared.*
 import munit.CatsEffectSuite
+import nebflow.shared.*
 
 import scala.concurrent.duration.*
 

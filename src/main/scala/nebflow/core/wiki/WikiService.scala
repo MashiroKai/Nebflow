@@ -1044,7 +1044,13 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
                 val tags = fm
                   .flatMap(_.get("tags"))
                   .map { raw =>
-                    raw.stripPrefix("[").stripSuffix("]").split(',').toVector.map(_.trim.stripPrefix("\"").stripSuffix("\"")).filter(_.nonEmpty)
+                    raw
+                      .stripPrefix("[")
+                      .stripSuffix("]")
+                      .split(',')
+                      .toVector
+                      .map(_.trim.stripPrefix("\"").stripSuffix("\""))
+                      .filter(_.nonEmpty)
                   }
                   .getOrElse(Vector.empty)
                 Right(

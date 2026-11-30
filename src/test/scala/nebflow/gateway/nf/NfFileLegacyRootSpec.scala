@@ -1,11 +1,9 @@
 package nebflow.gateway.nf
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import munit.CatsEffectSuite
-
+import nebflow.gateway.*
 import nebflow.gateway.NfFilePolicy.NfVerdict
 
 import java.nio.charset.StandardCharsets

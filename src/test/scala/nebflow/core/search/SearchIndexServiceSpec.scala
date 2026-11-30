@@ -78,12 +78,12 @@ class SearchIndexServiceSpec extends CatsEffectSuite:
     try
       SearchIndexMigration.main(Array("--snapshot", output.toString, sessions.toString))
       assert(java.nio.file.Files.exists(output), "snapshot dispatch must create its output")
-    finally
-      os.remove.all(os.Path(dir))
+    finally os.remove.all(os.Path(dir))
   }
 
   test("migration main dispatches ordinary source and destination") {
-    val dir = java.nio.file.Files.createTempDirectory(java.nio.file.Paths.get("/tmp").toRealPath(), "migration-dispatch-")
+    val dir =
+      java.nio.file.Files.createTempDirectory(java.nio.file.Paths.get("/tmp").toRealPath(), "migration-dispatch-")
     val sourcePath = dir.resolve("source.sqlite")
     val output = dir.resolve("output.sqlite")
     try

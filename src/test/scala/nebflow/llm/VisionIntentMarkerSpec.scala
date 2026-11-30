@@ -1,7 +1,7 @@
 package nebflow.llm
 
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import com.sun.net.httpserver.{HttpExchange, HttpServer}
 import io.circe.{Json, parser}
 import munit.CatsEffectSuite
@@ -12,6 +12,7 @@ import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
+
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 

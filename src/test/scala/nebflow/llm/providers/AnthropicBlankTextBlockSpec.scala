@@ -5,11 +5,12 @@ import cats.effect.unsafe.implicits.global
 import com.sun.net.httpserver.{HttpExchange, HttpServer}
 import io.circe.Json
 import munit.CatsEffectSuite
-import nebflow.shared.*
 import nebflow.llm.SendMessageParams
+import nebflow.shared.*
 
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
+
 import scala.concurrent.duration.*
 
 /**

@@ -1,7 +1,7 @@
 package nebflow.llm
 
-import io.circe.{Decoder, Encoder, Json}
 import io.circe.syntax.*
+import io.circe.{Decoder, Encoder, Json}
 import nebflow.shared.NebflowLogger
 
 /**

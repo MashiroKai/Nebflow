@@ -1,7 +1,7 @@
 package nebflow.agent
 
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import munit.CatsEffectSuite
@@ -11,6 +11,7 @@ import nebflow.db.{Db, DbConfig, PendingStream, ReadResult}
 import nebflow.shared.UiMessage
 
 import java.nio.file.Files
+
 import scala.concurrent.duration.*
 
 /**
@@ -95,10 +96,23 @@ class PendingDbWiringSpec extends CatsEffectSuite:
         sink = new nebflow.actor.ActorRef[InteractionHubCommand]:
           def path = nebflow.actor.ActorPath("test", "sink")
           def !(msg: InteractionHubCommand): IO[Unit] = seen.update(_ :+ msg)
-          def ?[R](makeMsg: nebflow.actor.ActorRef[R] => InteractionHubCommand, timeout: Option[FiniteDuration]): IO[R] =
+          def ?[R](
+            makeMsg: nebflow.actor.ActorRef[R] => InteractionHubCommand,
+            timeout: Option[FiniteDuration]
+          ): IO[R] =
             IO.raiseError(new UnsupportedOperationException("not used"))
         _ = ledger.attachReinstallSink(sink)
-        _ <- db.openPending(PendingRecord.PendingCard("mount-r", PendingRecord.KindPluginMount, "root", "source", "agent", "mount", Json.obj()))
+        _ <- db.openPending(
+          PendingRecord.PendingCard(
+            "mount-r",
+            PendingRecord.KindPluginMount,
+            "root",
+            "source",
+            "agent",
+            "mount",
+            Json.obj()
+          )
+        )
         _ <- ledger.bootReconcile(_ => IO.unit, (_, _) => IO.unit, _ => IO.unit)
         messages <- seen.get
         _ = assert(!messages.exists {

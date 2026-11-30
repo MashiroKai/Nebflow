@@ -1,8 +1,8 @@
 package nebflow.core.daemon
 
 import cats.effect.std.Dispatcher
-import cats.effect.{IO, Resource}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Resource}
 import io.circe.parser.decode
 import io.circe.syntax.*
 import munit.FunSuite

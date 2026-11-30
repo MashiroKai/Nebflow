@@ -3,16 +3,16 @@ package nebflow.core.scheduler
 import cats.effect.IO
 import munit.CatsEffectSuite
 import nebflow.actor.AgentCommand
-import nebflow.core.ExecutorRoleGate
-import nebflow.core.SessionStorePort
+import nebflow.core.{ExecutorRoleGate, SessionStorePort}
 import nebflow.shared.{PathUtil, SessionMeta, UiMessage}
 
 import scala.collection.mutable.ListBuffer
 
-/** worker-executor-only 批（作者令 2026-11-29 20:38：从机禁自主调度）：引擎角色门
-  * 关闭 ⇒ fireDueTasks 整轮跳过——到点任务不评估、不触发、不注入会话；门未安装/
-  * 打开 ⇒ 既有触发语义零变化（同轮触发恰好一次）。
-  */
+/**
+ * worker-executor-only 批（作者令 2026-11-29 20:38：从机禁自主调度）：引擎角色门
+ * 关闭 ⇒ fireDueTasks 整轮跳过——到点任务不评估、不触发、不注入会话；门未安装/
+ * 打开 ⇒ 既有触发语义零变化（同轮触发恰好一次）。
+ */
 class WorkerScheduleGateSpec extends CatsEffectSuite:
 
   private val tempRoot: os.Path = os.Path {
@@ -52,7 +52,18 @@ class WorkerScheduleGateSpec extends CatsEffectSuite:
     for
       _ <- IO.delay { if os.exists(tempRoot) then os.remove.all(tempRoot) }
       _ <- IO.delay { os.makeDir.all(tempRoot / "scheduled-tasks") }
-      t <- IO(ScheduledTask.create("s1", "synthetic worker-gate due task", System.currentTimeMillis() - 60_000L, None, None, None, None, None))
+      t <- IO(
+        ScheduledTask.create(
+          "s1",
+          "synthetic worker-gate due task",
+          System.currentTimeMillis() - 60_000L,
+          None,
+          None,
+          None,
+          None,
+          None
+        )
+      )
       _ <- taskStore.addTask(t)
     yield t
 

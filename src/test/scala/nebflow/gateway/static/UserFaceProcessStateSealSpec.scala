@@ -1,11 +1,11 @@
 package nebflow.gateway.static
 
-import nebflow.gateway.*
-
 import munit.FunSuite
+import nebflow.gateway.*
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
+
 import scala.jdk.CollectionConverters.*
 
 /**

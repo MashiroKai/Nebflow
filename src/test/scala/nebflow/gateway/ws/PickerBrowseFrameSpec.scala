@@ -1,11 +1,10 @@
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.Json
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 
 /**
  * picker-trunc (2026-09-22 author ruling: A+B+C in ONE batch) — the picker's

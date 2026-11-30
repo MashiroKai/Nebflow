@@ -1,8 +1,8 @@
 package nebflow.agent
 
 import cats.effect.std.Dispatcher
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
 import io.circe.Json

@@ -3,12 +3,10 @@ package nebflow.core.project
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
-import io.circe.Json
 import io.circe.syntax.*
-import io.circe.JsonObject
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorSystem, AgentDef, Behavior, Behaviors}
-import nebflow.actor.{AgentCommand, AgentKind, AgentRecord}
+import nebflow.actor.{ActorSystem, AgentCommand, AgentDef, AgentKind, AgentRecord, Behavior, Behaviors}
 import nebflow.agent.{AgentLibrary, SharedResources, SubAgentTaskStore}
 import nebflow.core.delegate.DelegateRegistry
 import nebflow.core.task.FileTaskStore
@@ -18,6 +16,7 @@ import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
 
 import java.nio.file.Files
+
 import scala.concurrent.duration.*
 
 /**

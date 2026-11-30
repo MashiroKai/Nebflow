@@ -35,6 +35,7 @@ private[gateway] object LocalLoopback:
     case BadOrigin
 
   object Rejection:
+
     /** 稳定 reason token（日志/响应体共用；跨批引用只认这些字面量）。 */
     def token(r: Rejection): String = r match
       case NotLoopback => "not-loopback"

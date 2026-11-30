@@ -1,9 +1,11 @@
 package nebflow.shared
 
+import munit.FunSuite
+
 import java.nio.file.{Files, Path}
 import java.time.Instant
+
 import scala.jdk.CollectionConverters.*
-import munit.FunSuite
 
 class EvidenceTempSpec extends FunSuite:
   private var originalTemp: String = ""

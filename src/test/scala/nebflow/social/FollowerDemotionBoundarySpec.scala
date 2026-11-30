@@ -1,7 +1,7 @@
 package nebflow.social
 
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{Deferred, IO, Ref}
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
@@ -14,8 +14,8 @@ import nebflow.gateway.{GatewaySessionStore, RestApiRoutes}
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{NebflowServiceConfig, PathUtil, ServiceLlmConfig, SessionMeta, ThinkingConfig}
 import org.http4s.circe.CirceEntityCodec.{circeEntityDecoder, circeEntityEncoder}
-import org.http4s.{Headers, HttpRoutes, Method, Request, Response, Status, Uri}
 import org.http4s.server.websocket.WebSocketBuilder2
+import org.http4s.{Headers, HttpRoutes, Method, Request, Response, Status, Uri}
 
 import java.nio.file.{Files, Path}
 
@@ -79,7 +79,10 @@ class FollowerDemotionBoundarySpec extends CatsEffectSuite:
     val devPath = root / "device.json"
     if !os.exists(devPath) then Left("missing device.json")
     else
-      io.circe.parser.parse(os.read(devPath)).toOption.flatMap(_.hcursor.downField("deviceId").as[String].toOption) match
+      io.circe.parser
+        .parse(os.read(devPath))
+        .toOption
+        .flatMap(_.hcursor.downField("deviceId").as[String].toOption) match
         case Some(id) if id.nonEmpty =>
           Right(InstanceRoleStore.DeviceBinding(id, Some(InstanceRoleStore.sha256Hex(fp))))
         case _ => Left("invalid device.json")
@@ -120,17 +123,17 @@ class FollowerDemotionBoundarySpec extends CatsEffectSuite:
 
   /** Context whose injection leg BLOCKS: signals `entered`, waits `release`, then records the completion. */
   private def blockingInjectContext(
-      sessions: List[SessionMeta],
-      entered: Deferred[IO, Unit],
-      release: Deferred[IO, Unit],
-      log: Ref[IO, List[String]]
+    sessions: List[SessionMeta],
+    entered: Deferred[IO, Unit],
+    release: Deferred[IO, Unit],
+    log: Ref[IO, List[String]]
   ): BridgeContext =
     new BridgeContext:
       def injectMessage(
-          sessionId: String,
-          content: String,
-          senderId: Option[String],
-          origin: Option[nebflow.bridge.BridgeOrigin]
+        sessionId: String,
+        content: String,
+        senderId: Option[String],
+        origin: Option[nebflow.bridge.BridgeOrigin]
       ): IO[Unit] =
         entered.complete(()).void *> release.get *> log.update(_ :+ s"injection-done:$sessionId")
       def interruptAgent(sessionId: String): IO[Unit] = IO.unit
@@ -140,15 +143,15 @@ class FollowerDemotionBoundarySpec extends CatsEffectSuite:
 
   /** Plain recording context (no latches) — for arms where no leg must block. */
   private def recordingInjectContext(
-      sessions: List[SessionMeta],
-      log: Ref[IO, List[String]]
+    sessions: List[SessionMeta],
+    log: Ref[IO, List[String]]
   ): BridgeContext =
     new BridgeContext:
       def injectMessage(
-          sessionId: String,
-          content: String,
-          senderId: Option[String],
-          origin: Option[nebflow.bridge.BridgeOrigin]
+        sessionId: String,
+        content: String,
+        senderId: Option[String],
+        origin: Option[nebflow.bridge.BridgeOrigin]
       ): IO[Unit] = log.update(_ :+ s"injection-done:$sessionId")
       def interruptAgent(sessionId: String): IO[Unit] = IO.unit
       def listSessions: IO[List[SessionMeta]] = IO.pure(sessions)
@@ -266,8 +269,7 @@ class FollowerDemotionBoundarySpec extends CatsEffectSuite:
       mgr <- BridgeManager.create(ctx)
       feishu = new FeishuBridgePlugin(
         root,
-        send = (_, _, _, chatId, text) =>
-          IO.pure(FeishuChannel.SendResult(true, Some("fm-2"), 0, "ok", "", "chat_id")),
+        send = (_, _, _, chatId, text) => IO.pure(FeishuChannel.SendResult(true, Some("fm-2"), 0, "ok", "", "chat_id")),
         pinnedCreds = Some(FeishuCredentials.Credential("cli_synth", "sec", "test")),
         readBinding = bind,
         connectSeam = Some(() => ())
@@ -324,10 +326,11 @@ class FollowerDemotionBoundarySpec extends CatsEffectSuite:
       mgr <- BridgeManager.create(ctx)
       weixin = new WeixinIlinkBridgePlugin(
         root,
-        send = _ => (to, text) =>
-          entered.complete(()).void *> release.get *> log
-            .update(_ :+ s"send-done:$to")
-            .as(WeixinOutboundAdapter.SendResult(true, true, Some("wm-3"), 0, "ok")),
+        send = _ =>
+          (to, text) =>
+            entered.complete(()).void *> release.get *> log
+              .update(_ :+ s"send-done:$to")
+              .as(WeixinOutboundAdapter.SendResult(true, true, Some("wm-3"), 0, "ok")),
         readBinding = bind,
         drainBoundMillis = 150L // tiny offline bound for the deterministic timeout
       )
@@ -406,7 +409,7 @@ class FollowerDemotionBoundarySpec extends CatsEffectSuite:
 
   private def run(routes: HttpRoutes[IO], req: Request[IO]): IO[(Response[IO], Json)] =
     routes(req).value.flatMap {
-      case None          => IO(fail(s"${req.method} /instance/role fell through"))
+      case None => IO(fail(s"${req.method} /instance/role fell through"))
       case Some(matched) => matched.as[Json].map(b => (matched, b))
     }
 
@@ -444,7 +447,10 @@ class FollowerDemotionBoundarySpec extends CatsEffectSuite:
         namesBefore <- mgr.registeredNames
         _ = assertEquals(namesBefore, Set("feishu", "weixin-ilink"))
         routes = mkRoutes(sessions, Some(mgr))
-        (resp, body) <- run(routes, cookieReq(Method.PUT, record.sessionId, Some(Json.obj("role" -> "follower".asJson))))
+        (resp, body) <- run(
+          routes,
+          cookieReq(Method.PUT, record.sessionId, Some(Json.obj("role" -> "follower".asJson)))
+        )
         // Quiet plugins: the drain settles instantly — the pre-existing success shape.
         _ = assertEquals(resp.status, Status.Ok)
         _ = assertEquals(body.hcursor.downField("role").as[String], Right("follower"))
@@ -472,10 +478,11 @@ class FollowerDemotionBoundarySpec extends CatsEffectSuite:
         mgr <- BridgeManager.create(ctx)
         weixin = new WeixinIlinkBridgePlugin(
           root,
-          send = _ => (to, text) =>
-            entered.complete(()).void *> release.get *> log
-              .update(_ :+ s"send-done:$to")
-              .as(WeixinOutboundAdapter.SendResult(true, true, Some("wm-5"), 0, "ok")),
+          send = _ =>
+            (to, text) =>
+              entered.complete(()).void *> release.get *> log
+                .update(_ :+ s"send-done:$to")
+                .as(WeixinOutboundAdapter.SendResult(true, true, Some("wm-5"), 0, "ok")),
           readBinding = bind,
           drainBoundMillis = 200L
         )
@@ -491,7 +498,10 @@ class FollowerDemotionBoundarySpec extends CatsEffectSuite:
         leg <- weixin.reply("s1", "in-flight-at-demotion").start
         _ <- entered.get
         routes = mkRoutes(sessions, Some(mgr))
-        (resp, body) <- run(routes, cookieReq(Method.PUT, record.sessionId, Some(Json.obj("role" -> "follower".asJson))))
+        (resp, body) <- run(
+          routes,
+          cookieReq(Method.PUT, record.sessionId, Some(Json.obj("role" -> "follower".asJson)))
+        )
         _ = assertEquals(resp.status, Status.ServiceUnavailable)
         _ = assertEquals(body.hcursor.downField("error").as[String], Right("demotion_incomplete"))
         // The body carries the PERSISTED status — honest about what did and did not finish.
@@ -510,7 +520,9 @@ class FollowerDemotionBoundarySpec extends CatsEffectSuite:
 
   // ── 4. First registration refused for an unreadable fingerprint: the admin face claims neither follower nor migratability ──
 
-  test("fingerprint-unreadable refusal: write face rejects with zero write; read face stays true unregistered legacy, no role or migratability claim"):
+  test(
+    "fingerprint-unreadable refusal: write face rejects with zero write; read face stays true unregistered legacy, no role or migratability claim"
+  ):
     val root = tmpRoot("nb-fpunreadable-reject-")
     writeDevice(root, "dev-a")
     val resolver = bindingFor("fp-machine-a")

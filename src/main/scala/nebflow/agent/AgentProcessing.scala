@@ -442,7 +442,8 @@ private[agent] object AgentProcessing:
                          // 卡片摘要/分类走 LlmFailureCard 单点投影（作者令 2026-11-29 18:45：
                          // 失败阶段 + 可证原因；跳过候选不写成调用失败；未知写未知）。
                          nebflow.llm.LlmFailureCard.summaryOf(error),
-                         LlmFailureCard.failureClassOf(error, nebflow.llm.LlmFailureCard.reasonCardClass(errCls.reason)),
+                         LlmFailureCard
+                           .failureClassOf(error, nebflow.llm.LlmFailureCard.reasonCardClass(errCls.reason)),
                          LlmFailureCard.layerOf(depth, replyTo.isEmpty && parentRef.isDefined),
                          LlmFailureCard.modelRefOf(error, agentDef.model.flatMap(_.preferred)),
                          LlmFailureCard.windowDescOf(error).getOrElse(""),
@@ -540,7 +541,8 @@ private[agent] object AgentProcessing:
                           // 卡片摘要/分类走 LlmFailureCard 单点投影（作者令 2026-11-29 18:45，
                           // 与上方冻结腿同口径：失败阶段 + 可证原因；语义零变化）。
                           nebflow.llm.LlmFailureCard.summaryOf(error),
-                          LlmFailureCard.failureClassOf(error, nebflow.llm.LlmFailureCard.reasonCardClass(errCls.reason)),
+                          LlmFailureCard
+                            .failureClassOf(error, nebflow.llm.LlmFailureCard.reasonCardClass(errCls.reason)),
                           LlmFailureCard.layerOf(depth, replyTo.isEmpty && parentRef.isDefined),
                           LlmFailureCard.modelRefOf(error, agentDef.model.flatMap(_.preferred)),
                           LlmFailureCard.windowDescOf(error).getOrElse(""),
@@ -591,7 +593,8 @@ private[agent] object AgentProcessing:
                             s"${nebflow.llm.LlmFailureSignal.ParentNeutralNotice}$sessionInfo"
                         else
                           s""""${agentDef.name}" (team member) hit a fatal LLM failure: """ +
-                            s"${Option(error.getMessage).getOrElse("unknown").take(200)}$sessionInfo",
+                            s"${Option(error.getMessage).getOrElse("unknown").take(200)}$sessionInfo"
+                      ,
                       metadata = JsonObject(
                         "failedSessionId" -> sid.asJson,
                         "retryable" -> true.asJson,
@@ -760,9 +763,14 @@ private[agent] object AgentProcessing:
           val turnZone = nebflow.core.scheduler.TodoDue.mergedDeviceZone(
             immediate.map(_.deviceZone) ++ users.map(_.deviceZone)
           )
-          val cleanState = nextState.copy(execution = nextState.execution.copy(
-            pendingImmediateInputs = Nil, pendingUserInputs = Nil, deviceZone = turnZone, deviceZoneFallbackAllowed = false
-          ))
+          val cleanState = nextState.copy(execution =
+            nextState.execution.copy(
+              pendingImmediateInputs = Nil,
+              pendingUserInputs = Nil,
+              deviceZone = turnZone,
+              deviceZoneFallbackAllowed = false
+            )
+          )
           val selectedImmediate = immediate.map { input =>
             val content =
               input.blocks.filter(_.nonEmpty).fold[Either[String, List[ContentBlock]]](Left(input.text))(Right(_))
@@ -882,7 +890,8 @@ private[agent] object AgentProcessing:
                  s"terminalOwn=${terminalReportMessages.size}"
              )
              Nil
-          ) ++ terminalReportMessages.map(e => MailboxDrain.injectionMessages(List(e)).head)
+          )
+          ++ terminalReportMessages.map(e => MailboxDrain.injectionMessages(List(e)).head)
         // ── 注入时机判定**单点**（midturn-injection-timing 批 2026-11-05）─────────
         // 三条注入腿（用户输入 / Mail delegate / dispatcher→node）在本工具边界
         // 「即注入」还是「留队等下一个边界」，**唯一**由
@@ -1060,13 +1069,16 @@ private[agent] object AgentProcessing:
                 messages = newMessages,
                 // Mid-turn inputs share the next LLM request: any unknown or differing
                 // source makes the whole turn ambiguous, without changing batching.
-                deviceZoneFallbackAllowed = if immInputs.nonEmpty || mailInputs.nonEmpty || humanFrameInputs.nonEmpty then false else state.execution.deviceZoneFallbackAllowed,
-                deviceZone = if immInputs.nonEmpty || mailInputs.nonEmpty || humanFrameInputs.nonEmpty then
-                  nebflow.core.scheduler.TodoDue.mergedDeviceZone(
-                    List(state.execution.deviceZone) ++ immInputs.map(_.deviceZone) ++
-                      mailInputs.map(_ => None) ++ humanFrameInputs.map(_.deviceZone)
-                  )
-                else state.execution.deviceZone,
+                deviceZoneFallbackAllowed =
+                  if immInputs.nonEmpty || mailInputs.nonEmpty || humanFrameInputs.nonEmpty then false
+                  else state.execution.deviceZoneFallbackAllowed,
+                deviceZone =
+                  if immInputs.nonEmpty || mailInputs.nonEmpty || humanFrameInputs.nonEmpty then
+                    nebflow.core.scheduler.TodoDue.mergedDeviceZone(
+                      List(state.execution.deviceZone) ++ immInputs.map(_.deviceZone) ++
+                        mailInputs.map(_ => None) ++ humanFrameInputs.map(_.deviceZone)
+                    )
+                  else state.execution.deviceZone,
                 // D3: keep a pending permission across the turn boundary — the
                 // root holds the sub-agent's Deferred while waiting for the user
                 // answer; clearing it here would strand the sub-agent until the

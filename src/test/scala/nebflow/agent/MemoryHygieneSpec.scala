@@ -1,8 +1,7 @@
 package nebflow.agent
 
 import munit.FunSuite
-import nebflow.shared.MemoryBudget
-import nebflow.shared.MemoryHygieneSignal
+import nebflow.shared.{MemoryBudget, MemoryHygieneSignal}
 
 // 严格DAG第⑥步第三批A裁定(dwfq-5c7a31ea-1,M4):信号已下沉 shared。
 /**

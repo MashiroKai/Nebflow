@@ -1,9 +1,9 @@
 package nebflow.llm.imagegen
 
 import io.circe.parser.parse
-import nebflow.llm.imagegen.ImageGenTypes.*
 import nebflow.llm.imagegen.ImageGenAdapters.*
 import nebflow.llm.imagegen.ImageGenProbe.*
+import nebflow.llm.imagegen.ImageGenTypes.*
 
 /**
  * settings-panel-jev-imagegen 批 ③件（2026-10-29 作者令「然后 Jev/生图，也要

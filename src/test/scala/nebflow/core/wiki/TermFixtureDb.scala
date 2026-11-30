@@ -1,6 +1,7 @@
 package nebflow.core.wiki
 
 import java.sql.{Connection, DriverManager}
+
 import scala.util.Using
 
 /**

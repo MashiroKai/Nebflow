@@ -4,11 +4,10 @@ import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import munit.CatsEffectSuite
-
-import scala.concurrent.duration.*
-
 import nebflow.actor.{InteractionAnswered, InteractionHubCommand, InteractionKind, InteractionReply, InteractionRequest}
 import nebflow.shared.UiMessage
+
+import scala.concurrent.duration.*
 
 /**
  * PendingAskLedger — 重启孤儿对账批（2026-10-22「Header 待答徽标僵尸态」批）：
@@ -54,7 +53,15 @@ class PendingAskLedgerSpec extends CatsEffectSuite:
 
   test("mount pending is never rebuilt as an ordinary permission card") {
     import nebflow.db.format.PendingRecord
-    val card = PendingRecord.PendingCard("mount", PendingRecord.KindPluginMount, "root", "source", "agent", "question", Json.obj())
+    val card = PendingRecord.PendingCard(
+      "mount",
+      PendingRecord.KindPluginMount,
+      "root",
+      "source",
+      "agent",
+      "question",
+      Json.obj()
+    )
     val mount = PendingRecord.openRow(1L, card, 0L)
     val ordinary = PendingRecord.openRow(2L, card.copy(kind = PendingRecord.KindPermission), 0L)
     assert(!PendingAskLedger.mayReinstallAsOrdinaryCard(mount))

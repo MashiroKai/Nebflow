@@ -17,7 +17,13 @@ class ActorSpec extends CatsEffectSuite:
         releases <- Ref.of[IO, Int](0)
         system = ActorSystem("publish-cancel").asInstanceOf[LocalActorSystem]
         _ = system.afterSpawnFiberStarted = entered.complete(()).void *> gate.get
-        spawn <- system.spawn(Behaviors.receiveMessage[String](_ => IO.pure(Behaviors.stopped)), "child", onTerminate = releases.update(_ + 1)).start
+        spawn <- system
+          .spawn(
+            Behaviors.receiveMessage[String](_ => IO.pure(Behaviors.stopped)),
+            "child",
+            onTerminate = releases.update(_ + 1)
+          )
+          .start
         _ <- entered.get
         cancel <- (cancelStarted.complete(()).void *> spawn.cancel).start
         _ <- cancelStarted.get *> IO.cede *> gate.complete(())
@@ -43,16 +49,25 @@ class ActorSpec extends CatsEffectSuite:
       first <- cats.effect.Deferred[IO, String]
       count <- Ref.of[IO, Int](0)
       system = new LocalActorSystem("ticket-watch", afterNotifyWatchers = first.complete("notify").void)
-      target <- system.spawnWithTicket(Behaviors.receiveMessage[String](_ => IO.pure(Behaviors.stopped)), "target",
-        onTerminate = first.complete("release").void *> entered.complete(()).void *> gate.get *> count.update(_ + 1))
-      watcher <- system.spawn(new Behavior[String]:
-        def receive(ctx: ActorContext[String], msg: String): IO[Behavior[String]] = IO.pure(this)
-        override def onSignal(ctx: ActorContext[String], signal: SystemSignal): IO[Behavior[String]] =
-          notified.complete(()).void.as(this)
-      , "watcher")
+      target <- system.spawnWithTicket(
+        Behaviors.receiveMessage[String](_ => IO.pure(Behaviors.stopped)),
+        "target",
+        onTerminate = first.complete("release").void *> entered.complete(()).void *> gate.get *> count.update(_ + 1)
+      )
+      watcher <- system.spawn(
+        new Behavior[String]:
+          def receive(ctx: ActorContext[String], msg: String): IO[Behavior[String]] = IO.pure(this)
+          override def onSignal(ctx: ActorContext[String], signal: SystemSignal): IO[Behavior[String]] =
+            notified.complete(()).void.as(this)
+        ,
+        "watcher"
+      )
       _ <- system.watch(watcher.path, target.path)
       stop <- system.stop(target).start
-      winner <- first.get.timeoutTo(20.seconds, IO.raiseError(new RuntimeException("real IO did not complete within budget")))
+      winner <- first.get.timeoutTo(
+        20.seconds,
+        IO.raiseError(new RuntimeException("real IO did not complete within budget"))
+      )
       _ <- gate.complete(())
       _ <- stop.joinWithNever.timeout(20.seconds)
       _ <- entered.get.timeout(20.seconds) *> notified.get.timeout(20.seconds)
@@ -69,7 +84,11 @@ class ActorSpec extends CatsEffectSuite:
       legacy <- Ref.of[IO, Int](0)
       ticket <- Ref.of[IO, Int](0)
       _ = system.providerSlotRelease = _ => legacy.update(_ + 1)
-      ref <- system.spawnWithTicket(Behaviors.receiveMessage[String](_ => IO.pure(Behaviors.stopped)), "same-name", onTerminate = ticket.update(_ + 1))
+      ref <- system.spawnWithTicket(
+        Behaviors.receiveMessage[String](_ => IO.pure(Behaviors.stopped)),
+        "same-name",
+        onTerminate = ticket.update(_ + 1)
+      )
       _ <- system.stop(ref)
       legacyCalls <- legacy.get
       ticketCalls <- ticket.get
@@ -84,7 +103,11 @@ class ActorSpec extends CatsEffectSuite:
       legacy <- Ref.of[IO, Int](0)
       terminal <- Ref.of[IO, Int](0)
       _ = system.providerSlotRelease = _ => legacy.update(_ + 1)
-      ref <- system.spawn(Behaviors.receiveMessage[String](_ => IO.pure(Behaviors.stopped)), "legacy", onTerminate = terminal.update(_ + 1))
+      ref <- system.spawn(
+        Behaviors.receiveMessage[String](_ => IO.pure(Behaviors.stopped)),
+        "legacy",
+        onTerminate = terminal.update(_ + 1)
+      )
       _ <- system.stop(ref)
       legacyCalls <- legacy.get
       terminalCalls <- terminal.get
@@ -97,8 +120,11 @@ class ActorSpec extends CatsEffectSuite:
     val system = ActorSystem("test-device")
     for
       releases <- Ref.of[IO, Int](0)
-      ref <- system.spawn(Behaviors.receiveMessage[String](_ => IO.pure(Behaviors.stopped)),
-        "terminal-effect", onTerminate = releases.update(_ + 1))
+      ref <- system.spawn(
+        Behaviors.receiveMessage[String](_ => IO.pure(Behaviors.stopped)),
+        "terminal-effect",
+        onTerminate = releases.update(_ + 1)
+      )
       _ <- system.stop(ref)
       count <- releases.get
     yield assertEquals(count, 1)

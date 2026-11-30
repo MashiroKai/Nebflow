@@ -1,19 +1,18 @@
 package nebflow.agent
 
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.std.Dispatcher
-import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
-import nebflow.core.tools.FileLockManager
-import nebflow.core.task.FileTaskStore
-import nebflow.llm.ModelCandidate
+import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.actor.ActorSystem
-import nebflow.core.ExecutionCommitPort
-import nebflow.core.tools.{ToolContext, ToolError}
+import nebflow.core.task.FileTaskStore
+import nebflow.core.tools.{FileLockManager, ToolContext, ToolError}
+import nebflow.core.{ExecutionCommitPort, FileChangeTracker, RateLimiter, SessionStore}
+import nebflow.llm.ModelCandidate
 import nebflow.shared.*
+
 import scala.concurrent.duration.*
 
 class ProtectedToolDispatchSpec extends CatsEffectSuite:

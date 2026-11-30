@@ -50,8 +50,10 @@ object LlmFailureCard:
   def layerOf(depth: Int, teamMember: Boolean): String =
     if depth <= 0 then "root" else if teamMember then "team" else "subtask"
 
-  /** 模型判定（单点）：链穷尽且实际发起过请求时取链上首个候选；全跳过未发起（attempts 为空）
-    * 不回退陈旧 preferred，给空串；时段窗受限取受限清单首个；否则取代理首选；都没有给空串。 */
+  /**
+   * 模型判定（单点）：链穷尽且实际发起过请求时取链上首个候选；全跳过未发起（attempts 为空）
+   * 不回退陈旧 preferred，给空串；时段窗受限取受限清单首个；否则取代理首选；都没有给空串。
+   */
   def modelRefOf(error: Throwable, preferred: Option[String]): String = error match
     case f: FallbackExhaustedError =>
       f.attempts.headOption.map(a => s"${a.providerId}/${a.model}").getOrElse("")
@@ -147,14 +149,13 @@ object LlmFailureCard:
         s"流中断：上游输出停止（最后分片后 ${s.lastChunkAgeMs}ms 无新输出）：${quoted.take(160)}".take(300)
       case other => Option(other.getMessage).getOrElse("unknown").take(300)
 
-
   /** 时段窗受限卡的失败分类线值（前端 FAILURE_CLASS 同键；唯一真源在此）。 */
   val ScheduleWindowClass: String = "llm-schedule-window"
 
   /**
    * 失败分类线值（单点）：时段窗全受限 ⇒ [[ScheduleWindowClass]]（窗口受限·等待恢复型
-    * ——前端据此渲染专用卡态：等窗口、不换模型）；其余 fallback 到调用方传入的分类。
-    */
+   * ——前端据此渲染专用卡态：等窗口、不换模型）；其余 fallback 到调用方传入的分类。
+   */
   def failureClassOf(error: Throwable, fallback: String): String = error match
     case _: ModelScheduleRestrictedError => ScheduleWindowClass
     case _ => fallback
@@ -181,9 +182,16 @@ object LlmFailureCard:
     )
 
   /** 单代理视角的失败帧（组快照；便于单测直接断言）。 */
-  def failureFrame(sessionId: String, agentName: String, summary: String, failureClass: String,
-                   layer: String = "root", modelRef: String = "", windowDesc: String = "",
-                   noAttempt: Boolean = false): Json =
+  def failureFrame(
+    sessionId: String,
+    agentName: String,
+    summary: String,
+    failureClass: String,
+    layer: String = "root",
+    modelRef: String = "",
+    windowDesc: String = "",
+    noAttempt: Boolean = false
+  ): Json =
     groupFrame(
       sessionId,
       Group(layer, modelRef, Vector(Member(agentName, summary, failureClass, windowDesc, noAttempt)))
@@ -199,9 +207,16 @@ object LlmFailureCard:
     )
 
   /** 登记一次 LLM 类失败并返回应发出的 `llmFailure` 组快照帧。 */
-  def recordFailure(sessionId: String, agentName: String, summary: String, failureClass: String,
-                    layer: String = "root", modelRef: String = "", windowDesc: String = "",
-                    noAttempt: Boolean = false): Json =
+  def recordFailure(
+    sessionId: String,
+    agentName: String,
+    summary: String,
+    failureClass: String,
+    layer: String = "root",
+    modelRef: String = "",
+    windowDesc: String = "",
+    noAttempt: Boolean = false
+  ): Json =
     lock.synchronized {
       val key = (layer, modelRef)
       val existing = groups.get(key).map(_.members.filterNot(_.agent == agentName)).getOrElse(Vector.empty)

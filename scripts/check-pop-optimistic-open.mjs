@@ -146,9 +146,20 @@ const splitCss = read('css/split.css');
 // ── G-PO3 乐观接线 ─────────────────────────────────────────────────────────
 {
   const popOk = /optimisticOpen:\s*true/.test(popJs);
-  const chatOk = /optimisticOpen:\s*true/.test(chatPopJs);
+  // G-PO3b 判据治理（C2，2026-11-30）：#3436 起字面唯一真源 = popArtifacts.js，
+  // chat/popArtifact.js 收敛为 re-export（禁第二份实现）——旧判据只认「chat 侧自带字面」
+  // 于是结构性过时（tip 树 20/21 唯一红，非行为回归）。新判据 = 两种等价形态任一：
+  //   (a) 自带字面（历史直接实现形态），或
+  //   (b) openPopArtifact 的**具名 re-export 边**（从 popArtifacts.js import 且原样 export）。
+  // 只认具名转发边、不认任意文本 ⇒ 判据不弱化：单源实现仍必须置 optimisticOpen（G-PO3a），
+  // 且 ring 唯一性（G-PO2c）继续禁 chat 侧第二份实现。
+  const chatSelf = /optimisticOpen:\s*true/.test(chatPopJs);
+  const chatReexport =
+    /import\s*\{[^}]*\bopenPopArtifact\b[^}]*\}\s*from\s*'[^']*popArtifacts(\.js)?'\s*;?/.test(chatPopJs)
+    && /\bexport\s*\{[^}]*\bopenPopArtifact\b[^}]*\}/.test(chatPopJs);
   check('G-PO3a popArtifacts.js::openPopArtifact 置 optimisticOpen', popOk);
-  check('G-PO3b js/chat/popArtifact.js::openPopArtifact 置 optimisticOpen', chatOk);
+  check('G-PO3b js/chat/popArtifact.js::openPopArtifact 置 optimisticOpen（自带字面 ∨ 具名 re-export 单源边）',
+    chatSelf || chatReexport, `selfLiteral=${chatSelf} namedReexport=${chatReexport}`);
   check('G-PO3c canvas.js 认 optimisticOpen 哨', /item\.optimisticOpen/.test(canvasJs));
   const helper = bodyOf(canvasJs, 'openOptimisticFile');
   check('G-PO3d canvas.js::openOptimisticFile 复用 previewWithProgress 单点',

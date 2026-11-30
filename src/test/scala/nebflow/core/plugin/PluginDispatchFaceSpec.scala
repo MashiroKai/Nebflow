@@ -1,7 +1,7 @@
 package nebflow.core.plugin
 
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{Deferred, IO, Ref}
 import fs2.Stream
 import io.circe.Json
 import io.circe.syntax.*

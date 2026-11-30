@@ -52,7 +52,9 @@ object BackoffSupervisor:
     debtGeneration: Option[String],
     capturedRun: Option[String]
   ): String =
-    debtGeneration.map(_.trim).filter(_.nonEmpty)
+    debtGeneration
+      .map(_.trim)
+      .filter(_.nonEmpty)
       .orElse(capturedRun.map(_.trim).filter(_.nonEmpty))
       .getOrElse("")
 
@@ -2531,8 +2533,10 @@ object BackoffSupervisor:
   private[agent] def sessionToolCalls(messages: List[Message]): Int =
     messages.flatMap(_.content.toOption).flatten.count(_.isInstanceOf[ContentBlock.ToolUse])
 
-  /** 单条 Assistant 回合的空烧判据（判据核；pure）：零 tool_use ∧ 终文不可用
-    * （空文 / thinking-only / max_tokens 空烧 stub [[Defaults.MaxTokensStubText]]）。 */
+  /**
+   * 单条 Assistant 回合的空烧判据（判据核；pure）：零 tool_use ∧ 终文不可用
+   * （空文 / thinking-only / max_tokens 空烧 stub [[Defaults.MaxTokensStubText]]）。
+   */
   private def isEmptyAssistantTurn(finalAssistant: Message): Boolean =
     val toolCalls = finalAssistant.content.toOption.getOrElse(Nil).count(_.isInstanceOf[ContentBlock.ToolUse])
     if toolCalls > 0 then false
@@ -2562,9 +2566,9 @@ object BackoffSupervisor:
       case Some(finalAssistant) => isEmptyAssistantTurn(finalAssistant)
       case None =>
         messages.lastOption match
-          case None                                 => true
+          case None => true
           case Some(last) if last.role == MessageRole.Assistant => isEmptyAssistantTurn(last)
-          case Some(_)                              => true
+          case Some(_) => true
 
   /**
    * 配额/额度类取消判据（错误冻结批 2026-11-01，纯函数判红锚）：`AgentEvent.Cancelled`

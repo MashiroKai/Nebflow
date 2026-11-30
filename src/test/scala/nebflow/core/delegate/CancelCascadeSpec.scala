@@ -1,7 +1,6 @@
 package nebflow.core.delegate
 
-import cats.effect.IO
-import cats.effect.Ref
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import munit.CatsEffectSuite
 import nebflow.actor.{AgentCommand, AgentKind, AgentRecord, AgentStatus}

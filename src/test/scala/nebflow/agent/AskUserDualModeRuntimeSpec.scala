@@ -4,24 +4,28 @@ import cats.effect.std.Dispatcher
 import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.actor.{
+  ActorPath,
+  ActorRef,
+  ActorSystem,
   AgentCommand,
   AgentDef,
   AgentKind,
   AgentRecord,
   AgentStatus,
+  Behavior,
+  Behaviors,
   InteractionAnswered,
+  InteractionHubCommand,
   messages,
   status
 }
-import nebflow.actor.InteractionHubCommand
-import nebflow.actor.{ActorPath, ActorRef, ActorSystem, Behavior, Behaviors}
 import nebflow.core.compact.HistoryArchiver
-import nebflow.core.task.FileTaskStore
 import nebflow.core.mail.SessionMailbox
+import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.{
   AskHostLedger,
   AskHostReplyTool,
@@ -549,7 +553,7 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
           groupedContext.copy(sessionId = Some("askhost-worker-2"))
         )
         .start
-      pending <- {
+      pending <-
         def awaitTwo(remaining: Int): IO[List[SessionMailbox.Entry]] =
           SessionMailbox.scanPending("askhost-root-session").flatMap { entries =>
             if entries.size >= 2 then IO.pure(entries)
@@ -557,7 +561,6 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
             else IO.sleep(50.millis) >> awaitTwo(remaining - 1)
           }
         awaitTwo(100)
-      }
       rows <- AskHostLedger.recover
       _ = assertEquals(rows.size, 2, "不同 worker 的请求必须独立记录")
       _ = assertEquals(pending.size, 2, "不同 worker 的请求必须分别投递")

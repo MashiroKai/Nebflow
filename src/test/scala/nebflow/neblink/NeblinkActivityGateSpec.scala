@@ -1,13 +1,12 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.identity.*
-import nebflow.neblink.relay.*
-
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import munit.CatsEffectSuite
-import nebflow.shared.PathUtil // W1 shim: main had nebflow.core.PathUtil; PR moved it to shared
+import nebflow.neblink.core.*
+import nebflow.neblink.identity.*
+import nebflow.neblink.relay.*
+import nebflow.shared.PathUtil
 
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger

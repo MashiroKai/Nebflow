@@ -1,12 +1,10 @@
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-
 import io.circe.Json
 import io.circe.syntax.*
 import munit.FunSuite
-import nebflow.actor.ActorRef
-import nebflow.actor.{AgentCommand, AgentKind, AgentRecord}
+import nebflow.actor.{ActorRef, AgentCommand, AgentKind, AgentRecord}
+import nebflow.gateway.*
 import nebflow.shared.SessionMeta
 
 /**

@@ -1,16 +1,17 @@
 package nebflow.agent
 
 import cats.effect.{Deferred, IO}
-import scala.concurrent.duration.*
 import cats.syntax.all.*
-import io.circe.{Json, JsonObject}
 import io.circe.parser.parse
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.shared.*
 
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.Files
+
+import scala.concurrent.duration.*
 
 class ExecutionCommitStoreSpec extends CatsEffectSuite:
 

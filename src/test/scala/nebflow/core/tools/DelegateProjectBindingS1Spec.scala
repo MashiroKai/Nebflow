@@ -6,13 +6,13 @@ import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.core.delegate.DelegateRegistry
 import nebflow.core.project.{
-  ProjectBinding,
+  ProjectBindingRevalidate,
   ProjectDef,
   ProjectOrigin,
   ProjectRuntime,
-  ProjectRuntimeRegistry,
-  TargetEnvironment
+  ProjectRuntimeRegistry
 }
+import nebflow.shared.project.{ProjectBinding, TargetEnvironment}
 
 import scala.concurrent.duration.*
 import scala.util.Random
@@ -276,14 +276,14 @@ class DelegateProjectBindingS1Spec extends CatsEffectSuite:
     val io = for
       _ <- ProjectRuntimeRegistry.clear
       _ <- ProjectRuntimeRegistry.register(rtSelf)
-      ok <- ProjectBinding.revalidate(localBinding)
+      ok <- ProjectBindingRevalidate.revalidate(localBinding)
       _ <- ProjectRuntimeRegistry.unregister("qa-reval")
-      gone <- ProjectBinding.revalidate(localBinding)
+      gone <- ProjectBindingRevalidate.revalidate(localBinding)
       _ <- ProjectRuntimeRegistry.register(rtSelf.copy(project = selfDef.copy(workspace = wsB.toString)))
-      moved <- ProjectBinding.revalidate(localBinding)
+      moved <- ProjectBindingRevalidate.revalidate(localBinding)
       _ <- ProjectRuntimeRegistry.register(rtDevice)
-      devOk <- ProjectBinding.revalidate(deviceBinding)
-      devOther <- ProjectBinding.revalidate(otherDeviceBinding)
+      devOk <- ProjectBindingRevalidate.revalidate(deviceBinding)
+      devOther <- ProjectBindingRevalidate.revalidate(otherDeviceBinding)
       _ <- ProjectRuntimeRegistry.clear
     yield (ok, gone, moved, devOk, devOther)
 

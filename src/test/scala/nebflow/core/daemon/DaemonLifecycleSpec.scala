@@ -8,6 +8,7 @@ import io.circe.syntax.*
 import munit.FunSuite
 
 import java.nio.charset.StandardCharsets
+
 import scala.jdk.StreamConverters.*
 
 /**

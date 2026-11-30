@@ -1,7 +1,7 @@
 package nebflow.agent
 
-import cats.effect.{Deferred, IO}
 import cats.effect.kernel.Outcome
+import cats.effect.{Deferred, IO}
 import cats.syntax.all.*
 
 import scala.concurrent.duration.*

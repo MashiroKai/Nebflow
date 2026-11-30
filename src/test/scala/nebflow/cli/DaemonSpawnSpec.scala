@@ -207,7 +207,14 @@ class DaemonSpawnSpec extends FunSuite:
 
   test("awaitReadyCore: dead child prevents probe even when probe would succeed") {
     var probed = false
-    val result = DaemonSpawn.awaitReadyCore(() => { probed = true; true }, () => false, deadlineMs = 0, pollMs = 0)
+    val result = DaemonSpawn.awaitReadyCore(
+      () =>
+        probed = true; true
+      ,
+      () => false,
+      deadlineMs = 0,
+      pollMs = 0
+    )
     assertEquals(result, Left(DaemonSpawn.ChildDied: DaemonSpawn.ReadyFailure))
     assert(!probed)
   }
@@ -219,8 +226,12 @@ class DaemonSpawnSpec extends FunSuite:
   test("awaitReadyCore stops immediately after a ready probe") {
     val calls = scala.collection.mutable.ListBuffer.empty[String]
     val result = DaemonSpawn.awaitReadyCore(
-      () => { calls += "probe"; true },
-      () => { calls += "alive"; true },
+      () =>
+        calls += "probe"; true
+      ,
+      () =>
+        calls += "alive"; true
+      ,
       deadlineMs = 0,
       pollMs = 0
     )

@@ -1,11 +1,10 @@
 package nebflow.gateway.session
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import munit.CatsEffectSuite
 import nebflow.core.SessionStore
+import nebflow.gateway.*
 
 import java.nio.file.{Files, Path}
 

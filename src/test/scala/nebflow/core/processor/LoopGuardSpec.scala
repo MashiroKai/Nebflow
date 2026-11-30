@@ -1,8 +1,8 @@
 package nebflow.core.processor
 
-import munit.FunSuite
 import io.circe.Json
 import io.circe.syntax.*
+import munit.FunSuite
 import nebflow.shared.Counters
 
 /**

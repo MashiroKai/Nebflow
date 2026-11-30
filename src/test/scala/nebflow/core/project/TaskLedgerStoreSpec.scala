@@ -4,11 +4,10 @@ import cats.effect.unsafe.implicits.global
 import io.circe.parser.decode
 import io.circe.syntax.*
 import munit.FunSuite
+import nebflow.core.tools.{TaskTool, ToolContext}
+import nebflow.shared.PathUtil
 
 import java.nio.file.Files
-
-import nebflow.shared.PathUtil // W1 shim: main had nebflow.core.PathUtil; PR moved it to shared
-import nebflow.core.tools.{TaskTool, ToolContext}
 
 /**
  * TaskLedgerStore spec -- the core unit-test layer for the **seven acceptance blocks** of the

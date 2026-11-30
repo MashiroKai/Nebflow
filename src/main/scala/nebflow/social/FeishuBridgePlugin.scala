@@ -352,8 +352,9 @@ final class FeishuBridgePlugin(
             resolved <- IO.blocking(FeishuCredentials.resolve(root))
             _ <- resolved match
               case Right(c) =>
-                if stopped.get() || generation.get() != gen || !InstanceRoleStore.allowsSocialChannels(root, readBinding) then
-                  logger.info("feishu bridge: start aborted after demotion/stop before listener open")
+                if stopped
+                    .get() || generation.get() != gen || !InstanceRoleStore.allowsSocialChannels(root, readBinding)
+                then logger.info("feishu bridge: start aborted after demotion/stop before listener open")
                 else IO(connectSeam.fold(openListener(ctx, c, gen))(_()))
               case Left(reason) =>
                 logger.error(
@@ -425,8 +426,7 @@ final class FeishuBridgePlugin(
   private def runIntake(ctx: BridgeContext, in: FeishuMessage.Inbound, gen: Long): Unit =
     if stopped.get() || generation.get() != gen || !InstanceRoleStore.allowsSocialChannels(root, readBinding) then
       logger.infoSync("feishu bridge: late/demoted inbound callback dropped")
-    else
-      intake(ctx, in).unsafeRunSync()
+    else intake(ctx, in).unsafeRunSync()
 
   private[social] def intake(ctx: BridgeContext, in: FeishuMessage.Inbound): IO[Unit] =
     IO.blocking(roleAllows).flatMap {
@@ -434,8 +434,7 @@ final class FeishuBridgePlugin(
         logger.info("feishu bridge: inbound dropped — instance role closes social channels or bridge stopped")
       case true =>
         // (demotion-boundary batch) true-arm entry under the in-flight drain.
-        if !armEnter() then
-          logger.info("feishu bridge: inbound dropped — stop closed the bridge at true-arm entry")
+        if !armEnter() then logger.info("feishu bridge: inbound dropped — stop closed the bridge at true-arm entry")
         else intakeWhenAllowed(ctx, in).guarantee(IO(armExit()))
     }
 
@@ -1277,8 +1276,7 @@ final class FeishuBridgePlugin(
     if stopped.get() || generation.get() != gen || !InstanceRoleStore.allowsSocialChannels(root, readBinding) then
       logger.infoSync("feishu bridge: late/demoted card callback dropped")
       FeishuChannel.CardActionResponse(toast = Some(FeishuAskCard.ToastCannotHandle), card = None)
-    else
-      handleCardAction(ctx, a).unsafeRunSync()
+    else handleCardAction(ctx, a).unsafeRunSync()
 
   /**
    * The callback chain (A-4/A-5 拍板): allowlist gate → hub snapshot (the
@@ -2025,7 +2023,7 @@ object FeishuBridgePlugin:
    * session-scoped — the same face the web leg's paste-save writes
    * (`uploads/<sid>/…`, WebSocketRoutes) and the uploads serve route reads
    * (StaticRoutes.uploadsRoutes), and the whole tree the egress whitelist
-   * already covers ([[nebflow.neblink.core.EgressWhitelist.uploadsRoot]]).
+   * already covers ([[nebflow.core.xfer.EgressWhitelist.uploadsRoot]]).
    */
   def uploadsDir(root: os.Path, sessionId: String): os.Path = root / "uploads" / sessionId
 

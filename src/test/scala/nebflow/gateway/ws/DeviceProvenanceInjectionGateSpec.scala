@@ -1,8 +1,7 @@
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-
 import munit.FunSuite
+import nebflow.gateway.*
 
 import scala.io.Source
 

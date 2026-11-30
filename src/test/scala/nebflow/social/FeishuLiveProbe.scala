@@ -1,12 +1,12 @@
 package nebflow.social
 
 import io.circe.Json
-import nebflow.shared.PathUtil // W1 shim: main had nebflow.core.PathUtil; PR moved it to shared
+import nebflow.shared.PathUtil
 
 import java.io.{File, PrintWriter}
 import java.time.format.DateTimeFormatter
-import java.time.{Instant, ZoneOffset}
 import java.time.temporal.ChronoUnit
+import java.time.{Instant, ZoneOffset}
 
 /**
  * Manual live probe for the Feishu long-connection channel (feishu-chan,

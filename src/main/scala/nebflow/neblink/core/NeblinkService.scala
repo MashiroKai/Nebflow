@@ -311,7 +311,9 @@ class NeblinkService private (
                 .flatMap(id => client.proveSessionExchange(id.deviceId, id.deviceName, id.platform))
                 .handleErrorWith(e =>
                   logger
-                    .warn(s"nebLink revocation check: session exchange failed unexpectedly (${e.getClass.getSimpleName})")
+                    .warn(
+                      s"nebLink revocation check: session exchange failed unexpectedly (${e.getClass.getSimpleName})"
+                    )
                     .as(false)
                 )
                 .flatMap {

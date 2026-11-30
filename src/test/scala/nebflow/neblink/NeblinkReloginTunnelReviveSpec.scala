@@ -1,13 +1,12 @@
 package nebflow.neblink
 
+import cats.effect.IO
+import cats.effect.std.Dispatcher
+import munit.CatsEffectSuite
 import nebflow.neblink.core.*
 import nebflow.neblink.identity.*
 import nebflow.neblink.portal.*
 import nebflow.neblink.relay.*
-
-import cats.effect.IO
-import cats.effect.std.Dispatcher
-import munit.CatsEffectSuite
 import nebflow.shared.PathUtil
 import org.slf4j.LoggerFactory
 

@@ -1,17 +1,16 @@
 package nebflow.agent
 
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
+import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.core.FileChangeTracker
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.mail.SessionMailbox
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
-import nebflow.core.{RateLimiter, SessionStore}
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.{Defaults, PathUtil, SubAgentTask, ThinkingConfig}
 
@@ -660,7 +659,9 @@ class DelegateTtlCleanupSpec extends CatsEffectSuite:
     val owner = "delegate-ttl-owner"
     val merger = "delegate-ttl-merger"
     val ledger = WorkspaceLedger.State(
-      workspaces = List(WorkspaceLedger.Workspace("id", "project", "repo", "/unused", "branch", "main", "base", owner, "delegate")),
+      workspaces = List(
+        WorkspaceLedger.Workspace("id", "project", "repo", "/unused", "branch", "main", "base", owner, "delegate")
+      ),
       mergers = List(WorkspaceLedger.Merger("project", "repo", merger))
     )
     try
@@ -672,7 +673,10 @@ class DelegateTtlCleanupSpec extends CatsEffectSuite:
       val mergerRec = mkRecord(merger, "parent", "/unused")
       assertEquals(DelegateTerminalTtl.verdict(ownerRec, None, now, snap), DelegateTerminalTtl.InFlight)
       assertEquals(DelegateTerminalTtl.verdict(mergerRec, None, now, snap), DelegateTerminalTtl.InFlight)
-      assertEquals(DelegateTerminalTtl.verdict(ownerRec.copy(pinnedAt = Some(now)), None, now, snap), DelegateTerminalTtl.Pinned)
+      assertEquals(
+        DelegateTerminalTtl.verdict(ownerRec.copy(pinnedAt = Some(now)), None, now, snap),
+        DelegateTerminalTtl.Pinned
+      )
     finally
       PathUtil.setDataRoot(oldRoot)
       os.remove.all(root)

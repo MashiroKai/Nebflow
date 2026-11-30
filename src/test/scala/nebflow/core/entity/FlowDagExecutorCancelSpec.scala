@@ -19,17 +19,17 @@ import nebflow.actor.{
   NativeActorHandle
 }
 import nebflow.agent.{InteractionHub, SharedResources}
-import nebflow.core.FileChangeTracker
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.flow.{NodeStatus, RunningFlowRegistry}
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.{BgTaskRegistry, FileLockManager}
-import nebflow.core.{RateLimiter, SessionStore}
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
 import org.apache.pekko.actor.typed
 
 import java.util.UUID
+
 import scala.concurrent.duration.*
 
 /**
@@ -416,7 +416,12 @@ class FlowDagExecutorCancelSpec extends CatsEffectSuite:
   ) extends ActorSystem:
     def localDevice: String = delegate.localDevice
 
-    def spawn[Msg](behavior: Behavior[Msg], name: String, ttl: Option[FiniteDuration], onTerminate: IO[Unit]): IO[ActorRef[Msg]] =
+    def spawn[Msg](
+      behavior: Behavior[Msg],
+      name: String,
+      ttl: Option[FiniteDuration],
+      onTerminate: IO[Unit]
+    ): IO[ActorRef[Msg]] =
       if !name.startsWith("dagnode-") then delegate.spawn(behavior, name, ttl, onTerminate)
       else if failure == StartupFailure.Spawn then
         injected.set(true) *> IO.raiseError(new RuntimeException("injected agent startup failure"))

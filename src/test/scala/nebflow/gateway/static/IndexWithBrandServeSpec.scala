@@ -1,9 +1,8 @@
 package nebflow.gateway.static
 
-import nebflow.gateway.*
-
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
+import nebflow.gateway.*
 import org.http4s.{MediaType, Status}
 
 import java.nio.charset.StandardCharsets

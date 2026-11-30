@@ -1,13 +1,13 @@
 package nebflow.neblink
 
-import nebflow.neblink.portal.*
-
 import cats.effect.{FiberIO, IO, Outcome}
 import cats.syntax.all.*
 import munit.CatsEffectSuite
+import nebflow.neblink.portal.*
 
-import java.util.concurrent.{CompletableFuture, TimeUnit}
 import java.net.http.WebSocket
+import java.util.concurrent.{CompletableFuture, TimeUnit}
+
 import scala.concurrent.duration.*
 
 /**

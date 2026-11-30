@@ -1,11 +1,10 @@
 package nebflow.service
 
+import cats.effect.unsafe.implicits.global
+import io.circe.Json
 import io.circe.parser.parse
 import io.circe.syntax.*
-import io.circe.Json
 import nebflow.shared.PathUtil
-
-import cats.effect.unsafe.implicits.global
 
 import java.nio.file.Files
 

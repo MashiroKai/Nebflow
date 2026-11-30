@@ -1,33 +1,48 @@
 package nebflow.gateway
 
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.std.Queue
 import cats.effect.testkit.TestControl
+import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import munit.CatsEffectSuite
 import nebflow.core.browser.BrowserScreencast
+
 import scala.concurrent.duration.*
 
 class TakeoverSettlerSpec extends CatsEffectSuite:
   import TakeoverSettler.*
   private case class Counts(release: Int = 0, lease: Int = 0, record: Int = 0, normal: Int = 0)
-  private case class Fixture(s: Settler[IO], stream: BrowserScreencast, counts: Ref[IO, Counts], queue: Queue[IO, Json], sending: Deferred[IO, Unit]):
+
+  private case class Fixture(
+    s: Settler[IO],
+    stream: BrowserScreencast,
+    counts: Ref[IO, Counts],
+    queue: Queue[IO, Json],
+    sending: Deferred[IO, Unit]
+  ):
     def active: Active = ("id", "session", stream, () => ())
 
-  private def fixture(failNormal: Boolean = false, full: Boolean = false): IO[Fixture] = for
-    counts <- Ref.of[IO, Counts](Counts())
-    queue <- Queue.bounded[IO, Json](1)
-    sending <- Deferred[IO, Unit]
-    _ <- if full then queue.offer(Json.Null) else IO.unit
-    stream <- IO(new BrowserScreencast((_, _) => ()))
-    s = new Settler[IO](
-      _ => counts.update(c => c.copy(release = c.release + 1)),
-      _ => counts.update(c => c.copy(lease = c.lease + 1)),
-      _ => counts.update(c => c.copy(record = c.record + 1)),
-      (_, _) => counts.update(c => c.copy(normal = c.normal + 1, lease = c.lease + 1)) *> (if failNormal then IO.raiseError(new RuntimeException("normal failure")) else IO.unit),
-      j => sending.complete(()).void *> queue.offer(j), 5.seconds, (_, _) => IO.unit)
-  yield Fixture(s, stream, counts, queue, sending)
+  private def fixture(failNormal: Boolean = false, full: Boolean = false): IO[Fixture] =
+    for
+      counts <- Ref.of[IO, Counts](Counts())
+      queue <- Queue.bounded[IO, Json](1)
+      sending <- Deferred[IO, Unit]
+      _ <- if full then queue.offer(Json.Null) else IO.unit
+      stream <- IO(new BrowserScreencast((_, _) => ()))
+      s = new Settler[IO](
+        _ => counts.update(c => c.copy(release = c.release + 1)),
+        _ => counts.update(c => c.copy(lease = c.lease + 1)),
+        _ => counts.update(c => c.copy(record = c.record + 1)),
+        (_, _) =>
+          counts.update(c =>
+            c.copy(normal = c.normal + 1, lease = c.lease + 1)
+          ) *> (if failNormal then IO.raiseError(new RuntimeException("normal failure")) else IO.unit),
+        j => sending.complete(()).void *> queue.offer(j),
+        5.seconds,
+        (_, _) => IO.unit
+      )
+    yield Fixture(s, stream, counts, queue, sending)
 
   test("failure before registration settles immediately") {
     TestControl.executeEmbed(for
@@ -116,9 +131,15 @@ class TakeoverSettlerSpec extends CatsEffectSuite:
       resume <- Deferred[IO, Unit]
       count <- Ref.of[IO, Counts](Counts())
       stream <- IO(new BrowserScreencast((_, _) => ()))
-      s = new Settler[IO](_ => entered.complete(()) *> resume.get *> count.update(c => c.copy(release = c.release + 1)),
+      s = new Settler[IO](
+        _ => entered.complete(()) *> resume.get *> count.update(c => c.copy(release = c.release + 1)),
         _ => count.update(c => c.copy(lease = c.lease + 1)),
-        _ => count.update(c => c.copy(record = c.record + 1)), (_, _) => IO.unit, _ => IO.unit, 5.seconds, (_, _) => IO.unit)
+        _ => count.update(c => c.copy(record = c.record + 1)),
+        (_, _) => IO.unit,
+        _ => IO.unit,
+        5.seconds,
+        (_, _) => IO.unit
+      )
       _ <- s.register(("id", "session", stream, () => ())) *> IO(s.markFailed(stream))
       fiber <- s.finish.start
       _ <- entered.get
@@ -136,7 +157,9 @@ class TakeoverSettlerSpec extends CatsEffectSuite:
       f <- fixture()
       _ <- f.s.register(f.active)
       ready <- Deferred[IO, Unit]
-      pump <- (fs2.Stream.eval(ready.complete(())) >> framePump(f.s, 200.millis)(_ => IO.pure(None: Option[String]))).compile.drain.start
+      pump <- (fs2.Stream.eval(ready.complete(())) >> framePump(f.s, 200.millis)(_ =>
+        IO.pure(None: Option[String])
+      )).compile.drain.start
       _ <- ready.get
       _ <- IO.cede
       _ <- IO(f.s.markFailed(f.stream))

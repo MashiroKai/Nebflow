@@ -3,8 +3,7 @@ package nebflow.social
 import io.circe.Json
 import io.circe.parser.parse
 import munit.FunSuite
-
-import nebflow.social.outbound.{AskPromptCodec, PromptAction, PromptView, PromptOption}
+import nebflow.social.outbound.{AskPromptCodec, PromptAction, PromptOption, PromptView}
 
 /**
  * Offline spec for the inbound answer mapping (askuser batch, 2026-10-01):

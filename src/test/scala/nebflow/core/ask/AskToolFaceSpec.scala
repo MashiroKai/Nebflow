@@ -133,5 +133,5 @@ final class AskToolFaceSpec extends munit.FunSuite:
     assert(prompt.contains("当场明确要求"), "the author's on-the-spot explicit request is the allowed exception")
     assert(prompt.contains("建议转交主会话"), "the exception still carries the complex⇒handoff hint")
   }
-  */
+   */
 end AskToolFaceSpec

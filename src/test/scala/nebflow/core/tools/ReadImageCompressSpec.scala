@@ -2,10 +2,9 @@ package nebflow.core.tools
 
 import munit.FunSuite
 
-import javax.imageio.ImageIO
 import java.awt.image.BufferedImage
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
+import java.io.{ByteArrayInputStream, ByteArrayOutputStream}
+import javax.imageio.ImageIO
 
 /**
  * G6: ReadTool.prepareImage — oversized-image compression matching the

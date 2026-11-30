@@ -1,9 +1,5 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.relay.*
-import nebflow.neblink.social.*
-
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
 import cats.effect.{IO, Ref}
@@ -11,17 +7,14 @@ import io.circe.parser.parse
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import munit.{AfterEach, FunSuite}
-import nebflow.actor.{
-  ActorSystem as NebActorSystem,
-  AgentCommand,
-  AgentKind,
-  AgentRecord,
-  Behaviors
-} // W1 shim: main exported these from nebflow.agent (protocol/AgentState); the merge moved them to actor
+import nebflow.actor.{ActorSystem as NebActorSystem, AgentCommand, AgentKind, AgentRecord, Behaviors}
 import nebflow.agent.SharedResources
 import nebflow.core.SessionStore
 import nebflow.core.tools.{FriendMessageTool, MailTool, ToolContext}
 import nebflow.llm.ModelCandidate
+import nebflow.neblink.core.*
+import nebflow.neblink.relay.*
+import nebflow.neblink.social.*
 import nebflow.shared.*
 
 import scala.concurrent.duration.*

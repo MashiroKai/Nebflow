@@ -1,12 +1,11 @@
 package nebflow.neblink
 
-import nebflow.neblink.portal.*
-
 import cats.effect.IO
 import munit.CatsEffectSuite
+import nebflow.neblink.portal.*
 
-import java.net.{InetAddress, ServerSocket, Socket, URI}
 import java.net.http.{HttpClient, WebSocket}
+import java.net.{InetAddress, ServerSocket, Socket, URI}
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Paths}
 import java.security.MessageDigest

@@ -1,12 +1,11 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.social.*
-
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import io.circe.Json
 import munit.FunSuite
+import nebflow.neblink.core.*
+import nebflow.neblink.social.*
 
 /**
  * K-3 钉子（段 B 2026-09-12，链 `chain-n-9287d2f0`）：**agent 代发的本机自播**。

@@ -1,12 +1,11 @@
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 
 /**
  * perf-481 A1/A2 rework — the mechanical guard for the two faces the verifier

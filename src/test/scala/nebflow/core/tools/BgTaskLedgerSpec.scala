@@ -1,8 +1,9 @@
 package nebflow.core.tools
 
-import munit.FunSuite
 import cats.effect.unsafe.implicits.global
+import munit.FunSuite
 import nebflow.shared.PathUtil
+
 import scala.compiletime.uninitialized
 
 /**

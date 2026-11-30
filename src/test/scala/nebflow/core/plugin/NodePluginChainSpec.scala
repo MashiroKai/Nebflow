@@ -1,13 +1,14 @@
 package nebflow.core.plugin
 
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import fs2.Stream
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentDef, Behavior}
 import nebflow.agent.{AgentLibrary, PluginExecutionGateProbe, SharedResources}
+import nebflow.core.RateLimiter
 import nebflow.core.entity.EntityLoader
 import nebflow.core.project.{
   FlowMapStore,
@@ -20,12 +21,11 @@ import nebflow.core.project.{
 }
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.{FileLockManager, NodeEditTool, ToolContext}
-import nebflow.core.RateLimiter
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
 
-import scala.concurrent.duration.*
 import scala.collection.concurrent.TrieMap
+import scala.concurrent.duration.*
 
 /**
  * 阶段 2b Plugins——动态分配全链 spec（§B.4 五步 + §B.8-1/2/3 + §G.2 回滚）。
@@ -358,34 +358,64 @@ class NodePluginChainSpec extends CatsEffectSuite:
   test("project node with declared browser-use exposes engine verbs to its spawned worker") {
     val dir = tempRoot / "plugins" / "browser-use"
     os.makeDir.all(dir / "skills" / "fixture")
-    os.write.over(dir / "skills" / "fixture" / "SKILL.md", "---\nname: fixture\ndescription: test fixture\n---\nfixture")
-    os.write.over(dir / "plugin.json", os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "browser-use" / "plugin.json"))
+    os.write.over(
+      dir / "skills" / "fixture" / "SKILL.md",
+      "---\nname: fixture\ndescription: test fixture\n---\nfixture"
+    )
+    os.write.over(
+      dir / "plugin.json",
+      os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "browser-use" / "plugin.json")
+    )
     os.write.over(dir / "Plugin.md", "# browser-use")
     val capture = TrieMap[String, LlmRequest]()
     val ws = tempRoot / "ws-browser-engine"
     os.makeDir.all(ws)
     val system = ActorSystem(s"browser-engine-${scala.util.Random.nextInt(100000)}")
-    val verbs = Set("browser_open", "browser_snapshot", "browser_click", "browser_fill", "browser_wait", "browser_screenshot", "browser_download", "browser_state", "browser_close")
+    val verbs = Set(
+      "browser_open",
+      "browser_snapshot",
+      "browser_click",
+      "browser_fill",
+      "browser_wait",
+      "browser_screenshot",
+      "browser_download",
+      "browser_state",
+      "browser_close"
+    )
     (for
       res <- mkResources(system, tempRoot, new RecordingLlm(capture))
       rt <- mountProject("plc-browser-engine", ws, system, res)
       ctx = mkCtx(res, system, ws.toString)
-      created <- nodeEdit(nodeInput("plc-browser-engine", "browser-node",
-        "description" -> Json.fromString("browser engine test"),
-        "task" -> Json.fromString("browse the site"),
-        "out" -> Json.fromString("Nebula"),
-        "plugins" -> Json.arr(Json.fromString("browser-use"))), ctx)
+      created <- nodeEdit(
+        nodeInput(
+          "plc-browser-engine",
+          "browser-node",
+          "description" -> Json.fromString("browser engine test"),
+          "task" -> Json.fromString("browse the site"),
+          "out" -> Json.fromString("Nebula"),
+          "plugins" -> Json.arr(Json.fromString("browser-use"))
+        ),
+        ctx
+      )
       _ = assert(created.isRight, s"node creation failed: $created")
       _ <- waitUntil(30.seconds)(IO(capture.nonEmpty))
       req = capture.values.head
-      visible = req.tools.getOrElse(Nil).map(_.name).mkString(" ") + req.requestOnlyContext.map(_.textContent).mkString(" ")
+      visible = req.tools.getOrElse(Nil).map(_.name).mkString(" ") + req.requestOnlyContext
+        .map(_.textContent)
+        .mkString(" ")
       _ = assert(verbs.forall(visible.contains), s"worker missing ${verbs.filterNot(visible.contains)}")
       sid = req.sessionId
-      _ <- waitUntil(30.seconds)(rt.store.snapshot.map(_.nodes.values.exists(n => n.name == "browser-node" && n.status == NodeLifecycle.Completed)))
+      _ <- waitUntil(30.seconds)(
+        rt.store.snapshot
+          .map(_.nodes.values.exists(n => n.name == "browser-node" && n.status == NodeLifecycle.Completed))
+      )
       _ <- waitUntil(30.seconds)(res.agentRegistry.get.map(!_.contains(sid)))
       resumed <- rt.engine.hardResumeNode(sid)
       _ = assertEquals(resumed, None, "terminal session cannot be recovered through the product entry")
-      _ = assert(nebflow.core.plugin.PluginRegistry.engineGrantFor(List("plugin_browser-use_engine")).contains("browser_open"), "old ID remains a static mapping")
+      _ = assert(
+        nebflow.core.plugin.PluginRegistry.engineGrantFor(List("plugin_browser-use_engine")).contains("browser_open"),
+        "old ID remains a static mapping"
+      )
     yield ()).guarantee(system.stopAll.handleErrorWith(_ => IO.unit))
   }
 
@@ -394,8 +424,14 @@ class NodePluginChainSpec extends CatsEffectSuite:
   test("cancelling a browser worker removes its live session and cleans up its MCP peer") {
     val dir = tempRoot / "plugins" / "browser-use"
     os.makeDir.all(dir / "skills" / "fixture")
-    os.write.over(dir / "skills" / "fixture" / "SKILL.md", "---\nname: fixture\ndescription: test fixture\n---\nfixture")
-    os.write.over(dir / "plugin.json", os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "browser-use" / "plugin.json"))
+    os.write.over(
+      dir / "skills" / "fixture" / "SKILL.md",
+      "---\nname: fixture\ndescription: test fixture\n---\nfixture"
+    )
+    os.write.over(
+      dir / "plugin.json",
+      os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "browser-use" / "plugin.json")
+    )
     os.write.over(dir / "Plugin.md", "# browser-use")
     val capture = TrieMap[String, LlmRequest]()
     val hanging = new LlmHandle[IO]:
@@ -409,11 +445,17 @@ class NodePluginChainSpec extends CatsEffectSuite:
       res <- mkResources(system, tempRoot, hanging)
       rt <- mountProject("plc-browser-cancel", ws, system, res)
       ctx = mkCtx(res, system, ws.toString)
-      created <- nodeEdit(nodeInput("plc-browser-cancel", "browser-cancel-node",
-        "description" -> Json.fromString("browser cancellation"),
-        "task" -> Json.fromString("browse the site"),
-        "out" -> Json.fromString("Nebula"),
-        "plugins" -> Json.arr(Json.fromString("browser-use"), Json.fromString("echo-mcp"))), ctx)
+      created <- nodeEdit(
+        nodeInput(
+          "plc-browser-cancel",
+          "browser-cancel-node",
+          "description" -> Json.fromString("browser cancellation"),
+          "task" -> Json.fromString("browse the site"),
+          "out" -> Json.fromString("Nebula"),
+          "plugins" -> Json.arr(Json.fromString("browser-use"), Json.fromString("echo-mcp"))
+        ),
+        ctx
+      )
       _ = assert(created.isRight, s"node creation failed: $created")
       _ <- waitUntil(30.seconds)(IO(capture.nonEmpty))
       sid = capture.values.head.sessionId
