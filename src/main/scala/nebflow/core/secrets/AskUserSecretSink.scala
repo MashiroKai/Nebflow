@@ -314,7 +314,11 @@ object AskUserSecretSink:
     try
       Files.getPosixFilePermissions(p).asScala.toSet ==
         Set(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
-    catch case _: Throwable => false
+    catch
+      // Windows: no POSIX view — 同 SecretsStore.fileIsTight，改走共享 ACL 读数 + 真开证明
+      // （CredentialFileAcl.windowsTight），证不出仍拒（fail-closed 方向不变）。
+      case _: UnsupportedOperationException => CredentialFileAcl.windowsTight(p)
+      case _: Throwable => false
 
   private def describe(e: Throwable, name: String): String =
     s"${e.getClass.getSimpleName} (name=$name)"
