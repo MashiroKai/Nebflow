@@ -415,10 +415,20 @@ object LlmInterface extends LlmRuntime:
    * it live in `nebflow.agent` and `nebflow.gateway`; the former
    * `private[llm] hasImage` was cross-package invisible (plan card ③-2 (ii)).
    */
+  /**
+   * True when the CURRENT turn's user message(s) carry at least one `ContentBlock.Image`.
+   *
+   * #3565 修复：只检查本回合（最后一个 Assistant 回复之后）新发的用户消息，
+   * 不再扫描整段会话历史，避免历史上发过图导致后续纯文本回合被误判为带图请求。
+   */
   def hadImageIn(messages: List[Message]): Boolean =
-    messages.exists(_.content match
-      case Right(blocks) => blocks.exists(_.isInstanceOf[ContentBlock.Image])
-      case Left(_) => false)
+    messages.reverse
+      .takeWhile(_.role != MessageRole.Assistant)
+      .exists(m =>
+        m.role == MessageRole.User && (m.content match
+          case Right(blocks) => blocks.exists(_.isInstanceOf[ContentBlock.Image])
+          case Left(_) => false)
+      )
 
   /**
    * Two-phase stream watchdog:
