@@ -864,8 +864,15 @@ const BOTTOM_CHROME_SEL = '.canvas-source-toggle, .canvas-ref-select, .canvas-fi
  *  桌面宿主 #canvas-panel / 手机宿主页面壳）。手机层「底部控件浮层带批」已把
  *  ask 圆钮与文档圆钮族**逐值对齐成同一行**（mobileLayer.css 簇几何块，三钮中心
  *  极差 0px）—— 故让位带必须按同一行算，只算 pane 内三颗会漏掉右端那颗。
- *  几何过滤（横向相交 + 落在 pane 竖向范围内）保证「别处的 fur 钮」不会被误计。 */
-const BOTTOM_CHROME_GLOBAL_SEL = '.ask-fab, .note-fab';
+ *  几何过滤（横向相交 + 落在 pane 竖向范围内）保证「别处的 fur 钮」不会被误计。
+ *  页点条批（2026-12-01，作者令「canvas手机端 打开html文件 底部也是截断的」C3
+ *  逐查看器排查读数）：手机页点条 `.mf-dots`（mobileLayer.css 5373 起，卡片位置
+ *  指示器）与 ask/note 同一底锚行（--mf-row-bottom + 11 配平），且**只活在手机页**
+ *  （桌面 DOM 不建 ⇒ 本选择器在桌面恒空选，零触碰）。它不在 pane 内、又没有
+ *  pane 自己的圆钮的面（textReader 纯文本面：无 find/ref，ask 座还让位）此前
+ *  量出 0 让位 ⇒ 末行滚到点条带底下（375×812 实测重叠 25.75px，闸 O7 抓到）。
+ *  入列后 clearance 按同一行实测，无点条（单文档）时仍回 0，零多余留白。 */
+const BOTTOM_CHROME_GLOBAL_SEL = '.ask-fab, .note-fab, .mf-dots';
 /** 末行与浮钮带顶之间的呼吸缝（与手机档 76 = 16 + 48 + 12 的 12 同一把尺）。 */
 export const BOTTOM_CLEARANCE_GAP = 12;
 

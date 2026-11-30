@@ -1076,11 +1076,20 @@ function chipInnerWidth(chip) {
   return inner;
 }
 
-/** 把某枚签的 label 收到整字边界（幂等：先回原始态再量，收束只压绘制宽）。 */
+/** 把某枚签的 label 收到整字边界（幂等：先回原始态再量，收束只压绘制宽）。
+ *  完整文件名批（作者令 2026-12-01 00:28「canvas手机端 打开html文件 底部也是
+ *  截断的」附「标题胶囊完整文件名无省略号，放不下加宽/缩字/换行」）：**中签
+ *  （.on）不收束** —— 内联 max-width 清空即返回，全名由 CSS 换行档承载
+ *  （`.mf-strip-chip.on .mf-strip-label` white-space:normal + overflow-wrap:
+ *  anywhere，见 mobileLayer.css 同批块；环几何不动：cap 仍 112px、缝隙 4px、
+ *  邻签仍整字收束）。旧档收中签到字界 = 「wireframe-desk」硬截，正是作者点名
+ *  的反面。 */
 function fitChipLabel(chip) {
   const label = /** @type {HTMLElement|null} */ (chip.querySelector('.mf-strip-label'));
   if (!label) return;
   label.style.maxWidth = '';                    // 回原始态：量到的是「未收束」的真实排版
+  // 中签不收束（完整文件名批，理由见函数头注）：换行档 CSS 承载全名。
+  if (chip.classList.contains('on')) return;
   const avail = chipInnerWidth(chip);           // 签能容纳的文本上限（CSS px）
   if (avail <= 0) return;
   const chars = graphemes(label.textContent || '');
