@@ -139,4 +139,68 @@ class PortalUrlSpec extends FunSuite:
     val live = PortalUrl.openUrl(None).unsafeRunSync()
     assertEquals(live, Some(Default))
   }
+
+  // ── 本机控制台直达兜底（2026-11-30 抗波动批）────────────────────────────────
+
+  test("isLoopbackUrl: accepts http loopback only; rejects remote/https") {
+    assert(PortalUrl.isLoopbackUrl("http://127.0.0.1:6138"))
+    assert(PortalUrl.isLoopbackUrl("http://localhost:6138"))
+    assert(PortalUrl.isLoopbackUrl("http://[::1]:6138"))
+    assert(!PortalUrl.isLoopbackUrl("https://mystand.space/portal"))
+    assert(!PortalUrl.isLoopbackUrl("http://192.168.1.20:6138"))
+    assert(!PortalUrl.isLoopbackUrl("https://127.0.0.1:6138"))
+  }
+
+  test("startupUrlWithFallback: portal reachable -> keeps portal URL") {
+    val local = "http://127.0.0.1:8199"
+    val res = PortalUrl
+      .startupUrlWithFallback(
+        deviceId = cats.effect.IO.pure(Some("dev-1")),
+        localUrl = local,
+        authenticateLocal = false,
+        fallbackEnabled = true,
+        probePortal = _ => cats.effect.IO.pure(true)
+      )
+      .unsafeRunSync()
+    assertEquals(res, s"$Default?device=dev-1")
+  }
+
+  test("startupUrlWithFallback: portal unreachable on loopback -> falls back to local URL") {
+    val local = "http://127.0.0.1:8199"
+    val res = PortalUrl
+      .startupUrlWithFallback(
+        deviceId = cats.effect.IO.pure(Some("dev-1")),
+        localUrl = local,
+        authenticateLocal = false,
+        fallbackEnabled = true,
+        probePortal = _ => cats.effect.IO.pure(false)
+      )
+      .unsafeRunSync()
+    assertEquals(res, local)
+  }
+
+  test("startupUrlWithFallback: non-loopback (remote) or disabled -> keeps portal URL even if probe fails") {
+    val remote = "https://remote.example:8199"
+    val resRemote = PortalUrl
+      .startupUrlWithFallback(
+        deviceId = cats.effect.IO.pure(Some("dev-1")),
+        localUrl = remote,
+        authenticateLocal = false,
+        fallbackEnabled = true,
+        probePortal = _ => cats.effect.IO.pure(false)
+      )
+      .unsafeRunSync()
+    assertEquals(resRemote, s"$Default?device=dev-1")
+
+    val resDisabled = PortalUrl
+      .startupUrlWithFallback(
+        deviceId = cats.effect.IO.pure(Some("dev-1")),
+        localUrl = "http://127.0.0.1:8199",
+        authenticateLocal = false,
+        fallbackEnabled = false,
+        probePortal = _ => cats.effect.IO.pure(false)
+      )
+      .unsafeRunSync()
+    assertEquals(resDisabled, s"$Default?device=dev-1")
+  }
 end PortalUrlSpec

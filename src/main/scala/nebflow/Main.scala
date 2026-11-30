@@ -377,7 +377,7 @@ private object MainBoot:
           case nebflow.cli.SingleInstanceGuard.NebflowInstance(url) =>
             // 门户开门（同 pid 快道）：聚焦目标换 PortalUrl 解析值；探测原样。
             nebflow.gateway.PortalUrl
-              .focusUrl(
+              .focusUrlWithFallback(
                 url,
                 authenticateLocal = !GatewayConfig.noBrowser && !nebflow.core.HeadlessMode.enabled
               )

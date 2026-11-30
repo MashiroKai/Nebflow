@@ -1028,7 +1028,16 @@ function probeLoopbackPixel(host, port, expectId) {
 /** 闸② 回执（`/api/health/loopback-info`）：同款判别式，成功带 port。 */
 /** @typedef {{ok:true, port:number, reason?:string} | {ok:false, reason:string, port?:number}} Gate2Result */
 
+function isAlreadyLocalOrigin() {
+  try {
+    return typeof location !== 'undefined' && location.protocol === 'http:';
+  } catch (_) {
+    return false;
+  }
+}
+
 async function attemptLoopbackNearPath() {
+  if (isAlreadyLocalOrigin()) return false;
   if (loopbackSwitchAttempted) return false;
   loopbackSwitchAttempted = true;
   const GUARD = key('ws_nearpath_at');
@@ -1157,6 +1166,7 @@ async function attemptLoopbackNearPath() {
 let lanSwitchAttempted = false;
 
 async function attemptLanNearPathJump() {
+  if (isAlreadyLocalOrigin()) return false;
   if (lanSwitchAttempted) return false;
   lanSwitchAttempted = true;
   const GUARD = key('ws_nearpath_lan_at');

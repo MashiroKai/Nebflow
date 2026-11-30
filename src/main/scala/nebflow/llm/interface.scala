@@ -88,6 +88,25 @@ object LlmInterface extends LlmRuntime:
    */
   @volatile private[llm] var providerProxySelector: Option[java.net.ProxySelector] = None
 
+  private[llm] val llmProxyFallback = new nebflow.shared.DirectProxyFallback(
+    channel = "llm",
+    enabledFn = () => Defaults.LlmProxyFallback
+  )
+
+  private[llm] def recordLlmConnectSuccess(): IO[Unit] =
+    if llmProxyFallback.recordSuccess() then
+      logger.info("[proxy-fallback] channel=llm restored direct connect")
+    else IO.unit
+
+  private[llm] def recordLlmConnectFailure(err: Throwable): IO[Unit] =
+    val hasProxy = LlmProxyRouting.hasFallbackProxy(providerProxySelector)
+    llmProxyFallback.recordFailure(err, hasProxy) match
+      case Some(ev) =>
+        logger.warn(
+          s"[proxy-fallback] channel=${ev.channel} switched to system proxy after ${ev.streak} consecutive connect failures (reason=${ev.reason}, cooldownSec=${ev.cooldownSec})"
+        )
+      case None => IO.unit
+
   /** 给 `HttpClient.Builder` 按需挂上 [[providerProxySelector]]（None ⇒ 原样返回）。 */
   private def withProviderProxy(
     b: java.net.http.HttpClient.Builder
@@ -492,7 +511,11 @@ object LlmInterface extends LlmRuntime:
       // ⇒ None 零行为变化），并安装到 providerProxySelector 供 per-attempt client
       // （makeAttemptTransport，请求期构建）读取。**重启后生效。**
       val config = Config.loadServiceConfig(options.flatMap(_.configPath))
-      providerProxySelector = LlmProxyRouting.fromConfig(config, Defaults.LlmDirectConnect)
+      providerProxySelector = LlmProxyRouting.fromConfig(
+        config,
+        Defaults.LlmDirectConnect,
+        () => llmProxyFallback.isFallbackActive
+      )
       val httpClient = withProviderProxy(
         java.net.http.HttpClient
           .newBuilder()
@@ -1251,12 +1274,16 @@ object LlmInterface extends LlmRuntime:
                                                 )
                                                 adapter
                                                   .sendMessageStream(LlmKernel.assemble(kernelCall, candidate))
+                                                  .onComplete(fs2.Stream.exec(recordLlmConnectSuccess()))
                                                   .onFinalize(transportOpt.fold(IO.unit)(_.release))
                                               )
                                             )
                                             .handleErrorWith { err =>
                                               fs2.Stream.eval(abortedRef.get).flatMap { aborted =>
-                                                fs2.Stream.raiseError[IO](
+                                                val record =
+                                                  if aborted then IO.unit
+                                                  else recordLlmConnectFailure(err)
+                                                fs2.Stream.exec(record) ++ fs2.Stream.raiseError[IO](
                                                   if aborted then new RecoverableAbort(req.sessionId) else err
                                                 )
                                               }

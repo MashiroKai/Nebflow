@@ -305,7 +305,7 @@ class NeblinkClient(
   private val httpClient = HttpClient
     .newBuilder()
     .version(HttpClient.Version.HTTP_1_1)
-    .proxy(java.net.ProxySelector.of(null))
+    .proxy(OutboundHttpClients.directOrFallbackProxySelector)
     .connectTimeout(java.time.Duration.ofSeconds(15))
     .build()
 

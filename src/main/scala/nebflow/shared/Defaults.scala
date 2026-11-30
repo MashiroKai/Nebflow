@@ -2017,6 +2017,43 @@ object Defaults:
   def LlmDirectConnect: Boolean =
     sys.props.getOrElse("nebflow.llm.directConnect", "true").toBoolean
 
+  /**
+   * LLM 代理自动回退开关：当直连连续发生连接超时/网络不可达且系统代理可用时，
+   * 自动回退走系统代理；冷却期结束后重新探测直连。false = 禁用自动回退（仅直连）。
+   */
+  def LlmProxyFallback: Boolean =
+    sys.props.getOrElse("nebflow.llm.proxyFallback", "true").toBoolean
+
+  /**
+   * NebLink（短连接 + Relay 隧道）直连绕过系统代理总开关：默认 true（保持直连）；
+   * false = 显式走系统代理（重启或下一次建连生效）。
+   */
+  def NeblinkDirectConnect: Boolean =
+    sys.props.getOrElse("nebflow.neblink.directConnect", "true").toBoolean
+
+  /**
+   * NebLink 代理自动回退开关：当直连连续发生连接超时/网络不可达且系统代理可用时，
+   * 自动回退走系统代理；false = 禁用自动回退。
+   */
+  def NeblinkProxyFallback: Boolean =
+    sys.props.getOrElse("nebflow.neblink.proxyFallback", "true").toBoolean
+
+  /** 连续直连建连超时/不可达达到该次数后触发系统代理回退（默认 2 次）。 */
+  def ProxyFallbackThreshold: Int =
+    sys.props.getOrElse("nebflow.proxyFallback.threshold", "2").toInt.max(1)
+
+  /** 代理回退冷却时间（秒）：到期后允许重新尝试直连（默认 300 秒）。 */
+  def ProxyFallbackCooldownSec: Int =
+    sys.props.getOrElse("nebflow.proxyFallback.cooldownSec", "300").toInt.max(1)
+
+  /**
+   * 本机打开控制台门户不可达兜底：当本机 boot/focus 打开控制台且门户探测失败
+   * （超时/不可达/4xx/5xx）时，自动回退到本地直达 URL（`http://127.0.0.1:<port>/?ticket=...`）。
+   * 手机端/远端接入不经此路径，完全不受影响。
+   */
+  def LocalConsolePortalFallback: Boolean =
+    sys.props.getOrElse("nebflow.door.localFallback", "true").toBoolean
+
   // ---- 记忆检索库自动入库（memory-recall 批 2026-10-22）----
   //
   // 作者令：「这个进库 应该要是我们使用stand自动的能力」——主 agent 会话消息落盘

@@ -2932,7 +2932,7 @@ object GatewayMain extends IOApp:
                                                                 // 消费的 sys prop 与本地回落值。deviceId 读失败降级
                                                                 // 为不带参数开门（失败不该把用户拦在本地）。
                                                                 PortalUrl
-                                                                  .startupUrl(
+                                                                  .startupUrlWithFallback(
                                                                     deviceId = neblinkService.identity.attempt.map(
                                                                       _.toOption.map(_.deviceId)
                                                                     ),

@@ -74,5 +74,114 @@ class LlmProxyRoutingSpec extends FunSuite:
 
   test("Defaults.LlmDirectConnect default is true (direct is the new default)") {
     assert(Defaults.LlmDirectConnect)
+    assert(Defaults.LlmProxyFallback)
+    assert(Defaults.NeblinkDirectConnect)
+    assert(Defaults.NeblinkProxyFallback)
+  }
+
+  test("selector: fallbackActive switches configured direct host to system proxy and back") {
+    val fallback = new ProxySelector:
+      override def select(uri: URI): java.util.List[Proxy] =
+        java.util.List.of(new Proxy(Proxy.Type.HTTP, new java.net.InetSocketAddress("127.0.0.1", 7897)))
+      override def connectFailed(uri: URI, sa: java.net.SocketAddress, ioe: java.io.IOException): Unit = ()
+    var active = false
+    val sel = new LlmProxyRouting.HostDirectProxySelector(Set("sub.lrical.com"), fallback, () => active)
+
+    assertEquals(sel.select(URI.create("https://sub.lrical.com/chat/completions")), java.util.List.of(Proxy.NO_PROXY))
+    active = true
+    val routed = sel.select(URI.create("https://sub.lrical.com/chat/completions"))
+    assertEquals(routed.size, 1)
+    assertEquals(routed.get(0).`type`(), Proxy.Type.HTTP)
+    active = false
+    assertEquals(sel.select(URI.create("https://sub.lrical.com/chat/completions")), java.util.List.of(Proxy.NO_PROXY))
+  }
+
+  test("DirectProxyFallback: activates on consecutive connect timeouts/unreachable when proxy exists, resets on success or cooldown") {
+    var now = 1000L
+    var enabled = true
+    val fb = new DirectProxyFallback(
+      channel = "test-llm",
+      thresholdFn = () => 2,
+      cooldownMsFn = () => 60000L,
+      enabledFn = () => enabled,
+      clockMs = () => now
+    )
+
+    assert(!fb.isFallbackActive)
+    // Non-connect error does not advance streak
+    assertEquals(fb.recordFailure(new IllegalStateException("bad response"), proxyAvailable = true), None)
+    assertEquals(fb.currentFailureStreak, 0)
+
+    // 1st connect timeout -> below threshold
+    val tmo = new java.net.http.HttpConnectTimeoutException("HTTP connect timed out")
+    assertEquals(fb.recordFailure(tmo, proxyAvailable = true), None)
+    assert(!fb.isFallbackActive)
+
+    // 2nd connect failure without available proxy -> stays direct
+    val unreach = new java.net.SocketException("Network is unreachable")
+    assertEquals(fb.recordFailure(unreach, proxyAvailable = false), None)
+    assert(!fb.isFallbackActive)
+
+    // 3rd connect failure with proxy available -> activates fallback
+    val activated = fb.recordFailure(tmo, proxyAvailable = true)
+    assert(activated.isDefined)
+    assertEquals(activated.get.channel, "test-llm")
+    assertEquals(activated.get.reason, "HttpConnectTimeoutException")
+    assert(fb.isFallbackActive)
+
+    // Cooldown expiry restores direct probing
+    now += 60001L
+    assert(!fb.isFallbackActive)
+
+    // Re-activate and test explicit success reset & disable switch
+    fb.recordFailure(tmo, proxyAvailable = true)
+    assert(fb.isFallbackActive)
+    enabled = false
+    assert(!fb.isFallbackActive)
+    enabled = true
+    assert(fb.recordSuccess())
+    assert(!fb.isFallbackActive)
+    assertEquals(fb.currentFailureStreak, 0)
+  }
+
+  test("OutboundHttpClients.directOrFallbackProxySelector: default direct, switches on explicit flag or consecutive connect failures") {
+    val prevDefault = ProxySelector.getDefault
+    val prevProp = sys.props.get("nebflow.neblink.directConnect")
+    val fakeProxy = new ProxySelector:
+      override def select(uri: URI): java.util.List[Proxy] =
+        java.util.List.of(new Proxy(Proxy.Type.HTTP, new java.net.InetSocketAddress("127.0.0.1", 7897)))
+      override def connectFailed(uri: URI, sa: java.net.SocketAddress, ioe: java.io.IOException): Unit = ()
+    try
+      ProxySelector.setDefault(fakeProxy)
+      nebflow.neblink.core.OutboundHttpClients.recordDirectConnectSuccess()
+      sys.props.remove("nebflow.neblink.directConnect")
+
+      val target = URI.create("https://link.mystand.space/ws")
+      val sel = nebflow.neblink.core.OutboundHttpClients.directOrFallbackProxySelector
+      assertEquals(sel.select(target), java.util.List.of(Proxy.NO_PROXY))
+
+      // Explicit switch to system proxy
+      sys.props("nebflow.neblink.directConnect") = "false"
+      assertEquals(sel.select(target).get(0).`type`(), Proxy.Type.HTTP)
+      sys.props.remove("nebflow.neblink.directConnect")
+      assertEquals(sel.select(target), java.util.List.of(Proxy.NO_PROXY))
+
+      // Consecutive connect timeouts trigger fallback
+      val tmo = new java.net.http.HttpConnectTimeoutException("connect timed out")
+      nebflow.neblink.core.OutboundHttpClients.recordDirectConnectFailure(Some(target), tmo)
+      assertEquals(sel.select(target), java.util.List.of(Proxy.NO_PROXY))
+      val ev = nebflow.neblink.core.OutboundHttpClients.recordDirectConnectFailure(Some(target), tmo)
+      assert(ev.isDefined)
+      assertEquals(sel.select(target).get(0).`type`(), Proxy.Type.HTTP)
+
+      // Success restores direct
+      assert(nebflow.neblink.core.OutboundHttpClients.recordDirectConnectSuccess())
+      assertEquals(sel.select(target), java.util.List.of(Proxy.NO_PROXY))
+    finally
+      nebflow.neblink.core.OutboundHttpClients.recordDirectConnectSuccess()
+      prevProp match
+        case Some(v) => sys.props("nebflow.neblink.directConnect") = v
+        case None    => sys.props.remove("nebflow.neblink.directConnect")
+      ProxySelector.setDefault(prevDefault)
   }
 end LlmProxyRoutingSpec
