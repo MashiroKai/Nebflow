@@ -209,6 +209,13 @@ object AgentActor extends AgentCore with AgentSession:
         case Left(text) => Left(s"$clock\n$text")
         case Right(blocks) => Right(ContentBlock.Text(clock) :: blocks))
 
+  private val UserClockPrefixRegex =
+    """^<system-reminder>(?:Now|Current time): [^\n]*</system-reminder>\n""".r
+
+  /** Strip the single leading clock line attached by [[withUserClock]] (for token reminder lookup). */
+  private[agent] def stripUserClock(text: String): String =
+    UserClockPrefixRegex.replaceFirstIn(text, "")
+
   /**
    * issue #31 Fix D (2026-08-20)：把自身 barrier 状态快照进 agentRegistry，
    * 供 AgentControl list/status 展示——phantom slot（成员 hang / 停止失败时

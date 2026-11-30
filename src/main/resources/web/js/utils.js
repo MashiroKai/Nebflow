@@ -565,7 +565,9 @@ const RE_TODO_RESTORE = /TODOBLOCK(\d+)END/g;
 // 畸形/超长/空名 = 不匹配 = 原样字面透传（零解析豁免、零崩溃面）；占位符恢复与
 // MATHBLOCK 同构（marked 前提取、marked 后恢复；提取只在非代码段——RE_CODE_SPLIT
 // 奇偶分段内做，围栏/行内代码里的牌是代码内容，保持字面）。
-const RE_MSG_TOKEN_NAMED = /\{\{msg:([0-9a-f]{8})-(\d{6})\|([^{}\n|]{1,40})\}\}/g;
+const RE_MSG_TOKEN_NAMED = /^\{\{msg:([0-9a-f]{8})-(\d{6})\|([^{}\n|]{1,40})\}\}$/;
+const RE_MSG_TOKEN_BARE = /^\{\{msg:([0-9a-f]{8})-(\d{6})\}\}$/;
+const RE_MSG_TOKEN_ANY = /\{\{msg(?::(?:[^{}]|\{[^{}]*\})*|\|[^{}\n]*)\}\}/g;
 const RE_MSGTOKEN_RESTORE = /MSGTOKENBLOCK(\d+)END/g;
 const RE_IMG_TAG = /<img\b(?![^>]*\bclass=)/g;
 // mermaid-md batch: marked v12 emits fenced ```mermaid exactly as this shape
@@ -980,9 +982,20 @@ function _transformHumanFace(html, humanStream) {
  * 行内代码里的牌是代码内容，保持字面。store 缺席（理论不可达，防御）= 原样返回。
  */
 function protectMsgTokens(seg, store) {
-  if (!store || seg.indexOf('{{msg:') === -1) return seg;
-  return seg.replace(RE_MSG_TOKEN_NAMED, (m, sid8, seq, name) => {
-    store.push({ token: m, name });
+  if (!store || seg.indexOf('{{msg') === -1) return seg;
+  return seg.replace(RE_MSG_TOKEN_ANY, (m) => {
+    const exact = RE_MSG_TOKEN_NAMED.exec(m);
+    if (exact) {
+      store.push({ token: m, name: exact[3] });
+      return `MSGTOKENBLOCK${store.length - 1}END`;
+    }
+    if (RE_MSG_TOKEN_BARE.test(m)) return m;
+    const barIdx = m.indexOf('|');
+    if (barIdx === -1) return '';
+    let label = m.slice(barIdx + 1, -2).replace(/[{}]/g, '').replace(/\s+/g, ' ').trim();
+    if (!label) return '';
+    if (label.length > 40) label = label.slice(0, 40) + '…';
+    store.push({ invalid: true, name: label });
     return `MSGTOKENBLOCK${store.length - 1}END`;
   });
 }
@@ -1166,6 +1179,9 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
     html = html.replace(RE_MSGTOKEN_RESTORE, (m, idx) => {
       const tok = msgTokens[parseInt(idx, 10)];
       if (!tok) return m;
+      if (tok.invalid) {
+        return '<span class="msg-token-fallback" title="' + escapeHtml(tok.name) + '">' + escapeHtml(tok.name) + '</span>';
+      }
       return '<span class="msg-token-chip" data-msg-token="' + escapeHtml(tok.token)
         + '" role="button" tabindex="0" aria-label="' + escapeHtml(tok.name + ' · ' + t('chat.msgTokenChipHint'))
         + '" title="' + escapeHtml(t('chat.msgTokenChipHint')) + '">' + escapeHtml(tok.name) + '</span>';

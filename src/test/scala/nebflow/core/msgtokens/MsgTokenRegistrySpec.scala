@@ -327,4 +327,17 @@ class MsgTokenRegistrySpec extends CatsEffectSuite:
       yield ()
     }
   }
+
+  test("畸形占位牌 {{msg:未知|模型比较}} 判为 Attempt 并替换为显式标记，不原样透传") {
+    withRegistry() { (reg, _) =>
+      assert(MsgTokenRegistry.classifyInner("msg:未知|模型比较").isInstanceOf[MsgTokenRegistry.SpanShape.Attempt])
+      assert(MsgTokenRegistry.classifyInner("msg:unknown|foo").isInstanceOf[MsgTokenRegistry.SpanShape.Attempt])
+      for
+        out <- reg.resolveForAgent("{{msg:未知|模型比较}}如果只看我这边：我是 GPT。")
+        _ = assert(out.contains(MsgTokenRegistry.UnresolvedMarker), s"应替换为显式标记: $out")
+        _ = assert(out.contains("格式残缺"), s"应说明格式残缺: $out")
+        _ = assert(out.contains("如果只看我这边：我是 GPT。"), s"正文应保留: $out")
+      yield ()
+    }
+  }
 end MsgTokenRegistrySpec

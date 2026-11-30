@@ -495,11 +495,10 @@ object MsgTokenRegistry:
   private val AttemptMissingPrefix: Regex = """^\s*[0-9a-fA-F]{6,17}\s*[-–_]\s*\d{1,12}(?:\s*\|.*)?\s*$""".r
 
   /**
-   * 残缺尝试②：有 `msg:` 前缀但牌核残缺（坏 sid8 / 序号非 6 位 / 名非法 / 多余空格）。
-   * 尾部 `.*$` 必须保留：[[classifyInner]] 用 `Regex.matches`（整段匹配、隐式锚尾），
-   * 该判据是「前缀 + 牌核形状」的**形状检测**而非严格匹配。
+   * 残缺尝试②：有 `msg:` 前缀但牌核残缺（坏 sid8 / 占位词如 `未知` / 序号非 6 位 / 名非法 / 多余空格）。
+   * 只要以 `msg:` 开头且未命中 [[ExactInner]] / [[AttemptEmptyCore]]，即视为试图写牌而非普通模板。
    */
-  private val AttemptPrefixedBroken: Regex = """(?i)^\s*msg\s*:[^\n]*?[0-9a-zA-Z]{0,17}\s*[-–_]\s*\d.*$""".r
+  private val AttemptPrefixedBroken: Regex = """(?i)^\s*msg\s*:.*$""".r
 
   /** 残缺尝试③：只有 `msg:` 前缀、核心为空。 */
   private val AttemptEmptyCore: Regex = """(?i)^\s*msg\s*:\s*$""".r
