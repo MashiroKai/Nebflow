@@ -20,6 +20,31 @@ export function basenameOf(path) {
   return parts.length ? parts[parts.length - 1] : s;
 }
 
+/**
+ * 收藏条目的显示用短路径（仅显示层；身份键与存储不动——路径身份归一在
+ * bug/canvas-ask-file-binding 批）。
+ *
+ * 背景（作者反馈 2026-11-30 23:02，IMG_2117）：收藏页来源行此前原样渲染引擎
+ * 归一化后的扩展长度前缀绝对路径（`\\?\D:\…` 或其正斜杠落盘形 `//?/D:/…`），
+ * 前缀与盘符原样外露。显示规则（纯词法变换，无 IO）：
+ *   1) 剥扩展长度前缀（`\\?\` / `//?/`；`\\?\UNC\server\share` 还原为
+ *      `\\server\share`）；
+ *   2) 统一显示分隔符为 `/`（显示形态，不改身份）；
+ *   3) 数据根内条目（路径含 `/projects/<proj>/` 段）折叠为 `projects/<proj>/…`
+ *      相对形，不外露盘符与数据根绝对前缀；
+ *   4) 其余路径剥前缀后原样（无 projects 段时不造相对形）。
+ * 完整原始路径仍经 title 属性 / 悬浮 / 长按可读（收藏页 .cfp-path-tooltip）。
+ * @param {string} path @returns {string} 展示文案
+ */
+export function displayPath(path) {
+  let p = String(path || '');
+  if (/^\\\\\?\\UNC\\/i.test(p)) p = `\\\\${p.slice(8)}`;
+  else p = p.replace(/^\\\\\?\\/, '').replace(/^\/\/\?\//, '');
+  p = p.replace(/[\\/]+/g, '/');
+  const m = p.match(/\/projects\/(.+)$/);
+  return m ? `projects/${m[1]}` : p;
+}
+
 function favKeyOf(path) {
   const key = canonicalFileKey(path, '');
   if (key) return key;

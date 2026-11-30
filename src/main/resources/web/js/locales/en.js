@@ -783,6 +783,8 @@ export default {
   'contacts.createGroupTitle': 'Start a group chat',
   // Unified-panel batch (2026-11-06): label for the top-left back round button.
   'contacts.back': 'Back',
+  // Panel-header single-source batch (2026-11-30): shared factory back label.
+  'nav.back': 'Back',
   'contacts.createGroupName': 'Group name',
   // Create-group panel skeleton, 4 sections (2026-09-16 visual rework): input
   // placeholder example / list section label / empty-state guidance. Landed in
@@ -2395,7 +2397,6 @@ export default {
   'canvas.fav.open': 'Favorites',
   'canvas.favPage.open': 'Open favorites',
   'canvas.favPage.title': 'Favorites',
-  'canvas.favPage.back': 'Back',
   'canvas.favPage.search': 'Search favorites',
   'canvas.favPage.empty': 'No favorites yet. Tap the star at the top of a document to save it.',
   'canvas.favPage.noMatch': 'No matching favorites',

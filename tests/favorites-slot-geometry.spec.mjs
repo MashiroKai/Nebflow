@@ -27,7 +27,13 @@ try {
         if (name === 'favorites') {
           assert.equal(await s.page.locator('#panel-favorites .cfp-search-input').evaluate(el => el === document.activeElement), true, 'desktop focus enters search');
           assert.equal(await s.page.locator('#panel-favorites .cfp-search-input').getAttribute('placeholder'), '搜索收藏');
-          assert.equal(await s.page.locator('#panel-favorites .cfp-title').evaluate(el => getComputedStyle(el).textAlign), 'left');
+          // 手机面板顶栏单源批（2026-11-30）：侧栏头 = panel-header/panel-title 共享族，
+          // 对齐语义 = 与消息面板同一类 ⇒ 同一计算排印（不再是自建 .cfp-title 的 text-align:left）。
+          const titles = await s.page.evaluate(() => ({
+            favorites: getComputedStyle(document.querySelector('#panel-favorites .panel-title')).textAlign,
+            messages: getComputedStyle(document.querySelector('#panel-messages .panel-title')).textAlign,
+          }));
+          assert.equal(titles.favorites, titles.messages, 'favorites title aligns with the shared panel-title family');
         }
         const geometry = await s.page.evaluate((sel) => {
           const r = document.querySelector(sel).getBoundingClientRect();
@@ -41,7 +47,7 @@ try {
       }
       assert.deepEqual(rects[1], rects[0]); assert.deepEqual(rects[2], rects[0]);
       assert.equal(await s.page.locator('#canvas-fav-section').count(), 0, 'legacy compact favorites removed');
-      assert.equal(await s.page.locator('#panel-favorites .cfp-back').count(), 0, 'desktop has no back button');
+      assert.equal(await s.page.locator('#panel-favorites .mobile-back-btn').count(), 0, 'desktop has no back button');
     } finally { await s.close(); }
   }
   for (const width of [375, 390]) {
@@ -56,7 +62,7 @@ try {
       await entry.focus(); await entry.click();
       await s.page.waitForSelector('#canvas-fav-page.is-open .cfp-row');
       await settle(s.page, 100);
-      assert.equal(await s.page.locator('#canvas-fav-page .cfp-back').evaluate(el => el === document.activeElement), true, 'focus enters page');
+      assert.equal(await s.page.locator('#canvas-fav-page .mobile-back-btn').evaluate(el => el === document.activeElement), true, 'focus enters page');
       const geom = await s.page.evaluate(() => {
         const page = document.querySelector('#canvas-fav-page');
         const row = page.querySelector('.cfp-row');
@@ -72,7 +78,7 @@ try {
       assert.equal(await s.page.locator('#canvas-fav-page').count(), 0);
       assert.equal(await entry.evaluate(el => el === document.activeElement), true, 'focus restored on Escape');
       await entry.click(); await s.page.waitForSelector('#canvas-fav-page.is-open');
-      await s.page.click('#canvas-fav-page .cfp-back');
+      await s.page.click('#canvas-fav-page .mobile-back-btn');
       assert.equal(await entry.evaluate(el => el === document.activeElement), true, 'focus restored on back');
     } finally { await s.close(); }
   }

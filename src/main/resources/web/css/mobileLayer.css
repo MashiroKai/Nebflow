@@ -914,7 +914,13 @@ body.mobile-layer .mobile-panel-capsule {
   top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
   left: 50%;
   transform: translateX(-50%);
-  height: var(--band-d, 48px);
+  /* 无截断（mobile-no-truncate 批 2026-11-30，标准参照 = 个人主页）：固定高
+     会把长页名竖向裁掉 —— 下限 48 档 + 两行上限配可滚轴（铁律 9 合法档：
+     高度上限必配滚动，禁静默裁切）；短名（个人主页/项目/收藏…）几何零变化。 */
+  min-height: var(--band-d, 48px);
+  max-height: calc(var(--band-d, 48px) * 2);
+  overflow-y: auto;
+  scrollbar-width: none;
   max-width: calc(100% - 160px);
   padding: 0 var(--ds-space-4);
   border-radius: var(--ds-radius-pill);
@@ -925,6 +931,7 @@ body.mobile-layer .mobile-panel-capsule {
   overflow-wrap: anywhere;
   pointer-events: none;
 }
+body.mobile-layer .mobile-panel-capsule::-webkit-scrollbar { display: none; }
 body.mobile-layer .mobile-panel-actions {
   position: absolute;
   top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
@@ -3465,9 +3472,10 @@ body.mobile-layer #mobile-pages .team-card-title {
   gap: var(--ds-space-1h);
 }
 body.mobile-layer #mobile-pages .project-card-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* 无截断受规面（check-no-truncate-faces F2；作者令 2026-11-30 23:02/23:47
+     标准参照 = 个人主页）：卡名不省略、不裁切 —— 长名换行增高。 */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 body.mobile-layer #mobile-pages .team-card-summary {
   font-size: var(--mfs-sub);
@@ -3484,9 +3492,19 @@ body.mobile-layer #mobile-pages .project-field {
   min-width: 0;
 }
 body.mobile-layer #mobile-pages .project-field-value {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* 无截断受规面（check-no-truncate-faces F1；IMG_2118：项目卡「描述」被
+     省略号截断，作者令 2026-11-30 23:02，标准参照 = 个人主页「标签左 /
+     完整值右、长值换行」）：值不省略、不裁切 —— 换行增高；占满标签右侧
+     余宽（与桌面 .project-desc-row 值槽同一机制），编辑钮保持右置。
+     白空间/溢出/省略三通道显式翻到「不截断」档：桌面基规则
+     （projectPanel.css .project-field-value 的 nowrap+hidden+ellipsis）
+     不再能级联穿透手机卡面。 */
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
 
