@@ -601,9 +601,16 @@ final class NeblinkRelayTunnel(
                                      val heldMs = System.currentTimeMillis() - startedAtMs
                                      val streakBefore = shortLivedStreak.get()
                                      val next = NeblinkRelayTunnel.nextAttemptAfterDrop(attempt, heldMs, streakBefore)
-                                     if heldMs >= NeblinkRelayTunnel.StableConnectionMs then shortLivedStreak.set(0)
-                                     else shortLivedStreak.incrementAndGet()
-                                     logger
+                                     val restoreLog =
+                                       if heldMs >= NeblinkRelayTunnel.StableConnectionMs then
+                                         shortLivedStreak.set(0)
+                                         if OutboundHttpClients.recordDirectConnectSuccess() then
+                                           logger.info("[proxy-fallback] channel=neblink restored direct connect")
+                                         else IO.unit
+                                       else
+                                         shortLivedStreak.incrementAndGet()
+                                         IO.unit
+                                     restoreLog *> logger
                                        .info(
                                          s"Relay tunnel disconnected after ${heldMs / 1000}s, reconnecting (step $next, short-lived streak $streakBefore)..."
                                        )
@@ -619,7 +626,15 @@ final class NeblinkRelayTunnel(
                              val failure = RelayTunnelDiagnostics.describe(e)
                              if failure.authRejected then handleAuthRejection(failure, attempt)
                              else
-                               logger.warn(s"Relay tunnel error: ${failure.summary}").flatMap { _ =>
+                               val probeUri = scala.util.Try(URI.create(url)).toOption
+                               val fallbackLog =
+                                 OutboundHttpClients.recordDirectConnectFailure(probeUri, e) match
+                                   case Some(ev) =>
+                                     logger.warn(
+                                       s"[proxy-fallback] channel=${ev.channel} host=${nebflow.shared.DirectProxyFallback.sanitizeHost(probeUri)} switched to system proxy after ${ev.streak} consecutive connect failures (reason=${ev.reason}, cooldownSec=${ev.cooldownSec})"
+                                     )
+                                   case None => IO.unit
+                               fallbackLog *> logger.warn(s"Relay tunnel error: ${failure.summary}").flatMap { _ =>
                                  if running.get() then connectLoop(attempt + 1) else IO.unit
                                }
                            }
@@ -789,7 +804,7 @@ final class NeblinkRelayTunnel(
         val client = HttpClient
           .newBuilder()
           .version(HttpClient.Version.HTTP_1_1)
-          .proxy(java.net.ProxySelector.of(null)) // bypass system proxy
+          .proxy(OutboundHttpClients.directOrFallbackProxySelector)
           .connectTimeout(java.time.Duration.ofSeconds(15))
           .build()
         // v1.3（契约 2.15）：portal-v2 能力协商 offer。总闸关（NEBLINK_PORTAL_V2

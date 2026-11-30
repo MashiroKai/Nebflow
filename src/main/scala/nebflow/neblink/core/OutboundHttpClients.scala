@@ -1,7 +1,10 @@
 package nebflow.neblink.core
 
 import nebflow.neblink.relay.*
+import nebflow.shared.{Defaults, DirectProxyFallback}
 
+import java.io.IOException
+import java.net.{Proxy, ProxySelector, SocketAddress, URI}
 import java.net.http.HttpClient
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
@@ -79,13 +82,48 @@ object OutboundHttpClients:
    */
   private[neblink] def constructedClients: Long = constructionCount.get()
 
+  private[neblink] val neblinkProxyFallback = new DirectProxyFallback(
+    channel = "neblink",
+    enabledFn = () => Defaults.NeblinkProxyFallback
+  )
+
+  private[nebflow] def recordDirectConnectSuccess(): Boolean =
+    neblinkProxyFallback.recordSuccess()
+
+  private[nebflow] def recordDirectConnectFailure(
+    probeUri: Option[URI],
+    err: Throwable
+  ): Option[DirectProxyFallback.Activated] =
+    neblinkProxyFallback.recordFailure(
+      err,
+      DirectProxyFallback.hasSystemProxy(ProxySelector.getDefault(), probeUri)
+    )
+
+  /**
+   * 动态直连/系统代理选择器：
+   * 默认（`NeblinkDirectConnect = true` 且未触发回退）返回 `NO_PROXY`（保持原有直连行为）；
+   * 当 `NeblinkDirectConnect = false` 或连续直连建连失败触发回退时，委托 `ProxySelector.getDefault()`。
+   */
+  val directOrFallbackProxySelector: ProxySelector = new ProxySelector:
+    override def select(uri: URI): java.util.List[Proxy] =
+      if Defaults.NeblinkDirectConnect && !neblinkProxyFallback.isFallbackActive then
+        java.util.List.of(Proxy.NO_PROXY)
+      else
+        Option(ProxySelector.getDefault()) match
+          case Some(sel) if !sel.eq(this) => sel.select(uri)
+          case _ => java.util.List.of(Proxy.NO_PROXY)
+
+    override def connectFailed(uri: URI, sa: SocketAddress, ioe: IOException): Unit =
+      if !Defaults.NeblinkDirectConnect || neblinkProxyFallback.isFallbackActive then
+        Option(ProxySelector.getDefault()).filterNot(_.eq(this)).foreach(_.connectFailed(uri, sa, ioe))
+
   private def build(policy: Policy): HttpClient =
     policy match
       case Policy.Direct15s =>
         HttpClient
           .newBuilder()
           .version(HttpClient.Version.HTTP_1_1)
-          .proxy(java.net.ProxySelector.of(null))
+          .proxy(directOrFallbackProxySelector)
           .connectTimeout(Duration.ofSeconds(15))
           .build()
       case Policy.SystemProxy10s =>
