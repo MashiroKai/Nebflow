@@ -722,16 +722,16 @@ class AnthropicAdapter(
     // thinking-config 批（2026-10-28）+ protocol-compat 批（2026-11-01）：
     // wire 翻译单点——按能力类发参数/省略键/显式关态（[[wireThinkingFragment]]）。
     val withThinking = withTools.deepMerge(wireThinkingFragment(params))
-    val body = (params.sessionId, params.agentId) match
-      case (Some(sid), Some(aid)) =>
-        withThinking.deepMerge(
-          Json.obj(
-            "metadata" -> Json.obj("session_id" -> sid.asJson, "agent_id" -> aid.asJson)
-          )
-        )
-      case (Some(sid), _) => withThinking.deepMerge(Json.obj("metadata" -> Json.obj("session_id" -> sid.asJson)))
-      case (_, Some(aid)) => withThinking.deepMerge(Json.obj("metadata" -> Json.obj("agent_id" -> aid.asJson)))
-      case _ => withThinking
+    val userIdOpt = SessionIdWire.normalize(params.sessionId).map(SessionIdWire.anthropicUserIdJson(_))
+    val metadataFields: List[(String, Json)] = List(
+      userIdOpt.map("user_id" -> _.asJson),
+      params.sessionId.map("session_id" -> _.asJson),
+      params.agentId.map("agent_id" -> _.asJson)
+    ).flatten
+    val body =
+      if metadataFields.nonEmpty then
+        withThinking.deepMerge(Json.obj("metadata" -> Json.obj(metadataFields*)))
+      else withThinking
     // 可归因观测（cache-warmup 批）：最终 wire 装配点采指纹（辅助面 sessionId=None
     // 在 observeWire 内零采集；指纹无正文，见 [[CacheAttribution]]）。
     CacheAttribution.observeWire("anthropic", params, providerId, persisted, ephemeralWire)
@@ -769,10 +769,14 @@ class AnthropicAdapter(
    * 本请求的头装配（唯一一点 = [[HttpHeaders]]）：引擎缺省（含必带 UA）+
    * provider 级覆盖 + anthropic 面协议头。auth 头也经这里，保证"改头只改一处"。
    */
-  private def applyHeaders[B](req: sttp.client4.Request[B]): sttp.client4.Request[B] =
+  private def applyHeaders[B](
+    req: sttp.client4.Request[B],
+    sessionId: Option[String]
+  ): sttp.client4.Request[B] =
     HttpHeaders.applyTo(
       req.header("x-api-key", apiKey).header("anthropic-version", "2023-06-01"),
-      providerHeaders
+      providerHeaders,
+      sessionId
     )
 
   /**
@@ -791,7 +795,8 @@ class AnthropicAdapter(
           basicRequest
             .post(uri"$endpoint")
             .contentType("application/json")
-            .body(bodyStr)
+            .body(bodyStr),
+          p.sessionId
         )
 
         backend.send(request).flatMap { response =>
@@ -935,7 +940,8 @@ class AnthropicAdapter(
               basicRequest
                 .post(uri"$endpoint")
                 .contentType("application/json")
-                .body(bodyStr)
+                .body(bodyStr),
+              p.sessionId
             ).response(asStreamUnsafe(Fs2Streams[IO])).readTimeout(Defaults.LlmReadTimeoutSec.seconds)
 
             // Hard-recovery P1: per-attempt backend when provided (per-request

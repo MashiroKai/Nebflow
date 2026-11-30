@@ -46,20 +46,29 @@ object HttpHeaders:
     List("user-agent" -> defaultUserAgent, "accept" -> "application/json")
 
   /**
-   * 合并引擎缺省 + provider 覆盖。返回**已归一化**的头列表（全小写键、
+   * 合并引擎缺省 + 可选会话头 + provider 覆盖。返回**已归一化**的头列表（全小写键、
    * 保留 provider 的大小写写法作展示值不影响语义）。
    */
-  def merge(providerHeaders: Option[Map[String, String]]): List[(String, String)] =
+  def merge(
+    providerHeaders: Option[Map[String, String]],
+    sessionId: Option[String] = None
+  ): List[(String, String)] =
+    val sessionHeader = SessionIdWire.normalize(sessionId).map("x-session-id" -> _)
+    val baseDefaults = defaults ++ sessionHeader
     val overrides = providerHeaders.getOrElse(Map.empty).toList.filter { case (k, v) =>
       k != null && k.trim.nonEmpty && v != null
     }
     val overrideKeys = overrides.map { case (k, _) => k.trim.toLowerCase }.toSet
-    val base = defaults.filterNot { case (k, _) => overrideKeys.contains(k) }
+    val base = baseDefaults.filterNot { case (k, _) => overrideKeys.contains(k) }
     base ++ overrides.map { case (k, v) => (k.trim, v) }
 
   /** 把装配好的头贴到请求上（唯一的落地点）。 */
-  def applyTo[B](req: Request[B], providerHeaders: Option[Map[String, String]]): Request[B] =
-    merge(providerHeaders).foldLeft(req)((r, kv) => r.header(kv._1, kv._2, replaceExisting = true))
+  def applyTo[B](
+    req: Request[B],
+    providerHeaders: Option[Map[String, String]],
+    sessionId: Option[String] = None
+  ): Request[B] =
+    merge(providerHeaders, sessionId).foldLeft(req)((r, kv) => r.header(kv._1, kv._2, replaceExisting = true))
 
   /**
    * WAF/边缘拦截判据（诊断用）：403/429 且响应体带云厂商边缘签名。

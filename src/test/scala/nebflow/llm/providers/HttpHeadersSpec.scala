@@ -45,4 +45,28 @@ class HttpHeadersSpec extends FunSuite:
     assert(!HttpHeaders.isEdgeBlock(403, """{"error":{"message":"permission denied"}}"""))
     assertEquals(HttpHeaders.edgeBlockHint(200, ""), "")
   }
+
+  test("H5: sessionId injects x-session-id as pure normalized UUID without disturbing custom headers") {
+    val uuid = "d7c3cb54-dd90-4f3f-bbf6-e7898c425cff"
+    val mergedUuid = HttpHeaders.merge(Some(Map("X-Custom" -> "v1")), Some(uuid)).toMap
+    assertEquals(mergedUuid.get("x-session-id"), Some(uuid))
+    assertEquals(mergedUuid.get("X-Custom"), Some("v1"))
+    assert(mergedUuid.get("user-agent").exists(_.startsWith("stand/")))
+    assertEquals(mergedUuid.get("accept"), Some("application/json"))
+
+    val mergedDelegate = HttpHeaders.merge(None, Some("delegate-nebflow-88c4d96a")).toMap
+    val expectedDelegateUuid = SessionIdWire.normalize(Some("delegate-nebflow-88c4d96a"))
+    assert(expectedDelegateUuid.isDefined)
+    assertEquals(mergedDelegate.get("x-session-id"), expectedDelegateUuid)
+
+    // Auxiliary or empty sessionId does not inject x-session-id
+    assertEquals(HttpHeaders.merge(None, None).toMap.get("x-session-id"), None)
+    assertEquals(HttpHeaders.merge(None, Some("health-check")).toMap.get("x-session-id"), None)
+
+    // Provider headers override x-session-id case-insensitively without duplicates
+    val overridden = HttpHeaders.merge(Some(Map("X-Session-Id" -> "override-val")), Some(uuid))
+    val sessionHeaders = overridden.filter { case (k, _) => k.equalsIgnoreCase("x-session-id") }
+    assertEquals(sessionHeaders.size, 1)
+    assertEquals(sessionHeaders.head._2, "override-val")
+  }
 end HttpHeadersSpec

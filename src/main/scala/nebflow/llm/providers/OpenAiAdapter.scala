@@ -116,8 +116,8 @@ class OpenAiAdapter(
   private[providers] def withCacheKey(body: Json, p: SendMessageParams): Json =
     if !promptCacheKey then body
     else
-      p.sessionId.filter(_.nonEmpty) match
-        case Some(sid) => body.deepMerge(Json.obj("prompt_cache_key" -> sid.asJson))
+      SessionIdWire.normalize(p.sessionId) match
+        case Some(uuid) => body.deepMerge(Json.obj("prompt_cache_key" -> uuid.asJson))
         case None => body
 
   /** Build a stable system prefix containing instructions and route identity. */
@@ -408,9 +408,12 @@ class OpenAiAdapter(
       .orElse(message.downField("thinking").as[String].toOption)
       .exists(_.trim.nonEmpty)
 
-  /** 头装配唯一一点（[[HttpHeaders]]）：引擎缺省（含必带 UA）+ provider 覆盖。 */
-  private def applyHeaders[B](req: sttp.client4.Request[B]): sttp.client4.Request[B] =
-    HttpHeaders.applyTo(req.header("Authorization", s"Bearer $apiKey"), providerHeaders)
+  /** 头装配唯一一点（[[HttpHeaders]]）：引擎缺省（含必带 UA）+ 会话头 + provider 覆盖。 */
+  private def applyHeaders[B](
+    req: sttp.client4.Request[B],
+    sessionId: Option[String]
+  ): sttp.client4.Request[B] =
+    HttpHeaders.applyTo(req.header("Authorization", s"Bearer $apiKey"), providerHeaders, sessionId)
 
   /** 形状类失败：带 provider/model + 请求形状 + 响应形状的 HttpError（同 anthropic 面口径）。 */
   private def wireError(status: Int, body: String, params: SendMessageParams): sttp.client4.HttpError[String] =
@@ -476,7 +479,8 @@ class OpenAiAdapter(
         basicRequest
           .post(uri"$endpoint")
           .contentType("application/json")
-          .body(bodyWithMetadata.noSpaces)
+          .body(bodyWithMetadata.noSpaces),
+        p.sessionId
       ).readTimeout(Defaults.LlmReadTimeoutSec.seconds)
       IO.delay(logSearchInjection(p)) *>
         backend.send(request).flatMap { response =>
@@ -652,7 +656,8 @@ class OpenAiAdapter(
             basicRequest
               .post(uri"$endpoint")
               .contentType("application/json")
-              .body(bodyWithMetadata.noSpaces)
+              .body(bodyWithMetadata.noSpaces),
+            p.sessionId
           ).response(asStreamUnsafe(Fs2Streams[IO])).readTimeout(Defaults.LlmReadTimeoutSec.seconds)
 
           // Hard-recovery P1: per-attempt backend when provided (per-request
