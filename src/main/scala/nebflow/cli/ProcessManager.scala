@@ -27,6 +27,18 @@ object ProcessManager:
     if os.exists(pidFile) then os.remove(pidFile)
     PidMeta.remove()
 
+  /**
+   * 归属校验的清账（pid-file 盲停批 2026-12-01 · #3606 阶段二）：只在 `.pid`
+   * 记的是自己时才删。`.pid` 是每根单槽文件、writePid 无条件覆写——同根异口的
+   * 第二实例 boot 可以覆写台账，随后它的退出 `guarantee(removePid)` 会把
+   * **别人**的台账整条删掉（#3605 事故窗口 `.pid` 消失的候选机制）。退出面
+   * 永不无条件删账：空账或他人账一律不动（留证据给 stop/status 的如实改口）。
+   */
+  def removePidIfSelf(selfPid: Long): Unit =
+    readPid() match
+      case Some(p) if p == selfPid => removePid()
+      case _ => ()
+
   def isRunning(pid: Long): Boolean =
     java.lang.ProcessHandle.of(pid).map(_.isAlive).orElse(false)
 
@@ -67,7 +79,13 @@ object ProcessManager:
      */
     homeSweep: () => List[Long] = () => ProcessManager.sweepHomeJars(),
     /** 残留扫描的等待预算（进程退出可能滞后于 pid 死亡）。 */
-    sweepWaitMs: Long = 5_000L
+    sweepWaitMs: Long = 5_000L,
+    /**
+     * 端口→监听 PID 反查（pid-file 盲停批 2026-12-01）：台账缺失/过期时按端口
+     * 找在役实例的证据腿。生产默认走 [[StopSupport.pidListeningOn]]（Windows =
+     * netstat -ano 反查，POSIX = lsof -t）；spec 注入即零真实进程依赖。
+     */
+    pidListeningOn: Int => Option[Long] = port => StopSupport.pidListeningOn(port)
   )
 
   /**
@@ -127,7 +145,13 @@ object ProcessManager:
   val ProtectedPorts: List[Int] = List(8080, 8097)
 
   /**
-   * The hardened stop face — four pieces, in order:
+   * The hardened stop face — five pieces, in order:
+   *   0. ledger verdict (pid-file 盲停批 2026-12-01 · #3606 阶段二)：台账缺失/
+   *      过期不再静默报 NotRunning——按端口反查监听者：确认是本实例（命令行含
+   *      nebflow.Main 且带对应 --port/根）⇒ 走既有温和停止链；端口被人占且
+   *      无法证明归属 ⇒ 如实拒绝（fail-closed，零信号）；登记过期但端口仍被占
+   *      ⇒ 拒绝清账（防 isRunning 假阴性误删活账）。登记缺失 + 端口无人监听
+   *      才是真「没在跑」——两种「找不到实例」从此分开说。
    *   1. pid identity check (NebflowMarkers; anything else = refuse, zero
    *      signal) — EXCEPT the command-line-unreadable case, which now runs
    *      the degraded identity chain ([[DegradedIdentity]], 新设备首用批
@@ -147,20 +171,67 @@ object ProcessManager:
    *   4. non-zero exit on refusal/failure is the caller's mapping (StopCommand)
    */
   def stopHardened(opts: StopOptions, deps: StopDeps = StopDeps()): IO[StopOutcome] =
-    IO
-      .blocking {
-        readPid() match
-          case None =>
-            Left(StopOutcome.NotRunning)
-          case Some(pid) if !deps.isRunning(pid) =>
-            // Stale pid file — idempotent cleanup, still "not running" success.
-            removePid()
-            Left(StopOutcome.NotRunning)
-          case Some(pid) => Right(pid)
-      }
-      .flatMap {
-        case Left(early) => IO.pure(early)
-        case Right(pid) =>
+    resolveGatewayPort(deps).flatMap { portOpt =>
+      IO
+        .blocking {
+          val recorded = readPid()
+          val recordedAlive = recorded.exists(deps.isRunning)
+          // 端口反查只在台账缺失/过期时才跑（活的在途账保持零探测快路径）；
+          // 排除调用方自身 pid（stop CLI 自己从不监听网关口，防御性过滤）。
+          val listener =
+            if recordedAlive then None
+            else
+              portOpt.flatMap { p =>
+                deps.pidListeningOn(p).filter(_ != java.lang.ProcessHandle.current().pid())
+              }
+          val listenerCmd = listener.flatMap(deps.readCmd)
+          // 显式期望类型：Right(pid)/Left(...) 各臂的 lub 会被 Scala 3 退化成
+          // Either[Any, Any]（Right[Nothing, Long] ⊔ Left[StopOutcome, Nothing]），
+          // 下游 `case Right(pid)` 的 pid 就成 Any——ascription 是单一修复点。
+          val verdict: Either[StopOutcome, Long] = ledgerVerdict(
+            recorded = recorded,
+            recordedAlive = recordedAlive,
+            port = portOpt,
+            listener = listener,
+            listenerCmd = listenerCmd,
+            dataRoot = PathUtil.dataRoot.toString
+          ) match
+            case LedgerVerdict.Ours(pid) => Right(pid)
+            case LedgerVerdict.CleanableStale(_) =>
+              // Stale pid file — idempotent cleanup, still "not running" success.
+              removePid()
+              Left(StopOutcome.NotRunning)
+            case LedgerVerdict.StaleButPortServed(pid, p) =>
+              Left(
+                StopOutcome.Failed(
+                  s"recorded pid $pid is dead but port $p is still served by another process — pid ledger " +
+                    s"cleanup refused; identify the listener first (netstat -ano | findstr :$p), then re-run"
+                )
+              )
+            case LedgerVerdict.NoListener =>
+              // 登记缺失 + 端口无人监听 = 真「没在跑」（幂等成功面，语义不变）。
+              Left(StopOutcome.NotRunning)
+            case LedgerVerdict.ForeignListener(p, lpid, cmd) =>
+              // ForeignListener 恒带可读命令行（不可证的外人走 UnverifiedListener）
+              val detail = s"command: ${StaleProcessGuard.truncate(cmd)}"
+              Left(
+                StopOutcome.Refused(
+                  s"the pid ledger (<root>/.pid) is missing but port $p is served by pid $lpid which is NOT a " +
+                    s"verified ${nebflow.shared.Branding.productName} instance ($detail) — refusing, no signal"
+                )
+              )
+            case LedgerVerdict.UnverifiedListener(p, lpid, why) =>
+              Left(
+                StopOutcome.Refused(
+                  s"the pid ledger is missing and port $p is served by pid $lpid that cannot be verified as " +
+                    s"this instance ($why) — refusing, no signal; restore the ledger or stop it from its own face"
+                )
+              )
+          verdict
+        }
+        .flatMap {
+          case Left(early) => IO.pure(early)
+          case Right(pid) =>
           deps.readCmd(pid) match
             case Some(cmd) if StaleProcessGuard.isNebflowCommandLine(cmd) =>
               homeGate(pid, Some(cmd), deps) match
@@ -174,7 +245,89 @@ object ProcessManager:
               homeGate(pid, None, deps) match
                 case Some(refusal) => IO.pure(StopOutcome.Refused(refusal))
                 case None => degradedOutcome(pid, opts, deps)
-      }
+        }
+    }
+
+  /**
+   * 台账×端口反查的六态裁决（pid-file 盲停批 2026-12-01 · #3606 阶段二）。
+   * 纯类型：六个分支一一对应 spec 的六条测试，也是「两种『没找到实例』」
+   * 分开口径的单一来源——CleanableStale（登记过期、端口没人接盘）与
+   * NoListener（登记缺失且端口无人监听）都是幂等 NotRunning，其余三态
+   * （StaleButPortServed / ForeignListener / UnverifiedListener）一律零信号。
+   */
+  private[cli] sealed trait LedgerVerdict
+  private[cli] object LedgerVerdict:
+    /** 台账活账，或端口反查命中且归属可证 ⇒ 走既有温和停止链。 */
+    final case class Ours(pid: Long) extends LedgerVerdict
+    /** 登记过期、端口无人接盘 ⇒ 清账 + NotRunning（幂等，语义不变）。 */
+    final case class CleanableStale(pid: Long) extends LedgerVerdict
+    /** 登记过期但端口仍被占 ⇒ 拒绝清账（防 isRunning 假阴性误删活账）。 */
+    final case class StaleButPortServed(pid: Long, port: Int) extends LedgerVerdict
+    /** 登记缺失 + 端口无人监听 = 真「没在跑」。 */
+    case object NoListener extends LedgerVerdict
+    /** 无账 + 端口被可读命令行的外人占着 ⇒ fail-closed 拒绝。 */
+    final case class ForeignListener(port: Int, pid: Long, cmd: String) extends LedgerVerdict
+    /** 无账 + 端口被占但归属无法证明（命令行读不到）⇒ fail-closed 拒绝。 */
+    final case class UnverifiedListener(port: Int, pid: Long, why: String) extends LedgerVerdict
+
+  /**
+   * 六态分类的纯函数（零 IO，spec 直测）：输入全部来自 stopHardened 的注入面。
+   * 判序：活账快路径 → 端口证据（可证归属 ⇒ 兜底温和链；不可证 ⇒ 有账拒清、
+   * 无账拒停）→ 端口空 ⇒ 有账清账、无账如实 NotRunning。listener 有值时
+   * port 必有值（stopHardened 的反查只在 portOpt.flatMap 里发生）。
+   */
+  private[cli] def ledgerVerdict(
+    recorded: Option[Long],
+    recordedAlive: Boolean,
+    port: Option[Int],
+    listener: Option[Long],
+    listenerCmd: Option[String],
+    dataRoot: String
+  ): LedgerVerdict =
+    if recordedAlive then LedgerVerdict.Ours(recorded.get)
+    else
+      port match
+        case None =>
+          // 反查只在 stopHardened 的 portOpt.flatMap 里发生 ⇒ port=None 时
+          // listener 必为 None；分穷尽式仍显式处理（构造不变式不进类型）。
+          recorded match
+            case Some(pid) => LedgerVerdict.CleanableStale(pid)
+            case None      => LedgerVerdict.NoListener
+        case Some(p) =>
+          listener match
+            case Some(lpid) =>
+              listenerCmd match
+                case Some(cmd) if listenerVerifiedOurs(cmd, port, dataRoot) =>
+                  LedgerVerdict.Ours(lpid)
+                case Some(cmd) =>
+                  recorded match
+                    case Some(pid) => LedgerVerdict.StaleButPortServed(pid, p)
+                    case None      => LedgerVerdict.ForeignListener(p, lpid, cmd)
+                case None =>
+                  recorded match
+                    case Some(pid) => LedgerVerdict.StaleButPortServed(pid, p)
+                    case None =>
+                      LedgerVerdict.UnverifiedListener(
+                        p,
+                        lpid,
+                        "command line unreadable (Windows foreign-pid shape or hardened sandbox)"
+                      )
+            case None =>
+              recorded match
+                case Some(pid) => LedgerVerdict.CleanableStale(pid)
+                case None      => LedgerVerdict.NoListener
+
+  /**
+   * 端口反查命中者的归属谓词：命令行含 nebflow.Main 且带与端口对应的
+   * `--port`（两种拼写）或出现本根路径。这只回答「值不值得走进温和停止链」
+   * ——精确 home 归属仍由链上的 homeGate 负责。fail-closed：无端口上下文时
+   * 只剩根路径腿；命令行读不到在 ledgerVerdict 里直接落 Unverified。
+   */
+  private[cli] def listenerVerifiedOurs(cmd: String, port: Option[Int], dataRoot: String): Boolean =
+    val portMatches = port match
+      case Some(p) => cmd.contains(s"--port $p") || cmd.contains(s"--port=$p")
+      case None    => false
+    cmd.contains("nebflow.Main") && (portMatches || cmd.contains(dataRoot))
 
   /**
    * home 归属门（隔离实例误伤批 2026-11-04 §1）：目标 pid 的有效 home 必须先证明是
