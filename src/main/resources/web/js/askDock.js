@@ -220,7 +220,7 @@ const ICONS = {
     ]),
 };
 
-/** @type {Map<string, {sid: string, fileName: string, msgs: Array<{role: string, text: string}>, stateSent: boolean, unread: boolean, busy?: boolean, recoveryUnknown?: boolean, askBufferedText?: string, lastFrameAt?: number, mailAddress?: string, turn?: object|null, handoff?: {ok: boolean, task: string, paths: Array<string>, reason: string, expected: string, summary: string, error: string}|null}>} */
+/** @type {Map<string, {sid: string, absPath?: string, fileName: string, msgs: Array<{role: string, text: string}>, stateSent: boolean, bound?: boolean, openPromise?: Promise<boolean>|null, unread: boolean, busy?: boolean, recoveryUnknown?: boolean, askBufferedText?: string, lastFrameAt?: number, mailAddress?: string, turn?: object|null, handoff?: {ok: boolean, task: string, paths: Array<string>, reason: string, expected: string, summary: string, error: string}|null}>} */
 const sessions = new Map(); // key: absPath
 let el = null; // 组件内部节点引用 { fab, dock, col, colwrap, inputRow, resize, input, send, stop }（建一次，跨宿主迁移复用）
 let root = null; // 组件宿主元素 <nf-ask-dock>（迁移时搬它）
@@ -380,9 +380,12 @@ async function sessionFor(absPath, fileName) {
     const sid = await ensureSid(absPath);
     s = {
       sid,
-      fileName: fileName || absPath.split('/').pop() || absPath,
+      absPath,
+      fileName: fileName || absPath.split(/[/\\]/).pop() || absPath,
       msgs: loadPersisted(sid) || [],
       stateSent: false,
+      bound: false,
+      openPromise: null,
       unread: false,
       // ask-scope 批（2026-11-18）：本会话最近一次转交事实（面板状态行数据面）。
       // 会话内事实（非持久语义——服务端才是转交权威；重载后面板不再自称「已转交」）。
@@ -463,6 +466,7 @@ function buildDialog() {
     activeSession,
     canSubmit: () => !!currentFile && isAskableFile(currentFile),
     ensureSession: () => ensureActiveSession(),
+    mediaKey: (s) => (s && (s.absPath || s.sid)) || '',
     // 回答正文相对路径图片的基准（ask-image-ticket 批 2026-11-24）：canvas 档的
     // 「所问文档」= 当前活动文件卡（isAskableFile 闸后的 currentFile）。切卡即换
     // 基准——旧会话在飞的图片 pass 由内核的 epoch 闸弃写。
@@ -555,13 +559,15 @@ function buildStateLine() {
   const stateNext = h('span', { class: 'ask-state-next' });
   const retry = h('button', { type: 'button', class: 'ask-state-retry' }, [tt('重试', 'Retry')]);
   retry.hidden = true;
-  retry.addEventListener('click', () => {
-    const s = activeSession();
-    if (!s || !state.connected) return;
-    s.recoveryUnknown = true;
-    askOpen(s);
-    syncTurnStatus();
-  });
+    retry.addEventListener('click', () => {
+      const s = activeSession();
+      if (!s || !state.connected) return;
+      s.recoveryUnknown = true;
+      s.bound = false;
+      s.stateSent = false;
+      askOpen(s);
+      syncTurnStatus();
+    });
   const stateDiag = h('button', {
     type: 'button',
     class: 'ask-state-diag',
@@ -1180,6 +1186,8 @@ function wireObserversOnce() {
   }
   onDisconnect(() => {
     for (const s of sessions.values()) {
+      settlePendingAskOpen(s, true);
+      s.openPromise = null;
       if (s.busy || s.turn?.inflight) {
         s.recoveryUnknown = true;
         // Reconnect replays the authoritative transcript; never append stale partial text to it.
@@ -1189,7 +1197,7 @@ function wireObserversOnce() {
     syncTurnStatus();
   });
   onReconnect(() => {
-    for (const s of sessions.values()) s.stateSent = false;
+    for (const s of sessions.values()) { s.stateSent = false; s.bound = false; s.openPromise = null; }
     syncTurnStatus();
     // 持久化缺陷批：断连期间没推上去的记事本编辑在重连后补推（含「本机离线写过
     // 内容」这一常见形态——不补推就等于那个文件在引擎侧永远是空的）。
@@ -1297,6 +1305,7 @@ function syncToActiveTab() {
   if (!switched) { syncSeat(); return; }
   // The composer DOM is shared, but its turn state belongs to the active file.
   dlg.setTurnChrome(activeSession());
+  dlg.syncMedia?.();
   dlg.removeTyping();
   syncNoteForFile(); // 记事本批：切卡即切记事本（每文件一份草稿；旧草稿先 flush）
   syncUnreadDot(); // 通知点随 active session 的未读态落位（绿点只在有未读时显示）
@@ -1307,7 +1316,7 @@ function syncToActiveTab() {
       // 切卡即切 session（作者令⑦）：新文件的会话未回放过 → 即刻 askOpen
       // （绑定 + 历史回放；服务端为权威，重复帧幂等）。
       ensureActiveSession().then((loaded) => {
-        if (isOpen() && loaded && !loaded.stateSent && currentFile) askOpen(loaded);
+        if (isOpen() && loaded && !loaded.bound && currentFile) askOpen(loaded, { force: true });
       }).catch(() => {});
     } else close();
   }
@@ -1455,9 +1464,14 @@ async function open() {
   askFace.open();
   el.fab.classList.add('open');
   el.fab.classList.remove('pulse');
+  dlg.syncMedia?.();
   dlg.render();
   dlg.snapCol(); // ask-stream-ui：开窗即读 = 从最新一条起（未读清零 + 胶囊收敛）
-  askOpen(s);
+  // 每次开窗都重放绑定（force）：askState 回放是服务端权威对账腿——此前已绑定过的
+  // 会话在服务端可能有新转录（其它设备/Mail 续聊/转交回写），开窗 = 一次对账机会；
+  // 重复帧幂等，零副作用。submit 的 ensureBound 走**非 force** 路径：未绑定才发，
+  // 且与在飞打开共用同一 promise（发出 askQuestion 前等 askState 回绑 = 服务端权威 sid）。
+  askOpen(s, { force: true });
   prefillAskFromSelection(selAtOpen); // 文本层批：PDF 选中正文直接成为提问正文（同一组装件）
   syncTurnStatus(); // 状态可见性批：开窗即落当前状态（含「会话未连接」前置口径）
   renderHandoff(); // ask-scope 批：开窗即落当前会话的转交事实
@@ -2073,13 +2087,49 @@ function renderHandoff() {
 
 // ── 后端 WS 域（发 + 收）───────────────────────────────────────────────────
 
-function askOpen(s) {
+let askOpenSeq = 0;
+const pendingAskOpens = new Map();
+
+function normAskPath(p) {
+  return String(p || '').trim().replace(/\\/g, '/');
+}
+
+function settlePendingAskOpen(entry, ok, requestId) {
+  for (const [rid, pending] of pendingAskOpens) {
+    if ((requestId && rid === requestId) || (entry && pending.entry === entry)) {
+      clearTimeout(pending.timer);
+      pendingAskOpens.delete(rid);
+      if (pending.entry) pending.entry.openPromise = null;
+      pending.resolve(ok);
+    }
+  }
+}
+
+function askOpen(s, opts) {
+  if (!s) return Promise.resolve(false);
+  const force = !!(opts && opts.force);
+  if (!force && s.bound && s.stateSent) return Promise.resolve(true);
+  if (!force && s.openPromise) return s.openPromise;
+  if (force) settlePendingAskOpen(s, true); // 旧在飞打开按成功收口（重复帧幂等，服务端为权威）
   s.stateSent = true;
-  sendWs({
+  const requestId = 'askopen-' + (++askOpenSeq);
+  const sent = sendWs({
     type: 'askOpen',
-    file: { absPath: currentFile, name: s.fileName },
+    requestId,
+    file: { absPath: s.absPath || currentFile, name: s.fileName },
     mainSessionId: state.activeSessionId || '',
   });
+  if (!sent) return Promise.resolve(true);
+  const p = new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      pendingAskOpens.delete(requestId);
+      if (s.openPromise === p) s.openPromise = null;
+      resolve(true);
+    }, 5000);
+    pendingAskOpens.set(requestId, { entry: s, resolve, timer });
+  });
+  s.openPromise = p;
+  return p;
 }
 
 // 发送（submit）/ typing 三件 / 中断**机制**（busy 位与中断钮让位）随「Ask 对话框
@@ -2343,12 +2393,36 @@ function consumeFrame(msg) {
   // 之前早退处理（页面刚打开、会话账还没建时也要能收对账回包）。
   if (msg.type === 'askNoteState') { applyServerNote(msg); return; }
   if (msg.type === 'askNoteAck') { applyNoteAck(msg); return; }
-  // 绑定面：sid 客户端同式派生（sha256 前 8 hex），map 内按 sid 反查即得文件。
+  // 绑定面：优先按 askOpen requestId 关联，其次按 sid 反查；askState 可按规范化路径精确对账服务端权威 SID。
   let entry = null;
-  for (const s of sessions.values()) {
-    if (s.sid && s.sid === sid) { entry = s; break; }
+  if (msg.requestId && pendingAskOpens.has(msg.requestId)) {
+    entry = pendingAskOpens.get(msg.requestId).entry || null;
+  }
+  if (!entry && sid) {
+    for (const s of sessions.values()) {
+      if (s.sid && s.sid === sid) { entry = s; break; }
+    }
+  }
+  if (!entry && msg.type === 'askState' && msg.file) {
+    const targetPath = normAskPath(msg.file);
+    for (const s of sessions.values()) {
+      if (s.absPath && normAskPath(s.absPath) === targetPath) { entry = s; break; }
+    }
   }
   if (!entry) return; // 本页未见过的 ask 会话（其它设备/页面）——忽略。
+  if (msg.type === 'askState') {
+    if (sid && entry.sid !== sid) {
+      entry.sid = sid;
+      if (!entry.msgs.length) {
+        const persisted = loadPersisted(sid);
+        if (persisted && persisted.length) entry.msgs = persisted;
+      }
+    }
+    entry.bound = true;
+    settlePendingAskOpen(entry, true, msg.requestId);
+  } else if (msg.type === 'askError') {
+    settlePendingAskOpen(entry, false, msg.requestId);
+  }
   if (['thinking', 'thinkingDelta', 'toolCallDetected', 'toolStart', 'toolArgDelta', 'toolEnd', 'roundComplete'].includes(msg.type)) {
     dlg.processWorkline(entry, msg);
     if (entry.busy) turnOf(entry).lastFrameAt = Date.now();

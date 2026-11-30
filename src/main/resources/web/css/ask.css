@@ -1071,6 +1071,10 @@ body.mobile-layer .ask-user-source { flex-wrap: wrap; white-space: normal; max-w
    位置次序 = 文本框之后、发送钮之前（js/askDialog.js）。`.ask-attach` 仅为身份钩子，本文件零规则。 */
 .ask-media-strip {
   display: flex; flex-wrap: wrap; gap: 6px; padding: 0 4px 6px;
+  /* 附件条在输入条之上、气泡列（.ask-colwrap z:1，负 margin 穿入输入条中线）之下不适用——
+     它是面板 flex column 的独立一行（handle → colwrap → strip → inputRow），但 colwrap 的
+     负 margin 会把 strip 顶进 col 的可点区；给 strip 一个高于列的 z 序，移除钮才能点中。 */
+  position: relative; z-index: 2;
 }
 .ask-media-chip { position: relative; width: 44px; height: 44px; border-radius: var(--ds-radius-input); overflow: visible; }
 .ask-media-thumb {
