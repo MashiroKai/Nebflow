@@ -287,11 +287,18 @@ object WeixinSidecarSupervisor:
       os.makeDir.all(dir)
       val f = dir / s"weixin-sidecar-supervisor-$port.lock"
       val ch = FileChannel.open(f.toNIO, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.READ)
-      ch.tryLock() match
-        case null =>
+      try
+        ch.tryLock() match
+          case null =>
+            ch.close()
+            Left(s"single-instance lock busy: another supervisor already manages port $port on data root $root — standing down")
+          case lock => Right(new LockHandle(ch, f))
+      catch
+        case _: java.nio.channels.OverlappingFileLockException =>
+          // same JVM holding the slot (a second plugin instance / re-arm) —
+          // the same stand-down as the cross-process busy arm
           ch.close()
           Left(s"single-instance lock busy: another supervisor already manages port $port on data root $root — standing down")
-        case lock => Right(new LockHandle(ch, f))
     catch
       case e: Exception => Left(s"single-instance lock failed (${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("")}) — standing down")
 

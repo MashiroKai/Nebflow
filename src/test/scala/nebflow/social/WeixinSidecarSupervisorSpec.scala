@@ -281,12 +281,12 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
     val script = root / "tools" / "weixin-sidecar" / "shim.mjs"
     Files.createDirectories(script.toNIO.getParent)
     Files.write(script.toNIO, "// fake shim".getBytes("UTF-8"))
-    val deep = root / "a" / "b" / "c" / "d" / "e" / "f"
+    val deep = root / "a" / "b" / "c" / "d" / "e" // 5 levels below root — inside the 6-level walk
     Files.createDirectories(deep.toNIO)
     assertEquals(WeixinSidecarSupervisor.resolveShimScript(deep), Some(script))
-    val tooDeep = root / "x1" / "x2" / "x3" / "x4" / "x5" / "x6" / "x7"
+    val tooDeep = root / "x1" / "x2" / "x3" / "x4" / "x5" / "x6" / "x7" // 7 levels: out of reach
     Files.createDirectories(tooDeep.toNIO)
-    assertEquals(WeixinSidecarSupervisor.resolveShimScript(tooDeep), None) // >6 levels: not found
+    assertEquals(WeixinSidecarSupervisor.resolveShimScript(tooDeep), None)
   }
 
   test("SC-R5 node resolution: sysprop > env > plain node") {
@@ -352,6 +352,12 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
   test("SC-T1 supervisor arms AFTER the ingress token is minted, and stop disarms") {
     val root = tmpRoot()
     val ops = new RecOps
+    // a REAL guard (the Ops contract hands back an already-started one): its
+    // adopted state makes the no-kill face observable end to end.
+    val gd = RecDeps(listening = true, healthy = true)
+    val g = new WeixinSidecarSupervisor.Guard(cfg(root = root), gd.deps)
+    g.start()
+    ops.guard = Some(g)
     val p = new WeixinIlinkBridgePlugin(root, pinnedAllowedIlinkUserIds = Some(Nil), sidecarSupervisor = ops, gatewayPortOverride = Some(16138))
     p.start(new FakeCtx).unsafeRunSync()
     assertEquals(ops.armed.size, 1)
@@ -360,8 +366,11 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
     assertEquals(gw, Some(16138))
     assertEquals(tokenExisted, true) // 🔴 the token was minted BEFORE the supervisor armed
     assertEquals(Files.exists(WeixinIngressToken.path(root).toNIO), true)
+    assertEquals(g.isMonitoring, true)
     p.stop.unsafeRunSync()
     assertEquals(ops.disarmed.size, 1)
+    assertEquals(g.isMonitoring, false) // monitoring released…
+    assertEquals(gd.spawnCalls.size, 0) // …and the adopted shim was never spawned/killed
   }
 
   test("SC-T2 a raising arm is contained: start completes, the seam is up (ruling ⑤)") {
