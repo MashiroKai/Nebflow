@@ -75,7 +75,7 @@ object FileTransferAction:
     val scope = params("scope").flatMap(_.asString).getOrElse("")
 
     if pathStr.isEmpty then IO.pure(Left("Missing path"))
-    else if direction == "list" then handleList(pathStr, scope)
+    else if direction == "list" then handleList(pathStr, scope, params)
     else
       val expanded = PathUtil.expandTilde(pathStr)
       val pathEither =
@@ -429,8 +429,19 @@ object FileTransferAction:
    * （坏件降级 broken=true，同 gateway `FsOps.listDirEntries` 的容错先例），返回
    * `entries[{name,type,size,mtime,broken}]`。**零字节流动**：目录面永远只有元数据
    * （C.2 批量边界：「系统从不因浏览目录而预取」）。
+   *
+   * ── 增量化（file-list-incremental 批 2026-12-01）──
+   *   - 全量响应 additive 附 `listDigest`：排序后条目序列（name/type/size/mtime）
+   *     的稳定哈希（sha256 hex 前 32 位）；
+   *   - 请求带 `ifListDigest` 且与当前摘要一致 ⇒ **304 语义空响应**：
+   *     `{path, listDigest, notModified:true}`，**零 entries**（计费腿 ~百字节）；
+   *   - **老对端兼容（双向）**：旧发起端从不带探针键 ⇒ 永远全量（additive 字段被
+   *     忽略，零回归）；新发起端对旧执行端 ⇒ 旧执行端忽略未知键全量返回（无
+   *     `listDigest` 字段，发起端当全量用，优雅退回，零报错）。
+   *   - stat 仍在执行端发生（摘要必须基于「现在」的目录态）——省的是**网络字节**，
+   *     不是执行端 IO。
    */
-  private def handleList(pathStr: String, scope: String): IO[Either[String, Json]] =
+  private def handleList(pathStr: String, scope: String, params: JsonObject): IO[Either[String, Json]] =
     val expanded = PathUtil.expandTilde(pathStr)
     val pathEither =
       if PathUtil.isAbsolute(expanded) then
@@ -466,7 +477,7 @@ object FileTransferAction:
               if !os.exists(path) then Left(s"Directory not found: $pathStr")
               else if !os.isDir(path) then Left(s"Not a directory: $pathStr")
               else
-                val entries = os
+                val rows = os
                   .list(path)
                   .map { p =>
                     val stat = scala.util.Try {
@@ -478,6 +489,9 @@ object FileTransferAction:
                       case None => (p.last, false, 0L, 0L, true)
                   }
                   .sortBy { case (name, isDir, _, _, _) => (if isDir then 0 else 1, name.toLowerCase) }
+                  .toSeq
+                val digest = listDigestOf(rows)
+                val entries = rows
                   .map { case (name, isDir, size, mtime, broken) =>
                     Json.obj(
                       "name" -> name.asJson,
@@ -487,12 +501,43 @@ object FileTransferAction:
                       "broken" -> broken.asJson
                     )
                   }
-                  .toSeq
-                Right(Json.obj("path" -> path.toString.asJson, "entries" -> entries.asJson))
+                params("ifListDigest").flatMap(_.asString).map(_.trim).filter(_.nonEmpty) match
+                  case Some(probe) if probe == digest =>
+                    // 304 语义：摘要一致 ⇒ 目录自上次列举以来未变 ⇒ 零 entries。
+                    Right(
+                      Json.obj(
+                        "path" -> path.toString.asJson,
+                        "listDigest" -> digest.asJson,
+                        "notModified" -> true.asJson
+                      )
+                    )
+                  case _ =>
+                    // 全量（含：不带探针键的老发起端 / 摘要不符的过期探针）——additive 摘要。
+                    Right(
+                      Json.obj(
+                        "path" -> path.toString.asJson,
+                        "entries" -> entries.asJson,
+                        "listDigest" -> digest.asJson
+                      )
+                    )
             }.handleErrorWith(e => IO.pure(Left(msgOf(e))))
         }
     end match
   end handleList
+
+  /**
+   * list 摘要（增量化批）：排序后条目序列的稳定哈希——逐条 `name\ntype\nsize\nmtime\n`
+   * 喂入 sha256，hex 前 32 位。排序复用 handleList 的既有键（目录先 + 名次典序），
+   * 增删/改名/size 变/mtime 变任一即破摘要；broken 条目以 size=0/mtime=0 参与
+   * （stat 恢复成功后 size/mtime 变化同样破摘要）。32 位 hex（128 bit）对目录条目
+   * 序列的碰撞面与全量哈希同阶（生日界 ~2^64 目录版本，远超现实）。
+   */
+  private def listDigestOf(rows: Seq[(String, Boolean, Long, Long, Boolean)]): String =
+    val md = java.security.MessageDigest.getInstance("SHA-256")
+    rows.foreach { case (name, isDir, size, mtime, _) =>
+      md.update(s"$name\n${if isDir then "dir" else "file"}\n$size\n$mtime\n".getBytes("UTF-8"))
+    }
+    md.digest().map("%02x".format(_)).mkString.take(32)
 
   /**
    * legacy 整件 put 的**撞名保护**（dropnam 批 · 作者 2026-09-19 裁定② 明确要求本分支也在保护面内）：

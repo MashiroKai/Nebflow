@@ -30,6 +30,9 @@ import { provideContextKey, KEYS } from './keyContext.js';
 // 体直接读写 explorerRoot/dragMoveSrc/currentDir 文件级可变态且调用面横跨簇外主体。
 import { selectedPaths, applySelectionClasses, selectSingle, clearSelection, pruneSelection, handleSelectClick, injectSelectionHostFns } from './explorer/selection.js';
 import { getFileInfo, shouldHide } from './explorer/fileRules.js';
+// list 增量化（file-list-incremental 批 2026-12-01）：全树刷新的突发合并闸
+// （焦点回来 / 慢对账 tick / 重连补偿 / watch OVERFLOW 四源同窗合并为 1 轮）。
+import { createRefreshGate } from './dirRefreshGate.js';
 // selection.js 的 rangeSelect/updateSelectionBar 需主体 getTargetDir/deleteSelected
 //(该两段留守本文件):模块求值即注入,函数声明提升保证此处已可引用。
 injectSelectionHostFns({ getTargetDir, deleteSelected });
@@ -49,6 +52,15 @@ const EXPLORER_ROOT_KEY = key('explorer_root');
  */
 let explorerRootDevice = null;
 const EXPLORER_ROOT_DEVICE_KEY = key('explorer_root_device');
+
+/**
+ * 远端目录列表摘要缓存（file-list-incremental 批 2026-12-01 · 增量化）：key =
+ * explorer 相对 path（'' = 根），value = 上次全量响应的 `listDigest`。仅 device
+ * 腿使用（relay 计费腿——摘要一致时服务端回 304 语义空响应，零 entries 字节）；
+ * 本机腿不走计费通道，不缓存（零键，本地腿逐字节现状）。reroot 换根时清空
+ * （digest 是 (设备,目录) 二元组的函数，跨根复用无意义）。
+ */
+const remoteListDigests = new Map();
 
 /** 本机根记忆（picker-device-switch 批）：切到远端浏览前记住本机根，切回本机时还原
  *  （不跨窗口重开——重启后回落缺省项目目录，无数据丢失：根只是视图偏好）。 */
@@ -1466,9 +1478,15 @@ function loadDir(path, container, depth, attempt = 1) {
 
   // 🔴 self 守卫（设计稿 §2.1）：本机根**不发** device 键（后端对解析为本机的
   // device 回显错误帧）；只有 remote 根的 listDir 才携带。
+  // 增量化（file-list-incremental 批）：device 腿且缓存有该目录摘要 ⇒ additive
+  // 带 `ifListDigest` 探针键——服务端摘要一致时回 304 语义空响应（`notModified`
+  // + 零 entries），计费腿只过 ~百字节。本地腿零键（不走计费通道，现状逐字节）。
+  // 老执行端忽略未知键 ⇒ 全量返回（优雅退回，零报错）。
+  const cachedDigest = explorerRootDevice ? remoteListDigests.get(path || '') : undefined;
   sendWs({
     type: 'listDir', sessionId: state.activeSessionId, path, rootPath: explorerRoot,
     ...(explorerRootDevice ? { device: explorerRootDevice } : {}),
+    ...(cachedDigest ? { ifListDigest: cachedDigest } : {}),
   });
 }
 
@@ -1823,9 +1841,23 @@ onMessage('dirListing', (msg) => {
 
   // 成功腿：摘离线琥珀点（设备回来 = chip 回常态）。
   document.querySelector('.explorer-header .dev-chip')?.classList.remove('is-offline');
+
+  // 增量化 304 腿（file-list-incremental 批）：服务端摘要一致 ⇒ 缓存仍真 ⇒
+  // **跳过重渲染**（DOM 原样——比全量重渲更平滑：列表不闪、展开/滚动位置不动），
+  // 只摘 loading 行与两闸。老服务端（无此协议）从不回 notModified ⇒ 本分支不可达。
+  if (msg.notModified) {
+    pending.container.querySelector('.explorer-loading')?.remove();
+    if (explorerRootDevice && msg.listDigest) remoteListDigests.set(msg.path || '', String(msg.listDigest));
+    return;
+  }
+
   pending.container.innerHTML = '';
   const entries = msg.entries || [];
   const depth = pending.depth + 1;
+
+  // 增量化：device 腿全量应答附带摘要 ⇒ 记缓存（下次同目录探针键走 304）。
+  // 本机腿不缓存（不走计费通道）；老执行端无 listDigest 键 ⇒ 不记（每次全量，退回现状）。
+  if (explorerRootDevice && msg.listDigest) remoteListDigests.set(msg.path || '', String(msg.listDigest));
 
   // M2 顺带对账（v1 §6.1「取数时顺带比对」腿 · 本机腿）：列目录本来就带回每件的
   // size+mtime——与账本 version（size:mtimeMs）不一致的条目静默淘汰（下次打开按
@@ -2505,6 +2537,8 @@ function rerootExplorer(path, device) {
   loadingDirs.clear();
   pendingLoads.clear();
   disarmAllListDirTimeouts();
+  remoteListDigests.clear(); // digest 是 (设备,目录) 的函数——换根即清（增量化批）
+  fullTreeRefreshGate.clear();
   pendingPickups.clear();
   hidePickupFailureBar();
   clearSelection();
@@ -2739,6 +2773,22 @@ async function revealLocate(target) {
 // window regains focus, reload the root + every expanded dir and ask canvas to
 // re-check the active file tab (dirty-guarded + content-compare downstream).
 
+// 全树刷新突发合并闸（file-list-incremental 批 2026-12-01）：焦点回来 / 慢对账
+// tick / 重连补偿 / watch OVERFLOW 四源共用 refreshExpandedDirs，同窗（400ms，
+// dirRefreshGate.DEFAULT_DEBOUNCE_MS；e2e seam 同 LOAD_TIMEOUT_MS 先例）并发
+// N 次 → 窗尾恰好 1 轮。用户操作腿（操作回执 refreshDirOf 等）不经此层——
+// 操作反馈零去抖。阈值依据：覆盖 onRegainFocus 自身的 250ms 定时器与对账 tick
+// 同帧相撞的窗口，又不至于让重连补偿可感知变慢（<0.5s）。
+const FULL_TREE_REFRESH_DEBOUNCE_MS = Number(globalThis.__nfExplorerFullTreeRefreshDebounceMs) > 0
+  ? Number(globalThis.__nfExplorerFullTreeRefreshDebounceMs)
+  : undefined; // undefined = dirRefreshGate 缺省 400ms（e2e seam 仅测试用短时限）
+const fullTreeRefreshGate = createRefreshGate(FULL_TREE_REFRESH_DEBOUNCE_MS);
+
+/** 合并入口：后台触发源（焦点/对账/重连/OVERFLOW）一律走这里。 */
+function scheduleFullTreeRefresh() {
+  fullTreeRefreshGate.schedule('__tree__', () => refreshExpandedDirs());
+}
+
 /** Reload the root listing and every currently expanded directory in place. */
 function refreshExpandedDirs() {
   const rootChildren = document.querySelector('.explorer-root > .explorer-children');
@@ -2763,7 +2813,7 @@ function onRegainFocus() {
   focusRefreshTimer = setTimeout(() => {
     // Tree not rendered yet (no session) — nothing to refresh.
     if (!document.querySelector('.explorer-root')) return;
-    refreshExpandedDirs();
+    scheduleFullTreeRefresh(); // 突发合并闸（增量化批）：与对账 tick 同窗合并为 1 轮
     // canvas.js listens and re-checks the active file tab (dirty-safe).
     window.dispatchEvent(new CustomEvent('explorer-focus-refresh'));
   }, 250);
@@ -2863,7 +2913,7 @@ onMessage('fsChanged', (msg) => {
     // reconcile period (card: shorter cycle only after OVERFLOW/reconnect) and
     // degrade to a full visible-tree reload (equivalent to the focus leg).
     boostReconcile();
-    if (document.querySelector('.explorer-root')) refreshExpandedDirs();
+    if (document.querySelector('.explorer-root')) scheduleFullTreeRefresh(); // 突发合并闸（增量化批）
   } else {
     for (const d of (msg.dirs || [])) reloadVisibleDir(d);
   }
@@ -2890,12 +2940,12 @@ function boostReconcile() {
 }
 
 function reconcileTick() {
-  if (document.hidden) return;
+  if (document.hidden) return; // 不可见不轮询（既有闸，增量化批验收锚）
   const now = Date.now();
   if (now < reconcileNextAllowedAt) return;
   reconcileNextAllowedAt = now + (now < reconcileBoostUntil ? RECONCILE_BOOST_MS : RECONCILE_BASE_MS);
   if (!document.querySelector('.explorer-root')) return;
-  refreshExpandedDirs();
+  scheduleFullTreeRefresh(); // 突发合并闸（增量化批）
   window.dispatchEvent(new CustomEvent('explorer-focus-refresh', { detail: { reconcile: true } }));
 }
 
@@ -2915,7 +2965,7 @@ function bindWatchReconnect() {
     boostReconcile();
     syncWatch(true);
     if (document.querySelector('.explorer-root')) {
-      refreshExpandedDirs();
+      scheduleFullTreeRefresh(); // 突发合并闸（增量化批）：重连补偿与紧随的对账 tick 合并
       window.dispatchEvent(new CustomEvent('explorer-focus-refresh'));
     }
   });
