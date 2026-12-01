@@ -997,8 +997,10 @@ object AgentActor extends AgentCore with AgentSession:
         // 只广播不落盘），写入顺序也保持「先落盘、后广播」单链（同一条 forkTurn
         // 内串行，避免两条 fiber 竞争导致 .ui.json 行序与旧读法不一致）。
         // bluebubble 批的这条 UI 行现在**一次构造、两处使用**（本会话落盘 + 子代理收件
-        // 镜像）：两处必须是**同一实例**——「同一事件在 root 与子代理窗口逐字节同形」
-        // 是子代理收件批的判据（禁二次构造，防两处字段漂移）。
+        // 镜像）：本会话落盘用**原实例**（root 自身那份行零改动）；镜像腿传同一实例，
+        // 由 [[InjectedInboxMirror.mirror]] 在唯一写点落**标记副本**（裁定 A 2026-12-01：
+        // 副本只多 mirrorOf/mirror 两枚标记键，其余字段同源逐字不变——旧「逐字节同形
+        // 裸副本」契约随裁定退役，镜像行必须可辨）。
         val injectedUiRow = UiMessage.User(
           text,
           Nil,
@@ -1037,14 +1039,16 @@ object AgentActor extends AgentCore with AgentSession:
             extra = extra,
             dedup = dedup
           )
-        // 子代理收件（卡08 裁点 2，作者 2026-09-20 07:33 批「建」）：**投递侧增量**。
+        // 子代理收件（卡08 裁点 2，作者 2026-09-20 07:33 批「建」；缺省关＋标记副本 =
+        // Mail 根收件串显修复批裁定 A 2026-12-01）：**投递侧增量**。
         // 本点是全仓唯一的 injected user 行写者（上方 bluebubble 批注释）⇒ 11 处
         // `emitInjectedUserEvent` 调用点的镜像扩展**在此单点收口**（逐处复制 11 份
         // 同款镜像腿会造出 11 份会漂移的副本，违反本仓「单一来源」纪律）：11 处调用点
         // 的全部差异只在**传入字段**，镜像判据只吃 `sid`/`source`/行本身，故单点等价覆盖。
-        // 路由与边界（白名单族 / parent 链 / 前缀族 / 开关 / 只落流不投 agent / 零 WS 帧）
-        // 全在 [[InjectedInboxMirror]] 内（唯一来源）。空文本与落盘腿同判据（只广播不落盘
-        // ⇒ 零镜像行）。位置刻意在 `wsSend` **之后**：live 帧时序与改前逐字一致。
+        // 路由与边界（白名单族 / parent 链 / 前缀族 / 开关缺省关 / 只落流不投 agent /
+        // 零 WS 帧 / 镜像行带根收件镜像标记副本）全在 [[InjectedInboxMirror]] 内
+        // （唯一来源）。空文本与落盘腿同判据（只广播不落盘 ⇒ 零镜像行）。位置刻意在
+        // `wsSend` **之后**：live 帧时序与改前逐字一致。
         val inboxMirror =
           if text.nonEmpty then
             resources.agentRegistry.get

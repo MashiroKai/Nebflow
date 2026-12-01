@@ -449,7 +449,26 @@ object UiMessage:
      * 首条 ⇒ 降级但不丢面）。单条引用行的字节形态与旧行**逐字相同**（先例同款
      * 条件编码：absence ⇒ 不落键；编码器只在 Some 时 deepMerge 该键）。
      */
-    quotes: Option[Json] = None
+    quotes: Option[Json] = None,
+    /**
+     * **根收件镜像来源标记**（Mail 根收件串显修复批 2026-12-01，裁定 A）：本行是
+     * `InjectedInboxMirror.mirror`（唯一写者）投递后追加写入**非收件（子代理族）**
+     * 会话流的显示侧镜像副本时，携带的镜像来源 = 发射者（root）会话 id。缺席
+     * （root 自身那份行 / 全部旧行）= 非镜像。前端据它与 [[User.mirror]] 渲染
+     * 「根收件镜像」次级标签（引擎字段唯一真源，显示层零推导）。
+     *
+     * 缺席即不落键（intake/header/answerOf/quote/fileChanges/answerAttachments/
+     * schedule/midTurn/askAddress/quotes 先例同款条件编码 ⇒ 旧 `.ui.json` 行字节
+     * 形态与旧读法逐字不变；解码宽松回落 None）。
+     */
+    mirrorOf: Option[String] = None,
+    /**
+     * **根收件镜像种类**（与 [[User.mirrorOf]] 同批）：值 = `"root-inbox"`
+     * （唯一常量源 = `InjectedInboxMirror.Marker`）。缺席 = 非镜像 ⇒ 前端无感
+     * （旧行逐字节不变）；在场 = 镜像行 ⇒ 前端加「根收件镜像」标签。缺席即不落键
+     * （同款条件编码先例）。
+     */
+    mirror: Option[String] = None
   ) extends UiMessage:
     val typeName = "user"
 
@@ -653,7 +672,12 @@ object UiMessage:
         if m.midTurn.contains(true) then withSchedule.deepMerge(Json.obj("midTurn" -> true.asJson)) else withSchedule
       // ask-mail 批（2026-11-16）：ask 会话的 Mail 续聊地址——缺席即不落键
       // ⇒ 非 ask 行与旧字节形态逐字相同。
-      m.askAddress.fold(withMidTurn)(a => withMidTurn.deepMerge(Json.obj("askAddress" -> a.asJson)))
+      val withAskAddress = m.askAddress.fold(withMidTurn)(a => withMidTurn.deepMerge(Json.obj("askAddress" -> a.asJson)))
+      // Mail 根收件串显修复批（2026-12-01，裁定 A）：根收件镜像标记——唯一写者 =
+      // InjectedInboxMirror 镜像腿（非收件会话流的显示侧副本）。缺席即不落键
+      // ⇒ root 自身行与全部旧行字节形态逐字不变。
+      val withMirrorOf = m.mirrorOf.fold(withAskAddress)(o => withAskAddress.deepMerge(Json.obj("mirrorOf" -> o.asJson)))
+      m.mirror.fold(withMirrorOf)(k => withMirrorOf.deepMerge(Json.obj("mirror" -> k.asJson)))
     case m: Ai =>
       val base = Json.obj("type" -> "ai".asJson, "text" -> m.text.asJson)
       val withDur = m.durationMs.fold(base)(d => base.deepMerge(Json.obj("durationMs" -> d.asJson)))
@@ -749,6 +773,11 @@ object UiMessage:
           // ask-mail 批（2026-11-16）：ask 会话的 Mail 续聊地址（旧行无本键 ⇒ None，
           // 同上兼容纪律）
           askAddress <- cursor.downField("askAddress").as[Option[String]]
+          // Mail 根收件串显修复批（2026-12-01，裁定 A）：根收件镜像标记（旧行无本键
+          // ⇒ None；形态不合同样回落 None —— 宽松透传，新增可选键绝不改变任何既有行
+          // 的可解析性）
+          mirrorOf <- cursor.downField("mirrorOf").as[Option[String]]
+          mirror <- cursor.downField("mirror").as[Option[String]]
         yield User(
           text,
           atts.getOrElse(Nil),
@@ -768,7 +797,9 @@ object UiMessage:
           schedule,
           midTurn,
           askAddress.filter(_.nonEmpty),
-          quotes
+          quotes,
+          mirrorOf.filter(_.nonEmpty),
+          mirror
         )
       case "ai" =>
         for

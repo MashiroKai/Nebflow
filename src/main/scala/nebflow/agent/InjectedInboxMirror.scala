@@ -39,6 +39,20 @@ import nebflow.shared.{NebflowLogger, UiMessage}
  *   · `node`（节点完成通报投根）与 `ask`（AskUser 答复腿，root-only 语义）⇒ 豁免，
  *     理由见报告（前者「节点自身终态帧已在自身窗口原生可见」，后者 `AskMode.NonBlocking`
  *     结构性 root-only）。
+ *
+ * == 缺省关＋镜像行标记（Mail 根收件串显修复批 2026-12-01，裁定 A）==
+ * 作者 2026-09-20 07:33 批「建」（卡08 裁点 2）后镜像腿长期缺省开 ⇒ root 收到的
+ * mail 在该 root 名下**全部**子代理窗口重复出现（作者 2026-12-01 11:12 再投诉
+ * 「一条同样的 mail 消息在几个会话都显示」；归因件
+ * `mail跨会话串显归因__20261129_010927.md`）。裁定 A（2026-12-01）：
+ *   · **开关缺省改关**（[[enabled]]）——非收件会话零行；09-20 批「建」的能力保留，
+ *     [[SwitchProp]]／[[SwitchEnv]] 显式置开即恢复；
+ *   · 开启时镜像行**不再是逐字节同形的裸副本**，而是带 [[Marker]]（`mirror =
+ *     "root-inbox"`）＋`mirrorOf`（发射者 sid）两枚标记字段的**标记副本**（其余
+ *     字段与 root 自身那份同源逐字不变；root 自身行零改动）——前端据标记渲染
+ *     「根收件镜像」次级标签，正文与附件照常全量显示（分得清「真收件」与「镜像」）；
+ *   · 09-20 裁定原文「发给该子代理相关的事件」这层定向收窄本批不做（按 #taskId
+ *     启发式会丢上下文，需另立 spec）。
  */
 object InjectedInboxMirror:
 
@@ -54,16 +68,22 @@ object InjectedInboxMirror:
   val OffValues: Set[String] = Set("off", "false", "0")
 
   /**
-   * 镜像开关（**默认开** = 默认交付形态）。
+   * 镜像行标记种类常量（[[nebflow.shared.UiMessage.User.mirror]] 的唯一合法值，
+   * 裁定 A 2026-12-01）：前端据此键在场渲染「根收件镜像」次级标签。
+   */
+  val Marker: String = "root-inbox"
+
+  /**
+   * 镜像开关（**缺省关 = 默认交付形态**；Mail 根收件串显修复批 2026-12-01 裁定 A）。
    *
-   * 读法 = 先 system property 后环境变量（两者**只读**，不写任何配置面）。取值 ∈
-   * [[OffValues]] ⇒ 关（其余一切取值 = 开）。存在理由 = 验收判据 5「变异验红」需要
-   * 一个**已知会命中的反向变异面**：关掉开关 ⇒ 子代理侧镜像行必须重新归零
-   * （证明读数真在看镜像面，而不是在看别的历史残留）。
+   * 读法 = 先 system property 后环境变量（两者**只读**，不写任何配置面）。
+   * **缺省（两者皆缺席）⇒ 关**（非收件会话零镜像行）；显式置为 [[OffValues]]
+   * 之外的任何取值 ⇒ 开（关值 off/false/0 与改前同义）。能力保留：置开即恢复
+   * 09-20 批「建」的镜像面，且镜像行带「根收件镜像」标记字段（[[Marker]]）。
    */
   def enabled: Boolean =
     val raw = sys.props.get(SwitchProp).orElse(sys.env.get(SwitchEnv))
-    !raw.exists(v => OffValues.contains(v.trim.toLowerCase))
+    raw.exists(v => !OffValues.contains(v.trim.toLowerCase))
 
   /**
    * 镜像族白名单（**唯一来源**，禁副本）。判据 = 「该族在子代理会话流中**原生零行**」
@@ -137,7 +157,12 @@ object InjectedInboxMirror:
   final case class Result(completed: List[String], failed: List[Failure])
 
   /**
-   * 镜像落盘腿（发射点调用）：解析目标集后**逐目标**写入同一份 UI 行。
+   * 镜像落盘腿（发射点调用）：解析目标集后**逐目标**写入同一份**标记副本**。
+   *
+   * 裁定 A（2026-12-01）：副本只加 `mirrorOf = Some(emitterSid)` ＋
+   * `mirror = Some([[Marker]])` 两枚标记键（其余字段与发射者自身那份行同源逐字
+   * 不变；发射者自身行**零改动**——标记只存在于镜像腿写入目标会话流的副本上）。
+   * 改前（09-20 批）的「逐字节同形裸副本」契约随裁定退役：镜像行必须**可辨**。
    *
    * 单目标失败**不**连坐其余目标、也**不**向上抛（返回已完成的目标清单供审计/测试）——
    * 与既有落盘腿同款 `handleErrorWith` 纪律（注入路径永不因落盘失败而中断 turn）。
@@ -153,9 +178,10 @@ object InjectedInboxMirror:
     append: Append
   ): IO[Result] =
     val tgts = targets(emitterSid, source, candidates)
+    val marked = ui.copy(mirrorOf = Some(emitterSid), mirror = Some(Marker))
     tgts
       .traverse { t =>
-        IO.defer(append(t, ui)).attempt.flatMap {
+        IO.defer(append(t, marked)).attempt.flatMap {
           case Right(_) => IO.pure(Right(t))
           case Left(e) =>
             val reason = Option(e.getMessage).filter(_.nonEmpty).getOrElse(e.getClass.getSimpleName)
