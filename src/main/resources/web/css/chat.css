@@ -1604,6 +1604,10 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
    nf-tucked）与补页/回放腿现形的思考/工具行，开关关闭下一并不可见。 */
 .nf-hide-main-non-report #chat .row.ai.thinking-row,
 .nf-hide-main-non-report #chat .row.tool { display: none; }
+/* procleak 批（2026-12-01）修3：live 轮内单行思考揭示（`#chat > .nf-workline`
+   直子项）同门 —— 开关关闭下不可见；终态 settle 摘 nf-workline 挂 turn-header，
+   摘要行保留（直子项判据安全性证据见 tests/procleak-workline-gate.spec.mjs W2）。 */
+.nf-hide-main-non-report #chat > .nf-workline { display: none; }
 #chat .nf-main-filtered { display: none; }
 .nf-hide-main-non-report #chat .nf-main-filtered { display: block; }
 .nf-hide-main-non-report #chat .nf-main-original { display: none; }
