@@ -13,6 +13,8 @@ import scala.jdk.CollectionConverters.*
  *   - `relay`　　：引擎 ↔ link-server 主链路（A1 HTTP 心跳 + A2 relay WS 隧道）
  *   - `presence`：引擎 ↔ 各设备通道（直连 P2P + relay 兜底）
  *   - `console`　：控制台 / 网页端 ↔ 引擎网关会话（/api/ws）
+ *   - `link-server`：link-server HTTP 客户端的传输面（条目 5：失败桶 → retry 行、
+ *     失败后 60s 内有应答 → transport-recovered 行；风暴聚合承担去重）
  *
  * == 行形状 ==
  *
