@@ -2188,6 +2188,24 @@ object Defaults:
   def HeartbeatProcessEnabled: Boolean =
     sys.props.getOrElse("nebflow.heartbeat.enabled", "false").toBoolean
 
+  /**
+   * NebLink 中继腿应用层压缩帧总闸（压缩降流量方案 B，2026-12-01 批；默认 **true = 开**）。
+   *
+   * 开 = 隧道升级 offer `neblink.portal.v2` 子协议（契约 2.15）；relay **echo 了**
+   * 该 token ⇒ 本连接 ws 周期应用消息走 `ws_data_frame` 族（enc=none|gzip，契约 2.14，
+   * 压缩判定/阈值/worth 门见 `PortalTunnelBridge.encodeWsUplink`）；relay **没 echo**
+   * （未 offer／灰度未放行／毒丸回退）⇒ v1 整帧面逐字不变——即「只在服务端宣告支持
+   * 时发压缩帧；没宣告就不发，行为与历史一致」。协商失败永不破链（契约 2.15 I2）。
+   *
+   * 三层门（与 offer 判定 [[PortalTunnelBridge.portalV2OfferEnabled]] 的次序）：
+   *   1. 毒丸粘性回退位（解压失败 ⇒ 进程级回退，最高优先）；
+   *   2. env `NEBLINK_PORTAL_V2`=0/false/off（既有运维回退面，逐字保留）；
+   *   3. 本 prop（原生配置面；每次调用现读，测试/运维可即时翻转）。
+   * 关闭回退面 = 本 prop 置 false ⇒ 不 offer ⇒ relay 无从 echo ⇒ 全链 v1 整帧，零涟漪。
+   */
+  def RelayFrameGzipEnabled: Boolean =
+    sys.props.getOrElse("nebflow.neblink.relay.frameGzip", "true").toBoolean
+
   // ---- STT（语音输入，可配置转录服务，#295）----
 
   /** STT 默认模型（OpenAI 兼容音频转录 API 的公共模型名，非用户配置）。 */

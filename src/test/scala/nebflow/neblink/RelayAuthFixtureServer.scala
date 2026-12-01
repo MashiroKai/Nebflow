@@ -80,6 +80,26 @@ final class RelayAuthFixtureServer extends AutoCloseable:
   @volatile var failLogins: Boolean = false
 
   /**
+   * 压缩降流量方案 B 批（2026-12-01）测试旋钮：true ⇒ 101 升级应答把客户端 offer
+   * 里的 `neblink.portal.v2` 子协议**原样回显**（真服务端 routes.rs 的
+   * negotiate_portal_caps echo 面；只 echo 客户端确实 offer 的 token，从不发明——
+   * 与 axum `protocols()` 的「select+echo 一个」语义同形）。默认 false ⇒ 既有
+   * spec 的升级应答字节面**逐字不变**（无 Sec-WebSocket-Protocol 头）。
+   */
+  @volatile var echoPortalV2: Boolean = false
+
+  /**
+   * 压缩降流量方案 B 批：每次完成的 101 升级所收到的 `Sec-WebSocket-Protocol`
+   * **offer 原文**（无头 = 空串；顺序 = 升级顺序）。毒丸回退断言面 = 「第 1 次
+   * offer 含 v2 token、毒丸后的第 2 次 offer 为空」。
+   */
+  val offeredSubprotocols = new ConcurrentLinkedQueue[String]()
+
+  /** 毒丸回退判据读数：历次升级里 offer 了 v2 token 的次数。 */
+  def offeredV2Count: Int =
+    offeredSubprotocols.stream().filter(_.toLowerCase(java.util.Locale.ROOT).contains("neblink.portal.v2")).count().toInt
+
+  /**
    * 波3（①opt-A1 通道自愈）健康路径开关：true ⇒ 解析客户端 WS 文本帧并对
    * `{"type":"ping"}` 回 `{"type":"pong"}`（= 真服务端 relay.rs 的
    * `ClientToServer::Ping` 分支）。**默认 false**：升级完成后只吞帧不回话，
@@ -611,15 +631,28 @@ final class RelayAuthFixtureServer extends AutoCloseable:
    */
   private def completeUpgrade(req: Request, sock: Socket, out: OutputStream): Unit =
     relayAttempts.add((101, true))
+    // 压缩降流量方案 B 批：记录 offer 原文（毒丸回退断言面）＋按旋钮 echo v2 token。
+    val offeredProto = req.headers.getOrElse("sec-websocket-protocol", "")
+    offeredSubprotocols.add(offeredProto)
     val nonce = req.headers.getOrElse("sec-websocket-key", "")
     val accept = Base64.getEncoder.encodeToString(
       MessageDigest
         .getInstance("SHA-1")
         .digest((nonce + WsGuid).getBytes(StandardCharsets.ISO_8859_1))
     )
+    val echoedProto =
+      if echoPortalV2 then
+        offeredProto
+          .split(",")
+          .map(_.trim)
+          .filter(_.nonEmpty)
+          .find(_.equalsIgnoreCase(nebflow.neblink.portal.PortalWireCodec.PortalV2Subprotocol))
+          .map(t => s"Sec-WebSocket-Protocol: $t\r\n")
+          .getOrElse("")
+      else ""
     val resp =
       "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
-        s"Sec-WebSocket-Accept: $accept\r\n\r\n"
+        s"Sec-WebSocket-Accept: $accept\r\n$echoedProto\r\n"
     out.write(resp.getBytes(StandardCharsets.ISO_8859_1))
     out.flush()
     openRelaySockets.add(sock)

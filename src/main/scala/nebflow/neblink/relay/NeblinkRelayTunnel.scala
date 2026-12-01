@@ -1035,7 +1035,15 @@ final class NeblinkRelayTunnel(
           // v1 整帧。能力位与 bridge 同生命周期（一连接一判）。
           val portalV2 = w.getSubprotocol == PortalWireCodec.PortalV2Subprotocol
           val sender = new RelayFrameSender(w)
-          portalDeps.foreach(deps => portalConn.bind(new PortalTunnelBridge(deps, sender, portalV2)))
+          portalDeps.foreach { deps =>
+            // 毒丸回退腿（压缩降流量方案 B 批 2026-12-01）：压缩帧**解压失败** ⇒
+            // 撕本连接重连——与心跳僵尸判死同款机械（abort 只撕 socket 不回调
+            // Listener，`closed` 闩由看门狗幂等补完），connectLoop 既有梯子照常
+            // 重连；粘性毒丸位已置 ⇒ 重连连接的 [[PortalTunnelBridge.portalV2OfferEnabled]]
+            // 恒 false ⇒ 不 offer ⇒ 回退到不压缩（进程级粘性，直到重启）。
+            val onPoison = IO(w.abort()) *> IO(armZombieLatchWatchdog(closed))
+            portalConn.bind(new PortalTunnelBridge(deps, sender, portalV2, onPoison))
+          }
           senderRef = Some((w, sender))
           wsRef = Some(w)
           alive.set(true)

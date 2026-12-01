@@ -72,7 +72,15 @@ private[neblink] final class PortalTunnelBridge(
    * `ws_data_frame`（同帧族替代，契约 2.14）；false ⇒ v1 整帧面逐字不变。
    * 连接常量（升级时判定一次，与连接同生命周期）。
    */
-  val portalV2: Boolean = false
+  val portalV2: Boolean = false,
+  /**
+   * 压缩毒丸回退腿（压缩降流量方案 B 批 2026-12-01）：**解压失败**（坏 gzip 流）⇒
+   * 桥在丢环之外触发本腿一次——隧道侧实现为「撕本连接（abort＋幂等闩补完）⇒ 既有
+   * 重连梯子重连」，且粘性毒丸位已置 ⇒ 重连连接不 offer v2 ⇒ 回退不压缩。缺省
+   * IO.unit（既有构造点/spec 零改动；单测用假 socket 断言被调）。只在毒丸 CAS 落位
+   * 的那一次触发——重复坏流不再重复撕连接。
+   */
+  onCompressionPoison: IO[Unit] = IO.unit
 ):
 
   import PortalTunnelBridge.*
@@ -666,7 +674,10 @@ private[neblink] final class PortalTunnelBridge(
       case Some(cycle) =>
         cycle.reasm.feed(frame) match
           case Left(reason) =>
-            dropWsCycle(cycle, s"ws_data_frame reassembly violation: $reason")
+            // 毒丸面（压缩降流量方案 B 批）：解压失败 ⇒ 粘性回退位＋撕连接重连；
+            // 其余 violation（seq/kind/enc 混值、超 cap）维持契约 2.14 丢环纪律。
+            // 两者都丢整个 cycle——毒丸只是额外的隧道级回退腿。
+            markCompressionPoison(reason) *> dropWsCycle(cycle, s"ws_data_frame reassembly violation: $reason")
           case Right(None) => IO.unit // 已缓冲，等后续分片
           case Right(Some((kind, bytes))) =>
             if !cycle.toLocal.offer(
@@ -674,6 +685,29 @@ private[neblink] final class PortalTunnelBridge(
               )
             then dropWsCycle(cycle, "downlink inbox full at reassembly completion (local peer stalled)")
             else IO.unit
+
+  /**
+   * 压缩毒丸判定与置位（压缩降流量方案 B 批）：violation 原因以
+   * [[PortalTunnelBridge.GzipDecodeFailureMark]] 开头（[[PortalTunnelBridge.gunzipBytes]]
+   * 的 decode-failure 面：非魔数/deflate 损坏/CRC 尾码错/截断）⇒ 解压失败＝对端
+   * 压缩面已坏 ⇒ CAS 置粘性位 [[PortalTunnelBridge.compressionPoisoned]]；置位成功
+   * 的那一次补显式 WARN 并触发 [[onCompressionPoison]]（隧道侧实现=撕本连接⇒既有
+   * 重连梯子重连；粘性位 ⇒ 重连连接不 offer v2 ⇒ 回退到不压缩，直到进程重启）。
+   * 位已置（重复坏流）只丢环、不重复撕连接；其它 violation 原因（seq/kind/enc 混
+   * 值、解压/重组超 cap）非毒丸面——单流事故/攻击由契约 2.14 丢环纪律钳制，永久
+   * 回退是把单帧事故放大成全程降级，不做。
+   */
+  private def markCompressionPoison(reason: String): IO[Unit] =
+    if reason.startsWith(PortalTunnelBridge.GzipDecodeFailureMark)
+      && PortalTunnelBridge.compressionPoisoned.compareAndSet(false, true)
+    then
+      logger.warn(
+        s"portal compressed frame poison pill: $reason — sticky compression fallback engaged " +
+          "(tunnel abort + reconnect without the portal-v2 offer)"
+      ) *> onCompressionPoison.handleErrorWith { e =>
+        logger.warn(s"compression poison leg errored (${NeblinkRelayTunnel.describeErr(e)})")
+      }
+    else IO.unit
 
   /** Mailbox action for ws_close: enqueue the drain-then-close marker — never blocks the consumer. */
   private def handleWsClose(frame: PortalWireCodec.WsClose): IO[Unit] =
@@ -1332,16 +1366,40 @@ private[neblink] object PortalTunnelBridge:
     math.max(1024, math.min(picked, MaxWsMessageBytes))
 
   /**
-   * v1.3 能力协商 offer 总闸（契约 2.15；灰度回退面 = 「env 关 ⇒ 回整帧」）：
-   * `NEBLINK_PORTAL_V2` 置 0/false/off（大小写不敏感）⇒ 隧道升级不 offer
-   * subprotocol ⇒ 对端无从 select ⇒ 全链 v1 整帧（逐字原路）。缺省开（契约
-   * 2.15 / 设计 §4.3 兼容矩阵：新引擎 offer，未 echo 即回落，协商失败不破链）。
-   * def 而非 val：每次连接现读，测试与运维在同一进程内可翻面。
+   * 压缩毒丸粘性回退位（压缩降流量方案 B 批 2026-12-01）。**解压失败**（坏 gzip
+   * 流：非魔数/deflate 损坏/CRC 尾码错/截断——[[gunzipBytes]] 的 decode-failure
+   * 面）＝对端压缩面已坏 ⇒ 进程级置位，[[portalV2OfferEnabled]] 从此恒 false：
+   * 重连连接不再 offer v2 ⇒ relay 无从 echo ⇒ v1 整帧面（回退到不压缩），直到
+   * 进程重启。语义对齐 LLM 请求体 gzip 的「415/400 自动**永久**回退」先例。
+   *
+   * 刻意**不含**：seq/kind/enc 违规与解压超 cap（压缩炸弹）——那些是单流事故/
+   * 攻击面，契约 2.14 的丢环纪律（[[WsReasmBuffer]] Left ⇒ 丢整个 cycle）已足够
+   * 钳制，永久回退是把单帧事故放大成全程降级，不划算。
+   */
+  private[neblink] val compressionPoisoned = new java.util.concurrent.atomic.AtomicBoolean(false)
+
+  /** 测试复位缝：毒丸粘性位跨用例污染的复位点（仅测试面）。 */
+  private[neblink] def resetCompressionPoison(): Unit = compressionPoisoned.set(false)
+
+  /**
+   * v1.3 能力协商 offer 总闸（契约 2.15；灰度回退面 = 「关 ⇒ 回整帧」）。三层门
+   * 按序：
+   *   1. 毒丸粘性位（[[compressionPoisoned]]，最高优先——回退不许被配置翻回来）；
+   *   2. env `NEBLINK_PORTAL_V2` 置 0/false/off（大小写不敏感）⇒ 不 offer（既有
+   *      运维回退面，逐字保留）；
+   *   3. 原生配置 `nebflow.neblink.relay.frameGzip`（[[nebflow.shared.Defaults.RelayFrameGzipEnabled]]，
+   *      缺省开）。
+   * 全通过 ⇒ 隧道升级 offer subprotocol；任一关 ⇒ 不 offer ⇒ 对端无从 select ⇒
+   * 全链 v1 整帧（逐字原路）。缺省开（契约 2.15 / 设计 §4.3 兼容矩阵：新引擎
+   * offer，未 echo 即回落，协商失败不破链）。def 而非 val：每次连接现读，测试与
+   * 运维在同一进程内可翻面。
    */
   private[neblink] def portalV2OfferEnabled: Boolean =
-    sys.env.get("NEBLINK_PORTAL_V2").map(_.trim).filter(_.nonEmpty) match
-      case Some(v) => !(v.equalsIgnoreCase("0") || v.equalsIgnoreCase("false") || v.equalsIgnoreCase("off"))
-      case None => true
+    !compressionPoisoned.get() && {
+      sys.env.get("NEBLINK_PORTAL_V2").map(_.trim).filter(_.nonEmpty) match
+        case Some(v) => !(v.equalsIgnoreCase("0") || v.equalsIgnoreCase("false") || v.equalsIgnoreCase("off"))
+        case None => nebflow.shared.Defaults.RelayFrameGzipEnabled
+    }
 
   /**
    * Backstop for a bodyful request that receives ZERO body_frames (contract
@@ -1595,7 +1653,14 @@ private[neblink] object PortalTunnelBridge:
       in.close()
       if over then Left(s"gzip decompressed over cap (max=$maxBytes, wire=${bytes.length})")
       else Right(out.toByteArray)
-    catch case e: java.io.IOException => Left(s"gzip decode failed (${e.getClass.getSimpleName})")
+    catch case e: java.io.IOException => Left(s"$GzipDecodeFailureMark (${e.getClass.getSimpleName})")
+
+  /**
+   * 解压失败的原因字面锚（压缩降流量方案 B 批）：[[gunzipBytes]] 的 decode-failure
+   * 面唯一前缀，类内毒丸判定按它分判「毒丸 vs 普通丢环」——同文件单点常量，改字
+   * 面必同步两处。
+   */
+  private[neblink] val GzipDecodeFailureMark = "gzip decode failed"
 
   /**
    * v1.3（契约 2.14）下行重组槽：一 cycle 一个（`WsCycle.reasm`），mailbox 单
