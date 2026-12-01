@@ -180,9 +180,9 @@ test.beforeAll(async () => {
   const meta = await api('/sessions', 'POST', { name: `mail-mirror-${PHASE}-${Date.now()}` });
   rootSid = meta.id;
   const t1 = await api(`/sessions/${rootSid}/turn`, 'POST', { content: 'spawn mail sender now', timeoutSec: 240 });
-  if (t1.status !== 'completed') throw new Error(`turn1 not completed: ${JSON.stringify(t1).slice(0, 200)}`);
+  if (t1.status !== 'completed') throw new Error(`turn1 not completed: ${JSON.stringify(t1).slice(0, 1500)}`);
   const t2 = await api(`/sessions/${rootSid}/turn`, 'POST', { content: 'spawn standby now', timeoutSec: 240 });
-  if (t2.status !== 'completed') throw new Error(`turn2 not completed: ${JSON.stringify(t2).slice(0, 200)}`);
+  if (t2.status !== 'completed') throw new Error(`turn2 not completed: ${JSON.stringify(t2).slice(0, 1500)}`);
 
   // ② 等探针 Mail 真投递到 root（ui 流出现探针文本）。
   const t0 = Date.now();
@@ -193,11 +193,14 @@ test.beforeAll(async () => {
     await new Promise((r) => setTimeout(r, 1500));
   }
 
-  // ③ 磁盘枚举两个 delegate（本隔离 home 只有两棵）。
+  // ③ 磁盘枚举两个 delegate（本隔离 home 只有两棵）。引擎内部伪会话
+  //    `delegate-terminal-announce`（固定名的通告会话）不算派生的 delegate——
+  //    真派生形态只有 `delegate-nebflow-<hash>`（2026-12-01 13:47 实证：
+  //    裸 `delegate-` 前缀会多收它一颗 ⇒ 计数 3≠2 假红）。
   const delegates = homeFiles()
     .filter((f) => {
       const base = f.split(/[\\/]/).pop();
-      return base.startsWith('delegate-') && base.endsWith('.json') && !base.endsWith('.ui.json');
+      return base.startsWith('delegate-nebflow-') && base.endsWith('.json') && !base.endsWith('.ui.json');
     })
     .map((f) => f.split(/[\\/]/).pop().replace(/\.json$/, ''));
   delegateSids = [...new Set(delegates)].sort();
