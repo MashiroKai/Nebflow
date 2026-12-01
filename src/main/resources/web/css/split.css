@@ -3439,48 +3439,17 @@ body.mobile-layer .cvv-time {
   font-variant-numeric: tabular-nums;
   color: var(--color-text-muted);
 }
-/* HTML viewer: zoom bar joins the bottom chrome cluster. The default
-   spot floats over arbitrary HTML content — posters put interactive
-   headers exactly there, blocking clicks on both sides. Scoped to html panes;
-   image/PDF keep the default bottom-left spot.
-   Cluster slots (48px pitch, 40px circles；六项批 2026-10-23 簇回原槽 −48 ——
-   移位批 +48 随 fab 回退一并失效，见 .canvas-source-toggle 注)：source 16 ·
-   ref-select 64 · find 112 (html.js addFindToggle(pane, 112)) · zoom bar 160.
-   The zoom bar used to sit at right:112 — the find toggle's slot since the
-   wiki-graph batch — so the circle printed on top of the bar's Fit button
-   (screenshot 2026-10-19). 160 keeps the 8px gap after the find circle
-   (ends at 152).
-   单行排布批（2026-11-01）：左锚镜像（右 160 → 左 160），槽值原样。
-   件3 批（2026-11-05）：钮档回 40 后槽位全部由尺寸 token 派生（槽距 =
-   --cv-row-pitch-lg = 钮 + 8 缝）：source 16 · ref-select calc(16 + 1×槽距 = 64)
-   · find calc(16 + 2×槽距 = 112，见 .canvas-find-toggle 派生块) · zoom bar
-   calc(16 + 3×槽距 = 160)。回落阈值随之重算：160（槽）+ 198（条宽：3 钮 = 8 +
-   2 + 120 + 24 + 44）+ 8（右让位）= 366 ⇒ 容器查询 366 起回落；第二行底锚
-   = 圆钮行顶（16 + 40）+ 8 = 64。 */
-.canvas-tab-pane[data-type="html"] .canvas-zoom-bar {
-  top: auto;
-  left: calc(var(--ds-space-4) + 3 * var(--cv-row-pitch-lg));
-  bottom: 11px;
-}
-/* 窄面板（< 367px 装不下 160 槽 + 198 条宽，拖拽下限 320）：条升到圆钮行上方
-   第二行（左 16 槽、行距 8px），与圆钮簇零交叠、完整落在 pane 内。
-   阈值推导：160 + 198（条宽）+ 8（右让位）= 366 ⇒ max-width 366 起回落；
-   第二行底锚 64 = 圆钮行顶（16 + 40）+ 8 缝。 */
-@container nfpane (max-width: 366px) {
-  .canvas-tab-pane[data-type="html"] .canvas-zoom-bar {
-    left: var(--ds-space-4);
-    bottom: 64px;
-  }
-}
-/* 手机 375 档（未获新令，48 档尺）：阈值/行距按 48 档重算——184 槽 + 222 条宽
-   + 8 = 414 起回落，行距锚 = 16 + 48 + 8 = 72（= 11-02 批原值，逐值钉回，
-   375 pane 恒命中 ⇒ 与改前同落位）。 */
-@container nfpane (max-width: 414px) {
-  body.mobile-layer .canvas-tab-pane[data-type="html"] .canvas-zoom-bar {
-    left: var(--ds-space-4);
-    bottom: 72px;
-  }
-}
+/* HTML 面缩放条退役（bug/canvas-odd-button 2026-12-01，作者令逐字「第 4 个
+   （底色发亮的）」按钮删掉，其余三钮与布局不动）：html 面的四钮排布里第 4 个
+   = .canvas-zoom-bar 玻璃胶囊（内含唯一「适应视图」钮，与圆钮簇同排且胶囊底
+   更亮）。它只服务 html 查看器 —— 本块整删：右/左 160 槽主线 +
+   @container nfpane (max-width:366px) 窄面板回落 + @container 414px 手机 375 档
+   回落后排，三段都是 html 面专属。替代行为：viewers/html.js 的
+   enableViewerZoom 改传 controls:'none'（viewers/zoom.js 新档），条 DOM 从
+   根上不生成（非 CSS 藏匿 —— 桌面 dump 里不再有 .canvas-zoom-bar 节点）；
+   ctrl/cmd+滚轮 / 快捷键 / Safari 手势缩放引擎原样保留。其余三钮
+   （source/ref/find）槽位与布局零触碰；图片/PDF 查看器的共用条
+   （上方 .canvas-zoom-bar 通用块 + .canvas-zoom-btn）原样不动。 */
 
 /* ── 件3 手机 375 档逐值钉回（2026-11-05）：手机档尺寸/图标按 48 档尺
    （= --mtap-lg / --micon-sm 20）原值保留。圆角 7px 钉随 canvas-button-unify

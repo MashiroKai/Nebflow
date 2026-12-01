@@ -645,6 +645,10 @@ async function viewHtml(pane, { content, absPath, fileName, warnings }) {
     getScale: () => zs,
     applyScale: zoomApply,
     reset: zoomReset,
+    // html 面缩放条退役（bug/canvas-odd-button 2026-12-01，作者令逐字「第 4 个
+    // （底色发亮的）」）：条 DOM 不挂载（split.css html 面专属三段规则同批删），
+    // 滚轮/快捷键/Safari 手势缩放引擎原样保留（controls:'none'，viewers/zoom.js）。
+    controls: 'none',
   });
   /** @type {any} */ (pane)._nfZoomDestroy = zoomApi.destroy;
   // Bridge-facing controls: panePoint maps iframe-document CSS px (as posted
