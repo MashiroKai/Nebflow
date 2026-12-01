@@ -154,6 +154,10 @@ class ManualRevivalSpec extends FunSuite:
     finally
       system.stopAll.attempt.void.unsafeRunSync()
       nebflow.gateway.ManualRevivalHost.reset()
+      // sweep/录行路径会惰性打开 <数据根>/delegate-index/delegates.db（进程级单例）。
+      // POSIX 允许删打开中的文件所以主平台看不见；Windows 上 os.remove.all 会以
+      // FileSystemException 炸掉整个测试。收尾先关单例句柄（下次访问自动重开）。
+      nebflow.core.delegate.DelegateIndex.unsafeResetForTests()
       PathUtil.setDataRoot(originalRoot)
       // Windows：DelegateIndex 单连接 + DbHost 句柄未放 ⇒ delegates.db 删除报
       // ERROR_SHARING_VIOLATION。删树前先放句柄（nebflow.testsupport.SpecCleanup）。
@@ -162,7 +166,7 @@ class ManualRevivalSpec extends FunSuite:
 
   end withFx
 
-  /** 手动模式 boot sweep（生产装配形态：缺省 manual = true）。 */
+  /** 手动模式 boot sweep（手动闸形态：prop `nebflow.startup.recovery.manual=true`；缺省已翻回自动，见 MR7/MR8）。 */
   private def manualSweep(fx: Fx) =
     SubAgentStartupRecovery.sweep(
       fx.store,
@@ -640,6 +644,7 @@ class ManualRevivalSpec extends FunSuite:
       // restoreAll 的空集快路（无 deps 解引用）：没有可恢复行 ⇒ (Nil, Nil)，绝不抛。
       assertEquals(all, (Nil, Nil), "empty recovery view is a no-op")
     finally
+      nebflow.core.delegate.DelegateIndex.unsafeResetForTests() // 同 withFx：录行遗留索引句柄，Windows 删不掉
       PathUtil.setDataRoot(originalRoot)
       nebflow.testsupport.SpecCleanup.removeTree(tmp)
     end try
@@ -679,7 +684,9 @@ class ManualRevivalSpec extends FunSuite:
     assertEquals(nebflow.gateway.ManualRevivalHost.current, None, "test reset clears it")
   }
 
-  test("MR7: Defaults.RestartRecoveryManual defaults to manual (true); the system prop is the single rollback switch") {
+  test(
+    "MR7: Defaults.RestartRecoveryManual defaults to AUTO revival (false, 9.19 ruling 2026-11-30 22:57); the system prop=true is the manual gate"
+  ) {
     val prop = "nebflow.startup.recovery.manual"
     def withProp(value: Option[String])(body: => Unit): Unit =
       val before = Option(System.getProperty(prop))
@@ -693,21 +700,21 @@ class ManualRevivalSpec extends FunSuite:
           case Some(v) => System.setProperty(prop, v)
           case None => System.clearProperty(prop)
     withProp(None)(
-      assertEquals(nebflow.shared.Defaults.RestartRecoveryManual, true, "production default = manual recovery")
+      assertEquals(nebflow.shared.Defaults.RestartRecoveryManual, false, "production default = auto revival (9.19)")
     )
-    withProp(Some("false"))(
-      assertEquals(nebflow.shared.Defaults.RestartRecoveryManual, false, "rollback switch off = legacy auto revival")
+    withProp(Some("true"))(
+      assertEquals(nebflow.shared.Defaults.RestartRecoveryManual, true, "manual gate engages via the prop")
     )
-    withProp(Some("true"))(assertEquals(nebflow.shared.Defaults.RestartRecoveryManual, true))
+    withProp(Some("false"))(assertEquals(nebflow.shared.Defaults.RestartRecoveryManual, false))
   }
 
   test(
-    "MR8: production boot wiring is manual — sweep reads Defaults.RestartRecoveryManual; the default leaves an in-flight delegate pending with zero notify, " +
-      "the prop=false control engages the auto leg (gate flips red if the switch is turned back on)"
+    "MR8: production boot wiring reads Defaults.RestartRecoveryManual — the default (auto) revives/terminalizes in-flight orphans through the revival leg, " +
+      "the prop=true manual gate leaves them pending with zero notify (gate flips red if the default is turned back to manual)"
   ) {
     val prop = "nebflow.startup.recovery.manual"
     val before = Option(System.getProperty(prop))
-    // 生产形态：调用点传的就是这个开关（GatewayMain.scala:993/1138/1174/1239）。
+    // 生产形态：调用点传的就是这个开关（GatewayMain boot sweep 装配点）。
     def productionSweep(fx: Fx) =
       SubAgentStartupRecovery.sweep(
         fx.store,
@@ -716,24 +723,48 @@ class ManualRevivalSpec extends FunSuite:
         manual = nebflow.shared.Defaults.RestartRecoveryManual
       )
     try
-      // ── Part A：缺省 props（手动）——在飞 delegate 必须只被保存、零复活零通知 ──
+      // ── Part A：缺省 props（自动）——自动腿真的上场：不合格孤儿落收殓链，零 pending ──
       System.clearProperty(prop)
-      withFx("mr8-prod", verifiedLegacy = true) { fx =>
+      withFx("mr8-auto", verifiedLegacy = true) { fx =>
         for
           parent <- fx.sessionStore.createSession("Nebula", agentName = Some("Nebula"))
-          orphan = "delegate-nebflow-mr8-prod"
+          orphan = "delegate-nebflow-mr8-auto"
+          // 无 registry 记录 ⇒ 自动腿判不合格 ⇒ 落收殓链（终态 failed）。确定性、零 spawn。
           _ <- fx.store.recordTask(mkTask(orphan, parent.id, "running"))
-          _ <- IO(DelegateRegistry.put(mkRecord(orphan, parent.id, fx.seat.toString)))
           _ = assertEquals(
             nebflow.shared.Defaults.RestartRecoveryManual,
-            true,
-            "production switch reads manual (true) by default — auto revival leg is off"
+            false,
+            "production switch reads auto (false) by default — the 9.19 revival leg is on"
           )
           report <- productionSweep(fx)
           row <- fx.store.findByTaskId(orphan)
           events <- mailboxEvents(fx, parent.id)
         yield
-          assertEquals(report.revived, Nil, s"auto leg must stay off under the production wiring: ${report.summary}")
+          assertEquals(report.pended, Nil, s"with the auto leg on nothing is left pending: ${report.summary}")
+          assertEquals(
+            report.terminalized,
+            List(orphan),
+            s"the auto leg salvages the ineligible orphan: ${report.summary}"
+          )
+          assert(row.exists(_.status == "failed"), s"default row terminalized failed, got ${row.map(_.status)}")
+          assertEquals(events.filter(e => e.correlationId.exists(_.contains("mr8"))), Nil, "zero upward notify")
+      }
+      // ── Part B：负控（手动闸在场）——同一形态被保存为 pending-recovery，零复活零通知 ──
+      System.setProperty(prop, "true")
+      withFx("mr8-manual", verifiedLegacy = true) { fx =>
+        for
+          parent <- fx.sessionStore.createSession("Nebula", agentName = Some("Nebula"))
+          orphan = "delegate-nebflow-mr8-manual"
+          _ <- fx.store.recordTask(mkTask(orphan, parent.id, "running"))
+          _ = assertEquals(
+            nebflow.shared.Defaults.RestartRecoveryManual,
+            true,
+            "control: with the manual gate set the switch reads manual"
+          )
+          report <- productionSweep(fx)
+          row <- fx.store.findByTaskId(orphan)
+        yield
+          assertEquals(report.revived, Nil, s"manual gate keeps the auto leg off: ${report.summary}")
           assertEquals(report.terminalized, Nil, s"manual mode never terminalizes: ${report.summary}")
           assertEquals(
             report.pended,
@@ -745,31 +776,6 @@ class ManualRevivalSpec extends FunSuite:
             Some(SubAgentStartupRecovery.PendingRecoveryStatus),
             "the row is pending-recovery (state saved, not judged dead)"
           )
-          assertEquals(events.filter(e => e.correlationId.exists(_.contains("mr8"))), Nil, "zero upward notify")
-      }
-      // ── Part B：负控——把开关翻回自动，同一形态不再被保存（自动腿真的上场）──
-      System.setProperty(prop, "false")
-      withFx("mr8-auto", verifiedLegacy = true) { fx =>
-        for
-          parent <- fx.sessionStore.createSession("Nebula", agentName = Some("Nebula"))
-          orphan = "delegate-nebflow-mr8-auto"
-          // 无 registry 记录 ⇒ 自动腿判不合格 ⇒ 落收殓链（终态 failed）。确定性、零 spawn。
-          _ <- fx.store.recordTask(mkTask(orphan, parent.id, "running"))
-          _ = assertEquals(
-            nebflow.shared.Defaults.RestartRecoveryManual,
-            false,
-            "control: with the prop flipped the switch reads auto"
-          )
-          report <- productionSweep(fx)
-          row <- fx.store.findByTaskId(orphan)
-        yield
-          assertEquals(report.pended, Nil, s"with the auto leg on nothing is left pending: ${report.summary}")
-          assertEquals(
-            report.terminalized,
-            List(orphan),
-            s"the auto leg salvages the ineligible orphan: ${report.summary}"
-          )
-          assert(row.exists(_.status == "failed"), s"control row terminalized failed, got ${row.map(_.status)}")
       }
     finally
       before match
