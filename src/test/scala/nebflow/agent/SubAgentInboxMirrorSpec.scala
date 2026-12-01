@@ -10,23 +10,27 @@ import nebflow.shared.UiMessage
 import scala.io.Source
 
 /**
- * 子代理收件（卡08 裁点 2，作者 2026-09-20 07:33 批「建」）——
- * **路由表 + 落盘形态 + 禁越面**三重契约门。
+ * 子代理收件（卡08 裁点 2，作者 2026-09-20 07:33 批「建」；缺省关＋标记副本 =
+ * Mail 根收件串显修复批裁定 A 2026-12-01）—— **路由表 + 落盘形态 + 禁越面**三重契约门。
  *
  * 三层断言（禁自查自证：每层都给可复算读数）：
- *   ① **纯路由**（[[InjectedInboxMirror.targets]]）：白名单族命中 / 豁免族零命中 /
- *      跨 root 反例 / 自身排除 / 族前缀判据 / 开关关闭 ⇒ 零目标。
- *   ② **真落盘**（真 `SessionStore` + 临时目录 + 真 `appendUiMessages`）：镜像行
- *      **逐字段同形**落到目标子代理会话流；无关根的子代理**零行**；发射者自身会话
- *      **零增量**（禁重复显示）。
- *   ③ **禁越面 / 单点**：镜像腿在唯一发射点收口（`"injected" -> true` 仍单命中、
- *      11 处调用点零改）；镜像件零 `wsSend` / 零 `AgentCommand`（只落会话流、不投
- *      agent、零 WS 帧）；后端族前缀表与前端 `isBgAgentId` **逐值同源**（两侧对账）。
+ *   ① **纯路由**（[[InjectedInboxMirror.targets]]）：**缺省关 ⇒ 一切入参归零**（裁定 A；
+ *      若本层在裸跑 JVM 红 = 后端缺省被回退为开，即负控 B 的红）；显式置开 ⇒ 白名单族
+ *      命中 / 豁免族零命中 / 跨 root 反例 / 自身排除 / 族前缀判据。
+ *   ② **真落盘**（真 `SessionStore` + 临时目录 + 真 `appendUiMessages`）：缺省关 ⇒ 目标
+ *      会话流**零行**；显式置开 ⇒ 镜像行以**标记副本**落目标流（`mirrorOf` = 发射者
+ *      sid、`mirror` = `root-inbox`，其余字段与发射者那份同源逐字不变；发射者自身行
+ *      **零标记零增量**）；无关根的子代理**零行**。
+ *   ③ **禁越面 / 单点**：镜像腿在唯一发射点收口（`"injected" -> true` 仍单命中、调用点
+ *      零改）；镜像件零 `wsSend` / 零 `AgentCommand`（只落会话流、不投 agent、零 WS 帧）；
+ *      后端族前缀表与前端 `isBgAgentId` **逐值同源**（两侧对账）；前端 builder 读
+ *      `mirror` 键渲染「根收件镜像」标签、两处历史恢复腿透传（裁定 A 标记面）。
  *
- * **开关感知（变异验红用）**：本 spec 在 [[InjectedInboxMirror.enabled]] 两个态下都
- * 断言**相反**的数据面读数（开 ⇒ 逐族命中 + 目标会话流恰 1 行；关 ⇒ 全零）⇒ 同一
- * 份 spec 换开关跑两次即可证明「读数真在看镜像面」（读数落 `mirror_readings.json`）。
- * 演练形：`NEBFLOW_SUBINBOX_MIRROR=off <buildgate> run -- sbt … testOnly …`。
+ * **开关纪律（裁定 A 后）**：裸跑本 spec = 缺省关形态（全零）；置开形态在用例内经
+ * `toggleOn` 显式进入并恢复 —— 两个态在同一份 spec 内断言**相反**的数据面读数
+ * （关 ⇒ 全零；开 ⇒ 逐族命中 + 目标会话流恰 1 行带标记）⇒「读数真在看镜像面」。
+ * 演练形：`NEBFLOW_SUBINBOX_MIRROR=on <buildgate> run -- sbt … testOnly …`（置开跑
+ * 全量；缺省跑全量时 ①-1 的缺省关断言即负控 B 的红位）。
  */
 class SubAgentInboxMirrorSpec extends FunSuite:
 
@@ -63,6 +67,8 @@ class SubAgentInboxMirrorSpec extends FunSuite:
   // 2026-09-28 FE 组件化批次三拆分：source 标签表随注入行族迁到 js/chat/injectedRows.js
   // （chat.js 只留转发 export）；本 tripwire 随迁到真实落点（先例 1c4cbb0）。
   private lazy val injectedRowsJs: String = read("src/main/resources/web/js/chat/injectedRows.js")
+  // 裁定 A 标记面：注入行历史恢复腿（缓存恢复 + 后端分页）——两处都要透传镜像标记。
+  private lazy val persistenceJs: String = read("src/main/resources/web/js/persistence.js")
 
   /** 去注释后的**代码面**（禁越面判据只吃代码，注释里的说明文字不算命中）。 */
   private def codeOf(src: String): String =
@@ -73,16 +79,26 @@ class SubAgentInboxMirrorSpec extends FunSuite:
       }
       .mkString("\n")
 
-  /** 开关态（本 spec 两侧断言的唯一分叉点）。 */
-  private def sw: Boolean = InjectedInboxMirror.enabled
-
-  /** 开关感知期望：开 ⇒ `on`，关 ⇒ `off`。 */
-  private def gated[A](on: => A, off: => A): A = if sw then on else off
-
-  private def toggleOff[A](body: => A): A =
+  /** 开关置位助手（裁定 A 后开关读法 = system property 优先；保存/恢复现场）。 */
+  private def setSwitch[A](value: String)(body: => A): A =
     val prev = sys.props.get(InjectedInboxMirror.SwitchProp)
     try
-      sys.props(InjectedInboxMirror.SwitchProp) = "off"
+      sys.props(InjectedInboxMirror.SwitchProp) = value
+      body
+    finally
+      prev match
+        case Some(v) => sys.props(InjectedInboxMirror.SwitchProp) = v
+        case None => sys.props.remove(InjectedInboxMirror.SwitchProp)
+
+  private def toggleOn[A](body: => A): A = setSwitch("on")(body)
+  private def toggleOff[A](body: => A): A = setSwitch("off")(body)
+
+  /** 缺省态（移除 system property；测试 JVM 不设环境变量——若外部设了 on，①-1 即红
+   *  = 负控 B 的红位）。 */
+  private def defaultState[A](body: => A): A =
+    val prev = sys.props.get(InjectedInboxMirror.SwitchProp)
+    try
+      sys.props.remove(InjectedInboxMirror.SwitchProp)
       body
     finally
       prev match
@@ -120,9 +136,23 @@ class SubAgentInboxMirrorSpec extends FunSuite:
   private val hitSet =
     List("delegate-A", "dispatcher-E", "node-B", "subtask-D", "subagent-G", "workflow-H", "external-kai-9")
 
-  test("① -1 白名单族（mail / mail-queue）逐族命中：目标集 = parent 链 π 子代理族前缀，去重且稳定") {
-    assertEquals(InjectedInboxMirror.targets("root-1", "mail", candidates), gated(hitSet.sorted, Nil))
-    assertEquals(InjectedInboxMirror.targets("root-1", "mail-queue", candidates), gated(hitSet.sorted, Nil))
+  test("① -1 缺省关（裁定 A）：无开关输入 ⇒ enabled=false 且任何族 targets 归零；开关名/关值/标记常量 pin") {
+    defaultState {
+      assertEquals(
+        InjectedInboxMirror.enabled,
+        false,
+        "缺省必须为关（裁定 A 2026-12-01）——此处红 = 后端缺省被回退为开（负控 B 的红位）"
+      )
+      assertEquals(InjectedInboxMirror.targets("root-1", "mail", candidates), Nil, "缺省态下 mail 不得镜像")
+      assertEquals(InjectedInboxMirror.targets("root-1", "mail-queue", candidates), Nil, "缺省态下 mail-queue 不得镜像")
+      assertEquals(InjectedInboxMirror.targets("root-2", "mail", candidates), Nil, "缺省态下任何 root 的镜像集必须为空")
+    }
+    // 开关定名 pin（读法 = system property → 环境变量）与关值表不变（改前同义）。
+    assertEquals(InjectedInboxMirror.SwitchProp, "nebflow.subinbox.mirror")
+    assertEquals(InjectedInboxMirror.SwitchEnv, "NEBFLOW_SUBINBOX_MIRROR")
+    assertEquals(InjectedInboxMirror.OffValues, Set("off", "false", "0"))
+    // 裁定 A 标记面 pin：唯一标记常量 + 唯一标记写者面（[[User.mirror]] 的合法值）。
+    assertEquals(InjectedInboxMirror.Marker, "root-inbox")
     // 白名单 pin（唯一来源；改集合 ⇒ 必须同步批报告路由表）
     assertEquals(InjectedInboxMirror.MirrorSources, Set("mail", "mail-queue"))
     assertEquals(
@@ -131,59 +161,61 @@ class SubAgentInboxMirrorSpec extends FunSuite:
       // 同源补齐——与 ③-1 前端逐值同源钉同一张表（夹具命中族同步扩，P1-3 先例）。
       List("delegate-", "subtask-", "subagent-", "workflow-", "node-", "dispatcher-", "external-")
     )
-    // 开关定名 pin（读法 = system property → 环境变量）
-    assertEquals(InjectedInboxMirror.SwitchProp, "nebflow.subinbox.mirror")
-    assertEquals(InjectedInboxMirror.SwitchEnv, "NEBFLOW_SUBINBOX_MIRROR")
-    assertEquals(InjectedInboxMirror.OffValues, Set("off", "false", "0"))
   }
 
-  test("① -2 反例：豁免族逐族零命中（原生族 / node / ask / 非注入族）") {
-    for src <- List(
-        "tool",
-        "system",
-        "delegate",
-        "subtask",
-        "task",
-        "dispatch",
-        "flow",
-        "background",
-        "skill",
-        "node",
-        "ask",
-        "chain",
-        "deviceMail",
-        ""
-      )
-    do
-      assertEquals(
-        InjectedInboxMirror.targets("root-1", src, candidates),
-        Nil,
-        s"豁免族 '$src' 被镜像 —— 路由表白名单漂移"
-      )
+  test("① -2 开关开：白名单族（mail / mail-queue）逐族命中：目标集 = parent 链 π 子代理族前缀，去重且稳定") {
+    toggleOn {
+      assertEquals(InjectedInboxMirror.enabled, true)
+      assertEquals(InjectedInboxMirror.targets("root-1", "mail", candidates), hitSet.sorted)
+      assertEquals(InjectedInboxMirror.targets("root-1", "mail-queue", candidates), hitSet.sorted)
+    }
   }
 
-  test("① -3 反例：不相关子代理不收到（跨 root / 无归属 / 非子代理族）——逐条给读数") {
-    val t = InjectedInboxMirror.targets("root-1", "mail", candidates)
-    if sw then
+  test("① -3 开关开：反例——豁免族逐族零命中（原生族 / node / ask / 非注入族）") {
+    toggleOn {
+      for src <- List(
+          "tool",
+          "system",
+          "delegate",
+          "subtask",
+          "task",
+          "dispatch",
+          "flow",
+          "background",
+          "skill",
+          "node",
+          "ask",
+          "chain",
+          "deviceMail",
+          ""
+        )
+      do
+        assertEquals(
+          InjectedInboxMirror.targets("root-1", src, candidates),
+          Nil,
+          s"豁免族 '$src' 被镜像 —— 路由表白名单漂移"
+        )
+    }
+  }
+
+  test("① -4 开关开：反例——不相关子代理不收到（跨 root / 无归属 / 非子代理族）；发射者是子代理 ⇒ 零目标") {
+    toggleOn {
+      val t = InjectedInboxMirror.targets("root-1", "mail", candidates)
       assert(!t.contains("delegate-C"), "别的 root 的子代理被镜像（跨 root 串流）")
       assert(!t.contains("node-F"), "无 root 归属的子代理被镜像（归属判据失效）")
       assert(!t.contains("7f0d0e3a-1111-2222-3333-444455556666"), "非子代理族会话被镜像（越出弹窗承载面）")
       assert(!t.contains("team-abc"), "team- 前缀会话被镜像（越出 isBgAgentId 外延）")
       assert(!t.contains("root-1"), "发射者自身被镜像（同一窗口重复显示）")
-    assertEquals(
-      InjectedInboxMirror.targets("root-2", "mail", candidates),
-      gated(List("delegate-C"), Nil),
-      "另一 root 的镜像集必须恰为其自己的子代理（对偶读数）"
-    )
-  }
-
-  test("① -4 反例：发射者本身是子代理会话 ⇒ 零目标（镜像只在主控/根侧发射时生效）") {
-    for emitter <- List("delegate-A", "subtask-D", "node-B", "dispatcher-E") do
-      assertEquals(
-        InjectedInboxMirror.targets(emitter, "mail", candidates),
-        Nil,
-        s"发射者 $emitter 是子代理会话 —— 不应再向下镜像"
-      )
+      // 对偶读数：另一 root 的镜像集恰为其自己的子代理。
+      assertEquals(InjectedInboxMirror.targets("root-2", "mail", candidates), List("delegate-C"))
+      // 发射者本身是子代理会话 ⇒ 零目标（镜像只在主控/根侧发射时生效）。
+      for emitter <- List("delegate-A", "subtask-D", "node-B", "dispatcher-E") do
+        assertEquals(
+          InjectedInboxMirror.targets(emitter, "mail", candidates),
+          Nil,
+          s"发射者 $emitter 是子代理会话 —— 不应再向下镜像"
+        )
+    }
     assertEquals(InjectedInboxMirror.isSubAgentSession("delegate-A"), true)
     assertEquals(InjectedInboxMirror.isSubAgentSession("node-1"), true)
     assertEquals(InjectedInboxMirror.isSubAgentSession("root-1"), false)
@@ -193,10 +225,17 @@ class SubAgentInboxMirrorSpec extends FunSuite:
     assertEquals(InjectedInboxMirror.isMirrorSource("tool"), false)
   }
 
-  test("① -5 变异验红（开关）：默认开 ⇒ 命中；开关关 ⇒ 同一输入归零（证明读数在看镜像面）") {
-    val on = InjectedInboxMirror.targets("root-1", "mail", candidates)
-    assert(on.nonEmpty, "默认态（开关开启）必须命中")
-    assertEquals(InjectedInboxMirror.enabled, true)
+  test("① -5 变异验红（开关）：缺省 ⇒ 归零；置开 ⇒ 命中；复关 ⇒ 重新归零（证明读数在看开关面）") {
+    val on = toggleOn(InjectedInboxMirror.targets("root-1", "mail", candidates))
+    assert(on.nonEmpty, "置开态必须命中（能力保留面）")
+    defaultState {
+      assertEquals(
+        InjectedInboxMirror.targets("root-1", "mail", candidates),
+        Nil,
+        "缺省态（无开关输入）仍未归零 —— 缺省关未生效（裁定 A 被回退，假绿风险）"
+      )
+      assertEquals(InjectedInboxMirror.enabled, false)
+    }
     toggleOff {
       assertEquals(
         InjectedInboxMirror.targets("root-1", "mail", candidates),
@@ -205,31 +244,33 @@ class SubAgentInboxMirrorSpec extends FunSuite:
       )
       assertEquals(InjectedInboxMirror.enabled, false)
     }
-    assertEquals(InjectedInboxMirror.targets("root-1", "mail", candidates), on, "开关恢复后未回到命中态")
+    assertEquals(toggleOn(InjectedInboxMirror.targets("root-1", "mail", candidates)), on, "复开后未回到命中态")
   }
 
   // ============================================================
   // ② 真落盘形态（数据面 Δ）
   // ============================================================
 
-  test("mirror append failure is not reported completed") {
-    val row = UiMessage.User("failure probe", injected = true, timestamp = 1L, source = Some("mail"))
-    val append: InjectedInboxMirror.Append =
-      (target, _) => if target == "delegate-A" then IO.raiseError(new RuntimeException("disk unavailable")) else IO.unit
-    val result = InjectedInboxMirror
-      .mirror(
-        List("delegate-A" -> "root-1", "node-B" -> "root-1"),
-        "root-1",
-        "mail",
-        row,
-        append
-      )
-      .unsafeRunSync()
-    assertEquals(result.completed, List("node-B"))
-    assertEquals(result.failed, List(InjectedInboxMirror.Failure("delegate-A", "disk unavailable")))
+  test("mirror append failure is not reported completed（开关开态）") {
+    toggleOn {
+      val row = UiMessage.User("failure probe", injected = true, timestamp = 1L, source = Some("mail"))
+      val append: InjectedInboxMirror.Append =
+        (target, _) => if target == "delegate-A" then IO.raiseError(new RuntimeException("disk unavailable")) else IO.unit
+      val result = InjectedInboxMirror
+        .mirror(
+          List("delegate-A" -> "root-1", "node-B" -> "root-1"),
+          "root-1",
+          "mail",
+          row,
+          append
+        )
+        .unsafeRunSync()
+      assertEquals(result.completed, List("node-B"))
+      assertEquals(result.failed, List(InjectedInboxMirror.Failure("delegate-A", "disk unavailable")))
+    }
   }
 
-  test("② 镜像行逐字段同形落入目标子代理会话流；无关根零行；发射者自身零增量") {
+  test("② 缺省关 ⇒ 目标流零行；开关开 ⇒ 标记副本恰 1 行（mirrorOf/mirror 两标记键，其余字段同源；发射者自身行零标记）") {
     val evidenceOverride = sys.env.get("NEBFLOW_SUBINBOX_EVIDENCE_DIR").map(d => os.Path(d))
     val tempRoot = evidenceOverride match
       case Some(d) => d / "green_store"
@@ -259,50 +300,82 @@ class SubAgentInboxMirrorSpec extends FunSuite:
     val append: InjectedInboxMirror.Append =
       (target, r) => store.appendUiMessages(target, List(r))
 
-    val program: IO[InjectedInboxMirror.Result] =
-      for
-        // 发射者自身会话的既有落盘腿（模拟改前行为：root 自己那份照写）
-        _ <- store.appendUiMessages("root-1", List(row.copy(text = "ROOT-OWN-ROW")))
-        // 无关根的子代理先落一行，证明它只受自己的 root 影响
-        _ <- store.appendUiMessages("delegate-C", List(row.copy(text = "OTHER-ROOT-ROW")))
-        hit <- InjectedInboxMirror.mirror(records, "root-1", "mail", row, append)
-        _ <- store.flushPendingUiWrites
-      yield hit
-
-    val result = program.unsafeRunSync()
-    val hits = result.completed
-    assertEquals(result.failed, Nil)
-    assertEquals(hits, gated(List("delegate-A", "node-B"), Nil))
-
     def rowsOrEmpty(sid: String): List[UiMessage] =
       val f = tempRoot / "sessions" / s"$sid.ui.json"
       if !os.exists(f) then Nil
       else decode[List[UiMessage]](os.read(f)).fold(e => fail(s"$sid.ui.json 解码失败：$e"), identity)
 
+    def rawJsonOf(sid: String): String =
+      val f = tempRoot / "sessions" / s"$sid.ui.json"
+      if !os.exists(f) then ""
+      else os.read(f)
+
+    // ── 相位一：缺省关（裸跑形态）——镜像腿零写。
+    val programOff: IO[InjectedInboxMirror.Result] =
+      for
+        // 发射者自身会话的既有落盘腿（root 自己那份照写，与镜像腿无关）
+        _ <- store.appendUiMessages("root-1", List(row.copy(text = "ROOT-OWN-ROW")))
+        // 无关根的子代理先落一行，证明它只受自己的 root 影响
+        _ <- store.appendUiMessages("delegate-C", List(row.copy(text = "OTHER-ROOT-ROW")))
+        hit <- defaultState(InjectedInboxMirror.mirror(records, "root-1", "mail", row, append))
+        _ <- store.flushPendingUiWrites
+      yield hit
+    val offResult = programOff.unsafeRunSync()
+    assertEquals(offResult.completed, Nil, "缺省关态下镜像腿不得写任何目标")
+    assertEquals(offResult.failed, Nil)
+    assertEquals(rowsOrEmpty("delegate-A"), Nil, "缺省关态下目标子代理会话流出现镜像行（裁定 A 被回退）")
+    assertEquals(rowsOrEmpty("node-B"), Nil, "缺省关态下第二目标出现镜像行")
+
+    // ── 相位二：开关开（能力保留面）——标记副本恰 1 行 / 目标。
+    val programOn: IO[InjectedInboxMirror.Result] =
+      for
+        hit <- toggleOn(InjectedInboxMirror.mirror(records, "root-1", "mail", row, append))
+        _ <- store.flushPendingUiWrites
+      yield hit
+    val result = programOn.unsafeRunSync()
+    val hits = result.completed
+    assertEquals(result.failed, Nil)
+    assertEquals(hits, List("delegate-A", "node-B"))
+
     val rootOwn = rowsOrEmpty("root-1").collect { case u: UiMessage.User => u }
     assertEquals(rootOwn.map(_.text), List("ROOT-OWN-ROW"), "发射者自身会话被镜像腿改动（主控回归）")
+    // 发射者自身行**零标记**（标记只存在于镜像副本）。
+    rootOwn.foreach { u =>
+      assertEquals(u.mirrorOf, None, "发射者自身行不得带镜像来源标记")
+      assertEquals(u.mirror, None, "发射者自身行不得带镜像种类标记")
+    }
     val otherRoot = rowsOrEmpty("delegate-C").collect { case u: UiMessage.User => u }
     assertEquals(otherRoot.map(_.text), List("OTHER-ROOT-ROW"), "无关根的子代理被串流")
 
     val target = rowsOrEmpty("delegate-A").collect { case u: UiMessage.User => u }
-    if sw then
-      assertEquals(target.size, 1, "目标子代理会话流的镜像行数 ≠ 1（重复/漏写）")
-      // 逐字段同形（同一实例落两处 ⇒ 同一事件在两侧窗口逐字节同形）
-      assertEquals(target.head.text, row.text)
-      assertEquals(target.head.timestamp, row.timestamp)
-      assertEquals(target.head.injected, true)
-      assertEquals(target.head.source, Some("mail"))
-      assertEquals(target.head.eventType, Some("result"))
-      assertEquals(target.head.sender, Some("KAI"))
-      assertEquals(target.head.delivery, Some("immediate"))
-      assertEquals(target.head.intake, None)
-      assertEquals(target.head.header, None)
-      val nodeRows = rowsOrEmpty("node-B").collect { case u: UiMessage.User => u }
-      assertEquals(nodeRows.map(_.text), List(row.text), "多目标并发时每个窗口各得一行")
-    else assertEquals(target, Nil, "开关关闭态下目标子代理会话流仍有镜像行（假绿）")
-    end if
+    assertEquals(target.size, 1, "目标子代理会话流的镜像行数 ≠ 1（重复/漏写）")
+    // 标记副本：两枚标记键在场 + 其余字段与发射者那份同源逐字不变。
+    assertEquals(target.head.mirrorOf, Some("root-1"), "镜像行必带来源标记 mirrorOf=发射者 sid（裁定 A）")
+    assertEquals(target.head.mirror, Some(InjectedInboxMirror.Marker), "镜像行必带种类标记 mirror=root-inbox（裁定 A）")
+    assertEquals(target.head.text, row.text)
+    assertEquals(target.head.timestamp, row.timestamp)
+    assertEquals(target.head.injected, true)
+    assertEquals(target.head.source, Some("mail"))
+    assertEquals(target.head.eventType, Some("result"))
+    assertEquals(target.head.sender, Some("KAI"))
+    assertEquals(target.head.delivery, Some("immediate"))
+    assertEquals(target.head.intake, None)
+    assertEquals(target.head.header, None)
+    val nodeRows = rowsOrEmpty("node-B").collect { case u: UiMessage.User => u }
+    assertEquals(nodeRows.map(_.text), List(row.text), "多目标并发时每个窗口各得一行")
+    assertEquals(nodeRows.head.mirrorOf, Some("root-1"), "第二目标镜像行缺来源标记")
+    assertEquals(nodeRows.head.mirror, Some(InjectedInboxMirror.Marker), "第二目标镜像行缺种类标记")
 
-    // ② -变异（同批次内）：开关关 ⇒ 零目标 + 目标会话流零新增
+    // 条件编码 pin（缺席即不落键）：发射者行原文**不含**镜像键（字节形态不变）；
+    // 镜像行原文**含**两枚标记键。
+    val rootRaw = rawJsonOf("root-1")
+    assert(!rootRaw.contains("\"mirrorOf\""), "发射者自身行落了镜像键（缺席即不落键被破坏）")
+    assert(!rootRaw.contains("\"mirror\""), "发射者自身行落了镜像种类键（缺席即不落键被破坏）")
+    val targetRaw = rawJsonOf("delegate-A")
+    assert(targetRaw.contains("\"mirrorOf\":\"root-1\""), "镜像行原文缺 mirrorOf 键（条件编码未落键）")
+    assert(targetRaw.contains("\"mirror\":\"root-inbox\""), "镜像行原文缺 mirror 键（条件编码未落键）")
+
+    // ②-变异（同批次内）：复关 ⇒ 零目标 + 目标会话流零新增。
     val before = rowsOrEmpty("delegate-A").size
     toggleOff {
       assertEquals(
@@ -315,13 +388,15 @@ class SubAgentInboxMirrorSpec extends FunSuite:
 
     evidenceOverride.foreach { d =>
       val readings = s"""{
-  "batch": "chain-subinbox / subagent-inbox-mirror",
-  "switch": ${if sw then "\"on\"" else "\"off\""},
+  "batch": "mail-root-inbox-mirror-fix / subagent-inbox-mirror",
+  "ruling": "A (2026-12-01): default off + marked mirror copy",
+  "switch": ${if InjectedInboxMirror.enabled then "\"on\"" else "\"off\""},
   "sessions_dir": "${(tempRoot / "sessions").toString}",
   "emitter": "root-1",
   "mirror_source": "mail",
   "mirror_targets_hit": ${hits.map(h => s""""$h"""").mkString("[", ",", "]")},
   "mirror_rows_per_target": ${target.size},
+  "mirror_marked": true,
   "root_own_rows": ${rootOwn.size},
   "unrelated_root_subagent_rows": ${otherRoot.size}
 }
@@ -388,7 +463,7 @@ class SubAgentInboxMirrorSpec extends FunSuite:
     // from that commit on, including pre-W1 main); the 2026-09-25 domain moves
     // preserved the call sites verbatim and merely re-homed them across the
     // five files below.
-    // re-pin (revive-mech 批 2026-10-25，对现 main 重钉)：13 钉在 main 已漂移
+    // re-pin（revive-mech 批 2026-10-25，对现 main 重钉）：13 钉在 main 已漂移
     // ——2474349c6（投递屏障扣留回执缺陷直修批）等已并批新增 2 个调用点（现值
     // 15 = 14 调用 + 1 def：AgentActor 5 / AgentFinishTurn 2 / AgentFrozen 1 /
     // AgentIdle 4 / AgentProcessing 3），钉值未随批重同步（main 裸跑同红）。
@@ -410,6 +485,9 @@ class SubAgentInboxMirrorSpec extends FunSuite:
     // 72d7cde20 added held-receipt and background-ledger replay visibility through
     // the same emitter; neither call is introduced by the hermetic test merge.
     // Pin each baseline call surface separately so additions and removals cannot cancel out.
+    // re-pin（本批 2026-12-01 对现 HEAD 复核）：本批（Mail 根收件串显修复）零调用点
+    // 增删——只改镜像腿注释与 [[InjectedInboxMirror]] 内部（缺省关＋标记副本），
+    // `emitInjectedUserEvent(` 出现面不改 ⇒ 各文件计数与上一钉相同，纯复核非放宽。
     val expectedOccurrences = List(
       ("AgentActor", agentActor, 5),
       ("AgentFinishTurn", agentFinishTurn, 2),
@@ -455,6 +533,10 @@ class SubAgentInboxMirrorSpec extends FunSuite:
       )
     assert(mirrorCode.contains("UiMessage.User"), "镜像行类型漂移（禁新造行类型）")
     assert(mirrorCode.contains("append"), "镜像件未走既有落盘入口 append（禁新造写面）")
+    // 裁定 A：标记副本收口在镜像件内（唯一写点）——标记构造面必须出现在镜像件
+    // 代码面（若漂移到发射点/别处即为第二写者）。
+    assert(mirrorCode.contains("mirrorOf = Some(emitterSid)"), "镜像标记构造面漂移（必须收口在 mirror 内）")
+    assert(mirrorCode.contains(s"""Some(Marker)"""), "镜像种类标记未走 Marker 常量")
     // 既有注入文案面 tripwire：header 帧字段与前端 source 标签表语义未动
     // （外部注入统一通道批 2026-11-05：header 帧键的组装面随单点迁入
     // InjectionChannel.frame —— 判据从「在 AgentActor 内」改为「在唯一帧组装点内」，
@@ -468,5 +550,20 @@ class SubAgentInboxMirrorSpec extends FunSuite:
       "AgentActor 又出现第二份 header 帧组装 —— 帧组装必须单点"
     )
     assert(injectedRowsJs.contains("mail: 'Mail'"), "前端 source 标签表被改动 —— 渲染侧零改是本批硬边界")
+  }
+
+  test("③ -4 前端标记面（裁定 A）：builder 读 mirror 键渲染镜像标签；两处历史恢复腿透传") {
+    assert(
+      injectedRowsJs.contains("appendMirrorBadge(label, mirrorOf, mirror)"),
+      "builder 未接线镜像标签（裁定 A 标记面漂移）"
+    )
+    assert(injectedRowsJs.contains("mirror-badge"), "镜像标签 CSS 类漂移")
+    assert(injectedRowsJs.contains("mirrorBadge.rootInbox"), "镜像标签 i18n 键漂移")
+    // 历史恢复腿（缓存恢复 + 后端分页）各一处透传 `m.mirrorOf, m.mirror`。
+    assertEquals(
+      "m\\.mirrorOf, m\\.mirror\\)".r.findAllMatchIn(persistenceJs).size,
+      2,
+      "历史恢复腿镜像标记透传面漂移（必须恰两处：缓存恢复 + 后端分页）"
+    )
   }
 end SubAgentInboxMirrorSpec
