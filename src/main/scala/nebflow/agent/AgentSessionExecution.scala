@@ -3574,6 +3574,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             import cats.effect.unsafe.implicits.global
             val id = ms.identity.unsafeRunSync()
             val peersList = ms.peers.unsafeRunSync()
+            // rosterflag 批（2026-12-01 A1）：新鲜度窗参数单一真源（窄口现读，与 UI badge 同源）；
+            // 合批修正（scala-layers 闸判据「core 不得引 neblink」）：谓词在装配点烤窗合成——
+            // FleetRoster 只收函数值（peerFresh），core 面零 neblink 引用，单源不变。
+            val nbSyncIntervalSec = ms.syncIntervalSec.unsafeRunSync()
             // xdev 批（2026-09-15）：画像摘要进 # Devices（root 令①）。**只读缓存**
             // ——本函数是提示词装配的同步路径，绝不在此发起探测（探测挂在
             // RemoteExecutor 首触下发前）。load = 本地文件读 + 失败回空 Map。
@@ -3585,6 +3589,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             // 登记表（neblink/devices.json）+ 画像 store；行数超 MaxRows 截断 +
             // 指针（上下文预算纪律）。渲染单点 = FleetRoster（纯函数，spec 直测）。
             // 设备增删/上下线自动反映沿既有机制（30s memo + devicesDelta 差量）。
+            // rosterflag 批（2026-12-01 A1）：在线口径 = UI badge 同一新鲜度谓词；
+            // directConnected 读 presence 在册表（直连 WS 不在但新鲜度在线 ⇒ 行内
+            // relay 标记——中继可达即在线，直连状态单独显示）。
             val rendered = FleetRoster.render(
               local = Some(
                 FleetRoster.LocalDevice(
@@ -3601,7 +3608,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 FleetRoster.knownOfflineFromProfiles(profiles),
               profiles = profiles,
               now = nowMs,
-              enforce = nebflow.core.device.FleetConfig.enforceExplicitDevice
+              enforce = nebflow.core.device.FleetConfig.enforceExplicitDevice,
+              peerFresh = (p: nebflow.shared.PeerInfo, rowNow: Long) =>
+                nebflow.neblink.core.NeblinkService.isPeerOnline(p, rowNow, nbSyncIntervalSec),
+              directConnected = (deviceId: String) => ms.presenceServiceOpt.exists(_.isConnected(deviceId))
             )
             // F-2：成员集合键（deviceId 面）与渲染文本同帧产出 ⇒ 文本轴抖动（画像 /
             // ⚠stale）绝不换键（计数零增量），顺序抖动也被排序去重抹平。键域 =

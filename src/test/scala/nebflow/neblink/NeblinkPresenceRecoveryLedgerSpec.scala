@@ -48,9 +48,11 @@ import scala.concurrent.duration.*
  * 判读面（两类用例）：
  *   - **复现组**（改前必红 / 改后绿）：`recovery probe pierces the shared negative cache`、
  *     `half-open win clears the shared ledger`、`a failed half-open probe leaves the window intact`；
- *   - **守卫组**（改前改后同绿）：非半开拍的零成本轮逐字节保留（砍探测税不回潮）、失败分层
- *     （refused/timeout 双轴）、单一路径失败仍可达、地址集更新即时失效、并发回连单飞、
- *     退避/预算上限、失败不清账 + 探测只发只读 GET。
+ *   - **D8 复现组**（rosterflag 批 2026-12-01）：`presence leg dials even when the shared
+ *     ledger is hot`——presence 腿退出共享账本**读面**（写面与工具腿读面照旧），热账本下
+ *     每拍真拨；改前的守卫组①「正常拍零成本轮」契约随之退役；
+ *   - **守卫组**（改前改后同绿）：失败分层（refused/timeout 双轴）、单一路径失败仍可达、
+ *     地址集更新即时失效、并发回连单飞、退避/预算上限、失败不清账 + 探测只发只读 GET。
  *
  * 🔴 隔离纪律（同 `NeblinkPresenceServiceSpec` 先例）：全程 127.0.0.1 回环 + 空闲临时端口
  * （非 8080/非 6138）+ 每实例自有 home（独立 dataRoot ⇒ 独立 deviceId）+ 不配凭据、
@@ -491,25 +493,41 @@ class NeblinkPresenceRecoveryLedgerSpec extends CatsEffectSuite:
       }
   }
 
-  // ===== 守卫组 ①：非半开拍的零成本轮逐字节保留（砍探测税不回潮） =====
+  // ===== 复现组 ④（D8 2026-12-01 · presence 腿退出共享负缓存读面）=====
+  // 改前此处是守卫组①「账本命中的正常拍零成本轮」（砍探测税契约）；D8 把 presence 的读面
+  // 整体退场（写面照旧、工具腿读面照旧）⇒ 热账本下 presence 每拍照真拨，恢复不再被
+  // 60s→×2→900s 的执行面窗口推迟（00:02–00:09 整段 dialed=0 的形态）。
 
-  test("guard: a ledger hit on a NORMAL beat still skips all dialing (probe tax stays cut)") {
+  test(
+    "D8: presence dials even when the shared ledger is hot (read face exited; recovery is never deferred to the exec-plane window)"
+  ) {
     val ledger = new P2pReachability
     val dead = new RestartablePeer
-    val p = peer("rec-taxcut", List(dead.endpoint))
+    val p = peer("rec-d8", List(dead.endpoint))
     withStack(ledger, EvictionPolicy(refusalStrikes = 99, timeoutStrikes = 99, suppressedTtlMs = 120_000L)) { (_, ps) =>
       for
+        // 共享账本热（工具腿写的负证据；地址集与 presence 候选一致 ⇒ 改前此拍必然命中零成本轮）
         _ <- IO(ledger.noteFailure(p.deviceId, keyOf(p), System.currentTimeMillis()))
-        t0 <- IO.monotonic
-        _ <- ps.connect(p) // F-D 未抑制 + 账本命中 ⇒ 零成本轮（既有 P3 契约）
-        ms <- IO.monotonic.map(d => (d - t0).toMillis)
+        hotBefore <- IO(ledger.shouldSkip(p.deviceId, keyOf(p), System.currentTimeMillis()))
+        // 对端真死（D8 后 presence 照真拨：夹具必须在听之外的形态 ⇒ refused，写面断言才成立）
+        _ <- IO(dead.stop())
+        _ <- ps.connect(p) // D8 后：presence 照拨（F-D 剔除窗未置 ⇒ 正常真拨轮）
         round <- IO(ps.lastDialRound(p.deviceId))
-      yield (ms, round)
+        stillBlocked <- IO(ledger.shouldSkip(p.deviceId, keyOf(p), System.currentTimeMillis()))
+      yield (hotBefore, round, stillBlocked)
     }
       .guarantee(IO(dead.close()))
-      .map { case (ms, round) =>
-        assertEquals(round.map(_.attempted), Some(Nil), "非半开拍命中负缓存 ⇒ 一个字节都不拨")
-        assert(ms < 300L, s"零成本轮实测 ${ms}ms（0ms 量级）")
+      .map { case (hotBefore, round, stillBlocked) =>
+        assert(hotBefore, "前置：共享账本为热（负证据在窗内）")
+        assertEquals(
+          round.map(_.attempted),
+          Some(List(dead.endpoint)),
+          s"🔴 D8：共享账本热时 presence 仍必须真拨候选（改前 = relay-negative-cache 零成本轮 dialed=0 ⇒ 红）：$round"
+        )
+        assert(
+          stillBlocked,
+          "写面照旧：真拨失败 ⇒ 负证据仍在（工具腿的零成本旁路不受 D8 影响，省的是真税）"
+        )
       }
   }
 
@@ -677,7 +695,9 @@ class NeblinkPresenceRecoveryLedgerSpec extends CatsEffectSuite:
     withStack(ledger) { (_, ps) =>
       for
         _ <- IO(ledger.noteFailure(p.deviceId, keyOf(p), System.currentTimeMillis()))
-        // 一连串「确定性不可达」失败形态（连接级：命令/写入从未到达对端 ⇒ 无重放问题）
+        // 一连串「确定性不可达」失败形态（连接级：命令/写入从未到达对端 ⇒ 无重放问题）。
+        // D8 后 presence 照真拨 ⇒ 夹具必须真死（stop），「失败」才成立。
+        _ <- IO(dead.stop())
         _ <- ps.connect(p)
         stillBlocked1 <- IO(ledger.shouldSkip(p.deviceId, keyOf(p), System.currentTimeMillis()))
         _ <- ps.connect(p)

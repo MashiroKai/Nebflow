@@ -756,5 +756,6 @@ class PopToolSpec extends FunSuite:
       sttp.client4.httpclient.HttpClientSyncBackend()
     def relayTunnelOpt: Option[nebflow.core.RelayTunnelPort] = None
     def presenceServiceOpt: Option[nebflow.core.PresenceServicePort] = None
+    def syncIntervalSec: IO[Int] = IO.pure(45) // rosterflag 批 A1 端口成员：stub 与谓词无关，给中性窗口
 
 end PopToolSpec
