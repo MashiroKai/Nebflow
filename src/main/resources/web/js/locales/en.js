@@ -1035,6 +1035,12 @@ export default {
   // status surface: "needs you" word + reason code + auto-resume count + wake entry.
   'subagents.frozenAwaitingYou': 'Frozen · {reason} (needs you)',
   'subagents.frozenAwaitingYouNoReason': 'Frozen · needs you',
+  // frozen-auto-wake batch (2026-12-01): reason short name + human hint for
+  // model-unavailable; the hint renders on the row's L3 line (not tooltip-only):
+  // it retries automatically once the model config is fixed (FrozenAutoWake
+  // fingerprint sweep), or wake it by hand.
+  'subagents.frozenReasonModel': 'model unavailable (config error)',
+  'subagents.frozenModelHint': 'It retries automatically once the model config is fixed, or click Wake',
   // Fix batch 2026-11-06: recoverable freezes (llm-failure / quota) are NOT your todo —
   // their word is "Recovering", kept visually distinct from real failures (needs you).
   'subagents.freezeRecovering': 'Recovering',
@@ -2278,6 +2284,13 @@ export default {
   'delegate.restoreAll': 'Restore all',
   'delegate.restoreDone': 'Restored {count} session(s)',
   'delegate.restoreFailed': 'Restore failed: {error}',
+  // frozen-auto-wake batch (2026-12-01): "Wake all (model unavailable)" family —
+  // WS delegateWakeAll (backend FrozenAutoWake.wakeAllNow: every model-unavailable
+  // frozen session enters the same staggered queue, one wake per 2s); batch
+  // receipt = delegateWakeAllResult{ok,queued,message}.
+  'delegate.wakeAllModelUnavailable': 'Wake all (model unavailable)',
+  'delegate.wakeAllQueued': 'Queued {count} session(s) (model unavailable); waking one every 2 seconds',
+  'delegate.wakeAllNone': 'Nothing to wake (no model-unavailable frozen rows)',
   'delegate.modelSwitch': 'Switch model',
   'delegate.modelFollowSlot': 'Follow class (default)',
   'delegate.externalModelFuture': 'Model for future dispatches with this executor (not this session)',

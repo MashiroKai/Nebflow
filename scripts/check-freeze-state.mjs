@@ -69,6 +69,8 @@ const body = src.replace(/^export\s+(const|function|let)\s/gm, '$1 ');
 const NAMES = [
   'FREEZE_KIND', 'freezeKindOf', 'showsRecoveryAction', 'isFrozenStatus',
   'isFrozenFamily', 'freezeReasonWire', 'freezeBadgeKey', 'freezeReasonLabelKey', 'freezeNeedsHuman',
+  // frozen-auto-wake 批（2026-12-01）：裸码提取 + store 行冻结读数（真跑，见 ⑦）。
+  'delegateFreezeCodeOf', 'storeFreezeInfoOf',
 ];
 let mod;
 try {
@@ -340,6 +342,93 @@ check('⑥ 一致性扫描工具在册（可复现今日 case）', () => {
     assert(s.includes(k), `扫描器缺 ${k}`);
   }
   return '全量扫描 / 面板对账 / 今日 case 复现三模式';
+});
+
+// ══ ⑦ frozen-auto-wake 批（2026-12-01）：model-unavailable 唤醒面 ════════
+// 作者报障正脸：改了模型配置，冻结的会话没人唤醒（永不自动续跑）；面板刷新后
+// 冻结行折成「进行中」、无冻结徽标无唤醒钮。门禁钉住四件事：裸码/读数纯函数、
+// 词条在册、bgAgents 冻结档与批量钮契约、后端自动唤醒腿 + WS 回帧链。
+
+check('⑦ delegateFreezeCodeOf：三形态归一（裸码 / delegate-frozen:* / [frozen:*] 诊断）', () => {
+  for (const wire of [
+    'model-unavailable',
+    'delegate-frozen:model-unavailable',
+    'delegate-frozen:model-unavailable[trigger=api; errorType=Upstream4xx]',
+    '[frozen:model-unavailable] provider 400: bad key',
+  ]) {
+    const got = mod.delegateFreezeCodeOf(wire);
+    assert(got === 'model-unavailable', `"${wire}" ⇒ "${got}"`);
+  }
+  assert(mod.delegateFreezeCodeOf('delegate-frozen:engine-fault') === 'engine-fault', '其它 delegate 冻结码也要能归一');
+  assert(mod.delegateFreezeCodeOf('') === '' && mod.delegateFreezeCodeOf('nonsense') === '', '空/脏值 ⇒ 空码');
+  return '4 形态 → model-unavailable；engine-fault 归一；脏值回落空';
+});
+
+check('⑦ freezeReasonLabelKey 命中 model-unavailable（delegate-frozen: 归一形态）+ 5 键双语言包在册', () => {
+  assert(mod.freezeReasonLabelKey('delegate-frozen:model-unavailable') === 'subagents.frozenReasonModel',
+    `labelKey=${mod.freezeReasonLabelKey('delegate-frozen:model-unavailable')}`);
+  for (const { file, map } of LOC) {
+    for (const key of ['subagents.frozenReasonModel', 'subagents.frozenModelHint',
+      'delegate.wakeAllModelUnavailable', 'delegate.wakeAllQueued', 'delegate.wakeAllNone']) {
+      assert(map[key] !== undefined && map[key] !== '', `${relative(ROOT, file)} 缺少 ${key}`);
+    }
+  }
+  return '映射命中；5 键 × 2 语言包在册';
+});
+
+check('⑦ storeFreezeInfoOf：store 台账行 → 冻结读数（非冻结行 = null）', () => {
+  const frozen = mod.storeFreezeInfoOf({ status: 'frozen', diagnostic: '[frozen:model-unavailable] provider 400: bad key' });
+  assert(frozen && frozen.frozen === true && frozen.wakeable === true, '冻结行必须 frozen + wakeable');
+  assert(frozen.reasonCode === 'model-unavailable', `reasonCode=${frozen && frozen.reasonCode}`);
+  assert(frozen.reasonWire === 'delegate-frozen:model-unavailable', `reasonWire=${frozen && frozen.reasonWire}`);
+  assert(typeof frozen.detail === 'string' && /provider 400/.test(frozen.detail), '诊断正文须进 detail');
+  const bare = mod.storeFreezeInfoOf({ status: 'frozen' });
+  assert(bare && bare.frozen === true && bare.reasonCode === 'unknown', 'status=frozen 无诊断 ⇒ 冻结但码 unknown');
+  const diagOnly = mod.storeFreezeInfoOf({ status: 'failed', diagnostic: '[frozen:model-unavailable] x' });
+  assert(diagOnly && diagOnly.reasonCode === 'model-unavailable', '诊断带 [frozen:*] 也算冻结（status 未翻的行）');
+  assert(mod.storeFreezeInfoOf({ status: 'completed' }) === null, '非冻结行 = null');
+  assert(mod.storeFreezeInfoOf({ status: 'processing' }) === null, '进行中行 = null');
+  return '冻结行三形态 + 非冻结 null';
+});
+
+check('⑦ bgAgents.js：store 冻结档 + 行内唤醒钮 + 头部批量钮（静态契约）', () => {
+  const bg = readFileSync(join(WEB, 'js', 'main', 'bgAgents.js'), 'utf8');
+  assert(/===\s*'frozen'\)\s*return\s*'frozen'/.test(bg), 'bgStoreChildState 缺 frozen 档（store 冻结行被折成「进行中」的根因）');
+  assert(/import\s*\{[^}]*delegateFreezeCodeOf[^}]*\}\s*from\s*'\.\.\/freezeState\.js'/.test(bg), 'bgAgents 未导入 delegateFreezeCodeOf');
+  assert(/import\s*\{[^}]*storeFreezeInfoOf[^}]*\}\s*from\s*'\.\.\/freezeState\.js'/.test(bg), 'bgAgents 未导入 storeFreezeInfoOf');
+  assert(/function countModelUnavailableFrozen\(/.test(bg), '缺 countModelUnavailableFrozen 计数');
+  assert(/data-bg-wake-all/.test(bg), '缺「唤醒全部（模型不可用）」批量钮锚');
+  assert(/sendWs\(\{\s*type:\s*'delegateWakeAll'\s*\}\)/.test(bg), '批量钮未发 delegateWakeAll');
+  assert(/subagents\.frozenReasonModel/.test(bg) && /subagents\.frozenModelHint/.test(bg), '冻结行缺原因词/人话提示词');
+  return 'frozen 档 + 导入 + 计数 + data-bg-wake-all + 词';
+});
+
+check('⑦ delegateWakeAll 回执链在册（ws GLOBAL + main.js 三态收口）', () => {
+  const ws = readFileSync(WS_JS, 'utf8');
+  assert(/'delegateWakeAllResult'/.test(ws), "ws.js GLOBAL 缺 'delegateWakeAllResult'（无 sessionId 回执会抢视图）");
+  const main = readFileSync(MAIN_JS, 'utf8');
+  const at = main.indexOf("onMessage('delegateWakeAllResult'");
+  assert(at >= 0, 'main.js 缺 delegateWakeAllResult 收口');
+  const chunk = main.slice(at, at + 1600);
+  assert(/Number\(msg\.queued\)/.test(chunk), '缺 queued 读数');
+  assert(/delegate\.wakeAllQueued/.test(chunk) && /delegate\.wakeAllNone/.test(chunk), '缺排队/空词');
+  assert(/'error'/.test(chunk), '失败分支必须 error toast（不许静默）');
+  return 'GLOBAL 帧 + queued 三态收口 + 失败可见';
+});
+
+check('⑦ 后端自动唤醒腿在册（FrozenAutoWake + 30s 拍第⑤腿 + delegateWakeAll 派发/回帧）', () => {
+  const auto = join(ROOT, 'src', 'main', 'scala', 'nebflow', 'agent', 'FrozenAutoWake.scala');
+  assert(existsSync(auto), '缺少 nebflow/agent/FrozenAutoWake.scala');
+  const s = readFileSync(auto, 'utf8');
+  for (const k of ['computeFingerprint', 'tickAndDrain', 'wakeAllNow', 'auto-config-wake', 'panel-wake-all', 'delegate-auto-wake']) {
+    assert(s.includes(k), `FrozenAutoWake 缺 ${k}`);
+  }
+  const sweep = readFileSync(join(ROOT, 'src', 'main', 'scala', 'nebflow', 'agent', 'FreezeAlertSweep.scala'), 'utf8');
+  assert(/FrozenAutoWake\.tickAndDrain/.test(sweep), 'FreezeAlertSweep 未挂 tickAndDrain 第⑤腿');
+  const handlers = readFileSync(WS_HANDLERS_SCALA, 'utf8');
+  assert(/"delegateWakeAll"/.test(handlers) && /handleDelegateWakeAll/.test(handlers), 'WS 派发表缺 delegateWakeAll');
+  assert(/"delegateWakeAllResult"/.test(handlers), '后端缺 delegateWakeAllResult 回帧');
+  return '指纹面 + 30s 拍挂载 + WS 派发/回帧';
 });
 
 // ── 报告 ──────────────────────────────────────────────────────────────

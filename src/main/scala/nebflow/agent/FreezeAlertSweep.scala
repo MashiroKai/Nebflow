@@ -374,7 +374,7 @@ object FreezeAlertSweep:
         }
       }
 
-  /** 一拍四腿（挂 `FreezeScheduler` 的既有 30s 拍）。 */
+  /** 一拍五腿（挂 `FreezeScheduler` 的既有 30s 拍；⑤ = frozen-auto-wake 批 2026-12-01）。 */
   def run(resources: AgentRuntimePort, wsSend: Option[Json => IO[Unit]] = None): IO[Unit] =
     episodeTick(resources)
       .handleErrorWith(e => logger.warn(s"[freeze-alert-sweep] episode tick failed: ${e.getMessage}"))
@@ -386,6 +386,11 @@ object FreezeAlertSweep:
       .handleErrorWith(e => logger.warn(s"[freeze-alert-sweep] alert tick failed: ${e.getMessage}"))
       .flatMap(_ => receiptTick(resources))
       .handleErrorWith(e => logger.warn(s"[freeze-alert-sweep] receipt tick failed: ${e.getMessage}"))
+      // frozen-auto-wake 批：配置指纹轮询 + model-unavailable 冻结的错峰自动唤醒
+      // （手改 agent.json 无进程内事件，磁盘指纹是唯一可靠检测面；30s 拍即可，
+      // 对比改前「永不唤醒」）。全链 fail-soft 在 FrozenAutoWake.tickAndDrain 内。
+      .flatMap(_ => FrozenAutoWake.tickAndDrain(resources, wsSend))
+      .handleErrorWith(e => logger.warn(s"[freeze-alert-sweep] auto-wake tick failed: ${e.getMessage}"))
 
   /**
    * 冻结轮次收口：退出冻结态的 delegate 从轮次台账清账（provider 故障降噪批）。

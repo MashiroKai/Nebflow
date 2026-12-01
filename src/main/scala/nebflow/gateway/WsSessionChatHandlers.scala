@@ -76,6 +76,9 @@ private[gateway] object WsSessionChatHandlers:
     // 错误冻结批（2026-11-01）：冻结 delegate 的显式唤醒动作（面板「唤醒」按钮 /
     // 详情卡入口）——同 id 续原上下文，绝不新建会话。
     "delegateWake" -> handleDelegateWake,
+    // frozen-auto-wake 批（2026-12-01）：面板「唤醒全部（模型不可用）」批量钮——
+    // 同一错峰队列（FrozenAutoWake），只动 model-unavailable 冻结，逐会话结果走既有帧。
+    "delegateWakeAll" -> handleDelegateWakeAll,
     "immediateInput" -> handleImmediateInput,
     "userMessage" -> handleUserMessage,
     "command" -> handleCommand,
@@ -1088,6 +1091,53 @@ private[gateway] object WsSessionChatHandlers:
         )
     end if
   end handleDelegateWake
+
+  /**
+   * `delegateWakeAll` WS 命令（frozen-auto-wake 批 2026-12-01 · 面板「唤醒全部（模型
+   * 不可用）」批量钮的后端缝）。
+   *
+   * 载荷：`{type:"delegateWakeAll"}`（无必填字段）；回帧：
+   * `{type:"delegateWakeAllResult", ok, queued, message}`。
+   *
+   * 语义：[[nebflow.agent.FrozenAutoWake.wakeAllNow]] ——对当前全部
+   * `delegate-frozen:model-unavailable` 在冻记录直接入**同一错峰队列**（2s 间隔，
+   * 与自动唤醒共用；免指纹闸与首观测锚——含部署前冻结的存量，人工清账必须清得干净）。
+   * 排水在后台 fiber 上跑（不阻塞 WS 派发）；逐会话结果走既有
+   * `delegateWoken` / `delegateWakeResult` 帧（[[DelegateWakeLeg]] onWoken 发）。
+   * 其它冻结原因**一律不动**（本钮只管模型不可用族）。
+   */
+  private def handleDelegateWakeAll(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    import ctx.*
+    nebflow.agent.FrozenAutoWake
+      .wakeAllNow(sharedResources, Some(wsSend))
+      .flatMap { queued =>
+        wsSend(
+          Json.obj(
+            "type" -> "delegateWakeAllResult".asJson,
+            "ok" -> true.asJson,
+            "queued" -> queued.asJson,
+            "message" -> (if queued > 0 then
+                            s"Queued $queued frozen model-unavailable session(s) for staggered wake (2s apart)."
+                          else "No frozen model-unavailable sessions to wake.").asJson
+          )
+        )
+      }
+      .handleErrorWith(e =>
+        wsSend(
+          Json.obj(
+            "type" -> "delegateWakeAllResult".asJson,
+            "ok" -> false.asJson,
+            "queued" -> 0.asJson,
+            "error" -> Option(e.getMessage).getOrElse("wake-all failed").asJson
+          )
+        )
+      )
+  end handleDelegateWakeAll
 
   private def handleImmediateInput(
     ctx: WsDispatchCtx,

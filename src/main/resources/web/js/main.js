@@ -2773,6 +2773,25 @@ onMessage('delegateWakeResult', (msg) => {
   renderBgAgentDropdown && renderBgAgentDropdown();
 });
 
+// frozen-auto-wake 批（2026-12-01）：「唤醒全部（模型不可用）」批量回执收口
+// （后端 WsSessionChatHandlers.handleDelegateWakeAll → delegateWakeAllResult
+// {ok,queued,message}）。会话级撤冻结标记不在此处理——每个会话唤醒时后端照常推
+// delegateWoken/delegateWakeResult 逐帧（各自既有收口）；本帧只管用户可见反馈与
+// 面板重绘（重绘同时复位 bgAgents 里批量钮的 disabled——按钮随轮重建）。
+onMessage('delegateWakeAllResult', (msg) => {
+  const ok = !!msg.ok;
+  const queued = Number(msg.queued) || 0;
+  if (ok && queued > 0) {
+    window.__showToast?.(t('delegate.wakeAllQueued', { count: queued }));
+  } else if (ok) {
+    window.__showToast?.(t('delegate.wakeAllNone'));
+  } else {
+    console.warn('[delegateWakeAll] failed:', msg.message || msg.error || '');
+    window.__showToast?.(String(msg.message || msg.error || t('subagents.wakeFailed')), 'error');
+  }
+  renderBgAgentDropdown && renderBgAgentDropdown();
+});
+
 // 冻结通知策略批（2026-11-05 作者令两连）：**静默统计帧**（后端
 // `FreezeAlertSweep.digestTick` → `delegateFreezeDigest`）。被压掉的逐条冻结通知的唯一
 // 去处 = 面板头部读数（「N 条已冻结（可唤醒）」/「M 条冻结待你处理」）＋ 逐行徽标。
