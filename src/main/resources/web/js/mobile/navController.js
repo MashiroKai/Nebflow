@@ -54,6 +54,7 @@ import {
   activeFavoriteTarget, FAV_SYNC_EVENT,
 } from '../canvas.js';
 import { toggleFavoritePath, isFavoritePath, onFavoritesChange } from '../canvasFavorites.js';
+import { CAPSULE_ELLIPSIS, createTextMeasurer, splitCapsuleLabel } from '../capsuleLabel.js';
 import { hasBackHandler } from '../gesture/backSwipe.js';
 import { key } from '../branding.js';
 import { openSettingsPanel, closeSettingsPanel, isSettingsPanelActive } from '../sidebar.js';
@@ -1078,18 +1079,15 @@ function chipInnerWidth(chip) {
 
 /** 把某枚签的 label 收到整字边界（幂等：先回原始态再量，收束只压绘制宽）。
  *  完整文件名批（作者令 2026-12-01 00:28「canvas手机端 打开html文件 底部也是
- *  截断的」附「标题胶囊完整文件名无省略号，放不下加宽/缩字/换行」）：**中签
- *  （.on）不收束** —— 内联 max-width 清空即返回，全名由 CSS 换行档承载
- *  （`.mf-strip-chip.on .mf-strip-label` white-space:normal + overflow-wrap:
- *  anywhere，见 mobileLayer.css 同批块；环几何不动：cap 仍 112px、缝隙 4px、
- *  邻签仍整字收束）。旧档收中签到字界 = 「wireframe-desk」硬截，正是作者点名
+ *  截断的」）：邻签仍整字收束 —— label 的 max-width 收到「能完整放下的最大
+ *  整字前缀」，截断点恒落在字界（不切半个字、不出省略号）。**中签（.on）**
+ *  由 fitRingLabels 路由到 fitActiveLabel（canvas-reg 批两行硬上限，见其头注），
+ *  本函数不再处理中签。旧档收中签到字界 = 「wireframe-desk」硬截，正是作者点名
  *  的反面。 */
 function fitChipLabel(chip) {
   const label = /** @type {HTMLElement|null} */ (chip.querySelector('.mf-strip-label'));
   if (!label) return;
   label.style.maxWidth = '';                    // 回原始态：量到的是「未收束」的真实排版
-  // 中签不收束（完整文件名批，理由见函数头注）：换行档 CSS 承载全名。
-  if (chip.classList.contains('on')) return;
   const avail = chipInnerWidth(chip);           // 签能容纳的文本上限（CSS px）
   if (avail <= 0) return;
   const chars = graphemes(label.textContent || '');
@@ -1112,17 +1110,54 @@ function fitChipLabel(chip) {
   label.style.maxWidth = `${Math.ceil(keepW * 100) / 100}px`;
 }
 
+/** 活签（.on）label 的**两行硬上限**中省略对账（canvas-reg 批 2026-12-01）。
+ *  作者令 07:34 逐字：「canvas顶部这胶囊怎么能开始显示多行了 最多就显示两行
+ *  再多就显得非常肥大不好看了」。改前完整文件名批把中签换行档放开成无限行 ⇒
+ *  长文件名 3-4 行、胶囊肥大（现场截图 IMG_2125 同形）。本函数在 CSS
+ *  `max-height: 2 行` 兜底之上给出**不切半个字**的清晰降级：按 capsuleLabel.js
+ *  单源切法（可辨识前缀 + … + 关键尾部/扩展名，grapheme 安全）把绘制文本收进
+ *  两行预算；全名通道 = chip.title / chip[aria-label]（构建处已挂）不受影响。
+ *  幂等：先回全名再量；预算 = 两行盒宽 × 0.96（anywhere 断行的效率余量），
+ *  收完复量仍超再降一档（×0.85）。宽变化（展开 260 ↔ 常态 112 的 220ms
+ *  max-width 过渡）由既有 transitionend / 2600ms 收起 / resize / fonts.ready
+ *  钩子重入 fitRingLabels ⇒ 本函数自校稳态。 */
+function fitActiveLabel(chip) {
+  const label = /** @type {HTMLElement|null} */ (chip.querySelector('.mf-strip-label'));
+  if (!label) return;
+  const full = chip.dataset.fullLabel ?? label.textContent ?? '';
+  chip.dataset.fullLabel = full;
+  if (label.textContent !== full) label.textContent = full;    // 幂等回全名再量
+  const lineW = label.clientWidth;
+  if (lineW <= 0) return;                       // 未布局（隐藏/首帧）：等下一轮钩子
+  const lineH = parseFloat(getComputedStyle(label).lineHeight) || 0;
+  if (!(lineH > 0)) return;
+  const twoLineH = lineH * 2;
+  if (label.scrollHeight <= twoLineH + 0.5) return;            // 两行装得下：全名原样
+  const measure = createTextMeasurer(label);
+  try {
+    for (const factor of [0.96, 0.85]) {
+      const { head, tail, ellipsis } = splitCapsuleLabel(full, lineW * 2 * factor, measure);
+      if (!ellipsis) break;                     // 预算内放得下全名（竞态）：保持全名
+      label.textContent = tail ? `${head}${CAPSULE_ELLIPSIS}${tail}` : head;
+      if (label.scrollHeight <= twoLineH + 0.5) break;         // 收束生效：稳态
+    }
+  } finally { measure.dispose(); }
+}
+
 /** 全体签的收束对账（方案 C 落地批 2026-11-06：**全组生效**，不再只收中签）。
  *  理由 = 水平渐隐整族退役（作者令「文字两边不要渐隐」）—— 旧档邻签超宽时靠
  *  方向 mask 化开兜底，mask 一去，若仍只收中签，邻签右端就会**硬裁半个字**。
  *  改为每枚签都把 label 收到字界（不出现半个字、不出省略号、不越签盒），
- *  代价是邻签可能比旧档少显示一个字（旧档那一个字本来也是半透明的）。 */
+ *  代价是邻签可能比旧档少显示一个字（旧档那一个字本来也是半透明的）。
+ *  canvas-reg 批：中签（.on）路由到 fitActiveLabel（两行硬上限 + 中省略）——
+ *  旧「.on 短路不收束」随无限行换行档一并退役。 */
 function fitRingLabels() {
   const strip = canvasUI?.strip;
   if (!strip) return;
   for (const chip of strip.querySelectorAll('.mf-strip-chip')) {
     const el = /** @type {HTMLElement} */ (chip);
     if (!el.querySelector('.mf-strip-label')) continue;
+    if (el.classList.contains('on')) { fitActiveLabel(el); continue; }
     fitChipLabel(el);
   }
 }
@@ -1230,11 +1265,17 @@ function syncCanvasPage() {
         }
       });
       chip.appendChild(quote);
-      // 全名三处保留（对齐修正批：视觉上不再有「…」，但读屏/悬停仍拿得到全名）:
-      //   ① label.textContent = 全名（读屏直接读 DOM 文本，mask 只影响绘制）；
+      // 全名三处保留（对齐修正批：视觉上不再有「…」，但读屏/悬停仍拿得到全名;
+      // canvas-reg 批起绘制文本可被 fitActiveLabel 收成两行中省略形态——全名
+      // 通道不变）:
+      //   ① label.textContent = 全名（fitActiveLabel 幂等回全名的基准；
+      //      dataset.fullLabel 存全名原件）；
       //   ② chip.title = 全名（桌面悬停 / 长按提示）；
-      //   ③ 触屏展开腿 = 点活签 `.is-expanded`（宽度解一档，超宽继续 mask 淡出）。
+      //   ③ chip[aria-label] = 全名（读屏唯一名字源——绘制文本被中省略后仍
+      //      播报完整文件名）+ 触屏展开腿 = 点活签 `.is-expanded`。
+      chip.dataset.fullLabel = d.label;
       chip.title = d.label;
+      chip.setAttribute('aria-label', d.label);
       const star = canvasUI.star;
       chip.insertBefore(star, label);
       canvasUI.strip.appendChild(chip);
