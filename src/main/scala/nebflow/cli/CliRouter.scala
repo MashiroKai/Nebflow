@@ -227,17 +227,29 @@ object CliRouter:
       if arg.startsWith("--") then
         val name = arg.stripPrefix("--")
         if !paramNames.contains(name) then unknown = Some(arg)
-        else if i + 1 < args.length && !args(i + 1).startsWith("-") then
-          named(name) = args(i + 1)
-          i += 2
         else
-          named(name) = "true"
-          i += 1
+          // isFlag 参数永不取值（2026-12-01 recall 批框架缺陷修复）：旗标后随
+          // 位置数据（`stand recall --readonly "词"`）旧解析会把数据吞成旗标的
+          // 值、位置面变空——旗标语义 = 布尔，取值仅属值参。
+          val isFlag = params.find(_.name == name).exists(_.isFlag)
+          if isFlag then
+            named(name) = "true"
+            i += 1
+          else if i + 1 < args.length && !args(i + 1).startsWith("-") then
+            named(name) = args(i + 1)
+            i += 2
+          else
+            named(name) = "true"
+            i += 1
       else if arg.startsWith("-") && arg.length == 2 then
         val shortKey = arg.substring(1)
         shortMap.get(shortKey) match
           case Some(longName) =>
-            if i + 1 < args.length && !args(i + 1).startsWith("-") then
+            val isFlag = params.find(_.name == longName).exists(_.isFlag)
+            if isFlag then
+              named(longName) = "true"
+              i += 1
+            else if i + 1 < args.length && !args(i + 1).startsWith("-") then
               named(longName) = args(i + 1)
               i += 2
             else
@@ -308,7 +320,11 @@ object CliRouter:
       // phase 2 daemon 批（2026-10-10）：restart 的 stop 段必须在「网关在」时执行、
       // start 段不依赖 ctx.client —— offline 归类正确（不归类则网关不在时
       // executeSubcommand 先建 GatewayClient 报错退出，stop 段永远跑不到）。
-      "restart"
+      "restart",
+      // 工具 CLI 原生化批（作者令 2026-12-01）：`recall` 是纯本机面（进程内
+      // SQLite 检索/建库，零网关零外部脚本）——help 离线组与免网关分发的同款
+      // 判据（health/logs/secrets 族）。
+      "recall"
     )
 
   private val OfflineSubcommands: Set[(String, String)] = Set(

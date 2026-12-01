@@ -275,7 +275,7 @@ object MessageRecordSearchTool extends Tool:
   override def summarizeResult(input: JsonObject, result: String): String =
     if result.length > 200 then result.take(197) + "..." else result
 
-  /** CLI 定位（MemoryRecallDaemon 三候选同款单点；缺 = 显式错误，不静默空结果）。 */
+  /** CLI 定位（legacy 面：systemprop 在场时的旧脚本路径；进程内模式不再依赖）。 */
   def resolveCli(): Option[os.Path] = nebflow.core.MemoryRecallDaemon.resolveToolPath(PathUtil.dataRoot)
 
   override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
@@ -288,38 +288,58 @@ object MessageRecordSearchTool extends Tool:
     if query.isEmpty then IO.pure(Left(ToolError("message_record_search: `query` must be a non-empty string.")))
     else
       IO.blocking {
-        resolveCli() match
+        // 工具 CLI 原生化批（作者令 2026-12-01）：默认**进程内** RecallEngine——
+        // 「找不到脚本」这一类故障整体退场；systemprop 在场 = 旧脚本路径，兼容一版。
+        sys.props.get("nebflow.memoryRecall.toolPath") match
+          case Some(_) =>
+            resolveCli() match
+              case None =>
+                Left(
+                  ToolError(
+                    "message_record_search: stand-recall CLI not found (tools/stand-recall) — memory search unavailable."
+                  )
+                )
+              case Some(cli) =>
+                val args = scala.collection.mutable.ListBuffer[String](
+                  "python3",
+                  cli.toString,
+                  "--json",
+                  "-n",
+                  limit.toString,
+                  "--context",
+                  "1",
+                  query
+                )
+                role.foreach(r => args ++= List("--role", r))
+                since.foreach(s => args ++= List("--since", s))
+                until.foreach(u => args ++= List("--until", u))
+                val res = os
+                  .proc(args.toList)
+                  .call(
+                    cwd = os.pwd,
+                    timeout = CliTimeoutSec * 1000,
+                    check = false,
+                    mergeErrIntoOut = true
+                  )
+                val out = res.out.text().trim
+                if res.exitCode == 0 && out.nonEmpty then Right(out)
+                else Left(ToolError(s"message_record_search: CLI exit ${res.exitCode} — ${out.take(300)}"))
           case None =>
-            Left(
-              ToolError(
-                "message_record_search: stand-recall CLI not found (tools/stand-recall) — memory search unavailable."
+            val db = PathUtil.dataRoot / "memory-db" / "memory.db"
+            if !os.isFile(db) then
+              // 缺库 = 显式错误（负控基点：绝不静默空结果），修法直达 `stand recall --update`。
+              Left(
+                ToolError(
+                  s"message_record_search: history index not found ($db) — run `stand recall --update` to build it."
+                )
               )
-            )
-          case Some(cli) =>
-            val args = scala.collection.mutable.ListBuffer[String](
-              "python3",
-              cli.toString,
-              "--json",
-              "-n",
-              limit.toString,
-              "--context",
-              "1",
-              query
-            )
-            role.foreach(r => args ++= List("--role", r))
-            since.foreach(s => args ++= List("--since", s))
-            until.foreach(u => args ++= List("--until", u))
-            val res = os
-              .proc(args.toList)
-              .call(
-                cwd = os.pwd,
-                timeout = CliTimeoutSec * 1000,
-                check = false,
-                mergeErrIntoOut = true
+            else
+              val hits = nebflow.core.RecallEngine.search(
+                PathUtil.dataRoot,
+                query,
+                nebflow.core.RecallEngine.SearchOpts(n = limit, context = 1, role = role, since = since, until = until)
               )
-            val out = res.out.text().trim
-            if res.exitCode == 0 && out.nonEmpty then Right(out)
-            else Left(ToolError(s"message_record_search: CLI exit ${res.exitCode} — ${out.take(300)}"))
+              Right(nebflow.core.RecallEngine.renderJson(hits).spaces2)
       }.handleErrorWith(e => IO.pure(Left(ToolError(s"message_record_search failed: ${e.getMessage}"))))
     end if
   end call

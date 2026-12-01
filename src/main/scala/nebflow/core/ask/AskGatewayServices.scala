@@ -196,22 +196,34 @@ object AskLiveSources:
 
       override def recallHits(query: String): IO[List[AskRecallHit]] =
         IO.blocking {
-          nebflow.core.MemoryRecallDaemon.resolveToolPath(dataRoot) match
-            case None => Nil
-            case Some(cli) =>
-              val res = os
-                .proc(
-                  "python3",
-                  cli.toString,
-                  "--json",
-                  "-n",
-                  AskBudgets.RecallMax.toString,
-                  "--context",
-                  "1",
-                  query
-                )
-                .call(cwd = os.pwd, timeout = 30L, check = false, mergeErrIntoOut = true)
-              if res.exitCode != 0 then Nil else parseRecall(res.out.text())
+          // 工具 CLI 原生化批（作者令 2026-12-01）：默认**进程内** RecallEngine
+          // （数据根逐拍现读——旧 spawn 形态未传 STAND_DATA_ROOT env，隔离根下
+          // 曾会读错根；进程内化顺带修正）；systemprop 在场 = 旧脚本路径。
+          sys.props.get("nebflow.memoryRecall.toolPath") match
+            case Some(_) =>
+              nebflow.core.MemoryRecallDaemon.resolveToolPath(dataRoot) match
+                case None => Nil
+                case Some(cli) =>
+                  val res = os
+                    .proc(
+                      "python3",
+                      cli.toString,
+                      "--json",
+                      "-n",
+                      AskBudgets.RecallMax.toString,
+                      "--context",
+                      "1",
+                      query
+                    )
+                    .call(cwd = os.pwd, timeout = 30L, check = false, mergeErrIntoOut = true)
+                  if res.exitCode != 0 then Nil else parseRecall(res.out.text())
+            case None =>
+              val hits = nebflow.core.RecallEngine.search(
+                dataRoot,
+                query,
+                nebflow.core.RecallEngine.SearchOpts(n = AskBudgets.RecallMax, context = 1)
+              )
+              parseRecall(nebflow.core.RecallEngine.renderJson(hits).noSpaces)
         }.handleErrorWith(e => logger.warn(s"ask recall leg failed (skip): ${e.getMessage}") *> IO.pure(Nil))
 
       override def recallDbMtime: IO[Long] =

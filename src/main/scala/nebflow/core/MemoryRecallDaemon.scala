@@ -31,8 +31,11 @@ import scala.jdk.CollectionConverters.*
  *   3. 脏探测：sessions/ 目录 stat 指纹（_index.json + 顶层 *.json + 各会话
  *      compaction 快照 json 的 mtime+size 摘要）与上次成功入库指纹相同 ⇒ 跳过
  *      （稳态每拍成本 = 数百次 stat，毫秒级；子进程零开销）；
- *   4. 执行：`python3 <stand-recall> --update --source auto --data-root <数据根>`
- *      （幂等 upsert，实测 ~3s / 10140 条库；超时 300s 杀进程按失败计）。
+ *   4. 执行：默认**进程内** [[RecallEngine]]`.update(source=auto)`（幂等
+ *      upsert，~秒级；无外部脚本无子进程）；systemprop
+ *      `nebflow.memoryRecall.toolPath` 在场 = 旧形态
+ *      `python3 <stand-recall> --update --source auto --data-root <数据根>`
+ *      （超时 300s 杀进程按失败计；兼容一个版本）。
  *
  * == 数据根与排除面 ==
  *
@@ -78,7 +81,7 @@ object MemoryRecallDaemon:
     /** kill-switch 关（`nebflow.memoryRecall.enabled=false`）。 */
     case Disabled
 
-    /** stand-recall 脚本不可解析（三处候选全落空；每进程首见 WARN 一行）。 */
+    /** legacy 脚本模式下 stand-recall 脚本不可解析（三处候选全落空；每进程首见 WARN 一行）。 */
     case NoTool
 
     /** sessions/_index.json 不存在（全新数据根尚无会话）——无可入库面。 */
@@ -216,9 +219,14 @@ object MemoryRecallDaemon:
   // ── 单拍（launch 纤维驱动；spec 可逐步直驱）────────────────────────────
 
   /**
-   * 单拍：门序 = kill-switch → 节流 → 工具解析 → 脏探测 → 执行。`dataRoot`
+   * 单拍：门序 = kill-switch → 节流 → 工具获取 → 脏探测 → 执行。`dataRoot`
    * 逐拍现读（spec 换根即时生效）。本方法**绝不抛出**（内部全失败封左）；
    * 上层 launch 纤维另有 handleError 兜底（纤维自愈，WakeSensor 同款）。
+   *
+   * 工具获取门（作者令 2026-12-01「工具都要做成 cli」）：默认**进程内引擎**
+   * （[[RecallEngine]]，外部脚本查找故障面整体退场——NoTool 不再可达）；
+   * systemprop `nebflow.memoryRecall.toolPath` 在场 = 旧外部脚本路径
+   * （resolveToolPath 三候选 + runUpdate 子进程），兼容一个版本。
    */
   def tickRun(state: Ref[IO, State], minIntervalMs: Long): IO[TickOutcome] =
     for
@@ -229,56 +237,72 @@ object MemoryRecallDaemon:
         else if now - st.lastAttemptMs < minIntervalMs then IO.pure(TickOutcome.Throttled)
         else
           val dataRoot = PathUtil.dataRoot
-          IO(resolveToolPath(dataRoot)).flatMap {
-            case None =>
-              // 每进程首见 WARN 一行（部署面缺陷值得看见），连见降 debug——不吵。
-              val first = !st.warnedNoTool
-              val logLine =
-                if first then
-                  logger.warn(
-                    s"[memory-recall] stand-recall script not found (tried prop " +
-                      "nebflow.memoryRecall.toolPath / <dataRoot>/tools/ / <cwd>/tools/) — " +
-                      "auto ingestion dormant until it appears"
-                  )
-                else logger.debug("[memory-recall] stand-recall script still not found — dormant")
-              logLine *> state.set(st.copy(warnedNoTool = true)).as(TickOutcome.NoTool)
-            case Some(tool) =>
-              IO.blocking(sessionsFingerprint(dataRoot)).flatMap {
-                case None => IO.pure(TickOutcome.NoData)
-                case Some(fp) if st.lastSuccessFingerprint.contains(fp) => IO.pure(TickOutcome.CleanSkip)
-                case Some(fp) =>
-                  // 尝试即占窗（先记后跑）：失败也等下一窗——静默重试不风暴。
-                  state.set(st.copy(lastAttemptMs = now)) *>
-                    runUpdate(tool, dataRoot).timed.flatMap { case (dur, res) =>
-                      res match
-                        case Right((n, total)) =>
-                          (if n >= 0 then
-                             logger.debug(
-                               s"[memory-recall] auto --update: +$n msgs ($total total) in ${dur.toMillis}ms"
-                             )
-                           else
-                             logger.debug(s"[memory-recall] auto --update ok (${dur.toMillis}ms, counts unavailable)")
-                          ) *>
-                            state
-                              .set(
-                                State(now, Some(fp), warnedNoTool = st.warnedNoTool, consecutiveFailures = 0)
-                              )
-                              .as(TickOutcome.Updated(n, total, dur.toMillis))
-                        case Left(reason) =>
-                          val fails = st.consecutiveFailures + 1
-                          val line =
-                            s"[memory-recall] auto --update failed (attempt $fails): $reason"
-                          (if fails == 1 then logger.warn(line)
-                           else logger.debug(line)) *>
-                            state
-                              .set(
-                                State(now, st.lastSuccessFingerprint, st.warnedNoTool, fails)
-                              )
-                              .as(TickOutcome.Failed(reason))
-                    }
-              }
-          }
+          if sys.props.contains("nebflow.memoryRecall.toolPath") then
+            IO(resolveToolPath(dataRoot)).flatMap {
+              case None =>
+                // 每进程首见 WARN 一行（部署面缺陷值得看见），连见降 debug——不吵。
+                val first = !st.warnedNoTool
+                val logLine =
+                  if first then
+                    logger.warn(
+                      s"[memory-recall] legacy script mode: stand-recall script not found (tried prop " +
+                        "nebflow.memoryRecall.toolPath / <dataRoot>/tools/ / <cwd>/tools/) — " +
+                        "auto ingestion dormant until it appears (unset the prop to use the in-process engine)"
+                    )
+                  else logger.debug("[memory-recall] stand-recall script still not found — dormant")
+                logLine *> state.set(st.copy(warnedNoTool = true)).as(TickOutcome.NoTool)
+              case Some(tool) =>
+                fingerprintGate(dataRoot, state, st, now)(runUpdate(tool, dataRoot))
+            }
+          else
+            fingerprintGate(dataRoot, state, st, now) {
+              IO.blocking(
+                scala.util.Try(RecallEngine.update(dataRoot, source = "auto")).toEither.left.map {
+                  case e: RecallError => e.getMessage
+                  case e              => s"${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse(e.toString)}"
+                }.map { st2 => (st2.messages.toLong, st2.totalMessages) }
+              )
+            }
+        end if
     yield outcome
+
+  /** 脏探测门：NoData / CleanSkip 短路；有增量即占窗执行（先记后跑）。 */
+  private def fingerprintGate(
+    dataRoot: os.Path,
+    state: Ref[IO, State],
+    st: State,
+    now: Long
+  )(run: IO[Either[String, (Long, Long)]]): IO[TickOutcome] =
+    IO.blocking(sessionsFingerprint(dataRoot)).flatMap {
+      case None => IO.pure(TickOutcome.NoData)
+      case Some(fp) if st.lastSuccessFingerprint.contains(fp) => IO.pure(TickOutcome.CleanSkip)
+      case Some(fp) =>
+        // 尝试即占窗（先记后跑）：失败也等下一窗——静默重试不风暴。
+        state.set(st.copy(lastAttemptMs = now)) *>
+          run.timed.flatMap { case (dur, res) =>
+            res match
+              case Right((n, total)) =>
+                (if n >= 0 then
+                   logger.debug(
+                     s"[memory-recall] auto --update: +$n msgs ($total total) in ${dur.toMillis}ms"
+                   )
+                 else
+                   logger.debug(s"[memory-recall] auto --update ok (${dur.toMillis}ms, counts unavailable)")
+                ) *>
+                  state
+                    .set(State(now, Some(fp), warnedNoTool = st.warnedNoTool, consecutiveFailures = 0))
+                    .as(TickOutcome.Updated(n, total, dur.toMillis))
+              case Left(reason) =>
+                val fails = st.consecutiveFailures + 1
+                val line =
+                  s"[memory-recall] auto --update failed (attempt $fails): $reason"
+                (if fails == 1 then logger.warn(line)
+                 else logger.debug(line)) *>
+                  state
+                    .set(State(now, st.lastSuccessFingerprint, st.warnedNoTool, fails))
+                    .as(TickOutcome.Failed(reason))
+          }
+    }
 
   // ── 驻留纤维（GatewayMain 装配点入口）──────────────────────────────────
 
