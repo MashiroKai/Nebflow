@@ -2370,7 +2370,24 @@ object Defaults:
   def LlmEmptyStreamRetries: Int =
     sys.props.get("nebflow.llm.emptyStreamRetries").flatMap(_.toIntOption).filter(_ >= 0).getOrElse(1)
 
-  /** 默认启用请求体 gzip 压缩的 host 集合（`-Dnebflow.llm.requestGzipHosts` 逗号分隔）。 */
+  /**
+   * 默认启用请求体 gzip 压缩的 host 集合（`-Dnebflow.llm.requestGzipHosts` 逗号分隔）。
+   *
+   * 白名单语义：精确 host 匹配（匹配前两侧都归一小写；URL 端口不参与——URI.getHost
+   * 本就无端口；子域**不**自动命中父条目）。provider 配置 `requestBodyGzip` 可逐
+   * provider 显式覆盖（true/false 优先于白名单）。
+   *
+   * 探测台账（llm-gzip-whitelist 批 2026-12-01，总 16 发，≤20 预算内）：
+   *   - `sub.lrical.com`：接受（Irical 实测 200KB→331B，沿用 irical-stability 批结论）。
+   *   - `open.bigmodel.cn`（zhipu）：**拒绝，勿加**——anthropic 面（/api/anthropic/，
+   *     现网槽位所在面）gzip 8/8 发 400 `{"detail":"There was an error parsing the
+   *     body"}`（网关无视 Content-Encoding 直接按 JSON 解析；流式/非流式、头大小写
+   *     均同），plain 对照 4/4 发 200 正常；openai 面（/api/paas/v4/）gzip 400
+   *     Jackson「Illegal character ((CTRL-CHAR, code 31))」（= gzip 魔数 0x1F），
+   *     对照腿 429 限流未获。host 级白名单因此不加（一面拒绝即打爆）；如需启用走
+   *     provider 级 `requestBodyGzip: true` 显式入口（仅 OpenAI 面适配器接线）。
+   *   - 其它 host（UTSC 等）：**未探测**，加白名单前先按本批方法定向探测。
+   */
   def LlmRequestGzipHosts: Set[String] =
     sys.props.get("nebflow.llm.requestGzipHosts") match
       case Some(v) => v.split(',').map(_.trim.toLowerCase(java.util.Locale.ROOT)).filter(_.nonEmpty).toSet

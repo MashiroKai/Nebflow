@@ -125,15 +125,31 @@ class OpenAiAdapter(
         .header("Content-Encoding", "gzip")
     else req.body(bodyStr)
 
-  /** 端点拒绝 gzip 的判据：415；或 400 且原文明确指向编码/解压不支持。 */
+  /**
+   * 端点拒绝 gzip 的判据：415；或 400 且原文指向「体解析失败 / 编码不支持」。
+   *
+   * llm-gzip-whitelist 批（2026-12-01，zhipu 实测 16 发）：zhipu 两面网关都
+   * 无视 `Content-Encoding`、把压缩字节直接按 JSON 解析——anthropic 面 400
+   * `{"detail":"There was an error parsing the body"}`（FastAPI），openai 面
+   * Jackson「Illegal character ((CTRL-CHAR, code 31))」（code 31 = gzip 魔数
+   * 0x1F）。两类文案都**不含** gzip/content-encoding 字样 ⇒ 原判据匹配不到 ⇒
+   * 显式开启的 provider 会持续 400 而非自动回退。补「parsing the body」文案：
+   * gzip 已发时 400-体解析失败几乎必然是解压缺失所致，误判代价 = 一次无压缩
+   * 重发 + 一条 WARN（幂等，无行为损伤）。
+   *
+   * 资格收紧：只有本请求真的以 gzip 发出（`gzipActive`）才判——白名单未命中/
+   * 显式关闭时 body 本就是明文，其 400 与 gzip 无关，不应置旗标（也避免无谓
+   * WARN 噪音）。旗标已置 ⇒ `gzipActive` 恒 false ⇒ 判据短路 ⇒ 回退重跑无循环。
+   */
   private def isGzipRejection(status: Int, raw: String): Boolean =
-    if gzipRejected.get || !compressRequest.getOrElse(true) then false
+    if gzipRejected.get || !gzipActive then false
     else if status == 415 then true
     else if status == 400 then
       val low = Option(raw).getOrElse("").toLowerCase(java.util.Locale.ROOT)
       low.contains("content-encoding") ||
       (low.contains("gzip") && (low.contains("unsupported") || low.contains("not support") ||
-        low.contains("invalid") || low.contains("decompress")))
+        low.contains("invalid") || low.contains("decompress"))) ||
+      low.contains("parsing the body")
     else false
 
   /** 永久回退 + 单次 WARN（现场可 grep「falling back to uncompressed」）。 */
