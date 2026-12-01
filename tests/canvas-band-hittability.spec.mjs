@@ -63,7 +63,15 @@ const BAND_FAMILY = [
   { fam: 'left-pair', sel: '.canvas-ref-select', scene: 'doc' },
   { fam: 'dots', sel: '.mf-dots', scene: 'doc' },
   { fam: 'ask-fab', sel: '.ask-fab', not: '.note-fab', scene: 'doc' },
+  { fam: 'note-fab', sel: '.ask-fab.note-fab', scene: 'doc' },
   { fam: 'review-band', sel: '.nf-dv-allbar .nf-dv-allbtn', scene: 'review', min: 2 },
+  // canvas-diff-p0（M14）：文件页签「Diff 视角」chrome 圆钮 —— 入口钮在「有未审
+  // 变更的文件页签」场景（entry），全部接受/拒绝（底带左段替换）与回原视角
+  // （笔记位替换）在 Diff 视角场景（diffview）。座位 = diffView.css §P0 块。
+  { fam: 'diff-entry', sel: '.canvas-diff-entry', scene: 'entry' },
+  { fam: 'diff-left', sel: '.canvas-diff-accept-all', scene: 'diffview' },
+  { fam: 'diff-left', sel: '.canvas-diff-reject-all', scene: 'diffview' },
+  { fam: 'diff-exit', sel: '.canvas-diff-exit', scene: 'diffview' },
 ];
 // 不入带（随正文流的**内容件**，允许从浮件下穿过；本闸只做「不许进带」的反向读数）：
 const NOT_IN_BAND = ['.nf-dv-chunkbtn'];
@@ -143,18 +151,70 @@ const OPEN_REVIEW_SCENE = `(async () => {
   return true;
 })()`;
 
-/** 逐族逐件过判据；返回失败说明串（空 = 全过）。`scene` 决定哪几族参与覆盖率。 */
+/** M14 场景就位（canvas-diff-p0）：开 html + md 两签 → 停靠 canvas → 激活 md →
+ *  真链消费该路径的 `askEditApplied`（审阅页签开出）→ 切回 md 文件页签 ⇒
+ *  「进入 Diff 视角」入口钮闸亮（仅当活动文件页签有未审变更时显示）。 */
+const OPEN_DIFF_SCENE = `(async () => {
+  const ar = await import('/js/askEditReview.js');
+  try { ar.initAskEditReview(); } catch { /* 幂等 */ }
+  const nav = await import('/js/mobile/navController.js');
+  const canvas = await import('/js/canvas.js');
+  const html = '<!doctype html><html><body><h1>band gate doc</h1>' + '<p>band gate readable line</p>'.repeat(60) + '</body></html>';
+  const md = '# diff gate doc\\n\\n' + 'diff gate readable line\\n\\n'.repeat(60);
+  window.dispatchEvent(new CustomEvent('workspace-open-item', { detail: { id: 'file:/tmp/diff-gate.html', itemType: 'html', title: 'diff-gate-h', content: html, absPath: '/tmp/diff-gate.html', pinned: true, size: html.length } }));
+  window.dispatchEvent(new CustomEvent('workspace-open-item', { detail: { id: 'file:/tmp/diff-gate.md', itemType: 'markdown', title: 'diff-gate', content: md, absPath: '/tmp/diff-gate.md', pinned: true, size: md.length } }));
+  nav.dockTo('canvas');
+  await new Promise((r) => setTimeout(r, 200));
+  const mdTab = () => nav.docTabs().map((d) => d.id).find((x) => x.includes('diff-gate.md'));
+  canvas.setActiveTab(mdTab());
+  const base = 'alpha\\nbeta\\n' + 'gap\\n'.repeat(30) + 'omega\\n';
+  const cur = base.replace('alpha', 'ALPHA');
+  ar.consumeApplied({ sessionId: 'ask-diff-gate', path: '/tmp/diff-gate.md', fileName: 'diff-gate.md',
+    baseText: base, currentText: cur, count: 1, updatedAt: Date.now(),
+    hunks: [{ id: 'h0', oldStart: 0, oldCount: 1, newStart: 0, newCount: 1, added: 1, removed: 1 }] });
+  await new Promise((r) => setTimeout(r, 300));   // 审阅页签开出（active 被夺）
+  canvas.setActiveTab(mdTab());                    // 切回文件页签 ⇒ 入口闸亮
+  await new Promise((r) => setTimeout(r, 100));
+  return nav.docTabs().length;
+})()`;
+
+async function diffEntryScene(page) {
+  await page.evaluate(OPEN_DIFF_SCENE);
+  await page.waitForSelector('.canvas-diff-entry', { timeout: 20000 });
+  await page.waitForFunction(() => {
+    const b = document.querySelector('.canvas-diff-entry');
+    return b && !b.classList.contains('gate-off');
+  }, null, { timeout: 10000 });
+  await settle(page, 300);
+  return page.evaluate(BAND_PROBE);
+}
+async function diffViewScene(page) {
+  await page.evaluate(() => document.querySelector('.canvas-diff-entry').click());
+  await page.waitForSelector('.canvas-tab-pane[data-diff-mode="1"] .nf-dv-subbar', { state: 'attached', timeout: 20000 });
+  await settle(page, 300);
+  return page.evaluate(BAND_PROBE);
+}
+
+/** 逐族逐件过判据；返回失败说明串（空 = 全过）。`scene` 决定哪几族参与覆盖率。
+ *  canvas-diff-p0：entry / diffview 场景同时沿用 doc 场景的既有族（ask-fab、
+ *  点条在两场景仍在场；find/ref 在 diffview 已随原视角 detach，不可见即跳过）。
+ *  M14 追加：圆钮触控档 ≥48px（手机档）。 */
 function bandProblems(probe, scene) {
   const problems = [];
+  const docCarry = scene === 'review' || scene === 'entry' || scene === 'diffview';
   for (const f of BAND_FAMILY) {
-    if (f.scene !== scene && !(scene === 'review' && f.scene === 'doc')) continue;
+    if (f.scene !== scene && !(docCarry && f.scene === 'doc')) continue;
     const g = probe.groups.find((x) => x.fam === f.fam && x.sel === f.sel);
     if (!g) { problems.push(`${f.fam}:${f.sel} probe-missing`); continue; }
     const visible = g.items.filter((i) => i.visible);
     if (f.scene === scene && (!visible.length || (f.min && visible.length < f.min))) {
       problems.push(`${f.fam}:${f.sel} coverage=${visible.length}${f.min ? `<${f.min}` : ''}`);
     }
+    const minTap = (scene === 'entry' || scene === 'diffview') && f.fam.startsWith('diff-') ? 47.5 : 0;
     for (const it of visible) {
+      if (minTap && (it.box.w < minTap || it.box.h < minTap)) {
+        problems.push(`${f.fam}:${f.sel} ${it.cls} tap<48 box=${JSON.stringify(it.box)}`);
+      }
       if (it.problem) {
         problems.push(`${f.fam}:${f.sel} ${it.cls} ${it.problem} box=${JSON.stringify(it.box)}`
           + ` dockOverlap=${it.dockOverlapPx} hit=${it.hitTarget}`);
@@ -250,6 +310,44 @@ try {
     record(`B6-${theme}`, '无 JS 异常（打桩未覆盖的 404 不计）', session.errors.length === 0,
       `errors=${JSON.stringify(session.errors)} disabledAcceptAll=${chunks}`);
     await ctx.close();
+
+    // ── M14（canvas-diff-p0）：文件页签「Diff 视角」chrome 圆钮（390×844）────
+    // 入口场景（文件页签 + 未审变更）→ 点入口进 Diff 视角 → chrome 圆钮全族
+    // 命中（零 dock 交叠 / 命中自身 / ≥48px）+ 笔记位替换 + Ask 面板照常可开。
+    const d14 = await bootScene(browser, { theme, width: 390, height: 844 });
+    const entryProbe = await diffEntryScene(d14.page);
+    const diffProbe = await diffViewScene(d14.page);
+    readings.push({ scene: `diff-entry-${theme}`, probe: entryProbe }, { scene: `diff-view-${theme}`, probe: diffProbe });
+
+    const entryProbs = bandProblems(entryProbe, 'entry');
+    record(`M14a-${theme}`, '入口钮场景：`.canvas-diff-entry` 在场可点（零 dock 交叠 / 命中自身 / ≥48px），note-fab/Ask/点条照常',
+      entryProbs.length === 0, entryProbs.length ? entryProbs.join(' | ')
+        : (entryProbe.groups.find((g) => g.fam === 'diff-entry') || { items: [] }).items.filter((i) => i.visible)
+          .map((i) => `${i.text || i.cls}@${JSON.stringify(i.box)} hit=${i.hitTarget}`).join(' | '));
+
+    const diffProbs = bandProblems(diffProbe, 'diffview');
+    record(`M14b-${theme}`, 'Diff 视角：全部接受/拒绝（底带左段）+ 回原视角（右缘）逐钮命中自身（零 dock 交叠 / ≥48px）',
+      diffProbs.length === 0, diffProbs.length ? diffProbs.join(' | ')
+        : ['diff-left', 'diff-exit'].map((fam) => (diffProbe.groups.find((g) => g.fam === fam) || { items: [] }).items.filter((i) => i.visible)
+          .map((i) => `${i.cls}@${JSON.stringify(i.box)} hit=${i.hitTarget}`).join(' ')).join(' | '));
+
+    const visIn = (probe, fam) => (probe.groups.find((g) => g.fam === fam) || { items: [] }).items.filter((i) => i.visible).length;
+    record(`M14c-${theme}`, 'Diff 视角笔记位替换：note-fab 与入口钮退场（:has 让位）',
+      visIn(diffProbe, 'note-fab') === 0 && visIn(diffProbe, 'diff-entry') === 0,
+      `noteFab=${visIn(diffProbe, 'note-fab')} entry=${visIn(diffProbe, 'diff-entry')}`);
+
+    const askOpened = await d14.page.evaluate(async () => {
+      const fab = document.querySelector('.ask-fab:not(.note-fab)');
+      if (!fab) return { visible: false, open: false };
+      fab.click();
+      await new Promise((r) => setTimeout(r, 400));
+      return { visible: true, open: !!document.querySelector('.ask-dock:not(.closed)') };
+    });
+    record(`M14d-${theme}`, 'Diff 视角 Ask 会话不断：`.ask-fab` 可点开 `.ask-dock`（面板照常）',
+      askOpened.visible && askOpened.open, JSON.stringify(askOpened));
+    record(`M14e-${theme}`, 'Diff 视角无 JS 异常', d14.session.errors.length === 0,
+      `errors=${JSON.stringify(d14.session.errors)}`);
+    await d14.ctx.close();
   }
 
   // ── B7/B8：负控（撤掉本次修复 ⇒ 同一判据必红）────────────────────────────
@@ -269,6 +367,21 @@ try {
     negProbs.length ? negProbs.join(' | ')
       : 'NEGATIVE CONTROL DID NOT REPRODUCE — criterion is blind to the defect (band=' + JSON.stringify(neg.band && neg.band.box) + ' dock=' + JSON.stringify(neg.dock) + ')');
   await nctx.close();
+
+  // ── M14-neg（canvas-diff-p0）：撤掉底带左段抬升 ⇒ 接受/拒绝钮落 dock 带（红）──
+  const NEG14 = 'body.mobile-layer .canvas-tab-pane > .canvas-diff-accept-all,'
+    + 'body.mobile-layer .canvas-tab-pane > .canvas-diff-reject-all{bottom:0px !important}';
+  const neg14 = await bootScene(browser, { theme: 'dark', width: 390, height: 844, unfixCss: NEG14 });
+  await diffEntryScene(neg14.page);
+  const neg14Probe = await diffViewScene(neg14.page);
+  readings.push({ scene: 'diff-negative-control', probe: neg14Probe });
+  const neg14Probs = bandProblems(neg14Probe, 'diffview');
+  const neg14Btns = (neg14Probe.groups.find((g) => g.fam === 'diff-left') || { items: [] }).items.filter((i) => i.visible);
+  record('M14-neg', '负控：撤掉底带左段抬升（bottom:0）⇒ 全部接受/拒绝钮被 dock 压住 / 点不到（红面成立）',
+    neg14Probs.length > 0 && neg14Btns.length > 0 && neg14Btns.some((b) => b.problem === 'under-dock' || b.problem === 'not-hittable'),
+    neg14Probs.length ? neg14Probs.join(' | ')
+      : 'NEGATIVE CONTROL DID NOT REPRODUCE — criterion is blind to the defect (dock=' + JSON.stringify(neg14Probe.dock) + ')');
+  await neg14.ctx.close();
 
   // ── B9：既有控件零位移（本批只动审阅带；撤掉修复前后，文档画布页家族几何逐值相同）──
   const boxOf = (probe, sel) => {

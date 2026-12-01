@@ -841,6 +841,18 @@ span.nf-rcpt-note { cursor: default; }
 }
 .nf-dv-wrapbtn[aria-pressed='true'] { background: rgb(var(--sapphire) / 0.22); }
 .nf-dv-wrapbtn:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
+/* 「恢复折叠」（长按折叠带展开全文后的可见回退钮；同折行开关同族几何）。 */
+.nf-dv-foldallbtn {
+  min-height: var(--nf-dv-hit);
+  padding: 0 var(--ds-space-3);
+  font: 600 var(--ds-fs-meta)/1 -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+  color: var(--color-primary);
+  background: rgb(var(--sapphire) / 0.13);
+  border: var(--ds-border-width) solid rgb(var(--sapphire) / 0.25);
+  border-radius: var(--ds-radius-chip);
+  cursor: pointer;
+}
+.nf-dv-foldallbtn:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 
 /* 逐块接受/拒绝（D6 核心）：merge 默认把按钮绝对定位在行尾、高约 17px；改壳为
    **行内动作带**（position: static）＋每颗 ≥44px，绝不被顶部浮钮/卡头压住。
@@ -1142,3 +1154,167 @@ span.nf-rcpt-note { cursor: default; }
 }
 .nf-dv-fileadd { color: var(--nf-dv-accept-fg); }
 .nf-dv-filedel { color: var(--nf-dv-reject-fg); }
+
+/* ══ P0 外壳层（js/diffView/shell.js，canvas-diff-p0 批 2026-12-01）═══════════
+   引擎无关外壳：吸顶信息条（只放文件信息 + ‹ i/N › 导航，派发席确认令）+
+   600ms 聚焦高亮环 + 「Diff 视角」文件页签形态（chrome:'tab'）的页签级 chrome
+   圆钮座位。全部流内/常规档（零新 position 选择器）；色值全走既有 token。 */
+
+/* ① 吸顶信息条：文件信息段 + 右对齐 ‹ i/N › 导航（导航钮 ≥44px 触控档）。 */
+.nf-dv-subbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+  padding: var(--ds-space-1) var(--ds-space-2);
+  border-bottom: var(--ds-border-width) solid var(--nf-dv-border);
+}
+.nf-dv-subbar-info {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ds-space-1h);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.nf-dv-subbar-file {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--ds-fs-hint);
+  font-weight: 500; /* visual-style 铁律 3：标题档 500 封顶 */
+  color: var(--color-text);
+}
+.nf-dv-subbar-counts {
+  flex: 0 0 auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--ds-fs-meta);
+  color: var(--color-text-muted, var(--nf-review-muted-fallback));
+}
+.nf-dv-subbar-nav {
+  flex: 0 0 auto;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+}
+.nf-dv-navbtn {
+  min-width: var(--nf-dv-hit);
+  min-height: var(--nf-dv-hit);
+  padding: 0 var(--ds-space-2);
+  border: var(--ds-border-width) solid transparent;
+  border-radius: var(--ds-radius-chip);
+  background: none;
+  color: var(--nf-dv-fg);
+  font: 600 var(--ds-fs-hint)/1 -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .nf-dv-navbtn:hover { background: var(--color-bg-hover, rgba(128, 128, 128, 0.12)); }
+}
+.nf-dv-navbtn:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
+.nf-dv-navbtn[disabled] { opacity: var(--nf-dv-ctl-disabled-opacity); cursor: not-allowed; }
+.nf-dv-navpos {
+  min-width: 3.5em;
+  text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--ds-fs-meta);
+  color: var(--color-text-muted, var(--nf-review-muted-fallback));
+  white-space: nowrap;
+}
+
+/* ② 600ms 聚焦高亮环（goToChange 落点块；外壳 JS 挂 .nf-dv-chunk-focus）。 */
+.nf-dv .nf-dv-chunk-focus {
+  animation: nf-dv-chunk-ring 0.6s ease-out both;
+}
+@keyframes nf-dv-chunk-ring {
+  0%   { box-shadow: 0 0 0 3px rgb(var(--sapphire) / 0.55); }
+  70%  { box-shadow: 0 0 0 3px rgb(var(--sapphire) / 0.25); }
+  100% { box-shadow: 0 0 0 3px rgb(var(--sapphire) / 0); }
+}
+
+/* ③ 「Diff 视角」文件页签形态（chrome:'tab'）：组件零标题胶囊/零流内动作带
+   （CSS 无需规则，index.js 模式闸门根本不建）；页签级 chrome 圆钮座位如下。
+   **按钮位唯一落点配置**（语义单源 = js/diffView/shell.js DIFF_VIEW_CHROME，
+   本块是它的 CSS 镜像 —— 改座位两处同步）：
+     · pane-left / band-left：左下角 Canvas 圆钮位（桌面，与视角切换并列）；
+       手机底部控件带左段（查找/引用位替换）。slot 格距 = 48 钮 + 8 缝 = 56。
+     · fab-row：右缘 Ask 同行辅助圆钮（.ask-fab 同一 token 座；exit 占笔记位
+       第 1 格、entry 第 2 格）。
+   材质/六态 = glass.css g2-fab 家族成员（canvas-button g2-fab 类），此处只落
+   几何与座位（材质归包、几何留面 —— 同 ask-fab 分工惯例）。 */
+.canvas-diff-fab {
+  width: var(--ds-hit-tap-lg, 48px);
+  height: var(--ds-hit-tap-lg, 48px);
+  padding: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+/* 桌面：pane 内左下角（与视角切换同一座位系：pane 底 16 + 56 格距）。
+   挂载点 = .canvas-tab-pane（绝对定位包含块，viewer 簇同款）。 */
+.canvas-tab-pane > .canvas-diff-accept-all,
+.canvas-tab-pane > .canvas-diff-reject-all {
+  position: absolute;
+  bottom: var(--ds-space-4, 16px);
+  z-index: var(--z-ask-dock, 24);
+}
+.canvas-tab-pane > .canvas-diff-accept-all { left: var(--ds-space-4, 16px); }
+.canvas-tab-pane > .canvas-diff-reject-all { left: calc(var(--ds-space-4, 16px) + var(--ds-hit-tap-lg, 48px) + var(--ds-space-2, 8px)); }
+/* 桌面：右缘 Ask 同行（#canvas-panel 内 absolute，与 .ask-fab 同 token 座）。
+   slot 格距 = ask-fab 尺寸 + 8 缝；exit 第 1 格（笔记位）、entry 第 2 格。 */
+#canvas-panel > .canvas-diff-fab {
+  position: absolute;
+  right: var(--ask-fab-gap, 14px);
+  bottom: var(--ask-fab-bottom, 24px);
+  width: var(--ask-fab-size, 40px);
+  height: var(--ask-fab-size, 40px);
+  z-index: calc(var(--z-ask-dock, 24) + 1);
+}
+#canvas-panel > .canvas-diff-exit { margin-right: calc(var(--ask-fab-size, 40px) + var(--ds-space-2, 8px)); }
+#canvas-panel > .canvas-diff-entry { margin-right: calc(2 * (var(--ask-fab-size, 40px) + var(--ds-space-2, 8px))); }
+/* 手机：底部控件带左段（--mf-row-bottom 同一把尺，查找/引用位替换）+ 右缘
+   ask-fab 同行（fixed，与 .ask-fab 手机档同一表达式 —— 不各写一份几何）。 */
+body.mobile-layer .canvas-tab-pane > .canvas-diff-accept-all,
+body.mobile-layer .canvas-tab-pane > .canvas-diff-reject-all {
+  bottom: var(--mf-row-bottom);
+}
+body.mobile-layer #canvas-panel > .canvas-diff-fab,
+body.mobile-layer > .canvas-diff-fab {
+  position: fixed;
+  right: var(--ask-fab-gap, 12px);
+  bottom: calc(var(--mobile-dock-top) + 16px);
+  z-index: 261;
+}
+body.mobile-layer > .canvas-diff-exit { margin-right: calc(var(--ask-fab-size, 48px) + var(--ds-space-2, 8px)); }
+body.mobile-layer > .canvas-diff-entry { margin-right: calc(2 * (var(--ask-fab-size, 48px) + var(--ds-space-2, 8px))); }
+/* Diff 视角下：笔记钮让位（笔记位替换 = 返回原视角，方案 §一）+ 进入钮摘除
+   （已在视角内）。:has 为仓内既有档（mobileLayer.css 同款先例）。 */
+body:has(.canvas-tab-pane[data-diff-mode='1']) .ask-fab.note-fab,
+body:has(.canvas-tab-pane[data-diff-mode='1']) .canvas-diff-entry {
+  display: none;
+}
+/* Diff 视角正文底部让位：悬浮带之上可滚到底（手机 pane padding 腿，与
+   monaco/pdf/iframe 三面同机制；桌面由挂载腿实测发布 --canvas-bottom-clearance）。 */
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane[data-diff-mode='1'] {
+  padding-bottom: max(calc(var(--mf-ctrl-row, 64px) + 12px), var(--canvas-bottom-clearance, 0px));
+}
+.canvas-tab-pane[data-diff-mode='1'] > .nf-dvt-shell {
+  padding-bottom: var(--canvas-bottom-clearance, 0px);
+}
+/* Diff 视角壳（文件页签内）：让位带 + 编辑面（与 askreview 面壳同一几何族）。 */
+.nf-dvt-shell {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  padding-top: var(--nf-dv-top-band);
+}
+.nf-dvt-shell > .nf-dvt-editor {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+}

@@ -1732,7 +1732,7 @@ function tabReadRequest(entry) {
 function scheduleFileRefresh(entry) {
   if (!entry.absPath) return;
   if (isTabDirty(entry)) return;
-  if (entry.paneEl?.dataset.sourceMode === '1') return;
+  if (entry.paneEl?.dataset.sourceMode === '1' || entry.paneEl?.dataset.diffMode === '1') return;
   if (entry._refreshing) return;
   if (Date.now() - (entry._lastRefreshAt || 0) < FILE_REFRESH_COOLDOWN) return;
   clearTimeout(entry._refreshTimer);
@@ -1804,7 +1804,9 @@ function forceRereadFileTab(entry) {
   if (!entry || !entry.absPath) return;
   const pane = entry.paneEl;
   if (!pane || !pane.isConnected) return;
-  if (isTabDirty(entry) || pane.dataset.sourceMode === '1') { showUpdateHint(entry); return; }
+  // canvas-diff-p0：Diff 视角在场 = 挂「有更新」提示，不夺内容不炸视角（退出/了结
+  // 腿先回原视角再走本函数，重载才真正落地 —— askEditReview.consumeResolved 次序）。
+  if (isTabDirty(entry) || pane.dataset.sourceMode === '1' || pane.dataset.diffMode === '1') { showUpdateHint(entry); return; }
   clearTimeout(entry._refreshTimer);
   entry._refreshTimer = null;
   rereadFileTab(entry);
@@ -1840,7 +1842,7 @@ function refreshFileTab(entry, opts = {}) {
   if (!entry || !entry.absPath) return;
   const pane = entry.paneEl;
   if (!pane || !pane.isConnected) return;
-  if (pane.dataset.sourceMode === '1') return;  // source editor mounted — a re-render would destroy it
+  if (pane.dataset.sourceMode === '1' || pane.dataset.diffMode === '1') return;  // source editor / diff view mounted — a re-render would destroy it
   if (isTabDirty(entry) && !opts.force) {
     window.__showToast?.(t('canvas.refreshDirty'), 'info');
     return;
@@ -1927,7 +1929,7 @@ function fireAutoRefresh(entry) {
   if (!tabs.has(entry.id) || tabs.get(entry.id) !== entry) return;
   if (entry._refreshing) return;
   entry._autoChangeAt = 0;
-  if (isTabDirty(entry) || entry.paneEl?.dataset.sourceMode === '1') { showUpdateHint(entry); return; }
+  if (isTabDirty(entry) || entry.paneEl?.dataset.sourceMode === '1' || entry.paneEl?.dataset.diffMode === '1') { showUpdateHint(entry); return; }
   entry._lastAutoRefreshAt = Date.now();
   refreshFileTab(entry);
 }
@@ -2741,7 +2743,7 @@ export async function openWorkspaceItem(item) {
     // canvas-auto-refresh 批：二进制腿加 (size:mtimeMs) 判重——版本读数未变
     // 的重读（聚焦/慢对账布防的自动腿常态）不再重挂/重取字节。
     const binUnchanged = !content && !stream && prevFileVer !== undefined && prevFileVer === entry._fileVer;
-    if ((content || manual) && !binUnchanged && !stream && (!isTabDirty(entry) || forceDiscard) && entry.paneEl.dataset.sourceMode !== '1') {
+    if ((content || manual) && !binUnchanged && !stream && (!isTabDirty(entry) || forceDiscard) && entry.paneEl.dataset.sourceMode !== '1' && entry.paneEl.dataset.diffMode !== '1') {
       if (forceDiscard) {
         entry.paneEl._dirty = false;
         entry.paneEl._nfSourceDirtyFor = null;
