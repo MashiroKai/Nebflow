@@ -49,21 +49,24 @@ object ProxyResolver:
     targetScheme: String = "wss"
   ): Option[ProxyEndpoint] =
     // 1) 显式配置
-    configUrl.flatMap(parseProxyAuthority).orElse {
-      // 2) 环境变量（大写优先，小写变体兜底——跨工具惯例）
-      val candidates = Seq("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy")
-      candidates.view.map(env.get).flatten.flatMap(parseProxyAuthority).headOption
-    }.orElse {
-      // 3) Windows 注册表（显式读）：ProxyServer 在场即可用；**显式** ProxyEnable=0x0
-      //    （用户关了系统代理）才拒绝——键缺席不等于关闭（旧配置可以只有 ProxyServer）。
-      val explicitlyOff = registry("ProxyEnable").exists(raw => !parseRegistryEnabled(raw))
-      if explicitlyOff then None
-      else
-        for
-          serverRaw <- registry("ProxyServer")
-          ep <- parseRegistryProxyServer(serverRaw, targetScheme)
-        yield ep
-    }
+    configUrl
+      .flatMap(parseProxyAuthority)
+      .orElse {
+        // 2) 环境变量（大写优先，小写变体兜底——跨工具惯例）
+        val candidates = Seq("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy")
+        candidates.view.map(env.get).flatten.flatMap(parseProxyAuthority).headOption
+      }
+      .orElse {
+        // 3) Windows 注册表（显式读）：ProxyServer 在场即可用；**显式** ProxyEnable=0x0
+        //    （用户关了系统代理）才拒绝——键缺席不等于关闭（旧配置可以只有 ProxyServer）。
+        val explicitlyOff = registry("ProxyEnable").exists(raw => !parseRegistryEnabled(raw))
+        if explicitlyOff then None
+        else
+          for
+            serverRaw <- registry("ProxyServer")
+            ep <- parseRegistryProxyServer(serverRaw, targetScheme)
+          yield ep
+      }
 
   /** 注册表 ProxyEnable 值：`0x1`/`1` = 开。 */
   private def parseRegistryEnabled(raw: String): Boolean =
@@ -104,22 +107,36 @@ object ProxyResolver:
     if v.isEmpty then None
     else if !v.contains('=') then parseProxyAuthority(v)
     else
-      val segments = v.split(';').map(_.trim).filter(_.nonEmpty).map { seg =>
-        val i = seg.indexOf('=')
-        if i <= 0 then ("", seg) else (seg.substring(0, i).toLowerCase, seg.substring(i + 1))
-      }.toMap
+      val segments = v
+        .split(';')
+        .map(_.trim)
+        .filter(_.nonEmpty)
+        .map { seg =>
+          val i = seg.indexOf('=')
+          if i <= 0 then ("", seg) else (seg.substring(0, i).toLowerCase, seg.substring(i + 1))
+        }
+        .toMap
       // 目标 scheme → 段偏好序：加密 scheme（wss/https）先 https=，明文（ws/http）先 http=。
       val preference = targetScheme.toLowerCase match
         case "wss" | "https" => Seq("https", "http", "socks")
-        case _               => Seq("http", "https", "socks")
+        case _ => Seq("http", "https", "socks")
       preference.flatMap(segments.get).flatMap(parseProxyAuthority).headOption
 
   /**
    * 生产实例：注册表腿 = `reg query HKCU\…\Internet Settings`（只读；非 Windows
    * 跳过）。TTL 缓存默认 30s；总闸关 ⇒ 恒 None。`configUrl` 惰性求值（每次缓存
    * 过期后重读 sys props，改配置无需重启即生效）。
+   *
+   * 注入面（neblink-client-tuning，2026-12-01）：`configUrl` / `registryQuery` 按
+   * TTL 重读语义显式注入（缺省 = 既有 sys props + 硬编码注册表查询，行为不变）；
+   * spec 端到端钉「配置键 → 解析链 → TTL 重读」，显式配置在场时注册表腿不被咨询
+   * （确定性：不依赖机器注册表状态）。
    */
-  def production(ttlMs: Long = 30_000L): ProxyResolver = new ProxyResolver:
+  def production(
+    ttlMs: Long = 30_000L,
+    configUrl: => Option[String] = sys.props.get(ConfigKey),
+    registryQuery: RegistryQuery = windowsRegistryQuery
+  ): ProxyResolver = new ProxyResolver:
     private val cache = new java.util.concurrent.atomic.AtomicLong(0L)
     private val cached = new java.util.concurrent.atomic.AtomicReference[Option[ProxyEndpoint]](None)
 
@@ -131,9 +148,9 @@ object ProxyResolver:
         if stamp != 0L && now - stamp < ttlMs then cached.get()
         else
           val fresh = resolveChain(
-            sys.props.get(ConfigKey),
+            configUrl,
             sys.env,
-            windowsRegistryQuery
+            registryQuery
           )
           // 并发刷新的良性竞态：多算一次注册表读而已（TTL 窗口内收敛）。
           cached.set(fresh)
@@ -145,13 +162,17 @@ object ProxyResolver:
     if sys.props.getOrElse("os.name", "").toLowerCase.contains("windows") then
       Try {
         val stdout = scala.collection.mutable.ListBuffer.empty[String]
-        val code = scala.sys.process.Process(
-          Seq("reg", "query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings", "/v", key)
-        ).!(scala.sys.process.ProcessLogger(line => stdout += line, _ => ()))
+        val code = scala.sys.process
+          .Process(
+            Seq("reg", "query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings", "/v", key)
+          )
+          .!(scala.sys.process.ProcessLogger(line => stdout += line, _ => ()))
         if code != 0 then None
         else
           // 末行形如 `    ProxyServer    REG_SZ    127.0.0.1:7897` ⇒ 取最后一个空格分隔段。
-          stdout.filter(_.contains("REG_SZ")).lastOption
+          stdout
+            .filter(_.contains("REG_SZ"))
+            .lastOption
             .flatMap(_.trim.split("\\s+").lastOption)
             .filter(_.nonEmpty)
       }.toOption.flatten

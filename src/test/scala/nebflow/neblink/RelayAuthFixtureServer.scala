@@ -93,6 +93,18 @@ final class RelayAuthFixtureServer extends AutoCloseable:
   val pongsSent = new AtomicInteger(0)
 
   /**
+   * 假连接注塞旋钮（neblink-client-tuning，2026-12-01）：true ⇒ 升级完成后**不启动
+   * 排空循环**——服务端从此完全不读（客户端上行洪峰把内核缓冲与 JDK 单发位永久
+   * 占住），也从不写任何帧（客户端装连后零入向帧）。这是 2026-12-01 断联窗口假
+   * 连接的本地形态：TLS/101 全过、上行写进内核后永不清 ⇒ 心跳 ping 全部
+   * "Send pending" 跳拍并回滚 `lastPingSentAt` ⇒ 修前「确有 ping 问出去」前提永不
+   * 成立 ⇒ 9s 僵尸判据饿死（滞留远超观察窗；真实事故 68–93s，RCA §1.1）。
+   * 与 `pongReplies=false`（读但不回 = ping 出得去 ⇒ 既有判据 9s 生效）互补：
+   * 本旋钮专测「出向堵死 + 零入向」的饿死面。
+   */
+  @volatile var freezeAfterUpgrade: Boolean = false
+
+  /**
    * **线级回执读数**（回执诚实性批 F3/F5，2026-09-18）：把客户端→服务端的**文本
    * 帧原文**记下来，供 spec 断言「`ack-sent` 必须对应线上真有帧」——走的是真
    * RFC 6455 帧编解码（JDK 客户端掩码 + 本夹具解掩码），比任何 mock 回调硬。
@@ -620,30 +632,33 @@ final class RelayAuthFixtureServer extends AutoCloseable:
       // Drain frames (ping/pong/close) so the client's writes never block. The
       // tunnel's own heartbeat would otherwise stall against a full socket buffer.
       // pongReplies=true 时顺带应答 ping（健康路径开关，见字段注释）。
-    spawn {
-      try
-        val is = sock.getInputStream
-        if pongReplies || recordClientFrames then
-          var frame = readFrame(is)
-          while frame.isDefined do
-            val (op, payload) = frame.get
-            if op == 0x1 then
-              val text = new String(payload, StandardCharsets.UTF_8)
-              if recordClientFrames then clientTextFrames.add(text)
-              if pongReplies && text.contains("\"ping\"") then
-                pongsSent.incrementAndGet()
-                writeTextFrame(sock.getOutputStream, """{"type":"pong"}""")
-            frame = readFrame(is)
-        else
-          val buf = new Array[Byte](4096)
-          var n = is.read(buf)
-          while n >= 0 do n = is.read(buf)
-        end if
-      catch case _: Throwable => ()
-      finally
-        openRelaySockets.remove(sock)
-        closeQuietly(sock)
-    }
+      // freezeAfterUpgrade=true ⇒ 完全不排空（假连接注塞，见字段注释）：socket 保持
+      // 在册（fixture close 时统一关），测试窗口内既不读也不写。
+    if !freezeAfterUpgrade then
+      spawn {
+        try
+          val is = sock.getInputStream
+          if pongReplies || recordClientFrames then
+            var frame = readFrame(is)
+            while frame.isDefined do
+              val (op, payload) = frame.get
+              if op == 0x1 then
+                val text = new String(payload, StandardCharsets.UTF_8)
+                if recordClientFrames then clientTextFrames.add(text)
+                if pongReplies && text.contains("\"ping\"") then
+                  pongsSent.incrementAndGet()
+                  writeTextFrame(sock.getOutputStream, """{"type":"pong"}""")
+              frame = readFrame(is)
+          else
+            val buf = new Array[Byte](4096)
+            var n = is.read(buf)
+            while n >= 0 do n = is.read(buf)
+          end if
+        catch case _: Throwable => ()
+        finally
+          openRelaySockets.remove(sock)
+          closeQuietly(sock)
+      }
 
   end completeUpgrade
 
