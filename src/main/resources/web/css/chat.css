@@ -1468,6 +1468,13 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
    phrase / data-ts 判 done）；有 report 块的消息（data-nf-output）不受影响，混合回合
    只在其 report 块消息上保留 footer。 */
 #chat .row:has(> .bubble[data-nf-zero-output]) > .duration-badge { display: none; }
+/* footer-leak 二批（2026-12-01 作者 16:11「现在还是有footer泄露，可能是你那些没有
+   report块包裹的消息，也输出了footer」）：root report 面**盖面后可见内容为零**的行
+   ——空 `<report></report>`、纯空白、仅含被移除的 nf-human-details 过程块
+   （outputTag.applyOutputFace 单点盖 `data-nf-empty-output`，五条渲染腿同戳）。
+   整行收起 = 同 .row-empty-final 口径：不渲染 footer、不留空行与游离时间戳。
+   DOM 保留（turnGroup 仍读 terminal / nfPhrase / data-ts，角标照旧）。 */
+#chat .row:has(> .bubble[data-nf-empty-output]) { display: none; }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 
 /* ---------- Message copy button ----------
@@ -2132,19 +2139,36 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 }
 
 /* ---------- Duration Badge (pill style) ---------- */
-/* chatmeta 批（2026-12-01 作者令「灰色的框去掉，好丑」）：footer 元信息行退役
-   pill 底——去 background/box-shadow/内距/圆角，改无底色细行；时间与动作图标
-   保持常显可点（桌面=手机一致，不改悬停显隐）。四会话统一基座一处生效。 */
+/* chatfooter2 批（2026-12-01 16:11 作者令「之前footer的气泡样式怎么没了」）：恢复
+   chatmeta 前的 footer 气泡底（surface 底 + chip 圆角 + 细环影，值 = c260b89b8^
+   原样）。与 09:25 令「我每次发送消息都会有一个灰色的框，这个框去掉，好丑」
+   **可兼得**：09:25 实拍（weixin-inbound v1-7192905296480910275）灰框 = 自己发送
+   消息行下方的胶囊 footer；16:11 要回的是 footer 的气泡样式 —— 基座恢复胶囊，
+   自己消息行由下一条豁免保持无底色细行（发送侧不再出灰框）。 */
 .duration-badge {
   display: inline-flex;
   align-items: center;
   gap: var(--ds-space-1h);
   margin-top: var(--ds-space-1);
-  padding: 0;
-  background: transparent;
-  box-shadow: none;
+  padding: var(--ds-space-half) var(--ds-space-2) var(--ds-space-half) var(--ds-space-1h);
+  background: var(--color-surface);
+  border-radius: var(--ds-radius-chip);
+  box-shadow: 0px 0px 0px 1px rgba(0,0,0,0.04), 0px 1px 3px rgba(0,0,0,0.03);
   user-select: none;
   width: fit-content;
+}
+/* 09:25 作者令（发送侧灰框）豁免：自己消息行的 footer 保持 chatmeta 后的无底色
+   细行——发送侧不出灰框。直属选择器命中两类发送行 footer：用户文本行
+   （chat.js renderUserBubble :616 createMsgFooterBadge 直属行尾）与用户媒体卡行
+   （popArtifacts.js buildUserMediaRow 的 `.row.pop-artifact.user.user-media`，
+   卡 footer 同为直属）。AI / 交付卡行（.row.ai、无 .user 的 .row.pop-artifact）
+   不在列 ⇒ 随基座恢复胶囊。特异性 (0,3,0) 高于下方 Dark Theme 媒体块内
+   `.duration-badge` (0,1,0) ⇒ 暗档自己消息行同样保持无底色，一条两主题。 */
+.row.user > .duration-badge {
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
 }
 .duration-badge-divider {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */

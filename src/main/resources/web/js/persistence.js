@@ -1318,7 +1318,15 @@ function buildHistoryRow(m, i, ctx) {
           // report 面标记：升级批渲染时走 applyOutputFace（与 live/sync 两腿同面）。
           // 只对源头身份为 root 的行落标（非 root / 旧存量行逐字保留原展示）。
           if (m.isRoot === true && m.text) {
-            if (hasOutputBlock(m.text)) bubble.dataset.nfDeferOutput = '1';
+            if (hasOutputBlock(m.text)) {
+              bubble.dataset.nfDeferOutput = '1';
+              // footer-leak 二批（2026-12-01）：inner 纯空白的空 report ⇒ 第一相就盖
+              // 空面戳（chat.css 整行收起）——升级批前 footer/游离时间戳不闪一帧。
+              // 仅含过程块的行仍由升级批 applyOutputFace 盖戳（第一相短暂现过程
+              // 文本，与既有两相行为一致）。
+              const inner0 = extractOutputInner(m.text);
+              if (inner0 !== null && !inner0.trim()) bubble.dataset.nfEmptyOutput = '1';
+            }
             else markZeroBlockFace(bubble, m.text); // 零块 root：折进角标（戳 + hidden；角标展开见原文）
           }
           deferMd(bubble, m.text || '', true, m.isRoot === true ? { report: true } : undefined);
