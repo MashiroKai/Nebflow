@@ -2429,16 +2429,28 @@ function renderFilePlaceholder(paneEl, errorMsg, absPath) {
 /** canvas-reg 批（2026-12-01 · 审计 §5-P1-4 并入②）：懒 chunk 拒绝腿的失败终态。
  *  esbuild 重建物理删除旧 chunk（build-web.mjs rmSync）⇒ 跨版本旧壳的
  *  import('./fileViewers.js') 必拒，改前拒绝无人接 ⇒ 页签永挂「加载中…」。
- *  现在：cache-buster 重试一次（换 URL = 绕开失败的模块缓存记录；服务端忽略
- *  未知 query 参数），仍败 ⇒ 返回 null，调用方落读失败同款失败骨架，绝不永挂。 */
+ *  现在：失败后换一个**字面量**说明符重试一次，仍败 ⇒ 返回 null，调用方落
+ *  读失败同款失败骨架，绝不永挂。
+ *  hotfix（bug/canvas-nfcb-import，2026-12-01）：原重试腿用 `?nfcb=${Date.now()}`
+ *  模板串 cache-buster，两处硬伤：① esbuild 对模板串说明符放弃静态分析 ⇒
+ *  empty-glob 告警，build-web.mjs:175 严格闸告警即失败 ⇒ 打不了包；② 打包版
+ *  里该裸路径（chunk 名带内容哈希，无 fileViewers.js）必然 404，重试腿只在
+ *  DevTree 像能用。现改**字面量** `?nfretry=1`（无模板串、无 Date.now）：
+ *  esbuild 照常静态分析（零告警），并把它当独立模块节点产出一份哈希 chunk
+ *  （本模块是 ~1KB 的纯 re-export 注册表，复制代价可忽略；子查看器共享既有
+ *  chunk，不复制）。运行时两条 import 的 URL 互不相同 ⇒ 首败的模块表记录
+ *  不会挡住重试拍（Chromium 会把加载失败的 import 记进模块表并按 URL 键缓存
+ *  ——实测同说明符重试不再发请求，故必须换键才真发第二拍；服务端对未知
+ *  query 参数照常伺服同一字节）。「部署换代旧 chunk 404」的治愈面＝已合入的
+ *  ⓪-b 换代闸（WS 重连即查→整页刷新拿新壳），本腿只兜瞬时失败。 */
 async function importFileViewers() {
   try {
     return await import('./fileViewers.js');
   } catch (e1) {
     try {
-      return await import(/* @vite-ignore */ `./fileViewers.js?nfcb=${Date.now()}`);
+      return await import('./fileViewers.js?nfretry=1');
     } catch (e2) {
-      console.warn('[canvas] fileViewers chunk load failed (cache-buster retry also failed):', (e1 && e1.message) || e1, '/', (e2 && e2.message) || e2);
+      console.warn('[canvas] fileViewers chunk load failed (retry also failed):', (e1 && e1.message) || e1, '/', (e2 && e2.message) || e2);
       return null;
     }
   }
