@@ -1468,6 +1468,13 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
    phrase / data-ts 判 done）；有 report 块的消息（data-nf-output）不受影响，混合回合
    只在其 report 块消息上保留 footer。 */
 #chat .row:has(> .bubble[data-nf-zero-output]) > .duration-badge { display: none; }
+/* footer-leak 二批（2026-12-01 作者 16:11「现在还是有footer泄露，可能是你那些没有
+   report块包裹的消息，也输出了footer」）：root report 面**盖面后可见内容为零**的行
+   ——空 `<report></report>`、纯空白、仅含被移除的 nf-human-details 过程块
+   （outputTag.applyOutputFace 单点盖 `data-nf-empty-output`，五条渲染腿同戳）。
+   整行收起 = 同 .row-empty-final 口径：不渲染 footer、不留空行与游离时间戳。
+   DOM 保留（turnGroup 仍读 terminal / nfPhrase / data-ts，角标照旧）。 */
+#chat .row:has(> .bubble[data-nf-empty-output]) { display: none; }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 
 /* ---------- Message copy button ----------
