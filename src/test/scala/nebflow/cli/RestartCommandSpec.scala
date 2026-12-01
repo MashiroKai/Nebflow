@@ -84,7 +84,11 @@ class RestartCommandSpec extends FunSuite:
         isRunning = _ => !dead,
         graceTimeoutMs = 0L,
         drainTimeoutMs = 0L,
-        pollMs = 0L
+        pollMs = 0L,
+        // 残留扫描注入零真实信号：默认 sweepHomeJars 在 Windows 上对全机每个 pid
+        // 回落 viaPowershellCim（逐进程起 PowerShell），一次可耗 90s+，30s 超时即红。
+        // 本测关心「停 → launch 一次」链路，残留扫描另有注入面用例。
+        homeSweep = () => Nil
       )
       val launches = scala.collection.mutable.ListBuffer.empty[os.Path]
       val res = RestartCommand
@@ -129,7 +133,8 @@ class RestartCommandSpec extends FunSuite:
         isRunning = _ => !dead,
         graceTimeoutMs = 0L,
         drainTimeoutMs = 0L,
-        pollMs = 0L
+        pollMs = 0L,
+        homeSweep = () => Nil // 同上一测：默认 homeSweep 在 Windows 上逐 pid 起 PowerShell，注入零真实信号
       )
       // sanity: without --force the stop is refused ⇒ no launch
       val launches1 = scala.collection.mutable.ListBuffer[Int]()

@@ -74,6 +74,10 @@ class IsolatedInstanceScopeSpec extends FunSuite:
       graceTimeoutMs = 0L,
       drainTimeoutMs = 0L,
       pollMs = 0L,
+      // 残留扫描注入零真实信号（RestartCommandSpec 同款）：默认 sweepHomeJars 在
+      // Windows 上逐 pid 回落 PowerShell CIM，一次可耗 90s+；扫描语义由
+      // ProcessManagerSpec 的注入面用例覆盖。
+      homeSweep = () => Nil,
       gatewayPortOverride = gatewayPortOverride,
       homeProof = homeProof
     )
