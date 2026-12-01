@@ -1248,14 +1248,14 @@ function buildFileCard(item, opts) {
   const iconEl = document.createElement('div');
   iconEl.className = 'fc-icon ' + icon.cls;
   iconEl.textContent = icon.label;
-  // 文件类每件本来就是独立文件卡，引用入口也逐卡挂在 footer（卡尾）。
-  const quoteItem = opts && opts.quoteRef;
-  const quoteBtn = quoteItem ? createMsgQuoteButton(quoteItem) : null;
-  if (quoteBtn) quoteBtn.classList.add('fc-quote-btn');
+  // Pop 文件卡的逐卡引用图标已回滚（作者令 2026-12-01「为什么我们pop的文件旁边
+  // 多了一个引用的图标，这个样式需要回滚」）：20b357f6b 在此追加的 `quoteRef` ⇒
+  // `.fc-quote-btn` 卡尾引用键整体撤下；行级引用入口仍在 footer 信息条（行
+  // attachQuoteMenu 挂点，本函数零参与）。右键能力（复制路径/在文件浏览器打开）
+  // 由 opts.ctxMenu 承载，见 attachFileCardContextMenu。
   card.append(iconEl, meta);
   if (Array.isArray(opts && opts.extras)) opts.extras.forEach(x => { if (x) card.appendChild(x); });
   if (btn) card.appendChild(btn);
-  if (quoteBtn) card.appendChild(quoteBtn);
   meta.append(name, sub);
   return card;
 }
@@ -1422,9 +1422,9 @@ export function buildUserMediaRow(attachments, opts) {
     });
     group.appendChild(stackArea);
   }
-  files.forEach(f => group.appendChild(buildFileCard(f, {
-    quoteRef: { kind: 'file', fileName: f.name || (f.path || '').split('/').pop(), path: f.path || '', attachments: [{ type: 'file', name: f.name || '', path: f.path || '' }] },
-  })));
+  // 逐卡引用图标已回滚（作者令 2026-12-01）：buildFileCard 不再吃 quoteRef，
+  // 文件卡回到「图标+名+信息行+前进键」原形；行级引用入口 = footer 信息条。
+  files.forEach(f => group.appendChild(buildFileCard(f)));
   // footer 信息条（手机端长按退役批 2026-10-31 作者令）：与文本消息底部信息条
   // 同族 .duration-badge——时间 + 下载（常用操作），触屏触达不再依赖长按；
   // 引用钮由 mountQuoteFooterButton（attachQuoteMenu 的 rAF 收敛）挂进同一徽章。
@@ -1752,15 +1752,14 @@ export function buildPopArtifactRow(payload, opts) {
   // 文件卡**不出自己的 footer**（mixed-attachment-footer 批 2026-11-28 作者报障
   // 「会有 footer 重复的问题」）：一次 Pop 交付 = **一个**交付组 = 行末**一套**
   // 时间/操作（下面那枚行 footer）。per-document 的动作不靠第二套 footer 承载——
-  // 单件引用入口留在卡上（`quoteRef` ⇒ `.fc-quote-btn`，与改前同一位置），下载由
-  // 行 footer 的整组键覆盖（SFP-REQ-001：合起态「下载 = 全行 ZIP」），媒体逐件
-  // 下载键在叠卡**展开态**的每卡 footer（组件 `stackCardFooter`）。
+  // 卡上的逐件引用图标已回滚（作者令 2026-12-01「pop 的文件旁边多了一个引用的
+  // 图标，这个样式需要回滚」：20b357f6b 的 `quoteRef` ⇒ `.fc-quote-btn` 撤下），
+  // 下载由行 footer 的整组键覆盖（SFP-REQ-001：合起态「下载 = 全行 ZIP」），媒体
+  // 逐件下载键在叠卡**展开态**的每卡 footer（组件 `stackCardFooter`）。
   // 历史：81a06ef0e（"WIP preserve per-document Pop footer draft"）曾给每份文件
   // 加一枚含时间+下载+引用的 `.pop-file-footer`，与行 footer 同 ts 同款 ⇒ 混合组
   // 与 N 文件组各出现 N 条相同工具栏（作者手机截图实证）。
-  files.forEach(f => group.appendChild(buildFileCard(f, {
-    quoteRef: { kind: 'file', fileName: f.name || (f.path || '').split('/').pop(), path: f.path || '', attachments: [{ type: 'file', name: f.name || '', path: f.path || '' }] },
-  })));
+  files.forEach(f => group.appendChild(buildFileCard(f)));
 
   const failed = payload.fileRefs && Number(payload.fileRefs.failed) > 0;
   if (failed) {

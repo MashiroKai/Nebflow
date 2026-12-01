@@ -336,34 +336,12 @@ for (const [viewName, w, h, scheme] of VIEWS) {
   ok(`${viewName} 行引用覆盖整组三件`, Array.isArray(groupQuote) && groupQuote.length === 3, JSON.stringify(groupQuote));
   await page.evaluate(async () => { const m = await import('/js/msgQuote.js'); m.clearQuote(); });
 
-  // 文件级引用（每份文件仍可单独引用 ⇒ 引用语义未缩水；不新增工具栏行）
-  const fileQuoteBtn = mixedLoc.locator('.file-card .msg-quote-item-btn').first();
-  ok(`${viewName} 文件卡保留单件引用入口`, (await fileQuoteBtn.count()) === 1, `count=${await fileQuoteBtn.count()}`);
-  const fileQuoteGeom = await mixedLoc.evaluate((row) => {
-    const card = row.querySelector('.file-card');
-    const btn = row.querySelector('.file-card .msg-quote-item-btn');
-    if (!card || !btn) return null;
-    const c = card.getBoundingClientRect(), b = btn.getBoundingClientRect();
-    return {
-      w: Math.round(b.width), h: Math.round(b.height),
-      insideCard: b.left >= c.left - 1 && b.right <= c.right + 1,
-      insideViewport: b.left >= -1 && b.right <= innerWidth + 1,
-      cardRight: Math.round(c.right), btnLeft: Math.round(b.left),
-    };
-  });
-  ok(`${viewName} 文件卡单件引用键可见且在卡面/视口内（触屏可达）`,
-    !!fileQuoteGeom && fileQuoteGeom.w > 0 && fileQuoteGeom.h > 0 && fileQuoteGeom.insideCard && fileQuoteGeom.insideViewport,
-    JSON.stringify(fileQuoteGeom));
-  if (await fileQuoteBtn.count()) {
-    await fileQuoteBtn.click();
-    const oneQuote = await page.evaluate(async () => {
-      const s = (await import('/js/state.js')).default;
-      const q = s.getActiveView().pendingAttachments.filter((a) => a.refType === 'chat-message').at(-1);
-      return (q && q.content && q.content.attachments ? q.content.attachments : []).map((a) => a.name);
-    });
-    ok(`${viewName} 文件卡单件引用仅本文件`, JSON.stringify(oneQuote) === JSON.stringify(['Agent-shell持久化调研报告.md']), JSON.stringify(oneQuote));
-    await page.evaluate(async () => { const m = await import('/js/msgQuote.js'); m.clearQuote(); });
-  }
+  // 文件卡逐件引用图标已回滚（作者令 2026-12-01「pop 的文件旁边多了一个引用的
+  // 图标」）：卡上不得再出现单件引用键（20b357f6b 的 `.fc-quote-btn` 撤下）；
+  // 引用语义由行级 footer 引用钮承载（上方「行引用覆盖整组三件」断言不变）。
+  const fileQuoteBtn = mixedLoc.locator('.file-card .msg-quote-item-btn');
+  ok(`${viewName} 文件卡不再带单件引用图标（2026-12-01 作者令回滚）`,
+    (await fileQuoteBtn.count()) === 0, `count=${await fileQuoteBtn.count()}`);
 
   // 展开：叠卡「展开 2」→ 两张卡面出；展开态不新增第二条**行级** footer
   const pill = mixedLoc.locator('.pop-stack-area .pill').first();
@@ -442,8 +420,10 @@ for (const [viewName, w, h, scheme] of VIEWS) {
   });
   ok(`${viewName} 同形体面：用户上传行同样只有一套 footer（时间+下载+引用）`,
     !!userRow && userRow.visible === 1 && userRow.ts === String(T_USERMIX) && userRow.hasDl && userRow.hasQuote, JSON.stringify(userRow));
-  ok(`${viewName} 同形体面：用户上传行保留文件卡与单件引用键`,
-    !!userRow && userRow.cards === 1 && userRow.cardQuote === 1 && userRow.stacks === 1, JSON.stringify(userRow));
+  // 卡上单件引用图标已回滚（作者令 2026-12-01）：用户上传行的文件卡同判——
+  // 卡面回到「图标+名+信息行+前进键」，引用入口只在 footer。
+  ok(`${viewName} 同形体面：用户上传行保留文件卡且不再带单件引用图标`,
+    !!userRow && userRow.cards === 1 && userRow.cardQuote === 0 && userRow.stacks === 1, JSON.stringify(userRow));
 
   // ── T4 live 腿：真 toolEnd 帧 → 原位直出 ──
   {

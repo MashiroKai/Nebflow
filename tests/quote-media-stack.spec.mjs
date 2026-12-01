@@ -222,10 +222,14 @@ test.describe('Pop 引用入口亮暗主题截图与文件入口验收', () => {
         await expect(quoteChip).toHaveAttribute('data-ref-type', 'chat-message');
         await capture('expanded-item-footer');
 
-        // 多选引用批（2026-11-22）：引用态改追加语义 ⇒ 本态取证前先清项图那一条，
-        // 使「文件卡引用」仍是**单条整卡**（四种引用状态各自独立取证，不互相串味）。
+        // 多选引用批（2026-11-22）：引用态改追加语义 ⇒ 本态取证前先清项图那一条。
+        // 文件卡逐件引用图标已回滚（作者令 2026-12-01「pop 的文件旁边多了一个引用
+        // 的图标」）：卡上不得再出现 `.fc-quote-btn`（20b357f6b 撤下）；单件文件引用
+        // 入口由行 footer 的整组引用钮承载（下方改为点 footer 引用钮取证）。
         await page.evaluate(() => window.__clearQuoteAll());
-        await row('file').locator('.file-card .fc-quote-btn').evaluate(el => el.click());
+        expect(await row('file').locator('.file-card .fc-quote-btn').count()).toBe(0);
+        expect(await row('file').locator(':scope > .duration-badge .msg-quote-btn').count()).toBe(1);
+        await row('file').locator(':scope > .duration-badge .msg-quote-btn').evaluate(el => el.click());
         await page.waitForTimeout(200);
         const fileRef = await page.evaluate(() => {
           const ref = document.querySelector('#attachment-preview .att-ref');
@@ -235,7 +239,7 @@ test.describe('Pop 引用入口亮暗主题截图与文件入口验收', () => {
         expect(fileRef.label + fileRef.title).toContain('spec-note.md');
         expect(fileRef.label).toContain('[文件] spec-note.md');
         expect(await quoteChip.locator('.att-ref-icon, .att-ref-qicon').count()).toBeGreaterThan(0);
-        await capture('file-card-quote');
+        await capture('file-card-quote-rolled-back');
 
         const quoted = quoteBlockOf(page, '引用两图加文件');
         expect(await quoted.locator('.msg-quote-att-media').count()).toBe(2);
