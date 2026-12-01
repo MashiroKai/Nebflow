@@ -66,7 +66,11 @@ const ok = (cond, msg) => { if (cond) console.log('  ✔ ' + msg); else { consol
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
-const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const browser = await chromium.launch(
+  process.env.CHROMIUM_EXEC
+    ? { executablePath: process.env.CHROMIUM_EXEC, headless: true }
+    : { channel: 'chrome', headless: true }
+);
 try {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
   const page = await ctx.newPage();
@@ -83,10 +87,16 @@ try {
   await card(key).locator('.option-cancel').tap();
   ok(await card(key).isVisible(), '点「等待」后卡仍在（控件区不触发消失）');
 
-  console.log('[3] 正文点按消失');
+  console.log('[3] 正文点按不误触消失 + 点复制不消失');
   await card(key).locator('.llm-failure-summary').tap();
-  await page.waitForTimeout(400);
-  ok((await card(key).count()) === 0, '正文点按后卡移除');
+  await page.waitForTimeout(200);
+  ok(await card(key).isVisible(), '正文点按后卡仍在（不再整卡点按即关）');
+  await card(key).locator('.llm-failure-copy').tap();
+  await page.waitForTimeout(200);
+  ok(await card(key).isVisible(), '点「复制」后卡仍在');
+  await card(key).locator('.llm-failure-close').tap();
+  await page.waitForTimeout(100);
+  ok((await card(key).count()) === 0, '点关闭钮后卡移除');
   ok(await page.evaluate((k) => window.__store.has(k), key), '消失组记入 dismiss store（同组不复出）');
   await page.screenshot({ path: path.join(EVIDENCE_DIR, 'state2-dismissed.png') });
 
