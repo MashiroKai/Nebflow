@@ -512,7 +512,9 @@ class ConfigServiceSpec extends FunSuite:
   // 缺陷形态：:309 只取 getMessage——Windows 上 move 拒绝的 message 只有
   // "src -> dst"（getReason=null，AclRestrictedMoveSpec R1 / AclMoveTest 实验④
   // 实测），create 拒绝只有一段裸路径 ⇒ 错误帧/400 体没有可读原因。
-  test("describeWriteFailure names the cause family and both files when getMessage is reason-less (Windows move shape)") {
+  test(
+    "describeWriteFailure names the cause family and both files when getMessage is reason-less (Windows move shape)"
+  ) {
     val e = new java.nio.file.AccessDeniedException("D:\\h\\stand.json.tmp.x", "D:\\h\\stand.json", null)
     val rendered = ConfigService.describeWriteFailure(e)
     println(s"[cfgwrite③] reason-less move denial renders as: $rendered")
@@ -522,7 +524,8 @@ class ConfigServiceSpec extends FunSuite:
   }
 
   test("describeWriteFailure passes a real reason through and degrades a bare message to the class name") {
-    val withReason = ConfigService.describeWriteFailure(new java.nio.file.FileSystemException("a", "b", "Access is denied"))
+    val withReason =
+      ConfigService.describeWriteFailure(new java.nio.file.FileSystemException("a", "b", "Access is denied"))
     assertEquals(withReason, "FileSystemException [a -> b]: Access is denied")
     val bare = ConfigService.describeWriteFailure(new IllegalArgumentException(""))
     assertEquals(bare, "IllegalArgumentException", "no message ⇒ the class name is the cause family")
@@ -585,7 +588,9 @@ class ConfigServiceSpec extends FunSuite:
     assert(onDisk.contains("\"full\""), "the well-shaped provider lands")
   }
 
-  test("updateConfig accepts an entry without apiKey over a stored twin (twin supplies the key; gate passes on merged)") {
+  test(
+    "updateConfig accepts an entry without apiKey over a stored twin (twin supplies the key; gate passes on merged)"
+  ) {
     val seed = s"""{"llm":{"providers":{"glm":${validProvider("glm").noSpaces}}}}"""
     os.write.over(PathUtil.dataRoot / nebflow.shared.Branding.configFileName, seed)
     // incoming 无 apiKey——既有 incoming 闸只要求 baseUrl/protocol/models[].id；

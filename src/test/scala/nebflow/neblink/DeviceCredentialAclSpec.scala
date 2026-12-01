@@ -218,14 +218,18 @@ class DeviceCredentialAclSpec extends FunSuite:
   /** 自锁形态的实机 mask 读数（KAI 2026-09-18 现取，kaifla-fix p19）。 */
   private val LockedMask = 0x100187L
 
-  /** 修复形态的实机 mask 读数（icacls 最小修复后；与上游 `d113ebbca` 逐位相同）。
-    * kaifla-fix 历史锚：只证明了「打开可用性」，未含 rename 面的 DELETE 位。 */
+  /**
+   * 修复形态的实机 mask 读数（icacls 最小修复后；与上游 `d113ebbca` 逐位相同）。
+   * kaifla-fix 历史锚：只证明了「打开可用性」，未含 rename 面的 DELETE 位。
+   */
   private val RepairedMask = 0x16019fL
 
-  /** 期望形态 = 修复形 + DELETE（cfgwrite 批 2026-12-01，rename 面实测判据）。
-    * 等于 [[CredentialFileAcl.ownerPermissions]] 的 mask（T4-R1 互钉）。
-    * 夹具里「正确安装」一律用此掩码——梯的期望集合已含 DELETE，装修复形会被
-    * 判成缺位并触发重建（那正是梯按设计工作，不是夹具想测的形态）。 */
+  /**
+   * 期望形态 = 修复形 + DELETE（cfgwrite 批 2026-12-01，rename 面实测判据）。
+   * 等于 [[CredentialFileAcl.ownerPermissions]] 的 mask（T4-R1 互钉）。
+   * 夹具里「正确安装」一律用此掩码——梯的期望集合已含 DELETE，装修复形会被
+   * 判成缺位并触发重建（那正是梯按设计工作，不是夹具想测的形态）。
+   */
   private val DemandedMask = 0x17019fL
 
   /** T4 替身：探针 / 结构读数 / 重建三腿全部可编，且**不碰真实文件系统**。 */

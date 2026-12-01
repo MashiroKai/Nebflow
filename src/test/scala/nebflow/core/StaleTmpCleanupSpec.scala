@@ -92,14 +92,16 @@ class StaleTmpCleanupSpec extends FunSuite:
     narrowDirLikeModify(nioDir)
     val staleNio = nioDir.resolve(s"stand.json.tmp.$uuid")
     Files.write(staleNio, "{}".getBytes("UTF-8"))
-    Files.getFileAttributeView(staleNio, classOf[AclFileAttributeView])
+    Files
+      .getFileAttributeView(staleNio, classOf[AclFileAttributeView])
       .setAcl(java.util.List.of(ownerAceFor(Files.getOwner(staleNio), preFixPerms)))
     val stale = os.Path(staleNio, os.pwd)
     backdate(stale)
     // 红面先证：直接删必被拒（这条路径就是缺陷批滞留 15 枚的机制）
-    val direct = try
-      Files.delete(staleNio); None
-    catch case e: java.nio.file.AccessDeniedException => Some(e)
+    val direct =
+      try
+        Files.delete(staleNio); None
+      catch case e: java.nio.file.AccessDeniedException => Some(e)
     println(s"[U2] direct delete denial = ${direct.map(_.getClass.getSimpleName)}")
     assert(direct.isDefined, "fixture must reproduce the stranded state (direct delete denied)")
     // 清理腿：restrict 满位 ACE 再删

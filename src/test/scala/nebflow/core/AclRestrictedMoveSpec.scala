@@ -84,8 +84,7 @@ class AclRestrictedMoveSpec extends FunSuite:
   private def restoreFullAce(p: java.nio.file.Path): Unit =
     try
       val view = Files.getFileAttributeView(p, classOf[AclFileAttributeView])
-      if view != null then
-        view.setAcl(java.util.List.of(ownerAce(view.getOwner, CredentialFileAcl.ownerPermissions)))
+      if view != null then view.setAcl(java.util.List.of(ownerAce(view.getOwner, CredentialFileAcl.ownerPermissions)))
     catch case _: Exception => ()
 
   /** 在 Modify 形目录里建一枚带指定 ACE 的文件。 */
@@ -97,7 +96,8 @@ class AclRestrictedMoveSpec extends FunSuite:
   ): java.nio.file.Path =
     val p = dir.resolve(name)
     Files.write(p, content.getBytes("UTF-8"))
-    Files.getFileAttributeView(p, classOf[AclFileAttributeView])
+    Files
+      .getFileAttributeView(p, classOf[AclFileAttributeView])
       .setAcl(java.util.List.of(ownerAce(Files.getOwner(p), perms)))
     p
 
@@ -105,7 +105,9 @@ class AclRestrictedMoveSpec extends FunSuite:
   private def residue(dir: java.nio.file.Path): List[String] =
     val stream = Files.newDirectoryStream(dir)
     try
-      stream.iterator().asScala
+      stream
+        .iterator()
+        .asScala
         .map(_.getFileName.toString)
         .filter(n => n.contains(".tmp.") || n.contains(".aclrebuild-"))
         .toList
@@ -117,10 +119,11 @@ class AclRestrictedMoveSpec extends FunSuite:
     restore.foreach(restoreFullAce)
     restoreFullAce(dir)
     val stream = Files.walk(dir)
-    try stream.iterator().asScala.toList.reverse.foreach { p =>
-      try Files.deleteIfExists(p)
-      catch case _: Exception => () // 残留由宿主临时目录策略兜底
-    }
+    try
+      stream.iterator().asScala.toList.reverse.foreach { p =>
+        try Files.deleteIfExists(p)
+        catch case _: Exception => () // 残留由宿主临时目录策略兜底
+      }
     finally stream.close()
 
   test("R1 缺陷形：Modify 形目录 + 修前形 tmp ACE（无 DELETE）⇒ Files.move 被拒") {
@@ -180,7 +183,8 @@ class AclRestrictedMoveSpec extends FunSuite:
       val view = Files.getFileAttributeView(dst, classOf[AclFileAttributeView])
       val bits = view.getAcl.asScala
         .find(e => e.`type` == AclEntryType.ALLOW && e.principal == view.getOwner)
-        .map(_.permissions.asScala.toSet).getOrElse(Set.empty)
+        .map(_.permissions.asScala.toSet)
+        .getOrElse(Set.empty)
       assertEquals(bits, CredentialFileAcl.expectedBits, "rename 带过的新 ACE 位集合 == ownerPermissions")
     finally cleanup(dir, dst)
   }
@@ -200,7 +204,8 @@ class AclRestrictedMoveSpec extends FunSuite:
       val view = Files.getFileAttributeView(targetNio, classOf[AclFileAttributeView])
       val bits = view.getAcl.asScala
         .find(e => e.`type` == AclEntryType.ALLOW && e.principal == view.getOwner)
-        .map(_.permissions.asScala.toSet).getOrElse(Set.empty)
+        .map(_.permissions.asScala.toSet)
+        .getOrElse(Set.empty)
       assertEquals(bits, CredentialFileAcl.expectedBits, s"target ACE = ${CredentialFileAcl.AclMask.names(bits)}")
       // 零 tmp 残留（改前这里每笔写泄一枚）
       assertEquals(residue(dir), List.empty, "无 tmp/aclrebuild 残留")

@@ -52,7 +52,9 @@ object ConfigService:
         val where = if files.isEmpty then "" else s" [$files]"
         s"${fse.getClass.getSimpleName}$where${reason.map(r => s": $r").getOrElse("")}"
       case other =>
-        Option(other.getMessage).map(_.trim).filter(_.nonEmpty)
+        Option(other.getMessage)
+          .map(_.trim)
+          .filter(_.nonEmpty)
           .getOrElse(other.getClass.getSimpleName)
 
   /**
@@ -60,8 +62,7 @@ object ConfigService:
    * 的拒绝原因。`updateConfig` 把它抛进既有 `.attempt` ⇒ `Left(全部问题)` ⇒
    * WS error 帧 / REST 400 体（与 ③ 同一外显面）。
    */
-  final case class ConfigBootParityError(problems: List[String])
-      extends RuntimeException(problems.mkString("; "))
+  final case class ConfigBootParityError(problems: List[String]) extends RuntimeException(problems.mkString("; "))
 
   /**
    * Boot-parity gate on what will LAND on disk (the MERGED json, not the
@@ -86,48 +87,47 @@ object ConfigService:
    */
   private def validateBootParity(persisted: Json): List[String] =
     val errors = scala.collection.mutable.ListBuffer.empty[String]
-    persisted.hcursor.downField("llm").downField("providers").as[Map[String, Json]].toOption.foreach {
-      providers =>
-        providers.foreach { case (name, pJson) =>
-          // null = deletion marker — nothing to decode at boot either.
-          if !pJson.isNull then
-            val pc = pJson.hcursor
-            def requireField(field: String, kind: String): Unit =
-              if pc.downField(field).focus.forall(_.isNull) then
-                errors += s"Provider '$name': required field '$field' ($kind) is missing — " +
+    persisted.hcursor.downField("llm").downField("providers").as[Map[String, Json]].toOption.foreach { providers =>
+      providers.foreach { case (name, pJson) =>
+        // null = deletion marker — nothing to decode at boot either.
+        if !pJson.isNull then
+          val pc = pJson.hcursor
+          def requireField(field: String, kind: String): Unit =
+            if pc.downField(field).focus.forall(_.isNull) then
+              errors += s"Provider '$name': required field '$field' ($kind) is missing — " +
+                "boot decode would fail and the engine would not start with this config"
+          requireField("baseUrl", "string")
+          requireField("apiKey", "string")
+          pc.downField("protocol").as[String] match
+            case Left(_) =>
+              errors += s"Provider '$name': required field 'protocol' (anthropic|openai) is missing — " +
+                "boot decode would fail and the engine would not start with this config"
+            case Right(v) =>
+              if v != "anthropic" && v != "openai" then
+                errors += s"Provider '$name': protocol '$v' is not a decodable value (anthropic|openai) — " +
                   "boot decode would fail and the engine would not start with this config"
-            requireField("baseUrl", "string")
-            requireField("apiKey", "string")
-            pc.downField("protocol").as[String] match
-              case Left(_) =>
-                errors += s"Provider '$name': required field 'protocol' (anthropic|openai) is missing — " +
-                  "boot decode would fail and the engine would not start with this config"
-              case Right(v) =>
-                if v != "anthropic" && v != "openai" then
-                  errors += s"Provider '$name': protocol '$v' is not a decodable value (anthropic|openai) — " +
+          pc.downField("models").as[List[Json]] match
+            case Left(_) =>
+              errors += s"Provider '$name': required field 'models' (list) is missing — " +
+                "boot decode would fail and the engine would not start with this config"
+            case Right(models) =>
+              models.zipWithIndex.foreach { case (mJson, idx) =>
+                val mc = mJson.hcursor
+                val mid = mc.downField("id").as[Option[String]].toOption.flatten.getOrElse("")
+                val label = if mid.trim.isEmpty then s"models[$idx]" else s"model '$mid'"
+                if mc.downField("id").focus.forall(_.isNull) then
+                  errors += s"Provider '$name': $label is missing required field 'id' (string) — " +
                     "boot decode would fail and the engine would not start with this config"
-            pc.downField("models").as[List[Json]] match
-              case Left(_) =>
-                errors += s"Provider '$name': required field 'models' (list) is missing — " +
-                  "boot decode would fail and the engine would not start with this config"
-              case Right(models) =>
-                models.zipWithIndex.foreach { case (mJson, idx) =>
-                  val mc = mJson.hcursor
-                  val mid = mc.downField("id").as[Option[String]].toOption.flatten.getOrElse("")
-                  val label = if mid.trim.isEmpty then s"models[$idx]" else s"model '$mid'"
-                  if mc.downField("id").focus.forall(_.isNull) then
-                    errors += s"Provider '$name': $label is missing required field 'id' (string) — " +
+                mc.downField("contextWindow").as[Option[Int]] match
+                  case Right(None) =>
+                    errors += s"Provider '$name': $label is missing required field 'contextWindow' (integer) — " +
                       "boot decode would fail and the engine would not start with this config"
-                  mc.downField("contextWindow").as[Option[Int]] match
-                    case Right(None) =>
-                      errors += s"Provider '$name': $label is missing required field 'contextWindow' (integer) — " +
-                        "boot decode would fail and the engine would not start with this config"
-                    case Left(_) =>
-                      errors += s"Provider '$name': $label field 'contextWindow' must be an integer — " +
-                        "boot decode would fail and the engine would not start with this config"
-                    case Right(Some(_)) => ()
-                }
-        }
+                  case Left(_) =>
+                    errors += s"Provider '$name': $label field 'contextWindow' must be an integer — " +
+                      "boot decode would fail and the engine would not start with this config"
+                  case Right(Some(_)) => ()
+              }
+      }
     }
     errors.toList
   // def (not val): dual-read resolves per access; a val would freeze the
@@ -373,12 +373,16 @@ object ConfigService:
           // 零应答帧（UI 15s 超时「保存失败」无原因）、REST PATCH /api/config 500
           // 空体。形态 = GatewayMain.scala:550-553 同款（失败只告警，不连坐）；
           // 主写入的失败语义不动——仍在下方 `.attempt` 内，带原因上浮。
-          ConfigSnapshot.save().handleErrorWith(e =>
-            IO.delay(logger.warnSync(
-              // cfgwrite ③：告警文本走同一原因渲染（Windows 上裸 getMessage 只有 src -> dst）
-              s"Config snapshot save failed (best-effort, config save unaffected): ${describeWriteFailure(e)}"
-            ))
-          ) *>
+          ConfigSnapshot
+            .save()
+            .handleErrorWith(e =>
+              IO.delay(
+                logger.warnSync(
+                  // cfgwrite ③：告警文本走同一原因渲染（Windows 上裸 getMessage 只有 src -> dst）
+                  s"Config snapshot save failed (best-effort, config save unaffected): ${describeWriteFailure(e)}"
+                )
+              )
+            ) *>
             IO
               .blocking {
                 val merged0 = mergeConfig(existing, incoming)
@@ -440,35 +444,34 @@ object ConfigService:
                       case scala.util.Failure(e) =>
                         logger.warnSync(s"Stale config tmp cleanup failed (best-effort): ${e.getMessage}")
                       case scala.util.Success(n) =>
-                        if n > 0 then
-                          logger.infoSync(s"Cleaned $n stale config tmp file(s) (data root + backups)")
+                        if n > 0 then logger.infoSync(s"Cleaned $n stale config tmp file(s) (data root + backups)")
                   }.flatMap { _ =>
-                  // 删除落地校验（provider-config-vs-runtime-mismatch 批）：
-                  // 无锁的旁路写者可能与刚才这次合并交叉，把已删 provider 写回。
-                  // 静默容忍 = 「界面上删了、运行期还在调」——本批的原始病症。
-                  // 因此回读核对，未落地即**上浮失败**（调用方回错误帧给界面）。
-                  val survived = undeletedProviders(pureDeletes)
-                  if survived.nonEmpty then
-                    IO.delay(
-                      logger.warnSync(
-                        s"Provider delete did NOT land for [${survived.mkString(", ")}] — " +
-                          "a concurrent config writer restored them; the runtime will keep " +
-                          "using them until a successful delete. Re-save the settings to retry."
+                    // 删除落地校验（provider-config-vs-runtime-mismatch 批）：
+                    // 无锁的旁路写者可能与刚才这次合并交叉，把已删 provider 写回。
+                    // 静默容忍 = 「界面上删了、运行期还在调」——本批的原始病症。
+                    // 因此回读核对，未落地即**上浮失败**（调用方回错误帧给界面）。
+                    val survived = undeletedProviders(pureDeletes)
+                    if survived.nonEmpty then
+                      IO.delay(
+                        logger.warnSync(
+                          s"Provider delete did NOT land for [${survived.mkString(", ")}] — " +
+                            "a concurrent config writer restored them; the runtime will keep " +
+                            "using them until a successful delete. Re-save the settings to retry."
+                        )
+                      ).attempt *> IO.pure(
+                        Left(
+                          s"Provider deletion not persisted for: ${survived.mkString(", ")} " +
+                            "(a concurrent config write restored them — retry the removal)"
+                        )
                       )
-                    ).attempt *> IO.pure(
-                      Left(
-                        s"Provider deletion not persisted for: ${survived.mkString(", ")} " +
-                          "(a concurrent config write restored them — retry the removal)"
-                      )
-                    )
-                  else
-                    // Reference cleanup across agent.json (all three layers) and
-                    // model presets: pure deletes scrub, renames rewrite old→new.
-                    scrubAgentModelRefs(pureDeletes) *>
-                      rewriteAgentModelRefs(renames) *>
-                      scrubPresetRefs(pureDeletes) *>
-                      rewritePresetRefs(renames).as(Right(()))
-                  end if
+                    else
+                      // Reference cleanup across agent.json (all three layers) and
+                      // model presets: pure deletes scrub, renames rewrite old→new.
+                      scrubAgentModelRefs(pureDeletes) *>
+                        rewriteAgentModelRefs(renames) *>
+                        scrubPresetRefs(pureDeletes) *>
+                        rewritePresetRefs(renames).as(Right(()))
+                    end if
                   }
               }
         end if
