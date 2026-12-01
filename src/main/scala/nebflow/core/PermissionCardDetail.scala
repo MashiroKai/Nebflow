@@ -2,7 +2,7 @@ package nebflow.core
 
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
-import nebflow.core.tools.BashTool
+import nebflow.core.tools.{BashTool, RealDiffPreview}
 import nebflow.shared.ToolCall
 
 /**
@@ -89,7 +89,8 @@ object PermissionCardDetail:
     mode: SafetyMode,
     reason: Option[ToolReversibility.AskReason],
     isRemoteExec: Boolean,
-    deviceName: String
+    deviceName: String,
+    diffPreview: Option[RealDiffPreview.PreviewResult] = None
   ): JsonObject =
     val level = levelOf(call)
     val reasonJson = Json.obj(
@@ -108,14 +109,53 @@ object PermissionCardDetail:
       "target" -> target.asJson,
       "remoteExec" -> isRemoteExec.asJson
     )
-    JsonObject(
+    val base = JsonObject(
       "tool" -> call.name.asJson,
       "command" -> commandText(call).asJson,
       "reason" -> reasonJson,
       "scope" -> scopeJson
     )
+    diffPreview match
+      case None => base
+      case Some(preview) => base.add("diff", diffToJson(preview))
 
   end build
+
+  private val MaxDiffChars: Int = 32000
+
+  private def clipDiff(s: String): String =
+    if s.length <= MaxDiffChars then s
+    else s.take(MaxDiffChars) + s"\n…（diff 超长，此处展示前 $MaxDiffChars 字/共 ${s.length} 字）"
+
+  def diffToJson(preview: RealDiffPreview.PreviewResult): Json =
+    preview match
+      case RealDiffPreview.PreviewResult.UnifiedDiff(text, added, removed) =>
+        Json.obj(
+          "status" -> "diff".asJson,
+          "text" -> clipDiff(text).asJson,
+          "reason" -> "".asJson,
+          "isNewFile" -> false.asJson,
+          "addedLines" -> added.asJson,
+          "removedLines" -> removed.asJson
+        )
+      case RealDiffPreview.PreviewResult.NewFile(text, added) =>
+        Json.obj(
+          "status" -> "new_file".asJson,
+          "text" -> clipDiff(text).asJson,
+          "reason" -> "".asJson,
+          "isNewFile" -> true.asJson,
+          "addedLines" -> added.asJson,
+          "removedLines" -> 0.asJson
+        )
+      case RealDiffPreview.PreviewResult.Unavailable(reason) =>
+        Json.obj(
+          "status" -> "unavailable".asJson,
+          "text" -> "".asJson,
+          "reason" -> reason.asJson,
+          "isNewFile" -> false.asJson,
+          "addedLines" -> 0.asJson,
+          "removedLines" -> 0.asJson
+        )
 
   private def clip(s: String): String =
     if s.length <= MaxInlineChars then s
