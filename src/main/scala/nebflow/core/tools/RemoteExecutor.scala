@@ -379,6 +379,33 @@ class RemoteExecutor(
     }
 
   /**
+   * 对端「在所在设备的文件浏览器中定位一个文件」（pop-file-card-ctx 批 2026-12-01；
+   * 作者令逐字「支持在所在设备的文件浏览器打开」）。跨机 Pop 文件卡的右键远端腿：
+   * 本方法只负责**下发**（`RevealPath` 动作经 [[executeViaBestPath]]，P2P 优先 /
+   * relay 回落，与 bg-cancel 同一已鉴权通道）；判据与执行都在**对端**
+   * （[[nebflow.neblink.misc.RevealPathAction]]：共享白名单闸 + nf-file 同一阶梯
+   * + 平台打开器）——本侧零判据复制。
+   *
+   * 回执：`Right(output)` = 对端放行回执 JSON 串（`{ok,revealed,platform,target,path}`）；
+   * `Left(原文)` = 结构化失败，原文分档由 gateway 侧
+   * `RevealPathRoutes.classifyPeerRevealError` 单点判读（`Unknown tool: RevealPath`
+   * = 旧引擎；`unsupported-platform` 前缀 = 对端无打开器——两者都必须给用户显式
+   * 文案，禁静默失败）。
+   */
+  def revealPathOnPeer(peer: PeerInfo, remotePath: String): IO[Either[String, String]] =
+    executeViaBestPath(
+      peer,
+      "RevealPath",
+      JsonObject("path" -> remotePath.asJson),
+      RemoteExecutor.RevealTimeout,
+      "",
+      kind = "reveal"
+    ).map {
+      case Right(out) => Right(out)
+      case Left(err) => Left(err.message)
+    }
+
+  /**
    * The relay client ACTUALLY in use, resolved per dispatch (F1 sweep of the
    * 2026-09-10 隧道鉴权自愈批).
    *
@@ -2796,6 +2823,13 @@ object RemoteExecutor:
    * 事件腿，等它即违零超时红线）。
    */
   val BgCancelTimeout: FiniteDuration = 30.seconds
+
+  /**
+   * `RevealPath` 动作往返的等待上限（pop-file-card-ctx 批 2026-12-01）：与
+   * BgCancelTimeout 同档逻辑——对端只跑两道本地闸 + 一次打开器进程等待
+   * （explorer/open/xdg-open 都是毫秒级返回），独立短档，不消费 Bash 的长档。
+   */
+  val RevealTimeout: FiniteDuration = 20.seconds
 
   /**
    * 本侧生命周期旗标摘除（下发对端前）：`run_in_background`（execute 分流已消费）

@@ -293,7 +293,9 @@ const census = (page) => page.evaluate(() => {
     popQuote: rows.map((r) => !!Array.from(r.querySelectorAll('.duration-badge')).find((b) => b.getBoundingClientRect().height > 0)?.querySelector('.msg-quote-btn, .msg-quote-item-btn')),
     // 一套 footer 判据（mixed-attachment-footer 批 2026-11-28）：一个 Pop 交付行
     // 只有**一枚可见** footer 信息条——混合组/多文件组都不得逐件再生成同款工具栏；
-    // 逐件动作改落在文件卡本体（单件引用键 `.fc-quote-btn`）与叠卡展开态卡 footer。
+    // 卡上逐件引用图标已回滚（作者令 2026-12-01「pop 的文件旁边多了一个引用的图标，
+    // 这个样式需要回滚」——20b357f6b 的 `.fc-quote-btn` 撤下），逐件引用由行 footer
+    // 整组引用钮承载。
     visibleFooters: rows.map((r) => Array.from(r.querySelectorAll('.duration-badge'))
       .filter((b) => b.getBoundingClientRect().height > 0).length),
     fileCards: rows.map((r) => Array.from(r.querySelectorAll('.file-card')).map((card) => ({
@@ -320,7 +322,7 @@ async function assertFamily(page, tag) {
   ok(`${tag} Pop 文件卡行时间档`, c.popBadgeTs[1] === String(T.popTs), `got ${c.popBadgeTs[1]}`);
   ok(`${tag} Pop 图片行时间档`, c.popBadgeTs[2] === String(T.imgTs), `got ${c.popBadgeTs[2]}`);
   ok(`${tag} 多文件组 = 两张卡 + 整套一枚 footer（下载+引用）`, c.fileCards[0].length === 2 && c.visibleFooters[0] === 1 && c.popDl[0] === true && c.popQuote[0] === true, JSON.stringify({ cards: c.fileCards[0].length, footers: c.visibleFooters[0], dl: c.popDl[0], quote: c.popQuote[0] }));
-  ok(`${tag} 文档卡在视口宽度内且单件引用键在卡上`, c.fileCards.slice(0, 2).flat().every((f) => f.geometry && f.quote), JSON.stringify(c.fileCards.slice(0, 2)));
+  ok(`${tag} 文档卡在视口宽度内且不再带单件引用图标（2026-12-01 作者令回滚）`, c.fileCards.slice(0, 2).flat().every((f) => f.geometry && !f.quote), JSON.stringify(c.fileCards.slice(0, 2)));
   ok(`${tag} Pop 文件卡行下载键 + 引用钮`, c.popDl[1] === true && c.popQuote[1] === true, `dl=${c.popDl[1]} quote=${c.popQuote[1]}`);
   ok(`${tag} Pop 图片行下载键 + 引用钮`, c.popDl[2] === true && c.popQuote[2] === true, `dl=${c.popDl[2]} quote=${c.popQuote[2]}`);
   ok(`${tag} Pop 行 msgId 齐备（引用寻址锚）`, c.popMsgIds.every((id) => !!id));

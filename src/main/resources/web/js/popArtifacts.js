@@ -80,6 +80,12 @@ import { saveFileBlob, notifyLanding } from './downloadSave.js';
 // 历史恢复（persistence.buildUserAttachmentRows）、attachmentsSaved 原位重渲
 // （patchUserMediaRow 走 replaceWith ⇒ 重建后仍带 id/菜单）三路同构。
 import { attachQuoteMenu, nextChatMsgId, createMsgQuoteButton } from './msgQuote.js';
+// Pop 文件卡右键菜单（pop-file-card-ctx 批 2026-12-01 作者令「支持右键复制路径…
+// 支持在所在设备的文件浏览器打开」）：菜单壳 = 全站通用 showPopupMenu（手机层
+// 自动变全屏动作表）；「在文件管理器打开」的 REST 单点 = revealPath.js（canvas
+// 页签同一份，含远端 device 腿）。两模块都不回 import 本文件（零环）。
+import { showPopupMenu } from './contextMenu.js';
+import { revealCapability, revealNow, revealProbe, revealRefusalText, REVEAL_LABEL_KEY } from './revealPath.js';
 // footer 信息条族（手机端长按退役批 2026-10-31 作者令）：媒体行 footer 与文本
 // 消息底部信息条同族徽章（时间 + 常用操作），durationBadges 是唯一 builder。
 // 消息条目统一批 2026-11-18：叠卡 footer 分态与附件区容器的基座单点（chatItem.js）。
@@ -1191,6 +1197,117 @@ export { buildMediaFlat };
 
 /* ─────────────── file-card face ─────────────── */
 
+// ── Pop 文件卡右键菜单（pop-file-card-ctx 批 2026-12-01 · 作者令）────────────
+// 作者令逐字：「我们需要对Pop的文件的右键的能力进行增强，比如可以支持右键复制路径
+// （这个我应该做了，但是没有合并），支持在所在设备的文件浏览器打开。」
+//
+// 契约：
+//   ① 「复制路径」：git 全史（--all/-S/stash/worktree）未找到作者所说已做未合并的
+//      实现 ⇒ 本批新做。跨机卡复制 remotePath（文件的真实路径——`path` 只是本机
+//      pickup 副本身份），本机卡复制 path；
+//   ② 「在所在设备的文件浏览器中打开」：本机卡走 /api/reveal-path（引擎 argv 执行，
+//      与 canvas 页签同一份 REST 单点）；跨机卡带 device 走同一端点的远端腿（引擎
+//      经设备通道让**对端**执行同样的定位——对端两道闸 = Pop 跨设备引用同一套：
+//      共享白名单 EgressWhitelist + nf-file 凭据阶梯）。对端引擎过旧
+//      （peer-too-old）或无打开器（peer-unsupported）⇒ toast 显式文案，不静默；
+//   ③ 文件不存在（探测 dryRun 同一套判据）⇒ 点了给「文件已不存在」提示，不假装成功；
+//   ④ 入口：桌面右键 + Android 长按原生补发的 contextmenu 同一入口；iOS/不补发
+//      contextmenu 的触屏走 600ms 长按计时器（与行引用菜单 attachQuoteMenu 同参数）；
+//      菜单壳 = 全站通用 showPopupMenu（手机层自动变全屏动作表 + 返回键）。
+
+/** 复制路径的取值单点：跨机卡 = remotePath（对端真实路径）；本机卡 = path。 */
+function fileCardCopyText(item) {
+  const remote = typeof item.remotePath === 'string' ? item.remotePath.trim() : '';
+  const local = typeof item.path === 'string' ? item.path.trim() : '';
+  return remote || local;
+}
+
+/** Pop 文件卡挂右键/长按菜单（本机卡与跨机卡同函数；`item.device && item.remotePath`
+ *  在场 = 跨机卡——与 defaultOpen 的跨机判据同键）。 */
+function attachFileCardContextMenu(card, item) {
+  if (!card || !item) return;
+  const device = typeof item.device === 'string' ? item.device.trim() : '';
+  const remotePath = typeof item.remotePath === 'string' ? item.remotePath.trim() : '';
+  const isRemote = !!(device && remotePath);
+  const copyText = fileCardCopyText(item);
+  const revealPath = isRemote ? remotePath : copyText;
+
+  const openMenu = (x, y) => {
+    // 远端卡与平台能力无关（打开器在对端）；本机卡先问引擎（GET，缓存单点）——
+    // 本机无打开器 ⇒ 本项不出现（与 canvas 页签同一判据）。
+    const ready = isRemote ? Promise.resolve({ supported: true, target: '' }) : revealCapability();
+    ready.then((cap) => {
+      const items = [];
+      if (copyText) {
+        items.push({
+          label: t('chat.popCopyPath'),
+          onClick: () => {
+            navigator.clipboard?.writeText(copyText)
+              .then(() => window.__showToast?.(t('chat.copied'), 'success'))
+              .catch(() => {});
+          },
+        });
+      }
+      if (isRemote || (cap && cap.supported)) {
+        const label = isRemote
+          ? t('chat.popRevealOnDevice')
+          : t(REVEAL_LABEL_KEY[cap.target] || REVEAL_LABEL_KEY['file-manager']);
+        // 探测先发不等：点下时按探测结果决定「执行」还是给原因（同一份判据在
+        // 引擎侧——远端卡在对端跑同一套闸）。
+        const probe = revealProbe(revealPath, isRemote ? device : undefined);
+        items.push({
+          label,
+          onClick: () => {
+            Promise.resolve(probe).then((v) => {
+              if (v && v.ok) revealNow(revealPath, isRemote ? device : undefined);
+              else window.__showToast?.(revealRefusalText(v), 'error');
+            });
+          },
+        });
+      }
+      if (items.length) showPopupMenu(x, y, items);
+    });
+  };
+
+  // 桌面右键 + Android 长按（系统原生补发 contextmenu）同一入口；后者在移动层
+  // 也放行（本批任务面③明确手机长按可用——与 attachQuoteMenu 的移动层放行不同，
+  // 本菜单就是要给手机的）。
+  let lpTimer = 0;
+  let lpFired = false;
+  let lpX = 0;
+  let lpY = 0;
+  const lpCancel = () => { if (lpTimer) clearTimeout(lpTimer); lpTimer = 0; };
+  card.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    lpCancel();          // 原生腿已接管：掐掉 JS 计时腿（防同一按两次开）
+    lpFired = true;      // 随后的 touchend 吞掉（长按不派发卡片的打开 click）
+    openMenu(e.clientX, e.clientY);
+  });
+  // iOS / 不补发 contextmenu 的触屏：长按计时腿（600ms 静置，10px 内移动不动）。
+  card.addEventListener('touchstart', (e) => {
+    lpCancel();
+    lpFired = false;
+    if (e.touches.length !== 1) return;
+    lpX = e.touches[0].clientX;
+    lpY = e.touches[0].clientY;
+    lpTimer = setTimeout(() => {
+      lpTimer = 0;
+      lpFired = true;
+      openMenu(lpX, lpY);
+    }, 600);
+  }, { passive: true });
+  card.addEventListener('touchmove', (e) => {
+    const touch = e.touches[0];
+    if (!touch || Math.hypot(touch.clientX - lpX, touch.clientY - lpY) > 10) lpCancel();
+  }, { passive: true });
+  card.addEventListener('touchend', (e) => {
+    lpCancel();
+    if (lpFired) { e.preventDefault(); lpFired = false; }
+  }, { passive: false });
+  card.addEventListener('touchcancel', () => { lpCancel(); }, { passive: true });
+}
+
 /** File card（渲染出口：fm-att-card-unify 批 2026-11-02 起三窗文件附件卡同接本面 ——
  *  名称/大小/footer 信息行与打开交互的**唯一**家，禁第二套文件卡实现。）
  *  **标准组件 API**（fm-att-component-lib 批 2026-11-02）`opts`（可省；省略/无键 =
@@ -1202,7 +1319,10 @@ export { buildMediaFlat };
  *   · `opts.subNote`：footer 信息行的**追加段**（状态语义，如「已过期」）——信息结构
  *     等价适配（fm-att-card-unify 批申报）：`[类型, 大小, 追加段] · join`；
  *   · `opts.extras`：附加行元素数组（**整行折行**挂卡尾之前——上传进度条/状态注记行
- *     等全宽挂件的标准参数位；宿主卡根需自持 `flex-wrap`）。 */
+ *     等全宽挂件的标准参数位；宿主卡根需自持 `flex-wrap`）；
+ *   · `opts.ctxMenu`：Pop 文件卡右键菜单（pop-file-card-ctx 批 2026-12-01，见
+ *     [[attachFileCardContextMenu]]）——只由 Pop 交付行装配点传入，其余调用方
+ *     （上传 chips / 三窗附件卡）零感知。 */
 function buildFileCard(item, opts) {
   const card = document.createElement('div');
   card.className = 'file-card';
@@ -1248,15 +1368,16 @@ function buildFileCard(item, opts) {
   const iconEl = document.createElement('div');
   iconEl.className = 'fc-icon ' + icon.cls;
   iconEl.textContent = icon.label;
-  // 文件类每件本来就是独立文件卡，引用入口也逐卡挂在 footer（卡尾）。
-  const quoteItem = opts && opts.quoteRef;
-  const quoteBtn = quoteItem ? createMsgQuoteButton(quoteItem) : null;
-  if (quoteBtn) quoteBtn.classList.add('fc-quote-btn');
+  // Pop 文件卡的逐卡引用图标已回滚（作者令 2026-12-01「为什么我们pop的文件旁边
+  // 多了一个引用的图标，这个样式需要回滚」）：20b357f6b 在此追加的 `quoteRef` ⇒
+  // `.fc-quote-btn` 卡尾引用键整体撤下；行级引用入口仍在 footer 信息条（行
+  // attachQuoteMenu 挂点，本函数零参与）。右键能力（复制路径/在文件浏览器打开）
+  // 由 opts.ctxMenu 承载，见 attachFileCardContextMenu。
   card.append(iconEl, meta);
   if (Array.isArray(opts && opts.extras)) opts.extras.forEach(x => { if (x) card.appendChild(x); });
   if (btn) card.appendChild(btn);
-  if (quoteBtn) card.appendChild(quoteBtn);
   meta.append(name, sub);
+  if (opts && opts.ctxMenu) attachFileCardContextMenu(card, item);
   return card;
 }
 export { buildFileCard };
@@ -1422,9 +1543,9 @@ export function buildUserMediaRow(attachments, opts) {
     });
     group.appendChild(stackArea);
   }
-  files.forEach(f => group.appendChild(buildFileCard(f, {
-    quoteRef: { kind: 'file', fileName: f.name || (f.path || '').split('/').pop(), path: f.path || '', attachments: [{ type: 'file', name: f.name || '', path: f.path || '' }] },
-  })));
+  // 逐卡引用图标已回滚（作者令 2026-12-01）：buildFileCard 不再吃 quoteRef，
+  // 文件卡回到「图标+名+信息行+前进键」原形；行级引用入口 = footer 信息条。
+  files.forEach(f => group.appendChild(buildFileCard(f)));
   // footer 信息条（手机端长按退役批 2026-10-31 作者令）：与文本消息底部信息条
   // 同族 .duration-badge——时间 + 下载（常用操作），触屏触达不再依赖长按；
   // 引用钮由 mountQuoteFooterButton（attachQuoteMenu 的 rAF 收敛）挂进同一徽章。
@@ -1752,15 +1873,16 @@ export function buildPopArtifactRow(payload, opts) {
   // 文件卡**不出自己的 footer**（mixed-attachment-footer 批 2026-11-28 作者报障
   // 「会有 footer 重复的问题」）：一次 Pop 交付 = **一个**交付组 = 行末**一套**
   // 时间/操作（下面那枚行 footer）。per-document 的动作不靠第二套 footer 承载——
-  // 单件引用入口留在卡上（`quoteRef` ⇒ `.fc-quote-btn`，与改前同一位置），下载由
-  // 行 footer 的整组键覆盖（SFP-REQ-001：合起态「下载 = 全行 ZIP」），媒体逐件
-  // 下载键在叠卡**展开态**的每卡 footer（组件 `stackCardFooter`）。
+  // 卡上的逐件引用图标已回滚（作者令 2026-12-01「pop 的文件旁边多了一个引用的
+  // 图标，这个样式需要回滚」：20b357f6b 的 `quoteRef` ⇒ `.fc-quote-btn` 撤下），
+  // 下载由行 footer 的整组键覆盖（SFP-REQ-001：合起态「下载 = 全行 ZIP」），媒体
+  // 逐件下载键在叠卡**展开态**的每卡 footer（组件 `stackCardFooter`）。
   // 历史：81a06ef0e（"WIP preserve per-document Pop footer draft"）曾给每份文件
   // 加一枚含时间+下载+引用的 `.pop-file-footer`，与行 footer 同 ts 同款 ⇒ 混合组
   // 与 N 文件组各出现 N 条相同工具栏（作者手机截图实证）。
-  files.forEach(f => group.appendChild(buildFileCard(f, {
-    quoteRef: { kind: 'file', fileName: f.name || (f.path || '').split('/').pop(), path: f.path || '', attachments: [{ type: 'file', name: f.name || '', path: f.path || '' }] },
-  })));
+  // ctxMenu（pop-file-card-ctx 批 2026-12-01 作者令）：Pop 交付卡右键 = 复制路径 +
+  // 在所在设备的文件浏览器打开（跨机卡经 device 通道让对端定位；本机卡 argv 直执行）。
+  files.forEach(f => group.appendChild(buildFileCard(f, { ctxMenu: true })));
 
   const failed = payload.fileRefs && Number(payload.fileRefs.failed) > 0;
   if (failed) {

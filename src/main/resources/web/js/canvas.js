@@ -22,6 +22,9 @@ import { t } from './i18n.js';
 import { makeReference } from './reference.js';
 import { initCanvasDrop } from './canvasDrop.js';
 import { authHeaders } from './flowHelpers.js'; // Bearer token for REST withAuth (/api/canvas-tabs)
+// 「在访达/文件管理器中显示」REST 单点（pop-file-card-ctx 批 2026-12-01 自本文件
+// 收敛为共享模块——Pop 文件卡右键同取一份；端点/能力缓存/动作/探测/文案映射）。
+import { revealCapability, revealNow, revealProbe, REVEAL_LABEL_KEY } from './revealPath.js';
 import { deviceClientId } from './deviceIdentity.js';
 import { setSideBarCollapsed, isMobileViewport } from './activityBar.js';
 // 胶囊标签截断（作者令 2026-11-05 12:10 第④条「可辨识前缀 + 关键尾部」）：
@@ -796,36 +799,17 @@ function refForTab(tab) {
 //   ④ 只在页签元素自己的 contextmenu 里处理（唯一入口 = showCanvasRefMenu 这枚
 //      菜单），零全局 contextmenu 监听、零 document 级拦截 ⇒ 不污染浏览器默认菜单；
 //   ⑤ 手机层零改动：窄屏没有右键，需求明确不做 ⇒ 本项在 mobile-layer 下不挂。
-const REVEAL_ENDPOINT = '/api/reveal-path';
+//
+// pop-file-card-ctx 批（2026-12-01）：REST 面（端点/能力缓存/动作/探测/文案映射/
+// target→i18n 键表）收敛为共享模块 revealPath.js（Pop 文件卡右键同取一份）——
+// 本文件只留页签专属的菜单装配（REVEAL_EXCLUDED_TYPES / appendRevealItem）。
 /** 背后不是「一个真实文件」的页签类型：diff 阅读面（虚拟件）与 URL 页签。 */
 const REVEAL_EXCLUDED_TYPES = new Set(['url', 'filechanges']);
-/** 引擎侧 target → i18n 键（引擎只有这三档；未知档回落 file-manager 文案）。 */
-const REVEAL_LABEL_KEY = {
-  finder: 'canvas.revealInFinder',
-  explorer: 'canvas.revealInExplorer',
-  'file-manager': 'canvas.revealInFileManager',
-};
-/** @type {Promise<{supported: boolean, platform?: string, target?: string}>|null} */
-let _revealCapability = null;   // 平台能力（进程内取一次；失败可重试）
 let _revealSeq = 0;             // 每开一次菜单自增：晚到的应答不得插进下一代菜单
 
 /** 手机层判据（与各手势腿同一口径；本批只用来让手机端**一律不挂**本项）。 */
 function mobileLayerActive() {
   return document.body.classList.contains('mobile-layer');
-}
-
-/** 引擎侧平台能力（GET，无路径参数、零执行）。 */
-function revealCapability() {
-  if (!_revealCapability) {
-    _revealCapability = fetch(REVEAL_ENDPOINT, { headers: authHeaders() })
-      .then((r) => (r && r.ok ? r.json() : { supported: false }))
-      .then((c) => (c && c.supported ? c : { supported: false }))
-      .catch(() => {
-        _revealCapability = null;   // 引擎暂不可达：下一次开菜单再问，绝不当成「不支持」记住
-        return { supported: false };
-      });
-  }
-  return _revealCapability;
 }
 
 /** 该页签可定位的绝对路径；不是文件类页签 ⇒ null（本项不出现）。 */
@@ -845,37 +829,6 @@ function clampCanvasMenu(menu, x, y) {
   const rect = menu.getBoundingClientRect();
   if (rect.right > window.innerWidth) menu.style.left = Math.max(0, x - rect.width) + 'px';
   if (rect.bottom > window.innerHeight) menu.style.top = Math.max(0, y - rect.height) + 'px';
-}
-
-/** 服务端 code → 屏上文案（未知 code 用通用失败文案，绝不静默）。 */
-function revealRefusalText(v) {
-  const code = (v && v.code) || '';
-  if (code === 'not-found' || code === 'not-a-file' || code === 'missing-path') return t('canvas.revealMissing');
-  if (code === 'path-refused') return t('canvas.revealRefused');
-  return t('canvas.revealFailed');
-}
-
-/** 动作腿：POST { path } ⇒ 引擎执行（argv、无 shell）。失败一律可见。 */
-function revealNow(path) {
-  fetch(REVEAL_ENDPOINT, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeaders() },
-    body: JSON.stringify({ path }),
-  })
-    .then((r) => (r && r.json ? r.json() : { ok: false, code: 'bad-response' }))
-    .then((v) => { if (!v || !v.ok) window.__showToast?.(revealRefusalText(v), 'error'); })
-    .catch(() => window.__showToast?.(t('canvas.revealFailed'), 'error'));
-}
-
-/** 存在性探测（POST dryRun：服务端同一份判据，零执行零副作用）。 */
-function revealProbe(path) {
-  return fetch(REVEAL_ENDPOINT, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeaders() },
-    body: JSON.stringify({ path, dryRun: true }),
-  })
-    .then((r) => (r && r.json ? r.json() : { ok: false, code: 'bad-response' }))
-    .catch(() => ({ ok: false, code: 'network' }));
 }
 
 /** 置灰 + 可见原因（副行 + title）—— 与既有 disabled 菜单项同一形态/同一份 CSS。 */

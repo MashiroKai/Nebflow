@@ -35,21 +35,29 @@ class RevealPathSpec extends munit.FunSuite:
   }
 
   test("argv: 路径永远是单独一个 token（文件名里的 shell 元字符只是字符）") {
-    val evil = Path.of("/tmp/a b;$(rm -rf x)`id`\"q\".md")
+    // Windows 文件系统不允许 `"` 出现在路径里（NTFS 语义而非 argv 语义）：Path.of
+    // 恒抛 InvalidPathException，与被测代码无关（合入批 2026-12-01 归因：基点既有
+    // Windows 环境红）⇒ 恶意样本在 Windows 档仅去掉引号字符，其余 shell 元字符全
+    // 保留；断言以 real.toString 为准（Windows 会把 `/` 归一成 `\`）——
+    // 「路径永远是单独一个 token」判据不受影响。
+    val evilName =
+      if sys.props("os.name").toLowerCase.contains("windows") then "/tmp/a b;$(rm -rf x)`id`q.md"
+      else "/tmp/a b;$(rm -rf x)`id`\"q\".md"
+    val evil = Path.of(evilName)
     assertEquals(
       RevealPath.argvWith("/usr/bin/open", RevealPath.Platform.MacOS, evil),
-      Some(List("/usr/bin/open", "-R", "/tmp/a b;$(rm -rf x)`id`\"q\".md"))
+      Some(List("/usr/bin/open", "-R", evil.toString))
     )
     // Windows：`/select,` 与路径分两个 token（单个 `/select,"<path>"` 会被
     // ProcessBuilder 二次加引号 ⇒ explorer 解析错位）。
     assertEquals(
       RevealPath.argvWith("explorer.exe", RevealPath.Platform.Windows, evil),
-      Some(List("explorer.exe", "/select,", "/tmp/a b;$(rm -rf x)`id`\"q\".md"))
+      Some(List("explorer.exe", "/select,", evil.toString))
     )
     // Linux：xdg-open 没有「选中」语义 ⇒ 打开父目录。
     assertEquals(
       RevealPath.argvWith("/usr/bin/xdg-open", RevealPath.Platform.Linux, evil),
-      Some(List("/usr/bin/xdg-open", "/tmp"))
+      Some(List("/usr/bin/xdg-open", evil.getParent.toString))
     )
     assertEquals(RevealPath.argvWith("/usr/bin/xdg-open", RevealPath.Platform.Linux, Path.of("/")), None)
   }
@@ -87,5 +95,41 @@ class RevealPathSpec extends munit.FunSuite:
     // mac/linux 两档取决于本机是否装了对应打开器 —— 只断言「不抛、且形态是裸名/绝对名」。
     for p <- List(RevealPath.Platform.MacOS, RevealPath.Platform.Linux) do
       RevealPath.opener(p).foreach(bin => assert(bin.nonEmpty && !bin.contains("\u0000")))
+  }
+
+  // ── pop-file-card-ctx 批（2026-12-01）：远端腿失败分档（classifyPeerRevealError）──
+  // 作者令「对端引擎过旧或不支持时给明确提示，不静默失败」：`Unknown tool:
+  // RevealPath`（旧引擎分发层原文）与 `unsupported-platform` 前缀（对端无打开器）
+  // 两档是**用户必须看见**的，分档错了就静默/误报——这里逐档钉死。
+  test("classifyPeerRevealError: 对端过旧/不支持/打开器失败/白名单拒绝/未知原文 五档") {
+    val (statusTooOld, codeTooOld) = RevealPathRoutes.classifyPeerRevealError(
+      """{"error":"Unknown tool: RevealPath"}"""
+    )
+    assertEquals(codeTooOld, "peer-too-old")
+    assertEquals(statusTooOld.code, 501)
+
+    val (statusUnsup, codeUnsup) =
+      RevealPathRoutes.classifyPeerRevealError("unsupported-platform: no file-manager opener on this host (linux)")
+    assertEquals(codeUnsup, "peer-unsupported")
+    assertEquals(statusUnsup.code, 501)
+
+    val (statusOpener, codeOpener) = RevealPathRoutes.classifyPeerRevealError(
+      "opener-failed: file-manager opener exited with code 1"
+    )
+    assertEquals(codeOpener, "peer-opener-failed")
+    assertEquals(statusOpener.code, 502)
+
+    val (statusRefused, codeRefused) =
+      RevealPathRoutes.classifyPeerRevealError("path-refused: credential path is not revealable")
+    assertEquals(codeRefused, "path-refused")
+    assertEquals(statusRefused.code, 403)
+
+    val (statusGone, codeGone) = RevealPathRoutes.classifyPeerRevealError("not-found: no such file")
+    assertEquals(codeGone, "not-found")
+    assertEquals(statusGone.code, 404)
+
+    val (statusMisc, codeMisc) = RevealPathRoutes.classifyPeerRevealError("p2p: connection reset (no relay client)")
+    assertEquals(codeMisc, "peer-failed")
+    assertEquals(statusMisc.code, 502)
   }
 end RevealPathSpec
