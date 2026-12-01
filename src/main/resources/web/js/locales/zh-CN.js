@@ -1318,6 +1318,10 @@ export default {
   'settings.save': '保存',
   'settings.saved': '已保存 ✓',
   'settings.saveFailed': '保存失败',
+  // cfgwrite ③（2026-12-01，#3581 原因面）：保存失败分轨——超时（服务端零应答）
+  // 与明确拒绝（error 帧带服务端原因原文）分开提示。
+  'settings.saveFailedWithReason': '保存失败：{reason}',
+  'settings.saveTimeout': '保存超时：服务器没有应答，请稍后重试',
   // jev-imagegen-align-llm 批（2026-11-02，契约 §D.1）：配置提供方卡片共用组
   // —— LLM / Jev / 生图三面同一份文案，组件单源 = js/cfgProviderCard.js。
   'settings.cfgCard.addProvider': '＋ 新增提供方',

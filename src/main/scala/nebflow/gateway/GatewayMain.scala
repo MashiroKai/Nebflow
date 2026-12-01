@@ -551,6 +551,15 @@ object GatewayMain extends IOApp:
                 case scala.util.Failure(e) =>
                   logger.warn(s"Config snapshot save failed (best-effort, config load unaffected): ${e.getMessage}")
                 case _ => ()
+              // cfgwrite ⑤（2026-12-01）：滞留写残迹清理（启动腿，best-effort）——
+              // 写失败的 <name>.tmp.<uuid> 在兜底删除同因失败时永久滞留（隔离 home
+              // 实测 15 枚：数据根层 8 + backups 7），此前无人清理。只清本产品命名
+              // 形态的陈旧件；失败只告警，绝不拖住 boot。
+              scala.util.Try(ConfigSnapshot.cleanupStaleTmps()) match
+                case scala.util.Failure(e) =>
+                  logger.warn(s"Stale config tmp cleanup failed (best-effort): ${e.getMessage}")
+                case scala.util.Success(n) =>
+                  if n > 0 then logger.info(s"Cleaned $n stale config tmp file(s) (data root + backups)")
               cfg
             catch
               case e: Exception =>

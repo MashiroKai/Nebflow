@@ -480,4 +480,161 @@ class ConfigServiceSpec extends FunSuite:
     assert(loaded.llm.providers.contains("z4"), "the llm providers decode normally alongside the dead jev block")
   }
 
+  // ── cfgwrite ②（2026-12-01）：写前快照失败不得连坐（best-effort）────────────
+  //
+  // 缺陷形态（provider-add-save E2E 实测）：ConfigSnapshot.save() 曾在 `.attempt`
+  // 外——快照写失败 ⇒ 异常逃逸在错误帧组装之前 ⇒ WS 客户端零应答帧（UI 15s 超时
+  // 「保存失败」无原因）、REST PATCH /api/config 500 空体。
+  //
+  // 注入口：把 backups/ 预置成普通文件 —— ConfigSnapshot.save 的
+  // `os.makeDir.all(backupDir)` 必败（FileAlreadyExistsException），而主写入路径
+  // 不碰 backups/。这是「backups 目录不可写」的确定性等形（与 icacls deny 同面）。
+  test("updateConfig survives a snapshot-save failure (cfgwrite ②: best-effort, not a cascade)") {
+    val seed = s"""{"llm":{"providers":{"glm":${validProvider("glm").noSpaces}}}}"""
+    os.write.over(PathUtil.dataRoot / nebflow.shared.Branding.configFileName, seed)
+    val backups = PathUtil.dataRoot / "backups"
+    // 同 suite 更早的用例可能已让快照腿建出真目录——注入面要的是普通文件
+    if os.exists(backups) then os.remove.all(backups)
+    os.write.over(backups, "i am a file, not a snapshot dir")
+    try
+      val incoming =
+        s"""{"llm":{"providers":{"glm":${validProvider("glm").noSpaces},"newp":${validProvider("newp").noSpaces}}}}"""
+      val result = ConfigService.updateConfig(incoming).unsafeRunSync()
+      assertEquals(result, Right(()), s"snapshot failure must not cascade the save; got $result")
+      val onDisk = os.read(PathUtil.dataRoot / nebflow.shared.Branding.configFileName)
+      assert(onDisk.contains("\"newp\""), "the save must land despite the snapshot failure")
+      assert(os.isFile(backups), "injected blocker untouched (the snapshot leg stays best-effort)")
+    finally os.remove(backups)
+  }
+
+  // ── cfgwrite ③（#3581 原因面，2026-12-01）：写失败原因渲染 ─────────────────
+  //
+  // 缺陷形态：:309 只取 getMessage——Windows 上 move 拒绝的 message 只有
+  // "src -> dst"（getReason=null，AclRestrictedMoveSpec R1 / AclMoveTest 实验④
+  // 实测），create 拒绝只有一段裸路径 ⇒ 错误帧/400 体没有可读原因。
+  test(
+    "describeWriteFailure names the cause family and both files when getMessage is reason-less (Windows move shape)"
+  ) {
+    val e = new java.nio.file.AccessDeniedException("D:\\h\\stand.json.tmp.x", "D:\\h\\stand.json", null)
+    val rendered = ConfigService.describeWriteFailure(e)
+    println(s"[cfgwrite③] reason-less move denial renders as: $rendered")
+    assert(rendered.startsWith("AccessDeniedException"), s"cause family must be named: $rendered")
+    assert(rendered.contains("stand.json.tmp.x"), s"source path must be carried: $rendered")
+    assert(rendered.contains("stand.json"), s"target path must be carried: $rendered")
+  }
+
+  test("describeWriteFailure passes a real reason through and degrades a bare message to the class name") {
+    val withReason =
+      ConfigService.describeWriteFailure(new java.nio.file.FileSystemException("a", "b", "Access is denied"))
+    assertEquals(withReason, "FileSystemException [a -> b]: Access is denied")
+    val bare = ConfigService.describeWriteFailure(new IllegalArgumentException(""))
+    assertEquals(bare, "IllegalArgumentException", "no message ⇒ the class name is the cause family")
+  }
+
+  // ── cfgwrite ④（2026-12-01 修订页 run4 缺口）：保存侧与启动解码同口径 ─────────
+  //
+  // 缺陷形态（run4 实测）：保存校验只要 baseUrl+protocol+models[].id ⇒ 缺
+  // contextWindow 的手写载荷**保存成功**（ack 正常）→ 运行期热载严格解码
+  // fail-soft 静默丢弃（providers=[]）→ **下次启动 FATAL**
+  // （`.llm.providers.<id>.models[0].contextWindow: Missing required field`，
+  // launcher exit 1）——保存动作把下次启动炸了，保存当时无任何警告。
+  // 闸校验 **merged** 而非 incoming：deep-merge 部分条目（只带要改的键）必须合法。
+  private def handWrittenMinimalProvider: String =
+    """{"baseUrl":"https://handwritten.example.com/v1","apiKey":"sk-test-not-a-secret","protocol":"openai","models":[{"id":"handwritten-m1"}]}"""
+
+  test("updateConfig rejects a provider payload missing contextWindow and names the field (cfgwrite ④ boot-parity)") {
+    val seed = s"""{"llm":{"providers":{"glm":${validProvider("glm").noSpaces}}}}"""
+    os.write.over(PathUtil.dataRoot / nebflow.shared.Branding.configFileName, seed)
+    val incoming =
+      s"""{"llm":{"providers":{"glm":${validProvider("glm").noSpaces},"hand":$handWrittenMinimalProvider}}}"""
+    val result = ConfigService.updateConfig(incoming).unsafeRunSync()
+    println(s"[cfgwrite④] hand-written minimal payload ⇒ $result")
+    result match
+      case Left(err) =>
+        assert(err.contains("contextWindow"), s"the error must name the field: $err")
+        assert(err.contains("hand"), s"the error must name the provider: $err")
+        assert(
+          err.contains("boot decode would fail"),
+          s"the error must say what happens at boot: $err"
+        )
+      case Right(_) =>
+        fail("a boot-fatal payload must be rejected at save time (pre-fix shape: Right — the run4 defect)")
+    val onDisk = os.read(PathUtil.dataRoot / nebflow.shared.Branding.configFileName)
+    assert(!onDisk.contains("\"hand\""), "the rejected provider must not land on disk")
+  }
+
+  test("updateConfig rejects a non-integer contextWindow the same way (same decode 口径)") {
+    val seed = s"""{"llm":{"providers":{"glm":${validProvider("glm").noSpaces}}}}"""
+    os.write.over(PathUtil.dataRoot / nebflow.shared.Branding.configFileName, seed)
+    val badType =
+      """{"baseUrl":"https://handwritten.example.com/v1","apiKey":"sk-test-not-a-secret","protocol":"openai","models":[{"id":"m","contextWindow":"128k"}]}"""
+    val incoming = s"""{"llm":{"providers":{"bads":$badType}}}"""
+    val result = ConfigService.updateConfig(incoming).unsafeRunSync()
+    println(s"[cfgwrite④] non-integer contextWindow ⇒ $result")
+    result match
+      case Left(err) =>
+        assert(err.contains("contextWindow") && err.contains("integer"), s"must name field+type: $err")
+      case Right(_) => fail("a non-integer contextWindow would fail boot decode; save must reject it")
+  }
+
+  test("updateConfig still accepts a fully-shaped provider (boot-parity gate has no false positive)") {
+    val seed = s"""{"llm":{"providers":{"glm":${validProvider("glm").noSpaces}}}}"""
+    os.write.over(PathUtil.dataRoot / nebflow.shared.Branding.configFileName, seed)
+    val complete =
+      """{"baseUrl":"https://complete.example.com/v1","apiKey":"sk-test-not-a-secret","protocol":"anthropic","models":[{"id":"complete-m1","contextWindow":200000}]}"""
+    val incoming = s"""{"llm":{"providers":{"full":$complete}}}"""
+    assertEquals(ConfigService.updateConfig(incoming).unsafeRunSync(), Right(()))
+    val onDisk = os.read(PathUtil.dataRoot / nebflow.shared.Branding.configFileName)
+    assert(onDisk.contains("\"full\""), "the well-shaped provider lands")
+  }
+
+  test(
+    "updateConfig accepts an entry without apiKey over a stored twin (twin supplies the key; gate passes on merged)"
+  ) {
+    val seed = s"""{"llm":{"providers":{"glm":${validProvider("glm").noSpaces}}}}"""
+    os.write.over(PathUtil.dataRoot / nebflow.shared.Branding.configFileName, seed)
+    // incoming 无 apiKey——既有 incoming 闸只要求 baseUrl/protocol/models[].id；
+    // merged 从盘上双胞胎补齐 key，闸对 merged 放行（掩码/密钥纪律不回退）。
+    val incoming =
+      s"""{"llm":{"providers":{"glm":{"baseUrl":"https://glm-merged.example.com/v1","protocol":"openai","models":[{"id":"m1","contextWindow":8192}]}}}}"""
+    assertEquals(ConfigService.updateConfig(incoming).unsafeRunSync(), Right(()))
+    val onDisk = os.read(PathUtil.dataRoot / nebflow.shared.Branding.configFileName)
+    assert(onDisk.contains("glm-merged.example.com"), "the merge landed")
+    assert(!onDisk.contains("sk-test"), "the stored key stays externalised (secret-ref), never plaintext")
+  }
+
+  // ── cfgwrite ⑤（2026-12-01）：prune 配额不数写残迹 tmp ─────────────────────
+  //
+  // 缺陷形态（rev2 报告 ③-1，隔离 home 实测）：快照失败的 tmp 名形
+  // `stand.json.<ts>.tmp.<uuid>` 与真快照同前缀 ⇒ 修前被 snapshots()/prune 当
+  // 快照计入 MaxSnapshots=5：5 枚滞留 tmp 就能把真实恢复快照挤出配额，崩溃恢复
+  // 覆盖面被失败写侵蚀。
+  test("ConfigSnapshot snapshots/prune never count write-residue tmps (cfgwrite ⑤ quota face)") {
+    val backups = PathUtil.dataRoot / "backups"
+    if os.exists(backups) then os.remove.all(backups)
+    os.makeDir.all(backups)
+    os.write.over(PathUtil.dataRoot / nebflow.shared.Branding.configFileName, """{"llm":{"providers":{}}}""")
+    val uuid = java.util.UUID.randomUUID().toString
+    try
+      // 5 枚真快照 + 5 枚滞留 tmp（同名形 + .tmp.<uuid>）
+      for i <- 1 to 5 do
+        os.write.over(backups / s"${nebflow.shared.Branding.configFileName}.20261201-01010$i", "{}")
+        os.write.over(backups / s"${nebflow.shared.Branding.configFileName}.20261201-01010$i.tmp.$uuid", "{}")
+      ConfigSnapshot.save().unsafeRunSync() // 落第 6 枚真快照 + prune
+      val snaps = ConfigSnapshot.snapshots()
+      println(s"[cfgwrite⑤] snapshots after prune = ${snaps.map(_.last).mkString(" | ")}")
+      assertEquals(
+        snaps.count(p => nebflow.core.AtomicJson.isTmpResidue(p.last)),
+        0,
+        "tmps are not snapshots (quota and restore faces both exclude them)"
+      )
+      assertEquals(snaps.size, 5, "the quota counts only real snapshots")
+      assertEquals(
+        os.list(backups).count(p => nebflow.core.AtomicJson.isTmpResidue(p.last)),
+        5,
+        "prune must not delete tmps — deletion is the cleanup leg's (age-gated) job"
+      )
+    finally os.remove.all(backups)
+  }
+
 end ConfigServiceSpec

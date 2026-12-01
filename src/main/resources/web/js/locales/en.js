@@ -1360,6 +1360,11 @@ export default {
   'settings.save': 'Save',
   'settings.saved': 'Saved ✓',
   'settings.saveFailed': 'Save failed',
+  // cfgwrite ③ (2026-12-01, #3581 reason face): split save-failure tracks —
+  // timeout (no server answer) vs explicit refusal (error frame carries the
+  // server-side reason verbatim).
+  'settings.saveFailedWithReason': 'Save failed: {reason}',
+  'settings.saveTimeout': 'Save timed out: no response from the server, please try again',
   // jev-imagegen-align-llm batch (2026-11-02, contract §D.1): shared config
   // provider card keys — one copy for the LLM / Jev / imagegen faces; the
   // rendering single source is js/cfgProviderCard.js.
