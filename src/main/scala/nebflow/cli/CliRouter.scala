@@ -308,7 +308,11 @@ object CliRouter:
       // phase 2 daemon 批（2026-10-10）：restart 的 stop 段必须在「网关在」时执行、
       // start 段不依赖 ctx.client —— offline 归类正确（不归类则网关不在时
       // executeSubcommand 先建 GatewayClient 报错退出，stop 段永远跑不到）。
-      "restart"
+      "restart",
+      // 工具 CLI 原生化批（作者令 2026-12-01）：`recall` 是纯本机面（进程内
+      // SQLite 检索/建库，零网关零外部脚本）——help 离线组与免网关分发的同款
+      // 判据（health/logs/secrets 族）。
+      "recall"
     )
 
   private val OfflineSubcommands: Set[(String, String)] = Set(

@@ -1,5 +1,14 @@
 #!/bin/sh
 # stand-recall — 对话历史建库+检索 CLI（stand 仓 tools/）
+#
+# 【已被 stand recall 取代（工具 CLI 原生化批 2026-12-01，作者令「tools 下的工具
+# 我都是要做成 cli 的」）】引擎侧 MemoryRecallDaemon / message_record_search /
+# ConversationSearch / ask recallHits 已改走 JVM 进程内实现
+# （nebflow.core.RecallEngine，`stand recall` 子命令为同一引擎的 CLI 面，
+# schema/语料口径与本脚本逐字段兼容）。本脚本保留为开发仓对照实现与未迁旗标
+# （--stats/--doctor/--session/--tau/--no-recency/--db/--data-root）的过渡面，
+# 直至逐项迁入 CLI 后移除。
+#
 # polyglot 头：被 zsh/sh 直接当脚本跑（而非 shebang 执行）时，Python 源码里的
 # `import ...` 行会被 shell 当命令解析，PATH 上 ImageMagick 的同名 `import`
 # 抢先命中、输出其 usage 且工具静默失效（2026-10-30 实证）。此头让 shell 解释

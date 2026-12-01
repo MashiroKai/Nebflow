@@ -54,3 +54,15 @@
 ## 依赖的兄弟模块
 
 [`shared/`](../shared/module-doc.md)、[`core/`](../core/module-doc.md)、[`gateway/`](../gateway/module-doc.md)、[`actor/`](../actor/module-doc.md)、[`neblink/core/`](../neblink/core/module-doc.md)、[`neblink/identity/`](../neblink/identity/module-doc.md)、[`core/skill/`](../core/skill/module-doc.md)、[`service/`](../service/module-doc.md)、[`core/hotrestart/`](../core/hotrestart/module-doc.md)
+
+## 工具迁入模式（tools/ → `stand <tool>` 原生子命令；工具 CLI 原生化批 2026-12-01，作者令）
+
+后续把 `tools/` 下的 Python 工具（stand-messages / stand-profile / stand-terms / stand-plugins 等）迁入原生 CLI 时，按 `RecallCommand` 的同一套机制做，不造第二套框架：
+
+1. **引擎落 core**：把脚本语义移植成 `nebflow.core.<XxxEngine>` 单点对象（脚本保留为开发仓对照实现，头部注明「已被 `stand <tool>` 取代」）；库文件格式与既有产物逐字段兼容。
+2. **命令落 cli**：`object XxxCommand extends CliCommand`，单子命令承载全部旗标（`CliParam` 声明即得解析与帮助渲染）；检索词类位置参数沿用「单子命令 + acceptsLeadingPositional」形态（ChatCommands 同款）。
+3. **注册两处**：`CommandRegistry` append-only 一行；`CliRouter.OfflineCommands` 收录（纯本机面命令免网关、`--help` 落 offline 组）。
+4. **消费面切换**：引擎的进程内调用方（daemon / 工具 / ask 腿）默认走引擎；外部脚本 systemprop（如有）保留兼容一个版本。
+5. **spec 三面**：引擎 e2e（含跨实现兼容证明）、CLI 旗标逐一断言、消费面负控（缺库显式报错不静默）。
+
+回执「待迁移工具清单」见批次报告：`D:/projects/general/.batch-reports/stand-recall子命令与分发链修复__20261201_*.md`。

@@ -66,7 +66,11 @@ object CommandRegistry:
       // 测试输入面 M2（workspace-compute R1a，作者令 2026-11-19）：append-only 一行
       // —— `test`（snapshot / verify / diff / slot：快照冻结、清单校验、独占执行槽）。
       // 纯本机命令，离线归类同 secrets 族（见 CliRouter 的 OfflineSubcommands）。
-      TestCommand
+      TestCommand,
+      // 工具 CLI 原生化批（作者令 2026-12-01「tools 下的工具我都是要做成 cli 的」）：
+      // append-only 一行 —— `recall`（stand-recall 原生引擎：检索/--update/--rebuild）。
+      // 离线归类见 CliRouter.OfflineCommands；迁移模式见 cli/module-doc.md。
+      RecallCommand
     ).map(c => c.name -> c).toMap
 
   def get(name: String): Option[CliCommand] = commands.get(name)
