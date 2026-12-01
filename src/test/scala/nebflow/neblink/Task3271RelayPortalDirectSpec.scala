@@ -135,7 +135,7 @@ class Task3271RelayPortalDirectSpec extends CatsEffectSuite:
     server.start()
     val port = server.getAddress.getPort
     val good = s"http://127.0.0.1:$port"
-    P2pReachability
+    new P2pReachability()
       .probeConcurrently(List(good), 1200)
       .map(res => assertEquals(res, Some(good)))
       .guarantee(IO(server.stop(0)))

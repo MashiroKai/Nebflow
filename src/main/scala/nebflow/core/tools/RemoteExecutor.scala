@@ -483,7 +483,7 @@ class RemoteExecutor(
     val n = reachLedger.noteFailure(peer.deviceId, P2pPathDecision.addressKey(peer), System.currentTimeMillis())
     logger.info(
       s"[p2p-probe] device=${peer.deviceName} negative evidence #$n " +
-        s"window=${P2pProbePolicy.negativeWindowMs(n)}ms"
+        s"renew=+${P2pProbePolicy.NegativeTtlBaseMs}ms (rolling; F2 叠加续期,不回满窗)"
     )
   }
 
@@ -516,7 +516,7 @@ class RemoteExecutor(
             )
           else
             val t0 = System.nanoTime()
-            P2pReachability
+            reachLedger
               .probeConcurrently(candidates, P2pProbePolicy.ProbeConnectTimeoutMs)
               .flatMap {
                 case Some(ep) =>
@@ -2248,12 +2248,33 @@ class RemoteExecutor(
     toolName: String,
     params: JsonObject,
     timeout: FiniteDuration,
+    projectRoot: String,
     budget: P2pPathDecision.ProbeBudget,
-    plan: RoutePlan
+    plan: RoutePlan,
+    auditLine: Boolean,
+    kind: String = ""
   ): IO[Either[ToolError, String]] =
     for
       selfDeviceId <- neblinkService.identity.map(_.deviceId)
       decision <- resolveP2pEndpoint(peer, budget, plan)
+      // F4（direct-leg-recovery 批 2026-12-01）：p2p 审计行移到**拨号决策后、网络尝试前**
+      // 落——attempted/skipReason 由决策单点导出（attempted ≡ skipReason.isEmpty）。修前行
+      // 在拨号决策**前**写，旁路被数成直连（行口径 49.5% vs 真实 ≈91% 的口径假象正源于
+      // 此）。语义保持：审计关心「试图驱动了哪台设备」——真拨的行在尝试前落（下发失败也
+      // 记）；旁路的行落 attempted=false + skipReason。重试是同一行下发 ⇒ 只有首拍记行。
+      _ <-
+        if auditLine then
+          auditDispatch(
+            peer,
+            toolName,
+            params,
+            projectRoot,
+            "p2p",
+            kind,
+            attempted = Some(decision.skipReason.isEmpty),
+            skipReason = decision.skipReason
+          )
+        else IO.unit
       result <- decision.endpoint match
         case Some(endpoint) =>
           p2pExecuteAt(peer, endpoint, selfDeviceId, toolName, params, timeout, budget).flatMap {
@@ -2281,12 +2302,21 @@ class RemoteExecutor(
     yield result
 
   /**
-   * 端点解析（**唯一判据点**）：选路计划 → 记忆 → 负缓存 → 并发探测。返回
-   * [[P2pReachability.Decision]]（端点 + 探测读数），读数随日志外发供本批取数。
+   * 端点解析（**唯一判据点**）：选路计划 → 记忆 → 负缓存（含 F3 保底复探）→ F5 无路由
+   * 压制 → 并发探测。返回 [[P2pReachability.Decision]]（端点 + 探测读数 + F4 旁路原因），
+   * 读数随日志外发供本批取数、审计行口径由 `skipReason` 单点导出。
    *
    * 三档选路批（2026-11-04）：候选集改为 `plan.attempt`（① 档的门已经过滤掉不可用的
    * tailnet 候选），并在**每个分支**落一行结构化选路日志（`[route] …`）——这是「为什么
    * 没直连」的唯一可读面。
+   *
+   * direct-leg-recovery 批（2026-12-01）三处增量：
+   *   - **F3 保底复探**：负缓存在册但距最近一次真实拨号 ≥60s ⇒ 不再 0ms 旁路，付一次
+   *     有界探测——路径恢复后 ≤ 复探间隔 + 预算 回直连（修前窗内零复探，恢复最坏 15min
+   *     不可发现）。
+   *   - **F5 无路由压制**：本机没有对应出口的候选（如无 v6 出口时的公网 v6 地址）在
+   *     探测臂入口过滤；全部被压制 ⇒ 零拨号、零失败记账（结构性必败不再每拍空耗）。
+   *   - **F4 审计口径**：每个分支的 Decision 带准确 `skipReason`（空 = 真拨下发）。
    */
   private def resolveP2pEndpoint(
     peer: PeerInfo,
@@ -2299,6 +2329,7 @@ class RemoteExecutor(
     val routeLog: IO[Unit] = IO(DirectRoute.logPlan(peer.deviceName, plan))
     rememberedEndpoint(peer) match
       case Some(ep) =>
+        // 路径记忆直用：不探测，但真实下发会拨该端点 ⇒ skipReason 空（attempted=true）。
         routeLog.as(
           P2pReachability.Decision(Some(ep), probed = 0, probeMs = 0L, negativeHit = false, probeFailed = false)
         )
@@ -2306,55 +2337,95 @@ class RemoteExecutor(
         if candidates.isEmpty then
           // ① 档不可用且（② 恒不可用）⇒ 零成本 relay 决策：**不探测、不拨号**。
           routeLog.as(
-            P2pReachability.Decision(None, probed = 0, probeMs = 0L, negativeHit = false, probeFailed = false)
+            P2pReachability
+              .Decision(None, probed = 0, probeMs = 0L, negativeHit = false, probeFailed = false, skipReason = "plan-empty")
           )
-        else if reachLedger.shouldSkip(peer.deviceId, addressKey, now) then
+        else if reachLedger.shouldSkip(peer.deviceId, addressKey, now) && !reachLedger
+            .dueForReprobe(peer.deviceId, addressKey, now) then
           val left = reachLedger.negativeRemainingMs(peer.deviceId, addressKey, now).getOrElse(0L)
           routeLog *> IO(reachLedger.noteSkip()) *> logger.info(
             s"[p2p-probe] device=${peer.deviceName} decision=relay (negative cache, ${left}ms left, 0ms paid)"
           ) *>
             IO.pure(
-              P2pReachability.Decision(None, probed = 0, probeMs = 0L, negativeHit = true, probeFailed = false)
+              P2pReachability.Decision(
+                None,
+                probed = 0,
+                probeMs = 0L,
+                negativeHit = true,
+                probeFailed = false,
+                skipReason = "negative-cache"
+              )
             )
         else
-          // 探测预算：短连接预算（fast-fail）与硬上限取小——探测本身不该比下发更贵。
-          val probeBudgetMs =
-            math.min(budget.connectTimeout.toMillis, P2pProbePolicy.ProbeConnectTimeoutMs.toLong).toInt
-          val t0 = System.nanoTime()
-          routeLog *> IO(reachLedger.noteProbeAttempt()) *>
-            P2pReachability.probeConcurrently(candidates, probeBudgetMs).map { winner =>
-              val ms = (System.nanoTime() - t0) / 1000000L
-              winner match
-                case Some(ep) =>
-                  // 探通即清账（负证据的可失效条件之一）：端点回来了就不该继续旁路。
-                  reachLedger.noteSuccess(peer.deviceId)
-                  logger.info(
-                    s"[p2p-probe] device=${peer.deviceName} decision=${DirectRoute.viaOf(ep)} endpoint=$ep " +
-                      s"probed=${candidates.size} probeMs=$ms (concurrent, first-wins)"
-                  )
-                  P2pReachability.Decision(
-                    Some(ep),
-                    probed = candidates.size,
-                    probeMs = ms,
-                    negativeHit = false,
-                    probeFailed = false
-                  )
-                case None =>
-                  val n = reachLedger.noteFailure(peer.deviceId, addressKey, System.currentTimeMillis())
-                  logger.info(
-                    s"[p2p-probe] device=${peer.deviceName} decision=relay " +
-                      s"probed=${candidates.size} probeMs=$ms (all timed out; negative #$n " +
-                      s"window=${P2pProbePolicy.negativeWindowMs(n)}ms)"
-                  )
-                  P2pReachability.Decision(
-                    None,
-                    probed = candidates.size,
-                    probeMs = ms,
-                    negativeHit = false,
-                    probeFailed = true
-                  )
-              end match
-            }
+          // 探测臂：正常探测 / 负缓存到期半开 / F3 保底复探 三态合一。
+          val reprobe = reachLedger.dueForReprobe(peer.deviceId, addressKey, now)
+          val (usable, suppressedN) = reachLedger.suppressFilter(candidates, now)
+          if usable.isEmpty then
+            // F5：全部候选都是无路由压制 ⇒ 零拨号走 relay，不探测、**不写负缓存**
+            // （结构性必败不计入失败证据；压制 TTL 300s 到期后自然复评）。
+            routeLog *> logger.info(
+              s"[p2p-probe] device=${peer.deviceName} decision=relay " +
+                s"(all ${candidates.size} candidate(s) no-route-suppressed, 0ms paid)"
+            ) *>
+              IO.pure(
+                P2pReachability.Decision(
+                  None,
+                  probed = 0,
+                  probeMs = 0L,
+                  negativeHit = false,
+                  probeFailed = false,
+                  skipReason = "no-route-suppressed"
+                )
+              )
+          else
+            // 探测预算：短连接预算（fast-fail）与硬上限取小——探测本身不该比下发更贵。
+            val probeBudgetMs =
+              math.min(budget.connectTimeout.toMillis, P2pProbePolicy.ProbeConnectTimeoutMs.toLong).toInt
+            val t0 = System.nanoTime()
+            val reprobeNote: IO[Unit] =
+              if reprobe then
+                logger.info(
+                  s"[p2p-probe] device=${peer.deviceName} decision=reprobe " +
+                    s"(negative cache held; F3 bounded probe, last real dial >=${P2pProbePolicy.NegativeCacheReprobeIntervalMs}ms ago)"
+                )
+              else IO.unit
+            routeLog *> reprobeNote *> IO(reachLedger.noteProbeAttempt()) *>
+              reachLedger.probeConcurrently(usable, probeBudgetMs).map { winner =>
+                val ms = (System.nanoTime() - t0) / 1000000L
+                winner match
+                  case Some(ep) =>
+                    // 探通即清账（负证据的可失效条件之一）：端点回来了就不该继续旁路。
+                    reachLedger.noteSuccess(peer.deviceId)
+                    logger.info(
+                      s"[p2p-probe] device=${peer.deviceName} decision=${DirectRoute.viaOf(ep)} endpoint=$ep " +
+                        s"probed=${usable.size} probeMs=$ms (concurrent, first-wins" +
+                        (if reprobe then ", F3 reprobe" else "") + ")"
+                    )
+                    P2pReachability.Decision(
+                      Some(ep),
+                      probed = usable.size,
+                      probeMs = ms,
+                      negativeHit = false,
+                      probeFailed = false
+                    )
+                  case None =>
+                    val n = reachLedger.noteFailure(peer.deviceId, addressKey, System.currentTimeMillis())
+                    logger.info(
+                      s"[p2p-probe] device=${peer.deviceName} decision=relay " +
+                        s"probed=${usable.size} probeMs=$ms (all timed out" +
+                        (if suppressedN > 0 then s", $suppressedN suppressed" else "") +
+                        s"; negative #$n renew=+${P2pProbePolicy.NegativeTtlBaseMs}ms rolling)"
+                    )
+                    P2pReachability.Decision(
+                      None,
+                      probed = usable.size,
+                      probeMs = ms,
+                      negativeHit = false,
+                      probeFailed = true,
+                      skipReason = "probe-unreachable"
+                    )
+                end match
+              }
     end match
   end resolveP2pEndpoint
 
@@ -2462,31 +2533,41 @@ class RemoteExecutor(
     budget: P2pPathDecision.ProbeBudget,
     kind: String = ""
   ): IO[Either[ToolError, String]] =
-    def attempt(n: Int, plan: RoutePlan): IO[Either[ToolError, String]] =
-      p2pExecute(peer, toolName, params, timeout, budget, plan).flatMap {
+    def attempt(n: Int, plan: RoutePlan, auditLine: Boolean): IO[Either[ToolError, String]] =
+      p2pExecute(peer, toolName, params, timeout, projectRoot, budget, plan, auditLine, kind).flatMap {
         case Right(result) => IO.pure(Right(result))
         case Left(err) if n < budget.maxRetries && isTransientError(err) =>
           val delay = (n + 1).seconds
           logger.info(s"Retrying ${peer.deviceName} in ${delay.toSeconds}s (attempt ${n + 1}/${budget.maxRetries})") *>
-            IO.sleep(delay) *> attempt(n + 1, plan)
+            IO.sleep(delay) *> attempt(n + 1, plan, auditLine = false)
         case Left(err) => IO.pure(Left(err))
       }
-    // T4：一次逻辑下发的审计行（在第一次网络尝试前落——重试是同一行下发，
-    // 不重复记行；下发本身失败也记，审计关心「试图驱动了哪台设备」）。
+    // T4：一次逻辑下发的审计行——重试是同一行下发，不重复记行；下发本身失败也记，
+    // 审计关心「试图驱动了哪台设备」。
+    // F4（direct-leg-recovery 批 2026-12-01）：行落点与口径见 [[p2pExecute]]（决策后、
+    // 尝试前）；本层只保留 plan-empty 这条「决策即旁路」的行（无网络尝试可谈）。
     DirectRoute.plan(peer.deviceName, p2pCandidates(peer)).flatMap { plan =>
-      // 审计的 `via` 仍是 "p2p"（分档信息在 `[route]` 行里；不改既有审计字段值域）。
-      auditDispatch(peer, toolName, params, projectRoot, "p2p", kind) *>
-        (if plan.isEmpty then
-           IO(DirectRoute.logPlan(peer.deviceName, plan)) *>
-             IO.pure(
-               Left(
-                 ToolError(
-                   s"Cannot reach ${peer.deviceName}: 直连档全部跳过（via=relay reasons=" +
-                     s"${plan.reasons.mkString(",")}；0ms，未付探测税）"
-                 )
-               )
-             )
-         else attempt(0, plan))
+      if plan.isEmpty then
+        auditDispatch(
+          peer,
+          toolName,
+          params,
+          projectRoot,
+          "p2p",
+          kind,
+          attempted = Some(false),
+          skipReason = "plan-empty"
+        ) *>
+          IO(DirectRoute.logPlan(peer.deviceName, plan)) *>
+          IO.pure(
+            Left(
+              ToolError(
+                s"Cannot reach ${peer.deviceName}: 直连档全部跳过（via=relay reasons=" +
+                  s"${plan.reasons.mkString(",")}；0ms，未付探测税）"
+              )
+            )
+          )
+      else attempt(0, plan, auditLine = true)
     }
 
   end p2pExecuteWithRetry
@@ -2568,8 +2649,11 @@ class RemoteExecutor(
 
         for result <-
             if skipP2p then
-              // Relay only — with cold-start retry for tunnel reconnection latency
-              relayWithColdStartRetry(client, peer, toolName, params, projectRoot, kind).flatMap {
+              // Relay only — with cold-start retry for tunnel reconnection latency.
+              // F4：relay 行带旁路原因（memory-relay = 上次 relay 成功的路径记忆仍新鲜；
+              // negative-cache = 近期真实 P2P 失败证据）。
+              val relaySkipReason = if memoryOpt.contains("relay") then "memory-relay" else "negative-cache"
+              relayWithColdStartRetry(client, peer, toolName, params, projectRoot, kind, relaySkipReason).flatMap {
                 case Right(output) =>
                   // 在线证据打断（条目 1）：relay 命令成功回包 = 该对端新鲜在线证据 ⇒
                   // 先记路径记忆，再清负缓存＋触发付费探测（fire-and-forget，零延迟增量）。
@@ -2592,7 +2676,7 @@ class RemoteExecutor(
                     logger.info(
                       s"P2P unavailable for ${peer.deviceName} (${err.message.take(80)}), falling back to relay"
                     ) *>
-                    relayWithColdStartRetry(client, peer, toolName, params, projectRoot, kind).flatMap {
+                    relayWithColdStartRetry(client, peer, toolName, params, projectRoot, kind, "p2p-failed").flatMap {
                       case Right(output) =>
                         // 在线证据打断（条目 1）：relay 兜底成功 = 新鲜在线证据（同上臂）。
                         recordPathMemory(peer, "relay") *> P2pReachability
@@ -2622,7 +2706,9 @@ class RemoteExecutor(
     params: JsonObject,
     projectRoot: String,
     via: String,
-    kind: String = ""
+    kind: String = "",
+    attempted: Option[Boolean] = None,
+    skipReason: String = ""
   ): IO[Unit] =
     neblinkService.identity
       .map(_.deviceId)
@@ -2635,21 +2721,31 @@ class RemoteExecutor(
           command = RelayExecAudit.summarizeParams(toolName, params),
           projectRoot = projectRoot,
           cwd = Option(System.getProperty("user.dir")).getOrElse(""),
-          kind = kind
+          kind = kind,
+          attempted = attempted,
+          skipReason = skipReason
         )
       )
       .handleErrorWith(e => logger.warn(s"relay-exec audit line skipped: ${e.getMessage}"))
 
-  /** relay 下发 + 审计（唯一 relay 出口——避免某条分支漏记）。 */
+  /**
+   * relay 下发 + 审计（唯一 relay 出口——避免某条分支漏记）。
+   *
+   * F4（direct-leg-recovery 批 2026-12-01）：relay 行恒 `attempted=false`（它不是直连
+   * 拨号的记录）+ `skipReason=relaySkipReason`（本派发为什么没落在直连上：
+   * `memory-relay` / `negative-cache` / `p2p-failed` / `race-with-p2p`）。缺省空串 =
+   * 不落键（旧行为逐字节一致，xfer 面照旧）。
+   */
   private def relayExecAudited(
     client: NeblinkClientPort,
     peer: PeerInfo,
     toolName: String,
     params: JsonObject,
     projectRoot: String,
-    kind: String = ""
+    kind: String = "",
+    relaySkipReason: String = ""
   ): IO[Either[String, String]] =
-    auditDispatch(peer, toolName, params, projectRoot, "relay", kind) *>
+    auditDispatch(peer, toolName, params, projectRoot, "relay", kind, attempted = Some(false), skipReason = relaySkipReason) *>
       client.relayExec(peer.deviceId, toolName, params)
 
   // ---- BUG 4: Relay cold-start retry ----
@@ -2667,9 +2763,10 @@ class RemoteExecutor(
     toolName: String,
     params: JsonObject,
     projectRoot: String,
-    kind: String = ""
+    kind: String = "",
+    relaySkipReason: String = ""
   ): IO[Either[String, String]] =
-    relayExecAudited(client, peer, toolName, params, projectRoot, kind).flatMap {
+    relayExecAudited(client, peer, toolName, params, projectRoot, kind, relaySkipReason).flatMap {
       case Right(output) => IO.pure(Right(output))
       case Left(err) =>
         // Cold start retry — relay tunnel might have just reconnected
@@ -2702,7 +2799,8 @@ class RemoteExecutor(
     val p2pIO: IO[Either[ToolError, String]] =
       p2pExecuteWithRetry(peer, toolName, params, timeout, projectRoot, budget, kind)
     val relayIO: IO[Either[ToolError, String]] =
-      relayExecAudited(client, peer, toolName, params, projectRoot, kind).map {
+      // F4：竞态臂的 relay 行带 race-with-p2p（该派发与 p2p 并发赛跑，中继是否承载由赛跑结果定）。
+      relayExecAudited(client, peer, toolName, params, projectRoot, kind, "race-with-p2p").map {
         case Right(output) => Right(output)
         case Left(err) => Left(ToolError(s"Relay failed: $err"))
       }
