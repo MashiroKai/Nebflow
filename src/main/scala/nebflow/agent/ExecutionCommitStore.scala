@@ -1695,7 +1695,25 @@ object ExecutionCommitStore:
         val channel =
           FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
         try
-          val lock = channel.tryLock()
+          // 热重启让渡窗（热重启恢复批 2026-12-01）：后继（--succeed 语境）的 Zone A
+          // 在旧实例仍存活时就要拿本锁——OS 文件锁随进程死亡释放，此时必然拿不到。
+          // 协议其余环节自洽（后继先写 readyToBind 回执 → 旧实例 C2/健康闸/优雅让渡
+          // → 旧死 → 端口交接），唯独这里需要「等旧死再进场」：后继语境下有界重试
+          // （90s，与 SuccessorGate.awaitHandover 同预算；旧 pid 死亡 = 锁释放信号）。
+          // 非后继启动零行为变化（拿不到即抛，单实例红线不动）。
+          @scala.annotation.tailrec
+          def acquireLock(deadlineMs: Long): java.nio.channels.FileLock =
+            val lock = channel.tryLock()
+            if lock != null then lock
+            else if System.currentTimeMillis() < deadlineMs then
+              Thread.sleep(250L)
+              acquireLock(deadlineMs)
+            else null
+          val lock = acquireLock(
+            if nebflow.core.hotrestart.SuccessorContext.get.isDefined then
+              System.currentTimeMillis() + 90_000L
+            else Long.MinValue // 非后继：不再重试，维持既有即时失败
+          )
           if lock == null then throw new IllegalStateException("authority already owned")
           try
             channel.force(true)
