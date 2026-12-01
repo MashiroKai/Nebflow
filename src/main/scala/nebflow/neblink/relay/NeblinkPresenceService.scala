@@ -1539,9 +1539,16 @@ final class NeblinkPresenceService(
   private[neblink] def updateLastPong(deviceId: String): Unit =
     val conn = connections.get(deviceId)
     if conn != null then conn.lastPong.set(System.currentTimeMillis())
+    // 在线证据打断（第 2 阶段条目 1，作者裁定 2026-12-01）：入站 pong = 该对端的
+    // 新鲜在线证据 ⇒ 立即清负缓存；（仅当确有清账）fire-and-forget 触发一次付费探测。
+    // 门控不放宽：只清账本。常态（无负证据）= 一次 map 读，零开销零日志。
+    P2pReachability.interruptIfNegative(deviceId).foreach(dispatcher.unsafeRunAndForget)
 
   /** Called by the WS listener when a data message arrives from a peer. */
-  private[neblink] def onDataReceived(payload: Json): Unit =
+  private[neblink] def onDataReceived(deviceId: String, payload: Json): Unit =
+    // 在线证据打断（第 2 阶段条目 1）：入站数据帧 = 新鲜在线证据（同 updateLastPong 口径；
+    // deviceId 由 listener 显式携带——连接本身就是按设备建立的，不从 payload 猜）。
+    P2pReachability.interruptIfNegative(deviceId).foreach(dispatcher.unsafeRunAndForget)
     // P6 诊断探针批（2026-10-14 步2 · 可观测性修复③）：logger.info 的 IO 在同步
     // Unit 语境被丢弃 ⇒ 「presence data frame from ws」从未输出。改用 infoSync。
     // ⚠ 冲突面：本文件在作者 4 件 WIP 内。
@@ -1966,10 +1973,13 @@ private final class PresenceWsListener(
               // Respond to server-side heartbeat
               try ws.sendText("""{"type":"pong"}""", true)
               catch case _: Exception => ()
+              // 对端发来的 ping 同样是入向帧（hblife 口径：任意入向帧刷新活性）⇒
+              // 走 updateLastPong 一并覆盖在线证据打断（条目 1）。
+              service.updateLastPong(peer.deviceId)
             case "data" =>
               // Forward data message to registered handlers
               val payload = json.hcursor.downField("payload").focus.getOrElse(Json.Null)
-              service.onDataReceived(payload)
+              service.onDataReceived(peer.deviceId, payload)
             case _ => ()
         case Left(_) => ()
     catch case _: Exception => ()

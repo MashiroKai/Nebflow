@@ -188,6 +188,36 @@ object P2pReachability:
   /** 进程内账本（`RemoteExecutor` 消费；spec 可 new 独立实例直测）。 */
   def current: P2pReachability = ledger
 
+  /**
+   * 在线证据打断的**探测臂**钩子：`RemoteExecutor` 构造时装配（按名册查端点 →
+   * 一次有界付费探测 → 胜则写路径记忆、负则重建负证据，各一行日志）。缺省 = no-op：
+   * 未装配（测试/非网关装配）时打断只清账本，下一次派发按既有门控自然付费探测——
+   * 语义仍对，只是少一次主动探。
+   */
+  private var interruptHandler: String => IO[Unit] = _ => IO.unit
+
+  /** 装配探测臂（RemoteExecutor 构造时调用；spec 注入记录桩；可重复装配＝后写覆盖）。 */
+  def registerInterruptHandler(h: String => IO[Unit]): Unit = interruptHandler = h
+
+  /**
+   * 同步语境守门（WS listener 线程 / 名册回调直调）：清账本是普通并发 map 读，
+   * **常态（无负证据）零开销**；仅当确有清账才返回探测臂 IO——同步语境的调用方
+   * 自行 fire-and-forget（如 `dispatcher.unsafeRunAndForget`）。
+   */
+  def interruptIfNegative(deviceId: String): Option[IO[Unit]] =
+    if current.interruptWithOnlineEvidence(deviceId) then Some(interruptHandler(deviceId)) else None
+
+  /**
+   * IO 语境组合面（三个证据点共用）：清账本 +（仅当确有清账）触发探测臂。
+   * 探测臂错误绝不外抛——证据通路不能反过来给调用方（relay 成功回包 / 名册推送）
+   * 制造失败。
+   */
+  def onlineEvidenceInterrupt(deviceId: String): IO[Unit] =
+    IO(interruptIfNegative(deviceId)).flatMap {
+      case Some(h) => h.handleErrorWith(_ => IO.unit)
+      case None    => IO.unit
+    }
+
 end P2pReachability
 
 /**
@@ -199,6 +229,7 @@ final class P2pReachability:
   private val failures = new java.util.concurrent.ConcurrentHashMap[String, P2pReachability.Failure]()
   private val probeCount = new java.util.concurrent.atomic.AtomicLong(0L)
   private val skipCount = new java.util.concurrent.atomic.AtomicLong(0L)
+  private val interrupts = new java.util.concurrent.atomic.AtomicLong(0L)
 
   /** 负证据剩余窗口（ms）；`None` = 无负证据或已过期（\>0 才旁路）。 */
   def negativeRemainingMs(deviceId: String, addressKey: String, nowMs: Long): Option[Long] =
@@ -245,6 +276,25 @@ final class P2pReachability:
   def invalidate(deviceId: String): Unit =
     failures.remove(deviceId)
     ()
+
+  /**
+   * 在线证据打断（第 2 阶段条目 1，作者裁定 2026-12-01）：任何来自该对端的新鲜在线证据
+   * （presence 入站帧 / relay 命令成功回包 / 名册在线翻转）⇒ **立即清掉该设备的负缓存**。
+   *
+   * 门控不放宽：只清账本，`negativeWindowMs` 曲线/阈值/[[shouldSkip]] 判据一字不动——
+   * 打断的唯一语义是「确凿的在线证据压过历史的失败证据」；清掉后下一次派发照既有门控
+   * 重新付费探测（或由接线点经 [[P2pReachability.onlineEvidenceInterrupt]] 主动付一次）。
+   *
+   * 返回 true = 确有负证据被清（调用方据此触发付费探测并打一行日志）；常态（无负证据）
+   * = 一次 map 读，零开销、零日志、零探测。
+   */
+  def interruptWithOnlineEvidence(deviceId: String): Boolean =
+    val cleared = Option(failures.remove(deviceId)).isDefined
+    if cleared then interrupts.incrementAndGet()
+    cleared
+
+  /** 读数面：累计「确有清账」的打断次数（报告取数用；空打断不计）。 */
+  def interruptCount: Long = interrupts.get()
 
   /** 读数面（报告取数用）：当前负证据条目数 / 累计探测次数 / 累计旁路次数。 */
   def stats: (Int, Long, Long) = (failures.size, probeCount.get(), skipCount.get())
