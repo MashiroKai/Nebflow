@@ -2120,15 +2120,16 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 }
 
 /* ---------- Duration Badge (pill style) ---------- */
+/* chatmeta 批（2026-12-01 作者令「灰色的框去掉，好丑」）：footer 元信息行退役
+   pill 底——去 background/box-shadow/内距/圆角，改无底色细行；时间与动作图标
+   保持常显可点（桌面=手机一致，不改悬停显隐）。四会话统一基座一处生效。 */
 .duration-badge {
   display: inline-flex;
   align-items: center;
   gap: var(--ds-space-1h);
   margin-top: var(--ds-space-1);
-  padding: var(--ds-space-half) var(--ds-space-2) var(--ds-space-half) var(--ds-space-1h);
-  background: var(--color-surface);
-  border-radius: var(--ds-radius-chip);
-  box-shadow: 0px 0px 0px 1px rgba(0,0,0,0.04), 0px 1px 3px rgba(0,0,0,0.03);
+  background: transparent;
+  box-shadow: none;
   user-select: none;
   width: fit-content;
 }

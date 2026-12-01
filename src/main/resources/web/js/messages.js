@@ -7,7 +7,7 @@ import { fmBubbleRowClass } from './chatUi.js';
 import { bindComposerDrop } from './input/pasteDrop.js';
 // 消息条目统一批 2026-11-18：气泡节点 / 附件区 / footer 基座 / 叠卡 footer 分态
 // 四条腿的基座单点（chatItem.js）——本文件只给字段与排列变体。
-import { messageFooter, messageBubbleNode, attachmentArea, stackGroupFooter, stackCardFooter } from './chatItem.js';
+import { messageFooter, messageBubbleNode, attachmentArea, stackGroupFooter, stackCardFooter, resolveLineFooterPlan } from './chatItem.js';
 // bubble-side-color 批（2026-11-06）：气泡归属方判定/类名工厂单点（收编前本处
 // 直接拼 `bubble ${out ? 'user' : 'peer'}`，归属方语义散在模板串里）。
 import { bubbleClass, bubbleSideOfOutgoing } from './bubbleSide.js';
@@ -3661,7 +3661,18 @@ export function bubbleEl(m, conv) {
   // 文本/引用）⇒ 泡不渲染（卡区就是消息面）；无附件的空正文消息照旧渲染泡（既有
   // 形态零变化）。行内序：sender → 泡 → 附件组 → meta。
   const attGroup = fillBubble(bubble, m, conv);
-  if (bubble.childElementCount > 0 || !attGroup) wrap.appendChild(bubble);
+  const bubbleVisible = bubble.childElementCount > 0 || !attGroup;
+  if (bubbleVisible) wrap.appendChild(bubble);
+  // 行 footer 归属裁定（chatmeta 批 2026-12-01 作者令「每个可见行恰好一个 footer；
+  // 叠卡共用一枚；无内容行零 footer」）：组 footer 在场 ⇒ 组 footer 即该行唯一
+  // footer（时间/动作并入，meta 退场）；无可见内容 ⇒ 双双退场（禁孤儿 footer）。
+  const gf = attGroup ? /** @type {any} */ (attGroup).nfStackGroupFooter : null;
+  const lineFooterPlan = resolveLineFooterPlan({
+    bubbleVisible,
+    hasAttGroup: !!attGroup,
+    attGroupChildren: attGroup ? attGroup.childElementCount : 0,
+    hasGroupFooter: !!gf,
+  });
   if (attGroup) {
     wrap.appendChild(attGroup);
     // 卡区加宽标记（叠卡盒 220 + 扇形出画 + 「展开 N」角标 ≈ 350px > 行 78% 上限）：
@@ -3670,8 +3681,7 @@ export function bubbleEl(m, conv) {
     // 叠卡 footer 分态（消息条目统一批 2026-11-18）：合起态**整组** footer 在场；
     // 展开态退场（每卡自己的 footer 承担）。态机唯一 = 叠卡组件派发的
     // NF_POP_EXPANDED 事件，本处只听不另判。
-    const gf = /** @type {any} */ (attGroup).nfStackGroupFooter;
-    if (gf) {
+    if (gf && lineFooterPlan.appendGroupFooter) {
       wrap.appendChild(gf);
       attGroup.addEventListener(EVENTS.NF_POP_EXPANDED, (e) => {
         const d = /** @type {CustomEvent} */ (e).detail;
@@ -3784,7 +3794,16 @@ export function bubbleEl(m, conv) {
     actions,
   });
 
-  wrap.appendChild(meta);
+  // 行 footer 落位（chatmeta 批归属裁定）：组 footer 在场 ⇒ 时间/动作并入组 footer
+  // （meta 本体退场，整组只在最下方一枚）；否则 meta = 该行唯一 footer。
+  if (lineFooterPlan.mergeMetaIntoGroupFooter && gf) {
+    const timeEl = meta.querySelector('.duration-badge-time');
+    if (timeEl && !gf.querySelector('.duration-badge-time')) gf.appendChild(timeEl);
+    gf.appendChild(el('span', 'duration-badge-divider fm-msg-divider'));
+    gf.appendChild(actions);
+  } else if (lineFooterPlan.appendMeta) {
+    wrap.appendChild(meta);
+  }
   // 多选态下新到/新渲染的消息也带勾选面（与既有节点同一条 `attachCheck`）。
   if (selectionMode) attachCheck(wrap);
   return wrap;

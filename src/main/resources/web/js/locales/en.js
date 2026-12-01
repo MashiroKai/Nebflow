@@ -510,6 +510,7 @@ export default {
   'chat.quoteLimitReached': 'At most {n} messages can be quoted at once',
   // ── msgchip batch (msg-token short-name quote, author order 2026-11-01): new keys ──
   'chat.msgTokenChipHint': 'View original message',
+  'chat.msgTokenUnresolved': 'Unresolved quote',
   'chat.msgTokenPopTitle': 'Original message',
   'chat.msgTokenUnreachable': 'Original message unavailable',
   'chat.msgTokenLoading': 'Loading…',

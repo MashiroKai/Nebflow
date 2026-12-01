@@ -568,6 +568,13 @@ const RE_TODO_RESTORE = /TODOBLOCK(\d+)END/g;
 const RE_MSG_TOKEN_NAMED = /^\{\{msg:([0-9a-f]{8})-(\d{6})\|([^{}\n|]{1,40})\}\}$/;
 const RE_MSG_TOKEN_BARE = /^\{\{msg:([0-9a-f]{8})-(\d{6})\}\}$/;
 const RE_MSG_TOKEN_ANY = /\{\{msg(?::(?:[^{}]|\{[^{}]*\})*|\|[^{}\n]*)\}\}/g;
+// chatmeta 批（2026-12-01 作者令）：投递面兜底残牌标记——发送方把引擎投递腿的
+// `[引用未能解析：{{msg:…}}] 原因：…` 原文回显进消息时，整段收进一枚弱化小牌
+// （牌面 = chat.msgTokenUnresolved），**绝不原样露出花括号文本与兜底原因长文**。
+// 判据 = 标记位置+形态（方括号包裹 + 内含 {{msg 牌形；「原因：」尾注可缺席），
+// 作者自己写的叙述性文字（方括号内无牌形）不受影响。标签形态同样受理
+// （unresolved quote / reason:，见游戏本地化注释）。
+const RE_UNRESOLVED_QUOTE = /\[(?:引用未能解析|unresolved\s+quote)[^\]\n]*\{\{msg(?::[^{}\n]*|\|[^{}\n]*)\}\}[^\]\n]*\][ \t]*(?:原因：[^\n]*|reason:[^\n]*)?/gi;
 const RE_MSGTOKEN_RESTORE = /MSGTOKENBLOCK(\d+)END/g;
 const RE_IMG_TAG = /<img\b(?![^>]*\bclass=)/g;
 // mermaid-md batch: marked v12 emits fenced ```mermaid exactly as this shape
@@ -982,7 +989,13 @@ function _transformHumanFace(html, humanStream) {
  * 行内代码里的牌是代码内容，保持字面。store 缺席（理论不可达，防御）= 原样返回。
  */
 function protectMsgTokens(seg, store) {
-  if (!store || seg.indexOf('{{msg') === -1) return seg;
+  if (!store || (seg.indexOf('{{msg') === -1 && seg.indexOf('引用未能解析') === -1 && !/unresolved\s+quote/i.test(seg))) return seg;
+  // 残牌标记先收敛（chatmeta 批）：整段 `[引用未能解析：{{msg:…}}] 原因：…` → 一枚
+  // 弱化小牌占位符；内层坏牌不再单独出牌（避免同段双牌）。
+  seg = seg.replace(RE_UNRESOLVED_QUOTE, () => {
+    store.push({ invalid: true, name: t('chat.msgTokenUnresolved') });
+    return `MSGTOKENBLOCK${store.length - 1}END`;
+  });
   return seg.replace(RE_MSG_TOKEN_ANY, (m) => {
     const exact = RE_MSG_TOKEN_NAMED.exec(m);
     if (exact) {
