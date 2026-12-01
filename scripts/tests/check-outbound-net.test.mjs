@@ -46,7 +46,7 @@ test('① 闸外文件命中 ⇒ 红且点名该文件与形态', () => {
   try {
     const r = gate(fx.root);
     assert.equal(r.code, 1, r.output);
-    assert.match(r.output, /nebflow\/foo\/Tool\.scala:3　HttpClient\.newBuilder/);
+    assert.match(r.output, /nebflow\/foo\/Tool\.scala:3\u3000HttpClient\.newBuilder/);
     assert.match(r.output, /迁进 nebflow\/net\/，或按清零时点入豁免清单/);
   } finally { fx.dispose(); }
 });
@@ -175,7 +175,7 @@ test('⑥b 回归钉：四连引号收尾的三引号串之后的真实构造 �
   try {
     const r = gate(fx.root);
     assert.equal(r.code, 1, r.output);
-    assert.match(r.output, /Regex\.scala:5　HttpClient\.newBuilder/);
+    assert.match(r.output, /Regex\.scala:5\u3000HttpClient\.newBuilder/);
     assert.doesNotMatch(r.output, /Regex\.scala:3/); // 三引号串本身不产生命中
   } finally { fx.dispose(); }
 });
@@ -194,7 +194,7 @@ test('⑥c 插值串：字面不计数、${} 内构造计数', () => {
   try {
     const r = gate(fx.root);
     assert.equal(r.code, 1, r.output);
-    assert.match(r.output, /Interp\.scala:4　HttpClient\.newBuilder/);
+    assert.match(r.output, /Interp\.scala:4\u3000HttpClient\.newBuilder/);
     assert.doesNotMatch(r.output, /Interp\.scala:3/);
   } finally { fx.dispose(); }
 });

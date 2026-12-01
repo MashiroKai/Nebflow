@@ -369,7 +369,12 @@ export const CHECKS = [
     ['js-types', 'check-js-types'], ['ime', 'check-ime-guard'],
     ['component-contract', 'check-component-contract'], ['takeover-identify', 'check-takeover-identify'],
     ['design-spec', 'check-design-spec-sync'], ['prompt-source', 'check-prompt-single-source'],
-    ['prompt-imports', 'check-prompt-catalog-imports'], ['provider-models', 'check-provider-modellist'],
+    ['prompt-imports', 'check-prompt-catalog-imports'],
+    // 统一出站网络层 阶段 0a（2026-12-01）：出站连接构造面静态闸——命中只许在
+    // nebflow/net/，其余走具名豁免清单（棘轮：陈旧豁免项同判红）。独立脚本路线
+    // （scala-layers 边收集只认 nebflow.* import，不覆盖本语义）；判据与豁免台账
+    // 见 scripts/check-outbound-net.mjs 头注。
+    ['outbound-net', 'check-outbound-net'], ['provider-models', 'check-provider-modellist'],
     ['local-coupling', 'check-local-coupling'], ['tag-format', 'check-tag-format'],
     ['evidence-manifests', 'check-evidence-manifests'], ['scala-layers', 'check-scala-layers'],
     ['dispatcher-seal', 'check-dispatcher-seal'],
