@@ -64,6 +64,21 @@ class RecallCommandSpec extends FunSuite:
     assert(sub.params.find(_.name == "n").flatMap(_.short).contains('n'), "-n 短旗")
   }
 
+  test("解析面：旗标后随检索词不得被吞（parseArgs isFlag 语义；框架级缺陷回归钉）") {
+    val parsed = CliRouter.parseArgs(List("--readonly", "聚变堆"), sub.params)
+    parsed match
+      case Right((named, positional)) =>
+        assertEquals(named.get("readonly"), Some("true"), "isFlag 参数必须取 true，不得吞后随 token 当值")
+        assertEquals(positional, List("聚变堆"), "检索词必须落位置参数")
+      case Left(err) => fail(s"parse 失败: $err")
+    // 值参不受影响：-n 5 仍取值
+    CliRouter.parseArgs(List("-n", "5", "聚变堆"), sub.params) match
+      case Right((named, positional)) =>
+        assertEquals(named.get("n"), Some("5"))
+        assertEquals(positional, List("聚变堆"))
+      case Left(err) => fail(s"parse 失败: $err")
+  }
+
   // ── 检索 / 索引主流程 ───────────────────────────────────────────────────
 
   test("--update：增量索引输出 indexed 计数行") {

@@ -227,17 +227,29 @@ object CliRouter:
       if arg.startsWith("--") then
         val name = arg.stripPrefix("--")
         if !paramNames.contains(name) then unknown = Some(arg)
-        else if i + 1 < args.length && !args(i + 1).startsWith("-") then
-          named(name) = args(i + 1)
-          i += 2
         else
-          named(name) = "true"
-          i += 1
+          // isFlag 参数永不取值（2026-12-01 recall 批框架缺陷修复）：旗标后随
+          // 位置数据（`stand recall --readonly "词"`）旧解析会把数据吞成旗标的
+          // 值、位置面变空——旗标语义 = 布尔，取值仅属值参。
+          val isFlag = params.find(_.name == name).exists(_.isFlag)
+          if isFlag then
+            named(name) = "true"
+            i += 1
+          else if i + 1 < args.length && !args(i + 1).startsWith("-") then
+            named(name) = args(i + 1)
+            i += 2
+          else
+            named(name) = "true"
+            i += 1
       else if arg.startsWith("-") && arg.length == 2 then
         val shortKey = arg.substring(1)
         shortMap.get(shortKey) match
           case Some(longName) =>
-            if i + 1 < args.length && !args(i + 1).startsWith("-") then
+            val isFlag = params.find(_.name == longName).exists(_.isFlag)
+            if isFlag then
+              named(longName) = "true"
+              i += 1
+            else if i + 1 < args.length && !args(i + 1).startsWith("-") then
               named(longName) = args(i + 1)
               i += 2
             else
