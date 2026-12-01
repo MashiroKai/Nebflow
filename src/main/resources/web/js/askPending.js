@@ -66,12 +66,93 @@
 //   挂出全部自动跟上；两处渲染只在**归属签名变化**时才重建（防抖环）。
 
 import { t } from './i18n.js';
-import { findViewBySessionId, activeView } from './chatView.js';
+import { findViewBySessionId, activeView, chatViews } from './chatView.js';
 import { isRootNamed, rootDisplayName, agentDisplayName, ROOT_AGENT_KEY } from './rootName.js';
 import { EVENTS } from './events.js';
 
 /** requestId → { requestId, sessionId, agentName, project, nodeName, summary, ts } */
 const pending = new Map();
+
+// ── permcard 批（2026-12-01，#3619）：卡片终态的权威读点 ─────────────────────
+// `authorityRids` = 引擎 hub 当前**全 kinds** pending 的 rid 集（AskUser +
+// McpPermission + Permission；kinds 集由引擎 snapshotFrames 决定）。bar 待办镜像
+// `pending` 只登记 askUser / mcpPermission（既有口径不变——权限卡的用户面信号走
+// 待办收件箱 perm- 镜像，本批不扩条），但「这张卡是否还挂着」的对账需要全 kinds。
+// `isAskCertainlyClosed` 是唯一读点：
+//   · 从未拿到过快照（authoritySynced=false）⇒ false（权威缺席不是关闭证据，不猜）；
+//   · rid 在快照集里 / 来自权威衍生的重放帧 ⇒ false（活着）；
+//   · rid 不在，但快照之后有**活帧**（liveAfterSnapshot）⇒ false（活帧晚于查询，
+//     权威还没见过它——与镜像同步的 race 闸同口径）；
+//   · 其余 ⇒ true（权威说它没了 ⇒ 已关闭：超时撤回 / 来源死亡 / 已答）。
+const authorityRids = new Set();
+let authoritySynced = false;
+let lastSnapshotAppliedAt = 0;
+const liveAfterSnapshot = new Map();
+// permcard 批（#3619 续）：权限卡的 rid 集 + 快照是否覆盖 Permission kind。
+// `permissionCovered` 来自快照信封的 `covers` 键（引擎 InteractionHub.snapshotCovers
+// 单点下发）：新引擎的权威面含 Permission kind ⇒ 权威缺席 = 槽位已收口，可下
+// 「已关闭」结论；旧引擎的快照里根本没有 Permission 条目（covers 缺该 kind）⇒
+// 权威**没说过话**，权限卡一律不下「已关闭」结论——否则重连/5min 节拍的快照会把
+// 活权限卡误锁（升级不劣化线：旧后端上行为与现状逐字节一致）。
+const permissionRids = new Set();
+let permissionCovered = false;
+
+/** 活帧登记（快照后到达的首发帧——权威可能还没见过它）。 */
+function markLiveAfterSnapshot(requestId) {
+  if (!requestId || !authoritySynced) return;
+  liveAfterSnapshot.set(requestId, Date.now());
+}
+
+/**
+ * 权威对账读点：该 requestId 的卡是否**确定已关闭**（引擎侧槽位已不在）。
+ * 只在拿到过至少一次全局快照后才肯下「关闭」结论；权限卡在快照缺失时一律按
+ * 现状渲染（不猜）。供三处消费：历史重放重建闸（historyReplay）、卡上点击闸
+ * （chat.js renderPermissionPrompt）、快照清扫（closeStaleAskCards）。
+ */
+export function isAskCertainlyClosed(requestId) {
+  if (!requestId || !authoritySynced) return false;
+  if (authorityRids.has(requestId)) return false;
+  // 权威面不覆盖 Permission kind（旧引擎快照）⇒ 权威对权限卡缺席不构成关闭证据。
+  if (permissionRids.has(requestId) && !permissionCovered) return false;
+  const liveTs = liveAfterSnapshot.get(requestId);
+  if (typeof liveTs === 'number' && liveTs > lastSnapshotAppliedAt) return false;
+  return true;
+}
+
+/** 快照清扫：把「权威已收口、DOM 里还挂着可操作」的卡锁进超时终态。
+ *  覆盖错过关卡帧的端（移动端后台挂起、WS 半开）——既有 live close 腿只在帧
+ *  到达当时起作用；本腿在下一个快照节拍（重连 / 页面重新可见 ≤60s / 5min 节拍）
+ *  把残留的可点卡补锁成「已超时关闭，未执行」。返回清扫张数（测试缝）。 */
+export function closeStaleAskCards() {
+  const d = doc();
+  if (!d || !authoritySynced) return 0;
+  let closed = 0;
+  d.querySelectorAll('.option-box[data-request-id]').forEach(box => {
+    if (box.querySelector('.option-answer')) return; // 已终态（已答 / 已锁）
+    const rid = box.dataset.requestId;
+    if (!rid || !isAskCertainlyClosed(rid)) return;
+    const sid = sessionIdOfCard(box);
+    const note = t('askUser.timeoutClosed');
+    if (typeof cardCloser === 'function') cardCloser(sid, rid, note);
+    else {
+      import('./chat.js').then(m => {
+        if (typeof m.closeAskUserCard === 'function') m.closeAskUserCard(sid, rid, note);
+      }).catch(() => { /* 无卡宿主（夹具）⇒ 无可锁之卡 */ });
+    }
+    closed += 1;
+  });
+  return closed;
+}
+
+/** 卡所属视图的 sessionId（chatViews 注册表反查；兜底活动视图）。 */
+function sessionIdOfCard(box) {
+  for (const view of Object.values(chatViews)) {
+    if (view && view.mounted && view.dom && view.dom.chat && view.dom.chat.contains(box)) {
+      return view.sessionId || (activeView && activeView.sessionId) || '';
+    }
+  }
+  return (activeView && activeView.sessionId) || '';
+}
 
 /** requestId of the last card the user was sent to (bar row / badge / auto
  *  advance) — the anchor for "next". null = nothing focused yet ⇒ "next"
@@ -171,10 +252,25 @@ function toEntry(msg) {
  *  both carry the same payload; replay is idempotent by requestId). */
 export function notePendingAsk(msg) {
   if (!msg || !msg.requestId) return;
+  // permcard 批：权威衍生帧（重放 / 快照）= hub 槽位在场的直接证据 ⇒ 登记进
+  // 权威集；首发活帧 = 快照后到达 ⇒ 挂 race 闸（见 isAskCertainlyClosed）。
+  if (msg.replayed || msg.replaces) authorityRids.add(msg.requestId);
+  else markLiveAfterSnapshot(msg.requestId);
   pending.set(msg.requestId, toEntry(msg));
   ensureAskObserver();
   renderBar();
   schedulePlacementRerender();
+}
+
+/** permcard 批：权限卡帧的**登记腿**（main.js askPermission 处理器调用）。
+ *  权限卡不进 bar 待办镜像（既有口径），但其 rid 必须进同一权威面：重放帧
+ *  （replayed/replaces）= 槽位在场 ⇒ authorityRids.add；首发活帧 ⇒ race 闸。
+ *  不登记的后果 = 下一次快照清扫把**活权限卡**误锁（权威集缺它的 rid）。 */
+export function notePermissionAskSeen(msg) {
+  if (!msg || !msg.requestId) return;
+  if (msg.replayed || msg.replaces) authorityRids.add(msg.requestId);
+  else markLiveAfterSnapshot(msg.requestId);
+  permissionRids.add(msg.requestId);
 }
 
 /** Remove on terminal resolution: answered (the card's own confirm/cancel
@@ -218,12 +314,23 @@ export function removePendingAsk(requestId) {
  *  replay exists because the hub knew the slot, so absence here means the slot
  *  closed after the replay was built (its close frame lost/raced) — the
  *  authority has spoken, retire it (修复批 2026-10-25「待答徽章常显」). */
-export function applyPendingAskSnapshot(asks, since) {
+export function applyPendingAskSnapshot(asks, since, covers) {
   const incoming = new Map();
+  // permcard 批：快照帧 = 全 kinds 权威面（AskUser / McpPermission / Permission，
+  // 引擎 snapshotFrames 决定）——bar 镜像只登记 askUser / mcpPermission（既有口径
+  // 不变），Permission 的 rid 只进权威集（isAskCertainlyClosed 的判定面）。
+  const barEligible = msg => msg && msg.type !== 'askPermission';
+  // 信封 `covers` 键（引擎 snapshotCovers）：本快照权威面覆盖哪些 kind。旧引擎
+  // 不发该键 / 不含 askPermission ⇒ 权威对权限卡沉默（见 isAskCertainlyClosed）。
+  permissionCovered = Array.isArray(covers) && covers.includes('askPermission');
   for (const msg of Array.isArray(asks) ? asks : []) {
     if (!msg || !msg.requestId) continue;
-    incoming.set(msg.requestId, toEntry(msg));
+    incoming.set(msg.requestId, msg);
   }
+  authorityRids.clear();
+  for (const [rid] of incoming) authorityRids.add(rid);
+  authoritySynced = true;
+  lastSnapshotAppliedAt = Date.now();
   const raced = typeof since === 'number' ? since : lastSnapshotSince;
   for (const [rid, entry] of [...pending]) {
     if (incoming.has(rid)) continue;
@@ -231,7 +338,9 @@ export function applyPendingAskSnapshot(asks, since) {
     pending.delete(rid);
     if (lastFocusedRequestId === rid) lastFocusedRequestId = null;
   }
-  for (const [rid, entry] of incoming) pending.set(rid, entry);
+  for (const [rid, msg] of incoming) {
+    if (barEligible(msg)) pending.set(rid, toEntry(msg));
+  }
   if (pending.size === 0) dropAskObserver(); else ensureAskObserver();
   renderBar();
   schedulePlacementRerender();

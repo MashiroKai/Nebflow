@@ -30,7 +30,7 @@ import { saveFileBlob, notifyLanding } from './downloadSave.js';
 // msgchip-provenance 批（2026-11-01）：渠道/平台来源注记剥离单点（牌窗与气泡共用）。
 import { stripChannelProvenance } from './channelProvenance.js';
 import { sendWs, onMessage } from './ws.js';
-import { askSourceParts, removePendingAsk, askAnswerFrame, cancelAskFrame, notifyAskPlacement } from './askPending.js';
+import { askSourceParts, removePendingAsk, askAnswerFrame, cancelAskFrame, notifyAskPlacement, isAskCertainlyClosed } from './askPending.js';
 import { renderRefBlock, normalizeTaskRef, parseTaskReturnText, buildTaskRefLine } from './reference.js';
 // 附件面单源组件（社交同标准批 2026-11-30）：主会话附件条 / AskUser 卡附件区 /
 // 消息窗三面 composer 预发送条消费同一实现（js/chat/attachmentFace.js，纯 DOM 叶子）。
@@ -4122,6 +4122,15 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     otherAttach: false
   }];
   const cardBox = showOptions(bubble, items, (answers) => {
+    // permcard 批（2026-12-01，#3619）：点击闸（终局兜底；正常路径 = 快照清扫已先行
+    // 把死卡锁掉）。请求已超时/撤回（权威集判定）⇒ 不发帧、不摘行：就地锁卡 + 明确
+    // 反馈——「点了没反应 / 行凭空消失」都是静默吞掉点击的缺陷族。
+    if (requestId && isAskCertainlyClosed(requestId)) {
+      closeAskUserCard(targetSid, requestId, t('askUser.timeoutClosed'));
+      window.__showToast?.(t('askUser.timeoutClosed'), 'error');
+      window.dispatchEvent(new CustomEvent('session-attention', { detail: { sessionId: targetSid, attention: false } }));
+      return;
+    }
     // approved only on Allow or the upgrade option (Other/custom text stays
     // non-approving, same as the pre-escalation semantics).
     const approved = answers[0] === allowLabel || (upgradeLabel !== null && answers[0] === upgradeLabel);
@@ -4150,6 +4159,14 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     row.remove();
     window.dispatchEvent(new CustomEvent('session-attention', { detail: { sessionId: targetSid, attention: false } }));
   }, t('chat.confirm'), () => {
+    // permcard 批（2026-12-01，#3619）：拒绝腿同一点击闸——超时/撤回的死卡点了拒绝
+    // 同样不发帧、不摘行，锁卡 + 明确反馈。
+    if (requestId && isAskCertainlyClosed(requestId)) {
+      closeAskUserCard(targetSid, requestId, t('askUser.timeoutClosed'));
+      window.__showToast?.(t('askUser.timeoutClosed'), 'error');
+      window.dispatchEvent(new CustomEvent('session-attention', { detail: { sessionId: targetSid, attention: false } }));
+      return;
+    }
     if (state.ws && state.ws.readyState === WebSocket.OPEN) {
       state.ws.send(JSON.stringify({ type: 'permissionAnswer', sessionId: targetSid, approved: false, ...(requestId && { requestId }) }));
     }
