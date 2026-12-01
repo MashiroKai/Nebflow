@@ -37,14 +37,23 @@ export function mainBubbleClass(role, extra = '') {
   return `bubble ${role}${extra ? ' ' + extra : ''}`;
 }
 
-// D1: Ask's glass bubble is intentionally distinct from the standard bubble.
+// D1: Ask bubbles were a glass face until canvas-ask-glass (author 2026-12-01:
+// 「背景毛玻璃，消息不透明，输入框毛玻璃」) — the glass membership moved to the
+// panel (.ask-dock); bubbles are now the opaque surface face, so they no longer
+// carry the .nf-glass utility class (the class would re-apply the shared glass
+// material + hover face).
+// Second order the same day (19:3x, 「修改一下 让 ask 输入框也不透明」): the ask
+// input row joins the bubbles — opaque surface face, .nf-glass dropped too (same
+// reason: the class would re-apply glass, including the hover glass face).
 export function askBubbleClass(role) {
-  return 'ask-bub nf-glass ' + (role === 'user' ? 'user' : 'ai');
+  return 'ask-bub ' + (role === 'user' ? 'user' : 'ai');
 }
 
 // D2: shell geometry stays surface-owned; the material is the common token class.
+// ask 输入条材质声明 = glass.css `.ask-input` 专属块（--color-surface 实底，
+// 边/影照旧）；messages 输入条仍是玻璃成员（挂 .nf-glass 不变）。
 export function chatComposerClass(surface) {
-  if (surface === 'ask') return 'ask-input nf-glass';
+  if (surface === 'ask') return 'ask-input';
   if (surface === 'messages') return 'fm-input-bar nf-glass';
   throw new Error('Unknown chat composer surface');
 }

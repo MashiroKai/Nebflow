@@ -3708,9 +3708,11 @@ body.mobile-layer .note-dock {
   --note-seed-x0: calc(-1 * (var(--ask-fab-size) + var(--ds-space-2) + (16px - var(--ask-fab-gap))));
 }
 /* Ask's morph seed shares the dock's 12px anchor, while its FAB uses 16px.
-   Offset only the closed seed, preserving the expanded panel's alignment. */
+   Offset only the closed seed, preserving the expanded panel's alignment.
+   canvas-ask-glass 批：面板卡内距（--ask-dock-pad，定义在 ask.css :root）两轴
+   各 +pad 补偿 —— 种子自然位随卡内距内收，落点须保持改前值（fab 圆心）。 */
 body.mobile-layer .ask-dock.closed .ask-input {
-  transform: translate(calc(var(--ask-fab-gap) - 16px), calc(10px + var(--ask-seed-size)));
+  transform: translate(calc(var(--ask-fab-gap) - 16px + var(--ask-dock-pad)), calc(10px + var(--ask-seed-size) + var(--ask-dock-pad)));
 }
 /* ── 建群面板（统一面板批 2026-11-06）：顶栏返回圆钮 / 右下悬浮加号 = 手机 48 档 ──
    尺寸档与页面壳返回钮 `.mobile-back-btn`、手机 `.ask-fab` 同一档

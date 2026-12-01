@@ -187,7 +187,10 @@ const requirements = [
   ['js/main.js', /from '\.\/chatSearch\.js'/, /^import '\.\/chatMount\.js';$/m],
   ['js/chatMount.js', /composer\(\{ variant: 'main', mount: composerMount \}\)/, /searchShell\(\{ mount: searchMount \}\)/, /data-chatui-mount/],
   ['js/chat.js', /mainBubbleClass\('user'/, /mainBubbleClass\('ai'\)/],
-  ['js/chatUi.js', /'ask-bub nf-glass '/, /'ask-input nf-glass'/, /'fm-input-bar nf-glass'/, /'fm-msg-bubble '/, /MAIN_COMPOSER_SHELL/, /SEARCH_SHELL/],
+  // canvas-ask-glass 批 2026-12-01（一令「背景毛玻璃，消息不透明，输入框毛玻璃」 +
+  // 二令 19:3x「修改一下 让 ask 输入框也不透明」）：气泡与 ask 输入条都出玻璃册
+  // （不透明 surface 面，工厂不再挂 .nf-glass），messages 输入条仍挂 —— 锚随工厂改。
+  ['js/chatUi.js', /return 'ask-bub ' \+/, /return 'ask-input';/, /'fm-input-bar nf-glass'/, /'fm-msg-bubble '/, /MAIN_COMPOSER_SHELL/, /SEARCH_SHELL/],
 ];
 for (const [path, ...patterns] of requirements) {
   const text = read(path);
