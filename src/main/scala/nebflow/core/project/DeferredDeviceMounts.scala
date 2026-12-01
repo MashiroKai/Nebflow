@@ -175,9 +175,18 @@ object DeferredDeviceMounts:
                 if resolvable.isEmpty then IO.unit
                 else
                   // claim 原子摘除：并发/重复事件只有一个赢家真正试挂（幂等第一道）。
-                  pendingRef.modify(m => (m -- resolvable.keySet, resolvable)).flatMap { claimed =>
-                    claimed.toList.traverse_ { case (name, p) => retryOne(w, name, p) }
-                  }
+                  // 🔴 claimed 必须是「modify 时点上 m 里真实在场并被摘走」的子集——
+                  // 两个并发 sweep 都可能在对方 claim 前读到同一份 pending，返回
+                  // 预捕快照会让双方都以为自己拿到了条目（全量套件并发负载下实测
+                  // 双挂：obtained List("dostel","dostel")，DeferredDeviceMountsSpec ③）。
+                  pendingRef
+                    .modify { m =>
+                      val claimed = resolvable.filter { case (k, _) => m.contains(k) }
+                      (m -- claimed.keySet, claimed)
+                    }
+                    .flatMap { claimed =>
+                      claimed.toList.traverse_ { case (name, p) => retryOne(w, name, p) }
+                    }
             }
         }
     }
