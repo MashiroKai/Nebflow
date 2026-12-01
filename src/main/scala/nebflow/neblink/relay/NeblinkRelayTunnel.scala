@@ -131,6 +131,24 @@ final class NeblinkRelayTunnel(
   private[neblink] val lastPingSentAt = new AtomicLong(System.currentTimeMillis())
   private var heartbeat: Option[ScheduledExecutorService] = None
 
+  // ===== conn-event（linkdiag 第 1 阶段 2026-12-01）：隧道腿结构化连接日志的读数 =====
+  // 只做观测面，不参与任何判死/重连决策（ConnectionEventLog 的纪律）。
+  private[neblink] val lastCloseCode = new AtomicInteger(0) // 0 = 无 close 码（本地 abort / stop 路径）
+  private val lastBackoffMs = new AtomicLong(-1L) // 本次重连退避（含抖动前的基值）
+  private val pendingAttempt = new AtomicInteger(-1) // 当前建连用的梯子步
+  private val reconnectTotal = new AtomicLong(0L) // 启动以来重连计数（summary 用）
+  private val summaryBucket = new AtomicLong(0L) // 汇总 5min 桶判（去重）
+  @volatile private var lastHost: String = "-" // 对端 host（peer 字段）
+  @volatile private var lastLinkId: String = "-" // 链路 id（deviceId 前 8 位）
+
+  /** conn-event 出口：fire-and-forget，绝不反压主链路。 */
+  private def emitConn(e: nebflow.shared.ConnectionEvent): Unit =
+    dispatcher.unsafeRunAndForget(nebflow.shared.ConnectionEventLog.stateChange(e))
+
+  private def hostOfWs(uri: String): String =
+    try new java.net.URI(uri).getHost
+    catch case _: Exception => "-"
+
   /**
    * F7 (2026-09-10 隧道鉴权自愈批): last relay-ws upgrade auth rejection —
    * the state `relayAvailable = isAlive` cannot express (see authStatus).
@@ -402,7 +420,9 @@ final class NeblinkRelayTunnel(
    */
   def connect(): IO[Unit] =
     logger.info("Starting relay tunnel to NebLink Server") *>
-      IO(running.set(true)) *> spawnLoop()
+      IO(running.set(true)) *>
+      IO(dispatcher.unsafeRunAndForget(nebflow.shared.ConnectionEventLog.installSummarySweep(dispatcher))) *>
+      spawnLoop()
 
   /**
    * Idempotent (re)start — revives a tunnel that `stop()` (logout) shut down.
@@ -439,6 +459,9 @@ final class NeblinkRelayTunnel(
       "Relay tunnel disconnected: stop() — tunnel torn down (logout local teardown); " +
         "status no longer reports this tunnel connected"
     ) *>
+      IO(emitConn(
+        nebflow.shared.ConnectionEvent("relay", "out", lastHost, lastLinkId, -1, "down", "logout-stop", "", -1L, -1L)
+      )) *>
       signalWake() *> IO.blocking {
         running.set(false)
         alive.set(false)
@@ -568,7 +591,12 @@ final class NeblinkRelayTunnel(
               NeblinkRelayTunnel.backoffSeconds(attempt).seconds,
               scala.util.Random.nextDouble()
             )
-        nap(pre) *> (if !running.get() then IO.unit
+        IO {
+          // conn-event 读数：这一拍的梯子步与退避基值（up/down 行的 backoffMs/attempt 来源）。
+          pendingAttempt.set(attempt)
+          lastBackoffMs.set(pre.toMillis)
+          lastHost = hostOfWs(url)
+        } *> nap(pre) *> (if !running.get() then IO.unit
                      else
                        tokenGetter().flatMap {
                          case None =>
@@ -601,6 +629,21 @@ final class NeblinkRelayTunnel(
                                      val heldMs = System.currentTimeMillis() - startedAtMs
                                      val streakBefore = shortLivedStreak.get()
                                      val next = NeblinkRelayTunnel.nextAttemptAfterDrop(attempt, heldMs, streakBefore)
+                                     // conn-event down：存活时长 + close 码（若有）+ 下一拍退避。
+                                     {
+                                       val code = lastCloseCode.getAndSet(0)
+                                       val backoffMs = NeblinkRelayTunnel.backoffSeconds(next) * 1000L
+                                       lastBackoffMs.set(backoffMs)
+                                       reconnectTotal.incrementAndGet()
+                                       emitConn(
+                                         nebflow.shared.ConnectionEvent(
+                                           "relay", "out", lastHost, lastLinkId, pendingAttempt.get(), "down",
+                                           if code > 0 then nebflow.shared.ConnectionEvent.closeReason(code)
+                                           else "local-close",
+                                           "", heldMs, backoffMs
+                                         )
+                                       )
+                                     }
                                      val restoreLog =
                                        if heldMs >= NeblinkRelayTunnel.StableConnectionMs then
                                          shortLivedStreak.set(0)
@@ -624,6 +667,24 @@ final class NeblinkRelayTunnel(
                              // when wrapped in ExecutionException. describe() extracts the
                              // HTTP status (+ a redacted body snippet) instead.
                              val failure = RelayTunnelDiagnostics.describe(e)
+                             // conn-event retry/abort-auth：失败类 + 下一拍退避。
+                             {
+                               val code = lastCloseCode.getAndSet(0)
+                               val backoffMs = NeblinkRelayTunnel.backoffSeconds(attempt + 1) * 1000L
+                               lastBackoffMs.set(backoffMs)
+                               reconnectTotal.incrementAndGet()
+                               val reason =
+                                 if failure.authRejected then
+                                   s"auth-rejected${failure.statusCode.map(s => s"-$s").getOrElse("")}"
+                                 else if code > 0 then nebflow.shared.ConnectionEvent.closeReason(code)
+                                 else e.getClass.getSimpleName
+                               emitConn(
+                                 nebflow.shared.ConnectionEvent(
+                                   "relay", "out", lastHost, lastLinkId, attempt, "retry", reason,
+                                   failure.summary, -1L, backoffMs
+                                 )
+                               )
+                             }
                              if failure.authRejected then handleAuthRejection(failure, attempt)
                              else
                                val probeUri = scala.util.Try(URI.create(url)).toOption
@@ -785,6 +846,9 @@ final class NeblinkRelayTunnel(
   /** Establish a single WS connection; returns when the connection ends. */
   private def connectOnce(id: DeviceIdentity, url: String, token: String): IO[Unit] =
     Deferred[IO, Unit].flatMap { closed =>
+      // conn-event 读数：链路 id = 设备 id 前 8 位（跨重连稳定）；对端 host 随每次拨号刷新。
+      lastLinkId = id.deviceId.take(8)
+      lastHost = hostOfWs(url)
       // One portal face per connection — created BEFORE the socket so the
       // listener can carry it from the very first frame it delivers.
       val portalConn = new PortalConnection(dispatcher)
@@ -892,6 +956,13 @@ final class NeblinkRelayTunnel(
             )
           }
           logger.infoSync(s"Relay tunnel connected: $wsUri portalV2=$portalV2")
+          // conn-event up：链路接通（attempt=本次建连用的梯子步，backoffMs=建连前退避基值）。
+          emitConn(
+            nebflow.shared.ConnectionEvent(
+              "relay", "out", lastHost, lastLinkId, pendingAttempt.get(), "up", "connected", "", 0L,
+              lastBackoffMs.get()
+            )
+          )
           // 台账 #944：隧道（重）连成功 = 跨设备出站恢复的第一刻 —— 断连窗口里攒下的
           // 完成件在这里按序补投（fire-and-forget：失败件留盘，等下一轮重连或下一次
           // boot；零墙钟，不设重试节拍）。放在 connected 行之后、portal 生命周期之前：
@@ -1323,11 +1394,36 @@ final class NeblinkRelayTunnel(
                 askedAt > lastInbound && now - askedAt >= NeblinkRelayTunnel.HeartbeatIntervalSec * 1000
               if pingOutstanding then
                 logger.infoSync("Relay tunnel heartbeat timeout — aborting zombie connection for reconnect")
+                // conn-event abort：ping 超时毫秒（入向沉默时长）＝半开连接的量化证据。
+                emitConn(
+                  nebflow.shared.ConnectionEvent(
+                    "relay", "out", lastHost, lastLinkId, pendingAttempt.get(), "abort", "ping-timeout",
+                    s"${now - lastInbound}", -1L, -1L
+                  )
+                )
                 ws.abort()
                 armZombieLatchWatchdog(closed)
               else sendHeartbeatPing(ws, closed)
             else sendHeartbeatPing(ws, closed)
             end if
+            // conn-summary 读数（5min 桶判，低频）：状态 / 最近入向帧距今 / 往返时延（近似 =
+            // 最近一次 ping 发出 → 其后首个入向帧到达）/ 启动以来重连次数。
+            {
+              val intervalMs = nebflow.shared.ConnectionEventLog.SummaryIntervalSec * 1000L
+              val bucket = now / intervalMs
+              if bucket != summaryBucket.getAndSet(bucket) then
+                val lp = lastPong.get()
+                val asked = lastPingSentAt.get()
+                val rtt =
+                  if lp > asked && (lp - asked) < NeblinkRelayTunnel.LivenessTimeoutMs * 4L then Some(lp - asked)
+                  else None
+                dispatcher.unsafeRunAndForget(
+                  nebflow.shared.ConnectionEventLog.noteHeartbeat(
+                    "relay", lastHost, lastLinkId, if alive.get() then "up" else "down",
+                    now - lp, rtt, reconnectTotal.get()
+                  )
+                )
+            }
         catch case _: Exception => ()
       },
       NeblinkRelayTunnel.HeartbeatIntervalSec,
@@ -1997,6 +2093,8 @@ private final class RelayWsListener(
   override def onClose(ws: WebSocket, statusCode: Int, reason: String): CompletionStage[?] =
     // Numeric code only: the peer-supplied reason may contain sensitive data.
     logger.infoSync(s"Relay WS close code=$statusCode")
+    // conn-event 读数：close 码留给紧随其后的 down 行（onClose 先于 connectLoop 的收尾）。
+    tunnel.lastCloseCode.set(statusCode)
     // 有界性腿③（连接终结）：缓冲随连接消亡，不跨连接存活（半成品即弃并计数）。
     reassembler.reset()
     dispatcher.unsafeRunAndForget(closed.complete(()).void)
