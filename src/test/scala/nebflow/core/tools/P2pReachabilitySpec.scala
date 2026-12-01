@@ -91,12 +91,21 @@ class P2pReachabilitySpec extends CatsEffectSuite:
     assert(!l.shouldSkip("dev", key, 1_000L + 60_001L), "window expires ⇒ probe again (half-open)")
   }
 
-  test("账本：连续失败按退避增长——5 次后一次判决覆盖 15min") {
+  test("账本(F2 叠加式):连续失败滚动续窗——不再把窗续回满窗(指数曲线只留给探测器退避)") {
     val l = new P2pReachability
     val key = "k"
-    (1 to 5).foreach(n => assertEquals(l.noteFailure("dev", key, nowMs = n.toLong), n))
-    assert(l.shouldSkip("dev", key, 5L + 14L * 60 * 1000), "14min later still inside the 15min window")
-    assert(!l.shouldSkip("dev", key, 5L + 16L * 60 * 1000))
+    // 5 连败,每拍间隔 10s:t=0,10_000,...,40_000
+    (0 to 4).foreach(n => assertEquals(l.noteFailure("dev", key, nowMs = n.toLong * 10_000L), n + 1))
+    // 最后一次失败在 t=40_000 ⇒ until = 40_000+60_000 = 100_000(滚动窗),不是指数曲线的 15min 满窗
+    assertEquals(l.negativeRemainingMs("dev", key, 40_001L), Some(59_999L), "最后失败后窗=滚动 60s,不是满窗 15min")
+    assert(l.shouldSkip("dev", key, 99_999L), "滚动窗内仍旁路")
+    assert(!l.shouldSkip("dev", key, 100_001L), "滚动窗到期 ⇒ 半开探测(修前 5 连败要陪跑满 15min)")
+    // 硬上界:任意连败后剩余窗都不得超过 NegativeTtlMaxMs(15min cap 不放宽,兜底)
+    (5 to 12).foreach(n => l.noteFailure("dev", key, nowMs = n.toLong * 10_000L))
+    assert(
+      l.negativeRemainingMs("dev", key, 120_000L).forall(_ <= P2pProbePolicy.NegativeTtlMaxMs),
+      "剩余窗硬上界 = 15min(cap 不动)"
+    )
   }
 
   test("账本：地址集变化 ⇒ 负证据立即失效（新地址可能是通的）") {
@@ -154,7 +163,7 @@ class P2pReachabilitySpec extends CatsEffectSuite:
 
   test("probeConcurrently：探测到真服务的端点 ⇒ 首胜即放行（活桩胜出）") {
     val (server, liveEp) = liveStub()
-    P2pReachability
+    new P2pReachability()
       .probeConcurrently(List(liveEp), 1_200)
       .map { winner =>
         assertEquals(winner, Some(liveEp), "the serving candidate must win (HTTP probe, any status)")
@@ -166,7 +175,7 @@ class P2pReachabilitySpec extends CatsEffectSuite:
     val (server, liveEp) = liveStub()
     val eps = List(deadEndpoint(), liveEp, deadEndpoint())
     val t0 = System.nanoTime()
-    P2pReachability
+    new P2pReachability()
       .probeConcurrently(eps, 1_200)
       .map { winner =>
         val ms = (System.nanoTime() - t0) / 1000000L
@@ -182,7 +191,7 @@ class P2pReachabilitySpec extends CatsEffectSuite:
     // 而这里断言的是「无 HTTP 服务 ⇒ 探针失败」，监听与否由真桩对照用例钉。
     val eps = List(deadEndpoint(), deadEndpoint(), deadEndpoint())
     val t0 = System.nanoTime()
-    P2pReachability.probeConcurrently(eps, 1_200).map { winner =>
+    new P2pReachability().probeConcurrently(eps, 1_200).map { winner =>
       val ms = (System.nanoTime() - t0) / 1000000L
       assertEquals(winner, None)
       // 三个端点各自「连接被拒」是毫秒级；关键断言是**不许**出现串行累加的超时。

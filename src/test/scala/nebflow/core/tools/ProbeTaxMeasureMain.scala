@@ -83,7 +83,7 @@ object ProbeTaxMeasureMain:
     val ledger = new P2pReachability
     val key = eps.sorted.mkString("|")
     val coldT0 = System.nanoTime()
-    val coldWinner = P2pReachability.probeConcurrently(eps, P2pProbePolicy.ProbeConnectTimeoutMs).unsafeRunSync()
+    val coldWinner = ledger.probeConcurrently(eps, P2pProbePolicy.ProbeConnectTimeoutMs).unsafeRunSync()
     val coldMs = (System.nanoTime() - coldT0) / 1000000L
     println(
       s"""MEASURE probe {"set":"$label","mode":"concurrent-cold","endpoints":${eps.size},"winner":${coldWinner

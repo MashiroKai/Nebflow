@@ -739,7 +739,9 @@ final class NeblinkPresenceService(
     route: Option[String] = None
   ): IO[Unit] =
     val poolLabel = if schedule.dedicatedPool then s"${PresenceDialPool.ThreadNamePrefix}*" else "io-blocking(legacy)"
-    val tail = ledgerNote.fold("")(n => s" negative=#$n window=${P2pProbePolicy.negativeWindowMs(n)}ms")
+    // F2（direct-leg-recovery 批 2026-12-01）：账本续期改叠加式滚动（+60s，不回满窗），
+    // 日志不再打指数曲线值（修前曲线值与实际窗脱钩 ⇒ 误导读数）。
+    val tail = ledgerNote.fold("")(n => s" negative=#$n renew=+${P2pProbePolicy.NegativeTtlBaseMs}ms rolling")
     val routeTail = route.map(r => s" route[$r]").getOrElse("")
     val line =
       s"[presence-dial] device=${peer.deviceName} endpoints=$endpoints dialed=$dialed " +

@@ -197,6 +197,15 @@ object RelayExecAudit:
    *                       缺省即旧行为**）："" = 普通下发（不落键，行形态与旧
    *                       逐字节一致）；"probe" = 画像只读探针。审计行无机器
    *                       消费方（人类 grep 面），缺键 = 旧行为。
+   * @param attempted      F4（direct-leg-recovery 批 2026-12-01，**加性 JSON 键、
+   *                       缺省即旧行为**，同 `kind` 先例）：`Some(true)` = 本行是
+   *                       真实直连拨号的记录；`Some(false)` = 该派发未在直连上。
+   *                       `None` = 不落键（旧行为逐字节一致）。
+   * @param skipReason     F4 同批：attempted=false 时的旁路原因（`plan-empty` /
+   *                       `negative-cache` / `probe-unreachable` / `no-route-suppressed` /
+   *                       `memory-relay` / `p2p-failed` / `race-with-p2p`）；空 = 不落键。
+   *                       直连占比据此反映真实拨号（修前 p2p 行在拨号决策前写入，
+   *                       旁路被数成直连，行口径 49.5% vs 真实 ≈91%）。
    */
   def record(
     sourceDeviceId: String,
@@ -206,7 +215,9 @@ object RelayExecAudit:
     command: String,
     projectRoot: String,
     cwd: String,
-    kind: String = ""
+    kind: String = "",
+    attempted: Option[Boolean] = None,
+    skipReason: String = ""
   ): IO[Unit] =
     IO.blocking {
       val base = JsonObject(
@@ -220,8 +231,14 @@ object RelayExecAudit:
         "cwd" -> cwd.asJson
       )
       // kind 加性键：非空才落键 ⇒ 普通下发行与旧形态逐字节一致（缺省即旧行为）
+      val withKind = if kind.nonEmpty then base.add("kind", kind.asJson) else base
+      // F4 加性键：attempted 带 Some 才落键；skipReason 非空才落键
+      val withAttempted = attempted match
+        case Some(v) => withKind.add("attempted", v.asJson)
+        case None    => withKind
       val entry =
-        if kind.nonEmpty then Json.fromJsonObject(base.add("kind", kind.asJson)) else Json.fromJsonObject(base)
+        if skipReason.nonEmpty then Json.fromJsonObject(withAttempted.add("skipReason", skipReason.asJson))
+        else Json.fromJsonObject(withAttempted)
       val path = auditFile
       writeLock.synchronized {
         Files.createDirectories(path.getParent)

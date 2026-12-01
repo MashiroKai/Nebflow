@@ -21,10 +21,14 @@ import java.net.URI
  *   1. **并发探测 + 首胜即放行**（[[P2pReachability.probeConcurrently]]）：所有候选同时拨，
  *      第一个拨通的立即放行并取消其余 ⇒ 一次探测的总成本 = 单端点预算（有界），
  *      不是「候选数 × 预算」。
- *   2. **负缓存带指数退避**（[[P2pReachability]]）：一次真实失败写入负证据，窗口从
- *      [[P2pProbePolicy.NegativeTtlBaseMs]] 起按连续失败次数翻倍、封顶
- *      [[P2pProbePolicy.NegativeTtlMaxMs]] ⇒ 已知不可达的设备在窗口内**零成本旁路**，
- *      窗口到期后只做**一次**半开探测。
+ *   2. **负缓存叠加式滚动续期**（F2，direct-leg-recovery 批 2026-12-01）：首败窗
+ *      [[P2pProbePolicy.NegativeTtlBaseMs]]；**续败 = max(剩余窗, now) + 固定增量**（60s）——
+ *      不再「续回满窗」（修前指数曲线被每次失败拨号重置 ⇒ 剩余窗钉死 15min、路径恢复不可
+ *      发现，诊断 E3/E4 实锤）。剩余窗硬上界 = [[P2pProbePolicy.NegativeTtlMaxMs]]（兜底，
+ *      值不动）。指数曲线 `negativeWindowMs` 本身保留，只服务 tailnet 探测器自身的负退避
+ *      （`DirectRoute.CachedTailnetProbe`，独立规则面）。窗内另有**保底复探**（F3）：
+ *      距上次真拨 ≥ [[P2pProbePolicy.NegativeCacheReprobeIntervalMs]] ⇒ 付一次有界探测，
+ *      路径恢复后 ≤ 间隔 + 预算 回直连。
  *
  * == 失效条件（负证据不是永久判决） ==
  *
@@ -40,11 +44,32 @@ import java.net.URI
  */
 object P2pProbePolicy:
 
-  /** 负证据首窗（与既有 `P2pPathDecision.NegativeCacheTtlMs` 同值：改前是常量，改后是起点）。 */
+  /** 负证据首窗（与既有 `P2pPathDecision.NegativeCacheTtlMs` 同值：改前是常量，改后是滚动增量）。 */
   val NegativeTtlBaseMs: Long = 60_000L
 
-  /** 负证据封顶窗：已知不可达的端点最多每 15 分钟被摸一次。 */
+  /**
+   * 负证据剩余窗硬上界。direct-leg-recovery 批（2026-12-01）后语义从「指数曲线的封顶窗长」
+   * 收窄为「单条目剩余窗的兜底上界」：账本续期改叠加式后稳态滚动窗 = [[NegativeTtlBaseMs]]，
+   * cap 只在时钟异常/并发边界兜底——**值不动**（既有闸不放宽）。
+   */
   val NegativeTtlMaxMs: Long = 15L * 60 * 1000
+
+  /**
+   * 负缓存窗内保底复探间隔（F3，direct-leg-recovery 批 2026-12-01）。
+   *
+   * WHY 60s：与负缓存基窗同值 ⇒「失败 → 复探 → 失败」闭环周期一致；恢复时延硬界 =
+   * 本间隔 + 探测预算 1.2s + 余量（修前窗内零复探 ⇒ 恢复最坏 15min 不可发现）。
+   * **不做指数退避**——退避上限若超过恢复时延目标就违背本批目标（E4 教训）；失败面的
+   * 「退避」由叠加续期（F2）吸收：失败只续窗，不放大间隔。
+   */
+  val NegativeCacheReprobeIntervalMs: Long = 60_000L
+
+  /**
+   * 无路由候选（本机没有对应出口，如无 v6 出口时的公网 v6 地址）的短窗压制 TTL（F5）。
+   * 300s 与 presence 既有压制（`EvictionPolicy.suppressedTtlMs`）同值同源：误压刚配置的
+   * 候选的最坏代价 = 5 分钟，到期自然复评。
+   */
+  val NoRouteSuppressTtlMs: Long = 300_000L
 
   /**
    * 单端点探测预算。取 1 200 ms 的理由：同网段 RTT 是 1 ms 量级、Tailscale 直连
@@ -126,66 +151,79 @@ object P2pProbePolicy:
     scala.util.Try(java.net.InetAddress.getByName(s)).toOption
       .exists(_.isInstanceOf[java.net.Inet6Address])
 
+  /**
+   * 「本机没有对应出口」的拨号失败分类（F5，direct-leg-recovery 批 2026-12-01）。
+   *
+   * 只认两段明确的 OS 错误文案——它们是**结构性必败**（本机无 v6 出口时拨公网 v6 地址，
+   * 每拍必败、零信息量；诊断实测 ×65），把这类候选短窗压制。**从宽失败面里排除**：
+   * `connection refused`（对端在，端口无服务）、`timed out`（可能瞬时抖动）、DNS 失败
+   * （可能是临时故障）都不算无路由——宁可多拨一次，不误压可能恢复的候选。
+   */
+  def isNoRoute(msg: String): Boolean =
+    val lower = Option(msg).getOrElse("").toLowerCase
+    lower.contains("network is unreachable") || lower.contains("no route to host")
+
+  /** 压制键：按 `host:port` 归一（`probeTarget` 同一解析），地址集顺序/形态变化不漏压。 */
+  def suppressKey(endpoint: String): String =
+    probeTarget(endpoint) match
+      case Right((host, port)) => s"$host:$port"
+      case Left(_)             => endpoint.trim.toLowerCase
+
 end P2pProbePolicy
 
 object P2pReachability:
 
-  /** 负证据条目：最近一次真实失败的时刻 + 连续失败次数（窗口由 [[P2pProbePolicy.negativeWindowMs]] 派生）。 */
-  final case class Failure(atMs: Long, consecutive: Int, addressKey: String)
+  /**
+   * 负证据条目（F2 后的字段语义，direct-leg-recovery 批 2026-12-01）：
+   *   - `atMs`：最近一次真实失败的时刻（读数面）；
+   *   - `consecutive`：连续失败次数（读数/日志用；**窗口不再由它派生**——指数曲线只留
+   *     给 tailnet 探测器的负退避）；
+   *   - `untilMs`：**到期绝对时刻**（叠加式滚动：首败 = atMs+60s；续败 = max(until,now)+60s，
+   *     硬上界 = 失败时刻+[[P2pProbePolicy.NegativeTtlMaxMs]]）；
+   *   - `lastProbeMs`：最近一次**真实拨号**失败的时刻（exec 探测臂 / presence 全败 / 下发
+   *     失败三条写面统一经 [[noteFailure]] 刷新）——F3 复探判定的时钟基准。
+   */
+  final case class Failure(atMs: Long, consecutive: Int, addressKey: String, untilMs: Long, lastProbeMs: Long)
 
   /**
    * 一次端点解析的结论（判据与读数一处出，禁两处漂移）：
    *
    *   - `endpoint`：本次可下发的端点（`None` ⇒ 无 P2P 可用，调用方直接走 relay）；
-   *   - `probed`：本次真拨了几个候选（0 = 走了记忆/负缓存，零成本）；
+   *   - `probed`：本次真拨了几个候选（0 = 走了记忆/负缓存/压制，零成本）；
    *   - `probeMs`：探测实际耗时（0 = 没探）；
    *   - `negativeHit`：是否命中负缓存（日志/取数用）；
-   *   - `probeFailed`：探了但全不通（本次写入了新的负证据）。
+   *   - `probeFailed`：探了但全不通（本次写入了新的负证据）；
+   *   - `skipReason`（F4，direct-leg-recovery 批 2026-12-01）：**空 = 本次真拨下发**
+   *     （attempted=true）；非空 = 旁路原因（attempted=false）：`plan-empty` /
+   *     `negative-cache` / `probe-unreachable` / `no-route-suppressed`。审计行口径由
+   *     决策单点导出（attempted ≡ skipReason.isEmpty），禁两处漂移。
    */
   final case class Decision(
     endpoint: Option[String],
     probed: Int,
     probeMs: Long,
     negativeHit: Boolean,
-    probeFailed: Boolean
+    probeFailed: Boolean,
+    skipReason: String = ""
   )
 
   object Decision:
     val none: Decision = Decision(None, 0, 0L, negativeHit = false, probeFailed = false)
 
+  /** 探测单臂判决（F5 分类）：可达 / 拨了但不在 / 本机无路由（结构性必败 ⇒ 压制）。 */
+  sealed trait ProbeVerdict
+  object ProbeVerdict:
+    case object Reachable extends ProbeVerdict
+    case object NotResponding extends ProbeVerdict
+    case object NoRoute extends ProbeVerdict
+
+  end ProbeVerdict
+
   /**
-   * 并发探测：**所有候选同时拨，第一个拨通者即放行**，其余立刻取消。
-   *
-   * 成本上界 = 单端点预算（不是候选数 × 预算）；最坏情况（全不通）= 一次
-   * `perEndpointTimeoutMs`。空候选 ⇒ `None`（调用方按既有语义报错）。
-   * 单候选也走这条腿（不特判）：一次有界的探测换来「下次零成本」的负证据，
-   * 比让真实下发去撞 3 000 ms 的 connect 超时更便宜，也更早拿到「不可达」的事实。
+   * 并发探测原语已随 direct-leg-recovery 批（2026-12-01）移入 [[P2pReachability]] 实例
+   * （[[P2pReachability.probeConcurrently]]）：F5 的无路由压制账本与探测臂同生命周期
+   * （实例内），伴生对象的静态版本不再保留——留下就会有人再调它，压制就漏了。
    */
-  def probeConcurrently(endpoints: List[String], perEndpointTimeoutMs: Int): IO[Option[String]] =
-    val eps = endpoints.map(_.trim).filter(_.nonEmpty).distinct
-    if eps.isEmpty then IO.pure(None)
-    else
-      val budget = math.max(1, perEndpointTimeoutMs)
-      IO.deferred[String].flatMap { won =>
-        def racer(ep: String): IO[Unit] =
-          httpReachable(ep, budget).flatMap { ok =>
-            if ok then won.complete(ep).void else IO.unit
-          }
-        // 全部同时拨：`parTraverse_` 在「全部结束」或「首个成功者取消其余」时收口。
-        //
-        // 两臂都必须以 `won.tryGet` 收口——这是本判据唯一一个「同刻竞争」的坑：
-        // 最后一个探测者「先填 won、再返回」与「全部结束」几乎同时发生，若把
-        // 「全部结束」臂无条件读成 `None`，一次**成功**的探测会被读成「全不通」
-        // （实测踩到：stub 对端可达却连重试 4 轮）。带 `tryGet` 兜底后两臂同义。
-        val allProbes = eps.parTraverse_(racer)
-        val firstWin = won.get.map(Some(_))
-        val allDone = allProbes.flatMap(_ => won.tryGet)
-        IO.race(firstWin, allDone).map(_.merge)
-      }
-
-    end if
-
-  end probeConcurrently
 
   /**
    * 单端点在活性探测 = **一次有界的 HTTP GET**（`/api/health`，既有只读端点；看到任何
@@ -197,6 +235,10 @@ object P2pReachability:
    * 环境下是**假阳性机器**——按它判活会把死端点判成活的，税一分不少还多付一跳。
    * 应用层探针（HTTP）把「TCP 被本机代理接走」与「对端真的在服务」分开，代价是一次
    * 小请求（`/api/health` 应答 2.7 KB）。
+   *
+   * F5（direct-leg-recovery 批 2026-12-01）：失败三分类——[[ProbeVerdict.NoRoute]]
+   * （本机无对应出口，结构性必败 ⇒ 候选短窗压制）与 [[ProbeVerdict.NotResponding]]
+   * （拨了但不在 ⇒ 正常负证据）分开，分类依据见 [[P2pProbePolicy.isNoRoute]]。
    */
   private val probeClients = new java.util.concurrent.ConcurrentHashMap[Int, java.net.http.HttpClient]()
 
@@ -212,28 +254,7 @@ object P2pReachability:
           .build()
     )
 
-  private def httpReachable(endpoint: String, timeoutMs: Int): IO[Boolean] =
-    IO.blocking {
-      P2pProbePolicy.probeTarget(endpoint) match
-        case Left(_) => false
-        case Right((host, port)) =>
-          val client = probeHttpClient(timeoutMs)
-          try
-            val req = java.net.http.HttpRequest
-              .newBuilder(
-                java.net.URI.create(nebflow.neblink.core.EndpointPreference.url("http", host, port, "/api/health"))
-              )
-              .timeout(java.time.Duration.ofMillis(timeoutMs.toLong))
-              .GET()
-              .build()
-            val resp = client.send(req, java.net.http.HttpResponse.BodyHandlers.discarding())
-            // 任何 HTTP 状态码都算「端点在服务」。
-            resp.statusCode() > 0
-          catch case _: Throwable => false
-    }.handleError(_ => false)
-
   // ---- 进程内单例账本（与 `RemoteExecutor` 的路径记忆同生命周期：进程重启即清） ----
-
   private val ledger = new P2pReachability
 
   /** 进程内账本（`RemoteExecutor` 消费；spec 可 new 独立实例直测）。 */
@@ -272,22 +293,27 @@ object P2pReachability:
 end P2pReachability
 
 /**
- * 负证据账本（设备 × 地址集 → 失败计数与窗口）。线程安全：`ConcurrentHashMap` +
+ * 负证据账本（设备 × 地址集 → 失败计数与滚动窗口）。线程安全：`ConcurrentHashMap` +
  * `compute`，读写都在一次原子操作里完成（禁「读-改-写」三拍）。
  */
 final class P2pReachability:
+
+  // F5 判决类型在伴生对象（与 Decision/Failure 同处）——类体内裸名引用经此 import。
+  import P2pReachability.ProbeVerdict
 
   private val failures = new java.util.concurrent.ConcurrentHashMap[String, P2pReachability.Failure]()
   private val probeCount = new java.util.concurrent.atomic.AtomicLong(0L)
   private val skipCount = new java.util.concurrent.atomic.AtomicLong(0L)
   private val interrupts = new java.util.concurrent.atomic.AtomicLong(0L)
+  /** F5：无路由候选压制账本（`suppressKey(endpoint)` → 到期时刻）。 */
+  private val noRouteSuppress = new java.util.concurrent.ConcurrentHashMap[String, Long]()
 
   /** 负证据剩余窗口（ms）；`None` = 无负证据或已过期（\>0 才旁路）。 */
   def negativeRemainingMs(deviceId: String, addressKey: String, nowMs: Long): Option[Long] =
     Option(failures.get(deviceId)) match
       case Some(f) if f.addressKey == addressKey =>
-        val until = f.atMs + P2pProbePolicy.negativeWindowMs(f.consecutive)
-        val left = until - nowMs
+        // F2：到期时刻 = 条目上的 untilMs（叠加式滚动续期），不再由指数曲线派生。
+        val left = f.untilMs - nowMs
         // 到期即清（半开探测前先落账，避免「过期条目」被反复读成命中）。
         if left > 0 then Some(left)
         else
@@ -303,20 +329,139 @@ final class P2pReachability:
   def shouldSkip(deviceId: String, addressKey: String, nowMs: Long): Boolean =
     negativeRemainingMs(deviceId, addressKey, nowMs).isDefined
 
+  /**
+   * F3 保底复探判定：负缓存在册 **且** 距最近一次真实拨号 ≥
+   * [[P2pProbePolicy.NegativeCacheReprobeIntervalMs]] ⇒ 本拍不再 0ms 旁路，付一次有界
+   * 探测（调用方落既有探测臂）。**直接读条目、不经 [[negativeRemainingMs]]**（后者过期
+   * 即删——窗恰好到期的拍会被它删掉条目 ⇒ 读不到 lastProbeMs）；无负缓存 ⇒ false（正常
+   * 探测路径，与本判定无关；调用方契约 = 只在 [[shouldSkip]] 为 true 的拍上询问）。
+   */
+  def dueForReprobe(deviceId: String, addressKey: String, nowMs: Long): Boolean =
+    Option(failures.get(deviceId)) match
+      case Some(f) if f.addressKey == addressKey =>
+        nowMs - f.lastProbeMs >= P2pProbePolicy.NegativeCacheReprobeIntervalMs
+      case _ => false
+
   /** 记一次旁路（读数面）。 */
   def noteSkip(): Unit =
     skipCount.incrementAndGet(); ()
 
-  /** 记一次真实失败（探测全不通 / 连接级下发失败）；返回累计连续失败次数。 */
+  /**
+   * 记一次真实失败（exec 探测全败 / presence 真拨全败 / 连接级下发失败）；返回累计连续
+   * 失败次数。
+   *
+   * F2（direct-leg-recovery 批 2026-12-01）：续期改**滚动重置**——`untilMs = nowMs + 60s`。
+   * 修前是 `atMs=now + 指数曲线(n+1)`，每次失败拨号把窗「续回满窗」（剩余窗随失败不减反
+   * 增、钉死 15min 封顶 ⇒ 执行侧全天零探测、路径恢复不可发现，诊断 E3/E4）；修后失败只
+   * 把窗重置回一个基窗（60s），**密集失败不再累加窗长**（5 连败也是 60s 窗，修前形态
+   * 15min 满窗），剩余窗单调有界，恢复时延 = 复探间隔（F3）+ 探测预算 1.2s。
+   * `NegativeTtlMaxMs`（15min）不再参与续期——它保留给 tailnet 探测器的负退避曲线
+   * （`DirectRoute.CachedTailnetProbe`，独立规则面）；「剩余窗 ≤15min」对本账本平凡成立。
+   */
   def noteFailure(deviceId: String, addressKey: String, nowMs: Long): Int =
     val entry: P2pReachability.Failure = failures.compute(
       deviceId,
       (_, prev) =>
         Option(prev) match
-          case Some(f) if f.addressKey == addressKey => P2pReachability.Failure(nowMs, f.consecutive + 1, addressKey)
-          case _ => P2pReachability.Failure(nowMs, 1, addressKey)
+          case Some(f) if f.addressKey == addressKey =>
+            P2pReachability.Failure(nowMs, f.consecutive + 1, addressKey, nowMs + P2pProbePolicy.NegativeTtlBaseMs, nowMs)
+          case _ =>
+            P2pReachability.Failure(nowMs, 1, addressKey, nowMs + P2pProbePolicy.NegativeTtlBaseMs, nowMs)
     )
     entry.consecutive
+
+  // ---- F5：无路由候选压制（本机没有对应出口的候选短窗免拨，TTL 到期自然复评）----
+
+  /**
+   * 压制一个无路由候选至 `nowMs + NoRouteSuppressTtlMs`。参数传原始端点串即可——
+   * 内部经 [[P2pProbePolicy.suppressKey]] 归一（幂等），与 [[suppressFilter]] 同键。
+   */
+  def suppressNoRoute(endpoint: String, nowMs: Long): Unit =
+    noRouteSuppress.put(P2pProbePolicy.suppressKey(endpoint), nowMs + P2pProbePolicy.NoRouteSuppressTtlMs); ()
+
+  /**
+   * 过滤被压制的候选：返回 `(可用候选, 被压制数)`。过期条目顺手清（复评）。
+   * 全部被压制 ⇒ 可用为空，调用方零拨号走 relay 且**不写负缓存**（结构性必败不计入
+   * 失败证据——压制到期后自然重评，诊断 E5/×65 形态）。
+   */
+  def suppressFilter(endpoints: List[String], nowMs: Long): (List[String], Int) =
+    val usable = endpoints.flatMap { ep =>
+      val key = P2pProbePolicy.suppressKey(ep)
+      Option(noRouteSuppress.get(key)) match
+        case Some(until) if until > nowMs => None
+        case Some(until) =>
+          noRouteSuppress.remove(key, until)
+          Some(ep)
+        case None => Some(ep)
+    }
+    (usable, endpoints.size - usable.size)
+
+  /** 读数面：当前压制中的无路由候选数（报告取数用）。 */
+  def suppressedCount: Int = noRouteSuppress.size()
+
+  /**
+   * 单端点活性探测 = 一次有界 HTTP GET（`/api/health`）的三分类判决（F5）。
+   * 任何 HTTP 应答（含 4xx）⇒ Reachable；失败按 [[P2pProbePolicy.isNoRoute]] 分为
+   * NoRoute（本机无出口 ⇒ 压制）与 NotResponding（正常负证据）。探针为什么是 HTTP 而
+   * 不是裸 TCP connect 的理由见伴生对象文档（透明代理假阳性，2026-11-04 实测）。
+   */
+  private def probeVerdict(endpoint: String, timeoutMs: Int): IO[ProbeVerdict] =
+    IO.blocking {
+      P2pProbePolicy.probeTarget(endpoint) match
+        case Left(_) => ProbeVerdict.NotResponding
+        case Right((host, port)) =>
+          val client = P2pReachability.probeHttpClient(timeoutMs)
+          try
+            val req = java.net.http.HttpRequest
+              .newBuilder(
+                java.net.URI.create(nebflow.neblink.core.EndpointPreference.url("http", host, port, "/api/health"))
+              )
+              .timeout(java.time.Duration.ofMillis(timeoutMs.toLong))
+              .GET()
+              .build()
+            val resp = client.send(req, java.net.http.HttpResponse.BodyHandlers.discarding())
+            // 任何 HTTP 状态码都算「端点在服务」。
+            if resp.statusCode() > 0 then ProbeVerdict.Reachable else ProbeVerdict.NotResponding
+          catch
+            case e: Throwable =>
+              if P2pProbePolicy.isNoRoute(e.getMessage) then ProbeVerdict.NoRoute else ProbeVerdict.NotResponding
+    }.handleError(_ => ProbeVerdict.NotResponding)
+
+  /**
+   * 并发探测（2026-11-04 批原语，2026-12-01 移入实例）：**所有候选同时拨，第一个拨通
+   * 者即放行**，其余立刻取消。成本上界 = 单端点预算（不是候选数 × 预算）；最坏情况
+   * （全不通）= 一次 `perEndpointTimeoutMs`。空候选 ⇒ `None`。
+   *
+   * F5：单臂判 [[ProbeVerdict.NoRoute]] ⇒ 该候选写压制账本（不再每拍必败空耗），其余
+   * 臂照跑；`Reachable` ⇒ 首胜放行；`NotResponding` ⇒ 静默败（正常负证据路径）。
+   */
+  def probeConcurrently(endpoints: List[String], perEndpointTimeoutMs: Int): IO[Option[String]] =
+    val eps = endpoints.map(_.trim).filter(_.nonEmpty).distinct
+    if eps.isEmpty then IO.pure(None)
+    else
+      val budget = math.max(1, perEndpointTimeoutMs)
+      IO.deferred[String].flatMap { won =>
+        def racer(ep: String): IO[Unit] =
+          probeVerdict(ep, budget).flatMap {
+            case ProbeVerdict.Reachable     => won.complete(ep).void
+            case ProbeVerdict.NoRoute       => IO(suppressNoRoute(ep, System.currentTimeMillis()))
+            case ProbeVerdict.NotResponding => IO.unit
+          }
+        // 全部同时拨：`parTraverse_` 在「全部结束」或「首个成功者取消其余」时收口。
+        //
+        // 两臂都必须以 `won.tryGet` 收口——这是本判据唯一一个「同刻竞争」的坑：
+        // 最后一个探测者「先填 won、再返回」与「全部结束」几乎同时发生，若把
+        // 「全部结束」臂无条件读成 `None`，一次**成功**的探测会被读成「全不通」
+        // （实测踩到：stub 对端可达却连重试 4 轮）。带 `tryGet` 兜底后两臂同义。
+        val allProbes = eps.parTraverse_(racer)
+        val firstWin = won.get.map(Some(_))
+        val allDone = allProbes.flatMap(_ => won.tryGet)
+        IO.race(firstWin, allDone).map(_.merge)
+      }
+
+    end if
+
+  end probeConcurrently
 
   /** 记一次成功（探测通 / 真实下发成功）：立刻清账。 */
   def noteSuccess(deviceId: String): Unit =
@@ -332,7 +477,7 @@ final class P2pReachability:
    * 在线证据打断（第 2 阶段条目 1，作者裁定 2026-12-01）：任何来自该对端的新鲜在线证据
    * （presence 入站帧 / relay 命令成功回包 / 名册在线翻转）⇒ **立即清掉该设备的负缓存**。
    *
-   * 门控不放宽：只清账本，`negativeWindowMs` 曲线/阈值/[[shouldSkip]] 判据一字不动——
+   * 门控不放宽：只清账本，叠加续期（F2）/复探间隔（F3）/[[shouldSkip]] 判据一字不动——
    * 打断的唯一语义是「确凿的在线证据压过历史的失败证据」；清掉后下一次派发照既有门控
    * 重新付费探测（或由接线点经 [[P2pReachability.onlineEvidenceInterrupt]] 主动付一次）。
    *
