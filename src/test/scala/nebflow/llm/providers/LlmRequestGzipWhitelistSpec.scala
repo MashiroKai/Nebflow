@@ -200,7 +200,12 @@ class LlmRequestGzipWhitelistSpec extends CatsEffectSuite:
           // 字节下降(与负控腿同一 body 形状的明文线上字节对比)
           assert(p.wireBytes(0) < p.wireBytes(1),
             s"gzip wire ${p.wireBytes(0)}B must be smaller than plain wire ${p.wireBytes(1)}B")
-      }
+        }.flatTap { _ =>
+          IO.println(
+            s"[gzip-wire] plain=${p.wireBytes(1)}B gzip=${p.wireBytes(0)}B " +
+              f"ratio=${p.wireBytes(1).toDouble / p.wireBytes(0)}%.1fx"
+          )
+        }
     }
   }
 
