@@ -1600,6 +1600,10 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
    结构判据保留为直子形态兜底，容器形态由无 `>` 的后代选择器覆盖。 */
 .nf-hide-main-non-report #chat .row:has(> .bubble[data-nf-zero-output]),
 .nf-hide-main-non-report #chat .row.nf-main-no-report { display: none; }
+/* procleak 批（2026-12-01）修2：过程行门控 —— 失败轮平铺（failTurn 剥
+   nf-tucked）与补页/回放腿现形的思考/工具行，开关关闭下一并不可见。 */
+.nf-hide-main-non-report #chat .row.ai.thinking-row,
+.nf-hide-main-non-report #chat .row.tool { display: none; }
 #chat .nf-main-filtered { display: none; }
 .nf-hide-main-non-report #chat .nf-main-filtered { display: block; }
 .nf-hide-main-non-report #chat .nf-main-original { display: none; }
