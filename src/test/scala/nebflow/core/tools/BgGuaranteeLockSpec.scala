@@ -3,12 +3,13 @@ package nebflow.core.tools
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import munit.CatsEffectSuite
-import nebflow.agent.{AgentCommand, AgentLibrary, BgInboxPort, CompactionQueueStore, SharedResources}
+import nebflow.actor.AgentCommand
+import nebflow.agent.{AgentLibrary, CompactionQueueStore, SharedResources}
 import nebflow.core.task.FileTaskStore
 import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.core.compact.HistoryArchiver
-import nebflow.llm.ModelCandidate
-import nebflow.shared.{FallbackAttempt, LlmHandle, LlmRequest, LlmResponse, PathUtil, ProviderHealthMonitor, StreamChunk, ThinkingConfig}
+import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
+import nebflow.shared.{FallbackAttempt, LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
 
 import scala.concurrent.duration.*
 

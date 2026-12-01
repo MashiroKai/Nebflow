@@ -206,6 +206,18 @@ private case class BackgroundJob(
 ):
   def isComplete: IO[Boolean] = deferred.tryGet.map(_.isDefined)
 
+/**
+ * bgguard 批（fixbgdup 第 2 阶段 · 裁定 2026-12-01 08:45）：同命令重复后台启动闸的
+ * 命中读数——某条已在后台跑着的命令（jobId/命令原文/描述/启动时刻）。只读投影，
+ * 不含任何控制面；拒绝文案由 [[BgDuplicateStartGuard.refusal]] 单点渲染。
+ */
+final case class RunningDuplicate(
+  jobId: String,
+  command: String,
+  description: Option[String],
+  startedAtMs: Long
+)
+
 /** Per-session shell executor using pure cats-effect IO */
 final class ShellSession private (
   val sessionId: String,
@@ -629,6 +641,34 @@ final class ShellSession private (
             IO.pure(Some(JobLivenessProbe(done.isDefined, proc != null, proc != null && proc.isAlive)))
           }
     }
+
+  /**
+   * bgguard 批（fixbgdup 第 2 阶段 · 裁定 2026-12-01 08:45）：本会话仍在运行的**同一条
+   * 命令**（[[RunningDuplicate]]，取 startedAtMs 最早一条）。
+   *
+   *   - 「仍在运行」= `deferred.tryGet` 未落终态（[[BackgroundJob.isComplete]] 同源——
+   *     已完成未消费的条目在任务图里但不算在跑；等待/取消路径另有消费面，不经此探针）；
+   *   - 命令同一性 = 整条命令去首尾空白后**逐字相同**（不归一化、不比语义）；
+   *   - 探针纪律与 [[probeJobLiveness]] 同款：不 touch、不过 checkAlive、不锁
+   *     lifecycleMutex（纯只读，绝无副作用；终态延迟销毁窗口内同样可读）；
+   *   - 会话私有任务图 ⇒ 天然跨会话隔离（跨会话同命令不命中）。
+   */
+  def findRunningSameCommand(command: String): IO[Option[RunningDuplicate]] =
+    val wanted = command.trim
+    if wanted.isEmpty then IO.pure(None)
+    else
+      backgroundJobs.get.flatMap { jobs =>
+        jobs.toList
+          .collect { case (id, job) if job.command.trim == wanted => id -> job }
+          .traverse { case (id, job) => job.deferred.tryGet.map(terminal => (id, job, terminal.isEmpty)) }
+          .map { candidates =>
+            candidates
+              .collect { case (id, job, true) =>
+                RunningDuplicate(id, job.command, job.description, job.startedAtMs)
+              }
+              .minByOption(_.startedAtMs)
+          }
+      }
 
   /** List background jobs with completion status */
   def listBackgroundJobs(): IO[List[(String, Boolean, String)]] =
