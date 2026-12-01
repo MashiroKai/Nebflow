@@ -1700,6 +1700,24 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 }
 .ask-mail-addr:hover { color: var(--ds-text); border-color: var(--ds-text-muted); }
 .ask-mail-addr.is-copied { color: rgb(var(--accent-agent-light)); border-color: rgb(var(--accent-agent-light) / 0.55); }
+/* 根收件镜像次级标签（Mail 根收件串显修复批 2026-12-01，裁定 A）：开关打开时镜像腿
+ * 写入非收件（子代理族）会话流的注入行带 mirror 键 ⇒ 来源标签行尾渲染这枚小号
+ * 标签（几何与 .delivery-badge 同族；虚线描边 + 灰字 = 「非收件副本」可辨形态），
+ * 正文与附件照常全量显示（裁定＝不折叠）。缺席（缺省关/旧行/root 自身行）⇒ 不渲染，
+ * 卡面逐字节不变。 */
+.mirror-badge {
+  display: inline-block;
+  margin-left: var(--ds-space-1h);
+  padding: 0 var(--ds-space-1h);
+  border-radius: var(--ds-radius-badge);
+  font-size: var(--ds-fs-meta);
+  line-height: 14px;
+  letter-spacing: 0.4px;
+  vertical-align: 1px;
+  color: var(--ds-text-muted);
+  border: var(--ds-border-width) dashed var(--ds-control-border);
+  background: none;
+}
 .bubble.user.att-bubble {
   /* 底色 = 我方绿（glass.css 单点块）。bubble-side-color 批前这里是
      rgba(0,0,0,0.04) 灰 —— 同一族气泡的第二/第三种底色，按 2026-11-06

@@ -1724,6 +1724,10 @@ export default {
   'mailDelivery.immediate': 'Immediate',
   'mailDelivery.queueTitle': 'Queue: processed one by one after the current task finishes',
   'mailDelivery.immediateTitle': 'Immediate: injected into the conversation right away',
+  // 根收件镜像次级标签（Mail 根收件串显修复批 2026-12-01，裁定 A）：开关打开时镜像腿
+  // 写入非收件会话流的注入行（mirror 键在场）⇒ 来源标签行尾渲染（正文/附件照常全量）。
+  'mirrorBadge.rootInbox': 'Root-Inbox Mirror',
+  'mirrorBadge.rootInboxTitle': 'Mirrored from the root inbox of session {sid} (this session is not the recipient)',
   // === Cross-device Nebula mail (device-mail batch, 2026-09-15) ===
   // Blue-bubble label of an injected `agent_mail` (backend source='deviceMail';
   // {device} = the peer's from_device display name).

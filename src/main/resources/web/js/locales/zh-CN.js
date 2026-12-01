@@ -1684,6 +1684,10 @@ export default {
   'mailDelivery.immediate': '即时',
   'mailDelivery.queueTitle': 'Queue：排队，当前任务完成后逐条处理',
   'mailDelivery.immediateTitle': 'Immediate：即时注入到对话',
+  // 根收件镜像次级标签（Mail 根收件串显修复批 2026-12-01，裁定 A）：开关打开时镜像腿
+  // 写入非收件会话流的注入行（mirror 键在场）⇒ 来源标签行尾渲染（正文/附件照常全量）。
+  'mirrorBadge.rootInbox': '根收件镜像',
+  'mirrorBadge.rootInboxTitle': '镜像自会话 {sid} 的根收件箱（本会话非收件人）',
   // === 跨设备 Nebula 邮件（device-mail 批，2026-09-15）===
   // 注入的 `agent_mail` 蓝气泡标签（后端 source='deviceMail'；{device} = 对端
   // from_device 显示名）。

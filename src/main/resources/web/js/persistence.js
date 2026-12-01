@@ -664,7 +664,9 @@ export function restoreFromStorage(opts = {}) {
         // `m.source==='schedule'` 的行在 builder 内走专属卡分支（缺席 = 旧行为）。
         // 来源链批（2026-11-01 19:23）：收件会话 id 末参下传（同上方历史分页腿）。
         // askAddress（ask-mail 批 2026-11-16）：ask 续聊地址同字段透传（缺席 = 旧行为）。
-        chat.appendChild(buildInjectedRow(m.text || '', m.source, m.timestamp, m.eventType, m.sender, m.senderTeam, undefined, m.delivery, m.intake, m.header, m.fileChanges, m.schedule, ownerSessionId, m.askAddress));
+        // mirrorOf/mirror（Mail 根收件串显修复批裁定 A 2026-12-01）：根收件镜像标记
+        // 同字段透传（缺席 = 旧行为；builder 内据 mirror 键渲染「根收件镜像」标签）。
+        chat.appendChild(buildInjectedRow(m.text || '', m.source, m.timestamp, m.eventType, m.sender, m.senderTeam, undefined, m.delivery, m.intake, m.header, m.fileChanges, m.schedule, ownerSessionId, m.askAddress, m.mirrorOf, m.mirror));
         return;
       }
       // Look ahead: if next message is a skill-activated system message,
@@ -1117,8 +1119,10 @@ function buildHistoryRow(m, i, ctx) {
         // 来源链批（2026-11-01 19:23）：收件会话 id 末参下传（完工卡归属链上层段；
         // live 路径 renderInjectedBubble 同键）。
         // askAddress（ask-mail 批 2026-11-16）：ask 续聊地址同字段透传（缺席 = 旧行为）。
+        // mirrorOf/mirror（Mail 根收件串显修复批裁定 A 2026-12-01）：根收件镜像标记
+        // 同字段透传（缺席 = 旧行为；builder 内据 mirror 键渲染「根收件镜像」标签）。
         fragment.appendChild(buildInjectedRow(m.text || '', m.source, m.timestamp, m.eventType, m.sender, m.senderTeam,
-          (el, text) => deferMd(el, text, false), m.delivery, m.intake, m.header, m.fileChanges, m.schedule, ownerSessionId, m.askAddress));
+          (el, text) => deferMd(el, text, false), m.delivery, m.intake, m.header, m.fileChanges, m.schedule, ownerSessionId, m.askAddress, m.mirrorOf, m.mirror));
         return;
       }
       // Look ahead: if next message is a skill-activated system message,

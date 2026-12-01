@@ -325,6 +325,21 @@ function appendDeliveryBadge(label, delivery) {
   label.appendChild(badge);
 }
 
+/** 根收件镜像次级标签（Mail 根收件串显修复批 2026-12-01，裁定 A）：开关
+ *  `nebflow.subinbox.mirror` 打开时，镜像腿写入非收件（子代理族）会话流的注入行带
+ *  `mirror`（= 'root-inbox'，唯一常量源 = 引擎 `InjectedInboxMirror.Marker`）+
+ *  `mirrorOf`（发射者 root 会话 id）标记键 ⇒ 标签行尾渲染这枚小号次级标签，正文与
+ *  附件照常全量显示（分得清「真收件」与「根收件箱镜像」；裁定＝不折叠）。缺席
+ *  （缺省关 / 旧行 / root 自身那份行）⇒ no-op，标签行逐字节不变。 */
+function appendMirrorBadge(label, mirrorOf, mirror) {
+  if (!mirror) return;
+  const badge = document.createElement('span');
+  badge.className = 'mirror-badge';
+  badge.textContent = t('mirrorBadge.rootInbox');
+  if (mirrorOf) badge.title = t('mirrorBadge.rootInboxTitle', { sid: mirrorOf });
+  label.appendChild(badge);
+}
+
 /** 循环任务重复标签（与 scheduled-task.js#repeatLabel 同一 i18n 键面；本地副本
  *  理由：scheduled-task.js 是运行时面板模块（带面板状态），卡 builder 不反向依赖
  *  运行时面板——键名即契约，漂移由 ScheduleCardContractSpec 键面读数钉住）。 */
@@ -507,8 +522,13 @@ function askMailAddrPart(addr) {
  *  地址，使编排方可通过 Mail 续聊」): ask 会话的 Mail 续聊地址（`ask:<会话id>`，
  *  引擎字段是唯一真源——面板零推导，禁从正文反解析）。在场 ⇒ 标签行尾渲染
  *  **可复制**地址 chip（.ask-mail-addr，后台代理面板 bg-task-addr 先例：点击复制
- *  + stopPropagation，不触发折叠切换）；缺席 ⇒ 逐字节不变（旧行/非 ask 腿）。 */
-export function buildInjectedRow(text, source, timestamp, eventType, sender, sourceTeam, deferFn, delivery, intake, header, fileChanges, schedule, receiverSid, askAddress) {
+ *  + stopPropagation，不触发折叠切换）；缺席 ⇒ 逐字节不变（旧行/非 ask 腿）。
+ *  mirrorOf / mirror (optional, Mail 根收件串显修复批 2026-12-01 裁定 A)：根收件
+ *  镜像标记（引擎 `InjectedInboxMirror` 镜像腿写入非收件会话流时随行落盘；
+ *  `mirror` = 'root-inbox'，`mirrorOf` = 发射者 root 会话 id）。在场 ⇒ 标签行尾
+ *  渲染「根收件镜像」小号次级标签（.mirror-badge），正文与附件照常全量显示
+ *  （裁定＝不折叠）；缺席 ⇒ 逐字节不变（缺省关/旧行/root 自身那份行）。 */
+export function buildInjectedRow(text, source, timestamp, eventType, sender, sourceTeam, deferFn, delivery, intake, header, fileChanges, schedule, receiverSid, askAddress, mirrorOf, mirror) {
   const row = document.createElement('div');
   row.className = 'row user';
 
@@ -753,6 +773,10 @@ export function buildInjectedRow(text, source, timestamp, eventType, sender, sou
     labelText.textContent = renderedLabel;
     label.appendChild(labelText);
     appendDeliveryBadge(label, delivery);
+    // 镜像批（裁定 A 2026-12-01）：根收件镜像次级标签——只认行上的 mirror 标记键
+    // （引擎 InjectedInboxMirror 唯一写者），缺席 ⇒ 标签行逐字节不变。
+    // 白名单 = mail 族（mail/mail-queue）⇒ 恒走本通用分支；delegate 完工卡面不受影响。
+    appendMirrorBadge(label, mirrorOf, mirror);
     // ask-mail 批（2026-11-16）：ask 会话的续聊地址 chip（在场才渲染；引擎字段
     // 唯一真源）。挂标签行尾、停冒泡——点击复制不触发折叠切换。
     const addrChip = askMailAddrPart(askAddress);
