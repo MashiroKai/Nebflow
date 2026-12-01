@@ -201,6 +201,11 @@ class DeviceCredentialAclSpec extends FunSuite:
   // `icacls` 才能救，正是因为没有「自检 + 重建 + 显式报错」这条梯。
   //   · 自锁形（p19 BEFORE）：SDDL `D:P(A;;0x100187;;;<owner>)` / icacls `(S,RD,WD,AD,RA,WA)`
   //   · 修复形（p19 AFTER / p20 收敛）：`A;;0x16019f` / `(S,RD,WD,AD,RA,WA,REA,WEA,RC,WDAC)`
+  //     —— 这是「打开可用性」的实机读数（kaifla-fix 历史锚，保留不动作比对基准）。
+  //   · 期望形（cfgwrite 批 2026-12-01）：`0x17019f` = 修复形 + `DELETE`（0x010000）。
+  //     provider-add-save E2E + AclMoveTest 因果实验实测：父目录无 FILE_DELETE_CHILD
+  //     （`Authenticated Users:(M)`，Modify 不含 DC）时，tmp→final rename 需要文件自身
+  //     的 DELETE 位——梯据此把 DELETE 从「reported」升级为「demanded」。
   //
   // 🔴 C-3 申报：`.nebflow/evidence/20260919_kailogin-r2/` 现读**不存在**（S-1 补充件
   // 亦预期此结果）⇒ 红钉素材 = **值级锚**（上面两个掩码）+ 本仓在册索引
@@ -213,8 +218,15 @@ class DeviceCredentialAclSpec extends FunSuite:
   /** 自锁形态的实机 mask 读数（KAI 2026-09-18 现取，kaifla-fix p19）。 */
   private val LockedMask = 0x100187L
 
-  /** 修复形态的实机 mask 读数（icacls 最小修复后；与上游 `d113ebbca` 逐位相同）。 */
+  /** 修复形态的实机 mask 读数（icacls 最小修复后；与上游 `d113ebbca` 逐位相同）。
+    * kaifla-fix 历史锚：只证明了「打开可用性」，未含 rename 面的 DELETE 位。 */
   private val RepairedMask = 0x16019fL
+
+  /** 期望形态 = 修复形 + DELETE（cfgwrite 批 2026-12-01，rename 面实测判据）。
+    * 等于 [[CredentialFileAcl.ownerPermissions]] 的 mask（T4-R1 互钉）。
+    * 夹具里「正确安装」一律用此掩码——梯的期望集合已含 DELETE，装修复形会被
+    * 判成缺位并触发重建（那正是梯按设计工作，不是夹具想测的形态）。 */
+  private val DemandedMask = 0x17019fL
 
   /** T4 替身：探针 / 结构读数 / 重建三腿全部可编，且**不碰真实文件系统**。 */
   private final class FakeWindowsAcl extends CredentialFileAcl.WindowsAcl:
@@ -226,11 +238,11 @@ class DeviceCredentialAclSpec extends FunSuite:
     var probeFails: Int = 0
 
     /** 结构读数（重建之前）。 */
-    var reading: Option[CredentialFileAcl.AclMask] = Some(CredentialFileAcl.AclMask.of(RepairedMask))
+    var reading: Option[CredentialFileAcl.AclMask] = Some(CredentialFileAcl.AclMask.of(DemandedMask))
 
     /** 结构读数（重建之后）—— 默认已是正确形态。 */
     var readingAfterRepair: Option[CredentialFileAcl.AclMask] =
-      Some(CredentialFileAcl.AclMask.of(RepairedMask))
+      Some(CredentialFileAcl.AclMask.of(DemandedMask))
     var repairOutcome: CredentialFileAcl.RepairOutcome = CredentialFileAcl.RepairOutcome.Repaired
 
     /** `Some(msg)` ⇒ 重建本身抛（模拟自锁态下连重建也做不动）。 */
@@ -258,15 +270,16 @@ class DeviceCredentialAclSpec extends FunSuite:
   // ── 内存 ACL 后端（C-1/C-2/C-4「再保存幂等」判据的核心夹具）──────────────
   //
   // DACL 掩码是唯一状态：写侧装哪个掩码 ⇒ 探针能不能打开 —— 与实机缺陷**同构**
-  // （0x100187 缺位 ⇒ 打开被拒；0x16019f ⇒ 打开通过）。
+  // （0x100187 缺位 ⇒ 打开被拒；期望形 0x17019f ⇒ 打开通过）。
 
   /**
-   * `installMaskAt(n)` 决定第 n 次安装写入哪个掩码；默认全写正确形态。传
-   * `n => if n == 2 then LockedMask else RepairedMask` 即「首写修好、再写抹回」。
+   * `installMaskAt(n)` 决定第 n 次安装写入哪个掩码；默认全写正确形态（=
+   * [[DemandedMask]]，期望集合已含 DELETE）。传
+   * `n => if n == 2 then LockedMask else DemandedMask` 即「首写修好、再写抹回」。
    */
   private final class MemoryAclBackend(installMaskAt: Int => Long):
     private val expectedMask = CredentialFileAcl.maskOf(CredentialFileAcl.expectedBits)
-    var mask: Long = RepairedMask
+    var mask: Long = DemandedMask
     val installs = ArrayBuffer.empty[Long]
     val probes = ArrayBuffer.empty[Long]
     var repairs = 0
@@ -300,26 +313,34 @@ class DeviceCredentialAclSpec extends FunSuite:
 
     def repair(path: Path): CredentialFileAcl.RepairOutcome =
       backend.repairs += 1
-      backend.mask = RepairedMask
+      backend.mask = DemandedMask
       CredentialFileAcl.RepairOutcome.Repaired
 
-  test("T4-R1 期望位集合逐位钉 + mask 读数：== 实机修复形 0x16019f（去四位 == 实机自锁形 0x100187）") {
+  test("T4-R1 期望位集合逐位钉 + mask 读数：== 期望形 0x17019f（修复形 0x16019f + DELETE；去五位 == 实机自锁形 0x100187）") {
     val perms = CredentialFileAcl.ownerPermissions.asScala.toSet
     val reading = CredentialFileAcl.AclMask.of(CredentialFileAcl.maskOf(perms))
     println(s"[T4-R1] expected bits=[${CredentialFileAcl.AclMask.names(perms)}] size=${perms.size}")
     println(s"[T4-R1] expected mask reading = ${reading.render}")
-    // ① 逐位：四个 LOAD-BEARING 位必须在（缺任一 ⇒ 属主被自己刚写的 ACE 锁在门外）
+    // ① 逐位：五个 LOAD-BEARING 位必须在（缺任一 ⇒ 属主被自己刚写的 ACE 锁在门外；
+    //    DELETE 缺 ⇒ Modify 类目录上 tmp→final rename 被拒——cfgwrite 批 2026-12-01 实测）
     val loadBearing = List(
       AclEntryPermission.READ_NAMED_ATTRS, // FILE_READ_EA
       AclEntryPermission.WRITE_NAMED_ATTRS, // FILE_WRITE_EA
       AclEntryPermission.READ_ACL, // READ_CONTROL
-      AclEntryPermission.WRITE_ACL // WRITE_DAC
+      AclEntryPermission.WRITE_ACL, // WRITE_DAC
+      AclEntryPermission.DELETE // rename/replace face（cfgwrite 批）
     )
     loadBearing.foreach(p => assert(perms.contains(p), s"期望位集合缺 $p —— 读数 ${reading.render}"))
-    // ② 读数与实机逐位相同（两个字面量互钉：代码与机器证据不能各自漂移）
-    assertEquals(perms.size, 10, s"读数 ${reading.render}")
-    assertEquals(CredentialFileAcl.maskOf(perms), RepairedMask, s"读数 ${reading.render}")
-    // ③ 去掉这四位 = 实机自锁形 0x100187（变异 B① 打的就是这两个字面量）
+    // ② 读数与期望形逐位相同（三个字面量互钉：代码与机器证据不能各自漂移）
+    assertEquals(perms.size, 11, s"读数 ${reading.render}")
+    assertEquals(CredentialFileAcl.maskOf(perms), DemandedMask, s"读数 ${reading.render}")
+    // ③ 期望形去一个 DELETE 位 = kaifla-fix 实机修复形（历史锚未漂移）
+    assertEquals(
+      CredentialFileAcl.maskOf(perms - AclEntryPermission.DELETE),
+      RepairedMask,
+      s"去掉 DELETE 后读数 = 0x${hex(CredentialFileAcl.maskOf(perms - AclEntryPermission.DELETE))}"
+    )
+    // ④ 去掉全部五个 LOAD-BEARING 位 = 实机自锁形 0x100187（变异 B① 打的就是这些字面量）
     val defectForm = perms -- loadBearing.toSet
     assertEquals(
       CredentialFileAcl.maskOf(defectForm),
@@ -328,18 +349,22 @@ class DeviceCredentialAclSpec extends FunSuite:
     )
   }
 
-  test("T4-R1b 自锁形读数 0x100187 ⇒ missing 逐位 == 实机缺的四位（DELETE 只报不判）") {
+  test("T4-R1b 自锁形读数 0x100187 ⇒ missing 逐位 == 实机缺五位（DELETE 自 cfgwrite 批升为 demanded）") {
     val locked = CredentialFileAcl.AclMask.of(LockedMask)
     println(s"[T4-R1b] locked-form reading = ${locked.render}")
     assertEquals(
       locked.missing(CredentialFileAcl.expectedBits).map(_.name),
-      Set("READ_ACL", "READ_NAMED_ATTRS", "WRITE_ACL", "WRITE_NAMED_ATTRS")
+      Set("READ_ACL", "READ_NAMED_ATTRS", "WRITE_ACL", "WRITE_NAMED_ATTRS", "DELETE")
     )
-    // DELETE 刻意不在期望集合内（与实机修复形逐位相同）⇒ 只出读数、不作判据
+    // DELETE 现在在期望集合内（cfgwrite 批 rename 面判据）⇒ 读数仍标 ABSENT、判据改 demanded
     assert(locked.render.contains("delete=ABSENT"), s"读数缺 DELETE 观测位: ${locked.render}")
     assert(
-      !CredentialFileAcl.expectedBits.map(_.name).contains("DELETE"),
-      "DELETE 不得进入期望位集合（会与实机修复形 0x16019f 漂移）"
+      !locked.render.contains("not demanded"),
+      s"DELETE 已升为 demanded，读数文案不得再写 reported/not demanded: ${locked.render}"
+    )
+    assert(
+      CredentialFileAcl.expectedBits.map(_.name).contains("DELETE"),
+      "DELETE 必须在期望位集合内（cfgwrite 批 2026-12-01：rename/replace 面）"
     )
   }
 
@@ -384,7 +409,7 @@ class DeviceCredentialAclSpec extends FunSuite:
     assert(e.site.matches("CredentialFileAcl\\.scala:\\d+"), s"site 读数不合形: ${e.site}")
     assert(msg.contains("mask=0x100187"), s"缺 mask 读数: $msg")
     assert(
-      msg.contains("missing=[READ_ACL,READ_NAMED_ATTRS,WRITE_ACL,WRITE_NAMED_ATTRS]"),
+      msg.contains("missing=[DELETE,READ_ACL,READ_NAMED_ATTRS,WRITE_ACL,WRITE_NAMED_ATTRS]"),
       s"缺与期望位的差集: $msg"
     )
     assert(msg.contains("bits=["), s"缺 ACE 位集合: $msg")
@@ -399,7 +424,7 @@ class DeviceCredentialAclSpec extends FunSuite:
   test("T4-R5 结构读数缺位（打开看不见的 WRITE_ACL）⇒ 同样触发重建；补齐后正常返回") {
     val acl = new FakeWindowsAcl
     acl.probeFails = 0 // 打开成功：缺 WRITE_DAC 时真机上打开仍可能成功
-    acl.reading = Some(CredentialFileAcl.AclMask.of(RepairedMask & ~0x40000L)) // 去掉 WRITE_ACL
+    acl.reading = Some(CredentialFileAcl.AclMask.of(DemandedMask & ~0x40000L)) // 去掉 WRITE_ACL
     CredentialFileAcl.restrict(credPath, "Windows 11", new RecordingPort, ladderOf(acl))
     assertEquals(acl.repairCalls.get(), 1, s"结构缺位（读数 ${acl.reading.get.render}）必须触发重建")
     println(s"[T4-R5] deficient reading = ${acl.reading.get.render} repairs=${acl.repairCalls.get()}")
@@ -457,7 +482,7 @@ class DeviceCredentialAclSpec extends FunSuite:
   // `DeviceCredential.save` / enroll 落盘 / refresh 轮换全部自动共用同一条梯）。
 
   test("T4-R9 再保存幂等（C-1/C-2）：save→load→save→load，两次写后有效 ACL 均为可用集") {
-    val backend = new MemoryAclBackend(_ => RepairedMask)
+    val backend = new MemoryAclBackend(_ => DemandedMask)
     val port = new BackendPort(backend)
     val ladder = ladderOf(new BackendWindowsAcl(backend))
     DeviceCredential.save(cred, port, "Windows 11", ladder).unsafeRunSync()
@@ -474,15 +499,15 @@ class DeviceCredentialAclSpec extends FunSuite:
     )
     assertEquals(load1, Some("dev-1"))
     assertEquals(load2, Some("dev-1"))
-    assertEquals(after1, RepairedMask, s"第一次写后读数 ${backend.render}")
-    assertEquals(after2, RepairedMask, "第二次写后不得回到坏掩码")
+    assertEquals(after1, DemandedMask, s"第一次写后读数 ${backend.render}")
+    assertEquals(after2, DemandedMask, "第二次写后不得回到坏掩码")
     assertEquals(backend.installs.size, 2, "两次写都必须走 ACL 写入")
     assertEquals(backend.probes.size, 2, "🔴 自检不得只在首次写执行（C-1）")
     assertEquals(backend.repairs, 0, "形态始终正确时不应触发重建")
   }
 
-  test("T4-R9b 再写抹回坏掩码 0x100187 ⇒ 梯当场修回 0x16019f（禁「首写可用、再写回坏」）") {
-    val backend = new MemoryAclBackend(n => if n == 2 then LockedMask else RepairedMask)
+  test("T4-R9b 再写抹回坏掩码 0x100187 ⇒ 梯当场修回期望形 0x17019f（禁「首写可用、再写回坏」）") {
+    val backend = new MemoryAclBackend(n => if n == 2 then LockedMask else DemandedMask)
     val port = new BackendPort(backend)
     val ladder = ladderOf(new BackendWindowsAcl(backend))
     DeviceCredential.save(cred, port, "Windows 11", ladder).unsafeRunSync()
@@ -496,7 +521,7 @@ class DeviceCredentialAclSpec extends FunSuite:
     )
     assertEquals(backend.installs(1), LockedMask, "夹具确实在第二次写装了坏掩码")
     assert(backend.usable, s"第二次写后有效 ACL 必须仍可用，实得 ${backend.render}")
-    assertEquals(after2, RepairedMask, s"梯必须把第二次写的坏掩码修回，实得 ${backend.render}")
+    assertEquals(after2, DemandedMask, s"梯必须把第二次写的坏掩码修回，实得 ${backend.render}")
     assertEquals(backend.repairs, 1, "再写抹回坏形态必须由重建梯当场修回一次")
     assertEquals(load2, Some("dev-1"), "读腿在第二次写后必须仍可读")
   }

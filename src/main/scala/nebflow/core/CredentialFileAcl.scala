@@ -150,9 +150,23 @@ object CredentialFileAcl:
    * a single non-inheriting ALLOW for the owner, so the Q2 goal (no
    * `Everyone` / `BUILTIN\Users` / third-party ACE survives) is unchanged.
    *
-   * Public (widened 2026-09-19): this set is the module's EXPECTED-MASK
-   * definition, and `DeviceCredentialAclSpec` T4-R1 pins it bit-by-bit against
-   * the live-machine readings (0x16019f repaired / 0x100187 locked).
+   * `DELETE` is LOAD-BEARING for the rename face (cfgwrite 批, 2026-12-01
+   * provider-add-save E2E + AclMoveTest 因果实验): `AtomicJson.
+   * writeSyncRestricted` and every other restrict-then-move writer finish
+   * with `Files.move(tmp, target, REPLACE_EXISTING, ATOMIC_MOVE)`, and a
+   * Windows rename needs DELETE access on the moved file itself whenever the
+   * PARENT DIRECTORY does not carry `FILE_DELETE_CHILD`. Measured (Windows 11
+   * / JDK 21, isolated home with `Authenticated Users:(M)` — Modify does NOT
+   * include DC): the ACE without DELETE ⇒ every such move denied
+   * (`AccessDeniedException`, retried and lost, tmp stranded); the same tmp
+   * with DELETE added ⇒ move succeeds. On a Full-control data root the
+   * directory's own DC bit covers the rename — which is why production
+   * (`D:\stand-data`, admin `(OI)(CI)(F)`) never reproduced the failure. The
+   * bit is demanded here so the write face never again depends on the parent
+   * directory's permission luck. Public (widened 2026-09-19): this set is the
+   * module's EXPECTED-MASK definition, and `DeviceCredentialAclSpec` T4-R1
+   * pins it bit-by-bit against the live-machine readings (0x17019f demanded /
+   * 0x16019f historical repaired / 0x100187 locked).
    */
   def ownerPermissions: EnumSet[AclEntryPermission] =
     EnumSet.of(
@@ -165,6 +179,7 @@ object CredentialFileAcl:
       AclEntryPermission.WRITE_NAMED_ATTRS,
       AclEntryPermission.READ_ACL,
       AclEntryPermission.WRITE_ACL,
+      AclEntryPermission.DELETE,
       AclEntryPermission.SYNCHRONIZE
     )
 
@@ -203,9 +218,14 @@ object CredentialFileAcl:
    *
    *   - locked form  : SDDL `D:P(A;;0x100187;;;<owner>)`, icacls `(S,RD,WD,AD,RA,WA)`
    *   - repaired form: icacls `(S,RD,WD,AD,RA,WA,REA,WEA,RC,WDAC)` = `0x16019f`
+   *   - demanded form (cfgwrite 批 2026-12-01): repaired + `DELETE` = `0x17019f` —
+   *     the repaired form above was measured for OPEN usability only; the
+   *     provider-add-save E2E (2026-12-01) proved rename/replace also needs the
+   *     DELETE bit on the file itself (see [[ownerPermissions]]), so the ladder
+   *     now demands one more bit than the historical reading.
    *
-   * Both literals are pinned in `DeviceCredentialAclSpec` T4-R1, so this table
-   * cannot drift away from the machine evidence unnoticed.
+   * All three literals are pinned in `DeviceCredentialAclSpec` T4-R1, so this
+   * table cannot drift away from the machine evidence unnoticed.
    */
   private[core] val Win32Bit: Map[AclEntryPermission, Long] = Map(
     AclEntryPermission.READ_DATA -> 0x000001L, // FILE_READ_DATA
@@ -262,13 +282,15 @@ object CredentialFileAcl:
     def hasOwnerAce: Boolean = bits.nonEmpty
 
     /**
-     * `DELETE` is deliberately NOT part of the expected set (bit-identical to the
-     * upstream-verified repair mask 0x16019f), yet the rebuild rung's swap and
-     * `clear`'s rename-aside both need it — so it is REPORTED, not demanded.
+     * `DELETE` IS part of the expected set since the cfgwrite 批 (2026-12-01:
+     * the rename face proved it load-bearing — provider-add-save E2E +
+     * AclMoveTest 因果实验), so `missing` already adjudicates it; this line
+     * stays as the one-glance observability reading for the bit that used to
+     * be reported-only.
      */
     private def deleteReading: String =
       if bits.contains(AclEntryPermission.DELETE) then "delete=present"
-      else "delete=ABSENT(reported, not demanded: rename/replace needs it)"
+      else "delete=ABSENT(demanded since cfgwrite 2026-12-01: rename/replace needs it)"
 
     def render: String = renderAgainst(CredentialFileAcl.expectedBits)
 
@@ -407,6 +429,10 @@ object CredentialFileAcl:
         // (the observed 0x100187 form lacks DELETE as well). Those steps are
         // therefore allowed to fail; the failure is reported with its reason
         // instead of being papered over (see the Salvaged branch below).
+        // Since the cfgwrite 批 (2026-12-01) [[ownerPermissions]] itself carries
+        // DELETE, a healthy install gives the swap its own DELETE access and the
+        // rename no longer depends on the parent directory carrying
+        // FILE_DELETE_CHILD (the provider-add-save E2E's Modify-only directory).
         val bytes = Files.readAllBytes(path)
         val copy = path.resolveSibling(
           s"${path.getFileName}.aclrebuild-${CredentialFileAcl.timestamp()}"
