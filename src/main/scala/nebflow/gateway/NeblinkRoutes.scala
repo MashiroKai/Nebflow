@@ -1120,6 +1120,15 @@ private[gateway] object NeblinkRoutes:
                     case Right(json) => Ok(Json.obj("output" -> json.noSpaces.asJson))
                     case Left(err) => Ok(Json.obj("error" -> err.asJson, "output" -> "".asJson))
                   }
+                case "RevealPath" =>
+                  // 对端「在所在设备的文件浏览器中定位」（pop-file-card-ctx 批
+                  // 2026-12-01）：与 BgCancel 同表同安全面；收端两道闸（共享白名单 +
+                  // nf-file 判据）后执行平台打开器。旧引擎无本 case ⇒ 落到下方
+                  // `Unknown tool` BadRequest——发送侧据此给「对端引擎过旧」显式文案。
+                  nebflow.neblink.misc.RevealPathAction.handle(params).flatMap {
+                    case Right(json) => Ok(Json.obj("output" -> json.noSpaces.asJson))
+                    case Left(err) => Ok(Json.obj("error" -> err.asJson, "output" -> "".asJson))
+                  }
                 case _ =>
                   val toolOpt = nebflow.core.tools.ToolRegistry.TOOL_MAP.get(action)
                   toolOpt match

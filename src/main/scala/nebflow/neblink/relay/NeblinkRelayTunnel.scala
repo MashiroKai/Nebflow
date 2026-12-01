@@ -1098,6 +1098,14 @@ final class NeblinkRelayTunnel(
             case Right(json) => (json.noSpaces, "")
             case Left(err) => ("", err)
           }
+        case "RevealPath" =>
+          // 对端「在所在设备的文件浏览器中定位」（pop-file-card-ctx 批 2026-12-01）
+          // relay 分发：与 P2P 腿同表同语义，隧道会话鉴权。旧引擎无本 case ⇒
+          // 落 `Unknown tool` —— 发送侧据此给「对端引擎过旧」显式文案。
+          nebflow.neblink.misc.RevealPathAction.handle(params).map {
+            case Right(json) => (json.noSpaces, "")
+            case Left(err) => ("", err)
+          }
         case "Notify" =>
           val payload = params("payload").getOrElse(Json.Null)
           // P6 诊断探针（delegate 断点追查，腿3 定案后）②分发层：relay_request 的

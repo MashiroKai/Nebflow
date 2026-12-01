@@ -2366,6 +2366,14 @@ export default {
   'canvas.revealMissing': '文件已不存在',
   'canvas.revealRefused': '这个位置不允许在文件管理器中打开',
   'canvas.revealFailed': '打开文件管理器失败',
+  // pop-file-card-ctx 批（2026-12-01，作者令「支持右键复制路径…支持在所在设备的
+  // 文件浏览器打开」）：Pop 文件卡右键菜单两能力 + 远端腿失败三档（对端过旧/
+  // 不支持必须显式可见，禁静默失败）。
+  'chat.popCopyPath': '复制路径',
+  'chat.popRevealOnDevice': '在所在设备的文件浏览器中打开',
+  'chat.popRevealPeerUnsupported': '对端引擎版本较旧或不支持该操作，无法在它的文件浏览器中打开',
+  'chat.popRevealPeerUnreachable': '无法连接对端设备',
+  'chat.popRevealPeerFailed': '对端设备打开文件管理器失败',
   // canvas-tab-reference 批（2026-11-18）：引用落不进 composer 时的明确提示
   // （改前该腿静默 —— 点了引用钮什么也看不到）。
   'canvas.refNoComposer': '引用没送进输入框（对话输入框还没就绪）。打开对话后再点一次引用。',

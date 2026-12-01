@@ -135,8 +135,19 @@ private[gateway] object WsFileOpsHandlers:
   private[gateway] def resolveBrowseTarget(device: String)(using
     ctx: WsDispatchCtx
   ): IO[Either[String, Option[PeerInfo]]] =
-    import ctx.*
-    sharedResources.neblinkService match
+    resolveBrowseTargetIn(device, ctx.sharedResources.neblinkService)
+
+  /**
+   * 设备名/id → 对端 PeerInfo 的**服务级单点**（pop-file-card-ctx 批 2026-12-01 自
+   * resolveBrowseTarget 抽出）：ws 腿（[[resolveBrowseTarget]]）与 REST 腿
+   * （RevealPathRoutes 的 device 远端腿）共用同一份解析——self 回 None（调用方走
+   * 本机腿）、peer 解析失败先扫一次再判（与既有语义逐字一致）。禁第二套解析。
+   */
+  private[gateway] def resolveBrowseTargetIn(
+    device: String,
+    neblinkService: Option[nebflow.neblink.core.NeblinkService]
+  ): IO[Either[String, Option[PeerInfo]]] =
+    neblinkService match
       case None => IO.pure(Left("NebLink is not enabled on this host (no device network)"))
       case Some(ns) =>
         ns.identity.flatMap { id =>
@@ -156,7 +167,7 @@ private[gateway] object WsFileOpsHandlers:
 
     end match
 
-  end resolveBrowseTarget
+  end resolveBrowseTargetIn
 
   /**
    * `listDir` 对端腿（v2.1 阶段 1 §C.1-3 无感面②）：scope=browse 元数据列举，

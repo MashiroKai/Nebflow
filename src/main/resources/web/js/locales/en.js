@@ -2425,6 +2425,13 @@ export default {
   'canvas.revealMissing': 'The file no longer exists',
   'canvas.revealRefused': 'This location cannot be revealed in the file manager',
   'canvas.revealFailed': 'Could not open the file manager',
+  // pop-file-card-ctx batch (2026-12-01): Pop file-card context menu — copy path
+  // + reveal on the owning device; the remote-leg failures are explicit (never silent).
+  'chat.popCopyPath': 'Copy Path',
+  'chat.popRevealOnDevice': 'Reveal on the Owning Device',
+  'chat.popRevealPeerUnsupported': 'The peer engine is too old or does not support this — cannot reveal in its file manager',
+  'chat.popRevealPeerUnreachable': 'Cannot reach the peer device',
+  'chat.popRevealPeerFailed': 'The peer device could not open its file manager',
   // canvas-tab-reference (2026-11-18): explicit notice when the reference cannot
   // reach a composer (this leg used to fail silently).
   'canvas.refNoComposer': 'The reference did not reach the input box (the chat composer is not ready yet). Open the chat and tap Quote again.',
