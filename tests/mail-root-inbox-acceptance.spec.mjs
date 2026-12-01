@@ -164,6 +164,25 @@ async function closePopupByReload(page, sid) {
   await chatReady(page, sid);
 }
 
+/** 点注入行标签展开正文：真实 DOM click（scrollIntoView 后派发）。虚拟化/折叠区
+ *  里的行没有 Playwright actionability 的可见盒，locator.click 会永久重试
+ *  （2026-12-01 13:52 实证 335 次「element is not visible」）；断言面＝点击后
+ *  .injected-content 的 computed display（引擎展开 handler 的真实效果）。 */
+async function expandInjectedRow(page, scopeSel, probe) {
+  return page.evaluate(({ scopeSel, probe }) => {
+    const scope = document.querySelector(scopeSel) || document;
+    const rows = [...scope.querySelectorAll('.bubble.injected')].filter((b) => (b.textContent || '').includes(probe));
+    const label = rows[0]?.querySelector('.injected-source-label');
+    if (!label) return { clicked: false, expanded: false };
+    label.scrollIntoView({ block: 'center' });
+    label.click();
+    return new Promise((resolve) => setTimeout(() => {
+      const c = rows[0]?.querySelector('.injected-content');
+      resolve({ clicked: true, expanded: c ? getComputedStyle(c).display !== 'none' : false });
+    }, 400));
+  }, { scopeSel, probe });
+}
+
 function assertInstanceBacked(t) {
   t.skip(!instanceBacked, 'instance-backed：需 BASE_URL/TOKEN/PROBE_TEXT/HOME_DIR（run-acceptance.mjs 编排）');
 }
@@ -171,10 +190,27 @@ function assertInstanceBacked(t) {
 let rootSid = '';
 let delegateSids = [];
 
+/** 盘上 delegate-nebflow-<hash> 转录集（相对计数面）。 */
+function delegateTranscriptSids() {
+  const delegates = homeFiles()
+    .filter((f) => {
+      const base = f.split(/[\\/]/).pop();
+      return base.startsWith('delegate-nebflow-') && base.endsWith('.json') && !base.endsWith('.ui.json');
+    })
+    .map((f) => f.split(/[\\/]/).pop().replace(/\.json$/, ''));
+  return [...new Set(delegates)];
+}
+
 test.beforeAll(async () => {
   assertInstanceBacked(test);
   if (!instanceBacked) return;
   test.setTimeout(300000);
+
+  // ⓪ 基线（相对计数）：worker 超时重启会重跑本 beforeAll——上一轮的 delegate
+  //    留在盘上，绝对计数会 4≠2 假红（2026-12-01 13:52 实证：两轮 root 会话各派生
+  //    2 棵）。断言＝本轮恰好 +2；引擎内部伪会话 delegate-terminal-announce 不属
+  //    delegate-nebflow- 形态，天然被排除。
+  const baselineDelegates = delegateTranscriptSids();
 
   // ① 建 root 会话 + 两轮驱动（mailsnd 会向 root 发探针 Mail；standby1 旁观）。
   const meta = await api('/sessions', 'POST', { name: `mail-mirror-${PHASE}-${Date.now()}` });
@@ -193,19 +229,10 @@ test.beforeAll(async () => {
     await new Promise((r) => setTimeout(r, 1500));
   }
 
-  // ③ 磁盘枚举两个 delegate（本隔离 home 只有两棵）。引擎内部伪会话
-  //    `delegate-terminal-announce`（固定名的通告会话）不算派生的 delegate——
-  //    真派生形态只有 `delegate-nebflow-<hash>`（2026-12-01 13:47 实证：
-  //    裸 `delegate-` 前缀会多收它一颗 ⇒ 计数 3≠2 假红）。
-  const delegates = homeFiles()
-    .filter((f) => {
-      const base = f.split(/[\\/]/).pop();
-      return base.startsWith('delegate-nebflow-') && base.endsWith('.json') && !base.endsWith('.ui.json');
-    })
-    .map((f) => f.split(/[\\/]/).pop().replace(/\.json$/, ''));
-  delegateSids = [...new Set(delegates)].sort();
+  // ③ 本轮恰好 +2 棵。
+  delegateSids = delegateTranscriptSids().filter((s) => !baselineDelegates.includes(s)).sort();
   if (delegateSids.length !== 2) {
-    throw new Error(`expected exactly 2 delegate transcripts, got: ${JSON.stringify(delegateSids)}`);
+    throw new Error(`expected exactly 2 new delegate transcripts this round, got: ${JSON.stringify(delegateSids)} (baseline ${baselineDelegates.length})`);
   }
 });
 
@@ -239,15 +266,12 @@ test.describe('Mail 根收件串显修复（裁定 A）真实宿主', () => {
     expect(readout.labels[0], 'root 行标签应为 MAIL 族').toContain('MAIL');
     expect(readout.contents[0]?.text, 'root 行正文（全量）在 DOM').toBe(true);
 
-    // 可展开（全量可读）：点标签行展开正文。
-    await page.locator('#chat .bubble.injected .injected-source-label', { hasText: 'MAIL' }).first().click();
-    await page.waitForTimeout(400);
-    const expanded = await page.evaluate((probe) => {
-      const rows = [...document.querySelectorAll('#chat .bubble.injected')].filter((b) => (b.textContent || '').includes(probe));
-      const c = rows[0]?.querySelector('.injected-content');
-      return c ? getComputedStyle(c).display !== 'none' : false;
-    }, PROBE);
-    expect(expanded, 'root 行点击后正文可见（全量）').toBe(true);
+    // 可展开（全量可读）：点标签行展开正文。真实 DOM click——虚拟化/折叠区里的行
+    // 没有 Playwright actionability 的可见盒（2026-12-01 13:52 实证 locator.click
+    // 335 次重试「element is not visible」），断言面＝computed display。
+    const expanded = await expandInjectedRow(page, '#chat', PROBE);
+    expect(expanded.clicked, 'root 行标签可点（DOM click 派发）').toBe(true);
+    expect(expanded.expanded, 'root 行点击后正文可见（全量）').toBe(true);
 
     await page.screenshot({ path: join(SHOT_DIR, 'S1-default-root-full-row.png'), fullPage: false });
   });
@@ -271,17 +295,10 @@ test.describe('Mail 根收件串显修复（裁定 A）真实宿主', () => {
         expect(ro.probeRows, `子代理窗 ${names[i]} 探针注入行数（开关开必须 1）`).toBe(1);
         expect(ro.badgeTexts.join(','), '镜像行必带「根收件镜像」次级标签').toContain('根收件镜像');
         expect(ro.contents[0]?.text, '镜像行正文在场（不折叠；裁定 A＝完整行）').toBe(true);
-        // 点开即全文：镜像行展开后正文可见。
-        const overlay = page.locator('.bgagent-overlay');
-        await overlay.locator('.bubble.injected .injected-source-label').first().click();
-        await page.waitForTimeout(400);
-        const expanded = await page.evaluate((probe) => {
-          const overlay = document.querySelector('.bgagent-overlay');
-          const rows = [...overlay.querySelectorAll('.bubble.injected')].filter((b) => (b.textContent || '').includes(probe));
-          const c = rows[0]?.querySelector('.injected-content');
-          return c ? getComputedStyle(c).display !== 'none' : false;
-        }, PROBE);
-        expect(expanded, '镜像行点开后正文可见').toBe(true);
+        // 点开即全文：镜像行展开后正文可见（同 R1 的 DOM click 形态）。
+        const expanded = await expandInjectedRow(page, '.bgagent-overlay', PROBE);
+        expect(expanded.clicked, '镜像行标签可点（DOM click 派发）').toBe(true);
+        expect(expanded.expanded, '镜像行点开后正文可见').toBe(true);
         // 截图 S2：子代理窗带标记完整行（取第二棵亦然，取第一棵已足够；两张相位各一张）。
         if (i === 0) {
           await page.screenshot({ path: join(SHOT_DIR, 'S2-mirror-on-subagent-badged-row.png'), fullPage: false });
