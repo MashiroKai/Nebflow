@@ -135,6 +135,8 @@ async function navigateResponse(event) {
     /* 断网：走兜底副本 */
   }
   if (!fresh || !fresh.ok) {
+    // 4xx（如过期 ?ticket= 触发的 401/403）不是断网，绝不回落旧 INDEX_CACHE 里的陈旧壳
+    if (fresh && fresh.status >= 400 && fresh.status < 500) return fresh;
     // 兜底副本 = **索引**离线兜底，只对 shell 导航应答；非 shell 导航断网
     // 就放行原生错误面（塞 app shell 进帧 = 错误内容假装加载成功）。
     if (!shellNav) return fresh || Response.error();

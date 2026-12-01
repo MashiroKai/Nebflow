@@ -2184,7 +2184,13 @@ export function setActiveTab(id) {
   if (activated?._lazyState === 'unloaded') {
     activated._lazyState = 'loading';
     if (activated.tabEl) activated.tabEl.dataset.nfLazyState = 'loading';
-    activated.paneEl.textContent = '加载中…';
+    // spinner 复用批（2026-12-01 作者令「加载中的样式复用 Pop 乐观打开标签页的
+    // 加载 spinner」）：占位面单源 progressPane.js（`.nf-progress-pane` + 转圈），
+    // 不再裸文本「加载中…」；真容渲染腿已有 dismissProgressPane 单点撤除。
+    void import('./progressPane.js').then(({ renderProgressPane }) => {
+      const live = tabs.get(id);
+      if (live === activated && activated._lazyState === 'loading') renderProgressPane(activated.paneEl, t('canvas.loadingFile'));
+    }).catch(() => { activated.paneEl.textContent = '加载中…'; });
     sendFileRestoreRequests([activated]);
   }
   if (activated?.tabEl) {
@@ -2451,6 +2457,17 @@ async function importFileViewers() {
       return await import('./fileViewers.js?nfretry=1');
     } catch (e2) {
       console.warn('[canvas] fileViewers chunk load failed (retry also failed):', (e1 && e1.message) || e1, '/', (e2 && e2.message) || e2);
+      // 跨升级旧壳自愈：分片与重试腿均 404 时，用 sessionStorage 防环闸（20s 冷却）
+      // 触发一次整页重载拿新壳；冷却期内仍失败才退回可读错误骨架。
+      try {
+        const lower = (/** @type {Window & { __BRAND__?: { lowerName?: string } }} */ (window).__BRAND__?.lowerName) || 'stand';
+        const key = lower + '_chunk_reload_at';
+        const last = Number(sessionStorage.getItem(key) || '0');
+        if (!last || Date.now() - last >= 20_000) {
+          sessionStorage.setItem(key, String(Date.now()));
+          location.reload();
+        }
+      } catch { /* 无 sessionStorage/location.reload 环境（单测 harness）静默降级 */ }
       return null;
     }
   }
@@ -2591,7 +2608,7 @@ export async function openWorkspaceItem(item) {
     if (tabs.has(id)) {
       if (pinned) pinTab(id);
       tabs.get(id)._lastRefreshAt = Date.now();
-      if (!item.background) setActiveTab(id);
+      if (!item.background && !item.fileContentBroadcast) setActiveTab(id);
       return;
     }
     const urlEntry = openTab(id, title || item.url, { type: 'url', pinned: !!pinned });
@@ -2625,7 +2642,10 @@ export async function openWorkspaceItem(item) {
         retry.addEventListener('click', () => {
           lazyEntry._lazyState = 'loading';
           if (lazyEntry.tabEl) lazyEntry.tabEl.dataset.nfLazyState = 'loading';
-          lazyEntry.paneEl.textContent = '加载中…';
+          // spinner 复用批：重试腿同款 Pop 进度占位（单源 progressPane.js）。
+          void import('./progressPane.js').then(({ renderProgressPane }) => {
+            if (lazyEntry._lazyState === 'loading') renderProgressPane(lazyEntry.paneEl, t('canvas.loadingFile'));
+          }).catch(() => { lazyEntry.paneEl.textContent = '加载中…'; });
           sendFileRestoreRequests([lazyEntry]);
         });
         lazyEntry.paneEl.appendChild(retry);
@@ -2634,7 +2654,7 @@ export async function openWorkspaceItem(item) {
       // 手动刷新收到错误应答（文件此刻不可读）：原内容照旧保留（F3 纪律），
       // 但点击不能无声蒸发——给可见失败反馈。后台刷新照旧静默。
       if (manual) window.__showToast?.(t('canvas.refreshFailed', { error: item.error }), 'error');
-      if (!item.background) setActiveTab(id);
+      if (!item.background && !item.fileContentBroadcast) setActiveTab(id);
       settleFileRefresh(tabs.get(id));
       return;
     }
@@ -2643,7 +2663,7 @@ export async function openWorkspaceItem(item) {
     if (!entry) return;
     renderFilePlaceholder(entry.paneEl, item.error, absPath || id);
     entry._lastRefreshAt = Date.now();
-    if (!item.background) setActiveTab(id);
+    if (!item.background && !item.fileContentBroadcast) setActiveTab(id);
     return;
   }
 
@@ -2791,8 +2811,11 @@ export async function openWorkspaceItem(item) {
       }
     }
     // Background refresh responses must not steal activation — the user may
-    // have clicked another tab while the request was in flight.
-    if (!item.background) setActiveTab(id);
+    // have clicked another tab while the request was in flight. Broadcast
+    // frames (他端写穿广播，explorer.js fileContentBroadcast 透传：本端无在飞
+    // readFile 时 isManagedKey 闸放行) same rule — 2026-12-01 C2 实证无在飞腿
+    // 的广播帧会经此处把激活抢走。
+    if (!item.background && !item.fileContentBroadcast) setActiveTab(id);
     // #303 C3: reference jump to an already-open tab — scroll the live viewer
     // (pdf.js exposes pane._scrollToPage) instead of re-rendering.
     const pgExisting = anchor && anchor.pageStart;
@@ -2911,6 +2934,13 @@ export async function openWorkspaceItem(item) {
     noRevive: viaRestore, // #910 追补：readFile 恢复管线应答不是重开意图
   });
   if (!entry) return;
+  // spinner 复用批（2026-12-01）：pop.readFile 应答腿开的**新签**在 renderFile
+  // 落地前同样用 Pop 乐观打开的进度占位（单源 progressPane.js；MutationObserver
+  // 在真容挂载时自撤，markdown 等不清 pane 的 viewer 也盖得住）。
+  void import('./progressPane.js').then(({ renderProgressPane }) => {
+    const live = tabs.get(id);
+    if (live === entry) renderProgressPane(entry.paneEl, t('canvas.loadingFile'));
+  }).catch(() => { /* 占位缺席 = 维持既有空白首帧，不阻塞渲染 */ });
   // F5 返回原文档（词条引用批 batch 2）：仅「经引用跳转打开」的页签记账来源；
   // 手动打开的页签无来源 ⇒ 按钮不出现（§5.5 触发条件）。openTab 内部的
   // setActiveTab 跑在本记账之前，这里补一次 sync 让首开即见钮。
@@ -7390,7 +7420,10 @@ function applyLiveTabsFrame(data) {
       // 远端帧仍照常补开/摘除页签（reconcile/suppressTombstonedTabs）——
       // 列表收敛归收敛，激活归用户。摘除的恰是激活签时，邻位接管保留
       //（下方 removed>0 分支）：内容被远端关掉 ≠ 激活被抢，语义同本地 closeTab。
-      const want = localIntent && tabs.has(localIntent.id) ? localIntent.id : null;
+      const want = localIntent && (Date.now() - localIntent.at < 10000) && tabs.has(localIntent.id) ? localIntent.id : null;
+      if (localIntent && Date.now() - localIntent.at >= 10000 && pendingLocalActivation === localIntent) {
+        pendingLocalActivation = null;
+      }
       if (want && tabs.has(want) && activeTabId !== want) setActiveTab(want);
     });
   } finally {

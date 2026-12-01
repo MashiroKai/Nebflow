@@ -1735,9 +1735,18 @@ function openFile(path, fileName, pinned = false) {
 
 // Track pinned requests keyed by file path
 const pendingPinned = new Map();
-// Track background-refresh requests (canvas.js scheduleFileRefresh) keyed by
-// file path — their fileContent responses must not steal tab activation.
-const pendingRefresh = new Set();
+// Track background-refresh requests (canvas.js scheduleFileRefresh / rereadFileTab)
+// as a refcount per path — overlapping refreshes must not let the 2nd reply
+// fall back to background=false and steal tab activation.
+const pendingRefresh = new Map();
+function consumePendingRefresh(path) {
+  if (!path) return false;
+  const n = pendingRefresh.get(path) || 0;
+  if (n <= 0) return false;
+  if (n === 1) pendingRefresh.delete(path);
+  else pendingRefresh.set(path, n - 1);
+  return true;
+}
 // Track manual re-read requests (canvas 文件刷新批: refresh button) keyed by
 // file path — their fileContent responses carry `manual` so canvas.js
 // re-renders even without inline content (binary legs: no content field).
@@ -1748,7 +1757,7 @@ window.addEventListener('explorer-preload-pinned', (e) => {
   const detail = /** @type {CustomEvent<{path?: string, pinned?: boolean, refresh?: boolean, manual?: boolean}>} */ (e).detail;
   if (detail && detail.path) {
     pendingPinned.set(detail.path, detail.pinned !== false);
-    if (detail.refresh) pendingRefresh.add(detail.path);
+    if (detail.refresh) pendingRefresh.set(detail.path, (pendingRefresh.get(detail.path) || 0) + 1);
     // (any-cast: this listener's `e.detail` lines are already in the checkJs
     // baseline — the new leg must not add to that count.)
     if (/** @type {any} */ (e).detail?.manual) pendingManual.add(/** @type {any} */ (e).detail.path);
@@ -1944,7 +1953,7 @@ function handleFileContent(msg, fileContentBroadcast = true) {
     // 「文件不可读」骨架标签（标题 + 提示），让用户可感知而非标签无声消失。
     // 若该路径已有打开标签（后台刷新失败），canvas 端保留原内容不覆盖。
     pendingPinned.delete(msg.path);
-    const isBackground = pendingRefresh.delete(msg.path);
+    const isBackground = consumePendingRefresh(msg.path);
     const isManual = pendingManual.delete(msg.path);
     const filePath = msg.path;
     // 跨机 Pop 批（2026-11-29）：远端引用件的失败帧若带确定性 pickup 落点
@@ -1991,7 +2000,7 @@ function handleFileContent(msg, fileContentBroadcast = true) {
   pendingPinned.delete(msg.path);
   // Background refresh responses (activation-triggered) re-render in place but
   // must not yank the user back to that tab.
-  const background = pendingRefresh.delete(msg.path);
+  const background = consumePendingRefresh(msg.path);
   // Manual re-read (refresh button): the item carries `manual` so canvas.js
   // re-renders binary tabs too (their readFile leg carries no content).
   const manual = pendingManual.delete(msg.path);
