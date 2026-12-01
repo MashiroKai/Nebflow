@@ -98,7 +98,10 @@ object WeixinSidecarSupervisor:
    * Pure — red-by-construction if any branch is removed.
    */
   def decide(listening: Boolean, healthy: Boolean): Decision =
-    Adopted // RED-STUB (先红后绿): the real three-branch judgment lands in the next commit
+    (listening, healthy) match
+      case (false, _)    => DeferredBackoff // spawn eligibility decided by the backoff window in tick
+      case (true, true)  => Adopted
+      case (true, false) => WarnedUnhealthy
 
   // ───────────────── backoff curve (spec-pinned) ─────────────────
 
@@ -113,7 +116,9 @@ object WeixinSidecarSupervisor:
    * observation resets the attempt counter (see [[tick]]).
    */
   def backoffDelay(attempt: Int): FiniteDuration =
-    BackoffBase // RED-STUB (先红后绿): the exponential curve lands in the next commit
+    val shift = math.max(0, attempt - 1).min(20) // the .min guards the shift width, not the curve
+    val raw = BackoffBase * (1L << shift)
+    if raw > BackoffCap then BackoffCap else raw
 
   // ───────────────── config + env matrix (ruling ③, spec-pinned) ─────────────────
 
@@ -395,7 +400,6 @@ object WeixinSidecarSupervisor:
       Some(os.pwd)
     ).flatten
   ): Either[String, Config] =
-    Left("RED-STUB (先红后绿): real resolution lands in the next commit") // RED-STUB, discarded by the real body below
     if !osName.toLowerCase.contains("win") then
       Left(s"spawn face is Windows-only (os=$osName) — standing down (no spawn, shim untouched)")
     else
