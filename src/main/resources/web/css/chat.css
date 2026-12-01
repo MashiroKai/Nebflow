@@ -988,6 +988,9 @@
 .bg-status-error { color: var(--status-error-icon); }
 /* 已完成：最暗一档（终态让位给活行，行体另有 .done 0.6 透明度） */
 .bg-status-done { color: var(--ds-text-dim); }
+/* 已取消（终态）：中性 muted——与完成（dim ✓）/失败（红 ✗）靠图标形+色档三态分离
+   （取消/失败可读批 · bg-lifecycle 审计 D1；色调复用既有 token，零新色值）。 */
+.bg-status-cancelled { color: var(--ds-text-muted); }
 /* 取消中：琥珀 */
 .bg-status-cancelling { color: var(--status-warn-icon); }
 /* 链运行中（Flow 会话可见性批的延续态）：琥珀 workflow */

@@ -610,7 +610,9 @@ const REMOTE_ROW_STATE = {
   restarting: 'active',
   'ready-to-merge': 'waiting',
   completed: 'done',
-  cancelled: 'done',
+  // 取消/失败可读批（bg-lifecycle 审计 D1）：远端投影行同样不再把 cancelled 折成
+  // done——跨设备行也须与完成可辨（同一张 BG_STATUS_VISUAL 表出图标）。
+  cancelled: 'cancelled',
   failed: 'error',
 };
 
@@ -622,8 +624,18 @@ function bgRemoteRowState(status) {
 /** 单行远端投影 HTML（设备分组内的行；display-only，零点击锚）。 */
 function bgRemoteRowHtml(info, device) {
   const rowState = bgRemoteRowState(info.status);
-  const terminal = rowState === 'done' || rowState === 'error';
-  const statusLabel = t('subagents.status.' + (rowState === 'active' ? 'running' : rowState));
+  // 取消/失败可读批（bg-lifecycle 审计 D1）：cancelled 是终态（不挂运行时钟、结局词
+  // 上屏），词复用既有 flowmap.st.cancelled——远端行与本地行同一张视觉表。
+  const terminal = rowState === 'done' || rowState === 'error' || rowState === 'cancelled';
+  const statusLabel = rowState === 'cancelled'
+    ? t('flowmap.st.cancelled')
+    : t('subagents.status.' + (rowState === 'active' ? 'running' : rowState));
+  const outcomePart = terminal
+    ? '<span class="bg-task-ended" title="' + escapeHtml(t('subagents.endedTip')) + '">'
+      + escapeHtml(rowState === 'done' ? t('subagents.status.done')
+        : rowState === 'cancelled' ? t('flowmap.st.cancelled') : t('subagents.status.error'))
+      + '</span>'
+    : '';
   const kindWord = bgMemberKindWord({ source: String(info.source || ''), sessionId: String(info.sessionId || '') });
   const kindPart = kindWord ? '<span class="bg-task-kind">' + escapeHtml(kindWord) + '</span>' : '';
   // 设备角标（「跑在哪」轴）+ 离线角标（保留最后态，不消失不假装死亡——在线性
@@ -652,6 +664,7 @@ function bgRemoteRowHtml(info, device) {
       '<div class="bg-task-line bg-task-main bg-task-row-line1">' +
         namePart +
         bgStatusHtml(rowState, { label: statusLabel }) +
+        outcomePart +
         uptimePart +
       '</div>' +
       '<div class="bg-task-line bg-task-row-line2 bg-task-badges">' +
@@ -907,7 +920,9 @@ function bgTaskDiagHtml(raw) {
  *  falls back to the conservative idle). */
 const BG_FLOW_NODE_STATE = {
   pending: 'idle', running: 'active', interrupted: 'idle', completed: 'done',
-  failed: 'error', cancelled: 'done', blocked: 'stuck',
+  // 取消/失败可读批（bg-lifecycle 审计 D1）：flow 节点终态「已取消」同样走自己的
+  // 视觉档（词面由 BG_FLOW_WORD_KEY 的 flowmap.st.cancelled 出，图标归 BG_STATUS_VISUAL）。
+  failed: 'error', cancelled: 'cancelled', blocked: 'stuck',
 };
 
 /** flow 节点状态 → 面板状态词键（ROW_STATUS 值域；既有键复用，零新键）。 */
@@ -2168,11 +2183,18 @@ function bgRowActionsHtml({ rowKey, state, restorable = false }) {
 }
 
 export function bgTaskRowHtml(id, info, opts = {}) {
-  const rawState = bgRowState(info);
+  const rawState0 = bgRowState(info);
+  // 取消/失败可读批（bg-lifecycle 审计 D1，作者实证「取消长得很像完成」）：store 行的
+  // cancelled 在 bgScopeStoreInfo 的呈现折法里与 completed 同读数（done=true →
+  // bgRowState='done' → ✓）——呈现态在此按**未折源词**翻案：cancelled 走自己的图标/
+  // 词档。prune 不受影响（bgRowLifecycleState 读 storeStatus 原词 / bgStoreChildState，
+  // 本就归 cancelled 档；本批不碰 bgRowLifecyclePrune 与隐藏集合）。
+  const rawState = rawState0 === 'done' && String((info && info.storeStatus) || '') === 'cancelled'
+    ? 'cancelled' : rawState0;
   // 延续态覆写只对终态基座行生效（进行中 delegate 行的链子行走普通两级呈现）。
-  const chainContinued = !!(opts.chainContinued && (rawState === 'done' || rawState === 'error'));
+  const chainContinued = !!(opts.chainContinued && (rawState === 'done' || rawState === 'error' || rawState === 'cancelled'));
   const rowState = chainContinued ? 'active' : rawState; // 展示态：点形/词档按活链走
-  const terminal = !chainContinued && (rawState === 'done' || rawState === 'error');
+  const terminal = !chainContinued && (rawState === 'done' || rawState === 'error' || rawState === 'cancelled');
   // 冻结态误报批（2026-11-05）：冻结族的**行首状态词按呈现分类给**——自动恢复族
   // （时间表/退避/探测）不写「已冻结」，只在需要人时写；状态点同款分色（自动恢复族
   // 用既有的 waiting 点，需人介入保持 frozen 点）。
@@ -2186,7 +2208,9 @@ export function bgTaskRowHtml(id, info, opts = {}) {
       ? t(freezeBadgeKey(freezeKind))
       : rowState === 'pending-recovery'
         ? t('delegate.pendingRecovery')
-        : t('subagents.status.' + (rowState === 'active' ? 'running' : rowState));
+        : rowState === 'cancelled'
+          ? t('flowmap.st.cancelled')
+          : t('subagents.status.' + (rowState === 'active' ? 'running' : rowState));
   const chainTip = chainContinued
     ? t('subagents.chainRunningTip', { n: Number(opts.chainCount) || 0 })
     : '';
@@ -2342,9 +2366,19 @@ export function bgTaskRowHtml(id, info, opts = {}) {
   // 引擎说不在跑）时不许走表；已结束行的冻结时长不受 notRunning 影响（`ended` 是更硬的
   // 终态事实，且该行 live=false、无 data-started-at ⇒ 本就不会走表）。
   const notRunning = terminal || rowState === 'pending-recovery' || info.engineActive === false;
-  const endedPart = up.ended
+  // 取消/失败可读批（bg-lifecycle 审计 D1）：行尾结局词——终态行把泛化的「已结束」
+  // 升级为三态结局（已完成 / 已取消 / 失败，与行首图标同源可辨）。执行呈现行也出
+  // （呈现 label 只进 sr/aria，可见词面唯一落点就是本结局位）；链延续行不出。
+  // 有真实 ended 事实而无结局词的行（旧后端脏态）保持「已结束」原词。
+  const outcomeKey = (!chainContinued
+    && (rawState === 'done' || rawState === 'cancelled' || rawState === 'error'))
+    ? (rawState === 'done' ? 'subagents.status.done'
+      : rawState === 'cancelled' ? 'flowmap.st.cancelled'
+      : 'subagents.status.error')
+    : '';
+  const endedPart = (up.ended || outcomeKey)
     ? '<span class="bg-task-ended" title="' + escapeHtml(t('subagents.endedTip')) + '">'
-      + escapeHtml(t('subagents.ended')) + '</span>'
+      + escapeHtml(outcomeKey ? t(outcomeKey) : t('subagents.ended')) + '</span>'
     : '';
   const uptimePart = (!longIdle && up.ms != null && (up.ended || (up.live && !notRunning)))
     ? '<span class="bg-task-uptime' + (up.ended ? ' bg-task-uptime-frozen' : '') + '"'
@@ -2592,7 +2626,7 @@ export function bgTaskRowHtml(id, info, opts = {}) {
     state: rowState,
     restorable: rowState === 'pending-recovery',
   });
-  return    '<div class="bg-task-row' + (rawState === 'done' && !chainContinued ? ' done' : '') + levelCls + '"' + levelAttr + wildAttr + absentAttr + agentflowAttr + bgDepthAttrs(Number(opts.depth) || 0) + bgCollapseAttrs(childCount, collapsedNow) + ' role="listitem" tabindex="0" ' + clickAttr + '>' +
+  return    '<div class="bg-task-row' + ((rawState === 'done' || rawState === 'cancelled') && !chainContinued ? ' done' : '') + levelCls + '"' + levelAttr + wildAttr + absentAttr + agentflowAttr + bgDepthAttrs(Number(opts.depth) || 0) + bgCollapseAttrs(childCount, collapsedNow) + ' role="listitem" tabindex="0" ' + clickAttr + '>' +
     bgDepthText(opts.depth) +
     railPart +
     caretPart +
@@ -2685,6 +2719,16 @@ function bgStoreChildHtml(child, agentflowKey, opts = {}) {
       + freezeHintPart
       + '</div>'
     : '';
+  const outcomeKey = state === 'done' ? 'subagents.status.done'
+    : state === 'cancelled' ? 'flowmap.st.cancelled'
+    : state === 'error' ? 'subagents.status.error' : '';
+  // 取消/失败可读批（bg-lifecycle 审计 D1）：cancelled 不再折成 done 图标（ban 图标 +
+  // 中性灰 + 行尾结局词「已取消」——与完成 ✓ / 失败 ✗ 三态可辨）；结局词 = 行尾既有
+  // bg-task-ended 形（bgTaskRowHtml 同款），终态行恒出。
+  const outcomePart = outcomeKey
+    ? '<span class="bg-task-ended" title="' + escapeHtml(t('subagents.endedTip')) + '">'
+      + escapeHtml(t(outcomeKey)) + '</span>'
+    : '';
   return '<div class="bg-task-row bg-task-row-child" data-bg-row-level="child" data-bg-agentflow="' + escapeHtml(String(agentflowKey || '')) + '"' + bgDepthAttrs(opts.depth) + bgCollapseAttrs(childCount, collapsedNow) + ' role="listitem" tabindex="0" data-child-session="' + escapeHtml(sid) + '">' +
     bgDepthText(opts.depth) +
     railPart +
@@ -2693,7 +2737,8 @@ function bgStoreChildHtml(child, agentflowKey, opts = {}) {
       // 三行结构批：members 行同款（L1 名·状态图标·空 time 槽 / L2 kind+重试 / L3 摘要）。
       '<div class="bg-task-line bg-task-main bg-task-row-line1">' +
         namePart +
-        bgStatusHtml(state === 'cancelled' ? 'done' : state, { label: statusLabel }) +
+        bgStatusHtml(state, { label: statusLabel }) +
+        outcomePart +
       '</div>' +
       '<div class="bg-task-line bg-task-row-line2 bg-task-badges">' + kindPart + retriesPart + '</div>' +
       line3Part +
