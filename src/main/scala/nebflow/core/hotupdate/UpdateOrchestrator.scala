@@ -377,6 +377,8 @@ class UpdateOrchestrator(
   private def modeToken(mode: RestartMode): String = mode match
     case RestartMode.RejectIfBusy => "reject-if-busy"
     case RestartMode.WaitIdle(ms) => s"wait-idle(${ms / 1000}s)"
+    // 热重启恢复批 2026-11-30：更新编排器不带 RestartNow（穷尽臂，token 如实记名）。
+    case RestartMode.RestartNow => "restart-now"
 
   private def msg(e: Throwable): String = Option(e.getMessage).getOrElse(e.toString)
 end UpdateOrchestrator

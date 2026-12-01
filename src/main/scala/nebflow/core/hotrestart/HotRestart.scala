@@ -219,18 +219,34 @@ class HotRestart(
                     )
                 else
                   quiesceReport.flatMap { q =>
-                    if q.isIdle then begin(source, outcome).start.as(Right(()))
-                    else
-                      mode match
-                        case RestartMode.RejectIfBusy =>
-                          // 放弃占位 + 五域明细立即回报（验收 2）
+                    mode match
+                      case RestartMode.RestartNow =>
+                        // 直接重启（热重启恢复批 2026-11-30）：F1–F4 忙不等（恢复面接管，
+                        // 见 RestartMode.RestartNow 注释）；唯 F5 硬拦——不可跨进程接管的
+                        // bg 任务列名拒绝 + 释放占位（与验收 2 同款即时回报形态）。
+                        val f5 = q.waitingBgTasks ::: q.serviceBgTasks
+                        if f5.nonEmpty then
                           HotRestart.inProgressRef.set(false) *>
                             IO.pure(
-                              Left(HotRestart.HandoverFailure(HotRestart.FailureKind.Busy, s"busy — ${q.detail}"))
+                              Left(
+                                HotRestart.HandoverFailure(
+                                  HotRestart.FailureKind.Busy,
+                                  s"restart-now refused — background task(s) cannot survive a restart: ${f5.mkString(", ")}"
+                                )
+                              )
                             )
-                        case RestartMode.WaitIdle(timeoutMs) =>
-                          // 等待期 draining 不置位（工作照常准入，每轮重判，设计 §3.4）
-                          waitThenBegin(source, timeoutMs, q, outcome).start.as(Right(()))
+                        else begin(source, outcome, settle = false).start.as(Right(()))
+                      case _ if q.isIdle =>
+                        begin(source, outcome).start.as(Right(()))
+                      case RestartMode.RejectIfBusy =>
+                        // 放弃占位 + 五域明细立即回报（验收 2）
+                        HotRestart.inProgressRef.set(false) *>
+                          IO.pure(
+                            Left(HotRestart.HandoverFailure(HotRestart.FailureKind.Busy, s"busy — ${q.detail}"))
+                          )
+                      case RestartMode.WaitIdle(timeoutMs) =>
+                        // 等待期 draining 不置位（工作照常准入，每轮重判，设计 §3.4）
+                        waitThenBegin(source, timeoutMs, q, outcome).start.as(Right(()))
                   }
                 end if
               }
@@ -299,7 +315,9 @@ class HotRestart(
       if q.isIdle then closeAndDrain
       else
         mode match
-          case RestartMode.RejectIfBusy =>
+          // RestartNow 臂仅为穷尽（热重启恢复批 2026-11-30）：更新编排器的冻结相位
+          // 语义 = 排空，从不带 RestartNow 进来；万一带来按 RejectIfBusy 同款拒绝。
+          case RestartMode.RejectIfBusy | RestartMode.RestartNow =>
             IO.pure(Left(HotRestart.DrainFailure.Busy(q.detail)))
           case RestartMode.WaitIdle(timeoutMs) =>
             val deadline = System.currentTimeMillis() + timeoutMs
@@ -325,92 +343,115 @@ class HotRestart(
 
   // ===== [2]-[8] 重启编排（begin 起在 fork fiber 上跑）=====
 
+  /**
+   * @param settle 排空相位开关（热重启恢复批 2026-11-30）：true = 既有语义（关准入
+   *   闸 + 收敛环含 15s 观察窗）；false = [[RestartMode.RestartNow]] 专用——跳过排空
+   *   （F1–F4 由恢复面接管），原位换成对 F5 的**单次复检**（admit→spawn 窗口期可能
+   *   新进来不可接管的 bg 任务；发现即走中止腿，零损失）。复检后、spawn 前仍有残窗
+   *   （TOCTOU 与既有准入检查同口径的已收窄窗口，不宣称归零）。settle=false 期间
+   *   准入闸**不关闭**（在飞工作照常准入/续跑直到让渡）。
+   */
   private def begin(
     source: String,
-    outcome: Option[HotRestart.HandoverSignal] = None
+    outcome: Option[HotRestart.HandoverSignal] = None,
+    settle: Boolean = true
   ): IO[Either[String, Unit]] =
-    broadcast(statusFrame("draining", "in-flight work settled — closing work admission")) *>
-      logger.info(s"[hot-restart] draining on (source=$source) — work admission closed") *>
-      HotRestart.drainingRef.set(true) *>
-      drainLoop.flatMap {
-        case Left(err) => abort(None, err, outcome).as(Left(err))
-        case Right(()) =>
-          // [3] 状态落盘核验：既有持久面 flush（2s debounce 尾巴清零）。
-          //     flow-map/results/tasks/F2 队列/freeze skip/配置均为 write-through
-          //     或变更即持久——零动作（设计 §3.4 落盘清单）。
-          sessionStore.flushPendingUiWrites *>
-            sessionStore.flushPendingMessages *>
-            logger.info("[hot-restart] state flushed (dirty session UI + message writes drained)") *>
-            // [4] intent write-ahead
-            writeIntent(source).flatMap {
-              case Left(err) => abort(None, err, outcome).as(Left(err))
-              case Right(intent) =>
-                broadcast(statusFrame("spawning", "successor process launching")) *>
-                  // [5] spawn（env 主保险 + argv belt；失败零损失——C1 语义前移到 spawn 异常）
-                  spawn(intent)
-                    .handleErrorWith(e =>
-                      IO.pure(Left(s"spawn exception: ${Option(e.getMessage).getOrElse(e.toString)}"))
-                    )
-                    .flatMap {
-                      case Left(err) =>
-                        pointerRollbackOnHealthFailure(err) *>
-                          abort(Some(intent), err, outcome).as(Left(err))
-                      case Right(proc) =>
-                        // [6] C1：spawn 存活闸（「才许死」）
-                        IO.sleep(timing.c1GraceMs.millis) *>
-                          proc.isAlive.flatMap { alive =>
-                            if !alive then
-                              val reason = s"C1: successor (pid ${proc.pid}) died within ${timing.c1GraceMs}ms of spawn"
-                              pointerRollbackOnHealthFailure(reason) *>
-                                abort(Some(intent), reason, outcome).as(Left("successor died immediately"))
-                            else
-                              logger.info(
-                                s"[hot-restart] C1 ok (successor pid ${proc.pid} alive) — waiting for readyToBind"
-                              ) *>
-                                // [7] C2：后继到门口闸
-                                pollReadyToBind(proc).flatMap {
-                                  case Left(err) =>
-                                    // C2 超时/后继中途死亡 → TERM 自家后继（未 bind 未持资源）
-                                    proc.destroy.attempt.void *>
-                                      pointerRollbackOnHealthFailure(err) *>
-                                      abort(Some(intent), err, outcome).as(Left(err))
-                                  case Right(()) =>
-                                    // [7.5] ===== 四档新版本健康自检（hotupdate 批 2 G3 · 结构性唯一窗口）=====
-                                    // 位置 = 「到门口确认」([7]) 与「优雅让渡」([8]) 之间：旧实例仍握着
-                                    // 准入闸与端口、后继已在门口 ⇒ 此窗内自检失败**只**走既有中止路径，
-                                    // 变砖窗口（旧已退出 ∧ 新起不来）不会被打开，回滚不需要任何新机制。
-                                    // 档位/证据来源见 `HealthCheck`（③④ 探的是后继公告的 loopback 探针端点，
-                                    // 不是共享端口——共享端口此刻仍属旧实例，直接探它会探到自己）。
-                                    healthGate(proc, intent).flatMap { report =>
-                                      if !report.isHealthy then
-                                        val reason =
-                                          s"health self-check failed: ${report.failed.map(_.detail).getOrElse("unknown")} [${report.detail}]"
-                                        proc.destroy.attempt.void *>
-                                          pointerRollbackOnHealthFailure(reason) *>
-                                          abort(Some(intent), reason, outcome, HotRestart.FailureKind.HealthCheckFailed)
-                                            .as(Left(reason))
-                                      else
-                                        // [8] 优雅让渡：complete Deferred → waitForQuit race 收敛
-                                        //     → Ember 优雅 stop → .guarantee 链 → JVM 自然退出。
-                                        //     draining 保持置位（旧实例不再收新工作，即将退出）。
-                                        broadcast(
-                                          statusFrame(
-                                            "handing-over",
-                                            s"successor at the port and health-verified (${report.detail}) — old instance handing over now"
-                                          )
+    val settlePhase: IO[Either[String, Unit]] =
+      if settle then
+        broadcast(statusFrame("draining", "in-flight work settled — closing work admission")) *>
+          logger.info(s"[hot-restart] draining on (source=$source) — work admission closed") *>
+          HotRestart.drainingRef.set(true) *>
+          drainLoop
+      else
+        quiesceReport.flatMap { q =>
+          val f5 = q.waitingBgTasks ::: q.serviceBgTasks
+          if f5.nonEmpty then
+            IO.pure(
+              Left(
+                s"restart-now pre-spawn check: background task(s) cannot survive a restart: ${f5.mkString(", ")}"
+              )
+            )
+          else IO.pure(Right(()))
+        }
+    settlePhase.flatMap {
+      case Left(err) => abort(None, err, outcome).as(Left(err))
+      case Right(()) =>
+        // [3] 状态落盘核验：既有持久面 flush（2s debounce 尾巴清零）。
+        //     flow-map/results/tasks/F2 队列/freeze skip/配置均为 write-through
+        //     或变更即持久——零动作（设计 §3.4 落盘清单）。
+        sessionStore.flushPendingUiWrites *>
+          sessionStore.flushPendingMessages *>
+          logger.info("[hot-restart] state flushed (dirty session UI + message writes drained)") *>
+          // [4] intent write-ahead
+          writeIntent(source).flatMap {
+            case Left(err) => abort(None, err, outcome).as(Left(err))
+            case Right(intent) =>
+              broadcast(statusFrame("spawning", "successor process launching")) *>
+                // [5] spawn（env 主保险 + argv belt；失败零损失——C1 语义前移到 spawn 异常）
+                spawn(intent)
+                  .handleErrorWith(e =>
+                    IO.pure(Left(s"spawn exception: ${Option(e.getMessage).getOrElse(e.toString)}"))
+                  )
+                  .flatMap {
+                    case Left(err) => abort(Some(intent), err, outcome).as(Left(err))
+                    case Right(proc) =>
+                      // [6] C1：spawn 存活闸（「才许死」）
+                      IO.sleep(timing.c1GraceMs.millis) *>
+                        proc.isAlive.flatMap { alive =>
+                          if !alive then
+                            abort(
+                              Some(intent),
+                              s"C1: successor (pid ${proc.pid}) died within ${timing.c1GraceMs}ms of spawn",
+                              outcome
+                            )
+                              .as(Left("successor died immediately"))
+                          else
+                            logger.info(
+                              s"[hot-restart] C1 ok (successor pid ${proc.pid} alive) — waiting for readyToBind"
+                            ) *>
+                              // [7] C2：后继到门口闸
+                              pollReadyToBind(proc).flatMap {
+                                case Left(err) =>
+                                  // C2 超时/后继中途死亡 → TERM 自家后继（未 bind 未持资源）
+                                  proc.destroy.attempt.void *>
+                                    abort(Some(intent), err, outcome).as(Left(err))
+                                case Right(()) =>
+                                  // [7.5] ===== 四档新版本健康自检（hotupdate 批 2 G3 · 结构性唯一窗口）=====
+                                  // 位置 = 「到门口确认」([7]) 与「优雅让渡」([8]) 之间：旧实例仍握着
+                                  // 准入闸与端口、后继已在门口 ⇒ 此窗内自检失败**只**走既有中止路径，
+                                  // 变砖窗口（旧已退出 ∧ 新起不来）不会被打开，回滚不需要任何新机制。
+                                  // 档位/证据来源见 `HealthCheck`（③④ 探的是后继公告的 loopback 探针端点，
+                                  // 不是共享端口——共享端口此刻仍属旧实例，直接探它会探到自己）。
+                                  healthGate(proc, intent).flatMap { report =>
+                                    if !report.isHealthy then
+                                      val reason =
+                                        s"health self-check failed: ${report.failed.map(_.detail).getOrElse("unknown")} [${report.detail}]"
+                                      proc.destroy.attempt.void *>
+                                        pointerRollbackOnHealthFailure(reason) *>
+                                        abort(Some(intent), reason, outcome, HotRestart.FailureKind.HealthCheckFailed)
+                                          .as(Left(reason))
+                                    else
+                                      // [8] 优雅让渡：complete Deferred → waitForQuit race 收敛
+                                      //     → Ember 优雅 stop → .guarantee 链 → JVM 自然退出。
+                                      //     draining 保持置位（旧实例不再收新工作，即将退出）。
+                                      broadcast(
+                                        statusFrame(
+                                          "handing-over",
+                                          s"successor at the port and health-verified (${report.detail}) — old instance handing over now"
+                                        )
+                                      ) *>
+                                        logger.info(
+                                          s"[hot-restart] handover: graceful shutdown triggered (successor pid ${proc.pid} ready; health ${report.detail}; old pid ${intent.oldPid} exiting via the graceful chain)"
                                         ) *>
-                                          logger.info(
-                                            s"[hot-restart] handover: graceful shutdown triggered (successor pid ${proc.pid} ready; health ${report.detail}; old pid ${intent.oldPid} exiting via the graceful chain)"
-                                          ) *>
-                                          signal(outcome, Right(())) *>
-                                          gatewayShutdown.complete(()).attempt.void *>
-                                          IO.pure(Right(()))
-                                    }
-                                }
-                          }
-                    }
-            }
-      }
+                                        signal(outcome, Right(())) *>
+                                        gatewayShutdown.complete(()).attempt.void *>
+                                        IO.pure(Right(()))
+                                  }
+                              }
+                        }
+                  }
+          }
+    }
 
   /**
    * draining 收敛环：准入闸关闭后，等在飞工作自然终局 + 15s 稳定观察窗（restart.sh
@@ -560,7 +601,9 @@ class HotRestart(
     val now = System.currentTimeMillis()
     val form = HotRestart.detectForm
     for
-      // 后继指针只有在已晋升包可用时选择新包；否则沿用当前包。
+      // ── 后继包选择（热重启恢复批 2026-12-01 · D 项）：安装指针指向已晋升新包 ⇒ 后继
+      //    用新包；否则回落当前运行 jar。None = 无覆盖（spawn 腿回落 resolveRunJar）。
+      //    cmdPreview 与 intent.successorJar 同源同值——意图摘要与实际 spawn 永远一致。
       successorJar <- HotRestart.selectSuccessorJar(
         installDir,
         form,
@@ -851,6 +894,67 @@ object HotRestart:
       case None => "unknown"
 
   /**
+   * **后继包选择**（热重启恢复批 2026-12-01 · D 项「热重启能换新版本」；审计
+   * stand-hot-restart-status §二：改前后继 = 当前正在运行的同一个 jar ⇒ 热重启
+   * 不换版本）。
+   *
+   * 目标语义（作者令）：安装目录里已有**已晋升的新包**（安装指针
+   * `current-version` ≠ 本进程版本；`stand update --stage-only` 之后再 promote 的
+   * 形态；versions/<v>/ 内可解析出包，`InstallPointer.jarIn` 既有实现）⇒ 后继用
+   * 新包；否则回落当前运行 jar（既有行为逐字节保留）。
+   *
+   * 复用声明（本批不造第二套）：选择 = 既有指针读取（`InstallPointer.readCurrent`）
+   * + 既有包解析（`InstallPointer.jarIn`）；spawn = 既有显式包路径腿
+   * （`defaultSpawnWithJar`，`Rollback` 回滚复起同款）；健康闸 = 既有四档
+   * （指针版本即第四档期望值）+ 既有门口失败腿（`pointerRollbackOnHealthFailure`
+   * —— 自检不过 ⇒ 后继销毁、指针切回上一版、**旧进程不让渡**、零停机）。
+   *
+   * 返回 `Some(jar)` = 后继用该包；`None` = 无覆盖（intent 不带 successorJar，
+   * spawn 腿回落当前运行 jar）。fail-open 收口：bundled/unknown 形态、无指针
+   * （dev 布局 / legacy 安装）、指针 = 本进程版本、指针指向的包不可解析——一律
+   * `None`（回落），**绝不因选择腿失败阻断重启**；「指针指向起不来的坏包」由既有
+   * 健康闸兜底（回落形态过不了第四档版本核对 ⇒ abort + 指针回滚，旧进程继续服务）。
+   */
+  def selectSuccessorJar(
+    installDir: Option[os.Path],
+    form: String,
+    runningJar: Option[String],
+    runningVersion: String
+  ): IO[Option[String]] =
+    (installDir, form) match
+      case (Some(dir), "jar") =>
+        InstallPointer
+          .readCurrent(dir)
+          .flatMap {
+            case Some(pointer) if pointer != runningVersion =>
+              InstallPointer.jarIn(dir, pointer).map {
+                case Right(jar) =>
+                  logger.infoSync(
+                    s"[hot-restart] successor will run the PROMOTED package: pointer=$pointer jar=$jar " +
+                      s"(running version $runningVersion at ${runningJar.getOrElse("?")})"
+                  )
+                  Some(jar)
+                case Left(err) =>
+                  logger.warnSync(
+                    s"[hot-restart] promoted package for pointer=$pointer not resolvable ($err) — " +
+                      "falling back to the running jar (health gate + pointer rollback still guard the handover)"
+                  )
+                  None
+              }
+            case _ => IO.pure(None) // 无指针 / dev 布局 / 指针 = 本进程版本 ⇒ 同 jar
+          }
+          .handleErrorWith(e =>
+            IO(
+              logger.warnSync(
+                s"[hot-restart] successor package selection read failed (${e.getMessage}) — falling back to the running jar"
+              )
+            ).as(None)
+          )
+      case _ => IO.pure(None) // bundled/unknown 形态与未装配实例：既有行为零变化
+    end match
+  end selectSuccessorJar
+
+  /**
    * 纯函数命令构造（测试直注 form/javaBin/jarPath 验证；验收 4 的 javaBin 注入点
    * 即参数层）。
    *  - bundled：直接 spawn bundle executable（jpackage launcher 透传追加参数 →
@@ -867,8 +971,7 @@ object HotRestart:
     jarPath: Option[String],
     intentPath: String,
     home: String,
-    port: Int,
-    launcherOpt: Option[String] = None
+    port: Int
   ): Either[String, List[String]] =
     val belt = List("--home", home, "--port", port.toString)
     form match
@@ -878,21 +981,13 @@ object HotRestart:
             Right(List(exe) ++ belt ++ List("--succeed", intentPath, "--no-browser"))
           case None => Left("bundled form detected but bundle executable not resolvable from jar path")
       case "jar" =>
-        launcherOpt.map(_.trim).filter(_.nonEmpty) match
-          case Some(launcher) =>
-            val args = List("start") ++ belt ++ List("--succeed", intentPath, "--no-browser")
-            val lower = launcher.toLowerCase
-            if lower.endsWith(".cmd") || lower.endsWith(".bat") then
-              Right(List("cmd.exe", "/c", "call", launcher) ++ args)
-            else Right(List(launcher) ++ args)
-          case None =>
-            jarPath match
-              case Some(jar) =>
-                Right(
-                  List(javaBin, "--add-opens", "java.base/java.lang=ALL-UNNAMED", "-jar", jar, "start") ++
-                    belt ++ List("--succeed", intentPath, "--no-browser")
-                )
-              case None => Left("cannot resolve run JAR (sbt run / dev classpath?) — hot restart unavailable")
+        jarPath match
+          case Some(jar) =>
+            Right(
+              List(javaBin, "--add-opens", "java.base/java.lang=ALL-UNNAMED", "-jar", jar, "start") ++
+                belt ++ List("--succeed", intentPath, "--no-browser")
+            )
+          case None => Left("cannot resolve run JAR (sbt run / dev classpath?) — hot restart unavailable")
       case other =>
         Left(s"cannot resolve run form '$other' (sbt run / dev classpath?) — hot restart unavailable")
     end match
@@ -903,17 +998,6 @@ object HotRestart:
    * 默认 = RestartHelper 既有资产复用。
    */
   private[hotrestart] var javaBinResolver: () => String = () => RestartHelper.resolveJavaBin()
-
-  /**
-   * 平台 launcher 解析注入点：命中时由启动器（Windows `stand.cmd` / Unix `stand`）
-   * 选最新包启动，绝不复用旧进程 classpath 的旧 JAR；未命中（dev/test）时回退 `resolveRunJar`。
-   */
-  private[hotrestart] var launcherResolver: () => Option[String] = () =>
-    RestartHelper.resolveLauncher(
-      sys.env,
-      sys.props.getOrElse("user.home", ""),
-      sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
-    )
 
   /** spawn 出来的后继进程的最小操作面（测试注入 fake，不依赖 java.lang.Process）。 */
   trait SpawnedProcess:
@@ -937,6 +1021,9 @@ object HotRestart:
    * 编排器走零损失中止（沙箱场景降级 = fail-safe 保持服务，绝不硬闯）。
    */
   def defaultSpawn(intent: HotRestartIntent): IO[Either[String, SpawnedProcess]] =
+    // 后继包选择（热重启恢复批 2026-12-01 · D 项）：intent 带 successorJar（安装指针
+    // 指向已晋升新包时由 writeIntent 登记）⇒ 后继用新包；None = 既有语义（当前运行
+    // jar），逐字节不变。
     defaultSpawnWithJar(
       intent,
       intent.successorJar.orElse(AutoStartService.resolveRunJar()),
@@ -950,8 +1037,7 @@ object HotRestart:
    */
   def defaultSpawnWithJar(
     intent: HotRestartIntent,
-    jarPath: Option[String],
-    launcherOpt: Option[String] = None
+    jarPath: Option[String]
   ): IO[Either[String, SpawnedProcess]] =
     val cmd = buildCommand(
       intent.form,
@@ -959,8 +1045,7 @@ object HotRestart:
       jarPath,
       SuccessorGate.intentPath(PathUtil.dataRoot).toString,
       intent.home,
-      intent.port,
-      launcherOpt
+      intent.port
     )
     cmd match
       case Left(err) => IO.pure(Left(err))
@@ -990,10 +1075,25 @@ object HotRestart:
   end defaultSpawnWithJar
 end HotRestart
 
-/** 重启模式（设计 §3.2：编排器与触发源解耦；§7 拍板项 2 建议 UI 默认 WaitIdle）。 */
+/**
+ * 重启模式（设计 §3.2：编排器与触发源解耦）。缺省演进：§7 拍板项 2 曾建议 UI 默认
+ * WaitIdle——热重启恢复批（2026-11-30）起缺省改 [[RestartNow]]（在飞会话由恢复面
+ * 无感续跑，不必等干净）；WaitIdle 降级为显式排队选项（「等干净再重启」的调用方）。
+ */
 enum RestartMode:
   /** 忙 → 拒绝并回报五域明细。 */
   case RejectIfBusy
 
   /** 忙 → 排队等空闲（draining 不置位，每轮重判），上限 timeoutMs。 */
   case WaitIdle(timeoutMs: Long)
+
+  /**
+   * 直接重启（热重启恢复批 2026-11-30）：不等 F1–F4 在飞工作终局——在飞会话由恢复
+   * 面接管（root：转录末轮悬挂工具调用判定 + RootSessionRevival 复活；delegate：
+   * DelegateRevival StandbyEvidence；新包：HotRestartIntent 后继包闸），新实例起来
+   * 即续跑。唯 F5 硬拦：BgTaskRegistry 的等待型 ∪ persistent 服务型任务不可跨进程
+   * 接管（等待/取消/结果腿全失）——准入处与 spawn 前各查一次、列名拒绝。跳过
+   * draining 收敛环与 15s 观察窗（`begin(settle=false)`）——准入不关闭，重启窗口
+   * 缩到秒级。
+   */
+  case RestartNow

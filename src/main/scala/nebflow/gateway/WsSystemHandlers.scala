@@ -65,14 +65,18 @@ private[gateway] object WsSystemHandlers:
   ): IO[Unit] =
     import ctx.*
     // ── 热重启触发面（P1，hot-restart 批设计 §3.2）：Web UI 按钮的 WS 命令。
-    // confirm=true 必带（前端确认对话框「将等待当前工作完成后重启」的引擎侧
-    // 强制位）；waitIdle 默认 true（§7 拍板项 2 建议：UI 默认排队可取消语义
-    // 的后端形态——等待期工作照常准入）。进度经 restartStatus 帧 wsHub 广播
-    // （quiesce/draining/spawning/handing-over/completed/failed）。编排器与
-    // 触发源解耦——桌面菜单/REST API（P2）后续接同一 HotRestart.requestRestart。
+    // confirm=true 必带（确认对话框的引擎侧强制位）。waitIdle **缺省 false**（热重启
+    // 恢复批 2026-11-30 裁定，取代 §7 拍板项 2 的「UI 默认排队」建议）：false =
+    // RestartNow——直接重启，F1–F4 在飞会话由恢复面（RootSessionRevival /
+    // DelegateRevival / HotRestartIntent 后继包闸）无感续跑；唯 F5（等待型 ∪
+    // persistent 服务型 bg 任务，不可跨进程接管）列名硬拦。true = 既有 WaitIdle
+    // 排队语义（等待期工作照常准入），供「等干净再重启」的调用方显式选择。进度经
+    // restartStatus 帧 wsHub 广播（quiesce/spawning/handing-over/completed/failed，
+    // RestartNow 无 draining 帧）。编排器与触发源解耦——桌面菜单/REST API（P2）
+    // 后续接同一 HotRestart.requestRestart。
     val rc = parsedJson(text).hcursor
     val confirmed = rc.downField("confirm").as[Boolean].getOrElse(false)
-    val waitIdle = rc.downField("waitIdle").as[Boolean].getOrElse(true)
+    val waitIdle = rc.downField("waitIdle").as[Boolean].getOrElse(false)
     val waitTimeoutMs = rc.downField("waitTimeoutMs").as[Long].getOrElse(600000L)
     def restartReply(ok: Boolean, extra: (String, Json)*): IO[Unit] =
       wsSend(
@@ -83,7 +87,7 @@ private[gateway] object WsSystemHandlers:
     if !confirmed then
       restartReply(
         ok = false,
-        "error" -> "restart requires confirm=true — the gateway restarts in place once current work finishes".asJson
+        "error" -> "restart requires confirm=true — the gateway restarts in place; in-flight sessions resume automatically".asJson
       )
     else
       sharedResources.hotRestart match
@@ -92,7 +96,7 @@ private[gateway] object WsSystemHandlers:
         case Some(hr) =>
           val mode =
             if waitIdle then nebflow.core.hotrestart.RestartMode.WaitIdle(waitTimeoutMs)
-            else nebflow.core.hotrestart.RestartMode.RejectIfBusy
+            else nebflow.core.hotrestart.RestartMode.RestartNow
           hr.requestRestart(source = "web-ui", mode = mode).flatMap {
             case Right(()) =>
               restartReply(
