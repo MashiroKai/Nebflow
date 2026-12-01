@@ -893,16 +893,27 @@ Git safety:
                         )
                         end for
                       end startBg
+                      // bgguard 批（fixbgdup 第 2 阶段 · 裁定 2026-12-01）护栏 1 接线点：
+                      // 同一条命令仍在后台运行 ⇒ 结构化拒绝（[[BgDuplicateStartGuard]]），
+                      // 不起第二个、不进创建闸、不 spawn。persistent 与否都先过闸
+                      // （同命令即同命令；服务型重起同样互叠）。前台腿 / auto-background
+                      // 收编腿 / 设备腿 / background_job_id 等待取消腿都不设闸。
                       val run =
-                        if persistent then startBg
-                        else
-                          // 告警帧只在熔断**触发沿**发（breakerEngaged）——熔断激活期
-                          // 内的每次拒绝只回工具面错误，不再重复 toast（防告警刷屏）。
-                          BgTaskRegistry.gateCreation(ctx.sessionId.getOrElse("")).flatMap { d =>
-                            if d.breakerEngaged then
-                              emitRateAlert(ctx) *> IO.pure(Left(ToolError(d.message.getOrElse(""))))
-                            else if !d.allowed then IO.pure(Left(ToolError(d.message.getOrElse(""))))
-                            else startBg
+                        BgDuplicateStartGuard
+                          .gate(shell, actualCommand)
+                          .flatMap {
+                            case Some(dupErr) => IO.pure(Left(dupErr))
+                            case None =>
+                              if persistent then startBg
+                              else
+                                // 告警帧只在熔断**触发沿**发（breakerEngaged）——熔断激活期
+                                // 内的每次拒绝只回工具面错误，不再重复 toast（防告警刷屏）。
+                                BgTaskRegistry.gateCreation(ctx.sessionId.getOrElse("")).flatMap { d =>
+                                  if d.breakerEngaged then
+                                    emitRateAlert(ctx) *> IO.pure(Left(ToolError(d.message.getOrElse(""))))
+                                  else if !d.allowed then IO.pure(Left(ToolError(d.message.getOrElse(""))))
+                                  else startBg
+                                }
                           }
                       run
                     else if ctx.isRemoteExec then

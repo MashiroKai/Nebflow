@@ -1897,7 +1897,17 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         }
         .toMap
       originalCallsById = result.toolCalls.map(c => c.id -> c).toMap
-      transcriptResults = (guardedBatch ++ droppedResults).map { (call, output) =>
+      // bgguard 批（fixbgdup 第 2 阶段 · 裁定 2026-12-01）护栏 2 接线点：
+      // 助手文本谎报某后台任务完成而引擎侧它仍在跑 ⇒ 本批第一条工具结果的 LLM 可见
+      // 内容开头追加固定纠正文案（[[BgFabricationGuard.applyToBatch]]）——不拦工具、
+      // 不改 isError；同一任务一轮只纠一次。loopEvents 仍吃**未纠正**原批（环检测
+      // 不消费纠正前缀，判据零漂移）。
+      correctedBatch <- BgFabricationGuard.applyToBatch(
+        sessionIdOpt,
+        result.text,
+        guardedBatch ++ droppedResults
+      )
+      transcriptResults = correctedBatch.map { (call, output) =>
         (originalCallsById.getOrElse(call.id, call), output)
       }
       // ── Block 3 循环检测器（supervision trio §D2-A，2026-08-27）────────
