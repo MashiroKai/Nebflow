@@ -119,51 +119,6 @@ async function activateSession(page, sid) {
   await chatReady(page, sid);
 }
 
-/** 打开某后台代理的弹窗窗（UI 黑盒：点 bg 徽标 → 下拉条目按批次名定位 → 弹窗覆盖层）。 */
-async function openBgPopup(page, batchName) {
-  await page.evaluate(() => {
-    const btn = document.getElementById('bgagent-indicator');
-    if (!btn) throw new Error('#bgagent-indicator missing');
-    btn.click();
-  });
-  const dd = page.locator('#bgagent-dropdown');
-  await dd.waitFor({ state: 'visible', timeout: 10000 });
-  // 条目行：下拉内含批次名文本的行（文本 = 名字在前，作者令口径）。
-  const entry = dd.locator('div', { hasText: batchName }).last();
-  await entry.click();
-  await page.locator('.bgagent-overlay').waitFor({ state: 'visible', timeout: 15000 });
-  // 弹窗 ChatView 历史装载完成判据：弹窗内聊天容器在 DOM 且 ws ready。
-  await page.waitForFunction(() => !!window.__nf_ws_ready, null, { timeout: 20000 });
-  await page.waitForTimeout(800); // 历史行装配（rAF 批渲染）余量
-}
-
-/** 弹窗内探针注入行读数 {probeRows, badgeCount, contentInDom}。 */
-async function popupReadout(page) {
-  return page.evaluate((probe) => {
-    const overlay = document.querySelector('.bgagent-overlay');
-    if (!overlay) return { overlay: false };
-    const bubbles = [...overlay.querySelectorAll('.bubble.injected')];
-    const probeRows = bubbles.filter((b) => (b.textContent || '').includes(probe));
-    const badges = probeRows.flatMap((r) => [...r.querySelectorAll('.mirror-badge')]);
-    const contents = probeRows.map((r) => {
-      const c = r.querySelector('.injected-content');
-      return c ? { inDom: !!c, display: getComputedStyle(c).display, text: (c.textContent || '').includes(probe) } : { inDom: false };
-    });
-    return {
-      overlay: true,
-      injectedTotal: bubbles.length,
-      probeRows: probeRows.length,
-      badgeTexts: badges.map((b) => (b.textContent || '').trim()),
-      contents,
-    };
-  }, PROBE);
-}
-
-async function closePopupByReload(page, sid) {
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await chatReady(page, sid);
-}
-
 /** 点注入行标签展开正文：真实 DOM click（scrollIntoView 后派发）。虚拟化/折叠区
  *  里的行没有 Playwright actionability 的可见盒，locator.click 会永久重试
  *  （2026-12-01 13:52 实证 335 次「element is not visible」）；断言面＝点击后
@@ -189,6 +144,11 @@ function assertInstanceBacked(t) {
 
 let rootSid = '';
 let delegateSids = [];
+// setup 一次性冻结（worker 内）：beforeAll 若被重跑（超时重启 worker 等），沿用首轮
+// 全局量，绝不再建第二轮会话——第二轮 root 的探针邮件会让「恰 1」计数假红。
+// 跨 worker 的第二轮（retry9 实证 15:01:43 二轮 root 出现在 R2 期间）由断言面的
+// 「全量枚举＋轮间邮件天然隔离」容错（见 R2/R3 注记）。
+const setupState = { done: false, rootSid: '', delegateSids: [] };
 
 /** 盘上 delegate-nebflow-<hash> 转录集（相对计数面）。 */
 function delegateTranscriptSids() {
@@ -205,6 +165,12 @@ test.beforeAll(async () => {
   assertInstanceBacked(test);
   if (!instanceBacked) return;
   test.setTimeout(300000);
+  if (setupState.done) {
+    // 已在首轮成功完成（worker 内重跑）：沿用首轮全局量，不再建第二轮会话。
+    rootSid = setupState.rootSid;
+    delegateSids = setupState.delegateSids;
+    return;
+  }
 
   // ⓪ 基线（相对计数）：worker 超时重启会重跑本 beforeAll——上一轮的 delegate
   //    留在盘上，绝对计数会 4≠2 假红（2026-12-01 13:52 实证：两轮 root 会话各派生
@@ -234,6 +200,12 @@ test.beforeAll(async () => {
   if (delegateSids.length !== 2) {
     throw new Error(`expected exactly 2 new delegate transcripts this round, got: ${JSON.stringify(delegateSids)} (baseline ${baselineDelegates.length})`);
   }
+
+  // ④ 冻结 setup：worker 内重跑（超时重启）时沿用本轮全局量，绝不再建第二轮会话
+  //    ——第二轮 root 的探针邮件会让「恰 1」计数假红。
+  setupState.done = true;
+  setupState.rootSid = rootSid;
+  setupState.delegateSids = delegateSids;
 });
 
 test.describe('Mail 根收件串显修复（裁定 A）真实宿主', () => {
@@ -283,62 +255,98 @@ test.describe('Mail 根收件串显修复（裁定 A）真实宿主', () => {
     await establishSession(BASE, TOKEN, page, { waitUntil: 'domcontentloaded' });
     await activateSession(page, rootSid);
 
-    const names = ['mailsnd', 'standby1'];
+    // 黑盒路径：switchSession 直切子代理会话的聊天视图（＝「子代理窗」语义）。
+    // 旧载体 #bgagent-dropdown 弹窗是已退役幽灵面（main.js 后台合并批 2026-10-23
+    // ⑥ 注记：恒 display:none 不再被解隐，retry9 实证点击后恒 hidden）——已删。
     const readouts = [];
-    for (let i = 0; i < delegateSids.length; i++) {
-      await openBgPopup(page, names[i]);
-      const ro = await popupReadout(page);
-      readouts.push({ name: names[i], sid: delegateSids[i], ...ro });
+    for (const sid of delegateSids) {
+      await activateSession(page, sid);
+      const ro = await page.evaluate((probe) => {
+        const bubbles = [...document.querySelectorAll('#chat .bubble.injected')];
+        const probeRows = bubbles.filter((b) => (b.textContent || '').includes(probe));
+        const badges = probeRows.flatMap((r) => [...r.querySelectorAll('.mirror-badge')]);
+        const contents = probeRows.map((r) => {
+          const c = r.querySelector('.injected-content');
+          return c ? { inDom: !!c, display: getComputedStyle(c).display, text: (c.textContent || '').includes(probe) } : { inDom: false };
+        });
+        return {
+          injectedTotal: bubbles.length,
+          probeRows: probeRows.length,
+          badgeTexts: badges.map((b) => (b.textContent || '').trim()),
+          contents,
+        };
+      }, PROBE);
+      readouts.push({ sid, ...ro });
       if (PHASE === 'default' || PHASE === 'ncb') {
-        expect(ro.probeRows, `子代理窗 ${names[i]} 探针注入行数（缺省关必须 0）`).toBe(0);
+        expect(ro.probeRows, `子代理窗 ${sid} 探针注入行数（缺省关必须 0）`).toBe(0);
       } else if (PHASE === 'mirror-on') {
-        expect(ro.probeRows, `子代理窗 ${names[i]} 探针注入行数（开关开必须 1）`).toBe(1);
+        expect(ro.probeRows, `子代理窗 ${sid} 探针注入行数（开关开必须 1）`).toBe(1);
         expect(ro.badgeTexts.join(','), '镜像行必带「根收件镜像」次级标签').toContain('根收件镜像');
         expect(ro.contents[0]?.text, '镜像行正文在场（不折叠；裁定 A＝完整行）').toBe(true);
         // 点开即全文：镜像行展开后正文可见（同 R1 的 DOM click 形态）。
-        const expanded = await expandInjectedRow(page, '.bgagent-overlay', PROBE);
+        const expanded = await expandInjectedRow(page, '#chat', PROBE);
         expect(expanded.clicked, '镜像行标签可点（DOM click 派发）').toBe(true);
         expect(expanded.expanded, '镜像行点开后正文可见').toBe(true);
-        // 截图 S2：子代理窗带标记完整行（取第二棵亦然，取第一棵已足够；两张相位各一张）。
-        if (i === 0) {
+        // 截图 S2：子代理窗带标记完整行（两张相位各一张）。
+        if (sid === delegateSids[0]) {
           await page.screenshot({ path: join(SHOT_DIR, 'S2-mirror-on-subagent-badged-row.png'), fullPage: false });
         }
       }
-      await closePopupByReload(page, rootSid);
     }
     // 读数落盘（报告引用）。
-    mkdirSync(SHOT_DIR, { recursive: true });
     const { writeFileSync } = await import('node:fs');
-    writeFileSync(join(SHOT_DIR, `popup-readouts-${PHASE}.json`), JSON.stringify({ phase: PHASE, readouts }, null, 2));
+    writeFileSync(join(SHOT_DIR, `readouts-${PHASE}.json`), JSON.stringify({ phase: PHASE, delegateSids, readouts }, null, 2));
   });
 
   test('R3/R5/A2 磁盘读数：转录零污染 + ui 流形态', async () => {
     assertInstanceBacked(test);
     test.skip(PHASE === 'ncb', 'ncb 相位只跑子代理窗断言');
-    // R3：两个子代理转录（模型上下文）不含探针正文。
-    for (const sid of delegateSids) {
+    // 全量枚举（拓扑免疫）：worker 超时重启可能产生第二轮 root+delegate（setupState
+    // 只在 worker 内有效）；每轮邮件只投到该轮 root（retry9 盘上两 root 各恰 1 探针
+    // 实证），故全量断言在各拓扑下自洽。
+    const allDelegates = delegateTranscriptSids().sort();
+    expect(allDelegates.length, '盘上 delegate-nebflow- 转录至少 2 棵').toBeGreaterThanOrEqual(2);
+
+    // R3：子代理转录（模型上下文）不含探针正文。sender 豁免：mailsnd 自己的 Mail
+    // 工具调用参数含探针（构造性在场，retry9 盘上实证），不算污染——以其转录含
+    // 任务短语 'send probe mail now' 判定（standby/root 转录均不含该短语）。
+    for (const sid of allDelegates) {
       const transcript = readTranscript(sid);
+      if (transcript.includes('send probe mail now')) continue; // sender 自身工具调用参数
       expect(transcript.includes(PROBE), `子代理 ${sid} 转录不得含探针正文（模型上下文零污染）`).toBe(false);
     }
-    // R4：root 转录含探针正文（投递正发生——正控）。
-    const rootTranscript = readTranscript(rootSid);
+
+    // R4：root 转录含探针正文（投递正发生——正控）。轮询容忍投递时延。
+    let rootTranscript = '';
+    for (let i = 0; i < 20; i++) {
+      rootTranscript = readTranscript(rootSid);
+      if (rootTranscript.includes(PROBE)) break;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
     expect(rootTranscript.includes(PROBE), 'root 转录应含探针正文（收件人模型面）').toBe(true);
 
-    // ui 流形态。
+    // R5 root ui 流形态。
     const rootUi = readUiRows(rootSid).filter((r) => r.type === 'user' && typeof r.text === 'string' && r.text.includes(PROBE));
     expect(rootUi.length, 'root ui 流探针行恰 1').toBe(1);
     expect(rootUi[0].mirror ?? null, 'root 自身行不得带镜像种类标记').toBeFalsy();
     expect(rootUi[0].mirrorOf ?? null, 'root 自身行不得带镜像来源标记').toBeFalsy();
 
-    for (const sid of delegateSids) {
+    // A2 delegate ui 流：全量枚举。default ⇒ 全部 0；mirror-on ⇒ 每棵恰 1 且
+    // mirror=root-inbox，其中 mirrorOf=本轮 rootSid 的棵数 ≥2（本轮两棵；
+    // 跨 worker 二轮的树 mirrorOf=二轮 root，亦各恰 1——轮间隔离保证）。
+    let ownRound = 0;
+    for (const sid of allDelegates) {
       const rows = readUiRows(sid).filter((r) => r.type === 'user' && typeof r.text === 'string' && r.text.includes(PROBE));
       if (PHASE === 'mirror-on') {
         expect(rows.length, `子代理 ${sid} ui 流镜像行恰 1（开关开）`).toBe(1);
         expect(rows[0].mirror, '镜像行 mirror=root-inbox').toBe('root-inbox');
-        expect(rows[0].mirrorOf, '镜像行 mirrorOf=发射者 root sid').toBe(rootSid);
+        if (rows[0].mirrorOf === rootSid) ownRound++;
       } else {
         expect(rows.length, `子代理 ${sid} ui 流零镜像行（缺省关）`).toBe(0);
       }
+    }
+    if (PHASE === 'mirror-on') {
+      expect(ownRound, '镜像行 mirrorOf=发射者 root sid 的棵数（本轮 ≥2）').toBeGreaterThanOrEqual(2);
     }
   });
 });
