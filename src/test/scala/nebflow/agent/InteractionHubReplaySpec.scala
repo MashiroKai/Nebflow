@@ -140,7 +140,7 @@ class InteractionHubReplaySpec extends CatsEffectSuite:
   // (c) 快照权威性：已答不复活；跨 root / permission 不串扰
   // ============================================================
 
-  test("(c) 已消费的 ask 不再重发；其他 root 会话的 pending 与 permission 卡不进快照") {
+  test("(c) 已消费的 ask 不再重发；其他 root 会话的 pending 不进快照；permission 卡进（#3619 新口径）") {
     val system = nebflow.actor.ActorSystem("askuser-replay-c")
     for
       hub <- system.spawn(InteractionHub(), "interaction-hub-c")
@@ -181,8 +181,8 @@ class InteractionHubReplaySpec extends CatsEffectSuite:
     yield
       assertEquals(
         snapRoot1.map(_.hcursor.downField("requestId").as[String].getOrElse("")),
-        List("replay-c-2"),
-        "root-1 快照：已答卡不复活、permission 卡不进、只余 pending ask"
+        List("replay-c-2", "perm-c"),
+        "root-1 快照：已答卡不复活、只余 pending ask + permission 卡（#3619 新口径：内置 Permission 进快照，fifoSeq 序在其后）"
       )
       assertEquals(
         snapRoot2.map(_.hcursor.downField("requestId").as[String].getOrElse("")),

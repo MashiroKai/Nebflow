@@ -453,6 +453,7 @@ class WebSocketRoutes(
         wsSend(
           io.circe.Json.obj(
             "type" -> "pendingAsksSnapshot".asJson,
+            "covers" -> nebflow.agent.InteractionHub.snapshotCovers.asJson,
             "asks" -> List.empty[io.circe.Json].asJson
           )
         )
@@ -463,6 +464,11 @@ class WebSocketRoutes(
             wsSend(
               io.circe.Json.obj(
                 "type" -> "pendingAsksSnapshot".asJson,
+                // permcard 批（#3619）：快照策略自描述标（InteractionHub.snapshotCovers
+                // 单点）——前端凭它在「权威已覆盖 Permission kind ⇒ 缺席即已收口，可
+                // 补锁终态」与「旧引擎不快照 Permission ⇒ 权限卡保持既有行为」之间
+                // 不猜地二分（升级不劣化线）。
+                "covers" -> nebflow.agent.InteractionHub.snapshotCovers.asJson,
                 "asks" -> asks.asJson
               )
             )
@@ -3558,10 +3564,14 @@ class WebSocketRoutes(
         // 三要素载荷（报障批 2026-11-19）：随卡落盘 ⇒ 重开/刷新后卡上的
         // 「命令正文 + 为什么危险 + 作用域」仍在（缺席 ⇒ None ⇒ 旧行形态不变）。
         val permDetail = hc.downField("permDetail").as[Option[io.circe.Json]].toOption.flatten
+        // permcard 批（2026-12-01，#3619）：审批请求 id 随行落盘 ⇒ 历史恢复出的权限卡
+        // 可 id 寻址（重放腿按 id 替换、超时对账/点击闸按 rid 判活）——askUser 行案 B
+        // 同款形态。缺席/空白 ⇒ None ⇒ 旧行形态不变。
+        val permRequestId = hc.downField("requestId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
         if toolName.nonEmpty then
           sharedResources.sessionStore.appendUiMessages(
             sessionId,
-            List(UiMessage.AskPermission(toolName, summary, permInput, permDetail = permDetail))
+            List(UiMessage.AskPermission(toolName, summary, permInput, permDetail = permDetail, requestId = permRequestId))
           )
         else IO.unit
 

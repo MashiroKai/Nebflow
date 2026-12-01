@@ -133,6 +133,9 @@ class McpPermissionReplaySpec extends FunSuite:
 
   // ============================================================
   // A1-7 重连重放：pending 期间的 mcpPermission 卡进 ListPendingAsks 快照
+  // permcard 批（2026-12-01，#3619）：内置 Permission 卡**同进快照**——超时撤回
+  // 只广播一帧 askUserClosed{caller-withdrew}，错过帧的端（移动端后台挂起）DOM 卡
+  // 永久「可操作」；快照成为「卡是否还挂着」的判定权威（终态跨端一致）。
   // ============================================================
   test("A1-7 重连重放：mcpPermission 卡进快照（replayed 只读快照 + requestId 绑定）") {
     val frames = InteractionHub.snapshotFrames(
@@ -143,14 +146,19 @@ class McpPermissionReplaySpec extends FunSuite:
       ),
       Some("root-1")
     )
-    assertEquals(frames.size, 2, "AskUser + McpPermission 进快照；内置 Permission 不进（既有口径不变）")
+    assertEquals(frames.size, 3, "AskUser + McpPermission + Permission 全进快照（#3619 新口径）")
     val byType = frames.map(f => f.hcursor.downField("type").as[String].toOption.getOrElse("") -> f).toMap
-    assertEquals(byType.keySet, Set("askUser", "mcpPermission"))
+    assertEquals(byType.keySet, Set("askUser", "mcpPermission", "askPermission"), "内置 Permission 不再缺席")
     assert(frames.forall(_.hcursor.downField("replayed").as[Boolean].toOption.contains(true)), "重放标记")
     assertEquals(
       frames.head.hcursor.downField("type").as[String].toOption,
       Some("askUser"),
       "fifoSeq 升序（= 邮箱到达序，取代原 createdAt）"
+    )
+    assertEquals(
+      frames.last.hcursor.downField("type").as[String].toOption,
+      Some("askPermission"),
+      "perm fifoSeq=3 ⇒ 排尾（快照序 = 邮箱到达序不变）"
     )
     val mcpFrame = byType("mcpPermission")
     assertEquals(mcpFrame.hcursor.downField("requestId").as[String].toOption, Some("req-mcp"), "requestId 绑定保留")
@@ -160,6 +168,20 @@ class McpPermissionReplaySpec extends FunSuite:
     assertEquals(mcpFrame.hcursor.downField("serverId").as[String].toOption, Some(McpServerId), "payload 原样回放")
     assertEquals(mcpFrame.hcursor.downField("riskTier").as[String].toOption, Some("L2"))
     assertEquals(mcpFrame.hcursor.downField("hostBanner").as[Boolean].toOption, Some(false))
+  }
+
+  test("A1-7(permcard) Permission 帧带 replayed/replaces 标 + 可选 requestId 键随行") {
+    val frames = InteractionHub.snapshotFrames(
+      Map("req-perm" -> permissionPending(fifoSeq = 1)),
+      Some("root-1")
+    )
+    assertEquals(frames.size, 1)
+    val f = frames.head
+    assertEquals(f.hcursor.downField("replayed").as[Boolean].toOption, Some(true), "快照重发标")
+    assertEquals(f.hcursor.downField("replaces").as[Boolean].toOption, Some(true), "同 id 替代标（案 C）")
+    assertEquals(f.hcursor.downField("requestId").as[String].toOption, Some("req-perm"), "快照重放帧自带 requestId（前端去重/登记权威集的键）")
+    // 注：快照信封的 covers 标（InteractionHub.snapshotCovers → routes `covers` 键）
+    // 的消费面在前端 askPending（E2E perm-card-lifecycle 钉），hub 层不重复断言。
   }
 
   test("A1-7(只读 + root 过滤) 快照不改槽位；别的 root 不出现") {
