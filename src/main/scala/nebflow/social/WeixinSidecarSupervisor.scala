@@ -256,6 +256,9 @@ object WeixinSidecarSupervisor:
               (next, Spawned(pid), Some(s"no listener on port ${cfg.port} — spawned shim (node ${cfg.nodeBin} ${cfg.shimScript}), pid=$pid, next cycle not before +${backoffDelay(attemptNext).toMillis}ms"))
             case Left(reason) =>
               (next, SpawnFailed(reason), Some(s"spawn for port ${cfg.port} failed ($reason) — retry after +${backoffDelay(attemptNext).toMillis}ms"))
+      // unreachable by construction: [[decide]] yields only the three branches
+      // above; these two arm values are produced by the spawn arm itself.
+      case d @ (Spawned(_) | SpawnFailed(_)) => (st, d, None)
 
   private def logContainment(what: String, e: Throwable): Unit =
     logger.warnSync(s"sidecar supervisor: $what failed (${e.getClass.getSimpleName}) — contained")
