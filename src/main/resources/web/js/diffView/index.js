@@ -46,8 +46,10 @@
 import { loadCodeMirror } from './cmLoader.js';
 import { diffTheme } from './theme.js';
 import { parseUnifiedDiffFiles, unifiedDiffToDocs } from './unifiedDiff.js';
+import { mountShell } from './shell.js';
 
 export { unifiedDiffToDocs, parseUnifiedDiffFiles } from './unifiedDiff.js';
+export { DIFF_VIEW_CHROME, chromeButton } from './shell.js';
 
 const WRAP_PREF_KEY = 'nf_diff_wrap';
 
@@ -182,6 +184,11 @@ export async function mountDiff(host, opts = {}) {
   const mode = opts.mode === 'review' ? 'review' : 'read';
   const onChunkAction = typeof opts.onChunkAction === 'function' ? opts.onChunkAction : null;
   const multi = sections.length > 1;
+  // ── tab 外壳（canvas-diff-p0 批 2026-12-01）：文件页签内的「Diff 视角」面
+  //    （chrome:'tab'，由 askEditReview 的文件页签视角控制器挂载）—— 顶部信息
+  //    由外壳吸顶条（.nf-dv-subbar）承担（确认令：吸顶条只放文件信息 + ‹ i/N ›），
+  //    故不建标题胶囊与流内全量动作带（动作钮 = 页签级 chrome 圆钮，消费面建）。
+  const tabChrome = opts.chrome === 'tab';
 
   host.textContent = '';
   const root = document.createElement('div');
@@ -195,8 +202,9 @@ export async function mountDiff(host, opts = {}) {
   if (multi) root.setAttribute('data-multifile', '1');
   // ── 顶部标题（canvas 特质批 2026-11-19）：与 canvas 卡头胶囊同一 chrome
   //    （居中玻璃胶囊 / 同一 --ds-* 间距与 --glass-* 配色 token）。
+  //    tab 外壳形态不建胶囊（信息归外壳吸顶条，见上方 tabChrome 注）。
   const titleInfo = normalizeTitle(opts.title);
-  if (titleInfo) {
+  if (titleInfo && !tabChrome) {
     const head = document.createElement('div');
     head.className = 'nf-dv-head';
     const pill = document.createElement('div');
@@ -277,7 +285,8 @@ export async function mountDiff(host, opts = {}) {
   //    **流内控制带**（零 position），占自己的布局行 ⇒ 与任何 canvas 悬浮控件零
   //    交叠（谁也不用让位）；且两个 diff 面都是无 absPath 的面板页签，
   //    ask/note 入口钮本就吃 .gate-off 可见性闸 ⇒ 同屏不会出现两颗「右下角钮」。
-  if (mode === 'review') {
+  //    tab 外壳形态不建（动作区 = 页签级 chrome 圆钮；DOM 零残留）。
+  if (mode === 'review' && !tabChrome) {
     const actions = document.createElement('div');
     actions.className = 'nf-dv-allbar';
     const group = document.createElement('div');
@@ -320,13 +329,16 @@ export async function mountDiff(host, opts = {}) {
     }
     : false;
 
-  const mkMerge = (s) => unifiedMergeView({
+  // `collapse`：null = 展开全部未变段（折叠带整面退役）；其余 = 折叠配置
+  // （缺省 {margin:3,minSize:4}，与迁移批逐值一致）。长按折叠带「展开全文 /
+  //  恢复折叠」用同一条工厂切换（M13）。
+  const mkMerge = (s, collapse) => unifiedMergeView({
     original: s.original,
     mergeControls: controls,
     gutter: true,
     highlightChanges: true,
     syntaxHighlightDeletions: false,
-    collapseUnchanged: { margin: 3, minSize: 4 },
+    collapseUnchanged: collapse === null ? false : (collapse || { margin: 3, minSize: 4 }),
   });
 
   let activeIdx = 0;
@@ -467,7 +479,171 @@ export async function mountDiff(host, opts = {}) {
   };
   setWaiting(opts.waiting);
 
+  // ══ ReviewEngine 适配器 + 外壳层（canvas-diff-p0 批 2026-12-01）════════════
+  // 契约见 shell.js 文件头。导航 = getChunks（vendor 全局导出）滚动定位 +
+  // 600ms 聚焦高亮环；i/N 经 onChangeIndex 同步外壳吸顶条。负控接缝
+  // （_navEnabled/_swipeEnabled/_foldLongpressEnabled）供定向负控置 false。
+  const chunkList = () => {
+    const res = cm.getChunks(view.state);
+    return (res && res.chunks) || [];
+  };
+  let navIdx = 0;
+  let navCount = chunkList().length;
+  if (navIdx >= navCount) navIdx = navCount ? navCount - 1 : 0;
+  let navCb = null;
+  let ringTimer = 0;
+  let navHoldUntil = 0;         // 程序性滚动后短窗：scroll 同步挂起（计数不与自身打架）
+  const emitNav = () => { if (navCb) navCb(navIdx, navCount); };
+  /** 落点块 DOM 加 600ms 聚焦高亮环（.nf-dv-chunk-focus，CSS 动画）。 */
+  const focusRing = (el) => {
+    if (!el) return;
+    el.classList.remove('nf-dv-chunk-focus');
+    // 强制重排让同块连续导航也能重放动画。
+    void el.offsetWidth;
+    el.classList.add('nf-dv-chunk-focus');
+    clearTimeout(ringTimer);
+    ringTimer = setTimeout(() => el.classList.remove('nf-dv-chunk-focus'), 620);
+  };
+  const goToChange = (i) => {
+    const chunks = chunkList();
+    if (!chunks.length) return;
+    navIdx = ((Number(i) || 0) % chunks.length + chunks.length) % chunks.length;
+    navCount = chunks.length;
+    const pos = Math.min(chunks[navIdx].fromB, view.state.doc.length);
+    navHoldUntil = Date.now() + 400;
+    view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
+    requestAnimationFrame(() => {
+      let node = null;
+      try {
+        const at = view.domAtPos(pos);
+        node = at.node.nodeType === 1 ? /** @type {Element} */ (at.node) : at.node.parentElement;
+      } catch { /* pos 落虚拟化外：无环可挂，定位已发生 */ }
+      const el = node && (node.closest('.cm-deletedChunk') || node.closest('.cm-changedLine'));
+      focusRing(el);
+    });
+    emitNav();
+  };
+  // 手动滚动同步 i/N（契约成员 onChangeIndex；程序性滚动期间挂起）。
+  let scrollSyncTimer = 0;
+  const syncIndexFromScroll = () => {
+    if (Date.now() < navHoldUntil) return;
+    const chunks = chunkList();
+    if (!chunks.length) return;
+    let topPos = -1;
+    try {
+      const block = view.lineBlockAtHeight(view.scrollDOM.scrollTop);
+      topPos = block.from;
+    } catch { return; }
+    let found = 0;
+    chunks.forEach((c, k) => { if (c.fromB <= topPos) found = k; });
+    if (found !== navIdx) { navIdx = found; navCount = chunks.length; emitNav(); }
+  };
+  const onScroll = () => {
+    clearTimeout(scrollSyncTimer);
+    scrollSyncTimer = setTimeout(syncIndexFromScroll, 200);
+  };
+  view.scrollDOM.addEventListener('scroll', onScroll, { passive: true });
+
+  const adapter = {
+    getChangeCount: () => { navCount = chunkList().length; if (navIdx >= navCount) navIdx = navCount ? navCount - 1 : 0; return navCount; },
+    getActiveIndex: () => navIdx,
+    goToChange,
+    onChangeIndex: (cb) => { navCb = typeof cb === 'function' ? cb : null; },
+    surface: editorHost,
+    // 定向负控接缝（缺省全 true）：
+    _navEnabled: true,
+    _swipeEnabled: true,
+    _foldLongpressEnabled: true,
+    destroy: () => {
+      clearTimeout(ringTimer);
+      clearTimeout(scrollSyncTimer);
+      view.scrollDOM.removeEventListener('scroll', onScroll);
+    },
+  };
+
+  // ── 折叠带长按 400ms = 展开全文 ⇄ 恢复折叠（M13；点按展开是 merge 内建）───
+  // 展开全文后工具区出现「恢复折叠」可见 affordance（不然无路可回）。
+  let expandedAll = false;
+  let foldTimer = 0;
+  let foldSuppressUntil = 0;    // 长按已处理 ⇒ 放手 click 短窗内不进内建「展开该段」
+  const foldAllBtn = document.createElement('button');
+  foldAllBtn.type = 'button';
+  foldAllBtn.className = 'nf-dv-foldallbtn';
+  foldAllBtn.textContent = tt('恢复折叠', 'Re-collapse');
+  foldAllBtn.setAttribute('aria-label', tt('恢复未变段折叠', 'Re-collapse unchanged ranges'));
+  foldAllBtn.addEventListener('click', () => setCollapseAll(false));
+  const syncFoldAllBtn = () => {
+    if (expandedAll && !foldAllBtn.isConnected) tools.append(foldAllBtn);
+    else if (!expandedAll && foldAllBtn.isConnected) foldAllBtn.remove();
+  };
+  /** 折叠 ⇄ 展开全文：重配 merge 扩展（同一条工厂），滚位与已画逐块状态保位。 */
+  const setCollapseAll = (expand) => {
+    if (expand === expandedAll) return;
+    expandedAll = expand;
+    const s = sections[activeIdx];
+    const states = [...editorHost.querySelectorAll('.cm-deletedChunk')].map((el) => el.getAttribute('data-chunk-state'));
+    const scrollTop = view.scrollDOM.scrollTop;
+    view.dispatch({ effects: mergeComp.reconfigure(mkMerge(s, expand ? null : undefined)) });
+    requestAnimationFrame(() => {
+      view.scrollDOM.scrollTop = scrollTop;
+      const els = [...editorHost.querySelectorAll('.cm-deletedChunk')];
+      states.forEach((st, k) => { if (st && els[k]) paintChunk(els[k], st === 'rejected' ? 'reject' : 'accept'); });
+    });
+    syncFoldAllBtn();
+  };
+  const cancelFoldTimer = () => clearTimeout(foldTimer);
+  // 放手（pointerup）即把压制窗收短到 250ms：只覆盖紧随的放手 click，
+  // 不滞留压制之后的合法点按（M13 点按展开路径零误伤）。
+  const onFoldUp = () => {
+    cancelFoldTimer();
+    if (Date.now() < foldSuppressUntil) foldSuppressUntil = Date.now() + 250;
+  };
+  const onFoldDown = (e) => {
+    if (!adapter._foldLongpressEnabled) return;             // 定向负控接缝
+    const el = /** @type {Element|null} */ (e.target instanceof Element ? e.target : null);
+    if (!el || !el.closest('.cm-collapsedLines')) return;
+    cancelFoldTimer();
+    foldTimer = setTimeout(() => {
+      foldSuppressUntil = Date.now() + 1000;   // 短窗自动过期（不滞留压制后续合法点按）
+      setCollapseAll(!expandedAll);
+      try { navigator.vibrate?.(8); } catch { /* 非触屏设备 */ }
+    }, 400);
+  };
+  // 长按后的放手 click：捕获腿先于 merge 内建监听，拦下即零副作用。
+  const onFoldClickCapture = (e) => {
+    if (Date.now() > foldSuppressUntil) return;
+    const el = /** @type {Element|null} */ (e.target instanceof Element ? e.target : null);
+    if (el && el.closest('.cm-collapsedLines')) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+  editorHost.addEventListener('pointerdown', onFoldDown, true);
+  editorHost.addEventListener('pointerup', onFoldUp, true);
+  editorHost.addEventListener('pointercancel', onFoldUp, true);
+  const onFoldMove = (e) => {
+    if (Math.abs(e.movementX || 0) > 6 || Math.abs(e.movementY || 0) > 6) cancelFoldTimer();
+  };
+  editorHost.addEventListener('pointermove', onFoldMove, true);
+  editorHost.addEventListener('click', onFoldClickCapture, true);
+
+  // ── 外壳层挂载：吸顶信息条（tab 形态带文件信息；其余形态标题胶囊已有信息）
+  //    + ‹ i/N › 导航 + n/N、Alt+↑↓ 快捷键 + 左右滑手势（shell.js 单源）。──
+  const shellApi = mountShell(root, {
+    adapter,
+    info: tabChrome ? titleInfo : null,
+    tt,
+  });
+
   const destroy = () => {
+    shellApi.destroy();
+    adapter.destroy();
+    cancelFoldTimer();
+    editorHost.removeEventListener('pointerdown', onFoldDown, true);
+    editorHost.removeEventListener('pointerup', onFoldUp, true);
+    editorHost.removeEventListener('pointercancel', onFoldUp, true);
+    editorHost.removeEventListener('pointermove', onFoldMove, true);
+    editorHost.removeEventListener('click', onFoldClickCapture, true);
     editorHost.removeEventListener('mousedown', onMouseDown, true);
     root.removeEventListener('click', onAllClick);
     if (mountGen.get(host) === gen) { try { view.destroy(); } catch { /* noop */ } }
@@ -477,7 +653,7 @@ export async function mountDiff(host, opts = {}) {
   // 挂载后若已被后续 mount 取代，立即拆掉（切换文件竞态）。
   if (mountGen.get(host) !== gen) destroy();
 
-  const api = { view, destroy, setWrap, getWrap: () => wrap, setWaiting, loadFile, sections };
+  const api = { view, destroy, setWrap, getWrap: () => wrap, setWaiting, loadFile, sections, adapter };
   // 测试/取证接缝：把组件 api 挂在编辑宿主上（规格与截图脚本读取虚拟化读数）。
   /** @type {any} */ (editorHost).__nfDiffApi = api;
   return api;

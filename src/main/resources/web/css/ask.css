@@ -193,7 +193,11 @@ nf-ask-dock { display: contents; }
  * 随切卡/关卡/恢复每拍落位（「常驻可点」口径 = 文件卡在场的常驻）。 */
 .ask-fab.gate-off,
 .ask-dock.gate-off,
-.note-dock.gate-off { display: none; }
+.note-dock.gate-off,
+.canvas-diff-entry.gate-off { display: none; }
+/* 末位成员（canvas-diff-p0 批 2026-12-01）：文件页签 Diff 视角入口钮
+ * （.canvas-diff-entry，js/askEditReview syncDiffEntryGate 同一闸语义）——
+ * 同一条可见性闸单源，不另立第二条 display:none。 */
 
 /* ═══ 记事本（note）批（作者令 2026-11-05 11:38「放 ask 按钮旁边，同样风格的
  *     一个 note 按钮…点击出来一个窗口，左上角可以调整窗口大小」）══════════
