@@ -1532,17 +1532,10 @@ export function openTab(id, title, opts = {}) {
   }
   persistTabs();
 
-  // canvas-tab-sync 批（2026-11-17）：远端帧点名的激活页签尚未落地（文件签
-  // readFile 在途）时，恢复腿（noRevive）晚到开签不得顶掉它——否则本端把
-  // 被顶掉的激活随下次 PUT 写穿，反向抢走发起端的视图。显式打开（用户动作）
-  // 不受限：noRevive=false 直通。标记 8s 过期（帧已陈旧/落地无望就放行）。
-  if (noRevive && lateSyncActive && lateSyncActive.id !== id) {
-    if (lateSyncActive.id && Date.now() - lateSyncActive.at < 8000 && tabs.has(lateSyncActive.id)) {
-      setActiveTab(lateSyncActive.id);
-    } else {
-      lateSyncActive = null;
-    }
-  }
+  // canvas-reg 批（2026-12-01，作者令「激活页签只由用户显式操作触发」）：
+  // 旧档在恢复腿（noRevive）晚到开签时**跟随**服务端帧点名的激活页签
+  //（lateSyncActive，8s 窗）——那是「加载完成就切」的非用户激活改动，整条退役：
+  // 晚到签照常落地进列表，激活不动；标记本身随唯一消费点一并删除。
 
   return entry;
 }
@@ -2066,7 +2059,6 @@ export function setActiveTab(id) {
   if (!restoringOpen) restoreActiveId = null;
   if (!applyingLiveTabsFrame && activeTabId !== id) {
     pendingLocalActivation = { id, at: Date.now(), generation: ++activationGeneration };
-    lateSyncActive = null;
   }
   const prevActiveId = activeTabId;
   activeTabId = id;
@@ -2337,6 +2329,24 @@ function renderFilePlaceholder(paneEl, errorMsg, absPath) {
   paneEl.appendChild(wrap);
 }
 
+/** canvas-reg 批（2026-12-01 · 审计 §5-P1-4 并入②）：懒 chunk 拒绝腿的失败终态。
+ *  esbuild 重建物理删除旧 chunk（build-web.mjs rmSync）⇒ 跨版本旧壳的
+ *  import('./fileViewers.js') 必拒，改前拒绝无人接 ⇒ 页签永挂「加载中…」。
+ *  现在：cache-buster 重试一次（换 URL = 绕开失败的模块缓存记录；服务端忽略
+ *  未知 query 参数），仍败 ⇒ 返回 null，调用方落读失败同款失败骨架，绝不永挂。 */
+async function importFileViewers() {
+  try {
+    return await import('./fileViewers.js');
+  } catch (e1) {
+    try {
+      return await import(/* @vite-ignore */ `./fileViewers.js?nfcb=${Date.now()}`);
+    } catch (e2) {
+      console.warn('[canvas] fileViewers chunk load failed (cache-buster retry also failed):', (e1 && e1.message) || e1, '/', (e2 && e2.message) || e2);
+      return null;
+    }
+  }
+}
+
 /** 乐观打开腿的取数超时（pop-optimistic-canvas 批）：到期即 abort + 「超时」可读
  *  原因 + 重试键（占位不再永远转圈）。 */
 const OPTIMISTIC_FILE_TIMEOUT_MS = 30000;
@@ -2446,11 +2456,22 @@ export async function openWorkspaceItem(item) {
     if (tabs.has(id)) { setActiveTab(id); return; }
     const entry = openTab(id, '浏览器人工接管', { type: 'browser-takeover' });
     if (!entry) return;
-    const { renderFile } = await import('./fileViewers.js');
+    const viewer = await importFileViewers();
+    if (!viewer) { renderFilePlaceholder(entry.paneEl, t('canvas.unreadableHint'), id); return; }
+    const { renderFile } = viewer;
     await renderFile(entry.paneEl, { itemType, ticket: item.ticket, correlationId: item.correlationId });
     return;
   }
   // END BROWSER TAKEOVER VIEWER GLUE
+
+  // canvas-reg 批（2026-12-01 · 作者令「只有用户主动打开才切到 Canvas」＋裁定 Pop 推送腿
+  // 纳入①）：被动到达（item.background=true，ws popFile 推送腿专送）**不建签、不切签、
+  // 不开 Canvas**。已在场（tabs.has(id)）⇒ 落到下方既有静默刷新腿（URL/代码分支的
+  // `!item.background` 不切签门）；不在场 ⇒ 在此丢弃 —— 聊天侧文件卡/图片平铺照常，
+  // 用户点卡「在 Canvas 打开」才走显式打开腿（不带 background）。URL/代码分支在
+  // 后方总闸（dedupe+background 闸）之前，必须在此单独挡住，否则 Pop 新签会经
+  // openTab 显式腿建签+切签。
+  if (item.background && !tabs.has(id)) return;
 
   // URL type — render the page in a sandboxed iframe. Handled before all
   // file logic: URL tabs have no absPath (scheduleFileRefresh skips them)
@@ -2550,8 +2571,25 @@ export async function openWorkspaceItem(item) {
       entry.device = item.device;
       entry.filePath = item.path;
     }
-    if (viaRestore && entry._lazyState === 'loading') {
-      const { renderFile } = await import('./fileViewers.js');
+    // canvas-reg 批（2026-12-01）：**任何成功应答到达 loading 签都必须退加载态**。
+    // 改前闸在 `viaRestore` 上——非恢复来历的成功应答（路径别名 dedupe 落进
+    // loading 签、缓存字节腿、重渲先行到达）绕过本分支，落到下方既有签重渲腿：
+    // markdown viewer「不清 pane、只 append」（viewers/markdown.js 只摘自己的
+    // .canvas-md-scroll/.canvas-md-viewer 面，不动裸文本节点）⇒ 激活腿置入的
+    // 「加载中…」裸 filler 与正文**同屏永挂**（基点 b27194471 实测：boot 恢复
+    // 激活长名 md 签 100% 复现，作者现场截图 IMG_2125 同形）。fileViewers 的
+    // dismissProgressPane 只撤「正在打开…」进度占位元素，盖不住这个 filler。
+    // 故：闸放宽为「_lazyState === 'loading'」，render 前**只摘 pane 顶层游离
+    // 文本节点**（= 本腿置入的 filler；元素子件——进度占位等——不动，各自的
+    // observer 自理），渲染与记账走恢复腿同一路。错误应答腿（上方 item.error）
+    // 昨夜已收：任何 loading 签必退加载态。
+    if (entry._lazyState === 'loading') {
+      const viewer = await importFileViewers();
+      if (!viewer) { renderFilePlaceholder(entry.paneEl, t('canvas.unreadableHint'), absPath || id); return; }
+      const { renderFile } = viewer;
+      for (const node of [...entry.paneEl.childNodes]) {
+        if (node.nodeType === Node.TEXT_NODE) node.remove();
+      }
       /** @type {import('./utils.js').ViewerContext & {stream?: any, mtimeMs?: number, readOnly?: boolean}} */
       const restoreRenderCtx = { itemType, content, absPath, fileName: title, size, path: item.path, rootPath: item.rootPath, anchor, warnings, stream, mtimeMs, readOnly };
       await renderFile(entry.paneEl, restoreRenderCtx);
@@ -2636,7 +2674,9 @@ export async function openWorkspaceItem(item) {
           entry.paneEl._editorHandle.dispose();
           entry.paneEl._editorHandle = null;
         }
-        const { renderFile } = await import('./fileViewers.js');
+        const viewer = await importFileViewers();
+        if (!viewer) { renderFilePlaceholder(entry.paneEl, t('canvas.unreadableHint'), absPath || id); return; }
+        const { renderFile } = viewer;
         await renderFile(entry.paneEl, { itemType, content, absPath, fileName: title, size, path: item.path, rootPath: item.rootPath, anchor: anchor || stash, warnings });
         notifyCardUpdate(id);   // UI 批⑧：独立窗内容同步（卡窗重读文件）
       }
@@ -2789,7 +2829,9 @@ export async function openWorkspaceItem(item) {
     deckRefreshDirty(id);
   });
 
-  const { renderFile } = await import('./fileViewers.js');
+  const viewer = await importFileViewers();
+  if (!viewer) { renderFilePlaceholder(entry.paneEl, t('canvas.unreadableHint'), absPath || id); return; }
+  const { renderFile } = viewer;
   // #303 C3: consume a stashed reference-jump anchor (empty-content open) or
   // one carried directly on the item, and hand it to the viewer.
   const stashAnchor = absPath ? pendingRefAnchors.get(absPath) : undefined;
@@ -5937,7 +5979,11 @@ export function initCanvas() {
   // Listen for Pop tool WS messages — agent opens a file in Canvas.
   import('./ws.js').then(({ onMessage }) => {
     onMessage('popFile', (msg) => {
-      if (msg.item) openWorkspaceItem(msg.item);
+      // canvas-reg 批（2026-12-01 · 裁定 Pop 推送腿纳入①）：到达即后台 —— Pop 工具
+      // 契约本是「No Canvas tab opens by itself」（文档在聊天里出卡，用户点卡才开），
+      // 改前实现与契约相反：无 background ⇒ 建签+切签+开 Canvas（「莫名其妙把我切走」）。
+      // 现携 background:true ⇒ openWorkspaceItem 总门丢弃新签、在场签只静默刷新。
+      if (msg.item) openWorkspaceItem({ ...msg.item, background: true });
     });
   });
 
@@ -6803,9 +6849,6 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pagehide', () => { flushPendingPersist(); canvasWriter.release(); });
 
 let persistReconnectBound = false;
-/** canvas-tab-sync 批：远端帧点名的激活页签尚未落地（文件签 readFile 在途）
- *  时的晚到标记。{ id, at } | null；8s 过期，openTab(noRevive) 腿消费。 */
-let lateSyncActive = null;
 /** canvas-tab-sync 批：canvasTabsChanged 订阅只绑一次（幂等闸）。 */
 let liveTabsWsBound = false;
 function bindPersistReconnect() {
@@ -7229,17 +7272,17 @@ function applyLiveTabsFrame(data) {
       }
       reconcileFromServer(data);       // 空集合法（全部远端关闭）：reconcile 早退，摘除腿已收口
       reorderTabsToArchive(data);
-      const want = localIntent && tabs.has(localIntent.id)
-        ? localIntent.id
-        : (typeof data.activeTabId === 'string' ? resolveArchiveTabId(data, data.activeTabId) : null);
-      if (want) {
-        const wantTab = Array.isArray(data?.tabs) ? data.tabs.find(t => t && t.id === want) : null;
-        if (tabs.has(want)) {
-          if (activeTabId !== want) setActiveTab(want);
-        } else if (!tombstoneGateActive(want, wantTab?.absPath || '', wantTab?.device || '')) {
-          lateSyncActive = { id: want, at: Date.now() }; // 文件签在途：落地时守卫接管
-        }
-      }
+      // canvas-reg 批（2026-12-01，作者令「激活页签只由用户显式操作触发」）：
+      // 远端帧不再移动本端激活。`want` 只认**本端自己的待决激活**
+      // （pendingLocalActivation；服务端写入确认后即清——届时 activeTabId 通常已
+      // 相等，零动作）。旧档 else 臂跟随远端 activeTabId =「别的端一切签，
+      // 本端就被切走」的直通车（service 端存档更新/他端开关页签都被动换激活），
+      // 整臂退役；晚到落地的跟随腿（lateSyncActive）随唯一消费点一并删除。
+      // 远端帧仍照常补开/摘除页签（reconcile/suppressTombstonedTabs）——
+      // 列表收敛归收敛，激活归用户。摘除的恰是激活签时，邻位接管保留
+      //（下方 removed>0 分支）：内容被远端关掉 ≠ 激活被抢，语义同本地 closeTab。
+      const want = localIntent && tabs.has(localIntent.id) ? localIntent.id : null;
+      if (want && tabs.has(want) && activeTabId !== want) setActiveTab(want);
     });
   } finally {
     applyingLiveTabsFrame = false;
