@@ -2158,21 +2158,6 @@ onMessage('askPermission', (msg, view) => {
   }
 });
 
-onMessage('permissionExpired', (msg, view) => {
-  const sid = msg.sessionId;
-  if (!sid) return;
-  // Mark as answered so the prompt isn't re-created on session switch
-  state.answeredPermissions.add(sid);
-  // Remove the permission prompt row from DOM
-  if (view) {
-    view.dom.chat.querySelectorAll('.row.ai').forEach(row => {
-      if (row.querySelector('.permission-pending-box')) row.remove();
-    });
-  }
-  // Clear attention indicator
-  setSessionAttention(sid, false);
-});
-
 // --- M2 缓存失效广播（v1 §6.1 事件失效腿 · 设计 §7 M2-3）---
 // 引擎侧文件被改/删/移（Write/Edit 工具、编辑器保存、资源管理器删除/移动）⇒
 // `nf-cache-invalidate {path}` 广播 ⇒ 账本按 path 精确淘汰——「命中零取数」的陈旧窗
