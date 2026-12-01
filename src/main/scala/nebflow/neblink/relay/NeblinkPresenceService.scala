@@ -348,6 +348,71 @@ final class NeblinkPresenceService(
   /** deviceId -> shape of the most recent dial round (F-D readings). */
   private val dialRounds = new ConcurrentHashMap[String, PresenceDialRound]()
 
+  // ===== conn-event（linkdiag 第 1 阶段 2026-12-01）：设备通道层的观测面读数 =====
+  /** deviceId -> 最近发过的 conn-event 状态（"up"/"down"）——迁移边才发，重复态不发。 */
+  private val connEventState = new ConcurrentHashMap[String, String]()
+  /** deviceId -> 汇总 5min 桶（去重）。 */
+  private val connSummaryBuckets = new ConcurrentHashMap[String, AtomicLong]()
+
+  private def emitPresenceConnEvent(
+    peer: PeerInfo,
+    outcome: DialRoundOutcome,
+    probeOnly: Boolean
+  ): Unit =
+    val linkId = peer.deviceId.take(8)
+    outcome.winner match
+      case Some(ep) =>
+        if connEventState.put(peer.deviceId, "up") != "up" then
+          dispatcher.unsafeRunAndForget(
+            nebflow.shared.ConnectionEventLog.stateChange(
+              nebflow.shared.ConnectionEvent(
+                "presence", "out", peer.deviceName, linkId, -1, "up", "p2p", ep, -1L, -1L
+              )
+            )
+          )
+      case None if !probeOnly && !outcome.truncated && outcome.attempted.nonEmpty =>
+        if connEventState.put(peer.deviceId, "down") != "down" then
+          val detail = outcome.failureReasons.values.headOption
+            .map(_.take(120))
+            .getOrElse("all candidates failed")
+          dispatcher.unsafeRunAndForget(
+            nebflow.shared.ConnectionEventLog.stateChange(
+              nebflow.shared.ConnectionEvent(
+                "presence", "out", peer.deviceName, linkId, -1, "down", "dial-no-answer", detail,
+                -1L, NeblinkPresenceService.SyncBeatFloorMs
+              )
+            )
+          )
+      case _ => () // probeOnly 半开探测 / truncated 截断轮不构成状态迁移证据
+  end emitPresenceConnEvent
+
+  /** conn-event abort：心跳逾期（>10s 无 pong）的量化证据行。 */
+  private def emitPresenceConnAbort(peer: PeerInfo, lastPongMs: Long): Unit =
+    if connEventState.put(peer.deviceId, "down") != "down" then
+      dispatcher.unsafeRunAndForget(
+        nebflow.shared.ConnectionEventLog.stateChange(
+          nebflow.shared.ConnectionEvent(
+            "presence", "out", peer.deviceName, peer.deviceId.take(8), -1, "abort", "ping-timeout",
+            s"${System.currentTimeMillis() - lastPongMs}", -1L, 0L
+          )
+        )
+      )
+
+  /** conn-summary 读数（5min 桶判）：设备通道的状态与最近入向帧距今。 */
+  private def notePresenceConnSummary(peer: PeerInfo, lastPongMs: Long): Unit =
+    val now = System.currentTimeMillis()
+    val intervalMs = nebflow.shared.ConnectionEventLog.SummaryIntervalSec * 1000L
+    val bucket = now / intervalMs
+    val cell = connSummaryBuckets.computeIfAbsent(peer.deviceId, _ => new AtomicLong(0L))
+    if bucket != cell.getAndSet(bucket) then
+      dispatcher.unsafeRunAndForget(
+        nebflow.shared.ConnectionEventLog.noteHeartbeat(
+          "presence", peer.deviceName, peer.deviceId.take(8),
+          if connEventState.get(peer.deviceId) == "up" then "up" else "down",
+          now - lastPongMs, None, -1L
+        )
+      )
+
   /** "deviceId\u0000endpoint" -> failure bookkeeping for F-D dead-endpoint eviction. */
   private val endpointHealth = new ConcurrentHashMap[String, EndpointHealth]()
 
@@ -577,6 +642,9 @@ final class NeblinkPresenceService(
       statusWrite *>
         IO(dialRounds.put(peer.deviceId, round)) *>
         noteReachOutcome(peer, outcome, probeOnly).flatMap { ledgerNote =>
+          // conn-event（linkdiag 第 1 阶段 2026-12-01）：设备通道层的状态迁移行（up/down 迁移边才发，
+          // 重复态交给状态表去重；retry/abort 语义见各分支）。观测面，零行为变更。
+          emitPresenceConnEvent(peer, outcome, probeOnly)
           dialRoundLog(
             peer,
             endpoints = toTry.size,
@@ -1086,6 +1154,10 @@ final class NeblinkPresenceService(
                       // 重连照旧；恢复拨通时 upsertPeer / 名册刷新天然翻回 online。
                       dispatcher.unsafeRunAndForget(
                         neblinkService.applyServerPeerStatus(peer.deviceId, online = false) *>
+                          IO(
+                            // conn-event abort：ping 超时毫秒（>10s 无 pong 强制退役）。
+                            emitPresenceConnAbort(peer, conn.lastPong.get())
+                          ) *>
                           logger.info(s"Heartbeat timeout: ${peer.deviceName}, auto-reconnecting...") *>
                           startReconnect(peer)
                       )
@@ -1098,6 +1170,8 @@ final class NeblinkPresenceService(
                       retireConnection(conn, "stale heartbeat")
                   else ws.sendText("""{"type":"ping"}""", true)
                   end if
+                // conn-summary 读数（5min 桶判）：状态 + 最近入向帧（pong）距今。
+                notePresenceConnSummary(peer, conn.lastPong.get())
               catch case _: Exception => ()
             },
             NeblinkPresenceService.HeartbeatIntervalSec,
@@ -1587,6 +1661,17 @@ final class NeblinkPresenceService(
    */
   private[neblink] def reconnectGaveUp(peer: PeerInfo, attempt: Int): IO[Unit] =
     IO(forgetDevice(peer.deviceId)) *>
+      IO(
+        dispatcher.unsafeRunAndForget(
+          nebflow.shared.ConnectionEventLog.stateChange(
+            nebflow.shared.ConnectionEvent(
+              "presence", "out", peer.deviceName, peer.deviceId.take(8), attempt, "gaveup",
+              "ladder-exhausted", "handing back to the 45s sync beat", -1L,
+              NeblinkPresenceService.SyncBeatFloorMs
+            )
+          )
+        )
+      ) *>
       logger.info(
         s"Reconnect gave up after $attempt attempts " +
           s"(drain bound ≈${NeblinkPresenceService.ladderDrainUpperBoundMs(attempt, schedule.roundUpperBoundMs(candidatesOf(peer), dialBudget)) / 1000}s " +
