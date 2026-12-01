@@ -713,7 +713,9 @@ class PopToolSpec extends FunSuite:
   // 为「装着 JSON 数组的字符串」时，对象元素被 §16 guard 整体拒——而同会的纯字符串
   // 数组却被宽容解析。修复 = 字符串形态的数组也走逐元素解析：对象 → 引用腿，其余
   // 仍拒（可读原因）。真数组行为逐字节不变。
-  test("a quoted array string carrying OBJECT elements parses like a real array — self-named device reads locally (fix3617 B)"):
+  test(
+    "a quoted array string carrying OBJECT elements parses like a real array — self-named device reads locally (fix3617 B)"
+  ):
     val dir = tempDir("s17-quoted-ref")
     os.write.over(dir / "q.md", "# quoted ref")
     withExecutor(FakeNeblink(selfName = "self-box")):

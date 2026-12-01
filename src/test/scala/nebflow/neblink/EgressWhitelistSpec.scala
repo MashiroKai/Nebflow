@@ -99,7 +99,8 @@ class EgressWhitelistSpec extends CatsEffectSuite:
   /** mklink /J（目录 junction；非 Windows / 无权限 ⇒ 抛带说明的异常供 assume 跳过）。 */
   private def mkJunction(jlink: os.Path, real: os.Path): Boolean =
     val res =
-      os.proc("cmd", "/c", "mklink", "/J", jlink.toString, real.toString).call(check = false, stderr = os.Pipe, stdout = os.Pipe)
+      os.proc("cmd", "/c", "mklink", "/J", jlink.toString, real.toString)
+        .call(check = false, stderr = os.Pipe, stdout = os.Pipe)
     if os.isDir(jlink) then true
     else throw new IllegalStateException(s"mklink /J failed: exit=${res.exitCode} err=${res.err.text().trim}")
   end mkJunction
@@ -162,12 +163,13 @@ class EgressWhitelistSpec extends CatsEffectSuite:
     val jlink = tmp / "alias-ws-link"
     try mkJunction(jlink, real)
     catch case e: IllegalStateException => assume(false, e.getMessage)
-    // 登记项目：workspace 写真实侧拼写（本机定义项目 = origin 缺省）
+      // 登记项目：workspace 写真实侧拼写（本机定义项目 = origin 缺省）
     val projDir = tmp / "projects" / "alias-proj"
     os.makeDir.all(projDir)
     os.write.over(
       projDir / "project.json",
-      s"""{"name":"alias-proj","workspace":"${real.toString.replace('\\', '/')}","agentFile":"AGENTS.md","createdAt":0}"""
+      s"""{"name":"alias-proj","workspace":"${real.toString
+          .replace('\\', '/')}","agentFile":"AGENTS.md","createdAt":0}"""
     )
     try
       // 真实侧拼写放行（既有语义，保持）

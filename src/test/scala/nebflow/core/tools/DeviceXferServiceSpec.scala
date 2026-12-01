@@ -811,7 +811,10 @@ class DeviceXferServiceSpec extends CatsEffectSuite:
       "extra receipt fields never disable the check"
     )
     assert(!DeviceXferService.appliedXfer(Json.obj()), "a reply without the marker is judged old")
-    assert(!DeviceXferService.appliedXfer(Json.obj("scopeApplied" -> "browse".asJson)), "another scope's marker is not xfer")
+    assert(
+      !DeviceXferService.appliedXfer(Json.obj("scopeApplied" -> "browse".asJson)),
+      "another scope's marker is not xfer"
+    )
     assert(!DeviceXferService.appliedXfer(Json.obj("scopeApplied" -> Json.Null)), "a null marker is judged old")
   }
 
