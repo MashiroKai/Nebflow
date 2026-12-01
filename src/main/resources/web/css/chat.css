@@ -2149,10 +2149,13 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 /* ---------- Duration Badge (pill style) ---------- */
 /* chatfooter2 批（2026-12-01 16:11 作者令「之前footer的气泡样式怎么没了」）：恢复
    chatmeta 前的 footer 气泡底（surface 底 + chip 圆角 + 细环影，值 = c260b89b8^
-   原样）。与 09:25 令「我每次发送消息都会有一个灰色的框，这个框去掉，好丑」
-   **可兼得**：09:25 实拍（weixin-inbound v1-7192905296480910275）灰框 = 自己发送
-   消息行下方的胶囊 footer；16:11 要回的是 footer 的气泡样式 —— 基座恢复胶囊，
-   自己消息行由下一条豁免保持无底色细行（发送侧不再出灰框）。 */
+   原样）。footer-capsule-all 批（2026-12-01 22:22 作者裁定，经文件问答会话转述）：
+   **所有 footer 都有胶囊底**——撤销 chatfooter2 批并行保留的发送侧豁免块
+   （`.row.user > .duration-badge` padding:0／透明底／无环影，整块删除，基座四行
+   不动）；09:25 令「我每次发送消息都会有一个灰色的框，这个框去掉，好丑」的灰框
+   经定位是**整个消息滚动区外圈的键盘聚焦环**（输入框在框外，非 footer 胶囊），
+   去环落在滚动容器侧（见 #chat 聚焦环批注），与本基座无涉。fm 面
+   （好友／群／设备窗）复用本类族，随之统一。 */
 .duration-badge {
   display: inline-flex;
   align-items: center;
@@ -2164,20 +2167,6 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
   box-shadow: 0px 0px 0px 1px rgba(0,0,0,0.04), 0px 1px 3px rgba(0,0,0,0.03);
   user-select: none;
   width: fit-content;
-}
-/* 09:25 作者令（发送侧灰框）豁免：自己消息行的 footer 保持 chatmeta 后的无底色
-   细行——发送侧不出灰框。直属选择器命中两类发送行 footer：用户文本行
-   （chat.js renderUserBubble :616 createMsgFooterBadge 直属行尾）与用户媒体卡行
-   （popArtifacts.js buildUserMediaRow 的 `.row.pop-artifact.user.user-media`，
-   卡 footer 同为直属）。AI / 交付卡行（.row.ai、无 .user 的 .row.pop-artifact）
-   不在列 ⇒ 随基座恢复胶囊。特异性 (0,3,0) 高于下方 Dark Theme 媒体块内
-   `.duration-badge` (0,1,0) ⇒ 暗档自己消息行同样保持无底色，一条两主题。
-   圆角不在此处覆写（2026-12-01）：底色透明、无环影、无描边 ⇒ 圆角无可见载体，
-   由基座 `--ds-radius-chip` 兜底即视觉空操作；radius-tokens 闸禁 square 裸值。 */
-.row.user > .duration-badge {
-  padding: 0;
-  background: transparent;
-  box-shadow: none;
 }
 .duration-badge-divider {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */

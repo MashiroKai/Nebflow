@@ -1,8 +1,8 @@
 {
   "_why": "焦点环统一批（focus-ring-unify 2026-11-22）的具名豁免表。判据不是「有没有写 outline:none」，而是「键盘聚焦时该元素有没有**别的**可见聚焦视觉 / 或它根本不是控件」——只有这两类才允许无环；纯删环一律走 keyboard.css 的 :focus-visible 兜底。每条必须写理由，理由短于 8 字 = 台账红（F5）。",
   "_consumedBy": "scripts/check-focus-ring.mjs F4/F5（本表 = 无环焦点规则的具名豁免）；scripts/check-focus-ring-runtime.mjs（豁免件按 exempt 记录，不判 P-1/P-5）；scripts/keyboard-check.mjs ⑬（同表复核 :focus 侧零反馈面）",
-  "_baseline": 4,
-  "_baselineWhy": "本批登记数 = 4（实施批基线；改前 5 条里有 4 条是「靠光晕代环」的历史豁免，光晕退役后它们改由统一环覆盖，故删除。F5 钉住「只许减不许增」）。",
+  "_baseline": 5,
+  "_baselineWhy": "本批登记数 = 4（实施批基线；改前 5 条里有 4 条是「靠光晕代环」的历史豁免，光晕退役后它们改由统一环覆盖，故删除。F5 钉住「只许减不许增」）。footer-capsule-all 批（2026-12-01 22:22 作者令「灰色的框去掉，好丑」）增 #chat 容器无环一条（滚动容器非控件，桌面兄弟框 .nf-chat-focus-frame 连元素带 CSS 一并删除），实施批基线 4→5。",
   "_shapeWhy": "round2（2026-11-22 作者令「我说了要圆角的框」「落为标准」）废除了 squareCorners 方角登记段：本表只承载「无环」豁免，圆角不再靠登记。可交互件的圆角判据改由**几何规则**承担（规范 §2.6：标准档 6–10px；胶囊/圆形 999px/50%；短边 < 12px 的微格 2px），静态闸 F7 与运行时闸 P-5 各自核对，脚本内零硬编码豁免。",
   "exemptions": [
     {
@@ -24,6 +24,11 @@
       "file": "css/keyboard.css",
       "selector": ".nf-trap-root:focus, .nf-trap-root:focus-visible",
       "reason": "焦点陷阱宿主本身不是控件（它是「盒子」）：用户 Tab 的是它里面的东西，给宿主画环等于画两层。"
+    },
+    {
+      "file": "css/keyboard.css",
+      "selector": "#chat.nf-nav-stop:focus-visible",
+      "reason": "主会话滚动容器不是控件（footer-capsule-all 批 2026-12-01 作者令「灰色的框去掉，好丑」——09:25 实拍「整个消息滚动区外圈」灰框即键盘层容器聚焦环，桌面兄弟框 .nf-chat-focus-frame 已连元素带 CSS 删除）：Tab 操作的是容器内的消息件与输入条，容器零操作语义；焦点仍落 #chat 作导航锚（焦点即模式不变式），只是不再画环。同 .nf-trap-root 类别。"
     }
   ]
 }
