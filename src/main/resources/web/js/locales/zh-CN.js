@@ -514,6 +514,7 @@ export default {
   'chat.quoteLimitReached': '同时最多引用 {n} 条消息',
   // ── msgchip 批（消息身份牌带短名引用，作者令 2026-11-01）新增键 ─────────────
   'chat.msgTokenChipHint': '查看原消息',
+  'chat.msgTokenUnresolved': '引用未能解析',
   'chat.msgTokenPopTitle': '原消息',
   'chat.msgTokenUnreachable': '原消息不可达',
   'chat.msgTokenLoading': '读取中…',
