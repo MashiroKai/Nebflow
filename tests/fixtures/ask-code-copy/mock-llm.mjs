@@ -21,13 +21,6 @@ function msgText(m) {
   return '';
 }
 
-function lastUserText(messages) {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i]?.role === 'user') return msgText(messages[i]);
-  }
-  return '';
-}
-
 const CODE_REPLY = [
   '下面是一段示例代码：',
   '',
@@ -43,8 +36,22 @@ const CODE_REPLY = [
 ].join('\n');
 
 function decideReply(text) {
-  if (text.includes('给我一个代码块')) return CODE_REPLY;
-  return 'ok';
+  if (!text.includes('给我一个代码块')) return 'ok';
+  // 格间唯一化（绿相位定案）：spec 触发词带格 id（「给我一个代码块（<label>）」），
+  // 把 id 原样嵌进代码注释行——A1 按「标记 + 本格 id」双含校验，负控归因不串格。
+  // 取**最后一个**匹配（绿四跑铁证：会话按文件跨格恢复 ⇒ 全消息文本同时含第 1 格
+  // 与本格触发词，match() 首个匹配恒回第 1 格 id ⇒ 各格回复全嵌同一旧 id）。
+  const matches = [...text.matchAll(/给我一个代码块[（(]([^）)]+)[）)]/g)];
+  const cellId = matches.length ? matches[matches.length - 1][1] : null;
+  if (!cellId) return CODE_REPLY;
+  return CODE_REPLY.replace('# ASK_CODE_COPY_MARKER_88', '# ASK_CODE_COPY_MARKER_88\n# cell: ' + cellId);
+}
+
+// ask-code-copy harness fix (2026-12-01)：canvas ask 管线会把问题绑文件改写，
+// 触发词不一定落在「最后一条 user 消息」里（首跑实捕：回复恒为 "ok"）。判定面
+// 改为扫描**全部消息**的文本（含 system 上下文块）——fixture 匹配就该稳健。
+function allMessagesText(messages) {
+  return (messages || []).map((m) => msgText(m)).join('\n');
 }
 
 const server = http.createServer((req, res) => {
@@ -58,7 +65,7 @@ const server = http.createServer((req, res) => {
     let reply = 'ok';
     try {
       const j = JSON.parse(body || '{}');
-      reply = decideReply(lastUserText(j.messages || []));
+      reply = decideReply(allMessagesText(j.messages || []));
     } catch { /* keep ok */ }
     res.writeHead(200, {
       'content-type': 'text/event-stream; charset=utf-8',
