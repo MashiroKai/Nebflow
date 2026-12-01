@@ -67,6 +67,10 @@ const instanceBacked = [
   // 断言面横跨服务端落盘授权（/uploads/<sid>/<file> 200）与前端历史恢复腿，
   // 自足 mock 表达不了（需真 WS 发件 + 真 owner 台账 + 真 403/200）。
   'attachment-persistence.spec.mjs',
+  // mail-root-inbox-acceptance：Mail 根收件串显修复批真实宿主验收（2026-12-01，
+  // 裁定 A）——instance-backed：编排器（run-acceptance.mjs，隔离 home + mock LLM +
+  // DiskDist）拉起隔离实例后点名跑；无 BASE_URL/TOKEN env 即全 skip。
+  'mail-root-inbox-acceptance.spec.mjs',
 ];
 
 // ③ `tests/*.test.mjs` = node:test / 独立 runner 单测（不是 Playwright 套件），
