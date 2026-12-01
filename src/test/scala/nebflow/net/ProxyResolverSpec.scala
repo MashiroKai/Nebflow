@@ -67,18 +67,18 @@ class ProxyResolverSpec extends FunSuite:
 
   test("注册表：ProxyServer 在场即可用；显式 ProxyEnable=0x0 才拒绝；ProxyServer 取 http= 段") {
     val on: String => Option[String] =
-      case "ProxyEnable"  => Some("0x1")
-      case "ProxyServer"  => Some("127.0.0.1:7897")
-      case _              => None
+      case "ProxyEnable" => Some("0x1")
+      case "ProxyServer" => Some("127.0.0.1:7897")
+      case _ => None
     assertEquals(
       ProxyResolver.resolveChain(None, Map.empty, on),
       Some(ProxyEndpoint("127.0.0.1", 7897)),
       "bare host:port 直取"
     )
     val withSegments: String => Option[String] =
-      case "ProxyEnable"  => Some("0x1")
-      case "ProxyServer"  => Some("ftp=10.0.0.9:2121;http=10.0.0.7:8080;https=10.0.0.8:8443")
-      case _              => None
+      case "ProxyEnable" => Some("0x1")
+      case "ProxyServer" => Some("ftp=10.0.0.9:2121;http=10.0.0.7:8080;https=10.0.0.8:8443")
+      case _ => None
     assertEquals(
       ProxyResolver.resolveChain(None, Map.empty, withSegments),
       Some(ProxyEndpoint("10.0.0.8", 8443)),
@@ -90,18 +90,18 @@ class ProxyResolverSpec extends FunSuite:
       "明文 ws 目标 ⇒ http= 段优先"
     )
     val noHttpsSegment: String => Option[String] =
-      case "ProxyEnable"  => Some("0x1")
-      case "ProxyServer"  => Some("ftp=10.0.0.9:2121;http=10.0.0.7:8080")
-      case _              => None
+      case "ProxyEnable" => Some("0x1")
+      case "ProxyServer" => Some("ftp=10.0.0.9:2121;http=10.0.0.7:8080")
+      case _ => None
     assertEquals(
       ProxyResolver.resolveChain(None, Map.empty, noHttpsSegment),
       Some(ProxyEndpoint("10.0.0.7", 8080)),
       "无 https= 段 ⇒ 默认 wss 目标互退到 http="
     )
     val withHttpsFirst: String => Option[String] =
-      case "ProxyEnable"  => Some("0x1")
-      case "ProxyServer"  => Some("ftp=10.0.0.9:2121;http=10.0.0.7:8080;https=10.0.0.8:8443")
-      case _              => None
+      case "ProxyEnable" => Some("0x1")
+      case "ProxyServer" => Some("ftp=10.0.0.9:2121;http=10.0.0.7:8080;https=10.0.0.8:8443")
+      case _ => None
     assertEquals(
       ProxyResolver.resolveChain(None, Map.empty, withHttpsFirst),
       Some(ProxyEndpoint("10.0.0.8", 8443)),
@@ -113,9 +113,9 @@ class ProxyResolverSpec extends FunSuite:
       "明文 ws 目标 ⇒ http= 段优先"
     )
     val disabled: String => Option[String] =
-      case "ProxyEnable"  => Some("0x0")
-      case "ProxyServer"  => Some("127.0.0.1:7897")
-      case _              => None
+      case "ProxyEnable" => Some("0x0")
+      case "ProxyServer" => Some("127.0.0.1:7897")
+      case _ => None
     assertEquals(
       ProxyResolver.resolveChain(None, Map.empty, disabled),
       None,
@@ -130,6 +130,35 @@ class ProxyResolverSpec extends FunSuite:
     assertEquals(ProxyResolver.parseProxyAuthority("http://noport"), None, "缺端口 ⇒ None（代理无端口不可用）")
     assertEquals(ProxyResolver.parseProxyAuthority(""), None)
     assertEquals(ProxyResolver.parseProxyAuthority("not a url ://"), None)
+  }
+
+  // ===== 生产解析器的显式配置注入面（neblink-client-tuning，2026-12-01） =====
+
+  test("生产解析器：configUrl 注入即生效；TTL 过期后重读注入值（改配置无需重启；显式配置在场时注册表腿不被咨询）") {
+    val reg: String => Option[String] = _ => None
+    val regInvocations = new java.util.concurrent.atomic.AtomicInteger(0)
+    var injected: Option[String] = Some("192.0.2.1:9") // 不可路由地址（对照纪律：只碰不可路由地址）
+    val resolver = ProxyResolver.production(
+      ttlMs = 50L,
+      configUrl = injected,
+      registryQuery = k =>
+        regInvocations.incrementAndGet()
+        reg(k)
+    )
+    assertEquals(
+      resolver.resolve,
+      Some(ProxyEndpoint("192.0.2.1", 9)),
+      "显式配置键注入即生效（bare host:port 解析为端点）"
+    )
+    assertEquals(regInvocations.get, 0, "显式配置在场 ⇒ 解析链短路，注册表腿零咨询（确定性：不依赖机器注册表状态）")
+    Thread.sleep(80) // TTL(50ms) 过期
+    injected = Some("127.0.0.1:7897")
+    assertEquals(
+      resolver.resolve,
+      Some(ProxyEndpoint("127.0.0.1", 7897)),
+      "TTL 过期后重读注入面：配置更换即生效（改配置无需重启）"
+    )
+    assertEquals(regInvocations.get, 0, "重读后显式配置仍在场 ⇒ 注册表腿依旧零咨询")
   }
 
 end ProxyResolverSpec
