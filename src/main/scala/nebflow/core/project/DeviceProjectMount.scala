@@ -32,6 +32,16 @@ import nebflow.shared.PeerInfo
  */
 private[project] object DeviceProjectMount:
 
+  /**
+   * 「设备离线/未知」专用拒绝（fix3616 设备项目启动挂载竞态批）：deviceRefusal
+   * 文案逐字节不变，仅以**类型**标记这一可自愈原因——启动挂载 fail-soft 腿
+   * （[[ProjectRuntimeRegistry.mountAll]]）据此登记「待补挂」，对端上线事件
+   * （NeblinkService peer 变更回调）触发与 remount 同一挂载面的自动补挂。
+   * 工作区不存在/非目录等**不可自愈**原因维持 RuntimeException，不参与延迟补挂
+   * （拒绝语义、调用面回执、文本全部零变化——只有异常类型收窄）。
+   */
+  final class DeviceOfflineRefusal(message: String) extends RuntimeException(message)
+
   /** 预检产物：对端 peer + 会话默认设备名 + 本机大脑根（[[ProjectStore.brainWorkspace]]）。 */
   final case class Prepared(peer: PeerInfo, brainWorkspace: String, scaffoldNote: String)
 
@@ -77,8 +87,11 @@ private[project] object DeviceProjectMount:
           peer match
             case None =>
               val online = peers.map(_.deviceName).mkString(", ")
+              // fix3616：仅「设备离线/未知」走 DeviceOfflineRefusal（类型标记可自愈
+              // 原因 ⇒ 启动挂载 fail-soft 腿据此登记待补挂，上线事件自动补挂）；
+              // 文案 = deviceRefusal 单点拼装，逐字节不变。
               IO.raiseError(
-                new RuntimeException(
+                new DeviceOfflineRefusal(
                   ProjectMountPreflight.deviceRefusal(
                     device,
                     devicePath,

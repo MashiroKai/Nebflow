@@ -2371,8 +2371,27 @@ object GatewayMain extends IOApp:
 
                                               // Device mounts retain preflight/path checks and run once,
                                               // with the same wired resources used by live device tools.
+                                              // fix3616（设备项目启动挂载竞态，2026-12-01）：先接
+                                              // 延迟补挂面（wire + peer 变更回调）再跑启动设备挂载——
+                                              // 启动时因「设备离线」被 fail-soft 跳过的设备项目登记为
+                                              // 待补挂，对端上线事件（notifyPeersChanged）触发与
+                                              // remount 同一挂载面的自动补挂：幂等（claim + 挂载面
+                                              // 自身幂等）、事件驱动（不轮询不忙等）、显式 unmount /
+                                              // archived 不补挂、工作区存在性仍经设备通道核实（挂载
+                                              // 预检零放宽）。wire 先于 startupRemoteMount ⇒ 失败登记
+                                              // 时依赖已在场；登记路径自带的「登记即试一轮」收口「设备
+                                              // 先上线、后失败登记」的事件错过窗。
                                               val startupRemoteMount =
-                                                mountStartupProjects(sharedResourcesWithBridge, remote = true) *>
+                                                nebflow.core.project.DeferredDeviceMounts.wire(
+                                                  actorSystem,
+                                                  sharedResourcesWithBridge,
+                                                  bootRoot.id,
+                                                  Some((json: io.circe.Json) => wsHub.broadcast(json))
+                                                )() *>
+                                                  neblinkService.addPeerChangeCallback(
+                                                    nebflow.core.project.DeferredDeviceMounts.onPeersChanged()
+                                                  ) *>
+                                                  mountStartupProjects(sharedResourcesWithBridge, remote = true) *>
                                                   startupRemoteRecovery *> startupProjectWake(remote = true)
                                               // Start the periodic scanner only after both mount/recovery
                                               // phases, so it cannot settle remote crash residues first.

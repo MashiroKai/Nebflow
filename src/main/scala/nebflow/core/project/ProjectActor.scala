@@ -116,7 +116,15 @@ object ProjectRuntimeRegistry:
           case None =>
             mount(pd, system, resources, wsSend, rootSessionId, skipStaleReap = skipStaleReap)
               .as(n + 1)
-              .handleErrorWith(e => logger.warn(s"Project '${pd.name}' mount skipped: ${e.getMessage}") *> IO.pure(n))
+              .handleErrorWith(e =>
+                logger.warn(s"Project '${pd.name}' mount skipped: ${e.getMessage}") *>
+                  // fix3616（设备项目启动挂载竞态）：仅「设备离线/未知」（可自愈原因，
+                  // DeviceOfflineRefusal 类型标记）登记待补挂——设备上线事件触发与
+                  // remount 同一挂载面的自动补挂（见 DeferredDeviceMounts）。其余失败
+                  // （工作区不存在等不可自愈原因）零登记，#46 fail-soft 现状逐字节。
+                  DeferredDeviceMounts.onMountRefused(pd, e) *>
+                  IO.pure(n)
+              )
         }
       }
     }
