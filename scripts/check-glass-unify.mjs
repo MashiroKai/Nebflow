@@ -34,7 +34,11 @@
 //     写成同底（var(--nf-glass-input-bg)）或其它字面值同样红。
 //  G4 令牌双源：`--nf-glass-*` 只许在 css/stand-tokens.css 里**定义**（`x: 字面量`）；
 //     其它文件出现 `--nf-glass-*: <字面量>` ⇒ 红（引用 `var(--nf-glass-*)` 不限）。
-//  G5 绕过工具类：canvas ask 的气泡与输入条必须挂 `.nf-glass`
+//  G5 绕过工具类：canvas ask 的输入条必须挂 `.nf-glass`；气泡节点必须仍经
+//     chatUi.js 工厂（askBubbleClass）产出 ——（canvas-ask-glass 批 2026-12-01
+//     改判：作者令「背景毛玻璃，消息不透明，输入框毛玻璃」，气泡出玻璃册、
+//     玻璃成员移交面板 .ask-dock 成员行；气泡判据从「挂类」改为「仍走唯一
+//     工厂」，防的是绕开工厂手写节点）
 //     （作者令 2026-11-05 16:50「这三处全部吃唯一毛玻璃标准，不许为 ask 气泡
 //      另造一套等效样式」）⇒ **造这两个节点的文件**缺类即红。
 //     ⚠ 选区 Ask 抽取批（2026-11-18，作者令「复用既有组件/链路不另造第二套」）：
@@ -522,8 +526,8 @@ if (!existsSync(ASK_DIALOG)) {
         file: rel(ASK_DIALOG),
         line: 0,
         selector: c.label,
-        detail: `缺少 .nf-glass（应形如 ${c.hint}）`,
-        why: '绕过唯一毛玻璃工具类：canvas ask 面必须吃同一份标准',
+        detail: `节点未经 chatUi.js 唯一工厂产出（应形如 ${c.hint}）`,
+        why: '绕开对话 UI 唯一工厂手写节点：ask 面必须吃同一份结构/材质单源',
       });
     }
   }

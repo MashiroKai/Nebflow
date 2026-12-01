@@ -67,6 +67,10 @@
    * 随本批 +2，中线不变）。JS 让位腿只剩通栏 epub 底栏。 */
   --ask-fab-bottom: 24px;        /* 钮距画布下缘（JS 随通栏底栏实测让位） */
   --ask-dock-w: 372px;           /* 覆盖层宽（= 输入框档宽） */
+  /* canvas-ask-glass 批（2026-12-01）：面板本体成为玻璃卡（材质在 glass.css
+     .ask-dock 块 + 成员表），卡内内距单源一条 —— 气泡列与输入条的内缘一致由它
+     承担；收起态种子的落点补偿同吃这一条（见下方 closed 种子 transform）。 */
+  --ask-dock-pad: var(--ds-space-3);
   --ask-col-maxh: 316px;         /* 气泡列 max-height（小巧不占 canvas） */
   /* 记事本批（2026-11-05）：记事本窗高（拖拽状态机写这条 —— 与 --ask-col-maxh
    * 同档位、同一份 resizeLimits；默认高取「一页便签」量级，不遮挡文档主体）。 */
@@ -286,6 +290,17 @@ body.mobile-layer .ask-dock.selection-dock {
      旧 `transform-origin: 100% 100%` + `transition: transform …` 随 opacitiy/
      transform 收放档一并退役（本块即开合曲线的唯一出处，改前值可 git 查）。 */
 }
+/* ── 面板玻璃卡几何（canvas-ask-glass 批 2026-12-01，作者令「背景毛玻璃」）──
+   面板本体成为玻璃卡（材质三件 + blur 在 glass.css .ask-dock 块/成员表），
+   本块补卡的几何两件：圆角（聊天浮层卡档，与气泡同档 16px）+ 内距（气泡列与
+   输入条的内缘 = 卡缘内收一档 12px；两件同收 ⇒ 「对话宽度与输入框一致」的
+   既有判据不受影响）。收起态种子落点吃同一条 --ask-dock-pad（见下方种子
+   transform 的补偿项）。note-dock 不吃这一条：记事本窗的面就是 .note-body
+   本体（玻璃成员），壳仍零画，padding 会把 note 卡从壳缘内缩 —— 不加。 */
+.ask-dock {
+  border-radius: var(--ds-radius-card-lg);
+  padding: var(--ask-dock-pad);
+}
 /* ── 液态形变开合（作者令 2026-11-07 12:22 逐字：「我们canvas的按钮 note 和 ask
  *    展开的面板要使用液态形变的效果 自然展开 而且原生就是毛玻璃效果 现在会有个先
  *    透明后毛玻璃的过程」）────────────────────────────────────────────────
@@ -320,6 +335,16 @@ body.mobile-layer .ask-dock.selection-dock {
  * 视觉不可辨）；记事本 .note-body 的高度两端都是 px（--note-h），是全插值形变。 */
 .ask-dock.closed,
 .note-dock.closed { pointer-events: none; }
+/* canvas-ask-glass 批（2026-12-01）：面板本体成为玻璃卡后，收起态**壳自己也零画**
+   —— 子件隐身名单只遮内容，面板自己的玻璃底/blur 仍会画出一枚空玻璃卡。本条把
+   壳随子件一起收掉：transition 延迟 = --lm-dur（关合曲线走完才隐，种子形变全程
+   可见）；开合方向零延迟（base 态无此 transition ⇒ 摘类即现，玻璃从开的第一帧
+   就在场——作者 2026-11-07 令「原生就是毛玻璃效果」的方向）。visibility 渐隐
+   不产生 opacity<1 的中间态 ⇒ 壳不因此成为 backdrop root（毛玻璃批禁忌不触）。 */
+.ask-dock.closed {
+  visibility: hidden;
+  transition: visibility 0s var(--lm-dur);
+}
 /* ask-mail 批（2026-11-16）：`.ask-dock.closed .ask-addr` 加盟本条收起隐身名单
    ——地址行是面板内容件（同 colwrap 律：只显隐、不参与玻璃面形变）。 */
 .ask-dock.closed .ask-addr,
@@ -361,7 +386,10 @@ body.mobile-layer .ask-dock.selection-dock {
   height: var(--ask-seed-size);
   border-radius: 50%;
   padding: 0;
-  transform: translateY(calc(10px + var(--ask-seed-size)));
+  /* canvas-ask-glass 批：面板卡化后种子自然位被卡内距（--ask-dock-pad）从壳缘
+     内收一档（右缘 −pad、下缘 −pad）；两轴各 +pad 把落点补回 fab 圆心（改前
+     改后落点逐值不变——改前 = 无内距壳的旧落点）。 */
+  transform: translate(calc(var(--ask-dock-pad)), calc(10px + var(--ask-seed-size) + var(--ask-dock-pad)));
 }
 /* note 闭态种子 = 位置感知（P2 续批④ 作者令「位置跟随 note 按钮」）：ask 钮与
    note 钮同排、note 在 ask 左邻一格（`.ask-fab.note-fab` margin）——纯

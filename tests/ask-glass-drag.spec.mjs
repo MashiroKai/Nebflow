@@ -1,20 +1,20 @@
-// ask-glass-drag.spec.mjs — Ask 气泡真毛玻璃 + 聊天拉动到聊天框之上（作者令 2026-11-06 09:57）
+// ask-glass-drag.spec.mjs — Ask 面玻璃分配 + 聊天拉动到聊天框之上
+// （初版作者令 2026-11-06 09:57；glass 腿随 canvas-ask-glass 批 2026-12-01 改判重钉，
+//  作者令逐字：「现在是背景透明，消息毛玻璃，改为，背景毛玻璃，消息不透明，输入框
+//  毛玻璃」——玻璃成员从气泡移交面板本体 .ask-dock。）
 //
 // 两缺陷各一枚钉（改前红 / 改后绿 双态实测，判定全部来自真实渲染，无布局 Mock）：
-//   G 玻璃腿（缺陷①：mask 抵消 backdrop-filter = 半透明洗色）
-//     G1 材质单源：.ask-bub（ai/user）计算样式与主对话 #input-bar 逐项相等
-//        （bg / backdropFilter / borderColor / boxShadow）—— 桌面 1440 暗/亮 + 手机 375 暗。
-//     G2 真模糊像素证：气泡元素实拍 A；JS 摘 backdrop-filter 实拍 B；
-//        mean|Δlum|(A,B) ≥ 阈值 ⇒ 模糊真实采样到画布内容。
-//        两代标定（阈值随材质换代重定标）：
-//        · 旧材质 --glass-bg α .68 + blur 40：活态 11.9 / 死态（mask 架空）0.25
-//          ⇒ 阈值 4 居中（16 倍裕度），三修② 前在用；
-//        · 现材质 --nf-glass-input-bg α .94 + blur 24（三修② 2026-11-11，作者令
-//          「毛玻璃一律不透底」）：活态实测 2.02（透出率 6% + 半径 24 的物理衰减，
-//          非采样失效）；死态（mask 架空 / 摘 blur）仍 ≈0.25-0 ⇒ 阈值 1.0 居中
-//          （对死态 4× 裕度、对活态 2× 裕度）。
-//     G3 非 dock 兜底（glass.css `.ask-bub`）同源：backdrop-filter = 基准件配方
-//        var(--nf-glass-input-filter)（ask 面三修② 2026-11-11：三处与 #input-bar 同档）。
+//   G 玻璃腿（canvas-ask-glass 批材质契约）
+//     G1 材质分配：气泡（ai/user）= 不透明 surface 实底（α=1、零 backdrop-filter、
+//        边/影走 ask.css 气泡基线）；面板 .ask-dock = 唯一材质玻璃面
+//        （bg = --nf-glass-input-bg、blur = --nf-glass-input-filter、细边/浮影在场）
+//        —— 桌面 1440 暗/亮 + 手机 375 暗。
+//     G2 面板真模糊像素证：背板条纹图样 + 不透明子面暂隐后实拍 A；JS 摘面板
+//        backdrop-filter 实拍 B；mean|Δlum|(A,B) ≥ 1 且 ≥5×死态噪声（blur 摘除
+//        后连拍两帧）⇒ 面板 blur 真实采样到画布内容（玻璃纸判死：α .16 底无
+//        采样时条纹原样穿出，双帧无差 Δ≈0）。
+//     G3 非 dock 兜底（glass.css `.ask-bub`）= 不透明 surface 实底、零 blur
+//        （气泡出玻璃册后兜底同步改判；禁把半透玻璃兜底还回来）。
 //     G1e #input-bar 主规则在 CSSOM 存活（glass.css 该块注释里曾出现字面 `*/`
 //        （`--nf-glass-*/--glass-bg`），提前闭合注释 ⇒ 残文被当选择器垃圾，整条
 //        规则被浏览器丢弃、border/浮影消失 = G1 家族伴生红。措辞已修，此钉防复活。
@@ -92,6 +92,12 @@ async function boot({ colorScheme = 'dark', viewport = { width: 1440, height: 90
     localStorage.setItem('neblink_canvas_tabs', JSON.stringify({ v: 2, tabs: [] }));
   });
   await ctx.route('**/api/**', (r) => r.fulfill({ status: 404, json: {} }));
+  // 席位申请给**授予**答（role:'writer' + epoch ⇒ canvasWriter 晋升）：本 spec 不测席位
+  // 链路。全 404 时 claim 走「error 三态」有界重试（500/1000/2000ms）后弹 body 级
+  // #canvas-persist-alert（重试钮恰压在 .ask-send 上）⇒ D2① 连发点击被拦截 = 偶发红
+  // （实测 8231 端口首跑复现）。Playwright 路由 LIFO：后注册先匹配，此条压住上面的全 404。
+  // 用正则不用 glob：单 `*` 不跨 `/`，`**/api/canvas-writer*` 咬不住 `/claim`（实测复现）。
+  await ctx.route(/\/api\/canvas-writer/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ role: 'writer', epoch: 1 }) }));
   await installTicketMock(ctx);
   await ctx.routeWebSocket(/\/ws/, (ws) => {
     ws.send(JSON.stringify({ type: 'configData', configured: true, onboarding: 'done', models: [], defaults: {} }));
@@ -167,14 +173,18 @@ const probe = `(() => {
 {
   const { ctx, page, errors } = await boot({ colorScheme: 'dark' });
 
-  /* G1 材质逐项相等（ai 泡 + user 泡 vs #input-bar） */
+  /* G1 材质分配（canvas-ask-glass 批 2026-12-01）：气泡 = 不透明 surface 实底；
+     面板 .ask-dock = 唯一玻璃面。token 解析值经页内探针 div 取得（同令牌同解析，
+     零字面量硬编码）。 */
   const mat = await page.evaluate(() => {
     const pick = (el) => { if (!el) return null; const c = getComputedStyle(el); return { bg: c.backgroundColor, bf: c.backdropFilter || c.webkitBackdropFilter, border: c.borderTopColor, shadow: c.boxShadow }; };
-    return { ai: pick(document.querySelector('.ask-bub.ai')), user: pick(document.querySelector('.ask-bub.user')), bar: pick(document.getElementById('input-bar')) };
+    const probe = (token) => { const d = document.createElement('div'); d.style.background = 'var(' + token + ')'; document.body.appendChild(d); const v = getComputedStyle(d).backgroundColor; d.remove(); return v; };
+    return { ai: pick(document.querySelector('.ask-bub.ai')), user: pick(document.querySelector('.ask-bub.user')), dock: pick(document.querySelector('.ask-dock')), surface: probe('--color-surface'), glassBg: probe('--nf-glass-input-bg') };
   });
-  const eq = (a) => !!a && a.bg === mat.bar.bg && a.bf === mat.bar.bf && a.border === mat.bar.border && a.shadow === mat.bar.shadow;
-  ok('G1a ai 泡材质 = #input-bar 逐项相等（bg/blur/描边/浮影，玻璃单源）', eq(mat.ai), JSON.stringify({ ai: mat.ai, bar: mat.bar }));
-  ok('G1b user 泡材质 = #input-bar 逐项相等（问/答同材质，bubble-side 批后无第二色相）', eq(mat.user), JSON.stringify(mat.user || {}));
+  const alpha1 = (bg) => { const m = /rgba\([^)]*,\s*([\d.]+)\)/.exec(bg || ''); return m ? +m[1] : 1; };
+  ok(`G1a ai 泡 = 不透明 surface 实底（bg = --color-surface 解析值 ${mat.surface}、α=1、零 blur）`, !!mat.ai && mat.ai.bg === mat.surface && alpha1(mat.ai.bg) === 1 && mat.ai.bf === 'none', JSON.stringify({ ai: mat.ai, surface: mat.surface }));
+  ok('G1b user 泡 = 同一枚不透明实底（问/答同面，bubble-side 批后无第二色相）', !!mat.user && mat.user.bg === mat.surface && alpha1(mat.user.bg) === 1 && mat.user.bf === 'none', JSON.stringify(mat.user || {}));
+  ok('G1p 面板 .ask-dock = 唯一玻璃面（bg = --nf-glass-input-bg、blur = 唯一配方、细边/浮影在场）', !!mat.dock && mat.dock.bg === mat.glassBg && mat.dock.bf === 'blur(24px) saturate(1.15)' && mat.dock.border !== 'rgba(0, 0, 0, 0)' && mat.dock.shadow !== 'none', JSON.stringify({ dock: mat.dock, glassBg: mat.glassBg }));
 
   /* G1e #input-bar 主规则 CSSOM 存活（注释内字面「星杠」序列吞规则的防复活钉） */
   const barAlive = await page.evaluate(() => {
@@ -184,14 +194,36 @@ const probe = `(() => {
   ok('G1e #input-bar 主规则在 CSSOM 存活（border 1px solid + 浮影在场；glass.css 注释内字面 `*/` 曾把整条规则吞掉）',
     barAlive.btw === '1px' && barAlive.bts === 'solid' && barAlive.shadow !== 'none', JSON.stringify(barAlive));
 
-  /* G2 真模糊像素证：同几何双态实拍 diff */
-  const bub = page.locator('.ask-bub').nth(1);
-  const A = await bub.screenshot({ animations: 'disabled' });
-  await page.evaluate(() => { [...document.querySelectorAll('.ask-bub')].forEach((b) => { b.style.backdropFilter = 'none'; b.style.webkitBackdropFilter = 'none'; }); });
+  /* G2 面板真模糊像素证：同几何双态实拍 diff（对象 = .ask-dock 面板本体）。
+     canvas-ask-glass 批后消息不透明 ⇒ 面板合成图大部分面积是不透明子面，且稀疏
+     文档背板把玻璃信号稀释（实测整框 0.21 / 隐子面 0.32）。判别器三件套把「玻璃
+     面本身」隔离出来：
+       ① 背板给高对比条纹（blur 采样判别的标准测试图样，只动测试页内联背景，产品
+          零涉及）——真采样把条纹抹成灰（Δ 大）；玻璃纸（α 底无采样）原样透出条纹
+          （双帧无差 Δ≈0）；
+       ② 双态实拍前都把不透明子面（气泡/状态 chip）visibility:hidden（布局不动，
+          只放玻璃底出来；条纹背板在 dock 之后不受影响）；
+       ③ 死态噪声底（blur 摘除后连拍两帧）作对照。
+     判据：活态 Δ ≥ 1 且 ≥ 5×噪声底。 */
+  await page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    if (el) el.style.backgroundImage = 'repeating-linear-gradient(45deg, #f5f5f5 0 10px, #10131a 10px 20px)';
+  }, `.canvas-tab-pane[data-tab-id="file:${MD_PATH}"]`);
+  await sleep(150);
+  await page.evaluate(() => { [...document.querySelectorAll('.ask-bub, .ask-state-line')].forEach((el) => { el.style.visibility = 'hidden'; }); });
+  const dockEl = page.locator('.ask-dock');
+  const shot = () => dockEl.screenshot({ animations: 'disabled' });
+  const A = await shot();
+  await page.evaluate(() => { const d = document.querySelector('.ask-dock'); d.style.backdropFilter = 'none'; d.style.webkitBackdropFilter = 'none'; });
   await sleep(250);
-  const B = await bub.screenshot({ animations: 'disabled' });
-  await page.evaluate(() => { [...document.querySelectorAll('.ask-bub')].forEach((b) => { b.style.backdropFilter = ''; b.style.webkitBackdropFilter = ''; }); });
-  const meanDiff = await page.evaluate(async ({ a, b }) => {
+  const B = await shot();
+  const B2 = await shot();
+  await page.evaluate(() => {
+    const d = document.querySelector('.ask-dock'); d.style.backdropFilter = ''; d.style.webkitBackdropFilter = '';
+    [...document.querySelectorAll('.ask-bub, .ask-state-line')].forEach((el) => { el.style.visibility = ''; });
+  });
+  /* 双帧 mean|Δlum|（页内 canvas 逐像素亮度差均值）。 */
+  const meanLumDiff = (a, b) => page.evaluate(async ({ a, b }) => {
     const mk = (src) => new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.src = src; });
     const [ia, ib] = await Promise.all([mk(a), mk(b)]);
     const w = Math.max(ia.width, ib.width), h = Math.max(ia.height, ib.height);
@@ -205,8 +237,10 @@ const probe = `(() => {
       s += Math.abs((0.299 * da[i] + 0.587 * da[i + 1] + 0.114 * da[i + 2]) - (0.299 * db[i] + 0.587 * db[i + 1] + 0.114 * db[i + 2])); n++;
     }
     return +(s / n).toFixed(2);
-  }, { a: 'data:image/png;base64,' + A.toString('base64'), b: 'data:image/png;base64,' + B.toString('base64') });
-  ok(`G2 真模糊像素证：摘 blur 前后气泡实拍 mean|Δlum| = ${meanDiff}（≥1 = 模糊真实生效；旧材质活态 11.9、现基准件材质活态 2.02、死态 0.25，阈值随三修② 材质换代重定标 4→1）`, meanDiff >= 1, `diff=${meanDiff}`);
+  }, { a: 'data:image/png;base64,' + a.toString('base64'), b: 'data:image/png;base64,' + b.toString('base64') });
+  const meanDiff = await meanLumDiff(A, B);
+  const noise = await meanLumDiff(B, B2);
+  ok(`G2 面板真模糊像素证：条纹背板 + 玻璃可见面（不透明子面暂隐）摘 dock blur 前后 mean|Δlum| = ${meanDiff}（≥1 且 ≥5×死态噪声 ${noise} ⇒ 面板 blur 真实采样画布内容；玻璃纸原样透条纹双帧无差 Δ≈0）`, meanDiff >= 1 && meanDiff >= 5 * Math.max(noise, 0.01), `live=${meanDiff} noise=${noise}`);
 
   /* D1 拉动净空（滚动尽头） */
   await page.evaluate(() => { const c = document.querySelector('.ask-col'); c.scrollTop = c.scrollHeight; });
@@ -258,9 +292,11 @@ const probe = `(() => {
   const { ctx, page } = await boot({ colorScheme: 'light' });
   const mat = await page.evaluate(() => {
     const pick = (el) => { if (!el) return null; const c = getComputedStyle(el); return { bg: c.backgroundColor, bf: c.backdropFilter || c.webkitBackdropFilter, border: c.borderTopColor, shadow: c.boxShadow }; };
-    return { ai: pick(document.querySelector('.ask-bub.ai')), bar: pick(document.getElementById('input-bar')) };
+    const probe = (token) => { const d = document.createElement('div'); d.style.background = 'var(' + token + ')'; document.body.appendChild(d); const v = getComputedStyle(d).backgroundColor; d.remove(); return v; };
+    return { ai: pick(document.querySelector('.ask-bub.ai')), dock: pick(document.querySelector('.ask-dock')), surface: probe('--color-surface'), glassBg: probe('--nf-glass-input-bg') };
   });
-  ok('G1c 亮档 ai 泡材质 = #input-bar 逐项相等', !!mat.ai && mat.ai.bg === mat.bar.bg && mat.ai.bf === mat.bar.bf && mat.ai.border === mat.bar.border && mat.ai.shadow === mat.bar.shadow, JSON.stringify({ ai: mat.ai, bar: mat.bar }));
+  ok(`G1c 亮档 ai 泡 = 不透明 surface 实底（bg = --color-surface 解析值 ${mat.surface}、零 blur）`, !!mat.ai && mat.ai.bg === mat.surface && mat.ai.bf === 'none', JSON.stringify({ ai: mat.ai, surface: mat.surface }));
+  ok('G1c-p 亮档面板 = 玻璃面（bg = --nf-glass-input-bg、blur = 唯一配方、细边/浮影在场）', !!mat.dock && mat.dock.bg === mat.glassBg && mat.dock.bf === 'blur(24px) saturate(1.15)' && mat.dock.border !== 'rgba(0, 0, 0, 0)' && mat.dock.shadow !== 'none', JSON.stringify({ dock: mat.dock, glassBg: mat.glassBg }));
   await ctx.close();
 }
 
@@ -279,9 +315,11 @@ const probe = `(() => {
   const { ctx, page } = await boot({ colorScheme: 'dark', viewport: { width: 375, height: 812 }, mobile: true });
   const mat = await page.evaluate(() => {
     const pick = (el) => { if (!el) return null; const c = getComputedStyle(el); return { bg: c.backgroundColor, bf: c.backdropFilter || c.webkitBackdropFilter, border: c.borderTopColor, shadow: c.boxShadow }; };
-    return { ai: pick(document.querySelector('.ask-bub.ai')), bar: pick(document.getElementById('input-bar')) };
+    const probe = (token) => { const d = document.createElement('div'); d.style.background = 'var(' + token + ')'; document.body.appendChild(d); const v = getComputedStyle(d).backgroundColor; d.remove(); return v; };
+    return { ai: pick(document.querySelector('.ask-bub.ai')), dock: pick(document.querySelector('.ask-dock')), surface: probe('--color-surface'), glassBg: probe('--nf-glass-input-bg') };
   });
-  ok('G1d 手机 375 暗：ai 泡材质 = 主 #input-bar 逐项相等', !!mat.ai && mat.ai.bg === mat.bar.bg && mat.ai.bf === mat.bar.bf && mat.ai.border === mat.bar.border && mat.ai.shadow === mat.bar.shadow, JSON.stringify({ ai: mat.ai }));
+  ok(`G1d 手机 375 暗：ai 泡 = 不透明 surface 实底（bg = --color-surface 解析值 ${mat.surface}、零 blur）`, !!mat.ai && mat.ai.bg === mat.surface && mat.ai.bf === 'none', JSON.stringify({ ai: mat.ai }));
+  ok('G1d-p 手机面板 = 玻璃面（bg = --nf-glass-input-bg、blur = 唯一配方在场）', !!mat.dock && mat.dock.bg === mat.glassBg && mat.dock.bf === 'blur(24px) saturate(1.15)', JSON.stringify({ dock: mat.dock, glassBg: mat.glassBg }));
   const g = await page.evaluate(probe);
   ok(`D4b 手机层 dock z = ${g.dockZ}（> 底 dock 200，现状钉）`, g.dockZ === '260' && g.dockPos === 'fixed', `z=${g.dockZ} pos=${g.dockPos}`);
   await page.evaluate(() => { const c = document.querySelector('.ask-col'); c.scrollTop = c.scrollHeight; });
@@ -295,7 +333,7 @@ const probe = `(() => {
 {
   const fs = readFileSync(join(WEB_DIR, 'css/glass.css'), 'utf8');
   const m = fs.match(/\.ask-bub \{[^}]*\}/);
-  ok('G3 glass.css `.ask-bub` 非 dock 兜底吃基准件配方 backdrop-filter（禁半透明洗色兜底；三修② 与 #input-bar 同档）', !!m && /backdrop-filter:\s*var\(--nf-glass-input-filter\)/.test(m[0]), m ? m[0].slice(0, 160) : 'rule not found');
+  ok('G3 glass.css `.ask-bub` 非 dock 兜底 = 不透明 surface 实底（background: var(--color-surface)）、零 blur（气泡出玻璃册后兜底同步改判；禁把半透玻璃兜底还回来）', !!m && /background:\s*var\(--color-surface\)/.test(m[0]) && !/backdrop-filter/.test(m[0]), m ? m[0].replace(/\s+/g, ' ').slice(0, 160) : 'rule not found');
 }
 
 console.log(`\n${pass} pass, ${fail} fail`);

@@ -127,9 +127,17 @@
 
 /* 桌面面级成员（85 条独立选择器；permission-landing 批摘除 .global-perm-toast） */
 .ask-dock .ds-turn-btn,
-/* ask-status-glass 批（2026-11-22）：canvas ask 状态小字胶囊入册——它浮在 canvas 正文
-   之上，无底时正文穿透、文字对比度不达 4.5:1。配方仍是唯一材质，几何在 ask.css。 */
-.ask-dock .ask-state-line,
+/* canvas-ask-glass 批（2026-12-01）：canvas ask 面板本体入册——作者令「现在是背景
+   透明，消息毛玻璃，改为，背景毛玻璃，消息不透明，输入框毛玻璃」：玻璃成员资格从
+   气泡（出册）移交面板背景（入册），输入条成员身份不变。配方由下方 .ask-dock 块
+   完整供给（底/边/影/模糊四件），几何/座位仍在 css/ask.css。 */
+.ask-dock,
+/* ask-status-glass 批（2026-11-22）：canvas ask 状态小字胶囊曾入册——它浮在 canvas
+   正文之上，无底时正文穿透、文字对比度不达 4.5:1。（canvas-ask-glass 批 2026-12-01
+   摘除：面板本体入册后胶囊浮在玻璃底上，随气泡同律改不透明 chip 实底，出册 ——
+   不再是玻璃面；材质声明在下方 `.ask-dock .ask-state-line` 块。）
+   旧成员行 `.ask-dock .ask-state-line` 随批删除：成员不许空转（没有面就没有第二份
+   blur 供给，同 mf-strip-quote 先例）。 */
 .bypass-toggle:hover,
 .header-dropdown-menu,
 /* 顶部悬浮头两面成对入册（contact-panel-unify 收编批 2026-11-06）：材质在本文件
@@ -444,21 +452,17 @@ html[data-theme="light"] {
 .row.user-media .pop-stack-view .media-layer,
 .fm-msg .fm-att-list .pop-stack-view .media-layer { background: var(--nf-bub-ours-bg); }
 .fm-msg.in .fm-att-list .pop-stack-view .media-layer { background: var(--nf-bub-theirs-bg); }
-/* canvas ask 气泡 = **毛玻璃面**（作者 2026-11-05 16:50 令「这三处全部吃唯一
-   毛玻璃标准」），无色相 ⇒ 不属于绿/白两档的第三种「色」，材质单点 = 输入基准件
-   原配方档 --nf-glass-input-*（ask 面三修② 2026-11-11，作者令「毛玻璃一律不透底」：
-   旧 --glass-bg 半透档 α .55/.68 就是「消息半透明」投诉的直接成因，ask 气泡回归与
-   #input-bar 逐项同档的基准件配方；下方 .ask-dock 块给完整材质，这里给非 dock
-   兜底同一底）。毛玻璃批（2026-11-06）：兜底补齐 backdrop-filter —— 兜底只有 α 底没有模糊
-   就还是「半透明洗色」反模式（G7a/G7b 判死形态）；同 token 单源，非第二配方。
-   成因注：气泡曾长期「挂了 blur 却看不到霜」——其容器 .ask-col 的 mask-image
-   是 backdrop root，架空了子气泡的 backdrop-filter；该 mask 已随本批退役
-   （css/ask.css .ask-col 块注），上方豁免条目的「它真的是毛玻璃」前提随之恢复
-   成立，豁免口径无需收紧。防复活钉：tests/ask-glass-drag.spec.mjs G2/G3。 */
+/* canvas ask 气泡 = **不透明消息面**（canvas-ask-glass 批 2026-12-01，作者令逐字
+   「canvas ask……现在是背景透明，消息毛玻璃，改为，背景毛玻璃，消息不透明，输入框
+   毛玻璃」）——玻璃成员资格随本令移交面板本体（.ask-dock 入册，见下方成员表与
+   .ask-dock 材质块）；气泡回归全站气泡的**实底**语言。零 backdrop-filter：不透明
+   实底上模糊无可采样 ⇒ 不留死配方；ask 面仍不分问/答色相（bubble-side-color 批
+   口径不变），全部消息同一枚 surface 底（--color-surface，亮 #fff / 暗 #1c1f27）。
+   叠在玻璃面板底上 = 「不透明面压玻璃底」的合规形态；律四「玻璃上的玻璃」随气泡
+   去玻璃一并消失。豁免账本：scripts/check-bubble-side.mjs __ask-bub（理由随本批
+   更新）。 */
 .ask-bub {
-  background: var(--nf-glass-input-bg);
-  -webkit-backdrop-filter: var(--nf-glass-input-filter);
-  backdrop-filter: var(--nf-glass-input-filter);
+  background: var(--color-surface);
 }
 
 /* ── ② 面级浮件档（材质三件套 + 顶缘折射线）──────────────────────────── */
@@ -594,29 +598,33 @@ html[data-theme="light"] {
   box-shadow: var(--cv-shadow);
 }
 
-/* canvas ask 气泡：材质 = 输入基准件原配方档（ask 面三修② 2026-11-11，作者令
-   「毛玻璃一律不透底」）—— 与主会话 #input-bar 逐项同档（bg / blur / 描边 / 浮影，
-   tests/ask-glass-drag G1 逐项相等 + G1e 防复活）。09:32 那版为「看不清」单开的
-   α=1 档随 recalibrate 统一退役；用户侧底色在下方单独与注入通知共源。
-   特异性 = .ask-dock .ask-bub（2 类）：压过同页挂的 .nf-glass 工具类（1 类），
-   glass.css 后载的同性度规则不会把它冲掉，而 ask.css 已把这一块材质整段移交
-   本文件（那里只留几何/年龄渐隐）。 */
-.ask-dock .ask-bub {
-  /* position:relative 只为承载 ::before 折射线（气泡内无绝对定位子件，
-     改前改后几何逐像素不变）。 */
-  position: relative;
+/* canvas ask 面板本体（canvas-ask-glass 批 2026-12-01）：作者令三行的「背景毛玻璃」
+   落点 —— 成员登记表给 blur（.ask-dock 成员行），本块给玻璃面的其余三件
+   （底 / 细边 / 浮影）。几何（padding / 圆角 / 座位 / 开合）留在 css/ask.css。
+   材质三件全走唯一令牌（--nf-glass-input-bg / --glass-border / --cv-shadow），
+   与 .ask-input 同源零字面量。
+   🔴 blur 挂在**面板本体**而不是伪元素（#canvas-panel 的 ::before 手法在这里
+   不可用）：.ask-dock 的全部子件都在流（flex 列），伪元素进流会占 flex 槽；
+   绝对定位背衬层会被 check-floating-discovery 棘轮判为未复核定位盒。面板本体
+   挂 blur ⇒ 面板成为 backdrop root ⇒ 其后代的 backdrop-filter 只能采到面板
+   自己绘制的像素（律一）。后果清点：气泡/状态行/地址 chip 已全不透明（零 blur
+   需求）；.ask-input 与 .scroll-new-pill 仍带 blur 但它们的采样对象本来就是
+   面板的毛玻璃层（模糊已洗掉内容字形），输入条观感与改前一致（α .16 玻璃条）
+   —— 律一的真缺陷形态是「玻璃纸透字」，此处不存在（背板已无内容字形可透）。
+   降级档：面板在 @supports not / html.no-backdrop 两处落不透明 --color-surface
+   （见下方降级块同名行）。 */
+.ask-dock {
   background: var(--nf-glass-input-bg);
-  -webkit-backdrop-filter: var(--nf-glass-input-filter);
-  backdrop-filter: var(--nf-glass-input-filter);
-  border: var(--ds-border-width) solid var(--cv-border, var(--glass-border));
+  border: 1px solid var(--glass-border);
   box-shadow: var(--cv-shadow);
 }
-/* canvas ask 状态小字胶囊（ask-status-glass 批）：材质 = 唯一配方同档（底 / 模糊 / 细边 /
-   浮影 与 .ask-input 逐项相同）；成员登记见上方成员表 `.ask-dock .ask-state-line`。 */
+/* canvas ask 状态小字胶囊（ask-status-glass 批 2026-11-22 → canvas-ask-glass 批
+   2026-12-01 改判）：面板本体已入玻璃册（.ask-dock 成员行），胶囊浮在玻璃底上
+   ——律四玻璃上的玻璃，胶囊随气泡同律改 chip 实底（--ds-control-bg 单令牌，
+   零 blur 零成员身份）。对比度动机不变：实底比 α .16 玻璃更不透。成员表
+   `.ask-dock .ask-state-line` 行随批摘除（成员不许空转）。 */
 .ask-dock .ask-state-line {
-  background: var(--nf-glass-input-bg);
-  -webkit-backdrop-filter: var(--nf-glass-input-filter);
-  backdrop-filter: var(--nf-glass-input-filter);
+  background: var(--ds-control-bg);
   border: 1px solid var(--glass-border);
   box-shadow: var(--cv-shadow);
 }
@@ -625,10 +633,11 @@ html[data-theme="light"] {
    （top:0 / 左右各 10% / 高 1px / border-radius inherit），色值 = 同一个
    --glass-refraction-line token（= #header 背景第一层的那个渐变）。
    记事本批：`.note-dock .note-body` 同在这一组（成员，非副本）——两条选择器都是
-   2 类特异性，与 .ask-input（1 类 + 本组 1 伪元素）互不覆盖。 */
+   2 类特异性，与 .ask-input（1 类 + 本组 1 伪元素）互不覆盖。
+   canvas-ask-glass 批 2026-12-01：`.ask-dock .ask-bub::before` 随气泡出玻璃册
+   整行退役 —— 折射线是玻璃面词汇，不透明消息面不佩。 */
 .ask-input::before,
-.note-dock .note-body::before,
-.ask-dock .ask-bub::before {
+.note-dock .note-body::before {
   content: '';
   position: absolute;
   top: 0;
@@ -1145,7 +1154,9 @@ body.mobile-layer #g2-edge-fade {
   :root #header,
   :root #todo-island.tfl-card,
   :root #canvas-panel,
-  :root .canvas-header {
+  :root .canvas-header,
+  /* canvas-ask-glass 批 2026-12-01：ask 面板本体入册，降级同落不透明实底。 */
+  :root .ask-dock {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     background: var(--color-surface);
@@ -1225,7 +1236,9 @@ html.no-backdrop #sidebar,
 html.no-backdrop #header,
 html.no-backdrop #todo-island.tfl-card,
 html.no-backdrop #canvas-panel,
-html.no-backdrop .canvas-header {
+html.no-backdrop .canvas-header,
+/* canvas-ask-glass 批 2026-12-01：同上，ask 面板本体降级落不透明实底。 */
+html.no-backdrop .ask-dock {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   background: var(--color-surface);
