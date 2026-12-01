@@ -163,8 +163,8 @@ test.describe('权限卡生命周期（#3619）· 手机面 375×812 · 录屏',
     expect(await page.evaluate(() => window.__sent.length)).toBe(0);
     expect(pageErrors).toEqual([]);
     const video = page.video(); // close 前取句柄
-    await saveVideo(video, 't1-missed-withdraw-sweep-terminal');
     await context.close();
+    await saveVideo(video, 't1-missed-withdraw-sweep-terminal');
   });
   test('T2 死卡点击闸（权威已判关闭、卡面未及清扫的竞态窗）：零出站帧 + 锁卡 + 明确反馈', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);
@@ -196,8 +196,8 @@ test.describe('权限卡生命周期（#3619）· 手机面 375×812 · 录屏',
       '拒绝腿同样给明确反馈');
     pinGuard(pageErrors.length === 0, '两腿零页面错误');
     const video = page.video(); // close 前取句柄
-    await saveVideo(video, 't2-dead-card-click-gate');
     await context.close();
+    await saveVideo(video, 't2-dead-card-click-gate');
   });
   test('T3 重载后历史行可寻址：rid 贴标 + 超时终态行；批准行不带；旧行不贴标', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);
@@ -226,8 +226,8 @@ test.describe('权限卡生命周期（#3619）· 手机面 375×812 · 录屏',
     pinGuard((await page.evaluate(() => window.__permCardsNoRid())) >= 1, '旧行（无 rid）不贴标——旧行为保留（基线树全部不贴）');
     pinGuard(pageErrors.length === 0, '重载零页面错误');
     const video = page.video(); // close 前取句柄
-    await saveVideo(video, 't3-reload-addressable-history');
     await context.close();
+    await saveVideo(video, 't3-reload-addressable-history');
   });
   test('T4 迟到答复仍可达：活卡（权威集在场）作答照常出帧', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);
@@ -247,8 +247,8 @@ test.describe('权限卡生命周期（#3619）· 手机面 375×812 · 录屏',
     pinGuard(await page.evaluate(() => window.__cardOf('perm-live')) === null, '作答后卡摘行（既有收口不变）');
     expect(pageErrors).toEqual([]);
     const video = page.video(); // close 前取句柄
-    await saveVideo(video, 't4-late-answer-still-lands');
     await context.close();
+    await saveVideo(video, 't4-late-answer-still-lands');
   });
   test('T5 旧后端不劣化：快照无 covers 键 ⇒ 权限卡不被清扫误锁', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);
@@ -266,7 +266,7 @@ test.describe('权限卡生命周期（#3619）· 手机面 375×812 · 录屏',
     expect(answers[0]).toMatchObject({ approved: true, requestId: 'perm-oldbe' });
     expect(pageErrors).toEqual([]);
     const video = page.video(); // close 前取句柄
-    await saveVideo(video, 't5-old-backend-no-degradation');
     await context.close();
+    await saveVideo(video, 't5-old-backend-no-degradation');
   });
 });
