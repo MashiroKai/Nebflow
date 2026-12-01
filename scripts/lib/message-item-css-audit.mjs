@@ -72,17 +72,15 @@ export const FAMILY = {
     members: ['.duration-badge'],
     identityProps: ['display', 'align-items', 'gap', 'margin-top', 'padding', 'background',
       'border-radius', 'box-shadow', 'user-select', 'width'],
-    // `padding` 为本族具名登记的变体属性（chatfooter2 批 2026-12-01，闸自己的动作
-    // 就是登记——登记 = 具名决策点，不是阈值/例外放宽）。
-    //   来源：09:25 作者令「我每次发送消息都会有一个灰色的框，这个框去掉，好丑」
-    //         + 16:11 作者令「之前footer的气泡样式怎么没了」两令并行的发送侧豁免——
-    //         `.row.user > .duration-badge`（css/chat.css）`padding: 0`：自己消息行
-    //         footer 保持 chatmeta 后的无底色细行（基座恢复胶囊，见 chat.css 块头）。
-    //   边界：仅 `.row.user > .duration-badge` 直属变体一处的 `padding: 0`；
-    //         不涉阈值、不改 M6–M11 判据、不放宽任何例外表。
+    // `padding` 曾为本族具名登记的变体属性（chatfooter2 批 2026-12-01，为发送侧
+    // 豁免 `.row.user > .duration-badge` 的 `padding: 0` 而登记）；footer-capsule-all
+    // 批（2026-12-01 22:22 作者裁定「所有 footer 都要有胶囊底」）撤销该豁免块，
+    // 库内再无 `.duration-badge` 上下文变体写 `padding` ⇒ 登记随之撤下（撤销 =
+    // 同等具名决策点；09:25 灰框实为消息滚动区外圈键盘聚焦环，与 footer 无涉，
+    // 见 css/chat.css Duration Badge 块头）。
     variantProps: ['font-size', 'gap', 'background', 'box-shadow', 'opacity', 'cursor',
       'color', 'position', 'display', 'align-items', 'justify-content', 'content', 'left', 'top',
-      'width', 'height', 'transform', 'border-radius', 'transition', 'padding'],
+      'width', 'height', 'transform', 'border-radius', 'transition'],
   },
   stackCard: {
     label: '叠卡展开态每卡 footer',
