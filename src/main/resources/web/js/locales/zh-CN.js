@@ -2353,6 +2353,8 @@ export default {
   // 落明确占位而非注定 404 的页面相对请求。
   'canvas.imgFailNoDoc': '这条回答没有文档上下文，相对路径图片无法解析',
   'canvas.closeTab': '关闭标签页',
+  'chat.popFav.add': '收藏',
+  'chat.popFav.remove': '取消收藏',
   'canvas.fav.add': '收藏文档',
   'canvas.fav.remove': '取消收藏',
   'canvas.fav.sectionTitle': '收藏',

@@ -31,7 +31,7 @@ import { setSideBarCollapsed, isMobileViewport } from './activityBar.js';
 // 切法单源在 capsuleLabel.js（桌面/触屏腿与手机层腿共用一份），本模块只消费。
 import { splitCapsuleLabel, createTextMeasurer, capsuleTextAvail, CAPSULE_ELLIPSIS } from './capsuleLabel.js';
 // 文档收藏（2026-11-23 前端功能批）：胶囊左座收藏钮 + 侧边栏收藏区；存储与渲染单源在 canvasFavorites.js。
-import { toggleFavoritePath, isFavoritePath, onFavoritesChange } from './canvasFavorites.js';
+import { toggleFavoritePath, isFavoritePath, onFavoritesChange, FAV_STAR_PATH } from './canvasFavorites.js';
 // keyboard-first 三期：叠卡/胶囊环/卡窗的键位搬进规则表（keyRules.js），本模块
 // 提供三件事——① 状态 → 上下文键（派生，无推送）② 动作函数（deckKeyAction 等）
 // ③ 不再持有任何 document 级 keydown 监听。
@@ -3448,7 +3448,7 @@ function syncFavoriteButton() {
     btn.className = 'canvas-fav-btn';
     // 星形图标走 namespace SVG 构建（零裸 innerHTML，同 cardPopIcon 口径）；已收藏态 CSS 填充。
     btn.appendChild(cardPopIcon('canvas-fav-ic', [
-      ['path', { d: 'M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z' }],
+      ['path', { d: FAV_STAR_PATH }],
     ]));
     btn.addEventListener('click', (e) => {
       e.stopPropagation();

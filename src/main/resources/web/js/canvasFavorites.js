@@ -15,6 +15,9 @@ import {
 
 export { FAVORITES_MAX };
 export const FAVORITES_CHANGE_EVENT = 'nebflow-favorites-change';
+/** 收藏星形 path 字面量单源（pop-favorite-star 批 2026-12-01）：canvas 胶囊星钮、
+ *  收藏页移除钮、Pop 交付行 footer 星标钮共用这一份——字形漂移即第二套样式，禁。 */
+export const FAV_STAR_PATH = 'M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z';
 const STORAGE_KEY = key('canvas_favorites_v1');
 
 /** @typedef {import('./canvasFavoritesCore.js').FavoriteEntry} FavoriteEntry */
