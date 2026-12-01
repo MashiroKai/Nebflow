@@ -93,6 +93,15 @@ object LlmInterface extends LlmRuntime:
     enabledFn = () => Defaults.LlmProxyFallback
   )
 
+  /**
+   * `thinking budget clamped` 去重账（irical-stability 批 2026-12-01）：同一
+   * `(provider, model, requested, effective)` 组合只 WARN 一次——现场一条
+   * thinking 链路会在每个候选/每轮反复触发同一组 clamp，旧实现每次失败重投都
+   * 刷一条 warn（日志噪音面）。键空间 = provider×model×requested×effective，
+   * 有界且极小（≤ 配置组合数），无需淘汰。
+   */
+  private val thinkingClampLogSeen = new java.util.concurrent.ConcurrentHashMap[String, java.lang.Boolean]()
+
   private[llm] def recordLlmConnectSuccess(): IO[Unit] =
     if llmProxyFallback.recordSuccess() then
       logger.info("[proxy-fallback] channel=llm restored direct connect")
@@ -648,11 +657,15 @@ object LlmInterface extends LlmRuntime:
                 req.subagentThinkingBudgetCap.fold(Defaults.MaxThinkingBudget)(math.min(_, Defaults.MaxThinkingBudget))
               val capped = math.min(resolved.budgetTokens, cap)
               if capped != resolved.budgetTokens then
-                NebflowLogger
-                  .forName("nebflow.llm.thinking")
-                  .warnSync(
-                    s"thinking budget clamped: provider=${candidate.providerId} model=${candidate.model} requested=${resolved.budgetTokens} effective=$capped"
-                  )
+                // irical-stability 批（2026-12-01）：按 (provider, model, requested, effective)
+                // 去重——同组 clamp 只 WARN 一次（失败重投/多候选反复触发同一组合时不再刷屏）。
+                val clampKey = s"${candidate.providerId}|${candidate.model}|${resolved.budgetTokens}|$capped"
+                if thinkingClampLogSeen.putIfAbsent(clampKey, java.lang.Boolean.TRUE) == null then
+                  NebflowLogger
+                    .forName("nebflow.llm.thinking")
+                    .warnSync(
+                      s"thinking budget clamped: provider=${candidate.providerId} model=${candidate.model} requested=${resolved.budgetTokens} effective=$capped"
+                    )
               val carrier =
                 if t.isNull then t else t.deepMerge(io.circe.Json.obj("budget_tokens" -> io.circe.Json.fromInt(capped)))
               (carrier, ResolvedThinking(kind, resolved.enabled, resolved.effort, resolved.clearThinking))
@@ -852,10 +865,19 @@ object LlmInterface extends LlmRuntime:
                       onProviderExhausted = Some((c, cls) =>
                         if cls.reason == FailoverReason.ServerError then
                           healthMonitor.coolDown(c.providerId, c.model, "upstream 5xx (non-stream)")
-                        else
-                          // 假 DOWN 批（2026-11-05）：原因不再是干巴巴的 "provider exhausted"
-                          // ——带上分类 + 上游响应体摘录（健康表/面板/日志三面同源，可归类）。
+                        // irical-stability 批（2026-12-01）：非流面同流面分流——确证死亡
+                        // （Auth/404）立即 markDown；瞬时断链连续 3 次才 DOWN（markUp 清零）。
+                        else if cls.reason == FailoverReason.Auth || cls.reason == FailoverReason.ModelNotFound then
                           healthMonitor.markDown(
+                            c.providerId,
+                            c.model,
+                            nebflow.core.LlmLogWriter.redactSecrets(
+                              s"provider exhausted (${cls.reason})" +
+                                cls.message.map(m => s": ${m.take(300)}").getOrElse("")
+                            )
+                          )
+                        else
+                          healthMonitor.recordConsecutiveFailure(
                             c.providerId,
                             c.model,
                             nebflow.core.LlmLogWriter.redactSecrets(
@@ -1002,7 +1024,14 @@ object LlmInterface extends LlmRuntime:
                         )
                         .flatMap { case (candidates, seededSkips, expectedRefs) =>
 
-                          val maxRetries = Fallback.MaxRetries
+                          // irical-stability 批（2026-12-01）：流面单候选瞬时重试预算从
+                          // Fallback.MaxRetries(1) 提到可配默认 4（`Defaults.LlmTransientMaxRetries`，
+                          // sysprop `nebflow.llm.transientMaxRetries` 覆盖）——中转直连实测
+                          // 偶发 ConnectionReset/ReadException（~5s/~19s SSLEOF 窗），一次失败
+                          // 即换链把可用候选过早烧掉；退避阶梯
+                          // 500ms→1s→2s→4s（`LlmTransientInitialBackoffMs` × 2，封顶
+                          // `LlmTransientMaxBackoffMs`）。
+                          val maxRetries = Defaults.LlmTransientMaxRetries
 
                           fs2.Stream.eval(IO.ref(false)).flatMap { lockedRef =>
                             fs2.Stream.eval(IO.ref(List.empty[FallbackAttempt])).flatMap { failureRef =>
@@ -1145,14 +1174,14 @@ object LlmInterface extends LlmRuntime:
                                               )
                                             )
                                             .flatMap(_ =>
-                                              tryCandidate(up, maxRetries, Fallback.InitialBackoffMs, Set.empty, round)
+                                              tryCandidate(up, maxRetries, Defaults.LlmTransientInitialBackoffMs, Set.empty, round)
                                             )
                                       }
 
                                   def tryCandidate(
                                     remaining: List[ModelCandidate],
                                     retriesLeft: Int = maxRetries,
-                                    backoffMs: Long = Fallback.InitialBackoffMs,
+                                    backoffMs: Long = Defaults.LlmTransientInitialBackoffMs,
                                     // 案① A1（chain-llmstall-fix）：本轮**已尝试候选集合**（`provider/model`）。
                                     // 只增不减、只在换轮时清空；用途 = ① 终局判定「这轮到底试没试过东西」
                                     // （空集 = 一次都没试 ⇒ 不得再进健康检查环，直接终态）② 终局日志/错误的
@@ -1230,6 +1259,19 @@ object LlmInterface extends LlmRuntime:
                                         // purpose: providers such as zhipu/glm crash when budget_tokens
                                         // exceeds their limit).
                                         val (cappedThinking, resolvedThinking) = prepareThinkingFor(req, candidate)
+                                        // irical-stability 批（2026-12-01）：本 attempt 的计时锚 +
+                                        // 请求体近似字节数——失败日志三面（sessionId/attemptMs/reqBytes）
+                                        // 的事实源。锚在流被 pull 时写入（force 内首个 IO 步）；
+                                        // 0 = 流尚未起跑就失败（装配/健康面阶段）。近似字节数：文本块按
+                                        // UTF-8 实长，非文本块（图片等）按 4KiB 保守常数计——日志口径
+                                        // 是「量级判断」，不是 wire 精确值（wire 由 LlmKernel.assemble 定）。
+                                        val attemptStartRef = new java.util.concurrent.atomic.AtomicLong(0L)
+                                        def approxReqBytes: Int =
+                                          req.messages.foldLeft(0) { (acc, m) =>
+                                            acc + (m.content match
+                                              case Left(s) => s.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                                              case Right(blocks) => 4096 * math.max(1, blocks.size))
+                                          }
                                         // Hard-recovery P1/P6 (2026-09-07): per-attempt transport
                                         // (per-request HttpClient, 设计 D-1 方案 A) + deterministic
                                         // RecoverableAbort mapping. abortedRef flips BEFORE the client
@@ -1260,6 +1302,7 @@ object LlmInterface extends LlmRuntime:
                                                   model = candidate.model,
                                                   hadImage = hadImageIn(req.messages)
                                                 )
+                                                _ <- IO(attemptStartRef.set(System.currentTimeMillis()))
                                                 adapter <- registry.getAdapter(candidate.providerId)
                                                 transportOpt <- makeAttemptTransport(key, req.sessionId, abortedRef)
                                               yield
@@ -1403,6 +1446,9 @@ object LlmInterface extends LlmRuntime:
                                             // below exactly like any other error.
                                             .handleErrorWith { err =>
                                               val rawClassification = Fallback.classifyError(err)
+                                              // irical-stability 批（2026-12-01）：本次 attempt 耗时
+                                              // （失败日志三面之二；锚 0 = 流未起跑即失败）。
+                                              val attemptMs = System.currentTimeMillis() - attemptStartRef.get
                                               // visionfix (甲): the capability-mismatch re-classification
                                               // lived here — an empty completion on a model whose `vision`
                                               // said false was re-labelled `CapabilityMismatch` (Permanent,
@@ -1519,7 +1565,8 @@ object LlmInterface extends LlmRuntime:
                                                       // Error affects all providers — abort entire stream
                                                       fs2.Stream.eval(
                                                         logger.warn(
-                                                          s"Stream fatal: ${candidate.providerId}/${candidate.model} ${classification.reason} — aborting"
+                                                          s"Stream fatal: ${candidate.providerId}/${candidate.model} ${classification.reason} — aborting" +
+                                                            s" [session=${req.sessionId}, attemptMs=$attemptMs, reqBytes=$approxReqBytes]"
                                                         )
                                                           *> failureRef.update(_ :+ attempt)
                                                           *> notify
@@ -1560,12 +1607,28 @@ object LlmInterface extends LlmRuntime:
                                                             candidate.model,
                                                             Defaults.TimeoutAvoidWindowMs
                                                           )
-                                                        else
+                                                        // irical-stability 批（2026-12-01）：驱逐分流——
+                                                        // Auth / ModelNotFound（确证死亡：401 无订阅 / 404
+                                                        // 模型不在分组）立即 markDown（原行为不变）；其余
+                                                        // （ConnectionReset / EmptyStream 等瞬时断链）走
+                                                        // [[ProviderHealthMonitor.recordConsecutiveFailure]]：
+                                                        // 单次失败只计数，连续 Defaults.LlmDownConsecutiveThreshold(3)
+                                                        // 次才真正 DOWN，期间任何成功（重试成功 / 并发请求
+                                                        // 赢家）经 markUp 清零——直连中转的偶发 ~5s/~19s
+                                                        // SSLEOF 不再把健康候选一击出链。
+                                                        else if classification.reason == FailoverReason.Auth || classification.reason == FailoverReason.ModelNotFound then
                                                           healthMonitor
                                                             .markDown(candidate.providerId, candidate.model, downReason)
+                                                        else
+                                                          healthMonitor.recordConsecutiveFailure(
+                                                            candidate.providerId,
+                                                            candidate.model,
+                                                            downReason
+                                                          )
                                                       fs2.Stream.eval(
                                                         logger.warn(
-                                                          s"Stream: ${candidate.providerId}/${candidate.model} permanent error (${classification.reason})"
+                                                          s"Stream: ${candidate.providerId}/${candidate.model} permanent error (${classification.reason})" +
+                                                            s" [session=${req.sessionId}, attemptMs=$attemptMs, reqBytes=$approxReqBytes]"
                                                           // 案① A3：补回被丢弃的 provider 响应体（原 warn 只报
                                                           // reason 串 —— 这正是事故当日「无法定因」的直接原因）。
                                                           // 前缀 `permanent error (Format)` 逐字保留（现场 grep 锚点）。
@@ -1626,12 +1689,17 @@ object LlmInterface extends LlmRuntime:
                                                         )
                                                         fs2.Stream.eval(
                                                           notify *> logger.warn(
-                                                            s"Stream retry ${candidate.providerId}/${candidate.model}: ${classification.reason} (${retriesLeft} left, ${delay}ms)"
+                                                            // irical-stability 批（2026-12-01）：补 sessionId / 本次
+                                                            // attempt 耗时 / 请求体近似字节数——现场判定
+                                                            // 「重试烧在哪一档」需要这三面，旧日志只有 reason+delay。
+                                                            s"Stream retry ${candidate.providerId}/${candidate.model}: " +
+                                                              s"${classification.reason} (${retriesLeft} left, ${delay}ms) " +
+                                                              s"[session=${req.sessionId}, attemptMs=$attemptMs, reqBytes=$approxReqBytes]"
                                                           ) *> IO.sleep(delay.millis)
                                                         ) *> tryCandidate(
                                                           remaining,
                                                           retriesLeft - 1,
-                                                          backoffMs * 2,
+                                                          math.min(backoffMs * 2, Defaults.LlmTransientMaxBackoffMs),
                                                           attempted,
                                                           round
                                                         )
@@ -1673,16 +1741,23 @@ object LlmInterface extends LlmRuntime:
                                                               candidate.model,
                                                               Defaults.TimeoutAvoidWindowMs
                                                             )
-                                                          else
+                                                          // irical-stability 批（2026-12-01）：瞬时重试耗尽的
+                                                          // 驱逐同 permanent 腿分流——Auth/ModelNotFound 立即
+                                                          // DOWN；其余（ConnectionReset/EmptyStream/Unknown/
+                                                          // RateLimit 耗尽）连续 3 次才 DOWN。
+                                                          else if classification.reason == FailoverReason.Auth || classification.reason == FailoverReason.ModelNotFound then
                                                             healthMonitor
-                                                              .markDown(
-                                                                candidate.providerId,
-                                                                candidate.model,
-                                                                downReason
-                                                              )
+                                                              .markDown(candidate.providerId, candidate.model, downReason)
+                                                          else
+                                                            healthMonitor.recordConsecutiveFailure(
+                                                              candidate.providerId,
+                                                              candidate.model,
+                                                              downReason
+                                                            )
                                                         fs2.Stream.eval(
                                                           logger.warn(
-                                                            s"Stream fallback: ${candidate.providerId}/${candidate.model} $skipMsg"
+                                                            s"Stream fallback: ${candidate.providerId}/${candidate.model} $skipMsg" +
+                                                              s" [session=${req.sessionId}, attemptMs=$attemptMs, reqBytes=$approxReqBytes]"
                                                           )
                                                             *> failureRef.update(_ :+ attempt)
                                                             *> notify

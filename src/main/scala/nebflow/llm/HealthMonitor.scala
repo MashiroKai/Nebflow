@@ -243,6 +243,9 @@ final class ProviderHealthMonitor(registry: ProviderRegistry, db: Option[DbHandl
    */
   private val strikesRef: Ref[IO, Map[String, Int]] = Ref.unsafe(Map.empty)
 
+  /** 连续瞬时失败计数（`recordConsecutiveFailure` 用）：达阈值才 markDown，markUp 清零。 */
+  private val consecutiveFailuresRef: Ref[IO, Map[String, Int]] = Ref.unsafe(Map.empty)
+
   /** Deferred that completes when any provider transitions Down→Up. */
   private val signalRef: Ref[IO, Deferred[IO, Unit]] =
     Ref.unsafe(Deferred.unsafe[IO, Unit])
@@ -338,6 +341,7 @@ final class ProviderHealthMonitor(registry: ProviderRegistry, db: Option[DbHandl
     // 5xx 归批（2026-11-05）：一次真实成功 = 冷却计数清零（半开试探成功的判据），
     // 与健康态清理解耦——provider 本来就没被 markDown，strikes 却是要清的。
     val clearStrikes = strikesRef.update(m => if m.contains(k) then m - k else m)
+    val clearConsecutive = consecutiveFailuresRef.update(m => if m.contains(k) then m - k else m)
     // 假 DOWN 批（2026-11-05）：回 UP 即清退避阶梯 + 探测失败签名——下次再 Down
     // 从第一档 60s 重新起步（阶梯是「本次故障」的账，不是终身黑历史）。
     val clearLedgers = halfOpenRef.update(m => if m.contains(k) then m - k else m) *>
@@ -346,15 +350,44 @@ final class ProviderHealthMonitor(registry: ProviderRegistry, db: Option[DbHandl
       .flatMap { states =>
         states.get(k) match
           case Some(HealthState.Down(_, _)) =>
-            clearStrikes *> clearLedgers *> statesRef
+            clearStrikes *> clearConsecutive *> clearLedgers *> statesRef
               .set(states.updated(k, HealthState.Up))
               .*>(logger.info(s"Provider $k recovered (UP)"))
               .*>(signalRecovery())
-          case _ => clearStrikes *> clearLedgers
+          case _ => clearStrikes *> clearConsecutive *> clearLedgers
       }
       .flatTap(_ => persistGuardDoc())
 
   end markUp
+
+  /**
+   * 连续瞬时失败计数（irical-stability 第二阶段）：
+   * 单次或偶发网络抖动（ConnectionReset / ReadException / EmptyStream 等）不立即标 DOWN，
+   * 连续达到 `threshold`（默认 `Defaults.LlmDownConsecutiveThreshold` = 3）次才真正 `markDown`；
+   * 中途任何一次成功通过 `markUp` 清零计数。
+   */
+  def recordConsecutiveFailure(
+    providerId: String,
+    model: String,
+    reason: String,
+    threshold: Int = Defaults.LlmDownConsecutiveThreshold
+  ): IO[Unit] =
+    val k = key(providerId, model)
+    val effectiveThreshold = math.max(1, threshold)
+    consecutiveFailuresRef
+      .modify { m =>
+        val next = m.getOrElse(k, 0) + 1
+        (m.updated(k, next), next)
+      }
+      .flatMap { count =>
+        if count >= effectiveThreshold then
+          markDown(providerId, model, s"$reason (consecutive=$count/$effectiveThreshold)")
+        else
+          logger.warn(
+            s"Provider $k transient failure $count/$effectiveThreshold (NOT marked DOWN yet): $reason"
+          )
+      }
+  end recordConsecutiveFailure
 
   /**
    * 5xx 冷却（5xx 归批 2026-11-05，作者令「deepseek 抖一下不能把 agent 冻掉」）：
@@ -593,6 +626,10 @@ final class ProviderHealthMonitor(registry: ProviderRegistry, db: Option[DbHandl
   def getStates: IO[Map[String, HealthState]] =
     ensureGuards *> statesRef.get
 
+  /** 当前某候选健康态（spec / 观测用）。 */
+  def getHealth(providerId: String, model: String): IO[HealthState] =
+    ensureGuards *> statesRef.get.map(_.getOrElse(key(providerId, model), HealthState.Up))
+
   /**
    * 半开试探账本快照：key → (最近放行时刻, 已放行次数)。面板/diagnose 用；
    * spec 用它断言退避阶梯（不 sleep）。
@@ -767,7 +804,15 @@ final class ProviderHealthMonitor(registry: ProviderRegistry, db: Option[DbHandl
       // upstream request is cancelled by the compile scope); a stream that
       // ends without one — including a transport error raised before it —
       // surfaces as Left and keeps the candidate Down.
-      .flatMap(_.find(serving).compile.lastOrError.void)
+      // 无内容流（`lastOrError` 会抛 NoSuchElementException）按显式「无服务事件」
+      // 失败处理——探测判负，不再让运行时异常裸抛炸掉整条探测链。
+      .flatMap(
+        _.find(serving).compile.lastOrError
+          .adaptError { case _: NoSuchElementException =>
+            new java.util.NoSuchElementException(s"probe stream ended with no serving event for $candidate")
+          }
+          .void
+      )
       .timeout(ProviderHealthMonitor.ProbeTimeoutSec.seconds)
       .attempt
       .flatMap {

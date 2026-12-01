@@ -163,8 +163,11 @@ class UpstreamUnavailableSpec extends CatsEffectSuite:
         agentModel = Some(AgentModelConfig(preferred = Some("a/m1"), fallbacks = Nil))
       )
       // fallback 废除批申报：单候选失败 ⇒ 静默等待恢复面（全灭闸，预算
-      // ProbeIntervalSec=120s）——给 8s 有界上界取终局，不无限等。哨兵以 **Left
+      // ProbeIntervalSec=120s）——给有界上界取终局，不无限等。哨兵以 **Left
       // 捕获**（raiseError 会让整个 IO 失败、下方断言面根本走不到）。
+      // irical-stability 批（2026-12-01）：瞬时预算 4 次就地重试（500ms→1s→2s→4s
+      // 退避 ≈ 7.5-13.5s）⇒ 上界 8s 会在重试中途掐断（strikes 读数不全的回归根因），
+      // 提到 20s 让整条预算跑完再取终局。
       chunks <- handle
         .sendStream(req)
         .collect { case StreamChunk.TextDelta(d) => d }
@@ -172,7 +175,7 @@ class UpstreamUnavailableSpec extends CatsEffectSuite:
         .toList
         .attempt
         .timeoutTo(
-          8.seconds,
+          20.seconds,
           IO.pure(
             Left(new RuntimeException("all-down gate exceeded test bound")): Either[Throwable, List[String]]
           )
@@ -259,8 +262,9 @@ class UpstreamUnavailableSpec extends CatsEffectSuite:
             fail(s"唯一候选 500 ⇒ 不得有根交付（后备已随 fallback 退役），实际成功 = $text")
           case Left(_) => () // 终局 = 静默等待（全灭闸/测试上界）——下方冷却面钉死
         assert(!states.contains("a/m1"), s"5xx must NOT markDown (frozen-agent root cause), got ${states.get("a/m1")}")
-        // 同 provider 会先就地重试一次（Transient + retriesLeft>0）⇒ 两条失败各记一次
-        assertEquals(strikes.get("a/m1"), Some(2), "5xx retried once in place ⇒ two strikes before the wait")
+        // irical-stability 批（2026-12-01）：瞬时重试预算从 1 提到 `Defaults.LlmTransientMaxRetries`=4
+        // ⇒ 同 provider 就地重试 4 次（500ms→1s→2s→4s 退避）⇒ 五次失败各记一次 strike。
+        assertEquals(strikes.get("a/m1"), Some(5), "transient budget 4 in-place retries ⇒ five strikes before the wait")
         assert(
           avoids.get("a/m1").exists(_ > System.currentTimeMillis()),
           "the provider must be cooled down (soft-avoid window is live)"
@@ -278,7 +282,8 @@ class UpstreamUnavailableSpec extends CatsEffectSuite:
             fail(s"唯一候选 550 ⇒ 不得有根交付（后备已随 fallback 退役），实际成功 = $text")
           case Left(_) => () // 终局 = 静默等待（全灭闸/测试上界）
         assert(!states.contains("a/m1"), s"550 must NOT markDown, got ${states.get("a/m1")}")
-        assertEquals(strikes.get("a/m1"), Some(2), "one in-place retry ⇒ two strikes")
+        // irical-stability 批（2026-12-01）：瞬时预算 4 次就地重试 ⇒ 五次 strike（同 T3）。
+        assertEquals(strikes.get("a/m1"), Some(5), "transient budget 4 in-place retries ⇒ five strikes")
         assert(avoids.get("a/m1").exists(_ > System.currentTimeMillis()))
       }
     }
