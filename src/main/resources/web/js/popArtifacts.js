@@ -90,6 +90,10 @@ import { revealCapability, revealNow, revealProbe, revealRefusalText, REVEAL_LAB
 // 消息底部信息条同族徽章（时间 + 常用操作），durationBadges 是唯一 builder。
 // 消息条目统一批 2026-11-18：叠卡 footer 分态与附件区容器的基座单点（chatItem.js）。
 import { attachmentArea, stackCardFooter, stackGroupFooter } from './chatItem.js';
+// Pop 交付行 footer 星标收藏（pop-favorite-star 批 2026-12-01 作者令「pop 的文件 以及
+// 图片视频 都可以直接收藏 不需要点开 在 footer 加一个星星的收藏按钮就行」）：星钮构建、
+// 星态与写链单点在 popFavoriteStar.js（叶子模块，零环）——本处只装配。
+import { createPopFavoriteStarButton } from './popFavoriteStar.js';
 // Pop 交付卡 footer 批（作者令 2026-11-01 16:19）：行引用描述符的 senderName
 // 与 AI 文本行同源（rootName.js 叶子模块，零环风险）。
 import { rootDisplayName } from './rootName.js';
@@ -1575,7 +1579,7 @@ export function buildUserMediaRow(attachments, opts) {
  * 下载键只在**单件行**挂：一枚键对叠卡/多文件里哪一件负责说不清，宁缺毋假
  * （多件行 footer 仍带时间档）。字节两腿（path / 内联 data:）皆缺 ⇒ 不挂键
  * （零假按钮；attachmentsSaved 补丁腿重渲后 path 到位即补挂）。 */
-function buildMediaRowFooterBadge(items, ts) {
+function buildMediaRowFooterBadge(items, ts, favTargets) {
   // 装配单点 = chatItem.stackGroupFooter（消息条目统一批 2026-11-18）：合起态
   // 整组 footer 基座；本处只给字段（时间档 + 整组下载键）。
   const badge = stackGroupFooter({
@@ -1583,6 +1587,12 @@ function buildMediaRowFooterBadge(items, ts) {
     ts,
     downloadFor: (its) => (its && its.length > 1 ? createGroupDownloadButton(its) : createMediaDownloadButton(its && its[0])),
   });
+  // 星标收藏（pop-favorite-star 批 2026-12-01）：只由 Pop 交付行（buildPopArtifactRow）
+  // 传 favTargets——用户自发媒体行（buildUserMediaRow）不带星。一颗星管整组条目，
+  // 每条目各成一条收藏记录；构建/星态/写链单点在 popFavoriteStar.js。
+  if (Array.isArray(favTargets) && favTargets.length) {
+    badge.appendChild(createPopFavoriteStarButton(favTargets));
+  }
   return badge.childElementCount > 0 ? badge : null;
 }
 
@@ -1901,7 +1911,7 @@ export function buildPopArtifactRow(payload, opts) {
   // ——不论 items 是纯媒体、纯文件还是混合（mixed-attachment-footer 批 2026-11-28：
   // 此处曾收窄成 `media.length ? … : null`，把纯文件行推给每文件 footer ⇒ N 件 N 条
   // 相同时间工具栏；恢复为整组一枚）。
-  const badge = buildMediaRowFooterBadge(items, ts);
+  const badge = buildMediaRowFooterBadge(items, ts, items);
   if (badge) {
     row.appendChild(badge);
     if (stackArea) stackArea.addEventListener(EVENTS.NF_POP_EXPANDED, (e) => {

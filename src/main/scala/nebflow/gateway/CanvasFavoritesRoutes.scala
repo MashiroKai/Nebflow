@@ -27,17 +27,26 @@ private[gateway] object CanvasFavoritesRoutes:
 
   private def storeFile: os.Path = PathUtil.dataRoot / "canvas-favorites.json"
 
+  /** 绝对路径判据（纯，pop-favorite-star 批 2026-12-01 放宽）：POSIX `/` 前缀
+   *  **或** Windows 盘符形 `[A-Za-z]:[/\\]…`。背景：Pop 交付行 footer 星标收藏
+   *  （作者令 2026-12-01 20:01「pop 的文件 以及图片视频 都可以直接收藏」）把
+   *  Windows 引擎上的文件以盘符路径写入引擎真源；原 `startsWith("/")` 把它们
+   *  静默丢弃 ⇒ Windows 端收藏不持久（PUT 归一化丢、GET 同步覆盖本地镜像）。
+   *  与前端归一口径同宽（canvasPath.normalizeWindowsPath 认盘符形）。 */
+  private[gateway] def isAcceptedAbsolutePath(p: String): Boolean =
+    p.startsWith("/") || p.matches("""(?i)[a-z]:[/\\].+""")
+
   /** 单条校验（纯）：返回归一化条目或 None（丢弃）。 */
   def normalizeEntry(item: Json): Option[Json] =
     val c = item.hcursor
-    c.downField("path").as[String].toOption.map(_.trim).filter(p => p.nonEmpty && p.startsWith("/")).map { path =>
+    c.downField("path").as[String].toOption.map(_.trim).filter(p => p.nonEmpty && isAcceptedAbsolutePath(p)).map { path =>
       val title = c
         .downField("title")
         .as[String]
         .toOption
         .map(_.trim)
         .filter(_.nonEmpty)
-        .getOrElse(path.split('/').lastOption.getOrElse(path))
+        .getOrElse(path.split("[\\\\/]").lastOption.filter(_.nonEmpty).getOrElse(path))
       val savedAt = c.downField("savedAt").as[Long].toOption.getOrElse(0L)
       Json.obj("path" -> path.asJson, "title" -> title.asJson, "savedAt" -> savedAt.asJson)
     }
@@ -55,24 +64,37 @@ private[gateway] object CanvasFavoritesRoutes:
       }
       .take(MaxEntries)
 
+  // 收藏档 IO 单飞锁：客户端连点星标会并发发 PUT，两条写腿的 atomic move 在 Windows 上
+  // 撞同一目标文件（replace 中的句柄冲突）⇒ 偶发 500（realhost E2E 2026-12-01 实测，
+  // 叠卡 +3 连发必撞）；GET 读腿与 move 并发也会顶住 rename。锁内串行后冲突消失；语义
+  // 不变（整表替换、最后写者赢，读恒见完整旧档或完整新档）。KB 级小档，锁无竞争之忧。
+  private val storeIoLock = new java.util.concurrent.locks.ReentrantLock()
+
   private def readList(): Vector[Json] =
-    val f = storeFile
-    if !os.isFile(f) then Vector.empty
-    else
-      io.circe.parser
-        .parse(os.read(f))
-        .toOption
-        .flatMap(_.hcursor.downField("list").focus)
-        .flatMap(_.asArray)
-        .map(_.toVector)
-        .getOrElse(Vector.empty)
+    storeIoLock.lock()
+    try
+      val f = storeFile
+      if !os.isFile(f) then Vector.empty
+      else
+        io.circe.parser
+          .parse(os.read(f))
+          .toOption
+          .flatMap(_.hcursor.downField("list").focus)
+          .flatMap(_.asArray)
+          .map(_.toVector)
+          .getOrElse(Vector.empty)
+    finally storeIoLock.unlock()
 
   private def writeList(list: Vector[Json]): Unit =
-    val f = storeFile
-    os.makeDir.all(f / os.up)
-    val tmp = f / os.up / (f.last + ".tmp")
-    os.write.over(tmp, Json.obj("list" -> Json.arr(list*)).spaces2)
-    os.move(tmp, f, replaceExisting = true, atomicMove = true)
+    storeIoLock.lock()
+    try
+      val f = storeFile
+      os.makeDir.all(f / os.up)
+      // tmp 名每次唯一：即使有锁，唯一名也让任何绕开锁的写腿互不可见（纵深防御）。
+      val tmp = f / os.up / s"${f.last}.${java.util.UUID.randomUUID()}.tmp"
+      os.write.over(tmp, Json.obj("list" -> Json.arr(list*)).spaces2)
+      os.move(tmp, f, replaceExisting = true, atomicMove = true)
+    finally storeIoLock.unlock()
 
   def routes(ctx: RestApiCtx): HttpRoutes[IO] =
     import ctx.*

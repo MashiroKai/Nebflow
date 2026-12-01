@@ -18,7 +18,7 @@
 import { t } from './i18n.js';
 import { createIconsIn } from './utils.js';
 import {
-  loadFavorites, openFavorite, onFavoritesChange, syncFavoritesFromEngine, checkFavoriteStatus, removeFavoriteFromPage,
+  loadFavorites, openFavorite, onFavoritesChange, syncFavoritesFromEngine, checkFavoriteStatus, removeFavoriteFromPage, FAV_STAR_PATH,
 } from './canvasFavorites.js';
 import { favKind, presentTabs, filterFavorites, extOf, displayPath } from './canvasFavoritesCore.js';
 import { buildFieldShell } from './socialSearchCore.js';
@@ -228,7 +228,7 @@ function buildPage(onClose, onOpened) {
       icon.setAttribute('aria-hidden', 'true');
       icon.classList.add('canvas-fav-ic');
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      path.setAttribute('d', 'M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z');
+      path.setAttribute('d', FAV_STAR_PATH);
       icon.appendChild(path);
       remove.appendChild(icon);
       remove.addEventListener('click', () => { void removeFavoriteFromPage(entry); });

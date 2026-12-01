@@ -2415,6 +2415,8 @@ export default {
   // instead of a guaranteed-404 page-relative request.
   'canvas.imgFailNoDoc': 'This answer has no document context; relative-path images cannot be resolved',
   'canvas.closeTab': 'Close tab',
+  'chat.popFav.add': 'Favorite',
+  'chat.popFav.remove': 'Unfavorite',
   'canvas.fav.add': 'Favorite document',
   'canvas.fav.remove': 'Remove from favorites',
   'canvas.fav.sectionTitle': 'Favorites',
