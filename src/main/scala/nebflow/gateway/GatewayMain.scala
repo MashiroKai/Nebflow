@@ -1007,6 +1007,39 @@ object GatewayMain extends IOApp:
                                     sharedResources.scheduledTaskService,
                                     (json: io.circe.Json) => wsHub.broadcast(json)
                                   )
+                                  // fix3618 根会话确定性清除面：AskHostReply 对「内存无槽、持久层
+                                  // 仍有未闭条目」的 pending-ask id（perm- 与 ask- 前缀卡 id ——
+                                  // 不是 AskHost correlationId，重启后必报 UNKNOWN_ID 的那批）清除
+                                  // 持久条目：台账删行 + db 闭单（root/root-withdrew，审计行由
+                                  // withdraw 落）+ 关卡帧广播 + 待办销账 + hub tell（内存槽若在则
+                                  // 随行收口，槽不在则 hub 侧幂等 no-op）。回执依据 = 条目自带的
+                                  // kind/root/来源。
+                                  val pendingAskClearFn: String => IO[Option[String]] = (rid: String) =>
+                                    pendingAskLedger.findOpen(rid).flatMap {
+                                      case None => IO.pure(None)
+                                      case Some(e) =>
+                                        pendingAskLedger.withdraw(rid, "root", "root-withdrew") *>
+                                          wsHub
+                                            .broadcast(
+                                              Json.obj(
+                                                "type" -> "askUserClosed".asJson,
+                                                "sessionId" -> e.rootSessionId.asJson,
+                                                "requestId" -> rid.asJson,
+                                                "sourceSession" -> e.sourceSession.asJson,
+                                                "reason" -> "root-withdrew".asJson
+                                              )
+                                            )
+                                            .handleErrorWith(_ => IO.unit) *>
+                                          askTodoBridge.retire(rid).handleErrorWith(_ => IO.unit) *>
+                                          sharedResources.interactionHubRef.get
+                                            .flatMap(_.traverse_(hub => (hub ! nebflow.actor.InteractionHubCommand.CloseRequest(rid)).void))
+                                            .void
+                                          .as(
+                                            Some(
+                                              s"kind=${e.kind} rootSessionId=${e.rootSessionId} source=${e.sourceAgent}/${e.sourceSession}"
+                                            )
+                                          )
+                                    }
                                   val hubSetup: IO[Unit] =
                                     actorSystem
                                       .spawn(
@@ -1018,7 +1051,8 @@ object GatewayMain extends IOApp:
                                         "interaction-hub"
                                       )
                                       .flatMap { hubRef =>
-                                        sharedResources.interactionHubRef.set(Some(hubRef))
+                                        sharedResources.interactionHubRef.set(Some(hubRef)) *>
+                                          sharedResources.pendingAskClearRef.set(Some(pendingAskClearFn))
                                       }
                                   // recorderSetup（process-recorder 批 F1）：recorder 上 hub 监听者位
                                   // ＋ 孤儿缓冲扫描纤维起跑（24h idle 冲刷+清除，设计稿 §2.2；TTL 值
@@ -1163,13 +1197,21 @@ object GatewayMain extends IOApp:
                                   // 触发链可能唤醒会话产生新提问，旧账清点必须先行。失败只 WARN
                                   // 绝不阻塞启动；零残留 = 零动作（仅一行汇总）。
                                   val pendingAskBootSweep: IO[Unit] =
-                                    pendingAskLedger
-                                      .bootReconcile(
-                                        broadcast = json => wsHub.broadcast(json),
-                                        appendReceipt =
-                                          (rootSid, msg) => sessionStore.appendUiMessages(rootSid, List(msg)),
-                                        retireAskTodo = (rid: String) => askTodoBridge.retire(rid)
-                                      )
+                                    // fix3618：死会话判定面接线——请求方会话已终态／查无此会话的
+                                    // 未闭 permission 单不再重装成卡，改为清除 + 审计；存活条目
+                                    // 原样重装（迟到答复/复活会话语义不破）。判定面异常按存活
+                                    // 处理（PendingAskSessionGate 保守方向）。
+                                    nebflow.agent.PendingAskSessionGate
+                                      .production(sharedResources.subAgentTaskStore)
+                                      .flatMap { gate =>
+                                        pendingAskLedger.bootReconcile(
+                                          broadcast = json => wsHub.broadcast(json),
+                                          appendReceipt =
+                                            (rootSid, msg) => sessionStore.appendUiMessages(rootSid, List(msg)),
+                                          retireAskTodo = (rid: String) => askTodoBridge.retire(rid),
+                                          requesterGone = gate
+                                        )
+                                      }
                                       .attempt
                                       .flatMap {
                                         case Right(r) =>

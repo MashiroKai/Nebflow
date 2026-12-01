@@ -122,6 +122,13 @@ case class SharedResources(
   interactionHubRef: Ref[IO, Option[ActorRef[InteractionHubCommand]]] =
     Ref.unsafe[IO, Option[ActorRef[InteractionHubCommand]]](None),
   /**
+   * fix3618 根会话确定性清除面（缺省 None = 未接线 ⇒ 既有测试构造零改动）：
+   * 见 [[AgentRuntimePort.pendingAskClear]]。GatewayMain 装配期 set（pendingAskLedger
+   * + askTodoBridge 就位后、listen 前）——AskHostReplyTool 经端口读取。
+   */
+  pendingAskClearRef: Ref[IO, Option[String => IO[Option[String]]]] =
+    Ref.unsafe[IO, Option[String => IO[Option[String]]]](None),
+  /**
    * 冻结调度（freeze-schedule，#337 黑名单语义）：全局冻结时间表（配置段=冻结
    * 时间/非工作时间，D5 一期全局粒度）。GatewayMain 启动时从 nebflow.json
    * workSchedule 节（JSON 键名保留，语义=冻结时段）fail-safe 加载覆写；
@@ -316,6 +323,9 @@ case class SharedResources(
       }
 
   override def externalThinkingConfig: IO[ThinkingConfig] = thinkingConfigRef.get
+
+  /** fix3618 清除面（端口成员实现——读装配期注入的 [[pendingAskClearRef]]）。 */
+  override def pendingAskClear: IO[Option[String => IO[Option[String]]]] = pendingAskClearRef.get
 
   override def isProtectedExecution(sessionId: String): Boolean = protectedExecutions.contains(sessionId)
 

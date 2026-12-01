@@ -987,6 +987,12 @@ object AskHostReplyTool extends Tool:
           )
         )
 
+  /** 原 unknown 语义（fix3618 前的唯一 None 分支行为——逐字保留为回落面）。 */
+  private def unknownIdError(id: String): ToolError =
+    ToolError(
+      s"AskHostReply: unknown correlationId '$id' — no AskHost request with this id exists (never created, or mistyped). Nothing was recorded. (ASKHOST_REPLY_UNKNOWN_ID)"
+    )
+
   def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     val id = input("correlationId").flatMap(_.asString).getOrElse("").trim
     val decision = input("decision").flatMap(_.asString).getOrElse("").trim
@@ -1000,13 +1006,27 @@ object AskHostReplyTool extends Tool:
           val root = ctx.sessionId.getOrElse("")
           AskHostLedger.requestState(id).flatMap {
             case None =>
-              IO.pure(
-                Left(
-                  ToolError(
-                    s"AskHostReply: unknown correlationId '$id' — no AskHost request with this id exists (never created, or mistyped). Nothing was recorded. (ASKHOST_REPLY_UNKNOWN_ID)"
-                  )
-                )
-              )
+              // fix3618 根会话确定性清除面：id 不是 AskHost correlationId（perm- 与
+              // ask- 前缀卡 id 是 hub requestId / 待办镜像名——AskHostLedger 里结构性
+              // 查无），但可能「内存无槽、持久层仍有未闭条目」（D-8 重装孤儿）。接线方
+              // （GatewayMain：台账 findOpen → withdraw → 卡/待办收口）清除成功则回执
+              // PENDING_ASK_CLEARED；未接线/查无条目 ⇒ 原 unknown 语义逐字回落。
+              resources.pendingAskClear.flatMap {
+                case Some(clear) =>
+                  clear(id).flatMap {
+                    case Some(summary) =>
+                      IO.pure(
+                        Right(
+                          s"AskHostReply: '$id' is not an AskHost correlationId — it matched a persisted " +
+                            "pending-ask entry, which was CLEARED: ledger row removed, db row closed, card/todo " +
+                            "mirror retired. It will NOT be reinstalled on next boot and late answers can no " +
+                            s"longer land ($summary). (PENDING_ASK_CLEARED)"
+                        )
+                      )
+                    case None => IO.pure(Left(unknownIdError(id)))
+                  }
+                case None => IO.pure(Left(unknownIdError(id)))
+              }
             case Some(state) if state.pending.rootSession != root =>
               IO.pure(Left(ToolError("AskHostReply: request belongs to another root session")))
             case Some(state) =>

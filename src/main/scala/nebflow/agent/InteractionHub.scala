@@ -1026,11 +1026,43 @@ object InteractionHub:
     ledger: Option[PendingAskLedger] = None,
     todoBridge: Option[nebflow.core.scheduler.AskTodoBridge] = None
   ): IO[Unit] =
+    // fix3618：槽位查无时的持久孤儿回收（幂等；台账查无 = 原 no-op）。
+    def closePersistedOrphan: IO[Unit] =
+      ledger.fold(IO.unit)(l =>
+        l.findOpen(requestId).flatMap {
+          case None => IO.unit
+          case Some(e) =>
+            l.withdraw(requestId, "hub", "caller-withdrew") *>
+              todoBridge.fold(IO.unit)(_.retire(requestId)) *>
+              rootWsSend.get.flatMap(sends =>
+                sends.toList.traverse_ { case (sid, ws) =>
+                  ws(
+                    Json.obj(
+                      "type" -> "askUserClosed".asJson,
+                      "sessionId" -> sid.asJson,
+                      "requestId" -> requestId.asJson,
+                      "sourceSession" -> e.sourceSession.asJson,
+                      "reason" -> "caller-withdrew".asJson
+                    )
+                  ).handleErrorWith(ex =>
+                    logger
+                      .warn(s"CloseRequest persisted-orphan broadcast failed: ${ex.getClass.getSimpleName}") *> IO.unit
+                  )
+                }
+              )
+        }
+      )
     pending.modify { m =>
       m.get(requestId) match
         case None =>
-          // 幂等：已答复/已回收/从未存在 —— no-op（不报错、不广播）。
-          (m, logger.debug("CloseRequest for unknown request (already answered or closed)"))
+          // 幂等：已答复/已回收/从未存在 —— 原语义 = 静默 no-op。
+          // fix3618 补一面：重启后内存槽位全灭，持久层（台账镜像 + db 开单行）可能
+          // 仍持有同 id 的未闭孤儿条目（D-8 重装卡的源头）——原 no-op 让它每次启动
+          // 重装成卡、根会话侧无任何回收口。现对「槽位查无 ∧ 台账有未闭条目」的 id
+          // 精确回收持久面：withdraw（文件删行 + db 闭单 caller-withdrew + 审计）
+          // + 待办销账 + 关卡帧广播（与 Some 分支同族形状，条目自带 root/source）。
+          // 台账查无 = 原样 no-op（幂等不放大）。
+          (m, logger.debug("CloseRequest for unknown request (already answered or closed)") *> closePersistedOrphan)
         case Some(p) =>
           (
             m - requestId,

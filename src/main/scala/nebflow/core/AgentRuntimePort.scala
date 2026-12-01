@@ -125,6 +125,16 @@ trait AgentRuntimePort extends AgentRegistryPort:
   def interactionHubRef: Ref[IO, Option[ActorRef[InteractionHubCommand]]]
 
   /**
+   * fix3618 根会话确定性清除面（缺省 None = 未接线，既有实现零改动）：对
+   * 「内存无槽、持久层仍有未闭条目」的 pending-ask id（perm- 与 ask- 前缀卡 id——
+   * D-8 重装孤儿；不是 AskHost correlationId）清除持久条目并给回执依据。
+   * `Some(summary)` = 曾有未闭条目且已清除（台账删行 + db 闭单 + 卡/待办收口由
+   * 接线方完成）；`None` = 查无条目（调用方回落原 unknown 语义）。
+   * 生产装配 = GatewayMain（pendingAskLedger + askTodoBridge + hub tell）。
+   */
+  def pendingAskClear: IO[Option[String => IO[Option[String]]]] = IO.pure(None)
+
+  /**
    * 共享 spawn(R-C 镜像):readTracker/fileHistory 创建 + AgentActor spawn。
    * 方法体 = core.node.NodeRunner.spawnAgentActor 原体逐字迁 SharedResources
    * (resources 以 this 代入——委托式保证 receiver == p.resources,零行为差);
