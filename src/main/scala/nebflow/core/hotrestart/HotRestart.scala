@@ -559,34 +559,42 @@ class HotRestart(
   private def writeIntent(source: String): IO[Either[String, HotRestartIntent]] =
     val now = System.currentTimeMillis()
     val form = HotRestart.detectForm
-    val launcher = if form == "jar" then HotRestart.launcherResolver() else None
-    val cmdPreview = HotRestart.buildCommand(
-      form,
-      HotRestart.javaBinResolver(),
-      AutoStartService.resolveRunJar(),
-      intentFile.toString,
-      PathUtil.dataRoot.toString,
-      port,
-      launcher
-    ) match
-      case Right(cmd) => cmd.mkString(" ")
-      case Left(msg) => msg
-    val intent = HotRestartIntent(
-      generation = now,
-      oldPid = ProcessHandle.current.pid,
-      host = host,
-      port = port,
-      home = PathUtil.dataRoot.toString,
-      form = form,
-      spawnCmd = cmdPreview,
-      triggerSource = source,
-      phase = "spawned",
-      ts = now
-    )
-    SuccessorGate
-      .writeIntent(intentFile, intent)
-      .as(Right(intent))
-      .handleErrorWith(e => IO.pure(Left(s"intent write failed: ${e.getMessage}")))
+    for
+      // 后继指针只有在已晋升包可用时选择新包；否则沿用当前包。
+      successorJar <- HotRestart.selectSuccessorJar(
+        installDir,
+        form,
+        AutoStartService.resolveRunJar(),
+        nebflow.Version.string
+      )
+      cmdPreview = HotRestart.buildCommand(
+        form,
+        HotRestart.javaBinResolver(),
+        successorJar.orElse(AutoStartService.resolveRunJar()),
+        intentFile.toString,
+        PathUtil.dataRoot.toString,
+        port
+      ) match
+        case Right(cmd) => cmd.mkString(" ")
+        case Left(msg) => msg
+      intent = HotRestartIntent(
+        generation = now,
+        oldPid = ProcessHandle.current.pid,
+        host = host,
+        port = port,
+        home = PathUtil.dataRoot.toString,
+        form = form,
+        spawnCmd = cmdPreview,
+        triggerSource = source,
+        phase = "spawned",
+        ts = now,
+        successorJar = successorJar
+      )
+      written <- SuccessorGate
+        .writeIntent(intentFile, intent)
+        .as(Right(intent))
+        .handleErrorWith(e => IO.pure(Left(s"intent write failed: ${e.getMessage}")))
+    yield written
 
   end writeIntent
 
@@ -929,7 +937,11 @@ object HotRestart:
    * 编排器走零损失中止（沙箱场景降级 = fail-safe 保持服务，绝不硬闯）。
    */
   def defaultSpawn(intent: HotRestartIntent): IO[Either[String, SpawnedProcess]] =
-    defaultSpawnWithJar(intent, AutoStartService.resolveRunJar(), launcherResolver())
+    defaultSpawnWithJar(
+      intent,
+      intent.successorJar.orElse(AutoStartService.resolveRunJar()),
+      launcherResolver()
+    )
 
   /**
    * 同 [[defaultSpawn]]，但**显式指定包路径**（hotupdate 批 2 G4 回滚复起用：只替换包
