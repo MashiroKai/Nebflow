@@ -809,12 +809,23 @@ class RemoteExecutor(
    * scope=browse`——只拿元数据（name/type/size/mtime/broken），**零字节流动**。
    * 消费方 = 项目创建面的远端目录校验（G.13 序①）+ WS 文件浏览器 `device` 腿。
    * dispatch 与既有腿同族（P2P 优先 → relay 回落）。
+   *
+   * 增量化（file-list-incremental 批 2026-12-01）：`ifListDigest` = 发起端缓存的
+   * 上次全量摘要（additive 探针键）——执行端摘要一致时回 304 语义空响应
+   * （`notModified:true` + 零 entries），relay 计费腿只过 ~百字节。缺省 None =
+   * 既有调用方（G.13 序①等）零变化；老执行端忽略未知键 ⇒ 全量返回（优雅退回）。
    */
-  def transferListScoped(peer: PeerInfo, dirPath: String): IO[Either[String, Json]] =
-    val params = JsonObject(
-      "direction" -> "list".asJson,
-      "path" -> dirPath.asJson,
-      "scope" -> "browse".asJson
+  def transferListScoped(
+    peer: PeerInfo,
+    dirPath: String,
+    ifListDigest: Option[String] = None
+  ): IO[Either[String, Json]] =
+    val params = JsonObject.fromIterable(
+      Iterable[(String, Json)](
+        "direction" -> "list".asJson,
+        "path" -> dirPath.asJson,
+        "scope" -> "browse".asJson
+      ) ++ ifListDigest.map(d => "ifListDigest" -> d.asJson)
     )
     dispatchBrowse(peer, "FileTransfer", params).flatMap {
       case Right(out) => IO.blocking(decode[Json](out).left.map(err => s"decode: ${err.getMessage}"))
@@ -2562,7 +2573,8 @@ class RemoteExecutor(
                 case Right(output) =>
                   // 在线证据打断（条目 1）：relay 命令成功回包 = 该对端新鲜在线证据 ⇒
                   // 先记路径记忆，再清负缓存＋触发付费探测（fire-and-forget，零延迟增量）。
-                  recordPathMemory(peer, "relay") *> P2pReachability.onlineEvidenceInterrupt(peer.deviceId)
+                  recordPathMemory(peer, "relay") *> P2pReachability
+                    .onlineEvidenceInterrupt(peer.deviceId)
                     .as(Right(output))
                 case Left(err) => clearPathMemory(peer.deviceId).as(Left(ToolError(s"Relay failed: $err")))
               }
@@ -2583,7 +2595,8 @@ class RemoteExecutor(
                     relayWithColdStartRetry(client, peer, toolName, params, projectRoot, kind).flatMap {
                       case Right(output) =>
                         // 在线证据打断（条目 1）：relay 兜底成功 = 新鲜在线证据（同上臂）。
-                        recordPathMemory(peer, "relay") *> P2pReachability.onlineEvidenceInterrupt(peer.deviceId)
+                        recordPathMemory(peer, "relay") *> P2pReachability
+                          .onlineEvidenceInterrupt(peer.deviceId)
                           .as(Right(output))
                       case Left(relayErr) =>
                         IO.pure(Left(ToolError(s"P2P failed: ${err.message}; Relay also failed: $relayErr")))

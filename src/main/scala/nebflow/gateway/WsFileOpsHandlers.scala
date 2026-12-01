@@ -84,7 +84,10 @@ private[gateway] object WsFileOpsHandlers:
     // 本地腿逐字节（存量零回归）；对端设备 = scope=browse 元数据列举（**零字节
     // 流动**，出口白名单在对端闸），帧形与本地腿同构 + additive `device` 标注。
     val exDevice = hc.downField("device").as[String].toOption.map(_.trim).filter(_.nonEmpty)
-    if exSessionId.nonEmpty && exDevice.isDefined then listRemoteDir(ctx, exDevice.get, subPath, wsSend)
+    // 增量化（file-list-incremental 批）：前端缓存的 list 摘要探针键——远端腿透传到
+    // 执行端（一致 ⇒ 304 空响应，计费腿 ~百字节）。本地腿不读（不走计费通道）。
+    val exIfDigest = hc.downField("ifListDigest").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    if exSessionId.nonEmpty && exDevice.isDefined then listRemoteDir(ctx, exDevice.get, subPath, exIfDigest, wsSend)
     else if exSessionId.nonEmpty then
       val overrideRoot = hc.downField("rootPath").as[Option[String]].toOption.flatten
       (for
@@ -174,11 +177,17 @@ private[gateway] object WsFileOpsHandlers:
    * 帧形与本地腿同构（`dirListing` + `entries[{name,type,size,mtime,broken}]`；
    * `resolvedPath` = 对端权威路径），additive `device` 标注来源。任何失败 =
    * 显式 error 帧（可读原因，不静默）。
+   *
+   * 增量化（file-list-incremental 批）：`ifListDigest` 透传执行端；执行端摘要一致时
+   * 回 `notModified=true`（零 entries）——网关**不缓存**（缓存在前端），把 additive
+   * `notModified`/`listDigest` 原样转给前端，前端命中缓存则跳过重渲染（DOM 原样）。
+   * 老执行端（无此协议）从不回这两个键 ⇒ 帧形与既有逐字节一致（零回归）。
    */
   private def listRemoteDir(
     ctx: WsDispatchCtx,
     device: String,
     remoteDir: String,
+    ifListDigest: Option[String],
     wsSend: io.circe.Json => IO[Unit]
   ): IO[Unit] =
     import ctx.*
@@ -206,19 +215,25 @@ private[gateway] object WsFileOpsHandlers:
                 )
               )
             case Some(re) =>
-              re.transferListScoped(peer, remoteDir).flatMap {
+              re.transferListScoped(peer, remoteDir, ifListDigest).flatMap {
                 case Right(json) =>
                   val entries = json.hcursor.downField("entries").as[Vector[io.circe.Json]].getOrElse(Vector.empty)
                   val resolved = json.hcursor.downField("path").as[String].getOrElse(remoteDir)
-                  wsSend(
-                    io.circe.Json.obj(
-                      "type" -> "dirListing".asJson,
-                      "path" -> remoteDir.asJson,
-                      "resolvedPath" -> resolved.asJson,
-                      "entries" -> io.circe.Json.fromValues(entries),
-                      "device" -> device.asJson
-                    )
+                  val base = JsonObject(
+                    "type" -> "dirListing".asJson,
+                    "path" -> remoteDir.asJson,
+                    "resolvedPath" -> resolved.asJson,
+                    "entries" -> io.circe.Json.fromValues(entries),
+                    "device" -> device.asJson
                   )
+                  // additive 增量字段：执行端 304 ⇒ notModified=true（entries 已空）；
+                  // 全量 ⇒ 摘要随行（前端缓存，下次探针）。老前端忽略未知键，零回归。
+                  val digest = json.hcursor.downField("listDigest").as[String].toOption.filter(_.nonEmpty)
+                  val marked =
+                    if json.hcursor.downField("notModified").as[Boolean].getOrElse(false) then
+                      base.add("notModified", true.asJson)
+                    else digest.fold(base)(d => base.add("listDigest", d.asJson))
+                  wsSend(io.circe.Json.fromJsonObject(marked))
                 case Left(err) =>
                   logger.warn(s"remote listDir failed for ${peer.deviceName}: $err")
                   wsSend(
