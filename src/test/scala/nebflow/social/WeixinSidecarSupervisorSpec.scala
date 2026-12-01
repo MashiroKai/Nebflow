@@ -347,7 +347,11 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
           armed += ((root, gatewayPortOverride, Files.exists(tokenFile.toNIO)))
           guard
         }
-    def disarm(g: WeixinSidecarSupervisor.Guard): IO[Unit] = IO { disarmed += g }
+    def disarm(g: WeixinSidecarSupervisor.Guard): IO[Unit] =
+      IO {
+        disarmed += g
+        g.stop() // the contract: disarm releases monitoring + lock; the shim is untouched
+      }
 
   test("SC-T1 supervisor arms AFTER the ingress token is minted, and stop disarms") {
     val root = tmpRoot()
