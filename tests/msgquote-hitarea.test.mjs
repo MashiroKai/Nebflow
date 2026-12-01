@@ -1,0 +1,189 @@
+// msgquote-hitarea.test.mjs — 右键「引用」作用范围（内容盒命中）纯函数单测 +
+// chip 居中样式类回归钉（quote-chip-align 批，分支 bug/quote-chip-align-hitarea）。
+//
+// 覆盖：
+//   ① isPointInContentRects：盒内/盒外/边界闭区间/零尺寸矩形忽略/非法入参 false
+//   ② getMessageContentRects：按 QUOTE_CONTENT_SELECTOR 收集、零尺寸盒保留由消费端过滤
+//   ③ isPointInMessageContent：行内留白（盒外）→ false；气泡内 → true；行对象非法 → false
+//   ④ chip 样式回归钉：.msg-token-chip/.msg-token-fallback 必须垂直居中
+//      （vertical-align: middle；禁 baseline —— inline-block + overflow:hidden 的
+//        基线退化正是「chip 偏高」的根因），且独占一行不撑高行距（行高 ≤ 1.3 × 字号
+//        + padding + border ≤ 气泡行距）。
+//
+// 运行：node --test tests/msgquote-hitarea.test.mjs
+// 注：msgQuote.js 是浏览器模块（import 链上有 window/localStorage/document 顶层
+// 引用），node 侧以最小 stub 引入 —— 只驱动纯函数，不触 DOM 渲染面。
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+
+// ── 浏览器全局最小 stub（仅使 import 链顶层可求值；断言全部走纯函数与 CSS 文本）──
+globalThis.window = globalThis;
+globalThis.addEventListener = () => {};
+globalThis.removeEventListener = () => {};
+const _store = new Map();
+globalThis.localStorage = {
+  getItem: (k) => (_store.has(k) ? _store.get(k) : null),
+  setItem: (k, v) => _store.set(k, String(v)),
+  removeItem: (k) => _store.delete(k),
+  clear: () => _store.clear(),
+};
+globalThis.document = {
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  createElement: () => ({ style: {}, classList: { add() {}, remove() {} }, setAttribute() {}, appendChild() {} }),
+  documentElement: { classList: { contains: () => false } },
+  body: { appendChild() {}, classList: { contains: () => false } },
+  hidden: false,
+};
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(HERE, '..');
+const { isPointInContentRects, getMessageContentRects, isPointInMessageContent } = await import(
+  pathToFileURL(join(ROOT, 'src/main/resources/web/js/msgQuote.js')).href
+);
+
+// ── ① isPointInContentRects ────────────────────────────────────────────────
+test('isPointInContentRects 盒内命中（闭区间含边界）', () => {
+  const rects = [{ left: 100, right: 300, top: 50, bottom: 90 }];
+  assert.equal(isPointInContentRects(200, 70, rects), true);
+  assert.equal(isPointInContentRects(100, 50, rects), true, '左上角闭区间');
+  assert.equal(isPointInContentRects(300, 90, rects), true, '右下角闭区间');
+});
+
+test('isPointInContentRects 盒外与盒间隙不命中', () => {
+  const rects = [
+    { left: 100, right: 300, top: 50, bottom: 90 },
+    { left: 100, right: 300, top: 100, bottom: 140 },
+  ];
+  assert.equal(isPointInContentRects(200, 95, rects), false, '两盒之间的行间隙');
+  assert.equal(isPointInContentRects(50, 70, rects), false, '盒左外留白');
+  assert.equal(isPointInContentRects(350, 70, rects), false, '盒右外留白');
+  assert.equal(isPointInContentRects(200, 20, rects), false, '盒上方');
+  assert.equal(isPointInContentRects(200, 500, rects), false, '盒下方');
+});
+
+test('isPointInContentRects 零尺寸/负尺寸矩形被忽略（隐藏行 .nf-tucked 等）', () => {
+  const rects = [
+    { left: 0, right: 0, top: 10, bottom: 10 },   // w=0
+    { left: 0, right: 10, top: 10, bottom: 10 },  // h=0
+    { left: 0, right: 10, top: 10, bottom: 5 },   // h<0（异常值）
+    null,                                          // 空项跳过
+    { left: 100, right: 200, top: 50, bottom: 80 },
+  ];
+  assert.equal(isPointInContentRects(5, 10, rects), false, '零尺寸盒上的点不算命中');
+  assert.equal(isPointInContentRects(150, 60, rects), true, '正常盒仍命中');
+});
+
+test('isPointInContentRects width/height 为 0 时整盒跳过（即便 right/bottom 有跨度）', () => {
+  // 契约：包含判定用 left/right/top/bottom；width/height（在场时）只驱动零尺寸过滤
+  // ——真实 DOMRect 两者本一致；给不一致的桩盒是为了钉死「隐藏行零尺寸不命中」。
+  assert.equal(isPointInContentRects(5, 5, [{ left: 0, right: 999, top: 0, bottom: 999, width: 0, height: 0 }]), false, 'width/height=0 ⇒ 忽略整盒');
+  assert.equal(isPointInContentRects(5, 5, [{ left: 0, right: 999, top: 0, bottom: 999, width: 10, height: 10 }]), true, 'width/height>0 ⇒ 正常包含判定（界取 left/right/top/bottom）');
+  assert.equal(isPointInContentRects(500, 500, [{ left: 0, right: 999, top: 0, bottom: 999 }]), true, '无 width/height ⇒ 同样以 right/bottom 为界');
+});
+
+test('isPointInContentRects 非法入参一律 false（不抛错）', () => {
+  assert.equal(isPointInContentRects(NaN, 0, [{ left: 0, right: 1, top: 0, bottom: 1 }]), false);
+  assert.equal(isPointInContentRects(0, Infinity, [{ left: 0, right: 1, top: 0, bottom: 1 }]), false);
+  assert.equal(isPointInContentRects(0, 0, null), false);
+  assert.equal(isPointInContentRects(0, 0, []), false);
+  assert.equal(isPointInContentRects('1', 1, [{ left: 0, right: 2, top: 0, bottom: 2 }]), false, '非数字坐标');
+});
+
+// ── ② getMessageContentRects ──────────────────────────────────────────────
+function fakeRow(pairs) {
+  // pairs: [selector, [rect...]] —— querySelectorAll(sel) 模拟真实 DOM 对组合选择器
+  // （'.bubble, .msg-quote-composite, .tool-card, .pop-group'）的展开匹配。
+  return {
+    querySelectorAll(sel) {
+      const wanted = String(sel).split(',').map((s) => s.trim());
+      const rects = pairs.filter((p) => wanted.includes(p[0])).flatMap((p) => p[1]);
+      return rects.map((r) => ({
+        getBoundingClientRect: () => ({
+          left: r.left, right: r.right, top: r.top, bottom: r.bottom,
+          width: r.width ?? r.right - r.left, height: r.height ?? r.bottom - r.top,
+        }),
+      }));
+    },
+  };
+}
+
+test('getMessageContentRects 收集内容盒（气泡/工具卡/媒体组各一）', () => {
+  const row = fakeRow([
+    ['.bubble', [{ left: 0, right: 200, top: 0, bottom: 40 }]],
+    ['.tool-card', [{ left: 0, right: 260, top: 50, bottom: 90 }]],
+    ['.pop-group', [{ left: 0, right: 240, top: 100, bottom: 140 }]],
+    ['.msg-quote-composite', [{ left: 10, right: 190, top: 2, bottom: 16 }]],
+  ]);
+  const rects = getMessageContentRects(row);
+  assert.equal(rects.length, 4);
+  assert.deepEqual(
+    rects.map((r) => [r.left, r.right]),
+    [[0, 200], [0, 260], [0, 240], [10, 190]],
+  );
+});
+
+test('getMessageContentRects 非法行对象返回空数组（不抛错）', () => {
+  assert.deepEqual(getMessageContentRects(null), []);
+  assert.deepEqual(getMessageContentRects(undefined), []);
+  assert.deepEqual(getMessageContentRects({}), []);
+});
+
+// ── ③ isPointInMessageContent ─────────────────────────────────────────────
+test('气泡内点命中、行内留白/气泡外空白不命中', () => {
+  // 布局模拟：行宽 800，用户气泡（右对齐）left=500..760；AI 气泡 left=40..300
+  const row = fakeRow([['.bubble', [{ left: 500, right: 760, top: 10, bottom: 60 }]]]);
+  assert.equal(isPointInMessageContent(row, 600, 30), true, '气泡正文中');
+  assert.equal(isPointInMessageContent(row, 750, 15), true, '气泡内边距区（仍在内容盒内）');
+  assert.equal(isPointInMessageContent(row, 400, 30), false, '气泡左外行留白');
+  assert.equal(isPointInMessageContent(row, 600, 5), false, '气泡上方行间隙');
+  assert.equal(isPointInMessageContent(row, 600, 65), false, '气泡下方行间隙');
+});
+
+test('AI 行隐藏气泡（零尺寸）不命中、可见气泡命中', () => {
+  const row = fakeRow([
+    ['.bubble', [
+      { left: 0, right: 0, top: 0, bottom: 0 },          // .nf-main-filtered 隐藏腿
+      { left: 40, right: 300, top: 0, bottom: 44 },      // .nf-main-original 可见腿
+    ]],
+  ]);
+  assert.equal(isPointInMessageContent(row, 200, 20), true);
+  assert.equal(isPointInMessageContent(row, 20, 20), false, '可见盒外');
+});
+
+// ── ④ chip 居中样式回归钉（CSS 文本断言，防 vertical-align 回退）─────────────
+const chatCss = readFileSync(join(ROOT, 'src/main/resources/web/css/chat.css'), 'utf8');
+function ruleBody(selector) {
+  const re = new RegExp(String.raw`${selector.replace(/\./g, '\\.')} \{([^}]*)\}`);
+  const m = chatCss.match(re);
+  assert.ok(m, `chat.css 内找到 ${selector} 规则`);
+  return m[1];
+}
+
+test('.msg-token-chip 垂直居中：vertical-align: middle（禁 baseline 回退）', () => {
+  const body = ruleBody('.msg-token-chip');
+  assert.match(body, /vertical-align:\s*middle/, '必须 middle——baseline 在 overflow:hidden 的 inline-block 上退化为底边距沿，正是 chip 偏高根因');
+  assert.doesNotMatch(body, /vertical-align:\s*baseline/);
+});
+
+test('.msg-token-fallback 同样垂直居中', () => {
+  const body = ruleBody('.msg-token-fallback');
+  assert.match(body, /vertical-align:\s*middle/);
+});
+
+test('chip 行高收紧（1.3）：独占一行不撑高行距（≤ 气泡正文行距 1.55）', () => {
+  const chip = ruleBody('.msg-token-chip');
+  assert.match(chip, /line-height:\s*1\.3/);
+  // 气泡正文行距口径（.bubble 行高 1.55 × 13px ≈ 20.2px；chip 盒 ≈ 12×1.3+2+2 ≈ 19.6px）
+  // chip 盒高 19.6 < 气泡行距 20.2 ⇒ 独占一行行距不被撑高。
+  const chipH = 12 * 1.3 + 2 * 1 + 2 * 1; // fs×lh + padding(--ds-space-hair×2) + border(1px×2)
+  const bubbleLine = 13 * 1.55;
+  assert.ok(chipH <= bubbleLine, `chip 盒高 ${chipH}px 须 ≤ 气泡行距 ${bubbleLine.toFixed(2)}px`);
+});

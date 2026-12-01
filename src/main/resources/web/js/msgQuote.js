@@ -494,6 +494,56 @@ function resolveQuoteDesc(rowEl, d) {
  *  组装已整段退役——快照组装搬到 selectionAsk.js（selectionSnapshot），菜单不再
  *  承载选区动作（选区面与消息面就此分开，两处零重叠）。 */
 export const SELECTION_CONTEXT_CHARS = 300;
+const QUOTE_CONTENT_SELECTOR = '.bubble, .msg-quote-composite, .tool-card, .pop-group';
+
+/**
+ * 纯函数：判断坐标 (x, y) 是否落在任一非空矩形内容盒内（闭区间）。
+ * @param {number} x
+ * @param {number} y
+ * @param {Array<{left: number, right: number, top: number, bottom: number, width?: number, height?: number}>} rects
+ * @returns {boolean}
+ */
+export function isPointInContentRects(x, y, rects) {
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Array.isArray(rects) || rects.length === 0) {
+    return false;
+  }
+  for (const r of rects) {
+    if (!r) continue;
+    const w = r.width != null ? r.width : (r.right - r.left);
+    const h = r.height != null ? r.height : (r.bottom - r.top);
+    if (!(w > 0 && h > 0)) continue;
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return true;
+  }
+  return false;
+}
+
+/**
+ * 读取消息行内真实 DOM 内容盒列表（气泡 / 复合引用气泡 / 工具卡 / 媒体卡组）。
+ * @param {Element|null|undefined} rowEl
+ * @returns {DOMRect[]}
+ */
+export function getMessageContentRects(rowEl) {
+  if (!rowEl || typeof rowEl.querySelectorAll !== 'function') return [];
+  const rects = [];
+  for (const el of rowEl.querySelectorAll(QUOTE_CONTENT_SELECTOR)) {
+    if (el && typeof el.getBoundingClientRect === 'function') {
+      rects.push(el.getBoundingClientRect());
+    }
+  }
+  return rects;
+}
+
+/**
+ * 判断坐标 (x, y) 是否落在消息行真实内容范围内（气泡外留白 / 行间隙返回 false）。
+ * @param {Element|null|undefined} rowEl
+ * @param {number} x
+ * @param {number} y
+ * @returns {boolean}
+ */
+export function isPointInMessageContent(rowEl, x, y) {
+  return isPointInContentRects(x, y, getMessageContentRects(rowEl));
+}
+
 export function openQuoteMenuForRow(rowEl, x, y) {
   const d = (rowEl && rowEl.__nfQuoteDesc) || null;
   if (!rowEl || !d) return false;
@@ -508,14 +558,18 @@ export function openQuoteMenuForRow(rowEl, x, y) {
   if (body.trim()) {
     items.push({ label: t('messages.copy'), onClick: () => { navigator.clipboard?.writeText(body).catch(() => {}); } });
   }
-  // 多选引用批（2026-11-22）：菜单项文案随引用态切换 —— 已在引用态 ⇒「取消引用」
-  // （再点是 toggle 移除，见 startQuote①）；不在 ⇒「引用」。入口名与动作始终一致，
-  // 多选的「连续点多条」由此可发现（同一条的退出也有明确出口，零隐藏手势）。
-  const quoted = isQuotedTarget(resolveQuoteDesc(rowEl, d));
-  items.push({
-    label: quoted ? t('messages.unquote') : t('messages.quote'),
-    onClick: () => startQuote(resolveQuoteDesc(rowEl, d)),
-  });
+  // 右键「引用」作用范围限定：仅当右键落在消息内容盒（气泡/正文/工具卡/媒体卡）内才提供。
+  if (isPointInMessageContent(rowEl, x, y)) {
+    // 多选引用批（2026-11-22）：菜单项文案随引用态切换 —— 已在引用态 ⇒「取消引用」
+    // （再点是 toggle 移除，见 startQuote①）；不在 ⇒「引用」。入口名与动作始终一致，
+    // 多选的「连续点多条」由此可发现（同一条的退出也有明确出口，零隐藏手势）。
+    const quoted = isQuotedTarget(resolveQuoteDesc(rowEl, d));
+    items.push({
+      label: quoted ? t('messages.unquote') : t('messages.quote'),
+      onClick: () => startQuote(resolveQuoteDesc(rowEl, d)),
+    });
+  }
+  if (items.length === 0) return false;
   showPopupMenu(x, y, items);
   return true;
 }
