@@ -695,6 +695,12 @@ case class NebflowServiceConfig(
    */
   daemonPanel: Option[io.circe.Json] = None,
   /**
+   * 受保护的人类权威文件清单（authoritative-diff 批）：顶层 `authoritativeFiles` 节，
+   * 支持字符串数组或 `{"paths":[...],"includeDefaults":true}` 对象。缺省 = 默认清单
+   * （各仓根 `AGENTS.md`、数据根 `Soul.md` / `User.md`）。
+   */
+  authoritativeFiles: Option[io.circe.Json] = None,
+  /**
    * Delegate 判定机 utility model 节（worktree-judge-fifo 批 #1224 增补）——见
    * [[JudgeConfig]]。`None` = 未配置 ⇒ SmallJudge 走「全局候选链整链」缺省
    * （2026-10-29 判定机同族刀：从「根链首选」升为整链遍历）；全字段可选，

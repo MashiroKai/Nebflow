@@ -1855,6 +1855,9 @@ export default {
   // F1 retargeted the upgrade to the **global persisted** mode (same path as the
   // shield) ⇒ no "this time only" semantics; state global + survives a restart.
   'chat.permRequestNotDiff': 'Requested changes, not an actual file diff',
+  'perm.detail.realdiff.title': 'Actual file diff (previewed at request time)',
+  'perm.detail.realdiff.newFile': 'New file (all additions, {lines} lines)',
+  'perm.detail.realdiff.unavailable': 'Actual file diff unavailable: ',
   'chat.permUpgradeAutoEdits': 'Allow and switch to auto-edits',
   'chat.permUpgradeAutoEditsDesc': 'Global mode becomes auto-edits: applies to every session and persists across restarts',
   'chat.permUpgradeAutoAll': 'Allow and switch to auto-all',

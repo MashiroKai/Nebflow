@@ -2241,37 +2241,68 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
      */
     case AskMcp(outcome: nebflow.core.McpGateOutcome)
 
+  private def auditAuthoritativeRootWrite(
+    call: ToolCall,
+    matched: nebflow.core.tools.AuthoritativeFiles.ProtectedMatch,
+    sessionId: String,
+    toolContext: ToolContext
+  ): IO[Unit] =
+    val targetDeviceOpt = nebflow.core.tools.RealDiffPreview.resolveTargetDevice(call, Some(toolContext))
+    nebflow.core.tools.RealDiffPreview
+      .previewIO(call, targetDeviceOpt, includeBashUnavailable = true)
+      .flatMap { previewOpt =>
+        val targetPath = nebflow.core.tools.RealDiffPreview.targetPathOf(call)
+        val diffSummary = previewOpt match
+          case Some(nebflow.core.tools.RealDiffPreview.PreviewResult.UnifiedDiff(text, added, removed)) =>
+            s"diff(+${added}/-${removed}):\n$text"
+          case Some(nebflow.core.tools.RealDiffPreview.PreviewResult.NewFile(text, added)) =>
+            s"new_file(+${added}):\n$text"
+          case Some(nebflow.core.tools.RealDiffPreview.PreviewResult.Unavailable(reason)) =>
+            s"unavailable($reason)"
+          case None => "none"
+        nebflow.shared.NebflowLogger
+          .forName("nebflow.audit")
+          .info(
+            s"[authoritative-root-write] session=$sessionId tool=${call.name} target=$targetPath protected=${matched.label} $diffSummary"
+          )
+      }
+      .handleErrorWith(_ => IO.unit)
+
   private def permissionDecision(
     resources: SharedResources,
     call: ToolCall,
     sessionId: String,
     toolContext: ToolContext
   ): IO[PermissionDecision] =
-    resources.effectiveSafetyMode.flatMap { mode =>
-      // AGENTS.md is human-owned project policy: even auto-all cannot authorize
-      // an agent-originated write. Identity comes from the engine's ToolContext,
-      // never a client-supplied tool argument; console REST saves stay separate.
-      if AgentInstructionWriteGate.requiresConfirmation(call, isAgent = toolContext.agentDef.isDefined) then
-        IO.pure(PermissionDecision.Ask)
-      else
-        // P0-1 / P-M1 插点（spec §2.3）：工具名命中 MCP / ScriptTool 注册面时，在
-        // `ToolReversibility.isReversible` 分支**之前**改走 `McpToolGate.decide`。
-        //
-        // 面判定为 None（内置工具：Read/Write/Edit/Bash/Curl/Pop/…) ⇒ 走原路径**逐字不变**
-        // —— `isReversible` 函数体与调用形状零改动（验收 A1-8 零回归的机械保证）。
-        nebflow.core.McpToolGate.surfaceOf(call.name) match
-          case Some(ref) =>
-            val outcome = nebflow.core.McpToolGate.decide(ref, call.input, mode, sessionId)
-            auditMcpGate(outcome, mode, sessionId) *>
+    for
+      mode <- resources.effectiveSafetyMode
+      cfg <- resources.providerRegistry.currentConfig
+      authConfig = nebflow.core.tools.AuthoritativeFilesConfig.fromJsonOpt(cfg.authoritativeFiles)
+      role = nebflow.core.tools.AuthoritativeWritePolicy.SessionRole.fromToolContext(toolContext)
+      decision <- nebflow.core.tools.AgentInstructionWriteGate.evaluate(call, role, authConfig) match
+        case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.RequireCard(_) =>
+          IO.pure(PermissionDecision.Ask)
+        case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.AllowWithAudit(matched) =>
+          auditAuthoritativeRootWrite(call, matched, sessionId, toolContext).as(PermissionDecision.Allow)
+        case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.Allow =>
+          // P0-1 / P-M1 插点（spec §2.3）：工具名命中 MCP / ScriptTool 注册面时，在
+          // `ToolReversibility.isReversible` 分支**之前**改走 `McpToolGate.decide`。
+          //
+          // 面判定为 None（内置工具：Read/Write/Edit/Bash/Curl/Pop/…) ⇒ 走原路径**逐字不变**
+          // —— `isReversible` 函数体与调用形状零改动（验收 A1-8 零回归的机械保证）。
+          nebflow.core.McpToolGate.surfaceOf(call.name) match
+            case Some(ref) =>
+              val outcome = nebflow.core.McpToolGate.decide(ref, call.input, mode, sessionId)
+              auditMcpGate(outcome, mode, sessionId) *>
+                IO.pure(
+                  if outcome.allowed then PermissionDecision.Allow else PermissionDecision.AskMcp(outcome)
+                )
+            case None =>
               IO.pure(
-                if outcome.allowed then PermissionDecision.Allow else PermissionDecision.AskMcp(outcome)
+                if ToolReversibility.isReversible(call.name, call.input, mode) then PermissionDecision.Allow
+                else PermissionDecision.Ask
               )
-          case None =>
-            IO.pure(
-              if ToolReversibility.isReversible(call.name, call.input, mode) then PermissionDecision.Allow
-              else PermissionDecision.Ask
-            )
-    }
+    yield decision
 
   /**
    * spec §2.3 末条：每次 Ask / Allow 落结构化审计面（tier / declared / 来源齐备）。
@@ -2314,28 +2345,53 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           val deferred = cats.effect.Deferred.unsafe[IO, Boolean]
           (
             Some(deferred),
-            IO {
+            (for
+              cfg <- resources.providerRegistry.currentConfig
+              authConfig = nebflow.core.tools.AuthoritativeFilesConfig.fromJsonOpt(cfg.authoritativeFiles)
+              role = nebflow.core.tools.AuthoritativeWritePolicy.SessionRole.fromToolContext(toolCtx)
+              gateDecision = nebflow.core.tools.AgentInstructionWriteGate.evaluate(call, role, authConfig)
+              targetDeviceOpt = nebflow.core.tools.RealDiffPreview.resolveTargetDevice(call, Some(toolCtx))
+              diffPreviewOpt <- nebflow.core.tools.RealDiffPreview.previewIO(
+                call,
+                targetDeviceOpt,
+                includeBashUnavailable = gateDecision match
+                  case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.RequireCard(_) => true
+                  case _ => false
+              )
+            yield
               val summary = nebflow.core.summarizeToolCall(call)
               // 三要素载荷（报障批 2026-11-19）：命令正文 / 为什么危险 / 作用域。
               // 理由与档位**同源**于判定闸（ToolReversibility.askReason 与
               // BashTool.dangerVerdict 各自的命中规则）——本处不再自己判一次危险，
               // 只把既有判定投影成卡面可读的形状。
               val detail = nebflow.core.PermissionCardDetail
-              val askReason =
-                if nebflow.core.tools.AgentInstructionWriteGate
-                    .requiresConfirmation(call, isAgent = toolCtx.agentDef.isDefined)
-                then
+              val askReason = gateDecision match
+                case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.RequireCard(matched) =>
                   Some(
-                    nebflow.core.ToolReversibility
-                      .AskReason("AgentInstructionWriteGate", "policy.agents-md", "改 AGENTS.md（人类权威文件，agent 不得自改）")
+                    nebflow.core.ToolReversibility.AskReason(
+                      "AgentInstructionWriteGate",
+                      s"policy.${matched.kind.ruleKey}",
+                      s"改 ${matched.label}（人类权威文件，agent 不得自改）"
+                    )
                   )
-                else nebflow.core.ToolReversibility.askReason(call.name, call.input, effectiveMode)
+                case _ => nebflow.core.ToolReversibility.askReason(call.name, call.input, effectiveMode)
               val dangerLevel = detail.levelOf(call).value
-              val deviceName =
+              val selfDeviceName =
                 try nebflow.neblink.core.DeviceIdentity.selfDeviceNameOrHost
                 catch case _: Throwable => ""
+              val displayDeviceName = targetDeviceOpt.getOrElse(selfDeviceName)
               val permDetail =
-                detail.build(call, toolCtx.projectRoot, effectiveMode, askReason, toolCtx.isRemoteExec, deviceName)
+                detail.build(
+                  call,
+                  toolCtx.projectRoot,
+                  effectiveMode,
+                  askReason,
+                  toolCtx.isRemoteExec || targetDeviceOpt.exists(d =>
+                    selfDeviceName.nonEmpty && !d.equalsIgnoreCase(selfDeviceName)
+                  ),
+                  displayDeviceName,
+                  diffPreviewOpt
+                )
               Json.obj(
                 "type" -> "askPermission".asJson,
                 "toolName" -> call.name.asJson,
@@ -2345,7 +2401,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 "safetyMode" -> currentMode.asJson,
                 "permDetail" -> permDetail.asJson
               )
-            }.flatMap { permJson =>
+            ).flatMap { permJson =>
               // P2: every agent (root or sub-agent) sends the request straight to
               // the InteractionHub — no depth/parentRef relay chain. The hub holds
               // the Deferred, renders the card in the Nebula window and routes the

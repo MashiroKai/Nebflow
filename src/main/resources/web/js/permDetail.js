@@ -87,7 +87,8 @@ export function commandTextFromInput(toolName, input) {
  * @param {{ toolName?: string, input?: unknown, permDetail?: any }} msg
  * @returns {{ tool: string, command: string, input: Record<string, unknown>|null,
  *   reason: null|{gate:string,ruleId:string,label:string,level:number,levelRuleId:string,levelLabel:string,safetyMode:string},
- *   scope: null|{device:string,cwd:string,target:string,remoteExec:boolean} }}
+ *   scope: null|{device:string,cwd:string,target:string,remoteExec:boolean},
+ *   diff: null|{status:string,text:string,reason:string,isNewFile:boolean,addedLines:number,removedLines:number} }}
  */
 export function permDetailFrom(msg) {
   const tool = (msg && msg.toolName) || '';
@@ -99,10 +100,18 @@ export function permDetailFrom(msg) {
       command: typeof d.command === 'string' ? d.command : '',
       input: normalized,
       reason: d.reason && typeof d.reason === 'object' ? d.reason : null,
-      scope: d.scope && typeof d.scope === 'object' ? d.scope : null
+      scope: d.scope && typeof d.scope === 'object' ? d.scope : null,
+      diff: d.diff && typeof d.diff === 'object' && !Array.isArray(d.diff) ? d.diff : null
     };
   }
-  return { tool, command: commandTextFromInput(tool, normalized), input: normalized, reason: null, scope: null };
+  return {
+    tool,
+    command: commandTextFromInput(tool, normalized),
+    input: normalized,
+    reason: null,
+    scope: null,
+    diff: null
+  };
 }
 
 /**
@@ -110,33 +119,38 @@ export function permDetailFrom(msg) {
  * 同一条事实在卡里只出现一次 —— 目标路径归作用域行，这里给正文：
  *   · Bash / Curl → 引擎投影的正文（命令行原文 / `METHOD url`，逐字）
  *   · Write      → 要写入的内容原文（不是 JSON 转义串，也不是「预览 + 全文」两份）
- *   · Edit       → 请求载荷的 `-旧行 / +新行`（`replace_all` 就一行附注）
+ *   · Edit       → 引擎下发了真实 diff（`detail.diff`）时给空正文（真实 diff 由
+ *                  renderPermDetail 单独渲染）；旧帧回落请求载荷的 `-旧行 / +新行`
+ *                  （附 `请求载荷，非文件实际 diff` 说明行）
  *   · 其余       → 参数 JSON（路径键剥掉 —— 作用域行已经给了一次）
  * @param {string} toolName
  * @param {Record<string, unknown>|null} input
- * @param {{ command?: string, scope?: any, tool?: string }} [detail]
- * @returns {{ text: string, note: string }}
+ * @param {{ command?: string, scope?: any, tool?: string, diff?: any }} [detail]
+ * @returns {{ text: string, note: string, diff: any }}
  */
 export function callBodyOf(toolName, input, detail) {
   const name = String(toolName || (detail && detail.tool) || '');
   const raw = detail && typeof detail.command === 'string' ? detail.command : '';
   const obj = input || null;
+  const engineDiff = detail && detail.diff && typeof detail.diff === 'object' ? detail.diff : null;
   if (name === 'Bash' || name === 'Curl') {
     const cmd = obj && typeof obj.command === 'string' && obj.command ? obj.command : raw;
-    return { text: raw || cmd, note: '' };
+    return { text: raw || cmd, note: '', diff: null };
   }
   if (name === 'Write') {
+    if (engineDiff) return { text: '', note: '', diff: engineDiff };
     const content = obj && typeof obj.content === 'string' ? obj.content : '';
-    return { text: content, note: '' };
+    return { text: content, note: '', diff: null };
   }
   if (name === 'Edit') {
+    if (engineDiff) return { text: '', note: '', diff: engineDiff };
     const oldS = obj && obj.old_string != null ? String(obj.old_string) : '';
     const newS = obj && obj.new_string != null ? String(obj.new_string) : '';
     if (oldS || newS) {
       const withPrefix = (v, p) => v.split('\n').map((line) => p + line).join('\n');
       const lines = [withPrefix(oldS, '-'), withPrefix(newS, '+')];
       if (obj && obj.replace_all) lines.push('replace_all: true');
-      return { text: lines.join('\n'), note: 'chat.permRequestNotDiff' };
+      return { text: lines.join('\n'), note: 'chat.permRequestNotDiff', diff: null };
     }
   }
   // 其余工具（含 Write/Edit 缺参数时的兜底）：参数 JSON，路径键剥掉（作用域行已给一次）。
@@ -174,14 +188,51 @@ export function callBodyOf(toolName, input, detail) {
 export function renderPermDetail(host, detail, t, opts = {}) {
   if (!host || !detail) return null;
   const body = callBodyOf(detail.tool, detail.input, detail);
+  const engineDiff = body.diff || detail.diff || null;
   const hasCommand = (body.text || '').trim() !== '' || (detail.command || '').trim() !== '';
   const reason = detail.reason;
   const scope = detail.scope;
-  if (!hasCommand && !reason && !scope) return null;
+  if (!hasCommand && !reason && !scope && !engineDiff) return null;
   const labelShown = opts.labelShown === true;
   const before = opts.before || null;
 
   const frag = document.createDocumentFragment();
+
+  // ⓪ 真实文件 diff（authoritative-diff 批）：引擎在弹卡当刻读目标设备上的现文件、
+  //    按工具语义预演后下发的 unified diff。标题如实写「文件实际 diff」；新文件全为
+  //    + 行；不可达 / 读不到时如实标注原因并回退显示请求载荷（本块不存在）。
+  if (engineDiff && typeof engineDiff === 'object') {
+    const status = typeof engineDiff.status === 'string' ? engineDiff.status : '';
+    if (status === 'diff' || status === 'new_file') {
+      const diffText = typeof engineDiff.text === 'string' ? engineDiff.text : '';
+      if (diffText.trim()) {
+        const box = document.createElement('div');
+        box.className = 'perm-realdiff';
+        const title = document.createElement('div');
+        title.className = 'perm-realdiff-title';
+        title.textContent =
+          status === 'new_file'
+            ? t('perm.detail.realdiff.newFile', { lines: String(engineDiff.addedLines || 0) })
+            : t('perm.detail.realdiff.title');
+        box.appendChild(title);
+        const pre = document.createElement('pre');
+        pre.className = 'perm-cmd perm-realdiff-body';
+        pre.textContent = diffText;
+        pre.tabIndex = 0;
+        pre.setAttribute('aria-label', title.textContent);
+        box.appendChild(pre);
+        frag.appendChild(box);
+      }
+    } else if (status === 'unavailable') {
+      const why = typeof engineDiff.reason === 'string' ? engineDiff.reason : '';
+      if (why) {
+        const note = document.createElement('div');
+        note.className = 'perm-cmd-note perm-realdiff-unavailable';
+        note.textContent = t('perm.detail.realdiff.unavailable') + why;
+        frag.appendChild(note);
+      }
+    }
+  }
 
   // ① 完整调用信息：既有 code 块（淡底、无边框、等宽、长行横向滚动），默认 6 行可展开。
   let pre = null;

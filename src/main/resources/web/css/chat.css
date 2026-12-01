@@ -4577,6 +4577,21 @@ body:not(.mobile-layer) .option-preview-media {
   color: var(--ds-text-muted);
 }
 
+/* 真实文件 diff 区块（authoritative-diff 批）：标题一行 + `.perm-cmd` 正文。
+   无边框不加盒子 —— 与卡内其它事实行同语言，只有标题用小字弱化。 */
+.perm-realdiff {
+  margin-bottom: var(--ds-space-1);
+  min-width: 0;
+}
+.perm-realdiff-title {
+  margin-bottom: var(--ds-space-half);
+  font-size: var(--ds-fs-meta);
+  color: var(--ds-text-muted);
+}
+.perm-realdiff-body {
+  margin-bottom: 0;
+}
+
 /* Inline code for showing command/file detail in permission prompt */
 .perm-detail-code {
   display: block;

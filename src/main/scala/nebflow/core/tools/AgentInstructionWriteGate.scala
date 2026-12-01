@@ -37,30 +37,84 @@ object AgentInstructionWriteGate:
    * engine call context, not read from user/model input.
    */
   def requiresConfirmation(call: ToolCall, isAgent: Boolean): Boolean =
-    isAgent && AgentWriteTools.contains(call.name) &&
-      (call.input("file_path").flatMap(_.asString).exists(isAgentsFile) ||
-        call.input("command").flatMap(_.asString).exists(commandTargetsInstructionFile))
+    val role =
+      if isAgent then AuthoritativeWritePolicy.SessionRole.NonRootAgent
+      else AuthoritativeWritePolicy.SessionRole.HumanConsole
+    evaluate(call, role, AuthoritativeFilesConfig.default) match
+      case AuthoritativeWritePolicy.WritePolicyDecision.RequireCard(_) => true
+      case _ => false
 
   /**
-   * 目标维度（结构化参数）：**只认文件路径参数**，不认任何命令文本。
-   * 这是「受保护目标」的唯一判定点，它不产生审批结论——审批结论在
-   * [[requiresConfirmation]] 里由「目标 ∧ 风险」合取给出。
+   * 评估一次工具调用对受保护人类权威文件清单的影响（authoritative-diff 批的
+   * 单一决策入口）：目标维度（结构化路径参数或命令的**实际写目标**）命中清单后，
+   * 按 [[AuthoritativeWritePolicy.decide]] 结合会话角色给出
+   * Allow / AllowWithAudit / RequireCard。
    */
+  def evaluate(
+    call: ToolCall,
+    role: AuthoritativeWritePolicy.SessionRole,
+    config: AuthoritativeFilesConfig = AuthoritativeFilesConfig.default
+  ): AuthoritativeWritePolicy.WritePolicyDecision =
+    if !AgentWriteTools.contains(call.name) then AuthoritativeWritePolicy.WritePolicyDecision.Allow
+    else
+      val matchedOpt = matchedTarget(call, config)
+      AuthoritativeWritePolicy.decide(role, matchedOpt)
+
+  /** 兼容旧签名：判断路径是否为 AGENTS.md（清单泛化后 = AGENTS.md 类命中）。 */
   def isAgentsFile(raw: String): Boolean =
     if raw == null || raw.trim.isEmpty then false
     else
       val normalized = raw.replace('\\', '/').split('/').filter(_.nonEmpty).mkString("/")
       normalized.equalsIgnoreCase("AGENTS.md") || normalized.toLowerCase.endsWith("/agents.md")
 
+  /** 结构化参数腿的目标命中（清单匹配单点在 [[AuthoritativeFiles.matchProtected]]）。 */
+  def matchedTarget(
+    call: ToolCall,
+    config: AuthoritativeFilesConfig = AuthoritativeFilesConfig.default
+  ): Option[AuthoritativeFiles.ProtectedMatch] =
+    val pathKeys = List("file_path", "path", "target", "notebook_path")
+    val directMatch = pathKeys
+      .flatMap(k => call.input(k).flatMap(_.asString))
+      .flatMap(p => AuthoritativeFiles.matchProtected(p, config))
+      .headOption
+    directMatch.orElse {
+      call.input("command").flatMap(_.asString).flatMap(cmd => commandTargetsInstructionFile(cmd, config))
+    }
+
   /**
-   * 不透明命令维度：风险类（[[CommandRisk]]）∧ **实际写目标命中**。
+   * 不透明命令维度：风险类（[[CommandRisk]]）∧ **实际写目标命中清单**。
    * 提取（[[commandWriteTargets]]）是纯语法面、零结论；审批结论只在这一处由
    * 「风险 ∧ 目标」合取给出（check-permission-gate.mjs 钉住本块必须消费
    * CommandRisk 判据）。`of=TARGET` 这类键值形取值半边一并比对（`dd of=`）。
    */
-  private def commandTargetsInstructionFile(command: String): Boolean =
-    CommandRisk.isRisky(command) &&
-      commandWriteTargets(command).exists(t => isAgentsFile(t) || valueHalf(t).exists(isAgentsFile))
+  private def commandTargetsInstructionFile(
+    command: String,
+    config: AuthoritativeFilesConfig
+  ): Option[AuthoritativeFiles.ProtectedMatch] =
+    if CommandRisk.isRisky(command) then
+      AuthoritativeFiles.commandMentionsProtected(command, config).flatMap { mention =>
+        // 提及面先给出「可能是哪个受保护文件」，再用实际写目标确认：
+        // 提取器拿到的是候选词元，只要任一候选（或其值半边）归一化后落在
+        // 该受保护文件名上即为真目标。纯正文提及（写别的文件 / 引号文字 /
+        // heredoc 正文）不会出现在 commandWriteTargets 的候选里 ⇒ 不拦。
+        val candidates = commandWriteTargets(command)
+        val hit = candidates.exists { t =>
+          matchesProtectedToken(t, mention, config) || valueHalf(t).exists(matchesProtectedToken(_, mention, config))
+        }
+        if hit then Some(mention) else None
+      }
+    else None
+
+  /** 候选词元是否就是该受保护文件（按文件名末端比对，跨平台分隔符归一）。 */
+  private def matchesProtectedToken(
+    token: String,
+    mention: AuthoritativeFiles.ProtectedMatch,
+    config: AuthoritativeFilesConfig
+  ): Boolean =
+    val normalized = Option(token).getOrElse("").replace('\\', '/').trim.stripSuffix("/")
+    val last = normalized.split('/').filter(_.nonEmpty).lastOption.getOrElse(normalized)
+    last.equalsIgnoreCase(mention.label) ||
+    AuthoritativeFiles.matchProtected(normalized, config).exists(m => m.label == mention.label)
 
   // ---------------------------------------------------------------
   // 实际写目标提取（纯语法启发式；是否「受保护目标」的结论只在上方合取里）
@@ -68,21 +122,60 @@ object AgentInstructionWriteGate:
 
   /** 写 / 删 / 就地改子命令（小写比对）。`sed` 的就地形态单独识别（带 -i 才算写）。 */
   private val WriteVerbTokens: Set[String] =
-    Set("tee", "truncate", "dd", "mv", "cp", "install", "patch", "chmod", "chown", "ln",
-      "mkdir", "touch", "rmdir", "rm", "unlink", "shred",
-      "vi", "vim", "nvim", "nano", "emacs", "ed", "ex")
+    Set(
+      "tee",
+      "truncate",
+      "dd",
+      "mv",
+      "cp",
+      "install",
+      "patch",
+      "chmod",
+      "chown",
+      "ln",
+      "mkdir",
+      "touch",
+      "rmdir",
+      "rm",
+      "unlink",
+      "shred",
+      "vi",
+      "vim",
+      "nvim",
+      "nano",
+      "emacs",
+      "ed",
+      "ex"
+    )
 
   /** git 的改写型子命令（参数可为 pathspec / 路径；`git log/diff/status` 不在集内）。 */
   private val GitWriteSubcommands: Set[String] =
-    Set("add", "rm", "mv", "commit", "checkout", "restore", "clean", "apply",
-      "stash", "rebase", "merge", "reset", "switch", "revert", "push")
+    Set(
+      "add",
+      "rm",
+      "mv",
+      "commit",
+      "checkout",
+      "restore",
+      "clean",
+      "apply",
+      "stash",
+      "rebase",
+      "merge",
+      "reset",
+      "switch",
+      "revert",
+      "push"
+    )
 
   /** `sed` 就地改 flag：`-i` / `-i.bak` / `-ni` / `--in-place[=…]`；`-n` 不命中。 */
   private def isSedInPlaceFlag(token: String): Boolean =
     token.startsWith("--in-place") || token.matches("-[^-\\s]*i[^-\\s]*")
 
-  /** 重定向算子 + 目标词。`2>&1`（目标以 & 起）由捕获后过滤排除；`->`、`=>`、
-   * `a&>b` 紧贴词的形态由 lookbehind 排除。 */
+  /**
+   * 重定向算子 + 目标词。`2>&1`（目标以 & 起）由捕获后过滤排除；`->`、`=>`、
+   * `a&>b` 紧贴词的形态由 lookbehind 排除。
+   */
   private val RedirTarget = """(?<![-=<>&|.])&?>{1,2}[ \t]*([^\s;|&]+)""".r
 
   /** 语句切分（; | & 边界）与词元切分（空白与括号）。 */
@@ -102,7 +195,9 @@ object AgentInstructionWriteGate:
     else
       val noHeredoc = stripHeredocBodies(text.replace('\\', '/'))
       val (unquoted, quotedSpans) = cutQuotedSpans(noHeredoc)
-      val redir = RedirTarget.findAllMatchIn(noHeredoc).toList
+      val redir = RedirTarget
+        .findAllMatchIn(noHeredoc)
+        .toList
         .filterNot(m => inSpans(quotedSpans, m.start))
         .map(m => unquote(m.group(1)))
         .filter(t => t.nonEmpty && !t.startsWith("&"))
@@ -120,10 +215,9 @@ object AgentInstructionWriteGate:
     var afterDashDash = false
     tokens.zipWithIndex.foreach { case (t, idx) =>
       if !capturing then
-        capturing =
-          t == "sed" && tokens.drop(idx + 1).exists(isSedInPlaceFlag) ||
-            t == "git" && tokens.lift(idx + 1).exists(GitWriteSubcommands.contains) ||
-            WriteVerbTokens.contains(t)
+        capturing = t == "sed" && tokens.drop(idx + 1).exists(isSedInPlaceFlag) ||
+          t == "git" && tokens.lift(idx + 1).exists(GitWriteSubcommands.contains) ||
+          WriteVerbTokens.contains(t)
       else if t == "--" then afterDashDash = true
       else if !afterDashDash && t.startsWith("-") then () // flag / flag 值噪音
       else if t.startsWith("<") then () // heredoc 算子残片
@@ -203,8 +297,7 @@ object AgentInstructionWriteGate:
   /** 剥对称的成对引号（`'…'` / `"…"`）；用于重定向目标词。 */
   private def unquote(token: String): String =
     var t = if token == null then "" else token.trim
-    while t.length >= 2 && (t.head == '\'' || t.head == '"') && t.last == t.head do
-      t = t.substring(1, t.length - 1)
+    while t.length >= 2 && (t.head == '\'' || t.head == '"') && t.last == t.head do t = t.substring(1, t.length - 1)
     t
 
   /** `KEY=VALUE` 的值半边（`dd of=AGENTS.md` 一类）。 */

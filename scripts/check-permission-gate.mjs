@@ -33,13 +33,27 @@ export function readOnlyWhitelist(source) {
 
 // A definition block: a `def` at two-space indent, ending at the next one. Scala 3
 // indentation syntax makes brace matching unusable, so blocks are split by header.
+// Multi-line parameter lists (scalafmt) are folded onto the header line so the
+// downstream `(command: String` regex sees one line.
 export function defBlocks(source) {
   const lines = source.split('\n');
   const heads = lines.flatMap((line, i) => (/^ {2}(?:private\s+)?def\s+\w+/.test(line) ? [i] : []));
-  return heads.map((start, n) => ({
-    header: lines[start].trim(),
-    body: lines.slice(start, n + 1 < heads.length ? heads[n + 1] : lines.length).join('\n'),
-  }));
+  return heads.map((start, n) => {
+    const end = n + 1 < heads.length ? heads[n + 1] : lines.length;
+    let headerEnd = start;
+    let paren = 0;
+    for (let i = start; i < Math.min(end, start + 20); i++) {
+      for (const ch of lines[i]) {
+        if (ch === '(') paren++;
+        else if (ch === ')') paren--;
+      }
+      headerEnd = i;
+      if (paren <= 0) break;
+    }
+    const header = lines.slice(start, headerEnd + 1).join(' ').replace(/\s+/g, ' ').trim();
+    const body = lines.slice(start, end).join('\n');
+    return { header, body };
+  });
 }
 
 // The invariants are about code: strip block comments and whole-line comments so a
