@@ -24,8 +24,12 @@ object ProxyResolver:
   /** 注册表/外部源的读取缝：变量名 → 原始值。生产 = `reg query`；spec = 注入桩。 */
   type RegistryQuery = String => Option[String]
 
-  /** 显式配置键（作者令示例名 `neblink.relay.proxyUrl`）。 */
-  val ConfigKey: String = "neblink.relay.proxyUrl"
+  /**
+   * 显式配置键（裁定 2026-12-01 验收更名：同族现有键都带 `nebflow.` 前缀——
+   * `nebflow.neblink.directConnect` / `nebflow.neblink.proxyFallback` / 本层总闸
+   * `nebflow.net.proxyFallback.enabled`）。未上线，不留旧键别名。
+   */
+  val ConfigKey: String = "nebflow.neblink.relay.proxyUrl"
 
   /** 总闸（作者令「配置项可整体关闭」）。 */
   def enabled: Boolean =

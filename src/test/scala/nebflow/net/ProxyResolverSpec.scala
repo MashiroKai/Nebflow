@@ -12,6 +12,10 @@ class ProxyResolverSpec extends FunSuite:
 
   private def noRegistry: String => Option[String] = _ => None
 
+  test("显式配置键名：nebflow.neblink.relay.proxyUrl（同族 nebflow.* 前缀，裁定 2026-12-01 11:27 验收更名）") {
+    assertEquals(ProxyResolver.ConfigKey, "nebflow.neblink.relay.proxyUrl")
+  }
+
   test("解析链优先级：显式配置 > 环境变量 > 注册表；全无 ⇒ None（直连）") {
     val config = Some("http://10.0.0.1:8080")
     val env = Map("HTTPS_PROXY" -> "http://10.0.0.2:8080")
