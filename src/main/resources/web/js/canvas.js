@@ -2591,7 +2591,7 @@ export async function openWorkspaceItem(item) {
     if (tabs.has(id)) {
       if (pinned) pinTab(id);
       tabs.get(id)._lastRefreshAt = Date.now();
-      if (!item.background) setActiveTab(id);
+      if (!item.background && !item.fileContentBroadcast) setActiveTab(id);
       return;
     }
     const urlEntry = openTab(id, title || item.url, { type: 'url', pinned: !!pinned });
@@ -2634,7 +2634,7 @@ export async function openWorkspaceItem(item) {
       // 手动刷新收到错误应答（文件此刻不可读）：原内容照旧保留（F3 纪律），
       // 但点击不能无声蒸发——给可见失败反馈。后台刷新照旧静默。
       if (manual) window.__showToast?.(t('canvas.refreshFailed', { error: item.error }), 'error');
-      if (!item.background) setActiveTab(id);
+      if (!item.background && !item.fileContentBroadcast) setActiveTab(id);
       settleFileRefresh(tabs.get(id));
       return;
     }
@@ -2643,7 +2643,7 @@ export async function openWorkspaceItem(item) {
     if (!entry) return;
     renderFilePlaceholder(entry.paneEl, item.error, absPath || id);
     entry._lastRefreshAt = Date.now();
-    if (!item.background) setActiveTab(id);
+    if (!item.background && !item.fileContentBroadcast) setActiveTab(id);
     return;
   }
 
@@ -2791,8 +2791,11 @@ export async function openWorkspaceItem(item) {
       }
     }
     // Background refresh responses must not steal activation — the user may
-    // have clicked another tab while the request was in flight.
-    if (!item.background) setActiveTab(id);
+    // have clicked another tab while the request was in flight. Broadcast
+    // frames (他端写穿广播，explorer.js fileContentBroadcast 透传：本端无在飞
+    // readFile 时 isManagedKey 闸放行) same rule — 2026-12-01 C2 实证无在飞腿
+    // 的广播帧会经此处把激活抢走。
+    if (!item.background && !item.fileContentBroadcast) setActiveTab(id);
     // #303 C3: reference jump to an already-open tab — scroll the live viewer
     // (pdf.js exposes pane._scrollToPage) instead of re-rendering.
     const pgExisting = anchor && anchor.pageStart;
@@ -7390,7 +7393,10 @@ function applyLiveTabsFrame(data) {
       // 远端帧仍照常补开/摘除页签（reconcile/suppressTombstonedTabs）——
       // 列表收敛归收敛，激活归用户。摘除的恰是激活签时，邻位接管保留
       //（下方 removed>0 分支）：内容被远端关掉 ≠ 激活被抢，语义同本地 closeTab。
-      const want = localIntent && tabs.has(localIntent.id) ? localIntent.id : null;
+      const want = localIntent && (Date.now() - localIntent.at < 10000) && tabs.has(localIntent.id) ? localIntent.id : null;
+      if (localIntent && Date.now() - localIntent.at >= 10000 && pendingLocalActivation === localIntent) {
+        pendingLocalActivation = null;
+      }
       if (want && tabs.has(want) && activeTabId !== want) setActiveTab(want);
     });
   } finally {
