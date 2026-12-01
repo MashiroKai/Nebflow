@@ -328,6 +328,11 @@ const GLOBAL_MSG_TYPES = new Set([
   // ——否则 :485-494 会把无 sessionId 的非 GLOBAL 帧当会话内事件 ⇒ setActiveView(primary)，
   // 把用户正在看的会话/面板视图抢走。
   'projectCreated', 'projectArchived', 'projectUnmounted', 'projectRemounted', 'projectDescriptionUpdated', 'workspaceLedgerUpdated', 'delegateFreezeDigest', 'delegateWakeResult',
+  // frozen-auto-wake 批（2026-12-01）：「唤醒全部（模型不可用）」批量回执
+  // delegateWakeAllResult {ok,queued,message}（WsSessionChatHandlers.handleDelegateWakeAll）
+  // ——无 sessionId 的弹窗私有请求-响应，必须 GLOBAL（否则把无 sessionId 的非 GLOBAL
+  // 帧当会话内事件 ⇒ 抢走当前视图，同上 delegateWakeResult 的理由）。
+  'delegateWakeAllResult',
   // 应用内工作区浏览器（workspace-picker Route C 兜底）响应帧：无 sessionId 的
   // 弹窗私有请求-响应。必须 GLOBAL——无 sessionId 时 GLOBAL 保视图不换（:457 语义），
   // TERMINAL 会把 activeView 换成 primary。

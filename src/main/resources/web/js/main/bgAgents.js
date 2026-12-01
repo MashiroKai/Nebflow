@@ -56,6 +56,8 @@ import {
   freezeReasonLabelKey,
   delegateFreezeWire,
   delegateFreezeIsInfra,
+  delegateFreezeCodeOf,
+  storeFreezeInfoOf,
 } from '../freezeState.js';
 
 // --- Multi-agent events ---
@@ -582,7 +584,9 @@ function bgDelegateBadgeWord(execMode) {
 }
 
 /** Store 子条目状态 → 面板行状态（SubAgentTask 值域 running|completed|failed|restarting；
- *  未知归 active 保守侧——不臆造终态）。 */
+ *  未知归 active 保守侧——不臆造终态）。
+ *  frozen-auto-wake 批（2026-12-01）：`frozen` 不再折成 active——冻结 = 就地停住等
+ *  唤醒，画成「进行中」正是作者报障的面（刷新/重启后冻结行无徽标无唤醒钮）。 */
 function bgStoreChildState(status) {
   if (status === 'completed') return 'done';
   if (status === 'cancelled') return 'cancelled';
@@ -590,6 +594,7 @@ function bgStoreChildState(status) {
   // 模型粒度批（作者令 2026-11-06 20:36）：重启/崩溃中断 = 待手动恢复（后端零通知、
   // 不自动恢复；`pending-recovery` 由 SubAgentStartupRecovery 标记）——不是进行中。
   if (status === 'pending-recovery') return 'pending-recovery';
+  if (status === 'frozen') return 'frozen';
   return 'active';
 }
 
@@ -841,6 +846,11 @@ function bgScopeStoreChildren(sid) {
 function bgScopeStoreInfo(child, parentSid) {
   const c = child && typeof child === 'object' ? child : {};
   const status = String(c.status || '');
+  // frozen-auto-wake 批（2026-12-01）：冻结读数单点（storeFreezeInfoOf）——冻结行带出
+  // frozen/frozenReason/frozenDetail（此前一揽子 frozen:false 把 durable store 的冻结行
+  // 折成「进行中」，冻结徽标与唤醒入口整体消失——作者报障的正脸）；非冻结行维持原
+  // 一揽子清位（executionStatus 在场时）。
+  const freezeInfo = storeFreezeInfoOf(c);
   return {
     // 陈旧面板行批（2026-11-18）：durable store 的 `pending-recovery`（SubAgentStartupRecovery
     // 标记的重启打断行）**原样带出**给状态机——旧实现在此把它折进 'Processing'（见下
@@ -859,7 +869,11 @@ function bgScopeStoreInfo(child, parentSid) {
     kind: String(c.source || ''),
     status: status === 'failed' || c.incomplete ? 'Error' : (status === 'completed' || status === 'cancelled') ? 'Idle' : 'Processing',
     done: !c.incomplete && (status === 'completed' || status === 'cancelled'),
-    ...(c.executionStatus ? { frozen: false, freeze: null, waiting: null, stuck: null } : {}),
+    ...(freezeInfo
+      // frozen-auto-wake 批：冻结行带出冻结读数（frozen + 线值 + 详情）——行状态机
+      // （isFrozenFamily）与唤醒钮判据（delegateFreezeWire）据此复原冻结语义。
+      ? { frozen: true, frozenReason: freezeInfo.reasonWire, frozenDetail: freezeInfo.detail }
+      : c.executionStatus ? { frozen: false, freeze: null, waiting: null, stuck: null } : {}),
     executionStatus: String(c.executionStatus || ''),
     terminalReason: String(c.terminalReason || ''),
     currentTool: c.activityLabel || c.executionStatus || null,
@@ -2428,12 +2442,20 @@ export function bgTaskRowHtml(id, info, opts = {}) {
           : (why
             ? t('subagents.frozenAwaitingYou', { reason: why })
             : t('subagents.frozenAwaitingYouNoReason'));
+        // frozen-auto-wake 批（2026-12-01）：model-unavailable 的人话提示**上屏**（不是
+        // 只藏 tooltip）——「切换模型后会自动重试，或点唤醒」。复用 .bg-task-sub 的
+        // muted 样式（零新 CSS），同一 L3 行内紧跟徽标。
+        const muHint = (!infra && delegateFreezeCodeOf(dwire) === 'model-unavailable')
+          ? t('subagents.frozenModelHint')
+          : '';
+        if (muHint) tip.push(muHint);
         // Diagnostic text is appended to the existing status label; no style or layout changes.
         const labelWithDetail = label + diagnostic;
         return '<span class="bg-task-frozen" role="status" title="' + escapeHtml(tip.join('\n')) + '">'
           + statusIcon('snowflake', 11, 'st-warn')
           + escapeHtml(labelWithDetail)
           + '</span>'
+          + (muHint ? '<span class="bg-task-sub">' + escapeHtml(muHint) + '</span>' : '')
           + (wakeableOf(info) ? '<button class="bg-task-wake" type="button" data-bg-wake="'
           + escapeHtml(String((info && info.sessionId) || '').replace(/^team-/, ''))
           + '" title="' + escapeHtml(t('subagents.wakeTip')) + '">'
@@ -2606,8 +2628,16 @@ function bgStoreChildHtml(child, agentflowKey, opts = {}) {
   // **逐个恢复**按钮（REST POST /api/delegates/restore，body {taskId}）——作者令
   // 「粒度可以是逐个点击」；点击不冒泡（行体点击仍是开详情）。
   const pendingRecovery = state === 'pending-recovery';
+  // frozen-auto-wake 批（2026-12-01）：冻结行 = 原因短名词 + 人话提示 + 唤醒钮
+  // （数据源 = storeFreezeInfoOf；词与 live 冻结行同一张表，不新增第三套提示体系；
+  // 唤醒钮走既有 listEl 的 [data-bg-wake] 绑定 → WS delegateWake，零新接线）。
+  const freezeInfo = state === 'frozen' ? storeFreezeInfoOf(c) : null;
   const statusLabel = pendingRecovery
     ? t('delegate.pendingRecovery')
+    : state === 'frozen'
+      ? (freezeInfo && freezeInfo.reasonCode === 'model-unavailable'
+        ? t('subagents.frozenReasonModel')
+        : t('subagents.status.frozen'))
     : state === 'cancelled' ? t('flowmap.st.cancelled')
     : t('subagents.status.' + (state === 'active' ? 'running' : state));
   // 行级圆钮批（作者令 2026-11-26 17:09）：store 子行同款——恢复搬进行右槽（零文字
@@ -2639,12 +2669,20 @@ function bgStoreChildHtml(child, agentflowKey, opts = {}) {
   // (muted line after the summary; empty-run gets warn tone — an empty run no longer
   // reads as a clean completion).
   const diagPart = bgTaskDiagHtml(c.diagnostic);
-  const line3Part = (taskSummary || diagPart)
+  // frozen-auto-wake 批：冻结行的人话提示 + 唤醒钮（与 live 冻结行同词同缝——
+  // 「切换模型后会自动重试，或点唤醒」；按钮 = 既有 [data-bg-wake] 列表绑定）。
+  const freezeHintPart = freezeInfo
+    ? '<span class="bg-task-sub">' + escapeHtml(t('subagents.frozenModelHint')) + '</span>'
+      + '<button class="bg-task-wake" type="button" data-bg-wake="' + escapeHtml(sid)
+      + '" title="' + escapeHtml(t('subagents.wakeTip')) + '">' + escapeHtml(t('subagents.wake')) + '</button>'
+    : '';
+  const line3Part = (taskSummary || diagPart || freezeHintPart)
     ? '<div class="bg-task-line bg-task-row-line3 bg-task-subline">'
       + (taskSummary
         ? '<span class="bg-task-sub" title="' + escapeHtml(desc) + '">' + escapeHtml(taskSummary) + '</span>'
         : '')
       + diagPart
+      + freezeHintPart
       + '</div>'
     : '';
   return '<div class="bg-task-row bg-task-row-child" data-bg-row-level="child" data-bg-agentflow="' + escapeHtml(String(agentflowKey || '')) + '"' + bgDepthAttrs(opts.depth) + bgCollapseAttrs(childCount, collapsedNow) + ' role="listitem" tabindex="0" data-child-session="' + escapeHtml(sid) + '">' +
@@ -2722,6 +2760,29 @@ function countPendingRecovery(model) {
   for (const g of (model.groups || [])) {
     for (const c of (g.children || [])) {
       if (c.type === 'store' && String((c.child && c.child.status) || '') === 'pending-recovery') n += 1;
+    }
+  }
+  return n;
+}
+
+/** frozen-auto-wake 批（2026-12-01）：model-unavailable 冻结行计数——「唤醒全部
+ *  （模型不可用）」按钮的显隐单点。live 行（entries）与 store 子行（groups）同扫：
+ *  live 判据 = isFrozenFamily + delegateFreezeWire 归一（实时帧裸码 / 快照
+ *  `delegate-frozen:*` 两形态都认）后裸码 === 'model-unavailable'；store 判据 =
+ *  storeFreezeInfoOf（status='frozen' ∪ 诊断 `[frozen:<code>]`）的 reasonCode。
+ *  其它冻结原因（infra/未知）不入此计数——批量唤醒只打「配置失效」这一族。 */
+function countModelUnavailableFrozen(model) {
+  let n = 0;
+  for (const [, info] of (model.entries || [])) {
+    if (!info || !isFrozenFamily(info)) continue;
+    const code = delegateFreezeCodeOf(delegateFreezeWire(info) || info.frozenReason || '');
+    if (code === 'model-unavailable') n += 1;
+  }
+  for (const g of (model.groups || [])) {
+    for (const c of (g.children || [])) {
+      if (c.type !== 'store') continue;
+      const fi = storeFreezeInfoOf(c.child);
+      if (fi && fi.reasonCode === 'model-unavailable') n += 1;
     }
   }
   return n;
@@ -2924,6 +2985,22 @@ export function renderBgAgentDropdown() {
   // 稳定并列序；计数（model.total）与行数自此由同一份行集派生。
   const { groups } = model;
   const htmlParts = [];
+  // frozen-auto-wake 批（2026-12-01）：「唤醒全部（模型不可用）」批量条**直出列表流
+  // 首行**。为什么不在头部：合并面板批（bgMergedPanel）只把 ghost（#bgagent-dropdown）
+  // 的列表收编进可见载体，ghost **头部**（renderBgAgentDropdown 的权威写点）整体滞留
+  // 在 display:none 容器——头部挂点在合并形态下不可见（线上「一键全部恢复」同此既有
+  // 缺口，本批不动它）。列表 = 可见面单点，直出零搬移零 observer。计数判据见
+  // [[countModelUnavailableFrozen]]；锚 data-bg-wake-all → WS delegateWakeAll（绑定在
+  // 行事件区），词族 delegate.wakeAllModelUnavailable。component-contract R5：词走
+  // escapeHtml 文本，图形走唯一发点 nfIconHtml，均不经 mdHtmlGate。
+  const muFrozenCount = countModelUnavailableFrozen(model);
+  if (muFrozenCount > 0) {
+    const wakeAllWord = t('delegate.wakeAllModelUnavailable');
+    htmlParts.push('<div class="bg-wakeall-bar"><button type="button" class="bg-task-wake bg-restore-all nf-ic-labeled" data-bg-wake-all="" data-nf-ic="restore" title="'
+      + escapeHtml(wakeAllWord) + '">'
+      + nfIconHtml('restore', 12)
+      + escapeHtml(wakeAllWord) + '</button></div>');
+  }
   // 链子行信息表（作用域桶行不在主桶 bgAgents——点击详情经此表解析，同 store 子行
   // 的 storeChildBySid 形制）。
   const chainBySid = new Map();
@@ -3228,6 +3305,19 @@ export function renderBgAgentDropdown() {
         }).catch(() => {});
         renderBgAgentDropdown();
       }).catch(() => {});
+    });
+  }
+  // frozen-auto-wake 批（2026-12-01）：「唤醒全部（模型不可用）」直出条绑定——批量条
+  // 直出在**列表流首行**（listEl 在可见合并面板的收编子树内；ghost 头部挂点被合并
+  // 面板批滞留在 display:none 容器，见 countModelUnavailableFrozen 注）。锚不变
+  // （data-bg-wake-all → WS delegateWakeAll）；e.stopPropagation 与行内唤醒钮同款
+  //（防误触行体点击语义），disabled 防连点，按钮随下一轮列表重渲重建。
+  const wakeAllBtn = listEl ? listEl.querySelector('[data-bg-wake-all]') : null;
+  if (wakeAllBtn) {
+    wakeAllBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      wakeAllBtn.disabled = true;
+      sendWs({ type: 'delegateWakeAll' });
     });
   }
 

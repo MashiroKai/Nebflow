@@ -241,6 +241,7 @@ export function freezeReasonLabelKey(wire) {
   if (w.startsWith('delegate-frozen')) {
     const code = w.replace(/^delegate-frozen:?/, '').replace(/\[.*$/, '');
     if (code === 'llm-failure') return 'subagents.frozenReasonLlm';
+    if (code === 'model-unavailable') return 'subagents.frozenReasonModel';
     if (code === 'tool-failure') return 'subagents.frozenReasonTool';
     if (code === 'engine-fault') return 'subagents.frozenReasonEngine';
     if (code === 'cancelled-by-quota') return 'subagents.frozenReasonQuota';
@@ -271,8 +272,10 @@ export function freezeNeedsHuman(info) {
 // 线值（`delegate-frozen:llm-failure`），两种形态归一后才能与后端 `FreezeDisplay`
 // 同一张表判读。
 
-/** delegate 错误冻结的四个原因码（与后端 `DelegateFreeze.Reason` 逐字同集）。 */
-const DELEGATE_CODES = ['llm-failure', 'tool-failure', 'engine-fault', 'cancelled-by-quota'];
+/** delegate 错误冻结的原因码（与后端 `DelegateFreeze.Reason` 逐字同集；
+ *  frozen-auto-wake 批 2026-12-01 补 `model-unavailable`——此前裸码帧归一不认它，
+ *  徽标短名词条也因此缺席）。 */
+const DELEGATE_CODES = ['llm-failure', 'model-unavailable', 'tool-failure', 'engine-fault', 'cancelled-by-quota'];
 
 /** provider 故障族（基础设施故障）原因码（与后端 `FreezeDisplay.InfraReasonCodes` 同集）。 */
 const INFRA_CODES = ['llm-failure', 'cancelled-by-quota'];
@@ -299,4 +302,46 @@ export function delegateFreezeIsInfra(info) {
   const w = delegateFreezeWire(info);
   if (!w) return false;
   return INFRA_CODES.includes(w.replace(/^delegate-frozen:?/, '').replace(/\[.*$/, ''));
+}
+
+// ═══ frozen-auto-wake 批（2026-12-01）═════════════════════════════════════════
+// 配置变更自动唤醒 + 面板唤醒钮的呈现面单点。本批要回答两件事：
+//  ① 「模型不可用（配置失效）」冻结行的原因短名与人话提示（后端 FreezeDisplay 对
+//     model-unavailable 判 needsHuman=true / wakeable=true，面板必须把它读出来）；
+//  ② store 台账行的冻结读数——durable store 行（SubAgentTask 投影）只带
+//     `status='frozen'` + `diagnostic='[frozen:<code>] …'`，此前被折成「进行中」，
+//     冻结徽标与唤醒入口整体消失（作者 2026-12-01 报障的正脸）。这里给出唯一映射。
+
+/** 裸原因码提取（`delegate-frozen:<code>[…]` / 裸 `<code>` / 带 `frozen:` 前缀的
+ *  诊断形态都认；非本族 = 空串）。 */
+export function delegateFreezeCodeOf(wire) {
+  let w = String(wire || '').trim();
+  if (!w) return '';
+  if (w.startsWith('[')) w = w.replace(/^\[frozen:/, '').replace(/\].*$/, ''); // 诊断形态 `[frozen:model-unavailable] …`
+  w = w.replace(/^delegate-frozen:?/, '').replace(/\[.*$/, '');
+  return DELEGATE_CODES.includes(w) ? w : '';
+}
+
+/**
+ * store 台账行（`/api/subagent-tasks` 投影：`{status, diagnostic}`）→ 冻结读数。
+ * `status='frozen'`（或诊断带 `[frozen:<code>]`）⇒ `{frozen, wakeable, reasonWire,
+ * reasonCode, detail}`；非冻结 = null（调用方按原样渲染）。
+ * `wakeable` 恒 true：冻结 = 就地停住等唤醒，唤醒腿（幂等 UserInput / 同 id 复活）
+ * 对整族 delegate 错误冻结都合法；分类措辞由 reasonCode 决定（model-unavailable 走
+ * 「切换模型后会自动重试，或点唤醒」的人话提示）。
+ * @param {any} child store 行对象
+ */
+export function storeFreezeInfoOf(child) {
+  const c = child && typeof child === 'object' ? child : {};
+  const diag = String(c.diagnostic || '');
+  const code = delegateFreezeCodeOf(diag) || (String(c.status || '') === 'frozen' ? 'unknown' : '');
+  if (String(c.status || '') !== 'frozen' && !code) return null;
+  const bare = diag.replace(/^\[frozen:[^\]]*\]\s*/, '').trim();
+  return {
+    frozen: true,
+    wakeable: true,
+    reasonWire: 'delegate-frozen:' + (code || 'unknown'),
+    reasonCode: code,
+    detail: bare.slice(0, 200),
+  };
 }

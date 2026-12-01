@@ -989,6 +989,11 @@ export default {
   // 原因码 + 自动续跑次数 + 唤醒入口。
   'subagents.frozenAwaitingYou': '已冻结 · {reason}（待你处理）',
   'subagents.frozenAwaitingYouNoReason': '已冻结 · 待你处理',
+  // frozen-auto-wake 批（2026-12-01）：model-unavailable 的原因短名 + 人话提示——
+  // 提示词在冻结行 L3 上屏（不只藏 tooltip）：配置修好后自动重试（FrozenAutoWake
+  // 指纹轮询），或手动点「唤醒」。
+  'subagents.frozenReasonModel': '模型不可用（配置失效）',
+  'subagents.frozenModelHint': '切换模型后会自动重试，或点「唤醒」',
   // 修复批 2026-11-06（作者原话「llm 不稳定 不需要向上通知…原地等待恢复就行」）：
   // 可恢复冻结（llm-failure / 额度）**不再是你的待办**——词从「待你处理」改成
   // 「等待恢复中」，与真失败（tool-failure / engine-fault）在视觉与文案上分开。
@@ -2214,6 +2219,12 @@ export default {
   'delegate.restoreAll': '一键全部恢复',
   'delegate.restoreDone': '已恢复 {count} 个会话',
   'delegate.restoreFailed': '恢复失败：{error}',
+  // frozen-auto-wake 批（2026-12-01）：「唤醒全部（模型不可用）」批量钮词族——
+  // 走 WS delegateWakeAll（后端 FrozenAutoWake.wakeAllNow：全量入同一错峰队列，
+  // 2s/个逐个唤醒）；批量回执 = delegateWakeAllResult{ok,queued,message}。
+  'delegate.wakeAllModelUnavailable': '唤醒全部（模型不可用）',
+  'delegate.wakeAllQueued': '已排队 {count} 个（模型不可用），按 2 秒错峰逐个唤醒',
+  'delegate.wakeAllNone': '没有可唤醒的会话（当前没有模型不可用的冻结行）',
   'delegate.modelSwitch': '切换模型',
   'delegate.modelFollowSlot': '跟随类别（默认）',
   'delegate.externalModelFuture': '该执行器后续新派发的模型（不影响当前会话）',

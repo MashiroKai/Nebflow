@@ -366,6 +366,14 @@
   overflow-x: hidden;
   overflow-y: hidden;
 }
+/* frozen-auto-wake 批（2026-12-01）：「唤醒全部（模型不可用）」批量条——直出列表流
+   首行（bgAgents.js）。合并面板把 ghost 头部滞留在 display:none 容器（既有呈现缺口），
+   头部挂点在合并形态下不可见；列表流 = 可见面单点。条内按钮复用 bg-restore-all 同族
+   样式，条本身零装饰（只给内距 + 底 hairline，与列表排版语言对齐）。 */
+.bg-wakeall-bar {
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-bottom: var(--ds-border-width) solid var(--ds-border-hairline);
+}
 .bg-dropdown-header { flex: none; }
 /* 分组签（子智能体节题；= bg-dropdown-header 同族小写字号语言）。
    空节整签隐藏（bgMergedPanel.js MutationObserver 置 hidden）。 */

@@ -1306,6 +1306,55 @@ object Defaults:
   def DelegateFreezeAutoResumeForceAfterMs: Long =
     sys.props.getOrElse("nebflow.delegate.freeze.autoResumeForceAfterMs", (10L * 60 * 1000).toString).toLong
 
+  // ── frozen-auto-wake 批（2026-12-01）：配置变更自动唤醒 model-unavailable 冻结会话
+  //    的参数面（全部现读 prop，spec 可即时翻转边界）────────────────────────────
+  //
+  // 背景（作者 2026-12-01 报障）：引擎对 `model-unavailable` 冻结**不自动重试**（设计
+  // 如此——配置失效重试不会自己好，`automaticRecoveryAllowed` 只放行临时族），于是
+  // 「配置修好了也没人唤醒」：作者两次改槽位 model.preferred 后，冻结批一个都没自动
+  // 恢复，全靠派发席手动 Mail 逐个唤醒（15+）。本组参数面 = `FrozenAutoWake` 的
+  // 错峰/防抖/上限旋钮（Spider 裁定默认值，作者可按 prop 覆写）。
+
+  /**
+   * **配置变更自动唤醒总闸**（缺省 **true**）：任一槽位 agent.json 内容变化 / 提供方
+   * 条目增删改或启停 / 提供方凭据更新（三者合成一个配置指纹）且指纹与冻结时不同 ⇒
+   * 自动唤醒因 `model-unavailable` 冻结的会话（同一会话对同一次配置变更只唤一次；
+   * 其它冻结原因一律不动）。关：回到纯手动唤醒形态。prop
+   * `nebflow.delegate.freeze.autoWake.enabled`。
+   */
+  def FrozenAutoWakeEnabled: Boolean =
+    sys.props.getOrElse("nebflow.delegate.freeze.autoWake.enabled", "true").toBoolean
+
+  /**
+   * 错峰间隔（ms，缺省 2 秒）：唤醒队列相邻两个会话之间至少隔本间隔（中转
+   * sub.lrical.com 并发能力差，>4 并发易失败——自动唤醒必须串行错峰）。
+   * prop `nebflow.delegate.freeze.autoWake.minIntervalMs`。
+   */
+  def FrozenAutoWakeMinIntervalMs: Long =
+    sys.props.getOrElse("nebflow.delegate.freeze.autoWake.minIntervalMs", "2000").toLong
+
+  /**
+   * 单次配置变更事件最多唤醒数（缺省 50）：超出部分留待下一次配置变更或人工批量钮，
+   * 不无限排山。prop `nebflow.delegate.freeze.autoWake.maxPerEvent`。
+   */
+  def FrozenAutoWakeMaxPerEvent: Int =
+    sys.props.getOrElse("nebflow.delegate.freeze.autoWake.maxPerEvent", "50").toInt
+
+  /**
+   * 同一会话两次唤醒尝试的最短间隔（ms，缺省 30 秒）：唤醒失败/再冻的会话不会被
+   * 30s 扫描拍连环叫醒。prop `nebflow.delegate.freeze.autoWake.sameSessionGapMs`。
+   */
+  def FrozenAutoWakeSameSessionGapMs: Long =
+    sys.props.getOrElse("nebflow.delegate.freeze.autoWake.sameSessionGapMs", (30L * 1000).toString).toLong
+
+  /**
+   * 配置变更防抖窗（ms，缺省 2 秒）：短时间内连续保存配置算**一次**事件——指纹
+   * 第一次变化起算，窗满（≥ debounceMs 且扫描拍到点）才形成事件。prop
+   * `nebflow.delegate.freeze.autoWake.debounceMs`。
+   */
+  def FrozenAutoWakeDebounceMs: Long =
+    sys.props.getOrElse("nebflow.delegate.freeze.autoWake.debounceMs", "2000").toLong
+
   // ── death-watch 误报修复批（2026-10-31 作者令「修」，根因 docs/20261031_owner-lost.md
   //    §4 修法清单 ①②③⑤⑥ 的参数面；全部现读 prop，spec 可即时翻转边界）──────────
 
