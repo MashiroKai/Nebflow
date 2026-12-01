@@ -462,10 +462,9 @@ function openProviderForm(name) {
     const existing = name ? providers[name] : null;
     showProviderModal(name || null, existing || null, async (newName, data) => {
         const ok = await spec.persist({}, { name: newName, existingName: name || '', data });
-        if (!ok) {
-          window.__showToast?.(t('settings.saveFailed'), 'error');
-          return false;
-        }
+        // cfgwrite ③：失败 toast 单点在 saveProviderWithAck（超时/拒绝分轨，带服务端原因），
+        // 这里不再叠一枚无因的「保存失败」。
+        if (!ok) return false;
         paintProviderPanel();
         return true;
       });

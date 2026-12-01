@@ -29,6 +29,31 @@ object ConfigService:
     IO.blocking(configWriteLock.lock()).flatMap { _ =>
       ioa.attempt.flatMap(r => IO.blocking(configWriteLock.unlock()) *> IO.fromEither(r))
     }
+
+  /**
+   * One-line failure rendering for the config write path (#3581 reason face,
+   * cfgwrite ③ 2026-12-01). `getMessage` alone is reason-less on Windows: a
+   * move denial surfaces as `"src -> dst"` with NO cause text (measured,
+   * provider-add-save E2E + AclMoveTest 实验④ + AclRestrictedMoveSpec R1:
+   * `getReason` = null), and a create denial is just the bare path. The
+   * exception CLASS carries the cause family (AccessDenied / NoSuchFile /
+   * FileAlreadyExists …), `getReason` carries the OS detail when the JDK has
+   * one, and `getFile` / `getOtherFile` carry the two paths. Content-free:
+   * paths and class names only, never credential values.
+   */
+  private[service] def describeWriteFailure(e: Throwable): String =
+    e match
+      case fse: java.nio.file.FileSystemException =>
+        val reason = Option(fse.getReason).map(_.trim).filter(_.nonEmpty)
+        val files =
+          (Option(fse.getFile).toList ++ Option(fse.getOtherFile).toList)
+            .filter(_.nonEmpty)
+            .mkString(" -> ")
+        val where = if files.isEmpty then "" else s" [$files]"
+        s"${fse.getClass.getSimpleName}$where${reason.map(r => s": $r").getOrElse("")}"
+      case other =>
+        Option(other.getMessage).map(_.trim).filter(_.nonEmpty)
+          .getOrElse(other.getClass.getSimpleName)
   // def (not val): dual-read resolves per access; a val would freeze the
   // first-touched dataRoot (test isolation) and skip the legacy fallback.
   private def configPath = PathUtil.configJsonReadPath(PathUtil.dataRoot)
@@ -274,7 +299,8 @@ object ConfigService:
           // 主写入的失败语义不动——仍在下方 `.attempt` 内，带原因上浮。
           ConfigSnapshot.save().handleErrorWith(e =>
             IO.delay(logger.warnSync(
-              s"Config snapshot save failed (best-effort, config save unaffected): ${e.getMessage}"
+              // cfgwrite ③：告警文本走同一原因渲染（Windows 上裸 getMessage 只有 src -> dst）
+              s"Config snapshot save failed (best-effort, config save unaffected): ${describeWriteFailure(e)}"
             ))
           ) *>
             IO
@@ -316,7 +342,11 @@ object ConfigService:
               }
               .attempt
               .flatMap {
-                case Left(e) => IO.pure(Left(e.getMessage))
+                // cfgwrite ③（#3581 原因面）：不再裸取 getMessage——Windows 上
+                // move 拒绝的 message 只有 "src -> dst"（getReason=null 实测），
+                // create 拒绝只有一段裸路径。describeWriteFailure 补类名（原因族）
+                // + getReason/getFile/getOtherFile，错误帧/400 体才有可读原因。
+                case Left(e) => IO.pure(Left(describeWriteFailure(e)))
                 case Right(_) =>
                   // 删除落地校验（provider-config-vs-runtime-mismatch 批）：
                   // 无锁的旁路写者可能与刚才这次合并交叉，把已删 provider 写回。

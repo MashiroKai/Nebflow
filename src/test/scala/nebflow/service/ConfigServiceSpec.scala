@@ -507,4 +507,25 @@ class ConfigServiceSpec extends FunSuite:
     finally os.remove(backups)
   }
 
+  // ── cfgwrite ③（#3581 原因面，2026-12-01）：写失败原因渲染 ─────────────────
+  //
+  // 缺陷形态：:309 只取 getMessage——Windows 上 move 拒绝的 message 只有
+  // "src -> dst"（getReason=null，AclRestrictedMoveSpec R1 / AclMoveTest 实验④
+  // 实测），create 拒绝只有一段裸路径 ⇒ 错误帧/400 体没有可读原因。
+  test("describeWriteFailure names the cause family and both files when getMessage is reason-less (Windows move shape)") {
+    val e = new java.nio.file.AccessDeniedException("D:\\h\\stand.json.tmp.x", "D:\\h\\stand.json", null)
+    val rendered = ConfigService.describeWriteFailure(e)
+    println(s"[cfgwrite③] reason-less move denial renders as: $rendered")
+    assert(rendered.startsWith("AccessDeniedException"), s"cause family must be named: $rendered")
+    assert(rendered.contains("stand.json.tmp.x"), s"source path must be carried: $rendered")
+    assert(rendered.contains("stand.json"), s"target path must be carried: $rendered")
+  }
+
+  test("describeWriteFailure passes a real reason through and degrades a bare message to the class name") {
+    val withReason = ConfigService.describeWriteFailure(new java.nio.file.FileSystemException("a", "b", "Access is denied"))
+    assertEquals(withReason, "FileSystemException [a -> b]: Access is denied")
+    val bare = ConfigService.describeWriteFailure(new IllegalArgumentException(""))
+    assertEquals(bare, "IllegalArgumentException", "no message ⇒ the class name is the cause family")
+  }
+
 end ConfigServiceSpec
