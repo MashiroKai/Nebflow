@@ -480,4 +480,31 @@ class ConfigServiceSpec extends FunSuite:
     assert(loaded.llm.providers.contains("z4"), "the llm providers decode normally alongside the dead jev block")
   }
 
+  // ── cfgwrite ②（2026-12-01）：写前快照失败不得连坐（best-effort）────────────
+  //
+  // 缺陷形态（provider-add-save E2E 实测）：ConfigSnapshot.save() 曾在 `.attempt`
+  // 外——快照写失败 ⇒ 异常逃逸在错误帧组装之前 ⇒ WS 客户端零应答帧（UI 15s 超时
+  // 「保存失败」无原因）、REST PATCH /api/config 500 空体。
+  //
+  // 注入口：把 backups/ 预置成普通文件 —— ConfigSnapshot.save 的
+  // `os.makeDir.all(backupDir)` 必败（FileAlreadyExistsException），而主写入路径
+  // 不碰 backups/。这是「backups 目录不可写」的确定性等形（与 icacls deny 同面）。
+  test("updateConfig survives a snapshot-save failure (cfgwrite ②: best-effort, not a cascade)") {
+    val seed = s"""{"llm":{"providers":{"glm":${validProvider("glm").noSpaces}}}}"""
+    os.write.over(PathUtil.dataRoot / nebflow.shared.Branding.configFileName, seed)
+    val backups = PathUtil.dataRoot / "backups"
+    // 同 suite 更早的用例可能已让快照腿建出真目录——注入面要的是普通文件
+    if os.exists(backups) then os.remove.all(backups)
+    os.write.over(backups, "i am a file, not a snapshot dir")
+    try
+      val incoming =
+        s"""{"llm":{"providers":{"glm":${validProvider("glm").noSpaces},"newp":${validProvider("newp").noSpaces}}}}"""
+      val result = ConfigService.updateConfig(incoming).unsafeRunSync()
+      assertEquals(result, Right(()), s"snapshot failure must not cascade the save; got $result")
+      val onDisk = os.read(PathUtil.dataRoot / nebflow.shared.Branding.configFileName)
+      assert(onDisk.contains("\"newp\""), "the save must land despite the snapshot failure")
+      assert(os.isFile(backups), "injected blocker untouched (the snapshot leg stays best-effort)")
+    finally os.remove(backups)
+  }
+
 end ConfigServiceSpec

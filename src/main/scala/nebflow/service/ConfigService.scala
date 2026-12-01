@@ -265,8 +265,18 @@ object ConfigService:
           // Renamed providers KEEP their references — only pure deletes scrub.
           val renameOlds = renames.map(_._1).toSet
           val pureDeletes = deletedProviders.filterNot(renameOlds.contains)
-          // Save snapshot before every write for crash/recovery safety
-          ConfigSnapshot.save() *>
+          // Save snapshot before every write for crash/recovery safety.
+          // cfgwrite ②（2026-12-01 E2E 实测缺陷批）：快照是崩溃恢复的糖，必须
+          // best-effort——改前 save 在 `.attempt` 外，快照写失败（Windows Modify
+          // 类目录上 tmp→final rename 被拒）⇒ 异常逃逸在错误帧组装之前 ⇒ WS 客户端
+          // 零应答帧（UI 15s 超时「保存失败」无原因）、REST PATCH /api/config 500
+          // 空体。形态 = GatewayMain.scala:550-553 同款（失败只告警，不连坐）；
+          // 主写入的失败语义不动——仍在下方 `.attempt` 内，带原因上浮。
+          ConfigSnapshot.save().handleErrorWith(e =>
+            IO.delay(logger.warnSync(
+              s"Config snapshot save failed (best-effort, config save unaffected): ${e.getMessage}"
+            ))
+          ) *>
             IO
               .blocking {
                 val merged0 = mergeConfig(existing, incoming)
