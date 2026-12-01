@@ -2451,6 +2451,17 @@ async function importFileViewers() {
       return await import('./fileViewers.js?nfretry=1');
     } catch (e2) {
       console.warn('[canvas] fileViewers chunk load failed (retry also failed):', (e1 && e1.message) || e1, '/', (e2 && e2.message) || e2);
+      // 跨升级旧壳自愈：分片与重试腿均 404 时，用 sessionStorage 防环闸（20s 冷却）
+      // 触发一次整页重载拿新壳；冷却期内仍失败才退回可读错误骨架。
+      try {
+        const lower = (/** @type {Window & { __BRAND__?: { lowerName?: string } }} */ (window).__BRAND__?.lowerName) || 'stand';
+        const key = lower + '_chunk_reload_at';
+        const last = Number(sessionStorage.getItem(key) || '0');
+        if (!last || Date.now() - last >= 20_000) {
+          sessionStorage.setItem(key, String(Date.now()));
+          location.reload();
+        }
+      } catch { /* 无 sessionStorage/location.reload 环境（单测 harness）静默降级 */ }
       return null;
     }
   }
