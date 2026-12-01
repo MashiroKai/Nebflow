@@ -11,7 +11,7 @@
         {"path": "src/test/scala/nebflow/core/tools/PopToolSpec.scala", "name": "malformed reference objects are readable shape errors (missing device / missing path / blanks)"},
         {"path": "src/test/scala/nebflow/core/tools/PopToolSpec.scala", "name": "a non-string non-object array element is refused by name (number)"},
         {"path": "src/test/scala/nebflow/core/tools/PopToolSpec.scala", "name": "a URL batched with a reference object is refused (URL rule unchanged)"},
-        {"path": "src/test/scala/nebflow/core/tools/PopToolSpec.scala", "name": "a quoted array string carrying OBJECT elements rides the §16 guard (quoted arrays parse to strings only)"}
+        {"path": "src/test/scala/nebflow/core/tools/PopToolSpec.scala", "name": "a quoted array string carrying OBJECT elements parses like a real array — self-named device reads locally (fix3617 B)"},
       ]
     },
     {
