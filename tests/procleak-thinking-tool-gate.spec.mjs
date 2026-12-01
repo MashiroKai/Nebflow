@@ -71,7 +71,7 @@ const check = (id, ok, desc, actual) => {
 async function driveFailedTurn(page, ws) {
   const push = (m) => ws.send(JSON.stringify({ sessionId: SID, ...m }));
   push({ type: 'thinking' });
-  await page.waitForSelector('#chat > .nf-workline', { timeout: 10000 });
+  await page.waitForSelector('#chat > .nf-workline', { state: 'attached', timeout: 10000 });
   push({ type: 'thinkingDelta', delta: '第一段思考内容：读取配置并核对缓存键，确认失效原因。' });
   await page.waitForSelector('#chat .row.ai.thinking-row', { state: 'attached', timeout: 10000 });
   push({ type: 'toolStart', label: 'Bash' });
