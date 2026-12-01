@@ -35,21 +35,29 @@ class RevealPathSpec extends munit.FunSuite:
   }
 
   test("argv: 路径永远是单独一个 token（文件名里的 shell 元字符只是字符）") {
-    val evil = Path.of("/tmp/a b;$(rm -rf x)`id`\"q\".md")
+    // Windows 文件系统不允许 `"` 出现在路径里（NTFS 语义而非 argv 语义）：Path.of
+    // 恒抛 InvalidPathException，与被测代码无关（合入批 2026-12-01 归因：基点既有
+    // Windows 环境红）⇒ 恶意样本在 Windows 档仅去掉引号字符，其余 shell 元字符全
+    // 保留；断言以 real.toString 为准（Windows 会把 `/` 归一成 `\`）——
+    // 「路径永远是单独一个 token」判据不受影响。
+    val evilName =
+      if sys.props("os.name").toLowerCase.contains("windows") then "/tmp/a b;$(rm -rf x)`id`q.md"
+      else "/tmp/a b;$(rm -rf x)`id`\"q\".md"
+    val evil = Path.of(evilName)
     assertEquals(
       RevealPath.argvWith("/usr/bin/open", RevealPath.Platform.MacOS, evil),
-      Some(List("/usr/bin/open", "-R", "/tmp/a b;$(rm -rf x)`id`\"q\".md"))
+      Some(List("/usr/bin/open", "-R", evil.toString))
     )
     // Windows：`/select,` 与路径分两个 token（单个 `/select,"<path>"` 会被
     // ProcessBuilder 二次加引号 ⇒ explorer 解析错位）。
     assertEquals(
       RevealPath.argvWith("explorer.exe", RevealPath.Platform.Windows, evil),
-      Some(List("explorer.exe", "/select,", "/tmp/a b;$(rm -rf x)`id`\"q\".md"))
+      Some(List("explorer.exe", "/select,", evil.toString))
     )
     // Linux：xdg-open 没有「选中」语义 ⇒ 打开父目录。
     assertEquals(
       RevealPath.argvWith("/usr/bin/xdg-open", RevealPath.Platform.Linux, evil),
-      Some(List("/usr/bin/xdg-open", "/tmp"))
+      Some(List("/usr/bin/xdg-open", evil.getParent.toString))
     )
     assertEquals(RevealPath.argvWith("/usr/bin/xdg-open", RevealPath.Platform.Linux, Path.of("/")), None)
   }
