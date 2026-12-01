@@ -101,6 +101,7 @@ class DeferredDeviceMountsSpec extends CatsEffectSuite:
       private[nebflow] def httpBackend: sttp.client4.SyncBackend = throw boom
       def relayTunnelOpt: Option[RelayTunnelPort] = None
       def presenceServiceOpt: Option[PresenceServicePort] = None
+      def syncIntervalSec: IO[Int] = IO.pure(45) // rosterflag 批 A1 端口成员：stub 与谓词无关，给中性窗口（合入批补齐 mergepres 在 feat/base 侧新增的端口面）
     end new
   end rosterNeblink
 
