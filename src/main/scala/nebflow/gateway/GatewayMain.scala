@@ -1986,7 +1986,12 @@ object GatewayMain extends IOApp:
                                             nebflow.core.delegate.DeviceDelegate
                                               .drainOutbox(sharedResources)
                                               .void
-                                          )
+                                          ),
+                                          // 备腿种子（第 2 阶段条目 2）：relay 腿经统一网络层拿
+                                          // 连接（直连优先，连败 2 次→代理备腿，冷却后回直连）。
+                                          // 代理来源链在层内：neblink.relay.proxyUrl → 环境变量
+                                          // → Windows 注册表（总闸 nebflow.net.proxyFallback.enabled）。
+                                          netLayer = Some(nebflow.net.NetLayer.production)
                                         )(dispatcher)
                                         neblinkService.setRelayTunnel(relayTunnel)
                                         // Baseline refresh (spec §5.2 startup entry): conversations +

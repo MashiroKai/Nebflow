@@ -1948,6 +1948,7 @@ class NeblinkClient(
         else builder.GET()
         val request = builder.build()
         val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
+        NeblinkClient.noteTransportRecovered(url) // 条目 5：有应答 = 传输面活着（只加日志）
         if response.statusCode() >= 200 && response.statusCode() < 300 then Right(response.body())
         else Left(s"HTTP ${response.statusCode()}: ${response.body()}")
       catch
@@ -2047,6 +2048,11 @@ object NeblinkClient:
    * Called from inside `sendRequestTimed`'s catch — sync logger on purpose
    * (we are already on `IO.blocking`). Never throws: the instrument must not
    * be able to change the request outcome.
+   *
+   * 条目 5（2026-12-01 relay-exec 观测面，只加日志）：桶同时落一条
+   * `conn-event layer=link-server dir=out event=retry reason=<bucket>`（经注入
+   * sink → ConnectionEventLog；重复风暴由其 60s 窗聚合承担）。注意 `503 no_tunnel`
+   * 这类**应用层**响应不进桶——有 HTTP 应答 = 传输面没死，桶面只收传输类失败。
    */
   private[neblink] def noteOutboundFailure(e: Exception, method: String, url: String, logger: NebflowLogger): Unit =
     try
@@ -2054,6 +2060,12 @@ object NeblinkClient:
       val count = outboundFailureCounts
         .computeIfAbsent(bucket, _ => new java.util.concurrent.atomic.AtomicLong(0L))
         .incrementAndGet()
+      lastOutboundFailureAtMs = System.currentTimeMillis()
+      connEventSink(
+        nebflow.shared.ConnectionEvent(
+          "link-server", "out", hostShapeOf(url), "-", -1, "retry", bucket, pathShapeOf(url), -1L, -1L
+        )
+      )
       // Single self-contained line (the 1-arg `warnSync`) so all fields form one
       // greppable token stream for the judge-red greps. Style choice, not a
       // workaround: the kv overload renders its pairs fine (probe-measured —
@@ -2064,6 +2076,49 @@ object NeblinkClient:
           s" errorClass=${e.getClass.getSimpleName} error=${scrub(Option(e.getMessage).getOrElse(e.toString))}"
       )
     catch case _: Throwable => ()
+
+  /**
+   * 传输面恢复行（条目 5，只加日志）：一次**有 HTTP 应答**的成功（任意状态码 =
+   * 传输面活着）之后，若此前 60s 内真有过传输类失败 ⇒ 落一条
+   * `conn-event layer=link-server event=up reason=transport-recovered`。间隔超窗
+   * ⇒ 不发（陈旧恢复不刷屏）；与失败行同走注入 sink。
+   */
+  private[neblink] def noteTransportRecovered(url: String): Unit =
+    try
+      val last = lastOutboundFailureAtMs
+      if last > 0L then
+        lastOutboundFailureAtMs = 0L
+        val now = System.currentTimeMillis()
+        if now - last < TransportRecoveredWindowMs then
+          connEventSink(
+            nebflow.shared.ConnectionEvent(
+              "link-server", "out", hostShapeOf(url), "-", -1, "up", "transport-recovered", "", 0L, -1L
+            )
+          )
+    catch case _: Throwable => ()
+
+  /** 传输失败→恢复行的观察窗（60s：与 ConnectionEventLog 风暴窗同量级）。 */
+  private[neblink] val TransportRecoveredWindowMs: Long = 60_000L
+
+  @volatile private var lastOutboundFailureAtMs: Long = 0L
+
+  /** conn-event 出口缝（默认 = ConnectionEventLog 单例；spec 注入记录桩保证确定性）。 */
+  @volatile private var connEventSink: nebflow.shared.ConnectionEvent => Unit =
+    e => nebflow.shared.ConnectionEventLog.current.logEvent(e)
+
+  private[neblink] def setConnEventSink(s: nebflow.shared.ConnectionEvent => Unit): Unit = connEventSink = s
+  private[neblink] def resetConnEventSink(): Unit = connEventSink = e => nebflow.shared.ConnectionEventLog.current.logEvent(e)
+
+  /** spec 缝：把「上次传输失败时刻」拨老（验证恢复行的超窗不发臂）。 */
+  private[neblink] def ageLastOutboundFailureForSpec(ageMs: Long): Unit =
+    lastOutboundFailureAtMs = math.max(0L, lastOutboundFailureAtMs - ageMs)
+
+  /** URL 的 host（conn-event 的 peer 字段标准词汇；解析失败 ⇒ "-"）。 */
+  private def hostShapeOf(url: String): String =
+    try
+      val u = URI.create(url)
+      Option(u.getHost).filter(_.nonEmpty).getOrElse("-")
+    catch case _: Throwable => "-"
 
   /** Per-bucket totals since JVM start (observation seam). */
   private[neblink] def outboundFailureSnapshot: Map[String, Long] =

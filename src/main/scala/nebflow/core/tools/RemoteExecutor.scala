@@ -293,6 +293,18 @@ class RemoteExecutor(
    */
   private val bgWaitFibers = Ref.unsafe[IO, Map[String, Fiber[IO, Throwable, Unit]]](Map.empty)
 
+  /**
+   * 在线证据打断装配（第 2 阶段条目 1，作者裁定 2026-12-01）：本实例承担
+   * [[P2pReachability]] 打断的**探测臂**——presence 入站帧 / relay 命令成功回包 /
+   * 名册在线翻转三处证据点清掉负缓存后，由这里主动付一次有界探测（胜则写路径记忆，
+   * 负则重建负证据，各一行日志）。fire-and-forget：证据通路绝不给调用方加延迟；
+   * 探测臂错误吞掉（证据通路不能反噬）。
+   */
+  P2pReachability.registerInterruptHandler { deviceId =>
+    dispatcher.unsafeRunAndForget(runOnlineEvidenceInterruptProbe(deviceId).handleErrorWith(_ => IO.unit))
+    IO.unit
+  }
+
   /** death-watch 读面：等待 fiber 是否在图（= 终态腿在飞）。未在图 ⇒ false。 */
   import RemoteExecutor.XferDispatch
 
@@ -450,6 +462,51 @@ class RemoteExecutor(
 
   private def hasRecentP2pFailure(peer: PeerInfo): Boolean =
     reachLedger.shouldSkip(peer.deviceId, P2pPathDecision.addressKey(peer), System.currentTimeMillis())
+
+  /**
+   * 在线证据打断的探测臂（第 2 阶段条目 1，作者裁定 2026-12-01）。
+   *
+   * 打断腿清掉负缓存后由这里主动付一次付费探测（不等下一次派发）：按名册查该设备的
+   * 候选端点 → `probeConcurrently`（单端点预算上界，与 [[resolveP2pEndpoint]] 同一
+   * 探测原语）→ 胜则写 p2p 路径记忆（下一拍直接复用，不再重探）、负则经
+   * [[recordP2pFailure]] 重建负证据（新鲜事实，不是回到旧窗口）。调用方恒为
+   * fire-and-forget（构造器装配处 `unsafeRunAndForget`），本方法不自带 start。
+   * 名册查无此设备 / 无候选 ⇒ 只打一行（负缓存已清，下一拍派发自然裁决）。
+   */
+  private def runOnlineEvidenceInterruptProbe(deviceId: String): IO[Unit] =
+    neblinkService.peers.flatMap { roster =>
+      roster.find(_.deviceId == deviceId) match
+        case None =>
+          logger.info(
+            s"[p2p-probe] device=$deviceId online-evidence interrupt: negative cache cleared, peer not in roster (next dispatch decides)"
+          )
+        case Some(peer) =>
+          val candidates =
+            (if peer.endpoints.nonEmpty then peer.endpoints else List(peer.address)).filter(_.nonEmpty).distinct
+          if candidates.isEmpty then
+            logger.info(
+              s"[p2p-probe] device=${peer.deviceName} online-evidence interrupt: negative cache cleared, no candidates to probe (next dispatch decides)"
+            )
+          else
+            val t0 = System.nanoTime()
+            P2pReachability
+              .probeConcurrently(candidates, P2pProbePolicy.ProbeConnectTimeoutMs)
+              .flatMap {
+                case Some(ep) =>
+                  val ms = (System.nanoTime() - t0) / 1000000L
+                  recordPathMemory(peer, "p2p", ep) *>
+                    logger.info(
+                      s"[p2p-probe] device=${peer.deviceName} online-evidence interrupt: paid probe WIN endpoint=$ep " +
+                        s"probed=${candidates.size} probeMs=$ms (first-wins)"
+                    )
+                case None =>
+                  val ms = (System.nanoTime() - t0) / 1000000L
+                  logger.info(
+                    s"[p2p-probe] device=${peer.deviceName} online-evidence interrupt: paid probe all timed out " +
+                      s"probed=${candidates.size} probeMs=$ms"
+                  ) *> recordP2pFailure(peer)
+              }
+    }
 
   /**
    * HTTP backend for a probe budget (A): the short-connect backend when the
@@ -2475,7 +2532,11 @@ class RemoteExecutor(
             if skipP2p then
               // Relay only — with cold-start retry for tunnel reconnection latency
               relayWithColdStartRetry(client, peer, toolName, params, projectRoot, kind).flatMap {
-                case Right(output) => recordPathMemory(peer, "relay").as(Right(output))
+                case Right(output) =>
+                  // 在线证据打断（条目 1）：relay 命令成功回包 = 该对端新鲜在线证据 ⇒
+                  // 先记路径记忆，再清负缓存＋触发付费探测（fire-and-forget，零延迟增量）。
+                  recordPathMemory(peer, "relay") *> P2pReachability.onlineEvidenceInterrupt(peer.deviceId)
+                    .as(Right(output))
                 case Left(err) => clearPathMemory(peer.deviceId).as(Left(ToolError(s"Relay failed: $err")))
               }
             else if ReadOnlyTools.contains(toolName) then
@@ -2493,7 +2554,10 @@ class RemoteExecutor(
                       s"P2P unavailable for ${peer.deviceName} (${err.message.take(80)}), falling back to relay"
                     ) *>
                     relayWithColdStartRetry(client, peer, toolName, params, projectRoot, kind).flatMap {
-                      case Right(output) => recordPathMemory(peer, "relay").as(Right(output))
+                      case Right(output) =>
+                        // 在线证据打断（条目 1）：relay 兜底成功 = 新鲜在线证据（同上臂）。
+                        recordPathMemory(peer, "relay") *> P2pReachability.onlineEvidenceInterrupt(peer.deviceId)
+                          .as(Right(output))
                       case Left(relayErr) =>
                         IO.pure(Left(ToolError(s"P2P failed: ${err.message}; Relay also failed: $relayErr")))
                     }
@@ -2618,7 +2682,10 @@ class RemoteExecutor(
           relayFiber.joinWithNever.flatMap(r => recordPathMemory(peer, if r.isRight then "relay" else "p2p").as(r))
         case Right(r @ Right(_)) =>
           // Relay won with success — cancel P2P fiber, record memory
-          p2pFiber.cancel *> recordPathMemory(peer, "relay").as(r)
+          // 在线证据打断（条目 1）：relay 赛跑胜出 = 新鲜在线证据（同 relay-only 臂）。
+          p2pFiber.cancel *> recordPathMemory(peer, "relay") *> P2pReachability
+            .onlineEvidenceInterrupt(peer.deviceId)
+            .as(r)
         case Right(Left(_)) =>
           // Relay failed first — wait for P2P
           p2pFiber.joinWithNever.flatMap(r => recordPathMemory(peer, if r.isRight then "p2p" else "relay").as(r))

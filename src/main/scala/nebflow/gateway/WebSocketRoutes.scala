@@ -1391,6 +1391,12 @@ class WebSocketRoutes(
                     logger.warn(
                       s"conn-guard: WS upgrade rejected ip=$wsIp reason=$reason caps=${connGuard.config.wsPerIpCap}/${connGuard.config.wsTotalCap}"
                     ) *>
+                      // conn-event reject（linkdiag 第 1 阶段 2026-12-01）：升级被拒的机器可读行。
+                      nebflow.shared.ConnectionEventLog.stateChange(
+                        nebflow.shared.ConnectionEvent(
+                          "console", "in", wsIp, "-", -1, "reject", reason, "", -1L, -1L
+                        )
+                      ) *>
                       TooManyRequests(
                         s"Connection guard: WebSocket limit reached ($reason); retry later or contact the operator"
                       )
@@ -1648,9 +1654,22 @@ class WebSocketRoutes(
                           logger.warn(
                             s"conn-guard: console zombie recycled ip=$wsIp silentMs=$silentMs — " +
                               s"slot released (heartbeat dead-detection)"
-                          )
+                          ) *>
+                            // conn-event down：心跳判死（silentMs = 入向沉默毫秒）。
+                            nebflow.shared.ConnectionEventLog.stateChange(
+                              nebflow.shared.ConnectionEvent(
+                                "console", "in", wsIp, logConnId, -1, "down", "heartbeat-dead",
+                                s"$silentMs", -1L, -1L
+                              )
+                            )
                       )
-                      _ <- logger.info(s"WebSocket client connected conn=$logConnId")
+                      _ <- logger.info(s"WebSocket client connected conn=$logConnId") *>
+                        // conn-event up：控制台/网页会话建立（linkId=connId）。
+                        nebflow.shared.ConnectionEventLog.stateChange(
+                          nebflow.shared.ConnectionEvent(
+                            "console", "in", wsIp, logConnId, -1, "up", "open", "", -1L, -1L
+                          )
+                        )
                       // 控制台在用判据（工作过程中开新标签页批 2026-11-05）：连接建立
                       // = 「控制台真的在用」的服务端事实之一，落一笔标记件（节流写，
                       // 绝不失败）——boot/focus 两条开门腿据此抑制自动开门。

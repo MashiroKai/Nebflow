@@ -6,6 +6,7 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.core.NeblinkServicePort
+import nebflow.core.tools.P2pReachability
 import nebflow.neblink.identity.*
 import nebflow.neblink.logto.*
 import nebflow.neblink.relay.{PresenceCandidateProbe, *}
@@ -624,6 +625,10 @@ class NeblinkService private (
             (peers + (deviceId -> updated), true)
           case None => (peers, false)
       }
+      // 在线证据打断（第 2 阶段条目 1，作者裁定 2026-12-01）：名册在线翻转 = 服务端
+      // 确认的新鲜在线证据 ⇒ 清负缓存＋（确有清账才）触发付费探测。离线分支不碰账本
+      // （门控不放宽：离线判死语义原样）。
+      _ <- (if online then P2pReachability.onlineEvidenceInterrupt(deviceId) else IO.unit)
       _ <-
         if known then notifyPeersChanged
         else if online then sendSync(SyncCommand.PeerDiscovered) // pull full info for the newcomer

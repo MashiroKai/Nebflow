@@ -100,7 +100,14 @@ final class NeblinkRelayTunnel(
    * 语义：fire-and-forget（失败件留盘等下一轮），**零墙钟**（无重试节拍、无超时判死，
    * 作者红线）；幂等在宿主侧（spawnId 判重）。None = 未装配（spec/无设备面形态）。
    */
-  outboxDrain: Option[IO[Unit]] = None
+  outboxDrain: Option[IO[Unit]] = None,
+  /**
+   * 备腿种子（第 2 阶段条目 2，作者裁定 2026-12-01）：统一网络层（`nebflow.net`）。
+   * 装配后本隧道**只经 `stream(policy)` 拿连接计划**（直连 or 代理 + 成败回执），
+   * 不直接碰代理解析；每次走代理备腿由层内打 `conn-event … detail=via-proxy`。
+   * None（specs / 未装配形态）= 改前行为逐字节不变（`directOrFallbackProxySelector`）。
+   */
+  netLayer: Option[nebflow.net.NetLayer] = None
 )(dispatcher: Dispatcher[IO])
     extends RelayTunnelPort: // 严格DAG第⑥步第二批裁定(2026-09-27,R3):原地混入 core 窄视图(isAlive,RemoteExecutor 选路读数)
   import NeblinkRelayTunnel.{AckOutcome, TunnelAuthStatus, shouldHealAuthFailure}
@@ -130,6 +137,24 @@ final class NeblinkRelayTunnel(
    */
   private[neblink] val lastPingSentAt = new AtomicLong(System.currentTimeMillis())
   private var heartbeat: Option[ScheduledExecutorService] = None
+
+  // ===== conn-event（linkdiag 第 1 阶段 2026-12-01）：隧道腿结构化连接日志的读数 =====
+  // 只做观测面，不参与任何判死/重连决策（ConnectionEventLog 的纪律）。
+  private[neblink] val lastCloseCode = new AtomicInteger(0) // 0 = 无 close 码（本地 abort / stop 路径）
+  private val lastBackoffMs = new AtomicLong(-1L) // 本次重连退避（含抖动前的基值）
+  private val pendingAttempt = new AtomicInteger(-1) // 当前建连用的梯子步
+  private val reconnectTotal = new AtomicLong(0L) // 启动以来重连计数（summary 用）
+  private val summaryBucket = new AtomicLong(0L) // 汇总 5min 桶判（去重）
+  @volatile private var lastHost: String = "-" // 对端 host（peer 字段）
+  @volatile private var lastLinkId: String = "-" // 链路 id（deviceId 前 8 位）
+
+  /** conn-event 出口：fire-and-forget，绝不反压主链路。 */
+  private def emitConn(e: nebflow.shared.ConnectionEvent): Unit =
+    dispatcher.unsafeRunAndForget(nebflow.shared.ConnectionEventLog.stateChange(e))
+
+  private def hostOfWs(uri: String): String =
+    try new java.net.URI(uri).getHost
+    catch case _: Exception => "-"
 
   /**
    * F7 (2026-09-10 隧道鉴权自愈批): last relay-ws upgrade auth rejection —
@@ -402,7 +427,9 @@ final class NeblinkRelayTunnel(
    */
   def connect(): IO[Unit] =
     logger.info("Starting relay tunnel to NebLink Server") *>
-      IO(running.set(true)) *> spawnLoop()
+      IO(running.set(true)) *>
+      IO(dispatcher.unsafeRunAndForget(nebflow.shared.ConnectionEventLog.installSummarySweep(dispatcher))) *>
+      spawnLoop()
 
   /**
    * Idempotent (re)start — revives a tunnel that `stop()` (logout) shut down.
@@ -439,6 +466,9 @@ final class NeblinkRelayTunnel(
       "Relay tunnel disconnected: stop() — tunnel torn down (logout local teardown); " +
         "status no longer reports this tunnel connected"
     ) *>
+      IO(emitConn(
+        nebflow.shared.ConnectionEvent("relay", "out", lastHost, lastLinkId, -1, "down", "logout-stop", "", -1L, -1L)
+      )) *>
       signalWake() *> IO.blocking {
         running.set(false)
         alive.set(false)
@@ -568,7 +598,12 @@ final class NeblinkRelayTunnel(
               NeblinkRelayTunnel.backoffSeconds(attempt).seconds,
               scala.util.Random.nextDouble()
             )
-        nap(pre) *> (if !running.get() then IO.unit
+        IO {
+          // conn-event 读数：这一拍的梯子步与退避基值（up/down 行的 backoffMs/attempt 来源）。
+          pendingAttempt.set(attempt)
+          lastBackoffMs.set(pre.toMillis)
+          lastHost = hostOfWs(url)
+        } *> nap(pre) *> (if !running.get() then IO.unit
                      else
                        tokenGetter().flatMap {
                          case None =>
@@ -584,10 +619,13 @@ final class NeblinkRelayTunnel(
                              else logger.debug(line)
                            voice.flatMap { _ => nap(wait) *> connectLoop(attempt + 1) }
                          case Some(token) =>
+                           // 备腿种子（条目 2）：本拍拨号的层内连接计划（直连 or 代理备腿 +
+                           // 成败回执）。未装配层 ⇒ None，后续各臂走改前路径逐字节不变。
+                           netPlan.flatMap { plan =>
                            val attemptConnect =
                              IO(System.currentTimeMillis()).flatMap { startedAtMs =>
                                neblinkService.identity
-                                 .flatMap(id => connectOnce(id, url, token))
+                                 .flatMap(id => connectOnce(id, url, token, plan))
                                  .flatMap { _ =>
                                    if running.get() then
                                      // Backoff RESET is stability-gated (clientconn item 1):
@@ -601,12 +639,31 @@ final class NeblinkRelayTunnel(
                                      val heldMs = System.currentTimeMillis() - startedAtMs
                                      val streakBefore = shortLivedStreak.get()
                                      val next = NeblinkRelayTunnel.nextAttemptAfterDrop(attempt, heldMs, streakBefore)
+                                     // conn-event down：存活时长 + close 码（若有）+ 下一拍退避。
+                                     {
+                                       val code = lastCloseCode.getAndSet(0)
+                                       val backoffMs = NeblinkRelayTunnel.backoffSeconds(next) * 1000L
+                                       lastBackoffMs.set(backoffMs)
+                                       reconnectTotal.incrementAndGet()
+                                       emitConn(
+                                         nebflow.shared.ConnectionEvent(
+                                           "relay", "out", lastHost, lastLinkId, pendingAttempt.get(), "down",
+                                           if code > 0 then nebflow.shared.ConnectionEvent.closeReason(code)
+                                           else "local-close",
+                                           "", heldMs, backoffMs
+                                         )
+                                       )
+                                     }
                                      val restoreLog =
                                        if heldMs >= NeblinkRelayTunnel.StableConnectionMs then
                                          shortLivedStreak.set(0)
-                                         if OutboundHttpClients.recordDirectConnectSuccess() then
-                                           logger.info("[proxy-fallback] channel=neblink restored direct connect")
-                                         else IO.unit
+                                         plan match
+                                           // 备腿种子（条目 2）：层内回执（恢复行由层内打）。
+                                           case Some(p) => p.recordSuccess()
+                                           case None =>
+                                             if OutboundHttpClients.recordDirectConnectSuccess() then
+                                               logger.info("[proxy-fallback] channel=neblink restored direct connect")
+                                             else IO.unit
                                        else
                                          shortLivedStreak.incrementAndGet()
                                          IO.unit
@@ -624,20 +681,42 @@ final class NeblinkRelayTunnel(
                              // when wrapped in ExecutionException. describe() extracts the
                              // HTTP status (+ a redacted body snippet) instead.
                              val failure = RelayTunnelDiagnostics.describe(e)
+                             // conn-event retry/abort-auth：失败类 + 下一拍退避。
+                             {
+                               val code = lastCloseCode.getAndSet(0)
+                               val backoffMs = NeblinkRelayTunnel.backoffSeconds(attempt + 1) * 1000L
+                               lastBackoffMs.set(backoffMs)
+                               reconnectTotal.incrementAndGet()
+                               val reason =
+                                 if failure.authRejected then
+                                   s"auth-rejected${failure.statusCode.map(s => s"-$s").getOrElse("")}"
+                                 else if code > 0 then nebflow.shared.ConnectionEvent.closeReason(code)
+                                 else e.getClass.getSimpleName
+                               emitConn(
+                                 nebflow.shared.ConnectionEvent(
+                                   "relay", "out", lastHost, lastLinkId, attempt, "retry", reason,
+                                   failure.summary, -1L, backoffMs
+                                 )
+                               )
+                             }
                              if failure.authRejected then handleAuthRejection(failure, attempt)
                              else
                                val probeUri = scala.util.Try(URI.create(url)).toOption
-                               val fallbackLog =
-                                 OutboundHttpClients.recordDirectConnectFailure(probeUri, e) match
-                                   case Some(ev) =>
-                                     logger.warn(
-                                       s"[proxy-fallback] channel=${ev.channel} host=${nebflow.shared.DirectProxyFallback.sanitizeHost(probeUri)} switched to system proxy after ${ev.streak} consecutive connect failures (reason=${ev.reason}, cooldownSec=${ev.cooldownSec})"
-                                     )
-                                   case None => IO.unit
+                               val fallbackLog = plan match
+                                 // 备腿种子（条目 2）：层内回执（激活行由层内打，隧道不重复）。
+                                 case Some(p) => p.recordFailure(e)
+                                 case None =>
+                                   OutboundHttpClients.recordDirectConnectFailure(probeUri, e) match
+                                     case Some(ev) =>
+                                       logger.warn(
+                                         s"[proxy-fallback] channel=${ev.channel} host=${nebflow.shared.DirectProxyFallback.sanitizeHost(probeUri)} switched to system proxy after ${ev.streak} consecutive connect failures (reason=${ev.reason}, cooldownSec=${ev.cooldownSec})"
+                                       )
+                                     case None => IO.unit
                                fallbackLog *> logger.warn(s"Relay tunnel error: ${failure.summary}").flatMap { _ =>
                                  if running.get() then connectLoop(attempt + 1) else IO.unit
                                }
                            }
+                           } // netPlan.flatMap
                        })
     }
 
@@ -782,9 +861,35 @@ final class NeblinkRelayTunnel(
           )
     }
 
+  /**
+   * 备腿种子（条目 2）：relay 腿的层内策略——直连优先（`Route.Auto`，连败 2 次→
+   * 代理备腿，冷却 5min 后回直连），代理只做备腿（`Route.ProxyOnly`）。每次走备腿
+   * 的 `conn-event … detail=via-proxy` 由层内打。未装配层时本值不进任何决策面。
+   */
+  private val relayLegsPolicy = nebflow.net.StreamPolicy(
+    "relay",
+    List(
+      nebflow.net.Leg("direct", nebflow.net.LegKind.Ws, route = nebflow.net.Route.Auto(), connectTimeout = 15.seconds),
+      nebflow.net.Leg("proxy", nebflow.net.LegKind.Ws, route = nebflow.net.Route.ProxyOnly, connectTimeout = 15.seconds)
+    )
+  )
+
+  /** 本拍拨号的层内连接计划（None = 未装配层，行为与改前逐字节相同）。 */
+  private def netPlan: IO[Option[nebflow.net.NetStream]] = netLayer match
+    case None      => IO.pure(None)
+    case Some(l)   => l.stream(relayLegsPolicy).allocated.map(_._1).map(Some(_))
+
   /** Establish a single WS connection; returns when the connection ends. */
-  private def connectOnce(id: DeviceIdentity, url: String, token: String): IO[Unit] =
+  private def connectOnce(
+    id: DeviceIdentity,
+    url: String,
+    token: String,
+    plan: Option[nebflow.net.NetStream] = None
+  ): IO[Unit] =
     Deferred[IO, Unit].flatMap { closed =>
+      // conn-event 读数：链路 id = 设备 id 前 8 位（跨重连稳定）；对端 host 随每次拨号刷新。
+      lastLinkId = id.deviceId.take(8)
+      lastHost = hostOfWs(url)
       // One portal face per connection — created BEFORE the socket so the
       // listener can carry it from the very first frame it delivers.
       val portalConn = new PortalConnection(dispatcher)
@@ -801,10 +906,17 @@ final class NeblinkRelayTunnel(
         // while h2 is selected. Not converged into OutboundHttpClients: one
         // client per WS connection is the tunnel's own lifecycle, not a
         // per-call construction (D5 scope = 4 sites).
+        //
+        // 备腿种子（条目 2）：代理面改由层内计划给定——备腿激活 ⇒ 显式代理选择器
+        // （已解析地址）；直连 ⇒ 既有 `directOrFallbackProxySelector`（未装配层同此）。
+        // 本类不再有第二份代理解析逻辑。
+        val proxySelector = plan.flatMap(_.viaProxy).map { p =>
+          java.net.ProxySelector.of(new java.net.InetSocketAddress(p.host, p.port))
+        }.getOrElse(OutboundHttpClients.directOrFallbackProxySelector)
         val client = HttpClient
           .newBuilder()
           .version(HttpClient.Version.HTTP_1_1)
-          .proxy(OutboundHttpClients.directOrFallbackProxySelector)
+          .proxy(proxySelector)
           .connectTimeout(java.time.Duration.ofSeconds(15))
           .build()
         // v1.3（契约 2.15）：portal-v2 能力协商 offer。总闸关（NEBLINK_PORTAL_V2
@@ -892,6 +1004,13 @@ final class NeblinkRelayTunnel(
             )
           }
           logger.infoSync(s"Relay tunnel connected: $wsUri portalV2=$portalV2")
+          // conn-event up：链路接通（attempt=本次建连用的梯子步，backoffMs=建连前退避基值）。
+          emitConn(
+            nebflow.shared.ConnectionEvent(
+              "relay", "out", lastHost, lastLinkId, pendingAttempt.get(), "up", "connected", "", 0L,
+              lastBackoffMs.get()
+            )
+          )
           // 台账 #944：隧道（重）连成功 = 跨设备出站恢复的第一刻 —— 断连窗口里攒下的
           // 完成件在这里按序补投（fire-and-forget：失败件留盘，等下一轮重连或下一次
           // boot；零墙钟，不设重试节拍）。放在 connected 行之后、portal 生命周期之前：
@@ -1323,11 +1442,36 @@ final class NeblinkRelayTunnel(
                 askedAt > lastInbound && now - askedAt >= NeblinkRelayTunnel.HeartbeatIntervalSec * 1000
               if pingOutstanding then
                 logger.infoSync("Relay tunnel heartbeat timeout — aborting zombie connection for reconnect")
+                // conn-event abort：ping 超时毫秒（入向沉默时长）＝半开连接的量化证据。
+                emitConn(
+                  nebflow.shared.ConnectionEvent(
+                    "relay", "out", lastHost, lastLinkId, pendingAttempt.get(), "abort", "ping-timeout",
+                    s"${now - lastInbound}", -1L, -1L
+                  )
+                )
                 ws.abort()
                 armZombieLatchWatchdog(closed)
               else sendHeartbeatPing(ws, closed)
             else sendHeartbeatPing(ws, closed)
             end if
+            // conn-summary 读数（5min 桶判，低频）：状态 / 最近入向帧距今 / 往返时延（近似 =
+            // 最近一次 ping 发出 → 其后首个入向帧到达）/ 启动以来重连次数。
+            {
+              val intervalMs = nebflow.shared.ConnectionEventLog.SummaryIntervalSec * 1000L
+              val bucket = now / intervalMs
+              if bucket != summaryBucket.getAndSet(bucket) then
+                val lp = lastPong.get()
+                val asked = lastPingSentAt.get()
+                val rtt =
+                  if lp > asked && (lp - asked) < NeblinkRelayTunnel.LivenessTimeoutMs * 4L then Some(lp - asked)
+                  else None
+                dispatcher.unsafeRunAndForget(
+                  nebflow.shared.ConnectionEventLog.noteHeartbeat(
+                    "relay", lastHost, lastLinkId, if alive.get() then "up" else "down",
+                    now - lp, rtt, reconnectTotal.get()
+                  )
+                )
+            }
         catch case _: Exception => ()
       },
       NeblinkRelayTunnel.HeartbeatIntervalSec,
@@ -1997,6 +2141,8 @@ private final class RelayWsListener(
   override def onClose(ws: WebSocket, statusCode: Int, reason: String): CompletionStage[?] =
     // Numeric code only: the peer-supplied reason may contain sensitive data.
     logger.infoSync(s"Relay WS close code=$statusCode")
+    // conn-event 读数：close 码留给紧随其后的 down 行（onClose 先于 connectLoop 的收尾）。
+    tunnel.lastCloseCode.set(statusCode)
     // 有界性腿③（连接终结）：缓冲随连接消亡，不跨连接存活（半成品即弃并计数）。
     reassembler.reset()
     dispatcher.unsafeRunAndForget(closed.complete(()).void)
