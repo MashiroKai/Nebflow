@@ -349,18 +349,22 @@ class PopToolSpec extends FunSuite:
 
     end match
 
-  test("S9b: a quoted array string whose own contents are bad still refuses with the guard text"):
+  test("S9b: a quoted array string that is not valid JSON refuses with a reason naming the failure"):
     val buf = scala.collection.mutable.ListBuffer.empty[Json]
-    // A non-string element inside the quoted array — the element-level guard
-    // keeps refusing it even though the string branch now parses quoted arrays.
-    pop(JsonObject("filePath" -> """[1,"/tmp/a.png"]""".asJson), buf) match
-      case Left(err) => assert(err.message.contains("JSON array literal"), err.message)
-      case Right(ok) => fail(s"a bad-element quoted array must be refused: ${ok.take(80)}")
-    // An unparseable array-ish string never reaches the acceptor (the
-    // looksLikeJsonArrayString gate is unchanged) and refuses identically.
+    // fix3617 B：非字符串元素不再走笼统 guard——它与真数组同一逐元素判据（见下一条
+    // 引用对象翻转）。这里钉的是**非法 JSON** 本身：数组样字符串解析不出 JSON 数组时
+    // 仍拒，但拒绝原因必须点名「解析失败」+ 解析器报错，可行动。
     pop(JsonObject("filePath" -> """["a",""".asJson), buf) match
-      case Left(err) => assert(err.message.contains("JSON array literal"), err.message)
+      case Left(err) =>
+        assert(err.message.contains("JSON array literal"), err.message)
+        assert(err.message.contains("not valid JSON"), s"the refusal must name the parse failure: ${err.message}")
       case Right(ok) => fail(s"an unparseable quoted array must be refused: ${ok.take(80)}")
+    // 一个元素解析失败也要点名元素下标与类型（与真数组 S8 同一可读面）。
+    pop(JsonObject("filePath" -> """[7,"/tmp/a.png"]""".asJson), buf) match
+      case Left(err) =>
+        assert(err.message.contains("filePath[0]"), s"the offending element must be named by index: ${err.message}")
+        assert(err.message.contains("got number"), s"the offending element must be named by type: ${err.message}")
+      case Right(ok) => fail(s"a bad-element quoted array must be refused: ${ok.take(80)}")
 
   test("S10: unparseable arguments report the parse failure, never a missing filePath"):
     // Built through the REAL adapter-side marker producer, so the key cannot
@@ -704,13 +708,62 @@ class PopToolSpec extends FunSuite:
       case Left(err) => assert(err.message.contains("URL cannot be batched"), err.message)
       case Right(_) => fail("URL + reference must be refused")
 
-  test("a quoted array string carrying OBJECT elements rides the §16 guard (quoted arrays parse to strings only)"):
+  // fix3617 B（2026-12-01 翻转）：引用对象在「引号数组字符串」里与真数组同一判据。
+  // 现场（派发席 2026-12-01 04:55）：`Pop(filePath="[{"device":…,"path":…}]")` 到达
+  // 为「装着 JSON 数组的字符串」时，对象元素被 §16 guard 整体拒——而同会的纯字符串
+  // 数组却被宽容解析。修复 = 字符串形态的数组也走逐元素解析：对象 → 引用腿，其余
+  // 仍拒（可读原因）。真数组行为逐字节不变。
+  test("a quoted array string carrying OBJECT elements parses like a real array — self-named device reads locally (fix3617 B)"):
+    val dir = tempDir("s17-quoted-ref")
+    os.write.over(dir / "q.md", "# quoted ref")
+    withExecutor(FakeNeblink(selfName = "self-box")):
+      val buf = scala.collection.mutable.ListBuffer.empty[Json]
+      val quoted = """[{"device":"self-box","path":"""" + (dir / "q.md").toString.replace("\\", "\\\\") + """"}]"""
+      pop(JsonObject("filePath" -> quoted.asJson), buf) match
+        case Right(raw) =>
+          val p = payloadOf(raw)
+          assertEquals(
+            kindsOf(p),
+            List("file"),
+            "the quoted object element rode the REMOTE-REF leg (self-named → local read), not a string path"
+          )
+          val notes = p.hcursor.downField("notes").as[List[String]].toOption.getOrElse(Nil)
+          assert(notes.exists(_.contains("names THIS device")), s"self-ref disclosure expected: $notes")
+          assert(
+            notes.exists(_.contains("quoted array string")),
+            s"the §16 quoted-array disclosure must stay: $notes"
+          )
+        case Left(err) => fail(s"a quoted array with object elements must parse like a real array: ${err.message}")
+
+  test("a quoted array string with MIXED string+object elements parses in order (fix3617 B)"):
+    val dir = tempDir("s17-mixed")
+    os.write.over(dir / "m.png", Array.fill(8)(0x41.toByte))
+    os.write.over(dir / "n.md", "# second")
+    withExecutor(FakeNeblink(selfName = "self-box")):
+      val buf = scala.collection.mutable.ListBuffer.empty[Json]
+      val local = (dir / "m.png").toString.replace("\\", "\\\\")
+      val remote = (dir / "n.md").toString.replace("\\", "\\\\")
+      val quoted = s"""["$local",{"device":"self-box","path":"$remote"}]"""
+      pop(JsonObject("filePath" -> quoted.asJson), buf) match
+        case Right(raw) =>
+          val p = payloadOf(raw)
+          assertEquals(kindsOf(p), List("image", "file"), "string→local, object→remote-ref, order preserved")
+        case Left(err) => fail(s"mixed quoted array must parse element by element: ${err.message}")
+
+  test("a quoted array string with a malformed reference object refuses with the element-level reason (fix3617 B)"):
     val buf = scala.collection.mutable.ListBuffer.empty[Json]
-    val quoted = """[{"device":"peer","path":"/x"}]"""
-    pop(JsonObject("filePath" -> quoted.asJson), buf) match
+    pop(JsonObject("filePath" -> """[{"device":"d"}]""".asJson), buf) match
       case Left(err) =>
-        assert(err.message.contains("JSON array literal"), "the quoted-array guard stands: " + err.message)
-      case Right(_) => fail("a quoted array string must stay on the §16 guard")
+        assert(err.message.contains("filePath[0]"), err.message)
+        assert(err.message.contains("missing `path`"), s"same readable face as a real array: ${err.message}")
+      case Right(_) => fail("a malformed ref inside a quoted array must be refused")
+
+  test("over-cap quoted array keeps the shipped guard refusal (limit face unchanged)"):
+    val buf = scala.collection.mutable.ListBuffer.empty[Json]
+    val many = List.fill(PopTool.MaxPopFiles + 1)("\"/tmp/x.png\"").mkString("[", ",", "]")
+    pop(JsonObject("filePath" -> many.asJson), buf) match
+      case Left(err) => assert(err.message.contains("JSON array literal"), err.message)
+      case Right(_) => fail("an over-cap quoted array must stay refused")
 
   override def afterEach(context: munit.AfterEach): Unit =
     // test artifacts under target/ are cleaned by sbt; nothing else to do

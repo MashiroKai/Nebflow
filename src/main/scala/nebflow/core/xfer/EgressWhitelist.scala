@@ -14,7 +14,9 @@ import scala.util.Try
  * 判据）。缺省根（spec 定值）：
  *   1. 登记过的项目 workspace 目录——本机定义（origin 缺省/self）+ **绑到本机的**
  *      origin（`origin.device == 本机 deviceId` 或字面 `self`）；
- *   2. `captures/`（CapturePull 落盘根）；
+ *   2. `captures/` 两个落盘根（fix3617，2026-12-01）——`dataRoot/neblink/captures`
+ *      （CapturePull 回拉根）与数据根顶层 `dataRoot/captures`（DesktopObserve 截图根
+ *      `captures/desktop` 的父根，工具面 "captures/" 的落盘区）；
  *   3. `uploads/`（网页附件上传根，`dataRoot/uploads`）。
  *
  * 双轨纪律：白名单**只对显式 `scope="browse"` 生效**——无 scope 键的既有调用
@@ -45,6 +47,15 @@ object EgressWhitelist:
 
   /** captures 根（与 `CapturePull.capturesRoot` 同值——彼处 private[tools]，此处按 spec 定值复刻并加锚点注释）。 */
   def capturesRoot: os.Path = PathUtil.dataRoot / "neblink" / "captures"
+
+  /**
+   * 数据根顶层 captures 根（fix3617，2026-12-01）：`DesktopObserve.captureDir`
+   * （`<dataRoot>/captures/desktop`）的父根——工具面文案承诺的 "captures/" 落盘区
+   * （派发现场 2026-12-01 04:55 拉取目标 `D:\stand-data\captures\nsim-20261201\` 即在此根下，
+   * 却只因固定根表缺它被拒）。与 [[capturesRoot]]（CapturePull 回拉根）并存：
+   * 设计原文 "captures/" 从未区分两个落盘区，两根都在白名单。
+   */
+  def dataCapturesRoot: os.Path = PathUtil.dataRoot / "captures"
 
   /** uploads 根（WebSocketRoutes 上传腿 `Config.NebflowHome / "uploads"` 同值）。 */
   def uploadsRoot: os.Path = PathUtil.dataRoot / "uploads"
@@ -78,7 +89,7 @@ object EgressWhitelist:
             case Some(o) if selfId.contains(o.device) => Some(o.path)
             case Some(_) => None // 绑在别的设备上的项目：其 origin.path 不在本机白名单
         }
-        val fixed = List(capturesRoot.toString, uploadsRoot.toString)
+        val fixed = List(capturesRoot.toString, dataCapturesRoot.toString, uploadsRoot.toString)
         (projectRoots ++ fixed ++ extraPaths).flatMap { p =>
           Try(os.Path(PathUtil.expandTilde(p), PathUtil.dataRoot)).toOption match
             case Some(dir) => Some(normalize(dir))
@@ -227,8 +238,32 @@ object EgressWhitelist:
   private def join(root: String, relSegs: List[String]): os.Path =
     relSegs.foldLeft(os.Path(PathUtil.expandTilde(root.trim), PathUtil.dataRoot))((acc, s) => acc / s)
 
-  /** 单点规整：canonical 化（解 `..`/symlink 差异归一，前缀比较防穿越的既定手法）。 */
+  /**
+   * 单点规整：canonical 化（解 `..`/别名差异归一，前缀比较防穿越的既定手法）。
+   *
+   * 🔴 fix3617（2026-12-01）：`File.getCanonicalPath` 在 Windows 上**不解析 NTFS
+   * junction**（现场实测：`C:\Users\admin\.stand` → `D:\stand-data` 是 junction，
+   * reparse tag 0xa0000003，`Files.isSymbolicLink=false`，canonical **原样返回**；
+   * MSYS bash 的 `lrwxrwxrwx` 展示造成「符号链接已解析」的错觉）。生产 dataRoot 取
+   * `~/.stand` junction 拼写 ⇒ 根表全是 junction 拼写，真实侧拼写的请求路径永远
+   * 匹配不上（别名两侧不一致，`D:\stand-data\captures\…` 被误拒）。
+   * 修正 = 最深**存在**祖先 `Files.toRealPath`（junction/symlink 穿透）+ 不存在尾段
+   * 拼回——白名单闸判据先行、常在落盘前跑，目标文件往往还没建，不能直接对整条路径
+   * toRealPath。解析失败（盘不存在等）回退既有 getCanonicalPath（行为不回退）。
+   */
   def normalize(p: os.Path): os.Path =
-    Try(os.Path(p.toIO.getCanonicalPath)).getOrElse(p)
+    Try(realPath(p)).getOrElse(Try(os.Path(p.toIO.getCanonicalPath)).getOrElse(p))
+
+  /** 穿透别名（junction/symlink）的规整：最深存在祖先 toRealPath，尾段原样拼回。 */
+  private def realPath(p: os.Path): os.Path =
+    val nio = p.toNIO.normalize()
+    var cur = nio
+    var tail = List.empty[String]
+    while !java.nio.file.Files.exists(cur) && cur.getParent != null do
+      tail = cur.getFileName.toString :: tail
+      cur = cur.getParent
+    val real = cur.toRealPath() // 整条存在 = 一步穿透；部分存在 = 祖先穿透（其余是纯拼写尾段）
+    os.Path(tail.foldLeft(real)((acc, s) => acc.resolve(s)))
+  end realPath
 
 end EgressWhitelist

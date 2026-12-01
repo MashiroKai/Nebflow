@@ -82,4 +82,110 @@ class EgressWhitelistSpec extends CatsEffectSuite:
     assert(denied.isDefined)
   }
 
+  // ======================================================================
+  // fix3617 A —— xfer 闸：数据根顶层 captures/ 根 + 别名（junction）两侧一致
+  // ======================================================================
+  //
+  // 现场实测（fix3617，2026-12-01）：`C:\Users\admin\.stand` 是指向 `D:\stand-data`
+  // 的 **NTFS junction**（reparse tag 0xa0000003；MSYS bash 显示成 symlink），
+  // `File.getCanonicalPath` 不解析 junction ⇒ 生产 dataRoot（junction 拼写）下算出的
+  // 白名单根与真实侧拼写的请求路径永远对不上 ⇒ `D:\stand-data\captures\…` 被拒。
+  // 叠加第二缺陷：固定根表只放 `dataRoot/neblink/captures`（CapturePull 回拉根），
+  // 没有数据根顶层 `captures/`（DesktopObserve 截图根 `captures/desktop` 的根；工具面
+  // 文案承诺的 "captures/"）——顶层 captures 拉取本就应放行。两条都修：
+  //   ① normalize 能穿透 junction/symlink（别名两侧一致）；
+  //   ② 固定根表补 `dataRoot/captures`；非白名单路径照拒。
+
+  /** mklink /J（目录 junction；非 Windows / 无权限 ⇒ 抛带说明的异常供 assume 跳过）。 */
+  private def mkJunction(jlink: os.Path, real: os.Path): Boolean =
+    val res =
+      os.proc("cmd", "/c", "mklink", "/J", jlink.toString, real.toString).call(check = false, stderr = os.Pipe, stdout = os.Pipe)
+    if os.isDir(jlink) then true
+    else throw new IllegalStateException(s"mklink /J failed: exit=${res.exitCode} err=${res.err.text().trim}")
+  end mkJunction
+
+  test("xfer gate: the data-root captures/ root is whitelisted (fix3617 A)") {
+    // ① 数据根顶层 captures/（工具面承诺的 "captures/"；DesktopObserve 截图根的父根）
+    val topCaptures = EgressWhitelist.checkXferAccess(tmp / "captures" / "nsim-20261201" / "report.md").unsafeRunSync()
+    assertEquals(topCaptures, None, "the top-level data-root captures/ root must pass the xfer gate")
+    // ② neblink/captures（CapturePull 回拉根，既有）保持放行
+    val neblinkCaptures =
+      EgressWhitelist.checkXferAccess(tmp / "neblink" / "captures" / "dev-1" / "shot.png").unsafeRunSync()
+    assertEquals(neblinkCaptures, None, "the neblink/captures root must keep passing")
+    // ③ uploads（既有）保持放行
+    val uploads = EgressWhitelist.checkXferAccess(tmp / "uploads" / "pickups" / "x.bin").unsafeRunSync()
+    assertEquals(uploads, None, "the uploads root must keep passing")
+    // ④ 数据根下非 captures/uploads/项目工作区 仍拒
+    val outside = EgressWhitelist.checkXferAccess(tmp / "sessions" / "leak.bin").unsafeRunSync()
+    assert(outside.isDefined, "a plain data-root subtree must stay outside the xfer whitelist")
+  }
+
+  test("normalize resolves through junction aliases — both spellings judge identically (fix3617 A)") {
+    val real = tmp / "alias-root"
+    os.makeDir.all(real / "captures")
+    os.write.over(real / "captures" / "report.md", "r")
+    val jlink = tmp / "alias-jlink"
+    try mkJunction(jlink, real)
+    catch case e: IllegalStateException => assume(false, e.getMessage)
+    try
+      // 同一物理目录的两个拼写归一到同一路径（生产现场 = C:\Users\admin\.stand ↔ D:\stand-data）
+      assertEquals(
+        EgressWhitelist.normalize(jlink / "captures" / "report.md"),
+        EgressWhitelist.normalize(real / "captures" / "report.md")
+      )
+      // 根写在真实侧、路径写在 junction 侧（派发现场的形态）⇒ 放行
+      val rootsReal = List(real)
+      assert(
+        EgressWhitelist.isAllowed(jlink / "captures" / "report.md", rootsReal),
+        "path via junction side must hit a real-spelled root"
+      )
+      // 反向：根写在 junction 侧、路径写在真实侧 ⇒ 放行
+      val rootsLink = List(jlink)
+      assert(
+        EgressWhitelist.isAllowed(real / "captures" / "report.md", rootsLink),
+        "path via real side must hit a junction-spelled root"
+      )
+      // 非白名单照拒：白名单外的另一目录不因别名穿透而放行
+      val stranger = tmp / "alias-stranger"
+      os.makeDir.all(stranger)
+      assert(!EgressWhitelist.isAllowed(stranger / "f.bin", rootsReal))
+      // captures 根内的兄弟目录不在根下时仍拒（root=real/captures 时 real 本体不放行）
+      assert(!EgressWhitelist.isAllowed(real / "f.bin", List(real / "captures")))
+    finally os.remove(jlink)
+    end try
+  }
+
+  test("xfer gate: registered project workspace is allowed under both alias spellings (fix3617 A)") {
+    val real = tmp / "alias-ws"
+    os.makeDir.all(real / "runs")
+    os.write.over(real / "runs" / "fig.png", "p")
+    val jlink = tmp / "alias-ws-link"
+    try mkJunction(jlink, real)
+    catch case e: IllegalStateException => assume(false, e.getMessage)
+    // 登记项目：workspace 写真实侧拼写（本机定义项目 = origin 缺省）
+    val projDir = tmp / "projects" / "alias-proj"
+    os.makeDir.all(projDir)
+    os.write.over(
+      projDir / "project.json",
+      s"""{"name":"alias-proj","workspace":"${real.toString.replace('\\', '/')}","agentFile":"AGENTS.md","createdAt":0}"""
+    )
+    try
+      // 真实侧拼写放行（既有语义，保持）
+      assertEquals(
+        EgressWhitelist.checkXferAccess(real / "runs" / "fig.png").unsafeRunSync(),
+        None,
+        "real-spelled workspace path must pass"
+      )
+      // junction 侧拼写放行（基点红：normalize 不穿透 junction 时此腿必拒）
+      assertEquals(
+        EgressWhitelist.checkXferAccess(jlink / "runs" / "fig.png").unsafeRunSync(),
+        None,
+        "junction-spelled workspace path must pass identically"
+      )
+      // 白名单外照拒
+      assert(EgressWhitelist.checkXferAccess(tmp / "not-a-project" / "x.bin").unsafeRunSync().isDefined)
+    finally os.remove(jlink)
+    end try
+  }
+
 end EgressWhitelistSpec
