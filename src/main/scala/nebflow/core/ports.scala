@@ -302,9 +302,12 @@ trait NeblinkServicePort:
   private[nebflow] def httpBackend: sttp.client4.SyncBackend
   def relayTunnelOpt: Option[RelayTunnelPort]
   def presenceServiceOpt: Option[PresenceServicePort]
-  /** rosterflag 批（2026-12-01 A1）：在线新鲜度谓词的窗口参数单一真源（= configRef 的
-    * syncIntervalSec；core 面只取数字，不引 neblink 类型）。FleetRoster 行渲染与 UI badge
-    * （NeblinkRoutes）/neblink/status 同判据，禁两处漂移。 */
+
+  /**
+   * rosterflag 批（2026-12-01 A1）：在线新鲜度谓词的窗口参数单一真源（= configRef 的
+   * syncIntervalSec；core 面只取数字，不引 neblink 类型）。FleetRoster 行渲染与 UI badge
+   * （NeblinkRoutes）/neblink/status 同判据，禁两处漂移。
+   */
   def syncIntervalSec: IO[Int]
 end NeblinkServicePort
 

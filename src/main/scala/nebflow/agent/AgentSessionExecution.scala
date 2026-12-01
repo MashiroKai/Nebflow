@@ -3574,7 +3574,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             import cats.effect.unsafe.implicits.global
             val id = ms.identity.unsafeRunSync()
             val peersList = ms.peers.unsafeRunSync()
-            // rosterflag 批（2026-12-01 A1）：新鲜度窗参数单一真源（窄口现读，与 UI badge 同源）。
+            // rosterflag 批（2026-12-01 A1）：新鲜度窗参数单一真源（窄口现读，与 UI badge 同源）；
+            // 合批修正（scala-layers 闸判据「core 不得引 neblink」）：谓词在装配点烤窗合成——
+            // FleetRoster 只收函数值（peerFresh），core 面零 neblink 引用，单源不变。
             val nbSyncIntervalSec = ms.syncIntervalSec.unsafeRunSync()
             // xdev 批（2026-09-15）：画像摘要进 # Devices（root 令①）。**只读缓存**
             // ——本函数是提示词装配的同步路径，绝不在此发起探测（探测挂在
@@ -3607,7 +3609,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               profiles = profiles,
               now = nowMs,
               enforce = nebflow.core.device.FleetConfig.enforceExplicitDevice,
-              syncIntervalSec = nbSyncIntervalSec,
+              peerFresh = (p: nebflow.shared.PeerInfo, rowNow: Long) =>
+                nebflow.neblink.core.NeblinkService.isPeerOnline(p, rowNow, nbSyncIntervalSec),
               directConnected = (deviceId: String) => ms.presenceServiceOpt.exists(_.isConnected(deviceId))
             )
             // F-2：成员集合键（deviceId 面）与渲染文本同帧产出 ⇒ 文本轴抖动（画像 /

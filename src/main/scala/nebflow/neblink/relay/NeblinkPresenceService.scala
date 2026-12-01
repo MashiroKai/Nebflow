@@ -537,7 +537,7 @@ final class NeblinkPresenceService(
       else IO.unit
     preamble *>
       // D8（2026-12-01 设备在线态口径批）：共用负缓存读面退场——每拍都 liveRound 真拨
-      //（probeOnly 语义不变：全候选被 F-D 抑制时半开探测最优候选；`probeOnly` 仍传入
+      // （probeOnly 语义不变：全候选被 F-D 抑制时半开探测最优候选；`probeOnly` 仍传入
       // liveRound，记日志与「失败不写账本」的口径都靠它）。
       liveRound(peer, toTry, skipped, id, startedAtMs, probeOnly, plan)
 
@@ -1079,9 +1079,9 @@ final class NeblinkPresenceService(
                       // if the TCP connection is broken, e.g. after sleep/wake)
                       retireConnection(conn, "heartbeat timeout")
                       // rosterflag 批（2026-12-01 设备在线态口径修复 A2）：掉线打 offline 旗标
-                      //（[[NeblinkService.applyServerPeerStatus]] 同语义：行保留、lastSeen=0、
+                      // （[[NeblinkService.applyServerPeerStatus]] 同语义：行保留、lastSeen=0、
                       // notify 照发），**不再出名册**——设备事实在线与否由 link-server 心跳承载
-                      //（server 报 online ⇒ 每 30s 拍刷新 lastSeen ⇒ 名册在线），直连抖动只降级
+                      // （server 报 online ⇒ 每 30s 拍刷新 lastSeen ⇒ 名册在线），直连抖动只降级
                       // 直连面（提示词名册 relay 标记），不制造「设备从名册消失」的强事件。
                       // 重连照旧；恢复拨通时 upsertPeer / 名册刷新天然翻回 online。
                       dispatcher.unsafeRunAndForget(
@@ -1445,7 +1445,7 @@ final class NeblinkPresenceService(
       retireConnection(conn, "closed")
       if wasCurrent && wasAlive then
         // rosterflag 批（2026-12-01 设备在线态口径修复 A2）：真掉线 = 打 offline 旗标
-        //（applyServerPeerStatus：行保留、lastSeen=0、notify 照发）+ 自动重连——不再
+        // （applyServerPeerStatus：行保留、lastSeen=0、notify 照发）+ 自动重连——不再
         // removePeer 出册（语义与注释同 [[openConnection]] 的心跳超时分支）。
         dispatcher.unsafeRunAndForget(
           neblinkService.applyServerPeerStatus(peer.deviceId, online = false) *>

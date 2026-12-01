@@ -216,43 +216,45 @@ class NeblinkPresenceRosterFlagSpec extends CatsEffectSuite:
 
   test("① presence 断连打 offline 旗标不出册：行保留 + lastSeen=0 + 名册刷新翻回 online（旧实现 = 宽限后出册 ⇒ 红）") {
     val fixture = new LoopbackPresenceFixture
-    Dispatcher.parallel[IO].use { d =>
-      for
-        ms <- createRoster("close-leg", Grace, d)
-        ps = new NeblinkPresenceService(ms, freePort(), TestBudget)(d)
-        _ <- IO(ms.setPresenceService(ps))
-        p = PeerInfo(
-          deviceId = "rosterflag-close",
-          deviceName = "FlagPeer",
-          platform = "test",
-          address = fixture.endpoint,
-          endpoints = List(fixture.endpoint),
-          lastSeen = System.currentTimeMillis() // server 报 online 的形态（新鲜度在线）
-        )
-        flags <- IO(new AtomicInteger(0))
-        _ <- ms.addPeerChangeCallback(IO(flags.incrementAndGet()).void)
-        _ <- ms.upsertPeer(p)
-        freshBefore <- IO(freshRowOnline(ms, p.deviceId))
-        _ <- ps.connect(p)
-        _ <- awaitCond(15_000L, "WS 未接通")(ps.isConnected(p.deviceId))
-        // 真断连：夹具掐断 socket ⇒ WS 读到 EOF ⇒ closeConnection（A2 两处入口之一）
-        _ <- IO(fixture.stop())
-        // 旧行为：removePeer ⇒ 250ms 宽限后出册；新行为：行保留 + lastSeen=0
-        _ <- awaitCond(15_000L, "断连腿未落定（行既未消失也未打旗标）") {
-          val r = ms.peers.unsafeRunSync().find(_.deviceId == p.deviceId)
-          r.isEmpty || r.exists(_.lastSeen == 0L)
-        }
-        rosterAfter <- ms.peers
-        row = rosterAfter.find(_.deviceId == p.deviceId)
-        flagged = row.map(_.lastSeen == 0L)
-        verdict = row.map(r => NeblinkService.isPeerOnline(r, System.currentTimeMillis(), syncSec(ms)))
-        cbAfterFlag <- IO(flags.get)
-        // 翻回腿：名册刷新（syncPeers 每拍同款 upsert 转移）⇒ 新鲜度谓词翻回 online
-        _ <- ms.upsertPeer(p.copy(lastSeen = System.currentTimeMillis()))
-        backOnline = freshRowOnline(ms, p.deviceId)
-        _ <- ps.disconnectAll().handleErrorWith(_ => IO.unit)
-      yield (freshBefore, row, flagged, verdict, cbAfterFlag, backOnline)
-    }
+    Dispatcher
+      .parallel[IO]
+      .use { d =>
+        for
+          ms <- createRoster("close-leg", Grace, d)
+          ps = new NeblinkPresenceService(ms, freePort(), TestBudget)(d)
+          _ <- IO(ms.setPresenceService(ps))
+          p = PeerInfo(
+            deviceId = "rosterflag-close",
+            deviceName = "FlagPeer",
+            platform = "test",
+            address = fixture.endpoint,
+            endpoints = List(fixture.endpoint),
+            lastSeen = System.currentTimeMillis() // server 报 online 的形态（新鲜度在线）
+          )
+          flags <- IO(new AtomicInteger(0))
+          _ <- ms.addPeerChangeCallback(IO(flags.incrementAndGet()).void)
+          _ <- ms.upsertPeer(p)
+          freshBefore <- IO(freshRowOnline(ms, p.deviceId))
+          _ <- ps.connect(p)
+          _ <- awaitCond(15_000L, "WS 未接通")(ps.isConnected(p.deviceId))
+          // 真断连：夹具掐断 socket ⇒ WS 读到 EOF ⇒ closeConnection（A2 两处入口之一）
+          _ <- IO(fixture.stop())
+          // 旧行为：removePeer ⇒ 250ms 宽限后出册；新行为：行保留 + lastSeen=0
+          _ <- awaitCond(15_000L, "断连腿未落定（行既未消失也未打旗标）") {
+            val r = ms.peers.unsafeRunSync().find(_.deviceId == p.deviceId)
+            r.isEmpty || r.exists(_.lastSeen == 0L)
+          }
+          rosterAfter <- ms.peers
+          row = rosterAfter.find(_.deviceId == p.deviceId)
+          flagged = row.map(_.lastSeen == 0L)
+          verdict = row.map(r => NeblinkService.isPeerOnline(r, System.currentTimeMillis(), syncSec(ms)))
+          cbAfterFlag <- IO(flags.get)
+          // 翻回腿：名册刷新（syncPeers 每拍同款 upsert 转移）⇒ 新鲜度谓词翻回 online
+          _ <- ms.upsertPeer(p.copy(lastSeen = System.currentTimeMillis()))
+          backOnline = freshRowOnline(ms, p.deviceId)
+          _ <- ps.disconnectAll().handleErrorWith(_ => IO.unit)
+        yield (freshBefore, row, flagged, verdict, cbAfterFlag, backOnline)
+      }
       .guarantee(IO(fixture.close()))
       .map { case (freshBefore, row, flagged, verdict, cbAfterFlag, backOnline) =>
         assert(freshBefore, "前置：upsert 后新鲜度在线（server 报 online 形态）")
@@ -271,35 +273,37 @@ class NeblinkPresenceRosterFlagSpec extends CatsEffectSuite:
 
   test("② 心跳超时同样打旗标不出册：peersRef 仍含该 peer 且 lastSeen=0（旧实现 = 出册 ⇒ 红）") {
     val fixture = new LoopbackPresenceFixture
-    Dispatcher.parallel[IO].use { d =>
-      for
-        ms <- createRoster("hb-leg", Grace, d)
-        ps = new NeblinkPresenceService(ms, freePort(), TestBudget)(d)
-        _ <- IO(ms.setPresenceService(ps))
-        p = PeerInfo(
-          deviceId = "rosterflag-hb",
-          deviceName = "HbPeer",
-          platform = "test",
-          address = fixture.endpoint,
-          endpoints = List(fixture.endpoint),
-          lastSeen = System.currentTimeMillis()
-        )
-        _ <- ms.upsertPeer(p)
-        _ <- ps.connect(p)
-        _ <- awaitCond(15_000L, "WS 未接通")(ps.isConnected(p.deviceId))
-        // 现役连接沉默（聋对端）：只关监听、保留 socket ⇒ 心跳 5s 一拍、10s 无 pong 判死
-        // ⇒ 首个超时腿落在 [10s, 15s]；此后梯子拨 = refused（无 upsertPeer 翻转噪声）
-        _ <- IO(fixture.sealListener())
-        _ <- awaitCond(30_000L, "心跳超时腿未落定（行既未消失也未打旗标）") {
-          val r = ms.peers.unsafeRunSync().find(_.deviceId == p.deviceId)
-          r.isEmpty || r.exists(_.lastSeen == 0L)
-        }
-        roster <- ms.peers
-        row = roster.find(_.deviceId == p.deviceId)
-        flagged = row.map(_.lastSeen == 0L)
-        _ <- ps.disconnectAll().handleErrorWith(_ => IO.unit)
-      yield (row, flagged)
-    }
+    Dispatcher
+      .parallel[IO]
+      .use { d =>
+        for
+          ms <- createRoster("hb-leg", Grace, d)
+          ps = new NeblinkPresenceService(ms, freePort(), TestBudget)(d)
+          _ <- IO(ms.setPresenceService(ps))
+          p = PeerInfo(
+            deviceId = "rosterflag-hb",
+            deviceName = "HbPeer",
+            platform = "test",
+            address = fixture.endpoint,
+            endpoints = List(fixture.endpoint),
+            lastSeen = System.currentTimeMillis()
+          )
+          _ <- ms.upsertPeer(p)
+          _ <- ps.connect(p)
+          _ <- awaitCond(15_000L, "WS 未接通")(ps.isConnected(p.deviceId))
+          // 现役连接沉默（聋对端）：只关监听、保留 socket ⇒ 心跳 5s 一拍、10s 无 pong 判死
+          // ⇒ 首个超时腿落在 [10s, 15s]；此后梯子拨 = refused（无 upsertPeer 翻转噪声）
+          _ <- IO(fixture.sealListener())
+          _ <- awaitCond(30_000L, "心跳超时腿未落定（行既未消失也未打旗标）") {
+            val r = ms.peers.unsafeRunSync().find(_.deviceId == p.deviceId)
+            r.isEmpty || r.exists(_.lastSeen == 0L)
+          }
+          roster <- ms.peers
+          row = roster.find(_.deviceId == p.deviceId)
+          flagged = row.map(_.lastSeen == 0L)
+          _ <- ps.disconnectAll().handleErrorWith(_ => IO.unit)
+        yield (row, flagged)
+      }
       .guarantee(IO(fixture.close()))
       .map { case (row, flagged) =>
         assert(
@@ -317,54 +321,57 @@ class NeblinkPresenceRosterFlagSpec extends CatsEffectSuite:
 
   test("③ 入站会话死亡打旗标不出册（真 presence 路由 + 真 WS 升级；旧接线 = ms.removePeer ⇒ 红）") {
     val portB = freePort()
-    Dispatcher.parallel[IO].use { d =>
-      for
-        msB <- createRoster("rx", Grace, d)
-        psB = mkPresence(msB, portB, d)
-        msA <- createRoster("tx", Grace, d)
-        psA = mkPresence(msA, freePort(), d)
-        out <- serve(msB, psB, portB).use { _ =>
-          for
-            idA <- msA.identity
-            p = PeerInfo(
-              deviceId = idA.deviceId,
-              deviceName = idA.deviceName,
-              platform = idA.platform,
-              address = s"http://127.0.0.1:$portB",
-              endpoints = List(s"http://127.0.0.1:$portB"),
-              lastSeen = System.currentTimeMillis()
-            )
-            // 信任闸回退腿（isKnownNetworkDevice = 名册在册 ∧ 新鲜度在线）：接收方名册先种
-            // 拨入方身份（hblife seedPeer 同款）——upgrade 信任闸在入站 upsert **之前**。
-            _ <- msB.upsertPeer(p)
-            _ <- psA.connect(p)
-            _ <- awaitCond(15_000L, "WS 未接通")(psA.isConnected(p.deviceId))
-            // 入站受理（PresenceRoutes :577 upsert）⇒ 接收方名册有拨入方且新鲜
-            _ <- awaitCond(10_000L, s"接收方名册缺 ${idA.deviceId.take(8)}（入站 upsert 未落）") {
-              msB.peers.unsafeRunSync().exists(_.deviceId == idA.deviceId)
-            }
-            freshBefore = msB.peers.unsafeRunSync().filter(_.deviceId == idA.deviceId) match
-              case row :: Nil => NeblinkService.isPeerOnline(row, System.currentTimeMillis(), syncSec(msB))
-              case _ => false
-            // 显式断开：拨入方关 socket ⇒ 接收方入站会话收尾 ⇒ removePeer 钩子（当前代际）
-            _ <- psA.disconnect(p.deviceId).handleErrorWith(_ => IO.unit)
-            _ <- awaitCond(15_000L, "入站收尾腿未落定（行既未消失也未打旗标）") {
-              val r = msB.peers.unsafeRunSync().find(_.deviceId == idA.deviceId)
-              r.isEmpty || r.exists(_.lastSeen == 0L)
-            }
-            rosterAfter <- msB.peers
-            row = rosterAfter.find(_.deviceId == idA.deviceId)
-            flagged = row.map(_.lastSeen == 0L)
-            _ <- psA.disconnectAll().handleErrorWith(_ => IO.unit)
-            _ <- psB.disconnectAll().handleErrorWith(_ => IO.unit)
-          yield (freshBefore, row, flagged)
-        }
-      yield out
-    }.map { case (freshBefore, row, flagged) =>
-      assert(freshBefore, "前置：入站 upsert 后接收方名册在线")
-      assert(row.isDefined, "🔴 A2（入站腿）：入站会话死亡后名册行必须保留（旧接线 = removePeer 宽限后出册 ⇒ 红）")
-      assertEquals(flagged, Some(true), "🔴 A2（入站腿）：收尾钩子改为打 offline 旗标（lastSeen=0）")
-    }
+    Dispatcher
+      .parallel[IO]
+      .use { d =>
+        for
+          msB <- createRoster("rx", Grace, d)
+          psB = mkPresence(msB, portB, d)
+          msA <- createRoster("tx", Grace, d)
+          psA = mkPresence(msA, freePort(), d)
+          out <- serve(msB, psB, portB).use { _ =>
+            for
+              idA <- msA.identity
+              p = PeerInfo(
+                deviceId = idA.deviceId,
+                deviceName = idA.deviceName,
+                platform = idA.platform,
+                address = s"http://127.0.0.1:$portB",
+                endpoints = List(s"http://127.0.0.1:$portB"),
+                lastSeen = System.currentTimeMillis()
+              )
+              // 信任闸回退腿（isKnownNetworkDevice = 名册在册 ∧ 新鲜度在线）：接收方名册先种
+              // 拨入方身份（hblife seedPeer 同款）——upgrade 信任闸在入站 upsert **之前**。
+              _ <- msB.upsertPeer(p)
+              _ <- psA.connect(p)
+              _ <- awaitCond(15_000L, "WS 未接通")(psA.isConnected(p.deviceId))
+              // 入站受理（PresenceRoutes :577 upsert）⇒ 接收方名册有拨入方且新鲜
+              _ <- awaitCond(10_000L, s"接收方名册缺 ${idA.deviceId.take(8)}（入站 upsert 未落）") {
+                msB.peers.unsafeRunSync().exists(_.deviceId == idA.deviceId)
+              }
+              freshBefore = msB.peers.unsafeRunSync().filter(_.deviceId == idA.deviceId) match
+                case row :: Nil => NeblinkService.isPeerOnline(row, System.currentTimeMillis(), syncSec(msB))
+                case _ => false
+              // 显式断开：拨入方关 socket ⇒ 接收方入站会话收尾 ⇒ removePeer 钩子（当前代际）
+              _ <- psA.disconnect(p.deviceId).handleErrorWith(_ => IO.unit)
+              _ <- awaitCond(15_000L, "入站收尾腿未落定（行既未消失也未打旗标）") {
+                val r = msB.peers.unsafeRunSync().find(_.deviceId == idA.deviceId)
+                r.isEmpty || r.exists(_.lastSeen == 0L)
+              }
+              rosterAfter <- msB.peers
+              row = rosterAfter.find(_.deviceId == idA.deviceId)
+              flagged = row.map(_.lastSeen == 0L)
+              _ <- psA.disconnectAll().handleErrorWith(_ => IO.unit)
+              _ <- psB.disconnectAll().handleErrorWith(_ => IO.unit)
+            yield (freshBefore, row, flagged)
+          }
+        yield out
+      }
+      .map { case (freshBefore, row, flagged) =>
+        assert(freshBefore, "前置：入站 upsert 后接收方名册在线")
+        assert(row.isDefined, "🔴 A2（入站腿）：入站会话死亡后名册行必须保留（旧接线 = removePeer 宽限后出册 ⇒ 红）")
+        assertEquals(flagged, Some(true), "🔴 A2（入站腿）：收尾钩子改为打 offline 旗标（lastSeen=0）")
+      }
   }
 
   // ===== 入站路由 harness（`NeblinkPresenceHeartbeatLifecycleSpec.serve` 同形，裁剪）=====
@@ -399,7 +406,9 @@ class NeblinkPresenceRosterFlagSpec extends CatsEffectSuite:
   /** 服务端：`Router("/api" -> rest <+> presenceWsRoutes)`（同 GatewayMain 挂载形），只绑 127.0.0.1。 */
   private def serve(ms: NeblinkService, ps: NeblinkPresenceService, port: Int): Resource[IO, Unit] =
     Resource.eval(
-      ms.updateTrustedIps(Set("127.0.0.1", "::1", InetAddress.getByName("127.0.0.1").toString)) // 运行 IO 本体（勿包 IO(...) —— 嵌套 IO 只构造不执行）
+      ms.updateTrustedIps(
+        Set("127.0.0.1", "::1", InetAddress.getByName("127.0.0.1").toString)
+      ) // 运行 IO 本体（勿包 IO(...) —— 嵌套 IO 只构造不执行）
     ) *>
       EmberServerBuilder
         .default[IO]

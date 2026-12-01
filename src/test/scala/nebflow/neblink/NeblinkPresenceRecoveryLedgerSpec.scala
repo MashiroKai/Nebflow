@@ -498,7 +498,9 @@ class NeblinkPresenceRecoveryLedgerSpec extends CatsEffectSuite:
   // 整体退场（写面照旧、工具腿读面照旧）⇒ 热账本下 presence 每拍照真拨，恢复不再被
   // 60s→×2→900s 的执行面窗口推迟（00:02–00:09 整段 dialed=0 的形态）。
 
-  test("D8: presence dials even when the shared ledger is hot (read face exited; recovery is never deferred to the exec-plane window)") {
+  test(
+    "D8: presence dials even when the shared ledger is hot (read face exited; recovery is never deferred to the exec-plane window)"
+  ) {
     val ledger = new P2pReachability
     val dead = new RestartablePeer
     val p = peer("rec-d8", List(dead.endpoint))

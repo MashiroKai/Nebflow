@@ -2,6 +2,7 @@ package nebflow.core.tools
 
 import munit.FunSuite
 import nebflow.core.device.DeviceEntry
+import nebflow.neblink.core.NeblinkService
 import nebflow.shared.PeerInfo
 
 /**
@@ -61,7 +62,16 @@ class FleetRosterSpec extends FunSuite:
     }
 
   test("render: local row carries name/id-short/platform/version/caps keys/description"):
-    val out = FleetRoster.render(Some(local), Nil, Nil, Map.empty, now, enforce = false, syncIntervalSec = 45, directConnected = _ => true)
+    val out = FleetRoster.render(
+      Some(local),
+      Nil,
+      Nil,
+      Map.empty,
+      now,
+      enforce = false,
+      peerFresh = (peer, ts) => NeblinkService.isPeerOnline(peer, ts, 45),
+      directConnected = _ => true
+    )
     assert(out.contains("KAI (40742cd4) [online · v2026.10.26-beta.1 · windows]"), out)
     assert(out.contains("- 主力机"), out)
     assert(out.contains("caps: git,node"), "caps listed as sorted KEYS (never values)")
@@ -74,7 +84,16 @@ class FleetRosterSpec extends FunSuite:
   // 新意图 = 「本机行与对端行同形态——同一 [状态 · …平台] 括号语法、无任何 local 字样，
   // 本机事实只由行序（恒首行）承载」。
   test("render: local row shares the peer-row shape — no local badge, identity carried by row order"):
-    val out = FleetRoster.render(Some(local), List(mac), Nil, Map.empty, now, enforce = false, syncIntervalSec = 45, directConnected = _ => true)
+    val out = FleetRoster.render(
+      Some(local),
+      List(mac),
+      Nil,
+      Map.empty,
+      now,
+      enforce = false,
+      peerFresh = (peer, ts) => NeblinkService.isPeerOnline(peer, ts, 45),
+      directConnected = _ => true
+    )
     val rows = out.linesIterator.toList
     val localLine = rows.head
     assert(
@@ -91,7 +110,16 @@ class FleetRosterSpec extends FunSuite:
     assert(bracket(rows(1)) == "[online · macos]", out)
 
   test("render: online peer row carries online tag, platform and caps keys"):
-    val out = FleetRoster.render(Some(local), List(mac), Nil, Map.empty, now, enforce = false, syncIntervalSec = 45, directConnected = _ => true)
+    val out = FleetRoster.render(
+      Some(local),
+      List(mac),
+      Nil,
+      Map.empty,
+      now,
+      enforce = false,
+      peerFresh = (peer, ts) => NeblinkService.isPeerOnline(peer, ts, 45),
+      directConnected = _ => true
+    )
     assert(out.contains("Mac (dd8cfd22) [online · macos]"), out)
     assert(out.contains("caps: java"), out)
 
@@ -100,7 +128,16 @@ class FleetRosterSpec extends FunSuite:
   // 改后 = lastSeen 在新鲜度窗（max(90s, 2×syncIntervalSec)）外 ⇒ [offline]。
   test("render: a peer past the online freshness window renders [offline] (same predicate as the UI badge)"):
     val stale = mac.copy(lastSeen = now - 10 * 60 * 1000L) // 窗外 10 分钟（server 报 offline / 心跳链路断形态）
-    val out = FleetRoster.render(Some(local), List(stale), Nil, Map.empty, now, enforce = false, syncIntervalSec = 45, directConnected = _ => true)
+    val out = FleetRoster.render(
+      Some(local),
+      List(stale),
+      Nil,
+      Map.empty,
+      now,
+      enforce = false,
+      peerFresh = (peer, ts) => NeblinkService.isPeerOnline(peer, ts, 45),
+      directConnected = _ => true
+    )
     assert(out.contains("Mac (dd8cfd22) [offline · macos]"), s"改前在册即 [online] ⇒ 红：$out")
     // 断言只圈对端行（本机行恒 [online] 是诚实取值，不在判据内）
     assert(!out.contains("Mac (dd8cfd22) [online"), s"freshness 窗外的 peer 不得渲染成 online：$out")
@@ -108,14 +145,41 @@ class FleetRosterSpec extends FunSuite:
   // A1（2026-12-01 设备在线态口径批）：中继可达即在线——新鲜度在线（server 心跳活）但直连
   // presence WS 不在 ⇒ 行内 relay 标记（直连状态单独显示，不冒充直连也不谎报离线）。
   test("render: a fresh peer without a live direct WS carries the relay marker (servable via relay, direct down)"):
-    val out = FleetRoster.render(Some(local), List(mac), Nil, Map.empty, now, enforce = false, syncIntervalSec = 45, directConnected = _ => false)
+    val out = FleetRoster.render(
+      Some(local),
+      List(mac),
+      Nil,
+      Map.empty,
+      now,
+      enforce = false,
+      peerFresh = (peer, ts) => NeblinkService.isPeerOnline(peer, ts, 45),
+      directConnected = _ => false
+    )
     assert(out.contains("Mac (dd8cfd22) [online · relay · macos]"), s"新鲜度在线 + 直连不在 ⇒ relay 标记：$out")
     val directUp =
-      FleetRoster.render(Some(local), List(mac), Nil, Map.empty, now, enforce = false, syncIntervalSec = 45, directConnected = _ => true)
+      FleetRoster.render(
+        Some(local),
+        List(mac),
+        Nil,
+        Map.empty,
+        now,
+        enforce = false,
+        peerFresh = (peer, ts) => NeblinkService.isPeerOnline(peer, ts, 45),
+        directConnected = _ => true
+      )
     assert(directUp.contains("Mac (dd8cfd22) [online · macos]"), "直连在 ⇒ 形状与改前逐字一致（无 relay 标记）")
     val staleDirectUp = mac.copy(lastSeen = now - 10 * 60 * 1000L)
     val staleOut =
-      FleetRoster.render(Some(local), List(staleDirectUp), Nil, Map.empty, now, enforce = false, syncIntervalSec = 45, directConnected = _ => false)
+      FleetRoster.render(
+        Some(local),
+        List(staleDirectUp),
+        Nil,
+        Map.empty,
+        now,
+        enforce = false,
+        peerFresh = (peer, ts) => NeblinkService.isPeerOnline(peer, ts, 45),
+        directConnected = _ => false
+      )
     assert(!staleOut.contains("relay"), "freshness 窗外 ⇒ [offline]，relay 标记只属于在线行")
 
   test("render: offline-known rows appear with offline tag; presence-present ids never duplicated"):
@@ -129,7 +193,7 @@ class FleetRosterSpec extends FunSuite:
       Map.empty,
       now,
       enforce = false,
-      syncIntervalSec = 45,
+      peerFresh = (peer, ts) => NeblinkService.isPeerOnline(peer, ts, 45),
       directConnected = _ => true
     )
     assertEquals(
@@ -147,7 +211,7 @@ class FleetRosterSpec extends FunSuite:
       Map(mac.deviceId -> profileFor(mac.deviceId, "/Users/kaiyu/proj")),
       now,
       enforce = false,
-      syncIntervalSec = 45,
+      peerFresh = (peer, ts) => NeblinkService.isPeerOnline(peer, ts, 45),
       directConnected = _ => true
     )
     assert(out.contains("cwd=/Users/kaiyu/proj"), out)
@@ -156,14 +220,32 @@ class FleetRosterSpec extends FunSuite:
     val peers = (1 to 30).map { n =>
       PeerInfo(deviceId = f"dev-$n%04d", deviceName = f"DEV$n%02d", platform = "linux", address = "x")
     }.toList
-    val out = FleetRoster.render(Some(local), peers, Nil, Map.empty, now, enforce = false, syncIntervalSec = 45, directConnected = _ => true)
+    val out = FleetRoster.render(
+      Some(local),
+      peers,
+      Nil,
+      Map.empty,
+      now,
+      enforce = false,
+      peerFresh = (peer, ts) => NeblinkService.isPeerOnline(peer, ts, 45),
+      directConnected = _ => true
+    )
     val deviceRows = out.linesIterator.count(l => l.contains(" [online · "))
     assert(deviceRows <= FleetRoster.MaxRows, s"rows capped at ${FleetRoster.MaxRows}, got $deviceRows")
     assert(out.contains("more device(s) not shown"), out)
     assert(out.contains("GET /api/neblink/status"), out)
 
   test("render: hint line OFF-state is the existing verbatim copy"):
-    val out = FleetRoster.render(Some(local), List(mac), Nil, Map.empty, now, enforce = false, syncIntervalSec = 45, directConnected = _ => true)
+    val out = FleetRoster.render(
+      Some(local),
+      List(mac),
+      Nil,
+      Map.empty,
+      now,
+      enforce = false,
+      peerFresh = (peer, ts) => NeblinkService.isPeerOnline(peer, ts, 45),
+      directConnected = _ => true
+    )
     assert(
       out.contains(
         "\nRead/Write/Edit/Glob/Grep/Bash accept a `device` parameter to run on another machine; every other tool always runs locally."
@@ -172,13 +254,34 @@ class FleetRosterSpec extends FunSuite:
     )
 
   test("render: hint line ON-state carries the REQUIRED wording (engine-refusal same source)"):
-    val out = FleetRoster.render(Some(local), List(mac), Nil, Map.empty, now, enforce = true, syncIntervalSec = 45, directConnected = _ => true)
+    val out = FleetRoster.render(
+      Some(local),
+      List(mac),
+      Nil,
+      Map.empty,
+      now,
+      enforce = true,
+      peerFresh = (peer, ts) => NeblinkService.isPeerOnline(peer, ts, 45),
+      directConnected = _ => true
+    )
     assert(out.contains("fleet.enforceExplicitDevice is ON"), out)
     assert(out.contains("REQUIRE an explicit `device` parameter"), out)
     assert(!out.contains("Defaults to local device if omitted"), "default-local wording must not survive enforcement")
 
   test("render: empty roster (no local, no peers, no known) renders empty — section not injected"):
-    assertEquals(FleetRoster.render(None, Nil, Nil, Map.empty, now, enforce = false, syncIntervalSec = 45, directConnected = _ => true), "")
+    assertEquals(
+      FleetRoster.render(
+        None,
+        Nil,
+        Nil,
+        Map.empty,
+        now,
+        enforce = false,
+        peerFresh = (peer, ts) => NeblinkService.isPeerOnline(peer, ts, 45),
+        directConnected = _ => true
+      ),
+      ""
+    )
 
   test("knownOfflineFromRegistry: registry entries map to offline rows; empty name falls back to id"):
     val rows = FleetRoster.knownOfflineFromRegistry(
