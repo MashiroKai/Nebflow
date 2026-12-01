@@ -1629,10 +1629,14 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
    nf-tucked）与补页/回放腿现形的思考/工具行，开关关闭下一并不可见。 */
 .nf-hide-main-non-report #chat .row.ai.thinking-row,
 .nf-hide-main-non-report #chat .row.tool { display: none; }
-/* procleak 批（2026-12-01）修3：live 轮内单行思考揭示（`#chat > .nf-workline`
-   直子项）同门 —— 开关关闭下不可见；终态 settle 摘 nf-workline 挂 turn-header，
-   摘要行保留（直子项判据安全性证据见 tests/procleak-workline-gate.spec.mjs W2）。 */
-.nf-hide-main-non-report #chat > .nf-workline { display: none; }
+/* procleak 批（2026-12-01）修3 v2 —— 作者裁定「仅关闭态：单行流式时显示、
+   结束后不显示」：live `.nf-workline` 单行（workline.js 2026-10-03 demo 设计）
+   是流式状态行，开关关闭下保留显示（9e28cb5ca 的直子项门回退，33372c02e spec
+   presence 语义保留）；终态 turn-header（过程行唯一展开开关，turnGroup.js
+   aria-expanded）在关闭态隐藏 —— 思考/工具行保持折叠，汇报正文不受影响。
+   后代选择器不带 `>`：turn-header 在补页容器 .history-page 与初载重放腿上
+   也要命中（修1 的直子项绕过口教训）。 */
+.nf-hide-main-non-report #chat .turn-header { display: none; }
 #chat .nf-main-filtered { display: none; }
 .nf-hide-main-non-report #chat .nf-main-filtered { display: block; }
 .nf-hide-main-non-report #chat .nf-main-original { display: none; }
