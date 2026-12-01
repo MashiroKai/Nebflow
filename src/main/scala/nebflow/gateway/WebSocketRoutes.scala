@@ -208,6 +208,37 @@ class WebSocketRoutes(
             }
     }
 
+  // ── root 会话 boot 续跑腿（热重启恢复批 2026-12-01，作者令 2026-11-30 22:57
+  //    「回到 9.19 那套直接重启 + 断点续跑」）────────────────────────────────
+  // 引擎重启后，末轮停在工具调用中途的 Nebula root 会话由 [[RootSessionRevival]]
+  // 从盘上断点续跑：同一 spawn 点（[[ensureRootAgent]]，单飞）起活体 + 注入
+  // [[ResumeHandoff]] 的 tool_result 载荷（source="resume"；模型看到的是那次调用的
+  // 结果，不是一条系统提示）。装配点 = GatewayMain 的 gateway-listening 之后（此刻
+  // LLM/插件/注册表已就绪）；本进程恰跑一次（rootResumeDone 单飞闸）。
+
+  /** 每实例恰一次闸（boot 装配点 + 未来任何显式触发面共用，幂等）。 */
+  private val rootResumeDone: Ref[IO, Boolean] = Ref.unsafe(false)
+
+  /**
+   * root 会话 boot 续跑（GatewayMain 装配点调用）。返回已续跑的会话 id（boot 汇总读数；
+   * 第二次调用恒 Nil）。失败只 WARN 不抛——续跑腿绝不阻塞 boot（delegate sweep 同款纪律）。
+   */
+  def bootResumeInterruptedRootSessions(): IO[List[String]] =
+    rootResumeDone
+      .modify:
+        case false => (true, true)
+        case true => (true, false)
+      .flatMap:
+        case false => IO.pure(Nil)
+        case true =>
+          RootSessionRevival
+            .resumeAll(RootSessionRevival.Deps(sessionStore, ensureRootAgent))
+            .attempt
+            .flatMap:
+              case Right(resumed) => IO(logger.info(RootSessionRevival.summary(resumed))).as(resumed)
+              case Left(e) =>
+                IO(logger.warn(s"root resume sweep failed (non-blocking): ${e.getMessage}")).as(Nil)
+
   /** The actual spawn half of ensureRootAgent (single-flight). */
   private def doSpawnRootAgent(sessionId: String): IO[nebflow.actor.ActorRef[AgentCommand]] =
     val broadcastWsSend = (json: io.circe.Json) => wsHub.broadcast(json)
