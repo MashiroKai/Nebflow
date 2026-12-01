@@ -64,24 +64,37 @@ private[gateway] object CanvasFavoritesRoutes:
       }
       .take(MaxEntries)
 
+  // 收藏档 IO 单飞锁：客户端连点星标会并发发 PUT，两条写腿的 atomic move 在 Windows 上
+  // 撞同一目标文件（replace 中的句柄冲突）⇒ 偶发 500（realhost E2E 2026-12-01 实测，
+  // 叠卡 +3 连发必撞）；GET 读腿与 move 并发也会顶住 rename。锁内串行后冲突消失；语义
+  // 不变（整表替换、最后写者赢，读恒见完整旧档或完整新档）。KB 级小档，锁无竞争之忧。
+  private val storeIoLock = new java.util.concurrent.locks.ReentrantLock()
+
   private def readList(): Vector[Json] =
-    val f = storeFile
-    if !os.isFile(f) then Vector.empty
-    else
-      io.circe.parser
-        .parse(os.read(f))
-        .toOption
-        .flatMap(_.hcursor.downField("list").focus)
-        .flatMap(_.asArray)
-        .map(_.toVector)
-        .getOrElse(Vector.empty)
+    storeIoLock.lock()
+    try
+      val f = storeFile
+      if !os.isFile(f) then Vector.empty
+      else
+        io.circe.parser
+          .parse(os.read(f))
+          .toOption
+          .flatMap(_.hcursor.downField("list").focus)
+          .flatMap(_.asArray)
+          .map(_.toVector)
+          .getOrElse(Vector.empty)
+    finally storeIoLock.unlock()
 
   private def writeList(list: Vector[Json]): Unit =
-    val f = storeFile
-    os.makeDir.all(f / os.up)
-    val tmp = f / os.up / (f.last + ".tmp")
-    os.write.over(tmp, Json.obj("list" -> Json.arr(list*)).spaces2)
-    os.move(tmp, f, replaceExisting = true, atomicMove = true)
+    storeIoLock.lock()
+    try
+      val f = storeFile
+      os.makeDir.all(f / os.up)
+      // tmp 名每次唯一：即使有锁，唯一名也让任何绕开锁的写腿互不可见（纵深防御）。
+      val tmp = f / os.up / s"${f.last}.${java.util.UUID.randomUUID()}.tmp"
+      os.write.over(tmp, Json.obj("list" -> Json.arr(list*)).spaces2)
+      os.move(tmp, f, replaceExisting = true, atomicMove = true)
+    finally storeIoLock.unlock()
 
   def routes(ctx: RestApiCtx): HttpRoutes[IO] =
     import ctx.*
