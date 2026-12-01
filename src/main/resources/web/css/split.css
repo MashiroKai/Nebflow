@@ -1139,6 +1139,15 @@ body:not(.mobile-layer) .canvas-header .canvas-close-btn {
   font-style: italic;
   opacity: 0.8;
 }
+/* canvas-tab-no-auto 批（2026-12-01 作者令「只有人主动操作才切换」）：后台呈现
+   腿的未读标记——签不激活只打点（ask 落盘回执的审阅页签 / askUser canvas 预览
+   占位签等自动呈现），人点签（激活，canvas.js setActiveTab 单点）即读清除。
+   ::before/::after 已被拖拽指示与分隔线占用，点画在背景层（radial-gradient；
+   未读恒非激活（激活即清），与 active 渐变背景零共存冲突）。颜色 = askDock
+   会话绿点同源 --color-primary。 */
+.canvas-tab.nf-unread {
+  background-image: radial-gradient(circle at 8px 50%, var(--color-primary, #7c6cf4) 0 3px, transparent 3.5px);
+}
 .canvas-tab-close {
   display: flex;
   align-items: center;
@@ -1601,6 +1610,9 @@ body.canvas-deck-narrow .canvas-title { max-width: none; }
   background: var(--color-primary); display: none;
 }
 .cr-capsule.is-dirty .cr-dot { display: block; }
+/* canvas-tab-no-auto 批：后台呈现腿的未读标记随环胶囊显形（build 时按签的
+   nf-unread 类打点；激活=已读清除后，环下次 build 自然无点）。 */
+.cr-capsule.nf-unread .cr-dot { display: block; }
 .cr-capsule .cr-name {
   min-width: 0; overflow: hidden; text-overflow: ellipsis;
   color: var(--color-frame-text-bright, var(--color-text));

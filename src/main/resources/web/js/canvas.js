@@ -1421,7 +1421,7 @@ function disposeTabEditor(entry) {
  *  @param {object} opts  — { type: 'flow'|'markdown'|'code'|'html'|'generic', closable: bool }
  *  @returns {object|null} — The tab entry, or null on failure. */
 export function openTab(id, title, opts = {}) {
-  const { type = 'generic', closable = true, pinned = false, noRevive = false, indexOnly = false, device = '' } = opts;
+  const { type = 'generic', closable = true, pinned = false, noRevive = false, indexOnly = false, background = false, device = '' } = opts;
 
   // Open the panel if it's not already visible.
   if (!isCanvasOpen()) openCanvas();
@@ -1430,7 +1430,7 @@ export function openTab(id, title, opts = {}) {
   if (tabs.has(id)) {
     // If opening as pinned, promote existing preview tab
     if (pinned) pinTab(id);
-    if (!indexOnly) setActiveTab(id);
+    if (!indexOnly && !background) setActiveTab(id);
     return tabs.get(id);
   }
 
@@ -1440,7 +1440,7 @@ export function openTab(id, title, opts = {}) {
     const existing = findTabByFileIdentity(opts.absPath, device);
     if (existing) {
       if (pinned) pinTab(existing.id);
-      if (!indexOnly) setActiveTab(existing.id);
+      if (!indexOnly && !background) setActiveTab(existing.id);
       return existing;
     }
   }
@@ -1571,6 +1571,10 @@ export function openTab(id, title, opts = {}) {
   }
   if (indexOnly) {
     // Index shells are created without activating or requesting content.
+  } else if (background) {
+    // canvas-tab-no-auto 批（2026-12-01 作者令「只有人主动操作才切换」）：后台
+    // 建签（AskUserQuestion canvas 预览 / askEditApplied 审阅页签等自动呈现腿）
+    // 只落地不激活——呈现义务由未读标记（markTabUnread）承担，人点签才切换。
   } else if (noRevive) {
     if ((restoreActiveId && id === restoreActiveId) || !activeTabId) {
       restoringOpen = true;
@@ -2136,6 +2140,9 @@ export function setActiveTab(id) {
   // Scroll the activated tab into view — with many tabs the active one can
   // be clipped out of the horizontal tab bar.
   const activated = tabs.get(id);
+  // canvas-tab-no-auto 批：激活=已读——单点清除后台呈现腿落的未读标记
+  //（恢复腿重放的激活同点清除；未读态本就不持久化，重载自然归零）。
+  if (activated?.tabEl) activated.tabEl.classList.remove('nf-unread');
   if (activated?._lazyState === 'unloaded') {
     activated._lazyState = 'loading';
     if (activated.tabEl) activated.tabEl.dataset.nfLazyState = 'loading';
@@ -2166,6 +2173,15 @@ export function setActiveTab(id) {
   renderCanvasHeader();
   if (deck.open && !deck.finalizing && deck.ringActiveId !== id) deckRemountForActive();
   noteCanvasSurfaceChange('set-active');
+}
+
+/** canvas-tab-no-auto 批（2026-12-01 作者令「只有人主动操作才切换」）：后台呈现
+ *  腿的未读标记——签不激活只打点，激活（setActiveTab 单点）即读清除。用户当前
+ *  就在该签上（activeTabId === id）= 已读，不打。 */
+export function markTabUnread(id) {
+  const entry = tabs.get(id);
+  if (!entry || activeTabId === id) return;
+  entry.tabEl?.classList.add('nf-unread');
 }
 
 /** Retarget open file tabs after an explorer drag-to-move: update absPaths,
@@ -2510,17 +2526,52 @@ async function openOptimisticFile({ id, title, absPath, pinned, device, srcPath 
   return result;
 }
 
+/** canvas-tab-no-auto 批（2026-12-01 作者令「只有人主动操作才切换」）：后台
+ *  打开认领账。backgroundOpen 首次调用（自动呈现腿：askUser canvas 预览等）
+ *  建占位签 + 发 pop.readFile；应答经 explorer 全局腿回环时 item 不带任何
+ *  background 标记——按 absPath/id 认领归一化为 background ⇒ 既有不抢激活闸
+ *（:2555 / :2635 / :2566 / :2612 / :2621 / :2773）全部生效，且 id 重写回
+ *  占位签身份（应答的 `file:<path>` 只是取件身份，呈现身份 = 占位签 id）。
+ *  认领即删（键集合恒空置净，无泄漏）。 */
+const backgroundOpenRequests = new Map();
+
+/** 显式重开认领账：2785 空 content 腿（人点文件卡/「查看对比」/引用跳转等显式
+ *  意图）发的 pop.readFile 不带 requestId，应答经 explorer 全局腿回环时 item
+ *  恒带 fileContentBroadcast=true（explorer 全局处理器默认参数）——不抹除会被
+ *  :2773 挡住激活（人点 = 明确的切换意图，必须切）。键命中才动作，认领即删。 */
+const explicitOpenRequests = new Map();
+
 /** Open a file or workspace item in a Canvas tab.
  *  Uses the file viewer registry for rendering all file types.
  *  Text files open in Monaco editor (editable). Binary files are read-only.
  *  @param {object} item — { id, itemType, title, content, absPath, size }
  */
 export async function openWorkspaceItem(item) {
-  // id is let (not const): the absPath dedupe below may rewrite it to the
-  // existing tab's id for the same file.
   let { id } = item;
   const { itemType, title, content, absPath, size, pinned, anchor, warnings, stream, mtimeMs, readOnly, manual, refSourceTab } = item;
   if (!id) return;
+  // 认领归一化：bgClaimedId 非空 = 本次应答属于某次后台打开（error 腿收签用）。
+  // 条件只挡 item.background（popFile 推送腿已经后台，无需认领）；**不挡
+  // fileContentBroadcast** —— explorer 全局 fileContent 腿（:1898 无 requestId
+  // 应答 + 广播透传）派发的 item 恒带 fileContentBroadcast=true，后台打开腿的
+  // 应答必须照样认领（认领账键命中才动作，广播帧键不命中 = 零变化）。
+  let bgClaimedId = '';
+  if (!item.background) {
+    const claimKey = absPath || item.path || '';
+    const bgId = (claimKey && backgroundOpenRequests.get(claimKey)) || backgroundOpenRequests.get(id) || '';
+    if (bgId) {
+      backgroundOpenRequests.delete(claimKey);
+      backgroundOpenRequests.delete(id);
+      backgroundOpenRequests.delete(bgId);
+      bgClaimedId = bgId;
+      id = bgId;
+      item = { ...item, background: true };
+    } else if ((claimKey && explicitOpenRequests.delete(claimKey)) || explicitOpenRequests.delete(id)) {
+      // 显式重开认领（账见 explicitOpenRequests 注）：只抹 broadcast 旗标，
+      // 激活照 :2773 走「人主动」通道。
+      item = { ...item, fileContentBroadcast: false };
+    }
+  }
   const itemDevice = item.fileContentDevice || item.device || '';
   const itemKey = absPath ? canonicalFileKey(absPath, itemDevice) : '';
 
@@ -2581,6 +2632,11 @@ export async function openWorkspaceItem(item) {
     }
     // 已有该路径标签（后台刷新失败）→ 保留原内容，不覆盖成错误提示。
     if (tabs.has(id)) {
+      // canvas-tab-no-auto 批：后台打开腿（bgClaimedId 认领归一化）的错误应答
+      // ——占位签从未呈现过内容（仍在 loading）⇒ 呈现失败即收签（不残留
+      // 「读取失败」背景签；E8 原语义 = 按钮与页签都不出现）。已呈现过的
+      //（loaded，背景刷新腿）⇒ 保留原内容静默（下方既有 F3 纪律不变）。
+      if (bgClaimedId && tabs.get(id)?._lazyState === 'loading') { closeTab(id); return; }
       const lazyEntry = tabs.get(id);
       // ask-file-identity 批（2026-11-30）：**任何**处于 loading 态的页签收到错误
       // 应答都必须退出加载态（骨架 + 真实原因 + 重试）。改前闸在 `viaRestore` 上，
@@ -2783,6 +2839,37 @@ export async function openWorkspaceItem(item) {
   // showing a blank tab. The fileContent handler will dispatch a new
   // workspace-open-item with full content and correct itemType.
   if (content === '' && itemType === '' && absPath) {
+    // canvas-tab-no-auto 批（2026-12-01 作者令「只有人主动操作才切换」）：
+    // 自动呈现腿（item.backgroundOpen——askUser canvas 预览等）= 后台打开：
+    // 占位签落地（openTab background ⇒ 不激活）、未读标记、记账后发
+    // pop.readFile；应答按上方认领账归一化为 background ⇒ 静默重渲，激活
+    // 不动、面板不弹（人点「查看对比」不带 backgroundOpen ⇒ 下方既有显式
+    // 腿：开面板+应答激活，语义不变）。probe 判定由调用方对 fileContent 的
+    // 局部订阅自理（原 probeCanvasFile 的自发 pop.readFile 腿退役——它的
+    // 应答经 explorer 全局腿建签+激活，正是「卡一渲染就自动跳 Canvas」的
+    // 根因之一）。
+    if (item.backgroundOpen) {
+      let bgEntry = tabs.get(id);
+      if (!bgEntry) {
+        // absPath 必须进签账：应答回环（explorer 全局腿，id=file:<path>）靠
+        // canonicalFileIdentity dedupe（:2628）把 id 重写回占位签身份——缺
+        // absPath 则 dedupe 不命中，会另开 file: 签并抢激活。
+        bgEntry = openTab(id, title || (absPath.split(/[\\/]/).pop() || 'compare'), { type: 'generic', closable: true, background: true, absPath });
+        if (!bgEntry) return;
+        bgEntry._lazyState = 'loading';
+        if (bgEntry.tabEl) bgEntry.tabEl.dataset.nfLazyState = 'loading';
+      }
+      markTabUnread(id);
+      backgroundOpenRequests.set(absPath, id);
+      backgroundOpenRequests.set(id, id);
+      Promise.all([
+        import('./ws.js'),
+        import('./state.js')
+      ]).then(([{ sendWs }, { default: state }]) => {
+        if (sendWs) sendWs({ type: 'pop.readFile', path: absPath, sessionId: state?.activeSessionId });
+      });
+      return;
+    }
     // 手机端自动弹页修复（作者报障 2026-10-30 12:30「点了不自动弹 canvas」）：
     // 原先把「开面板」完全押在 pop.readFile → fileContent 应答之后的 openTab
     // 里——应答一慢（手机网络）或时序一丢，点击零反馈，用户手动开面板后才看到
@@ -2847,6 +2934,11 @@ export async function openWorkspaceItem(item) {
         window.dispatchEvent(new CustomEvent('explorer-preload-pinned', {
           detail: { path: absPath, pinned: !!pinned }
         }));
+        // 显式重开认领（explicitOpenRequests 注）：本腿全部由用户点击驱动
+        // （文件卡/「查看对比」/引用跳转），应答经全局腿回环后必须保持激活
+        // 语义（否则被 :2773 的 broadcast 闸挡住 = 二次点击不切换）。
+        explicitOpenRequests.set(absPath, id);
+        explicitOpenRequests.set(id, id);
         sendWs({ type: 'pop.readFile', path: absPath, sessionId: state?.activeSessionId });
       }
     });
@@ -5444,7 +5536,8 @@ function initCapsuleRing() {
       // 缘位 = 纯点击钮（stopPropagation）。切换语义：缘位 click / 中心位
       // ringClickCenter()（finish !moved 臂）。
       const b = document.createElement('div');
-      b.className = 'cr-capsule' + (isTabDirty(entry) ? ' is-dirty' : '');
+      b.className = 'cr-capsule' + (isTabDirty(entry) ? ' is-dirty' : '') +
+        (entry.tabEl?.classList.contains('nf-unread') ? ' nf-unread' : '');
       b.setAttribute('role', 'button');
       b.dataset.tabId = id;
       const title = entry.title || entry.id;

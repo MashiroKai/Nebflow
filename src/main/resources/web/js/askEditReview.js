@@ -22,7 +22,7 @@
 // 会话问答路径已摘除：diff 审阅不再进 askDock 气泡列（本批把 canvas-ask-
 // restricted-edit ③ 的 diff 卡整体退役）；askDock 仅把 askEdit* 帧路由到本模块。
 
-import { activeCanvasEntry, closeTab, getTabPane, openTab, refreshFileTabByPath } from './canvas.js';
+import { activeCanvasEntry, closeTab, getTabPane, openTab, markTabUnread, refreshFileTabByPath } from './canvas.js';
 import { sendWs } from './ws.js';
 import { h } from './dom.js';
 import { key } from './branding.js';
@@ -276,14 +276,21 @@ function upsertFromWire(sid, r) {
 
 // ── 页签 ────────────────────────────────────────────────────────────────────
 
-/** 开（或复用）审阅页签并渲染当前态。fileName 进标签 innerHTML 面——先 esc。 */
+/** 开（或复用）审阅页签并渲染当前态。fileName 进标签 innerHTML 面——先 esc。
+ *  canvas-tab-no-auto 批（2026-12-01 作者令「只有人主动操作才切换」）：本函数
+ *  只被自动帧腿调用（askEditApplied 落盘回执 / askState 回放）——改前 openTab
+ *  无 background ⇒ 建签/在场都必激活（ask 回复中 agent 落盘一次 = 用户当前
+ *  页签被抢一次，即作者报的「ask 回复完成后自动切换标签页」）。改后后台落地
+ * （background ⇒ 不激活）+ 未读标记；人点签（setActiveTab）即读清点。审阅
+ *  呈现的强提示仍由 askDock 的会话绿点（syncUnreadDot）承担。 */
 function ensureTab(sid) {
   const st = reviewState(sid);
   if (!st) return null;
   const id = tabIdOf(sid);
   const title = esc(`${st.fileName || 'review'} · ${tt('审阅', 'review')}`);
-  const entry = openTab(id, title, { type: 'askreview', closable: true });
+  const entry = openTab(id, title, { type: 'askreview', closable: true, background: true });
   if (!entry) return null;
+  markTabUnread(id);
   render(sid);
   return entry;
 }

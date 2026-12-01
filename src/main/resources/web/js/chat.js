@@ -3223,41 +3223,24 @@ const dirPickCards = new Map(); // requestId -> 卡片 api（complete/setIdle）
 
 // ---------- AskUser ----------
 /** Open an AskUser comparison page in Canvas (direction C §2.1 canvas field).
- *  Read failure must not block the question card (E8) — errors are silent. */
-function openAskCanvas(tabId, absPath) {
+ *  Read failure must not block the question card (E8) — errors are silent.
+ *  opts.background = 自动腿（canvas-tab-no-auto 批 2026-12-01 作者令「只有人
+ *  主动操作才切换」）：后台打开——占位签+未读标记，不激活不开面板（机制单点
+ *  在 canvas.js backgroundOpen）；缺省 = 人点「查看对比」的显式腿，激活语义
+ *  不变。 */
+function openAskCanvas(tabId, absPath, opts = {}) {
   import('./canvas.js').then(({ openWorkspaceItem }) => {
-    openWorkspaceItem({ id: tabId, itemType: '', title: String(absPath).split('/').pop() || 'compare', content: '', absPath })
-      .catch(() => {});
+    openWorkspaceItem({
+      id: tabId, itemType: '', title: String(absPath).split('/').pop() || 'compare',
+      content: '', absPath, ...(opts.background ? { backgroundOpen: true } : {}),
+    }).catch(() => {});
   }).catch(() => {});
 }
 
-/** Probe that a canvas comparison file is readable before we surface the
- *  "view comparison" button (E8). The backend pop.readFile responds with a
- *  `fileContent` frame — success carries content/size, failure carries error.
- *  Resolves true only on a positive read; a missing/broken file resolves
- *  false (the button is suppressed, question card still renders). */
-function probeCanvasFile(path) {
-  return new Promise(resolve => {
-    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) { resolve(false); return; }
-    let settled = false;
-    const finish = (ok) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (unsub) unsub();
-      resolve(ok);
-    };
-    let unsub = null;
-    unsub = onMessage('fileContent', (msg) => {
-      if (msg.path !== path) return;
-      // success = no error AND real content/binary presence; empty text files
-      // legitimately arrive with content:"" so error is the reliable signal.
-      finish(!msg.error && (typeof msg.content === 'string' || msg.size != null));
-    });
-    const timer = setTimeout(() => finish(false), 1500);
-    sendWs({ type: 'pop.readFile', path, sessionId: undefined });
-  });
-}
+// canvas-tab-no-auto 批（2026-12-01）：probeCanvasFile（自发 pop.readFile 的
+// E8 探针）退役——它的应答经 explorer 全局腿建签+激活+开面板，正是 askUser
+// 卡一渲染就自动跳 Canvas 的根因之一。E8 判定并入卡渲染处的局部订阅（吃
+// openAskCanvas 后台腿的应答），自发请求不再存在。
 
 /** AskUser **附件行**的可达性探针（askuser-attach-replyrender 批 2026-10-30；
  *  与上方 `probeCanvasFile` 比较页探针**分治**——那个的开 Canvas 副作用恰是
@@ -3640,15 +3623,36 @@ export function renderAskUser(items, askSessionId, agentName, requestId, source,
     viewBtn.textContent = t('askUser.viewCompare');
     viewBtn.onclick = () => openAskCanvas(tabId, canvasPath);
     bubble.appendChild(viewBtn);
-    probeCanvasFile(canvasPath).then(ok => {
+    // canvas-tab-no-auto 批（2026-12-01 作者令「只有人主动操作才切换」）：
+    // 自动打开腿退役。改前 probeCanvasFile 自发 pop.readFile，成功后再自动
+    // openAskCanvas——两条 pop.readFile 的应答都经 explorer 全局腿建签+激活
+    // +开面板（「卡一渲染就自动跳 Canvas 标签页」的根因，与 3262 注的附件行
+    // 探针同病）。改后唯一 WS 腿 = openAskCanvas 后台版（canvas.js
+    // backgroundOpen：占位签后台落地+未读标记，不激活不开面板）；本处只局部
+    // 订阅 fileContent 做 E8 判定——成功 = 显示「查看对比」按钮；失败/超时 =
+    // 撤按钮（loading 占位签由 canvas.js 认领腿「呈现失败收签」语义自收）。
+    // 人点按钮 = 显式激活（openAskCanvas 无 background 的既有腿）。
+    let settled = false;
+    const finishProbe = (ok) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(probeTimer);
+      unsubProbe();
       if (ok) {
         viewBtn.style.display = '';
-        openAskCanvas(tabId, canvasPath);
       } else {
         console.warn('[askUser] canvas file missing or unreadable:', canvasPath);
         viewBtn.remove();
       }
+    };
+    const unsubProbe = onMessage('fileContent', (msg) => {
+      if (msg.path !== canvasPath) return;
+      // success = no error AND real content/binary presence; empty text files
+      // legitimately arrive with content:"" so error is the reliable signal.
+      finishProbe(!msg.error && (typeof msg.content === 'string' || msg.size != null));
     });
+    const probeTimer = setTimeout(() => finishProbe(false), 4000);
+    openAskCanvas(tabId, canvasPath, { background: true });
   }
   // Use the sessionId from the askUser message, not the currently active session
   const targetSid = askSessionId || activeView.sessionId;
