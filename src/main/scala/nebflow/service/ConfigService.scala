@@ -431,6 +431,18 @@ object ConfigService:
                 // + getReason/getFile/getOtherFile，错误帧/400 体才有可读原因。
                 case Left(e) => IO.pure(Left(describeWriteFailure(e)))
                 case Right(_) =>
+                  // cfgwrite ⑤：保存成功后顺手清滞留写残迹（best-effort，与启动腿
+                  // 同一个入口 ConfigSnapshot.cleanupStaleTmps；失败只告警，绝不
+                  // 连坐这次已成功的保存）。清的是陈旧件（mtime ≥ 1h），在飞写者
+                  // 的 tmp 永不误删。
+                  IO.delay {
+                    scala.util.Try(ConfigSnapshot.cleanupStaleTmps()) match
+                      case scala.util.Failure(e) =>
+                        logger.warnSync(s"Stale config tmp cleanup failed (best-effort): ${e.getMessage}")
+                      case scala.util.Success(n) =>
+                        if n > 0 then
+                          logger.infoSync(s"Cleaned $n stale config tmp file(s) (data root + backups)")
+                  }.flatMap { _ =>
                   // 删除落地校验（provider-config-vs-runtime-mismatch 批）：
                   // 无锁的旁路写者可能与刚才这次合并交叉，把已删 provider 写回。
                   // 静默容忍 = 「界面上删了、运行期还在调」——本批的原始病症。
@@ -457,6 +469,7 @@ object ConfigService:
                       scrubPresetRefs(pureDeletes) *>
                       rewritePresetRefs(renames).as(Right(()))
                   end if
+                  }
               }
         end if
       }

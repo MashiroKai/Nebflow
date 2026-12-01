@@ -598,4 +598,38 @@ class ConfigServiceSpec extends FunSuite:
     assert(!onDisk.contains("sk-test"), "the stored key stays externalised (secret-ref), never plaintext")
   }
 
+  // ── cfgwrite ⑤（2026-12-01）：prune 配额不数写残迹 tmp ─────────────────────
+  //
+  // 缺陷形态（rev2 报告 ③-1，隔离 home 实测）：快照失败的 tmp 名形
+  // `stand.json.<ts>.tmp.<uuid>` 与真快照同前缀 ⇒ 修前被 snapshots()/prune 当
+  // 快照计入 MaxSnapshots=5：5 枚滞留 tmp 就能把真实恢复快照挤出配额，崩溃恢复
+  // 覆盖面被失败写侵蚀。
+  test("ConfigSnapshot snapshots/prune never count write-residue tmps (cfgwrite ⑤ quota face)") {
+    val backups = PathUtil.dataRoot / "backups"
+    if os.exists(backups) then os.remove.all(backups)
+    os.makeDir.all(backups)
+    os.write.over(PathUtil.dataRoot / nebflow.shared.Branding.configFileName, """{"llm":{"providers":{}}}""")
+    val uuid = java.util.UUID.randomUUID().toString
+    try
+      // 5 枚真快照 + 5 枚滞留 tmp（同名形 + .tmp.<uuid>）
+      for i <- 1 to 5 do
+        os.write.over(backups / s"${nebflow.shared.Branding.configFileName}.20261201-01010$i", "{}")
+        os.write.over(backups / s"${nebflow.shared.Branding.configFileName}.20261201-01010$i.tmp.$uuid", "{}")
+      ConfigSnapshot.save().unsafeRunSync() // 落第 6 枚真快照 + prune
+      val snaps = ConfigSnapshot.snapshots()
+      println(s"[cfgwrite⑤] snapshots after prune = ${snaps.map(_.last).mkString(" | ")}")
+      assertEquals(
+        snaps.count(p => nebflow.core.AtomicJson.isTmpResidue(p.last)),
+        0,
+        "tmps are not snapshots (quota and restore faces both exclude them)"
+      )
+      assertEquals(snaps.size, 5, "the quota counts only real snapshots")
+      assertEquals(
+        os.list(backups).count(p => nebflow.core.AtomicJson.isTmpResidue(p.last)),
+        5,
+        "prune must not delete tmps — deletion is the cleanup leg's (age-gated) job"
+      )
+    finally os.remove.all(backups)
+  }
+
 end ConfigServiceSpec
