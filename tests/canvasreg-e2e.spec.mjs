@@ -139,8 +139,13 @@ async function stop(server) {
     if (!portFreed) await new Promise((r) => setTimeout(r, 250));
   }
   // Windows 下 JVM 退出与句柄释放有尾延迟（backups tmp 文件 EPERM）——rmSync 自带
-  // 重试语义覆盖 EPERM（maxRetries × retryDelay），免自写退避循环。
-  rmSync(server.dir, { recursive: true, force: true, maxRetries: 12, retryDelay: 500 });
+  // 重试语义覆盖 EPERM（maxRetries × retryDelay）。仍失败 ⇒ 降级为警告＋保留目录
+  // （Defender 扫描/句柄尾延迟可达数十秒）：**清理失败不否决用例断言结果**。
+  try {
+    rmSync(server.dir, { recursive: true, force: true, maxRetries: 40, retryDelay: 1000 });
+  } catch (e) {
+    console.warn(`[e2e] temp dir kept (teardown cleanup failed, non-fatal): ${server.dir} (${e.code || e.message})`);
+  }
   return { dir: server.dir, port: server.port, graceful: !!result, portFreed, pid };
 }
 
