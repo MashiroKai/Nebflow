@@ -410,17 +410,23 @@ object Fallback:
       case _: java.util.concurrent.TimeoutException =>
         ErrorClassification(FailoverReason.Timeout, ErrorPermanence.Permanent, message = Some("timeout"))
       case _ =>
-        val msg = Option(error.getMessage).map(_.toLowerCase).getOrElse("")
+        val msg = causeChainMessages(error)
         if msg.contains("connection reset") || msg.contains("econnreset") || msg.contains("econnrefused") || msg
             .contains(
               "epipe"
             ) || msg.contains("broken pipe") || msg.contains("chunked") || msg.contains("invalid chunk") || msg
-            .contains("transfer encoding") || msg.contains("reading_length")
+            .contains("transfer encoding") || msg.contains("reading_length") || msg.contains("unexpected eof")
         then
           ErrorClassification(
             FailoverReason.ConnectionReset,
             ErrorPermanence.Transient,
-            message = Some(error.getMessage)
+            message = Some(fullErrorSummary(error))
+          )
+        else if error.isInstanceOf[sttp.client4.SttpClientException.ReadException] then
+          ErrorClassification(
+            FailoverReason.ConnectionReset,
+            ErrorPermanence.Transient,
+            message = Some(fullErrorSummary(error))
           )
         else if msg.contains("timeout") || msg.contains("timed out") then
           ErrorClassification(FailoverReason.Timeout, ErrorPermanence.Permanent, message = Some(error.getMessage))
@@ -451,11 +457,42 @@ object Fallback:
           // [[formatClassification]] ⇒ 终局语义单点定义（先前是两份字面副本）。
           formatClassification(None, Some(error.getMessage))
         else if msg.contains("empty response") || msg.contains("no content") then
-          ErrorClassification(FailoverReason.EmptyStream, ErrorPermanence.Permanent, message = Some(error.getMessage))
-        else ErrorClassification(FailoverReason.Unknown, ErrorPermanence.Transient, message = Some(error.getMessage))
+          ErrorClassification(
+            FailoverReason.EmptyStream,
+            if Defaults.LlmEmptyStreamRetries > 0 then ErrorPermanence.Transient else ErrorPermanence.Permanent,
+            message = Some(error.getMessage)
+          )
+        else ErrorClassification(FailoverReason.Unknown, ErrorPermanence.Transient, message = Some(fullErrorSummary(error)))
         end if
 
   end classifyBase
+
+  private def causeChainMessages(error: Throwable): String =
+    val sb = new StringBuilder
+    var cur: Throwable = error
+    var depth = 0
+    while cur != null && depth < 8 do
+      Option(cur.getMessage).foreach { m =>
+        if sb.nonEmpty then sb.append(" | ")
+        sb.append(m.toLowerCase(java.util.Locale.ROOT))
+      }
+      val next = cur.getCause
+      cur = if next eq cur then null else next
+      depth += 1
+    sb.toString
+
+  private def fullErrorSummary(error: Throwable): String =
+    val sb = new StringBuilder
+    var cur: Throwable = error
+    var depth = 0
+    while cur != null && depth < 6 do
+      val part = Option(cur.getMessage).filter(_.nonEmpty).getOrElse(cur.getClass.getSimpleName)
+      if sb.nonEmpty then sb.append(" | ")
+      sb.append(part)
+      val next = cur.getCause
+      cur = if next eq cur then null else next
+      depth += 1
+    sb.toString
 
   private def withTimeoutIO[A](ioa: IO[A], ms: Long): IO[A] =
     ioa.timeout(ms.millis)
@@ -479,7 +516,12 @@ object Fallback:
   def tryProviderWithFallback[T](
     candidates: List[ModelCandidate],
     action: ModelCandidate => IO[T],
-    maxRetries: Int = MaxRetries,
+    // irical-stability 批（2026-12-01）：非流面瞬时重试预算同流面——可配默认 4 次
+    // / 500ms 起步 / 4s 封顶（Defaults 三旋钮）。旧常量 MaxRetries=1 / 1s/10s
+    // 保留为**测试与显式覆盖**入口（spec 现网断言依赖 1 次语义的先逐字不动）。
+    maxRetries: Int = Defaults.LlmTransientMaxRetries,
+    initialBackoffMs: Long = Defaults.LlmTransientInitialBackoffMs,
+    maxBackoffMs: Long = Defaults.LlmTransientMaxBackoffMs,
     onAttempt: Option[FallbackAttempt => IO[Unit]] = None,
     onProviderExhausted: Option[(ModelCandidate, ErrorClassification) => IO[Unit]] = None
   ): IO[FallbackResult[T]] =
@@ -548,7 +590,7 @@ object Fallback:
                 // ≥5s before retrying, never hammer it (token incident lesson).
                 val effectiveDelay = retryDelayMs(backoffMs, classification.reason, jitter)
                 IO.sleep(effectiveDelay.millis) *>
-                  tryWithRetry(candidate, retriesLeft - 1, backoffMs * 2, allFailures)(fallback)
+                  tryWithRetry(candidate, retriesLeft - 1, math.min(backoffMs * 2, maxBackoffMs), allFailures)(fallback)
               else notifyExhausted *> fallback(allFailures)
           end match
       }
@@ -559,7 +601,7 @@ object Fallback:
         case Nil =>
           IO.raiseError(new FallbackExhaustedError(attempts))
         case candidate :: rest =>
-          tryWithRetry(candidate, maxRetries, InitialBackoffMs, attempts)(failures => loop(rest, failures))
+          tryWithRetry(candidate, maxRetries, initialBackoffMs, attempts)(failures => loop(rest, failures))
 
     loop(candidates, Nil)
   end tryProviderWithFallback

@@ -2297,6 +2297,49 @@ object Defaults:
       case "nebflow" => NebflowBrandGatewayPort.toString
       case "stand" => GatewayPort.toString
       case _ => "?"
+
+  /**
+   * 瞬时传输错误（ConnectionReset / ReadException / Unknown 断链）单候选最大重试次数。
+   * 可通过 `-Dnebflow.llm.transientMaxRetries` 覆盖，默认 4 次。
+   */
+  def LlmTransientMaxRetries: Int =
+    sys.props.get("nebflow.llm.transientMaxRetries").flatMap(_.toIntOption).filter(_ >= 0).getOrElse(4)
+
+  /** 瞬时传输错误首次退避毫秒数（`-Dnebflow.llm.transientInitialBackoffMs`，默认 500ms）。 */
+  def LlmTransientInitialBackoffMs: Long =
+    sys.props.get("nebflow.llm.transientInitialBackoffMs").flatMap(_.toLongOption).filter(_ >= 0L).getOrElse(500L)
+
+  /** 瞬时传输错误最大退避毫秒数（`-Dnebflow.llm.transientMaxBackoffMs`，默认 4000ms）。 */
+  def LlmTransientMaxBackoffMs: Long =
+    sys.props.get("nebflow.llm.transientMaxBackoffMs").flatMap(_.toLongOption).filter(_ >= 0L).getOrElse(4000L)
+
+  /** 连续失败多少次才标 DOWN（`-Dnebflow.llm.downConsecutiveThreshold`，默认 3 次）。 */
+  def LlmDownConsecutiveThreshold: Int =
+    sys.props.get("nebflow.llm.downConsecutiveThreshold").flatMap(_.toIntOption).filter(_ >= 1).getOrElse(3)
+
+  /** EmptyStream 重试次数（`-Dnebflow.llm.emptyStreamRetries`，默认 1 次）。 */
+  def LlmEmptyStreamRetries: Int =
+    sys.props.get("nebflow.llm.emptyStreamRetries").flatMap(_.toIntOption).filter(_ >= 0).getOrElse(1)
+
+  /** 默认启用请求体 gzip 压缩的 host 集合（`-Dnebflow.llm.requestGzipHosts` 逗号分隔）。 */
+  def LlmRequestGzipHosts: Set[String] =
+    sys.props.get("nebflow.llm.requestGzipHosts") match
+      case Some(v) => v.split(',').map(_.trim.toLowerCase(java.util.Locale.ROOT)).filter(_.nonEmpty).toSet
+      case None => Set("sub.lrical.com")
+
+  /**
+   * 按 host 配置的默认最大在飞请求并发上限（`-Dnebflow.llm.hostMaxConcurrency`，格式 `host:N,host2:M`）。
+   * 缺省为 `sub.lrical.com -> 2`（上行带宽分摊保守默认）。
+   */
+  def LlmDefaultHostMaxConcurrency: Map[String, Int] =
+    sys.props.get("nebflow.llm.hostMaxConcurrency") match
+      case Some(v) =>
+        v.split(',').flatMap { entry =>
+          entry.split(':') match
+            case Array(h, n) => n.trim.toIntOption.filter(_ > 0).map(h.trim.toLowerCase(java.util.Locale.ROOT) -> _)
+            case _ => None
+        }.toMap
+      case None => Map("sub.lrical.com" -> 2)
 end Defaults
 
 /**

@@ -100,7 +100,10 @@ class ProviderRegistry(
           // cache-attribution 修复批（2026-11-28）：隐式缓存路由粘性键是**显式能力**，
           // 缺省关——「协议是 openai」不蕴含「认 prompt_cache_key」（严格校验的兼容
           // 端点会因未知键 400）。逐 provider 配置开启，本批不改任何既有配置。
-          promptCacheKey = provider.promptCacheKey.getOrElse(false)
+          promptCacheKey = provider.promptCacheKey.getOrElse(false),
+          // irical-stability 批（2026-12-01）：请求体 gzip——显式配置优先；未配置
+          // 时 None ⇒ 适配器按 `Defaults.LlmRequestGzipHosts` 的 host 白名单自判。
+          compressRequest = provider.requestBodyGzip
         )
       case LlmProtocol.Anthropic =>
         AnthropicAdapter(

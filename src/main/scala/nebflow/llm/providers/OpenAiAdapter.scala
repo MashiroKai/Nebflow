@@ -74,10 +74,74 @@ class OpenAiAdapter(
    * 显式开启——协议兼容不等于参数兼容，严格校验的兼容端点会因未知键 400，因此
    * 不做「openai 面 ⇒ 支持」的推断（同 `reasoning_effort` 的既有口径）。
    */
-  promptCacheKey: Boolean = false
+  promptCacheKey: Boolean = false,
+  /**
+   * 请求体 gzip 压缩（irical-stability 批 2026-12-01）：`Some(true/false)` 显式；
+   * `None` = 按 host 自动（`Defaults.LlmRequestGzipHosts` 命中才开）。开启后 JSON
+   * 请求体整体 gzip（`Content-Encoding: gzip`）——直连上行带宽是中转链路的瓶颈
+   * （实测 512KB/94KB/s），200KB 提示体压缩后 ~几百字节，上行时间近乎消失。
+   * 端点拒绝（415，或 400 明说 encoding/gzip 不支持）⇒ **本适配器实例内永久回退**
+   * 无压缩并 WARN 一次；探测腿共享同一实例 ⇒ 回退一致生效。
+   */
+  compressRequest: Option[Boolean] = None
 ) extends ProviderAdapter[IO]:
   private val base = baseUrl.replaceAll("/+$", "")
   private val logger = NebflowLogger.forName("nebflow.llm.openai")
+
+  // ── 请求体 gzip（irical-stability 批 2026-12-01）─────────────────────────
+  // 状态：端点一旦拒绝（415 / 400 明说 encoding 不支持）⇒ 本实例永久回退无压缩
+  // （AtomicBoolean 而非 Ref：装配在普通方法里同步读，无并发写竞争——写只有
+  // 「true」一个方向，丢失中间态的代价 = 多试一次 gzip，无害）。
+  private val gzipRejected = new java.util.concurrent.atomic.AtomicBoolean(false)
+
+  /** 生效判据：显式配置 > host 自动匹配（`Defaults.LlmRequestGzipHosts`）。 */
+  private def gzipActive: Boolean =
+    if gzipRejected.get then false
+    else compressRequest.getOrElse(Defaults.LlmRequestGzipHosts.contains(hostOf(baseUrl)))
+
+  private def hostOf(url: String): String =
+    try
+      val u = java.net.URI.create(url)
+      Option(u.getHost).getOrElse("").toLowerCase(java.util.Locale.ROOT)
+    catch case _: Exception => ""
+
+  private def gzipBytes(s: String): Array[Byte] =
+    val bos = new java.io.ByteArrayOutputStream
+    val gz = new java.util.zip.GZIPOutputStream(bos)
+    try gz.write(s.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+    finally gz.close()
+    bos.toByteArray
+
+  /**
+   * body + `Content-Encoding` 装配单点（两面共用）：gzip 生效 ⇒ 字节体 + 头；
+   * 否则纯文本体（原行为）。接受 `RequestBody` 形态重载以保持响应类型 `B` 不变
+   * （`.body(Array[Byte])` 会把 `RequestT[R, B, Any]` 的 B 改成 Array[Byte]，
+   * 破坏两面的响应处理）。
+   */
+  private def applyBody[B](req: sttp.client4.Request[B], bodyStr: String): sttp.client4.Request[B] =
+    if gzipActive then
+      req
+        .body(sttp.client4.ByteArrayBody(gzipBytes(bodyStr)))
+        .header("Content-Encoding", "gzip")
+    else req.body(bodyStr)
+
+  /** 端点拒绝 gzip 的判据：415；或 400 且原文明确指向编码/解压不支持。 */
+  private def isGzipRejection(status: Int, raw: String): Boolean =
+    if gzipRejected.get || !compressRequest.getOrElse(true) then false
+    else if status == 415 then true
+    else if status == 400 then
+      val low = Option(raw).getOrElse("").toLowerCase(java.util.Locale.ROOT)
+      low.contains("content-encoding") ||
+      (low.contains("gzip") && (low.contains("unsupported") || low.contains("not support") ||
+        low.contains("invalid") || low.contains("decompress")))
+    else false
+
+  /** 永久回退 + 单次 WARN（现场可 grep「falling back to uncompressed」）。 */
+  private def markGzipRejected(): Unit =
+    if gzipRejected.compareAndSet(false, true) then
+      logger.warn(
+        s"gzip request body rejected by endpoint ($providerId @ $endpoint) — falling back to uncompressed permanently"
+      )
 
   /** Full endpoint URL: use base as-is if it already points to /chat/completions, otherwise append. */
   private val endpoint =
@@ -475,26 +539,25 @@ class OpenAiAdapter(
       // client4 的 60s 缺省会把插件自动分配/小判官/健康探测腿在 60.0xx s 掐断。
       // 与流式面同口径给 LlmReadTimeoutSec（600s）；既有流式侧的结构（applyHeaders
       // 统一装头 + wireError）逐字保留。
-      val request = applyHeaders(
-        basicRequest
-          .post(uri"$endpoint")
-          .contentType("application/json")
-          .body(bodyWithMetadata.noSpaces),
+      def buildRequest = applyHeaders(
+        applyBody(
+          basicRequest.post(uri"$endpoint").contentType("application/json"),
+          bodyWithMetadata.noSpaces
+        ),
         p.sessionId
       ).readTimeout(Defaults.LlmReadTimeoutSec.seconds)
-      IO.delay(logSearchInjection(p)) *>
-        backend.send(request).flatMap { response =>
-          if response.code.isClientError then
-            val raw = response.body.fold(_.toString, identity)
-            IO.raiseError(wireError(response.code.code, raw, p))
-          else
-            response.body match
-              case Left(error) =>
-                // 审计 20260903 子项②：结构化 HttpError（与 AnthropicAdapter 同款）——
-                // classifyError 据状态码区分 400 Format（不驱逐）与 Auth/配额（驱逐）。
-                IO.raiseError(sttp.client4.HttpError(error, response.code))
-              case Right(bodyStr) =>
-                IO.defer {
+      def handleResponse(response: sttp.client4.Response[Either[String, String]]) =
+        if response.code.isClientError then
+          val raw = response.body.fold(_.toString, identity)
+          IO.raiseError(wireError(response.code.code, raw, p))
+        else
+          response.body match
+            case Left(error) =>
+              // 审计 20260903 子项②：结构化 HttpError（与 AnthropicAdapter 同款）——
+              // classifyError 据状态码区分 400 Format（不驱逐）与 Auth/配额（驱逐）。
+              IO.raiseError(sttp.client4.HttpError(error, response.code))
+            case Right(bodyStr) =>
+              IO.defer {
                   parse(bodyStr) match
                     case Left(err) =>
                       IO.raiseError(
@@ -567,6 +630,23 @@ class OpenAiAdapter(
                         end if
                       }
                 }
+          end match
+      end handleResponse
+
+      IO.delay(logSearchInjection(p)) *>
+        backend.send(buildRequest).flatMap { response =>
+          // gzip 被端点拒绝（415 / 400-encoding）⇒ 本实例永久回退 + 就地重发一次
+          // （buildRequest 经 gzipRejected 旗标自动落回纯文本体；旗标已置 ⇒
+          // isGzipRejection 恒 false ⇒ 不会循环）。
+          // ⚠️ 必须用 flatMap 把重发挂进左腿的**延续**：`backend.send(buildRequest)`
+          // 的 def 求值发生在 IO 构造期——若写成 `IO(markGzipRejected()) *> send(buildRequest)`，
+          // 第二次 buildRequest 会在旗标翻转**之前**被装配（实测 enc=[gzip,gzip] 的回归
+          // 即此形状），flatMap 的 continuation 才保证「先翻转、后装配」。
+          if isGzipRejection(response.code.code, response.body.fold(_.toString, identity)) then
+            IO(markGzipRejected())
+              .flatMap(_ => backend.send(buildRequest))
+              .flatMap(handleResponse)
+          else handleResponse(response)
         }
     end attempt
 
@@ -652,11 +732,13 @@ class OpenAiAdapter(
       Stream.eval(IO.delay(logSearchInjection(p))).drain ++
         Stream.eval(IO.ref(Map.empty[Int, ToolCallEntry])).flatMap { toolCallState =>
           // 头装配在 .response/.readTimeout 之前完成（后两者返回 StreamRequest）。
+          // irical-stability 批（2026-12-01）：body 经 applyBody 单点装配（gzip 开启
+          // 时为压缩字节体 + Content-Encoding: gzip）。
           val request = applyHeaders(
-            basicRequest
-              .post(uri"$endpoint")
-              .contentType("application/json")
-              .body(bodyWithMetadata.noSpaces),
+            applyBody(
+              basicRequest.post(uri"$endpoint").contentType("application/json"),
+              bodyWithMetadata.noSpaces
+            ),
             p.sessionId
           ).response(asStreamUnsafe(Fs2Streams[IO])).readTimeout(Defaults.LlmReadTimeoutSec.seconds)
 
@@ -666,7 +748,11 @@ class OpenAiAdapter(
             if response.code.isClientError then
               // 流式请求的 body 是字节流，错误页只在 Left 侧（sttp 对非 2xx 不建流）
               val raw = response.body.fold(_.toString, _ => "(stream body not read: non-2xx)")
-              Stream.eval(IO.raiseError(wireError(response.code.code, raw, p)))
+              // gzip 被端点拒绝 ⇒ 本实例永久回退，就地重跑整个 attempt（旗标已置 ⇒
+              // 二次进入时 applyBody 产纯文本体、isGzipRejection 恒 false ⇒ 无循环）。
+              if isGzipRejection(response.code.code, raw) then
+                Stream.eval(IO(markGzipRejected())).drain ++ attempt(p, passback)
+              else Stream.eval(IO.raiseError(wireError(response.code.code, raw, p)))
             else
               response.body match
                 case Left(error) =>

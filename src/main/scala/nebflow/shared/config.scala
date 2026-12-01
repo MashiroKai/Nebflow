@@ -170,6 +170,15 @@ case class ProviderConfig(
    */
   maxConcurrentActors: Option[Int] = None,
   /**
+   * 请求体 gzip 压缩（irical-stability 批 2026-12-01）：`true` = 该 provider 的
+   * OpenAI 兼容面请求体整体 gzip（`Content-Encoding: gzip`）；`false` = 显式关闭；
+   * 缺省 None = 按 host 自动（`Defaults.LlmRequestGzipHosts` 命中才开）。端点拒绝
+   * （415 / 400 明说 encoding 不支持）⇒ 适配器实例内永久回退无压缩。
+   * 🔴 形状纪律同上：Option 形（deriveDecoder 不认默认值）。
+   * 🔴 深合并存活面：provider 对象键，`ConfigService.mergeConfig` 天然保留。
+   */
+  requestBodyGzip: Option[Boolean] = None,
+  /**
    * provider 级额外 HTTP 头（protocol-compat 批，2026-11-01，作者实测令）。
    *
    * 事故：cmdcode 端点挂在 Cloudflare 后面，**无 User-Agent 的请求被边缘直接

@@ -167,9 +167,16 @@ object ProviderFault:
         "does not exist",
         "not a valid model",
         "invalid model",
-        // 中文面
-        "模型不存在",
-        "模型不可用"
+        // 中文面。**刻意不含裸词「模型不可用」**（irical-stability 批 2026-12-01）：
+        // 引擎自身的失败包装句 `LlmFailureSignal.ParentNeutralNotice`
+        // （「因模型不可用未完成，原始错误已转入卡片…」）与全链等待文案
+        // （「所有模型不可用，等待恢复中...」）都含这个裸词——旧判据把**任何**
+        // 瞬时 LLM 失败的包装句二次判成 ConfigInvalid ⇒ 冻结原因升级成
+        // 「模型不可用（配置失效）」、自动续跑被关掉（现场实锤：
+        // delegate-nebflow-5268d9c5 因一次路由抖动被永久钉死）。真正的上游形状
+        // 是「模型不存在 / no such model / not available for this group / 404」，
+        // 都已被更精确的标记覆盖；裸词只制造误报，删除（Step-2 纪律）。
+        "模型不存在"
       ),
       List(404),
       "模型对该供应商/分组不存在（404 model_not_found）⇒ 配置失效：fail-fast + 指名改配置；" +

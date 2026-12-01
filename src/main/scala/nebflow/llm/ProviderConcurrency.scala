@@ -5,7 +5,7 @@ import cats.effect.kernel.Ref
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.shared.{CandidateSkipCause, NebflowLogger, NebflowServiceConfig, ProviderConfig}
+import nebflow.shared.{CandidateSkipCause, Defaults, NebflowLogger, NebflowServiceConfig, ProviderConfig}
 
 /**
  * provider 并发上限 · 派发时刻 fallback 链快照（provider-concurrency 批，作者令
@@ -569,8 +569,25 @@ object ProviderConcurrency:
 
   val empty: Counts = Counts(Map.empty)
 
-  /** 配置解析（缺省/非法 ≤0 ⇒ None = 不限；0 不得静默当全拒，否则链首永远落二档）。 */
-  private[llm] def capOf(p: ProviderConfig): Option[Int] = p.maxConcurrentActors.filter(_ > 0)
+  /** baseUrl 的 host 小写（解析失败 = 空串 ⇒ 永不命中白名单）。 */
+  private[llm] def hostOf(baseUrl: String): String =
+    try
+      val u = new java.net.URI(baseUrl)
+      Option(u.getHost).getOrElse("").toLowerCase(java.util.Locale.ROOT)
+    catch case _: Exception => ""
+
+  /**
+   * 配置解析（缺省/非法 ≤0 ⇒ None = 不限；0 不得静默当全拒，否则链首永远落二档）。
+   *
+   * irical-stability 批（2026-12-01）：显式 `maxConcurrentActors` 优先；未配置时
+   * 按 host 回落 `Defaults.LlmDefaultHostMaxConcurrency`（现场 `sub.lrical.com -> 2`）
+   * ——并发矩阵实测（exp_results_concurrency.jsonl，2026-12-01）：大体积上传的
+   * 失败率随在飞数放大（750KB conc1 83% vs conc6 33%），host 级默认 2 把每提供方
+   * 的同时外发压在**排队不外发**的形状里，等价于给慢上行做了软整形。显式配置
+   * （含 0=不限语义经 filter(_>0)）依旧优先，缺省面零覆盖。
+   */
+  private[llm] def capOf(p: ProviderConfig): Option[Int] =
+    p.maxConcurrentActors.filter(_ > 0).orElse(Defaults.LlmDefaultHostMaxConcurrency.get(hostOf(p.baseUrl)))
 
   /**
    * 分配：取「若该 actor 现在派发，会在什么链首上跑」，并**原子地把坑占上**。
