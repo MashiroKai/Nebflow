@@ -44,6 +44,10 @@ const instanceBacked = [
   // Real isolated Java gateways need an exported classpath; run only explicitly, not in self-contained CI.
   'canvas-tab-live-sync.spec.mjs',
   'canvas-legacy-stale-comparison.spec.mjs',
+  // fixclaim 批（2026-12-01）：canvas-writer 席位懒协商持久化缺陷三幕 E2E——
+  // 真实隔离实例 + 真实 Chromium 录屏（R1 晋升入档/reload、R2 断网 claim 有界重试
+  // + 可见失败态、M 手机 390×844 复核 + 页签条取证），同 live-sync 件重面。
+  'canvas-writer-claim-persist-e2e.spec.mjs',
   'smoke.spec.mjs',
   'askuser.spec.mjs',
   'askuser-attach.spec.mjs',

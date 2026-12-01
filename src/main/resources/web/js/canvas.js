@@ -79,6 +79,9 @@ function createCanvasWriterClient(transport) {
       if (result?.role === 'writer' && Number.isSafeInteger(result.epoch)) {
         role = 'writer'; epoch = result.epoch; transport.changed?.(role);
       }
+      // fixclaim 批（2026-12-01）③：透传三态（授予对象 / 'refused' / 'error'），
+      // 供 ensureCanvasWriterClaim 的有界重试裁决；put 写路径照旧忽略返回值。
+      return result;
     },
     // 单实例即位（2026-11-18 作者令：只检测多开，不加第二种提示）。写路径到达时
     // 若尚未即位，先静默申请一次：后端「无写者」才授予（真多开的第二个窗口拿
@@ -132,7 +135,19 @@ function writerChanged(role, lost = false) {
     pendingPersistPayload = null;
     persistDirty = false;
     lastAckedPayloadJson = null;
+    return;
   }
+  // fixclaim 批（2026-12-01）① writer 晋升重评：claim 是懒触发（旧口径首个防抖 PUT
+  // 才申请），晋升前 openTab 的页签已按「只读浏览」记入 readerLocalTabs；本会话既已
+  // 持席位，这些**本地显式开签**是持久化意图，必须转正入档（collectSerializableTabs
+  // 只看集合成员资格，不重评 = 永久排除 = reload 丢签）。幂等：空集零动作（boot
+  // refresh 的恒等晋升不产生 LS/PUT 噪声）。多端语义不变：重评只发生在**本端自己
+  // 取得席位**的瞬间；他端只读视图靠既有 canvasTabsChanged 收敛，不受影响。
+  if (readerLocalTabs.size > 0) {
+    readerLocalTabs.clear();
+    persistTabs();
+  }
+  hideCanvasPersistAlert();
 }
 // 保存失败**静默**保留（作者令 2026-11-22 20:41「删掉这个弹窗」）：不弹任何通知；
 // 本地兜底（localUnsynced 置位 + 失权端草稿）照旧，失败不打扰。
@@ -147,16 +162,20 @@ const canvasWriter = createCanvasWriterClient({
     } catch { return null; }
   },
   async claim() {
+    // fixclaim 批（2026-12-01）③ 结果三态：授予=响应对象；'refused'=显式 CAS 拒授
+    // （409，expectedEpoch 不匹配——静默抢占语义下的唯一服务端拒绝面，常态不重试）；
+    // 'error'=网络失败 / 5xx / 应答畸形，瞬态可重试。旧契约的 null 对调用方仍是非
+    // 授予（put 写路径行为不变），重试裁决由 ensureCanvasWriterClaim 依三态执行。
     try {
       const response = await fetch('/api/canvas-writer/claim', {
         method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify(canvasIdentity()),
       });
-      // 拒授是常态（真多开 ⇒ 已有写者），不是错误：静默返回 null，文案由写路径
-      // 的 failed() 统一点出（真实「保存失败」，不用「取得控制权」措辞）。
-      if (!response.ok) return null;
-      return await response.json();
-    } catch { return null; }
+      if (response.status === 409) return 'refused';
+      if (!response.ok) return 'error';
+      const json = await response.json();
+      return json && json.role === 'writer' && Number.isSafeInteger(json.epoch) ? json : 'error';
+    } catch { return 'error'; }
   },
   async put(payload, epoch) {
     try {
@@ -177,6 +196,77 @@ const canvasWriter = createCanvasWriterClient({
     } catch { /* 卸载路径：让位尽力而为，失败交给服务端陈旧清扫 */ }
   },
 });
+
+// ── 席位申请前移 + 有界重试 + 可见失败态（fixclaim 批 2026-12-01）─────────────
+// 缺陷面（ask-file-identity 批 G2 实测，上批报告 §8.5）：claim 懒触发（首个
+// persistTabs 防抖 PUT 才申请）且 claim fetch 静默失败无重试（成功实例服务端 PUT
+// 痕迹 3 条 vs 失败实例 0 条）。三件事：
+//   ① writer 晋升重评 readerLocalTabs —— 见 writerChanged（↑）；
+//   ② claim 触发点前移：首个显式 openTab 即申请席位（ensureCanvasWriterClaim，
+//      openTab 显式腿调用）。多端语义不变：无 expectedEpoch 的 claim 在服务端本就
+//      恒授予/静默抢占（ConfigRoutes 唯一拒绝面 = CAS 409），懒路径的「首次写即
+//      席位」只是提前到「首次开签」；纯恢复/远端帧腿（noRevive / live frame）不触发；
+//   ③ claim fetch 失败有界重试（'error' 态退避 0.5s/1s/2s 共 4 次尝试），最终失败
+//      给**可见失败态 + 重试入口**（body 级胶囊）。放条内的备选被否：桌面标签行已
+//      退役（split.css display:none），手机 canvas 页走 .mf-strip 环 —— 失败态是
+//      会话级事实，挂 body 级固定胶囊，桌面/手机同一元素。'refused' 不重试（CAS
+//      拒授重试同样被拒）；重试钮 = 同一轮有界重试重新起跑。
+const CLAIM_RETRY_DELAYS_MS = [500, 1000, 2000];
+let claimEnsurePromise = null;
+
+function canvasPersistAlertEl() {
+  let el = document.getElementById('canvas-persist-alert');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'canvas-persist-alert';
+    el.hidden = true;
+    el.setAttribute('role', 'status');
+    // R5（component-contract）：DOM 走构建器，不走裸 innerHTML（文案经 t() 且
+    // 全部 textContent，零 HTML 拼接面）。
+    const text = document.createElement('span');
+    text.className = 'canvas-persist-alert-text';
+    text.textContent = t('canvas.persistSyncFailed');
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'canvas-persist-retry';
+    retry.textContent = t('canvas.retry');
+    retry.addEventListener('click', () => { ensureCanvasWriterClaim(); });
+    el.appendChild(text);
+    el.appendChild(retry);
+    document.body.appendChild(el);
+  }
+  return el;
+}
+
+function showCanvasPersistAlert() {
+  canvasPersistAlertEl().hidden = false;
+}
+
+function hideCanvasPersistAlert() {
+  const el = document.getElementById('canvas-persist-alert');
+  if (el) el.hidden = true;
+}
+
+/** 显式申请席位（前移触发点 + 有界重试）。火后不理；进行中去重；成功（晋升）在
+ *  writerChanged 里收口（重评 + 入档 + 隐失败态）。 */
+function ensureCanvasWriterClaim() {
+  if (canvasWriter.role() === 'writer') { hideCanvasPersistAlert(); return Promise.resolve(true); }
+  if (claimEnsurePromise) return claimEnsurePromise;
+  const run = (async () => {
+    for (let attempt = 0; ; attempt++) {
+      const result = await canvasWriter.claim();
+      if (canvasWriter.role() === 'writer') { hideCanvasPersistAlert(); return true; }
+      const delay = result === 'error' ? CLAIM_RETRY_DELAYS_MS[attempt] : undefined;
+      if (!delay) break;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+    showCanvasPersistAlert();
+    return false;
+  })();
+  claimEnsurePromise = run.finally(() => { claimEnsurePromise = null; });
+  return claimEnsurePromise;
+}
+// END CANVAS CLAIM RETRY
 
 // ── 失权端草稿（静默接管批 2026-11-19）────────────────────────────────────
 // 席位改为**静默抢占**后，「丢掉写权」是常态事件：别的窗口一申请就接管，本窗口当场
@@ -1476,7 +1566,14 @@ export function openTab(id, title, opts = {}) {
                   rootPath: opts.rootPath || null,
                   filePath: opts.filePath || null };
   tabs.set(id, entry);
-  if (!noRevive && !applyingLiveTabsFrame && canvasWriter.role() !== 'writer') readerLocalTabs.add(id);
+  if (!noRevive && !applyingLiveTabsFrame && canvasWriter.role() !== 'writer') {
+    readerLocalTabs.add(id);
+    // fixclaim 批（2026-12-01）② claim 触发点前移：首个显式开签即申请席位（旧口径
+    // 等 500ms 防抖 PUT 才懒申请）。火后不理、进行中去重；晋升收口（重评 + 入档 +
+    // 隐失败态）在 writerChanged；fetch 失败走有界重试 + 可见失败态（见上块）。
+    // 恢复腿（noRevive）与远端帧腿（applyingLiveTabsFrame）不触发，多端语义不变。
+    ensureCanvasWriterClaim();
+  }
   // #910: 新建成功即视为显式重开落账（作者语义「显式重开才恢复」——点开
   // 这个文件/面板就是重开意图）。服务端对无墓碑的 id 忽略该账（不凭空造
   // 记录）；restoreTabs 批量恢复走这里也安全：能从服务端回来的 id 必无生效
