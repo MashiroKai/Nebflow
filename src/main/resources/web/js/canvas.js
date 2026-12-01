@@ -15,6 +15,11 @@
 // CSS handles all transitions via flex-basis.
 
 import { requestFile, closeFileReadTab, hasPopFileRead, isManagedKey } from './fileReadFlight.js';
+// 画布钉宽查询（panel-width-reset 批 2026-12-01）：窗口 resize 守卫改问 colResizer
+// 「画布是否用户钉宽」——钉在 documentElement 的 --canvas-width 上且 inline flex 被
+// 显式清空，旧守卫只认 inline flex，永不命中 ⇒ 每次合成 resize（社交切换的 header
+// 重排）与真实 resize 都把拖好的宽度打回 50/50。colResizer 仅依赖 branding.js，不成环。
+import { hasPinnedWidth } from './colResizer.js';
 import { canonicalFileKey } from './canvasPath.js';
 import { EVENTS } from './events.js';
 import { key } from './branding.js';
@@ -6181,9 +6186,14 @@ export function initCanvas() {
   window.addEventListener('resize', () => {
     if (!isCanvasOpen()) return;
     refreshCanvasLayoutMode();
-    // Skip if user has manually pinned a specific width via col-resizer
-    const panel = document.getElementById('canvas-panel');
-    if (panel && panel.style.flex) return; // inline flex = user resized
+    // Skip if the user has pinned a width (dragged the col-resizer handle, or
+    // a persisted drag was restored on load). The canvas pin lives in the
+    // --canvas-width custom property — pinWidth clears the panel's inline
+    // flex so the CSS var can drive the open/close transition — so the old
+    // inline-flex sniff never fired: every resize, real or the synthetic one
+    // the social-switch header relayout dispatches, reset a dragged width
+    // back to the 50/50 split.
+    if (hasPinnedWidth('canvas')) return; // user-pinned = keep the dragged width
     const target = computeOpenWidth();
     document.documentElement.style.setProperty('--canvas-width', target + 'px');
   });
