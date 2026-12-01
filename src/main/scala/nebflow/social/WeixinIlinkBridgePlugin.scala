@@ -166,12 +166,33 @@ final class WeixinIlinkBridgePlugin(
    * instance-role demotion return — completes. Production default; offline
    * specs pin a small value for a deterministic timeout arm.
    */
-  drainBoundMillis: Long = WeixinIlinkBridgePlugin.DrainBoundMillis
+  drainBoundMillis: Long = WeixinIlinkBridgePlugin.DrainBoundMillis,
+  /**
+   * A2 wxsupervisor batch (2026-12-01): the sidecar supervisor ops face.
+   * Production = [[WeixinSidecarSupervisor.ProductionOps]] — single-instance
+   * lock + monitor loop + detached spawn, fully contained (never raises,
+   * never kills the shim). The offline spec injects a recorder. Armed AFTER
+   * the ingress token is minted (token-before-shim), disarmed at stop; the
+   * shim itself is NEVER terminated by this seam (rulings ①②⑤⑥).
+   */
+  sidecarSupervisor: WeixinSidecarSupervisor.Ops = WeixinSidecarSupervisor.ProductionOps,
+  /** Spec seam for the ingress derivation source (the engine's OWN listening port). */
+  gatewayPortOverride: Option[Int] = None
 ) extends BridgePlugin:
 
   import WeixinIlinkBridgePlugin.*
 
   private val logger = NebflowLogger.forName("nebflow.social.weixin-ilink-bridge")
+
+  /**
+   * The armed supervisor, if any. Armed in [[start]] strictly after
+   * [[WeixinIngressToken.ensure]] (token-before-shim); disarmed in [[stop]] —
+   * which releases the monitoring and the single-instance lock but NEVER
+   * touches the shim process (ruling ②④: engine exit / channel stop leave the
+   * shim serving, the next armed instance adopts it).
+   */
+  private val sidecarGuardRef =
+    new java.util.concurrent.atomic.AtomicReference[Option[WeixinSidecarSupervisor.Guard]](None)
 
   /**
    * The outbound send leg resolved for THIS root (the injected factory, or
@@ -432,6 +453,20 @@ final class WeixinIlinkBridgePlugin(
                         "shim ingress stays 403 until a later seam-up succeeds"
                     )
                   )
+            // A2 wxsupervisor batch: the sidecar supervisor arms STRICTLY AFTER
+            // the token above is minted (token-before-shim — a spawn must never
+            // point at a not-yet-minted token file). Contained: every failure
+            // inside arm is a log line (ruling ⑤), so the seam-up is unaffected.
+            _ <-
+              if !started then IO.unit
+              else
+                sidecarSupervisor
+                  .arm(root, gatewayPortOverride)
+                  .handleErrorWith(_ => IO.none)
+                  .flatMap {
+                    case Some(g) => IO(sidecarGuardRef.set(Some(g)))
+                    case None    => IO.unit
+                  }
             gate <- allowedRef.get
             _ <-
               if started then
@@ -485,7 +520,14 @@ final class WeixinIlinkBridgePlugin(
       stopped.set(true)
       started = false
       starting.set(false)
-    } *> drainInFlight
+    } *>
+      // A2 wxsupervisor batch: disarm FIRST (release monitoring + the
+      // single-instance lock) — the shim process is NEVER touched (ruling ②:
+      // it keeps serving across engine restarts and channel toggles).
+      IO(sidecarGuardRef.getAndSet(None)).flatMap {
+        case Some(g) => sidecarSupervisor.disarm(g)
+        case None    => IO.unit
+      } *> drainInFlight
       *> ctxRef.set(None)
       *> pendingRef.set(Map.empty)
       *> richRef.set(Map.empty)
