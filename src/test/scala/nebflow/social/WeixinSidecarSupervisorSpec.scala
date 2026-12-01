@@ -55,7 +55,7 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
     listening: => Boolean,
     healthy: => Boolean,
     var nowMs: Long = 100000L
-  ) extends WeixinSidecarSupervisor.PortProbe with WeixinSidecarSupervisor.HealthProbe:
+  ):
     val spawnCalls: scala.collection.mutable.ListBuffer[WeixinSidecarSupervisor.Config] =
       scala.collection.mutable.ListBuffer.empty
     var failSpawner: Option[String] = None

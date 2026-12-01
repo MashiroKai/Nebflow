@@ -305,7 +305,7 @@ object WeixinSidecarSupervisor:
    * flag, joins the thread briefly and releases the lock; the SHIM IS NEVER
    * TOUCHED — there is no kill seam on this class.
    */
-  final class Guard private[WeixinSidecarSupervisor] (cfg: Config, deps: Deps):
+  final class Guard private[social] (cfg: Config, deps: Deps):
     private val stopped = new AtomicBoolean(false)
     private val state = new AtomicReference(TickState(0, 0L, warned = false))
     private var lock: Option[LockHandle] = None
@@ -398,6 +398,9 @@ object WeixinSidecarSupervisor:
     nodeProp: Option[String] = sys.props.get("nebflow.weixin.sidecar.nodeBin"),
     nodeEnv: Option[String] = sys.env.get("WEIXIN_SIDECAR_NODE"),
     stateDirProp: Option[String] = sys.props.get("nebflow.weixin.sidecar.stateDir"),
+    /** Env twin of the state-dir seam (a forked/isolated engine launch can
+      * set an env where it cannot forward a -D; production sets neither). */
+    stateDirEnv: Option[String] = sys.env.get("WEIXIN_SIDECAR_STATE_DIR"),
     scriptStarts: Seq[os.Path] = Seq(
       Try(os.Path(sys.props("user.dir"), os.pwd)).toOption,
       Some(os.pwd)
@@ -423,7 +426,7 @@ object WeixinSidecarSupervisor:
                   nodeBin = resolveNodeBin(nodeProp, nodeEnv),
                   shimScript = script,
                   logDir = root / "logs" / "weixin-sidecar",
-                  stateDirOverride = stateDirProp.map(_.trim).filter(_.nonEmpty).map(os.Path(_, os.pwd))
+                  stateDirOverride = stateDirProp.orElse(stateDirEnv).map(_.trim).filter(_.nonEmpty).map(os.Path(_, os.pwd))
                 )
               )
         }
