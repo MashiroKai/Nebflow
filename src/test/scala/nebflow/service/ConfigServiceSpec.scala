@@ -528,4 +528,74 @@ class ConfigServiceSpec extends FunSuite:
     assertEquals(bare, "IllegalArgumentException", "no message ⇒ the class name is the cause family")
   }
 
+  // ── cfgwrite ④（2026-12-01 修订页 run4 缺口）：保存侧与启动解码同口径 ─────────
+  //
+  // 缺陷形态（run4 实测）：保存校验只要 baseUrl+protocol+models[].id ⇒ 缺
+  // contextWindow 的手写载荷**保存成功**（ack 正常）→ 运行期热载严格解码
+  // fail-soft 静默丢弃（providers=[]）→ **下次启动 FATAL**
+  // （`.llm.providers.<id>.models[0].contextWindow: Missing required field`，
+  // launcher exit 1）——保存动作把下次启动炸了，保存当时无任何警告。
+  // 闸校验 **merged** 而非 incoming：deep-merge 部分条目（只带要改的键）必须合法。
+  private def handWrittenMinimalProvider: String =
+    """{"baseUrl":"https://handwritten.example.com/v1","apiKey":"sk-test-not-a-secret","protocol":"openai","models":[{"id":"handwritten-m1"}]}"""
+
+  test("updateConfig rejects a provider payload missing contextWindow and names the field (cfgwrite ④ boot-parity)") {
+    val seed = s"""{"llm":{"providers":{"glm":${validProvider("glm").noSpaces}}}}"""
+    os.write.over(PathUtil.dataRoot / nebflow.shared.Branding.configFileName, seed)
+    val incoming =
+      s"""{"llm":{"providers":{"glm":${validProvider("glm").noSpaces},"hand":$handWrittenMinimalProvider}}}"""
+    val result = ConfigService.updateConfig(incoming).unsafeRunSync()
+    println(s"[cfgwrite④] hand-written minimal payload ⇒ $result")
+    result match
+      case Left(err) =>
+        assert(err.contains("contextWindow"), s"the error must name the field: $err")
+        assert(err.contains("hand"), s"the error must name the provider: $err")
+        assert(
+          err.contains("boot decode would fail"),
+          s"the error must say what happens at boot: $err"
+        )
+      case Right(_) =>
+        fail("a boot-fatal payload must be rejected at save time (pre-fix shape: Right — the run4 defect)")
+    val onDisk = os.read(PathUtil.dataRoot / nebflow.shared.Branding.configFileName)
+    assert(!onDisk.contains("\"hand\""), "the rejected provider must not land on disk")
+  }
+
+  test("updateConfig rejects a non-integer contextWindow the same way (same decode 口径)") {
+    val seed = s"""{"llm":{"providers":{"glm":${validProvider("glm").noSpaces}}}}"""
+    os.write.over(PathUtil.dataRoot / nebflow.shared.Branding.configFileName, seed)
+    val badType =
+      """{"baseUrl":"https://handwritten.example.com/v1","apiKey":"sk-test-not-a-secret","protocol":"openai","models":[{"id":"m","contextWindow":"128k"}]}"""
+    val incoming = s"""{"llm":{"providers":{"bads":$badType}}}"""
+    val result = ConfigService.updateConfig(incoming).unsafeRunSync()
+    println(s"[cfgwrite④] non-integer contextWindow ⇒ $result")
+    result match
+      case Left(err) =>
+        assert(err.contains("contextWindow") && err.contains("integer"), s"must name field+type: $err")
+      case Right(_) => fail("a non-integer contextWindow would fail boot decode; save must reject it")
+  }
+
+  test("updateConfig still accepts a fully-shaped provider (boot-parity gate has no false positive)") {
+    val seed = s"""{"llm":{"providers":{"glm":${validProvider("glm").noSpaces}}}}"""
+    os.write.over(PathUtil.dataRoot / nebflow.shared.Branding.configFileName, seed)
+    val complete =
+      """{"baseUrl":"https://complete.example.com/v1","apiKey":"sk-test-not-a-secret","protocol":"anthropic","models":[{"id":"complete-m1","contextWindow":200000}]}"""
+    val incoming = s"""{"llm":{"providers":{"full":$complete}}}"""
+    assertEquals(ConfigService.updateConfig(incoming).unsafeRunSync(), Right(()))
+    val onDisk = os.read(PathUtil.dataRoot / nebflow.shared.Branding.configFileName)
+    assert(onDisk.contains("\"full\""), "the well-shaped provider lands")
+  }
+
+  test("updateConfig accepts an entry without apiKey over a stored twin (twin supplies the key; gate passes on merged)") {
+    val seed = s"""{"llm":{"providers":{"glm":${validProvider("glm").noSpaces}}}}"""
+    os.write.over(PathUtil.dataRoot / nebflow.shared.Branding.configFileName, seed)
+    // incoming 无 apiKey——既有 incoming 闸只要求 baseUrl/protocol/models[].id；
+    // merged 从盘上双胞胎补齐 key，闸对 merged 放行（掩码/密钥纪律不回退）。
+    val incoming =
+      s"""{"llm":{"providers":{"glm":{"baseUrl":"https://glm-merged.example.com/v1","protocol":"openai","models":[{"id":"m1","contextWindow":8192}]}}}}"""
+    assertEquals(ConfigService.updateConfig(incoming).unsafeRunSync(), Right(()))
+    val onDisk = os.read(PathUtil.dataRoot / nebflow.shared.Branding.configFileName)
+    assert(onDisk.contains("glm-merged.example.com"), "the merge landed")
+    assert(!onDisk.contains("sk-test"), "the stored key stays externalised (secret-ref), never plaintext")
+  }
+
 end ConfigServiceSpec

@@ -54,6 +54,82 @@ object ConfigService:
       case other =>
         Option(other.getMessage).map(_.trim).filter(_.nonEmpty)
           .getOrElse(other.getClass.getSimpleName)
+
+  /**
+   * cfgwrite ④（2026-12-01 修订页 run4 实测缺口）：保存落盘内容与启动解码**同口径**
+   * 的拒绝原因。`updateConfig` 把它抛进既有 `.attempt` ⇒ `Left(全部问题)` ⇒
+   * WS error 帧 / REST 400 体（与 ③ 同一外显面）。
+   */
+  final case class ConfigBootParityError(problems: List[String])
+      extends RuntimeException(problems.mkString("; "))
+
+  /**
+   * Boot-parity gate on what will LAND on disk (the MERGED json, not the
+   * incoming fragment — deep-merge partials must stay legal), mirroring the
+   * strict decoders in `nebflow.shared.config` field by field. Derived circe
+   * decoders ignore case-class defaults (ensureLlmDefaults 批实测教训), so at
+   * boot EVERY non-Option field is required — the save side used to demand
+   * only `baseUrl + protocol + models[].id` (#④ run4: a hand-written minimal
+   * payload saved fine, hot-reload dropped it fail-soft with
+   * `providers=[]`, and the NEXT boot FATAL'd at
+   * `.llm.providers.<id>.models[0].contextWindow: Missing required field`,
+   * launcher exit 1 — the save action bricked the next start with no
+   * warning at save time). Required set pinned here = the decoder's:
+   *
+   *   - provider (non-null entry): `baseUrl` (string), `apiKey` (string),
+   *     `protocol` (anthropic|openai), `models` (list)
+   *   - per model: `id` (string), `contextWindow` (integer)
+   *
+   * Deliberately NOT checked here (boot tolerates them): emptiness of
+   * baseUrl/apiKey/id (that stays an incoming-gate UX rule in
+   * [[validateConfig]]), numeric ranges, unknown extra keys.
+   */
+  private def validateBootParity(persisted: Json): List[String] =
+    val errors = scala.collection.mutable.ListBuffer.empty[String]
+    persisted.hcursor.downField("llm").downField("providers").as[Map[String, Json]].toOption.foreach {
+      providers =>
+        providers.foreach { case (name, pJson) =>
+          // null = deletion marker — nothing to decode at boot either.
+          if !pJson.isNull then
+            val pc = pJson.hcursor
+            def requireField(field: String, kind: String): Unit =
+              if pc.downField(field).focus.forall(_.isNull) then
+                errors += s"Provider '$name': required field '$field' ($kind) is missing — " +
+                  "boot decode would fail and the engine would not start with this config"
+            requireField("baseUrl", "string")
+            requireField("apiKey", "string")
+            pc.downField("protocol").as[String] match
+              case Left(_) =>
+                errors += s"Provider '$name': required field 'protocol' (anthropic|openai) is missing — " +
+                  "boot decode would fail and the engine would not start with this config"
+              case Right(v) =>
+                if v != "anthropic" && v != "openai" then
+                  errors += s"Provider '$name': protocol '$v' is not a decodable value (anthropic|openai) — " +
+                    "boot decode would fail and the engine would not start with this config"
+            pc.downField("models").as[List[Json]] match
+              case Left(_) =>
+                errors += s"Provider '$name': required field 'models' (list) is missing — " +
+                  "boot decode would fail and the engine would not start with this config"
+              case Right(models) =>
+                models.zipWithIndex.foreach { case (mJson, idx) =>
+                  val mc = mJson.hcursor
+                  val mid = mc.downField("id").as[Option[String]].toOption.flatten.getOrElse("")
+                  val label = if mid.trim.isEmpty then s"models[$idx]" else s"model '$mid'"
+                  if mc.downField("id").focus.forall(_.isNull) then
+                    errors += s"Provider '$name': $label is missing required field 'id' (string) — " +
+                      "boot decode would fail and the engine would not start with this config"
+                  mc.downField("contextWindow").as[Option[Int]] match
+                    case Right(None) =>
+                      errors += s"Provider '$name': $label is missing required field 'contextWindow' (integer) — " +
+                        "boot decode would fail and the engine would not start with this config"
+                    case Left(_) =>
+                      errors += s"Provider '$name': $label field 'contextWindow' must be an integer — " +
+                        "boot decode would fail and the engine would not start with this config"
+                    case Right(Some(_)) => ()
+                }
+        }
+    }
+    errors.toList
   // def (not val): dual-read resolves per access; a val would freeze the
   // first-touched dataRoot (test isolation) and skip the legacy fallback.
   private def configPath = PathUtil.configJsonReadPath(PathUtil.dataRoot)
@@ -338,6 +414,13 @@ object ConfigService:
                       .fold(_ => throw new IllegalArgumentException("Invalid merged configuration"), identity)
                   )
                 )
+                // cfgwrite ④（run4 缺口）：落盘前对 **merged** 结果跑启动解码同口径闸
+                // ——手写最小载荷改前保存成功→热载 fail-soft 丢弃（providers=[]）→
+                // 下次启动 FATAL（config.scala:841 Missing required field，launcher
+                // exit 1）。校验 merged 而非 incoming：deep-merge 的部分条目保持合法。
+                // 拒绝经既有 .attempt ⇒ Left(带字段名的问题清单) ⇒ error 帧/400（③同面）。
+                val parityErrors = validateBootParity(persisted)
+                if parityErrors.nonEmpty then throw ConfigBootParityError(parityErrors)
                 AtomicJson.writeSyncRestricted(PathUtil.configJsonWritePath(PathUtil.dataRoot), persisted.spaces2)
               }
               .attempt
