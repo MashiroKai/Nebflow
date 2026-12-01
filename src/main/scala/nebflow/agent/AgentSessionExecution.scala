@@ -571,6 +571,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     (admission *> compact).flatMap {
       case Some(ioBehavior) => ioBehavior
       case None =>
+        // 动态工具装载开关快照（browser-tools-wire-grant 批 2026-12-02）：本请求
+        // 装配内两处工具计划评估共用一次读盘——键 `dynload.*`（默认全 true：
+        // 静态授予上 wire + 通告护栏 + 腿能力闸；全 false = 旧 ExecutionGate 行为）。
+        val dynCfg = nebflow.llm.DynamicToolLoadConfig.snapshot()
         // Phase-aware compaction: Compact turn disables tools (existing behavior).
         val isCompactTurn = state.pendingCompaction.exists(_.phase == CompactionPhase.Compact)
         val isAskTurn = state.askMode.isDefined
@@ -588,7 +592,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(state.sessionId),
               askSession = nebflow.core.ask.AskSessions.isAskSession(state.sessionId),
               askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(state.sessionId),
-              delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(state.sessionId)
+              delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(state.sessionId),
+              dynCfg = dynCfg
             )
         val isSubagent = depth > 0
         val sessionIdOpt = state.sessionId
@@ -1063,7 +1068,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(stateForLlm.sessionId),
                   askSession = nebflow.core.ask.AskSessions.isAskSession(stateForLlm.sessionId),
                   askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(stateForLlm.sessionId),
-                  delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(stateForLlm.sessionId)
+                  delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(stateForLlm.sessionId),
+                  dynCfg = dynCfg
                 )
               )
           freshTools = if isCompactTurn then Some(Nil) else toolPlan.map(_.wireTools)
@@ -1071,11 +1077,20 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           // 的工具在**请求尾部**（持久历史断点之后）通告——追加在尾部不会使更早的
           // 前缀失配（探针 S5/S6：cached_tokens 稳定 7040）；模型据此按名调用，执行门
           // （buildAllowedToolSet 重评面）裁决授权。
+          // browser-tools-wire-grant 批（2026-12-02）：①静态授予开（默认）时本通道
+          // 恒空（工具在 tools 数组里真实声明，无通告）；②通告护栏——仍产出通告时
+          // （wireGrant=false 回退面）指令段改护栏版（禁占位等注入），开关
+          // `dynload.advertGuard.enabled`。
           dynAdvertMsg =
             toolPlan.map(_.advertisedTools).getOrElse(Nil) match
               case Nil => Nil
               case tools =>
-                List(Message(MessageRole.User, Left(nebflow.llm.DynamicToolLoad.advertisementText(tools))))
+                List(
+                  Message(
+                    MessageRole.User,
+                    Left(nebflow.llm.DynamicToolLoad.advertisementText(tools, guard = dynCfg.advertGuard))
+                  )
+                )
           // 冷启动路由已删除（2026-08-19 用户裁决：「这是错误的，按 preset」）：
           // 它把闲置唤醒/重启后的第一发改道到 LowCost preset，偏离用户设置的
           // preset 链。模型选择现在严格 = freshDef.model（preset 解析结果）。
@@ -3394,7 +3409,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     /** gitviz 分支管理问答批（2026-11-19 第二轮）：更窄的 ask 工具面（无 Bash）。 */
     askGitViz: Boolean = false,
     /** 双模式批：delegate 会话生效执行形态（None = 总闸关/未判定）。 */
-    delegateMode: Option[String] = None
+    delegateMode: Option[String] = None,
+    /** browser-tools-wire-grant 批：dynload 开关快照（缺省 = 读盘；测试显式传）。 */
+    dynCfg: nebflow.llm.DynamicToolLoadConfig.Snapshot = nebflow.llm.DynamicToolLoadConfig.snapshot()
   ): Option[List[ToolDefinition]] =
     Some(
       buildToolPlan(
@@ -3411,7 +3428,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         delegateSession,
         askSession,
         askGitViz,
-        delegateMode
+        delegateMode,
+        dynCfg
       ).wireTools
     )
 
@@ -3444,7 +3462,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     askSession: Boolean = false,
     askGitViz: Boolean = false,
     /** 双模式批：delegate 会话生效执行形态（None = 总闸关/未判定）。 */
-    delegateMode: Option[String] = None
+    delegateMode: Option[String] = None,
+    /** browser-tools-wire-grant 批：dynload 开关快照（缺省 = 读盘；测试显式传）。 */
+    dynCfg: nebflow.llm.DynamicToolLoadConfig.Snapshot = nebflow.llm.DynamicToolLoadConfig.snapshot()
   ): nebflow.llm.DynamicToolLoad.Plan =
     val allowedSet = buildAllowedToolSet(
       agentDef,
@@ -3481,9 +3501,27 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     def isPluginLoaded(n: String): Boolean =
       pluginMcpPrefixes.exists(n.startsWith) || agentDef.pluginTools.contains(n) || pluginEngineTools.contains(n)
     val (dynamicDefs, baseDefs) = allDefs.partition(td => isPluginLoaded(td.name))
-    val mode = nebflow.llm.ToolLoadMode.forModel(agentDef.model.flatMap(_.preferred))
-    val plan = nebflow.llm.DynamicToolLoad.plan(agentDef.name, mode, baseDefs, dynamicDefs)
+    // browser-tools-wire-grant 批（2026-12-02）：①静态授予——`dynload.wireGrant.enabled`
+    //（默认 true）开时非 Deferred 白名单腿判 StaticWire，动态工具从会话起始进请求
+    // tools 数组（spawn 即带插件 ⇒ 每请求 wire 恒同 ⇒ 前缀从头稳定）；③腿能力闸——
+    // `dynload.legCapabilityGate.enabled`（默认 true）在 ExecutionGate 档关通告面
+    //（该腿发不出未声明工具名，通告只会诱发占位循环——2026-12-01 两 delegate 实证），
+    // 抑制时本方法补一条如实登记日志（不许静默降级，同「缺通告 = 装载不可用」先例）。
+    val mode = nebflow.llm.ToolLoadMode.forModel(agentDef.model.flatMap(_.preferred), dynCfg.wireGrant)
+    val plan =
+      nebflow.llm.DynamicToolLoad
+        .plan(agentDef.name, mode, baseDefs, dynamicDefs, legGateSuppressAdvert = dynCfg.legCapabilityGate)
     if dynamicDefs.nonEmpty then
+      // 腿能力闸抑制登记（ExecutionGate 档 + 闸开 ⇒ 通告面关 ⇒ 装载不可用，如实记）。
+      if mode == nebflow.llm.ToolLoadMode.ExecutionGate && plan.advertisedTools.isEmpty then
+        NebflowLogger
+          .forName("nebflow.agent.toolload")
+          .warnSync(
+            s"dynamic tool load suppressed by leg capability gate agent=${agentDef.name} " +
+              s"mode=$mode tools=[${plan.event.addedTools.mkString(",")}] — this leg cannot call " +
+              s"undeclared tool names; tools are NOT loaded (advertised=0). " +
+              s"Disable dynload.wireGrant to restore the (legacy) advertisement path."
+          )
       // 装载点可观测事件（前缀呼吸可见）：档位 / 新装载工具 / wire 工具数前后 / 前缀指纹。
       NebflowLogger
         .forName("nebflow.agent.toolload")
