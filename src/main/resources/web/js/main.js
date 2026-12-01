@@ -3070,10 +3070,13 @@ onMessage('serverConfig', (msg, view) => {
   // 陈旧 SPA 指纹提示（门户身份透传批·方案 B 小刀③，2026-10-28 作者令④）：
   // 引擎当前前端资源指纹（serverConfig 帧随行）与本页被 serve 时注入的
   // window.__WEB_FINGERPRINT__ 比对——两者皆在场且不等 ⇒ 本标签页是旧版前端
-  // （B1：长命标签页跨引擎重启续命，device stamp/近路自升级/新版半边全不跑）
-  // ⇒ 顶栏提示刷新。任一缺席（旧引擎/无注入脸）⇒ 静默，绝不假阳。
+  // （B1：长命标签页跨引擎重启续命，device stamp/近路自升级/新版半边全不跑）。
+  // 任一缺席（旧引擎/无注入脸）⇒ 静默，绝不假阳。
+  // canvasreg ⓪-b（2026-12-01 · 作者令「检测到了就自动刷新加载，不需要提示」）：
+  // 手点横幅退役，比对命中改走 hotStamp 同一判路（checkNow）——安全门（无进行中
+  // 输入/回合，忙让位有上限）满足即自动整页重载，绝不再弹需要手点的卡。
   if (msg.webFingerprint && window.__WEB_FINGERPRINT__ && msg.webFingerprint !== window.__WEB_FINGERPRINT__) {
-    import('./staleTabHint.js').then((m) => m.showStaleTabHint()).catch(() => {});
+    import('./hotStamp.js').then((m) => m._hotStampTestHooks().checkNow()).catch(() => {});
   }
   if (msg.stt) {
     state.stt = msg.stt;
@@ -4862,6 +4865,9 @@ initBackSwipe();
   depth: Number(document.documentElement.dataset.backSwipeDepth || 0),
 });
 initAskDock(); // canvas ask mode 批（2026-10-28）：右下角入口 + 每文件独立会话气泡列
+// canvas-reg 批（2026-12-01 ⓪ ticket rejected）：随历史持久化的旧票元素级自愈——
+// 聊天正文 markdown / ask 转写的带票 nf-file 资产在引擎重启/TTL 后原地换新票。
+import('./nfTicket.js').then((m) => m.armTicketedAssetRemint()).catch(() => {});
 initSelectionAsk(); // 选区 Ask 批（2026-11-18）：气泡同侧选区按钮 + 共用件 Ask 对话框
 initAskEditReview(); // canvas-inline-diff-review（2026-11-16）：审阅页签动作/快捷键接线
 initColResizers();

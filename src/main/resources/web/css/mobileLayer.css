@@ -2296,6 +2296,15 @@ body.mobile-layer .mf-strip-chip.on .mf-strip-label {
   overflow-wrap: anywhere;
   line-height: 1.3;
   text-overflow: clip;
+  /* canvas-reg 批（2026-12-01，作者令 07:34 逐字「最多就显示两行 再多就显得
+     非常肥大不好看了」）：行数硬上限 = **2 行**（max-height = 2×1.3 行高；
+     overflow 已 hidden 于基础档）。完整文件名批的无上限换行档随之退役——
+     那是 IMG_2125 三行肥胶囊的来处。放不下的清晰降级（不切半个字）由
+     navController.js fitActiveLabel 承担（capsuleLabel.js 单源切法：可辨识
+     前缀 + … + 关键尾部/扩展名，两行预算）；全名通道 = chip.title /
+     chip[aria-label] / 展开腿。参照标准 = 控制台「个人主页」悬浮胶囊的
+     有界高度形态（.mobile-panel-capsule）。 */
+  max-height: calc(2 * 1.3em);
   /* 换行后的多行文件名在 label 盒内居中排（单行档视觉不变：盒随内容收缩）。
      flex: 1 1 auto = 展开腿既有档（.is-expanded .mf-strip-label）的稳态兜底：
      签内星标/引用钮是 0 收缩件，label 吃完剩余宽度再换行，不在窄列里断行。 */

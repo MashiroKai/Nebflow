@@ -22,12 +22,26 @@ import state from './state.js';
 const POLL_MS = 45_000;
 const MIN_GAP_MS = 10_000;   // focus/visibility 补拍的节流
 const RELOAD_GUARD_MS = 20_000;
+// canvasreg ⓪-b（2026-12-01 · 作者令「检测到了就自动刷新加载，不需要提示」）三洞补丁：
+//   · 首拍失败不再永久失明：指数退避重试至成功；穷尽后用 sessionStorage 里**上一页留下的
+//     lastRemote** 当基线（跨 reload 存活 ⇒ no-boot 页也有一比对象）；
+//   · 忙让位上限：busy-deferred 超 DEFER_CAP_MS ⇒ 强刷（reloadAllowed 防环闸照走），
+//     长回合不再无限挂起（审计 §5-P0-3）；
+//   · WS 重连成功即查（initHotStampWatch 动态 import ws.js 注册 onReconnect）——
+//     重启⇒重连⇒换代，不再依赖 45s 轮询（审计 §5-P0-1 单一根闸）。
+const DEFER_CAP_MS = 5 * 60 * 1000;
+const BOOT_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 16000, 30000];
 
 let bootStamp = null;        // 本页面启动时伺服的字节指纹
 let lastRemote = null;       // 最近一次远端读数（诊断面）
 let lastFetchAt = 0;
 let pendingReload = false;   // 检出变化但忙 ⇒ 挂起，待空闲拍
+let deferredAt = 0;          // busy-deferred 起点（让位上限判据）
 let timer = null;
+
+function storedStampKey() {
+  return brandLower() + '_hotstamp_last';
+}
 
 function brandLower() {
   return (/** @type {Window & { __BRAND__?: { lowerName?: string } }} */ (window).__BRAND__?.lowerName) || 'stand';
@@ -69,9 +83,21 @@ async function checkNow() {
   if (remote === null) return 'unavailable';
   lastRemote = remote;
   lastFetchAt = Date.now();
-  if (remote === bootStamp) { pendingReload = false; return 'same'; }
-  if (pageBusy()) { pendingReload = true; return 'busy-deferred'; }
+  try { sessionStorage.setItem(storedStampKey(), remote); } catch {}
+  if (remote === bootStamp) { pendingReload = false; deferredAt = 0; return 'same'; }
+  if (pageBusy()) {
+    pendingReload = true;
+    if (!deferredAt) deferredAt = Date.now();
+    // 让位上限：长回合不无限挂起（审计 §5-P0-3）。到限强刷，防环闸照走。
+    if (Date.now() - deferredAt >= DEFER_CAP_MS) {
+      if (!reloadAllowed()) return 'guard-skipped';
+      location.reload();
+      return 'reloading';
+    }
+    return 'busy-deferred';
+  }
   pendingReload = false;
+  deferredAt = 0;
   if (!reloadAllowed()) return 'guard-skipped';
   location.reload();
   return 'reloading';
@@ -86,12 +112,30 @@ function armPolling() {
 export function initHotStampWatch() {
   try {
     if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
-    // 首拍捕获基线（fire-and-forget；失败 = 本模块静默空转）
+    // 首拍捕获基线（canvasreg ⓪-b：失败不再 fire-and-forget 永久失明 —— 指数退避重试
+    // 至成功；穷尽后以 sessionStorage 里上一页留下的 lastRemote 当基线兜底）。
     void (async () => {
-      const s = await fetchStamp();
-      if (typeof s === 'string' && s) bootStamp = s;
+      for (let i = 0; ; i++) {
+        try {
+          const s = await fetchStamp();
+          if (typeof s === 'string' && s) { bootStamp = s; break; }
+        } catch { /* 网络/端点缺席：按退避表重试 */ }
+        if (i >= BOOT_RETRY_DELAYS_MS.length) break;
+        await new Promise((r) => setTimeout(r, BOOT_RETRY_DELAYS_MS[i]));
+      }
+      if (bootStamp === null) {
+        try {
+          const last = sessionStorage.getItem(storedStampKey());
+          if (last) bootStamp = last; // 跨 reload 基线兜底：无基线页也有可比对象
+        } catch { /* 保持 no-boot：后续拍继续重试 */ }
+      }
     })();
     armPolling();
+    // WS 重连成功即查（审计 §5-P0-1 单一根闸）：重启⇒重连⇒换代。动态 import
+    // 保持 hotStamp ↔ ws.js 零静态环（同 activityBar 模式）。延迟 2s 给帧流让路。
+    void import('./ws.js').then(({ onReconnect }) => {
+      try { onReconnect(() => setTimeout(() => { void checkNow(); }, 2000)); } catch { /* 重连面缺席：45s 轮询兜底 */ }
+    }).catch(() => { /* ws 缺席（测试 harness）：轮询兜底 */ });
     const kick = () => {
       if (Date.now() - lastFetchAt < MIN_GAP_MS) return;
       void checkNow();
