@@ -82,6 +82,16 @@ object WeixinSidecarSupervisor:
   /** Spawn-seam bounded window (powershell Start-Process settles in seconds). */
   val SpawnTimeoutMillis: Long = 15000L
 
+  /**
+   * Bound for draining the spawn command's stdout. The spawned shim may keep
+   * the launcher pipe's write end open (inherited handles), so an EOF-blocking
+   * read would hang the monitor forever — the drain is available()-based and
+   * wall-clock bounded; the pid is parsed from whatever arrived in the window
+   * (live evidence: a wedged drain silently killed monitoring on every spawn
+   * — A2 live test 2, 2026-12-01 15:08).
+   */
+  val SpawnDrainTimeoutMillis: Long = 2000L
+
   // ───────────────── the three-branch judgment (spec-pinned) ─────────────────
 
   /** One monitor-tick outcome. [[Adopted]] and [[WarnedUnhealthy]] never spawn. */
@@ -469,19 +479,48 @@ object WeixinSidecarSupervisor:
       spawnEnv(cfg).foreach { case (k, v) => env.put(k, v) }
       pb.redirectErrorStream(true)
       val proc = pb.start()
-      val finished = proc.waitFor(SpawnTimeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS)
-      val out = try new String(proc.getInputStream.readAllBytes(), "UTF-8").trim catch case _: Throwable => ""
-      if !finished then Left(s"spawn command timed out after ${SpawnTimeoutMillis}ms")
-      else
-        val pid = out.linesIterator.find(l => l.trim.forall(ch => ch.isDigit) && l.trim.nonEmpty).map(_.trim)
-        pid match
-          case Some(p) => Right(p.toLong)
-          case None => Left(s"spawn command produced no pid (output: ${out.take(120)})")
+      try
+        // Drain FIRST (bounded, EOF-free — the shim may hold the pipe's write
+        // end open via inherited handles, so readAllBytes would hang forever),
+        // then a bounded wait, then release the launcher stub unconditionally.
+        // The shim itself is NEVER touched by this cleanup (it is a detached
+        // grandchild outside the launcher's process tree — ruling ②).
+        val buf = new scala.collection.mutable.ArrayBuffer[Byte]
+        val in = proc.getInputStream
+        val drainDeadline = System.currentTimeMillis() + SpawnDrainTimeoutMillis
+        while System.currentTimeMillis() < drainDeadline do
+          val n = in.available()
+          if n > 0 then
+            val chunk = new Array[Byte](n)
+            val read = in.read(chunk)
+            if read > 0 then buf ++= chunk.slice(0, read)
+          else Thread.sleep(50)
+        val out = new String(buf.toArray, "UTF-8")
+        val finished = proc.waitFor(SpawnTimeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS)
+        parseSpawnPid(out) match
+          case Some(p) => Right(p)
+          case None =>
+            if finished then Left(s"spawn command produced no pid (output: ${out.trim.take(120)})")
+            else Left(s"spawn command timed out after ${SpawnTimeoutMillis}ms (output: ${out.trim.take(120)})")
+      finally
+        Try(proc.destroy()) // the launcher stub only — the detached shim is untouched
+        Try(proc.getInputStream.close())
+        Try(proc.getErrorStream.close())
+        Try(proc.getOutputStream.close())
     catch
       case e: Exception => Left(s"spawn could not be issued (${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("")})")
 
   /** PowerShell single-quote escaping (double the quote inside a quoted string). */
   private def psq(s: String): String = s.replace("'", "''")
+
+  /**
+   * The pid line is the only all-digit line the launcher prints (spec-pinned).
+   */
+  def parseSpawnPid(out: String): Option[Long] =
+    out.linesIterator
+      .map(_.trim)
+      .find(l => l.nonEmpty && l.forall(_.isDigit))
+      .flatMap(l => Try(l.toLong).toOption.filter(_ > 0))
 
   /** Probe failures read as their safe direction — never a raise past the seam. */
   private def livePortProbe: PortProbe = port =>

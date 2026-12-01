@@ -295,6 +295,16 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
     assertEquals(WeixinSidecarSupervisor.resolveNodeBin(None, None), "node")
   }
 
+  test("SC-P1 spawn pid parsing: the all-digit line wins; noise and junk rejected") {
+    assertEquals(WeixinSidecarSupervisor.parseSpawnPid("4242"), Some(4242L))
+    assertEquals(WeixinSidecarSupervisor.parseSpawnPid("\r\n 4242 \r\n"), Some(4242L))
+    assertEquals(WeixinSidecarSupervisor.parseSpawnPid("log noise\n4242\nmore"), Some(4242L))
+    assertEquals(WeixinSidecarSupervisor.parseSpawnPid(""), None)
+    assertEquals(WeixinSidecarSupervisor.parseSpawnPid("no digits here"), None)
+    assertEquals(WeixinSidecarSupervisor.parseSpawnPid("-1"), None) // negative is not a pid
+    assertEquals(WeixinSidecarSupervisor.parseSpawnPid("12abc"), None)
+  }
+
   // ───────────────── guard lifecycle: 收养不杀 / 通道停用不动作 ─────────────────
 
   test("SC-W1 guard adopts an in-service shim: zero spawns through start→stop (no kill seam exists)") {
