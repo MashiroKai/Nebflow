@@ -18,7 +18,7 @@
  *
  * 四层结构：
  *   ① 气泡半透明实底档（.bubble/.ask-bub 消费；无 blur）
- *   ② 面级浮件档（#input-bar/#queue-bar/对话框共享卡/.ask-input；带折射线）
+ *   ② 面级浮件档（#input-bar/#queue-bar/对话框共享卡/.note-body；带折射线）
  *   ③ 圆钮级浮件档（canvas 圆钮族/ask-fab/deck-fab/关签钮/.g2-fab 全族；
  *      hover 抬亮+scale · active 0.96 · 手机弹簧 0.88 · 选中 sapphire 档 ·
  *      disabled .35 · focus-visible 蓝紫 2px 外描——设计稿 §3.4 状态矩阵）
@@ -573,18 +573,23 @@ html[data-theme="light"] {
 }
 
 /* canvas ask 输入条（ask.css 保留几何与 focus-within 活性描边）
-   ── 回归唯一标准（glass-recalibrate 批 2026-11-05 18:13）──
-   09:32 那版曾为「这一面背后是 canvas 文档正文、拿不到 #chat 那层内容 mask」
-   单开过一档 α=1 的不透明底（--glass-bg-opaque）。18:13 作者把参照物定成主会话
-   输入框（「不透明，但能反映背景内容颜色」）之后，**第二个 α 就是第二个标准**，
-   故本档回归全站唯一配方：底 = --glass-bg（亮 .55 / 暗 .68）+ 同一
-   blur(40px) saturate(1.4) + 同描边 --cv-border + 同阴影栈 --cv-shadow。
-   内容隐身改由**模糊半径**负责而不是靠提 α：参数网格实测（同一块面、同一张
-   正文墙）α .55 时亮度标准差 blur 24→40 为 2.81→1.43（腰斩），同时红底上的
-   色度 90.4→90.4（一格不掉）——「用 blur 换内容，不拿 α 换内容」。
-   `.note-body`（canvas 记事本内容盒）以**成员**身份同档：改配方两面一起变，
-   本文件不复制第二份 .note-* 材质声明。 */
-.ask-input,
+   ── 历史档：glass-recalibrate 批（2026-11-05 18:13）把本面从 α=1 不透明底
+   （--glass-bg-opaque，09:32 单开档）拨回「全站唯一玻璃配方」档，与 `.note-body`
+   （canvas 记事本内容盒）共用一条声明——该形态随 canvas-ask-glass 批二令退役。
+   ── 现行（canvas-ask-glass 批二令 2026-12-01 19:3x，作者令逐字「修改一下 让 ask
+   输入框也不透明」）：作者亲手把这一面拨回不透明实底（当年 09:32 档的语义，但
+   单令牌化）——与气泡同律：--color-surface 实底、零 backdrop-filter；工厂
+   （chatUi.js chatComposerClass('ask')）随之摘 .nf-glass（挂类会带回共享玻璃底与
+   hover 玻璃底 = 本令要摘掉的东西）。边/影照旧（--glass-border / --cv-shadow），
+   几何/座位/focus-within 活性描边仍在 css/ask.css。降级档（@supports not /
+   html.no-backdrop）同名行照旧在场（作者令「降级双保险照旧」；正常引擎下与
+   实底同值 = 无操作）。`.note-body` 不随本令（仍是玻璃成员，下方独立块）。 */
+.ask-input {
+  background: var(--color-surface);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--cv-shadow);
+}
+
 .note-body {
   /* 底 = 全站唯一玻璃底（--cv-bg-opaque 已与 --glass-bg 同值，历史名先退役）；
      顶缘折射线走伪元素（形态同 #input-bar::before，见下方共用块）——不用背景层，
@@ -598,19 +603,19 @@ html[data-theme="light"] {
   box-shadow: var(--cv-shadow);
 }
 
-/* canvas ask 面板本体（canvas-ask-glass 批 2026-12-01）：作者令三行的「背景毛玻璃」
+/* canvas ask 面板本体（canvas-ask-glass 批 2026-12-01）：作者令的「背景毛玻璃」
    落点 —— 成员登记表给 blur（.ask-dock 成员行），本块给玻璃面的其余三件
    （底 / 细边 / 浮影）。几何（padding / 圆角 / 座位 / 开合）留在 css/ask.css。
    材质三件全走唯一令牌（--nf-glass-input-bg / --glass-border / --cv-shadow），
-   与 .ask-input 同源零字面量。
+   零字面量。
    🔴 blur 挂在**面板本体**而不是伪元素（#canvas-panel 的 ::before 手法在这里
    不可用）：.ask-dock 的全部子件都在流（flex 列），伪元素进流会占 flex 槽；
    绝对定位背衬层会被 check-floating-discovery 棘轮判为未复核定位盒。面板本体
    挂 blur ⇒ 面板成为 backdrop root ⇒ 其后代的 backdrop-filter 只能采到面板
-   自己绘制的像素（律一）。后果清点：气泡/状态行/地址 chip 已全不透明（零 blur
-   需求）；.ask-input 与 .scroll-new-pill 仍带 blur 但它们的采样对象本来就是
-   面板的毛玻璃层（模糊已洗掉内容字形），输入条观感与改前一致（α .16 玻璃条）
-   —— 律一的真缺陷形态是「玻璃纸透字」，此处不存在（背板已无内容字形可透）。
+   自己绘制的像素（律一）。后果清点：气泡/状态行/地址 chip/输入条已全不透明
+   （输入条随二令 19:3x 实底，零 blur 需求）；仅 .scroll-new-pill 仍带 blur，
+   其采样对象本来就是面板的毛玻璃层（模糊已洗掉内容字形）—— 律一的真缺陷形态
+   是「玻璃纸透字」，此处不存在（背板已无内容字形可透）。
    降级档：面板在 @supports not / html.no-backdrop 两处落不透明 --color-surface
    （见下方降级块同名行）。 */
 .ask-dock {
@@ -632,11 +637,10 @@ html[data-theme="light"] {
 /* 顶缘折射线（面级浮件的第三件）：几何与 #input-bar::before 逐值相同
    （top:0 / 左右各 10% / 高 1px / border-radius inherit），色值 = 同一个
    --glass-refraction-line token（= #header 背景第一层的那个渐变）。
-   记事本批：`.note-dock .note-body` 同在这一组（成员，非副本）——两条选择器都是
-   2 类特异性，与 .ask-input（1 类 + 本组 1 伪元素）互不覆盖。
+   记事本批：`.note-dock .note-body` 同在这一组（成员，非副本）。
    canvas-ask-glass 批 2026-12-01：`.ask-dock .ask-bub::before` 随气泡出玻璃册
-   整行退役 —— 折射线是玻璃面词汇，不透明消息面不佩。 */
-.ask-input::before,
+   整行退役；二令 19:3x 后 `.ask-input::before` 同律整行退役 —— 折射线是玻璃面
+   词汇，不透明消息面/输入条不佩。 */
 .note-dock .note-body::before {
   content: '';
   position: absolute;

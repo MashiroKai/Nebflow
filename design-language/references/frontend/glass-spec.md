@@ -45,6 +45,8 @@ status: active
 
 > 作者令（2026-12-01 16:28，逐字）：「然后优化一下canvas ask的这个显示，现在是
 > 背景透明，消息毛玻璃，改为，背景毛玻璃，消息不透明，输入框毛玻璃。」
+> 二令（2026-12-01 19:3x，逐字）：「修改一下 让 ask 输入框也不透明」——第三项
+> 「输入框毛玻璃」改判为「输入框不透明」。
 
 canvas ask 对话框（`.ask-dock` 家族，桌面/手机/选区档同一内核）的玻璃成员资格
 随本令重新分配：
@@ -53,17 +55,19 @@ canvas ask 对话框（`.ask-dock` 家族，桌面/手机/选区档同一内核�
 |---|---|---|
 | 面板背景 `.ask-dock` | 透明容器（零画） | **毛玻璃**：成员表入册（blur）+ glass.css `.ask-dock` 块（底/细边/浮影），几何（圆角/内距）在 css/ask.css |
 | 消息 `.ask-bub` | 毛玻璃（基准件配方档） | **不透明**：`--color-surface` 实底，零 blur，出成员表；ask 面仍不分问/答色相（bubble-side-color 批口径延续，豁免账本 `check-bubble-side.mjs __ask-bub`） |
-| 输入条 `.ask-input` | 毛玻璃 | **毛玻璃（不变）**：成员身份与配方均不动 |
+| 输入条 `.ask-input` | 毛玻璃 | **不透明（二令 19:3x）**：`--color-surface` 实底、零 blur，工厂摘 `.nf-glass`（`chatComposerClass('ask')` → `'ask-input'`）；边/影（`--glass-border`/`--cv-shadow`）照旧保留 |
 | 状态行 `.ask-state-line` | 毛玻璃（成员） | chip 实底 `--ds-control-bg`，出成员表（浮在玻璃底上的面不再吃玻璃——律四） |
 
 落法注记：面板 blur 挂**面板本体**而非伪元素（`#canvas-panel::before` 手法在
 ask 面不可用——其子件全部在流，伪元素会占 flex 槽；绝对定位背衬层过不了
 `check-floating-discovery` 棘轮）。面板本体挂 blur ⇒ 面板成为 backdrop root
-（律一）：气泡/状态行已不透明故零影响；`.ask-input`/`.scroll-new-pill` 的 blur
+（律一）：气泡/状态行/输入条已不透明故零影响；`.scroll-new-pill` 的 blur
 采样对象是面板的毛玻璃层（内容字形已被面板 blur 洗去），无「玻璃纸透字」形态。
 G5 的气泡腿随批改判：气泡不再挂 `.nf-glass`，判据改为「气泡节点仍经 chatUi.js
 唯一工厂（askBubbleClass）产出」。G8 不变（无 `.ask-dock .ask-bub.user` 底色
-覆盖规则在场，判据空转即绿）。
+覆盖规则在场，判据空转即绿）。输入条腿随二令同批改判：输入条不再挂 `.nf-glass`
+（挂类会带回共享玻璃底 + hover 玻璃底），判据改为「仍经 chatUi.js 唯一工厂
+（chatComposerClass('ask')）产出」。
 
 ### 初始像素验收口径（待加密网格修正）
 
