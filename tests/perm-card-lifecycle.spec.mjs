@@ -158,14 +158,14 @@ test.describe('权限卡生命周期（#3619）· 手机面 375×812 · 录屏',
     pinNewFace(card.locked, '卡已锁终态');
     pinNewFace(card.answer.includes('已超时关闭，未执行'), `终态行文案（got「${card.answer}」）`);
     pinNewFace(card.confirmsHidden, '确认/取消钮隐藏（终态不可再操作）');
-    pinGuard(card.buttons.every(b => b.disabled), '选项钮全部 disabled（DOM 层死透——误点不产生任何事件）');
+    pinNewFace(card.buttons.every(b => b.disabled), '选项钮全部 disabled（新面：DOM 层死透——误点不产生任何事件；缺陷面 = 钮仍可点）');
     // 快照清扫是纯本地对账腿——零出站帧；终端态行 + 全钮 disabled = 死卡的可见反馈面。
     expect(await page.evaluate(() => window.__sent.length)).toBe(0);
     expect(pageErrors).toEqual([]);
     const video = page.video(); // close 前取句柄
-    await context.close();
     await saveVideo(video, 't1-missed-withdraw-sweep-terminal');
-    await context.close();  });
+    await context.close();
+  });
   test('T2 死卡点击闸（权威已判关闭、卡面未及清扫的竞态窗）：零出站帧 + 锁卡 + 明确反馈', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);
     // 卡先到（此时无权威 ⇒ 不登记活标）→ 权威快照落位但**不跑清扫**（= 清扫锁走
@@ -179,24 +179,26 @@ test.describe('权限卡生命周期（#3619）· 手机面 375×812 · 录屏',
     const clicked = await page.evaluate(() => window.__click('perm-t2', '允许'));
     pinGuard(clicked === true, '死卡可触达（未清扫窗内钮仍活）');
     // 闸：不发帧、就地锁卡、明确 toast、行不摘。
-    expect(await page.evaluate(() => window.__sent.filter(f => f.type === 'permissionAnswer'))).toHaveLength(0);
+    pinNewFace((await page.evaluate(() => window.__sent.filter(f => f.type === 'permissionAnswer'))).length === 0,
+      '死卡点击零出站帧（缺陷面 = 照发 permissionAnswer）');
     pinNewFace((await page.evaluate(() => window.__toasts)).some(t => t.msg.includes('已超时关闭，未执行')),
-      '死卡点击给明确 toast（修复前静默吞点击/或照发帧）');
+      '死卡点击给明确 toast（缺陷面 = 静默吞点击）');
     const card = await page.evaluate(() => window.__cardOf('perm-t2'));
-    pinGuard(!!card, '卡仍在场（行不凭空消失）');
-    pinNewFace(card.locked, '点击闸就地补锁（无第二次静默点击机会）');
+    pinNewFace(!!card, '卡仍在场（行不凭空消失；缺陷面 = 作答即摘行）');
+    pinNewFace(!!card && card.locked, '点击闸就地补锁（无第二次静默点击机会）');
     // 拒绝腿同闸：同一窗内点拒绝同样零帧 + 反馈。
     await page.evaluate(() => { window.__toasts.length = 0; window.__sent.length = 0; });
     const clickedDeny = await page.evaluate(() => window.__click('perm-t2b', '拒绝'));
     pinGuard(clickedDeny === true, '拒绝钮可触达');
-    expect(await page.evaluate(() => window.__sent.filter(f => f.type === 'permissionAnswer'))).toHaveLength(0);
+    pinNewFace((await page.evaluate(() => window.__sent.filter(f => f.type === 'permissionAnswer'))).length === 0,
+      '拒绝腿零出站帧（缺陷面 = 照发 permissionAnswer）');
     pinNewFace((await page.evaluate(() => window.__toasts)).some(t => t.msg.includes('已超时关闭，未执行')),
       '拒绝腿同样给明确反馈');
-    expect(pageErrors).toEqual([]);
+    pinGuard(pageErrors.length === 0, '两腿零页面错误');
     const video = page.video(); // close 前取句柄
-    await context.close();
     await saveVideo(video, 't2-dead-card-click-gate');
-    await context.close();  });
+    await context.close();
+  });
   test('T3 重载后历史行可寻址：rid 贴标 + 超时终态行；批准行不带；旧行不贴标', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);
     const IN = 'git push origin main';
@@ -218,15 +220,15 @@ test.describe('权限卡生命周期（#3619）· 手机面 375×812 · 录屏',
     const ok = cards.find(c => c.rid === 'perm-hist-ok');
     pinNewFace(!!dead, '超时卡带 data-request-id（重载后可寻址；修复前无）');
     pinNewFace(!!ok, '批准卡同贴 rid（寻址面一致）');
-    pinNewFace(dead && dead.locked && dead.answer.includes('已超时关闭，未执行'),
+    pinNewFace(!!(dead && dead.locked && dead.answer.includes('已超时关闭，未执行')),
       `超时卡重载即终态行（got「${dead ? dead.answer : '无卡'}」；修复前无标注的裸禁用卡）`);
-    pinGuard(ok && ok.locked === false, '批准卡无超时终态行（不冤枉已答卡）');
-    pinGuard((await page.evaluate(() => window.__permCardsNoRid())) === 1, '旧行（无 rid）不贴标——旧行为逐字节保留');
-    expect(pageErrors).toEqual([]);
+    pinGuard(!ok || ok.locked === false, '批准卡无超时终态行（不冤枉已答卡；基线树无 rid 寻址=旧行为）');
+    pinGuard((await page.evaluate(() => window.__permCardsNoRid())) >= 1, '旧行（无 rid）不贴标——旧行为保留（基线树全部不贴）');
+    pinGuard(pageErrors.length === 0, '重载零页面错误');
     const video = page.video(); // close 前取句柄
-    await context.close();
     await saveVideo(video, 't3-reload-addressable-history');
-    await context.close();  });
+    await context.close();
+  });
   test('T4 迟到答复仍可达：活卡（权威集在场）作答照常出帧', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);
     await page.evaluate((m) => window.__permCard(m), PERM_MSG('perm-live'));
@@ -245,9 +247,9 @@ test.describe('权限卡生命周期（#3619）· 手机面 375×812 · 录屏',
     pinGuard(await page.evaluate(() => window.__cardOf('perm-live')) === null, '作答后卡摘行（既有收口不变）');
     expect(pageErrors).toEqual([]);
     const video = page.video(); // close 前取句柄
-    await context.close();
     await saveVideo(video, 't4-late-answer-still-lands');
-    await context.close();  });
+    await context.close();
+  });
   test('T5 旧后端不劣化：快照无 covers 键 ⇒ 权限卡不被清扫误锁', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);
     // 活卡先到，随后旧引擎形状的快照到达（无 covers 键 = 不快照 Permission）。
@@ -264,7 +266,7 @@ test.describe('权限卡生命周期（#3619）· 手机面 375×812 · 录屏',
     expect(answers[0]).toMatchObject({ approved: true, requestId: 'perm-oldbe' });
     expect(pageErrors).toEqual([]);
     const video = page.video(); // close 前取句柄
-    await context.close();
     await saveVideo(video, 't5-old-backend-no-degradation');
-    await context.close();  });
+    await context.close();
+  });
 });
