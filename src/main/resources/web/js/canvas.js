@@ -2184,7 +2184,13 @@ export function setActiveTab(id) {
   if (activated?._lazyState === 'unloaded') {
     activated._lazyState = 'loading';
     if (activated.tabEl) activated.tabEl.dataset.nfLazyState = 'loading';
-    activated.paneEl.textContent = '加载中…';
+    // spinner 复用批（2026-12-01 作者令「加载中的样式复用 Pop 乐观打开标签页的
+    // 加载 spinner」）：占位面单源 progressPane.js（`.nf-progress-pane` + 转圈），
+    // 不再裸文本「加载中…」；真容渲染腿已有 dismissProgressPane 单点撤除。
+    void import('./progressPane.js').then(({ renderProgressPane }) => {
+      const live = tabs.get(id);
+      if (live === activated && activated._lazyState === 'loading') renderProgressPane(activated.paneEl, t('canvas.loadingFile'));
+    }).catch(() => { activated.paneEl.textContent = '加载中…'; });
     sendFileRestoreRequests([activated]);
   }
   if (activated?.tabEl) {
@@ -2636,7 +2642,10 @@ export async function openWorkspaceItem(item) {
         retry.addEventListener('click', () => {
           lazyEntry._lazyState = 'loading';
           if (lazyEntry.tabEl) lazyEntry.tabEl.dataset.nfLazyState = 'loading';
-          lazyEntry.paneEl.textContent = '加载中…';
+          // spinner 复用批：重试腿同款 Pop 进度占位（单源 progressPane.js）。
+          void import('./progressPane.js').then(({ renderProgressPane }) => {
+            if (lazyEntry._lazyState === 'loading') renderProgressPane(lazyEntry.paneEl, t('canvas.loadingFile'));
+          }).catch(() => { lazyEntry.paneEl.textContent = '加载中…'; });
           sendFileRestoreRequests([lazyEntry]);
         });
         lazyEntry.paneEl.appendChild(retry);
@@ -2925,6 +2934,13 @@ export async function openWorkspaceItem(item) {
     noRevive: viaRestore, // #910 追补：readFile 恢复管线应答不是重开意图
   });
   if (!entry) return;
+  // spinner 复用批（2026-12-01）：pop.readFile 应答腿开的**新签**在 renderFile
+  // 落地前同样用 Pop 乐观打开的进度占位（单源 progressPane.js；MutationObserver
+  // 在真容挂载时自撤，markdown 等不清 pane 的 viewer 也盖得住）。
+  void import('./progressPane.js').then(({ renderProgressPane }) => {
+    const live = tabs.get(id);
+    if (live === entry) renderProgressPane(entry.paneEl, t('canvas.loadingFile'));
+  }).catch(() => { /* 占位缺席 = 维持既有空白首帧，不阻塞渲染 */ });
   // F5 返回原文档（词条引用批 batch 2）：仅「经引用跳转打开」的页签记账来源；
   // 手动打开的页签无来源 ⇒ 按钮不出现（§5.5 触发条件）。openTab 内部的
   // setActiveTab 跑在本记账之前，这里补一次 sync 让首开即见钮。
