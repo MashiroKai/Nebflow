@@ -1594,8 +1594,12 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
    结构判据保留（对无标记的历史行兜底），补页/容器形态由行标记覆盖。 */
 .nf-hide-main-blue #chat > .row:has(> .bubble.injected:not(.schedule-card)),
 .nf-hide-main-blue #chat .row.nf-main-injected { display: none; }
-.nf-hide-main-non-report #chat > .row:has(> .bubble[data-nf-zero-output]),
-.nf-hide-main-non-report #chat > .row.nf-main-no-report { display: none; }
+/* procleak 批（2026-12-01，作者报障「开关已关仍泄露」）：同一 `>` 直子项判据
+   在**补页容器**（.history-page）与初载重放腿上不命中 —— 补页把整页行装进容器
+   后 `.row` 不再是 #chat 直子，零块戳行与无块行照显（实测 h≈43 徽标泄露）。
+   结构判据保留为直子形态兜底，容器形态由无 `>` 的后代选择器覆盖。 */
+.nf-hide-main-non-report #chat .row:has(> .bubble[data-nf-zero-output]),
+.nf-hide-main-non-report #chat .row.nf-main-no-report { display: none; }
 #chat .nf-main-filtered { display: none; }
 .nf-hide-main-non-report #chat .nf-main-filtered { display: block; }
 .nf-hide-main-non-report #chat .nf-main-original { display: none; }
