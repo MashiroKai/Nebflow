@@ -2429,6 +2429,9 @@ export default {
   'canvas.loadingFile': 'Opening…',
   'canvas.loadFailed': 'Failed to open',
   'canvas.retry': 'Retry',
+  // fixclaim (2026-12-01): visible failure state after the seat claim's bounded
+  // retries are exhausted (body-level pill; the retry button reuses canvas.retry).
+  'canvas.persistSyncFailed': 'Tab archive sync failed',
   // Pop file-card optimistic-open batch (2026-11-18): the placeholder's failure
   // reason must be readable AND typed — offline / not found / credential-denied /
   // unsupported / timeout are no longer the same sentence, and never a blank page.

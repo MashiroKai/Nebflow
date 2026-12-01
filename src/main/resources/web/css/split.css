@@ -5060,3 +5060,46 @@ body.mobile-layer .canvas-viewer-safe-top {
   /* 跳转类落点（引用跳转 / 查找命中 roll-into-view）也不许停在钮带底下。 */
   scroll-padding-bottom: var(--canvas-bottom-clearance, 0px);
 }
+
+/* ══ fixclaim 批（2026-12-01）：席位申请最终失败的可见失败态 + 重试入口 ══
+   body 级固定胶囊（canvas.js ensureCanvasWriterClaim 有界重试穷尽时展示；重试钮
+   点击重起一轮）。不放条内的原因：桌面标签行已退役（本文件上段 display:none）、
+   手机 canvas 页走 .mf-strip 环 —— 失败态是会话级事实，桌面/手机共用同一元素。
+   几何：右侧悬挂、bottom 96px —— 桌面让开画布浮钮带（--canvas-bottom-clearance
+   族），手机让开 #mobile-dock（fixed 底栏）与安全区。z-index 2200 > 手机 .mf-strip
+   (20) 与桌面浮钮带，保证可点。 */
+#canvas-persist-alert {
+  position: fixed;
+  right: 24px;
+  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  z-index: 2200;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(420px, calc(100vw - 48px));
+  padding: 8px 8px 8px 14px;
+  border-radius: var(--ds-radius-chip, 999px);
+  background: var(--glass-bg, rgba(28, 28, 30, 0.88));
+  border: 1px solid rgba(255, 122, 110, 0.55);
+  color: var(--color-text, #f2f2f2);
+  font-size: var(--mfs-min, 12.5px);
+  line-height: 1.2;
+  box-shadow: var(--cv-shadow, 0 8px 28px rgba(0, 0, 0, 0.35));
+  /* 毛玻璃配方 = glass.css 成员登记表（#canvas-persist-alert，2026-12-01 合入批
+     合规提交）——G1：backdrop-filter 不许出 glass.css 单源。值 = --nf-glass-input-filter
+     （blur(24px) saturate(1.15)），与本块原 var(--nf-glass-filter) 别名解析逐值相同，
+     观感不变；原两行字面量回退（blur(14px)）废除。 */
+}
+#canvas-persist-alert[hidden] { display: none; }
+#canvas-persist-alert .canvas-persist-alert-text { min-width: 0; }
+#canvas-persist-alert .canvas-persist-retry {
+  flex: none;
+  border: none;
+  border-radius: var(--ds-radius-chip, 999px);
+  padding: 6px 14px;
+  font-size: var(--mfs-min, 12.5px);
+  cursor: pointer;
+  background: rgba(255, 122, 110, 0.18);
+  color: inherit;
+}
+#canvas-persist-alert .canvas-persist-retry:active { transform: translateY(0.5px); }

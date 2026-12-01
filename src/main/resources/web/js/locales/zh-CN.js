@@ -2371,6 +2371,9 @@ export default {
   'canvas.loadingFile': '正在打开…',
   'canvas.loadFailed': '打开失败',
   'canvas.retry': '重试',
+  // fixclaim 批（2026-12-01）：席位申请有界重试最终失败的可见失败态（body 级
+  // 胶囊 + 重试入口，重试钮复用 canvas.retry）。
+  'canvas.persistSyncFailed': '页签存档同步失败',
   // Pop 文件卡乐观打开批（2026-11-18）：占位里的失败原因必须**可读且分型**——
   // 离线 / 取不到 / 凭据判定拒绝 / 类型不支持 / 超时不再同貌，也不再有空白页。
   'canvas.loadOffline': '网络不可用（离线），无法取到文件。',

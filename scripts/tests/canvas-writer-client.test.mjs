@@ -56,7 +56,10 @@ test('failed save transitions to unsynced reader, drafts the buffer, without can
   const drafts = [];
   const context = { localUnsynced: false, writerStatusEl: null, writerClaimEl: null,
     captureSeatDraft: () => drafts.push(1), window: { __showToast: m => notices.push(m) },
-    serverPersistTimer: null, pendingPersistPayload: null, persistDirty: false, clearTimeout };
+    serverPersistTimer: null, pendingPersistPayload: null, persistDirty: false, clearTimeout,
+    // fixclaim 批（2026-12-01）：writerChanged 晋升臂新增的协作者（本测只走
+    // 失权臂，桩为空保持断言面不变）。
+    readerLocalTabs: new Set(), persistTabs: () => {}, hideCanvasPersistAlert: () => {} };
   vm.runInNewContext(source.slice(begin, end), context);
   const a = client({ claim: async () => ({role: 'writer', epoch: 1}), put: async () => false,
     changed: context.writerChanged, failed: () => { context.localUnsynced = true; context.writerChanged('reader'); } });
@@ -169,4 +172,124 @@ test('③ a refused write is kept silently locally (no toast, no takeover/yield 
   assert.doesNotMatch(wire[1], /__showToast|showToast|writerNotice|保存失败/, 'the save-failure popup is retired');
   assert.doesNotMatch(wire[1], /接管|让出|取回|控制权/);
   assert.doesNotMatch(stripBrowserTakeoverGlue(source).outside, /takeover/i, 'the canvas producer must carry no console-takeover surface');
+});
+
+// ── fixclaim 批（2026-12-01）：claim 三态透传 / 晋升重评 / 有界重试 + 可见失败态 ──
+
+function readCanvasSource() {
+  return readFileSync(new URL('../../src/main/resources/web/js/canvas.js', import.meta.url), 'utf8');
+}
+
+test('client.claim passes the tri-state result through (granted / refused / error)', async () => {
+  const granted = client({ claim: async () => ({ role: 'writer', epoch: 3 }) });
+  assert.deepEqual(await granted.claim(), { role: 'writer', epoch: 3 });
+  assert.equal(granted.role(), 'writer');
+  const refused = client({ claim: async () => 'refused' });
+  assert.equal(await refused.claim(), 'refused');
+  assert.equal(refused.role(), 'reader');
+  const errored = client({ claim: async () => 'error' });
+  assert.equal(await errored.claim(), 'error');
+  assert.equal(errored.role(), 'reader');
+});
+
+test('client.claim stays single-shot (retry arbitration lives in ensureCanvasWriterClaim, not the client)', async () => {
+  let calls = 0;
+  const a = client({ claim: async () => { calls++; return 'error'; } });
+  await a.claim();
+  assert.equal(calls, 1, 'one client.claim = one transport attempt; the write path contract is unchanged');
+});
+
+test('writer promotion re-evaluates readerLocalTabs and republishes the archive', () => {
+  const source = readCanvasSource();
+  const begin = source.indexOf('function writerChanged(');
+  const end = source.indexOf('const canvasWriter = createCanvasWriterClient(', begin);
+  assert.ok(begin >= 0 && end > begin);
+  const calls = { persist: 0, hide: 0 };
+  const readerLocalTabs = new Set(['early-a', 'early-b']);
+  const context = { localUnsynced: false, captureSeatDraft: () => {}, clearTimeout,
+    serverPersistTimer: null, pendingPersistPayload: null, persistDirty: false,
+    readerLocalTabs, persistTabs: () => { calls.persist++; }, hideCanvasPersistAlert: () => { calls.hide++; } };
+  vm.runInNewContext(source.slice(begin, end), context);
+  context.writerChanged('writer');
+  assert.equal(readerLocalTabs.size, 0, 'promotion must re-admit pre-claim local tabs into the persistence set');
+  assert.equal(calls.persist, 1, 're-evaluation must republish the archive');
+  context.writerChanged('writer'); // 幂等：空集零动作
+  assert.equal(calls.persist, 1, 'an idempotent promotion must not republish');
+  context.writerChanged('reader', true);
+  assert.equal(calls.hide, 2, 'alert state must clear on every writer-state transition');
+});
+
+/** ensureCanvasWriterClaim 切片装置：可控 setTimeout（同步触发，退避窗零等待）+ 假 document。 */
+function ensureHarness(transportClaim, roleOf = () => 'reader') {
+  const source = readCanvasSource();
+  const begin = source.indexOf('const CLAIM_RETRY_DELAYS_MS');
+  const end = source.indexOf('// END CANVAS CLAIM RETRY', begin);
+  assert.ok(begin >= 0 && end > begin);
+  const el = { hidden: true, appendChild() {} };
+  const document = {
+    getElementById: () => el,
+    createElement: () => ({ hidden: true, setAttribute() {}, addEventListener() {}, appendChild() {} }),
+    body: { appendChild() {} },
+  };
+  const delays = [];
+  const context = {
+    document,
+    setTimeout: (fn, ms) => { delays.push(ms); fn(); },
+    canvasWriter: { role: roleOf, claim: transportClaim },
+    Promise, Number,
+  };
+  vm.runInNewContext(`${source.slice(begin, end)}\nthis.api = { ensureCanvasWriterClaim, canvasPersistAlertEl };`, context);
+  return { context, el, delays, ensure: context.api.ensureCanvasWriterClaim, alertEl: () => context.api.canvasPersistAlertEl() };
+}
+
+test('claim fetch failure retries with bounded backoff, then surfaces the visible failure state', async () => {
+  let calls = 0;
+  const h = ensureHarness(async () => { calls++; return 'error'; });
+  const ok = await h.ensure();
+  assert.equal(ok, false, 'exhausted retries must report failure');
+  assert.equal(calls, 4, '1 initial + 3 retries (0.5s/1s/2s backoff)');
+  assert.deepEqual(h.delays, [500, 1000, 2000]);
+  assert.equal(h.el.hidden, false, 'the final failure must be visible');
+  assert.ok(h.alertEl(), 'alert element must exist for the retry entry');
+});
+
+test('a mid-retry grant promotes (alert hidden, no failure state)', async () => {
+  let calls = 0;
+  let writer = false;
+  const h = ensureHarness(
+    async () => { calls++; if (calls >= 3) writer = true; return writer ? { role: 'writer', epoch: 9 } : 'error'; },
+    () => (writer ? 'writer' : 'reader'),
+  );
+  const ok = await h.ensure();
+  assert.equal(ok, true, 'a granted retry must resolve success');
+  assert.equal(calls, 3);
+  assert.equal(h.el.hidden, true, 'no failure state when a retry lands');
+});
+
+test('a refused claim (CAS 409) does not retry; it surfaces the failure state once', async () => {
+  let calls = 0;
+  const h = ensureHarness(async () => { calls++; return 'refused'; });
+  const ok = await h.ensure();
+  assert.equal(ok, false);
+  assert.equal(calls, 1, 'CAS refusal is a normal multi-open face: one attempt, no retry loop');
+  assert.equal(h.el.hidden, false);
+});
+
+test('ensure with the seat already held is a no-op that clears the alert', async () => {
+  const h = ensureHarness(async () => { throw new Error('must not claim'); }, () => 'writer');
+  const ok = await h.ensure();
+  assert.equal(ok, true);
+  assert.equal(h.el.hidden, true);
+});
+
+test('the moved trigger lives in the explicit openTab leg only', () => {
+  const source = readCanvasSource();
+  const begin = source.indexOf('export function openTab(');
+  const end = source.indexOf('function openWorkspaceItem', begin);
+  const body = source.slice(begin, end);
+  assert.match(body, /readerLocalTabs\.add\(id\);\s*\n[^]*?ensureCanvasWriterClaim\(\);/,
+    'the claim trigger must fire in the same explicit-leg branch that marks readerLocalTabs');
+  const restoreOrRemote = source.slice(begin, end);
+  assert.match(restoreOrRemote, /!noRevive && !applyingLiveTabsFrame/,
+    'restore legs (noRevive) and remote frames must not trigger claims');
 });
