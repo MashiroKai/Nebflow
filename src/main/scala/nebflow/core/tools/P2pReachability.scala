@@ -70,10 +70,61 @@ object P2pProbePolicy:
   def probeTarget(endpoint: String): Either[String, (String, Int)] =
     if endpoint.trim.isEmpty then Left("empty endpoint")
     else
-      val uri = URI.create(if endpoint.contains("://") then endpoint else s"http://$endpoint")
-      Option(uri.getHost).filter(_.nonEmpty) match
-        case None => Left(s"endpoint has no host: $endpoint")
-        case Some(h) => Right((h, if uri.getPort > 0 then uri.getPort else 6138))
+      val trimmed = endpoint.trim
+      if trimmed.contains("://") then
+        val uri = URI.create(trimmed)
+        Option(uri.getHost).filter(_.nonEmpty) match
+          case None => Left(s"endpoint has no host: $endpoint")
+          case Some(h) => Right((h, if uri.getPort > 0 then uri.getPort else 6138))
+      else
+        // 裸形态（第 2 阶段条目 3，98202475a urlHost 口径补漏）：改前 `s"http://$endpoint"`
+        // 对裸 v6 会拼出 `http://2001:db8::1:6138` —— URI 收下但 getHost == null ⇒
+        // v6 候选的付费探测静默全败。现在按形态拆段后统一经
+        // [[nebflow.neblink.core.EndpointPreference.url]] 归一化（v6 自动加方括号）。
+        val (hostPart, portPart) =
+          if trimmed.startsWith("[") then
+            // 已带方括号：`[v6]` 或 `[v6]:port`
+            val end = trimmed.indexOf(']')
+            if end < 0 then (trimmed, "")
+            else (trimmed.substring(0, end + 1), trimmed.substring(end + 1).stripPrefix(":"))
+          else
+            val colons = trimmed.count(_ == ':')
+            if colons == 1 then
+              // host:port（v4/域名）
+              val i = trimmed.indexOf(':')
+              (trimmed.substring(0, i), trimmed.substring(i + 1))
+            else if colons >= 2 then
+              // 「裸 v6 无端口」vs「v6 host:port（拼接形态，野外件正是它）」歧义判据：
+              // 末段是合法端口 **且** 余下部分是真 v6 字面量 ⇒ host:port；否则整体按裸 v6。
+              // （「2001:db8::1:6138」⇒ host:port；「2001:db8::1」/「2001:db8::6138」⇒ 裸 v6。）
+              val i = trimmed.lastIndexOf(':')
+              val maybeHost = trimmed.substring(0, i)
+              val maybePort = trimmed.substring(i + 1)
+              val asHostPort =
+                for
+                  p <- scala.util.Try(maybePort.toInt).toOption if p > 0
+                  _ <- Option.when(isIPv6Literal(maybeHost))(())
+                yield (maybeHost, p.toString)
+              asHostPort.getOrElse((trimmed, ""))
+            else (trimmed, "") // 0 = 域名/v4 无端口
+        val portOpt =
+          if portPart.isEmpty then Some(6138)
+          else scala.util.Try(portPart.toInt).toOption.filter(p => p > 0)
+        portOpt match
+          case None => Left(s"endpoint has no host: $endpoint") // 尾段不是端口 ⇒ 显式错误（不再靠 URI 抛）
+          case Some(port) =>
+            val uri = URI.create(nebflow.neblink.core.EndpointPreference.url("http", hostPart, port))
+            Option(uri.getHost).filter(_.nonEmpty) match
+              case None => Left(s"endpoint has no host: $endpoint")
+              case Some(h) => Right((h, port))
+    end if
+
+  end probeTarget
+
+  /** v6 字面量判别（字面量直接解析，不触 DNS——含 ≥1 冒号才可能走到这里）。 */
+  private def isIPv6Literal(s: String): Boolean =
+    scala.util.Try(java.net.InetAddress.getByName(s)).toOption
+      .exists(_.isInstanceOf[java.net.Inet6Address])
 
 end P2pProbePolicy
 

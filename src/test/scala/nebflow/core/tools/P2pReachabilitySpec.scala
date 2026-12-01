@@ -45,6 +45,41 @@ class P2pReachabilitySpec extends CatsEffectSuite:
     assert(P2pProbePolicy.probeTarget("  ").isLeft)
   }
 
+  test("probeTarget：裸 v6 端点过 urlHost 归一化（第2阶段条目 3，98202475a 口径补漏）") {
+    // 野外形态（对端日志每分钟两条「URI must contain a host」的那一族）：
+    // 改前裸分支 `s"http://2001:db8::1:6138"` 被 URI 收下但 getHost == null ⇒
+    // Left(“endpoint has no host”) ⇒ v6 候选的付费探测**静默全败**。
+    assertEquals(
+      P2pProbePolicy.probeTarget("2001:db8::1:6138"),
+      Right(("[2001:db8::1]", 6138)),
+      "裸 v6 host:port（无 scheme）⇒ 加方括号"
+    )
+    assertEquals(
+      P2pProbePolicy.probeTarget("2001:db8::1"),
+      Right(("[2001:db8::1]", 6138)),
+      "裸 v6 无端口段 ⇒ 缺端口判 6138"
+    )
+    assertEquals(
+      P2pProbePolicy.probeTarget("[2001:db8::1]:8080"),
+      Right(("[2001:db8::1]", 8080)),
+      "已带方括号带端口 ⇒ 剥括号取段再归一（幂等）"
+    )
+    assertEquals(
+      P2pProbePolicy.probeTarget("http://[2001:db8::1]:8080"),
+      Right(("[2001:db8::1]", 8080)),
+      "带 scheme 的 v6（98202475a 既有口径）保持不变"
+    )
+    assertEquals(
+      P2pProbePolicy.probeTarget("fe80::1%en0"),
+      Right(("[fe80::1%en0]", 6138)),
+      "zone id 裸 % 保持（urlHost 归一口径）"
+    )
+    assert(
+      P2pProbePolicy.probeTarget("host.local:garbage").isLeft,
+      "尾段不是端口 ⇒ 显式 Left（不再靠 URI.create 抛异常）"
+    )
+  }
+
   // ===== ② 账本：窗口 / 失效条件 =====
 
   test("账本：失败 ⇒ 窗口内旁路；到期 ⇒ 不再旁路（半开探测）") {
