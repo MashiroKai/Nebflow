@@ -798,6 +798,26 @@ class DeviceXferServiceSpec extends CatsEffectSuite:
     assertEquals(!os.exists(peerPath("old-push-landed.bin")), true)
   }
 
+  // ---------- fix3617 C：PEER_TOO_OLD 判据精度钉（只核对，不放宽） ----------
+  //
+  // 现场对端 2026.11.26-beta.1 早于 xfer 批（#3425，2026-11-29）：它忽略 scope 键，
+  // 回执不带 scopeApplied=xfer ⇒ 判旧是**正确行为**。这里钉判据单点的精度：
+  // 恰好 `scopeApplied=="xfer"` 才算新；缺失/其他值（旧引擎 / browse 回执误投）一律
+  // 判旧——fail-closed，无放宽通道。
+  test("appliedXfer is true only for the exact scopeApplied=xfer marker (fix3617 C)") {
+    assert(DeviceXferService.appliedXfer(Json.obj("scopeApplied" -> "xfer".asJson)), "the exact marker passes")
+    assert(
+      DeviceXferService.appliedXfer(Json.obj("scopeApplied" -> "xfer".asJson, "landedPath" -> "/t.bin".asJson)),
+      "extra receipt fields never disable the check"
+    )
+    assert(!DeviceXferService.appliedXfer(Json.obj()), "a reply without the marker is judged old")
+    assert(
+      !DeviceXferService.appliedXfer(Json.obj("scopeApplied" -> "browse".asJson)),
+      "another scope's marker is not xfer"
+    )
+    assert(!DeviceXferService.appliedXfer(Json.obj("scopeApplied" -> Json.Null)), "a null marker is judged old")
+  }
+
   // ---------- 完整性（设计 §7 端到端档） ----------
 
   test("source mutated mid-flight: the receiver's whole-file digest check refuses and deletes the part") {

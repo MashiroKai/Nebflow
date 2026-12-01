@@ -371,9 +371,12 @@ Example (URL): {"filePath": "https://example.com"}"""
                 if s.trim.isEmpty then Left(EmptyShapeError)
                 else if s.trim.startsWith("[") then
                   // §16 (2026-10-06 放行令): any array-ish string — well-formed or
-                  // truncated — must parse into a real JSON array of strings or
-                  // refuse with the guard; it never silently rides as ONE path.
-                  acceptQuotedArray(s).map { case (ps, note) => (ps.map(LocalRef(_)), Some(note)) }
+                  // truncated — must parse into the real JSON array it holds or
+                  // refuse; it never silently rides as ONE path.
+                  // fix3617: the walk is element-by-element — strings stay local,
+                  // {"device","path"} objects ride the remote-ref leg (same face
+                  // as a real array), invalid JSON names the parse failure.
+                  acceptQuotedArray(s).map { case (refs, note) => (refs, Some(note)) }
                 else Right((List(LocalRef(s)), None))
               case None =>
                 v.asArray match
@@ -441,31 +444,72 @@ Example (URL): {"filePath": "https://example.com"}"""
   /**
    * §16 落刀（2026-10-06 作者放行令「已覆盖，照落」）：a quoted array string is
    * now PARSED into the array it holds (two-stage gate ②) with an upfront
-   * `notes` disclosure; every malformed quoted form — non-array, non-string
-   * element, nothing usable after whitespace filtering, over [[MaxPopFiles]] —
-   * refuses with the shipped zcode-484 guard text verbatim (failure never widened).
+   * `notes` disclosure.
+   *
+   * 🔴 fix3617（2026-12-01，派发现场实测）：字符串形态的数组此前只收**纯字符串**
+   * 元素——含 `{"device","path"}` 引用对象直接落 §16 guard（而同会的纯字符串数组被
+   * 宽容解析）。修正 = 逐元素与真数组**同一判据**：字符串本地腿、对象 `parseRemoteRef`
+   * 引用腿、其余类型点名下标+类型（与 S8 同一可读面）；非法 JSON 拒绝时带上解析器
+   * 报错（明确原因，不再是笼统 guard）。真数组行为逐字节不变。
    */
-  private def acceptQuotedArray(s: String): Either[ToolError, (List[String], String)] =
+  private def acceptQuotedArray(s: String): Either[ToolError, (List[PopRef], String)] =
     val guard: ToolError =
       ToolError(
         "Pop: `filePath` looks like a JSON array literal — pass a real JSON array, " +
           "not a quoted array string (got a string starting with `[`)."
       )
-    io.circe.parser.parse(s.trim).toOption.flatMap(_.asArray) match
-      case None => Left(guard)
-      case Some(elems) =>
-        if elems.exists(!_.isString) then Left(guard)
-        else
-          val paths = elems.flatMap(_.asString).filter(_.trim.nonEmpty).toList
-          if paths.isEmpty || paths.length > MaxPopFiles then Left(guard)
-          else
-            val n = paths.length
-            Right(
-              (
-                paths,
-                s"Pop: `filePath` arrived as a quoted array string (a single string holding a JSON array literal) — it was parsed into $n path(s) and shown this time. Next time pass a real JSON array, not a quoted array string."
-              )
-            )
+    io.circe.parser.parse(s.trim) match
+      case Left(parseErr) =>
+        // 非法 JSON：拒绝原因点名解析失败 + 解析器报错（派发可自纠，不再只有形状猜测）。
+        Left(
+          ToolError(
+            "Pop: `filePath` looks like a JSON array literal but is not valid JSON " +
+              s"(${parseErr.message.take(200)}) — pass a real JSON array, not a quoted array string."
+          )
+        )
+      case Right(json) =>
+        json.asArray match
+          case None => Left(guard)
+          case Some(elems) =>
+            val parsed: Either[ToolError, List[PopRef]] =
+              elems.zipWithIndex.foldLeft[Either[ToolError, List[PopRef]]](Right(Nil)) {
+                case (acc @ Left(_), _) => acc
+                case (Right(accList), (e, i)) =>
+                  e.asString match
+                    case Some(v) => Right(accList :+ LocalRef(v))
+                    case None =>
+                      e.asObject match
+                        case Some(_) => parseRemoteRef(e, i).map(accList :+ _)
+                        case None =>
+                          Left(
+                            ToolError(
+                              s"Pop: filePath[$i] must be a plain path string or a " +
+                                s"""{"device","path"} reference object (got ${jsonType(e)}; the filePath """ +
+                                "string is a quoted array literal)."
+                            )
+                          )
+              }
+            parsed.flatMap { refs =>
+              val usable = refs.filter {
+                case LocalRef(v) => v.trim.nonEmpty
+                case _: RemoteRef => true
+              }
+              if usable.isEmpty || usable.length > MaxPopFiles then Left(guard)
+              else
+                val n = usable.length
+                val remoteN = usable.count(_.isInstanceOf[RemoteRef])
+                val shape =
+                  if remoteN == 0 then s"$n path(s)"
+                  else if remoteN == n then s"$n device reference(s)"
+                  else s"$n reference(s) ($remoteN device, ${n - remoteN} local)"
+                Right(
+                  (
+                    usable,
+                    s"Pop: `filePath` arrived as a quoted array string (a single string holding a JSON array literal) — it was parsed into $shape and shown this time. Next time pass a real JSON array, not a quoted array string."
+                  )
+                )
+            }
+        end match
     end match
   end acceptQuotedArray
 
