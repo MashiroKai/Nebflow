@@ -1940,6 +1940,11 @@ export default {
   'heldReceipts.unread': '{n} undelivered (retry exhausted)',
 
   'askUser.sourceClosed': 'Source closed (node cancelled)',
+  // permcard batch (2026-12-01, #3619): permission-wait timeout/withdraw terminal
+  // note (hub CloseRequest → askUserClosed{reason:"caller-withdrew"}), shared by
+  // the frontend timeout reconciliation (snapshot sweep / click fallback / history
+  // annotation) — the card explicitly says NOT executed.
+  'askUser.timeoutClosed': 'Timed out and closed — not executed',
   // Restart-orphan reconcile batch (2026-10-22): boot-sweep expiry terminal
   // state (PendingAskLedger.bootReconcile → askUserClosed{reason:"expired-orphan"}).
   'askUser.expiredOrphan': 'Question expired (engine restart, asker gone)',
@@ -1964,7 +1969,9 @@ export default {
   'askUser.pendingSyncFailed': 'Pending-question sync failed — the list may be incomplete',
   'askUser.canvasAmbiguous': 'Several questions are pending — answer on the specific card',
   'askUser.rejectShape': 'Answer shape does not match this question type — the card is still open, please answer again',
-  'askUser.rejectUnknown': 'That question is no longer active — the card is still open, please answer again',
+  // permcard batch (2026-12-01, #3619): the old copy ("card is still open, please
+  // answer again") misleads on a timed-out/closed request — re-answering never works.
+  'askUser.rejectUnknown': 'That request was closed or timed out and was NOT executed — wait for the requester to ask again; do not re-answer',
   'askUser.rejectNoMatch': 'No matching pending question — please answer again',
   'askUser.rejectGeneric': 'Answer not accepted — please answer again',
   // Overflow → todo batch (author order 2026-11-18, round 2): a pending question

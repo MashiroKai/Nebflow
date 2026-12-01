@@ -1884,6 +1884,10 @@ export default {
   'heldReceipts.unread': '{n} 条未投递（重试已穷尽）',
 
   'askUser.sourceClosed': '来源已关闭（节点已取消）',
+  // permcard 批（2026-12-01，#3619）：权限等待超时撤回的终态行（hub CloseRequest →
+  // askUserClosed{reason:"caller-withdrew"}）与前端超时对账（快照清扫 / 点击兜底 /
+  // 历史恢复标注）共用——卡面明确写「未执行」，与「已取消」「已答」区分。
+  'askUser.timeoutClosed': '已超时关闭，未执行',
   // 重启孤儿对账批（2026-10-22）：引擎 boot 清点跨重启残留挂起提问的过期关闭终态
   // （PendingAskLedger.bootReconcile → askUserClosed{reason:"expired-orphan"}）。
   'askUser.expiredOrphan': '问题已过期（引擎重启，提问方已结束）',
@@ -1905,7 +1909,9 @@ export default {
   'askUser.pendingSyncFailed': '待办同步失败，列表可能不完整',
   'askUser.canvasAmbiguous': '多张提问并存：请在具体卡片上作答',
   'askUser.rejectShape': '答复格式不对应这个问题类型，卡片仍保留，请重新作答',
-  'askUser.rejectUnknown': '答复对应的提问已失效，卡片仍保留，请重新作答',
+  // permcard 批（2026-12-01，#3619）：旧文案「卡片仍保留，请重新作答」对已超时/已关闭
+  // 的请求是误导（重复作答永远无效）——明确「未执行 + 等重新发起」。
+  'askUser.rejectUnknown': '该请求已关闭或超时，未执行；请等发起方重新发起，不要重复作答',
   'askUser.rejectNoMatch': '找不到对应的待答提问，请重新作答',
   'askUser.rejectGeneric': '答复未被接受，请重新作答',
   // 溢出转待办批（2026-11-18 作者令·第二轮）：超出对话分页的待答问题 ⇒ 转为

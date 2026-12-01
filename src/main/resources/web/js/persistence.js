@@ -437,6 +437,34 @@ function askUserAnswerAtts(msgs, i) {
   return null;
 }
 
+/** permcard 批（2026-12-01，#3619）：第 i 行 askPermission 是否「超时/撤回关闭（无作答）」。
+ *  引擎序的终态证据（向后扫描到首个证据即止，窗 ≤40 行覆盖生产的相邻行）：
+ *    · 同 input 的 tool 行 isError=true = 超时失败关闭落盘的 toolEnd ⇒ 关闭（true）；
+ *    · 同 input 的 tool 行 isError=false = 被批准执行 ⇒ 已答（false）；
+ *    · user 行带 answerOf = 有作答记录 ⇒ 已答（false）；
+ *    · user 行无 answerOf（注入气泡）→ 继续扫；新 askPermission/askUser 行 → 止（false）。
+ *  判据只认落盘事实，不猜「可能还在等」——回 false 时调用侧保持既有形态
+ *  （无标注的禁用孪生卡），真挂起的卡由重放重建腿接管。 */
+function permissionClosedWithoutAnswer(msgs, i) {
+  const ask = msgs[i];
+  if (!ask || typeof ask.input !== 'string' || !ask.input) return false;
+  const end = Math.min(msgs.length, i + 41);
+  for (let j = i + 1; j < end; j++) {
+    const m = msgs[j];
+    if (!m || m.type === 'ai' || m.type === 'system') continue;
+    if (m.type === 'tool') {
+      if (m.input === ask.input) return m.isError === true;
+      continue;
+    }
+    if (m.type === 'user') {
+      if (m.answerOf) return false;
+      continue; // 注入气泡不构成作答证据
+    }
+    return false; // 下一张卡开始 ⇒ 本卡的终态证据缺失
+  }
+  return false;
+}
+
 /** R5（作者裁定 = 补上，2026-09-14）：历史 askUser 卡的复制载荷 —— 各问句的**纯文本**
  *  （`AskItem.question` 可为富文本 HTML，复制键只该给纯文本，故剥标签并压缩空白），
  *  一问一句、`\n` 分隔。空卡 ⇒ 空串 ⇒ 调用侧不挂药丸（不产生游离按钮）。 */
@@ -992,6 +1020,16 @@ export function restoreFromStorage(opts = {}) {
         optsDiv.appendChild(btn);
       });
       box.appendChild(optsDiv);
+      // permcard 批（2026-12-01，#3619）：① 历史权限卡带 data-request-id（案 B 同款，
+      // 行带 rid 时）——超时对账/点击闸可 id 寻址；② 超时/撤回关闭的卡（同 input 的
+      // isError=true tool 行为终态证据）挂显式终态行——重新加载后与 live 关卡腿一致。
+      if (m.requestId) box.dataset.requestId = m.requestId;
+      if (permissionClosedWithoutAnswer(msgs, i)) {
+        const closedNote = document.createElement('div');
+        closedNote.className = 'option-answer';
+        closedNote.textContent = '-> ' + t('askUser.timeoutClosed');
+        box.appendChild(closedNote);
+      }
       bubble.appendChild(box);
       renderPermDetail(box, histDetail, t, { before: q, labelShown: level >= 2 && !!(histDetail.reason && (histDetail.reason.label || histDetail.reason.levelLabel)) });
     } else if (m.type === 'ask') {
@@ -1518,6 +1556,16 @@ function buildHistoryRow(m, i, ctx) {
         optsDiv.appendChild(btn);
       });
       box.appendChild(optsDiv);
+      // permcard 批（2026-12-01，#3619）：① 历史权限卡带 data-request-id（案 B 同款，
+      // 行带 rid 时）——超时对账/点击闸可 id 寻址；② 超时/撤回关闭的卡（同 input 的
+      // isError=true tool 行为终态证据）挂显式终态行——重新加载后与 live 关卡腿一致。
+      if (m.requestId) box.dataset.requestId = m.requestId;
+      if (permissionClosedWithoutAnswer(msgs, i)) {
+        const closedNote = document.createElement('div');
+        closedNote.className = 'option-answer';
+        closedNote.textContent = '-> ' + t('askUser.timeoutClosed');
+        box.appendChild(closedNote);
+      }
       bubble.appendChild(box);
       renderPermDetail(box, histDetail, t, { before: q, labelShown: level >= 2 && !!(histDetail.reason && (histDetail.reason.label || histDetail.reason.levelLabel)) });
     } else if (m.type === 'ask') {

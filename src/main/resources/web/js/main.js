@@ -102,7 +102,7 @@ import { replayHistoryPageInitialLoad } from './chat/historyReplay.js';
 // （分帧挂载 + 相对补偿）必须与每帧钉底互斥 —— 见下方补页分支的注释。
 import { cancelSettleBottom } from './chat/settleBottom.js';
 import { installMsgTokenChip } from './chat/msgTokenChip.js'; // msgchip 批：带短名引用小牌交互/取数腿
-import { notePendingAsk, removePendingAsk, applyPendingAskSnapshot, pendingSnapshotFailed, initPendingAsks, requestPendingAskSync, startPendingAskSync } from './askPending.js';
+import { notePendingAsk, removePendingAsk, applyPendingAskSnapshot, pendingSnapshotFailed, initPendingAsks, requestPendingAskSync, startPendingAskSync, notePermissionAskSeen, closeStaleAskCards, isAskCertainlyClosed } from './askPending.js';
 import { initScrollUnderGlass } from './scrollUnderGlass.js'; // uifix ⑤
 import { startSelectEnhancer } from './dropdown.js'; // 下拉统一批（F 批 2026-11-17）：select → 点击展开点选
 import {
@@ -2059,6 +2059,10 @@ onMessage('askUserClosed', (msg) => {
     // （reason:"answered"）——没亲手作答的标签页/设备由此清零+翻卡。已答卡
     // （.option-answer 在场）被 closeAskUserCard 幂等跳过，作答面文案不被覆盖。
     : msg.reason === 'answered' ? t('askUser.answeredElsewhere')
+    // permcard 批（2026-12-01，#3619）：`caller-withdrew` 是权限等待超时的撤回路径
+    // （AgentSessionExecution.withdrawPermissionRequest → CloseRequest），终态行必须
+    // 明确「未执行」——旧映射落「来源已关闭（节点已取消）」，对超时撤回是误读。
+    : msg.reason === 'caller-withdrew' ? t('askUser.timeoutClosed')
     : (msg.reason && msg.reason !== 'caller-withdrew') ? t('askUser.cancelled')
     : t('askUser.sourceClosed');
   closeAskUserCard(msg.sessionId, msg.requestId, note);
@@ -2098,7 +2102,13 @@ onMessage('askUserAnsweredRemote', (msg) => {
 // 2026-10-25）：重连 / 可见期节拍 / 重新可见补账三条请求路共用它。
 onMessage('pendingAsksSnapshot', (msg) => {
   if (msg.failed) { pendingSnapshotFailed(); return; }
-  applyPendingAskSnapshot(msg.asks);
+  // permcard 批（#3619）：信封 `covers` 键（引擎 snapshotCovers）随行透传——权威面
+  // 是否覆盖 Permission kind 的唯一判据（旧引擎无该键 ⇒ 权限卡保持既有行为）。
+  applyPendingAskSnapshot(msg.asks, undefined, msg.covers);
+  // permcard 批（2026-12-01，#3619）：快照对账不止镜像条——错过关卡帧的端
+  // （移动端后台挂起 / WS 半开）DOM 里可能还挂着「可操作」的死卡，按权威集补锁
+  // 成「已超时关闭，未执行」。幂等；无死卡时零 DOM 变化。
+  closeStaleAskCards();
 });
 
 // #250 ⑥: the hub dropped an answer (shape mismatch / unknown requestId / no
@@ -2118,6 +2128,13 @@ onMessage('interactionAnswerRejected', (msg) => {
     'attach-rejected': 'askUser.rejectAttach'
   }[msg.reason] || 'askUser.rejectGeneric';
   window.__showToast?.(t(key), 'error');
+  // permcard 批（2026-12-01，#3619）：unknown-request-id = hub 已无该槽位（超时撤回 /
+  // 已答 / 从未存在）⇒ DOM 里若还挂着这张死卡就地补锁（「已超时关闭，未执行」），
+  // 不留第二次静默点击的机会。只动确定已关闭的 rid（shape-mismatch 等保卡重答路径
+  // 不碰卡）；清扫幂等。
+  if (msg.reason === 'unknown-request-id' && msg.requestId && isAskCertainlyClosed(msg.requestId)) {
+    closeStaleAskCards();
+  }
 });
 
 onMessage('askPermission', (msg, view) => {
@@ -2150,6 +2167,21 @@ onMessage('askPermission', (msg, view) => {
   // Without this, a second permission in the same turn would be stuck as
   // disabled because answeredPermissions still holds this sid.
   if (sid) state.answeredPermissions.delete(sid);
+  // permcard 批（2026-12-01，#3619）：① rid 权威登记——重放/替代帧 = hub 槽位在场的
+  // 直接证据（进权威集），首发活帧挂 race 闸（isAskCertainlyClosed 的判定面）；不登记
+  // 则下一次快照清扫会把活权限卡误锁。② 重放/替代腿与 askUser 同款「同 id 先摘再挂」
+  // 去重——引擎现在把权限卡纳入 pending 快照/订阅重放（replayed:true），不去重 =
+  // 每次重连在对话流里叠一张同 id 卡。
+  notePermissionAskSeen(msg);
+  if (msg.replayed || msg.replaces) {
+    if (view) {
+      reclaimAskUserCards(view.dom.chat, msg.requestId);
+      renderPermissionPrompt(msg.toolName, msg.summary, msg.input, msg.sessionId, msg.dangerLevel, msg.sourceAgent, msg.sourceSession, msg.sourceTeam, msg.requestId, msg.safetyMode, msg.retargetedFrom, msg.permDetail);
+    }
+    // 无视图（非活动会话）：不再重复落盘（后端历史已有该行），快照清扫与重放腿
+    // 会把卡面带到正确的终态——这里静默返回即可。
+    return;
+  }
   if (view) {
     renderPermissionPrompt(msg.toolName, msg.summary, msg.input, msg.sessionId, msg.dangerLevel, msg.sourceAgent, msg.sourceSession, msg.sourceTeam, msg.requestId, msg.safetyMode, msg.retargetedFrom, msg.permDetail);
   } else if (sid) {

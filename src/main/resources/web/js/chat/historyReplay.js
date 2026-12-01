@@ -29,8 +29,9 @@ import { applyReplayFace } from '../outputTag.js';
 import { restoreFromBackendHistory, findLastRealMessage } from '../persistence.js';
 import {
   renderToolPending, renderAskUser, renderPermissionPrompt, reclaimAskUserCards,
-  bindCollapsibleToggle,
+  bindCollapsibleToggle, closeAskUserCard,
 } from '../chat.js';
+import { isAskCertainlyClosed } from '../askPending.js';
 import { cleanupCardIframes } from '../cardRegistry.js';
 import { clearHistoryIndicators } from '../main/historyIndicators.js';
 
@@ -305,7 +306,14 @@ export function replayHistoryPageInitialLoad(msg, view) {
   // AskUser was never added to busySessionIds (setBusy only runs for the active session).
   // Simply check if the last history message is askUser with items — if already answered,
   // there would be subsequent Ai/Tool messages after it, so it wouldn't be the last message.
-  if (isAskUserPending) {
+  // permcard 批（2026-12-01，#3619）：确定已关闭的卡（权威集判定——超时撤回 / 来源
+  // 死亡 / 已答收口后没人在听）不再交互重建；既有禁用孪生卡按 live 关卡腿同款终态
+  // 行锁定（closeAskUserCard 幂等跳过已答卡）。权威未同步（快照未到）⇒ 不猜，走既有
+  // 重建（重建后由快照清扫兜底）。
+  const askClosed = !!(isAskUserPending && lastHistMsg.requestId && isAskCertainlyClosed(lastHistMsg.requestId));
+  if (askClosed) {
+    closeAskUserCard(sid, lastHistMsg.requestId, t('askUser.timeoutClosed'));
+  } else if (isAskUserPending) {
     // Remove the superseded askUser cards (restored by restoreFromBackendHistory)
     // through the SAME single-judgment function (案 A③) — 同 id 的既有卡 + 无 id 的
     // 历史恢复未作答卡。改前这里是「删掉**全部**带 .option-box 的 .row.ai」，
@@ -322,7 +330,11 @@ export function replayHistoryPageInitialLoad(msg, view) {
   // Same logic as AskUser — if already answered, there would be subsequent tool messages.
   // Guard: skip if the user has already answered this permission in the current session
   // (tool is still executing, askPermission is still the last history entry).
-  if (isAskPermissionPending && !state.answeredPermissions.has(sid)) {
+  // permcard 批（2026-12-01，#3619）：同款关闭闸——行带 rid 且权威判定已关闭 ⇒ 不重建
+  // 交互卡（历史恢复的禁用孪生卡保持终态，persistence 腿已挂超时终态行；旧行无 rid
+  // 时此处不判，走既有重建 + 快照清扫兜底）。
+  const permClosed = !!(isAskPermissionPending && lastHistMsg.requestId && isAskCertainlyClosed(lastHistMsg.requestId));
+  if (!permClosed && isAskPermissionPending && !state.answeredPermissions.has(sid)) {
     // Remove the disabled askPermission row (restored by restoreFromBackendHistory).
     activeView.dom.chat.querySelectorAll('.row.ai').forEach(row => {
       if (row.querySelector('.permission-pending-box')) row.remove();
