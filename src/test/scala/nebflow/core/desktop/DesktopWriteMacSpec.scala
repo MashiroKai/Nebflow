@@ -52,9 +52,10 @@ class DesktopWriteMacSpec extends FunSuite:
     assertEquals(DesktopWriteMac.translateKeysMac("Tab"), Right("key code 48"))
     assertEquals(DesktopWriteMac.translateKeysMac("Esc"), Right("key code 53"))
     assertEquals(DesktopWriteMac.translateKeysMac("a"), Right("keystroke \"a\""))
+    assertEquals(DesktopWriteMac.translateKeysMac("A"), Right("keystroke \"a\""), "单字符小写规范化（keystroke 大写=Shift 语义）")
     assertEquals(DesktopWriteMac.translateKeysMac("+"), Right("keystroke \"+\""))
     assertEquals(DesktopWriteMac.translateKeysMac("Ctrl+C"), Right("keystroke \"c\" using {control down}"))
-    assertEquals(DesktopWriteMac.translateKeysMac("Alt+F4"), Right("key code 120 using {option down}"))
+    assertEquals(DesktopWriteMac.translateKeysMac("Alt+F4"), Right("key code 118 using {option down}")) // F4=118
     assertEquals(DesktopWriteMac.translateKeysMac("Shift+Tab"), Right("key code 48 using {shift down}"))
     assertEquals(
       DesktopWriteMac.translateKeysMac("Ctrl+Shift+Esc"),
@@ -179,9 +180,10 @@ class DesktopWriteMacSpec extends FunSuite:
   // ══════════ 7. 平台分派 ══════════
 
   test("executorFor：mac → MacOsascriptExecutor；windows/其它 → PowerShellExecutor（Windows 腿逐字不变）") {
-    assert(DesktopWrite.executorFor("mac os x") eq DesktopWriteMac.MacOsascriptExecutor)
-    assert(DesktopWrite.executorFor("windows 11") eq DesktopWrite.PowerShellExecutor)
-    assert(DesktopWrite.executorFor("linux") eq DesktopWrite.PowerShellExecutor)
+    // 三个执行体都是 object（引用等值即 equals），assertEquals 即身份断言。
+    assertEquals(DesktopWrite.executorFor("mac os x"), DesktopWriteMac.MacOsascriptExecutor)
+    assertEquals(DesktopWrite.executorFor("windows 11"), DesktopWrite.PowerShellExecutor)
+    assertEquals(DesktopWrite.executorFor("linux"), DesktopWrite.PowerShellExecutor)
   }
 
 end DesktopWriteMacSpec
