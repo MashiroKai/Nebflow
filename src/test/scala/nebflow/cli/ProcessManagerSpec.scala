@@ -79,7 +79,8 @@ class ProcessManagerSpec extends FunSuite:
     homeProof: (Long, Option[String]) => nebflow.shared.InstanceScope.HomeProof = sameHomeProof,
     homeSweep: () => List[Long] = () => Nil,
     sweepWaitMs: Long = 0L,
-    pidListeningOn: Int => Option[Long] = _ => None
+    pidListeningOn: Int => Option[Long] = _ => None,
+    pidExistsOverride: Option[Long => ProcessManager.PidExistence] = None
   ): (ProcessManager.StopDeps, Recorder) =
     val rec = new Recorder
     val deps = ProcessManager.StopDeps(
@@ -101,7 +102,8 @@ class ProcessManagerSpec extends FunSuite:
       homeProof = homeProof,
       homeSweep = homeSweep,
       sweepWaitMs = sweepWaitMs,
-      pidListeningOn = pidListeningOn
+      pidListeningOn = pidListeningOn,
+      pidExists = pidExistsOverride.getOrElse(pid => ProcessManager.pidExistence(pid))
     )
     (deps, rec)
 
@@ -309,6 +311,105 @@ class ProcessManagerSpec extends FunSuite:
       ProcessManager.ledgerVerdict(None, false, Some(6138), Some(11L), None, "r"),
       LedgerVerdict.UnverifiedListener(6138, 11L, "command line unreadable (Windows foreign-pid shape or hardened sandbox)")
     )
+  }
+
+  // ── 清账闸（2026-12-02 批）：isRunning 假阴性 ≠ 死 ──────────────────────
+
+  test("ledgerVerdict: inaccessible recorded pid (both port shapes) ⇒ LedgerPidInaccessible; Gone/缺省 keeps six-state") {
+    import ProcessManager.LedgerVerdict
+    // port=None + Inaccessible ⇒ 第七态（12-01/12-02 事故形：受限令牌 + 提权实例）
+    assertEquals(
+      ProcessManager.ledgerVerdict(Some(10L), false, None, None, None, "r", ProcessManager.PidExistence.Inaccessible),
+      LedgerVerdict.LedgerPidInaccessible(10L)
+    )
+    // listener=None + Inaccessible ⇒ 同样拒绝清账
+    assertEquals(
+      ProcessManager.ledgerVerdict(
+        Some(10L),
+        false,
+        Some(6138),
+        None,
+        None,
+        "r",
+        ProcessManager.PidExistence.Inaccessible
+      ),
+      LedgerVerdict.LedgerPidInaccessible(10L)
+    )
+    // Gone（OS 进程表确认不在场）⇒ 旧六态语义保持：清账
+    assertEquals(
+      ProcessManager.ledgerVerdict(Some(10L), false, Some(6138), None, None, "r", ProcessManager.PidExistence.Gone),
+      LedgerVerdict.CleanableStale(10L)
+    )
+    // 缺省（Accessible）＝ 旧六态语义（既有断言零改动）
+    assertEquals(
+      ProcessManager.ledgerVerdict(Some(10L), false, Some(6138), None, None, "r"),
+      LedgerVerdict.CleanableStale(10L)
+    )
+  }
+
+  test("clear gate: inaccessible pid ⇒ Refused with elevated message, ledger preserved, zero signal") {
+    withTempRoot {
+      val pid = deadPid() // 真死 pid；注入面伪造「OS 进程表里有、句柄打不开」
+      ProcessManager.writePid(pid)
+      val (deps, rec) = stubDeps(
+        isAliveOverride = Some(_ => false), // isRunning 假阴性（受限令牌形状）
+        pidExistsOverride = Some(_ => ProcessManager.PidExistence.Inaccessible)
+      )
+      runStop(ProcessManager.StopOptions(), deps) match
+        case ProcessManager.StopOutcome.Refused(reason) =>
+          assert(reason.contains(pid.toString), reason)
+          assert(reason.contains("ELEVATED"), reason)
+          assert(reason.contains("ledger"), reason)
+        case other => fail(s"expected Refused (elevated), got $other")
+      assert(os.exists(PathUtil.dataRoot / ".pid"), "live-but-uninspectable pid must PRESERVE the ledger")
+      assert(rec.destroyed.isEmpty, "zero signal on an inaccessible pid")
+    }
+  }
+
+  test("clear gate: port context missing + inaccessible pid ⇒ Refused (old face deleted the live ledger here)") {
+    withTempRoot {
+      ProcessManager.writePid(deadPid())
+      val (deps, rec) = stubDeps(
+        isAliveOverride = Some(_ => false),
+        pidExistsOverride = Some(_ => ProcessManager.PidExistence.Inaccessible),
+        gatewayPortOverride = None // 端口上下文缺失（旧面在此落 CleanableStale ⇒ 删活账）
+      )
+      runStop(ProcessManager.StopOptions(), deps) match
+        case ProcessManager.StopOutcome.Refused(reason) =>
+          assert(reason.contains("ELEVATED"), reason)
+        case other => fail(s"expected Refused (elevated, port=None), got $other")
+      assert(os.exists(PathUtil.dataRoot / ".pid"), "ledger must survive when the pid cannot be inspected")
+      assert(rec.destroyed.isEmpty)
+    }
+  }
+
+  test("clear gate: provably-dead pid still cleans (Gone ⇒ NotRunning, semantics unchanged)") {
+    withTempRoot {
+      ProcessManager.writePid(deadPid())
+      val (deps, rec) = stubDeps(
+        isAliveOverride = Some(_ => false),
+        pidExistsOverride = Some(_ => ProcessManager.PidExistence.Gone)
+      )
+      assertEquals(runStop(ProcessManager.StopOptions(), deps), ProcessManager.StopOutcome.NotRunning)
+      assert(!os.exists(PathUtil.dataRoot / ".pid"), "provably dead ⇒ cleanup as before")
+      assert(rec.destroyed.isEmpty)
+    }
+  }
+
+  test("pidExistence real leg: self pid = Accessible; self-spawned exited pid = Gone; pid 4 never Gone") {
+    // Windows 实机腿（只读探测：tasklist / /proc）；非 Windows 无 /proc（mac）⇒
+    // 如实 SKIP，不假绿。macOS 上 /proc/<pid> 恒不存在 ⇒ Gone 判定不可信。
+    assume(
+      sys.props.getOrElse("os.name", "").toLowerCase.contains("win") ||
+        java.nio.file.Files.exists(java.nio.file.Path.of("/proc")),
+      "requires a real OS process probe face (Windows tasklist or Linux /proc)"
+    )
+    import ProcessManager.PidExistence
+    assertEquals(ProcessManager.pidExistence(selfPid()), PidExistence.Accessible, "self pid is alive and openable")
+    val gone = deadPid()
+    assertEquals(ProcessManager.pidExistence(gone), PidExistence.Gone, "exited pid must be Gone (cleanable)")
+    if sys.props.getOrElse("os.name", "").toLowerCase.contains("win") then
+      assert(ProcessManager.pidExistence(4L) != PidExistence.Gone, "pid 4 (System) must never be classified Gone")
   }
 
   test("listenerVerifiedOurs: nebflow.Main + --port spelling or root path verifies; bare/foreign does not") {

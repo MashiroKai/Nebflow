@@ -161,7 +161,8 @@ class DetachedApplySpec extends CatsEffectSuite:
       // forcePosix = Some(false) 强制 Windows 分支：本批新增（存量红清欠批 2026-10-30）——
       // 原调用未注力 ⇒ 宿主 OS（macOS CI/开发机）走上 launchd 腿，fakeRun 的 "ok"
       // 无数字段 ⇒ "cannot resolve uid" 红；两臂均须宿主无关（posix 臂已用 Some(true) 先例）。
-      r <- DetachedApply.register(p, fakeRun, forcePosix = Some(false))
+      // psParse 注 None-恒过：本用例测注册命令序列，不拉真 powershell（解析闸另有专测）。
+      r <- DetachedApply.register(p, fakeRun, forcePosix = Some(false), psParse = _ => IO.pure(None))
       _ = assert(r.isRight, s"registration expected to succeed, got $r")
       xml <- IO.blocking(
         new String(os.read.bytes(p.dataRoot / "apply" / s"${p.winTask}.xml"), java.nio.charset.StandardCharsets.UTF_16)
@@ -179,6 +180,101 @@ class DetachedApplySpec extends CatsEffectSuite:
     end for
   }
 
+  // ── 编码契约＋解析闸（apply 通道编码事故批 2026-12-02）───────────────────
+
+  test("ps1 template is pure ASCII (PS 5.1 ANSI-read contract; em-dash 事故根因面)") {
+    // 12-02 01:10 事故：模板带中文注释 + 无 BOM ⇒ PS 5.1 按 ANSI(GBK) 读 ⇒ 语法错
+    // ⇒ 任务 exit 1 零动作。渲染面契约 = 纯 ASCII（含 em-dash 一并禁绝——12-01
+    // 日志里 `鈥?` 乱码即 em-dash 落 GBK 日志的实锤）。
+    val restart = DetachedApply.renderPowerShell(planIn(sandbox()))
+    val update = DetachedApply.renderPowerShell(planIn(sandbox(), DetachedApply.Kind.Update))
+    List(restart, update).foreach { s =>
+      assert(DetachedApply.isPureAscii(s), s"ps1 render must be pure ASCII; offenders: ${nonAsciiSamples(s)}")
+    }
+  }
+
+  test("ps1Bytes: ASCII stays BOM-free; non-ASCII gains UTF-8 BOM on Windows only") {
+    val ascii = "Line1\r\nLine2"
+    val cjk = "中文注释 # 注解"
+    // ASCII：任何平台都无 BOM
+    assertEquals(DetachedApply.ps1Bytes(ascii, isWindows = true).take(3).toList, "Lin".getBytes.toList)
+    // 非 ASCII + Windows ⇒ 必带 UTF-8 BOM（EF BB BF）+ 内容 UTF-8
+    val bommed = DetachedApply.ps1Bytes(cjk, isWindows = true)
+    assertEquals(bommed.take(3).toList, List(0xEF.toByte, 0xBB.toByte, 0xBF.toByte))
+    assertEquals(
+      new String(bommed.drop(3), java.nio.charset.StandardCharsets.UTF_8),
+      cjk,
+      "BOM 之后必须是原样 UTF-8 内容"
+    )
+    // 非 Windows（bash 面）不加 BOM
+    assertEquals(
+      DetachedApply.ps1Bytes(cjk, isWindows = false).toSeq,
+      cjk.getBytes(java.nio.charset.StandardCharsets.UTF_8).toSeq
+    )
+  }
+
+  test("parse gate: errors>0 ⇒ zero schtasks calls, FATAL log line, failed state, Left cause") {
+    val p = planIn(sandbox())
+    val cmds = scala.collection.mutable.ListBuffer.empty[List[String]]
+    val fakeRun: DetachedApply.Run = c => IO { cmds += c; Right("ok") }
+    val fakeParse: os.Path => IO[Option[String]] = _ => IO.pure(Some("line 71: unexpected token"))
+    for
+      r <- DetachedApply.register(p, fakeRun, forcePosix = Some(false), psParse = fakeParse)
+      _ = assert(r.isLeft, s"parse errors must refuse registration, got $r")
+      _ = assert(r.left.exists(_.contains("parse gate")), s"cause must name the gate: $r")
+      _ = assert(cmds.isEmpty, s"schtasks must never be called on a failed gate, got $cmds")
+      logTxt <- IO.blocking(os.read(DetachedApply.logPath(p.dataRoot)))
+      _ = assert(logTxt.contains("FATAL"), "FATAL line must land in the apply log")
+      _ = assert(logTxt.contains("parse gate"), "FATAL line must carry the cause")
+      state <- IO.blocking(os.read(DetachedApply.statePath(p.dataRoot)))
+      _ = assert(state.contains("\"phase\":\"failed\""), "terminal failed phase recorded")
+      _ = assert(state.contains("parse gate"), "state cause carries the gate failure")
+    yield ()
+    end for
+  }
+
+  test("parse gate: clean pass ⇒ create+run issued (registration flow unchanged)") {
+    val p = planIn(sandbox())
+    val cmds = scala.collection.mutable.ListBuffer.empty[List[String]]
+    val fakeRun: DetachedApply.Run = c => IO { cmds += c; Right("ok") }
+    for
+      r <- DetachedApply.register(p, fakeRun, forcePosix = Some(false), psParse = _ => IO.pure(None))
+      _ = assert(r.isRight, s"clean parse must register, got $r")
+      _ = assert(cmds.count(_.headOption.contains("schtasks")) == 2, s"create+run expected, got $cmds")
+      state <- IO.blocking(os.read(DetachedApply.statePath(p.dataRoot)))
+      _ = assert(state.contains("\"phase\":\"registered\""), "registered phase recorded")
+    yield ()
+    end for
+  }
+
+  test("livePsParse real leg (Windows): rendered ps1 parses clean; a broken ps1 reports its line".tag(
+      munit.Tag("windows-real")
+    )
+  ) {
+    // Windows 实机腿（只读 ParseFile）；非 Windows 无 PS 5.1 ⇒ assume 如实 SKIP，不假绿。
+    assume(
+      sys.props.getOrElse("os.name", "").toLowerCase.contains("win"),
+      "requires a real PowerShell 5.1 Parser::ParseFile face"
+    )
+    val good = sandbox() / "apply" / "good.ps1"
+    os.makeDir.all(good / os.up)
+    os.write.over(good, DetachedApply.renderPowerShell(planIn(sandbox())))
+    val bad = sandbox() / "apply" / "bad.ps1"
+    os.makeDir.all(bad / os.up)
+    os.write.over(bad, "# broken\nfunction Nope {\n  Write-Output 'unclosed'\n")
+    for
+      goodVerdict <- DetachedApply.livePsParse(good)
+      _ = assertEquals(goodVerdict, None, "rendered ps1 must parse clean on PS 5.1")
+      badVerdict <- DetachedApply.livePsParse(bad)
+      _ = assert(badVerdict.nonEmpty, "a syntactically broken ps1 must be reported")
+      _ = assert(badVerdict.exists(_.contains("line")), s"report should name a line: $badVerdict")
+    yield ()
+    end for
+  }
+
+  private def nonAsciiSamples(s: String): String =
+    s.linesIterator.filterNot(DetachedApply.isPureAscii).take(5).mkString(" | ")
+
   test("state json renderer escapes cause quotes") {
     val s = DetachedApply.renderStateJson("update", "failed", 6138, Some("v1"), Some("boom \"quoted\""), "t")
     assert(s.contains("\"cause\":\"boom \\\"quoted\\\"\""))
@@ -191,8 +287,9 @@ class DetachedApplySpec extends CatsEffectSuite:
     val cmds = scala.collection.mutable.ListBuffer.empty[List[String]]
     val fakeRun: DetachedApply.Run = c => IO { cmds += c; Right("ok") }
     for
-      // 同 windows-task-xml 用例：forcePosix = Some(false) 强制 Windows 分支（宿主无关）。
-      r <- DetachedApply.register(p, fakeRun, forcePosix = Some(false))
+      // 同 windows-task-xml 用例：forcePosix = Some(false) 强制 Windows 分支（宿主无关）；
+      // psParse 注 None-恒过（解析闸另有专测）。
+      r <- DetachedApply.register(p, fakeRun, forcePosix = Some(false), psParse = _ => IO.pure(None))
       _ = assert(r.isRight, s"registration expected to succeed, got $r")
       _ = assert(
         cmds.exists(c => c.headOption.contains("schtasks") && c.contains("/Create")),

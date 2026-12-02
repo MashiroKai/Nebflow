@@ -176,6 +176,9 @@ object DaemonSpawn:
       }
       .flatMap {
         case Launched(childPid) =>
+          // 启动留痕（自启 rc=1 事故批 2026-12-02）：无控制台宿主里 stdout 被丢弃，
+          // 机器层 start-attempt.log 是唯一可对账面。三个出口各一行，恒不拦主链。
+          StartAttemptLog.io(s"start: daemon child ready (pid $childPid, port $port)")
           nebflow.gateway.PortalUrl
             .openUrl(nebflow.neblink.core.DeviceIdentity.readDeviceIdOnly)
             .map(_.getOrElse(s"http://localhost:$port"))
@@ -183,9 +186,15 @@ object DaemonSpawn:
             .flatMap(IO.println)
             .as(ExitCode.Success)
         case DiedBeforeReady(tail) =>
+          StartAttemptLog.io(
+            s"start: daemon child exited before becoming ready (port $port) — daemon.out tail: ${tail.mkString(" | ")}"
+          )
           stderrLines("daemon child exited before becoming ready — last lines of daemon.out:" :: tail)
             .as(ExitCode.Error)
         case ReadinessTimeout(childPid, tail) =>
+          StartAttemptLog.io(
+            s"start: daemon child readiness timeout - destroyed (pid $childPid, port $port) — daemon.out tail: ${tail.mkString(" | ")}"
+          )
           stderrLines(
             s"daemon child did not become ready in time — destroyed (pid $childPid); last lines of daemon.out:" :: tail
           ).as(ExitCode.Error)
