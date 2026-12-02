@@ -25,6 +25,8 @@ import './focusModality.js';
 
 // Branding first: correct the tab title before any other module body runs.
 initBranding();
+import { initDeviceTier } from './deviceTier.js';
+initDeviceTier();
 
 // Embedded-context gate (flag set by the inline classic script in index.html —
 // see its comment). Module imports above already executed, but they are

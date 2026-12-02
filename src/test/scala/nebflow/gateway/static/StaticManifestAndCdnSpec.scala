@@ -132,8 +132,9 @@ class StaticManifestAndCdnSpec extends FunSuite:
       assert(!StaticRoutes.cdnEnabled, "CDN must be disabled by default")
       assertEquals(StaticRoutes.cdnBase, "")
       assert(StaticRoutes.cspEnabled, "CSP should be enabled by default")
+      val expectedPort = nebflow.shared.Defaults.brandDefaultPort
       assert(
-        StaticRoutes.assetCdnScriptTag.contains("""window.__ASSET_CDN__={"enabled":false,"base":""};"""),
+        StaticRoutes.assetCdnScriptTag.contains(s""""enabled":false,"base":"","localPort":$expectedPort"""),
         StaticRoutes.assetCdnScriptTag
       )
 
