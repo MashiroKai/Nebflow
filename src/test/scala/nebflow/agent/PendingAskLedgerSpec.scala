@@ -114,7 +114,8 @@ class PendingAskLedgerSpec extends CatsEffectSuite:
           val text = msg match
             case s: UiMessage.System => s.content
             case other => other.toString
-          receipts.update(_ :+ (rootSid -> text)),
+          receipts.update(_ :+ (rootSid -> text))
+        ,
         // llm-silent-recovery 批：过期关闭只属于「确认死」的请求方（判据显式给 Some）。
         requesterGone = _ => IO.pure(Some("session-terminal(status=cancelled)"))
       )

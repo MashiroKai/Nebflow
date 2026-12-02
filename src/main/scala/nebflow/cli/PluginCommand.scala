@@ -131,7 +131,7 @@ object PluginCommand extends CliCommand:
             s"but --session '$exp' was given — an agent may never mount into another session"
         )
       case (Some(env), _) => Right(Some(env))
-      case (None, exp)    => Right(exp)
+      case (None, exp) => Right(exp)
 
   /** `stand plugin available [--session <id>] [--json]` — 查询可挂载插件清单。 */
   private object PluginAvailable extends CliSubcommand:
@@ -150,7 +150,8 @@ object PluginCommand extends CliCommand:
           resolveSession(ctx) match
             case Left(err) => IO.pure(CliResult.Error(err))
             case Right(sessionOpt) =>
-              val q = sessionOpt.map(sid => "/api/plugins/available?session=" + java.net.URLEncoder.encode(sid, "UTF-8"))
+              val q = sessionOpt
+                .map(sid => "/api/plugins/available?session=" + java.net.URLEncoder.encode(sid, "UTF-8"))
                 .getOrElse("/api/plugins/available")
               client.get(q).map { resp =>
                 if ctx.json then CliResult.Json(resp)
@@ -164,7 +165,8 @@ object PluginCommand extends CliCommand:
                     val mounted = p.hcursor.downField("mounted").as[Boolean].getOrElse(false)
                     val mountableP = p.hcursor.downField("mountable").as[Boolean].getOrElse(false)
                     val engine = p.hcursor.downField("tools").downField("engine").as[List[String]].getOrElse(Nil)
-                    val builtins = p.hcursor.downField("tools").downField("builtinGrants").as[List[String]].getOrElse(Nil)
+                    val builtins =
+                      p.hcursor.downField("tools").downField("builtinGrants").as[List[String]].getOrElse(Nil)
                     val mcp = p.hcursor.downField("mcpServers").as[List[String]].getOrElse(Nil)
                     val skills = p.hcursor.downField("skills").as[List[Json]].getOrElse(Nil).size
                     val cap = Seq(
@@ -177,12 +179,15 @@ object PluginCommand extends CliCommand:
                       if mounted then "[mounted]"
                       else if mountableP then "[mountable — `stand plugin mount " + name + "`]"
                       else "[mount refused: no session binding (pass --session, agents get it via Bash env)]"
-                    s"  $name  ${if desc.isEmpty then "" else "— " + desc}${if cap.isEmpty then "" else "  (" + cap + ")"}  $state"
+                    s"  $name  ${if desc.isEmpty then "" else "— " + desc}${
+                        if cap.isEmpty then "" else "  (" + cap + ")"
+                      }  $state"
                   }
                   val header =
                     if sessionKnown then "Available plugins for this session (installed ∧ dispatch-allowed):"
                     else "Installed plugins (no session binding — mount requires a session; query-only here):"
-                  if lines.isEmpty then CliResult.text("No installable plugins (registry empty or none dispatch-allowed)")
+                  if lines.isEmpty then
+                    CliResult.text("No installable plugins (registry empty or none dispatch-allowed)")
                   else CliResult.Text(header :: lines)
               }
 
@@ -247,10 +252,13 @@ object PluginCommand extends CliCommand:
                               val tools = resp.hcursor.downField("tools").as[List[String]].getOrElse(Nil)
                               CliResult.text(
                                 s"Mounted '$plugin' into session $session (user approved). " +
-                                  s"Tools joining the tools array next turn: ${if tools.isEmpty then "(provider-side MCP)" else tools.mkString(", ")}."
+                                  s"Tools joining the tools array next turn: ${
+                                      if tools.isEmpty then "(provider-side MCP)" else tools.mkString(", ")
+                                    }."
                               )
-                            case "already-mounted" => CliResult.text(s"'$plugin' is already mounted (idempotent no-op): $detail")
-                            case other             => CliResult.text(s"Mount result: $other — $detail")
+                            case "already-mounted" =>
+                              CliResult.text(s"'$plugin' is already mounted (idempotent no-op): $detail")
+                            case other => CliResult.text(s"Mount result: $other — $detail")
                   }
 
     end run

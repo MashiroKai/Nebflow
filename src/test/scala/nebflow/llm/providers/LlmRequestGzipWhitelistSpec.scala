@@ -91,7 +91,10 @@ class LlmRequestGzipWhitelistSpec extends CatsEffectSuite:
       assert(!Defaults.LlmRequestGzipHosts.contains("sub.lrical.com"), "subdomain must not auto-match parent entry")
     }
     withRequestGzipHosts("example.com:8443") {
-      assert(!Defaults.LlmRequestGzipHosts.contains("example.com"), "port-carrying entry is dead weight: hosts carry no port")
+      assert(
+        !Defaults.LlmRequestGzipHosts.contains("example.com"),
+        "port-carrying entry is dead weight: hosts carry no port"
+      )
       assert(Defaults.LlmRequestGzipHosts.contains("example.com:8443"))
     }
   }
@@ -118,10 +121,13 @@ class LlmRequestGzipWhitelistSpec extends CatsEffectSuite:
           val raw = ex.getRequestBody.readAllBytes()
           val enc = Option(ex.getRequestHeaders.getFirst("Content-Encoding"))
           val plain =
-            enc.filter(_.equalsIgnoreCase("gzip")).map { _ =>
-              val in = new GZIPInputStream(new ByteArrayInputStream(raw))
-              new String(in.readAllBytes(), UTF_8)
-            }.getOrElse(new String(raw, UTF_8))
+            enc
+              .filter(_.equalsIgnoreCase("gzip"))
+              .map { _ =>
+                val in = new GZIPInputStream(new ByteArrayInputStream(raw))
+                new String(in.readAllBytes(), UTF_8)
+              }
+              .getOrElse(new String(raw, UTF_8))
           synchronized {
             encodings = encodings :+ enc
             wireBytes = wireBytes :+ raw.length
@@ -165,42 +171,48 @@ class LlmRequestGzipWhitelistSpec extends CatsEffectSuite:
 
   // ── 组 2:引擎内真实 gzip + 线上字节下降 + 负控 ──────────────────────
 
-  test("engine sends a real gzip body over the wire (200KB shrinks), mock decompresses to the original JSON — and the negative control with compressRequest=false sees plain") {
+  test(
+    "engine sends a real gzip body over the wire (200KB shrinks), mock decompresses to the original JSON — and the negative control with compressRequest=false sees plain"
+  ) {
     withProvider { (p, base) =>
-      backendFor().flatMap { backend =>
-        val padding = "x" * 200_000
-        val params = gzipParams(padding)
-        val gzipAdapter = OpenAiAdapter(
-          baseUrl = base,
-          apiKey = "test-key",
-          backend = backend,
-          providerId = "gzip-probe-mock",
-          compressRequest = Some(true)
-        )
-        val plainAdapter = OpenAiAdapter(
-          baseUrl = base,
-          apiKey = "test-key",
-          backend = backend,
-          providerId = "gzip-probe-mock",
-          compressRequest = Some(false)
-        )
-        for
-          r1 <- gzipAdapter.sendMessage(params).attempt
-          r2 <- plainAdapter.sendMessage(params).attempt
-        yield
-          assert(r1.isRight, s"gzip leg failed: ${r1.fold(_.toString, _.toString)}")
-          assert(r2.isRight, s"plain leg failed: ${r2.fold(_.toString, _.toString)}")
-          assertEquals(r1.map(_.reply), Right("pong"))
-          // 正例:线上真见 gzip 头,体可解压且还原出请求语义(padding 在场)
-          assertEquals(p.encodings(0), Some("gzip"))
-          assert(p.seenPlainBodies(0).contains("ping ") && p.seenPlainBodies(0).contains(padding))
-          // 负控:同一断言在显式关闭时变红的事实 —— 第二腿线上无 gzip 头、体是明文
-          assertEquals(p.encodings(1), None)
-          assertEquals(p.wireBytes(1), p.seenPlainBodies(1).getBytes(UTF_8).length)
-          // 字节下降(与负控腿同一 body 形状的明文线上字节对比)
-          assert(p.wireBytes(0) < p.wireBytes(1),
-            s"gzip wire ${p.wireBytes(0)}B must be smaller than plain wire ${p.wireBytes(1)}B")
-        }.flatTap { _ =>
+      backendFor()
+        .flatMap { backend =>
+          val padding = "x" * 200_000
+          val params = gzipParams(padding)
+          val gzipAdapter = OpenAiAdapter(
+            baseUrl = base,
+            apiKey = "test-key",
+            backend = backend,
+            providerId = "gzip-probe-mock",
+            compressRequest = Some(true)
+          )
+          val plainAdapter = OpenAiAdapter(
+            baseUrl = base,
+            apiKey = "test-key",
+            backend = backend,
+            providerId = "gzip-probe-mock",
+            compressRequest = Some(false)
+          )
+          for
+            r1 <- gzipAdapter.sendMessage(params).attempt
+            r2 <- plainAdapter.sendMessage(params).attempt
+          yield
+            assert(r1.isRight, s"gzip leg failed: ${r1.fold(_.toString, _.toString)}")
+            assert(r2.isRight, s"plain leg failed: ${r2.fold(_.toString, _.toString)}")
+            assertEquals(r1.map(_.reply), Right("pong"))
+            // 正例:线上真见 gzip 头,体可解压且还原出请求语义(padding 在场)
+            assertEquals(p.encodings(0), Some("gzip"))
+            assert(p.seenPlainBodies(0).contains("ping ") && p.seenPlainBodies(0).contains(padding))
+            // 负控:同一断言在显式关闭时变红的事实 —— 第二腿线上无 gzip 头、体是明文
+            assertEquals(p.encodings(1), None)
+            assertEquals(p.wireBytes(1), p.seenPlainBodies(1).getBytes(UTF_8).length)
+            // 字节下降(与负控腿同一 body 形状的明文线上字节对比)
+            assert(
+              p.wireBytes(0) < p.wireBytes(1),
+              s"gzip wire ${p.wireBytes(0)}B must be smaller than plain wire ${p.wireBytes(1)}B"
+            )
+        }
+        .flatTap { _ =>
           IO.println(
             s"[gzip-wire] plain=${p.wireBytes(1)}B gzip=${p.wireBytes(0)}B " +
               f"ratio=${p.wireBytes(1).toDouble / p.wireBytes(0)}%.1fx"
@@ -209,11 +221,14 @@ class LlmRequestGzipWhitelistSpec extends CatsEffectSuite:
     }
   }
 
-  test("whitelist auto-activation: host listed sends gzip with no explicit config; empty list closes it; URL port does not break the match") {
+  test(
+    "whitelist auto-activation: host listed sends gzip with no explicit config; empty list closes it; URL port does not break the match"
+  ) {
     def leg(expectEnc: Option[String]): (GzipRecordingProvider, String) => IO[Unit] = (p, base) =>
       backendFor().flatMap { backend =>
         // baseUrl 自带端口(:randomPort),白名单条目只有 host ⇒ 端口不影响匹配
-        val adapter = OpenAiAdapter(baseUrl = base, apiKey = "test-key", backend = backend, providerId = "gzip-probe-mock")
+        val adapter =
+          OpenAiAdapter(baseUrl = base, apiKey = "test-key", backend = backend, providerId = "gzip-probe-mock")
         adapter.sendMessage(gzipParams(s"auto-${expectEnc.getOrElse("off")}")).attempt.map { r =>
           assert(r.isRight, s"auto leg failed: ${r.fold(_.toString, _.toString)}")
           assertEquals(p.encodings, List(expectEnc))
@@ -247,7 +262,9 @@ class LlmRequestGzipWhitelistSpec extends CatsEffectSuite:
 
   // ── 组 3:端点拒绝的永久回退(红法:zhipu 式 400 文案) ────────────────
 
-  test("zhipu-style 400 'error parsing the body' with gzip on triggers permanent uncompressed fallback and the retry succeeds") {
+  test(
+    "zhipu-style 400 'error parsing the body' with gzip on triggers permanent uncompressed fallback and the retry succeeds"
+  ) {
     withProvider { (p, base) =>
       backendFor().flatMap { backend =>
         p.script(400, """{"detail":"There was an error parsing the body"}""")
@@ -260,8 +277,11 @@ class LlmRequestGzipWhitelistSpec extends CatsEffectSuite:
         )
         adapter.sendMessage(gzipParams("fallback")).attempt.map { r =>
           assert(r.isRight, s"fallback leg must succeed after uncompressed retry: ${r.fold(_.toString, _.toString)}")
-          assertEquals(p.encodings, List(Some("gzip"), None),
-            "first attempt must carry gzip, retry after parsing-body rejection must be plain")
+          assertEquals(
+            p.encodings,
+            List(Some("gzip"), None),
+            "first attempt must carry gzip, retry after parsing-body rejection must be plain"
+          )
           assertEquals(p.requestCount, 2)
         }
       }

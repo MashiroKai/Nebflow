@@ -36,10 +36,23 @@ object DesktopWriteMac:
 
   // ── 键码表（macOS 虚拟键码；深读文档 §三 同源单点）──────────────────────
   val NamedKeyCodes: Map[String, Int] = Map(
-    "enter" -> 36, "return" -> 36, "tab" -> 48, "esc" -> 53, "escape" -> 53,
-    "space" -> 49, "backspace" -> 51, "delete" -> 117, "del" -> 117,
-    "home" -> 115, "end" -> 119, "pageup" -> 116, "pagedown" -> 121,
-    "up" -> 126, "down" -> 125, "left" -> 123, "right" -> 124
+    "enter" -> 36,
+    "return" -> 36,
+    "tab" -> 48,
+    "esc" -> 53,
+    "escape" -> 53,
+    "space" -> 49,
+    "backspace" -> 51,
+    "delete" -> 117,
+    "del" -> 117,
+    "home" -> 115,
+    "end" -> 119,
+    "pageup" -> 116,
+    "pagedown" -> 121,
+    "up" -> 126,
+    "down" -> 125,
+    "left" -> 123,
+    "right" -> 124
   ) ++
     (1 to 12).map { f =>
       // F1-F12 虚拟键码（122,120,99,118,96,97,98,100,101,109,103,111）
@@ -49,7 +62,9 @@ object DesktopWriteMac:
 
   /** 修饰键映射（v1 字面语义：ctrl≠command；cmd 别名留待 Mac 实机批裁定）。 */
   val MacModifiers: Map[String, String] = Map(
-    "ctrl" -> "control down", "alt" -> "option down", "shift" -> "shift down"
+    "ctrl" -> "control down",
+    "alt" -> "option down",
+    "shift" -> "shift down"
   )
 
   private val ModOrder: Vector[String] = Vector("ctrl", "alt", "shift")
@@ -78,19 +93,18 @@ object DesktopWriteMac:
           val t = p.trim
           val lc = t.toLowerCase
           if NamedKeyCodes.contains(lc) then Right(Left(NamedKeyCodes(lc))) // Left=键码
-          else if t.length == 1 then Right(Right(lc))                       // Right=单字符（小写规范化）
+          else if t.length == 1 then Right(Right(lc)) // Right=单字符（小写规范化）
           else Left(s"unknown key token `$t` (macOS v1 whitelist: Enter/Tab/Esc/F1-12/…; insert has no macOS key code)")
         }
         segments.map { toks =>
           toks.zipWithIndex
             .map { case (tok, i) =>
               val suffix =
-                if i == 0 && modKeys.nonEmpty then
-                  s" using {${modKeys.map(MacModifiers).mkString(", ")}}"
+                if i == 0 && modKeys.nonEmpty then s" using {${modKeys.map(MacModifiers).mkString(", ")}}"
                 else ""
               tok match
                 case Left(code) => s"key code $code$suffix"
-                case Right(ch)  => s"keystroke ${asQuote(ch)}$suffix"
+                case Right(ch) => s"keystroke ${asQuote(ch)}$suffix"
             }
             .mkString("\n")
         }
@@ -111,7 +125,7 @@ object DesktopWriteMac:
     text.foreach {
       case '\n' => flush(); out.append("keystroke return\n")
       case '\t' => flush(); out.append("keystroke tab\n")
-      case c    => buf.append(c)
+      case c => buf.append(c)
     }
     flush()
     out.result().trim
@@ -308,16 +322,23 @@ object DesktopWriteMac:
 
   /** Quartz 可导入性被动探针（desktop-observe.sh 同款判据：import 退出码）。 */
   private def quartzProbe: Either[String, Unit] =
-    DesktopObserve.exec(List("python3", "-c", "import Quartz")).map(_ => ())
-      .left.map(_ => "QUARTZ-UNAVAILABLE: coordinate click/scroll needs Python Quartz (PyObjC) — not importable on this machine")
+    DesktopObserve
+      .exec(List("python3", "-c", "import Quartz"))
+      .map(_ => ())
+      .left
+      .map(_ =>
+        "QUARTZ-UNAVAILABLE: coordinate click/scroll needs Python Quartz (PyObjC) — not importable on this machine"
+      )
 
   // ── 输出协议解析（与 Windows 腿 fieldOf/toOutcome 同构）──────────────────
 
   private def fieldOf(out: String, key: String): Option[String] =
-    out.linesIterator.flatMap { l =>
-      val idx = l.indexOf('=')
-      if idx > 0 && l.take(idx) == key then Some(l.drop(idx + 1)) else None
-    }.nextOption()
+    out.linesIterator
+      .flatMap { l =>
+        val idx = l.indexOf('=')
+        if idx > 0 && l.take(idx) == key then Some(l.drop(idx + 1)) else None
+      }
+      .nextOption()
 
   private def toOutcome(res: Either[String, String]): Either[String, ExecOutcome] =
     res match

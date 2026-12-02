@@ -1397,8 +1397,10 @@ object WikiService:
   final case class ScanGateEntry(untilMs: Long, consecutive: Int, wasFresh: Boolean)
 
   sealed trait GateDecision extends Product with Serializable
+
   /** 静默跳过：不拨号、日志只落 DEBUG；stub 照出（图面可见，永不静默）。 */
   final case class QuietSkip(reason: String) extends GateDecision
+
   /** 放行拨号；`resetCounter=true` = 设备败于离线后转在线 ⇒ 计数清零（重新上线即恢复）。 */
   final case class Attempt(resetCounter: Boolean) extends GateDecision
 

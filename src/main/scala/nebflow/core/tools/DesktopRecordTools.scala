@@ -46,7 +46,12 @@ object DesktopRecordStartTool extends DesktopWriteVerbTool:
         DesktopRecord.start(req).map {
           case Left(e) => Left(e)
           case Right(session) =>
-            Right(DesktopWrite.ExecOutcome("record-start", s"dir=${session.dir} pid=${session.pid} frameMs=${req.frameMs} cap=${req.maxDurationSec}s"))
+            Right(
+              DesktopWrite.ExecOutcome(
+                "record-start",
+                s"dir=${session.dir} pid=${session.pid} frameMs=${req.frameMs} cap=${req.maxDurationSec}s"
+              )
+            )
         }
       }
     }
@@ -84,8 +89,10 @@ object DesktopRecordStopTool extends Tool:
           auditStop(ctx, result = "failed", code = e.takeWhile(_ != ':')).as(Left(ToolError(s"$Name: $e")))
         case Right(manifest) =>
           auditStop(ctx, result = "ok", code = "OK").as(
-            Right(s"desktop_record stopped: frames=${manifest("frames").map(_.asNumber.flatMap(_.toInt).getOrElse(0)).getOrElse(0)}, " +
-              s"dir=${manifest("dir").flatMap(_.asString).getOrElse("?")} — manifest.json 已落盘")
+            Right(
+              s"desktop_record stopped: frames=${manifest("frames").map(_.asNumber.flatMap(_.toInt).getOrElse(0)).getOrElse(0)}, " +
+                s"dir=${manifest("dir").flatMap(_.asString).getOrElse("?")} — manifest.json 已落盘"
+            )
           )
       }
 

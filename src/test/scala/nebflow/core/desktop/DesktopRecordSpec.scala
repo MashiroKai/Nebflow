@@ -57,6 +57,7 @@ class DesktopRecordSpec extends CatsEffectSuite:
   private class FakeController(ok: Boolean = true) extends DesktopRecord.Controller:
     val launched = mutable.ArrayBuffer[(List[String], os.Path)]()
     val killed = mutable.ArrayBuffer[Long]()
+
     def launch(cmd: List[String], dir: os.Path): IO[Either[String, Long]] = IO {
       launched += ((cmd, dir))
       if ok then Right(424242L) else Left("record launch failed: boom")
@@ -153,21 +154,24 @@ class DesktopRecordSpec extends CatsEffectSuite:
     DesktopRecord.rootOverride = Some(root)
     val bad = new FakeController(ok = false)
     DesktopRecord.controller = bad
-    DesktopRecord.start(DesktopRecord.RecordRequest(1000, 120)).flatMap {
-      case Left(e) =>
-        IO {
-          assert(e.contains("boom"), e)
-          assertEquals(DesktopRecord.activeSession, None, "failed launch must not occupy the slot")
-          assertEquals(bad.launched.size, 1)
-        }
-      case Right(_) => IO(fail("failed launch must not start"))
-    }.flatMap { _ =>
-      DesktopRecord.controller = new FakeController()
-      DesktopRecord.start(DesktopRecord.RecordRequest(1000, 120)).map {
-        case Left(e) => fail(s"retry with good controller must succeed: $e")
-        case Right(_) => ()
+    DesktopRecord
+      .start(DesktopRecord.RecordRequest(1000, 120))
+      .flatMap {
+        case Left(e) =>
+          IO {
+            assert(e.contains("boom"), e)
+            assertEquals(DesktopRecord.activeSession, None, "failed launch must not occupy the slot")
+            assertEquals(bad.launched.size, 1)
+          }
+        case Right(_) => IO(fail("failed launch must not start"))
       }
-    }
+      .flatMap { _ =>
+        DesktopRecord.controller = new FakeController()
+        DesktopRecord.start(DesktopRecord.RecordRequest(1000, 120)).map {
+          case Left(e) => fail(s"retry with good controller must succeed: $e")
+          case Right(_) => ()
+        }
+      }
   }
 
   // ══════════ 4. 全流程（假控制器）：start→busy→stop→inactive ══════════
@@ -176,83 +180,94 @@ class DesktopRecordSpec extends CatsEffectSuite:
     DesktopRecord.rootOverride = Some(tmpRoot())
     val fake = new FakeController()
     DesktopRecord.controller = fake
-    DesktopRecord.start(DesktopRecord.RecordRequest(1000, 120)).flatMap {
-      case Left(e) => IO(fail(s"start must succeed: $e"))
-      case Right(session) =>
-        IO {
-          assert(session.dir.toString.startsWith(DesktopRecord.rootOverride.get.toString),
-            s"session dir must live under the injected tmp root: $session")
-          assertEquals(session.pid, 424242L)
-          assertEquals(fake.launched.size, 1)
-          assertEquals(fake.launched.head._2, session.dir, "loop must be launched into the session dir")
-          assertEquals(DesktopRecord.activeSession.map(_.pid), Some(424242L))
-        }.flatMap { _ =>
+    DesktopRecord
+      .start(DesktopRecord.RecordRequest(1000, 120))
+      .flatMap {
+        case Left(e) => IO(fail(s"start must succeed: $e"))
+        case Right(session) =>
           IO {
-            os.write.over(session.dir / "frame_00000.png", Array[Byte](1))
-            os.write.over(session.dir / "frame_00001.png", Array[Byte](2))
-            os.write.over(session.dir / "loop.log", "log line")
+            assert(
+              session.dir.toString.startsWith(DesktopRecord.rootOverride.get.toString),
+              s"session dir must live under the injected tmp root: $session"
+            )
+            assertEquals(session.pid, 424242L)
+            assertEquals(fake.launched.size, 1)
+            assertEquals(fake.launched.head._2, session.dir, "loop must be launched into the session dir")
+            assertEquals(DesktopRecord.activeSession.map(_.pid), Some(424242L))
           }.flatMap { _ =>
-            DesktopRecord.start(DesktopRecord.RecordRequest(500, 10)).flatMap {
-              case Left(e) =>
+            IO {
+              os.write.over(session.dir / "frame_00000.png", Array[Byte](1))
+              os.write.over(session.dir / "frame_00001.png", Array[Byte](2))
+              os.write.over(session.dir / "loop.log", "log line")
+            }.flatMap { _ =>
+              DesktopRecord.start(DesktopRecord.RecordRequest(500, 10)).flatMap {
+                case Left(e) =>
+                  IO {
+                    assert(e.startsWith("RECORD-BUSY"), e)
+                    assertEquals(fake.launched.size, 1, "busy refusal must not launch a second loop")
+                  }
+                case Right(_) => IO(fail("second start must be refused (single route)"))
+              }
+            }
+          }.flatMap { _ =>
+            DesktopRecord.stop().flatMap {
+              case Left(e) => IO(fail(s"stop must succeed: $e"))
+              case Right(manifest) =>
                 IO {
-                  assert(e.startsWith("RECORD-BUSY"), e)
-                  assertEquals(fake.launched.size, 1, "busy refusal must not launch a second loop")
+                  assertEquals(fake.killed, mutable.ArrayBuffer(424242L), "stop must kill the loop process tree")
+                  assertEquals(
+                    manifest("frames").flatMap(_.asNumber).flatMap(_.toInt),
+                    Some(2),
+                    "decoy files must not count"
+                  )
+                  assertEquals(manifest("frameMs").flatMap(_.asNumber).flatMap(_.toInt), Some(1000))
+                  assertEquals(manifest("maxDurationSec").flatMap(_.asNumber).flatMap(_.toInt), Some(120))
+                  assertEquals(manifest("platform").flatMap(_.asString), Some(expectedPlatform))
+                  assertEquals(DesktopRecord.activeSession, None, "stop must clear the session state")
+                  val mf = session.dir / "manifest.json"
+                  assert(os.exists(mf), "manifest.json must be written into the session dir")
+                  val parsed = io.circe.parser.parse(os.read(mf))
+                  assertEquals(parsed.flatMap(_.hcursor.downField("frames").as[Int]), Right(2))
+                  assertEquals(parsed.flatMap(_.hcursor.downField("dir").as[String]), Right(session.dir.toString))
                 }
-              case Right(_) => IO(fail("second start must be refused (single route)"))
             }
           }
-        }.flatMap { _ =>
-          DesktopRecord.stop().flatMap {
-            case Left(e) => IO(fail(s"stop must succeed: $e"))
-            case Right(manifest) =>
-              IO {
-                assertEquals(fake.killed, mutable.ArrayBuffer(424242L), "stop must kill the loop process tree")
-                assertEquals(manifest("frames").flatMap(_.asNumber).flatMap(_.toInt), Some(2), "decoy files must not count")
-                assertEquals(manifest("frameMs").flatMap(_.asNumber).flatMap(_.toInt), Some(1000))
-                assertEquals(manifest("maxDurationSec").flatMap(_.asNumber).flatMap(_.toInt), Some(120))
-                assertEquals(manifest("platform").flatMap(_.asString), Some(expectedPlatform))
-                assertEquals(DesktopRecord.activeSession, None, "stop must clear the session state")
-                val mf = session.dir / "manifest.json"
-                assert(os.exists(mf), "manifest.json must be written into the session dir")
-                val parsed = io.circe.parser.parse(os.read(mf))
-                assertEquals(parsed.flatMap(_.hcursor.downField("frames").as[Int]), Right(2))
-                assertEquals(parsed.flatMap(_.hcursor.downField("dir").as[String]), Right(session.dir.toString))
-              }
-          }
-        }
-    }.flatMap { _ =>
-      DesktopRecord.stop().map {
-        case Left(e) => assertEquals(e.takeWhile(_ != ':'), "RECORD-INACTIVE")
-        case Right(_) => fail("stop with nothing recording must fail")
       }
-    }
+      .flatMap { _ =>
+        DesktopRecord.stop().map {
+          case Left(e) => assertEquals(e.takeWhile(_ != ':'), "RECORD-INACTIVE")
+          case Right(_) => fail("stop with nothing recording must fail")
+        }
+      }
   }
 
   test("statusJson：无录制 = 单键 active:false；录制中 = dir/pid/frameMs/cap/frames 齐") {
-    DesktopRecord.statusJson.flatMap { idle =>
-      IO {
-        assertEquals(idle("active").flatMap(_.asBoolean), Some(false))
-        assertEquals(idle.size, 1, "idle status must expose only the active flag")
+    DesktopRecord.statusJson
+      .flatMap { idle =>
+        IO {
+          assertEquals(idle("active").flatMap(_.asBoolean), Some(false))
+          assertEquals(idle.size, 1, "idle status must expose only the active flag")
+        }
       }
-    }.flatMap { _ =>
-      DesktopRecord.rootOverride = Some(tmpRoot())
-      DesktopRecord.controller = new FakeController()
-      DesktopRecord.start(DesktopRecord.RecordRequest(800, 60)).flatMap {
-        case Left(e) => IO(fail(e))
-        case Right(_) =>
-          DesktopRecord.statusJson.flatMap { st =>
-            IO {
-              assertEquals(st("active").flatMap(_.asBoolean), Some(true))
-              assertEquals(st("pid").flatMap(_.asNumber).flatMap(_.toInt), Some(424242))
-              assertEquals(st("frameMs").flatMap(_.asNumber).flatMap(_.toInt), Some(800))
-              assertEquals(st("maxDurationSec").flatMap(_.asNumber).flatMap(_.toInt), Some(60))
-              assertEquals(st("frames").flatMap(_.asNumber).flatMap(_.toInt), Some(0))
-              assert(st("dir").flatMap(_.asString).exists(_.startsWith(DesktopRecord.rootOverride.get.toString)))
-              assert(st.contains("elapsedSec"))
+      .flatMap { _ =>
+        DesktopRecord.rootOverride = Some(tmpRoot())
+        DesktopRecord.controller = new FakeController()
+        DesktopRecord.start(DesktopRecord.RecordRequest(800, 60)).flatMap {
+          case Left(e) => IO(fail(e))
+          case Right(_) =>
+            DesktopRecord.statusJson.flatMap { st =>
+              IO {
+                assertEquals(st("active").flatMap(_.asBoolean), Some(true))
+                assertEquals(st("pid").flatMap(_.asNumber).flatMap(_.toInt), Some(424242))
+                assertEquals(st("frameMs").flatMap(_.asNumber).flatMap(_.toInt), Some(800))
+                assertEquals(st("maxDurationSec").flatMap(_.asNumber).flatMap(_.toInt), Some(60))
+                assertEquals(st("frames").flatMap(_.asNumber).flatMap(_.toInt), Some(0))
+                assert(st("dir").flatMap(_.asString).exists(_.startsWith(DesktopRecord.rootOverride.get.toString)))
+                assert(st.contains("elapsedSec"))
+              }
             }
-          }
+        }
       }
-    }
   }
 
   // ══════════ 5. 工具面门控（desktop_record 写类同门）══════════

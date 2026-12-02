@@ -57,7 +57,7 @@ class RemoteScanGateSpec extends FunSuite:
     val e = WikiService.ScanGateEntry(untilMs = T0 + 60_000L, consecutive = 1, wasFresh = true)
     WikiService.gateDecide(Some(e), peerFresh = true, nowMs = T0 + 5_000L) match
       case WikiService.QuietSkip(_) => ()
-      case other                    => fail(s"应为 QuietSkip：$other")
+      case other => fail(s"应为 QuietSkip：$other")
   }
 
   test("一直在线、窗已过 ⇒ 放行且不重置计数（在线抖动继续按梯子走）") {

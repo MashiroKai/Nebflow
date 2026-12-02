@@ -412,6 +412,7 @@ class CredentialDiagnosticsSpec extends FunSuite:
 
   /** 随登录卡退役的 locale 死键（全族 + 六枚孤儿键；两份 locale 都不许再有）。 */
   private val RetiredLocaleKeyPrefix = "'login."
+
   private val RetiredLocaleKeys = List(
     "messages.login'",
     "contacts.relogin",
@@ -422,10 +423,16 @@ class CredentialDiagnosticsSpec extends FunSuite:
     "externalOpen.err.credentialRequired"
   )
 
-  /** 剥掉注释行（行注释记号、块注释开启行、块注释续行三种开头），断言只打在代码面。
-    * 粗粒度但够用：这些 web 文件里没有以星号起行的代码（生成器方法不在此列）。 */
+  /**
+   * 剥掉注释行（行注释记号、块注释开启行、块注释续行三种开头），断言只打在代码面。
+   * 粗粒度但够用：这些 web 文件里没有以星号起行的代码（生成器方法不在此列）。
+   */
   private def jsCode(js: String): String =
-    js.linesIterator.filterNot(l => { val t = l.trim; t.startsWith("//") || t.startsWith("/*") || t.startsWith("*") }).mkString("\n")
+    js.linesIterator
+      .filterNot(l =>
+        val t = l.trim; t.startsWith("//") || t.startsWith("/*") || t.startsWith("*")
+      )
+      .mkString("\n")
 
   test("R4a neblink.js 的镜像符号整段退役（LOCAL_FILE_CODES/三段式/PKCE 链零残留）") {
     val code = jsCode(repoFile("src/main/resources/web/js/neblink.js"))
@@ -472,8 +479,10 @@ class CredentialDiagnosticsSpec extends FunSuite:
     // 唯一登录入口 = 跳官网（隔离闸判据在 officialSite.js 单点），自动档护栏逐字保留。
     assert(code.contains("import { jumpOfficialProfile } from './officialSite.js'"), "登录入口必须接 officialSite 单点")
     assert(code.contains("export function openOfficialProfile"), "跳转入口必须存在")
-    assert(code.contains("export function showLoginModal") && code.contains("export function openLoginModal"),
-      "导出面语义不变：手机层 / fm-auth-required 消费方零改动")
+    assert(
+      code.contains("export function showLoginModal") && code.contains("export function openLoginModal"),
+      "导出面语义不变：手机层 / fm-auth-required 消费方零改动"
+    )
     assert(code.contains("loginFlowGuardUntil"), "自动档护栏（一次失效回合至多一次跳转）必须保留")
   }
 

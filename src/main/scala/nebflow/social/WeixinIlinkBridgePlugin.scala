@@ -465,7 +465,7 @@ final class WeixinIlinkBridgePlugin(
                   .handleErrorWith(_ => IO.none)
                   .flatMap {
                     case Some(g) => IO(sidecarGuardRef.set(Some(g)))
-                    case None    => IO.unit
+                    case None => IO.unit
                   }
             gate <- allowedRef.get
             _ <-
@@ -526,7 +526,7 @@ final class WeixinIlinkBridgePlugin(
       // it keeps serving across engine restarts and channel toggles).
       IO(sidecarGuardRef.getAndSet(None)).flatMap {
         case Some(g) => sidecarSupervisor.disarm(g)
-        case None    => IO.unit
+        case None => IO.unit
       } *> drainInFlight
       *> ctxRef.set(None)
       *> pendingRef.set(Map.empty)

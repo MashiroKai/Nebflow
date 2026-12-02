@@ -46,7 +46,10 @@ class DesktopWriteAdminStatusSpec extends FunSuite:
     assertEquals(row.hcursor.downField("approved").as[Int].toOption, Some(2))
     assertEquals(row.hcursor.downField("limit").as[Int].toOption, Some(DesktopWriteGate.SessionLimit))
     assertEquals(row.hcursor.downField("consecFail").as[Int].toOption, Some(1))
-    assertEquals(row.hcursor.downField("consecFailLimit").as[Int].toOption, Some(DesktopWriteGate.ConsecutiveFailureLimit))
+    assertEquals(
+      row.hcursor.downField("consecFailLimit").as[Int].toOption,
+      Some(DesktopWriteGate.ConsecutiveFailureLimit)
+    )
     assertEquals(row.hcursor.downField("pausedForSec").as[Long].toOption, Some(0L))
     assertEquals(row.hcursor.downField("stopped").as[Boolean].toOption, Some(true))
   }

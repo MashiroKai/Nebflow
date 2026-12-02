@@ -34,8 +34,11 @@ object DesktopRecord:
   val DurationMin: Int = 10
   val DurationMax: Int = 300
 
-  def clampFrameMs(v: Option[Int]): Int = v.map(x => math.max(FrameMsMin, math.min(FrameMsMax, x))).getOrElse(FrameMsDefault)
-  def clampDurationSec(v: Option[Int]): Int = v.map(x => math.max(DurationMin, math.min(DurationMax, x))).getOrElse(DurationDefault)
+  def clampFrameMs(v: Option[Int]): Int =
+    v.map(x => math.max(FrameMsMin, math.min(FrameMsMax, x))).getOrElse(FrameMsDefault)
+
+  def clampDurationSec(v: Option[Int]): Int =
+    v.map(x => math.max(DurationMin, math.min(DurationMax, x))).getOrElse(DurationDefault)
 
   /** 帧数上限 = 时长 × 频率（循环自终止安全网）。 */
   def maxFrames(req: RecordRequest): Int = math.max(1, req.maxDurationSec * 1000 / req.frameMs)
@@ -43,6 +46,7 @@ object DesktopRecord:
   // ── 产物目录（rootOverride = 测试装配点：测试注入临时目录，绝不触真实数据根）──
   @volatile var rootOverride: Option[os.Path] = None
   def recordRoot: os.Path = rootOverride.getOrElse(DesktopObserve.captureDir / "record")
+
   /** 会话目录（同秒先 stop 后立刻 start 会撞同名——加序号后缀，产物互不覆盖）。 */
   def newSessionDir(stamp: String): os.Path =
     val base = recordRoot / stamp
@@ -53,6 +57,7 @@ object DesktopRecord:
         .map(i => recordRoot / s"$stamp-$i")
         .find(p => !os.exists(p))
         .getOrElse(recordRoot / s"$stamp-${System.currentTimeMillis()}")
+
   def stampNow: String =
     java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
 
@@ -89,20 +94,28 @@ object DesktopRecord:
   def loopCommand(dirArg: String, req: RecordRequest): List[String] =
     val maxN = maxFrames(req)
     if DesktopObserve.isWindows then
-      List("powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand",
-        java.util.Base64.getEncoder.encodeToString(windowsLoopScript(dirArg, req.frameMs, maxN).getBytes(java.nio.charset.StandardCharsets.UTF_16LE)))
-    else
-      List("bash", "-c", macLoopScript(dirArg, req.frameMs, maxN))
+      List(
+        "powershell",
+        "-NoProfile",
+        "-NonInteractive",
+        "-EncodedCommand",
+        java.util.Base64.getEncoder.encodeToString(
+          windowsLoopScript(dirArg, req.frameMs, maxN).getBytes(java.nio.charset.StandardCharsets.UTF_16LE)
+        )
+      )
+    else List("bash", "-c", macLoopScript(dirArg, req.frameMs, maxN))
 
   // ── 启动/停止缝（测试注入假控制器；零真实进程）─────────────────────────
   trait Controller:
     /** detached 启动帧循环；Right(pid)。失败 Left（不重试）。 */
     def launch(cmd: List[String], dir: os.Path): IO[Either[String, Long]]
+
     /** 终止进程树（Windows taskkill /F /T /PID；POSIX kill -TERM）。 */
     def killTree(pid: Long): IO[Unit]
 
   /** 产线控制器（真实进程面——本批不在任何测试里触达）。 */
   object LiveController extends Controller:
+
     override def launch(cmd: List[String], dir: os.Path): IO[Either[String, Long]] =
       IO.blocking {
         val pb = new ProcessBuilder(cmd*)
@@ -111,11 +124,15 @@ object DesktopRecord:
         val proc = pb.start()
         val pid = proc.pid()
         Right(pid)
-      }.handleErrorWith(e => IO.pure(Left(s"record launch failed: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}")))
+      }.handleErrorWith(e =>
+        IO.pure(Left(s"record launch failed: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"))
+      )
 
     override def killTree(pid: Long): IO[Unit] =
       IO.blocking {
-        val cmd = if DesktopObserve.isWindows then List("taskkill", "/F", "/T", "/PID", pid.toString) else List("kill", "-TERM", pid.toString)
+        val cmd =
+          if DesktopObserve.isWindows then List("taskkill", "/F", "/T", "/PID", pid.toString)
+          else List("kill", "-TERM", pid.toString)
         val pb = new ProcessBuilder(cmd*)
         pb.redirectErrorStream(true)
         val proc = pb.start()
@@ -175,7 +192,8 @@ object DesktopRecord:
     "frameMs" -> session.req.frameMs.asJson,
     "maxDurationSec" -> session.req.maxDurationSec.asJson,
     "frames" -> frames.asJson,
-    "platform" -> (if DesktopObserve.isWindows then "windows" else if DesktopObserve.isMac then "macos" else "other").asJson
+    "platform" -> (if DesktopObserve.isWindows then "windows" else if DesktopObserve.isMac then "macos" else "other")
+    .asJson
   )
 
   /**
@@ -192,8 +210,9 @@ object DesktopRecord:
             frameCount(session.dir).flatMap { frames =>
               val stoppedAt = System.currentTimeMillis()
               val manifest = manifestJson(session, stoppedAt, frames)
-              IO.blocking(os.write.over(session.dir / "manifest.json", io.circe.Json.fromJsonObject(manifest).noSpaces + "\n"))
-                .handleErrorWith(_ => IO.unit)
+              IO.blocking(
+                os.write.over(session.dir / "manifest.json", io.circe.Json.fromJsonObject(manifest).noSpaces + "\n")
+              ).handleErrorWith(_ => IO.unit)
                 .map { _ =>
                   current = None
                   Right(manifest)

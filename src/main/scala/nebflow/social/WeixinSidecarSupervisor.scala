@@ -109,8 +109,8 @@ object WeixinSidecarSupervisor:
    */
   def decide(listening: Boolean, healthy: Boolean): Decision =
     (listening, healthy) match
-      case (false, _)    => DeferredBackoff // spawn eligibility decided by the backoff window in tick
-      case (true, true)  => Adopted
+      case (false, _) => DeferredBackoff // spawn eligibility decided by the backoff window in tick
+      case (true, true) => Adopted
       case (true, false) => WarnedUnhealthy
 
   // ───────────────── backoff curve (spec-pinned) ─────────────────
@@ -185,7 +185,7 @@ object WeixinSidecarSupervisor:
     )
     cfg.stateDirOverride match
       case Some(dir) => base + ("OPENCLAW_STATE_DIR" -> dir.toString)
-      case None      => base
+      case None => base
 
   // ───────────────── seams (production defaults live at the bottom) ─────────────────
 
@@ -238,10 +238,10 @@ object WeixinSidecarSupervisor:
   def tick(cfg: Config, st: TickState, now: Long, deps: Deps): (TickState, Decision, Option[String]) =
     val listening =
       try deps.portProbe(cfg.port)
-      catch { case e: Throwable => logContainment("port probe", e); false }
+      catch case e: Throwable => logContainment("port probe", e); false
     val healthy = listening &&
       (try deps.healthProbe(cfg.port)
-       catch { case e: Throwable => logContainment("health probe", e); false })
+      catch case e: Throwable => logContainment("health probe", e); false)
     decide(listening, healthy) match
       case Adopted =>
         // adopt-first, never spawn; a healthy reset clears the backoff debt
@@ -249,8 +249,9 @@ object WeixinSidecarSupervisor:
         (TickState(0, 0L, warned = false), Adopted, line)
       case WarnedUnhealthy =>
         // rate-limited: one WARN per unhealthy episode, never a kill, never a second shim
-        val line = if st.warned then None
-                   else Some(s"port ${cfg.port} held but /healthz not ok — no-force-kill policy, NOT spawning a second shim")
+        val line =
+          if st.warned then None
+          else Some(s"port ${cfg.port} held but /healthz not ok — no-force-kill policy, NOT spawning a second shim")
         (st.copy(warned = true), WarnedUnhealthy, line)
       case DeferredBackoff => // the no-listen branch: spawn eligibility = the backoff window
         if now < st.nextSpawnAt then (st, DeferredBackoff, None)
@@ -258,14 +259,28 @@ object WeixinSidecarSupervisor:
           val attemptNext = st.attempt + 1
           val spawnResult =
             try deps.spawner(cfg)
-            catch { case e: Throwable => Left(s"spawn raised (${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("")})") }
+            catch
+              case e: Throwable =>
+                Left(s"spawn raised (${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("")})")
           val nextAt = now + backoffDelay(attemptNext).toMillis
           val next = TickState(attemptNext, nextAt, warned = false)
           spawnResult match
             case Right(pid) =>
-              (next, Spawned(pid), Some(s"no listener on port ${cfg.port} — spawned shim (node ${cfg.nodeBin} ${cfg.shimScript}), pid=$pid, next cycle not before +${backoffDelay(attemptNext).toMillis}ms"))
+              (
+                next,
+                Spawned(pid),
+                Some(
+                  s"no listener on port ${cfg.port} — spawned shim (node ${cfg.nodeBin} ${cfg.shimScript}), pid=$pid, next cycle not before +${backoffDelay(attemptNext).toMillis}ms"
+                )
+              )
             case Left(reason) =>
-              (next, SpawnFailed(reason), Some(s"spawn for port ${cfg.port} failed ($reason) — retry after +${backoffDelay(attemptNext).toMillis}ms"))
+              (
+                next,
+                SpawnFailed(reason),
+                Some(
+                  s"spawn for port ${cfg.port} failed ($reason) — retry after +${backoffDelay(attemptNext).toMillis}ms"
+                )
+              )
       // unreachable by construction: [[decide]] yields only the three branches
       // above; these two arm values are produced by the spawn arm itself.
       case d @ (Spawned(_) | SpawnFailed(_)) => (st, d, None)
@@ -282,9 +297,10 @@ object WeixinSidecarSupervisor:
    * adoption branch takes the surviving shim over.
    */
   final class LockHandle private[WeixinSidecarSupervisor] (channel: FileChannel, val path: os.Path):
+
     def release(): Unit =
       try channel.close()
-      catch { case _: Exception => () }
+      catch case _: Exception => ()
 
   /**
    * Acquire or stand down. `Left` = busy (another supervisor owns this root +
@@ -301,16 +317,23 @@ object WeixinSidecarSupervisor:
         ch.tryLock() match
           case null =>
             ch.close()
-            Left(s"single-instance lock busy: another supervisor already manages port $port on data root $root — standing down")
+            Left(
+              s"single-instance lock busy: another supervisor already manages port $port on data root $root — standing down"
+            )
           case lock => Right(new LockHandle(ch, f))
       catch
         case _: java.nio.channels.OverlappingFileLockException =>
           // same JVM holding the slot (a second plugin instance / re-arm) —
           // the same stand-down as the cross-process busy arm
           ch.close()
-          Left(s"single-instance lock busy: another supervisor already manages port $port on data root $root — standing down")
+          Left(
+            s"single-instance lock busy: another supervisor already manages port $port on data root $root — standing down"
+          )
     catch
-      case e: Exception => Left(s"single-instance lock failed (${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("")}) — standing down")
+      case e: Exception =>
+        Left(
+          s"single-instance lock failed (${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("")}) — standing down"
+        )
 
   // ───────────────── the guard (monitor loop owner) ─────────────────
 
@@ -343,7 +366,9 @@ object WeixinSidecarSupervisor:
           t.setDaemon(true)
           t.start()
           worker = Some(t)
-          logger.infoSync(s"sidecar supervisor armed: port ${cfg.port}, ingress derived from gateway port ${cfg.gatewayPort}, lock ${lock.fold("<none>")(_.path.toString)}")
+          logger.infoSync(
+            s"sidecar supervisor armed: port ${cfg.port}, ingress derived from gateway port ${cfg.gatewayPort}, lock ${lock.fold("<none>")(_.path.toString)}"
+          )
           Right(())
 
     /** Stop monitoring + release the lock. The shim is untouched. */
@@ -374,22 +399,26 @@ object WeixinSidecarSupervisor:
 
   // ───────────────── resolution (arm-time config) ─────────────────
 
-  /** Upward walk ≤6 levels for `<start>/tools/weixin-sidecar/shim.mjs` — the
-    * same rule as `WebPageShot.findScriptUpward` (private to `outbound`, so
-    * replicated here verbatim, root-bounded, never crossing the FS root). */
+  /**
+   * Upward walk ≤6 levels for `<start>/tools/weixin-sidecar/shim.mjs` — the
+   * same rule as `WebPageShot.findScriptUpward` (private to `outbound`, so
+   * replicated here verbatim, root-bounded, never crossing the FS root).
+   */
   def resolveShimScript(starts: os.Path*): Option[os.Path] =
     val rel = os.rel / "tools" / "weixin-sidecar" / "shim.mjs"
-    starts.iterator.flatMap { start =>
-      Iterator
-        .unfold((Option(start), 6)) {
-          case (Some(p), rem) if rem > 0 =>
-            val next = if p.segmentCount > 0 then Some(p / os.up) else None
-            Some((p, (next, rem - 1)))
-          case _ => None
-        }
-        .map(_ / rel)
-        .find(os.exists)
-    }.nextOption()
+    starts.iterator
+      .flatMap { start =>
+        Iterator
+          .unfold((Option(start), 6)) {
+            case (Some(p), rem) if rem > 0 =>
+              val next = if p.segmentCount > 0 then Some(p / os.up) else None
+              Some((p, (next, rem - 1)))
+            case _ => None
+          }
+          .map(_ / rel)
+          .find(os.exists)
+      }
+      .nextOption()
 
   /**
    * Node executable resolution: explicit system property, then the
@@ -397,7 +426,9 @@ object WeixinSidecarSupervisor:
    * convention as `WebPageShot.NodePlaywright`'s default).
    */
   def resolveNodeBin(nodeProp: Option[String], nodeEnv: Option[String]): String =
-    nodeProp.map(_.trim).filter(_.nonEmpty)
+    nodeProp
+      .map(_.trim)
+      .filter(_.nonEmpty)
       .orElse(nodeEnv.map(_.trim).filter(_.nonEmpty))
       .getOrElse("node")
 
@@ -415,8 +446,10 @@ object WeixinSidecarSupervisor:
     nodeProp: Option[String] = sys.props.get("nebflow.weixin.sidecar.nodeBin"),
     nodeEnv: Option[String] = sys.env.get("WEIXIN_SIDECAR_NODE"),
     stateDirProp: Option[String] = sys.props.get("nebflow.weixin.sidecar.stateDir"),
-    /** Env twin of the state-dir seam (a forked/isolated engine launch can
-      * set an env where it cannot forward a -D; production sets neither). */
+    /**
+     * Env twin of the state-dir seam (a forked/isolated engine launch can
+     * set an env where it cannot forward a -D; production sets neither).
+     */
     stateDirEnv: Option[String] = sys.env.get("WEIXIN_SIDECAR_STATE_DIR"),
     scriptStarts: Seq[os.Path] = Seq(
       Try(os.Path(sys.props("user.dir"), os.pwd)).toOption,
@@ -432,7 +465,9 @@ object WeixinSidecarSupervisor:
         .map { gw =>
           resolveShimScript(scriptStarts*) match
             case None =>
-              Left(s"shim script tools/weixin-sidecar/shim.mjs not discoverable from ${scriptStarts.mkString(", ")} — standing down")
+              Left(
+                s"shim script tools/weixin-sidecar/shim.mjs not discoverable from ${scriptStarts.mkString(", ")} — standing down"
+              )
             case Some(script) =>
               Right(
                 Config(
@@ -443,11 +478,16 @@ object WeixinSidecarSupervisor:
                   nodeBin = resolveNodeBin(nodeProp, nodeEnv),
                   shimScript = script,
                   logDir = root / "logs" / "weixin-sidecar",
-                  stateDirOverride = stateDirProp.orElse(stateDirEnv).map(_.trim).filter(_.nonEmpty).map(os.Path(_, os.pwd))
+                  stateDirOverride =
+                    stateDirProp.orElse(stateDirEnv).map(_.trim).filter(_.nonEmpty).map(os.Path(_, os.pwd))
                 )
               )
         }
-        .getOrElse(Left("gateway listening port unknown (nebflow.gateway.port not set) — refusing to spawn toward a guessed ingress"))
+        .getOrElse(
+          Left(
+            "gateway listening port unknown (nebflow.gateway.port not set) — refusing to spawn toward a guessed ingress"
+          )
+        )
 
   // ───────────────── the Ops face (plugin wiring; never raises — ruling ⑤) ─────────────────
 
@@ -508,30 +548,32 @@ object WeixinSidecarSupervisor:
         Try(proc.getErrorStream.close())
         Try(proc.getOutputStream.close())
     catch
-      case e: Exception => Left(s"spawn could not be issued (${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("")})")
+      case e: Exception =>
+        Left(s"spawn could not be issued (${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("")})")
 
   /** PowerShell single-quote escaping (double the quote inside a quoted string). */
   private def psq(s: String): String = s.replace("'", "''")
 
-  /**
-   * The pid line is the only all-digit line the launcher prints (spec-pinned).
-   */
+  /** The pid line is the only all-digit line the launcher prints (spec-pinned). */
   def parseSpawnPid(out: String): Option[Long] =
     out.linesIterator
       .map(_.trim)
       .find(l => l.nonEmpty && l.forall(_.isDigit))
       .flatMap(l => Try(l.toLong).toOption.filter(_ > 0))
 
-  /** Probe failures read as their safe direction — never a raise past the seam.
-    * The connection constructions live in `nebflow/net/LoopbackProbes` (the
-    * outbound gate allows connection clients only inside the net layer —
-    * net-layer-followups, 2026-12-02: the loopback probe bodies moved there
-    * verbatim, behavior unchanged). */
+  /**
+   * Probe failures read as their safe direction — never a raise past the seam.
+   * The connection constructions live in `nebflow/net/LoopbackProbes` (the
+   * outbound gate allows connection clients only inside the net layer —
+   * net-layer-followups, 2026-12-02: the loopback probe bodies moved there
+   * verbatim, behavior unchanged).
+   */
   private def livePortProbe: PortProbe = port => nebflow.net.LoopbackProbes.portListening(port)
 
   private def liveHealthProbe: HealthProbe = port => nebflow.net.LoopbackProbes.healthzOk(port)
 
-  val LiveDeps: Deps = Deps(livePortProbe, liveHealthProbe, liveSpawner, () => System.currentTimeMillis(), ms => Thread.sleep(ms))
+  val LiveDeps: Deps =
+    Deps(livePortProbe, liveHealthProbe, liveSpawner, () => System.currentTimeMillis(), ms => Thread.sleep(ms))
 
   /**
    * Production ops. Contained end to end: every failure mode collapses into a
@@ -539,6 +581,7 @@ object WeixinSidecarSupervisor:
    * can never observe a supervisor failure (ruling ⑤).
    */
   object ProductionOps extends Ops:
+
     def arm(root: os.Path, gatewayPortOverride: Option[Int]): IO[Option[Guard]] =
       IO.blocking {
         resolveConfig(root, gatewayPortOverride) match
@@ -549,17 +592,20 @@ object WeixinSidecarSupervisor:
             val guard = new Guard(cfg, LiveDeps)
             guard.start() match
               case Right(()) => Some(guard)
-              case Left(_)   => None // the busy/failed lock line is already logged
-          end match
+              case Left(_) => None // the busy/failed lock line is already logged
+        end match
       }.handleErrorWith(e =>
-        IO(logger.warnSync(
-          s"sidecar supervisor: arm failed (${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("")}) — contained, channel start unaffected"
-        )) *> IO.none
+        IO(
+          logger.warnSync(
+            s"sidecar supervisor: arm failed (${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("")}) — contained, channel start unaffected"
+          )
+        ) *> IO.none
       )
 
     def disarm(guard: Guard): IO[Unit] =
-      IO.blocking(guard.stop()).handleErrorWith(e =>
-        IO(logger.warnSync(s"sidecar supervisor: disarm failed (${e.getClass.getSimpleName}) — contained"))
-      )
+      IO.blocking(guard.stop())
+        .handleErrorWith(e =>
+          IO(logger.warnSync(s"sidecar supervisor: disarm failed (${e.getClass.getSimpleName}) — contained"))
+        )
 
 end WeixinSidecarSupervisor

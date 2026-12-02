@@ -108,7 +108,9 @@ class InboundParseSpec extends FunSuite:
     assertEquals(InboundParse.unrecognized("image", "om_9", """{"image_key":"img_v2_abc"}"""), expected)
   }
 
-  test("IP-9b file has its own arm since the feishu-inbound-file batch; the truly unknown still land in the placeholder") {
+  test(
+    "IP-9b file has its own arm since the feishu-inbound-file batch; the truly unknown still land in the placeholder"
+  ) {
     // feishu-inbound-file 批（2026-11-30）: `file` left the placeholder class
     // the same way `image` did (feishu-inbound-image batch) — the channel's
     // file arm owns the body, so the parse layer answers None. The OLD

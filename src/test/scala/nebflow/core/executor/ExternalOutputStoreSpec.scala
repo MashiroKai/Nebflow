@@ -67,8 +67,7 @@ class ExternalOutputStoreSpec extends CatsEffectSuite:
     // 直接派 argv 载体：POSIX 臂 `sleep 30` 逐字；Windows 臂 `ping -n 31 127.0.0.1`
     // （探针 P2 实证，evidence/FixtureCarrierProbe.out.txt）。
     val sleeperArgv =
-      if sys.props.getOrElse("os.name", "").toLowerCase.contains("win") then
-        List("ping", "-n", "31", "127.0.0.1")
+      if sys.props.getOrElse("os.name", "").toLowerCase.contains("win") then List("ping", "-n", "31", "127.0.0.1")
       else List("sleep", "30")
     val p = new java.lang.ProcessBuilder(sleeperArgv*).start()
     (for

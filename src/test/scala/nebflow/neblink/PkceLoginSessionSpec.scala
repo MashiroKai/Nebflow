@@ -178,7 +178,10 @@ class PkceLoginSessionSpec extends FunSuite:
     val (oldest, evicted, fresh, latest) = program.unsafeRunSync()
     assertEquals(evicted, Json.obj("status" -> "superseded".asJson, "slotId" -> oldest.asJson))
     assertEquals(fresh.hcursor.downField("status").as[String], Right("pending"))
-    assertEquals(latest.hcursor.downField("slotId").as[String], Right(fresh.hcursor.downField("slotId").as[String].toOption.get))
+    assertEquals(
+      latest.hcursor.downField("slotId").as[String],
+      Right(fresh.hcursor.downField("slotId").as[String].toOption.get)
+    )
   }
 
   test("post-outcome replay never clobbers the sticky success/error the poller is about to read") {

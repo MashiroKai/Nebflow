@@ -2048,7 +2048,10 @@ object AgentActor extends AgentCore with AgentSession:
         m.get(sid) match
           case Some(rec) =>
             (
-              m.updated(sid, rec.copy(errorFreezeRound = round, errorFreezeResumeAt = resumeAtMs, errorFreezeSince = sinceMs)),
+              m.updated(
+                sid,
+                rec.copy(errorFreezeRound = round, errorFreezeResumeAt = resumeAtMs, errorFreezeSince = sinceMs)
+              ),
               ()
             )
           case None => (m, ())

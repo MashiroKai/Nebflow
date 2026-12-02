@@ -139,8 +139,7 @@ class VersionCheckManifestSpec extends CatsEffectSuite:
     // file:// 两斜杠形（host=nc-stage3b-unique-host）⇒ file URL handler 拒非本机 host
     // 抛 IOException ⇒ 折返 None（与既有语义逐字节一致）＋恰一条 down 行。
     val url = "file://nc-stage3b-unique-host/latest.txt"
-    for
-      r <- VersionCheck.fetchRaw(url)
+    for r <- VersionCheck.fetchRaw(url)
     yield
       assertEquals(r, None, "返回值语义不变：仍 None")
       val line = nebflow.shared.ConnectionEventLog.current.recentLines(500).find { l =>
@@ -151,8 +150,7 @@ class VersionCheckManifestSpec extends CatsEffectSuite:
 
   test("fetchRaw 成功路径零 conn-event（只记失败）") {
     val fixture = writeFixture("nc-stage3b-ok", "2027.1.1")
-    for
-      r <- VersionCheck.fetchRaw(fixture)
+    for r <- VersionCheck.fetchRaw(fixture)
     yield
       assert(r.isDefined, "file:// fixture must read back")
       val fresh = nebflow.shared.ConnectionEventLog.current.recentLines(500).count { l =>

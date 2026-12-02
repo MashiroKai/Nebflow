@@ -1550,7 +1550,9 @@ private[gateway] object WsSessionChatHandlers:
                             // BU 按需围观入口批 · 支3：在途接管请求关联号投影（名下会话
                             // 逐个问账本，首个命中即桥面读数；无 = None = 桥不渲染）。
                             val pendingRequest =
-                              owned.iterator.flatMap(n => nebflow.core.tools.AskHostLedger.pendingTakeoverId(n)).nextOption()
+                              owned.iterator
+                                .flatMap(n => nebflow.core.tools.AskHostLedger.pendingTakeoverId(n))
+                                .nextOption()
                             WebSocketRoutes.BrowserWatchRow.of(mounted, sessions, pendingRequest)
                           }
                           .handleErrorWith(_ => IO.pure(WebSocketRoutes.BrowserWatchRow.None))
@@ -1558,7 +1560,7 @@ private[gateway] object WsSessionChatHandlers:
                         delegateNameIO.flatMap { delegateName =>
                           freezeSlotsIO.flatMap { case (standbySince, frozenSince, frozenReason) =>
                             watchRowIO.flatMap { watchRow =>
-                                sessionStore.getSessionMeta(rec.sessionId).map { meta =>
+                              sessionStore.getSessionMeta(rec.sessionId).map { meta =>
                                 WebSocketRoutes.activeAgentEntryJson(
                                   rec,
                                   meta,

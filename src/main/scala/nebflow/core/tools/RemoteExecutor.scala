@@ -2338,10 +2338,18 @@ class RemoteExecutor(
           // ① 档不可用且（② 恒不可用）⇒ 零成本 relay 决策：**不探测、不拨号**。
           routeLog.as(
             P2pReachability
-              .Decision(None, probed = 0, probeMs = 0L, negativeHit = false, probeFailed = false, skipReason = "plan-empty")
+              .Decision(
+                None,
+                probed = 0,
+                probeMs = 0L,
+                negativeHit = false,
+                probeFailed = false,
+                skipReason = "plan-empty"
+              )
           )
         else if reachLedger.shouldSkip(peer.deviceId, addressKey, now) && !reachLedger
-            .dueForReprobe(peer.deviceId, addressKey, now) then
+            .dueForReprobe(peer.deviceId, addressKey, now)
+        then
           val left = reachLedger.negativeRemainingMs(peer.deviceId, addressKey, now).getOrElse(0L)
           routeLog *> IO(reachLedger.noteSkip(peer.deviceId, addressKey, left)) *> logger.info(
             s"[p2p-probe] device=${peer.deviceName} decision=relay (negative cache, ${left}ms left, 0ms paid)"
@@ -2745,7 +2753,16 @@ class RemoteExecutor(
     kind: String = "",
     relaySkipReason: String = ""
   ): IO[Either[String, String]] =
-    auditDispatch(peer, toolName, params, projectRoot, "relay", kind, attempted = Some(false), skipReason = relaySkipReason) *>
+    auditDispatch(
+      peer,
+      toolName,
+      params,
+      projectRoot,
+      "relay",
+      kind,
+      attempted = Some(false),
+      skipReason = relaySkipReason
+    ) *>
       client.relayExec(peer.deviceId, toolName, params)
 
   // ---- BUG 4: Relay cold-start retry ----
