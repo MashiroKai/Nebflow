@@ -67,6 +67,7 @@ import { toggleHTML, setToggleState } from './toggle.js';
 // 冻结时段 = 原子段字段（整段一颗触发钮），交互单源 = js/timeWheel.js。
 import { HHMM_RE, toMin, rangeTriggerHTML, paintRangeTrigger, attachTimeTriggers } from './timeWheel.js';
 import { authHeaders } from './flowHelpers.js';
+import { renderMigrationSection, refreshMigrationStatus, bindMigrationEvents } from './migrationPanel.js';
 import { preloadModelCapabilities, renderVisionBadge } from './modelCapabilities.js';
 import { renderAppearanceSection, bindAppearanceEvents } from './orbSettingsUI.js';
 // 骨架卡（audit ②27，2026-10-25）：初次进会话（历史未加载完）的 loading 占位泡。
@@ -164,6 +165,7 @@ export function openSettingsPanel() {
   sendWs({type: 'getConfig'});
   sendWs({type: 'getToolResultTtl'}); // #341: fresh TTL echo every open
   renderSettings();
+  refreshMigrationStatus(() => { if (isSettingsPanelActive()) renderSettings(); });
 }
 
 /** Close the Settings modal. */
@@ -1018,6 +1020,7 @@ export function renderSettings() {
           两个模块级订阅全删（前端零发射面）；后端 WS `restart` 命令保留不动（其余消费方
           仍在）。更新功能已随 auth-trim 批（2026-10-20 作者令）退役。 */ ''}
     </section>
+    ${renderMigrationSection()}
     <section class="sp-panel-group" data-panel-group="about"><h2>${t('settings.about')}</h2>
     <!-- 栏目名去重（见 runtime 段注）：section 标题「关于」与卡内标题逐字相同 ⇒
          卡内标题撤除。卡体还顺带修了旧排版的“连接状态: / ⤷ 已连接”两行错位
@@ -1035,12 +1038,13 @@ export function renderSettings() {
       </div>
     ` })}</section>`;
 
-  for (const name of ['general', 'models', 'advanced', 'about']) {
+  for (const name of ['general', 'models', 'advanced', 'migration', 'about']) {
     const group = content.querySelector(`[data-panel-group="${name}"]`);
     if (group) content.appendChild(group);
   }
   bindSettingsDisclosure(content);
   bindSettingsEvents(content, cfg);
+  bindMigrationEvents(() => renderSettings());
   // Secrets entry count pill (secrets-ui-redesign, 2026-10-08): read/cached
   // module-side, repainted on every render and on `secrets-changed`.
   refreshSecretsEntryCount();

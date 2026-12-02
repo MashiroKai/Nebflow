@@ -54,8 +54,24 @@ const check = (name, ok, detail = '') => {
 };
 const uniq = (arr) => Array.from(new Set(arr));
 
-/** 收藏引擎功能性桩：GET 返回当前真源；PUT 记账（截 body.list 的 path 序）并落真源。 */
+/** 收藏引擎功能性桩：GET 返回当前真源；POST /mutate 与 PUT 记账并落真源。 */
 async function wireFavorites(page, engineRef, putsRef) {
+  await page.route('**/api/canvas-favorites/mutate', async (route) => {
+    const body = JSON.parse(route.request().postData() || '{}');
+    const op = body.op;
+    const entry = body.entry || {};
+    if (op === 'add' && entry.path) {
+      engineRef.list = [entry, ...engineRef.list.filter((e) => e.path !== entry.path)];
+    } else if (op === 'remove' && entry.path) {
+      engineRef.list = engineRef.list.filter((e) => e.path !== entry.path);
+    }
+    putsRef.push(engineRef.list.map((e) => e.path));
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: true, count: engineRef.list.length, version: putsRef.length, list: engineRef.list }),
+    });
+  });
   await page.route('**/api/canvas-favorites', async (route) => {
     const req = route.request();
     if (req.method() === 'GET') {
@@ -89,21 +105,24 @@ async function wireMedia(page) {
 const starOf = (page, rowIdx) => page.$$eval('#chat > .row.pop-artifact', (rows, i) => {
   const row = rows[i];
   if (!row) return null;
-  const star = row.querySelector('.duration-badge .msg-fav');
+  const star = row.querySelector(':scope > .duration-badge .msg-fav');
   return star ? { cls: star.className, pressed: star.getAttribute('aria-pressed'), inBadge: !!star.closest('.duration-badge') } : null;
 }, rowIdx);
-const starCount = (page) => page.$$eval('#chat .msg-fav', (els) => els.length);
+const starCount = (page) => page.$$eval('#chat .msg-fav', (els) => els.filter((el) => {
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0;
+}).length);
 const aiRowStarCount = (page) => page.$$eval('#chat > .row.ai .msg-fav', (els) => els.length);
 
 async function clickStar(page, rowIdx) {
   // 守卫点击：红阶段星可能不存在（返回 false 而不是抛未捕获异常，让全壳跑完出全量红清单）。
-  const ok = await page.$$eval('#chat > .row.pop-artifact .duration-badge .msg-fav', (els, i) => {
-    const el = els[i];
+  const ok = await page.$$eval('#chat > .row.pop-artifact', (rows, i) => {
+    const el = rows[i]?.querySelector(':scope > .duration-badge .msg-fav');
     if (!el) return false;
     el.click();
     return true;
   }, rowIdx);
-  await settle(page, 220);
+  await settle(page, 500);
   return ok;
 }
 
@@ -158,6 +177,37 @@ async function runShell(browser, { width, height, colorScheme, tag, shots }) {
   const on0 = await starOf(page, 0), on1 = await starOf(page, 1), on2 = await starOf(page, 2);
   check(`${tag} P4 三枚星全亮（is-on + aria-pressed）`,
     [on0, on1, on2].every((x) => x && /\bis-on\b/.test(x.cls) && x.pressed === 'true'), JSON.stringify([on0, on1, on2]));
+
+  // P4b 叠卡展开态：整组 footer 隐藏，展开区每张卡各自 footer 一颗星（各收各的）。
+  await page.$$eval('#chat > .row.pop-artifact', (rows) => rows[1]?.querySelector('.pop-stack-area .pill')?.click());
+  await settle(page, 300);
+  const expandInfo = await page.$$eval('#chat > .row.pop-artifact', (rows) => {
+    const row = rows[1];
+    if (!row) return null;
+    const groupStar = row.querySelector(':scope > .duration-badge .msg-fav');
+    const groupRect = groupStar ? groupStar.getBoundingClientRect() : null;
+    const cardStars = Array.from(row.querySelectorAll('.pop-expanded-card > .duration-badge.pop-item-footer .msg-fav'));
+    const visibleCardStars = cardStars.filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
+    return {
+      groupHidden: !groupRect || (groupRect.width === 0 && groupRect.height === 0),
+      visibleCards: visibleCardStars.length,
+    };
+  });
+  check(`${tag} P4b 展开后整组 footer 不可见且每卡 footer 各 1 颗星可见`,
+    !!expandInfo && expandInfo.groupHidden && expandInfo.visibleCards === 3, JSON.stringify(expandInfo));
+  await page.$$eval('#chat > .row.pop-artifact', (rows) => rows[1]?.querySelectorAll('.pop-expanded-card > .duration-badge.pop-item-footer .msg-fav')[0]?.click());
+  await settle(page, 400);
+  const afterCardOff = await page.$$eval('#chat > .row.pop-artifact', (rows) =>
+    Array.from(rows[1]?.querySelectorAll('.pop-expanded-card > .duration-badge.pop-item-footer .msg-fav') || []).map((el) => el.classList.contains('is-on')));
+  check(`${tag} P4c 展开态单卡点星仅取消该张（其余两张仍亮）`,
+    engine.list.length === 4 && afterCardOff[0] === false && afterCardOff[1] === true && afterCardOff[2] === true, JSON.stringify(afterCardOff));
+  await page.$$eval('#chat > .row.pop-artifact', (rows) => rows[1]?.querySelectorAll('.pop-expanded-card > .duration-badge.pop-item-footer .msg-fav')[0]?.click());
+  await settle(page, 400);
+  await page.$$eval('#chat > .row.pop-artifact', (rows) => rows[1]?.querySelector('.pop-stack-area .pill')?.click());
+  await settle(page, 300);
 
   // 收藏页出现条目（对应分类 + 缩略容器）。桌面走侧栏收藏页；手机跳过页内断言（星态已覆盖写链）。
   if (width >= 800) {

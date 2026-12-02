@@ -77,6 +77,7 @@ import { initHotStampWatch } from './hotStamp.js'; // 台账 #919：热更新地
 // （`mergeFreeze` 按后端权威块的 asOf 定序，允许「不再冻结」降级）。
 import { mergeFreeze } from './freezeState.js';
 import { connect, onMessage, sendWs, onReconnect } from './ws.js';
+import { syncFavoritesFromEngine, handleFavoritesChangedFrame } from './canvasFavorites.js';
 import {
   setBusy, clearBusy, clearStatus,
   renderUserBubble, renderInjectedBubble, appendAiText, finishAi,
@@ -5759,6 +5760,9 @@ initRootNameProbe();
 // 信号——执行到这里 = 模块图 + vendor 全局 + 壳装配全部落地（本文件体顶端
 // await waitForGlobals 已把 vendor 面纳入同一门槛），入场揭幕等的就是这条。
 try { window.__nfEntry && window.__nfEntry.mark && window.__nfEntry.mark('ui', 'done'); } catch (_) {}
+onMessage('canvasFavoritesChanged', (msg) => { void handleFavoritesChangedFrame(msg); });
+onReconnect((isReconnect) => { if (isReconnect) void syncFavoritesFromEngine({ force: true }); });
+void syncFavoritesFromEngine();
 connect();
 chatViews.primary.dom.input.focus();
 
