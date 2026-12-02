@@ -708,6 +708,9 @@ export default {
   // 对话层活性批（2026-10-22）：插话即时确认标 + 断连横幅文案。
   'ws.connBanner.reconnecting': '连接断开 · 正在重连',
   'ws.connBanner.pending': '连接断开 · 正在重连 · {n} 条消息待送达',
+  'ws.connBanner.offline': '当前处于离线状态 · 仅可浏览已缓存内容',
+  'ws.connBanner.offlinePending': '当前处于离线状态 · {n} 条消息待联网后发送',
+  'sw.indexUpdatedPending': '控制台有新版本可用，当前任务完成后刷新页面即可生效',
   // 控制台单实例批（2026-10-27）：接管独占模态（takeoverModal.js）；
   // 四修批（2026-10-29 作者令）：退出面/重入门作废（退出直达官网个人主页），
   // 新增接管 loading 态 + 失败提示。
@@ -1943,6 +1946,8 @@ export default {
   // askUserClosed{reason:"caller-withdrew"}）与前端超时对账（快照清扫 / 点击兜底 /
   // 历史恢复标注）共用——卡面明确写「未执行」，与「已取消」「已答」区分。
   'askUser.timeoutClosed': '已超时关闭，未执行',
+  // permission-card-timeout 批（2026-12-02）：超时后卡片不作废，仅提示可迟到答复。
+  'askUser.timeoutLateReplyHint': '等待已超时，你仍可以答复，答复会迟到送达',
   // 重启孤儿对账批（2026-10-22）：引擎 boot 清点跨重启残留挂起提问的过期关闭终态
   // （PendingAskLedger.bootReconcile → askUserClosed{reason:"expired-orphan"}）。
   'askUser.expiredOrphan': '问题已过期（引擎重启，提问方已结束）',

@@ -225,16 +225,27 @@ function offlineQueuedCount() {
   return n;
 }
 
-function updateConnBanner() {
+let networkUnreachable = false;
+
+export function isBrowserOffline() {
+  return (typeof navigator !== 'undefined' && navigator.onLine === false) || networkUnreachable;
+}
+
+export function updateConnBanner() {
   const el = document.getElementById('conn-banner');
   if (!el) return;
-  if (state.connected) {
+  const offline = isBrowserOffline();
+  if (state.connected && !offline) {
     el.classList.remove('show');
     el.classList.add('hidden');
+    delete el.dataset.connState;
     return;
   }
   const pending = offlineQueuedCount();
-  const text = pending > 0 ? t('ws.connBanner.pending', { n: pending }) : t('ws.connBanner.reconnecting');
+  const text = offline
+    ? (pending > 0 ? t('ws.connBanner.offlinePending', { n: pending }) : t('ws.connBanner.offline'))
+    : (pending > 0 ? t('ws.connBanner.pending', { n: pending }) : t('ws.connBanner.reconnecting'));
+  el.dataset.connState = offline ? 'offline' : 'reconnecting';
   el.innerHTML = CONN_BANNER_GLYPH + '<span class="conn-banner-text"></span>';
   const span = el.querySelector('.conn-banner-text');
   if (span) span.textContent = text;
@@ -755,7 +766,12 @@ function reseatTarget(target) {
   }
 }
 
-async function remintHostSessionAndReload() {
+/**
+ * 尝试静默会话重座。
+ * @returns {Promise<'navigating'|'offline'|'auth_failed'>}
+ */
+async function remintHostSessionOutcome() {
+  if (isBrowserOffline()) return 'offline';
   // 台账 522 键盘点收尾：GUARD 原 `nebflow_ws_remint_at` 裸字面随品牌迁移失效——
   // 与台账 500 同族迁 `key()`（branding.js 单一真源）。sessionStorage 30s 防
   // 重载闸，语义不变；旧拼写值弃置无害（最坏多一次 remint 尝试）。
@@ -765,10 +781,11 @@ async function remintHostSessionAndReload() {
   const GUARD = key('ws_remint_at');
   let last = 0;
   try { last = Number(sessionStorage.getItem(GUARD)) || 0; } catch (_) {}
-  if (Date.now() - last < 30000) return false;
+  if (Date.now() - last < 30000) return 'auth_failed';
   try { sessionStorage.setItem(GUARD, String(Date.now())); } catch (_) {}
   try {
     const status = await fetch('/api/portal/status', { credentials: 'same-origin' });
+    networkUnreachable = false;
     if (!status.ok) {
       // Ingress-plane refusal (relay session dead/expired): hand the page to
       // the relay's own login leg when this origin serves one. return_to is
@@ -779,28 +796,33 @@ async function remintHostSessionAndReload() {
         if (cfg.ok) {
           const back = encodeURIComponent(location.pathname + location.search);
           window.location.href = `/api/auth/login?return_to=${back}`;
-          return true;
+          return 'navigating';
         }
       } catch (_) { /* not a relay-served origin — keep the legacy fallback */ }
-      return false;
+      return 'auth_failed';
     }
     const deviceId = (await status.json())?.boundHost?.deviceId;
-    if (typeof deviceId !== 'string' || deviceId === '') return false;
+    if (typeof deviceId !== 'string' || deviceId === '') return 'auth_failed';
     const mint = await fetch('/api/portal/console-ticket', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ deviceId }),
     });
-    if (!mint.ok) return false;
+    if (!mint.ok) return 'auth_failed';
     const consoleUrl = (await mint.json())?.consoleUrl;
-    if (typeof consoleUrl !== 'string' || consoleUrl === '') return false;
+    if (typeof consoleUrl !== 'string' || consoleUrl === '') return 'auth_failed';
     // 弹窗回跳批：卡窗页重座后仍是卡窗（见 reseatTarget 注）。
     window.location.href = reseatTarget(consoleUrl);
-    return true;
+    return 'navigating';
   } catch (_) {
-    return false;
+    networkUnreachable = true;
+    return 'offline';
   }
+}
+
+async function remintHostSessionAndReload() {
+  return (await remintHostSessionOutcome()) === 'navigating';
 }
 
 // ---------- 静默重座单点（稳定性批 2026-10-26 ·「403 自愈：真失效才引导重登」）──
@@ -1452,6 +1474,7 @@ export function connect() {
     // 基值（旧口径 = 恒定 2–3s 一次重连，即作者看到的「一直弹」）。现在只记
     // 「何时开起来的」，由 onclose 按存活时长（STABLE_CONN_MS）决定是否归零。
     connOpenedAt = Date.now();
+    networkUnreachable = false;
     state.connected = true;
     hbMisses = 0;             // freezetimeout B2: 新连接从零计 miss
     shelteredMisses = 0;      // 传输遮蔽窗计数同清零（本地回路短路批）
@@ -1533,26 +1556,34 @@ export function connect() {
     disconnectCallbacks.forEach(cb => { try { cb(); } catch (e) { console.error('[ws] disconnect callback error:', e); } });
     if (state.heartbeat) { clearInterval(state.heartbeat); state.heartbeat = null; }
     if (!opened) {
-      // Handshake rejected before the socket ever opened. First try the
-      // silent host-session re-establishment (fresh ticket → redemption →
-      // reload): a live relay session with a stale host session is the
-      // common shape after a host restart, and it must self-heal without
-      // any login face. Only when the remint is refused (or this origin
-      // doesn't serve the portal routes — direct-LAN consoles) does the
-      // unified login entry appear; the reconnect loop continues behind it.
-      console.warn('[ws] connect failed - attempting silent console-session re-establishment');
-      // 入场加载卡 fail 腿（接管/入场同族批 2026-11-01 作者令③）：握手被拒 =
-      // 入场无法继续——「连接主机」项标 fail 并立即揭幕，让位给既有的
-      // 自愈重登/登录门面（绝不扣住入口）。typeof 防御同 onopen 腿。
-      try { window.__nfEntry && window.__nfEntry.mark && window.__nfEntry.mark('host', 'fail'); } catch (_) {}
-      // 卡窗白屏修复批（2026-10-22）：握手拒绝即广播（卡窗引导态面的快失败
-      // 钩子 —— 无会话开窗在秒级落「登录过期」引导卡，不等 12s 通用超时）。
-      try { document.dispatchEvent(new CustomEvent('nebflow-ws-rejected')); } catch (_) { /* 早于 document 就绪等 */ }
-      remintHostSessionAndReload().then((navigating) => {
-        if (navigating) return;
-        addNotification('conn', t('ws.ticketEntry.notify'));
-        showTicketEntry();
-      });
+      if (isBrowserOffline()) {
+        // 离线态不触发登录/重座：仅保留单条离线横幅，恢复联网后再静默重连（已登录会话不因离线要求重新登录）。
+        updateConnBanner();
+      } else {
+        // Handshake rejected before the socket ever opened. First try the
+        // silent host-session re-establishment (fresh ticket → redemption →
+        // reload): a live relay session with a stale host session is the
+        // common shape after a host restart, and it must self-heal without
+        // any login face. Only when the remint is refused (or this origin
+        // doesn't serve the portal routes — direct-LAN consoles) does the
+        // unified login entry appear; the reconnect loop continues behind it.
+        console.warn('[ws] connect failed - attempting silent console-session re-establishment');
+        // 入场加载卡 fail 腿（接管/入场同族批 2026-11-01 作者令③）：握手被拒 =
+        // 入场无法继续——「连接主机」项标 fail 并立即揭幕，让位给既有的
+        // 自愈重登/登录门面（绝不扣住入口）。typeof 防御同 onopen 腿。
+        try { window.__nfEntry && window.__nfEntry.mark && window.__nfEntry.mark('host', 'fail'); } catch (_) {}
+        // 卡窗白屏修复批（2026-10-22）：握手拒绝即广播（卡窗引导态面的快失败
+        // 钩子 —— 无会话开窗在秒级落「登录过期」引导卡，不等 12s 通用超时）。
+        try { document.dispatchEvent(new CustomEvent('nebflow-ws-rejected')); } catch (_) { /* 早于 document 就绪等 */ }
+        remintHostSessionOutcome().then((outcome) => {
+          if (outcome === 'navigating' || outcome === 'offline' || isBrowserOffline()) {
+            updateConnBanner();
+            return;
+          }
+          addNotification('conn', t('ws.ticketEntry.notify'));
+          showTicketEntry();
+        });
+      }
     }
     scheduleReconnect();
   };
@@ -1841,7 +1872,13 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') { checkConnection(); notifyWake('visibility'); }
 });
 
+window.addEventListener('offline', () => {
+  updateConnBanner();
+});
+
 window.addEventListener('online', () => {
+  networkUnreachable = false;
+  updateConnBanner();
   // Network came back - give it a moment then check
   setTimeout(() => { checkConnection(); notifyWake('online'); }, 500);
 });

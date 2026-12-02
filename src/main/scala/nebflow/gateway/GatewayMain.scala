@@ -1083,7 +1083,8 @@ object GatewayMain extends IOApp:
                                         nebflow.agent.InteractionHub(
                                           Some((sid: String) => sharedResources.agentRegistry.get.map(_.contains(sid))),
                                           Some(pendingAskLedger),
-                                          Some(askTodoBridge)
+                                          Some(askTodoBridge),
+                                          Some(nebflow.agent.LatePermissionReply.deliver(sharedResources))
                                         ),
                                         "interaction-hub"
                                       )

@@ -3834,6 +3834,37 @@ export function closeAskUserCard(sessionId, requestId, note) {
   return false;
 }
 
+/**
+ * permission-card-timeout 批（2026-12-02）：权限等待超时后不作废卡片——仅追加/更新
+ * 提示文案（「等待已超时，你仍可以答复，答复会迟到送达」），不调用 lockOptionBox，
+ * 「允许／拒绝／其他」保持可点。
+ */
+export function markPermissionCardTimedOut(sessionId, requestId, note) {
+  if (!sessionId || !requestId) return false;
+  const view = findViewBySessionId(sessionId);
+  const chat = view && view.dom && view.dom.chat;
+  if (!chat) return false;
+  const boxes = chat.querySelectorAll('.option-box[data-request-id="' + CSS.escape(requestId) + '"]');
+  let updated = false;
+  for (const box of boxes) {
+    if (box.querySelector('.option-answer')) continue; // 已作答/终态跳过
+    let noteEl = box.querySelector('.perm-timeout-note');
+    if (!noteEl) {
+      noteEl = document.createElement('div');
+      noteEl.className = 'perm-timeout-note';
+      noteEl.style.fontSize = '12px';
+      noteEl.style.color = 'var(--warning, #d97706)';
+      noteEl.style.margin = '4px 0 6px';
+      const actions = box.querySelector('.option-actions');
+      if (actions) box.insertBefore(noteEl, actions);
+      else box.appendChild(noteEl);
+    }
+    noteEl.textContent = note || t('askUser.timeoutLateReplyHint');
+    updated = true;
+  }
+  return updated;
+}
+
 // ---------- AskUser history replay ----------
 /** History-replay twin of renderAskUser: rebuilds the SAME option-box card
  *  through the SAME showOptions component (question wrappers, descriptions,

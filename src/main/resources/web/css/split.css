@@ -3655,17 +3655,6 @@ body.mobile-layer .canvas-ref-select {
   color: rgb(239, 68, 68);
   font-size: var(--ds-fs-body);
 }
-/* 台账 #912 件1（作者令 2026-10-26 12:02「提示文字不得被 CanvasHeader 胶囊
-   遮挡」）：canvas 卡窗内错误面板的顶部清空带 —— .canvas-error 常规流顶对齐
-   居中文本，首行恰好落进卡头胶囊带（top 10 + 高 36 ⇒ 底缘 46px，z-30 毛玻璃
-   叠在错误文字上，实拍在案：PDF 打开失败面「Cannot display PDF」首行被吞）。
-   面板内错误面统一让出胶囊带（56px 首行起点 > 46px 底缘 + 10px 呼吸）；
-   chat 侧同名类（attachmentPreview 弹层）不在 .canvas-tab-pane 子树，不受本条。
-   加载进度面（.nf-progress-pane）为 height:100% 纵居中，与胶囊带无叠，不适用。 */
-.canvas-tab-pane .canvas-error {
-  padding-top: 56px;
-}
-
 /* ── Streamed-open progress pane (imgdoor #542 档3) ──
    Tab-first open: the pane shows a determinate ring (Content-Length known →
    `data-nf-progress="determinate"`, `data-nf-pct` 0..100) or an indeterminate
@@ -4822,48 +4811,7 @@ body.mobile-layer .canvas-viewer-safe-top:not(.canvas-monaco-container) {
   scroll-padding-bottom: max(var(--ds-space-4), var(--canvas-bottom-clearance, 0px));
 }
 
-/* ══ fixclaim 批（2026-12-01）：席位申请最终失败的可见失败态 + 重试入口 ══
-   body 级固定胶囊（canvas.js ensureCanvasWriterClaim 有界重试穷尽时展示；重试钮
-   点击重起一轮）。不放条内的原因：桌面标签行已退役（本文件上段 display:none）、
-   手机 canvas 页走 .mf-strip 环 —— 失败态是会话级事实，桌面/手机共用同一元素。
-   几何：右侧悬挂、bottom 96px —— 桌面让开画布浮钮带（--canvas-bottom-clearance
-   族），手机让开 #mobile-dock（fixed 底栏）与安全区。z-index 2200 > 手机 .mf-strip
-   (20) 与桌面浮钮带，保证可点。 */
-#canvas-persist-alert {
-  position: fixed;
-  right: 24px;
-  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
-  z-index: 2200;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  max-width: min(420px, calc(100vw - 48px));
-  padding: 8px 8px 8px 14px;
-  border-radius: var(--ds-radius-chip, 999px);
-  background: var(--glass-bg, rgba(28, 28, 30, 0.88));
-  border: 1px solid rgba(255, 122, 110, 0.55);
-  color: var(--color-text, #f2f2f2);
-  font-size: var(--mfs-min, 12.5px);
-  line-height: 1.2;
-  box-shadow: var(--cv-shadow, 0 8px 28px rgba(0, 0, 0, 0.35));
-  /* 毛玻璃配方 = glass.css 成员登记表（#canvas-persist-alert，2026-12-01 合入批
-     合规提交）——G1：backdrop-filter 不许出 glass.css 单源。值 = --nf-glass-input-filter
-     （blur(24px) saturate(1.15)），与本块原 var(--nf-glass-filter) 别名解析逐值相同，
-     观感不变；原两行字面量回退（blur(14px)）废除。 */
-}
-#canvas-persist-alert[hidden] { display: none; }
-#canvas-persist-alert .canvas-persist-alert-text { min-width: 0; }
-#canvas-persist-alert .canvas-persist-retry {
-  flex: none;
-  border: none;
-  border-radius: var(--ds-radius-chip, 999px);
-  padding: 6px 14px;
-  font-size: var(--mfs-min, 12.5px);
-  cursor: pointer;
-  background: rgba(255, 122, 110, 0.18);
-  color: inherit;
-}
-#canvas-persist-alert .canvas-persist-retry:active { transform: translateY(0.5px); }
+/* #canvas-persist-alert 已于 canvas-notify-unify 阶段 2 迁入 #canvas-notify-host 统一胶囊层 */
 
 /* ===== P2 设备分级隐藏 ===== */
 html.nf-tier-mobile #files-btn,
@@ -4876,44 +4824,18 @@ html.nf-tier-mobile [data-hub-page="daemon"],
 html.nf-tier-mobile [data-hub-page="background"] {
   display: none !important;
 }
-html.nf-tier-remote-lite:not(.nf-explorer-expanded) #explorer-section,
-html.nf-tier-remote-lite:not(.nf-explorer-expanded) #projects-btn,
-html.nf-tier-remote-lite:not(.nf-explorer-expanded) #agents-btn,
-html.nf-tier-remote-lite:not(.nf-explorer-expanded) #usage-btn {
-  display: none;
+html.nf-tier-remote-lite #files-btn,
+html.nf-tier-remote-lite #explorer-section,
+html.nf-tier-remote-lite #panel-sessions,
+html.nf-tier-remote-lite #projects-btn,
+html.nf-tier-remote-lite #agents-btn,
+html.nf-tier-remote-lite #usage-btn,
+html.nf-tier-remote-lite #sidebar,
+html.nf-tier-remote-lite .col-resizer[data-left="sidebar"],
+html.nf-tier-remote-lite #sidebar-toggle {
+  display: none !important;
 }
 html.nf-hide-chat-search #search-btn,
 html.nf-hide-chat-search [data-chrome="search"] {
   display: none !important;
-}
-.nf-remote-explorer-card {
-  margin: 12px;
-  padding: 12px;
-  border-radius: var(--ds-radius-card, 12px);
-  border: 1px solid var(--color-border, rgba(128, 128, 128, 0.2));
-  background: var(--color-surface-elevated, rgba(128, 128, 128, 0.08));
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.nf-remote-explorer-card[hidden] {
-  display: none;
-}
-.nf-remote-explorer-text {
-  font-size: var(--ds-fs-meta, 12px);
-  line-height: 1.5;
-  color: var(--color-frame-text-muted, #8e8e93);
-}
-.nf-remote-explorer-expand-btn {
-  align-self: flex-start;
-  padding: 6px 12px;
-  border-radius: var(--ds-radius-btn, 8px);
-  border: 1px solid var(--color-border, rgba(128, 128, 128, 0.28));
-  background: transparent;
-  color: var(--color-text, inherit);
-  font-size: var(--ds-fs-meta, 12px);
-  cursor: pointer;
-}
-.nf-remote-explorer-expand-btn:hover {
-  background: rgba(128, 128, 128, 0.12);
 }

@@ -112,6 +112,31 @@ async function touchAndEnforceLru(key, size, activeHashes) {
   await writeLru(lru);
 }
 
+async function clearUnhashedAssetCaches() {
+  const appCache = await caches.open(APP_CACHE);
+  const lru = await readLru();
+  let lruChanged = false;
+  for (const k of Object.keys(lru)) {
+    if (!k.startsWith('https://nfsw-hash.local/')) {
+      await appCache.delete(k).catch(() => {});
+      delete lru[k];
+      lruChanged = true;
+    }
+  }
+  if (typeof appCache.keys === 'function') {
+    const reqs = await appCache.keys().catch(() => []);
+    for (const r of reqs) {
+      const u = typeof r === 'string' ? r : (r && r.url) || '';
+      if (u && !u.startsWith('https://nfsw-hash.local/')) {
+        await appCache.delete(r).catch(() => {});
+      }
+    }
+  }
+  if (lruChanged) {
+    await writeLru(lru);
+  }
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
@@ -351,10 +376,13 @@ async function navigateResponse(event) {
       const prevHash = prevHashRes ? await prevHashRes.text() : null;
       await idxCache.put(INDEX_URL, fresh.clone());
       await idxCache.put(INDEX_HASH_KEY, new Response(hash));
-      if (prevHash && prevHash !== hash && self.clients && self.clients.matchAll) {
-        const clients = await self.clients.matchAll({ type: 'window' }).catch(() => []);
-        for (const c of clients) {
-          c.postMessage({ type: 'INDEX_UPDATED', hash });
+      if (prevHash && prevHash !== hash) {
+        await clearUnhashedAssetCaches().catch(() => {});
+        if (self.clients && self.clients.matchAll) {
+          const clients = await self.clients.matchAll({ type: 'window' }).catch(() => []);
+          for (const c of clients) {
+            c.postMessage({ type: 'INDEX_UPDATED', hash });
+          }
         }
       }
       return fresh;

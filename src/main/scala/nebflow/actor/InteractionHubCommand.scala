@@ -78,6 +78,14 @@ object InteractionHubCommand:
   final case class CloseRequest(requestId: String) extends InteractionHubCommand
 
   /**
+   * permission-card-timeout 批（2026-12-02）：权限等待超时后不销毁槽位——标记为
+   * `timedOut = true` 并广播 `askPermissionTimedOut`，前端仅提示「等待已超时，你仍
+   * 可以答复，答复会迟到送达」而保持按钮可点；用户后续答复仍经原 requestId 送达并
+   * 唤醒对应会话。
+   */
+  final case class TimeoutRequest(requestId: String) extends InteractionHubCommand
+
+  /**
    * askucancel 批（2026-10-08）：**用户发起的取消**——按 `requestId` 精确终结一个
    * 仍在等待作答的 AskUser 问题。与 [[CloseRequest]] 的三点差别（CloseRequest 语义
    * 逐字节保留：调用侧撤回，无 kind 闸、无裁决、无发起方通知）：
