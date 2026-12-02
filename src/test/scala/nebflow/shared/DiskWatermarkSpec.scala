@@ -126,10 +126,15 @@ class DiskWatermarkSpec extends FunSuite:
     assertEquals(DiskWatermark.freeBytes(os.Path(dir.resolve("no-such").toString, os.pwd)), None)
   }
 
-  test("同源探测: JvmHeapPlan.freeDiskBytes 与 DiskWatermark.freeBytes 同值（一个探测口径）") {
-    val dir = Files.createTempDirectory("disk-wm-src")
-    val p = os.Path(dir.toString, os.pwd)
-    assertEquals(JvmHeapPlanProbeMirror.freeDiskBytes(p), DiskWatermark.freeBytes(p))
+  test("同源探测: JvmHeapPlan.freeDiskBytes 与 DiskWatermark.freeBytes 同口径（失败分支逐字同 None；成功分支同有读数）") {
+    // 实时可用空间两次调用间会漂移（run6 实证差 28KB）⇒ 成功分支只断言「同有读数」，
+    // 失败分支（不存在路径）逐字相等 = 同一 fail 口径的确定性证据；委托关系本身由
+    // JvmHeapPlan 源码委托单点钉住（freeDiskBytes 一行委托）。
+    val missing = os.Path(Files.createTempDirectory("disk-wm-src2").resolve("no-such").toString, os.pwd)
+    assertEquals(JvmHeapPlanProbeMirror.freeDiskBytes(missing), DiskWatermark.freeBytes(missing))
+    val real = os.Path(Files.createTempDirectory("disk-wm-src3").toString, os.pwd)
+    assert(JvmHeapPlanProbeMirror.freeDiskBytes(real).isDefined)
+    assert(DiskWatermark.freeBytes(real).isDefined)
   }
 
   // ── 单例：健康态零侵入（缺省未评估 = 放行）────────────────────────────────
