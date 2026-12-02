@@ -29,7 +29,7 @@
 .takeover-viewer > .takeover-finish,
 .takeover-viewer > .takeover-finish:hover,
 .takeover-viewer > .takeover-finish:active,
-.takeover-viewer > .takeover-finish.active { background:var(--color-primary); color:#101820; }
+.takeover-viewer > .takeover-finish.active { background:var(--color-primary); color:#101820; border:1px solid transparent; }
 @media (hover: hover) { .takeover-viewer > .takeover-finish:hover { transform:scale(var(--cv-hover-scale, 1.05)); } }
 .takeover-viewer > .takeover-finish:active { transform:scale(var(--cv-active-scale, 0.96)); }
 .takeover-menu button { min-height:44px; min-width:44px; }
