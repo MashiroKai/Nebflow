@@ -708,6 +708,9 @@ export default {
   // 对话层活性批（2026-10-22）：插话即时确认标 + 断连横幅文案。
   'ws.connBanner.reconnecting': '连接断开 · 正在重连',
   'ws.connBanner.pending': '连接断开 · 正在重连 · {n} 条消息待送达',
+  'ws.connBanner.offline': '当前处于离线状态 · 仅可浏览已缓存内容',
+  'ws.connBanner.offlinePending': '当前处于离线状态 · {n} 条消息待联网后发送',
+  'sw.indexUpdatedPending': '控制台有新版本可用，当前任务完成后刷新页面即可生效',
   // 控制台单实例批（2026-10-27）：接管独占模态（takeoverModal.js）；
   // 四修批（2026-10-29 作者令）：退出面/重入门作废（退出直达官网个人主页），
   // 新增接管 loading 态 + 失败提示。

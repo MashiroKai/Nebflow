@@ -157,3 +157,47 @@ test('P3 negative controls: ?nfsw=0, /sw.js, and other /api/* bypass SW cache', 
   assert.equal(await h.dispatchFetch({ url: 'https://remote.stand.test/sw.js' }), null);
   assert.equal(await h.dispatchFetch({ url: 'https://remote.stand.test/api/chat/search?q=1' }), null);
 });
+
+test('P3 version consistency: index hash change purges unhashed JS caches so next fetch hits network', async () => {
+  let indexBody = '<html>v1</html>';
+  let unlistedJsBody = 'console.log("unlisted-v1");';
+  let rootJsBody = 'console.log("root-v1");';
+  const networkHits = [];
+
+  const h = createSwHarness(async (reqOrUrl) => {
+    const u = typeof reqOrUrl === 'string' ? reqOrUrl : reqOrUrl.url;
+    const pathName = new URL(u, 'https://remote.stand.test').pathname;
+    networkHits.push(pathName);
+    if (pathName === '/' || pathName === '/index.html') {
+      return new Response(indexBody, { status: 200, headers: { 'Content-Type': 'text/html' } });
+    }
+    if (pathName === '/js/unlisted-plugin.js') {
+      return new Response(unlistedJsBody, { status: 200, headers: { 'Content-Type': 'application/javascript' } });
+    }
+    if (pathName === '/extra-root.js') {
+      return new Response(rootJsBody, { status: 200, headers: { 'Content-Type': 'application/javascript' } });
+    }
+    return new Response('not found', { status: 404 });
+  });
+
+  // 1. Warm up v1 index and unhashed JS
+  await h.dispatchFetch({ url: 'https://remote.stand.test/', mode: 'navigate' });
+  assert.equal(await (await h.dispatchFetch({ url: 'https://remote.stand.test/js/unlisted-plugin.js' })).text(), 'console.log("unlisted-v1");');
+  assert.equal(await (await h.dispatchFetch({ url: 'https://remote.stand.test/extra-root.js' })).text(), 'console.log("root-v1");');
+
+  // 2. Server deploys v2 index + v2 scripts; navigate triggers SWR and detects hash change
+  indexBody = '<html>v2</html>';
+  unlistedJsBody = 'console.log("unlisted-v2");';
+  rootJsBody = 'console.log("root-v2");';
+  networkHits.length = 0;
+
+  await h.dispatchFetch({ url: 'https://remote.stand.test/', mode: 'navigate' });
+
+  // 3. Unhashed JS caches must have been purged, so next fetch MUST go to network and return v2 immediately
+  const resUnlisted = await h.dispatchFetch({ url: 'https://remote.stand.test/js/unlisted-plugin.js' });
+  const resRoot = await h.dispatchFetch({ url: 'https://remote.stand.test/extra-root.js' });
+  assert.equal(await resUnlisted.text(), 'console.log("unlisted-v2");');
+  assert.equal(await resRoot.text(), 'console.log("root-v2");');
+  assert.ok(networkHits.includes('/js/unlisted-plugin.js'), 'unlisted JS must be fetched from network after index change');
+  assert.ok(networkHits.includes('/extra-root.js'), 'root JS must be fetched from network after index change');
+});

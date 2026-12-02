@@ -4797,44 +4797,15 @@ html.nf-tier-mobile [data-hub-page="daemon"],
 html.nf-tier-mobile [data-hub-page="background"] {
   display: none !important;
 }
-html.nf-tier-remote-lite:not(.nf-explorer-expanded) #explorer-section,
-html.nf-tier-remote-lite:not(.nf-explorer-expanded) #projects-btn,
-html.nf-tier-remote-lite:not(.nf-explorer-expanded) #agents-btn,
-html.nf-tier-remote-lite:not(.nf-explorer-expanded) #usage-btn {
-  display: none;
+html.nf-tier-remote-lite #files-btn,
+html.nf-tier-remote-lite #explorer-section,
+html.nf-tier-remote-lite #panel-sessions,
+html.nf-tier-remote-lite #projects-btn,
+html.nf-tier-remote-lite #agents-btn,
+html.nf-tier-remote-lite #usage-btn {
+  display: none !important;
 }
 html.nf-hide-chat-search #search-btn,
 html.nf-hide-chat-search [data-chrome="search"] {
   display: none !important;
-}
-.nf-remote-explorer-card {
-  margin: 12px;
-  padding: 12px;
-  border-radius: var(--ds-radius-card, 12px);
-  border: 1px solid var(--color-border, rgba(128, 128, 128, 0.2));
-  background: var(--color-surface-elevated, rgba(128, 128, 128, 0.08));
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.nf-remote-explorer-card[hidden] {
-  display: none;
-}
-.nf-remote-explorer-text {
-  font-size: var(--ds-fs-meta, 12px);
-  line-height: 1.5;
-  color: var(--color-frame-text-muted, #8e8e93);
-}
-.nf-remote-explorer-expand-btn {
-  align-self: flex-start;
-  padding: 6px 12px;
-  border-radius: var(--ds-radius-btn, 8px);
-  border: 1px solid var(--color-border, rgba(128, 128, 128, 0.28));
-  background: transparent;
-  color: var(--color-text, inherit);
-  font-size: var(--ds-fs-meta, 12px);
-  cursor: pointer;
-}
-.nf-remote-explorer-expand-btn:hover {
-  background: rgba(128, 128, 128, 0.12);
 }
