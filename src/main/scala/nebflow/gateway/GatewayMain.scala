@@ -740,7 +740,8 @@ object GatewayMain extends IOApp:
               val chatSearchAdapter = new nebflow.core.search.chat.ChatSearchAdapter(PathUtil.dataRoot / "sessions")
               nebflow.core.search.SearchIndexService.register(chatSearchAdapter, PathUtil.dataRoot).unsafeRunSync()
               sessionStore.setSessionChangedHook { sid =>
-                IO(nebflow.core.search.SearchIndexService.markSessionChanged(sid))
+                IO(nebflow.core.search.SearchIndexService.markSessionChanged(sid)) *>
+                  nebflow.core.MemoryRecallDaemon.notifySessionChanged(sid)
               }
               sessionStore.setSessionDeletedHook { sid =>
                 nebflow.core.search.SearchIndexService.removeSession("chat", sid)
