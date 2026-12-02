@@ -7,16 +7,6 @@
       "reason": "SharedBackend 单源本体：HttpClient.newBuilder + HttpClientSyncBackend.usingClient——层收编时整体退役"
     },
     {
-      "path": "src/main/scala/nebflow/dropbox/DropboxChunkTransports.scala",
-      "phase": "3",
-      "reason": "dropbox 分块传输：HttpClient.newBuilder（P2P 直连，ProxySelector.of(null)）"
-    },
-    {
-      "path": "src/main/scala/nebflow/dropbox/DropboxService.scala",
-      "phase": "3",
-      "reason": "dropbox P2P 传输：HttpClient.newBuilder（bypass proxy）"
-    },
-    {
       "path": "src/main/scala/nebflow/perception/PerceptionEngineLeg.scala",
       "phase": "3",
       "reason": "感知引擎 HTTP 腿：HttpClient.newBuilder"
@@ -60,61 +50,6 @@
       "path": "src/main/scala/nebflow/core/tools/WebSearchTool.scala",
       "phase": "3",
       "reason": "WebSearch：SharedBackend.instance 消费点"
-    },
-    {
-      "path": "src/main/scala/nebflow/core/index/EmbeddingService.scala",
-      "phase": "3",
-      "reason": "Embedding：SharedBackend.instance 消费点"
-    },
-    {
-      "path": "src/main/scala/nebflow/core/mcp/transports.scala",
-      "phase": "3",
-      "reason": "远程 MCP：HttpClientSyncBackend（每实例新建）"
-    },
-    {
-      "path": "src/main/scala/nebflow/core/hotrestart/HealthProbe.scala",
-      "phase": "3",
-      "reason": "热重启健康探测（本机回环）：URL.openConnection"
-    },
-    {
-      "path": "src/main/scala/nebflow/core/hotupdate/VersionCheck.scala",
-      "phase": "3",
-      "reason": "更新检查：URL.openConnection"
-    },
-    {
-      "path": "src/main/scala/nebflow/core/hotupdate/FleetUpdateCoordinator.scala",
-      "phase": "3",
-      "reason": "集群更新分发：URL.openConnection"
-    },
-    {
-      "path": "src/main/scala/nebflow/core/hotupdate/RemoteUpdateAction.scala",
-      "phase": "3",
-      "reason": "远程更新动作：URL.openConnection"
-    },
-    {
-      "path": "src/main/scala/nebflow/core/plugin/OfficialPackages.scala",
-      "phase": "3",
-      "reason": "官方包元数据（JarURLConnection）：URL.openConnection"
-    },
-    {
-      "path": "src/main/scala/nebflow/core/plugin/PluginDistributionCatalog.scala",
-      "phase": "3",
-      "reason": "插件 catalog：URL.openConnection"
-    },
-    {
-      "path": "src/main/scala/nebflow/core/plugin/PluginSourceCheck.scala",
-      "phase": "3",
-      "reason": "插件 index 检查：URL.openConnection"
-    },
-    {
-      "path": "src/main/scala/nebflow/core/plugin/PluginSourceInstall.scala",
-      "phase": "3",
-      "reason": "插件 artifact 下载：URL.openConnection"
-    },
-    {
-      "path": "src/main/scala/nebflow/core/seed/SeedService.scala",
-      "phase": "3",
-      "reason": "种子资源（JarURLConnection）：URL.openConnection"
     },
     {
       "path": "src/main/scala/nebflow/gateway/PatAuth.scala",
