@@ -5,6 +5,7 @@ import cats.effect.unsafe.implicits.global
 import cats.effect.{IO, Ref}
 import io.circe.Json
 import io.circe.syntax.*
+import nebflow.net.{HttpFaces, HttpProxyFace}
 import nebflow.shared.NebflowLogger
 
 import java.util.UUID
@@ -333,7 +334,11 @@ object WeixinIlinkScanBind:
 
   /** The blocking sidecar poll loop. */
   private def driveLogin(base: String, opts: LoginOptions): LoginResult =
-    val client = java.net.http.HttpClient.newHttpClient()
+    // 统一出站网络层（阶段 3 第二批，2026-12-02）：`HttpClient.newHttpClient()` 构造点
+    // 进层——`HttpFaces.bareClient(JdkDefault)` 逐字承接（newHttpClient()＝
+    // newBuilder().build()；JdkDefault 形不调 `.proxy()` ⇒ 同一 JDK 缺省选择器语义；
+    // 无 connectTimeout＝请求级 5s 死线留腿）。每轮 driveLogin 一只、从不共享，同改前。
+    val client = HttpFaces.bareClient(HttpProxyFace.JdkDefault)
     def get(path: String): Json =
       val resp =
         try
