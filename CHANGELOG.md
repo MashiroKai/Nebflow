@@ -36,7 +36,6 @@
 
 ### 已知问题
 
-- `NodeBgReclaimSpec.R1` 在 `H_final2`（`47a592563`）单跑两轮均红（取消节点后带存活后台任务的会话未在销毁窗口到期后被回收），H1 通过，根因在查。
 - Windows 上 `nebflow.cli.RestartCommandSpec` 两条用例卡在按命令行查进程那一步、各超时一次（H1 与 `H_final2` 均复现，已对称排除并单独留证）。
 - `PluginSourceInstallSpec` 4 项 git 腿用例在本地直连境外仓库不通环境下与 H1 同因同红。
 - `script-tests` 中 2 项浏览器级测试（`portalEnc.js` 面板解码闸、`md` 长图腿）因隔离工作树未安装 playwright 而跳过（未跑）。
