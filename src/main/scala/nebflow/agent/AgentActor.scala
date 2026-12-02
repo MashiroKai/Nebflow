@@ -1332,6 +1332,7 @@ object AgentActor extends AgentCore with AgentSession:
       IO.delay {
         nebflow.core.SessionApprovals.clear(state.sessionId.getOrElse(""))
         nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.clear(state.sessionId.getOrElse(""))
+        nebflow.core.desktop.DesktopWriteGate.AllowAll.disableSession(state.sessionId.getOrElse(""))
         state.sessionId.foreach(nebflow.core.plugin.SessionPluginGrants.closeSession)
       }.handleErrorWith(_ => IO.unit)
     if state.depth == 0 then

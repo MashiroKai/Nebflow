@@ -20,25 +20,32 @@ class DesktopWriteAdminStatusSpec extends FunSuite:
     DesktopWriteGate.DesktopWriteBreaker.reset()
     DesktopWriteGate.DesktopWriteBreaker.clockMillis = () => System.currentTimeMillis()
     DesktopWriteGate.KillSwitch.reset()
+    DesktopWriteGate.AllowAll.reset()
 
-  test("statusJson：空态——四键恒在，sessions 空，killAll=false") {
+  test("statusJson：空态——四键恒在，sessions 空，killAll=false，allowAll=false") {
     val j = DesktopWriteAdminRoutes.statusJson(enabled = false)
     assert(j.hcursor.downField("enabled").as[Boolean].toOption.contains(false))
     assert(j.hcursor.downField("killAll").as[Boolean].toOption.contains(false))
+    assert(j.hcursor.downField("allowAll").as[Boolean].toOption.contains(false))
+    assert(j.hcursor.downField("allowedSessions").as[List[String]].toOption.contains(Nil))
     assert(j.hcursor.downField("stoppedSessions").as[List[String]].toOption.contains(Nil))
     assert(j.hcursor.downField("sessions").as[List[io.circe.Json]].toOption.contains(Nil))
   }
 
-  test("statusJson：会话行字段齐备（approved/limit/consecFail/pausedForSec/stopped）＋急停态读数") {
+  test("statusJson：会话行字段齐备（approved/limit/consecFail/pausedForSec/stopped/allowAll）＋急停/放行态读数") {
     DesktopWriteGate.DesktopWriteBreaker.recordApproved("s-1")
     DesktopWriteGate.DesktopWriteBreaker.recordApproved("s-1")
     DesktopWriteGate.DesktopWriteBreaker.recordExecuted("s-1", ok = false)
     DesktopWriteGate.KillSwitch.stopSession("s-1")
     DesktopWriteGate.KillSwitch.stopAll()
+    DesktopWriteGate.AllowAll.enableSession("s-1")
+    DesktopWriteGate.AllowAll.enableAll()
     val j = DesktopWriteAdminRoutes.statusJson(enabled = true)
     assert(j.hcursor.downField("enabled").as[Boolean].toOption.contains(true))
     assert(j.hcursor.downField("killAll").as[Boolean].toOption.contains(true))
+    assert(j.hcursor.downField("allowAll").as[Boolean].toOption.contains(true))
     assertEquals(j.hcursor.downField("stoppedSessions").as[List[String]].toOption, Some(List("s-1")))
+    assertEquals(j.hcursor.downField("allowedSessions").as[List[String]].toOption, Some(List("s-1")))
     val rows = j.hcursor.downField("sessions").as[List[io.circe.Json]].toOption.getOrElse(Nil)
     assertEquals(rows.length, 1)
     val row = rows.head
@@ -52,6 +59,7 @@ class DesktopWriteAdminStatusSpec extends FunSuite:
     )
     assertEquals(row.hcursor.downField("pausedForSec").as[Long].toOption, Some(0L))
     assertEquals(row.hcursor.downField("stopped").as[Boolean].toOption, Some(true))
+    assertEquals(row.hcursor.downField("allowAll").as[Boolean].toOption, Some(true))
   }
 
 end DesktopWriteAdminStatusSpec

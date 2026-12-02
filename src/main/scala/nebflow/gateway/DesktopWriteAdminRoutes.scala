@@ -79,10 +79,33 @@ private[gateway] object DesktopWriteAdminRoutes:
           }
         }
 
+      // 作者侧全部放行模式（默认关）：显式开启/关闭全局或会话级全部放行。幂等。
+      case req @ POST -> Root / "desktop-write" / "allow-all" =>
+        withAuth(req) {
+          req.as[Json].flatMap { body =>
+            val scope = body.hcursor.downField("scope").as[String].getOrElse("")
+            val session = body.hcursor.downField("session").as[String].getOrElse("").trim
+            val enabled = body.hcursor.downField("enabled").as[Boolean].getOrElse(true)
+            val action = if enabled then "allow-all" else "disallow-all"
+            scope match
+              case "all" =>
+                if enabled then DesktopWriteGate.AllowAll.enableAll() else DesktopWriteGate.AllowAll.disableAll()
+                audit(action, "all", "")
+                Ok(resultJson(action, "all"))
+              case "session" if session.nonEmpty =>
+                if enabled then DesktopWriteGate.AllowAll.enableSession(session)
+                else DesktopWriteGate.AllowAll.disableSession(session)
+                audit(action, "session", session)
+                Ok(resultJson(action, "session"))
+              case _ =>
+                BadRequest(Json.obj("error" -> "`scope` must be `all` or `session` (with `session` id)".asJson))
+          }
+        }
+
     }
   end routes
 
-  /** 状态载荷（纯函数，spec 直读）：面板契约键集——新增键只能走新端点。 */
+  /** 状态载荷（纯函数，spec 直读）：含开关态、急停态、全部放行态、每会话熔断快照。 */
   private[gateway] def statusJson(enabled: Boolean): Json =
     val sessions = DesktopWriteGate.DesktopWriteBreaker.snapshotAll.map { (id, s) =>
       Json.obj(
@@ -92,13 +115,16 @@ private[gateway] object DesktopWriteAdminRoutes:
         "consecFail" -> s.consecFail.asJson,
         "consecFailLimit" -> DesktopWriteGate.ConsecutiveFailureLimit.asJson,
         "pausedForSec" -> DesktopWriteGate.DesktopWriteBreaker.pauseRemainingSec(id).asJson,
-        "stopped" -> DesktopWriteGate.KillSwitch.isStopped(id).asJson
+        "stopped" -> DesktopWriteGate.KillSwitch.isStopped(id).asJson,
+        "allowAll" -> DesktopWriteGate.AllowAll.isSessionAllowed(id).asJson
       )
     }
     Json.obj(
       "enabled" -> enabled.asJson,
       "killAll" -> DesktopWriteGate.KillSwitch.isAll.asJson,
+      "allowAll" -> DesktopWriteGate.AllowAll.isAll.asJson,
       "stoppedSessions" -> DesktopWriteGate.KillSwitch.stoppedSessions.asJson,
+      "allowedSessions" -> DesktopWriteGate.AllowAll.allowedSessionIds.asJson,
       "sessions" -> sessions.asJson
     )
 
@@ -111,7 +137,8 @@ private[gateway] object DesktopWriteAdminRoutes:
       .forName("nebflow.audit")
       .info(
         s"event=desktopWriteAdmin action=$action scope=$scope${if session.isEmpty then "" else s" session=$session"} " +
-          s"killAll=${DesktopWriteGate.KillSwitch.isAll} stoppedCount=${DesktopWriteGate.KillSwitch.stoppedSessions.size}"
+          s"killAll=${DesktopWriteGate.KillSwitch.isAll} stoppedCount=${DesktopWriteGate.KillSwitch.stoppedSessions.size} " +
+          s"allowAll=${DesktopWriteGate.AllowAll.isAll} allowedCount=${DesktopWriteGate.AllowAll.allowedSessionIds.size}"
       )
 
 end DesktopWriteAdminRoutes
