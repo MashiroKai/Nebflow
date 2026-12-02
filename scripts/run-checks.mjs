@@ -374,7 +374,8 @@ export const CHECKS = [
     // nebflow/net/，其余走具名豁免清单（棘轮：陈旧豁免项同判红）。独立脚本路线
     // （scala-layers 边收集只认 nebflow.* import，不覆盖本语义）；判据与豁免台账
     // 见 scripts/check-outbound-net.mjs 头注。
-    ['outbound-net', 'check-outbound-net'], ['provider-models', 'check-provider-modellist'],
+    ['outbound-net', 'check-outbound-net'], ['windowless-win', 'check-windowless-win'],
+    ['provider-models', 'check-provider-modellist'],
     ['local-coupling', 'check-local-coupling'], ['tag-format', 'check-tag-format'],
     ['evidence-manifests', 'check-evidence-manifests'], ['scala-layers', 'check-scala-layers'],
     ['dispatcher-seal', 'check-dispatcher-seal'],

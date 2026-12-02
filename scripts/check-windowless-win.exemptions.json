@@ -1,0 +1,4 @@
+{
+  "_comment": "Windows 无窗计划任务与辅助进程闸门豁免清单（棘轮：只减不增；当前已清零）。每条须写明 path、reason、retirementCondition。",
+  "entries": []
+}
