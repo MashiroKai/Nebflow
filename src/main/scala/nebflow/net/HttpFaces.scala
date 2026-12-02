@@ -1,7 +1,13 @@
 package nebflow.net
 
+import cats.effect.IO
+import cats.effect.std.Dispatcher
+
+import sttp.capabilities.fs2.Fs2Streams
 import sttp.client4.SyncBackend
+import sttp.client4.StreamBackend
 import sttp.client4.httpclient.HttpClientSyncBackend
+import sttp.client4.httpclient.fs2.HttpClientFs2Backend
 
 import java.net.http.{HttpClient, WebSocket}
 import java.time.Duration
@@ -25,17 +31,31 @@ import scala.concurrent.duration.*
  * 之后的 `.get` 超时纪律）留在腿；策略即构造参数（[[HttpPolicy]]），行为逐字节保持。
  * 本面是纯构造逻辑（无装配状态），object 形态；设计稿 §2.2 的 trait `http`/`sttp`
  * 成员形态在阶段 2（LLM 腿引入活回退案例）时升级。
+ *
+ * 阶段 2 收编批（2026-12-02）新增：[[sttpStream]] 流式构造面（LLM 补全腿两处
+ * `newBuilder`＋`HttpClientFs2Backend.usingClient` 进层；每调用新建，腿持
+ * abort/close 生命周期）、[[HttpProxyFace.Selector]]（腿装配好的选择器挂装）与
+ * [[HttpProxyFace.JdkDefaultSelector]]（SharedBackend 显式钉定形态）、
+ * [[HttpPolicy.followRedirects]]（SharedBackend NORMAL 重定向）、[[sharedToolsSync]]
+ * 策略（LLM 腿三个 SharedBackend.instance 消费点改走层内 memoized 单例）。
  */
 
 /** HTTP 出站面的代理形态：
   *   - [[Bypass]]：`ProxySelector.of(null)`——P2P/LAN/回环禁代理语义（行为=恒直连）；
   *   - [[JdkDefault]]：builder 不调 `.proxy()`——尊重 `http(s).proxyHost` /
-  *     `useSystemProxies` 系统属性（provider 探测腿 SystemProxy10s 的既有语义承接）；
-  *   - [[Explicit]]：`ProxySelector.of(InetSocketAddress)`——备腿显式代理
-  *     （stream 面已解析地址的拨号面）。 */
+  *     `useSystemProxies` 系统属性（provider 探测腿 SystemProxy10s 与 LLM 腿
+  *     选择器缺席形态的既有语义承接）；
+  *   - [[Selector]]：挂装腿 companion 装配好的已解析选择器（阶段 2：LLM 直连批的
+  *     `LlmProxyRouting` 选择器——装配在腿、`.proxy(sel)` 挂装在层，构造期读数）；
+  *   - [[JdkDefaultSelector]]：显式绑定 `ProxySelector.getDefault()`——SharedBackend
+  *     的 P1 显式钉定形态逐字承接（运行期与 [[JdkDefault]] 同一选择器对象，差异只在
+  *     构造调用序列显式在场；setDefault 在 build 后换装的假设场景两者都不受影响——
+  *     JDK 在 build 期捕获）。 */
 enum HttpProxyFace:
   case Bypass
   case JdkDefault
+  case Selector(sel: java.net.ProxySelector)
+  case JdkDefaultSelector
   case Explicit(host: String, port: Int)
 
 /**
@@ -49,7 +69,8 @@ final case class HttpPolicy(
   name: String,
   connectTimeout: FiniteDuration,
   proxyFace: HttpProxyFace = HttpProxyFace.Bypass,
-  version: Option[HttpClient.Version] = Some(HttpClient.Version.HTTP_1_1)
+  version: Option[HttpClient.Version] = Some(HttpClient.Version.HTTP_1_1),
+  followRedirects: Option[HttpClient.Redirect] = None
 )
 
 /**
@@ -82,6 +103,21 @@ object HttpFaces:
   val outboundSystemProxy10s: HttpPolicy =
     HttpPolicy("outbound-system-proxy-10s", 10.seconds, HttpProxyFace.JdkDefault)
 
+  /** SharedBackend（`nebflow/shared/http.scala`，阶段 3 在册豁免）构造参数的层内
+    * 逐字承接（阶段 2 收编批，2026-12-02）：LLM 腿三个消费点（ImageGenService /
+    * ImageGenProbe / SearchProviderResolver）改走本策略的 [[sttpSync]] memoized
+    * 单例——连接超时 10s＋NORMAL 重定向＋显式 getDefault 绑定＋version=None
+    * （改前无 `.version()` 调用，JDK 缺省 h2 偏好保留）。其余消费点（web 工具等
+    * 阶段 3 在册）继续用 SharedBackend 原单例：两边构造参数逐字相同，连接池按
+    * 腿分置（请求级 wire 行为不变；合并回单池＝阶段 3 shared/http.scala 收编时点）。 */
+  val sharedToolsSync: HttpPolicy = HttpPolicy(
+    "shared-tools",
+    10.seconds,
+    HttpProxyFace.JdkDefaultSelector,
+    version = None,
+    followRedirects = Some(HttpClient.Redirect.NORMAL)
+  )
+
   private val httpClients = new ConcurrentHashMap[HttpPolicy, HttpClient]()
   private val sttpBackends = new ConcurrentHashMap[HttpPolicy, SyncBackend]()
   private val constructions = new AtomicLong(0L)
@@ -95,9 +131,12 @@ object HttpFaces:
     constructions.incrementAndGet()
     val b = HttpClient.newBuilder()
     policy.version.foreach(v => b.version(v))
+    policy.followRedirects.foreach(r => b.followRedirects(r))
     policy.proxyFace match
       case HttpProxyFace.Bypass               => b.proxy(java.net.ProxySelector.of(null))
       case HttpProxyFace.JdkDefault           => () // builder 缺省选择器（尊重系统属性）
+      case HttpProxyFace.Selector(sel)        => b.proxy(sel)
+      case HttpProxyFace.JdkDefaultSelector   => b.proxy(java.net.ProxySelector.getDefault())
       case HttpProxyFace.Explicit(host, port) =>
         b.proxy(java.net.ProxySelector.of(new java.net.InetSocketAddress(host, port)))
     b.connectTimeout(Duration.ofMillis(policy.connectTimeout.toMillis)).build()
@@ -117,6 +156,40 @@ object HttpFaces:
    */
   def sttpSync(policy: HttpPolicy): SyncBackend =
     sttpBackends.computeIfAbsent(policy, p => HttpClientSyncBackend.usingClient(httpClient(p)))
+
+  /**
+   * sttp 流式面（阶段 2 收编批，2026-12-02；设计稿 §2.2 sttpStream + 裁定②）：
+   * LLM 补全腿的 fs2 流 backend 构造点进层——`HttpClientFs2Backend.usingClient` 的
+   * 语法命中随本面迁入层内白名单。**每调用新建**（非 memoized）：per-attempt 传输
+   * 改前就是每请求一只 client（独立 shutdownNow abort 原语，interface.scala 的 D1/D5
+   * 注释钉死该形态），shared boot 期一次；腿持 [[SttpStreamGrant]] 保留全生命周期
+   * （abort/close 释放纪律与 `PreFirstByteRetryBackend` 包装都留在腿）。
+   *
+   * 构造参数（改前两处 `newBuilder` 链逐字承接）：version 钉 HTTP/1.1（D1——对端
+   * 证据未证伪前不翻转）、connectTimeout 由腿现读 `Defaults.LlmConnectTimeoutSec`
+   * 传入（属性当場生效语义保留）、proxyFace 由腿 companion 装配期读数给入
+   * （`Selector` 在场挂装 / `JdkDefault` 缺席不调 `.proxy`——与改前
+   * `withProviderProxy` 的构造期读取逐字节一致）。dispatcher 透传给 fs2 backend。
+   */
+  final case class SttpStreamRequest(
+    name: String,
+    connectTimeout: FiniteDuration,
+    proxyFace: HttpProxyFace = HttpProxyFace.JdkDefault,
+    version: Option[HttpClient.Version] = Some(HttpClient.Version.HTTP_1_1),
+    dispatcher: Dispatcher[IO]
+  )
+
+  /** [[sttpStream]] 的产物：raw client（腿的 abort/close 原语继续用它——
+    * `shutdownNow` 反射调用是 LLM 腿的 abort 纪律，不进层）＋ fs2 流 backend
+    * （腿侧再包重试档案/发请求）。 */
+  final case class SttpStreamGrant(
+    client: HttpClient,
+    backend: StreamBackend[IO, Fs2Streams[IO]]
+  )
+
+  def sttpStream(req: SttpStreamRequest): SttpStreamGrant =
+    val client = buildClient(HttpPolicy(req.name, req.connectTimeout, req.proxyFace, req.version))
+    SttpStreamGrant(client, HttpClientFs2Backend.usingClient[IO](client, req.dispatcher))
 
   /** [[WsConnectRequest]] 的 client 构造（spec introspection 缝：proxy / version /
     * connectTimeout 读数）。每拨号新建——relay/presence/portal 三腿改前就是一个

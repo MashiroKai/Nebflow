@@ -26,7 +26,8 @@ package nebflow.llm.imagegen
 
 import io.circe.parser.parse
 import nebflow.llm.imagegen.ImageGenTypes.*
-import nebflow.shared.{EvidenceTemp, SharedBackend}
+import nebflow.net.HttpFaces
+import nebflow.shared.EvidenceTemp
 import sttp.client4.*
 
 import java.util.Base64
@@ -86,7 +87,7 @@ object ImageGenProbe:
         .header(hName, hValue)
         .readTimeout(ProbeTimeoutMs.millis)
         .response(asStringAlways)
-      val resp = request.send(SharedBackend.instance)
+      val resp = request.send(HttpFaces.sttpSync(HttpFaces.sharedToolsSync))
       val latency = System.currentTimeMillis() - started
       val status = resp.code.code
       val body = resp.body
@@ -175,7 +176,7 @@ object ImageGenProbe:
         .body(body.noSpaces)
         .readTimeout(GenTimeoutMs.millis)
         .response(asStringAlways)
-      val resp = request.send(SharedBackend.instance)
+      val resp = request.send(HttpFaces.sttpSync(HttpFaces.sharedToolsSync))
       val latency = System.currentTimeMillis() - started
       val status = resp.code.code
       val outcome: Either[String, Verdict.Generated] =

@@ -5,6 +5,7 @@ import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.ProviderHealthPort
+import nebflow.net.HttpFaces
 import nebflow.shared.{NebflowLogger, *}
 import sttp.client4.*
 
@@ -367,14 +368,15 @@ object SearchProviderResolver:
       )
 
   /**
-   * Synchronous standalone search call (sttp over SharedBackend — no
+   * Synchronous standalone search call (sttp over the layer sharedToolsSync
+   * backend — SharedBackend.instance 的阶段 2 层内承接，构造参数逐字一致；no
    * LlmHandle, zero model tokens, no model health/quota gating). Returns
    * Right(formatted result with `search-api:<provider>` provenance) or
    * Left(diagnostic).
    */
   def executeStandaloneSearch(query: String, cfg: StandaloneSearchConfig): Either[String, String] =
     try
-      val backend = SharedBackend.instance
+      val backend = HttpFaces.sttpSync(HttpFaces.sharedToolsSync)
       val request = basicRequest
         .post(uri"${cfg.baseUrl}")
         .header("Authorization", s"Bearer ${cfg.apiKey}")
