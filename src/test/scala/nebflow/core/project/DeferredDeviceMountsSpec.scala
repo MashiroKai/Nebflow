@@ -491,6 +491,37 @@ class DeferredDeviceMountsSpec extends CatsEffectSuite:
     assert(dmFlat.contains("archived.contains(true)"), "archived must be re-checked at retry time")
   }
 
+  test("S1: migrated project from old host (origin=None, device=oldId) triggers DeviceOfflineRefusal and deferred mount") {
+    val system = ActorSystem(s"dm-s1-${scala.util.Random.nextInt(100000)}")
+    val oldHostProj = ProjectDef(
+      name = "old-host-proj",
+      workspace = "C:\\Users\\OldUser\\old-host-proj",
+      agentFile = "C:\\Users\\OldUser\\old-host-proj\\AGENTS.md",
+      createdAt = 1L,
+      origin = None,
+      device = Some("old-host-device-id")
+    )
+    (IO {
+      ProjectStore.selfDeviceIdProvider = () => Some("new-host-device-id")
+    } *> (for
+      emptyRoster <- emptyNeblink
+      pending <- withExecutor(emptyRoster) {
+        ProjectRuntimeRegistry.mountAll(
+          List(oldHostProj),
+          "root-s1",
+          system,
+          resourcesWith(Some(emptyRoster))
+        ) *> DeferredDeviceMounts.pendingSnapshot
+      }
+    yield assertEquals(
+      pending.get("old-host-proj").map(_.deviceId),
+      Some("old-host-device-id"),
+      "migrated project with origin=None and device=oldId must register for deferred mount"
+    ))).guarantee(IO {
+      ProjectStore.selfDeviceIdProvider = () => None
+    })
+  }
+
   // ---- helpers ----------------------------------------------------------------
 
   private def testResources(projectRoot: os.Path): SharedResources =

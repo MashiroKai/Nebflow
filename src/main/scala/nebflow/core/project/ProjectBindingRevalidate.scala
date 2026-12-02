@@ -24,10 +24,12 @@ object ProjectBindingRevalidate:
           )
         case Some(rt) =>
           val defn = rt.project
-          val originDevice = defn.origin.map(_.device).getOrElse(ProjectOrigin.Self)
+          val remoteOrigin = ProjectStore.deviceOrigin(defn)
+          val originDevice = remoteOrigin.map(_.device).getOrElse(ProjectOrigin.Self)
+          val isLocalOrigin = remoteOrigin.isEmpty
           val expectedRoot =
-            if ProjectOrigin.isSelfLiteral(originDevice) then defn.workspace else defn.origin.map(_.path).getOrElse("")
-          if ProjectOrigin.isSelfLiteral(originDevice) != binding.isLocal then
+            remoteOrigin.map(_.path).getOrElse(defn.workspace)
+          if isLocalOrigin != binding.isLocal then
             Left(
               ProjectBinding.BindingError(
                 ProjectBinding.AuthorizationLost,

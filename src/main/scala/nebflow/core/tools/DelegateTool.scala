@@ -499,12 +499,11 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
             //     makeDir：设备路径不是本机盘路径），会话默认设备上下文随座位（六件
             //     工具默认路由设备）。不再整会话派设备（那是未挂载 remote-origin 的
             //     DeviceDelegate 腿；挂载面已接管设备项目）。
-            rt.project.origin match
+            nebflow.core.project.ProjectStore.deviceOrigin(rt.project) match
               case None => localOf(rt)
-              case Some(o) if ProjectOrigin.isSelfLiteral(o.device) => localOf(rt)
               case Some(o) =>
-                // 设备项目：解析并校验设备身份 + 该设备上的项目根（项目绑定批
-                // 2026-11-29）。离线/未知 = 显式失败，不落宿主、不先派后错。
+                // 设备项目（含从旧主机迁移的项目）：解析并校验设备身份 + 该设备上的项目根
+                // （项目绑定批 2026-11-29）。离线/未知 = 显式失败，不落宿主、不先派后错。
                 deviceBound(rt, o.device, o.path)
             end match
           case None =>
@@ -519,11 +518,11 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
                   )
                 )
               case Some(pd) =>
-                pd.origin match
-                  case Some(o) if !ProjectOrigin.isSelfLiteral(o.device) =>
+                nebflow.core.project.ProjectStore.deviceOrigin(pd) match
+                  case Some(o) =>
                     // remote-origin 定义（未挂载是**预期形态**）→ 派生路由（非 UNMOUNTED）。
                     routeRemote(o.device, name, o.path, ctx)
-                  case _ =>
+                  case None =>
                     // 本机定义但未挂载：现行显式错误**逐字不变**。
                     IO.pure(
                       Left(
