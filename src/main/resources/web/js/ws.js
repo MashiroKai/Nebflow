@@ -267,7 +267,7 @@ const handlers = {};
 // and contributed to CSS-spinner jank (the compositor can't paint frames while
 // the main thread is busy).
 const GLOBAL_MSG_TYPES = new Set([
-  'sessionList', 'serverConfig', 'toolsList', 'agentList', 'agentSessionList',
+  'sessionList', 'serverConfig', 'toolsList', 'agentList', 'agentSessionList', 'sessionRenamed',
   'agentSystemPrompt', 'agentSystemPromptSaved',
   'configData', 'configUpdated', 'configUpdateFailed',
   'toolResultTtl', 'toolResultTtlSaved', 'modelOptions',
@@ -394,6 +394,8 @@ const GLOBAL_MSG_TYPES = new Set([
   // 与 js/scheduleApi.js，两者都是按 id 幂等收敛，跨会话多收一帧无副作用。
   'scheduledTaskCreated', 'scheduledTaskUpdated', 'scheduledTaskDeleted',
   'scheduledTaskCompleted', 'scheduledTaskList',
+  'humanTodoList', 'humanTodoCreated', 'humanTodoUpdated', 'humanTodoDeleted',
+  'eventTaskList', 'eventTaskCreated', 'eventTaskUpdated', 'eventTaskDeleted', 'eventTasksUpdated',
   // canvas-tab-sync 批（2026-11-17）：canvas 页签跨设备实时收敛帧
   // {type:'canvasTabsChanged', v:2, tabs:[...], tombstones?, activeTabId?} ——
   // 服务端 /api/canvas-tabs PUT 落盘成功后把合并存档 wsHub.broadcast 到全部

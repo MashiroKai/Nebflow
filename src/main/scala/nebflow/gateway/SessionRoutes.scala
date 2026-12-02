@@ -164,12 +164,13 @@ private[gateway] object SessionRoutes:
             val name = body.hcursor.downField("name").as[String].getOrElse("New Session")
             val agentName = body.hcursor.downField("agentName").as[Option[String]].getOrElse(None)
             val folderId = body.hcursor.downField("folderId").as[Option[String]].getOrElse(None)
+            val sessionKind = body.hcursor.downField("sessionKind").as[Option[String]].getOrElse(None)
             // 2026-09-12 权限全局单一权威源（设计 §10 #16 / §13 #13）：**不再把全局档位
             // 写进会话 meta**。新会话的**有效档位** = 全局值，由 resolver（覆盖 ?? 全局）
             // 保证，与盘上键无关 —— 此前把全局值写进 meta 正是"会话各自持有权威档位"的
             // 承载面（索引损坏恢复路径把顶档写回落盘 ⇒ R1/T-2）。
             sessionStore
-              .createSession(name, agentName = agentName, folderId = folderId)
+              .createSession(name, agentName = agentName, folderId = folderId, sessionKind = sessionKind)
               .flatMap { meta =>
                 Ok(meta.asJson)
               }

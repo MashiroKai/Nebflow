@@ -12,10 +12,12 @@ import nebflow.actor.{ActorSystem as RootActorSystem, sessionId}
 import nebflow.agent.*
 import nebflow.core.*
 import nebflow.core.entity.EntityLoader
+import nebflow.core.eventtask.*
 import nebflow.core.mcp.McpManager
 import nebflow.core.project.{CancelSource as ChainCancelSource, *}
 import nebflow.core.schedule.FreezeSchedule.given
 import nebflow.core.skill.SkillService
+import nebflow.core.todo.*
 import nebflow.core.tools.{ScheduleTool, ToolContext, ToolRegistry}
 import nebflow.gateway.NfFilePolicy.*
 import nebflow.gateway.WsDispatch.{inboundEnvelope, parsedJson}
@@ -53,7 +55,20 @@ private[gateway] object WsTasksWorkspaceHandlers:
     "completeTask" -> handleCompleteTask,
     "listWorkspaceItems" -> handleListWorkspaceItems,
     "deleteWorkspaceItem" -> handleDeleteWorkspaceItem,
-    "projectCreate" -> handleProjectCreate
+    "projectCreate" -> handleProjectCreate,
+    "listHumanTodos" -> handleListHumanTodos,
+    "createHumanTodo" -> handleCreateHumanTodo,
+    "updateHumanTodo" -> handleUpdateHumanTodo,
+    "completeHumanTodo" -> handleCompleteHumanTodo,
+    "uncompleteHumanTodo" -> handleUncompleteHumanTodo,
+    "deleteHumanTodo" -> handleDeleteHumanTodo,
+    "forwardTodoToSpider" -> handleForwardTodoToSpider,
+    "listEventTasks" -> handleListEventTasks,
+    "createEventTask" -> handleCreateEventTask,
+    "updateEventTask" -> handleUpdateEventTask,
+    "toggleEventTask" -> handleToggleEventTask,
+    "deleteEventTask" -> handleDeleteEventTask,
+    "fireEventTaskNow" -> handleFireEventTaskNow
   )
 
   /**
@@ -1599,5 +1614,415 @@ private[gateway] object WsTasksWorkspaceHandlers:
       }
     else IO.unit
   end handleDeleteWorkspaceItem
+
+  // ===== HumanTodo (纯面向人待办) =====
+
+  private def resolveDefaultSpiderSession(ctx: WsDispatchCtx, requested: Option[String]): IO[String] =
+    import ctx.*
+    val req = requested.map(_.trim).filter(_.nonEmpty)
+    req match
+      case Some(sid) =>
+        sessionStore.getSessionMeta(sid).flatMap {
+          case Some(_) => IO.pure(sid)
+          case None => sessionStore.getActiveId
+        }
+      case None => sessionStore.getActiveId
+
+  private def handleListHumanTodos(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    val c = parsedJson(text).hcursor
+    val includeCompleted = c.get[Boolean]("includeCompleted").getOrElse(true)
+    ctx.sharedResources.humanTodoStore.listAll(includeCompleted = includeCompleted).flatMap { items =>
+      wsSend(
+        Json.obj(
+          "type" -> "humanTodoList".asJson,
+          "items" -> items.asJson
+        )
+      )
+    }
+  end handleListHumanTodos
+
+  private def handleCreateHumanTodo(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    val c = parsedJson(text).hcursor
+    val title = c.get[String]("title").getOrElse("").trim
+    if title.isEmpty then
+      wsSend(
+        Json.obj(
+          "type" -> "error".asJson,
+          "msgType" -> "createHumanTodo".asJson,
+          "message" -> "title is required".asJson
+        )
+      )
+    else
+      val notes = c.get[Option[String]]("notes").toOption.flatten
+      val listName = c.get[String]("listName").getOrElse("默认")
+      val dueAt = c.get[Option[Long]]("dueAt").toOption.flatten
+      val pinned = c.get[Boolean]("pinned").getOrElse(false)
+      val todo = HumanTodo.create(title = title, notes = notes, listName = listName, dueAt = dueAt, pinned = pinned)
+      ctx.sharedResources.humanTodoStore.create(todo).flatMap { saved =>
+        wsSend(Json.obj("type" -> "humanTodoCreated".asJson, "item" -> saved.asJson))
+      }
+  end handleCreateHumanTodo
+
+  private def handleUpdateHumanTodo(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    val c = parsedJson(text).hcursor
+    val id = c.get[String]("id").getOrElse("").trim
+    if id.isEmpty then
+      wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "updateHumanTodo".asJson, "message" -> "id is required".asJson))
+    else
+      val titleOpt = c.get[String]("title").toOption.map(_.trim).filter(_.nonEmpty)
+      val notesOpt =
+        if c.downField("notes").succeeded then Some(c.get[Option[String]]("notes").toOption.flatten.map(_.trim).filter(_.nonEmpty))
+        else None
+      val listNameOpt = c.get[String]("listName").toOption.map(_.trim).filter(_.nonEmpty)
+      val dueAtOpt =
+        if c.downField("dueAt").succeeded then Some(c.get[Option[Long]]("dueAt").toOption.flatten)
+        else None
+      val pinnedOpt = c.get[Boolean]("pinned").toOption
+      val now = System.currentTimeMillis()
+      ctx.sharedResources.humanTodoStore
+        .update(id) { cur =>
+          cur.copy(
+            title = titleOpt.getOrElse(cur.title),
+            notes = notesOpt.getOrElse(cur.notes),
+            listName = listNameOpt.getOrElse(cur.listName),
+            dueAt = dueAtOpt.getOrElse(cur.dueAt),
+            pinned = pinnedOpt.getOrElse(cur.pinned),
+            updatedAt = now
+          )
+        }
+        .flatMap {
+          case Some(updated) =>
+            wsSend(Json.obj("type" -> "humanTodoUpdated".asJson, "item" -> updated.asJson))
+          case None =>
+            wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "updateHumanTodo".asJson, "message" -> s"Todo $id not found".asJson))
+        }
+  end handleUpdateHumanTodo
+
+  private def handleCompleteHumanTodo(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    val id = parsedJson(text).hcursor.get[String]("id").getOrElse("").trim
+    if id.isEmpty then
+      wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "completeHumanTodo".asJson, "message" -> "id is required".asJson))
+    else
+      ctx.sharedResources.humanTodoStore.complete(id).flatMap {
+        case Some(updated) => wsSend(Json.obj("type" -> "humanTodoUpdated".asJson, "item" -> updated.asJson))
+        case None => wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "completeHumanTodo".asJson, "message" -> s"Todo $id not found".asJson))
+      }
+  end handleCompleteHumanTodo
+
+  private def handleUncompleteHumanTodo(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    val id = parsedJson(text).hcursor.get[String]("id").getOrElse("").trim
+    if id.isEmpty then
+      wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "uncompleteHumanTodo".asJson, "message" -> "id is required".asJson))
+    else
+      ctx.sharedResources.humanTodoStore.uncomplete(id).flatMap {
+        case Some(updated) => wsSend(Json.obj("type" -> "humanTodoUpdated".asJson, "item" -> updated.asJson))
+        case None => wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "uncompleteHumanTodo".asJson, "message" -> s"Todo $id not found".asJson))
+      }
+  end handleUncompleteHumanTodo
+
+  private def handleDeleteHumanTodo(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    val id = parsedJson(text).hcursor.get[String]("id").getOrElse("").trim
+    if id.isEmpty then
+      wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "deleteHumanTodo".asJson, "message" -> "id is required".asJson))
+    else
+      ctx.sharedResources.humanTodoStore.delete(id).flatMap { _ =>
+        wsSend(Json.obj("type" -> "humanTodoDeleted".asJson, "id" -> id.asJson))
+      }
+  end handleDeleteHumanTodo
+
+  private def handleForwardTodoToSpider(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    import ctx.*
+    val c = parsedJson(text).hcursor
+    val id = c.get[String]("id").getOrElse("").trim
+    val reqSessionId = c.get[String]("targetSessionId").toOption.orElse(c.get[String]("sessionId").toOption)
+    if id.isEmpty then
+      wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "forwardTodoToSpider".asJson, "message" -> "id is required".asJson))
+    else
+      sharedResources.humanTodoStore.findById(id).flatMap {
+        case None =>
+          wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "forwardTodoToSpider".asJson, "message" -> s"Todo $id not found".asJson))
+        case Some(todo) =>
+          resolveDefaultSpiderSession(ctx, reqSessionId).flatMap { targetSid =>
+            if targetSid.isEmpty then
+              wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "forwardTodoToSpider".asJson, "message" -> "No active Spider session".asJson))
+            else
+              val now = System.currentTimeMillis()
+              val notePart = todo.notes.map(n => s"\n备注：$n").getOrElse("")
+              val payload = s"[来自待办的转发] ${todo.title}$notePart"
+              val meta = Json.obj("todoId" -> todo.id.asJson, "forwardedAt" -> now.asJson, "source" -> "human-todo".asJson)
+              val row = UiMessage.User(
+                payload,
+                injected = true,
+                timestamp = now,
+                source = Some("human-todo"),
+                eventType = Some("forward"),
+                schedule = Some(meta)
+              )
+              val extra = JsonObject("timestamp" -> now.asJson, "schedule" -> meta)
+              val event = nebflow.actor.AgentCommand.ExternalEvent(
+                source = "human-todo",
+                eventType = "forward",
+                payload = payload,
+                metadata = JsonObject("todoId" -> todo.id.asJson, "forwardedAt" -> now.asJson),
+                correlationId = Some(s"human-todo:${todo.id}:$now")
+              )
+              for
+                _ <- InjectionChannel.deliver(sessionStore, projectCreateBroadcast, targetSid, row, extra = extra).handleError(_ => ())
+                _ <- ensureAgent(targetSid)(actor => IO(actor ! event)).handleError(_ => ())
+                updatedOpt <- sharedResources.humanTodoStore.markForwarded(todo.id, targetSid, "Spider · 主会话", now)
+                _ <- updatedOpt.traverse_(u => wsSend(Json.obj("type" -> "humanTodoUpdated".asJson, "item" -> u.asJson)))
+              yield ()
+          }
+      }
+  end handleForwardTodoToSpider
+
+  // ===== EventTask (自动任务：面向 Spider) =====
+
+  private def handleListEventTasks(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    ctx.sharedResources.eventTaskStore.listAll().flatMap { tasks =>
+      wsSend(Json.obj("type" -> "eventTaskList".asJson, "tasks" -> tasks.asJson))
+    }
+  end handleListEventTasks
+
+  private def buildEventTriggerSpec(
+    kind: EventTaskKind,
+    triggerAtOpt: Option[Long],
+    repeatOpt: Option[String],
+    probeKindRaw: Option[String],
+    probeParamRaw: Option[String],
+    intervalMsOpt: Option[Long],
+    now: Long
+  ): EventTriggerSpec =
+    val cleanRepeat = repeatOpt.map(_.trim).filter(r => r.nonEmpty && r != "none")
+    kind match
+      case EventTaskKind.Scheduled =>
+        EventTriggerSpec.Scheduled(triggerAt = triggerAtOpt.getOrElse(now + 3_600_000L), repeat = cleanRepeat)
+      case EventTaskKind.Conditional =>
+        val rawParam = probeParamRaw.map(_.trim).filter(_.nonEmpty).getOrElse("true")
+        val (detectedKind, _) = ConditionalProbeKind.detectFromCondition(rawParam)
+        val pk = probeKindRaw.flatMap(s => ConditionalProbeKind.fromWire(s).toOption).getOrElse(detectedKind)
+        val intervalMs = math.max(60_000L, intervalMsOpt.getOrElse(15 * 60 * 1000L))
+        EventTriggerSpec.Conditional(
+          probeKind = pk,
+          probeParam = rawParam,
+          intervalMs = intervalMs,
+          nextCheckAt = triggerAtOpt.getOrElse(now + intervalMs),
+          repeat = cleanRepeat
+        )
+      case EventTaskKind.Heartbeat =>
+        val intervalMs = math.max(60_000L, intervalMsOpt.getOrElse(30 * 60 * 1000L))
+        EventTriggerSpec.Heartbeat(intervalMs = intervalMs, nextBeatAt = now + intervalMs)
+
+  private def handleCreateEventTask(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    val c = parsedJson(text).hcursor
+    val content = c.get[String]("content").getOrElse("").trim
+    val rawTitle = c.get[String]("title").getOrElse("").trim
+    val title = if rawTitle.nonEmpty then rawTitle else content.linesIterator.nextOption().map(_.trim).getOrElse("")
+    if content.isEmpty && title.isEmpty then
+      wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "createEventTask".asJson, "message" -> "content is required".asJson))
+    else
+      val kindRaw = c.get[String]("kind").getOrElse("scheduled")
+      val kind = EventTaskKind.fromWire(kindRaw).getOrElse(EventTaskKind.Scheduled)
+      val triggerAtOpt = c.get[Long]("triggerAt").toOption.filter(_ > 0L)
+      val repeatOpt = c.get[Option[String]]("repeat").toOption.flatten
+      val probeKindRaw = c.get[String]("probeKind").toOption
+      val probeParamRaw = c.get[String]("probeParam").toOption
+      val intervalMsOpt = c.get[Long]("intervalMs").toOption
+      val reqSid = c.get[String]("targetSessionId").toOption.orElse(c.get[String]("sessionId").toOption)
+      val now = System.currentTimeMillis()
+      for
+        sid <- resolveDefaultSpiderSession(ctx, reqSid)
+        spec = buildEventTriggerSpec(kind, triggerAtOpt, repeatOpt, probeKindRaw, probeParamRaw, intervalMsOpt, now)
+        task = EventTask.create(
+          title = if title.nonEmpty then title else content,
+          content = if content.nonEmpty then content else title,
+          targetSessionId = sid,
+          kind = kind,
+          triggerSpec = spec,
+          source = EventTaskSource.System,
+          now = now
+        )
+        saved <- ctx.sharedResources.eventTaskStore.create(task)
+        _ <- ctx.sharedResources.eventTaskService.traverse_(_.notifyTaskChange())
+        _ <- wsSend(Json.obj("type" -> "eventTaskCreated".asJson, "task" -> saved.asJson))
+      yield ()
+  end handleCreateEventTask
+
+  private def handleUpdateEventTask(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    val c = parsedJson(text).hcursor
+    val id = c.get[String]("id").getOrElse("").trim
+    if id.isEmpty then
+      wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "updateEventTask".asJson, "message" -> "id is required".asJson))
+    else
+      val titleOpt = c.get[String]("title").toOption.map(_.trim).filter(_.nonEmpty)
+      val contentOpt = c.get[String]("content").toOption.map(_.trim).filter(_.nonEmpty)
+      val kindOpt = c.get[String]("kind").toOption.flatMap(s => EventTaskKind.fromWire(s).toOption)
+      val triggerAtOpt = c.get[Long]("triggerAt").toOption.filter(_ > 0L)
+      val repeatOpt = if c.downField("repeat").succeeded then Some(c.get[Option[String]]("repeat").toOption.flatten) else None
+      val probeParamOpt = c.get[String]("probeParam").toOption.map(_.trim).filter(_.nonEmpty)
+      val intervalMsOpt = c.get[Long]("intervalMs").toOption
+      val now = System.currentTimeMillis()
+      ctx.sharedResources.eventTaskStore
+        .updateById(id) { cur =>
+          val nextKind = kindOpt.getOrElse(cur.kind)
+          val nextTriggerAt = triggerAtOpt.orElse(cur.nextTriggerAt)
+          val nextRepeat = repeatOpt.getOrElse(cur.repeatPattern)
+          val nextSpec = buildEventTriggerSpec(
+            nextKind,
+            nextTriggerAt,
+            nextRepeat,
+            None,
+            probeParamOpt.orElse(cur.triggerSpec match
+              case cc: EventTriggerSpec.Conditional => Some(cc.probeParam)
+              case _ => None
+            ),
+            intervalMsOpt,
+            now
+          )
+          val computedNext = nextSpec match
+            case EventTriggerSpec.Scheduled(at, _, _) => Some(at)
+            case EventTriggerSpec.Conditional(_, _, _, at, _, _, _) => Some(at)
+            case EventTriggerSpec.Heartbeat(_, at, _) => Some(at)
+          cur.copy(
+            title = titleOpt.getOrElse(cur.title),
+            content = contentOpt.getOrElse(cur.content),
+            kind = nextKind,
+            triggerSpec = nextSpec,
+            nextTriggerAt = if cur.status == EventTaskStatus.Running then computedNext else cur.nextTriggerAt,
+            updatedAt = now,
+            revision = cur.revision + 1
+          )
+        }
+        .flatMap {
+          case Some(updated) =>
+            ctx.sharedResources.eventTaskService.traverse_(_.notifyTaskChange()) *>
+              wsSend(Json.obj("type" -> "eventTaskUpdated".asJson, "task" -> updated.asJson))
+          case None =>
+            wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "updateEventTask".asJson, "message" -> s"EventTask $id not found".asJson))
+        }
+  end handleUpdateEventTask
+
+  private def handleToggleEventTask(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    val id = parsedJson(text).hcursor.get[String]("id").getOrElse("").trim
+    if id.isEmpty then
+      wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "toggleEventTask".asJson, "message" -> "id is required".asJson))
+    else
+      ctx.sharedResources.eventTaskStore.findById(id).flatMap {
+        case None =>
+          wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "toggleEventTask".asJson, "message" -> s"EventTask $id not found".asJson))
+        case Some(cur) =>
+          val op =
+            if cur.status == EventTaskStatus.Running then ctx.sharedResources.eventTaskStore.pause(id)
+            else ctx.sharedResources.eventTaskStore.resume(id)
+          op.flatMap {
+            case Some(updated) =>
+              ctx.sharedResources.eventTaskService.traverse_(_.notifyTaskChange()) *>
+                wsSend(Json.obj("type" -> "eventTaskUpdated".asJson, "task" -> updated.asJson))
+            case None => IO.unit
+          }
+      }
+  end handleToggleEventTask
+
+  private def handleDeleteEventTask(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    val id = parsedJson(text).hcursor.get[String]("id").getOrElse("").trim
+    if id.isEmpty then
+      wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "deleteEventTask".asJson, "message" -> "id is required".asJson))
+    else
+      ctx.sharedResources.eventTaskStore.delete(id).flatMap { _ =>
+        ctx.sharedResources.eventTaskService.traverse_(_.notifyTaskChange()) *>
+          wsSend(Json.obj("type" -> "eventTaskDeleted".asJson, "id" -> id.asJson))
+      }
+  end handleDeleteEventTask
+
+  private def handleFireEventTaskNow(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    val id = parsedJson(text).hcursor.get[String]("id").getOrElse("").trim
+    if id.isEmpty then
+      wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "fireEventTaskNow".asJson, "message" -> "id is required".asJson))
+    else
+      val fireIO = ctx.sharedResources.eventTaskService match
+        case Some(svc) => svc.fireNow(id)
+        case None =>
+          val now = System.currentTimeMillis()
+          ctx.sharedResources.eventTaskStore.updateById(id)(cur =>
+            cur.copy(
+              lastFiredAt = Some(now),
+              lastTriggeredAt = Some(now),
+              lastResultSummary = Some("已立即转发至 Spider（主会话）"),
+              updatedAt = now,
+              revision = cur.revision + 1
+            )
+          )
+      fireIO.flatMap {
+        case Some(updated) =>
+          wsSend(Json.obj("type" -> "eventTaskUpdated".asJson, "task" -> updated.asJson))
+        case None =>
+          wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "fireEventTaskNow".asJson, "message" -> s"EventTask $id not found".asJson))
+      }
+  end handleFireEventTaskNow
 
 end WsTasksWorkspaceHandlers

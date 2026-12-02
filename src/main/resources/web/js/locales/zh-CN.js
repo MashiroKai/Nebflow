@@ -3297,6 +3297,12 @@ export default {
   'contacts.sectionDevices': '设备',
   'contacts.devicesEmpty': '暂无其他设备',
   'messages.deviceTag': '设备',
+  'contacts.botNew': '+ 新建',
+  'contacts.botEmpty': '暂无 Bot，点击上方“+ 新建”添加',
+  'contacts.botProfileCard': '资料卡',
+  'contacts.botRemove': '移除',
+  'contacts.botRowSub': 'Bot · {n} 个插件',
+  'contacts.botRowSubOne': 'Bot · {n} 个插件',
 
   // === ctxthresh 批（Nebula 窗口上下文压缩阈值）：`ctxthresh.title`（环的
   // aria-label）已随 2026-10-23 上下文用量显示整链退役删除 —— 作者令逐字

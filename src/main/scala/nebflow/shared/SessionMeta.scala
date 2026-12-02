@@ -66,6 +66,8 @@ case class SessionMeta(
    */
   taskId: Option[String] = None,
   taskTitle: Option[String] = None,
+  /** Bot v2 P0: `"temp"` for chatbot-style temporary sessions, `"bot"` for resident bots, `None` for standard sessions. */
+  sessionKind: Option[String] = None,
   /**
    * 会话保留钉住标记（host-migration S2 / 会话保留口径）：`Some(true)` 时该会话
    * 视为常驻（永不进入 7 天清理集且 `stand pack` 必带）；`None` / `Some(false)`
@@ -129,6 +131,26 @@ object SessionMeta:
       })
     }
 
+  /** Wire-only preview enrichment for Bot / Temp sessions (`lastPreview` + `lastMessageAt`). */
+  def withLastPreviews(
+    sessionsJson: Json,
+    previews: Map[String, (String, Long)]
+  ): Json =
+    if previews.isEmpty then sessionsJson
+    else
+      sessionsJson.asArray.fold(sessionsJson) { arr =>
+        Json.fromValues(arr.map { s =>
+          val enriched = for
+            sid <- s.hcursor.get[String]("id").toOption
+            (preview, ts) <- previews.get(sid)
+          yield s.deepMerge(Json.obj(
+            "lastPreview" -> preview.asJson,
+            "lastMessageAt" -> ts.asJson
+          ))
+          enriched.getOrElse(s)
+        })
+      }
+
   given Encoder[SessionMeta] = Encoder.instance { m =>
     val base = Json.obj(
       "id" -> m.id.asJson,
@@ -152,8 +174,10 @@ object SessionMeta:
     val withTaskId = m.taskId.fold(withRatio)(t => withRatio.deepMerge(Json.obj("taskId" -> t.asJson)))
     val withTaskTitle =
       m.taskTitle.fold(withTaskId)(s => withTaskId.deepMerge(Json.obj("taskTitle" -> s.asJson)))
+    val withSessionKind =
+      m.sessionKind.fold(withTaskTitle)(k => withTaskTitle.deepMerge(Json.obj("sessionKind" -> k.asJson)))
     val withPinned =
-      m.pinned.fold(withTaskTitle)(p => withTaskTitle.deepMerge(Json.obj("pinned" -> p.asJson)))
+      m.pinned.fold(withSessionKind)(p => withSessionKind.deepMerge(Json.obj("pinned" -> p.asJson)))
     if m.bridges.nonEmpty then withPinned.deepMerge(Json.obj("bridges" -> m.bridges.asJson)) else withPinned
   }
 
@@ -187,6 +211,7 @@ object SessionMeta:
       // serialization never carries them).
       taskId <- c.downField("taskId").as[Option[String]]
       taskTitle <- c.downField("taskTitle").as[Option[String]]
+      sessionKind <- c.downField("sessionKind").as[Option[String]]
       pinned <- c.downField("pinned").as[Option[Boolean]]
     yield
       val mode = safetyMode.getOrElse(if legacyBypass.getOrElse(false) then "auto-all" else "confirm-edits")
@@ -206,6 +231,7 @@ object SessionMeta:
         compactThresholdRatio,
         taskId,
         taskTitle,
+        sessionKind,
         pinned
       )
   }
