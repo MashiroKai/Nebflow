@@ -251,8 +251,12 @@ class ScheduleActionsSpec extends CatsEffectSuite:
   test("tool creation preserves legacy behavior by dropping an invalid repeat"):
     for
       _ <- reset()
-      result <- IO(callTool(Json.obj("content" -> "task".asJson, "triggerAt" -> future.asJson,
-        "repeat" -> "invalid-repeat".asJson), mkCtx(taskStore)))
+      result <- IO(
+        callTool(
+          Json.obj("content" -> "task".asJson, "triggerAt" -> future.asJson, "repeat" -> "invalid-repeat".asJson),
+          mkCtx(taskStore)
+        )
+      )
       rows <- taskStore.getAllPendingTasks
     yield
       assert(result.isRight, result.toString)

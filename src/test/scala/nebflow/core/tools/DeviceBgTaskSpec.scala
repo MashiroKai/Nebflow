@@ -3,9 +3,8 @@ package nebflow.core.tools
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
-import io.circe.Json
-import io.circe.JsonObject
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.FunSuite
 
 import scala.concurrent.duration.*

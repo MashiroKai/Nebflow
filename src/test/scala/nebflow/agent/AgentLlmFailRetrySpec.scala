@@ -3,10 +3,9 @@ package nebflow.agent
 import munit.FunSuite
 import nebflow.actor.{AgentState, AgentStatus, ToolPipelineError, llmFailRetries, withLlmFailRetries}
 import nebflow.llm.{Fallback, TurnBudgetExceeded}
-import nebflow.shared.FallbackExhaustedError
-import nebflow.shared.*
-import nebflow.shared.FailoverReason.*
 import nebflow.shared.ErrorPermanence.*
+import nebflow.shared.FailoverReason.*
+import nebflow.shared.{FallbackExhaustedError, *}
 
 /**
  * Verifies the graceful-failure state machinery (83d7de45) plus the token

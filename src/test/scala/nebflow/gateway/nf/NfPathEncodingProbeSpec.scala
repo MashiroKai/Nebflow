@@ -1,13 +1,12 @@
 package nebflow.gateway.nf
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
 import com.comcast.ip4s.*
 import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 import org.http4s.HttpRoutes
 import org.http4s.dsl.io.*
 import org.http4s.ember.server.EmberServerBuilder
@@ -18,6 +17,7 @@ import java.net.http.{HttpClient, HttpRequest, HttpResponse}
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 import java.util.Base64
+
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "change": "stand-plugins-windows-install",
+  "mappings": [
+    {"requirement": "PLUGIN-SELFSERVE-REQ-003", "scenario": "PLUGIN-SELFSERVE-SCN-006", "implementation": ["tools/stand-plugins"], "tests": [{"path": "tests/stand_plugins_cli_test.py", "name": "test_list_json_shape"}, {"path": "tests/stand_plugins_install_test.py", "name": "test_dry_run_no_writes"}]},
+    {"requirement": "PLUGIN-SELFSERVE-REQ-003", "scenario": "PLUGIN-SELFSERVE-SCN-007", "implementation": ["tools/stand-plugins"], "tests": [{"path": "tests/stand_plugins_install_test.py", "name": "test_dry_run_names_the_swap_mechanism_and_writes_nothing"}, {"path": "tests/stand_plugins_install_test.py", "name": "test_upgrade_and_rollback_report_mechanism_and_audit"}]},
+    {"requirement": "PLUGIN-SELFSERVE-REQ-003", "scenario": "PLUGIN-SELFSERVE-SCN-008", "implementation": ["tools/stand-plugins"], "tests": [{"path": "tests/stand_plugins_install_test.py", "name": "test_open_handle_in_destination_refuses_before_any_visible_change"}]},
+    {"requirement": "PLUGIN-SELFSERVE-REQ-003", "scenario": "PLUGIN-SELFSERVE-SCN-009", "implementation": ["tools/stand-plugins"], "tests": [{"path": "tests/stand_plugins_install_test.py", "name": "test_held_writer_lock_refuses_a_second_writer"}]},
+    {"requirement": "PLUGIN-SELFSERVE-REQ-003", "scenario": "PLUGIN-SELFSERVE-SCN-010", "implementation": ["tools/stand-plugins"], "tests": [{"path": "tests/stand_plugins_install_test.py", "name": "test_second_rename_failure_restores_the_previous_tree"}]},
+    {"requirement": "PLUGIN-SELFSERVE-REQ-003", "scenario": "PLUGIN-SELFSERVE-SCN-011", "implementation": ["tools/stand-plugins"], "tests": [{"path": "tests/stand_plugins_install_test.py", "name": "test_double_failure_preserves_previous_tree_as_evidence"}]}
+  ]
+}

@@ -116,7 +116,15 @@ object ProjectRuntimeRegistry:
           case None =>
             mount(pd, system, resources, wsSend, rootSessionId, skipStaleReap = skipStaleReap)
               .as(n + 1)
-              .handleErrorWith(e => logger.warn(s"Project '${pd.name}' mount skipped: ${e.getMessage}") *> IO.pure(n))
+              .handleErrorWith(e =>
+                logger.warn(s"Project '${pd.name}' mount skipped: ${e.getMessage}") *>
+                  // fix3616（设备项目启动挂载竞态）：仅「设备离线/未知」（可自愈原因，
+                  // DeviceOfflineRefusal 类型标记）登记待补挂——设备上线事件触发与
+                  // remount 同一挂载面的自动补挂（见 DeferredDeviceMounts）。其余失败
+                  // （工作区不存在等不可自愈原因）零登记，#46 fail-soft 现状逐字节。
+                  DeferredDeviceMounts.onMountRefused(pd, e) *>
+                  IO.pure(n)
+              )
         }
       }
     }
@@ -1219,7 +1227,7 @@ object ProjectActor:
       event match
         // 刀一等待态计时消息：本 actor 不接（恒等行为）。
         case _: AgentEvent.BgCompletionCapTick => IO.pure(Behaviors.ignore)
-        case AgentEvent.Completed(_, messages) =>
+        case AgentEvent.Completed(_, messages, _) =>
           // 原子裁决（Q3-a 扩展，2026-09-11 收件规则批）：本 turn 消费了几件 =
           // 会话历史里带注入来源标签（task/dispatch）的消息**增量**——mid-turn 直投
           // 落地后一个 Completed 可能不等于一件（Q3-a 的 tools-complete 整队合批

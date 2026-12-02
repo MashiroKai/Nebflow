@@ -571,8 +571,29 @@ object DeviceDelegate:
           ),
           s"device-delegate-result-$spawnId"
         )
+      // 项目绑定批（2026-11-29）：**设备侧**的 delegate 坐在该设备的项目根上，构造本机
+      // 绑定（deviceId = self）——工具路由门据它满足 fleet 强制、Bash 默认 cwd = 项目根、
+      // 环境提示取本机真实值。项目根不可用 = 显式失败（不回退宿主，也不「先跑再说」）。
+      binding <- nebflow.shared.project.ProjectBinding
+        .local(
+          projectName,
+          selfId,
+          workspace,
+          nebflow.shared.project.TargetEnvironment(
+            deviceName = selfId,
+            platform = sys.props.getOrElse("os.name", ""),
+            os = s"${sys.props.getOrElse("os.name", "")} ${sys.props.getOrElse("os.version", "")}".trim,
+            shell = "bash"
+          )
+        )
+        .fold(
+          err => IO.raiseError[nebflow.shared.project.ProjectBinding](new IllegalStateException(err.render)),
+          b => IO.pure(b)
+        )
+      environmentLine = nebflow.shared.project.ProjectBinding.renderEnvironmentLine(binding)
       brief =
-        s"""[workspace] $workspace (file tools need absolute paths; Bash cwd is not guaranteed)
+        s"""[workspace] $workspace (file tools need absolute paths; Bash starts there and follows a foreground `cd`)
+$environmentLine
 [device-delegate] dispatched by host '$fromDeviceName' ($fromDeviceId) for project '$projectName'${taskId
             .map(t => s" (host task #$t)")
             .getOrElse("")} — your session id here is the spawn's local record; report scope: this device only.
@@ -616,7 +637,9 @@ $task"""
         parentSessionId = Some(parentSessionId),
         rootSessionId = rootSessionId,
         // origin 标记（验收 #2）：对端 DelegateRegistry 记 delegated-by:<host>。
-        delegatedBy = Some(fromDeviceId)
+        delegatedBy = Some(fromDeviceId),
+        // 项目绑定批（2026-11-29）：设备侧绑定随会话透传（工具路由门/默认 cwd/环境行）。
+        projectBinding = Some(binding)
       )
     yield spawned.fold(e => Left(e.message), t => Right(t._1))
     end for

@@ -165,27 +165,29 @@ X-GNOME-Autostart-enabled=true
   end renderDesktopEntry
 
   /**
-   * Render the Windows `schtasks /tr` command string (pure).
+   * Render the Windows scheduled-task ACTION (pure): `(Command, Arguments)`.
    *
-   * 契约 §8.2 只写了「`enableWindows` 的 `schtasks /tr` cmd 同步追加」——今日该 cmd 是私有分支里的
-   * 内联字符串，无法作纯函数断言。本函数把它提出来：`enableWindows` 改为调用它（行为不变），
-   * 平台不可用侧（本机 macOS）也能用纯渲染断言 V6 的 `--home <账号根>` 形态。
-   * `None` ⇒ **逐字节**等于今日内联串（A12 后半）。
+   * 自启 rc=1 事故批（2026-12-02，`\NebflowAutoStart` 登录自启失败 4h20m）：
+   * 旧形经 powershell 包装 `-Command ""<带空格 java 路径>" …"`——powershell.exe
+   * 对 -Command 的去引号规则把内层引号吃掉后 `C:\Program Files\…` 按空格裂开 ⇒
+   * CommandNotFoundException ⇒ exit 1，java 从未执行（stand.log／daemon.out 零行、
+   * 端口静默；真实计划任务复现 LastTaskResult=1，call 运算符修形 LastTaskResult=0，
+   * 证据 `.stand/tmp/apply-fixes/evidence/repro-*.txt`）。本批起**去掉 powershell
+   * 包装层**：任务动作直启 java（Command=javaBin 全路径，Arguments=纯参数串），
+   * XML 文本节点逐字面保存引号（`/tr` 剥引号的 2026-11-21 缺陷④不回归——本面
+   * 仍走 `schtasks /create /xml`），少一层进程、少一层解析、少一层失败面。
    */
-  def renderWindowsTaskCmd(
+  def renderWindowsTaskAction(
     javaBin: String,
     jarPath: String,
     accountHome: Option[os.Path] = None,
     port: Option[Int] = None
-  ): String =
-    val base =
-      s""""$javaBin" --add-opens java.base/java.lang=ALL-UNNAMED -jar "$jarPath" start --no-browser"""
-    val withHome = accountHome match
-      case None => base
-      case Some(home) => base + " --home \"" + home.toString + "\""
-    port match
-      case None => withHome
-      case Some(p) => withHome + s" --port $p"
+  ): (String, String) =
+    val arguments =
+      s"""--add-opens java.base/java.lang=ALL-UNNAMED -jar "$jarPath" start --no-browser""" +
+        accountHome.map(h => s""" --home "${h.toString}"""").getOrElse("") +
+        port.map(p => s" --port $p").getOrElse("")
+    (javaBin, arguments)
 
   private def xmlEscape(s: String): String =
     s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
@@ -220,9 +222,11 @@ X-GNOME-Autostart-enabled=true
    */
   private def autostartHome: Option[os.Path] = Some(PathUtil.machineRoot)
 
-  /** 端口：与 CLI `GatewayClient.readPort` / 网关 `GatewayConfig` 同一**单一实现**
+  /**
+   * 端口：与 CLI `GatewayClient.readPort` / 网关 `GatewayConfig` 同一**单一实现**
    *  `InstanceScope.decide`（不另抄一份判定链）。隔离根拿不到合法端口（Refused）⇒
-   *  `None`，命令里就不写 `--port`，由引擎自己按同一链再判一次（绝不猜缺省口）。 */
+   *  `None`，命令里就不写 `--port`，由引擎自己按同一链再判一次（绝不猜缺省口）。
+   */
   private def autostartPort: Option[Int] =
     nebflow.shared.InstanceScope.decide(
       nebflow.shared.InstanceScope.PortInputs(
@@ -243,6 +247,43 @@ X-GNOME-Autostart-enabled=true
 
   def launchAgentPlist: os.Path =
     os.home / "Library" / "LaunchAgents" / s"${RestartHelper.LaunchAgentLabel}.plist"
+
+  // ── boot 对账改写权闸门（宿主保护第一期②补丁；12-02 实机事故驱动）────────
+  //
+  // 事故：演练隔离实例（guard-iso-home/39152）boot 时跑对账，见产品任务
+  // \NebflowAutoStart「登记 2026.11.30.4 ≠ 在役 2026.11.28-beta.1」high——那对
+  // 「登记/在役」差是**生产实例与演练 jar 之间**的差，与本演练实例无关；旧对账
+  // 不问归属直接 enable()，把产品任务改写成演练 home/port 并连带装了 \NebflowGuard
+  // （生产登记被劫持，靠演练前基线 XML 原样还原）。根因：改写权缺「这任务是我的吗」
+  // 闸门。规则：登记的 --home/--port 与本进程将要写出的 (autostartHome, autostartPort)
+  // 同实例才允许自动重登记；解析不出或不同 ⇒ 只告警不改写（改写权归该实例或人工）。
+
+  /** Windows 路径同实例比较：大小写不敏感 + 尾分隔符不敏感（登记面与机器根的组合两处来源）。 */
+  private[core] def sameHome(a: String, b: String): Boolean =
+    def norm(s: String) = s.trim.stripSuffix("\\").stripSuffix("/")
+    norm(a).equalsIgnoreCase(norm(b))
+
+  /** 纯判定：登记 (home, port) 是否归属 (ownHome, ownPort)。任一解析不出 ⇒ 不归属。 */
+  private[core] def ownsRegistration(
+    regHome: Option[String],
+    regPort: Option[Int],
+    ownHome: Option[os.Path],
+    ownPort: Option[Int]
+  ): Boolean =
+    (regHome, regPort, ownHome, ownPort) match
+      case (Some(rh), Some(rp), Some(oh), Some(op)) => sameHome(rh, oh.toString) && rp == op
+      case _                                        => false
+
+  /**
+   * 活查询版闸门（boot 对账专用；一次 schtasks 只读 + 本进程身份）。
+   * 查询失败/任务缺失 ⇒ false（不动手，对账只告警）。
+   */
+  def bootReconcileOwnsRegistration(): Boolean =
+    AutoStartAudit.productTaskSnapshot match
+      case None       => false
+      case Some(snap) =>
+        val (regHome, regPort) = AutoStartAudit.extractHomePort(snap.arguments)
+        ownsRegistration(regHome, regPort, autostartHome, autostartPort)
 
   def linuxAutostartFile: os.Path = os.home / ".config" / "autostart" / "nebflow.desktop"
 
@@ -333,7 +374,23 @@ X-GNOME-Autostart-enabled=true
     val javaBin = RestartHelper.resolveJavaBin()
     val dir = logsDir
     if !os.exists(dir) then os.makeDir.all(dir)
-    val cmd = renderWindowsTaskCmd(javaBin, jar, autostartHome, autostartPort)
+    // 拉起入口去版本化（宿主保护第一期②）：优先 launcher 形态——**直启 .cmd**：
+    // Command=launcher 全路径（XML 文本节点存参，空格路径天然安全）、Arguments=纯
+    // 参数串——与 feat/base 事故批 #5 直启哲学同构（零 shell、零 powershell 包装；
+    // 12-02 02:53 包装引号裂路径事故整层除名）。实机验证：Task Scheduler 直启 .cmd
+    // rc=0 引擎起 health=200（GuardLauncherDirectTest，2026-12-02）。launcher 解析
+    // 不出（dev/sbt 形态等）回退 jar 形态（直启 java；自检面 stand autostart audit
+    // 会照出「版本化登记」提示重登记）。
+    val launcherOpt = RestartHelper.resolveLauncher(sys.env, PathUtil.machineRoot.toString, isWindows = true)
+    val (actionCmd, actionArgs, formNote) = launcherOpt match
+      case Some(l) =>
+        val args = "start --no-browser" +
+          autostartHome.map(h => s""" --home "${h.toString}"""").getOrElse("") +
+          autostartPort.map(p => s" --port $p").getOrElse("")
+        (l, args, "launcher form (winsort picks newest jar)")
+      case None =>
+        val (c, a) = renderWindowsTaskAction(javaBin, jar, autostartHome, autostartPort)
+        (c, a, "jar form (launcher not found — version-bound)")
     // `/tr` 是**纯字符串**接口：命令行里给再多引号，schtasks 解析 /tr 时会剥掉一层，
     // 于是含空格的 java 路径（%ProgramFiles%\Eclipse Adoptium\…\java.exe —— 本机
     // Windows 的默认装法）被按空白切开 ⇒ 任务建不出来（实测 exit -2147467259 /
@@ -341,10 +398,11 @@ X-GNOME-Autostart-enabled=true
     // 同一根因改走 XML（DetachedApply.registerWindows 注释逐字写明「会剥掉内层引号
     // （带空格路径即碎）」），这里复用同一手法：XML 逐字面存参 + 显式关断电池闸。
     val xmlPath = dir / s"${RestartHelper.WinTaskName}.xml"
-    val writeXml = try
-      writeWindowsTaskXml(xmlPath, renderWindowsTaskXml(cmd))
-      Right(())
-    catch case e: Exception => Left(Option(e.getMessage).getOrElse(e.toString))
+    val writeXml =
+      try
+        writeWindowsTaskXml(xmlPath, renderWindowsTaskXml(actionCmd, actionArgs))
+        Right(())
+      catch case e: Exception => Left(Option(e.getMessage).getOrElse(e.toString))
     writeXml match
       case Left(err) => OpResult(ok = false, s"Failed to write task XML (${xmlPath}): $err")
       case Right(_) =>
@@ -352,27 +410,63 @@ X-GNOME-Autostart-enabled=true
           Seq("schtasks", "/create", "/tn", RestartHelper.WinTaskName, "/xml", xmlPath.toString, "/f")
         val exitCode = createCmd.!
         if exitCode == 0 then
+          // 守护默认在岗（方案稿 4.2）：登录自启 enable 的同时安装守护任务
+          // （guard.enabled=false 可关）。守护失败不连坐登记本身（detail 如实带出）。
+          val guardLine = installGuardIfEnabled(launcherOpt, jar)
           OpResult(
             ok = true,
             "Auto-start enabled (Windows Scheduled Task)",
             List(
               s"  Task: ${RestartHelper.WinTaskName}",
+              s"  Form: $formNote",
               s"  ${nebflow.shared.Branding.productName} will start automatically on login."
-            )
+            ) ++ guardLine
           )
         else OpResult(ok = false, s"Failed to create scheduled task (exit code: $exitCode)")
 
   end enableWindows
 
   /**
+   * 守护安装腿（宿主保护第一期②）：launcher 在场且 `guard.enabled` 未关 ⇒ 写脚本 +
+   * 登记非提权巡检任务（NebflowGuard）。返回追加进 OpResult.detail 的行。
+   */
+  private def installGuardIfEnabled(launcherOpt: Option[String], jar: String): List[String] =
+    val cfg = nebflow.shared.Config.readConfigJson()
+    if !GuardPlan.guardEnabledFromConfig(cfg) then
+      List("  Guard: disabled by config (guard.enabled=false) — no watchdog task installed")
+    else
+      launcherOpt match
+        case None =>
+          List(
+            "  Guard: NOT installed (launcher not found — the guard pulls up via the launcher; resolve it first)"
+          )
+        case Some(launcher) =>
+          // 端口解析不出（隔离根 Refused 等）⇒ 守护无从探活，宁可缺位也不装一个
+          // 探错口的守护（失败如实带出，不连坐登录自启登记本身）。
+          autostartPort match
+            case None =>
+              List("  Guard: NOT installed (this root has no resolvable port — register from a packaged, port-resolvable instance)")
+            case Some(port) =>
+              GuardPlan.guardScriptFromClasspath() match
+                case Left(err) => List(s"  Guard: NOT installed (script resource error: $err)")
+                case Right(script) =>
+                  val installDir = os.Path(launcher) / os.up
+                  GuardPlan.install(script, installDir, autostartHome.getOrElse(PathUtil.machineRoot), port, launcher) match
+                    case Right(line) => List(s"  Guard: $line")
+                    case Left(err)   => List(s"  Guard: NOT installed ($err)")
+
+  end installGuardIfEnabled
+
+  /**
    * 计划任务 XML（`schtasks /create /xml`）—— 唯一能**逐字面**保存带空格命令行的
    * Windows 面（`/tr` 会剥引号）。UTF-16LE + BOM：schtasks 只认它自己写出的 LE 形态，
    * Java 的 `UTF_16` 默认 BE BOM ⇒ 直接判 malformed（同 DetachedApply 的实测结论）。
    *
-   * 纯函数、平台无关 ⇒ 本机（macOS）也能直测 `/tr` 面最易碎的那一段。
+   * 自启 rc=1 事故批（2026-12-02）：动作改为直启 java（见 [[renderWindowsTaskAction]]），
+   * 本渲染只做「(Command, Arguments) → XML 文本节点」的逐字面保存，不再包 powershell。
+   * 纯函数、平台无关 ⇒ 本机（macOS）也能直测动作面最易碎的那一段。
    */
-  def renderWindowsTaskXml(cmd: String, psFull: String = AutoStartService.defaultPowershell): String =
-    val args = ("-NoProfile -ExecutionPolicy Bypass -Command \"" + xmlEscape(cmd) + "\"")
+  def renderWindowsTaskXml(command: String, arguments: String): String =
     s"""<?xml version="1.0" encoding="UTF-16"?>
        |<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
        |  <Principals>
@@ -393,17 +487,12 @@ X-GNOME-Autostart-enabled=true
        |  </Triggers>
        |  <Actions Context="Author">
        |    <Exec>
-       |      <Command>${xmlEscape(psFull)}</Command>
-       |      <Arguments>$args</Arguments>
+       |      <Command>${xmlEscape(command)}</Command>
+       |      <Arguments>${xmlEscape(arguments)}</Arguments>
        |    </Exec>
        |  </Actions>
        |</Task>
        |""".stripMargin
-
-  /** PowerShell 全路径（任务计划服务上下文里裸 `powershell.exe` 解析不到 ⇒ 0x80070002 假成功）。 */
-  private def defaultPowershell: String =
-    val root = sys.env.get("SystemRoot").orElse(sys.env.get("SYSTEMROOT")).getOrElse("C:\\Windows")
-    s"$root\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
 
   /** 跑步点：XML 文件落位（UTF-16LE + BOM）。 */
   private def writeWindowsTaskXml(path: os.Path, xml: String): Unit =
@@ -411,11 +500,21 @@ X-GNOME-Autostart-enabled=true
     os.write.over(path, Array(0xff.toByte, 0xfe.toByte) ++ le, createFolders = true)
 
   private def disableWindows(): OpResult =
+    // 守护与登录自启同装同卸（宿主保护第一期②）：disable 一并卸守护任务（幂等，
+    // 任务不存在也算成功；失败只进 detail 不连坐主登记的卸载）。
+    val guardRemoved =
+      try GuardPlan.uninstall()
+      catch case _: Exception => false
     val deleteCmd = Seq("schtasks", "/delete", "/tn", RestartHelper.WinTaskName, "/f")
     val exitCode =
       try deleteCmd.!
       catch case _: Exception => 1
-    if exitCode == 0 then OpResult(ok = true, "Auto-start disabled (scheduled task removed)")
+    if exitCode == 0 then
+      OpResult(
+        ok = true,
+        "Auto-start disabled (scheduled task removed)",
+        List(if guardRemoved then "  Guard task removed" else "  Guard task was not registered (or removal failed)")
+      )
     else OpResult(ok = true, "Auto-start was not enabled")
 
   private def checkWindowsTask(): Boolean =

@@ -227,17 +227,29 @@ object CliRouter:
       if arg.startsWith("--") then
         val name = arg.stripPrefix("--")
         if !paramNames.contains(name) then unknown = Some(arg)
-        else if i + 1 < args.length && !args(i + 1).startsWith("-") then
-          named(name) = args(i + 1)
-          i += 2
         else
-          named(name) = "true"
-          i += 1
+          // isFlag 参数永不取值（2026-12-01 recall 批框架缺陷修复）：旗标后随
+          // 位置数据（`stand recall --readonly "词"`）旧解析会把数据吞成旗标的
+          // 值、位置面变空——旗标语义 = 布尔，取值仅属值参。
+          val isFlag = params.find(_.name == name).exists(_.isFlag)
+          if isFlag then
+            named(name) = "true"
+            i += 1
+          else if i + 1 < args.length && !args(i + 1).startsWith("-") then
+            named(name) = args(i + 1)
+            i += 2
+          else
+            named(name) = "true"
+            i += 1
       else if arg.startsWith("-") && arg.length == 2 then
         val shortKey = arg.substring(1)
         shortMap.get(shortKey) match
           case Some(longName) =>
-            if i + 1 < args.length && !args(i + 1).startsWith("-") then
+            val isFlag = params.find(_.name == longName).exists(_.isFlag)
+            if isFlag then
+              named(longName) = "true"
+              i += 1
+            else if i + 1 < args.length && !args(i + 1).startsWith("-") then
               named(longName) = args(i + 1)
               i += 2
             else
@@ -308,11 +320,23 @@ object CliRouter:
       // phase 2 daemon 批（2026-10-10）：restart 的 stop 段必须在「网关在」时执行、
       // start 段不依赖 ctx.client —— offline 归类正确（不归类则网关不在时
       // executeSubcommand 先建 GatewayClient 报错退出，stop 段永远跑不到）。
-      "restart"
+      "restart",
+      // 工具 CLI 原生化批（作者令 2026-12-01）：`recall` 是纯本机面（进程内
+      // SQLite 检索/建库，零网关零外部脚本）——help 离线组与免网关分发的同款
+      // 判据（health/logs/secrets 族）。
+      "recall",
+      // 宿主保护第一期（heap-cap 支，2026-12-02）：`jvm-args` 是纯本机读面
+      // （JvmHeapPlan 解析链 + 本进程参数，零网关）——离线归类同 recall 判据；
+      // 网关不在时恰恰更该可用（配置坏/起不来的场景要先看堆面）。
+      "jvm-args"
     )
 
   private val OfflineSubcommands: Set[(String, String)] = Set(
     ("skill", "audit"),
+    // 自启自检面（宿主保护第一期 2026-12-02）：`autostart audit` 是纯读对账
+    // （schtasks/PowerShell 只查 + 本机文件读），零写零启停——网关不在时恰恰
+    // 更该可用（「蓝屏后回旧包」的场景引擎多半已经不在跑）。同一 T10 判据。
+    ("autostart", "audit"),
     // 只读、纯本机，不经网关：配置校验尤其必须在「网关起不来」时可用，否则
     // 配置坏掉的场景下校验器本身就不可达。沿用 T10 的同一分类机制（见
     // isOfflineCmd 注释），不新造第二套「可离线子命令」判据。

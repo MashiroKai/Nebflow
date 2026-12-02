@@ -11,6 +11,7 @@ import sttp.capabilities.fs2.Fs2Streams
 import sttp.client4.{GenericRequest, Response, StreamBackend}
 
 import java.util.concurrent.ConcurrentLinkedQueue
+
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 
@@ -294,5 +295,30 @@ class AnthropicCompatSpec extends CatsEffectSuite:
     val chunks = mk(be).sendMessageStream(params(historyWithoutThinking)).compile.toList.unsafeRunSync()
     assertEquals(chunks.collect { case StreamChunk.ThinkingDelta(t) => t }.mkString(""), "pondering")
     assertEquals(chunks.collect { case StreamChunk.TextDelta(t) => t }.mkString(""), "answer")
+  }
+
+  test("D1: sends x-session-id header and metadata.user_id alongside metadata.session_id") {
+    val be = nonStream()
+    be.enqueueJson(200, """{"content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":1,"output_tokens":1}}""")
+    val rawSid = "delegate-nebflow-88c4d96a"
+    val expectedUuid = SessionIdWire.normalize(Some(rawSid)).get
+    val p = SendMessageParams(
+      messages = List(Message(MessageRole.User, Left("hi"))),
+      model = "claude-sonnet-4-5",
+      sessionId = Some(rawSid),
+      agentId = Some("agent-1")
+    )
+    mk(be).sendMessage(p).unsafeRunSync()
+    val hdrs = be.headers.poll().toMap
+    assertEquals(hdrs.get("x-session-id"), Some(expectedUuid))
+    val bodyJson = io.circe.parser.parse(be.bodies.poll()).toOption.get.hcursor
+    val meta = bodyJson.downField("metadata")
+    assertEquals(meta.get[String]("session_id").toOption, Some(rawSid))
+    assertEquals(meta.get[String]("agent_id").toOption, Some("agent-1"))
+    val userIdStr = meta.get[String]("user_id").toOption.get
+    val userIdJson = io.circe.parser.parse(userIdStr).toOption.get.hcursor
+    assertEquals(userIdJson.get[String]("session_id").toOption, Some(expectedUuid))
+    assertEquals(userIdJson.get[String]("account_uuid").toOption, Some(""))
+    assert(userIdJson.get[String]("device_id").toOption.exists(_.nonEmpty))
   }
 end AnthropicCompatSpec

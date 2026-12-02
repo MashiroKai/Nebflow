@@ -5,8 +5,8 @@ import cats.syntax.all.*
 import io.circe.JsonObject
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.core.{FileChangeLedger, FileChangeType}
 import nebflow.core.project.{CompletionGate, FileChangeReport}
+import nebflow.core.{FileChangeLedger, FileChangeType}
 
 import java.nio.charset.StandardCharsets
 

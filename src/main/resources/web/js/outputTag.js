@@ -127,12 +127,30 @@ export function displayOutputText(text) {
   return (doc.body.textContent || '').trim();
 }
 
+/** Post-face emptiness (footer-leak 二批 2026-12-01, 作者 16:11「没有report块包裹的
+ *  消息，也输出了footer」): true when the RENDERED face carries no visible content —
+ *  an empty/whitespace-only `<report>` pair, or a body whose only blocks were
+ *  folded/removed process nodes (details.nf-human-details). Non-text visuals
+ *  (img/svg/table/mermaid…) still count as content. Pure predicate over the
+ *  post-face DOM — self-contained spec: scripts/tests/chat-empty-output-footer.test.mjs. */
+export function isOutputFaceEmpty(el) {
+  if (!el) return true;
+  if ((el.textContent || '').trim()) return false;
+  return !el.querySelector('img,video,audio,iframe,canvas,svg,hr,table,.mermaid');
+}
+
 /** Normal-face render: tags invisible, only the wrapped content visible.
  *  Returns false when the text has no balanced pair (caller renders the full
  *  text as before — the legacy fallback). On match the bubble is stamped
  *  `data-nf-output="1"` + `bubble._nfOutputFull = fullText` for the expand
  *  face, and the inner content is rendered into it. An EMPTY pair renders as an
- *  empty (hidden) bubble — the block is complete, it just carries no text. */
+ *  empty (hidden) bubble — the block is complete, it just carries no text.
+ *  footer-leak 二批：盖面（含过程块移除）后可见内容为零 ⇒ 另盖
+ *  `data-nf-empty-output="1"`，chat.css 据此整行收起（同 .row-empty-final 口径：
+ *  不渲染 footer、不留空行与游离时间戳；DOM 保留，turnGroup 仍读
+ *  terminal/nfPhrase/data-ts，角标照旧）。五条渲染腿（live chat.js:919 / 同步回放
+ *  persistence.js:775 / 延迟升级 persistence.js 两处 / applyReplayFace）全走本函数，
+ *  戳是单点。面重算时非空 ⇒ 摘戳（同一气泡回合边界二次 finish 不残留旧戳）。 */
 export function applyOutputFace(bubble, fullText, mainChat = false) {
   const inner = extractOutputInner(fullText);
   if (inner === null) return false;
@@ -141,6 +159,8 @@ export function applyOutputFace(bubble, fullText, mainChat = false) {
   setHtmlTree(bubble, inner.trim() ? window.renderMarkdown(inner) : '');
   // 主会话不再提供过程抽屉；保留 human 卡片并移除其框外过程。
   if (mainChat || bubble.closest('#chat')) bubble.querySelectorAll('details.nf-human-details').forEach(el => el.remove());
+  if (isOutputFaceEmpty(bubble)) bubble.dataset.nfEmptyOutput = '1';
+  else delete bubble.dataset.nfEmptyOutput;
   bubble.hidden = !inner.trim();
   return true;
 }

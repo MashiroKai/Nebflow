@@ -4,9 +4,9 @@ import cats.effect.unsafe.implicits.global
 import io.circe.Json
 import io.circe.syntax.*
 import munit.FunSuite
+import nebflow.core.plugin.PluginDistributionTrust.PublisherClass
+import nebflow.core.plugin.PluginSourceLedger.{Kind, Via}
 import nebflow.shared.PathUtil
-import PluginDistributionTrust.PublisherClass
-import PluginSourceLedger.{Kind, Via}
 
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets.UTF_8

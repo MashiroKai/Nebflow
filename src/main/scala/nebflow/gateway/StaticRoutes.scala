@@ -113,8 +113,7 @@ object StaticRoutes:
         if !proc.waitFor(EnsureTimeoutSec, java.util.concurrent.TimeUnit.SECONDS) then
           proc.destroyForcibly()
           false
-        else
-          proc.exitValue == 0
+        else proc.exitValue == 0
     catch case _: Throwable => false
   end ensureDist
 

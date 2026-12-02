@@ -175,6 +175,16 @@ case class AgentRecord(
    */
   frozenReason: Option[String] = None,
   /**
+   * llm-silent-recovery 批（2026-12-02 作者设计令 00:43；设计差距表 #6 四元组）：
+   * 错误冻结的「第几次／退避等待／自何时」快照——enterErrorFrozen 写入，恢复
+   * （updateRegistryFrozenReason(None)）与唤醒归零；AgentControl list/status
+   * 的 freeze.wait 行数据源（作者令「agentcontrol 可以查就行」）。
+   */
+  errorFreezeRound: Int = 0,
+  errorFreezeResumeAt: Long = 0L,
+  errorFreezeSince: Long = 0L,
+
+  /**
    * Block 3 循环检测器观测镜像（supervision trio §D2-B）：当前 turn 的
    * 同参同败连续计数 / 非进展轮数——pipeToolExecutions 每轮随 touchRegistryActivity
    * 同步写入。AgentControl list 的 stuck? 列旁显示 loop×N（诊断「高活动零进展」）。
@@ -428,6 +438,12 @@ case class SessionContext(
    * 来源。None = 本机项目（现状零变化）。
    */
   sessionDeviceWorkspace: Option[String] = None,
+  /**
+   * **项目绑定**（delegate 项目绑定 + S1 Shell cwd 批，2026-11-29）：可信的
+   * 「项目 × 设备 × 该设备上的项目根」三元组，spawn 侧由 Delegate 派发腿构造，
+   * 默认 None = 无绑定（详见 `nebflow.shared.project.ProjectBinding`）。
+   */
+  projectBinding: Option[nebflow.shared.project.ProjectBinding] = None,
   /** Last experience extraction timestamp. */
   lastExperienceAt: Option[Long] = None,
   /**
@@ -931,6 +947,12 @@ object AgentState:
     sessionDevice: Option[String] = None,
     /** 会话默认设备 workspace（设备盘绝对路径，详见 SessionContext.sessionDeviceWorkspace）。 */
     sessionDeviceWorkspace: Option[String] = None,
+    /**
+     * **项目绑定**（delegate 项目绑定 + S1 Shell cwd 批，2026-11-29）：可信的
+     * 「项目 × 设备 × 该设备上的项目根」三元组，spawn 侧由 Delegate 派发腿构造，
+     * 默认 None = 无绑定（详见 SessionContext.projectBinding）。
+     */
+    projectBinding: Option[nebflow.shared.project.ProjectBinding] = None,
     /** 派发时刻钉定的模型链快照（provider-concurrency 批）。None = 不钉（既有行为零改动）。 */
     providerChainPin: Option[nebflow.llm.PinnedChain] = None,
     loopTurnKey: Long = 0L,
@@ -977,9 +999,16 @@ object AgentState:
         projectSession = projectSession,
         compactThresholdRatio = compactThresholdRatio,
         sessionDevice = sessionDevice,
-        sessionDeviceWorkspace = sessionDeviceWorkspace
+        sessionDeviceWorkspace = sessionDeviceWorkspace,
+        projectBinding = projectBinding
       ),
-      ExecutionContext(messages = messages, status = status, turnIdx = turnIdx, currentTurnId = 0L, interaction = interaction),
+      ExecutionContext(
+        messages = messages,
+        status = status,
+        turnIdx = turnIdx,
+        currentTurnId = 0L,
+        interaction = interaction
+      ),
       CompactionState(pendingCompaction, compactionFailures, 0L, latestUsage),
       Nil,
       None,
@@ -1114,6 +1143,12 @@ extension (s: AgentState)
    * 消费单点 = AgentCore → ToolContext.sessionCwd → BashTool.initialDir。
    */
   def sessionCwd: Option[String] = s.session.sessionCwd
+
+  /**
+   * **项目绑定**（delegate 项目绑定 + S1 批）：见 SessionContext.projectBinding。
+   * 消费单点 = AgentCore → ToolContext.projectBinding → 工具路由门/默认 cwd/brief 环境行。
+   */
+  def projectBinding: Option[nebflow.shared.project.ProjectBinding] = s.session.projectBinding
 
   /**
    * 项目会话信号（沙箱拆围栏批 S1/R8 解耦）：AGENTS.md 注入判据的来源，见

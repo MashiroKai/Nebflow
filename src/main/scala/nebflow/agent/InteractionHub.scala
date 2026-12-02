@@ -519,12 +519,29 @@ object InteractionHub:
         }
 
   /**
+   * 快照权威面覆盖的 kinds（permcard 批 2026-12-01，#3619）—— 与 `snapshotFrames`
+   * 的收集口径**同源单点**：快照帧集由谁构成，`covers` 就列谁。WebSocketRoutes 把它
+   * 随 `pendingAsksSnapshot` 信封的 `covers` 键下发；前端 askPending 据此区分
+   * 「权威已覆盖 Permission kind」（新引擎，缺席 = 槽位确实已收口 ⇒ 可补锁终态）
+   * 与「权威根本不快照 Permission」（旧引擎 ⇒ 前端对权限卡保持既有行为，不下
+   * 「已关闭」结论——升级不劣化线，作者续令 2026-12-01 09:02 第 3 条）。
+   */
+  val snapshotCovers: List[String] =
+    List("askUser", "mcpPermission", "askPermission")
+
+  /**
    * 快照帧构造（按 root 过滤可选 = None 即全局）。只读：不触碰槽位。
    *
    * 进快照的 kind：`AskUser`（既有口径，逐字不变）+ **`McpPermission`（P0-1 扩展，
    * 验收 A1-7）** —— MCP 审批卡必须跨浏览器刷新 / WS 重连存活（spec §2.4「重连重放」、
    * §6 #7 建议「纳入重放」、roadmap §2.2 A14「三章口径 = 纳入重放」）。
-   * 内置 `Permission` 卡**仍不进快照**（既有口径原文不变：权限卡走各自会话的历史/渲染链）。
+   * **`Permission`（permcard 批 2026-12-01，#3619）**：内置审批卡此前不进快照——
+   * 超时撤回（CloseRequest）只广播一帧，**错过该帧的端**（移动端后台挂起、WS 半开）
+   * DOM 里那张卡永远停在「可操作」，作者手机 07:26 仍见可点卡即此形态。权限卡进
+   * 快照后：① 重放/订阅腿按 id 重挂 + 前端同 id 去重（replayed/replaces 语义既有）；
+   * ② 全局快照成为前端「卡是否还挂着」的判定权威（askPending 权威集 + 快照清扫），
+   * 终态跨端、跨重载一致。重放帧 = byte-identical 首发帧 + replayed/replaces 标
+   * （下方既有逻辑），前端 askPermission 处理器新增的重放腿零语义分叉。
    */
   private[agent] def snapshotFrames(
     m: Map[String, PendingRequest],
@@ -533,7 +550,8 @@ object InteractionHub:
     m.toList
       .collect {
         case (rid, p)
-            if (p.kind == InteractionKind.AskUser || p.kind == InteractionKind.McpPermission) &&
+            if (p.kind == InteractionKind.AskUser || p.kind == InteractionKind.McpPermission ||
+              p.kind == InteractionKind.Permission) &&
               rootFilter.forall(_ == p.rootSessionId) =>
           (rid, p)
       }
@@ -1026,11 +1044,43 @@ object InteractionHub:
     ledger: Option[PendingAskLedger] = None,
     todoBridge: Option[nebflow.core.scheduler.AskTodoBridge] = None
   ): IO[Unit] =
+    // fix3618：槽位查无时的持久孤儿回收（幂等；台账查无 = 原 no-op）。
+    def closePersistedOrphan: IO[Unit] =
+      ledger.fold(IO.unit)(l =>
+        l.findOpen(requestId).flatMap {
+          case None => IO.unit
+          case Some(e) =>
+            l.withdraw(requestId, "hub", "caller-withdrew") *>
+              todoBridge.fold(IO.unit)(_.retire(requestId)) *>
+              rootWsSend.get.flatMap(sends =>
+                sends.toList.traverse_ { case (sid, ws) =>
+                  ws(
+                    Json.obj(
+                      "type" -> "askUserClosed".asJson,
+                      "sessionId" -> sid.asJson,
+                      "requestId" -> requestId.asJson,
+                      "sourceSession" -> e.sourceSession.asJson,
+                      "reason" -> "caller-withdrew".asJson
+                    )
+                  ).handleErrorWith(ex =>
+                    logger
+                      .warn(s"CloseRequest persisted-orphan broadcast failed: ${ex.getClass.getSimpleName}") *> IO.unit
+                  )
+                }
+              )
+        }
+      )
     pending.modify { m =>
       m.get(requestId) match
         case None =>
-          // 幂等：已答复/已回收/从未存在 —— no-op（不报错、不广播）。
-          (m, logger.debug("CloseRequest for unknown request (already answered or closed)"))
+          // 幂等：已答复/已回收/从未存在 —— 原语义 = 静默 no-op。
+          // fix3618 补一面：重启后内存槽位全灭，持久层（台账镜像 + db 开单行）可能
+          // 仍持有同 id 的未闭孤儿条目（D-8 重装卡的源头）——原 no-op 让它每次启动
+          // 重装成卡、根会话侧无任何回收口。现对「槽位查无 ∧ 台账有未闭条目」的 id
+          // 精确回收持久面：withdraw（文件删行 + db 闭单 caller-withdrew + 审计）
+          // + 待办销账 + 关卡帧广播（与 Some 分支同族形状，条目自带 root/source）。
+          // 台账查无 = 原样 no-op（幂等不放大）。
+          (m, logger.debug("CloseRequest for unknown request (already answered or closed)") *> closePersistedOrphan)
         case Some(p) =>
           (
             m - requestId,

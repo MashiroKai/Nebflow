@@ -1,0 +1,64 @@
+// panelHeader.js — 手机面板顶栏（悬浮胶囊形态）共享工厂（单源）。
+//
+// 作者令（2026-11-30 23:02 反馈 IMG_2117 + 23:47 指定标准参照 = 个人主页）：
+// 详情页标准顶栏 = 左 48 圆悬浮返回键 + 居中玻璃胶囊页名 + 右动作槽——此前
+// navController.buildSection 一处内联、收藏页又自建一套（.cfp-bar 朴素 ‹ +
+// 居中标题），「各页各画一套」没有闸能拦。本模块把顶栏 DOM 结构收成唯一落点：
+//   · navController.buildSection（全部 push 详情页）经本工厂挂顶栏；
+//   · canvasFavoritesPage（收藏页 overlay）经本工厂挂顶栏；
+//   · 单源闸 scripts/check-panel-header-single-source.mjs 钉死「DOM 构造只许
+//     在本文件」（className 赋值形态；注释与只读 query 不算）。
+// 样式（几何/玻璃材质）不在此处 —— 仍由 mobileLayer.css 的既有块承担
+// （.mobile-page-header / .mobile-back-btn / .mobile-panel-capsule /
+// .mobile-panel-actions，body.mobile-layer 作用域），本工厂只保证结构同源。
+//
+// 模块纪律：叶子模块（只 import i18n / utils；禁 import navController ——
+// navController 反向消费本工厂，静态互引会触发 check-circular）。
+import { t } from '../i18n.js';
+import { createIconsIn } from '../utils.js';
+
+/**
+ * 单颗返回键（单源构造原语）：页面壳顶栏与 navController 的注入返回钮
+ * （.mobile-back-injected，拆层移除）共用同一颗按钮的构造出口。
+ * @param {{ onBack?: () => void, extraClass?: string, dataset?: Record<string, string> }} [opts]
+ * @returns {HTMLButtonElement} .mobile-back-btn.g2-fab（chevron-left）
+ */
+export function buildPanelBackButton({ onBack, extraClass = '', dataset } = {}) {
+  const back = document.createElement('button');
+  back.type = 'button';
+  back.className = `mobile-back-btn g2-fab${extraClass ? ` ${extraClass}` : ''}`;
+  back.title = t('nav.back');
+  back.setAttribute('aria-label', t('nav.back'));
+  back.innerHTML = '<i data-lucide="chevron-left"></i>';
+  if (dataset) for (const [k, v] of Object.entries(dataset)) back.dataset[k] = v;
+  back.addEventListener('click', () => { if (onBack) onBack(); });
+  return back;
+}
+
+/**
+ * 构建面板页顶栏。
+ * @param {{ label?: string, onBack?: () => void, extraClass?: string }} [opts]
+ *   label：页名（空串 = 仅返回键的详情页顶栏，如 canvas 页详情）；
+ *   onBack：返回键回调（页面壳 = backOut()；收藏页 = 关页）；
+ *   extraClass：页面壳差档类（如 me 页的 sp-panel-header）。
+ * @returns {HTMLDivElement} .mobile-page-header 零高带（子件绝对悬浮）
+ */
+export function buildPanelPageHeader({ label = '', onBack, extraClass = '' } = {}) {
+  const head = document.createElement('div');
+  head.className = `mobile-page-header ds-chrome-band${extraClass ? ` ${extraClass}` : ''}`;
+
+  head.append(buildPanelBackButton({ onBack }));
+
+  if (label) {
+    // 居中胶囊页名 + 右动作槽（槽留空 = 预留位，几何由 CSS 承担）。
+    const capsule = document.createElement('div');
+    capsule.className = 'mobile-panel-capsule nf-glass';
+    capsule.textContent = label;
+    const actions = document.createElement('div');
+    actions.className = 'mobile-panel-actions';
+    head.append(capsule, actions);
+  }
+
+  if (typeof lucide !== 'undefined') createIconsIn(head);
+  return head;
+}

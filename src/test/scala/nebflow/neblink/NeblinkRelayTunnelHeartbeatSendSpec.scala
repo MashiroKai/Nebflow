@@ -1,22 +1,22 @@
 package nebflow.neblink
 
+import cats.effect.std.Dispatcher
+import cats.effect.{Deferred, IO}
+import cats.syntax.all.*
+import munit.CatsEffectSuite
 import nebflow.neblink.core.*
 import nebflow.neblink.portal.*
 import nebflow.neblink.relay.*
-
-import cats.effect.{Deferred, IO}
-import cats.effect.std.Dispatcher
-import cats.syntax.all.*
-import munit.CatsEffectSuite
 import nebflow.shared.PathUtil
 
-import java.net.{InetAddress, ServerSocket, Socket, URI}
 import java.net.http.{HttpClient, WebSocket}
+import java.net.{InetAddress, ServerSocket, Socket, URI}
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.Base64
-import java.util.concurrent.{CompletableFuture, ConcurrentLinkedQueue, TimeoutException, TimeUnit}
+import java.util.concurrent.{CompletableFuture, ConcurrentLinkedQueue, TimeUnit, TimeoutException}
+
 import scala.concurrent.duration.*
 
 /**

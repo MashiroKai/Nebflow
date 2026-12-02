@@ -1,7 +1,7 @@
 package nebflow.agent
 
 import munit.FunSuite
-import PromptSections.PromptContext
+import nebflow.agent.PromptSections.PromptContext
 
 /**
  * 轨道二 #5: identity-clause conditional section (order 395) — T1 flow

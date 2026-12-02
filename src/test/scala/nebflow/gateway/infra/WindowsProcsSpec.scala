@@ -1,8 +1,7 @@
 package nebflow.gateway.infra
 
-import nebflow.gateway.*
-
 import munit.FunSuite
+import nebflow.gateway.*
 
 /**
  * WindowsProcs — the Windows legs of the identity/stop faces (新设备首用批

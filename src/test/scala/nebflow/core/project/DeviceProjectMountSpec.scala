@@ -1,7 +1,6 @@
 package nebflow.core.project
 
-import cats.effect.IO
-import cats.effect.Ref
+import cats.effect.{IO, Ref}
 import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.actor.*
@@ -13,6 +12,7 @@ import nebflow.core.tools.RemoteExecutor
 import nebflow.shared.*
 
 import java.nio.file.Files
+
 import scala.concurrent.duration.*
 
 /**
@@ -74,6 +74,7 @@ class DeviceProjectMountSpec extends CatsEffectSuite:
     private[nebflow] def httpBackend: sttp.client4.SyncBackend = throw boom
     def relayTunnelOpt: Option[RelayTunnelPort] = None
     def presenceServiceOpt: Option[PresenceServicePort] = None
+    def syncIntervalSec: IO[Int] = IO.pure(45) // rosterflag 批 A1 端口成员：stub 与谓词无关，给中性窗口
   end rosterNeblink
 
   private def resourcesWith(neblink: Option[NeblinkServicePort]): AgentRuntimePort =
@@ -141,7 +142,8 @@ class DeviceProjectMountSpec extends CatsEffectSuite:
         projectSession: Boolean = false,
         compactThresholdRatio: Option[Double] = None,
         sessionDevice: Option[String] = None,
-        sessionDeviceWorkspace: Option[String] = None
+        sessionDeviceWorkspace: Option[String] = None,
+        projectBinding: Option[nebflow.shared.project.ProjectBinding] = None
       ): Behavior[AgentCommand] = throw boom
       def agentRegistry: Ref[IO, Map[String, AgentRecord]] = throw boom
       def processingSessionIds: IO[List[String]] = throw boom

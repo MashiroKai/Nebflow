@@ -1,9 +1,7 @@
 package nebflow.neblink
 
-import nebflow.neblink.relay.PresenceCandidateProbe
-
 import nebflow.neblink.core.NeblinkEndpoint
-
+import nebflow.neblink.relay.PresenceCandidateProbe
 import nebflow.shared.PeerInfo
 
 /**

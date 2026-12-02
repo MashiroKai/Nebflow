@@ -2,8 +2,8 @@ package nebflow.shared
 
 import io.circe.parser.decode
 import io.circe.syntax.*
-import nebflow.shared.given
 import munit.FunSuite
+import nebflow.shared.given
 
 /**
  * Verifies the Message.source injection-marker codec (任务 P):

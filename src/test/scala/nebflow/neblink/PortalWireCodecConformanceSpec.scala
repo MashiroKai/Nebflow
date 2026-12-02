@@ -1,21 +1,20 @@
 package nebflow.neblink
 
+import io.circe.parser.parse
+import io.circe.{HCursor, Json, JsonObject}
+import munit.FunSuite
 import nebflow.neblink.portal.*
 import nebflow.neblink.relay.*
-
-import io.circe.{HCursor, Json, JsonObject}
-import io.circe.parser.parse
-import munit.FunSuite
 
 import java.nio.charset.StandardCharsets.UTF_8
 import java.util.{Arrays, Base64}
 
 /**
- * Portal wire contract conformance — PRODUCTION codec face (v1.3 additive
+ * Portal wire contract conformance — PRODUCTION codec face (v1.4 additive
  * re-freeze; the assertion structure is the phase 3a design section 4.2 one).
  *
  * The test-side model spec (`PortalWireContractV1Spec`) and this spec run the
- * SAME frozen vector file (`src/test/resources/neblink/portal-wire-vectors-v1.3.json`,
+ * SAME frozen vector file (`src/test/resources/neblink/portal-wire-vectors-v1.4.json`,
  * byte-identical to the link-server copy) with the SAME assertion
  * structure — model face and production face cross-checked on identical
  * verdicts, which is exactly what the phase 0.5 criterion demands ("both
@@ -71,7 +70,7 @@ class PortalWireCodecConformanceSpec extends FunSuite:
   )
 
   private lazy val vectorsDoc: Json =
-    val res = "neblink/portal-wire-vectors-v1.3.json"
+    val res = "neblink/portal-wire-vectors-v1.4.json"
     val in = Option(getClass.getClassLoader.getResourceAsStream(res)).getOrElse(
       fail(s"classpath resource '$res' not found — frozen vector file missing from test classpath")
     )
@@ -129,12 +128,12 @@ class PortalWireCodecConformanceSpec extends FunSuite:
 
   // ────────────────────────── tests ──────────────────────────
 
-  test("production codec pins the frozen contract identity (contract file + version v1.3)"):
+  test("production codec pins the frozen contract identity (contract file + version v1.4)"):
     val c = vectorsDoc.hcursor
-    assertEquals(cursorString(c, "contract"), "portal-wire-contract-v1.3.md")
+    assertEquals(cursorString(c, "contract"), "portal-wire-contract-v1.4.md")
     assertEquals(
       cursorString(c, "version"),
-      "v1.3",
+      "v1.4",
       "any contract change must land as a re-freeze (v1.x) in both repos, not a silent vector edit"
     )
 
@@ -279,7 +278,7 @@ class PortalWireCodecConformanceSpec extends FunSuite:
 
   test("base64 payloads are padded RFC 4648 section 4 (data survives byte-exactly)"):
     val payload = Array[Byte](0, 1, 2, 3, 4) // 5 bytes → padded tail "=="
-    val frame = PortalWireCodec.BodyFrame("0a1b2c3d-4e5f-4678-9abc-def012345678", 0, more = false, payload)
+    val frame = PortalWireCodec.BodyFrame("0a1b2c3d-4e5f-4678-9abc-def012345678", 0, more = false, enc = None, payload)
     val encoded = PortalWireCodec.encode(frame)
     assert(encoded.contains("\"data\":\"AAECAwQ=\""))
     PortalWireCodec.decode(encoded).foreach {

@@ -87,8 +87,15 @@ object KernelCallSites:
   val HealthProbeAbsence: String =
     "health probe: byte-frozen single-token probe body; there is no cross-call shared system prefix to cache"
 
-  /** 选区解释腿（`SelectionExplain`；small-llm 调用点，单次解释、非会话式）。
-   *  前缀 = 解释指令常量整体入 system（稳定前缀可复用）；选区正文留在 user 消息。 */
+  /** 冷态预压缩腿「无稳定 system 前缀」的白名单理由（K2 登记项）。 */
+  val ColdPreCompactAbsence: String =
+    "cold pre-compact: one-off structured summary; the constant instruction rides in the message tail, " +
+      "there is no cross-call shared system prefix"
+
+  /**
+   * 选区解释腿（`SelectionExplain`；small-llm 调用点，单次解释、非会话式）。
+   *  前缀 = 解释指令常量整体入 system（稳定前缀可复用）；选区正文留在 user 消息。
+   */
   val SelectionExplain: Site = Site(
     id = "selection-explain",
     logName = "nebflow.llm.selection-explain",
@@ -97,10 +104,25 @@ object KernelCallSites:
       "Stable(SelectionExplainLeg.Instruction) — the constant explanation instruction; the selected passage stays in the user message"
   )
 
+  /**
+   * 冷态小 LLM 预压缩腿（`ColdPreCompaction`；cache-keepwarm 批 2026-11-28）——
+   * 单次结构化摘要，非会话式：输入 = 待压缩前缀 + 常量指令（在 messages 尾部在线
+   * 追加），没有跨调用共享的 system 前缀可复用，故声明 Absent。
+   */
+  val ColdPreCompact: Site = Site(
+    id = "cold-pre-compact",
+    logName = "nebflow.compact.cold-pre-compact",
+    logTag = "cold-pre-compact",
+    systemPrefix =
+      "Absent(ColdPreCompactAbsence) — one-off structured summary; the constant instruction rides in the message tail, " +
+        "there is no cross-call shared system prefix"
+  )
+
   /** 全部登记调用点。 */
-  val all: List[Site] = List(MainAgent, PluginAlloc, DelegateJudge, HealthProbe, SelectionExplain)
+  val all: List[Site] =
+    List(MainAgent, PluginAlloc, DelegateJudge, HealthProbe, SelectionExplain, ColdPreCompact)
 
   /** 白名单缺席理由全集（K2 闸的比对基准）。 */
-  val absenceReasons: List[String] = List(MainLegAbsence, HealthProbeAbsence)
+  val absenceReasons: List[String] = List(MainLegAbsence, HealthProbeAbsence, ColdPreCompactAbsence)
 
 end KernelCallSites

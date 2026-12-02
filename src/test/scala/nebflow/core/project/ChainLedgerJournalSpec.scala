@@ -168,7 +168,10 @@ class ChainLedgerJournalSpec extends CatsEffectSuite:
       (rounds, warnings) = result
     yield
       assertEquals(rounds.map(_.round), List(7))
-      assert(warnings.exists(_.contains(s"chain-ledger[$project] cold file unreadable: broken.json.gz:")), warnings.toString)
+      assert(
+        warnings.exists(_.contains(s"chain-ledger[$project] cold file unreadable: broken.json.gz:")),
+        warnings.toString
+      )
       assert(!warnings.exists(_.contains("cold file corrupt: broken.json.gz")), warnings.toString)
     run.guarantee(IO.blocking(os.remove.all(d)))
   }
@@ -197,7 +200,10 @@ class ChainLedgerJournalSpec extends CatsEffectSuite:
       (rounds, warnings) = result
     yield
       assertEquals(rounds.map(_.round), List(8))
-      assert(warnings.exists(_.contains(s"chain-ledger[$project] cold file unreadable: directory.json:")), warnings.toString)
+      assert(
+        warnings.exists(_.contains(s"chain-ledger[$project] cold file unreadable: directory.json:")),
+        warnings.toString
+      )
       assert(!warnings.exists(_.contains("cold file corrupt: directory.json")), warnings.toString)
     run.guarantee(IO.blocking(os.remove.all(d)))
   }

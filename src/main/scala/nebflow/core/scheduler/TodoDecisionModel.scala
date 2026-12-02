@@ -171,6 +171,7 @@ object DecisionAnswerRules:
   val CodeUnknownOption: String = "decision_option_unknown"
   val CodeSingleChoice: String = "decision_single_choice"
   val CodeOtherNotAllowed: String = "decision_other_not_allowed"
+
   /** 完成门控：未作答的决策待办不可完成。 */
   val CodeUnanswered: String = "decision_unanswered"
 
@@ -190,6 +191,5 @@ object DecisionAnswerRules:
     else if ids.exists(id => !known.contains(id)) then
       Left(CodeUnknownOption -> s"所选选项不属于本决策：${ids.filterNot(known.contains).mkString(", ")}。")
     else if !d.multiSelect && ids.size > 1 then Left(CodeSingleChoice -> "单选题只能选择一个选项。")
-    else if other.nonEmpty && !d.allowOther then
-      Left(CodeOtherNotAllowed -> "本决策不接受自由文本作答。")
+    else if other.nonEmpty && !d.allowOther then Left(CodeOtherNotAllowed -> "本决策不接受自由文本作答。")
     else Right(DecisionAnswer(ids, other, nowMs, via))

@@ -1,11 +1,10 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.identity.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
+import nebflow.neblink.core.*
+import nebflow.neblink.identity.*
 import nebflow.shared.PathUtil
 
 import java.nio.file.Files

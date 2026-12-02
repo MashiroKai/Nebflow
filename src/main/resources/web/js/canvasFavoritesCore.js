@@ -4,6 +4,8 @@
 // 标题快照 + 收藏时间；同文档去重——重复收藏 = 置顶（不产生第二条）。本模块只做
 // 形状与变换，存储与渲染在 canvasFavorites.js。纯函数，便于 node --test 直接覆盖。
 
+import { canonicalFileKey, normalizeWindowsPath, normalizePosixPath } from './canvasPath.js';
+
 /** 收藏上限（防止无界增长；超出时丢弃最旧的条目）。 */
 export const FAVORITES_MAX = 200;
 
@@ -14,8 +16,43 @@ export const FAVORITES_MAX = 200;
 /** @param {string} path @returns {string} 路径末段（标题缺省时的兜底名）。 */
 export function basenameOf(path) {
   const s = String(path || '');
-  const parts = s.split('/').filter(Boolean);
+  const parts = s.split(/[\\/]/).filter(Boolean);
   return parts.length ? parts[parts.length - 1] : s;
+}
+
+/**
+ * 收藏条目的显示用短路径（仅显示层；身份键与存储不动——路径身份归一在
+ * bug/canvas-ask-file-binding 批）。
+ *
+ * 背景（作者反馈 2026-11-30 23:02，IMG_2117）：收藏页来源行此前原样渲染引擎
+ * 归一化后的扩展长度前缀绝对路径（`\\?\D:\…` 或其正斜杠落盘形 `//?/D:/…`），
+ * 前缀与盘符原样外露。显示规则（纯词法变换，无 IO）：
+ *   1) 剥扩展长度前缀（`\\?\` / `//?/`；`\\?\UNC\server\share` 还原为
+ *      `\\server\share`）；
+ *   2) 统一显示分隔符为 `/`（显示形态，不改身份）；
+ *   3) 数据根内条目（路径含 `/projects/<proj>/` 段）折叠为 `projects/<proj>/…`
+ *      相对形，不外露盘符与数据根绝对前缀；
+ *   4) 其余路径剥前缀后原样（无 projects 段时不造相对形）。
+ * 完整原始路径仍经 title 属性 / 悬浮 / 长按可读（收藏页 .cfp-path-tooltip）。
+ * @param {string} path @returns {string} 展示文案
+ */
+export function displayPath(path) {
+  let p = String(path || '');
+  if (/^\\\\\?\\UNC\\/i.test(p)) p = `\\\\${p.slice(8)}`;
+  else p = p.replace(/^\\\\\?\\/, '').replace(/^\/\/\?\//, '');
+  p = p.replace(/[\\/]+/g, '/');
+  const m = p.match(/\/projects\/(.+)$/);
+  return m ? `projects/${m[1]}` : p;
+}
+
+function favKeyOf(path) {
+  const key = canonicalFileKey(path, '');
+  if (key) return key;
+  // 边界修复（#3380 复验）后含 `.` / `..` 点段的路径在页签/内容身份层不再有键；
+  // 收藏只是列表去重（不复用标签或内容），退回纯词法形以保持既有收藏行为不变。
+  const win = normalizeWindowsPath(path);
+  const norm = win !== null ? win : normalizePosixPath(path);
+  return norm ? `local\0${norm}` : '';
 }
 
 /**
@@ -31,9 +68,10 @@ export function normalizeList(raw) {
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
     const path = typeof item.path === 'string' ? item.path.trim() : '';
-    if (!path || !path.startsWith('/')) continue;   // 收藏只认绝对路径（canvas 的 absPath 口径）
-    if (seen.has(path)) continue;
-    seen.add(path);
+    const key = favKeyOf(path);
+    if (!key) continue;   // 收藏只认绝对路径（canvas 的 absPath 口径，含 Windows 盘符/UNC）
+    if (seen.has(key)) continue;
+    seen.add(key);
     const title = typeof item.title === 'string' && item.title.trim() ? item.title.trim() : basenameOf(path);
     const savedAt = Number.isFinite(item.savedAt) ? Number(item.savedAt) : 0;
     out.push({ path, title, savedAt });
@@ -44,7 +82,8 @@ export function normalizeList(raw) {
 
 /** @param {FavoriteEntry[]} list @param {string} path */
 export function isFavorited(list, path) {
-  return list.some((e) => e.path === path);
+  const key = favKeyOf(path);
+  return key ? list.some((e) => favKeyOf(e.path) === key) : false;
 }
 
 /**
@@ -57,17 +96,20 @@ export function isFavorited(list, path) {
  */
 export function addFavorite(list, item, now) {
   const path = String(item.path || '').trim();
-  if (!path.startsWith('/')) return list.slice();
-  const prev = list.find((e) => e.path === path);
+  const key = favKeyOf(path);
+  if (!key) return list.slice();
+  const prev = list.find((e) => favKeyOf(e.path) === key);
   const title = (item.title && String(item.title).trim()) || (prev && prev.title) || basenameOf(path);
   const entry = { path, title, savedAt: prev ? prev.savedAt : now };
-  const rest = list.filter((e) => e.path !== path);
+  const rest = list.filter((e) => favKeyOf(e.path) !== key);
   return [entry, ...rest].slice(0, FAVORITES_MAX);
 }
 
 /** 取消收藏（按 path 删除；不存在则原样返回副本）。 */
 export function removeFavorite(list, path) {
-  return list.filter((e) => e.path !== path);
+  const key = favKeyOf(path);
+  if (!key) return list.slice();
+  return list.filter((e) => favKeyOf(e.path) !== key);
 }
 
 /**

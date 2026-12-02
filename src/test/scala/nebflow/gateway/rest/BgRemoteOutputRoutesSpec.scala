@@ -1,7 +1,5 @@
 package nebflow.gateway.rest
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
@@ -11,9 +9,9 @@ import io.circe.parser.parse
 import munit.FunSuite
 import nebflow.agent.SharedResources
 import nebflow.core.tools.{BgTaskOutputStore, BgTaskRegistry}
+import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
-import nebflow.shared.NebflowServiceConfig
-import nebflow.shared.ServiceLlmConfig
+import nebflow.shared.{NebflowServiceConfig, ServiceLlmConfig}
 import org.http4s.*
 import org.http4s.server.websocket.WebSocketBuilder2
 import org.typelevel.ci.CIString

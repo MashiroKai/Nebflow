@@ -2,7 +2,16 @@ package nebflow.llm
 
 import io.circe.Json
 import munit.FunSuite
-import nebflow.shared.ModelScheduleRestrictedError
+import nebflow.shared.{
+  CandidateDisposition,
+  CandidateSkipCause,
+  ErrorPermanence,
+  FailoverReason,
+  FallbackAttempt,
+  FallbackExhaustedError,
+  ModelScheduleRestrictedError,
+  StreamInactivityTimeout
+}
 
 /**
  * LlmFailureCard 非阻塞运行时回归（卡片批 2026-11-21；聚合键「层级+模型」第 3 轮）。
@@ -104,7 +113,13 @@ class LlmFailureCardSpec extends FunSuite:
 
   test("窗口受限卡：waitable / switchable 双 false；帧携带 windowDesc 与分类线值") {
     val f = LlmFailureCard.recordFailure(
-      "s-8", "agent-w", "当前时段（06:00-01:00）全部候选模型受限", "llm-schedule-window", "root", "UTSC/glm-5.3-flash", "06:00-01:00"
+      "s-8",
+      "agent-w",
+      "当前时段（06:00-01:00）全部候选模型受限",
+      "llm-schedule-window",
+      "root",
+      "UTSC/glm-5.3-flash",
+      "06:00-01:00"
     )
     assertEquals(f.hcursor.downField("waitable").as[Boolean].toOption, Some(false))
     assertEquals(f.hcursor.downField("switchable").as[Boolean].toOption, Some(false))
@@ -118,6 +133,199 @@ class LlmFailureCardSpec extends FunSuite:
     assertEquals(f.hcursor.downField("windowDesc").as[String].toOption, Some(""))
     assertEquals(f.hcursor.downField("waitable").as[Boolean].toOption, Some(true))
     assertEquals(f.hcursor.downField("switchable").as[Boolean].toOption, Some(true))
+  }
+
+  // ── 无实际发起候选（attempts 为空 / 全跳过；#3362 错标修复）─────────────────
+
+  private def allSkippedExhausted =
+    new FallbackExhaustedError(
+      Nil,
+      disposition = Some(
+        CandidateDisposition(
+          chain = List("Irical/DeepSeek-V4.1-Flash-1017"),
+          tried = Nil,
+          skipped = List(
+            "Irical/DeepSeek-V4.1-Flash-1017" -> CandidateSkipCause.HealthDown("HTTP 502"),
+            "IricalClaude/claude-haiku-5-5" -> CandidateSkipCause.NotConfigured("disabled")
+          )
+        )
+      )
+    )
+
+  test("候选全跳过（attempts 为空）：modelRefOf 不回退陈旧 preferred，返回空串且 noAttemptOf=true") {
+    assertEquals(LlmFailureCard.modelRefOf(allSkippedExhausted, Some("IricalClaude/claude-haiku-5-5")), "")
+    assertEquals(LlmFailureCard.modelRefOf(allSkippedExhausted, None), "")
+    assertEquals(LlmFailureCard.noAttemptOf(allSkippedExhausted), true)
+  }
+
+  test("实际已尝试失败（attempts 非空）：modelRefOf 仍返回真实尝试的模型且 noAttemptOf=false") {
+    val tried = new FallbackExhaustedError(
+      List(
+        FallbackAttempt(
+          "Irical",
+          "DeepSeek-V4.1-Flash-1017",
+          Some(FailoverReason.ServerError),
+          Some(ErrorPermanence.Transient),
+          1200L,
+          0,
+          "2026-11-29T02:56:18Z",
+          Some("HTTP 502")
+        )
+      )
+    )
+    assertEquals(
+      LlmFailureCard.modelRefOf(tried, Some("IricalClaude/claude-haiku-5-5")),
+      "Irical/DeepSeek-V4.1-Flash-1017"
+    )
+    assertEquals(LlmFailureCard.noAttemptOf(tried), false)
+  }
+
+  test("非 FallbackExhaustedError 异常：modelRefOf 仍回退 preferred 且 noAttemptOf=false") {
+    val err = new RuntimeException("stream stall")
+    assertEquals(LlmFailureCard.modelRefOf(err, Some("p/preferred")), "p/preferred")
+    assertEquals(LlmFailureCard.noAttemptOf(err), false)
+  }
+
+  test("无实际发起候选的聚合、重试去重与恢复收卡，且不吞真实模型告警") {
+    val f1 = LlmFailureCard.recordFailure(
+      "s-skip",
+      "sub-a",
+      allSkippedExhausted.getMessage.take(300),
+      "Timeout",
+      "subtask",
+      LlmFailureCard.modelRefOf(allSkippedExhausted, Some("IricalClaude/claude-haiku-5-5")),
+      noAttempt = LlmFailureCard.noAttemptOf(allSkippedExhausted)
+    )
+    assertEquals(str(f1, "modelRef"), Some(""))
+    assertEquals(f1.hcursor.downField("noAttempt").as[Boolean].toOption, Some(true))
+    assertEquals(f1.hcursor.downField("waitable").as[Boolean].toOption, Some(true))
+    assertEquals(f1.hcursor.downField("switchable").as[Boolean].toOption, Some(true))
+    assertEquals(agents(f1), List("sub-a"))
+
+    // 同层级无模型候选再失败一个代理：聚合成一张卡，不重复出卡。
+    val f2 = LlmFailureCard.recordFailure("s-skip", "sub-b", "still skipped", "Timeout", "subtask", "")
+    assertEquals(agents(f2), List("sub-a", "sub-b"))
+
+    // 同代理重试再败：覆盖摘要但不重复列代理。
+    val fRetry = LlmFailureCard.recordFailure("s-skip", "sub-a", "retry still skipped", "Timeout", "subtask", "")
+    assertEquals(agents(fRetry), List("sub-b", "sub-a"))
+    assertEquals(str(fRetry, "summary"), Some("retry still skipped"))
+
+    // 真实尝试模型的告警独立成组，不被吞。
+    val realFail = LlmFailureCard.recordFailure(
+      "s-skip",
+      "sub-real",
+      "HTTP 502",
+      "ServerError",
+      "subtask",
+      "Irical/DeepSeek-V4.1-Flash-1017"
+    )
+    assertEquals(str(realFail, "modelRef"), Some("Irical/DeepSeek-V4.1-Flash-1017"))
+    assertEquals(agents(realFail), List("sub-real"))
+
+    val rec1 = LlmFailureCard.recordSuccess("s-skip", "sub-a")
+    assertEquals(rec1.flatMap(str(_, "type")), Some("llmFailure"))
+    val rec2 = LlmFailureCard.recordSuccess("s-skip", "sub-b")
+    assertEquals(rec2.flatMap(str(_, "type")), Some("llmFailureRecovered"))
+    val recReal = LlmFailureCard.recordSuccess("s-skip", "sub-real")
+    assertEquals(recReal.flatMap(str(_, "type")), Some("llmFailureRecovered"))
+  }
+
+  // ── 失败阶段与可证原因投影（作者令 2026-11-29 18:45：错误原因显示不清楚）──
+
+  test("reasonCardClass：FailoverReason 映射到前端 FAILURE_CLASS 同键；无键类原样透传（不造词）") {
+    assertEquals(LlmFailureCard.reasonCardClass(FailoverReason.Timeout), "llm-timeout")
+    assertEquals(LlmFailureCard.reasonCardClass(FailoverReason.NetworkUnreachable), "llm-network")
+    assertEquals(LlmFailureCard.reasonCardClass(FailoverReason.ConnectionReset), "llm-network")
+    assertEquals(LlmFailureCard.reasonCardClass(FailoverReason.Auth), "llm-auth")
+    assertEquals(LlmFailureCard.reasonCardClass(FailoverReason.RateLimit), "llm-ratelimit")
+    assertEquals(LlmFailureCard.reasonCardClass(FailoverReason.Overloaded), "llm-overloaded")
+    assertEquals(LlmFailureCard.reasonCardClass(FailoverReason.ServerError), "llm-transient")
+    assertEquals(LlmFailureCard.reasonCardClass(FailoverReason.EmptyStream), "llm-transient")
+    assertEquals(LlmFailureCard.reasonCardClass(FailoverReason.Format), "Format")
+    assertEquals(LlmFailureCard.reasonCardClass(FailoverReason.ModelNotFound), "ModelNotFound")
+    assertEquals(LlmFailureCard.reasonCardClass(FailoverReason.Unknown), "Unknown")
+  }
+
+  private def timeoutAttempt: FallbackAttempt = FallbackAttempt(
+    "UTSC",
+    "glm-5.3-flash",
+    Some(FailoverReason.Timeout),
+    Some(ErrorPermanence.Transient),
+    20000L,
+    0,
+    "2026-11-29T18:45:00Z",
+    Some("timeout")
+  )
+
+  test("summaryOf：已尝试候选带耗时与失败阶段；未知原因写未知") {
+    val unknown = FallbackAttempt(
+      "zhipu",
+      "glm-5.4",
+      None,
+      None,
+      1200L,
+      0,
+      "2026-11-29T18:45:00Z",
+      None
+    )
+    val s = LlmFailureCard.summaryOf(new FallbackExhaustedError(List(timeoutAttempt, unknown)))
+    assert(s.contains("已尝试 2 个候选全部失败"), s)
+    assert(s.contains("UTSC/glm-5.3-flash（20.0s，等待响应超时"), s)
+    assert(s.contains("zhipu/glm-5.4（1.2s，原因未知"), s)
+    assert(s.length <= 300, "摘要上限与旧口径一致（≤300）")
+  }
+
+  test("summaryOf：跳过候选写「未发起请求即被跳过（不计入调用失败）」，绝不写成调用失败") {
+    val err = new FallbackExhaustedError(
+      List(timeoutAttempt),
+      disposition = Some(
+        CandidateDisposition(
+          chain = List("UTSC/glm-5.3-flash", "kimi/k2", "Irical/gpt-x"),
+          tried = List("UTSC/glm-5.3-flash"),
+          skipped = List(
+            "kimi/k2" -> CandidateSkipCause.HealthDown("HTTP 502"),
+            "Irical/gpt-x" -> CandidateSkipCause.NotConfigured("disabled")
+          )
+        )
+      )
+    )
+    val s = LlmFailureCard.summaryOf(err)
+    assert(s.contains("另有 2 个候选未发起请求即被跳过（不计入调用失败）"), s)
+    assert(s.contains("kimi/k2（健康面判死：HTTP 502）"), s)
+    assert(s.contains("Irical/gpt-x（未配置：disabled）"), s)
+    assert(!s.contains("kimi/k2 调用失败") && !s.contains("kimi/k2：失败"), s)
+  }
+
+  test("summaryOf：全跳过（attempts 空）= 未发起任何请求，不是模型调用失败") {
+    val s = LlmFailureCard.summaryOf(allSkippedExhausted)
+    assert(s.contains("未发起任何请求"), s)
+    assert(s.contains("不是模型调用失败"), s)
+    assert(s.contains("Irical/DeepSeek-V4.1-Flash-1017（健康面判死：HTTP 502）"), s)
+  }
+
+  test("summaryOf：流中断带最后分片年龄；普通异常沿用旧口径逐字") {
+    val s1 = LlmFailureCard.summaryOf(StreamInactivityTimeout(61000L, "stall after 12 chunks"))
+    assert(s1.contains("流中断"), s1)
+    assert(s1.contains("61000ms"), s1)
+    val plain = new RuntimeException("boom boom")
+    assertEquals(LlmFailureCard.summaryOf(plain), "boom boom")
+  }
+
+  test("summaryOf：上游原话过 ProviderFailureDetail 脱敏（key 材料不出卡片面）") {
+    val leaking = FallbackAttempt(
+      "kimi",
+      "k2",
+      Some(FailoverReason.Auth),
+      Some(ErrorPermanence.Permanent),
+      300L,
+      0,
+      "2026-11-29T18:45:00Z",
+      Some("HTTP 401: invalid Bearer sk-live-abc12345 for account")
+    )
+    val s = LlmFailureCard.summaryOf(new FallbackExhaustedError(List(leaking)))
+    assert(!s.contains("sk-live-abc12345"), s"key 材料泄漏进卡片摘要: $s")
+    assert(s.contains("[redacted]"), s)
   }
 
 end LlmFailureCardSpec

@@ -1,21 +1,21 @@
 package nebflow.core.scheduler
 
-import cats.effect.IO
-import cats.effect.Ref
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
+import nebflow.actor.AgentCommand
 import nebflow.agent.SharedResources
 import nebflow.core.SessionStorePort
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.{FileLockManager, ScheduleTool, ToolContext, ToolError}
-import nebflow.actor.AgentCommand
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{PathUtil, SessionMeta, ThinkingConfig, UiMessage}
 
 import java.time.{Instant, ZoneId, ZonedDateTime}
+
 import scala.collection.mutable.ListBuffer
 
 /**
@@ -115,7 +115,10 @@ class TodoScheduleSpec extends CatsEffectSuite:
     for
       _ <- reset()
       task = ScheduledTask("notice", "s1", "private reminder", past, past).asJson
-        .deepMerge(Json.obj("executionPolicy" -> "notification".asJson)).as[ScheduledTask].toOption.get
+        .deepMerge(Json.obj("executionPolicy" -> "notification".asJson))
+        .as[ScheduledTask]
+        .toOption
+        .get
       _ <- taskStore.addTask(task)
       due <- taskStore.getAllDueTasks
     yield assertEquals(due.map(_.id), Nil)
@@ -124,7 +127,10 @@ class TodoScheduleSpec extends CatsEffectSuite:
     for
       _ <- reset()
       task = ScheduledTask("notice-fire", "s1", "private reminder", past, past).asJson
-        .deepMerge(Json.obj("executionPolicy" -> "notification".asJson)).as[ScheduledTask].toOption.get
+        .deepMerge(Json.obj("executionPolicy" -> "notification".asJson))
+        .as[ScheduledTask]
+        .toOption
+        .get
       _ <- taskStore.addTask(task)
       svc = mkService()
       _ <- svc.fireDueTasks
@@ -289,9 +295,14 @@ class TodoScheduleSpec extends CatsEffectSuite:
     val newRule = TodoDue.Weekly(7, "02:30", "America/New_York", "2024-03-03T02:30")
     for
       _ <- reset()
-      task <- IO(ScheduledTask.create("s1", "weekly", future, kind = Some(ScheduledTask.KindTodo)).copy(
-        due = Some(oldRule), nextDueAt = Some(first)
-      ))
+      task <- IO(
+        ScheduledTask
+          .create("s1", "weekly", future, kind = Some(ScheduledTask.KindTodo))
+          .copy(
+            due = Some(oldRule),
+            nextDueAt = Some(first)
+          )
+      )
       _ <- taskStore.addTask(task)
       _ <- taskStore.updateTask("s1", task.id)(_.copy(due = Some(newRule)))
       _ <- taskStore.materializeDueOccurrences(now)

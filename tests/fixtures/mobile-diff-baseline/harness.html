@@ -53,11 +53,13 @@
       ' const keepEnd = 3;',
     ].join('\n');
 
-    // ── 载荷：review = 基线/现文 + 两个可审块（首行改写 + 尾部追加）──
+    // ── 载荷：review = 基线/现文 + 两个可审块（首行改写 + 尾部追加）+ 两段
+    //    未变折叠带（块间 30 行 + 块后 12 行，均 ≥ minSize 4）──
     const REV_BASE = [
       'alpha', 'beta', 'gamma',
       ...Array.from({ length: 30 }, (_, i) => 'gap' + i),
       'omega',
+      ...Array.from({ length: 12 }, (_, i) => 'tail' + i),
     ].join('\n') + '\n';
     const REV_CURRENT = REV_BASE.replace('alpha', 'ALPHA').replace('omega', 'omega\nOMEGA-NEW\n');
     const REV_HUNKS = [

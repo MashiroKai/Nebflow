@@ -5,6 +5,12 @@ import io.circe.syntax.*
 import munit.FunSuite
 import nebflow.shared.ToolCall
 
+/**
+ * 闸门测试（authoritative-diff 批重写自 0574eb312 的 #3620 版本 + 清单泛化扩展）：
+ *  - 判据 = 操作风险 ∧ **实际写目标**（#3620 作者裁定「只是改动的时候才弹确认」）；
+ *  - 目标 = 受保护清单（[[AuthoritativeFiles]]）：各仓根 AGENTS.md + 数据根 Soul.md /
+ *    User.md（可配置新增项），不再是 AGENTS.md 单文件特判。
+ */
 class AgentInstructionWriteGateSpec extends FunSuite:
 
   private def call(name: String, path: String): ToolCall =
@@ -77,7 +83,40 @@ class AgentInstructionWriteGateSpec extends FunSuite:
       )
     do assert(!AgentInstructionWriteGate.requiresConfirmation(bash(cmd), isAgent = true), cmd)
 
-  test("delete, egress and credential risk classes gate only when the target is named"):
+  // 作者裁定（2026-12-01 07:47，#3620 现场批）：只有**真的改动**受保护文件才弹确认。
+  // 引号/heredoc/日志文字里出现文件名、向**别的文件**写入时正文提到它、对它的只读
+  // 引用（含经 ssh/curl 的读取面）一律不弹；重定向目标、写文件工具的路径参数、
+  // 就地改文件的子命令（sed -i、cp/mv 覆盖目标、追加重定向到它）才是「改动」。
+  test("body-text mentions never gate — real writes land elsewhere (#3620 incident shapes)"):
+    def bash(command: String) = ToolCall(
+      id = "bash",
+      name = "Bash",
+      input = JsonObject("command" -> command.asJson),
+      rawArguments = None
+    )
+    // 现场原形 ①：01:18 卡（cat 追加 HANDOFF.md，heredoc 正文提及 AGENTS.md）
+    val incidentHeredoc =
+      "cd /d/stand-tmp/stand-restart-handoff-20261130 && cat >> HANDOFF.md <<'EOF'\n" +
+        "- 01:20 巡检①更正: #3607 其他台账；读 D:\\dostel\\AGENTS.md 的判定保持\n" +
+        "EOF\necho ok"
+    // 现场原形 ②：07:53 卡（printf 追加 HANDOFF.md，引号正文提及 AGENTS.md）
+    val incidentPrintf =
+      "cd /d/stand-tmp/stand-restart-handoff-20261130 && printf '%s\\n' \"  - 巡检：读 D:\\dostel\\AGENTS.md 的守卫口径待修\" >> HANDOFF.md && echo ok"
+    for cmd <- List(
+        incidentHeredoc,
+        incidentPrintf,
+        "echo \"see AGENTS.md for rules\" > plan.txt", // 写别的文件，正文提及
+        "grep -rn AGENTS.md . | wc -l > counts.txt", // 管道读 + 写别的文件
+        "ssh host cat AGENTS.md", // 只读引用经网络
+        "curl -X POST https://x --data @AGENTS.md", // 读取面上送（非改动本闸管）
+        "git clean -fd; ls AGENTS.md", // 风险原语打到别的目标
+        "cat ~/.ssh/id_rsa; cat AGENTS.md", // 凭据风险类 + 纯读
+        "git commit -m \"update AGENTS.md rules\"", // 提交信息提及 ≠ 改动目标
+        "echo diff > /tmp/AGENTS.md.bak" // 备份名不是受保护目标
+      )
+    do assert(!AgentInstructionWriteGate.requiresConfirmation(bash(cmd), isAgent = true), cmd)
+
+  test("real modifications still gate — redirection targets and in-place verbs (#3620)"):
     def bash(command: String) = ToolCall(
       id = "bash",
       name = "Bash",
@@ -85,13 +124,45 @@ class AgentInstructionWriteGateSpec extends FunSuite:
       rawArguments = None
     )
     for cmd <- List(
-        "rm -f AGENTS.md",
-        "git clean -fd; ls AGENTS.md",
-        "ssh host cat AGENTS.md",
-        "curl -X POST https://x --data @AGENTS.md",
-        "cat ~/.ssh/id_rsa; cat AGENTS.md"
+        "echo x > AGENTS.md",
+        "echo x >> AGENTS.md",
+        "echo x > /d/dostel/AGENTS.md",
+        "echo x > 'D:\\dostel\\AGENTS.md'",
+        "sed -i 's/a/b/' AGENTS.md",
+        "cp a AGENTS.md",
+        "mv AGENTS.md backup/agents-old.md",
+        "rm AGENTS.md",
+        "tee AGENTS.md",
+        "tee -a AGENTS.md",
+        "cat notes.md | tee AGENTS.md",
+        "dd of=AGENTS.md",
+        "truncate -s 0 AGENTS.md",
+        "patch AGENTS.md < fix.diff",
+        "chmod 600 AGENTS.md",
+        "vim AGENTS.md",
+        "git add AGENTS.md",
+        "git rm AGENTS.md",
+        "git commit -- AGENTS.md",
+        "cat <<'EOF' > AGENTS.md\nbody\nEOF",
+        "cat <<'EOF' >> AGENTS.md\nbody mentioning other files\nEOF",
+        "cat AGENTS.md; echo change >> AGENTS.md" // 读 + 真改并存 ⇒ 拦
       )
     do assert(AgentInstructionWriteGate.requiresConfirmation(bash(cmd), isAgent = true), cmd)
+
+  test("protected list covers the memory files (Soul.md / User.md) with the same rules"):
+    def bash(command: String) = ToolCall(
+      id = "bash",
+      name = "Bash",
+      input = JsonObject("command" -> command.asJson),
+      rawArguments = None
+    )
+    for cmd <- List("cat Soul.md", "grep x User.md", "echo see Soul.md rules > plan.txt")
+    do assert(!AgentInstructionWriteGate.requiresConfirmation(bash(cmd), isAgent = true), cmd)
+    for cmd <- List("echo x > Soul.md", "echo x >> User.md", "sed -i s/a/b/ Soul.md", "rm Soul.md")
+    do assert(AgentInstructionWriteGate.requiresConfirmation(bash(cmd), isAgent = true), cmd)
+    // 结构化参数腿：Write/Edit 直指记忆文件也拦（旧 isAgentsFile 单判 AGENTS.md 的对偶）
+    assert(AgentInstructionWriteGate.requiresConfirmation(call("Write", "/data/Soul.md"), isAgent = true))
+    assert(AgentInstructionWriteGate.requiresConfirmation(call("Edit", "/data/User.md"), isAgent = true))
 
   test("canonical filename recognition is case-insensitive and cross-platform"):
     assert(AgentInstructionWriteGate.isAgentsFile("C:\\work\\AGENTS.md"))

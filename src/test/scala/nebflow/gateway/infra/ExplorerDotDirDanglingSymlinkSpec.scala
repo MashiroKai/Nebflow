@@ -1,8 +1,7 @@
 package nebflow.gateway.infra
 
-import nebflow.gateway.*
-
 import munit.FunSuite
+import nebflow.gateway.*
 import nebflow.shared.PathUtil
 
 import java.nio.file.Files as JFiles

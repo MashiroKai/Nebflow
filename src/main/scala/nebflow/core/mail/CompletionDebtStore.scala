@@ -24,15 +24,29 @@ object CompletionDebtStore:
      */
     generation: String = "",
     /** Execution round identity; independent of the report deduplication generation. */
-    roundId: Option[String] = None
+    roundId: Option[String] = None,
+    /**
+     * #3372 二次返修（2026-11-29，completion-turn-boundary 批）：铸债回合的**权威
+     * 终稿**（生产者事实，finishTurn 追加的最终 Assistant 消息）——债重放（迟到
+     * 结算）据此判空烧/提取终文，绝不按 role/source 反推轮次、绝不向前回扫旧轮
+     * 终稿。None = 升级前落盘的旧格式债（重放面回落「载荷尾部即本轮产出」的保守
+     * 读法）。
+     */
+    turnFinal: Option[Message] = None
   )
 
   object Debt:
 
     given Encoder[Debt] =
-      Encoder.forProduct6("ownerSessionId", "recipientSessionId", "messages", "phase", "generation", "roundId")(d =>
-        (d.ownerSessionId, d.recipientSessionId, d.messages, d.phase, d.generation, d.roundId)
-      )
+      Encoder.forProduct7(
+        "ownerSessionId",
+        "recipientSessionId",
+        "messages",
+        "phase",
+        "generation",
+        "roundId",
+        "turnFinal"
+      )(d => (d.ownerSessionId, d.recipientSessionId, d.messages, d.phase, d.generation, d.roundId, d.turnFinal))
 
     given Decoder[Debt] = Decoder.instance { c =>
       for
@@ -42,13 +56,15 @@ object CompletionDebtStore:
         phase <- c.get[Option[String]]("phase")
         generation <- c.get[Option[String]]("generation")
         roundId <- c.get[Option[String]]("roundId")
+        turnFinal <- c.get[Option[Option[Message]]]("turnFinal")
       yield Debt(
         owner,
         recipient.getOrElse(""),
         messages,
         phase.getOrElse("deliverable"),
         generation.getOrElse(""),
-        roundId
+        roundId,
+        turnFinal.flatten
       )
     }
   end Debt
@@ -71,14 +87,34 @@ object CompletionDebtStore:
   // Managed subtask debt lock order: task row lock → debtLock. Never acquire a task row lock here.
   private val debtLock = new Object
 
-  final case class ManagedDebt(parent: String, task: String, run: String, source: String, messages: List[Message])
-
-  private given Encoder[ManagedDebt] = Encoder.forProduct5("parent", "task", "run", "source", "messages")(d =>
-    (d.parent, d.task, d.run, d.source, d.messages)
+  final case class ManagedDebt(
+    parent: String,
+    task: String,
+    run: String,
+    source: String,
+    messages: List[Message],
+    /**
+     * #3372 二次返修（2026-11-29）：铸债回合的权威终稿（同 [[Debt.turnFinal]]）——
+     * 启动对账重放面的终文提取以此为准，None = 旧格式债（回落既有回扫读法）。
+     */
+    turnFinal: Option[Message] = None
   )
 
-  private given Decoder[ManagedDebt] =
-    Decoder.forProduct5("parent", "task", "run", "source", "messages")(ManagedDebt.apply)
+  private given Encoder[ManagedDebt] =
+    Encoder.forProduct6("parent", "task", "run", "source", "messages", "turnFinal")(d =>
+      (d.parent, d.task, d.run, d.source, d.messages, d.turnFinal)
+    )
+
+  private given Decoder[ManagedDebt] = Decoder.instance { c =>
+    for
+      parent <- c.get[String]("parent")
+      task <- c.get[String]("task")
+      run <- c.get[String]("run")
+      source <- c.get[String]("source")
+      messages <- c.get[List[Message]]("messages")
+      turnFinal <- c.get[Option[Option[Message]]]("turnFinal")
+    yield ManagedDebt(parent, task, run, source, messages, turnFinal.flatten)
+  }
 
   private def managedFile(task: String, run: String): os.Path =
     val encoded = java.util.Base64.getUrlEncoder
@@ -218,7 +254,12 @@ object CompletionDebtStore:
    *   - 读面损坏（Left）同样走新代覆写：损坏债不能永久阻断后续轮次的完成义务，
    *     原字节已在 .corrupt 保全（read 侧职责）。
    */
-  def record(ownerSessionId: String, recipientSessionId: String, messages: List[Message]): IO[Boolean] = IO.blocking {
+  def record(
+    ownerSessionId: String,
+    recipientSessionId: String,
+    messages: List[Message],
+    turnFinal: Option[Message] = None
+  ): IO[Boolean] = IO.blocking {
     debtLock.synchronized {
       require(ownerSessionId.trim.nonEmpty, "completion debt requires an owner session id")
       val p = file(ownerSessionId)
@@ -253,7 +294,15 @@ object CompletionDebtStore:
               case _ => java.util.UUID.randomUUID().toString
             AtomicJson.writeSync(
               p,
-              Debt(ownerSessionId, recipientSessionId, messages, "deliverable", minted, roundId).asJson.noSpaces
+              Debt(
+                ownerSessionId,
+                recipientSessionId,
+                messages,
+                "deliverable",
+                minted,
+                roundId,
+                turnFinal
+              ).asJson.noSpaces
             )
             true
       end if

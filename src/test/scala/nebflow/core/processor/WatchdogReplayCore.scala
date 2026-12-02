@@ -1,7 +1,6 @@
 package nebflow.core.processor
 
-import io.circe.Json
-import io.circe.parser
+import io.circe.{Json, parser}
 
 /**
  * **wd-fix 离线重放核**（2026-09-12 `wdreplayfix` 批，R1′）——把 `WatchdogCriteriaReplaySpec`

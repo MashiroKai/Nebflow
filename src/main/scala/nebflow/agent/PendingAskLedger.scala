@@ -126,19 +126,25 @@ class PendingAskLedger(
           )
       case None => IO.unit
 
-  /** db 闭单（追加决议事件行；两流都试——remove 不携带 kind，幂等命中即闭）。 */
-  private def closeInDb(requestId: String): IO[Unit] =
+  /** db 闭单（追加决议事件行；两流都试——remove 不携带 kind，幂等命中即闭）。
+    * fix3618：closedBy/closeReason 参数化（缺省 = 原值「hub/slot-closed」逐字节不变；
+    * 清除面按语义带原因——requester-session-gone / root-withdrew / caller-withdrew）。 */
+  private def closeInDb(
+    requestId: String,
+    closedBy: String = "hub",
+    closeReason: String = "slot-closed"
+  ): IO[Unit] =
     dbHandle match
       case Some(h) =>
         val now = System.currentTimeMillis()
         (h.closePending(
           PendingStream.Permission,
           requestId,
-          closedBy = "hub",
-          closeReason = "slot-closed",
+          closedBy = closedBy,
+          closeReason = closeReason,
           now = now
         ) *>
-          h.closePending(PendingStream.Ask, requestId, closedBy = "hub", closeReason = "slot-closed", now = now)).void
+          h.closePending(PendingStream.Ask, requestId, closedBy = closedBy, closeReason = closeReason, now = now)).void
           .handleErrorWith(e =>
             logger.warn(s"PendingAskLedger db closePending failed requestId=$requestId: ${e.getMessage}")
           )
@@ -146,6 +152,41 @@ class PendingAskLedger(
 
   /** 只读清点（boot 对账 / 诊断）。 */
   def load(): IO[List[Entry]] = IO.blocking(synchronized(readEntries()))
+
+  /** 只读：未闭条目查询（fix3618 清除面/撤回面的前置判定——文件面是权威镜像）。 */
+  def findOpen(requestId: String): IO[Option[Entry]] =
+    IO.blocking(synchronized(readEntries().find(_.requestId == requestId)))
+      .handleErrorWith(e => logger.warn(s"PendingAskLedger.findOpen failed requestId=$requestId: ${e.getMessage}").as(None))
+
+  /**
+   * fix3618 清除面：删一条持久条目（文件删行 + db 闭单，语义带原因）+ 一行审计
+   * （event=ask-cleared，带 id/原 root/请求方/原因）。幂等；返回**清除前**条目
+   * （None = 本无未闭条目，调用方回落原语义）。db 闭单失败不吞审计——审计先行
+   * 于闭单（顺序：文件 → 审计 → db），任一腿失败只 WARN，绝不影响调用链。
+   */
+  def withdraw(requestId: String, closedBy: String, closeReason: String): IO[Option[Entry]] =
+    IO.blocking {
+      synchronized {
+        val current = readEntries()
+        current.find(_.requestId == requestId) match
+          case Some(entry) =>
+            writeEntries(current.filterNot(_.requestId == requestId))
+            Some(entry)
+          case None => None
+      }
+    }.handleErrorWith(e => logger.warn(s"PendingAskLedger.withdraw failed requestId=$requestId: ${e.getMessage}").as(None))
+      .flatMap {
+        case Some(entry) =>
+          audit
+            .info(
+              s"event=ask-cleared requestId=$requestId kind=${entry.kind} rootSessionId=${entry.rootSessionId} " +
+                s"sourceSession=${entry.sourceSession} sourceAgent=${entry.sourceAgent} " +
+                s"reason=$closeReason closedBy=$closedBy"
+            )
+            .handleErrorWith(_ => IO.unit) *>
+            closeInDb(requestId, closedBy = closedBy, closeReason = closeReason).as(Some(entry))
+        case None => IO.pure(None)
+      }
 
   // ── 文件面（原子 tmp+rename，AskUserSecretSink.atomicWriteJson 先例）────────
   // 类内私有：path 是实例字段，读写必须随实例走（单例账本、测试临时根各一实例）。
@@ -185,23 +226,40 @@ class PendingAskLedger(
   /**
    * @param broadcast     全量 WS 广播（生产 = wsHub.broadcast）
    * @param appendReceipt (rootSessionId, System 行) —— 往会话历史追加过期回执行
+   * @param requesterGone fix3618 死会话判定面：`sourceSession → IO[Option[String]]`。
+   *   Some(detail) = 请求方会话**已终态／查无此会话**（detail 供审计）；None = 存活
+   *   或判据外（**保守保留**——判定依据绝不是「重启过」或「年龄大」，迟到答复/复活
+   *   会话语义不破）。缺省恒 None = 现行行为（重装），既有调用点/测试零改动。
    */
   def bootReconcile(
     broadcast: Json => IO[Unit],
     appendReceipt: (String, UiMessage) => IO[Unit],
-    retireAskTodo: String => IO[Unit] = _ => IO.unit
+    retireAskTodo: String => IO[Unit] = _ => IO.unit,
+    requesterGone: String => IO[Option[String]] = _ => IO.pure(None)
   ): IO[Report] =
     for
       // db 面先行（D-8 重水合）：permission 重装 + ask 过期关闭（终态行由库侧
       // recoverPendingD8 追加——V6 孤儿 ask == 0）；广播/回执/销账/审计随行。
-      dbPlan <- recoverDbPendingD8(broadcast, appendReceipt, retireAskTodo)
+      dbPlan <- recoverDbPendingD8(broadcast, appendReceipt, retireAskTodo, requesterGone)
       entries <- load().handleErrorWith(_ => IO.pure(Nil))
       now = System.currentTimeMillis()
       // D-11 双读去重：已被 db 面处置的单（ask 已闭 / permission 已重装）不再走
       // legacy 全量过期腿（同一 requestId 双播/双回执结构性消除）；未入 db 的
       // 存量条目（接线前旧数据）维持 legacy 语义（全量过期关闭）。
       legacy = entries.filterNot(e => dbPlan.handledIds.contains(e.requestId))
-      _ <- legacy.traverse_ { e =>
+      // llm-silent-recovery 批（2026-12-02）：legacy 腿同闸——请求方存活/判据外
+      // （含判据 IO 失败，保守保留）的条目**不关不丢、留档**；只对确认终态/查无的
+      // 条目过期关闭。判定依据绝不是「重启过」或「年龄大」。
+      verdicts <- legacy.traverse { e =>
+        requesterGone(e.sourceSession).attempt.map {
+          case Right(v) => e -> v
+          case Left(err) =>
+            logger.warn(s"requesterGone probe failed for ${e.requestId}: ${err.getMessage} — retained")
+            e -> None
+        }
+      }
+      (legacyClose, legacyKeep) = verdicts.partition(_._2.isDefined)
+      _ <- legacyClose.traverse_ { case (e, goneDetail) =>
         val ageH = "%.1f".format((now - e.createdAt) / 3600000.0)
         // ① 广播关卡帧（reason="expired-orphan" —— 前端 main.js 映射专用过期文案；
         //    旧前端忽略未知 reason 键，回落来源关闭文案，兼容矩阵不破）。
@@ -236,45 +294,67 @@ class PendingAskLedger(
           audit
             .info(
               s"event=ask-expired requestId=${e.requestId} kind=${e.kind} rootSessionId=${e.rootSessionId} " +
-                s"sourceSession=${e.sourceSession} sourceAgent=${e.sourceAgent} ageHours=$ageH reason=expired-orphan"
+                s"sourceSession=${e.sourceSession} sourceAgent=${e.sourceAgent} ageHours=$ageH " +
+                s"reason=expired-orphan detail=${goneDetail.getOrElse("-")}"
             )
             .handleErrorWith(_ => IO.unit)
       }
-      _ <- IO.blocking(synchronized(writeEntries(Nil))) // 清账（对账即终态）
+      // 清账只清已处置的；存活请求方条目留档（下一轮对账仍按同判据保守保留）。
+      _ <- IO.blocking(synchronized(writeEntries(legacyKeep.map(_._1))))
       _ <-
-        if entries.nonEmpty || dbPlan.reinstalled > 0 || dbPlan.askExpired > 0 then
+        if entries.nonEmpty || dbPlan.reinstalled > 0 || dbPlan.askExpired > 0 || dbPlan.cleared > 0 ||
+          dbPlan.rehung > 0 || legacyKeep.nonEmpty
+        then
           logger.info(
-            s"Pending-ask boot reconcile: expired-closed ${legacy.size} legacy ask(s) " +
-              s"(ages ${legacy.map(e => "%.1f".format((now - e.createdAt) / 3600000.0)).mkString(", ")}h); " +
-              s"db face (D-8): reinstalled=${dbPlan.reinstalled} permission card(s), ask-expired=${dbPlan.askExpired}"
+            s"Pending-ask boot reconcile: expired-closed ${legacyClose.size} legacy ask(s) " +
+              s"(ages ${legacyClose.map { case (e, _) => "%.1f".format((now - e.createdAt) / 3600000.0) }.mkString(", ")}h), " +
+              s"retained-alive-requester=${legacyKeep.size}; " +
+              s"db face (D-8): reinstalled=${dbPlan.reinstalled} permission card(s), " +
+              s"cleared=${dbPlan.cleared} dead-requester card(s), ask-expired=${dbPlan.askExpired}, " +
+              s"ask-rehung=${dbPlan.rehung}"
           )
         else logger.info("Pending-ask boot reconcile: 0 leftover(s)")
     yield Report(
       inspected = entries.size,
-      closed = legacy.size,
+      closed = legacyClose.size,
       dbReinstalled = dbPlan.reinstalled,
-      dbAskExpired = dbPlan.askExpired
+      dbAskExpired = dbPlan.askExpired,
+      dbCleared = dbPlan.cleared,
+      dbAskRehung = dbPlan.rehung
     )
 
   // ── D-8 db 重水合执行腿 ─────────────────────────────────────────────────
 
-  /** db 面一次对账的动作单（handledIds = 已处置的 requestId 集——legacy 腿去重用）。 */
-  private final case class DbBootPlan(handledIds: Set[String], reinstalled: Int, askExpired: Int)
+  /** db 面一次对账的动作单（handledIds = 已处置的 requestId 集——legacy 腿去重用；
+    * fix3618：cleared = 死请求方条目清除数——不再重装、db 已闭单；
+    * llm-silent-recovery 批：rehung = 存活请求方的 ask 重挂数——不关单、卡重建回 hub）。 */
+  private final case class DbBootPlan(
+    handledIds: Set[String],
+    reinstalled: Int,
+    askExpired: Int,
+    cleared: Int,
+    rehung: Int = 0
+  )
 
   /**
    * D-8 工作默认执行腿：permission（Permission/McpPermission）未闭单**重装回 hub**
    * （数据面恢复：卡可答、答则闭单——不复活会话身份，等待方随旧进程亡故）；
    * ask（AskUser）未闭单**过期关闭**（db 终态行由 [[nebflow.db.DbHandle.recoverPendingD8]]
    * 追加，V6 孤儿 ask == 0）+ 广播/回执/待办销账/审计（与 legacy 对账同族语义）。
+   * fix3618：请求方会话已终态／查无此会话的未闭 permission 单**不再重装**——清除
+   * （db 闭单 reason=requester-session-gone + 广播 + 回执行 + 待办销账 + 审计）；
+   * 请求方仍非终态的条目原样重装（存活 ⇒ 迟到答复/复活会话仍可被唤醒）。PluginMount
+   * 维持「留库不装卡」既有语义（本批不触碰）。
    * best-effort：db 面失败 ⇒ WARN + 空 plan（legacy 腿全量兜底，行为回落接线前）。
    */
   private def recoverDbPendingD8(
     broadcast: Json => IO[Unit],
     appendReceipt: (String, UiMessage) => IO[Unit],
-    retireAskTodo: String => IO[Unit]
+    retireAskTodo: String => IO[Unit],
+    requesterGone: String => IO[Option[String]]
   ): IO[DbBootPlan] =
     dbHandle match
-      case None => IO.pure(DbBootPlan(Set.empty, 0, 0))
+      case None => IO.pure(DbBootPlan(Set.empty, 0, 0, 0))
       case Some(h) =>
         h.recoverPendingD8().attempt.flatMap {
           case Left(e) =>
@@ -283,68 +363,195 @@ class PendingAskLedger(
                 s"db pending recovery (D-8) failed — pending 面不可再生，单留库待核" +
                   s"（若已隔离见 .corrupt-* 旁档）: ${e.getMessage}"
               )
-              .as(DbBootPlan(Set.empty, 0, 0))
+              .as(DbBootPlan(Set.empty, 0, 0, 0))
           case Right(plan) =>
-            val askExpired = plan.expiredAsks.traverse_ { row =>
+            // llm-silent-recovery 批（2026-12-02 · 作者设计令 + 00:27 报障）：ask 未闭单
+            // **不再无条件过期关**——与 fix3618 的 permission 腿同一判据分流：
+            // requesterGone=Some（提问方终态/查无）⇒ 过期关（原语义逐字节保留）；
+            // None（存活/判据外——根会话跨重启会被恢复）⇒ **重新挂起**（首问重建
+            // 最小可答卡回 hub，答则闭单；db 行留 open）。00:20 蓝屏事故里一张
+            // 三问答卡被本腿误关（ask-expired=1），本批即堵点。
+            val askExpired = plan.expiredAsks.traverse { row =>
               val ageH = "%.1f".format((System.currentTimeMillis() - row.createdAt) / 3600000.0)
-              broadcast(
-                Json.obj(
-                  "type" -> "askUserClosed".asJson,
-                  "sessionId" -> row.rootSessionId.asJson,
-                  "requestId" -> row.requestId.asJson,
-                  "sourceSession" -> row.sourceSession.asJson,
-                  "reason" -> "expired-orphan".asJson
-                )
-              ) *>
-                appendReceipt(
-                  row.rootSessionId,
-                  UiMessage.System(
-                    s"问题已过期关闭（引擎重启孤儿对账）：提问方已随上次引擎重启结束，回答通道失效 — " +
-                      s"requestId=${row.requestId}，来源 ${row.sourceAgent}/${row.sourceSession}，挂起 ${ageH}h",
-                    None,
-                    Some(Json.obj("requestId" -> row.requestId.asJson, "expiredKind" -> "restart-orphan".asJson))
-                  )
-                ).handleErrorWith(err =>
-                  logger.warn(s"ask-expired receipt append failed requestId=${row.requestId}: ${err.getMessage}")
-                ) *>
-                retireAskTodo(row.requestId).handleErrorWith(err =>
-                  logger.warn(s"ask-expired todo retire failed requestId=${row.requestId}: ${err.getMessage}")
-                ) *>
-                audit
-                  .info(
-                    s"event=ask-expired requestId=${row.requestId} kind=${row.kind} rootSessionId=${row.rootSessionId} " +
-                      s"sourceSession=${row.sourceSession} sourceAgent=${row.sourceAgent} ageHours=$ageH " +
-                      s"reason=expired-orphan source=db-pending"
-                  )
-                  .handleErrorWith(_ => IO.unit)
-            }
-            val reinstall = plan.reinstall.traverse_ { row =>
-              if !PendingAskLedger.mayReinstallAsOrdinaryCard(row) then
-                logger.warn(s"mount approval recovery unavailable; retained without card requestId=${row.requestId}")
-              else reinstallSink match
-                case Some(sink) =>
-                  (sink ! InteractionHubCommand.Request(rebuiltRequest(row))).void
-                    .handleErrorWith(err =>
-                      logger.warn(s"db pending reinstall tell failed requestId=${row.requestId}: ${err.getMessage}")
+              requesterGone(row.sourceSession).flatMap {
+                case Some(detail) =>
+                  broadcast(
+                    Json.obj(
+                      "type" -> "askUserClosed".asJson,
+                      "sessionId" -> row.rootSessionId.asJson,
+                      "requestId" -> row.requestId.asJson,
+                      "sourceSession" -> row.sourceSession.asJson,
+                      "reason" -> "expired-orphan".asJson
                     )
+                  ) *>
+                    appendReceipt(
+                      row.rootSessionId,
+                      UiMessage.System(
+                        s"问题已过期关闭（引擎重启孤儿对账）：提问方已随上次引擎重启结束，回答通道失效 — " +
+                          s"requestId=${row.requestId}，来源 ${row.sourceAgent}/${row.sourceSession}，挂起 ${ageH}h",
+                        None,
+                        Some(Json.obj("requestId" -> row.requestId.asJson, "expiredKind" -> "restart-orphan".asJson))
+                      )
+                    ).handleErrorWith(err =>
+                      logger.warn(s"ask-expired receipt append failed requestId=${row.requestId}: ${err.getMessage}")
+                    ) *>
+                    retireAskTodo(row.requestId).handleErrorWith(err =>
+                      logger.warn(s"ask-expired todo retire failed requestId=${row.requestId}: ${err.getMessage}")
+                    ) *>
+                    audit
+                      .info(
+                        s"event=ask-expired requestId=${row.requestId} kind=${row.kind} rootSessionId=${row.rootSessionId} " +
+                          s"sourceSession=${row.sourceSession} sourceAgent=${row.sourceAgent} ageHours=$ageH " +
+                          s"reason=expired-orphan detail=$detail source=db-pending"
+                      )
+                      .handleErrorWith(_ => IO.unit)
+                    .as(row.requestId -> true)
                 case None =>
-                  logger.warn(
-                    s"db pending reinstall skipped (hub sink 未注册——InteractionHub 未装配): 单留库不丢 requestId=${row.requestId}"
-                  )
+                  // 请求方存活/判据外 ⇒ 重新挂起（mayReinstallAsOrdinaryCard 同闸；
+                  // hub sink 缺席 = 单留库不丢，同 permission 腿语义）。
+                  if !PendingAskLedger.mayReinstallAsOrdinaryCard(row) then
+                    logger
+                      .warn(s"mount approval recovery unavailable; retained without card requestId=${row.requestId}")
+                      .as(row.requestId -> false)
+                  else
+                    reinstallSink match
+                      case Some(sink) =>
+                        appendReceipt(
+                          row.rootSessionId,
+                          UiMessage.System(
+                            s"未答卡已重新挂起（引擎启动对账）：提问方会话存活（跨重启恢复面），不关闭；" +
+                              s"已按首问重建最小可答卡（payload 摘要不可再生，降级重建）— " +
+                              s"requestId=${row.requestId}，来源 ${row.sourceAgent}/${row.sourceSession}，挂起 ${ageH}h",
+                            None,
+                            Some(
+                              Json.obj("requestId" -> row.requestId.asJson, "expiredKind" -> "rehung-on-boot".asJson)
+                            )
+                          )
+                        ).handleErrorWith(err =>
+                          logger.warn(s"ask-rehung receipt append failed requestId=${row.requestId}: ${err.getMessage}")
+                        ) *>
+                          audit
+                            .info(
+                              s"event=ask-rehung requestId=${row.requestId} kind=${row.kind} " +
+                                s"rootSessionId=${row.rootSessionId} sourceSession=${row.sourceSession} " +
+                                s"sourceAgent=${row.sourceAgent} ageHours=$ageH reason=requester-alive source=db-pending"
+                            )
+                            .handleErrorWith(_ => IO.unit) *>
+                          (sink ! InteractionHubCommand.Request(rebuiltRequest(row))).void
+                            .as(row.requestId -> false)
+                            .handleErrorWith(err =>
+                              logger
+                                .warn(s"db pending ask rehang tell failed requestId=${row.requestId}: ${err.getMessage}")
+                                .as(row.requestId -> false)
+                            )
+                      case None =>
+                        logger
+                          .warn(
+                            s"db pending ask rehang skipped (hub sink 未注册——InteractionHub 未装配): 单留库不丢 " +
+                              s"requestId=${row.requestId}"
+                          )
+                          .as(row.requestId -> false)
+                }
             }
-            (askExpired *> reinstall) *>
+            // fix3618：重装腿按请求方死活分流——死（终态/查无）⇒ 清除；活 ⇒ 重装。
+            // 逐行返回 (重装数, 清除数)，末尾合计进 DbBootPlan。
+            val reinstall = plan.reinstall.traverse { row =>
+              if !PendingAskLedger.mayReinstallAsOrdinaryCard(row) then
+                logger
+                  .warn(s"mount approval recovery unavailable; retained without card requestId=${row.requestId}")
+                  .as((0, 0))
+              else
+                requesterGone(row.sourceSession).flatMap {
+                  case Some(detail) =>
+                    val now = System.currentTimeMillis()
+                    val ageH = "%.1f".format((now - row.createdAt) / 3600000.0)
+                    // ① db 闭单（清除持久面；两流都试，幂等同 closeInDb 语义）。
+                    closeInDb(row.requestId, closedBy = "boot-reconcile", closeReason = "requester-session-gone") *>
+                      // ② 关卡帧广播（前端既有 askUserClosed 消费点；reason 新值未知
+                      //    键回落来源关闭文案，兼容矩阵不破）。
+                      broadcast(
+                        Json.obj(
+                          "type" -> "askUserClosed".asJson,
+                          "sessionId" -> row.rootSessionId.asJson,
+                          "requestId" -> row.requestId.asJson,
+                          "sourceSession" -> row.sourceSession.asJson,
+                          "reason" -> "requester-session-gone".asJson
+                        )
+                      ) *>
+                      // ③ 原 root 会话历史回执行（历史重载不再以可作答形态复活）。
+                      appendReceipt(
+                        row.rootSessionId,
+                        UiMessage.System(
+                          s"审批请求已清除（引擎启动对账）：提问方会话已终态／不存在（$detail），" +
+                            s"持久条目已删除，重启不再重装 — requestId=${row.requestId}，" +
+                            s"来源 ${row.sourceAgent}/${row.sourceSession}，原 root ${row.rootSessionId}，挂起 ${ageH}h",
+                          None,
+                          Some(
+                            Json
+                              .obj("requestId" -> row.requestId.asJson, "expiredKind" -> "requester-session-gone".asJson)
+                          )
+                        )
+                      ).handleErrorWith(err =>
+                        logger.warn(s"ask-cleared receipt append failed requestId=${row.requestId}: ${err.getMessage}")
+                      ) *>
+                      // ④ 待办镜像销账（幂等）。
+                      retireAskTodo(row.requestId).handleErrorWith(err =>
+                        logger.warn(s"ask-cleared todo retire failed requestId=${row.requestId}: ${err.getMessage}")
+                      ) *>
+                      // ⑤ 审计一行（id / 原 root / 原因 / 判定 detail）。
+                      audit
+                        .info(
+                          s"event=ask-cleared requestId=${row.requestId} kind=${row.kind} " +
+                            s"rootSessionId=${row.rootSessionId} sourceSession=${row.sourceSession} " +
+                            s"sourceAgent=${row.sourceAgent} ageHours=$ageH reason=requester-session-gone " +
+                            s"detail=$detail source=db-pending"
+                        )
+                        .handleErrorWith(_ => IO.unit)
+                      .as((0, 1))
+                  case None =>
+                    // 请求方存活/判据外 ⇒ 现行重装语义逐字节保留。
+                    reinstallSink match
+                      case Some(sink) =>
+                        (sink ! InteractionHubCommand.Request(rebuiltRequest(row))).void
+                          .as((1, 0))
+                          .handleErrorWith(err =>
+                            logger
+                              .warn(s"db pending reinstall tell failed requestId=${row.requestId}: ${err.getMessage}")
+                              .as((0, 0))
+                          )
+                      case None =>
+                        logger
+                          .warn(
+                            s"db pending reinstall skipped (hub sink 未注册——InteractionHub 未装配): 单留库不丢 requestId=${row.requestId}"
+                          )
+                          .as((0, 0))
+                }
+            }
+            (askExpired.flatMap { askRows =>
+              val (closedIds, outcomes) = askRows.unzip
+              val closedN = outcomes.count(identity)
+              val rehungN = outcomes.size - closedN
+              reinstall.map { rows =>
+                val (ri, cl) = rows.unzip
+                (ri.sum, cl.sum, closedIds.toSet, closedN, rehungN)
+              }
+            }).flatMap { case (reinstalledN, clearedN, handledAskIds, closedN, rehungN) =>
               logger
                 .info(
-                  s"db pending recovery (D-8): reinstalled=${plan.reinstall.size} permission card(s), " +
-                    s"ask-expired-closed=${plan.expiredAsks.size}"
+                  s"db pending recovery (D-8): reinstalled=$reinstalledN permission card(s), " +
+                    s"cleared=$clearedN dead-requester card(s), ask-expired-closed=$closedN, ask-rehung=$rehungN"
                 )
                 .as(
                   DbBootPlan(
-                    plan.reinstall.map(_.requestId).toSet ++ plan.expiredAsks.map(_.requestId).toSet,
-                    plan.reinstall.size,
-                    plan.expiredAsks.size
+                    // 重挂的 ask 同入 handledIds——legacy 腿按 requestId 去重，不得双处置。
+                    plan.reinstall.map(_.requestId).toSet ++ handledAskIds,
+                    reinstalledN,
+                    closedN,
+                    clearedN,
+                    rehungN
                   )
                 )
+            }
         }
 
   /**
@@ -352,9 +559,15 @@ class PendingAskLedger(
    * 重建最小可答卡——Permission/McpPermission 的答复判据只看 answer 形状
    * （`answerCompletes`：`approved: Boolean`），不依赖原 payload ⇒ 用户可答、
    * 答则闭单（hub 槽位 + db 决议行 + 待办销账全链收口）。
+   *
+   * llm-silent-recovery 批（2026-12-02）：kind 感知扩到 AskUser——重挂腿的 ask
+   * 走同款降级重建（答复判据 `answers` 非空即完成；最小载荷无秘密题 ⇒ 秘密槽
+   * fail-closed 守卫天然不触发）。replyTo=None：提问方 actor 随旧进程亡故，
+   * 答复经 hub 闭单 + db 决议行落档（permission 腿同款语义）。
    */
   private def rebuiltRequest(row: PendingRecord): InteractionRequest =
     val kind = row.kind match
+      case PendingRecord.KindAskUser => InteractionKind.AskUser
       case PendingRecord.KindMcpPermission => InteractionKind.McpPermission
       case _ => InteractionKind.Permission
     InteractionRequest(
@@ -365,6 +578,7 @@ class PendingAskLedger(
         "items" -> Json.arr(Json.obj("question" -> Json.fromString(row.firstQuestion)))
       ),
       reply = kind match
+        case InteractionKind.AskUser => InteractionReply.AskUserReply(None)
         case InteractionKind.McpPermission =>
           InteractionReply.McpPermissionReply(Deferred.unsafe[IO, nebflow.shared.McpPermissionAnswer])
         case _ => InteractionReply.PermissionReply(Deferred.unsafe[IO, Boolean]),
@@ -435,11 +649,16 @@ object PendingAskLedger:
     /** db 面 D-8：重装回 hub 的 permission 卡数（0 = db 未接线/无残留）。 */
     dbReinstalled: Int = 0,
     /** db 面 D-8：过期关闭的 ask 数（终态行已入库，V6 孤儿 ask==0）。 */
-    dbAskExpired: Int = 0
+    dbAskExpired: Int = 0,
+    /** db 面 D-8（fix3618）：死请求方条目清除数（不重装，db 闭单 reason=requester-session-gone）。 */
+    dbCleared: Int = 0,
+    /** db 面（llm-silent-recovery 批 2026-12-02）：存活请求方的 ask 重挂数（不关单、卡重建回 hub）。 */
+    dbAskRehung: Int = 0
   ):
 
     def summary: String =
-      s"inspected=$inspected expiredClosed=$closed dbReinstalled=$dbReinstalled dbAskExpired=$dbAskExpired"
+      s"inspected=$inspected expiredClosed=$closed dbReinstalled=$dbReinstalled dbCleared=$dbCleared " +
+        s"dbAskExpired=$dbAskExpired dbAskRehung=$dbAskRehung"
 
     /**
      * 相等语义按**旧两字段面**比较（db 面读数经 `summary` 暴露）：既有机械

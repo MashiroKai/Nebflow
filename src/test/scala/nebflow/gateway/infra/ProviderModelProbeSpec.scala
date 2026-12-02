@@ -1,7 +1,6 @@
 package nebflow.gateway.infra
 
 import nebflow.gateway.*
-
 import nebflow.shared.LlmProtocol
 
 /**
@@ -130,5 +129,65 @@ class ProviderModelProbeSpec extends munit.FunSuite:
     ProviderModelProbe.call(LlmProtocol.OpenAI, s"http://127.0.0.1:$deadPort", "k", "m") match
       case ProviderModelProbe.Verdict.Failed(detail) => assert(detail.nonEmpty)
       case ProviderModelProbe.Verdict.Ok(_, _) => fail("dead endpoint must not read as Ok")
+  }
+
+  // ── 失败阶段可证性（作者令 2026-11-29 18:45：错误原因显示不清楚）────────────
+  // 作者报障：连接类失败只给裸异常文本，读不出「请求根本没送达」这一可证阶段。
+
+  test("🔴 transport failure carries explicit stage: connection refused states request never reached upstream") {
+    val socket = new java.net.ServerSocket(0)
+    val deadPort = socket.getLocalPort
+    socket.close()
+    ProviderModelProbe.call(LlmProtocol.OpenAI, s"http://127.0.0.1:$deadPort", "k", "m") match
+      case ProviderModelProbe.Verdict.Failed(detail) =>
+        assert(detail.contains("连接失败") || detail.contains("请求未送达"), s"连接失败必须写明阶段（请求未送达上游），旧文本无法归因: $detail")
+        assert(!detail.toLowerCase.contains("timeout"), s"连接失败不得写成超时: $detail")
+      case ProviderModelProbe.Verdict.Ok(_, _) => fail("dead endpoint must not read as Ok")
+  }
+
+  test("transportStage: 类型化阶段判定（连接拒绝/DNS/TLS/TCP超时）；未知类型 = None 不编造") {
+    assert(
+      ProviderModelProbe.transportStage(new java.net.ConnectException("Connection refused")).exists(_.contains("连接失败")),
+      "ConnectException → 连接失败（请求未送达上游）"
+    )
+    assert(
+      ProviderModelProbe.transportStage(new java.net.UnknownHostException("nope.invalid")).exists(_.contains("DNS")),
+      "UnknownHostException → 域名解析失败"
+    )
+    assert(
+      ProviderModelProbe.transportStage(new javax.net.ssl.SSLHandshakeException("bad cert")).exists(_.contains("TLS")),
+      "SSLException → TLS 握手失败"
+    )
+    assert(
+      ProviderModelProbe
+        .transportStage(new java.net.SocketTimeoutException("read timed out"))
+        .exists(_.contains("TCP")),
+      "SocketTimeoutException → 连接后等待超时（TCP 层）"
+    )
+    assertEquals(ProviderModelProbe.transportStage(new RuntimeException("weird")), None, "无类型化证据不编造阶段")
+  }
+
+  // ── 诊断等待上限（作者令 2026-11-29 18:45）─────────────────────────────────
+  // 🔴 等待耗尽只证「诊断等满了自身上限、期间无任何响应」，不得写成模型请求超时；
+  //    文案单点 = nebflow.shared.DiagnosisWait（要求句式 + 机判令牌）。
+
+  test("🔴 diagnosis wait exhaustion writes the bounded-cap fact, NOT a model-request timeout") {
+    // 挂起 stub + 显式短等待上限（spec 缝；生产恒走 4 参入口与 20s 预算，预算不变）。
+    withStub(_ => Thread.sleep(3000)) { base =>
+      ProviderModelProbe.call(LlmProtocol.OpenAI, base, "k", "m", timeoutMs = 400L) match
+        case ProviderModelProbe.Verdict.Failed(detail) =>
+          assert(detail.contains("诊断等待超过"), s"必须写明诊断等待上限事实: $detail")
+          assert(detail.contains("尚未确认模型请求失败原因"), s"必须承认失败原因未确认: $detail")
+          assert(detail.contains("bounded-diagnosis-wait"), s"机判令牌在位: $detail")
+          assert(!detail.contains("(bounded diagnosis wait)"), s"旧歧义文案必须退场: $detail")
+        case ProviderModelProbe.Verdict.Ok(_, _) => fail("hanging endpoint must not read as Ok")
+    }
+  }
+
+  test("transportDetail: 消息在 cause 链上时不丢（JDK 常把消息留在 cause）") {
+    val wrapped = new RuntimeException(new java.net.ConnectException("Connection refused: no further information"))
+    val detail = ProviderModelProbe.transportDetail(wrapped)
+    assert(detail.contains("连接失败"), s"阶段前缀在位: $detail")
+    assert(detail.contains("Connection refused"), s"cause 链消息带上: $detail")
   }
 end ProviderModelProbeSpec

@@ -1,9 +1,8 @@
 package nebflow.gateway.nf
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 
 import java.nio.file.{Files, Paths}
 

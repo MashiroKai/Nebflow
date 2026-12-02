@@ -1,12 +1,13 @@
 package nebflow.agent
 
-import munit.FunSuite
 import cats.effect.unsafe.implicits.global
 import io.circe.Json
 import io.circe.syntax.*
+import munit.FunSuite
 import nebflow.actor.AgentState
 import nebflow.core.tools.{BgTaskLedger, BgTaskRegistry}
 import nebflow.shared.{Message, MessageRole, PathUtil}
+
 import scala.compiletime.uninitialized
 
 /**

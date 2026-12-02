@@ -86,48 +86,74 @@ object AskHostLedger:
 
   /** Lock order: journalLock then session registry; local ledger reads only, no external IO. */
   private[nebflow] def admitTakeoverCurrent(
-    id: String, root: String, session: String, registry: nebflow.core.browser.BrowserTakeoverRegistry
+    id: String,
+    root: String,
+    session: String,
+    registry: nebflow.core.browser.BrowserTakeoverRegistry
   ): IO[Either[String, Unit]] = IO.blocking {
     journalLock.synchronized {
       val current = requestStateSync(id)
       val admitted = AskHostTool.admitBrowserTakeover(true, root, current, session, registry)
-      if admitted.isRight && current.exists(_.terminal.exists(_.isInstanceOf[Terminal.TimedOut])) then registry.disableInput(id)
+      if admitted.isRight && current.exists(_.terminal.exists(_.isInstanceOf[Terminal.TimedOut])) then
+        registry.disableInput(id)
       admitted
     }
   }
 
-  def recordTakeoverStreamFailure(id: String): IO[Unit] = append(Json.obj(
-    "correlationId" -> id.asJson, "status" -> "takeover-stream-failed".asJson,
-    "at" -> System.currentTimeMillis().asJson
-  ))
+  def recordTakeoverStreamFailure(id: String): IO[Unit] = append(
+    Json.obj(
+      "correlationId" -> id.asJson,
+      "status" -> "takeover-stream-failed".asJson,
+      "at" -> System.currentTimeMillis().asJson
+    )
+  )
 
   val TakeoverDecision = "人工接管已完成；请重新获取画面后继续，不要重复人工已完成的操作。"
+
   enum TakeoverFinish:
     case NoLease, Answered, LateClaimed, AlreadyTerminal
 
   private[nebflow] def finishTakeover(
-    id: String, session: String, registry: nebflow.core.browser.BrowserTakeoverRegistry
-  ): IO[TakeoverFinish] = IO.blocking {
-    journalLock.synchronized {
-      if !registry.holds(session, id) then TakeoverFinish.NoLease
-      else
-        val state = requestStateSync(id)
-        val result = state match
-          case Some(s) if s.terminal.isEmpty =>
-            appendSync(Json.obj("correlationId" -> id.asJson, "decision" -> TakeoverDecision.asJson,
-              "status" -> "answered".asJson, "at" -> System.currentTimeMillis().asJson))
-            answered.put(id, TakeoverDecision)
-            TakeoverFinish.Answered
-          case Some(s) if s.terminal.exists(_.isInstanceOf[Terminal.TimedOut]) && s.lateReplies.isEmpty =>
-            appendSync(Json.obj("correlationId" -> id.asJson, "status" -> "takeover-late-claimed".asJson,
-              "at" -> System.currentTimeMillis().asJson))
-            TakeoverFinish.LateClaimed
-          case _ => TakeoverFinish.AlreadyTerminal
-        registry.finish(id)
-        result
+    id: String,
+    session: String,
+    registry: nebflow.core.browser.BrowserTakeoverRegistry
+  ): IO[TakeoverFinish] = IO
+    .blocking {
+      journalLock.synchronized {
+        if !registry.holds(session, id) then TakeoverFinish.NoLease
+        else
+          val state = requestStateSync(id)
+          val result = state match
+            case Some(s) if s.terminal.isEmpty =>
+              appendSync(
+                Json.obj(
+                  "correlationId" -> id.asJson,
+                  "decision" -> TakeoverDecision.asJson,
+                  "status" -> "answered".asJson,
+                  "at" -> System.currentTimeMillis().asJson
+                )
+              )
+              answered.put(id, TakeoverDecision)
+              TakeoverFinish.Answered
+            case Some(s) if s.terminal.exists(_.isInstanceOf[Terminal.TimedOut]) && s.lateReplies.isEmpty =>
+              appendSync(
+                Json.obj(
+                  "correlationId" -> id.asJson,
+                  "decision" -> TakeoverDecision.asJson,
+                  "status" -> "takeover-late-claimed".asJson,
+                  "at" -> System.currentTimeMillis().asJson
+                )
+              )
+              TakeoverFinish.LateClaimed
+            case _ => TakeoverFinish.AlreadyTerminal
+          registry.finish(id)
+          result
+      }
     }
-  }.flatTap(result => if result == TakeoverFinish.Answered then
-    waiters.get(id).traverse_(_.complete(TakeoverDecision).void) else IO.unit)
+    .flatTap(result =>
+      if result == TakeoverFinish.Answered then waiters.get(id).traverse_(_.complete(TakeoverDecision).void)
+      else IO.unit
+    )
 
   /** Recreate in-process waiters and satisfy any request whose decision was journaled before a crash. */
   def restoreWaiter(id: String): IO[Deferred[IO, String]] =
@@ -172,12 +198,73 @@ object AskHostLedger:
     question: String,
     terminal: Option[Terminal],
     /** Decisions already delivered as late replies (idempotency + conflict detection). */
-    lateReplies: List[String]
+    lateReplies: List[String],
+    /**
+     * BU P2 支3（2026-12-02）：真投递行（status=`late-reply`）是否在场——root 常规
+     * 迟答腿或此前 outbox 排空**实际投递过**才为 true。认领行（takeover-late-claimed）
+     * 只入箱不算投递；本字段是完成桥 outbox 去重的唯一键。
+     */
+    lateReplyDelivered: Boolean = false
   )
 
   def requestState(id: String): IO[Option[RequestState]] = IO.blocking {
     journalLock.synchronized(requestStateSync(id))
   }
+
+  /**
+   * BU 按需围观入口批 · 支3（2026-12-02）：按浏览器会话名找**在途**接管请求的
+   * 关联号（最旧优先，journal 落序）——快照行 `browserWatch.pendingRequest` 与
+   * 围观签「接入接管」桥的唯一读数（设计稿 §三：桥仅在途请求在场时出现）。
+   * 在途 = terminal 为空且无迟回复；会话匹配走 [[AskHostTool.takeoverSession]]
+   * 单点解析（准入同款判据，不另造第二张解析面）。纯读零副作用。
+   */
+  private[nebflow] def pendingTakeoverId(browserSession: String): Option[String] =
+    journalLock.synchronized {
+      recoverSync().iterator
+        .map(r => requestStateSync(r.pending.correlationId))
+        .collect {
+          case Some(st)
+              if st.terminal.isEmpty && st.lateReplies.isEmpty &&
+                AskHostTool.takeoverSession(st.question).contains(browserSession) =>
+            st.pending.correlationId
+        }
+        .nextOption()
+    }
+
+  /**
+   * BU P2 支3（2026-12-02）：完成桥迟答 outbox 的箱面读数——已认领（takeover-late-claimed，
+   * 认领行内嵌 decision 载荷＝入箱原子写）且尚未结箱（takeover-outbox-done）的关联号，
+   * journal 落序。排空三判见 [[AskHostReplyTool.drainOutboxedTakeoverReply]]。
+   */
+  private[nebflow] def takeoverOutboxPendingSync(): List[String] =
+    if !os.exists(file) then Nil
+    else
+      var claimed = List.empty[String]
+      var done = Set.empty[String]
+      os.read.lines(file).foreach { line =>
+        io.circe.parser.parse(line).toOption.flatMap(_.asObject).foreach { row =>
+          def str(key: String): String = row(key).flatMap(_.asString).getOrElse("")
+          str("status") match
+            case "takeover-late-claimed" => claimed = str("correlationId") :: claimed
+            case "takeover-outbox-done" => done += str("correlationId")
+            case _ => ()
+        }
+      }
+      claimed.reverse.filterNot(done.contains)
+
+  /** [[takeoverOutboxPendingSync]] 的 IO 面（journalLock 内扫，纯读零副作用）。 */
+  def takeoverOutboxPending(): IO[List[String]] =
+    IO.blocking(journalLock.synchronized(takeoverOutboxPendingSync()))
+
+  /** outbox 结箱行：一次认领只结一次（幂等重 append 由箱面扫描自然收敛）。 */
+  def markTakeoverOutboxDone(id: String): IO[Unit] =
+    append(
+      Json.obj(
+        "correlationId" -> id.asJson,
+        "status" -> "takeover-outbox-done".asJson,
+        "at" -> System.currentTimeMillis().asJson
+      )
+    )
 
   private def requestStateSync(id: String): Option[RequestState] =
     if !os.exists(file) then None
@@ -188,6 +275,7 @@ object AskHostLedger:
       var timeout: Option[(String, String)] = None
       var unavailable: Option[String] = None
       var delivered = false
+      var lateReplyDelivered = false
       val late = scala.collection.mutable.ListBuffer.empty[String]
       os.read.lines(file).foreach { line =>
         io.circe.parser.parse(line).toOption.flatMap(_.asObject).foreach { row =>
@@ -202,7 +290,9 @@ object AskHostLedger:
               case "timeout" => timeout = Some((str("outcome"), str("reason")))
               case "unavailable" => unavailable = Some(str("reason"))
               case "delivered" => delivered = true
-              case "late-reply" => late += str("decision")
+              case "late-reply" =>
+                late += str("decision")
+                lateReplyDelivered = true
               case "takeover-late-claimed" => late += TakeoverDecision
               case _ => ()
         }
@@ -213,7 +303,7 @@ object AskHostLedger:
           else if unavailable.isDefined then Some(Terminal.Unavailable(unavailable.get))
           else if delivered then Some(Terminal.Delivered(decision))
           else decision.map(Terminal.Answered.apply)
-        RequestState(p, question, terminal, late.toList)
+        RequestState(p, question, terminal, late.toList, lateReplyDelivered)
       }
 
   def begin(
@@ -418,6 +508,24 @@ object AskHostLedger:
         }
       })
       .map(_.count(identity))
+      // BU P2 支3（2026-12-02）：启动扫补腿——认领未结箱的完成桥 outbox 重投（崩溃在
+      // 认领后投递前也不再丢通知）。排空三判在 drain 单点；本腿只负责「重启后有人扫」。
+      .flatMap { replayed =>
+        takeoverOutboxPending().flatMap { ids =>
+          if ids.isEmpty then IO.pure(replayed)
+          else
+            ids.foldLeft(IO.pure(replayed)) { (acc, id) =>
+              acc.flatMap(n =>
+                AskHostReplyTool
+                  .drainOutboxedTakeoverReply(
+                    resources,
+                    ToolContext(projectRoot = os.pwd.toString, sharedResources = Some(resources)),
+                    id
+                  ).map(if _ then n + 1 else n)
+              )
+            }
+        }
+      }
 
   def answer(correlationId: String, answer: String): IO[Boolean] =
     IO.blocking {
@@ -493,7 +601,8 @@ object AskHostTool extends Tool:
   private[nebflow] def takeoverSession(question: String): Option[String] =
     if !isBrowserTakeover(question) then None
     else
-      val names = question.linesIterator.drop(1).filter(_.startsWith("session: ")).map(_.stripPrefix("session: ")).toList
+      val names =
+        question.linesIterator.drop(1).filter(_.startsWith("session: ")).map(_.stripPrefix("session: ")).toList
       names match
         case name :: Nil if nebflow.core.browser.BrowserPolicy.validSessionName(name) => Some(name)
         case _ => None
@@ -506,9 +615,12 @@ object AskHostTool extends Tool:
     registry: nebflow.core.browser.BrowserTakeoverRegistry
   ): Either[String, Unit] =
     state match
-      case Some(s) if trustedRoot && s.pending.rootSession == rootSession && isBrowserTakeover(s.question) &&
-          takeoverSession(s.question).contains(browserSession) &&
-          (s.terminal.isEmpty || s.terminal.exists(_.isInstanceOf[AskHostLedger.Terminal.TimedOut])) && s.lateReplies.isEmpty =>
+      case Some(s)
+          if trustedRoot && s.pending.rootSession == rootSession && isBrowserTakeover(s.question) &&
+            takeoverSession(s.question).contains(browserSession) &&
+            (s.terminal.isEmpty || s.terminal.exists(
+              _.isInstanceOf[AskHostLedger.Terminal.TimedOut]
+            )) && s.lateReplies.isEmpty =>
         registry.begin(browserSession, s.pending.workerSession, s.pending.correlationId)
       case _ => Left("接管请求未授权或已结束")
 
@@ -904,6 +1016,41 @@ object AskHostReplyTool extends Tool:
   end deliverLateReply
 
   /**
+   * BU P2 支3（2026-12-02）：完成桥迟答 outbox 的**排空单点**——认领（takeover-late-claimed
+   * 内嵌 decision 载荷）后的投递一律走这里，直接调 [[deliverLateReply]] 已废弃。三判：
+   *
+   *   1. 请求不存在（journal 无此 id）→ 结箱收敛（无可路由物，防毒丸重扫）；
+   *   2. `lateReplyDelivered`（真投递行在场＝root 常规迟答腿或此前排空已投）→ 幂等结箱，
+   *      绝不二次投递（声明局限「与 root 常规迟答并发双投」的去重键）；
+   *   3. 未投递 → [[deliverLateReply]]，Right（mailbox 持久化/continuation 送达）才结箱；
+   *      Left＝投递未持久化，**留箱**——本次启动扫或下次启动重投（声明局限「认领后
+   *      投递前崩溃丢通知」的闭环）。
+   *
+   * 返回 true＝该 id 的 outbox 已收敛（已投递或幂等确认），false＝留箱待重投。
+   */
+  private[nebflow] def drainOutboxedTakeoverReply(
+    resources: nebflow.core.AgentRuntimePort,
+    ctx: ToolContext,
+    id: String
+  ): IO[Boolean] =
+    AskHostLedger.requestState(id).flatMap {
+      case None => AskHostLedger.markTakeoverOutboxDone(id).as(true)
+      case Some(state) if state.lateReplyDelivered => AskHostLedger.markTakeoverOutboxDone(id).as(true)
+      case Some(state) =>
+        deliverLateReply(
+          resources,
+          ctx,
+          state.pending,
+          id,
+          AskHostLedger.TimeoutOutcome,
+          AskHostLedger.TakeoverDecision
+        ).flatMap {
+          case Right(_) => AskHostLedger.markTakeoverOutboxDone(id).as(true)
+          case Left(_) => IO.pure(false)
+        }
+    }
+
+  /**
    * Classify a known request and act: answer while pending, distinguish the terminal
    * cases (neutral timeout release vs explicit decision conflict).
    */
@@ -958,6 +1105,12 @@ object AskHostReplyTool extends Tool:
           )
         )
 
+  /** 原 unknown 语义（fix3618 前的唯一 None 分支行为——逐字保留为回落面）。 */
+  private def unknownIdError(id: String): ToolError =
+    ToolError(
+      s"AskHostReply: unknown correlationId '$id' — no AskHost request with this id exists (never created, or mistyped). Nothing was recorded. (ASKHOST_REPLY_UNKNOWN_ID)"
+    )
+
   def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     val id = input("correlationId").flatMap(_.asString).getOrElse("").trim
     val decision = input("decision").flatMap(_.asString).getOrElse("").trim
@@ -971,13 +1124,27 @@ object AskHostReplyTool extends Tool:
           val root = ctx.sessionId.getOrElse("")
           AskHostLedger.requestState(id).flatMap {
             case None =>
-              IO.pure(
-                Left(
-                  ToolError(
-                    s"AskHostReply: unknown correlationId '$id' — no AskHost request with this id exists (never created, or mistyped). Nothing was recorded. (ASKHOST_REPLY_UNKNOWN_ID)"
-                  )
-                )
-              )
+              // fix3618 根会话确定性清除面：id 不是 AskHost correlationId（perm- 与
+              // ask- 前缀卡 id 是 hub requestId / 待办镜像名——AskHostLedger 里结构性
+              // 查无），但可能「内存无槽、持久层仍有未闭条目」（D-8 重装孤儿）。接线方
+              // （GatewayMain：台账 findOpen → withdraw → 卡/待办收口）清除成功则回执
+              // PENDING_ASK_CLEARED；未接线/查无条目 ⇒ 原 unknown 语义逐字回落。
+              resources.pendingAskClear.flatMap {
+                case Some(clear) =>
+                  clear(id).flatMap {
+                    case Some(summary) =>
+                      IO.pure(
+                        Right(
+                          s"AskHostReply: '$id' is not an AskHost correlationId — it matched a persisted " +
+                            "pending-ask entry, which was CLEARED: ledger row removed, db row closed, card/todo " +
+                            "mirror retired. It will NOT be reinstalled on next boot and late answers can no " +
+                            s"longer land ($summary). (PENDING_ASK_CLEARED)"
+                        )
+                      )
+                    case None => IO.pure(Left(unknownIdError(id)))
+                  }
+                case None => IO.pure(Left(unknownIdError(id)))
+              }
             case Some(state) if state.pending.rootSession != root =>
               IO.pure(Left(ToolError("AskHostReply: request belongs to another root session")))
             case Some(state) =>

@@ -61,6 +61,11 @@ function setProviderEntry(config, name, data, existingName) {
  * answer within the timeout. The caller keeps its form open on false. The reply is matched by `requestId`
  * (echoed by the gateway), so an unrelated config acknowledgement can never confirm this save. The local
  * snapshot changes only after confirmation; the follow-up `configData` refresh remains the source of truth.
+ *
+ * cfgwrite ③（2026-12-01，#3581 原因面）：失败提示**分轨单点**——「超时」（服务端零应答：
+ * 忙/重启/15s 计时到点）与「error 帧」（服务端明确拒绝，message 带服务端原因，如
+ * AccessDeniedException [src -> dst] 或校验拒绝原文）分开提示，不再共用一枚无因
+ * 「保存失败」。resolve 值仍为 boolean（三个调用方契约不变）。
  * @param {string} name
  * @param {any} data
  * @param {string} existingName previous id when renaming, else ''
@@ -73,8 +78,15 @@ export function saveProviderWithAck(name, data, existingName) {
   const requestId = `provider-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   return new Promise((resolve) => {
     let timer;
-    const finish = (ok) => {
+    const finish = (ok, reason) => {
       clearTimeout(timer); offSuccess(); offError();
+      if (!ok) {
+        if (typeof reason === 'string' && reason.trim()) {
+          window.__showToast?.(t('settings.saveFailedWithReason', { reason: reason.trim() }), 'error');
+        } else {
+          window.__showToast?.(t('settings.saveTimeout'), 'error');
+        }
+      }
       if (ok) {
         state.parsedConfig ||= {};
         setProviderEntry(state.parsedConfig, name, data, existingName);
@@ -84,8 +96,8 @@ export function saveProviderWithAck(name, data, existingName) {
       resolve(ok);
     };
     const offSuccess = onMessage('configUpdated', msg => { if (msg.requestId === requestId) finish(msg.success !== false); });
-    const offError = onMessage('error', msg => { if (msg.requestId === requestId) finish(false); });
-    timer = setTimeout(() => finish(false), 15000);
+    const offError = onMessage('error', msg => { if (msg.requestId === requestId) finish(false, typeof msg.message === 'string' ? msg.message : ''); });
+    timer = setTimeout(() => finish(false, ''), 15000);
     sendWs({ type: 'updateConfig', config: JSON.stringify(config), requestId });
   });
 }
@@ -341,8 +353,9 @@ export function saveNewProvider(name, data) {
 export function openProviderWizard(onSaved) {
   showProviderModal(null, null, async (name, data) => {
     const ok = await saveProviderWithAck(name, data, '');
+    // cfgwrite ③：失败 toast 单点在 saveProviderWithAck（超时/拒绝分轨），
+    // 这里不再叠一枚无因的「保存失败」。
     if (ok && typeof onSaved === 'function') onSaved(name);
-    if (!ok) window.__showToast?.(t('settings.saveFailed'), 'error');
     return ok;
   });
 }

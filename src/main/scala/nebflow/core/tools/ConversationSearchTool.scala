@@ -45,6 +45,7 @@ object ConversationSearchTool extends Tool:
   override def summarizeResult(input: JsonObject, result: String): String =
     if result.length > 200 then result.take(197) + "..." else result
 
+  /** CLI 定位（legacy 面：systemprop 在场时的旧脚本路径；进程内模式不再依赖）。 */
   def resolveCli(): Option[os.Path] = nebflow.core.MemoryRecallDaemon.resolveToolPath(PathUtil.dataRoot)
 
   override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
@@ -79,35 +80,56 @@ object ConversationSearchTool extends Tool:
           if !os.exists(indexDb) then
             Left(ToolError("ConversationSearch: history index is not available; no index was created."))
           else
-            resolveCli() match
+            // 工具 CLI 原生化批（作者令 2026-12-01）：默认**进程内** RecallEngine
+            // （readonly + no-recency 同旧旗标组合）；systemprop 在场 = 旧脚本路径。
+            sys.props.get("nebflow.memoryRecall.toolPath") match
+              case Some(_) =>
+                resolveCli() match
+                  case None =>
+                    Left(ToolError("ConversationSearch: stand-recall CLI not found; history search unavailable."))
+                  case Some(cli) =>
+                    val args = scala.collection.mutable.ListBuffer[String](
+                      "python3",
+                      cli.toString,
+                      "--json",
+                      "-n",
+                      limit.toString,
+                      "--context",
+                      context.toString,
+                      "--no-recency",
+                      "--data-root",
+                      dataRoot.toString,
+                      "--db",
+                      indexDb.toString,
+                      "--readonly"
+                    )
+                    role.foreach(r => args ++= List("--role", r))
+                    since.foreach(s => args ++= List("--since", s))
+                    until.foreach(s => args ++= List("--until", s))
+                    args += query
+                    val res =
+                      os.proc(args.toList).call(cwd = os.pwd, timeout = TimeoutMs, check = false, mergeErrIntoOut = true)
+                    val out = res.out.text().trim
+                    if res.exitCode != 0 then
+                      Left(ToolError(s"ConversationSearch: CLI exit ${res.exitCode} — ${out.take(300)}"))
+                    else if out.length <= MaxOutputChars then Right(out)
+                    else Right(out.take(MaxOutputChars) + s"\n[truncated: $MaxOutputChars characters shown]")
               case None =>
-                Left(ToolError("ConversationSearch: stand-recall CLI not found; history search unavailable."))
-              case Some(cli) =>
-                val args = scala.collection.mutable.ListBuffer[String](
-                  "python3",
-                  cli.toString,
-                  "--json",
-                  "-n",
-                  limit.toString,
-                  "--context",
-                  context.toString,
-                  "--no-recency",
-                  "--data-root",
-                  dataRoot.toString,
-                  "--db",
-                  indexDb.toString,
-                  "--readonly"
+                val hits = nebflow.core.RecallEngine.search(
+                  dataRoot,
+                  query,
+                  nebflow.core.RecallEngine.SearchOpts(
+                    n = limit,
+                    context = context,
+                    role = role,
+                    since = since,
+                    until = until,
+                    noRecency = true,
+                    readonly = true
+                  )
                 )
-                role.foreach(r => args ++= List("--role", r))
-                since.foreach(s => args ++= List("--since", s))
-                until.foreach(s => args ++= List("--until", s))
-                args += query
-                val res =
-                  os.proc(args.toList).call(cwd = os.pwd, timeout = TimeoutMs, check = false, mergeErrIntoOut = true)
-                val out = res.out.text().trim
-                if res.exitCode != 0 then
-                  Left(ToolError(s"ConversationSearch: CLI exit ${res.exitCode} — ${out.take(300)}"))
-                else if out.length <= MaxOutputChars then Right(out)
+                val out = nebflow.core.RecallEngine.renderJson(hits).spaces2
+                if out.length <= MaxOutputChars then Right(out)
                 else Right(out.take(MaxOutputChars) + s"\n[truncated: $MaxOutputChars characters shown]")
           end if
         }.handleErrorWith(e => IO.pure(Left(ToolError(s"ConversationSearch failed: ${e.getMessage}"))))

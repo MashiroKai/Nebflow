@@ -1,8 +1,7 @@
 package nebflow.gateway.rest
 
-import nebflow.gateway.*
-
 import munit.FunSuite
+import nebflow.gateway.*
 
 /**
  * Window slicing / sparse index / open-leg decision — the pure core of the

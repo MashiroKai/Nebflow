@@ -115,27 +115,50 @@ export function armSessionKeepalive() {
  * 不可用/被拒/8s 封顶 ⇒ 可见横幅 + 自愈 reload。同页后续调用与冷却窗内的调用
  * 一律无害化（幂等）。
  * @param {string} source 触发面读数（仅进横幅 data 属性，非行为分支）
+ * @returns {Promise<boolean>} 判定回执（canvas-relay-recover 批 2026-12-02 最小扩展，
+ *   既有调用方全部忽略返回值、行为逐字不变）：true = 静默重座已接管（正在导航，
+ *   调用方可就地自愈重试恰一次）；false = 重座不可用/被拒/8s 封顶（可见横幅 +
+ *   自愈 reload 已排定）或本次调用被单飞/冷却无害化。单飞在途时后续调用共享
+ *   同一枚回执 promise（同一批并发 403 同判）。C4 跳官网个人主页接管时回执
+ *   false（非重座，但自愈已接管——调用方落红字，导航随后换页）。
  */
 export function noteAuthRejected(source) {
-  if (fired) return;
+  if (fired) return reseatVerdict || Promise.resolve(false);
   fired = true;
   let last = 0;
   try { last = Number(sessionStorage.getItem(COOLDOWN_KEY)) || 0; } catch (e) { /* 无存储域 */ }
-  if (Date.now() - last < COOLDOWN_MS) return; // 冷却中：不横幅不 reload 不重座（防环）
+  if (Date.now() - last < COOLDOWN_MS) return Promise.resolve(false); // 冷却中：不横幅不 reload 不重座（防环）
   try { sessionStorage.setItem(COOLDOWN_KEY, String(Date.now())); } catch (e) { /* 无存储域 */ }
   // 静默重座优先（稳定性批 2026-10-26）：true = 正在导航（自愈链接管）；否则
   // （false = 不可用 / 被拒 / 8s 封顶竞速超时）落既有可见面。竞速封顶防「重座
   // 探链黑洞时横幅永不出现」——迟到好过永不；封顶后若重座仍导航成功，后到的
   // 导航胜出（location 导航幂等），无环。
-  Promise.race([
+  reseatVerdict = Promise.race([
     Promise.resolve(reseatImpl(source)).catch(() => false),
     new Promise((r) => setTimeout(() => r('cap'), RESEAT_CAP_MS)),
-  ]).then((verdict) => {
-    if (verdict === true) return; // 导航接管：横幅/reload 都不让路
+  ]).then(async (verdict) => {
+    reseatVerdict = null;
+    if (verdict === true) return true; // 导航接管：横幅/reload 都不让路
+    // C4（登录架构批 2026-12-02）：重座失败 = 本机会话真死了 —— 作者口径
+    // 「检测到未登录一律跳官网个人主页（未登录即 bug）」。动态 import
+    // officialSite.exitToOfficialProfile（依赖纪律：本模块零静态 import，运行期
+    // 后向边同 ws.js 先例；判据/单飞在 officialSite 单点）：跳官网个人主页成功
+    // 即止（横幅与 reload 都不发生）；不允许（隔离实例 / 旧网关形状 / status
+    // 不可达 / 已登录）⇒ 落既有横幅 + reload（本地源 reload 落未登录卡，行为不变）。
+    // （canvas-relay-recover 批合取：跳转接管 ⇒ 回执 false——非重座、但自愈已接管。）
+    try {
+      const site = await import('./officialSite.js');
+      if (await site.exitToOfficialProfile()) return false;
+    } catch (e) { /* 跳转腿不可用：照旧落可见面 */ }
     showBanner(source);
     setTimeout(() => { try { reloadImpl(); } catch (e) { /* 测试缝缺席等 */ } }, RELOAD_DELAY_MS);
+    return false;
   });
+  return reseatVerdict;
 }
+
+/** 在途判定回执（单飞在途时后续调用共享；null = 无在途）。 */
+let reseatVerdict = null;
 
 /** 可见过期横幅（内联样式零依赖；一次性，reload 即随页销毁）。
  *  极简批（2026-10-29 作者令「错误态浮层要极简，错误色不大面积铺红」）：

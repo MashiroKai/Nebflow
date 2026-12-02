@@ -362,6 +362,8 @@ private object MainBoot:
                 val msg = MainDispatch
                   .strictRefusalMessage(state, cfg.port.value)
                   .getOrElse("daemon child refused to start")
+                // 启动留痕（自启 rc=1 事故批 2026-12-02）：daemon-child 拒启同样落一行。
+                nebflow.cli.StartAttemptLog.io(s"start: daemon child refused (port ${cfg.port.value}): $msg")
                 IO.blocking(System.err.println(msg)).as(code)
           }
       }
@@ -377,7 +379,7 @@ private object MainBoot:
           case nebflow.cli.SingleInstanceGuard.NebflowInstance(url) =>
             // 门户开门（同 pid 快道）：聚焦目标换 PortalUrl 解析值；探测原样。
             nebflow.gateway.PortalUrl
-              .focusUrl(
+              .focusUrlWithFallback(
                 url,
                 authenticateLocal = !GatewayConfig.noBrowser && !nebflow.core.HeadlessMode.enabled
               )
@@ -439,7 +441,11 @@ private object MainBoot:
                 IO.println(
                   "Stop it from its own home (--home <that root>), pass --takeover to take it over explicitly, " +
                     "or pick another port (--port / config 'port' key)."
-                ) *> IO.pure(ExitCode.Error)
+                ) *>
+                nebflow.cli.StartAttemptLog.io(
+                  s"start refused: port ${cfg.port.value} held by ANOTHER home ($home, pid $pid) - zero signal"
+                ) *>
+                IO.pure(ExitCode.Error)
           case nebflow.cli.SingleInstanceGuard.OtherInstance(brand, _) =>
             // 双实例并存批 2026-10-30：同机并存的对家命令品牌占着这个口 ——
             // 绝不 focus（那是别人的实例/别人的家），拒启并点名。
@@ -450,12 +456,20 @@ private object MainBoot:
               IO.println(
                 s"'${Branding.productName}' and '$brand' are isolated and meant to coexist — they never share " +
                   s"a port. Stop that instance ('$brand stop') or pick another port (--port / GATEWAY_PORT / config 'port' key)."
-              ) *> IO.pure(ExitCode.Error)
+              ) *>
+              nebflow.cli.StartAttemptLog.io(
+                s"start refused: port ${cfg.port.value} held by the OTHER brand '$brand' - zero signal"
+              ) *>
+              IO.pure(ExitCode.Error)
           case nebflow.cli.SingleInstanceGuard.ForeignOccupant(detail) =>
             IO.println(s"ERROR: $detail — ${Branding.productName} cannot start.") *>
               IO.println(
                 "Stop it, or pick another port (--port / GATEWAY_PORT / config 'port' key)."
-              ) *> IO.pure(ExitCode.Error)
+              ) *>
+              nebflow.cli.StartAttemptLog.io(
+                s"start refused: foreign occupant on port ${cfg.port.value} ($detail)"
+              ) *>
+              IO.pure(ExitCode.Error)
         }
     }
 
@@ -506,9 +520,12 @@ private object MainBoot:
           IO.pure(ExitCode.Error)
       case Right(ctx) =>
         nebflow.core.hotrestart.SuccessorContext.set(ctx)
+        val selfPid = java.lang.ProcessHandle.current().pid()
         // Hooks mirror bootGateway (pid cleanup + graceful-interrupt on
         // SIGINT/SIGTERM) — minus the eager pid write (see doc above).
-        Runtime.getRuntime.addShutdownHook(new Thread(() => ProcessManager.removePid()))
+        // 归属校验清账（pid-file 盲停批 2026-12-01 · #3606）：只在台账记的是
+        // 自己时才删——热换装窗口里旧实例的退出钩子绝不能误删后继刚写的台账。
+        Runtime.getRuntime.addShutdownHook(new Thread(() => ProcessManager.removePidIfSelf(selfPid)))
         // Single graceful-interrupt hook (中断恢复语义批 2026-09-13, spec
         // 20260908_interrupt-recovery-semantics §2.3-2): draining flag →
         // Running → interrupted CAS per node → in-flight LLM abort (the
@@ -525,7 +542,7 @@ private object MainBoot:
         // clean handover.
         nebflow.gateway.GatewayMain
           .run(Nil)
-          .guarantee(IO.blocking(ProcessManager.removePid()))
+          .guarantee(IO.blocking(ProcessManager.removePidIfSelf(selfPid)))
     }
 
   private def bootGateway(startedBy: String, mode: String): IO[ExitCode] =
@@ -537,7 +554,9 @@ private object MainBoot:
     PidMeta.writeFresh(startedBy, mode)
     ProcessManager.writePid(pid)
     // JVM shutdown hook as backup — ensures PID file cleanup even on SIGINT/SIGTERM
-    Runtime.getRuntime.addShutdownHook(new Thread(() => ProcessManager.removePid()))
+    // （#3606：只在台账记的是自己时才删——同根异口第二实例覆写台账后，本实例
+    // 的退出钩子不得把别人的账整条删掉）
+    Runtime.getRuntime.addShutdownHook(new Thread(() => ProcessManager.removePidIfSelf(pid)))
     // P0 (2026-08-19): Ctrl+C left in-flight LLM HTTP requests running while
     // the JVM drained — a token-burn path (2亿 token 事故潜在路径). Abort
     // every active FS2/sttp stream on shutdown so no request continues past
@@ -564,7 +583,7 @@ private object MainBoot:
     // start" as a normal exit.
     nebflow.gateway.GatewayMain
       .run(Nil)
-      .guarantee(IO.blocking(ProcessManager.removePid()))
+      .guarantee(IO.blocking(ProcessManager.removePidIfSelf(pid)))
   end bootGateway
 end MainBoot
 

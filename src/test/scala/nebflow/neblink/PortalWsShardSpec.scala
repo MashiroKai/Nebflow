@@ -1,22 +1,21 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.portal.*
-import nebflow.neblink.relay.*
-
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
 import munit.CatsEffectSuite
+import nebflow.neblink.core.*
+import nebflow.neblink.portal.*
 import nebflow.neblink.portal.PortalWireCodec.*
+import nebflow.neblink.relay.*
 
 import java.io.BufferedInputStream
 import java.net.{InetAddress, ServerSocket, Socket}
 import java.nio.charset.StandardCharsets.UTF_8
 import java.security.MessageDigest
-import java.util.{Arrays, Base64}
 import java.util.concurrent.{CompletableFuture, ConcurrentLinkedQueue}
+import java.util.{Arrays, Base64}
 
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
@@ -406,19 +405,19 @@ class PortalWsShardSpec extends CatsEffectSuite:
         case e: Exception =>
           if payloadWriteError == null then payloadWriteError = s"serve: ${e.getClass.getSimpleName}: ${e.getMessage}"
 
-    private def readLine(in: BufferedInputStream): String =
+    private def readLine(in: BufferedInputStream): String = scala.util.boundary:
       val sb = new StringBuilder
       var prev = -1
       var b = in.read()
       while b >= 0 do
-        if prev == 13 && b == 10 then return sb.dropRight(1).toString
+        if prev == 13 && b == 10 then scala.util.boundary.break(sb.dropRight(1).toString)
         sb.append(b.toChar)
         prev = b
         b = in.read()
       if sb.isEmpty then null else sb.toString
 
     /** RFC 6455 帧读（客户端掩码 + 7/16/64 位长度），返回 (首字节, 已解掩码载荷)。 */
-    private def readFrame(in: BufferedInputStream): Option[(Int, Array[Byte])] =
+    private def readFrame(in: BufferedInputStream): Option[(Int, Array[Byte])] = scala.util.boundary:
       val h = in.readNBytes(2)
       if h.length < 2 then None
       else
@@ -427,11 +426,11 @@ class PortalWsShardSpec extends CatsEffectSuite:
         var len = (h(1) & 0x7f).toLong
         if len == 126L then
           val e = in.readNBytes(2)
-          if e.length < 2 then return None
+          if e.length < 2 then scala.util.boundary.break(None)
           len = ((e(0) & 0xff) << 8 | (e(1) & 0xff)).toLong
         else if len == 127L then
           val e = in.readNBytes(8)
-          if e.length < 8 then return None
+          if e.length < 8 then scala.util.boundary.break(None)
           len = (0 until 8).foldLeft(0L)((acc, i) => (acc << 8) | (e(i) & 0xff).toLong)
         val mask = if masked then in.readNBytes(4) else Array.emptyByteArray
         val payload = if len > 0 then in.readNBytes(len.toInt) else Array.emptyByteArray
@@ -716,18 +715,18 @@ class PortalWsShardSpec extends CatsEffectSuite:
         case e: Exception =>
           serveError = s"${e.getClass.getSimpleName}: ${e.getMessage}"
 
-    private def readLine(in: BufferedInputStream): String =
+    private def readLine(in: BufferedInputStream): String = scala.util.boundary:
       val sb = new StringBuilder
       var prev = -1
       var b = in.read()
       while b >= 0 do
-        if prev == 13 && b == 10 then return sb.dropRight(1).toString
+        if prev == 13 && b == 10 then scala.util.boundary.break(sb.dropRight(1).toString)
         sb.append(b.toChar)
         prev = b
         b = in.read()
       if sb.isEmpty then null else sb.toString
 
-    private def readFrame(in: BufferedInputStream): Option[(Int, Array[Byte])] =
+    private def readFrame(in: BufferedInputStream): Option[(Int, Array[Byte])] = scala.util.boundary:
       val h = in.readNBytes(2)
       if h.length < 2 then None
       else
@@ -736,11 +735,11 @@ class PortalWsShardSpec extends CatsEffectSuite:
         var len = (h(1) & 0x7f).toLong
         if len == 126L then
           val e = in.readNBytes(2)
-          if e.length < 2 then return None
+          if e.length < 2 then scala.util.boundary.break(None)
           len = ((e(0) & 0xff) << 8 | (e(1) & 0xff)).toLong
         else if len == 127L then
           val e = in.readNBytes(8)
-          if e.length < 8 then return None
+          if e.length < 8 then scala.util.boundary.break(None)
           len = (0 until 8).foldLeft(0L)((acc, i) => (acc << 8) | (e(i) & 0xff).toLong)
         val mask = if masked then in.readNBytes(4) else Array.emptyByteArray
         val payload = if len > 0 then in.readNBytes(len.toInt) else Array.emptyByteArray

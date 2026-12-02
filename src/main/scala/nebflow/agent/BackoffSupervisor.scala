@@ -52,7 +52,9 @@ object BackoffSupervisor:
     debtGeneration: Option[String],
     capturedRun: Option[String]
   ): String =
-    debtGeneration.map(_.trim).filter(_.nonEmpty)
+    debtGeneration
+      .map(_.trim)
+      .filter(_.nonEmpty)
       .orElse(capturedRun.map(_.trim).filter(_.nonEmpty))
       .getOrElse("")
 
@@ -242,7 +244,9 @@ object BackoffSupervisor:
                 IO.unit
               case Right(Some(debt))
                   if debt.ownerSessionId == subagentId && debt.recipientSessionId == parentSessionId =>
-                (ctx.self ! AgentEvent.Completed(subagentId, debt.messages)).void
+                // 迟到结算（监督者重建重放）：债上显式携带的权威终稿同行重放
+                // （#3372 二次返修）；旧格式债 turnFinal=None ⇒ 消费端保守尾部读法。
+                (ctx.self ! AgentEvent.Completed(subagentId, debt.messages, debt.turnFinal)).void
               case Right(Some(debt)) =>
                 logger.error(
                   s"completion debt recipient mismatch for '$subagentId': expected '$parentSessionId', found '${debt.recipientSessionId}'"
@@ -442,9 +446,12 @@ object BackoffSupervisor:
         // 原样走——逐字保持既有行为）。
         def completeNormally(
           messages: List[Message],
-          backgroundWaitNote: Option[String] = None
+          backgroundWaitNote: Option[String] = None,
+          turnFinal: Option[Message] = None
         ): IO[Behavior[AgentEvent]] =
-          val text = extractLastAssistantText(messages)
+          // 终文提取以生产者显式携带的本轮终稿为准（None ⇒ 保守尾部读法，
+          // 绝不回扫旧终稿——#3372 二次返修判据，见 [[extractLastAssistantText]]）。
+          val text = extractLastAssistantText(messages, turnFinal)
           val hasText = text.trim.nonEmpty && text.trim != Defaults.MaxTokensStubText
           // trim guard: a whitespace-only tail ("\n\n") is NOT a real output —
           // render "(no text output)" instead of an empty-shell payload
@@ -849,6 +856,9 @@ object BackoffSupervisor:
             // hold 时武装捕获的 messages 是旧轮快照（hold 期唤醒轮的新产出
             // 不在其中），直接强投会把过期 payload 交付父会话；重载失败/
             // 空读回落旧快照（既有行为，绝不静默丢失复检事件本身）。
+            // 重载件是持久层 artifact，**无生产者终稿事实** ⇒ turnFinal=None：
+            // 消费端按保守尾部读法判（尾条 Assistant 才算本轮产出，绝不回扫
+            // 旧终稿——#3372 二次返修）。
             latestMessages(subagentId, messages)
               .flatMap(latest => (ctx.self ! AgentEvent.Completed(subagentId, latest)).void)
 
@@ -945,8 +955,10 @@ object BackoffSupervisor:
          * （turnSeq 单调，旧轮进度自然过期）。空文/空烧 stub = 零投递（无可报）。
          * 不写判词行、不动台账、不终态化——「回复进度」不是「完成」。
          */
-        def deliverProgressMessage(messages: List[Message], heldBy: String): IO[Unit] =
-          val text = extractLastAssistantText(messages)
+        def deliverProgressMessage(messages: List[Message], turnFinal: Option[Message], heldBy: String): IO[Unit] =
+          // 终文以生产者显式携带的本轮终稿为准（None ⇒ 保守尾部读法）——hold 期
+          // 进度件绝不取旧轮终稿（#3372 二次返修，见 [[extractLastAssistantText]]）。
+          val text = extractLastAssistantText(messages, turnFinal)
           if text.trim.isEmpty || text.trim == Defaults.MaxTokensStubText ||
             !scala.util
               .Try(nebflow.shared.Config.loadServiceConfig().delegateProgressNotifications.getOrElse(false))
@@ -999,7 +1011,7 @@ object BackoffSupervisor:
           end if
         end deliverProgressMessage
 
-        def delegateCompletionGate(messages: List[Message]): IO[CompletionDecision] =
+        def delegateCompletionGate(messages: List[Message], turnFinal: Option[Message]): IO[CompletionDecision] =
           if source != "delegate" || !Defaults.DelegateCompletionHoldEnabled then IO.pure(CompletionProceed)
           else
             completionCapFired.get.flatMap { fired =>
@@ -1052,7 +1064,7 @@ object BackoffSupervisor:
                       // 全空 ⇒ 干净放行（kernel 单发腿 ②恒空，行为零变化）。
                       trustedDescendantHold.flatMap {
                         case Some(heldBy) =>
-                          deliverProgressMessage(messages, heldBy) *>
+                          deliverProgressMessage(messages, turnFinal, heldBy) *>
                             logger
                               .info(
                                 s"BackoffSupervisor: delegate $subagentId turn completed with trusted descendants " +
@@ -1075,6 +1087,7 @@ object BackoffSupervisor:
                       // 器只在本段武装）。
                       deliverProgressMessage(
                         messages,
+                        turnFinal,
                         s"${waiting.size} background task(s) (${waiting.map(t => s"'${t.description}'").mkString(", ")})"
                       ) *>
                         holdForBackgroundJobs(waiting, messages).as(CompletionHeld)
@@ -1082,16 +1095,17 @@ object BackoffSupervisor:
             }
 
         event match
-          case AgentEvent.Completed(sessionId, _) if sessionId.nonEmpty && sessionId != subagentId =>
+          case AgentEvent.Completed(sessionId, _, _) if sessionId.nonEmpty && sessionId != subagentId =>
             logger
               .warn(s"BackoffSupervisor: ignored completion for foreign session '$sessionId' (owner=$subagentId)")
               .as(this)
 
-          case AgentEvent.Completed(_, messages) =>
-            if !isEmptyBurnCompletion(messages) then
+          case AgentEvent.Completed(_, messages, turnFinal) =>
+            if !isEmptyBurnCompletion(messages, turnFinal) then
               // A 段等待屏障先于终判：有未结等待型后台作业 ⇒ hold 唤醒复检；
-              // cap 兜底触发 ⇒ 带注记强制终判。
-              delegateCompletionGate(messages).flatMap {
+              // cap 兜底触发 ⇒ 带注记强制终判。turnFinal（生产者显式携带的本轮
+              // 终稿）随判据/提取/hold 链同行——零序列反推。
+              delegateCompletionGate(messages, turnFinal).flatMap {
                 case CompletionHeld =>
                   IO.pure(
                     active(
@@ -1125,8 +1139,8 @@ object BackoffSupervisor:
                       nextCheckAtRef
                     )
                   )
-                case CompletionProceed => completeNormally(messages)
-                case CompletionForce(note) => completeNormally(messages, Some(note))
+                case CompletionProceed => completeNormally(messages, turnFinal = turnFinal)
+                case CompletionForce(note) => completeNormally(messages, Some(note), turnFinal)
               }
             else
               val now = System.currentTimeMillis()
@@ -1391,46 +1405,21 @@ object BackoffSupervisor:
           .find(subagentId)
           .map(r => r.worktree.getOrElse(r.cwd))
           .getOrElse("")
-        val receipt =
-          nebflow.core.delegate.DelegateFreeze.receiptText(
-            delegateId = subagentId,
-            description = description,
-            reason = reason,
-            detail = d,
-            workspace = workspace
-          )
         // 冻结通知策略批（2026-11-05 作者令两连：「然后frozen这种可恢复的，不需要通知，」
-        // + 10:36「不论是节点还是delegate，由于provider 故障，都不需要向上通知，冻结等待
-        // 恢复就行…因为provider 故障上级也基本死了，汇报给上级没用」）：
-        // 分类单点 = `FreezeDisplay`（经 `FreezeNotice`）——**provider 故障族**
-        // （llm-failure / cancelled-by-quota）⇒ **零向上投递**（父会话收不到任何东西），
-        // 面板标「已冻结 · 待你处理」，引擎自己探测恢复后续跑（次数上限 + 递增间隔）；
-        // **确定性缺陷**（tool-failure / engine-fault）⇒ 也不逐条推，交给同波聚合
-        // （`FreezeAlertSweep` 一拍内合并成一条）。静默总闸关闭（回滚开关）时保留旧回执。
+        // + 10:36「不论是节点还是delegate，由于provider 故障，都不需要向上通知……」）
+        // → 监督回执批（2026-11-29 作者令逐字「三个会话都已冻结。 这种静默失败 没通知
+        // 你的是不可接受的，不满足我们的actor设计思想」）→ **llm-silent-recovery 批
+        //（2026-12-02 作者设计令 00:43 · 设计差距表 #4 收口第二刀）终态口径**：投递
+        // 分族——Escalate 族（tool-failure / engine-fault 确定性缺陷）转移必达一条结构化
+        // 回执；Silent 族（llm-failure / cancelled-by-quota provider 可恢复族）零向上
+        //（静默自恢复机件在背后：退避阶梯封顶 5min 无限轮 + AgentControl 可查）。旧
+        // 11-05 静默总闸 val quiet（Defaults.DelegateFreezeSilence）自 11-29 起只旁路
+        // 聚合告警腿（见 Defaults 文档），冻结腿死值已删（check-freeze-silence ① 随批改锚）。
+        // 呈现面分类（FreezeNotice.Tier）原样保留：provider 族 needsHuman=false（面板
+        // 「等待恢复」口径不变，自动续跑不变），确定性缺陷 needsHuman=true 且聚合告警
+        // 照常由 `FreezeAlertSweep.alertTick` 发（既有去重 claimAlert + 邮箱墓碑，
+        // 与回执面零双发——两类身份各自独立去重）。
         val tier = nebflow.core.delegate.FreezeNotice.tierOfReason(reason, d)
-        val quiet = nebflow.shared.Defaults.DelegateFreezeSilence
-        val frozenEvent = AgentCommand.ExternalEvent(
-          source = "delegate",
-          eventType = "frozen",
-          payload = receipt,
-          metadata = JsonObject(
-            "description" -> description.asJson,
-            "agentName" -> agentName.asJson,
-            "frozenDelegateId" -> subagentId.asJson,
-            "frozenReason" -> nebflow.core.delegate.DelegateFreeze.wire(reason).asJson,
-            "frozenReasonLabel" -> nebflow.core.delegate.DelegateFreeze.reasonLabelZh(reason).asJson,
-            "noticeTier" -> nebflow.core.delegate.FreezeNotice.tierWire(tier).asJson,
-            "frozenDetail" -> d.asJson,
-            "wakeAddress" -> s"delegate:$subagentId".asJson,
-            "retryable" -> true.asJson,
-            "frozen" -> true.asJson
-          ).deepMerge(extraMetadata),
-          // 身份键带冻结序号（`restartHistory.size`）：同一 delegate 二次冻结是**另
-          // 一份回执**（唤醒后又冻了一次必须让父会话看见），若沿用裸 id 会被
-          // `DeliveredReceiptLedger` 的不过时 intake 闸当重复件吞掉，父会话永远
-          // 不知道第二次冻结。seq=0（首冻）与既有形态同长。
-          correlationId = Some(s"delegate-frozen-$subagentId-${restartHistory.size}")
-        )
         val persistAndAnnounce =
           nebflow.core.delegate.DelegateFreeze
             .park(
@@ -1443,31 +1432,69 @@ object BackoffSupervisor:
               expectedRunId = extraMetadata("taskRunId").flatMap(_.asString)
             )
             .flatMap { frozenAt =>
+              // 回执在 park **之后**构建：frozenAt（冻结事件时刻）是 per-event 身份锚
+              // （`frozen-<id>-<frozenAt>`，凭据外可核去重标识；同一冻结事件重试幂等，
+              // 新冻结 = 新 frozenAt = 独立回执）。结构化 metadata 携带任务/会话、
+              // 实际原因、needsHuman、时态；正文经 ProviderFailureDetail.sanitize。
+              val at = frozenAt.getOrElse(System.currentTimeMillis())
+              val receiptEvent = nebflow.core.delegate.DelegateFreeze.receiptEvent(
+                delegateId = subagentId,
+                description = description,
+                reason = Some(reason),
+                detail = d,
+                workspace = workspace,
+                frozenAt = at,
+                parentSessionId = parentSessionId,
+                tense = "frozen",
+                extraMetadata = extraMetadata.deepMerge(
+                  JsonObject(
+                    "agentName" -> agentName.asJson,
+                    "noticeTier" -> nebflow.core.delegate.FreezeNotice.tierWire(tier).asJson
+                  )
+                )
+              )
               nebflow.core.delegate.DelegateFreeze.markRegistryState(resources, subagentId, reason) *>
                 DelegateBudget.release(subagentId) *>
-                // 通知面：静默总闸开 ⇒ 监督者**一条都不推**（provider 故障族靠面板 +
-                // 引擎自愈；确定性缺陷由同波聚合发一条）；只记一行 INFO（静默不等于
-                // 无声，日志与面板可查）。总闸关（回滚开关）⇒ 逐字节回旧回执行为。
-                (if quiet then
-                   logger.info(
-                     s"[delegate-freeze] $subagentId frozen (${nebflow.core.delegate.DelegateFreeze.wire(reason)}, " +
-                       s"tier=${nebflow.core.delegate.FreezeNotice.tierWire(tier)}) — no upward notification by design " +
-                       "(provider faults are infrastructure faults, not task failures); the panel badge + panel digest carry it"
-                   )
-                 else
+                // 监督回执投递分族（llm-silent-recovery 批 2026-12-02 作者设计令 00:43 ·
+                // 设计差距表 #4 收口第二刀，替换旧「必达（不分原因族）」口径）：
+                // Escalate 族（tool-failure / engine-fault 确定性缺陷）照旧必达——投递经
+                // MailboxProducer：父在盘判定 + mailOnce 幂等入箱 + 就地有限重试 + **门铃**
+                // （idle 父无需任何人发消息即被 W5 扫箱注入）；身份 = per-event，重试不刷屏；
+                // 失败不阻断冻结腿其余动作——registry 四槽已落盘 = 持久投递义务，
+                // `FreezeAlertSweep.receiptTick` 每拍补投直至墓碑确认送达。
+                // Silent 族（llm-failure / cancelled-by-quota provider 可恢复族）**零向上**：
+                // 静默重试自恢复对主会话不可见，呈现面 = 面板 digest 帧 + LLM 失败卡 +
+                // `AgentControl status <id>`；本腿只留 INFO 计数，义务台账照旧（恢复腿清槽）。
+                (if tier == nebflow.core.delegate.FreezeNotice.Tier.Escalate then
                    MailboxProducer
                      .deliver(
                        resources,
                        parentSessionId,
-                       frozenEvent,
-                       identity = s"frozen-$subagentId-${frozenAt.getOrElse(0L)}",
+                       receiptEvent,
+                       identity = nebflow.core.delegate.DelegateFreeze.receiptIdentity(subagentId, at),
                        kind = "delegate-frozen",
                        coalesce = false,
                        producer = "backoff-supervisor"
                      )
+                     .flatMap { r =>
+                       logger.info(
+                         s"[delegate-freeze] supervision receipt for $subagentId (" +
+                           s"${nebflow.core.delegate.DelegateFreeze.wire(reason)}, tier=${nebflow.core.delegate.FreezeNotice
+                               .tierWire(tier)}, needsHuman=${tier == nebflow.core.delegate.FreezeNotice.Tier.Escalate}) " +
+                           s"→ parent $parentSessionId result=$r (per-event identity anchored at frozenAt=$at)"
+                       )
+                     }
                      .handleErrorWith(e =>
-                       logger.warn(s"[delegate-freeze] frozen receipt delivery failed for $subagentId: ${e.getMessage}")
-                     )) *>
+                       logger
+                         .warn(s"[delegate-freeze] supervision receipt delivery failed for $subagentId: ${e.getMessage}")
+                     )
+                 else
+                   logger.info(
+                     s"[delegate-freeze] silent-family receipt for $subagentId SUPPRESSED " +
+                       s"(tier=${nebflow.core.delegate.FreezeNotice.tierWire(tier)}; stays off the parent " +
+                       s"session — digest frame + AgentControl remain the visibility surface)"
+                   )
+                 ) *>
                 // 面板即时读数（静默统计帧）：冻结一落盘就刷新「N 条已冻结（可唤醒）」。
                 FreezeAlertSweep
                   .digestTick(resources, wsSend)
@@ -1486,7 +1513,7 @@ object BackoffSupervisor:
                       "frozenReasonLabel" -> nebflow.core.delegate.DelegateFreeze.reasonLabelZh(reason).asJson,
                       "noticeTier" -> nebflow.core.delegate.FreezeNotice.tierWire(tier).asJson,
                       "tierLabel" -> nebflow.core.delegate.FreezeNotice.tierLabelZh(tier).asJson,
-                      "notified" -> (!quiet).asJson,
+                      "notified" -> true.asJson,
                       "frozenDetail" -> d.asJson,
                       "wakeAddress" -> s"delegate:$subagentId".asJson,
                       "childAlive" -> childAlive.asJson
@@ -2497,11 +2524,19 @@ object BackoffSupervisor:
       )
       .toMillis + jitterMs()
 
-  private def extractLastAssistantText(messages: List[Message]): String =
-    messages.reverse
-      .collectFirst {
-        case msg if msg.role == MessageRole.Assistant => msg.textContent
-      }
+  /**
+   * 终文提取（#3372 二次返修 2026-11-29，completion-turn-boundary 批）：
+   *   - `turnFinal` 在场 = 生产者显式携带的本轮终稿（[[AgentEvent.Completed]] /
+   *     债面同字段）⇒ **只看它**——权威输出边界，零序列反推；
+   *   - `None`（升级前旧格式债重放 / cap 强制终判的 transcript 重载件）⇒ 保守
+   *     尾部读法：载荷末条是 Assistant 才算本轮产出，否则本轮无产出 ⇒ ""
+   *     （**绝不向前回扫**——旧终稿永不充当本轮终文，#3372 事故面闭环）。
+   * 两支都不按 role/source 字符串切分轮次（返修令禁令）。
+   */
+  private[agent] def extractLastAssistantText(messages: List[Message], turnFinal: Option[Message]): String =
+    turnFinal
+      .orElse(messages.lastOption.filter(_.role == MessageRole.Assistant))
+      .map(_.textContent)
       .filter(_.trim.nonEmpty)
       .getOrElse("")
 
@@ -2512,27 +2547,41 @@ object BackoffSupervisor:
     messages.flatMap(_.content.toOption).flatten.count(_.isInstanceOf[ContentBlock.ToolUse])
 
   /**
-   * 空终轮判据（回合级，2026-11-22 语义修复）：`messages` 末条即本轮收尾的
-   * assistant 回合（finishTurn 以 `messages :+ Assistant` 落盘）。它**本回合零
-   * tool_use** 且**终文不可用**——终文为空（thinking-only / 静默空轮，
-   * `turn-ended-empty` 形态）或止于 max_tokens 空烧 stub（[[Defaults.MaxTokensStubText]]）。
-   *
-   * 旧判据是全会话零工具，多工具重会话（7–167 次工具）末轮空烧被守卫整体放过、
-   * 静默判 completed（17 例团灭根因）。回合级判据下：
-   *  - 末轮带 tool_use ⇒ 非空终轮（正常中间态，原样走完成闸）；
-   *  - 末轮有真实终文 ⇒ 非空终轮（判定机的正常输入）；
-   *  - 之前回合有过工具调用**不再**豁免末轮空烧。
-   * 无任何消息（Nil）⇒ 视为空终轮（无产出即无终文）。
+   * 单条 Assistant 回合的空烧判据（判据核；pure）：零 tool_use ∧ 终文不可用
+   * （空文 / thinking-only / max_tokens 空烧 stub [[Defaults.MaxTokensStubText]]）。
    */
-  private[agent] def isEmptyBurnCompletion(messages: List[Message]): Boolean =
-    messages.lastOption match
-      case None => true
-      case Some(lastMsg) =>
-        val lastToolCalls = lastMsg.content.toOption.getOrElse(Nil).count(_.isInstanceOf[ContentBlock.ToolUse])
-        if lastToolCalls > 0 then false
-        else
-          val text = lastMsg.textContent
-          text.trim.isEmpty || text.trim == Defaults.MaxTokensStubText
+  private def isEmptyAssistantTurn(finalAssistant: Message): Boolean =
+    val toolCalls = finalAssistant.content.toOption.getOrElse(Nil).count(_.isInstanceOf[ContentBlock.ToolUse])
+    if toolCalls > 0 then false
+    else
+      val text = finalAssistant.textContent
+      text.trim.isEmpty || text.trim == Defaults.MaxTokensStubText
+
+  /**
+   * 空终轮判据（回合级；#3372 二次返修 2026-11-29 重写判据来源）：
+   *
+   *   - `turnFinal` 在场（生产者显式携带的本轮终稿——完成信号单点
+   *     [[AgentFinishTurn]] 以 `messages :+ Assistant` 收尾时随手可得的**生产者
+   *     事实**）⇒ 判据核直接作用于它：终稿零 tool_use ∧ 终文不可用 ⇒ 空烧。
+   *     **不按 role/source 字符串切分轮次**（2026-11-29 返修令禁令；上一轮返修的
+   *     `currentTurnMessages` 序列反推整体废除）。续跑轮（boundaryEvents /
+   *     immediateInput / mailQueue 三注入腿）不毕 Completed（候选既有语义保留），
+   *     完成信号只出自真终轮 ⇒ 终稿与本事件一一对应，无跨轮歧义。
+   *   - `None`（旧格式债重放 / cap 强制终判重载件等无生产者事实的载荷）⇒ 保守
+   *     尾部读法：载荷末条是 Assistant 才算本轮产出（emitCompletion 语义下终稿
+   *     恒为载荷尾），否则本轮零产出 ⇒ 空烧——**绝不回退上一轮终稿判非空**
+   *     （#3372 事故面：上一轮终稿不得替本轮收据）。
+   *
+   * 空烧 ⇒ 重试/预算耗尽显式失败腿（下方调用点）；非空 ⇒ 原完成闸照常。
+   */
+  private[agent] def isEmptyBurnCompletion(messages: List[Message], turnFinal: Option[Message]): Boolean =
+    turnFinal match
+      case Some(finalAssistant) => isEmptyAssistantTurn(finalAssistant)
+      case None =>
+        messages.lastOption match
+          case None => true
+          case Some(last) if last.role == MessageRole.Assistant => isEmptyAssistantTurn(last)
+          case Some(_) => true
 
   /**
    * 配额/额度类取消判据（错误冻结批 2026-11-01，纯函数判红锚）：`AgentEvent.Cancelled`

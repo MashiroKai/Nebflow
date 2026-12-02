@@ -1,19 +1,18 @@
 package nebflow.gateway.rest
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.Json
+import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.core.search.SearchIndexService
-import nebflow.core.search.chat.ChatSearchAdapter
 import nebflow.agent.SharedResources
 import nebflow.core.compact.HistoryArchiver
+import nebflow.core.search.SearchIndexService
+import nebflow.core.search.chat.ChatSearchAdapter
 import nebflow.core.tools.FileLockManager
+import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{UiMessage, *}
-import io.circe.syntax.*
 import org.http4s.*
 import org.http4s.server.Router
 import org.typelevel.ci.CIString

@@ -102,7 +102,7 @@ import { replayHistoryPageInitialLoad } from './chat/historyReplay.js';
 // （分帧挂载 + 相对补偿）必须与每帧钉底互斥 —— 见下方补页分支的注释。
 import { cancelSettleBottom } from './chat/settleBottom.js';
 import { installMsgTokenChip } from './chat/msgTokenChip.js'; // msgchip 批：带短名引用小牌交互/取数腿
-import { notePendingAsk, removePendingAsk, applyPendingAskSnapshot, pendingSnapshotFailed, initPendingAsks, requestPendingAskSync, startPendingAskSync } from './askPending.js';
+import { notePendingAsk, removePendingAsk, applyPendingAskSnapshot, pendingSnapshotFailed, initPendingAsks, requestPendingAskSync, startPendingAskSync, notePermissionAskSeen, closeStaleAskCards, isAskCertainlyClosed } from './askPending.js';
 import { initScrollUnderGlass } from './scrollUnderGlass.js'; // uifix ⑤
 import { startSelectEnhancer } from './dropdown.js'; // 下拉统一批（F 批 2026-11-17）：select → 点击展开点选
 import {
@@ -125,7 +125,7 @@ import {
   showDeleteFolderModal,
   initModals
 } from './modal.js';
-import { send, handleSlash, addFileAttachment, initInput, initGlobalFileDrop, injectUserMessage, enterAskMode, cancelAskMode, registerSkillCommands, drainMessageQueue, restoreQueue, takeRealUserTurn } from './input.js';import { saveMsg, loadMsgs, restoreFromStorage, mountHistoryPageChunked, captureHistoryAnchor, restoreHistoryAnchor, migrateLegacyIfNeeded, emergencyCacheCleanup, findLastRealMessage, saveAskMsgDedup } from './persistence.js';
+import { send, handleSlash, addFileAttachment, initInput, initGlobalFileDrop, injectUserMessage, enterAskMode, cancelAskMode, registerSkillCommands, drainMessageQueue, restoreQueue, takeRealUserTurn } from './input.js';import { saveMsg, loadMsgs, restoreFromStorage, mountHistoryPageChunked, captureHistoryAnchor, restoreHistoryAnchor, migrateLegacyIfNeeded, emergencyCacheCleanup, findLastRealMessage, saveAskMsgDedup, historyRowKey } from './persistence.js';
 import { initMicOrb } from './micOrb.js';
 // delegate 链真 provider（N1 刀3 · #1228 setSource 换源）：模块副作用 = setSource
 // 挂 liveSource + boot 首刷 + WS 触发防刷/重连对账。渲染面（taskList/delegateChainView
@@ -2059,6 +2059,10 @@ onMessage('askUserClosed', (msg) => {
     // （reason:"answered"）——没亲手作答的标签页/设备由此清零+翻卡。已答卡
     // （.option-answer 在场）被 closeAskUserCard 幂等跳过，作答面文案不被覆盖。
     : msg.reason === 'answered' ? t('askUser.answeredElsewhere')
+    // permcard 批（2026-12-01，#3619）：`caller-withdrew` 是权限等待超时的撤回路径
+    // （AgentSessionExecution.withdrawPermissionRequest → CloseRequest），终态行必须
+    // 明确「未执行」——旧映射落「来源已关闭（节点已取消）」，对超时撤回是误读。
+    : msg.reason === 'caller-withdrew' ? t('askUser.timeoutClosed')
     : (msg.reason && msg.reason !== 'caller-withdrew') ? t('askUser.cancelled')
     : t('askUser.sourceClosed');
   closeAskUserCard(msg.sessionId, msg.requestId, note);
@@ -2098,7 +2102,13 @@ onMessage('askUserAnsweredRemote', (msg) => {
 // 2026-10-25）：重连 / 可见期节拍 / 重新可见补账三条请求路共用它。
 onMessage('pendingAsksSnapshot', (msg) => {
   if (msg.failed) { pendingSnapshotFailed(); return; }
-  applyPendingAskSnapshot(msg.asks);
+  // permcard 批（#3619）：信封 `covers` 键（引擎 snapshotCovers）随行透传——权威面
+  // 是否覆盖 Permission kind 的唯一判据（旧引擎无该键 ⇒ 权限卡保持既有行为）。
+  applyPendingAskSnapshot(msg.asks, undefined, msg.covers);
+  // permcard 批（2026-12-01，#3619）：快照对账不止镜像条——错过关卡帧的端
+  // （移动端后台挂起 / WS 半开）DOM 里可能还挂着「可操作」的死卡，按权威集补锁
+  // 成「已超时关闭，未执行」。幂等；无死卡时零 DOM 变化。
+  closeStaleAskCards();
 });
 
 // #250 ⑥: the hub dropped an answer (shape mismatch / unknown requestId / no
@@ -2118,6 +2128,13 @@ onMessage('interactionAnswerRejected', (msg) => {
     'attach-rejected': 'askUser.rejectAttach'
   }[msg.reason] || 'askUser.rejectGeneric';
   window.__showToast?.(t(key), 'error');
+  // permcard 批（2026-12-01，#3619）：unknown-request-id = hub 已无该槽位（超时撤回 /
+  // 已答 / 从未存在）⇒ DOM 里若还挂着这张死卡就地补锁（「已超时关闭，未执行」），
+  // 不留第二次静默点击的机会。只动确定已关闭的 rid（shape-mismatch 等保卡重答路径
+  // 不碰卡）；清扫幂等。
+  if (msg.reason === 'unknown-request-id' && msg.requestId && isAskCertainlyClosed(msg.requestId)) {
+    closeStaleAskCards();
+  }
 });
 
 onMessage('askPermission', (msg, view) => {
@@ -2150,27 +2167,27 @@ onMessage('askPermission', (msg, view) => {
   // Without this, a second permission in the same turn would be stuck as
   // disabled because answeredPermissions still holds this sid.
   if (sid) state.answeredPermissions.delete(sid);
+  // permcard 批（2026-12-01，#3619）：① rid 权威登记——重放/替代帧 = hub 槽位在场的
+  // 直接证据（进权威集），首发活帧挂 race 闸（isAskCertainlyClosed 的判定面）；不登记
+  // 则下一次快照清扫会把活权限卡误锁。② 重放/替代腿与 askUser 同款「同 id 先摘再挂」
+  // 去重——引擎现在把权限卡纳入 pending 快照/订阅重放（replayed:true），不去重 =
+  // 每次重连在对话流里叠一张同 id 卡。
+  notePermissionAskSeen(msg);
+  if (msg.replayed || msg.replaces) {
+    if (view) {
+      reclaimAskUserCards(view.dom.chat, msg.requestId);
+      renderPermissionPrompt(msg.toolName, msg.summary, msg.input, msg.sessionId, msg.dangerLevel, msg.sourceAgent, msg.sourceSession, msg.sourceTeam, msg.requestId, msg.safetyMode, msg.retargetedFrom, msg.permDetail);
+    }
+    // 无视图（非活动会话）：不再重复落盘（后端历史已有该行），快照清扫与重放腿
+    // 会把卡面带到正确的终态——这里静默返回即可。
+    return;
+  }
   if (view) {
     renderPermissionPrompt(msg.toolName, msg.summary, msg.input, msg.sessionId, msg.dangerLevel, msg.sourceAgent, msg.sourceSession, msg.sourceTeam, msg.requestId, msg.safetyMode, msg.retargetedFrom, msg.permDetail);
   } else if (sid) {
     // Non-active session: persist so it can be restored on session switch
     saveMsg({ type: 'askPermission', toolName: msg.toolName, summary: msg.summary, input: msg.input, dangerLevel: msg.dangerLevel, sourceAgent: msg.sourceAgent, sourceSession: msg.sourceSession, sourceTeam: msg.sourceTeam, requestId: msg.requestId, safetyMode: msg.safetyMode, retargetedFrom: msg.retargetedFrom, permDetail: msg.permDetail }, sid);
   }
-});
-
-onMessage('permissionExpired', (msg, view) => {
-  const sid = msg.sessionId;
-  if (!sid) return;
-  // Mark as answered so the prompt isn't re-created on session switch
-  state.answeredPermissions.add(sid);
-  // Remove the permission prompt row from DOM
-  if (view) {
-    view.dom.chat.querySelectorAll('.row.ai').forEach(row => {
-      if (row.querySelector('.permission-pending-box')) row.remove();
-    });
-  }
-  // Clear attention indicator
-  setSessionAttention(sid, false);
 });
 
 // --- M2 缓存失效广播（v1 §6.1 事件失效腿 · 设计 §7 M2-3）---
@@ -2295,7 +2312,32 @@ onMessage('historyPage', (msg, view) => {
     // 对象（chatView.js:175 / sidebar.js:2194）——守卫用对象**身份**比对
     // （数值比对在「新会话初载恰回同 offset」的窄竞态下会漏判）。
     const paginationAtStart = view.pagination;
-    mountHistoryPageChunked(msg.messages, { scrollAnchor: chat }, {
+    // cap 前裁去重（chat-scroll-dup 批 2026-12-02）：回放档顶格后任何追加都会
+    // **前裁最老行**（SessionStore.trimUiMessages takeRight）⇒ 索引窗口整体漂移
+    // ⇒ 后续补页窗口与已挂载行重叠 = 用户看见的历史行成对重复（wire 行无 id，
+    // 改前的 `offset >=` 数值守卫拦不住「不同 offset 的重叠窗口」）。修法 =
+    // 每视图**已挂载行键账本**（historyRowKey 稳定内容指纹；初载帧建基线，
+    // 见 historyReplay.js）：补页先过滤已挂载键。offset/hasMore **仍随服务端
+    // 窗口落账**（整页皆重也要前进，否则同窗重请求死循环）；被前裁出的行从
+    // 服务端消失 = 数据面真相，不在此补（回放档语义）。
+    const ledger = view.pagination.mountedKeys || (view.pagination.mountedKeys = new Set());
+    const fresh = [];
+    for (const m of (msg.messages || [])) {
+      const k = historyRowKey(m);
+      if (ledger.has(k)) continue;
+      ledger.add(k);
+      fresh.push(m);
+    }
+    if (!fresh.length) {
+      // 整页皆已挂载（裁移重叠）：窗口落账前进 + 放闸，无行可挂。
+      view.pagination.offset = msg.offset;
+      view.pagination.hasMore = msg.hasMore;
+      if (!view.pagination.hasMore) showHistoryEnd();
+      view.pagination.loading = false;
+      hideHistoryLoader();
+      return;
+    }
+    mountHistoryPageChunked(fresh, { scrollAnchor: chat }, {
       onBuilt: (container) => {
         // 中途被整替（resetPagination 换对象）⇒ 本页作废（行未挂载，整页弃置；
         // 已挂载行只会随 wipe 一起被清）。
@@ -2756,6 +2798,25 @@ onMessage('delegateWakeResult', (msg) => {
   renderBgAgentDropdown && renderBgAgentDropdown();
 });
 
+// frozen-auto-wake 批（2026-12-01）：「唤醒全部（模型不可用）」批量回执收口
+// （后端 WsSessionChatHandlers.handleDelegateWakeAll → delegateWakeAllResult
+// {ok,queued,message}）。会话级撤冻结标记不在此处理——每个会话唤醒时后端照常推
+// delegateWoken/delegateWakeResult 逐帧（各自既有收口）；本帧只管用户可见反馈与
+// 面板重绘（重绘同时复位 bgAgents 里批量钮的 disabled——按钮随轮重建）。
+onMessage('delegateWakeAllResult', (msg) => {
+  const ok = !!msg.ok;
+  const queued = Number(msg.queued) || 0;
+  if (ok && queued > 0) {
+    window.__showToast?.(t('delegate.wakeAllQueued', { count: queued }));
+  } else if (ok) {
+    window.__showToast?.(t('delegate.wakeAllNone'));
+  } else {
+    console.warn('[delegateWakeAll] failed:', msg.message || msg.error || '');
+    window.__showToast?.(String(msg.message || msg.error || t('subagents.wakeFailed')), 'error');
+  }
+  renderBgAgentDropdown && renderBgAgentDropdown();
+});
+
 // 冻结通知策略批（2026-11-05 作者令两连）：**静默统计帧**（后端
 // `FreezeAlertSweep.digestTick` → `delegateFreezeDigest`）。被压掉的逐条冻结通知的唯一
 // 去处 = 面板头部读数（「N 条已冻结（可唤醒）」/「M 条冻结待你处理」）＋ 逐行徽标。
@@ -3070,10 +3131,13 @@ onMessage('serverConfig', (msg, view) => {
   // 陈旧 SPA 指纹提示（门户身份透传批·方案 B 小刀③，2026-10-28 作者令④）：
   // 引擎当前前端资源指纹（serverConfig 帧随行）与本页被 serve 时注入的
   // window.__WEB_FINGERPRINT__ 比对——两者皆在场且不等 ⇒ 本标签页是旧版前端
-  // （B1：长命标签页跨引擎重启续命，device stamp/近路自升级/新版半边全不跑）
-  // ⇒ 顶栏提示刷新。任一缺席（旧引擎/无注入脸）⇒ 静默，绝不假阳。
+  // （B1：长命标签页跨引擎重启续命，device stamp/近路自升级/新版半边全不跑）。
+  // 任一缺席（旧引擎/无注入脸）⇒ 静默，绝不假阳。
+  // canvasreg ⓪-b（2026-12-01 · 作者令「检测到了就自动刷新加载，不需要提示」）：
+  // 手点横幅退役，比对命中改走 hotStamp 同一判路（checkNow）——安全门（无进行中
+  // 输入/回合，忙让位有上限）满足即自动整页重载，绝不再弹需要手点的卡。
   if (msg.webFingerprint && window.__WEB_FINGERPRINT__ && msg.webFingerprint !== window.__WEB_FINGERPRINT__) {
-    import('./staleTabHint.js').then((m) => m.showStaleTabHint()).catch(() => {});
+    import('./hotStamp.js').then((m) => m._hotStampTestHooks().checkNow()).catch(() => {});
   }
   if (msg.stt) {
     state.stt = msg.stt;
@@ -4470,10 +4534,21 @@ onMessage('forkComplete', (msg, view) => {
   function fit(slack) {
     const center = centerEl();
     if (!center) return { ok: true, free: Infinity, need: 0, safe: 0 };
+    // Intrinsic probe: neutralize every clamp this module itself may have
+    // applied — including the exact width social mode now pins (see layout()
+    // below) — so `need` stays the content's own width no matter what the
+    // previous pass wrote. Without the width/minWidth reset the probe would
+    // read back its own output and the hide chain would stall.
     const prevMax = center.style.maxWidth;
+    const prevMin = center.style.minWidth;
+    const prevW = center.style.width;
     center.style.maxWidth = 'none';
+    center.style.minWidth = '0';
+    center.style.width = 'auto';
     const need = center.offsetWidth;               // intrinsic (name + gap + mem)
     center.style.maxWidth = prevMax;
+    center.style.minWidth = prevMin;
+    center.style.width = prevW;
     const hr = header.getBoundingClientRect();
     const cx = hr.left + hr.width / 2;             // center of the sticky box
     const leftR = leftEl() ? leftEl().getBoundingClientRect() : { right: cx };
@@ -4483,7 +4558,16 @@ onMessage('forkComplete', (msg, view) => {
     const safe = Math.min(leftRoom, rightRoom);
     const leftW = leftEl() ? leftEl().offsetWidth : 0;
     const rightW = rightEl() ? rightEl().offsetWidth : 0;
-    const free = Math.min(safe - need, header.clientWidth - leftW - rightW);
+    // Social mode: the identity block owns a FIXED width (safe, see layout())
+    // that by construction cannot reach either cluster, so it must not also
+    // charge the icon row for the conversation's name length. Charging `need`
+    // here made the hide cut follow each friend/group name — long names hid
+    // search/clock icons and re-seated the rest on EVERY switch (the visible
+    // left-right stretch of the top bar). Demand 0 = the cut depends only on
+    // header/cluster geometry, identical for every conversation.
+    const isSocial = !!mainEl?.classList.contains('fm-social-main');
+    const demand = isSocial ? 0 : need;
+    const free = Math.min(safe - demand, header.clientWidth - leftW - rightW);
     return { ok: free >= slack, free, need, safe };
   }
 
@@ -4521,11 +4605,26 @@ onMessage('forkComplete', (msg, view) => {
       // Final clamp: the center never shrinks below its intrinsic content
       // (full name + memory button), so the name cannot truncate. min-width =
       // measured memory-button width (no fallback constant).
+      // Social mode pins an EXACT width (safe) instead of a content-driven
+      // clamp: the centered identity block re-centres inside a fixed box
+      // (.header-center stays justify-content:center), so opening or switching
+      // conversations can never move or resize it — the box width is a pure
+      // function of header geometry, identical for every conversation. The
+      // name truncates against the same effective clamp as before
+      // (min(safe, the CSS max-width:70%)); only the box-hugging is gone.
       const f = fit(0);
       const center = centerEl();
       const mem = byId('memory-btn');
-      center.style.maxWidth = Math.max(f.need, f.safe) + 'px';
-      center.style.minWidth = (inContent(mem) ? mem.offsetWidth : 0) + 'px';
+      const isSocial = !!mainEl?.classList.contains('fm-social-main');
+      if (isSocial) {
+        center.style.width = Math.max(0, f.safe) + 'px';
+        center.style.minWidth = '0';
+        center.style.maxWidth = 'none';
+      } else {
+        center.style.width = '';
+        center.style.maxWidth = Math.max(f.need, f.safe) + 'px';
+        center.style.minWidth = (inContent(mem) ? mem.offsetWidth : 0) + 'px';
+      }
       // Test observability contract (scripts/e2e-header-collision.cjs): the
       // settled cut + last measurements. Plain data — nothing reads it in
       // production code.
@@ -4827,6 +4926,13 @@ initBackSwipe();
   depth: Number(document.documentElement.dataset.backSwipeDepth || 0),
 });
 initAskDock(); // canvas ask mode 批（2026-10-28）：右下角入口 + 每文件独立会话气泡列
+// canvas-reg 批（2026-12-01 ⓪ ticket rejected）：随历史持久化的旧票元素级自愈——
+// 聊天正文 markdown / ask 转写的带票 nf-file 资产在引擎重启/TTL 后原地换新票。
+import('./nfTicket.js').then((m) => m.armTicketedAssetRemint()).catch(() => {});
+// canvas-relay-recover 批（2026-12-02）：临期票静默续期——可见期每拍扫临期票走
+// 既有铸票端点重铸（既有退避），隐藏期暂停；修「手机闲置超 15min 后下一动作必吃
+// 中继门裸拒」（取证批 2026-12-02 11:22 缺陷面②）。
+import('./nfTicket.js').then((m) => m.armTicketRenewal()).catch(() => {});
 initSelectionAsk(); // 选区 Ask 批（2026-11-18）：气泡同侧选区按钮 + 共用件 Ask 对话框
 initAskEditReview(); // canvas-inline-diff-review（2026-11-16）：审阅页签动作/快捷键接线
 initColResizers();
@@ -5269,6 +5375,20 @@ onMessage('activeAgents', (msg) => {
       taskTitle: a.taskTitle || '',
       startedAt: a.startedAt || (prev && prev.startedAt) || null,
       status: a.status || '',
+      // BU 按需围观入口批 · 支2（2026-12-02 · 设计稿 §二）：快照行 `browserWatch`
+      // 三态块（引擎单点投影：available/session/takingOver/pendingRequest）——快照
+      // 权威（引擎投影、前端零推导，地址 chip 同款惯例）；旧后端无此键 ⇒ 回落本地值
+      // 不降级已渲染行。接管开始（takingOver false→true 翻转）时若围观签在场且非
+      // 激活 ⇒ markTabUnread 落未读点（canvas 单点内建「只在开且非激活生效」= 不切签
+      // 不弹层，A9）；围观签关闭时 tabs.get 未命中 = no-op。
+      browserWatch: (() => {
+        const block = a.browserWatch || null;
+        const prevBlock = prev ? prev.browserWatch : null;
+        if (block && block.takingOver && prevBlock && !prevBlock.takingOver && a.sessionId) {
+          import('./canvas.js').then((c) => c.markTabUnread(`browser-watch:${a.sessionId}`)).catch(() => { /* 无 canvas 面（弹窗视图）= 无签可标 */ });
+        }
+        return block || prevBlock || null;
+      })(),
       // 面板行活性位批（2026-11-18 · 方案 A）：引擎**权威活性位**随快照出帧（后端
       // WebSocketRoutes.panelRowActivity 单点派生：注册表在册 ∧ status==Processing ∧
       // 未停靠/未冻结/未重启中断 ⇒ true）。与上一行 `status`（turn 相位）显式分家——

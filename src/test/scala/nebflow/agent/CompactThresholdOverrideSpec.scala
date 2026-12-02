@@ -1,8 +1,8 @@
 package nebflow.agent
 
+import io.circe.Json
 import io.circe.parser.parse
 import io.circe.syntax.*
-import io.circe.Json
 import munit.FunSuite
 import nebflow.actor.{
   AgentState,
@@ -14,8 +14,7 @@ import nebflow.actor.{
   withCompactThresholdRatio,
   withContextWindow
 }
-import nebflow.shared.CompactThreshold
-import nebflow.shared.SessionMeta
+import nebflow.shared.{CompactThreshold, SessionMeta}
 
 /**
  * ctxthresh 批（2026-09-15 方案 A，作者卡答「按方案A实施」＋「上限90%，下限不得

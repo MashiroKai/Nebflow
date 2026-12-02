@@ -18,6 +18,8 @@
   <meta charset="UTF-8">
   <title>quote-message harness</title>
   <link rel="stylesheet" href="/src/main/resources/web/css/base.css">
+  <!-- 引用chip居中r2批：tokens 层（--ds-*，index.html 同序置于 sapphire 之前）。 -->
+  <link rel="stylesheet" href="/src/main/resources/web/css/design-system.css">
   <link rel="stylesheet" href="/src/main/resources/web/css/sapphire.css">
   <link rel="stylesheet" href="/src/main/resources/web/css/chat.css">
   <link rel="stylesheet" href="/src/main/resources/web/css/input.css">
@@ -315,10 +317,24 @@
       await new Promise(r => setTimeout(r, 60));
       return { ok: true, left: window.__pendingQuoteCount() };
     };
+    function dispatchContextOnContent(row) {
+      const wasTucked = row.classList.contains('nf-tucked');
+      if (wasTucked) row.classList.remove('nf-tucked');
+      const candidates = Array.from(row.querySelectorAll('.bubble, .msg-quote-composite, .tool-card, .pop-group'));
+      const target = candidates.find(el => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      }) || row;
+      const rect = target.getBoundingClientRect();
+      const clientX = Math.round(rect.left + rect.width / 2);
+      const clientY = Math.round(rect.top + rect.height / 2);
+      row.dispatchEvent(new MouseEvent('contextmenu', { clientX, clientY, bubbles: true, cancelable: true }));
+      if (wasTucked) row.classList.add('nf-tucked');
+    }
     window.__startQuoteOn = async (rowId) => {
       const row = window.__rowById(rowId);
       if (!row) return { ok: false, why: 'no row' };
-      row.dispatchEvent(new MouseEvent('contextmenu', { clientX: 300, clientY: 300, bubbles: true, cancelable: true }));
+      dispatchContextOnContent(row);
       const menu = document.querySelector('.fm-context-menu');
       if (!menu) return { ok: false, why: 'no menu' };
       const items = Array.from(menu.querySelectorAll('button')).map(b => b.textContent);
@@ -335,7 +351,7 @@
     window.__menuLabelsOn = (rowId) => {
       const row = window.__rowById(rowId);
       if (!row) return [];
-      row.dispatchEvent(new MouseEvent('contextmenu', { clientX: 300, clientY: 300, bubbles: true, cancelable: true }));
+      dispatchContextOnContent(row);
       const menu = document.querySelector('.fm-context-menu');
       const items = menu ? Array.from(menu.querySelectorAll('button')).map(b => b.textContent) : [];
       if (menu) menu.remove();

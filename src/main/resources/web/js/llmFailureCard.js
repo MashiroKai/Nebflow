@@ -7,6 +7,7 @@
 // + `.option-confirm`（换模型，L3 主行动）。图标全部取仓内 lucide 既有名（data-lucide，PascalCase 导出）。
 // 「换模型」经注入的 saveModel（= modelPanel.saveSlotPreferredModel，同一写入口）落盘；
 // 「等待」不发任何答复（引擎自己退避续跑）。纯视图模型与 DOM 渲染分离，便于 node 测试。
+import { copyToClipboard } from './clipboard.js';
 
 /** 失败分类 → 中文标签 + 风险档（徽标颜色类 lv-1 / lv-2，同权限卡）。 */
 const FAILURE_CLASS = {
@@ -43,14 +44,19 @@ export function llmFailureKey(layer, modelRef) {
 
 /**
  * 纯视图模型：把 llmFailure 组快照帧映射为卡片展示字段（无 DOM）。
- * @param {{layer?: string, modelRef?: string, agents?: string[], summary?: string, failureClass?: string, windowDesc?: string}} msg
+ * @param {{layer?: string, modelRef?: string, noAttempt?: boolean, agents?: string[], summary?: string, rawError?: string, error?: string, detail?: string, failureClass?: string, windowDesc?: string, httpStatus?: number|string, statusCode?: number|string, status?: number|string, sessionId?: string, runId?: string, timestamp?: number|string, time?: number|string, ts?: number|string, createdAt?: number|string}} msg
  */
 export function buildLlmFailureModel(msg) {
   const layer = LAYER[msg && msg.layer] ? msg.layer : 'root';
   const modelRef = String((msg && msg.modelRef) || '');
+  const noAttempt = Boolean(msg && msg.noAttempt);
   const agents = Array.isArray(msg && msg.agents) ? msg.agents.map(String).filter(Boolean) : [];
-  const raw = String((msg && msg.summary) || '').replace(/\s+/g, ' ').trim();
+  const rawOriginal = String((msg && (msg.rawError ?? msg.error ?? msg.detail ?? msg.summary)) || '');
+  const raw = String((msg && msg.summary) || rawOriginal).replace(/\s+/g, ' ').trim();
   const summary = raw.length > SUMMARY_MAX ? raw.slice(0, SUMMARY_MAX - 1) + '…' : raw;
+  // 完整摘要（不截断）：卡面只给一行紧凑摘要（作者令 2026-11-29 18:45：主原因简洁），
+  // 全量脱敏原文进 title（悬停可展开——「必要时展开脱敏详情」的落点，完整事实不丢）。
+  const summaryFull = raw;
   const cls = String((msg && msg.failureClass) || '');
   const meta = FAILURE_CLASS[cls] || { label: cls || '未分类', level: 1 };
   const shown = agents.slice(0, AGENTS_SHOW_MAX);
@@ -61,23 +67,67 @@ export function buildLlmFailureModel(msg) {
   // 窗口受限型：不可用时段描述（后端 windowDesc，如 "06:00-01:00"）。
   const windowDesc = String((msg && msg.windowDesc) || '');
   const isWindow = cls === SCHEDULE_WINDOW_CLASS;
+  const rawHttp = msg && (msg.httpStatus ?? msg.statusCode ?? msg.status);
+  const httpStatus = rawHttp !== undefined && rawHttp !== null && String(rawHttp).trim() !== ''
+    ? String(rawHttp).trim()
+    : '';
+  const sessionId = msg && msg.sessionId ? String(msg.sessionId).trim() : '';
+  const runId = msg && msg.runId ? String(msg.runId).trim() : '';
+  const rawTime = msg && (msg.timestamp ?? msg.time ?? msg.ts ?? msg.createdAt);
+  const timestamp = rawTime !== undefined && rawTime !== null && String(rawTime).trim() !== ''
+    ? String(rawTime).trim()
+    : '';
   return {
     key: llmFailureKey(layer, modelRef),
     layer,
     layerLabel: LAYER[layer].label,
     layerIcon: LAYER[layer].icon,
     modelRef,
+    provider: providerOfModelRef(modelRef),
+    noAttempt,
     isWindow,
     windowDesc,
-    title: `${modelRef || '未知模型'} 调用失败`,
+    title: noAttempt ? '未发起请求：候选模型暂不可用' : `${modelRef || '未知模型'} 调用失败`,
+    failureClass: cls,
     failureLabel: meta.label,
     level: meta.level,
     agents,
     agentsText,
     summary: summary || '（无错误摘要）',
+    summaryFull: summaryFull || '',
+    rawError: rawOriginal,
+    httpStatus,
+    sessionId,
+    runId,
+    timestamp,
     waitLabel: '等待',
     switchLabel: '换模型',
   };
+}
+
+/**
+ * 拼装「复制」按钮写入剪贴板的完整错误信息（纯函数，无 DOM）：
+ * 至少含提供方／模型、错误类别、HTTP 状态（有则带）、原始错误正文（多行原样、不截断）、
+ * 会话／run 标识与时间（卡片数据里有就带）。
+ * @param {object} msg
+ */
+export function formatLlmFailureCopyText(msg) {
+  const m = buildLlmFailureModel(msg);
+  const lines = [];
+  if (m.provider) lines.push(`提供方：${m.provider}`);
+  lines.push(`模型：${m.modelRef || (m.noAttempt ? '未发起请求（候选模型暂不可用）' : '未知模型')}`);
+  const clsSuffix = m.failureClass && m.failureClass !== m.failureLabel ? ` (${m.failureClass})` : '';
+  lines.push(`错误类别：${m.failureLabel}${clsSuffix}`);
+  if (m.httpStatus) lines.push(`HTTP 状态：${m.httpStatus}`);
+  lines.push(`层级：${m.layerLabel}`);
+  if (m.agents.length) lines.push(`受影响代理：${m.agents.join('、')}`);
+  if (m.isWindow && m.windowDesc) lines.push(`受限窗口：${m.windowDesc}`);
+  if (m.sessionId) lines.push(`会话标识：${m.sessionId}`);
+  if (m.runId) lines.push(`Run 标识：${m.runId}`);
+  if (m.timestamp) lines.push(`时间：${m.timestamp}`);
+  lines.push('原始错误：');
+  lines.push(m.rawError || '（无）');
+  return lines.join('\n');
 }
 
 /** 窗口受限型卡标题（provider + 窗口）：「provider 模型窗口受限」。 */
@@ -130,12 +180,12 @@ export const SWITCH_FADE_MS = 4000;
 export const FADE_OUT_MS = 300;
 
 /**
- * 点按是否落在「控件区」（按钮 / 下拉 / 关闭钮 / 动作行）。控件区点击不触发正文点按消失。
+ * 点按是否落在「控件区」（按钮 / 下拉 / 复制钮 / 关闭钮 / 动作行）。
  * @param {{closest?: (sel: string) => any}} target 事件目标（DOM 元素；无 closest 视为非控件）
  */
 export function isLlmFailureControlTarget(target) {
   return !!(target && typeof target.closest === 'function'
-    && target.closest('.llm-failure-actions, .llm-failure-close, .llm-failure-window, button, select, option'));
+    && target.closest('.llm-failure-actions, .llm-failure-copy, .llm-failure-close, .llm-failure-window, button, select, option'));
 }
 
 /**
@@ -175,13 +225,14 @@ function iconEl(name, cls) {
  *   先出确认条、二次确认才写；写入走 deps.saveWindows = 设置面板同一 saveProviderWithAck
  *   链路）+ 「去设置」（高级编辑跳转）；等待/换模型都不给（规则 = 等待不降级）。
  *   窗口结束/服务商恢复 = 引擎重试成功 ⇒ llmFailureRecovered 收卡（自动清卡，无需人工）。
- * 消失途径（作者 23:24 报：点了不消失）：
- *   · 正文区点按 ⇒ 消失（控件区不触发）；
- *   · 标题行右侧关闭钮 ⇒ 消失（显式兜底）；
+ * 消失途径（2026-12-01 作者报「点一下就消失了」：收掉整卡点击即关，改为显式关闭控件）：
+ *   · 标题行右侧关闭钮（.llm-failure-close）⇒ 消失；
  *   · 换模型成功 ⇒ 脚注「已切换」后 SWITCH_FADE_MS 自动淡出；下次该组成功（llmFailureRecovered）即时清除。
  * 每种消失都经 deps.onDismiss(key) 通知宿主，宿主记入 dismiss store，同组不再复出。
  * @param {object} msg llmFailure 组快照帧
  * @param {{saveModel: (agent: string, modelRef: string) => Promise<any>, modelRefs: () => string[], onDismiss?: (key: string) => void, openSettings?: () => void,
+ *   copyText?: (text: string) => Promise<boolean | void> | boolean | void,
+ *   showToast?: (message: string, type?: string) => void,
  *   getWindows?: (provider: string) => Array<{from:string, to:string, days?:number[]}>,
  *   saveWindows?: (provider: string, windows: Array<{from:string, to:string, days?:number[]}>) => Promise<boolean>}} deps
  * @returns {HTMLElement}
@@ -214,19 +265,73 @@ export function renderLlmFailureCard(msg, deps) {
     setTimeout(() => box.remove(), FADE_OUT_MS);
   };
 
-  // 正文区点按 ⇒ 消失；控件区（按钮/下拉/关闭钮/动作行）点击不触发。
-  box.addEventListener('click', (e) => {
-    if (isLlmFailureControlTarget(/** @type {Element} */ (e.target))) return;
-    dismiss();
-  });
-
-  // 标题：大字主信息（同 .option-q）+ 右侧关闭钮。窗口受限型 = 时段不可用标题。
+  // 标题：大字主信息（同 .option-q）+ 右侧「复制」与「关闭」控件。窗口受限型 = 时段不可用标题。
   const q = document.createElement('div');
   q.className = 'option-q llm-failure-title';
+  const titleText = document.createElement('span');
+  titleText.className = 'llm-failure-title-text';
+  titleText.textContent = m.isWindow ? buildWindowTitle(m.modelRef, m.windowDesc) : m.title;
   q.append(
     iconEl(m.isWindow ? 'clock' : 'triangle-alert', 'llm-failure-ico-title'),
-    document.createTextNode(m.isWindow ? buildWindowTitle(m.modelRef, m.windowDesc) : m.title)
+    titleText
   );
+
+  const headActions = document.createElement('div');
+  headActions.className = 'llm-failure-head-actions';
+
+  const bCopy = document.createElement('button');
+  bCopy.type = 'button';
+  bCopy.className = 'llm-failure-copy';
+  bCopy.setAttribute('aria-label', '复制错误信息');
+  bCopy.title = '复制错误信息';
+  const copyLabel = document.createElement('span');
+  copyLabel.textContent = '复制';
+  bCopy.append(iconEl('copy'), copyLabel);
+  let copyTimer = null;
+  const notifyToast = (message, type) => {
+    const fn = (deps && typeof deps.showToast === 'function')
+      ? deps.showToast
+      : (typeof window !== 'undefined' && typeof window.__showToast === 'function' ? window.__showToast : null);
+    if (fn) fn(message, type);
+  };
+  bCopy.onclick = async (e) => {
+    e.stopPropagation();
+    const payload = formatLlmFailureCopyText(msg);
+    let copied = false;
+    try {
+      if (deps && typeof deps.copyText === 'function') {
+        const res = await deps.copyText(payload);
+        copied = res !== false;
+      } else {
+        copied = await copyToClipboard(payload);
+      }
+    } catch {
+      copied = false;
+    }
+    if (copyTimer) clearTimeout(copyTimer);
+    if (copied) {
+      bCopy.classList.remove('is-copy-failed');
+      bCopy.classList.add('is-copied');
+      copyLabel.textContent = '已复制';
+      notifyToast('已复制', 'success');
+      copyTimer = setTimeout(() => {
+        bCopy.classList.remove('is-copied');
+        copyLabel.textContent = '复制';
+        copyTimer = null;
+      }, 1500);
+    } else {
+      bCopy.classList.remove('is-copied');
+      bCopy.classList.add('is-copy-failed');
+      copyLabel.textContent = '复制失败';
+      notifyToast('复制失败', 'error');
+      copyTimer = setTimeout(() => {
+        bCopy.classList.remove('is-copy-failed');
+        copyLabel.textContent = '复制';
+        copyTimer = null;
+      }, 2000);
+    }
+  };
+
   const bClose = document.createElement('button');
   bClose.type = 'button';
   bClose.className = 'llm-failure-close';
@@ -234,7 +339,8 @@ export function renderLlmFailureCard(msg, deps) {
   bClose.title = '关闭';
   bClose.append(iconEl('x'));
   bClose.onclick = (e) => { e.stopPropagation(); dismiss(); };
-  q.append(bClose);
+  headActions.append(bCopy, bClose);
+  q.append(headActions);
 
   // 元信息：风险档徽标 + 层级 + 分类（小字，同 .perm-reason 语言）。
   const reason = document.createElement('div');
@@ -257,10 +363,11 @@ export function renderLlmFailureCard(msg, deps) {
   agents.hidden = !m.agentsText;
   agents.append(iconEl('users'), document.createTextNode(m.agentsText));
 
-  // 摘要（小字，单行省略）。
+  // 摘要（小字，单行省略；完整原文进 title——悬停展开脱敏详情）。
   const sum = document.createElement('div');
   sum.className = 'llm-failure-summary';
   sum.textContent = m.summary;
+  if (m.summaryFull && m.summaryFull !== m.summary) sum.title = m.summaryFull;
 
   // 状态行（小字）。
   const status = document.createElement('div');

@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "change": "bu-watch-entry-engine",
+  "mappings": [
+    {
+      "requirement": "BWE-REQ-001",
+      "scenario": "BWE-SCN-001",
+      "implementation": [
+        "src/main/scala/nebflow/core/browser/BrowserWatchHub.scala",
+        "src/main/scala/nebflow/core/browser/BrowserFrameSource.scala",
+        "src/main/scala/nebflow/core/browser/BrowserScreencast.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/browser/BrowserWatchHubSpec.scala", "name": "多订一泵：同会话两条订阅共用一条 Page.screencast 订阅、一次 startScreencast"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserWatchHubSpec.scala", "name": "Ack 只结算一次：一帧恰好一条 screencastFrameAck，由泵单点回"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserWatchHubSpec.scala", "name": "尾订停泵：全订户退订 → stopScreencast + 页面退订；再订重建新泵"}
+      ]
+    },
+    {
+      "requirement": "BWE-REQ-002",
+      "scenario": "BWE-SCN-002",
+      "implementation": [
+        "src/main/scala/nebflow/gateway/WebSocketRoutes.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/gateway/TakeoverSettlerSpec.scala", "name": "failure before registration settles immediately"},
+        {"path": "src/test/scala/nebflow/gateway/TakeoverSettlerSpec.scala", "name": "simultaneous tick and finish settle a failed stream only once"}
+      ]
+    },
+    {
+      "requirement": "BWE-REQ-003",
+      "scenario": "BWE-SCN-003",
+      "implementation": [
+        "src/main/scala/nebflow/gateway/WebSocketRoutes.scala",
+        "src/main/scala/nebflow/core/browser/BrowserSessions.scala",
+        "src/main/scala/nebflow/core/browser/BrowserTakeoverTickets.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/gateway/ws/BrowserWatchGateSpec.scala", "name": "watch 连接：无效票被拒；input／elements 一律回错误状态"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserWatchTicketSpec.scala", "name": "一次性：consume 成功即出册，二次消费拒"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserWatchTicketSpec.scala", "name": "过期：TTL 后 inspect／consume 双拒"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserWatchTicketSpec.scala", "name": "归属不匹配拒绝：谓词不过 ⇒ None 且不消耗票（可原票重试）"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserWatchTicketSpec.scala", "name": "无主会话拒围观：isOwned=false 的会话在消费端谓词处被拒"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserWatchTicketSpec.scala", "name": "两族票互不通用：围观票不能当接管票用（实例隔离）"}
+      ],
+      "manual": {
+        "reason": "Valid-ticket handshake and live frame fan-out need a real browser session under ownership; the local Edge instability (first-open ~6s exit) is a declared environment leftover.",
+        "steps": "Closing gate after 支2-4: mount browser-use on a delegate, run open→snapshot verbs, request a watch ticket from the panel button path and verify the real-frame subscription on bundled Playwright Chromium.",
+        "expected": "Real-content end-to-end passes on the bundled Playwright Chromium; the Edge path is documented as an environment leftover if hit."
+      }
+    },
+    {
+      "requirement": "BWE-REQ-004",
+      "scenario": "BWE-SCN-004",
+      "implementation": [
+        "src/main/scala/nebflow/core/browser/BrowserTakeoverRegistry.scala",
+        "src/main/scala/nebflow/core/browser/BrowserSessions.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/browser/BrowserTakeoverRegistryWatchSpec.scala", "name": "isOwned: 登记在场为真；只读登记位、不读接管租约"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserTakeoverRegistryWatchSpec.scala", "name": "sessionsOwnedBy: 反查只按归属过滤；remove 后同步归零"}
+      ]
+    },
+    {
+      "requirement": "BWE-REQ-005",
+      "scenario": "BWE-SCN-005",
+      "implementation": [
+        "src/main/scala/nebflow/gateway/WebSocketRoutes.scala",
+        "src/main/scala/nebflow/gateway/WsSessionChatHandlers.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/gateway/ws/ActiveAgentsEntrySpec.scala", "name": "browserWatch: default None block frames all-false (legacy callers, frontend renders no button)"},
+        {"path": "src/test/scala/nebflow/gateway/ws/ActiveAgentsEntrySpec.scala", "name": "browserWatch: mounted + live session + takeover lease frames the full tri-state"},
+        {"path": "src/test/scala/nebflow/gateway/ws/ActiveAgentsEntrySpec.scala", "name": "browserWatch aggregation: three flags are independent (no cross-derivation)"}
+      ]
+    }
+  ]
+}

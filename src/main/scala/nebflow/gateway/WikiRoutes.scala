@@ -100,7 +100,7 @@ private[gateway] object WikiRoutes:
           val rel = req.params.get("rel").map(_.trim).filter(_.nonEmpty)
           val path = req.params.get("path").map(_.trim).filter(_.nonEmpty)
           service.docMeta(project, rel, path).flatMap {
-            case Left(err)  => NotFound(Json.obj("error" -> err.asJson))
+            case Left(err) => NotFound(Json.obj("error" -> err.asJson))
             case Right(body) => Ok(body)
           }
         }

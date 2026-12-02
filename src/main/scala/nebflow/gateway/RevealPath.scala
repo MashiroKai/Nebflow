@@ -26,7 +26,10 @@ import org.http4s.Status
 
 import java.nio.file.{Files, Path, Paths}
 
-private[gateway] object RevealPath:
+// 可见性 `private[nebflow]`（pop-file-card-ctx 批 2026-12-01 自 `private[gateway]`
+// 放宽）：对端腿接收端 nebflow.neblink.misc.RevealPathAction 复用同一份平台判定 +
+// argv 构造 + launch（判据/执行单点，禁第二套拷贝）。
+private[nebflow] object RevealPath:
 
   import NfFilePolicy.{NfPathPolicy, NfVerdict}
 
@@ -124,14 +127,27 @@ private[gateway] object RevealPath:
       case denied: NfVerdict.Denied => Left(mapDenied(denied))
     }
 
-  /** 执行（argv、无 shell、无 stdin）。返回打开器退出码。 */
+  /**
+   * 执行（argv、无 shell、无 stdin）。返回打开器退出码。
+   *
+   * Windows 语义档（pop-file-card-ctx 批 2026-12-01 隔离实例两轮实测）：`explorer.exe
+   * /select,` 把打开请求**移交给已在跑的 shell 进程**后**立即**退出，退出码恒不为
+   * 0（成功打开也回 1——实测 `D:\stand-tmp\…\nf-reveal-proof.md` 真实定位成功仍
+   * `code=1`，两轮一致）。退出码不携带任何成败信息 ⇒ Windows 腿 = **spawn 即动作**：
+   * 能起进程 = 打开动作已发生（回 0）；起不来（IOException）= 调用方收到
+   * spawn-failed。有界等 2s 收尸防句柄泄漏。mac（`open -R`）/linux（`xdg-open`）
+   * 退出码可信，维持原等待判据逐字不变。
+   */
   def launch(argv: List[String]): IO[Int] =
     IO.blocking {
       val proc = new ProcessBuilder(argv*)
         .redirectErrorStream(true)
         .redirectOutput(ProcessBuilder.Redirect.DISCARD)
         .start()
-      proc.waitFor()
+      if RevealPath.platform().contains(Platform.Windows) then
+        proc.waitFor(2, java.util.concurrent.TimeUnit.SECONDS) // 只是收尸；退出码不用作判据
+        0
+      else proc.waitFor()
     }
 
 end RevealPath

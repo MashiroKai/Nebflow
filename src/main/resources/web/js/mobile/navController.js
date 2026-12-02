@@ -54,6 +54,7 @@ import {
   activeFavoriteTarget, FAV_SYNC_EVENT,
 } from '../canvas.js';
 import { toggleFavoritePath, isFavoritePath, onFavoritesChange } from '../canvasFavorites.js';
+import { CAPSULE_ELLIPSIS, createTextMeasurer, splitCapsuleLabel } from '../capsuleLabel.js';
 import { hasBackHandler } from '../gesture/backSwipe.js';
 import { key } from '../branding.js';
 import { openSettingsPanel, closeSettingsPanel, isSettingsPanelActive } from '../sidebar.js';
@@ -72,6 +73,10 @@ import { logEvent, navLayerEvents } from './navEvents.js';
 import { buildMeFace } from './meFace.js';
 // 弹窗退场批③（2026-10-31）：设置页折叠配置项 → 层级子页（meFace 同款注入式）。
 import { buildSettingsSubFace, syncSettingsSubFaces, initSettingsSub, SETTINGS_SUB } from './settingsSub.js';
+// 手机面板顶栏单源批（2026-11-30 作者反馈 IMG_2117）：详情页顶栏 DOM 构造单源
+// = panelHeader.js 工厂（收藏页 overlay 同源消费；本模块不再内联建顶栏，
+// check-panel-header-single-source 闸钉死「构造只许在工厂」）。
+import { buildPanelPageHeader, buildPanelBackButton } from './panelHeader.js';
 import { showLoginModal } from '../activityBar.js';
 import { avatarViewState, noteAvatarFailure, paintAvatarSlot, getNeblinkState, onNeblinkStatus, fetchNeblinkStatus } from '../neblink.js';
 import { brand } from '../brand.js';
@@ -286,37 +291,24 @@ function buildSection(def) {
   //  滚动收缩探针（bindRollProbe/applyRoll/measureTitleStill）随之整链退役。
   //  dock 根页无页头不变。
   if (!def.dock) {
-    const head = document.createElement('div');
-    // 零底带类 = design-system.css 单源（透传悬浮批 2026-11-03：与聊天根
-    // #mobile-fab-layer / canvas 工具条同一族，一处定义处处引用）。
-    head.className = ME_PAGE_IDS.has(def.id) ? 'mobile-page-header ds-chrome-band sp-panel-header' : 'mobile-page-header ds-chrome-band';
-    const back = document.createElement('button');
-    back.type = 'button';
-    // 悬浮钮统一批（作者令 10-31 16:03）：「<」归 48px g2-fab 基准材质，
-    // 悬浮位/几何由 mobileLayer.css 页面悬浮带块承担；单元素化批后吸附态几何
-    // 不变（标题左缘恒 72 = 钮右缘 64 + 缝 8），吸附态保持可点。
-    back.className = 'mobile-back-btn g2-fab';
-    back.title = backLabel();
-    back.setAttribute('aria-label', backLabel());
-    back.innerHTML = '<i data-lucide="chevron-left"></i>';
-    back.addEventListener('click', () => backOut());
-    head.append(back);
+    // 顶栏 = 共享工厂单源（panel-header-single-source 闸 2026-11-30）。
+    // workbenchDetails 面（工作台成员详情 + me + 设置子页）= 返回键 + 居中胶囊
+    // 页名 + 右动作槽——作者 23:47 指定的标准参照形态（个人主页那套）；其余
+    // 详情页 = 仅返回键悬浮带。悬浮钮统一批（作者令 10-31 16:03）的几何
+    // 口径（48px g2-fab 基准、左 16 / top 16+safe）由 mobileLayer.css 既有块
+    // 承担，本壳只经工厂保证 DOM 结构同源。
     const workbenchDetails = new Set([...HUB_ROWS.map((row) => row.page), 'me', ...SETTINGS_SUB.map((item) => item.id)]);
-    if (workbenchDetails.has(def.id)) {
-      const capsule = document.createElement('div');
-      capsule.className = 'mobile-panel-capsule nf-glass';
-      capsule.textContent = tt(def.zh, def.en);
-      const actions = document.createElement('div');
-      actions.className = 'mobile-panel-actions';
-      head.append(capsule, actions);
-    }
-    if (typeof lucide !== 'undefined') createIconsIn(head);
+    const head = buildPanelPageHeader({
+      label: workbenchDetails.has(def.id) ? tt(def.zh, def.en) : '',
+      onBack: () => backOut(),
+      extraClass: ME_PAGE_IDS.has(def.id) ? 'sp-panel-header' : '',
+    });
     // 大标题退役（ui-unify-panels B 批 2026-11-17 作者令「一级与次级面板都不渲染
     // 大标题」）：页壳不再建页名节点 .mobile-page-title（原两态 = 静止流内大标题
-    // → 吸附毛玻璃胶囊，随节点一并退役）。顶区 = 仅左上返回钮悬浮带；页名信息
-    // 由 section aria-label 承担（读屏照常播报）。首件内容让位改由页体自身
-    // padding-top 承担（mobileLayer.css 详情页规则，= --mchrome-clear 72 + safe，
-    // 与 tasks/todo-apple 三页既有口径合流）。
+    // → 吸附毛玻璃胶囊，随节点一并退役）。页名信息由 section aria-label 承担
+    // （读屏照常播报）。首件内容让位改由页体自身 padding-top 承担
+    // （mobileLayer.css 详情页规则，= --mchrome-clear 72 + safe，与 tasks/
+    // todo-apple 三页既有口径合流）。
     section.append(head, body);
   } else {
     // 顶栏批：根页无页头 —— 壳级标记 = 安全区顶距由页面壳自管（mobileLayer.css）。
@@ -1085,7 +1077,13 @@ function chipInnerWidth(chip) {
   return inner;
 }
 
-/** 把某枚签的 label 收到整字边界（幂等：先回原始态再量，收束只压绘制宽）。 */
+/** 把某枚签的 label 收到整字边界（幂等：先回原始态再量，收束只压绘制宽）。
+ *  完整文件名批（作者令 2026-12-01 00:28「canvas手机端 打开html文件 底部也是
+ *  截断的」）：邻签仍整字收束 —— label 的 max-width 收到「能完整放下的最大
+ *  整字前缀」，截断点恒落在字界（不切半个字、不出省略号）。**中签（.on）**
+ *  由 fitRingLabels 路由到 fitActiveLabel（canvas-reg 批两行硬上限，见其头注），
+ *  本函数不再处理中签。旧档收中签到字界 = 「wireframe-desk」硬截，正是作者点名
+ *  的反面。 */
 function fitChipLabel(chip) {
   const label = /** @type {HTMLElement|null} */ (chip.querySelector('.mf-strip-label'));
   if (!label) return;
@@ -1112,17 +1110,54 @@ function fitChipLabel(chip) {
   label.style.maxWidth = `${Math.ceil(keepW * 100) / 100}px`;
 }
 
+/** 活签（.on）label 的**两行硬上限**中省略对账（canvas-reg 批 2026-12-01）。
+ *  作者令 07:34 逐字：「canvas顶部这胶囊怎么能开始显示多行了 最多就显示两行
+ *  再多就显得非常肥大不好看了」。改前完整文件名批把中签换行档放开成无限行 ⇒
+ *  长文件名 3-4 行、胶囊肥大（现场截图 IMG_2125 同形）。本函数在 CSS
+ *  `max-height: 2 行` 兜底之上给出**不切半个字**的清晰降级：按 capsuleLabel.js
+ *  单源切法（可辨识前缀 + … + 关键尾部/扩展名，grapheme 安全）把绘制文本收进
+ *  两行预算；全名通道 = chip.title / chip[aria-label]（构建处已挂）不受影响。
+ *  幂等：先回全名再量；预算 = 两行盒宽 × 0.96（anywhere 断行的效率余量），
+ *  收完复量仍超再降一档（×0.85）。宽变化（展开 260 ↔ 常态 112 的 220ms
+ *  max-width 过渡）由既有 transitionend / 2600ms 收起 / resize / fonts.ready
+ *  钩子重入 fitRingLabels ⇒ 本函数自校稳态。 */
+function fitActiveLabel(chip) {
+  const label = /** @type {HTMLElement|null} */ (chip.querySelector('.mf-strip-label'));
+  if (!label) return;
+  const full = chip.dataset.fullLabel ?? label.textContent ?? '';
+  chip.dataset.fullLabel = full;
+  if (label.textContent !== full) label.textContent = full;    // 幂等回全名再量
+  const lineW = label.clientWidth;
+  if (lineW <= 0) return;                       // 未布局（隐藏/首帧）：等下一轮钩子
+  const lineH = parseFloat(getComputedStyle(label).lineHeight) || 0;
+  if (!(lineH > 0)) return;
+  const twoLineH = lineH * 2;
+  if (label.scrollHeight <= twoLineH + 0.5) return;            // 两行装得下：全名原样
+  const measure = createTextMeasurer(label);
+  try {
+    for (const factor of [0.96, 0.85]) {
+      const { head, tail, ellipsis } = splitCapsuleLabel(full, lineW * 2 * factor, measure);
+      if (!ellipsis) break;                     // 预算内放得下全名（竞态）：保持全名
+      label.textContent = tail ? `${head}${CAPSULE_ELLIPSIS}${tail}` : head;
+      if (label.scrollHeight <= twoLineH + 0.5) break;         // 收束生效：稳态
+    }
+  } finally { measure.dispose(); }
+}
+
 /** 全体签的收束对账（方案 C 落地批 2026-11-06：**全组生效**，不再只收中签）。
  *  理由 = 水平渐隐整族退役（作者令「文字两边不要渐隐」）—— 旧档邻签超宽时靠
  *  方向 mask 化开兜底，mask 一去，若仍只收中签，邻签右端就会**硬裁半个字**。
  *  改为每枚签都把 label 收到字界（不出现半个字、不出省略号、不越签盒），
- *  代价是邻签可能比旧档少显示一个字（旧档那一个字本来也是半透明的）。 */
+ *  代价是邻签可能比旧档少显示一个字（旧档那一个字本来也是半透明的）。
+ *  canvas-reg 批：中签（.on）路由到 fitActiveLabel（两行硬上限 + 中省略）——
+ *  旧「.on 短路不收束」随无限行换行档一并退役。 */
 function fitRingLabels() {
   const strip = canvasUI?.strip;
   if (!strip) return;
   for (const chip of strip.querySelectorAll('.mf-strip-chip')) {
     const el = /** @type {HTMLElement} */ (chip);
     if (!el.querySelector('.mf-strip-label')) continue;
+    if (el.classList.contains('on')) { fitActiveLabel(el); continue; }
     fitChipLabel(el);
   }
 }
@@ -1230,11 +1265,17 @@ function syncCanvasPage() {
         }
       });
       chip.appendChild(quote);
-      // 全名三处保留（对齐修正批：视觉上不再有「…」，但读屏/悬停仍拿得到全名）:
-      //   ① label.textContent = 全名（读屏直接读 DOM 文本，mask 只影响绘制）；
+      // 全名三处保留（对齐修正批：视觉上不再有「…」，但读屏/悬停仍拿得到全名;
+      // canvas-reg 批起绘制文本可被 fitActiveLabel 收成两行中省略形态——全名
+      // 通道不变）:
+      //   ① label.textContent = 全名（fitActiveLabel 幂等回全名的基准；
+      //      dataset.fullLabel 存全名原件）；
       //   ② chip.title = 全名（桌面悬停 / 长按提示）；
-      //   ③ 触屏展开腿 = 点活签 `.is-expanded`（宽度解一档，超宽继续 mask 淡出）。
+      //   ③ chip[aria-label] = 全名（读屏唯一名字源——绘制文本被中省略后仍
+      //      播报完整文件名）+ 触屏展开腿 = 点活签 `.is-expanded`。
+      chip.dataset.fullLabel = d.label;
       chip.title = d.label;
+      chip.setAttribute('aria-label', d.label);
       const star = canvasUI.star;
       chip.insertBefore(star, label);
       canvasUI.strip.appendChild(chip);
@@ -2599,17 +2640,15 @@ const injectedBacks = [];
 function ensureInjectedBack(hostSel, pageId) {
   const host = document.querySelector(hostSel);
   if (!host || host.querySelector('.mobile-back-injected')) return;
-  const back = document.createElement('button');
-  back.type = 'button';
-  // 统一批：注入返回钮同 g2-fab 基准（与页面壳「<」同材质同几何）。
-  back.className = 'mobile-back-btn mobile-back-injected g2-fab';
-  back.dataset.page = pageId;
-  back.title = backLabel();
-  back.setAttribute('aria-label', backLabel());
-  back.innerHTML = '<i data-lucide="chevron-left"></i>';
-  back.addEventListener('click', () => {
-    if (stack[stack.length - 1] === pageId) popPage();
-    else popToPage(pageId);
+  // 注入返回钮 = 工厂单源构造（panel-header-single-source 闸）：与页面壳「<」
+  // 同材质同几何（g2-fab 基准），差档 = mobile-back-injected（拆层移除标记）。
+  const back = buildPanelBackButton({
+    onBack: () => {
+      if (stack[stack.length - 1] === pageId) popPage();
+      else popToPage(pageId);
+    },
+    extraClass: 'mobile-back-injected',
+    dataset: { page: pageId },
   });
   host.insertBefore(back, host.firstChild);
   injectedBacks.push(back);
@@ -2901,19 +2940,12 @@ function syncDockActive() {
 // ── 画板事件 → canvas 页同步（canvas-open 拦截：桌面 openCanvas ⇒ 进页）─
 
 function watchCanvasEvents() {
-  // 桌面开画板/切卡（聊天文件卡等路径）⇒ 手机层进 canvas 独立页（bottom sheet
-  // 退役）。三条闸：①canvas-open 在场；②启动抑制窗 3s（boot 恢复/兜底路径
-  // restoreTabs→openPlugins 先于/紧随本层把 canvas-open 置真 —— 那是恢复不是
-  // 用户开卡，刷新归聊天根契约不被拽页）；③已不在 canvas 页（页内切换不抢）。
-  // 触发源 = 画板 open 类的 **false→true 迁移沿** + canvas-tab-switched
-  // （已开画板时点文件卡 = openCanvas 幂等无类变化，靠切卡事件补触发）。
-  let bootedAt = Date.now();
+  // 桌面开画板/切卡 ⇒ 手机层仅在明确用户打开意图（nf:canvas-open-intent /
+  // __nfPendingCanvasOpen）时进 canvas 独立页；恢复、重连同步、后台加载完成
+  // 或切回聊天后的延迟恢复只同步 canvas 页内容（syncCanvasPage），不抢跳页面。
   const clearPending = () => {
     try { (/** @type {any} */ (window)).__nfPendingCanvasOpen = 0; } catch { /* ignore */ }
   };
-  // 显式收养（无启动抑制闸）：nf:canvas-open-intent = 用户点击 Pop/文件卡的即时
-  // 意图（canvas.js Pop 重开腿派发）——点击不可能是 boot 恢复，故不受 3s 窗约束；
-  // 「canvas-open 已真」的老会话（restoreTabs 恢复后腿）也只有这条路能自动弹页。
   const adoptNow = (why) => {
     if (!document.body.classList.contains('canvas-open')) return;
     if (stack[stack.length - 1] === 'canvas') return;
@@ -2926,17 +2958,12 @@ function watchCanvasEvents() {
     logEvent('canvas-open-adopt', { why });
     dockTo('canvas');
   };
-  const maybeAdopt = (why) => {
-    if (bootedAt && Date.now() - bootedAt <= 3000) return;
-    adoptNow(why);
-  };
   const onIntent = () => adoptNow('open-intent');
   document.addEventListener('nf:canvas-open-intent', onIntent);
-  // 点击早于本层挂载的竞态补放（canvas.js Pop 重开腿记旗）：慢机冷启时用户在
-  // navController 挂载前点完 Pop 图片——open 沿与切卡事件都已错过，无回放则
-  // 「点了不弹、手动开才弹」。旗 = 显式用户开卡意图（boot 恢复不记旗），不受
-  // 上方 3s 启动抑制闸约束； freshness 30s + canvas-open 在场双判据，陈旧旗/
-  // 用户已手动关面板都不拽页。
+  // 点击早于本层挂载的竞态补放（canvas.js 用户打开意图记旗）：慢机冷启时用户在
+  // navController 挂载前点完 Pop/收藏——open 沿与意图事件都已错过，无回放则
+  // 「点了不弹、手动开才弹」。旗 = 显式用户开卡意图（boot 恢复/同步不记旗）；
+  // freshness 30s + canvas-open 在场双判据，陈旧旗/用户已手动关面板都不拽页。
   try {
     const pending = (/** @type {any} */ (window)).__nfPendingCanvasOpen;
     if (pending && Date.now() - pending < 30000 && document.body.classList.contains('canvas-open')) {
@@ -2947,10 +2974,10 @@ function watchCanvasEvents() {
       }
     }
   } catch { /* ignore */ }
-  const onSwitch = () => { syncCanvasPage(); maybeAdopt('tab-switched'); };
-  document.addEventListener('canvas-tab-switched', onSwitch);
-  document.addEventListener('canvas-tab-closed', () => { syncCanvasPage(); maybeAdopt('tab-closed'); });
-  document.addEventListener('canvas-independent-changed', onSwitch);
+  const onSync = () => { syncCanvasPage(); };
+  document.addEventListener('canvas-tab-switched', onSync);
+  document.addEventListener('canvas-tab-closed', onSync);
+  document.addEventListener('canvas-independent-changed', onSync);
   // 「手机接入」入口行已撤除（作者令 2026-10-31 22:55）——nf:mobile-social-entry
   // 事件环外发腿随之摘除，联系人页无 social 页 push 路径。
   // ⛔ 【退役】todo-unify-entry-collapse 2026-11-04：消息列表「待办事项」入口行已撤
@@ -2961,20 +2988,11 @@ function watchCanvasEvents() {
     const page = (/** @type {CustomEvent<{page?: string}>} */ (e)).detail?.page;
     if (page && PAGE_BY_ID.get(page)?.dock) dockTo(page);
   });
-  let canvasOpenPrev = document.body.classList.contains('canvas-open');
-  const mo = new MutationObserver(() => {
-    const open = document.body.classList.contains('canvas-open');
-    const rose = open && !canvasOpenPrev;
-    canvasOpenPrev = open;
-    if (rose) maybeAdopt('open-edge');
-  });
-  mo.observe(document.body, { attributes: true, attributeFilter: ['class'] });
   unsubs.push(() => {
-    document.removeEventListener('canvas-tab-switched', onSwitch);
-    document.removeEventListener('canvas-tab-closed', onSwitch);
-    document.removeEventListener('canvas-independent-changed', onSwitch);
+    document.removeEventListener('canvas-tab-switched', onSync);
+    document.removeEventListener('canvas-tab-closed', onSync);
+    document.removeEventListener('canvas-independent-changed', onSync);
     document.removeEventListener('nf:canvas-open-intent', onIntent);
-    mo.disconnect();
   });
 }
 

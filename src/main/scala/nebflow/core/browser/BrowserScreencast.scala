@@ -2,18 +2,38 @@ package nebflow.core.browser
 
 import io.circe.Json
 import io.circe.syntax.*
+
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Caller serializes this object's operations away from the CDP listener thread. */
-private[nebflow] final class BrowserScreencast(send: (String, Json) => Unit, onFailure: () => Unit = () => ()):
+/**
+ * Caller serializes this object's operations away from the CDP listener thread.
+ *
+ * `onFrame`（BU 按需围观入口批 · 支1，2026-12-02）：帧扇出缝——单泵多订核
+ * （[[BrowserWatchHub]]）用它把每帧递给全部订户。CDP listener 线程内联调用，
+ * 实现必须只做内存写（不许阻塞、不许再发 CDP 命令）。缺省 no-op = 既有单订
+ * 用法（接管独占泵）逐字节兼容。
+ */
+private[nebflow] final class BrowserScreencast(
+  send: (String, Json) => Unit,
+  onFailure: () => Unit = () => (),
+  onFrame: (String, Json) => Unit = (_, _) => ()
+) extends BrowserFrameSource:
   private val stopped = new AtomicBoolean(false)
   private val frames = new BrowserFramePump
   private val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
   private val failure = new AtomicBoolean(false)
 
   def start(): Unit =
-    send("Page.startScreencast", Json.obj("format" -> "jpeg".asJson, "quality" -> 60.asJson,
-      "maxWidth" -> 1280.asJson, "maxHeight" -> 1280.asJson, "everyNthFrame" -> 1.asJson))
+    send(
+      "Page.startScreencast",
+      Json.obj(
+        "format" -> "jpeg".asJson,
+        "quality" -> 60.asJson,
+        "maxWidth" -> 1280.asJson,
+        "maxHeight" -> 1280.asJson,
+        "everyNthFrame" -> 1.asJson
+      )
+    )
 
   def input(params: Json): Unit =
     if !BrowserTakeoverInput.valid(params) then throw new IllegalArgumentException("invalid browser input")
@@ -35,6 +55,7 @@ private[nebflow] final class BrowserScreencast(send: (String, Json) => Unit, onF
       try
         val startDrain = frames.offer(id, Json.obj("data" -> data.asJson, "metadata" -> metadata).noSpaces)
         if startDrain then executor.execute(() => drain())
+        onFrame(data, metadata)
       catch case _: Exception => fail()
 
   private def drain(): Unit =

@@ -12,11 +12,12 @@ import nebflow.neblink.logto.*
 import nebflow.neblink.misc.*
 import nebflow.neblink.relay.{PresenceCandidateProbe, *}
 import nebflow.neblink.social.*
-import nebflow.shared.{DeviceMail, NebflowLogger, RelayMailResult}
+import nebflow.shared.{DeviceMail, NebflowLogger, RelayMailResult, TransferContract}
 
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
 import java.net.{NetworkInterface, URI}
 
+import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 
 /** NebLink Server configuration. */
@@ -189,11 +190,20 @@ import nebflow.shared.{FriendListResponse, GroupSummary, PeerInfo}
  * 立项时上限 = 100,000,000 B，该代价按 100 MB 级登记并接受。
  *
  * 🔴 **上限升到 1024 MB = 1 GiB 后本代价放大 10.7 倍，已不再可接受**（2026-09-14
- * 附件上限批 r2 实测登记，**本批未改此腿**）：宿主 JVM 堆 = `MaxRAMPercentage=12.5`
- * ⇒ 本机 2 GB，且配 `-XX:+ExitOnOutOfMemoryError`（OOM = 硬退出，看门狗再拉起）。
- * 一次 1 GiB 附件的 E3 下载会在该堆里一次分配 ≈1 GiB（`Array[Byte]`），叠加
- * `RestApiRoutes` 的 `Stream.emits(fetch.bytes)` 还会再留一份引用 ⇒ 逼近/触顶 2 GB
- * 堆。**修复方向（未实施，交下一批）**：E3 改流式落盘（`BodyHandlers.ofFile` /
+ * 附件上限批 r2 实测登记，**本批未改此腿**）：一次 1 GiB 附件的 E3 下载会在堆里
+ * 一次分配 ≈1 GiB（`Array[Byte]`），叠加 `RestApiRoutes` 的 `Stream.emits(fetch.bytes)`
+ * 还会再留一份引用。
+ *
+ * 推导前提复核（宿主保护第一期 2026-12-02，`JvmHeapPlan` 落地后）：
+ *  - 旧文前提「宿主堆 = dev 面 `MaxRAMPercentage=12.5` ⇒ 2 GB；产品面无上限无看门狗」
+ *    已失效——发行面现由产品内单点 `JvmHeapPlan` 拼装：自动档 `clamp(12.5%, 1, 4) GiB`
+ *    + `-XX:+ExitOnOutOfMemoryError` 默认开 + 守护默认在岗（feat/hostprotect-guard）。
+ *    「OOM = 硬退出且有人拉起」这半句从 dev 专属变成产品语义，前提**成立**。
+ *  - 但**结构性风险未消**：自动档上限 4 GiB 时，1 GiB 单发分配 ≈ 堆的 25%（叠加
+ *    emits 引用 ≈ 50%）仍是最大单点；作者开发机若按 `jvm.heapPercent=90` 放开
+ *    （64 GiB ⇒ ≈57 GB 堆）则余量充足。结论不变：**流式落盘仍是正修**，登记为
+ *    后续项；本复核只改「推导前提」的描述，不改任何行为。
+ *  **修复方向（未实施，交下一批）**：E3 改流式落盘（`BodyHandlers.ofFile` /
  * 分块 GET），`AttachmentFetch` 由 `bytes: Array[Byte]` 换成临时文件句柄 + 响应
  * 完成即删；或对**好友下载腿**单列一个内存可承载的上限（与作者给定数解耦）。
  * 详见报告 `.nebflow/reports/20260914_dropbox-attach-fix-impl2-r2.md` 的开放项。
@@ -203,6 +213,35 @@ case class AttachmentFetch(
   bytes: Array[Byte],
   contentDisposition: Option[String] = None,
   sha256Header: Option[String] = None
+)
+
+/**
+ * 统一传输幂等续传（§3.1/§3.3）：**保留响应头**的传输响应面 —— E1 幂等缝专用。
+ *
+ * 为什么需要它：既有 [[NeblinkClient.sendRequest]] 缝把非 2xx 折叠成
+ * `Left("HTTP <code>: <body>")` 字符串、把 2xx 折叠成裸 body —— 两个方向都**丢掉
+ * 响应头**，而能力明示头 `X-Transfer-Capabilities` 恰恰必须从**成功与错误两种
+ * 响应**上都能读到（503 带能力头 = "服务端支持但暂不可用"，正是同键重试的许可）。
+ * 本面保持状态码/体不折叠（判读权交调用方），头键统一小写化存取。
+ */
+final case class TransportReply(
+  status: Int,
+  body: String,
+  headersLower: Map[String, String]
+):
+  def firstHeader(name: String): Option[String] = headersLower.get(name.toLowerCase)
+
+/** E1 幂等缝的应答（2xx）：体 JSON + 能力明示原文（缺席 = None）。 */
+final case class AttachmentCreateReply(
+  json: io.circe.Json,
+  transferCapabilities: Option[String]
+)
+
+/** E1 幂等缝的失败：既有左值文本形态逐字保留（`HTTP <code>: <body>`）+ 能力读点。 */
+final case class AttachmentCreateErr(
+  text: String,
+  status: Option[Int],
+  transferCapabilities: Option[String]
 )
 
 // 严格DAG第⑥步第二批裁定(2026-09-27,R8):RelayMailResult 整块自本处剪出下沉
@@ -233,7 +272,15 @@ class NeblinkClient(
    * 🔴 只在 `allowRelogin = true` 的主登录腿触发（即本类里凭据族拒收的唯一收口点）：
    * 证据交换本身走 `allowRelogin = false` ⇒ 钩子不会自我递归。
    */
-  onCredentialRejected: Option[IO[Unit]] = None
+  onCredentialRejected: Option[IO[Unit]] = None,
+  /**
+   * 统一传输幂等续传（`unified-transfer-idempotency` §5.3 双端验收）：
+   * **测试/子进程验收驱动专用**的会话令牌注入缝 —— 生产恒 `None`（登录链仍是
+   * `sessionToken` 的唯一写点）。双端验收里驱动进程拿不到真实 enroll 流程，它
+   * 用服务端自持的 `NEBFLOW_JWT_SECRET` 铸 HS256 用户 JWT 直灌此缝，其余传输面
+   * （真 HTTP、真 E1/E2）不受影响。
+   */
+  sessionTokenOverride: Option[String] = None
 ) extends NeblinkClientPort:
   private val logger = NebflowLogger.forName("nebflow.neblink.client")
 
@@ -258,21 +305,37 @@ class NeblinkClient(
   // — it only says "not triggered here, in this window, on this JDK build".
   //
   // Judge-red (any one ⇒ reopen the pin + a rollback review; until then
-  // HTTP/1.1 stays and no h1/h2 decision moves):
+  // 阶段 1 收编（2026-12-02）：构造进层（`HttpFaces.httpClient`，per-policy
+  // memoized 单例语义同改前的 `private val`）。HTTP/1.1 stays and no h1/h2 decision
+  // moves)：
   //   ① the outbound-failure buckets logged by sendRequestTimed report
   //      IOException(GOAWAY) or IOException(closed/reset) on a non-idempotent
   //      POST (those are never retried);
   //   ② bad_record_mac or any TLS alert reproduces against this topology;
   //   ③ a same-window h1-vs-h2 comparison (n ≥ 100 per arm) shows h2 p95 >
   //      h1 p95 × 1.2.
-  private val httpClient = HttpClient
-    .newBuilder()
-    .version(HttpClient.Version.HTTP_1_1)
-    .proxy(java.net.ProxySelector.of(null))
-    .connectTimeout(java.time.Duration.ofSeconds(15))
-    .build()
+  // 直连面：改前挂 `OutboundHttpClients.directOrFallbackProxySelector`（部署 JVM
+  // 死路 ⇒ 恒直连），层内 `Bypass`（`of(null)`）行为逐字节一致。
+  private val httpClient = nebflow.net.HttpFaces.httpClient(
+    nebflow.net.HttpPolicy("neblink-link-client", 15.seconds)
+  )
 
-  @volatile private var sessionToken: Option[String] = None
+  @volatile private var sessionToken: Option[String] = sessionTokenOverride
+
+  /**
+   * 统一传输幂等续传（§3.3 #2）：本进程内「亲眼见过」该服务端的
+   * `X-Transfer-Capabilities` 幂等能力明示。置位点 = [[createAttachmentIdempotent]]
+   * 的**每一条**E1 响应（成功与错误都算——503 带能力头同样证明服务端支持，只是
+   * 暂时不可用）。跨进程持久化由 [[nebflow.neblink.attachment.UploadOpKeyStore]]
+   * 的能力账本承担（24 h 有效性），本旗标只覆盖进程内。
+   */
+  @volatile private var e1IdempotencyAdvertised: Boolean = false
+
+  /** E1 幂等能力是否已被本进程（或构造注入）证实。 */
+  def e1IdempotencyCapabilityKnown: Boolean = e1IdempotencyAdvertised
+
+  /** 本端点的服务端 origin（账本按 origin 记能力证据；[[config]] 对外只读这一个字段）。 */
+  def serverOrigin: String = config.url
 
   /** C1: own `/24` prefixes from the last [[detectLocalEndpoints]] run (see [[localPrefixes]]). */
   @volatile private var cachedLocalPrefixes: Set[String] = Set.empty
@@ -526,9 +589,13 @@ class NeblinkClient(
             // 凭据族拒收 = 真值已变（被吊销或被顶掉），无论本腿能否自愈都要**上报一次**
             // （真机往返补丁：吊销后服务端只给 403，不给 disconnect 帧 ⇒ 这是唯一接缝）。
             // 上报失败不改变本腿结果（登录结果照旧由 token 决定）。
-            val report = onCredentialRejected.fold(IO.unit)(_.handleErrorWith(e =>
-              logger.debug(s"credential-rejected report failed (login result unaffected): ${e.getClass.getSimpleName}")
-            ))
+            val report = onCredentialRejected.fold(IO.unit)(
+              _.handleErrorWith(e =>
+                logger.debug(
+                  s"credential-rejected report failed (login result unaffected): ${e.getClass.getSimpleName}"
+                )
+              )
+            )
             report *>
               (onDeviceTokenRejected match
                 case None => IO.pure(Left(err))
@@ -958,15 +1025,41 @@ class NeblinkClient(
       .map(AttachmentCapability.judge)
 
   /**
+   * E1 申报体的**唯一**构造点（幂等批自 [[createAttachment]] 抽出，原逻辑逐字）：
+   * `preview` 在场 ⇒ 申报体**追加** `preview` 键（**末位**），内层拼写由
+   * `previewDialectId` 选定 —— 键名/键序全部由方言登记表算出。`None` ⇒ 载荷与
+   * 改前逐字节相同；未登记方言 / 不可表达 ⇒ `Left`（显式拒绝，禁静默换方言、禁崩）。
+   */
+  private def attachmentCreatePayload(
+    name: String,
+    size: Long,
+    sha256: String,
+    preview: Option[AttachmentPreview],
+    previewDialectId: String
+  ): Either[String, String] =
+    val base = List("name" -> name.asJson, "size" -> size.asJson, "sha256" -> sha256.asJson)
+    preview match
+      case None => Right(Json.fromFields(base).noSpaces)
+      case Some(p) =>
+        if AttachmentPreviewContract.previewDialect(previewDialectId).isEmpty then
+          Left(
+            s"unknown preview dialect '$previewDialectId' (registered: ${AttachmentPreviewContract.dialectIds.mkString(", ")})"
+          )
+        else
+          AttachmentPreviewContract
+            .encodeInDialect(previewDialectId, p)
+            .map(js => Json.fromFields(base :+ (AttachmentPreviewContract.PreviewKey -> js)).noSpaces)
+            .toRight(
+              s"preview not expressible in dialect '$previewDialectId' (mime=${p.mime}, digest=${p.sha256.isDefined})"
+            )
+
+  /**
    * E1 创建上传会话（§B.1）：`{name,size,sha256}` → 201 `{attachmentId,receivedBytes,state}`。
    * 错误码逐字按 §E.3（403 `not_friends` / 422 `ATTACH_TOO_LARGE`/`INVALID_ARGUMENT` / 429）。
    *
-   * 字段方言双兼容批（2026-09-22）：`preview` 在场 ⇒ 申报体**追加** `preview` 键（**末位**），
-   * 内层拼写由 `previewDialectId` 选定 —— **键名/键序全部由方言登记表算出**，本方法内**不存在**
-   * 任何写死的键集（这正是「server 换个字段名就又不行」的防治面）。`None` ⇒ 载荷与改前
-   * **逐字节相同**；给出**未登记**的方言 id ⇒ 返回 `Left`（**显式拒绝**，禁静默换方言、禁崩）。
-   * 对端 `#[serde(default)]` + `Option`（两版皆然）⇒ 旧服务端忽略多出的 `preview` 键 =
-   * §B.7 #14 的回落面，本方法零额外分支。
+   * 字段方言双兼容批（2026-09-22）：载荷构造已抽到 [[attachmentCreatePayload]]
+   * （幂等批重构，行为逐字不变）—— 对端 `#[serde(default)]` + `Option`（两版皆然）
+   * ⇒ 旧服务端忽略多出的 `preview` 键 = §B.7 #14 的回落面，本方法零额外分支。
    */
   def createAttachment(
     friendUserId: String,
@@ -976,29 +1069,104 @@ class NeblinkClient(
     preview: Option[AttachmentPreview] = None,
     previewDialectId: String = AttachmentPreviewContract.DefaultSendDialectId
   ): IO[Either[String, Json]] =
-    withSession { token =>
-      val base = List("name" -> name.asJson, "size" -> size.asJson, "sha256" -> sha256.asJson)
-      val previewField: Either[String, Option[(String, Json)]] = preview match
-        case None => Right(None)
-        case Some(p) =>
-          if AttachmentPreviewContract.previewDialect(previewDialectId).isEmpty then
-            Left(
-              s"unknown preview dialect '$previewDialectId' (registered: ${AttachmentPreviewContract.dialectIds.mkString(", ")})"
-            )
-          else
-            AttachmentPreviewContract
-              .encodeInDialect(previewDialectId, p)
-              .map(js => Some(AttachmentPreviewContract.PreviewKey -> js))
-              .toRight(
-                s"preview not expressible in dialect '$previewDialectId' (mime=${p.mime}, digest=${p.sha256.isDefined})"
-              )
-      previewField match
-        case Left(err) => IO.pure(Left(err))
-        case Right(field) =>
-          val payload = Json.fromFields(base ++ field.toList).noSpaces
-          val url = s"${config.url}/api/friends/${enc(friendUserId)}/attachments"
-          sendRequest("POST", url, payload, Some(token)).map(_.flatMap(json(_)))
-    }
+    attachmentCreatePayload(name, size, sha256, preview, previewDialectId) match
+      case Left(err) => IO.pure(Left(err))
+      case Right(payload) =>
+        withSession { token =>
+          sendRequest("POST", s"${config.url}/api/friends/${enc(friendUserId)}/attachments", payload, Some(token))
+        }.map(_.flatMap(json(_)))
+
+  /**
+   * E1 幂等缝（统一传输幂等续传 §3.2/§3.3 —— 本批唯一的新建会话入口）：
+   * 请求体与 [[createAttachment]] 逐字同源（[[attachmentCreatePayload]]），
+   * 差别有三：
+   *   1. `idempotencyKey` 在场 ⇒ 请求带 `X-Idempotency-Key` 头（create-or-status：
+   *      未命中 201 / 同声明命中 200 权威视图 / 异声明 409 永久拒绝）；缺席 ⇒
+   *      请求线与旧客户端逐字节相同（网页腿 keyless 零回归）。
+   *   2. 应答保留状态码与**响应头**（[[TransportReply]]）——能力明示从**任何**
+   *      E1 响应可读，读到即置进程内旗标 [[e1IdempotencyCapabilityKnown]]。
+   *   3. 失败形态 = `AttachmentCreateErr(text, status, caps)`：`text` 与既有
+   *      `Left("HTTP <code>: <body>")` **逐字同形** ⇒
+   *      [[nebflow.neblink.attachment.AttachmentCapability.httpStatus]] 与
+   *      [[nebflow.shared.TransferContract.classifyHttpError]] 的既有解析零改动。
+   */
+  def createAttachmentIdempotent(
+    friendUserId: String,
+    name: String,
+    size: Long,
+    sha256: String,
+    preview: Option[AttachmentPreview] = None,
+    previewDialectId: String = AttachmentPreviewContract.DefaultSendDialectId,
+    idempotencyKey: Option[String] = None
+  ): IO[Either[AttachmentCreateErr, AttachmentCreateReply]] =
+    attachmentCreatePayload(name, size, sha256, preview, previewDialectId) match
+      case Left(err) => IO.pure(Left(AttachmentCreateErr(err, None, None)))
+      case Right(payload) =>
+        withSession { token =>
+          sendRequestWithHeaders(
+            "POST",
+            s"${config.url}/api/friends/${enc(friendUserId)}/attachments",
+            payload,
+            Some(token),
+            // 统一传输幂等续传 §3.3: the operation key rides its OWN header —
+            // the body stays byte-identical to the legacy create (the keyless
+            // request line is untouched: no key ⇒ empty map ⇒ zero extra
+            // headers, the legacy wire shape is preserved verbatim).
+            idempotencyKey.map(k => TransferContract.IdempotencyKeyHeader -> k).toMap
+          )
+        }.map {
+          case Left(transport) => Left(AttachmentCreateErr(transport, None, None))
+          case Right(reply) =>
+            val caps = reply.firstHeader(TransferContract.CapabilitiesHeader)
+            if TransferContract.supportsKeyedCreate(TransferContract.parseCapabilities(caps)) then
+              e1IdempotencyAdvertised = true
+            if reply.status >= 200 && reply.status < 300 then
+              decode[Json](reply.body) match
+                case Right(j) => Right(AttachmentCreateReply(j, caps))
+                case Left(e) => Left(AttachmentCreateErr(e.getMessage, Some(reply.status), caps))
+            else Left(AttachmentCreateErr(s"HTTP ${reply.status}: ${reply.body}", Some(reply.status), caps))
+        }
+
+  /**
+   * E1 幂等缝的**真实传输面**（本批唯一新增 seam）：与 [[sendRequestTimed]] 的
+   * 差别只有两处 —— 非全状态码折叠（2xx/非 2xx 都是 `Right`，判读权在调用方）+
+   * 响应头随行（小写化）。既有测试桩的覆写点仍是 [[sendRequest]]（本方法不走它，
+   * 不动任何既有桩语义）。传输层异常仍是 `Left`，文案口径与既有通道逐字同形。
+   */
+  protected def sendRequestWithHeaders(
+    method: String,
+    url: String,
+    body: String,
+    token: Option[String],
+    extraHeaders: Map[String, String] = Map.empty
+  ): IO[Either[String, TransportReply]] =
+    IO.blocking {
+      try
+        val builder = HttpRequest
+          .newBuilder()
+          .uri(URI.create(url))
+          .timeout(java.time.Duration.ofMillis(nebflow.shared.DefaultRelayTimeout.toMillis))
+        token.foreach(t => builder.header("Authorization", s"Bearer $t"))
+        extraHeaders.foreach { (name, value) => builder.header(name, value) }
+        if method == "POST" then
+          builder.header("Content-Type", "application/json")
+          if body.nonEmpty then builder.POST(HttpRequest.BodyPublishers.ofString(body))
+          else builder.POST(HttpRequest.BodyPublishers.noBody())
+        else builder.method(method, HttpRequest.BodyPublishers.ofString(body))
+        val response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString())
+        val hs = response
+          .headers()
+          .map()
+          .entrySet()
+          .asScala
+          .map(e => e.getKey.toLowerCase -> e.getValue.asScala.mkString(","))
+          .toMap
+        Right(TransportReply(response.statusCode(), response.body(), hs))
+      catch
+        case e: Exception =>
+          NeblinkClient.noteOutboundFailure(e, method, url, logger)
+          Left(if e.getMessage == null then e.toString else e.getMessage)
+    }.handleErrorWith(e => IO.pure(Left(e.getMessage)))
 
   /**
    * E2 追加一块（§B.1）：raw bytes + `X-Chunk-Sha256` 头；`offset` 由
@@ -1417,10 +1585,14 @@ class NeblinkClient(
     params: JsonObject,
     timeout: scala.concurrent.duration.FiniteDuration = nebflow.shared.DefaultRelayTimeout
   ): IO[Either[String, String]] =
+    // B3（契约 2.16）：请求方声明「能解 relay_response 输出压缩」——server Box<RawValue>
+    // 原样回放（零 relay 改动），旧应答端忽略未知键回 raw（混版安全）。params 不可变
+    // ⇒ addDeclaration 返回新对象，调用方原值不动。总闸关 ⇒ 不声明。
+    val wireParams = RelayRespGzip.addDeclaration(params)
     val body = Json
       .obj(
         "action" -> action.asJson,
-        "params" -> params.asJson,
+        "params" -> wireParams.asJson,
         "projectRoot" -> System.getProperty("user.dir", ".").asJson
       )
       .noSpaces
@@ -1453,7 +1625,12 @@ class NeblinkClient(
             val output = json.hcursor.downField("output").as[String].getOrElse("")
             val error = json.hcursor.downField("error").as[String].getOrElse("")
             if error.nonEmpty then IO.pure(Left(error))
-            else IO.pure(Right(output))
+            else
+              // B3（契约 2.16）：标记形态 ⇒ 严格解码；任何解码失败＝协议错，整请求
+              // 报错（绝不投半截数据）。无标记 ⇒ 原样通过（旧应答端/未压缩合法面）。
+              RelayRespGzip.decode(output) match
+                case Right(text) => IO.pure(Right(text))
+                case Left(reason) => IO.pure(Left(s"relay_response output decode failed: $reason"))
           case Left(err) => IO.pure(Left(s"Decode error: ${err.getMessage}"))
       case Left(err) => IO.pure(Left(err))
     }
@@ -1791,6 +1968,7 @@ class NeblinkClient(
         else builder.GET()
         val request = builder.build()
         val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
+        NeblinkClient.noteTransportRecovered(url) // 条目 5：有应答 = 传输面活着（只加日志）
         if response.statusCode() >= 200 && response.statusCode() < 300 then Right(response.body())
         else Left(s"HTTP ${response.statusCode()}: ${response.body()}")
       catch
@@ -1890,6 +2068,11 @@ object NeblinkClient:
    * Called from inside `sendRequestTimed`'s catch — sync logger on purpose
    * (we are already on `IO.blocking`). Never throws: the instrument must not
    * be able to change the request outcome.
+   *
+   * 条目 5（2026-12-01 relay-exec 观测面，只加日志）：桶同时落一条
+   * `conn-event layer=link-server dir=out event=retry reason=<bucket>`（经注入
+   * sink → ConnectionEventLog；重复风暴由其 60s 窗聚合承担）。注意 `503 no_tunnel`
+   * 这类**应用层**响应不进桶——有 HTTP 应答 = 传输面没死，桶面只收传输类失败。
    */
   private[neblink] def noteOutboundFailure(e: Exception, method: String, url: String, logger: NebflowLogger): Unit =
     try
@@ -1897,6 +2080,12 @@ object NeblinkClient:
       val count = outboundFailureCounts
         .computeIfAbsent(bucket, _ => new java.util.concurrent.atomic.AtomicLong(0L))
         .incrementAndGet()
+      lastOutboundFailureAtMs = System.currentTimeMillis()
+      connEventSink(
+        nebflow.shared.ConnectionEvent(
+          "link-server", "out", hostShapeOf(url), "-", -1, "retry", bucket, pathShapeOf(url), -1L, -1L
+        )
+      )
       // Single self-contained line (the 1-arg `warnSync`) so all fields form one
       // greppable token stream for the judge-red greps. Style choice, not a
       // workaround: the kv overload renders its pairs fine (probe-measured —
@@ -1907,6 +2096,49 @@ object NeblinkClient:
           s" errorClass=${e.getClass.getSimpleName} error=${scrub(Option(e.getMessage).getOrElse(e.toString))}"
       )
     catch case _: Throwable => ()
+
+  /**
+   * 传输面恢复行（条目 5，只加日志）：一次**有 HTTP 应答**的成功（任意状态码 =
+   * 传输面活着）之后，若此前 60s 内真有过传输类失败 ⇒ 落一条
+   * `conn-event layer=link-server event=up reason=transport-recovered`。间隔超窗
+   * ⇒ 不发（陈旧恢复不刷屏）；与失败行同走注入 sink。
+   */
+  private[neblink] def noteTransportRecovered(url: String): Unit =
+    try
+      val last = lastOutboundFailureAtMs
+      if last > 0L then
+        lastOutboundFailureAtMs = 0L
+        val now = System.currentTimeMillis()
+        if now - last < TransportRecoveredWindowMs then
+          connEventSink(
+            nebflow.shared.ConnectionEvent(
+              "link-server", "out", hostShapeOf(url), "-", -1, "up", "transport-recovered", "", 0L, -1L
+            )
+          )
+    catch case _: Throwable => ()
+
+  /** 传输失败→恢复行的观察窗（60s：与 ConnectionEventLog 风暴窗同量级）。 */
+  private[neblink] val TransportRecoveredWindowMs: Long = 60_000L
+
+  @volatile private var lastOutboundFailureAtMs: Long = 0L
+
+  /** conn-event 出口缝（默认 = ConnectionEventLog 单例；spec 注入记录桩保证确定性）。 */
+  @volatile private var connEventSink: nebflow.shared.ConnectionEvent => Unit =
+    e => nebflow.shared.ConnectionEventLog.current.logEvent(e)
+
+  private[neblink] def setConnEventSink(s: nebflow.shared.ConnectionEvent => Unit): Unit = connEventSink = s
+  private[neblink] def resetConnEventSink(): Unit = connEventSink = e => nebflow.shared.ConnectionEventLog.current.logEvent(e)
+
+  /** spec 缝：把「上次传输失败时刻」拨老（验证恢复行的超窗不发臂）。 */
+  private[neblink] def ageLastOutboundFailureForSpec(ageMs: Long): Unit =
+    lastOutboundFailureAtMs = math.max(0L, lastOutboundFailureAtMs - ageMs)
+
+  /** URL 的 host（conn-event 的 peer 字段标准词汇；解析失败 ⇒ "-"）。 */
+  private def hostShapeOf(url: String): String =
+    try
+      val u = URI.create(url)
+      Option(u.getHost).filter(_.nonEmpty).getOrElse("-")
+    catch case _: Throwable => "-"
 
   /** Per-bucket totals since JVM start (observation seam). */
   private[neblink] def outboundFailureSnapshot: Map[String, Long] =

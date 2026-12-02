@@ -17,6 +17,24 @@
 .takeover-viewer > .takeover-finish:active { transform:scale(var(--cv-active-scale, 0.96)); }
 .takeover-menu button { min-height:44px; min-width:44px; }
 .takeover-status { flex:1; color:var(--color-frame-text, var(--color-text)); }
+/* BU 按需围观入口批 · 支3（2026-12-02 · 设计稿 §三）：围观签控制行——状态行 +
+   「接入接管」桥同处一枚左下浮层（.takeover-menu 同位同形）；缩放对沿用
+   .canvas-source-toggle 现状绝对槽（left 槽位在 .takeover-zoom-* 上）。 */
+.takeover-viewer > .nf-watch-status {
+  position: absolute;
+  left: var(--ds-space-4);
+  bottom: calc(var(--ds-space-4) + var(--cv-row-pitch-lg));
+  z-index: 11;
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  background: var(--color-surface);
+  border-radius: var(--ds-radius-badge);
+  max-width: calc(100% - 2 * var(--ds-space-4));
+  padding: var(--ds-space-1) var(--ds-space-1h);
+}
+.takeover-viewer > .nf-watch-status .takeover-status { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.takeover-viewer > .nf-watch-status .nf-watch-bridge { position: static; flex: none; }
 .takeover-viewport { overflow:auto; min-height:0; flex:1; padding:var(--ds-space-3); background:var(--color-bg); }
 .takeover-stage { position:relative; width:max-content; max-width:100%; margin-inline:auto; }
 .takeover-image { display:block; max-width:100%; max-height:75vh; touch-action:none; border-radius:var(--ds-radius-md); box-shadow:var(--cv-shadow); }
@@ -1139,6 +1157,15 @@ body:not(.mobile-layer) .canvas-header .canvas-close-btn {
   font-style: italic;
   opacity: 0.8;
 }
+/* canvas-tab-no-auto 批（2026-12-01 作者令「只有人主动操作才切换」）：后台呈现
+   腿的未读标记——签不激活只打点（ask 落盘回执的审阅页签 / askUser canvas 预览
+   占位签等自动呈现），人点签（激活，canvas.js setActiveTab 单点）即读清除。
+   ::before/::after 已被拖拽指示与分隔线占用，点画在背景层（radial-gradient；
+   未读恒非激活（激活即清），与 active 渐变背景零共存冲突）。颜色 = askDock
+   会话绿点同源 --color-primary。 */
+.canvas-tab.nf-unread {
+  background-image: radial-gradient(circle at 8px 50%, var(--color-primary, #7c6cf4) 0 3px, transparent 3.5px);
+}
 .canvas-tab-close {
   display: flex;
   align-items: center;
@@ -1601,6 +1628,9 @@ body.canvas-deck-narrow .canvas-title { max-width: none; }
   background: var(--color-primary); display: none;
 }
 .cr-capsule.is-dirty .cr-dot { display: block; }
+/* canvas-tab-no-auto 批：后台呈现腿的未读标记随环胶囊显形（build 时按签的
+   nf-unread 类打点；激活=已读清除后，环下次 build 自然无点）。 */
+.cr-capsule.nf-unread .cr-dot { display: block; }
 .cr-capsule .cr-name {
   min-width: 0; overflow: hidden; text-overflow: ellipsis;
   color: var(--color-frame-text-bright, var(--color-text));
@@ -3439,48 +3469,17 @@ body.mobile-layer .cvv-time {
   font-variant-numeric: tabular-nums;
   color: var(--color-text-muted);
 }
-/* HTML viewer: zoom bar joins the bottom chrome cluster. The default
-   spot floats over arbitrary HTML content — posters put interactive
-   headers exactly there, blocking clicks on both sides. Scoped to html panes;
-   image/PDF keep the default bottom-left spot.
-   Cluster slots (48px pitch, 40px circles；六项批 2026-10-23 簇回原槽 −48 ——
-   移位批 +48 随 fab 回退一并失效，见 .canvas-source-toggle 注)：source 16 ·
-   ref-select 64 · find 112 (html.js addFindToggle(pane, 112)) · zoom bar 160.
-   The zoom bar used to sit at right:112 — the find toggle's slot since the
-   wiki-graph batch — so the circle printed on top of the bar's Fit button
-   (screenshot 2026-10-19). 160 keeps the 8px gap after the find circle
-   (ends at 152).
-   单行排布批（2026-11-01）：左锚镜像（右 160 → 左 160），槽值原样。
-   件3 批（2026-11-05）：钮档回 40 后槽位全部由尺寸 token 派生（槽距 =
-   --cv-row-pitch-lg = 钮 + 8 缝）：source 16 · ref-select calc(16 + 1×槽距 = 64)
-   · find calc(16 + 2×槽距 = 112，见 .canvas-find-toggle 派生块) · zoom bar
-   calc(16 + 3×槽距 = 160)。回落阈值随之重算：160（槽）+ 198（条宽：3 钮 = 8 +
-   2 + 120 + 24 + 44）+ 8（右让位）= 366 ⇒ 容器查询 366 起回落；第二行底锚
-   = 圆钮行顶（16 + 40）+ 8 = 64。 */
-.canvas-tab-pane[data-type="html"] .canvas-zoom-bar {
-  top: auto;
-  left: calc(var(--ds-space-4) + 3 * var(--cv-row-pitch-lg));
-  bottom: 11px;
-}
-/* 窄面板（< 367px 装不下 160 槽 + 198 条宽，拖拽下限 320）：条升到圆钮行上方
-   第二行（左 16 槽、行距 8px），与圆钮簇零交叠、完整落在 pane 内。
-   阈值推导：160 + 198（条宽）+ 8（右让位）= 366 ⇒ max-width 366 起回落；
-   第二行底锚 64 = 圆钮行顶（16 + 40）+ 8 缝。 */
-@container nfpane (max-width: 366px) {
-  .canvas-tab-pane[data-type="html"] .canvas-zoom-bar {
-    left: var(--ds-space-4);
-    bottom: 64px;
-  }
-}
-/* 手机 375 档（未获新令，48 档尺）：阈值/行距按 48 档重算——184 槽 + 222 条宽
-   + 8 = 414 起回落，行距锚 = 16 + 48 + 8 = 72（= 11-02 批原值，逐值钉回，
-   375 pane 恒命中 ⇒ 与改前同落位）。 */
-@container nfpane (max-width: 414px) {
-  body.mobile-layer .canvas-tab-pane[data-type="html"] .canvas-zoom-bar {
-    left: var(--ds-space-4);
-    bottom: 72px;
-  }
-}
+/* HTML 面缩放条退役（bug/canvas-odd-button 2026-12-01，作者令逐字「第 4 个
+   （底色发亮的）」按钮删掉，其余三钮与布局不动）：html 面的四钮排布里第 4 个
+   = .canvas-zoom-bar 玻璃胶囊（内含唯一「适应视图」钮，与圆钮簇同排且胶囊底
+   更亮）。它只服务 html 查看器 —— 本块整删：右/左 160 槽主线 +
+   @container nfpane (max-width:366px) 窄面板回落 + @container 414px 手机 375 档
+   回落后排，三段都是 html 面专属。替代行为：viewers/html.js 的
+   enableViewerZoom 改传 controls:'none'（viewers/zoom.js 新档），条 DOM 从
+   根上不生成（非 CSS 藏匿 —— 桌面 dump 里不再有 .canvas-zoom-bar 节点）；
+   ctrl/cmd+滚轮 / 快捷键 / Safari 手势缩放引擎原样保留。其余三钮
+   （source/ref/find）槽位与布局零触碰；图片/PDF 查看器的共用条
+   （上方 .canvas-zoom-bar 通用块 + .canvas-zoom-btn）原样不动。 */
 
 /* ── 件3 手机 375 档逐值钉回（2026-11-05）：手机档尺寸/图标按 48 档尺
    （= --mtap-lg / --micon-sm 20）原值保留。圆角 7px 钉随 canvas-button-unify
@@ -5060,3 +5059,46 @@ body.mobile-layer .canvas-viewer-safe-top {
   /* 跳转类落点（引用跳转 / 查找命中 roll-into-view）也不许停在钮带底下。 */
   scroll-padding-bottom: var(--canvas-bottom-clearance, 0px);
 }
+
+/* ══ fixclaim 批（2026-12-01）：席位申请最终失败的可见失败态 + 重试入口 ══
+   body 级固定胶囊（canvas.js ensureCanvasWriterClaim 有界重试穷尽时展示；重试钮
+   点击重起一轮）。不放条内的原因：桌面标签行已退役（本文件上段 display:none）、
+   手机 canvas 页走 .mf-strip 环 —— 失败态是会话级事实，桌面/手机共用同一元素。
+   几何：右侧悬挂、bottom 96px —— 桌面让开画布浮钮带（--canvas-bottom-clearance
+   族），手机让开 #mobile-dock（fixed 底栏）与安全区。z-index 2200 > 手机 .mf-strip
+   (20) 与桌面浮钮带，保证可点。 */
+#canvas-persist-alert {
+  position: fixed;
+  right: 24px;
+  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  z-index: 2200;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(420px, calc(100vw - 48px));
+  padding: 8px 8px 8px 14px;
+  border-radius: var(--ds-radius-chip, 999px);
+  background: var(--glass-bg, rgba(28, 28, 30, 0.88));
+  border: 1px solid rgba(255, 122, 110, 0.55);
+  color: var(--color-text, #f2f2f2);
+  font-size: var(--mfs-min, 12.5px);
+  line-height: 1.2;
+  box-shadow: var(--cv-shadow, 0 8px 28px rgba(0, 0, 0, 0.35));
+  /* 毛玻璃配方 = glass.css 成员登记表（#canvas-persist-alert，2026-12-01 合入批
+     合规提交）——G1：backdrop-filter 不许出 glass.css 单源。值 = --nf-glass-input-filter
+     （blur(24px) saturate(1.15)），与本块原 var(--nf-glass-filter) 别名解析逐值相同，
+     观感不变；原两行字面量回退（blur(14px)）废除。 */
+}
+#canvas-persist-alert[hidden] { display: none; }
+#canvas-persist-alert .canvas-persist-alert-text { min-width: 0; }
+#canvas-persist-alert .canvas-persist-retry {
+  flex: none;
+  border: none;
+  border-radius: var(--ds-radius-chip, 999px);
+  padding: 6px 14px;
+  font-size: var(--mfs-min, 12.5px);
+  cursor: pointer;
+  background: rgba(255, 122, 110, 0.18);
+  color: inherit;
+}
+#canvas-persist-alert .canvas-persist-retry:active { transform: translateY(0.5px); }

@@ -215,7 +215,155 @@ try {
     acceptOk && rejectOk, JSON.stringify(actions));
   await page.screenshot({ path: join(SHOTS_DIR, 'm-review-light.png') });
 
-  // ── M10 虚拟化（D9）────────────────────────────────────────────────────
+  // ══ M12 变更导航与循环（canvas-diff-p0 外壳层）═══════════════════════════
+  // 载荷 review 面 2 个变更块 ⇒ 初始 1/2；› / n 下一处（末块绕回）；‹ / N 上一处；
+  // Alt+↓/↑ 同向。负控：`adapter._navEnabled = false`（等价「撤掉导航」）⇒ 同一
+  // 操作计数与滚位不变（判据对该缺陷敏感）。
+  const navRead = () => page.evaluate(() => ({
+    pos: (document.querySelector('#page-review .nf-dv-navpos') || {}).textContent || '',
+    top: (document.querySelector('#page-review .cm-scroller') || {}).scrollTop ?? -1,
+    ring: document.querySelectorAll('#page-review .nf-dv-chunk-focus').length,
+  }));
+  const adapterOf = () => page.evaluate(() => {
+    const api = window.__api('review');
+    return !!(api && api.adapter);
+  });
+  ok('M12a ReviewEngine 适配器在场（api.adapter + 计数初始 1/2）',
+    await adapterOf() && (await navRead()).pos === '1/2', JSON.stringify(await navRead()));
+
+  await page.locator('#page-review .nf-dv-navbtn-next').click();
+  await page.waitForTimeout(120);
+  const m12b = await navRead();
+  ok('M12b › 下一处：计数 1/2 → 2/2 且落点块出现 600ms 聚焦高亮环',
+    m12b.pos === '2/2' && m12b.ring >= 1, JSON.stringify(m12b));
+
+  await page.locator('#page-review .nf-dv-navbtn-next').click();
+  await page.waitForTimeout(120);
+  const m12c = await navRead();
+  ok('M12c 末块再 › 绕回首块：2/2 → 1/2', m12c.pos === '1/2', JSON.stringify(m12c));
+
+  await page.locator('#page-review .nf-dv-navbtn-prev').click();
+  await page.waitForTimeout(120);
+  const m12d = await navRead();
+  ok('M12d ‹ 上一处：1/2 → 2/2', m12d.pos === '2/2', JSON.stringify(m12d));
+
+  await page.keyboard.press('n');
+  await page.waitForTimeout(120);
+  const m12e = await navRead();
+  await page.keyboard.press('N');
+  await page.waitForTimeout(120);
+  const m12f = await navRead();
+  await page.keyboard.press('Alt+ArrowDown');
+  await page.waitForTimeout(120);
+  const m12g = await navRead();
+  await page.keyboard.press('Alt+ArrowUp');
+  await page.waitForTimeout(120);
+  const m12h = await navRead();
+  ok('M12e 键盘 n（→1/2）/ N（→2/2）/ Alt+↓（→1/2）/ Alt+↑（→2/2）',
+    m12e.pos === '1/2' && m12f.pos === '2/2' && m12g.pos === '1/2' && m12h.pos === '2/2',
+    `n=${m12e.pos} N=${m12f.pos} alt↓=${m12g.pos} alt↑=${m12h.pos}`);
+
+  // 负控（定向）：撤掉导航 ⇒ › 不改计数也不滚（否则判据对缺陷不敏感）。
+  await page.evaluate(() => { window.__api('review').adapter._navEnabled = false; });
+  await page.locator('#page-review .nf-dv-navbtn-next').click();
+  await page.waitForTimeout(120);
+  const m12neg = await navRead();
+  await page.evaluate(() => { window.__api('review').adapter._navEnabled = true; });
+  ok('M12-neg 负控：禁用 goToChange ⇒ › 计数与滚位均不变（红面成立）',
+    m12neg.pos === '2/2' && m12neg.top === m12h.top, `after=${JSON.stringify(m12neg)} before=${JSON.stringify(m12h)}`);
+
+  // ══ M13 折叠带展开（canvas-diff-p0）══════════════════════════════════════
+  // 载荷两段折叠带（块间 30 行 + 块后 12 行）。长按 400ms = 展开全文（折叠带
+  // 整面退役 + 出现可见「恢复折叠」回退钮）；点按 = 只展开该段（merge 内建，
+  // 另一段仍在）；负控：禁用长按接缝 ⇒ 同样的长按放手只剩内建单段展开
+  // （「恢复折叠」钮永不出现 = 展开全文没有发生）。
+  const foldRead = () => page.evaluate(() => ({
+    bands: document.querySelectorAll('#page-review .cm-collapsedLines').length,
+    lines: document.querySelectorAll('#page-review .cm-line').length,
+    foldAllBtn: !!document.querySelector('#page-review .nf-dv-foldallbtn'),
+  }));
+  const before13 = await foldRead();
+  ok('M13a 前置：两段折叠带在场且「恢复折叠」钮未在场',
+    before13.bands === 2 && !before13.foldAllBtn, JSON.stringify(before13));
+
+  await page.locator('#page-review .cm-collapsedLines').first().click({ delay: 450 });
+  await page.waitForTimeout(200);
+  const afterLong = await foldRead();
+  ok('M13b 长按 400ms 展开全文：折叠带归零 + 行数增加 + 「恢复折叠」钮在场',
+    afterLong.bands === 0 && afterLong.lines > before13.lines && afterLong.foldAllBtn,
+    `before=${JSON.stringify(before13)} after=${JSON.stringify(afterLong)}`);
+
+  await page.locator('#page-review .nf-dv-foldallbtn').click();
+  await page.waitForTimeout(200);
+  const afterRestore = await foldRead();
+  ok('M13c 「恢复折叠」：折叠带回到场（可逆）',
+    afterRestore.bands === 2 && !afterRestore.foldAllBtn, JSON.stringify(afterRestore));
+
+  await page.locator('#page-review .cm-collapsedLines').first().click();
+  await page.waitForTimeout(200);
+  const afterClick = await foldRead();
+  ok('M13d 点按折叠带只展开该段：折叠带 2 → 1 + 行数增加（merge 内建路径）',
+    afterClick.bands === 1 && afterClick.lines > afterRestore.lines, JSON.stringify(afterClick));
+
+  // 负控（定向）：重载取新折叠带 → 禁用长按接缝 ⇒ 同样 450ms 长按放手只走
+  // 内建单段展开：折叠带 2 → 1（仍有剩余）且「恢复折叠」钮不出现（展开全文
+  // 没有发生 —— 与 M13b 的 foldAllBtn=true 形成同操作的对照）。
+  await page.reload();
+  await page.waitForFunction('window.__ready === true', null, { timeout: 20000 });
+  await page.evaluate(() => window.__showPage('review'));
+  await page.waitForTimeout(150);
+  await page.evaluate(() => { window.__api('review').adapter._foldLongpressEnabled = false; });
+  const negBefore = await foldRead();
+  await page.locator('#page-review .cm-collapsedLines').first().click({ delay: 450 });
+  await page.waitForTimeout(200);
+  const negAfter = await foldRead();
+  await page.evaluate(() => { window.__api('review').adapter._foldLongpressEnabled = true; });
+  ok('M13-neg 负控：禁用长按接缝 ⇒ 长按放手只剩内建单段展开（带 2→1）且无「恢复折叠」钮',
+    negBefore.bands === 2 && negAfter.bands === 1 && !negAfter.foldAllBtn,
+    `before=${JSON.stringify(negBefore)} after=${JSON.stringify(negAfter)}`);
+
+  // ══ M15 左右滑手势（canvas-diff-p0 外壳层）═══════════════════════════════
+  // 水平左滑 >48px = 下一处、右滑 = 上一处；垂直滚动（dy 主导）不误触；
+  // 负控：禁用手势接缝 ⇒ 横滑不切换。
+  const swipeInPage = (dx, dy) => page.evaluate(([sdx, sdy]) => {
+    const surface = document.querySelector('#page-review .nf-dv-editor');
+    if (!surface) return false;
+    const mk = (x, y) => new Touch({ identifier: 1, target: surface, clientX: x, clientY: y });
+    const fire = (type, x, y) => surface.dispatchEvent(new TouchEvent(type, {
+      touches: type === 'touchend' ? [] : [mk(x, y)],
+      changedTouches: [mk(x, y)], bubbles: true, cancelable: true,
+    }));
+    fire('touchstart', 200, 300);
+    fire('touchend', 200 + sdx, 300 + sdy);
+    return true;
+  }, [dx, dy]);
+  ok('M15a 手势面在场（.nf-dv-editor）', await page.evaluate(() => !!document.querySelector('#page-review .nf-dv-editor')), '');
+  await page.evaluate(() => { window.__api('review').adapter.goToChange(0); });
+  await page.waitForTimeout(150);
+  const s0 = await navRead();
+  await swipeInPage(-80, 4);
+  await page.waitForTimeout(150);
+  const s1 = await navRead();
+  await swipeInPage(80, 4);
+  await page.waitForTimeout(150);
+  const s2 = await navRead();
+  ok('M15b 左滑 >48px = 下一处（1/2 → 2/2）；右滑 = 上一处（2/2 → 1/2）',
+    s1.pos === '2/2' && s2.pos === '1/2', `start=${s0.pos} L=${s1.pos} R=${s2.pos}`);
+
+  await swipeInPage(6, -120);
+  await page.waitForTimeout(150);
+  const s3 = await navRead();
+  ok('M15c 垂直滑（dy 主导）不误触：计数不变', s3.pos === '1/2', JSON.stringify(s3));
+
+  await page.evaluate(() => { window.__api('review').adapter._swipeEnabled = false; });
+  await swipeInPage(-80, 4);
+  await page.waitForTimeout(150);
+  const s4 = await navRead();
+  await page.evaluate(() => { window.__api('review').adapter._swipeEnabled = true; });
+  ok('M15-neg 负控：禁用手势 ⇒ 横滑计数不变（红面成立）',
+    s4.pos === '1/2' && s4.top === s3.top, `after=${JSON.stringify(s4)} before=${JSON.stringify(s3)}`);
+
+  // ══ M10 虚拟化（D9）────────────────────────────────────────────────────
   const virt = await page.evaluate(() => {
     const api = window.__api('delegate');
     return {

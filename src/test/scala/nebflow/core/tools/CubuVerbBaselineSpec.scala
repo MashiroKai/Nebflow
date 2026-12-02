@@ -24,6 +24,7 @@ class CubuVerbBaselineSpec extends CatsEffectSuite:
 
   private val enabled: Boolean = sys.env.contains("CUBU_BASELINE")
   private val label: String = sys.env.getOrElse("CUBU_LABEL", "baseline")
+
   private val outDir = Paths.get(
     sys.env.getOrElse("CUBU_EVIDENCE_DIR", "/Users/kaiyu/Claude code/Stand/.stand/tmp/cubu-round2/evidence")
   )
@@ -48,11 +49,11 @@ class CubuVerbBaselineSpec extends CatsEffectSuite:
     else "OTHER"
 
   private def run(
-      verb: String,
-      scenario: String,
-      input: JsonObject,
-      c: ToolContext = ctx,
-      quiet: Boolean = false
+    verb: String,
+    scenario: String,
+    input: JsonObject,
+    c: ToolContext = ctx,
+    quiet: Boolean = false
   ): IO[Either[ToolError, String]] =
     IO.defer {
       val t0 = System.nanoTime()
@@ -109,7 +110,11 @@ class CubuVerbBaselineSpec extends CatsEffectSuite:
       _ <- run("browser_close", "close-session", bjs())
       // ── 浏览器负向守卫 ──
       // 名称确定不存在：负向用例不依赖用户 secrets 库内容（库内若有同名项则会解析通过，见 batch-3 发现）。
-      _ <- run("browser_fill", "neg-secret-missing", bjs("ref" -> str("e1"), "text" -> str("secret:cubu-no-such-secret-xyz")))
+      _ <- run(
+        "browser_fill",
+        "neg-secret-missing",
+        bjs("ref" -> str("e1"), "text" -> str("secret:cubu-no-such-secret-xyz"))
+      )
       _ <- run("browser_snapshot", "neg-anonymous", bjs(), anon)
       _ <- run("browser_state", "neg-invalid-session", js("session" -> str("../x")))
 

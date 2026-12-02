@@ -296,17 +296,53 @@ export function mountQuoteFooterButton(rowEl) {
 let _btnMountRaf = 0;
 const _btnMountRows = new Set();
 
-/** rAF 合流的延迟挂钮（同一帧多行只排一次回调）。行被移除 ⇒ 收敛时跳过。 */
+// 🔴 脱管行收敛窗（作者报障「加载出来的历史消息 无法引用」批 2026-11-29）：
+// 上滑补页腿（persistence.mountHistoryPageChunked）把行**分帧建在脱管容器**里，
+// 整页建完才 onBuilt 原子 prepend —— 构建期间排出的挂钮 rAF 落在行仍 isConnected
+// === false 的时刻。改前该帧直接把行从待办表里丢掉 ⇒ 只有**恰好跨过 prepend 的
+// 那一小片**（每页末片）拿到引用钮，其余行永久没有入口（手机层长按已退役 ⇒
+// 触屏唯一入口就是这枚钮，症状即「无法引用」）。契约改为：**行还没入 DOM 不是
+// 作废理由**，只是还没到点 —— 保留在待办表里逐帧重试，入 DOM 那一帧补挂。
+// 预算 = 有限窗（下面 MS）：补页被 onBuilt 作废（陈页丢弃）时行永不入 DOM，
+// 窗口到期即放手，不空转、不泄漏（表内只有行引用，清理即回收）。
+const BTN_MOUNT_RETRY_MS = 10000;
+// 收敛预算**按行**记（行 → 首次排期时刻），不设全表共用截止线（合入复验批
+// 2026-11-29）：共用一条截止线时，废页起的窗到期会把**刚刚开始构建、正跨过该
+// 时刻的下一页**一起作废 —— 实测 50 行页在窗到期前 120ms 开始即丢 16/50 枚钮
+// （等于本批要修的症状复现）。按行预算后每行只在**自己**排期后的有限窗内重试，
+// 跨页互不相干；行挂上/被放弃即回收，表空即停帧，仍不空转、不泄漏。
+const _btnMountSince = new WeakMap();
+
+/** rAF 合流的延迟挂钮（同一帧多行只排一次回调）。行已入 DOM ⇒ 本帧挂；
+ *  行尚在脱管容器（分帧构建腿）⇒ 保留并逐帧重试，见上方收敛窗注。 */
 export function scheduleQuoteButtonMount(rowEl) {
   if (!rowEl) return;
+  if (!_btnMountSince.has(rowEl)) _btnMountSince.set(rowEl, Date.now());
   _btnMountRows.add(rowEl);
   if (_btnMountRaf) return;
-  _btnMountRaf = requestAnimationFrame(() => {
-    _btnMountRaf = 0;
-    const rows = Array.from(_btnMountRows);
-    _btnMountRows.clear();
-    rows.forEach((row) => { if (row.isConnected) mountQuoteFooterButton(row); });
-  });
+  _btnMountRaf = requestAnimationFrame(drainQuoteButtonMounts);
+}
+
+function drainQuoteButtonMounts() {
+  _btnMountRaf = 0;
+  const rows = Array.from(_btnMountRows);
+  _btnMountRows.clear();
+  const now = Date.now();
+  for (const row of rows) {
+    if (!row.isConnected) {
+      if (now - _btnMountSince.get(row) < BTN_MOUNT_RETRY_MS) _btnMountRows.add(row);
+      else _btnMountSince.delete(row);
+      continue;
+    }
+    _btnMountSince.delete(row);
+    mountQuoteFooterButton(row);
+    // 同一帧收敛本行引用块的可点性：脱管期挂的引用块（分页页里的 m.quote /
+    // m.quotes 回放行）此前 syncQuoteJumpStates 整批跳过（`!box.isConnected`），
+    // 入 DOM 这一刻才是「页内/跨页目标行是否在场」有答案的时刻。
+    syncQuoteJumpStates(row);
+  }
+  if (!_btnMountRows.size) return;
+  _btnMountRaf = requestAnimationFrame(drainQuoteButtonMounts);
 }
 
 // ── 引用态（composer 附件条内引用 chip；2026-10-09 用户反馈改版：与附件 chip
@@ -458,6 +494,56 @@ function resolveQuoteDesc(rowEl, d) {
  *  组装已整段退役——快照组装搬到 selectionAsk.js（selectionSnapshot），菜单不再
  *  承载选区动作（选区面与消息面就此分开，两处零重叠）。 */
 export const SELECTION_CONTEXT_CHARS = 300;
+const QUOTE_CONTENT_SELECTOR = '.bubble, .msg-quote-composite, .tool-card, .pop-group';
+
+/**
+ * 纯函数：判断坐标 (x, y) 是否落在任一非空矩形内容盒内（闭区间）。
+ * @param {number} x
+ * @param {number} y
+ * @param {Array<{left: number, right: number, top: number, bottom: number, width?: number, height?: number}>} rects
+ * @returns {boolean}
+ */
+export function isPointInContentRects(x, y, rects) {
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Array.isArray(rects) || rects.length === 0) {
+    return false;
+  }
+  for (const r of rects) {
+    if (!r) continue;
+    const w = r.width != null ? r.width : (r.right - r.left);
+    const h = r.height != null ? r.height : (r.bottom - r.top);
+    if (!(w > 0 && h > 0)) continue;
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return true;
+  }
+  return false;
+}
+
+/**
+ * 读取消息行内真实 DOM 内容盒列表（气泡 / 复合引用气泡 / 工具卡 / 媒体卡组）。
+ * @param {Element|null|undefined} rowEl
+ * @returns {DOMRect[]}
+ */
+export function getMessageContentRects(rowEl) {
+  if (!rowEl || typeof rowEl.querySelectorAll !== 'function') return [];
+  const rects = [];
+  for (const el of rowEl.querySelectorAll(QUOTE_CONTENT_SELECTOR)) {
+    if (el && typeof el.getBoundingClientRect === 'function') {
+      rects.push(el.getBoundingClientRect());
+    }
+  }
+  return rects;
+}
+
+/**
+ * 判断坐标 (x, y) 是否落在消息行真实内容范围内（气泡外留白 / 行间隙返回 false）。
+ * @param {Element|null|undefined} rowEl
+ * @param {number} x
+ * @param {number} y
+ * @returns {boolean}
+ */
+export function isPointInMessageContent(rowEl, x, y) {
+  return isPointInContentRects(x, y, getMessageContentRects(rowEl));
+}
+
 export function openQuoteMenuForRow(rowEl, x, y) {
   const d = (rowEl && rowEl.__nfQuoteDesc) || null;
   if (!rowEl || !d) return false;
@@ -466,6 +552,17 @@ export function openQuoteMenuForRow(rowEl, x, y) {
     rowEl.contains(selection.getRangeAt(0).startContainer) &&
     rowEl.contains(selection.getRangeAt(0).endContainer) ? selection.toString() : '';
   if (selected.trim()) return false; // 选区面归 Ask 按钮（本菜单不出；复制/引用不进选区）
+  // 右键作用域整体门控（引用chip居中r2批，作者令 2026-12-02「按推荐实施」）：坐标
+  // 不在消息内容盒（气泡/复合引用气泡/工具卡/媒体卡组）内 ⇒ 整个菜单（复制/引用/
+  // 取消引用）一项都不弹——原「引用」项的局部判断收上来管全菜单；footer 引用按钮
+  // 与选区面（Ask 按钮）零改动。
+  // 防回归：内容盒列表为空（内容选择器未命中：纯媒体行无匹配卡、系统行等）⇒ 回退
+  // 用行矩形判定，保证这些行的菜单照常出现（既有行为不缩水）。
+  const contentRects = getMessageContentRects(rowEl);
+  const inContent = contentRects.length
+    ? isPointInContentRects(x, y, contentRects)
+    : isPointInContentRects(x, y, [rowEl.getBoundingClientRect()]);
+  if (!inContent) return false;
   const items = [];
   const body = String(resolveQuoteDesc(rowEl, d).text || '');
   if (rowEl.matches('#chat > .row.ai') && document.documentElement.classList.contains('nf-hide-main-non-report') && !body.trim()) return false;
@@ -475,11 +572,14 @@ export function openQuoteMenuForRow(rowEl, x, y) {
   // 多选引用批（2026-11-22）：菜单项文案随引用态切换 —— 已在引用态 ⇒「取消引用」
   // （再点是 toggle 移除，见 startQuote①）；不在 ⇒「引用」。入口名与动作始终一致，
   // 多选的「连续点多条」由此可发现（同一条的退出也有明确出口，零隐藏手势）。
+  // 引用chip居中r2批：作用范围判断已上收为全菜单门控（选区判断后的 inContent），
+  // 此处不再局部判断。
   const quoted = isQuotedTarget(resolveQuoteDesc(rowEl, d));
   items.push({
     label: quoted ? t('messages.unquote') : t('messages.quote'),
     onClick: () => startQuote(resolveQuoteDesc(rowEl, d)),
   });
+  if (items.length === 0) return false;
   showPopupMenu(x, y, items);
   return true;
 }

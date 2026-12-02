@@ -1,10 +1,8 @@
 package nebflow.core.delegate
 
-import cats.effect.IO
-import cats.effect.Ref
-import io.circe.Json
+import cats.effect.{IO, Ref}
 import io.circe.syntax.*
-import io.circe.JsonObject
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.actor.*
 import nebflow.core.*
@@ -107,7 +105,8 @@ class DeviceDelegateSpawnTrustSpec extends CatsEffectSuite:
       projectSession: Boolean = false,
       compactThresholdRatio: Option[Double] = None,
       sessionDevice: Option[String] = None,
-      sessionDeviceWorkspace: Option[String] = None
+      sessionDeviceWorkspace: Option[String] = None,
+      projectBinding: Option[nebflow.shared.project.ProjectBinding] = None
     ): Behavior[AgentCommand] = throw boom
     def agentRegistry: Ref[IO, Map[String, AgentRecord]] = throw boom
     def processingSessionIds: IO[List[String]] = throw boom

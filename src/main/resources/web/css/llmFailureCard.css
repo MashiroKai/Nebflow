@@ -17,8 +17,13 @@
 .llm-failure-title {
   display: flex;
   align-items: center;
+  gap: var(--ds-space-1h);
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.llm-failure-title-text {
+  min-width: 0;
+  flex: 1 1 auto;
 }
 .llm-failure-reason {
   display: flex;
@@ -81,17 +86,46 @@
   padding: var(--ds-space-1h) var(--ds-space-2);
   border-radius: var(--ds-radius-input);
 }
-/* 正文区点按即消失（控件区除外）：正文可点、控件保持原光标。 */
-.llm-failure-card { cursor: pointer; transition: opacity 300ms ease; }
+/* 2026-12-01 收掉整卡点击即关的误触：正文默认光标，仅复制钮/关闭钮为可点击手型。 */
+.llm-failure-card { transition: opacity 300ms ease; }
 .llm-failure-card .llm-failure-actions,
 .llm-failure-card .llm-failure-close { cursor: default; }
 .llm-failure-card.is-fading { opacity: 0; }
 /* 项 3（2026-11-23）：恢复信号到达 ⇒ 过期卡转灰（失败状态已不成立，保留以告知结果）。 */
 .llm-failure-card--expired { opacity: 0.6; filter: grayscale(1); }
 .llm-failure-card .option-cancel.is-expired { opacity: 0.55; text-decoration: line-through; pointer-events: none; }
-/* 标题行右侧关闭钮（显式兜底）。 */
-.llm-failure-close {
+/* 标题行右侧控件组（复制钮 + 关闭钮）。 */
+.llm-failure-head-actions {
   margin-left: auto;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+}
+.llm-failure-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  background: var(--ds-surface-muted, transparent);
+  border: 1px solid var(--ds-border, currentColor);
+  border-radius: var(--ds-radius-input);
+  padding: var(--ds-space-1) var(--ds-space-2);
+  font-size: var(--ds-fs-meta);
+  line-height: 1.2;
+  color: var(--ds-text-muted);
+  cursor: pointer;
+}
+.llm-failure-copy:hover {
+  color: var(--color-text);
+}
+.llm-failure-copy.is-copied {
+  color: var(--ask-green-deep);
+  border-color: var(--ask-green-deep);
+}
+.llm-failure-copy.is-copy-failed {
+  color: var(--ds-danger, var(--color-danger, currentColor));
+}
+.llm-failure-close {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;

@@ -2,7 +2,15 @@ package nebflow.llm
 
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.shared.{FallbackExhaustedError, ModelScheduleRestrictedError}
+import nebflow.shared.{
+  CandidateSkipCause,
+  FailoverReason,
+  FallbackAttempt,
+  FallbackExhaustedError,
+  ModelScheduleRestrictedError,
+  ProviderFailureDetail,
+  StreamInactivityTimeout
+}
 
 /**
  * LlmFailureCard —— LLM 失败卡片的**非阻塞**运行时（卡片批 2026-11-21；聚合键改造 2026-11-21 第 3 轮）。
@@ -24,7 +32,13 @@ import nebflow.shared.{FallbackExhaustedError, ModelScheduleRestrictedError}
 object LlmFailureCard:
 
   /** 组内单个失败代理。 */
-  final case class Member(agent: String, summary: String, failureClass: String, windowDesc: String = "")
+  final case class Member(
+    agent: String,
+    summary: String,
+    failureClass: String,
+    windowDesc: String = "",
+    noAttempt: Boolean = false
+  )
 
   private final case class Group(layer: String, modelRef: String, members: Vector[Member])
 
@@ -36,21 +50,112 @@ object LlmFailureCard:
   def layerOf(depth: Int, teamMember: Boolean): String =
     if depth <= 0 then "root" else if teamMember then "team" else "subtask"
 
-  /** 模型判定（单点）：链穷尽时取链上首个候选；时段窗受限取受限清单首个；
-    * 否则取代理首选；都没有给空串。 */
+  /**
+   * 模型判定（单点）：链穷尽且实际发起过请求时取链上首个候选；全跳过未发起（attempts 为空）
+   * 不回退陈旧 preferred，给空串；时段窗受限取受限清单首个；否则取代理首选；都没有给空串。
+   */
   def modelRefOf(error: Throwable, preferred: Option[String]): String = error match
     case f: FallbackExhaustedError =>
-      f.attempts.headOption.map(a => s"${a.providerId}/${a.model}").orElse(preferred).getOrElse("")
+      f.attempts.headOption.map(a => s"${a.providerId}/${a.model}").getOrElse("")
     case s: ModelScheduleRestrictedError => s.restricted.headOption.getOrElse(preferred.getOrElse(""))
     case _ => preferred.getOrElse("")
+
+  /** 是否属于「未实际发起任何候选请求（attempts 为空）」的链穷尽失败。 */
+  def noAttemptOf(error: Throwable): Boolean = error match
+    case f: FallbackExhaustedError => f.attempts.isEmpty
+    case _ => false
+
+  // ── 失败阶段与可证原因投影（作者令 2026-11-29 18:45）──────────────────────
+  //
+  // 作者报障：LLM 错误卡上错误原因显示不清楚（「我需要具体一点的报错。这个我
+  // 分不清是什么原因」）。本段是**纯显示投影**：只改卡片摘要与分类线值，
+  // 回退 / 重试 / 收卡语义零变化。归因事实复用既有契约——FallbackAttempt
+  // （providerId/model/durationMs/reason/message）、CandidateDisposition
+  // （tried/skipped 账本）、ProviderFailureDetail（脱敏单点）；跳过候选只写
+  // 「未发起请求」，绝不写成调用失败；未知就照实写未知。
+
+  /**
+   * FailoverReason → 卡片失败分类线值（前端 FAILURE_CLASS 同键的类才映射；
+   * Format / ModelNotFound / Unknown 无既有键，**原样透传**——诚实优于造词）。
+   * 调用方：AgentProcessing 两条 recordFailure 腿
+   * `failureClassOf(error, reasonCardClass(errCls.reason))`。
+   */
+  def reasonCardClass(reason: FailoverReason): String = reason match
+    case FailoverReason.Auth => "llm-auth"
+    case FailoverReason.RateLimit => "llm-ratelimit"
+    case FailoverReason.Overloaded => "llm-overloaded"
+    case FailoverReason.Timeout => "llm-timeout"
+    case FailoverReason.NetworkUnreachable | FailoverReason.ConnectionReset => "llm-network"
+    case FailoverReason.ServerError | FailoverReason.EmptyStream | FailoverReason.ProviderError =>
+      "llm-transient"
+    case other => other.toString
+
+  /** 单条已尝试候选的一行可证事实：谁、试了多久、什么失败阶段、上游原话（脱敏截断）。 */
+  private def attemptLine(a: FallbackAttempt): String =
+    val stage = a.reason match
+      case Some(FailoverReason.Timeout) => "等待响应超时"
+      case Some(FailoverReason.NetworkUnreachable) => "网络不可达（请求未送达上游）"
+      case Some(FailoverReason.ConnectionReset) => "连接被重置/中断"
+      case Some(FailoverReason.Auth) => "上游拒绝：鉴权失败（401/403）"
+      case Some(FailoverReason.RateLimit) => "上游限流或额度（429）"
+      case Some(FailoverReason.Overloaded) => "上游过载（429/529）"
+      case Some(FailoverReason.ServerError) => "上游服务错误（5xx）"
+      case Some(FailoverReason.ModelNotFound) => "模型不存在（404）"
+      case Some(FailoverReason.Format) => "请求形状被拒（400）"
+      case Some(FailoverReason.EmptyStream) => "空响应（HTTP 200 无内容）"
+      case Some(FailoverReason.ProviderError) => "上游错误"
+      case Some(FailoverReason.Unknown) | None => "原因未知"
+    val secs = math.round(a.durationMs / 100.0) / 10.0
+    val tail =
+      a.message.filter(_.trim.nonEmpty).map(m => s"：${ProviderFailureDetail.sanitize(m).take(80)}").getOrElse("")
+    s"${a.providerId}/${a.model}（${secs}s，$stage$tail）"
+
+  /** 跳过候选的原因短语（跳过 ≠ 调用失败——零请求事实，只能写「未发起请求」）。 */
+  private def skipPhrase(c: CandidateSkipCause): String = c match
+    case CandidateSkipCause.HealthDown(d) => s"健康面判死：$d"
+    case CandidateSkipCause.SoftAvoid(ms, label) => s"软回避窗内（$label，约${math.max(1L, ms / 1000L)}s后回链）"
+    case CandidateSkipCause.ProviderFull(inUse, cap) => s"provider并发已满（$inUse/$cap）"
+    case CandidateSkipCause.ScheduleWindow(w) => s"时段窗受限（$w）"
+    case CandidateSkipCause.NotConfigured(d) => s"未配置：$d"
+    case CandidateSkipCause.SilentExclusion => "无原因记录（审计警报）"
+
+  /**
+   * 失败卡摘要（单点投影，≤300 字符，与旧 take(300) 上限一致）：
+   *   - 链穷尽：先写「已尝试 N 个候选全部失败」逐条（模型/服务商 + 耗时 + 失败阶段 +
+   *     脱敏上游原话）；有跳过候选再写「未发起请求即被跳过（不计入调用失败）」；
+   *     全跳过（attempts 空）写「未发起任何请求……不是模型调用失败」。
+   *   - 流中断（StreamInactivityTimeout）：阶段 + 最后分片年龄。
+   *   - 其余：沿用旧口径逐字（getMessage.take(300)，零行为变化）。
+   */
+  def summaryOf(error: Throwable): String =
+    error match
+      case f: FallbackExhaustedError =>
+        val parts = List.newBuilder[String]
+        if f.attempts.nonEmpty then
+          parts += s"已尝试 ${f.attempts.size} 个候选全部失败：${f.attempts.map(attemptLine).mkString("；")}"
+        f.disposition.foreach { d =>
+          val skips = d.skipped
+          if skips.nonEmpty then
+            val head =
+              if f.attempts.isEmpty then "未发起任何请求——候选全部被跳过（不是模型调用失败）"
+              else s"另有 ${skips.size} 个候选未发起请求即被跳过（不计入调用失败）"
+            parts += s"$head：${skips.map { case (ref, c) => s"$ref（${skipPhrase(c)}）" }.mkString("、")}"
+        }
+        val built = parts.result().mkString("；")
+        val text = if built.isEmpty then Option(f.getMessage).getOrElse("unknown") else built
+        text.replaceAll("\\s+", " ").trim.take(300)
+      case s: StreamInactivityTimeout =>
+        val quoted = ProviderFailureDetail.sanitize(Option(s.message).getOrElse(""))
+        s"流中断：上游输出停止（最后分片后 ${s.lastChunkAgeMs}ms 无新输出）：${quoted.take(160)}".take(300)
+      case other => Option(other.getMessage).getOrElse("unknown").take(300)
 
   /** 时段窗受限卡的失败分类线值（前端 FAILURE_CLASS 同键；唯一真源在此）。 */
   val ScheduleWindowClass: String = "llm-schedule-window"
 
   /**
    * 失败分类线值（单点）：时段窗全受限 ⇒ [[ScheduleWindowClass]]（窗口受限·等待恢复型
-    * ——前端据此渲染专用卡态：等窗口、不换模型）；其余 fallback 到调用方传入的分类。
-    */
+   * ——前端据此渲染专用卡态：等窗口、不换模型）；其余 fallback 到调用方传入的分类。
+   */
   def failureClassOf(error: Throwable, fallback: String): String = error match
     case _: ModelScheduleRestrictedError => ScheduleWindowClass
     case _ => fallback
@@ -67,6 +172,7 @@ object LlmFailureCard:
       "sessionId" -> sessionId.asJson,
       "layer" -> g.layer.asJson,
       "modelRef" -> g.modelRef.asJson,
+      "noAttempt" -> last.noAttempt.asJson,
       "agents" -> g.members.map(_.agent).asJson,
       "summary" -> last.summary.asJson,
       "failureClass" -> last.failureClass.asJson,
@@ -76,9 +182,20 @@ object LlmFailureCard:
     )
 
   /** 单代理视角的失败帧（组快照；便于单测直接断言）。 */
-  def failureFrame(sessionId: String, agentName: String, summary: String, failureClass: String,
-                   layer: String = "root", modelRef: String = "", windowDesc: String = ""): Json =
-    groupFrame(sessionId, Group(layer, modelRef, Vector(Member(agentName, summary, failureClass, windowDesc))))
+  def failureFrame(
+    sessionId: String,
+    agentName: String,
+    summary: String,
+    failureClass: String,
+    layer: String = "root",
+    modelRef: String = "",
+    windowDesc: String = "",
+    noAttempt: Boolean = false
+  ): Json =
+    groupFrame(
+      sessionId,
+      Group(layer, modelRef, Vector(Member(agentName, summary, failureClass, windowDesc, noAttempt)))
+    )
 
   private def recoveredFrame(sessionId: String, layer: String, modelRef: String, agentName: String): Json =
     Json.obj(
@@ -90,12 +207,20 @@ object LlmFailureCard:
     )
 
   /** 登记一次 LLM 类失败并返回应发出的 `llmFailure` 组快照帧。 */
-  def recordFailure(sessionId: String, agentName: String, summary: String, failureClass: String,
-                    layer: String = "root", modelRef: String = "", windowDesc: String = ""): Json =
+  def recordFailure(
+    sessionId: String,
+    agentName: String,
+    summary: String,
+    failureClass: String,
+    layer: String = "root",
+    modelRef: String = "",
+    windowDesc: String = "",
+    noAttempt: Boolean = false
+  ): Json =
     lock.synchronized {
       val key = (layer, modelRef)
       val existing = groups.get(key).map(_.members.filterNot(_.agent == agentName)).getOrElse(Vector.empty)
-      val g = Group(layer, modelRef, existing :+ Member(agentName, summary, failureClass, windowDesc))
+      val g = Group(layer, modelRef, existing :+ Member(agentName, summary, failureClass, windowDesc, noAttempt))
       groups = groups.updated(key, g)
       groupFrame(sessionId, g)
     }

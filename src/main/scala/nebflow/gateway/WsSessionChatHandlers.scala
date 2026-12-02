@@ -76,6 +76,9 @@ private[gateway] object WsSessionChatHandlers:
     // 错误冻结批（2026-11-01）：冻结 delegate 的显式唤醒动作（面板「唤醒」按钮 /
     // 详情卡入口）——同 id 续原上下文，绝不新建会话。
     "delegateWake" -> handleDelegateWake,
+    // frozen-auto-wake 批（2026-12-01）：面板「唤醒全部（模型不可用）」批量钮——
+    // 同一错峰队列（FrozenAutoWake），只动 model-unavailable 冻结，逐会话结果走既有帧。
+    "delegateWakeAll" -> handleDelegateWakeAll,
     "immediateInput" -> handleImmediateInput,
     "userMessage" -> handleUserMessage,
     "command" -> handleCommand,
@@ -1089,6 +1092,53 @@ private[gateway] object WsSessionChatHandlers:
     end if
   end handleDelegateWake
 
+  /**
+   * `delegateWakeAll` WS 命令（frozen-auto-wake 批 2026-12-01 · 面板「唤醒全部（模型
+   * 不可用）」批量钮的后端缝）。
+   *
+   * 载荷：`{type:"delegateWakeAll"}`（无必填字段）；回帧：
+   * `{type:"delegateWakeAllResult", ok, queued, message}`。
+   *
+   * 语义：[[nebflow.agent.FrozenAutoWake.wakeAllNow]] ——对当前全部
+   * `delegate-frozen:model-unavailable` 在冻记录直接入**同一错峰队列**（2s 间隔，
+   * 与自动唤醒共用；免指纹闸与首观测锚——含部署前冻结的存量，人工清账必须清得干净）。
+   * 排水在后台 fiber 上跑（不阻塞 WS 派发）；逐会话结果走既有
+   * `delegateWoken` / `delegateWakeResult` 帧（[[DelegateWakeLeg]] onWoken 发）。
+   * 其它冻结原因**一律不动**（本钮只管模型不可用族）。
+   */
+  private def handleDelegateWakeAll(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    import ctx.*
+    nebflow.agent.FrozenAutoWake
+      .wakeAllNow(sharedResources, Some(wsSend))
+      .flatMap { queued =>
+        wsSend(
+          Json.obj(
+            "type" -> "delegateWakeAllResult".asJson,
+            "ok" -> true.asJson,
+            "queued" -> queued.asJson,
+            "message" -> (if queued > 0 then
+                            s"Queued $queued frozen model-unavailable session(s) for staggered wake (2s apart)."
+                          else "No frozen model-unavailable sessions to wake.").asJson
+          )
+        )
+      }
+      .handleErrorWith(e =>
+        wsSend(
+          Json.obj(
+            "type" -> "delegateWakeAllResult".asJson,
+            "ok" -> false.asJson,
+            "queued" -> 0.asJson,
+            "error" -> Option(e.getMessage).getOrElse("wake-all failed").asJson
+          )
+        )
+      )
+  end handleDelegateWakeAll
+
   private def handleImmediateInput(
     ctx: WsDispatchCtx,
     text: String,
@@ -1106,8 +1156,15 @@ private[gateway] object WsSessionChatHandlers:
       // device-provenance 批：帧 `device` 键 → 来源设备读数（缺席 ⇒ None ⇒
       // 下方 handleUserText 全 face 逐字节现状）。
       deviceProvenance(immJson).flatMap(device =>
-        handleUserText(immSessionId, immContent, source = "immediateInput", fromUser = true, device, immCmid,
-          deviceZone = nebflow.core.scheduler.TodoDue.deviceZoneFromFrame(immJson))
+        handleUserText(
+          immSessionId,
+          immContent,
+          source = "immediateInput",
+          fromUser = true,
+          device,
+          immCmid,
+          deviceZone = nebflow.core.scheduler.TodoDue.deviceZoneFromFrame(immJson)
+        )
       )
     )
 
@@ -1138,8 +1195,14 @@ private[gateway] object WsSessionChatHandlers:
     admitWorkOrRefuse(wsSend)(
       // 真人：CLI (ChatSend) 是人在终端里敲的字——实测本帧确实走
       // handleUserText → dispatchUserText（与 immediateInput 同一腿）。
-      handleUserText(umSessionId, umContent, source = "userMessage", fromUser = true, clientMessageId = umCmid,
-        deviceZone = nebflow.core.scheduler.TodoDue.deviceZoneFromFrame(umJson))
+      handleUserText(
+        umSessionId,
+        umContent,
+        source = "userMessage",
+        fromUser = true,
+        clientMessageId = umCmid,
+        deviceZone = nebflow.core.scheduler.TodoDue.deviceZoneFromFrame(umJson)
+      )
     )
   end handleUserMessage
 
@@ -1462,53 +1525,86 @@ private[gateway] object WsSessionChatHandlers:
                             }
                             .handleErrorWith(_ => IO.pure((None, None, None)))
                         else IO.pure((None, None, None))
+                      // BU 按需围观入口批 · 支1（2026-12-02）：快照行 `browserWatch` 三态投影
+                      // ——挂载读数（delegate 盘面 plugins 含 browser-use；其余 kind 无逐行挂载
+                      // 记录 = false）+ 名下浏览器会话的 (在线, 接管中) 读数（归属登记 ∩ 在线
+                      // 探测）。fail-soft：任何读数异常 = 未投影（三 false，前端零钮）——快照
+                      // 绝不因投影读数失败而失败。全程纯读，零副作用。
+                      val watchRowIO: IO[WebSocketRoutes.BrowserWatchRow] =
+                        IO
+                          .blocking {
+                            val mounted =
+                              rec.kind == AgentKind.Delegate && nebflow.core.delegate.DelegateRegistry
+                                .find(rec.sessionId)
+                                .flatMap(_.plugins)
+                                .exists(_.contains("browser-use"))
+                            val owned =
+                              nebflow.core.browser.BrowserSessions.takeoverRegistry
+                                .sessionsOwnedBy(rec.sessionId)
+                            val sessions = owned.map(n =>
+                              (
+                                nebflow.core.browser.BrowserSessions.isSessionLive(n),
+                                nebflow.core.browser.BrowserSessions.takeoverRegistry.isTakingOver(n)
+                              )
+                            )
+                            // BU 按需围观入口批 · 支3：在途接管请求关联号投影（名下会话
+                            // 逐个问账本，首个命中即桥面读数；无 = None = 桥不渲染）。
+                            val pendingRequest =
+                              owned.iterator.flatMap(n => nebflow.core.tools.AskHostLedger.pendingTakeoverId(n)).nextOption()
+                            WebSocketRoutes.BrowserWatchRow.of(mounted, sessions, pendingRequest)
+                          }
+                          .handleErrorWith(_ => IO.pure(WebSocketRoutes.BrowserWatchRow.None))
                       delegateTitleIO.flatMap { delegateTitle =>
                         delegateNameIO.flatMap { delegateName =>
                           freezeSlotsIO.flatMap { case (standbySince, frozenSince, frozenReason) =>
-                            sessionStore.getSessionMeta(rec.sessionId).map { meta =>
-                              WebSocketRoutes.activeAgentEntryJson(
-                                rec,
-                                meta,
-                                taskOpt.map(_.retryCount),
-                                taskTitle = rec.taskId.flatMap(titles.get),
-                                delegateTitle = delegateTitle,
-                                delegateName = delegateName,
-                                bgWaiting = waitingBySession
-                                  .getOrElse(rec.sessionId, Nil)
-                                  .map(t =>
-                                    (
-                                      t.jobId,
-                                      t.description,
-                                      t.startedAtMs,
-                                      nebflow.core.tools.BgHealth.of(t),
-                                      t.ownerName
-                                    )
+                            watchRowIO.flatMap { watchRow =>
+                                sessionStore.getSessionMeta(rec.sessionId).map { meta =>
+                                WebSocketRoutes.activeAgentEntryJson(
+                                  rec,
+                                  meta,
+                                  taskOpt.map(_.retryCount),
+                                  taskTitle = rec.taskId.flatMap(titles.get),
+                                  delegateTitle = delegateTitle,
+                                  delegateName = delegateName,
+                                  bgWaiting = waitingBySession
+                                    .getOrElse(rec.sessionId, Nil)
+                                    .map(t =>
+                                      (
+                                        t.jobId,
+                                        t.description,
+                                        t.startedAtMs,
+                                        nebflow.core.tools.BgHealth.of(t),
+                                        t.ownerName
+                                      )
+                                    ),
+                                  standbySince = standbySince,
+                                  frozenSince = frozenSince,
+                                  frozenReason = frozenReason,
+                                  wakeAddress = frozenSince.map(_ => s"delegate:${rec.sessionId}"),
+                                  // name/address 批（2026-11-05）：Mail 续传地址随快照出帧
+                                  // ——推导单点 = MailAddress（与 AgentControl list/status 同源，
+                                  // 前端面板只读不算）。纯函数，零额外 IO。
+                                  mailAddress = nebflow.core.delegate.MailAddress
+                                    .of(rec.kind, rec.sessionId, rec.displayName),
+                                  // 冻结状态两套真相批（2026-11-05）：**预算好的单一真相**随快照
+                                  // 出帧——内存态（rec.status/frozenReason）与落盘槽（frozenSince/
+                                  // frozenReason）在这一处合流，面板与唤醒闸此后读同一份读数。
+                                  freezeTruth = Some(
+                                    nebflow.actor.FreezeTruth.of(Some(rec), frozenReason, frozenSince)
                                   ),
-                                standbySince = standbySince,
-                                frozenSince = frozenSince,
-                                frozenReason = frozenReason,
-                                wakeAddress = frozenSince.map(_ => s"delegate:${rec.sessionId}"),
-                                // name/address 批（2026-11-05）：Mail 续传地址随快照出帧
-                                // ——推导单点 = MailAddress（与 AgentControl list/status 同源，
-                                // 前端面板只读不算）。纯函数，零额外 IO。
-                                mailAddress = nebflow.core.delegate.MailAddress
-                                  .of(rec.kind, rec.sessionId, rec.displayName),
-                                // 冻结状态两套真相批（2026-11-05）：**预算好的单一真相**随快照
-                                // 出帧——内存态（rec.status/frozenReason）与落盘槽（frozenSince/
-                                // frozenReason）在这一处合流，面板与唤醒闸此后读同一份读数。
-                                freezeTruth = Some(
-                                  nebflow.actor.FreezeTruth.of(Some(rec), frozenReason, frozenSince)
-                                ),
-                                // 面板行活性位批（2026-11-18 · 方案 A）：重启中断标记随行入活性位
-                                // ——SubAgentTask.status（`pending-recovery` = 执行已停、等人工恢复）
-                                // 在落盘侧已经知道，快照行必须照抄这一事实（旧调用方缺省 None =
-                                // 逐字节兼容）。只加位，不筛行、不动恢复入口。
-                                // 陈旧后台代理面板批（2026-11-08）：**同一份** taskOpt 同时出终态
-                                // 硬事实（status + completedAt）——本拍已读一次，零额外 IO ⇒ 面板
-                                // 行能「显式结束 + 真实时长」，不再让滞留行的运行时长无上界走表。
-                                taskStatus = taskOpt.map(_.status),
-                                taskEndedAt = taskOpt.flatMap(_.completedAt)
-                              )
+                                  // 面板行活性位批（2026-11-18 · 方案 A）：重启中断标记随行入活性位
+                                  // ——SubAgentTask.status（`pending-recovery` = 执行已停、等人工恢复）
+                                  // 在落盘侧已经知道，快照行必须照抄这一事实（旧调用方缺省 None =
+                                  // 逐字节兼容）。只加位，不筛行、不动恢复入口。
+                                  // 陈旧后台代理面板批（2026-11-08）：**同一份** taskOpt 同时出终态
+                                  // 硬事实（status + completedAt）——本拍已读一次，零额外 IO ⇒ 面板
+                                  // 行能「显式结束 + 真实时长」，不再让滞留行的运行时长无上界走表。
+                                  taskStatus = taskOpt.map(_.status),
+                                  taskEndedAt = taskOpt.flatMap(_.completedAt),
+                                  // BU 按需围观入口批 · 支1：三态块随行出帧（上方单点预算，fail-soft）。
+                                  browserWatch = watchRow
+                                )
+                              }
                             }
                           }
                         }

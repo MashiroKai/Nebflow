@@ -8,14 +8,12 @@ import fs2.Stream
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.actor.{AgentCommand, AgentDef, AgentKind, AgentRecord, AgentStatus}
-import nebflow.actor.ActorSystem
-import nebflow.core.{RateLimiter, SessionStore}
+import nebflow.actor.{ActorSystem, AgentCommand, AgentDef, AgentKind, AgentRecord, AgentStatus}
+import nebflow.core.compact.HistoryArchiver
 import nebflow.core.schedule.FreezeScheduleConfig
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
-import nebflow.core.compact.HistoryArchiver
-import nebflow.core.FileChangeTracker
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.{FallbackAttempt, LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
 

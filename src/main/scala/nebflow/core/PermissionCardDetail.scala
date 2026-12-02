@@ -2,7 +2,7 @@ package nebflow.core
 
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
-import nebflow.core.tools.BashTool
+import nebflow.core.tools.{BashTool, RealDiffPreview}
 import nebflow.shared.ToolCall
 
 /**
@@ -32,44 +32,53 @@ object PermissionCardDetail:
   /**
    * 工具调用的危险档位（与 `AgentSessionExecution` 改前的 dangerLevel 逐字同源：
    * Bash 走 `BashTool.dangerLevel`，Curl 非只读方法 = 2，其余 = 1）。
+   * cu-write-gate 批（2026-12-02）：写类五动词一律 dangerLevel 2（最高审确认卡，
+   * 卡首横幅「危险操作：桌面键入（desktop_type）」，设计稿 §四②/§五样张）。
    */
   def levelOf(call: ToolCall): Level =
-    call.name match
-      case "Bash" =>
-        call.input("command").flatMap(_.asString) match
-          case Some(cmd) =>
-            val v = BashTool.dangerVerdict(cmd)
-            Level(v.level, v.ruleId, v.label)
-          case None => Level.Safe
-      case "Curl" =>
-        call.input("method").flatMap(_.asString).map(_.toUpperCase) match
-          case Some(m) if !Set("GET", "HEAD", "OPTIONS").contains(m) =>
-            Level(2, "curl.non-safe-method", s"网络写操作（$m 非只读方法）")
-          case _ => Level.Safe
-      case _ => Level(1, "", "")
+    if nebflow.core.desktop.DesktopWriteGate.isWriteVerb(call.name) then
+      Level(2, "desktop.write-gate", nebflow.core.desktop.DesktopWriteGate.levelLabel(call.name))
+    else
+      call.name match
+        case "Bash" =>
+          call.input("command").flatMap(_.asString) match
+            case Some(cmd) =>
+              val v = BashTool.dangerVerdict(cmd)
+              Level(v.level, v.ruleId, v.label)
+            case None => Level.Safe
+        case "Curl" =>
+          call.input("method").flatMap(_.asString).map(_.toUpperCase) match
+            case Some(m) if !Set("GET", "HEAD", "OPTIONS").contains(m) =>
+              Level(2, "curl.non-safe-method", s"网络写操作（$m 非只读方法）")
+            case _ => Level.Safe
+        case _ => Level(1, "", "")
 
   /**
    * 命令正文：要执行的**实际文本**（Bash = 命令行原文，逐字保留换行；
-   * Curl = `METHOD url`；文件类 = 目标路径；其余 = 参数 JSON 的显式摘要）。
+   * Curl = `METHOD url`；文件类 = 目标路径；写类 = 经凭据遮蔽的动作摘要；
+   * 其余 = 参数 JSON 的显式摘要）。
    */
   def commandText(call: ToolCall): String =
-    call.name match
-      case "Bash" =>
-        call.input("command").flatMap(_.asString).map(clip).getOrElse {
-          val jobId = call.input("background_job_id").flatMap(_.asString).getOrElse("")
-          val cancel = call.input("cancel_background_job").flatMap(_.asBoolean).getOrElse(false)
-          if jobId.isEmpty then "(无命令文本：本调用只带后台任务参数)"
-          else if cancel then s"(取消后台任务 $jobId)"
-          else s"(等待后台任务 $jobId 的完成通知)"
-        }
-      case "Curl" =>
-        val m = call.input("method").flatMap(_.asString).map(_.toUpperCase).getOrElse("GET")
-        val url = call.input("url").flatMap(_.asString).getOrElse("(无 url 参数)")
-        clip(s"$m $url")
-      case _ =>
-        val target = targetPathOf(call)
-        val rest = Json.fromJsonObject(call.input).spaces2
-        if target.isEmpty then clip(rest) else clip(target + "\n" + rest)
+    if nebflow.core.desktop.DesktopWriteGate.isWriteVerb(call.name) then
+      nebflow.core.desktop.DesktopWriteGate.actionSummary(call.name, call.input)
+    else
+      call.name match
+        case "Bash" =>
+          call.input("command").flatMap(_.asString).map(clip).getOrElse {
+            val jobId = call.input("background_job_id").flatMap(_.asString).getOrElse("")
+            val cancel = call.input("cancel_background_job").flatMap(_.asBoolean).getOrElse(false)
+            if jobId.isEmpty then "(无命令文本：本调用只带后台任务参数)"
+            else if cancel then s"(取消后台任务 $jobId)"
+            else s"(等待后台任务 $jobId 的完成通知)"
+          }
+        case "Curl" =>
+          val m = call.input("method").flatMap(_.asString).map(_.toUpperCase).getOrElse("GET")
+          val url = call.input("url").flatMap(_.asString).getOrElse("(无 url 参数)")
+          clip(s"$m $url")
+        case _ =>
+          val target = targetPathOf(call)
+          val rest = Json.fromJsonObject(call.input).spaces2
+          if target.isEmpty then clip(rest) else clip(target + "\n" + rest)
 
   /** 文件类操作的目标路径（无 ⇒ 空串）。 */
   def targetPathOf(call: ToolCall): String =
@@ -89,13 +98,35 @@ object PermissionCardDetail:
     mode: SafetyMode,
     reason: Option[ToolReversibility.AskReason],
     isRemoteExec: Boolean,
-    deviceName: String
+    deviceName: String,
+    diffPreview: Option[RealDiffPreview.PreviewResult] = None,
+    writeExtra: Option[JsonObject] = None
   ): JsonObject =
     val level = levelOf(call)
     val reasonJson = Json.obj(
-      "gate" -> Json.fromString(reason.map(_.gate).getOrElse("ToolReversibility")),
-      "ruleId" -> Json.fromString(reason.map(_.ruleId).getOrElse("")),
-      "label" -> Json.fromString(reason.map(_.label).getOrElse("")),
+      "gate" -> Json.fromString(
+        reason
+          .map(_.gate)
+          .getOrElse(
+            // 写类动词：门名如实标注（卡面理由行的闸来源）。
+            if nebflow.core.desktop.DesktopWriteGate.isWriteVerb(call.name) then "DesktopWriteGate"
+            else "ToolReversibility"
+          )
+      ),
+      "ruleId" -> Json.fromString(
+        reason
+          .map(_.ruleId)
+          .getOrElse(
+            if nebflow.core.desktop.DesktopWriteGate.isWriteVerb(call.name) then "desktop.write-needs-confirm" else ""
+          )
+      ),
+      "label" -> Json.fromString(
+        reason
+          .map(_.label)
+          .getOrElse(
+            if nebflow.core.desktop.DesktopWriteGate.isWriteVerb(call.name) then "写类门控 · 逐条确认" else ""
+          )
+      ),
       "level" -> level.value.asJson,
       "levelRuleId" -> level.ruleId.asJson,
       "levelLabel" -> level.label.asJson,
@@ -108,14 +139,56 @@ object PermissionCardDetail:
       "target" -> target.asJson,
       "remoteExec" -> isRemoteExec.asJson
     )
-    JsonObject(
+    val base = JsonObject(
       "tool" -> call.name.asJson,
       "command" -> commandText(call).asJson,
       "reason" -> reasonJson,
       "scope" -> scopeJson
     )
+    val withWrite = writeExtra match
+      case None => base
+      case Some(extra) => base.add("write", Json.fromJsonObject(extra))
+    diffPreview match
+      case None => withWrite
+      case Some(preview) => withWrite.add("diff", diffToJson(preview))
 
   end build
+
+  private val MaxDiffChars: Int = 32000
+
+  private def clipDiff(s: String): String =
+    if s.length <= MaxDiffChars then s
+    else s.take(MaxDiffChars) + s"\n…（diff 超长，此处展示前 $MaxDiffChars 字/共 ${s.length} 字）"
+
+  def diffToJson(preview: RealDiffPreview.PreviewResult): Json =
+    preview match
+      case RealDiffPreview.PreviewResult.UnifiedDiff(text, added, removed) =>
+        Json.obj(
+          "status" -> "diff".asJson,
+          "text" -> clipDiff(text).asJson,
+          "reason" -> "".asJson,
+          "isNewFile" -> false.asJson,
+          "addedLines" -> added.asJson,
+          "removedLines" -> removed.asJson
+        )
+      case RealDiffPreview.PreviewResult.NewFile(text, added) =>
+        Json.obj(
+          "status" -> "new_file".asJson,
+          "text" -> clipDiff(text).asJson,
+          "reason" -> "".asJson,
+          "isNewFile" -> true.asJson,
+          "addedLines" -> added.asJson,
+          "removedLines" -> 0.asJson
+        )
+      case RealDiffPreview.PreviewResult.Unavailable(reason) =>
+        Json.obj(
+          "status" -> "unavailable".asJson,
+          "text" -> "".asJson,
+          "reason" -> reason.asJson,
+          "isNewFile" -> false.asJson,
+          "addedLines" -> 0.asJson,
+          "removedLines" -> 0.asJson
+        )
 
   private def clip(s: String): String =
     if s.length <= MaxInlineChars then s

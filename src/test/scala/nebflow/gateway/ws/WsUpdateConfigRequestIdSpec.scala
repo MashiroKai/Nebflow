@@ -1,13 +1,12 @@
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-
 import cats.effect.{IO, Ref}
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.actor.ActorSystem
 import nebflow.agent.{SharedResources, SpecResources, StubLlm}
+import nebflow.gateway.*
 import nebflow.service.ConfigService
 import nebflow.shared.{NebflowLogger, NebflowServiceConfig, PathUtil, ServiceLlmConfig}
 

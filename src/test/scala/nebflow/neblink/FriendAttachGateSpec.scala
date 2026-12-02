@@ -1,18 +1,18 @@
 package nebflow.neblink
 
-import nebflow.neblink.attachment.*
-import nebflow.neblink.core.*
-import nebflow.neblink.misc.*
-import nebflow.neblink.social.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import com.sun.net.httpserver.{HttpExchange, HttpServer}
 import io.circe.JsonObject
 import io.circe.syntax.*
-import java.net.InetSocketAddress
 import munit.FunSuite
 import nebflow.core.tools.{FriendMessageTool, ToolContext}
+import nebflow.neblink.attachment.*
+import nebflow.neblink.core.*
+import nebflow.neblink.misc.*
+import nebflow.neblink.social.*
+
+import java.net.InetSocketAddress
 
 /**
  * 4b 腿 A-5：**「无自报字段下判读对方能力」的三态实测钉**（裁定④）。

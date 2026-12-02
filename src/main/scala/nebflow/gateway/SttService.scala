@@ -4,6 +4,7 @@ import cats.effect.IO
 import io.circe.parser.parse
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
+import nebflow.net.{HttpFaces, HttpPolicy, HttpProxyFace}
 import nebflow.shared.{Defaults, NebflowLogger, PathUtil}
 
 import java.net.URI
@@ -11,6 +12,8 @@ import java.net.http.{HttpClient, HttpRequest, HttpResponse}
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 import java.util.Base64
+
+import scala.concurrent.duration.*
 
 object SttService:
   private val logger = NebflowLogger.forName("nebflow.stt")
@@ -210,10 +213,11 @@ class SttService private[gateway] (
 ):
   private val logger = NebflowLogger.forName("nebflow.stt")
 
-  private val client = HttpClient
-    .newBuilder()
-    .connectTimeout(java.time.Duration.ofSeconds(10))
-    .build()
+  /** 构造经统一出站网络层（阶段 3 第三批收编）：freshClient 每实例一只（类字段），
+    * 与改前一致；构造参数逐字承接（无 proxy 调用＝JdkDefault、10s connectTimeout、
+    * 无 version 钉定＝JDK 缺省 h2 偏好）。 */
+  private val client =
+    HttpFaces.freshClient(HttpPolicy("stt-outbound", 10.seconds, HttpProxyFace.JdkDefault, version = None))
 
   /**
    * 转录 WAV 音频数据，返回识别文本。

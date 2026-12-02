@@ -24,6 +24,13 @@
 //   R8  提案卡退役：全程零 .ask-edit-* 节点（问答路径摘除，非隐藏）
 //   R9  文本红线：行文本一律 textContent——currentText 内 HTML/script 字面量
 //       不构成可执行/可成像节点
+//   M16 文件页签 Diff 视角（canvas-diff-p0）：入口闸双向（无在列审阅 = gate-off
+//       真隐身 → 有 = 亮）→ 点击进入（原视角 detach 保活）→ 吸顶信息条
+//       （diff-view.md + ‹1/2›）+ chrome 圆钮三颗在场 + note-fab/入口让位且
+//       Ask 恒在 → 全量接受外发（无 hunkId）→ resolved(done) 自动回原视角
+//       （md 渲染面回归 = 盘上最新重载 + chrome 摘净 + 页签收 + note-fab 复现）
+//   R11 负控：__nfDiffTest.holdOnResolve=true 了结腿跳过「回原视角」→ pane 仍
+//       data-diff-mode="1"（红面）；复位后回原视角钮腿还原
 //
 // 运行：node tests/canvas-ask-inline-review.spec.mjs
 // 可选 env：PORT（默认 8219）、ASK_SHOTS_DIR（截图目录）。
@@ -515,6 +522,151 @@ try {
   ok('R9 行文本红线：HTML/script 字面量不构成节点、不执行（textContent 面）',
     safety.found && safety.imgs === 0 && safety.scripts === 0 && safety.literal && !safety.fired,
     JSON.stringify(safety));
+
+  // ── M16 文件页签 Diff 视角（canvas-diff-p0）：入口闸 → 无损进入 → 接受了结 ──
+  // 第二个文件（diff-view.md）applied → 审阅页签开；切回文件页签 → 右缘入口钮亮
+  // （在列审阅闸）→ 进入页签内 Diff 视角（原视角 detach 保活，不重渲染）：
+  // 吸顶信息条（文件名 + ‹ i/N ›）+ 左下 全部接受/拒绝 + 右缘 回原视角；
+  // note-fab 与入口钮 display:none（出命中盒）、Ask 钮恒在（M14 同口径）。
+  // 全量接受 → askEditAccept 无 hunkId → resolved(done) → 自动回原视角 +
+  // 重载盘上最新（mock 的 notes (refreshed)）+ 审阅页签收 + note-fab 复现。
+  const abs2 = await openFile(page, 'diff-view.md');
+  const sid2 = sidOf(abs2);
+  const gateBefore = await page.evaluate(() => {
+    const el = document.querySelector('.canvas-diff-entry');
+    return el
+      ? { off: el.classList.contains('gate-off'), display: getComputedStyle(el).display }
+      : '(absent)';
+  });
+  // 会话建账（askDock.syncToActiveTab 只在 dock 开着时为活动文件建账 + askOpen；
+  // R9 腿已把活动页签顶到 askreview ⇒ dock 已被 close ⇒ 这里显式开一次 dock 绑定
+  // abs2 会话（askOpen → mock askState(sid2)），再合上——「会话已在本页建账」前提，
+  // 与 askEditApplied 的路由前提一致（consumeFrame 未见过的 sid 一律丢弃）。
+  await page.click('.ask-fab');
+  let opened2 = false;
+  for (let i = 0; i < 40 && !opened2; i++) { await sleep(100); opened2 = inbound.some((m) => m.type === 'askOpen' && m.file && m.file.absPath === abs2); }
+  await sleep(400); // askState(sid2) 回包落地（mock 同步应答；等绑定账入 sessions）
+  await page.click('.ask-fab'); // 合上 dock（面板让位；绑定账不受开关影响）
+  await sleep(300);
+  ok('M16a0 第二文件会话建账：dock 开合驱动 askOpen(abs2) → askState(sid2) 绑定', opened2, `askOpen=${opened2}`);
+  await sleep(2300); // 画布刷新冷却窗外（开页签渲染即 _lastRefreshAt 时戳）
+  wsSend(appliedFrame(sid2, abs2, 'diff-view.md', TWO_BASE, TWO_CUR, TWO_HUNKS));
+  await page.waitForSelector(`.canvas-tab-pane[data-tab-id="askreview:${sid2}"]`, { timeout: 5000 });
+  await page.evaluate(async (id) => {
+    const { setActiveTab } = await import('/js/canvas.js');
+    setActiveTab(id);
+  }, `file:${abs2}`);
+  await page.waitForSelector('.canvas-diff-entry:not(.gate-off)', { state: 'visible', timeout: 5000 });
+  ok('M16a 入口闸双向：无在列审阅 = gate-off 且真隐身（display:none）；有在列审阅 + 活动文件页签 = 亮起',
+    gateBefore !== '(absent)' && gateBefore.off === true && gateBefore.display === 'none',
+    JSON.stringify(gateBefore));
+  await page.click('.canvas-diff-entry');
+  await page.waitForSelector(`.canvas-tab-pane[data-tab-id="file:${abs2}"][data-diff-mode="1"] .nf-dvt-shell`, { timeout: 5000 });
+  await page.waitForSelector(`.canvas-tab-pane[data-tab-id="file:${abs2}"] .nf-dv-subbar`, { timeout: 5000 });
+  await sleep(200);
+  const diffFace = await page.evaluate((id) => {
+    const pane = document.querySelector(`.canvas-tab-pane[data-tab-id="${id}"]`);
+    const disp = (sel) => {
+      const el = document.querySelector(sel);
+      return el ? getComputedStyle(el).display : '(absent)';
+    };
+    const ask = document.querySelector('.ask-fab:not(.note-fab)');
+    return {
+      file: (pane.querySelector('.nf-dv-subbar-file') || {}).textContent || '',
+      pos: (pane.querySelector('.nf-dv-navpos') || {}).textContent || '',
+      acceptAll: !!pane.querySelector('.canvas-diff-accept-all'),
+      rejectAll: !!pane.querySelector('.canvas-diff-reject-all'),
+      exitBtn: !!document.querySelector('#canvas-panel > .canvas-diff-exit'),
+      noteFab: disp('.ask-fab.note-fab'),
+      entry: disp('.canvas-diff-entry'),
+      askFab: ask ? getComputedStyle(ask).display : '(absent)',
+    };
+  }, `file:${abs2}`);
+  ok('M16b Diff 视角面：吸顶信息条（diff-view.md + 1/2）+ chrome 圆钮三颗在场',
+    diffFace.file.includes('diff-view.md') && diffFace.pos === '1/2'
+      && diffFace.acceptAll && diffFace.rejectAll && diffFace.exitBtn,
+    JSON.stringify(diffFace));
+  ok('M16c 让位与共存：note-fab/入口钮 display:none（出命中盒），Ask 钮恒在',
+    diffFace.noteFab === 'none' && diffFace.entry === 'none'
+      && diffFace.askFab !== 'none' && diffFace.askFab !== '(absent)',
+    JSON.stringify({ noteFab: diffFace.noteFab, entry: diffFace.entry, askFab: diffFace.askFab }));
+  await shot(page, 'm16-tab-diff-view');
+
+  await page.click('.canvas-diff-accept-all');
+  await sleep(300);
+  const tabAccept = inbound.filter((m) => m.type === 'askEditAccept').pop();
+  ok('M16d Diff 视角全量接受 → askEditAccept {sessionId:sid2} 无 hunkId 外发',
+    !!tabAccept && tabAccept.sessionId === sid2 && !('hunkId' in tabAccept), JSON.stringify(tabAccept));
+  wsSend({ type: 'askEditResolved', sessionId: sid2, action: 'accept', outcome: 'done', review: null });
+  await page.waitForFunction((id) => {
+    const pane = document.querySelector(`.canvas-tab-pane[data-tab-id="${id}"]`);
+    return !!pane && pane.dataset.diffMode !== '1';
+  }, `file:${abs2}`, { timeout: 5000 });
+  // 重载落地轮询（force 腿免冷却；盘上最新 = mock 应答的 notes (refreshed)）。
+  let refreshed = false;
+  for (let i = 0; i < 80 && !refreshed; i++) {
+    await sleep(100);
+    refreshed = await page.evaluate((id) => {
+      const pane = document.querySelector(`.canvas-tab-pane[data-tab-id="${id}"]`);
+      return !!pane && (pane.textContent || '').includes('notes (refreshed)');
+    }, `file:${abs2}`);
+  }
+  const afterExit = await page.evaluate((id) => {
+    const pane = document.querySelector(`.canvas-tab-pane[data-tab-id="${id}"]`);
+    const noteEl = document.querySelector('.ask-fab.note-fab');
+    return {
+      mode: pane ? (pane.dataset.diffMode || '') : '(gone)',
+      shell: pane ? pane.querySelectorAll('.nf-dvt-shell').length : -1,
+      chromeInPane: pane ? pane.querySelectorAll('[data-nf-diff-chrome]').length : -1,
+      chromeExitInHost: document.querySelectorAll('#canvas-panel > [data-nf-diff-chrome="exit"]').length,
+      noteFab: noteEl ? getComputedStyle(noteEl).display : '(absent)',
+    };
+  }, `file:${abs2}`);
+  ok('M16e 了结自动回原视角：md 渲染面回归（盘上最新 notes (refreshed)）+ 视角面零 diff 残留',
+    refreshed && afterExit.mode !== '1' && afterExit.shell === 0 && afterExit.chromeInPane === 0,
+    JSON.stringify({ refreshed, ...afterExit }));
+  await page.waitForSelector(`.canvas-tab-pane[data-tab-id="askreview:${sid2}"]`, { state: 'detached', timeout: 5000 });
+  ok('M16f 了结清账：审阅页签收 + chrome 圆钮摘净 + note-fab 复现（笔记位交还）',
+    afterExit.chromeExitInHost === 0 && afterExit.noteFab !== 'none' && afterExit.noteFab !== '(absent)',
+    JSON.stringify({ chromeExitInHost: afterExit.chromeExitInHost, noteFab: afterExit.noteFab }));
+
+  // ── R11 负控（__nfDiffTest.holdOnResolve）：了结腿跳过「回原视角」⇒ 红面 ──
+  await page.evaluate(async () => {
+    const m = await import('/js/askEditReview.js');
+    m.__nfDiffTest.holdOnResolve = true;
+  });
+  wsSend(appliedFrame(sid2, abs2, 'diff-view.md', TWO_BASE, TWO_CUR, TWO_HUNKS));
+  await page.waitForSelector(`.canvas-tab-pane[data-tab-id="askreview:${sid2}"]`, { timeout: 5000 });
+  await page.evaluate(async (id) => {
+    const { setActiveTab } = await import('/js/canvas.js');
+    setActiveTab(id);
+  }, `file:${abs2}`);
+  await page.waitForSelector('.canvas-diff-entry:not(.gate-off)', { state: 'visible', timeout: 5000 });
+  await page.click('.canvas-diff-entry');
+  await page.waitForSelector(`.canvas-tab-pane[data-tab-id="file:${abs2}"][data-diff-mode="1"] .nf-dvt-shell`, { timeout: 5000 });
+  await page.click('.canvas-diff-accept-all');
+  await sleep(300);
+  wsSend({ type: 'askEditResolved', sessionId: sid2, action: 'accept', outcome: 'done', review: null });
+  await sleep(500);
+  const held = await page.evaluate((id) => {
+    const pane = document.querySelector(`.canvas-tab-pane[data-tab-id="${id}"]`);
+    return pane ? (pane.dataset.diffMode || '') : '(gone)';
+  }, `file:${abs2}`);
+  ok('R11 负控：holdOnResolve=true 了结腿不回原视角 → pane 仍 data-diff-mode="1"（红面）',
+    held === '1', `data-diff-mode=${held || '(空)'}`);
+  await page.evaluate(async () => {
+    const m = await import('/js/askEditReview.js');
+    m.__nfDiffTest.holdOnResolve = false;
+  });
+  // 红面收尾：复位后走「回原视角」钮腿原样还原（无损换回契约的另一半）。
+  await page.click('.canvas-diff-exit');
+  await sleep(300);
+  const restored = await page.evaluate((id) => {
+    const pane = document.querySelector(`.canvas-tab-pane[data-tab-id="${id}"]`);
+    return pane ? (pane.dataset.diffMode || '') : '(gone)';
+  }, `file:${abs2}`);
+  ok('R11 收尾：回原视角钮腿还原（diffMode 摘除，原视角面回归）',
+    restored !== '1', `data-diff-mode=${restored || '(空)'}`);
 
   await sleep(200);
   ok('R0b 收尾零 pageerror（全程含 applied/resolved/askState 驱动 + 多次点击/键盘）',

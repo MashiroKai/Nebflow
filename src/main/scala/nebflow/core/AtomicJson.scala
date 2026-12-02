@@ -130,12 +130,27 @@ object AtomicJson:
         java.nio.file.StandardOpenOption.WRITE
       )
       CredentialFileAcl.restrict(tmp.toNIO) // ② the authoritative narrowing step
-      java.nio.file.Files.move(
-        tmp.toNIO,
-        path.toNIO,
-        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-        java.nio.file.StandardCopyOption.ATOMIC_MOVE
-      )
+      // Windows 句柄竞态退避重试 — 与 [[writeSync]] 同梯同预算（2026-10-25 先例）：
+      // ATOMIC_MOVE 在目标/源被并发句柄短暂占用（AV 扫描/读进程未放）时抛
+      // AccessDeniedException——同一 inode 的瞬时态，退避后重试即过。重试只发生在
+      // move 一步：tmp 此刻已完成 ①创建属性 + ②restrict 收窄，退避期间 tmp 的
+      // owner-only 形态不变 ⇒ SocialChannels F1 时序保证（无「先宽后窄」窗口）不受
+      // 重试影响。Gate F `7bed694f1` 实测：本方法 move 处 AccessDenied 124 例
+      // （writeSync 自 2026-10-25 起已有此梯，writeSyncRestricted 一直缺位）。
+      @scala.annotation.tailrec
+      def attempt(n: Int, backoffMs: Long): Unit =
+        try
+          java.nio.file.Files.move(
+            tmp.toNIO,
+            path.toNIO,
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            java.nio.file.StandardCopyOption.ATOMIC_MOVE
+          )
+        catch
+          case _: java.nio.file.AccessDeniedException if n > 0 =>
+            Thread.sleep(backoffMs)
+            attempt(n - 1, backoffMs * 3)
+      attempt(2, 50L)
     catch
       case e: Throwable =>
         try if os.exists(tmp) then os.remove(tmp)
@@ -143,6 +158,64 @@ object AtomicJson:
         throw e
     end try
   end writeSyncRestricted
+
+  // ── 滞留写残迹清理（cfgwrite ⑤，2026-12-01）────────────────────────────────
+  //
+  // 写失败的 tmp（`<name>.tmp.<uuid>`）在「外层兜底 os.remove 同因失败」时永久
+  // 滞留——隔离 home 实测 15 枚（数据根层 8 + backups 7），无人清理：
+  // ConfigSnapshot.prune 只管 backups/ 且（修前）把 tmp 也计入 MaxSnapshots=5
+  // 配额（5 枚滞留 tmp 就能把真实恢复快照挤出配额，rev2 报告 ③-1）。
+  //
+  // 🔴 边界（只删本产品的写残迹，绝不误删别人的文件）：
+  //   · 命名形态严格匹配 `<anything>.tmp.<uuid>`（UUID = 8-4-4-4-12 十六进制，
+  //     非十六进制字符不匹配）；
+  //   · 只删文件（同名目录一律不动）；
+  //   · 只删「陈旧」件：mtime 距 now ≥ maxAge（缺省 1h——在飞并发写者的 tmp 是
+  //     毫秒级新鲜件，永不误删）；
+  //   · 直接删除失败（滞留件往往带着缺陷批的无 DELETE ACE：Modify 类目录上无
+  //     目录 DC 可借）→ 先经 [[CredentialFileAcl.restrict]] 补满位 owner ACE
+  //     （owner 的隐式 WRITE_DAC 恒在 ⇒ setAcl 必成，且自带梯自检）再删；再失败
+  //     则放弃该件（计数不加，下轮启动/保存再清）。
+  // best-effort：单件失败不连坐，本函数绝不抛。
+
+  /** 本产品写残迹命名形态：`<anything>.tmp.<uuid>`。 */
+  private val TmpResidueR =
+    """.*\.tmp\.[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}""".r
+
+  /** 该名字是否为本产品的写残迹命名形态（清理腿与快照配额面共用同一判据）。 */
+  def isTmpResidue(name: String): Boolean = TmpResidueR.matches(name)
+
+  /** 缺省陈旧阈：1 小时（在飞写者的 tmp 生命周期是毫秒级，余量两个数量级以上）。 */
+  val StaleTmpMaxAgeMs: Long = 3600000L
+
+  /**
+   * 清理 `dir` 下本产品命名形态的陈旧写残迹，返回清除件数。启动腿
+   * （GatewayMain boot）与保存成功腿（ConfigService.updateConfig）经
+   * `ConfigSnapshot.cleanupStaleTmps` 共用这一个入口；调用方自带 try/告警。
+   */
+  def cleanupStaleTmp(
+    dir: os.Path,
+    maxAgeMs: Long = StaleTmpMaxAgeMs,
+    nowMs: Long = System.currentTimeMillis()
+  ): Int =
+    if !os.isDir(dir) then 0
+    else
+      var removed = 0
+      os.list(dir).foreach { p =>
+        if isTmpResidue(p.last) && os.isFile(p) then
+          try
+            if nowMs - os.mtime(p) >= maxAgeMs then
+              try os.remove(p)
+              catch
+                case _: Exception =>
+                  // 无 DELETE 位的旧 ACE 残留件：补满位 owner ACE（含 DELETE）后
+                  // 重删——Modify 类目录上没有目录 DC 可借，这是唯一自愈路径。
+                  CredentialFileAcl.restrict(p.toNIO)
+                  os.remove(p)
+              removed += 1
+          catch case _: Exception => () // 单件失败不连坐（下轮再清）
+      }
+      removed
 
   /**
    * Durability-first variant of [[writeSync]] for caches and state files whose
@@ -421,8 +494,7 @@ object AtomicJson:
     else
       val text =
         try Some(os.read(j))
-        catch
-          case _: Exception => None
+        catch case _: Exception => None
       text match
         case None => Nil
         case Some(value) =>

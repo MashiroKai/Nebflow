@@ -1,12 +1,11 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.social.*
-
 import cats.effect.IO
 import nebflow.agent.SendConfirm
 import nebflow.core.tools.ToolContext
 import nebflow.core.{FriendRosterPort, SendConfirmPort}
+import nebflow.neblink.core.*
+import nebflow.neblink.social.*
 
 /**
  * Test-side self-sufficiency kit for the two static port registrars consumed by the

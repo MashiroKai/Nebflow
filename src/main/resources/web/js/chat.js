@@ -30,8 +30,11 @@ import { saveFileBlob, notifyLanding } from './downloadSave.js';
 // msgchip-provenance 批（2026-11-01）：渠道/平台来源注记剥离单点（牌窗与气泡共用）。
 import { stripChannelProvenance } from './channelProvenance.js';
 import { sendWs, onMessage } from './ws.js';
-import { askSourceParts, removePendingAsk, askAnswerFrame, cancelAskFrame, notifyAskPlacement } from './askPending.js';
-import { renderRefBlock, normalizeTaskRef, parseTaskReturnText, buildTaskRefLine, CLOSE_X_SVG } from './reference.js';
+import { askSourceParts, removePendingAsk, askAnswerFrame, cancelAskFrame, notifyAskPlacement, isAskCertainlyClosed } from './askPending.js';
+import { renderRefBlock, normalizeTaskRef, parseTaskReturnText, buildTaskRefLine } from './reference.js';
+// 附件面单源组件（社交同标准批 2026-11-30）：主会话附件条 / AskUser 卡附件区 /
+// 消息窗三面 composer 预发送条消费同一实现（js/chat/attachmentFace.js，纯 DOM 叶子）。
+import { renderAttachmentFace as attachmentFace, attachmentRemoveButton } from './chat/attachmentFace.js';
 // quote-message 一期（spec §7）：主聊天区右键引用 —— 菜单/引用条/引用块/跳转收口在
 // msgQuote.js 单模块（chat.js 只挂点，不复制逻辑）。
 import { attachQuoteMenu, renderQuoteBlock, quoteFromRef, nextChatMsgId, syncQuoteJumpStates, scheduleQuoteButtonMount, revealQuoteTarget } from './msgQuote.js';
@@ -93,7 +96,7 @@ import { applyTurnChrome, setComposerText } from './input/composer.js';
 import { withFocusKey } from './focusTrap.js';
 // 审批卡三要素（命令正文 / 为什么危险 / 作用域）单点 —— 报障批 2026-11-19。
 // live 渲染与两条历史重放腿共用同一个 builder，卡面形态不得分叉。
-import { permDetailFrom, renderPermDetail } from './permDetail.js';
+import { permDetailFrom, renderPermDetail, writeFaceOf } from './permDetail.js';
 export { formatDuration, formatLiveDuration, pickThinkingPhrase, createMsgFooterBadge, createDurationBadgeElement, renderDurationBadge } from './chat/durationBadges.js';
 // Pop 族合流（A 侧 pop-upgrade 批单源化）：`popArtifactFromInput` / `openPopArtifact`
 // 的再导出改由下方 A 侧 `./popArtifacts.js` 单源承担（chatSearch.js 既有 import 面
@@ -3220,41 +3223,24 @@ const dirPickCards = new Map(); // requestId -> 卡片 api（complete/setIdle）
 
 // ---------- AskUser ----------
 /** Open an AskUser comparison page in Canvas (direction C §2.1 canvas field).
- *  Read failure must not block the question card (E8) — errors are silent. */
-function openAskCanvas(tabId, absPath) {
+ *  Read failure must not block the question card (E8) — errors are silent.
+ *  opts.background = 自动腿（canvas-tab-no-auto 批 2026-12-01 作者令「只有人
+ *  主动操作才切换」）：后台打开——占位签+未读标记，不激活不开面板（机制单点
+ *  在 canvas.js backgroundOpen）；缺省 = 人点「查看对比」的显式腿，激活语义
+ *  不变。 */
+function openAskCanvas(tabId, absPath, opts = {}) {
   import('./canvas.js').then(({ openWorkspaceItem }) => {
-    openWorkspaceItem({ id: tabId, itemType: '', title: String(absPath).split('/').pop() || 'compare', content: '', absPath })
-      .catch(() => {});
+    openWorkspaceItem({
+      id: tabId, itemType: '', title: String(absPath).split('/').pop() || 'compare',
+      content: '', absPath, ...(opts.background ? { backgroundOpen: true } : {}),
+    }).catch(() => {});
   }).catch(() => {});
 }
 
-/** Probe that a canvas comparison file is readable before we surface the
- *  "view comparison" button (E8). The backend pop.readFile responds with a
- *  `fileContent` frame — success carries content/size, failure carries error.
- *  Resolves true only on a positive read; a missing/broken file resolves
- *  false (the button is suppressed, question card still renders). */
-function probeCanvasFile(path) {
-  return new Promise(resolve => {
-    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) { resolve(false); return; }
-    let settled = false;
-    const finish = (ok) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (unsub) unsub();
-      resolve(ok);
-    };
-    let unsub = null;
-    unsub = onMessage('fileContent', (msg) => {
-      if (msg.path !== path) return;
-      // success = no error AND real content/binary presence; empty text files
-      // legitimately arrive with content:"" so error is the reliable signal.
-      finish(!msg.error && (typeof msg.content === 'string' || msg.size != null));
-    });
-    const timer = setTimeout(() => finish(false), 1500);
-    sendWs({ type: 'pop.readFile', path, sessionId: undefined });
-  });
-}
+// canvas-tab-no-auto 批（2026-12-01）：probeCanvasFile（自发 pop.readFile 的
+// E8 探针）退役——它的应答经 explorer 全局腿建签+激活+开面板，正是 askUser
+// 卡一渲染就自动跳 Canvas 的根因之一。E8 判定并入卡渲染处的局部订阅（吃
+// openAskCanvas 后台腿的应答），自发请求不再存在。
 
 /** AskUser **附件行**的可达性探针（askuser-attach-replyrender 批 2026-10-30；
  *  与上方 `probeCanvasFile` 比较页探针**分治**——那个的开 Canvas 副作用恰是
@@ -3637,15 +3623,36 @@ export function renderAskUser(items, askSessionId, agentName, requestId, source,
     viewBtn.textContent = t('askUser.viewCompare');
     viewBtn.onclick = () => openAskCanvas(tabId, canvasPath);
     bubble.appendChild(viewBtn);
-    probeCanvasFile(canvasPath).then(ok => {
+    // canvas-tab-no-auto 批（2026-12-01 作者令「只有人主动操作才切换」）：
+    // 自动打开腿退役。改前 probeCanvasFile 自发 pop.readFile，成功后再自动
+    // openAskCanvas——两条 pop.readFile 的应答都经 explorer 全局腿建签+激活
+    // +开面板（「卡一渲染就自动跳 Canvas 标签页」的根因，与 3262 注的附件行
+    // 探针同病）。改后唯一 WS 腿 = openAskCanvas 后台版（canvas.js
+    // backgroundOpen：占位签后台落地+未读标记，不激活不开面板）；本处只局部
+    // 订阅 fileContent 做 E8 判定——成功 = 显示「查看对比」按钮；失败/超时 =
+    // 撤按钮（loading 占位签由 canvas.js 认领腿「呈现失败收签」语义自收）。
+    // 人点按钮 = 显式激活（openAskCanvas 无 background 的既有腿）。
+    let settled = false;
+    const finishProbe = (ok) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(probeTimer);
+      unsubProbe();
       if (ok) {
         viewBtn.style.display = '';
-        openAskCanvas(tabId, canvasPath);
       } else {
         console.warn('[askUser] canvas file missing or unreadable:', canvasPath);
         viewBtn.remove();
       }
+    };
+    const unsubProbe = onMessage('fileContent', (msg) => {
+      if (msg.path !== canvasPath) return;
+      // success = no error AND real content/binary presence; empty text files
+      // legitimately arrive with content:"" so error is the reliable signal.
+      finishProbe(!msg.error && (typeof msg.content === 'string' || msg.size != null));
     });
+    const probeTimer = setTimeout(() => finishProbe(false), 4000);
+    openAskCanvas(tabId, canvasPath, { background: true });
   }
   // Use the sessionId from the askUser message, not the currently active session
   const targetSid = askSessionId || activeView.sessionId;
@@ -4003,8 +4010,13 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
   // 「危险类型」只在卡首横幅出现一次：档位（横幅底色+文案）；危险/严重档的横幅文案
   // 带 {detail}=人话标签，注意档（warning）的文案不带 ⇒ 标签只在 >=2 档被横幅承载，
   // 其余档由判定出处行给出一次（作者令：同一事实卡内只出现一次）。
-  const riskLabel = (detailInfo.reason && detailInfo.reason.label)
-    || (detailInfo.reason && detailInfo.reason.levelLabel) || '';
+  // 写类卡（cu-write-card 批 · 样张）：横幅给**动词名**（reason.levelLabel「桌面键入
+  // （desktop_type）」）；规则标签「写类门控 · 逐条确认」留给卡内门控行（互斥分工）。
+  const writeFace = writeFaceOf(toolName);
+  const riskLabel = writeFace
+    ? ((detailInfo.reason && detailInfo.reason.levelLabel) || '')
+    : ((detailInfo.reason && detailInfo.reason.label)
+      || (detailInfo.reason && detailInfo.reason.levelLabel) || '');
   if (dangerConf) {
     bubble.classList.add(dangerConf.cls);
     const banner = document.createElement('div');
@@ -4076,9 +4088,13 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
   // originates from a user click on a rendered option.
 
   // Build the question text（命令正文已在三要素块里完整给出 ⇒ 问句只问「允许谁？」）
-  const questionText = t('chat.allowTool', { tool: toolName });
+  // 写类卡（cu-write-card 批 · 样张）：问句按动词派生「允许这次桌面键入吗？」，
+  // 允许键「允许执行」（写类是系统级动作，「允许」二字不足以说明批准的是什么）。
+  const questionText = writeFace
+    ? t('chat.allowToolWrite', { action: t('perm.detail.write.action.' + writeFace.actionKey) })
+    : t('chat.allowTool', { tool: toolName });
 
-  const allowLabel = t('chat.allow');
+  const allowLabel = writeFace ? t('chat.allowExecute') : t('chat.allow');
   const denyLabel = t('chat.deny');
   // 装饰性说明已删（作者令「去掉冗余说明」）：允许/拒绝只留动作本身。`summary` 只在
   // 卡上**没有任何事实块**（旧帧无 permDetail 且无可派生正文）时作为唯一信息回落 ——
@@ -4119,6 +4135,15 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     otherAttach: false
   }];
   const cardBox = showOptions(bubble, items, (answers) => {
+    // permcard 批（2026-12-01，#3619）：点击闸（终局兜底；正常路径 = 快照清扫已先行
+    // 把死卡锁掉）。请求已超时/撤回（权威集判定）⇒ 不发帧、不摘行：就地锁卡 + 明确
+    // 反馈——「点了没反应 / 行凭空消失」都是静默吞掉点击的缺陷族。
+    if (requestId && isAskCertainlyClosed(requestId)) {
+      closeAskUserCard(targetSid, requestId, t('askUser.timeoutClosed'));
+      window.__showToast?.(t('askUser.timeoutClosed'), 'error');
+      window.dispatchEvent(new CustomEvent('session-attention', { detail: { sessionId: targetSid, attention: false } }));
+      return;
+    }
     // approved only on Allow or the upgrade option (Other/custom text stays
     // non-approving, same as the pre-escalation semantics).
     const approved = answers[0] === allowLabel || (upgradeLabel !== null && answers[0] === upgradeLabel);
@@ -4147,6 +4172,14 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     row.remove();
     window.dispatchEvent(new CustomEvent('session-attention', { detail: { sessionId: targetSid, attention: false } }));
   }, t('chat.confirm'), () => {
+    // permcard 批（2026-12-01，#3619）：拒绝腿同一点击闸——超时/撤回的死卡点了拒绝
+    // 同样不发帧、不摘行，锁卡 + 明确反馈。
+    if (requestId && isAskCertainlyClosed(requestId)) {
+      closeAskUserCard(targetSid, requestId, t('askUser.timeoutClosed'));
+      window.__showToast?.(t('askUser.timeoutClosed'), 'error');
+      window.dispatchEvent(new CustomEvent('session-attention', { detail: { sessionId: targetSid, attention: false } }));
+      return;
+    }
     if (state.ws && state.ws.readyState === WebSocket.OPEN) {
       state.ws.send(JSON.stringify({ type: 'permissionAnswer', sessionId: targetSid, approved: false, ...(requestId && { requestId }) }));
     }
@@ -4242,113 +4275,13 @@ export function renderAttachmentPreview(target) {
   return withFocusKey(box instanceof HTMLElement ? box : null, () => renderAttachmentPreviewInner(target));
 }
 
-/** ── 附件面单源组件（ui-unification-20261103-askuser-attach）──────────────
- *  输入框附件条（renderAttachmentPreviewInner）与 AskUser 卡附件区
- *  （renderAskAttachments）**同一函数**产出附件面 —— 机械断言 a)「两处附件渲染
- *  共用同一组件/函数（grep 无第二份实现）」的本体：
- *   · 图片档 ⇒ `.att-thumb` 真缩略帧（同一 28px 几何档，桌面/手机层各自由 CSS
- *     接管尺寸）。字节源两档同构：`src` = data:/blob: 直显（输入框即时选中的
- *     本地 File）；`path` = 绝对路径（卡区）⇒ 同一 `hydrateMedia` 账本腿取字节
- *     —— 与灯箱共用一份字节，预览后再点开零重复抓取。
- *   · 其余/图无源 ⇒ `.att-file` chip（glyph + 色族块 `.fc-icon` + 文件名；图标
- *     语言 = fileIcon.js 色族单源）。
- *  attachment-thumb-unify 批（作者令 2026-11-05 12:57：「附件这里添加的图片文件等
- *  应该用我们输入框同款的小图标/缩略图」）：卡区媒体档改走本函数的图片档（此前
- *  走卡语言 220px 媒体卡 —— 竖图被放大成 220×476 的大卡，见批文档前后对照）。
- *  可点面（role/tabIndex/Enter·Space）与 ✕ 角标**两档同法**挂根元素 ⇒ 图片档与
- *  文件档的交互语义同源，不各写一套。
- *  @param {{name:string, src?:string, mime?:string, path?:string}} att
- *    src = data:/blob: 直显源；path = 绝对路径（卡区；src 缺省时走票腿）
- *  @param {{rm?:Element, className?:string, ariaLabel?:string,
- *           onClick?:Function}} opts
- *    rm        输入框条传入 ✕ 圆盘（卡区不传——只读面无删除语义）
- *    className 宿主差异类（卡区传 'ask-att-thumb'：卡区作用域样式在 css/chat.css，
- *              输入条逐像素形态不受影响） */
-function renderAttachmentFace(att, opts) {
-  const o = opts || {};
-  const nameText = String(att.name || '');
-  const src = String(att.src || '');
-  const pathText = String(att.path || '');
-  const isMedia = /^image\//.test(String(att.mime || '')) || itemTypeForFileName(nameText) === 'image';
-  const withClass = (cls) => cls + (o.className ? ' ' + o.className : '');
-  let root;
-  if (isMedia && (src || pathText)) {
-    root = document.createElement('div');
-    root.className = withClass('att-thumb-wrap');
-    const img = document.createElement('img');
-    img.className = 'att-thumb';
-    img.alt = nameText;
-    img.draggable = false;
-    const thumbRoot = root;
-    // A thumbnail that cannot be shown stays in the strip as a failed item; its retry control loads this
-    // one thumbnail again and touches nothing else.
-    const showThumbFailed = () => {
-      if (thumbRoot.classList.contains('is-failed')) return;
-      thumbRoot.classList.add('is-failed');
-      img.style.display = 'none';
-      const retry = document.createElement('button');
-      retry.type = 'button';
-      retry.className = 'att-thumb-retry';
-      retry.title = t('messages.retry');
-      retry.setAttribute('aria-label', t('messages.retry') + (nameText ? ' ' + nameText : ''));
-      const svgNs = 'http://www.w3.org/2000/svg';
-      const icon = document.createElementNS(svgNs, 'svg');
-      for (const [name, value] of Object.entries({
-        viewBox: '0 0 24 24', width: '14', height: '14', fill: 'none', stroke: 'currentColor',
-        'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true',
-      })) icon.setAttribute(name, value);
-      for (const d of ['M21 12a9 9 0 1 1-3-6.7', 'M21 3v6h-6']) {
-        const path = document.createElementNS(svgNs, 'path');
-        path.setAttribute('d', d);
-        icon.appendChild(path);
-      }
-      retry.appendChild(icon);
-      retry.addEventListener('click', (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        retry.remove();
-        thumbRoot.classList.remove('is-failed');
-        img.style.display = '';
-        if (src) {
-          img.removeAttribute('src');
-          img.src = src;
-        } else {
-          clearMediaFailure(img);
-          hydrateMedia(img, { path: pathText }, showThumbFailed);
-        }
-      });
-      thumbRoot.appendChild(retry);
-    };
-    if (src) {
-      img.src = src;
-      img.onerror = showThumbFailed;
-    } else {
-      // Ticket / ledger leg (popArtifacts.hydrateMedia); its terminal failure lands in the same failed item.
-      hydrateMedia(img, { path: pathText }, showThumbFailed);
-    }
-    root.appendChild(img);
-  } else {
-    root = document.createElement('div');
-    root.className = withClass('att-file');
-    const iconSpec = fileIconStyle(extOf(nameText));
-    root.title = nameText;
-    root.innerHTML = '<svg class="att-file-glyph" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>'
-      + '<span class="att-file-icon fc-icon ' + iconSpec.cls + '" aria-hidden="true">' + escapeHtml(iconSpec.label) + '</span>'
-      + '<span class="att-file-name">' + escapeHtml(nameText) + '</span>';
-  }
-  if (o.onClick) {
-    root.classList.add('is-clickable');
-    root.setAttribute('role', 'button');
-    root.tabIndex = 0;
-    if (o.ariaLabel) root.setAttribute('aria-label', o.ariaLabel);
-    root.addEventListener('click', /** @type {EventListener} */ (/** @type {any} */ (o.onClick)));
-    root.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); o.onClick(e); }
-    });
-  }
-  if (o.rm) root.appendChild(o.rm);
-  return root;
-}
+/** ── 附件面单源组件 ──────────────────────────────────────────────────────────
+ *  社交同标准批（2026-11-30，作者令「附件……跟主会话使用一个标准 最好是复用」）：
+ *  实现上收至 js/chat/attachmentFace.js（纯 DOM 叶子模块）—— 主会话附件条 /
+ *  AskUser 卡附件区 / 消息窗三面 composer 预发送条 **同一函数**产出附件面
+ *  （机械断言「多处附件渲染共用同一组件（grep 无第二份实现）」的本体随之跨面成立）。
+ *  本文件保留同名转发绑定，既有调用点（输入条附件条 / AskUser 卡）零改动。 */
+const renderAttachmentFace = attachmentFace;
 
 /** 附件条重建本体（重渲保焦包装见 renderAttachmentPreview）。
  *  target: optional { attPreviewEl, attachments } for non-primary windows.
@@ -4405,18 +4338,11 @@ function renderAttachmentPreviewInner(target) {
         remove);
       attPreview.appendChild(card);
     } else if (att.type === 'image' && att.preview && typeof att.preview === 'string' && att.preview.startsWith('data:')) {
-      const rm = document.createElement('div');
-      rm.className = 'att-remove';
-      // 修正②（作者 2026-09-19 04:22）：图形由文本字符 'x' 改为**几何对称 SVG ✕**
-      // ⇒ 形心 == 圆盘中心（旧形态偏心 1px/16px，见 input.css 的 `.att-remove` 段）。
-      rm.innerHTML = CLOSE_X_SVG;
-      rm.setAttribute('role', 'button');
-      rm.setAttribute('aria-label', t('common.remove'));
-      rm.title = t('common.remove');
-      rm.onclick = () => {
+      // ✕ 圆盘 = attachmentFace 单源（几何对称 SVG ✕；修正②语义同前）。
+      const rm = attachmentRemoveButton(() => {
         attachments.splice(idx, 1);
         renderAttachmentPreview(target);
-      };
+      });
       // 面本体 = 单源组件（图片档 ⇒ .att-thumb 真缩略帧 + ✕；卡区同函数同面）。
       attPreview.appendChild(renderAttachmentFace(
         { name: String(att.name || ''), src: att.preview, mime: att.mimeType || 'image/jpeg' },
@@ -4435,16 +4361,10 @@ function renderAttachmentPreviewInner(target) {
       //  · 文件名信息不丢：名字进 chip 的 title（指针悬停）与 aria-label（读屏），
       //    只褪出条面；✕ 删除角标与图片附件逐字同族。
       const nameText = String(att.name || '');
-      const rm = document.createElement('div');
-      rm.className = 'att-remove';
-      rm.innerHTML = CLOSE_X_SVG;   // 修正②：几何对称 ✕（同图片附件键）
-      rm.setAttribute('role', 'button');
-      rm.setAttribute('aria-label', t('common.remove'));
-      rm.title = t('common.remove');
-      rm.onclick = () => {
+      const rm = attachmentRemoveButton(() => {
         attachments.splice(idx, 1);
         renderAttachmentPreview(target);
-      };
+      });
       const wrap = renderAttachmentFace({ name: nameText }, { rm });
       attPreview.appendChild(wrap);
     }

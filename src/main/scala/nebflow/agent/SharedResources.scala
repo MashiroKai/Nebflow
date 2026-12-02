@@ -122,6 +122,13 @@ case class SharedResources(
   interactionHubRef: Ref[IO, Option[ActorRef[InteractionHubCommand]]] =
     Ref.unsafe[IO, Option[ActorRef[InteractionHubCommand]]](None),
   /**
+   * fix3618 根会话确定性清除面（缺省 None = 未接线 ⇒ 既有测试构造零改动）：
+   * 见 [[AgentRuntimePort.pendingAskClear]]。GatewayMain 装配期 set（pendingAskLedger
+   * + askTodoBridge 就位后、listen 前）——AskHostReplyTool 经端口读取。
+   */
+  pendingAskClearRef: Ref[IO, Option[String => IO[Option[String]]]] =
+    Ref.unsafe[IO, Option[String => IO[Option[String]]]](None),
+  /**
    * 冻结调度（freeze-schedule，#337 黑名单语义）：全局冻结时间表（配置段=冻结
    * 时间/非工作时间，D5 一期全局粒度）。GatewayMain 启动时从 nebflow.json
    * workSchedule 节（JSON 键名保留，语义=冻结时段）fail-safe 加载覆写；
@@ -153,6 +160,15 @@ case class SharedResources(
    */
   toolResultTtlRef: Ref[IO, nebflow.core.compact.ToolResultTtlConfig] =
     Ref.unsafe[IO, nebflow.core.compact.ToolResultTtlConfig](nebflow.core.compact.ToolResultTtlConfig()),
+  /**
+   * 缓存治理配置（cache-keepwarm 批 2026-11-28）：`stand.json → cacheGovernance`
+   * fail-safe 装载（GatewayMain 注入；缺省 = 保温 shadow + 冷压关闭 ⇒ 零真实请求）。
+   * Ref 化的理由与 toolResultTtlRef 同：**配置面热更键必须有内存权威值**，否则
+   * 任意 provider 类保存会用陈旧快照回滚本节（ConfigService §updateConfig 注释）。
+   * 带默认值 ⇒ 既有测试的 SharedResources 构造零改动。
+   */
+  cacheGovernanceRef: Ref[IO, nebflow.llm.CacheGovernanceConfig] =
+    Ref.unsafe[IO, nebflow.llm.CacheGovernanceConfig](nebflow.llm.CacheGovernanceConfig.default),
   /**
    * Bash 卡死防护阈值（#391）：GatewayMain 从 nebflow.json 顶层键 fail-safe
    * 读取（bashAutoBackgroundMs/bashBackgroundHardTimeoutMs/bashStuckWindowSec），
@@ -307,6 +323,9 @@ case class SharedResources(
       }
 
   override def externalThinkingConfig: IO[ThinkingConfig] = thinkingConfigRef.get
+
+  /** fix3618 清除面（端口成员实现——读装配期注入的 [[pendingAskClearRef]]）。 */
+  override def pendingAskClear: IO[Option[String => IO[Option[String]]]] = pendingAskClearRef.get
 
   override def isProtectedExecution(sessionId: String): Boolean = protectedExecutions.contains(sessionId)
 
@@ -496,13 +515,20 @@ case class SharedResources(
    * 链源 = `getCandidatesForAgentUnfiltered(agentDef.model)`（与请求路径同一解析函数，
    * 零新选择路径）；配置源 = `providerRegistry.currentConfig`（同一份热读 configRef）。
    */
-  private[agent] def assignFallbackChain(actorId: String, agentDef: AgentDef, p: NodeRunner.SpawnParams): IO[nebflow.llm.ModelDecision.Decision] =
+  private[agent] def assignFallbackChain(
+    actorId: String,
+    agentDef: AgentDef,
+    p: NodeRunner.SpawnParams
+  ): IO[nebflow.llm.ModelDecision.Decision] =
     val level = nebflow.llm.ModelDecision.ruleLevel(p.ruleKind, p.isFlowNode, p.isDispatcher)
     if p.ruleKind == AgentKind.Flow && level.isEmpty then
       org.slf4j.LoggerFactory.getLogger("nebflow.model.rules").warn(s"unclassified Flow spawn: agent=${agentDef.name}")
     val mode = nebflow.core.delegate.DelegateRegistry.rawModeOf(Some(actorId))
-    val context = nebflow.llm.ModelDecision.ruleContext(p.ruleKind, p.isFlowNode, p.isDispatcher, Some(actorId), mode)
-      .map { case (l, slot, call) => nebflow.llm.rules.ModelRuleDsl.Session(Some(l), slot, call, java.time.LocalDateTime.now()) }
+    val context = nebflow.llm.ModelDecision
+      .ruleContext(p.ruleKind, p.isFlowNode, p.isDispatcher, Some(actorId), mode)
+      .map { case (l, slot, call) =>
+        nebflow.llm.rules.ModelRuleDsl.Session(Some(l), slot, call, java.time.LocalDateTime.now())
+      }
     nebflow.llm.ModelDecision
       .spawnPin(providerRegistry, providerConcurrency, actorId, agentDef.name, agentDef.model, context)
 
@@ -686,6 +712,11 @@ case class SharedResources(
                             .find(request.sessionId)
                             .map(_.cwd)
                             .getOrElse(projectRoot.toString)
+                          // 项目绑定批（2026-11-29）：保护执行恢复腿同样复原落盘绑定
+                          // （绑定 = 工具路由门的授权；丢了它恢复后的会话立刻被旧门拒）。
+                          val recoveryBinding = nebflow.core.delegate.DelegateRegistry
+                            .find(request.sessionId)
+                            .flatMap(_.projectBinding)
                           val parentSessionId =
                             taskOpt.map(_.parentSessionId).filter(_.nonEmpty).getOrElse(record.ownerBinding)
                           val rootSessionId = taskOpt.flatMap(_.rootSessionId).getOrElse(parentSessionId)
@@ -700,6 +731,7 @@ case class SharedResources(
                               parentRef = parent,
                               wsSend = _ => IO.unit,
                               projectRoot = Some(cwd),
+                              projectBinding = recoveryBinding,
                               safetyMode = "confirm-edits",
                               rootSessionId = rootSessionId,
                               initialState = Some(initial),
@@ -831,60 +863,65 @@ case class SharedResources(
       // spawn 失败 ⇒ onError 回滚占坑（幂等 release，不泄漏）。
       decision <- if p.pinProvider then assignFallbackChain(p.sessionId, p.agentDef, p).map(Some(_)) else IO.pure(None)
       providerChainPin = decision.flatMap(_.pin)
-      ref <- {
+      ref <-
         def spawn(onTerminate: IO[Unit], ticketed: Boolean) =
           val create = if ticketed then system.spawnWithTicket[AgentCommand] else system.spawn[AgentCommand]
           create(
-        AgentActor(
-          agentDef = p.agentDef,
-          resources = this,
-          wsSend = p.wsSend,
-          depth = p.depth,
-          parentRef = p.parentRef,
-          sessionId = Some(p.sessionId),
-          sessionName = p.sessionNameOpt,
-          initialMessages = p.initialMessages,
-          readTracker = if p.withTracking then Some(readTracker) else None,
-          fileHistory = if p.withTracking then Some(fileHistory) else None,
-          contextWindow = p.contextWindowOverride.getOrElse(contextWindow),
-          rulesMd = p.rulesMd,
-          folderId = p.folderId,
-          gitBranch = p.gitBranch,
-          compactThresholdRatio = p.compactThresholdRatio,
-          projectRoot = p.projectRoot,
-          safetyMode = p.safetyMode,
-          rootSessionId = p.rootSessionId,
-          isFlowNode = p.isFlowNode,
-          expectsMail = p.expectsMail,
-          userFacingNode = p.userFacingNode,
-          flowNodeId = p.flowNodeId,
-          isDispatcher = p.isDispatcher,
-          ruleKind = p.ruleKind,
-          flowNodeRole = p.flowNodeRole,
-          projectName = p.projectName,
-          taskId = p.taskId,
-          flowNodeName = p.flowNodeName,
-          flowChainId = p.flowChainId,
-          sandboxEnabled = p.sandboxEnabled,
-          sandboxRoot = p.sandboxRoot,
-          sessionCwd = p.sessionCwd,
-          projectSession = p.projectSession,
-          sessionDevice = p.sessionDevice,
-          sessionDeviceWorkspace = p.sessionDeviceWorkspace,
-          providerChainPin = providerChainPin,
-          initialState = p.initialState,
-          continueOnSpawn = p.continueOnSpawn
-        ),
-        actorName,
-        None,
-        onTerminate
-      )
+            AgentActor(
+              agentDef = p.agentDef,
+              resources = this,
+              wsSend = p.wsSend,
+              depth = p.depth,
+              parentRef = p.parentRef,
+              sessionId = Some(p.sessionId),
+              sessionName = p.sessionNameOpt,
+              initialMessages = p.initialMessages,
+              readTracker = if p.withTracking then Some(readTracker) else None,
+              fileHistory = if p.withTracking then Some(fileHistory) else None,
+              contextWindow = p.contextWindowOverride.getOrElse(contextWindow),
+              rulesMd = p.rulesMd,
+              folderId = p.folderId,
+              gitBranch = p.gitBranch,
+              compactThresholdRatio = p.compactThresholdRatio,
+              projectRoot = p.projectRoot,
+              safetyMode = p.safetyMode,
+              rootSessionId = p.rootSessionId,
+              isFlowNode = p.isFlowNode,
+              expectsMail = p.expectsMail,
+              userFacingNode = p.userFacingNode,
+              flowNodeId = p.flowNodeId,
+              isDispatcher = p.isDispatcher,
+              ruleKind = p.ruleKind,
+              flowNodeRole = p.flowNodeRole,
+              projectName = p.projectName,
+              taskId = p.taskId,
+              flowNodeName = p.flowNodeName,
+              flowChainId = p.flowChainId,
+              sandboxEnabled = p.sandboxEnabled,
+              sandboxRoot = p.sandboxRoot,
+              sessionCwd = p.sessionCwd,
+              projectSession = p.projectSession,
+              sessionDevice = p.sessionDevice,
+              sessionDeviceWorkspace = p.sessionDeviceWorkspace,
+              // 项目绑定（delegate 项目绑定 + S1 批）：随 spawn 透传到会话状态，工具面据此
+              // 满足 fleet 门 + 定默认 cwd；None = 无绑定（行为不变）。
+              projectBinding = p.projectBinding,
+              providerChainPin = providerChainPin,
+              initialState = p.initialState,
+              continueOnSpawn = p.continueOnSpawn
+            ),
+            actorName,
+            None,
+            onTerminate
+          )
         decision.flatMap(_.ruleToken) match
           case None => spawn(IO.unit, false).onError { case _ => providerConcurrency.release(p.sessionId) }
           case Some(token) =>
             IO.uncancelable { poll =>
               providerConcurrency.reserveSpawn(token).flatMap { ticket =>
-                poll(beforeTicketedSpawn *> spawn(beforeTicketRelease *> providerConcurrency.releaseSpawn(ticket), true))
+                poll(
+                  beforeTicketedSpawn *> spawn(beforeTicketRelease *> providerConcurrency.releaseSpawn(ticket), true)
+                )
                   .flatMap(ref => providerConcurrency.promoteSpawn(ticket, ref).as(ref))
                   .guaranteeCase {
                     case cats.effect.kernel.Outcome.Succeeded(_) => IO.unit
@@ -892,7 +929,6 @@ case class SharedResources(
                   }
               }
             }
-      }
       _ <- sessionLiveness.register(p.sessionId, system.resolve[AgentCommand](ref.path.toString).map(_ eq ref))
     yield ref
 
@@ -977,7 +1013,8 @@ case class SharedResources(
     projectSession: Boolean = false,
     compactThresholdRatio: Option[Double] = None,
     sessionDevice: Option[String] = None,
-    sessionDeviceWorkspace: Option[String] = None
+    sessionDeviceWorkspace: Option[String] = None,
+    projectBinding: Option[nebflow.shared.project.ProjectBinding] = None
   ): Behavior[AgentCommand] =
     AgentActor(
       agentDef = agentDef,
@@ -1014,7 +1051,8 @@ case class SharedResources(
       projectSession = projectSession,
       compactThresholdRatio = compactThresholdRatio,
       sessionDevice = sessionDevice,
-      sessionDeviceWorkspace = sessionDeviceWorkspace
+      sessionDeviceWorkspace = sessionDeviceWorkspace,
+      projectBinding = projectBinding
     )
   end agentActorBehavior
 

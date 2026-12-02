@@ -3,9 +3,9 @@ package nebflow.cli
 import cats.effect.IO
 import munit.CatsEffectSuite
 import nebflow.core.hotrestart.InstallPointer
+import nebflow.shared.PathUtil
 
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
+import java.nio.file.{Files, StandardCopyOption}
 
 /**
  * 台账 #916 detached apply 面 spec：脚本渲染（事实注入齐全、两平台同构）、
@@ -57,9 +57,11 @@ class DetachedApplySpec extends CatsEffectSuite:
     mustContain.foreach(fragment => assert(s.contains(fragment), s"missing '$fragment' in bash script"))
     // 隔离实例误伤批 2026-11-04 §2：停/起两腿（含 rollback 腿）把端口**显式**交出去，
     // 不靠继承 env —— launcher 新法则里隔离根的继承端口不算显式，靠 env 会静默打错口。
+    // 修法⑦（12-02 E2E 实证）：根锚同理显式化 —— --home 也随腿显式交，隔离根的
+    // env STAND_HOME 继承不足以把继承口转正（GatewayConfig PortRefusal 实证）。
     for leg <- List("stop", "start") do
-      val frag = "\"$LAUNCHER\" " + leg + " --port \"$PORT\""
-      assert(s.contains(frag), s"missing explicit-port $leg leg: $frag")
+      val frag = "\"$LAUNCHER\" " + leg + " --home \"$DATA_ROOT\" --port \"$PORT\""
+      assert(s.contains(frag), s"missing explicit-home/port $leg leg: $frag")
     // 转义纪律：s-三引号串会处理转义——生成脚本必须拿到**字面**反斜杠序列
     // （printf 的 \n、tr 的 \t\r\n），不能被 Scala 提前变成真实控制字符。
     assert(s.contains("printf '%s apply: %s\\n'"), "printf format must carry a literal backslash-n")
@@ -161,7 +163,8 @@ class DetachedApplySpec extends CatsEffectSuite:
       // forcePosix = Some(false) 强制 Windows 分支：本批新增（存量红清欠批 2026-10-30）——
       // 原调用未注力 ⇒ 宿主 OS（macOS CI/开发机）走上 launchd 腿，fakeRun 的 "ok"
       // 无数字段 ⇒ "cannot resolve uid" 红；两臂均须宿主无关（posix 臂已用 Some(true) 先例）。
-      r <- DetachedApply.register(p, fakeRun, forcePosix = Some(false))
+      // psParse 注 None-恒过：本用例测注册命令序列，不拉真 powershell（解析闸另有专测）。
+      r <- DetachedApply.register(p, fakeRun, forcePosix = Some(false), psParse = _ => IO.pure(None))
       _ = assert(r.isRight, s"registration expected to succeed, got $r")
       xml <- IO.blocking(
         new String(os.read.bytes(p.dataRoot / "apply" / s"${p.winTask}.xml"), java.nio.charset.StandardCharsets.UTF_16)
@@ -179,6 +182,122 @@ class DetachedApplySpec extends CatsEffectSuite:
     end for
   }
 
+  // ── 编码契约＋解析闸（apply 通道编码事故批 2026-12-02）───────────────────
+
+  test("ps1 template is pure ASCII (PS 5.1 ANSI-read contract; em-dash 事故根因面)") {
+    // 12-02 01:10 事故：模板带中文注释 + 无 BOM ⇒ PS 5.1 按 ANSI(GBK) 读 ⇒ 语法错
+    // ⇒ 任务 exit 1 零动作。渲染面契约 = 纯 ASCII（含 em-dash 一并禁绝——12-01
+    // 日志里 `鈥?` 乱码即 em-dash 落 GBK 日志的实锤）。
+    val restart = DetachedApply.renderPowerShell(planIn(sandbox()))
+    val update = DetachedApply.renderPowerShell(planIn(sandbox(), DetachedApply.Kind.Update))
+    List(restart, update).foreach { s =>
+      assert(DetachedApply.isPureAscii(s), s"ps1 render must be pure ASCII; offenders: ${nonAsciiSamples(s)}")
+    }
+  }
+
+  test("ps1Bytes: ASCII stays BOM-free; non-ASCII gains UTF-8 BOM on Windows only") {
+    val ascii = "Line1\r\nLine2"
+    val cjk = "中文注释 # 注解"
+    // ASCII：任何平台都无 BOM
+    assertEquals(DetachedApply.ps1Bytes(ascii, isWindows = true).take(3).toList, "Lin".getBytes.toList)
+    // 非 ASCII + Windows ⇒ 必带 UTF-8 BOM（EF BB BF）+ 内容 UTF-8
+    val bommed = DetachedApply.ps1Bytes(cjk, isWindows = true)
+    assertEquals(bommed.take(3).toList, List(0xEF.toByte, 0xBB.toByte, 0xBF.toByte))
+    assertEquals(
+      new String(bommed.drop(3), java.nio.charset.StandardCharsets.UTF_8),
+      cjk,
+      "BOM 之后必须是原样 UTF-8 内容"
+    )
+    // 非 Windows（bash 面）不加 BOM
+    assertEquals(
+      DetachedApply.ps1Bytes(cjk, isWindows = false).toSeq,
+      cjk.getBytes(java.nio.charset.StandardCharsets.UTF_8).toSeq
+    )
+  }
+
+  test("parse gate: errors>0 ⇒ zero schtasks calls, FATAL log line, failed state, Left cause") {
+    val p = planIn(sandbox())
+    val cmds = scala.collection.mutable.ListBuffer.empty[List[String]]
+    val fakeRun: DetachedApply.Run = c => IO { cmds += c; Right("ok") }
+    val fakeParse: os.Path => IO[Option[String]] = _ => IO.pure(Some("line 71: unexpected token"))
+    for
+      r <- DetachedApply.register(p, fakeRun, forcePosix = Some(false), psParse = fakeParse)
+      _ = assert(r.isLeft, s"parse errors must refuse registration, got $r")
+      _ = assert(r.left.exists(_.contains("parse gate")), s"cause must name the gate: $r")
+      _ = assert(cmds.isEmpty, s"schtasks must never be called on a failed gate, got $cmds")
+      logTxt <- IO.blocking(os.read(DetachedApply.logPath(p.dataRoot)))
+      _ = assert(logTxt.contains("FATAL"), "FATAL line must land in the apply log")
+      _ = assert(logTxt.contains("parse gate"), "FATAL line must carry the cause")
+      state <- IO.blocking(os.read(DetachedApply.statePath(p.dataRoot)))
+      _ = assert(state.contains("\"phase\":\"failed\""), "terminal failed phase recorded")
+      _ = assert(state.contains("parse gate"), "state cause carries the gate failure")
+    yield ()
+    end for
+  }
+
+  test("parse gate: clean pass ⇒ create+run issued (registration flow unchanged)") {
+    val p = planIn(sandbox())
+    val cmds = scala.collection.mutable.ListBuffer.empty[List[String]]
+    val fakeRun: DetachedApply.Run = c => IO { cmds += c; Right("ok") }
+    for
+      r <- DetachedApply.register(p, fakeRun, forcePosix = Some(false), psParse = _ => IO.pure(None))
+      _ = assert(r.isRight, s"clean parse must register, got $r")
+      _ = assert(cmds.count(_.headOption.contains("schtasks")) == 2, s"create+run expected, got $cmds")
+      state <- IO.blocking(os.read(DetachedApply.statePath(p.dataRoot)))
+      _ = assert(state.contains("\"phase\":\"registered\""), "registered phase recorded")
+    yield ()
+    end for
+  }
+
+  test("restart legs pin --home/--port explicitly; task XML runs HighestAvailable (修法⑥⑦)") {
+    // E2E 实证（12-02 10:02）：ps1 只靠 env STAND_HOME/STAND_GATEWAY_PORT 传锚，
+    // 但隔离根拒绝把继承的 env 口当显式（GatewayConfig PortRefusal 文案）⇒ start 腿
+    // 在隔离根必拒；管理员档引擎提权 ⇒ 默认 LeastPrivilege 任务的 Stop-Process
+    // 必遭拒绝访问，兜底腿形同虚设。契约：launcher 调用显式带 --home（及 start 面
+    // --port）；任务 XML 钉 RunLevel HighestAvailable（非管理员账户 = 普通令牌）。
+    val p = planIn(sandbox())
+    val fakeRun: DetachedApply.Run = _ => IO.pure(Right("ok"))
+    for
+      r <- DetachedApply.register(p, fakeRun, forcePosix = Some(false), psParse = _ => IO.pure(None))
+      _ = assert(r.isRight, s"register must succeed, got $r")
+      ps1 = os.read(p.dataRoot / "apply" / DetachedApply.ScriptNamePs1)
+      _ = assert(ps1.contains("stop --home $DataRoot"), "stop leg must pin --home explicitly")
+      _ = assert(ps1.contains("start --home $DataRoot --port $Port"), "start leg must pin --home/--port explicitly")
+      // XML 落盘是 UTF-16LE+BOM（schtasks 解析契约）；os.read 按 UTF-8 解必乱码——按 LE 解
+      xml = new String(os.read.bytes(p.dataRoot / "apply" / s"${p.winTask}.xml"), java.nio.charset.StandardCharsets.UTF_16LE)
+      _ = assert(xml.contains("<RunLevel>HighestAvailable</RunLevel>"), "task XML must run HighestAvailable")
+    yield ()
+    end for
+  }
+
+  test("livePsParse real leg (Windows): rendered ps1 parses clean; a broken ps1 reports its line".tag(
+      munit.Tag("windows-real")
+    )
+  ) {
+    // Windows 实机腿（只读 ParseFile）；非 Windows 无 PS 5.1 ⇒ assume 如实 SKIP，不假绿。
+    assume(
+      sys.props.getOrElse("os.name", "").toLowerCase.contains("win"),
+      "requires a real PowerShell 5.1 Parser::ParseFile face"
+    )
+    val good = sandbox() / "apply" / "good.ps1"
+    os.makeDir.all(good / os.up)
+    os.write.over(good, DetachedApply.renderPowerShell(planIn(sandbox())))
+    val bad = sandbox() / "apply" / "bad.ps1"
+    os.makeDir.all(bad / os.up)
+    os.write.over(bad, "# broken\nfunction Nope {\n  Write-Output 'unclosed'\n")
+    for
+      goodVerdict <- DetachedApply.livePsParse(good)
+      _ = assertEquals(goodVerdict, None, "rendered ps1 must parse clean on PS 5.1")
+      badVerdict <- DetachedApply.livePsParse(bad)
+      _ = assert(badVerdict.nonEmpty, "a syntactically broken ps1 must be reported")
+      _ = assert(badVerdict.exists(_.contains("line")), s"report should name a line: $badVerdict")
+    yield ()
+    end for
+  }
+
+  private def nonAsciiSamples(s: String): String =
+    s.linesIterator.filterNot(DetachedApply.isPureAscii).take(5).mkString(" | ")
+
   test("state json renderer escapes cause quotes") {
     val s = DetachedApply.renderStateJson("update", "failed", 6138, Some("v1"), Some("boom \"quoted\""), "t")
     assert(s.contains("\"cause\":\"boom \\\"quoted\\\"\""))
@@ -191,8 +310,9 @@ class DetachedApplySpec extends CatsEffectSuite:
     val cmds = scala.collection.mutable.ListBuffer.empty[List[String]]
     val fakeRun: DetachedApply.Run = c => IO { cmds += c; Right("ok") }
     for
-      // 同 windows-task-xml 用例：forcePosix = Some(false) 强制 Windows 分支（宿主无关）。
-      r <- DetachedApply.register(p, fakeRun, forcePosix = Some(false))
+      // 同 windows-task-xml 用例：forcePosix = Some(false) 强制 Windows 分支（宿主无关）；
+      // psParse 注 None-恒过（解析闸另有专测）。
+      r <- DetachedApply.register(p, fakeRun, forcePosix = Some(false), psParse = _ => IO.pure(None))
       _ = assert(r.isRight, s"registration expected to succeed, got $r")
       _ = assert(
         cmds.exists(c => c.headOption.contains("schtasks") && c.contains("/Create")),
@@ -397,7 +517,7 @@ class DetachedApplySpec extends CatsEffectSuite:
   // ── launcher 解析 ────────────────────────────────────────────────────────
 
   test("resolveLauncher honours the STAND_LAUNCHER override before platform defaults") {
-    val got = DetachedApply.resolveLauncher(Map("STAND_LAUNCHER" -> "/opt/x/stand"), "/home/u", isWindows = false)
+    val got = nebflow.core.RestartHelper.resolveLauncher(Map("STAND_LAUNCHER" -> "/opt/x/stand"), "/home/u", isWindows = false)
     assertEquals(got, Some("/opt/x/stand"))
   }
 
@@ -409,7 +529,7 @@ class DetachedApplySpec extends CatsEffectSuite:
     val bin = root / "custom-install-dir"
     os.makeDir.all(bin)
     os.write.over(bin / "stand", "#!/bin/sh\n") // posix launcher 名 = 品牌 lowerName
-    val got = DetachedApply.resolveLauncher(
+    val got = nebflow.core.RestartHelper.resolveLauncher(
       Map("INSTALL_DIR" -> bin.toString),
       "/home/u",
       isWindows = false
@@ -419,12 +539,12 @@ class DetachedApplySpec extends CatsEffectSuite:
     // 负控：INSTALL_DIR 指向没有 launcher 的目录 ⇒ 不静默接受，继续落到平台缺省判定
     val empty = root / "no-launcher-here"
     os.makeDir.all(empty)
-    val fallback = DetachedApply.resolveLauncher(Map("INSTALL_DIR" -> empty.toString), "/home/u", isWindows = false)
+    val fallback = nebflow.core.RestartHelper.resolveLauncher(Map("INSTALL_DIR" -> empty.toString), "/home/u", isWindows = false)
     assert(!fallback.exists(_.startsWith(empty.toString)), s"空目录不得被当成安装根：$fallback")
 
     // STAND_LAUNCHER 仍然最优先（既有契约不被这条补丁改动）
     assertEquals(
-      DetachedApply.resolveLauncher(
+      nebflow.core.RestartHelper.resolveLauncher(
         Map("STAND_LAUNCHER" -> "/opt/x/stand", "INSTALL_DIR" -> bin.toString),
         "/home/u",
         isWindows = false
@@ -448,6 +568,179 @@ class DetachedApplySpec extends CatsEffectSuite:
       targetVersion = Some("2026.10.27-beta.1")
     )
     assertEquals(plan.layout, DetachedApply.Layout.Pointer)
+  }
+
+  // ── C1 子进程输出解码 + rc 权威（GBK 控制台批 2026-12-01 · #3606 阶段二）──
+
+  private val isWin: Boolean = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+
+  test("decodeChildOutput: GBK console bytes (schtasks 中文文案) decode correctly") {
+    // #3605 事故缺陷一：中文 Windows 的 schtasks 控制台输出是 GBK 字节，旧实现
+    // 按 UTF-8 严格解码抛 MalformedInputException，把 rc=0 的成功误判成注册失败。
+    val text = "成功: 计划任务 \"StandApplyRestart\" 已创建。"
+    val gbk = text.getBytes("GBK")
+    // 前置：这批字节不是合法严格 UTF-8（否则用例测不到 fall-through 腿）
+    assert(!java.util.Arrays.equals(gbk, text.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+    assertEquals(nebflow.shared.ChildProcOutput.decodeChildOutput(gbk), text)
+  }
+
+  test("decodeChildOutput: REAL captured schtasks console bytes (chcp 936) decode via the GBK leg") {
+    // 实机捕获 evidence/schtasks-raw.bin（2026-12-01，chcp=936）前 64 字节；
+    // PowerShell 严格 UTF-8 解码实证抛异常（evidence/strict-utf8-throw.out.txt）。
+    val hex =
+      "0d0acec4bcfebcd03a205c0d0ad6f7bb" +
+        "fac3fb3a202020202020204445534b54" +
+        "4f502d535045335544410d0ac8cecef1" +
+        "c3fb3a202020202020205c5374616e64"
+    val bytes = hex.grouped(2).map(Integer.parseInt(_, 16).toByte).toArray
+    assertEquals(bytes.length, 64)
+    assertEquals(
+      nebflow.shared.ChildProcOutput.decodeChildOutput(bytes),
+      "\r\n文件夹: \\\r\n主机名:       DESKTOP-SPE3UDA\r\n任务名:       \\Stand"
+    )
+  }
+
+  test("decodeChildOutput: strict UTF-8 round-trips byte-exact; empty ⇒ empty; garbage never throws") {
+    val text = "stand update ok — 中文版本 2026.12.01"
+    assertEquals(nebflow.shared.ChildProcOutput.decodeChildOutput(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)), text)
+    assertEquals(nebflow.shared.ChildProcOutput.decodeChildOutput(Array.emptyByteArray), "")
+    // 永不抛（ISO-8859-1 兜底腿）：任意非法字节序列都有答案
+    val _ = nebflow.shared.ChildProcOutput.decodeChildOutput(Array[Byte](0xFF.toByte, 0x81.toByte))
+  }
+
+  test("liveRun: exit code is the sole authority — rc=0 with noisy output ⇒ Right") {
+    val cmd = if isWin then List("cmd", "/c", "echo ok") else List("sh", "-c", "echo ok")
+    for
+      r <- DetachedApply.liveRun(cmd)
+      _ = r match
+        case Right(out) => assert(out.contains("ok"), out)
+        case Left(e)    => fail(s"rc=0 must be Right, got: $e")
+    yield ()
+  }
+
+  test("liveRun: rc≠0 ⇒ Left carrying the exit code AND the raw output fragment") {
+    val cmd = if isWin then List("cmd", "/c", "echo boom & exit /b 1") else List("sh", "-c", "echo boom; exit 1")
+    for
+      r <- DetachedApply.liveRun(cmd)
+      _ = r match
+        case Left(e) =>
+          assert(e.contains("rc=1"), s"error text must carry the exit code: $e")
+          assert(e.contains("boom"), s"error text must carry the raw output fragment: $e")
+        case Right(out) => fail(s"rc=1 must be Left, got: $out")
+    yield ()
+  }
+
+  // ── C3 回滚版本门（#3605 事故缺陷三）+ 归属删任务（残留任务批）─────────
+
+  test("ps1: rollback version rides the plan and gates BOTH legs (start=Target, rollback=Rollback)") {
+    val p = planIn(sandbox(), DetachedApply.Kind.Update)
+      .copy(targetVersion = Some("2026.10.27-beta.1"), rollbackVersion = Some("2026.10.26-beta.1"))
+    val s = DetachedApply.renderPowerShell(p)
+    assert(s.contains("$RollbackVersion = '2026.10.26-beta.1'"), "rollback version literal must be injected")
+    assert(
+      s.contains("WaitHealth $HealthDeadlineSec 'rollback leg' $RollbackVersion"),
+      "rollback leg health gate must assert the ROLLBACK version"
+    )
+    assert(
+      s.contains("WaitHealth $HealthDeadlineSec 'start leg' $TargetVersion"),
+      "start leg health gate must assert the TARGET version"
+    )
+    assert(s.contains("rollback version gate:"), "the gate line must name which version it asserted")
+  }
+
+  test("ps1: no rollback version ⇒ status-only gate (never fabricates a version)") {
+    val p = planIn(sandbox(), DetachedApply.Kind.Update)
+    val s = DetachedApply.renderPowerShell(p)
+    assert(s.contains("$RollbackVersion = $null"), "absence must render an explicit null")
+    assert(s.contains("'status-only'"), "health gate degrades to status-only, never invents a version")
+  }
+
+  test("bash mirrors the rollback version gate (expect-version arg on health_ok/wait_health)") {
+    val p = planIn(sandbox(), DetachedApply.Kind.Update).copy(rollbackVersion = Some("2026.10.26-beta.1"))
+    val s = DetachedApply.renderBash(p)
+    assert(s.contains("ROLLBACK_VERSION='2026.10.26-beta.1'"))
+    assert(s.contains("\"$LAUNCHER\" start --port \"$PORT\""), "bash mirror: explicit-port start leg")
+    assert(s.contains("wait_health \"$HEALTH_DEADLINE\" \"rollback leg\" \"$ROLLBACK_VERSION\""))
+    assert(s.contains("wait_health \"$HEALTH_DEADLINE\" \"start leg\" \"$TARGET_VERSION\""))
+    assert(s.contains("if health_ok \"$3\""), "health gate reads the expect-version argument")
+  }
+
+  test("ps1: update failure paths delete ONLY an owned task (path-guard before /Delete)") {
+    val p = planIn(sandbox(), DetachedApply.Kind.Update)
+    val s = DetachedApply.renderPowerShell(p)
+    assert(s.contains("function Remove-TaskIfOurs"), "owned-guard cleanup function must exist")
+    assert(s.contains("Join-Path $ApplyDir 'apply-restart.ps1'"), "ownership = Exec path of THIS apply script")
+    assert(s.contains("$xml.Contains($ownPath)"), "query result must match the owner path before deleting")
+    assert(s.contains("schtasks /Query /TN $TaskName /XML"), "ownership proof comes from the /XML query")
+    // 两条 update 失败腿先清自己的任务再退出（残留任务批 2026-12-01）
+    assert(s.contains("Remove-TaskIfOurs; exit 3"), "stop-leg failure path must clean the owned task")
+    assert(s.contains("Remove-TaskIfOurs; exit 4"), "health-gate failure path must clean the owned task")
+    // restart 腿仍是无条件删（本 apply 的任务本来就是自己注册的，语义不变）
+    assert(s.contains("schtasks /Delete /F /TN"))
+  }
+
+  test("registration refuses an unsafe rollback version literal (zero OS commands)") {
+    val p = planIn(sandbox(), DetachedApply.Kind.Update).copy(rollbackVersion = Some("bad'; rm -rf ~"))
+    val cmds = scala.collection.mutable.ListBuffer.empty[List[String]]
+    for
+      r <- DetachedApply.register(p, c => IO { cmds += c; Right("ok") })
+      _ = assert(r.isLeft, "unsafe rollback version must be refused")
+      _ = assert(r.swap.toOption.getOrElse("").contains("invalid rollback version literal"), r)
+      _ = assert(cmds.isEmpty, "no OS command may run for an unsafe plan")
+    yield ()
+  }
+
+  test("twoPhaseLocal: health version snapshot rides the registered plan as rollbackVersion") {
+    // defaultPlan 经 sys.env 解析 launcher（不可注入）⇒ 装配臂只在已装 launcher
+    // 的宿主上跑；宿主无关的契约由上面渲染/注册面用例覆盖。
+    val launcherOpt = nebflow.core.RestartHelper.resolveLauncher(sys.env, sys.props.getOrElse("user.home", ""), isWin)
+    assume(launcherOpt.isDefined, "no launcher resolvable in sys.env — assembly arm not runnable on this host")
+    val root = sandbox()
+    val bin = root / "bin"
+    os.makeDir.all(bin)
+    val jar = root / "stand-assembly-2026.12.01-beta.1.jar"
+    os.write.over(jar, "JARBYTES-TPL")
+    var captured: Option[DetachedApply.Plan] = None
+    val original = PathUtil.dataRoot
+    val io = for
+      _ <- IO {
+        PathUtil.setDataRoot(root / "data")
+        // 引擎在跑的形状：台账记着自己（活 pid）——快路径，零端口探测
+        os.write.over(
+          root / "data" / ".pid",
+          s"${java.lang.ProcessHandle.current().pid()}\n",
+          createFolders = true
+        )
+        // stand.json 端口 61899：connectProbeAccepted 落在沙箱口，绝不碰 6138
+        os.write.over(root / "data" / "stand.json", """{"port":61899}""", createFolders = true)
+      }
+      staged = UpdateStage.Staged(
+        version = "2026.12.01-beta.1",
+        sha256 = "abc123",
+        jarName = "stand-assembly-2026.12.01-beta.1.jar",
+        stagedPath = (bin / "stand-assembly-2026.12.01-beta.1.jar").toString,
+        layout = DetachedApply.Layout.WinsortFlat,
+        idempotentHit = false
+      )
+      outcome <- UpdateCommand.UpdateRun.twoPhaseLocal(
+        jar,
+        stageOnly = false,
+        resolveL = () => Some((bin / "stand.cmd").toString), // 沙箱安装根（无 current-version ⇒ winsort ⇒ promote 无写面）
+        doStage = (_, _, _) => IO.pure(Right(staged)),
+        doRegister = p => IO { captured = Some(p); Right("registered") },
+        fetchHealthVersion = IO.pure(Some("2026.10.26-beta.1"))
+      )
+      _ = assert(captured.isDefined, "doRegister was never called — engineRunning arm did not fire")
+      plan = captured.get
+      _ = assertEquals(plan.rollbackVersion, Some("2026.10.26-beta.1"))
+      _ = assertEquals(plan.port, 61899)
+      _ = assertEquals(plan.targetVersion, Some("2026.12.01-beta.1"))
+      _ = outcome match
+        case CliResult.Text(lines) => assert(lines.mkString("\n").contains("detached apply registered"), lines)
+        case CliResult.Error(msg, _) => fail(s"expected success face, got error: $msg")
+        case other => fail(s"unexpected CliResult: $other")
+    yield ()
+    io.guarantee(IO { PathUtil.setDataRoot(original) })
   }
 
 end DetachedApplySpec

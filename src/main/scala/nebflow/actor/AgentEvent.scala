@@ -153,7 +153,25 @@ object LoopDetectedError:
 sealed trait AgentEvent
 
 object AgentEvent:
-  case class Completed(sessionId: String, messages: List[Message] = Nil) extends AgentEvent
+
+  /**
+   * 会话回合终态信号（turn 边界单点：[[nebflow.agent.AgentFinishTurn]] 的
+   * returnToIdle 唯一发信点 / protected 执行路径 / 监督者债重放）。
+   *
+   * @param turnFinal #3372 二次返修（2026-11-29，completion-turn-boundary 批）：
+   *   **生产者显式携带的本轮终稿**——发出本事件的那个回合自己追加的最终
+   *   Assistant 消息（finishTurn 以 `messages :+ Assistant` 收尾，终稿在生产者
+   *   手里，不经任何消息序列反推）。消费端（监督者空烧判据 / 终文提取）以此
+   *   为权威输出边界：**不按 role/source 字符串切分轮次**（2026-11-29 返修令）。
+   *   None = 旧发送方（升级前落盘的债重放 / cap 强制终判的 transcript 重载件）
+   *   ——消费端回落「载荷尾部即本轮产出」的保守读法，绝不向前回扫取旧终稿。
+   *   缺省 None ⇒ 全部既有构造点逐字节零改动。
+   */
+  case class Completed(
+    sessionId: String,
+    messages: List[Message] = Nil,
+    turnFinal: Option[Message] = None
+  ) extends AgentEvent
   case class Failed(sessionId: String, error: AgentError) extends AgentEvent
 
   /**

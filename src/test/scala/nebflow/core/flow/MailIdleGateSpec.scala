@@ -3,8 +3,7 @@ package nebflow.core.flow
 import cats.effect.unsafe.implicits.global
 import io.circe.{Json, JsonObject}
 import munit.FunSuite
-import nebflow.actor.ActorRef
-import nebflow.actor.{AgentCommand, AgentKind, AgentRecord, AgentStatus}
+import nebflow.actor.{ActorRef, AgentCommand, AgentKind, AgentRecord, AgentStatus}
 import nebflow.core.flow.RunningFlowRegistry.RunningFlow
 
 /**

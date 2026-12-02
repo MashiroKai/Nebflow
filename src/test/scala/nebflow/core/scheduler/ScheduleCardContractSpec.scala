@@ -1,11 +1,10 @@
 package nebflow.core.scheduler
 
 import munit.FunSuite
+import nebflow.actor.InjectionAttribution
 
 import scala.io.Source
 import scala.util.matching.Regex
-
-import nebflow.actor.InjectionAttribution
 
 /**
  * schedcard 批（2026-10-29，作者令「定时任务卡片防退化 + stand 配色」）——

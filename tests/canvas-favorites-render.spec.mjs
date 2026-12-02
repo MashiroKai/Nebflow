@@ -207,10 +207,20 @@ async function mobileCase(browser, failures) {
   check('mobile: 500 不置灰（非 404/410 不判失效）', (await s.page.locator(HUB + ' .cfp-row[data-fav-path="/w/flaky.md"]').getAttribute('class')).indexOf('is-invalid') < 0);
   for (const [name, width, height] of [['mobile', 390, 844], ['tablet', 768, 1024], ['desktop', 1280, 800]]) {
     await s.page.setViewportSize({ width, height });
-    const back = s.page.locator('#canvas-fav-page .cfp-back');
+    // 手机面板顶栏单源批（2026-11-30）：返回键 = 共享 48 圆 g2-fab。几何/取色
+    // 只在手机层（≤768，body.mobile-layer 挂类）钉口 —— 宽档撕掉 mobile-layer 后
+    // 共享壳样式随层退役，只保「返回键在场 + 可关闭」的功能面。
+    const back = s.page.locator('#canvas-fav-page .mobile-back-btn');
     const box = await back.boundingBox();
-    const style = await back.evaluate(el => ({ font: getComputedStyle(el).fontSize, color: getComputedStyle(el).color, parentColor: getComputedStyle(el.parentElement).color }));
-    check(`${name}: back geometry and color`, !!box && box.width === 36 && box.height === 36 && style.font === '30px' && style.color === style.parentColor, JSON.stringify({ box, style }));
+    if (width <= 768) {
+      const style = await back.evaluate(el => {
+        const icon = el.querySelector('svg');
+        return { color: getComputedStyle(el).color, parentColor: getComputedStyle(el.parentElement).color, icon: !!icon, iconBox: icon ? icon.getBoundingClientRect().width : 0 };
+      });
+      check(`${name}: shared back geometry and color`, !!box && Math.abs(box.width - 48) < 1 && Math.abs(box.height - 48) < 1 && style.icon && style.iconBox > 0 && style.color === style.parentColor, JSON.stringify({ box, style }));
+    } else {
+      check(`${name}: back present (layer-agnostic function)`, !!box, JSON.stringify({ box }));
+    }
     await shot(s.page, '#canvas-fav-page', `back-${name}.png`, `${name} favorites page`);
   }
   await s.page.setViewportSize({ width: 390, height: 844 });

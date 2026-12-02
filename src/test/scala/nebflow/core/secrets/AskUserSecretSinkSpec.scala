@@ -1,7 +1,7 @@
 package nebflow.core.secrets
 
-import io.circe.parser.parse
 import cats.effect.unsafe.implicits.global
+import io.circe.parser.parse
 import munit.FunSuite
 import nebflow.core.CredentialFileAcl
 import nebflow.core.secrets.AskUserSecretSink.StoreRequest
@@ -9,6 +9,7 @@ import nebflow.core.secrets.AskUserSecretSink.StoreRequest
 import java.nio.charset.StandardCharsets
 import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.{Files, Path}
+
 import scala.jdk.CollectionConverters.*
 
 /**

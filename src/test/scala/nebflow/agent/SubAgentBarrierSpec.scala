@@ -2,10 +2,9 @@ package nebflow.agent
 
 import io.circe.JsonObject
 import io.circe.syntax.*
-import nebflow.actor.AgentCommand
-import nebflow.shared.ToolExecResult
-import nebflow.shared.ToolCall
 import munit.FunSuite
+import nebflow.actor.AgentCommand
+import nebflow.shared.{ToolCall, ToolExecResult}
 
 /**
  * Sub-agent result barrier (2026-08-18, worker blocking semantics): while a

@@ -26,7 +26,8 @@ package nebflow.llm.imagegen
 
 import io.circe.parser.parse
 import nebflow.llm.imagegen.ImageGenTypes.*
-import nebflow.shared.{EvidenceTemp, SharedBackend}
+import nebflow.net.HttpFaces
+import nebflow.shared.EvidenceTemp
 import sttp.client4.*
 
 import java.util.Base64
@@ -86,7 +87,7 @@ object ImageGenProbe:
         .header(hName, hValue)
         .readTimeout(ProbeTimeoutMs.millis)
         .response(asStringAlways)
-      val resp = request.send(SharedBackend.instance)
+      val resp = request.send(HttpFaces.sttpSync(HttpFaces.sharedToolsSync))
       val latency = System.currentTimeMillis() - started
       val status = resp.code.code
       val body = resp.body
@@ -101,7 +102,9 @@ object ImageGenProbe:
         val msg = Option(e.getMessage).filter(_.nonEmpty).getOrElse(e.getClass.getSimpleName)
         val lower = msg.toLowerCase
         if lower.contains("timed out") || lower.contains("timeout") then
-          Verdict.Failed(s"timeout after ${ProbeTimeoutMs}ms (bounded diagnosis wait)")
+          // 诊断自身的有界等待耗尽 ≠ 模型请求超时：文案与机判令牌单点
+          // （nebflow.shared.DiagnosisWait，作者令 2026-11-29 18:45）。
+          Verdict.Failed(nebflow.shared.DiagnosisWait.detail(ProbeTimeoutMs))
         else Verdict.Failed(sanitize(msg.take(300), token))
 
     end try
@@ -173,7 +176,7 @@ object ImageGenProbe:
         .body(body.noSpaces)
         .readTimeout(GenTimeoutMs.millis)
         .response(asStringAlways)
-      val resp = request.send(SharedBackend.instance)
+      val resp = request.send(HttpFaces.sttpSync(HttpFaces.sharedToolsSync))
       val latency = System.currentTimeMillis() - started
       val status = resp.code.code
       val outcome: Either[String, Verdict.Generated] =

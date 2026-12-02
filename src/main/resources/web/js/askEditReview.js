@@ -22,12 +22,12 @@
 // 会话问答路径已摘除：diff 审阅不再进 askDock 气泡列（本批把 canvas-ask-
 // restricted-edit ③ 的 diff 卡整体退役）；askDock 仅把 askEdit* 帧路由到本模块。
 
-import { activeCanvasEntry, closeTab, getTabPane, openTab, refreshFileTabByPath } from './canvas.js';
+import { activeCanvasEntry, closeTab, getTabPane, openTab, markTabUnread, refreshFileTabByPath } from './canvas.js';
 import { sendWs } from './ws.js';
 import { h } from './dom.js';
 import { key } from './branding.js';
 import { esc } from './diffRender.js';
-import { mountDiff } from './diffView/index.js';
+import { mountDiff, chromeButton, DIFF_VIEW_CHROME } from './diffView/index.js';
 
 // ── 文案（askDock tt 同源：locale 键 + 中英双文）────────────────────────────
 
@@ -55,6 +55,203 @@ function reviewState(sid) {
   return reviews.get(sid) || null;
 }
 
+// ── 文件页签「Diff 视角」（canvas-diff-p0 批 2026-12-01）────────────────────
+// 同一文件的另一个视角（方案 §一②）：文件页签可**原位**切入审阅 diff 面
+// （chrome:'tab' 形态 = 外壳吸顶条 + 页签级 chrome 圆钮），接受/了结后自动切回
+// 原视角（M16）。原视角内容**detach 保活**（不重渲染：Monaco 编辑态/滚动位/
+// 未保存草稿原样），退出即原样挂回 —— 无损切换（方案 §六.3）。
+//
+// 按钮位唯一落点配置 = js/diffView/shell.js `DIFF_VIEW_CHROME`（桌面/手机两处
+// 布局一处易改，派发席确认令）：
+//   · 进入入口（.canvas-diff-entry）= 右缘 Ask 同行辅助圆钮，第 2 格（笔记位
+//     外侧）；仅当活动文件页签有未审/可比对变更（reviews 在列）时显示；
+//   · 全部接受/全部拒绝 = 桌面左下角 Canvas 圆钮位（与视角切换并列）/ 手机
+//     底带左段（查找/引用位替换）；
+//   · 返回原视角（.canvas-diff-exit）= 右缘第 1 格（笔记位替换；Diff 视角下
+//     note-fab 让位）。
+//   · Ask 钮（.ask-fab）恒在原位，会话照常（M14）。
+/** sid → 文件页签内的 Diff 视角实例。 */
+const tabDiffViews = new Map();
+
+/** 定向负控接缝（M16 负控）：置 true = 了结腿跳过「回原视角」，断言仍停留
+ *  Diff 视角（红面）。产品路径恒 false。 */
+export const __nfDiffTest = { holdOnResolve: false };
+
+/** chrome fab 行（entry/exit）挂载宿主：桌面 = #canvas-panel（.ask-fab 同一
+ *  absolute 座）；手机层 = body（#canvas-panel 手机层恒不可见 —— mobileLayer.css
+ *  「bottom sheet 悬浮卡整族退役」档，.ask-fab 手机档同为 body 级 fixed）。 */
+function chromeHost() {
+  return isMobileLayer() ? document.body : (document.getElementById('canvas-panel') || document.body);
+}
+
+/** 层切换（桌面 ↔ 手机）重落座：fab 行钮跟着宿主走（节点搬家不重建）。 */
+function seatChromeHost() {
+  const host = chromeHost();
+  const nodes = [];
+  if (diffEntryBtn) nodes.push(diffEntryBtn);
+  for (const tv of tabDiffViews.values()) if (tv.exitBtn) nodes.push(tv.exitBtn);
+  for (const n of nodes) if (n.parentElement !== host) host.appendChild(n);
+}
+
+function isMobileLayer() {
+  return document.body.classList.contains('mobile-layer');
+}
+
+/** 某路径当前在列（有未审块）的审阅 sid（取最新一份；无则 null）。 */
+function reviewSidForPath(path) {
+  if (!path) return null;
+  let best = null;
+  for (const st of reviews.values()) {
+    if (st.path === path && st.hunks.length && (!best || st.updatedAt >= best.updatedAt)) best = st;
+  }
+  return best ? best.sid : null;
+}
+
+/** 该路径是否有未审/可比对变更（入口钮显示闸）。 */
+export function hasReviewForPath(path) {
+  return !!reviewSidForPath(path);
+}
+
+function mountCountLabel(st) {
+  const added = st.hunks.reduce((a, x) => a + (Number(x.newCount) || 0), 0);
+  const removed = st.hunks.reduce((a, x) => a + (Number(x.oldCount) || 0), 0);
+  return `+${added} −${removed}`;
+}
+
+/** 在文件页签内挂载审阅 diff 面（chrome:'tab'）+ 页签级 chrome 圆钮。 */
+function mountTabDiff(pane, sid) {
+  const st = reviewState(sid);
+  if (!st) return;
+  const statusText = st.waiting
+    ? tt('处理中…', 'working…')
+    : tt(`${st.hunks.length} 块待审`, `${st.hunks.length} block${st.hunks.length === 1 ? '' : 's'} to review`);
+  const editor = h('div', { class: 'nf-dvt-editor' });
+  const shellEl = h('div', { class: 'nf-dvt-shell' }, [editor]);
+  pane.appendChild(shellEl);
+  mountDiff(editor, {
+    original: st.baseText,
+    current: st.currentText,
+    mode: 'review',
+    hunks: st.hunks.slice(),
+    waiting: !!st.waiting,
+    chrome: 'tab',
+    title: { file: st.fileName || st.path, path: st.path, counts: mountCountLabel(st), status: statusText },
+    onChunkAction: (hunkId, action) => send(action, sid, hunkId),
+  }).then((api) => {
+    const tv = tabDiffViews.get(sid);
+    if (!tv || tv.pane !== pane || pane.dataset.diffMode !== '1') { api.destroy(); return; }
+    tv.api = api;
+    liveApi.set(sid, api);            // 动作等待面落在当前活动面（文件页签视角）
+    api.setWaiting(!!st.waiting);
+  }).catch(() => { /* 装载失败：外壳仍在（可见响应面），不静默炸页 */ });
+  // chrome 圆钮（材质/六态 = g2-fab 家族；座位 = diffView.css §P0 块）。
+  const conf = DIFF_VIEW_CHROME[isMobileLayer() ? 'mobile' : 'desktop'];
+  const acceptBtn = chromeButton('accept-all', conf.acceptAll.icon, tt('全部接受', 'Accept all'), tt('接受全部剩余块', 'Accept all remaining blocks'));
+  const rejectBtn = chromeButton('reject-all', conf.rejectAll.icon, tt('全部拒绝', 'Reject all'), tt('拒绝全部剩余块', 'Reject all remaining blocks'));
+  const exitBtn = chromeButton('exit', conf.exit.icon, tt('返回原视角', 'Back to original view'));
+  acceptBtn.addEventListener('click', () => send('accept', sid));
+  rejectBtn.addEventListener('click', () => send('reject', sid));
+  exitBtn.addEventListener('click', () => exitDiffView(pane, sid));
+  pane.append(acceptBtn, rejectBtn);
+  chromeHost().append(exitBtn);
+  const tvRec = tabDiffViews.get(sid);
+  if (tvRec) tvRec.exitBtn = exitBtn;
+  seatChromeHost();
+  if (!isMobileLayer()) {
+    // 桌面底部让位：左下圆钮行（48 钮 + 上下呼吸 = 72px）实测值发布给壳消费。
+    pane.style.setProperty('--canvas-bottom-clearance', '72px');
+  }
+}
+
+/** 进入文件页签 Diff 视角：原视角内容 detach 保活（不销毁 Monaco/草稿）。 */
+function enterDiffView(pane, sid) {
+  const st = reviewState(sid);
+  if (!st || !pane || !pane.isConnected || pane.dataset.diffMode === '1') return;
+  const saved = [...pane.childNodes];
+  const prevSource = pane.dataset.sourceMode === '1';
+  pane.textContent = '';                // detach（节点保留在 saved，未销毁）
+  pane.dataset.diffMode = '1';
+  pane._nfDiffSaved = saved;
+  pane._nfDiffPrevSource = prevSource;
+  tabDiffViews.set(sid, { pane, api: null, exitBtn: null });
+  mountTabDiff(pane, sid);
+  syncDiffEntryGate();
+}
+
+/** 退出：拆 diff 面 + chrome 圆钮，原视角节点原样挂回（无损）。 */
+function exitDiffView(pane, sid) {
+  if (!pane || pane.dataset.diffMode !== '1') return;
+  const tv = tabDiffViews.get(sid);
+  if (tv && tv.api && liveApi.get(sid) === tv.api) liveApi.delete(sid);
+  try { tv && tv.api && tv.api.destroy(); } catch { /* 已被换代销毁 */ }
+  pane.querySelectorAll('[data-nf-diff-chrome]').forEach((n) => n.remove());
+  chromeHost().querySelectorAll('[data-nf-diff-chrome="exit"]').forEach((n) => n.remove());
+  if (tv) tv.exitBtn = null;
+  delete pane.dataset.diffMode;
+  const saved = /** @type {Node[]} */ (pane._nfDiffSaved || []);
+  pane.textContent = '';
+  saved.forEach((n) => pane.appendChild(n));
+  if (pane._nfDiffPrevSource) pane.dataset.sourceMode = '1';
+  else delete pane.dataset.sourceMode;
+  pane.style.removeProperty('--canvas-bottom-clearance');
+  pane._nfDiffSaved = null;
+  pane._nfDiffPrevSource = null;
+  tabDiffViews.delete(sid);
+  syncDiffEntryGate();
+}
+
+/** 余块更新：同一文件页签内重挂（hunks 已被 upsert 更新；滚位/状态不跨态保留）。 */
+function remountTabDiff(sid) {
+  const tv = tabDiffViews.get(sid);
+  if (!tv || !tv.pane.isConnected || tv.pane.dataset.diffMode !== '1') { tabDiffViews.delete(sid); return; }
+  try { tv.api && tv.api.destroy(); } catch { /* noop */ }
+  tv.pane.querySelectorAll('.nf-dvt-shell, [data-nf-diff-chrome]').forEach((n) => n.remove());
+  chromeHost().querySelectorAll('[data-nf-diff-chrome="exit"]').forEach((n) => n.remove());
+  tv.api = null;
+  tv.exitBtn = null;
+  mountTabDiff(tv.pane, sid);
+}
+
+// ── 入口钮（右缘 Ask 同行辅助圆钮；仅有未审/可比对变更时显示）────────────────
+let diffEntryBtn = null;
+
+/** 入口可见性闸：活动页签 = 文件卡 且 该路径有在列审阅 且 不在 Diff 视角。 */
+function syncDiffEntryGate() {
+  if (!diffEntryBtn) return;
+  seatChromeHost();
+  // 面板脱账扫口：宿主被关（pane 断链）的 Diff 视角就地拆账（CM 视图反初始化）。
+  for (const [sid, tv] of [...tabDiffViews]) {
+    if (!tv.pane.isConnected) {
+      try { tv.api && tv.api.destroy(); } catch { /* noop */ }
+      tabDiffViews.delete(sid);
+    }
+  }
+  const entry = activeCanvasEntry();
+  const pane = entry ? getTabPane(entry.id) : null;
+  const path = entry && entry.absPath ? entry.absPath : '';
+  const mobile = isMobileLayer();
+  const nav = /** @type {any} */ (typeof window !== 'undefined' ? (/** @type {any} */ (window)).__nfMobileNav : null);
+  const mobilePageOk = !mobile || !!(nav && nav.top === 'canvas');
+  const off = !path || mobilePageOk === false || !reviewSidForPath(path)
+    || !!(pane && pane.dataset.diffMode === '1');
+  diffEntryBtn.classList.toggle('gate-off', off);
+}
+
+function ensureDiffEntryBtn() {
+  if (diffEntryBtn) return;
+  const conf = DIFF_VIEW_CHROME[isMobileLayer() ? 'mobile' : 'desktop'];
+  diffEntryBtn = chromeButton('entry', conf.diffEntry.icon, tt('进入 Diff 视角', 'Enter diff view'));
+  diffEntryBtn.classList.add('gate-off');   // 初始无账态：闸落位后再亮
+  diffEntryBtn.addEventListener('click', () => {
+    const entry = activeCanvasEntry();
+    const path = entry && entry.absPath ? entry.absPath : '';
+    const sid = reviewSidForPath(path);
+    const pane = entry ? getTabPane(entry.id) : null;
+    if (sid && pane) enterDiffView(pane, sid);
+  });
+  chromeHost().appendChild(diffEntryBtn);
+}
+
 /** 帧里的审阅态 → 本地态 upsert（幂等；error/waiting 位保留——resolved error
  *  后的新 applied 帧代表更新的审阅事实，覆盖之）。 */
 function upsertFromWire(sid, r) {
@@ -79,14 +276,21 @@ function upsertFromWire(sid, r) {
 
 // ── 页签 ────────────────────────────────────────────────────────────────────
 
-/** 开（或复用）审阅页签并渲染当前态。fileName 进标签 innerHTML 面——先 esc。 */
+/** 开（或复用）审阅页签并渲染当前态。fileName 进标签 innerHTML 面——先 esc。
+ *  canvas-tab-no-auto 批（2026-12-01 作者令「只有人主动操作才切换」）：本函数
+ *  只被自动帧腿调用（askEditApplied 落盘回执 / askState 回放）——改前 openTab
+ *  无 background ⇒ 建签/在场都必激活（ask 回复中 agent 落盘一次 = 用户当前
+ *  页签被抢一次，即作者报的「ask 回复完成后自动切换标签页」）。改后后台落地
+ * （background ⇒ 不激活）+ 未读标记；人点签（setActiveTab）即读清点。审阅
+ *  呈现的强提示仍由 askDock 的会话绿点（syncUnreadDot）承担。 */
 function ensureTab(sid) {
   const st = reviewState(sid);
   if (!st) return null;
   const id = tabIdOf(sid);
   const title = esc(`${st.fileName || 'review'} · ${tt('审阅', 'review')}`);
-  const entry = openTab(id, title, { type: 'askreview', closable: true });
+  const entry = openTab(id, title, { type: 'askreview', closable: true, background: true });
   if (!entry) return null;
+  markTabUnread(id);
   render(sid);
   return entry;
 }
@@ -191,13 +395,18 @@ function render(sid) {
 
 // ── 帧消费（askDock 路由进来；会话已在本页建账的前提下）────────────────────
 
-/** askEditApplied：直接落盘回执 → 审阅态 upsert + 开页签呈现。 */
+/** askEditApplied：直接落盘回执 → 审阅态 upsert + 呈现（文件页签 Diff 视角在场
+ *  = 原地重挂该视角（不丢当前视角，方案 §六.2「不丢失当前会话上下文」）；
+ *  否则开审阅页签）。 */
 export function consumeApplied(msg) {
   const sid = typeof msg.sessionId === 'string' ? msg.sessionId : '';
   if (!sid) return;
   const st = upsertFromWire(sid, msg);
-  if (st && st.hunks.length) ensureTab(sid);
-  else if (st) render(sid);
+  if (st && st.hunks.length) {
+    if (tabDiffViews.has(sid)) remountTabDiff(sid);
+    else ensureTab(sid);
+    syncDiffEntryGate();
+  } else if (st) { render(sid); syncDiffEntryGate(); }
 }
 
 /** askEditResolved：done（review 空则收页签 + 重载文件页签）／error（冲突条）。 */
@@ -226,14 +435,21 @@ export function consumeResolved(msg) {
   };
   if (msg.review && typeof msg.review === 'object' && Array.isArray(msg.review.hunks) && msg.review.hunks.length) {
     upsertFromWire(sid, msg.review);
+    if (tabDiffViews.has(sid)) remountTabDiff(sid);   // 文件页签 Diff 视角在场 = 原地余块更新
     render(sid);
     reloadReviewedFile();
+    syncDiffEntryGate();
   } else {
-    // 了结：文件页签按最新盘上文本重载（force 腿），审阅页签收起。
+    // 了结：**先回原视角**（M16：不再把用户留在 Diff 视角/孤立的已关闭页签上），
+    // 文件页签按最新盘上文本重载（force 腿），审阅页签收起。
+    const tv = tabDiffViews.get(sid);
+    if (tv && !__nfDiffTest.holdOnResolve) exitDiffView(tv.pane, sid);
     reloadReviewedFile();
     reviews.delete(sid);
     liveApi.delete(sid);
+    tabDiffViews.delete(sid);
     closeTab(tabIdOf(sid));
+    syncDiffEntryGate();
   }
 }
 
@@ -278,18 +494,30 @@ export function initAskEditReview() {
     if (target.closest('.nf-ar-dismiss')) { send('dismiss', sid); return; }
   });
 
-  // 快捷键（作用域 = 审阅页签激活；对齐 VS Code：⌘↩ 接受 / ⌘⌫ 拒绝）。
+  // 快捷键（作用域 = 审阅页签激活 **或** 活动文件页签的 Diff 视角；对齐 VS Code：
+  // ⌘↩ 接受 / ⌘⌫ 拒绝）。
   document.addEventListener('keydown', (e) => {
     if (!(e.metaKey || e.ctrlKey)) return;
     if (e.key !== 'Enter' && e.key !== 'Backspace') return;
     const entry = activeCanvasEntry();
     const id = entry && entry.id ? entry.id : '';
-    if (!id.startsWith('askreview:')) return;
-    const sid = id.slice('askreview:'.length);
+    let sid = '';
+    if (id.startsWith('askreview:')) sid = id.slice('askreview:'.length);
+    else if (entry && entry.paneEl && entry.paneEl.dataset.diffMode === '1') {
+      for (const [tvSid, tv] of tabDiffViews) if (tv.pane === entry.paneEl) { sid = tvSid; break; }
+    }
+    if (!sid) return;
     const st = reviewState(sid);
     if (!st || st.waiting) return;
     e.preventDefault();
     if (e.key === 'Enter') send('accept', sid);
     else send('reject', sid);
   });
+
+  // 入口钮（文件页签「进入 Diff 视角」）+ 闸随活动页签/根页切换每拍落位
+  //（与 askDock syncGate 同一事件面：切卡/关卡/手机根页切换全量覆盖）。
+  ensureDiffEntryBtn();
+  document.addEventListener('canvas-tab-switched', syncDiffEntryGate);
+  document.addEventListener('canvas-tab-closed', syncDiffEntryGate);
+  document.addEventListener('nf:mobile-nav', syncDiffEntryGate);
 }

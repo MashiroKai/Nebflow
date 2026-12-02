@@ -4,6 +4,7 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import munit.CatsEffectSuite
+
 import scala.collection.mutable
 
 /**

@@ -51,10 +51,12 @@ object FeishuMessage:
    * NOT inside `content`), the event's `mentions[]`, and the readable body
    * produced by [[InboundParse]]. All four are appended LAST with defaults, the
    * same compatibility rule `senderId` followed. `parsed` is `None` only when
-   * the message carries no readable TEXT body: an empty text payload, or an
+   * the message carries no readable TEXT body: an empty text payload, an
    * `image` message — since the feishu-inbound-image batch (2026-10-11) the
-   * image body belongs to the channel's media arm (fetch → land → media line),
-   * not the placeholder class. Every OTHER non-text type yields the explicit
+   * image body belongs to the channel's media arm (fetch → land → media line) —
+   * or a `file` message, owned the same way by the channel's file arm since the
+   * feishu-inbound-file 批（2026-11-30）. Neither belongs to the placeholder
+   * class. Every OTHER non-text type yields the explicit
    * [[InboundParse.unrecognized]] placeholder, never a silent drop.
    *
    * 🔴 `text` keeps its original meaning verbatim — "the body when the shape

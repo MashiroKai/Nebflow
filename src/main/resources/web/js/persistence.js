@@ -28,7 +28,7 @@ import { renderWithRegistry, cleanupCardIframes } from './cardRegistry.js';
 // 同一个卡片行 builder（零第二套判据）。
 import { scheduleCardRowForTool } from './scheduleCard.js';
 // 审批卡三要素（命令正文 / 为什么危险 / 作用域）：历史重放两腿与 live 腿同点渲染。
-import { permDetailFrom, renderPermDetail } from './permDetail.js';
+import { permDetailFrom, renderPermDetail, writeFaceOf } from './permDetail.js';
 import { createDurationBadgeElement, createMsgFooterBadge, buildInjectedRow, bindCollapsibleToggle, renderAskUserHistory, buildCompactCardRow, sameAskCards, applyThinkingWindowCap } from './chat.js';
 // pop-upgrade 批(2026-10-03):Pop 工件载荷面(叠卡/文件卡片)单一真源——live
 // (chat.js renderTool)与两条历史重放路共用本模块;popArtifacts 不 import chat.js
@@ -435,6 +435,34 @@ function askUserAnswerAtts(msgs, i) {
     }
   }
   return null;
+}
+
+/** permcard 批（2026-12-01，#3619）：第 i 行 askPermission 是否「超时/撤回关闭（无作答）」。
+ *  引擎序的终态证据（向后扫描到首个证据即止，窗 ≤40 行覆盖生产的相邻行）：
+ *    · 同 input 的 tool 行 isError=true = 超时失败关闭落盘的 toolEnd ⇒ 关闭（true）；
+ *    · 同 input 的 tool 行 isError=false = 被批准执行 ⇒ 已答（false）；
+ *    · user 行带 answerOf = 有作答记录 ⇒ 已答（false）；
+ *    · user 行无 answerOf（注入气泡）→ 继续扫；新 askPermission/askUser 行 → 止（false）。
+ *  判据只认落盘事实，不猜「可能还在等」——回 false 时调用侧保持既有形态
+ *  （无标注的禁用孪生卡），真挂起的卡由重放重建腿接管。 */
+function permissionClosedWithoutAnswer(msgs, i) {
+  const ask = msgs[i];
+  if (!ask || typeof ask.input !== 'string' || !ask.input) return false;
+  const end = Math.min(msgs.length, i + 41);
+  for (let j = i + 1; j < end; j++) {
+    const m = msgs[j];
+    if (!m || m.type === 'ai' || m.type === 'system') continue;
+    if (m.type === 'tool') {
+      if (m.input === ask.input) return m.isError === true;
+      continue;
+    }
+    if (m.type === 'user') {
+      if (m.answerOf) return false;
+      continue; // 注入气泡不构成作答证据
+    }
+    return false; // 下一张卡开始 ⇒ 本卡的终态证据缺失
+  }
+  return false;
 }
 
 /** R5（作者裁定 = 补上，2026-09-14）：历史 askUser 卡的复制载荷 —— 各问句的**纯文本**
@@ -965,11 +993,15 @@ export function restoreFromStorage(opts = {}) {
       // 落点同 live 腿（视觉返工批 2026-11-19 19:38）：卡盒建好、贴上泡之后再插到
       // 问句之前 —— 三要素是**原卡内容流的前几行**，不是卡外的新框。
       const histDetail = permDetailFrom({ toolName: m.toolName, input: m.input, permDetail: m.permDetail });
+      // 写类卡横幅给动词名（levelLabel），规则标签归卡内门控行——与 live 腿同款分工。
+      const histWriteFace = writeFaceOf(m.toolName || '');
       if (dInfo) {
         bubble.classList.add(dInfo.cls);
         const banner = document.createElement('div');
         banner.className = 'perm-danger-banner';
-        const riskLabel = (histDetail.reason && (histDetail.reason.label || histDetail.reason.levelLabel)) || '';
+        const riskLabel = histWriteFace
+          ? ((histDetail.reason && histDetail.reason.levelLabel) || '')
+          : ((histDetail.reason && (histDetail.reason.label || histDetail.reason.levelLabel)) || '');
         banner.innerHTML = '<span>' + escapeHtml(t(dInfo.key, { detail: riskLabel })) + '</span>';
         bubble.appendChild(banner);
       }
@@ -979,11 +1011,15 @@ export function restoreFromStorage(opts = {}) {
       box.className = 'permission-pending-box option-box';
       const q = document.createElement('div');
       q.className = 'option-q';
-      q.textContent = t('chat.allowTool', { tool: m.toolName || '?' });
+      // 写类卡（cu-write-card 批）：历史重放腿与 live 腿同一派生——问句按动词、
+      // 允许键「允许执行」（两腿形态一致，见 chat.js renderPermissionPrompt）。
+      q.textContent = histWriteFace
+        ? t('chat.allowToolWrite', { action: t('perm.detail.write.action.' + histWriteFace.actionKey) })
+        : t('chat.allowTool', { tool: m.toolName || '?' });
       box.appendChild(q);
       const optsDiv = document.createElement('div');
       optsDiv.className = 'option-opts';
-      [{ label: t('chat.allow') }, { label: t('chat.deny') }].forEach(opt => {
+      [{ label: histWriteFace ? t('chat.allowExecute') : t('chat.allow') }, { label: t('chat.deny') }].forEach(opt => {
         const btn = document.createElement('button');
         btn.className = 'option-btn';
         btn.textContent = opt.label;
@@ -992,6 +1028,16 @@ export function restoreFromStorage(opts = {}) {
         optsDiv.appendChild(btn);
       });
       box.appendChild(optsDiv);
+      // permcard 批（2026-12-01，#3619）：① 历史权限卡带 data-request-id（案 B 同款，
+      // 行带 rid 时）——超时对账/点击闸可 id 寻址；② 超时/撤回关闭的卡（同 input 的
+      // isError=true tool 行为终态证据）挂显式终态行——重新加载后与 live 关卡腿一致。
+      if (m.requestId) box.dataset.requestId = m.requestId;
+      if (permissionClosedWithoutAnswer(msgs, i)) {
+        const closedNote = document.createElement('div');
+        closedNote.className = 'option-answer';
+        closedNote.textContent = '-> ' + t('askUser.timeoutClosed');
+        box.appendChild(closedNote);
+      }
       bubble.appendChild(box);
       renderPermDetail(box, histDetail, t, { before: q, labelShown: level >= 2 && !!(histDetail.reason && (histDetail.reason.label || histDetail.reason.levelLabel)) });
     } else if (m.type === 'ask') {
@@ -1280,7 +1326,15 @@ function buildHistoryRow(m, i, ctx) {
           // report 面标记：升级批渲染时走 applyOutputFace（与 live/sync 两腿同面）。
           // 只对源头身份为 root 的行落标（非 root / 旧存量行逐字保留原展示）。
           if (m.isRoot === true && m.text) {
-            if (hasOutputBlock(m.text)) bubble.dataset.nfDeferOutput = '1';
+            if (hasOutputBlock(m.text)) {
+              bubble.dataset.nfDeferOutput = '1';
+              // footer-leak 二批（2026-12-01）：inner 纯空白的空 report ⇒ 第一相就盖
+              // 空面戳（chat.css 整行收起）——升级批前 footer/游离时间戳不闪一帧。
+              // 仅含过程块的行仍由升级批 applyOutputFace 盖戳（第一相短暂现过程
+              // 文本，与既有两相行为一致）。
+              const inner0 = extractOutputInner(m.text);
+              if (inner0 !== null && !inner0.trim()) bubble.dataset.nfEmptyOutput = '1';
+            }
             else markZeroBlockFace(bubble, m.text); // 零块 root：折进角标（戳 + hidden；角标展开见原文）
           }
           deferMd(bubble, m.text || '', true, m.isRoot === true ? { report: true } : undefined);
@@ -1491,11 +1545,15 @@ function buildHistoryRow(m, i, ctx) {
       // 落点同 live 腿（视觉返工批 2026-11-19 19:38）：卡盒建好、贴上泡之后再插到
       // 问句之前 —— 三要素是**原卡内容流的前几行**，不是卡外的新框。
       const histDetail = permDetailFrom({ toolName: m.toolName, input: m.input, permDetail: m.permDetail });
+      // 写类卡横幅给动词名（levelLabel），规则标签归卡内门控行——与 live 腿同款分工。
+      const histWriteFace = writeFaceOf(m.toolName || '');
       if (dInfo) {
         bubble.classList.add(dInfo.cls);
         const banner = document.createElement('div');
         banner.className = 'perm-danger-banner';
-        const riskLabel = (histDetail.reason && (histDetail.reason.label || histDetail.reason.levelLabel)) || '';
+        const riskLabel = histWriteFace
+          ? ((histDetail.reason && histDetail.reason.levelLabel) || '')
+          : ((histDetail.reason && (histDetail.reason.label || histDetail.reason.levelLabel)) || '');
         banner.innerHTML = '<span>' + escapeHtml(t(dInfo.key, { detail: riskLabel })) + '</span>';
         bubble.appendChild(banner);
       }
@@ -1505,11 +1563,15 @@ function buildHistoryRow(m, i, ctx) {
       box.className = 'permission-pending-box option-box';
       const q = document.createElement('div');
       q.className = 'option-q';
-      q.textContent = t('chat.allowTool', { tool: m.toolName || '?' });
+      // 写类卡（cu-write-card 批）：历史重放腿与 live 腿同一派生——问句按动词、
+      // 允许键「允许执行」（两腿形态一致，见 chat.js renderPermissionPrompt）。
+      q.textContent = histWriteFace
+        ? t('chat.allowToolWrite', { action: t('perm.detail.write.action.' + histWriteFace.actionKey) })
+        : t('chat.allowTool', { tool: m.toolName || '?' });
       box.appendChild(q);
       const optsDiv = document.createElement('div');
       optsDiv.className = 'option-opts';
-      [{ label: t('chat.allow') }, { label: t('chat.deny') }].forEach(opt => {
+      [{ label: histWriteFace ? t('chat.allowExecute') : t('chat.allow') }, { label: t('chat.deny') }].forEach(opt => {
         const btn = document.createElement('button');
         btn.className = 'option-btn';
         btn.textContent = opt.label;
@@ -1518,6 +1580,16 @@ function buildHistoryRow(m, i, ctx) {
         optsDiv.appendChild(btn);
       });
       box.appendChild(optsDiv);
+      // permcard 批（2026-12-01，#3619）：① 历史权限卡带 data-request-id（案 B 同款，
+      // 行带 rid 时）——超时对账/点击闸可 id 寻址；② 超时/撤回关闭的卡（同 input 的
+      // isError=true tool 行为终态证据）挂显式终态行——重新加载后与 live 关卡腿一致。
+      if (m.requestId) box.dataset.requestId = m.requestId;
+      if (permissionClosedWithoutAnswer(msgs, i)) {
+        const closedNote = document.createElement('div');
+        closedNote.className = 'option-answer';
+        closedNote.textContent = '-> ' + t('askUser.timeoutClosed');
+        box.appendChild(closedNote);
+      }
       bubble.appendChild(box);
       renderPermDetail(box, histDetail, t, { before: q, labelShown: level >= 2 && !!(histDetail.reason && (histDetail.reason.label || histDetail.reason.levelLabel)) });
     } else if (m.type === 'ask') {
@@ -1773,6 +1845,26 @@ function historyLayoutTop(el) {
 }
 
 const historyAnchorSessions = new WeakMap();
+
+/**
+ * 历史行稳定指纹（chat-scroll-dup 批 2026-12-02）：分页去重账本的键。
+ * wire 历史行**无 id**（getHistoryPage 只回内容/索引），唯一稳定身份是内容——
+ * 取判别字段子集（类型 + 正文 + 时间戳 + 请求/作答 id + 引用 ref）拼键。
+ * 两个数据里逐字节相同的行会被并成一行：视觉不可分、真实数据里几乎不存在
+ * （时间戳同毫秒 + 正文同串），可接受窄边界（cap 前裁重叠复现见
+ * tests/chat-scroll-dup-repro.spec.mjs maincap 腿）。
+ */
+export function historyRowKey(m) {
+  if (!m || typeof m !== 'object') return String(m);
+  return [
+    m.type || '',
+    typeof m.text === 'string' ? m.text : (m.summary || m.question || m.content || ''),
+    m.timestamp || 0,
+    m.requestId || '',
+    m.answerOf || '',
+    (m.quote && m.quote.refMessageId) || '',
+  ].join('|');
+}
 
 // One observer and one current reading position per scrolling container.
 function watchHistoryPrepend(chat, page, anchor) {

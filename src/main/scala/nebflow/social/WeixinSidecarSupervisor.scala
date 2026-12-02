@@ -1,0 +1,565 @@
+package nebflow.social
+
+import cats.effect.IO
+import nebflow.shared.NebflowLogger
+
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
+
+import scala.concurrent.duration.*
+import scala.util.Try
+
+/**
+ * Weixin sidecar supervisor — the engine-hosted lifecycle guardian for the
+ * iLink side-car shim (A2 wxsupervisor batch, author-approved 2026-12-01).
+ *
+ * Takes the shim's lifecycle over from the Windows scheduled task
+ * (`NebflowWeixinSidecar` + `ensure-shim.ps1`, which are NOT retired — ruling ④:
+ * their idempotent skip is harmless and both guardians coexist). When the
+ * weixin-ilink channel is validly enabled (`enabled ∧ verified` — the gate is
+ * the plugin's existing [[WeixinIlinkBridgePlugin.sync]], single-sourced), the
+ * engine boot ensures a healthy shim on the sidecar port:
+ *
+ *   - port LISTEN **and** `/healthz` `ok:true` → ADOPT: monitor only, never
+ *     spawn (ruling ① — adopt-first);
+ *   - no LISTEN → SPAWN per the env matrix (the §五 manual command is the
+ *     factual standard — ruling ③);
+ *   - LISTEN present but healthz not ok → WARN once, never kill, never
+ *     spawn a second shim (ruling ① — a wedged listener is not ours to
+ *     terminate; the same no-force-kill policy as ensure-shim.ps1).
+ *
+ * 🔴 The supervisor has NO kill capability — the only process seam is the
+ * spawner. Ruling ②: the shim is spawned DETACHED (via a short-lived
+ * `powershell Start-Process`, the §五 spelling) so it is outside the engine's
+ * process tree: engine exit and engine restarts leave the shim serving, and
+ * the next engine instance adopts it. Stop of the channel only releases the
+ * monitoring (and the single-instance lock) — never the shim.
+ *
+ * 🔴 Failure isolation (ruling ⑤): every failure of the supervisor is contained
+ * into a log line (zero secret: only token-file PATH and ports are logged —
+ * never a token value) and can never affect the channel's start/stop. The
+ * arm/disarm face ([[Ops]]) never raises.
+ *
+ * 🔴 Single-instance lock (ruling ⑥): one supervisor per (data root, port).
+ * The lock is an OS file lock (`<root>/tmp/weixin-sidecar-supervisor-<port>.lock`)
+ * held open by the owning JVM — a second engine instance on the same data root
+ * fails to acquire and stands down (loud log, no monitoring); an engine restart
+ * releases the lock by process death, so the new instance re-acquires and the
+ * adoption branch takes the surviving shim over.
+ *
+ * Backoff (死后退避补起): a dead shim is respawned with an exponential backoff
+ * ([[backoffDelay]]: 5s base, ×2 per consecutive failed cycle, capped at 5min),
+ * reset to immediate by one healthy observation. All decisions are driven by
+ * [[tick]] — a pure-ish step function over injected probes/spawner/clock so
+ * the offline spec pins every branch deterministically, with no network, no
+ * process and no credential (the repo's offline discipline).
+ *
+ * Spawn parameters (ruling ③ — 回执 §五 manual command is the factual standard):
+ * the env matrix [[spawnEnv]] is byte-compatible with
+ * [[WeixinBindAutoWire.envMatrix]] (the four contract keys) plus BOTH forbidden
+ * keys `WEIXIN_SEND_TOKEN[_FILE]` pinned empty (so an inherited engine-process
+ * value can never hijack the outbound leg) and `OPENCLAW_STATE_DIR` /
+ * `CLAWDBOT_STATE_DIR` deliberately ABSENT from the child environment (the
+ * sidecar resolves the host account dir itself). The ingress URL is derived
+ * from the engine's OWN listening port (`nebflow.gateway.port` system property,
+ * set by GatewayMain at boot) — never a hardcoded 6138. Logs rotate by START
+ * day (`shim-<yyyyMMdd>.log` / `.err.log` under `<root>/logs/weixin-sidecar`).
+ *
+ * The spawn face is Windows-only (the shim host is this Windows machine);
+ * on any other OS the supervisor stands down with a loud log line — honest
+ * degradation, not a fake success.
+ */
+object WeixinSidecarSupervisor:
+
+  private val logger = NebflowLogger.forName("nebflow.social.weixin-sidecar-supervisor")
+
+  /** Monitor cadence: one probe-decision cycle every 5s. */
+  val CadenceMillis: Long = 5000L
+
+  /** Spawn-seam bounded window (powershell Start-Process settles in seconds). */
+  val SpawnTimeoutMillis: Long = 15000L
+
+  /**
+   * Bound for draining the spawn command's stdout. The spawned shim may keep
+   * the launcher pipe's write end open (inherited handles), so an EOF-blocking
+   * read would hang the monitor forever — the drain is available()-based and
+   * wall-clock bounded; the pid is parsed from whatever arrived in the window
+   * (live evidence: a wedged drain silently killed monitoring on every spawn
+   * — A2 live test 2, 2026-12-01 15:08).
+   */
+  val SpawnDrainTimeoutMillis: Long = 2000L
+
+  // ───────────────── the three-branch judgment (spec-pinned) ─────────────────
+
+  /** One monitor-tick outcome. [[Adopted]] and [[WarnedUnhealthy]] never spawn. */
+  sealed trait Decision extends Product with Serializable
+  final case class Spawned(pid: Long) extends Decision
+  final case class SpawnFailed(reason: String) extends Decision
+  case object DeferredBackoff extends Decision
+  case object Adopted extends Decision
+  case object WarnedUnhealthy extends Decision
+
+  /**
+   * The judgment branches (ruling ①). `listening` = TCP connect succeeds;
+   * `healthy` = `/healthz` 2xx with `"ok":true` (the ensure-shim.ps1 criterion).
+   * Pure — red-by-construction if any branch is removed.
+   */
+  def decide(listening: Boolean, healthy: Boolean): Decision =
+    (listening, healthy) match
+      case (false, _)    => DeferredBackoff // spawn eligibility decided by the backoff window in tick
+      case (true, true)  => Adopted
+      case (true, false) => WarnedUnhealthy
+
+  // ───────────────── backoff curve (spec-pinned) ─────────────────
+
+  /** Base delay between consecutive spawn cycles: 5s. */
+  val BackoffBase: FiniteDuration = 5.seconds
+
+  /** Cap: 5min (acceptance budget: a killed test shim recovers well inside it). */
+  val BackoffCap: FiniteDuration = 5.minutes
+
+  /**
+   * Exponential curve: base × 2^(attempt-1), capped. attempt ≥ 1. A healthy
+   * observation resets the attempt counter (see [[tick]]).
+   */
+  def backoffDelay(attempt: Int): FiniteDuration =
+    val shift = math.max(0, attempt - 1).min(20) // the .min guards the shift width, not the curve
+    val raw = BackoffBase * (1L << shift)
+    if raw > BackoffCap then BackoffCap else raw
+
+  // ───────────────── config + env matrix (ruling ③, spec-pinned) ─────────────────
+
+  /**
+   * Spawn config — every value resolved ONCE at arm time; a resolution failure
+   * (missing gateway port / missing shim script / non-Windows host) is a loud
+   * log + stand-down, never a spawn guess.
+   */
+  final case class Config(
+    port: Int,
+    gatewayPort: Int,
+    tokenFile: os.Path,
+    home: os.Path,
+    nodeBin: String,
+    shimScript: os.Path,
+    logDir: os.Path,
+    /** Test/ops isolation seam: Some(dir) ⇒ `OPENCLAW_STATE_DIR` injected. */
+    stateDirOverride: Option[os.Path]
+  )
+
+  /** The ingress URL seam — the single implementation in [[WeixinBindAutoWire]]. */
+  def ingressUrl(cfg: Config): String = WeixinBindAutoWire.ingressUrl(cfg.gatewayPort)
+
+  /**
+   * The keys that must be ABSENT from the spawned environment (ruling ③ /
+   * ensure-shim.ps1 `Remove-Item`): the shim resolves the host account dir
+   * itself, and an inherited value would silently retarget it.
+   */
+  val AbsentKeys: List[String] = List("OPENCLAW_STATE_DIR", "CLAWDBOT_STATE_DIR")
+
+  /**
+   * The env matrix — byte-compatible with the 2026-12-01 08:10 manual start
+   * (回执 §五) and [[WeixinBindAutoWire.envMatrix]] spellings:
+   *
+   *   - `WEIXIN_SIDECAR_PORT`        the card `sidecar_url` port (else the
+   *                                  [[WeixinIlinkScanBind.SidecarDefaultBase]] constant);
+   *   - `WEIXIN_MSGLOOP_INGRESS_URL` derived from the engine's OWN gateway port;
+   *   - `WEIXIN_MSGLOOP_TOKEN_FILE`  [[WeixinIngressToken.path]] (path only —
+   *                                  the value is never read here);
+   *   - `NEBFLOW_HOME`               the instance data root;
+   *   - `WEIXIN_SEND_TOKEN[_FILE]`   pinned EMPTY (forbidden-zone discipline);
+   *   - `OPENCLAW_STATE_DIR`         absent unless [[Config.stateDirOverride]]
+   *                                  (the isolated-instance test seam);
+   *   - `CLAWDBOT_STATE_DIR`         always absent.
+   */
+  def spawnEnv(cfg: Config): Map[String, String] =
+    val base = Map(
+      WeixinBindAutoWire.KeySidecarPort -> cfg.port.toString,
+      WeixinBindAutoWire.KeyIngressUrl -> ingressUrl(cfg),
+      WeixinBindAutoWire.KeyMsgloopTokenFile -> cfg.tokenFile.toString,
+      WeixinBindAutoWire.KeyNebflowHome -> cfg.home.toString,
+      "WEIXIN_SEND_TOKEN" -> "",
+      "WEIXIN_SEND_TOKEN_FILE" -> ""
+    )
+    cfg.stateDirOverride match
+      case Some(dir) => base + ("OPENCLAW_STATE_DIR" -> dir.toString)
+      case None      => base
+
+  // ───────────────── seams (production defaults live at the bottom) ─────────────────
+
+  /** `true` = something LISTENs on the port (production: TCP connect). */
+  type PortProbe = Int => Boolean
+
+  /**
+   * `true` = `/healthz` answers 2xx AND the body carries `"ok":true` — the
+   * ensure-shim.ps1 adoption criterion, not a bare 2xx (a foreign 2xx listener
+   * must read as UNHEALTHY, not adopted).
+   */
+  type HealthProbe = Int => Boolean
+
+  /**
+   * The ONLY process seam. `Left` = the spawn could not be issued. The
+   * supervisor never terminates any process — there is no kill seam at all.
+   */
+  type Spawner = Config => Either[String, Long]
+
+  /** Milliseconds clock seam (specs inject a variable). */
+  type Clock = () => Long
+
+  /** Bounded sleep seam (specs inject a no-op). */
+  type Sleeper = Long => Unit
+
+  final case class Deps(
+    portProbe: PortProbe,
+    healthProbe: HealthProbe,
+    spawner: Spawner,
+    clock: Clock,
+    sleeper: Sleeper
+  )
+
+  /**
+   * The monitor state carried between ticks. `attempt` counts CONSECUTIVE
+   * spawn cycles since the last healthy observation; `nextSpawnAt` = epoch ms
+   * before which a new spawn cycle is deferred ([[DeferredBackoff]]); both are
+   * reset by one [[Adopted]] tick.
+   */
+  final case class TickState(attempt: Int, nextSpawnAt: Long, warned: Boolean)
+
+  /**
+   * One monitor cycle: probe → judge → act. Every seam failure (probe throw,
+   * spawner throw) is contained here — a probe failure reads as its safe
+   * direction (no listener / unhealthy), a spawner throw as SpawnFailed, and
+   * both advance the backoff instead of raising. Returns the next state, the
+   * decision and ONE log line to emit (None = silent tick; zero secret: the
+   * lines carry ports and paths only).
+   */
+  def tick(cfg: Config, st: TickState, now: Long, deps: Deps): (TickState, Decision, Option[String]) =
+    val listening =
+      try deps.portProbe(cfg.port)
+      catch { case e: Throwable => logContainment("port probe", e); false }
+    val healthy = listening &&
+      (try deps.healthProbe(cfg.port)
+       catch { case e: Throwable => logContainment("health probe", e); false })
+    decide(listening, healthy) match
+      case Adopted =>
+        // adopt-first, never spawn; a healthy reset clears the backoff debt
+        val line = Some(s"port ${cfg.port} healthy — adopted the in-service shim, monitoring (no spawn)")
+        (TickState(0, 0L, warned = false), Adopted, line)
+      case WarnedUnhealthy =>
+        // rate-limited: one WARN per unhealthy episode, never a kill, never a second shim
+        val line = if st.warned then None
+                   else Some(s"port ${cfg.port} held but /healthz not ok — no-force-kill policy, NOT spawning a second shim")
+        (st.copy(warned = true), WarnedUnhealthy, line)
+      case DeferredBackoff => // the no-listen branch: spawn eligibility = the backoff window
+        if now < st.nextSpawnAt then (st, DeferredBackoff, None)
+        else
+          val attemptNext = st.attempt + 1
+          val spawnResult =
+            try deps.spawner(cfg)
+            catch { case e: Throwable => Left(s"spawn raised (${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("")})") }
+          val nextAt = now + backoffDelay(attemptNext).toMillis
+          val next = TickState(attemptNext, nextAt, warned = false)
+          spawnResult match
+            case Right(pid) =>
+              (next, Spawned(pid), Some(s"no listener on port ${cfg.port} — spawned shim (node ${cfg.nodeBin} ${cfg.shimScript}), pid=$pid, next cycle not before +${backoffDelay(attemptNext).toMillis}ms"))
+            case Left(reason) =>
+              (next, SpawnFailed(reason), Some(s"spawn for port ${cfg.port} failed ($reason) — retry after +${backoffDelay(attemptNext).toMillis}ms"))
+      // unreachable by construction: [[decide]] yields only the three branches
+      // above; these two arm values are produced by the spawn arm itself.
+      case d @ (Spawned(_) | SpawnFailed(_)) => (st, d, None)
+
+  private def logContainment(what: String, e: Throwable): Unit =
+    logger.warnSync(s"sidecar supervisor: $what failed (${e.getClass.getSimpleName}) — contained")
+
+  // ───────────────── the single-instance lock (ruling ⑥) ─────────────────
+
+  /**
+   * OS file lock per (data root, port). Held open by the owning JVM: a second
+   * engine instance on the same root + port cannot acquire and stands down;
+   * process death releases it, so an engine restart re-acquires and the
+   * adoption branch takes the surviving shim over.
+   */
+  final class LockHandle private[WeixinSidecarSupervisor] (channel: FileChannel, val path: os.Path):
+    def release(): Unit =
+      try channel.close()
+      catch { case _: Exception => () }
+
+  /**
+   * Acquire or stand down. `Left` = busy (another supervisor owns this root +
+   * port) or the lock file could not be used — both are stand-down reasons,
+   * never a raise.
+   */
+  def acquireLock(root: os.Path, port: Int): Either[String, LockHandle] =
+    try
+      val dir = root / "tmp"
+      os.makeDir.all(dir)
+      val f = dir / s"weixin-sidecar-supervisor-$port.lock"
+      val ch = FileChannel.open(f.toNIO, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.READ)
+      try
+        ch.tryLock() match
+          case null =>
+            ch.close()
+            Left(s"single-instance lock busy: another supervisor already manages port $port on data root $root — standing down")
+          case lock => Right(new LockHandle(ch, f))
+      catch
+        case _: java.nio.channels.OverlappingFileLockException =>
+          // same JVM holding the slot (a second plugin instance / re-arm) —
+          // the same stand-down as the cross-process busy arm
+          ch.close()
+          Left(s"single-instance lock busy: another supervisor already manages port $port on data root $root — standing down")
+    catch
+      case e: Exception => Left(s"single-instance lock failed (${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("")}) — standing down")
+
+  // ───────────────── the guard (monitor loop owner) ─────────────────
+
+  /**
+   * One armed supervisor instance: owns the lock and the monitor thread.
+   * `start` runs the FIRST tick synchronously (the adopt decision is therefore
+   * observable the moment start returns — and the offline spec needs no
+   * threads), then hands further ticks to a daemon thread. `stop` flips the
+   * flag, joins the thread briefly and releases the lock; the SHIM IS NEVER
+   * TOUCHED — there is no kill seam on this class.
+   */
+  final class Guard private[social] (cfg: Config, deps: Deps):
+    private val stopped = new AtomicBoolean(false)
+    private val state = new AtomicReference(TickState(0, 0L, warned = false))
+    private var lock: Option[LockHandle] = None
+    @volatile private var monitoring: Boolean = false
+    private var worker: Option[Thread] = None
+
+    /** Acquire the lock, run the first tick, start the monitor thread. */
+    def start(): Either[String, Unit] =
+      acquireLock(cfg.home, cfg.port) match
+        case Left(reason) =>
+          logger.warnSync(s"sidecar supervisor: $reason")
+          Left(reason)
+        case Right(handle) =>
+          lock = Some(handle)
+          monitoring = true
+          runOneTick()
+          val t = new Thread(() => loop(), "weixin-sidecar-supervisor")
+          t.setDaemon(true)
+          t.start()
+          worker = Some(t)
+          logger.infoSync(s"sidecar supervisor armed: port ${cfg.port}, ingress derived from gateway port ${cfg.gatewayPort}, lock ${lock.fold("<none>")(_.path.toString)}")
+          Right(())
+
+    /** Stop monitoring + release the lock. The shim is untouched. */
+    def stop(): Unit =
+      if stopped.compareAndSet(false, true) then
+        monitoring = false
+        worker.foreach { t =>
+          t.join(2000)
+          ()
+        }
+        lock.foreach(_.release())
+        lock = None
+        logger.infoSync(s"sidecar supervisor released: port ${cfg.port} monitoring stopped (shim untouched — no kill)")
+
+    /** Spec observability: true while the guard holds the lock and monitors. */
+    def isMonitoring: Boolean = monitoring
+
+    private def loop(): Unit =
+      while !stopped.get() do
+        deps.sleeper(CadenceMillis)
+        if !stopped.get() then runOneTick()
+      ()
+
+    private def runOneTick(): Unit =
+      val (next, decision, line) = tick(cfg, state.get(), deps.clock(), deps)
+      state.set(next)
+      line.foreach(logger.infoSync)
+
+  // ───────────────── resolution (arm-time config) ─────────────────
+
+  /** Upward walk ≤6 levels for `<start>/tools/weixin-sidecar/shim.mjs` — the
+    * same rule as `WebPageShot.findScriptUpward` (private to `outbound`, so
+    * replicated here verbatim, root-bounded, never crossing the FS root). */
+  def resolveShimScript(starts: os.Path*): Option[os.Path] =
+    val rel = os.rel / "tools" / "weixin-sidecar" / "shim.mjs"
+    starts.iterator.flatMap { start =>
+      Iterator
+        .unfold((Option(start), 6)) {
+          case (Some(p), rem) if rem > 0 =>
+            val next = if p.segmentCount > 0 then Some(p / os.up) else None
+            Some((p, (next, rem - 1)))
+          case _ => None
+        }
+        .map(_ / rel)
+        .find(os.exists)
+    }.nextOption()
+
+  /**
+   * Node executable resolution: explicit system property, then the
+   * `WEIXIN_SIDECAR_NODE` env override, then plain `node` (PATH — the same
+   * convention as `WebPageShot.NodePlaywright`'s default).
+   */
+  def resolveNodeBin(nodeProp: Option[String], nodeEnv: Option[String]): String =
+    nodeProp.map(_.trim).filter(_.nonEmpty)
+      .orElse(nodeEnv.map(_.trim).filter(_.nonEmpty))
+      .getOrElse("node")
+
+  /**
+   * Arm-time config resolution. `Left` reasons are stand-downs (loud, logged
+   * by the caller): the spawn face is Windows-only; the gateway port must be
+   * known (the engine's own listening port — `nebflow.gateway.port`, set by
+   * GatewayMain; NEVER a hardcoded 6138); the shim script must be discoverable.
+   */
+  def resolveConfig(
+    root: os.Path,
+    gatewayPortOverride: Option[Int],
+    osName: String = sys.props.getOrElse("os.name", ""),
+    gatewayPortProp: Option[String] = sys.props.get("nebflow.gateway.port"),
+    nodeProp: Option[String] = sys.props.get("nebflow.weixin.sidecar.nodeBin"),
+    nodeEnv: Option[String] = sys.env.get("WEIXIN_SIDECAR_NODE"),
+    stateDirProp: Option[String] = sys.props.get("nebflow.weixin.sidecar.stateDir"),
+    /** Env twin of the state-dir seam (a forked/isolated engine launch can
+      * set an env where it cannot forward a -D; production sets neither). */
+    stateDirEnv: Option[String] = sys.env.get("WEIXIN_SIDECAR_STATE_DIR"),
+    scriptStarts: Seq[os.Path] = Seq(
+      Try(os.Path(sys.props("user.dir"), os.pwd)).toOption,
+      Some(os.pwd)
+    ).flatten
+  ): Either[String, Config] =
+    if !osName.toLowerCase.contains("win") then
+      Left(s"spawn face is Windows-only (os=$osName) — standing down (no spawn, shim untouched)")
+    else
+      val port = WeixinBindAutoWire.sidecarPort(root)
+      gatewayPortOverride
+        .orElse(gatewayPortProp.flatMap(p => Try(p.trim.toInt).toOption.filter(_ > 0)))
+        .map { gw =>
+          resolveShimScript(scriptStarts*) match
+            case None =>
+              Left(s"shim script tools/weixin-sidecar/shim.mjs not discoverable from ${scriptStarts.mkString(", ")} — standing down")
+            case Some(script) =>
+              Right(
+                Config(
+                  port = port,
+                  gatewayPort = gw,
+                  tokenFile = WeixinIngressToken.path(root),
+                  home = root,
+                  nodeBin = resolveNodeBin(nodeProp, nodeEnv),
+                  shimScript = script,
+                  logDir = root / "logs" / "weixin-sidecar",
+                  stateDirOverride = stateDirProp.orElse(stateDirEnv).map(_.trim).filter(_.nonEmpty).map(os.Path(_, os.pwd))
+                )
+              )
+        }
+        .getOrElse(Left("gateway listening port unknown (nebflow.gateway.port not set) — refusing to spawn toward a guessed ingress"))
+
+  // ───────────────── the Ops face (plugin wiring; never raises — ruling ⑤) ─────────────────
+
+  trait Ops:
+    /** Arm (acquire lock + start monitoring). Returns None = stood down. NEVER raises. */
+    def arm(root: os.Path, gatewayPortOverride: Option[Int]): IO[Option[Guard]]
+
+    /** Disarm (stop monitoring, release lock). The shim is untouched. NEVER raises. */
+    def disarm(guard: Guard): IO[Unit]
+
+  private def liveSpawner: Spawner = cfg =>
+    try
+      os.makeDir.all(cfg.logDir)
+      val day = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))
+      val log = (cfg.logDir / s"shim-$day.log").toString
+      val errLog = (cfg.logDir / s"shim-$day.err.log").toString
+      // The §五 manual-command spelling: hidden window, detached (Start-Process's
+      // child outlives this short-lived powershell, so the shim sits OUTSIDE the
+      // engine's process tree — ruling ②), per-start-day log rotation.
+      val cmd =
+        s"Start-Process -FilePath '${psq(cfg.nodeBin)}' -ArgumentList '${psq(cfg.shimScript.toString)}' " +
+          s"-WindowStyle Hidden -RedirectStandardOutput '${psq(log)}' -RedirectStandardError '${psq(errLog)}' " +
+          "-PassThru | Select-Object -ExpandProperty Id"
+      val pb = new ProcessBuilder("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd)
+      // The child environment: inherited minus the absent keys, then the matrix
+      // applied — the powershell session hands the filtered env to the shim.
+      val env = pb.environment()
+      AbsentKeys.foreach(env.remove(_))
+      spawnEnv(cfg).foreach { case (k, v) => env.put(k, v) }
+      pb.redirectErrorStream(true)
+      val proc = pb.start()
+      try
+        // Drain FIRST (bounded, EOF-free — the shim may hold the pipe's write
+        // end open via inherited handles, so readAllBytes would hang forever),
+        // then a bounded wait, then release the launcher stub unconditionally.
+        // The shim itself is NEVER touched by this cleanup (it is a detached
+        // grandchild outside the launcher's process tree — ruling ②).
+        val buf = new scala.collection.mutable.ArrayBuffer[Byte]
+        val in = proc.getInputStream
+        val drainDeadline = System.currentTimeMillis() + SpawnDrainTimeoutMillis
+        while System.currentTimeMillis() < drainDeadline do
+          val n = in.available()
+          if n > 0 then
+            val chunk = new Array[Byte](n)
+            val read = in.read(chunk)
+            if read > 0 then buf ++= chunk.slice(0, read)
+          else Thread.sleep(50)
+        val out = new String(buf.toArray, "UTF-8")
+        val finished = proc.waitFor(SpawnTimeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS)
+        parseSpawnPid(out) match
+          case Some(p) => Right(p)
+          case None =>
+            if finished then Left(s"spawn command produced no pid (output: ${out.trim.take(120)})")
+            else Left(s"spawn command timed out after ${SpawnTimeoutMillis}ms (output: ${out.trim.take(120)})")
+      finally
+        Try(proc.destroy()) // the launcher stub only — the detached shim is untouched
+        Try(proc.getInputStream.close())
+        Try(proc.getErrorStream.close())
+        Try(proc.getOutputStream.close())
+    catch
+      case e: Exception => Left(s"spawn could not be issued (${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("")})")
+
+  /** PowerShell single-quote escaping (double the quote inside a quoted string). */
+  private def psq(s: String): String = s.replace("'", "''")
+
+  /**
+   * The pid line is the only all-digit line the launcher prints (spec-pinned).
+   */
+  def parseSpawnPid(out: String): Option[Long] =
+    out.linesIterator
+      .map(_.trim)
+      .find(l => l.nonEmpty && l.forall(_.isDigit))
+      .flatMap(l => Try(l.toLong).toOption.filter(_ > 0))
+
+  /** Probe failures read as their safe direction — never a raise past the seam.
+    * The connection constructions live in `nebflow/net/LoopbackProbes` (the
+    * outbound gate allows connection clients only inside the net layer —
+    * net-layer-followups, 2026-12-02: the loopback probe bodies moved there
+    * verbatim, behavior unchanged). */
+  private def livePortProbe: PortProbe = port => nebflow.net.LoopbackProbes.portListening(port)
+
+  private def liveHealthProbe: HealthProbe = port => nebflow.net.LoopbackProbes.healthzOk(port)
+
+  val LiveDeps: Deps = Deps(livePortProbe, liveHealthProbe, liveSpawner, () => System.currentTimeMillis(), ms => Thread.sleep(ms))
+
+  /**
+   * Production ops. Contained end to end: every failure mode collapses into a
+   * log line + stand-down (arm) / a log line (disarm) — the channel start/stop
+   * can never observe a supervisor failure (ruling ⑤).
+   */
+  object ProductionOps extends Ops:
+    def arm(root: os.Path, gatewayPortOverride: Option[Int]): IO[Option[Guard]] =
+      IO.blocking {
+        resolveConfig(root, gatewayPortOverride) match
+          case Left(reason) =>
+            logger.warnSync(s"sidecar supervisor: $reason")
+            None
+          case Right(cfg) =>
+            val guard = new Guard(cfg, LiveDeps)
+            guard.start() match
+              case Right(()) => Some(guard)
+              case Left(_)   => None // the busy/failed lock line is already logged
+          end match
+      }.handleErrorWith(e =>
+        IO(logger.warnSync(
+          s"sidecar supervisor: arm failed (${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("")}) — contained, channel start unaffected"
+        )) *> IO.none
+      )
+
+    def disarm(guard: Guard): IO[Unit] =
+      IO.blocking(guard.stop()).handleErrorWith(e =>
+        IO(logger.warnSync(s"sidecar supervisor: disarm failed (${e.getClass.getSimpleName}) — contained"))
+      )
+
+end WeixinSidecarSupervisor

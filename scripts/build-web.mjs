@@ -68,6 +68,13 @@ const ORPHAN_EXEMPTIONS = new Map([
   // node detail layer now (its diff section mounts via flowMapArchive), so this
   // card-list-era entry shim has zero live importers. Kept on disk, do not re-wire.
   ['js/chainDetailEntry.js', 'tasklist-flowmap batch (2026-10-10): L1 switched to the flowmap engine face; the fm-detail card supersedes this shim — zero live importers, kept on disk'],
+  // portalEnc.js (portal-gzip-b24, 8bcd03773, contract v1.4 §2.5/§2.15): the panel-side
+  // body_frame/ws_data_frame decode single point. Wiring intentionally DEFERRED — its
+  // importer arrives with the server pass-through (ingress enc) batch per the B4 batch
+  // design (「消费时机＝server 透传批」); zero in-repo imports is by design (静态环零增量).
+  // Judged by scripts/tests/portal-enc-decode.test.mjs. Do not delete; wire it when the
+  // ingress enc leg lands (same shape as the attachImagePreview deferred-wiring pair above).
+  ['js/portalEnc.js', 'portal-gzip-b24 (8bcd03773): panel decode single point, consumer leg deferred to the server pass-through (ingress enc) batch — do not delete, wire then'],
 ]);
 
 // ── 0. Source fingerprint (freshness single source) ─────────────

@@ -5,9 +5,11 @@
 // 单页资料 / 只读身份 / 设备清单含逐设备退出 / 无空动作、无子页）。
 //
 // ══ 页面成员（自上而下）══════════════════════════════════════════════════
-//   ① 资料卡：**头像**（未登录态给登录键）—— 结构 `mf-me-card sp-identity`
-//      + `mf-me-avatar-frame huge` 逐字保留（`scripts/check-panel-uniform.mjs`
-//      的登记判据，共享居中身份结构）。卡内名/邮箱块已撤，身份读数只留一处。
+//   ① 资料卡：**头像**（登录架构落地批 A，2026-12-02 作者令：控制台零登录 UI ——
+//      未登录态不再出登录键，登录一律跳官网，App 内零新增）—— 结构
+//      `mf-me-card sp-identity` + `mf-me-avatar-frame huge` 逐字保留
+//      （`scripts/check-panel-uniform.mjs` 的登记判据，共享居中身份结构）。
+//      卡内名/邮箱块已撤，身份读数只留一处。
 //   ② 只读身份读数：username / nickname / email / 绑定 —— 全部
 //      `settingsIdentity.js getIdentityReadout()` 单点，禁第二份取数。
 //      profile-complete 批（2026-11-18 作者令「个人主页信息很多都没获取全」）：
@@ -24,7 +26,8 @@
 //      「在个人主页再次点击头像要能跳转官网」）。修前该头像**零行为**（无点击监听、
 //      无放大/展开），故不是覆盖既有行为，是给空位挂上新行为。
 //   ④ 设备清单：`profileDevices.js` 单点（本机 + 对端；名称/平台/最近活动/状态/
-//      本机标记 + 逐设备独立退出）。与桌面资料面**同一份标记与同一份动作实现**。
+//      本机标记；登录架构落地批 A 起只读 —— 退出/移除设备 = 官网设备页，与桌面
+//      资料面同一份标记、同一只读语义）。
 //   （原 ⑤「账号卡」= 底部「登录账号」栏，整件退役：作者令 2026-11-18 16:45
 //     「底部的账户栏 功能重复 信息重复」——与上方读数组 + 设备行身份完全重复。）
 //
@@ -61,15 +64,14 @@
 // 数据纪律：全部字段 = `settingsIdentity.js getIdentityReadout()` + `profileDevices.js`；
 // 头像绘制与设置页/Activity Bar 同池（avatarViewState 双态 + paintAvatarSlot 就绪门）。
 //
-// 模块纪律：叶子模块（只 import neblink / brand / utils / activityBar /
-// settingsIdentity / profileDevices / i18n / dom）。不 import navController。
+// 模块纪律：叶子模块（只 import neblink / brand / utils / settingsIdentity /
+// profileDevices / i18n / dom）。不 import navController / activityBar。
 
 import { avatarViewState, paintAvatarSlot, noteAvatarFailure, onNeblinkStatus, fetchNeblinkStatus } from '../neblink.js';
 import { brand, getHomeUrl } from '../brand.js';
 import { createIconsIn } from '../utils.js';
-import { showLoginModal } from '../activityBar.js';
 import { getIdentityReadout, ensureIdentityLive, bindingGapNote, googleBindingText } from '../settingsIdentity.js';
-import { buildDeviceList, paintDeviceList, bindDeviceList, ensureDeviceListLive, deviceIdKey } from '../profileDevices.js';
+import { buildDeviceList, paintDeviceList, ensureDeviceListLive, deviceIdKey } from '../profileDevices.js';
 import { t } from '../i18n.js';
 
 /** 同步文案（建面时语言已定；单页四组标签共用）。 */
@@ -150,14 +152,6 @@ function buildMeHome(body) {
     </picture>
     <img class="mf-me-avatar-photo" alt="" hidden>`;
   paintAvatarFrame(frame);
-  if (!id.loggedIn) {
-    const login = document.createElement('button');
-    login.className = 'mf-me-login cfg-btn';
-    login.type = 'button';
-    login.textContent = ttSync('登录账号', 'Sign in');
-    login.addEventListener('click', (e) => { e.stopPropagation(); showLoginModal(); });
-    card.appendChild(login);
-  }
 
   // ② 只读身份读数（全部真实读数；读不到 = 「未知」，禁冒充）。
   el(body, 'mf-hub-label mf-me-grouplabel').textContent = ttSync('账号', 'Account');
@@ -172,12 +166,11 @@ function buildMeHome(body) {
   const gapNote = el(body, 'mf-me-gapnote');
   gapNote.hidden = true;
 
-  // ④ 设备清单（与桌面资料面同一份标记 + 同一份动作实现；标记由
+  // ④ 设备清单（与桌面资料面同一份只读标记；标记由
   //    profileDevices.buildDeviceList() 单点产出，本面只做挂载 —— 零第二套 HTML 串）。
   el(body, 'mf-hub-label mf-me-grouplabel').textContent = t('profile.deviceSection');
   const devHost = el(body, 'mf-hub-rows mf-me-fields');
   devHost.replaceChildren(buildDeviceList());
-  bindDeviceList(devHost, () => { for (const cb of [...paintCbs]) { try { cb(); } catch { /* 一个面不得阻断其它面 */ } } });
   ensureDeviceListLive(devHost);
   paintDeviceList(devHost);
 
@@ -208,7 +201,6 @@ function buildMeHome(body) {
     if (devHost.dataset.pdIds !== wanted) {
       devHost.replaceChildren(buildDeviceList());
       devHost.dataset.pdIds = wanted;
-      bindDeviceList(devHost, () => { for (const cb of [...paintCbs]) { try { cb(); } catch { /* 同上 */ } } });
     }
     paintDeviceList(devHost);
   });

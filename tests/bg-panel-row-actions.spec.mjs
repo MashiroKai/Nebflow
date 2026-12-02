@@ -195,7 +195,11 @@ function watchErrors(page) {
 }
 
 // ── R1：运行中行 —— 圆钮存在且点得动（删除 = 请求停止 + 移出面板）─────────────
-test('R1 运行中行：无文字删除圆钮可点，点击发 cancelAgent 且只移除该行', async ({ page }) => {
+// 人工取消确认批（作者令 2026-11-28）口径修订：点圆钮**先出确认弹窗**（那一击
+// 本身零帧），确认后才发 cancelAgent 并移行。R1 的原有判据（无文字圆钮 / aria /
+// 只移除该行 / 另一行逐字节不变）逐条保留，只在中间补一次显式确认。
+// 首击零帧 + Esc 零帧 + 目标绑定由 tests/agent-cancel-confirm.spec.mjs C6 专门钉。
+test('R1 运行中行：无文字删除圆钮可点，确认后发 cancelAgent 且只移除该行', async ({ page }) => {
   const errors = watchErrors(page);
   await bootApp(page);
   await inject(page, rootStart('live-run-a', { status: 'Processing', name: '在跑甲' }));
@@ -213,6 +217,11 @@ test('R1 运行中行：无文字删除圆钮可点，点击发 cancelAgent 且�
   }
   const targetRow = page.locator(ROWS).filter({ has: page.locator('[data-bg-row-clear="live-run-a"]') });
   await targetRow.locator('[data-bg-row-clear]').click();
+  await page.waitForTimeout(200);
+  // 人工取消确认批：首击只开确认窗，零帧、行未动。
+  expect(sentFrames.filter((f) => f.type === 'cancelAgent'), '首击不得发帧').toHaveLength(0);
+  expect(await page.locator('#delete-box').isVisible(), '必须先出确认窗').toBe(true);
+  await page.click('#delete-confirm');
   await page.waitForTimeout(200);
 
   const cancel = sentFrames.filter((f) => f.type === 'cancelAgent');

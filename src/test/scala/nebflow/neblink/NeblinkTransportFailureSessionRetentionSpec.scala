@@ -1,10 +1,9 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
+import nebflow.neblink.core.*
 
 /**
  * devoscfix 批（2026-09-17）· F-A 会话重交换条件收窄的**双向钉**。

@@ -72,6 +72,12 @@ export const FAMILY = {
     members: ['.duration-badge'],
     identityProps: ['display', 'align-items', 'gap', 'margin-top', 'padding', 'background',
       'border-radius', 'box-shadow', 'user-select', 'width'],
+    // `padding` 曾为本族具名登记的变体属性（chatfooter2 批 2026-12-01，为发送侧
+    // 豁免 `.row.user > .duration-badge` 的 `padding: 0` 而登记）；footer-capsule-all
+    // 批（2026-12-01 22:22 作者裁定「所有 footer 都要有胶囊底」）撤销该豁免块，
+    // 库内再无 `.duration-badge` 上下文变体写 `padding` ⇒ 登记随之撤下（撤销 =
+    // 同等具名决策点；09:25 灰框实为消息滚动区外圈键盘聚焦环，与 footer 无涉，
+    // 见 css/chat.css Duration Badge 块头）。
     variantProps: ['font-size', 'gap', 'background', 'box-shadow', 'opacity', 'cursor',
       'color', 'position', 'display', 'align-items', 'justify-content', 'content', 'left', 'top',
       'width', 'height', 'transform', 'border-radius', 'transition'],

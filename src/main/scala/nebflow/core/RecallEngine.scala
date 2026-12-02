@@ -1,0 +1,792 @@
+package nebflow.core
+
+import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
+
+import java.security.MessageDigest
+import java.sql.{Connection, DriverManager, PreparedStatement, ResultSet}
+import java.time.format.DateTimeFormatter
+import java.time.{Instant, LocalDate, LocalDateTime, ZoneId}
+
+import scala.util.matching.Regex
+
+/**
+ * `stand recall` 原生引擎（工具 CLI 原生化批 2026-12-01，作者令：
+ * 「tools/stand-recall 像这个里面的工具，我都是要做成 cli 的而不是现在这样的
+ * python 脚本」）。
+ *
+ * == 迁移口径 ==
+ *
+ * python 孪生 `tools/stand-recall` 的检索库语义在本对象逐字段移植：
+ *   - 库 schema / 写入路径 / FTS5 bigram 影子列 / bm25+近因衰减排序 / 输出
+ *     （--json 键序、human 文本形态）与脚本完全兼容——同一 `memory.db` 双向
+ *     可读（spec 以 python sqlite3 子进程读 JVM 写出的库为兼容证明）；
+ *   - 引擎自身零 python 依赖（xerial sqlite-jdbc，仓库既有依赖与 FTS5 先例
+ *     SearchIndexService、只读打开先例 TermDb）；
+ *   - 语料分类规则（EXCLUDE_*、SKIP_*、INJECTED_SOURCES、渠道壳解包、派发工件
+ *     判据）与脚本逐条同源；迁移完成前 python 脚本仍是开发仓对照实现，
+ *     头部已注明被 `stand recall` 取代。
+ *
+ * == 消费面 ==
+ *
+ *   - `nebflow.cli.RecallCommand`（`stand recall` 子命令）；
+ *   - MemoryRecallDaemon 自动入库（--source auto 同语义）；
+ *   - MessageRecordSearchTool / ConversationSearchTool / AskLiveSources.recallHits
+ *     进程内检索（外部脚本查找故障面整体退场，legacy systemprop 兼容一版）。
+ *
+ * == 与脚本的已记偏差（均不破库兼容）==
+ *
+ *   - rebuild 的 DROP 段落进同一事务（脚本 executescript 隐式 COMMIT）：崩溃
+ *     时本实现回滚到重建前完整库，脚本会留下半空库——更安全的方向；
+ *   - 非法时间串报 RecallError（脚本整段 traceback）；JSON 数值走 HALF_UP
+ *     取整（python round 为银行家舍入，仅在浮点恰半时不同，消费面为 JSON 数值）。
+ */
+final class RecallError(message: String) extends RuntimeException(message)
+
+object RecallEngine:
+
+  val SchemaVersion: Int = 1
+
+  /** 近因衰减 τ（天，python 孪生 --tau 默认值）。 */
+  val DefaultTau: Double = 30.0
+
+  private val PoolMin = 200
+  private val PoolMax = 2000
+
+  // ── 检索参数与命中形态 ──────────────────────────────────────────────────
+
+  final case class SearchOpts(
+    n: Int = 10,
+    context: Int = 1,
+    role: Option[String] = None,
+    since: Option[String] = None,
+    until: Option[String] = None,
+    sessionIdPrefix: Option[String] = None,
+    tau: Double = DefaultTau,
+    noRecency: Boolean = false,
+    readonly: Boolean = false
+  )
+
+  final case class Neighbor(delta: Int, role: String, ts: Long, text: String)
+  final case class Attachment(kind: String, path: String)
+
+  /** 富命中：bm25 原始分 + 近因注记 + 邻句/附件（脚本 print_hits 解出面）。 */
+  final case class Hit(
+    id: Long,
+    sessionId: String,
+    ts: Long,
+    role: String,
+    text: String,
+    sessionName: String,
+    kind: String,
+    score: Double,
+    rel: Double,
+    ageDays: Double,
+    scoreFinal: Double,
+    neighbors: List[Neighbor] = Nil,
+    attachments: List[Attachment] = Nil
+  )
+
+  final case class UpdateStats(
+    sessions: Int,
+    messages: Int,
+    attachments: Int,
+    excluded: Int,
+    byKind: Map[String, Int],
+    totalMessages: Long,
+    totalAttachments: Long
+  )
+
+  def dbPathOf(dataRoot: os.Path): os.Path = dataRoot / "memory-db" / "memory.db"
+  def manifestPathOf(dataRoot: os.Path): os.Path = dataRoot / "memory-db" / "index-manifest.json"
+
+  // ── 语料分类规则（python 孪生逐条同源）────────────────────────────────
+
+  private val ExcludeIdPrefixes: Seq[String] = Seq("external-")
+  private val ExcludeNamePrefixes: Seq[String] = Seq("Recovered Session", "=== Flow", "📬 Mail from")
+  private val SkipTextPrefixes: Seq[String] = Seq("<system-reminder>", "<context-compact", "[Request interrupted", "<context-compa")
+  private val InjectedSources: Set[String] = Set("mail", "delegate", "subtask", "flow", "skill", "tool")
+
+  /** python `re.match` 语义：串首锚定（无 MULTILINE 的 `^` 只命中串首）。 */
+  private val TaskDispatchPattern = java.util.regex.Pattern.compile(
+    "^(You are |You're |你是|## |\\[TASK\\]|\\[RESULT\\]|\\[INTERRUPT\\]|" +
+      "\\[chain:|\\[Background task|Start working|Test run|Test:|Quick test|Consolidation|" +
+      "Inventory the |Analyze the |Read these |Compare the |Create the file |Here is the |" +
+      "EntityBuilder|代码分析完成|物理分析完成|请修复以下|请分析 Team|对 Nebflow 项目当前|" +
+      "审查本次架构重构|【新 bug|B6-A9|请为 ~/|<task-board>|Fix the |用户要求|测试通信)"
+  )
+
+  private val AttachRe: Regex = "\\[(用户附加文件|用户附加图片):\\s*([^\\]]+)\\]".r
+
+  /** 渠道传输壳（作者微信/飞书/网页控制台原话的引擎包裹层）。 */
+  private val ChannelShellTagRe: Regex = "</?system-reminder>".r
+  private val ChannelMetaLineRe: Regex = "(?m)^[ \\t]*以下消息来自[^\\n]*\\n?".r
+  private val ChannelEmptyBulletRe: Regex = "(?m)^[ \\t]*\\d+\\.[ \\t]*(?=\\n|$)".r
+
+  /** 规则外人工裁定（id → (收录?, 理由)）；manifest 透明落盘。当前为空。 */
+  private val Overrides: Map[String, (Boolean, String)] = Map.empty
+
+  // ── 会话元数据与消息抽取 ────────────────────────────────────────────────
+
+  final case class SessionMeta(id: String, name: String, agentName: Option[String], createdAt: Long, updatedAt: Long)
+  final case class Classified(meta: SessionMeta, kind: Option[String], reason: String)
+  final case class MessageRow(role: String, ts: Long, text: String)
+  final case class AttachmentRow(ts: Long, kind: String, path: String)
+
+  private def loadIndex(dataRoot: os.Path): List[SessionMeta] =
+    val p = dataRoot / "sessions" / "_index.json"
+    if !os.exists(p) then throw RecallError(s"sessions/_index.json not found under $dataRoot")
+    io.circe.parser.parse(os.read(p)) match
+      case Left(e)    => throw RecallError(s"sessions/_index.json unreadable: $e")
+      case Right(json) =>
+        json.hcursor.downField("sessions").as[List[Json]].getOrElse(Nil).map { s =>
+          SessionMeta(
+            id = s.hcursor.downField("id").as[String].getOrElse(""),
+            name = s.hcursor.downField("name").as[String].getOrElse(""),
+            // python s.get("agentName")：缺/ null → None（team/子 agent 排除面）
+            agentName = s.hcursor.downField("agentName").as[Json].toOption.flatMap(_.asString),
+            createdAt = s.hcursor.downField("createdAt").as[Long].getOrElse(0L),
+            updatedAt = s.hcursor.downField("updatedAt").as[Long].getOrElse(0L)
+          )
+        }
+
+  def classifySessions(indexSessions: List[SessionMeta], dataRoot: os.Path): List[Classified] =
+    indexSessions.map { s =>
+      val sid = s.id
+      val name = s.name
+      Overrides.get(sid) match
+        case Some((inc, why)) => Classified(s, if inc then Some("override") else None, why)
+        case None =>
+          if s.agentName.contains("Nebula") then Classified(s, Some("main-current"), "agentName=Nebula（当前根会话）")
+          else if s.agentName.isDefined then Classified(s, None, s"agentName=${s.agentName.get}（team/子 agent 会话）")
+          else if ExcludeIdPrefixes.exists(sid.startsWith) then Classified(s, None, "外部执行器会话")
+          else ExcludeNamePrefixes.find(name.startsWith) match
+            case Some(p) => Classified(s, None, s"排除名前缀「$p」")
+            case None =>
+              if name.startsWith("<context-compact") then
+                Classified(s, Some("main-compacted"), "主会话压缩续篇（采样验证为主 agent 对话）")
+              else firstRealUserText(sid, dataRoot) match
+                case None => Classified(s, None, "无真实用户文本（工具结果/思考碎片或空会话）")
+                case Some(first) =>
+                  val m = TaskDispatchPattern.matcher(first.strip())
+                  if m.find() then
+                    Classified(s, None, s"派发/节点/广播工件（首用户文本命中「${m.group(0).take(12)}…」）")
+                  else Classified(s, Some("main-legacy"), "多会话时代用户↔主 agent 聊天")
+    }
+
+  /** 首条真实用户文本（跳 system-reminder / context-compact / 注入 / 纯工具结果；不剥壳，脚本同）。 */
+  private def firstRealUserText(sid: String, dataRoot: os.Path): Option[String] =
+    val path = dataRoot / "sessions" / s"$sid.json"
+    if !os.exists(path) then None
+    else
+      readSessionFile(path).collectFirst {
+        // python 真值语义：source 空串不算注入
+        case m if msgRole(m).contains("user") && !msgSource(m).exists(_.nonEmpty) =>
+          textOf(msgContent(m))
+      }.filter(t => t.nonEmpty && !SkipTextPrefixes.exists(t.startsWith))
+
+  private def readSessionFile(path: os.Path): List[Json] =
+    try
+      io.circe.parser.parse(os.read(path)) match
+        case Left(_)      => Nil
+        case Right(jsons) => jsons.asArray.fold(Nil)(_.toList)
+    catch case _: Throwable => Nil
+
+  private def msgRole(m: Json): Option[String] = m.hcursor.downField("role").as[Json].toOption.flatMap(_.asString)
+  private def msgSource(m: Json): Option[String] = m.hcursor.downField("source").as[Json].toOption.flatMap(_.asString)
+  private def msgContent(m: Json): Json = m.hcursor.downField("content").as[Json].toOption.getOrElse(Json.Null)
+
+  /** python text_of：str 原样；list → type=="text" 块的 text 以 \n 连接；其余 ""。 */
+  private def textOf(content: Json): String =
+    if content.isString then content.asString.getOrElse("")
+    else if content.isArray then
+      content.asArray.fold(Nil)(_.toList)
+        .filter(b => b.hcursor.downField("type").as[Json].toOption.flatMap(_.asString).contains("text"))
+        .map(b => b.hcursor.downField("text").as[Json].toOption.flatMap(_.asString).getOrElse(""))
+        .mkString("\n")
+    else ""
+
+  /**
+   * 渠道壳解包（2026-10-27 盲区修复孪生）：仅当壳内含「以下消息来自」渠道帧才
+   * 解包：剥壳标 → 去元数据行 → 去空编号残壳，保留作者正文；余文为空 → None
+   * （排除）。非壳文本原样 Some。
+   */
+  private def unwrapChannelShell(t: String): Option[String] =
+    if t.isEmpty || !t.stripLeading().startsWith("<system-reminder>") || !t.contains("以下消息来自") then Some(t)
+    else
+      var body = ChannelShellTagRe.replaceAllIn(t, "")
+      body = ChannelMetaLineRe.replaceAllIn(body, "")
+      body = ChannelEmptyBulletRe.replaceAllIn(body, "")
+      val stripped = body.strip
+      if stripped.isEmpty then None else Some(stripped)
+
+  private def imageBlocks(content: Json): List[String] =
+    if !content.isArray then Nil
+    else
+      content.asArray.fold(Nil)(_.toList)
+        .filter(b => b.hcursor.downField("type").as[Json].toOption.flatMap(_.asString).contains("image"))
+        .map(b => b.hcursor.downField("mediaType").as[Json].toOption.flatMap(_.asString).getOrElse("?"))
+
+  private def attachmentsOfText(t: String, ts: Long): List[AttachmentRow] =
+    AttachRe.findAllMatchIn(t).toList.map { m =>
+      AttachmentRow(ts, if m.group(1) == "用户附加文件" then "file" else "image", m.group(2).strip)
+    }
+
+  /** 消息 → (rows, attachments)；工具结果/thinking/注入全排除（脚本孪生）。 */
+  private def extractMessages(msgs: List[Json]): (List[MessageRow], List[AttachmentRow]) =
+    val rows = List.newBuilder[MessageRow]
+    val atts = List.newBuilder[AttachmentRow]
+    msgs.foreach { m =>
+      val role = msgRole(m).getOrElse("")
+      val ts = m.hcursor.downField("timestamp").as[Long].getOrElse(0L)
+      val content = msgContent(m)
+      if role == "user" then
+        val src = msgSource(m)
+        if !src.exists(InjectedSources.contains) then
+          unwrapChannelShell(textOf(content)) match
+            case None =>
+              imageBlocks(content).foreach(mt => atts += AttachmentRow(ts, "image-inline", s"<inline $mt>"))
+            case Some(t) =>
+              if t.isEmpty || SkipTextPrefixes.exists(t.startsWith) then
+                // 纯附件/图片块消息也可能落在 skip 前缀外——附件登记独立于文本收录
+                imageBlocks(content).foreach(mt => atts += AttachmentRow(ts, "image-inline", s"<inline $mt>"))
+              else
+                atts ++= attachmentsOfText(t, ts)
+                imageBlocks(content).foreach(mt => atts += AttachmentRow(ts, "image-inline", s"<inline $mt>"))
+                rows += MessageRow("user", ts, t)
+      else if role == "assistant" then
+        val t = textOf(content)
+        if t.strip.nonEmpty then
+          rows += MessageRow("assistant", ts, t)
+          atts ++= attachmentsOfText(t, ts)
+      // role == system / 其他：不收
+    }
+    (rows.result(), atts.result())
+
+  /** 会话的全部消息来源：主文件 + compaction 目录的 *-before.json（压缩掉的真历史）。 */
+  private def iterSessionSources(sid: String, dataRoot: os.Path): List[os.Path] =
+    val main = dataRoot / "sessions" / s"$sid.json"
+    val comp = dataRoot / "sessions" / sid / "compaction"
+    val compFiles =
+      if os.isDir(comp) then os.list(comp).toList.map(_.last).filter(_.endsWith("-before.json")).sorted.map(comp / _)
+      else Nil
+    main :: compFiles
+
+  // ── bigram 影子列与 FTS 查询构造（python cjk_bigram_text/fts_query 孪生）──
+
+  private val CjkRanges: Seq[(Int, Int)] = Seq(
+    (0x4E00, 0x9FFF), // CJK 统一表意文字
+    (0x3400, 0x4DBF), // 扩展 A
+    (0x3040, 0x30FF), // 平假名/片假名
+    (0xAC00, 0xD7AF), // 谚文
+    (0xF900, 0xFAFF)  // 兼容表意文字
+  )
+
+  private def isCjk(ch: Char): Boolean =
+    val o = ch.toInt
+    CjkRanges.exists((lo, hi) => lo <= o && o <= hi)
+
+  private def isAsciiAlnum(ch: Char): Boolean =
+    (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+
+  /**
+   * xerj CJK bigram 分词仿真：CJK 连续串 → 交叠 bigram；其余逐字符交还
+   * unicode61 二次切分。索引与查询两侧必须用同一变换（口径单点）。
+   */
+  private def cjkBigramText(text: String): String =
+    val out = scala.collection.mutable.ArrayBuffer.empty[String]
+    val run = new StringBuilder
+    def flush(): Unit =
+      if run.nonEmpty then
+        if run.length == 1 then out += run.toString
+        else for i <- 0 until run.length - 1 do out += (run.charAt(i).toString + run.charAt(i + 1).toString)
+        run.clear()
+    text.foreach { ch =>
+      if isCjk(ch) then run += ch
+      else
+        flush()
+        out += ch.toString
+    }
+    flush()
+    out.mkString(" ")
+
+  /** 查询侧切分：("cjk"|"ascii", payload)。 */
+  private def cjkRuns(query: String): List[(String, String)] =
+    val runs = List.newBuilder[(String, String)]
+    val run = new StringBuilder
+    val buf = new StringBuilder
+    def flushAscii(): Unit = if buf.nonEmpty then { runs += (("ascii", buf.toString)); buf.clear() }
+    def flushCjk(): Unit = if run.nonEmpty then { runs += (("cjk", run.toString)); run.clear() }
+    query.foreach { ch =>
+      if ch.isWhitespace then { flushAscii(); flushCjk() }
+      else if isCjk(ch) then { flushAscii(); run += ch }
+      else { flushCjk(); buf += ch }
+    }
+    flushAscii()
+    flushCjk()
+    runs.result()
+
+  /**
+   * FTS5 MATCH 表达式（渐进放宽 AND → OR；单字 CJK 无谓词 → LIKE 兜底）。
+   * 返回 (andExpr, orExpr, likePattern)——python fts_query 孪生。
+   */
+  private def ftsQuery(query: String): (String, String, String) =
+    val parts = List.newBuilder[String]
+    val singleChars = List.newBuilder[String]
+    cjkRuns(query).foreach {
+      case ("cjk", payload) =>
+        if payload.length == 1 then singleChars += payload
+        else
+          val toks = (0 until payload.length - 1).map(i => payload.substring(i, i + 2))
+          parts += "\"" + toks.mkString(" ") + "\""
+      case ("ascii", payload) =>
+        // ASCII → 单字符 phrase（盲区修复 2026-10-27 孪生）：索引侧对非 CJK 逐
+        // 字符交还；非 alnum 字符在 unicode61 下不成 token，两侧同弃。
+        val tok = payload.filter(isAsciiAlnum)
+        if tok.nonEmpty then parts += "\"" + tok.map(_.toString).mkString(" ") + "\""
+      case _ => ()
+    }
+    val ps = parts.result()
+    val andExpr = ps.mkString(" ")
+    val orExpr = if ps.length > 1 then ps.mkString(" OR ") else ""
+    val sc = singleChars.result()
+    val likePattern = if sc.nonEmpty && ps.isEmpty then "%" + sc.mkString("%") + "%" else ""
+    (andExpr, orExpr, likePattern)
+
+  // ── JDBC 底座（xerial；TermDb 只读 / SearchIndexService FTS5 同款惯例）──
+
+  private val DdlStatements: Seq[String] = Seq(
+    "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)",
+    "CREATE TABLE IF NOT EXISTS sessions(" +
+      "session_id TEXT PRIMARY KEY, name TEXT, kind TEXT, reason TEXT, " +
+      "agent_name TEXT, created_at INTEGER, updated_at INTEGER, " +
+      "msg_count INTEGER DEFAULT 0, first_ts INTEGER, last_ts INTEGER)",
+    "CREATE TABLE IF NOT EXISTS messages(" +
+      "id INTEGER PRIMARY KEY, " +
+      "session_id TEXT NOT NULL REFERENCES sessions(session_id), " +
+      "ts INTEGER NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, " +
+      "idx_text TEXT NOT NULL, hash TEXT NOT NULL, " +
+      "UNIQUE(session_id, ts, role, hash))",
+    "CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, ts, id)",
+    "CREATE TABLE IF NOT EXISTS attachments(" +
+      "id INTEGER PRIMARY KEY, " +
+      "session_id TEXT NOT NULL, message_id INTEGER, ts INTEGER, " +
+      "kind TEXT NOT NULL, path TEXT NOT NULL, " +
+      "UNIQUE(session_id, ts, kind, path))",
+    "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(" +
+      "idx_text, content='messages', content_rowid='id', " +
+      "tokenize='unicode61 remove_diacritics 2')"
+  )
+
+  private def runDdl(conn: Connection): Unit =
+    val st = conn.createStatement()
+    try DdlStatements.foreach(s => st.execute(s))
+    finally st.close()
+
+  /** journal 模式 = WAL（python 孪生 DDL 首行；**必须在事务开启前**——xerial 探针实证：事务内报 "cannot change into wal mode"）。 */
+  private def setJournalWal(conn: Connection): Unit =
+    val st = conn.createStatement()
+    try
+      val rs = st.executeQuery("PRAGMA journal_mode=WAL")
+      try rs.next()
+      finally rs.close()
+    finally st.close()
+
+  private def openDb(dataRoot: os.Path, readonly: Boolean): Connection =
+    val db = dbPathOf(dataRoot)
+    if readonly then
+      if !os.isFile(db) then throw RecallError(s"read-only history index does not exist: $db")
+      val cfg = new org.sqlite.SQLiteConfig()
+      cfg.setReadOnly(true)
+      val conn = DriverManager.getConnection("jdbc:sqlite:" + db.toString, cfg.toProperties)
+      setBusyTimeout(conn)
+      conn
+    else
+      os.makeDir.all(dataRoot / "memory-db")
+      val conn = DriverManager.getConnection("jdbc:sqlite:" + db.toString)
+      setJournalWal(conn)
+      conn.setAutoCommit(false)
+      runDdl(conn)
+      setBusyTimeout(conn)
+      conn
+
+  private def setBusyTimeout(conn: Connection): Unit =
+    val st = conn.createStatement()
+    try st.execute("PRAGMA busy_timeout=10000")
+    finally st.close()
+
+  private def setParam(ps: PreparedStatement, idx: Int, v: Any): Unit = v match
+    case null     => ps.setObject(idx, null)
+    case s: String => ps.setString(idx, s)
+    case l: Long  => ps.setLong(idx, l)
+    case i: Int   => ps.setLong(idx, i.toLong)
+    case d: Double => ps.setDouble(idx, d)
+    case other    => ps.setObject(idx, other)
+
+  private def execUpdate(conn: Connection, sql: String, params: Seq[Any] = Nil): Int =
+    val ps = conn.prepareStatement(sql)
+    try
+      params.zipWithIndex.foreach((p, i) => setParam(ps, i + 1, p))
+      ps.executeUpdate()
+    finally ps.close()
+
+  private def queryOne[A](conn: Connection, sql: String, params: Seq[Any] = Nil)(f: ResultSet => A): Option[A] =
+    val ps = conn.prepareStatement(sql)
+    try
+      params.zipWithIndex.foreach((p, i) => setParam(ps, i + 1, p))
+      val rs = ps.executeQuery()
+      try if rs.next() then Some(f(rs)) else None
+      finally rs.close()
+    finally ps.close()
+
+  private def queryAll[A](conn: Connection, sql: String, params: Seq[Any] = Nil)(f: ResultSet => A): List[A] =
+    val ps = conn.prepareStatement(sql)
+    try
+      params.zipWithIndex.foreach((p, i) => setParam(ps, i + 1, p))
+      val rs = ps.executeQuery()
+      val b = List.newBuilder[A]
+      try while rs.next() do b += f(rs)
+      finally rs.close()
+      b.result()
+    finally ps.close()
+
+  private def execDdl(conn: Connection, sql: String): Unit =
+    val st = conn.createStatement()
+    try st.execute(sql)
+    finally st.close()
+
+  // ── 索引（--update / --rebuild 共用主体，脚本 reindex 孪生）────────────
+
+  def update(dataRoot: os.Path, source: String = "manual", rebuild: Boolean = false): UpdateStats =
+    os.makeDir.all(dataRoot / "memory-db")
+    val conn = DriverManager.getConnection("jdbc:sqlite:" + dbPathOf(dataRoot).toString)
+    try
+      setJournalWal(conn)
+      conn.setAutoCommit(false)
+      // 脚本 open_db 语义：每次打开即建表（幂等 IF NOT EXISTS）——--update 与
+      // --rebuild 都走同一份 DDL。
+      runDdl(conn)
+      if rebuild then
+        // 脚本同款 drop 全量面；本实现在同一事务内（脚本 executescript 隐式
+        // COMMIT——崩溃面差异见文件头「已记偏差」）。
+        execDdl(conn, "DROP TABLE IF EXISTS messages_fts")
+        execDdl(conn, "DROP TABLE IF EXISTS attachments")
+        execDdl(conn, "DROP TABLE IF EXISTS messages")
+        execDdl(conn, "DROP TABLE IF EXISTS sessions")
+        runDdl(conn)
+      val classified = classifySessions(loadIndex(dataRoot), dataRoot)
+      var nSessions = 0
+      var nMessages = 0
+      var nAttachments = 0
+      var nExcluded = 0
+      val byKind = scala.collection.mutable.Map.empty[String, Int]
+      val manifest = List.newBuilder[Json]
+      classified.foreach { case Classified(s, kind, reason) =>
+        val base = JsonObject(
+          "id" -> Json.fromString(s.id),
+          "name" -> Json.fromString(s.name.take(80)),
+          "kind" -> kind.asJson,
+          "reason" -> Json.fromString(reason)
+        )
+        kind match
+          case None =>
+            nExcluded += 1
+            manifest += Json.fromJsonObject(base)
+          case Some(k) =>
+            val (rows, atts) =
+              iterSessionSources(s.id, dataRoot)
+                .map { p => extractMessages(readSessionFile(p)) }
+                .foldLeft((List.empty[MessageRow], List.empty[AttachmentRow])) { case ((r1, a1), (r2, a2)) => (r1 ++ r2, a1 ++ a2) }
+            if rows.isEmpty then
+              nExcluded += 1
+              manifest += Json.fromJsonObject(base.add("note", Json.fromString("0 条可收录消息（空/纯工件）")))
+            else
+              // upsert（盲区修复 2026-10-27 孪生）：first_ts/last_ts 随每跑如实推进
+              execUpdate(
+                conn,
+                "INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?) " +
+                  "ON CONFLICT(session_id) DO UPDATE SET name=excluded.name, kind=excluded.kind, " +
+                  "reason=excluded.reason, agent_name=excluded.agent_name, created_at=excluded.created_at, " +
+                  "updated_at=excluded.updated_at, first_ts=excluded.first_ts, last_ts=excluded.last_ts",
+                Seq(
+                  s.id, s.name, k, reason, s.agentName.orNull,
+                  java.lang.Long.valueOf(s.createdAt), java.lang.Long.valueOf(s.updatedAt),
+                  java.lang.Long.valueOf(rows.length.toLong),
+                  java.lang.Long.valueOf(rows.map(_.ts).min),
+                  java.lang.Long.valueOf(rows.map(_.ts).max)
+                )
+              )
+              var nNew = 0
+              rows.foreach { case MessageRow(role, ts, text) =>
+                nNew += execUpdate(
+                  conn,
+                  "INSERT OR IGNORE INTO messages(session_id,ts,role,text,idx_text,hash) VALUES(?,?,?,?,?,?)",
+                  Seq(s.id, java.lang.Long.valueOf(ts), role, text, cjkBigramText(text), sha116(text))
+                )
+              }
+              // 附件挂到命中消息（按 session+ts+role 找回 rowid；找不到挂 NULL）
+              atts.foreach { case AttachmentRow(ts, akind, apath) =>
+                val mid = queryOne(
+                  conn,
+                  "SELECT id FROM messages WHERE session_id=? AND ts=? AND role='user' ORDER BY id LIMIT 1",
+                  Seq(s.id, java.lang.Long.valueOf(ts))
+                )(_.getLong("id"))
+                execUpdate(
+                  conn,
+                  "INSERT OR IGNORE INTO attachments(session_id,message_id,ts,kind,path) VALUES(?,?,?,?,?)",
+                  Seq(s.id, mid.map(java.lang.Long.valueOf).orNull, java.lang.Long.valueOf(ts), akind, apath)
+                )
+              }
+              val cnt = queryOne(conn, "SELECT COUNT(*) c FROM messages WHERE session_id=?", Seq(s.id))(_.getLong("c")).getOrElse(0L)
+              execUpdate(conn, "UPDATE sessions SET msg_count=? WHERE session_id=?", Seq(java.lang.Long.valueOf(cnt), s.id))
+              nSessions += 1
+              nMessages += nNew
+              nAttachments += atts.length
+              byKind(k) = byKind.getOrElse(k, 0) + 1
+              manifest += Json.fromJsonObject(base.add("indexed_messages", Json.fromInt(rows.length)))
+        end match
+      }
+      val nowIso = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
+      execUpdate(conn, "INSERT OR REPLACE INTO meta VALUES('schema_version',?)", Seq(String.valueOf(SchemaVersion)))
+      execUpdate(conn, "INSERT OR REPLACE INTO meta VALUES('last_update',?)", Seq(nowIso))
+      execUpdate(conn, "INSERT OR REPLACE INTO meta VALUES('last_update_source',?)", Seq(source))
+      // external-content FTS5 同步：messages 为内容表，FTS 由 'rebuild' 命令全量重导
+      execDdl(conn, "INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
+      conn.commit()
+      val totalMessages = queryOne(conn, "SELECT COUNT(*) c FROM messages")(_.getLong("c")).getOrElse(0L)
+      val totalAttachments = queryOne(conn, "SELECT COUNT(*) c FROM attachments")(_.getLong("c")).getOrElse(0L)
+      val stats = Json.obj(
+        "sessions" -> Json.fromInt(nSessions),
+        "messages" -> Json.fromInt(nMessages),
+        "attachments" -> Json.fromInt(nAttachments),
+        "excluded" -> Json.fromInt(nExcluded),
+        "by_kind" -> Json.obj(byKind.toSeq.map { case (k, v) => k -> Json.fromInt(v) }*)
+      )
+      val mf = Json.obj(
+        "schema_version" -> Json.fromInt(SchemaVersion),
+        "last_update_source" -> Json.fromString(source),
+        "stats" -> stats,
+        "sessions" -> Json.fromValues(manifest.result())
+      )
+      os.write.over(manifestPathOf(dataRoot), mf.spaces2)
+      UpdateStats(nSessions, nMessages, nAttachments, nExcluded, byKind.toMap, totalMessages, totalAttachments)
+    catch
+      case e: Throwable =>
+        try conn.rollback()
+        catch case _: Throwable => ()
+        throw e
+    finally conn.close()
+  end update
+
+  // ── 检索（脚本 search/fts_search/like_search/neighbors/attachments_for 孪生）──
+
+  private final case class PreHit(
+    id: Long, sessionId: String, ts: Long, role: String, text: String,
+    sessionName: String, kind: String, score: Double
+  )
+
+  private def recencyOn(opts: SearchOpts): Boolean =
+    !opts.noRecency && opts.tau > 0 && opts.since.isEmpty && opts.until.isEmpty
+
+  private def filtersSql(opts: SearchOpts): (String, Seq[Any]) =
+    val sql = new StringBuilder
+    val params = List.newBuilder[Any]
+    opts.role.foreach { r => sql.append(" AND m.role=?"); params += r }
+    opts.sessionIdPrefix.foreach { s => sql.append(" AND m.session_id LIKE ?"); params += (s + "%") }
+    opts.since.foreach { s => sql.append(" AND m.ts>=?"); params += java.lang.Long.valueOf(parseTimeMs(s)) }
+    opts.until.foreach { u => sql.append(" AND m.ts<=?"); params += java.lang.Long.valueOf(parseTimeMs(u)) }
+    (sql.result(), params.result())
+
+  private def ftsSearch(conn: Connection, opts: SearchOpts, matchExpr: String, limit: Int): List[PreHit] =
+    val (extra, eparams) = filtersSql(opts)
+    val sql =
+      "SELECT m.id, m.session_id, m.ts, m.role, m.text, s.name sname, s.kind, bm25(messages_fts) score " +
+        "FROM messages_fts JOIN messages m ON m.id=messages_fts.rowid " +
+        "JOIN sessions s ON s.session_id=m.session_id WHERE messages_fts MATCH ?" +
+        extra + " ORDER BY score, m.ts DESC LIMIT ?"
+    queryAll(conn, sql, Seq(matchExpr) ++ eparams ++ Seq(java.lang.Long.valueOf(limit.toLong)))(preHitOf)
+
+  private def likeSearch(conn: Connection, opts: SearchOpts, likePattern: String, limit: Int): List[PreHit] =
+    val (extra, eparams) = filtersSql(opts)
+    val sql =
+      "SELECT m.id, m.session_id, m.ts, m.role, m.text, s.name sname, s.kind, 0.0 score " +
+        "FROM messages m JOIN sessions s ON s.session_id=m.session_id WHERE m.text LIKE ?" +
+        extra + " ORDER BY m.ts DESC LIMIT ?"
+    queryAll(conn, sql, Seq(likePattern) ++ eparams ++ Seq(java.lang.Long.valueOf(limit.toLong)))(preHitOf)
+
+  private def preHitOf(rs: ResultSet): PreHit = PreHit(
+    id = rs.getLong("id"),
+    sessionId = rs.getString("session_id"),
+    ts = rs.getLong("ts"),
+    role = rs.getString("role"),
+    text = rs.getString("text"),
+    sessionName = rs.getString("sname"),
+    kind = rs.getString("kind"),
+    score = rs.getDouble("score")
+  )
+
+  private def neighbors(conn: Connection, sessionId: String, hitId: Long, n: Int): List[Neighbor] =
+    val seqOf =
+      "WITH ord AS (SELECT id, ts, role, text, ROW_NUMBER() OVER " +
+        "(PARTITION BY session_id ORDER BY ts, id) seq FROM messages WHERE session_id=?) " +
+        "SELECT id, ts, role, text, seq FROM ord WHERE id=?"
+    queryOne(conn, seqOf, Seq(sessionId, java.lang.Long.valueOf(hitId))) { rs =>
+      (rs.getLong("seq"), rs.getString("role"), rs.getLong("ts"), rs.getString("text"))
+    } match
+      case None => Nil
+      case Some((seq, _, _, _)) =>
+        val bySeq = seqOf.replace("WHERE id=?", "WHERE seq=?")
+        val out = List.newBuilder[(Int, Int, String, Long, String)]
+        for d <- 1 to n; sign <- Seq(-1, 1) do
+          queryOne(conn, bySeq, Seq(sessionId, java.lang.Long.valueOf(seq + sign * d))) { rs =>
+            (rs.getString("role"), rs.getLong("ts"), rs.getString("text"))
+          }.foreach { case (role, ts, text) => out += ((d, sign, role, ts, text)) }
+        out.result().sortBy { case (d, sign, _, _, _) => (d, sign) }
+          .map { case (d, sign, role, ts, text) => Neighbor(d * sign, role, ts, text) }
+
+  private def attachmentsFor(conn: Connection, sessionId: String, ts: Long, windowMs: Long = 1000): List[Attachment] =
+    queryAll(
+      conn,
+      "SELECT kind, path FROM attachments WHERE session_id=? AND ts BETWEEN ? AND ?",
+      Seq(sessionId, java.lang.Long.valueOf(ts - windowMs), java.lang.Long.valueOf(ts + windowMs))
+    )(rs => Attachment(rs.getString("kind"), rs.getString("path")))
+
+  def search(dataRoot: os.Path, query: String, opts: SearchOpts = SearchOpts()): List[Hit] =
+    withConnection(dataRoot, opts) { conn =>
+      val (andExpr, orExpr, likePattern) = ftsQuery(query)
+      val pool = math.min(math.max(opts.n * 20, PoolMin), PoolMax)
+      // 渐进放宽（AND 全词 → OR 放宽 → BM25 排序）；iterator 惰性，命中即止
+      var hits: List[PreHit] =
+        Seq(andExpr, orExpr).iterator.filter(_.nonEmpty).map(ftsSearch(conn, opts, _, pool)).find(_.nonEmpty).getOrElse(Nil)
+      if hits.isEmpty && likePattern.nonEmpty then hits = likeSearch(conn, opts, likePattern, pool)
+      val on = recencyOn(opts)
+      val nowMs = System.currentTimeMillis()
+      val annotated = hits.map { h =>
+        val ageDays = math.max(0.0, (nowMs - h.ts) / 86400000.0)
+        val rel = 0.0 - h.score // bm25 越负匹配越强 → 转正相关（0.0- 免 IEEE 负零）
+        val fin = if on then rel * math.exp(-ageDays / opts.tau) else rel
+        (h, rel, ageDays, fin)
+      }
+      // python annotate_hits：衰减开启才重排（-score_final, -ts——并列时新者优先），
+      // 关闭时保持 SQL 序（时间窗本身即排序意图）
+      val ordered =
+        if on then annotated.sortBy { case (h, _, _, fin) => (-fin, -h.ts) }
+        else annotated
+      ordered.take(opts.n).map { case (h, rel, ageDays, fin) =>
+        Hit(
+          h.id, h.sessionId, h.ts, h.role, h.text, h.sessionName, h.kind, h.score,
+          rel, ageDays, fin,
+          neighbors(conn, h.sessionId, h.id, opts.context),
+          attachmentsFor(conn, h.sessionId, h.ts)
+        )
+      }
+    }
+  end search
+
+  // ── 输出（--json 键序 / human 文本形态，python print_hits 孪生）────────
+
+  /**
+   * --json 形状（message_record_search 契约面）：数组元素键序 =
+   * score, rel, age_days, score_final, ts, role, session_id, session_name,
+   * kind, text, neighbors, attachments；邻句键 = delta, role, ts, text；
+   * 附件键 = kind, path。
+   */
+  def renderJson(hits: List[Hit]): Json =
+    Json.fromValues(hits.map { h =>
+      Json.obj(
+        "score" -> roundTo(h.score, 4),
+        "rel" -> roundTo(h.rel, 4),
+        "age_days" -> roundTo(h.ageDays, 2),
+        "score_final" -> roundTo(h.scoreFinal, 4),
+        "ts" -> Json.fromLong(h.ts),
+        "role" -> Json.fromString(h.role),
+        "session_id" -> Json.fromString(h.sessionId),
+        "session_name" -> Json.fromString(h.sessionName),
+        "kind" -> Json.fromString(h.kind),
+        "text" -> Json.fromString(h.text),
+        "neighbors" -> Json.fromValues(h.neighbors.map { nb =>
+          Json.obj(
+            "delta" -> Json.fromInt(nb.delta),
+            "role" -> Json.fromString(nb.role),
+            "ts" -> Json.fromLong(nb.ts),
+            "text" -> Json.fromString(nb.text)
+          )
+        }),
+        "attachments" -> Json.fromValues(h.attachments.map { a =>
+          Json.obj("kind" -> Json.fromString(a.kind), "path" -> Json.fromString(a.path))
+        })
+      )
+    })
+
+  /** human 文本形态（python print_hits 孪生：命中行/邻句箭头/附件/近因汇总行）。 */
+  def renderText(hits: List[Hit], opts: SearchOpts): List[String] =
+    if hits.isEmpty then List("(no hits)")
+    else
+      val on = recencyOn(opts)
+      val out = List.newBuilder[String]
+      hits.zipWithIndex.foreach { case (h, i) =>
+        val tag =
+          if on then f"[${h.scoreFinal}%.3f · lex ${h.rel}%.3f · ${h.ageDays}%.1fd]"
+          else f"[${h.rel}%.3f]"
+        out += s"#${i + 1} $tag ${fmtTs(h.ts)} · ${h.role} · ${h.kind}「${trim(h.sessionName, 48)}」 (${h.sessionId.take(8)})"
+        out += s"   ${h.role}: ${trim(h.text, 300)}"
+        h.neighbors.foreach { nb =>
+          val arrow = if nb.delta > 0 then "→" else "←"
+          val d = math.abs(nb.delta)
+          out += s"   $arrow${if d == 1 then "" else d.toString} ${nb.role}: ${trim(nb.text, 160)}"
+        }
+        h.attachments.foreach(a => out += s"   📎 [${a.kind}] ${a.path}")
+        out += ""
+      }
+      val ages = hits.map(_.ageDays)
+      val avg = ages.sum / ages.length
+      val tauDisp = if on then opts.tau.toString else "off"
+      out += f"— avg hit age: $avg%.1fd (median ${median(ages)}%.1fd, n=${ages.length}, tau=$tauDisp)"
+      out.result()
+  end renderText
+
+  private def withConnection[A](dataRoot: os.Path, opts: SearchOpts)(f: Connection => A): A =
+    val conn = openDb(dataRoot, opts.readonly)
+    try f(conn)
+    finally conn.close()
+
+  // ── 内部工具 ────────────────────────────────────────────────────────────
+
+  private[core] def parseTimeMs(s: String): Long =
+    val t = s.trim
+    try LocalDateTime.parse(t, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")).atZone(ZoneId.systemDefault()).toInstant.toEpochMilli
+    catch
+      case _: Throwable =>
+        try LocalDate.parse(t, DateTimeFormatter.ofPattern("yyyy-MM-dd")).atStartOfDay(ZoneId.systemDefault()).toInstant.toEpochMilli
+        catch
+          case _: Throwable =>
+            try java.lang.Long.parseLong(t)
+            catch case _: Throwable => throw RecallError(s"invalid time: $s (use YYYY-MM-DD[ HH:MM] or epoch ms)")
+
+  private def trim(t: String, width: Int): String =
+    if t == null then ""
+    else
+      val flat = t.replaceAll("\\s+", " ").trim
+      if flat.length <= width then flat else flat.take(width) + "…"
+
+  private def fmtTs(ms: Long): String =
+    if ms == 0 then "?"
+    else LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+
+  private def sha116(text: String): String =
+    val d = MessageDigest.getInstance("SHA-1").digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+    d.map(b => f"${b & 0xff}%02x").mkString.take(16)
+
+  private def median(vals: Seq[Double]): Double =
+    val s = vals.sorted
+    val n = s.length
+    if n == 0 then 0.0
+    else if n % 2 == 1 then s(n / 2)
+    else (s(n / 2 - 1) + s(n / 2)) / 2.0
+
+  /** JSON 数值取整（HALF_UP + 去尾零；python round 为银行家舍入，差异仅在浮点恰半）。 */
+  private def roundTo(x: Double, scale: Int): Json =
+    val bd = java.math.BigDecimal.valueOf(x).setScale(scale, java.math.RoundingMode.HALF_UP).stripTrailingZeros
+    Json.fromBigDecimal(BigDecimal(bd))
+
+end RecallEngine

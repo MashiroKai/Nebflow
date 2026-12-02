@@ -268,11 +268,15 @@ class MemoryRecallDaemonSpec extends CatsEffectSuite:
     }
   }
 
-  test("NoTool：三处候选全落空 → NoTool（不占节流窗，工具补上后下拍即可恢复）") {
+  test("NoTool（legacy 兼容面）：systemprop 在场而脚本缺席 → NoTool（不占节流窗，工具补上后下拍即可恢复）") {
     withTempDataRoot { root =>
       IO {
         val originalUserDir = sys.props("user.dir")
-        sys.props("user.dir") = root.toString // 掐掉 <cwd>/tools 候选（prop/数据根候选本就无脚本）
+        val originalProp = sys.props.get("nebflow.memoryRecall.toolPath")
+        sys.props("user.dir") = root.toString // 掐掉 <cwd>/tools 候选
+        // 作者令 2026-12-01：默认（无 prop）= 进程内引擎，NoTool 退场；prop 在场
+        // = 旧脚本路径（兼容一个版本），脚本缺席才落 NoTool。
+        sys.props("nebflow.memoryRecall.toolPath") = (root / "no-such-stand-recall").toString
         val state = MemoryRecallDaemon.unsafeState
         try
           val outcome = MemoryRecallDaemon.tickRun(state, minIntervalMs = 0L).unsafeRunSync()
@@ -280,7 +284,36 @@ class MemoryRecallDaemonSpec extends CatsEffectSuite:
           val st = state.get.unsafeRunSync()
           assertEquals(st.lastAttemptMs, 0L, "NoTool 不是尝试，不得推进节流窗")
           assertEquals(st.warnedNoTool, true, "首见应置 WARN 簿记（连见降 debug）")
-        finally sys.props("user.dir") = originalUserDir
+        finally
+          sys.props("user.dir") = originalUserDir
+          originalProp match
+            case Some(v) => sys.props("nebflow.memoryRecall.toolPath") = v
+            case None    => sys.props.remove("nebflow.memoryRecall.toolPath")
+      }
+    }
+  }
+
+  test("进程内默认模式（无 prop）：<cwd>/tools 候选缺席也照样入库——外部脚本依赖整体退场") {
+    withTempDataRoot { root =>
+      IO {
+        val sessionFile = seedRoot(root, System.currentTimeMillis())
+        val _ = sessionFile
+        val originalUserDir = sys.props("user.dir")
+        val originalProp = sys.props.get("nebflow.memoryRecall.toolPath")
+        sys.props("user.dir") = root.toString // 掐掉 <cwd>/tools 候选（进程内模式不应被其影响）
+        sys.props.remove("nebflow.memoryRecall.toolPath")
+        val state = MemoryRecallDaemon.unsafeState
+        try
+          val outcome = MemoryRecallDaemon.tickRun(state, minIntervalMs = 0L).unsafeRunSync()
+          outcome match
+            case MemoryRecallDaemon.TickOutcome.Updated(n, total, _) =>
+              assertEquals(total, 1L, s"首拍 boot 补扫应入库主会话 1 条（n=$n）")
+            case other => fail(s"应为 Updated（进程内引擎），got $other")
+        finally
+          sys.props("user.dir") = originalUserDir
+          originalProp match
+            case Some(v) => sys.props("nebflow.memoryRecall.toolPath") = v
+            case None    => sys.props.remove("nebflow.memoryRecall.toolPath")
       }
     }
   }

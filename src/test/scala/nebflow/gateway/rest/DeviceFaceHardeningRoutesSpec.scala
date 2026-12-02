@@ -1,9 +1,5 @@
 package nebflow.gateway.rest
 
-import nebflow.gateway.*
-
-import nebflow.neblink.core.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
@@ -12,8 +8,9 @@ import nebflow.agent.SharedResources
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
+import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
-import nebflow.neblink.core.NeblinkService
+import nebflow.neblink.core.{NeblinkService, *}
 import nebflow.shared.*
 import org.http4s.*
 import org.http4s.server.websocket.WebSocketBuilder2
@@ -279,7 +276,8 @@ class DeviceFaceHardeningRoutesSpec extends FunSuite:
     def read() = snapshot.invoke(live, "dispatch-snapshot-session")
     val before = read()
     val cli = new ProcessBuilder("python3", "tools/stand-plugins", "--data-root", tempRoot.toString, "list", "--json")
-      .redirectErrorStream(true).start()
+      .redirectErrorStream(true)
+      .start()
     val cliOutput = scala.io.Source.fromInputStream(cli.getInputStream).mkString
     assertEquals(cli.waitFor(), 0, cliOutput)
     assertEquals(read(), before)

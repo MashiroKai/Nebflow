@@ -11,10 +11,17 @@ import java.nio.file.{Files, Path}
  * 失败面是主机能力，不是引擎行为。Mac/有特权 Windows 上探针恒真，零行为变化。
  *
  * 用法：symlink 脚手架 helper（或用例体首行）调 [[assumeSymlinks]]——
- * munit `assume` 失败 ⇒ 该用例记 **ignored**（非 failed），与仓内
+ * munit 假设失败 ⇒ 该用例记 **Skipped/ignored**（非 failed），与仓内
  * `posixOnly()`（SecretsStoreSpec）同一平台门惯例。
+ *
+ * C5 窄修（Gate F 共因分批 2026-11-30 批2 §五）：本 object 里的裸 `assume` 解析到
+ * **Predef.assume**（AssertionError ⇒ 用例记 FAILED —— Gate F 的 21 条「assumption
+ * failed」硬红）。单点修法 = 让本 object 混入 `munit.Assertions`，`assume` 走 munit
+ * 假设语义（`org.junit.AssumptionViolatedException` ⇒ munit runner 映射
+ * `fireTestAssumptionFailed` ⇒ sbt `Status.Skipped`；munit 1.1.0 jar 字节码实证）。
+ * 有 symlink 特权的宿主：`canCreate()` 恒真 ⇒ 零行为变化，用例照跑。
  */
-object SymlinkProbe:
+object SymlinkProbe extends munit.Assertions:
 
   /** 进程级缓存（Test / parallelExecution := false，顺序执行，无竞态）。 */
   private var cached: Option[Boolean] = None

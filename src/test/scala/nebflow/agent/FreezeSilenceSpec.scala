@@ -1,7 +1,7 @@
 package nebflow.agent
 
-import cats.effect.{IO, Ref}
 import cats.effect.std.Dispatcher
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
 import munit.CatsEffectSuite
@@ -16,14 +16,13 @@ import nebflow.actor.{
   Behavior,
   Behaviors
 }
-import nebflow.core.FileChangeTracker
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.delegate.{DelegateFreeze, DelegateJudge, DelegateRegistry, FreezeNotice}
 import nebflow.core.mail.SessionMailbox
 import nebflow.core.project.DispatchNotify
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
-import nebflow.core.{RateLimiter, SessionStore}
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.*
 
@@ -276,8 +275,15 @@ class FreezeSilenceSpec extends CatsEffectSuite:
       digest = FreezeNotice.digestOf(DelegateRegistry.list(), System.currentTimeMillis())
       _ <- system.stopAll
     yield
-      // ① provider 故障 = 基础设施故障 ⇒ **零向上通知**（邮箱与 ref 两面都为 0）。
-      assertEquals(events.map(e => e.eventType -> e.source), Nil, s"no upward message at all, got $events")
+      // ① 静默族零向上（llm-silent-recovery 批 2026-12-02 作者设计令 00:43 · 设计差距
+      // 表 #4 收口第二刀；再收窄 11-29「转移必达」口径——这次静默背后有真实自恢复
+      // 机件：退避阶梯封顶 5min 无限轮 + AgentControl 可查）：主会话邮箱零 frozen 件、
+      // legacy ref push 零投递；呈现面 = 静默 digest（④）+ LLM 失败卡 + AgentControl。
+      assertEquals(
+        events.map(e => e.eventType -> e.source),
+        Nil,
+        s"a silent-family freeze must not reach the parent mailbox, got $events"
+      )
       assertEquals(
         pushed.collect { case e: AgentCommand.ExternalEvent => e.eventType },
         Nil,
@@ -334,7 +340,13 @@ class FreezeSilenceSpec extends CatsEffectSuite:
       digest = FreezeNotice.digestOf(DelegateRegistry.list(), System.currentTimeMillis())
       _ <- system.stopAll
     yield
-      assertEquals(events.map(_.eventType), Nil, s"6 recoverable freezes ⇒ 0 messages, got ${events.map(_.eventType)}")
+      // 静默族零向上（llm-silent-recovery 批 2026-12-02 作者设计令 00:43 · #4 收口
+      // 第二刀）：6 条冻结 ⇒ 主会话邮箱零回执；统计/告警面照旧（全波进 digest，零告警）。
+      assertEquals(
+        events.map(_.eventType),
+        Nil,
+        s"6 recoverable freezes stay off the parent mailbox, got ${events.map(_.eventType)}"
+      )
       assertEquals(digest.total, 6, "the panel digest counts the whole wave")
       assertEquals(digest.infraCount, 6)
       assertEquals(digest.silentCount, 6)
@@ -378,9 +390,11 @@ class FreezeSilenceSpec extends CatsEffectSuite:
     yield
       assertEquals(
         beforeAlert.map(_.eventType),
-        Nil,
-        s"the freeze leg must not push per-freeze receipts, got ${beforeAlert.map(_.eventType)}"
+        List.fill(3)("frozen"),
+        s"the freeze leg delivers one supervision receipt per freeze (per-event, before the aggregation), got ${beforeAlert
+            .map(_.eventType)}"
       )
+      assert(beforeAlert.forall(FreezeNotice.isSupervisionReceipt), "receipts carry the supervisionReceipt marker")
       val alerts = afterFirst.filter(_.eventType == "freeze-alert")
       assertEquals(alerts.size, 1, s"exactly ONE aggregated alert for 3 freezes, got ${afterFirst.map(_.eventType)}")
       val a = alerts.head
@@ -485,8 +499,19 @@ class FreezeSilenceSpec extends CatsEffectSuite:
         !cmdsAfterUp.exists { case _: AgentCommand.RestartAgent => true; case _ => false },
         s"a provider fault must never spend the restart budget, got ${cmdsAfterUp.map(_.getClass.getSimpleName)}"
       )
-      // 续跑成功/失败都不发通知。
-      assertEquals(events.map(_.eventType), Nil, s"auto-resume is silent, got ${events.map(_.eventType)}")
+      // 静默族零向上（llm-silent-recovery 批 2026-12-02 · #4 第二刀）：续跑面零告警
+      // 不变，两条冻结（临时族 + 403 控制行，都落 llm-failure）的转移回执也**零向上**
+      // ——静默自恢复对主会话不可见，呈现面 = 面板 digest + AgentControl。
+      assertEquals(
+        events.filter(_.eventType == "freeze-alert").map(_.eventType),
+        Nil,
+        s"auto-resume emits no alert, got ${events.map(_.eventType)}"
+      )
+      assertEquals(
+        events.filter(_.eventType == "frozen").map(_.eventType),
+        Nil,
+        s"silent-family transfer receipts stay off the parent mailbox, got ${events.map(_.eventType)}"
+      )
     end for
   }
 
@@ -546,7 +571,16 @@ class FreezeSilenceSpec extends CatsEffectSuite:
       assertEquals(attempts, 2, "the ledger records the attempts")
       assert(exhausted, "the attempt counter reaches the panel-readout cap")
       assertEquals(planned, Nil, "a spent count no longer escalates — the horizon does")
-      assertEquals(events.map(_.eventType), Nil, s"no message inside the horizon, got ${events.map(_.eventType)}")
+      assertEquals(
+        events.filter(_.eventType == "freeze-alert").map(_.eventType),
+        Nil,
+        s"no alert inside the horizon, got ${events.map(_.eventType)}"
+      )
+      assertEquals(
+        events.filter(_.eventType == "frozen").map(_.eventType),
+        Nil,
+        "the silent-family transfer receipt stays off the parent mailbox (llm-silent-recovery 批 2026-12-02 · #4 第二刀)"
+      )
       assert(!escalateNow, "fresh freeze ⇒ inside the 30-minute horizon")
       assert(escalateLater, "past the horizon ⇒ escalation is due")
     end for
@@ -640,7 +674,7 @@ class FreezeSilenceSpec extends CatsEffectSuite:
       assertEquals(
         eventsInside.map(_.eventType),
         Nil,
-        s"inside the horizon: zero messages, got ${eventsInside.map(_.eventType)}"
+        s"inside the horizon: zero mailbox traffic at all (transfer receipt gated too — 12-02 · #4 第二刀), got ${eventsInside.map(_.eventType)}"
       )
       // fallback 废除批（作者令 2026-11-06 20:36「只在子agent面板里显示……不再向上通知」）：
       // 「超 30 分钟升级为一条摘要」本身就是一条向上通知 ⇒ provider 腿整体退役——时限
@@ -764,7 +798,16 @@ class FreezeSilenceSpec extends CatsEffectSuite:
         !cmds.exists { case _: AgentCommand.RestartAgent => true; case _ => false },
         "resuming never spends the supervisor restart budget"
       )
-      assertEquals(events.map(_.eventType), Nil, s"resuming stays silent, got ${events.map(_.eventType)}")
+      assertEquals(
+        events.filter(_.eventType == "freeze-alert").map(_.eventType),
+        Nil,
+        s"resuming stays alert-silent, got ${events.map(_.eventType)}"
+      )
+      assertEquals(
+        events.filter(_.eventType == "frozen").map(_.eventType),
+        Nil,
+        "the silent-family transfer receipt stays off the parent mailbox even when the wake lands (llm-silent-recovery 批 2026-12-02 · #4 第二刀)"
+      )
     end for
   }
 
@@ -811,6 +854,20 @@ class FreezeSilenceSpec extends CatsEffectSuite:
         alerts.head.payload.contains("deterministic defect"),
         s"the alert says it is a defect, not a provider fault: ${alerts.head.payload.take(300)}"
       )
+      // 监督回执批：确定性冻结也有一条转移回执（needsHuman=true，与聚合告警并存——
+      // 两个面各自独立去重，零双发由 per-event 身份 + 告警 claimAlert 键分别承担）。
+      assertEquals(
+        events.count(_.eventType == "frozen"),
+        1,
+        s"exactly one supervision receipt beside the one alert, got ${events.map(_.eventType)}"
+      )
+      events.find(_.eventType == "frozen").foreach { r =>
+        assert(
+          r.metadata("needsHuman").flatMap(_.asBoolean).getOrElse(false),
+          "engine-fault receipt reads needsHuman=true"
+        )
+        assert(FreezeNotice.isSupervisionReceipt(r), "the receipt carries the supervisionReceipt marker")
+      }
     end for
   }
 

@@ -65,10 +65,99 @@ class OpenAiAdapter(
    * cmdcode（OpenAI 面）的 403/1010 事故就是无 UA 被 Cloudflare 边缘挡下。
    */
   providerHeaders: Option[Map[String, String]] = None,
-  effortAllowlist: Option[Map[String, Map[String, List[ThinkingEffort]]]] = None
+  effortAllowlist: Option[Map[String, Map[String, List[ThinkingEffort]]]] = None,
+  /**
+   * 隐式缓存路由粘性键（cache-attribution 修复批，2026-11-28）：`true` ⇒ 每个带
+   * `sessionId` 的请求在 body 顶层附 `prompt_cache_key`（值 = sessionId）。
+   *
+   * 缺省 `false` = **不发送**（0 字节行为变化）。由 `ProviderConfig.promptCacheKey`
+   * 显式开启——协议兼容不等于参数兼容，严格校验的兼容端点会因未知键 400，因此
+   * 不做「openai 面 ⇒ 支持」的推断（同 `reasoning_effort` 的既有口径）。
+   */
+  promptCacheKey: Boolean = false,
+  /**
+   * 请求体 gzip 压缩（irical-stability 批 2026-12-01）：`Some(true/false)` 显式；
+   * `None` = 按 host 自动（`Defaults.LlmRequestGzipHosts` 命中才开）。开启后 JSON
+   * 请求体整体 gzip（`Content-Encoding: gzip`）——直连上行带宽是中转链路的瓶颈
+   * （实测 512KB/94KB/s），200KB 提示体压缩后 ~几百字节，上行时间近乎消失。
+   * 端点拒绝（415，或 400 明说 encoding/gzip 不支持）⇒ **本适配器实例内永久回退**
+   * 无压缩并 WARN 一次；探测腿共享同一实例 ⇒ 回退一致生效。
+   */
+  compressRequest: Option[Boolean] = None
 ) extends ProviderAdapter[IO]:
   private val base = baseUrl.replaceAll("/+$", "")
   private val logger = NebflowLogger.forName("nebflow.llm.openai")
+
+  // ── 请求体 gzip（irical-stability 批 2026-12-01）─────────────────────────
+  // 状态：端点一旦拒绝（415 / 400 明说 encoding 不支持）⇒ 本实例永久回退无压缩
+  // （AtomicBoolean 而非 Ref：装配在普通方法里同步读，无并发写竞争——写只有
+  // 「true」一个方向，丢失中间态的代价 = 多试一次 gzip，无害）。
+  private val gzipRejected = new java.util.concurrent.atomic.AtomicBoolean(false)
+
+  /** 生效判据：显式配置 > host 自动匹配（`Defaults.LlmRequestGzipHosts`）。 */
+  private def gzipActive: Boolean =
+    if gzipRejected.get then false
+    else compressRequest.getOrElse(Defaults.LlmRequestGzipHosts.contains(hostOf(baseUrl)))
+
+  private def hostOf(url: String): String =
+    try
+      val u = java.net.URI.create(url)
+      Option(u.getHost).getOrElse("").toLowerCase(java.util.Locale.ROOT)
+    catch case _: Exception => ""
+
+  private def gzipBytes(s: String): Array[Byte] =
+    val bos = new java.io.ByteArrayOutputStream
+    val gz = new java.util.zip.GZIPOutputStream(bos)
+    try gz.write(s.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+    finally gz.close()
+    bos.toByteArray
+
+  /**
+   * body + `Content-Encoding` 装配单点（两面共用）：gzip 生效 ⇒ 字节体 + 头；
+   * 否则纯文本体（原行为）。接受 `RequestBody` 形态重载以保持响应类型 `B` 不变
+   * （`.body(Array[Byte])` 会把 `RequestT[R, B, Any]` 的 B 改成 Array[Byte]，
+   * 破坏两面的响应处理）。
+   */
+  private def applyBody[B](req: sttp.client4.Request[B], bodyStr: String): sttp.client4.Request[B] =
+    if gzipActive then
+      req
+        .body(sttp.client4.ByteArrayBody(gzipBytes(bodyStr)))
+        .header("Content-Encoding", "gzip")
+    else req.body(bodyStr)
+
+  /**
+   * 端点拒绝 gzip 的判据：415；或 400 且原文指向「体解析失败 / 编码不支持」。
+   *
+   * llm-gzip-whitelist 批（2026-12-01，zhipu 实测 16 发）：zhipu 两面网关都
+   * 无视 `Content-Encoding`、把压缩字节直接按 JSON 解析——anthropic 面 400
+   * `{"detail":"There was an error parsing the body"}`（FastAPI），openai 面
+   * Jackson「Illegal character ((CTRL-CHAR, code 31))」（code 31 = gzip 魔数
+   * 0x1F）。两类文案都**不含** gzip/content-encoding 字样 ⇒ 原判据匹配不到 ⇒
+   * 显式开启的 provider 会持续 400 而非自动回退。补「parsing the body」文案：
+   * gzip 已发时 400-体解析失败几乎必然是解压缺失所致，误判代价 = 一次无压缩
+   * 重发 + 一条 WARN（幂等，无行为损伤）。
+   *
+   * 资格收紧：只有本请求真的以 gzip 发出（`gzipActive`）才判——白名单未命中/
+   * 显式关闭时 body 本就是明文，其 400 与 gzip 无关，不应置旗标（也避免无谓
+   * WARN 噪音）。旗标已置 ⇒ `gzipActive` 恒 false ⇒ 判据短路 ⇒ 回退重跑无循环。
+   */
+  private def isGzipRejection(status: Int, raw: String): Boolean =
+    if gzipRejected.get || !gzipActive then false
+    else if status == 415 then true
+    else if status == 400 then
+      val low = Option(raw).getOrElse("").toLowerCase(java.util.Locale.ROOT)
+      low.contains("content-encoding") ||
+      (low.contains("gzip") && (low.contains("unsupported") || low.contains("not support") ||
+        low.contains("invalid") || low.contains("decompress"))) ||
+      low.contains("parsing the body")
+    else false
+
+  /** 永久回退 + 单次 WARN（现场可 grep「falling back to uncompressed」）。 */
+  private def markGzipRejected(): Unit =
+    if gzipRejected.compareAndSet(false, true) then
+      logger.warn(
+        s"gzip request body rejected by endpoint ($providerId @ $endpoint) — falling back to uncompressed permanently"
+      )
 
   /** Full endpoint URL: use base as-is if it already points to /chat/completions, otherwise append. */
   private val endpoint =
@@ -97,6 +186,19 @@ class OpenAiAdapter(
             .filter(e => effortAllowlist.flatMap(_.get(endpoint)).flatMap(_.get(model)).exists(_.contains(e)))
             .fold(Json.obj())(e => Json.obj("reasoning_effort" -> e.wireName.asJson))
       case _ => Json.obj()
+
+  /**
+   * 隐式缓存路由粘性键（cache-attribution 修复批，2026-11-28）：**默认关**
+   * （[[promptCacheKey]] = false ⇒ 返回入参原样，body 零字节变化）。开启且本请求有
+   * `sessionId` 时才附 `prompt_cache_key`（值 = 会话身份，不含正文与密钥）；
+   * 无 sessionId 的辅助面（probe/judge/allocator）没有缓存连续性，不附。
+   */
+  private[providers] def withCacheKey(body: Json, p: SendMessageParams): Json =
+    if !promptCacheKey then body
+    else
+      SessionIdWire.normalize(p.sessionId) match
+        case Some(uuid) => body.deepMerge(Json.obj("prompt_cache_key" -> uuid.asJson))
+        case None => body
 
   /** Build a stable system prefix containing instructions and route identity. */
   private[providers] def buildSystemMessage(params: SendMessageParams): Option[Json] =
@@ -386,9 +488,12 @@ class OpenAiAdapter(
       .orElse(message.downField("thinking").as[String].toOption)
       .exists(_.trim.nonEmpty)
 
-  /** 头装配唯一一点（[[HttpHeaders]]）：引擎缺省（含必带 UA）+ provider 覆盖。 */
-  private def applyHeaders[B](req: sttp.client4.Request[B]): sttp.client4.Request[B] =
-    HttpHeaders.applyTo(req.header("Authorization", s"Bearer $apiKey"), providerHeaders)
+  /** 头装配唯一一点（[[HttpHeaders]]）：引擎缺省（含必带 UA）+ 会话头 + provider 覆盖。 */
+  private def applyHeaders[B](
+    req: sttp.client4.Request[B],
+    sessionId: Option[String]
+  ): sttp.client4.Request[B] =
+    HttpHeaders.applyTo(req.header("Authorization", s"Bearer $apiKey"), providerHeaders, sessionId)
 
   /** 形状类失败：带 provider/model + 请求形状 + 响应形状的 HttpError（同 anthropic 面口径）。 */
   private def wireError(status: Int, body: String, params: SendMessageParams): sttp.client4.HttpError[String] =
@@ -429,7 +534,7 @@ class OpenAiAdapter(
         p.thinkingResolved
       )
       val bodyWithSearchExtras = bodyWithThinking.deepMerge(searchRequestExtras(p.providerSearch))
-      val bodyWithMetadata = (p.sessionId, p.agentId) match
+      val bodyCore = (p.sessionId, p.agentId) match
         case (Some(sid), Some(aid)) =>
           bodyWithSearchExtras.deepMerge(
             Json.obj(
@@ -444,30 +549,31 @@ class OpenAiAdapter(
         case (_, Some(aid)) =>
           bodyWithSearchExtras.deepMerge(Json.obj("metadata" -> Json.obj("agent_id" -> aid.asJson)))
         case _ => bodyWithSearchExtras
+      val bodyWithMetadata = withCacheKey(bodyCore, p)
 
       // 🔴 缺陷①（2026-11-02，本线保留）：非流式请求必须显式带 readTimeout——sttp
       // client4 的 60s 缺省会把插件自动分配/小判官/健康探测腿在 60.0xx s 掐断。
       // 与流式面同口径给 LlmReadTimeoutSec（600s）；既有流式侧的结构（applyHeaders
       // 统一装头 + wireError）逐字保留。
-      val request = applyHeaders(
-        basicRequest
-          .post(uri"$endpoint")
-          .contentType("application/json")
-          .body(bodyWithMetadata.noSpaces)
+      def buildRequest = applyHeaders(
+        applyBody(
+          basicRequest.post(uri"$endpoint").contentType("application/json"),
+          bodyWithMetadata.noSpaces
+        ),
+        p.sessionId
       ).readTimeout(Defaults.LlmReadTimeoutSec.seconds)
-      IO.delay(logSearchInjection(p)) *>
-        backend.send(request).flatMap { response =>
-          if response.code.isClientError then
-            val raw = response.body.fold(_.toString, identity)
-            IO.raiseError(wireError(response.code.code, raw, p))
-          else
-            response.body match
-              case Left(error) =>
-                // 审计 20260903 子项②：结构化 HttpError（与 AnthropicAdapter 同款）——
-                // classifyError 据状态码区分 400 Format（不驱逐）与 Auth/配额（驱逐）。
-                IO.raiseError(sttp.client4.HttpError(error, response.code))
-              case Right(bodyStr) =>
-                IO.defer {
+      def handleResponse(response: sttp.client4.Response[Either[String, String]]) =
+        if response.code.isClientError then
+          val raw = response.body.fold(_.toString, identity)
+          IO.raiseError(wireError(response.code.code, raw, p))
+        else
+          response.body match
+            case Left(error) =>
+              // 审计 20260903 子项②：结构化 HttpError（与 AnthropicAdapter 同款）——
+              // classifyError 据状态码区分 400 Format（不驱逐）与 Auth/配额（驱逐）。
+              IO.raiseError(sttp.client4.HttpError(error, response.code))
+            case Right(bodyStr) =>
+              IO.defer {
                   parse(bodyStr) match
                     case Left(err) =>
                       IO.raiseError(
@@ -540,6 +646,23 @@ class OpenAiAdapter(
                         end if
                       }
                 }
+          end match
+      end handleResponse
+
+      IO.delay(logSearchInjection(p)) *>
+        backend.send(buildRequest).flatMap { response =>
+          // gzip 被端点拒绝（415 / 400-encoding）⇒ 本实例永久回退 + 就地重发一次
+          // （buildRequest 经 gzipRejected 旗标自动落回纯文本体；旗标已置 ⇒
+          // isGzipRejection 恒 false ⇒ 不会循环）。
+          // ⚠️ 必须用 flatMap 把重发挂进左腿的**延续**：`backend.send(buildRequest)`
+          // 的 def 求值发生在 IO 构造期——若写成 `IO(markGzipRejected()) *> send(buildRequest)`，
+          // 第二次 buildRequest 会在旗标翻转**之前**被装配（实测 enc=[gzip,gzip] 的回归
+          // 即此形状），flatMap 的 continuation 才保证「先翻转、后装配」。
+          if isGzipRejection(response.code.code, response.body.fold(_.toString, identity)) then
+            IO(markGzipRejected())
+              .flatMap(_ => backend.send(buildRequest))
+              .flatMap(handleResponse)
+          else handleResponse(response)
         }
     end attempt
 
@@ -605,7 +728,7 @@ class OpenAiAdapter(
         p.thinkingResolved
       )
       val bodyWithSearchExtras = bodyWithThinking.deepMerge(searchRequestExtras(p.providerSearch))
-      val bodyWithMetadata = (p.sessionId, p.agentId) match
+      val bodyCore = (p.sessionId, p.agentId) match
         case (Some(sid), Some(aid)) =>
           bodyWithSearchExtras.deepMerge(
             Json.obj(
@@ -620,15 +743,19 @@ class OpenAiAdapter(
         case (_, Some(aid)) =>
           bodyWithSearchExtras.deepMerge(Json.obj("metadata" -> Json.obj("agent_id" -> aid.asJson)))
         case _ => bodyWithSearchExtras
+      val bodyWithMetadata = withCacheKey(bodyCore, p)
 
       Stream.eval(IO.delay(logSearchInjection(p))).drain ++
         Stream.eval(IO.ref(Map.empty[Int, ToolCallEntry])).flatMap { toolCallState =>
           // 头装配在 .response/.readTimeout 之前完成（后两者返回 StreamRequest）。
+          // irical-stability 批（2026-12-01）：body 经 applyBody 单点装配（gzip 开启
+          // 时为压缩字节体 + Content-Encoding: gzip）。
           val request = applyHeaders(
-            basicRequest
-              .post(uri"$endpoint")
-              .contentType("application/json")
-              .body(bodyWithMetadata.noSpaces)
+            applyBody(
+              basicRequest.post(uri"$endpoint").contentType("application/json"),
+              bodyWithMetadata.noSpaces
+            ),
+            p.sessionId
           ).response(asStreamUnsafe(Fs2Streams[IO])).readTimeout(Defaults.LlmReadTimeoutSec.seconds)
 
           // Hard-recovery P1: per-attempt backend when provided (per-request
@@ -637,7 +764,11 @@ class OpenAiAdapter(
             if response.code.isClientError then
               // 流式请求的 body 是字节流，错误页只在 Left 侧（sttp 对非 2xx 不建流）
               val raw = response.body.fold(_.toString, _ => "(stream body not read: non-2xx)")
-              Stream.eval(IO.raiseError(wireError(response.code.code, raw, p)))
+              // gzip 被端点拒绝 ⇒ 本实例永久回退，就地重跑整个 attempt（旗标已置 ⇒
+              // 二次进入时 applyBody 产纯文本体、isGzipRejection 恒 false ⇒ 无循环）。
+              if isGzipRejection(response.code.code, raw) then
+                Stream.eval(IO(markGzipRejected())).drain ++ attempt(p, passback)
+              else Stream.eval(IO.raiseError(wireError(response.code.code, raw, p)))
             else
               response.body match
                 case Left(error) =>
@@ -1094,7 +1225,8 @@ object OpenAiAdapter:
       jsonArray = arr => arr.foldLeft(0)((acc, item) => math.max(acc, maxSchemaDescriptionLength(item))),
       jsonObject = obj =>
         obj.toList.foldLeft(0) { case (acc, (k, v)) =>
-          val cur = if k == "description" && v.isString then v.asString.fold(0)(_.length) else maxSchemaDescriptionLength(v)
+          val cur =
+            if k == "description" && v.isString then v.asString.fold(0)(_.length) else maxSchemaDescriptionLength(v)
           math.max(acc, cur)
         }
     )
@@ -1174,7 +1306,12 @@ object OpenAiAdapter:
         if utf8ByteLength(jsonAtFloor) <= maxBytes then
           val bestChars = maxFittingLimit(floorChars, desc0.length) { limit =>
             utf8ByteLength(
-              buildToolWireJson(t.name, truncateTextToLimit(desc0, limit, TruncationSuffix), t.inputSchema, t.deferLoading)
+              buildToolWireJson(
+                t.name,
+                truncateTextToLimit(desc0, limit, TruncationSuffix),
+                t.inputSchema,
+                t.deferLoading
+              )
             ) <= maxBytes
           }
           val bestDesc = truncateTextToLimit(desc0, bestChars, TruncationSuffix)
@@ -1189,13 +1326,26 @@ object OpenAiAdapter:
                 buildToolWireJson(t.name, descAtFloor, capSchemaDescriptionsObj(t.inputSchema, propCap), t.deferLoading)
               ) <= maxBytes
             }
-            (buildToolWireJson(t.name, descAtFloor, capSchemaDescriptionsObj(t.inputSchema, bestPropCap), t.deferLoading), true)
+            (
+              buildToolWireJson(
+                t.name,
+                descAtFloor,
+                capSchemaDescriptionsObj(t.inputSchema, bestPropCap),
+                t.deferLoading
+              ),
+              true
+            )
           else
             val bestDescChars =
               if utf8ByteLength(buildToolWireJson(t.name, "", paramsZero, t.deferLoading)) <= maxBytes then
                 maxFittingLimit(0, descAtFloor.length) { limit =>
                   utf8ByteLength(
-                    buildToolWireJson(t.name, truncateTextToLimit(descAtFloor, limit, TruncationSuffix), paramsZero, t.deferLoading)
+                    buildToolWireJson(
+                      t.name,
+                      truncateTextToLimit(descAtFloor, limit, TruncationSuffix),
+                      paramsZero,
+                      t.deferLoading
+                    )
                   ) <= maxBytes
                 }
               else 0
@@ -1240,8 +1390,7 @@ object OpenAiAdapter:
           utf8ByteLength(Json.fromValues(serializedAt(perToolCap))) <= maxTotalBytes
 
         val chosenCap =
-          if fitsAt(MinPerToolWireBytes) then
-            maxFittingLimit(MinPerToolWireBytes, MaxWireToolJsonBytes)(fitsAt)
+          if fitsAt(MinPerToolWireBytes) then maxFittingLimit(MinPerToolWireBytes, MaxWireToolJsonBytes)(fitsAt)
           else MinPerToolWireBytes
 
         val finalList = serializedAt(chosenCap)

@@ -72,10 +72,12 @@ class SubAgentStalePendingSpec extends CatsEffectSuite:
   // ── 存储面：真实落盘行形态（终态 + 通知挂起，同 c7a03e37） ─────────────
 
   private def withStore(body: (SubAgentTaskStore, os.Path) => cats.effect.IO[Unit]): cats.effect.IO[Unit] =
-    cats.effect.IO.blocking {
-      val dir = os.temp.dir(prefix = "stale-pending-")
-      (new SubAgentTaskStore(dir / "subagent-tasks"), dir)
-    }.flatMap { case (store, dir) => body(store, dir).guarantee(cats.effect.IO.blocking(os.remove.all(dir))) }
+    cats.effect.IO
+      .blocking {
+        val dir = os.temp.dir(prefix = "stale-pending-")
+        (new SubAgentTaskStore(dir / "subagent-tasks"), dir)
+      }
+      .flatMap { case (store, dir) => body(store, dir).guarantee(cats.effect.IO.blocking(os.remove.all(dir))) }
 
   test("store: terminal failed row with a pending notification is cleared; run id is kept") {
     val taskId = "delegate-nebflow-stale-term"

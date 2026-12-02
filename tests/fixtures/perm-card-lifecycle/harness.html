@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<!-- perm-card-lifecycle harness.html — 权限卡生命周期批（#3619，2026-12-01）的
+     静态试验台：超时撤回（caller-withdrew）终态跨端一致 + 死卡点击明确反馈 +
+     重载后历史行 requestId 寻址 + 迟到答复可达 + 旧后端不劣化。
+
+     驱动**真实前端模块**（chat.js / askPending.js / persistence.js / chatView.js /
+     i18n.js / state.js —— 无 stub、无打包；msg-token-chip harness 同款自举）。
+     main.js 的帧→调用接线是 2-3 行薄映射，harness 侧按 main.js 处理器逐字镜像
+     （ask-todo-lifecycle harness 同款先例）：
+
+       window.__permCard(msg)         → askPermission 活帧腿（notePermissionAskSeen +
+                                        renderPermissionPrompt，与 main.js :2173-2188 同序）
+       window.__snapshot(asks,covers) → pendingAsksSnapshot 腿（applyPendingAskSnapshot +
+                                        closeStaleAskCards?.()，与 main.js :2103-2110 同序；
+                                        closeStaleAskCards 为可选调用 = 基线树（无该导出）
+                                        保持既有行为——红腿同款 harness，行为差 = 被测树差）
+       window.__closedFrame(msg)      → askUserClosed{caller-withdrew} 腿（closeAskUserCard +
+                                        removePendingAsk，与 main.js :2043-2070 同序）
+       window.__reload(msgs)          → 刷新重载腿（真实 restoreFromBackendHistory）
+       window.__cards()               → .option-box[data-request-id] 读数（locked/answer/perm 类）
+       window.__click(rid, label)     → 点真按钮（允许/拒绝）→ 出站帧捕获在 __sent
+       window.__sent / __toasts       → 出站 WS 帧 / toast 记录（本地捕获，永不出网）
+       window.__settle()              → 两帧 + 微任务排空（closeStaleAskCards 走动态 import）
+
+     🔴 试验台不连任何 socket（state.ws = 记录型替身）；viewport 由 spec 给 375×812
+        ——手机面（作者 07:26 现场即手机）同码路径：卡片渲染/判据/闸门无分设备代码，
+        单一 renderPermissionPrompt + showOptions + isAskCertainlyClosed。
+-->
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>perm-card-lifecycle harness</title>
+  <link rel="stylesheet" href="/src/main/resources/web/css/base.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/chat.css">
+  <!-- marked/katex = renderMarkdownWithMath 管线真依赖（msg-token-chip 同款，chat.js 加载链） -->
+  <script src="/src/main/resources/web/vendor/marked.min.js"></script>
+  <script src="/src/main/resources/web/vendor/katex.min.js"></script>
+  <style>
+    html, body { margin: 0; height: 100%; background: var(--color-bg, #101418); }
+    #chat {
+      position: absolute; top: 0; bottom: 0; left: 50%; transform: translateX(-50%);
+      width: 100%; max-width: 96vw; margin: 0; padding: 8px 0 24px;
+    }
+  </style>
+</head>
+<body>
+  <div id="pending-asks-indicator" class="hidden" role="button" tabindex="0" aria-live="polite">
+    <span class="pa-dot"></span>
+    <span class="pa-count">0</span>
+  </div>
+  <div id="ask-pending-bar" class="hidden" role="list" aria-live="polite"></div>
+  <div id="chat"></div>
+  <script type="module">
+    const WEB = '/src/main/resources/web/js';
+    const { chatViews, ChatView, setActiveView } = await import(`${WEB}/chatView.js`);
+    const state = (await import(`${WEB}/state.js`)).default;
+    const askPending = await import(`${WEB}/askPending.js`);
+    const chat = await import(`${WEB}/chat.js`);
+    await import(`${WEB}/persistence.js`); // 提前入缓存（__reload 动态引同一份）
+
+    const SID = 'harness-session';
+    const chatEl = document.getElementById('chat');
+    chatViews.primary = new ChatView('primary', { chat: chatEl });
+    setActiveView(chatViews.primary);
+    chatViews.primary.setSession(SID);
+    state.activeSessionId = SID;
+
+    // 记录型 WS 替身：出站帧全捕获，永不出网（readyState=OPEN=1，chat.js 闸用同值）。
+    window.__sent = [];
+    state.ws = { readyState: 1, send: (s) => { window.__sent.push(JSON.parse(s)); } };
+    window.__toasts = [];
+    window.__showToast = (msg, kind) => { window.__toasts.push({ msg: String(msg), kind }); };
+
+    const settle = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))));
+    window.__settle = settle;
+
+    /** askPermission 活帧腿（main.js askPermission 处理器活视图分支逐字镜像）。
+     *  notePermissionAskSeen 为可选调用：基线树（红腿）无该导出 ⇒ 跳过 = 既有行为
+     *  （旧 main.js 也不登记）；绿腿登记权威面。行为差全部来自被测树自身。 */
+    window.__permCard = (msg) => {
+      if (typeof askPending.notePermissionAskSeen === 'function') askPending.notePermissionAskSeen(msg);
+      if (msg.replayed || msg.replaces) {
+        chat.reclaimAskUserCards?.(chatEl, msg.requestId);
+        chat.renderPermissionPrompt(msg.toolName, msg.summary, msg.input, msg.sessionId, msg.dangerLevel, msg.sourceAgent, msg.sourceSession, msg.sourceTeam, msg.requestId, msg.safetyMode, msg.retargetedFrom, msg.permDetail);
+        return msg.requestId;
+      }
+      chat.renderPermissionPrompt(msg.toolName, msg.summary, msg.input, msg.sessionId, msg.dangerLevel, msg.sourceAgent, msg.sourceSession, msg.sourceTeam, msg.requestId, msg.safetyMode, msg.retargetedFrom, msg.permDetail);
+      return msg.requestId;
+    };
+
+    /** pendingAsksSnapshot 腿（main.js :2103-2110 逐字镜像；closeStaleAskCards 可选）。 */
+    window.__snapshot = async (asks, covers) => {
+      askPending.applyPendingAskSnapshot(asks, undefined, covers);
+      let swept = 0;
+      if (typeof askPending.closeStaleAskCards === 'function') swept = askPending.closeStaleAskCards();
+      await settle(); // closeStaleAskCards 的锁卡走 chat.js 动态 import（缓存命中 ⇒ 微任务级）
+      return swept;
+    };
+
+    /** 权威对账**不**清扫（快照状态落位、DOM 不锁）——忠实搭建点击闸的覆盖窗：
+     *  权威已判关闭、卡面尚未被清扫锁死（生产 = 清扫锁走动态 import 微任务的窗口，
+     *  以及任何清扫腿异常未达的端）。此态下点击 ⇒ isAskCertainlyClosed 判关闭 ⇒
+     *  闸接管（零出站帧 + 锁卡 + toast），而不是照发帧。 */
+    window.__snapshotNoSweep = async (asks, covers) => {
+      askPending.applyPendingAskSnapshot(asks, undefined, covers);
+      await settle();
+      return 0;
+    };
+
+    /** askUserClosed{caller-withdrew} 腿（main.js :2043-2070 终态映射逐字镜像）。 */
+    window.__closedFrame = async (msg) => {
+      const { t } = await import(`${WEB}/i18n.js`);
+      const note = msg.reason === 'turn-interrupted' ? t('askUser.turnInterrupted')
+        : msg.reason === 'expired-orphan' ? t('askUser.expiredOrphan')
+        : msg.reason === 'answered' ? t('askUser.answeredElsewhere')
+        : msg.reason === 'caller-withdrew' ? t('askUser.timeoutClosed')
+        : (msg.reason && msg.reason !== 'caller-withdrew') ? t('askUser.cancelled')
+        : t('askUser.sourceClosed');
+      chat.closeAskUserCard(msg.sessionId, msg.requestId, note);
+      if (typeof askPending.removePendingAsk === 'function') askPending.removePendingAsk(msg.requestId);
+      await settle();
+    };
+
+    /** 刷新重载腿：真实 restoreFromBackendHistory（persistence.js）。 */
+    window.__reload = async (msgs) => {
+      chatEl.innerHTML = '';
+      const { restoreFromBackendHistory } = await import(`${WEB}/persistence.js`);
+      restoreFromBackendHistory(msgs, {});
+      await settle();
+      return window.__cards();
+    };
+
+    /** 读数：全部带 rid 卡盒。locked = .option-answer 在场（终态）；answer = 终态行文本。 */
+    window.__cards = () => [...document.querySelectorAll('#chat .option-box[data-request-id]')].map(box => ({
+      rid: box.dataset.requestId,
+      locked: !!box.querySelector('.option-answer'),
+      answer: (box.querySelector('.option-answer') || {}).textContent || '',
+      permPending: box.classList.contains('permission-pending-box'),
+      buttons: [...box.querySelectorAll('.option-btn')].map(b => ({ text: b.textContent, disabled: b.disabled, hidden: b.style.display === 'none' })),
+      confirmsHidden: [...box.querySelectorAll('.option-confirm,.option-cancel')].every(b => b.style.display === 'none'),
+    }));
+    window.__cardOf = (rid) => window.__cards().find(c => c.rid === rid) || null;
+    window.__permCardsNoRid = () => document.querySelectorAll('#chat .permission-pending-box:not([data-request-id])').length;
+
+    /** 点真按钮走全链（与产品作答同构）：点选项（picked）→ 点确认钮提交。
+     *  死卡场景确认钮已被锁卡腿隐藏——程序化 click 仍会触发回调 ⇒ 点击闸接管
+     *  （锁卡 + toast + 零出站帧），这正是被测行为。 */
+    window.__click = async (rid, label) => {
+      const esc = window.CSS && CSS.escape ? CSS.escape(rid) : rid;
+      const box = document.querySelector('#chat .option-box[data-request-id="' + esc + '"]');
+      if (!box) return false;
+      const btn = [...box.querySelectorAll('.option-btn')].find(b => b.textContent.trim().startsWith(label));
+      if (!btn) return false;
+      btn.click();
+      const confirm = box.querySelector('.option-confirm');
+      if (confirm) confirm.click();
+      await settle();
+      return true;
+    };
+
+    window.__ready = true;
+  </script>
+</body>
+</html>

@@ -1,13 +1,12 @@
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-
+import cats.effect.unsafe.implicits.global
 import io.circe.Json
 import io.circe.syntax.*
-import cats.effect.unsafe.implicits.global
 import munit.FunSuite
 import nebflow.actor.{ActorRef, AgentCommand, AgentKind, AgentRecord}
 import nebflow.core.tools.{BgHealth, BgTaskRegistry}
+import nebflow.gateway.*
 
 /**
  * 修复批 2026-10-24 spec ①「起后台任务→结束回合→会话状态面可见任务数断言」：

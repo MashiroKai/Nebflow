@@ -3230,9 +3230,13 @@ async function instantSuite(browser, base) {
 }
 
 async function scanAuthGateSuite(browser, base) {
-  const AUTH_LINE = ZH['social.scan.authExpired'] || '登录已过期';
+  // 登录架构落地批 A（2026-12-02 作者令：控制台零登录 UI）：`social.scan.authExpired`
+  // 键随全族退役；401/403 ⇒ 只交统一收口（noteAuthRejected ⇒ sessionGate 横幅 +
+  // 自愈/跳官网），卡内状态行**不再改写**（保留「启动中」读数，不写「登录过期」、
+  // 不落 'io' 兜底）。SAG-1 断言随之翻转为「键退役 + 行不被改写」。
+  const AUTH_LINE_RETIRED = ZH['social.scan.authExpired'] === undefined;
 
-  // SAG-1 — begin 403：开面板即触发 auto-begin ⇒ 横幅 + 文案 + reload 腿。
+  // SAG-1 — begin 403：开面板即触发 auto-begin ⇒ 横幅 + reload 腿（卡行不改写）。
   {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
     const page = await ctx.newPage();
@@ -3255,8 +3259,8 @@ async function scanAuthGateSuite(browser, base) {
     });
     check('SAG-1 begin 403 ⇒ sessionGate 横幅（触发面读数 social-scan）',
       src === 'social-scan', `data-source=${JSON.stringify(src)}`);
-    check('SAG-1 卡内文案改说登录过期（不再是 io）',
-      line.includes(AUTH_LINE) && !line.includes('io'), `statusLine=${JSON.stringify(line)}`);
+    check('SAG-1 authExpired 键已退役 + 卡行不改写（无「登录过期」、无 io 兜底）',
+      AUTH_LINE_RETIRED && !line.includes('登录已过期') && !line.includes('io'), `statusLine=${JSON.stringify(line)}`);
     await page.waitForFunction(() => (window.__reloads || 0) >= 1, undefined, { timeout: 4000 });
     check('SAG-1 自愈 reload 腿被拉动', true, '');
     await ctx.close();

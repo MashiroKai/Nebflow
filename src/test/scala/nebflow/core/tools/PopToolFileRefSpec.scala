@@ -2,8 +2,8 @@ package nebflow.core.tools
 
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.FunSuite
 
 /**
@@ -101,7 +101,7 @@ class PopToolFileRefSpec extends FunSuite:
     val w = warningsOf(p).headOption.getOrElse(fail("warnings expected"))
     assertEquals(w.hcursor.get[String]("ref").toOption, Some(ghost), "原始串")
     assertEquals(w.hcursor.get[String]("reason").toOption, Some("not-found"), "失败原因")
-    assertEquals(resolvedOf(w), Some(ghost), "解析后路径")
+    assertEquals(resolvedOf(w), Some(ghost.replace('\\', '/')), "解析后路径")
     assertEquals(counter(p, "failed"), 1)
 
   test("`~`-rooted reference reports the path after expansion (原始串 → 解析后路径 differ)"):
@@ -170,7 +170,7 @@ class PopToolFileRefSpec extends FunSuite:
     val p = payloadOf(JsonObject("filePath" -> (dir / "clip.mp4").toString.asJson), buf)
     val items = itemsOf(p)
     assertEquals(items.map(_.hcursor.get[String]("kind").toOption.getOrElse("")), List("video"))
-    assertEquals(items.head.hcursor.get[String]("path").toOption, Some((dir / "clip.mp4").toString))
+    assertEquals(items.head.hcursor.get[String]("path").toOption, Some((dir / "clip.mp4").toString.replace('\\', '/')))
     assert(items.head.hcursor.get[String]("src").toOption.isEmpty, "videos always ride the ticket leg")
     assertEquals(counter(p, "referenced"), 1)
     assertEquals(counter(p, "failed"), 0)
@@ -188,7 +188,7 @@ class PopToolFileRefSpec extends FunSuite:
     val p = payloadOf(JsonObject("filePath" -> (dir / "tone.mp3").toString.asJson), buf)
     val items = itemsOf(p)
     assertEquals(items.map(_.hcursor.get[String]("kind").toOption.getOrElse("")), List("audio"))
-    assertEquals(items.head.hcursor.get[String]("path").toOption, Some((dir / "tone.mp3").toString))
+    assertEquals(items.head.hcursor.get[String]("path").toOption, Some((dir / "tone.mp3").toString.replace('\\', '/')))
     assert(items.head.hcursor.get[String]("src").toOption.isEmpty, "audio always rides the ticket leg")
     assertEquals(counter(p, "referenced"), 1)
     assertEquals(counter(p, "failed"), 0)

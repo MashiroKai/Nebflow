@@ -1,7 +1,5 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
@@ -10,6 +8,7 @@ import io.circe.JsonObject
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.core.tools.{RemoteExecutor, ToolError}
+import nebflow.neblink.core.*
 import nebflow.shared.{PathUtil, PeerInfo}
 
 import java.net.{InetAddress, InetSocketAddress, ServerSocket}

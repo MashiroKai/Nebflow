@@ -34,6 +34,35 @@ class ChatRoutes(
    * probe keeps that split exact even though the criterion now also accepts
    * session cookies.
    */
+  /**
+   * worker-executor-only 批（作者令 2026-11-29 20:38：从机=纯执行器，禁本地 LLM
+   * 运行时入口）：门关闭 ⇒ 403 executor_role_denied。三面（/v1/chat、/stream、
+   * OpenAI 兼容 /completions）共用；漏斗层（LlmHandle.send/sendStream 顶部的
+   * ExecutorRoleGate.check）是第二道强制——任何漏网路径在供应商接触前仍被拒。
+   */
+  private def checkRole(req: org.http4s.Request[IO]): IO[Either[org.http4s.Response[IO], Unit]] =
+    if nebflow.core.ExecutorRoleGate.allowed then IO.pure(Right(()))
+    else
+      IO.pure(
+        Left(
+          org.http4s
+            .Response[IO](status = org.http4s.Status.Forbidden)
+            .withEntity(
+              Json.obj(
+                "error" -> "executor_role_denied".asJson,
+                "reason" -> s"this instance runs as a pure executor (${nebflow.core.ExecutorRoleGate.current.statusWire}); local LLM serving faces are refused".asJson
+              )
+            )
+        )
+      )
+
+  /** auth + role 的合并闸：两道都过才放行（面级拒绝形状见 [[checkRole]]）。 */
+  private def gateBoth(req: org.http4s.Request[IO]): IO[Either[org.http4s.Response[IO], Unit]] =
+    checkAuth(req).flatMap {
+      case Left(resp) => IO.pure(Left(resp))
+      case Right(_) => checkRole(req)
+    }
+
   private def checkAuth(req: org.http4s.Request[IO]): IO[Either[org.http4s.Response[IO], Unit]] =
     tokenRef.get
       // GatewayOwnership callers derive principals only from the validated server
@@ -59,7 +88,7 @@ class ChatRoutes(
 
   def routes: HttpRoutes[IO] = HttpRoutes.of[IO] {
     case req @ POST -> Root / "v1" / "chat" =>
-      checkAuth(req).flatMap {
+      gateBoth(req).flatMap {
         case Left(resp) => IO.pure(resp)
         case Right(_) =>
           // visionfix (甲): the failure mapping needs the REQUEST (to know
@@ -81,7 +110,7 @@ class ChatRoutes(
       }
 
     case req @ POST -> Root / "v1" / "chat" / "stream" =>
-      checkAuth(req).flatMap {
+      gateBoth(req).flatMap {
         case Left(resp) => IO.pure(resp)
         case Right(_) =>
           req.as[LlmRequest].attempt.flatMap {
@@ -114,7 +143,7 @@ class ChatRoutes(
     // carrier for a wire-format contract. Raw stream → String removes that
     // coupling.
     case req @ POST -> Root / "v1" / "chat" / "completions" =>
-      checkAuth(req).flatMap {
+      gateBoth(req).flatMap {
         case Left(resp) => IO.pure(resp)
         case Right(_) =>
           req.bodyText.compile.string.attempt.flatMap {

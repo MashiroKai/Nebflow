@@ -136,14 +136,17 @@ class R1CancelTombstoneSpec extends FunSuite:
     os.remove.all(parentSession)
     os.remove.all(seat)
   }
+
   test("T9 终态联动（冻结三路恢复批 2026-11-21）：冻结会话被取消 ⇒ 冻结四槽同写清空，墓碑在场") {
     val id = "delegate-nebflow-t9"
-    DelegateRegistry.put(mkRecord(id).copy(
-      frozenSince = Some(System.currentTimeMillis() - 1000L),
-      frozenReason = Some("llm-failure"),
-      frozenDetail = Some("All providers failed (1 attempt(s); families: format)"),
-      frozenTrigger = Some("failed-event")
-    ))
+    DelegateRegistry.put(
+      mkRecord(id).copy(
+        frozenSince = Some(System.currentTimeMillis() - 1000L),
+        frozenReason = Some("llm-failure"),
+        frozenDetail = Some("All providers failed (1 attempt(s); families: format)"),
+        frozenTrigger = Some("failed-event")
+      )
+    )
     assert(DelegateRegistry.find(id).get.frozenSince.nonEmpty, "precondition: frozen")
     assert(DelegateRegistry.markCancelRequested(id, "the user panel").isRight)
     val rec = DelegateRegistry.find(id).get
@@ -153,7 +156,6 @@ class R1CancelTombstoneSpec extends FunSuite:
     assertEquals(rec.frozenTrigger, None, "cancel must clear frozenTrigger")
     assert(rec.cancelRequestedAt.isDefined, "tombstone must remain")
   }
-
 
   // 可观测性补洞（2026-11-21 作者裁定）：error-freeze 与 supervisor 的 freezeAndHold 是两条
   // 冻结腿，只有后者写 registry/台账 ⇒ 在途子代理冻结对作者完全不可见（digest 恒 0）。
@@ -166,7 +168,10 @@ class R1CancelTombstoneSpec extends FunSuite:
       DelegateRegistry
         .parkFrozen(
           id,
-          DelegateFreeze.detailedWireValue(DelegateFreeze.Reason.LlmFailure, "All providers failed (2 attempt(s); families: server)"),
+          DelegateFreeze.detailedWireValue(
+            DelegateFreeze.Reason.LlmFailure,
+            "All providers failed (2 attempt(s); families: server)"
+          ),
           "All providers failed (2 attempt(s); families: server)",
           "error-freeze"
         )

@@ -722,16 +722,16 @@ class AnthropicAdapter(
     // thinking-config 批（2026-10-28）+ protocol-compat 批（2026-11-01）：
     // wire 翻译单点——按能力类发参数/省略键/显式关态（[[wireThinkingFragment]]）。
     val withThinking = withTools.deepMerge(wireThinkingFragment(params))
-    val body = (params.sessionId, params.agentId) match
-      case (Some(sid), Some(aid)) =>
-        withThinking.deepMerge(
-          Json.obj(
-            "metadata" -> Json.obj("session_id" -> sid.asJson, "agent_id" -> aid.asJson)
-          )
-        )
-      case (Some(sid), _) => withThinking.deepMerge(Json.obj("metadata" -> Json.obj("session_id" -> sid.asJson)))
-      case (_, Some(aid)) => withThinking.deepMerge(Json.obj("metadata" -> Json.obj("agent_id" -> aid.asJson)))
-      case _ => withThinking
+    val userIdOpt = SessionIdWire.normalize(params.sessionId).map(SessionIdWire.anthropicUserIdJson(_))
+    val metadataFields: List[(String, Json)] = List(
+      userIdOpt.map("user_id" -> _.asJson),
+      params.sessionId.map("session_id" -> _.asJson),
+      params.agentId.map("agent_id" -> _.asJson)
+    ).flatten
+    val body =
+      if metadataFields.nonEmpty then
+        withThinking.deepMerge(Json.obj("metadata" -> Json.obj(metadataFields*)))
+      else withThinking
     // 可归因观测（cache-warmup 批）：最终 wire 装配点采指纹（辅助面 sessionId=None
     // 在 observeWire 内零采集；指纹无正文，见 [[CacheAttribution]]）。
     CacheAttribution.observeWire("anthropic", params, providerId, persisted, ephemeralWire)
@@ -769,10 +769,14 @@ class AnthropicAdapter(
    * 本请求的头装配（唯一一点 = [[HttpHeaders]]）：引擎缺省（含必带 UA）+
    * provider 级覆盖 + anthropic 面协议头。auth 头也经这里，保证"改头只改一处"。
    */
-  private def applyHeaders[B](req: sttp.client4.Request[B]): sttp.client4.Request[B] =
+  private def applyHeaders[B](
+    req: sttp.client4.Request[B],
+    sessionId: Option[String]
+  ): sttp.client4.Request[B] =
     HttpHeaders.applyTo(
       req.header("x-api-key", apiKey).header("anthropic-version", "2023-06-01"),
-      providerHeaders
+      providerHeaders,
+      sessionId
     )
 
   /**
@@ -787,38 +791,39 @@ class AnthropicAdapter(
   def sendMessage(params: SendMessageParams): IO[AdapterResponse] =
     def attempt(p: SendMessageParams): IO[AdapterResponse] =
       IO.defer(IO(bodyOf(p, streaming = false).noSpaces)).flatMap { bodyStr =>
-      val request = applyHeaders(
-        basicRequest
-          .post(uri"$endpoint")
-          .contentType("application/json")
-          .body(bodyStr)
-      )
+        val request = applyHeaders(
+          basicRequest
+            .post(uri"$endpoint")
+            .contentType("application/json")
+            .body(bodyStr),
+          p.sessionId
+        )
 
-      backend.send(request).flatMap { response =>
-        if response.code.isClientError then
-          val raw = response.body.fold(_.toString, identity)
-          IO.raiseError(wireError(response.code.code, raw, p))
-        else
-          response.body match
-            case Left(error) =>
-              // 审计 20260903 子项②：非 2xx 升格为结构化 HttpError（带状态码）——
-              // classifyError 的结构化分支据此区分 400 Format（不驱逐）与 Auth/404
-              // 等确证死亡（驱逐）。旧 RuntimeException 文案无状态码，400 只能落
-              // Unknown/Transient → 重试耗尽后照样 markDown（flap 主因）。
-              IO.raiseError(sttp.client4.HttpError(error, response.code))
-            case Right(bodyStr) =>
-              IO.defer {
-                parse(bodyStr) match
-                  case Left(err) =>
-                    IO.raiseError(
-                      new RuntimeException(
-                        s"Failed to parse response: ${err.message} | " +
-                          WireShape.diagnose(providerId, p.model, p.messages, Some(response.code.code), bodyStr)
+        backend.send(request).flatMap { response =>
+          if response.code.isClientError then
+            val raw = response.body.fold(_.toString, identity)
+            IO.raiseError(wireError(response.code.code, raw, p))
+          else
+            response.body match
+              case Left(error) =>
+                // 审计 20260903 子项②：非 2xx 升格为结构化 HttpError（带状态码）——
+                // classifyError 的结构化分支据此区分 400 Format（不驱逐）与 Auth/404
+                // 等确证死亡（驱逐）。旧 RuntimeException 文案无状态码，400 只能落
+                // Unknown/Transient → 重试耗尽后照样 markDown（flap 主因）。
+                IO.raiseError(sttp.client4.HttpError(error, response.code))
+              case Right(bodyStr) =>
+                IO.defer {
+                  parse(bodyStr) match
+                    case Left(err) =>
+                      IO.raiseError(
+                        new RuntimeException(
+                          s"Failed to parse response: ${err.message} | " +
+                            WireShape.diagnose(providerId, p.model, p.messages, Some(response.code.code), bodyStr)
+                        )
                       )
-                    )
-                  case Right(json) => IO.pure(parseNonStreamingResponse(json, p))
-              }
-      }
+                    case Right(json) => IO.pure(parseNonStreamingResponse(json, p))
+                }
+        }
       }
     end attempt
 
@@ -927,34 +932,35 @@ class AnthropicAdapter(
   def sendMessageStream(params: SendMessageParams): Stream[IO, StreamChunk] =
     def attempt(p: SendMessageParams): Stream[IO, StreamChunk] =
       Stream.eval(IO(bodyOf(p, streaming = true).noSpaces)).flatMap { bodyStr =>
-      Stream.eval(IO.ref(Map.empty[Int, (String, String, StringBuilder)])).flatMap { toolCallState =>
-        Stream.eval(IO.ref(Tokens(0, None, None))).flatMap { tokenRef =>
-          // 头装配在 .response/.readTimeout 之前完成（后两者返回 StreamRequest，
-          // 不再是 Request[B]，header() 会丢响应体类型）。
-          val request = applyHeaders(
-            basicRequest
-              .post(uri"$endpoint")
-              .contentType("application/json")
-              .body(bodyStr)
-          ).response(asStreamUnsafe(Fs2Streams[IO])).readTimeout(Defaults.LlmReadTimeoutSec.seconds)
+        Stream.eval(IO.ref(Map.empty[Int, (String, String, StringBuilder)])).flatMap { toolCallState =>
+          Stream.eval(IO.ref(Tokens(0, None, None))).flatMap { tokenRef =>
+            // 头装配在 .response/.readTimeout 之前完成（后两者返回 StreamRequest，
+            // 不再是 Request[B]，header() 会丢响应体类型）。
+            val request = applyHeaders(
+              basicRequest
+                .post(uri"$endpoint")
+                .contentType("application/json")
+                .body(bodyStr),
+              p.sessionId
+            ).response(asStreamUnsafe(Fs2Streams[IO])).readTimeout(Defaults.LlmReadTimeoutSec.seconds)
 
-          // Hard-recovery P1: per-attempt backend when provided (per-request
-          // HttpClient whose shutdownNow aborts exactly this request).
-          Stream.eval(p.attemptBackend.getOrElse(backend).send(request)).flatMap { response =>
-            if response.code.isClientError then
-              // 流式请求的 body 是字节流，错误页只在 Left 侧（sttp 对非 2xx 不建流）
-              val raw = response.body.fold(_.toString, _ => "(stream body not read: non-2xx)")
-              Stream.eval(IO.raiseError(wireError(response.code.code, raw, p)))
-            else
-              response.body match
-                case Left(error) =>
-                  // 同 sendMessage：结构化 HttpError 携带状态码（子项②）。
-                  Stream.eval(IO.raiseError(sttp.client4.HttpError(error, response.code)))
-                case Right(byteStream) =>
-                  parseSseIncrementally(byteStream, toolCallState, tokenRef, p)
+            // Hard-recovery P1: per-attempt backend when provided (per-request
+            // HttpClient whose shutdownNow aborts exactly this request).
+            Stream.eval(p.attemptBackend.getOrElse(backend).send(request)).flatMap { response =>
+              if response.code.isClientError then
+                // 流式请求的 body 是字节流，错误页只在 Left 侧（sttp 对非 2xx 不建流）
+                val raw = response.body.fold(_.toString, _ => "(stream body not read: non-2xx)")
+                Stream.eval(IO.raiseError(wireError(response.code.code, raw, p)))
+              else
+                response.body match
+                  case Left(error) =>
+                    // 同 sendMessage：结构化 HttpError 携带状态码（子项②）。
+                    Stream.eval(IO.raiseError(sttp.client4.HttpError(error, response.code)))
+                  case Right(byteStream) =>
+                    parseSseIncrementally(byteStream, toolCallState, tokenRef, p)
+            }
           }
         }
-      }
       }
 
     // 降级重试（作者令 17:45 第 3 条）：400 + 上游明说"思考必须回传" ⇒ 就地

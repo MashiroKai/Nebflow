@@ -1,8 +1,7 @@
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-
 import munit.FunSuite
+import nebflow.gateway.*
 
 /**
  * attach-split 批（2026-10-24 作者现场报障）源码契约钉：

@@ -1,24 +1,21 @@
 package nebflow.gateway.auth
 
-import nebflow.gateway.*
-
-import nebflow.neblink.portal.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
-import munit.CatsEffectSuite
-import nebflow.neblink.portal.ConsoleTicketStore
-import nebflow.neblink.portal.PortalHostFaces
-import org.http4s.HttpApp
-import org.http4s.server.Router
-import org.http4s.ember.server.EmberServerBuilder
 import com.comcast.ip4s.*
+import munit.CatsEffectSuite
+import nebflow.gateway.*
+import nebflow.neblink.portal.{ConsoleTicketStore, PortalHostFaces, *}
+import org.http4s.HttpApp
+import org.http4s.ember.server.EmberServerBuilder
+import org.http4s.server.Router
 
 import java.net.URI
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
+
 import scala.jdk.CollectionConverters.*
 
 /**

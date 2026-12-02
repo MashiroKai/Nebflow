@@ -1,8 +1,5 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.relay.*
-
 import cats.effect.IO
 import cats.effect.kernel.Resource
 import cats.effect.std.Dispatcher
@@ -16,6 +13,8 @@ import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
 import nebflow.gateway.RestApiRoutes
 import nebflow.llm.ModelCandidate
+import nebflow.neblink.core.*
+import nebflow.neblink.relay.*
 import nebflow.shared.*
 import org.http4s.HttpApp
 import org.http4s.ember.server.EmberServerBuilder
@@ -56,7 +55,8 @@ import scala.jdk.CollectionConverters.*
  *     🔴 不得出现 5.000 s 整间隔 / 12 次每分。
  *  ③ **迟到事件不得重复处置**：每轮真断连**恰一次**重连序列（1 条掉线行 + 1 条 `Reconnected`），
  *     轮间线程/连接计数不增长。
- *  ④ **真掉线仍须摘除（红向）**：TCP 真断（EOF，**无** close 帧）⇒ 仍 `removePeer` + 重连。
+ *  ④ **真掉线仍须处置（红向）**：TCP 真断（EOF，**无** close 帧）⇒ 仍掉线处置 + 重连
+ *     （rosterflag 批 2026-12-01 A2 后：处置 = 打 offline 旗标不出册，removePeer 出册面退役）。
  *
  * 🔴 隔离纪律（任务书 §3/§4/§5）：全程**本机回环** + **非 8080 端口**（`freePort()` 取空闲端口）
  * + **每实例自有 home**（独立 dataRoot ⇒ 独立 deviceId）+ **零生产凭据**（token 用测试常量、
@@ -281,8 +281,15 @@ class NeblinkPresenceHeartbeatLifecycleSpec extends CatsEffectSuite:
 
   /** 服务端：`Router("/api" -> rest <+> presenceWsRoutes)`（同 GatewayMain 挂载形），只绑 127.0.0.1。 */
   private def serve(ms: NeblinkService, ps: NeblinkPresenceService, port: Int): Resource[IO, Unit] =
+    // 信任闸主判据喂点（A2 批 2026-12-01 修复）：updateTrustedIps 返回 IO[Unit]，
+    // 必须直接交给 Resource.eval 运行——此前写法 `IO(ms.updateTrustedIps(...))`
+    // 只**构造**了内层 IO 就丢弃（嵌套 IO bug），trustedPeerIps 恒空 ⇒ 回归窗口里
+    // 全部连接靠种子名册行的「成员+新鲜度」回退腿过闸。A2 之后断开的行
+    // lastSeen=0（旗标不出册语义），回退腿对「断开后再拨」判假 ⇒ 403。
+    // 主判据（IP 信任，生产由 discovery 喂）一旦真正生效，harness 对回环拨号恒过，
+    // 与生产主路径一致；名册新鲜度回归它本来的 UI/信任回退角色。
     Resource.eval(
-      IO(ms.updateTrustedIps(Set("127.0.0.1", "::1", InetAddress.getByName("127.0.0.1").toString)))
+      ms.updateTrustedIps(Set("127.0.0.1", "::1", InetAddress.getByName("127.0.0.1").toString))
     ) *>
       EmberServerBuilder
         .default[IO]
@@ -621,7 +628,8 @@ class NeblinkPresenceHeartbeatLifecycleSpec extends CatsEffectSuite:
                     t0 = s0.tape
                     _ <- IO(println(s"[hb-roster] round=$r ${instanceRoster()}"))
                     _ <- IO(relay.dropAll()) // 真断连：整对 TCP 直接关（无 close 帧 ⇒ EOF/异常路径）
-                    // ④ 真掉线仍须摘除：先等「掉线类」日志出现（⇒ removePeer 已发生）
+                    // ④ 真掉线仍须处置：先等「掉线类」日志出现（⇒ 掉线腿已发生——A2 后为
+                    // applyServerPeerStatus 打旗标 + 重连，不再出名册）
                     _ <- awaitCond(15_000L, s"第 $r 轮掉线日志未出现（tape=$t0）") {
                       val t = tape(recs)
                       (t.timeout + t.disc) > (t0.timeout + t0.disc)

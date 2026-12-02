@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "change": "bu-watch-entry-panel",
+  "mappings": [
+    {
+      "requirement": "WPE-REQ-001",
+      "scenario": "WPE-SCN-001",
+      "implementation": [
+        "src/main/resources/web/js/main/bgAgents.js",
+        "src/main/resources/web/js/iconButtons.js",
+        "src/main/resources/web/js/locales/zh-CN.js",
+        "src/main/resources/web/js/locales/en.js",
+        "src/main/resources/web/css/chat.css"
+      ],
+      "tests": [
+        {"path": "tests/bu-watchpanel.spec.mjs", "name": "P1+P2 (A1/A2) 未挂载零钮；挂载无会话 = 禁用态 + 逐字 tooltip"}
+      ]
+    },
+    {
+      "requirement": "WPE-REQ-001",
+      "scenario": "WPE-SCN-002",
+      "implementation": [
+        "src/main/resources/web/js/main/bgAgents.js",
+        "src/main/resources/web/css/chat.css",
+        "src/main/resources/web/js/locales/zh-CN.js",
+        "src/main/resources/web/js/locales/en.js"
+      ],
+      "tests": [
+        {"path": "tests/bu-watchpanel.spec.mjs", "name": "P4 (A8) takingOver：状态点 + 逐字 tooltip"}
+      ]
+    },
+    {
+      "requirement": "WPE-REQ-002",
+      "scenario": "WPE-SCN-003",
+      "implementation": [
+        "src/main/resources/web/js/main/bgAgents.js",
+        "src/main/resources/web/js/canvas.js"
+      ],
+      "tests": [
+        {"path": "tests/bu-watchpanel.spec.mjs", "name": "P3 (A3) 点钮索票 → 建签激活；再点幂等聚焦（签数不变）"}
+      ]
+    },
+    {
+      "requirement": "WPE-REQ-003",
+      "scenario": "WPE-SCN-004",
+      "implementation": [
+        "src/main/resources/web/js/main.js",
+        "src/main/resources/web/js/canvas.js"
+      ],
+      "tests": [
+        {"path": "tests/bu-watchpanel.spec.mjs", "name": "P5 (A9) 接管开始翻转：非激活围观签落 .nf-unread，激活签不旁落"}
+      ]
+    }
+  ]
+}

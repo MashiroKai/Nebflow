@@ -57,11 +57,15 @@ object LlmProxyRouting:
    * `fallback`（通常 = JVM 默认选择器 = 系统代理）。`fallback` 为 null 时其余
    * host 亦直连（兜底不炸）。
    */
-  final class HostDirectProxySelector(val direct: Set[String], val fallback: ProxySelector) extends ProxySelector:
+  final class HostDirectProxySelector(
+    val direct: Set[String],
+    val fallback: ProxySelector,
+    val fallbackActive: () => Boolean = () => false
+  ) extends ProxySelector:
 
     override def select(uri: URI): JList[Proxy] =
       val h = Option(uri).flatMap(u => Option(u.getHost)).map(_.toLowerCase)
-      if h.exists(direct.contains) then JList.of(Proxy.NO_PROXY)
+      if h.exists(direct.contains) && !fallbackActive() then JList.of(Proxy.NO_PROXY)
       // 底为 null 或指向自身（会自我递归）时，其余 host 亦直连——不依赖
       // `ProxySelector.getDefault()`（避免默认器恰为本类时的自递归）。
       else if fallback == null || fallback.eq(this) then JList.of(Proxy.NO_PROXY)
@@ -79,6 +83,13 @@ object LlmProxyRouting:
    *   kill-switch（[[nebflow.shared.Defaults.LlmDirectConnect]]）；false ⇒ None。
    */
   def fromConfig(config: NebflowServiceConfig, enabled: Boolean): Option[ProxySelector] =
+    fromConfig(config, enabled, () => false)
+
+  def fromConfig(
+    config: NebflowServiceConfig,
+    enabled: Boolean,
+    fallbackActive: () => Boolean
+  ): Option[ProxySelector] =
     if !enabled then None
     else
       val hosts = directHosts(config.llm.providers.values.map(_.baseUrl))
@@ -89,7 +100,13 @@ object LlmProxyRouting:
         val base = ProxySelector.getDefault() match
           case h: HostDirectProxySelector => h.fallback
           case other => other
-        Some(new HostDirectProxySelector(hosts, base))
+        Some(new HostDirectProxySelector(hosts, base, fallbackActive))
   end fromConfig
+
+  def hasFallbackProxy(selector: Option[ProxySelector], probeUri: Option[URI] = None): Boolean =
+    selector match
+      case Some(h: HostDirectProxySelector) => nebflow.shared.DirectProxyFallback.hasSystemProxy(h.fallback, probeUri)
+      case Some(other)                      => nebflow.shared.DirectProxyFallback.hasSystemProxy(other, probeUri)
+      case None                             => nebflow.shared.DirectProxyFallback.hasSystemProxy(ProxySelector.getDefault(), probeUri)
 
 end LlmProxyRouting

@@ -1,11 +1,11 @@
 package nebflow.gateway
 
 import cats.effect.{IO, Ref}
-import nebflow.llm.ModelCandidate
 import io.circe.Json
 import munit.CatsEffectSuite
 import nebflow.agent.SharedResources
 import nebflow.core.project.ProjectStore
+import nebflow.llm.ModelCandidate
 import nebflow.shared.{NebflowServiceConfig, PathUtil, ServiceLlmConfig}
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*

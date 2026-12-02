@@ -15,6 +15,24 @@ import nebflow.shared.PathUtil
  */
 class PidMetaSpec extends FunSuite:
 
+  /**
+   * C4 窄修（Gate F 批2 §五）：占位进程跨平台助手。被测语义 = pid 存活性记账
+   * （writeFresh 矩阵），载体进程可换。POSIX 臂 `true`/`sleep` 逐字；Windows 臂
+   * `cmd /c exit 0`（即刻退出码 0）/ `ping -n N 127.0.0.1`（长跑）—— 探针 P2/P3
+   * 实证（evidence/FixtureCarrierProbe.out.txt）。
+   */
+  private def isWin: Boolean = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+
+  /** 即刻退出的占位进程（POSIX `true` 的跨平台等价）。 */
+  private def exitZeroProcess(): Process =
+    if isWin then new ProcessBuilder("cmd", "/c", "exit", "0").start()
+    else new ProcessBuilder("true").start()
+
+  /** 长跑占位进程（POSIX `sleep N` 的跨平台等价）。 */
+  private def sleeperProcess(secs: Int): Process =
+    if isWin then new ProcessBuilder("ping", "-n", (secs + 1).toString, "127.0.0.1").start()
+    else new ProcessBuilder("sleep", secs.toString).start()
+
   private def withTempRoot(f: => Unit): Unit =
     val original = PathUtil.dataRoot
     val tmp = os.temp.dir(prefix = "pidmeta-spec-")
@@ -95,7 +113,7 @@ class PidMetaSpec extends FunSuite:
   test("writeFresh overwrites when the .pid pid is dead (crash leftover)") {
     withTempRoot {
       // a spec-owned process that is already gone
-      val p = new ProcessBuilder("true").start()
+      val p = exitZeroProcess()
       p.waitFor()
       ProcessManager.writePid(p.pid())
       os.write.over(PathUtil.dataRoot / ".pid.meta", """{"startedBy":"sbt"}""")
@@ -117,7 +135,7 @@ class PidMetaSpec extends FunSuite:
 
   test("writeFresh no-clobbers a live foreign pid's meta") {
     withTempRoot {
-      val foreign = new ProcessBuilder("sleep", "30").start()
+      val foreign = sleeperProcess(30)
       try
         assert(foreign.isAlive)
         ProcessManager.writePid(foreign.pid())

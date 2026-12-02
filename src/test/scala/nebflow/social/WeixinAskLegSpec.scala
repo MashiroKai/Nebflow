@@ -1,9 +1,8 @@
 package nebflow.social
 
-import cats.effect.IO
-import cats.effect.Ref
-import cats.syntax.all.*
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
+import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite

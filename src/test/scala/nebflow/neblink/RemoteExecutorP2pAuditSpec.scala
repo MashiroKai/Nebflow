@@ -1,7 +1,5 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
@@ -10,7 +8,8 @@ import io.circe.JsonObject
 import io.circe.parser.parse
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.core.tools.{RelayExecAudit, RemoteExecutor, ToolContext}
+import nebflow.core.tools.{P2pPathDecision, P2pProbePolicy, P2pReachability, RelayExecAudit, RemoteExecutor, ToolContext}
+import nebflow.neblink.core.*
 import nebflow.shared.{PathUtil, PeerInfo}
 
 import java.net.{InetAddress, InetSocketAddress, ServerSocket}
@@ -222,6 +221,151 @@ class RemoteExecutorP2pAuditSpec extends CatsEffectSuite:
         assertEquals(c.downField("targetDeviceId").as[String].toOption, Some("peer-1"))
         assertEquals(c.downField("action").as[String].toOption, Some("Bash"))
         assertEquals(c.downField("projectRoot").as[String].toOption, Some("/tmp/qa-p2p-proj"))
+      }
+  }
+
+  // ── ③ F4/F5（direct-leg-recovery 批 2026-12-01）：审计行 attempted/skipReason 口径 ──
+  // 口径唯一性：attempted=true ⇔ 该行是真实直连拨号的记录；attempted=false + skipReason
+  // ⇔ 该派发未在直连上（旁路/中继）。直连占比据此反映真实拨号（诊断 E5：修前每个 relay
+  // 派发都先写一条 p2p 行，旁路被数成了直连，占比 49.5% vs 真实 ≈91%）。
+
+  private def parsedRows(lines: List[String]) =
+    lines.map(l => parse(l).fold(e => fail(s"invalid JSONL: $e"), x => x).hcursor)
+
+  test("F4:负缓存旁路派发 ⇒ p2p 行 attempted=false 且 skipReason 有值（negative-cache/probe-unreachable）") {
+    val deadPort = freeTcpPort()
+    Dispatcher
+      .parallel[IO]
+      .use { dispatcher =>
+        for
+          ms <- NeblinkService.create(0, dispatcher)
+          _ = ms.setRelayClient(None)
+          _ <- IO(RemoteExecutor.initialize(ms, dispatcher, None))
+          _ <- ms.upsertPeer(PeerInfo("peer-1", "peer-one", "macos", s"http://127.0.0.1:$deadPort"))
+          // 第一发：账本空 ⇒ 真探测（refused，毫秒级）⇒ 全败写负缓存 ⇒ 探针行 = probe-unreachable
+          _ <- RemoteExecutor.current.get
+            .execute(
+              "peer-one",
+              "Bash",
+              JsonObject("command" -> "uname -a".asJson),
+              Some(ToolContext(projectRoot = "/tmp/qa-p2p-proj"))
+            )
+          // 第二发：负缓存命中 ⇒ 0ms 旁路 ⇒ 行 = negative-cache
+          _ <- RemoteExecutor.current.get
+            .execute(
+              "peer-one",
+              "Bash",
+              JsonObject("command" -> "uname -a".asJson),
+              Some(ToolContext(projectRoot = "/tmp/qa-p2p-proj"))
+            )
+          lines <- IO.blocking(auditLines)
+        yield lines
+      }
+      .map { lines =>
+        val rows = parsedRows(lines)
+        assert(rows.nonEmpty, "至少一条审计行")
+        // 全部行都是旁路：attempted=false 且 skipReason 有值
+        rows.foreach { c =>
+          assertEquals(
+            c.downField("attempted").as[Boolean].toOption,
+            Some(false),
+            s"旁路派发行必须 attempted=false: via=${c.downField("via").as[String].toOption}"
+          )
+          val reason = c.downField("skipReason").as[String].toOption.getOrElse(fail("旁路行必须有 skipReason"))
+          assert(
+            reason == "negative-cache" || reason == "probe-unreachable",
+            s"skipReason 值域（negative-cache|probe-unreachable）: $reason"
+          )
+        }
+        // 第二发的行恒 negative-cache（负缓存命中 ⇒ 0ms 旁路，不付探测）
+        assertEquals(
+          rows.last.downField("skipReason").as[String].toOption,
+          Some("negative-cache"),
+          "第二发必须命中负缓存旁路"
+        )
+      }
+  }
+
+  test("F4:直连派发 ⇒ p2p 行 attempted=true 且不落 skipReason 键") {
+    IO.blocking(new StubPeerServer())
+      .flatMap { stub =>
+        Dispatcher
+          .parallel[IO]
+          .use { dispatcher =>
+            for
+              ms <- NeblinkService.create(0, dispatcher)
+              _ = ms.setRelayClient(None)
+              _ <- IO(RemoteExecutor.initialize(ms, dispatcher, None))
+              _ <- ms.upsertPeer(PeerInfo("peer-1", "peer-one", "macos", stub.address))
+              // 清干净进程级账本残留，保证这发走真探测 ⇒ 直连
+              _ <- IO(P2pReachability.current.invalidate("peer-1"))
+              res <- RemoteExecutor.current.get
+                .execute(
+                  "peer-one",
+                  "Bash",
+                  JsonObject("command" -> "echo hi".asJson),
+                  Some(ToolContext(projectRoot = "/tmp/qa-p2p-proj"))
+                )
+              lines <- IO.blocking(auditLines)
+            yield (res, lines)
+          }
+          .guarantee(IO.blocking(stub.close()))
+      }
+      .map { case (res, lines) =>
+        assert(res.isRight, s"直连必须成功: $res")
+        val bizRows = parsedRows(lines).filterNot(_.downField("kind").as[String].toOption.contains("probe"))
+        assert(bizRows.nonEmpty, "业务行必须存在")
+        val c = bizRows.head
+        assertEquals(c.downField("via").as[String].toOption, Some("p2p"))
+        assertEquals(c.downField("attempted").as[Boolean].toOption, Some(true), "直连派发行必须 attempted=true")
+        assertEquals(
+          c.downField("skipReason").as[String].toOption,
+          None,
+          "attempted=true 行不落 skipReason 键（缺省即旧行为）"
+        )
+      }
+  }
+
+  test("F5:候选全被无路由压制 ⇒ p2p 行 skipReason=no-route-suppressed 且不写负缓存") {
+    val deadPort = freeTcpPort()
+    Dispatcher
+      .parallel[IO]
+      .use { dispatcher =>
+        for
+          ms <- NeblinkService.create(0, dispatcher)
+          _ = ms.setRelayClient(None)
+          _ <- IO(RemoteExecutor.initialize(ms, dispatcher, None))
+          _ <- ms.upsertPeer(PeerInfo("peer-1", "peer-one", "macos", s"http://127.0.0.1:$deadPort"))
+          // 唯一候选被无路由压制（TTL 300s 内；suppressNoRoute 内部按 host:port 归一键）
+          _ <- IO(P2pReachability.current.suppressNoRoute(s"http://127.0.0.1:$deadPort", System.currentTimeMillis()))
+          _ <- RemoteExecutor.current.get
+            .execute(
+              "peer-one",
+              "Bash",
+              JsonObject("command" -> "uname -a".asJson),
+              Some(ToolContext(projectRoot = "/tmp/qa-p2p-proj"))
+            )
+          lines <- IO.blocking(auditLines)
+          stillClean <- IO(
+            P2pReachability.current
+              .shouldSkip("peer-1", P2pPathDecision.addressKey(PeerInfo("peer-1", "peer-one", "macos", s"http://127.0.0.1:$deadPort")), System.currentTimeMillis())
+          )
+        yield (lines, stillClean)
+      }
+      .map { case (lines, stillClean) =>
+        val rows = parsedRows(lines)
+        assert(rows.nonEmpty, "至少一条审计行")
+        assertEquals(
+          rows.last.downField("skipReason").as[String].toOption,
+          Some("no-route-suppressed"),
+          "全压制派发行必须标 no-route-suppressed"
+        )
+        assertEquals(rows.last.downField("attempted").as[Boolean].toOption, Some(false))
+        assertEquals(
+          stillClean,
+          false,
+          "全压制派发不得写负缓存（诊断要求：不再计入失败与拨号时间；300s 后自然复评）"
+        )
       }
   }
 

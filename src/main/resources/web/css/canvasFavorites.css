@@ -118,19 +118,17 @@ body.mobile-layer .mf-strip-chip .mf-cv-star svg { width: 18px; height: 18px; }
   transition: opacity 180ms ease, transform 180ms ease;
 }
 .cfp-page.is-open { opacity: 1; transform: none; }
-.cfp-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 52px;
-  padding: env(safe-area-inset-top, 0) 16px 0;
-  position: relative;
+/* 页面顶栏 = 共享悬浮胶囊壳（panelHeader.js 工厂挂载；手机面板顶栏单源批
+   2026-11-30，标准参照 = 个人主页）。样式单源 = mobileLayer.css 既有块
+   （body.mobile-layer 作用域的 .mobile-page-header / .mobile-back-btn /
+   .mobile-panel-capsule / .mobile-panel-actions）；零高带不占流，搜索区
+   以下让位 = --mchrome-clear（簇顶 16 + 钮 48 + 呼吸 8）+ 安全区，
+   禁自建第二套顶栏造型（check-panel-header-single-source I3）。 */
+.cfp-search {
+  margin-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
+  padding: var(--ds-space-2) var(--ds-space-6);
   flex: none;
 }
-.cfp-back { flex: none; height: auto; min-height: var(--ds-page-back-size); overflow-wrap: anywhere; }
-.cfp-actions { flex: none; width: var(--ds-page-back-size); height: var(--ds-page-back-size); pointer-events: none; }
-.cfp-title { flex: 1; min-width: 0; margin: 0; padding-left: var(--ds-page-back-size); text-align: center; overflow-wrap: anywhere; font-size: 17px; font-weight: 600; }
-.cfp-search { padding: var(--ds-space-2) var(--ds-space-6); flex: none; }
 /* 搜索字段由消息面板共用的 sf-field 构建，圆角由输入面单源提供。 */
 .cfp-tabs {
   display: flex;
@@ -208,15 +206,18 @@ body.mobile-layer .mf-strip-chip .mf-cv-star svg { width: 18px; height: 18px; }
 .cfp-pdf-badge { color: inherit; font-size: inherit; font-weight: 600; }
 .cfp-empty { text-align: center; padding: var(--ds-space-12) var(--ds-space-4); color: var(--color-text-muted); font-size: var(--ds-fs-body); line-height: 1.6; overflow-wrap: anywhere; }
 
-/* 收藏页在 1200 档（桌面）：居中定宽卡片，手机 ≤ 480 撑满。 */
+/* 收藏页在 1200 档（桌面）：居中定宽卡片，手机 ≤ 480 撑满。
+   （顶栏 = 共享壳全宽悬浮带，不参与居中定宽组。） */
 @media (min-width: 768px) {
   .cfp-page { inset: 40px 0 0; }
-  .cfp-bar, .cfp-search, .cfp-tabs, .cfp-body { width: 100%; max-width: 760px; margin: 0 auto; box-sizing: border-box; }
+  .cfp-search, .cfp-tabs, .cfp-body { width: 100%; max-width: 760px; margin: 0 auto; box-sizing: border-box; }
   .cfp-body { padding-bottom: 40px; }
 }
 .cfp-row.is-invalid { opacity: .45; }
 
-/* Sidebar instance shares the page renderer without escaping the panel. */
+/* Sidebar instance shares the page renderer without escaping the panel.
+   侧栏头 = panel-header / panel-title 共享族（sidebar.css 单源；mountFavoritesSidebar
+   挂载），搜索区不接手机壳的 --mchrome-clear 顶让位。 */
 #panel-favorites .cfp-sidebar {
   position: relative;
   inset: auto;
@@ -228,16 +229,8 @@ body.mobile-layer .mf-strip-chip .mf-cv-star svg { width: 18px; height: 18px; }
   transform: none;
 }
 #panel-favorites .cfp-sidebar { color: var(--color-frame-text); background: transparent; }
-#panel-favorites .cfp-sidebar .cfp-bar {
-  min-height: 0;
-  padding: var(--ds-space-3) var(--ds-space-4);
-}
-#panel-favorites .cfp-sidebar .cfp-title {
-  text-align: left;
-  font-size: var(--ds-fs-body);
-  font-weight: var(--ds-fw-btn);
-}
-#panel-favorites .cfp-sidebar .cfp-bar,
+#panel-favorites .cfp-sidebar .cfp-search { margin-top: 0; }
+#panel-favorites .cfp-sidebar .panel-header,
 #panel-favorites .cfp-sidebar .cfp-search,
 #panel-favorites .cfp-sidebar .cfp-tabs,
 #panel-favorites .cfp-sidebar .cfp-body { max-width: none; }

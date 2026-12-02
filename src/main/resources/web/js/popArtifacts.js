@@ -58,6 +58,9 @@ import { EVENTS } from './events.js';
 import state from './state.js';
 import { escapeHtml, smartScroll, localizeToolLabel, localizeToolSummary } from './utils.js';
 import { ticketUrl, reMint } from './nfTicket.js';
+// 跨机 Pop 批（2026-11-29）：远端引用件的媒体水合腿——每次渲染回来源设备重验
+// 授权/新鲜度后取新鲜 pickup 落点（叶子模块，零环）。
+import { popReadRemote } from './popRemoteRead.js';
 // 媒体点击统一批（P16 · 2026-11-11 作者令「电脑端的媒体统一都是canvas打开，手机端
 // 的媒体统一都是直接打开」）：媒体点击分流单点（手机系统直开 / 桌面 Canvas / 灯箱兜底）。
 import { routeMediaClick, mediaKind } from './mediaOpenRoute.js';
@@ -77,10 +80,20 @@ import { saveFileBlob, notifyLanding } from './downloadSave.js';
 // 历史恢复（persistence.buildUserAttachmentRows）、attachmentsSaved 原位重渲
 // （patchUserMediaRow 走 replaceWith ⇒ 重建后仍带 id/菜单）三路同构。
 import { attachQuoteMenu, nextChatMsgId, createMsgQuoteButton } from './msgQuote.js';
+// Pop 文件卡右键菜单（pop-file-card-ctx 批 2026-12-01 作者令「支持右键复制路径…
+// 支持在所在设备的文件浏览器打开」）：菜单壳 = 全站通用 showPopupMenu（手机层
+// 自动变全屏动作表）；「在文件管理器打开」的 REST 单点 = revealPath.js（canvas
+// 页签同一份，含远端 device 腿）。两模块都不回 import 本文件（零环）。
+import { showPopupMenu } from './contextMenu.js';
+import { revealCapability, revealNow, revealProbe, revealRefusalText, REVEAL_LABEL_KEY } from './revealPath.js';
 // footer 信息条族（手机端长按退役批 2026-10-31 作者令）：媒体行 footer 与文本
 // 消息底部信息条同族徽章（时间 + 常用操作），durationBadges 是唯一 builder。
 // 消息条目统一批 2026-11-18：叠卡 footer 分态与附件区容器的基座单点（chatItem.js）。
 import { attachmentArea, stackCardFooter, stackGroupFooter } from './chatItem.js';
+// Pop 交付行 footer 星标收藏（pop-favorite-star 批 2026-12-01 作者令「pop 的文件 以及
+// 图片视频 都可以直接收藏 不需要点开 在 footer 加一个星星的收藏按钮就行」）：星钮构建、
+// 星态与写链单点在 popFavoriteStar.js（叶子模块，零环）——本处只装配。
+import { createPopFavoriteStarButton } from './popFavoriteStar.js';
 // Pop 交付卡 footer 批（作者令 2026-11-01 16:19）：行引用描述符的 senderName
 // 与 AI 文本行同源（rootName.js 叶子模块，零环风险）。
 import { rootDisplayName } from './rootName.js';
@@ -127,45 +140,79 @@ export function parsePopPayload(content) {
 
 /** The click-to-open path shared by the file-card face and search results —
  *  moved here from chat.js (chat.js re-exports it) so popArtifacts cannot
- *  import chat.js (that would close chat.js → popArtifacts → chat.js). */
-export function openPopArtifact(filePath, title) {
-  const fileName = filePath.split('/').pop() || filePath;
-  window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, {
-    detail: {
-      id: 'file:' + filePath,
-      title: title || fileName,
-      itemType: '',
-      content: '',
-      absPath: filePath,
-      pinned: true,
-      // Pop 文件卡乐观打开（pop-optimistic-canvas 批 2026-11-18 · 作者令逐字
-      // 「先乐观打开在canvas占位防丢失 然后在canvas用一个环来显示加载进度」）：
-      // 这一个旗标把 openWorkspaceItem 的空内容腿切到 tab-first + 进度环单点
-      // （canvas.js::openOptimisticFile），而不是「等 pop.readFile 应答才开标签」。
-      // 手机端/其它端文件尚未取到、票过期、凭据判定拒绝时，用户看到的是**占位 +
-      // 可读原因 + 重试**，不再是「点了毫无反应」（动作丢失）。
-      optimisticOpen: true
-    }
-  }));
+ *  import chat.js (that would close chat.js → popArtifacts → chat.js).
+ *
+ *  跨机 Pop 批（2026-11-29）：远端引用件（payload item 带 device/remotePath）
+ *  的 `filePath` 是**本机 pickup 副本**——页签身份恒用 pickup（PointerPickup
+ *  幂等键按 (deviceId, path) 哈希 ⇒ 同路径不同来源天然不同页签，任何 dedupe
+ *  版本下都不串源）；`srcPath` + `device` 保来源身份，打开/刷新回到来源设备
+ *  重验授权与新鲜度（openOptimisticFile 的 device 腿），绝不把 pickup 冒充
+ *  原件路径。本地件四参缺省 ⇒ detail 形态与改前逐字节同值。 */
+export function openPopArtifact(filePath, title, device, srcPath) {
+  const fileName = filePath.split(/[\\/]/).pop() || filePath;
+  const remote = !!device && !!srcPath;
+  const detail = {
+    id: 'file:' + filePath,
+    title: title || fileName,
+    itemType: '',
+    content: '',
+    absPath: filePath,
+    pinned: true,
+    // Pop 文件卡乐观打开（pop-optimistic-canvas 批 2026-11-18 · 作者令逐字
+    // 「先乐观打开在canvas占位防丢失 然后在canvas用一个环来显示加载进度」）：
+    // 这一个旗标把 openWorkspaceItem 的空内容腿切到 tab-first + 进度环单点
+    // （canvas.js::openOptimisticFile），而不是「等 pop.readFile 应答才开标签」。
+    // 手机端/其它端文件尚未取到、票过期、凭据判定拒绝时，用户看到的是**占位 +
+    // 可读原因 + 重试**，不再是「点了毫无反应」（动作丢失）。
+    optimisticOpen: true
+  };
+  if (remote) {
+    detail.path = srcPath;   // 来源路径（远端绝对路径）
+    detail.device = device;  // 来源设备（id 或名字；服务端 identity→peers 同序解析）
+    detail.optimisticDevice = device;   // openOptimisticFile 的远端取件腿参数
+    detail.optimisticSrcPath = srcPath;
+  }
+  window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, { detail }));
 }
 
 /** The openable-artifact predicate shared with the search results click —
  *  array-aware for the batch face (a search hit opens the FIRST file of the
  *  batch). Legacy 'Card' labels stay accepted: old histories keep their
- *  pre-retirement rows searchable. */
+ *  pre-retirement rows searchable.
+ *
+ *  跨机 Pop 批：数组元素现在也接受 `{"device","path"}` 引用对象（字符串优先，
+ *  全无字符串时取第一个合法引用对象）——搜索结果重开远端件走同一 openPopArtifact
+ *  远端腿（此入口没有 pickup 路径，占位页签以来源路径为身份额，取到应答后由
+ *  openOptimisticFile 的落点修正贴齐 pickup 身份）。 */
 export function popArtifactFromInput(label, inputJson) {
   const name = label ? label.split('(')[0].split('\n')[0].trim() : '';
   if ((name !== 'Pop' && name !== 'Card') || !inputJson) return null;
   let filePath = '';
+  let device = '';
   let title = '';
   try {
     const inp = typeof inputJson === 'string' ? JSON.parse(inputJson) : inputJson;
     let v = inp.filePath || '';
-    if (Array.isArray(v)) v = v.find(p => typeof p === 'string' && p.trim()) || '';
-    filePath = v;
+    if (Array.isArray(v)) {
+      const str = v.find(p => typeof p === 'string' && p.trim()) || '';
+      if (str) v = str;
+      else {
+        const ref = v.find(p => p && typeof p === 'object' && typeof p.path === 'string' && p.path.trim()
+          && typeof p.device === 'string' && p.device.trim());
+        v = ref ? ref.path : '';
+        if (ref) device = ref.device;
+      }
+    } else if (v && typeof v === 'object') {
+      if (typeof v.path === 'string' && v.path.trim() && typeof v.device === 'string' && v.device.trim()) {
+        device = v.device;
+        v = v.path;
+      } else v = '';
+    }
+    filePath = typeof v === 'string' ? v : '';
     title = inp.title || '';
   } catch { /* malformed input → no openable artifact */ }
-  return filePath ? { filePath, title } : null;
+  if (!filePath) return null;
+  return device ? { filePath, title, device } : { filePath, title };
 }
 
 /* ─────────────── shared bits ─────────────── */
@@ -239,7 +286,13 @@ export function hydrateMedia(el, item, onFail) {
   // dry 面**零动作**（不挂 error 监听、不进任何取字节路），调用方随后直填 `el.src`；
   // load 事件照常驱动 `natural` 上报（fitLayer 出真比）。主会话链路零命中本分支。
   if (item.dry) return;
-  const path = item.path;
+  // 跨机 Pop 批（2026-11-29）：远端引用件每次渲染都先回到**来源设备**重验授权
+  // 与新鲜度（popReadRemote → 服务端探测/缓存-拉取腿 → 新鲜 pickup 落点），
+  // 再进既有票腿；绝不拿 payload 里的 pickup 直读——那是 Pop 时刻的旧字节，
+  // TTL 内可能已陈旧、来源授权可能已撤销（TTL 不是权限撤销的替代品）。
+  // 失败 = 可见失败态（诚实提示），绝不静默回落本机 pickup 直读。
+  // 本地件 `path` 语义不变（let 仅为远端腿的落点回填）。
+  let path = item.path;
   // A retry runs this function again for the same element: drop the listeners of the previous run so
   // handlers never stack (a stacked error handler would re-mint twice per failure).
   for (const [type, handler] of hydrationHandlers.get(el) || []) el.removeEventListener(type, handler);
@@ -255,6 +308,22 @@ export function hydrateMedia(el, item, onFail) {
     el.dataset.nfMediaFailed = '1';
     if (typeof onFail === 'function') onFail(el);
   };
+  // 跨机 Pop 批（2026-11-29）：远端引用件每次渲染都先回到**来源设备**重验授权
+  // 与新鲜度（popReadRemote → 服务端探测/缓存-拉取腿 → 新鲜 pickup 落点），
+  // 再进既有票腿；绝不拿 payload 里的 pickup 直读——那是 Pop 时刻的旧字节，
+  // TTL 内可能已陈旧、来源授权可能已撤销（TTL 不是权限撤销的替代品）。
+  // 失败 = 可见失败态（诚实提示），绝不静默回落本机 pickup 直读。
+  // 本地件 `path` 语义不变（let 仅为远端腿的落点回填）。
+  if (item.device && item.remotePath) {
+    popReadRemote(item.remotePath, item.device)
+      .then((msg) => {
+        if (!el.isConnected) return;
+        path = msg.absPath || path;
+        startTicketLeg();
+      })
+      .catch(() => fail());
+    return;
+  }
   // #491 主题三: user attachments ride the uploads route, NOT the nf-file
   // ticket — a resolver on the item replaces the ticket leg entirely.
   // 媒体统一适配批（2026-10-20）：resolver **拒答**（null）不再是终态 —— 该路径
@@ -1132,6 +1201,117 @@ export { buildMediaFlat };
 
 /* ─────────────── file-card face ─────────────── */
 
+// ── Pop 文件卡右键菜单（pop-file-card-ctx 批 2026-12-01 · 作者令）────────────
+// 作者令逐字：「我们需要对Pop的文件的右键的能力进行增强，比如可以支持右键复制路径
+// （这个我应该做了，但是没有合并），支持在所在设备的文件浏览器打开。」
+//
+// 契约：
+//   ① 「复制路径」：git 全史（--all/-S/stash/worktree）未找到作者所说已做未合并的
+//      实现 ⇒ 本批新做。跨机卡复制 remotePath（文件的真实路径——`path` 只是本机
+//      pickup 副本身份），本机卡复制 path；
+//   ② 「在所在设备的文件浏览器中打开」：本机卡走 /api/reveal-path（引擎 argv 执行，
+//      与 canvas 页签同一份 REST 单点）；跨机卡带 device 走同一端点的远端腿（引擎
+//      经设备通道让**对端**执行同样的定位——对端两道闸 = Pop 跨设备引用同一套：
+//      共享白名单 EgressWhitelist + nf-file 凭据阶梯）。对端引擎过旧
+//      （peer-too-old）或无打开器（peer-unsupported）⇒ toast 显式文案，不静默；
+//   ③ 文件不存在（探测 dryRun 同一套判据）⇒ 点了给「文件已不存在」提示，不假装成功；
+//   ④ 入口：桌面右键 + Android 长按原生补发的 contextmenu 同一入口；iOS/不补发
+//      contextmenu 的触屏走 600ms 长按计时器（与行引用菜单 attachQuoteMenu 同参数）；
+//      菜单壳 = 全站通用 showPopupMenu（手机层自动变全屏动作表 + 返回键）。
+
+/** 复制路径的取值单点：跨机卡 = remotePath（对端真实路径）；本机卡 = path。 */
+function fileCardCopyText(item) {
+  const remote = typeof item.remotePath === 'string' ? item.remotePath.trim() : '';
+  const local = typeof item.path === 'string' ? item.path.trim() : '';
+  return remote || local;
+}
+
+/** Pop 文件卡挂右键/长按菜单（本机卡与跨机卡同函数；`item.device && item.remotePath`
+ *  在场 = 跨机卡——与 defaultOpen 的跨机判据同键）。 */
+function attachFileCardContextMenu(card, item) {
+  if (!card || !item) return;
+  const device = typeof item.device === 'string' ? item.device.trim() : '';
+  const remotePath = typeof item.remotePath === 'string' ? item.remotePath.trim() : '';
+  const isRemote = !!(device && remotePath);
+  const copyText = fileCardCopyText(item);
+  const revealPath = isRemote ? remotePath : copyText;
+
+  const openMenu = (x, y) => {
+    // 远端卡与平台能力无关（打开器在对端）；本机卡先问引擎（GET，缓存单点）——
+    // 本机无打开器 ⇒ 本项不出现（与 canvas 页签同一判据）。
+    const ready = isRemote ? Promise.resolve({ supported: true, target: '' }) : revealCapability();
+    ready.then((cap) => {
+      const items = [];
+      if (copyText) {
+        items.push({
+          label: t('chat.popCopyPath'),
+          onClick: () => {
+            navigator.clipboard?.writeText(copyText)
+              .then(() => window.__showToast?.(t('chat.copied'), 'success'))
+              .catch(() => {});
+          },
+        });
+      }
+      if (isRemote || (cap && cap.supported)) {
+        const label = isRemote
+          ? t('chat.popRevealOnDevice')
+          : t(REVEAL_LABEL_KEY[cap.target] || REVEAL_LABEL_KEY['file-manager']);
+        // 探测先发不等：点下时按探测结果决定「执行」还是给原因（同一份判据在
+        // 引擎侧——远端卡在对端跑同一套闸）。
+        const probe = revealProbe(revealPath, isRemote ? device : undefined);
+        items.push({
+          label,
+          onClick: () => {
+            Promise.resolve(probe).then((v) => {
+              if (v && v.ok) revealNow(revealPath, isRemote ? device : undefined);
+              else window.__showToast?.(revealRefusalText(v), 'error');
+            });
+          },
+        });
+      }
+      if (items.length) showPopupMenu(x, y, items);
+    });
+  };
+
+  // 桌面右键 + Android 长按（系统原生补发 contextmenu）同一入口；后者在移动层
+  // 也放行（本批任务面③明确手机长按可用——与 attachQuoteMenu 的移动层放行不同，
+  // 本菜单就是要给手机的）。
+  let lpTimer = 0;
+  let lpFired = false;
+  let lpX = 0;
+  let lpY = 0;
+  const lpCancel = () => { if (lpTimer) clearTimeout(lpTimer); lpTimer = 0; };
+  card.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    lpCancel();          // 原生腿已接管：掐掉 JS 计时腿（防同一按两次开）
+    lpFired = true;      // 随后的 touchend 吞掉（长按不派发卡片的打开 click）
+    openMenu(e.clientX, e.clientY);
+  });
+  // iOS / 不补发 contextmenu 的触屏：长按计时腿（600ms 静置，10px 内移动不动）。
+  card.addEventListener('touchstart', (e) => {
+    lpCancel();
+    lpFired = false;
+    if (e.touches.length !== 1) return;
+    lpX = e.touches[0].clientX;
+    lpY = e.touches[0].clientY;
+    lpTimer = setTimeout(() => {
+      lpTimer = 0;
+      lpFired = true;
+      openMenu(lpX, lpY);
+    }, 600);
+  }, { passive: true });
+  card.addEventListener('touchmove', (e) => {
+    const touch = e.touches[0];
+    if (!touch || Math.hypot(touch.clientX - lpX, touch.clientY - lpY) > 10) lpCancel();
+  }, { passive: true });
+  card.addEventListener('touchend', (e) => {
+    lpCancel();
+    if (lpFired) { e.preventDefault(); lpFired = false; }
+  }, { passive: false });
+  card.addEventListener('touchcancel', () => { lpCancel(); }, { passive: true });
+}
+
 /** File card（渲染出口：fm-att-card-unify 批 2026-11-02 起三窗文件附件卡同接本面 ——
  *  名称/大小/footer 信息行与打开交互的**唯一**家，禁第二套文件卡实现。）
  *  **标准组件 API**（fm-att-component-lib 批 2026-11-02）`opts`（可省；省略/无键 =
@@ -1143,7 +1323,10 @@ export { buildMediaFlat };
  *   · `opts.subNote`：footer 信息行的**追加段**（状态语义，如「已过期」）——信息结构
  *     等价适配（fm-att-card-unify 批申报）：`[类型, 大小, 追加段] · join`；
  *   · `opts.extras`：附加行元素数组（**整行折行**挂卡尾之前——上传进度条/状态注记行
- *     等全宽挂件的标准参数位；宿主卡根需自持 `flex-wrap`）。 */
+ *     等全宽挂件的标准参数位；宿主卡根需自持 `flex-wrap`）；
+ *   · `opts.ctxMenu`：Pop 文件卡右键菜单（pop-file-card-ctx 批 2026-12-01，见
+ *     [[attachFileCardContextMenu]]）——只由 Pop 交付行装配点传入，其余调用方
+ *     （上传 chips / 三窗附件卡）零感知。 */
 function buildFileCard(item, opts) {
   const card = document.createElement('div');
   card.className = 'file-card';
@@ -1160,8 +1343,15 @@ function buildFileCard(item, opts) {
   sub.textContent = [String(icon.label), sizeText, (opts && opts.subNote) || ''].filter(Boolean).join(' · ');
   const trailing = opts && 'trailing' in opts ? opts.trailing : undefined;
   const click = opts && ('onOpen' in opts ? opts.onOpen : ('onClick' in opts ? opts.onClick : undefined));
-  /** 默认点击动作（主会话口径）：有 path 才动作；无 path 渲染但不动作。 */
-  const defaultOpen = () => { if (item.path) openPopArtifact(item.path, item.name); };
+  /** 默认点击动作（主会话口径）：有 path 才动作；无 path 渲染但不动作。
+   *  跨机 Pop 批：远端引用件（item.device/remotePath 在场）把来源身份一并交给
+   *  openPopArtifact —— `item.path`（pickup 副本）只是页签身份，打开/重开走
+   *  openOptimisticFile 的来源设备取件腿重验授权与新鲜度。 */
+  const defaultOpen = () => {
+    if (!item.path) return;
+    if (item.device && item.remotePath) openPopArtifact(item.path, item.name, item.device, item.remotePath);
+    else openPopArtifact(item.path, item.name);
+  };
   if (typeof click === 'function') card.addEventListener('click', () => click(item));
   else if (click === undefined) card.addEventListener('click', defaultOpen);
   let btn = trailing;
@@ -1182,15 +1372,16 @@ function buildFileCard(item, opts) {
   const iconEl = document.createElement('div');
   iconEl.className = 'fc-icon ' + icon.cls;
   iconEl.textContent = icon.label;
-  // 文件类每件本来就是独立文件卡，引用入口也逐卡挂在 footer（卡尾）。
-  const quoteItem = opts && opts.quoteRef;
-  const quoteBtn = quoteItem ? createMsgQuoteButton(quoteItem) : null;
-  if (quoteBtn) quoteBtn.classList.add('fc-quote-btn');
+  // Pop 文件卡的逐卡引用图标已回滚（作者令 2026-12-01「为什么我们pop的文件旁边
+  // 多了一个引用的图标，这个样式需要回滚」）：20b357f6b 在此追加的 `quoteRef` ⇒
+  // `.fc-quote-btn` 卡尾引用键整体撤下；行级引用入口仍在 footer 信息条（行
+  // attachQuoteMenu 挂点，本函数零参与）。右键能力（复制路径/在文件浏览器打开）
+  // 由 opts.ctxMenu 承载，见 attachFileCardContextMenu。
   card.append(iconEl, meta);
   if (Array.isArray(opts && opts.extras)) opts.extras.forEach(x => { if (x) card.appendChild(x); });
   if (btn) card.appendChild(btn);
-  if (quoteBtn) card.appendChild(quoteBtn);
   meta.append(name, sub);
+  if (opts && opts.ctxMenu) attachFileCardContextMenu(card, item);
   return card;
 }
 export { buildFileCard };
@@ -1356,9 +1547,9 @@ export function buildUserMediaRow(attachments, opts) {
     });
     group.appendChild(stackArea);
   }
-  files.forEach(f => group.appendChild(buildFileCard(f, {
-    quoteRef: { kind: 'file', fileName: f.name || (f.path || '').split('/').pop(), path: f.path || '', attachments: [{ type: 'file', name: f.name || '', path: f.path || '' }] },
-  })));
+  // 逐卡引用图标已回滚（作者令 2026-12-01）：buildFileCard 不再吃 quoteRef，
+  // 文件卡回到「图标+名+信息行+前进键」原形；行级引用入口 = footer 信息条。
+  files.forEach(f => group.appendChild(buildFileCard(f)));
   // footer 信息条（手机端长按退役批 2026-10-31 作者令）：与文本消息底部信息条
   // 同族 .duration-badge——时间 + 下载（常用操作），触屏触达不再依赖长按；
   // 引用钮由 mountQuoteFooterButton（attachQuoteMenu 的 rAF 收敛）挂进同一徽章。
@@ -1388,7 +1579,7 @@ export function buildUserMediaRow(attachments, opts) {
  * 下载键只在**单件行**挂：一枚键对叠卡/多文件里哪一件负责说不清，宁缺毋假
  * （多件行 footer 仍带时间档）。字节两腿（path / 内联 data:）皆缺 ⇒ 不挂键
  * （零假按钮；attachmentsSaved 补丁腿重渲后 path 到位即补挂）。 */
-function buildMediaRowFooterBadge(items, ts) {
+function buildMediaRowFooterBadge(items, ts, favTargets) {
   // 装配单点 = chatItem.stackGroupFooter（消息条目统一批 2026-11-18）：合起态
   // 整组 footer 基座；本处只给字段（时间档 + 整组下载键）。
   const badge = stackGroupFooter({
@@ -1396,6 +1587,12 @@ function buildMediaRowFooterBadge(items, ts) {
     ts,
     downloadFor: (its) => (its && its.length > 1 ? createGroupDownloadButton(its) : createMediaDownloadButton(its && its[0])),
   });
+  // 星标收藏（pop-favorite-star 批 2026-12-01）：只由 Pop 交付行（buildPopArtifactRow）
+  // 传 favTargets——用户自发媒体行（buildUserMediaRow）不带星。一颗星管整组条目，
+  // 每条目各成一条收藏记录；构建/星态/写链单点在 popFavoriteStar.js。
+  if (Array.isArray(favTargets) && favTargets.length) {
+    badge.appendChild(createPopFavoriteStarButton(favTargets));
+  }
   return badge.childElementCount > 0 ? badge : null;
 }
 
@@ -1683,20 +1880,19 @@ export function buildPopArtifactRow(payload, opts) {
     });
     group.appendChild(stackArea);
   }
-  files.forEach(f => {
-    const fileName = f.name || (f.path || '').split('/').pop();
-    const desc = { kind: 'file', fileName, path: f.path || '', attachments: [{ type: 'file', name: fileName, path: f.path || '' }] };
-    const unit = document.createElement('div');
-    unit.className = 'pop-file-unit';
-    unit.appendChild(buildFileCard(f));
-    const footer = buildMediaRowFooterBadge([f], ts);
-    if (footer) {
-      footer.classList.add('pop-file-footer');
-      footer.appendChild(createMsgQuoteButton(desc));
-      unit.appendChild(footer);
-    }
-    group.appendChild(unit);
-  });
+  // 文件卡**不出自己的 footer**（mixed-attachment-footer 批 2026-11-28 作者报障
+  // 「会有 footer 重复的问题」）：一次 Pop 交付 = **一个**交付组 = 行末**一套**
+  // 时间/操作（下面那枚行 footer）。per-document 的动作不靠第二套 footer 承载——
+  // 卡上的逐件引用图标已回滚（作者令 2026-12-01「pop 的文件旁边多了一个引用的
+  // 图标，这个样式需要回滚」：20b357f6b 的 `quoteRef` ⇒ `.fc-quote-btn` 撤下），
+  // 下载由行 footer 的整组键覆盖（SFP-REQ-001：合起态「下载 = 全行 ZIP」），媒体
+  // 逐件下载键在叠卡**展开态**的每卡 footer（组件 `stackCardFooter`）。
+  // 历史：81a06ef0e（"WIP preserve per-document Pop footer draft"）曾给每份文件
+  // 加一枚含时间+下载+引用的 `.pop-file-footer`，与行 footer 同 ts 同款 ⇒ 混合组
+  // 与 N 文件组各出现 N 条相同工具栏（作者手机截图实证）。
+  // ctxMenu（pop-file-card-ctx 批 2026-12-01 作者令）：Pop 交付卡右键 = 复制路径 +
+  // 在所在设备的文件浏览器打开（跨机卡经 device 通道让对端定位；本机卡 argv 直执行）。
+  files.forEach(f => group.appendChild(buildFileCard(f, { ctxMenu: true })));
 
   const failed = payload.fileRefs && Number(payload.fileRefs.failed) > 0;
   if (failed) {
@@ -1711,8 +1907,11 @@ export function buildPopArtifactRow(payload, opts) {
     group.appendChild(warn);
   }
   // footer 信息条（作者令 2026-11-01 16:19）：与文件/图片消息同族徽章，装配
-  // 单点 buildMediaRowFooterBadge（用户媒体行同一装配器）。
-  const badge = media.length ? buildMediaRowFooterBadge(items, ts) : null;
+  // 单点 buildMediaRowFooterBadge（用户媒体行同一装配器）。**整个交付组只有这一枚**
+  // ——不论 items 是纯媒体、纯文件还是混合（mixed-attachment-footer 批 2026-11-28：
+  // 此处曾收窄成 `media.length ? … : null`，把纯文件行推给每文件 footer ⇒ N 件 N 条
+  // 相同时间工具栏；恢复为整组一枚）。
+  const badge = buildMediaRowFooterBadge(items, ts, items);
   if (badge) {
     row.appendChild(badge);
     if (stackArea) stackArea.addEventListener(EVENTS.NF_POP_EXPANDED, (e) => {

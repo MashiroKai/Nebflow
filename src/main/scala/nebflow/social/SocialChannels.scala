@@ -212,8 +212,13 @@ object SocialChannels:
   // (W1 provisional shim: `registered` parameter + per-channel
   // `adapterRegistered` keys ported from main's feishu-adapter-activation
   // batch; the default (empty) keeps the phase-1 constant-false answer.)
-  def channelsJson(root: os.Path, registered: Set[String] = Set.empty): Json =
+  def channelsJson(
+    root: os.Path,
+    registered: Set[String] = Set.empty,
+    readBinding: os.Path => Either[String, InstanceRoleStore.DeviceBinding] = InstanceRoleStore.defaultReadBinding
+  ): Json =
     val stored = readChannels(root).hcursor.downField("channels").focus.getOrElse(Json.obj())
+    val roleAllowed = InstanceRoleStore.allowsSocialChannels(root, readBinding)
     val out = channelIds.map { id =>
       val entry = stored.hcursor.downField(id).focus.getOrElse(Json.obj())
       val enabled = entry.hcursor.downField("enabled").as[Boolean].getOrElse(false)
@@ -225,13 +230,18 @@ object SocialChannels:
       val bindError = entry.hcursor.downField(BindErrorKey).as[String].toOption.map(_.trim).filter(_.nonEmpty)
       id -> Json.obj(
         "enabled" -> enabled.asJson,
+        "effectiveEnabled" -> (enabled && roleAllowed).asJson,
         "fields" -> fields,
         "adapterRegistered" -> registered.contains(id).asJson,
         "bindError" -> bindError.asJson,
         "health" -> channelHealth(root, id).asJson
       )
     }
-    Json.obj("channels" -> Json.fromFields(out), "adapterRegistered" -> registered.nonEmpty.asJson)
+    Json.obj(
+      "channels" -> Json.fromFields(out),
+      "adapterRegistered" -> registered.nonEmpty.asJson,
+      "instanceRole" -> InstanceRoleStore.statusJson(root, readBinding)
+    )
 
   end channelsJson
 
@@ -325,11 +335,23 @@ object SocialChannels:
    *  for the whole of phase 1 — the render authority is the frontend
    *  definition layer, and both sides agree there is no adapter yet.
    */
-  def probeJson(root: os.Path, id: String, registered: Set[String] = Set.empty): Either[Failure, Json] =
+  def probeJson(
+    root: os.Path,
+    id: String,
+    registered: Set[String] = Set.empty,
+    readBinding: os.Path => Either[String, InstanceRoleStore.DeviceBinding] = InstanceRoleStore.defaultReadBinding
+  ): Either[Failure, Json] =
     channel(id) match
       case None => Left(Failure.UnknownChannel(id))
       case Some(spec) =>
-        Right(Json.obj("adapterRegistered" -> registered.contains(id).asJson, "secrets" -> probeOf(root, spec)))
+        Right(
+          Json.obj(
+            "adapterRegistered" -> registered.contains(id).asJson,
+            "effectiveEnabled" -> isEffectivelyEnabled(root, id, readBinding).asJson,
+            "instanceRole" -> InstanceRoleStore.statusJson(root, readBinding),
+            "secrets" -> probeOf(root, spec)
+          )
+        )
 
   // ─────────────────────────── write side ───────────────────────────
 
@@ -601,6 +623,17 @@ object SocialChannels:
       .downField("enabled")
       .as[Boolean]
       .getOrElse(false)
+
+  /**
+   * Effective enablement gate shared across boot, hot-reload, reconnect, and
+   * role transitions: `stored enabled && instance role allows social channels`.
+   */
+  def isEffectivelyEnabled(
+    root: os.Path,
+    id: String,
+    readBinding: os.Path => Either[String, InstanceRoleStore.DeviceBinding] = InstanceRoleStore.defaultReadBinding
+  ): Boolean =
+    isEnabled(root, id) && InstanceRoleStore.allowsSocialChannels(root, readBinding)
 
   private def tripleAllTrue(j: Json): Boolean =
     List("exists", "modeOk", "readable").forall(k => j.hcursor.downField(k).as[Boolean].getOrElse(false))

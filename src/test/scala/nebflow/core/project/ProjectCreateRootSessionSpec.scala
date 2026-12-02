@@ -1,11 +1,10 @@
 package nebflow.core.project
 
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import io.circe.Json
 import munit.CatsEffectSuite
-import nebflow.actor.ActorSystem
-import nebflow.actor.AgentRecord
+import nebflow.actor.{ActorSystem, AgentRecord}
 import nebflow.agent.SharedResources
 import nebflow.core.tools.{ProjectTool, ToolContext}
 import nebflow.llm.ModelCandidate

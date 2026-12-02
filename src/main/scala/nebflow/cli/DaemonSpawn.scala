@@ -2,6 +2,7 @@ package nebflow.cli
 
 import cats.effect.{ExitCode, IO}
 import cats.syntax.all.*
+import nebflow.core.GuardPlan
 import nebflow.neblink.core.*
 
 import java.lang.management.ManagementFactory
@@ -104,11 +105,13 @@ object DaemonSpawn:
     noBrowser: Boolean,
     inheritedJvmArgs: List[String],
     classPath: String,
-    posix: Boolean
+    posix: Boolean,
+    extraJvmArgs: List[String] = Nil
   ): List[String] =
     (if posix then List("nohup") else Nil) ++
       List(s"$javaHome/bin/java") ++
       inheritedJvmArgs ++
+      extraJvmArgs ++
       List("-cp", classPath, "nebflow.Main", "--home", home, "--port", port.toString, "--daemon-child") ++
       (if noBrowser then List("--no-browser") else Nil)
 
@@ -176,6 +179,12 @@ object DaemonSpawn:
       }
       .flatMap {
         case Launched(childPid) =>
+          // 启动留痕（自启 rc=1 事故批 2026-12-02）：无控制台宿主里 stdout 被丢弃，
+          // 机器层 start-attempt.log 是唯一可对账面。三个出口各一行，恒不拦主链。
+          StartAttemptLog.io(s"start: daemon child ready (pid $childPid, port $port)")
+          // 手动停不拉起（宿主保护第一期②）：start 成功路径清守护暂停旗标——
+          // 守护巡检恢复在岗（stop 落的旗标至此闭环；TTL 过期自愈是兜底）。
+          GuardPlan.clearPauseFlag(home)
           nebflow.gateway.PortalUrl
             .openUrl(nebflow.neblink.core.DeviceIdentity.readDeviceIdOnly)
             .map(_.getOrElse(s"http://localhost:$port"))
@@ -183,9 +192,15 @@ object DaemonSpawn:
             .flatMap(IO.println)
             .as(ExitCode.Success)
         case DiedBeforeReady(tail) =>
+          StartAttemptLog.io(
+            s"start: daemon child exited before becoming ready (port $port) — daemon.out tail: ${tail.mkString(" | ")}"
+          )
           stderrLines("daemon child exited before becoming ready — last lines of daemon.out:" :: tail)
             .as(ExitCode.Error)
         case ReadinessTimeout(childPid, tail) =>
+          StartAttemptLog.io(
+            s"start: daemon child readiness timeout - destroyed (pid $childPid, port $port) — daemon.out tail: ${tail.mkString(" | ")}"
+          )
           stderrLines(
             s"daemon child did not become ready in time — destroyed (pid $childPid); last lines of daemon.out:" :: tail
           ).as(ExitCode.Error)
@@ -210,14 +225,24 @@ object DaemonSpawn:
 
     val posix = !sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
     val classPath = sys.props.getOrElse("java.class.path", "")
+    val inherited = filterJvmArgs(currentJvmArgs)
+    // 堆上限进发行面（宿主保护第一期，JvmHeapPlan 单点）：继承面**没有**任何堆
+    // 参数时补自动/配置值；显式 -Xmx/-Xms/-XX:*RAMPercentage 的启动照旧继承
+    // （白名单语义不变，自动计算整体让位）。转储/GC 目录前置创建（JVM 不自建
+    // 父目录，build.sbt 同款纪律）；目录创建失败不挡启动（转储闸说明随 args 落
+    // daemon.out 一行，见 spawnHeapArgs 的 stderr 侧）。
+    val heapArgs =
+      try JvmHeapPlan.spawnArgs(inherited = inherited, home = home)
+      catch case _: Throwable => Nil // 计算面任何异常 = 零自动参数（维持改前行为），绝不挡启动
     val args = buildChildArgs(
       sys.props.getOrElse("java.home", "java"),
       home.toString,
       port,
       noBrowser,
-      filterJvmArgs(currentJvmArgs),
+      inherited,
       classPath,
-      posix
+      posix,
+      extraJvmArgs = heapArgs
     )
 
     val pb = new ProcessBuilder(args*)

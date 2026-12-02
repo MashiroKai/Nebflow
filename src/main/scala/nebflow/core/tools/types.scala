@@ -170,12 +170,54 @@ case class ToolContext(
    * params.cwd → 对端接收面 ToolContext.sessionCwd）。None = 无注入。
    */
   sessionDeviceWorkspace: Option[String] = None,
+  /**
+   * **项目绑定**（delegate 项目绑定 + S1 Shell cwd 批，2026-11-29；调研稿 §四/§五）：
+   * 一个**可信、已校验**的「项目 × 设备 × 该设备上的项目根」三元组，只在引擎侧
+   * 构造（Delegate 派发腿 / 设备侧 delegate 腿），**绝不来自模型参数**。
+   *
+   * 消费面（单点 = `nebflow.agent.AgentSessionExecution.executeToolInner`）：
+   *   - 适用的文件/shell 工具（remoteable 六件）**未显式带 `device`** 时，绑定设备即
+   *     本次目标——它满足 `fleet.enforceExplicitDevice` 的门（授权来自绑定，不是
+   *     放宽开关；开关对无绑定会话逐字不变）；
+   *   - 默认 cwd = 绑定的项目根（本机绑定 = 本机 shell 起步目录；设备绑定 = 下发
+   *     注入的单次 cwd，且只在「目标就是绑定设备」时注入——显式异设备调用绝不串目录）；
+   *   - 每次调用前经 `nebflow.core.project.ProjectBindingRevalidate.revalidate` 再校验
+   *     （卸载/换设备/换根 ⇒ 显式失败，不回退宿主、也不当成未绑定）；
+   *   - 子 Agent 的环境提示见 `ProjectBinding.renderEnvironmentLine`。
+   * None = 无绑定（节点轨/根会话/一般 workspace 派发）：显式 device 强制与现有权限
+   * 逐字节不变。
+   */
+  projectBinding: Option[nebflow.shared.project.ProjectBinding] = None,
   /** Protected-only engine-state roots that JVM file tools must not write. */
   protectedExecutionRoots: List[java.nio.file.Path] = Nil,
+  /**
+   * **本条调用是宿主侧已接管的分离作业**（跨设备后台，S1 收口批 2026-11-29）：
+   * 宿主把 `run_in_background` / `persistent` 摘除、以**同步** exec 代跑并自行
+   * 通知，对端只看到一条普通同步命令。置位 ⇒ 照常执行、照常出读数，但**不**推进
+   * 会话 cwd 记账（「后台不回写」的 S1 判据必须在设备侧同样成立）。
+   * 只由远端接收面按线级键置位（[[RemoteShellLane.DetachedParam]]）；本机轨恒 false
+   * （本机走 [[ShellSession.executeBackground]] 的真后台，无需本旗）。
+   */
+  detachedExec: Boolean = false,
   /** Sealed runtime identity: only AgentSessionExecution can mint an authentic value. */
   private[nebflow] executionIdentity: Option[ToolExecutionIdentity] = None
 ):
   def hasTrustedExecutionIdentity: Boolean = executionIdentity.exists(ToolExecutionIdentity.isAuthentic)
+
+  /**
+   * **未显式带 `device` 时的会话默认设备**（单点判据链）：可信项目绑定优先，其次
+   * 会话默认设备（节点/loop/分发器轨的跨设备项目上下文）。显式 `device` 参数
+   * 永远压过本方法（逃生门 `device="local"` 亦同）；两处都无 ⇒ None ⇒ 本机执行。
+   */
+  def defaultDevice: Option[String] =
+    projectBinding.map(_.deviceName).map(_.trim).filter(_.nonEmpty).orElse(sessionDevice)
+
+  /**
+   * 与 [[defaultDevice]] 同一条判据链的「设备盘 workspace」：设备绑定给绑定根，
+   * 否则沿用会话默认设备 workspace。本机绑定**不**参与（本机路径不是设备盘路径）。
+   */
+  def defaultDeviceWorkspace: Option[String] =
+    projectBinding.filterNot(_.isLocal).map(_.projectRoot).orElse(sessionDeviceWorkspace)
 
   def isTrustedRootExecution: Boolean =
     hasTrustedExecutionIdentity &&

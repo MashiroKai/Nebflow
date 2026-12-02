@@ -135,6 +135,16 @@ function staticAssertions() {
   hasKeys ? ok('F8', 'PermissionCardDetail 载荷含 command/reason/scope 三键')
     : bad('F8', 'PermissionCardDetail 必须投影 command/reason/scope');
 
+  // authoritative-diff 批（2026-12-01）：载荷新增 `diff` 键 —— 真实文件 diff /
+  // 新文件 / 不可达原因 三态，前端据实渲染。
+  const diffKeys = ['"diff"', '"status"', '"text"', '"reason"', '"isNewFile"'].every((k) => detail.includes(k));
+  diffKeys ? ok('F10', 'PermissionCardDetail 载荷含 diff 键（status/text/reason/isNewFile）')
+    : bad('F10', 'PermissionCardDetail 必须投影 diff（真实文件 diff / 新文件 / 不可达原因）');
+  const diffRender = read('src/main/resources/web/js/permDetail.js');
+  const diffRenderOk = /perm-realdiff/.test(diffRender) && /unavailable/.test(diffRender);
+  diffRenderOk ? ok('F11', '前端据实渲染真实 diff（新文件 / 不可达原因各有落点）')
+    : bad('F11', '前端必须渲染引擎下发的真实 diff（.perm-realdiff）与不可达原因');
+
   // F9（视觉返工批）：外层容器 / 气泡彩边必须已删除 —— 否则又回到「框里套框」。
   const leftoverContainer = /\.perm-detail\s*\{|\.perm-detail-block\b|\.perm-detail-label\b/.test(css);
   const leftoverBubbleBorder = /\.bubble\.ai\.perm-(warning|dangerous|critical)\s*\{[^}]*border\s*:/s.test(css);
@@ -245,7 +255,11 @@ function serve() {
       // 同一套判据喂给同一个渲染器，必须变红。
       if (NEGATIVE && file.endsWith(join('js', 'permDetail.js'))) {
         const src = body.toString('utf8');
-        const neutralized = src.replace('  if (!hasCommand && !reason && !scope) return null;', '  return null;');
+        // 渲染器已扩为四事实（正文/理由/作用域/真实 diff）——中和点同步扩：
+        // 正文与 diff 两处早退都换恒 null。
+        let neutralized = src
+          .replace('  if (!hasCommand && !reason && !scope && !engineDiff) return null;', '  return null;')
+          .replace('  if (!hasCommand && !reason && !scope) return null;', '  return null;');
         if (neutralized === src) {
           console.error('perm-card-detail: negative control failed to neutralize permDetail.js');
           process.exit(1);
@@ -319,13 +333,33 @@ async function browserAssertions() {
   } catch {
     try {
       ({ chromium } = await import('@playwright/test'));
-    } catch (e) {
-      bad('G1', 'playwright 不可用', String(e && e.message));
-      return;
+      if (!chromium) throw new Error('@playwright/test has no chromium export (test-runner shim)');
+    } catch {
+      try {
+        // 环境只带 playwright 本体（非 @playwright/test）时的显式路径解析：
+        // NEBFLOW_PW_PATH / 仓标准 npx 缓存位，executablePath 落系统 Edge/Chrome。
+        const pwPath = (process.env.NEBFLOW_PW_PATH
+          || 'D:/stand-cache/npm/_npx/e41f203b7505f1fb/node_modules/playwright').replace(/\\/g, '/');
+        let mod = null;
+        try {
+          mod = await import('file:///' + pwPath + '/index.mjs');
+        } catch {
+          mod = await import('file:///' + pwPath + '/index.js');
+        }
+        chromium = mod.chromium || (mod.default && mod.default.chromium);
+        if (!chromium) throw new Error('playwright loaded but chromium missing');
+      } catch (e) {
+        bad('G1', 'playwright 不可用', String(e && e.message));
+        return;
+      }
     }
   }
   const server = await serve();
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.NEBFLOW_CHROME_PATH
+      || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  });
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const pageErrors = [];

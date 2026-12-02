@@ -1,13 +1,12 @@
 package nebflow.gateway.nf
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import ch.qos.logback.classic.Logger as LogbackLogger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 import org.http4s.{Method, Request, Response, Status, Uri}
 import org.slf4j.LoggerFactory
 

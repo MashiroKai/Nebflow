@@ -1,10 +1,9 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-
 import io.circe.parser.decode
 import io.circe.syntax.*
 import munit.CatsEffectSuite
+import nebflow.neblink.core.*
 import nebflow.shared.PeerInfo
 
 import java.nio.file.{Files, Path}

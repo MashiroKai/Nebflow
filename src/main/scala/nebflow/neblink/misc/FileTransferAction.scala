@@ -3,6 +3,7 @@ package nebflow.neblink.misc
 import cats.effect.IO
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
+import nebflow.core.xfer.EgressWhitelist
 import nebflow.dropbox.{ChunkedTransfer, DropboxUtil}
 import nebflow.neblink.core.*
 import nebflow.neblink.relay.*
@@ -45,8 +46,26 @@ import nebflow.shared.{AttachContract, PathUtil}
  */
 object FileTransferAction:
 
+  private val log = nebflow.shared.NebflowLogger.forName("nebflow.neblink.xfer")
+
   /** 浏览面 scope 键（新面专用；缺省无键 = legacy 语义零变化）。 */
   val ScopeBrowse = "browse"
+
+  /**
+   * xfer 作用域键（agent 跨设备文件传输批 #3425，2026-11-29）：带此键的
+   * get/list/probe/put 请求在**本端**各过一道共享根白名单闸（`EgressWhitelist`
+   * 与 browse 同源一张表），put 另走 temp 落盘 + 整件摘要校验后 commit 的安全落盘
+   * 分支；**不带此键的既有调用逐字节不变**（双轨灰度，browse 批先例）。
+   */
+  // #3491 M2 层修复：ScopeXfer / xferPartName / XferConflictPolicy 上提至
+  // nebflow.core.xfer.FileTransferAction 单源（core.tools 改引 core；本对象经
+  // export 保持 API 逐字节不变——neblink 内部与测试零涟漪）。
+  export nebflow.core.xfer.FileTransferAction.{ScopeXfer, xferPartName, XferConflictPolicy}
+
+  /** xfer part 文件判据（词法；孤儿清点用——`<名>.__xfer-<tid8>.part`）。 */
+  private def isXferPartName(name: String): Boolean =
+    val idx = name.lastIndexOf(".__xfer-")
+    idx > 0 && name.endsWith(".part")
 
   def handle(params: JsonObject): IO[Either[String, Json]] =
     val direction = params("direction").flatMap(_.asString).getOrElse("get")
@@ -56,7 +75,7 @@ object FileTransferAction:
     val scope = params("scope").flatMap(_.asString).getOrElse("")
 
     if pathStr.isEmpty then IO.pure(Left("Missing path"))
-    else if direction == "list" then handleList(pathStr, scope)
+    else if direction == "list" then handleList(pathStr, scope, params)
     else
       val expanded = PathUtil.expandTilde(pathStr)
       val pathEither =
@@ -77,6 +96,9 @@ object FileTransferAction:
               case Some(reason) => IO.pure(Left(reason))
               case None => handleLegacyAndChunked(direction, path, pathStr, contentB64, overwrite, params)
             }
+          // xfer 作用域（#3425）：读闸/写闸 + put 走 temp→commit 分支（与 legacy 双轨，
+          // 无 scope 键的调用在本分支之前就已按原样路由——零回归）。
+          else if scope == ScopeXfer then handleXfer(direction, path, pathStr, contentB64, overwrite, params)
           else handleLegacyAndChunked(direction, path, pathStr, contentB64, overwrite, params)
 
       end match
@@ -135,13 +157,291 @@ object FileTransferAction:
         }.handleErrorWith(e => IO.pure(Left(msgOf(e))))
   end handleLegacyAndChunked
 
+  // ===== xfer 作用域（agent 跨设备文件传输批 #3425，2026-11-29）=====
+  //
+  // 设计：agent-cross-device-file-transfer-design__20261129_155541（设计 §4.1-§4.4）。
+  // 授权分层 L0 ≠ L1：设备级鉴权（legacy get/put 的既有面，本文件对其零改动）不等于
+  // 传输作用域授权——xfer 请求在**本端**各过一道共享根白名单闸（`EgressWhitelist`
+  // .checkXferAccess，与 browse 同源一张表），put 另走「temp 落盘（归属 token 内嵌名中）
+  // → 末块整件摘要（接收端自算）→ commit（同目录 move）」的安全落盘分支。
+  // 回执一律带 `scopeApplied="xfer"`（**对端引擎支持判据**——旧引擎无此键，发送侧据此
+  // 显式 `PEER_TOO_OLD`，禁静默降级 legacy 任意路径腿）。
+
+  // （XferConflictPolicy 已随上方 export 单源化至 nebflow.core.xfer.FileTransferAction。）
+
+  /** xfer 结构化错误体（`AttachError` JSON 串；禁裸文案——发送侧按码分类）。 */
+  private def xferError(
+    code: String,
+    message: String,
+    phase: String = "gate",
+    path: Option[String] = None
+  ): String =
+    AttachContract.AttachError(code, message, phase = phase, path = path).toJson.noSpaces
+
+  /** 放行回执统一带 `scopeApplied="xfer"`（对端能力判据，发送侧单点检查）。 */
+  private val XferAppliedMarker: Json = Json.obj("scopeApplied" -> "xfer".asJson)
+
+  /**
+   * xfer 分支单点：① `project:<名>/<相对>` 寻址（**本端**注册表解析，设计 §4.4——
+   * 调用方不必知道本端绝对路径）；② 共享根白名单闸（读与写同一道）；③ 按 direction
+   * 分派：put 走 temp→commit 安全落盘，get/probe/list 复用既有分支 + `scopeApplied`
+   * 标记（结构化错误原样透传，不带标记——发送侧的 PEER_TOO_OLD 判据只在放行回执上）。
+   */
+  private def handleXfer(
+    direction: String,
+    path: os.Path,
+    pathStr: String,
+    contentB64: String,
+    overwrite: Boolean,
+    params: JsonObject
+  ): IO[Either[String, Json]] =
+    EgressWhitelist.resolveProjectAddress(pathStr).flatMap {
+      case Left(reason) =>
+        IO.pure(
+          Left(xferError(AttachContract.Codes.InvalidArgument, reason, phase = "address", path = Some(pathStr)))
+        )
+      case Right(resolved) =>
+        val effectivePath = resolved.getOrElse(path)
+        EgressWhitelist.checkXferAccess(effectivePath).flatMap {
+          case Some(reason) =>
+            IO.pure(
+              Left(
+                xferError(
+                  AttachContract.Codes.XferScopeDenied,
+                  reason,
+                  phase = "gate",
+                  path = Some(EgressWhitelist.normalize(effectivePath).toString)
+                )
+              )
+            )
+          case None =>
+            direction match
+              case "put" =>
+                IO
+                  .blocking(xferPut(effectivePath, pathStr, contentB64, overwrite, params))
+                  .handleErrorWith(e => IO.pure(Left(msgOf(e))))
+              case "get" =>
+                handleLegacyAndChunked("get", effectivePath, pathStr, "", false, params).map(markXferReply)
+              case "probe" =>
+                handleLegacyAndChunked("probe", effectivePath, pathStr, "", false, params).map(markXferReply)
+              case other => IO.pure(Left(s"Unknown direction: $other"))
+            end match
+        }
+    }
+  end handleXfer
+
+  /** 放行回执补 `scopeApplied="xfer"`；结构化错误原样透传（判据只在放行回执上）。 */
+  private def markXferReply(out: Either[String, Json]): Either[String, Json] = out match
+    case Right(json) => Right(json.deepMerge(XferAppliedMarker))
+    case left => left
+
+  /** 孤儿 part 的 TTL（与 .stand/tmp 同一个作者给定数：7 天）。 */
+  private val XferPartTtlMs: Long = 7L * 24 * 60 * 60 * 1000
+
+  /**
+   * 目录级孤儿 part 清点（惰性、有界）：xfer **新建** part 时，同目录里 mtime 早于
+   * TTL 的 `.__xfer-*.part` 清掉。best-effort（单件失败不中断、不掩盖主路径结果）；
+   * 绝不触碰本流 part（`keep`）与非 part 文件。不做启动全库扫描（工作区体量不可控）：
+   * 孤儿只在有过写入的目录产生 ⇒ 清点责任随写入点走（DropboxService 清孤儿先例的
+   * 「活跃引用表」在 xfer 无对应物，mtime TTL 是保守替代——在传 part 的 mtime 随块推进）。
+   */
+  private def sweepStaleXferParts(dir: os.Path, keep: String): Unit =
+    var removed = 0
+    try
+      val cutoff = System.currentTimeMillis() - XferPartTtlMs
+      os.list(dir).foreach { p =>
+        val name = p.last
+        if name != keep && isXferPartName(name) then
+          try
+            if os.mtime(p) < cutoff then
+              os.remove(p)
+              removed += 1
+          catch case _: Exception => ()
+      }
+    catch case _: Exception => ()
+    if removed > 0 then log.infoSync(s"[xfer] swept $removed stale xfer part file(s) in ${dir.toString}")
+
+  /**
+   * xfer 作用域 put：**先校验、temp 落盘、末块整件摘要通过后 commit**。
+   *   - 形态闸：只收分块形态（整件 base64 put 是 legacy 形态——无 scope 键轨道，不混轨）；
+   *   - `transferId` 必带（temp part 名内嵌前 8 位 = 归属自证，跨接收端重启可续）；
+   *   - 分块语义**原样复用** [[chunkedPut]]（先校验后落盘、幂等 no-op、gap 拒绝、
+   *     接收端自算块/整件摘要、不符删 part）——本方法只加：part 命名、fail 策略的
+   *     首块早判（fail-fast 零浪费）、末块 commit（冲突三策略）与 `landedPath` 回执；
+   *   - 默认不覆盖：`onConflict` 缺省 fail ⇒ commit 点目标已存在 ⇒ 拒 `FILE_EXISTS`
+   *     （零写零删目标；part 保留，同 transferId 重试可续）。
+   */
+  private def xferPut(
+    path: os.Path,
+    pathStr: String,
+    contentB64: String,
+    overwrite: Boolean,
+    params: JsonObject
+  ): Either[String, Json] =
+    if !hasChunkParams(params) then
+      Left(
+        xferError(
+          AttachContract.Codes.InvalidArgument,
+          "xfer scope put requires the chunked form (chunkIndex/chunkSize/totalBytes); the whole-file base64 put is the legacy no-scope shape",
+          phase = "transfer",
+          path = Some(pathStr)
+        )
+      )
+    else
+      val tidOpt = transferIdToken(params)
+      val policy = XferConflictPolicy.parse(params, overwrite)
+      (tidOpt, policy) match
+        case (None, _) =>
+          Left(
+            xferError(
+              AttachContract.Codes.InvalidArgument,
+              "xfer scope put requires transferId — the temp part name embeds its first 8 chars as the ownership token (resume across receiver restarts depends on it)",
+              phase = "transfer",
+              path = Some(pathStr)
+            )
+          )
+        case (_, Left(reason)) =>
+          Left(xferError(AttachContract.Codes.InvalidArgument, reason, phase = "transfer", path = Some(pathStr)))
+        case (Some(tid), Right(pol)) =>
+          // 线上路两种形态（同一闸、同一 commit 纪律）：
+          //   ① **目标实名**——对端引擎自行派生 temp（直连 agent 客户端形态）；
+          //   ② **part 实名**——temp 命名由发送端单点持有（DeviceXferService 直驱形态：
+          //      服务端 probe/续传/幂等末块全链围绕 part 路径，禁双源算名）。
+          // 形态②下 temp = 请求路径本身，dest = 同目录去记号实名（闸已覆盖该目录）。
+          val parent = path / os.up
+          val partShaped = isXferPartName(path.last)
+          val temp = if partShaped then path else parent / xferPartName(path.last, tid)
+          val dest =
+            if partShaped then
+              val idx = path.last.lastIndexOf(".__xfer-")
+              parent / path.last.substring(0, idx)
+            else path
+          if os.exists(dest) && os.isDir(dest) then
+            Left(
+              xferError(
+                AttachContract.Codes.InvalidArgument,
+                s"target $pathStr is a directory — xfer put writes a file",
+                phase = "transfer",
+                path = Some(dest.toString)
+              )
+            )
+          else
+            val chunkIndex = params("chunkIndex").flatMap(_.asNumber).flatMap(_.toInt).getOrElse(0)
+            val freshPart = !os.exists(temp)
+            // 首块早判（fail 策略 fail-fast：目标已存在 ⇒ 第一块就拒，零字节浪费；
+            // commit 点仍复核——首判与 commit 之间的窗口由 commit 点兜住）。
+            if pol == XferConflictPolicy.Fail && chunkIndex == 0 && freshPart && os.exists(dest) && os.isFile(dest) then
+              Left(
+                xferError(
+                  AttachContract.Codes.FileExists,
+                  s"target already exists: ${dest.toString} and onConflict=fail (the default) — nothing written, nothing deleted; " +
+                    "pass onConflict=overwrite or autoRename explicitly to replace/keep-both",
+                  phase = "commit",
+                  path = Some(dest.toString)
+                )
+              )
+            else
+              ensureParentDir(temp) match
+                case Left(reason) => Left(reason)
+                case Right(_) =>
+                  if freshPart && chunkIndex == 0 then sweepStaleXferParts(parent, keep = temp.last)
+                  // 分块语义原样复用 chunkedPut（overwrite=true：part 名带 token = 本流自证；
+                  // R5 的「不存在且 overwrite=false」拒绝支因此不可达——xfer 的续传语义
+                  // 由归属判据而非 overwrite 键承载）。
+                  val patched = params.deepMerge(JsonObject("overwrite" -> true.asJson))
+                  chunkedPut(patched, temp, contentB64, overwrite = true) match
+                    case Left(err) => Left(err)
+                    case Right(ack) =>
+                      val bytesNow = ack.hcursor.downField("bytesReceived").as[Long].getOrElse(0L)
+                      val totalBytes = params("totalBytes").flatMap(_.asNumber).flatMap(_.toLong).getOrElse(0L)
+                      if bytesNow >= totalBytes && totalBytes >= 0L then commitXferTemp(temp, dest, pol, ack)
+                      else Right(ack.deepMerge(XferAppliedMarker))
+                  end match
+            end if
+      end match
+
+    end if
+  end xferPut
+
+  /**
+   * commit（temp → 目标名，同目录 move）：冲突三策略的**唯一执行点**。
+   *   - Fail：目标已存在 ⇒ 拒 `FILE_EXISTS`（零写零删目标；part 保留）；
+   *   - Overwrite：`os.move(replaceExisting)` 显式覆盖（调用方显式要求过）；
+   *   - AutoRename：唯一算名点 `DropboxUtil.occupyConflictFreeName`（原件零损）。
+   * 回执在末块 ack 之上补 `scopeApplied` + `landedPath`（canonical 实名——G2 关闭）+
+   * `renamed`（autoRename 真改了名才 true——回执实名与请求名不同的显式标志）。
+   */
+  private def commitXferTemp(
+    temp: os.Path,
+    target: os.Path,
+    policy: XferConflictPolicy,
+    ack: Json
+  ): Either[String, Json] =
+    try
+      val resolved: Either[String, os.Path] = policy match
+        case XferConflictPolicy.Fail =>
+          if os.exists(target) then
+            Left(
+              xferError(
+                AttachContract.Codes.FileExists,
+                s"target appeared during the transfer: ${target.toString} and onConflict=fail (the default) — " +
+                  "nothing written, nothing deleted; the temp part is kept for a same-transferId retry",
+                phase = "commit",
+                path = Some(target.toString)
+              )
+            )
+          else Right(target)
+        case XferConflictPolicy.Overwrite => Right(target)
+        case XferConflictPolicy.AutoRename =>
+          if !os.exists(target) then Right(target)
+          else DropboxUtil.occupyConflictFreeName(target / os.up, target.last, java.time.ZonedDateTime.now())
+      resolved.flatMap { dest =>
+        // AutoRename 的 dest 是 occupyConflictFreeName 刚以 CREATE_NEW 占下的**本流占位空件**
+        // ——move 必须替换它；「原件零损」由新名唯一性保证，不押在 replaceExisting 上。
+        os.move(temp, dest, replaceExisting = policy != XferConflictPolicy.Fail)
+        val landed = EgressWhitelist.normalize(dest).toString
+        Right(
+          ack
+            .deepMerge(XferAppliedMarker)
+            .deepMerge(
+              Json.obj(
+                "landedPath" -> landed.asJson,
+                "renamed" -> (dest.last != target.last).asJson
+              )
+            )
+        )
+      }
+    catch
+      case e: Exception =>
+        // commit 失败：part 保留（可续），目标零触碰，结构化报错（禁静默）。
+        Left(
+          xferError(
+            AttachContract.Codes.InvalidArgument,
+            s"commit failed for ${target.toString}: ${msgOf(e)} (the temp part is kept — a same-transferId retry resumes)",
+            phase = "commit",
+            path = Some(target.toString)
+          )
+        )
+  end commitXferTemp
+
   /**
    * `direction=list`（v2.1 阶段 1 §C.1-3）：远端目录**仅元数据**——逐件独立 stat
    * （坏件降级 broken=true，同 gateway `FsOps.listDirEntries` 的容错先例），返回
    * `entries[{name,type,size,mtime,broken}]`。**零字节流动**：目录面永远只有元数据
    * （C.2 批量边界：「系统从不因浏览目录而预取」）。
+   *
+   * ── 增量化（file-list-incremental 批 2026-12-01）──
+   *   - 全量响应 additive 附 `listDigest`：排序后条目序列（name/type/size/mtime）
+   *     的稳定哈希（sha256 hex 前 32 位）；
+   *   - 请求带 `ifListDigest` 且与当前摘要一致 ⇒ **304 语义空响应**：
+   *     `{path, listDigest, notModified:true}`，**零 entries**（计费腿 ~百字节）；
+   *   - **老对端兼容（双向）**：旧发起端从不带探针键 ⇒ 永远全量（additive 字段被
+   *     忽略，零回归）；新发起端对旧执行端 ⇒ 旧执行端忽略未知键全量返回（无
+   *     `listDigest` 字段，发起端当全量用，优雅退回，零报错）。
+   *   - stat 仍在执行端发生（摘要必须基于「现在」的目录态）——省的是**网络字节**，
+   *     不是执行端 IO。
    */
-  private def handleList(pathStr: String, scope: String): IO[Either[String, Json]] =
+  private def handleList(pathStr: String, scope: String, params: JsonObject): IO[Either[String, Json]] =
     val expanded = PathUtil.expandTilde(pathStr)
     val pathEither =
       if PathUtil.isAbsolute(expanded) then
@@ -156,15 +456,28 @@ object FileTransferAction:
       case Right(path) =>
         val gate: IO[Option[String]] =
           if scope == ScopeBrowse then EgressWhitelist.checkBrowseAccess(path)
+          else if scope == ScopeXfer then EgressWhitelist.checkXferAccess(path)
           else IO.pure(None) // legacy list（无 scope 键）：不设白名单（新方向，无存量调用方）
         gate.flatMap {
-          case Some(reason) => IO.pure(Left(reason))
+          case Some(reason) =>
+            IO.pure(
+              Left(
+                if scope == ScopeXfer then
+                  xferError(
+                    AttachContract.Codes.XferScopeDenied,
+                    reason,
+                    phase = "gate",
+                    path = Some(EgressWhitelist.normalize(path).toString)
+                  )
+                else reason
+              )
+            )
           case None =>
             IO.blocking {
               if !os.exists(path) then Left(s"Directory not found: $pathStr")
               else if !os.isDir(path) then Left(s"Not a directory: $pathStr")
               else
-                val entries = os
+                val rows = os
                   .list(path)
                   .map { p =>
                     val stat = scala.util.Try {
@@ -176,6 +489,9 @@ object FileTransferAction:
                       case None => (p.last, false, 0L, 0L, true)
                   }
                   .sortBy { case (name, isDir, _, _, _) => (if isDir then 0 else 1, name.toLowerCase) }
+                  .toSeq
+                val digest = listDigestOf(rows)
+                val entries = rows
                   .map { case (name, isDir, size, mtime, broken) =>
                     Json.obj(
                       "name" -> name.asJson,
@@ -185,12 +501,43 @@ object FileTransferAction:
                       "broken" -> broken.asJson
                     )
                   }
-                  .toSeq
-                Right(Json.obj("path" -> path.toString.asJson, "entries" -> entries.asJson))
+                params("ifListDigest").flatMap(_.asString).map(_.trim).filter(_.nonEmpty) match
+                  case Some(probe) if probe == digest =>
+                    // 304 语义：摘要一致 ⇒ 目录自上次列举以来未变 ⇒ 零 entries。
+                    Right(
+                      Json.obj(
+                        "path" -> path.toString.asJson,
+                        "listDigest" -> digest.asJson,
+                        "notModified" -> true.asJson
+                      )
+                    )
+                  case _ =>
+                    // 全量（含：不带探针键的老发起端 / 摘要不符的过期探针）——additive 摘要。
+                    Right(
+                      Json.obj(
+                        "path" -> path.toString.asJson,
+                        "entries" -> entries.asJson,
+                        "listDigest" -> digest.asJson
+                      )
+                    )
             }.handleErrorWith(e => IO.pure(Left(msgOf(e))))
         }
     end match
   end handleList
+
+  /**
+   * list 摘要（增量化批）：排序后条目序列的稳定哈希——逐条 `name\ntype\nsize\nmtime\n`
+   * 喂入 sha256，hex 前 32 位。排序复用 handleList 的既有键（目录先 + 名次典序），
+   * 增删/改名/size 变/mtime 变任一即破摘要；broken 条目以 size=0/mtime=0 参与
+   * （stat 恢复成功后 size/mtime 变化同样破摘要）。32 位 hex（128 bit）对目录条目
+   * 序列的碰撞面与全量哈希同阶（生日界 ~2^64 目录版本，远超现实）。
+   */
+  private def listDigestOf(rows: Seq[(String, Boolean, Long, Long, Boolean)]): String =
+    val md = java.security.MessageDigest.getInstance("SHA-256")
+    rows.foreach { case (name, isDir, size, mtime, _) =>
+      md.update(s"$name\n${if isDir then "dir" else "file"}\n$size\n$mtime\n".getBytes("UTF-8"))
+    }
+    md.digest().map("%02x".format(_)).mkString.take(32)
 
   /**
    * legacy 整件 put 的**撞名保护**（dropnam 批 · 作者 2026-09-19 裁定② 明确要求本分支也在保护面内）：
@@ -358,9 +705,15 @@ object FileTransferAction:
    * 归属判据：① 请求自带 `transferId`，且**路径里内嵌的 `<tid8>` 与之相符**
    * （路径自证 —— 落名本身由发送端从 transferId 生成，声明与路径同源）；
    * ② 或本进程曾在该路径上从零写入过同一条流（无 token 的合法多块续传）。
+   *
+   * xfer 批（#3425）扩充 ①：dropbox temp（`.dropbox-<tid8>`）之外承认 xfer temp
+   * （`.__xfer-<tid8>.part`）——两族 token 判据各自只匹配自己后缀（dropbox 请求从不
+   * 带 `.__xfer-` 落名、xfer 请求从不带 `.dropbox-` 落名 ⇒ 互不放大）。
    */
   private def pathOwnedBy(params: JsonObject, path: os.Path, totalBytes: Long, chunkSize: Int): Boolean =
-    val tokenOwns = transferIdToken(params).exists(tid => path.last.endsWith(s".dropbox-${tid.take(8)}"))
+    val tokenOwns = transferIdToken(params).exists { tid =>
+      path.last.endsWith(s".dropbox-${tid.take(8)}") || path.last.endsWith(xferPartName("", tid))
+    }
     tokenOwns || Option(streamClaims.get(path.toString)).contains(streamKey(totalBytes, chunkSize))
 
   /**
@@ -376,10 +729,13 @@ object FileTransferAction:
     def append(path: os.Path, bytes: Array[Byte]): Unit = os.write.append(path, bytes)
     def hash(path: os.Path): String = ChunkedTransfer.hashFileStreaming(path)
     def remove(path: os.Path): Unit = os.remove.all(path)
+
     def restore(path: os.Path, backup: java.nio.file.Path): Unit =
       java.nio.file.Files.copy(backup, path.toNIO, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
       ()
-    def release(path: os.Path): Unit = { streamClaims.remove(path.toString); () }
+
+    def release(path: os.Path): Unit =
+      streamClaims.remove(path.toString); ()
 
   private object DefaultChunkPutOps extends ChunkPutOps
 
@@ -562,109 +918,109 @@ object FileTransferAction:
                 if !settled then
                   settled = true
                   ops.release(path)
-              try {
-              ops.ensureParent(path) match
-                case Left(reason) =>
-                  releaseOnce()
-                  return Left(reason)
-                case Right(_) => ()
-              val existedBefore = os.exists(path)
-              val backup =
-                if existedBefore then
-                  val tmp = java.nio.file.Files.createTempFile("stand-chunk-rollback-", ".tmp")
-                  try java.nio.file.Files.copy(path.toNIO, tmp, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-                  catch
-                    case e: Exception =>
-                      try java.nio.file.Files.deleteIfExists(tmp)
-                      catch case cleanup: Exception => e.addSuppressed(cleanup)
-                      throw e
-                  Some(tmp)
-                else None
-              def rollback(): Unit =
-                var failure: Exception = null
-                try
-                  backup match
-                    case Some(saved) => ops.restore(path, saved)
-                    case None => if os.exists(path) then os.remove(path)
-                catch case e: Exception => failure = e
-                try releaseOnce()
-                catch
-                  case e: Exception =>
-                    if failure == null then failure = e else failure.addSuppressed(e)
-                if failure != null then throw failure
-              var primary: Throwable = null
-              try {
-              val baseBytes =
-                if derivedOffset < existing then
-                  val raf = new java.io.RandomAccessFile(path.toNIO.toFile, "rw")
-                  try raf.setLength(derivedOffset)
-                  finally raf.close()
-                  derivedOffset
-                else existing
-              // 跨设备附件批（2026-11-05）：建父目录（`os.write.append` 不建 ⇒ 改前嵌套路径
-              // 首块必 `NoSuchFileException`）。与 legacy 整件 put 的 `createFolders = true`
-              // 语义对齐；**只在缺目录时建**，既有件零触碰（收端全保护口径不变）。
-              ops.append(path, payload)
-              // 本流从零创建了该文件 ⇒ 登记归属（后续块 / 末块清理才敢动它）。
-              if baseBytes == 0L then streamClaims.put(path.toString, streamKey(totalBytes, chunkSize))
-              val nowBytes = baseBytes + payload.length
-              if nowBytes >= totalBytes then
-                // 唯一比对点：自算整件摘要（流式），不符 ⇒ 删文件（绝不 commit）。
-                val computedWhole = ops.hash(path)
-                if computedWhole != wholeSha then
-                  if ownsNow then
-                    ops.remove(path)
+              try
+                ops.ensureParent(path) match
+                  case Left(reason) =>
                     releaseOnce()
-                    Left(
-                      AttachContract
-                        .AttachError(
-                          AttachContract.Codes.WholeDigestMismatch,
-                          s"Whole-file digest mismatch: declared $wholeSha, receiver computed $computedWhole",
-                          phase = "commit",
-                          expected = Some(wholeSha),
-                          actualHash = Some(computedWhole),
-                          bytesReceived = Some(nowBytes)
-                        )
-                        .toJson
-                        .noSpaces
-                    )
-                  else
-                    // 防御性分支（正常不可达：非归属目标已在入口被拒）—— 禁删别人的件。
-                    Left(
-                      AttachContract
-                        .AttachError(
-                          AttachContract.Codes.WholeDigestMismatch,
-                          s"Whole-file digest mismatch: declared $wholeSha, receiver computed $computedWhole; " +
-                            "the pre-existing file was left untouched (not created by this transfer stream)",
-                          phase = "commit",
-                          expected = Some(wholeSha),
-                          actualHash = Some(computedWhole),
-                          bytesReceived = Some(nowBytes)
-                        )
-                        .toJson
-                        .noSpaces
-                    )
-                else
-                  releaseOnce()
-                  Right(chunkAckJson(nowBytes, computedChunk, Some(computedWhole), totalBytes))
-                end if
-              else Right(chunkAckJson(nowBytes, computedChunk, None, totalBytes))
+                    Left(reason)
+                  case Right(_) =>
+                    val existedBefore = os.exists(path)
+                    val backup =
+                      if existedBefore then
+                        val tmp = java.nio.file.Files.createTempFile("stand-chunk-rollback-", ".tmp")
+                        try java.nio.file.Files.copy(path.toNIO, tmp, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                        catch
+                          case e: Exception =>
+                            try java.nio.file.Files.deleteIfExists(tmp)
+                            catch case cleanup: Exception => e.addSuppressed(cleanup)
+                            throw e
+                        Some(tmp)
+                      else None
+                    def rollback(): Unit =
+                      var failure: Exception = null
+                      try
+                        backup match
+                          case Some(saved) => ops.restore(path, saved)
+                          case None => if os.exists(path) then os.remove(path)
+                      catch case e: Exception => failure = e
+                      try releaseOnce()
+                      catch
+                        case e: Exception =>
+                          if failure == null then failure = e else failure.addSuppressed(e)
+                      if failure != null then throw failure
+                    var primary: Throwable = null
+                    try
+                      val baseBytes =
+                        if derivedOffset < existing then
+                          val raf = new java.io.RandomAccessFile(path.toNIO.toFile, "rw")
+                          try raf.setLength(derivedOffset)
+                          finally raf.close()
+                          derivedOffset
+                        else existing
+                      // 跨设备附件批（2026-11-05）：建父目录（`os.write.append` 不建 ⇒ 改前嵌套路径
+                      // 首块必 `NoSuchFileException`）。与 legacy 整件 put 的 `createFolders = true`
+                      // 语义对齐；**只在缺目录时建**，既有件零触碰（收端全保护口径不变）。
+                      ops.append(path, payload)
+                      // 本流从零创建了该文件 ⇒ 登记归属（后续块 / 末块清理才敢动它）。
+                      if baseBytes == 0L then streamClaims.put(path.toString, streamKey(totalBytes, chunkSize))
+                      val nowBytes = baseBytes + payload.length
+                      if nowBytes >= totalBytes then
+                        // 唯一比对点：自算整件摘要（流式），不符 ⇒ 删文件（绝不 commit）。
+                        val computedWhole = ops.hash(path)
+                        if computedWhole != wholeSha then
+                          if ownsNow then
+                            ops.remove(path)
+                            releaseOnce()
+                            Left(
+                              AttachContract
+                                .AttachError(
+                                  AttachContract.Codes.WholeDigestMismatch,
+                                  s"Whole-file digest mismatch: declared $wholeSha, receiver computed $computedWhole",
+                                  phase = "commit",
+                                  expected = Some(wholeSha),
+                                  actualHash = Some(computedWhole),
+                                  bytesReceived = Some(nowBytes)
+                                )
+                                .toJson
+                                .noSpaces
+                            )
+                          else
+                            // 防御性分支（正常不可达：非归属目标已在入口被拒）—— 禁删别人的件。
+                            Left(
+                              AttachContract
+                                .AttachError(
+                                  AttachContract.Codes.WholeDigestMismatch,
+                                  s"Whole-file digest mismatch: declared $wholeSha, receiver computed $computedWhole; " +
+                                    "the pre-existing file was left untouched (not created by this transfer stream)",
+                                  phase = "commit",
+                                  expected = Some(wholeSha),
+                                  actualHash = Some(computedWhole),
+                                  bytesReceived = Some(nowBytes)
+                                )
+                                .toJson
+                                .noSpaces
+                            )
+                        else
+                          releaseOnce()
+                          Right(chunkAckJson(nowBytes, computedChunk, Some(computedWhole), totalBytes))
+                        end if
+                      else Right(chunkAckJson(nowBytes, computedChunk, None, totalBytes))
 
-              end if
-              } catch
-                case e: Exception =>
-                  primary = e
-                  try rollback()
-                  catch case cleanup: Exception => e.addSuppressed(cleanup)
-                  throw e
-              finally
-                backup.foreach { saved =>
-                  try java.nio.file.Files.deleteIfExists(saved)
-                  catch
-                    case cleanup: Exception =>
-                      if primary != null then primary.addSuppressed(cleanup) else throw cleanup
-                }
-              } catch
+                      end if
+                    catch
+                      case e: Exception =>
+                        primary = e
+                        try rollback()
+                        catch case cleanup: Exception => e.addSuppressed(cleanup)
+                        throw e
+                    finally
+                      backup.foreach { saved =>
+                        try java.nio.file.Files.deleteIfExists(saved)
+                        catch
+                          case cleanup: Exception =>
+                            if primary != null then primary.addSuppressed(cleanup) else throw cleanup
+                      }
+              catch
                 case e: Exception =>
                   try releaseOnce()
                   catch case cleanup: Exception => e.addSuppressed(cleanup)

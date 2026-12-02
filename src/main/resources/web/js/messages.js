@@ -4,9 +4,10 @@
 // chips, pure-badge notifications (no sound/banner/title — [U3]).
 import { t } from './i18n.js';
 import { fmBubbleRowClass } from './chatUi.js';
+import { bindComposerDrop } from './input/pasteDrop.js';
 // 消息条目统一批 2026-11-18：气泡节点 / 附件区 / footer 基座 / 叠卡 footer 分态
 // 四条腿的基座单点（chatItem.js）——本文件只给字段与排列变体。
-import { messageFooter, messageBubbleNode, attachmentArea, stackGroupFooter, stackCardFooter } from './chatItem.js';
+import { messageFooter, messageBubbleNode, attachmentArea, stackGroupFooter, stackCardFooter, resolveLineFooterPlan } from './chatItem.js';
 // bubble-side-color 批（2026-11-06）：气泡归属方判定/类名工厂单点（收编前本处
 // 直接拼 `bubble ${out ? 'user' : 'peer'}`，归属方语义散在模板串里）。
 import { bubbleClass, bubbleSideOfOutgoing } from './bubbleSide.js';
@@ -734,11 +735,10 @@ function renderListInner() {
   const sig = rosterSignature(conversations);
 
   if (!loggedIn()) {
+    // 登录架构落地批 A（2026-12-02 作者令）：控制台零登录 UI —— 登录键整件退役；
+    // 未登录跳转 = neblink.js status 单点自动跳官网 + sessionGate 自愈链，本面只留说明文字。
     const empty = el('div', 'fm-login-empty');
     empty.appendChild(el('div', 'fm-login-text', t('messages.loginRequired')));
-    const btn = el('button', 'glass-control fm-login-btn', t('messages.login'));
-    btn.addEventListener('click', () => openLoginModal());
-    empty.appendChild(btn);
     box.appendChild(empty);
     renderedListSig = sig;
     return;
@@ -750,13 +750,12 @@ function renderListInner() {
   // 不教用户怎么排查网络。
   if (convListError) {
     // auth = NebLink 会话失效（网关 401 `neblink_not_logged_in`）：动作是重新登录，
-    // 重试恒无效 ⇒ 复用既有登录引导面（同一条链 openLoginModal，零新文案）。
+    // 重试恒无效 ⇒ 走全局链（fm-auth-required → openLoginModal ⇒ 跳官网）。
     if (convListError === 'auth') {
+      // 登录架构落地批 A：登录键退役 —— 401/403 统一走 noteAuthRejected（sessionGate
+      // 自愈 / 跳官网），此处只留兜底说明文字。
       const relogin = el('div', 'fm-login-empty fm-list-auth');
       relogin.appendChild(el('div', 'fm-login-text', t('messages.loginRequired')));
-      const btn = el('button', 'glass-control fm-login-btn', t('messages.login'));
-      btn.addEventListener('click', () => openLoginModal());
-      relogin.appendChild(btn);
       box.appendChild(relogin);
       renderedListSig = sig;
       return;
@@ -1210,7 +1209,7 @@ export async function openConversation(conversationId, rowEl) {
   const conv = conversations.find(c => c.conversationId === conversationId);
   if (!conv) return;
   // Already shown in the main area: nothing to rebuild, the live window keeps its draft and position.
-  if (modalEls && modalEls.inMain && openConvId === conversationId) { modalEls.input.focus(); return; }
+  if (modalEls && modalEls.inMain && openConvId === conversationId) { modalEls.input.focus({ preventScroll: true }); return; }
   // 设备会话（MVP-1）：同窗骨架、另一条数据面（网关本机 dropbox 腿）⇒ 走设备分支。
   if (conv.kind === 'device') { openDeviceConversation(conv, rowEl); return; }
   triggeringRow = rowEl || null;
@@ -1232,7 +1231,7 @@ export async function openConversation(conversationId, rowEl) {
     renderMessages(chatMsgs);
     void refreshConvReceipts(conv); // R5 两格：回执面（E1）随开窗取一次（真相源）
     markConvRead(conv);
-    if (modalEls) modalEls.input.focus();
+    if (modalEls) modalEls.input.focus({ preventScroll: true });
     if (chatMsgs.length && oldestLoadedId > 1) probeOlderHistory(conversationId, oldestLoadedId);
     // TTL 过期 ⇒ 条目「可疑」⇒ 允许多补几页（仍全部是增量页，绝无尾窗）。
     await syncConversation(conversationId, { pages: cached.fresh ? 1 : MAX_SYNC_PAGES, trigger: 'open_cached' });
@@ -1265,7 +1264,7 @@ export async function openConversation(conversationId, rowEl) {
   renderMessages(chatMsgs);
   void refreshConvReceipts(conv); // R5 两格：回执面（E1）随开窗取一次（真相源）
   markConvRead(conv);
-  if (modalEls) modalEls.input.focus();
+  if (modalEls) modalEls.input.focus({ preventScroll: true });
   // 确定态 ①：本会话第一条 id = 表首 id(1) ⇒ 确定没有更早，探针无需发。
   // 否则后台探针（与首屏解耦：气泡已渲染，按钮命中后再插入）。
   if (chatMsgs.length && oldestLoadedId > 1) {
@@ -1400,6 +1399,9 @@ async function hydrateGroupSenderNames(conv) {
 function renderChatModal(conv) {
   // Replacing the conversation that is shown: it keeps its draft and reading position.
   rememberConvUi();
+  // 社交同标准批：换窗重建 composer ⇒ 旧窗预发送队列就地作废（缩略 objectURL 回收，
+  // 禁跨窗残留；文本草稿的保留腿不受影响 —— 队列本就不进草稿）。
+  if (modalEls && modalEls.composer) modalEls.composer.clearPendingFiles();
   document.getElementById('fm-chat-overlay')?.remove();
 
   // Desktop shows the conversation in the main chat area; the mobile layer keeps the dialog shell that its page
@@ -1744,7 +1746,7 @@ function renderChatModal(conv) {
     // `attachAvailable(conv)` 判（寻址面在 `attachTargetOf` 单点）。不可用面不挂假入口。
     canAttach: conv.kind === 'device' || attachAvailable(conv),
     onSend: () => dispatchSend(conv),
-    onFiles: (files) => dispatchFiles(conv, files),
+    onFiles: (files) => queueFmFiles(conv, files),
     onTextChange: syncComposerSend,
     toast: modalToast,
   });
@@ -1769,7 +1771,7 @@ function renderChatModal(conv) {
   } else {
     document.body.appendChild(overlay);
   }
-  modalEls = { overlay, modal, flow, input, sendBtn, toast, offline, conv, quoteStrip, selectBar, selectCount, selectForward, selectForwardEach, selectForwardMerge, stopVoice: composer.stopVoice, disposeComposer: composer.dispose, idHead, head: header, inMain, restore: null };
+  modalEls = { overlay, modal, flow, input, sendBtn, toast, offline, conv, quoteStrip, selectBar, selectCount, selectForward, selectForwardEach, selectForwardMerge, stopVoice: composer.stopVoice, disposeComposer: composer.dispose, composer, idHead, head: header, inMain, restore: null };
   // （渐隐解绑器 `unbindFade` 已随身份头常显批 2026-11-04 删除 —— 身份头不再有
   // 滚动监听，故 modalEls 无需解绑字段，closeChat 也没有对应的解绑腿。）
   // Fresh modal → reset history-window state (a stale older conversation's
@@ -1807,16 +1809,12 @@ function renderChatModal(conv) {
   // 4b 腿 A 更新：附件**接收/呈现/下载**面本批已通（附件卡片 + 鉴权下载路由），
   // 但**本窗仍无发送入口**（发送面走 SendMessage 工具 / agent 腿）⇒ 该提示保留，
   // 文案已改为不误导的说法（原文「好友消息暂不支持附件」已不成立）。
-  overlay.addEventListener('dragover', (e) => {
-    if (hasFiles(e)) e.preventDefault();
-  });
-  overlay.addEventListener('drop', (e) => {
-    if (!hasFiles(e)) return;
-    e.preventDefault();
-    // 拖放与纸夹 = **同一实现**（同一 `dispatchFiles`）：闸位 / 上限 / 受理面三面同源，
-    // 禁两条腿各写一套（§4.1-#3）。不可用面（既非设备窗、又无附件寻址面）⇒ 可见提示，
-    // 静默吞文件不可接受（`messages.attachUnsupported` 键保留仅为兼容旧读数）。
-    dispatchFiles(conv, e.dataTransfer.files);
+  // 拖放与粘贴/纸夹 = **同一实现**（同一 `dispatchFiles` + 共享 `bindComposerDrop` 原语）：
+  // 闸位 / 上限 / 受理面三面同源，不可用面（既非设备窗、又无附件寻址面）⇒ 可见提示。
+  bindComposerDrop(overlay, {
+    highlightEl: bar,
+    activeClass: 'drag-over',
+    onFiles: (files) => queueFmFiles(conv, files),
   });
 
   // 发送入口**单一分派**（§4.1-#1）：`conv.kind` 的适配器选择只在本函数内出现一次 ——
@@ -3661,7 +3659,18 @@ export function bubbleEl(m, conv) {
   // 文本/引用）⇒ 泡不渲染（卡区就是消息面）；无附件的空正文消息照旧渲染泡（既有
   // 形态零变化）。行内序：sender → 泡 → 附件组 → meta。
   const attGroup = fillBubble(bubble, m, conv);
-  if (bubble.childElementCount > 0 || !attGroup) wrap.appendChild(bubble);
+  const bubbleVisible = bubble.childElementCount > 0 || !attGroup;
+  if (bubbleVisible) wrap.appendChild(bubble);
+  // 行 footer 归属裁定（chatmeta 批 2026-12-01 作者令「每个可见行恰好一个 footer；
+  // 叠卡共用一枚；无内容行零 footer」）：组 footer 在场 ⇒ 组 footer 即该行唯一
+  // footer（时间/动作并入，meta 退场）；无可见内容 ⇒ 双双退场（禁孤儿 footer）。
+  const gf = attGroup ? /** @type {any} */ (attGroup).nfStackGroupFooter : null;
+  const lineFooterPlan = resolveLineFooterPlan({
+    bubbleVisible,
+    hasAttGroup: !!attGroup,
+    attGroupChildren: attGroup ? attGroup.childElementCount : 0,
+    hasGroupFooter: !!gf,
+  });
   if (attGroup) {
     wrap.appendChild(attGroup);
     // 卡区加宽标记（叠卡盒 220 + 扇形出画 + 「展开 N」角标 ≈ 350px > 行 78% 上限）：
@@ -3670,8 +3679,7 @@ export function bubbleEl(m, conv) {
     // 叠卡 footer 分态（消息条目统一批 2026-11-18）：合起态**整组** footer 在场；
     // 展开态退场（每卡自己的 footer 承担）。态机唯一 = 叠卡组件派发的
     // NF_POP_EXPANDED 事件，本处只听不另判。
-    const gf = /** @type {any} */ (attGroup).nfStackGroupFooter;
-    if (gf) {
+    if (gf && lineFooterPlan.appendGroupFooter) {
       wrap.appendChild(gf);
       attGroup.addEventListener(EVENTS.NF_POP_EXPANDED, (e) => {
         const d = /** @type {CustomEvent} */ (e).detail;
@@ -3784,7 +3792,16 @@ export function bubbleEl(m, conv) {
     actions,
   });
 
-  wrap.appendChild(meta);
+  // 行 footer 落位（chatmeta 批归属裁定）：组 footer 在场 ⇒ 时间/动作并入组 footer
+  // （meta 本体退场，整组只在最下方一枚）；否则 meta = 该行唯一 footer。
+  if (lineFooterPlan.mergeMetaIntoGroupFooter && gf) {
+    const timeEl = meta.querySelector('.duration-badge-time');
+    if (timeEl && !gf.querySelector('.duration-badge-time')) gf.appendChild(timeEl);
+    gf.appendChild(el('span', 'duration-badge-divider fm-msg-divider'));
+    gf.appendChild(actions);
+  } else if (lineFooterPlan.appendMeta) {
+    wrap.appendChild(meta);
+  }
   // 多选态下新到/新渲染的消息也带勾选面（与既有节点同一条 `attachCheck`）。
   if (selectionMode) attachCheck(wrap);
   return wrap;
@@ -5123,21 +5140,49 @@ let deviceRetry = null; // { convId, body, clientMsgId } | null
 
 // ── Send (§6.2 sending/delivered/failed) ─────────────────
 /** 文本腿**单一分派**（§4.1-#1）：三面的传输适配器选择只在此处出现一次
- *  （`conv.kind` 的另一处消费面 = `dispatchFiles` 的同名判据 —— 两处都是「入口」）。 */
-function dispatchSend(conv) {
-  return conv.kind === 'device' ? sendDeviceCurrent(conv) : sendCurrent(conv);
+ *  （`conv.kind` 的另一处消费面 = `dispatchFiles` 的同名判据 —— 两处都是「入口」）。
+ *  社交同标准批（2026-11-30）：发送键同时是预发送附件队列的出队口 —— 队列非空
+ *  ⇒ 附件腿先行（好友/群 = `sendAttachCurrent`，与主会话同款：正文随附件一起走；
+ *  设备 = `sendDeviceFiles`，设备腿只传件、正文留在输入框由下一次发送带出）；
+ *  发送成功才清队，失败保留（可重试，与正文失败回填同语义）。 */
+async function dispatchSend(conv) {
+  const pending = modalEls && modalEls.composer ? modalEls.composer.takePendingFiles() : null;
+  if (pending && pending.length) {
+    const sent = await dispatchFiles(conv, pending);
+    if (sent && modalEls && modalEls.composer) modalEls.composer.clearPendingFiles();
+    if (!sent) return; // 通道被拒/失败：队列保留，正文腿不动（失败面已可见提示）
+  }
+  if (conv.kind === 'device') return sendDeviceCurrent(conv);
+  return sendCurrent(conv);
 }
 
 /** 附件腿**单一分派**（§4.1-#2 纸夹 / #3 拖放 共用）：闸位、上限、受理面三面同源。
- *  不可用面（既非设备窗、又无附件寻址）⇒ 可见提示（禁静默吞文件）。 */
+ *  不可用面（既非设备窗、又无附件寻址）⇒ 可见提示（禁静默吞文件）。
+ *  社交同标准批（2026-11-30）：返回发送腿 promise（发送动作 = dispatchSend 需要
+ *  成败以收口预发送队列）；返回 false = 不可用面被拒（无通道可走）。 */
 function dispatchFiles(conv, fileList) {
-  if (!conv) return;
+  if (!conv) return Promise.resolve(false);
   if (conv.kind === 'device') {
+    // 设备腿 = 即发即忘（传输台账自带状态面，dropbox.sendDeviceFiles 单点返回 void）
+    // ⇒ 入队即受理，队列随之收口。
     sendDeviceFiles(conv.device.deviceId, fileList);
-    return;
+    return Promise.resolve(true);
   }
   if (attachAvailable(conv)) {
-    void sendAttachCurrent(conv, fileList);
+    return sendAttachCurrent(conv, fileList).then((sent) => sent !== false);
+  }
+  modalToast(t('messages.attachUnsupported'));
+  return Promise.resolve(false);
+}
+
+/** 附件**入口闸**（社交同标准批 2026-11-30）：纸夹/粘贴/拖放三入口共用 —— 与
+ *  `dispatchFiles` 同一份判据（设备窗恒可 / 好友群 `attachAvailable` 单点），通过
+ *  ⇒ 文件进 composer 的预发送队列（与主会话同标准：先预览/可移除，点发送才走
+ *  通道）；不可用面 ⇒ 同一枚可见提示（禁静默吞文件）。发送通道本身零改动。 */
+function queueFmFiles(conv, fileList) {
+  if (!conv || !modalEls || !fileList || fileList.length === 0) return;
+  if (conv.kind === 'device' || attachAvailable(conv)) {
+    modalEls.composer.queueFiles(fileList);
     return;
   }
   modalToast(t('messages.attachUnsupported'));
@@ -5351,7 +5396,7 @@ function resortAndRender() {
  * @returns {Promise<void>}
  */
 async function sendAttachCurrent(conv, fileList) {
-  if (!modalEls || !conv) return;
+  if (!modalEls || !conv) return false; // 社交同标准批：早退 = 未受理（队列保留）
   const text = modalEls.input.value.trim();
   // 件集在**第一个 await 之前**取定：调用方（纸夹 input）随后即清 `value`，
   // 而 `File` 对象本身在本次任务内保持有效。
@@ -5377,7 +5422,8 @@ async function sendAttachCurrent(conv, fileList) {
   if (!res.ok) {
     if (pending) rollbackOptimisticAttach(pending, text);
     modalToast(res.reason || t('messages.attachFailed'));
-    return; // 正文回填见 rollbackOptimisticAttach（与 sendCurrent 的失败面同语义：正文不丢）
+    return false; // 正文回填见 rollbackOptimisticAttach（与 sendCurrent 的失败面同语义：正文不丢）；
+    // 社交同标准批：失败也如实上报 ⇒ dispatchSend 保留预发送队列（可重试）。
   }
   modalEls.input.value = '';
   syncComposerSend();
@@ -5400,6 +5446,7 @@ async function sendAttachCurrent(conv, fileList) {
   // 气泡与上传卡的短暂并存是作者在卡片「冲突说明在场」下选 A1-full 时**已知并接受**的
   // 那一项（卡件 §二 A1-full 行 + §附录 A），不再是违令面。
   clearSettledUploads(conv.conversationId);
+  return true; // 社交同标准批：成功如实上报 ⇒ dispatchSend 收口预发送队列。
 }
 
 /** ①A1-full **范围闸（唯一判据点）**：仅「无设备面的会话 + 本批件全部是图片」走乐观面。
@@ -6199,7 +6246,7 @@ export async function openChatWithFriend(friend) {
     triggeringConvId = null;
     openConvId = '__pending__' + friend.userId;
     renderChatModal(conv);
-    if (modalEls) modalEls.input.focus();
+    if (modalEls) modalEls.input.focus({ preventScroll: true });
     return;
   }
   openConversation(conv.conversationId, null);
@@ -7357,7 +7404,7 @@ function onDeviceMessageChanged(deviceId) {
  *  · 否则（peers 派生行 / 旧网关）：legacy dropbox 腿原样保留 —— 网关本机
  *    `~/.nebflow/dropbox/messages.json` 的全量帧（判红④的降级展示面）。 */
 async function openDeviceConversation(conv, rowEl) {
-  if (modalEls && modalEls.inMain && openConvId === conv.conversationId) { modalEls.input.focus(); return; }
+  if (modalEls && modalEls.inMain && openConvId === conv.conversationId) { modalEls.input.focus({ preventScroll: true }); return; }
   triggeringRow = rowEl || null;
   triggeringConvId = conv.conversationId;
   openConvId = conv.conversationId;
@@ -7373,7 +7420,7 @@ async function openDeviceConversation(conv, rowEl) {
     if (openConvId !== conv.conversationId) return;
     renderMessages(deviceMsgs);
     markDeviceConvRead(conv); // 窗开着 ⇒ 已读（同时触发回执读面刷新）
-    if (modalEls) modalEls.input.focus();
+    if (modalEls) modalEls.input.focus({ preventScroll: true });
     return;
   }
   const deviceId = conv.device.deviceId;
@@ -7389,7 +7436,7 @@ async function openDeviceConversation(conv, rowEl) {
   renderMessages(deviceMsgs);
   if (!hydrated && deviceHistoryPending(deviceId)) showFlowLoading(); // 无缓存 ⇒ 可见加载态
   requestDeviceHistory(deviceId);
-  if (modalEls) modalEls.input.focus();
+  if (modalEls) modalEls.input.focus({ preventScroll: true });
 }
 
 /** 设备行/联系人设备段的共用开窗入口（联系人面板与消息面板都调它）。 */

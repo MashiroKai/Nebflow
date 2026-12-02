@@ -1,7 +1,7 @@
 package nebflow.core.flow
 
-import cats.effect.unsafe.implicits.global
 import cats.effect.IO
+import cats.effect.unsafe.implicits.global
 import munit.CatsEffectSuite
 
 class FlowMailStoreSpec extends CatsEffectSuite:

@@ -256,6 +256,15 @@
   background: var(--color-success);
   animation: bg-pulse 1.5s ease-in-out infinite;
 }
+/* BU 按需围观入口批 · 支2（2026-12-02 · 设计稿 §二）：围观钮「接管中」状态点——
+   品牌绿（--color-primary）右上小点，尺寸同既有状态点 7px 档（.bg-dot 同族）。 */
+.bg-watch-dot {
+  position: absolute;
+  top: 1px; right: 1px;
+  width: 7px; height: 7px;
+  border-radius: 50%;
+  background: var(--color-primary);
+}
 @keyframes bg-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
@@ -365,6 +374,14 @@
   min-height: 0;
   overflow-x: hidden;
   overflow-y: hidden;
+}
+/* frozen-auto-wake 批（2026-12-01）：「唤醒全部（模型不可用）」批量条——直出列表流
+   首行（bgAgents.js）。合并面板把 ghost 头部滞留在 display:none 容器（既有呈现缺口），
+   头部挂点在合并形态下不可见；列表流 = 可见面单点。条内按钮复用 bg-restore-all 同族
+   样式，条本身零装饰（只给内距 + 底 hairline，与列表排版语言对齐）。 */
+.bg-wakeall-bar {
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-bottom: var(--ds-border-width) solid var(--ds-border-hairline);
 }
 .bg-dropdown-header { flex: none; }
 /* 分组签（子智能体节题；= bg-dropdown-header 同族小写字号语言）。
@@ -980,6 +997,9 @@
 .bg-status-error { color: var(--status-error-icon); }
 /* 已完成：最暗一档（终态让位给活行，行体另有 .done 0.6 透明度） */
 .bg-status-done { color: var(--ds-text-dim); }
+/* 已取消（终态）：中性 muted——与完成（dim ✓）/失败（红 ✗）靠图标形+色档三态分离
+   （取消/失败可读批 · bg-lifecycle 审计 D1；色调复用既有 token，零新色值）。 */
+.bg-status-cancelled { color: var(--ds-text-muted); }
 /* 取消中：琥珀 */
 .bg-status-cancelling { color: var(--status-warn-icon); }
 /* 链运行中（Flow 会话可见性批的延续态）：琥珀 workflow */
@@ -1116,6 +1136,12 @@
 .nf-ic-btn[data-nf-ic="refresh"],
 .nf-ic-labeled[data-nf-ic="retry"],
 .nf-ic-labeled[data-nf-ic="refresh"] { color: rgb(var(--sapphire)); }
+/* BU 按需围观入口批 · 支2（2026-12-02 · 设计稿 §二）：围观钮（globe 语义键）同走
+   sapphire 墨（retry/refresh 族同档取色）。禁用态沿用族内既有 0.5 档
+   （.bg-row-btn:disabled），tooltip 由 title 承担；接管中状态点（.bg-watch-dot）
+   归档在下方 .bg-dot 族块（状态点单块，尺寸同既有 7px 档）。 */
+.nf-ic-btn[data-nf-ic="watch"],
+.bg-row-btn[data-nf-ic="watch"] { color: rgb(var(--sapphire)); position: relative; }
 /* 扁平按压（与 .set-btn 族同口径）：只换底色，不做缩放——缩放是输入面族
    （.icon-btn / .ds-turn-btn）的表达，不搬到动作族来。 */
 .nf-ic-btn:active,
@@ -1468,6 +1494,13 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
    phrase / data-ts 判 done）；有 report 块的消息（data-nf-output）不受影响，混合回合
    只在其 report 块消息上保留 footer。 */
 #chat .row:has(> .bubble[data-nf-zero-output]) > .duration-badge { display: none; }
+/* footer-leak 二批（2026-12-01 作者 16:11「现在还是有footer泄露，可能是你那些没有
+   report块包裹的消息，也输出了footer」）：root report 面**盖面后可见内容为零**的行
+   ——空 `<report></report>`、纯空白、仅含被移除的 nf-human-details 过程块
+   （outputTag.applyOutputFace 单点盖 `data-nf-empty-output`，五条渲染腿同戳）。
+   整行收起 = 同 .row-empty-final 口径：不渲染 footer、不留空行与游离时间戳。
+   DOM 保留（turnGroup 仍读 terminal / nfPhrase / data-ts，角标照旧）。 */
+#chat .row:has(> .bubble[data-nf-empty-output]) { display: none; }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 
 /* ---------- Message copy button ----------
@@ -1508,11 +1541,24 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
   color: #34c759;
   opacity: 1;
 }
+/* Pop 交付行 footer 星标收藏钮（pop-favorite-star 批 2026-12-01 作者令「pop 的文件
+   以及图片视频 都可以直接收藏 不需要点开 在 footer 加一个星星的收藏按钮就行」）：
+   基座 = .msg-copy 既有档（透明度/hover 逐字同族）；星形两态 = svg 呈现属性（描边）
+   + .is-on 填充（canvas 胶囊 .canvas-fav-ic 同族同写法），颜色只走令牌
+   （--ds-fav-star / --color-text），触控命中 = var(--ds-space-half) padding ≥ 既有
+   footer 钮档。零裸值。 */
+.duration-badge .msg-fav { padding: var(--ds-space-half); }
+.duration-badge .msg-fav svg { width: 12px; height: 12px; }
+.duration-badge .msg-fav.is-on { opacity: 1; color: var(--ds-fav-star, currentColor); }
+.duration-badge .msg-fav.is-on svg { fill: currentColor; }
 /* R4：复制失败**就地提示**（裁定 = 要提示，主/友两面）——失败态按钮（图标载体）
    转错误 token 色，并注入一行 `aria-live` 文案（`.copy-failed-live`，由 utils.js
    `markCopyFailed()` 生成后 2000ms 自清）。ui-status-redesign（盘点 #43 / S6）：
    10px 红字 → circle-x 红图标 + 中性词；🔴 不新增 toast。 */
 .msg-copy.copy-failed { color: var(--status-error-icon); opacity: 1; }
+/* ask-code-copy 修（2026-12-01）：代码块复制钮对称失败态——markCopyFailed 通用
+   （.copy-failed-live 即通用类无需新规则）；钮本体 hover 显隐，失败态强制可见。 */
+.code-copy-btn.copy-failed { color: var(--status-error-icon); opacity: 1; }
 .copy-failed-live {
   font-size: var(--ds-fs-meta);
   color: var(--status-word);
@@ -1585,10 +1631,38 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 /* Injected bubble（工具/Delegate/节点/后台任务注入行）：same silhouette as
    `.bubble.user` —— 它在归属上就是**我方**（代表本机账号发出），故底色与
    `.bubble.user` 同档（绿），不再自带第三色。色值归宿见 glass.css 单点块。 */
-/* Only the primary conversation's received injection rows are configurable. */
-.nf-hide-main-blue #chat > .row:has(> .bubble.injected:not(.schedule-card)) { display: none; }
-.nf-hide-main-non-report #chat > .row:has(> .bubble[data-nf-zero-output]),
-.nf-hide-main-non-report #chat > .row.nf-main-no-report { display: none; }
+/* Only the primary conversation's received injection rows are configurable.
+   history-injected-event-filter 批（作者 2026-11-29 05:55 手机报障：开关全关后
+   上滑补页仍显蓝泡）：注入行的类别判定落在单点 builder（chat/injectedRows.js
+   `buildInjectedRow` 的 `nf-main-injected` 行标记，与 `.bubble.injected` 同处），
+   显隐只认标记——`#chat > .row:has(…)` 是「直接子项」结构判据，上滑补页腿把整页
+   行装进 `.history-page` 容器（main.js onBuilt）后就不再命中，故补页行漏显。
+   结构判据保留（对无标记的历史行兜底），补页/容器形态由行标记覆盖。 */
+/* BU 按需围观入口批 · 支4（设计稿 §五）：接管请求 Pop 卡行豁免于隐藏开关——
+   卡面是**待决请求**（用户必须点「在 Canvas 打开」），不是事件流噪音；缺省
+   （mainBlueMessages 无值=关）下整行 display:none 曾让裸钮同样不可见，入口
+   等于死路。豁免走 :has(.nf-takeover-pop) 单点判据（live/补页/历史三形态通吃），
+   其余注入行降噪口径不变。 */
+.nf-hide-main-blue #chat > .row:has(> .bubble.injected:not(.schedule-card)):not(:has(.nf-takeover-pop)),
+.nf-hide-main-blue #chat .row.nf-main-injected:not(:has(.nf-takeover-pop)) { display: none; }
+/* procleak 批（2026-12-01，作者报障「开关已关仍泄露」）：同一 `>` 直子项判据
+   在**补页容器**（.history-page）与初载重放腿上不命中 —— 补页把整页行装进容器
+   后 `.row` 不再是 #chat 直子，零块戳行与无块行照显（实测 h≈43 徽标泄露）。
+   结构判据保留为直子形态兜底，容器形态由无 `>` 的后代选择器覆盖。 */
+.nf-hide-main-non-report #chat .row:has(> .bubble[data-nf-zero-output]),
+.nf-hide-main-non-report #chat .row.nf-main-no-report { display: none; }
+/* procleak 批（2026-12-01）修2：过程行门控 —— 失败轮平铺（failTurn 剥
+   nf-tucked）与补页/回放腿现形的思考/工具行，开关关闭下一并不可见。 */
+.nf-hide-main-non-report #chat .row.ai.thinking-row,
+.nf-hide-main-non-report #chat .row.tool { display: none; }
+/* procleak 批（2026-12-01）修3 v2 —— 作者裁定「仅关闭态：单行流式时显示、
+   结束后不显示」：live `.nf-workline` 单行（workline.js 2026-10-03 demo 设计）
+   是流式状态行，开关关闭下保留显示（9e28cb5ca 的直子项门回退，33372c02e spec
+   presence 语义保留）；终态 turn-header（过程行唯一展开开关，turnGroup.js
+   aria-expanded）在关闭态隐藏 —— 思考/工具行保持折叠，汇报正文不受影响。
+   后代选择器不带 `>`：turn-header 在补页容器 .history-page 与初载重放腿上
+   也要命中（修1 的直子项绕过口教训）。 */
+.nf-hide-main-non-report #chat .turn-header { display: none; }
 #chat .nf-main-filtered { display: none; }
 .nf-hide-main-non-report #chat .nf-main-filtered { display: block; }
 .nf-hide-main-non-report #chat .nf-main-original { display: none; }
@@ -1638,6 +1712,86 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 .bubble.injected .injected-source-label[aria-expanded='true'] + .nf-inject-summary {
   display: none;
 }
+
+/* BU 按需围观入口批 · 支4（2026-12-02 · 设计稿 §五）：AskHost 接管请求结构卡。
+   同一注入位只换脸：裸钮 → 头行（来源行式）+ 事实两行（url 单行省略号 / reason）
+   + 动作钮「在 Canvas 打开」+ 状态行（等待中/已超时）。配色、字号、圆角、间距
+   全走既有点令牌（亮暗玻璃底、发丝边、--ds-* 刻度），不设新色值。 */
+.nf-takeover-pop {
+  margin-top: var(--ds-space-1);
+  padding: var(--ds-space-1) var(--ds-space-1h);
+  border: var(--ds-border-width) solid var(--ds-border-hairline);
+  border-radius: var(--ds-radius-badge);
+  background: rgb(var(--sapphire) / 0.06);
+  display: grid;
+  gap: var(--ds-space-1);
+  max-width: 34rem;
+}
+.nf-takeover-pop-head {
+  font-size: var(--ds-fs-hint);
+  color: rgb(var(--sapphire) / 0.85);
+}
+.nf-takeover-pop-url {
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nf-takeover-pop-reason {
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text);
+  opacity: 0.85;
+}
+.nf-takeover-pop-actions {
+  display: flex;
+}
+/* 动作钮 = 既有扁平钮族（flatButtons 族令牌），不另造钮形。 */
+.nf-takeover-pop-open {
+  cursor: pointer;
+  border: var(--ds-border-width) solid rgb(var(--sapphire) / 0.4);
+  border-radius: var(--ds-radius-badge);
+  background: rgb(var(--sapphire) / 0.12);
+  color: rgb(var(--sapphire) / 0.95);
+  padding: 2px var(--ds-space-1h);
+  font-size: var(--ds-fs-hint);
+}
+@media (hover: hover) {
+  .nf-takeover-pop-open:hover { background: rgb(var(--sapphire) / 0.2); }
+}
+.nf-takeover-pop-open:active { opacity: 0.7; }
+.nf-takeover-pop-status {
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text);
+  opacity: 0.7;
+}
+.nf-takeover-pop-status.nf-takeover-pop-timed-out {
+  opacity: 1;
+  color: var(--color-text);
+}
+
+/* BU 按需围观入口批 · 支3（2026-12-02 · 设计稿 §三）：围观签面。
+   布局（statusRow/bridge 的定位槽）归 split.css 的 .takeover-viewer 族——此处
+   只管面材：状态行 = 事实行字面；桥 = 「接入接管」文字钮（sapphire tint，
+   既有点刻度 + 发丝边，不设新色值）。 */
+.nf-watch-status {
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text);
+}
+.nf-watch-bridge {
+  cursor: pointer;
+  border: var(--ds-border-width) solid rgb(var(--sapphire) / 0.4);
+  border-radius: var(--ds-radius-badge);
+  background: rgb(var(--sapphire) / 0.12);
+  color: rgb(var(--sapphire) / 0.95);
+  padding: var(--ds-space-1) var(--ds-space-1h);
+  font-size: var(--ds-fs-hint);
+}
+@media (hover: hover) {
+  .nf-watch-bridge:hover { background: rgb(var(--sapphire) / 0.2); }
+}
+.nf-watch-bridge:active { opacity: 0.7; }
+.nf-watch-bridge[hidden] { display: none; }
 
 /* Mail delivery mode badge (ask/queue/immediate) in the injected bubble
  * source label. ask = emphasis (sender is synchronously waiting), queue =
@@ -2113,6 +2267,15 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 }
 
 /* ---------- Duration Badge (pill style) ---------- */
+/* chatfooter2 批（2026-12-01 16:11 作者令「之前footer的气泡样式怎么没了」）：恢复
+   chatmeta 前的 footer 气泡底（surface 底 + chip 圆角 + 细环影，值 = c260b89b8^
+   原样）。footer-capsule-all 批（2026-12-01 22:22 作者裁定，经文件问答会话转述）：
+   **所有 footer 都有胶囊底**——撤销 chatfooter2 批并行保留的发送侧豁免块
+   （`.row.user > .duration-badge` padding:0／透明底／无环影，整块删除，基座四行
+   不动）；09:25 令「我每次发送消息都会有一个灰色的框，这个框去掉，好丑」的灰框
+   经定位是**整个消息滚动区外圈的键盘聚焦环**（输入框在框外，非 footer 胶囊），
+   去环落在滚动容器侧（见 #chat 聚焦环批注），与本基座无涉。fm 面
+   （好友／群／设备窗）复用本类族，随之统一。 */
 .duration-badge {
   display: inline-flex;
   align-items: center;
@@ -4556,6 +4719,21 @@ body:not(.mobile-layer) .option-preview-media {
   color: var(--ds-text-muted);
 }
 
+/* 真实文件 diff 区块（authoritative-diff 批）：标题一行 + `.perm-cmd` 正文。
+   无边框不加盒子 —— 与卡内其它事实行同语言，只有标题用小字弱化。 */
+.perm-realdiff {
+  margin-bottom: var(--ds-space-1);
+  min-width: 0;
+}
+.perm-realdiff-title {
+  margin-bottom: var(--ds-space-half);
+  font-size: var(--ds-fs-meta);
+  color: var(--ds-text-muted);
+}
+.perm-realdiff-body {
+  margin-bottom: 0;
+}
+
 /* Inline code for showing command/file detail in permission prompt */
 .perm-detail-code {
   display: block;
@@ -5590,9 +5768,10 @@ body:not(.mobile-layer) .option-preview-media {
      写死 78% 被 scripts/check-msgstyle-single-source.mjs「A3 面内不得再写死 78%」判红）。 */
   max-width: var(--msg-bubble-max-w);
 }
-
-.pop-file-unit { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; max-width: 100%; }
-.pop-file-unit > .file-card { max-width: 100%; }
+/* 曾经的 `.pop-file-unit`（每文件 footer 草稿批 2026-11-24 的卡+footer 竖列包装）
+   随该草稿的逐件 footer 一并退役（mixed-attachment-footer 批 2026-11-28）：文件卡
+   直接落 `.pop-group`，卡面自身规则 `.file-card { width: 300px; max-width: 100% }`
+   已经保证不溢出，无需包装层。 */
 
 /* ── media stack (WeChat-style: front card + peeking layers right) ──
    UI 统一批（ui-unification-20261103-canvas-overlay）：栈区与「展开 N」钮的
@@ -5864,8 +6043,6 @@ body:not(.mobile-layer) .option-preview-media {
 }
 .file-card:hover { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.09); }
 .file-card:active { transform: scale(0.985); }
-/* Pop 引用入口沿用 footer 小图标语言，不改变文件卡主体几何。 */
-.file-card .fc-quote-btn { margin-left: auto; flex: 0 0 auto; }
 .option-box .ask-att-question-card {
   border-radius: var(--ds-radius-chip); /* 圆角标准批 2026-11-22（作者令「要圆角的框」「落为标准」· 规范 §2.6）：F7 判据下的环基座。 */ cursor: pointer; max-width: 100%; }
 .option-box .ask-att-question-card:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
@@ -6757,14 +6934,29 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
   color: var(--color-text);
   font-size: var(--ds-fs-hint);
   font-weight: 500;
-  line-height: 1.5;
+  line-height: 1.3;
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* 引用chip居中r2批（作者令 2026-12-02「按推荐实施」）：外层 overflow 必须保持
+     visible——inline-block 的 overflow 非 visible 会把基线退化成底边距缘（整牌相对
+     行文字偏高 ≈ 半个 (1.3em−1em)/2，r1 居中偏差根因）；省略号职责下放内层
+     .msg-token-chip-text。vertical-align 用 baseline（inline-block overflow 可见 ⇒
+     基线 = 内层末行文字基线，与相邻行内文字天然对齐）。 */
   vertical-align: baseline;
   transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+/* 省略号内层（同批）：外层管对齐（baseline + overflow 可见），内层管截断——
+   超宽短名在 375×812 窄屏仍以 … 收口、不横向溢出气泡。
+   🔴 内层必须 inline-block 而非 block（r2 五轮探针定案）：Chromium 对「inline-block
+   外层 + block 内层」不按内层文字基线对齐（整牌上浮 ≈ (strut−内层行高) 量级），
+   对「inline-block 内层」则与直接文字几何全等（探针⑤：delta=0／dy=0.5＝V1 基准）。 */
+.msg-token-chip-text {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .msg-token-chip:hover {
   border-color: var(--glass-etched-border-focus, rgba(91, 127, 191, 0.3));
@@ -6777,6 +6969,28 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
 .msg-token-chip:focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+.msg-token-fallback {
+  display: inline-block;
+  max-width: 100%;
+  padding: var(--ds-space-hair) var(--ds-space-2);
+  margin: 0 var(--ds-space-hair);
+  border-radius: var(--ds-radius-input);
+  border: 1px dashed var(--glass-etched-border, rgba(91, 127, 191, 0.14));
+  background: rgba(0, 0, 0, 0.03);
+  color: var(--color-text-muted, #6b7280);
+  font-size: var(--ds-fs-hint);
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: default;
+  white-space: nowrap;
+  /* 引用chip居中r2批：与 .msg-token-chip 同理——外层 overflow 可见保基线（非
+     visible 的 overflow 会把 inline-block 基线退化成底边距缘），截断下放内层
+     .msg-token-chip-text（utils.js 降级渲染同样包内层）。 */
+  vertical-align: baseline;
+}
+@media (prefers-color-scheme: dark) {
+  .msg-token-fallback { background: rgba(255, 255, 255, 0.045); }
 }
 
 /* ── msg-token popover（原消息小窗；🔴 无 overlay 遮罩层——visual-style 铁律 1：

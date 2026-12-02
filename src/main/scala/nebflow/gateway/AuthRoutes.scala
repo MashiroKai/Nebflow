@@ -86,8 +86,9 @@ private[gateway] object AuthRoutes:
     forceLogin: Boolean,
     uiLocales: String,
     provider: String = "",
-    returnTo: Option[String] = None
-  )(using ctx: RestApiCtx): IO[Option[String]] =
+    returnTo: Option[String] = None,
+    takeover: Boolean = false
+  )(using ctx: RestApiCtx): IO[Option[(String, String)]] =
     import ctx.*
 
     ms.neblinkConfig.map(_.effectiveLogto).flatMap {
@@ -97,7 +98,10 @@ private[gateway] object AuthRoutes:
           verifier <- LogtoAuthCode.generateVerifier
           challenge = LogtoAuthCode.challengeS256(verifier)
           state <- LogtoAuthCode.generateState
-          _ <- pkceLogin.start(verifier, state, returnTo)
+          // 登录架构批：每次发起自成新槽（有界多槽），槽 id 由发起方持有 ——
+          // `stand start` / `stand login` / 官网自动登录三入口并发不再互踩
+          // （审计问题 #5）。takeover = 终端确认后的显式接管位（L7，见回调）。
+          slotId <- pkceLogin.start(verifier, state, returnTo, takeover)
           authorizeUrl = LogtoAuthCode.authorizeUrl(
             lc.endpoint,
             pkceClientId,
@@ -108,7 +112,7 @@ private[gateway] object AuthRoutes:
             uiLocales = uiLocales,
             directSignIn = if provider.isEmpty then "" else s"social:$provider"
           )
-        yield Some(authorizeUrl)
+        yield Some((authorizeUrl, slotId))
         end for
       case _ => IO.pure(None)
     }
@@ -186,7 +190,7 @@ private[gateway] object AuthRoutes:
           case Some(ms) =>
             beginPkceLogin(ms, forceLogin = true, uiLocales = uiLocales)
               .flatMap {
-                case Some(url) =>
+                case Some((url, _)) =>
                   // Same 302 shape as the end-session hop (dsl `Found` returns a
                   // ResponseGenerator, i.e. IO[Response] — build it explicitly so
                   // this branch and the `None` branch share one IO type).
@@ -377,12 +381,17 @@ private[gateway] object AuthRoutes:
         )
         pkceLogin.takeFlight(query.getOrElse("state", "")).flatMap { flight =>
           logger.warn(diagnostic.logLine("provider error redirect"), "code" -> diagnostic.code) *>
-            pkceLogin.failDiagnosed(diagnostic) *>
-            (flight.flatMap(_.returnTo) match
+            (flight match
+              // 槽域化：失败只落回调命中的那个槽（多槽批），其它槽的 sticky 结果零感知。
+              case Some((slotId, _)) => pkceLogin.failDiagnosed(slotId, diagnostic)
+              case None => IO.unit) *>
+            (flight.flatMap(_._2.returnTo) match
               case Some(target) =>
                 val separator = if target.contains("?") then "&" else "?"
                 val marker = if cb.error == "access_denied" then "bind=cancelled" else "bind=failed&reason=error"
-                IO.pure(Response[IO](Status.Found).putHeaders(Location(Uri.unsafeFromString(s"$target$separator$marker"))))
+                IO.pure(
+                  Response[IO](Status.Found).putHeaders(Location(Uri.unsafeFromString(s"$target$separator$marker")))
+                )
               case None => htmlResponse(callbackPage(ok = false, diagnostic.message), Status.BadRequest))
         }
       case None =>
@@ -390,7 +399,8 @@ private[gateway] object AuthRoutes:
         val state = query.getOrElse("state", "")
         pkceLogin.takeFlight(state).flatMap {
           // None = mismatch / expired / stray hit (take already set the
-          // error status for pending attempts).
+          // error status for the owning slot — multi-slot batch: nothing
+          // global to clear, other slots are untouched).
           case None =>
             htmlResponse(
               callbackPage(
@@ -401,7 +411,7 @@ private[gateway] object AuthRoutes:
               ),
               Status.BadRequest
             )
-          case Some(flight) =>
+          case Some((slotId, flight)) =>
             val verifier = flight.verifier
             val result = neblinkService match
               case None =>
@@ -409,7 +419,7 @@ private[gateway] object AuthRoutes:
                   nebflow.neblink.identity.CredentialFailure.ServiceUnavailable,
                   "NebLink service not initialized"
                 )
-                pkceLogin.failDiagnosed(diagnostic) *>
+                pkceLogin.failDiagnosed(slotId, diagnostic) *>
                   htmlResponse(callbackPage(ok = false, diagnostic.message), Status.InternalServerError)
               case Some(ms) =>
                 for
@@ -434,135 +444,178 @@ private[gateway] object AuthRoutes:
                     case Some((serverUrl, (lc, pkceClientId))) =>
                       logger.info("event=browser_auth_code_exchange_started") *>
                         LogtoAuthCode
-                        .tokenCall(LogtoTransport.jdkSend)(
-                          LogtoAuthCode.tokenRequest(
-                            lc.endpoint,
-                            pkceClientId,
-                            loopbackCallbackUri,
-                            code,
-                            verifier
+                          .tokenCall(LogtoTransport.jdkSend)(
+                            LogtoAuthCode.tokenRequest(
+                              lc.endpoint,
+                              pkceClientId,
+                              loopbackCallbackUri,
+                              code,
+                              verifier
+                            )
                           )
-                        )
-                        .flatMap {
-                          case Right(tokens) =>
-                            logger.info("event=browser_auth_code_exchange_result outcome=success") *>
-                            {
-                            val incomingSub = tokens.idToken.flatMap(t =>
-                              LogtoAuthCode.decodeIdTokenClaims(t, Seq("sub")).get("sub").map(_.trim).filter(_.nonEmpty)
-                            )
-                            DeviceCredential.readAccountSubOnly.flatMap { existing =>
-                              val refusal = DeviceCredential.accountRefusal(existing, incomingSub).orElse(
-                                NeblinkEnrollment.accountCutoverRefusal(
-                                  nebflow.core.root.RootLadder.current, incomingSub, explicit = true
-                                ).map(_ => "account-mismatch")
-                              )
-                              refusal match
-                                case Some(reason) =>
-                                  logger.warn(s"event=browser_auth_account_refused reason=$reason") *>
-                                    pkceLogin.fail("本机已登录的账号无法确认或与当前账号不同，请先 stand logout 再登录") *>
-                                    htmlResponse(callbackPage(ok = false, "本机已登录的账号无法确认或与当前账号不同，请先 stand logout 再登录"), Status.Conflict)
-                                      .map(_.putHeaders(Header.Raw(org.typelevel.ci.CIString("X-Local-Login-Reason"), reason)))
-                                case None => ms.identity.flatMap { identity =>
-                              LogtoTransport
-                                .register(LogtoTransport.jdkSend)(
-                                  serverUrl,
-                                  tokens.accessToken,
-                                  identity.deviceId,
-                                  identity.deviceName,
-                                  identity.platform,
-                                  nebflow.neblink.core.DeviceIdentity.machineFingerprint()
+                          .flatMap {
+                            case Right(tokens) =>
+                              logger.info("event=browser_auth_code_exchange_result outcome=success") *> {
+                                val incomingSub = tokens.idToken.flatMap(t =>
+                                  LogtoAuthCode
+                                    .decodeIdTokenClaims(t, Seq("sub"))
+                                    .get("sub")
+                                    .map(_.trim)
+                                    .filter(_.nonEmpty)
                                 )
-                                .flatMap {
-                                  case Right(json) =>
-                                    // 案 C（2026-09-14 作者裁定 C+B·客户端一刀）：
-                                    // 显式登录放行 + 失败透真因。
-                                    // ①(b) 机械判据：`explicitUserAction = true` 只在
-                                    // 这里给出，而这里的唯一入口是上面
-                                    // `pkceLogin.take(state)` 命中 —— 即「回调携带的
-                                    // state 命中了一次性、进程内、由 POST
-                                    // /api/neblink/auth/start（登录按钮的端点）建立的
-                                    // 待决登录尝试」。自动路径不可能携带它：boot 客户端
-                                    // 与 silent re-login 从不调 /auth/start，也从不经过
-                                    // /auth/callback；该标记 take 一次即消费、15min 过期
-                                    // （PkceLoginSession.ExpiryMs），且 pkceLogin 是进程内
-                                    // 单飞槽（`start` 的唯一调用点 = auth/start 路由）。
-                                    // ①(a) 真因：Left 原文（护栏拒绝 ⇒ EnrollGuard 的
-                                    // reason 文本）上页面与 /auth/state 面板，不再吞成
-                                    // 「设备注册未完成」。
-                                    completeDeviceEnrollmentDetailed(
-                                      ms,
-                                      serverUrl,
-                                      json,
-                                      tokens.refreshToken,
-                                      tokens.idToken,
-                                      explicitUserAction = true
-                                    ).attempt
-                                      .flatMap {
-                                        case Right(Right(_)) =>
-                                          tokens.picture
-                                            .filter(_.nonEmpty)
-                                            .fold(IO.unit)(pic => ms.updateDeviceInfo(avatarUrl = Some(pic))) *>
-                                            pkceLogin.succeed *> htmlResponse(callbackPage(ok = true, ""), Status.Ok)
-                                        // 🔴 缺陷 A：`Right(Left(err))` 与 `Left(e)` 两支都改走
-                                        // **分类映射**（上游 §8.2 第 4 项），`getMessage` / 自由串
-                                        // 一律不进用户可见面。
-                                        //  · `err` 是左通道自由串 —— 逐字符反查分类（`persist` 出来的
-                                        //    凭据失败/服务端缺凭据都已是三段式文案），护栏拒绝则按
-                                        //    既有的逐字符相等判据给 `enroll-refused-isolated-home`
-                                        //    （案 C 语义：真因照实透出，护栏文本本身干净）。
-                                        case Right(Left(err)) =>
-                                          val diagnostic = classifyEnrollFailure(serverUrl, err)
-                                          pkceLogin.failDiagnosed(diagnostic) *>
-                                            htmlResponse(
-                                              callbackPage(ok = false, diagnostic.message),
-                                              Status.BadGateway
+                                DeviceCredential.readAccountSubOnly.flatMap { existing =>
+                                  // 本地「账号不同」两闸（device.json 归属 + 根层换号）→
+                                  // 统一映射 account-mismatch。L7（网页流 409 确认接管）：
+                                  // takeover 槽 = 终端 y 确认后的显式接管 —— 两闸让位于
+                                  // 服务端改绑（register 带 takeover，旧 live 会话被吊销、
+                                  // 本机改绑新账号，persist 的换号闸同样放行）；本地凭据
+                                  // 读不开（local-state-invalid）仍 fail-closed，不因
+                                  // takeover 放行。
+                                  val accountRefusal = DeviceCredential
+                                    .accountRefusal(existing, incomingSub)
+                                    .orElse(
+                                      NeblinkEnrollment
+                                        .accountCutoverRefusal(
+                                          nebflow.core.root.RootLadder.current,
+                                          incomingSub,
+                                          explicit = true
+                                        )
+                                        .map(_ => "account-mismatch")
+                                    )
+                                  val refusal = accountRefusal match
+                                    case Some("account-mismatch") if flight.takeover => None
+                                    case other => other
+                                  refusal match
+                                    case Some(reason) =>
+                                      logger.warn(s"event=browser_auth_account_refused reason=$reason") *>
+                                        pkceLogin.fail(slotId, "本机已登录的账号无法确认或与当前账号不同，请先 stand logout 再登录") *>
+                                        htmlResponse(
+                                          callbackPage(ok = false, "本机已登录的账号无法确认或与当前账号不同，请先 stand logout 再登录"),
+                                          Status.Conflict
+                                        )
+                                          .map(
+                                            _.putHeaders(
+                                              Header.Raw(org.typelevel.ci.CIString("X-Local-Login-Reason"), reason)
                                             )
-                                        case Left(e) =>
-                                          val diagnostic =
-                                            nebflow.neblink.identity.CredentialDiagnostics.classifyFailure(
-                                              e,
-                                              nebflow.neblink.identity.CredentialFailure.Unclassified
-                                            )
-                                          logger.warn(
-                                            diagnostic.logLine("auth callback enrollment failed"),
-                                            "code" -> diagnostic.code
-                                          ) *>
-                                            pkceLogin.failDiagnosed(diagnostic) *>
-                                            htmlResponse(
-                                              callbackPage(ok = false, diagnostic.message),
-                                              Status.InternalServerError
-                                            )
+                                          )
+                                    case None =>
+                                      ms.identity.flatMap { identity =>
+                                        LogtoTransport
+                                          .register(LogtoTransport.jdkSend)(
+                                            serverUrl,
+                                            tokens.accessToken,
+                                            identity.deviceId,
+                                            identity.deviceName,
+                                            identity.platform,
+                                            nebflow.neblink.core.DeviceIdentity.machineFingerprint(),
+                                            // L7：takeover 槽 → 服务端机器闸放行改绑（吊销旧
+                                            // 账号 live 会话）。非 takeover 槽逐字 false。
+                                            flight.takeover
+                                          )
+                                          .flatMap {
+                                            case Right(json) =>
+                                              // 案 C（2026-09-14 作者裁定 C+B·客户端一刀）：
+                                              // 显式登录放行 + 失败透真因。
+                                              // ①(b) 机械判据：`explicitUserAction = true` 只在
+                                              // 这里给出，而这里的唯一入口是上面
+                                              // `pkceLogin.take(state)` 命中 —— 即「回调携带的
+                                              // state 命中了一次性、进程内、由 POST
+                                              // /api/neblink/auth/start（登录按钮的端点）建立的
+                                              // 待决登录尝试」。自动路径不可能携带它：boot 客户端
+                                              // 与 silent re-login 从不调 /auth/start，也从不经过
+                                              // /auth/callback；该标记 take 一次即消费、15min 过期
+                                              // （PkceLoginSession.ExpiryMs），且 pkceLogin 是进程内
+                                              // 单飞槽（`start` 的唯一调用点 = auth/start 路由）。
+                                              // ①(a) 真因：Left 原文（护栏拒绝 ⇒ EnrollGuard 的
+                                              // reason 文本）上页面与 /auth/state 面板，不再吞成
+                                              // 「设备注册未完成」。
+                                              completeDeviceEnrollmentDetailed(
+                                                ms,
+                                                serverUrl,
+                                                json,
+                                                tokens.refreshToken,
+                                                tokens.idToken,
+                                                explicitUserAction = true,
+                                                takeover = flight.takeover
+                                              ).attempt
+                                                .flatMap {
+                                                  case Right(Right(_)) =>
+                                                    tokens.picture
+                                                      .filter(_.nonEmpty)
+                                                      .fold(IO.unit)(pic =>
+                                                        ms.updateDeviceInfo(avatarUrl = Some(pic))
+                                                      ) *>
+                                                      pkceLogin.succeed(slotId) *> htmlResponse(
+                                                        callbackPage(ok = true, ""),
+                                                        Status.Ok
+                                                      )
+                                                  // 🔴 缺陷 A：`Right(Left(err))` 与 `Left(e)` 两支都改走
+                                                  // **分类映射**（上游 §8.2 第 4 项），`getMessage` / 自由串
+                                                  // 一律不进用户可见面。
+                                                  //  · `err` 是左通道自由串 —— 逐字符反查分类（`persist` 出来的
+                                                  //    凭据失败/服务端缺凭据都已是三段式文案），护栏拒绝则按
+                                                  //    既有的逐字符相等判据给 `enroll-refused-isolated-home`
+                                                  //    （案 C 语义：真因照实透出，护栏文本本身干净）。
+                                                  case Right(Left(err)) =>
+                                                    val diagnostic = classifyEnrollFailure(serverUrl, err)
+                                                    pkceLogin.failDiagnosed(slotId, diagnostic) *>
+                                                      htmlResponse(
+                                                        callbackPage(ok = false, diagnostic.message),
+                                                        Status.BadGateway
+                                                      )
+                                                  case Left(e) =>
+                                                    val diagnostic =
+                                                      nebflow.neblink.identity.CredentialDiagnostics.classifyFailure(
+                                                        e,
+                                                        nebflow.neblink.identity.CredentialFailure.Unclassified
+                                                      )
+                                                    logger.warn(
+                                                      diagnostic.logLine("auth callback enrollment failed"),
+                                                      "code" -> diagnostic.code
+                                                    ) *>
+                                                      pkceLogin.failDiagnosed(slotId, diagnostic) *>
+                                                      htmlResponse(
+                                                        callbackPage(ok = false, diagnostic.message),
+                                                        Status.InternalServerError
+                                                      )
+                                                }
+                                            case Left(rejection) =>
+                                              // 单设备单账号批：register 拒绝是**结构化**的
+                                              // （`RegisterRejection` 携带服务端稳定 reason）——
+                                              // 两条机器指纹闸 409 走各自的稳定码与文案键，
+                                              // 其余保持 `DeviceRegisterFailed`（原文进日志）。
+                                              val diagnostic = classifyRegisterRejection(rejection)
+                                              logger.warn(
+                                                diagnostic.logLine(
+                                                  s"device register failed (status=${rejection.status}" +
+                                                    s", reason=${rejection.reason.getOrElse("-")})"
+                                                ),
+                                                "code" -> diagnostic.code
+                                              ) *>
+                                                pkceLogin.failDiagnosed(slotId, diagnostic) *>
+                                                htmlResponse(
+                                                  callbackPage(ok = false, diagnostic.message),
+                                                  Status.BadGateway
+                                                )
+                                          }
                                       }
-                                  case Left(rejection) =>
-                                    // 单设备单账号批：register 拒绝是**结构化**的
-                                    // （`RegisterRejection` 携带服务端稳定 reason）——
-                                    // 两条机器指纹闸 409 走各自的稳定码与文案键，
-                                    // 其余保持 `DeviceRegisterFailed`（原文进日志）。
-                                    val diagnostic = classifyRegisterRejection(rejection)
-                                    logger.warn(
-                                      diagnostic.logLine(
-                                        s"device register failed (status=${rejection.status}" +
-                                          s", reason=${rejection.reason.getOrElse("-")})"
-                                      ),
-                                      "code" -> diagnostic.code
-                                    ) *>
-                                      pkceLogin.failDiagnosed(diagnostic) *>
-                                      htmlResponse(callbackPage(ok = false, diagnostic.message), Status.BadGateway)
                                 }
-                            }
-                            }
-                            }
-                          case Left(err) =>
-                            val diagnostic = nebflow.neblink.identity.CredentialDiagnostics.diagnosticOf(
-                              nebflow.neblink.identity.CredentialFailure.TokenExchangeFailed,
-                              err
-                            )
-                            logger.warn("event=browser_auth_code_exchange_result outcome=failure") *>
-                              logger.warn(diagnostic.logLine("token exchange failed"), "code" -> diagnostic.code) *>
-                              pkceLogin.failDiagnosed(diagnostic) *>
-                              htmlResponse(callbackPage(ok = false, diagnostic.message), Status.BadRequest)
-                                .map(_.putHeaders(Header.Raw(org.typelevel.ci.CIString("X-Local-Login-Reason"), "exchange-failed")))
-                        }
+                              }
+                            case Left(err) =>
+                              val diagnostic = nebflow.neblink.identity.CredentialDiagnostics.diagnosticOf(
+                                nebflow.neblink.identity.CredentialFailure.TokenExchangeFailed,
+                                err
+                              )
+                              logger.warn("event=browser_auth_code_exchange_result outcome=failure") *>
+                                logger.warn(diagnostic.logLine("token exchange failed"), "code" -> diagnostic.code) *>
+                                pkceLogin.failDiagnosed(slotId, diagnostic) *>
+                                htmlResponse(callbackPage(ok = false, diagnostic.message), Status.BadRequest)
+                                  .map(
+                                    _.putHeaders(
+                                      Header.Raw(org.typelevel.ci.CIString("X-Local-Login-Reason"), "exchange-failed")
+                                    )
+                                  )
+                          }
                     case None =>
                       if target.isEmpty then
                         // 案 b①：无目标 —— 隔离实例不得把生产默认当入网目标。失败文案 =
@@ -576,7 +629,7 @@ private[gateway] object AuthRoutes:
                           diagnostic.logLine("no enrollment target (案 b①)"),
                           "code" -> diagnostic.code
                         ) *>
-                          pkceLogin.failDiagnosed(diagnostic) *>
+                          pkceLogin.failDiagnosed(slotId, diagnostic) *>
                           htmlResponse(callbackPage(ok = false, diagnostic.message), Status.BadRequest)
                       else
                         // With effectiveLogto this only fires when an explicit
@@ -587,7 +640,7 @@ private[gateway] object AuthRoutes:
                           nebflow.neblink.identity.CredentialFailure.LogtoNotConfigured,
                           "logto-pkce-client-not-configured"
                         )
-                        pkceLogin.failDiagnosed(diagnostic) *>
+                        pkceLogin.failDiagnosed(slotId, diagnostic) *>
                           htmlResponse(callbackPage(ok = false, diagnostic.message), Status.NotFound)
                 yield resp
             result.flatMap { response =>
@@ -595,11 +648,19 @@ private[gateway] object AuthRoutes:
                 case None => IO.pure(response)
                 case Some(target) =>
                   val separator = if target.contains("?") then "&" else "?"
-                  val reason = response.headers.headers.find(_.name == org.typelevel.ci.CIString("X-Local-Login-Reason"))
-                    .map(_.value).filter(Set("account-mismatch", "local-state-invalid", "exchange-failed")).getOrElse("error")
+                  val reason = response.headers.headers
+                    .find(_.name == org.typelevel.ci.CIString("X-Local-Login-Reason"))
+                    .map(_.value)
+                    .filter(Set("account-mismatch", "local-state-invalid", "exchange-failed"))
+                    .getOrElse("error")
                   val marker = if response.status.isSuccess then "bind=ok" else s"bind=failed&reason=$reason"
-                  logger.info(if response.status.isSuccess then "event=local_auto_login_result outcome=success" else s"event=local_auto_login_result outcome=failure reason=$reason") *>
-                    IO.pure(Response[IO](Status.Found).putHeaders(Location(Uri.unsafeFromString(s"$target$separator$marker"))))
+                  logger.info(
+                    if response.status.isSuccess then "event=local_auto_login_result outcome=success"
+                    else s"event=local_auto_login_result outcome=failure reason=$reason"
+                  ) *>
+                    IO.pure(
+                      Response[IO](Status.Found).putHeaders(Location(Uri.unsafeFromString(s"$target$separator$marker")))
+                    )
             }
         }
 

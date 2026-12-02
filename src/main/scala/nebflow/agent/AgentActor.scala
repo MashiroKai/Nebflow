@@ -209,6 +209,13 @@ object AgentActor extends AgentCore with AgentSession:
         case Left(text) => Left(s"$clock\n$text")
         case Right(blocks) => Right(ContentBlock.Text(clock) :: blocks))
 
+  private val UserClockPrefixRegex =
+    """^<system-reminder>(?:Now|Current time): [^\n]*</system-reminder>\n""".r
+
+  /** Strip the single leading clock line attached by [[withUserClock]] (for token reminder lookup). */
+  private[agent] def stripUserClock(text: String): String =
+    UserClockPrefixRegex.replaceFirstIn(text, "")
+
   /**
    * issue #31 Fix D (2026-08-20)：把自身 barrier 状态快照进 agentRegistry，
    * 供 AgentControl list/status 展示——phantom slot（成员 hang / 停止失败时
@@ -1170,6 +1177,12 @@ object AgentActor extends AgentCore with AgentSession:
      * 会话初始 cwd。详见 SessionContext.sessionDeviceWorkspace。
      */
     sessionDeviceWorkspace: Option[String] = None,
+    /**
+     * **项目绑定**（delegate 项目绑定 + S1 批）：可信的「项目 × 设备 × 该设备上的项目根」，
+     * 由 Delegate 派发腿构造 ∈ 引擎侧身份。None = 无绑定（节点轨/根会话，行为不变）。
+     * 详见 SessionContext.projectBinding。
+     */
+    projectBinding: Option[nebflow.shared.project.ProjectBinding] = None,
     /** 派发时刻钉定的模型链快照（provider-concurrency 批）。None = 不钉（既有行为）。唯一写入点 = SharedResources.spawnAgentActor。 */
     providerChainPin: Option[nebflow.llm.PinnedChain] = None,
     /** Explicit protected recovery restores the verified checkpoint execution state. */
@@ -1280,6 +1293,7 @@ object AgentActor extends AgentCore with AgentSession:
                 compactThresholdRatio = compactThresholdRatio,
                 sessionDevice = sessionDevice,
                 sessionDeviceWorkspace = sessionDeviceWorkspace,
+                projectBinding = projectBinding,
                 providerChainPin = providerChainPin
               )
               initialState match
@@ -1313,9 +1327,11 @@ object AgentActor extends AgentCore with AgentSession:
     // 「不落盘 + 会话终态失效 ⇒ 零跨会话残留」。**放在 depth 判据之外**：子代理会话
     // （depth>0）的放行记忆同样必须随其终态释放（否则 map 只增不减）。
     // 只清本会话键（`SessionApprovals.clear(sessionId)` 幂等）。
+    // cu-write-gate 批（2026-12-02）：写类熔断计数同点清空（零跨会话残留，幂等）。
     val clearMcpSessionApprovals =
       IO.delay {
         nebflow.core.SessionApprovals.clear(state.sessionId.getOrElse(""))
+        nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.clear(state.sessionId.getOrElse(""))
         state.sessionId.foreach(nebflow.core.plugin.SessionPluginGrants.closeSession)
       }.handleErrorWith(_ => IO.unit)
     if state.depth == 0 then
@@ -1680,6 +1696,7 @@ object AgentActor extends AgentCore with AgentSession:
     state: AgentState,
     replyTo: Option[ActorRef[AgentEvent]],
     newMessages: List[Message],
+    turnFinal: Option[Message],
     text: String,
     model: Option[String],
     thinking: Option[String],
@@ -1695,6 +1712,7 @@ object AgentActor extends AgentCore with AgentSession:
       state,
       replyTo,
       newMessages,
+      turnFinal,
       text,
       model,
       thinking,
@@ -1982,9 +2000,57 @@ object AgentActor extends AgentCore with AgentSession:
     reason: Option[String]
   ): IO[Unit] =
     sessionId.fold(IO.unit) { sid =>
+      val memoryWrite = resources.agentRegistry.modify { m =>
+        m.get(sid) match
+          case Some(rec) =>
+            // llm-silent-recovery 批：恢复（reason=None）同拍归零错误冻结窗口快照
+            // （errorFreezeRound/ResumeAt/Since——设计差距表 #6 四元组），与
+            // frozenReason 同生命周期。
+            val cleared =
+              if reason.isEmpty then rec.copy(errorFreezeRound = 0, errorFreezeResumeAt = 0L, errorFreezeSince = 0L)
+              else rec
+            (m.updated(sid, cleared.copy(frozenReason = reason)), ())
+          case None => (m, ())
+      }
+      // 陈旧冻结告警修复批（#3343，2026-11-29）：**恢复**（reason=None）时同步清掉落盘的
+      // `DelegateRegistry` 冻结四槽。旧世界这里只抹内存 `AgentRecord.frozenReason`——
+      // 错误冻结的自动退避恢复（CheckFreezeGate → backoff-elapsed）走的就是本方法，落盘
+      // frozenSince 无人清，配合 14 天保留期把已恢复/已完成的会话长期渲染成「服务商不可用」。
+      // 恢复腿处理的永远是当前轮（活 actor 不会同时开新轮）⇒ clearFrozen 无条件即同轮清除；
+      // fail-soft：无登记/写失败只 WARN，绝不阻断恢复主路径。
+      val persistedClear =
+        if reason.isEmpty then
+          IO.blocking(nebflow.core.delegate.DelegateRegistry.clearFrozen(sid))
+            .attempt
+            .flatMap {
+              case Right(Left(err)) => logger.warn(s"[freeze-recover] clearFrozen skipped for $sid: $err")
+              case Left(e) => logger.warn(s"[freeze-recover] clearFrozen failed for $sid: ${e.getMessage}")
+              case _ => IO.unit
+            }
+        else IO.unit
+      memoryWrite *> persistedClear
+    }
+
+  /**
+   * llm-silent-recovery 批（2026-12-02 作者设计令；设计差距表 #6）：错误冻结窗口
+   * 快照写点（第几次 round / 退避续跑点 resumeAt / 进入时刻 since）——
+   * enterErrorFrozen 调用；AgentControl list/status 的 freeze.wait 行读它。
+   */
+  private[agent] def updateErrorFreezeWindow(
+    resources: SharedResources,
+    sessionId: Option[String],
+    round: Int,
+    resumeAtMs: Long,
+    sinceMs: Long
+  ): IO[Unit] =
+    sessionId.fold(IO.unit) { sid =>
       resources.agentRegistry.modify { m =>
         m.get(sid) match
-          case Some(rec) => (m.updated(sid, rec.copy(frozenReason = reason)), ())
+          case Some(rec) =>
+            (
+              m.updated(sid, rec.copy(errorFreezeRound = round, errorFreezeResumeAt = resumeAtMs, errorFreezeSince = sinceMs)),
+              ()
+            )
           case None => (m, ())
       }
     }

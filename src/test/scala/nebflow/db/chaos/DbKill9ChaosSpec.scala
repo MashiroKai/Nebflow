@@ -5,6 +5,7 @@ import munit.CatsEffectSuite
 import nebflow.db.{Db, DbConfig, DbError, PendingStream, ReadResult}
 
 import java.nio.file.{Files, Path}
+
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 import scala.sys.process.*

@@ -1,8 +1,8 @@
 package nebflow.agent
 
 import cats.effect.unsafe.implicits.global
-import io.circe.syntax.*
 import io.circe.Json
+import io.circe.syntax.*
 import munit.CatsEffectSuite
 
 /**

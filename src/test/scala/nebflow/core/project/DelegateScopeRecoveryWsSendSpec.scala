@@ -9,13 +9,14 @@ import munit.CatsEffectSuite
 import nebflow.actor.ActorSystem
 import nebflow.agent.SharedResources
 import nebflow.core.node.NodeRunner
-import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.core.tools.FileLockManager
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.ModelCandidate
-import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
 import nebflow.shared.given
+import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
 
 import java.nio.file.{Files, Paths}
+
 import scala.concurrent.duration.*
 
 /**

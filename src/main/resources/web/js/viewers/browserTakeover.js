@@ -61,7 +61,58 @@ export function requestBrowserTakeover(correlationId) {
   }
 }
 
+// ── BU 按需围观入口批 · 支4（2026-12-02）：Pop 卡状态行订阅单点 ─────────────
+// 卡面状态行（等待中/已超时）的唯一真相 = 引擎账本（askhostState 查询 →
+// askhostStateResult 回执）。引擎不推送超时（core → gateway 反向分层边不造），
+// 翻面时机由前端补：①订阅即查一次；②页面可见期每 60s 轻轮询一次（隐藏页零查询）。
+// 一个连接只挂一个 onMessage，按 correlationId 分发到注册回调；无订阅者时停表。
+const stateSubs = new Map(); // correlationId -> Set<callback(state)>
+let stateListening = false;
+let stateTimer = null;
+function ensureStateListener() {
+  if (stateListening) return;
+  stateListening = true;
+  onMessage('askhostStateResult', message => {
+    const callbacks = stateSubs.get(message.correlationId);
+    if (callbacks) for (const cb of [...callbacks]) cb(String(message.state || ''));
+  });
+  stateTimer = setInterval(() => {
+    if (document.visibilityState !== 'visible' || !stateSubs.size) return;
+    for (const [id, callbacks] of stateSubs) if (callbacks.size) sendWsIfOpen({ type: 'askhostState', correlationId: id });
+  }, 60000);
+}
+/** 注册一个接管请求的状态观察者。返回退订函数（终态翻面后调用，停轮询）。
+ *  连接级 onMessage 一经挂载终身保留（重复挂会叠加分派；空表分派 = no-op）。 */
+export function watchTakeoverState(correlationId, callback) {
+  ensureStateListener();
+  let set = stateSubs.get(correlationId);
+  if (!set) { set = new Set(); stateSubs.set(correlationId, set); }
+  set.add(callback);
+  sendWsIfOpen({ type: 'askhostState', correlationId });
+  return () => {
+    set.delete(callback);
+    if (!set.size) {
+      stateSubs.delete(correlationId);
+      if (!stateSubs.size && stateTimer) { clearInterval(stateTimer); stateTimer = null; }
+    }
+  };
+}
+
+// ── BU 按需围观入口批 · 支3（2026-12-02 · 设计稿 §三）：同一查看器两种模式 ─────
+// 围观态 = 只看：画面台/状态行/1–3x 缩放保留；元素选择、键盘、输入转发**不渲染**
+// （DOM 里无此通道——A4 前端半）；「接入接管」桥仅在途请求在场时出现（快照行
+// browserWatch.pendingRequest 为唯一读数，A5）；连接走只读 /ws/browser-watch
+// （start {ticket}，服务端 input/elements 一律拒）。接管态 = 现状全量，逐字节不动。
+export function mountBrowserWatch(pane, { ticket, agentSessionId, agentName } = {}) {
+  return mountBrowserViewer(pane, { mode: 'watch', ticket, agentSessionId, agentName });
+}
+
 export function mountBrowserTakeover(pane, ticket, correlationId) {
+  return mountBrowserViewer(pane, { mode: 'takeover', ticket, correlationId });
+}
+
+function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId, agentName }) {
+  const watch = mode === 'watch';
   pane.classList.add('takeover-viewer');
   const status = document.createElement('span');
   status.className = 'takeover-status';
@@ -77,22 +128,52 @@ export function mountBrowserTakeover(pane, ticket, correlationId) {
   viewportBox.className = 'takeover-viewport';
   const stage = document.createElement('div');
   stage.className = 'takeover-stage';
-  const overlay = document.createElement('div');
-  overlay.className = 'takeover-elements';
-  stage.append(image, overlay);
+  // 元素选择叠层 = 接管态专属输入通道件——围观态不创建（A4：DOM 里无此通道）。
+  let overlay = null;
+  if (!watch) {
+    overlay = document.createElement('div');
+    overlay.className = 'takeover-elements';
+    stage.append(image, overlay);
+  } else {
+    stage.append(image);
+  }
   viewportBox.append(stage);
+  // 围观态：状态行是**事实行**（围观中/接管中），恒可见——不进折叠菜单。
+  const statusRow = document.createElement('div');
+  statusRow.className = 'nf-watch-status';
+  statusRow.append(status);
+  // 围观态：「接入接管」桥（A5）——默认缺席，快照行 pendingRequest 在场才渲染。
+  // 面材自足（.nf-watch-bridge 单类），不借 .canvas-ref-select 圆钮族（那是
+  // 元素选择钮的绝对定位槽——借用会被钉进 0×0 圆位，支3 探针实证）。
+  const bridge = document.createElement('button');
+  bridge.type = 'button';
+  bridge.className = 'nf-watch-bridge';
+  bridge.textContent = t('browserWatch.bridge');
+  bridge.setAttribute('aria-label', t('browserWatch.bridge'));
+  bridge.hidden = true;
+  let bridgeCorrelationId = '';
+  bridge.onclick = () => { if (bridgeCorrelationId) requestBrowserTakeover(bridgeCorrelationId); };
+  statusRow.append(bridge);
   let selecting = false;
-  const select = addElementRefToggle(pane, { onToggle: active => {
-    selecting = active;
-    select.setAttribute('aria-label', t(active ? 'ref.exitSelect' : 'ref.selectElement'));
-    overlay.replaceChildren();
-    if (active) send({ type: 'elements' });
-  } });
-  select.classList.add('takeover-select');
-  select.setAttribute('aria-label', t('ref.selectElement'));
-  const keyboard = document.createElement('button');
-  keyboard.className = 'takeover-keyboard';
-  keyboard.textContent = '键盘';
+  let select = null;
+  let keyboard = null;
+  let pan = null;
+  let textInput = null;
+  let menu = null;
+  let more = null;
+  if (!watch) {
+    select = addElementRefToggle(pane, { onToggle: active => {
+      selecting = active;
+      select.setAttribute('aria-label', t(active ? 'ref.exitSelect' : 'ref.selectElement'));
+      overlay.replaceChildren();
+      if (active) send({ type: 'elements' });
+    } });
+    select.classList.add('takeover-select');
+    select.setAttribute('aria-label', t('ref.selectElement'));
+    keyboard = document.createElement('button');
+    keyboard.className = 'takeover-keyboard';
+    keyboard.textContent = '键盘';
+  }
   const zoomIn = document.createElement('button');
   zoomIn.className = 'canvas-button canvas-source-toggle takeover-zoom-in';
   zoomIn.setAttribute('aria-label', '放大');
@@ -101,29 +182,38 @@ export function mountBrowserTakeover(pane, ticket, correlationId) {
   zoomOut.className = 'canvas-button canvas-source-toggle takeover-zoom-out';
   zoomOut.setAttribute('aria-label', '缩小');
   zoomOut.innerHTML = viewerControlIcon('minus');
-  const pan = document.createElement('button');
-  pan.textContent = '平移画面';
-  pan.setAttribute('aria-pressed', 'false');
+  if (!watch) {
+    pan = document.createElement('button');
+    pan.textContent = '平移画面';
+    pan.setAttribute('aria-pressed', 'false');
+  }
   let panning = false;
-  pan.onclick = () => { panning = !panning; pan.setAttribute('aria-pressed', String(panning)); };
-  const textInput = document.createElement('textarea');
-  textInput.placeholder = '输入文字；完成后收起键盘';
-  textInput.setAttribute('aria-label', '浏览器文字输入');
-  textInput.hidden = true;
-  for (const button of [select, keyboard, zoomIn, zoomOut, pan, finish]) button.type = 'button';
+  if (pan) pan.onclick = () => { panning = !panning; pan.setAttribute('aria-pressed', String(panning)); };
+  if (!watch) {
+    textInput = document.createElement('textarea');
+    textInput.placeholder = '输入文字；完成后收起键盘';
+    textInput.setAttribute('aria-label', '浏览器文字输入');
+    textInput.hidden = true;
+  }
+  for (const button of [select, keyboard, zoomIn, zoomOut, pan, finish].filter(Boolean)) button.type = 'button';
   finish.className = 'canvas-button canvas-ref-select takeover-finish';
-  const menu = document.createElement('div');
-  menu.className = 'takeover-menu';
-  menu.hidden = true;
-  const more = document.createElement('button');
-  more.type = 'button';
-  more.className = 'canvas-button canvas-source-toggle takeover-more';
-  more.innerHTML = viewerControlIcon('more');
-  more.setAttribute('aria-label', '更多操作');
-  more.onclick = () => { menu.hidden = !menu.hidden; more.setAttribute('aria-expanded', String(!menu.hidden)); };
-  menu.append(status, pan, keyboard);
-  pane.replaceChildren(viewportBox, textInput, zoomOut, zoomIn, select, more, finish, menu);
-  select.style.display = '';
+  if (!watch) {
+    menu = document.createElement('div');
+    menu.className = 'takeover-menu';
+    menu.hidden = true;
+    more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'canvas-button canvas-source-toggle takeover-more';
+    more.innerHTML = viewerControlIcon('more');
+    more.setAttribute('aria-label', '更多操作');
+    more.onclick = () => { menu.hidden = !menu.hidden; more.setAttribute('aria-expanded', String(!menu.hidden)); };
+    menu.append(status, pan, keyboard);
+    pane.replaceChildren(viewportBox, textInput, zoomOut, zoomIn, select, more, finish, menu);
+    select.style.display = '';
+  } else {
+    // 围观态面（§三）：画面台 + 控制行（状态行+桥同一枚左下浮层）+ 缩放对（绝对槽）。输入族不挂载。
+    pane.replaceChildren(viewportBox, statusRow, zoomOut, zoomIn);
+  }
   createIconsIn(pane);
   let zoom = 1;
   const updateZoom = () => {
@@ -133,20 +223,22 @@ export function mountBrowserTakeover(pane, ticket, correlationId) {
     image.style.height = 'auto';
     stage.style.width = zoom === 1 ? '' : `${zoom * 100}%`;
     stage.style.maxWidth = zoom === 1 ? '' : 'none';
-    if (selecting) send({ type: 'elements' });
+    if (selecting && !watch) send({ type: 'elements' });
   };
   const sharedZoom = enableViewerZoom(pane, { min: 1, max: 3, getScale: () => zoom, applyScale: value => { zoom = value; updateZoom(); }, reset: () => { zoom = 1; updateZoom(); }, attachTo: viewportBox, controls: 'mobile-gesture' });
   zoomIn.onclick = () => { zoom = Math.min(3, zoom + 0.5); updateZoom(); sharedZoom.setPct(zoom); };
   zoomOut.onclick = () => { zoom = Math.max(1, zoom - 0.5); updateZoom(); sharedZoom.setPct(zoom); };
-  keyboard.onclick = () => {
+  if (!watch) keyboard.onclick = () => {
     textInput.hidden = !textInput.hidden;
     keyboard.textContent = textInput.hidden ? '键盘' : '收起键盘';
     if (textInput.hidden) textInput.blur(); else textInput.focus();
   };
   const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const socket = new WebSocket(`${scheme}//${location.host}/ws/browser-takeover`);
+  // 围观走只读订阅面（支1）：无 input/elements 分支；接管面现状不动。
+  const socket = new WebSocket(`${scheme}//${location.host}/ws/browser${watch ? '-watch' : '-takeover'}`);
   let closed = false;
   let viewport = null;
+  let engineError = false;
   const send = data => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(data)); };
   socket.onopen = () => { send({ type: 'start', ticket }); ticket = null; };
   socket.onmessage = event => {
@@ -176,10 +268,42 @@ export function mountBrowserTakeover(pane, ticket, correlationId) {
         overlay.append(target);
       }
     }
-    if (msg.type === 'status') status.textContent = msg.error || (msg.timedOut ? '该请求已超时，agent 已恢复运行' : '正在接管');
-    if (msg.type === 'finish') window.dispatchEvent(new CustomEvent(EVENTS.BROWSER_TAKEOVER_FINISHED, { detail: { correlationId } }));
+    if (msg.type === 'status') {
+      if (watch) { engineError = !!msg.error; status.textContent = msg.error || t('browserWatch.statusWatching'); }
+      else status.textContent = msg.error || (msg.timedOut ? '该请求已超时，agent 已恢复运行' : '正在接管');
+    }
+    if (msg.type === 'finish' && !watch) window.dispatchEvent(new CustomEvent(EVENTS.BROWSER_TAKEOVER_FINISHED, { detail: { correlationId } }));
   };
-  socket.onerror = () => { status.textContent = '画面流启动失败；可在运行 stand 的机器前操作真实浏览器窗口'; };
+  socket.onerror = () => { status.textContent = watch ? t('browserWatch.streamError') : '画面流启动失败；可在运行 stand 的机器前操作真实浏览器窗口'; };
+  // 围观态零输入通道（A4 前端半）：pointer/wheel/key/IME 转发整族不挂载——不是
+  // 藏起来，是页面上根本没有这些监听（元素选择/键盘/平移/完成钮同理不渲染）。
+  if (watch) {
+    // 桥读数（A5）：快照行 browserWatch.pendingRequest = 在途接管请求关联号；
+    // 快照权威、缺行不渲染。「接管中」同帧读数驱动状态行（§三/A8 前端半）；
+    // 引擎错误帧（画面流故障等）是硬事实，快照不覆写。
+    const applyRow = row => {
+      const block = (row && typeof row === 'object') ? row : null;
+      bridgeCorrelationId = String((block && block.pendingRequest) || '');
+      bridge.hidden = !bridgeCorrelationId;
+      if (block && block.takingOver) status.textContent = t('browserWatch.statusTakingOver');
+      else if (!engineError) status.textContent = t('browserWatch.statusWatching');
+    };
+    const unsub = onMessage('activeAgents', msg => {
+      const hit = (msg.agents || []).find(a => a.sessionId === agentSessionId);
+      if (hit) applyRow(hit.browserWatch);
+    });
+    sendWsIfOpen({ type: 'getActiveAgents' });
+    return () => {
+      if (!closed) {
+        closed = true;
+        sharedZoom.destroy();
+        socket.close();
+        image.removeAttribute('src');
+        pane.classList.remove('takeover-viewer');
+      }
+      unsub();
+    };
+  }
   const coords = event => {
     const r = image.getBoundingClientRect();
     const width = viewport?.deviceWidth || image.naturalWidth;

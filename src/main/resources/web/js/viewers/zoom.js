@@ -46,7 +46,10 @@ function bindGlobalKeys() {
  *   attachTo           — element the wheel/gesture listeners bind to (default pane)
  *   controls           — 'bar'（默认，桌面共用条）| 'mobile-gesture'（手机层：控制栏
  *                        不建 DOM，条随层切换动态挂/拆——视口跨越 768px 时 pane 不重挂，
- *                        必须动态跟层，否则桌面→窄窗残留死条）
+ *                        必须动态跟层，否则桌面→窄窗残留死条）| 'none'（不挂条：html
+ *                        查看器专用，bug/canvas-odd-button 2026-12-01 作者令删 html 面
+ *                        第 4 钮「适应视图」缩放条——条 DOM 不挂载，缩放引擎
+ *                        （滚轮/快捷键/Safari 手势）原样保留）
  *   gestureOwned       — () => boolean；true 时引擎的 Safari gesturestart/change 让路
  *                        （手机层双指捏合走 pointer 管线，两路同收会双重缩放）
  * @returns {{ setPct: Function, destroy: Function }}
@@ -55,6 +58,7 @@ export function enableViewerZoom(pane, opts) {
   const { min = 0.25, max = 5 } = opts;
   const host = opts.attachTo || pane;
   const mobileGesture = opts.controls === 'mobile-gesture';
+  const noBar = opts.controls === 'none';
 
   const clamp = s => Math.min(max, Math.max(min, s));
   const zoomBy = (factor, pivot) => {
@@ -79,7 +83,7 @@ export function enableViewerZoom(pane, opts) {
     else mountBar();
   };
   const mountBar = () => {
-    if (barMounted) return; // 幂等；mobileGesture 的到场判断在调用点（构造分支/onLayerFlip）
+    if (noBar || barMounted) return; // 幂等；noBar = 条永不挂载（构造分支/onLayerFlip 的到场判断在调用点）
     barMounted = true;
     mkBarContent();
     pane.appendChild(bar);

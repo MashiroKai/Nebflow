@@ -1,11 +1,10 @@
 package nebflow.gateway.static
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 import org.http4s.*
 import org.http4s.dsl.io.*
 import org.typelevel.ci.CIString

@@ -1,20 +1,20 @@
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.agent.SharedResources
-import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
+import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{NebflowServiceConfig, ServiceLlmConfig, ThinkingConfig, UiMessage}
 
 import java.nio.file.{Files, Paths}
+
 import scala.concurrent.duration.*
 
 /**
@@ -173,16 +173,34 @@ class ProcessRecorderSpec extends CatsEffectSuite:
     val sid = "ask-display-fixture"
     val store = mkStore
     val routes = new WebSocketRoutes(
-      wsb = null, sessionService = null, agentService = null,
+      wsb = null,
+      sessionService = null,
+      agentService = null,
       configService = nebflow.service.ConfigService,
-      configRef = Ref.unsafe[IO, NebflowServiceConfig](NebflowServiceConfig(llm = ServiceLlmConfig(providers = Map.empty))),
-      rateLimiter = null, tokenRef = Ref.unsafe[IO, String]("test-token"),
-      sessions = GatewaySessionStore.unsafeCreate(), fileChangeTracker = null,
-      sessionStore = store, wsHub = null, mcpManager = null, sharedResources = mkResources(store)
+      configRef =
+        Ref.unsafe[IO, NebflowServiceConfig](NebflowServiceConfig(llm = ServiceLlmConfig(providers = Map.empty))),
+      rateLimiter = null,
+      tokenRef = Ref.unsafe[IO, String]("test-token"),
+      sessions = GatewaySessionStore.unsafeCreate(),
+      fileChangeTracker = null,
+      sessionStore = store,
+      wsHub = null,
+      mcpManager = null,
+      sharedResources = mkResources(store)
     )
-    val events = io.circe.parser.parse(Files.readString(Paths.get("tests/ask-display-frames.json")))
-      .toOption.get.asArray.get.toList
-    val expected = List("前后", "第二条", "第三条长文本：abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "终结")
+    val events = io.circe.parser
+      .parse(Files.readString(Paths.get("tests/ask-display-frames.json")))
+      .toOption
+      .get
+      .asArray
+      .get
+      .toList
+    val expected = List(
+      "前后",
+      "第二条",
+      "第三条长文本：abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+      "终结"
+    )
     val send = routes.makeRecordingWsSend(sid, _ => IO.unit)
     for
       _ <- events.traverse_(send)

@@ -1,20 +1,18 @@
 package nebflow.agent
 
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.circe.JsonObject
 import io.circe.syntax.*
 import munit.FunSuite
-import nebflow.actor.{ActorSystem, Behaviors}
-import nebflow.actor.{AgentCommand, AgentKind, AgentRecord, status}
+import nebflow.actor.{ActorSystem, AgentCommand, AgentKind, AgentRecord, Behaviors, status}
 import nebflow.core.compact.HistoryArchiver
-import nebflow.core.FileChangeTracker
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.{AgentControlTool, FileLockManager, ToolContext}
-import nebflow.core.{RateLimiter, SessionStore}
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
-import nebflow.shared.{MessageRole, PathUtil, ThinkingConfig, SubAgentTask}
+import nebflow.shared.{MessageRole, PathUtil, SubAgentTask, ThinkingConfig}
 
 import scala.concurrent.duration.*
 

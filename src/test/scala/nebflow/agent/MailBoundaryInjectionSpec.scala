@@ -1,16 +1,13 @@
 package nebflow.agent
 
-import cats.effect.IO
-import cats.effect.Ref
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
-import io.circe.Json
-import io.circe.JsonObject
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
-import nebflow.actor.ActorSystem
-import nebflow.actor.{AgentCommand, AgentDef, AgentEvent}
+import nebflow.actor.{ActorSystem, AgentCommand, AgentDef, AgentEvent}
 import nebflow.shared.{
   ContentBlock,
   FallbackAttempt,

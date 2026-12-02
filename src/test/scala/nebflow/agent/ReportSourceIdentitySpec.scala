@@ -1,8 +1,8 @@
 package nebflow.agent
 
 import io.circe.Json
-import nebflow.actor.AgentDef
 import munit.FunSuite
+import nebflow.actor.AgentDef
 
 class ReportSourceIdentitySpec extends FunSuite:
 

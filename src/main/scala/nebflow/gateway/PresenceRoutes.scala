@@ -85,7 +85,16 @@ private[gateway] object PresenceRoutes:
     model: String,
     sanitizePool: List[String]
   ): IO[Response[IO]] =
-    if !modelTestGate.tryAcquire() then
+    // worker-executor-only 批（作者令：从机禁探针/UI 模型调用）：门关闭 ⇒ 探测
+    // 不出网（配置读写不受影响，只是「测试连接」这类模型面被拒）。
+    if !nebflow.core.ExecutorRoleGate.allowed then
+      Forbidden(
+        Json.obj(
+          "error" -> "executor_role_denied".asJson,
+          "reason" -> s"this instance runs as a pure executor (${nebflow.core.ExecutorRoleGate.current.statusWire}); provider connectivity tests make real model calls and are refused".asJson
+        )
+      )
+    else if !modelTestGate.tryAcquire() then
       Conflict(Json.obj("error" -> "a test for this provider is already in flight".asJson))
     else
       val verdict = IO.blocking(
@@ -269,6 +278,218 @@ private[gateway] object PresenceRoutes:
   private def visibilityWord(id: String): String =
     try nebflow.core.delegate.DelegateVisibility.readOf(id).windowWord
     catch case _: Throwable => "active"
+
+  /**
+   * dynload-layer2 第二层挂载编排（`stand plugin mount` → POST /api/plugins/mount）。
+   * 守门链 + 确认卡 + acquire + 账本记账 + 会话通知，全部显式失败（fail-closed）：
+   * 拒绝 / 超时 / acquire 失败 ⇒ 账本零写入。挂载语义与参数见路由注释与
+   * [[nebflow.core.plugin.SessionPluginMounts]]。
+   */
+  private def mountPluginIntoSession(
+    session: String,
+    plugin: String,
+    waitSecs: Int,
+    sharedResources: nebflow.agent.SharedResources
+  ): IO[Response[IO]] =
+    val cfg = nebflow.core.DynamicToolLoadConfig.snapshot()
+    if !cfg.agentLoad then
+      BadRequest(Json.obj("error" -> "dynamic plugin loading is disabled (dynload.agentLoad.enabled=false)".asJson))
+    else
+      sharedResources.agentRegistry.get.flatMap { reg =>
+        val recordOpt = reg.get(session)
+        // 卡面与答复按 root 桶路由（sendPermissionRequest 同款回退：root 缺省 = 会话自身）。
+        val rootSessionId = recordOpt
+          .map(_.rootSessionId)
+          .filter(_.nonEmpty)
+          .getOrElse(session)
+        val layer2Names = nebflow.core.plugin.SessionPluginMounts.mountedPluginNames(session)
+        val spawnIds = nebflow.core.plugin.DynLoadObservation.lastObservedServerIds(session)
+        val resolved = recordOpt match
+          case None => IO.pure(Left(s"unknown session '$session' — mount requires a live session (cross-session refusals are by design)"))
+          case Some(_) => nebflow.core.plugin.PluginRegistry.resolve(plugin)
+        (for
+          p <- resolved.flatMap {
+            case Left(err)  => IO.raiseError[nebflow.core.plugin.PluginRegistry.PluginDef](new IllegalArgumentException(err))
+            case Right(pok) => IO.pure(pok)
+          }
+          _ <- nebflow.core.plugin.SessionPluginMounts.guard(Right(p), agentLoadOn = cfg.agentLoad) match
+            case Left(err) => IO.raiseError[Unit](new IllegalArgumentException(err))
+            case Right(_)  => IO.unit
+          // 幂等面（R1/R2）：账本已挂 or spawn 静态授予已覆盖 ⇒ no-op 回执（不重复
+          // acquire、不重复出卡、账本零变更）。
+          pre <- IO(
+            layer2Names.contains(p.name) || nebflow.core.plugin.SessionPluginMounts.isPluginCoveredBy(p, spawnIds)
+          )
+          _ <- IO(nebflow.core.plugin.SessionPluginMounts.audit(
+            nebflow.core.plugin.DynLoadObservation.MountRequest,
+            session,
+            p.name,
+            Map("source" -> "cli/rest")
+          ))
+          outcome <- (
+            if pre then
+              IO.pure(
+                Right(
+                  Json.obj(
+                    "status" -> "already-mounted".asJson,
+                    "plugin" -> p.name.asJson,
+                    "detail" -> "this plugin is already mounted for the session (idempotent no-op, ledger unchanged)".asJson
+                  )
+                )
+              )
+            else
+              sharedResources.interactionHubRef.get.flatMap {
+                case None =>
+                  // Hub 不在场（早期 boot / 特殊测试装配）⇒ fail-closed：确认卡不可达
+                  // = 挂载不可用，绝不静默放行（改令第 2 条：不自行放宽）。
+                  IO.pure(Left("interaction hub unavailable — the confirmation card cannot be shown; mount refused"))
+                case Some(hub) =>
+                  sharedResources.effectiveSafetyMode.flatMap { mode =>
+                    val rid = nebflow.shared.InteractionRequestId.forPermission()
+                    val call = nebflow.shared.ToolCall(
+                      id = rid,
+                      name = "stand plugin mount",
+                      input = JsonObject("plugin" -> Json.fromString(p.name), "session" -> Json.fromString(session))
+                    )
+                    val detail = nebflow.core.PermissionCardDetail.build(
+                      call,
+                      cwd = "",
+                      mode = mode,
+                      reason = Some(
+                        nebflow.core.ToolReversibility.AskReason(
+                          "SessionPluginMounts",
+                          "dynload.agentLoad.mount",
+                          s"把插件 ${p.name} 挂进会话（工具/技能/MCP 授权一并生效，下一轮起可用）"
+                        )
+                      ),
+                      isRemoteExec = false,
+                      deviceName = "local",
+                      diffPreview = None
+                    )
+                    val permJson = Json.obj(
+                      "type" -> "askPermission".asJson,
+                      "toolName" -> "stand plugin mount".asJson,
+                      "summary" -> s"Plugin mount: ${p.name} → session $session".asJson,
+                      "input" -> call.input.asJson,
+                      "dangerLevel" -> 1.asJson,
+                      "safetyMode" -> nebflow.core.SafetyMode.toString(mode).asJson,
+                      "permDetail" -> detail.asJson
+                    )
+                    val deferred = cats.effect.Deferred.unsafe[IO, Boolean]
+                    // tell 是 IO（ActorRef.! 返回 IO[Unit]）——必须串进链里跑，
+                    // 裸语句不会投递（e2e 实测卡未进 hub 的根因）。
+                    (hub ! nebflow.actor.InteractionHubCommand.Request(
+                      nebflow.actor.InteractionRequest(
+                        requestId = rid,
+                        kind = nebflow.actor.InteractionKind.Permission,
+                        payload = permJson,
+                        reply = nebflow.actor.InteractionReply.PermissionReply(deferred),
+                        rootSessionId = rootSessionId,
+                        sourceAgent = "stand plugin mount (agent-initiated)",
+                        sourceSession = session
+                      )
+                    )) *>
+                    // 有界等待（CLI 侧同步回执；超时 = 先按 requestId 精确撤卡再失败关闭，
+                    // 与 askUserPermission 的有界等待同纪律）。
+                    deferred.get.timeout(waitSecs.seconds).attempt.flatMap {
+                      case Right(approved) =>
+                        if approved then
+                          sharedResources.pluginMcp.acquire(session, List(p)).flatMap {
+                            case Left(err) =>
+                              IO(
+                                nebflow.core.plugin.SessionPluginMounts.audit(
+                                  nebflow.core.plugin.DynLoadObservation.MountDenied,
+                                  session,
+                                  p.name,
+                                  Map("reason" -> "acquire-failed", "detail" -> err.take(200))
+                                )
+                              ).as(Left(s"plugin MCP acquire failed — nothing mounted: $err"))
+                            case Right(grant) =>
+                              val rec = nebflow.core.plugin.SessionPluginMounts.recordFrom(session, p, grant.serverIds)
+                              nebflow.core.plugin.SessionPluginMounts.record(rec) match
+                                case mounted: nebflow.core.plugin.SessionPluginMounts.Mounted =>
+                                  // 会话通知（ImmediateInput：turn 边界注入，Idle 唤醒）——
+                                  // 工具面下一腿装配生效（StaticWire 批量）。
+                                  // tell 串链（ActorRef.! 返回 IO，裸语句不投递）。
+                                  recordOpt
+                                    .map { rec0 =>
+                                      rec0.ref ! nebflow.actor.AgentCommand.ImmediateInput(
+                                        text =
+                                          s"<system-reminder>\nPlugin '${p.name}' was mounted into this session via `stand plugin mount` (user approved). " +
+                                            "Its tools are in your tools array from your next turn; use `stand plugin available` to review. " +
+                                            s"Skills: ${if rec.skills.isEmpty then "none" else rec.skills.map(_.id).mkString(", ")}.\n</system-reminder>",
+                                        source = Some("dynload-mount"),
+                                        eventType = Some("plugin-mounted"),
+                                        fromUser = false
+                                      )
+                                    }
+                                    .getOrElse(IO.unit) *>
+                                  IO(
+                                    nebflow.core.plugin.SessionPluginMounts.audit(
+                                      nebflow.core.plugin.DynLoadObservation.MountApproved,
+                                      session,
+                                      p.name,
+                                      Map("serverIds" -> grant.serverIds.mkString(","), "tools" -> rec.toolNames.mkString(","))
+                                    )
+                                  ).as(
+                                    Right(
+                                      Json.obj(
+                                        "status" -> "mounted".asJson,
+                                        "plugin" -> p.name.asJson,
+                                        "serverIds" -> grant.serverIds.asJson,
+                                        "tools" -> rec.toolNames.asJson,
+                                        "skills" -> rec.skills.map(_.id).asJson,
+                                        "detail" -> "tools join the tools array on the session's next turn (batch load)".asJson
+                                      )
+                                    )
+                                  )
+                                case _: nebflow.core.plugin.SessionPluginMounts.AlreadyMounted =>
+                                  IO.pure(
+                                    Right(
+                                      Json.obj(
+                                        "status" -> "already-mounted".asJson,
+                                        "plugin" -> p.name.asJson,
+                                        "detail" -> "concurrent mount already recorded (idempotent, ledger unchanged)".asJson
+                                      )
+                                    )
+                                  )
+                          }
+                        else
+                          IO(
+                            nebflow.core.plugin.SessionPluginMounts
+                              .audit(nebflow.core.plugin.DynLoadObservation.MountDenied, session, p.name, Map("reason" -> "card-denied"))
+                          ).as(
+                            Left(
+                              s"mount of '${p.name}' was denied on the confirmation card — nothing was mounted"
+                            )
+                          )
+                      case Left(_) =>
+                        // 超时：先撤卡（CloseRequest 按 requestId 精确）再失败关闭。
+                        // tell 串链（同上：裸语句不投递）。
+                        (hub ! nebflow.actor.InteractionHubCommand.CloseRequest(rid)) *>
+                          IO(
+                            nebflow.core.plugin.SessionPluginMounts
+                              .audit(nebflow.core.plugin.DynLoadObservation.MountDenied, session, p.name, Map("reason" -> "card-timeout"))
+                          ).as(
+                            Left(
+                              s"confirmation card for '${p.name}' timed out after ${waitSecs}s — nothing was mounted; " +
+                                "re-run `stand plugin mount` if approval is still wanted"
+                            )
+                          )
+                    }
+                  }
+                }
+          )
+        yield outcome).flatMap {
+          case Right(json) => Ok(json)
+          case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+        }.handleErrorWith { e =>
+          // 守门腿的显式拒绝（guard Left / 未知会话）以 raiseError 走错误通道——
+          // 收敛成可读 400 回执（CLI 的 Error 显示面同文），不外溢成 500。
+          BadRequest(Json.obj("error" -> (if e.getMessage == null then "mount refused" else e.getMessage).asJson))
+        }
+      }
+
 
   def routes(wsb: WebSocketBuilder2[IO], ctx: RestApiCtx): HttpRoutes[IO] =
     import ctx.*
@@ -582,10 +803,16 @@ private[gateway] object PresenceRoutes:
                             connGuard = connGuard,
                             ip = wsIpNorm,
                             deviceId = peerDeviceId,
+                            // rosterflag 批（2026-12-01 设备在线态口径修复 A2 · 入站腿）：会话
+                            // 收尾钩子从 removePeer（出册）改为打 offline 旗标（applyServerPeerStatus
+                            // 同语义：行保留、lastSeen=0、notify 照发）。同一抖动拓扑里 WS 双向都有
+                            // （诊断报告 #3609 §7 实测对端→本机入站 ESTABLISHED），只修出站腿会让
+                            // 入站收尾继续把行拍出名册。代际闸（finish）语义不变：被顶替的旧会话
+                            // 不得动新注册。恢复 = 名册刷新 / 入站重连的 upsert（:577）天然翻回。
                             removePeer = id =>
                               presenceSessions.finish(id, gen).flatMap {
-                                case true => ms.removePeer(id).handleErrorWith(_ => IO.unit)
-                                case false => IO.unit // 被顶替的旧会话不得摘除新注册
+                                case true => ms.applyServerPeerStatus(id, online = false).handleErrorWith(_ => IO.unit)
+                                case false => IO.unit // 被顶替的旧会话不得动新注册
                               },
                             handleData = ms.handleDataMessage,
                             onZombieRecycle = silentMs =>
@@ -962,19 +1189,30 @@ private[gateway] object PresenceRoutes:
       // 面板行状态随 revive 自身翻新。恢复依赖缺席（boot 装配前调用）⇒ 503。
       case req @ POST -> Root / "delegates" / "restore" =>
         withAuth(req) {
-          nebflow.gateway.ManualRevivalHost.current match
-            case None =>
-              InternalServerError(Json.obj("error" -> "manual-revival deps not installed yet".asJson))
-            case Some(deps) =>
-              req.as[Json].flatMap { body =>
-                val taskId = body.hcursor.downField("taskId").as[String].getOrElse("").trim
-                if taskId.isEmpty then BadRequest(Json.obj("error" -> "missing taskId".asJson))
-                else
-                  nebflow.agent.ManualRevival.restoreOne(deps, sharedResources.subAgentTaskStore, taskId).flatMap {
-                    case Right(()) => Ok(Json.obj("ok" -> true.asJson, "taskId" -> taskId.asJson))
-                    case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
-                  }
-              }
+          // worker-executor-only 批（作者令：从机不恢复旧主控作业）：门关闭时
+          // 恢复臂明确拒绝——从机上的旧主控 delegate 会话不被复活。
+          if !nebflow.core.ExecutorRoleGate.allowed then
+            IO(nebflow.core.ExecutorRoleGate.noteSkipped("route.delegates.restore")) *>
+              Forbidden(
+                Json.obj(
+                  "error" -> "executor_role_denied".asJson,
+                  "reason" -> s"this instance runs as a pure executor (${nebflow.core.ExecutorRoleGate.current.statusWire}); restoring old master-side delegate jobs is refused".asJson
+                )
+              )
+          else
+            nebflow.gateway.ManualRevivalHost.current match
+              case None =>
+                InternalServerError(Json.obj("error" -> "manual-revival deps not installed yet".asJson))
+              case Some(deps) =>
+                req.as[Json].flatMap { body =>
+                  val taskId = body.hcursor.downField("taskId").as[String].getOrElse("").trim
+                  if taskId.isEmpty then BadRequest(Json.obj("error" -> "missing taskId".asJson))
+                  else
+                    nebflow.agent.ManualRevival.restoreOne(deps, sharedResources.subAgentTaskStore, taskId).flatMap {
+                      case Right(()) => Ok(Json.obj("ok" -> true.asJson, "taskId" -> taskId.asJson))
+                      case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                    }
+                }
         }
 
       // POST /delegates/restore-all — 一键全部恢复（同批作者令「也可以是子agent面板
@@ -982,21 +1220,98 @@ private[gateway] object PresenceRoutes:
       // 并发护栏批量复活。返回 {revived:[...], skipped:[[taskId, reason]...]}。
       case req @ POST -> Root / "delegates" / "restore-all" =>
         withAuth(req) {
-          nebflow.gateway.ManualRevivalHost.current match
-            case None =>
-              InternalServerError(Json.obj("error" -> "manual-revival deps not installed yet".asJson))
-            case Some(deps) =>
-              nebflow.agent.ManualRevival
-                .restoreAll(deps, sharedResources.subAgentTaskStore)
-                .flatMap { case (revived, skipped) =>
-                  Ok(
-                    Json.obj(
-                      "ok" -> true.asJson,
-                      "revived" -> revived.map(_.asJson).asJson,
-                      "skipped" -> skipped.map { case (id, r) => Json.arr(id.asJson, r.asJson) }.asJson
+          // worker-executor-only 批：同 restore 单恢复臂——门关闭时拒绝批量复活。
+          if !nebflow.core.ExecutorRoleGate.allowed then
+            IO(nebflow.core.ExecutorRoleGate.noteSkipped("route.delegates.restore-all")) *>
+              Forbidden(
+                Json.obj(
+                  "error" -> "executor_role_denied".asJson,
+                  "reason" -> s"this instance runs as a pure executor (${nebflow.core.ExecutorRoleGate.current.statusWire}); restoring old master-side delegate jobs is refused".asJson
+                )
+              )
+          else
+            nebflow.gateway.ManualRevivalHost.current match
+              case None =>
+                InternalServerError(Json.obj("error" -> "manual-revival deps not installed yet".asJson))
+              case Some(deps) =>
+                nebflow.agent.ManualRevival
+                  .restoreAll(deps, sharedResources.subAgentTaskStore)
+                  .flatMap { case (revived, skipped) =>
+                    Ok(
+                      Json.obj(
+                        "ok" -> true.asJson,
+                        "revived" -> revived.map(_.asJson).asJson,
+                        "skipped" -> skipped.map { case (id, r) => Json.arr(id.asJson, r.asJson) }.asJson
+                      )
                     )
+                  }
+        }
+
+      // POST /delegates/remove-task — 面板 ×（非运行行）升级为服务端动作（bg-lifecycle
+      // 批 C1 · 2026-12-01 作者裁定「× 真删」；此前 × = 浏览器本地隐藏
+      // `bg_history_hidden_v1`，跨端永不收敛——审计 §2.3 已证）。body
+      // {"taskId": "..."} → [[SubAgentTaskStore.findByTaskId]] 定位父 →
+      // [[SubAgentTaskStore.removeTask]] 剪行，removed 墓碑随 writeHook 外推
+      // （跨端收敛载体，台账 #929 同缝）。幂等：行已不在（另一端已剪/从未存在）
+      // ⇒ 200 removed=false——删的是视图事实，重复点击无害。
+      // worker-executor-only 批同款门：从机拒剪旧主控台账。
+      case req @ POST -> Root / "delegates" / "remove-task" =>
+        withAuth(req) {
+          if !nebflow.core.ExecutorRoleGate.allowed then
+            IO(nebflow.core.ExecutorRoleGate.noteSkipped("route.delegates.remove-task")) *>
+              Forbidden(
+                Json.obj(
+                  "error" -> "executor_role_denied".asJson,
+                  "reason" -> s"this instance runs as a pure executor (${nebflow.core.ExecutorRoleGate.current.statusWire}); removing old master-side task rows is refused".asJson
+                )
+              )
+          else
+            req.as[Json].flatMap { body =>
+              val taskId = body.hcursor.downField("taskId").as[String].getOrElse("").trim
+              if taskId.isEmpty then BadRequest(Json.obj("error" -> "missing taskId".asJson))
+              else if !nebflow.core.delegate.DelegateRegistry.validId(taskId) then
+                BadRequest(Json.obj("error" -> "invalid task id".asJson))
+              else
+                sharedResources.subAgentTaskStore.findByTaskId(taskId).flatMap {
+                  case None => Ok(Json.obj("ok" -> true.asJson, "taskId" -> taskId.asJson, "removed" -> false.asJson))
+                  case Some(row) =>
+                    sharedResources.subAgentTaskStore
+                      .removeTask(row.parentSessionId, taskId)
+                      .flatMap(_ => Ok(Json.obj("ok" -> true.asJson, "taskId" -> taskId.asJson, "removed" -> true.asJson)))
+                }.handleErrorWith(e => InternalServerError(Json.obj("error" -> e.getMessage.asJson)))
+            }
+        }
+
+      // POST /delegates/clear-terminal — 一键清理终态行（bg-lifecycle 批 B1 · 2026-12-01
+      // 作者裁定「一键清理已完成／已取消」）：服务端批量剪行 → removed 墓碑外推 →
+      // 跨端收敛。值域 = completed/cancelled/failed（pending-recovery 保留——待恢复
+      // 动作面；running/restarting 在飞红线当然不碰）；registry pinned 行保留（与
+      // DelegateTerminalTtl「Pinned 永不清」同语义）。单遍扫目录、每文件一次重写
+      // （逐行 removeTask 是 N² 次全文件重写）。返回 {ok, removed:[taskId…], count}。
+      case req @ POST -> Root / "delegates" / "clear-terminal" =>
+        withAuth(req) {
+          if !nebflow.core.ExecutorRoleGate.allowed then
+            IO(nebflow.core.ExecutorRoleGate.noteSkipped("route.delegates.clear-terminal")) *>
+              Forbidden(
+                Json.obj(
+                  "error" -> "executor_role_denied".asJson,
+                  "reason" -> s"this instance runs as a pure executor (${nebflow.core.ExecutorRoleGate.current.statusWire}); clearing old master-side terminal rows is refused".asJson
+                )
+              )
+          else
+            sharedResources.subAgentTaskStore
+              .clearTerminalRows(taskId => nebflow.core.delegate.DelegateRegistry.pinnedOf(taskId).isDefined)
+              .flatMap { removed =>
+                val ids = removed.map(_._2.taskId)
+                Ok(
+                  Json.obj(
+                    "ok" -> true.asJson,
+                    "removed" -> ids.map(_.asJson).asJson,
+                    "count" -> ids.size.asJson
                   )
-                }
+                )
+              }
+              .handleErrorWith(e => InternalServerError(Json.obj("error" -> e.getMessage.asJson)))
         }
 
       // GET /delegates — delegate 列表读面（delegate 视图重设计实施批 2026-10-21 ·
@@ -1132,9 +1447,7 @@ private[gateway] object PresenceRoutes:
                   IO.blocking(nebflow.core.delegate.DelegateRegistry.find(id)).flatMap {
                     case None => IO.pure(none[Json])
                     case Some(_) =>
-                      sharedResources.subAgentTaskStore.findByParent(id).map(children =>
-                        Some(children.asJson)
-                      )
+                      sharedResources.subAgentTaskStore.findByParent(id).map(children => Some(children.asJson))
                   }
               }
               .flatMap { found =>
@@ -1753,6 +2066,79 @@ private[gateway] object PresenceRoutes:
             }
             result <- Ok(Json.obj("plugins" -> entries.asJson, "rejected" -> rejectedEntries.asJson))
           yield result
+        }
+
+      // ── dynload-layer2 第二层：agent 自选插件挂载（作者令三连 02:22 两层 / 08:12
+      // CLI / 08:27 插件为单位）─────────────────────────────────────────────
+
+      // GET /plugins/available?session=<id> — 查询面：已安装 ∧ 派发许可内 ∧ 本会话
+      // 未挂载的插件（名称/一句话描述/工具·技能·MCP 面/挂载态，--json 机读同构）。
+      // 无会话 = 全局清单照列、每条 mountable:false（查询允许无会话；加载必须有
+      // 会话——改令第 1 条）。agentLoad 开关关 ⇒ 400（全关=面不可用）。
+      case req @ GET -> Root / "plugins" / "available" =>
+        withAuth(req) {
+          if !nebflow.core.DynamicToolLoadConfig.snapshot().agentLoad then
+            BadRequest(
+              Json.obj("error" -> "dynamic plugin loading is disabled (dynload.agentLoad.enabled=false)".asJson)
+            )
+          else
+            val sessionOpt = req.params.get("session").map(_.trim).filter(_.nonEmpty)
+            for
+              defs <- nebflow.core.plugin.PluginRegistry.scan()
+              reg <- sharedResources.agentRegistry.get
+              sessionKnown = sessionOpt.exists(reg.contains)
+              spawnIds = sessionOpt
+                .filter(reg.contains)
+                .map(sid => nebflow.core.plugin.DynLoadObservation.lastObservedServerIds(sid))
+                .getOrElse(Set.empty[String])
+              layer2 = sessionOpt
+                .filter(reg.contains)
+                .map(sid => nebflow.core.plugin.SessionPluginMounts.mountedPluginNames(sid))
+                .getOrElse(Set.empty[String])
+              entries = nebflow.core.plugin.SessionPluginMounts.availableEntries(defs, spawnIds, layer2, sessionKnown)
+              _ <- IO.blocking(
+                sessionOpt.filter(reg.contains).foreach { sid =>
+                  val avail = entries.count(e => e.hcursor.downField("mountable").as[Boolean].getOrElse(false))
+                  nebflow.core.plugin.DynLoadObservation
+                    .event(nebflow.core.plugin.DynLoadObservation.Query, sid, Map("availableCount" -> avail.toString))
+                }
+              )
+              result <- Ok(
+                Json.obj(
+                  "session" -> sessionOpt.asJson,
+                  "sessionKnown" -> sessionKnown.asJson,
+                  "available" -> entries.asJson
+                )
+              )
+            yield result
+        }
+
+      // POST /plugins/mount {"session","plugin","waitSecs"?} — 加载面：整插件挂载进
+      // 当前会话。守门链（SessionPluginMounts.guard 单点）：开关 → 已安装受信 →
+      // 派发许可内（既有项目侧口径，不放宽）；随后**确认卡**（InteractionHub
+      // Permission 卡，复用既有权限卡机制——改令第 2 条：既有许可模型没有「会话
+      // 中途由 agent 发起挂载」维，补卡不自行放宽）。批准后：PluginMcpManager.acquire
+      // 按需启动 MCP ＋ 账本记账（单调幂等）＋ ImmediateInput 通知会话（工具下一腿
+      // StaticWire 批量进 tools、技能知识进尾部）。拒绝/超时 = 账本零写入（fail-closed）。
+      case req @ POST -> Root / "plugins" / "mount" =>
+        withAuth(req) {
+          req.as[Json].attempt.flatMap {
+            case Left(_) => BadRequest(Json.obj("error" -> "JSON body required: {session, plugin}".asJson))
+            case Right(body) =>
+              val sessionOpt = body.hcursor.downField("session").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+              val pluginName = body.hcursor.downField("plugin").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+              val waitSecs = body.hcursor.downField("waitSecs").as[Int].toOption.map(_.max(10).min(900)).getOrElse(240)
+              (sessionOpt, pluginName) match
+                case (Some(session), Some(plugin)) if isValidAgentName(plugin) =>
+                  mountPluginIntoSession(session, plugin, waitSecs, sharedResources)
+                case _ =>
+                  // 无会话标识（或会话/插件名缺失）⇒ 只许查询、拒绝加载（改令第 1 条）。
+                  BadRequest(
+                    Json.obj(
+                      "error" -> "mount requires a session id (env STAND_SESSION_ID injected by Bash, or explicit --session) and a valid plugin name".asJson
+                    )
+                  )
+          }
         }
 
       case req @ GET -> Root / "plugins" / "catalogs" =>
@@ -2379,6 +2765,121 @@ private[gateway] object PresenceRoutes:
           }
         }
 
+      case req @ GET -> Root / "instance" / "role" =>
+        withAuth(req) {
+          IO.blocking(nebflow.social.InstanceRoleStore.statusJson(PathUtil.dataRoot)).flatMap(Ok(_))
+        }
+
+      case req @ PUT -> Root / "instance" / "role" =>
+        withAuth(req) {
+          // (#3408 role-by-owner ruling) Generic withAuth is NOT the owner
+          // gate: any Bearer (file token / PAT) passes withAuth but carries an
+          // Unknown ownership principal. Changing this machine's instance role
+          // (including promotion that re-opens social channels) is an
+          // owner-scoped write, so it requires the owner capability — the same
+          // primitive as the owner-scoped attachment face: OwnerAccess
+          // authenticate + principal = Account (portal relay-mint session or
+          // local break-glass session).
+          OwnerAccess.authenticate(ctx, req).flatMap {
+            case Some(access) if access.principal != GatewayOwnership.Unknown =>
+              val updatedBy = access.principal match
+                case GatewayOwnership.Account(sub) => s"account:$sub"
+                case _ => "owner-api" // unreachable above — kept defensive
+              req.as[Json].attempt.flatMap {
+                case Left(_) =>
+                  BadRequest(
+                    Json.obj(
+                      "error" -> "invalid_field".asJson,
+                      "reason" -> "request body must be a JSON object".asJson
+                    )
+                  )
+                case Right(body) =>
+                  val rawRole = body.hcursor.downField("role").as[String].getOrElse("").trim
+                  nebflow.social.InstanceRoleStore.InstanceRole.fromWire(rawRole) match
+                    case None =>
+                      BadRequest(
+                        Json.obj(
+                          "error" -> "invalid_role".asJson,
+                          "reason" -> s"role must be one of: standalone, primary, follower, migrating (got '$rawRole')".asJson
+                        )
+                      )
+                    case Some(role) =>
+                      IO.blocking(
+                        nebflow.social.InstanceRoleStore.setRole(PathUtil.dataRoot, role, updatedBy = updatedBy)
+                      ).flatMap {
+                        case Left(err) =>
+                          Conflict(Json.obj("error" -> "role_bind_failed".asJson, "reason" -> err.asJson))
+                        case Right(_) =>
+                          val syncIo = sharedResources.bridgeManager match
+                            case Some(m) => nebflow.social.SocialBridgeRoleSync.syncAll(m, PathUtil.dataRoot)
+                            case None => IO.pure(nebflow.social.SocialBridgeRoleSync.Outcome(drainsSettled = true))
+                          if role.allowsSocialChannels then
+                            // worker-executor-only 批：升格=重开引擎角色门（自主能力
+                            // 恢复），审计走 install/refresh 事件。
+                            IO(
+                              nebflow.core.ExecutorRoleGate.openAs(role.wireName, PathUtil.dataRoot)
+                            ) *> syncIo.start.void *> IO
+                              .blocking(nebflow.social.InstanceRoleStore.statusJson(PathUtil.dataRoot))
+                              .flatMap(Ok(_))
+                          else
+                            // (demotion-boundary batch, #3416 §2.5(b) 窄修) The role is persisted, but
+                            // the CHANNEL face is only demoted once the bounded in-flight drain has
+                            // settled: a timed-out drain means gate-past receive/send legs were still
+                            // executing when stop returned — that shutdown must NOT be reported as
+                            // success. The settled path keeps the pre-existing 200 + status shape
+                            // byte-for-byte.
+                            //
+                            // (worker-executor-only 批，作者令 2026-11-29 20:38) 本地自主面
+                            // 同契约：先关引擎角色门（新 LLM 调用立即被拒、重试不再出网），
+                            // 再对 LLM 漏斗在飞计数做有界排水（2s，与 social 排水同界）。
+                            // 未排净 = 明确 503 autonomous_drain_incomplete（绝不谎报降级
+                            // 成功）；social 排水未净仍按既有 demotion_incomplete 形状逐字
+                            // 保留（FollowerDemotionBoundarySpec 契约零破坏）。
+                            WorkerAutonomyDrain
+                              .closeAndDrain(
+                                closeState = nebflow.core.ExecutorRoleGate.Closed(
+                                  role.wireName,
+                                  s"instance role '${role.wireName}' closes autonomous capability on this executor",
+                                  System.currentTimeMillis()
+                                ),
+                                dataRoot = PathUtil.dataRoot
+                              )
+                              .flatMap { autonomySettled =>
+                                syncIo.flatMap { outcome =>
+                                  IO.blocking(nebflow.social.InstanceRoleStore.statusJson(PathUtil.dataRoot)).flatMap {
+                                    st =>
+                                      if !outcome.drainsSettled then
+                                        ServiceUnavailable(
+                                          Json.obj(
+                                            "error" -> "demotion_incomplete".asJson,
+                                            "reason" -> s"role '${role.wireName}' persisted, but the social bridge shutdown did not settle within the bounded drain window — in-flight receive/send leg(s) were still executing when stop returned; the channel face is not fully demoted yet (sends already handed upstream are not retracted; read the status again before migrating)".asJson,
+                                            "status" -> st
+                                          )
+                                        )
+                                      else if !autonomySettled then
+                                        ServiceUnavailable(
+                                          Json.obj(
+                                            "error" -> "autonomous_drain_incomplete".asJson,
+                                            "reason" -> s"role '${role.wireName}' persisted and the engine role gate is CLOSED (no new LLM/orchestration starts), but local in-flight LLM leg(s) were still running when the bounded drain window ended — the autonomous shutdown is not confirmed yet; read again or stop the residual session before treating this instance as demoted".asJson,
+                                            "status" -> st
+                                          )
+                                        )
+                                      else Ok(st)
+                                  }
+                                }
+                              }
+                      }
+              }
+            case _ =>
+              Forbidden(
+                Json.obj(
+                  "error" -> "owner_required".asJson,
+                  "reason" -> "instance role writes require an authenticated owner account session (portal login or local break-glass); bearer tokens carry no owner principal".asJson
+                )
+              )
+          }
+        }
+
       // (r3 merge 2026-09-21) GET /flows/list stays RETIRED per the main-side
       // device-face hardening takedown above — the branch-side copy carried into
       // this conflict from the pre-takedown base was dropped, not resurrected.
@@ -2429,52 +2930,62 @@ private[gateway] object PresenceRoutes:
       // manual entry (失败降级).
       case req @ POST -> Root / "provider" / "models" =>
         withAuth(req) {
-          req.as[Json].flatMap { body =>
-            val baseUrl = body.hcursor.downField("baseUrl").as[String].getOrElse("").trim
-            val protocol = body.hcursor.downField("protocol").as[String].getOrElse("").trim
-            val name = body.hcursor.downField("name").as[String].toOption.filter(_.nonEmpty)
-            if baseUrl.isEmpty then BadRequest(Json.obj("error" -> "Missing required field: baseUrl".asJson))
-            else
-              checkHttpBaseUrl(baseUrl) match
-                case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
-                case Right(base) =>
-                  configRef.get
-                    .flatMap { cfg =>
-                      val stored = name
-                        .flatMap(n => cfg.llm.providers.get(n))
-                        .orElse(cfg.llm.providers.values.find(_.baseUrl.replaceAll("/+$", "") == base))
-                      val face =
-                        if protocol == "openai" then LlmProtocol.OpenAI
-                        else if protocol == "anthropic" then LlmProtocol.Anthropic
-                        else stored.map(_.protocol).getOrElse(LlmProtocol.Anthropic)
-                      val rawKey = body.hcursor.downField("apiKey").as[String].toOption.map(_.trim).getOrElse("")
-                      val apiKey =
-                        // Masked key from the edit dialog — fall back to the stored one.
-                        if rawKey.nonEmpty && rawKey != "***" then rawKey
-                        else
-                          stored
-                            .map(p =>
-                              nebflow.core.secrets.ConfigCredentialStore
-                                .resolveManaged(nebflow.shared.PathUtil.dataRoot, p.apiKey, "provider-model-list")
-                            )
-                            .getOrElse("")
-                      ModelListFaces.models(face, base) match
-                        case Nil => BadGateway(Json.obj("error" -> ModelListFaces.noEndpointMessage(face).asJson))
-                        case urls =>
-                          ProviderProbe.fetchProviderModels(urls, apiKey, face.name).flatMap {
-                            case Right(models) => Ok(Json.obj("models" -> models.asJson))
-                            case Left(err) => BadGateway(Json.obj("error" -> err.asJson))
-                          }
-                    }
-                    .handleErrorWith {
-                      case e: IllegalStateException if e.getMessage == "Credential reference is missing" =>
-                        BadRequest(Json.obj("error" -> "Credential reference is missing".asJson))
-                      case e: IllegalStateException if e.getMessage == "Credential reference is unreadable" =>
-                        BadRequest(Json.obj("error" -> "Credential reference is unreadable".asJson))
-                      case e => IO.raiseError(e)
-                    }
-            end if
-          }
+          // worker-executor-only 批：模型列表发现=对 LLM 供应商的出站调用；门关闭
+          // 时明确拒绝（从机设置面板不向供应商发任何请求）。
+          if !nebflow.core.ExecutorRoleGate.allowed then
+            Forbidden(
+              Json.obj(
+                "error" -> "executor_role_denied".asJson,
+                "reason" -> s"this instance runs as a pure executor (${nebflow.core.ExecutorRoleGate.current.statusWire}); provider model discovery is an outbound provider call and is refused".asJson
+              )
+            )
+          else
+            req.as[Json].flatMap { body =>
+              val baseUrl = body.hcursor.downField("baseUrl").as[String].getOrElse("").trim
+              val protocol = body.hcursor.downField("protocol").as[String].getOrElse("").trim
+              val name = body.hcursor.downField("name").as[String].toOption.filter(_.nonEmpty)
+              if baseUrl.isEmpty then BadRequest(Json.obj("error" -> "Missing required field: baseUrl".asJson))
+              else
+                checkHttpBaseUrl(baseUrl) match
+                  case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                  case Right(base) =>
+                    configRef.get
+                      .flatMap { cfg =>
+                        val stored = name
+                          .flatMap(n => cfg.llm.providers.get(n))
+                          .orElse(cfg.llm.providers.values.find(_.baseUrl.replaceAll("/+$", "") == base))
+                        val face =
+                          if protocol == "openai" then LlmProtocol.OpenAI
+                          else if protocol == "anthropic" then LlmProtocol.Anthropic
+                          else stored.map(_.protocol).getOrElse(LlmProtocol.Anthropic)
+                        val rawKey = body.hcursor.downField("apiKey").as[String].toOption.map(_.trim).getOrElse("")
+                        val apiKey =
+                          // Masked key from the edit dialog — fall back to the stored one.
+                          if rawKey.nonEmpty && rawKey != "***" then rawKey
+                          else
+                            stored
+                              .map(p =>
+                                nebflow.core.secrets.ConfigCredentialStore
+                                  .resolveManaged(nebflow.shared.PathUtil.dataRoot, p.apiKey, "provider-model-list")
+                              )
+                              .getOrElse("")
+                        ModelListFaces.models(face, base) match
+                          case Nil => BadGateway(Json.obj("error" -> ModelListFaces.noEndpointMessage(face).asJson))
+                          case urls =>
+                            ProviderProbe.fetchProviderModels(urls, apiKey, face.name).flatMap {
+                              case Right(models) => Ok(Json.obj("models" -> models.asJson))
+                              case Left(err) => BadGateway(Json.obj("error" -> err.asJson))
+                            }
+                      }
+                      .handleErrorWith {
+                        case e: IllegalStateException if e.getMessage == "Credential reference is missing" =>
+                          BadRequest(Json.obj("error" -> "Credential reference is missing".asJson))
+                        case e: IllegalStateException if e.getMessage == "Credential reference is unreadable" =>
+                          BadRequest(Json.obj("error" -> "Credential reference is unreadable".asJson))
+                        case e => IO.raiseError(e)
+                      }
+              end if
+            }
         }
 
       // POST /provider/test — per-model connectivity test (settings-panel batch
@@ -2554,7 +3065,15 @@ private[gateway] object PresenceRoutes:
       // 产物除外。
       case req @ POST -> Root / "imagegen" / "test" =>
         withAuth(req) {
-          if !ImageGenSeal.CompiledIn then NotFound(Json.obj("error" -> "imagegen face is not compiled in".asJson))
+          // worker-executor-only 批：生图探针同为模型族出站调用；门关闭时拒绝。
+          if !nebflow.core.ExecutorRoleGate.allowed then
+            Forbidden(
+              Json.obj(
+                "error" -> "executor_role_denied".asJson,
+                "reason" -> s"this instance runs as a pure executor (${nebflow.core.ExecutorRoleGate.current.statusWire}); imagegen connectivity tests make real provider calls and are refused".asJson
+              )
+            )
+          else if !ImageGenSeal.CompiledIn then NotFound(Json.obj("error" -> "imagegen face is not compiled in".asJson))
           else
             req.as[Json].flatMap { body =>
               val name = body.hcursor.downField("provider").as[String].toOption.map(_.trim).getOrElse("")

@@ -76,14 +76,36 @@ object ConfigSnapshot:
         case None => false
   }
 
-  /** List all snapshots, newest first. */
+  /**
+   * List all snapshots, newest first.
+   *
+   * cfgwrite ⑤（2026-12-01）：写残迹 tmp **不是**快照——快照失败的 tmp 名形
+   * `stand.json.<ts>.tmp.<uuid>` 与真快照同前缀（`stand.json.`），修前被
+   * [[prune]] 当快照计入 MaxSnapshots=5 配额：负控环境里 5 枚滞留 tmp 就能把
+   * 真实恢复快照挤出配额（rev2 报告 ③-1，隔离 home 实测）；[[restoreLatest]]
+   * 也不得选中 tmp。清理残迹本身是另一条腿（[[cleanupStaleTmps]]），prune
+   * 只负责「配额只数真快照」。
+   */
   def snapshots(): Seq[Path] =
     if !os.exists(backupDir) then Seq.empty
     else
       os.list(backupDir)
         .filter(p => snapshotPrefixes.exists(p.last.startsWith))
+        .filterNot(p => nebflow.core.AtomicJson.isTmpResidue(p.last))
         .sortBy(_.last)
         .reverse
+
+  /**
+   * 滞留写残迹清理入口（cfgwrite ⑤）：数据根层 + backups/ 一起清。启动腿
+   * （GatewayMain boot，Try+warn）与保存成功腿（ConfigService.updateConfig
+   * Right，best-effort）共用；清理语义单源 =
+   * [[nebflow.core.AtomicJson.cleanupStaleTmp]]（本函数只定「清哪些目录」）。
+   * 返回清除件数。
+   */
+  def cleanupStaleTmps(): Int =
+    val root = PathUtil.dataRoot
+    nebflow.core.AtomicJson.cleanupStaleTmp(root) +
+      nebflow.core.AtomicJson.cleanupStaleTmp(backupDir)
 
   /** Keep only the latest MaxSnapshots. */
   private def prune(): Unit =

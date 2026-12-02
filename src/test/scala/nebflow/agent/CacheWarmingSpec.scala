@@ -1,7 +1,7 @@
 package nebflow.agent
 
 import munit.FunSuite
-import nebflow.agent.CacheWarming.*
+import nebflow.llm.CacheWarming.*
 
 /**
  * 保温安全与经济性契约（cache-warmup 批 2026-11-06，作者补充令 §四）。
@@ -36,7 +36,10 @@ class CacheWarmingSpec extends FunSuite:
 
   /**
    * 已知价格域：in=$3/M，read=$0.1/M，write=$1/M，out=$15/M，TTL=300s。
-   * tokens=200K ⇒ 冷读可避免 = 0.2×(3−0.1) = $0.58；保温全成本 = 0.2×1 + 64/1M×15 ≈ $0.20096。
+   * tokens=200K ⇒ 冷读可避免 = 0.2×(3−0.1) = $0.58；保温单次全成本按**修正口径**
+   * （设计 §2.1.3：未过期窗口内续租命中的是已有缓存，前缀按读价计费，只有探针
+   * 追加与输出按未命中输入/输出价）= 0.2×0.1 + 15/1M×3 + 64/1M×15 ≈ $0.021005。
+   * 旧口径把所有 tokens 按 write 计费得 $0.20096（Anthropic 高估 12.5×）。
    */
   private val knownPositive = Economics(
     inputPerMTok = Some(BigDecimal("3")),
@@ -100,7 +103,7 @@ class CacheWarmingSpec extends FunSuite:
     d match
       case WarmShadow(reason, cost, saving) =>
         assertEquals(reason, "send-capability-absent-shadow-only")
-        assert(cost == BigDecimal("0.20096"), s"expected $$0.20096, got $cost")
+        assert(cost == BigDecimal("0.021005"), s"expected $$0.021005 (read-priced renewal), got $cost")
         assert(saving == BigDecimal("0.58"), s"expected $$0.58 avoidable, got $saving")
       case other => fail(s"expected WarmShadow, got $other")
 
@@ -135,18 +138,27 @@ class CacheWarmingSpec extends FunSuite:
     val econ = knownPositive.copy(budgetUsd = Some(BigDecimal("0.5")))
     assertEquals(evaluate(cand(), econ, ledger, nowMs = 2_000L), NoWarm("budget-exhausted"))
 
-  test("⑩ cumulative warming costlier than one cold read → reject"):
-    val ledger = new Ledger()
-    val econ = knownPositive.copy(maxWarmsPerSession = 8)
-    // 两次正判据后的第 3 次：cost×(2+1) = 0.60288 ≥ 0.58 ⇒ 拒绝
-    ledger.recordWarm("warm-spec-session", atMs = 1_000L, costUsd = BigDecimal("0.20096"))
-    assertEquals(
-      evaluate(cand(), econ, ledger, nowMs = 2_000L).getClass.getSimpleName,
-      "WarmShadow",
-      "2nd warm still cumulative-cheap: 0.40192 < 0.58"
+  // 累计口径只保留 k_max 一个判据（设计 §2.3.4 与旧 `cumulative-warming-costlier-
+  // than-cold` 是同一判据的两次实现，本批合并；重复实现已被删除）。
+  test("⑩ k_max is the single cumulative boundary (duplicate cumulative criterion removed)"):
+    val lim = limits(cand().contextTokens, knownPositive, 0.9).getOrElse(fail("limits must exist"))
+    // k_max = floor(0.9×0.58 / (0.021005×1.5)) = 16
+    assertEquals(lim.kMax, 16)
+    // 不变量：k_max 次续租的总成本（含安全余量）不超过期望可避免损失
+    assert(
+      lim.pingCostUsd * BigDecimal(lim.kMax) * BigDecimal("1.5") <= BigDecimal("0.9") * lim.coldExtraUsd,
+      s"k_max violates the cumulative invariant: ${lim.pingCostUsd}×${lim.kMax}×1.5 > 0.9×${lim.coldExtraUsd}"
     )
-    ledger.recordWarm("warm-spec-session", atMs = 2_000L, costUsd = BigDecimal("0.20096"))
-    assertEquals(evaluate(cand(), econ, ledger, nowMs = 3_000L), NoWarm("cumulative-warming-costlier-than-cold"))
+    val econ = knownPositive.copy(maxWarmsPerSession = 64)
+    val ledger = new Ledger()
+    (1 to 15).foreach(i => ledger.recordWarm("warm-spec-session", atMs = 1_000L * i, costUsd = lim.pingCostUsd))
+    assertEquals(
+      evaluate(cand(), econ, ledger, nowMs = 20_000L).getClass.getSimpleName,
+      "WarmShadow",
+      "15 renewals are still inside k_max"
+    )
+    ledger.recordWarm("warm-spec-session", atMs = 16_000L, costUsd = lim.pingCostUsd)
+    assertEquals(evaluate(cand(), econ, ledger, nowMs = 20_000L), NoWarm("k-max-reached"))
 
   // ── C-WARM-3：结构性 shadow ──────────────────────────────────────────
 

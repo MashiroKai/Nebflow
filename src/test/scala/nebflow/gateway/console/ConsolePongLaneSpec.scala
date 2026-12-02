@@ -1,13 +1,12 @@
 package nebflow.gateway.console
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.effect.std.Queue
 import cats.syntax.all.*
 import fs2.Stream
 import io.circe.Json
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 import org.http4s.websocket.WebSocketFrame
 
 import scala.concurrent.duration.*

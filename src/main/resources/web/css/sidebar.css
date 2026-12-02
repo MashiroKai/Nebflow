@@ -60,6 +60,9 @@
   color: var(--ds-text-muted);
   text-transform: uppercase;
   letter-spacing: var(--ds-ls-label);
+  /* 无截断族语义（mobile-no-truncate 批 2026-11-30）：面板题过长换行增高，
+     不裁切不省略（铁律 9·②；收藏侧栏头 = 本类消费面之一）。 */
+  overflow-wrap: anywhere;
 }
 
 /* ---------- Agent Group Headers ----------

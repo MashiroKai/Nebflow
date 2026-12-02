@@ -45,6 +45,7 @@ class LocalLogoutRoutesSpec extends CatsEffectSuite:
   private val SubA = "logto|user-A"
   private val SubB = "logto|user-B"
   private val WebsiteOrigin = "https://mystand.space"
+
   /** 官网**开发**服务的来源（不在网关白名单里；用常量避开「固定端口」文本闸）。 */
   private val DevSitePort = 3100
   private val DevSiteOrigin = s"http://localhost:$DevSitePort"
@@ -126,8 +127,7 @@ class LocalLogoutRoutesSpec extends CatsEffectSuite:
     IO.pure(raw match
       case "proof-a" => Some(SubA)
       case "proof-b" => Some(SubB)
-      case _ => None
-    )
+      case _ => None)
 
   /** 假 id_token（只读 claim 解码面：`LogtoAuthCode.decodeIdTokenClaims` 解 payload）。 */
   private def idToken(sub: String): String =
@@ -369,8 +369,7 @@ class LocalLogoutRoutesSpec extends CatsEffectSuite:
       mkStack(verifyProof)(dispatcher).flatMap { st =>
         for
           resp <- serve(st.routes, preflight(st.ctx))
-          header = (name: String) =>
-            resp.headers.headers.find(_.name.toString.equalsIgnoreCase(name)).map(_.value)
+          header = (name: String) => resp.headers.headers.find(_.name.toString.equalsIgnoreCase(name)).map(_.value)
         yield
           assertEquals(resp.status, Status.NoContent)
           assertEquals(header("Access-Control-Allow-Origin"), Some(WebsiteOrigin))

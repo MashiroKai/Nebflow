@@ -98,6 +98,10 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
     new java.util.concurrent.atomic.AtomicReference[Map[String, (Long, Json)]](Map.empty)
   private val building = new java.util.concurrent.atomic.AtomicBoolean(false)
 
+  /** 远程扫描退避账本（条目 4）：key = `设备|工作区路径`，账目语义见 [[WikiService.ScanGateEntry]]。 */
+  private val scanGates =
+    new java.util.concurrent.ConcurrentHashMap[String, WikiService.ScanGateEntry]()
+
   // ── Public surface ───────────────────────────────────────────────
 
   /**
@@ -688,48 +692,90 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
           )
         )
       case Some(executor) =>
-        val scan = for
-          peers <- peers
-          peer <- IO.fromOption(RemoteExecutor.resolvePeer(device, peers).toOption)(
-            new Exception(s"peer '$device' not found — device offline or unpaired")
-          )
-          listed <- executor.transferListScoped(peer, vaultPath)
-          entries <- listed match
-            case Right(json) => IO.pure(json.hcursor.downField("entries").as[List[Json]].getOrElse(Nil))
-            case Left(err) => IO.raiseError[List[Json]](new Exception(err))
-          // Attachments folder listing is best-effort (a vault may not have one).
-          attachmentEntries <- executor
-            .transferListScoped(peer, joinRemote(vaultPath, WikiIndex.AttachmentsDirName))
-            .map(_.map(_.hcursor.downField("entries").as[List[Json]].getOrElse(Nil)).getOrElse(Nil))
-            .handleErrorWith(_ => IO.pure(Nil))
-          docNames = fileNames(entries, WikiIndex.DocExtensions).take(MaxRemoteFiles)
-          // Attachment rel paths ride the namespace without fetching content.
-          attachments = fileNames(attachmentEntries, WikiIndex.AttachmentExtensions)
-            .take(MaxRemoteAttachments)
-            .map(name => s"${WikiIndex.AttachmentsDirName}/$name")
-          docs <- docNames.traverse { name =>
-            executor.transferGetScoped(peer, joinRemote(vaultPath, name)).flatMap {
-              case Right(bytes) => IO.pure(name -> new String(bytes, java.nio.charset.StandardCharsets.UTF_8))
-              case Left(err) => IO.raiseError[(String, String)](new Exception(s"$name: $err"))
-            }
-          }
-        yield WikiIndex.buildVaultScan(pd.name, device, docs.toList, attachments.toList)
-        scan
-          .map(s => ProjectScan(pd.name, device, wsPath, vaultPath, s, None, stubProject = false))
-          .handleErrorWith(e =>
-            IO(logger.warnSync(s"wiki: remote vault scan for '${pd.name}' on '$device' failed: ${msgOf(e)}")) *>
-              IO.pure(
-                ProjectScan(
-                  pd.name,
-                  device,
-                  wsPath,
-                  vaultPath,
-                  emptyStubScan(pd.name, device),
-                  Some(msgOf(e)),
-                  stubProject = true
+        val gateKey = s"$device|$wsPath"
+        // ── 在线门控＋退避（条目 4）：判定在本扫描层入口；transfer 层语义零触碰。
+        // 新鲜度判据与 /neblink/status badge 同源（PeerInfo.lastSeen + syncIntervalSec）。
+        val freshWindowSec: IO[Long] = neblinkService.fold(IO.pure(45L))(_.syncIntervalSec.map(_.toLong))
+        val gate: IO[(WikiService.GateDecision, Boolean)] =
+          for
+            roster <- peers
+            now <- IO(System.currentTimeMillis())
+            winSec <- freshWindowSec
+            fresh = RemoteExecutor
+              .resolvePeer(device, roster)
+              .toOption
+              .exists(p => p.lastSeen > 0 && now - p.lastSeen < winSec * 1000L)
+            decision = WikiService.gateDecide(Option(scanGates.get(gateKey)), fresh, now)
+          yield (decision, fresh)
+        gate.flatMap { (decision, fresh) =>
+          decision match
+            case WikiService.QuietSkip(reason) =>
+              // 静音开关：不拨号、日志只 DEBUG；stub 照出（error 字段保留原因，图面可见）。
+              IO(logger.debugSync(s"wiki: remote scan for '${pd.name}' on '$device' skipped: $reason")) *>
+                IO.pure(
+                  ProjectScan(
+                    pd.name,
+                    device,
+                    wsPath,
+                    vaultPath,
+                    emptyStubScan(pd.name, device),
+                    Some(s"skipped: $reason"),
+                    stubProject = true
+                  )
                 )
-              )
-          )
+            case WikiService.Attempt(reset) =>
+              if reset then scanGates.remove(gateKey) // 重新上线即恢复：计数清零
+              val scan = for
+                peers <- peers
+                peer <- IO.fromOption(RemoteExecutor.resolvePeer(device, peers).toOption)(
+                  new Exception(s"peer '$device' not found — device offline or unpaired")
+                )
+                listed <- executor.transferListScoped(peer, vaultPath)
+                entries <- listed match
+                  case Right(json) => IO.pure(json.hcursor.downField("entries").as[List[Json]].getOrElse(Nil))
+                  case Left(err) => IO.raiseError[List[Json]](new Exception(err))
+                // Attachments folder listing is best-effort (a vault may not have one).
+                attachmentEntries <- executor
+                  .transferListScoped(peer, joinRemote(vaultPath, WikiIndex.AttachmentsDirName))
+                  .map(_.map(_.hcursor.downField("entries").as[List[Json]].getOrElse(Nil)).getOrElse(Nil))
+                  .handleErrorWith(_ => IO.pure(Nil))
+                docNames = fileNames(entries, WikiIndex.DocExtensions).take(MaxRemoteFiles)
+                // Attachment rel paths ride the namespace without fetching content.
+                attachments = fileNames(attachmentEntries, WikiIndex.AttachmentExtensions)
+                  .take(MaxRemoteAttachments)
+                  .map(name => s"${WikiIndex.AttachmentsDirName}/$name")
+                docs <- docNames.traverse { name =>
+                  executor.transferGetScoped(peer, joinRemote(vaultPath, name)).flatMap {
+                    case Right(bytes) => IO.pure(name -> new String(bytes, java.nio.charset.StandardCharsets.UTF_8))
+                    case Left(err) => IO.raiseError[(String, String)](new Exception(s"$name: $err"))
+                  }
+                }
+              yield WikiIndex.buildVaultScan(pd.name, device, docs.toList, attachments.toList)
+              scan
+                .map { s =>
+                  scanGates.remove(gateKey) // 成功 ⇒ 清退避（下次照常拨）
+                  ProjectScan(pd.name, device, wsPath, vaultPath, s, None, stubProject = false)
+                }
+                .handleErrorWith(e =>
+                  IO {
+                    val now = System.currentTimeMillis()
+                    val n = Option(scanGates.get(gateKey)).map(_.consecutive).getOrElse(0) + 1
+                    scanGates.put(gateKey, WikiService.ScanGateEntry(now + WikiService.backoffWindowMs(n), n, fresh))
+                  } *>
+                    IO(logger.warnSync(s"wiki: remote vault scan for '${pd.name}' on '$device' failed: ${msgOf(e)}")) *>
+                    IO.pure(
+                      ProjectScan(
+                        pd.name,
+                        device,
+                        wsPath,
+                        vaultPath,
+                        emptyStubScan(pd.name, device),
+                        Some(msgOf(e)),
+                        stubProject = true
+                      )
+                    )
+                )
+        }
 
     end match
 
@@ -1044,7 +1090,13 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
                 val tags = fm
                   .flatMap(_.get("tags"))
                   .map { raw =>
-                    raw.stripPrefix("[").stripSuffix("]").split(',').toVector.map(_.trim.stripPrefix("\"").stripSuffix("\"")).filter(_.nonEmpty)
+                    raw
+                      .stripPrefix("[")
+                      .stripSuffix("]")
+                      .split(',')
+                      .toVector
+                      .map(_.trim.stripPrefix("\"").stripSuffix("\""))
+                      .filter(_.nonEmpty)
                   }
                   .getOrElse(Vector.empty)
                 Right(
@@ -1320,6 +1372,48 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
 end WikiService
 
 object WikiService:
+
+  // ── 远程扫描门控（第 2 阶段条目 4，作者裁定 2026-12-01）──
+  // 病灶：wiki 面板 ~40s 一拍拉图，每拍都对离线设备付一次拨号并落一条
+  // `wiki: remote vault scan … failed`（11-30 晚→12-01 早共 123 条）。
+  // 修复判定在哪一层：**WikiService 的远程扫描层入口**（scanRemoteRootProject），
+  // 判据 = 名册在线新鲜度（PeerInfo.lastSeen + syncIntervalSec，与 /neblink/status
+  // badge 同源）＋ 每（设备,工作区）的指数退避窗；transfer/RemoteExecutor 层语义零触碰。
+
+  /** 退避基窗（第 1 次失败后）——与 P2pProbePolicy 同曲线同封顶。 */
+  val RemoteScanBackoffBaseMs: Long = 60_000L
+
+  /** 退避封顶（15min ⇒ 离线设备每小时最多 4 次有界试探）。 */
+  val RemoteScanBackoffMaxMs: Long = 15L * 60 * 1000
+
+  /** 连续失败 n 次后的退避窗（纯函数，spec 直测）。 */
+  def backoffWindowMs(consecutive: Int): Long =
+    if consecutive <= 0 then 0L
+    else
+      val shift = math.min(consecutive - 1, 16)
+      math.min(RemoteScanBackoffBaseMs * (1L << shift), RemoteScanBackoffMaxMs)
+
+  /** 每（设备,工作区）一条退避账目：`wasFresh`=失败那一刻设备的在线新鲜度（恢复判定用）。 */
+  final case class ScanGateEntry(untilMs: Long, consecutive: Int, wasFresh: Boolean)
+
+  sealed trait GateDecision extends Product with Serializable
+  /** 静默跳过：不拨号、日志只落 DEBUG；stub 照出（图面可见，永不静默）。 */
+  final case class QuietSkip(reason: String) extends GateDecision
+  /** 放行拨号；`resetCounter=true` = 设备败于离线后转在线 ⇒ 计数清零（重新上线即恢复）。 */
+  final case class Attempt(resetCounter: Boolean) extends GateDecision
+
+  /** 门控决策（纯函数，spec 直测）。 */
+  def gateDecide(entry: Option[ScanGateEntry], peerFresh: Boolean, nowMs: Long): GateDecision = entry match
+    case None => Attempt(resetCounter = false)
+    case Some(e) =>
+      val recovered = peerFresh && !e.wasFresh
+      if recovered then Attempt(resetCounter = true)
+      else if nowMs < e.untilMs then
+        QuietSkip(
+          s"${if peerFresh then "" else "device offline, "}backoff ${math.max(0L, e.untilMs - nowMs) / 1000}s left"
+        )
+      else Attempt(resetCounter = false)
+
   /**
    * Process-wide instance (the TTL cache and the builder flag must be shared
    * by every request). First caller wins — the Neblink service port is stable

@@ -1,12 +1,10 @@
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-
 import io.circe.Json
 import io.circe.syntax.*
 import munit.FunSuite
-import nebflow.actor.ActorRef
-import nebflow.actor.{AgentCommand, AgentKind, AgentRecord}
+import nebflow.actor.{ActorRef, AgentCommand, AgentKind, AgentRecord}
+import nebflow.gateway.*
 import nebflow.shared.SessionMeta
 
 /**
@@ -302,6 +300,74 @@ class ActiveAgentsEntrySpec extends FunSuite:
     assertEquals(json.hcursor.get[String]("delegateName"), Right("液体玻璃批"))
     // 既有键零回归：agentName 链不受影响。
     assertEquals(json.hcursor.get[String]("agentName"), Right("delegate-n31-x"))
+  }
+
+  // ── BU 按需围观入口批 · 支1（2026-12-02）：快照行 browserWatch 三态块 ─────────
+
+  test("browserWatch: default None block frames all-false (legacy callers, frontend renders no button)") {
+    val json = WebSocketRoutes.activeAgentEntryJson(rec("sid-bw0", AgentKind.Delegate), None)
+    val cur = json.hcursor.downField("browserWatch")
+    assertEquals(cur.get[Boolean]("available"), Right(false))
+    assertEquals(cur.get[Boolean]("session"), Right(false))
+    assertEquals(cur.get[Boolean]("takingOver"), Right(false))
+  }
+
+  test("browserWatch: mounted + live session + takeover lease frames the full tri-state") {
+    val watch = WebSocketRoutes.BrowserWatchRow.of(mounted = true, sessions = List((true, true)))
+    val json = WebSocketRoutes.activeAgentEntryJson(rec("sid-bw1", AgentKind.Delegate), None, browserWatch = watch)
+    val cur = json.hcursor.downField("browserWatch")
+    assertEquals(cur.get[Boolean]("available"), Right(true))
+    assertEquals(cur.get[Boolean]("session"), Right(true))
+    assertEquals(cur.get[Boolean]("takingOver"), Right(true))
+  }
+
+  test("browserWatch aggregation: three flags are independent (no cross-derivation)") {
+    // 挂载但会话已关：available=true、session=false（禁用态钮的口径）。
+    assertEquals(WebSocketRoutes.BrowserWatchRow.of(true, Nil), WebSocketRoutes.BrowserWatchRow(true, false, false))
+    // 有在线会话但无接管：session=true、takingOver=false。
+    assertEquals(
+      WebSocketRoutes.BrowserWatchRow.of(true, List((true, false))),
+      WebSocketRoutes.BrowserWatchRow(true, true, false)
+    )
+    // 未挂载行即便名下有会话也 available=false（引擎不诚实投影的字段前端不渲染钮）。
+    assertEquals(
+      WebSocketRoutes.BrowserWatchRow.of(false, List((true, true))),
+      WebSocketRoutes.BrowserWatchRow(false, true, true)
+    )
+    // 接管中读数只在在线会话上成立（死记录上的陈旧租约不计）。
+    assertEquals(
+      WebSocketRoutes.BrowserWatchRow.of(true, List((false, true))),
+      WebSocketRoutes.BrowserWatchRow(true, false, false)
+    )
+    // 多会话：任一在线即 session=true；接管位只在「在线 ∧ 租约」的会话上成立。
+    assertEquals(
+      WebSocketRoutes.BrowserWatchRow.of(true, List((false, true), (true, false))),
+      WebSocketRoutes.BrowserWatchRow(true, true, false)
+    )
+  }
+
+  // ── BU 按需围观入口批 · 支3（2026-12-02）：pendingRequest 投影（接入接管桥读数）──
+
+  test("browserWatch: pendingRequest absent by default (legacy callers, JSON null = falsy bridge)") {
+    val json = WebSocketRoutes.activeAgentEntryJson(rec("sid-bw2", AgentKind.Delegate), None, browserWatch =
+      WebSocketRoutes.BrowserWatchRow.of(mounted = true, sessions = List((true, false))))
+    val cur = json.hcursor.downField("browserWatch")
+    assertEquals(cur.get[Option[String]]("pendingRequest"), Right(None))
+  }
+
+  test("browserWatch: in-flight correlation id frames through the row (bridge presence reading)") {
+    val watch = WebSocketRoutes.BrowserWatchRow.of(
+      mounted = true,
+      sessions = List((true, false)),
+      pendingRequest = Some("req-watch-1")
+    )
+    val json = WebSocketRoutes.activeAgentEntryJson(rec("sid-bw3", AgentKind.Delegate), None, browserWatch = watch)
+    assertEquals(
+      json.hcursor.downField("browserWatch").get[String]("pendingRequest"),
+      Right("req-watch-1")
+    )
+    // 聚合位与桥读数相互独立：pendingRequest 不改变三态判据。
+    assertEquals(watch, WebSocketRoutes.BrowserWatchRow(true, true, false, Some("req-watch-1")))
   }
 
 end ActiveAgentsEntrySpec

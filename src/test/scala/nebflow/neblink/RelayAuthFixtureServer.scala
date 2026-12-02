@@ -1,18 +1,17 @@
 package nebflow.neblink
 
+import io.circe.parser.parse
 import nebflow.neblink.core.*
 import nebflow.neblink.identity.*
 import nebflow.neblink.logto.*
-
-import io.circe.parser.parse
 
 import java.io.{BufferedInputStream, ByteArrayOutputStream, InputStream, OutputStream}
 import java.net.{InetAddress, ServerSocket, Socket, SocketException}
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Base64
-import java.util.concurrent.{ConcurrentHashMap, ConcurrentLinkedQueue, CopyOnWriteArrayList}
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.{ConcurrentHashMap, ConcurrentLinkedQueue, CopyOnWriteArrayList}
 
 /**
  * Local wire-accurate fixture for the NebLink Server's device + relay-ws
@@ -81,6 +80,26 @@ final class RelayAuthFixtureServer extends AutoCloseable:
   @volatile var failLogins: Boolean = false
 
   /**
+   * 压缩降流量方案 B 批（2026-12-01）测试旋钮：true ⇒ 101 升级应答把客户端 offer
+   * 里的 `neblink.portal.v2` 子协议**原样回显**（真服务端 routes.rs 的
+   * negotiate_portal_caps echo 面；只 echo 客户端确实 offer 的 token，从不发明——
+   * 与 axum `protocols()` 的「select+echo 一个」语义同形）。默认 false ⇒ 既有
+   * spec 的升级应答字节面**逐字不变**（无 Sec-WebSocket-Protocol 头）。
+   */
+  @volatile var echoPortalV2: Boolean = false
+
+  /**
+   * 压缩降流量方案 B 批：每次完成的 101 升级所收到的 `Sec-WebSocket-Protocol`
+   * **offer 原文**（无头 = 空串；顺序 = 升级顺序）。毒丸回退断言面 = 「第 1 次
+   * offer 含 v2 token、毒丸后的第 2 次 offer 为空」。
+   */
+  val offeredSubprotocols = new ConcurrentLinkedQueue[String]()
+
+  /** 毒丸回退判据读数：历次升级里 offer 了 v2 token 的次数。 */
+  def offeredV2Count: Int =
+    offeredSubprotocols.stream().filter(_.toLowerCase(java.util.Locale.ROOT).contains("neblink.portal.v2")).count().toInt
+
+  /**
    * 波3（①opt-A1 通道自愈）健康路径开关：true ⇒ 解析客户端 WS 文本帧并对
    * `{"type":"ping"}` 回 `{"type":"pong"}`（= 真服务端 relay.rs 的
    * `ClientToServer::Ping` 分支）。**默认 false**：升级完成后只吞帧不回话，
@@ -92,6 +111,18 @@ final class RelayAuthFixtureServer extends AutoCloseable:
 
   /** How many client ping frames were answered with a pong (health knob readout). */
   val pongsSent = new AtomicInteger(0)
+
+  /**
+   * 假连接注塞旋钮（neblink-client-tuning，2026-12-01）：true ⇒ 升级完成后**不启动
+   * 排空循环**——服务端从此完全不读（客户端上行洪峰把内核缓冲与 JDK 单发位永久
+   * 占住），也从不写任何帧（客户端装连后零入向帧）。这是 2026-12-01 断联窗口假
+   * 连接的本地形态：TLS/101 全过、上行写进内核后永不清 ⇒ 心跳 ping 全部
+   * "Send pending" 跳拍并回滚 `lastPingSentAt` ⇒ 修前「确有 ping 问出去」前提永不
+   * 成立 ⇒ 9s 僵尸判据饿死（滞留远超观察窗；真实事故 68–93s，RCA §1.1）。
+   * 与 `pongReplies=false`（读但不回 = ping 出得去 ⇒ 既有判据 9s 生效）互补：
+   * 本旋钮专测「出向堵死 + 零入向」的饿死面。
+   */
+  @volatile var freezeAfterUpgrade: Boolean = false
 
   /**
    * **线级回执读数**（回执诚实性批 F3/F5，2026-09-18）：把客户端→服务端的**文本
@@ -600,15 +631,28 @@ final class RelayAuthFixtureServer extends AutoCloseable:
    */
   private def completeUpgrade(req: Request, sock: Socket, out: OutputStream): Unit =
     relayAttempts.add((101, true))
+    // 压缩降流量方案 B 批：记录 offer 原文（毒丸回退断言面）＋按旋钮 echo v2 token。
+    val offeredProto = req.headers.getOrElse("sec-websocket-protocol", "")
+    offeredSubprotocols.add(offeredProto)
     val nonce = req.headers.getOrElse("sec-websocket-key", "")
     val accept = Base64.getEncoder.encodeToString(
       MessageDigest
         .getInstance("SHA-1")
         .digest((nonce + WsGuid).getBytes(StandardCharsets.ISO_8859_1))
     )
+    val echoedProto =
+      if echoPortalV2 then
+        offeredProto
+          .split(",")
+          .map(_.trim)
+          .filter(_.nonEmpty)
+          .find(_.equalsIgnoreCase(nebflow.neblink.portal.PortalWireCodec.PortalV2Subprotocol))
+          .map(t => s"Sec-WebSocket-Protocol: $t\r\n")
+          .getOrElse("")
+      else ""
     val resp =
       "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
-        s"Sec-WebSocket-Accept: $accept\r\n\r\n"
+        s"Sec-WebSocket-Accept: $accept\r\n$echoedProto\r\n"
     out.write(resp.getBytes(StandardCharsets.ISO_8859_1))
     out.flush()
     openRelaySockets.add(sock)
@@ -621,35 +665,38 @@ final class RelayAuthFixtureServer extends AutoCloseable:
       // Drain frames (ping/pong/close) so the client's writes never block. The
       // tunnel's own heartbeat would otherwise stall against a full socket buffer.
       // pongReplies=true 时顺带应答 ping（健康路径开关，见字段注释）。
-    spawn {
-      try
-        val is = sock.getInputStream
-        if pongReplies || recordClientFrames then
-          var frame = readFrame(is)
-          while frame.isDefined do
-            val (op, payload) = frame.get
-            if op == 0x1 then
-              val text = new String(payload, StandardCharsets.UTF_8)
-              if recordClientFrames then clientTextFrames.add(text)
-              if pongReplies && text.contains("\"ping\"") then
-                pongsSent.incrementAndGet()
-                writeTextFrame(sock.getOutputStream, """{"type":"pong"}""")
-            frame = readFrame(is)
-        else
-          val buf = new Array[Byte](4096)
-          var n = is.read(buf)
-          while n >= 0 do n = is.read(buf)
-        end if
-      catch case _: Throwable => ()
-      finally
-        openRelaySockets.remove(sock)
-        closeQuietly(sock)
-    }
+      // freezeAfterUpgrade=true ⇒ 完全不排空（假连接注塞，见字段注释）：socket 保持
+      // 在册（fixture close 时统一关），测试窗口内既不读也不写。
+    if !freezeAfterUpgrade then
+      spawn {
+        try
+          val is = sock.getInputStream
+          if pongReplies || recordClientFrames then
+            var frame = readFrame(is)
+            while frame.isDefined do
+              val (op, payload) = frame.get
+              if op == 0x1 then
+                val text = new String(payload, StandardCharsets.UTF_8)
+                if recordClientFrames then clientTextFrames.add(text)
+                if pongReplies && text.contains("\"ping\"") then
+                  pongsSent.incrementAndGet()
+                  writeTextFrame(sock.getOutputStream, """{"type":"pong"}""")
+              frame = readFrame(is)
+          else
+            val buf = new Array[Byte](4096)
+            var n = is.read(buf)
+            while n >= 0 do n = is.read(buf)
+          end if
+        catch case _: Throwable => ()
+        finally
+          openRelaySockets.remove(sock)
+          closeQuietly(sock)
+      }
 
   end completeUpgrade
 
   /** Read one client→server RFC 6455 frame (masked). None = stream end. */
-  private def readFrame(in: InputStream): Option[(Int, Array[Byte])] =
+  private def readFrame(in: InputStream): Option[(Int, Array[Byte])] = scala.util.boundary:
     val h = in.readNBytes(2)
     if h.length < 2 then None
     else
@@ -658,11 +705,11 @@ final class RelayAuthFixtureServer extends AutoCloseable:
       var len = (h(1) & 0x7f).toLong
       if len == 126L then
         val e = in.readNBytes(2)
-        if e.length < 2 then return None
+        if e.length < 2 then scala.util.boundary.break(None)
         len = ((e(0) & 0xff) << 8 | (e(1) & 0xff)).toLong
       else if len == 127L then
         val e = in.readNBytes(8)
-        if e.length < 8 then return None
+        if e.length < 8 then scala.util.boundary.break(None)
         len = (0 until 8).foldLeft(0L)((acc, i) => (acc << 8) | (e(i) & 0xff).toLong)
       val mask = if masked then in.readNBytes(4) else Array.emptyByteArray
       val payloadBytes = if len > 0 then in.readNBytes(len.toInt) else Array.emptyByteArray

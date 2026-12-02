@@ -3,7 +3,6 @@ package nebflow.gateway
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
-
 import nebflow.bridge.OwnerAnchor
 import nebflow.core.root.RootLayer
 

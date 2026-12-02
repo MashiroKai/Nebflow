@@ -1,14 +1,13 @@
 package nebflow.core.delegate
 
-import cats.effect.{IO, Ref}
 import cats.effect.std.Dispatcher
+import cats.effect.{IO, Ref}
 import munit.CatsEffectSuite
 import nebflow.agent.SharedResources
-import nebflow.core.FileChangeTracker
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
-import nebflow.core.{RateLimiter, SessionStore}
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.*
 
@@ -145,6 +144,38 @@ class DelegateFreezeSpec extends CatsEffectSuite:
     assertEquals(
       DelegateFreeze.classify("Unknown", "ToolPipelineError: broken pipe"),
       DelegateFreeze.Reason.ToolFailure
+    )
+  }
+
+  // provider-unknown-live-regression 批（2026-11-29 作者令「内部工具循环与传输中断按
+  // 可证类别区分」）：failed-event 腿实况（live 取证）里 LoopGuard 判词正文被
+  // `LlmFailed` 错误类型携带——判据必须读正文，不能只看 errorType；否则内部工具循环
+  // 冻结落 llm-failure（provider 故障族）⇒ provider 失败卡宣称「服务商不可用」。
+  test(
+    "classify: an internal tool-loop verdict (LoopGuard text) is engine-fault, never llm-failure — the provider card must not claim an outage for it"
+  ) {
+    // LoopGuard callRepeatHit Terminate 判词（live 2026-11-29 两条 Bash loop 冻结的实况正文）。
+    assertEquals(
+      DelegateFreeze.classify(
+        "LlmFailed",
+        "loop-detected: tool 'Bash' has now been called 10 times in a row with identical arguments — " +
+          "turn terminated to avoid spinning. Change the approach; for long-running work use run_in_background instead of repeating the same call."
+      ),
+      DelegateFreeze.Reason.EngineFault
+    )
+    // LoopGuard crossTurn/R-call Freeze 判词。
+    assertEquals(
+      DelegateFreeze.classify(
+        "LlmFailed",
+        "loop-detected: identical call (tool 'Bash') failed in 10 separate turns (fp=a1b2c3d4e5f6) with " +
+          "no success — session frozen pending human/Manager decision"
+      ),
+      DelegateFreeze.Reason.EngineFault
+    )
+    // 真 provider 故障不受影响（传输证据仍归模型层可恢复族）。
+    assertEquals(
+      DelegateFreeze.classify("LlmFailed", "LLM stream inactive for 120s"),
+      DelegateFreeze.Reason.LlmFailure
     )
   }
 

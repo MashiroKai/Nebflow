@@ -1,15 +1,12 @@
 package nebflow.core.tools
 
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import fs2.Stream
 import io.circe.{Json, JsonObject}
 import munit.FunSuite
-import nebflow.actor.{ActorRef, ActorSystem, Behavior, Behaviors}
-import nebflow.actor.AgentDef
+import nebflow.actor.{ActorRef, ActorSystem, AgentDef, Behavior, Behaviors}
 import nebflow.agent.{AgentLibrary, SharedResources, SubAgentTaskStore}
-import nebflow.core.FileChangeTracker
-import nebflow.shared.PathUtil
 import nebflow.core.project.{
   FlowMapStore,
   NodeEngine,
@@ -20,12 +17,12 @@ import nebflow.core.project.{
   TaskLedgerStore
 }
 import nebflow.core.task.FileTaskStore
-import nebflow.core.{RateLimiter, SessionStore}
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.ModelCandidate
-import nebflow.shared.ThinkingConfig
-import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, StreamChunk}
+import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
 
 import java.nio.file.Files
+
 import scala.concurrent.duration.*
 
 /**

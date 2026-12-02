@@ -1,10 +1,10 @@
 package nebflow.core.mail
 
 import cats.effect.IO
-import munit.CatsEffectSuite
 import io.circe.syntax.*
-import nebflow.shared.{Message, MessageRole, PathUtil}
+import munit.CatsEffectSuite
 import nebflow.shared.given
+import nebflow.shared.{Message, MessageRole, PathUtil}
 
 class CompletionDebtStoreSpec extends CatsEffectSuite:
   private val originalRoot = PathUtil.dataRoot

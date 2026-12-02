@@ -31,6 +31,7 @@
 import { h } from './dom.js';
 import { startWorklineDots, thinkingWorklineItem, startWorklineItem, worklineToolDetail, doneWorklineItem, failWorklineItem, removeWorkline } from './workline.js';
 import { askBubbleClass, chatComposerClass } from './chatUi.js';
+import { bindComposerPaste, bindComposerDrop } from './input/pasteDrop.js';
 import { createIconsIn } from './utils.js';
 import './mdRender.js';
 // 图片附件（ask 附图批）：压缩管线 = 主会话同款（input/attachments.js 单点导出），
@@ -180,10 +181,17 @@ const ASK_MEDIA_MAX_BYTES = 10 * 1024 * 1024;
  * 每件 = {name, url(本地 objectURL 供气泡即时显示), payload(Promise，压缩后的 WS 载荷)}。
  * take() 把待发件一次性交出（压缩未完成的等它完成；失败件静默出册并 toast）。
  * @param {(zh:string,en:string)=>string} tt
+ * @param {() => string} [getDraftKey]
  */
-function createMediaTray(tt) {
-  /** @type {{name:string, url:string, payload:Promise<any>}[]} */
-  let items = [];
+function createMediaTray(tt, getDraftKey) {
+  /** @type {Map<string, {name:string, url:string, payload:Promise<any>, cancelled:boolean}[]>} */
+  const drafts = new Map();
+  const keyOf = (k) => k || (getDraftKey ? getDraftKey() : '') || '__default__';
+  const itemsOf = (k) => {
+    const dk = keyOf(k);
+    if (!drafts.has(dk)) drafts.set(dk, []);
+    return /** @type {{name:string, url:string, payload:Promise<any>, cancelled:boolean}[]} */ (drafts.get(dk));
+  };
   const strip = h('div', { class: 'ask-media-strip', 'data-ask-media-strip': true });
   strip.style.display = 'none';
   const fileInput = h('input', { type: 'file', accept: 'image/*', multiple: true, 'aria-hidden': 'true' });
@@ -200,29 +208,39 @@ function createMediaTray(tt) {
   attachBtn.addEventListener('click', () => fileInput.click());
 
   const render = () => {
+    const dk = keyOf();
+    const list = drafts.get(dk) || [];
     strip.replaceChildren();
-    items.forEach((it) => {
+    list.forEach((it) => {
       const img = h('img', { class: 'ask-media-thumb', src: it.url, alt: it.name, title: it.name });
       const rm = h('button', {
         type: 'button',
         class: 'ask-media-rm',
         'aria-label': tt('移除 ', 'Remove ') + it.name,
         'on:click': () => {
+          it.cancelled = true;
           URL.revokeObjectURL(it.url);
-          items = items.filter((x) => x !== it);
-          render();
+          const cur = drafts.get(dk);
+          if (cur) {
+            const next = cur.filter((x) => x !== it);
+            if (next.length) drafts.set(dk, next);
+            else drafts.delete(dk);
+          }
+          if (dk === keyOf()) render();
         },
       }, ['×']);
       strip.appendChild(h('div', { class: 'ask-media-chip' }, [img, rm]));
     });
-    strip.style.display = items.length ? '' : 'none';
+    strip.style.display = list.length ? '' : 'none';
   };
 
-  const add = (files) => {
+  const add = (files, k) => {
     const imgs = Array.from(files || []).filter((f) => /^image\//.test(f.type || ''));
     if (!imgs.length) return;
+    const dk = keyOf(k);
+    const list = itemsOf(dk);
     for (const file of imgs) {
-      if (items.length >= ASK_MEDIA_MAX) {
+      if (list.length >= ASK_MEDIA_MAX) {
         window.__showToast?.(tt(`最多附 ${ASK_MEDIA_MAX} 张图片`, `At most ${ASK_MEDIA_MAX} images`), 'error');
         break;
       }
@@ -230,14 +248,20 @@ function createMediaTray(tt) {
         window.__showToast?.(tt(`图片过大（上限 10MB）：${file.name}`, `Image too large (max 10MB): ${file.name}`), 'error');
         continue;
       }
-      const payload = imageAttachmentPayload(file);
-      // 失败件：静默出册 + toast（take() 会跳过它）。
-      payload.catch(() => {
-        window.__showToast?.(tt(`图片读取失败：${file.name}`, `Failed to read image: ${file.name}`), 'error');
-      });
-      items.push({ name: file.name, url: URL.createObjectURL(file), payload });
+      const item = { name: file.name, url: URL.createObjectURL(file), payload: /** @type {Promise<any>} */ (Promise.resolve(null)), cancelled: false };
+      // 失败件：静默出册 + toast（已移除/取消的条目不再弹窗；take() 会跳过它）。
+      item.payload = imageAttachmentPayload(file).then(
+        (p) => (item.cancelled ? null : p),
+        () => {
+          if (!item.cancelled) {
+            window.__showToast?.(tt(`图片读取失败：${file.name}`, `Failed to read image: ${file.name}`), 'error');
+          }
+          return null;
+        },
+      );
+      list.push(item);
     }
-    render();
+    if (dk === keyOf()) render();
   };
 
   fileInput.addEventListener('change', () => {
@@ -248,20 +272,27 @@ function createMediaTray(tt) {
   return {
     strip, fileInput, attachBtn,
     add,
-    count: () => items.length,
+    sync: render,
+    count: (k) => (drafts.get(keyOf(k)) || []).length,
     /** 交出待发件（载荷 + 本地预览 url；tray 清空，url 归气泡所有、不在此回收）。 */
-    async take() {
-      const taken = items;
-      items = [];
-      render();
+    async take(k) {
+      const dk = keyOf(k);
+      const taken = (drafts.get(dk) || []).slice();
+      drafts.delete(dk);
+      if (dk === keyOf()) render();
       const settled = await Promise.all(taken.map((it) =>
-        it.payload.then((p) => ({ ...p, url: it.url }), () => null)));
+        it.payload.then((p) => (it.cancelled || !p ? null : { ...p, url: it.url }), () => null)));
       return settled.filter(Boolean);
     },
-    clear() {
-      items.forEach((it) => URL.revokeObjectURL(it.url));
-      items = [];
-      render();
+    clear(k) {
+      const dk = keyOf(k);
+      const list = drafts.get(dk) || [];
+      list.forEach((it) => {
+        it.cancelled = true;
+        URL.revokeObjectURL(it.url);
+      });
+      drafts.delete(dk);
+      if (dk === keyOf()) render();
     },
   };
 }
@@ -333,7 +364,8 @@ export function createAskDialog(cfg) {
   // 附图入口（ask 附图批）：附件钮位于输入条内「文本框之后、发送钮之前」——与主会话
   // `#input-bar` 的 DOM 次序逐一对齐（textarea → attach → send/stop，UI 小修 2026-11 作者令
   // 「以主会话为基准」）；缩略件条在输入条之上。
-  const media = createMediaTray(tt);
+  const mediaKeyFor = (s) => (cfg.mediaKey ? cfg.mediaKey(s) : (s && s.sid) || '');
+  const media = createMediaTray(tt, () => mediaKeyFor(cfg.activeSession()));
   inputRow.insertBefore(media.attachBtn, send);
   inputRow.appendChild(media.fileInput);
   const col = h('div', { class: 'ask-col' });
@@ -346,6 +378,29 @@ export function createAskDialog(cfg) {
   let streamPersistAt = 0;
   let colSnapped = true;
   let colUnseen = 0;
+
+  // ask-file-identity 批（2026-11-30）：最近一次发问的事实（会话/正文/附图）。
+  // 供 no-binding 自愈腿原句重发（见 consume 的 error 分支）；不在回合间清理 ——
+  // 自愈以 `entry._reboundRetry`（每回合 submit 重置）为唯一闸，旧事实不会二次触发。
+  let lastSend = null;
+
+  /**
+   * 错误落泡收口（v2.1 错误面原样抽局部函数；no-binding 自愈失败腿与普通错误腿
+   * 共用同一呈现，失败可见、文案逐字不变）。
+   */
+  function finishErrorBubble(entry, message) {
+    if (!(entry === cfg.activeSession() && dlg.isOpen())) entry.unread = true;
+    dlg.settleTurn(entry, 'failed');
+    const last = entry.msgs[entry.msgs.length - 1];
+    const errText = tt('出错了：', 'Error: ') + (message || 'unknown');
+    if (last && last.role === 'ai' && !last.text) last.text = errText;
+    else entry.msgs.push({ role: 'ai', text: errText, ts: Date.now() });
+    cfg.onPersist?.(entry);
+    if (entry === cfg.activeSession()) {
+      if (dlg.isOpen()) { dlg.removeTyping(); dlg.render(); dlg.settleCol([{ role: 'ai' }]); } // Error bubble.
+      cfg.onUnread?.(entry);
+    }
+  }
 
   // ── 回答正文相对路径图片（ask-image-ticket 批 2026-11-24）──────────────────
   // 竞争闸：Ask 的正文会**多次重渲**（流式 done / askState 回放 / 切文档都重建
@@ -377,34 +432,26 @@ export function createAskDialog(cfg) {
     closeDom() { panel.classList.add('closed'); },
     isOpen() { return !panel.classList.contains('closed'); },
     hideOnClose() { panel.classList.add('closed'); },
+    syncMedia() { media.sync(); },
 
     wire() {
       if (wired) return;
       wired = true;
       panel.addEventListener('click', (e) => e.stopPropagation());
       panel.addEventListener('pointerdown', (e) => e.stopPropagation());
-      // 粘贴图片进输入框 = 附图（纯文本粘贴零拦截，走浏览器默认）。
-      input.addEventListener('paste', (e) => {
-        const files = [];
-        for (const item of Array.from((e.clipboardData && e.clipboardData.items) || [])) {
-          if (item.kind === 'file' && /^image\//.test(item.type || '')) {
-            const f = item.getAsFile();
-            if (f) files.push(f);
-          }
-        }
-        if (!files.length) return;
-        e.preventDefault();
-        media.add(files);
+      // 粘贴/拖放图片 = 共享原语（js/input/pasteDrop.js），按 Ask 后端支持面限定 /^image\//（非图片与纯文本零拦截，阻断冒泡防串入画布/主会话）。
+      const isImageFile = (f) => /^image\//.test(f.type || '');
+      bindComposerPaste(input, {
+        filter: isImageFile,
+        stopPropagation: true,
+        onFiles: (files) => media.add(files),
       });
-      // 拖放图片到面板 = 附图（非图片文件不接，不拦浏览器默认）。
-      const hasFiles = (e) => !!(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files'));
-      panel.addEventListener('dragover', (e) => { if (hasFiles(e)) { e.preventDefault(); } });
-      panel.addEventListener('drop', (e) => {
-        if (!hasFiles(e)) return;
-        const files = Array.from(e.dataTransfer.files || []).filter((f) => /^image\//.test(f.type || ''));
-        if (!files.length) return;
-        e.preventDefault();
-        media.add(files);
+      bindComposerDrop(panel, {
+        filter: isImageFile,
+        stopPropagation: true,
+        highlightEl: inputRow,
+        activeClass: 'drag-over',
+        onFiles: (files) => media.add(files),
       });
       turnToggle = createTurnToggle({
         sendBtn: /** @type {HTMLElement} */ (send),
@@ -430,15 +477,26 @@ export function createAskDialog(cfg) {
       // ── 气泡穿入输入条批（作者令 2026-11-05 16:50）：气泡列盒底 = 输入条垂直中线。
       if (typeof ResizeObserver === 'function') {
         const measureUnder = () => {
-          // 下一帧再量：RO 回调可能落在「输入条刚插入、发送钮/字号还没落位」的那一拍。
           requestAnimationFrame(() => {
-            // ⚠ 必须用 offsetHeight（布局高度），不能用 getBoundingClientRect()：
-            // 位移腿（液态形变）会让 bbox 返回变换后的几何。
             if (panel.classList.contains('closed')) return;
+            // 列盒位移补偿（chat-scroll-dup 批 2026-12-02）：--ask-under 变化
+            // （输入条长高：busy 态按钮/textarea 自动长高）会连带列盒在 dock 里
+            // **整体位移**——实测流式回合中列盒下移 +26.8px（逐行 top 一致偏移、
+            // 行高零变化、scrollTop 零变化、无插入/移除）⇒ 上滑阅读的人看到全列
+            // 内容「跳一下」（作者现场「上滑的时候 消息会跳 不连贯」的几何面）。
+            // 修法：非贴底态先记列顶，写变量落定后量位移，按位移补偿 scrollTop
+            // （列下移 d ⇒ 行随之下移 d ⇒ scrollTop += d 把行拉回原视口位）；
+            // 贴底态维持原钉底（跟随几何由 settleCol/snapCol 单点管）。
+            const colTopBefore = col.getBoundingClientRect().top;
             const hh = inputRow.offsetHeight;
             if (hh > 0) panel.style.setProperty('--ask-under', (hh / 2).toFixed(2) + 'px');
             if (askPill) askPill.refresh();
-            if (colSnapped) col.scrollTop = col.scrollHeight;
+            if (colSnapped) { col.scrollTop = col.scrollHeight; return; }
+            requestAnimationFrame(() => {
+              if (!col.isConnected || panel.classList.contains('closed')) return;
+              const d = col.getBoundingClientRect().top - colTopBefore;
+              if (Math.abs(d) > 0.5 && !colSnapped && !dlg.colAtBottom()) col.scrollTop += d;
+            });
           });
         };
         measureUnder();
@@ -616,12 +674,38 @@ export function createAskDialog(cfg) {
         // 流式轮自成一轮 epoch（同 render：新轮结果落地前，旧轮的图片 pass 弃写）。
         renderImages(/** @type {HTMLElement} */ (node), nextMdEpoch());
       } else node.replaceChildren();
-      col.scrollTop = col.scrollHeight;
+      // 钉底跟随守卫（chat-scroll-dup 批 2026-12-02）：改前每 delta 无条件
+      // `col.scrollTop = col.scrollHeight` —— 用户上滑阅读时被逐帧拽回底部
+      // （作者现场「上滑的时候 消息会跳」的钉底面；代码路径已证，量测 A2 因
+      // mock 收口过快未入窗）。与 settleCol 同款判据：只在贴底跟随
+      // （colSnapped/贴底距离）时钉底；非跟随态留给 settleCol 的未读计数面。
+      if (dlg.colFollows()) col.scrollTop = col.scrollHeight;
     },
 
     // ── 贴底跟随 ──────────────────────────────────────────────────────────
     colAtBottom() { return bottomDistance(col) < AT_BOTTOM_PX; },
     colFollows() { return colSnapped === true || dlg.colAtBottom(); },
+    /**
+     * 列盒位移补偿（chat-scroll-dup 批 2026-12-02）：面板缝内一行（状态行 /
+     * 转交行）显隐 = dock 高度 ±行高，dock 底锚定、列盒贴顶 ⇒ 整列位移一格
+     * （实测 26.8px：ask-dock dH=-26.8、ask-colwrap dTop=+26.8，列盒与输入条
+     * 自身高度零变化 ⇒ measureUnder 的 inputRow 观察者不触发；证据
+     * evidence/observe-r9-askchain chainDiff）。单源实现：colShiftProbe() 在
+     * 缝行改动**前**记列顶，colShiftSettle(probe) 下一帧量净位移，非贴底时
+     * scrollTop += d 把行拉回原视口位；贴底态不补（钉底几何由 settleCol/
+     * snapCol 单点管——列盒回落时 scrollTop 已顶在 max，跳变是缝行设计的
+     * 固有代价）。调用方 = askDock.js 缝行唯一写点（syncTurnStatus /
+     * renderHandoff），范式与 measureUnder 同款。
+     */
+    colShiftProbe() { return col.getBoundingClientRect().top; },
+    colShiftSettle(probe) {
+      if (typeof probe !== 'number') return;
+      requestAnimationFrame(() => {
+        if (!col.isConnected || panel.classList.contains('closed')) return;
+        const d = col.getBoundingClientRect().top - probe;
+        if (Math.abs(d) > 0.5 && !colSnapped && !dlg.colAtBottom()) col.scrollTop += d;
+      });
+    },
     askPillSync(count, atBottom) {
       if (!askPill) return;
       askPill.sync(atBottom === true ? { count: 0, atBottom: true } : { count });
@@ -754,12 +838,16 @@ export function createAskDialog(cfg) {
       if (!s0 || !cfg.canSubmit(s0)) return;
       const s = await cfg.ensureSession();
       if (!s) return;
+      // ask-file-identity 批（2026-11-30）：自愈重试旗标按回合重置（每回合至多一次）。
+      s._reboundRetry = false;
       const body = input.value.trim();
       const references = cfg.draftReferences?.() || '';
       const v = [body, references].filter(Boolean).join('\n\n');
+      const draftKey = mediaKeyFor(s);
       // 附图批：图片是输入的一部分——「有图无字」也是一条可发的提问（有图不算空）。
-      const picked = await media.take();
+      const picked = await media.take(draftKey);
       if (!v && !picked.length) return;
+      const isActive = () => s === cfg.activeSession();
       cfg.clearDraftReferences?.();
       input.value = '';
       input.style.height = 'auto';
@@ -769,15 +857,26 @@ export function createAskDialog(cfg) {
       if (picked.length) userRow.images = picked.map((p) => ({ name: p.name, url: p.url }));
       s.msgs.push(userRow);
       cfg.onPersist?.(s);
-      dlg.render();
-      dlg.settleCol([{ role: 'user', self: true }]); // Local sends are not unseen.
-      dlg.appendTyping();
+      if (isActive()) {
+        dlg.render();
+        dlg.settleCol([{ role: 'user', self: true }]); // Local sends are not unseen.
+        dlg.appendTyping();
+      }
       dlg.armTurn(s);
-      if (!s.stateSent) cfg.ensureBound(s);
+      if (!s.stateSent || s.bound === false) {
+        const boundOk = await cfg.ensureBound(s);
+        if (boundOk === false) {
+          dlg.settleTurn(s, 'failed');
+          if (isActive()) { dlg.removeTyping(); dlg.render(); }
+          return;
+        }
+      }
       // 状态可见性批（通用挂钩）：send 的返回值原样回传消费者——canvas 档据它落
       // 「已提交排队 / 会话未连接」态；改前这个返回值在消费侧被当场丢弃。
       // 附图批：第三参 = 图片载荷（WS 帧 attachments 同形；无图 = []）。
-      const sent = cfg.send(s, v, picked.map(({ name, mimeType, data, size }) => ({ name, mimeType, data, size })));
+      const payload = picked.map(({ name, mimeType, data, size }) => ({ name, mimeType, data, size }));
+      lastSend = { s, text: v, attachments: payload };
+      const sent = cfg.send(s, v, payload);
       cfg.onQueued?.(s, sent);
     },
 
@@ -938,17 +1037,29 @@ export function createAskDialog(cfg) {
           return consumed();
         }
         case 'error': {
-          // v2.1：错误不再起 sys 气泡——文本落助手气泡槽（问答面只出两族）。
-          if (!(entry === cfg.activeSession() && dlg.isOpen())) entry.unread = true;
-          dlg.settleTurn(entry, 'failed');
-          const last = entry.msgs[entry.msgs.length - 1];
-          const errText = tt('出错了：', 'Error: ') + (msg.message || 'unknown');
-          if (last && last.role === 'ai' && !last.text) last.text = errText;
-          else entry.msgs.push({ role: 'ai', text: errText, ts: Date.now() });
-          cfg.onPersist?.(entry);
-          if (entry === cfg.activeSession()) {
-            if (dlg.isOpen()) { dlg.removeTyping(); dlg.render(); dlg.settleCol([{ role: 'ai' }]); } // Error bubble.
-            cfg.onUnread?.(entry);
+          // ask-file-identity 批（2026-11-30）· no-binding 自愈腿：服务端没有该 sid
+          // 的文件绑定（根因 = 改前会话号按路径拼写原串派生：`D:/…`/`D:\…`/`\\?\…`/
+          // Junction 别名各生一个 id；或 askOpen 5s 超时假成功后发问抢跑）。**错误面
+          // 照常完整呈现**（失败可见纪律不动：错误泡 + 终态 + 消费者失败上报），随后
+          // **自动重绑重发一次**：清绑定态 → ensureBound（askState 回帧把服务端权威
+          // sid 回填 entry.sid）→ 原句重发。每回合至多一次（`_reboundRetry`，submit
+          // 重置）；重试再失败 = 正常错误面，绝不循环。
+          finishErrorBubble(entry, msg.message);
+          const bindingMiss = typeof msg.message === 'string' && /no file binding/i.test(msg.message);
+          if (bindingMiss && lastSend && lastSend.s === entry && !entry._reboundRetry) {
+            entry._reboundRetry = true;
+            entry.bound = false;
+            entry.stateSent = false;
+            const retry = lastSend;
+            void (async () => {
+              let boundOk = false;
+              try { boundOk = (await cfg.ensureBound(entry)) !== false && entry.bound !== false; }
+              catch { boundOk = false; }
+              if (!boundOk) return; // 重绑失败：失败态已呈现，不再重复收口
+              const sent = cfg.send(entry, retry.text, retry.attachments);
+              cfg.onQueued?.(entry, sent);
+              dlg.armTurn(entry); // 重发即重臂（busy 位回来；回合事实按消费者的 arm 记）
+            })();
           }
           return consumed();
         }

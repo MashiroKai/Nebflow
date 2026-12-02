@@ -264,7 +264,13 @@ function htmlMobileClearanceCSS() {
   const chrome = getComputedStyle(document.body);
   const top = ['--mchrome-top', '--mchrome-btn', '--mchrome-breathe']
     .map(name => chrome.getPropertyValue(name).trim()).join(' + ');
-  return `html body{padding-top:calc(${top})!important;padding-bottom:calc(${chrome.getPropertyValue('--mtap-lg').trim()} * 3 + ${chrome.getPropertyValue('--ds-space-4').trim()} * 3)!important;}`;
+  // 底缘（完整文件名/工具条让位批 2026-12-01，作者令「canvas手机端 打开html文件
+  // 底部也是截断的」）：旧值 = --mtap-lg×3 + --ds-space-4×3 = 192px 帧内底盘 ——
+  // 只保证「滚到最底末段可见」，正文滚动途中与帧内 fixed 元素仍从五圆钮带/dock
+  // 底下穿过（IMG_2123）。现由宿主侧形状①接管（mobileLayer.css：canvas 面 pane
+  // padding-bottom 把 iframe 底边抬到工具条顶之上，本帧视口底 = 工具条顶）——
+  // 帧内只剩 12px 呼吸缝（与 md/txt 面 padding-bottom:12 同一把尺）。
+  return `html body{padding-top:calc(${top})!important;padding-bottom:12px!important;}`;
 }
 
 function initCanvasThemeWatcher() {
@@ -639,6 +645,10 @@ async function viewHtml(pane, { content, absPath, fileName, warnings }) {
     getScale: () => zs,
     applyScale: zoomApply,
     reset: zoomReset,
+    // html 面缩放条退役（bug/canvas-odd-button 2026-12-01，作者令逐字「第 4 个
+    // （底色发亮的）」）：条 DOM 不挂载（split.css html 面专属三段规则同批删），
+    // 滚轮/快捷键/Safari 手势缩放引擎原样保留（controls:'none'，viewers/zoom.js）。
+    controls: 'none',
   });
   /** @type {any} */ (pane)._nfZoomDestroy = zoomApi.destroy;
   // Bridge-facing controls: panePoint maps iframe-document CSS px (as posted

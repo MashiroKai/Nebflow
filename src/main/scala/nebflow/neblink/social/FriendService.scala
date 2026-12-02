@@ -1497,19 +1497,34 @@ final class FriendService(
     // 逐件**顺序**上传（件数 ≤9，总字节 ≤9 GiB —— 单件上限 1024 MB = 1 GiB × 9，2026-09-14 r2 口径）。
     // 每件内部按 4 MiB 分块 ⇒ 单块在内存里的峰值 = 4 MiB（`readRange` 读一块，
     // 裸字节 `BodyPublishers.ofByteArray` 直发、**不经 base64**），与文件大小无关。
+    //
+    // 统一传输幂等续传（`unified-transfer-idempotency` §3.3 #1）：桌面腿经
+    // [[nebflow.neblink.attachment.UploadOpKeyStore]] 持久化逻辑操作键 —— 跨进程
+    // 重启后同键找回会话（权威偏移续传 / staged 摘要回显完成）。账本失败只降级
+    // "跨进程恢复"，上传链本身不受影响。
     def loopFiles(rest: List[os.Path], acc: List[String]): IO[Either[String, List[String]]] =
       rest match
         case Nil => IO.pure(Right(acc))
         case p :: tail =>
           if !os.exists(p) || os.isDir(p) then IO.pure(Left(s"Attachment is not a file: $p"))
           else
-            AttachUpload.uploadFile(cli, friendUserId, p, p.last).flatMap {
-              case Left(fail) => IO.pure(Left(fail.render))
-              case Right(up) => loopFiles(tail, acc :+ up.attachmentId)
-            }
+            AttachUpload
+              .uploadFile(cli, friendUserId, p, p.last, opKeys = Some(uploadOpKeys))
+              .flatMap {
+                case Left(fail) => IO.pure(Left(fail.render))
+                case Right(up) => loopFiles(tail, acc :+ up.attachmentId)
+              }
 
     loopFiles(files, Nil)
   end uploadAll
+
+  /**
+   * 桌面腿的上传操作键账本（统一传输幂等续传 §3.3 #1）：进程内单例 lazy val，
+   * 落盘 `dataRoot/attach-uploads/upload-op-keys.json`（原子 tmp+rename）。测试
+   * 经 [[nebflow.neblink.attachment.UploadOpKeyStore]] 直接构造临时路径实例，
+   * 不经本字段。
+   */
+  private lazy val uploadOpKeys: UploadOpKeyStore = UploadOpKeyStore.atDefault
 
   // ===== 网页腿上传（attachcl 批，2026-09-16）=====
 
@@ -1565,7 +1580,23 @@ final class FriendService(
     preview: Option[AttachmentPreview],
     previewDialectId: String
   ): IO[Either[(String, String), AttachUpload.Uploaded]] =
-    currentClient.flatMap {
+    // 磁盘 A 档写闸（hostprotect-p2 · 方案稿 4.4）：数据根低于水位 ⇒ 暂停**新**附件
+    // 上传落盘。整单在**任何落盘/任何体读取之前**拒（`body` 流未动 ⇒ 不攒内存——
+    // 红线「不许把上传体攒在内存里等」；已有写入不受影响；无清理逻辑）。
+    // 拒因结构化可读：`("disk_watermark_low", 人类可读说明)`，网关腿映射 507
+    // （SocialRoutes 状态表 `disk_watermark_low → InsufficientStorage`）。
+    if !nebflow.shared.DiskWatermark.current.uploadsAllowed then
+      IO.pure(
+        Left(
+          (
+            "disk_watermark_low",
+            "Attachment upload paused: data-root disk is below the watermark (disk A-tier write gate). " +
+              "Nothing was uploaded or written; free up disk space (or set disk.watermarkGb=0 to disable the gate) and retry."
+          )
+        )
+      )
+    else
+      currentClient.flatMap {
       case None =>
         IO.pure(Left(("not_logged_in", "Not logged in to the NebLink server — nothing was uploaded.")))
       case Some(cli) =>

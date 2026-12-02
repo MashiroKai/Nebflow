@@ -619,7 +619,15 @@ class SecretsStore(
     try
       Files.getPosixFilePermissions(p).asScala.toSet ==
         Set(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
-    catch case _: Throwable => false // unreadable mode ⇒ NOT proven tight ⇒ fail closed
+    catch
+      // Windows: no POSIX view — prove tightness through the SAME mechanism step ④
+      // applied (the shared CredentialFileAcl DACL reading + real open), so the
+      // fail-closed verdict stays a PROVEN verdict instead of refusing every write
+      // on a host that cannot answer the POSIX question (the createOwnerOnly
+      // Windows branch documents step ④ as the narrowing step there — this is
+      // what makes that declaration verifiable). Anything still unprovable refuses.
+      case _: UnsupportedOperationException => CredentialFileAcl.windowsTight(p)
+      case _: Throwable => false // unreadable mode ⇒ NOT proven tight ⇒ fail closed
 
   private def dirTooOpenDetail: String =
     s"secrets directory permissions are too permissive; refusing to write (path=$secretsDir)"

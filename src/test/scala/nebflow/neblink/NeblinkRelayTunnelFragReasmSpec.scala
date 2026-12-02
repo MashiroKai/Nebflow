@@ -1,15 +1,14 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.relay.*
-import nebflow.neblink.social.*
-
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
+import nebflow.neblink.core.*
+import nebflow.neblink.relay.*
+import nebflow.neblink.social.*
 import nebflow.shared.{DeviceMail, PathUtil}
 import org.slf4j.LoggerFactory
 

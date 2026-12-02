@@ -1,15 +1,9 @@
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-
 import io.circe.syntax.*
 import munit.FunSuite
-import nebflow.actor.ActorRef
-import nebflow.actor.{
-  AgentCommand,
-  AgentKind,
-  AgentRecord
-} // W1 shim: main exported these from nebflow.agent; the merge moved them to actor
+import nebflow.actor.{ActorRef, AgentCommand, AgentKind, AgentRecord}
+import nebflow.gateway.* // W1 shim: main exported these from nebflow.agent; the merge moved them to actor
 
 /**
  * Task-badge contract on the activeAgents restore reply (taskbadge batch,

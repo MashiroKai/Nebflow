@@ -1,13 +1,12 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.social.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.parser.parse
 import io.circe.syntax.*
 import munit.FunSuite
+import nebflow.neblink.core.*
+import nebflow.neblink.social.*
 
 /**
  * #290 联调抓到的 origin 缺口回归钉（2026-08-28）：sendAsAgent 发的消息

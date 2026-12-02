@@ -1,7 +1,8 @@
 package nebflow.cli
 
-import java.util.Properties
 import munit.FunSuite
+
+import java.util.Properties
 
 class SplashSpec extends FunSuite:
   private val base = Map("TERM" -> "xterm-256color", "STAND_BANNER_IMAGE" -> "off")

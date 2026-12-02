@@ -18,6 +18,13 @@ object BashTool extends Tool:
   val DEFAULT_TIMEOUT = 30_000L // 30s — fallback for synchronous remote-exec only
 
   /**
+   * S1 单次 `cwd` 参数的判定触发点（诊断三件套的 site 字段，见 [[InvalidCwdError]]）。
+   * 与 `ShellSession.CwdSiteBuildProcessBuilder` 分开命名：两个判定点分别对应
+   * 「模型显式给的目录」与「会话起步目录」，报错必须能分辨是哪一处失效。
+   */
+  val CwdParamSite: String = "BashTool.cwd"
+
+  /**
    * Auto-background: the former "max timeout / kill
    * line" is now the parse clamp for the explicit `timeout` face — a foreground
    * command still running when the effective wait (the explicit `timeout`
@@ -39,7 +46,7 @@ object BashTool extends Tool:
   val description = """Executes a given bash command and returns its output.
 
 Usage:
-- The working directory persists between commands, but shell state does not persist across Stand restarts.
+- The working directory persists between commands, but shell state (excluded the working directory) does not persist across Stand restarts. Concretely: a FOREGROUND command that exits 0 and carries no explicit `cwd` moves this session's default directory to wherever that command left it on disk, and `(cwd: …)` in the result is the measured end directory — never a guess. Background / auto-backgrounded commands, non-zero exits, cancelled and timed-out commands leave the default where it was; an explicit `cwd` argument applies to that one command only. Environment variables, aliases and functions do NOT persist (every command is a fresh shell).
 - You may specify an optional timeout in milliseconds (max 3600000) as the foreground wait: an explicit timeout is honored as-is and may exceed the configured default; without it the configured foreground wait budget applies (default 300s; author-adjustable via the config file (`bashForegroundWaitBudgetMs`)). When the wait is reached the command is NOT killed: it is auto-backgrounded (you immediately get a background receipt with its job id; the command keeps running to completion and the result is delivered on completion). Auto-backgrounding is time-based ONLY — a chatty long-running command crosses the deadline exactly like a silent one; without an explicit timeout the session is never blocked longer than the budget.
 - Dangerous commands (rm -rf, force push, etc.) are blocked for safety.
 - For git commands: Prefer to create a new commit rather than amending an existing commit.
@@ -113,11 +120,62 @@ Git safety:
         "cancel_background_job" -> io.circe.Json.obj(
           "type" -> "boolean".asJson,
           "description" -> "If true with background_job_id, cancel the background job (mutually exclusive with timeout).".asJson
+        ),
+        "cwd" -> io.circe.Json.obj(
+          "type" -> "string".asJson,
+          "description" -> ("Optional working directory for THIS command only (absolute path that already exists). " +
+            "It does not move the session's default directory. Omit it to run in the session's current directory: " +
+            "the session default advances to wherever a foreground command (exit 0) leaves it, so `cd` persists " +
+            "across calls; `export` and other shell state still do NOT persist.").asJson
         )
       ),
       "required" -> io.circe.Json.arr() // command is conditionally required: required when background_job_id is absent
     )
   )
+
+  /**
+   * 模式互斥判据（**唯一判据点**，纯函数，spec 直测）：返回**冲突字段名**清单，
+   * 空清单 = 合法组合。语义与改前的内联布尔式**逐项等值**（本批只多带字段名，
+   * 判定零放松——非法组合照拒）。
+   *
+   * 为什么要字段名（缺陷 #3296）：远端腿（[[nebflow.core.tools.RemoteExecutor]]）
+   * 会把本侧调用参数转投对端；旧文案只说「modes are exclusive」，读到它的人无法
+   * 定位是**哪个字段**把调用推进了不该有的模式。一次真事故里，本侧无条件注入的
+   * `timeout` 让一次合法的 `background_job_id + cancel_background_job` 变成
+   * 「互斥」——报错不指名，就等于把根因留给了猜。
+   */
+  def modeConflictFields(
+    command: String,
+    bgJobId: Option[String],
+    cancelBg: Boolean,
+    background: Boolean,
+    persistent: Boolean,
+    explicitTimeout: Boolean
+  ): List[String] =
+    val conflicts = List.newBuilder[String]
+    // ① 命令与 job-id 模式不可同时出现：两个模式各说各的「本次调用做什么」。
+    if command.nonEmpty && bgJobId.isDefined then conflicts += "command" += "background_job_id"
+    // ② 取消是即刻动作，没有「等多久」可言——cancel + timeout 语义自相矛盾。
+    if bgJobId.isDefined && cancelBg && explicitTimeout then
+      conflicts += "background_job_id" += "cancel_background_job" += "timeout"
+    // ③ 取消必须点名要取消哪个 job。
+    if bgJobId.isEmpty && cancelBg then conflicts += "cancel_background_job"
+    // ④ job-id 模式是「管一个已经在跑/已结束的 job」，不在本调用里起新任务。
+    if bgJobId.isDefined && background then conflicts += "background_job_id" += "run_in_background"
+    if bgJobId.isDefined && persistent then conflicts += "background_job_id" += "persistent"
+    // ⑤ persistent 只修饰 run_in_background:true。
+    if bgJobId.isEmpty && persistent && !background then conflicts += "persistent"
+    // ⑥ 起后台的命令没有「前台等多久」——那次等待由 run_in_background 自己取消。
+    if background && explicitTimeout then conflicts += "run_in_background" += "timeout"
+    // ⑦ 两个模式都没选。
+    if command.isEmpty && bgJobId.isEmpty then conflicts += "command"
+    conflicts.result().distinct
+
+  /** 模式互斥的错误文案（首句与改前逐字相同，尾句点名冲突字段）。 */
+  def modeConflictMessage(fields: List[String]): String =
+    "Bash modes are exclusive: command (optional timeout), background_job_id with optional timeout to wait, or " +
+      "background_job_id with cancel_background_job=true to cancel. " +
+      s"Conflicting fields: ${fields.mkString(" + ")}."
 
   /**
    * 判定规则 = **id + 人话标签 + 正则** 一条不可分（审批卡「为什么危险」的单一来源，
@@ -491,11 +549,12 @@ Git safety:
     bgJobId match
       case Some(id) =>
         if input("cancel_background_job").flatMap(_.asBoolean).contains(true) then s"Bash(bgcancel $id)"
-        else input("timeout").flatMap(_.asNumber) match
-          case Some(ms) =>
-            val seconds = ms.toBigDecimal.map(_ / 1000).getOrElse(BigDecimal(0))
-            s"Bash(bgwait $id, ${seconds.bigDecimal.stripTrailingZeros.toPlainString}s)"
-          case None => s"Bash(bgwait $id, default)"
+        else
+          input("timeout").flatMap(_.asNumber) match
+            case Some(ms) =>
+              val seconds = ms.toBigDecimal.map(_ / 1000).getOrElse(BigDecimal(0))
+              s"Bash(bgwait $id, ${seconds.bigDecimal.stripTrailingZeros.toPlainString}s)"
+            case None => s"Bash(bgwait $id, default)"
       case _ =>
         val firstLine = cmd.split('\n').headOption.getOrElse(cmd)
         if firstLine.isEmpty then "Bash(empty)"
@@ -588,6 +647,21 @@ Git safety:
       case Right((rew, _env)) => rew
     val otpEnv = otpFace.fold(_ => Map.empty[String, String], _._2)
     val (actualCommand, tailN) = extractTailTruncation(commandForExec)
+    // S1 单次 cwd（delegate 项目绑定 + S1 Shell cwd 批）：结构化参数、单次生效、
+    // **不**写回会话记账（见 ShellSession.execute 的回写判据）。判据面 = 「存在的
+    // 绝对路径」——不可用即**显式失败**并列原始入参/解析路径/触发点，绝不静默回退
+    // 到会话目录（回退会把「工作目录不可用」伪装成命令执行成功，与 T2 同一条纪律）。
+    val oneShotCwdRaw: Option[String] = input("cwd").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+    val oneShotCwdFace: Either[ToolError, Option[String]] = oneShotCwdRaw match
+      case None => Right(None)
+      case Some(raw) =>
+        if !new java.io.File(raw).isAbsolute then Left(ToolError(s"Bash cwd must be an ABSOLUTE path, got: $raw"))
+        else
+          try Right(Some(ShellSession.resolveCwdOrFail(raw, CwdParamSite)))
+          catch case e: InvalidCwdError => Left(ToolError(e.getMessage))
+
+    /** 已校验的单次 cwd（Left 面由下方 `gated` 在命令腿短路，wait/cancel 腿不吃 cwd）。 */
+    val oneShotCwd: Option[String] = oneShotCwdFace.toOption.flatten
     val background = input("run_in_background").flatMap(_.asBoolean).getOrElse(false)
     val desc = input("description").flatMap(_.asString)
     val bgJobId = input("background_job_id").flatMap(_.asString)
@@ -607,13 +681,25 @@ Git safety:
     // ShellSession.buildProcessBuilder 的 `resolveCwdOrFail` 抛 InvalidCwdError ⇒ 本调用
     // 显式失败（经下方 `Error: …` 通道回到模型），**禁**静默回落工作区根。围栏面
     // （sandbox=工作区根）不动。
-    val sessionInitialDir = ctx.sessionCwd.orElse(sandboxOpt.map(_.root.toString))
+    // 项目绑定（delegate 项目绑定 + S1 批，2026-11-29）：本机绑定的项目 ⇒ 会话默认
+    // cwd 逐字 = 该设备上的项目根（「默认 cwd 为项目根」）。只取**本机**绑定路径；
+    // 设备绑定的项目根是设备盘路径，绝不拿来当本机 shell 的起步目录（零误投）。
+    val bindingLocalRoot = ctx.projectBinding.filter(_.isLocal).map(_.projectRoot).map(_.trim).filter(_.nonEmpty)
+    val sessionInitialDir = ctx.sessionCwd.orElse(bindingLocalRoot).orElse(sandboxOpt.map(_.root.toString))
     // Secrets-consumption batch (2026-10-01): the C-case allowlist, resolved
     // for THIS agent. Empty allowlist (the default) => `Map.empty` => the
     // session's command environments are byte-identical to the pre-batch
     // behaviour. 🔴 `materialize` is the only place a credential value is read
     // for injection, and it is not reached at all when the list is empty.
-    val secretEnv: Map[String, String] =
+    // dynload-layer2 第二层（作者令 08:12/08:27）：会话绑定环境变量——CLI 挂载命令
+    // 作用到「正在执行它的那个会话」。`dynload.agentLoad.enabled` 门控：关 ⇒ 不注入
+    // （命令环境逐字节回现行）。无会话 id 的 harness 形态（"default"）注入同样值——
+    // mount 端按注册表拒未知会话，fail-closed。
+    val sessionEnv: Map[String, String] =
+      if nebflow.core.DynamicToolLoadConfig.snapshot().agentLoad then
+        Map(nebflow.shared.Branding.sessionEnvName -> sessionId)
+      else Map.empty
+    val secretEnv: Map[String, String] = {
       val injection = nebflow.core.secrets.SecretInjection.load(nebflow.shared.PathUtil.dataRoot)
       val entries = nebflow.core.secrets.SecretInjection.resolve(injection, ctx.agentDef.map(_.name))
       val env = nebflow.core.secrets.SecretInjection.materialize(nebflow.shared.PathUtil.dataRoot / "secrets", entries)
@@ -626,27 +712,21 @@ Git safety:
           .forName("nebflow.secrets")
           .warn(s"allowlisted secrets did not resolve (absent / unreadable / oversized): ${missing.mkString(", ")}")
       env
+    } ++ sessionEnv
 
     // If background_job_id is provided, enter wait/cancel mode
     // (askuser-secret 批：执行面前先经 otpFace 拒绝闸——引用已消费/过期的一次性
     // 验证码的命令在此显式失败，不执行、不部分消费。)
-    val invalidMode =
-      (command.nonEmpty && bgJobId.isDefined) ||
-        (bgJobId.isDefined && cancelBg && explicitTimeoutMs.isDefined) ||
-        (bgJobId.isEmpty && cancelBg) ||
-        (bgJobId.isDefined && (background || persistent)) ||
-        (bgJobId.isEmpty && persistent && !background) ||
-        (background && explicitTimeoutMs.isDefined) ||
-        (command.isEmpty && bgJobId.isEmpty)
+    val invalidModeFields = BashTool.modeConflictFields(
+      command = command,
+      bgJobId = bgJobId,
+      cancelBg = cancelBg,
+      background = background,
+      persistent = persistent,
+      explicitTimeout = explicitTimeoutMs.isDefined
+    )
     val runPlan =
-      if invalidMode then
-        IO.pure(
-          Left(
-            ToolError(
-              "Bash modes are exclusive: command (optional timeout), background_job_id with optional timeout to wait, or background_job_id with cancel_background_job=true to cancel."
-            )
-          )
-        )
+      if invalidModeFields.nonEmpty then IO.pure(Left(ToolError(BashTool.modeConflictMessage(invalidModeFields))))
       else
         bgJobId match
           case Some(jobId) =>
@@ -683,11 +763,13 @@ Git safety:
                   }
                 else
                   val minimumMs = math.max(1L, ctx.bashConfig.backgroundWaitMinimumMs).min(MAX_TIMEOUT)
-                  val waitMs = explicitTimeoutMs.map(_.max(minimumMs))
+                  val waitMs = explicitTimeoutMs
+                    .map(_.max(minimumMs))
                     .getOrElse(math.max(1L, ctx.bashConfig.foregroundWaitBudgetMs))
-                  val clampNote = if explicitTimeoutMs.exists(_ < minimumMs) then
-                    s"[Background wait timeout clamped to minimum ${minimumMs}ms]\n"
-                  else ""
+                  val clampNote =
+                    if explicitTimeoutMs.exists(_ < minimumMs) then
+                      s"[Background wait timeout clamped to minimum ${minimumMs}ms]\n"
+                    else ""
                   (shell.waitBackgroundResults(Seq(jobId), waitMs).void *>
                     shell.getBackgroundResult(jobId).flatMap {
                       case None =>
@@ -789,7 +871,10 @@ Git safety:
                               BgTaskOutputStore.Origin(
                                 "local",
                                 description = bgDescription,
-                                startedAtMs = System.currentTimeMillis()
+                                startedAtMs = System.currentTimeMillis(),
+                                // 生存边界批：会话 id 随 start-meta 落盘——引擎死亡后
+                                // boot 对账把孤儿条目落所属会话 BgTaskLedger。
+                                sessionId = ctx.sessionId
                               )
                             )
                           )
@@ -806,7 +891,9 @@ Git safety:
                             outputSink = Some(BgTaskOutputStore.lineSink(jobId, outBuffer)),
                             // B1 只提醒腿的审计出口：经 ctx 身份解析
                             // 项目工作区写 `bg-slow` 事件。无项目上下文 ⇒ None ⇒ 只留 logger.warn。
-                            onSlowDetected = Some((summary: String) => auditBgSlow(ctx, jobId, summary))
+                            onSlowDetected = Some((summary: String) => auditBgSlow(ctx, jobId, summary)),
+                            // S1：显式单次 cwd 对后台命令同样生效（但后台不写回记账）。
+                            oneShotCwd = oneShotCwd
                           )
                           _ <- emitBgTaskStarted(ctx, jobId, bgDescription, persistent)
                         yield Right(
@@ -815,16 +902,27 @@ Git safety:
                         )
                         end for
                       end startBg
+                      // bgguard 批（fixbgdup 第 2 阶段 · 裁定 2026-12-01）护栏 1 接线点：
+                      // 同一条命令仍在后台运行 ⇒ 结构化拒绝（[[BgDuplicateStartGuard]]），
+                      // 不起第二个、不进创建闸、不 spawn。persistent 与否都先过闸
+                      // （同命令即同命令；服务型重起同样互叠）。前台腿 / auto-background
+                      // 收编腿 / 设备腿 / background_job_id 等待取消腿都不设闸。
                       val run =
-                        if persistent then startBg
-                        else
-                          // 告警帧只在熔断**触发沿**发（breakerEngaged）——熔断激活期
-                          // 内的每次拒绝只回工具面错误，不再重复 toast（防告警刷屏）。
-                          BgTaskRegistry.gateCreation(ctx.sessionId.getOrElse("")).flatMap { d =>
-                            if d.breakerEngaged then
-                              emitRateAlert(ctx) *> IO.pure(Left(ToolError(d.message.getOrElse(""))))
-                            else if !d.allowed then IO.pure(Left(ToolError(d.message.getOrElse(""))))
-                            else startBg
+                        BgDuplicateStartGuard
+                          .gate(shell, actualCommand)
+                          .flatMap {
+                            case Some(dupErr) => IO.pure(Left(dupErr))
+                            case None =>
+                              if persistent then startBg
+                              else
+                                // 告警帧只在熔断**触发沿**发（breakerEngaged）——熔断激活期
+                                // 内的每次拒绝只回工具面错误，不再重复 toast（防告警刷屏）。
+                                BgTaskRegistry.gateCreation(ctx.sessionId.getOrElse("")).flatMap { d =>
+                                  if d.breakerEngaged then
+                                    emitRateAlert(ctx) *> IO.pure(Left(ToolError(d.message.getOrElse(""))))
+                                  else if !d.allowed then IO.pure(Left(ToolError(d.message.getOrElse(""))))
+                                  else startBg
+                                }
                           }
                       run
                     else if ctx.isRemoteExec then
@@ -865,7 +963,17 @@ Git safety:
                       for
                         // 进程级时间杀退役（同本地腿）：365.days 送下去，判据只有预算竞速。
                         execFiber <- shell
-                          .execute(actualCommand, 365.days, Some(deviceHealth), execKey = execKey)
+                          .execute(
+                            actualCommand,
+                            365.days,
+                            Some(deviceHealth),
+                            execKey = execKey,
+                            // S1：设备侧会话的显式单次 cwd（host 只在目标 = 绑定设备时注入
+                            // 项目根；显式异设备调用不带项目根，绝不串目录）。
+                            oneShotCwd = oneShotCwd,
+                            // 跨设备后台（宿主代跑同步 exec）：出读数但不推进记账。
+                            detached = ctx.detachedExec
+                          )
                           .attempt
                           .start
                         raced <- IO.racePair(joinResult(execFiber), IO.sleep(waitBudgetMs.millis))
@@ -906,7 +1014,7 @@ Git safety:
                       //   - 第 N 次（Defaults.SleepPollEscalateAfter，默认 3）：
                       //     拒绝执行 + taskStuck 面板可见帧升级。
                       sleepPollGate(sessionId, actualCommand, ctx) {
-                        executeForeground(shell, actualCommand, explicitTimeoutMs, desc, ctx, tailN)
+                        executeForeground(shell, actualCommand, explicitTimeoutMs, desc, ctx, tailN, oneShotCwd)
                       }
                   }
                   .flatTap { result =>
@@ -921,9 +1029,17 @@ Git safety:
             end if
 
     // askuser-secret 批：otpFace 拒绝闸（消费失败 ⇒ 原命令不执行）。
+    // S1 批：显式 `cwd` 不可用 ⇒ 命令腿**显式失败**（wait/cancel 控制腿不吃 cwd，
+    // 不受影响——控制调用既不起进程也不换目录）。
+    val gated =
+      if bgJobId.nonEmpty then runPlan
+      else
+        oneShotCwdFace match
+          case Left(err) => IO.pure(Left(err))
+          case Right(_) => runPlan
     otpFace match
       case Left(refusal) => IO.pure(Left(ToolError(refusal)))
-      case Right(_) => runPlan
+      case Right(_) => gated
 
   end doCall
 
@@ -962,7 +1078,9 @@ Git safety:
     explicitTimeoutMs: Option[Long],
     desc: Option[String],
     ctx: ToolContext,
-    tailN: Option[Int] = None
+    tailN: Option[Int] = None,
+    /** S1 单次 cwd（显式参数；不写回会话记账）。 */
+    oneShotCwd: Option[String] = None
   ): IO[Either[ToolError, String]] =
     // Policy "no hard cap; auto-background at the deadline, never kill":
     // the wait deadline is the explicit `timeout` hint when provided (the
@@ -1010,7 +1128,9 @@ Git safety:
       // budget side the execution fiber must survive for the adoption.
       result <- raceExec(
         shell,
-        shell.execute(command, 365.days, Some(health)).attempt,
+        shell
+          .execute(command, 365.days, Some(health), oneShotCwd = oneShotCwd, detached = ctx.detachedExec)
+          .attempt,
         health,
         command,
         desc,

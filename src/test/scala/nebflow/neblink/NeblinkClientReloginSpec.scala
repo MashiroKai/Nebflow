@@ -1,11 +1,10 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.parser.parse
 import munit.FunSuite
+import nebflow.neblink.core.*
 
 /**
  * Regression nails for the 401 silent re-login anti-loop gate (qa-backend

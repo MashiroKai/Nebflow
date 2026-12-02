@@ -67,7 +67,7 @@ git rev-list --count --merges "$(git tag --list 'fullgate-[0-9]*' --sort=-v:refn
 git for-each-ref refs/tags/fullgate-* --format='%(refname:short) %(objectname:short) %(contents:subject)'
 ```
 
-链条从 `fullgate-000` 锚点标签开始，锚在本规生效的那次提交（2026-11-22）。到 100 时在 `feat/base` 上跑全量门，绿则以 `git tag -a fullgate-<NNN>-<YYYYMMDD> -m "<日期、JDK、命令、退出码、计数、证据路径、所计合并区间>"` 见证。排期约束（作者裁定 2026-11-22，团灭取证：凌晨 02:00–10:00 压缩内存峰值约 7.8G、swap 约 25G）：全量门与一切长 sbt / 重 suite **不得在 02:00–10:00 窗口内启动或运行**，错峰到白昼或夜间低峰；落在窗口内的触发顺延并记录，部署前/发版前门是「移到窗口外」，不是豁免。分支门与合并冒烟较短，不受此窗口约束。
+链条从 `fullgate-000` 锚点标签开始，锚在本规生效的那次提交（2026-11-22）。到 100 时在 `feat/base` 上跑全量门，绿则以 `git tag -a fullgate-<NNN>-<YYYYMMDD> -m "<日期、JDK、命令、退出码、计数、证据路径、所计合并区间>"` 见证。排期约束：原 02:00–10:00 主机压力窗（作者裁定 2026-11-22，团灭取证：压缩内存峰值约 7.8G、swap 约 25G）**已由作者令 2026-11-30 撤销，不再适用**——全量门与一切长 sbt / 重 suite 可在任意时段启动与运行，任何门槛触发不再按该时刻表顺延。顺延只看主机实际负载；全量门运行期间仍不得并行启动其他重 suite。引用该窗口的历史裁定与旧报告保留在档，仅此一点以本条为准。
 
 全量门红即封住合并；破损按 25 次合并分块在独立工作树里探边界、再在块内二分定位，不要反复整轮猜。已存在的 `fullgate-*` 标签永不改写、永不删除。
 
@@ -107,13 +107,14 @@ CI 以新构建的 JAR 跑 smoke 套件，因此前端改动的门槛 = 本地�
    `.stand/tmp/<wtname>/{delivery,evidence}/` 产物根。派发简报或批次**禁止**手写
    `git worktree add <自选路径>`：手写的树会散落到 `/private/tmp`、`~/stand-wt` 及各种临时路径，而
    `.stand/worktrees/` 之外的树对 `stand-wt.py list`、对产物清单、对下面的回收全部不可见。
-2. **一支并入即回收该树（合并就清树）。** 分支一旦并入整合线（`feat/base` 或 `main`——分支 tip 已是它的
-   祖先），该支的工作树随这次落支动作立即回收：
-   - 回收动作 = `git worktree remove <path>`，**不加 `--force`**；
+2. **合入即清树删支。** 分支一旦并入整合线（`feat/base` 或 `main`——分支 tip 已是它的
+   祖先），默认随这次落支动作立即回收工作树与分支（经 `stand-wt.py land` 或 `stand-wt.py gc --apply`）：
+   - 回收动作 = `git worktree remove <path>`（**不加 `--force`**）随后 `git branch -d <branch>`（**不加 `-D`**）；
    - 三个前置条件，缺一即**跳过并点名**（不许硬删）：该树 `git status --porcelain` 为空、无进程占用
      （`lsof +D <path>` 无结果）、无未完成操作（`MERGE_HEAD`、`rebase-*`、`CHERRY_PICK_HEAD`）；
-   - **分支一律保留**——`git branch -d` 属分支退役的另行决定，不属于本规则；
-   - 落支报告里记录：删了哪棵树、回收多少、跳过了哪棵及原因。
+   - **仅 `pin=true` 例外**——作者明确指定的 demo/保留支（`stand-wt.py new ... --pin`，记录于 `.stand/registry/<wt>.json`）合入后保留工作树与分支；
+   - 落支报告里记录：删了哪棵树与分支、回收多少、跳过了哪棵及原因（含 `pin=true`）。
+3. **未合入超 7 天 TTL 自动清 WT 留分支。** 未合入的工作树超过 TTL（默认 7 天未动，按 `.stand/registry/<wt>.json` 记录）且满足上述三个安全前置条件、非 `pin=true` 时，`stand-wt.py gc --apply` 自动执行 `git worktree remove <path>`（不加 `--force`）释放目录与 10 棵在用工作树名额，**保留对应 Git 分支不删**，并将台账状态更新为 `branch_only`（保留用途、任务号、基线 SHA 等元数据）；脏工作树依然跳过并提示，绝不丢失未提交改动。
 
 第 2 条的闸是 `scripts/check-worktree-cleanup.mjs`，经 `node scripts/run-checks.mjs --profile worktree`
 运行（单列的可选档：留着存量工作树的机器在这条上恒红，这种存量红不许混进 `static` 档）。它把

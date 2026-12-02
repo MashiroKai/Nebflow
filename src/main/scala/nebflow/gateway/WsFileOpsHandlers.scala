@@ -35,6 +35,16 @@ import scala.io.Source
 /** 文件操作域(文件操作):文件树、watch、读写删移、文本流(textWindow/Index/Search)。 */
 private[gateway] object WsFileOpsHandlers:
 
+  /**
+   * 跨分隔符文件名（ask-file-identity 批 2026-11-30）：fileContent 帧的 `fileName`
+   * 一律取**basename**。改前 `split('/').last` 对 Windows 反斜杠路径（含 `\\?\D:\…`
+   * 扩展前缀拼写）取到**整条路径**，前端标签标题随之露路径（IMG_2116「标签页标题
+   * 怎么是路径」）——正/反斜杠统一按分隔符集切。
+   */
+  private def baseNameOf(path: String): String =
+    val norm = path.replace('\\', '/')
+    norm.substring(norm.lastIndexOf('/') + 1)
+
   private[gateway] val handlers: Map[String, WsDispatch.WsHandler] = Map(
     "listDir" -> handleListDir,
     "watchSubscribe" -> handleWatchSubscribe,
@@ -74,7 +84,10 @@ private[gateway] object WsFileOpsHandlers:
     // 本地腿逐字节（存量零回归）；对端设备 = scope=browse 元数据列举（**零字节
     // 流动**，出口白名单在对端闸），帧形与本地腿同构 + additive `device` 标注。
     val exDevice = hc.downField("device").as[String].toOption.map(_.trim).filter(_.nonEmpty)
-    if exSessionId.nonEmpty && exDevice.isDefined then listRemoteDir(ctx, exDevice.get, subPath, wsSend)
+    // 增量化（file-list-incremental 批）：前端缓存的 list 摘要探针键——远端腿透传到
+    // 执行端（一致 ⇒ 304 空响应，计费腿 ~百字节）。本地腿不读（不走计费通道）。
+    val exIfDigest = hc.downField("ifListDigest").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    if exSessionId.nonEmpty && exDevice.isDefined then listRemoteDir(ctx, exDevice.get, subPath, exIfDigest, wsSend)
     else if exSessionId.nonEmpty then
       val overrideRoot = hc.downField("rootPath").as[Option[String]].toOption.flatten
       (for
@@ -125,8 +138,19 @@ private[gateway] object WsFileOpsHandlers:
   private[gateway] def resolveBrowseTarget(device: String)(using
     ctx: WsDispatchCtx
   ): IO[Either[String, Option[PeerInfo]]] =
-    import ctx.*
-    sharedResources.neblinkService match
+    resolveBrowseTargetIn(device, ctx.sharedResources.neblinkService)
+
+  /**
+   * 设备名/id → 对端 PeerInfo 的**服务级单点**（pop-file-card-ctx 批 2026-12-01 自
+   * resolveBrowseTarget 抽出）：ws 腿（[[resolveBrowseTarget]]）与 REST 腿
+   * （RevealPathRoutes 的 device 远端腿）共用同一份解析——self 回 None（调用方走
+   * 本机腿）、peer 解析失败先扫一次再判（与既有语义逐字一致）。禁第二套解析。
+   */
+  private[gateway] def resolveBrowseTargetIn(
+    device: String,
+    neblinkService: Option[nebflow.neblink.core.NeblinkService]
+  ): IO[Either[String, Option[PeerInfo]]] =
+    neblinkService match
       case None => IO.pure(Left("NebLink is not enabled on this host (no device network)"))
       case Some(ns) =>
         ns.identity.flatMap { id =>
@@ -146,18 +170,24 @@ private[gateway] object WsFileOpsHandlers:
 
     end match
 
-  end resolveBrowseTarget
+  end resolveBrowseTargetIn
 
   /**
    * `listDir` 对端腿（v2.1 阶段 1 §C.1-3 无感面②）：scope=browse 元数据列举，
    * 帧形与本地腿同构（`dirListing` + `entries[{name,type,size,mtime,broken}]`；
    * `resolvedPath` = 对端权威路径），additive `device` 标注来源。任何失败 =
    * 显式 error 帧（可读原因，不静默）。
+   *
+   * 增量化（file-list-incremental 批）：`ifListDigest` 透传执行端；执行端摘要一致时
+   * 回 `notModified=true`（零 entries）——网关**不缓存**（缓存在前端），把 additive
+   * `notModified`/`listDigest` 原样转给前端，前端命中缓存则跳过重渲染（DOM 原样）。
+   * 老执行端（无此协议）从不回这两个键 ⇒ 帧形与既有逐字节一致（零回归）。
    */
   private def listRemoteDir(
     ctx: WsDispatchCtx,
     device: String,
     remoteDir: String,
+    ifListDigest: Option[String],
     wsSend: io.circe.Json => IO[Unit]
   ): IO[Unit] =
     import ctx.*
@@ -185,19 +215,25 @@ private[gateway] object WsFileOpsHandlers:
                 )
               )
             case Some(re) =>
-              re.transferListScoped(peer, remoteDir).flatMap {
+              re.transferListScoped(peer, remoteDir, ifListDigest).flatMap {
                 case Right(json) =>
                   val entries = json.hcursor.downField("entries").as[Vector[io.circe.Json]].getOrElse(Vector.empty)
                   val resolved = json.hcursor.downField("path").as[String].getOrElse(remoteDir)
-                  wsSend(
-                    io.circe.Json.obj(
-                      "type" -> "dirListing".asJson,
-                      "path" -> remoteDir.asJson,
-                      "resolvedPath" -> resolved.asJson,
-                      "entries" -> io.circe.Json.fromValues(entries),
-                      "device" -> device.asJson
-                    )
+                  val base = JsonObject(
+                    "type" -> "dirListing".asJson,
+                    "path" -> remoteDir.asJson,
+                    "resolvedPath" -> resolved.asJson,
+                    "entries" -> io.circe.Json.fromValues(entries),
+                    "device" -> device.asJson
                   )
+                  // additive 增量字段：执行端 304 ⇒ notModified=true（entries 已空）；
+                  // 全量 ⇒ 摘要随行（前端缓存，下次探针）。老前端忽略未知键，零回归。
+                  val digest = json.hcursor.downField("listDigest").as[String].toOption.filter(_.nonEmpty)
+                  val marked =
+                    if json.hcursor.downField("notModified").as[Boolean].getOrElse(false) then
+                      base.add("notModified", true.asJson)
+                    else digest.fold(base)(d => base.add("listDigest", d.asJson))
+                  wsSend(io.circe.Json.fromJsonObject(marked))
                 case Left(err) =>
                   logger.warn(s"remote listDir failed for ${peer.deviceName}: $err")
                   wsSend(
@@ -361,7 +397,7 @@ private[gateway] object WsFileOpsHandlers:
                 "path" -> filePath.asJson,
                 "absPath" -> absPath.asJson,
                 "itemType" -> itemType.asJson,
-                "fileName" -> filePath.split('/').last.asJson,
+                "fileName" -> baseNameOf(filePath).asJson,
                 "size" -> fileSize.asJson
               )
             )
@@ -374,7 +410,7 @@ private[gateway] object WsFileOpsHandlers:
                 "path" -> filePath.asJson,
                 "absPath" -> absPath.asJson,
                 "itemType" -> itemType.asJson,
-                "fileName" -> filePath.split('/').last.asJson,
+                "fileName" -> baseNameOf(filePath).asJson,
                 "size" -> fileSize.asJson,
                 "mtimeMs" -> mtimeMs.asJson,
                 "stream" -> io.circe.Json.obj("v" -> io.circe.Json.fromInt(1), "kind" -> "text".asJson)
@@ -388,7 +424,7 @@ private[gateway] object WsFileOpsHandlers:
                 "absPath" -> absPath.asJson,
                 "content" -> content.asJson,
                 "itemType" -> itemType.asJson,
-                "fileName" -> filePath.split('/').last.asJson,
+                "fileName" -> baseNameOf(filePath).asJson,
                 "size" -> fileSize.asJson
               )
             )
@@ -428,13 +464,18 @@ private[gateway] object WsFileOpsHandlers:
     wsSend: io.circe.Json => IO[Unit]
   ): IO[Unit] =
     import ctx.*
-    def errorFrame(msg: String, cancelled: Boolean = false): io.circe.Json =
-      val obj = io.circe.JsonObject(
+    def errorFrame(msg: String, cancelled: Boolean = false, absPath: Option[String] = None): io.circe.Json =
+      val obj0 = io.circe.JsonObject(
         "type" -> io.circe.Json.fromString("fileContent"),
         "error" -> io.circe.Json.fromString(msg),
         "path" -> io.circe.Json.fromString(remotePath),
         "device" -> io.circe.Json.fromString(device)
       )
+      // 跨机 Pop 批（2026-11-29）：拉取阶段的失败帧带确定性 pickup 落点
+      // （PointerPickup 幂等键可先算）——前端错误骨架据此落回 pickup 身份的
+      // 既有页签，而不是按远端路径新开一张串源骨架。解析阶段（peer 未定）
+      // 的失败帧无 absPath（没有可信落点，宁缺勿假）。
+      val obj = absPath.fold(obj0)(p => obj0.add("absPath", io.circe.Json.fromString(p)))
       io.circe.Json.fromJsonObject(if cancelled then obj.add("cancelled", io.circe.Json.True) else obj)
     def progressFrame(bytes: Long, total: Long, chunkMs: Long): io.circe.Json =
       io.circe.Json.obj(
@@ -527,7 +568,13 @@ private[gateway] object WsFileOpsHandlers:
                   0,
                   0
                 )
-            ) *> wsSend(errorFrame(err, cancelled = err == nebflow.core.tools.BrowseGetCursor.Cancelled))
+            ) *> wsSend(
+              errorFrame(
+                err,
+                cancelled = err == nebflow.core.tools.BrowseGetCursor.Cancelled,
+                absPath = Some(nebflow.core.tools.PointerPickup.pickupPath(peer.deviceId, remotePath).toString)
+              )
+            )
           case Right(res) =>
             IO.blocking {
               val bytes = os.read.bytes(res.path)
@@ -673,6 +720,29 @@ private[gateway] object WsFileOpsHandlers:
     def wsSend(frame: io.circe.Json): IO[Unit] =
       send(requestId.fold(frame)(id => frame.mapObject(_.add("requestId", id.asJson))))
     val popFilePathRaw = hc.downField("path").as[String].getOrElse("")
+    // 跨机 Pop 批（2026-11-29）：可选 `device` 键 —— 历史重开/文件卡打开对远端
+    // 引用走与文件浏览器 `readFile` device 腿**同一条**取件链（readRemoteFile：
+    // 对端 EgressWhitelist 闸 → PointerPickup 落盘 → 同构 fileContent 帧，additive
+    // device/wholeSha256/cached 读数键）。缺键 = 本地腿逐字节（存量零回归）。
+    // 🔴 远端腿不做本地 `~` 展开、不做本地绝对路径/存在性校验 —— `~` 是**对端**
+    // 的家，路径合法性由来源设备判；本机判据强加给远端引用 = 串源。
+    val popDevice = hc.downField("device").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    if popFilePathRaw.nonEmpty && popDevice.isDefined then readRemoteFile(ctx, popDevice.get, popFilePathRaw, wsSend)
+    else popReadLocal(ctx, popFilePathRaw, wsSend)
+  end handlePopReadFile
+
+  /**
+   * `pop.readFile` 本地腿（2026-11-29 跨机 Pop 批从 handlePopReadFile 本体逐字节
+   * 迁入独立方法——行为零变化，只为给 `device` 分派让出方法头）。reads any
+   * absolute path without project root restriction; agent-created files
+   * (e.g. /tmp/output.svg) should always be readable.
+   */
+  private def popReadLocal(
+    ctx: WsDispatchCtx,
+    popFilePathRaw: String,
+    wsSend: io.circe.Json => IO[Unit]
+  ): IO[Unit] =
+    import ctx.*
     // Expand a leading `~` (home shorthand: `~`, `~/`, `~\`) to the
     // absolute home dir — historical Pop records may store `~/...`;
     // only the server (which knows user.home) can resolve it to an
@@ -742,7 +812,7 @@ private[gateway] object WsFileOpsHandlers:
                 "path" -> origPath.asJson,
                 "absPath" -> absPath.asJson,
                 "itemType" -> itemType.asJson,
-                "fileName" -> origPath.split('/').last.asJson,
+                "fileName" -> baseNameOf(origPath).asJson,
                 "size" -> fileSize.asJson
               )
             )
@@ -757,7 +827,7 @@ private[gateway] object WsFileOpsHandlers:
                 "path" -> origPath.asJson,
                 "absPath" -> absPath.asJson,
                 "itemType" -> itemType.asJson,
-                "fileName" -> origPath.split('/').last.asJson,
+                "fileName" -> baseNameOf(origPath).asJson,
                 "size" -> fileSize.asJson,
                 "mtimeMs" -> mtimeMs.asJson,
                 "stream" -> io.circe.Json.obj("v" -> io.circe.Json.fromInt(1), "kind" -> "text".asJson)
@@ -771,7 +841,7 @@ private[gateway] object WsFileOpsHandlers:
                 "absPath" -> absPath.asJson,
                 "content" -> content.asJson,
                 "itemType" -> itemType.asJson,
-                "fileName" -> origPath.split('/').last.asJson,
+                "fileName" -> baseNameOf(origPath).asJson,
                 "size" -> fileSize.asJson
               )
             )
@@ -790,7 +860,7 @@ private[gateway] object WsFileOpsHandlers:
         }
     else IO.unit
     end if
-  end handlePopReadFile
+  end popReadLocal
 
   private def handleTextWindow(
     ctx: WsDispatchCtx,

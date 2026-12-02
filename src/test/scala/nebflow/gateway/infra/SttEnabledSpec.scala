@@ -1,12 +1,10 @@
 package nebflow.gateway.infra
 
-import nebflow.gateway.*
-
+import cats.effect.unsafe.implicits.global
 import io.circe.parser.parse
 import io.circe.syntax.*
+import nebflow.gateway.*
 import nebflow.shared.PathUtil
-
-import cats.effect.unsafe.implicits.global
 
 import java.nio.file.Files
 

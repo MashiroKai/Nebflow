@@ -1,14 +1,16 @@
 package nebflow.gateway.ws
 
-import cats.effect.{IO, Ref}
 import cats.effect.std.Queue
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import munit.Assertions.*
 import nebflow.actor.{ActorPath, ActorRef, AgentCommand}
+
 import scala.concurrent.duration.*
 
 /** Existing boundary assertions, run in order on the same actor and queues. */
 object DeviceZoneBoundaryChecks:
+
   def run(
     ref: ActorRef[AgentCommand],
     captured: Queue[IO, Option[String]],
@@ -28,15 +30,21 @@ object DeviceZoneBoundaryChecks:
       // Enter the real registered tool, queue the immediate while it is held,
       // then use the actor's AskUser unavailable response as a FIFO barrier.
       _ <- blockTool.set(true)
-      _ <- ref ! AgentCommand.UserInput("boundary start", clientMessageId = Some("boundary-start"),
-        fromUser = true, deviceZone = Some("Asia/Tokyo"))
+      _ <- ref ! AgentCommand.UserInput(
+        "boundary start",
+        clientMessageId = Some("boundary-start"),
+        fromUser = true,
+        deviceZone = Some("Asia/Tokyo")
+      )
       boundaryFirst <- captured.take.timeout(30.seconds)
       _ = assertEquals(boundaryFirst, Some("Asia/Tokyo"))
       _ <- toolEntered.take.timeout(30.seconds)
       _ <- ref ! AgentCommand.ImmediateInput("same-zone injection", fromUser = true, deviceZone = Some("Asia/Tokyo"))
       _ <- ref ! AgentCommand.AskUser("boundary-fifo", Nil, Some(barrierRef))
       barrierAnswer <- barrier.take.timeout(30.seconds)
-      _ = assert(nebflow.shared.AskUserDispatch.isFailure(barrierAnswer) && barrierAnswer.head.contains("boundary-fifo"))
+      _ = assert(
+        nebflow.shared.AskUserDispatch.isFailure(barrierAnswer) && barrierAnswer.head.contains("boundary-fifo")
+      )
       _ <- overrideCall.set(Some(true))
       _ <- toolRelease.offer(())
       boundaryNext <- captured.take.timeout(30.seconds)
@@ -46,8 +54,12 @@ object DeviceZoneBoundaryChecks:
       _ <- (for
         _ <- overrideCall.set(Some(true))
         _ <- blockTool.set(true)
-        _ <- ref ! AgentCommand.UserInput("different start", clientMessageId = Some("different-start"),
-          fromUser = true, deviceZone = Some("Asia/Tokyo"))
+        _ <- ref ! AgentCommand.UserInput(
+          "different start",
+          clientMessageId = Some("different-start"),
+          fromUser = true,
+          deviceZone = Some("Asia/Tokyo")
+        )
         first <- captured.take.timeout(30.seconds)
         _ = assertEquals(first, Some("Asia/Tokyo"))
         _ <- toolEntered.take.timeout(30.seconds)
@@ -65,8 +77,12 @@ object DeviceZoneBoundaryChecks:
       _ <- (for
         _ <- overrideCall.set(Some(true))
         _ <- blockTool.set(true)
-        _ <- ref ! AgentCommand.UserInput("missing start", clientMessageId = Some("missing-start"),
-          fromUser = true, deviceZone = Some("Asia/Tokyo"))
+        _ <- ref ! AgentCommand.UserInput(
+          "missing start",
+          clientMessageId = Some("missing-start"),
+          fromUser = true,
+          deviceZone = Some("Asia/Tokyo")
+        )
         first <- captured.take.timeout(30.seconds)
         _ = assertEquals(first, Some("Asia/Tokyo"))
         _ <- toolEntered.take.timeout(30.seconds)
@@ -84,8 +100,12 @@ object DeviceZoneBoundaryChecks:
       _ <- (for
         _ <- overrideCall.set(Some(true))
         _ <- blockTool.set(true)
-        _ <- ref ! AgentCommand.UserInput("mail boundary start", clientMessageId = Some("mail-boundary-start"),
-          fromUser = true, deviceZone = Some("Asia/Tokyo"))
+        _ <- ref ! AgentCommand.UserInput(
+          "mail boundary start",
+          clientMessageId = Some("mail-boundary-start"),
+          fromUser = true,
+          deviceZone = Some("Asia/Tokyo")
+        )
         first <- captured.take.timeout(30.seconds)
         _ = assertEquals(first, Some("Asia/Tokyo"))
         _ <- toolEntered.take.timeout(30.seconds)
@@ -104,16 +124,25 @@ object DeviceZoneBoundaryChecks:
     yield ()
 
   private def stickyAndNext(
-    ref: ActorRef[AgentCommand], captured: Queue[IO, Option[String]], done: Queue[IO, Unit],
-    blockTool: Ref[IO, Boolean], overrideCall: Ref[IO, Option[Boolean]],
-    entered: Queue[IO, Unit], release: Queue[IO, Unit], barrier: Queue[IO, List[String]],
+    ref: ActorRef[AgentCommand],
+    captured: Queue[IO, Option[String]],
+    done: Queue[IO, Unit],
+    blockTool: Ref[IO, Boolean],
+    overrideCall: Ref[IO, Option[Boolean]],
+    entered: Queue[IO, Unit],
+    release: Queue[IO, Unit],
+    barrier: Queue[IO, List[String]],
     barrierRef: ActorRef[List[String]]
   ): IO[Unit] =
     for
       _ <- overrideCall.set(Some(true))
       _ <- blockTool.set(true)
-      _ <- ref ! AgentCommand.UserInput("sticky start", clientMessageId = Some("sticky-start"),
-        fromUser = true, deviceZone = Some("Asia/Tokyo"))
+      _ <- ref ! AgentCommand.UserInput(
+        "sticky start",
+        clientMessageId = Some("sticky-start"),
+        fromUser = true,
+        deviceZone = Some("Asia/Tokyo")
+      )
       first <- captured.take.timeout(30.seconds)
       _ = assertEquals(first, Some("Asia/Tokyo"))
       _ <- entered.take.timeout(30.seconds)
@@ -138,8 +167,12 @@ object DeviceZoneBoundaryChecks:
       _ <- overrideCall.set(Some(false))
       _ <- done.take.timeout(30.seconds)
       _ <- overrideCall.set(Some(true))
-      _ <- ref ! AgentCommand.UserInput("next turn source", clientMessageId = Some("sticky-next"),
-        fromUser = true, deviceZone = Some("Europe/Paris"))
+      _ <- ref ! AgentCommand.UserInput(
+        "next turn source",
+        clientMessageId = Some("sticky-next"),
+        fromUser = true,
+        deviceZone = Some("Europe/Paris")
+      )
       next <- captured.take.timeout(30.seconds)
       _ = assertEquals(next, Some("Europe/Paris"))
       _ <- overrideCall.set(Some(false))

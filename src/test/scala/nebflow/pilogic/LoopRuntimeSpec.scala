@@ -6,9 +6,9 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import scala.concurrent.duration.*
+import nebflow.pilogic.LoopTestKit.*
 
-import LoopTestKit.*
+import scala.concurrent.duration.*
 
 /**
  * 双层循环体运行时（增量轮）：A-1/A-2/A-5/A-8/A-10 分支语义 + steering/follow-up/settle +

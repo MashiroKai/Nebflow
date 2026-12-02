@@ -98,6 +98,43 @@ class ModelUnavailableCardSpec extends CatsEffectSuite:
     }
   }
 
+  // ── 诊断等待上限不得冒充模型请求超时（作者令 2026-11-29 18:45）──────────────
+  // 作者报障逐字：「timeout after 20000ms (bounded diagnosis wait)，我需要具体一点的
+  // 报错。这个我分不清是什么原因」——诊断探针自身的 20s 有界等待耗尽时，旧分类把它
+  // 归为 Timeout（模型请求超时），冒充了模型侧证据。修复后该形态必须单列
+  // diagnosis-wait-cap，语义 = 「诊断等待超过20秒，尚未确认模型请求失败原因」。
+
+  private val LiveDiagnosisCapDetail =
+    "timeout after 20000ms (bounded diagnosis wait)" // 现网 99635901a 实测原文
+
+  test("🔴 diagnosis-wait-cap is NOT model-request timeout (bounded diagnosis wait must not masquerade)") {
+    val F = ModelUnavailableCard.FailureClass
+    IO {
+      val fc = F.fromDetail(LiveDiagnosisCapDetail)
+      assert(fc != F.Timeout, s"诊断等待上限被冒充为模型请求超时: got ${F.wire(fc)}")
+      assertEquals(F.wire(fc), "diagnosis-wait-cap")
+      // 异常形态同样不得冒充（探针异常被包装上抛时）。
+      val (ec, _) = F.classify(new RuntimeException(LiveDiagnosisCapDetail))
+      assert(ec != F.Timeout, s"exception 形态也被冒充为 Timeout: got ${F.wire(ec)}")
+      assertEquals(F.wire(ec), "diagnosis-wait-cap")
+    }
+  }
+
+  test("diagnosis-wait-cap: wire/label 单点拼写；真正模型请求超时仍是 Timeout（两形态可区分）") {
+    val F = ModelUnavailableCard.FailureClass
+    IO {
+      assertEquals(F.wire(F.DiagnosisWaitCap), "diagnosis-wait-cap")
+      assert(F.label(F.DiagnosisWaitCap).contains("诊断等待上限"), "用户面标签写明诊断等待上限")
+      assert(F.label(F.DiagnosisWaitCap).contains("尚未确认模型请求失败原因"), "标签承认原因未确认")
+      assertEquals(F.code(F.DiagnosisWaitCap), None)
+      // 真超时形态不动：HTTP 504 文本带 timeout 关键词 = 既有 Timeout 归类；
+      // 类型化 TimeoutException = Timeout。
+      assertEquals(F.fromDetail("HTTP 504: gateway timeout"), F.Timeout)
+      assertEquals(F.fromDetail("HTTP 503: upstream unavailable"), F.HttpStatus(503))
+      assertEquals(F.classify(new java.util.concurrent.TimeoutException("timeout"))._1, F.Timeout)
+    }
+  }
+
   // ── ③ 测试 LLM：成功与失败两条路径的回报体 ────────────────────────────────────
 
   test("③ test-llm result: success carries latency; failure carries class + code + detail") {

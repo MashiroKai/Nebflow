@@ -1,15 +1,9 @@
 package nebflow.neblink
 
-import nebflow.neblink.relay.PresenceCandidateProbe
-
-import nebflow.neblink.core.EndpointPreference
-
-import nebflow.neblink.core.NeblinkServerConfig
-
-import nebflow.neblink.core.NeblinkClient
-
 import cats.effect.unsafe.implicits.global
 import io.circe.syntax.*
+import nebflow.neblink.core.{EndpointPreference, NeblinkClient, NeblinkServerConfig}
+import nebflow.neblink.relay.PresenceCandidateProbe
 
 /**
  * IPv6 优先改造的**真机读数夹具**（2026-11-04，非 spec）：

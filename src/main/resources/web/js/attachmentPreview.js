@@ -473,17 +473,20 @@ async function runProgressAttempt(paneEl, args) {
  * @typedef {{ id: string, title?: string, fileName?: string, itemType?: string,
  *   load: (h: {onProgress: (loaded: number, total: number) => void, signal?: AbortSignal}) => Promise<{blob: Blob, version?: string}>,
  *   cacheKey?: string, absPath?: string, pinned?: boolean, timeoutMs?: number,
- *   allowExcluded?: boolean }} PreviewWithProgressArgs
+ *   allowExcluded?: boolean, device?: string, srcPath?: string }} PreviewWithProgressArgs
  *   id = Canvas tab id（重复点击即复用）；itemType 缺席时按文件名 + 内容嗅探判；
  *   load = 字节获取（调用方注入**既有**路由的流式读出器；本模块零 fetch，`signal`
  *   由本模块下发、调用方透传给 fetch）；cacheKey = 档2 缓存键（缺席 = 不缓存）；
  *   absPath/pinned = 页签可恢复性（Pop 文件卡腿用；附件腿不传 = 逐字现状）；
  *   timeoutMs = 取数超时（缺省 30s；0 = 不设）；allowExcluded = 允许 html 等
- *   排除面入渲染（Pop 文件卡腿专用；附件腿不传 = 排除面逐字不变）。
+ *   排除面入渲染（Pop 文件卡腿专用；附件腿不传 = 排除面逐字不变）；
+ *   device/srcPath = 跨机 Pop 批（2026-11-29）：远端引用页签的来源身份，
+ *   随 openTab 落 entry（device/filePath）——后续刷新/存档按来源身份回到
+ *   来源设备重验授权与新鲜度。本地件不传 = 逐字现状。
  * @param {PreviewWithProgressArgs} p
  * @returns {Promise<'ok'|'unsupported'|'failed'|'aborted'>}
  */
-export async function previewWithProgress({ id, title, fileName, itemType, load, cacheKey, absPath, pinned, timeoutMs, allowExcluded }) {
+export async function previewWithProgress({ id, title, fileName, itemType, load, cacheKey, absPath, pinned, timeoutMs, allowExcluded, device, srcPath }) {
   if (!id || typeof load !== 'function') return 'failed';
   if (alreadyOpen(id)) return 'ok';
   // 判据先行（同步、零取数）：与 previewBlob 同一真源。openTab 的 type 用它，
@@ -491,7 +494,14 @@ export async function previewWithProgress({ id, title, fileName, itemType, load,
   const typeGuess = itemType || itemTypeForFileName(fileName || '');
   // 🔴 tab-first：openTab 同步执行（面板 + 标签当帧可见），取数在其后 ——
   // 「取到了才开 tab」正是 pop-optimistic-canvas 批要修的缺陷本体。
-  const entry = openTab(id, title || id, { type: typeGuess || 'generic', absPath, pinned: !!pinned });
+  const entry = openTab(id, title || id, {
+    type: typeGuess || 'generic',
+    absPath,
+    pinned: !!pinned,
+    // 跨机 Pop 批：来源身份随页签落账（远端刷新腿 tabReadRequest 消费）。
+    device: device || '',
+    filePath: srcPath || null,
+  });
   if (!entry) return 'failed';
   entry.paneEl.dataset.attachmentPreview = '1';
   // absPath 必须随取数腿一起进渲染上下文（ask-image-ticket 批 2026-11-24，S1 红

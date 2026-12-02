@@ -8,6 +8,7 @@ import nebflow.core.tools.RelayExecAudit
 import nebflow.shared.PathUtil
 
 import java.nio.file.{Files, Path}
+
 import scala.jdk.CollectionConverters.*
 
 /**
@@ -187,6 +188,48 @@ class RelayExecAuditSpec extends CatsEffectSuite:
     yield assertEquals(Files.isRegularFile(logsPath), true, "写盘失败不得改动既有文件"))
       .guarantee(IO.blocking(os.remove.all(blockedRoot)))
       .void
+  }
+
+  // ===== F4（direct-leg-recovery 批 2026-12-01）：attempted/skipReason 加性键 =====
+
+  test("F4:record 带 attempted/skipReason ⇒ 加性键落行；缺省不落键 = 旧行为逐字节") {
+    for
+      _ <- RelayExecAudit.record(
+        sourceDeviceId = "qa-src",
+        targetDeviceId = "peer-1",
+        via = "relay",
+        action = "Bash",
+        command = "ssh host",
+        projectRoot = "/p",
+        cwd = "/c",
+        attempted = Some(false),
+        skipReason = "negative-cache"
+      )
+      _ <- RelayExecAudit.record(
+        sourceDeviceId = "qa-src",
+        targetDeviceId = "peer-1",
+        via = "p2p",
+        action = "Bash",
+        command = "echo hi",
+        projectRoot = "/p",
+        cwd = "/c",
+        attempted = Some(true)
+      )
+      _ <- RelayExecAudit.record("qa-src", "peer-1", "p2p", "Bash", "echo old", "/p", "/c")
+      lines <- IO.blocking(auditLines)
+    yield
+      assertEquals(lines.length, 3, "三行：旁路行 + 直连行 + 缺省旧行")
+      val rows = lines.map(l => parse(l).fold(e => fail(s"invalid JSONL: $e"), identity).hcursor)
+      // 行1：attempted=false + skipReason=negative-cache（中继派发行断言口径）
+      assertEquals(rows(0).downField("attempted").as[Boolean], Right(false), "attempted=false 落键")
+      assertEquals(rows(0).downField("skipReason").as[String], Right("negative-cache"), "skipReason 落键")
+      // 行2：attempted=true（直连派发行断言口径），skipReason 键不落
+      assertEquals(rows(1).downField("attempted").as[Boolean], Right(true))
+      assertEquals(rows(1).downField("skipReason").as[String].toOption, None, "attempted=true 行不落 skipReason 键")
+      // 行3：缺省调用 ⇒ 两键都不落（旧行为逐字节一致，kind 先例同款）
+      assertEquals(rows(2).downField("attempted").as[Boolean].toOption, None, "缺省不落 attempted 键（旧行为）")
+      assertEquals(rows(2).downField("skipReason").as[String].toOption, None, "缺省不落 skipReason 键（旧行为）")
+    end for
   }
 
 end RelayExecAuditSpec

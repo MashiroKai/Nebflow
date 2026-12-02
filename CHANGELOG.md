@@ -5,6 +5,7 @@
 ### Changes
 
 - Add the ELI5 conclusion/report writing principle and a creation-stamp-gated validator rule; existing documents are not newly failed by this rule.
+- Portal 压缩降流量 B2/B3/B4（契约 v1.4 增量）：`body_frame` 加可选 `enc`（none|gzip，缺省缺字段＝none，旧帧逐字节不变；v2 协商＋请求方 `x-neblink-body-enc: gzip` 声明双门控才压，类型表＋512B 小帧门＋4MiB 发送/解压同钳帽）；`relay_response` 输出压缩通道（请求方 `relay_request.params` 声明 `respEnc: "gzip"`，应答方达标才把 output 换成 `NEBGZ1:` 标记形态，16MiB 帽，解码失败按协议错整请求报错）；面板解码模块 `portalEnc.js`（DecompressionStream 解 gzip 帧循环＋同帽同纪律，能力缺失即不声明、面板照常工作）。向量文件升 v1.4（v1.3 的 50 条逐字节保头＋4 条 body_frame enc 向量）；今天线上 relay echo 门未放开 ⇒ 全链行为与历史逐字一致、零流量变化。
 
 ## 2026.11.26-beta.1
 

@@ -1,7 +1,7 @@
 package nebflow.actor
 
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.std.Queue
+import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import munit.CatsEffectSuite
 

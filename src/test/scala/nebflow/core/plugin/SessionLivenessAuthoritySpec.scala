@@ -4,6 +4,7 @@ import cats.effect.{Deferred, IO}
 import munit.CatsEffectSuite
 
 class SessionLivenessAuthoritySpec extends CatsEffectSuite:
+
   test("replacing a generation invalidates the old generation and old cleanup cannot remove the new one") {
     for
       authority <- SessionLivenessAuthority.create

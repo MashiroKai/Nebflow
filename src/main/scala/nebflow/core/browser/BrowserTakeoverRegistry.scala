@@ -1,10 +1,12 @@
 package nebflow.core.browser
 
 import java.util.concurrent.ConcurrentHashMap
+
 import scala.jdk.CollectionConverters.*
 
 /** Process-local session ownership and leases. Lock order: journal, then one session. */
 final class BrowserTakeoverRegistry:
+
   private final class State:
     var owner: Option[String] = None
     var lease: Option[String] = None
@@ -52,6 +54,28 @@ final class BrowserTakeoverRegistry:
     val s = state(session)
     s.synchronized { s.lease.nonEmpty }
 
+  /**
+   * BU 按需围观入口批 · 支1（2026-12-02）：该浏览器会话是否存在**可信归属登记**
+   * （owner 非空）——围观闸与接管闸同源（设计稿 §六「无可信归属登记的会话不能围观，
+   * 同『不能接管』口径，防止围观变成旁路」）。只读登记位，不读租约：围观不持租约、
+   * 不挡动词（§九动词互斥口径不动）。
+   */
+  def isOwned(session: String): Boolean =
+    val s = state(session)
+    s.synchronized { s.owner.nonEmpty }
+
+  /**
+   * BU 按需围观入口批 · 支1（2026-12-02）：归属反查——某 agent 会话名下的浏览器
+   * 会话名集（快照行 `browserWatch` 块「活跃会话/接管中」两态的枚举数据源；登记
+   * 在 `ensure()` 开浏览器时写入、`close()` 时移除，故在册 ≈ 开着）。逐会话在
+   * 各自锁内读，过程锁顺序不变（journal（无）→ 单会话）。
+   */
+  def sessionsOwnedBy(owner: String): List[String] =
+    states.asScala.iterator
+      .map { case (name, s) => s.synchronized { if s.owner.contains(owner) then Some(name) else None } }
+      .flatten
+      .toList
+
   def remove(session: String): Unit =
     val s = state(session)
     s.synchronized { s.owner = None; s.lease = None }
@@ -63,5 +87,8 @@ final class BrowserTakeoverRegistry:
 
   def finish(request: String): Unit =
     states.values().asScala.foreach { s =>
-      s.synchronized { if s.lease.contains(request) then { s.inputEnabled = false; s.lease = None } }
+      s.synchronized {
+        if s.lease.contains(request) then
+          s.inputEnabled = false; s.lease = None
+      }
     }

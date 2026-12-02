@@ -5,7 +5,6 @@ import cats.effect.unsafe.implicits.global
 import io.circe.Json
 import io.circe.syntax.*
 import munit.FunSuite
-
 import nebflow.core.root.{LoginGuard, Refusal}
 
 import scala.collection.mutable.ListBuffer
@@ -138,5 +137,28 @@ class LoginGateCliSpec extends FunSuite:
     val codes = SignInFailure.all.map(_.code)
     assert(codes.contains("account_switch_requires_logout"), s"闭集缺新码位: $codes")
     assertEquals(codes.count(_ == "account_switch_requires_logout"), 1, "码不得重复")
+
+  test("T1 (web): signInWebWith 前置门拒 ⇒ 零出站、不打开浏览器、exit 1 + 守卫文案全透传"):
+    val fake = PostFake(happyReply)
+    var browserOpened = 0
+    val gate: String => IO[Either[Refusal, Unit]] = _ => IO.pure(gateRefusal)
+    val result = LoginFlow
+      .signInWebWith(
+        CliContext.offline(),
+        post = fake.post,
+        getAuthState = _ => IO.pure(Right(json("""{"status":"pending"}"""))),
+        getStatus = () => IO.pure(Right(json(statusJson))),
+        openBrowser = _ => IO { browserOpened += 1; Right(()) },
+        loginGate = gate
+      )
+      .unsafeRunSync()
+    assertEquals(fake.calls.size, 0, "前置门拒 ⇒ auth/start 绝不发生")
+    assertEquals(browserOpened, 0, "前置门拒 ⇒ 不得打开浏览器")
+    result match
+      case CliResult.Error(line, 1) =>
+        assert(line.contains("account_switch_requires_logout"), s"闭集稳定码随件: $line")
+        assert(line.contains("account-switch-requires-logout"), s"底层连字符码随文案透传: $line")
+        assert(line.contains("stand logout"), s"先登出建议必须可行动: $line")
+      case other => fail(s"expected H3 failure (exit 1), got $other")
 
 end LoginGateCliSpec

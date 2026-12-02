@@ -20,6 +20,13 @@ import nebflow.shared.PeerInfo
  *   - `Mac (dd8cfd22) [online · macos] - 描述 · caps: … [cwd=… | os=Darwin …]`
  *   - `OldBox (abcd1234) [offline · linux]`（登记表/画像在册但 presence 不在）
  *
+ * 在线口径（rosterflag 批 2026-12-01 A1，改前 = 在册即 `[online]`）：对端行的状态段由
+ * 注入的新鲜度谓词（单源 = `NeblinkService.isPeerOnline`，UI badge 同源；经装配方以
+ * 函数值注入——core 面不引 neblink 类型，分层闸 scala-layers 判据）判定；新鲜度在线
+ * 但直连 presence WS 不在 ⇒ `[online · relay · …]`（中继可达即在线，直连状态单独
+ * 显示——设备事实与直连路径两态解耦，名册不再把「直连抖动」渲染成「设备离线」）。
+ * 本机行恒 `[online]` 不变（本机引擎此刻正在跑）。
+ *
  * 本机行与对端行**同形态**（同一 `[状态 · …平台]` 括号语法，无任何身份徽标）：2026-11-02
  * 批「local 展示面退场」（作者裁定「仅改 local 展示面」）把 `[local …]` 徽标与
  * `FleetConfig.explicitDeviceRefusal` 的 `(= local)` 括注整对退役 —— 「这台就是当前
@@ -87,11 +94,22 @@ object FleetRoster:
     profiles: Map[String, DeviceProfileEntry],
     now: Long,
     enforce: Boolean,
+    /**
+     * rosterflag 批（2026-12-01 A1）：在线新鲜度谓词（UI badge 同源，窗口参数在装配点
+     * 经窄口 `NeblinkServicePort.syncIntervalSec` 现读后烤进谓词；core 面只收函数值，
+     * 不引 neblink 类型——单源仍 = `NeblinkService.isPeerOnline`，禁两套「在线」定义）。
+     */
+    peerFresh: (PeerInfo, Long) => Boolean,
+    /**
+     * 直连 presence WS 在册读数（`presenceServiceOpt.isConnected`）；新鲜度在线但直连
+     * 不在 ⇒ 行内 `relay` 标记——中继可达即在线，直连状态单独显示，不冒充直连。
+     */
+    directConnected: String => Boolean,
     maxRows: Int = MaxRows
   ): String =
     val rows = scala.collection.mutable.ListBuffer.empty[String]
     local.foreach(l => rows += localRow(l))
-    peers.foreach(p => rows += peerRow(p, profiles, now))
+    peers.foreach(p => rows += peerRow(p, profiles, now, peerFresh, directConnected))
     // 离线已知行：presence 在场的（对端表）与配对/画像去重后剩余的，按名排序。
     val onlineIds = peers.map(_.deviceId).toSet ++ local.map(_.deviceId).toSet
     offlineKnown
@@ -129,9 +147,29 @@ object FleetRoster:
     val version = if l.version.trim.isEmpty then "" else s" · v${l.version.trim}"
     s"${l.deviceName} (${shortId(l.deviceId)}) [online$version · ${l.platform}]${descSegment(l.userDescription)}${capsSegment(l.capabilities)}"
 
-  private def peerRow(p: PeerInfo, profiles: Map[String, DeviceProfileEntry], now: Long): String =
+  /**
+   * 对端行 —— rosterflag 批（2026-12-01 A1）改口径：在册**不再**无条件 `[online]`，改用
+   * 与 UI badge / `/neblink/status` 同一新鲜度谓词（注入的 [[peerFresh]]，单源 =
+   * `NeblinkService.isPeerOnline`，`NeblinkRoutes.scala` 同源，禁两套「在线」定义）：
+   *   - 新鲜度窗外（server 报 offline / 心跳链路断超窗）⇒ `[offline …]`（诚实降级）；
+   *   - 新鲜度在线 + 直连 WS 在 ⇒ `[online · platform]`（直连面健康，形状与改前逐字一致）；
+   *   - 新鲜度在线 + 直连 WS 不在 ⇒ `[online · relay · platform]`——**中继可达即在线**
+   *     （link-server 心跳活 = 对端可服务的真源），直连抖动不再谎报离线，也不冒充直连。
+   */
+  private def peerRow(
+    p: PeerInfo,
+    profiles: Map[String, DeviceProfileEntry],
+    now: Long,
+    peerFresh: (PeerInfo, Long) => Boolean,
+    directConnected: String => Boolean
+  ): String =
+    val fresh = peerFresh(p, now)
+    val state =
+      if !fresh then "offline"
+      else if directConnected(p.deviceId) then "online"
+      else "online · relay"
     val base =
-      s"${p.deviceName} (${shortId(p.deviceId)}) [online · ${p.platform}]${descSegment(p.userDescription)}${capsSegment(p.capabilities)}"
+      s"${p.deviceName} (${shortId(p.deviceId)}) [$state · ${p.platform}]${descSegment(p.userDescription)}${capsSegment(p.capabilities)}"
     // 画像摘要 + 回拉约定提示沿既有渲染面（DeviceProfileSpec 钉住的两函数，禁改）。
     base + DeviceProfile.renderSummary(p, profiles, now) + DeviceProfile.renderCaptureHint(p, profiles)
 

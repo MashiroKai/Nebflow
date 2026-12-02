@@ -463,21 +463,25 @@ console.log('E 双模态');
   check('IME 合成态 Enter 不发送', ime.after === ime.before, `sent ${ime.before}→${ime.after}`);
   check('IME 合成态 Enter 不切模式', ime.mode === 'edit', ime.mode);
 
-  // 真实 Enter：发送 + edit→meta（必须先有内容，空 Enter 不产生帧）
+  // 真实 Enter：发送后保持 edit 态与输入框焦点（连续输入不失焦、不出 #chat 灰框）
   await s.page.evaluate(() => { const i = document.getElementById('input'); i.focus(); });
   await s.page.keyboard.type('键盘验收');
   await s.page.waitForTimeout(120);
   const sent = await s.page.evaluate(() => (window.__wsSent || []).length);
   await s.page.keyboard.press('Enter');
   await s.page.waitForTimeout(350);
-  const afterSend = await s.page.evaluate(() => ({
-    sent: (window.__wsSent || []).length,
-    mode: document.body.dataset.nfMode,
-    focus: document.activeElement?.id || document.activeElement?.tagName,
-  }));
+  const afterSend = await s.page.evaluate(() => {
+    const f = document.querySelector('.nf-chat-focus-frame');
+    return {
+      sent: (window.__wsSent || []).length,
+      mode: document.body.dataset.nfMode,
+      focus: document.activeElement?.id || document.activeElement?.tagName,
+      frameDisplay: f ? getComputedStyle(f).display : 'none',
+    };
+  });
   check('Enter 发送（产生帧）', afterSend.sent > sent, `${sent}→${afterSend.sent}`);
-  check('Enter 后 edit → meta', afterSend.mode === 'meta', JSON.stringify(afterSend));
-  check('Enter 后焦点离开输入框', afterSend.focus !== 'input', afterSend.focus);
+  check('Enter 后保持 edit 态（连续输入不失焦）', afterSend.mode === 'edit', JSON.stringify(afterSend));
+  check('Enter 后焦点留在输入框且无灰框', afterSend.focus === 'input' && afterSend.frameDisplay === 'none', JSON.stringify(afterSend));
   await s.close();
 }
 

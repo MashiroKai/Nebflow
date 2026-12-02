@@ -146,6 +146,33 @@ export function messageFooter(spec = {}) {
   return badge;
 }
 
+// ── ⑤ 行 footer 归属裁定（chatmeta 批 2026-12-01 作者令）───────────────────
+// 规则：**每个可见行恰好一个 footer**；叠卡（＋文件卡）整组共用最下方一枚；
+// 无可见内容的行零 footer。本函数是纯裁定（零 DOM），装配点据此落节点——
+// 单测 scripts/tests/chat-meta-footer-plan.test.mjs 锚定四态。
+/**
+ * @param {{bubbleVisible: boolean, hasAttGroup: boolean, attGroupChildren: number,
+ *          hasGroupFooter: boolean}} state
+ * @returns {{appendGroupFooter: boolean, mergeMetaIntoGroupFooter: boolean,
+ *            appendMeta: boolean}}
+ *   · appendGroupFooter + mergeMetaIntoGroupFooter ⇒ 组 footer 就是该行唯一 footer
+ *     （copy/quote 动作由装配点并入组 footer，meta 不再另出一枚）；
+ *   · appendMeta ⇒ 该行可见内容=泡（或泡+非叠卡附件），meta 是唯一 footer；
+ *   · 双 false ⇒ 无可见内容行，零 footer（禁孤儿）。
+ */
+export function resolveLineFooterPlan({ bubbleVisible, hasAttGroup, attGroupChildren, hasGroupFooter }) {
+  const attVisible = !!hasAttGroup && attGroupChildren > 0;
+  if (!bubbleVisible && !attVisible) {
+    // 无可见内容（空正文且附件区无卡）⇒ 零 footer。
+    return { appendGroupFooter: false, mergeMetaIntoGroupFooter: false, appendMeta: false };
+  }
+  if (hasGroupFooter) {
+    // 叠卡整组在场 ⇒ 组 footer 即该行唯一 footer（泡有正文也不另出 meta）。
+    return { appendGroupFooter: true, mergeMetaIntoGroupFooter: true, appendMeta: false };
+  }
+  return { appendGroupFooter: false, mergeMetaIntoGroupFooter: false, appendMeta: true };
+}
+
 // ── ③ 叠卡 footer 分态 ─────────────────────────────────────────────────────
 /**
  * 叠卡**合起**态 footer —— 属于**整组**（一枚节点，动作作用于全部条目）。

@@ -1,23 +1,21 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.social.*
-
 import cats.effect.std.Dispatcher
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.actor.{AgentDef, InteractionAnswered, InteractionHubCommand}
 import nebflow.agent.{AgentLibrary, InteractionHub, SendConfirm, SharedResources, SubAgentTaskStore}
-import nebflow.core.FileChangeTracker
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.{FileLockManager, FriendMessageTool, ToolContext, ToolError}
-import nebflow.core.{RateLimiter, SessionStore}
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
+import nebflow.neblink.core.*
+import nebflow.neblink.social.*
 import nebflow.shared.{FallbackAttempt, LlmHandle, LlmRequest, LlmResponse, StreamChunk, ThinkingConfig}
 
 import scala.concurrent.duration.*

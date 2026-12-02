@@ -27,8 +27,12 @@
     </encoder>
     <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
       <fileNamePattern>${STAND_HOME:-${NEBFLOW_HOME:-${user.home}/.stand}}/logs/stand.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
-      <maxHistory>7</maxHistory>
-      <totalSizeCap>200MB</totalSizeCap>
+      <!-- 保留 14 天（neblink-client-tuning 2026-12-01，修前 7）；磁盘上限 2GB
+           （修前 200MB ≈ 一个风暴日的体量 —— 2026-12-01 实测 stand.*.log 全天
+           227MB ⇒ 「只留 ~1 天」现象的成因是 totalSizeCap 触顶，不是 maxHistory）。
+           NebLink／链路日志（logger nebflow.neblink.* / nebflow.conn）随本滚动族。 -->
+      <maxHistory>14</maxHistory>
+      <totalSizeCap>2GB</totalSizeCap>
       <maxFileSize>50MB</maxFileSize>
     </rollingPolicy>
     <filter class="ch.qos.logback.classic.filter.ThresholdFilter">

@@ -846,7 +846,22 @@ When to use:
             List(
               s"freeze: kind=${fd.kind.wire} needsHuman=${fd.needsHuman} autoRecoverable=${fd.autoRecoverable} " +
                 s"reason=${fd.reasonWire}",
-              s"freeze.label: ${fd.labelEn}",
+              s"freeze.label: ${fd.labelEn}"
+            ) ++ (if rec.errorFreezeRound > 0 then
+                    // llm-silent-recovery 批（作者设计令 2026-12-02 00:43；差距表 #6）：
+                    // 四元组查询行——第几次（round）/退避等待（resumes in）/自何时
+                    // （frozen since）。最后一次错误见 task.lastError 行（delegate）。
+                    val resumeTxt =
+                      if rec.errorFreezeResumeAt > now then s"resumes in ~${fmtDuration(rec.errorFreezeResumeAt - now)}"
+                      else "resuming"
+                    List(
+                      s"freeze.wait: silent-recovery round=${rec.errorFreezeRound}, $resumeTxt" +
+                        (if rec.errorFreezeSince > 0 then
+                           s", frozen since ${fmtDuration(now - rec.errorFreezeSince)} ago"
+                         else "") +
+                        " (backoff caps at 5min; retries indefinitely until recovery or a provider switch)"
+                    )
+                  else Nil) ++ List(
               "freeze.recovery: " +
                 (if fd.needsHuman then
                    "AgentControl restart (resume from the checkpoint in the SAME session) or cancel (terminal); " +
@@ -943,8 +958,7 @@ When to use:
               // ≤2 或后缀包含），先防误判再谈记录（记录从未消失）。
               didYouMean(resources, registry, sessionId).map { suggestions =>
                 val hint =
-                  if suggestions.nonEmpty then
-                    s" Did you mean: ${suggestions.map(s => s"'$s'").mkString(", ")}?"
+                  if suggestions.nonEmpty then s" Did you mean: ${suggestions.map(s => s"'$s'").mkString(", ")}?"
                   else ""
                 Left(
                   ToolError(
@@ -1018,11 +1032,13 @@ When to use:
     registry: Map[String, AgentRecord],
     query: String
   ): IO[List[String]] =
-    resources.subAgentTaskStore.findAllTasks()
+    resources.subAgentTaskStore
+      .findAllTasks()
       .map(tasks => didYouMeanCandidates(query, registry.keys ++ tasks.map(_.taskId)))
       .handleErrorWith(_ => IO.pure(didYouMeanCandidates(query, registry.keys)))
 
-  /** 外部 delegate 的 status 详情（进度缓冲 + 地址簿记录 + mailbox 深度）。 */  private def externalStatusBody(sessionId: String): IO[Either[ToolError, String]] =
+  /** 外部 delegate 的 status 详情（进度缓冲 + 地址簿记录 + mailbox 深度）。 */
+  private def externalStatusBody(sessionId: String): IO[Either[ToolError, String]] =
     nebflow.core.executor.ExternalOutputStore.read(sessionId, 0).flatMap {
       case None =>
         nebflow.core.delegate.DelegateRegistry.find(sessionId) match
@@ -1370,7 +1386,9 @@ When to use:
               val verifyBudget = nebflow.core.delegate.CancelReceipt.verifyBudgetMs
               tombstoneWrite *> (sup ! AgentEvent.Cancelled(rec.sessionId, reason)).flatMap { _ =>
                 val panelFrame =
-                  if rec.kind == AgentKind.Flow && rec.sessionId.startsWith(nebflow.core.project.NodeEngine.SessionPrefix)
+                  if rec.kind == AgentKind.Flow && rec.sessionId.startsWith(
+                      nebflow.core.project.NodeEngine.SessionPrefix
+                    )
                   then
                     notifyWs.fold(IO.unit)(ws =>
                       nebflow.core.node.NodeRunner

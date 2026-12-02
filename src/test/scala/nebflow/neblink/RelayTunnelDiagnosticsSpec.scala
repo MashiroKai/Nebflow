@@ -1,9 +1,8 @@
 package nebflow.neblink
 
-import nebflow.neblink.relay.*
-
 import io.circe.Json
 import munit.FunSuite
+import nebflow.neblink.relay.*
 
 import java.net.URI
 import java.net.http.{HttpClient, HttpHeaders, HttpResponse, WebSocketHandshakeException}

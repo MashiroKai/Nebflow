@@ -3,6 +3,7 @@ package nebflow.cli
 import cats.effect.IO
 import cats.syntax.all.*
 import nebflow.core.AtomicJson
+import nebflow.core.GuardPlan
 import nebflow.shared.{Branding, PathUtil}
 
 import java.nio.charset.StandardCharsets
@@ -65,6 +66,13 @@ object DetachedApply:
     layout: Layout,
     /** update：apply 后健康闸必须应答的版本；restart = None。 */
     targetVersion: Option[String] = None,
+    /**
+     * update **回滚腿**健康门应答的版本 = 晋升前实际在役版（回滚健康门批
+     * 2026-12-01 · #3606 阶段二）。None = 回滚腿仅断言健康。回滚的真实目标是
+     * 「旧版继续服务」——旧实现回滚腿复用 targetVersion 判等，语义不可满足
+     * （#3605 事故缺陷三：beta.1 健康在役却判 FATAL）。
+     */
+    rollbackVersion: Option[String] = None,
     /** 旧实例 pid（有则进日志作证据；脚本以端口为准，不赌 pid 文件新鲜度）。 */
     oldPid: Option[Long] = None,
     /** Windows 计划任务名（固定名 + /F 覆盖；同名并发由 /Run 报错拦下）。 */
@@ -166,47 +174,6 @@ object DetachedApply:
 
   // ── launcher / 安装根解析（两平台生产形态的既定布局）───────────────────
 
-  /**
-   * 平台 launcher 解析。候选链（先命中先赢）：
-   *   1. `STAND_LAUNCHER` 显式覆盖；
-   *   2. `INSTALL_DIR` —— 安装器自己的安装根旋钮（隔离安装正是这么装的）；
-   *   3. **本进程正在跑的那个 jar 所在目录** —— 唯一不靠假设的证词：launcher
-   *      就躺在它启动的 jar 旁边（2026-11-21 跨机 E2E 缺陷 ⑥）；
-   *   4. 平台缺省（posix `~/.stand/bin/stand`；windows `%LOCALAPPDATA%\stand\stand.cmd`）。
-   *
-   * 为什么补 2/3：原先只有 1/4 ⇒ **隔离安装后 `stand update --from <jar>` 必然失败**
-   * （实测：`stand launcher not found (posix: ~/.stand/bin/stand; windows:
-   * %LOCALAPPDATA%\stand\stand.cmd)`，而该实例装在 `C:\stand-e2e\bin`）。
-   * `update`/`restart` 是隔离实例验收的核心面，装得下却更新不了不算装成功。
-   */
-  def resolveLauncher(env: Map[String, String], home: String, isWindows: Boolean): Option[String] =
-    val launcherName = if isWindows then s"${Branding.lowerName}.cmd" else Branding.lowerName
-    def at(dir: os.Path): Option[String] =
-      Some((dir / launcherName).toString).filter(p => os.exists(os.Path(p)))
-    env
-      .get("STAND_LAUNCHER")
-      .map(_.trim)
-      .filter(_.nonEmpty)
-      .orElse(env.get("INSTALL_DIR").map(_.trim).filter(_.nonEmpty).flatMap(d => at(os.Path(d))))
-      .orElse(launcherBesideRunningJar(isWindows).flatMap(dir => at(dir)))
-      .orElse(
-        if isWindows then
-          env.get("LOCALAPPDATA").map(l => os.Path(l) / "stand" / "stand.cmd").filter(os.exists).map(_.toString)
-        else
-          Some((os.Path(home) / Branding.homeDirName / "bin" / "stand").toString)
-            .filter(p => os.exists(os.Path(p)))
-      )
-
-  /**
-   * 正在运行的 jar 所在目录（= 安装根）。打包形态下 `java.class.path` 就是那个 fat jar
-   * 的绝对路径；sbt/dev 形态解析不出 ⇒ None（各腿自然落到下一候选，绝不猜）。
-   */
-  private def launcherBesideRunningJar(isWindows: Boolean): Option[os.Path] =
-    nebflow.core.RestartHelper.resolveJarPath().flatMap { jar =>
-      val p = os.Path(jar, os.pwd)
-      if os.exists(p) then Some(p / os.up) else None
-    }
-
   /** 安装根 = launcher 所在目录（Mac: ~/.stand/bin 指针布局；Windows: AppData 扁平布局）。 */
   def installDirOf(launcher: String): os.Path = os.Path(launcher) / os.up
 
@@ -219,13 +186,23 @@ object DetachedApply:
   /** 命令执行注入口（spec 注入 fake；生产 = ProcessBuilder 直执行，零 shell 解析）。 */
   type Run = List[String] => IO[Either[String, String]]
 
-  /** 生产 runner：argv 直执行（无 shell），stdout+stderr 合并截断回传。 */
+  /**
+   * 生产 runner：argv 直执行（无 shell），stdout+stderr 合并；**退出码是唯一
+   * 成败权威**——输出解码失败绝不把 rc=0 翻成失败，报错文案带退出码与原始
+   * 输出片段。读腿异常时 destroy 子进程，不留孤儿。
+   */
   val liveRun: Run = cmd =>
     IO.interruptible {
       val p = new ProcessBuilder(cmd*).redirectErrorStream(true)
       val proc = p.start()
-      val out = scala.io.Source.fromInputStream(proc.getInputStream, StandardCharsets.UTF_8.name).mkString
+      val raw =
+        try proc.getInputStream.readAllBytes()
+        catch
+          case e: Throwable =>
+            proc.destroy()
+            throw e
       val code = proc.waitFor()
+      val out = nebflow.shared.ChildProcOutput.decodeChildOutput(raw)
       if code == 0 then Right(out.take(2000))
       else Left(s"rc=$code: ${out.take(2000)}")
     }.attempt
@@ -236,24 +213,63 @@ object DetachedApply:
       }
 
   /**
-   * 注册 apply 作业。写脚本（tmp+rename）→ 写 registered 相 → OS 注册 →
-   * OS 立即触发。返回 Right(一句话确认，含日志位) / Left(原因，引擎零动作)。
-   * 注册成功后调用方进程**立即可死**——这正是本件存在的意义。
-   * `forcePosix` = spec 注入口（Windows 上验证 launchd 面的注册命令序列）。
+   * 解析闸（apply 通道编码事故批 2026-12-02）：注册前用
+   * `[System.Management.Automation.Language.Parser]::ParseFile` 对**已写出**的 ps1
+   * 做语法检查；errors>0 ⇒ 注册面整体拒绝（schtasks 零调用、零触发）。这把
+   * 「PS 5.1 下必然语法错的 ps1」从运行时事故（12-02 01:10 任务 exit 1、零动作、
+   * 停更期 4h20m）变成注册时刻的显式失败。None = 干净；Some = 前 3 条错误行。
    */
-  def register(plan: Plan, run: Run = liveRun, forcePosix: Option[Boolean] = None): IO[Either[String, String]] =
+  val livePsParse: os.Path => IO[Option[String]] = script =>
+    liveRun(
+      List(
+        "powershell",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "$e=$null; " +
+          "[System.Management.Automation.Language.Parser]::ParseFile('" +
+          script.toString.replace("'", "''") +
+          "', [ref]$null, [ref]$e) | Out-Null; " +
+          "if ($e -and $e.Count -gt 0) { $e | Select-Object -First 3 | ForEach-Object { \"line $($_.Extent.StartLineNumber): $($_.Message)\" }; exit 2 } else { 'PARSE-OK' }"
+      )
+    ).map {
+      case Right(out) if out.contains("PARSE-OK") => None
+      case Right(out) => Some(s"parse check did not report OK: ${out.take(200)}")
+      case Left(err) => Some(err.take(300))
+    }
+
+  /**
+   * 注册 apply 作业。写脚本（tmp+rename）→（Windows：解析闸）→ 写 registered 相 →
+   * OS 注册 → OS 立即触发。返回 Right(一句话确认，含日志位) / Left(原因，引擎零动作)。
+   * 注册成功后调用方进程**立即可死**——这正是本件存在的意义。
+   * `forcePosix` = spec 注入口（Windows 上验证 launchd 面的注册命令序列）；
+   * `psParse` = 解析闸注入口（spec 注 None-恒过 / 恒错；生产 = [[livePsParse]]）。
+   */
+  def register(
+    plan: Plan,
+    run: Run = liveRun,
+    forcePosix: Option[Boolean] = None,
+    psParse: os.Path => IO[Option[String]] = livePsParse
+  ): IO[Either[String, String]] =
     if !safePort(plan.port) then IO.pure(Left(s"invalid port ${plan.port}"))
     else if plan.targetVersion.exists(v => !safeToken(v)) then
       IO.pure(Left(s"invalid target version literal: ${plan.targetVersion.getOrElse("")}"))
+    else if plan.rollbackVersion.exists(v => !safeToken(v)) then
+      IO.pure(Left(s"invalid rollback version literal: ${plan.rollbackVersion.getOrElse("")}"))
     else
       existingApplyInFlight(plan.dataRoot).flatMap {
         case Some(phase) => IO.pure(Left(s"apply already in flight (phase=$phase); preserving existing state and job"))
         case None =>
+          // 手动停不拉起（宿主保护第一期② · 方案稿 §3.2）：apply 窗开闸即落守护
+          // 暂停旗标（stop→start 几十秒窗 ≪ 6 分钟发现窗；旗标再叠一层 = 双保险，
+          // 与 restart.sh 动作模式 touch 同惯例）。新实例 start 成功路径会清除；
+          // apply 中途死掉时旗标 2h TTL 自愈，不会把守护永久摁住。
+          GuardPlan.touchPauseFlag(plan.dataRoot)
           val isWindows = !forcePosix.getOrElse(!sys.props.getOrElse("os.name", "").toLowerCase.contains("win"))
           writeScriptAndState(plan, isWindows).flatMap {
             case Left(err) => IO.pure(Left(err))
             case Right(scriptPath) =>
-              if isWindows then registerWindows(plan, scriptPath, run)
+              if isWindows then registerWindows(plan, scriptPath, run, psParse)
               else registerPosix(plan, scriptPath, run)
           }
       }
@@ -271,6 +287,28 @@ object DetachedApply:
 
   private def safePort(p: Int): Boolean = p > 0 && p < 65536
 
+  /** 编码契约探针：true = 全文 ASCII（PS 5.1 对这类文件按任何 ANSI 代码页读都不会错）。 */
+  private[cli] def isPureAscii(s: String): Boolean = s.chars().allMatch(c => c <= 0x7F)
+
+  /** UTF-8 BOM（PS 5.1 的 BOM 探测标记）。 */
+  private[cli] val Utf8Bom: Array[Byte] = Array(0xEF.toByte, 0xBB.toByte, 0xBF.toByte)
+
+  /**
+   * ps1 产物字节（编码契约单点，spec 直测）：纯 ASCII 原样 UTF-8（=ASCII）；带
+   * 非 ASCII 时 Windows 腿强制前置 UTF-8 BOM —— PS 5.1 见 BOM 才按 UTF-8 读，
+   * 否则按 ANSI。非 Windows（bash 面）不加 BOM。
+   */
+  private[cli] def ps1Bytes(content: String, isWindows: Boolean): Array[Byte] =
+    if isWindows && !isPureAscii(content) then Utf8Bom ++ content.getBytes(StandardCharsets.UTF_8)
+    else content.getBytes(StandardCharsets.UTF_8)
+
+  /** FATAL 一行落 apply 日志（best-effort：日志失败不掩盖主因）。 */
+  private def logFatalLine(plan: Plan, line: String): IO[Unit] =
+    IO.blocking {
+      os.makeDir.all(logPath(plan.dataRoot) / os.up)
+      os.write.append(logPath(plan.dataRoot), s"${isoNow()} apply: FATAL: $line\n")
+    }.attempt.void
+
   private def writeScriptAndState(plan: Plan, isWindows: Boolean): IO[Either[String, os.Path]] =
     val dir = applyDir(plan.dataRoot)
     val name = if isWindows then ScriptNamePs1 else ScriptNameBash
@@ -279,7 +317,12 @@ object DetachedApply:
     IO.blocking {
       os.makeDir.all(dir)
       val tmp = dir / s"$name.tmp.${plan.generation}"
-      Files.write(tmp.toNIO, content.getBytes(StandardCharsets.UTF_8))
+      // 编码契约（apply 通道编码事故批 2026-12-02，12-02 01:10 零动作 exit 1 根因）：
+      // ps1 产物必须纯 ASCII 或带 UTF-8 BOM —— PowerShell 5.1 对无 BOM 文件按 ANSI
+      // （本机 GBK/936）读，模板一旦带中文注释即语法错。渲染面已改纯 ASCII；此处的
+      // BOM 兜底闸是**契约 enforcement**：将来模板再引入非 ASCII 时宁可带 BOM，绝不
+      // 重演「无 BOM + 非注释中文 → 运行时语法错」。
+      Files.write(tmp.toNIO, ps1Bytes(content, isWindows))
       Files.move(
         tmp.toNIO,
         script.toNIO,
@@ -306,7 +349,12 @@ object DetachedApply:
    * DisallowStartIfOnBatteries=true（电池机上 /Run 假成功不执行）。XML 逐字面存储
    * 参数、显式关断电池闸；trigger = now+1min 作 /Run 失败时的兜底自动触发。
    */
-  private def registerWindows(plan: Plan, script: os.Path, run: Run): IO[Either[String, String]] =
+  private def registerWindows(
+    plan: Plan,
+    script: os.Path,
+    run: Run,
+    psParse: os.Path => IO[Option[String]]
+  ): IO[Either[String, String]] =
     val xmlPath = plan.dataRoot / "apply" / s"${plan.winTask}.xml"
     val triggerAt = java.time.LocalDateTime.now().plusMinutes(1).truncatedTo(java.time.temporal.ChronoUnit.MINUTES)
     val triggerFmt = triggerAt.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
@@ -327,6 +375,10 @@ object DetachedApply:
          |  <Principals>
          |    <Principal id="Author">
          |      <LogonType>InteractiveToken</LogonType>
+         |      <!-- 修法⑥（E2E 实证）：管理员档跑 stand 时引擎提权；apply 任务默认
+         |           LeastPrivilege 令牌 Stop-Process 提权进程必遭拒绝访问，兜底腿形同
+         |           虚设。HighestAvailable 在非管理员账户 = 普通令牌，零回归面。 -->
+         |      <RunLevel>HighestAvailable</RunLevel>
          |    </Principal>
          |  </Principals>
          |  <Settings>
@@ -356,27 +408,47 @@ object DetachedApply:
       .flatMap {
         case Left(e) => IO.pure(Left(s"apply task xml write failed: ${Option(e.getMessage).getOrElse(e.toString)}"))
         case Right(_) =>
-          val create = List("schtasks", "/Create", "/F", "/TN", plan.winTask, "/XML", xmlPath.toString)
-          val fire = List("schtasks", "/Run", "/TN", plan.winTask)
-          writeRegisteredState(plan).flatMap { _ =>
-            run(create).flatMap {
-              case Left(err) => IO.pure(Left(s"schtasks create failed: $err"))
-              case Right(_) =>
-                run(fire).flatMap {
-                  case Left(err) =>
-                    IO.pure(
-                      Left(
-                        s"schtasks run failed (task created but not fired; will auto-fire at $triggerFmt — remove manually: schtasks /Delete /TN ${plan.winTask} /F): $err"
-                      )
-                    )
+          // 解析闸（编码事故批 2026-12-02）：写好 XML 也不许带着坏脚本进注册——
+          // errors>0 ⇒ FATAL 落日志+state（cause 写明），schtasks 零调用零触发。
+          psParse(script).flatMap {
+            case Some(diag) =>
+              val cause = s"apply script failed PowerShell parse gate: $diag"
+              logFatalLine(plan, cause) *> AtomicJson
+                .write(
+                  statePath(plan.dataRoot),
+                  renderStateJson(
+                    plan.kind.wire,
+                    "failed",
+                    plan.port,
+                    plan.targetVersion,
+                    Some(cause.take(280)),
+                    isoNow()
+                  )
+                )
+                .as(Left(cause))
+            case None =>
+              val create = List("schtasks", "/Create", "/F", "/TN", plan.winTask, "/XML", xmlPath.toString)
+              val fire = List("schtasks", "/Run", "/TN", plan.winTask)
+              writeRegisteredState(plan).flatMap { _ =>
+                run(create).flatMap {
+                  case Left(err) => IO.pure(Left(s"schtasks create failed: $err"))
                   case Right(_) =>
-                    IO.pure(
-                      Right(
-                        s"detached apply registered via scheduled task '${plan.winTask}' (survives any session/tree death) — log: ${logPath(plan.dataRoot)}"
-                      )
-                    )
+                    run(fire).flatMap {
+                      case Left(err) =>
+                        IO.pure(
+                          Left(
+                            s"schtasks run failed (task created but not fired; will auto-fire at $triggerFmt — remove manually: schtasks /Delete /TN ${plan.winTask} /F): $err"
+                          )
+                        )
+                      case Right(_) =>
+                        IO.pure(
+                          Right(
+                            s"detached apply registered via scheduled task '${plan.winTask}' (survives any session/tree death) — log: ${logPath(plan.dataRoot)}"
+                          )
+                        )
+                    }
                 }
-            }
+              }
           }
       }
 
@@ -466,6 +538,7 @@ object DetachedApply:
   def renderBash(plan: Plan): String =
     val oldPidNote = plan.oldPid.map(p => s" oldPid=$p").getOrElse("")
     val tv = plan.targetVersion.map(v => s"TARGET_VERSION=${sh(v)}").getOrElse("TARGET_VERSION=''")
+    val rv = plan.rollbackVersion.map(v => s"ROLLBACK_VERSION=${sh(v)}").getOrElse("ROLLBACK_VERSION=''")
     val plistPath = if plan.layout != null then sh(macPlist(plan).toString) else ""
     s"""#!/bin/bash
 |# stand detached apply — GENERATED by nebflow.cli.DetachedApply (台账 #916); do not edit
@@ -478,10 +551,12 @@ object DetachedApply:
 |KIND=${sh(plan.kind.wire)}
 |PORT='${plan.port}'
 |$tv
+|$rv
 |LAYOUT=${sh(plan.layout.wire)}
 |LOWER_NAME=${sh(Branding.lowerName)}
 |INSTALL_DIR=${sh(plan.installDir.toString)}
 |LAUNCHER=${sh(plan.launcher)}
+|DATA_ROOT=${sh(plan.dataRoot.toString)}
 |APPLY_DIR=${sh(applyDir(plan.dataRoot).toString)}
 |LOG=${sh(logPath(plan.dataRoot).toString)}
 |STATE="$${APPLY_DIR}/state.json"
@@ -510,26 +585,26 @@ object DetachedApply:
 |port_pids() { lsof -ti tcp:"$$PORT" -sTCP:LISTEN 2>/dev/null || true; }
 |port_free() { [ -z "$$(port_pids)" ]; }
 |health_payload() { curl -fsS -m 3 "$$HEALTH_URL" 2>/dev/null; }
-|health_ok() {
+|health_ok() { # <expect-version> — 空 = 仅断言健康（回滚腿传 ROLLBACK_VERSION：旧版在役即成功）
 |  __h="$$(health_payload)" || return 1
 |  printf '%s' "$$__h" | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"' || return 1
-|  if [ -n "$$TARGET_VERSION" ]; then
-|    printf '%s' "$$__h" | grep -q "\\\"version\\\"[[:space:]]*:[[:space:]]*\\\"$$TARGET_VERSION\\\"" || return 1
+|  if [ -n "$$1" ]; then
+|    printf '%s' "$$__h" | grep -q "\\\"version\\\"[[:space:]]*:[[:space:]]*\\\"$$1\\\"" || return 1
 |  fi
 |  return 0
 |}
-|wait_health() { # <deadline-sec> <label>
+|wait_health() { # <deadline-sec> <label> <expect-version>
 |  __dl=$$(($$(date +%s) + $$1 ))
 |  while [ "$$(date +%s)" -lt "$$__dl" ]; do
-|    if health_ok; then log "$$2: health OK"; return 0; fi
+|    if health_ok "$$3"; then log "$$2: health OK"; return 0; fi
 |    sleep 1
 |  done
-|  log "$$2: health deadline ($$1s) exceeded — last payload: $$(health_payload | head -c 300)"
+|  log "$$2: health deadline ($$1s) exceeded (version gate: $${3:-status-only}) — last payload: $$(health_payload | head -c 300)"
 |  return 1
 |}
 |stop_old() {
-|  log "stop leg: $$LAUNCHER stop --port $$PORT (hardened TERM→KILL inside launcher)$oldPidNote"
-|  "$$LAUNCHER" stop --port "$$PORT" >> "$$LOG" 2>&1 || log "stop leg rc=$$? (port-free gate below is the authority)"
+|  log "stop leg: $$LAUNCHER stop --home $$DATA_ROOT --port $$PORT (hardened TERM→KILL inside launcher)$oldPidNote"
+|  "$$LAUNCHER" stop --home "$$DATA_ROOT" --port "$$PORT" >> "$$LOG" 2>&1 || log "stop leg rc=$$? (port-free gate below is the authority)"
 |  __dl=$$(($$(date +%s) + STOP_DEADLINE ))
 |  while [ "$$(date +%s)" -lt "$$__dl" ]; do
 |    if port_free; then log "stop leg: port $$PORT free"; return 0; fi
@@ -539,9 +614,9 @@ object DetachedApply:
 |  return 1
 |}
 |start_new() {
-|  log "start leg: $$LAUNCHER start --port $$PORT"
-|  "$$LAUNCHER" start --port "$$PORT" >> "$$LOG" 2>&1 || log "start leg rc=$$? (readiness judged by health gate)"
-|  wait_health "$$HEALTH_DEADLINE" "start leg"
+|  log "start leg: $$LAUNCHER start --home $$DATA_ROOT --port $$PORT"
+|  "$$LAUNCHER" start --home "$$DATA_ROOT" --port "$$PORT" >> "$$LOG" 2>&1 || log "start leg rc=$$? (readiness judged by health gate)"
+|  wait_health "$$HEALTH_DEADLINE" "start leg" "$$TARGET_VERSION"
 |}
 |rollback() { # <cause> — update only
 |  log "ROLLBACK: $$1"
@@ -559,10 +634,10 @@ object DetachedApply:
 |      mv -f "$$__q" "$$__q.bak-$$(date '+%Y%m%d-%H%M%S')" && log "quarantined staged jar: $$__q"
 |    else log "staged jar not found for quarantine ($$__q)"; fi
 |  fi
-|  "$$LAUNCHER" stop --port "$$PORT" >> "$$LOG" 2>&1 || true
+|  "$$LAUNCHER" stop --home "$$DATA_ROOT" --port "$$PORT" >> "$$LOG" 2>&1 || true
 |  sleep 1
 |  "$$LAUNCHER" start --port "$$PORT" >> "$$LOG" 2>&1 || true
-|  if wait_health "$$HEALTH_DEADLINE" "rollback leg"; then
+|  if wait_health "$$HEALTH_DEADLINE" "rollback leg" "$$ROLLBACK_VERSION"; then
 |    set_phase rolled-back "$$1"
 |    log "rollback complete — previous version serving"
 |    return 0
@@ -616,7 +691,12 @@ object DetachedApply:
   def renderPowerShell(plan: Plan): String =
     val oldPidNote = plan.oldPid.map(p => s" oldPid=$p").getOrElse("")
     val tv = plan.targetVersion.map(v => s"""$$TargetVersion = '${ps(v)}'""").getOrElse("$TargetVersion = $null")
-    s"""# stand detached apply (Windows) — GENERATED by nebflow.cli.DetachedApply (台账 #916); do not edit
+    val rv = plan.rollbackVersion.map(v => s"""$$RollbackVersion = '${ps(v)}'""").getOrElse(s"$$RollbackVersion = $$null")
+    // 编码契约（编码事故批 2026-12-02）：本模板**只准 ASCII** —— PS 5.1 对无 BOM 文件按
+    // ANSI 读，中文注释即语法错（12-02 01:10 第 71 行事故）。写点另有 BOM 兜底闸，但
+    // 渲染面以纯 ASCII 为第一契约，注释一律英文。
+    val oldPidVar = plan.oldPid.map(p => s"$$OldPid = $p").getOrElse(s"$$OldPid = $$null")
+    s"""# stand detached apply (Windows) - GENERATED by nebflow.cli.DetachedApply (ledger #916); do not edit
 |# kind=${plan.kind.wire} port=${plan.port} target=${plan.targetVersion.getOrElse(
         "-"
       )} layout=${plan.layout.wire} gen=${plan.generation}$oldPidNote
@@ -624,6 +704,7 @@ object DetachedApply:
 |$$Kind = '${ps(plan.kind.wire)}'
 |$$Port = ${plan.port}
 |$tv
+|$rv
 |$$Layout = '${ps(plan.layout.wire)}'
 |$$LowerName = '${ps(Branding.lowerName)}'
 |$$InstallDir = '${ps(plan.installDir.toString)}'
@@ -635,9 +716,11 @@ object DetachedApply:
 |$$TaskName = '${ps(plan.winTask)}'
 |$$StopDeadlineSec = ${plan.stopDeadlineSec}
 |$$HealthDeadlineSec = ${plan.healthDeadlineSec}
+|$oldPidVar
 |$$HealthUrl = "http://127.0.0.1:$$Port/api/health"
-|# OS 托管作业的 env 是全新的——引擎事实必须在这里显式重建，否则 launcher/引擎
-|# 会静默落回默认根/默认口（生产 = 恰好同值而侥幸，沙箱/自定义根 = 直接打错家）。
+|# OS-managed jobs start with a fresh env - the engine facts must be rebuilt HERE,
+|# or the launcher/engine silently falls back to the default root/port (production
+|# only survives by coincidence; sandbox/custom roots would target the wrong home).
 |$$env:STAND_HOME = '${ps(plan.dataRoot.toString)}'
 |$$env:STAND_GATEWAY_PORT = '${plan.port}'
 |$$env:NEBFLOW_GATEWAY_PORT = '${plan.port}'
@@ -662,36 +745,89 @@ object DetachedApply:
 |    return -not $$r
 |  } catch { return $$true }
 |}
-|function HealthOk {
+|function HealthOk([string]$$ExpectVersion) {
+|  # empty $$ExpectVersion = status-only assertion. The start leg passes TargetVersion
+|  # (a successful swap MUST serve the NEW version); the rollback leg passes
+|  # RollbackVersion (old version serving = success). Two legs, two semantics,
+|  # never shared (incident #3605 defect 3).
 |  try { $$h = Invoke-RestMethod -Uri $$HealthUrl -TimeoutSec 3 } catch { return $$false }
 |  if ("$$($$h.status)" -ne 'ok') { return $$false }
-|  if ($$TargetVersion -and "$$($$h.version)" -ne $$TargetVersion) { return $$false }
+|  if ($$ExpectVersion -and "$$($$h.version)" -ne $$ExpectVersion) { return $$false }
 |  return $$true
 |}
-|function WaitHealth([int]$$sec, [string]$$label) {
+|function WaitHealth([int]$$sec, [string]$$label, [string]$$ExpectVersion) {
 |  $$dl = (Get-Date).AddSeconds($$sec)
 |  while ((Get-Date) -lt $$dl) {
-|    if (HealthOk) { Log "$${label}: health OK"; return $$true }
+|    if (HealthOk $$ExpectVersion) { Log "$${label}: health OK"; return $$true }
 |    Start-Sleep -Seconds 1
 |  }
-|  Log "$${label}: health deadline ($$sec s) exceeded"
+|  Log "$${label}: health deadline ($$sec s) exceeded (version gate: $$(if ($$ExpectVersion) { $$ExpectVersion } else { 'status-only' }))"
 |  return $$false
 |}
+|function Remove-TaskIfOurs {
+|  # Delete the task ONLY if it is owned by THIS registration (its Exec points at
+|  # this apply script's path); query failure / mismatch => leave it in place and
+|  # log - never delete another apply's task (residual-task batch 2026-12-01).
+|  try {
+|    $$ownPath = Join-Path $$ApplyDir 'apply-restart.ps1'
+|    $$xml = (schtasks /Query /TN $$TaskName /XML 2>$$null | Out-String)
+|    if ($$xml -and $$xml.Contains($$ownPath)) {
+|      schtasks /Delete /F /TN $$TaskName 2>&1 | Out-Null
+|      Log "apply task deleted (owned guard: script path matched)"
+|    } else { Log "apply task left in place (missing or not owned by this apply script)" }
+|  } catch { Log "apply task cleanup skipped: $$_" }
+|}
+|function GetListenerPid {
+|  # netstat -ano reverse lookup: the pid LISTENING on $$Port, or $$null.
+|  $$rows = (netstat -ano -p tcp 2>$$null | Out-String)
+|  foreach ($$line in ($$rows -split "`r?`n")) {
+|    $$cols = $$line.Trim() -split '\\s+'
+|    if ($$cols.Count -ge 5 -and $$cols[0] -eq 'TCP' -and $$cols[3] -eq 'LISTENING') {
+|      $$addr = $$cols[1]
+|      $$idx = $$addr.LastIndexOf(':')
+|      if ($$idx -gt 0 -and $$addr.Substring($$idx + 1) -eq "$$Port") { return [long]$$cols[$$cols.Count - 1] }
+|    }
+|  }
+|  return $$null
+|}
 |function StopOld {
-|  Log "stop leg: $$Launcher stop$oldPidNote"
-|  & $$Launcher stop 2>&1 | ForEach-Object { Log "stop: $$_" }
+|  Log "stop leg: $$Launcher stop --home $$DataRoot$oldPidNote"
+|  & $$Launcher stop --home $$DataRoot 2>&1 | ForEach-Object { Log "stop: $$_" }
 |  $$dl = (Get-Date).AddSeconds($$StopDeadlineSec)
 |  while ((Get-Date) -lt $$dl) {
 |    if (PortFree) { Log "stop leg: port $$Port free"; return $$true }
 |    Start-Sleep -Seconds 1
 |  }
+|  # Identity-gated force-stop fallback (stop-leg batch 2026-12-02). The hardened
+|  # launcher stop already walked TERM->KILL and never even saw this process; the
+|  # ONLY correctable shape is "port still held AND the listener pid equals the
+|  # oldPid recorded at registration time". Identity mismatch or missing oldPid
+|  # => zero signal, never force-stop an unverified pid.
 |  Log "stop leg: port $$Port still held after $$StopDeadlineSec s"
+|  $$lp = GetListenerPid
+|  if ($$null -ne $$lp -and $$null -ne $$OldPid -and $$lp -eq $$OldPid) {
+|    Log "stop leg fallback: listener pid $$lp == plan oldPid - identity verified, force Stop-Process"
+|    try {
+|      Stop-Process -Id $$lp -Force -ErrorAction Stop
+|      Log "stop leg fallback: Stop-Process sent to pid $$lp"
+|    } catch {
+|      Log "stop leg fallback: cannot force-stop pid $$lp (access denied? the instance likely runs elevated) - $$_"
+|    }
+|    $$dl2 = (Get-Date).AddSeconds(30)
+|    while ((Get-Date) -lt $$dl2) {
+|      if (PortFree) { Log "stop leg fallback: port $$Port free after force-stop"; return $$true }
+|      Start-Sleep -Seconds 1
+|    }
+|    Log "stop leg fallback: port $$Port still held after force-stop"
+|  } else {
+|    Log "stop leg fallback: identity gate NOT met (listener=$$lp plan oldPid=$$OldPid) - zero signal, no force-stop"
+|  }
 |  return $$false
 |}
 |function StartNew {
-|  Log "start leg: $$Launcher start"
-|  & $$Launcher start 2>&1 | ForEach-Object { Log "start: $$_" }
-|  return (WaitHealth $$HealthDeadlineSec 'start leg')
+|  Log "start leg: $$Launcher start --home $$DataRoot --port $$Port"
+|  & $$Launcher start --home $$DataRoot --port $$Port 2>&1 | ForEach-Object { Log "start: $$_" }
+|  return (WaitHealth $$HealthDeadlineSec 'start leg' $$TargetVersion)
 |}
 |function Rollback([string]$$cause) {
 |  Log "ROLLBACK: $$cause"
@@ -705,7 +841,7 @@ object DetachedApply:
 |      Set-Content -Path $$tmp -Value $$p -Encoding ASCII
 |      Move-Item -Force $$tmp $$cur
 |      Log "pointer rolled back to $$p"
-|    } else { Log 'no previous-version pointer — rollback limited to stopping the new instance' }
+|    } else { Log 'no previous-version pointer - rollback limited to stopping the new instance' }
 |  } else {
 |    $$q = Join-Path $$InstallDir ($$LowerName + '-assembly-' + $$TargetVersion + '.jar')
 |    if (Test-Path $$q) {
@@ -713,30 +849,31 @@ object DetachedApply:
 |      Log "quarantined staged jar: $$q"
 |    } else { Log "staged jar not found for quarantine ($$q)" }
 |  }
-|  try { & $$Launcher stop 2>&1 | Out-Null } catch {}
+|  try { & $$Launcher stop --home $$DataRoot 2>&1 | Out-Null } catch {}
 |  Start-Sleep -Seconds 1
-|  try { & $$Launcher start 2>&1 | Out-Null } catch {}
-|  if (WaitHealth $$HealthDeadlineSec 'rollback leg') {
+|  try { & $$Launcher start --home $$DataRoot --port $$Port 2>&1 | Out-Null } catch {}
+|  Log "rollback version gate: $$(if ($$RollbackVersion) { $$RollbackVersion } else { 'status-only' })"
+|  if (WaitHealth $$HealthDeadlineSec 'rollback leg' $$RollbackVersion) {
 |    SetPhase 'rolled-back' $$cause
-|    Log 'rollback complete — previous version serving'
+|    Log 'rollback complete - previous version serving'
 |    return $$true
 |  }
 |  SetPhase 'failed' "rollback failed: $$cause"
-|  Log 'FATAL: rollback failed — inspect log'
+|  Log 'FATAL: rollback failed - inspect log'
 |  return $$false
 |}
 |New-Item -ItemType Directory -Force -Path $$ApplyDir, (Split-Path $$Log) | Out-Null
 |Log "=== apply begin (kind=$$Kind port=$$Port target=$$TargetVersion layout=$$Layout pid=$$PID) ==="
 |SetPhase 'running' ''
 |if (-not (StopOld)) {
-|  if ($$Kind -eq 'update') { [void](Rollback 'stop leg failed (port still held)'); exit 3 }
+|  if ($$Kind -eq 'update') { [void](Rollback 'stop leg failed (port still held)'); Remove-TaskIfOurs; exit 3 }
 |  SetPhase 'failed' 'stop leg failed (port still held)'
 |  schtasks /Delete /F /TN $$TaskName 2>&1 | Out-Null
 |  exit 3
 |}
 |SetPhase 'stopped' ''
 |if (-not (StartNew)) {
-|  if ($$Kind -eq 'update') { [void](Rollback 'new version failed the health gate'); exit 4 }
+|  if ($$Kind -eq 'update') { [void](Rollback 'new version failed the health gate'); Remove-TaskIfOurs; exit 4 }
 |  SetPhase 'failed' 'start leg failed the health gate'
 |  schtasks /Delete /F /TN $$TaskName 2>&1 | Out-Null
 |  exit 4
@@ -753,7 +890,7 @@ object DetachedApply:
   def defaultPlan(kind: Kind, port: Int, targetVersion: Option[String], oldPid: Option[Long]): Either[String, Plan] =
     val env = sys.env
     val isWindows = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
-    resolveLauncher(env, sys.props.getOrElse("user.home", ""), isWindows) match
+    nebflow.core.RestartHelper.resolveLauncher(env, sys.props.getOrElse("user.home", ""), isWindows) match
       case None =>
         Left(
           "stand launcher not found (posix: ~/.stand/bin/stand; windows: %LOCALAPPDATA%\\stand\\stand.cmd; override: STAND_LAUNCHER)"

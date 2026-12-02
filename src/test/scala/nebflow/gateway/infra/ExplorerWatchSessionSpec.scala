@@ -1,18 +1,15 @@
 package nebflow.gateway.infra
 
-import nebflow.gateway.*
-
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
+import io.circe.Json
 import munit.CatsEffectSuite
+import nebflow.gateway.*
+import nebflow.shared.NebflowLogger
 
-import java.nio.file.Files as JFiles
-import java.nio.file.Paths
+import java.nio.file.{Files as JFiles, Paths}
 
 import scala.concurrent.duration.*
-
-import io.circe.Json
-import nebflow.shared.NebflowLogger
 
 /**
  * explorer-rt backend spec (design card chain-n-1981ce87 §4 anchors R1-R5)

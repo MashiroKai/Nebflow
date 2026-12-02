@@ -7,6 +7,7 @@ import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.actor.AgentCommand
 import nebflow.core.{NeblinkClientPort, NeblinkServicePort}
+import nebflow.net.{HttpFaces, HttpPolicy, HttpProxyFace}
 import nebflow.shared.{AttachContract, ContentBlock, NebflowLogger, PeerInfo}
 import sttp.client4.*
 
@@ -24,9 +25,77 @@ import scala.concurrent.duration.*
  */
 private[tools] object RemoteScaffoldCommand:
 
+  /**
+   * 解释器候选：**固定、有序、按 argv 组**给出（`py -3` 是两个 argv，不能交给
+   * 空格拆词）。DOSTEL 重挂解除批 #3303：DESKTOP-V7EUCHT 上 `WindowsApps` 的
+   * `python3` 是**存根**——`command -v` 找得到、真执行就失败；同一台机器的
+   * `python` / `py -3` 都是 3.12.10。旧命令只认 `python3` 且用 `command -v`
+   * 做前置判定，于是「存根可见 + 真解释器在旁边」被判成 PYTHON_UNAVAILABLE。
+   */
+  private[tools] val Candidates: List[List[String]] =
+    List(List("python3"), List("python"), List("py", "-3"))
+
+  /** 版本闸门：与旧命令逐字节同一段（>= 3.6），只是改由真实执行来判定。 */
+  private[tools] val VersionProbe: String = "import sys;sys.exit(sys.version_info < (3, 6))"
+
+  /** 全不可用标记词（JVM 侧据此把远端原行透传进拒绝文案，见 [[unavailableMessage]]）。 */
+  private[tools] val UnavailableMarker: String = "REMOTE_SCAFFOLD_PYTHON_UNAVAILABLE"
+
+  /**
+   * JVM 侧拒绝文案：透传远端实际打印的 marker **原行**（含逐候选 rc 台账），不再
+   * 丢弃后改发静态句（2026-12-01 复发批：作者看到的拒绝里连 `(tried: …)` 都没有，
+   * 「存根遮蔽真解释器」这种现场只能上机排查）。拿不到原行（输出被截/改）时退回
+   * 旧静态句，不劣于修复前。
+   */
+  private[tools] def unavailableMessage(device: String, workspace: String, markerLine: String): String =
+    if markerLine.isBlank then
+      s"device '$device', path '$workspace': python3 >= 3.6 is unavailable; remote scaffold not started"
+    else s"device '$device', path '$workspace': $markerLine"
+
+  /**
+   * 远端 scaffold 前置命令。
+   *
+   * 契约（与旧命令一致，不放松）：① 候选解释器**真实执行**且 >= 3.6 才继续；
+   * ② 全部候选不可用 ⇒ 只打印 `REMOTE_SCAFFOLD_PYTHON_UNAVAILABLE` 标记，
+   * **绝不执行 payload**（调用方据该标记落失败结论，见
+   * [[RemoteExecutor.ensureRemoteScaffold]]）。payload 至多执行一次。
+   *
+   * WHY 探针与执行分成两次调用：探针要「真跑」（存根过不了版本闸门），而 payload
+   * 只能跑一次——所以先逐候选探针，命中者再用**同一 argv 组**执行原 payload。
+   * WHY 函数 + `"$@"`：候选 argv 与 payload 参数（workspace / device 可能含空格、
+   * 引号）必须逐字落到 argv 边界上；不用 `eval`，不靠字符串拆词。
+   * WHY `_scaffold_py_ok` 台账（2026-12-01 复发批）：探针后把「标签:rc=退出码」追加进
+   * `_scaffold_py_tried`，全不可用时的 marker 从「只有候选名」变成「逐候选 rc」——
+   * `rc=49` 是商店存根、`rc=127` 是命令缺失，「存根遮蔽」与「真没装」一眼可分。
+   * 条件结构仍是 if/elif 短路：探测次序、次数、payload 边界全部不变。
+   *
+   * WHY 全文**只允许一处 `"$@"`、其余零双引号**：本仓 spec 的隔离桩实证（2026-12-01
+   * DIAG 批），同一 `sh -c` 文本经 JVM ProcessBuilder → Windows 命令行 → MSYS argv
+   * 解码后，红基线形态（单引号字面量 + 恰好一个 `"$@"`）可完整存活，而「两处
+   * `"$@"` 或带展开的双引号串」会被解码破坏成语法错（`rc=2`，见 spec 诊断记录与
+   * `evidence-sbt-green.log`）。因此：台账变量全部无空格（label 内联逗号分隔、
+   * `py -3` 显示为 `py-3`），拼接走 UNQUOTED 变量展开；`py` 的 argv 仍按组落
+   * （条件与 payload 里的字面量均由 build 逐字给出）。远端真机走同一条 JVM 管道
+   * 发命令 ⇒ 同一约束，不是 spec 私有怪癖。
+   */
   def build(encoded: String, workspace: String, device: String): String =
     def quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
-    s"if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys;sys.exit(sys.version_info < (3, 6))' >/dev/null 2>&1; then printf '%s\\n' 'REMOTE_SCAFFOLD_PYTHON_UNAVAILABLE: python3 >= 3.6 is required'; else python3 -c ${quote("import base64;exec(base64.b64decode('" + encoded + "'))")} ${quote(workspace)} ${quote(device)}; fi"
+    val payload = quote("import base64;exec(base64.b64decode('" + encoded + "'))")
+    val probeFn =
+      "_scaffold_py_tried=''; " +
+        "_scaffold_py_ok() { _scaffold_py_label=$1; shift; \"$@\" -c " +
+        quote(VersionProbe) + " >/dev/null 2>&1; _scaffold_py_rc=$?; " +
+        "_scaffold_py_tried=$_scaffold_py_tried$_scaffold_py_label:rc=$_scaffold_py_rc; " +
+        "return $_scaffold_py_rc; }; "
+    val attempts = Candidates.zipWithIndex.map { case (argv, index) =>
+      val interp = argv.mkString(" ")
+      val label = if index == 0 then argv.head else "," + argv.mkString("")
+      val keyword = if index == 0 then "if" else "elif"
+      s"$keyword _scaffold_py_ok $label $interp; then $interp -c $payload ${quote(workspace)} ${quote(device)}"
+    }
+    val unavailable =
+      "'" + UnavailableMarker + ": python3 >= 3.6 is required (tried:'$_scaffold_py_tried')'"
+    probeFn + attempts.mkString("; ") + s"; else printf '%s\\n' $unavailable; fi"
 end RemoteScaffoldCommand
 
 private[nebflow] object P2pPathDecision:
@@ -225,7 +294,21 @@ class RemoteExecutor(
    */
   private val bgWaitFibers = Ref.unsafe[IO, Map[String, Fiber[IO, Throwable, Unit]]](Map.empty)
 
+  /**
+   * 在线证据打断装配（第 2 阶段条目 1，作者裁定 2026-12-01）：本实例承担
+   * [[P2pReachability]] 打断的**探测臂**——presence 入站帧 / relay 命令成功回包 /
+   * 名册在线翻转三处证据点清掉负缓存后，由这里主动付一次有界探测（胜则写路径记忆，
+   * 负则重建负证据，各一行日志）。fire-and-forget：证据通路绝不给调用方加延迟；
+   * 探测臂错误吞掉（证据通路不能反噬）。
+   */
+  P2pReachability.registerInterruptHandler { deviceId =>
+    dispatcher.unsafeRunAndForget(runOnlineEvidenceInterruptProbe(deviceId).handleErrorWith(_ => IO.unit))
+    IO.unit
+  }
+
   /** death-watch 读面：等待 fiber 是否在图（= 终态腿在飞）。未在图 ⇒ false。 */
+  import RemoteExecutor.XferDispatch
+
   private[tools] def bgWaitAlive(jobId: String): IO[Boolean] =
     bgWaitFibers.get.map(_.contains(jobId))
 
@@ -294,6 +377,33 @@ class RemoteExecutor(
             )
           }
         }
+    }
+
+  /**
+   * 对端「在所在设备的文件浏览器中定位一个文件」（pop-file-card-ctx 批 2026-12-01；
+   * 作者令逐字「支持在所在设备的文件浏览器打开」）。跨机 Pop 文件卡的右键远端腿：
+   * 本方法只负责**下发**（`RevealPath` 动作经 [[executeViaBestPath]]，P2P 优先 /
+   * relay 回落，与 bg-cancel 同一已鉴权通道）；判据与执行都在**对端**
+   * （[[nebflow.neblink.misc.RevealPathAction]]：共享白名单闸 + nf-file 同一阶梯
+   * + 平台打开器）——本侧零判据复制。
+   *
+   * 回执：`Right(output)` = 对端放行回执 JSON 串（`{ok,revealed,platform,target,path}`）；
+   * `Left(原文)` = 结构化失败，原文分档由 gateway 侧
+   * `RevealPathRoutes.classifyPeerRevealError` 单点判读（`Unknown tool: RevealPath`
+   * = 旧引擎；`unsupported-platform` 前缀 = 对端无打开器——两者都必须给用户显式
+   * 文案，禁静默失败）。
+   */
+  def revealPathOnPeer(peer: PeerInfo, remotePath: String): IO[Either[String, String]] =
+    executeViaBestPath(
+      peer,
+      "RevealPath",
+      JsonObject("path" -> remotePath.asJson),
+      RemoteExecutor.RevealTimeout,
+      "",
+      kind = "reveal"
+    ).map {
+      case Right(out) => Right(out)
+      case Left(err) => Left(err.message)
     }
 
   /**
@@ -374,7 +484,7 @@ class RemoteExecutor(
     val n = reachLedger.noteFailure(peer.deviceId, P2pPathDecision.addressKey(peer), System.currentTimeMillis())
     logger.info(
       s"[p2p-probe] device=${peer.deviceName} negative evidence #$n " +
-        s"window=${P2pProbePolicy.negativeWindowMs(n)}ms"
+        s"renew=+${P2pProbePolicy.NegativeTtlBaseMs}ms (rolling; F2 叠加续期,不回满窗)"
     )
   }
 
@@ -382,17 +492,62 @@ class RemoteExecutor(
     reachLedger.shouldSkip(peer.deviceId, P2pPathDecision.addressKey(peer), System.currentTimeMillis())
 
   /**
+   * 在线证据打断的探测臂（第 2 阶段条目 1，作者裁定 2026-12-01）。
+   *
+   * 打断腿清掉负缓存后由这里主动付一次付费探测（不等下一次派发）：按名册查该设备的
+   * 候选端点 → `probeConcurrently`（单端点预算上界，与 [[resolveP2pEndpoint]] 同一
+   * 探测原语）→ 胜则写 p2p 路径记忆（下一拍直接复用，不再重探）、负则经
+   * [[recordP2pFailure]] 重建负证据（新鲜事实，不是回到旧窗口）。调用方恒为
+   * fire-and-forget（构造器装配处 `unsafeRunAndForget`），本方法不自带 start。
+   * 名册查无此设备 / 无候选 ⇒ 只打一行（负缓存已清，下一拍派发自然裁决）。
+   */
+  private def runOnlineEvidenceInterruptProbe(deviceId: String): IO[Unit] =
+    neblinkService.peers.flatMap { roster =>
+      roster.find(_.deviceId == deviceId) match
+        case None =>
+          logger.info(
+            s"[p2p-probe] device=$deviceId online-evidence interrupt: negative cache cleared, peer not in roster (next dispatch decides)"
+          )
+        case Some(peer) =>
+          val candidates =
+            (if peer.endpoints.nonEmpty then peer.endpoints else List(peer.address)).filter(_.nonEmpty).distinct
+          if candidates.isEmpty then
+            logger.info(
+              s"[p2p-probe] device=${peer.deviceName} online-evidence interrupt: negative cache cleared, no candidates to probe (next dispatch decides)"
+            )
+          else
+            val t0 = System.nanoTime()
+            reachLedger
+              .probeConcurrently(candidates, P2pProbePolicy.ProbeConnectTimeoutMs)
+              .flatMap {
+                case Some(ep) =>
+                  val ms = (System.nanoTime() - t0) / 1000000L
+                  recordPathMemory(peer, "p2p", ep) *>
+                    logger.info(
+                      s"[p2p-probe] device=${peer.deviceName} online-evidence interrupt: paid probe WIN endpoint=$ep " +
+                        s"probed=${candidates.size} probeMs=$ms (first-wins)"
+                    )
+                case None =>
+                  val ms = (System.nanoTime() - t0) / 1000000L
+                  logger.info(
+                    s"[p2p-probe] device=${peer.deviceName} online-evidence interrupt: paid probe all timed out " +
+                      s"probed=${candidates.size} probeMs=$ms"
+                  ) *> recordP2pFailure(peer)
+              }
+    }
+
+  /**
    * HTTP backend for a probe budget (A): the short-connect backend when the
    * budget is a fast-fail probe, otherwise the shared 3s-connect backend
    * (`NeblinkService.httpBackend`, the existing P0-1 posture).
+   *
+   * 构造经统一出站网络层（阶段 3 第三批收编）：lazy val 单例＝层内 memoized
+   * 单例（policy 键恒定），构造参数逐字承接（Bypass＋1500ms connectTimeout、
+   * version 无钉定＝JDK 缺省 h2 偏好、无 followRedirects 调用）。
    */
   private lazy val shortConnectBackend: sttp.client4.SyncBackend =
-    sttp.client4.httpclient.HttpClientSyncBackend.usingClient(
-      java.net.http.HttpClient
-        .newBuilder()
-        .proxy(java.net.ProxySelector.of(null)) // bypass system HTTP proxy for LAN/Tailscale P2P
-        .connectTimeout(java.time.Duration.ofMillis(P2pPathDecision.ProbeConnectTimeout.toMillis))
-        .build()
+    HttpFaces.sttpSync(
+      HttpPolicy("p2p-short-connect", P2pPathDecision.ProbeConnectTimeout, HttpProxyFace.Bypass, version = None)
     )
 
   private def backendFor(budget: P2pPathDecision.ProbeBudget): sttp.client4.SyncBackend =
@@ -410,7 +565,13 @@ class RemoteExecutor(
     params: JsonObject,
     ctxOpt: Option[ToolContext] = None
   ): IO[Either[ToolError, String]] =
-    val isBackground = params("run_in_background").flatMap(_.asBoolean).getOrElse(false)
+    // 控制调用（`background_job_id` 在场 = wait/cancel）**恒走控制腿**：它既不是
+    // 「起一条新命令」也不是「执行一条命令」，不该被 `run_in_background` 抢进后台腿
+    // （后台腿会摘本侧生命周期旗标并注入执行 timeout —— 正是 #3296 的注入面）。
+    val isBackground =
+      params("run_in_background").flatMap(_.asBoolean).getOrElse(false) &&
+        RemoteExecutor.bgControlFace(params).isEmpty
+
     // T4 审计用：projectRoot 随 ctx 传递（无 ctx 的 REST/兜底路径记空串）
     val projectRoot = ctxOpt.map(_.projectRoot).getOrElse("")
 
@@ -649,12 +810,23 @@ class RemoteExecutor(
    * scope=browse`——只拿元数据（name/type/size/mtime/broken），**零字节流动**。
    * 消费方 = 项目创建面的远端目录校验（G.13 序①）+ WS 文件浏览器 `device` 腿。
    * dispatch 与既有腿同族（P2P 优先 → relay 回落）。
+   *
+   * 增量化（file-list-incremental 批 2026-12-01）：`ifListDigest` = 发起端缓存的
+   * 上次全量摘要（additive 探针键）——执行端摘要一致时回 304 语义空响应
+   * （`notModified:true` + 零 entries），relay 计费腿只过 ~百字节。缺省 None =
+   * 既有调用方（G.13 序①等）零变化；老执行端忽略未知键 ⇒ 全量返回（优雅退回）。
    */
-  def transferListScoped(peer: PeerInfo, dirPath: String): IO[Either[String, Json]] =
-    val params = JsonObject(
-      "direction" -> "list".asJson,
-      "path" -> dirPath.asJson,
-      "scope" -> "browse".asJson
+  def transferListScoped(
+    peer: PeerInfo,
+    dirPath: String,
+    ifListDigest: Option[String] = None
+  ): IO[Either[String, Json]] =
+    val params = JsonObject.fromIterable(
+      Iterable[(String, Json)](
+        "direction" -> "list".asJson,
+        "path" -> dirPath.asJson,
+        "scope" -> "browse".asJson
+      ) ++ ifListDigest.map(d => "ifListDigest" -> d.asJson)
     )
     dispatchBrowse(peer, "FileTransfer", params).flatMap {
       case Right(out) => IO.blocking(decode[Json](out).left.map(err => s"decode: ${err.getMessage}"))
@@ -839,10 +1011,11 @@ class RemoteExecutor(
       case Right(output) =>
         val marker = "REMOTE_SCAFFOLD_RESULT="
         output.linesIterator.find(_.startsWith(marker)) match
-          case None if output.contains("REMOTE_SCAFFOLD_PYTHON_UNAVAILABLE") =>
-            Left(
-              s"device '${peer.deviceName}', path '$workspace': python3 >= 3.6 is unavailable; remote scaffold not started"
-            )
+          case None if output.contains(RemoteScaffoldCommand.UnavailableMarker) =>
+            val unavailableLine = output.linesIterator
+              .find(_.contains(RemoteScaffoldCommand.UnavailableMarker))
+              .getOrElse("")
+            Left(RemoteScaffoldCommand.unavailableMessage(peer.deviceName, workspace, unavailableLine))
           case None =>
             Left(
               s"device '${peer.deviceName}', path '$workspace': missing scaffold result: $output; all items unconfirmed"
@@ -990,6 +1163,143 @@ class RemoteExecutor(
 
   end transferPutChunk
 
+  // ==== agent 跨设备文件传输批（#3425，2026-11-29）：scope="xfer" 派发三件 ====
+  //
+  // 设计：agent-cross-device-file-transfer-design__20261129_155541（§4.2 两条腿 / §4.5 路由）。
+  // wire 面 = 既有 `FileTransfer` 动作**多带一个 `scope="xfer"` 键**（put 另带 transferId /
+  // onConflict）——零新 action、零新路由、不占 AttachContract 协议号。
+  //   - 路由纪律：直连优先（P2P 先试）→ relay 回落；`directOnly=true` ⇒ **显式禁 relay
+  //     腿**（直连不通即失败，错误体带直连原因与 ROUTE_DIRECT_ONLY_UNAVAILABLE 码，零
+  //     relay 字节）；
+  //   - 每次调用返回 `(胜出腿, 对端回执)` —— 腿序列由 DeviceXferService 聚合进结构化
+  //     回执（route.legs，如实标注实际用过的腿），本层只报单次调用事实；
+  //   - 接收端 = FileTransferAction 的 scope=xfer 分支（P2P RestApiRoutes 与 relay
+  //     NeblinkRelayTunnel 两条腿同路由到它——与附件腿同一形态，零接收端新面）。
+  //
+  // 🔴 与 [[transferProbe]] / [[transferPutChunk]]（附件腿）的关系：并存、互不调用、
+  // 互不修改——附件腿语义逐字节不变（零回归）；本组三件只服务 DeviceXferService。
+
+  /**
+   * xfer 派发核心：P2P 优先 → relay 回落（与 [[fileTransferBestPath]] 同族判定形态，
+   * 独立实例——腿回执与 directOnly 是本组新增语义，禁复用旧入口再补丁）。
+   */
+  private def xferDispatch(
+    peer: PeerInfo,
+    params: JsonObject,
+    chunkBytes: Long,
+    directOnly: Boolean
+  ): IO[Either[String, XferDispatch]] =
+    p2pExecuteWithRetry(
+      peer,
+      "FileTransfer",
+      params,
+      AttachContract.p2pDeadline(chunkBytes, 0L),
+      "",
+      P2pPathDecision.probeBudget(false),
+      kind = "xfer"
+    ).flatMap {
+      case Right(out) =>
+        IO.blocking(decode[Json](out).left.map(err => s"decode: ${err.getMessage}")).map(_.map(XferDispatch("p2p", _)))
+      case Left(p2pErr) =>
+        if directOnly then
+          IO.pure(
+            Left(
+              s"[${AttachContract.Codes.RouteDirectOnlyUnavailable}] direct connection to ${peer.deviceName} failed " +
+                s"(${p2pErr.message.take(240)}) and directOnly=true disables the relay leg for this transfer — " +
+                "zero relay bytes were sent"
+            )
+          )
+        else
+          val markFailure = if shouldRelayFallback(p2pErr) then recordP2pFailure(peer) else IO.unit
+          markFailure *> currentRelayClient.flatMap {
+            case Some(client) =>
+              auditDispatch(peer, "FileTransfer", params, "", "relay", "xfer") *>
+                client.relayExec(peer.deviceId, "FileTransfer", params).flatMap {
+                  case Right(out) =>
+                    IO
+                      .blocking(decode[Json](out).left.map(err => s"decode: ${err.getMessage}"))
+                      .map(_.map(XferDispatch("relay", _)))
+                  case Left(relayErr) =>
+                    IO.pure(Left(s"p2p: ${p2pErr.message.take(120)}; relay: ${relayErr.take(300)}"))
+                }
+            case None => IO.pure(Left(s"p2p: ${p2pErr.message.take(200)} (no relay client)"))
+          }
+    }
+
+  /**
+   * xfer 续传/收口探针（`FileTransfer direction=probe, scope=xfer`）：对端从**它盘上的
+   * 字节**回 `bytesReceived` + 自算 `prefixSha256`，回执带 `scopeApplied` 支持判据
+   * （旧引擎无此键 ⇒ 发送侧显式 PEER_TOO_OLD，禁静默降级）。
+   */
+  def xferProbe(peer: PeerInfo, remotePath: String, directOnly: Boolean): IO[Either[String, XferDispatch]] =
+    val params = JsonObject(
+      "direction" -> "probe".asJson,
+      "path" -> remotePath.asJson,
+      "scope" -> nebflow.core.xfer.FileTransferAction.ScopeXfer.asJson
+    )
+    xferDispatch(peer, params, chunkBytes = 0L, directOnly = directOnly)
+
+  /**
+   * xfer 分块 put（`FileTransfer direction=put, scope=xfer`）：分块契约（块长上限 /
+   * 死线）与附件腿同源（[[AttachContract]] 单点）；新增键 = `scope` / `transferId`
+   * （归属 token——接收端 temp part 名内嵌其前 8 位）/ `onConflict`（fail 缺省 /
+   * overwrite / autoRename，接收端 commit 点裁定）。
+   */
+  def xferPutChunk(
+    peer: PeerInfo,
+    remotePath: String,
+    contentB64: String,
+    chunkIndex: Int,
+    totalBytes: Long,
+    chunkSize: Int,
+    chunkSha256: String,
+    wholeSha256: String,
+    transferId: String,
+    onConflict: String,
+    directOnly: Boolean
+  ): IO[Either[String, XferDispatch]] =
+    val effectiveChunk = math.max(1, math.min(AttachContract.MaxChunkSize, chunkSize))
+    val chunkBytes = math.min(effectiveChunk.toLong, math.max(0L, totalBytes - chunkIndex.toLong * effectiveChunk))
+    val params = JsonObject(
+      "direction" -> "put".asJson,
+      "path" -> remotePath.asJson,
+      "content" -> contentB64.asJson,
+      "scope" -> nebflow.core.xfer.FileTransferAction.ScopeXfer.asJson,
+      "transferId" -> transferId.asJson,
+      "onConflict" -> onConflict.asJson,
+      "overwrite" -> true.asJson,
+      "chunkIndex" -> chunkIndex.asJson,
+      "totalBytes" -> totalBytes.asJson,
+      "chunkSize" -> effectiveChunk.asJson,
+      "chunkSha256" -> chunkSha256.asJson,
+      "wholeSha256" -> wholeSha256.asJson
+    )
+    xferDispatch(peer, params, chunkBytes, directOnly)
+
+  /**
+   * xfer 分块 get（`FileTransfer direction=get, scope=xfer`）：pull 腿的逐块取数——
+   * 白名单读闸在对端（scope=xfer），`wantWholeSha256` 会话首请求付清整件摘要（与
+   * browse 取件腿同键同语义）。
+   */
+  def xferGetChunk(
+    peer: PeerInfo,
+    remotePath: String,
+    chunkIndex: Int,
+    chunkSize: Int,
+    wantWholeSha256: Boolean,
+    directOnly: Boolean
+  ): IO[Either[String, XferDispatch]] =
+    val effectiveChunk = math.max(1024, math.min(AttachContract.MaxChunkSize, chunkSize))
+    val params = JsonObject(
+      "direction" -> "get".asJson,
+      "path" -> remotePath.asJson,
+      "scope" -> nebflow.core.xfer.FileTransferAction.ScopeXfer.asJson,
+      "chunkIndex" -> chunkIndex.asJson,
+      "chunkSize" -> effectiveChunk.asJson,
+      "wantWholeSha256" -> wantWholeSha256.asJson
+    )
+    xferDispatch(peer, params, chunkBytes = effectiveChunk.toLong, directOnly)
+
   /** `FileTransfer` 双腿派发（P2P 优先 → relay 回落；与 capture 腿**同一**判定形态）。 */
   private def fileTransferBestPath(
     peer: PeerInfo,
@@ -1085,13 +1395,39 @@ class RemoteExecutor(
   /**
    * 按设备名解析 peer（与 `execute` 同一先例：名册可能陈旧 ⇒ 一次即时扫描重试）。
    * 解析不到 ⇒ None（调用方降级，不报错——回拉本就是尽力而为的附加面）。
+   *
+   * 跨机 Pop 批（2026-11-29）：可见域从 `private` 放宽到 `private[tools]`——
+   * PopTool 的远端引用取件与 gateway resolveBrowseTarget 同判据地消费本解析
+   * 单点（先 identity 后 peers 的次序由 [[resolveBrowseDevice]] 承载），禁第二份
+   * 分层匹配实现。
    */
-  private def resolvePeerByName(deviceName: String): IO[Option[PeerInfo]] =
+  private[tools] def resolvePeerByName(deviceName: String): IO[Option[PeerInfo]] =
     neblinkService.peers.flatMap { peers =>
       RemoteExecutor.resolvePeer(deviceName, peers) match
         case Right(peer) => IO.pure(Some(peer))
         case Left(_) =>
           neblinkService.scanNow.map(refreshed => RemoteExecutor.resolvePeer(deviceName, refreshed).toOption)
+    }
+
+  /**
+   * 浏览引用的设备解析单点（跨机 Pop 批 2026-11-29）：与 gateway
+   * `WsFileOpsHandlers.resolveBrowseTarget` 同序同判——①先对本机 identity
+   * （deviceId 或 deviceName 大小写不敏感命中 = self，`Right(None)`）；②再走
+   * [[resolvePeerByName]]（名册陈旧 ⇒ 一次即时扫描重试）。三种读数：
+   *   - `Left(msg)` —— NebLink 未启用 / 对端解析不到（msg 可读，调用方显式
+   *     报告绝不静默回落本机）；
+   *   - `Right(None)` —— 引用点名的就是本机（调用方走本机腿并披露）；
+   *   - `Right(Some(peer))` —— 对端 peer（取件走 scope=browse 既有腿）。
+   */
+  def resolveBrowseDevice(device: String): IO[Either[String, Option[PeerInfo]]] =
+    neblinkService.identity.flatMap { id =>
+      if device.equalsIgnoreCase(id.deviceId) || device.equalsIgnoreCase(id.deviceName) then IO.pure(Right(None))
+      else
+        resolvePeerByName(device).map {
+          case Some(peer) => Right(Some(peer))
+          case None =>
+            Left(s"device '$device' not found among peers (already unpaired/offline?)")
+        }
     }
 
   /**
@@ -1121,8 +1457,11 @@ class RemoteExecutor(
    * 设备通道后台任务进统一账本（BgTaskRegistry）——① origin 类别 = 设备名
    * （[[BgTaskRegistry.deviceOrigin]]，「跑在哪」轴），注册与 WS 发射面同源；
    * ② `persistent=true`（服务型长驻，设备上的 dev server / watcher）同本地腿
-   * 语义——不纳入节点等待集/热重启静默闸/bg-wait 屏障（三处消费面同判
-   * ActiveTask.persistent），且 HTTP 等待豁免 1h 网络兜底
+   * 语义——不纳入节点等待集/bg-wait 屏障（persistent 过滤保持原样；节点完成闸
+   * 只回答「完成未交付」），但热重启自 2026-11-29 生存边界批起**入阻断集**
+   * （BgTaskRegistry.restartBlockers = 等待型 ∪ persistent 全 kind——远端
+   * persistent 重启后本侧等待/取消/结果腿全失、无重接原语，对端进程存活
+   * ≠可接管；复验裁定 #3441 FAIL① 2026-11-29），且 HTTP 等待豁免 1h 网络兜底
    * （[[RemoteExecutor.bgHttpWaitTimeout]]，对端 timeout 参数同值同源，防对端
    * 先杀）；③ `persistent` 是**本侧**生命周期旗标，与 `run_in_background` 同法
    * 在下发前摘除（[[RemoteExecutor.stripLocalBgFlags]]），不过线。
@@ -1139,10 +1478,7 @@ class RemoteExecutor(
     // 本侧生命周期旗标，bgJobId 是对端取消登记的 execKey——对端 runProcess 见
     // 键即登记进 RemoteExecCancelRegistry，bg-cancel 动作按它精确杀树，1/N 判据）。
     val jobId0 = java.util.UUID.randomUUID().toString.take(8)
-    val remoteParams = ensureRemoteTimeout(
-      RemoteExecutor.stripLocalBgFlags(params).add("bgJobId", jobId0.asJson),
-      waitTimeout
-    )
+    val remoteParams = RemoteExecutor.peerParamsFor(params, jobId0, waitTimeout)
     val commandStr = params("command").flatMap(_.asString).getOrElse(toolName)
     val firstLine = commandStr.split('\n').headOption.getOrElse(commandStr).take(80)
     val description = s"[${peer.deviceName}] ${params("description").flatMap(_.asString).getOrElse(firstLine)}"
@@ -1185,6 +1521,25 @@ class RemoteExecutor(
         // 后台任务归属批（2026-10-31）：开启会话的 delegate 批次短名（注册面
         // 与 WS 信封同源，见 emitBgTaskStarted）。
         nebflow.core.delegate.DelegateRegistry.ownerNameOf(ctx.sessionId).getOrElse("")
+      )
+      // 生存边界批（作者令 2026-11-29）：远端任务**在册即落账**——open 建 running
+      // start-meta（本侧落盘：kind/device/outputPath/sessionId）。本侧引擎死亡后，
+      // 后继 boot 对账可如实呈报「曾有什么在对端跑」；对端进程不受本侧重启影响
+      // （远端生存边界），丢失的是本侧等待腿与完成通知——账面让它续会话可见，
+      // 不代为决策（不自动重查、不自动重跑）。fillRemote 终态灌账时 open 幂等
+      // 复用本条目（origin 不覆盖既有条目）。
+      _ <- BgTaskOutputStore.open(
+        jobId,
+        Some(
+          BgTaskOutputStore.Origin(
+            "remote",
+            deviceName = peer.deviceName,
+            outputPath = bgOutputPath,
+            description = description,
+            startedAtMs = bgStartedAtMs,
+            sessionId = ctx.sessionId
+          )
+        )
       )
       // 2. Start heartbeat so frontend shows progress (remote tasks have no process-level health)
       doneRef <- IO.ref(false)
@@ -1243,6 +1598,61 @@ class RemoteExecutor(
     params: JsonObject,
     ctx: ToolContext
   ): IO[Either[ToolError, String]] =
+    // 分流单点（缺陷 #3296）：控制调用（`background_job_id` 在场 = wait/cancel）与
+    // 命令调用是两种语义——命令腿要「注入执行 timeout + 到点收编」，控制腿两件都
+    // 不要（见 [[executeControlSync]]）。禁把两副纪律合成一份，历史上那份合成就是
+    // 「给一次合法取消塞了一个 timeout ⇒ 对端模式互斥报错」。
+    RemoteExecutor.bgControlFace(params) match
+      case Some(face) => executeControlSync(peer, toolName, params, ctx, face)
+      case None => executeForegroundCommand(peer, toolName, params, ctx)
+
+  /**
+   * 背景任务控制腿（`background_job_id` 在场：wait / cancel）——缺陷 #3296 的修复面。
+   *
+   * 三条纪律，每条都对应一次真实误伤：
+   *  ① **不注入执行 timeout**：控制调用里的 `timeout` 是**等待预算**，不是命令执行
+   *     上限。旧腿无条件经 [[ensureRemoteTimeout]] 塞 1h 执行档 ⇒ 对 `cancel` 直接
+   *     触发对端 `BashTool` 的模式互斥（`cancel_background_job` + `timeout`），一次
+   *     合法取消被拒；对 `wait` 则把对端自己的等待默认档顶成 1h。控制腿**原样转发**
+   *     （只带调用方自己给的 timeout），模式合法性由**接收端**判——不替他判，也不
+   *     为兼容转发错误去放松接收端校验。
+   *  ② **不收编**：等待到点 ≠「命令没跑完」。命令腿的收编语义在这里会把一次 wait
+   *     变成一个新的后台任务，模型收到的回执与它问的 job 无关 ⇒ 控制腿直发、结果
+   *     原样回：不铸新 jobId、不摘本侧生命周期旗标（对端因此看得见
+   *     `run_in_background` / `persistent` 这类非法组合并照旧拒绝）。
+   *  ③ 本侧只设**传输**上限（[[RemoteExecutor.controlCallNetworkCap]]）= 显式等待预算
+   *     （或缺省的`本侧前台预算`) + 余量，封顶 1h 网络兜底 + 余量：不注入 timeout
+   *     也不许变成无界等待。
+   */
+  private def executeControlSync(
+    peer: PeerInfo,
+    toolName: String,
+    params: JsonObject,
+    ctx: ToolContext,
+    face: RemoteExecutor.BgControlFace
+  ): IO[Either[ToolError, String]] =
+    val jobIdShown = params("background_job_id").flatMap(_.asString).getOrElse("?")
+    val explicitWaitMs = params("timeout").flatMap(_.asNumber).flatMap(_.toLong).filter(_ > 0L)
+    val cap = RemoteExecutor.controlCallNetworkCap(
+      explicitWaitMs,
+      math.max(1L, ctx.bashConfig.foregroundWaitBudgetMs)
+    )
+    logger.info(
+      s"Remote ${face.label} $jobIdShown on ${peer.deviceName}: forwarded verbatim " +
+        s"(no execution timeout injected), transport cap ${cap.toSeconds}s"
+    ) *>
+      executeViaBestPath(peer, toolName, RemoteExecutor.controlPeerParams(params), cap, ctx.projectRoot)
+        .handleErrorWith(e =>
+          IO.pure(Left(ToolError(s"Error: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}")))
+        )
+
+  /** 命令腿（前台，执行一条真命令）：T7 语义逐字节不变。 */
+  private def executeForegroundCommand(
+    peer: PeerInfo,
+    toolName: String,
+    params: JsonObject,
+    ctx: ToolContext
+  ): IO[Either[ToolError, String]] =
     // 上限同源单点（与本地前台腿同一个值、同一处钳法）：显式 timeout 只收窄。
     val budgetMs = math.max(1L, ctx.bashConfig.foregroundWaitBudgetMs)
     val explicitMs = params("timeout").flatMap(_.asNumber).flatMap(_.toLong).filter(_ > 0L)
@@ -1250,10 +1660,9 @@ class RemoteExecutor(
     // 收编用 jobId 先行铸出（下发对端 + 本侧登记行/回执/等待/取消 同一 id）。
     val jobId = java.util.UUID.randomUUID().toString.take(8)
     val networkCap = RemoteExecutor.bgHttpWaitTimeout(persistent = false)
-    val remoteParams = ensureRemoteTimeout(
-      RemoteExecutor.stripLocalBgFlags(params).add("bgJobId", jobId.asJson),
-      networkCap
-    )
+    // 对端面参数单点（控制调用不注入执行 timeout / 不挂 bgJobId —— 见
+    // [[RemoteExecutor.peerParamsFor]]；命令调用与改前逐字节同形）。
+    val remoteParams = RemoteExecutor.peerParamsFor(params, jobId, networkCap)
     val commandStr = params("command").flatMap(_.asString).getOrElse(toolName)
     val firstLine = commandStr.split('\n').headOption.getOrElse(commandStr).take(80)
     val description = s"[${peer.deviceName}] ${params("description").flatMap(_.asString).getOrElse(firstLine)}"
@@ -1284,7 +1693,7 @@ class RemoteExecutor(
       _ <- hbFiber.cancel
     yield result
     end for
-  end executeForegroundSync
+  end executeForegroundCommand
 
   /**
    * 刷新 registry 的 **进程侧** 活动戳（远程等待期间保持「对端还在跑」的旁证）。
@@ -1358,6 +1767,21 @@ class RemoteExecutor(
         outputPath,
         nebflow.core.delegate.DelegateRegistry.modeFaceOf(ctx.sessionId).getOrElse(""),
         nebflow.core.delegate.DelegateRegistry.ownerNameOf(ctx.sessionId).getOrElse("")
+      )
+      // 生存边界批：收编腿同样在册即落账（收编时命令已在对端跑——startedAtMs 为
+      // 真实起点；本侧引擎死亡后 boot 对账如实呈报，不代为决策）。
+      _ <- BgTaskOutputStore.open(
+        jobId,
+        Some(
+          BgTaskOutputStore.Origin(
+            "remote",
+            deviceName = peer.deviceName,
+            outputPath = outputPath,
+            description = description,
+            startedAtMs = startedAtMs,
+            sessionId = ctx.sessionId
+          )
+        )
       )
       doneRef <- IO.ref(false)
       _ <- startRemoteHeartbeat(ctx, jobId, description, doneRef)
@@ -1825,12 +2249,33 @@ class RemoteExecutor(
     toolName: String,
     params: JsonObject,
     timeout: FiniteDuration,
+    projectRoot: String,
     budget: P2pPathDecision.ProbeBudget,
-    plan: RoutePlan
+    plan: RoutePlan,
+    auditLine: Boolean,
+    kind: String = ""
   ): IO[Either[ToolError, String]] =
     for
       selfDeviceId <- neblinkService.identity.map(_.deviceId)
       decision <- resolveP2pEndpoint(peer, budget, plan)
+      // F4（direct-leg-recovery 批 2026-12-01）：p2p 审计行移到**拨号决策后、网络尝试前**
+      // 落——attempted/skipReason 由决策单点导出（attempted ≡ skipReason.isEmpty）。修前行
+      // 在拨号决策**前**写，旁路被数成直连（行口径 49.5% vs 真实 ≈91% 的口径假象正源于
+      // 此）。语义保持：审计关心「试图驱动了哪台设备」——真拨的行在尝试前落（下发失败也
+      // 记）；旁路的行落 attempted=false + skipReason。重试是同一行下发 ⇒ 只有首拍记行。
+      _ <-
+        if auditLine then
+          auditDispatch(
+            peer,
+            toolName,
+            params,
+            projectRoot,
+            "p2p",
+            kind,
+            attempted = Some(decision.skipReason.isEmpty),
+            skipReason = decision.skipReason
+          )
+        else IO.unit
       result <- decision.endpoint match
         case Some(endpoint) =>
           p2pExecuteAt(peer, endpoint, selfDeviceId, toolName, params, timeout, budget).flatMap {
@@ -1858,12 +2303,21 @@ class RemoteExecutor(
     yield result
 
   /**
-   * 端点解析（**唯一判据点**）：选路计划 → 记忆 → 负缓存 → 并发探测。返回
-   * [[P2pReachability.Decision]]（端点 + 探测读数），读数随日志外发供本批取数。
+   * 端点解析（**唯一判据点**）：选路计划 → 记忆 → 负缓存（含 F3 保底复探）→ F5 无路由
+   * 压制 → 并发探测。返回 [[P2pReachability.Decision]]（端点 + 探测读数 + F4 旁路原因），
+   * 读数随日志外发供本批取数、审计行口径由 `skipReason` 单点导出。
    *
    * 三档选路批（2026-11-04）：候选集改为 `plan.attempt`（① 档的门已经过滤掉不可用的
    * tailnet 候选），并在**每个分支**落一行结构化选路日志（`[route] …`）——这是「为什么
    * 没直连」的唯一可读面。
+   *
+   * direct-leg-recovery 批（2026-12-01）三处增量：
+   *   - **F3 保底复探**：负缓存在册但距最近一次真实拨号 ≥60s ⇒ 不再 0ms 旁路，付一次
+   *     有界探测——路径恢复后 ≤ 复探间隔 + 预算 回直连（修前窗内零复探，恢复最坏 15min
+   *     不可发现）。
+   *   - **F5 无路由压制**：本机没有对应出口的候选（如无 v6 出口时的公网 v6 地址）在
+   *     探测臂入口过滤；全部被压制 ⇒ 零拨号、零失败记账（结构性必败不再每拍空耗）。
+   *   - **F4 审计口径**：每个分支的 Decision 带准确 `skipReason`（空 = 真拨下发）。
    */
   private def resolveP2pEndpoint(
     peer: PeerInfo,
@@ -1876,6 +2330,7 @@ class RemoteExecutor(
     val routeLog: IO[Unit] = IO(DirectRoute.logPlan(peer.deviceName, plan))
     rememberedEndpoint(peer) match
       case Some(ep) =>
+        // 路径记忆直用：不探测，但真实下发会拨该端点 ⇒ skipReason 空（attempted=true）。
         routeLog.as(
           P2pReachability.Decision(Some(ep), probed = 0, probeMs = 0L, negativeHit = false, probeFailed = false)
         )
@@ -1883,55 +2338,95 @@ class RemoteExecutor(
         if candidates.isEmpty then
           // ① 档不可用且（② 恒不可用）⇒ 零成本 relay 决策：**不探测、不拨号**。
           routeLog.as(
-            P2pReachability.Decision(None, probed = 0, probeMs = 0L, negativeHit = false, probeFailed = false)
+            P2pReachability
+              .Decision(None, probed = 0, probeMs = 0L, negativeHit = false, probeFailed = false, skipReason = "plan-empty")
           )
-        else if reachLedger.shouldSkip(peer.deviceId, addressKey, now) then
+        else if reachLedger.shouldSkip(peer.deviceId, addressKey, now) && !reachLedger
+            .dueForReprobe(peer.deviceId, addressKey, now) then
           val left = reachLedger.negativeRemainingMs(peer.deviceId, addressKey, now).getOrElse(0L)
-          routeLog *> IO(reachLedger.noteSkip()) *> logger.info(
+          routeLog *> IO(reachLedger.noteSkip(peer.deviceId, addressKey, left)) *> logger.info(
             s"[p2p-probe] device=${peer.deviceName} decision=relay (negative cache, ${left}ms left, 0ms paid)"
           ) *>
             IO.pure(
-              P2pReachability.Decision(None, probed = 0, probeMs = 0L, negativeHit = true, probeFailed = false)
+              P2pReachability.Decision(
+                None,
+                probed = 0,
+                probeMs = 0L,
+                negativeHit = true,
+                probeFailed = false,
+                skipReason = "negative-cache"
+              )
             )
         else
-          // 探测预算：短连接预算（fast-fail）与硬上限取小——探测本身不该比下发更贵。
-          val probeBudgetMs =
-            math.min(budget.connectTimeout.toMillis, P2pProbePolicy.ProbeConnectTimeoutMs.toLong).toInt
-          val t0 = System.nanoTime()
-          routeLog *> IO(reachLedger.noteProbeAttempt()) *>
-            P2pReachability.probeConcurrently(candidates, probeBudgetMs).map { winner =>
-              val ms = (System.nanoTime() - t0) / 1000000L
-              winner match
-                case Some(ep) =>
-                  // 探通即清账（负证据的可失效条件之一）：端点回来了就不该继续旁路。
-                  reachLedger.noteSuccess(peer.deviceId)
-                  logger.info(
-                    s"[p2p-probe] device=${peer.deviceName} decision=${DirectRoute.viaOf(ep)} endpoint=$ep " +
-                      s"probed=${candidates.size} probeMs=$ms (concurrent, first-wins)"
-                  )
-                  P2pReachability.Decision(
-                    Some(ep),
-                    probed = candidates.size,
-                    probeMs = ms,
-                    negativeHit = false,
-                    probeFailed = false
-                  )
-                case None =>
-                  val n = reachLedger.noteFailure(peer.deviceId, addressKey, System.currentTimeMillis())
-                  logger.info(
-                    s"[p2p-probe] device=${peer.deviceName} decision=relay " +
-                      s"probed=${candidates.size} probeMs=$ms (all timed out; negative #$n " +
-                      s"window=${P2pProbePolicy.negativeWindowMs(n)}ms)"
-                  )
-                  P2pReachability.Decision(
-                    None,
-                    probed = candidates.size,
-                    probeMs = ms,
-                    negativeHit = false,
-                    probeFailed = true
-                  )
-              end match
-            }
+          // 探测臂：正常探测 / 负缓存到期半开 / F3 保底复探 三态合一。
+          val reprobe = reachLedger.dueForReprobe(peer.deviceId, addressKey, now)
+          val (usable, suppressedN) = reachLedger.suppressFilter(candidates, now)
+          if usable.isEmpty then
+            // F5：全部候选都是无路由压制 ⇒ 零拨号走 relay，不探测、**不写负缓存**
+            // （结构性必败不计入失败证据；压制 TTL 300s 到期后自然复评）。
+            routeLog *> logger.info(
+              s"[p2p-probe] device=${peer.deviceName} decision=relay " +
+                s"(all ${candidates.size} candidate(s) no-route-suppressed, 0ms paid)"
+            ) *>
+              IO.pure(
+                P2pReachability.Decision(
+                  None,
+                  probed = 0,
+                  probeMs = 0L,
+                  negativeHit = false,
+                  probeFailed = false,
+                  skipReason = "no-route-suppressed"
+                )
+              )
+          else
+            // 探测预算：短连接预算（fast-fail）与硬上限取小——探测本身不该比下发更贵。
+            val probeBudgetMs =
+              math.min(budget.connectTimeout.toMillis, P2pProbePolicy.ProbeConnectTimeoutMs.toLong).toInt
+            val t0 = System.nanoTime()
+            val reprobeNote: IO[Unit] =
+              if reprobe then
+                logger.info(
+                  s"[p2p-probe] device=${peer.deviceName} decision=reprobe " +
+                    s"(negative cache held; F3 bounded probe, last real dial >=${P2pProbePolicy.NegativeCacheReprobeIntervalMs}ms ago)"
+                )
+              else IO.unit
+            routeLog *> reprobeNote *> IO(reachLedger.noteProbeAttempt()) *>
+              reachLedger.probeConcurrently(usable, probeBudgetMs).map { winner =>
+                val ms = (System.nanoTime() - t0) / 1000000L
+                winner match
+                  case Some(ep) =>
+                    // 探通即清账（负证据的可失效条件之一）：端点回来了就不该继续旁路。
+                    reachLedger.noteSuccess(peer.deviceId)
+                    logger.info(
+                      s"[p2p-probe] device=${peer.deviceName} decision=${DirectRoute.viaOf(ep)} endpoint=$ep " +
+                        s"probed=${usable.size} probeMs=$ms (concurrent, first-wins" +
+                        (if reprobe then ", F3 reprobe" else "") + ")"
+                    )
+                    P2pReachability.Decision(
+                      Some(ep),
+                      probed = usable.size,
+                      probeMs = ms,
+                      negativeHit = false,
+                      probeFailed = false
+                    )
+                  case None =>
+                    val n = reachLedger.noteFailure(peer.deviceId, addressKey, System.currentTimeMillis())
+                    logger.info(
+                      s"[p2p-probe] device=${peer.deviceName} decision=relay " +
+                        s"probed=${usable.size} probeMs=$ms (all timed out" +
+                        (if suppressedN > 0 then s", $suppressedN suppressed" else "") +
+                        s"; negative #$n renew=+${P2pProbePolicy.NegativeTtlBaseMs}ms rolling)"
+                    )
+                    P2pReachability.Decision(
+                      None,
+                      probed = usable.size,
+                      probeMs = ms,
+                      negativeHit = false,
+                      probeFailed = true,
+                      skipReason = "probe-unreachable"
+                    )
+                end match
+              }
     end match
   end resolveP2pEndpoint
 
@@ -2039,31 +2534,41 @@ class RemoteExecutor(
     budget: P2pPathDecision.ProbeBudget,
     kind: String = ""
   ): IO[Either[ToolError, String]] =
-    def attempt(n: Int, plan: RoutePlan): IO[Either[ToolError, String]] =
-      p2pExecute(peer, toolName, params, timeout, budget, plan).flatMap {
+    def attempt(n: Int, plan: RoutePlan, auditLine: Boolean): IO[Either[ToolError, String]] =
+      p2pExecute(peer, toolName, params, timeout, projectRoot, budget, plan, auditLine, kind).flatMap {
         case Right(result) => IO.pure(Right(result))
         case Left(err) if n < budget.maxRetries && isTransientError(err) =>
           val delay = (n + 1).seconds
           logger.info(s"Retrying ${peer.deviceName} in ${delay.toSeconds}s (attempt ${n + 1}/${budget.maxRetries})") *>
-            IO.sleep(delay) *> attempt(n + 1, plan)
+            IO.sleep(delay) *> attempt(n + 1, plan, auditLine = false)
         case Left(err) => IO.pure(Left(err))
       }
-    // T4：一次逻辑下发的审计行（在第一次网络尝试前落——重试是同一行下发，
-    // 不重复记行；下发本身失败也记，审计关心「试图驱动了哪台设备」）。
+    // T4：一次逻辑下发的审计行——重试是同一行下发，不重复记行；下发本身失败也记，
+    // 审计关心「试图驱动了哪台设备」。
+    // F4（direct-leg-recovery 批 2026-12-01）：行落点与口径见 [[p2pExecute]]（决策后、
+    // 尝试前）；本层只保留 plan-empty 这条「决策即旁路」的行（无网络尝试可谈）。
     DirectRoute.plan(peer.deviceName, p2pCandidates(peer)).flatMap { plan =>
-      // 审计的 `via` 仍是 "p2p"（分档信息在 `[route]` 行里；不改既有审计字段值域）。
-      auditDispatch(peer, toolName, params, projectRoot, "p2p", kind) *>
-        (if plan.isEmpty then
-           IO(DirectRoute.logPlan(peer.deviceName, plan)) *>
-             IO.pure(
-               Left(
-                 ToolError(
-                   s"Cannot reach ${peer.deviceName}: 直连档全部跳过（via=relay reasons=" +
-                     s"${plan.reasons.mkString(",")}；0ms，未付探测税）"
-                 )
-               )
-             )
-         else attempt(0, plan))
+      if plan.isEmpty then
+        auditDispatch(
+          peer,
+          toolName,
+          params,
+          projectRoot,
+          "p2p",
+          kind,
+          attempted = Some(false),
+          skipReason = "plan-empty"
+        ) *>
+          IO(DirectRoute.logPlan(peer.deviceName, plan)) *>
+          IO.pure(
+            Left(
+              ToolError(
+                s"Cannot reach ${peer.deviceName}: 直连档全部跳过（via=relay reasons=" +
+                  s"${plan.reasons.mkString(",")}；0ms，未付探测税）"
+              )
+            )
+          )
+      else attempt(0, plan, auditLine = true)
     }
 
   end p2pExecuteWithRetry
@@ -2145,9 +2650,17 @@ class RemoteExecutor(
 
         for result <-
             if skipP2p then
-              // Relay only — with cold-start retry for tunnel reconnection latency
-              relayWithColdStartRetry(client, peer, toolName, params, projectRoot, kind).flatMap {
-                case Right(output) => recordPathMemory(peer, "relay").as(Right(output))
+              // Relay only — with cold-start retry for tunnel reconnection latency.
+              // F4：relay 行带旁路原因（memory-relay = 上次 relay 成功的路径记忆仍新鲜；
+              // negative-cache = 近期真实 P2P 失败证据）。
+              val relaySkipReason = if memoryOpt.contains("relay") then "memory-relay" else "negative-cache"
+              relayWithColdStartRetry(client, peer, toolName, params, projectRoot, kind, relaySkipReason).flatMap {
+                case Right(output) =>
+                  // 在线证据打断（条目 1）：relay 命令成功回包 = 该对端新鲜在线证据 ⇒
+                  // 先记路径记忆，再清负缓存＋触发付费探测（fire-and-forget，零延迟增量）。
+                  recordPathMemory(peer, "relay") *> P2pReachability
+                    .onlineEvidenceInterrupt(peer.deviceId)
+                    .as(Right(output))
                 case Left(err) => clearPathMemory(peer.deviceId).as(Left(ToolError(s"Relay failed: $err")))
               }
             else if ReadOnlyTools.contains(toolName) then
@@ -2164,8 +2677,12 @@ class RemoteExecutor(
                     logger.info(
                       s"P2P unavailable for ${peer.deviceName} (${err.message.take(80)}), falling back to relay"
                     ) *>
-                    relayWithColdStartRetry(client, peer, toolName, params, projectRoot, kind).flatMap {
-                      case Right(output) => recordPathMemory(peer, "relay").as(Right(output))
+                    relayWithColdStartRetry(client, peer, toolName, params, projectRoot, kind, "p2p-failed").flatMap {
+                      case Right(output) =>
+                        // 在线证据打断（条目 1）：relay 兜底成功 = 新鲜在线证据（同上臂）。
+                        recordPathMemory(peer, "relay") *> P2pReachability
+                          .onlineEvidenceInterrupt(peer.deviceId)
+                          .as(Right(output))
                       case Left(relayErr) =>
                         IO.pure(Left(ToolError(s"P2P failed: ${err.message}; Relay also failed: $relayErr")))
                     }
@@ -2190,7 +2707,9 @@ class RemoteExecutor(
     params: JsonObject,
     projectRoot: String,
     via: String,
-    kind: String = ""
+    kind: String = "",
+    attempted: Option[Boolean] = None,
+    skipReason: String = ""
   ): IO[Unit] =
     neblinkService.identity
       .map(_.deviceId)
@@ -2203,21 +2722,31 @@ class RemoteExecutor(
           command = RelayExecAudit.summarizeParams(toolName, params),
           projectRoot = projectRoot,
           cwd = Option(System.getProperty("user.dir")).getOrElse(""),
-          kind = kind
+          kind = kind,
+          attempted = attempted,
+          skipReason = skipReason
         )
       )
       .handleErrorWith(e => logger.warn(s"relay-exec audit line skipped: ${e.getMessage}"))
 
-  /** relay 下发 + 审计（唯一 relay 出口——避免某条分支漏记）。 */
+  /**
+   * relay 下发 + 审计（唯一 relay 出口——避免某条分支漏记）。
+   *
+   * F4（direct-leg-recovery 批 2026-12-01）：relay 行恒 `attempted=false`（它不是直连
+   * 拨号的记录）+ `skipReason=relaySkipReason`（本派发为什么没落在直连上：
+   * `memory-relay` / `negative-cache` / `p2p-failed` / `race-with-p2p`）。缺省空串 =
+   * 不落键（旧行为逐字节一致，xfer 面照旧）。
+   */
   private def relayExecAudited(
     client: NeblinkClientPort,
     peer: PeerInfo,
     toolName: String,
     params: JsonObject,
     projectRoot: String,
-    kind: String = ""
+    kind: String = "",
+    relaySkipReason: String = ""
   ): IO[Either[String, String]] =
-    auditDispatch(peer, toolName, params, projectRoot, "relay", kind) *>
+    auditDispatch(peer, toolName, params, projectRoot, "relay", kind, attempted = Some(false), skipReason = relaySkipReason) *>
       client.relayExec(peer.deviceId, toolName, params)
 
   // ---- BUG 4: Relay cold-start retry ----
@@ -2235,9 +2764,10 @@ class RemoteExecutor(
     toolName: String,
     params: JsonObject,
     projectRoot: String,
-    kind: String = ""
+    kind: String = "",
+    relaySkipReason: String = ""
   ): IO[Either[String, String]] =
-    relayExecAudited(client, peer, toolName, params, projectRoot, kind).flatMap {
+    relayExecAudited(client, peer, toolName, params, projectRoot, kind, relaySkipReason).flatMap {
       case Right(output) => IO.pure(Right(output))
       case Left(err) =>
         // Cold start retry — relay tunnel might have just reconnected
@@ -2270,7 +2800,8 @@ class RemoteExecutor(
     val p2pIO: IO[Either[ToolError, String]] =
       p2pExecuteWithRetry(peer, toolName, params, timeout, projectRoot, budget, kind)
     val relayIO: IO[Either[ToolError, String]] =
-      relayExecAudited(client, peer, toolName, params, projectRoot, kind).map {
+      // F4：竞态臂的 relay 行带 race-with-p2p（该派发与 p2p 并发赛跑，中继是否承载由赛跑结果定）。
+      relayExecAudited(client, peer, toolName, params, projectRoot, kind, "race-with-p2p").map {
         case Right(output) => Right(output)
         case Left(err) => Left(ToolError(s"Relay failed: $err"))
       }
@@ -2290,7 +2821,10 @@ class RemoteExecutor(
           relayFiber.joinWithNever.flatMap(r => recordPathMemory(peer, if r.isRight then "relay" else "p2p").as(r))
         case Right(r @ Right(_)) =>
           // Relay won with success — cancel P2P fiber, record memory
-          p2pFiber.cancel *> recordPathMemory(peer, "relay").as(r)
+          // 在线证据打断（条目 1）：relay 赛跑胜出 = 新鲜在线证据（同 relay-only 臂）。
+          p2pFiber.cancel *> recordPathMemory(peer, "relay") *> P2pReachability
+            .onlineEvidenceInterrupt(peer.deviceId)
+            .as(r)
         case Right(Left(_)) =>
           // Relay failed first — wait for P2P
           p2pFiber.joinWithNever.flatMap(r => recordPathMemory(peer, if r.isRight then "p2p" else "relay").as(r))
@@ -2300,20 +2834,10 @@ class RemoteExecutor(
 
   // ---- Helpers ----
 
-  /**
-   * Ensure remote params have a timeout matching the HTTP timeout.
-   * Without this, the remote BashTool uses its default 30s timeout,
-   * causing premature timeout for long-running remote tasks.
-   *
-   * `waitTimeout` 与本侧 fiber 的等待上限同源同值（bgHttpWaitTimeout 判据）：
-   * persistent 服务型设备任务两侧同豁免——缺省 = BgTimeout（前台腿现状零漂移）。
-   */
-  private def ensureRemoteTimeout(
-    params: JsonObject,
-    waitTimeout: FiniteDuration = RemoteExecutor.BgTimeout
-  ): JsonObject =
-    if params.contains("timeout") then params
-    else params.add("timeout", waitTimeout.toMillis.asJson)
+  // 🔴 `ensureRemoteTimeout`（旧的无条件执行 timeout 注入）已上移伴生 object 并按调用面
+  // 分流为 [[RemoteExecutor.executionPeerParams]] / [[RemoteExecutor.controlPeerParams]]
+  // （缺陷 #3296）：无条件注入会把一次合法的 `background_job_id` +
+  // `cancel_background_job` 变成对端 `BashTool` 眼里的非法组合。此处不留第二份实现。
 
   // resolvePeer 已上移至伴生 object（xdev 批：纯函数 + 同包可测）——
   // 类内调用点经 `RemoteExecutor.resolvePeer` 限定，行为零变化。
@@ -2321,6 +2845,10 @@ class RemoteExecutor(
 end RemoteExecutor
 
 object RemoteExecutor:
+
+  /** 单次 xfer 派发事实：实际承载腿（"p2p" | "relay"）+ 对端 JSON 回执。 */
+  final case class XferDispatch(leg: String, reply: Json)
+
   private val logger = NebflowLogger.forName("nebflow.remote-executor")
 
   @volatile private var instance: Option[RemoteExecutor] = None
@@ -2409,6 +2937,13 @@ object RemoteExecutor:
   val BgCancelTimeout: FiniteDuration = 30.seconds
 
   /**
+   * `RevealPath` 动作往返的等待上限（pop-file-card-ctx 批 2026-12-01）：与
+   * BgCancelTimeout 同档逻辑——对端只跑两道本地闸 + 一次打开器进程等待
+   * （explorer/open/xdg-open 都是毫秒级返回），独立短档，不消费 Bash 的长档。
+   */
+  val RevealTimeout: FiniteDuration = 20.seconds
+
+  /**
    * 本侧生命周期旗标摘除（下发对端前）：`run_in_background`（execute 分流已消费）
    * 与 `persistent`（本侧登记/等待集豁免/HTTP 豁免记账）不过线——对端按前台同步
    * 执行，不识别也不该识别本侧的后台生命周期语义。
@@ -2422,6 +2957,120 @@ object RemoteExecutor:
    */
   def parsePersistent(params: JsonObject): Boolean =
     params("persistent").flatMap(_.asBoolean).getOrElse(false)
+
+  // ---- 对端面参数的单点构造（缺陷 #3296 根因所在，纯函数，spec 直测）----
+
+  /**
+   * 执行类调用（命令腿 / 后台腿）的对端参数：摘本侧生命周期旗标 + 挂对端取消登记的
+   * `bgJobId` + 注入与 HTTP 等待上限同源同值的**执行** `timeout`（缺省不覆盖调用方
+   * 已给的值）。
+   *
+   * 注入的动因不变：对端 `BashTool` 的缺省执行档只有 30s，长命令会在对端先「超时」。
+   * 纪律：**只有执行类调用可以带这档 timeout**——控制类调用见 [[controlPeerParams]]。
+   */
+  def executionPeerParams(params: JsonObject, bgJobId: String, waitTimeout: FiniteDuration): JsonObject =
+    val base = stripLocalBgFlags(params).add("bgJobId", bgJobId.asJson)
+    if base.contains("timeout") then base else base.add("timeout", waitTimeout.toMillis.asJson)
+
+  /**
+   * 控制类调用（`background_job_id` 在场 = wait/cancel）的对端参数：**原样转发**。
+   *
+   * 三条都不做，每条都有理由（缺陷 #3296：这三条旧腿全做了）：
+   *  ① **不注入执行 `timeout`**：控制调用的 `timeout` 是**等待预算**。注入执行档
+   *     对 `cancel` 直接构成对端 `BashTool` 判定里的非法组合
+   *     （`background_job_id` + `cancel_background_job` + `timeout`）⇒ 一次合法取消被
+   *     拒；对 `wait` 则把对端自己的等待缺省档顶成本侧的 1h 网络兜底。
+   *  ② **不挂 `bgJobId`**：那是「对端执行登记表」的 execKey，控制调用不在对端起进程。
+   *  ③ **不摘本侧生命周期旗标**：`run_in_background`/`persistent` 与 `background_job_id`
+   *     同时出现就是非法组合，**接收端**必须看得见它并照旧拒绝（本侧不为兼容转发
+   *     而替它遮掩）。
+   */
+  def controlPeerParams(params: JsonObject): JsonObject = params
+
+  /**
+   * 对端面参数构造**唯一分流点**：控制调用 ⇒ [[controlPeerParams]]（原样）；执行类调用
+   * ⇒ [[executionPeerParams]]（摘旗标 + 挂 bgJobId + 注入执行 timeout）。
+   * 三个下发调用点（前台命令腿 / 后台腿 / 控制腿）同源消费本函数，禁第二份写法。
+   */
+  def peerParamsFor(params: JsonObject, bgJobId: String, waitTimeout: FiniteDuration): JsonObject =
+    if bgControlFace(params).isDefined then controlPeerParams(params)
+    else executionPeerParams(params, bgJobId, waitTimeout)
+
+  // ---- 背景任务控制面（wait/cancel）判据单点（缺陷 #3296，纯函数，spec 直测）----
+
+  /** 控制调用面：`wait`（等一个已有 job）/ `cancel`（取消它）。命令调用 = None。 */
+  enum BgControlFace(val label: String):
+    case Wait extends BgControlFace("bgwait")
+    case Cancel extends BgControlFace("bgcancel")
+
+  /**
+   * 一次远端 Bash 调用的控制面判读（`None` = 命令调用）。
+   *
+   * 判据与本地 `BashTool` 的模式表同轴：`background_job_id` 在场 ⇒ 「管一个已有 job」
+   * （`command` 必须缺席）。**非法组合不在这里判**——那是接收端 `BashTool` 的职责；
+   * 本判据只回答「本侧该怎么对待这条调用」（要不要注入执行 timeout / 要不要收编）。
+   */
+  def bgControlFace(params: JsonObject): Option[BgControlFace] =
+    params("background_job_id").flatMap(_.asString).map(_.trim).filter(_.nonEmpty).map { _ =>
+      if params("cancel_background_job").flatMap(_.asBoolean).getOrElse(false) then BgControlFace.Cancel
+      else BgControlFace.Wait
+    }
+
+  /** 控制调用允许的传输余量（下发 + 对端作答 + 回程）。 */
+  val ControlCallSlackMs: Long = 60_000L
+
+  /**
+   * 控制调用的**本侧传输上限**：显式等待预算原值 + 余量；无显式值 ⇒ 本侧前台预算 +
+   * 余量。封顶 = 1h 网络兜底 + 余量——不注入执行 timeout 不等于允许无界等待。
+   *
+   * `explicitWaitMs` 原值（不并入 `min(显式, 本侧前台预算)` 钳法）：那是**命令**腿「本侧
+   * 前台最多占用多久」的语义；控制调用的显式值是对端的等待预算，钳它就是把模型要的
+   * 等待时长私自减半。
+   */
+  def controlCallNetworkCap(explicitWaitMs: Option[Long], foregroundBudgetMs: Long): FiniteDuration =
+    val base = math.max(1L, explicitWaitMs.getOrElse(math.max(1L, foregroundBudgetMs)))
+    (base + ControlCallSlackMs).min(BgTimeout.toMillis + ControlCallSlackMs).millis
+
+  /** 背景任务控制的**归属**裁决（谁能替这个 jobId 说话）。 */
+  enum BgControlRoute:
+    /**
+     * 宿主管辖：注册表/留存区有一行。本机 `BashTool` 是权威——带设备名的行由它按
+     * **行里的设备**转发取消（模型的 `device` 不得改写归属）。
+     */
+    case HostLocal
+
+    /**
+     * 宿主无行，但调用方**显式点名**了对端：投该对端（对端先行收编的 job 只在设备
+     * 侧有行，本侧看不到它）。
+     */
+    case Peer(deviceName: String)
+
+    /** 宿主无行且无显式对端 ⇒ 无可靠归属：明确报错，不猜、不盲发远端取消。 */
+    case Refuse(jobId: String)
+
+  /**
+   * bgwait/bgcancel 的归属裁决（**唯一判据点**，纯函数，spec 直测；语义见
+   * [[BgControlRoute]]）。`explicitPeer` = 模型**显式**写下的对端名（`device="local"`
+   * 与缺省都不算，本机名自指也不算）。
+   *
+   * 🔴 会话默认设备（引擎身份）**不参与**本裁决：它不是所有权声明，让它决定「这次等待/
+   * 取消发给谁」就是把一条身份配置误当成一条归属事实。
+   */
+  def routeBgControl(jobId: String, hostKnown: Boolean, explicitPeer: Option[String]): BgControlRoute =
+    if hostKnown then BgControlRoute.HostLocal
+    else
+      explicitPeer.map(_.trim).filter(_.nonEmpty) match
+        case Some(device) => BgControlRoute.Peer(device)
+        case None => BgControlRoute.Refuse(jobId)
+
+  /**
+   * 无可靠归属时的显式拒绝文案：点名 job id、说明**零投递**，并给出两条出路
+   * （显式点名设备 / 丢掉 background_job_id）。禁静默当成「已处理」。
+   */
+  def unattributedBgControlError(jobId: String): String =
+    s"""background_job_id "$jobId" has no reliable owner on this host: no registered background job and no retained output under that id. """ +
+      "The call was NOT dispatched anywhere — no blind wait/cancel guess. " +
+      s"""If that job lives on a device, name it explicitly: Bash(device: "<device-name>", background_job_id: "$jobId", ...); otherwise drop background_job_id and start the command again."""
 
   /**
    * 浏览面单件大小闸（dropbox 大件通道引导线之上的硬闸；与 10MiB capture 闸分档）。
@@ -2531,20 +3180,38 @@ object RemoteExecutor:
       val props = schema("properties")
         .flatMap(_.asObject)
         .getOrElse(JsonObject.empty)
+      val enforceRequired = nebflow.core.device.FleetConfig.enforceExplicitDevice
       val deviceDescription =
-        if nebflow.core.device.FleetConfig.enforceExplicitDevice then
+        if enforceRequired then
           "Target device name — REQUIRED on EVERY call (fleet.enforceExplicitDevice is ON; calls without it are refused). Use the device's name from the available devices list; \"local\" for this machine."
         else
           "Target device name. Use the device's name from the available devices list. Defaults to local device if omitted."
-      props.add(
-        "device",
-        io.circe.Json.obj(
-          "type" -> "string".asJson,
-          "description" -> deviceDescription.asJson
-        )
-      ) match
-        case newProps =>
-          schema.add("properties", newProps.asJson)
+      val withDevice = schema.add(
+        "properties",
+        props
+          .add(
+            "device",
+            io.circe.Json.obj(
+              "type" -> "string".asJson,
+              "description" -> deviceDescription.asJson
+            )
+          )
+          .asJson
+      )
+      // 二态收口（缺陷 #3296 面）：开关开 ⇒ `device` 进 `required`（schema 与引擎
+      // 拒绝行为同源，模型在**协议层**就看到必填）；开关关 ⇒ `required` 逐字原样
+      // （不新增、不改写、不补空数组——旧 schema 字节不变）。
+      if enforceRequired then requireDevice(withDevice) else withDevice
+
+  /**
+   * 把 `device` 并入 schema 的 `required`：既有必填项**逐项保留、顺序不变、
+   * 不重复**（非 remoteable 工具、开关关的 schema 不走本函数）。
+   */
+  def requireDevice(schema: JsonObject): JsonObject =
+    val existing = schema("required").flatMap(_.asArray).map(_.toList).getOrElse(Nil)
+    val names = existing.flatMap(_.asString)
+    if names.contains("device") then schema
+    else schema.add("required", io.circe.Json.arr((existing :+ "device".asJson)*))
 
   /**
    * 工具 schema 是否**自陈** `device` 输入键（stray 判据的豁免面，2026-10-26

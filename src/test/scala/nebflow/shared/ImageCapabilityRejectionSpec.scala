@@ -2,6 +2,7 @@ package nebflow.shared
 
 import munit.FunSuite
 import nebflow.core.NebflowError
+import nebflow.llm.LlmInterface
 
 /**
  * flysin 提供商报错收口批（2026-11-04；作者报障 2026-11-03 22:23/22:36）——
@@ -131,5 +132,63 @@ class ImageCapabilityRejectionSpec extends FunSuite:
     val msg = userMessage(e)
     assert(!msg.contains("image-capability"), s"普通 400 被误标成能力问题：\n${e.getMessage}")
     assert(!msg.contains("不支持图片"), s"普通 400 被误标成能力问题：\n$msg")
+  }
+
+  test("#3565 R1: Connection reset / SocketException wrapped as Unknown with hadImage=true is transient, never vision rejection") {
+    val resetAttempt = FallbackAttempt(
+      "IricalGemini",
+      "gemini-4-neon",
+      Some(FailoverReason.Unknown),
+      Some(ErrorPermanence.Transient),
+      500L,
+      0,
+      "t",
+      Some("java.net.SocketException: Connection reset")
+    )
+    val e = FallbackExhaustedError(List(resetAttempt), hadImage = true)
+    val msg = userMessage(e)
+    assert(msg.contains("暂时不可用"), s"网络断连应归类为临时故障：\n$msg")
+    assert(!msg.contains("看图") && !msg.contains("图片"), s"网络断连绝不能误报不支持看图：\n$msg")
+
+    // 即使 permanence 为 None、仅凭 a.message 里的 Connection reset 也应识别为瞬时网络故障
+    val bareResetAttempt = resetAttempt.copy(permanence = None, message = Some("Connection reset"))
+    val bareMsg = userMessage(FallbackExhaustedError(List(bareResetAttempt), hadImage = true))
+    assert(bareMsg.contains("暂时不可用"), s"仅带 Connection reset 消息也应归类为临时故障：\n$bareMsg")
+    assert(!bareMsg.contains("看图") && !bareMsg.contains("图片"), s"绝不能误报不支持看图：\n$bareMsg")
+  }
+
+  test("#3565 R2: historical image in conversation does not trigger hadImageIn on a text-only current turn") {
+    val history = List(
+      Message(MessageRole.User, Right(List(ContentBlock.Image("base64data", "image/png")))),
+      Message(MessageRole.Assistant, Left("收到历史图片")),
+      Message(MessageRole.User, Left("本回合只发纯文本"))
+    )
+    val turnHadImage = LlmInterface.hadImageIn(history)
+    assert(!turnHadImage, "历史消息含图但本回合纯文本时，hadImageIn 必须为 false")
+
+    val e = FallbackExhaustedError(
+      List(attempt("IricalGemini", "gemini-4-neon", FailoverReason.Unknown, Some("unexpected failure"))),
+      hadImage = turnHadImage
+    )
+    val msg = NebflowError.toUserMessage(NebflowError.llmFailure(e, hadImage = turnHadImage))
+    assert(!msg.contains("看图") && !msg.contains("图片"), s"纯文本回合绝不能触发看图失败文案：\n$msg")
+  }
+
+  test("#3565 R3: current-turn image with explicit upstream image rejection still reports vision-capability error") {
+    val history = List(
+      Message(MessageRole.User, Left("上一回合纯文本")),
+      Message(MessageRole.Assistant, Left("好的")),
+      Message(MessageRole.User, Right(List(ContentBlock.Text("看看这张图"), ContentBlock.Image("base64data", "image/png"))))
+    )
+    val turnHadImage = LlmInterface.hadImageIn(history)
+    assert(turnHadImage, "本回合新发用户消息含图时，hadImageIn 必须为 true")
+
+    val e = FallbackExhaustedError(
+      List(attempt("flysin", "deepseek-v4-1-flash-261017", FailoverReason.Format, Some(wireMessage))),
+      hadImage = turnHadImage
+    )
+    val msg = NebflowError.toUserMessage(NebflowError.llmFailure(e, hadImage = turnHadImage))
+    assert(msg.contains("不支持图片输入"), s"明确拒图时必须保留正确的拒图提示：\n$msg")
+    assert(msg.contains("deepseek-v4-1-flash-261017"), s"应点名拒图模型：\n$msg")
   }
 end ImageCapabilityRejectionSpec

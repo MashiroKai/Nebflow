@@ -80,18 +80,14 @@ outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
 outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
-
-/* Desktop chat scrolls below overlays and is masked: the indicator is an
-   independent, non-interactive sibling, bounded by the measured clear area. */
-.nf-chat-focus-frame { display: none; }
-@media (min-width: 769px) {
-  body:not(.mobile-layer):has(#chat.nf-nav-stop:focus-visible) #chat.nf-nav-stop:focus-visible { outline: none; }
-  body:not(.mobile-layer):has(#chat.nf-nav-stop:focus-visible) .nf-chat-focus-frame {
-    display: block; position: fixed; z-index: 10; pointer-events: none;
-    box-sizing: border-box; border: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
-    border-radius: var(--ds-radius-chip);
-  }
-}
+/* footer-capsule-all 批（2026-12-01 22:22 作者裁定「灰色的框去掉，好丑」）：
+   #chat 是滚动容器不是控件——09:25 起实拍的「整个消息滚动区外圈」灰框就是键盘层
+   的容器聚焦环（桌面上此前由 .nf-chat-focus-frame 兄弟框替画，随本批连元素带 CSS
+   一并删除；手机档走上面这条直环）。容器零操作语义（Tab 操作的是里面的消息件与
+   输入条）⇒ 容器无环，focus-ring-exemptions.json 具名登记（F4，同 .nf-trap-root
+   类别）。焦点本身不撤：enterMeta / [ ] 导航的「焦点即模式」锚点仍落 #chat，只是
+   不再画环；画布面板与叠卡卡壳照旧出环，输入条与各按钮的聚焦态不受影响。 */
+#chat.nf-nav-stop:focus-visible { outline: none; }
 
 /* 层容器（陷阱宿主）自身不出环：它是「盒子」不是「控件」。 */
 .nf-trap-root:focus,

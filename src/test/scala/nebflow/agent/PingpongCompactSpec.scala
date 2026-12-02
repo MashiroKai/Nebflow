@@ -14,19 +14,19 @@ import munit.FunSuite
 import nebflow.actor.{
   AgentDef,
   AgentState,
-  PingpongShadowJob,
   PingpongSReady,
+  PingpongShadowJob,
   PingpongState,
   messages,
   withForkQueued,
-  withPpFailures,
   withPingpongCleared,
-  withShadowPending,
-  withSReadyPending
+  withPpFailures,
+  withSReadyPending,
+  withShadowPending
 }
 import nebflow.core.compact.{CompactConfig, FullCompact, PingpongConfig, TokenEstimator}
-import nebflow.shared.{Message, MessageRole, PathUtil}
 import nebflow.shared.given
+import nebflow.shared.{Message, MessageRole, PathUtil}
 
 class PingpongCompactSpec extends FunSuite:
 

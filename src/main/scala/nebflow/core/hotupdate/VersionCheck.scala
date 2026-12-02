@@ -1,7 +1,10 @@
 package nebflow.core.hotupdate
 
 import cats.effect.IO
+import nebflow.net.HttpFaces
 import nebflow.shared.Branding
+
+import scala.concurrent.duration.*
 
 /**
  * 版本指针读取与比对——**单一实现**。
@@ -46,18 +49,51 @@ object VersionCheck:
         val base = s"https://${Branding.domain}/updates/manifest"
         if beta then s"$base-beta.json" else s"$base.json"
 
-  /** 读原文（前导 `v` 由调用方决定剥不剥）。连接与读取各 5 秒超时；异常 / 空响应 ⇒ None。 */
+  /**
+   * 读原文（前导 `v` 由调用方决定剥不剥）。连接与读取各 5 秒超时；异常 / 空响应 ⇒ None。
+   *
+   * 阶段 3 第二批附带项（2026-12-02，设计稿阶段 3 行「更新检查补『失败必落一条
+   * conn-event』」，0b 账第 5 项同源）：失败不再完全静默——异常／空响应各落一条
+   * `layer=update-check` 的 down 行（宿主 60s 聚合窗承担刷屏；发射包 try/catch——
+   * 观测绝不反噬调用方）。返回值与既有语义逐字节不变（仍 None）；成功路径零行
+   * （只记失败）。重试语义零变更（本腿无重试）。
+   */
   def fetchRaw(url: String): IO[Option[String]] =
     IO.blocking {
       try
-        val conn = java.net.URI.create(url).toURL.openConnection()
-        conn.setConnectTimeout(5000)
-        conn.setReadTimeout(5000)
+        val conn = HttpFaces.urlConnection(
+          HttpFaces.UrlConnRequest(java.net.URI.create(url).toURL, Some(5.seconds), Some(5.seconds))
+        )
         val raw =
           new String(conn.getInputStream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).trim
-        if raw.nonEmpty then Some(raw) else None
-      catch case _: Exception => None
+        if raw.nonEmpty then Some(raw)
+        else
+          emitFetchFailure(url, "empty-response", "body empty after trim")
+          None
+      catch
+        case e: Exception =>
+          emitFetchFailure(url, e.getClass.getSimpleName, Option(e.getMessage).getOrElse("").take(120))
+          None
     }
+
+  /** 附带项观测出口（`layer=update-check`；P2pReachability.emit 同款吞异常与词表）。 */
+  private def emitFetchFailure(url: String, reason: String, reasonDetail: String): Unit =
+    try
+      nebflow.shared.ConnectionEventLog.current.logEvent(
+        nebflow.shared.ConnectionEvent(
+          layer = "update-check",
+          dir = "out",
+          peer = Option(java.net.URI.create(url).getHost).getOrElse("-"),
+          linkId = "-",
+          attempt = -1,
+          event = "down",
+          reason = reason,
+          reasonDetail = reasonDetail,
+          heldMs = -1L,
+          backoffMs = -1L
+        )
+      )
+    catch case _: Throwable => ()
 
   /** 无参形态（既有检查链同款：stable 通道裸 txt 直读）。 */
   def fetchRaw(): IO[Option[String]] = fetchRaw(pointerUrl)

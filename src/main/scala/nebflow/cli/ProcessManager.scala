@@ -1,6 +1,7 @@
 package nebflow.cli
 
 import cats.effect.IO
+import nebflow.core.GuardPlan
 import nebflow.gateway.StaleProcessGuard
 import nebflow.shared.{InstanceScope, PathUtil}
 
@@ -27,8 +28,59 @@ object ProcessManager:
     if os.exists(pidFile) then os.remove(pidFile)
     PidMeta.remove()
 
+  /**
+   * 归属校验的清账（pid-file 盲停批 2026-12-01 · #3606 阶段二）：只在 `.pid`
+   * 记的是自己时才删。`.pid` 是每根单槽文件、writePid 无条件覆写——同根异口的
+   * 第二实例 boot 可以覆写台账，随后它的退出 `guarantee(removePid)` 会把
+   * **别人**的台账整条删掉（#3605 事故窗口 `.pid` 消失的候选机制）。退出面
+   * 永不无条件删账：空账或他人账一律不动（留证据给 stop/status 的如实改口）。
+   */
+  def removePidIfSelf(selfPid: Long): Unit =
+    readPid() match
+      case Some(p) if p == selfPid => removePid()
+      case _ => ()
+
   def isRunning(pid: Long): Boolean =
     java.lang.ProcessHandle.of(pid).map(_.isAlive).orElse(false)
+
+  // ── 清账闸（2026-12-02 批）：isRunning 假阴性 ≠ 死 ─────────────────────
+
+  /** OS 级 pid 存在性三态（清账闸批 2026-12-02）。 */
+  sealed trait PidExistence
+  object PidExistence:
+    /** 句柄可开（isRunning 可信：true=活 / false=已退出）。 */
+    case object Accessible extends PidExistence
+    /** OS 进程表里有、句柄打不开 —— 多半是提权/受保护实例（12-01/12-02 事故形）。 */
+    case object Inaccessible extends PidExistence
+    /** OS 进程表里没有 —— 真死（允许清账）。 */
+    case object Gone extends PidExistence
+
+  /**
+   * OS 进程表枚举腿（不需要句柄权限）：Windows = `tasklist /FI "PID eq X" /FO CSV /NH`
+   * （所有进程可枚举，命中行必含带引号的 pid 字段；未命中打印本机语言 INFO 行、
+   * 无 pid 字段 —— 判据与 UI 语言无关）；POSIX = `/proc/<pid>` 在场。
+   * 探测本身失败 ⇒ Inaccessible（fail-closed：宁拒不删活账，不因探测坏了就清）。
+   */
+  def pidExistence(pid: Long): PidExistence =
+    import scala.jdk.OptionConverters.*
+    java.lang.ProcessHandle.of(pid).toScala.map(_.isAlive) match
+      case Some(true) => PidExistence.Accessible
+      case _          => if osProcessListed(pid) then PidExistence.Inaccessible else PidExistence.Gone
+
+  private def osProcessListed(pid: Long): Boolean =
+    val os = sys.props.getOrElse("os.name", "").toLowerCase
+    try
+      if os.contains("win") then
+        val p = new ProcessBuilder("tasklist", "/FI", s"PID eq $pid", "/FO", "CSV", "/NH")
+          .redirectErrorStream(true)
+          .start()
+        val out =
+          try new String(p.getInputStream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+          finally p.waitFor(8, java.util.concurrent.TimeUnit.SECONDS)
+        out.contains("\"" + pid + "\"")
+      else java.nio.file.Files.exists(java.nio.file.Path.of("/proc", pid.toString))
+    catch case _: Exception => true // 探测失败按「存在但打不开」处理（fail-closed）
+
 
   // ── hardened stop (phase 2 daemon plan §3.2) ───────────────────────────
 
@@ -67,7 +119,19 @@ object ProcessManager:
      */
     homeSweep: () => List[Long] = () => ProcessManager.sweepHomeJars(),
     /** 残留扫描的等待预算（进程退出可能滞后于 pid 死亡）。 */
-    sweepWaitMs: Long = 5_000L
+    sweepWaitMs: Long = 5_000L,
+    /**
+     * 端口→监听 PID 反查（pid-file 盲停批 2026-12-01）：台账缺失/过期时按端口
+     * 找在役实例的证据腿。生产默认走 [[StopSupport.pidListeningOn]]（Windows =
+     * netstat -ano 反查，POSIX = lsof -t）；spec 注入即零真实进程依赖。
+     */
+    pidListeningOn: Int => Option[Long] = port => StopSupport.pidListeningOn(port),
+    /**
+     * 台账 pid 的 OS 级存在性（清账闸批 2026-12-02）：`isRunning` 假阴性时区分
+     * 「打不开（多半提权实例）」与「真死」。生产默认 = [[ProcessManager.pidExistence]]；
+     * spec 注入即零真实进程依赖。
+     */
+    pidExists: Long => PidExistence = ProcessManager.pidExistence
   )
 
   /**
@@ -81,14 +145,20 @@ object ProcessManager:
       val self = ProcessHandle.current().pid()
       val root = PathUtil.dataRoot.toString
       val recorded = readPid()
-      ProcessHandle.allProcesses().iterator().asScala.map(_.pid()).filter { pid =>
-        pid != self && (StaleProcessGuard.readCommandLine(pid) match
-          case Some(cmd) if StaleProcessGuard.isNebflowCommandLine(cmd) =>
-            InstanceScope.proveHome(Some(cmd), pid, root, recorded) match
-              case InstanceScope.HomeProof.Same(_, _) => true
-              case _ => false
-          case _ => false)
-      }.toList
+      ProcessHandle
+        .allProcesses()
+        .iterator()
+        .asScala
+        .map(_.pid())
+        .filter { pid =>
+          pid != self && (StaleProcessGuard.readCommandLine(pid) match
+            case Some(cmd) if StaleProcessGuard.isNebflowCommandLine(cmd) =>
+              InstanceScope.proveHome(Some(cmd), pid, root, recorded) match
+                case InstanceScope.HomeProof.Same(_, _) => true
+                case _ => false
+            case _ => false)
+        }
+        .toList
     catch case _: Exception => Nil
 
   sealed trait StopOutcome
@@ -121,7 +191,13 @@ object ProcessManager:
   val ProtectedPorts: List[Int] = List(8080, 8097)
 
   /**
-   * The hardened stop face — four pieces, in order:
+   * The hardened stop face — five pieces, in order:
+   *   0. ledger verdict (pid-file 盲停批 2026-12-01 · #3606 阶段二)：台账缺失/
+   *      过期不再静默报 NotRunning——按端口反查监听者：确认是本实例（命令行含
+   *      nebflow.Main 且带对应 --port/根）⇒ 走既有温和停止链；端口被人占且
+   *      无法证明归属 ⇒ 如实拒绝（fail-closed，零信号）；登记过期但端口仍被占
+   *      ⇒ 拒绝清账（防 isRunning 假阴性误删活账）。登记缺失 + 端口无人监听
+   *      才是真「没在跑」——两种「找不到实例」从此分开说。
    *   1. pid identity check (NebflowMarkers; anything else = refuse, zero
    *      signal) — EXCEPT the command-line-unreadable case, which now runs
    *      the degraded identity chain ([[DegradedIdentity]], 新设备首用批
@@ -141,20 +217,90 @@ object ProcessManager:
    *   4. non-zero exit on refusal/failure is the caller's mapping (StopCommand)
    */
   def stopHardened(opts: StopOptions, deps: StopDeps = StopDeps()): IO[StopOutcome] =
-    IO
-      .blocking {
-        readPid() match
-          case None =>
-            Left(StopOutcome.NotRunning)
-          case Some(pid) if !deps.isRunning(pid) =>
-            // Stale pid file — idempotent cleanup, still "not running" success.
-            removePid()
-            Left(StopOutcome.NotRunning)
-          case Some(pid) => Right(pid)
-      }
-      .flatMap {
-        case Left(early) => IO.pure(early)
-        case Right(pid) =>
+    resolveGatewayPort(deps).flatMap { portOpt =>
+      IO
+        .blocking {
+          val recorded = readPid()
+          val recordedAlive = recorded.exists(deps.isRunning)
+          // 清账闸（2026-12-02 批）：只在「有账 + isRunning 假阴性」时才花一次
+          // OS 进程表探测；活账快路径与空账保持零额外探测。
+          val recordedExists =
+            if recordedAlive || recorded.isEmpty then PidExistence.Accessible
+            else deps.pidExists(recorded.get)
+          // 端口反查只在台账缺失/过期时才跑（活的在途账保持零探测快路径）；
+          // 排除调用方自身 pid（stop CLI 自己从不监听网关口，防御性过滤）。
+          val listener =
+            if recordedAlive then None
+            else
+              portOpt.flatMap { p =>
+                deps.pidListeningOn(p).filter(_ != java.lang.ProcessHandle.current().pid())
+              }
+          val listenerCmd = listener.flatMap(deps.readCmd)
+          // 显式期望类型：Right(pid)/Left(...) 各臂的 lub 会被 Scala 3 退化成
+          // Either[Any, Any]（Right[Nothing, Long] ⊔ Left[StopOutcome, Nothing]），
+          // 下游 `case Right(pid)` 的 pid 就成 Any——ascription 是单一修复点。
+          val verdict: Either[StopOutcome, Long] = ledgerVerdict(
+            recorded = recorded,
+            recordedAlive = recordedAlive,
+            port = portOpt,
+            listener = listener,
+            listenerCmd = listenerCmd,
+            dataRoot = PathUtil.dataRoot.toString,
+            recordedExists = recordedExists
+          ) match
+            case LedgerVerdict.Ours(pid) => Right(pid)
+            case LedgerVerdict.CleanableStale(_) =>
+              // Stale pid file — idempotent cleanup, still "not running" success.
+              // （清账闸批：能到这里 = OS 进程表确认 pid 已不在场，清的是真死账。）
+              removePid()
+              // 手动停不拉起（宿主保护第一期② · 方案稿 §3.2 缺口三）：stop 成功路径
+              // 落守护暂停旗标（TTL 2h 过期自动恢复巡检）——「没在跑还喊停」同样是
+              // 停机意图，守护不得把实例拉起来。
+              GuardPlan.touchPauseFlag(PathUtil.dataRoot)
+              Left(StopOutcome.NotRunning)
+            case LedgerVerdict.LedgerPidInaccessible(pid) =>
+              // 12-01 00:35 / 12-02 01:20 事故的修面：打不开 ≠ 死。零信号、零清账，
+              // 如实改口「实例以更高权限运行，请从提权终端停」。
+              Left(
+                StopOutcome.Refused(
+                  s"recorded pid $pid still exists in the OS process table but cannot be inspected from this " +
+                    "token (access denied - the instance likely runs ELEVATED). Nothing signaled, pid ledger " +
+                    "untouched; stop it from an elevated terminal, or verify the pid is gone before cleanup."
+                )
+              )
+            case LedgerVerdict.StaleButPortServed(pid, p) =>
+              Left(
+                StopOutcome.Failed(
+                  s"recorded pid $pid is dead but port $p is still served by another process — pid ledger " +
+                    s"cleanup refused; identify the listener first (netstat -ano | findstr :$p), then re-run"
+                )
+              )
+            case LedgerVerdict.NoListener =>
+              // 登记缺失 + 端口无人监听 = 真「没在跑」（幂等成功面，语义不变）。
+              // 手动停不拉起：同 CleanableStale —— 落守护暂停旗标。
+              GuardPlan.touchPauseFlag(PathUtil.dataRoot)
+              Left(StopOutcome.NotRunning)
+            case LedgerVerdict.ForeignListener(p, lpid, cmd) =>
+              // ForeignListener 恒带可读命令行（不可证的外人走 UnverifiedListener）
+              val detail = s"command: ${StaleProcessGuard.truncate(cmd)}"
+              Left(
+                StopOutcome.Refused(
+                  s"the pid ledger (<root>/.pid) is missing but port $p is served by pid $lpid which is NOT a " +
+                    s"verified ${nebflow.shared.Branding.productName} instance ($detail) — refusing, no signal"
+                )
+              )
+            case LedgerVerdict.UnverifiedListener(p, lpid, why) =>
+              Left(
+                StopOutcome.Refused(
+                  s"the pid ledger is missing and port $p is served by pid $lpid that cannot be verified as " +
+                    s"this instance ($why) — refusing, no signal; restore the ledger or stop it from its own face"
+                )
+              )
+          verdict
+        }
+        .flatMap {
+          case Left(early) => IO.pure(early)
+          case Right(pid) =>
           deps.readCmd(pid) match
             case Some(cmd) if StaleProcessGuard.isNebflowCommandLine(cmd) =>
               homeGate(pid, Some(cmd), deps) match
@@ -168,7 +314,104 @@ object ProcessManager:
               homeGate(pid, None, deps) match
                 case Some(refusal) => IO.pure(StopOutcome.Refused(refusal))
                 case None => degradedOutcome(pid, opts, deps)
-      }
+        }
+    }
+
+  /**
+   * 台账×端口反查的六态裁决（pid-file 盲停批 2026-12-01 · #3606 阶段二）。
+   * 纯类型：六个分支一一对应 spec 的六条测试，也是「两种『没找到实例』」
+   * 分开口径的单一来源——CleanableStale（登记过期、端口没人接盘）与
+   * NoListener（登记缺失且端口无人监听）都是幂等 NotRunning，其余三态
+   * （StaleButPortServed / ForeignListener / UnverifiedListener）一律零信号。
+   */
+  private[cli] sealed trait LedgerVerdict
+  private[cli] object LedgerVerdict:
+    /** 台账活账，或端口反查命中且归属可证 ⇒ 走既有温和停止链。 */
+    final case class Ours(pid: Long) extends LedgerVerdict
+    /** 登记过期、端口无人接盘 ⇒ 清账 + NotRunning（幂等，语义不变）。 */
+    final case class CleanableStale(pid: Long) extends LedgerVerdict
+    /**
+     * 台账 pid 仍在 OS 进程表里但打不开（清账闸批 2026-12-02）⇒ 零信号、零清账、
+     * 如实报「实例以更高权限运行」。12-01 00:35 / 12-02 01:20 事故的直接修面：
+     * 受限令牌 CLI 对提权引擎 `isAlive` 假阴性 → 旧面把活账当过期删掉 → 之后
+     * 只能拒停。凡 CleanableStale 之前都要过这道闸。
+     */
+    final case class LedgerPidInaccessible(pid: Long) extends LedgerVerdict
+    /** 登记过期但端口仍被占 ⇒ 拒绝清账（防 isRunning 假阴性误删活账）。 */
+    final case class StaleButPortServed(pid: Long, port: Int) extends LedgerVerdict
+    /** 登记缺失 + 端口无人监听 = 真「没在跑」。 */
+    case object NoListener extends LedgerVerdict
+    /** 无账 + 端口被可读命令行的外人占着 ⇒ fail-closed 拒绝。 */
+    final case class ForeignListener(port: Int, pid: Long, cmd: String) extends LedgerVerdict
+    /** 无账 + 端口被占但归属无法证明（命令行读不到）⇒ fail-closed 拒绝。 */
+    final case class UnverifiedListener(port: Int, pid: Long, why: String) extends LedgerVerdict
+
+  /**
+   * 六态分类的纯函数（零 IO，spec 直测）：输入全部来自 stopHardened 的注入面。
+   * 判序：活账快路径 → 清账闸（recordedExists=Inaccessible ⇒ 第七态拒绝，绝不
+   * 进清账分支）→ 端口证据（可证归属 ⇒ 兜底温和链；不可证 ⇒ 有账拒清、
+   * 无账拒停）→ 端口空 ⇒ 有账清账、无账如实 NotRunning。listener 有值时
+   * port 必有值（stopHardened 的反查只在 portOpt.flatMap 里发生）。
+   * `recordedExists` 缺省 Accessible = 旧六态语义（既有 spec 断言零改动）；
+   * 生产路径由 stopHardened 用 [[StopDeps.pidExists]] 真值注入。
+   */
+  private[cli] def ledgerVerdict(
+    recorded: Option[Long],
+    recordedAlive: Boolean,
+    port: Option[Int],
+    listener: Option[Long],
+    listenerCmd: Option[String],
+    dataRoot: String,
+    recordedExists: PidExistence = PidExistence.Accessible
+  ): LedgerVerdict =
+    if recordedAlive then LedgerVerdict.Ours(recorded.get)
+    else
+      port match
+        case None =>
+          // 反查只在 stopHardened 的 portOpt.flatMap 里发生 ⇒ port=None 时
+          // listener 必为 None；分穷尽式仍显式处理（构造不变式不进类型）。
+          recorded match
+            case Some(pid) =>
+              if recordedExists == PidExistence.Inaccessible then LedgerVerdict.LedgerPidInaccessible(pid)
+              else LedgerVerdict.CleanableStale(pid)
+            case None => LedgerVerdict.NoListener
+        case Some(p) =>
+          listener match
+            case Some(lpid) =>
+              listenerCmd match
+                case Some(cmd) if listenerVerifiedOurs(cmd, port, dataRoot) =>
+                  LedgerVerdict.Ours(lpid)
+                case Some(cmd) =>
+                  recorded match
+                    case Some(pid) => LedgerVerdict.StaleButPortServed(pid, p)
+                    case None      => LedgerVerdict.ForeignListener(p, lpid, cmd)
+                case None =>
+                  recorded match
+                    case Some(pid) => LedgerVerdict.StaleButPortServed(pid, p)
+                    case None =>
+                      LedgerVerdict.UnverifiedListener(
+                        p,
+                        lpid,
+                        "command line unreadable (Windows foreign-pid shape or hardened sandbox)"
+                      )
+            case None =>
+              recorded match
+                case Some(pid) =>
+                  if recordedExists == PidExistence.Inaccessible then LedgerVerdict.LedgerPidInaccessible(pid)
+                  else LedgerVerdict.CleanableStale(pid)
+                case None => LedgerVerdict.NoListener
+
+  /**
+   * 端口反查命中者的归属谓词：命令行含 nebflow.Main 且带与端口对应的
+   * `--port`（两种拼写）或出现本根路径。这只回答「值不值得走进温和停止链」
+   * ——精确 home 归属仍由链上的 homeGate 负责。fail-closed：无端口上下文时
+   * 只剩根路径腿；命令行读不到在 ledgerVerdict 里直接落 Unverified。
+   */
+  private[cli] def listenerVerifiedOurs(cmd: String, port: Option[Int], dataRoot: String): Boolean =
+    val portMatches = port match
+      case Some(p) => cmd.contains(s"--port $p") || cmd.contains(s"--port=$p")
+      case None    => false
+    cmd.contains("nebflow.Main") && (portMatches || cmd.contains(dataRoot))
 
   /**
    * home 归属门（隔离实例误伤批 2026-11-04 §1）：目标 pid 的有效 home 必须先证明是
@@ -396,68 +639,67 @@ object ProcessManager:
           s"command line (${StaleProcessGuard.truncate(cmd)}) — refusing; this gate is not bypassable " +
           "with --force (dev host instances are managed by their own session)"
       )
-    else {
-    // Ownership gate (piece 2): only launcher-started instances are managed
-    // by default; --force skips this gate only, --tree also unlocks it and
-    // extends the kill set. Piece 1 and the hard gate are never bypassed.
-    val startedBy = PidMeta.read().map(_.startedBy).getOrElse(PidMeta.StartedByUnknown)
-    if startedBy != PidMeta.StartedByLauncher && !opts.force && !opts.tree then
-      val hint = startedBy match
-        case PidMeta.StartedBySbt =>
-          "instance was started by an sbt session — stop it there, or rerun with --tree (kills the sbt chain) or --force"
-        case PidMeta.StartedByRestartScript =>
-          "instance was started by nebflow-restart.sh — use that script to manage it, or rerun with --tree/--force"
-        case _ =>
-          "instance ownership is unknown — rerun with --tree or --force if you really own this process"
-      StopOutcome.Refused(s"refusing to stop pid $pid: $hint")
-    else {
-    val targetsEither =
-      if opts.tree then treeTargets(pid, deps)
-      else Right((List(pid), None))
-    targetsEither match
-      case Left(refusal) =>
-        StopOutcome.Refused(s"refusing tree stop of pid $pid: $refusal")
-      case Right((targets, declaration)) =>
-        // Restart/update safety: never escalate a graceful stop to SIGKILL.
-        // A draining child may be doing user work; preserve the running service
-        // and fail closed if it does not exit within the grace window.
-        targets.foreach(deps.destroy)
-        val gracefulDied = waitUntil(deps, pid, deps.graceTimeoutMs)
-        if !gracefulDied then StopOutcome.Failed(s"process $pid did not exit after graceful stop; left running")
-        else {
-        // Piece 3: port-release confirmation from the TARGET pid's own
-        // listener set. Empty after death (or lsof unavailable) = released /
-        // fail-open — a broken probe never blocks a stop.
-        val remaining = deps.listeningPortsOf(pid)
-        val busy =
-          if remaining.nonEmpty then
-            val deadline = System.currentTimeMillis() + deps.drainTimeoutMs
-            var active = remaining.filter(deps.listenerAlive)
-            while active.nonEmpty && System.currentTimeMillis() < deadline do
-              if deps.pollMs > 0 then Thread.sleep(deps.pollMs)
-              active = remaining.filter(deps.listenerAlive)
-            active
-          else remaining
-        if busy.nonEmpty then StopOutcome.Failed(s"ports still served after stop: ${busy.mkString(", ")}")
-        else {
-        // Post-stop sweep (cli-lifecycle round2): the pid file names ONE process;
-        // a same-home stand jar that is still alive keeps its jar locked and is
-        // a residue, not a successful stop. Residue ⇒ Failed with the PIDs listed.
-        val residue = waitSweep(deps)
-        if residue.nonEmpty then
-          StopOutcome.Failed(
-            s"stopped pid $pid, but same-home ${nebflow.shared.Branding.productName} process(es) still running: " +
-              s"pids ${residue.mkString(", ")} (their jars stay locked; stop them and re-run)"
-          )
-        else
-          removePid()
-          val base = declaration.getOrElse(s"${nebflow.shared.Branding.productName} stopped (pid $pid)")
-          StopOutcome.Stopped(degradedVia.fold(base)(via => s"$base — identity via degraded chain: $via"))
-        }
-        }
-    end match
-    }
-    }
+    else
+      // Ownership gate (piece 2): only launcher-started instances are managed
+      // by default; --force skips this gate only, --tree also unlocks it and
+      // extends the kill set. Piece 1 and the hard gate are never bypassed.
+      val startedBy = PidMeta.read().map(_.startedBy).getOrElse(PidMeta.StartedByUnknown)
+      if startedBy != PidMeta.StartedByLauncher && !opts.force && !opts.tree then
+        val hint = startedBy match
+          case PidMeta.StartedBySbt =>
+            "instance was started by an sbt session — stop it there, or rerun with --tree (kills the sbt chain) or --force"
+          case PidMeta.StartedByRestartScript =>
+            "instance was started by nebflow-restart.sh — use that script to manage it, or rerun with --tree/--force"
+          case _ =>
+            "instance ownership is unknown — rerun with --tree or --force if you really own this process"
+        StopOutcome.Refused(s"refusing to stop pid $pid: $hint")
+      else
+        val targetsEither =
+          if opts.tree then treeTargets(pid, deps)
+          else Right((List(pid), None))
+        targetsEither match
+          case Left(refusal) =>
+            StopOutcome.Refused(s"refusing tree stop of pid $pid: $refusal")
+          case Right((targets, declaration)) =>
+            // Restart/update safety: never escalate a graceful stop to SIGKILL.
+            // A draining child may be doing user work; preserve the running service
+            // and fail closed if it does not exit within the grace window.
+            targets.foreach(deps.destroy)
+            val gracefulDied = waitUntil(deps, pid, deps.graceTimeoutMs)
+            if !gracefulDied then StopOutcome.Failed(s"process $pid did not exit after graceful stop; left running")
+            else
+              // Piece 3: port-release confirmation from the TARGET pid's own
+              // listener set. Empty after death (or lsof unavailable) = released /
+              // fail-open — a broken probe never blocks a stop.
+              val remaining = deps.listeningPortsOf(pid)
+              val busy =
+                if remaining.nonEmpty then
+                  val deadline = System.currentTimeMillis() + deps.drainTimeoutMs
+                  var active = remaining.filter(deps.listenerAlive)
+                  while active.nonEmpty && System.currentTimeMillis() < deadline do
+                    if deps.pollMs > 0 then Thread.sleep(deps.pollMs)
+                    active = remaining.filter(deps.listenerAlive)
+                  active
+                else remaining
+              if busy.nonEmpty then StopOutcome.Failed(s"ports still served after stop: ${busy.mkString(", ")}")
+              else
+                // Post-stop sweep (cli-lifecycle round2): the pid file names ONE process;
+                // a same-home stand jar that is still alive keeps its jar locked and is
+                // a residue, not a successful stop. Residue ⇒ Failed with the PIDs listed.
+                val residue = waitSweep(deps)
+                if residue.nonEmpty then
+                  StopOutcome.Failed(
+                    s"stopped pid $pid, but same-home ${nebflow.shared.Branding.productName} process(es) still running: " +
+                      s"pids ${residue.mkString(", ")} (their jars stay locked; stop them and re-run)"
+                  )
+                else
+                  removePid()
+                  // 手动停不拉起（宿主保护第一期②）：停止成功即落守护暂停旗标——
+                  // 守护在发现窗内不再把实例拉起；下次 `stand start` 成功路径清除。
+                  GuardPlan.touchPauseFlag(PathUtil.dataRoot)
+                  val base = declaration.getOrElse(s"${nebflow.shared.Branding.productName} stopped (pid $pid)")
+                  StopOutcome.Stopped(degradedVia.fold(base)(via => s"$base — identity via degraded chain: $via"))
+        end match
 
   end stopVerified
 

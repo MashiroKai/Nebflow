@@ -3,8 +3,8 @@ package nebflow.core.ask
 import cats.effect.IO
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.core.AtomicJson
 import nebflow.core.wiki.MdHtmlGate
+import nebflow.core.{AtomicJson, CanvasTabs}
 import nebflow.shared.{NebflowLogger, PathUtil}
 
 import java.security.MessageDigest
@@ -167,6 +167,25 @@ object AskSessions:
     val bytes = digest.digest(canonicalPath.getBytes(java.nio.charset.StandardCharsets.UTF_8))
     bytes.take(4).map(b => f"${b & 0xff}%02x").mkString
 
+  /**
+   * 规范文件拼写（ask-file-identity 批 2026-11-30）：单一身份单点。正/反斜杠、
+   * 盘符大小写、`\\?\` / `//?/` 扩展前缀在此折叠（实现 = [[CanvasTabs.canonicalPathNorm]]
+   * 复用 08188cfbd 引入的同一份归一实现，禁第二套）；点段拼写不做词法折叠。
+   *
+   * 根因（作者 2026-11-30 22:13 报障「askQuestion: no file binding」+ IMG_2113/2116）：
+   * 会话 id 与绑定键此前都取**路径拼写原串**的 sha256 —— 同一文件的 `D:/…`、`D:\…`、
+   * `\\?\D:\…`、`C:\Users\admin\.stand\…`（Junction 别名）各自产出不同会话号，客户端
+   * 按 A 拼写派生 id、服务端按 B 拼写落绑定 ⇒ `byId` 必然 miss。本函数把「键」收敛到
+   * 一个拼写；Junction 别名（词法不可折叠）由 [[AskSessionRegistry]] 的实盘同文件判定
+   * 与旧 id 别名表兜底（兼容存量绑定，不迁移历史）。
+   * None = 无法规范（相对路径等）→ 调用方保留原串（行为同改前，不猜）。
+   */
+  def canonicalSpelling(path: String): Option[String] = CanvasTabs.canonicalPathNorm(path)
+
+  /** 规范优先：可规范取规范拼写，否则原样（trim 后）。bind/查询链路的统一入口。 */
+  def canonicalOrSelf(path: String): String =
+    canonicalSpelling(path).getOrElse(path.trim)
+
   /** 会话 id 单点：`ask-<8hex>`。同一文件恒同 id（幂等绑定）。 */
   def sessionIdFor(canonicalPath: String): String =
     Prefix + fileHash(canonicalPath)
@@ -302,15 +321,44 @@ end AskCooldown
 /**
  * 文件绑定表（跨重启复现的最小持久态）。线程安全：单 Ref + 读写全在 IO。
  * 持久化 = `<dataRoot>/ask/index.json`（AtomicJson 原子写，先例 saveIndex）。
+ *
+ * 身份兼容（ask-file-identity 批 2026-11-30）：
+ *   · 新绑定一律按 [[AskSessions.canonicalSpelling]] 规范拼写派生会话 id —— 同一
+ *     文件的 `D:/…` / `D:\…` / `\\?\D:\…` 拼写收敛到**同一会话**；
+ *   · 词法不可折叠的别名（数据根 Junction：`C:\Users\admin\.stand\…` ≡
+ *     `D:\stand-data\…`）与存量旧 id 绑定，由「实盘同文件复用判定」（bind 时）+
+ *     「旧 id 别名表」（byId 时）兜底：旧绑定记录按规范键仍能命中，历史转录
+ *     （`sessions/<id>.json`）不迁移、继续按原 id 落盘。
  */
 final class AskSessionRegistry(dataRoot: os.Path):
   private val logger = NebflowLogger.forName("nebflow.ask")
 
   private val file: os.Path = dataRoot / "ask" / "index.json"
 
+  /**
+   * 旧 id 别名表（派生态，不落盘）：规范拼写派生 id → 存量绑定 id。存量绑定
+   * （改前按拼写原串哈希落库）的 id ≠ 规范 id 时，客户端按规范 id 派生的
+   * askQuestion/askOpen 经 [[byId]] 别名腿命中旧绑定 —— 历史会话 id 不变，
+   * 转录零迁移。只在 `device` 为空且 kind=file 的绑定上建（device 域 id 由
+   * "device:…" 串派生，客户端从不派生它）。
+   */
+  private val aliasRef =
+    new java.util.concurrent.atomic.AtomicReference[Map[String, String]](Map.empty)
+
+  private def buildAliasMap(bindings: Map[String, AskBinding]): Map[String, String] =
+    bindings.values.foldLeft(Map.empty[String, String]) { (acc, b) =>
+      if b.device.nonEmpty || b.isGitViz then acc
+      else AskSessions.canonicalSpelling(b.file) match
+        case Some(norm) =>
+          val cid = AskSessions.sessionIdFor(norm)
+          if cid != b.id && !bindings.contains(cid) then acc + (cid -> b.id) else acc
+        case None => acc
+    }
+
   /** 内存权威；启动时懒加载（首个 bind/find 前读盘一次）。 */
   private val bindingsRef =
     val initial = loadFromDisk()
+    aliasRef.set(buildAliasMap(initial))
     new java.util.concurrent.atomic.AtomicReference[Map[String, AskBinding]](initial)
 
   private def loadFromDisk(): Map[String, AskBinding] =
@@ -370,12 +418,52 @@ final class AskSessionRegistry(dataRoot: os.Path):
       AtomicJson.writeSync(file, json.spaces2)
     catch case NonFatal(e) => logger.warn(s"ask index persist failed (non-fatal): ${e.getMessage}")
 
+  def byId(id: String): IO[Option[AskBinding]] = IO {
+    bindingsRef.get.get(id).orElse {
+      // 旧 id 别名腿：客户端按规范拼写派生的 id 命中存量旧 id 绑定（改前数据兼容）。
+      aliasRef.get.get(id).flatMap(cid => bindingsRef.get.get(cid))
+    }
+  }
+
+  /**
+   * 实盘同文件判定（Junction 别名兜底）：两拼写经 OS 真实路径解析（Junction /
+   * symlink 穿越前先解约定俗成 —— `java.nio.file` 的 `toRealPath` 跨目录联接解析
+   * + 大小写 + 8.3 短名；`File.getCanonicalFile` **不穿越 Junction**，实测别名词
+   * 靠不住）后指向同一文件。文件不存在 = 无法证实同文件 ⇒ false（不猜）。
+   */
+  private def sameRealFile(a: String, b: String): Boolean =
+    try
+      val fa = java.nio.file.Paths.get(a.trim).toRealPath()
+      val fb = java.nio.file.Paths.get(b.trim).toRealPath()
+      fa == fb
+    catch case scala.util.control.NonFatal(_) => false
+
+  /**
+   * 绑定复用判定（ask-file-identity 批）：同规范拼写（或实盘同文件）+ 同 device
+   * 域 + 同 kind ⇒ 视为同一文件身份，复用既有绑定（会话号/转录随之收敛，不另立
+   * 第二会话）。
+   */
+  private def findReusable(bindings: Map[String, AskBinding], spelling: String, device: Option[String], kind: String): Option[AskBinding] =
+    bindings.values.find { b =>
+      b.kind == kind && b.device == device && b.file != spelling && {
+        AskSessions.canonicalSpelling(b.file).contains(spelling) ||
+          (AskSessions.canonicalSpelling(b.file) != AskSessions.canonicalSpelling(spelling) &&
+            sameRealFile(b.file, spelling))
+      }
+    }
+
   /**
    * 幂等绑定：同文件恒同会话 id（askOpen/askQuestion 前置调用）。
    *
    *  gitviz 分支管理问答批（2026-11-19 第二轮）：`explicitId` 存在时用它当会话键
    *  （前端是 gitviz 域的 id 生成方 —— 确定性键让「同项目重开 = 同一会话」两侧一致），
    *  `kind` 标出绑定域；两者缺省 = 既有文件 ask 语义逐字不变。
+   *
+   *  ask-file-identity 批（2026-11-30）：`canonicalFile` 先过
+   *  [[AskSessions.canonicalSpelling]] 规范拼写再派生 id —— 同一文件的任何拼写别名
+   *  （正/反斜杠、`\\?\` 前缀）收敛到同一会话；词法折叠不了的 Junction 别名走
+   *  [[findReusable]] 实盘同文件复用；命中复用时把绑定的 `file` 拼写升级为规范拼写
+   *  （后续读取/上下文组装统一按同一拼写取数），`fileName` 漂移照旧刷新。
    */
   def bind(
     canonicalFile: String,
@@ -384,31 +472,45 @@ final class AskSessionRegistry(dataRoot: os.Path):
     kind: String = AskBinding.KindFile,
     device: Option[String] = None
   ): IO[AskBinding] =
-    val id = if explicitId.trim.nonEmpty then explicitId
-      else device match
-        case Some(remote) => AskSessions.sessionIdFor(s"device:${remote.length}:$remote:$canonicalFile")
-        case None => AskSessions.sessionIdFor(canonicalFile)
+    val spelling = AskSessions.canonicalOrSelf(canonicalFile)
+    val id =
+      if explicitId.trim.nonEmpty then explicitId
+      else
+        device match
+          case Some(remote) => AskSessions.sessionIdFor(s"device:${remote.length}:$remote:$spelling")
+          case None => AskSessions.sessionIdFor(spelling)
     IO {
-      bindingsRef.get.get(id) match
+      val cur = bindingsRef.get
+      def putUpdated(updated: AskBinding): AskBinding =
+        bindingsRef.set(bindingsRef.get + (updated.id -> updated))
+        aliasRef.set(buildAliasMap(bindingsRef.get))
+        persist(bindingsRef.get)
+        updated
+      cur.get(id) match
         case Some(existing) =>
-          if existing.file != canonicalFile || existing.device != device then
+          val identitySame = existing.file == spelling ||
+            AskSessions.canonicalSpelling(existing.file) == AskSessions.canonicalSpelling(spelling) ||
+            sameRealFile(existing.file, spelling)
+          if !identitySame || existing.device != device then
             throw new IllegalArgumentException(s"ask binding identity conflict for $id: device or path differs")
-          // 文件名漂移时刷新显示名，不改绑定身份。
-          if existing.fileName != fileName then
-            val updated = existing.copy(fileName = fileName)
-            bindingsRef.set(bindingsRef.get + (id -> updated))
-            persist(bindingsRef.get)
-            updated
+          // 文件名漂移时刷新显示名，不改绑定身份；拼写升级（旧绑定存的是别名拼写）。
+          if existing.fileName != fileName || existing.file != spelling then
+            putUpdated(existing.copy(fileName = fileName, file = spelling))
           else existing
         case None =>
-          val fresh = AskBinding(id, canonicalFile, fileName, System.currentTimeMillis(), "", kind, device)
-          bindingsRef.set(bindingsRef.get + (id -> fresh))
-          persist(bindingsRef.get)
-          fresh
+          // 词法可折叠的别名已在上面 id 命中；这里兜词法折叠不了的（Junction 别名）
+          // 与存量旧 id 绑定：实盘同文件 ⇒ 复用旧会话（转录不分裂）。
+          findReusable(cur, spelling, device, kind) match
+            case Some(reused) =>
+              putUpdated(reused.copy(fileName = fileName, file = spelling))
+            case None =>
+              val fresh = AskBinding(id, spelling, fileName, System.currentTimeMillis(), "", kind, device)
+              bindingsRef.set(cur + (id -> fresh))
+              aliasRef.set(buildAliasMap(cur + (id -> fresh)))
+              persist(bindingsRef.get)
+              fresh
     }
   end bind
-
-  def byId(id: String): IO[Option[AskBinding]] = IO(bindingsRef.get.get(id))
 
   def all: IO[List[AskBinding]] =
     IO(bindingsRef.get.values.toList.sorted(using Ordering.by[AskBinding, String](_.file)))

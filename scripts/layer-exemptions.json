@@ -151,6 +151,21 @@
       "from": "src/main/scala/nebflow/social/FeishuOutboundAdapter.scala",
       "to": "gateway",
       "reason": "A-line status quo: the file does not exist on the B side; A tip 037a8549 (socoutbound batch, design card 20260930_203506_socoutbound-design) added it and deliberately delegates the file-extension endpoint authority to the single table NfFilePolicy.NfFileAllowedExt instead of re-declaring one — an explicit single-source author decision documented in the class header. Merged copy byte-identical to A; not merge-introduced coupling."
+    },
+    {
+      "from": "src/main/scala/nebflow/core/tools/RealDiffPreview.scala",
+      "to": "neblink",
+      "reason": "2026-12-02 net-layer-stage1 批登记（基点既有边，入表后首判暴露；只具名登记，不改判据、不并层）：authoritative-diff 批引入——RealDiffPreview.scala:204 复用 nebflow.neblink.core.DeviceIdentity.selfDeviceNameOrHost（取本机设备名的纯函数），与 core/hotrestart/HealthProbe、core/tools/P2pReachability 两条已登记先例同型：core 复用 neblink.core 纯函数，不引入网络生命周期。"
+    },
+    {
+      "from": "src/main/scala/nebflow/neblink/misc/RevealPathAction.scala",
+      "to": "gateway",
+      "reason": "2026-12-02 net-layer-stage1 批登记（基点既有边，入表后首判暴露；只具名登记，不改判据、不并层）：pop-file-card-ctx 批（2026-12-01）引入——RevealPathAction.scala:63-87 委托 nebflow.gateway.RevealPath（跨平台「在文件浏览器中定位文件」的既有单源实现），属对既有单源的复用而非新耦合；同型先例为 social/FeishuOutboundAdapter 的单源委托条目。"
+    },
+    {
+      "from": "src/main/scala/nebflow/shared/http.scala",
+      "to": "net",
+      "reason": "2026-12-02 net-layer-stage3c 批登记（单池合一收编）：SharedBackend.instance 委身 nebflow.net.HttpFaces.sttpSync(sharedToolsSync)（阶段 2 建立的层内 memoized 单例）——设计稿《统一出站网络层设计与迁移》「shared/http.scala 层收编时整体退役」语义的落地点，全部 SharedBackend 消费点物理合并回层内单池。反向边 net->shared（NetLayer.scala 的 ConnectionEventLog/DirectProxyFallback 观测面 import）为阶段 0b 既有边，两向并存成环；本边是过渡态——阶段 4 清旧批整体退役 shared/http.scala（构造面零残留后仅存 UserAgent/BrowserHeaders 常量或全删）时本边随文件删除而消失，届时删本条。层边豁免只减不增原则不破：新增即登记退役条件。"
     }
   ]
 }

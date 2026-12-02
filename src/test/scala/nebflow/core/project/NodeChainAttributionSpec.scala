@@ -1,14 +1,13 @@
 package nebflow.core.project
 
-import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import fs2.Stream
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
-import nebflow.actor.ActorSystem
+import nebflow.actor.{ActorSystem, flowChainId}
 import nebflow.agent.{AgentLibrary, SharedResources, SpecResources}
-import nebflow.actor.flowChainId // AgentState extension accessor（§9.2 项 2 第三处）
 import nebflow.core.node.NodeRunner
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.{FileLockManager, Tool, ToolContext, ToolError, ToolRegistry}

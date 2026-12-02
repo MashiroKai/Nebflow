@@ -16,7 +16,8 @@ object ContentBlock:
   case class Image(data: String, mediaType: String) extends ContentBlock:
     val `type` = "image"
 
-  case class ToolUse(id: String, name: String, input: JsonObject, delegatedTo: Option[Json] = None) extends ContentBlock:
+  case class ToolUse(id: String, name: String, input: JsonObject, delegatedTo: Option[Json] = None)
+      extends ContentBlock:
     val `type` = "tool_use"
 
   case class ToolResult(toolUseId: String, content: String, isError: Option[Boolean] = None) extends ContentBlock:
@@ -573,7 +574,14 @@ object UiMessage:
      * 缺席 = 旧行（解码回落 None，编码不落键 ⇒ 旧 `.ui.json` 行逐字节不变）；
      * 旧前端不认识本键 ⇒ 忽略（纯加法，缺省即改前形态）。
      */
-    permDetail: Option[Json] = None
+    permDetail: Option[Json] = None,
+    /**
+     * permcard 批（2026-12-01，#3619）：随行落盘的审批请求 id —— 历史恢复出的权限卡
+     * 由此可 id 寻址（重放腿按 id 替换、超时对账/点击闸按 rid 判活），与 askUser 行
+     * 案 B（chain-askuserdup）同一形态。缺席 = 旧行（解码回落 None、编码不落键 ⇒
+     * 旧 `.ui.json` 行逐字节不变；旧前端不认识本键 ⇒ 忽略，纯加法）。
+     */
+    requestId: Option[String] = None
   ) extends UiMessage:
     val typeName = "askPermission"
 
@@ -703,7 +711,9 @@ object UiMessage:
       val withSession =
         m.sourceSession.fold(withSource)(ss => withSource.deepMerge(Json.obj("sourceSession" -> ss.asJson)))
       // permDetail：缺席即不落键（与 answerOf/quote 同款兼容纪律 ⇒ 旧行形态零变化）。
-      m.permDetail.fold(withSession)(d => withSession.deepMerge(Json.obj("permDetail" -> d)))
+      val withDetail = m.permDetail.fold(withSession)(d => withSession.deepMerge(Json.obj("permDetail" -> d)))
+      // requestId（permcard 批 2026-12-01，#3619）：缺席即不落键 ⇒ 旧行形态零变化。
+      m.requestId.fold(withDetail)(r => withDetail.deepMerge(Json.obj("requestId" -> r.asJson)))
     case m: System =>
       val base = Json.obj("type" -> "system".asJson, "content" -> m.content.asJson)
       val withKey = m.i18nKey.fold(base)(k => base.deepMerge(Json.obj("i18nKey" -> k.asJson)))
@@ -834,7 +844,9 @@ object UiMessage:
           sourceSession <- cursor.downField("sourceSession").as[Option[String]]
           // 三要素载荷：旧行无本键 ⇒ None；形态不合同样回落 None（宽松透传）
           permDetail <- cursor.downField("permDetail").as[Option[Json]]
-        yield AskPermission(toolName, summary, input, sourceAgent, sourceSession, permDetail)
+          // requestId（permcard 批 2026-12-01，#3619）：旧行无本键 ⇒ None。
+          requestId <- cursor.downField("requestId").as[Option[String]]
+        yield AskPermission(toolName, summary, input, sourceAgent, sourceSession, permDetail, requestId)
       case "system" =>
         for
           content <- cursor.downField("content").as[String]

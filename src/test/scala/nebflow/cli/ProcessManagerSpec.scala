@@ -36,8 +36,16 @@ class ProcessManagerSpec extends FunSuite:
       PathUtil.setDataRoot(original)
       os.remove.all(tmp)
 
+  /**
+   * C4 窄修（Gate F 批2 §五）：「死 pid」夹具的占位进程 —— POSIX `true` 逐字保持，
+   * Windows 臂 `cmd /c exit 0`（即刻退出码 0；探针 P3 实证，evidence/
+   * FixtureCarrierProbe.out.txt）。被测语义 = 死 pid 的记账，载体可换。
+   */
   private def deadPid(): Long =
-    val p = new ProcessBuilder("true").start()
+    val p =
+      if sys.props.getOrElse("os.name", "").toLowerCase.contains("win") then
+        new ProcessBuilder("cmd", "/c", "exit", "0").start()
+      else new ProcessBuilder("true").start()
     p.waitFor()
     p.pid()
 
@@ -70,7 +78,9 @@ class ProcessManagerSpec extends FunSuite:
     gatewayPortOverride: Option[Int] = Some(18108),
     homeProof: (Long, Option[String]) => nebflow.shared.InstanceScope.HomeProof = sameHomeProof,
     homeSweep: () => List[Long] = () => Nil,
-    sweepWaitMs: Long = 0L
+    sweepWaitMs: Long = 0L,
+    pidListeningOn: Int => Option[Long] = _ => None,
+    pidExistsOverride: Option[Long => ProcessManager.PidExistence] = None
   ): (ProcessManager.StopDeps, Recorder) =
     val rec = new Recorder
     val deps = ProcessManager.StopDeps(
@@ -91,7 +101,9 @@ class ProcessManagerSpec extends FunSuite:
       gatewayPortOverride = gatewayPortOverride,
       homeProof = homeProof,
       homeSweep = homeSweep,
-      sweepWaitMs = sweepWaitMs
+      sweepWaitMs = sweepWaitMs,
+      pidListeningOn = pidListeningOn,
+      pidExists = pidExistsOverride.getOrElse(pid => ProcessManager.pidExistence(pid))
     )
     (deps, rec)
 
@@ -150,7 +162,9 @@ class ProcessManagerSpec extends FunSuite:
       launcherOwned(selfPid())
       var calls = 0
       val (deps, _) = stubDeps(
-        homeSweep = () => { calls += 1; if calls == 1 then List(4242L) else Nil },
+        homeSweep = () =>
+          calls += 1; if calls == 1 then List(4242L) else Nil
+        ,
         sweepWaitMs = 2000L
       )
       runStop(ProcessManager.StopOptions(), deps) match
@@ -177,6 +191,237 @@ class ProcessManagerSpec extends FunSuite:
       assert(!os.exists(PathUtil.dataRoot / ".pid"))
       assert(rec.destroyed.isEmpty)
     }
+  }
+
+  // ── pid ledger × port fallback (pid-file 盲停批 2026-12-01 · #3606 阶段二) ──
+
+  test("removePidIfSelf: ledger recording SELF is deleted") {
+    withTempRoot {
+      ProcessManager.writePid(selfPid())
+      ProcessManager.removePidIfSelf(selfPid())
+      assert(!os.exists(PathUtil.dataRoot / ".pid"))
+    }
+  }
+
+  test("removePidIfSelf: FOREIGN or missing ledger is never touched") {
+    withTempRoot {
+      val foreign = deadPid()
+      ProcessManager.writePid(foreign)
+      ProcessManager.removePidIfSelf(selfPid())
+      assert(os.exists(PathUtil.dataRoot / ".pid"), "foreign record must survive")
+      assertEquals(ProcessManager.readPid(), Some(foreign))
+    }
+  }
+
+  test("ledger verdict: stale record + port served by an unverified listener ⇒ Failed, ledger preserved") {
+    withTempRoot {
+      ProcessManager.writePid(deadPid())
+      val (deps, rec) = stubDeps(
+        readCmd = _ => Some("svchost.exe -k netsvcs -p 65001"),
+        pidListeningOn = _ => Some(770004L)
+      )
+      runStop(ProcessManager.StopOptions(), deps) match
+        case ProcessManager.StopOutcome.Failed(reason) =>
+          assert(reason.contains("18108"), reason)
+          assert(reason.contains("cleanup refused"), reason)
+          assert(reason.contains("netstat -ano | findstr :18108"), reason)
+        case other => fail(s"expected Failed (cleanup refused), got $other")
+      assert(os.exists(PathUtil.dataRoot / ".pid"), "live-port suspicion must preserve the ledger")
+      assert(rec.destroyed.isEmpty, "no signal on a refused ledger cleanup")
+    }
+  }
+
+  test("ledger verdict: missing ledger + port listener proves itself ours ⇒ fallback gentle chain stops it") {
+    withTempRoot {
+      // 台账缺失（.pid 不写），端口反查命中 770003，命令行含 nebflow.Main +
+      // 对应 --port ⇒ 兜底 Ours，走既有温和停止链（--force 解未知 owner 门）。
+      val (deps, rec) = stubDeps(
+        readCmd = _ => Some("java -cp app.jar nebflow.Main start --port 18108"),
+        pidListeningOn = _ => Some(770003L)
+      )
+      runStop(ProcessManager.StopOptions(force = true), deps) match
+        case ProcessManager.StopOutcome.Stopped(msg) => assert(msg.contains("770003"), msg)
+        case other                                   => fail(s"expected Stopped via port fallback, got $other")
+      assert(rec.destroyed.contains(770003L), s"fallback target must be destroyed, got ${rec.destroyed}")
+    }
+  }
+
+  test("ledger verdict: missing ledger + FOREIGN listener (svchost) ⇒ Refused naming port/pid/ledger, zero destroy") {
+    withTempRoot {
+      val (deps, rec) = stubDeps(
+        readCmd = _ => Some("svchost.exe -k netsvcs -p 65001"),
+        pidListeningOn = _ => Some(770001L)
+      )
+      runStop(ProcessManager.StopOptions(), deps) match
+        case ProcessManager.StopOutcome.Refused(reason) =>
+          assert(reason.contains("18108"), reason)
+          assert(reason.contains("770001"), reason)
+          assert(reason.contains("65001"), reason)
+          assert(reason.contains("ledger"), reason)
+          assert(reason.contains("refusing"), reason)
+        case other => fail(s"expected Refused (foreign listener), got $other")
+      assert(rec.destroyed.isEmpty, "zero signal against a foreign listener")
+    }
+  }
+
+  test("ledger verdict: missing ledger + unreadable listener cmdline ⇒ Refused fail-closed, zero destroy") {
+    withTempRoot {
+      val (deps, rec) = stubDeps(
+        readCmd = _ => None,
+        pidListeningOn = _ => Some(770002L)
+      )
+      runStop(ProcessManager.StopOptions(), deps) match
+        case ProcessManager.StopOutcome.Refused(reason) =>
+          assert(reason.contains("18108"), reason)
+          assert(reason.contains("770002"), reason)
+          assert(reason.contains("cannot be verified"), reason)
+        case other => fail(s"expected Refused (unverifiable listener), got $other")
+      assert(rec.destroyed.isEmpty, "fail-closed: no signal when identity cannot be proven")
+    }
+  }
+
+  test("ledgerVerdict: the six states classify purely") {
+    import ProcessManager.LedgerVerdict
+    // alive ledger ⇒ Ours (recorded)
+    assertEquals(ProcessManager.ledgerVerdict(Some(10L), true, Some(6138), None, None, "r"), LedgerVerdict.Ours(10L))
+    // stale + no listener ⇒ CleanableStale
+    assertEquals(
+      ProcessManager.ledgerVerdict(Some(10L), false, Some(6138), None, None, "r"),
+      LedgerVerdict.CleanableStale(10L)
+    )
+    // stale + foreign listener ⇒ StaleButPortServed (cleanup refused)
+    assertEquals(
+      ProcessManager.ledgerVerdict(Some(10L), false, Some(6138), Some(11L), Some("svchost.exe"), "r"),
+      LedgerVerdict.StaleButPortServed(10L, 6138)
+    )
+    // stale + verified-ours listener ⇒ Ours(listener)
+    assertEquals(
+      ProcessManager.ledgerVerdict(Some(10L), false, Some(6138), Some(11L), Some("nebflow.Main --port 6138"), "r"),
+      LedgerVerdict.Ours(11L)
+    )
+    // missing ledger + no listener ⇒ NoListener (真「没在跑」)
+    assertEquals(ProcessManager.ledgerVerdict(None, false, Some(6138), None, None, "r"), LedgerVerdict.NoListener)
+    // missing ledger + foreign listener ⇒ ForeignListener
+    assertEquals(
+      ProcessManager.ledgerVerdict(None, false, Some(6138), Some(11L), Some("svchost.exe"), "r"),
+      LedgerVerdict.ForeignListener(6138, 11L, "svchost.exe")
+    )
+    // missing ledger + unreadable listener ⇒ UnverifiedListener
+    assertEquals(
+      ProcessManager.ledgerVerdict(None, false, Some(6138), Some(11L), None, "r"),
+      LedgerVerdict.UnverifiedListener(6138, 11L, "command line unreadable (Windows foreign-pid shape or hardened sandbox)")
+    )
+  }
+
+  // ── 清账闸（2026-12-02 批）：isRunning 假阴性 ≠ 死 ──────────────────────
+
+  test("ledgerVerdict: inaccessible recorded pid (both port shapes) ⇒ LedgerPidInaccessible; Gone/缺省 keeps six-state") {
+    import ProcessManager.LedgerVerdict
+    // port=None + Inaccessible ⇒ 第七态（12-01/12-02 事故形：受限令牌 + 提权实例）
+    assertEquals(
+      ProcessManager.ledgerVerdict(Some(10L), false, None, None, None, "r", ProcessManager.PidExistence.Inaccessible),
+      LedgerVerdict.LedgerPidInaccessible(10L)
+    )
+    // listener=None + Inaccessible ⇒ 同样拒绝清账
+    assertEquals(
+      ProcessManager.ledgerVerdict(
+        Some(10L),
+        false,
+        Some(6138),
+        None,
+        None,
+        "r",
+        ProcessManager.PidExistence.Inaccessible
+      ),
+      LedgerVerdict.LedgerPidInaccessible(10L)
+    )
+    // Gone（OS 进程表确认不在场）⇒ 旧六态语义保持：清账
+    assertEquals(
+      ProcessManager.ledgerVerdict(Some(10L), false, Some(6138), None, None, "r", ProcessManager.PidExistence.Gone),
+      LedgerVerdict.CleanableStale(10L)
+    )
+    // 缺省（Accessible）＝ 旧六态语义（既有断言零改动）
+    assertEquals(
+      ProcessManager.ledgerVerdict(Some(10L), false, Some(6138), None, None, "r"),
+      LedgerVerdict.CleanableStale(10L)
+    )
+  }
+
+  test("clear gate: inaccessible pid ⇒ Refused with elevated message, ledger preserved, zero signal") {
+    withTempRoot {
+      val pid = deadPid() // 真死 pid；注入面伪造「OS 进程表里有、句柄打不开」
+      ProcessManager.writePid(pid)
+      val (deps, rec) = stubDeps(
+        isAliveOverride = Some(_ => false), // isRunning 假阴性（受限令牌形状）
+        pidExistsOverride = Some(_ => ProcessManager.PidExistence.Inaccessible)
+      )
+      runStop(ProcessManager.StopOptions(), deps) match
+        case ProcessManager.StopOutcome.Refused(reason) =>
+          assert(reason.contains(pid.toString), reason)
+          assert(reason.contains("ELEVATED"), reason)
+          assert(reason.contains("ledger"), reason)
+        case other => fail(s"expected Refused (elevated), got $other")
+      assert(os.exists(PathUtil.dataRoot / ".pid"), "live-but-uninspectable pid must PRESERVE the ledger")
+      assert(rec.destroyed.isEmpty, "zero signal on an inaccessible pid")
+    }
+  }
+
+  test("clear gate: port context missing + inaccessible pid ⇒ Refused (old face deleted the live ledger here)") {
+    withTempRoot {
+      ProcessManager.writePid(deadPid())
+      val (deps, rec) = stubDeps(
+        isAliveOverride = Some(_ => false),
+        pidExistsOverride = Some(_ => ProcessManager.PidExistence.Inaccessible),
+        gatewayPortOverride = None // 端口上下文缺失（旧面在此落 CleanableStale ⇒ 删活账）
+      )
+      runStop(ProcessManager.StopOptions(), deps) match
+        case ProcessManager.StopOutcome.Refused(reason) =>
+          assert(reason.contains("ELEVATED"), reason)
+        case other => fail(s"expected Refused (elevated, port=None), got $other")
+      assert(os.exists(PathUtil.dataRoot / ".pid"), "ledger must survive when the pid cannot be inspected")
+      assert(rec.destroyed.isEmpty)
+    }
+  }
+
+  test("clear gate: provably-dead pid still cleans (Gone ⇒ NotRunning, semantics unchanged)") {
+    withTempRoot {
+      ProcessManager.writePid(deadPid())
+      val (deps, rec) = stubDeps(
+        isAliveOverride = Some(_ => false),
+        pidExistsOverride = Some(_ => ProcessManager.PidExistence.Gone)
+      )
+      assertEquals(runStop(ProcessManager.StopOptions(), deps), ProcessManager.StopOutcome.NotRunning)
+      assert(!os.exists(PathUtil.dataRoot / ".pid"), "provably dead ⇒ cleanup as before")
+      assert(rec.destroyed.isEmpty)
+    }
+  }
+
+  test("pidExistence real leg: self pid = Accessible; self-spawned exited pid = Gone; pid 4 never Gone") {
+    // Windows 实机腿（只读探测：tasklist / /proc）；非 Windows 无 /proc（mac）⇒
+    // 如实 SKIP，不假绿。macOS 上 /proc/<pid> 恒不存在 ⇒ Gone 判定不可信。
+    assume(
+      sys.props.getOrElse("os.name", "").toLowerCase.contains("win") ||
+        java.nio.file.Files.exists(java.nio.file.Path.of("/proc")),
+      "requires a real OS process probe face (Windows tasklist or Linux /proc)"
+    )
+    import ProcessManager.PidExistence
+    assertEquals(ProcessManager.pidExistence(selfPid()), PidExistence.Accessible, "self pid is alive and openable")
+    val gone = deadPid()
+    assertEquals(ProcessManager.pidExistence(gone), PidExistence.Gone, "exited pid must be Gone (cleanable)")
+    if sys.props.getOrElse("os.name", "").toLowerCase.contains("win") then
+      assert(ProcessManager.pidExistence(4L) != PidExistence.Gone, "pid 4 (System) must never be classified Gone")
+  }
+
+  test("listenerVerifiedOurs: nebflow.Main + --port spelling or root path verifies; bare/foreign does not") {
+    val root = "C:/some/stand-root"
+    val base = "java -cp app.jar nebflow.Main start"
+    assert(ProcessManager.listenerVerifiedOurs(base + " --port 6138", Some(6138), root))
+    assert(ProcessManager.listenerVerifiedOurs(base + " --port=6138", Some(6138), root))
+    assert(ProcessManager.listenerVerifiedOurs(s"java -Duser.home=$root -cp app.jar nebflow.Main", Some(6138), root))
+    assert(!ProcessManager.listenerVerifiedOurs(base, Some(6138), root), "no port, no root ⇒ unproven")
+    assert(!ProcessManager.listenerVerifiedOurs("svchost.exe -k netsvcs --port 6138", Some(6138), root))
+    // 无端口上下文时只剩根路径腿（fail-closed：不因端口缺失而放开 --port 腿）
+    assert(!ProcessManager.listenerVerifiedOurs(base, None, root))
   }
 
   test("foreign pid (sleep-like cmdline) ⇒ Refused with zero destroy") {
@@ -217,7 +462,8 @@ class ProcessManagerSpec extends FunSuite:
       val (deps, rec) = stubDeps(
         readCmd = _ => Some(SbtDevCmd),
         portsOf = _ => List(8080),
-        homeSweep = () => { sweeps += 1; Nil }
+        homeSweep = () =>
+          sweeps += 1; Nil
       )
       runStop(ProcessManager.StopOptions(force = true), deps) match
         case ProcessManager.StopOutcome.Refused(reason) =>
@@ -357,8 +603,11 @@ class ProcessManagerSpec extends FunSuite:
       var sweeps = 0
       val (deps, rec) = stubDeps(
         isAliveOverride = Some(_ => true),
-        portsOf = _ => { portReads += 1; Nil },
-        homeSweep = () => { sweeps += 1; Nil }
+        portsOf = _ =>
+          portReads += 1; Nil
+        ,
+        homeSweep = () =>
+          sweeps += 1; Nil
       )
       runStop(ProcessManager.StopOptions(), deps) match
         case ProcessManager.StopOutcome.Failed(reason) => assert(reason.contains("did not exit"), reason)
@@ -396,7 +645,8 @@ class ProcessManagerSpec extends FunSuite:
       val (deps, rec) = stubDeps(
         portsOf = _ => List(8110),
         listenerAliveResult = true, // never releases
-        homeSweep = () => { sweeps += 1; Nil }
+        homeSweep = () =>
+          sweeps += 1; Nil
       )
       val out = runStop(ProcessManager.StopOptions(), deps.copy(drainTimeoutMs = 0L))
       assert(out.isInstanceOf[ProcessManager.StopOutcome.Failed], out.toString)

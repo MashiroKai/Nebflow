@@ -111,7 +111,7 @@ object RouteTriStateMeasureMain:
       // 改前臂：无探测器（fail-open）= 只看地址形状，tailnet 候选照旧排第一 ⇒ 白付一次探测。
       val beforePlan = DirectRoute.planSync("KAI", List(TailnetCandidate), TailnetProbe.Unprobed)
       val t0 = System.nanoTime()
-      val dialed = P2pReachability
+      val dialed = new P2pReachability()
         .probeConcurrently(beforePlan.attempt, P2pProbePolicy.ProbeConnectTimeoutMs)
         .attempt
         .unsafeRunSync()
@@ -124,7 +124,7 @@ object RouteTriStateMeasureMain:
         if afterPlan.attempt.isEmpty then None
         else
           Some(
-            P2pReachability
+            new P2pReachability()
               .probeConcurrently(afterPlan.attempt, P2pProbePolicy.ProbeConnectTimeoutMs)
               .attempt
               .unsafeRunSync()

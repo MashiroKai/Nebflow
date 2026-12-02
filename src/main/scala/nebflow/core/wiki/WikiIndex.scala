@@ -199,7 +199,7 @@ object WikiIndex:
       case None =>
         markerParagraph(body) match
           case Some(p) => (Some(p), "marker")
-          case None    => (None, "none")
+          case None => (None, "none")
 
   /** 旧文档的提要标记（历史形态，只读不写）。 */
   val ReaderSummaryMarker = "<!-- reader-summary -->"

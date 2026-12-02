@@ -1,10 +1,9 @@
 package nebflow.gateway.static
 
-import nebflow.gateway.*
-
 import cats.effect.IO
 import cats.syntax.all.*
 import munit.CatsEffectSuite
+import nebflow.gateway.*
 import org.http4s.*
 import org.http4s.dsl.io.*
 import org.http4s.headers.*
@@ -200,7 +199,12 @@ class AssetsRoutesSpec extends CatsEffectSuite:
     os.write(root / "build" / "web-dist" / "index.html", "<html></html>", createFolders = true)
     os.makeDir.all(root / "src" / "main" / "resources" / "web")
     var called = false
-    val got = resolve(prop = Some("dev"), root = Some(root), ensure = _ => { called = true; true })
+    val got = resolve(
+      prop = Some("dev"),
+      root = Some(root),
+      ensure = _ =>
+        called = true; true
+    )
     assertEquals(got, StaticRoutes.StaticSource.DevTree)
     assert(!called, "webdist=dev must not trigger a rebuild")
   }
@@ -223,7 +227,10 @@ class AssetsRoutesSpec extends CatsEffectSuite:
   test("ensureDist: runs the script with --ensure in the root and trusts exit 0") {
     val root = os.temp.dir(deleteOnExit = true)
     // ESM body: the fake is named build-web.mjs, so `require` is unavailable.
-    fakeScript(root, "import { writeFileSync } from 'node:fs';\nwriteFileSync('ensure-args.txt', process.argv.slice(2).join(' '));\n")
+    fakeScript(
+      root,
+      "import { writeFileSync } from 'node:fs';\nwriteFileSync('ensure-args.txt', process.argv.slice(2).join(' '));\n"
+    )
     assertEquals(StaticRoutes.ensureDist(root), true)
     assertEquals(os.read(root / "ensure-args.txt").trim, "--ensure")
   }

@@ -3,7 +3,7 @@ package nebflow.agent
 import cats.effect.IO
 import cats.syntax.all.*
 import munit.CatsEffectSuite
-import nebflow.actor.{AgentCommand, AgentKind, AgentRecord, AgentStatus, ActorSystem, Behavior, Behaviors}
+import nebflow.actor.{ActorSystem, AgentCommand, AgentKind, AgentRecord, AgentStatus, Behavior, Behaviors}
 import nebflow.shared.{ContentBlock, Message, MessageRole, SubAgentTask}
 
 import scala.collection.concurrent.TrieMap

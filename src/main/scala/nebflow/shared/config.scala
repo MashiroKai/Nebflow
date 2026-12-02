@@ -170,6 +170,15 @@ case class ProviderConfig(
    */
   maxConcurrentActors: Option[Int] = None,
   /**
+   * 请求体 gzip 压缩（irical-stability 批 2026-12-01）：`true` = 该 provider 的
+   * OpenAI 兼容面请求体整体 gzip（`Content-Encoding: gzip`）；`false` = 显式关闭；
+   * 缺省 None = 按 host 自动（`Defaults.LlmRequestGzipHosts` 命中才开）。端点拒绝
+   * （415 / 400 明说 encoding 不支持）⇒ 适配器实例内永久回退无压缩。
+   * 🔴 形状纪律同上：Option 形（deriveDecoder 不认默认值）。
+   * 🔴 深合并存活面：provider 对象键，`ConfigService.mergeConfig` 天然保留。
+   */
+  requestBodyGzip: Option[Boolean] = None,
+  /**
    * provider 级额外 HTTP 头（protocol-compat 批，2026-11-01，作者实测令）。
    *
    * 事故：cmdcode 端点挂在 Cloudflare 后面，**无 User-Agent 的请求被边缘直接
@@ -190,7 +199,23 @@ case class ProviderConfig(
    */
   headers: Option[Map[String, String]] = None,
   /** Exact full endpoint URL -> model ID -> allowed effort tiers; absence denies all. */
-  effortAllowlist: Option[Map[String, Map[String, List[ThinkingEffort]]]] = None
+  effortAllowlist: Option[Map[String, Map[String, List[ThinkingEffort]]]] = None,
+  /**
+   * 隐式前缀缓存的**路由粘性键**能力（cache-attribution 修复批，2026-11-28）。
+   *
+   * OpenAI 兼容面是隐式前缀缓存：部分供应商额外接受 `prompt_cache_key`，用它把同一
+   * 会话的请求钉到同一后端副本，命中稳定性更好。本键 = **显式能力声明**，缺省
+   * `None` ⇒ **不发送**（零行为变化铁律）：
+   *   · 不是所有兼容端点都认这个字段（严格校验的中转会 400），所以必须显式开；
+   *   · 也没有「协议是 openai ⇒ 支持」这种推断——协议兼容不等于参数兼容
+   *     （同 `reasoning_effort` 的既有教训），因此缺省关、由 provider 配置逐家开。
+   * 开启后发送的值 = 该请求的 `sessionId`（会话内稳定、不含正文与密钥）。
+   * 🔴 形状纪律同上：Option 形（deriveDecoder 不认默认值）。
+   * 🔴 深合并存活面：provider 对象键，`ConfigService.mergeConfig` 天然保留；前端
+   *    provider 编辑弹窗当前不携带本键 ⇒ 面板保存不会抹掉手写值（缺省关，故今日
+   *    无影响；待面板补控制项时再加）。
+   */
+  promptCacheKey: Option[Boolean] = None
 )
 
 object ProviderConfig:
@@ -648,6 +673,15 @@ case class NebflowServiceConfig(
    */
   toolResultTtl: Option[io.circe.Json] = None,
   /**
+   * 缓存治理节（cache-keepwarm 批 2026-11-28，设计
+   * `openspec/changes/cache-keepwarm-cold-compaction/design.md` §4.4）：顶层
+   * `cacheGovernance` 节原样 JSON——`CacheGovernanceConfig.load` fail-safe 解析
+   * （缺节/非法 ⇒ 缺省 = 保温 shadow、冷压关闭 ⇒ **零真实请求**）。
+   * 三个子节：`pricingByModel`（按 provider/model/route 的价格与 TTL）、
+   * `keepWarm`（保温调度）、`coldPreCompact`（冷态小模型预压缩）。
+   */
+  cacheGovernance: Option[io.circe.Json] = None,
+  /**
    * 执行环境 provider 配置节（§G.1；拆围栏批 S3 起语义 = design §4.2 的
    * `sandbox.provider`）：顶层 sandbox 节原样 JSON——SandboxConfig.load fail-safe
    * 解析（absent → 缺省 provider=host / enabled=true）。provider 取值非法或
@@ -669,6 +703,12 @@ case class NebflowServiceConfig(
    * 开关本身是作者动作，agent 改它会留下可见 diff。无效值不影响其它键解码。
    */
   daemonPanel: Option[io.circe.Json] = None,
+  /**
+   * 受保护的人类权威文件清单（authoritative-diff 批）：顶层 `authoritativeFiles` 节，
+   * 支持字符串数组或 `{"paths":[...],"includeDefaults":true}` 对象。缺省 = 默认清单
+   * （各仓根 `AGENTS.md`、数据根 `Soul.md` / `User.md`）。
+   */
+  authoritativeFiles: Option[io.circe.Json] = None,
   /**
    * Delegate 判定机 utility model 节（worktree-judge-fifo 批 #1224 增补）——见
    * [[JudgeConfig]]。`None` = 未配置 ⇒ SmallJudge 走「全局候选链整链」缺省
@@ -763,6 +803,23 @@ object Config:
           parse(raw).toOption
             .flatMap(_.hcursor.downField("port").focus.flatMap(_.asNumber).flatMap(_.toInt))
     catch case _: Exception => None
+
+  /**
+   * 配置文件整读（`<dataRoot>/<brand>.json`；缺失/空/`{}`/非法 ⇒ None，各键独立回落，
+   * 与 [[configFilePort]] 同纪律）。static-layers-fix 批（2026-12-02）自 cli.JvmHeapPlan
+   * 下沉：core/AutoStartService（guard.enabled 读面）与 cli/JvmArgsCommand、DaemonSpawn
+   * 两侧共用同一读面——cli 层不是 core 的合法上游，单源落 shared 底层
+   * （configFilePort 下沉同款先例）。
+   */
+  def readConfigJson(): Option[io.circe.Json] =
+    try
+      val path = DefaultConfigPath
+      if !os.exists(path) then None
+      else
+        val raw = os.read(path).trim
+        if raw.isEmpty || raw == "{}" then None
+        else parse(raw).toOption
+    catch case _: Throwable => None
 
   private val envVarLogger = nebflow.shared.NebflowLogger.forName("nebflow.config")
 

@@ -227,7 +227,11 @@ object WriteFace:
           val tornBytes = size - (lastNl + 1)
           if tornBytes > 0 then
             raf.setLength(lastNl + 1)
-            log.warn("torn tail repaired at {}: {} unacked byte(s) truncated (crash-window artifact)", target, tornBytes)
+            log.warn(
+              "torn tail repaired at {}: {} unacked byte(s) truncated (crash-window artifact)",
+              target,
+              tornBytes
+            )
           if lastNl <= 0 then
             // 无完整帧（整文件皆残段）或唯一帧为空行：无尾帧可校。
             if tornBytes > 0 then TailState.RepairedTornTail(tornBytes) else TailState.Clean

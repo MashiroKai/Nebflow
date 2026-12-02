@@ -1,0 +1,73 @@
+<!doctype html>
+<!-- canvas-diff-ui-final/harness.html — 定稿五条（§9.1）语义腿装置
+     （canvas-diff-p0-ui 批 2026-12-02；真链外观腿见 canvas-diff-ui-final.spec.mjs）。
+     两个挂点：
+       #review    review 面（flow 形态）—— 块尾幽灵行 / 单勾本块 / 全量协议语义；
+       #desk-root 「Diff 视角」tab 形态（chrome:'tab'）—— 吸顶条去重（无文件名，只留
+                  +N/−M 与 ‹ i/N ›）+ hairline + 透明底；pane[data-diff-mode] + .ask-fab
+                  同屏 = 桌面档「Ask 唯一实心 / chrome 钮全幽灵」computed 断言面
+                  （:has 规则不依赖 askEditReview 全链，DOM 结构在场即生效）。 -->
+<html lang="zh-CN" data-baseline="canvas-diff-ui-final">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>canvas-diff-ui-final</title>
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/stand-tokens.css">
+  <link rel="stylesheet" href="/css/design-system.css">
+  <link rel="stylesheet" href="/css/sapphire.css">
+  <link rel="stylesheet" href="/css/glass.css">
+  <link rel="stylesheet" href="/css/diffView.css">
+  <style>
+    html, body { margin: 0; padding: 0; background: var(--color-bg, #101418); color: var(--color-text, #e8eaed); }
+    #desk-pane { position: relative; height: 320px; display: flex; flex-direction: column; }
+    #desk-root { flex: 1 1 auto; min-height: 0; }
+    #review { padding-top: var(--nf-dv-top-band, 56px); height: 400px; }
+  </style>
+</head>
+<body>
+  <div class="canvas-tab-pane" id="desk-pane" data-diff-mode="1">
+    <div id="desk-root"></div>
+    <div id="desk-chrome"></div>
+    <button type="button" class="ask-fab" id="desk-ask" aria-label="Ask">✦</button>
+  </div>
+  <div id="review"></div>
+  <script type="module">
+    const state = { actions: [], api: null, tabApi: null };
+    const record = (hunkId, action) => state.actions.push({ hunkId: hunkId == null ? null : hunkId, action });
+    window.__ready = false;
+
+    const REV_BASE = 'alpha\nbeta\ngamma\n' + 'gap\n'.repeat(6) + 'omega\n';
+    const REV_CURRENT = REV_BASE.replace('alpha', 'ALPHA').replace('omega', 'omega\nOMEGA-NEW\n');
+    const REV_HUNKS = [
+      { id: 'h0', oldStart: 0, oldCount: 1, newStart: 0, newCount: 1, added: 1, removed: 1 },
+      { id: 'h1', oldStart: 8, oldCount: 1, newStart: 8, newCount: 2, added: 2, removed: 1 },
+    ];
+
+    const { mountDiff, chromeButton, DIFF_VIEW_CHROME } = await import('/js/diffView/index.js');
+
+    state.api = await mountDiff(document.getElementById('review'), {
+      original: REV_BASE, current: REV_CURRENT, mode: 'review', hunks: REV_HUNKS,
+      onChunkAction: record,
+    });
+
+    // 「Diff 视角」tab 形态：吸顶条数据由调用面给（askEditReview mountTabDiff 同形）。
+    state.tabApi = await mountDiff(document.getElementById('desk-root'), {
+      chrome: 'tab', mode: 'review',
+      original: REV_BASE, current: REV_CURRENT, hunks: REV_HUNKS,
+      onChunkAction: record,
+      title: { file: 'patch.ts', counts: '+2 −1', status: '2 块待审', path: '/tmp/patch.ts' },
+    });
+
+    // 桌面 chrome 圆钮样本（真链 = askEditReview；此处直建同款作幽灵材质断言面）。
+    const conf = DIFF_VIEW_CHROME.desktop;
+    const acceptBtn = chromeButton('accept-all', conf.acceptAll.icon, conf.acceptAll.title);
+    acceptBtn.id = 'desk-accept-all';
+    document.getElementById('desk-chrome').append(acceptBtn);
+
+    window.__chunkActions = () => state.actions;
+    window.__resetChunkActions = () => { state.actions = []; };
+    window.__nfFinalReady = true;
+  </script>
+</body>
+</html>

@@ -1,8 +1,5 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.identity.*
-
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
@@ -10,6 +7,9 @@ import com.sun.net.httpserver.{HttpExchange, HttpServer}
 import io.circe.Json
 import io.circe.parser.*
 import munit.FunSuite
+import nebflow.neblink.core.*
+import nebflow.neblink.core.NeblinkCodecs.given
+import nebflow.neblink.identity.*
 import nebflow.shared.PathUtil
 
 import java.net.InetSocketAddress
@@ -17,9 +17,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentLinkedQueue
 
-import scala.jdk.CollectionConverters.*
-
-import NeblinkCodecs.given // HeartbeatResponse 的手写解码器（同包 object 内 given）
+import scala.jdk.CollectionConverters.* // HeartbeatResponse 的手写解码器（同包 object 内 given）
 
 /**
  * 门户 MVP E5（2026-10-10）：45s 心跳 payload 增 `uiPort`。

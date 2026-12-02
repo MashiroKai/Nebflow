@@ -1,8 +1,8 @@
 package nebflow.core.dataroot
 
-import java.nio.file.Files
-
 import nebflow.core.AutoStartService
+
+import java.nio.file.Files
 
 /**
  * 三层数据根批 · B1 第二腿 —— **验收 V6（autostart `--home`）的红证据 spec**。
@@ -28,10 +28,12 @@ import nebflow.core.AutoStartService
  * 1. `renderDesktopEntry`：契约 §8.2 要求它的 `Exec=` 行含 `--home`，但没给参数表。本 spec 按
  *    `programArguments` 的同款加参模式调用 `renderDesktopEntry(javaBin, jarPath, accountHome)`；
  *    实现腿若选别的形态（例如接 args），**回改本 spec 并同步 §8.2**，不要留两套口径。
- * 2. `renderWindowsTaskCmd`：契约只写了「`enableWindows` 的 `schtasks /tr` cmd 同步追加」，而今日
- *    该 cmd 是私有分支里的内联字符串 —— 派单要求「平台不可用侧用纯渲染函数断言」，故本 spec 按
- *    `renderPlist`/`renderDesktopEntry` 同款命名法断言一个**纯渲染**函数
- *    `renderWindowsTaskCmd(javaBin, jarPath, accountHome)`（`enableWindows` 改为调用它，行为不变）。
+ * 2. Windows 面纯渲染函数：三层数据根批时是 `renderWindowsTaskCmd`（`schtasks /tr` 串）；自启
+ *    rc=1 事故批（2026-12-02，`\NebflowAutoStart` 登录自启 exit 1 引擎没起 4h20m）把它换代为
+ *    `renderWindowsTaskAction(javaBin, jarPath, accountHome, port): (Command, Arguments)` ——
+ *    任务动作**直启 java**，不再经 powershell 包装（旧形 `-Command ""<带空格路径>" …"` 被
+ *    powershell.exe 去引号规则按空格裂开 ⇒ CommandNotFoundException ⇒ exit 1，java 从未执行；
+ *    真实计划任务复现 rc=1、修形 rc=0，证据 `.stand/tmp/apply-fixes/evidence/repro-*.txt`）。
  *
  * == 平台不可用侧的注明 ==
  * 本机 = macOS：Windows 的 `schtasks` 与 Linux 的 `.desktop` 都**不可执行**，因此两侧只用**纯渲染函数**
@@ -60,10 +62,6 @@ class AutoStartHomeSpec extends munit.FunSuite:
     "start",
     "--no-browser"
   )
-
-  /** 今日形态（改造前）的 `schtasks /tr` 命令串 —— `AutoStartService.enableWindows` 的内联形态。 */
-  private val TodayWindowsCmd =
-    s""""$JavaBin" --add-opens java.base/java.lang=ALL-UNNAMED -jar "$Jar" start --no-browser"""
 
   /** 今日形态（改造前）`.desktop` 的 Exec 行。 */
   private val TodayDesktopExec =
@@ -141,39 +139,45 @@ class AutoStartHomeSpec extends munit.FunSuite:
       assert(!noneEntry.contains("--home"), s"None 分支不得含 --home：$noneEntry")
     }
 
-  test("V6: schtasks 命令行含 --home <账号根>（Windows 面纯渲染断言；本机 = macOS，不可执行侧）"):
+  test("V6: schtasks 动作含 --home <账号根>（Windows 面纯渲染断言；本机 = macOS，不可执行侧）"):
     withAccountHome { accountHome =>
       // 本机 macOS：schtasks/注册表不可达 ⇒ 只对纯渲染函数断言（派单「平台不可用侧用纯渲染函数断言」）
+      val (noneCmd, noneArgs) = AutoStartService.renderWindowsTaskAction(JavaBin, Jar, None)
       assertEquals(
-        AutoStartService.renderWindowsTaskCmd(JavaBin, Jar, None),
-        TodayWindowsCmd,
-        "None 分支的 /tr 命令串必须逐字节等于今日（A12 后半）"
+        noneArgs,
+        s"""--add-opens java.base/java.lang=ALL-UNNAMED -jar "$Jar" start --no-browser""",
+        "None 分支的 Arguments 必须逐字节等于今日参数串（旗标次序不动）"
       )
-      val cmd = AutoStartService.renderWindowsTaskCmd(JavaBin, Jar, Some(accountHome))
-      assert(cmd.contains("--home"), s"schtasks /tr 命令行必须含 --home：$cmd")
-      assert(cmd.contains(accountHome.toString), s"schtasks /tr 命令行必须含账号根字面：$cmd")
-      assert(cmd.contains("start"), "命令串主体不得被这次追加破坏")
+      assertEquals(noneCmd, JavaBin, "Command 必须就是 javaBin 全路径（直启 java，不经任何包装）")
+      val (_, args) = AutoStartService.renderWindowsTaskAction(JavaBin, Jar, Some(accountHome))
+      assert(args.contains("--home"), s"任务 Arguments 必须含 --home：$args")
+      assert(args.contains(accountHome.toString), s"任务 Arguments 必须含账号根字面：$args")
+      assert(args.contains("start"), "参数串主体不得被这次追加破坏")
     }
 
-  test("缺陷④: Windows 计划任务走 XML 逐字存参——含空格的 java 路径不被 /tr 剥引号切开"):
-    // 2026-11-21 跨机 E2E 实测（DESKTOP-V7EUCHT）：schtasks /create /tr 会把内层引号剥掉，
-    // 于是 %ProgramFiles%\Eclipse Adoptium\…\java.exe 按空白切开 ⇒ 任务建不出来
-    // （exit -2147467259）。断言 XML 面把整条命令行逐字面保留，且 Command 是全路径。
+  test("自启 rc=1 事故批: 任务动作直启 java——绝不再出现 powershell 包装与 -Command 双引号裂形"):
+    // 2026-12-02 实证：`-Command ""<带空格 java 路径>" …"` 被 powershell.exe 去引号后按空格
+    // 裂开 ⇒ CommandNotFoundException ⇒ exit 1，java 从未执行（登录自启空转 4h20m）。
+    // 断言新发射面：Command = java 全路径（含空格也逐字面在 Command 节点里），Arguments =
+    // 纯参数串；XML 里不得再出现 powershell.exe / -Command / `""` 开头形态。
     val spacey = "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.12.101-hotspot\\bin\\java.exe"
-    val cmd = AutoStartService.renderWindowsTaskCmd(spacey, "C:\\stand-e2e\\bin\\stand-assembly-x.jar", None)
-    val xml = AutoStartService.renderWindowsTaskXml(cmd)
+    val (cmd, args) = AutoStartService.renderWindowsTaskAction(spacey, "C:\\stand-e2e\\bin\\stand-assembly-x.jar", None)
+    val xml = AutoStartService.renderWindowsTaskXml(cmd, args)
 
+    assertEquals(cmd, spacey, "Command 必须是 javaBin 全路径本身（含空格不切分）")
+    assert(!cmd.contains(" ") || cmd.startsWith("\"") == false, "Command 节点是路径字面，不自带引号（引号由 XML 节点边界承担）")
     assert(xml.contains("<DisallowStartIfOnBatteries>false"), "电池闸必须显式关断（否则 /run 假成功不执行）")
     assert(xml.contains("<LogonTrigger>"), "autostart 语义 = 登录触发")
-    assert(xml.contains("\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"), "Command 必须是全路径 PS")
-    // 逐字面保参：路径与 jar 都在，且没有被切分成两个 XML 属性/节点
-    assert(xml.contains(spacey), s"含空格的 java 路径必须逐字面保留：\n$xml")
-    assert(xml.contains("stand-assembly-x.jar"), "jar 路径必须在命令行里")
+    assert(!xml.contains("powershell.exe"), "不得再经 powershell 包装（12-02 事故根因面，整层删除）")
+    assert(!xml.contains("-Command"), "不得再出现 -Command（同上）")
+    // 逐字面保参：含空格的 java 路径只落在 Command 节点；Arguments 里 jar 带引号且逐字面
+    assert(xml.contains("stand-assembly-x.jar"), "jar 路径必须在 Arguments 里")
+    assert(args.contains("\"C:\\stand-e2e\\bin\\stand-assembly-x.jar\""), "Arguments 中带空格 jar 路径必须自带引号")
     assert(!xml.contains("&lt;"), "命令串里没有需要转义的尖括号（负控：转义过度即可疑）")
 
   test("缺陷④: XML 参数的 XML 元字符被转义（引号/尖括号不得破标签）"):
-    val cmd = AutoStartService.renderWindowsTaskCmd("/usr/bin/java", "/opt/a&b/<c>.jar", None)
-    val xml = AutoStartService.renderWindowsTaskXml(cmd)
+    val (cmd, args) = AutoStartService.renderWindowsTaskAction("/usr/bin/java", "/opt/a&b/<c>.jar", None)
+    val xml = AutoStartService.renderWindowsTaskXml(cmd, args)
     assert(xml.contains("&amp;"), "& 必须转义")
     assert(!xml.contains("/<c>.jar"), "裸尖括号不得出现在文本节点里")
     assert(xml.contains("&quot;"), "命令行里的引号必须转成 &quot;")
@@ -186,20 +190,23 @@ class AutoStartHomeSpec extends munit.FunSuite:
     // 现约束：自启一律钉 machineRoot 与解析出的端口；本 spec 断言纯渲染面确实把
     // 这两个事实写进了命令行（三个平台腿同一条纪律）。
     val home = os.Path("/tmp/e2e-isolated-home")
-    val winCmd = AutoStartService.renderWindowsTaskCmd("/usr/bin/java", "/opt/a.jar", Some(home), Some(6139))
-    assert(winCmd.contains("--home \"/tmp/e2e-isolated-home\""), s"Windows 自启必须带 --home：$winCmd")
-    assert(winCmd.contains("--port 6139"), s"Windows 自启必须带 --port：$winCmd")
+    val (_, winArgs) = AutoStartService.renderWindowsTaskAction("/usr/bin/java", "/opt/a.jar", Some(home), Some(6139))
+    // 宿主无关断言：os.Path("/tmp/…") 在 Windows 会带盘符解析（D:\tmp\…），
+    // 断言必须用 home.toString 拼接，不得写死字面量（原字面量断言在 Windows 是基点既有红）。
+    assert(winArgs.contains(s"""--home "${home.toString}""""), s"Windows 自启必须带 --home：$winArgs")
+    assert(winArgs.contains("--port 6139"), s"Windows 自启必须带 --port：$winArgs")
 
     val args = AutoStartService.programArguments("/usr/bin/java", "/opt/a.jar", Some(home), Some(6139))
-    assert(args.contains("/tmp/e2e-isolated-home"), s"macOS plist 参数必须含 home：$args")
+    assert(args.contains(home.toString), s"macOS plist 参数必须含 home：$args")
     assert(args.sliding(2).exists(w => w == List("--port", "6139")), s"macOS plist 参数必须含 --port 6139：$args")
 
     val desktop = AutoStartService.renderDesktopEntry("/usr/bin/java", "/opt/a.jar", Some(home), Some(6139))
-    assert(desktop.contains("--home '/tmp/e2e-isolated-home'"), s"Linux Exec 行必须带 --home：$desktop")
+    assert(desktop.contains(s"--home '${home.toString}'"), s"Linux Exec 行必须带 --home：$desktop")
     assert(desktop.contains("--port 6139"), s"Linux Exec 行必须带 --port：$desktop")
 
     // 负控：默认根（与今日字节相同）仍不带 --port 覆盖时不得凭空多出该旗标
     assert(!AutoStartService.renderDesktopEntry("/usr/bin/java", "/opt/a.jar", None).contains("--port"))
-    assert(!AutoStartService.renderWindowsTaskCmd("/usr/bin/java", "/opt/a.jar", None).contains("--port"))
+    val (_, noneWinArgs) = AutoStartService.renderWindowsTaskAction("/usr/bin/java", "/opt/a.jar", None)
+    assert(!noneWinArgs.contains("--port"))
 
 end AutoStartHomeSpec

@@ -39,6 +39,7 @@ import {
 // Sent-input history with attachments: the store records every sent message (text + attachments)
 // and rebuilds the attachments when the history keys recall an entry.
 import { recordSentInput, entryHasAttachments, restoreEntryAttachments } from './input/historyStore.js';
+import { bindComposerPaste } from './input/pasteDrop.js';
 // device-provenance 批（2026-10-23 作者令）：来源设备声明随用户消息帧上行
 // （`device` 键；网关对照 NebLink 花名册出已登记/未登记标记，只进模型面）。
 import { deviceStamp } from './deviceIdentity.js';
@@ -1791,21 +1792,16 @@ export function initInput(view) {
   input.addEventListener('compositionstart', () => { view.composing = true; });
   input.addEventListener('compositionend', () => { view.composing = false; });
 
-  // Paste handler — image paste + large text detection
-  input.addEventListener('paste', (e) => {
-    setActiveView(view);
-    const files = [];
-    if (e.clipboardData.items) {
-      for (const item of e.clipboardData.items) {
-        if (item.kind === 'file') {
-          const f = item.getAsFile();
-          if (f) files.push(f);
-        }
-      }
-    }
-    if (files.length === 0) {
+  // Paste handler — shared paste primitive + large text detection
+  bindComposerPaste(input, {
+    stopPropagation: true,
+    onFiles: (files) => {
+      setActiveView(view);
+      files.forEach(file => addFileAttachment(file));
+    },
+    onTextPaste: (e, pastedText) => {
+      setActiveView(view);
       // Large text paste → auto-convert to file attachment via existing mechanism
-      const pastedText = e.clipboardData.getData('text/plain') || '';
       if (pastedText.length > LARGE_TEXT_THRESHOLD) {
         // Pure-paste inline: empty input + paste ≤ INLINE_PASTE_MAX_BYTES →
         // let the browser insert the text; send() then delivers it as the
@@ -1825,13 +1821,8 @@ export function initInput(view) {
         const file = new File([blob], `pasted-text-${Date.now()}.txt`, { type: 'text/plain' });
         addFileAttachment(file);
         showAttachmentBanner(`大段文本（${pastedText.length} 字符）已转为文件附件`);
-        return;
       }
-      return; // normal text paste, let browser handle it
-    }
-    e.preventDefault();
-    e.stopPropagation(); // prevent document-level paste from double-processing
-    files.forEach(file => addFileAttachment(file));
+    },
   });
 
   // ── 键盘契约 = 统一输入行为包（input/composer.js；2026-11-02 作者令「文字
@@ -1984,6 +1975,8 @@ export function initInput(view) {
   // covering primary + popup input bars — see #303).
   if (view.id === 'primary') {
     document.addEventListener('paste', (e) => {
+      if (e.defaultPrevented) return;
+      if (e.target instanceof Element && e.target.closest('.ask-dock, .selection-dock, .note-dock, [data-ask-panel], .ask-answer-attach')) return;
       // A conversation shown in the main area leaves this composer hidden and inert: a paste is not meant for it, and
       // an attachment added to it would ride the next Agent message unseen.
       if (view.dom.inputBar && view.dom.inputBar.closest('[inert]')) return;

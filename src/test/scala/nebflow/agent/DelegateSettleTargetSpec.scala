@@ -1,10 +1,9 @@
 package nebflow.agent
 
-import cats.effect.IO
-import cats.effect.Ref
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorPath, AgentRecord, ActorRef, AgentCommand, AgentEvent, AgentKind}
+import nebflow.actor.{ActorPath, ActorRef, AgentCommand, AgentEvent, AgentKind, AgentRecord}
 
 import scala.concurrent.duration.FiniteDuration
 
@@ -100,7 +99,7 @@ class DelegateSettleTargetSpec extends CatsEffectSuite:
         _ = assertEquals(targets, List[ActorRef[AgentEvent]](sup), "无 replyTo ⇒ 必须补上本会话监督者（改前为空 = 零发信）")
         _ <- targets.traverse_(_ ! AgentEvent.Completed(delegateId, Nil))
         recv <- got.get
-      yield assertEquals(recv.collect { case AgentEvent.Completed(sid, _) => sid }, List(delegateId))
+      yield assertEquals(recv.collect { case AgentEvent.Completed(sid, _, _) => sid }, List(delegateId))
     }
   }
 

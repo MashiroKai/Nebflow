@@ -1,9 +1,9 @@
 package nebflow.gateway.console
 
-import nebflow.gateway.*
-
 import com.sun.net.httpserver.HttpServer
 import munit.FunSuite
+import nebflow.gateway.*
+
 import java.net.InetSocketAddress
 
 class LocalConsoleUrlSpec extends FunSuite:

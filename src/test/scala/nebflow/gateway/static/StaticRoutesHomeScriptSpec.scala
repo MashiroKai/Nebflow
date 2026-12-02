@@ -1,8 +1,7 @@
 package nebflow.gateway.static
 
-import nebflow.gateway.*
-
 import munit.FunSuite
+import nebflow.gateway.*
 
 /**
  * NF_HOME 补注入批（2026-11）——服务端注入半面的结构钉。

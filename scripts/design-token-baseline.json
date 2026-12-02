@@ -650,12 +650,6 @@
       "fsSmall": 0,
       "radiusOff": 0
     },
-    "js/staleTabHint.js": {
-      "color": 7,
-      "transitionAll": 0,
-      "fsSmall": 0,
-      "radiusOff": 0
-    },
     "js/state.js": {
       "color": 9,
       "transitionAll": 0,

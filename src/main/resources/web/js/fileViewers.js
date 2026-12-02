@@ -24,6 +24,7 @@ import textReaderViewer from './viewers/textReader.js';
 import yamlViewer from './viewers/yaml.js';
 import htmlViewer from './viewers/html.js';
 import browserTakeoverViewer from './viewers/browserTakeover.js';
+import browserWatchViewer from './viewers/browserWatch.js';
 import imageViewer from './viewers/image.js';
 import pdfViewer from './viewers/pdf.js';
 import docxViewer from './viewers/docx.js';
@@ -81,7 +82,7 @@ export function disposeViewer(pane) {
 function registerBuiltIns() {
   for (const viewer of [
     codeViewer, jsonViewer, csvViewer,
-    markdownViewer, yamlViewer, htmlViewer, browserTakeoverViewer,
+    markdownViewer, yamlViewer, htmlViewer, browserTakeoverViewer, browserWatchViewer,
     imageViewer, pdfViewer, docxViewer, xlsxViewer, pptxViewer, epubViewer, mobiViewer,
     videoViewer,
   ]) {

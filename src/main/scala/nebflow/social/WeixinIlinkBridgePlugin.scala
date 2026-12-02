@@ -156,12 +156,43 @@ final class WeixinIlinkBridgePlugin(
    * 随其文件腿一并退役——2026-10-20 裁定接管 2026-10-09 14:0x 的同名裁定面
    * （同字节 html 文件消息微信侧实测零到达，长图是作者点名的可看形态）。
    */
-  longshot: FileLongShot.Renderer = FileLongShot.NodeShot()
+  longshot: FileLongShot.Renderer = FileLongShot.NodeShot(),
+  readBinding: os.Path => Either[String, InstanceRoleStore.DeviceBinding] = InstanceRoleStore.defaultReadBinding,
+  /**
+   * (demotion-boundary batch) Bounded drain window for [[stop]]: after the
+   * close flags flip, stop waits at most this long for true-arm legs that
+   * already entered (past the arm re-entry check) to finish, so a leg admitted
+   * before the flip can never still be running when stop — and therefore the
+   * instance-role demotion return — completes. Production default; offline
+   * specs pin a small value for a deterministic timeout arm.
+   */
+  drainBoundMillis: Long = WeixinIlinkBridgePlugin.DrainBoundMillis,
+  /**
+   * A2 wxsupervisor batch (2026-12-01): the sidecar supervisor ops face.
+   * Production = [[WeixinSidecarSupervisor.ProductionOps]] — single-instance
+   * lock + monitor loop + detached spawn, fully contained (never raises,
+   * never kills the shim). The offline spec injects a recorder. Armed AFTER
+   * the ingress token is minted (token-before-shim), disarmed at stop; the
+   * shim itself is NEVER terminated by this seam (rulings ①②⑤⑥).
+   */
+  sidecarSupervisor: WeixinSidecarSupervisor.Ops = WeixinSidecarSupervisor.ProductionOps,
+  /** Spec seam for the ingress derivation source (the engine's OWN listening port). */
+  gatewayPortOverride: Option[Int] = None
 ) extends BridgePlugin:
 
   import WeixinIlinkBridgePlugin.*
 
   private val logger = NebflowLogger.forName("nebflow.social.weixin-ilink-bridge")
+
+  /**
+   * The armed supervisor, if any. Armed in [[start]] strictly after
+   * [[WeixinIngressToken.ensure]] (token-before-shim); disarmed in [[stop]] —
+   * which releases the monitoring and the single-instance lock but NEVER
+   * touches the shim process (ruling ②④: engine exit / channel stop leave the
+   * shim serving, the next armed instance adopts it).
+   */
+  private val sidecarGuardRef =
+    new java.util.concurrent.atomic.AtomicReference[Option[WeixinSidecarSupervisor.Guard]](None)
 
   /**
    * The outbound send leg resolved for THIS root (the injected factory, or
@@ -344,64 +375,161 @@ final class WeixinIlinkBridgePlugin(
    * second call must be a no-op.
    */
   private val starting = new AtomicBoolean(false)
+  private val stopped = new AtomicBoolean(false)
   @volatile private var started = false
+
+  /**
+   * (demotion-boundary batch, #3416 §2.5(b) 窄修) True-arm accounting: the
+   * counter every ACT side (HTTP-ingest injection, agent-event turn act,
+   * outbound send) holds from its re-entry check to its completion. [[stop]]
+   * flips the close flags, then waits (bounded, [[drainBoundMillis]]) for this
+   * counter to reach zero BEFORE it tears the refs down and returns — so any
+   * leg admitted before the flip finishes before stop returns, and the
+   * demotion caller's success return linearizes after the last admitted act.
+   * A leg that reaches its true arm after the flip fails the re-entry check,
+   * rolls the count back, and takes the same closed arm as a post-stop caller.
+   * The pacer runner executes its queued sends through [[reply]]'s gate, so
+   * queued sends mid-execution at stop are covered by the same drain.
+   */
+  private val inFlight = new java.util.concurrent.atomic.AtomicInteger(0)
+
+  /** True-arm entry: count FIRST, then re-read the close state; a failed check rolls the count back. */
+  private def armEnter(closed: => Boolean): Boolean =
+    inFlight.incrementAndGet()
+    if closed then
+      inFlight.decrementAndGet()
+      false
+    else true
+
+  private def armExit(): Unit =
+    inFlight.decrementAndGet()
+    ()
+
+  /**
+   * Post-stop drain postcondition ([[BridgePlugin.drainSettled]]): true when
+   * no admitted leg is still executing. The instance-role demotion caller
+   * reads this after unregister to distinguish "stop settled" from "bounded
+   * drain timed out" and refuses to report success in the latter case.
+   */
+  override def drainSettled: Boolean = inFlight.get() == 0
+
+  private def roleAllows: Boolean =
+    !stopped.get() && InstanceRoleStore.allowsSocialChannels(root, readBinding)
 
   // ───────────────────────────── lifecycle ─────────────────────────────
   def start(ctx: BridgeContext): IO[Unit] =
-    if !starting.compareAndSet(false, true) then IO.unit
-    else
-      val body =
-        for
-          _ <- ctxRef.set(Some(ctx))
-          cfg <- IO.blocking(readChannelConfig(root))
-          _ <- allowedRef.set(pinnedAllowedIlinkUserIds.getOrElse(cfg.allowedIlinkUserIds))
-          _ <- rebuildRoutes(ctx)
-          // weixin-outbound batch: the SHARED TOKEN is minted lazily HERE (the
-          // enabled∧verified start path — design §0.2: a channel-less install
-          // never gains a secret file). Reuse on an existing mint, never
-          // rotate. A mint failure closes only the OUTBOUND leg (the send face
-          // answers shim_token_unconfigured); the inbound seam stays up.
-          _ <- WeixinOutboundAdapter.ensureToken(root).flatMap {
-            case Right(_) => IO.unit // minted or reused — the value is never logged
-            case Left(reason) =>
-              logger.warn(s"weixin-ilink bridge: outbound leg stays closed — could not ensure the shim token: $reason")
-          }
-          _ <- IO { started = true }
-          // weixin-inbound batch (2026-10-07): mint (or keep) the shim's ingress
-          // token at seam-up — the credential plane of the ingest route's track-2
-          // ([[WeixinIngressToken]]; design = batch report §1). Failure is logged
-          // and NOT fatal: the seam itself is passive and the admin track still
-          // serves the route; a missing token only means the shim's POSTs stay
-          // 403 until a later seam-up mints one.
-          _ <- WeixinIngressToken
-            .ensure(root)
-            .handleErrorWith(e =>
-              logger.error(
-                s"weixin-ilink bridge: ingress token mint failed (${e.getClass.getSimpleName}: ${e.getMessage}) — " +
-                  "shim ingress stays 403 until a later seam-up succeeds"
-              )
-            )
-          gate <- allowedRef.get
-          _ <- logger.info(
-            s"weixin-ilink bridge: seam up — routing table rebuilt, sender gate " +
-              (if gate.isEmpty then "unrestricted (allowed_ilink_user_ids is empty)"
-               else s"fail-closed (${gate.size} allowed sender id(s))")
-          )
-        yield ()
-      body.handleErrorWith(e =>
-        logger.error(s"weixin-ilink bridge: start failed: ${e.getClass.getSimpleName}: ${e.getMessage}")
-      ) *> IO(if !started then starting.set(false)) // failed start ⇒ a later sync may retry
+    IO.blocking(InstanceRoleStore.resolve(root, readBinding)).flatMap { roleRes =>
+      if !roleRes.socialChannelsAllowed then
+        logger.warn(
+          s"weixin-ilink bridge: start refused by instance role (${roleRes.statusWire}: ${roleRes.reasonOpt.getOrElse("blocked")})"
+        )
+      else if !starting.compareAndSet(false, true) then IO.unit
+      else
+        stopped.set(false)
+        val body =
+          for
+            _ <- ctxRef.set(Some(ctx))
+            cfg <- IO.blocking(readChannelConfig(root))
+            _ <- allowedRef.set(pinnedAllowedIlinkUserIds.getOrElse(cfg.allowedIlinkUserIds))
+            _ <- rebuildRoutes(ctx)
+            _ <- WeixinOutboundAdapter.ensureToken(root).flatMap {
+              case Right(_) => IO.unit // minted or reused — the value is never logged
+              case Left(reason) =>
+                logger.warn(
+                  s"weixin-ilink bridge: outbound leg stays closed — could not ensure the shim token: $reason"
+                )
+            }
+            _ <- IO {
+              if !stopped.get() && InstanceRoleStore.allowsSocialChannels(root, readBinding) then started = true
+            }
+            _ <-
+              if !started then IO.unit
+              else
+                WeixinIngressToken
+                  .ensure(root)
+                  .handleErrorWith(e =>
+                    logger.error(
+                      s"weixin-ilink bridge: ingress token mint failed (${e.getClass.getSimpleName}: ${e.getMessage}) — " +
+                        "shim ingress stays 403 until a later seam-up succeeds"
+                    )
+                  )
+            // A2 wxsupervisor batch: the sidecar supervisor arms STRICTLY AFTER
+            // the token above is minted (token-before-shim — a spawn must never
+            // point at a not-yet-minted token file). Contained: every failure
+            // inside arm is a log line (ruling ⑤), so the seam-up is unaffected.
+            _ <-
+              if !started then IO.unit
+              else
+                sidecarSupervisor
+                  .arm(root, gatewayPortOverride)
+                  .handleErrorWith(_ => IO.none)
+                  .flatMap {
+                    case Some(g) => IO(sidecarGuardRef.set(Some(g)))
+                    case None    => IO.unit
+                  }
+            gate <- allowedRef.get
+            _ <-
+              if started then
+                logger.info(
+                  s"weixin-ilink bridge: seam up — routing table rebuilt, sender gate " +
+                    (if gate.isEmpty then "unrestricted (allowed_ilink_user_ids is empty)"
+                     else s"fail-closed (${gate.size} allowed sender id(s))")
+                )
+              else IO.unit
+          yield ()
+        body.handleErrorWith(e =>
+          logger.error(s"weixin-ilink bridge: start failed: ${e.getClass.getSimpleName}: ${e.getMessage}")
+        ) *> IO(if !started then starting.set(false)) // failed start ⇒ a later sync may retry
+    }
+
+  /**
+   * (demotion-boundary batch) The bounded wait between the close flags and the
+   * ref teardown. Returns with the counter at zero whenever every admitted leg
+   * finished inside the window; on timeout it leaves the stragglers counted
+   * ([[drainSettled]] answers false), logs loudly, and returns — the demotion
+   * route reports the shutdown as INCOMPLETE, never as success.
+   */
+  private def drainInFlight: IO[Unit] =
+    IO.blocking {
+      val deadline = System.currentTimeMillis() + drainBoundMillis
+      while inFlight.get() != 0 && System.currentTimeMillis() < deadline do
+        Thread.sleep(WeixinIlinkBridgePlugin.DrainPollMillis)
+      inFlight.get()
+    }.flatMap { outstanding =>
+      if outstanding > 0 then
+        logger.warn(
+          s"weixin-ilink bridge: stop drain timed out after $drainBoundMillis ms — $outstanding in-flight social leg(s) still outstanding; shutdown incomplete (drainSettled=false)"
+        )
+      else IO.unit
+    }
 
   /**
    * Idempotent teardown — the single exit path; safe to call twice. A torn
    * turn is never a reply, also across restarts (the feishu rule); neither is
    * a torn ask (askuser-remote P1) nor a stale full-text slot.
+   *
+   * (demotion-boundary batch) Ordering: close flags → bounded drain → ref
+   * teardown. The drain runs BEFORE the refs are cleared so an admitted leg
+   * keeps a valid ctx/routes view while it finishes — a gate-past act is never
+   * torn mid-run by its own teardown; and stop cannot return while one is
+   * still executing (short of the bounded timeout, which is reported, never
+   * reported as success).
    */
   val stop: IO[Unit] =
     IO {
+      stopped.set(true)
       started = false
       starting.set(false)
-    } *> pendingRef.set(Map.empty)
+    } *>
+      // A2 wxsupervisor batch: disarm FIRST (release monitoring + the
+      // single-instance lock) — the shim process is NEVER touched (ruling ②:
+      // it keeps serving across engine restarts and channel toggles).
+      IO(sidecarGuardRef.getAndSet(None)).flatMap {
+        case Some(g) => sidecarSupervisor.disarm(g)
+        case None    => IO.unit
+      } *> drainInFlight
+      *> ctxRef.set(None)
+      *> pendingRef.set(Map.empty)
       *> richRef.set(Map.empty)
       *> askLedgerRef.set(Map.empty)
       *> pullRef.set(Map.empty)
@@ -421,9 +549,21 @@ final class WeixinIlinkBridgePlugin(
    * answer with the verdict instead of failing the request.
    */
   def deliver(in: Inbound): IO[Verdict] =
-    ctxRef.get.flatMap {
-      case Some(ctx) => intake(ctx, in)
-      case None => IO.pure(Verdict.Dropped(ReasonNotStarted))
+    IO.blocking(roleAllows).flatMap {
+      case false => IO.pure(Verdict.Dropped(ReasonNotStarted))
+      case true =>
+        // (demotion-boundary batch) true-arm entry under the in-flight drain:
+        // re-check the close state (flags / seam-up) AFTER counting, so a leg
+        // racing stop either rolls back and drops, or completes under the drain.
+        val act =
+          if !started then IO.pure(Verdict.Dropped(ReasonNotStarted))
+          else
+            ctxRef.get.flatMap {
+              case Some(ctx) => intake(ctx, in)
+              case None => IO.pure(Verdict.Dropped(ReasonNotStarted))
+            }
+        if !armEnter(stopped.get() || !started) then IO.pure(Verdict.Dropped(ReasonNotStarted))
+        else act.guarantee(IO(armExit()))
     }
 
   /**
@@ -433,6 +573,15 @@ final class WeixinIlinkBridgePlugin(
    * any other Stand leg) down with it.
    */
   private[social] def intake(ctx: BridgeContext, in: Inbound): IO[Verdict] =
+    IO.blocking(roleAllows).flatMap {
+      case false => IO.pure(Verdict.Dropped("role-disabled"))
+      case true =>
+        // (demotion-boundary batch) true-arm entry under the in-flight drain.
+        if !armEnter(stopped.get()) then IO.pure(Verdict.Dropped("role-disabled"))
+        else intakeWhenAllowed(ctx, in).guarantee(IO(armExit()))
+    }
+
+  private def intakeWhenAllowed(ctx: BridgeContext, in: Inbound): IO[Verdict] =
     val body =
       for
         allowed <- allowedRef.get
@@ -512,7 +661,7 @@ final class WeixinIlinkBridgePlugin(
             s"(${e.getClass.getSimpleName}: ${e.getMessage}), contained, the seam stays up"
         ) *> IO.pure(Verdict.Dropped(ReasonInjectFailed))
       )
-  end intake
+  end intakeWhenAllowed
 
   // ───────── weixin-inbound-media batch: the media arm (intake 前置臂) ─────────
 
@@ -1124,6 +1273,16 @@ final class WeixinIlinkBridgePlugin(
    * feishu reply treatment); the in-session original is never rewritten.
    */
   def onAgentEvent(sessionId: String, event: Json): IO[Unit] =
+    IO.blocking(roleAllows).flatMap {
+      case false => IO.unit
+      case true =>
+        // (demotion-boundary batch) true-arm entry under the in-flight drain —
+        // the turn act includes the flushTurnEnd media sends executed inline.
+        if !armEnter(stopped.get()) then IO.unit
+        else onAgentEventWhenAllowed(sessionId, event).guarantee(IO(armExit()))
+    }
+
+  private def onAgentEventWhenAllowed(sessionId: String, event: Json): IO[Unit] =
     val c = event.hcursor
     val rememberSource =
       c.downField("isRoot")
@@ -1184,7 +1343,7 @@ final class WeixinIlinkBridgePlugin(
       case "askUserClosed" => onAskClosedFrame(c)
       case _ => IO.unit)
 
-  end onAgentEvent
+  end onAgentEventWhenAllowed
 
   /**
    * 逐段即时推送批：把该会话当前缓冲的文本段作为一条独立消息推出。空段
@@ -1238,6 +1397,17 @@ final class WeixinIlinkBridgePlugin(
     }.flatten
 
   private[social] def reply(sessionId: String, text: String, isSegment: Boolean = false): IO[Unit] =
+    IO.blocking(roleAllows).flatMap {
+      case false => IO.unit
+      case true =>
+        // (demotion-boundary batch) true-arm entry under the in-flight drain —
+        // the pacer runner executes its queued sends through this gate, so the
+        // drain covers queued sends whose execution is mid-flight at stop.
+        if !armEnter(stopped.get()) then IO.unit
+        else replyWhenAllowed(sessionId, text, isSegment).guarantee(IO(armExit()))
+    }
+
+  private def replyWhenAllowed(sessionId: String, text: String, isSegment: Boolean): IO[Unit] =
     routesRef.get.flatMap { routes =>
       routes.collectFirst { case (sender, sid) if sid == sessionId => sender } match
         case None =>
@@ -1948,6 +2118,11 @@ object WeixinIlinkBridgePlugin:
   /** BridgePlugin.name — also the platform key in `SessionMeta.bridges`. */
   val Name = "weixin-ilink"
 
+  /** (demotion-boundary batch) Production bound for the stop drain wait (§ stop). */
+  val DrainBoundMillis: Long = 2000L
+
+  private val DrainPollMillis: Long = 20L
+
   /** The bridge-config field carrying the sender id in a binding. */
   val RouteKey = "ilink_user_id"
 
@@ -2268,9 +2443,12 @@ object WeixinIlinkBridgePlugin:
   def sync(
     manager: BridgeManager,
     root: os.Path,
-    factory: os.Path => BridgePlugin = (r => new WeixinIlinkBridgePlugin(r))
+    factory: os.Path => BridgePlugin = (r => new WeixinIlinkBridgePlugin(r)),
+    readBinding: os.Path => Either[String, InstanceRoleStore.DeviceBinding] = InstanceRoleStore.defaultReadBinding
   ): IO[Unit] =
-    val want = IO.blocking(SocialChannels.isEnabled(root, Name) && SocialChannels.verified(root, Name))
+    val want = IO.blocking(
+      SocialChannels.isEffectivelyEnabled(root, Name, readBinding) && SocialChannels.verified(root, Name)
+    )
     want.flatMap {
       case true =>
         val plugin = factory(root)

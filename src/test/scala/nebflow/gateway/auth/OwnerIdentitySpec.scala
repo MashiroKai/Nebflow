@@ -1,14 +1,10 @@
 package nebflow.gateway.auth
 
-import nebflow.gateway.*
-
-import nebflow.neblink.identity.*
-
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
 import nebflow.bridge.OwnerAnchor
-import nebflow.neblink.identity.DeviceCredential
-import nebflow.neblink.identity.LogtoRefresh
+import nebflow.gateway.*
+import nebflow.neblink.identity.{DeviceCredential, LogtoRefresh, *}
 import nebflow.shared.PathUtil
 
 import java.nio.charset.StandardCharsets

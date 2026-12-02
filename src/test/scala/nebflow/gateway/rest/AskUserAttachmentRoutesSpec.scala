@@ -1,24 +1,22 @@
 package nebflow.gateway.rest
 
-import nebflow.gateway.*
-import nebflow.actor.{ActorSystem, InteractionHubCommand, InteractionKind, InteractionReply, InteractionRequest}
-import nebflow.agent.{InteractionHub, SharedResources}
-import nebflow.llm.ModelCandidate
-import nebflow.shared.{NebflowServiceConfig, ServiceLlmConfig}
-import cats.effect.Ref
+import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref}
 import io.circe.Json
 import io.circe.syntax.*
+import munit.CatsEffectSuite
+import nebflow.actor.{ActorSystem, InteractionHubCommand, InteractionKind, InteractionReply, InteractionRequest}
+import nebflow.agent.{InteractionHub, SharedResources}
+import nebflow.core.tools.AskUserQuestionTool
+import nebflow.gateway.*
+import nebflow.llm.ModelCandidate
+import nebflow.shared.{AttachContract, NebflowServiceConfig, PathUtil, ServiceLlmConfig}
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.multipart.{Multipart, Part}
 
-import cats.effect.IO
-import cats.effect.unsafe.implicits.global
-import munit.CatsEffectSuite
-import nebflow.core.tools.AskUserQuestionTool
-import nebflow.shared.{AttachContract, PathUtil}
-
 import java.nio.file.Files
+
 import scala.concurrent.duration.*
 
 /**

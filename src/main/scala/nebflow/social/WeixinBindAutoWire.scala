@@ -3,6 +3,7 @@ package nebflow.social
 import cats.effect.IO
 import cats.syntax.all.*
 import nebflow.bridge.BridgeManager
+import nebflow.net.{HttpFaces, HttpProxyFace}
 import nebflow.shared.{NebflowLogger, SessionMeta}
 
 import scala.concurrent.duration.*
@@ -506,17 +507,24 @@ object WeixinBindAutoWire:
   ): IO[Unit] =
     bridgeManager.fold(IO.unit)(m => WeixinIlinkBridgePlugin.sync(m, root)) *>
       defaultSessionLeg(root, listSessions) *>
-      provisionLeg(root, gatewayPort, runner, pwd, portProbe, healthProbe, sleeper).flatMap {
-        case Right(()) =>
-          IO.blocking(SocialChannels.setBindError(root, WeixinIlinkBridgePlugin.Name, None)).flatMap {
-            case Right(_) => IO.unit
-            case Left(err) =>
-              logger.warn(
-                s"weixin bind-through: bound, but the stale bindError could not be cleared (${renderFailure(err)})"
-              )
+      IO.blocking(InstanceRoleStore.resolve(root)).flatMap { roleRes =>
+        if !roleRes.socialChannelsAllowed then
+          logger.info(
+            s"weixin bind-through: sidecar provision skipped because instance role blocks social channels (${roleRes.statusWire})"
+          )
+        else
+          provisionLeg(root, gatewayPort, runner, pwd, portProbe, healthProbe, sleeper).flatMap {
+            case Right(()) =>
+              IO.blocking(SocialChannels.setBindError(root, WeixinIlinkBridgePlugin.Name, None)).flatMap {
+                case Right(_) => IO.unit
+                case Left(err) =>
+                  logger.warn(
+                    s"weixin bind-through: bound, but the stale bindError could not be cleared (${renderFailure(err)})"
+                  )
+              }
+            case Left(steps) =>
+              rollbackBinding(root, bridgeManager, steps) *> IO.raiseError(ProvisionFailedException(steps))
           }
-        case Left(steps) =>
-          rollbackBinding(root, bridgeManager, steps) *> IO.raiseError(ProvisionFailedException(steps))
       }
 
   // ───────────────────────── internals ─────────────────────────
@@ -569,7 +577,10 @@ object WeixinBindAutoWire:
    */
   val liveHealthProbe: HealthProbe = port =>
     IO.blocking {
-      val client = java.net.http.HttpClient.newHttpClient()
+      // 统一出站网络层（阶段 3 第二批，2026-12-02）：`HttpClient.newHttpClient()` 构造点
+      // 进层——`HttpFaces.bareClient(JdkDefault)` 逐字承接（JdkDefault 形不调 `.proxy()`；
+      // 无 connectTimeout＝请求级 2s 死线留腿）。每探测一只、从不共享，同改前。
+      val client = HttpFaces.bareClient(HttpProxyFace.JdkDefault)
       val req = java.net.http.HttpRequest
         .newBuilder(java.net.URI.create(s"http://127.0.0.1:$port/healthz"))
         .timeout(java.time.Duration.ofSeconds(2))

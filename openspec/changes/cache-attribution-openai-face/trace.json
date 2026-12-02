@@ -1,0 +1,211 @@
+{
+  "version": 1,
+  "change": "cache-attribution-openai-face",
+  "mappings": [
+    {
+      "requirement": "CA-REQ-001",
+      "scenario": "CA-SCN-001",
+      "implementation": [
+        "src/main/scala/nebflow/llm/CacheAttribution.scala",
+        "openspec/changes/cache-attribution-openai-face/design.md"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
+          "name": "C-OBS-7 openai face: string content change is observed at the changed message index"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
+          "name": "C-OBS-7 openai face: tool_calls arguments change is observed at the call's message index"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
+          "name": "C-OBS-7 openai face: tool-role pairing identity change is observed"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
+          "name": "C-OBS-7 openai face: role identity is observed even when the texts are identical"
+        }
+      ]
+    },
+    {
+      "requirement": "CA-REQ-001",
+      "scenario": "CA-SCN-002",
+      "implementation": ["src/main/scala/nebflow/llm/CacheAttribution.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
+          "name": "C-OBS-7 NEGATIVE CONTROL: an unchanged openai history stays unknown (not history-changed)"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
+          "name": "C-OBS-7 NEGATIVE CONTROL: pure append with an identical prefix stays unknown"
+        }
+      ]
+    },
+    {
+      "requirement": "CA-REQ-001",
+      "scenario": "CA-SCN-003",
+      "implementation": ["src/main/scala/nebflow/llm/CacheAttribution.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
+          "name": "C-OBS-10 JSON key order inside tool arguments does not fabricate a history change"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
+          "name": "C-OBS-10 NEGATIVE CONTROL: a real value change in the same argument shape is still visible"
+        }
+      ]
+    },
+    {
+      "requirement": "CA-REQ-002",
+      "scenario": "CA-SCN-004",
+      "implementation": ["src/main/scala/nebflow/llm/CacheAttribution.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
+          "name": "C-OBS-8 openai face: non-empty history without cache_control is never a marker defect"
+        }
+      ]
+    },
+    {
+      "requirement": "CA-REQ-002",
+      "scenario": "CA-SCN-005",
+      "implementation": ["src/main/scala/nebflow/llm/CacheAttribution.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
+          "name": "C-OBS-8 NEGATIVE CONTROL: the same shape on the anthropic face still reports the missing marker"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/CacheAttributionSpec.scala",
+          "name": "⑧ non-empty persistent history without a marker → persistent-breakpoint-missing"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/CacheAttributionSpec.scala",
+          "name": "⑧ persistent marker before the tail → persistent-breakpoint-misplaced"
+        }
+      ]
+    },
+    {
+      "requirement": "CA-REQ-002",
+      "scenario": "CA-SCN-006",
+      "implementation": ["src/main/scala/nebflow/llm/CacheAttribution.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
+          "name": "C-OBS-9 StablePrefix / None_ legs never report a missing tail marker"
+        }
+      ]
+    },
+    {
+      "requirement": "CA-REQ-003",
+      "scenario": "CA-SCN-007",
+      "implementation": ["src/main/scala/nebflow/llm/CacheAttribution.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
+          "name": "C-OBS-11 missing usage is labelled missing and never counted as a zero hit"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/CacheAttributionSpec.scala",
+          "name": "⑦ missing usage: UsageMissing recorded, never enters the denominator"
+        }
+      ]
+    },
+    {
+      "requirement": "CA-REQ-003",
+      "scenario": "CA-SCN-008",
+      "implementation": ["src/main/scala/nebflow/llm/CacheAttribution.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
+          "name": "C-OBS-11 an unreported cache-read reading is not a zero hit"
+        }
+      ]
+    },
+    {
+      "requirement": "CA-REQ-003",
+      "scenario": "CA-SCN-009",
+      "implementation": ["src/main/scala/nebflow/llm/CacheAttribution.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
+          "name": "C-OBS-11 NEGATIVE CONTROL: an observed zero hit is a real miss, not a missing report"
+        }
+      ]
+    },
+    {
+      "requirement": "CA-REQ-004",
+      "scenario": "CA-SCN-010",
+      "implementation": [
+        "src/main/scala/nebflow/llm/providers/OpenAiAdapter.scala",
+        "src/main/scala/nebflow/llm/registry.scala",
+        "src/main/scala/nebflow/shared/config.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/providers/OpenAiPromptCacheKeySpec.scala",
+          "name": "C-OBS-12 capability is off by default: no prompt_cache_key on the wire"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/providers/OpenAiPromptCacheKeySpec.scala",
+          "name": "C-OBS-12 streaming leg is byte-identical when the capability is off"
+        }
+      ]
+    },
+    {
+      "requirement": "CA-REQ-004",
+      "scenario": "CA-SCN-011",
+      "implementation": [
+        "src/main/scala/nebflow/llm/providers/OpenAiAdapter.scala",
+        "src/main/scala/nebflow/llm/registry.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/providers/OpenAiPromptCacheKeySpec.scala",
+          "name": "C-OBS-13 explicit opt-in attaches prompt_cache_key = session identity"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/providers/OpenAiPromptCacheKeySpec.scala",
+          "name": "C-OBS-13 auxiliary faces without a session never carry the key"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/providers/OpenAiPromptCacheKeySpec.scala",
+          "name": "C-OBS-13 streaming leg attaches the key when opted in"
+        }
+      ]
+    },
+    {
+      "requirement": "CA-REQ-004",
+      "scenario": "CA-SCN-012",
+      "implementation": ["src/main/scala/nebflow/shared/config.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/providers/OpenAiPromptCacheKeySpec.scala",
+          "name": "C-OBS-12 config layer defaults to off and decodes without the key"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/providers/OpenAiPromptCacheKeySpec.scala",
+          "name": "C-OBS-12 config layer accepts an explicit per-provider opt-in"
+        }
+      ]
+    },
+    {
+      "requirement": "CA-REQ-005",
+      "scenario": "CA-SCN-013",
+      "implementation": ["src/main/scala/nebflow/llm/CacheAttribution.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/CacheAttributionOpenAiFaceSpec.scala",
+          "name": "C-OBS-11 attribution logs carry no message body and no key material"
+        },
+        {
+          "path": "src/test/scala/nebflow/llm/CacheAttributionSpec.scala",
+          "name": "⑧ miss ring is bounded (512) and no message body ever lands in records"
+        }
+      ]
+    }
+  ]
+}

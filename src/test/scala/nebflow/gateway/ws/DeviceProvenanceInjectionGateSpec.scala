@@ -1,8 +1,7 @@
 package nebflow.gateway.ws
 
-import nebflow.gateway.*
-
 import munit.FunSuite
+import nebflow.gateway.*
 
 import scala.io.Source
 
@@ -66,6 +65,32 @@ class DeviceProvenanceInjectionGateSpec extends FunSuite:
   private val BareUiRow =
     "List(UiMessage.User(content, attachments, timestamp = System.currentTimeMillis()"
 
+  /**
+   * immediateInput 腿 device 穿线锚的**形状锚**（重排不敏感）：钉「`fromUser = true`
+   * 紧随 `device` 实参」这一相邻序契约，实参之间的空白/换行/缩进不参与判定
+   * （fully-qualified 构造 ⇒ 零 import 变更，OrganizeImports 状态不动）。
+   *
+   * 形状沿革（②b 字面量史，成因记在此处防复发）：
+   *   - device-provenance 批（2026-10-23）原形状：`handleUserText(..., fromUser = true,
+   *     device, ...)` 紧凑单行，锚 = 字面量 `fromUser = true, device`；
+   *   - C3 scalafmt 机械重排（d996d7feb，2026-11-30，226 文件全树格式化）把同一调用
+   *     改为逐参一行形——实参序列与顺序逐字不变，但字面量锚被断成两行 ⇒ 源契约门
+   *     必红（Gate F `7bed694f1` 实测 1 败，本 spec :98；#3496 源级归因：零功能
+   *     回归——②b 第二断言（dispatchCode 注入缝）与 A1d 同断言均绿，分发缝完好，
+   *     失败孤立于字面锚）。
+   *
+   * 为什么钉相邻序而不钉整行：本门守的语义是「immediateInput 帧的 device 读数被
+   * 穿进 handleUserText」——`fromUser = true` 与 `device` 的相邻序正是该语义的
+   * 最小充分形状；调用的其余实参（sessionId/content/immCmid…）与本语义无关，钉
+   * 整行只会在无关批增删参时误伤本门（①a 同判例）。正则 `\s*` 只吞空白，吞不掉
+   * 语义：删掉 `device` 实参、把它挪到 `fromUser = true` 之前、或改成
+   * `fromUser = false`，都不再匹配 ⇒ 门仍红（合成防御验证见批证据）。
+   * 先例：①a `BareUiRow`「只钉契约实参不钉整行」、同包 `UserTextGateSpec`
+   * 「钉语义而非参数个数/字面」。
+   */
+  private val ImmDeviceStamp =
+    new scala.util.matching.Regex("""fromUser\s*=\s*true,\s*device\b""")
+
   test("①a dispatchUserText: the UiMessage display row stays BARE content (marker can never leak to the chat stream)") {
     // 判据收在 dispatchUserText **体内**（不是全文件任意一处同名行）：裸正文行的
     // 语义是「这条唯一的普通消息入队路径落盘时写的是裸 content」。
@@ -94,8 +119,8 @@ class DeviceProvenanceInjectionGateSpec extends FunSuite:
   test("②b the immediateInput leg resolves the frame's device stamp and threads it into handleUserText") {
     assert(
       chatHandlersCode.contains("deviceProvenance(immJson).flatMap") &&
-        chatHandlersCode.contains("fromUser = true, device"),
-      "immediateInput 腿必须先解析 device 读数再下发 handleUserText"
+        ImmDeviceStamp.findFirstIn(chatHandlersCode).isDefined,
+      "immediateInput 腿必须先解析 device 读数再下发 handleUserText（fromUser = true 紧随 device 实参，实参间空白/换行不参与判定）"
     )
     assert(
       dispatchCode.contains("deviceProvenanceImpl: io.circe.Json => IO[Option[nebflow.bridge.ResolvedDevice]]"),

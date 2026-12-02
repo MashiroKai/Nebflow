@@ -2,8 +2,10 @@ package nebflow.core.plugin
 
 import cats.effect.IO
 import io.circe.Json
+import nebflow.net.HttpFaces
 import nebflow.shared.Branding
 
+import scala.concurrent.duration.*
 import scala.util.control.NonFatal
 
 /**
@@ -221,9 +223,9 @@ object PluginSourceCheck:
   def fetchText(url: String): IO[Either[String, String]] =
     IO.blocking {
       try
-        val conn = java.net.URI.create(url).toURL.openConnection()
-        conn.setConnectTimeout(5000)
-        conn.setReadTimeout(5000)
+        val conn = HttpFaces.urlConnection(
+          HttpFaces.UrlConnRequest(java.net.URI.create(url).toURL, Some(5.seconds), Some(5.seconds))
+        )
         val code = conn match
           case hc: java.net.HttpURLConnection => hc.getResponseCode
           case _ => 200

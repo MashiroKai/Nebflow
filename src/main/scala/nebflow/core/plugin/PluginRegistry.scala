@@ -112,12 +112,15 @@ object PluginRegistry:
    */
   /**
    * 按插件分域的引擎工具表（单点）：插件名 → 允许它声明的引擎工具集。授权按**挂载的那个插件**
-   * 逐个落地——挂载 browser-use 只得浏览器九动词，挂载 computer-use 只得桌面六动词，互不串授。
+   * 逐个落地——挂载 browser-use 只得浏览器九动词，挂载 computer-use 只得桌面动词
+   * （观测六动词＋写类五动词，cu-write-gate 批 2026-12-02；写类执行前另有写类门：
+   * 确认卡/审计/熔断/全局开关默认关，见 DesktopWriteGate），互不串授。
    * （分域修复回灌自 feat/desktop-observe-p0 8f3521b6a，修 engineGrantFor 整表串授。）
    */
   val EngineToolsByPlugin: Map[String, Set[String]] = Map(
     "browser-use" -> nebflow.core.tools.BrowserVerbNames.All.toSet,
-    "computer-use" -> nebflow.core.tools.DesktopVerbNames.All.toSet
+    "computer-use" ->
+      (nebflow.core.tools.DesktopVerbNames.All ++ nebflow.core.tools.DesktopWriteVerbNames.All).toSet
   )
 
   /** 全部引擎工具名（并集；仅作参考，授权一律经 [[engineGrantFor]] 按插件）。 */
@@ -589,6 +592,12 @@ object PluginRegistry:
    * 也不进 rejected）；**重复身份全拒**（两个目录同 manifest 名 ⇒ 双双拒载点名全部
    * 冲突目录，他包不受牵连）。排除先于装载 ⇒ 备份里的同名拷贝不形成第二候选。
    *
+   * standref 指针面（切换封口批 2026-11-30）：`<stem>.standref` 指针文件指向
+   * plugins-versions 下完整版本树——同名真目录影没（不构成第二候选）；悬空/坏
+   * 指针/stem 错配 = 显式拒载列名（绝不静默跳过）；缓存签名含可解析目标树（版本
+   * 树在 plugins/ 之外 ⇒ 签名追加段，翻转/变动即重扫）。协议标记见
+   * [[ensureProtocolMarker]]（引擎写、CLI 只读——缺标记 = CLI 走 legacy 两步 rename）。
+   *
    * provenance 回填挂载点（P1 源引用批，§2.4）：**首次扫描产出**后跑一次存量回填
    * （[[runProvenanceBackfill]]，一次性闸；幂等——已记账零改写、绝不改包目录字节）。
    * 挂在这里而不是 boot 主流程：扫描是所有读面（catalog / 面板 / resolve / 健康摘要）的
@@ -599,21 +608,50 @@ object PluginRegistry:
    */
   private def snapshot(): IO[Snapshot] =
     IO.blocking {
+      ensureProtocolMarker() // 能力自述尽力而为（失败仅告警，绝不阻塞扫描）
       if !os.isDir(pluginsDir) then Snapshot(Nil, Nil)
       else
         val removed = PluginRemovePolicy.removedNames()
-        val subDirs = os
-          .list(pluginsDir)
-          .filter(os.isDir)
-          .toList
+        val entries = os.list(pluginsDir).toList
+        val (dirEntries, otherEntries) = entries.partition(p => os.isDir(p))
+        // standref 指针候选：`<stem>.standref` 常规文件；同名真目录整体影没（迁移
+        // 残骸不构成第二候选、不触发重名全拒——排除先于装载，与备份排除同款）。
+        val sidecars = otherEntries
+          .filter(p => os.isFile(p) && p.last.endsWith(StandrefSuffix))
+          .sortBy(_.last)
+        val sidecarStems = sidecars.map(p => p.last.stripSuffix(StandrefSuffix)).toSet
+        val subDirs = dirEntries
           .sortBy(_.last)
           .filterNot(d => removed(d.last))
           .filterNot(d => scanExcluded(d.last)) // 备份/点目录整体隐身（先于装载与重名检测）
-        val full = treeSig(pluginsDir)
+          .filterNot(d => sidecarStems.contains(d.last)) // 指针在场 = 真目录影没
+        // 缓存签名：plugins 树 + 每个**可解析**指针目标的完整树（版本树在 plugins/
+        // 之外 ⇒ 追加段；悬空目标贡献空段——目标出现/消失签名必变 ⇒ 重扫；指针
+        // 文件自身在 plugins 树内 ⇒ 翻转即重扫）。
+        val sidecarResolved = sidecars.map(sc => sc -> resolveSidecarTarget(sc))
+        val full = treeSig(pluginsDir) ++
+          sidecarResolved.flatMap { case (_, r) => r.fold(_ => Nil, t => treeSig(t)) }
         cache.get match
           case Some(c) if c.sig == full && c.removed == removed => c.snapshot
           case _ =>
-            val loaded = subDirs.map(d => loadPlugin(d))
+            val dirLoaded = subDirs.map(d => loadPlugin(d))
+            val sidecarLoaded = sidecarResolved.flatMap { case (sc, resolved) =>
+              val stem = sc.last.stripSuffix(StandrefSuffix)
+              if removed(stem) then Nil // 卸载出册（墓碑按指针名过滤 = 整体消失）
+              else
+                List(resolved match
+                  case Left(err) => Left(stem -> err)
+                  case Right(target) =>
+                    loadPlugin(target) match
+                      case Right(defn) if defn.name != stem =>
+                        Left(
+                          stem -> (s"standref pointer stem '$stem' does not match target manifest " +
+                            s"name '${defn.name}' — pointer name must equal the target identity")
+                        )
+                      case Right(defn) => Right(defn)
+                      case Left((_, reason)) => Left(stem -> s"standref target rejected: $reason"))
+            }
+            val loaded = dirLoaded ++ sidecarLoaded
             // 重复身份全拒（§9 A 行）：两个目录同 manifest 名 ⇒ 双双拒载点名全部冲突目录
             // （ambiguous identity——重名解析不可猜），他包不受牵连。目录名 ≠ manifest 名
             // 仅告警的旧口径（2026-11-16 安全债务：原样备份放进 plugins/ 会形成第二个
@@ -643,6 +681,85 @@ object PluginRegistry:
    */
   private def scanExcluded(dirName: String): Boolean =
     dirName.startsWith(".") || dirName == "plugins-backups"
+
+  // ── standref 指针面（生产切换读写封口批 2026-11-30，#3475 续席）────────────
+  //
+  // 背景：Windows 上 CLI 换装是两步 rename 独占窗（dest → stage，staged → dest），
+  // dest 短暂缺席 ~10–20ms；缺席窗内新会话 spawn 走 resolve → PLUGIN_NOT_FOUND
+  // 显式拒绝（#3463 隔离真实引擎实证，零静默但不零失败）。本面给写侧一条**从不
+  // 触碰在位树**的受支持换装路径：
+  //
+  //   plugins/<stem>.standref            常规文件指针（JSON：v/target/version/at）
+  //   plugins-versions/<stem>/<ver>/<stem>/  完整不可变版本树（plugins/ 之外）
+  //
+  // 换装 = 写新版本树 → 原子替换指针文件（同卷 os.replace/MoveFileEx 语义）。
+  // 在位树从不 rename ⇒ 缺席窗结构性不存在；换装不再被目录占用拒绝；写者中途
+  // 崩溃后指针要么指旧要么指新（两者都完整），回滚 = 再翻一次指针。扫描侧识别
+  // 指针（本文件）；不识 .standref 的旧引擎整体无感（指针文件非目录、版本树在
+  // plugins/ 之外）⇒ CLI 经协议标记（[[ensureProtocolMarker]]——引擎写、CLI 只读）
+  // 协商：标记在场 = 指针模式，缺/坏 = legacy 两步 rename。新旧引擎各自完整，
+  // 无半支持态。
+
+  /** 指针文件后缀：`plugins/<stem>.standref`；stem 必须与目标 manifest name 逐字相等（错配 = 显式拒载）。 */
+  val StandrefSuffix: String = ".standref"
+
+  /** 版本树根（数据根下、plugins/ 之外——旧引擎与旧扫描整体无感）。 */
+  val StandrefVersionsDir: String = "plugins-versions"
+
+  /** 引擎能力自述标记（数据根下）：扫描时补写一次（尽力而为，失败仅告警）。CLI **只读**。 */
+  private def protocolMarkerPath: os.Path = PathUtil.dataRoot / ".stand-plugins-protocol.json"
+
+  private val ProtocolMarkerContent: String = """{"protocol":"stand-plugins/1","standref":true}"""
+
+  private def ensureProtocolMarker(): Unit =
+    try if !os.isFile(protocolMarkerPath) then os.write(protocolMarkerPath, ProtocolMarkerContent, createFolders = true)
+    catch
+      case e: Exception =>
+        logger.warnSync(
+          s"stand-plugins protocol marker write failed (${e.getClass.getSimpleName}: ${e.getMessage}) " +
+            "- CLI installers stay on the legacy swap path; registry scanning is unaffected"
+        )
+
+  /**
+   * standref 指针解析（单点，扫描装载与缓存签名共用）。Left = 显式拒因（指针坏 /
+   * 越界 / 悬空——**绝不静默跳过**，拒载列名上浮面板与 CLI）。
+   */
+  private def resolveSidecarTarget(sidecar: os.Path): Either[String, os.Path] =
+    def fail(msg: String): Either[String, os.Path] = Left(msg)
+    def parse(raw: String): Either[String, os.Path] =
+      io.circe.parser.parse(raw) match
+        case Left(err) => fail(s"standref pointer unreadable (invalid JSON: ${err.message})")
+        case Right(json) =>
+          json.asObject.flatMap(_.apply("target")).flatMap(_.asString) match
+            case None => fail("standref pointer missing string field 'target'")
+            case Some(rel) =>
+              try
+                val target = PathUtil.dataRoot / os.SubPath(rel)
+                if !target.startsWith(PathUtil.dataRoot) then fail(s"standref pointer target escapes data root: $rel")
+                else if !os.isDir(target) then
+                  fail(s"standref pointer dangling: target $rel missing (explicit rejection, never a silent skip)")
+                else Right(target)
+              catch
+                case _: Exception =>
+                  fail(s"standref pointer target is not a safe relative path: $rel")
+
+    // 读侧有界重试：翻转 = 内核级原子替换，但并发 open 撞上替换的微秒级内核窗会
+    // 得到瞬时 PermissionError/FileNotFound（NTFS 实测）。重试只覆盖 **IO 层瞬时
+    // 失败**——读成功后的内容解析零重试（坏内容 = 确定性拒载，绝不静默；os.replace
+    // 原子性 ⇒ 读者只见完整旧/新内容，撕裂读不可能）。有界（4×15ms）耗尽 = 显式
+    // 拒因上浮（绝不静默跳过，也绝不把瞬态误判缓存成拒载真相）。
+    def attempt(n: Int): Either[String, os.Path] =
+      try parse(os.read(sidecar))
+      catch
+        case e: Exception if n < 3 =>
+          Thread.sleep(15)
+          attempt(n + 1)
+        case e: Exception =>
+          fail(
+            s"standref pointer unreadable (${e.getClass.getSimpleName}: ${e.getMessage}) " +
+              s"after ${n + 1} attempts under concurrent flip"
+          )
+    attempt(0)
 
   // ── provenance 存量回填（P1 源引用批；首查一次，幂等）──────────────────
   // 判据与写面全部在 [[PluginSourceLedger]]（单点）；此处只负责「何时跑」与「失败不阻塞」。

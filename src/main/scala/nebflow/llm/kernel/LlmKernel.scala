@@ -272,7 +272,15 @@ object LlmKernel:
 
   /** 解析候选（K7）后整链遍历（K5）——辅腿的常规入口。 */
   def run(registry: ProviderRegistry, call: KernelCall): IO[Option[KernelReply]] =
-    candidates(registry, call.source).flatMap(cs => chainCall(registry, cs, call))
+    // worker-executor-only 批（作者令 2026-11-29 20:38：从机禁 LLM）：辅腿常规
+    // 入口与流式入口同门——拒绝先于候选解析（不触供应商、不触健康表）。
+    nebflow.core.ExecutorRoleGate
+      .check(s"llm.kernel.run:${call.sessionId.orElse(Some(call.site)).getOrElse(call.site)}")
+      .flatMap(_ => candidates(registry, call.source).flatMap(cs => chainCall(registry, cs, call)))
+
+  /** (worker-executor-only 批) `run` 的门前置形态：供 boot 保温/探针等站点复用同一判据。 */
+  def gateGuard(call: KernelCall): IO[Unit] =
+    nebflow.core.ExecutorRoleGate.check(s"llm.kernel:${call.sessionId.orElse(Some(call.site)).getOrElse(call.site)}")
 
   // ── K6 计量单点 ──────────────────────────────────────────────────────────
 
@@ -301,6 +309,9 @@ object LlmKernel:
     val accounts = IO {
       CacheStats.record(providerId, model, usage)
       CacheAttribution.observeUsage(sessionId, providerId, model, usage, kind = kind)
+      // cache-keepwarm 批（2026-11-28）：保活登记的**唯一**生产点。纯内存登记、
+      // 零网络（只有 active 模式的调度 tick 才会发请求）；未安装运行时 ⇒ 零动作。
+      KeepWarmRuntime.observeBusinessCall(call, outcome)
     }.void
     val storeRow = usage match
       case None => IO.unit
@@ -331,21 +342,27 @@ object LlmKernel:
    * 归因仍经 [[meter]] 的同一通道（`MeterKind.Probe`）。
    */
   def stream(registry: ProviderRegistry, call: KernelCall): IO[fs2.Stream[IO, StreamChunk]] =
-    candidates(registry, call.source).flatMap {
-      case Nil =>
-        IO.raiseError(new RuntimeException(s"${call.purpose}: no candidate available for a streaming call"))
-      case cand :: _ =>
-        adapterFor(registry, call, cand.providerId).map { adapter =>
-          CacheAttribution.accountStream(
-            adapter.sendMessageStream(assemble(call, cand)),
-            call.sessionId.orElse(Some(call.purpose)).getOrElse(call.purpose),
-            cand.providerId,
-            cand.model,
-            None,
-            if call.meterKind == MeterKind.Probe then "warmup" else "business"
-          )
+    // worker-executor-only 批（作者令 2026-11-29 20:38：从机禁 LLM）：健康探针
+    // 等直连内核的流式腿同一门——拒绝先于候选解析，从机上无探针流量出网。
+    nebflow.core.ExecutorRoleGate
+      .check(s"llm.kernel.stream:${call.sessionId.orElse(Some(call.site)).getOrElse(call.site)}")
+      .flatMap { _ =>
+        candidates(registry, call.source).flatMap {
+          case Nil =>
+            IO.raiseError(new RuntimeException(s"${call.purpose}: no candidate available for a streaming call"))
+          case cand :: _ =>
+            adapterFor(registry, call, cand.providerId).map { adapter =>
+              CacheAttribution.accountStream(
+                adapter.sendMessageStream(assemble(call, cand)),
+                call.sessionId.orElse(Some(call.purpose)).getOrElse(call.purpose),
+                cand.providerId,
+                cand.model,
+                None,
+                if call.meterKind == MeterKind.Probe then "warmup" else "business"
+              )
+            }
         }
-    }
+      }
 
   // ── 超时/传输类异常判定（缺陷① 重试闸，2026-11-02；自 `LlmAllocator` 迁入单点）──
 

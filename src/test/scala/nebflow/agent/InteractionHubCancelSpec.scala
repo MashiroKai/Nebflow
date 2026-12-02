@@ -5,8 +5,6 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-
-import scala.concurrent.duration.*
 import nebflow.actor.{
   ActorSystem,
   AskCancelOutcome,
@@ -18,6 +16,8 @@ import nebflow.actor.{
   InteractionRequest
 }
 import nebflow.shared.AskUserCancelled
+
+import scala.concurrent.duration.*
 
 /**
  * askucancel 批（2026-10-08）—— hub `CancelRequest` 的核心语义（C1 引擎证据，

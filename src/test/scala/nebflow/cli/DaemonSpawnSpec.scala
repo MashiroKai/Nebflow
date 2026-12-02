@@ -174,6 +174,25 @@ class DaemonSpawnSpec extends FunSuite:
     assert(!windows.contains("--no-browser"))
   }
 
+  test("buildChildArgs: extraJvmArgs 落在继承面之后、-cp 之前（堆上限进发行面的拼装位）") {
+    val args = DaemonSpawn.buildChildArgs(
+      javaHome = "/jre",
+      home = "/h",
+      port = 8108,
+      noBrowser = true,
+      inheritedJvmArgs = List("-Duser.home=/h"),
+      classPath = "cp.jar",
+      posix = false,
+      extraJvmArgs = List("-Xmx2048m", "-XX:+ExitOnOutOfMemoryError")
+    )
+    val idxInherited = args.indexOf("-Duser.home=/h")
+    val idxExtra = args.indexOf("-Xmx2048m")
+    val idxCp = args.indexOf("-cp")
+    assert(idxCp > 0)
+    assert(idxInherited >= 0 && idxExtra > idxInherited && idxExtra < idxCp)
+    assertEquals(args.indexOf("-XX:+ExitOnOutOfMemoryError"), idxExtra + 1)
+  }
+
   // ── confirmation line + rotation threshold ─────────────────────────────
 
   test("readyLine: exactly one line, ≤ 200 bytes, carries the pid marker") {
@@ -207,7 +226,14 @@ class DaemonSpawnSpec extends FunSuite:
 
   test("awaitReadyCore: dead child prevents probe even when probe would succeed") {
     var probed = false
-    val result = DaemonSpawn.awaitReadyCore(() => { probed = true; true }, () => false, deadlineMs = 0, pollMs = 0)
+    val result = DaemonSpawn.awaitReadyCore(
+      () =>
+        probed = true; true
+      ,
+      () => false,
+      deadlineMs = 0,
+      pollMs = 0
+    )
     assertEquals(result, Left(DaemonSpawn.ChildDied: DaemonSpawn.ReadyFailure))
     assert(!probed)
   }
@@ -219,8 +245,12 @@ class DaemonSpawnSpec extends FunSuite:
   test("awaitReadyCore stops immediately after a ready probe") {
     val calls = scala.collection.mutable.ListBuffer.empty[String]
     val result = DaemonSpawn.awaitReadyCore(
-      () => { calls += "probe"; true },
-      () => { calls += "alive"; true },
+      () =>
+        calls += "probe"; true
+      ,
+      () =>
+        calls += "alive"; true
+      ,
       deadlineMs = 0,
       pollMs = 0
     )

@@ -215,7 +215,7 @@ object Defaults:
    */
   val MsgQuoteRule: String =
     """── Quote with message cards (引牌不引文) ──
-      |When your reply answers the author's (user's) message(s), cite each quoted message with its card plus a short name — do NOT restate the original text in full. Form: `{{msg:<sid8>-<seq>|<short-name>}}` (a `|` + short name right after the card face). The short name is the replyer's compact functional label for that message (2-12 chars ideal; no `{` `}` `|` or newlines), e.g. 输入统一令 / 迁移三裁定. One card per answered message: a reply that corresponds to several messages cites each one separately. Say the POINT in your own words next to the card; the full text already lives behind the card (click the chip in the chat to see it).
+      |When your reply answers the author's (user's) message(s) and an exact `<sid8>-<seq>` card ID was provided in a `<system-reminder>` for that message, cite each quoted message with its card plus a short name — do NOT restate the original text in full. Form: `{{msg:<sid8>-<seq>|<short-name>}}` (a `|` + short name right after the card face). The short name is the replyer's compact functional label for that message (2-12 chars ideal; no `{` `}` `|` or newlines), e.g. 输入统一令 / 迁移三裁定. One card per answered message: a reply that corresponds to several messages cites each one separately. Say the POINT in your own words next to the card; the full text already lives behind the card (click the chip in the chat to see it). Only emit a `{{msg:...}}` card when the exact `<sid8>-<seq>` ID was explicitly given in a `<system-reminder>` — NEVER invent or placeholder-fill an ID (e.g. `未知`, `unknown`, `none`, `N/A`); if no card ID was provided, refer to the point in plain text without any `{{msg:...}}` tag.
       |Delivery rule (agent-facing legs: Mail body, Delegate brief, node messages, subagent/step prompts): a card is expanded before injection into the FULL original text — header `[引用 · <short name> · 来自 <author> · <time> · 共 N 字]`, then the verbatim body (never truncated; long quotes are kept whole with a marker), then `[引用结束 · …]`. So write the card, not a paraphrase, and keep the exact `msg:` prefixed form: a card that is malformed (e.g. missing `msg:`, wrong seq width) or whose mapping is missing is replaced by an explicit `[引用未能解析：<original>] 原因：…` marker — never passed through literally.""".stripMargin
 
   /**
@@ -230,6 +230,18 @@ object Defaults:
    * 只有纪律没有锚 = 纪律要求它读一条不存在的时间。
    */
   val TimeDisciplineRule: String = PromptCatalog.Shared.TimeDisciplineRule
+
+  /**
+   * 动态插件加载用法节（dynload-layer2 批，作者令三连：02:02→02:22「两层」→
+   * 08:12「使用cli来查询和加载…在system prefix里教如何使用」→ 08:27「动态加载的
+   * 单位是插件」）。段体 = 本常量——**所有会话同一份、逐字节稳定**（改令硬约束：
+   * 不随挂载情况变化，缓存友好）；注入面 = `PromptSections` order-380 条件段
+   * （条件 = `dynload.agentLoad.enabled`，默认开）。静态体落 systemStable
+   * （生命周期节点重建时携带）。约 70 tokens。
+   */
+  val DynamicPluginLoadRule: String =
+    """── Dynamic plugin loading ──
+      |Plugins extend your capabilities (tools, skills, MCP servers). Mounted plugins are ready to use; other installed plugins are NOT preloaded. Run `stand plugin available` to list installed-but-unmounted plugins for this session (pass --json for machine-readable output), and `stand plugin mount <name>` to mount one — mounting asks the user for confirmation via a permission card and takes effect from your NEXT turn (tools appear in your tools array then). Only call tools that appear in your tools array; never fabricate tool names.""".stripMargin
 
   /**
    * A 段（等待屏障）开关：delegate 会话结束回合时存在未结等待型后台作业 ⇒
@@ -1184,6 +1196,13 @@ object Defaults:
    * true = 按 [[nebflow.core.delegate.FreezeNotice]] 的判定表分流：**可恢复类冻结
    * 不推任何消息**（面板就地标记 + 静默统计），**需人处理类合并成一条聚合告警**；
    * false = 逐字节回本批前行为（每次冻结一条冻结回执直投父会话）。
+   *
+   * **监督回执批收窄（2026-11-29 作者令「三个会话都已冻结。 这种静默失败 没通知你
+   * 的是不可接受的，不满足我们的actor设计思想」——对 11-05 本闸的显式修订）**：本闸
+   * 现在只旁路**聚合告警腿**（`FreezeAlertSweep.alertTick`，合并窗语义原样）；
+   * **监督回执面不受其影响**——冻结转移必达回执（`BackoffSupervisor.freezeAndHold`
+   * 转移现场 + `FreezeAlertSweep.receiptTick` 补投腿 + registry 四槽 = 持久投递义务）
+   * 无论闸开闸关都投（needsHuman 按呈现面分类如实标注，provider 族 needsHuman=false）。
    */
   def DelegateFreezeSilence: Boolean =
     sys.props.getOrElse("nebflow.delegate.freeze.silence", "true").toBoolean
@@ -1298,6 +1317,55 @@ object Defaults:
    */
   def DelegateFreezeAutoResumeForceAfterMs: Long =
     sys.props.getOrElse("nebflow.delegate.freeze.autoResumeForceAfterMs", (10L * 60 * 1000).toString).toLong
+
+  // ── frozen-auto-wake 批（2026-12-01）：配置变更自动唤醒 model-unavailable 冻结会话
+  //    的参数面（全部现读 prop，spec 可即时翻转边界）────────────────────────────
+  //
+  // 背景（作者 2026-12-01 报障）：引擎对 `model-unavailable` 冻结**不自动重试**（设计
+  // 如此——配置失效重试不会自己好，`automaticRecoveryAllowed` 只放行临时族），于是
+  // 「配置修好了也没人唤醒」：作者两次改槽位 model.preferred 后，冻结批一个都没自动
+  // 恢复，全靠派发席手动 Mail 逐个唤醒（15+）。本组参数面 = `FrozenAutoWake` 的
+  // 错峰/防抖/上限旋钮（Spider 裁定默认值，作者可按 prop 覆写）。
+
+  /**
+   * **配置变更自动唤醒总闸**（缺省 **true**）：任一槽位 agent.json 内容变化 / 提供方
+   * 条目增删改或启停 / 提供方凭据更新（三者合成一个配置指纹）且指纹与冻结时不同 ⇒
+   * 自动唤醒因 `model-unavailable` 冻结的会话（同一会话对同一次配置变更只唤一次；
+   * 其它冻结原因一律不动）。关：回到纯手动唤醒形态。prop
+   * `nebflow.delegate.freeze.autoWake.enabled`。
+   */
+  def FrozenAutoWakeEnabled: Boolean =
+    sys.props.getOrElse("nebflow.delegate.freeze.autoWake.enabled", "true").toBoolean
+
+  /**
+   * 错峰间隔（ms，缺省 2 秒）：唤醒队列相邻两个会话之间至少隔本间隔（中转
+   * sub.lrical.com 并发能力差，>4 并发易失败——自动唤醒必须串行错峰）。
+   * prop `nebflow.delegate.freeze.autoWake.minIntervalMs`。
+   */
+  def FrozenAutoWakeMinIntervalMs: Long =
+    sys.props.getOrElse("nebflow.delegate.freeze.autoWake.minIntervalMs", "2000").toLong
+
+  /**
+   * 单次配置变更事件最多唤醒数（缺省 50）：超出部分留待下一次配置变更或人工批量钮，
+   * 不无限排山。prop `nebflow.delegate.freeze.autoWake.maxPerEvent`。
+   */
+  def FrozenAutoWakeMaxPerEvent: Int =
+    sys.props.getOrElse("nebflow.delegate.freeze.autoWake.maxPerEvent", "50").toInt
+
+  /**
+   * 同一会话两次唤醒尝试的最短间隔（ms，缺省 30 秒）：唤醒失败/再冻的会话不会被
+   * 30s 扫描拍连环叫醒。prop `nebflow.delegate.freeze.autoWake.sameSessionGapMs`。
+   */
+  def FrozenAutoWakeSameSessionGapMs: Long =
+    sys.props.getOrElse("nebflow.delegate.freeze.autoWake.sameSessionGapMs", (30L * 1000).toString).toLong
+
+  /**
+   * 配置变更防抖窗（ms，缺省 2 秒）：短时间内连续保存配置算**一次**事件——指纹
+   * 第一次变化起算，窗满（≥ debounceMs 且扫描拍到点）才形成事件。prop
+   * `nebflow.delegate.freeze.autoWake.debounceMs`。
+   */
+  def FrozenAutoWakeDebounceMs: Long =
+    sys.props.getOrElse("nebflow.delegate.freeze.autoWake.debounceMs", "2000").toLong
 
   // ── death-watch 误报修复批（2026-10-31 作者令「修」，根因 docs/20261031_owner-lost.md
   //    §4 修法清单 ①②③⑤⑥ 的参数面；全部现读 prop，spec 可即时翻转边界）──────────
@@ -2010,6 +2078,43 @@ object Defaults:
   def LlmDirectConnect: Boolean =
     sys.props.getOrElse("nebflow.llm.directConnect", "true").toBoolean
 
+  /**
+   * LLM 代理自动回退开关：当直连连续发生连接超时/网络不可达且系统代理可用时，
+   * 自动回退走系统代理；冷却期结束后重新探测直连。false = 禁用自动回退（仅直连）。
+   */
+  def LlmProxyFallback: Boolean =
+    sys.props.getOrElse("nebflow.llm.proxyFallback", "true").toBoolean
+
+  /**
+   * NebLink（短连接 + Relay 隧道）直连绕过系统代理总开关：默认 true（保持直连）；
+   * false = 显式走系统代理（重启或下一次建连生效）。
+   */
+  def NeblinkDirectConnect: Boolean =
+    sys.props.getOrElse("nebflow.neblink.directConnect", "true").toBoolean
+
+  /**
+   * NebLink 代理自动回退开关：当直连连续发生连接超时/网络不可达且系统代理可用时，
+   * 自动回退走系统代理；false = 禁用自动回退。
+   */
+  def NeblinkProxyFallback: Boolean =
+    sys.props.getOrElse("nebflow.neblink.proxyFallback", "true").toBoolean
+
+  /** 连续直连建连超时/不可达达到该次数后触发系统代理回退（默认 2 次）。 */
+  def ProxyFallbackThreshold: Int =
+    sys.props.getOrElse("nebflow.proxyFallback.threshold", "2").toInt.max(1)
+
+  /** 代理回退冷却时间（秒）：到期后允许重新尝试直连（默认 300 秒）。 */
+  def ProxyFallbackCooldownSec: Int =
+    sys.props.getOrElse("nebflow.proxyFallback.cooldownSec", "300").toInt.max(1)
+
+  /**
+   * 本机打开控制台门户不可达兜底：当本机 boot/focus 打开控制台且门户探测失败
+   * （超时/不可达/4xx/5xx）时，自动回退到本地直达 URL（`http://127.0.0.1:<port>/?ticket=...`）。
+   * 手机端/远端接入不经此路径，完全不受影响。
+   */
+  def LocalConsolePortalFallback: Boolean =
+    sys.props.getOrElse("nebflow.door.localFallback", "true").toBoolean
+
   // ---- 记忆检索库自动入库（memory-recall 批 2026-10-22）----
   //
   // 作者令：「这个进库 应该要是我们使用stand自动的能力」——主 agent 会话消息落盘
@@ -2094,6 +2199,24 @@ object Defaults:
    */
   def HeartbeatProcessEnabled: Boolean =
     sys.props.getOrElse("nebflow.heartbeat.enabled", "false").toBoolean
+
+  /**
+   * NebLink 中继腿应用层压缩帧总闸（压缩降流量方案 B，2026-12-01 批；默认 **true = 开**）。
+   *
+   * 开 = 隧道升级 offer `neblink.portal.v2` 子协议（契约 2.15）；relay **echo 了**
+   * 该 token ⇒ 本连接 ws 周期应用消息走 `ws_data_frame` 族（enc=none|gzip，契约 2.14，
+   * 压缩判定/阈值/worth 门见 `PortalTunnelBridge.encodeWsUplink`）；relay **没 echo**
+   * （未 offer／灰度未放行／毒丸回退）⇒ v1 整帧面逐字不变——即「只在服务端宣告支持
+   * 时发压缩帧；没宣告就不发，行为与历史一致」。协商失败永不破链（契约 2.15 I2）。
+   *
+   * 三层门（与 offer 判定 [[PortalTunnelBridge.portalV2OfferEnabled]] 的次序）：
+   *   1. 毒丸粘性回退位（解压失败 ⇒ 进程级回退，最高优先）；
+   *   2. env `NEBLINK_PORTAL_V2`=0/false/off（既有运维回退面，逐字保留）；
+   *   3. 本 prop（原生配置面；每次调用现读，测试/运维可即时翻转）。
+   * 关闭回退面 = 本 prop 置 false ⇒ 不 offer ⇒ relay 无从 echo ⇒ 全链 v1 整帧，零涟漪。
+   */
+  def RelayFrameGzipEnabled: Boolean =
+    sys.props.getOrElse("nebflow.neblink.relay.frameGzip", "true").toBoolean
 
   // ---- STT（语音输入，可配置转录服务，#295）----
 
@@ -2253,6 +2376,94 @@ object Defaults:
       case "nebflow" => NebflowBrandGatewayPort.toString
       case "stand" => GatewayPort.toString
       case _ => "?"
+
+  /**
+   * 瞬时传输错误（ConnectionReset / ReadException / Unknown 断链）单候选最大重试次数。
+   * 可通过 `-Dnebflow.llm.transientMaxRetries` 覆盖，默认 4 次。
+   */
+  def LlmTransientMaxRetries: Int =
+    sys.props.get("nebflow.llm.transientMaxRetries").flatMap(_.toIntOption).filter(_ >= 0).getOrElse(4)
+
+  /** 瞬时传输错误首次退避毫秒数（`-Dnebflow.llm.transientInitialBackoffMs`，默认 500ms）。 */
+  def LlmTransientInitialBackoffMs: Long =
+    sys.props.get("nebflow.llm.transientInitialBackoffMs").flatMap(_.toLongOption).filter(_ >= 0L).getOrElse(500L)
+
+  /** 瞬时传输错误最大退避毫秒数（`-Dnebflow.llm.transientMaxBackoffMs`，默认 4000ms）。 */
+  def LlmTransientMaxBackoffMs: Long =
+    sys.props.get("nebflow.llm.transientMaxBackoffMs").flatMap(_.toLongOption).filter(_ >= 0L).getOrElse(4000L)
+
+  /** 连续失败多少次才标 DOWN（`-Dnebflow.llm.downConsecutiveThreshold`，默认 3 次）。 */
+  def LlmDownConsecutiveThreshold: Int =
+    sys.props.get("nebflow.llm.downConsecutiveThreshold").flatMap(_.toIntOption).filter(_ >= 1).getOrElse(3)
+
+  /** EmptyStream 重试次数（`-Dnebflow.llm.emptyStreamRetries`，默认 1 次）。 */
+  def LlmEmptyStreamRetries: Int =
+    sys.props.get("nebflow.llm.emptyStreamRetries").flatMap(_.toIntOption).filter(_ >= 0).getOrElse(1)
+
+  /**
+   * 默认启用请求体 gzip 压缩的 host 集合（`-Dnebflow.llm.requestGzipHosts` 逗号分隔）。
+   *
+   * 白名单语义：精确 host 匹配（匹配前两侧都归一小写；URL 端口不参与——URI.getHost
+   * 本就无端口；子域**不**自动命中父条目）。provider 配置 `requestBodyGzip` 可逐
+   * provider 显式覆盖（true/false 优先于白名单）。
+   *
+   * 探测台账（llm-gzip-whitelist 批 2026-12-01，总 16 发，≤20 预算内）：
+   *   - `sub.lrical.com`：接受（Irical 实测 200KB→331B，沿用 irical-stability 批结论）。
+   *   - `open.bigmodel.cn`（zhipu）：**拒绝，勿加**——anthropic 面（/api/anthropic/，
+   *     现网槽位所在面）gzip 8/8 发 400 `{"detail":"There was an error parsing the
+   *     body"}`（网关无视 Content-Encoding 直接按 JSON 解析；流式/非流式、头大小写
+   *     均同），plain 对照 4/4 发 200 正常；openai 面（/api/paas/v4/）gzip 400
+   *     Jackson「Illegal character ((CTRL-CHAR, code 31))」（= gzip 魔数 0x1F），
+   *     对照腿 429 限流未获。host 级白名单因此不加（一面拒绝即打爆）；如需启用走
+   *     provider 级 `requestBodyGzip: true` 显式入口（仅 OpenAI 面适配器接线）。
+   *   - 其它 host（UTSC 等）：**未探测**，加白名单前先按本批方法定向探测。
+   */
+  def LlmRequestGzipHosts: Set[String] =
+    sys.props.get("nebflow.llm.requestGzipHosts") match
+      case Some(v) => v.split(',').map(_.trim.toLowerCase(java.util.Locale.ROOT)).filter(_.nonEmpty).toSet
+      case None => Set("sub.lrical.com")
+
+  /**
+   * 首字节前短退避重试 host 白名单（irical-gzip-retry 批 2026-12-02，`-Dnebflow.llm.preFirstByteRetryHosts`）。
+   *
+   * 触发面（传输层 [[nebflow.llm.PreFirstByteRetryBackend]]）：`send` 抛错（= 响应头未达，即首字节前）
+   * 且 err ∈ {RemoteDisconnected 族（对端关闭／重置／EOF），HttpConnectTimeoutException（建连超时）}；
+   * 短退避 1s→3s，最多重试 2 次。**send 一旦返回（响应头已达）绝不重试**——首字节后的流中断沿用既有
+   * 失败面，不重发、不重复计费。预算：3 发 × 30s 建连超时 + 1s + 3s = 94s < 120s（irical 并发矩阵
+   * §一超时口径）。请求级 readTimeout 抛的 HttpTimeoutException **不在**重试面（挂死腿单发 600s 已是
+   * 既有行为上限，若纳入重试会把总耗时放大 3 倍）。
+   *
+   * 缺省 `sub.lrical.com`：维护者已确认该中转层对超时请求会主动 FIN、且失败请求未达后端（访问日志），
+   * 重试不会重复处理。host 级传输档案——同 host 的全部 provider 条目共享，其它提供方逐字节不变。
+   */
+  def LlmPreFirstByteRetryHosts: Set[String] =
+    sys.props.get("nebflow.llm.preFirstByteRetryHosts") match
+      case Some(v) => v.split(',').map(_.trim.toLowerCase(java.util.Locale.ROOT)).filter(_.nonEmpty).toSet
+      case None => Set("sub.lrical.com")
+
+  /** 首字节前重试次数上限（`-Dnebflow.llm.preFirstByteRetryMaxRetries`；1–2 次，缺省 2，>2 视为未配置）。 */
+  def LlmPreFirstByteRetryMaxRetries: Int =
+    sys.props.get("nebflow.llm.preFirstByteRetryMaxRetries").flatMap(_.trim.toIntOption).filter(n => n >= 0 && n <= 2).getOrElse(2)
+
+  /** 首字节前重试短退避序列毫秒（`-Dnebflow.llm.preFirstByteRetryBackoffMs`，逗号分隔；缺省 1s／3s）。 */
+  def LlmPreFirstByteRetryBackoffsMs: List[Long] =
+    sys.props.get("nebflow.llm.preFirstByteRetryBackoffMs") match
+      case Some(v) => v.split(',').flatMap(_.trim.toLongOption).filter(_ >= 0).toList
+      case None => List(1000L, 3000L)
+
+  /**
+   * 按 host 配置的默认最大在飞请求并发上限（`-Dnebflow.llm.hostMaxConcurrency`，格式 `host:N,host2:M`）。
+   * 缺省为 `sub.lrical.com -> 2`（上行带宽分摊保守默认）。
+   */
+  def LlmDefaultHostMaxConcurrency: Map[String, Int] =
+    sys.props.get("nebflow.llm.hostMaxConcurrency") match
+      case Some(v) =>
+        v.split(',').flatMap { entry =>
+          entry.split(':') match
+            case Array(h, n) => n.trim.toIntOption.filter(_ > 0).map(h.trim.toLowerCase(java.util.Locale.ROOT) -> _)
+            case _ => None
+        }.toMap
+      case None => Map("sub.lrical.com" -> 2)
 end Defaults
 
 /**

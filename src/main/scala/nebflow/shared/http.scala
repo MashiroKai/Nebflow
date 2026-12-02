@@ -1,10 +1,8 @@
 package nebflow.shared
 
 import sttp.client4.SyncBackend
-import sttp.client4.httpclient.HttpClientSyncBackend
 
-import java.net.http.HttpClient
-import java.time.Duration as JDuration
+import nebflow.net.HttpFaces
 
 /**
  * 全局共享的同步 HTTP Backend，所有工具复用同一个实例以利用连接池。
@@ -13,24 +11,22 @@ import java.time.Duration as JDuration
  *  - 连接超时 10s（避免无响应连接挂死）
  *  - Java 层启用 NORMAL 重定向（GET/HEAD 的 301/302/303/307/308）
  *  - sttp 层额外启用 followRedirects 以处理所有情况
+ *
+ * 单池合一（阶段 3 第三批收编，2026-12-02）：本体的 `HttpClient.newBuilder ＋
+ * HttpClientSyncBackend.usingClient` 构造序列已进统一出站网络层——[[instance]] 委身
+ * `HttpFaces.sttpSync(HttpFaces.sharedToolsSync)`（阶段 2 建立的层内 memoized 单例，
+ * 构造参数与本体重组前逐字同：10s connectTimeout＋NORMAL 重定向＋显式 getDefault
+ * 绑定＋无 version 钉定）。至此全部消费点（LLM 腿工具〔阶段 2 三处〕、本批 tools
+ * 三消费点、EmbeddingService〔阶段 3 第一批〕、微信出站等）物理上共用**同一只**
+ * 层内连接池——请求级 wire 行为不变（构造参数相同），只是分置的两池合并回单池
+ * （设计稿「层收编时整体退役」语义的落地点；本 object 保留 UserAgent/BrowserHeaders
+ * 常量与 instance 别名，构造面零残留）。
  */
 object SharedBackend:
 
-  private val httpClient: HttpClient = HttpClient
-    .newBuilder()
-    .followRedirects(HttpClient.Redirect.NORMAL)
-    .connectTimeout(JDuration.ofSeconds(10))
-    // P1 (2026-08-25, WebSearch fetch optimization): bind the platform proxy
-    // selector EXPLICITLY. Without it the client still uses the default
-    // selector implicitly, but an explicit binding pins the behavior — a
-    // JVM launched with http(s).proxyHost/Port (or java.net.useSystemProxies)
-    // routes overseas hosts (DuckDuckGo) through the local proxy while
-    // Clash-style rule sets keep CN engines direct; nothing regresses when
-    // no proxy is configured (ProxySelector.getDefault() then returns NO_PROXY).
-    .proxy(java.net.ProxySelector.getDefault())
-    .build()
-
-  val instance: SyncBackend = HttpClientSyncBackend.usingClient(httpClient)
+  /** 层内 sharedToolsSync memoized 单例（原 `HttpClientSyncBackend.usingClient`
+    * 私有 client 单例的层内承接——首次触碰时构造的时序与改前一致）。 */
+  val instance: SyncBackend = HttpFaces.sttpSync(HttpFaces.sharedToolsSync)
 
   /** 模拟真实 Chrome 浏览器的 User-Agent，避免被反爬虫系统识别为爬虫。 */
   val UserAgent =

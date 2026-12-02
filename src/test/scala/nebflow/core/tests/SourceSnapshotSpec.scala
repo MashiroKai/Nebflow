@@ -4,6 +4,7 @@ import cats.effect.IO
 import munit.CatsEffectSuite
 
 import java.nio.file.{Files, Path as NioPath}
+
 import scala.concurrent.duration.*
 
 /**
@@ -20,6 +21,14 @@ import scala.concurrent.duration.*
 class SourceSnapshotSpec extends CatsEffectSuite:
 
   override def munitIOTimeout: FiniteDuration = 60.seconds
+
+  /**
+   * C13-UOE 窄修（Gate F 批2 §五）· 平台判别（DeviceFaceHardeningSpec:54 同款惯例）：
+   * Windows 无 POSIX 属性视图 —— `setPosixFilePermissions` 抛 UnsupportedOperationException
+   * 会炸掉每条用例的 gitTree 脚手架。exec 位的脚手架位只在 POSIX 臂执行；exec 位
+   * 的**被测语义**腿（② 模式变更、②b 模式入清单）各自有门（见各用例内注）。
+   */
+  private def isWin: Boolean = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
 
   private def git(cwd: os.Path, args: String*): Unit =
     val out = os.proc("git", args).call(cwd = cwd, stderr = os.Pipe, check = false)
@@ -39,10 +48,13 @@ class SourceSnapshotSpec extends CatsEffectSuite:
         os.makeDir.all(root / "nested")
         os.write.over(root / "nested" / "c.txt", "gamma\n")
         os.write.over(root / "bin.sh", "#!/bin/sh\necho hi\n")
-        java.nio.file.Files.setPosixFilePermissions(
-          root.toNIO.resolve("bin.sh"),
-          java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x")
-        )
+        // C13-UOE：脚手架卫生位（种子可执行位），非被测语义 —— Windows 无 POSIX
+        // 属性视图，置位跳过；POSIX 臂逐字保持。
+        if !isWin then
+          java.nio.file.Files.setPosixFilePermissions(
+            root.toNIO.resolve("bin.sh"),
+            java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x")
+          )
         git(root, "add", "-A")
         git(root, "commit", "-qm", "seed")
       }
@@ -79,18 +91,32 @@ class SourceSnapshotSpec extends CatsEffectSuite:
         SourceSnapshot.capture(root, snapshotRoot = store)
       )
       _ <- IO(git(root, "mv", "nested/renamed.txt", "nested/c.txt"))
-      afterMode <- IO(
-        java.nio.file.Files.setPosixFilePermissions(
-          root.toNIO.resolve("bin.sh"),
-          java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--")
-        )
-      ).flatMap(_ => SourceSnapshot.capture(root, snapshotRoot = store))
+      // C13-UOE：exec 位变更是**被测语义**（摘要覆盖 mode）——POSIX 契约，Windows
+      // 无 POSIX 属性视图、无等价 X 位写法（DOS 只读位不参与 Files.isExecutable）。
+      // 平台弱中性（NfUnitSpec:99 判例）：能力臂照旧 5 变更全钉；无能力臂 4 变更，
+      // 模式变更腿的覆盖由 POSIX 宿主承载（见 ②b 内注）。
+      afterMode <-
+        if isWin then IO(None)
+        else
+          IO(
+            java.nio.file.Files.setPosixFilePermissions(
+              root.toNIO.resolve("bin.sh"),
+              java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--")
+            )
+          ).flatMap(_ => SourceSnapshot.capture(root, snapshotRoot = store).map(c => Some(c)))
     yield
-      val ids = List(base, afterEdit, afterDelete, afterRename, afterMode).map(_.toOption.get.id)
-      assertEquals(ids.distinct.size, 5, s"每个变更都应产出不同摘要：$ids")
-      // 两次「同一内容」的中间态仍然稳定：改回去再捕获应与第一次相同
+      val ids = List(Some(base), Some(afterEdit), Some(afterDelete), Some(afterRename), afterMode).flatten.map(_.toOption.get.id)
+      assertEquals(
+        ids.distinct.size,
+        if isWin then 4 else 5,
+        s"每个（平台可表达的）变更都应产出不同摘要：$ids"
+      )
+      // 两次「同一内容」的中间态仍然稳定：改回去再捕获应与「当前树形态」的上一
+      // 次捕获一致（POSIX：模式翻转后的形态 = ids.last；Windows：模式腿不执行、
+      // 其余变更都已改回 ⇒ 原始形态 = base.id）。
+      val lastStateId = if isWin then base.toOption.get.id else ids.last
       val restored = SourceSnapshot.capture(root, snapshotRoot = store).unsafeRunSync()
-      assertEquals(restored.toOption.get.id, ids.last)
+      assertEquals(restored.toOption.get.id, lastStateId)
   }
 
   test("②b 已暂存后又编辑、未暂存修改、删除在清单里如实体现（字节取工作区而非索引）") {
@@ -117,7 +143,10 @@ class SourceSnapshotSpec extends CatsEffectSuite:
         assertEquals(a.sha256, Some(expected), "清单里 a.txt 必须是工作区字节（已暂存后又编辑）")
         assertEquals(byPath("nested/c.txt").kind, "absent", "追踪但已删除的路径必须是 absent 项")
         assert(byPath.contains("b.txt"))
-        assertEquals(byPath("bin.sh").mode, "100755", "可执行位必须进清单")
+        // C13-UOE：exec 位入清单是 POSIX 契约（生产 mode 判据 = Files.isExecutable）。
+        // ⚠ 平台差异（NfUnitSpec:99 判例）：Windows 无 X 位语义 —— isExecutable 恒真
+        // （JDK 访问检查，探针 P6 实测），钉 100755 等于钉平台偶然值，不钉。
+        if !isWin then assertEquals(byPath("bin.sh").mode, "100755", "可执行位必须进清单")
       }
     yield ()
   }

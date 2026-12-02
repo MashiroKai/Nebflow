@@ -33,7 +33,7 @@
 // + ws 帧注入 live 腿），零后端、零 sbt。Run: node tests/pop-footer-family.spec.mjs
 //   PHASE=before → 改前取证（新钉面预期红）
 import { chromium, webkit } from 'playwright';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { deflateSync, crc32 as zlibCrc32 } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
@@ -289,17 +289,20 @@ const census = (page) => page.evaluate(() => {
     userDl: !!media?.querySelector(':scope .duration-badge .msg-dl'),
     userQuote: !!media?.querySelector(':scope > .duration-badge .msg-quote-btn'),
     popBadgeTs: rows.map((r) => r.querySelector('.duration-badge .duration-badge-time')?.getAttribute('data-ts') || ''),
-    popDl: rows.map((r) => !!r.querySelector('.duration-badge .msg-dl')),
-    popQuote: rows.map((r) => !!r.querySelector('.duration-badge .msg-quote-btn, .duration-badge .msg-quote-item-btn')),
-    fileFooters: rows.map((r) => Array.from(r.querySelectorAll('.pop-file-unit')).map((unit) => ({
-      cards: unit.querySelectorAll(':scope > .file-card').length,
-      footers: unit.querySelectorAll(':scope > .duration-badge').length,
-      download: !!unit.querySelector(':scope .duration-badge .msg-dl'),
-      quote: !!unit.querySelector(':scope > .duration-badge .msg-quote-item-btn'),
+    popDl: rows.map((r) => !!Array.from(r.querySelectorAll('.duration-badge')).find((b) => b.getBoundingClientRect().height > 0)?.querySelector('.msg-dl')),
+    popQuote: rows.map((r) => !!Array.from(r.querySelectorAll('.duration-badge')).find((b) => b.getBoundingClientRect().height > 0)?.querySelector('.msg-quote-btn, .msg-quote-item-btn')),
+    // 一套 footer 判据（mixed-attachment-footer 批 2026-11-28）：一个 Pop 交付行
+    // 只有**一枚可见** footer 信息条——混合组/多文件组都不得逐件再生成同款工具栏；
+    // 卡上逐件引用图标已回滚（作者令 2026-12-01「pop 的文件旁边多了一个引用的图标，
+    // 这个样式需要回滚」——20b357f6b 的 `.fc-quote-btn` 撤下），逐件引用由行 footer
+    // 整组引用钮承载。
+    visibleFooters: rows.map((r) => Array.from(r.querySelectorAll('.duration-badge'))
+      .filter((b) => b.getBoundingClientRect().height > 0).length),
+    fileCards: rows.map((r) => Array.from(r.querySelectorAll('.file-card')).map((card) => ({
+      quote: !!card.querySelector('.msg-quote-item-btn'),
       geometry: (() => {
-        const card = unit.querySelector(':scope > .file-card')?.getBoundingClientRect();
-        const footer = unit.querySelector(':scope > .duration-badge')?.getBoundingClientRect();
-        return !!card && !!footer && footer.top >= card.bottom - 1 && footer.left >= -1 && footer.right <= innerWidth + 1 && footer.width > 0 && footer.height > 0;
+        const box = card.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 && box.left >= -1 && box.right <= innerWidth + 1;
       })(),
     }))),
     popMsgIds: rows.map((r) => r.dataset.msgId || ''),
@@ -318,8 +321,8 @@ async function assertFamily(page, tag) {
   ok(`${tag} Pop 多件行时间档（重放腿 m.timestamp 三腿）`, c.popBadgeTs[0] === String(T.multiTs), `got ${c.popBadgeTs[0]}`);
   ok(`${tag} Pop 文件卡行时间档`, c.popBadgeTs[1] === String(T.popTs), `got ${c.popBadgeTs[1]}`);
   ok(`${tag} Pop 图片行时间档`, c.popBadgeTs[2] === String(T.imgTs), `got ${c.popBadgeTs[2]}`);
-  ok(`${tag} 多文件各有一个卡片、一个 footer 与单文件下载和引用`, c.fileFooters[0].length === 2 && c.fileFooters[0].every((f) => f.cards === 1 && f.footers === 1 && f.download && f.quote), JSON.stringify(c.fileFooters[0]));
-  ok(`${tag} 文档 footer 位于卡片下方且在视口宽度内`, c.fileFooters.slice(0, 2).flat().every((f) => f.geometry));
+  ok(`${tag} 多文件组 = 两张卡 + 整套一枚 footer（下载+引用）`, c.fileCards[0].length === 2 && c.visibleFooters[0] === 1 && c.popDl[0] === true && c.popQuote[0] === true, JSON.stringify({ cards: c.fileCards[0].length, footers: c.visibleFooters[0], dl: c.popDl[0], quote: c.popQuote[0] }));
+  ok(`${tag} 文档卡在视口宽度内且不再带单件引用图标（2026-12-01 作者令回滚）`, c.fileCards.slice(0, 2).flat().every((f) => f.geometry && !f.quote), JSON.stringify(c.fileCards.slice(0, 2)));
   ok(`${tag} Pop 文件卡行下载键 + 引用钮`, c.popDl[1] === true && c.popQuote[1] === true, `dl=${c.popDl[1]} quote=${c.popQuote[1]}`);
   ok(`${tag} Pop 图片行下载键 + 引用钮`, c.popDl[2] === true && c.popQuote[2] === true, `dl=${c.popDl[2]} quote=${c.popQuote[2]}`);
   ok(`${tag} Pop 行 msgId 齐备（引用寻址锚）`, c.popMsgIds.every((id) => !!id));
@@ -354,7 +357,18 @@ async function downloadPopRow(page, ts, wantName, wantBytes, tag, tmpName) {
 
 /* ── 用例：手机层四格（双引擎 × 双主题）────────────────────────────────── */
 
-for (const [engineName, engine] of [['chromium', chromium], ['webkit', webkit]]) {
+// 引擎能力探测（mixed-attachment-footer 批 2026-11-28）：本机 Playwright 只装了
+// Chromium 时（stand-cache/playwright 无 webkit 目录），WebKit 腿 launch 即抛错；
+// 以「可执行文件在位」判定是否纳入，缺失打印 SKIP 而不是伪造覆盖（CI 双引擎照旧
+// 全跑——两边都在位）。
+const engineAvailable = (engine) => { try { return existsSync(engine.executablePath()); } catch { return false; } };
+const ENGINES = [['chromium', chromium], ['webkit', webkit]].filter(([name, engine]) => {
+  if (engineAvailable(engine)) return true;
+  console.log(`SKIP  ${name} 引擎（本机未安装该浏览器，仅跳过该腿）`);
+  return false;
+});
+
+for (const [engineName, engine] of ENGINES) {
   for (const [width, height, scheme] of [[375, 812, 'dark'], [375, 812, 'light'], [1280, 900, 'dark']]) {
     console.log(`\n── ${engineName} × ${scheme} × ${width} ─────────────────────────────`);
     const tag = `${engineName}-${scheme}-${width}`;
@@ -365,7 +379,7 @@ for (const [engineName, engine] of [['chromium', chromium], ['webkit', webkit]])
     const mixed = page.locator('#chat .row.pop-artifact:not(.user)').filter({ has: page.locator('.pop-stack-area') });
     const groupFooter = mixed.locator(':scope > .duration-badge');
     ok(`${tag} 混合行折叠整组下载与引用`, await groupFooter.locator('.msg-group-dl').count() === 1 && await groupFooter.locator('.msg-quote-btn').count() === 1);
-    ok(`${tag} 混合行文档有单独 footer`, await mixed.locator('.pop-file-unit > .pop-file-footer .msg-dl').count() === 1);
+    ok(`${tag} 混合行只有一套 footer（无逐件 footer 工具栏）`, await mixed.locator('.duration-badge:visible').count() === 1 && await mixed.locator('.pop-file-unit').count() === 0);
     await groupFooter.locator('.msg-quote-btn').click();
     const groupQuote = await page.evaluate(async () => (await import('/js/state.js')).default.getActiveView().pendingAttachments.filter((a) => a.refType === 'chat-message').at(-1)?.content?.attachments?.map((a) => a.name));
     ok(`${tag} 折叠引用覆盖整行`, JSON.stringify(groupQuote) === JSON.stringify(['site-photo.png', 'second-photo.png', 'metrics.csv']), JSON.stringify(groupQuote));
@@ -392,18 +406,19 @@ for (const [engineName, engine] of [['chromium', chromium], ['webkit', webkit]])
     await mixed.locator('.pop-stack-area .pill').click();
     await page.waitForTimeout(500);
     ok(`${tag} 展开隐藏整组 footer`, !(await groupFooter.isVisible()));
-    ok(`${tag} 展开仍有文档单件下载`, await mixed.locator('.pop-file-unit > .pop-file-footer .msg-dl').isVisible());
-    await mixed.locator('.pop-file-footer .msg-quote-item-btn').click();
+    ok(`${tag} 展开后每张媒体卡各带自己的下载键（逐件动作在展开态）`, await mixed.locator('.pop-item-footer .msg-dl:visible').count() === 2);
+    ok(`${tag} 展开后文件卡仍在且保留单件引用键`, await mixed.locator('.file-card .msg-quote-item-btn').isVisible());
+    await mixed.locator('.file-card .msg-quote-item-btn').click();
     const fileQuote = await page.evaluate(async () => (await import('/js/state.js')).default.getActiveView().pendingAttachments.filter((a) => a.refType === 'chat-message').at(-1)?.content?.attachments?.map((a) => a.name));
-    ok(`${tag} 展开引用仅本文件`, JSON.stringify(fileQuote) === JSON.stringify(['metrics.csv']), JSON.stringify(fileQuote));
+    ok(`${tag} 文件卡引用仅本文件`, JSON.stringify(fileQuote) === JSON.stringify(['metrics.csv']), JSON.stringify(fileQuote));
     await page.evaluate(async () => (await import('/js/msgQuote.js')).clearQuote());
     if (scheme === 'dark') {
       const fileWait = page.waitForEvent('download');
-      await mixed.locator('.pop-file-unit > .pop-file-footer .msg-dl').click();
+      await mixed.locator('.pop-item-footer .msg-dl:visible').first().click();
       const file = await fileWait;
       const filePath = join(SHOTS, `.mixed-file-${engineName}`);
       await file.saveAs(filePath);
-      ok(`${tag} 展开文档下载仅本文件`, file.suggestedFilename() === 'metrics.csv' && readFileSync(filePath).equals(CSV_BYTES));
+      ok(`${tag} 展开态单卡下载仅本件`, file.suggestedFilename() === 'site-photo.png' && readFileSync(filePath).equals(PNG), file.suggestedFilename());
     }
     await mixed.screenshot({ path: join(SHOTS, `mixed-expanded-${tag}.png`) });
     await mixed.locator('.pop-stack-area .pill').click();
@@ -436,7 +451,7 @@ for (const [engineName, engine] of [['chromium', chromium], ['webkit', webkit]])
       // T3 引用真实断言：Pop 文件卡行 footer 引用钮 → chip → 发送 → 引用块 → 跳转。
       // 改前（PHASE=before）引用钮缺席 ⇒ 记 FAIL 即跳过整链（验红面，不悬挂）。
       const popMsgId = (await census(page)).popMsgIds[1];
-      const quoteBtn = page.locator(`#chat .row.pop-artifact[data-msg-id="${popMsgId}"] .pop-file-footer .msg-quote-item-btn`);
+      const quoteBtn = page.locator(`#chat .row.pop-artifact[data-msg-id="${popMsgId}"] .file-card .msg-quote-item-btn`);
       if ((await quoteBtn.count()) === 0) {
         ok(`${tag} footer 引用钮在场（改前验红面）`, false, 'no .msg-quote-btn on Pop row');
       } else {
@@ -484,7 +499,9 @@ for (const [engineName, engine] of [['chromium', chromium], ['webkit', webkit]])
       await page.waitForFunction(() => {
         const rows = Array.from(document.querySelectorAll('#chat .row.pop-artifact:not(.user)'));
         const r = rows[rows.length - 1];
-        return !!r && !!r.querySelector('.duration-badge .msg-quote-item-btn');
+        // live 腿行 = 整套一枚 footer（行级引用钮 .msg-quote-btn；mixed-attachment-footer
+        // 批 2026-11-28 起纯文件行不再逐件生成 .msg-quote-item-btn）——两种类名都算在场。
+        return !!r && !!r.querySelector('.duration-badge .msg-quote-btn, .duration-badge .msg-quote-item-btn');
       }, null, { timeout: 5000 }).catch(() => {});
       const liveRow = await page.evaluate(() => {
         const rows = Array.from(document.querySelectorAll('#chat .row.pop-artifact:not(.user)'));
@@ -493,7 +510,7 @@ for (const [engineName, engine] of [['chromium', chromium], ['webkit', webkit]])
           ts: r.querySelector('.duration-badge .duration-badge-time')?.getAttribute('data-ts') || '',
           id: r.dataset.msgId || '',
           dl: !!r.querySelector(':scope .duration-badge .msg-dl'),
-          quote: !!r.querySelector('.duration-badge .msg-quote-item-btn'),
+          quote: !!r.querySelector('.duration-badge .msg-quote-btn, .duration-badge .msg-quote-item-btn'),
           name: r.querySelector('.fc-name')?.textContent || '',
         };
       });
@@ -524,7 +541,7 @@ for (const [engineName, engine] of [['chromium', chromium], ['webkit', webkit]])
 }
 
 /* 桌面宽档存证（暗档 × 双引擎）：footer 家族是通用聊天面，非手机层专属。 */
-for (const [engineName, engine] of [['chromium', chromium], ['webkit', webkit]]) {
+for (const [engineName, engine] of ENGINES) {
   console.log(`\n── desktop ${engineName} ─────────────────────────────`);
   const { page } = await boot(1280, 900, 'dark', engine);
   await assertFamily(page, `desktop-${engineName}`);

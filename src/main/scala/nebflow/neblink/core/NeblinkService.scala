@@ -6,6 +6,7 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.core.NeblinkServicePort
+import nebflow.core.tools.P2pReachability
 import nebflow.neblink.identity.*
 import nebflow.neblink.logto.*
 import nebflow.neblink.relay.{PresenceCandidateProbe, *}
@@ -311,7 +312,9 @@ class NeblinkService private (
                 .flatMap(id => client.proveSessionExchange(id.deviceId, id.deviceName, id.platform))
                 .handleErrorWith(e =>
                   logger
-                    .warn(s"nebLink revocation check: session exchange failed unexpectedly (${e.getClass.getSimpleName})")
+                    .warn(
+                      s"nebLink revocation check: session exchange failed unexpectedly (${e.getClass.getSimpleName})"
+                    )
                     .as(false)
                 )
                 .flatMap {
@@ -445,6 +448,12 @@ class NeblinkService private (
   // ===== Config =====
 
   def neblinkConfig: IO[NeblinkConfig] = configRef.get
+
+  /**
+   * rosterflag 批（2026-12-01 A1）：窄口 [[nebflow.core.ports.NeblinkServicePort.syncIntervalSec]]
+   * 的实现面——新鲜度谓词窗口参数单一真源（[[isPeerOnline]] / [[onlineFreshnessMs]] 同源）。
+   */
+  def syncIntervalSec: IO[Int] = configRef.get.map(_.syncIntervalSec)
 
   /**
    * 活动面闸（腿 A「`enabled=false` 不得跨重启」；作者 2026-09-22 二择裁定 A 腿）。
@@ -616,6 +625,10 @@ class NeblinkService private (
             (peers + (deviceId -> updated), true)
           case None => (peers, false)
       }
+      // 在线证据打断（第 2 阶段条目 1，作者裁定 2026-12-01）：名册在线翻转 = 服务端
+      // 确认的新鲜在线证据 ⇒ 清负缓存＋（确有清账才）触发付费探测。离线分支不碰账本
+      // （门控不放宽：离线判死语义原样）。
+      _ <- (if online then P2pReachability.onlineEvidenceInterrupt(deviceId) else IO.unit)
       _ <-
         if known then notifyPeersChanged
         else if online then sendSync(SyncCommand.PeerDiscovered) // pull full info for the newcomer
@@ -677,14 +690,18 @@ class NeblinkService private (
    * P2P HTTP backend with a short 3s connect timeout (P0-1): unreachable peers
    * fail fast instead of stalling 15s+ per attempt, so the relay fallback kicks
    * in quickly. Read timeout is still controlled per-request via .readTimeout().
+   *
+   * 阶段 1 收编（2026-12-02）：构造进层（`HttpFaces.sttpSync`，per-policy memoized
+   * 语义同改前 `lazy val` 单例）。P2P 直连 `of(null)` + 3s 建连 + version=None
+   * （改前无 `.version()` 调用——JDK 缺省偏好，逐字节保持）。
    */
   private[nebflow] lazy val httpBackend: sttp.client4.SyncBackend =
-    sttp.client4.httpclient.HttpClientSyncBackend.usingClient(
-      java.net.http.HttpClient
-        .newBuilder()
-        .proxy(java.net.ProxySelector.of(null)) // bypass system HTTP proxy for LAN/Tailscale P2P
-        .connectTimeout(java.time.Duration.ofSeconds(3))
-        .build()
+    nebflow.net.HttpFaces.sttpSync(
+      nebflow.net.HttpPolicy(
+        "neblink-p2p-lan",
+        3.seconds,
+        version = None
+      )
     )
 
   // ===== Data Channel =====

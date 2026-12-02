@@ -48,7 +48,12 @@ object NebflowError:
   def llmFailure(e: FallbackExhaustedError, hadImage: Boolean): NebflowError.LlmFailed =
     LlmFailed(
       e.getMessage,
-      e.attempts.map(a => s"${a.providerId}/${a.model}: ${a.reason.map(_.toString).getOrElse("unknown")}"),
+      e.attempts.map { a =>
+        val reason = a.reason.map(_.toString).getOrElse("unknown")
+        val permanence = a.permanence.map(p => s" [$p]").getOrElse("")
+        val detail = a.message.filter(_.nonEmpty).map(m => s" — $m").getOrElse("")
+        s"${a.providerId}/${a.model}: $reason$permanence$detail"
+      },
       hadImage = hadImage,
       imageRejectedModels = imageRejections(e.attempts)
     )
@@ -59,19 +64,16 @@ object NebflowError:
     case LlmFailed(summary, attempts, hadImage, imageRejectedModels) =>
       val lower = attempts.mkString(" ").toLowerCase
       val transient = lower.contains("timeout") || lower.contains("rate") ||
-        lower.contains("overload") || lower.contains("server") || lower.contains("reset")
+        lower.contains("overload") || lower.contains("server") || lower.contains("reset") ||
+        lower.contains("transient") || lower.contains("socketexception") ||
+        lower.contains("network") || lower.contains("broken pipe") || lower.contains("eof")
       // flysin 收口批（2026-11-04）：**能力不匹配排在 transient 之前**。
-      // 旧序是「hadImage && !transient」——链上只要混一条 timeout/rate，永久能力
-      // 事实就被「LLM 服务暂时不可用，请稍后重试」盖掉（作者报障现场就是这样：
-      // 同一句话反复出现，界面却说等服务恢复）。现在：已知谁拒绝收图 ⇒ 点名它；
-      // 只知道「本回合带了图」（尚无点名证据）⇒ 沿用链级文案。
+      // #3565 修复：只有当上游明确拒绝图片输入（imageRejectedModels 非空）时才给出
+      // 拒图提示，绝不凭 `hadImage && !transient` 猜测模型不支持看图；同时保留
+      // attempt 的 permanence / message 参与 transient 判定，避免 Connection reset /
+      // SocketException 等被压成 Unknown 后误落入非瞬时分支。
       if imageRejectedModels.nonEmpty then ImageCapabilityRejection.userText(imageRejectedModels)
-      // visionfix (甲): this request carried images and no candidate in the chain
-      // could deliver them. `transient` still dominates the LEGACY wording below
-      // (an upstream jitter / rate-limit failure must never be re-labelled as a
-      // vision-capability failure when we have no name to point at).
       else if lower.contains("auth") then "LLM 认证或权限失败，请检查凭据和模型权限"
-      else if hadImage && !transient then "这条消息里的图片没能送出去：当前模型链没有一个支持看图。请改用支持看图的模型，或去掉图片后重发。"
       else if transient then "LLM 服务暂时不可用，请稍后重试"
       else s"AI request failed: $summary"
     case AuthFailed(reason) => s"Authentication failed: $reason"

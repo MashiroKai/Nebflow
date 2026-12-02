@@ -56,6 +56,83 @@ object InvalidCwdError:
 
 end InvalidCwdError
 
+/**
+ * S1 侧信道「实测结束目录」探针（delegate 项目绑定 + S1 Shell cwd 批，2026-11-29）。
+ *
+ * 为什么是侧信道文件而不是再起一个 `pwd` 进程：改前的回读进程以**旧目录**为
+ * `pb.directory`，读数恒等于旧值（「回写 = 原地赋值」）；要拿到**本条命令留下的**
+ * 目录，观测必须发生在同一个 shell 进程里。又因为**绝不能污染 stdout/stderr**
+ * （退出码与流语义是工具契约），观测值走一个临时文件，命令文本只在最前面追加一行
+ * `trap`（EXIT 时写文件并以原退出码 `exit`）——命令本身的字节、退出码、两条流
+ * 全部不变。
+ *
+ * 失败即「无观测」而非「猜一个」：文件空/不可读、EXIT trap 被命令自己覆盖、命令用了
+ * `exec`（替换掉 shell，trap 不会跑）—— 一律返回 None，调用方据此**保持会话记账
+ * 原值**（绝不把模型自报或命令 stdout 当权威 cwd）。
+ */
+private[tools] final class CwdProbe private (val target: java.nio.file.Path):
+
+  /** 读实测值：非空 trim 后返回；读失败/空文件 = None（无观测）。 */
+  def read: IO[Option[String]] =
+    IO.blocking {
+      try
+        val raw = new String(java.nio.file.Files.readAllBytes(target), java.nio.charset.StandardCharsets.UTF_8)
+        Option(raw.trim).filter(_.nonEmpty)
+      catch case _: Throwable => None
+    }
+
+  /** 临时文件回收（幂等，失败不抛——观测面绝不拖垮命令执行）。 */
+  def cleanup: IO[Unit] =
+    IO.blocking { java.nio.file.Files.deleteIfExists(target); () }.handleErrorWith(_ => IO.unit)
+
+end CwdProbe
+
+private[tools] object CwdProbe:
+
+  /**
+   * 侧信道文件路径的传递变量名（只传路径，不传任何值——零密钥面）。
+   * 前缀取品牌无关的 `STAND_`：与本仓交付品牌一致，且不与 gateway 端口围栏
+   * （[[ShellEnvCordon]] 只管端口键）相撞。
+   */
+  val EnvName: String = "STAND_SHELL_CWD_PROBE"
+
+  def create(): IO[CwdProbe] =
+    IO.blocking(new CwdProbe(java.nio.file.Files.createTempFile("stand-shell-cwd-", ".probe")))
+
+  /**
+   * 观测值可用性判据（单一判据）：非空、**绝对路径**、存在、是目录。
+   * 相对的/失效的读数一律不可用 ⇒ 不推进会话记账。
+   */
+  def isUsableDir(candidate: String): Boolean =
+    val p = candidate.trim
+    if p.isEmpty then false
+    else
+      try
+        val f = new java.io.File(p)
+        f.isAbsolute && f.exists() && f.isDirectory
+      catch case _: RuntimeException => false
+
+  /**
+   * 命令文本包装：**只在最前面追加一行 trap**，绝不追加尾命令。
+   *
+   * 为什么不追加 `; pwd`：那会污染 stdout（模型面与用户面都读同一条字符串），
+   * 且命令以 `exit N` 结尾时尾巴根本不执行。EXIT trap 两种情形都覆盖，并显式
+   * `exit $?` 保留原退出码。
+   *
+   * `windows` 只决定回读命令（`pwd -W` 给 `C:/…` 形态，Java 文件 API 与
+   * Read/Write/Edit 工具可用；MSYS 形态 `/c/…` 不可用）。
+   */
+  def script(command: String, probe: Option[java.nio.file.Path], windows: Boolean): String =
+    probe match
+      case None => command
+      case Some(_) =>
+        val pwdCmd = if windows then "pwd -W 2>/dev/null || pwd" else "pwd"
+        val body =
+          s"""__stand_cwd_rc=$$?; { $pwdCmd; } > "$$$EnvName" 2>/dev/null; exit $$__stand_cwd_rc"""
+        s"trap '$body' EXIT\n$command"
+
+end CwdProbe
+
 /** Tracks process health for heartbeat / progress detection. Thread-safe via atomics. */
 private[tools] class JobHealth(
   val processRef: AtomicReference[Process] = new AtomicReference[Process](null),
@@ -90,7 +167,20 @@ private[tools] class JobHealth(
    * 「转后台不杀进程、后台任务豁免停滞杀」。
    */
   val adoptedAsBackground: AtomicBoolean = new AtomicBoolean(false)
-)
+):
+  /**
+   * 后台任务 × 热重启生存边界批（作者令 2026-11-29）：OS 进程 id + 补记监听——
+   * runProcess 的 bracket 获得点（processRef 同点）调 [[notePid]]；executeBackground
+   * 装配 pidListener 把 pid 补进 BgTaskOutputDisk 的 running start-meta（引擎在
+   * 任务运行中死亡时，后继 boot 崩溃对账据此判活）。前台路径无监听（默认 None，
+   * 零行为变化）。
+   */
+  @volatile var pid: Option[Long] = None
+  @volatile var pidListener: Option[Long => Unit] = None
+
+  def notePid(p: Long): Unit =
+    pid = Some(p)
+    pidListener.foreach(f => f(p))
 
 /** Snapshot of a running background job's health. */
 case class BackgroundJobHealth(
@@ -115,6 +205,18 @@ private case class BackgroundJob(
   health: JobHealth = new JobHealth()
 ):
   def isComplete: IO[Boolean] = deferred.tryGet.map(_.isDefined)
+
+/**
+ * bgguard 批（fixbgdup 第 2 阶段 · 裁定 2026-12-01 08:45）：同命令重复后台启动闸的
+ * 命中读数——某条已在后台跑着的命令（jobId/命令原文/描述/启动时刻）。只读投影，
+ * 不含任何控制面；拒绝文案由 [[BgDuplicateStartGuard.refusal]] 单点渲染。
+ */
+final case class RunningDuplicate(
+  jobId: String,
+  command: String,
+  description: Option[String],
+  startedAtMs: Long
+)
 
 /** Per-session shell executor using pure cats-effect IO */
 final class ShellSession private (
@@ -218,8 +320,24 @@ final class ShellSession private (
   private[tools] def isDead: IO[Boolean] = isAlive.get.map(!_)
 
   /**
-   * Execute a command synchronously, updating cwd afterwards via pwd.
-   *  If pwd fails (e.g. old cwd was deleted), currentDir is left unchanged.
+   * Execute a command synchronously.
+   *
+   * **S1（delegate 项目绑定 + S1 Shell cwd 批，2026-11-29）**：会话工作目录的推进改为
+   * 「同一条 shell 内实测回读」——改前每次执行后用**旧目录**另起一个 `pwd` 进程回读
+   * （`buildProcessBuilder` 的 `pb.directory` 就是那个旧值），结果恒等于旧值，`cd`
+   * 跨调用永不生效（调研 §一 实测与源码两面一致）。
+   *
+   * 现行为（判据全部可观测、失败即保持原状，绝不假成功）：
+   *   - **起步目录** = `oneShotCwd`（显式单次，必须存在且是目录，否则 `InvalidCwdError`
+   *     显式失败）或缺省 = 会话记账目录；
+   *   - **实测结束目录** = 同一条 shell 进程经 EXIT trap 落侧信道文件（[[CwdProbe]]），
+   *     不读 stdout、不解析模型自报、不额外起进程；
+   *   - **回写条件（全部满足才推进会话记账）**：前台（非 `isBackground`）、未被
+   *     `adoptAsBackgroundJob` 收编为后台、本条调用**没有**显式 `oneShotCwd`、
+   *     退出码 0、实测值非空且是存在的绝对目录。任一不满足 ⇒ 会话记账**保持原值**
+   *     （后台/wait/cancel/失败/显式单次都不回写）；
+   *   - **进程退出码与 stdout/stderr 逐字节不变**：trap 只写侧信道文件，不改任何流；
+   *     环境变量照旧**不跨调用保留**（不做 env 记账）。
    */
   def execute(
     command: String,
@@ -232,21 +350,42 @@ final class ShellSession private (
      * （`bg-cancel` 动作）按 jobId 精确杀对端进程树（1/N 判据）。None = 本地
      * 常规调用，零行为变化（默认值兼容全部既有调用方）。
      */
-    execKey: Option[String] = None
+    execKey: Option[String] = None,
+    /**
+     * **单次 cwd**（S1）：本调用在指定目录起步，**不**写回会话记账（显式单次不污染
+     * 默认）。None = 会话记账目录（旧行为起步点）。路径不可用 ⇒ 显式失败（禁静默
+     * 回退）。跨设备腿：设备侧会话的路径，绝不与会话记账混用。
+     */
+    oneShotCwd: Option[String] = None,
+    /**
+     * **宿主侧已接管的分离作业**（跨设备后台，S1 收口批）：本条 exec 是设备侧代宿主
+     * 同步跑的一条后台命令（宿主已摘除 `run_in_background` 并自行等结果/通知）。置位 ⇒
+     * 照常出读数（`(cwd:)` 仍是实测真实结束目录），但**不**推进会话记账（后台不回写）。
+     * 本机轨恒 false（本机后台走 [[executeBackground]]，压根不进本方法）。
+     */
+    detached: Boolean = false
   ): IO[ProcessResult] =
     for
       _ <- checkAlive *> touch
-      cwd <- currentDir.get
-      result <- runProcess(command, cwd, timeout, health, isBackground, execKey)
-      // On Windows (Git Bash), pwd -W returns Windows-style paths (C:/Users/...)
-      // which Java's File and Paths APIs accept. Plain pwd would return MSYS2
-      // paths (/c/Users/...) which are unusable for Read/Write/Edit tools.
-      newCwd <- runProcess(if isWindows then "pwd -W" else "pwd", cwd, 5.seconds).attempt.map {
-        case Right(r) => r.stdout.trim
-        case Left(_) => cwd // keep old cwd if pwd fails
-      }
-      _ <- currentDir.set(newCwd)
-    yield result.copy(cwd = newCwd)
+      sessionDir <- currentDir.get
+      startDir = oneShotCwd.map(_.trim).filter(_.nonEmpty).getOrElse(sessionDir)
+      // 观测面只在前台开：后台（含显式 run_in_background）不回写，也就不需要侧信道文件。
+      probe <- if isBackground then IO.pure(Option.empty[CwdProbe]) else CwdProbe.create().map(Some(_))
+      out <- (for
+        result <- runProcess(command, startDir, timeout, health, isBackground, execKey, probe.map(_.target))
+        observed <- probe.fold(IO.pure(Option.empty[String]))(_.read)
+        // 回写判据单点（见方法注释）：任一条不满足 ⇒ 记账保持原值。
+        writable = !isBackground &&
+          !detached &&
+          !health.exists(_.adoptedAsBackground.get()) &&
+          oneShotCwd.forall(_.trim.isEmpty) &&
+          result.exitCode == 0
+        _ <- if writable then observed.filter(CwdProbe.isUsableDir).fold(IO.unit)(currentDir.set) else IO.unit
+      yield
+        // 读数面：实测值优先（这条命令实际结束在哪），实测失败则回落到实际起步目录——
+        // 绝不把旧记账值冒充成本次读数。
+        result.copy(cwd = observed.filter(_.nonEmpty).getOrElse(startDir))).guarantee(probe.fold(IO.unit)(_.cleanup))
+    yield out
 
   /** Start a background job and return its job ID */
   def executeBackground(
@@ -275,6 +414,11 @@ final class ShellSession private (
      */
     onSlowDetected: Option[String => IO[Unit]] = None,
     /**
+     * S1 单次 cwd（Bash 显式 `cwd` 参数的后台面）：本命令在该目录起步；后台任务
+     * **不**写回会话记账（见 [[execute]] 回写判据）。None = 会话记账目录。
+     */
+    oneShotCwd: Option[String] = None,
+    /**
      * Merger write exclusion: when present, the job's execution fiber releases
      * the repository write hold at terminal state. `guarantee` runs on
      * completion, error AND cancellation, so every terminal path (normal
@@ -296,8 +440,10 @@ final class ShellSession private (
         jobId <- jobIdOverride.fold(IO.randomUUID.map(_.toString.take(8)))(IO.pure)
         deferred <- Deferred[IO, Either[Throwable, ProcessResult]]
         health = new JobHealth(outputSink = outputSink.getOrElse(_ => ()))
+        // 生存边界批：spawn 落地即把 pid 补进 running start-meta（崩溃对账判活输入）。
+        _ = health.pidListener = Some(pid => BgTaskOutputStore.recordPid(jobId, pid))
         fiber <-
-          val body = backgroundExecute(command, deferred, health, on_complete)
+          val body = backgroundExecute(command, deferred, health, on_complete, oneShotCwd)
           releaseAtTerminal.fold(body)(release => body.guarantee(release.attempt.void)).start
         hbFiber <- on_heartbeat match
           case Some(cb) => startHeartbeat(jobId, deferred, health, cb)
@@ -496,6 +642,34 @@ final class ShellSession private (
           }
     }
 
+  /**
+   * bgguard 批（fixbgdup 第 2 阶段 · 裁定 2026-12-01 08:45）：本会话仍在运行的**同一条
+   * 命令**（[[RunningDuplicate]]，取 startedAtMs 最早一条）。
+   *
+   *   - 「仍在运行」= `deferred.tryGet` 未落终态（[[BackgroundJob.isComplete]] 同源——
+   *     已完成未消费的条目在任务图里但不算在跑；等待/取消路径另有消费面，不经此探针）；
+   *   - 命令同一性 = 整条命令去首尾空白后**逐字相同**（不归一化、不比语义）；
+   *   - 探针纪律与 [[probeJobLiveness]] 同款：不 touch、不过 checkAlive、不锁
+   *     lifecycleMutex（纯只读，绝无副作用；终态延迟销毁窗口内同样可读）；
+   *   - 会话私有任务图 ⇒ 天然跨会话隔离（跨会话同命令不命中）。
+   */
+  def findRunningSameCommand(command: String): IO[Option[RunningDuplicate]] =
+    val wanted = command.trim
+    if wanted.isEmpty then IO.pure(None)
+    else
+      backgroundJobs.get.flatMap { jobs =>
+        jobs.toList
+          .collect { case (id, job) if job.command.trim == wanted => id -> job }
+          .traverse { case (id, job) => job.deferred.tryGet.map(terminal => (id, job, terminal.isEmpty)) }
+          .map { candidates =>
+            candidates
+              .collect { case (id, job, true) =>
+                RunningDuplicate(id, job.command, job.description, job.startedAtMs)
+              }
+              .minByOption(_.startedAtMs)
+          }
+      }
+
   /** List background jobs with completion status */
   def listBackgroundJobs(): IO[List[(String, Boolean, String)]] =
     lifecycleMutex.lock.surround {
@@ -643,7 +817,11 @@ final class ShellSession private (
    */
   private lazy val windowsBashPath: String = ShellSession.resolvedBashPath
 
-  private def buildProcessBuilder(command: String, cwd: String): ProcessBuilder =
+  private def buildProcessBuilder(
+    command: String,
+    cwd: String,
+    cwdProbe: Option[java.nio.file.Path] = None
+  ): ProcessBuilder =
     // On Mac/Linux: bash -c "command" — straightforward.
     // On Windows: bash -s — read commands from stdin. This avoids Java
     // ProcessBuilder's Windows argument quoting (which uses \" to escape
@@ -708,6 +886,9 @@ final class ShellSession private (
     )
     cordon.removals.foreach(k => pb.environment().remove(k))
     cordon.additions.foreach { case (k, v) => pb.environment().put(k, v) }
+    // S1 观测面（[[CwdProbe]]）：只把**路径**交给本进程的 shell（trap 里按变量名取），
+    // 不传任何值。无观测面 = 环境逐字节不变（后台腿零痕迹）。
+    cwdProbe.foreach(p => pb.environment().put(CwdProbe.EnvName, p.toString))
     pb.redirectErrorStream(false) // stdout/stderr separated
     pb
 
@@ -852,10 +1033,18 @@ final class ShellSession private (
     timeout: FiniteDuration,
     health: Option[JobHealth] = None,
     isBackground: Boolean = false,
-    execKey: Option[String] = None
+    execKey: Option[String] = None,
+    /**
+     * S1 观测面（[[CwdProbe]]）：Some = 本条命令在最前面追加一行 EXIT trap，把
+     * 真实结束目录写进该侧信道文件。None = 逐字节旧形态（后台腿）。
+     */
+    cwdProbe: Option[java.nio.file.Path] = None
   ): IO[ProcessResult] =
+    // 命令文本只在这里包装一次：`-c` 腿与 `-s`（stdin）腿必须拿到**同一份**文本，
+    // 否则 Windows 上 trap 会丢（观测面静默失效）。
+    val script = CwdProbe.script(command, cwdProbe, isWindows)
     IO.blocking {
-      try buildProcessBuilder(command, cwd).start()
+      try buildProcessBuilder(script, cwd, cwdProbe).start()
       catch
         case e: java.io.IOException =>
           throw new java.io.IOException(
@@ -868,7 +1057,10 @@ final class ShellSession private (
           )
     }.bracket { proc =>
       val h = health.getOrElse(new JobHealth())
-      val storeProc = IO(h.processRef.set(proc))
+      // 生存边界批：processRef 落地同点补记 pid（pidListener 由 executeBackground
+      // 装配 → BgTaskOutputStore.recordPid 写进 running start-meta；前台无监听
+      // = no-op）。
+      val storeProc = IO { h.processRef.set(proc); h.notePid(proc.pid()) }
       // 机制 E：进程启动即注册进 session 活动表（前台 + 后台），bracket
       // release 注销——restart/Stop 时 killSessionProcesses 靠它杀进程树。
       val registerActive = activeProcesses.update(_ + proc)
@@ -883,7 +1075,7 @@ final class ShellSession private (
         if isWindows then
           try
             val os = proc.getOutputStream()
-            os.write(command.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+            os.write(script.getBytes(java.nio.charset.StandardCharsets.UTF_8))
             os.close()
           catch case _: java.io.IOException => ()
       }
@@ -1068,14 +1260,16 @@ final class ShellSession private (
     command: String,
     deferred: Deferred[IO, Either[Throwable, ProcessResult]],
     health: JobHealth,
-    on_complete: Option[Either[Throwable, ProcessResult] => IO[Unit]] = None
+    on_complete: Option[Either[Throwable, ProcessResult] => IO[Unit]] = None,
+    /** S1 单次 cwd（见 [[executeBackground]]）：后台不写回记账。 */
+    oneShotCwd: Option[String] = None
   ): IO[Unit] =
     // Background jobs have no timeout — they run until completion or cancellation.
     // The idle-timeout health check may kill the process and complete the deferred
     // with a TimeoutException before execute() returns; in that case the on_complete
     // callback must receive the TimeoutException (not the raw exit-137 result) so
     // the agent gets a descriptive timeout message.
-    execute(command, 365.days, Some(health), isBackground = true).attempt.flatMap { result =>
+    execute(command, 365.days, Some(health), isBackground = true, oneShotCwd = oneShotCwd).attempt.flatMap { result =>
       deferred.tryGet.flatMap {
         case Some(existing) if existing.isLeft =>
           // Deferred already completed with an error (idle timeout, process death, etc.)

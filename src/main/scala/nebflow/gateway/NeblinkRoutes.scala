@@ -278,9 +278,19 @@ private[gateway] object NeblinkRoutes:
             selfBio <- sharedResources.friendService match
               case Some(fs) => fs.descriptions.map(_.selfBio)
               case None => IO.pure("")
+            // 登录架构批（C3 隔离闸读数，2026-12-02）：本实例是否处于「不得自动
+            // 登录 / 不得跳产线官网」的隔离态 —— **只读** EnrollGuard（闸 1 不改）。
+            // 无目标（案 b①）或隔离根×生产域（显式生产 URL 同判）⇒ true；控制台
+            // 前端只在该读数为**显式 false** 时才执行「未登录 → 跳官网个人主页」
+            // （旧网关/测试桩无此键 ⇒ 不跳：版本偏斜安全，隔离开发实例不误跳）。
+            enrollTarget <- neblinkServerUrl(None)
+            enrollIsolated = enrollTarget.fold(true)(u =>
+              EnrollGuard.prodFallbackRefusal.nonEmpty || EnrollGuard.enrollRefusal(u).nonEmpty
+            )
             r <- Ok(
               Json.obj(
                 "loggedIn" -> loggedIn.asJson,
+                "enrollIsolated" -> enrollIsolated.asJson,
                 "relay" -> relayStatus,
                 "friendPull" -> friendPull,
                 // 缺陷 A（加法字段，老消费方忽略未知键）：本机凭据面的可判读读数。
@@ -998,6 +1008,11 @@ private[gateway] object NeblinkRoutes:
         // 实跑 403 实证的鸡生蛋缺陷）。体语义逐字不变（缺体/坏体 = 纯登录）；
         // 匿名调用与凭据调用同一条 beginPkceLogin（含 switch marker 的显式
         // disarm——与「新 start 顶替旧待决」同语义，单飞槽本来如此）。
+        // 登录架构批（2026-12-02）：体加**可选** `returnTo`（官网回跳入口，CLI 两
+        // 入口传 `Branding.profileUrl`，回调完成后按它 302；白名单 =
+        // `LocalAutoLoginRoutes.validReturnTo` 单点）与 `takeover`（终端确认后的
+        // 显式接管位，L7）；应答加 `slotId` —— 发起方持有槽 id，轮询
+        // `/auth/state?slot=<id>` 读自己的槽（三入口并发不互踩）。
         bootstrapGate(req):
           neblinkService match
             case None => BadRequest(Json.obj("error" -> "NebLink service not initialized".asJson))
@@ -1020,21 +1035,31 @@ private[gateway] object NeblinkRoutes:
                   .flatMap(_.hcursor.downField("provider").as[String].toOption)
                   .flatMap(v => if v == "github" || v == "google" then Some(v) else None)
                   .getOrElse("")
-                // Embedded-default fallback: missing logto block resolves to the
-                // product's hosted auth service (fresh installs get PKCE login).
-                // The authorize URL itself has ONE builder — [[beginPkceLogin]] —
-                // shared with the switch-account landing continuation below.
-                // An explicit login start supersedes any pending switch handoff
-                // (the marker is single-use and must not survive a new attempt).
-                _ <- AuthRoutes.switchHandoff.disarm
-                authorizeUrl <- AuthRoutes.beginPkceLogin(ms, forceLogin, uiLocales, provider)
-                resp <- authorizeUrl match
-                  case Some(url) => Ok(Json.obj("authorizeUrl" -> url.asJson))
-                  // Logto unconfigured, or configured without the AC app id —
-                  // the PKCE login surface treats both as "not configured".
-                  // (Defensive: effectiveLogto always resolves via the embedded
-                  // default, so this arm only fires if that invariant changes.)
-                  case None => NotFound(Json.obj("error" -> "logto-not-configured".asJson))
+                takeover = bodyJson
+                  .flatMap(_.hcursor.downField("takeover").as[Boolean].toOption)
+                  .getOrElse(false)
+                returnTo = bodyJson.flatMap(_.hcursor.downField("returnTo").as[String].toOption)
+                resp <-
+                  if returnTo.exists(t => !LocalAutoLoginRoutes.validReturnTo(t)) then
+                    BadRequest(Json.obj("error" -> "invalid-returnTo".asJson))
+                  else
+                    // Embedded-default fallback: missing logto block resolves to the
+                    // product's hosted auth service (fresh installs get PKCE login).
+                    // The authorize URL itself has ONE builder — [[beginPkceLogin]] —
+                    // shared with the switch-account landing continuation below.
+                    // An explicit login start supersedes any pending switch handoff
+                    // (the marker is single-use and must not survive a new attempt).
+                    AuthRoutes.switchHandoff.disarm.flatMap { _ =>
+                      AuthRoutes.beginPkceLogin(ms, forceLogin, uiLocales, provider, returnTo, takeover).flatMap {
+                        case Some((url, slotId)) =>
+                          Ok(Json.obj("authorizeUrl" -> url.asJson, "slotId" -> slotId.asJson))
+                        // Logto unconfigured, or configured without the AC app id —
+                        // the PKCE login surface treats both as "not configured".
+                        // (Defensive: effectiveLogto always resolves via the embedded
+                        // default, so this arm only fires if that invariant changes.)
+                        case None => NotFound(Json.obj("error" -> "logto-not-configured".asJson))
+                      }
+                    }
               yield resp
 
       // Login-state poll for the frontend (pending while the hosted page is
@@ -1045,7 +1070,13 @@ private[gateway] object NeblinkRoutes:
       // （idle/pending/success/error + 分类诊断三段式，无凭据面），环回腿判据
       // 同 RestApiCtx.bootstrapGate。
       case req @ GET -> Root / "neblink" / "auth" / "state" =>
-        bootstrapGate(req)(AuthRoutes.pkceLogin.statusJson.flatMap(Ok(_)))
+        // 登录架构批（2026-12-02）：可选 `?slot=<id>` —— 发起方持槽读自己的槽；
+        // 未知/被淘汰的 id 回终态 `superseded`（轮询方停止等待）。无 slot =
+        // latest 槽（legacy 形状，加法 slotId 字段），老消费方逐字兼容。
+        bootstrapGate(req) {
+          val slot = req.uri.query.params.get("slot").map(_.trim).filter(_.nonEmpty)
+          AuthRoutes.pkceLogin.statusJsonFor(slot).flatMap(Ok(_))
+        }
 
       // Switch-account handoff readout (one-window switch, 2026-09-16). The app
       // window watches this after a switch gesture to tell the two cases apart:
@@ -1092,9 +1123,9 @@ private[gateway] object NeblinkRoutes:
 
       // Peer notification — lightweight ping to trigger immediate sync
       case req @ POST -> Root / "neblink" / "remote-exec" =>
-        verifyPeerAccess(req).flatMap {
+        verifyPeerAccessWithSource(req).flatMap {
           case Left(resp) => IO.pure(resp)
-          case Right((ms, req)) =>
+          case Right((ms, req, authSource)) =>
             req.as[Json].flatMap { body =>
               val hc = body.hcursor
               val action = hc.downField("action").as[String].getOrElse("")
@@ -1120,6 +1151,15 @@ private[gateway] object NeblinkRoutes:
                     case Right(json) => Ok(Json.obj("output" -> json.noSpaces.asJson))
                     case Left(err) => Ok(Json.obj("error" -> err.asJson, "output" -> "".asJson))
                   }
+                case "RevealPath" =>
+                  // 对端「在所在设备的文件浏览器中定位」（pop-file-card-ctx 批
+                  // 2026-12-01）：与 BgCancel 同表同安全面；收端两道闸（共享白名单 +
+                  // nf-file 判据）后执行平台打开器。旧引擎无本 case ⇒ 落到下方
+                  // `Unknown tool` BadRequest——发送侧据此给「对端引擎过旧」显式文案。
+                  nebflow.neblink.misc.RevealPathAction.handle(params).flatMap {
+                    case Right(json) => Ok(Json.obj("output" -> json.noSpaces.asJson))
+                    case Left(err) => Ok(Json.obj("error" -> err.asJson, "output" -> "".asJson))
+                  }
                 case _ =>
                   val toolOpt = nebflow.core.tools.ToolRegistry.TOOL_MAP.get(action)
                   toolOpt match
@@ -1130,14 +1170,14 @@ private[gateway] object NeblinkRoutes:
                       // 发送侧会话默认设备上下文注入）→ 对端会话初始 cwd——「派发任务
                       // 的命令 cwd 指向设备 workspace」。目录不存在 ⇒ BashTool
                       // resolveCwdOrFail fail-closed。relay 腿同款（NeblinkRelayTunnel）。
-                      val cwdOpt =
-                        params("cwd").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
-                      val ctx = nebflow.core.tools.ToolContext(
-                        projectRoot = projectRoot,
-                        isRemoteExec = true,
-                        sessionCwd = cwdOpt
-                      )
-                      tool.call(params, ctx).attempt.flatMap {
+                      //
+                      // S1 收口批（2026-11-29）：三键语义分开（协议单点 =
+                      // [[nebflow.core.tools.RemoteShellLane]]）：`cwd` = 模型显式单次，
+                      // `seatCwd` = 引擎座椅（仅会话初 cwd），`shellSession` = 车道键
+                      // （= shell 会话键，跨 delegate 零共享）。私有键进工具面前剥离。
+                      val (toolParams, ctx) =
+                        nebflow.core.tools.RemoteShellLane.receiverContext(params, action, projectRoot, authSource)
+                      tool.call(toolParams, ctx).attempt.flatMap {
                         case Right(Right(result)) => Ok(Json.obj("output" -> result.asJson))
                         case Right(Left(err)) => Ok(Json.obj("error" -> err.message.asJson, "output" -> "".asJson))
                         case Left(e) =>
@@ -1495,16 +1535,21 @@ private[gateway] object NeblinkRoutes:
   private def verifyPeerAccess(req: Request[IO])(using
     ctx: RestApiCtx
   ): IO[Either[Response[IO], (NeblinkService, Request[IO])]] =
+    verifyPeerAccessWithSource(req).map(_.map { case (ms, r, _) => (ms, r) })
+
+  private def verifyPeerAccessWithSource(req: Request[IO])(using
+    ctx: RestApiCtx
+  ): IO[Either[Response[IO], (NeblinkService, Request[IO], String)]] =
     import ctx.*
 
-    // 既有 IP/网络判据（原体逐字，返回形按新签名包一层 (ms, req)；ms 显式入参——
+    // 既有 IP/网络判据（原体逐字，返回形按新签名包一层 (ms, req, authSource)；ms 显式入参——
     // 本 helper 定义在 neblinkService match 之前，不捕获 case 绑定）。
     def trustByIp(
       ms: NeblinkService,
       req: Request[IO]
-    ): IO[Either[Response[IO], (NeblinkService, Request[IO])]] =
+    ): IO[Either[Response[IO], (NeblinkService, Request[IO], String)]] =
       val remoteIp = req.remoteAddr.fold("")(a => a.toString)
-      if ms.isTrustedPeer(remoteIp) then IO.pure(Right((ms, req)))
+      if ms.isTrustedPeer(remoteIp) then IO.pure(Right((ms, req, s"p2p-ip-$remoteIp")))
       else
         val callerDeviceId =
           req.headers.get(CIString("x-neblink-device")).map(_.head.value).getOrElse("")
@@ -1512,7 +1557,7 @@ private[gateway] object NeblinkRoutes:
           case true =>
             logger.info(
               s"Peer $callerDeviceId trusted by device-ID membership (IP $remoteIp not in trusted list)"
-            ) *> IO.pure(Right((ms, req)))
+            ) *> IO.pure(Right((ms, req, s"p2p-dev-${callerDeviceId.trim}")))
           case false =>
             IO.pure(
               Left(
@@ -1539,7 +1584,7 @@ private[gateway] object NeblinkRoutes:
             val reqPath = req.uri.path.toString
             val reqMethod = req.method.name
 
-            def hmacReject(reason: String): IO[Either[Response[IO], (NeblinkService, Request[IO])]] =
+            def hmacReject(reason: String): IO[Either[Response[IO], (NeblinkService, Request[IO], String)]] =
               mode match
                 case nebflow.core.device.DeviceAuthMode.Required =>
                   logger.warn(
@@ -1556,10 +1601,10 @@ private[gateway] object NeblinkRoutes:
                       s"reason=$reason — accepted by existing IP criteria (would 401 under required)"
                   ) *> trustByIp(ms, req)
 
-            def hmacValid(req2: Request[IO]): IO[Either[Response[IO], (NeblinkService, Request[IO])]] =
+            def hmacValid(req2: Request[IO]): IO[Either[Response[IO], (NeblinkService, Request[IO], String)]] =
               logger.info(
                 s"[deviceAuth] mode=$mode hmac=valid device=$hdrDevice ip=$remoteIp path=$reqMethod $reqPath — trusted by paired signature (IP criteria bypassed)"
-              ) *> IO.pure(Right((ms, req2)))
+              ) *> IO.pure(Right((ms, req2, s"p2p-dev-${hdrDevice.trim}")))
 
             if hdrTs.isEmpty && hdrNonce.isEmpty && hdrSig.isEmpty then
               // 无头：audit = 观察行 + 既有判据；required = fail-closed 401（不读体——判据不需要）。
@@ -1606,7 +1651,7 @@ private[gateway] object NeblinkRoutes:
 
     end match
 
-  end verifyPeerAccess
+  end verifyPeerAccessWithSource
 
   /**
    * 解析 Dropbox 分块头。**只有** `X-Dropbox-Proto` 明确为 1（且其余必需头齐备）时才
@@ -1679,11 +1724,12 @@ private[gateway] object NeblinkRoutes:
     json: Json,
     logtoRefresh: Option[String] = None,
     logtoIdToken: Option[String] = None,
-    explicitUserAction: Boolean = false
+    explicitUserAction: Boolean = false,
+    takeover: Boolean = false
   )(using ctx: RestApiCtx): IO[org.http4s.Response[IO]] =
     import ctx.*
 
-    completeDeviceEnrollmentDetailed(ms, resolvedUrl, json, logtoRefresh, logtoIdToken, explicitUserAction)
+    completeDeviceEnrollmentDetailed(ms, resolvedUrl, json, logtoRefresh, logtoIdToken, explicitUserAction, takeover)
       .flatMap {
         case Right(networkId) =>
           // 未走 ApiJson 信封助手:{ok:true,networkId} 两键但非 message,与 {ok,message} 族不同形,保持手写(2026-09-25)
@@ -1706,9 +1752,12 @@ private[gateway] object NeblinkRoutes:
    */
   private def proxyPost(serverUrl: String, path: String, body: String): IO[Either[String, Json]] =
     IO.blocking {
-      // The shared OutboundHttpClients.Policy.Direct15s client: HTTP/1.1, system
+      // 阶段 1 收编（2026-12-02）：`OutboundHttpClients` 已退役，工厂在层内
+      // `nebflow.net.HttpFaces`（outboundDirect15s：HTTP/1.1、直连、15s——语义同档）。
+      val client = nebflow.net.HttpFaces.httpClient(nebflow.net.HttpFaces.outboundDirect15s)
       // proxy bypassed, 15 s connect. Previously built per call (device-flow
-      // code/token/enroll) — now one memoized instance (D5, 2026-09-13).
+      // code/token/enroll) — now one memoized instance (D5, 2026-09-13; 阶段 1
+      // 收编后单源在 `nebflow.net.HttpFaces`，per-policy memoized 语义保持).
       //
       // D1 — why HTTP/1.1 here, and what would flip it:
       //   · Evidence: this peer is the neblink-server, behind the SAME Caddy as
@@ -1724,7 +1773,6 @@ private[gateway] object NeblinkRoutes:
       //     POST in the outbound-failure counters, or a reproduced TLS alert,
       //     or same-window h2 p95 > h1 p95 × 1.2 (n ≥ 100/arm) — then re-review
       //     the pin (not before; no version decision moves on this evidence).
-      val client = OutboundHttpClients.client(OutboundHttpClients.Policy.Direct15s)
       val request = java.net.http.HttpRequest
         .newBuilder()
         .uri(java.net.URI.create(s"${serverUrl.stripSuffix("/")}$path"))
@@ -1900,7 +1948,8 @@ private[gateway] object NeblinkRoutes:
                               enrollJson,
                               tokens.refreshToken,
                               tokens.idToken,
-                              explicitUserAction = true
+                              explicitUserAction = true,
+                              takeover = takeover
                             )
                         case Left(rejection) =>
                           loginRateGuard.recordFailure(remoteKey) *>

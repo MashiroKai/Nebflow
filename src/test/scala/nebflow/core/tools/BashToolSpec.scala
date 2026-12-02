@@ -7,6 +7,7 @@ import io.circe.syntax.*
 import munit.CatsEffectSuite
 
 import java.nio.file.{Files, Paths}
+
 import scala.concurrent.duration.*
 
 /**
@@ -37,7 +38,9 @@ class BashToolSpec extends CatsEffectSuite:
       "Bash(bgcancel 5ae70e59)"
     )
     assertEquals(
-      BashTool.summarize(JsonObject("background_job_id" -> id.asJson, "timeout" -> 1000.asJson, "cancel_background_job" -> true.asJson)),
+      BashTool.summarize(
+        JsonObject("background_job_id" -> id.asJson, "timeout" -> 1000.asJson, "cancel_background_job" -> true.asJson)
+      ),
       "Bash(bgcancel 5ae70e59)"
     )
   }

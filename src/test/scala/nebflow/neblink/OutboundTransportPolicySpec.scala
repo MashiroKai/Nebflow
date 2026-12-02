@@ -1,7 +1,5 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import ch.qos.logback.classic.Logger as LogbackLogger
@@ -9,11 +7,13 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import com.sun.net.httpserver.{HttpExchange, HttpServer}
 import munit.FunSuite
+import nebflow.neblink.core.*
 import org.slf4j.LoggerFactory
 
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
 import java.net.{InetAddress, InetSocketAddress, ServerSocket}
 import java.util.concurrent.ConcurrentLinkedQueue
+
 import scala.jdk.CollectionConverters.*
 
 /**
@@ -21,9 +21,10 @@ import scala.jdk.CollectionConverters.*
  *
  *   - 件 1：`NeblinkClient.sendRequestTimed` 的出网异常分桶仪表 —— 分类正确 +
  *     真异常真落日志（不是只看代码里有这行）；
- *   - 件 3：`OutboundHttpClients` 共享策略工厂 —— 身份/构数 + **网络层**复用
- *     观测（共享 client 两次请求同一源端口；改前的 per-call client 两次请求
- *     两个源端口）。
+ *   - 件 3：出站共享策略工厂 —— 身份/构数 + **网络层**复用观测（共享 client
+ *     两次请求同一源端口；改前的 per-call client 两次请求两个源端口）。
+ *     阶段 1 收编（2026-12-02）：工厂单点迁层——`nebflow.net.HttpFaces`（原
+ *     `OutboundHttpClients` 退役），断言逐条保持。
  *
  * 只用本机 127.0.0.1 与 JDK 自带的 com.sun.net.httpserver：零外部网络、零新进程。
  */
@@ -160,18 +161,18 @@ class OutboundTransportPolicySpec extends FunSuite:
   // ── 件 3：共享工厂（策略单点 + 复用非 0） ─────────────────────────────────
 
   test("the factory memoizes one client per policy, with the two policies' timeouts/proxy preserved") {
-    val before = OutboundHttpClients.constructedClients
-    val direct1 = OutboundHttpClients.client(OutboundHttpClients.Policy.Direct15s)
-    val direct2 = OutboundHttpClients.client(OutboundHttpClients.Policy.Direct15s)
-    val direct3 = OutboundHttpClients.client(OutboundHttpClients.Policy.Direct15s)
-    val proxied = OutboundHttpClients.client(OutboundHttpClients.Policy.SystemProxy10s)
+    val before = nebflow.net.HttpFaces.constructedClients
+    val direct1 = nebflow.net.HttpFaces.httpClient(nebflow.net.HttpFaces.outboundDirect15s)
+    val direct2 = nebflow.net.HttpFaces.httpClient(nebflow.net.HttpFaces.outboundDirect15s)
+    val direct3 = nebflow.net.HttpFaces.httpClient(nebflow.net.HttpFaces.outboundDirect15s)
+    val proxied = nebflow.net.HttpFaces.httpClient(nebflow.net.HttpFaces.outboundSystemProxy10s)
 
     assert(direct1 eq direct2, "same policy must return the same instance")
     assert(direct2 eq direct3, "same policy must return the same instance")
     assert(!(direct1 eq proxied), "different policies must not share an instance")
 
-    val built = OutboundHttpClients.constructedClients - before
-    println(s"[factory] lookups=4 (3x Direct15s + 1x SystemProxy10s) constructions=$built")
+    val built = nebflow.net.HttpFaces.constructedClients - before
+    println(s"[factory] lookups=4 (3x direct15s + 1x systemProxy10s) constructions=$built")
     assert(built <= 2, s"4 lookups must construct at most 2 clients (one per policy), built=$built")
 
     // 策略语义与改前逐字一致：两处都是 h1；15s 直连 vs 10s 走系统代理
@@ -179,8 +180,8 @@ class OutboundTransportPolicySpec extends FunSuite:
     assertEquals(proxied.version(), HttpClient.Version.HTTP_1_1)
     assertEquals(direct1.connectTimeout().get().getSeconds, 15L)
     assertEquals(proxied.connectTimeout().get().getSeconds, 10L)
-    assert(direct1.proxy().isPresent, "Direct15s must pin the no-proxy selector")
-    assert(proxied.proxy().isEmpty, "SystemProxy10s must leave the JDK default proxy selector")
+    assert(direct1.proxy().isPresent, "outboundDirect15s must pin the no-proxy selector")
+    assert(proxied.proxy().isEmpty, "outboundSystemProxy10s must leave the JDK default proxy selector")
   }
 
   test("the shared client reuses its TCP connection; the pre-change per-call clients do not") {
@@ -199,7 +200,7 @@ class OutboundTransportPolicySpec extends FunSuite:
     server.start()
     val port = server.getAddress.getPort
     try
-      val shared = OutboundHttpClients.client(OutboundHttpClients.Policy.Direct15s)
+      val shared = nebflow.net.HttpFaces.httpClient(nebflow.net.HttpFaces.outboundDirect15s)
       assertEquals(get(shared, s"http://127.0.0.1:$port/ping"), "pong")
       assertEquals(get(shared, s"http://127.0.0.1:$port/ping"), "pong")
       val sharedPorts = seen.asScala.toList

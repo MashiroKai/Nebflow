@@ -8,8 +8,7 @@ import munit.CatsEffectSuite
 import nebflow.actor.ActorSystem
 import nebflow.agent.{SharedResources, SpecResources}
 import nebflow.core.entity.{BuiltinAgents, EntityLoader}
-import nebflow.core.tools.NodeEditTool
-import nebflow.core.tools.ToolContext
+import nebflow.core.tools.{NodeEditTool, ToolContext}
 import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk}
 
 import scala.concurrent.duration.*

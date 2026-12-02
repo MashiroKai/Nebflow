@@ -75,13 +75,15 @@ lazy val root = (project in file("."))
     // 发布态必须 dist 且 fresh（2026-11-21）：装配带 webdist 属性时，资源收集前先经
     // `build-web.mjs --ensure` 判内容新鲜度——源已变即就地重打包；打包失败 ⇒ 装配失败，
     // 绝不把过期 dist 静默打进 jar。CI 的显式 build-web 步骤仍在前，本闸是同款兜底。
-    Compile / unmanagedResources := (Compile / unmanagedResources).dependsOn(Def.task {
-      val base = baseDirectory.value
-      if (sys.props.contains(s"${BrandingBuild.lowerName}.webdist")) {
-        val rc = scala.sys.process.Process(Seq("node", "scripts/build-web.mjs", "--ensure"), base).!
-        if (rc != 0) sys.error(s"web-dist freshness ensure failed (node scripts/build-web.mjs --ensure, rc=$rc)")
-      }
-    }).value,
+    Compile / unmanagedResources := (Compile / unmanagedResources)
+      .dependsOn(Def.task {
+        val base = baseDirectory.value
+        if (sys.props.contains(s"${BrandingBuild.lowerName}.webdist")) {
+          val rc = scala.sys.process.Process(Seq("node", "scripts/build-web.mjs", "--ensure"), base).!
+          if (rc != 0) sys.error(s"web-dist freshness ensure failed (node scripts/build-web.mjs --ensure, rc=$rc)")
+        }
+      })
+      .value,
     scalaVersion := "3.5.2",
     libraryDependencies ++= Seq(
       // CLI
@@ -222,6 +224,9 @@ lazy val root = (project in file("."))
         // 堆上限按机器比例（12.5%：本机 16GB ⇒ 2GB，与旧 -Xmx2g 等价、零行为变化，
         // 换机自适应）。作者已显式拒绝「升 3GB」⇒ 🔴 不得取 25%（本机即 4GB）；
         // 日后加大配额 = 只改这一个数（须新裁）。🔴 不得与任何 -Xmx 并存（会被覆盖成死码）。
+        // 宿主保护第一期（2026-12-02）：本块只剩 dev/sbt fork 面的 JVM 选项；**发行面
+        // 的堆上限单点 = `nebflow.cli.JvmHeapPlan`**（比例+夹取+配置键 + OOM 开关/转储
+        // 水位闸，`stand jvm-args` 可对账）——改堆默认去那里，不要在本块加发行面参数。
         "-XX:MaxRAMPercentage=12.5",
         "-XX:+UseStringDeduplication",
         "-XX:+AlwaysPreTouch",

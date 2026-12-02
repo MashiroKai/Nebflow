@@ -7,6 +7,7 @@ import io.circe.syntax.*
 import munit.CatsEffectSuite
 
 import java.util.concurrent.atomic.AtomicReference
+
 import scala.concurrent.duration.*
 
 /**
@@ -54,7 +55,10 @@ class BashAutoBackgroundSpec extends CatsEffectSuite:
       .call(
         JsonObject("background_job_id" -> jobId.asJson, "timeout" -> 1.asJson),
         // Test-only 1ms minimum keeps sampling fast; production default is BashResilienceConfig.DefaultBackgroundWaitMinimumMs.
-        ToolContext(projectRoot = "/tmp", bashConfig = nebflow.shared.BashResilienceConfig(backgroundWaitMinimumMs = 1L))
+        ToolContext(
+          projectRoot = "/tmp",
+          bashConfig = nebflow.shared.BashResilienceConfig(backgroundWaitMinimumMs = 1L)
+        )
       )
       .map {
         case Right(out) => out

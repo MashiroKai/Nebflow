@@ -2,10 +2,9 @@ package nebflow.core.tools
 
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
-import munit.CatsEffectSuite
-import io.circe.Json
-import io.circe.JsonObject
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
+import munit.CatsEffectSuite
 import nebflow.shared.PathUtil
 
 class ToolLoaderSpec extends CatsEffectSuite:

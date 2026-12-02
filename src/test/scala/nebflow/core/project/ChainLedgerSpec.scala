@@ -4,6 +4,7 @@ import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.syntax.*
 import munit.CatsEffectSuite
+
 import scala.concurrent.duration.*
 
 /**

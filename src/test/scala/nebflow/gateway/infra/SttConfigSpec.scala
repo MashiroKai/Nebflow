@@ -1,11 +1,10 @@
 package nebflow.gateway.infra
 
-import nebflow.gateway.*
-
 import cats.effect.unsafe.implicits.global
 import io.circe.parser.parse
 import io.circe.syntax.*
 import munit.FunSuite
+import nebflow.gateway.*
 import nebflow.shared.PathUtil
 
 /**

@@ -5,7 +5,7 @@
 // 过滤、两级组头/子行、空态自动收起），本文件骨架（indicator/uptime/fetch/stuck
 // 族）沿用远端抽取形态。
 import state from '../state.js';
-import { sendWs } from '../ws.js';
+import { sendWs, onMessage } from '../ws.js';
 import { t } from '../i18n.js';
 import { key } from '../branding.js';
 // 术语统一批（2026-11-06 作者令逐字「统一 根据英文」）：身份/类型徽标词**只**从单源
@@ -23,7 +23,9 @@ import { bgStatusHtml } from '../bgRowStatus.js';
 import { findViewBySessionId, activeView, setActiveView, chatViews } from '../chatView.js';
 // managePanel 的停止腿（WS cancelAgent + 1.5s 无结果回落 interrupt）是本面板
 // 「删除运行中行」的唯一复用点——不在本文件复制第二套停止逻辑（行级圆钮批 2026-11-26）。
-import { fmtUptime, isFailedSnapshotStatus, requestStopSession } from '../managePanel.js';
+// 人工取消确认批（2026-11-28）：本面板走的是共用确认闸 confirmStopSession（停止原语
+// 只由闸的确认回调调用），面板不再直呼原语。
+import { fmtUptime, isFailedSnapshotStatus, confirmStopSession } from '../managePanel.js';
 import { openStepPopup as openFlowStepPopup } from '../flowAgentPopup.js';
 import { openStepPopup as openBgAgentPopup } from '../bgAgentPopup.js';
 import { resolveProviderLabel } from '../providerFailureStatus.js';
@@ -31,7 +33,9 @@ import { resolveProviderLabel } from '../providerFailureStatus.js';
 // liveSource 挂载在 delegateChainProvider.js，由 main.js 侧 import 触发）。
 import { listDelegateRows, listDelegateChildren, getChainByTask } from '../delegateChainStub.js';
 // 模型粒度批（作者令 2026-11-06 20:36）：手动恢复两档的 REST 缝（逐个 / 一键全部）。
-import { restoreDelegate, restoreAllDelegates } from '../delegateApi.js';
+// bg-lifecycle 批（C1/B1 · 2026-12-01 作者裁定「× 真删／一键清理」）：服务端剪行两档
+// ——逐行 ×（remove-task）与头部一键清理终态（clear-terminal）。
+import { restoreDelegate, restoreAllDelegates, removeBgTask, clearTerminalBgTasks } from '../delegateApi.js';
 // 节点子智能体可见性批（2026-11-07）：节点父的 store 子条目补拉（provider 镜像的唯一
 // 补拉口——读面仍是 delegateChainStub.listDelegateChildren 那一个）。
 import { ensureChildren, listScopedTasks, refreshScopedTasks } from '../delegateChainProvider.js';
@@ -54,6 +58,8 @@ import {
   freezeReasonLabelKey,
   delegateFreezeWire,
   delegateFreezeIsInfra,
+  delegateFreezeCodeOf,
+  storeFreezeInfoOf,
 } from '../freezeState.js';
 
 // --- Multi-agent events ---
@@ -580,7 +586,9 @@ function bgDelegateBadgeWord(execMode) {
 }
 
 /** Store 子条目状态 → 面板行状态（SubAgentTask 值域 running|completed|failed|restarting；
- *  未知归 active 保守侧——不臆造终态）。 */
+ *  未知归 active 保守侧——不臆造终态）。
+ *  frozen-auto-wake 批（2026-12-01）：`frozen` 不再折成 active——冻结 = 就地停住等
+ *  唤醒，画成「进行中」正是作者报障的面（刷新/重启后冻结行无徽标无唤醒钮）。 */
 function bgStoreChildState(status) {
   if (status === 'completed') return 'done';
   if (status === 'cancelled') return 'cancelled';
@@ -588,6 +596,7 @@ function bgStoreChildState(status) {
   // 模型粒度批（作者令 2026-11-06 20:36）：重启/崩溃中断 = 待手动恢复（后端零通知、
   // 不自动恢复；`pending-recovery` 由 SubAgentStartupRecovery 标记）——不是进行中。
   if (status === 'pending-recovery') return 'pending-recovery';
+  if (status === 'frozen') return 'frozen';
   return 'active';
 }
 
@@ -603,7 +612,9 @@ const REMOTE_ROW_STATE = {
   restarting: 'active',
   'ready-to-merge': 'waiting',
   completed: 'done',
-  cancelled: 'done',
+  // 取消/失败可读批（bg-lifecycle 审计 D1）：远端投影行同样不再把 cancelled 折成
+  // done——跨设备行也须与完成可辨（同一张 BG_STATUS_VISUAL 表出图标）。
+  cancelled: 'cancelled',
   failed: 'error',
 };
 
@@ -615,8 +626,18 @@ function bgRemoteRowState(status) {
 /** 单行远端投影 HTML（设备分组内的行；display-only，零点击锚）。 */
 function bgRemoteRowHtml(info, device) {
   const rowState = bgRemoteRowState(info.status);
-  const terminal = rowState === 'done' || rowState === 'error';
-  const statusLabel = t('subagents.status.' + (rowState === 'active' ? 'running' : rowState));
+  // 取消/失败可读批（bg-lifecycle 审计 D1）：cancelled 是终态（不挂运行时钟、结局词
+  // 上屏），词复用既有 flowmap.st.cancelled——远端行与本地行同一张视觉表。
+  const terminal = rowState === 'done' || rowState === 'error' || rowState === 'cancelled';
+  const statusLabel = rowState === 'cancelled'
+    ? t('flowmap.st.cancelled')
+    : t('subagents.status.' + (rowState === 'active' ? 'running' : rowState));
+  const outcomePart = terminal
+    ? '<span class="bg-task-ended" title="' + escapeHtml(t('subagents.endedTip')) + '">'
+      + escapeHtml(rowState === 'done' ? t('subagents.status.done')
+        : rowState === 'cancelled' ? t('flowmap.st.cancelled') : t('subagents.status.error'))
+      + '</span>'
+    : '';
   const kindWord = bgMemberKindWord({ source: String(info.source || ''), sessionId: String(info.sessionId || '') });
   const kindPart = kindWord ? '<span class="bg-task-kind">' + escapeHtml(kindWord) + '</span>' : '';
   // 设备角标（「跑在哪」轴）+ 离线角标（保留最后态，不消失不假装死亡——在线性
@@ -645,6 +666,7 @@ function bgRemoteRowHtml(info, device) {
       '<div class="bg-task-line bg-task-main bg-task-row-line1">' +
         namePart +
         bgStatusHtml(rowState, { label: statusLabel }) +
+        outcomePart +
         uptimePart +
       '</div>' +
       '<div class="bg-task-line bg-task-row-line2 bg-task-badges">' +
@@ -839,6 +861,11 @@ function bgScopeStoreChildren(sid) {
 function bgScopeStoreInfo(child, parentSid) {
   const c = child && typeof child === 'object' ? child : {};
   const status = String(c.status || '');
+  // frozen-auto-wake 批（2026-12-01）：冻结读数单点（storeFreezeInfoOf）——冻结行带出
+  // frozen/frozenReason/frozenDetail（此前一揽子 frozen:false 把 durable store 的冻结行
+  // 折成「进行中」，冻结徽标与唤醒入口整体消失——作者报障的正脸）；非冻结行维持原
+  // 一揽子清位（executionStatus 在场时）。
+  const freezeInfo = storeFreezeInfoOf(c);
   return {
     // 陈旧面板行批（2026-11-18）：durable store 的 `pending-recovery`（SubAgentStartupRecovery
     // 标记的重启打断行）**原样带出**给状态机——旧实现在此把它折进 'Processing'（见下
@@ -857,7 +884,11 @@ function bgScopeStoreInfo(child, parentSid) {
     kind: String(c.source || ''),
     status: status === 'failed' || c.incomplete ? 'Error' : (status === 'completed' || status === 'cancelled') ? 'Idle' : 'Processing',
     done: !c.incomplete && (status === 'completed' || status === 'cancelled'),
-    ...(c.executionStatus ? { frozen: false, freeze: null, waiting: null, stuck: null } : {}),
+    ...(freezeInfo
+      // frozen-auto-wake 批：冻结行带出冻结读数（frozen + 线值 + 详情）——行状态机
+      // （isFrozenFamily）与唤醒钮判据（delegateFreezeWire）据此复原冻结语义。
+      ? { frozen: true, frozenReason: freezeInfo.reasonWire, frozenDetail: freezeInfo.detail }
+      : c.executionStatus ? { frozen: false, freeze: null, waiting: null, stuck: null } : {}),
     executionStatus: String(c.executionStatus || ''),
     terminalReason: String(c.terminalReason || ''),
     currentTool: c.activityLabel || c.executionStatus || null,
@@ -891,7 +922,9 @@ function bgTaskDiagHtml(raw) {
  *  falls back to the conservative idle). */
 const BG_FLOW_NODE_STATE = {
   pending: 'idle', running: 'active', interrupted: 'idle', completed: 'done',
-  failed: 'error', cancelled: 'done', blocked: 'stuck',
+  // 取消/失败可读批（bg-lifecycle 审计 D1）：flow 节点终态「已取消」同样走自己的
+  // 视觉档（词面由 BG_FLOW_WORD_KEY 的 flowmap.st.cancelled 出，图标归 BG_STATUS_VISUAL）。
+  failed: 'error', cancelled: 'cancelled', blocked: 'stuck',
 };
 
 /** flow 节点状态 → 面板状态词键（ROW_STATUS 值域；既有键复用，零新键）。 */
@@ -2124,18 +2157,36 @@ function bgAddrPart(info) {
  *     session 级 pause 端点 ⇒ 删除运行行 = 停止 + 移出面板），故带 `data-bg-row-stop`；
  *   · 恢复 = 既有 `data-bg-restore` 路径（POST /api/delegates/restore），只给**真可恢复**
  *     的行（pending-recovery）；cancelled 在 `ManualRevival.isRestorableRow` 里不可恢复
- *     ⇒ 不给钮（不做死按钮）。
+ *     ⇒ 不给钮（不做死按钮）；
+ *   · 围观（BU 支2 · 设计稿 §二）：globe 圆钮，**恢复钮之前**——三态由引擎快照行
+ *     `browserWatch` 投影单点决定（前端零推导）：未挂载 = 零钮；挂载无活跃会话 =
+ *     禁用态（族内既有 0.5 档）tooltip「暂无活跃浏览器会话」；有会话 = 可点（建
+ *     `browser-watch:<agent会话id>` 签并激活/幂等聚焦）；接管中 = 品牌绿状态点 +
+ *     tooltip「接管中——围观画面照常可开」。按钮永远只开只读围观，输入只走接管链。
  *
- * @param {{rowKey: string, state: string, restorable?: boolean}} args
+ * @param {{rowKey: string, state: string, restorable?: boolean, watch?: {available: boolean, session: boolean, takingOver: boolean}, agentName?: string}} args
  * @returns {string} 行右槽 HTML（rowKey 缺席 = 不给槽——没有键就没法定位这一行）
  */
-function bgRowActionsHtml({ rowKey, state, restorable = false }) {
+function bgRowActionsHtml({ rowKey, state, restorable = false, watch = null, agentName = '' }) {
   const rowKeyStr = String(rowKey || '');
   if (!rowKeyStr) return '';
   const running = String(state || '') === 'active';
   const delLabel = running ? t('subagents.rowStopDelete') : t('subagents.rowDelete');
   const delTip = running ? t('subagents.rowStopDeleteTip') : t('subagents.rowDeleteTip');
   const stopAttr = running ? ' data-bg-row-stop="1"' : '';
+  // 围观钮（BU 支2 · §二）：available 缺席/ false = 未挂载 = 零钮（falsy 契约）。
+  const watchTipKey = watch && watch.available
+    ? (!watch.session ? 'subagents.watchTipIdle' : (watch.takingOver ? 'subagents.watchTipTakingOver' : 'subagents.watchTip'))
+    : '';
+  const watchBtn = (watch && watch.available)
+    ? '<button type="button" class="nf-ic-btn bg-row-btn nf-ic-key" data-nf-ic="watch"'
+      + ' data-bg-watch="' + escapeHtml(rowKeyStr) + '" data-bg-watch-agent="' + escapeHtml(String(agentName || '')) + '"'
+      + (watch.session ? '' : ' disabled')
+      + ' aria-label="' + escapeHtml(t(watchTipKey)) + '" title="' + escapeHtml(t(watchTipKey)) + '">'
+      + nfIconHtml('watch')
+      + (watch.takingOver ? '<span class="bg-watch-dot" aria-hidden="true"></span>' : '')
+      + '</button>'
+    : '';
   const restoreBtn = restorable
     ? '<button type="button" class="nf-ic-btn bg-row-btn nf-ic-key" data-nf-ic="restore"'
       + ' data-bg-restore="' + escapeHtml(rowKeyStr)
@@ -2143,6 +2194,7 @@ function bgRowActionsHtml({ rowKey, state, restorable = false }) {
       + escapeHtml(t('subagents.rowRestoreTip')) + '">' + nfIconHtml('restore') + '</button>'
     : '';
   return '<span class="bg-row-actions" role="group" aria-label="' + escapeHtml(t('subagents.rowActions')) + '">'
+    + watchBtn
     + restoreBtn
     + '<button type="button" class="nf-ic-btn bg-row-btn nf-ic-key" data-nf-ic="delete"'
     + ' data-bg-row-clear="' + escapeHtml(rowKeyStr) + '"'
@@ -2152,11 +2204,18 @@ function bgRowActionsHtml({ rowKey, state, restorable = false }) {
 }
 
 export function bgTaskRowHtml(id, info, opts = {}) {
-  const rawState = bgRowState(info);
+  const rawState0 = bgRowState(info);
+  // 取消/失败可读批（bg-lifecycle 审计 D1，作者实证「取消长得很像完成」）：store 行的
+  // cancelled 在 bgScopeStoreInfo 的呈现折法里与 completed 同读数（done=true →
+  // bgRowState='done' → ✓）——呈现态在此按**未折源词**翻案：cancelled 走自己的图标/
+  // 词档。prune 不受影响（bgRowLifecycleState 读 storeStatus 原词 / bgStoreChildState，
+  // 本就归 cancelled 档；本批不碰 bgRowLifecyclePrune 与隐藏集合）。
+  const rawState = rawState0 === 'done' && String((info && info.storeStatus) || '') === 'cancelled'
+    ? 'cancelled' : rawState0;
   // 延续态覆写只对终态基座行生效（进行中 delegate 行的链子行走普通两级呈现）。
-  const chainContinued = !!(opts.chainContinued && (rawState === 'done' || rawState === 'error'));
+  const chainContinued = !!(opts.chainContinued && (rawState === 'done' || rawState === 'error' || rawState === 'cancelled'));
   const rowState = chainContinued ? 'active' : rawState; // 展示态：点形/词档按活链走
-  const terminal = !chainContinued && (rawState === 'done' || rawState === 'error');
+  const terminal = !chainContinued && (rawState === 'done' || rawState === 'error' || rawState === 'cancelled');
   // 冻结态误报批（2026-11-05）：冻结族的**行首状态词按呈现分类给**——自动恢复族
   // （时间表/退避/探测）不写「已冻结」，只在需要人时写；状态点同款分色（自动恢复族
   // 用既有的 waiting 点，需人介入保持 frozen 点）。
@@ -2170,7 +2229,9 @@ export function bgTaskRowHtml(id, info, opts = {}) {
       ? t(freezeBadgeKey(freezeKind))
       : rowState === 'pending-recovery'
         ? t('delegate.pendingRecovery')
-        : t('subagents.status.' + (rowState === 'active' ? 'running' : rowState));
+        : rowState === 'cancelled'
+          ? t('flowmap.st.cancelled')
+          : t('subagents.status.' + (rowState === 'active' ? 'running' : rowState));
   const chainTip = chainContinued
     ? t('subagents.chainRunningTip', { n: Number(opts.chainCount) || 0 })
     : '';
@@ -2326,9 +2387,19 @@ export function bgTaskRowHtml(id, info, opts = {}) {
   // 引擎说不在跑）时不许走表；已结束行的冻结时长不受 notRunning 影响（`ended` 是更硬的
   // 终态事实，且该行 live=false、无 data-started-at ⇒ 本就不会走表）。
   const notRunning = terminal || rowState === 'pending-recovery' || info.engineActive === false;
-  const endedPart = up.ended
+  // 取消/失败可读批（bg-lifecycle 审计 D1）：行尾结局词——终态行把泛化的「已结束」
+  // 升级为三态结局（已完成 / 已取消 / 失败，与行首图标同源可辨）。执行呈现行也出
+  // （呈现 label 只进 sr/aria，可见词面唯一落点就是本结局位）；链延续行不出。
+  // 有真实 ended 事实而无结局词的行（旧后端脏态）保持「已结束」原词。
+  const outcomeKey = (!chainContinued
+    && (rawState === 'done' || rawState === 'cancelled' || rawState === 'error'))
+    ? (rawState === 'done' ? 'subagents.status.done'
+      : rawState === 'cancelled' ? 'flowmap.st.cancelled'
+      : 'subagents.status.error')
+    : '';
+  const endedPart = (up.ended || outcomeKey)
     ? '<span class="bg-task-ended" title="' + escapeHtml(t('subagents.endedTip')) + '">'
-      + escapeHtml(t('subagents.ended')) + '</span>'
+      + escapeHtml(outcomeKey ? t(outcomeKey) : t('subagents.ended')) + '</span>'
     : '';
   const uptimePart = (!longIdle && up.ms != null && (up.ended || (up.live && !notRunning)))
     ? '<span class="bg-task-uptime' + (up.ended ? ' bg-task-uptime-frozen' : '') + '"'
@@ -2426,12 +2497,20 @@ export function bgTaskRowHtml(id, info, opts = {}) {
           : (why
             ? t('subagents.frozenAwaitingYou', { reason: why })
             : t('subagents.frozenAwaitingYouNoReason'));
+        // frozen-auto-wake 批（2026-12-01）：model-unavailable 的人话提示**上屏**（不是
+        // 只藏 tooltip）——「切换模型后会自动重试，或点唤醒」。复用 .bg-task-sub 的
+        // muted 样式（零新 CSS），同一 L3 行内紧跟徽标。
+        const muHint = (!infra && delegateFreezeCodeOf(dwire) === 'model-unavailable')
+          ? t('subagents.frozenModelHint')
+          : '';
+        if (muHint) tip.push(muHint);
         // Diagnostic text is appended to the existing status label; no style or layout changes.
         const labelWithDetail = label + diagnostic;
         return '<span class="bg-task-frozen" role="status" title="' + escapeHtml(tip.join('\n')) + '">'
           + statusIcon('snowflake', 11, 'st-warn')
           + escapeHtml(labelWithDetail)
           + '</span>'
+          + (muHint ? '<span class="bg-task-sub">' + escapeHtml(muHint) + '</span>' : '')
           + (wakeableOf(info) ? '<button class="bg-task-wake" type="button" data-bg-wake="'
           + escapeHtml(String((info && info.sessionId) || '').replace(/^team-/, ''))
           + '" title="' + escapeHtml(t('subagents.wakeTip')) + '">'
@@ -2567,8 +2646,11 @@ export function bgTaskRowHtml(id, info, opts = {}) {
     rowKey: String((info && info.sessionId) || id || '').replace(/^team-/, ''),
     state: rowState,
     restorable: rowState === 'pending-recovery',
+    // BU 支2：围观钮三态随快照行 browserWatch 投影（引擎单点、前端零推导）。
+    watch: (info && info.browserWatch) || null,
+    agentName: (info && info.name) || '',
   });
-  return    '<div class="bg-task-row' + (rawState === 'done' && !chainContinued ? ' done' : '') + levelCls + '"' + levelAttr + wildAttr + absentAttr + agentflowAttr + bgDepthAttrs(Number(opts.depth) || 0) + bgCollapseAttrs(childCount, collapsedNow) + ' role="listitem" tabindex="0" ' + clickAttr + '>' +
+  return    '<div class="bg-task-row' + ((rawState === 'done' || rawState === 'cancelled') && !chainContinued ? ' done' : '') + levelCls + '"' + levelAttr + wildAttr + absentAttr + agentflowAttr + bgDepthAttrs(Number(opts.depth) || 0) + bgCollapseAttrs(childCount, collapsedNow) + ' role="listitem" tabindex="0" ' + clickAttr + '>' +
     bgDepthText(opts.depth) +
     railPart +
     caretPart +
@@ -2604,8 +2686,16 @@ function bgStoreChildHtml(child, agentflowKey, opts = {}) {
   // **逐个恢复**按钮（REST POST /api/delegates/restore，body {taskId}）——作者令
   // 「粒度可以是逐个点击」；点击不冒泡（行体点击仍是开详情）。
   const pendingRecovery = state === 'pending-recovery';
+  // frozen-auto-wake 批（2026-12-01）：冻结行 = 原因短名词 + 人话提示 + 唤醒钮
+  // （数据源 = storeFreezeInfoOf；词与 live 冻结行同一张表，不新增第三套提示体系；
+  // 唤醒钮走既有 listEl 的 [data-bg-wake] 绑定 → WS delegateWake，零新接线）。
+  const freezeInfo = state === 'frozen' ? storeFreezeInfoOf(c) : null;
   const statusLabel = pendingRecovery
     ? t('delegate.pendingRecovery')
+    : state === 'frozen'
+      ? (freezeInfo && freezeInfo.reasonCode === 'model-unavailable'
+        ? t('subagents.frozenReasonModel')
+        : t('subagents.status.frozen'))
     : state === 'cancelled' ? t('flowmap.st.cancelled')
     : t('subagents.status.' + (state === 'active' ? 'running' : state));
   // 行级圆钮批（作者令 2026-11-26 17:09）：store 子行同款——恢复搬进行右槽（零文字
@@ -2637,13 +2727,31 @@ function bgStoreChildHtml(child, agentflowKey, opts = {}) {
   // (muted line after the summary; empty-run gets warn tone — an empty run no longer
   // reads as a clean completion).
   const diagPart = bgTaskDiagHtml(c.diagnostic);
-  const line3Part = (taskSummary || diagPart)
+  // frozen-auto-wake 批：冻结行的人话提示 + 唤醒钮（与 live 冻结行同词同缝——
+  // 「切换模型后会自动重试，或点唤醒」；按钮 = 既有 [data-bg-wake] 列表绑定）。
+  const freezeHintPart = freezeInfo
+    ? '<span class="bg-task-sub">' + escapeHtml(t('subagents.frozenModelHint')) + '</span>'
+      + '<button class="bg-task-wake" type="button" data-bg-wake="' + escapeHtml(sid)
+      + '" title="' + escapeHtml(t('subagents.wakeTip')) + '">' + escapeHtml(t('subagents.wake')) + '</button>'
+    : '';
+  const line3Part = (taskSummary || diagPart || freezeHintPart)
     ? '<div class="bg-task-line bg-task-row-line3 bg-task-subline">'
       + (taskSummary
         ? '<span class="bg-task-sub" title="' + escapeHtml(desc) + '">' + escapeHtml(taskSummary) + '</span>'
         : '')
       + diagPart
+      + freezeHintPart
       + '</div>'
+    : '';
+  const outcomeKey = state === 'done' ? 'subagents.status.done'
+    : state === 'cancelled' ? 'flowmap.st.cancelled'
+    : state === 'error' ? 'subagents.status.error' : '';
+  // 取消/失败可读批（bg-lifecycle 审计 D1）：cancelled 不再折成 done 图标（ban 图标 +
+  // 中性灰 + 行尾结局词「已取消」——与完成 ✓ / 失败 ✗ 三态可辨）；结局词 = 行尾既有
+  // bg-task-ended 形（bgTaskRowHtml 同款），终态行恒出。
+  const outcomePart = outcomeKey
+    ? '<span class="bg-task-ended" title="' + escapeHtml(t('subagents.endedTip')) + '">'
+      + escapeHtml(t(outcomeKey)) + '</span>'
     : '';
   return '<div class="bg-task-row bg-task-row-child" data-bg-row-level="child" data-bg-agentflow="' + escapeHtml(String(agentflowKey || '')) + '"' + bgDepthAttrs(opts.depth) + bgCollapseAttrs(childCount, collapsedNow) + ' role="listitem" tabindex="0" data-child-session="' + escapeHtml(sid) + '">' +
     bgDepthText(opts.depth) +
@@ -2653,7 +2761,8 @@ function bgStoreChildHtml(child, agentflowKey, opts = {}) {
       // 三行结构批：members 行同款（L1 名·状态图标·空 time 槽 / L2 kind+重试 / L3 摘要）。
       '<div class="bg-task-line bg-task-main bg-task-row-line1">' +
         namePart +
-        bgStatusHtml(state === 'cancelled' ? 'done' : state, { label: statusLabel }) +
+        bgStatusHtml(state, { label: statusLabel }) +
+        outcomePart +
       '</div>' +
       '<div class="bg-task-line bg-task-row-line2 bg-task-badges">' + kindPart + retriesPart + '</div>' +
       line3Part +
@@ -2725,6 +2834,51 @@ function countPendingRecovery(model) {
   return n;
 }
 
+/** frozen-auto-wake 批（2026-12-01）：model-unavailable 冻结行计数——「唤醒全部
+ *  （模型不可用）」按钮的显隐单点。live 行（entries）与 store 子行（groups）同扫：
+ *  live 判据 = isFrozenFamily + delegateFreezeWire 归一（实时帧裸码 / 快照
+ *  `delegate-frozen:*` 两形态都认）后裸码 === 'model-unavailable'；store 判据 =
+ *  storeFreezeInfoOf（status='frozen' ∪ 诊断 `[frozen:<code>]`）的 reasonCode。
+ *  其它冻结原因（infra/未知）不入此计数——批量唤醒只打「配置失效」这一族。 */
+function countModelUnavailableFrozen(model) {
+  let n = 0;
+  for (const [, info] of (model.entries || [])) {
+    if (!info || !isFrozenFamily(info)) continue;
+    const code = delegateFreezeCodeOf(delegateFreezeWire(info) || info.frozenReason || '');
+    if (code === 'model-unavailable') n += 1;
+  }
+  for (const g of (model.groups || [])) {
+    for (const c of (g.children || [])) {
+      if (c.type !== 'store') continue;
+      const fi = storeFreezeInfoOf(c.child);
+      if (fi && fi.reasonCode === 'model-unavailable') n += 1;
+    }
+  }
+  return n;
+}
+
+// bg-lifecycle 批 B1：终态行值域 = 服务端 ClearableTerminalStatuses 同构三档
+// （completed/cancelled/failed）。pending-recovery 不在其内（待恢复动作面，剪了就
+// 没得恢复）；running/restarting 当然不在。
+const BG_TERMINAL_ROW_STATUSES = new Set(['completed', 'cancelled', 'failed']);
+
+/** 终态行计数（bg-lifecycle 批 B1）：「一键清理已结束」按钮的显隐单点。live 行
+ *  （entries 的 info.storeStatus）与 store 子行（groups 的 c.child.status）同扫；
+ *  判据用**原始 store 状态**（同 bgRowLifecycleState 的红线：不能读 bgPlanRowState
+ *  的折法——cancelled 在那里折成 done=true，会漏计）。 */
+function countTerminalRows(model) {
+  let n = 0;
+  for (const [, info] of (model.entries || [])) {
+    if (info && BG_TERMINAL_ROW_STATUSES.has(String(info.storeStatus || ''))) n += 1;
+  }
+  for (const g of (model.groups || [])) {
+    for (const c of (g.children || [])) {
+      if (c.type === 'store' && BG_TERMINAL_ROW_STATUSES.has(String((c.child && c.child.status) || ''))) n += 1;
+    }
+  }
+  return n;
+}
+
 // ── 逐行本地隐藏（行级删除）与行生命周期 prune ─────────────────────────────────
 // 作者令 2026-11-26 17:09：「不用历史折叠态…完成了的，就正常消失，不正常的和进行中
 // 的就留在面板，然后在各条目右边用圆形按钮来删除或者恢复。」
@@ -2734,6 +2888,12 @@ function countPendingRecovery(model) {
 //   · 后端归档端点早已整体退役（PresenceRoutes.scala:1204）⇒ 无法真删，删除 = 本地
 //     隐藏（前端视图事实，不伪装成服务端权威）；
 //   · 键名 `bg_history_hidden_v1` 原样保留：线上已有的隐藏状态继续有效，不迁移、不丢。
+// C2 口径（bg-lifecycle 批 2026-12-01）：**本地隐藏只是过滤层、台账为准**——服务端
+//   剪行（remove-task / clear-terminal + removed 墓碑外推）是删除的权威事实；本地集合
+//   只兜「即时视觉」（服务端已剪、本端镜像还没转完的那一两帧）与老引擎降级（端点
+//   404/405）。台账全量 reconcile（面板打开/refreshScopedTasks → provider 重建
+//   scopedTasks，缺席行即弃）会把服务端已剪的行在任何设备上摘掉——本地集合不承担
+//   跨端收敛职责。
 const BG_ROW_HIDDEN_KEY = key('bg_history_hidden_v1');
 
 function bgRowHiddenSet() {
@@ -2866,12 +3026,17 @@ export function renderBgAgentDropdown() {
       const line = document.createElement('div');
       // 族区分呈现（2026-11-21 作者裁定）：presentation 由后端唯一给出，前端不猜族。
       // format/image-capability = 形状不对（我们的请求与上游契约不符）；auth/model/quota
-      // = 需要人处理；其余（可用性族）才是「服务商不可用」。
+      // = 需要人处理；transport = 可证传输中断（2026-11-29）；其余（可用性族）才是
+      // 「服务商不可用」。
       const key = group.presentation === 'shape'
         ? 'subagents.providerFailureGroupShape'
         : group.presentation === 'config'
           ? 'subagents.providerFailureGroupConfig'
-          : 'subagents.providerFailureGroup';
+          : group.presentation === 'transport'
+            ? 'subagents.providerFailureGroupTransport'
+            : group.presentation === 'unattributed'
+              ? 'subagents.providerFailureGroupUnattributed'
+              : 'subagents.providerFailureGroup';
       line.textContent = t(key, {
         provider: resolveProviderLabel(group), count: group.count,
       });
@@ -2893,6 +3058,22 @@ export function renderBgAgentDropdown() {
       btn.insertAdjacentHTML('beforeend', nfIconHtml('restore', 12));
       btn.append(document.createTextNode(t('delegate.restoreAll')));
       headerEl.appendChild(btn);
+    }
+    // bg-lifecycle 批 B1（2026-12-01 作者裁定「一键清理已完成／已取消」）：面板有
+    // 终态行（completed/cancelled/failed）⇒ 头部给「清理已结束」按钮——服务端批量
+    // 剪行（POST /api/delegates/clear-terminal，逐行 removed 墓碑外推，所有设备同步
+    // 消失）；pending-recovery 与 registry 置顶行保留。与一键恢复同族版式
+    // （nf-ic-labeled：图形走唯一发点，词走文本节点——组件契约 R5 同款，不裸写 innerHTML）。
+    if (countTerminalRows(model) > 0) {
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'bg-task-wake bg-restore-all nf-ic-labeled';
+      clearBtn.setAttribute('data-bg-clear-terminal', '');
+      clearBtn.setAttribute('data-nf-ic', 'delete');
+      clearBtn.title = t('subagents.clearTerminalTip');
+      clearBtn.insertAdjacentHTML('beforeend', nfIconHtml('delete', 12));
+      clearBtn.append(document.createTextNode(t('subagents.clearTerminal')));
+      headerEl.appendChild(clearBtn);
     }
   }
   if (model.total === 0 && remoteHtml === '') {
@@ -2917,6 +3098,22 @@ export function renderBgAgentDropdown() {
   // 稳定并列序；计数（model.total）与行数自此由同一份行集派生。
   const { groups } = model;
   const htmlParts = [];
+  // frozen-auto-wake 批（2026-12-01）：「唤醒全部（模型不可用）」批量条**直出列表流
+  // 首行**。为什么不在头部：合并面板批（bgMergedPanel）只把 ghost（#bgagent-dropdown）
+  // 的列表收编进可见载体，ghost **头部**（renderBgAgentDropdown 的权威写点）整体滞留
+  // 在 display:none 容器——头部挂点在合并形态下不可见（线上「一键全部恢复」同此既有
+  // 缺口，本批不动它）。列表 = 可见面单点，直出零搬移零 observer。计数判据见
+  // [[countModelUnavailableFrozen]]；锚 data-bg-wake-all → WS delegateWakeAll（绑定在
+  // 行事件区），词族 delegate.wakeAllModelUnavailable。component-contract R5：词走
+  // escapeHtml 文本，图形走唯一发点 nfIconHtml，均不经 mdHtmlGate。
+  const muFrozenCount = countModelUnavailableFrozen(model);
+  if (muFrozenCount > 0) {
+    const wakeAllWord = t('delegate.wakeAllModelUnavailable');
+    htmlParts.push('<div class="bg-wakeall-bar"><button type="button" class="bg-task-wake bg-restore-all nf-ic-labeled" data-bg-wake-all="" data-nf-ic="restore" title="'
+      + escapeHtml(wakeAllWord) + '">'
+      + nfIconHtml('restore', 12)
+      + escapeHtml(wakeAllWord) + '</button></div>');
+  }
   // 链子行信息表（作用域桶行不在主桶 bgAgents——点击详情经此表解析，同 store 子行
   // 的 storeChildBySid 形制）。
   const chainBySid = new Map();
@@ -3056,11 +3253,47 @@ export function renderBgAgentDropdown() {
       e.stopPropagation();
       const key = btn.getAttribute('data-bg-row-clear');
       if (!key) return;
-      const localHidden = bgRowHiddenSet();
-      localHidden.add(String(key));
-      bgRowHiddenSave(localHidden);
-      if (btn.getAttribute('data-bg-row-stop') === '1') requestStopSession(key);
-      renderBgAgentDropdown();
+      const hideRow = () => {
+        const localHidden = bgRowHiddenSet();
+        localHidden.add(String(key));
+        bgRowHiddenSave(localHidden);
+        renderBgAgentDropdown();
+      };
+      // 人工取消确认批（作者令 2026-11-28「含面板快捷入口」）：运行中行的删除 =
+      // 停止 + 移出面板，所以它是**人取消后台智能体**的一条入口——先出确认弹窗；
+      // 确认后才移行 + 发帧。Esc/返回/关闭 = 什么都没发生（行留着、零帧）。
+      // 非运行行没有取消动作。bg-lifecycle 批 C1（2026-12-01 作者裁定「× 真删」）：
+      // 非运行行 × 先走服务端剪行（POST /api/delegates/remove-task——台账剪行 +
+      // removed 墓碑外推，所有设备同步消失）。行键轴：store 子行 = taskId（与服务端
+      // findByTaskId 同轴）；合并 live 行 = sessionId（台账本无行 ⇒ 幂等 removed=false，
+      // 落本地隐藏兜底）。ok（含幂等）⇒ 本地隐藏兜住即时视觉；404/405 = 老引擎端点
+      // 未部署 ⇒ 降级回既有本地隐藏语义；其它失败 = 行留着（A1/A2 裁定：失败路径
+      // 零新增通知腿，不弹 toast——下一帧照旧可再点）。
+      if (btn.getAttribute('data-bg-row-stop') !== '1') {
+        removeBgTask(key)
+          .then((r) => {
+            if (!r) return;
+            if (r.state === 'ok') hideRow();
+            else if (r.state === 'http' && (r.status === 404 || r.status === 405)) hideRow();
+            // 其它 http / network：行留着——不发明第二套反馈面。
+          })
+          .catch(() => {});
+        return;
+      }
+      const rowEl = btn.closest('.bg-task-row');
+      const nameEl = rowEl ? rowEl.querySelector('.bg-task-name') : null;
+      // 失败关闭（续验 #3297）：确认窗打不开 ⇒ 零取消 + 可见提示，且**行留着**——
+      // 行被移走却还在跑，比一行没动的假象更难查。
+      let unavailable = false;
+      const asked = confirmStopSession({
+        sessionId: key,
+        name: nameEl ? nameEl.textContent : '',
+        onConfirmed: hideRow,
+        onUnavailable: () => { unavailable = true; },
+      });
+      // 目标已终结/消失 ⇒ 闸无害退出（不弹窗、不发帧）：删除照旧生效——
+      // 行已无活可停，不能让这一下点了没反应。确认窗打不开是不一样的情形（行要留）。
+      if (!asked && !unavailable) hideRow();
     });
   });
   // 行集收敛批（2026-11-02 第二律）：模型单点把「本帧渲染的本地行数」写进列表
@@ -3186,6 +3419,17 @@ export function renderBgAgentDropdown() {
       }).catch(() => {});
     });
   });
+  // BU 支2（设计稿 §二）：围观钮 = 人点即显式意图——索票（一次一票 120s 只驻内存），
+  // 建签/聚焦由 browserWatchTicketResult 回执单点接（下方模块级订阅）。停冒泡：行体
+  // 点击仍是开详情。禁用态钮不进此分支（disabled 钮不派发 click）。
+  listEl.querySelectorAll('[data-bg-watch]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const sid = btn.getAttribute('data-bg-watch');
+      if (!sid) return;
+      sendWs({ type: 'browserWatchTicket', agentSessionId: sid });
+    });
+  });
   const restoreAllBtn = headerEl ? headerEl.querySelector('[data-bg-restore-all]') : null;
   if (restoreAllBtn) {
     restoreAllBtn.addEventListener('click', () => {
@@ -3201,6 +3445,52 @@ export function renderBgAgentDropdown() {
         }).catch(() => {});
         renderBgAgentDropdown();
       }).catch(() => {});
+    });
+  }
+  // bg-lifecycle 批 B1：头部「清理已结束」按钮接线——POST /api/delegates/clear-terminal
+  // （服务端批量剪终态行 + 每行 removed 墓碑外推，所有设备同步消失）。成功 = 台账为准
+  // （C2）：本端即时消失靠两层——被剪 taskId 落本地隐藏集合（下一帧模型单点摘行）＋
+  // 强制一次台账全量 reconcile（refreshScopedTasks → provider 重建 scopedTasks，缺席
+  // 行即弃——delegateChainProvider 单点）。失败 = 行留着、按钮复原可点（A1/A2 裁定：
+  // 零新增通知腿，不弹 toast）；404/405 = 老引擎端点未部署——服务端剪不了，不伪装
+  // 成本地清理（行照旧保留）。
+  const clearTerminalBtn = headerEl ? headerEl.querySelector('[data-bg-clear-terminal]') : null;
+  if (clearTerminalBtn) {
+    clearTerminalBtn.addEventListener('click', (e) => {
+      // 停冒泡（行钮同款纪律）：头部钮点击若冒到 document 的「点外关闭」判定，
+      // 面板会被当场点关 ⇒ 清理后的重渲在 hidden 载体上早退，面板重开前停在旧帧。
+      e.stopPropagation();
+      clearTerminalBtn.disabled = true;
+      clearTerminalBgTasks().then((r) => {
+        if (r && r.state === 'ok') {
+          const ids = Array.isArray(r && r.data && r.data.removed) ? r.data.removed.map(String) : [];
+          if (ids.length) {
+            const hidden = bgRowHiddenSet();
+            for (const id of ids) hidden.add(id);
+            bgRowHiddenSave(hidden);
+          }
+          // 台账为准：立即拉一次全量对账（缺席行即弃），落定后重渲面板。
+          try {
+            Promise.resolve(refreshScopedTasks())
+              .catch(() => {})
+              .then(() => renderBgAgentDropdown());
+          } catch (_) { renderBgAgentDropdown(); }
+        } else {
+          clearTerminalBtn.disabled = false;
+        }
+      }).catch(() => { clearTerminalBtn.disabled = false; });
+    });
+  }
+  // 直出在**列表流首行**（listEl 在可见合并面板的收编子树内；ghost 头部挂点被合并
+  // 面板批滞留在 display:none 容器，见 countModelUnavailableFrozen 注）。锚不变
+  // （data-bg-wake-all → WS delegateWakeAll）；e.stopPropagation 与行内唤醒钮同款
+  //（防误触行体点击语义），disabled 防连点，按钮随下一轮列表重渲重建。
+  const wakeAllBtn = listEl ? listEl.querySelector('[data-bg-wake-all]') : null;
+  if (wakeAllBtn) {
+    wakeAllBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      wakeAllBtn.disabled = true;
+      sendWs({ type: 'delegateWakeAll' });
     });
   }
 
@@ -3321,3 +3611,30 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     }, MIRROR_REFRESH_DEBOUNCE_MS);
   });
 }
+
+// ── BU 按需围观入口批 · 支2（2026-12-02 · 设计稿 §二/§三）：索票回执单点 ─────
+// 面板钮点击只发索票帧（renderBgAgentDropdown 内委托）；票/拒绝都回本帧——
+// 到手即走 canvas 的 browser-watch glue（`browser-watch:<agent会话id>` 一行一签
+// 幂等聚焦，人点钮 = 显式腿，开签即激活）；引擎拒绝（暂无活跃浏览器会话等）
+// = 如实 toast，不伪装成签。行名（签题「浏览器围观 · <agent 短名>」）从面板行
+// 镜像取（快照权威；取不到 = 空串兜底，签仍开）。
+onMessage('browserWatchTicketResult', (msg) => {
+  const sid = String((msg && msg.agentSessionId) || '');
+  if (!sid) return;
+  if (msg.error) {
+    import('../modal.js').then((m) => m.showToast(t('subagents.watchTicketError', { error: String(msg.error) }), 'error')).catch(() => {});
+    return;
+  }
+  let agentName = '';
+  for (const bucket of Object.values(state.sessionBgAgents || {})) {
+    const hit = Object.values(bucket || {}).find((e) => e && e.sessionId === sid);
+    if (hit && hit.name) { agentName = hit.name; break; }
+  }
+  import('../canvas.js').then((c) => c.openWorkspaceItem({
+    id: `browser-watch:${sid}`,
+    itemType: 'browser-watch',
+    ticket: msg.ticket,
+    agentSessionId: sid,
+    agentName,
+  })).catch(() => { /* canvas 腿失败 = 签未开，重按面板钮即可（票一次性，重铸无副作用） */ });
+});

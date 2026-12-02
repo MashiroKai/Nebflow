@@ -1,19 +1,27 @@
 package nebflow.agent
 
-import cats.effect.{IO, Ref}
 import cats.effect.std.Dispatcher
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorSystem, Behavior, Behaviors}
-import nebflow.actor.{AgentCommand, AgentEvent, AgentError, AgentErrorType, AgentKind, AgentRecord}
-import nebflow.core.FileChangeTracker
+import nebflow.actor.{
+  ActorSystem,
+  AgentCommand,
+  AgentError,
+  AgentErrorType,
+  AgentEvent,
+  AgentKind,
+  AgentRecord,
+  Behavior,
+  Behaviors
+}
 import nebflow.core.compact.HistoryArchiver
-import nebflow.core.delegate.{DelegateFreeze, DelegateJudge, DelegateRegistry}
+import nebflow.core.delegate.{DelegateFreeze, DelegateJudge, DelegateRegistry, FreezeNotice}
 import nebflow.core.mail.SessionMailbox
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
-import nebflow.core.{RateLimiter, SessionStore}
+import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.*
 
@@ -235,11 +243,17 @@ class BackoffSupervisorFreezeSpec extends CatsEffectSuite:
         Nil,
         s"the legacy push chain must not carry a terminal either, got: $refEvents"
       )
-      // ② 上报：provider 故障（llm-failure）**零向上通知**（冻结通知策略批 2026-11-05：
-      // 基础设施故障不是任务失败，上级多半也在同一波里挨饿）。回执正文仍由
-      // `receiptText` 单点提供（升级/回滚路径与审计面用它），故按纯函数断言其判词诚实。
-      val receipts = events.filter(e => e.eventType == "frozen" && e.source == "delegate")
-      assertEquals(receipts, Nil, s"a provider-fault freeze must NOT mail the parent, got: ${events.map(_.eventType)}")
+      // ② 静默族零向上（llm-silent-recovery 批 2026-12-02 作者设计令 00:43 · 设计差距
+      // 表 #4 收口第二刀；对 11-29「转移必达」口径的再收窄——这次静默背后有真实自
+      // 恢复机件：退避阶梯 5s→300s 封顶无限轮 + AgentControl 可查，呈现面 = 面板
+      // digest + LLM 失败卡）：主会话邮箱**零** frozen 件（投递点直闸，转移腿不留信）。
+      // 回执正文仍由 `receiptText` 单点提供（升级/回滚路径与审计面用它），故按纯函数
+      // 断言其判词诚实。
+      assertEquals(
+        events.filter(e => e.eventType == "frozen" && e.source == "delegate").map(_.eventType),
+        Nil,
+        s"a silent-family freeze must not reach the parent mailbox, got: ${events.map(_.eventType)}"
+      )
       val honestText = DelegateFreeze.receiptText(
         childSid,
         "wire up the image pipeline",
@@ -371,13 +385,22 @@ class BackoffSupervisorFreezeSpec extends CatsEffectSuite:
         "a quota-exhausted cancel freezes with its own reason code"
       )
       assert(quotaRec.frozenSince.isDefined)
-      // 冻结通知策略批（2026-11-05）：配额耗尽同属 provider 故障族（基础设施故障）⇒
-      // 同样**零向上通知**（由面板徽标 + 静默统计 + 引擎自愈续跑接管）。
+      // 冻结通知策略批（2026-11-05）→ 监督回执批收窄（2026-11-29）→ **再收窄**
+      //（llm-silent-recovery 批 2026-12-02 作者设计令 00:43 · #4 收口第二刀）：配额耗尽
+      // 同属 provider 故障族（autoRecoverable ⇒ Silent）⇒ 不发聚合告警、回执也**零向上**
+      //（呈现面 = 面板徽标 + 引擎自愈续跑 + AgentControl）。
+      val quotaReceipts = events.filter(e =>
+        e.eventType == "frozen" && e.metadata("frozenReason").flatMap(_.asString).contains("cancelled-by-quota")
+      )
+      assertEquals(
+        quotaReceipts,
+        Nil,
+        s"a quota freeze stays off the parent mailbox (silent family), got: ${events
+            .map(e => e.eventType -> e.metadata("frozenReason"))}"
+      )
       assert(
-        !events.exists(e =>
-          e.eventType == "frozen" && e.metadata("frozenReason").flatMap(_.asString).contains("cancelled-by-quota")
-        ),
-        s"a quota freeze must stay silent too, got: ${events.map(e => e.eventType -> e.metadata("frozenReason"))}"
+        !events.exists(e => e.eventType == "freeze-alert"),
+        s"no aggregated alert for a quota freeze, got: ${events.map(_.eventType)}"
       )
       // 显式取消 ⇒ 既有 cancelled 终态（逐字不变：取消意图必须落地）。
       assertEquals(cancelRec.frozenSince, None, "an explicit cancel is never frozen (the intent must land)")

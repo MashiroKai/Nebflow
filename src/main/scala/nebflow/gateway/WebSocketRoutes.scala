@@ -33,11 +33,14 @@ import scala.concurrent.duration.*
 import scala.io.Source
 
 object BrowserTakeoverQueryFixture:
+
   enum Lease:
     case Missing, Ended
     case Valid(request: String, session: String, owner: String, expiresAtMillis: Long)
+
   trait LeaseView:
     def current: IO[Lease]
+
   trait Elements:
     def query(session: String, request: String): IO[Either[String, Json]]
   final case class Dependencies(lease: LeaseView, elements: Elements)
@@ -97,7 +100,20 @@ class WebSocketRoutes(
 ):
   private val logger = NebflowLogger.forName("nebflow.ws")
   private val attachmentOwnerStore = OwnerStore.forDataRoot(PathUtil.dataRoot.toNIO)
-  private val browserTakeoverTickets = new nebflow.core.browser.BrowserTakeoverTickets(() => System.currentTimeMillis(), 120000L)
+
+  private val browserTakeoverTickets =
+    new nebflow.core.browser.BrowserTakeoverTickets(() => System.currentTimeMillis(), 120000L)
+
+  /**
+   * BU 按需围观入口批 · 支1（2026-12-02）：同会话**单泵多订**画面扇出核——接管与
+   * 围观连接的 `BrowserFrameSource` 都从这里出（一条 `Page.screencast` 订阅、Ack 由
+   * 泵单点回）。进程内单实例，与票族同款生命周期。
+   */
+  private val browserWatchHub = new nebflow.core.browser.BrowserWatchHub
+
+  /** 围观票族（与接管票同形态：一次性、120 秒、只驻内存；两族互不通用）。 */
+  private val browserWatchTickets =
+    new nebflow.core.browser.BrowserTakeoverTickets(() => System.currentTimeMillis(), 120000L)
 
   /**
    * #295 热更：setSttConfig 写配置后重建服务并替换此 Ref——transcribe 立即
@@ -275,8 +291,8 @@ class WebSocketRoutes(
           // ctxthresh 批：会话级压缩阈值比例覆盖（仅本 root spawn 注入，见上方注释）。
           compactThresholdRatio = compactThresholdRatio,
           actorName = s"agent-$sessionId",
-                ruleKind = nebflow.actor.AgentKind.Root,
-                pinProvider = false,
+          ruleKind = nebflow.actor.AgentKind.Root,
+          pinProvider = false,
           admissionGuard = false,
           kernelGate = false
         )
@@ -448,6 +464,7 @@ class WebSocketRoutes(
         wsSend(
           io.circe.Json.obj(
             "type" -> "pendingAsksSnapshot".asJson,
+            "covers" -> nebflow.agent.InteractionHub.snapshotCovers.asJson,
             "asks" -> List.empty[io.circe.Json].asJson
           )
         )
@@ -458,6 +475,11 @@ class WebSocketRoutes(
             wsSend(
               io.circe.Json.obj(
                 "type" -> "pendingAsksSnapshot".asJson,
+                // permcard 批（#3619）：快照策略自描述标（InteractionHub.snapshotCovers
+                // 单点）——前端凭它在「权威已覆盖 Permission kind ⇒ 缺席即已收口，可
+                // 补锁终态」与「旧引擎不快照 Permission ⇒ 权限卡保持既有行为」之间
+                // 不猜地二分（升级不劣化线）。
+                "covers" -> nebflow.agent.InteractionHub.snapshotCovers.asJson,
                 "asks" -> asks.asJson
               )
             )
@@ -1087,126 +1109,358 @@ class WebSocketRoutes(
         case req @ GET -> Root / "ws" / "browser-takeover" =>
           val origin = req.headers.headers.find(_.name.toString.equalsIgnoreCase("Origin")).map(_.value)
           val host = req.headers.headers.find(_.name.toString.equalsIgnoreCase("Host")).map(_.value).getOrElse("")
-          (tokenRef.get.flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth)), OwnerIdentity.localAnchor).tupled.flatMap { (cred, anchor) =>
+          (
+            tokenRef.get.flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth)),
+            OwnerIdentity.localAnchor
+          ).tupled.flatMap { (cred, anchor) =>
             val subject = cred.collect { case Credential.ViaSession(record) => record.accountSub }
-            if !BrowserTakeoverAuth.allowed(subject, anchor.map(_.sub)) || !BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins) then
-              Forbidden("接管未授权")
+            if !BrowserTakeoverAuth.allowed(subject, anchor.map(_.sub)) || !BrowserTakeoverAuth.validOrigin(
+                origin,
+                host,
+                HealthRoutes.allowedProbeOrigins
+              )
+            then Forbidden("接管未授权")
             else
               for
                 outbound <- Queue.bounded[IO, WebSocketFrame](16)
                 started <- Ref.of[IO, Boolean](false)
                 send = (j: Json) => outbound.offer(WebSocketFrame.Text(j.noSpaces))
                 settler = new TakeoverSettler.Settler[IO](
-                  { case (_, _, stream, unsubscribe) => IO(unsubscribe()).attempt.void *> IO.blocking(stream.close()).attempt.void },
+                  { case (_, _, stream, unsubscribe) =>
+                    IO(unsubscribe()).attempt.void *> IO.blocking(stream.close()).attempt.void
+                  },
                   id => IO(nebflow.core.browser.BrowserSessions.takeoverRegistry.finish(id)).void,
                   id => AskHostLedger.recordTakeoverStreamFailure(id),
-                  (id, session) => AskHostLedger.requestState(id).flatMap { current =>
-                    AskHostLedger.finishTakeover(id, session, nebflow.core.browser.BrowserSessions.takeoverRegistry).flatMap { result =>
-                      if result == AskHostLedger.TakeoverFinish.LateClaimed then
-                        current.traverse_ { s =>
-                          val ctx = ToolContext(projectRoot = os.pwd.toString, sharedResources = Some(sharedResources))
-                          AskHostReplyTool.deliverLateReply(sharedResources, ctx, s.pending, id, AskHostLedger.TimeoutOutcome, AskHostLedger.TakeoverDecision).void
-                        }
-                      else IO.unit
-                    }
-                  },
-                  send, 5.seconds, (msg, error) => logger.warn(s"$msg: ${error.getMessage}")
+                  (id, session) =>
+                    // BU P2 支3（2026-12-02）：认领后的迟答一律走 outbox 排空单点——认领行
+                    // 内嵌 decision 载荷（认领＝入箱原子写），排空三判在 drain（已投递幂等
+                    // 结箱/未投递投递成功才结箱/Left 留箱由启动扫重投）。直接调
+                    // deliverLateReply 的旧路废弃（认领后投递前崩溃丢通知＋与 root 常规
+                    // 迟答并发双投两处声明局限由 outbox 化闭环）。
+                    AskHostLedger
+                      .finishTakeover(id, session, nebflow.core.browser.BrowserSessions.takeoverRegistry)
+                      .flatMap { result =>
+                        if result == AskHostLedger.TakeoverFinish.LateClaimed then
+                          AskHostReplyTool
+                            .drainOutboxedTakeoverReply(
+                              sharedResources,
+                              ToolContext(projectRoot = os.pwd.toString, sharedResources = Some(sharedResources)),
+                              id
+                            )
+                            .void
+                        else IO.unit
+                      },
+                  send,
+                  5.seconds,
+                  (msg, error) => logger.warn(s"$msg: ${error.getMessage}")
                 )
-                receive: Pipe[IO, WebSocketFrame, Unit] = incoming => incoming.evalMap {
-                  case WebSocketFrame.Text(text, _) if text.length <= 16384 =>
-                    val message = parsedJson(text)
-                    message.hcursor.get[String]("type").getOrElse("") match
-                      case "start" =>
-                        val ticket = message.hcursor.get[String]("ticket").getOrElse("")
-                        val binding = browserTakeoverTickets.inspect(ticket)
-                        started.get.flatMap { already =>
-                          if already then send(Json.obj("type" -> "status".asJson, "error" -> "此连接已启动接管".asJson))
-                          else binding match
-                            case None => send(Json.obj("type" -> "status".asJson, "error" -> "接管票无效或已过期".asJson))
-                            case Some(b) => AskHostLedger.requestState(b.request).flatMap {
-                              case None => send(Json.obj("type" -> "status".asJson, "error" -> "请求不存在".asJson))
-                              case Some(snapshot) =>
-                                AskHostLedger.admitTakeoverCurrent(b.request, snapshot.pending.rootSession, b.session, nebflow.core.browser.BrowserSessions.takeoverRegistry).flatMap {
-                                  case Left(error) => send(Json.obj("type" -> "status".asJson, "error" -> error.asJson))
-                                  case Right(_) if browserTakeoverTickets.consume(ticket, _ => true).isEmpty =>
-                                    IO(nebflow.core.browser.BrowserSessions.takeoverRegistry.finish(b.request)) *>
-                                      send(Json.obj("type" -> "status".asJson, "error" -> "接管票已使用或过期".asJson))
-                                  case Right(_) =>
-                                    IO.uncancelable { _ => IO.blocking {
-                                      val page = nebflow.core.browser.BrowserSessions.takeoverPage(b.session)
-                                      lazy val stream: nebflow.core.browser.BrowserScreencast = new nebflow.core.browser.BrowserScreencast((method, params) => { page.send(method, params); () }, () => settler.markFailed(stream))
-                                      val unsubscribe = page.subscribe("Page.screencastFrame")(stream.frame)
-                                      try stream.start()
-                                      catch
-                                        case e: Throwable =>
-                                          unsubscribe()
-                                          stream.close()
-                                          throw e
-                                      (b.request, b.session, stream, unsubscribe)
-                                    }.attempt.flatMap {
-                                      case Left(_) => IO(nebflow.core.browser.BrowserSessions.takeoverRegistry.finish(b.request)) *> send(Json.obj("type" -> "status".asJson, "error" -> "画面流启动失败；可在运行 stand 的机器前操作真实浏览器窗口".asJson))
-                                      case Right(active) => settler.register(active) *> started.set(true) *>
-                                        settler.current.flatMap {
-                                          case Some(_) => send(Json.obj("type" -> "status".asJson, "ready" -> true.asJson, "timedOut" -> snapshot.terminal.isDefined.asJson))
-                                          case None => IO.unit
-                                        }
-                                    } }
+                receive: Pipe[IO, WebSocketFrame, Unit] = incoming =>
+                  incoming
+                    .evalMap {
+                      case WebSocketFrame.Text(text, _) if text.length <= 16384 =>
+                        val message = parsedJson(text)
+                        message.hcursor.get[String]("type").getOrElse("") match
+                          case "start" =>
+                            val ticket = message.hcursor.get[String]("ticket").getOrElse("")
+                            val binding = browserTakeoverTickets.inspect(ticket)
+                            started.get.flatMap { already =>
+                              if already then send(Json.obj("type" -> "status".asJson, "error" -> "此连接已启动接管".asJson))
+                              else
+                                binding match
+                                  case None => send(Json.obj("type" -> "status".asJson, "error" -> "接管票无效或已过期".asJson))
+                                  case Some(b) =>
+                                    AskHostLedger.requestState(b.request).flatMap {
+                                      case None => send(Json.obj("type" -> "status".asJson, "error" -> "请求不存在".asJson))
+                                      case Some(snapshot) =>
+                                        AskHostLedger
+                                          .admitTakeoverCurrent(
+                                            b.request,
+                                            snapshot.pending.rootSession,
+                                            b.session,
+                                            nebflow.core.browser.BrowserSessions.takeoverRegistry
+                                          )
+                                          .flatMap {
+                                            case Left(error) =>
+                                              send(Json.obj("type" -> "status".asJson, "error" -> error.asJson))
+                                            case Right(_)
+                                                if browserTakeoverTickets.consume(ticket, _ => true).isEmpty =>
+                                              IO(
+                                                nebflow.core.browser.BrowserSessions.takeoverRegistry.finish(b.request)
+                                              ) *>
+                                                send(Json.obj("type" -> "status".asJson, "error" -> "接管票已使用或过期".asJson))
+                                            case Right(_) =>
+                                              IO.uncancelable { _ =>
+                                                IO.blocking {
+                                                  val page =
+                                                    nebflow.core.browser.BrowserSessions.takeoverPage(b.session)
+                                                  // BU 按需围观入口批 · 支1（2026-12-02）：接管订户也走
+                                                  // 单泵 hub——同会话一条 `Page.screencast` 订阅，Ack 由泵
+                                                  // 单点回（围观订户与接管订户扇出并存，避免双泵双 Ack）。
+                                                  // 泵失败经订户失败回调上达 settler（终态结算链不变）；
+                                                  // _4（页面级退订）归泵生命周期管，此处恒 no-op。
+                                                  val sub = browserWatchHub.subscribe(
+                                                    b.session,
+                                                    nebflow.core.browser.PumpWire(
+                                                      (method, params) =>
+                                                        page.send(method, params);
+                                                        ()
+                                                      ,
+                                                      callback => page.subscribe("Page.screencastFrame")(callback)
+                                                    )
+                                                  )
+                                                  sub.setFailHandler(() => settler.markFailed(sub))
+                                                  val stream: nebflow.core.browser.BrowserFrameSource = sub
+                                                  (b.request, b.session, stream, () => ())
+                                                }.attempt
+                                                  .flatMap {
+                                                    case Left(_) =>
+                                                      IO(
+                                                        nebflow.core.browser.BrowserSessions.takeoverRegistry
+                                                          .finish(b.request)
+                                                      ) *> send(
+                                                        Json.obj(
+                                                          "type" -> "status".asJson,
+                                                          "error" -> "画面流启动失败；可在运行 stand 的机器前操作真实浏览器窗口".asJson
+                                                        )
+                                                      )
+                                                    case Right(active) =>
+                                                      settler.register(active) *> started.set(true) *>
+                                                        settler.current.flatMap {
+                                                          case Some(_) =>
+                                                            send(
+                                                              Json.obj(
+                                                                "type" -> "status".asJson,
+                                                                "ready" -> true.asJson,
+                                                                "timedOut" -> snapshot.terminal.isDefined.asJson
+                                                              )
+                                                            )
+                                                          case None => IO.unit
+                                                        }
+                                                  }
+                                              }
+                                          }
+                                    }
+                            }
+                          case "input" =>
+                            settler.current.flatMap(_.traverse_ { case (id, session, stream, _) =>
+                              (
+                                OwnerIdentity.localAnchor,
+                                tokenRef.get.flatMap(t =>
+                                  GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth)
+                                )
+                              ).tupled.flatMap { (currentOwner, currentCred) =>
+                                val currentSubject =
+                                  currentCred.collect { case Credential.ViaSession(record) => record.accountSub }
+                                if BrowserTakeoverAuth.allowed(currentSubject, currentOwner.map(_.sub)) &&
+                                  BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins)
+                                then
+                                  message.hcursor.downField("event").focus.traverse_ { event =>
+                                    IO.blocking(
+                                      nebflow.core.browser.BrowserSessions.takeoverRegistry
+                                        .withInput(session, id)(stream.input(event))
+                                    ).attempt
+                                      .flatMap {
+                                        case Right(Right(_)) => IO.unit
+                                        case _ => send(Json.obj("type" -> "status".asJson, "error" -> "接管输入未授权".asJson))
+                                      }
+                                  }
+                                else send(Json.obj("type" -> "status".asJson, "error" -> "接管输入未授权".asJson))
+                              }
+                            })
+                          case "elements" if browserTakeoverQueryFixture.isDefined =>
+                            val fixture = browserTakeoverQueryFixture.get
+                            fixture.lease.current.flatMap {
+                              case BrowserTakeoverQueryFixture.Lease.Valid(id, session, owner, expires) =>
+                                (
+                                  OwnerIdentity.localAnchor,
+                                  tokenRef.get.flatMap(t =>
+                                    GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth)
+                                  )
+                                ).tupled.flatMap { (anchor, credential) =>
+                                  val subject = credential.collect { case Credential.ViaSession(record) =>
+                                    record.accountSub
+                                  }
+                                  if subject
+                                      .contains(owner) && BrowserTakeoverAuth.allowed(subject, anchor.map(_.sub)) &&
+                                    BrowserTakeoverAuth.validOrigin(
+                                      origin,
+                                      host,
+                                      HealthRoutes.allowedProbeOrigins
+                                    ) && System.currentTimeMillis() < expires
+                                  then
+                                    fixture.elements.query(session, id).flatMap {
+                                      case Right(list) => send(Json.obj("type" -> "elements".asJson, "list" -> list))
+                                      case Left(_) =>
+                                        send(Json.obj("type" -> "status".asJson, "error" -> "接管查询未授权".asJson))
+                                    }
+                                  else send(Json.obj("type" -> "status".asJson, "error" -> "接管查询未授权".asJson))
+                                }
+                              case _ => send(Json.obj("type" -> "status".asJson, "error" -> "接管租约不存在".asJson))
+                            }
+                          case "elements" =>
+                            settler.current.flatMap {
+                              case None => send(Json.obj("type" -> "status".asJson, "error" -> "接管租约不存在".asJson))
+                              case Some((id, session, _, _)) =>
+                                (
+                                  OwnerIdentity.localAnchor,
+                                  tokenRef.get.flatMap(t =>
+                                    GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth)
+                                  )
+                                ).tupled.flatMap { (currentOwner, currentCred) =>
+                                  val currentSubject = currentCred.collect { case Credential.ViaSession(record) =>
+                                    record.accountSub
+                                  }
+                                  if BrowserTakeoverAuth.allowed(
+                                      currentSubject,
+                                      currentOwner.map(_.sub)
+                                    ) && BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins)
+                                  then
+                                    IO.blocking(nebflow.core.browser.BrowserSessions.takeoverElements(session, id))
+                                      .attempt
+                                      .flatMap {
+                                        case Right(Right(list)) =>
+                                          send(Json.obj("type" -> "elements".asJson, "list" -> list))
+                                        case _ => send(Json.obj("type" -> "status".asJson, "error" -> "接管查询未授权".asJson))
+                                      }
+                                  else send(Json.obj("type" -> "status".asJson, "error" -> "接管查询未授权".asJson))
                                 }
                             }
-                        }
-                      case "input" => settler.current.flatMap(_.traverse_ { case (id, session, stream, _) =>
-                        (OwnerIdentity.localAnchor, tokenRef.get.flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth))).tupled.flatMap { (currentOwner, currentCred) =>
-                          val currentSubject = currentCred.collect { case Credential.ViaSession(record) => record.accountSub }
-                          if BrowserTakeoverAuth.allowed(currentSubject, currentOwner.map(_.sub)) &&
-                              BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins) then
-                            message.hcursor.downField("event").focus.traverse_ { event =>
-                              IO.blocking(nebflow.core.browser.BrowserSessions.takeoverRegistry.withInput(session, id)(stream.input(event))).attempt.flatMap {
-                                case Right(Right(_)) => IO.unit
-                                case _ => send(Json.obj("type" -> "status".asJson, "error" -> "接管输入未授权".asJson))
-                              }
+                          case "finish" =>
+                            settler.finish.flatMap {
+                              case TakeoverSettler.Outcome.NothingToSettle =>
+                                send(Json.obj("type" -> "status".asJson, "error" -> "接管租约不存在".asJson))
+                              case TakeoverSettler.Outcome.SettledAsFailure => IO.unit
+                              case TakeoverSettler.Outcome.SettledNormally => send(Json.obj("type" -> "finish".asJson))
                             }
-                          else send(Json.obj("type" -> "status".asJson, "error" -> "接管输入未授权".asJson))
-                        }
-                      })
-                      case "elements" if browserTakeoverQueryFixture.isDefined =>
-                        val fixture = browserTakeoverQueryFixture.get
-                        fixture.lease.current.flatMap {
-                          case BrowserTakeoverQueryFixture.Lease.Valid(id, session, owner, expires) =>
-                            (OwnerIdentity.localAnchor, tokenRef.get.flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth))).tupled.flatMap { (anchor, credential) =>
-                              val subject = credential.collect { case Credential.ViaSession(record) => record.accountSub }
-                              if subject.contains(owner) && BrowserTakeoverAuth.allowed(subject, anchor.map(_.sub)) &&
-                                  BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins) && System.currentTimeMillis() < expires then
-                                fixture.elements.query(session, id).flatMap {
-                                  case Right(list) => send(Json.obj("type" -> "elements".asJson, "list" -> list))
-                                  case Left(_) => send(Json.obj("type" -> "status".asJson, "error" -> "接管查询未授权".asJson))
-                                }
-                              else send(Json.obj("type" -> "status".asJson, "error" -> "接管查询未授权".asJson))
-                            }
-                          case _ => send(Json.obj("type" -> "status".asJson, "error" -> "接管租约不存在".asJson))
-                        }
-                      case "elements" => settler.current.flatMap {
-                        case None => send(Json.obj("type" -> "status".asJson, "error" -> "接管租约不存在".asJson))
-                        case Some((id, session, _, _)) =>
-                          (OwnerIdentity.localAnchor, tokenRef.get.flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth))).tupled.flatMap { (currentOwner, currentCred) =>
-                            val currentSubject = currentCred.collect { case Credential.ViaSession(record) => record.accountSub }
-                            if BrowserTakeoverAuth.allowed(currentSubject, currentOwner.map(_.sub)) && BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins) then
-                              IO.blocking(nebflow.core.browser.BrowserSessions.takeoverElements(session, id)).attempt.flatMap {
-                                case Right(Right(list)) => send(Json.obj("type" -> "elements".asJson, "list" -> list))
-                                case _ => send(Json.obj("type" -> "status".asJson, "error" -> "接管查询未授权".asJson))
-                              }
-                            else send(Json.obj("type" -> "status".asJson, "error" -> "接管查询未授权".asJson))
-                          }
-                      }
-                      case "finish" => settler.finish.flatMap {
-                        case TakeoverSettler.Outcome.NothingToSettle => send(Json.obj("type" -> "status".asJson, "error" -> "接管租约不存在".asJson))
-                        case TakeoverSettler.Outcome.SettledAsFailure => IO.unit
-                        case TakeoverSettler.Outcome.SettledNormally => send(Json.obj("type" -> "finish".asJson))
-                      }
+                          case _ => IO.unit
                       case _ => IO.unit
-                  case _ => IO.unit
-                }.onFinalize(settler.finalizer)
-                frames = TakeoverSettler.framePump(settler, 200.millis) { case (_, _, stream, _) => IO(stream.take()) }
-                  .map(data => WebSocketFrame.Text(Json.obj("type" -> "frame".asJson, "frame" -> io.circe.parser.parse(data).getOrElse(Json.obj())).noSpaces))
+                    }
+                    .onFinalize(settler.finalizer)
+                frames = TakeoverSettler
+                  .framePump(settler, 200.millis) { case (_, _, stream, _) => IO(stream.take()) }
+                  .map(data =>
+                    WebSocketFrame.Text(
+                      Json
+                        .obj("type" -> "frame".asJson, "frame" -> io.circe.parser.parse(data).getOrElse(Json.obj()))
+                        .noSpaces
+                    )
+                  )
+                response <- wsb.build(Stream.fromQueueUnterminated(outbound).merge(frames), receive)
+              yield response
+          }
+        case req @ GET -> Root / "ws" / "browser-watch" =>
+          // BU 按需围观入口批 · 支1（2026-12-02）：只读围观订阅面（设计稿 §三/§六/§十一支1）。
+          // 闸全取自已上线的接管面：owner 锚 + 可信 Origin（同款判定，零新闸）；票 = 一次性
+          // 120 秒只驻内存（与接管票同形态、两族互不通用）；画面 = 单泵 hub 的围观订户。
+          // 本路由**没有** input／elements 分支：任何输入一律回错误状态（A4 服务端半）——
+          // 围观永远「人点才开、关签即断」，输入只走接管链。
+          val origin = req.headers.headers.find(_.name.toString.equalsIgnoreCase("Origin")).map(_.value)
+          val host = req.headers.headers.find(_.name.toString.equalsIgnoreCase("Host")).map(_.value).getOrElse("")
+          (
+            tokenRef.get.flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth)),
+            OwnerIdentity.localAnchor
+          ).tupled.flatMap { (cred, anchor) =>
+            val subject = cred.collect { case Credential.ViaSession(record) => record.accountSub }
+            if !BrowserTakeoverAuth.allowed(subject, anchor.map(_.sub)) || !BrowserTakeoverAuth.validOrigin(
+                origin,
+                host,
+                HealthRoutes.allowedProbeOrigins
+              )
+            then Forbidden("围观未授权")
+            else
+              for
+                outbound <- Queue.bounded[IO, WebSocketFrame](16)
+                started <- Ref.of[IO, Boolean](false)
+                send = (j: Json) => outbound.offer(WebSocketFrame.Text(j.noSpaces))
+                subRef <- Ref.of[IO, Option[browserWatchHub.Sub]](None)
+                receive: Pipe[IO, WebSocketFrame, Unit] = incoming =>
+                  incoming
+                    .evalMap {
+                      case WebSocketFrame.Text(text, _) if text.length <= 16384 =>
+                        val message = parsedJson(text)
+                        message.hcursor.get[String]("type").getOrElse("") match
+                          case "start" =>
+                            started.get.flatMap { already =>
+                              if already then send(Json.obj("type" -> "status".asJson, "error" -> "此连接已启动围观".asJson))
+                              else
+                                val ticket = message.hcursor.get[String]("ticket").getOrElse("")
+                                // 消费谓词 = 可信归属登记在场（无主会话拒围观）；谓词不过 =
+                                // 失败不消耗票（同接管票语义，重开卡面即可重铸）。
+                                browserWatchTickets
+                                  .consume(
+                                    ticket,
+                                    b => nebflow.core.browser.BrowserSessions.takeoverRegistry.isOwned(b.session)
+                                  ) match
+                                  case None =>
+                                    send(Json.obj("type" -> "status".asJson, "error" -> "围观票无效或已过期".asJson))
+                                  case Some(b) =>
+                                    IO.uncancelable { _ =>
+                                      IO.blocking {
+                                        val page = nebflow.core.browser.BrowserSessions.watchPage(b.session)
+                                        browserWatchHub.subscribe(
+                                          b.session,
+                                          nebflow.core.browser.PumpWire(
+                                            (method, params) =>
+                                              page.send(method, params);
+                                              ()
+                                            ,
+                                            callback => page.subscribe("Page.screencastFrame")(callback)
+                                          )
+                                        )
+                                      }.attempt.flatMap {
+                                        case Left(_) =>
+                                          send(
+                                            Json.obj(
+                                              "type" -> "status".asJson,
+                                              "error" -> "画面流启动失败；可稍后从面板重开围观".asJson
+                                            )
+                                          )
+                                        case Right(sub) =>
+                                          subRef.set(Some(sub)) *> started.set(true) *>
+                                            send(Json.obj("type" -> "status".asJson, "ready" -> true.asJson))
+                                      }
+                                    }
+                            }
+                          // A4 服务端半：input／elements 一律拒（围观的语义分界——不提供输入路径）
+                          case "input" | "elements" =>
+                            send(Json.obj("type" -> "status".asJson, "error" -> "围观连接不接受输入；如需操作请走接管".asJson))
+                          case _ => IO.unit
+                      case _ => IO.unit
+                    }
+                    .onFinalize(subRef.get.flatMap {
+                      // 关签即断：退订本订户；尾订停泵（Page.stopScreencast）。
+                      case Some(sub) => IO(sub.close()).attempt.void
+                      case None => IO.unit
+                    })
+                // 帧泵：200ms 取走本订户最新帧（订户间互不消费）。失败信令走订户
+                // `isFailed` 读数（泵失败是终态）——终态帧由本 fiber 发送，CDP 线程
+                // 零 IO（与接管 settler 的 tick 结算同款线程纪律）。
+                frames = fs2.Stream
+                  .awakeEvery[IO](200.millis)
+                  .evalMap { _ =>
+                    subRef.get.flatMap {
+                      case Some(sub) =>
+                        if sub.isFailed then
+                          send(Json.obj("type" -> "status".asJson, "error" -> "画面流故障，围观已停止".asJson)) *>
+                            IO(sub.close()).attempt.void *> subRef.set(None).as(None)
+                        else IO(sub.take()).map {
+                          case Some(data) =>
+                            Some(
+                              WebSocketFrame.Text(
+                                Json
+                                  .obj(
+                                    "type" -> "frame".asJson,
+                                    "frame" -> io.circe.parser.parse(data).getOrElse(Json.obj())
+                                  )
+                                  .noSpaces
+                              )
+                            )
+                          case None => None
+                        }
+                      case None => IO.pure(None)
+                    }
+                  }
+                  .collect { case Some(frame) => frame }
                 response <- wsb.build(Stream.fromQueueUnterminated(outbound).merge(frames), receive)
               yield response
           }
@@ -1268,6 +1522,12 @@ class WebSocketRoutes(
                     logger.warn(
                       s"conn-guard: WS upgrade rejected ip=$wsIp reason=$reason caps=${connGuard.config.wsPerIpCap}/${connGuard.config.wsTotalCap}"
                     ) *>
+                      // conn-event reject（linkdiag 第 1 阶段 2026-12-01）：升级被拒的机器可读行。
+                      nebflow.shared.ConnectionEventLog.stateChange(
+                        nebflow.shared.ConnectionEvent(
+                          "console", "in", wsIp, "-", -1, "reject", reason, "", -1L, -1L
+                        )
+                      ) *>
                       TooManyRequests(
                         s"Connection guard: WebSocket limit reached ($reason); retry later or contact the operator"
                       )
@@ -1402,38 +1662,144 @@ class WebSocketRoutes(
                                     new nebflow.core.scheduler.DeviceZoneReports(nebflow.shared.PathUtil.dataRoot)
                                       .recordIdentify(frame, authenticated = true, System.currentTimeMillis())
                                   }
-                                  record *> (if !takeover.enabled then IO.unit else
-                                    (ConsoleTakeover.declaredClientId(text), takeoverSession) match
-                                      case (Some(cid), Some(sid)) =>
-                                        val meta = ConsoleTakeover.ClientMeta(
-                                          clientId = Some(cid),
-                                          ua = wsUa,
-                                          ip = Some(wsIp),
-                                          automatedDeclared = ConsoleTakeover.declaredAutomated(text)
-                                        )
-                                        takeover.onIdentifyDeclared(sid, hubConnId, Some(meta)).flatMap { h =>
-                                          IO(takeoverHolderRef.set(h))
-                                        }
-                                      case _ => IO.unit)
+                                  record *> (if !takeover.enabled then IO.unit
+                                             else
+                                               (ConsoleTakeover.declaredClientId(text), takeoverSession) match
+                                                 case (Some(cid), Some(sid)) =>
+                                                   val meta = ConsoleTakeover.ClientMeta(
+                                                     clientId = Some(cid),
+                                                     ua = wsUa,
+                                                     ip = Some(wsIp),
+                                                     automatedDeclared = ConsoleTakeover.declaredAutomated(text)
+                                                   )
+                                                   takeover.onIdentifyDeclared(sid, hubConnId, Some(meta)).flatMap {
+                                                     h =>
+                                                       IO(takeoverHolderRef.set(h))
+                                                   }
+                                                 case _ => IO.unit)
                                 // 门户身份透传批（方案 A1）：本连接的会话身份随帧进消息
                                 // 分发（两处消费点：typeless 腿 + immediateInput 腿——
                                 // 后者经 wsDispatchContext 闭包）。Bearer 轨恒 None。
-                                else if parsedJson(text).hcursor.get[String]("type").toOption.contains("browserTakeoverTicket") then
-                                  val origin = req.headers.headers.find(_.name.toString.equalsIgnoreCase("Origin")).map(_.value)
-                                  val host = req.headers.headers.find(_.name.toString.equalsIgnoreCase("Host")).map(_.value).getOrElse("")
-                                  val requestId = parsedJson(text).hcursor.get[String]("correlationId").toOption.getOrElse("")
-                                  (OwnerIdentity.localAnchor, AskHostLedger.requestState(requestId)).tupled.flatMap { (anchor, state) =>
-                                    val owner = BrowserTakeoverAuth.allowed(sessionIdentity.map(_.accountSub), anchor.map(_.sub))
-                                    val allowedOrigin = BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins)
-                                    val eligible = state.filter(s => (s.terminal.isEmpty || s.terminal.exists(_.isInstanceOf[AskHostLedger.Terminal.TimedOut])) && s.lateReplies.isEmpty)
-                                      .flatMap(s => AskHostTool.takeoverSession(s.question).map(session => (s, session)))
-                                      .filter { case (s, session) => nebflow.core.browser.BrowserSessions.takeoverRegistry.ownedBy(session, s.pending.workerSession) }
-                                    if !owner || !allowedOrigin || eligible.isEmpty then
-                                      perConnJsonSend(Json.obj("type" -> "browserTakeoverTicketResult".asJson, "correlationId" -> requestId.asJson, "error" -> "接管请求未授权或不可用".asJson))
+                                else if parsedJson(text).hcursor
+                                    .get[String]("type")
+                                    .toOption
+                                    .contains("browserTakeoverTicket")
+                                then
+                                  val origin =
+                                    req.headers.headers.find(_.name.toString.equalsIgnoreCase("Origin")).map(_.value)
+                                  val host = req.headers.headers
+                                    .find(_.name.toString.equalsIgnoreCase("Host"))
+                                    .map(_.value)
+                                    .getOrElse("")
+                                  val requestId =
+                                    parsedJson(text).hcursor.get[String]("correlationId").toOption.getOrElse("")
+                                  (OwnerIdentity.localAnchor, AskHostLedger.requestState(requestId)).tupled.flatMap {
+                                    (anchor, state) =>
+                                      val owner = BrowserTakeoverAuth
+                                        .allowed(sessionIdentity.map(_.accountSub), anchor.map(_.sub))
+                                      val allowedOrigin =
+                                        BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins)
+                                      val eligible = state
+                                        .filter(s =>
+                                          (s.terminal.isEmpty || s.terminal.exists(
+                                            _.isInstanceOf[AskHostLedger.Terminal.TimedOut]
+                                          )) && s.lateReplies.isEmpty
+                                        )
+                                        .flatMap(s =>
+                                          AskHostTool.takeoverSession(s.question).map(session => (s, session))
+                                        )
+                                        .filter { case (s, session) =>
+                                          nebflow.core.browser.BrowserSessions.takeoverRegistry
+                                            .ownedBy(session, s.pending.workerSession)
+                                        }
+                                      if !owner || !allowedOrigin || eligible.isEmpty then
+                                        perConnJsonSend(
+                                          Json.obj(
+                                            "type" -> "browserTakeoverTicketResult".asJson,
+                                            "correlationId" -> requestId.asJson,
+                                            "error" -> "接管请求未授权或不可用".asJson
+                                          )
+                                        )
+                                      else
+                                        val (s, session) = eligible.get
+                                        val ticket = browserTakeoverTickets
+                                          .issue(s.pending.correlationId, s.pending.workerSession, session)
+                                        perConnJsonSend(
+                                          Json.obj(
+                                            "type" -> "browserTakeoverTicketResult".asJson,
+                                            "correlationId" -> requestId.asJson,
+                                            "ticket" -> ticket.asJson
+                                          )
+                                        )
+                                  }
+                                // BU 按需围观入口批 · 支1（2026-12-02）：围观票发放——面板行
+                                // 围观钮点击时前端索票（一次一票、120 秒、只驻内存）。闸与接管
+                                // 索票同款：owner 锚 + 可信 Origin；会话判据 = 该 agent 名下有
+                                // 在线浏览器会话（归属登记 ∩ 在线，无主/掉线一律不可围观）。
+                                else if parsedJson(text).hcursor
+                                    .get[String]("type")
+                                    .toOption
+                                    .contains("browserWatchTicket")
+                                then
+                                  val origin =
+                                    req.headers.headers.find(_.name.toString.equalsIgnoreCase("Origin")).map(_.value)
+                                  val host = req.headers.headers
+                                    .find(_.name.toString.equalsIgnoreCase("Host"))
+                                    .map(_.value)
+                                    .getOrElse("")
+                                  val agentSessionId =
+                                    parsedJson(text).hcursor.get[String]("agentSessionId").toOption.getOrElse("")
+                                  OwnerIdentity.localAnchor.flatMap { anchor =>
+                                    val owner = BrowserTakeoverAuth
+                                      .allowed(sessionIdentity.map(_.accountSub), anchor.map(_.sub))
+                                    val allowedOrigin =
+                                      BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins)
+                                    val sessionsOwned =
+                                      if owner && allowedOrigin then
+                                        try nebflow.core.browser.BrowserSessions.watchableSessionsOf(agentSessionId)
+                                        catch case _: Exception => Nil
+                                      else Nil
+                                    if sessionsOwned.isEmpty then
+                                      perConnJsonSend(
+                                        Json.obj(
+                                          "type" -> "browserWatchTicketResult".asJson,
+                                          "agentSessionId" -> agentSessionId.asJson,
+                                          "error" -> "暂无活跃浏览器会话".asJson
+                                        )
+                                      )
                                     else
-                                      val (s, session) = eligible.get
-                                      val ticket = browserTakeoverTickets.issue(s.pending.correlationId, s.pending.workerSession, session)
-                                      perConnJsonSend(Json.obj("type" -> "browserTakeoverTicketResult".asJson, "correlationId" -> requestId.asJson, "ticket" -> ticket.asJson))
+                                      // 一行一签：代理名下在线会话取首个（多开会话的下一次点击按
+                                      // 同序再取；viewer 侧一个 agent 会话只开一签，签数不随此漂）。
+                                      val ticket = browserWatchTickets.issue("watch", agentSessionId, sessionsOwned.head)
+                                      perConnJsonSend(
+                                        Json.obj(
+                                          "type" -> "browserWatchTicketResult".asJson,
+                                          "agentSessionId" -> agentSessionId.asJson,
+                                          "ticket" -> ticket.asJson
+                                        )
+                                      )
+                                  }
+                                // BU 按需围观入口批 · 支4：AskHost 接管请求 Pop 卡的状态查询
+                                // ——卡面状态行（等待中/已超时）的单一权威读数。设计稿 §五：
+                                // 「超时后卡面状态行如实翻面」；引擎在 30 分钟等待窗耗尽时**不推送**
+                                // （core → gateway 推送会造反向分层边），前端在可见期轻轮询本查询，
+                                // 账本就是唯一真相。只读：correlationId 是卡面已持有的锚，回执只有
+                                // 状态词（无正文、无凭据、无票）。
+                                else if parsedJson(text).hcursor
+                                    .get[String]("type")
+                                    .toOption
+                                    .contains("askhostState")
+                                then
+                                  val correlationId =
+                                    parsedJson(text).hcursor.get[String]("correlationId").toOption.getOrElse("")
+                                  AskHostLedger.requestState(correlationId).flatMap { state =>
+                                    perConnJsonSend(
+                                      Json.obj(
+                                        "type" -> "askhostStateResult".asJson,
+                                        "correlationId" -> correlationId.asJson,
+                                        "state" -> WebSocketRoutes.askhostCardState(state).asJson
+                                      )
+                                    )
                                   }
                                 else handleMessage(text, perConnJsonSend, watchSession, sessionIdentity, Some(cred))
                               handled.handleErrorWith { e =>
@@ -1449,10 +1815,11 @@ class WebSocketRoutes(
                             takeover.onDisconnect(hubConnId) *>
                             IO((overflowDrops.get(), overflowCloses.get())).flatMap { case (drops, closes) =>
                               if drops + closes == 0 then IO.unit
-                              else logger.warn(
-                                s"WebSocket outbound overflow conn=$logConnId capacity=$OutboundQueueCapacity " +
-                                  s"evicted=$drops full=$closes"
-                              )
+                              else
+                                logger.warn(
+                                  s"WebSocket outbound overflow conn=$logConnId capacity=$OutboundQueueCapacity " +
+                                    s"evicted=$drops full=$closes"
+                                )
                             }
                         )
                       )
@@ -1487,9 +1854,22 @@ class WebSocketRoutes(
                           logger.warn(
                             s"conn-guard: console zombie recycled ip=$wsIp silentMs=$silentMs — " +
                               s"slot released (heartbeat dead-detection)"
-                          )
+                          ) *>
+                            // conn-event down：心跳判死（silentMs = 入向沉默毫秒）。
+                            nebflow.shared.ConnectionEventLog.stateChange(
+                              nebflow.shared.ConnectionEvent(
+                                "console", "in", wsIp, logConnId, -1, "down", "heartbeat-dead",
+                                s"$silentMs", -1L, -1L
+                              )
+                            )
                       )
-                      _ <- logger.info(s"WebSocket client connected conn=$logConnId")
+                      _ <- logger.info(s"WebSocket client connected conn=$logConnId") *>
+                        // conn-event up：控制台/网页会话建立（linkId=connId）。
+                        nebflow.shared.ConnectionEventLog.stateChange(
+                          nebflow.shared.ConnectionEvent(
+                            "console", "in", wsIp, logConnId, -1, "up", "open", "", -1L, -1L
+                          )
+                        )
                       // 控制台在用判据（工作过程中开新标签页批 2026-11-05）：连接建立
                       // = 「控制台真的在用」的服务端事实之一，落一笔标记件（节流写，
                       // 绝不失败）——boot/focus 两条开门腿据此抑制自动开门。
@@ -1515,48 +1895,48 @@ class WebSocketRoutes(
                       })
                       sttNode <- SttService.serverConfigNode(sttSvc)
                       _ <- perConnWsSend(
-                          io.circe.Json
-                            .obj(
-                              "type" -> "serverConfig".asJson,
-                              "streamTimeoutMs" -> (Defaults.StreamTimeoutSec.toLong * 1000).asJson,
-                              "version" -> nebflow.Version.string.asJson,
-                              // 陈旧 SPA 指纹提示批（方案 B 小刀③，2026-10-28）：前端
-                              // 资源指纹随连接初始态/广播帧下行；ws/main 面与本页被
-                              // serve 时注入的 window.__WEB_FINGERPRINT__ 比对，不等
-                              // ⇒ 顶栏提示刷新（治 B1 陈旧标签页续命——B3 双轨标记与
-                              // 页内自升级都依赖新版前端半边在跑）。空串 = 计算失败
-                              // （客户端真值守卫静默跳过）。
-                              "webFingerprint" -> StaticRoutes.webFingerprint.asJson,
-                              "thinking" -> thinkingCfg.asJson,
-                              "workSchedule" -> workScheduleCfg.asJson,
-                              // 现象 2 契约（2026-08-30）：连接初始态即携带全局冻结状态——
-                              // 页面加载时若已在冻结窗口（且无活跃 agent 产生 frozen 事件），
-                              // 前端输入栏禁用状态机必须能直接读到当前冻结态。
-                              "freezeState" -> nebflow.core.schedule.FreezeSchedule
-                                .freezeStateNode(
-                                  workScheduleCfg,
-                                  skipUntil,
-                                  System.currentTimeMillis()
-                                )
-                                .asJson,
-                              "stt" -> sttNode,
-                              // A4: the tool list is served on demand (`getToolsList`),
-                              // not on every connect + config broadcast — see the note
-                              // above `toolsListJson`.
-                              "mcpServers" -> mcpServers.asJson
-                            )
-                            // M3 ④：update 快照 additive 挂载（未装配 = 空对象 = 不出现键）
-                            // fleet 批：fleetUpdate 快照同款 additive 挂载（`fleetUpdate`
-                            // 键——状态卡刷新/重连后一帧接续）。
-                            .deepMerge(
-                              updateSnapshot.map(u => io.circe.Json.obj("update" -> u)).getOrElse(io.circe.Json.obj())
-                            )
-                            .deepMerge(
-                              if fleetSnapshot.isObject && fleetSnapshot.asObject.exists(!_.isEmpty) then
-                                io.circe.Json.obj("fleetUpdate" -> fleetSnapshot)
-                              else io.circe.Json.obj()
-                            )
-                            .noSpaces,
+                        io.circe.Json
+                          .obj(
+                            "type" -> "serverConfig".asJson,
+                            "streamTimeoutMs" -> (Defaults.StreamTimeoutSec.toLong * 1000).asJson,
+                            "version" -> nebflow.Version.string.asJson,
+                            // 陈旧 SPA 指纹提示批（方案 B 小刀③，2026-10-28）：前端
+                            // 资源指纹随连接初始态/广播帧下行；ws/main 面与本页被
+                            // serve 时注入的 window.__WEB_FINGERPRINT__ 比对，不等
+                            // ⇒ 顶栏提示刷新（治 B1 陈旧标签页续命——B3 双轨标记与
+                            // 页内自升级都依赖新版前端半边在跑）。空串 = 计算失败
+                            // （客户端真值守卫静默跳过）。
+                            "webFingerprint" -> StaticRoutes.webFingerprint.asJson,
+                            "thinking" -> thinkingCfg.asJson,
+                            "workSchedule" -> workScheduleCfg.asJson,
+                            // 现象 2 契约（2026-08-30）：连接初始态即携带全局冻结状态——
+                            // 页面加载时若已在冻结窗口（且无活跃 agent 产生 frozen 事件），
+                            // 前端输入栏禁用状态机必须能直接读到当前冻结态。
+                            "freezeState" -> nebflow.core.schedule.FreezeSchedule
+                              .freezeStateNode(
+                                workScheduleCfg,
+                                skipUntil,
+                                System.currentTimeMillis()
+                              )
+                              .asJson,
+                            "stt" -> sttNode,
+                            // A4: the tool list is served on demand (`getToolsList`),
+                            // not on every connect + config broadcast — see the note
+                            // above `toolsListJson`.
+                            "mcpServers" -> mcpServers.asJson
+                          )
+                          // M3 ④：update 快照 additive 挂载（未装配 = 空对象 = 不出现键）
+                          // fleet 批：fleetUpdate 快照同款 additive 挂载（`fleetUpdate`
+                          // 键——状态卡刷新/重连后一帧接续）。
+                          .deepMerge(
+                            updateSnapshot.map(u => io.circe.Json.obj("update" -> u)).getOrElse(io.circe.Json.obj())
+                          )
+                          .deepMerge(
+                            if fleetSnapshot.isObject && fleetSnapshot.asObject.exists(!_.isEmpty) then
+                              io.circe.Json.obj("fleetUpdate" -> fleetSnapshot)
+                            else io.circe.Json.obj()
+                          )
+                          .noSpaces,
                         false
                       )
                       activeMeta <- sessionStore.getActiveMeta
@@ -2096,9 +2476,11 @@ class WebSocketRoutes(
   // 64MB 之上仍超限的帧走 :1719 的「有声拒绝」（messageTooLarge 错误帧），不再静默。
   private val MaxMessageSize = 64 * 1024 * 1024 // 64MB (base64 image batches; see attach-split batch note)
 
-  /** 多选引用批（2026-11-22）：单条用户帧可携带的被引消息快照上限 —— 与前端
+  /**
+   * 多选引用批（2026-11-22）：单条用户帧可携带的被引消息快照上限 —— 与前端
    *  引用态上限 `MAX_PENDING_QUOTES`（js/msgQuote.js）同值，作为**服务端**兜底：
-   *  失控/恶意帧不能把 refs 无限写进 `.ui.json` 与注入 prompt。 */
+   *  失控/恶意帧不能把 refs 无限写进 `.ui.json` 与注入 prompt。
+   */
   private val MaxPendingQuotes = 8
 
   /**
@@ -2962,73 +3344,73 @@ class WebSocketRoutes(
       .filter(r => r.hcursor.downField("refType").as[String].getOrElse("") == "chat-message")
       .take(MaxPendingQuotes)
       .flatMap { ref =>
-      val c = ref.hcursor
-      val src = c.downField("source")
-      val mid = RefResolver.sanitize(src.downField("messageId").as[String].getOrElse(""))
-      if mid.isEmpty then None
-      else
-        val excerpt = RefResolver
-          .sanitize(c.downField("content").downField("excerpt").as[String].getOrElse(""))
-          .take(80)
-        val role = RefResolver.sanitize(src.downField("senderRole").as[String].getOrElse("user"))
-        val base = scala.collection.mutable.LinkedHashMap[String, io.circe.Json](
-          "refMessageId" -> mid.asJson,
-          "excerpt" -> excerpt.asJson,
-          "senderRole" -> role.asJson
-        )
-        src
-          .downField("senderName")
-          .as[String]
-          .toOption
-          .map(RefResolver.sanitize)
-          .filter(_.nonEmpty)
-          .foreach(n => base("senderName") = n.asJson)
-        c.downField("meta")
-          .downField("ts")
-          .as[Long]
-          .toOption
-          .filter(_ > 0)
-          .foreach(ts => base("ts") = ts.asJson)
-        val atts = c
-          .downField("content")
-          .downField("attachments")
-          .as[List[io.circe.Json]]
-          .getOrElse(Nil)
-          .take(8)
-          .flatMap { a =>
-            val tpe = a.hcursor.downField("type").as[String].getOrElse("file") match
-              case "image" => "image"
-              case "video" => "video"
-              case _ => "file"
-            val name = RefResolver.sanitize(a.hcursor.downField("name").as[String].getOrElse("")).take(200)
-            val path = RefResolver.sanitize(a.hcursor.downField("path").as[String].getOrElse("")).take(600)
-            if name.isEmpty && path.isEmpty then None
-            else
-              Some(
-                io.circe.Json.obj(
-                  "type" -> tpe.asJson,
-                  "name" -> name.asJson,
-                  "path" -> (if path.nonEmpty then path.asJson else Json.Null)
-                )
-              )
-          }
-        if atts.nonEmpty then base("attachments") = io.circe.Json.fromValues(atts)
-        // 叠卡单张引用（2026-11-02）：「第 N 张」位置标注。itemIndex 0 基、≤99；
-        // itemTotal 只在 > itemIndex 且 ≤99 时落（组张数，展示「第 N/M 张」）。
-        // 两者都缺席/非法 ⇒ 不落键 ⇒ 旧载荷的快照字节形态逐字不变。
-        val itemIndex = c.downField("content").downField("itemIndex").as[Int].toOption.filter(i => i >= 0 && i <= 99)
-        itemIndex.foreach { i =>
-          base("itemIndex") = i.asJson
-          c.downField("content")
-            .downField("itemTotal")
-            .as[Int]
+        val c = ref.hcursor
+        val src = c.downField("source")
+        val mid = RefResolver.sanitize(src.downField("messageId").as[String].getOrElse(""))
+        if mid.isEmpty then None
+        else
+          val excerpt = RefResolver
+            .sanitize(c.downField("content").downField("excerpt").as[String].getOrElse(""))
+            .take(80)
+          val role = RefResolver.sanitize(src.downField("senderRole").as[String].getOrElse("user"))
+          val base = scala.collection.mutable.LinkedHashMap[String, io.circe.Json](
+            "refMessageId" -> mid.asJson,
+            "excerpt" -> excerpt.asJson,
+            "senderRole" -> role.asJson
+          )
+          src
+            .downField("senderName")
+            .as[String]
             .toOption
-            .filter(n => n > i && n <= 99)
-            .foreach(n => base("itemTotal") = n.asJson)
-        }
-        Some(io.circe.Json.fromJsonObject(io.circe.JsonObject.fromIterable(base)))
-      end if
-    }
+            .map(RefResolver.sanitize)
+            .filter(_.nonEmpty)
+            .foreach(n => base("senderName") = n.asJson)
+          c.downField("meta")
+            .downField("ts")
+            .as[Long]
+            .toOption
+            .filter(_ > 0)
+            .foreach(ts => base("ts") = ts.asJson)
+          val atts = c
+            .downField("content")
+            .downField("attachments")
+            .as[List[io.circe.Json]]
+            .getOrElse(Nil)
+            .take(8)
+            .flatMap { a =>
+              val tpe = a.hcursor.downField("type").as[String].getOrElse("file") match
+                case "image" => "image"
+                case "video" => "video"
+                case _ => "file"
+              val name = RefResolver.sanitize(a.hcursor.downField("name").as[String].getOrElse("")).take(200)
+              val path = RefResolver.sanitize(a.hcursor.downField("path").as[String].getOrElse("")).take(600)
+              if name.isEmpty && path.isEmpty then None
+              else
+                Some(
+                  io.circe.Json.obj(
+                    "type" -> tpe.asJson,
+                    "name" -> name.asJson,
+                    "path" -> (if path.nonEmpty then path.asJson else Json.Null)
+                  )
+                )
+            }
+          if atts.nonEmpty then base("attachments") = io.circe.Json.fromValues(atts)
+          // 叠卡单张引用（2026-11-02）：「第 N 张」位置标注。itemIndex 0 基、≤99；
+          // itemTotal 只在 > itemIndex 且 ≤99 时落（组张数，展示「第 N/M 张」）。
+          // 两者都缺席/非法 ⇒ 不落键 ⇒ 旧载荷的快照字节形态逐字不变。
+          val itemIndex = c.downField("content").downField("itemIndex").as[Int].toOption.filter(i => i >= 0 && i <= 99)
+          itemIndex.foreach { i =>
+            base("itemIndex") = i.asJson
+            c.downField("content")
+              .downField("itemTotal")
+              .as[Int]
+              .toOption
+              .filter(n => n > i && n <= 99)
+              .foreach(n => base("itemTotal") = n.asJson)
+          }
+          Some(io.circe.Json.fromJsonObject(io.circe.JsonObject.fromIterable(base)))
+        end if
+      }
 
   end quotesFromRefs
 
@@ -3395,10 +3777,14 @@ class WebSocketRoutes(
         // 三要素载荷（报障批 2026-11-19）：随卡落盘 ⇒ 重开/刷新后卡上的
         // 「命令正文 + 为什么危险 + 作用域」仍在（缺席 ⇒ None ⇒ 旧行形态不变）。
         val permDetail = hc.downField("permDetail").as[Option[io.circe.Json]].toOption.flatten
+        // permcard 批（2026-12-01，#3619）：审批请求 id 随行落盘 ⇒ 历史恢复出的权限卡
+        // 可 id 寻址（重放腿按 id 替换、超时对账/点击闸按 rid 判活）——askUser 行案 B
+        // 同款形态。缺席/空白 ⇒ None ⇒ 旧行形态不变。
+        val permRequestId = hc.downField("requestId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
         if toolName.nonEmpty then
           sharedResources.sessionStore.appendUiMessages(
             sessionId,
-            List(UiMessage.AskPermission(toolName, summary, permInput, permDetail = permDetail))
+            List(UiMessage.AskPermission(toolName, summary, permInput, permDetail = permDetail, requestId = permRequestId))
           )
         else IO.unit
 
@@ -3750,6 +4136,70 @@ object WebSocketRoutes:
     }
 
   /**
+   * BU 按需围观入口批 · 支4（2026-12-02）：AskHost 接管请求 Pop 卡的状态词单点
+   * （纯函数，直接单测）。账本 [[nebflow.core.tools.AskHostLedger.RequestState]]
+   * 读数 → 卡面状态词：missing（无此请求）/ pending（等待中）/ timedOut（等待窗
+   * 耗尽——卡面翻超时文案）/ answered / unavailable / delivered（其余终态）。
+   * 卡面按设计稿 §五只区分「等待中/已超时」两态：只有 timedOut 翻面，其余词前端
+   * 保持等待中（不发明第三态词）。
+   */
+  def askhostCardState(state: Option[nebflow.core.tools.AskHostLedger.RequestState]): String =
+    state match
+      case None => "missing"
+      case Some(s) =>
+        s.terminal match
+          case None => "pending"
+          case Some(t) =>
+            t match
+              case nebflow.core.tools.AskHostLedger.Terminal.TimedOut(_, _) => "timedOut"
+              case nebflow.core.tools.AskHostLedger.Terminal.Unavailable(_) => "unavailable"
+              case nebflow.core.tools.AskHostLedger.Terminal.Answered(_) => "answered"
+              case nebflow.core.tools.AskHostLedger.Terminal.Delivered(_) => "delivered"
+
+  /**
+   * BU 按需围观入口批 · 支1（2026-12-02）：快照行 `browserWatch` 三态块——引擎单点
+   * 投影、面板零推导（地址 chip 同款惯例，设计稿 §二）。`available` = 本行挂载了
+   * browser-use 插件（delegate 盘面 `plugins` 挂载记录；其余 kind 无逐行挂载记录
+   * ⇒ false——引擎不诚实投影的字段前端就不渲染钮）；`session` = 本行名下有在线
+   * 浏览器会话（归属登记 ∩ 在线探测）；`takingOver` = 名下会话在场接管租约。
+   * standalone 纯值，[[ActiveAgentsEntrySpec]] 可直接断言。
+   *
+   * 支3（2026-12-02）：`pendingRequest` = 名下浏览器会话的**在途**接管请求关联号
+   * （最旧优先；`AskHostLedger.pendingTakeoverId` 单点读数）——围观签「接入接管」
+   * 桥的在场判据（设计稿 §三：桥仅在途请求在场时渲染）。缺省 None = 旧调用方
+   * 逐字节兼容（JSON null = 前端 falsy 契约，桥不渲染）。
+   */
+  final case class BrowserWatchRow(
+    available: Boolean,
+    session: Boolean,
+    takingOver: Boolean,
+    pendingRequest: Option[String] = scala.None
+  ):
+    def json: Json = Json.obj(
+      "available" -> available.asJson,
+      "session" -> session.asJson,
+      "takingOver" -> takingOver.asJson,
+      "pendingRequest" -> pendingRequest.asJson
+    )
+
+  object BrowserWatchRow:
+    /** 未投影缺省（旧调用方逐字节兼容）：三 false = 前端 falsy，不渲染围观钮。 */
+    val None: BrowserWatchRow = BrowserWatchRow(false, false, false)
+
+    /**
+     * 投影聚合单点（纯函数，可直接单测）：挂载读数 + 名下浏览器会话的
+     * (在线, 接管中) 读数列表 → 行三态。三态判据相互独立、不互推。
+     * `pendingRequest` 由调用方按名下会话预算（缺省 None = 旧调用方逐字节兼容）。
+     */
+    def of(mounted: Boolean, sessions: List[(Boolean, Boolean)], pendingRequest: Option[String] = scala.None): BrowserWatchRow =
+      BrowserWatchRow(
+        available = mounted,
+        session = sessions.exists(_._1),
+        takingOver = sessions.exists { case (live, taking) => live && taking },
+        pendingRequest = pendingRequest
+      )
+
+  /**
    * One entry of the getActiveAgents ("activeAgents") restore reply.
    *
    * Contract: agentId == sessionId. The frontend keys its bg-agent map by
@@ -3804,7 +4254,11 @@ object WebSocketRoutes:
     // [[panelRowActivity]] 调用）。两批对 `taskStatus` 的读法互不冲突（读法 = 词表
     // 判终态 / 等值判 `pending-recovery`），故单字段双用途保留。
     taskStatus: Option[String] = None,
-    taskEndedAt: Option[Long] = None
+    taskEndedAt: Option[Long] = None,
+    // BU 按需围观入口批 · 支1（2026-12-02）：快照行 `browserWatch` 三态块——调用方
+    // （handleGetActiveAgents）逐行预算后传入（挂载记录 + 归属登记 ∩ 在线 + 接管租约）。
+    // 缺省 [[BrowserWatchRow.None]] = 未投影（旧调用方逐字节兼容，前端不渲染钮）。
+    browserWatch: BrowserWatchRow = BrowserWatchRow.None
   ): Json =
     // 冻结态诚实呈现批（2026-11-05）：快照行的**呈现分类**随快照出帧——与线包
     // （AgentStreamEvent.Frozen）/ 工具面（AgentControl status）同判定单点
@@ -3982,7 +4436,9 @@ object WebSocketRoutes:
           // ownerName 直取；空 = 非 delegate/无名 ⇒ 前端回退现显示）。
           "ownerName" -> ownerName.asJson
         )
-      }.asJson
+      }.asJson,
+      // BU 按需围观入口批 · 支1：围观钮三态块随行出帧（引擎单点投影，前端零推导）。
+      "browserWatch" -> browserWatch.json
     )
   end activeAgentEntryJson
 

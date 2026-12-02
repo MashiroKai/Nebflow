@@ -163,6 +163,15 @@ class ScheduledTaskService(
 
   /** One poll cycle — exposed private[scheduler] for spec. */
   private[scheduler] def fireDueTasks: IO[Unit] =
+    // worker-executor-only 批（作者令 2026-11-29 20:38：从机禁自主调度）：门关闭
+    // ⇒ 整轮跳过——到点任务不评估、不触发、不注入会话（audit: role-gate-audit
+    // 的 skip 线；节流 30s/键）。owner 升格后下一轮自然恢复。
+    nebflow.core.ExecutorRoleGate.check("scheduler.fireDueTasks").attempt.flatMap {
+      case Right(_) => fireDueTasksBody
+      case Left(_) => IO(nebflow.core.ExecutorRoleGate.noteSkipped("scheduler.fireDueTasks"))
+    }
+
+  private[scheduler] def fireDueTasksBody: IO[Unit] =
     for
       _ <- taskStore.materializeDueOccurrences(System.currentTimeMillis())
       notifications <- taskStore.getAllDueNotifications
@@ -434,20 +443,27 @@ class ScheduledTaskService(
 
   private def fireNotification(task: ScheduledTask): IO[Unit] =
     val settle = task.repeat.filter(nextPeriodMs(_).isDefined) match
-      case Some(repeat) => taskStore.rescheduleTask(task.sessionId, task.id, snapNextTrigger(task.triggerAt, repeat, System.currentTimeMillis()))
+      case Some(repeat) =>
+        taskStore.rescheduleTask(
+          task.sessionId,
+          task.id,
+          snapNextTrigger(task.triggerAt, repeat, System.currentTimeMillis())
+        )
       case None => taskStore.deleteTask(task.sessionId, task.id)
-    broadcast(Json.obj(
-      "type" -> "scheduledTaskTriggered".asJson,
-      "sessionId" -> task.sessionId.asJson,
-      "task" -> Json.obj(
-        "id" -> task.id.asJson,
-        "content" -> task.content.asJson,
-        "triggerAt" -> task.triggerAt.asJson,
-        "referencePath" -> task.referencePath.asJson,
-        "repeat" -> task.repeat.asJson,
-        "formattedTime" -> formatTime(task.triggerAt).asJson
+    broadcast(
+      Json.obj(
+        "type" -> "scheduledTaskTriggered".asJson,
+        "sessionId" -> task.sessionId.asJson,
+        "task" -> Json.obj(
+          "id" -> task.id.asJson,
+          "content" -> task.content.asJson,
+          "triggerAt" -> task.triggerAt.asJson,
+          "referencePath" -> task.referencePath.asJson,
+          "repeat" -> task.repeat.asJson,
+          "formattedTime" -> formatTime(task.triggerAt).asJson
+        )
       )
-    )) *> settle
+    ) *> settle
 
   private def fireTask(task: ScheduledTask, extraNote: String): IO[Unit] =
     val formattedTime = formatTime(task.triggerAt)

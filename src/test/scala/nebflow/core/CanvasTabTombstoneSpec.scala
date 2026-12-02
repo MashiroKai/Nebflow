@@ -339,4 +339,59 @@ class CanvasTabTombstoneSpec extends CatsEffectSuite:
       assertEquals(tabIds(merged), Vector("b"), "重启后陈旧全量 PUT（对端广播同页签）仍不可复活")
       assert(isActive(merged, "a"), "重启后墓碑仍生效")
   }
+
+  test("canonical path tombstone: closing backslash tab also suppresses forward-slash alias and drops activeTabId") {
+    val bsId = """file:D:\stand-tmp\demo\NebLink.html"""
+    val fsId = """file:D:/stand-tmp/demo/NebLink.html"""
+    val prev = json(
+      s"""{"v":2,"tabs":[
+         |{"id":${Json.fromString(bsId).noSpaces},"title":"NebLink.html","type":"html","absPath":${Json.fromString("""D:\stand-tmp\demo\NebLink.html""").noSpaces}},
+         |{"id":${Json.fromString(fsId).noSpaces},"title":"NebLink.html","type":"html","absPath":${Json.fromString("""D:/stand-tmp/demo/NebLink.html""").noSpaces},"pinned":true},
+         |{"id":"b","title":"b","type":"code"}
+         |],"activeTabId":${Json.fromString(fsId).noSpaces}}""".stripMargin
+    )
+    val closePut = json(
+      s"""{"v":2,"tabs":[
+         |{"id":${Json.fromString(fsId).noSpaces},"title":"NebLink.html","type":"html","absPath":${Json.fromString("""D:/stand-tmp/demo/NebLink.html""").noSpaces},"pinned":true},
+         |{"id":"b","title":"b","type":"code"}
+         |],"tombstones":[{"id":${Json.fromString(bsId).noSpaces},"closedAt":$NOW}]}""".stripMargin
+    )
+    val merged = CanvasTabs.merge(Some(prev), closePut, NOW + 1)
+    assertEquals(tabIds(merged), Vector("b"))
+    assertEquals(merged.hcursor.downField("activeTabId").as[Option[String]].toOption.flatten, None)
+  }
+
+  test("canonical path deduplication: backslash + forward-slash aliases collapse to one tab and remap activeTabId") {
+    val bsId = """file:D:\stand-tmp\demo\NebLink.html"""
+    val fsId = """file:D:/stand-tmp/demo/NebLink.html"""
+    val put = json(
+      s"""{"v":2,"tabs":[
+         |{"id":${Json.fromString(bsId).noSpaces},"title":"NebLink.html","type":"html","absPath":${Json.fromString("""D:\stand-tmp\demo\NebLink.html""").noSpaces}},
+         |{"id":${Json.fromString(fsId).noSpaces},"title":"NebLink.html","type":"html","absPath":${Json.fromString("""D:/stand-tmp/demo/NebLink.html""").noSpaces},"pinned":true}
+         |],"activeTabId":${Json.fromString(fsId).noSpaces}}""".stripMargin
+    )
+    val merged = CanvasTabs.merge(None, put, NOW)
+    assertEquals(tabIds(merged), Vector(bsId))
+    assertEquals(merged.hcursor.downField("activeTabId").as[Option[String]].toOption.flatten, Some(bsId))
+  }
+
+  test("canonical path reopen: reopening forward-slash alias deactivates backslash tombstone") {
+    val bsId = """file:D:\stand-tmp\demo\NebLink.html"""
+    val fsId = """file:D:/stand-tmp/demo/NebLink.html"""
+    val closed = CanvasTabs.merge(
+      None,
+      json(s"""{"v":2,"tabs":[],"tombstones":[{"id":${Json.fromString(bsId).noSpaces},"closedAt":$NOW}]}"""),
+      NOW
+    )
+    val reopened = CanvasTabs.merge(
+      Some(closed),
+      json(
+        s"""{"v":2,"tabs":[{"id":${Json.fromString(fsId).noSpaces},"title":"NebLink.html","type":"html","absPath":${Json.fromString("""D:/stand-tmp/demo/NebLink.html""").noSpaces}}],
+           |"reopened":[{"id":${Json.fromString(fsId).noSpaces},"reopenedAt":${NOW + 5}}]}""".stripMargin
+      ),
+      NOW + 6
+    )
+    assertEquals(tabIds(reopened), Vector(fsId))
+    assert(!isActive(reopened, bsId))
+  }
 end CanvasTabTombstoneSpec

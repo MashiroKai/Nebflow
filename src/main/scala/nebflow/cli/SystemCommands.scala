@@ -4,6 +4,7 @@ import cats.effect.IO
 import io.circe.Json
 import io.circe.parser.*
 import io.circe.syntax.*
+import nebflow.core.RestartHelper
 import nebflow.service.ConfigSnapshot
 
 // ===== System Commands (Offline) =====
@@ -36,7 +37,9 @@ object UpdateCommand extends CliCommand:
   def examples =
     List("stand update", "stand update --beta", "stand update --device DESKTOP-IJBBEOT", "stand update --from <jar>")
 
-  private object UpdateRun extends CliSubcommand:
+  // private[cli]（非 private）：twoPhaseLocal 的装配面 spec（DetachedApplySpec）
+  // 直接调用——方法面早已 private[cli]，对象面的 private 会把测试口一并封死。
+  private[cli] object UpdateRun extends CliSubcommand:
     def name = "run"
     def description = "Run update (--from <jar> two-phase local; --beta for latest beta, --device for remote)"
 
@@ -92,10 +95,27 @@ object UpdateCommand extends CliCommand:
       jar: os.Path,
       stageOnly: Boolean,
       resolveL: () => Option[String] = () =>
-        DetachedApply.resolveLauncher(sys.env, sys.props.getOrElse("user.home", ""), isWindows),
+        RestartHelper.resolveLauncher(sys.env, sys.props.getOrElse("user.home", ""), isWindows),
       doStage: (os.Path, os.Path, DetachedApply.Layout) => IO[Either[String, UpdateStage.Staged]] = (j, dir, lay) =>
         UpdateStage.stage(j, dir, lay),
-      doRegister: DetachedApply.Plan => IO[Either[String, String]] = p => DetachedApply.register(p)
+      doRegister: DetachedApply.Plan => IO[Either[String, String]] = p => DetachedApply.register(p),
+      // 回滚锚腿（pid-file 盲停批 2026-12-01 · #3605 缺陷三）：注册前从在役引擎
+      // 的 /api/health 读当前版本作为 Plan.rollbackVersion——停止腿动工前抓快照，
+      // 之后 apply-restart.ps1 的回滚腿健康门才有可信的「期望版本」可断言。
+      // create=None（引擎无 token/未监听）或读数失败一律 None ⇒ 健康门退化为
+      // 仅断言健康（绝不编造版本）。
+      fetchHealthVersion: IO[Option[String]] =
+        GatewayClient.create.flatMap {
+          case None        => IO.pure(None)
+          case Some(client) =>
+            client
+              .get("/api/health")
+              .attempt
+              .map {
+                case Right(json) => json.hcursor.downField("version").as[String].toOption
+                case Left(_)     => None
+              }
+        }
     ): IO[CliResult] =
       IO.blocking(isWindows).flatMap { isWin =>
         resolveL() match
@@ -149,26 +169,28 @@ object UpdateCommand extends CliCommand:
                             )
                           )
                         else
-                          IO.blocking(
-                            DetachedApply.defaultPlan(
-                              DetachedApply.Kind.Update,
-                              p,
-                              Some(staged.version),
-                              ProcessManager.readPid()
-                            )
-                          ).flatMap {
-                            case Left(err) => restoreAndFail(installDir, layout, pointersBefore, err)
-                            case Right(plan) =>
-                              doRegister(plan).flatMap {
-                                case Right(msg) =>
-                                  IO.pure(
-                                    CliResult.text(
-                                      s"phase1 staged ${staged.version} (sha256 ${staged.sha256.take(16)}…) → phase2 promoted + detached apply registered\n  $msg\n  on health-gate failure the previous version is restored automatically (cause lands in the log)"
+                          fetchHealthVersion.flatMap { rv =>
+                            IO.blocking(
+                              DetachedApply.defaultPlan(
+                                DetachedApply.Kind.Update,
+                                p,
+                                Some(staged.version),
+                                ProcessManager.readPid()
+                              )
+                            ).flatMap {
+                              case Left(err) => restoreAndFail(installDir, layout, pointersBefore, err)
+                              case Right(plan) =>
+                                doRegister(plan.copy(rollbackVersion = rv)).flatMap {
+                                  case Right(msg) =>
+                                    IO.pure(
+                                      CliResult.text(
+                                        s"phase1 staged ${staged.version} (sha256 ${staged.sha256.take(16)}…) → phase2 promoted + detached apply registered\n  $msg\n  on health-gate failure the previous version is restored automatically (cause lands in the log)"
+                                      )
                                     )
-                                  )
-                                case Left(err) =>
-                                  restoreAndFail(installDir, layout, pointersBefore, err)
-                              }
+                                  case Left(err) =>
+                                    restoreAndFail(installDir, layout, pointersBefore, err)
+                                }
+                            }
                           }
                       }
                     }

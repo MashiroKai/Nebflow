@@ -1,9 +1,5 @@
 package nebflow.gateway.infra
 
-import nebflow.gateway.*
-
-import nebflow.neblink.core.*
-
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.Json
@@ -11,8 +7,10 @@ import munit.FunSuite
 import nebflow.agent.SharedResources
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
-import nebflow.core.tools.FileLockManager
+import nebflow.core.tools.{BgTaskOutputDisk, BgTaskOutputStore, BgTaskRegistry, FileLockManager}
+import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
+import nebflow.neblink.core.*
 import nebflow.shared.*
 import org.http4s.*
 import org.http4s.server.Router
@@ -216,4 +214,256 @@ class HealthRoutesSpec extends FunSuite:
     val resp = serve(req(origin = Some(RelayOrigin), remote = Some(SpecRequests.Lan)))
     assertEquals(header(resp, "Access-Control-Allow-Origin"), None)
     assertEquals(header(resp, "Access-Control-Allow-Private-Network"), None)
+
+  // ── /api/shutdown 停机门安全契约（环回 ∧ 本机 Host ∧ 无 Origin ∧ BearerFileOnly）──
+
+  private val DefaultPort = nebflow.shared.Defaults.brandDefaultPort
+
+  private def mkShutdownTarget: (SharedResources, HttpApp[IO]) =
+    val res = mkResources
+    val sessions = GatewaySessionStore.create().unsafeRunSync()
+    val r = new RestApiRoutes(
+      tokenRef = cats.effect.Ref.unsafe[IO, String](TestToken),
+      sessions = sessions,
+      configRef = cats.effect.Ref.unsafe[IO, NebflowServiceConfig](
+        NebflowServiceConfig(llm = ServiceLlmConfig(providers = Map.empty))
+      ),
+      sharedResources = res,
+      sessionStore = null,
+      wsRoutes = null
+    )
+    (res, Router("/api" -> r.routes).orNotFound)
+
+  private def shutdownReq(
+    method: Method,
+    path: String = "/api/shutdown",
+    host: Option[String] = Some(s"127.0.0.1:$DefaultPort"),
+    origin: Option[String] = None,
+    bearer: Option[String] = None,
+    cookie: Option[String] = None,
+    remote: Option[com.comcast.ip4s.SocketAddress[com.comcast.ip4s.IpAddress]] = Some(SpecRequests.LoopbackV4)
+  ): Request[IO] =
+    val base = Request[IO](method, Uri.unsafeFromString(path))
+    val withHost = host.fold(base)(h => base.putHeaders(Header.Raw(CIString("Host"), h)))
+    val withOrigin = origin.fold(withHost)(o => withHost.putHeaders(Header.Raw(CIString("Origin"), o)))
+    val withBearer =
+      bearer.fold(withOrigin)(t => withOrigin.putHeaders(Header.Raw(CIString("Authorization"), s"Bearer $t")))
+    val withCookie = cookie.fold(withBearer)(c => withBearer.addCookie(GatewaySessionStore.CookieName, c))
+    SpecRequests.withRemote(withCookie, remote)
+
+  test("POST /api/shutdown: unauthenticated or wrong bearer on loopback is 403 and does NOT trigger drain"):
+    val (res, target) = mkShutdownTarget
+    val anon = target(shutdownReq(Method.POST)).unsafeRunSync()
+    assertEquals(anon.status, Status.Forbidden)
+    assertEquals(res.gatewayShutdown.tryGet.unsafeRunSync(), None)
+
+    val wrong = target(shutdownReq(Method.POST, bearer = Some("wrong-synthetic-token"))).unsafeRunSync()
+    assertEquals(wrong.status, Status.Forbidden)
+    assertEquals(res.gatewayShutdown.tryGet.unsafeRunSync(), None)
+
+  test("POST /api/shutdown: session cookie is rejected (BearerFileOnly) without triggering drain"):
+    val res = mkResources
+    val sessions = GatewaySessionStore.create().unsafeRunSync()
+    val sid = sessions.create("owner-sub", GatewaySessionStore.OriginLocalTicket, "net-1").unsafeRunSync().sessionId
+    val r = new RestApiRoutes(
+      tokenRef = cats.effect.Ref.unsafe[IO, String](TestToken),
+      sessions = sessions,
+      configRef = cats.effect.Ref.unsafe[IO, NebflowServiceConfig](
+        NebflowServiceConfig(llm = ServiceLlmConfig(providers = Map.empty))
+      ),
+      sharedResources = res,
+      sessionStore = null,
+      wsRoutes = null
+    )
+    val target = Router("/api" -> r.routes).orNotFound
+    val resp = target(shutdownReq(Method.POST, cookie = Some(sid))).unsafeRunSync()
+    assertEquals(resp.status, Status.Forbidden)
+    assertEquals(res.gatewayShutdown.tryGet.unsafeRunSync(), None)
+
+  test("POST /api/shutdown: non-loopback, invalid Host, or Origin present are 403 even with valid Bearer"):
+    val (res, target) = mkShutdownTarget
+    val lan =
+      target(shutdownReq(Method.POST, bearer = Some(TestToken), remote = Some(SpecRequests.Lan))).unsafeRunSync()
+    assertEquals(lan.status, Status.Forbidden)
+
+    val badHost = target(shutdownReq(Method.POST, host = Some(s"evil.example:$DefaultPort"), bearer = Some(TestToken)))
+      .unsafeRunSync()
+    assertEquals(badHost.status, Status.Forbidden)
+
+    val missingHost = target(shutdownReq(Method.POST, host = None, bearer = Some(TestToken))).unsafeRunSync()
+    assertEquals(missingHost.status, Status.Forbidden)
+
+    val withOrigin =
+      target(shutdownReq(Method.POST, origin = Some(RelayOrigin), bearer = Some(TestToken))).unsafeRunSync()
+    assertEquals(withOrigin.status, Status.Forbidden)
+
+    assertEquals(res.gatewayShutdown.tryGet.unsafeRunSync(), None)
+
+  test("POST /api/shutdown: authorized loopback owner triggers drain and is idempotent"):
+    val (res, target) = mkShutdownTarget
+    val first =
+      target(shutdownReq(Method.POST, host = Some(s"localhost:$DefaultPort"), bearer = Some(TestToken))).unsafeRunSync()
+    assertEquals(first.status, Status.Accepted)
+    val j1 = bodyJson(first)
+    assertEquals(j1.hcursor.downField("draining").as[Boolean].toOption, Some(true))
+    assertEquals(j1.hcursor.downField("already").as[Boolean].toOption, Some(false))
+    assertEquals(res.gatewayShutdown.tryGet.unsafeRunSync(), Some(()))
+
+    val second =
+      target(shutdownReq(Method.POST, host = Some(s"127.0.0.1:$DefaultPort"), bearer = Some(TestToken))).unsafeRunSync()
+    assertEquals(second.status, Status.Accepted)
+    val j2 = bodyJson(second)
+    assertEquals(j2.hcursor.downField("draining").as[Boolean].toOption, Some(true))
+    assertEquals(j2.hcursor.downField("already").as[Boolean].toOption, Some(true))
+
+  test("GET /api/shutdown: read-only probe on loopback; rejected on non-loopback, bad Host, or Origin"):
+    val (_, target) = mkShutdownTarget
+    val ok = target(shutdownReq(Method.GET)).unsafeRunSync()
+    assertEquals(ok.status, Status.Ok)
+    assertEquals(bodyJson(ok).hcursor.downField("door").as[String].toOption, Some("drain-exit"))
+    assertEquals(bodyJson(ok).hcursor.downField("draining").as[Boolean].toOption, Some(false))
+
+    assertEquals(
+      target(shutdownReq(Method.GET, remote = Some(SpecRequests.Lan))).unsafeRunSync().status,
+      Status.Forbidden
+    )
+    assertEquals(
+      target(shutdownReq(Method.GET, host = Some("evil.example:6138"))).unsafeRunSync().status,
+      Status.Forbidden
+    )
+    assertEquals(target(shutdownReq(Method.GET, origin = Some(RelayOrigin))).unsafeRunSync().status, Status.Forbidden)
+
+  // ── 停机门 × 在跑后台任务（作者令 2026-11-29「热重启必须保护在跑后台任务」）──
+  //
+  // 病灶（红②基线）：门 = 直接 complete gatewayShutdown（HealthRoutes POST /shutdown）
+  // ——**不做任何在飞判定** ⇒ ops/stand-restart.sh --hot 经门重启时，任何在跑后台
+  // 任务（等待型/服务型）都被 JVM 关机钩子（shell.scala ShellSession 伴生对象，
+  // unsafeRunAndForget 竞速）best-effort 强杀，或钩子输掉竞速时孤儿化——两态都
+  // 无账、无接管、无列出。裁定：不能安全接管的活跃任务必须**阻止重启并列出原因**。
+  // 修复语义：`?intent=restart`（脚本重启腿）在 BgTaskRegistry.restartBlockers
+  // 非空时 fail-closed 409（脚本既有非 2xx ⇒ exit 4 不降级强停）；无 intent
+  // （纯停机腿）保持 202 原语义（停机本意即结束进程，但补 WARN 列出将失联任务）。
+  // 复验裁定 2026-11-29（#3441 FAIL①）：阻断集含 persistent **远端**——重启后本侧
+  // 等待/取消/结果腿全失，「对端进程存活」≠「本侧可接管」，列名原因分开表述。
+
+  test("RED② POST /api/shutdown?intent=restart must be 409 fail-closed while a background task runs"):
+    val (res, target) = mkShutdownTarget
+    BgTaskRegistry.register("job-door-red", "sess-door", "long build", "local").unsafeRunSync()
+    try
+      val resp = target(
+        shutdownReq(Method.POST, path = "/api/shutdown?intent=restart", bearer = Some(TestToken))
+      ).unsafeRunSync()
+      assertEquals(
+        resp.status,
+        Status.Conflict,
+        "restart-intent drain must refuse while a non-takeover-able task runs " +
+          s"(got ${resp.status}; the shutdown hook would silently kill it)"
+      )
+      assertEquals(
+        res.gatewayShutdown.tryGet.unsafeRunSync(),
+        None,
+        "the refusal must NOT trigger the drain Deferred (fail-closed)"
+      )
+      val detail = bodyJson(resp).hcursor.downField("detail").as[String].toOption.getOrElse("")
+      assert(detail.contains("job-door-red"), s"the 409 body must LIST the blocking task; got: $detail")
+      assert(detail.contains("no safe takeover"), "the 409 body must carry the no-takeover reason")
+    finally BgTaskRegistry.unregister("job-door-red").unsafeRunSync()
+
+  test("restart intent with a persistent LOCAL service task is 409 and lists the no-takeover reason"):
+    val (res, target) = mkShutdownTarget
+    BgTaskRegistry
+      .register("job-door-svc", "sess-door", "dev server", "local", persistent = true)
+      .unsafeRunSync()
+    try
+      val resp = target(
+        shutdownReq(Method.POST, path = "/api/shutdown?intent=restart", bearer = Some(TestToken))
+      ).unsafeRunSync()
+      assertEquals(resp.status, Status.Conflict, "persistent local service task must block a restart-intent drain")
+      val detail = bodyJson(resp).hcursor.downField("detail").as[String].toOption.getOrElse("")
+      assert(detail.contains("job-door-svc"), s"service task must be listed: $detail")
+      assert(detail.contains("killed/orphaned"), s"local service reason must be stated: $detail")
+      assertEquals(res.gatewayShutdown.tryGet.unsafeRunSync(), None)
+    finally BgTaskRegistry.unregister("job-door-svc").unsafeRunSync()
+
+  test(
+    "restart intent with a persistent REMOTE service task: 409 with jobId + no-takeover reason, task stays manageable, 202 when idle (#3441 FAIL①)"
+  ):
+    val (res, target) = mkShutdownTarget
+    // 真实准入形状（RemoteExecutor.executeRemoteBackground 同参）：kind="remote" ∧
+    // persistent=true 注册进统一在册账 + 在册即落账（Origin kind=remote）。测试 JVM
+    // 内无可达对端设备 ⇒ 对端进程合成缺席（SYNTHETIC，明标）：门 / 在册账 / 盘账 /
+    // 准入原语全部生产面，仅「对端进程」无真身。
+    BgTaskOutputStore.enablePersistence(tempRoot / "door-remote-ledger")
+    BgTaskRegistry
+      .register("job-door-svc-r", "sess-door", "[peer-synthetic] dev server", "remote", persistent = true)
+      .unsafeRunSync()
+    BgTaskOutputStore
+      .open(
+        "job-door-svc-r",
+        Some(
+          BgTaskOutputStore.Origin(
+            "remote",
+            deviceName = "peer-synthetic",
+            description = "[peer-synthetic] dev server",
+            startedAtMs = 1L,
+            sessionId = Some("sess-door")
+          )
+        )
+      )
+      .unsafeRunSync()
+    try
+      val resp = target(
+        shutdownReq(Method.POST, path = "/api/shutdown?intent=restart", bearer = Some(TestToken))
+      ).unsafeRunSync()
+      assertEquals(resp.status, Status.Conflict, "persistent remote service task must block a restart-intent drain")
+      val body = bodyJson(resp)
+      assertEquals(body.hcursor.downField("busy").as[Boolean].toOption, Some(true))
+      assertEquals(body.hcursor.downField("reason").as[String].toOption, Some("background-tasks-running"))
+      val detail = body.hcursor.downField("detail").as[String].toOption.getOrElse("")
+      assert(detail.contains("job-door-svc-r"), s"the 409 body must LIST the remote jobId: $detail")
+      assert(detail.contains("remote service task(s)"), s"remote class must be named: $detail")
+      assert(detail.contains("wait/cancel/result"), s"lost-legs reason must be stated: $detail")
+      assert(
+        detail.contains("peer process surviving is not takeover"),
+        s"peer-alive ≠ takeover must be stated: $detail"
+      )
+      assertEquals(
+        res.gatewayShutdown.tryGet.unsafeRunSync(),
+        None,
+        "refusal must stay fail-closed (no drain) for the remote class too"
+      )
+      // 仍可原实例管理：在册账里任务原样可查（阻断查询=门同源），盘账 start-meta
+      // 仍 running——原实例继续持有等待/取消/结果腿。
+      val rows = BgTaskRegistry.restartBlockers.unsafeRunSync()
+      assert(rows.exists(_.jobId == "job-door-svc-r"), "the remote task must remain in the live registry (manageable)")
+      val meta =
+        BgTaskOutputDisk.readMeta(BgTaskOutputDisk.dir(tempRoot / "door-remote-ledger"), "job-door-svc-r")
+      assertEquals(meta.map(_.status), Some("running"), "start-meta must stay running (instance still owns the task)")
+      // 转闲（任务结束 + 注销）→ 同门 202 draining。
+      BgTaskOutputStore.finalizeTask("job-door-svc-r", "completed", Some(0), None).unsafeRunSync()
+      BgTaskRegistry.unregister("job-door-svc-r").unsafeRunSync()
+      val ok = target(
+        shutdownReq(Method.POST, path = "/api/shutdown?intent=restart", bearer = Some(TestToken))
+      ).unsafeRunSync()
+      assertEquals(ok.status, Status.Accepted, "once the remote task is gone, the same door proceeds (202 draining)")
+      assertEquals(bodyJson(ok).hcursor.downField("draining").as[Boolean].toOption, Some(true))
+    finally BgTaskRegistry.unregister("job-door-svc-r").unsafeRunSync()
+
+  test("restart intent with NO background tasks proceeds (202 — the door gate is regression-free when idle)"):
+    val (res, target) = mkShutdownTarget
+    val resp = target(
+      shutdownReq(Method.POST, path = "/api/shutdown?intent=restart", bearer = Some(TestToken))
+    ).unsafeRunSync()
+    assertEquals(resp.status, Status.Accepted, "idle engine: restart-intent drain proceeds as before")
+    assertEquals(res.gatewayShutdown.tryGet.unsafeRunSync(), Some(()))
+
+  test("plain stop (no intent) keeps 202 semantics even with a background task running"):
+    val (res, target) = mkShutdownTarget
+    BgTaskRegistry.register("job-door-stop", "sess-door", "dev server", "local", persistent = true).unsafeRunSync()
+    try
+      val resp =
+        target(shutdownReq(Method.POST, bearer = Some(TestToken))).unsafeRunSync()
+      assertEquals(resp.status, Status.Accepted, "plain app-stop keeps its drain semantics")
+      assertEquals(res.gatewayShutdown.tryGet.unsafeRunSync(), Some(()))
+    finally BgTaskRegistry.unregister("job-door-stop").unsafeRunSync()
 end HealthRoutesSpec

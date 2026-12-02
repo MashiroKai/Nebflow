@@ -19,8 +19,20 @@ class AskHostToolsSpec extends CatsEffectSuite:
     registry.created("work", "worker")
     assert(AskHostTool.admitBrowserTakeover(false, "root", Some(marked), "work", registry).isLeft)
     assert(AskHostTool.admitBrowserTakeover(true, "other-root", Some(marked), "work", registry).isLeft)
-    assert(AskHostTool.admitBrowserTakeover(true, "root", Some(marked.copy(question = "ordinary")), "work", registry).isLeft)
-    assert(AskHostTool.admitBrowserTakeover(true, "root", Some(marked.copy(terminal = Some(AskHostLedger.Terminal.Answered("done")))), "work", registry).isLeft)
+    assert(
+      AskHostTool.admitBrowserTakeover(true, "root", Some(marked.copy(question = "ordinary")), "work", registry).isLeft
+    )
+    assert(
+      AskHostTool
+        .admitBrowserTakeover(
+          true,
+          "root",
+          Some(marked.copy(terminal = Some(AskHostLedger.Terminal.Answered("done")))),
+          "work",
+          registry
+        )
+        .isLeft
+    )
     assert(AskHostTool.admitBrowserTakeover(true, "root", Some(marked), "unknown", registry).isLeft)
     val other = marked.copy(pending = pending.copy(workerSession = "intruder"))
     assert(AskHostTool.admitBrowserTakeover(true, "root", Some(other), "work", registry).isLeft)
@@ -35,12 +47,20 @@ class AskHostToolsSpec extends CatsEffectSuite:
     val session = "timeout-test-" + java.util.UUID.randomUUID().toString.take(8)
     registry.created(session, "worker")
     (for
-      (request, _) <- AskHostLedger.beginForCall("worker", "root", "agent", s"[BU-TAKEOVER]\nsession: $session", "timeout-gate-call")
+      (request, _) <- AskHostLedger.beginForCall(
+        "worker",
+        "root",
+        "agent",
+        s"[BU-TAKEOVER]\nsession: $session",
+        "timeout-gate-call"
+      )
       _ <- AskHostLedger.admitTakeoverCurrent(request.correlationId, "root", session, registry)
       _ = assertEquals(registry.withInput(session, request.correlationId)("sent"), Right("sent"))
       _ <- AskHostLedger.releaseOnTimeout(request.correlationId, "timeout")
       _ = assert(registry.withInput(session, request.correlationId)("sent").isLeft)
-    yield ()).guarantee(IO { registry.remove(session); PathUtil.setDataRoot(previous); AskHostLedger.clearForTests(); os.remove.all(tmp) })
+    yield ()).guarantee(IO {
+      registry.remove(session); PathUtil.setDataRoot(previous); AskHostLedger.clearForTests(); os.remove.all(tmp)
+    })
   }
 
   test("takeover finish answers pending once and releases lease") {
@@ -50,7 +70,13 @@ class AskHostToolsSpec extends CatsEffectSuite:
     val registry = new nebflow.core.browser.BrowserTakeoverRegistry
     registry.created("work", "worker")
     (for
-      (request, waiter) <- AskHostLedger.beginForCall("worker", "root", "agent", "[BU-TAKEOVER]\nsession: work", "finish-call")
+      (request, waiter) <- AskHostLedger.beginForCall(
+        "worker",
+        "root",
+        "agent",
+        "[BU-TAKEOVER]\nsession: work",
+        "finish-call"
+      )
       _ <- AskHostLedger.admitTakeoverCurrent(request.correlationId, "root", "work", registry)
       first <- AskHostLedger.finishTakeover(request.correlationId, "work", registry)
       second <- AskHostLedger.finishTakeover(request.correlationId, "work", registry)
@@ -69,7 +95,13 @@ class AskHostToolsSpec extends CatsEffectSuite:
     val registry = new nebflow.core.browser.BrowserTakeoverRegistry
     registry.created("work", "worker")
     (for
-      (request, _) <- AskHostLedger.beginForCall("worker", "root", "agent", "[BU-TAKEOVER]\nsession: work", "late-finish-call")
+      (request, _) <- AskHostLedger.beginForCall(
+        "worker",
+        "root",
+        "agent",
+        "[BU-TAKEOVER]\nsession: work",
+        "late-finish-call"
+      )
       _ <- AskHostLedger.releaseOnTimeout(request.correlationId, "timeout")
       _ <- AskHostLedger.admitTakeoverCurrent(request.correlationId, "root", "work", registry)
       _ = assert(registry.withInput("work", request.correlationId)("event").isLeft)
@@ -82,6 +114,113 @@ class AskHostToolsSpec extends CatsEffectSuite:
     yield ()).guarantee(IO { PathUtil.setDataRoot(previous); AskHostLedger.clearForTests(); os.remove.all(tmp) })
   }
 
+  test("takeover late claim journals the outbox payload atomically; boot drain delivers once and marks done") {
+    val tmp = os.temp.dir()
+    val previous = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    import nebflow.core.mail.SessionMailbox
+    val registry = new nebflow.core.browser.BrowserTakeoverRegistry
+    registry.created("work", "worker-outbox")
+    (for
+      (request, _) <- AskHostLedger.beginForCall(
+        "worker-outbox",
+        "sid-root",
+        "agent",
+        "[BU-TAKEOVER]\nsession: work",
+        "outbox-call"
+      )
+      _ <- AskHostLedger.releaseOnTimeout(request.correlationId, "timeout")
+      _ <- AskHostLedger.admitTakeoverCurrent(request.correlationId, "sid-root", "work", registry)
+      claimed <- AskHostLedger.finishTakeover(request.correlationId, "work", registry)
+      _ = assertEquals(claimed, AskHostLedger.TakeoverFinish.LateClaimed)
+      // 认领行＝outbox：迟答载荷必须与认领同一原子写（认领后投递前崩溃不再丢通知）。
+      rows <- IO(os.read.lines(tmp / "askhost" / "ledger.jsonl"))
+      claimRows = rows.filter(_.contains("takeover-late-claimed")).flatMap(io.circe.parser.parse(_).toOption)
+      _ = assertEquals(claimRows.length, 1)
+      _ = assertEquals(
+        claimRows.head.hcursor.get[String]("decision").toOption,
+        Some(AskHostLedger.TakeoverDecision),
+        "认领行必须内嵌迟答载荷（outbox 化：认领＝入箱）"
+      )
+      pendingBefore <- AskHostLedger.takeoverOutboxPending()
+      _ = assertEquals(pendingBefore, List(request.correlationId))
+      // 排空单点：未投递的认领 → deliverLateReply 落 worker 邮箱 → 结箱。
+      resources = resourcesWith(Map.empty)
+      settled <- AskHostReplyTool.drainOutboxedTakeoverReply(resources, rootCtx(resources), request.correlationId)
+      _ = assert(settled, "未投递认领必须被排空投递")
+      entries <- SessionMailbox.scanPending("worker-outbox")
+      _ = assert(
+        entries.exists(_.event.metadata("correlationId").flatMap(_.asString).contains(request.correlationId)),
+        "排空必须把完成通知投进 worker 邮箱"
+      )
+      pendingAfter <- AskHostLedger.takeoverOutboxPending()
+      _ = assertEquals(pendingAfter, Nil, "投递后必须结箱")
+      lateRows = os.read.lines(tmp / "askhost" / "ledger.jsonl").count(_.contains("\"status\":\"late-reply\""))
+      _ = assertEquals(lateRows, 1, "一次认领一次投递——去重键＝真投递行")
+    yield ()).guarantee(IO { PathUtil.setDataRoot(previous); AskHostLedger.clearForTests(); os.remove.all(tmp) })
+  }
+
+  test("outbox drain dedupes against an already delivered root late reply") {
+    val tmp = os.temp.dir()
+    val previous = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    val registry = new nebflow.core.browser.BrowserTakeoverRegistry
+    registry.created("work", "worker-dedupe")
+    (for
+      (request, _) <- AskHostLedger.beginForCall(
+        "worker-dedupe",
+        "sid-root",
+        "agent",
+        "[BU-TAKEOVER]\nsession: work",
+        "dedupe-call"
+      )
+      _ <- AskHostLedger.releaseOnTimeout(request.correlationId, "timeout")
+      _ <- AskHostLedger.admitTakeoverCurrent(request.correlationId, "sid-root", "work", registry)
+      _ <- AskHostLedger.finishTakeover(request.correlationId, "work", registry)
+      // root 常规迟答腿先到：真投递行已在（内容同 TakeoverDecision）。
+      _ <- AskHostLedger.recordLateReply(request.correlationId, AskHostLedger.TakeoverDecision, "mailbox-live")
+      resources = resourcesWith(Map.empty)
+      settled <- AskHostReplyTool.drainOutboxedTakeoverReply(resources, rootCtx(resources), request.correlationId)
+      _ = assert(settled, "已有真投递时排空必须幂等结箱")
+      rows <- IO(os.read.lines(tmp / "askhost" / "ledger.jsonl"))
+      _ = assertEquals(rows.count(_.contains("\"status\":\"late-reply\"")), 1, "不得二次投递")
+      _ = assertEquals(rows.count(_.contains("takeover-outbox-done")), 1)
+      pending <- AskHostLedger.takeoverOutboxPending()
+      _ = assertEquals(pending, Nil)
+    yield ()).guarantee(IO { PathUtil.setDataRoot(previous); AskHostLedger.clearForTests(); os.remove.all(tmp) })
+  }
+
+  test("requestState.lateReplyDelivered keys on real delivery rows, not the claim marker") {
+    val tmp = os.temp.dir()
+    val previous = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    val registry = new nebflow.core.browser.BrowserTakeoverRegistry
+    registry.created("work", "worker-flag")
+    (for
+      (request, _) <- AskHostLedger.beginForCall(
+        "worker-flag",
+        "sid-root",
+        "agent",
+        "[BU-TAKEOVER]\nsession: work",
+        "flag-call"
+      )
+      before <- AskHostLedger.requestState(request.correlationId)
+      _ = assertEquals(before.map(_.lateReplyDelivered), Some(false))
+      _ <- AskHostLedger.releaseOnTimeout(request.correlationId, "timeout")
+      _ <- AskHostLedger.admitTakeoverCurrent(request.correlationId, "sid-root", "work", registry)
+      _ <- AskHostLedger.finishTakeover(request.correlationId, "work", registry)
+      claimed <- AskHostLedger.requestState(request.correlationId)
+      _ = assertEquals(
+        claimed.map(_.lateReplyDelivered),
+        Some(false),
+        "认领行只入箱不算投递——去重键必须是真投递行"
+      )
+      _ <- AskHostLedger.recordLateReply(request.correlationId, AskHostLedger.TakeoverDecision, "mailbox-live")
+      delivered <- AskHostLedger.requestState(request.correlationId)
+      _ = assertEquals(delivered.map(_.lateReplyDelivered), Some(true))
+    yield ()).guarantee(IO { PathUtil.setDataRoot(previous); AskHostLedger.clearForTests(); os.remove.all(tmp) })
+  }
+
   test("stale takeover snapshot cannot open after answer or cancellation") {
     val tmp = os.temp.dir()
     val previous = PathUtil.dataRoot
@@ -89,7 +228,13 @@ class AskHostToolsSpec extends CatsEffectSuite:
     val registry = new nebflow.core.browser.BrowserTakeoverRegistry
     registry.created("work", "worker")
     (for
-      (answered, _) <- AskHostLedger.beginForCall("worker", "root", "agent", "[BU-TAKEOVER]\nsession: work", "answer-call")
+      (answered, _) <- AskHostLedger.beginForCall(
+        "worker",
+        "root",
+        "agent",
+        "[BU-TAKEOVER]\nsession: work",
+        "answer-call"
+      )
       staleAnswer <- AskHostLedger.requestState(answered.correlationId)
       accepted <- AskHostLedger.answer(answered.correlationId, "done")
       duplicate <- AskHostLedger.answer(answered.correlationId, "done")
@@ -97,7 +242,13 @@ class AskHostToolsSpec extends CatsEffectSuite:
       refusedAnswer <- AskHostLedger.admitTakeoverCurrent(answered.correlationId, "root", "work", registry)
       _ = assert(staleAnswer.exists(_.terminal.isEmpty))
       _ = assert(refusedAnswer.isLeft)
-      (cancelled, _) <- AskHostLedger.beginForCall("worker", "root", "agent", "[BU-TAKEOVER]\nsession: work", "cancel-call")
+      (cancelled, _) <- AskHostLedger.beginForCall(
+        "worker",
+        "root",
+        "agent",
+        "[BU-TAKEOVER]\nsession: work",
+        "cancel-call"
+      )
       staleCancel <- AskHostLedger.requestState(cancelled.correlationId)
       cancelledOnce <- AskHostLedger.cancel(cancelled.correlationId, "cancelled")
       cancelledTwice <- AskHostLedger.cancel(cancelled.correlationId, "cancelled")
@@ -450,7 +601,9 @@ class AskHostToolsSpec extends CatsEffectSuite:
   }
 
   test("takeover instructions require a fresh snapshot after completion") {
-    val instructions = os.read(os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "browser-use" / "skills" / "browser-session" / "SKILL.md")
+    val instructions = os.read(
+      os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "browser-use" / "skills" / "browser-session" / "SKILL.md"
+    )
     val handoff = instructions.split("## BU 动词阻塞接管", 2)(1).split("## 三、", 2)(0)
     assert(handoff.contains("收到答复（含迟答）后先重新 browser_snapshot"))
     assert(handoff.contains("作者直接操作页面"))
@@ -674,6 +827,31 @@ class AskHostToolsSpec extends CatsEffectSuite:
         !unknown.swap.toOption.exists(_.message.contains("pending correlation unavailable")),
         "the old conflated refusal must be gone"
       )
+    yield ()).guarantee(IO { PathUtil.setDataRoot(previous); AskHostLedger.clearForTests(); os.remove.all(tmp) })
+  }
+
+  // ── BU 按需围观入口批 · 支3（2026-12-02）：pendingTakeoverId（接入接管桥读数）──
+
+  test("pendingTakeoverId surfaces the in-flight takeover id by browser session; terminal and foreign sessions stay silent") {
+    val tmp = os.temp.dir()
+    val previous = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    (for
+      (request, _) <- AskHostLedger.beginForCall(
+        "worker",
+        "root",
+        "agent",
+        "[BU-TAKEOVER]\nsession: watch-me\nurl: https://example.invalid/login\nreason: 登录墙",
+        "watch-bridge-call"
+      )
+      _ = assertEquals(AskHostLedger.pendingTakeoverId("watch-me"), Some(request.correlationId))
+      // 无关浏览器会话名 = 静默（桥只看本会话的在途请求）。
+      _ = assertEquals(AskHostLedger.pendingTakeoverId("other-session"), None)
+      // 展示行不参与匹配：session 行是唯一判据（准入同款单点解析）。
+      _ = assertEquals(AskHostLedger.pendingTakeoverId("https://example.invalid/login"), None)
+      _ <- AskHostLedger.releaseOnTimeout(request.correlationId, "timeout")
+      // 终态后静默：桥随快照消失，围观签不再给「接入接管」。
+      _ = assertEquals(AskHostLedger.pendingTakeoverId("watch-me"), None)
     yield ()).guarantee(IO { PathUtil.setDataRoot(previous); AskHostLedger.clearForTests(); os.remove.all(tmp) })
   }
 

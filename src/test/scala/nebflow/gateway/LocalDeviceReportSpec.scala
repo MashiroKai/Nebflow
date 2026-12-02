@@ -51,7 +51,10 @@ class LocalDeviceReportSpec extends CatsEffectSuite:
   test("a locally registered machine reports deviceId AND deviceName"):
     seedIdentity("11111111-2222-3333-4444-555555555555", "Mashiro 的 MacBook Pro")
     LocalDeviceReport.json.map { json =>
-      assertEquals(json.hcursor.get[String](LocalDeviceReport.DeviceIdKey).toOption, Some("11111111-2222-3333-4444-555555555555"))
+      assertEquals(
+        json.hcursor.get[String](LocalDeviceReport.DeviceIdKey).toOption,
+        Some("11111111-2222-3333-4444-555555555555")
+      )
       assertEquals(json.hcursor.get[String](LocalDeviceReport.DeviceNameKey).toOption, Some("Mashiro 的 MacBook Pro"))
     }
 
@@ -68,7 +71,9 @@ class LocalDeviceReportSpec extends CatsEffectSuite:
       assertEquals(second.hcursor.get[String](LocalDeviceReport.DeviceIdKey).toOption, id)
       assertEquals(third, id)
 
-  test("no local identity ⇒ an empty object (v1 payload stays byte-identical; the site falls back to the account list)"):
+  test(
+    "no local identity ⇒ an empty object (v1 payload stays byte-identical; the site falls back to the account list)"
+  ):
     LocalDeviceReport.json.map { json =>
       assert(json.asObject.exists(_.isEmpty), s"expected {} but got $json")
       assertEquals(json.hcursor.get[String](LocalDeviceReport.DeviceIdKey).toOption, None)
@@ -95,7 +100,10 @@ class LocalDeviceReportSpec extends CatsEffectSuite:
       loopback <- HealthRoutes.nearPathProbePayload(req, base)
       offLeg <- HealthRoutes.nearPathProbePayload(lan, base)
     yield
-      assertEquals(loopback.hcursor.get[String](LocalDeviceReport.DeviceIdKey).toOption, Some("99999999-8888-7777-6666-555555555555"))
+      assertEquals(
+        loopback.hcursor.get[String](LocalDeviceReport.DeviceIdKey).toOption,
+        Some("99999999-8888-7777-6666-555555555555")
+      )
       assertEquals(loopback.hcursor.get[String](LocalDeviceReport.DeviceNameKey).toOption, Some("环回腿本机"))
       assertEquals(offLeg, base, "非环回腿一个键都不多披露")
 

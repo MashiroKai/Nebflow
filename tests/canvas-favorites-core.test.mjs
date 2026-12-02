@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addFavorite, removeFavorite, toggleFavorite, normalizeList, isFavorited,
-  basenameOf, FAVORITES_MAX, favKind, favTabOf, presentTabs, filterFavorites,
+  basenameOf, displayPath, FAVORITES_MAX, favKind, favTabOf, presentTabs, filterFavorites,
 } from '../src/main/resources/web/js/canvasFavoritesCore.js';
 
 test('toggle: 未收藏 → 收藏；再点 → 取消', () => {
@@ -99,4 +99,34 @@ test('filterFavorites: 分类 + 关键词（标题或路径，大小写不敏感
   assert.deepEqual(filterFavorites(list, { query: 'ALPHA' }).map((e) => e.title), ['Alpha']);
   assert.deepEqual(filterFavorites(list, { query: 'img/' }).map((e) => e.title), ['beta.png']);
   assert.equal(filterFavorites(list, { tab: 'media', query: 'zzz' }).length, 0);
+});
+
+// 路径显示批（2026-11-30 作者反馈 IMG_2117）：显示层不外露扩展长度前缀与盘符
+// 绝对前缀；身份键（原始 path）不动——显示变换纯词法、无 IO。
+test('displayPath: 剥 \\\\?\ 扩展长度前缀（反斜杠落盘形）', () => {
+  assert.equal(
+    displayPath('\\\\?\\D:\\stand-data\\projects\\DOSTEL\\.stand\\docs\\输入谱.md'),
+    'projects/DOSTEL/.stand/docs/输入谱.md',
+  );
+});
+
+test('displayPath: 剥归一化正斜杠形 //?/ 前缀', () => {
+  assert.equal(
+    displayPath('//?/D:/stand-data/projects/CZT/.stand/docs/周报.md'),
+    'projects/CZT/.stand/docs/周报.md',
+  );
+});
+
+test('displayPath: UNC 前缀还原 \\\\server\\share 形', () => {
+  assert.equal(displayPath('\\\\?\\UNC\\server\\share\\a.md'), '/server/share/a.md');
+});
+
+test('displayPath: 无前缀路径原样（不造相对形、不动身份）', () => {
+  assert.equal(displayPath('/workspace/notes/example.md'), '/workspace/notes/example.md');
+  assert.equal(displayPath('D:\\projects\\CZT\\a.md'), 'projects/CZT/a.md');
+});
+
+test('displayPath: 空值安全', () => {
+  assert.equal(displayPath(''), '');
+  assert.equal(displayPath(undefined), '');
 });

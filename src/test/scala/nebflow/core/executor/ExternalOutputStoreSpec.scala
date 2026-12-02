@@ -62,8 +62,15 @@ class ExternalOutputStoreSpec extends CatsEffectSuite:
   test("kill: running entry with a process gets killed and reports true; unknown/terminal = false") {
     val id = freshId()
     val id2 = freshId()
-    // 真进程：sleep 一会的 sh（killProcessTree 有真实靶子）。
-    val p = new java.lang.ProcessBuilder("sh", "-c", "sleep 30").start()
+    // 真进程：长跑占位进程（killProcessTree 有真实靶子）。C4 窄修（Gate F 批2 §五）：
+    // 原载体 `sh -c "sleep 30"` 的被测语义只是「活着的可杀进程」，无需 shell ——
+    // 直接派 argv 载体：POSIX 臂 `sleep 30` 逐字；Windows 臂 `ping -n 31 127.0.0.1`
+    // （探针 P2 实证，evidence/FixtureCarrierProbe.out.txt）。
+    val sleeperArgv =
+      if sys.props.getOrElse("os.name", "").toLowerCase.contains("win") then
+        List("ping", "-n", "31", "127.0.0.1")
+      else List("sleep", "30")
+    val p = new java.lang.ProcessBuilder(sleeperArgv*).start()
     (for
         live <- ExternalOutputStore.kill(id) // 无条目 → false
         _ <- ExternalOutputStore.open(id)

@@ -2493,26 +2493,6 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer #mobile-pages .project-card-name",
-      "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 3052,
-      "rule": "text-truncation",
-      "selector": "body.mobile-layer #mobile-pages .project-card-name",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer #mobile-pages .project-field-value",
-      "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 3071,
-      "rule": "text-truncation",
-      "selector": "body.mobile-layer #mobile-pages .project-field-value",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer #mobile-pages .wiki-toolbar-status",
       "file": "src/main/resources/web/css/mobileLayer.css",
       "line": 3093,

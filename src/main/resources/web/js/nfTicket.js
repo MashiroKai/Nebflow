@@ -194,7 +194,14 @@ export function injectTickets(html, tickets) {
       const cid = cidOf(p);
       if (cid && !isStreamingPath(p)) return objUrl(p, cid);
     }
-    if (/[?&]ticket=/.test(url)) return url;
+    // canvas-reg 批（2026-12-01 ⓪ ticket rejected 修复）：随历史持久化的票在引擎重启
+    // （票面 store 随实例）或 TTL 过期后必然 verifyAndConsume 拒收 ⇒ 「ticket rejected」
+    // 破图/破卡。有新票可用 ⇒ 原地换票（不是跳过）；没有（mint 失败/降级面）⇒ 维持
+    // 原票（现状行为，不劣化）。
+    if (/[?&]ticket=/.test(url)) {
+      const fresh = has ? tickets.get(p) : null;
+      return fresh ? url.replace(/([?&])ticket=[^&]*/, (_m, s) => s + 'ticket=' + encodeURIComponent(fresh)) : url;
+    }
     if (!has) return url;
     const t = tickets.get(p);
     return t ? url + '&ticket=' + encodeURIComponent(t) : url;
@@ -553,6 +560,62 @@ export function resetTickets() {
   authBackoffUntil = 0;
 }
 
+// ── 静默续期腿（canvas-relay-recover 批 2026-12-02）────────────────────────
+// 诊断（取证批 2026-12-02 11:22）缺陷面②：前端从不主动续临期票 ⇒ 手机页面闲置
+// 超过 relay 门 15min access TTL 后，下一个动作（点开 Pop 报告）必吃一次中继门
+// 裸拒。本腿：页面**可见**期间每拍扫描已入账票据，把「临近过期」（exp − 余量 ≤
+// now）的路径删账后走**既有** mintTickets 强制重铸——既有铸票端点、既有熔断/
+// 退避（authBackoffUntil 窗内拍点零请求、不洗窗、不放大节奏），绝不抛、绝不
+// 弹窗、绝不打断任何操作。页面隐藏 ⇒ 拍暂停；回前台 visibilitychange 补一拍。
+// sessionGate.armSessionKeepalive（1h 拍）管的是引擎 7d 闲置窗，救不了 15min
+// 中继 TTL（sessionGate.js:8-14 在役明文）——本腿与它各管各的窗，互不替代。
+
+/** 临近过期余量：exp − 3min 起可续（15min TTL ⇒ exp 前 3min 窗内触发，留足余量；
+ *  续期节奏跟随铸票应答里的 exp 字段，不假设具体 TTL 值）。 */
+export const TICKET_RENEW_MARGIN_MS = 3 * 60 * 1000;
+/** 扫描拍距：60s（余量 3min ⇒ 临期票在 exp−3min..exp−2min 窗内必被一拍接住，
+ *  且每张票一生至多重铸一次）。 */
+export const TICKET_RENEW_SWEEP_MS = 60 * 1000;
+
+let renewArmed = false;
+/** 测试缝：换掉扫描拍的定时器实现（仅 specs 使用）。 */
+let renewScheduleImpl = (/** @type {() => void} */ fn, /** @type {number} */ ms) => setInterval(fn, ms);
+
+/** 一拍扫描：见上方腿注。 */
+function renewalTick() {
+  if (typeof document !== 'undefined' && document.hidden) return; // 隐藏期暂停
+  if (Date.now() < authBackoffUntil) return;                      // 失败静默退避（不洗窗）
+  const now = Date.now();
+  const near = [];
+  for (const [p, hit] of cache) {
+    if (hit.exp - TICKET_RENEW_MARGIN_MS <= now) near.push(p);    // 临期（含已过期未清的死票）
+  }
+  if (near.length === 0) return;                                  // F1 纪律：无可续 ⇒ 零请求
+  for (const p of near) cache.delete(p);                          // 强制重铸（绕过 isFresh 的 5s 歪头）
+  void mintTickets(near);                                         // 既有端点+退避+熔断；绝不抛
+}
+
+/**
+ * 武装静默续期（幂等）：main.js 装载期一次调用。此后页面可见期间每
+ * TICKET_RENEW_SWEEP_MS 扫一拍临期票并静默重铸；隐藏期暂停、回前台补一拍。
+ */
+export function armTicketRenewal() {
+  if (renewArmed || typeof document === 'undefined') return;
+  renewArmed = true;
+  renewScheduleImpl(() => renewalTick(), TICKET_RENEW_SWEEP_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) renewalTick();
+  });
+}
+
+/** 测试缝：换扫描拍定时器 / 复位武装态（仅 specs 使用）。 */
+export function _renewalTestHooks() {
+  return {
+    setSchedule(fn) { renewScheduleImpl = fn; },
+    reset() { renewArmed = false; },
+  };
+}
+
 // ── 合帧批量铸票（imgdoor #542 · 档1 + 票据计数面）───────────────────────────
 // 同一渲染帧里 N 张本机图片各问一次票据 ⇒ 今天的 `ticketUrl(path)` 每张一发
 // POST /api/nf-ticket（N 图 = N 铸票）。本出口把同一宏任务窗（setTimeout 0 一拍）
@@ -636,4 +699,55 @@ export function resetBatchQueue() {
   for (const waiter of batchWaiters.values()) waiter.resolve('');
   batchWaiters.clear();
   batchPending = [];
+}
+
+// ── canvas-reg 批（2026-12-01 ⓪）：随历史持久化的旧票在元素级自愈 ─────────────
+//
+// injectTickets 只覆盖走它渲染的面（工具卡/查看器）；聊天正文 markdown 与 ask 转写
+// 的 `<img src="/api/nf-file?path=…&ticket=…">` 是 marked 直出的，票随消息持久化，
+// 引擎重启（票面 store 随实例）或 TTL 过期后必然 verifyAndConsume 拒收 ⇒ 破图。
+// 这里给一个**全局元素级自愈面**：MutationObserver 防抖扫新增的带票 nf-file 资产，
+// 逐元素换新票（mintTickets 有缓存与退避，成本≈一次合帧请求）。每个元素只处理
+// 一次（data-nf-reminted 单闸）；票面失败时元素维持原状（可见失败面，不循环）。
+let remintArmed = false;
+
+/** 对一棵子树里的带票 nf-file 资产换新票（幂等；单元素单闸）。 */
+export async function reMintTicketedAssets(root) {
+  const els = (root || document).querySelectorAll(
+    '[src*="/api/nf-file?"][src*="ticket="]:not([data-nf-reminted]), [href*="/api/nf-file?"][href*="ticket="]:not([data-nf-reminted])',
+  );
+  if (!els.length) return;
+  const paths = [];
+  for (const el of els) {
+    el.dataset.nfReminted = '1';
+    const url = el.getAttribute('src') || el.getAttribute('href') || '';
+    const m = /[?&]path=([^&]*)/.exec(url);
+    const p = m ? decodePathParam(m[1]) : null;
+    if (p) paths.push(p);
+  }
+  if (!paths.length) return;
+  let tickets;
+  try { tickets = await mintTickets(paths); } catch { return; }
+  for (const el of els) {
+    const url = el.getAttribute('src') || el.getAttribute('href') || '';
+    const m = /[?&]path=([^&]*)/.exec(url);
+    const p = m ? decodePathParam(m[1]) : null;
+    const fresh = p ? tickets.get(p) : null;
+    if (!fresh) continue;
+    const next = url.replace(/([?&])ticket=[^&]*/, (_s, q) => q + 'ticket=' + encodeURIComponent(fresh));
+    if (next !== url) el.setAttribute(el.hasAttribute('src') && url === el.getAttribute('src') ? 'src' : 'href', next);
+  }
+}
+
+/** 全局武装（main.js 装载期一次调用）：body 子树变更防抖 400ms 扫描。 */
+export function armTicketedAssetRemint() {
+  if (remintArmed || typeof MutationObserver === 'undefined') return;
+  remintArmed = true;
+  let timer = null;
+  const sweep = () => { timer = null; void reMintTicketedAssets(document.body); };
+  new MutationObserver(() => {
+    if (timer) return;
+    timer = setTimeout(sweep, 400);
+  }).observe(document.body, { childList: true, subtree: true });
+  void reMintTicketedAssets(document.body);
 }

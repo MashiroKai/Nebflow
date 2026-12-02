@@ -1,12 +1,8 @@
 package nebflow.neblink
 
-import nebflow.neblink.core.*
-import nebflow.neblink.relay.*
-import nebflow.neblink.social.*
-
-import cats.effect.{IO, Ref, Resource}
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
+import cats.effect.{IO, Ref, Resource}
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
@@ -14,15 +10,18 @@ import io.circe.Json
 import io.circe.parser.parse
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorSystem as NebActorSystem, Behaviors}
-import nebflow.actor.{AgentCommand, AgentKind, AgentRecord}
+import nebflow.actor.{ActorSystem as NebActorSystem, AgentCommand, AgentKind, AgentRecord, Behaviors}
 import nebflow.agent.SharedResources
 import nebflow.core.SessionStore
 import nebflow.llm.ModelCandidate
+import nebflow.neblink.core.*
+import nebflow.neblink.relay.*
+import nebflow.neblink.social.*
 import nebflow.shared.{PathUtil, ThinkingConfig}
 import org.slf4j.LoggerFactory
 
 import java.nio.file.Files
+
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 
