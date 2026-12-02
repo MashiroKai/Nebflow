@@ -12,7 +12,7 @@
       "tests": [
         {"path": "src/test/scala/nebflow/core/browser/BrowserDownloadBatchSpec.scala", "name": "清单解析：数组与 items 包装两形都收；字段往返一致"},
         {"path": "src/test/scala/nebflow/core/browser/BrowserDownloadBatchSpec.scala", "name": "清单解析：非法条目整单拒绝——缺 id / 缺 ref / ref 形状错 / url 条目 / 重复 id / 空清单"},
-        {"path": "src/test/scala/nebflow/core/browser/BrowserDownloadBatchSpec.scala", "name": "注册面：browser_download_batch 进 TOOL_MAP / ALL_TOOLS / 白名单，可信身份；动词面十名"}
+        {"path": "src/test/scala/nebflow/core/browser/BrowserDownloadBatchSpec.scala", "name": "注册面：browser_download_batch 进 TOOL_MAP / ALL_TOOLS / 白名单，可信身份；动词面十六名"}
       ]
     },
     {

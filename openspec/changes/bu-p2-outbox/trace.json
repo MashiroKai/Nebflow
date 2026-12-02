@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "change": "bu-p2-outbox",
+  "mappings": [
+    {
+      "requirement": "ATO-REQ-001",
+      "scenario": "ATO-SCN-001",
+      "implementation": [
+        "src/main/scala/nebflow/core/tools/AskHostTools.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/tools/AskHostToolsSpec.scala", "name": "takeover late claim journals the outbox payload atomically; boot drain delivers once and marks done"}
+      ]
+    },
+    {
+      "requirement": "ATO-REQ-002",
+      "scenario": "ATO-SCN-002",
+      "implementation": [
+        "src/main/scala/nebflow/core/tools/AskHostTools.scala",
+        "src/main/scala/nebflow/gateway/WebSocketRoutes.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/tools/AskHostToolsSpec.scala", "name": "outbox drain dedupes against an already delivered root late reply"}
+      ]
+    },
+    {
+      "requirement": "ATO-REQ-002",
+      "scenario": "ATO-SCN-003",
+      "implementation": [
+        "src/main/scala/nebflow/core/tools/AskHostTools.scala",
+        "src/main/scala/nebflow/gateway/WebSocketRoutes.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/tools/AskHostToolsSpec.scala", "name": "takeover late claim journals the outbox payload atomically; boot drain delivers once and marks done"}
+      ]
+    },
+    {
+      "requirement": "ATO-REQ-003",
+      "scenario": "ATO-SCN-004",
+      "implementation": [
+        "src/main/scala/nebflow/core/tools/AskHostTools.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/tools/AskHostToolsSpec.scala", "name": "takeover late claim journals the outbox payload atomically; boot drain delivers once and marks done"}
+      ]
+    },
+    {
+      "requirement": "ATO-REQ-004",
+      "scenario": "ATO-SCN-005",
+      "implementation": [
+        "src/main/scala/nebflow/core/tools/AskHostTools.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/tools/AskHostToolsSpec.scala", "name": "requestState.lateReplyDelivered keys on real delivery rows, not the claim marker"}
+      ]
+    }
+  ]
+}
