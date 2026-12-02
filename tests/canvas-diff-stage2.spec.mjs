@@ -24,14 +24,17 @@ const HTML = `<!doctype html>
   <meta charset="utf-8">
   <link rel="stylesheet" href="/css/base.css">
   <link rel="stylesheet" href="/css/stand-tokens.css">
+  <link rel="stylesheet" href="/css/sapphire.css">
   <link rel="stylesheet" href="/css/todo-face.css">
   <link rel="stylesheet" href="/css/glass.css">
+  <link rel="stylesheet" href="/css/mobileLayer.css">
   <link rel="stylesheet" href="/css/diffView.css">
 </head>
 <body>
   <div id="tab-pane" class="canvas-tab-pane" style="position:relative;width:420px;height:400px;"></div>
   <div id="ask-pane" style="width:420px;height:400px;"></div>
-  <div id="band-host"></div>
+  <div id="band-host" class="canvas-tab-pane"></div>
+  <div id="canvas-panel" style="position:relative;width:420px;height:100px;"></div>
 </body>
 </html>`;
 
@@ -95,8 +98,12 @@ try {
 
       const band = document.getElementById('band-host');
       band.append(
+        chromeButton('accept-all', DIFF_VIEW_CHROME.desktop.acceptAll.icon, '全部接受'),
         chromeButton('reject-all', DIFF_VIEW_CHROME.desktop.rejectAll.icon, '全部拒绝'),
         chromeButton('reject-all', DIFF_VIEW_CHROME.mobile.rejectAll.icon, '全部拒绝'),
+      );
+      document.getElementById('canvas-panel').append(
+        chromeButton('exit', DIFF_VIEW_CHROME.desktop.exit.icon, '回原视角'),
       );
     });
 
@@ -105,22 +112,23 @@ try {
     await page.waitForSelector('#ask-pane .nf-dv-chunkbtn-reject svg');
 
     const probe = async () => page.evaluate(() => {
+      const ref = document.createElement('span');
+      ref.style.display = 'none';
+      document.body.append(ref);
+      ref.style.color = 'var(--nf-dv-accept-fg)';
+      const expectAdd = getComputedStyle(ref).color;
+      ref.style.color = 'var(--nf-dv-reject-fg)';
+      const expectDel = getComputedStyle(ref).color;
+      ref.style.color = 'var(--ctl-neutral-ink)';
+      const neutralInk = getComputedStyle(ref).color;
+      ref.remove();
+
       const probeCount = (sel) => {
         const el = document.querySelector(sel);
         if (!el) return null;
         const add = el.querySelector('.nf-dv-count-add');
         const del = el.querySelector('.nf-dv-count-del');
         const cs = (n) => n ? getComputedStyle(n) : null;
-        const ref = document.createElement('span');
-        ref.style.display = 'none';
-        document.body.append(ref);
-        ref.style.color = 'var(--nf-dv-accept-fg)';
-        const expectAdd = getComputedStyle(ref).color;
-        ref.style.color = 'var(--nf-dv-reject-fg)';
-        const expectDel = getComputedStyle(ref).color;
-        ref.style.color = 'var(--ctl-neutral-ink)';
-        const neutralInk = getComputedStyle(ref).color;
-        ref.remove();
         return {
           text: el.textContent,
           addText: add ? add.textContent : null,
@@ -150,17 +158,49 @@ try {
         };
       };
 
+      const btnMetrics = (sel) => {
+        const el = document.querySelector(sel);
+        if (!el) return null;
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        const svg = el.querySelector('svg');
+        const scs = svg ? getComputedStyle(svg) : null;
+        const sr = svg ? svg.getBoundingClientRect() : null;
+        return {
+          w: Math.round(r.width),
+          h: Math.round(r.height),
+          borderW: cs.borderTopWidth,
+          color: cs.color,
+          borderColor: cs.borderTopColor,
+          svgW: sr ? Math.round(sr.width) : null,
+          svgH: sr ? Math.round(sr.height) : null,
+          svgCssW: scs ? scs.width : null,
+        };
+      };
+
       const bandRejects = [...document.querySelectorAll('#band-host .canvas-diff-reject-all svg')].map(svgShape);
       const chunkReject = svgShape(document.querySelector('#ask-pane .nf-dv-chunkbtn-reject svg'));
       return {
+        mobile: document.body.classList.contains('mobile-layer'),
+        expectAdd,
+        expectDel,
         subbar: probeCount('#tab-pane .nf-dv-subbar-counts'),
         title: probeCount('#ask-pane .nf-dv-title-counts'),
         bandRejects,
         chunkReject,
+        chunkAcceptBtn: btnMetrics('#ask-pane .nf-dv-chunkbtn-accept'),
+        chunkRejectBtn: btnMetrics('#ask-pane .nf-dv-chunkbtn-reject'),
+        bandAcceptBtn: btnMetrics('#band-host .canvas-diff-accept-all'),
+        bandRejectBtn: btnMetrics('#band-host .canvas-diff-reject-all'),
+        bandExitBtn: btnMetrics('#canvas-panel .canvas-diff-exit'),
       };
     });
 
     const p = await probe();
+    await page.evaluate(() => document.body.classList.add('mobile-layer'));
+    const pm = await probe();
+    await page.evaluate(() => document.body.classList.remove('mobile-layer'));
+
     const checkCounts = (c) => !!c
       && c.text === '+4 −4'
       && c.addText === '+4'
@@ -175,9 +215,36 @@ try {
       && !!res.chunkReject
       && res.bandRejects.every((b) => b.count === 2 && !b.hasCircle && b.paths.length === 0 && b.raw === res.chunkReject.raw);
 
+    const checkChunkSize = (res, expectedPx) => !!res.chunkAcceptBtn && !!res.chunkRejectBtn && !!res.bandAcceptBtn
+      && res.chunkAcceptBtn.w === expectedPx && res.chunkAcceptBtn.h === expectedPx
+      && res.chunkRejectBtn.w === expectedPx && res.chunkRejectBtn.h === expectedPx
+      && res.chunkAcceptBtn.w === res.bandAcceptBtn.w && res.chunkAcceptBtn.h === res.bandAcceptBtn.h
+      && res.chunkAcceptBtn.svgW === res.bandAcceptBtn.svgW && res.chunkRejectBtn.svgW === res.bandAcceptBtn.svgW
+      && res.chunkAcceptBtn.borderW === res.bandAcceptBtn.borderW
+      && (!res.mobile ? (!!res.bandExitBtn && res.chunkAcceptBtn.w === res.bandExitBtn.w && res.chunkAcceptBtn.svgW === res.bandExitBtn.svgW) : true);
+
+    const checkSemanticColors = (res) => !!res.chunkAcceptBtn && !!res.chunkRejectBtn
+      && !!res.bandAcceptBtn && !!res.bandRejectBtn
+      && res.chunkAcceptBtn.color === res.expectAdd
+      && res.chunkAcceptBtn.borderColor === res.expectAdd
+      && res.chunkRejectBtn.color === res.expectDel
+      && res.chunkRejectBtn.borderColor === res.expectDel
+      && res.chunkAcceptBtn.color !== res.chunkRejectBtn.color
+      && res.bandAcceptBtn.color === res.expectAdd
+      && res.bandAcceptBtn.borderColor === res.expectAdd
+      && res.bandRejectBtn.color === res.expectDel
+      && res.bandRejectBtn.borderColor === res.expectDel
+      && res.bandAcceptBtn.color !== res.bandRejectBtn.color;
+
     record(`S1-count-subbar-${theme}`, `浮动胶囊计数红绿与符号并存 (${theme})`, checkCounts(p.subbar), JSON.stringify(p.subbar));
     record(`S2-count-title-${theme}`, `标题胶囊计数红绿与符号并存 (${theme})`, checkCounts(p.title), JSON.stringify(p.title));
     record(`S3-icon-parity-${theme}`, `全部拒绝(桌/手)与逐块拒绝同形单叉 (${theme})`, checkIcons(p), JSON.stringify({ band: p.bandRejects, chunk: p.chunkReject }));
+    record(`S4-chunk-size-desktop-${theme}`, `桌面逐条圆钮与底栏圆钮同尺寸 40px / 图标 18px (${theme})`, checkChunkSize(p, 40),
+      JSON.stringify({ accept: p.chunkAcceptBtn, reject: p.chunkRejectBtn, exit: p.bandExitBtn }));
+    record(`S5-chunk-size-mobile-${theme}`, `手机逐条圆钮与底栏圆钮同尺寸 48px / 图标 18px (${theme})`, checkChunkSize(pm, 48),
+      JSON.stringify({ accept: pm.chunkAcceptBtn, reject: pm.chunkRejectBtn, exit: pm.bandExitBtn }));
+    record(`S6-semantic-color-${theme}`, `逐条与底栏接受绿/拒绝红且图标描边同色 (${theme})`, checkSemanticColors(p),
+      JSON.stringify({ chunkA: p.chunkAcceptBtn, chunkR: p.chunkRejectBtn, bandA: p.bandAcceptBtn, bandR: p.bandRejectBtn }));
     record(`S0-health-${theme}`, `零 pageerror (${theme})`, errors.length === 0, JSON.stringify(errors));
 
     if (theme === 'dark') {
@@ -201,6 +268,29 @@ try {
       const n2CountsStillPass = checkCounts(n2.subbar) && checkCounts(n2.title);
       record('N2-neg-icon-glyph', '负控2：改回双叉 -> 仅图标同形判据失败，计数颜色不误报', n2IconFail && n2CountsStillPass,
         JSON.stringify({ iconFail: n2IconFail, countsPass: n2CountsStillPass }));
+
+      // 恢复图标后做负控 3：把逐条圆钮改回 44px -> 仅尺寸判据失败，颜色与计数仍通过
+      await page.evaluate(() => {
+        const svg = document.querySelector('#band-host .canvas-diff-reject-all svg');
+        svg.innerHTML = '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>';
+      });
+      await page.addStyleTag({ content: '.nf-dv .nf-dv-chunkbtn { width: 44px !important; height: 44px !important; }' });
+      const n3 = await probe();
+      const n3SizeFail = !checkChunkSize(n3, 40);
+      const n3ColorsStillPass = checkSemanticColors(n3) && checkCounts(n3.subbar);
+      record('N3-neg-chunk-size', '负控3：逐条圆钮改回 44px -> 仅尺寸判据失败，颜色/计数不误报', n3SizeFail && n3ColorsStillPass,
+        JSON.stringify({ sizeFail: n3SizeFail, colorsPass: n3ColorsStillPass }));
+
+      // 恢复尺寸后做负控 4：把逐条拒绝按钮复现成绿圈 -> 仅颜色判据失败，尺寸与计数仍通过
+      await page.evaluate(() => {
+        document.querySelectorAll('style').forEach((s) => { if (s.textContent.includes('nf-dv-chunkbtn')) s.remove(); });
+      });
+      await page.addStyleTag({ content: '.nf-dv .nf-dv-chunkbtn.nf-dv-chunkbtn-reject { color: var(--nf-dv-accept-fg) !important; border-color: var(--nf-dv-accept-fg) !important; }' });
+      const n4 = await probe();
+      const n4ColorFail = !checkSemanticColors(n4);
+      const n4SizeStillPass = checkChunkSize(n4, 40) && checkCounts(n4.subbar);
+      record('N4-neg-chunk-color', '负控4：逐条拒绝复现绿圈 -> 仅颜色判据失败，尺寸/计数不误报', n4ColorFail && n4SizeStillPass,
+        JSON.stringify({ colorFail: n4ColorFail, sizePass: n4SizeStillPass }));
     }
 
     await ctx.close();
