@@ -276,6 +276,7 @@ class HttpFacesSpec extends FunSuite:
     assert(b1 != null && b2 != null, "upgrade construction must yield usable builders (no dial at build time)")
     // headers 装配不抛即面行为（WebSocket.Builder 无读数接口；装配错误在 buildAsync 才暴露——
     // 非法头名在此会抛，本用例同时钉定「构造面允许装配头」）。
+  }
 
   // ── 阶段 3 第二批收编面（feishu rawHttpLive 承接） ────────────────────────
 

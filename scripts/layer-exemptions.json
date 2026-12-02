@@ -1,166 +1,171 @@
 {
- "_header": "Phase 5 解耦(行为保持重构,2026-09-25)。分层豁免基线:门禁断言『实测 (文件,目标包) 反向边集合 ⊆ 本基线』,基线只减不增;PR 减边须同步缩基线(node scripts/check-scala-layers.mjs --update 可重播种,既有 reason 按同 (from,to) 保留)。",
- "generatedBy": "scripts/check-scala-layers.mjs --update",
- "entries": [
-  {
-   "from": "src/main/scala/nebflow/actor/AgentState.scala",
-   "to": "llm",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 2 nebflow.llm reference(s) (git show 4529e84e0:src/main/scala/nebflow/actor/AgentState.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 2 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/agent/AgentCore.scala",
-   "to": "service",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.service reference(s) (git show 4529e84e0:src/main/scala/nebflow/agent/AgentCore.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/cli/DaemonSpawn.scala",
-   "to": "gateway",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.gateway reference(s) (git show 4529e84e0:src/main/scala/nebflow/cli/DaemonSpawn.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/cli/GatewayClient.scala",
-   "to": "gateway",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.gateway reference(s) (git show 4529e84e0:src/main/scala/nebflow/cli/GatewayClient.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/cli/PidMeta.scala",
-   "to": "gateway",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 2 nebflow.gateway reference(s) (git show 4529e84e0:src/main/scala/nebflow/cli/PidMeta.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 2 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/cli/ProcessManager.scala",
-   "to": "gateway",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.gateway reference(s) (git show 4529e84e0:src/main/scala/nebflow/cli/ProcessManager.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/cli/RestartCommand.scala",
-   "to": "gateway",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.gateway reference(s) (git show 4529e84e0:src/main/scala/nebflow/cli/RestartCommand.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/cli/SingleInstanceGuard.scala",
-   "to": "gateway",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 8 nebflow.gateway reference(s) (git show 4529e84e0:src/main/scala/nebflow/cli/SingleInstanceGuard.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 8 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/cli/StopSupport.scala",
-   "to": "gateway",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.gateway reference(s) (git show 4529e84e0:src/main/scala/nebflow/cli/StopSupport.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/cli/SystemCommands.scala",
-   "to": "gateway",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.gateway reference(s) (git show 4529e84e0:src/main/scala/nebflow/cli/SystemCommands.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/cli/TokenCommand.scala",
-   "to": "gateway",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 2 nebflow.gateway reference(s) (git show 4529e84e0:src/main/scala/nebflow/cli/TokenCommand.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 2 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/core/delegate/DeviceDelegate.scala",
-   "to": "neblink",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 2 nebflow.neblink reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/delegate/DeviceDelegate.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count reduced by the integration; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/core/delegate/SessionResumption.scala",
-   "to": "agent",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 5 nebflow.agent reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/delegate/SessionResumption.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 5 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/core/root/Guards.scala",
-   "to": "cli",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.cli reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/root/Guards.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/core/root/Guards.scala",
-   "to": "gateway",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.gateway reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/root/Guards.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/core/secrets/SecretsStore.scala",
-   "to": "social",
-   "reason": "A-line status quo: the file does not exist on the B side (no commit on merge/ustc-a5a1772d's first-parent history touches it); ustc/main a5a1772d carries it with `import nebflow.social.SocialChannels` — live uses are SocialChannels.channels as the single source of channel preset names and SocialChannels.createOwnerOnly for the owner-only ACL semantics. The merged copy is byte-identical to A (git diff ustc/main -- <file> is empty) and A's own tree fails this gate with the identical three reverse edges, so this is A's status quo, not new coupling introduced by the merge."
-  },
-  {
-   "from": "src/main/scala/nebflow/core/tools/AskUserQuestionTool.scala",
-   "to": "perception",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 2 nebflow.perception reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/tools/AskUserQuestionTool.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 2 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/core/tools/BlockingSubagent.scala",
-   "to": "agent",
-   "reason": "A-line status quo (merge/ustc-9ca39083 reconciliation, 2026-10-09): the file does not exist on the B side; A's executor-registry train added it (A commit 7b5b1b70c, blocking-subagent-reap) as the single spawn point for the blocking read-only recon sub-session, carrying `import nebflow.agent.*` (AgentCore.SubagentFixedTools plus the leaf-reap faces). A's own tree fails this gate with this edge unexempted — the identical single reverse edge, verified by running this script on A's tip 9ca39083 (4 unexempted edges there; the other 3 are already covered by this baseline). The merged copy is byte-identical to A (git diff ustc/main -- <file> empty), so it is A's status quo, not coupling introduced by the merge."
-  },
-  {
-   "from": "src/main/scala/nebflow/core/tools/BrowseGetCursor.scala",
-   "to": "dropbox",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.dropbox reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/tools/BrowseGetCursor.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/core/tools/DelegateTool.scala",
-   "to": "agent",
-   "reason": "A-line status quo: B severed core-to-agent edges via locator ports (abf50ce4), but A tip 3244f252 restored the kernel fail-safe resolution face with `import nebflow.agent.*` and `AgentCore.KernelFixedTools` as the single fixed-tools source for the delegate kernel. The merge's semantic baseline is A, so A's import shape wins; same identity/kernel family as the already-exempted core/tools/types.scala -> agent edge. Merged copy byte-identical to A; not merge-introduced coupling."
-  },
-  {
-   "from": "src/main/scala/nebflow/core/tools/DirectRoute.scala",
-   "to": "neblink",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.neblink reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/tools/DirectRoute.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/core/tools/GenerateImageTool.scala",
-   "to": "llm",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 2 nebflow.llm reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/tools/GenerateImageTool.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 2 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/core/tools/PerceptionMailTool.scala",
-   "to": "perception",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.perception reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/tools/PerceptionMailTool.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/core/tools/registry.scala",
-   "to": "service",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.service reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/tools/registry.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/core/tools/types.scala",
-   "to": "agent",
-   "reason": "main-only pre-existing edge: main tip c0c33aec imports nebflow.agent and delegates ToolContext.isNebulaRoot to AgentCore.isNebulaRoot (B1 identity batch); the PR head predates B1, so its copy of types.scala has no agent edge. W1 ported main's delegation back (single FQN reference, no wildcard import) to keep the merged ToolContext compatible with main-side consumers; edge shape identical to main's own."
-  },
-  {
-   "from": "src/main/scala/nebflow/neblink/sync/AgentSessionSync.scala",
-   "to": "agent",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.agent reference(s) (git show 4529e84e0:src/main/scala/nebflow/neblink/sync/AgentSessionSync.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/shared/paths.scala",
-   "to": "core",
-   "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 6 nebflow.core reference(s) (git show 4529e84e0:src/main/scala/nebflow/shared/paths.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 6 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-  },
-  {
-   "from": "src/main/scala/nebflow/core/hotrestart/HealthProbe.scala",
-   "to": "neblink",
-   "reason": "2026-11-26 清账批裁定（作者令：红在 base 上就得清，但只具名登记，不改判据、不并层）：本条边由 98202475a「拨号 URL 统一走 host 归一化（IPv6 加方括号）」引入——HealthProbe.scala:155 改用 nebflow.neblink.core.EndpointPreference.urlHost 处理 host，不再自行拼接。endpoint URL 归一化的单一实现在 neblink.core，被 core/tools（P2pReachability）与 core/hotrestart（本文）复用，属既有分层意图：core 依赖的是纯字符串归一化函数，不引入网关/网络生命周期。证据：prebase（03e57361f）该闸 28/28 豁免 0 未豁免，现树新增这 2 条未豁免反向边即本条与 P2pReachability。"
-  },
-  {
-   "from": "src/main/scala/nebflow/core/tools/P2pReachability.scala",
-   "to": "neblink",
-   "reason": "2026-11-26 清账批裁定（作者令：红在 base 上就得清，但只具名登记，不改判据、不并层）：本条边由 98202475a「拨号 URL 统一走 host 归一化（IPv6 加方括号）」引入——P2pReachability.scala:162 改用 nebflow.neblink.core.EndpointPreference.url 生成探测 URL，与 core/hotrestart/HealthProbe 同源。endpoint URL 归一化的单一实现在 neblink.core；core/tools 复用该纯函数属既有分层意图（同 DeviceDelegate / DirectRoute 两条已登记先例）。证据：prebase（03e57361f）该闸 28/28 豁免 0 未豁免。"
-  },
-  {
-   "from": "src/main/scala/nebflow/social/FeishuOutboundAdapter.scala",
-   "to": "gateway",
-   "reason": "A-line status quo: the file does not exist on the B side; A tip 037a8549 (socoutbound batch, design card 20260930_203506_socoutbound-design) added it and deliberately delegates the file-extension endpoint authority to the single table NfFilePolicy.NfFileAllowedExt instead of re-declaring one — an explicit single-source author decision documented in the class header. Merged copy byte-identical to A; not merge-introduced coupling."
-  },
-  {
-   "from": "src/main/scala/nebflow/core/tools/RealDiffPreview.scala",
-   "to": "neblink",
-   "reason": "2026-12-02 net-layer-stage1 批登记（基点既有边，入表后首判暴露；只具名登记，不改判据、不并层）：authoritative-diff 批引入——RealDiffPreview.scala:204 复用 nebflow.neblink.core.DeviceIdentity.selfDeviceNameOrHost（取本机设备名的纯函数），与 core/hotrestart/HealthProbe、core/tools/P2pReachability 两条已登记先例同型：core 复用 neblink.core 纯函数，不引入网络生命周期。"
-  },
-  {
-   "from": "src/main/scala/nebflow/neblink/misc/RevealPathAction.scala",
-   "to": "gateway",
-   "reason": "2026-12-02 net-layer-stage1 批登记（基点既有边，入表后首判暴露；只具名登记，不改判据、不并层）：pop-file-card-ctx 批（2026-12-01）引入——RevealPathAction.scala:63-87 委托 nebflow.gateway.RevealPath（跨平台「在文件浏览器中定位文件」的既有单源实现），属对既有单源的复用而非新耦合；同型先例为 social/FeishuOutboundAdapter 的单源委托条目。"
-  }
- ]
+  "_header": "Phase 5 解耦(行为保持重构,2026-09-25)。分层豁免基线:门禁断言『实测 (文件,目标包) 反向边集合 ⊆ 本基线』,基线只减不增;PR 减边须同步缩基线(node scripts/check-scala-layers.mjs --update 可重播种,既有 reason 按同 (from,to) 保留)。",
+  "generatedBy": "scripts/check-scala-layers.mjs --update",
+  "entries": [
+    {
+      "from": "src/main/scala/nebflow/actor/AgentState.scala",
+      "to": "llm",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 2 nebflow.llm reference(s) (git show 4529e84e0:src/main/scala/nebflow/actor/AgentState.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 2 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/agent/AgentCore.scala",
+      "to": "service",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.service reference(s) (git show 4529e84e0:src/main/scala/nebflow/agent/AgentCore.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/cli/DaemonSpawn.scala",
+      "to": "gateway",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.gateway reference(s) (git show 4529e84e0:src/main/scala/nebflow/cli/DaemonSpawn.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/cli/GatewayClient.scala",
+      "to": "gateway",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.gateway reference(s) (git show 4529e84e0:src/main/scala/nebflow/cli/GatewayClient.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/cli/PidMeta.scala",
+      "to": "gateway",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 2 nebflow.gateway reference(s) (git show 4529e84e0:src/main/scala/nebflow/cli/PidMeta.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 2 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/cli/ProcessManager.scala",
+      "to": "gateway",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.gateway reference(s) (git show 4529e84e0:src/main/scala/nebflow/cli/ProcessManager.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/cli/RestartCommand.scala",
+      "to": "gateway",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.gateway reference(s) (git show 4529e84e0:src/main/scala/nebflow/cli/RestartCommand.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/cli/SingleInstanceGuard.scala",
+      "to": "gateway",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 8 nebflow.gateway reference(s) (git show 4529e84e0:src/main/scala/nebflow/cli/SingleInstanceGuard.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 8 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/cli/StopSupport.scala",
+      "to": "gateway",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.gateway reference(s) (git show 4529e84e0:src/main/scala/nebflow/cli/StopSupport.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/cli/SystemCommands.scala",
+      "to": "gateway",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.gateway reference(s) (git show 4529e84e0:src/main/scala/nebflow/cli/SystemCommands.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/cli/TokenCommand.scala",
+      "to": "gateway",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 2 nebflow.gateway reference(s) (git show 4529e84e0:src/main/scala/nebflow/cli/TokenCommand.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 2 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/core/delegate/DeviceDelegate.scala",
+      "to": "neblink",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 2 nebflow.neblink reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/delegate/DeviceDelegate.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count reduced by the integration; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/core/delegate/SessionResumption.scala",
+      "to": "agent",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 5 nebflow.agent reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/delegate/SessionResumption.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 5 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/core/root/Guards.scala",
+      "to": "cli",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.cli reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/root/Guards.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/core/root/Guards.scala",
+      "to": "gateway",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.gateway reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/root/Guards.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/core/secrets/SecretsStore.scala",
+      "to": "social",
+      "reason": "A-line status quo: the file does not exist on the B side (no commit on merge/ustc-a5a1772d's first-parent history touches it); ustc/main a5a1772d carries it with `import nebflow.social.SocialChannels` — live uses are SocialChannels.channels as the single source of channel preset names and SocialChannels.createOwnerOnly for the owner-only ACL semantics. The merged copy is byte-identical to A (git diff ustc/main -- <file> is empty) and A's own tree fails this gate with the identical three reverse edges, so this is A's status quo, not new coupling introduced by the merge."
+    },
+    {
+      "from": "src/main/scala/nebflow/core/tools/AskUserQuestionTool.scala",
+      "to": "perception",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 2 nebflow.perception reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/tools/AskUserQuestionTool.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 2 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/core/tools/BlockingSubagent.scala",
+      "to": "agent",
+      "reason": "A-line status quo (merge/ustc-9ca39083 reconciliation, 2026-10-09): the file does not exist on the B side; A's executor-registry train added it (A commit 7b5b1b70c, blocking-subagent-reap) as the single spawn point for the blocking read-only recon sub-session, carrying `import nebflow.agent.*` (AgentCore.SubagentFixedTools plus the leaf-reap faces). A's own tree fails this gate with this edge unexempted — the identical single reverse edge, verified by running this script on A's tip 9ca39083 (4 unexempted edges there; the other 3 are already covered by this baseline). The merged copy is byte-identical to A (git diff ustc/main -- <file> empty), so it is A's status quo, not coupling introduced by the merge."
+    },
+    {
+      "from": "src/main/scala/nebflow/core/tools/BrowseGetCursor.scala",
+      "to": "dropbox",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.dropbox reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/tools/BrowseGetCursor.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/core/tools/DelegateTool.scala",
+      "to": "agent",
+      "reason": "A-line status quo: B severed core-to-agent edges via locator ports (abf50ce4), but A tip 3244f252 restored the kernel fail-safe resolution face with `import nebflow.agent.*` and `AgentCore.KernelFixedTools` as the single fixed-tools source for the delegate kernel. The merge's semantic baseline is A, so A's import shape wins; same identity/kernel family as the already-exempted core/tools/types.scala -> agent edge. Merged copy byte-identical to A; not merge-introduced coupling."
+    },
+    {
+      "from": "src/main/scala/nebflow/core/tools/DirectRoute.scala",
+      "to": "neblink",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.neblink reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/tools/DirectRoute.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/core/tools/GenerateImageTool.scala",
+      "to": "llm",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 2 nebflow.llm reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/tools/GenerateImageTool.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 2 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/core/tools/PerceptionMailTool.scala",
+      "to": "perception",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.perception reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/tools/PerceptionMailTool.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/core/tools/registry.scala",
+      "to": "service",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.service reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/tools/registry.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/core/tools/types.scala",
+      "to": "agent",
+      "reason": "main-only pre-existing edge: main tip c0c33aec imports nebflow.agent and delegates ToolContext.isNebulaRoot to AgentCore.isNebulaRoot (B1 identity batch); the PR head predates B1, so its copy of types.scala has no agent edge. W1 ported main's delegation back (single FQN reference, no wildcard import) to keep the merged ToolContext compatible with main-side consumers; edge shape identical to main's own."
+    },
+    {
+      "from": "src/main/scala/nebflow/neblink/sync/AgentSessionSync.scala",
+      "to": "agent",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.agent reference(s) (git show 4529e84e0:src/main/scala/nebflow/neblink/sync/AgentSessionSync.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/shared/paths.scala",
+      "to": "core",
+      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 6 nebflow.core reference(s) (git show 4529e84e0:src/main/scala/nebflow/shared/paths.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 6 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
+    },
+    {
+      "from": "src/main/scala/nebflow/core/hotrestart/HealthProbe.scala",
+      "to": "neblink",
+      "reason": "2026-11-26 清账批裁定（作者令：红在 base 上就得清，但只具名登记，不改判据、不并层）：本条边由 98202475a「拨号 URL 统一走 host 归一化（IPv6 加方括号）」引入——HealthProbe.scala:155 改用 nebflow.neblink.core.EndpointPreference.urlHost 处理 host，不再自行拼接。endpoint URL 归一化的单一实现在 neblink.core，被 core/tools（P2pReachability）与 core/hotrestart（本文）复用，属既有分层意图：core 依赖的是纯字符串归一化函数，不引入网关/网络生命周期。证据：prebase（03e57361f）该闸 28/28 豁免 0 未豁免，现树新增这 2 条未豁免反向边即本条与 P2pReachability。"
+    },
+    {
+      "from": "src/main/scala/nebflow/core/tools/P2pReachability.scala",
+      "to": "neblink",
+      "reason": "2026-11-26 清账批裁定（作者令：红在 base 上就得清，但只具名登记，不改判据、不并层）：本条边由 98202475a「拨号 URL 统一走 host 归一化（IPv6 加方括号）」引入——P2pReachability.scala:162 改用 nebflow.neblink.core.EndpointPreference.url 生成探测 URL，与 core/hotrestart/HealthProbe 同源。endpoint URL 归一化的单一实现在 neblink.core；core/tools 复用该纯函数属既有分层意图（同 DeviceDelegate / DirectRoute 两条已登记先例）。证据：prebase（03e57361f）该闸 28/28 豁免 0 未豁免。"
+    },
+    {
+      "from": "src/main/scala/nebflow/social/FeishuOutboundAdapter.scala",
+      "to": "gateway",
+      "reason": "A-line status quo: the file does not exist on the B side; A tip 037a8549 (socoutbound batch, design card 20260930_203506_socoutbound-design) added it and deliberately delegates the file-extension endpoint authority to the single table NfFilePolicy.NfFileAllowedExt instead of re-declaring one — an explicit single-source author decision documented in the class header. Merged copy byte-identical to A; not merge-introduced coupling."
+    },
+    {
+      "from": "src/main/scala/nebflow/core/tools/RealDiffPreview.scala",
+      "to": "neblink",
+      "reason": "2026-12-02 net-layer-stage1 批登记（基点既有边，入表后首判暴露；只具名登记，不改判据、不并层）：authoritative-diff 批引入——RealDiffPreview.scala:204 复用 nebflow.neblink.core.DeviceIdentity.selfDeviceNameOrHost（取本机设备名的纯函数），与 core/hotrestart/HealthProbe、core/tools/P2pReachability 两条已登记先例同型：core 复用 neblink.core 纯函数，不引入网络生命周期。"
+    },
+    {
+      "from": "src/main/scala/nebflow/neblink/misc/RevealPathAction.scala",
+      "to": "gateway",
+      "reason": "2026-12-02 net-layer-stage1 批登记（基点既有边，入表后首判暴露；只具名登记，不改判据、不并层）：pop-file-card-ctx 批（2026-12-01）引入——RevealPathAction.scala:63-87 委托 nebflow.gateway.RevealPath（跨平台「在文件浏览器中定位文件」的既有单源实现），属对既有单源的复用而非新耦合；同型先例为 social/FeishuOutboundAdapter 的单源委托条目。"
+    },
+    {
+      "from": "src/main/scala/nebflow/shared/http.scala",
+      "to": "net",
+      "reason": "2026-12-02 net-layer-stage3c 批登记（单池合一收编）：SharedBackend.instance 委身 nebflow.net.HttpFaces.sttpSync(sharedToolsSync)（阶段 2 建立的层内 memoized 单例）——设计稿《统一出站网络层设计与迁移》「shared/http.scala 层收编时整体退役」语义的落地点，全部 SharedBackend 消费点物理合并回层内单池。反向边 net->shared（NetLayer.scala 的 ConnectionEventLog/DirectProxyFallback 观测面 import）为阶段 0b 既有边，两向并存成环；本边是过渡态——阶段 4 清旧批整体退役 shared/http.scala（构造面零残留后仅存 UserAgent/BrowserHeaders 常量或全删）时本边随文件删除而消失，届时删本条。层边豁免只减不增原则不破：新增即登记退役条件。"
+    }
+  ]
 }
