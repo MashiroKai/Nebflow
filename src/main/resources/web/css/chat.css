@@ -1755,6 +1755,29 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
   color: var(--color-text);
 }
 
+/* BU 按需围观入口批 · 支3（2026-12-02 · 设计稿 §三）：围观签面。
+   布局（statusRow/bridge 的定位槽）归 split.css 的 .takeover-viewer 族——此处
+   只管面材：状态行 = 事实行字面；桥 = 「接入接管」文字钮（sapphire tint，
+   既有点刻度 + 发丝边，不设新色值）。 */
+.nf-watch-status {
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text);
+}
+.nf-watch-bridge {
+  cursor: pointer;
+  border: var(--ds-border-width) solid rgb(var(--sapphire) / 0.4);
+  border-radius: var(--ds-radius-badge);
+  background: rgb(var(--sapphire) / 0.12);
+  color: rgb(var(--sapphire) / 0.95);
+  padding: var(--ds-space-1) var(--ds-space-1h);
+  font-size: var(--ds-fs-hint);
+}
+@media (hover: hover) {
+  .nf-watch-bridge:hover { background: rgb(var(--sapphire) / 0.2); }
+}
+.nf-watch-bridge:active { opacity: 0.7; }
+.nf-watch-bridge[hidden] { display: none; }
+
 /* Mail delivery mode badge (ask/queue/immediate) in the injected bubble
  * source label. ask = emphasis (sender is synchronously waiting), queue =
  * de-emphasized (async, will be handled later), immediate = plain text
