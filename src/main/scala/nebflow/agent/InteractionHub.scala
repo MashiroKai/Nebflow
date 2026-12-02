@@ -66,7 +66,8 @@ object InteractionHub:
     sourceSession: String,
     kind: InteractionKind,
     payload: Json,
-    fifoSeq: Long
+    fifoSeq: Long,
+    timedOut: Boolean = false
   )
 
   /**
@@ -86,7 +87,8 @@ object InteractionHub:
   def apply(
     liveness: Option[String => IO[Boolean]] = None,
     ledger: Option[PendingAskLedger] = None,
-    todoBridge: Option[nebflow.core.scheduler.AskTodoBridge] = None
+    todoBridge: Option[nebflow.core.scheduler.AskTodoBridge] = None,
+    latePermissionDeliverer: Option[(PendingRequest, InteractionAnswered) => IO[Unit]] = None
   ): Behavior[InteractionHubCommand] =
     Behaviors.setup { ctx =>
       val pending: Ref[IO, Map[String, PendingRequest]] = Ref.unsafe(Map.empty)
@@ -180,7 +182,9 @@ object InteractionHub:
               yield behavior
               end for
             case InteractionHubCommand.Answered(ans) =>
-              ctx.forkTurn(handleAnswered(pending, rootWsSend, ans, ledger, todoBridge)) *> IO.pure(behavior)
+              ctx.forkTurn(
+                handleAnswered(pending, rootWsSend, ans, ledger, todoBridge, latePermissionDeliverer)
+              ) *> IO.pure(behavior)
             case InteractionHubCommand.DecideBridgePermission(rid, root, kind, approved, reply) =>
               ctx.forkTurn(
                 handleBridgePermission(pending, rootWsSend, rid, root, kind, approved, reply, ledger, todoBridge)
@@ -215,6 +219,11 @@ object InteractionHub:
               // 精确回收 —— 同一会话同时挂着别的 ask 时不得被误伤（超时撤回若走
               // CleanupForSession 就会误杀同会话的其它 pending 卡）。
               ctx.forkTurn(handleCloseRequest(pending, rootWsSend, requestId, ledger, todoBridge)) *> IO.pure(behavior)
+            case InteractionHubCommand.TimeoutRequest(requestId) =>
+              // permission-card-timeout 批（2026-12-02）：权限等待超时后不作废槽位——
+              // 仅标记 timedOut = true 并广播 askPermissionTimedOut 通知前端改文案、保持
+              // 按钮可点；用户后续答复走 handleAnswered -> latePermissionDeliverer。
+              ctx.forkTurn(handleTimeoutRequest(pending, rootWsSend, requestId)) *> IO.pure(behavior)
             case InteractionHubCommand.CancelRequest(requestId, reason, by, reply) =>
               // askucancel 批（2026-10-08）：用户发起的取消——按 requestId 精确终结
               // 一个 AskUser 槽位。与上一条（调用侧撤回，#147）的差别 = kind 闸 +
@@ -791,7 +800,8 @@ object InteractionHub:
     rootWsSend: Ref[IO, Map[String, Json => IO[Unit]]],
     ans: InteractionAnswered,
     ledger: Option[PendingAskLedger] = None,
-    todoBridge: Option[nebflow.core.scheduler.AskTodoBridge] = None
+    todoBridge: Option[nebflow.core.scheduler.AskTodoBridge] = None,
+    latePermissionDeliverer: Option[(PendingRequest, InteractionAnswered) => IO[Unit]] = None
   ): IO[Unit] =
     // 重启孤儿对账批：消费槽位随行销账（两条消费路同源——requestId 精确路 + 旧前端
     // FIFO 兜底路）。best-effort，绝不影响答复链。
@@ -799,6 +809,14 @@ object InteractionHub:
     // 待办分家批 + 改版批：作答收口随行销账（幂等；kind 闸——镜像入过面的三类槽位）。
     def todoRetire(rid: String, p: PendingRequest): IO[Unit] =
       todoBridge.fold(IO.unit)(b => if todoBridged(p.kind) then b.retire(rid) else IO.unit)
+    def deliverLateIfTimedOut(p: PendingRequest, a: InteractionAnswered): IO[Unit] =
+      if p.timedOut && (p.kind == InteractionKind.Permission || p.kind == InteractionKind.McpPermission) then
+        latePermissionDeliverer
+          .traverse_(_(p, a))
+          .handleErrorWith(e =>
+            logger.warn(s"latePermissionDeliverer failed for requestId=${a.requestId}: ${e.getClass.getSimpleName}")
+          )
+      else IO.unit
     pending.modify { m =>
       if ans.requestId.nonEmpty then
         m.get(ans.requestId) match
@@ -806,7 +824,10 @@ object InteractionHub:
             if answerCompletes(p, ans) then
               (
                 m - ans.requestId,
-                complete(p, ans, rootWsSend) *> ledgerRemove(ans.requestId) *> todoRetire(ans.requestId, p)
+                complete(p, ans, rootWsSend) *>
+                  deliverLateIfTimedOut(p, ans) *>
+                  ledgerRemove(ans.requestId) *>
+                  todoRetire(ans.requestId, p)
               )
             else
               // #12: a malformed answer must NOT consume the card — eating it
@@ -859,7 +880,15 @@ object InteractionHub:
           else IO.unit
         candidates.find { case (_, p) => answerCompletes(p, ans) } match
           case Some((rid, p)) =>
-            (m - rid, multiWarn *> complete(p, ans, rootWsSend) *> ledgerRemove(rid) *> todoRetire(rid, p))
+            val ansWithRid = ans.copy(requestId = rid)
+            (
+              m - rid,
+              multiWarn *>
+                complete(p, ans, rootWsSend) *>
+                deliverLateIfTimedOut(p, ansWithRid) *>
+                ledgerRemove(rid) *>
+                todoRetire(rid, p)
+            )
           case None =>
             (
               m,
@@ -1110,6 +1139,45 @@ object InteractionHub:
               }
             yield ()
           )
+    }.flatten
+
+  /**
+   * permission-card-timeout 批（2026-12-02）：等待方超时后不作废槽位——标记
+   * `timedOut = true` 并在 payload 中附带 `timedOut: true`（快照重放同样保留），
+   * 广播 `askPermissionTimedOut` 让前端仅更新提示文案并保持按钮可点。
+   */
+  private def handleTimeoutRequest(
+    pending: Ref[IO, Map[String, PendingRequest]],
+    rootWsSend: Ref[IO, Map[String, Json => IO[Unit]]],
+    requestId: String
+  ): IO[Unit] =
+    pending.modify { m =>
+      m.get(requestId) match
+        case Some(p)
+            if (p.kind == InteractionKind.Permission || p.kind == InteractionKind.McpPermission) && !p.timedOut =>
+          val updated = p.copy(
+            timedOut = true,
+            payload = p.payload.deepMerge(Json.obj("timedOut" -> Json.fromBoolean(true)))
+          )
+          (
+            m.updated(requestId, updated),
+            logger.info(s"TimeoutRequest: marked requestId=$requestId timedOut (slot retained for late reply)") *>
+              rootWsSend.get.flatMap { sends =>
+                sends.toList.traverse_ { case (_, ws) =>
+                  ws(
+                    Json.obj(
+                      "type" -> "askPermissionTimedOut".asJson,
+                      "sessionId" -> p.rootSessionId.asJson,
+                      "requestId" -> requestId.asJson,
+                      "sourceSession" -> p.sourceSession.asJson
+                    )
+                  ).handleErrorWith(e =>
+                    logger.warn(s"TimeoutRequest broadcast failed: ${e.getClass.getSimpleName}") *> IO.unit
+                  )
+                }
+              }
+          )
+        case _ => (m, IO.unit)
     }.flatten
 
   // ============================================================

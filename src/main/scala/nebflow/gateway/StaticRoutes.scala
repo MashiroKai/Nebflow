@@ -411,7 +411,8 @@ object StaticRoutes:
 
   private[gateway] def assetCdnScriptTag: String =
     val esc = cdnBase.replace("\\", "\\\\").replace("\"", "\\\"")
-    s"""<script>window.__ASSET_CDN__={"enabled":$cdnEnabled,"base":"$esc"};</script>"""
+    val defaultPort = GatewayConfig.effectiveLocalPort
+    s"""<script>window.__ASSET_CDN__={"enabled":$cdnEnabled,"base":"$esc","localPort":$defaultPort};</script>"""
 
   private[gateway] def cspEnabled: Boolean =
     sys.props

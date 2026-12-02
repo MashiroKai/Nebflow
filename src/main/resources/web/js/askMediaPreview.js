@@ -179,62 +179,6 @@ function normalizeSvgDataUri(src) {
 
 /* ── 新媒体面 ───────────────────────────────────────────────────────────── */
 
-/** Visible circular "view full size" button (SVG via DOM builder — zero innerHTML). */
-function buildZoomRoundButton(onClick) {
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'ask-media-zoom-btn';
-  const label = t('chat.viewLargeImage');
-  btn.setAttribute('aria-label', label);
-  btn.title = label;
-
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 16 16');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '1.6');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
-
-  const circle = document.createElementNS(ns, 'circle');
-  circle.setAttribute('cx', '7');
-  circle.setAttribute('cy', '7');
-  circle.setAttribute('r', '4.25');
-  const handle = document.createElementNS(ns, 'line');
-  handle.setAttribute('x1', '10.2');
-  handle.setAttribute('y1', '10.2');
-  handle.setAttribute('x2', '13.5');
-  handle.setAttribute('y2', '13.5');
-  const plusH = document.createElementNS(ns, 'line');
-  plusH.setAttribute('x1', '5.3');
-  plusH.setAttribute('y1', '7');
-  plusH.setAttribute('x2', '8.7');
-  plusH.setAttribute('y2', '7');
-  const plusV = document.createElementNS(ns, 'line');
-  plusV.setAttribute('x1', '7');
-  plusV.setAttribute('y1', '5.3');
-  plusV.setAttribute('x2', '7');
-  plusV.setAttribute('y2', '8.7');
-
-  svg.append(circle, handle, plusH, plusV);
-  btn.appendChild(svg);
-
-  btn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    onClick();
-  });
-  btn.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
-      e.preventDefault();
-      e.stopPropagation();
-      onClick();
-    }
-  });
-  return btn;
-}
-
 /**
  * **媒体组渲染（复用入口）** —— 1 件 = 单件大面（图/视频，同消息面 flat 卡），
  * ≥2 件 = **消息面既有叠卡组件**的一张卡脸 + 露边 + 展开 N（零第二套）。
@@ -252,7 +196,7 @@ export function buildAskMediaGroup(items) {
   if (list.length === 1) {
     wrap.classList.add('option-preview-media--single');
     const open = () => openMediaLightbox(list[0], list, 0);
-    const face = buildMediaFlat(list[0], { onOpen: open, corner: buildZoomRoundButton(open) });
+    const face = buildMediaFlat(list[0], { onOpen: open, corner: null });
     face.tabIndex = 0;
     face.setAttribute('role', 'button');
     face.setAttribute('aria-label', list[0].name || t('chat.viewLargeImage'));
@@ -268,7 +212,7 @@ export function buildAskMediaGroup(items) {
   }
   const stack = buildMediaStack(list, {
     onOpen: (item, idx) => openMediaLightbox(item, list, idx),
-    cornerFor: (item, idx) => buildZoomRoundButton(() => openMediaLightbox(item, list, idx)),
+    cornerFor: () => null,
     disableSwipe: true,
     hideCardFavorite: true,
   });
@@ -277,7 +221,6 @@ export function buildAskMediaGroup(items) {
   if (view) {
     view.setAttribute('role', 'button');
     view.setAttribute('aria-label', list[0].name || t('chat.viewLargeImage'));
-    view.appendChild(buildZoomRoundButton(() => openMediaLightbox(list[0], list, 0)));
   }
   wrap.appendChild(stack);
   return wrap;

@@ -82,9 +82,11 @@
       if (msg.replayed || msg.replaces) {
         chat.reclaimAskUserCards?.(chatEl, msg.requestId);
         chat.renderPermissionPrompt(msg.toolName, msg.summary, msg.input, msg.sessionId, msg.dangerLevel, msg.sourceAgent, msg.sourceSession, msg.sourceTeam, msg.requestId, msg.safetyMode, msg.retargetedFrom, msg.permDetail);
+        if (msg.timedOut && typeof chat.markPermissionCardTimedOut === 'function') chat.markPermissionCardTimedOut(msg.sessionId, msg.requestId);
         return msg.requestId;
       }
       chat.renderPermissionPrompt(msg.toolName, msg.summary, msg.input, msg.sessionId, msg.dangerLevel, msg.sourceAgent, msg.sourceSession, msg.sourceTeam, msg.requestId, msg.safetyMode, msg.retargetedFrom, msg.permDetail);
+      if (msg.timedOut && typeof chat.markPermissionCardTimedOut === 'function') chat.markPermissionCardTimedOut(msg.sessionId, msg.requestId);
       return msg.requestId;
     };
 
@@ -121,6 +123,12 @@
       await settle();
     };
 
+    /** askPermissionTimedOut 腿（main.js 镜像：不锁卡、不移除、只改提示文案）。 */
+    window.__timedOutFrame = async (msg) => {
+      chat.markPermissionCardTimedOut(msg.sessionId, msg.requestId);
+      await settle();
+    };
+
     /** 刷新重载腿：真实 restoreFromBackendHistory（persistence.js）。 */
     window.__reload = async (msgs) => {
       chatEl.innerHTML = '';
@@ -135,6 +143,7 @@
       rid: box.dataset.requestId,
       locked: !!box.querySelector('.option-answer'),
       answer: (box.querySelector('.option-answer') || {}).textContent || '',
+      timeoutNote: (box.querySelector('.perm-timeout-note') || {}).textContent || '',
       permPending: box.classList.contains('permission-pending-box'),
       buttons: [...box.querySelectorAll('.option-btn')].map(b => ({ text: b.textContent, disabled: b.disabled, hidden: b.style.display === 'none' })),
       confirmsHidden: [...box.querySelectorAll('.option-confirm,.option-cancel')].every(b => b.style.display === 'none'),

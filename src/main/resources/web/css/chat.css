@@ -1563,6 +1563,11 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 .duration-badge .msg-fav svg { width: 12px; height: 12px; }
 .duration-badge .msg-fav.is-on { opacity: 1; color: var(--ds-fav-star, currentColor); }
 .duration-badge .msg-fav.is-on svg { fill: currentColor; }
+.duration-badge .msg-fav.is-on:hover,
+.row:hover .duration-badge .msg-fav.is-on:hover {
+  color: var(--ds-fav-star, currentColor);
+  opacity: 1;
+}
 /* R4：复制失败**就地提示**（裁定 = 要提示，主/友两面）——失败态按钮（图标载体）
    转错误 token 色，并注入一行 `aria-live` 文案（`.copy-failed-live`，由 utils.js
    `markCopyFailed()` 生成后 2000ms 自清）。ui-status-redesign（盘点 #43 / S6）：
@@ -3072,48 +3077,6 @@ html[data-theme="light"] {
 .pop-stack-area.is-no-swipe .pop-stack-view {
   cursor: pointer;
   touch-action: pan-y;
-}
-
-/* Ask 媒体区可见「查看大图」圆钮（桌面与手机同款，常显不靠 hover/长按）。 */
-.ask-media-zoom-btn {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 6;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  background: rgba(18, 20, 26, 0.72);
-  color: #fff;
-  cursor: pointer;
-  transition: background 0.15s ease, transform 0.12s ease;
-  -webkit-tap-highlight-color: transparent;
-}
-.ask-media-zoom-btn svg {
-  width: 15px;
-  height: 15px;
-  pointer-events: none;
-}
-@media (hover: hover) {
-  .ask-media-zoom-btn:hover {
-    background: rgba(18, 20, 26, 0.9);
-  }
-}
-.ask-media-zoom-btn:active {
-  transform: scale(0.94);
-}
-.ask-media-zoom-btn:focus-visible {
-  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
-  outline-offset: 2px;
-}
-body.mobile-layer .ask-media-zoom-btn {
-  width: 34px;
-  height: 34px;
 }
 
 body:not(.mobile-layer) .option-preview-media {

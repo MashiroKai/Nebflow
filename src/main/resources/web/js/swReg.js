@@ -13,6 +13,77 @@
 // 陈旧防护链与缓存面 allowlist 见 sw.js 文件头。
 
 import { syncAssetConfigToSw } from './localAssetReuse.js';
+import state from './state.js';
+import { hasActiveUploads } from './attachUpload.js';
+import { showToast } from './modal.js';
+import { t } from './i18n.js';
+
+let messageListenerBound = false;
+let lastHandledIndexHash = '';
+
+/**
+ * 检查当前是否存在会因自动刷新而丢失/中断的活跃任务：
+ *   1. 输入框有未发送文字
+ *   2. 有流式回复在跑
+ *   3. 画布有未保存内容
+ *   4. 有审批卡未答
+ *   5. 有后台上传在进行
+ * @returns {string[]} 命中的阻塞项标识列表；为空表示页面空闲可自动刷新。
+ */
+export function getIndexUpdateBlockers() {
+  /** @type {string[]} */
+  const blockers = [];
+  if (typeof document !== 'undefined') {
+    const inputEl = /** @type {HTMLInputElement|HTMLTextAreaElement|null} */ (document.getElementById('msg-input'));
+    if (inputEl && typeof inputEl.value === 'string' && inputEl.value.trim().length > 0) {
+      blockers.push('unsent-input');
+    }
+    if (document.querySelector('.canvas-tab-label.dirty, .deck-card.is-dirty, .cr-capsule.is-dirty, #canvas-deck-title.is-dirty')) {
+      blockers.push('unsaved-canvas');
+    }
+    if (document.querySelector('.option-box:not(.resolved)')) {
+      blockers.push('pending-approval');
+    }
+    if (document.querySelector('.ask-att-uploading, [data-upload-state="uploading"]')) {
+      blockers.push('uploading');
+    }
+  }
+  if ((state.busySessionIds && state.busySessionIds.size > 0) || (state.activeDelegates && state.activeDelegates > 0)) {
+    blockers.push('streaming-reply');
+  }
+  if (!blockers.includes('uploading') && hasActiveUploads()) {
+    blockers.push('uploading');
+  }
+  return blockers;
+}
+
+/**
+ * 处理 Service Worker 发来的消息（如 INDEX_UPDATED）。
+ * 空闲时自动刷新换新；存在任一阻塞条件时一律不许自动刷新，仅弹提示。
+ * @param {any} data
+ * @param {{ getBlockers?: () => string[], reload?: () => void, notify?: (msg: string) => void }} [deps]
+ * @returns {'ignored'|'notified'|'reloaded'}
+ */
+export function handleSwMessage(data, deps = {}) {
+  if (!data || data.type !== 'INDEX_UPDATED') return 'ignored';
+  const hash = typeof data.hash === 'string' ? data.hash : '';
+  if (hash && hash === lastHandledIndexHash) return 'ignored';
+  if (hash) lastHandledIndexHash = hash;
+
+  const blockers = (deps.getBlockers || getIndexUpdateBlockers)();
+  if (blockers.length > 0) {
+    const notify = deps.notify || ((msg) => showToast(msg, 'info'));
+    notify(t('sw.indexUpdatedPending'));
+    return 'notified';
+  }
+  const reload = deps.reload || (() => location.reload());
+  reload();
+  return 'reloaded';
+}
+
+export function resetIndexUpdateStateForTest() {
+  lastHandledIndexHash = '';
+}
 
 export function initServiceWorker() {
   try {
@@ -23,6 +94,12 @@ export function initServiceWorker() {
     if (localStorage.getItem(flagKey) === '0') {
       navigator.serviceWorker.getRegistration().then((reg) => reg && reg.unregister()).catch(() => {});
       return;
+    }
+    if (!messageListenerBound && typeof navigator.serviceWorker.addEventListener === 'function') {
+      messageListenerBound = true;
+      navigator.serviceWorker.addEventListener('message', (event) => {
+        handleSwMessage(event && event.data);
+      });
     }
     const kick = () => {
       navigator.serviceWorker.register('/sw.js', { scope: '/' })

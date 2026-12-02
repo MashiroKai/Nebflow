@@ -1,7 +1,7 @@
 /* Browser takeover: shared Canvas surface and compact mobile toolbar. */
 .takeover-viewer { display:flex; flex-direction:column; min-height:0; height:100%; position:relative; }
 .takeover-title { margin:0; padding:var(--ds-space-3); color:var(--color-frame-text, var(--color-text)); background:var(--color-bg); position:relative; z-index:2; }
-/* Takeover/watch action buttons sit in a uniform bottom-left row on desktop. */
+/* Takeover/watch bottom toolbar split: tools on bottom-left, actions on bottom-right. */
 .takeover-viewer > .takeover-zoom,
 .takeover-viewer > .nf-watch-bridge,
 .takeover-viewer > .takeover-more,
@@ -20,14 +20,15 @@
   transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 .takeover-viewer > .takeover-zoom { left: var(--ds-space-4); }
+.takeover-viewer > .takeover-select { left: calc(var(--ds-space-4) + var(--cv-row-pitch-lg)); }
 .takeover-viewer > .nf-watch-bridge {
-  left: calc(var(--ds-space-4) + var(--cv-row-pitch-lg));
+  left: auto;
+  right: var(--ds-space-4);
 }
 .takeover-viewer > .nf-watch-bridge[hidden] { display: none; }
-.takeover-viewer > .takeover-select { left: calc(var(--ds-space-4) + var(--cv-row-pitch-lg)); }
-.takeover-viewer > .takeover-more { left: calc(var(--ds-space-4) + 2 * var(--cv-row-pitch-lg)); }
-.takeover-viewer > .takeover-finish { left: calc(var(--ds-space-4) + 3 * var(--cv-row-pitch-lg)); }
-.takeover-menu:not([hidden]) { position:absolute; left:calc(var(--ds-space-4) + 2 * var(--cv-row-pitch-lg)); bottom:calc(var(--ds-space-4) + var(--cv-row-pitch-lg)); z-index:11; display:flex; align-items:center; background:var(--color-surface); border-radius:var(--ds-radius-md); box-shadow:var(--cv-shadow); }
+.takeover-viewer > .takeover-more { left: auto; right: calc(var(--ds-space-4) + var(--cv-row-pitch-lg)); }
+.takeover-viewer > .takeover-finish { left: auto; right: var(--ds-space-4); }
+.takeover-menu:not([hidden]) { position:absolute; left:auto; right:calc(var(--ds-space-4) + var(--cv-row-pitch-lg)); bottom:calc(var(--ds-space-4) + var(--cv-row-pitch-lg)); z-index:11; display:flex; align-items:center; background:var(--color-surface); border-radius:var(--ds-radius-md); box-shadow:var(--cv-shadow); }
 .takeover-menu button { min-height:44px; min-width:44px; }
 /* On-demand exception/status notice below top safe area (zero text in normal watch). */
 .takeover-viewer > .nf-watch-notice {
@@ -51,9 +52,6 @@
 .takeover-element { position:absolute; pointer-events:auto; padding:0; border:0; background:transparent; cursor:crosshair; }
 .takeover-element[data-nf-ref-hover] { outline:2px solid var(--color-primary,#07c160); outline-offset:1px; background:color-mix(in srgb,var(--color-primary,#07c160) 8%,transparent); transition:outline-width .14s ease,background-color .14s ease; }
 .takeover-element[data-nf-ref-picked] { outline:3px solid var(--color-primary,#07c160); outline-offset:1px; background:color-mix(in srgb,var(--color-primary,#07c160) 8%,transparent); transition:outline-width .14s ease,background-color .14s ease; }
-@container nfpane (max-width: 320px) {
-  .takeover-viewer > .takeover-finish { left:var(--ds-space-4); bottom:calc(var(--ds-space-4) + var(--cv-row-pitch-lg)); }
-}
 
 /* ===== Explorer Section ===== */
 #explorer-section {
@@ -4787,3 +4785,27 @@ body.mobile-layer .canvas-viewer-safe-top:not(.canvas-monaco-container) {
   color: inherit;
 }
 #canvas-persist-alert .canvas-persist-retry:active { transform: translateY(0.5px); }
+
+/* ===== P2 设备分级隐藏 ===== */
+html.nf-tier-mobile #files-btn,
+html.nf-tier-mobile #explorer-section,
+html.nf-tier-mobile #panel-sessions,
+html.nf-tier-mobile [data-hub-page="projects"],
+html.nf-tier-mobile [data-hub-page="plugins"],
+html.nf-tier-mobile [data-hub-page="usage"],
+html.nf-tier-mobile [data-hub-page="daemon"],
+html.nf-tier-mobile [data-hub-page="background"] {
+  display: none !important;
+}
+html.nf-tier-remote-lite #files-btn,
+html.nf-tier-remote-lite #explorer-section,
+html.nf-tier-remote-lite #panel-sessions,
+html.nf-tier-remote-lite #projects-btn,
+html.nf-tier-remote-lite #agents-btn,
+html.nf-tier-remote-lite #usage-btn {
+  display: none !important;
+}
+html.nf-hide-chat-search #search-btn,
+html.nf-hide-chat-search [data-chrome="search"] {
+  display: none !important;
+}
