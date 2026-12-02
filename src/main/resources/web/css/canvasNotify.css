@@ -1,0 +1,178 @@
+/* canvasNotify.css — Canvas 通知体系统一 · 宿主层样式（样张批 · 阶段 1 原型）
+ * canvas-notify-unify 批 · 2026-12-02 · 作者原话（逐字）：
+ *   「优化一下canvas的通知规则 统一这些通知显示 需要跟按钮这些同层 并且有碰撞
+ *    体积 做到避免重叠 同时优化和统一通知的样式 使用相同的胶囊毛玻璃悬浮样式」
+ *
+ * ════════════════════════════════════════════════════════════════════════
+ * 规范正文（形态表 / 槽位 / 碰撞算法 / 优先级）落
+ * D:/stand-tmp/stand-canvas-notify-unify/Canvas通知体系统一设计__20261202_1100.md；
+ * 本文件只写「怎么画」。阶段 1 = 样张原型：零迁移、零既有面改动，
+ * 宿主层仅在 `?notifyDemo=1` 时由 js/canvasNotify.js 挂上。
+ *
+ * 四条纪律（与既有单源对齐，零新值）：
+ *   ① 材质 = .nf-glass 类（css/glass.css 唯一配方）——本文件零 backdrop-filter；
+ *   ② 锚点 = 实测值（--cnx-top-anchor 由 JS 实测顶带浮件底缘发布；
+ *      --canvas-bottom-clearance 复用 viewers/shared.js syncBottomClearance 单源）；
+ *   ③ 字档/间距/圆角 = 设计系统 token（--ds-*，与 canvasHint.css H 档同源）；
+ *   ④ 强调色只换图标与描边（error），形态不变（胶囊族唯一形态）。
+ * ════════════════════════════════════════════════════════════════════════ */
+
+/* ── 宿主层：与按钮同层（浮 chrome 带），不落文档流 ──────────────────────
+ * 挂 #canvas-panel 内 absolute inset:0；z:40 = 浮 chrome 带（卡头胶囊 30、
+ * 圆钮簇 10 之上，body 级 250 之下）。碰撞不靠 z 抢，靠槽锚实测（见下）。 */
+#canvas-notify-host {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;   /* 层不拦交互；子件胶囊单独恢复 */
+  /* 顶槽锚 = JS 实测（卡头胶囊/顶行圆钮/mf-strip 簇的最大底缘 + 呼吸缝）。
+     缺省 58 = 桌面单行档算式（10 + max(36,40) + 8，sapphire.css --cv-safe-top
+     同式）——仅作 JS 未接线时的兜底，真值永远由实测覆写。 */
+  --cnx-top-anchor: 58px;
+  --cnx-gap: var(--ds-space-2, 8px);
+}
+#canvas-notify-host[hidden] { display: none; }
+
+/* ── 槽位：顶槽向下堆 / 底槽向上堆；flex 流内子件 = 结构性互不重叠 ──────── */
+.cnx-slot {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--cnx-gap);
+  width: min(92%, 640px);
+}
+.cnx-slot-top {
+  top: var(--cnx-top-anchor);
+  justify-content: flex-start;
+}
+.cnx-slot-bottom {
+  /* 底锚单源 = --canvas-bottom-clearance（viewers/shared.js 实测发布到
+     documentElement，body.canvas-open 守卫；与滚动面末尾让位、toast 让位
+     同一把尺）。+ 呼吸缝一档。 */
+  bottom: calc(var(--canvas-bottom-clearance, 0px) + var(--cnx-gap));
+  flex-direction: column-reverse;   /* 新者贴按钮条（设计 §4） */
+}
+
+/* ── 通知胶囊：唯一形态（胶囊毛玻璃），tone 只换强调 ───────────────────── */
+.cnx-pill {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2, 8px);
+  max-width: 100%;
+  min-height: 34px;
+  padding: calc(var(--ds-space-1, 4px) + 2px) var(--ds-space-inline-x, 12px)
+           calc(var(--ds-space-1, 4px) + 2px) var(--ds-space-3, 12px);
+  border-radius: var(--cv-radius-pill, 999px);
+  font-size: var(--cv-hint-fs-h, var(--ds-fs-hint, 12px));
+  line-height: var(--cv-hint-lh-h, var(--ds-lh-std, 1.45));
+  color: var(--color-frame-text, #3a3d45);
+  box-shadow: var(--cv-shadow, 0 8px 28px rgba(0, 0, 0, 0.25));
+  /* 材质由 .nf-glass 类供给（glass.css 单源）；这里只补胶囊自己的
+     强调通道（默认中性 = 玻璃描边原样）。 */
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+.cnx-pill.cnx-in {
+  animation: cnx-pill-in 0.2s ease;
+}
+@keyframes cnx-pill-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cnx-pill.cnx-in { animation: none; }
+  .cnx-pill { transition: none; }
+}
+
+/* 文本域：主句一行省略（全量进 title），副句（文件名等）可两行 clamp */
+.cnx-pill-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.cnx-pill-title {
+  font-weight: var(--cv-hint-fw, 400);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cnx-pill-detail {
+  font-size: var(--cv-hint-fs-m, var(--ds-fs-meta, 11px));
+  line-height: var(--cv-hint-lh-m, var(--ds-lh-tight, 1));
+  color: var(--cv-hint-color-dim, var(--color-frame-text-dim, #aaacb3));
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-all;
+}
+
+/* 图标：唯一强调通道（tone 只动我 + 描边，不动形态） */
+.cnx-pill-icon {
+  flex: none;
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  color: var(--cv-hint-color, var(--color-frame-text-muted, #717379));
+}
+.cnx-pill-icon svg { width: 100%; height: 100%; }
+
+/* tone 档（设计 §4 表）：error 只换图标色 + 描边（#canvas-persist-alert
+   先例同值 rgba(255,122,110,0.55)），形态与中性档完全一致。 */
+.cnx-pill[data-tone="error"] {
+  border-color: rgba(255, 122, 110, 0.55);
+}
+.cnx-pill[data-tone="error"] .cnx-pill-icon { color: var(--status-error-icon, #ef4444); }
+.cnx-pill[data-tone="warn"] { border-color: rgba(245, 158, 11, 0.5); }
+.cnx-pill[data-tone="warn"] .cnx-pill-icon { color: var(--status-warn-icon, #f59e0b); }
+.cnx-pill[data-tone="success"] .cnx-pill-icon { color: var(--status-success-icon, #22c55e); }
+.cnx-pill[data-tone="info"] .cnx-pill-icon { color: var(--color-primary, rgb(var(--sapphire, 99 102 241))); }
+
+/* 合并计数徽标（同 kind 合并，设计 §3 溢出策略①） */
+.cnx-pill-count {
+  flex: none;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--cv-radius-pill, 999px);
+  background: rgb(var(--sapphire, 99 102 241) / 0.14);
+  color: rgb(var(--sapphire, 99 102 241));
+  font-size: var(--cv-hint-fs-m, var(--ds-fs-meta, 11px));
+  font-weight: var(--cv-hint-fw-s, 500);
+}
+
+/* ── 动作钮：同一颗胶囊小钮（触控目标：coarse 指针 ≥44）────────────────── */
+.cnx-act {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 2px var(--ds-space-inline-x, 12px);
+  border-radius: var(--cv-radius-pill, 999px);
+  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.24));
+  background: rgb(var(--sapphire, 99 102 241) / 0.1);
+  color: inherit;
+  font: inherit;
+  font-size: var(--cv-hint-fs-h, var(--ds-fs-hint, 12px));
+  cursor: pointer;
+}
+.cnx-act:hover { background: rgb(var(--sapphire, 99 102 241) / 0.16); }
+.cnx-act:focus-visible { outline: 2px solid rgb(var(--sapphire, 99 102 241) / 0.6); outline-offset: 1px; }
+@media (pointer: coarse) {
+  .cnx-act {
+    min-height: 44px;   /* 作者令：触控目标 ≥44 */
+    min-width: 44px;
+  }
+  .cnx-pill { min-height: 44px; }
+}
+
+/* 排队中被挤出的胶囊（溢出策略②：优先级弃低）——不显示，保留在队列 */
+.cnx-pill.cnx-queued { display: none; }

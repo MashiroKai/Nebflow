@@ -37,6 +37,9 @@ import { setSideBarCollapsed, isMobileViewport } from './activityBar.js';
 import { splitCapsuleLabel, createTextMeasurer, capsuleTextAvail, CAPSULE_ELLIPSIS } from './capsuleLabel.js';
 // 文档收藏（2026-11-23 前端功能批）：胶囊左座收藏钮 + 侧边栏收藏区；存储与渲染单源在 canvasFavorites.js。
 import { toggleFavoritePath, isFavoritePath, onFavoritesChange, FAV_STAR_PATH } from './canvasFavorites.js';
+// canvas-notify-unify 批（2026-12-02，阶段 1 样张）：统一通知宿主层。仅
+// `?notifyDemo=1` 时挂载与转译；常态零行为（initCanvasNotifyDemo 内部自判）。
+import { initCanvasNotifyDemo } from './canvasNotify.js';
 // keyboard-first 三期：叠卡/胶囊环/卡窗的键位搬进规则表（keyRules.js），本模块
 // 提供三件事——① 状态 → 上下文键（派生，无推送）② 动作函数（deckKeyAction 等）
 // ③ 不再持有任何 document 级 keydown 监听。
@@ -6042,6 +6045,8 @@ export function quoteActiveCardRef() {
 
 /** Initialize canvas event listeners. Call on DOM ready. */
 export function initCanvas() {
+  // canvas-notify-unify 批（阶段 1 样张）：统一通知宿主层挂线（无 flag 零动作）。
+  initCanvasNotifyDemo();
   // 收藏变化回写胶囊钮态；列表由独立收藏面板承载。
   onFavoritesChange(() => syncFavoriteButton());
   writerChanged('reader');

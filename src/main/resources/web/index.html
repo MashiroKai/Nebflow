@@ -194,6 +194,12 @@
        只消费不生产数值。判据脚本 = scripts/check-canvas-hint-tokens.mjs（静态）
        + tests/canvas-hint-safe-area.spec.mjs（真几何）。 -->
   <link rel="stylesheet" href="css/canvasHint.css">
+  <!-- Canvas 通知体系统一（canvas-notify-unify 批 2026-12-02，阶段 1 样张）：
+       宿主层槽位 + 统一胶囊样式族。材质走 glass.css 的 .nf-glass 类（零自有
+       backdrop-filter）；锚点/安全区令牌消费 sapphire.css 与
+       viewers/shared.js 的实测单源。置 canvasHint 后 = 同特异度下覆盖其提示
+       文字档的旧缺省（胶囊族自持字档）。 -->
+  <link rel="stylesheet" href="css/canvasNotify.css">
   <!-- 文档收藏三端样式（2026-11-23 前端功能批）：胶囊收藏钮 + 侧边栏区 + 手机工作台列表。 -->
   <link rel="stylesheet" href="css/canvasFavorites.css">
   <!-- 面板搜索字段（desktop-search-field 批 2026-11-17）：桌面「消息」顶部搜索框 +
