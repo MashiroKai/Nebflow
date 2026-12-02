@@ -2,8 +2,8 @@ package nebflow.llm.providers
 
 import cats.effect.IO
 import munit.CatsEffectSuite
-import nebflow.llm.{ChatMessage, SendMessageParams}
-import nebflow.shared.Defaults
+import nebflow.llm.SendMessageParams
+import nebflow.shared.{Defaults, Message, MessageRole}
 import sttp.capabilities.fs2.Fs2Streams
 import sttp.client4.{GenericRequest, Response, StreamBackend}
 import sttp.model.StatusCode
@@ -45,7 +45,7 @@ class AnthropicReadTimeoutSpec extends CatsEffectSuite:
 
   private val sampleParams = SendMessageParams(
     model = "claude-3-5-sonnet-20241022",
-    messages = List(ChatMessage(role = "user", content = "hi"))
+    messages = List(Message(role = MessageRole.User, content = Left("hi")))
   )
 
   test("non-streaming sendMessage uses Defaults.LlmReadTimeoutSec instead of sttp 60s default") {

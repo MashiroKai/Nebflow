@@ -2,7 +2,7 @@ package nebflow.llm
 
 import cats.effect.IO
 import munit.CatsEffectSuite
-import nebflow.net.{DefaultNetLayer, Fallback, Leg, NetLayerDiagnostics, ProxyEndpoint, ProxyResolver, Route, StreamPolicy}
+import nebflow.net.{DefaultNetLayer, Fallback, Leg, LegKind, NetLayerDiagnostics, ProxyEndpoint, ProxyResolver, Route, StreamPolicy}
 import nebflow.shared.{ConnectionEvent, ConnectionEventLog, DirectProxyFallback}
 
 import java.net.{ConnectException, InetSocketAddress, Proxy, ProxySelector, SocketAddress, URI}
@@ -32,7 +32,7 @@ class LlmFallbackEquivalenceSpec extends CatsEffectSuite:
 
   test("same event sequence equivalence when proxy is available: fail*2 -> active -> cooldown -> restored") {
     val now = new AtomicLong(1000L)
-    val layerLog = new ConnectionEventLog(_ => ())
+    val layerLog = new ConnectionEventLog(() => now.get(), _ => ())
     val layer = DefaultNetLayer(
       resolver = new ProxyResolver:
         def resolve: Option[ProxyEndpoint] = Some(ProxyEndpoint("127.0.0.1", 7890))
@@ -44,8 +44,8 @@ class LlmFallbackEquivalenceSpec extends CatsEffectSuite:
     val policy = StreamPolicy(
       name = "equiv-ch",
       legs = List(
-        Leg("direct", URI.create("wss://example.com"), Route.Auto(Some(Fallback(threshold = 2, cooldown = 10.seconds)))),
-        Leg("proxy", URI.create("wss://example.com"), Route.ProxyOnly)
+        Leg("direct", LegKind.Ws, Route.Auto(Some(Fallback(threshold = 2, cooldown = 10.seconds)))),
+        Leg("proxy", LegKind.Ws, Route.ProxyOnly)
       )
     )
     val llmFb = new DirectProxyFallback(
@@ -90,7 +90,7 @@ class LlmFallbackEquivalenceSpec extends CatsEffectSuite:
   }
 
   test("divergence when no proxy is available: LlmInterface stays inactive while DefaultNetLayer emits no-proxy-resolved") {
-    val layerLog = new ConnectionEventLog(_ => ())
+    val layerLog = new ConnectionEventLog(() => System.currentTimeMillis(), _ => ())
     val layer = DefaultNetLayer(
       resolver = new ProxyResolver:
         def resolve: Option[ProxyEndpoint] = None
@@ -101,8 +101,8 @@ class LlmFallbackEquivalenceSpec extends CatsEffectSuite:
     val policy = StreamPolicy(
       name = "diverge-ch",
       legs = List(
-        Leg("direct", URI.create("wss://example.com"), Route.Auto(Some(Fallback(threshold = 2, cooldown = 10.seconds)))),
-        Leg("proxy", URI.create("wss://example.com"), Route.ProxyOnly)
+        Leg("direct", LegKind.Ws, Route.Auto(Some(Fallback(threshold = 2, cooldown = 10.seconds)))),
+        Leg("proxy", LegKind.Ws, Route.ProxyOnly)
       )
     )
     val llmFb = new DirectProxyFallback(
