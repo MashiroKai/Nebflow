@@ -771,7 +771,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               yield MountedProjectList.renderLinesWithDevice(rts.map { rt =>
                 val raw = ProjectStore.effectiveDevice(rt.project)
                 val display =
-                  if ProjectStore.displayDevice(raw, rosterNames.get) == "local" then ""
+                  if ProjectStore.isLocalDevice(rt.project) then ""
                   else ProjectStore.displayDevice(raw, rosterNames.get)
                 (rt.project.name, display, rt.project.description)
               })

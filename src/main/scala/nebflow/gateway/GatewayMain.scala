@@ -512,6 +512,8 @@ object GatewayMain extends IOApp:
     // EW 迁 core.xfer 后不可直引 neblink DeviceIdentity；boot 一次接线，未接线 ⇒
     // origin.device contains-match 腿 fail-closed 跳过（字面 self 判据不受影响）。
     nebflow.core.xfer.EgressWhitelist.selfIdRead = Some(nebflow.neblink.core.DeviceIdentity.readDeviceIdOnly)
+    nebflow.core.project.ProjectStore.selfDeviceIdProvider = () => nebflow.neblink.core.DeviceIdentity.readDeviceIdOnly
+    nebflow.core.project.ProjectStore.selfDeviceNameProvider = () => Some(nebflow.neblink.core.DeviceIdentity.selfDeviceNameOrHost)
     // 三层数据根批（b1-guards）：owner 闸先于一切 HTTP 面（T2 拒启 —— 占位注释
     // Main.scala:189-193 的落地，真实 boot 面就是这里）。
     ownerGate(RootLadder.current, OwnerIdentity.localAnchor) *>
