@@ -1796,6 +1796,7 @@ export default {
   // pop-upgrade batch (2026-10-03): Pop artifact faces (media stack / file cards)
   'chat.popExpand': 'Expand {n}',
   'chat.popCollapse': 'Collapse',
+  'chat.viewLargeImage': 'View full size',
   'chat.popOpenCanvas': 'Open in Canvas',
   'chat.popFailed': '{n} path(s) could not be shown',
   // The failed-media placeholder NOTE (缺陷 D fix, 2026-10-03): a Pop image /

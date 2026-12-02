@@ -1751,6 +1751,7 @@ export default {
   // pop-upgrade 批(2026-10-03):Pop 工件面(叠卡/文件卡片)文案
   'chat.popExpand': '展开 {n}',
   'chat.popCollapse': '收起',
+  'chat.viewLargeImage': '查看大图',
   'chat.popOpenCanvas': '在看板打开',
   'chat.popFailed': '{n} 个路径未能显示',
   // 媒体加载失败的占位说明行（缺陷 D 修复，2026-10-03）：Pop 行里的图片/视频加载失败
