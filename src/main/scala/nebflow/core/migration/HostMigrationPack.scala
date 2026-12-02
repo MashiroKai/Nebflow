@@ -5,10 +5,12 @@ import io.circe.parser.decode
 import io.circe.syntax.*
 import nebflow.core.migration.MigrationManifest.*
 import nebflow.core.project.ProjectOrigin
+import nebflow.core.root.AccountRoot
 import nebflow.core.secrets.SecretsStore
 import nebflow.shared.SessionMeta
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.sql.DriverManager
 import java.util.Arrays
 
 /**
@@ -62,6 +64,8 @@ object HostMigrationPack:
     else
       try
         val sourceDeviceId = readDeviceIdReadOnly(dataRoot)
+        val sourceAccountDir =
+          if AccountRoot.isAccountRoot(dataRoot) then Some(dataRoot.last) else None
         val sourceHostName =
           try java.net.InetAddress.getLocalHost.getHostName
           catch case _: Throwable => sys.env.getOrElse("COMPUTERNAME", sys.env.getOrElse("HOSTNAME", "unknown-host"))
@@ -124,7 +128,8 @@ object HostMigrationPack:
           items = items,
           sessionStats = sessionStats,
           secretsMetadata = secretsMeta,
-          encryption = encryptionMeta
+          encryption = encryptionMeta,
+          sourceAccountDir = sourceAccountDir
         )
 
         val categories = items
@@ -248,7 +253,7 @@ object HostMigrationPack:
     collectTree(dataRoot / "tasks", "tasks", "tasks", out)
     collectTree(dataRoot / "delegates", "delegates", "delegates", out)
     collectTree(dataRoot / "chains", "chains", "chains", out)
-    collectTree(dataRoot / "memory-db", "memory-db", "memory-db", out)
+    collectSqliteDir(dataRoot / "memory-db", "memory-db", "memory-db", opts.dryRun, out)
     collectTree(dataRoot / "plugins", "plugins", "plugins", out)
     collectTree(dataRoot / "weekly-report", "config", "weekly-report", out)
     List("config.json", "nebflow.json", "stand.json", "models.json", "model-chains.json", "preferences.json",
@@ -353,6 +358,48 @@ object HostMigrationPack:
     out: scala.collection.mutable.Builder[StagedFile, List[StagedFile]]
   ): Unit =
     if os.isFile(p) then out += StagedFile(archivePath, category, p)
+
+  private def collectSqliteDir(
+    dir: os.Path,
+    archivePrefix: String,
+    category: String,
+    dryRun: Boolean,
+    out: scala.collection.mutable.Builder[StagedFile, List[StagedFile]]
+  ): Unit =
+    if os.isDir(dir) then
+      os.walk(dir).filter(os.isFile).sortBy(_.toString).foreach { f =>
+        val name = f.last.toLowerCase
+        if name.endsWith(".db-wal") || name.endsWith(".db-shm") || name.endsWith(".db-journal") then
+          () // Included transactionally via VACUUM INTO on the main .db file
+        else
+          val rel = f.relativeTo(dir).segments.mkString("/")
+          if name.endsWith(".db") && !dryRun then
+            val snapshotBytes = snapshotSqlite(f)
+            out += StagedFile(s"$archivePrefix/$rel", category, f, Some(snapshotBytes))
+          else
+            out += StagedFile(s"$archivePrefix/$rel", category, f)
+      }
+
+  private def snapshotSqlite(dbPath: os.Path): Array[Byte] =
+    val tmpDir = Files.createTempDirectory("stand-sqlite-snap-")
+    val tmpOut = tmpDir.resolve("snapshot.db")
+    try
+      val jdbcUrl = s"jdbc:sqlite:${dbPath.toNIO.toAbsolutePath}"
+      val conn = DriverManager.getConnection(jdbcUrl)
+      try
+        val stmt = conn.createStatement()
+        try
+          val escaped = tmpOut.toAbsolutePath.toString.replace("\\", "/").replace("'", "''")
+          stmt.execute(s"VACUUM INTO '$escaped'")
+        finally stmt.close()
+      finally conn.close()
+      Files.readAllBytes(tmpOut)
+    catch
+      case e: Throwable =>
+        throw new IllegalStateException(s"Failed to create consistent SQLite snapshot for $dbPath: ${e.getMessage}", e)
+    finally
+      try Files.deleteIfExists(tmpOut) catch case _: Throwable => ()
+      try Files.deleteIfExists(tmpDir) catch case _: Throwable => ()
 
   private def collectTree(
     dir: os.Path,

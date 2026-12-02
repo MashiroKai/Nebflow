@@ -50,7 +50,8 @@ object MigrationManifest:
     items: List[ManifestItem],
     sessionStats: SessionStats,
     secretsMetadata: List[SecretMetaEntry],
-    encryption: Option[EncryptionMeta] = None
+    encryption: Option[EncryptionMeta] = None,
+    sourceAccountDir: Option[String] = None
   )
 
   given Encoder[ManifestItem] = deriveEncoder

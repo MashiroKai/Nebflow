@@ -2,9 +2,11 @@ package nebflow.core.migration
 
 import io.circe.Json
 import io.circe.parser.decode
+import nebflow.cli.ProcessManager
 import nebflow.core.{AtomicJson, CredentialFileAcl, RecallEngine}
 import nebflow.core.migration.MigrationManifest.*
 import nebflow.core.project.ProjectOrigin
+import nebflow.core.root.{AccountRoot, RootLadder, RootLayer}
 import java.nio.file.{Files, StandardCopyOption}
 import java.time.{Instant, ZoneId}
 import java.time.format.DateTimeFormatter
@@ -55,6 +57,23 @@ object HostMigrationApply:
     recallUpdated: Boolean
   )
 
+  final case class VerifyFailure(
+    code: String,
+    message: String
+  )
+
+  final case class VerifyResult(
+    sourceHostName: String,
+    sourceAccountDir: Option[String],
+    createdAt: Long,
+    itemCount: Int,
+    secretsCount: Int,
+    willCreateCount: Int,
+    conflicts: List[String],
+    identicalSkipped: List[String],
+    sessionStats: SessionStats
+  )
+
   private final case class PendingFile(
     archivePath: String,
     stagedFile: os.Path,
@@ -62,10 +81,122 @@ object HostMigrationApply:
     isSecret: Boolean
   )
 
+  /**
+   * 控制台导入校验单点（不落位、不写目标根、不要求目标根停服）：
+   * 校验归档与 manifest → 校验账号匹配 →（若有加密凭据）校验口令解密 →
+   * 对比目标根计算冲突与将跳过的相同文件。
+   */
+  def inspectAndVerify(
+    dataRoot: os.Path,
+    bundlePath: os.Path,
+    passphrase: Option[Array[Char]]
+  ): Either[VerifyFailure, VerifyResult] =
+    if !os.isFile(bundlePath) then
+      Left(VerifyFailure("INVALID_BUNDLE", s"Migration bundle not found: $bundlePath"))
+    else
+      val stageDir = os.Path(Files.createTempDirectory("stand-verify-stage-"))
+      try
+        TarGzArchive.extractTo(bundlePath, stageDir)
+        val manifestPath = stageDir / ManifestFileName
+        if !os.isFile(manifestPath) then
+          return Left(VerifyFailure("INVALID_BUNDLE", s"Invalid migration bundle: missing $ManifestFileName"))
+
+        val manifest = decode[Manifest](os.read(manifestPath)) match
+          case Right(m) => m
+          case Left(e)  => return Left(VerifyFailure("INVALID_BUNDLE", s"Invalid $ManifestFileName: ${e.getMessage}"))
+
+        if manifest.formatVersion != FormatVersion then
+          return Left(VerifyFailure("INVALID_BUNDLE", s"Unsupported formatVersion=${manifest.formatVersion} (expected $FormatVersion)"))
+
+        checkAccountMatch(dataRoot, manifest) match
+          case Left((code, msg)) => return Left(VerifyFailure(code, msg))
+          case Right(_)          => ()
+
+        val verificationErrors = ListBuffer.empty[String]
+        val pendingFiles = ListBuffer.empty[PendingFile]
+        manifest.items.foreach { item =>
+          if isProtectedMachinePath(item.archivePath) then
+            verificationErrors += s"Protected machine/runtime path forbidden in bundle: ${item.archivePath}"
+          else
+            val stagedFile = stageDir / os.RelPath(item.archivePath)
+            if !os.isFile(stagedFile) then
+              verificationErrors += s"Missing staged file: ${item.archivePath}"
+            else
+              val actualSha = sha256Hex(Files.readAllBytes(stagedFile.toNIO))
+              if actualSha != item.sha256 then
+                verificationErrors += s"Checksum mismatch for ${item.archivePath}"
+              else if item.archivePath != SecretsBundleFileName then
+                pendingFiles += PendingFile(item.archivePath, stagedFile, item.sha256, isSecret = false)
+        }
+        if verificationErrors.nonEmpty then
+          return Left(VerifyFailure("INVALID_BUNDLE", s"Bundle verification failed: ${verificationErrors.mkString("; ")}"))
+
+        var secretsCount = 0
+        manifest.encryption.filter(_.secretsEncrypted).foreach { encMeta =>
+          val encPath = stageDir / SecretsBundleFileName
+          if !os.isFile(encPath) then
+            return Left(VerifyFailure("INVALID_BUNDLE", s"Manifest declares encrypted secrets, but $SecretsBundleFileName is missing"))
+          val pass = passphrase match
+            case Some(p) if p.nonEmpty => p
+            case _ => return Left(VerifyFailure("PASSPHRASE_REQUIRED", "请输入导出时设置的保护口令"))
+          val decStage = stageDir / "_decrypted_secrets"
+          os.makeDir.all(decStage)
+          val encBytes = Files.readAllBytes(encPath.toNIO)
+          SecretsCrypto.decrypt(encBytes, pass, encMeta) match
+            case Left(err) =>
+              return Left(VerifyFailure("BAD_PASSPHRASE", s"保护口令不正确或凭据密文已损坏：$err"))
+            case Right(entries) =>
+              entries.foreach { entry =>
+                val outPath = decStage / os.RelPath(entry.relativePath)
+                os.makeDir.all(outPath / os.up)
+                Files.write(outPath.toNIO, entry.bytes)
+                val sha = sha256Hex(entry.bytes)
+                pendingFiles += PendingFile(entry.relativePath, outPath, sha, isSecret = entry.relativePath.startsWith("secrets/"))
+                if entry.relativePath.startsWith("secrets/") then secretsCount += 1
+              }
+        }
+
+        val willCreate = ListBuffer.empty[String]
+        val identicalSkipped = ListBuffer.empty[String]
+        val conflicts = ListBuffer.empty[String]
+        pendingFiles.foreach { pf =>
+          val dest = dataRoot / os.RelPath(pf.archivePath)
+          if os.exists(dest) then
+            if os.isDir(dest) then conflicts += s"${pf.archivePath} (target is a directory)"
+            else
+              val existingSha = sha256Hex(Files.readAllBytes(dest.toNIO))
+              if existingSha == pf.expectedSha256 then identicalSkipped += pf.archivePath
+              else conflicts += pf.archivePath
+          else willCreate += pf.archivePath
+        }
+
+        Right(
+          VerifyResult(
+            sourceHostName = manifest.sourceHostName,
+            sourceAccountDir = manifest.sourceAccountDir,
+            createdAt = manifest.createdAt,
+            itemCount = manifest.items.size,
+            secretsCount = secretsCount,
+            willCreateCount = willCreate.size,
+            conflicts = conflicts.toList,
+            identicalSkipped = identicalSkipped.toList,
+            sessionStats = manifest.sessionStats
+          )
+        )
+      catch case e: Exception => Left(VerifyFailure("INVALID_BUNDLE", s"Bundle verification failed: ${e.getMessage}"))
+      finally deleteRecursively(stageDir)
+
   def run(dataRoot: os.Path, opts: ApplyOptions): Either[String, ApplyResult] =
     if !os.isFile(opts.bundlePath) then
       Left(s"Migration bundle not found: ${opts.bundlePath}")
+    else if !opts.dryRun then
+      checkTargetNotRunning(dataRoot) match
+        case Left(err) => Left(err)
+        case Right(_)  => runAfterPidCheck(dataRoot, opts)
     else
+      runAfterPidCheck(dataRoot, opts)
+
+  private def runAfterPidCheck(dataRoot: os.Path, opts: ApplyOptions): Either[String, ApplyResult] =
       val stageDir = os.Path(Files.createTempDirectory("stand-apply-stage-"))
       try
         // 1. Extract to temp staging dir
@@ -82,6 +213,11 @@ object HostMigrationApply:
 
         if manifest.formatVersion != FormatVersion then
           return Left(s"Unsupported migration bundle formatVersion=${manifest.formatVersion} (expected $FormatVersion)")
+
+        // 2b. Account consistency check
+        checkAccountMatch(dataRoot, manifest) match
+          case Left((_, msg)) => return Left(msg)
+          case Right(_)       => ()
 
         // 3. Verify SHA-256 of every staged item before touching dataRoot
         val verificationErrors = ListBuffer.empty[String]
@@ -382,6 +518,51 @@ object HostMigrationApply:
           Files.copy(backup.toNIO, dest.toNIO, StandardCopyOption.REPLACE_EXISTING)
       catch case _: Throwable => ()
     }
+
+  private def checkTargetNotRunning(dataRoot: os.Path): Either[String, Unit] =
+    val pidFile = dataRoot / ".pid"
+    if !os.isFile(pidFile) then Right(())
+    else
+      val pidOpt =
+        try Some(os.read(pidFile).trim.toLong)
+        catch case _: Exception => None
+      pidOpt match
+        case None => Right(())
+        case Some(pid) =>
+          ProcessManager.pidExistence(pid) match
+            case ProcessManager.PidExistence.Gone => Right(())
+            case ProcessManager.PidExistence.Accessible | ProcessManager.PidExistence.Inaccessible =>
+              Left(s"检测到目标数据目录仍有 Stand 正在运行（PID=$pid），请先退出后再执行导入")
+
+  private[migration] def checkAccountMatch(dataRoot: os.Path, manifest: Manifest): Either[(String, String), Unit] =
+    manifest.sourceAccountDir match
+      case None => Right(())
+      case Some(srcAcc) =>
+        if AccountRoot.isAccountRoot(dataRoot) then
+          val targetAcc = dataRoot.last
+          if targetAcc == srcAcc then Right(())
+          else Left(("ACCOUNT_MISMATCH", s"请先登录打包时的账号（包来源账号：$srcAcc，当前账号：$targetAcc）"))
+        else
+          RootLadder.resolve(dataRoot) match
+            case RootLayer.Account(_, _, accDir) =>
+              val targetAcc = accDir.last
+              if targetAcc == srcAcc then Right(())
+              else Left(("ACCOUNT_MISMATCH", s"请先登录打包时的账号（包来源账号：$srcAcc，当前账号：$targetAcc）"))
+            case RootLayer.Unauthenticated(_, _) =>
+              Left(("NOT_LOGGED_IN", "请先登录再导入"))
+            case RootLayer.Flat(_, _) =>
+              val machineRoot = RootLadder.machineRootOf(dataRoot)
+              val isUnauthSubdir =
+                dataRoot.last == RootLadder.UnauthenticatedDirName &&
+                AccountRoot.readLayoutMarker(dataRoot / os.up).isDefined &&
+                AccountRoot.readPointer(dataRoot / os.up).isEmpty
+              val isAccountsV1Unauth =
+                AccountRoot.readLayoutMarker(machineRoot).isDefined &&
+                AccountRoot.readPointer(machineRoot).isEmpty
+              if isUnauthSubdir || isAccountsV1Unauth then
+                Left(("NOT_LOGGED_IN", "请先登录再导入"))
+              else
+                Right(())
 
   private def readDeviceIdReadOnly(dataRoot: os.Path): Option[String] =
     val p = dataRoot / "device.json"

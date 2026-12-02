@@ -393,4 +393,147 @@ class HostMigrationPackApplySpec extends FunSuite:
       assert(os.read(dataRoot / "projects" / "remote-proj" / "project.json").contains("other-uuid"))
     }
 
+  test("account match: records sourceAccountDir, rejects mismatch & accounts-v1 unauthenticated, allows flat & unauthenticated bundle"):
+    val nowMs = System.currentTimeMillis()
+    withTempDir("hm-account-match-") { tmp =>
+      val machineSrc = tmp / "machine-src"
+      val accA = machineSrc / "accounts" / "alice"
+      val wsDir = tmp / "ws"
+      val bundleFromAccount = tmp / "acc-bundle.tar.gz"
+      val bundleFromFlat = tmp / "flat-bundle.tar.gz"
+      os.makeDir.all(wsDir)
+      os.makeDir.all(accA)
+      os.write(accA / "profile.json", """{"accountSub":"sub-alice","email":"alice@example.com"}""")
+      setupFixtureSource(accA, wsDir, nowMs)
+
+      val packAcc = HostMigrationPack.run(
+        accA,
+        HostMigrationPack.PackOptions(bundleFromAccount, nowMs = nowMs, passphraseProvider = passPackProvider(), kdfIterations = 10_000)
+      )
+      assert(packAcc.isRight)
+      assertEquals(packAcc.toOption.get.manifest.sourceAccountDir, Some("alice"))
+
+      // 1. Mismatch account -> rejected with "请先登录打包时的账号"
+      val accB = tmp / "machine-dst" / "accounts" / "bob"
+      os.makeDir.all(accB)
+      os.write(accB / "profile.json", """{"accountSub":"sub-bob","email":"bob@example.com"}""")
+      val mismatchRes = HostMigrationApply.run(
+        accB,
+        HostMigrationApply.ApplyOptions(bundlePath = bundleFromAccount, passphraseProvider = passApplyProvider())
+      )
+      assert(mismatchRes.left.exists(_.contains("请先登录打包时的账号")), s"Expected account mismatch rejection, got $mismatchRes")
+
+      // 2. accounts-v1 unauthenticated -> rejected with "请先登录再导入"
+      val machineUnauth = tmp / "machine-unauth"
+      os.makeDir.all(machineUnauth / "unauthenticated")
+      os.write(machineUnauth / "layout.json", """{"layout":"accounts-v1"}""")
+      val unauthRes = HostMigrationApply.run(
+        machineUnauth / "unauthenticated",
+        HostMigrationApply.ApplyOptions(bundlePath = bundleFromAccount, passphraseProvider = passApplyProvider())
+      )
+      assert(unauthRes.left.exists(_.contains("请先登录再导入")), s"Expected unauthenticated rejection, got $unauthRes")
+
+      // 3. Flat old root -> allowed
+      val flatDst = tmp / "flat-dst"
+      os.makeDir.all(flatDst)
+      val flatRes = HostMigrationApply.run(
+        flatDst,
+        HostMigrationApply.ApplyOptions(bundlePath = bundleFromAccount, passphraseProvider = passApplyProvider(), rebuildRecallIndex = false)
+      )
+      assert(flatRes.isRight, s"Expected flat target to succeed, got $flatRes")
+
+      // 4. Bundle from flat root (sourceAccountDir = None) -> allowed on any target
+      val flatSrc = tmp / "flat-src"
+      setupFixtureSource(flatSrc, wsDir, nowMs)
+      val packFlat = HostMigrationPack.run(
+        flatSrc,
+        HostMigrationPack.PackOptions(bundleFromFlat, nowMs = nowMs, passphraseProvider = passPackProvider(), kdfIterations = 10_000)
+      )
+      assertEquals(packFlat.toOption.get.manifest.sourceAccountDir, None)
+      val flatToAcc = HostMigrationApply.run(
+        accB,
+        HostMigrationApply.ApplyOptions(bundlePath = bundleFromFlat, passphraseProvider = passApplyProvider(), rebuildRecallIndex = false)
+      )
+      assert(flatToAcc.isRight, s"Bundle without sourceAccountDir should apply to any target, got $flatToAcc")
+    }
+
+  test("negative control: live .pid in target dataRoot rejects apply while inspectAndVerify still succeeds"):
+    val nowMs = System.currentTimeMillis()
+    withTempDir("hm-pid-guard-") { tmp =>
+      val srcRoot = tmp / "src"
+      val wsDir = tmp / "ws"
+      val targetRoot = tmp / "target"
+      val bundlePath = tmp / "bundle.tar.gz"
+      os.makeDir.all(wsDir)
+      os.makeDir.all(targetRoot)
+      setupFixtureSource(srcRoot, wsDir, nowMs)
+
+      assert(
+        HostMigrationPack.run(
+          srcRoot,
+          HostMigrationPack.PackOptions(bundlePath, nowMs = nowMs, passphraseProvider = passPackProvider(), kdfIterations = 10_000)
+        ).isRight
+      )
+
+      val currentPid = ProcessHandle.current().pid().toString
+      os.write(targetRoot / ".pid", currentPid)
+
+      val applyRes = HostMigrationApply.run(
+        targetRoot,
+        HostMigrationApply.ApplyOptions(bundlePath = bundlePath, passphraseProvider = passApplyProvider())
+      )
+      assert(applyRes.left.exists(msg => msg.contains("正在运行") && msg.contains("请先退出")), s"Expected live-pid rejection, got $applyRes")
+
+      val verifyRes = HostMigrationApply.inspectAndVerify(targetRoot, bundlePath, Some("correct-horse-battery".toCharArray))
+      assert(verifyRes.isRight, s"Console inspectAndVerify must succeed while running, got $verifyRes")
+    }
+
+  test("SQLite VACUUM INTO snapshot packs consistent memory.db without WAL sidecars"):
+    val nowMs = System.currentTimeMillis()
+    withTempDir("hm-sqlite-snap-") { tmp =>
+      val srcRoot = tmp / "src"
+      val wsDir = tmp / "ws"
+      val bundlePath = tmp / "bundle.tar.gz"
+      os.makeDir.all(wsDir)
+      setupFixtureSource(srcRoot, wsDir, nowMs)
+
+      val memDir = srcRoot / "memory-db"
+      os.makeDir.all(memDir)
+      val dbPath = memDir / "memory.db"
+      val conn = java.sql.DriverManager.getConnection(s"jdbc:sqlite:${dbPath.toNIO.toAbsolutePath}")
+      try
+        val st = conn.createStatement()
+        try
+          st.execute("PRAGMA journal_mode=WAL;")
+          st.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT);")
+          st.execute("INSERT INTO notes (id, body) VALUES (1, 'hello-snapshot');")
+        finally st.close()
+      finally conn.close()
+      // Create dummy WAL/SHM sidecars to ensure they are excluded
+      os.write.over(memDir / "memory.db-wal", "dummy-wal")
+      os.write.over(memDir / "memory.db-shm", "dummy-shm")
+
+      val packRes = HostMigrationPack.run(
+        srcRoot,
+        HostMigrationPack.PackOptions(bundlePath, nowMs = nowMs, passphraseProvider = passPackProvider(), kdfIterations = 10_000)
+      )
+      assert(packRes.isRight, s"Pack failed: $packRes")
+      val items = packRes.toOption.get.manifest.items.map(_.archivePath)
+      assert(items.contains("memory-db/memory.db"))
+      assert(!items.exists(_.endsWith("-wal")))
+      assert(!items.exists(_.endsWith("-shm")))
+
+      val extractDir = tmp / "extracted"
+      TarGzArchive.extractTo(bundlePath, extractDir)
+      val snapConn = java.sql.DriverManager.getConnection(s"jdbc:sqlite:${(extractDir / "memory-db" / "memory.db").toNIO.toAbsolutePath}")
+      try
+        val st = snapConn.createStatement()
+        try
+          val rs = st.executeQuery("SELECT body FROM notes WHERE id = 1")
+          assert(rs.next())
+          assertEquals(rs.getString(1), "hello-snapshot")
+        finally st.close()
+      finally snapConn.close()
+    }
+
 end HostMigrationPackApplySpec
