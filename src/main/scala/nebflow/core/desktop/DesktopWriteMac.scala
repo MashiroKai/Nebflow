@@ -2,7 +2,7 @@ package nebflow.core.desktop
 
 import cats.effect.IO
 import cats.syntax.all.*
-import DesktopWrite.ExecOutcome
+import nebflow.core.desktop.DesktopWrite.ExecOutcome
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * cu-stage2（2026-12-02）· CU 写类执行器 macOS 腿（osascript + System Events）
