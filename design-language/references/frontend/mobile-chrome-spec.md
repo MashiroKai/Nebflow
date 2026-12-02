@@ -115,3 +115,65 @@ make mobile-dock-float                               # 单闸入口（= FRONTEND
 - 改前/改后同一份脚本（`--root`）：**改前 = 2 红**（F3 容器上色 + F4 缺失/越界按实读），
   **改后 = 0 红**；真渲染读数 = `tests/mobile-dock.spec.mjs`（D13 胶囊几何 / D18 悬浮
   chrome 带）+ `tests/mobile-dock-capsule-shots.mjs`（带区无垫底、玻璃采样真实内容）。
+
+---
+
+## 3. 手机端顶部悬浮件统一规范（mobile top chrome）
+
+> 作者令（2026-12-02 20:54 控制台，逐字）：
+> 「然后还有手机端的顶部截断和面板统一设计，这个也没交付给我，就是以手机端个人主页为基准设计的那个任务。主要就是改手机端的顶部按钮的悬浮统一，固定为手机端各面板统一的设计语言。同时加规范和检查防偏离。」
+>
+> 基准样张 = 手机端「个人主页（`me`）」（左 48×48 圆形毛玻璃返回钮 `.mobile-back-btn.g2-fab` ＋ 居中毛玻璃标题胶囊 `.mobile-panel-capsule.nf-glass` ＋ 右 48×48 动作槽 `.mobile-panel-actions`，承于零高通透带 `.mobile-page-header.ds-chrome-band`）。
+> 可执行面 = `scripts/check-mobile-top-chrome.mjs`（单源登记闸）＋ `tests/mobile-top-chrome.spec.mjs`（三档视口 × 深浅色运行时几何闸）。下文 **§3.2 登记表是登记闸的唯一数据面**，脚本逐行解析；新增任何手机顶部悬浮面板/弹层必须先登记本表再写代码，**未登记即红**。
+
+### 3.1 要求条目（T-1 .. T-6）
+
+| 号 | 要求 | 机械口径（静态闸 + 运行时几何闸） |
+|---|---|---|
+| T-1 零高通透带 | 所有带顶部悬浮件的手机页面/弹层/查看器，顶栏容器必须为零高通透带（`.ds-chrome-band`：`height: 0; pointer-events: none`），禁实底横条头 | 禁 `position: relative` 实底顶栏（如旧 `settings` 72px 底条、旧 `group-create` `.fm-pick-header` 实底条）；正文通过 `padding-top` 让位 |
+| T-2 共享圆钮族 | 顶部返回、关闭、右上单动作圆钮统一走 `.g2-fab`（搭配 `.mobile-back-btn` / `.mfs-back` / 统一顶栏动作类）；禁私有尺寸或带阴影圆钮 | `body.mobile-layer` 下：`width: 48px`（`var(--band-d)`）、`height: 48px`、`border-radius: 50%`、`box-shadow: none`、`backdrop-filter !== none`、`top: 16px`（+ safe-area）、左/右距 `16px`、图标 `20px` 居中 |
+| T-3 共享标题胶囊 | 居中悬浮胶囊走 `.mobile-panel-capsule.nf-glass`（或聊天/会话身份头共享胶囊外框）；禁纯文字裸标题与省略号截断 | `min-height: 48px`、`border-radius: var(--ds-radius-pill)`、`top: 16px`（+ safe-area）、`max-width: calc(100% - 160px)`、`overflow-wrap: anywhere`；运行时 `textOverflow !== 'ellipsis'`（或长名换行 `sh <= ch + 1`、`sw <= cw + 1`）、不与左右圆钮重叠 |
+| T-4 右上动作槽 | 右上动作区锚定 `top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px)); right: var(--mchrome-top, 16px)`；单圆钮走 `.g2-fab`，多动作胶囊（如待办 `.ta-pill.nf-glass`）高 `48px`、圆角 `--ds-radius-pill` | 运行时右距 `16px`、顶距 `16px`、高度 `48px` |
+| T-5 小屏不裁与桌面零改动 | 360×780 / 390×844 / 430×932 × 深/浅色均不得越界、裁切或压安全区；桌面端（`body:not(.mobile-layer)`）零改动 | 运行时 `left >= 0`、`right <= vw`、`top >= 0`；桌面端按钮/弹窗保持原形态 |
+| T-6 通知胶囊对齐 | `#top-overlays > #notification-banner` 对齐胶囊圆角与毛玻璃材质，位于顶栏/头像下方不遮挡 | `.notif-item` 使用胶囊圆角（`--ds-radius-pill`）与 `.nf-glass` 材质令牌 |
+
+### 3.2 手机顶部悬浮件全量登记表（本表被 `scripts/check-mobile-top-chrome.mjs` 逐行解析，禁改格式）
+
+列定义：`编号 | 面板/浮层 | 现属族 | 构造/模块锚点 | 处置与规范口径`
+
+| 编号 | 面板/浮层 | 现属族 | 构造/模块锚点 | 处置与规范口径 |
+|---:|---|---|---|---|
+| 1 | 个人主页 (`me`) | `panelHeader` 基准族 | `js/mobile/navController.js` (`me`) | 基准不改：`.mobile-page-header.ds-chrome-band` + `.mobile-back-btn.g2-fab` + `.mobile-panel-capsule.nf-glass` |
+| 2 | 工作台详情页 (`projects`/`plugins`/`usage`/`reminder`/`daemon`/`background`/`settings-stt`/`settings-ttl`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`workbenchDetails`) | 共享族基准一致，纳入全量登记与三档视口几何闸 |
+| 3 | 收藏页 (`favorites`) | `panelHeader` 共享族 | `js/canvasFavoritesPage.js` | 走 `buildPanelPageHeader` 共享工厂，焦点环仅 `:focus-visible` 触发 |
+| 4 | 设置首页 (`settings`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`settings`) | 去除实底条覆写，统一为零高悬浮带 + 正文 `padding-top` 让位 |
+| 5 | 搜索页 (`search`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`search`) | 补齐居中标题胶囊「搜索」，删正文重复大字标题（若有） |
+| 6 | 智能体资料页 (`profile`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`profile`) | 补齐居中标题胶囊「智能体资料」 |
+| 7 | 会话详情 (`conversation`) | `panelHeader` + `sessionHead` 身份头族 | `js/mobile/sessionHead.js` | 保留头像身份头，外框几何对齐共享胶囊 + `.mh-sess-more.g2-fab` |
+| 8 | 聊天根 (`chat`) | `chatChrome` 身份头族 | `js/mobile/chatChrome.js` | `#mobile-fab-layer.ds-chrome-band` + `.mh-chrome-btn.g2-fab` + `.mh-idhead` 共享胶囊外框 |
+| 9 | Dock 根页 (`messages`/`contacts`/`workbench`) | 无顶部悬浮件（仅流内搜索/Logo） | `js/mobile/navController.js` | 登记免检：无顶部悬浮返回/胶囊按钮 |
+| 10 | 待办首页 (`tasks`) | `panelHeader` 左钮 + `todoApple` 动作胶囊 | `js/mobile/todoAppleFace.js` | 左钮走 `panelHeader`，右上 `.ta-pill.nf-glass` 对齐 `--band-d`/`--mchrome-top` |
+| 11 | 待办列表 (`todo-apple-list`) | `panelHeader` 左钮 | `js/mobile/todoAppleFace.js` | 左钮走 `panelHeader` 共享族 |
+| 12 | 待办详情与快速决策 (`todo-apple-item`/`todo-quick-decision`) | `panelHeader` 左钮 + `todoApple` 动作槽 | `js/mobile/todoAppleFace.js` | 左钮走 `panelHeader`，右上 `.ta-pill.nf-glass` + `.ta-save.g2-fab` 对齐共享令牌 |
+| 13 | 待办列表右上菜单 (`todoFace`) | 共享圆钮 `.g2-fab` | `js/todoFace.js` | `.tfl-topmenu-btn.g2-fab` 统一消费 `--band-d` (48px) 与 `--mchrome-top` (16px) |
+| 14 | Canvas 查看器顶栏 (`canvas` / `canvas-doc`) | `canvasStrip` + `.g2-fab` | `js/mobile/navController.js` | `.mf-cv-toolbar.ds-chrome-band` 左右 `.g2-fab` 去多余阴影/圆角差异；`.mf-strip-chip.on` 标题禁 `ellipsis` 与截断 |
+| 15 | Canvas 叠卡视图 (`canvas-stack`) | `panelHeader` / `canvasStack` 共享族 | `js/mobile/navController.js` | `.mf-stack-head` 对齐共享零高悬浮带 + 标题胶囊 + `.mf-stack-x.g2-fab` (48px / 20px 图标) |
+| 16 | 图片大图 (`lightbox`) | `panelHeader` / `.g2-fab` 共享族 | `js/lightbox.js` | 关闭/返回钮与收藏/新标签钮全部改为 `48×48` `.g2-fab` 共享悬浮钮，去 30px 暗底私有样式 |
+| 17 | 后台智能体浮层 (`bgagent-popup`) | `popSheet` + 共享胶囊族 | `js/bgAgentMobileChrome.js` | `.mfs-back.g2-fab` + `.bgagent-more.g2-fab` + 中间标题改用共享 `.mobile-panel-capsule.nf-glass`（换行禁 `ellipsis`） |
+| 18 | 资料编辑浮层 (`settings-profile`) | `popSheet` + 共享胶囊族 | `js/settingsIdentity.js` | `.mfs-back.g2-fab` + 顶部共享标题胶囊，去正文冗余大标题 |
+| 19 | 好友/群资料弹窗 (`profile-modal`) | `popSheet` + 共享胶囊族 | `js/profileFace.js` | `.mfs-back.g2-fab` + 顶部共享标题胶囊，去正文冗余 `.cfg-modal-title` 大标题 |
+| 20 | 其余 13 个 `mobileSheetBack` 浮层 | `popSheet` + 共享胶囊族 | `js/mobile/popSheet.js` | 统一经 `mobileSheetBack` 挂 `.mfs-back.mobile-back-btn.g2-fab`，顶部标题统一走共享胶囊，正文统一 `--mchrome-clear` 让位 |
+| 21 | 建群弹窗 (`group-create`) | `panelHeader` 共享族 | `js/friendGroups.js` | 去除 `.fm-pick-header` 实底横条，改用 `buildPanelPageHeader`（零高悬浮返回钮 + 共享标题胶囊） |
+| 22 | GitViz 手机角钮 (`gitviz`) | 共享圆钮 `.g2-fab` | `js/gitVizView.js` | `.gitviz-corner.g2-fab` 复用共享顶栏位置与 48px `--band-d` 令牌 |
+| 23 | 浏览器接管与围观 (`takeover`/`spectate`) | 边界登记（底部工具条归 dock-float） | `js/takeoverModal.js` / `js/viewers/browserTakeover.js` | 底部工具条不动；若独立弹窗打开则走 `mobileSheetBack` 共享返回钮 |
+| 24 | 顶部通知胶囊 (`notification-banner`) | 通知胶囊族 | `js/notificationBanner.js` | `#top-overlays > #notification-banner .notif-item` 对齐胶囊圆角 `--ds-radius-pill` 与 `.nf-glass` |
+| 25 | 登录提示 (`login-modal`) | 已退役（直跳官网） | `js/activityBar.js` | 手机端无弹窗 DOM（登记留档） |
+
+### 3.3 顶部统一机检
+
+```
+node scripts/check-mobile-top-chrome.mjs              # 静态登记与单源闸（红/绿）
+node scripts/check-mobile-top-chrome.mjs --json       # 机器读
+node scripts/check-mobile-top-chrome.mjs --root=<dir> # 跑在指定检出上
+node tests/mobile-top-chrome.spec.mjs                 # 三档视口 × 深浅色运行时几何闸
+```
