@@ -96,7 +96,7 @@ import { applyTurnChrome, setComposerText } from './input/composer.js';
 import { withFocusKey } from './focusTrap.js';
 // 审批卡三要素（命令正文 / 为什么危险 / 作用域）单点 —— 报障批 2026-11-19。
 // live 渲染与两条历史重放腿共用同一个 builder，卡面形态不得分叉。
-import { permDetailFrom, renderPermDetail } from './permDetail.js';
+import { permDetailFrom, renderPermDetail, writeFaceOf } from './permDetail.js';
 export { formatDuration, formatLiveDuration, pickThinkingPhrase, createMsgFooterBadge, createDurationBadgeElement, renderDurationBadge } from './chat/durationBadges.js';
 // Pop 族合流（A 侧 pop-upgrade 批单源化）：`popArtifactFromInput` / `openPopArtifact`
 // 的再导出改由下方 A 侧 `./popArtifacts.js` 单源承担（chatSearch.js 既有 import 面
@@ -4010,8 +4010,13 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
   // 「危险类型」只在卡首横幅出现一次：档位（横幅底色+文案）；危险/严重档的横幅文案
   // 带 {detail}=人话标签，注意档（warning）的文案不带 ⇒ 标签只在 >=2 档被横幅承载，
   // 其余档由判定出处行给出一次（作者令：同一事实卡内只出现一次）。
-  const riskLabel = (detailInfo.reason && detailInfo.reason.label)
-    || (detailInfo.reason && detailInfo.reason.levelLabel) || '';
+  // 写类卡（cu-write-card 批 · 样张）：横幅给**动词名**（reason.levelLabel「桌面键入
+  // （desktop_type）」）；规则标签「写类门控 · 逐条确认」留给卡内门控行（互斥分工）。
+  const writeFace = writeFaceOf(toolName);
+  const riskLabel = writeFace
+    ? ((detailInfo.reason && detailInfo.reason.levelLabel) || '')
+    : ((detailInfo.reason && detailInfo.reason.label)
+      || (detailInfo.reason && detailInfo.reason.levelLabel) || '');
   if (dangerConf) {
     bubble.classList.add(dangerConf.cls);
     const banner = document.createElement('div');
@@ -4083,9 +4088,13 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
   // originates from a user click on a rendered option.
 
   // Build the question text（命令正文已在三要素块里完整给出 ⇒ 问句只问「允许谁？」）
-  const questionText = t('chat.allowTool', { tool: toolName });
+  // 写类卡（cu-write-card 批 · 样张）：问句按动词派生「允许这次桌面键入吗？」，
+  // 允许键「允许执行」（写类是系统级动作，「允许」二字不足以说明批准的是什么）。
+  const questionText = writeFace
+    ? t('chat.allowToolWrite', { action: t('perm.detail.write.action.' + writeFace.actionKey) })
+    : t('chat.allowTool', { tool: toolName });
 
-  const allowLabel = t('chat.allow');
+  const allowLabel = writeFace ? t('chat.allowExecute') : t('chat.allow');
   const denyLabel = t('chat.deny');
   // 装饰性说明已删（作者令「去掉冗余说明」）：允许/拒绝只留动作本身。`summary` 只在
   // 卡上**没有任何事实块**（旧帧无 permDetail 且无可派生正文）时作为唯一信息回落 ——

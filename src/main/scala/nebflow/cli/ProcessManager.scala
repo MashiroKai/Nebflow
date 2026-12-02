@@ -252,6 +252,10 @@ object ProcessManager:
               // Stale pid file — idempotent cleanup, still "not running" success.
               // （清账闸批：能到这里 = OS 进程表确认 pid 已不在场，清的是真死账。）
               removePid()
+              // 手动停不拉起（宿主保护第一期② · 方案稿 §3.2 缺口三）：stop 成功路径
+              // 落守护暂停旗标（TTL 2h 过期自动恢复巡检）——「没在跑还喊停」同样是
+              // 停机意图，守护不得把实例拉起来。
+              GuardPlan.touchPauseFlag(PathUtil.dataRoot)
               Left(StopOutcome.NotRunning)
             case LedgerVerdict.LedgerPidInaccessible(pid) =>
               // 12-01 00:35 / 12-02 01:20 事故的修面：打不开 ≠ 死。零信号、零清账，
@@ -272,6 +276,8 @@ object ProcessManager:
               )
             case LedgerVerdict.NoListener =>
               // 登记缺失 + 端口无人监听 = 真「没在跑」（幂等成功面，语义不变）。
+              // 手动停不拉起：同 CleanableStale —— 落守护暂停旗标。
+              GuardPlan.touchPauseFlag(PathUtil.dataRoot)
               Left(StopOutcome.NotRunning)
             case LedgerVerdict.ForeignListener(p, lpid, cmd) =>
               // ForeignListener 恒带可读命令行（不可证的外人走 UnverifiedListener）
@@ -687,6 +693,9 @@ object ProcessManager:
                   )
                 else
                   removePid()
+                  // 手动停不拉起（宿主保护第一期②）：停止成功即落守护暂停旗标——
+                  // 守护在发现窗内不再把实例拉起；下次 `stand start` 成功路径清除。
+                  GuardPlan.touchPauseFlag(PathUtil.dataRoot)
                   val base = declaration.getOrElse(s"${nebflow.shared.Branding.productName} stopped (pid $pid)")
                   StopOutcome.Stopped(degradedVia.fold(base)(via => s"$base — identity via degraded chain: $via"))
         end match
