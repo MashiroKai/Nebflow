@@ -1,6 +1,7 @@
 package nebflow.cli
 
 import cats.effect.IO
+import nebflow.core.GuardPlan
 import nebflow.gateway.StaleProcessGuard
 import nebflow.shared.{InstanceScope, PathUtil}
 

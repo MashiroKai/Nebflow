@@ -804,6 +804,23 @@ object Config:
             .flatMap(_.hcursor.downField("port").focus.flatMap(_.asNumber).flatMap(_.toInt))
     catch case _: Exception => None
 
+  /**
+   * 配置文件整读（`<dataRoot>/<brand>.json`；缺失/空/`{}`/非法 ⇒ None，各键独立回落，
+   * 与 [[configFilePort]] 同纪律）。static-layers-fix 批（2026-12-02）自 cli.JvmHeapPlan
+   * 下沉：core/AutoStartService（guard.enabled 读面）与 cli/JvmArgsCommand、DaemonSpawn
+   * 两侧共用同一读面——cli 层不是 core 的合法上游，单源落 shared 底层
+   * （configFilePort 下沉同款先例）。
+   */
+  def readConfigJson(): Option[io.circe.Json] =
+    try
+      val path = DefaultConfigPath
+      if !os.exists(path) then None
+      else
+        val raw = os.read(path).trim
+        if raw.isEmpty || raw == "{}" then None
+        else parse(raw).toOption
+    catch case _: Throwable => None
+
   private val envVarLogger = nebflow.shared.NebflowLogger.forName("nebflow.config")
 
   def resolveEnvVars(str: String): String =

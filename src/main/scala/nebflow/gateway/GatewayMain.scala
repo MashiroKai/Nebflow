@@ -1203,7 +1203,7 @@ object GatewayMain extends IOApp:
                                   // （launcher 形态或 jar=在役包）时零动作零日志噪音。
                                   val autostartBootReconcile: IO[Unit] =
                                     if nebflow.gateway.WindowsProcs.isWindows then
-                                      IO.blocking(nebflow.cli.AutoStartAudit.run()).attempt.flatMap {
+                                      IO.blocking(nebflow.core.AutoStartAudit.run()).attempt.flatMap {
                                         case Right((findings, notes)) =>
                                           val high = findings.filter(_.severity == "high")
                                           notes.foreach(n => logger.warn(s"[boot 对账] $n"))

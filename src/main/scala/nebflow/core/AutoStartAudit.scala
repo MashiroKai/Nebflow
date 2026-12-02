@@ -1,7 +1,6 @@
-package nebflow.cli
+package nebflow.core
 
 import cats.syntax.all.*
-import nebflow.core.{AutoStartService, RestartHelper}
 import nebflow.shared.Branding
 
 import scala.sys.process.*
@@ -28,7 +27,7 @@ import scala.sys.process.*
  * 由派发席逐条执行 —— 本面绝不自行动手（「自检面」与「操作面」分离）。
  *
  * 落位说明：纯解析+效应面放 cli（与 [[AutoStartCommand]] 同包；字符集判定复用
- * [[DetachedApply.decodeChildOutput]] 的 UTF-8→GBK→ISO-8859-1 链，schtasks/
+ * [[nebflow.shared.ChildProcOutput.decodeChildOutput]] 的 UTF-8→GBK→ISO-8859-1 链，schtasks/
  * PowerShell 子进程输出都走它）；gateway 侧（守护批的 boot 对账）有 gateway→cli
  * 既有先例（GatewayMain 引 DetachedApply）可消费本面。
  */
@@ -225,7 +224,7 @@ object AutoStartAudit:
   private def readChild(p: java.lang.Process): String =
     val bytes = p.getInputStream.readAllBytes()
     p.waitFor()
-    DetachedApply.decodeChildOutput(bytes).trim
+    nebflow.shared.ChildProcOutput.decodeChildOutput(bytes).trim
 
   private def powershellExe: String =
     sys.env.get("SystemRoot").orElse(sys.env.get("SYSTEMROOT")).getOrElse("C:\\Windows") +

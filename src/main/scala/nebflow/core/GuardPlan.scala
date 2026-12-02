@@ -1,7 +1,6 @@
-package nebflow.cli
+package nebflow.core
 
 import io.circe.Json
-import nebflow.shared.Branding
 
 import scala.sys.process.*
 
