@@ -669,9 +669,13 @@ const STACK_MAX = { w: 220, h: 320 };
 const EXPAND_MAX = { w: 220, h: 420 };
 
 /** Media previews share the gallery; failure is reported there, never Canvas. */
-export function openMediaLightbox(item) {
+export function openMediaLightbox(item, group, index) {
   if (!item || !['image', 'video', 'audio'].includes(item.kind)) return;
-  import('./lightbox.js').then(lb => lb.openImageGallery([item], 0)).catch(() => {
+  const items = Array.isArray(group) && group.length ? group : [item];
+  const start = Number.isInteger(index) && index >= 0 && index < items.length
+    ? index
+    : Math.max(0, items.indexOf(item));
+  import('./lightbox.js').then(lb => lb.openImageGallery(items, start)).catch(() => {
     window.__showToast?.(t('messages.attachPreviewFailed'), 'error');
   });
 }
@@ -800,6 +804,8 @@ function buildMediaStack(items, opts) {
   // 事件上（唯一态机 = 本组件；不把 footer 塞进 `.pop-stack-area` 的横排行里，
   // 免得改动折叠卡几何与「展开 N」钮位）。
   const cardFooterFor = (opts && typeof opts.cardFooterFor === 'function') ? opts.cardFooterFor : null;
+  const disableSwipe = Boolean(opts && opts.disableSwipe);
+  const hideCardFavorite = Boolean(opts && opts.hideCardFavorite);
   // 自定义载荷（expando）面：lib.dom 无这些属性 —— 同一处声明类型，两个消费者
   // （popFaces 字节填充 / popQuoteState 引用接驳点）读同一份形状。
   const area = /** @type {HTMLDivElement & {
@@ -810,7 +816,7 @@ function buildMediaStack(items, opts) {
   // UI 统一批（ui-unification-20261103-canvas-overlay）：形唯一家 = design-system.css
   // ⑨ .ds-media-stack 族；旧类保留为 DOM 寻址钩子（msgQuote/messages/smartCrop/
   // friends.css 镜像与既有 spec 全兼容）。
-  area.className = 'pop-stack-area ds-media-stack';
+  area.className = 'pop-stack-area ds-media-stack' + (disableSwipe ? ' is-no-swipe' : '');
   const pill = document.createElement('button');
   pill.type = 'button';
   pill.className = 'pill ds-media-stack__pill';
@@ -889,9 +895,11 @@ function buildMediaStack(items, opts) {
     // .stackCardFooter；下载键优先取调用方的 cardFooterFor（fm 面 = 鉴权下载键），
     // 否则回落主会话媒体下载键。字段/排列变体，基座一处。
     const cardDl = cardFooterFor ? cardFooterFor(item, i) : null;
-    if (itemQuote || cardDl) {
+    const cardFav = (!hideCardFavorite && item && item.path) ? createPopFavoriteStarButton([item]) : null;
+    if (itemQuote || cardDl || cardFav) {
       const footer = stackCardFooter({
         download: cardDl || createMediaDownloadButton(item),
+        favorite: cardFav,
         quote: itemQuote ? createMsgQuoteButton(itemQuote) : null,
       });
       card.appendChild(footer);
@@ -983,17 +991,19 @@ function buildMediaStack(items, opts) {
   view.tabIndex = 0;
   view.addEventListener('keydown', (e) => {
     if (e.target !== view) return;
+    if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!stack.suppressClick) openItem(items[front], front);
+      return;
+    }
+    if (disableSwipe) return;
     const n = layers.length;
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') switchFront(1);
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') switchFront(-1);
     else if (e.key === 'Home') switchFront(-front);
     else if (e.key === 'End') switchFront(n - 1 - front);
-    else if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
-      e.preventDefault();
-      e.stopPropagation();
-      if (!stack.suppressClick) openItem(items[front], front);
-      return;
-    } else return;
+    else return;
     e.preventDefault();
   });
 
@@ -1135,6 +1145,7 @@ function buildMediaStack(items, opts) {
     Promise.allSettled(animations.map(a => a.finished)).then(() => { finish(); animations.forEach(a => a.cancel()); });
   };
   view.addEventListener('pointerdown', e => {
+    if (disableSwipe) return;
     const control = e.target instanceof Element ? e.target.closest('button') : null;
     if (control && view.contains(control)) return;
     // Both screen-edge bands belong to back navigation, even over a card.
@@ -1182,7 +1193,7 @@ function buildMediaStack(items, opts) {
     swipeAcc = 0;
   };
   view.addEventListener('wheel', (e) => {
-    if (sx !== null) return;                                   // 拖划进行中：让路
+    if (disableSwipe || sx !== null) return;                                   // 禁滑层或拖划进行中：让路
     const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 100 : 1;
     const wx = e.deltaX * k, wy = e.deltaY * k;
     const d = Math.abs(wx) >= Math.abs(wy) ? wx : (e.shiftKey ? wy : 0);
@@ -1598,7 +1609,7 @@ export function buildUserMediaRow(attachments, opts) {
   // 引用钮由 mountQuoteFooterButton（attachQuoteMenu 的 rAF 收敛）挂进同一徽章。
   // 装配单点 = buildMediaRowFooterBadge（Pop 交付卡 footer 批 2026-11-01 起，
   // 用户媒体行与 LLM Pop 行同一装配器——零第二套装配）。
-  const badge = buildMediaRowFooterBadge(items, ts);
+  const badge = buildMediaRowFooterBadge(items, ts, items);
   if (badge) {
     row.appendChild(badge);
     // 叠卡 footer 分态（消息条目统一批 2026-11-18）：合起态 footer 属**整组**在场；

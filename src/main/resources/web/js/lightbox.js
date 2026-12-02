@@ -66,6 +66,7 @@ import {
 } from './mediaZoom.js';
 // 弹窗退场批（作者令 2026-10-31②）：手机层灯箱补左上返回（灯箱本已全屏；桌面零变化）。
 import { registerOverlayBack } from './gesture/backSwipe.js';
+import { FAVORITES_CHANGE_EVENT, FAV_STAR_PATH, isFavoritePath, toggleFavoritePath } from './canvasFavorites.js';
 
 let overlayEl = null;   // lazily-created singleton
 let imgEl = null;
@@ -132,6 +133,9 @@ let galPagerEl = null;
 let galTabBtnEl = null;
 let galPrevBtnEl = null;
 let galNextBtnEl = null;
+let favBtnEl = null;
+/** @type {{path: string, title: string}|null} */
+let currentFavTarget = null;
 let galMediaEl = null;
 const GAL_HEAL_BACKOFF_MS = [300, 1000, 3000];
 const galPrefetched = new Set();
@@ -337,6 +341,24 @@ function armViewportPin() {
   syncViewportPin();
 }
 
+function syncLightboxFav(target) {
+  currentFavTarget = target && target.path ? { path: target.path, title: target.title || '' } : null;
+  if (!favBtnEl) return;
+  if (!currentFavTarget) {
+    favBtnEl.style.display = 'none';
+    favBtnEl.classList.remove('is-on');
+    favBtnEl.setAttribute('aria-pressed', 'false');
+    return;
+  }
+  const on = isFavoritePath(currentFavTarget.path);
+  favBtnEl.style.display = '';
+  favBtnEl.classList.toggle('is-on', on);
+  favBtnEl.setAttribute('aria-pressed', on ? 'true' : 'false');
+  const lbl = t(on ? 'chat.popFav.remove' : 'chat.popFav.add');
+  favBtnEl.title = lbl;
+  favBtnEl.setAttribute('aria-label', lbl);
+}
+
 function ensureDom() {
   if (overlayEl) return;
   overlayEl = document.createElement('div');
@@ -352,6 +374,35 @@ function ensureDom() {
   closeBtn.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>';
   closeBtn.addEventListener('click', closeLightbox);
 
+  favBtnEl = document.createElement('button');
+  favBtnEl.type = 'button';
+  favBtnEl.className = 'nf-lightbox-fav';
+  favBtnEl.style.display = 'none';
+  favBtnEl.setAttribute('aria-pressed', 'false');
+  {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    for (const [k, v] of Object.entries({ width: '18', height: '18', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) {
+      svg.setAttribute(k, v);
+    }
+    const p = document.createElementNS(ns, 'path');
+    p.setAttribute('d', FAV_STAR_PATH);
+    svg.appendChild(p);
+    favBtnEl.appendChild(svg);
+  }
+  favBtnEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!currentFavTarget) return;
+    const nowOn = toggleFavoritePath(currentFavTarget);
+    syncLightboxFav(currentFavTarget);
+    window.__showToast?.(t(nowOn ? 'canvas.fav.added' : 'canvas.fav.removed'), 'success');
+  });
+  window.addEventListener(FAVORITES_CHANGE_EVENT, () => {
+    if (overlayEl && overlayEl.classList.contains('on') && currentFavTarget) {
+      syncLightboxFav(currentFavTarget);
+    }
+  });
+
   imgEl = document.createElement('img');
   imgEl.className = 'nf-lightbox-img';
   imgEl.draggable = false;
@@ -360,7 +411,7 @@ function ensureDom() {
   statusEl = document.createElement('div');
   statusEl.className = 'nf-lightbox-status';
 
-  overlayEl.append(closeBtn, imgEl, statusEl);
+  overlayEl.append(closeBtn, favBtnEl, imgEl, statusEl);
   // Backdrop click closes; clicks on the image itself do not.
   // 画廊态多一道「刚拖完」闸：跟手拖动松手会续派一次 click 到遮罩（指针捕获把它
   // 重定向到浮层），那一枚不当作关闭 —— 闸是**一次性旗标**（拖动收尾置位、这一枚
@@ -712,6 +763,7 @@ export function openDiagramLightbox(svg) {
   overlayEl.setAttribute('data-nf-open-seq', String(openCount));
   overlayEl.setAttribute('aria-label', t('lightbox.diagramLabel'));
   setMode('svg');
+  syncLightboxFav(null);
   overlayEl.classList.add('on');
   if (statusEl) statusEl.style.display = 'none';
   imgEl.classList.remove('loaded');
@@ -745,6 +797,7 @@ export function openLightbox(src, alt, path) {
   overlayEl.setAttribute('data-nf-open-seq', String(openCount));
   overlayEl.setAttribute('aria-label', t('lightbox.ariaLabel'));
   lastFocus = document.activeElement;
+  syncLightboxFav({ path: path || nfPathOf(src), title: alt || '' });
   presentImage(src, alt, path);
 
   overlayEl.classList.add('on');
@@ -857,6 +910,7 @@ export function closeLightbox() {
   popLayer(overlayEl); // B4：出栈 + 回焦
   overlayEl.classList.remove('on');
   document.body.classList.remove('nf-lightbox-open');
+  syncLightboxFav(null);
   clearGalleryState();            // 画廊态/页码/开标签页钮/组内 objectURL 一并收尾
   openSeq += 1;                   // invalidate any in-flight ticket fetch
   imgEl.onload = null;
@@ -1102,6 +1156,7 @@ function galGo(i) {
   galIndex = Math.min(Math.max(0, i), galItems.length - 1);
   updateGalChrome();
   const item = galItems[galIndex];
+  syncLightboxFav({ path: item.path || nfPathOf(item.src), title: item.name || '' });
   // 换图 = 回到初始态（作者令「再次打开同一张时回到初始态」，横向切图同理）：
   // 缩放/平移档与捏合会话一并清零，再绘画一次落下 data-* 读数。
   galGesture = null;
