@@ -263,18 +263,6 @@ export function createTagInput(opts = {}) {
     return merged;
   }
 
-  function positionSuggest() {
-    if (!suggestOpen) return;
-    const rect = el.getBoundingClientRect();
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const spaceAbove = rect.top;
-    if (spaceBelow < 170 && spaceAbove > spaceBelow) {
-      el.setAttribute('data-drop-up', '1');
-    } else {
-      el.removeAttribute('data-drop-up');
-    }
-  }
-
   function renderSuggestions() {
     while (listbox.firstChild) listbox.removeChild(listbox.firstChild);
     if (!suggestOpen || filteredSuggestions.length === 0) {
@@ -310,7 +298,6 @@ export function createTagInput(opts = {}) {
     } else {
       input.removeAttribute('aria-activedescendant');
     }
-    positionSuggest();
   }
 
   /** @param {boolean} [forceOpen] */

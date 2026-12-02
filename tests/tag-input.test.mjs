@@ -260,8 +260,28 @@ test('Negative controls: empty Enter, duplicates, IME composition, and static wi
   // 5. Static wiring check: secretsPanel.js & perception.js use TagInput; tagInput.css keeps surface out
   const secretsJs = readFileSync(join(ROOT, 'src/main/resources/web/js/secretsPanel.js'), 'utf8');
   const perceptionJs = readFileSync(join(ROOT, 'src/main/resources/web/js/perception.js'), 'utf8');
+  const tagInputJs = readFileSync(join(ROOT, 'src/main/resources/web/js/components/tagInput.js'), 'utf8');
   const tagInputCss = readFileSync(join(ROOT, 'src/main/resources/web/css/tagInput.css'), 'utf8');
   assert.match(secretsJs, /createTagInput/);
   assert.match(perceptionJs, /createTagInput/);
   assert.doesNotMatch(tagInputCss, /\.nf-tag-input\s*\{[^}]*\b(border|background|box-shadow)\b/);
+
+  // 6. Negative control 1 (filter out already-selected tags):
+  //    Selected tags must never appear in suggestions; when all tags are selected, suggest stays closed.
+  const tiAll = createTagInput({
+    tags: ['cloud', 'deploy'],
+    suggestions: ['cloud', 'deploy'],
+    normalize: normalizeSecretTag,
+  });
+  tiAll.input.dispatch('focus');
+  assert.equal(tiAll.isSuggestOpen(), false);
+  assert.equal(tiAll.el.children[1].hidden, true);
+  assert.match(tagInputJs, /readAllSuggestions\(\)\.filter\(\(t\)\s*=>\s*!tags\.includes\(t\)\)/);
+
+  // 7. Negative control 2 (inline flow suggestion list — never overlays buttons below):
+  //    .nf-tag-suggest must stay position: static (not absolute/fixed).
+  const suggestRule = tagInputCss.match(/\.nf-tag-suggest\s*\{([^}]*)\}/);
+  assert.ok(suggestRule, '.nf-tag-suggest rule must exist');
+  assert.match(suggestRule[1], /position:\s*static\b/);
+  assert.doesNotMatch(suggestRule[1], /position:\s*(absolute|fixed)\b/);
 });

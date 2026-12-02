@@ -172,6 +172,27 @@ test('Autocomplete suggestions: ArrowDown/Enter selects, Escape closes only drop
   );
   expect(opts).toEqual(['cloud', 'oss']);
 
+  // Inline expansion pushes actions below instead of overlapping them; every chip has visible ×
+  const layout = await page.evaluate(() => {
+    const row = document.querySelector('.secrets-row[data-name="vercel-token"]');
+    const suggest = row.querySelector('.nf-tag-suggest');
+    const actions = row.querySelector('.secrets-row-actions');
+    const sRect = suggest.getBoundingClientRect();
+    const aRect = actions.getBoundingClientRect();
+    const chips = [...row.querySelectorAll('.nf-tag-chip')].map((c) => {
+      const rm = c.querySelector('.nf-tag-chip-remove');
+      const r = rm ? rm.getBoundingClientRect() : { width: 0, height: 0 };
+      return { text: rm?.textContent, w: r.width, h: r.height };
+    });
+    return { suggestBottom: sRect.bottom, actionsTop: aRect.top, chips };
+  });
+  expect(layout.suggestBottom).toBeLessThanOrEqual(layout.actionsTop + 1);
+  for (const ch of layout.chips) {
+    expect(ch.text).toBe('×');
+    expect(ch.w).toBeGreaterThan(0);
+    expect(ch.h).toBeGreaterThan(0);
+  }
+
   // Escape closes suggestion dropdown WITHOUT collapsing the row
   await tagInput.press('Escape');
   expect(await page.locator('.secrets-row[data-name="vercel-token"] .nf-tag-suggest').isHidden()).toBe(true);
@@ -182,10 +203,15 @@ test('Autocomplete suggestions: ArrowDown/Enter selects, Escape closes only drop
   await page.waitForSelector('.secrets-row[data-name="vercel-token"] .nf-tag-suggest:not([hidden])');
   await tagInput.press('ArrowDown');
   await tagInput.press('Enter');
+  // Add remaining 'cloud' so all library tags are selected -> suggest stays hidden on focus
+  await tagInput.type('cloud');
+  await tagInput.press('Enter');
+  await tagInput.click();
+  expect(await page.locator('.secrets-row[data-name="vercel-token"] .nf-tag-suggest').isHidden()).toBe(true);
   const chips = await page.evaluate(() =>
     [...document.querySelectorAll('.secrets-row[data-name="vercel-token"] .nf-tag-chip')].map((c) => c.dataset.tagValue)
   );
-  expect(chips).toEqual(['deploy', 'oss']);
+  expect(chips).toEqual(['deploy', 'oss', 'cloud']);
 });
 
 test('Mobile 390x844: wraps cleanly, no horizontal overflow, accessible touch target', async ({ page }) => {

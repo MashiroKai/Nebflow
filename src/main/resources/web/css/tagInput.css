@@ -87,26 +87,16 @@
 }
 
 .nf-tag-suggest {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(100% + 4px);
-  z-index: 30;
-  margin: 0;
+  position: static;
+  margin: var(--ds-space-1h) 0 0;
   padding: var(--ds-space-1);
   list-style: none;
-  max-height: 180px;
+  max-height: 160px;
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--color-bg-elevated, var(--color-bg));
   border: 1px solid var(--glass-control-border);
-  border-radius: var(--ds-radius-xl);
-  box-shadow: var(--nf-field-shadow);
-}
-
-.nf-tag-input[data-drop-up="1"] .nf-tag-suggest {
-  top: auto;
-  bottom: calc(100% + 4px);
+  border-radius: var(--ds-radius-lg, var(--ds-radius-xl));
 }
 
 .nf-tag-suggest[hidden] {
