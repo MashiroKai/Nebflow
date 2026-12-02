@@ -6049,6 +6049,8 @@ body:not(.mobile-layer) .option-preview-media {
    line the renderer appends under the face (pure text, UI-C family). */
 .pop-img.nf-img-failed, .pop-video.nf-img-failed, .pop-audio.nf-img-failed {
   min-height: 44px;
+  height: auto;
+  flex: 0 0 auto;
   box-sizing: border-box;
   padding: var(--ds-space-3) var(--ds-space-inline-x);
   border: 1px dashed rgba(128, 128, 128, 0.45);
@@ -6057,6 +6059,24 @@ body:not(.mobile-layer) .option-preview-media {
   color: var(--color-text-muted);
   font-size: var(--ds-fs-hint);
   object-fit: contain;
+}
+.pop-media:has(.pop-img.nf-img-failed),
+.pop-media:has(.pop-video.nf-img-failed) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ds-space-2);
+  width: 100%;
+  height: 100%;
+  padding: var(--ds-space-3);
+  box-sizing: border-box;
+  text-align: center;
+}
+.pop-media:has(.pop-img.nf-img-failed) .pop-img.nf-img-failed,
+.pop-media:has(.pop-video.nf-img-failed) .pop-video.nf-img-failed {
+  width: 100%;
+  height: auto;
 }
 .nf-media-failed-note {
   margin-top: var(--ds-space-1h);

@@ -57,7 +57,7 @@ import { t } from './i18n.js';
 import { EVENTS } from './events.js';
 import state from './state.js';
 import { escapeHtml, smartScroll, localizeToolLabel, localizeToolSummary } from './utils.js';
-import { ticketUrl, reMint } from './nfTicket.js';
+import { ticketUrl, reMint, ticketRejects } from './nfTicket.js';
 // 跨机 Pop 批（2026-11-29）：远端引用件的媒体水合腿——每次渲染回来源设备重验
 // 授权/新鲜度后取新鲜 pickup 落点（叶子模块，零环）。
 import { popReadRemote } from './popRemoteRead.js';
@@ -256,6 +256,23 @@ function previewWidth() {
 
 /** Error handlers installed by the last `hydrateMedia` run per element (see the retry note inside). */
 const hydrationHandlers = new WeakMap();
+/** Pending backoff retry timers per element, cancelled on retry/success/teardown. */
+const hydrationTimers = new WeakMap();
+const POP_HEAL_BACKOFF_MS = [300, 1000, 3000];
+const NON_RETRYABLE_REASONS = new Set(['not-found', 'outside-root', 'path-denied', 'forbidden-ext', 'too-large', 'invalid-path']);
+
+function cancelHydrationTimer(el) {
+  const tid = hydrationTimers.get(el);
+  if (tid) {
+    clearTimeout(tid);
+    hydrationTimers.delete(el);
+  }
+}
+
+function healBackoffDelays() {
+  const custom = /** @type {any} */ (window).__nfPopHealBackoffMs;
+  return Array.isArray(custom) ? custom : POP_HEAL_BACKOFF_MS;
+}
 
 /** Hydrate one media element's bytes. `src` (data URI) wins; otherwise the
  *  path rides an /api/nf-file ticket, re-minted once on a load error. On the
@@ -293,6 +310,8 @@ export function hydrateMedia(el, item, onFail) {
   // 失败 = 可见失败态（诚实提示），绝不静默回落本机 pickup 直读。
   // 本地件 `path` 语义不变（let 仅为远端腿的落点回填）。
   let path = item.path;
+  el.dataset.nfHydrated = '1';
+  cancelHydrationTimer(el);
   // A retry runs this function again for the same element: drop the listeners of the previous run so
   // handlers never stack (a stacked error handler would re-mint twice per failure).
   for (const [type, handler] of hydrationHandlers.get(el) || []) el.removeEventListener(type, handler);
@@ -300,14 +319,25 @@ export function hydrateMedia(el, item, onFail) {
   const handlers = [];
   hydrationHandlers.set(el, handlers);
   const listen = (type, handler) => { handlers.push([type, handler]); el.addEventListener(type, handler); };
+  let healAttempt = 0;
+  let healing = false;
   const fail = () => {
+    cancelHydrationTimer(el);
     // 终态闩：双腿各有一次出场机会，fail 只落一次（appendFailureNote 已有
     // 幂等守卫，这里是 class/dataset 面的同款保险）。
     if (el.dataset.nfMediaFailed === '1') return;
     el.classList.add('nf-img-failed');
     el.dataset.nfMediaFailed = '1';
+    if (el.tagName === 'IMG') el.removeAttribute('src');
     if (typeof onFail === 'function') onFail(el);
   };
+  const successEvent = el.tagName === 'IMG' ? 'load' : 'loadedmetadata';
+  listen(successEvent, () => {
+    healAttempt = 0;
+    healing = false;
+    cancelHydrationTimer(el);
+    if (el.dataset.nfMediaFailed === '1') clearMediaFailure(el);
+  });
   // 跨机 Pop 批（2026-11-29）：远端引用件每次渲染都先回到**来源设备**重验授权
   // 与新鲜度（popReadRemote → 服务端探测/缓存-拉取腿 → 新鲜 pickup 落点），
   // 再进既有票腿；绝不拿 payload 里的 pickup 直读——那是 Pop 时刻的旧字节，
@@ -349,49 +379,61 @@ export function hydrateMedia(el, item, onFail) {
   startTicketLeg();
 
   function startTicketLeg() {
-    // No `once` on the error listener: the FIRST error arms the re-mint, and a
-    // second error (re-mint also failed, or the re-minted URL 404s) must reach
-    // the terminal branch — with `once` that case left the element blank.
+    const scheduleHeal = () => {
+      if (el.dataset.nfMediaFailed === '1' || !el.isConnected) return;
+      const reason = ticketRejects().get(path);
+      if (reason && NON_RETRYABLE_REASONS.has(reason)) { fail(); return; }
+      const delays = healBackoffDelays();
+      if (healAttempt >= delays.length) { fail(); return; }
+      const delayMs = Math.max(0, Number(delays[healAttempt++]) || 0);
+      healing = true;
+      cancelHydrationTimer(el);
+      const tid = setTimeout(async () => {
+        hydrationTimers.delete(el);
+        if (!el.isConnected || el.dataset.nfMediaFailed === '1') return;
+        try {
+          if (el.src && el.src.startsWith('blob:')) {
+            const w = previewWidth();
+            await Promise.all([
+              nfCacheDrop('nf:' + path),
+              nfCacheDrop('nf:' + path + '@w' + w),
+            ]);
+          }
+          const url = await reMint(path);
+          if (!el.isConnected || el.dataset.nfMediaFailed === '1') return;
+          if (/[?&]ticket=/.test(url)) {
+            healing = false;
+            el.src = url;
+          } else {
+            scheduleHeal();
+          }
+        } catch {
+          scheduleHeal();
+        }
+      }, delayMs);
+      hydrationTimers.set(el, tid);
+    };
+
     listen('error', () => {
-      if (el.dataset.nfReminted === '1') { fail(); return; }
-      el.dataset.nfReminted = '1';
-      // imgdoor 二次加载批（2026-10-24）：账本腿（blob: URL）解码失败 = 手上这份
-      // 缓存字节坏了 ⇒ 先把该键逐出账本再走既有 reMint 直取链——自愈语义与票腿
-      // 同族，坏字节不粘死账本（否则 TTL 内每次渲染都命中同一份坏字节）。
-      const remedy = el.src.startsWith('blob:')
-        ? nfCacheDrop('nf:' + path).then(() => reMint(path))
-        : reMint(path);
-      Promise.resolve(remedy)
-        .then(url => { if (el.isConnected) el.src = url; })
-        .catch(() => fail());
+      scheduleHeal();
     });
-    // 互斥分派（恰一腿）：图片 = 账本腿；视频/音频 = 既有票腿原样。
-    // 既有票腿（视频/音频恒走这里；图片只在账本腿失败时回落）：ticketUrl ⇒ 裸 src
-    // 直取，error ⇒ 上面的 reMint 自愈链。逐字保留。
     if (el.tagName !== 'IMG') {
       legacyTicketFace();
       return;
     }
 
-    // imgdoor 二次加载批（2026-10-24 · 作者报障「pop 的图片预览会加载一次，点击在
-    // canvas 打开好像又会加载一次」）：图片脸字节改经 **nfFileCache 账本**
-    // （`nfViewerUrl` 单点：`nf:<path>` 命中 = blob URL 直显；未命中 = 既有票据链
-    // 取数并 `nfCachePut` 入账）。修前形态：预览 = 裸 `<img src=票据URL>` 直取，
-    // 字节不进账本 ⇒ Canvas 打开按「账本未命中」把同一件再全量下载一次（取数腿
-    // `cache:'no-store'`，HTTP 缓存帮不上）——同图两次网络抓取。修后：预览取数即
-    // 入账 ⇒ Canvas 打开（image viewer 同走 `nfViewerUrl`）命中零取数，预览 +
-    // 打开 = 恰一次抓取；内容失效仍由既有事件失效/TTL/列目录对账三腿把关，灯箱
-    // 复用同一 hydrateMedia ⇒ 同样零追加抓取。铸票/取数失败（nfViewerUrl 拒绝）
-    // ⇒ 原样回落 legacyTicketFace，失败面与改前逐字一致。视频/音频不进账本
-    // （Range/流式播放语义，非本批症状面）。
     nfViewerUrl({ absPath: path, objectUrl: null, pane: el, width: previewWidth() })
-      .then(url => { if (el.isConnected && !el.dataset.nfReminted) el.src = url; })
-      .catch(() => { if (!el.dataset.nfReminted) legacyTicketFace(); });
+      .then(url => { if (el.isConnected && !healing && !el.dataset.nfMediaFailed) el.src = url; })
+      .catch(() => { if (!healing && !el.dataset.nfMediaFailed) legacyTicketFace(); });
 
     function legacyTicketFace() {
       ticketUrl(path)
-        .then(url => { if (el.isConnected) el.src = url; })
-        .catch(() => fail());
+        .then(url => {
+          if (!el.isConnected || healing || el.dataset.nfMediaFailed) return;
+          if (/[?&]ticket=/.test(url)) el.src = url;
+          else scheduleHeal();
+        })
+        .catch(() => scheduleHeal());
     }
   }
 }
@@ -443,6 +485,7 @@ function noteMediaFailure(el, host, label, name, retry) {
  *  can be loaded again. Only this element is touched. */
 export function clearMediaFailure(el) {
   if (!el) return;
+  cancelHydrationTimer(el);
   el.classList.remove('nf-img-failed');
   if (el.dataset) {
     delete el.dataset.nfMediaFailed;
