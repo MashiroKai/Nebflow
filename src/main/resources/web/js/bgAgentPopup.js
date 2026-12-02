@@ -39,6 +39,7 @@ import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
 // ⋯ 详情（六条口径见 bgAgentMobileChrome.js 文件头）。桌面零变化（模块首闸
 // body.mobile-layer；返回 null = 桌面原路径）。
 import { mountBgAgentMobileChrome, closeBgAgentMobileChrome } from './bgAgentMobileChrome.js';
+import { createVirtualList, prepareMessagesForPopup, attachMarkdownExpandButtons } from './bgAgentVirtualList.js';
 
 // P2-4 cycle cut（flowAgentPopup 同款先例）：showToast 动态 import 破环。净化批
 // （2026-10-09）后本文件暂零 toast 消费点（归档入口已迁 L2 抽屉）——常量在册保留
@@ -158,6 +159,56 @@ if (typeof document !== 'undefined' && !document.getElementById('bgagent-delegat
   font-size: var(--ds-fs-hint); line-height: var(--ds-lh-body); color: var(--ds-text);
   white-space: pre-wrap; word-break: break-word;
   max-height: 132px; overflow-y: auto;
+}
+.bgagent-history-bar {
+  display: flex; justify-content: center; align-items: center;
+  padding: var(--ds-space-2) 0;
+  flex-shrink: 0;
+}
+.bgagent-history-bar[hidden] { display: none; }
+.bgagent-load-more-btn {
+  padding: var(--ds-space-1) var(--ds-space-3);
+  border-radius: var(--ds-radius-pill);
+  border: var(--ds-border-width) solid var(--ds-border-hairline);
+  background: var(--color-frame-hover);
+  color: var(--ds-text-muted);
+  font-size: var(--ds-fs-meta);
+  cursor: pointer;
+}
+.bgagent-load-more-btn:hover:not(:disabled) {
+  color: var(--color-text);
+  border-color: var(--color-frame-border);
+}
+.bgagent-load-more-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.bgagent-history-end {
+  font-size: var(--ds-fs-meta);
+  color: var(--ds-text-dim);
+  padding: var(--ds-space-half) 0;
+}
+.bgagent-vspacer-top,
+.bgagent-vspacer-bottom {
+  flex-shrink: 0;
+  width: 100%;
+  pointer-events: none;
+}
+.bgagent-md-expand-btn,
+.ds-tool-expand-more {
+  display: inline-flex; align-items: center;
+  margin-top: var(--ds-space-2);
+  padding: var(--ds-space-half) var(--ds-space-2);
+  border-radius: var(--ds-radius-input);
+  border: var(--ds-border-width) solid var(--ds-border-hairline);
+  background: var(--color-frame-hover);
+  color: var(--ds-text-muted);
+  font-size: var(--ds-fs-meta);
+  cursor: pointer;
+}
+.bgagent-md-expand-btn:hover,
+.ds-tool-expand-more:hover {
+  color: var(--color-text);
 }
 </style>`);
 }
@@ -394,10 +445,9 @@ let bgMobileChromeApi = null;
 // The automatic head-seek runs once per load cycle and stops at index 0 or at
 // a ceiling; the user-driven scroll-up continues under the same page/row caps,
 // so neither path can page without bound.
-const BG_PAGE_LIMIT = 100;
-const BG_MAX_BACKFILL_PAGES = 12;
-const BG_MAX_BACKFILL_ROWS = 1300;
-const BG_BACKFILL_BUDGET_MS = 8000;
+const BG_PAGE_LIMIT = 30;
+const BG_MAX_PAGE_BYTES = 80 * 1024;
+const SCROLL_TOP_DEBOUNCE_MS = 180;
 
 // ── CSS (shared with flowAgentPopup — same modal style) ───
 // The CSS is injected by flowAgentPopup.js at module load time.
@@ -455,14 +505,25 @@ function ensureStepView(sessionId) {
   // dirtyWhileHidden → reopen forces a history refresh).
   chatViews[view.id] = view;
 
+  const vlist = createVirtualList(container);
   const entry = {
-    view, container, meta: { agentName: '', task: '', status: '' }, historyLoaded: false,
-    // Bounded back-fill budget for the current load cycle (see BG_* above).
-    backfill: { pages: 0, rows: 0, startedAt: 0, active: false },
+    view, container, vlist, meta: { agentName: '', task: '', status: '' }, historyLoaded: false,
+    scrollTopTimer: null,
   };
   stepViews.set(sessionId, entry);
   enforceStepViewCap();
   return entry;
+}
+
+function syncHistoryBar(entry) {
+  if (!entry || !entry.vlist || !entry.view || !entry.view.pagination) return;
+  const pag = entry.view.pagination;
+  entry.vlist.setHistoryBarState({
+    loading: !!pag.loading,
+    hasMore: !!pag.hasMore && pag.offset > 0,
+    hasItems: entry.historyLoaded && entry.vlist.items.length > 0,
+    onLoadMore: () => requestOlderPage(entry),
+  });
 }
 
 function resetCardWidths(container) {
@@ -483,7 +544,7 @@ function refreshDurablePopupHistory() {
   }
   dirtyDurableHistories.delete(currentStepId);
   entry.view.pagination.pendingInitialLoad = true;
-  sendWs({ type: 'getHistory', sessionId: currentStepId, limit: BG_PAGE_LIMIT });
+  sendWs({ type: 'getHistory', sessionId: currentStepId, limit: BG_PAGE_LIMIT, maxBytes: BG_MAX_PAGE_BYTES });
 }
 
 function applyDurableTaskMeta(entry, row) {
@@ -658,54 +719,46 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
   }
 
   document.body.appendChild(popupOverlay);
-  renderModelBadge();
-  if (nodeSessionId.startsWith('external-')) mountExternalModelControl(popupOverlay, nodeSessionId); // 即使没有 agentName 或模型配置请求失败，也先建立可操作的选项表
-  mobileSheetBack(popupOverlay, closeStepPopup);
-
   const modal = /** @type {HTMLElement} */ (popupOverlay.querySelector('.flow-agent-modal'));
-
   const footer = popupOverlay.querySelector('#bgagent-footer');
   modal.insertBefore(entry.container, footer);
   entry.footerEl = footer;
 
-  // Management panel (2026-08-22 ruling): no input bar — stop/retry + state.
-  const v = entry.view;
-  const bar = buildManageBar();
-  footer.querySelector('.fa-manage-slot').replaceWith(bar.root);
-  entry.manageBar = bar;
-  bindManageActions(bar, () => currentStepId, () => ({
-    // 人工取消确认批（作者令 2026-11-28）：目标名称/状态取本弹窗的同一 meta 单点；
-    // 名称口径与标题行逐字一致（agentName → taskDescription → meta.agentName → meta.task），
-    // 弹窗内换个说法就等于让作者对着两个名字做同一个决定。
-    name: agentName || taskDescription || entry.meta.agentName || entry.meta.task || '',
-    status: entry.meta.status || '',
-  }));
-  import('./utils.js').then(({ createIconsIn }) => { createIconsIn(bar.root); });
+  setTimeout(() => {
+    if (currentStepId !== nodeSessionId || !popupOverlay || !entry.view.visible) return;
+    renderModelBadge();
+    if (nodeSessionId.startsWith('external-')) mountExternalModelControl(popupOverlay, nodeSessionId);
+    mobileSheetBack(popupOverlay, closeStepPopup);
 
-  // 手机端简化批（作者令 2026-11-06 10:00/12:03）：手机层 chrome 化——顶带状态
-  // 胶囊 / 右上 ⋯ 详情浮层 / 右下悬浮终止钮 / 标题行 ✕ 退役；stopBtn/retryBtn 是
-  // **同一节点**迁位（syncManageControls 线路零复制）。桌面 ⇒ null，零影响。
-  bgMobileChromeApi = mountBgAgentMobileChrome({
-    overlay: popupOverlay, modal, bar, nodeSessionId, agentName, taskDescription,
-  });
+    const bar = buildManageBar();
+    footer.querySelector('.fa-manage-slot')?.replaceWith(bar.root);
+    entry.manageBar = bar;
+    bindManageActions(bar, () => currentStepId, () => ({
+      name: agentName || taskDescription || entry.meta.agentName || entry.meta.task || '',
+      status: entry.meta.status || '',
+    }));
+    import('./utils.js').then(({ createIconsIn }) => { createIconsIn(bar.root); });
+    updateFooterStatus(entry);
 
-  // delegate 收起式摘要条（两层架构批 WF-01：brief 摘要一行 + 点开 brief/结果
-  // 全文）——桌面挂弹窗头与聊天体之间；手机层迁入 ⋯ 详情浮层
-  // （口径③任务内容全文在详情里；自动展开一次，二级折叠保留）。
-  // 任务面去重批（作者令 2026-11-07「顶部的任务可以不显示，因为蓝色气泡里已经
-  // 包含了」）：桌面传 hideTask（条收成结果条，任务只由蓝色气泡 + 页脚承载）；
-  // 手机层不传（⋯ 详情里的任务全文是口径③的载力面，主界面本来就没有它）。
-  // #752「会话在做什么」条同迁（口径⑥：灰行——最近动作 / 本会话无后台任务——
-  // 收进 ⋯ 详情，主界面只留顶栏 + 消息流 + 悬浮终止钮）。15s 自刷新拍、关闭即停。
-  const stripHost = bgMobileChromeApi ? bgMobileChromeApi.sheetBody : modal;
-  const stripAnchor = bgMobileChromeApi ? bgMobileChromeApi.sheetAnchor : entry.container;
-  mountDelegateStrip(nodeSessionId, stripHost, stripAnchor, { hideTask: !bgMobileChromeApi });
-  if (bgMobileChromeApi) bgMobileChromeApi.autoExpandStrip(bgMobileChromeApi.sheetBody, nodeSessionId);
-  if (stripHost instanceof HTMLElement) {
-    mountSessionWorkStrip(nodeSessionId, stripHost, stripAnchor);
-  }
-
-  updateFooterStatus(entry);
+    setTimeout(() => {
+      if (currentStepId !== nodeSessionId || !popupOverlay || !entry.view.visible) return;
+      bgMobileChromeApi = mountBgAgentMobileChrome({
+        overlay: popupOverlay, modal, bar, nodeSessionId, agentName, taskDescription,
+      });
+      if (bgMobileChromeApi) updateFooterStatus(entry);
+      setTimeout(() => {
+        if (currentStepId !== nodeSessionId || !popupOverlay || !entry.view.visible) return;
+        const stripHost = bgMobileChromeApi ? bgMobileChromeApi.sheetBody : modal;
+        const stripAnchor = bgMobileChromeApi ? bgMobileChromeApi.sheetAnchor : entry.container;
+        mountDelegateStrip(nodeSessionId, stripHost, stripAnchor, { hideTask: !bgMobileChromeApi });
+        if (entry.lastRawMsgs) fillStripTaskBody(nodeSessionId, entry.lastRawMsgs);
+        if (bgMobileChromeApi) bgMobileChromeApi.autoExpandStrip(bgMobileChromeApi.sheetBody, nodeSessionId);
+        if (stripHost instanceof HTMLElement) {
+          mountSessionWorkStrip(nodeSessionId, stripHost, stripAnchor);
+        }
+      }, 24);
+    }, 16);
+  }, 0);
 
   popupOverlay.addEventListener('click', (e) => {
     const target = e.target;
@@ -721,7 +774,18 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
   // single scroll-machinery installer, so the follow decision and the ↓ N pill
   // share ONE geometry probe per event). This is the pagination half it calls.
   const onScrollGate = () => {
-    if (entry.container.scrollTop < 100) requestOlderPage(entry);
+    if (entry.vlist) entry.vlist.onScroll();
+    if (Date.now() < (entry.suppressScrollGateUntil || 0)) return;
+    if (entry.container.scrollTop < 100 && entry.historyLoaded && !entry.view.pagination.loading && entry.view.pagination.hasMore) {
+      if (entry.scrollTopTimer) clearTimeout(entry.scrollTopTimer);
+      entry.scrollTopTimer = setTimeout(() => {
+        entry.scrollTopTimer = null;
+        if (Date.now() < (entry.suppressScrollGateUntil || 0)) return;
+        if (entry.view.visible && entry.container.scrollTop < 100) {
+          requestOlderPage(entry);
+        }
+      }, SCROLL_TOP_DEBOUNCE_MS);
+    }
   };
 
   // Per-view scroll-follow machinery: row counting + "↓ N new messages" pill
@@ -757,7 +821,7 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
     entry.historyLoaded = true;
     setActiveView(entry.view);
     entry.view.pagination.pendingInitialLoad = true;
-    sendWs({ type: 'getHistory', sessionId: nodeSessionId, limit: BG_PAGE_LIMIT });
+    sendWs({ type: 'getHistory', sessionId: nodeSessionId, limit: BG_PAGE_LIMIT, maxBytes: BG_MAX_PAGE_BYTES });
   }
 }
 
@@ -769,6 +833,7 @@ export function closeStepPopup() {
   if (currentStepId) {
     const entry = stepViews.get(currentStepId);
     if (entry) {
+      if (entry.scrollTopTimer) { clearTimeout(entry.scrollTopTimer); entry.scrollTopTimer = null; }
       entry.view.visible = false; // hidden — ws.js gates DOM rendering again
       // Mark the view dirty on EVERY close, so the next open runs the existing
       // refresh branch above (resetStream + clear the stale container +
@@ -783,6 +848,7 @@ export function closeStepPopup() {
       // EXEMPT"), so nothing else ever set it here — which is exactly why the
       // reopen case was broken.
       entry.view.dirtyWhileHidden = true;
+      if (entry.vlist) entry.vlist.collapseForHidden();
       getHiddenRoot().appendChild(entry.container);
       entry.footerEl = null;
       if (entry.meta.status === 'done') cleanupBgAgentView(currentStepId);
@@ -800,10 +866,15 @@ export function closeStepPopup() {
 export function removeStepView(sessionId) {
   const entry = stepViews.get(sessionId);
   if (entry) {
+    if (entry.scrollTopTimer) { clearTimeout(entry.scrollTopTimer); entry.scrollTopTimer = null; }
     delete chatViews[entry.view.id];
     // Release card iframe observers/browsing contexts BEFORE the container
     // detaches (D1, mem-diag 20260907 — same contract as P0-1 chat paths).
     cleanupCardIframes(entry.container);
+    if (entry.vlist) {
+      for (const it of entry.vlist.items) cleanupCardIframes(it.el);
+      entry.vlist.destroy();
+    }
     entry.container.remove();
     stepViews.delete(sessionId);
   }
@@ -925,18 +996,26 @@ setBgAgentStepInterceptor(interceptBgAgentStep);
  *  Returns false when no frame was sent: nothing older exists, a request is
  *  already in flight, or a page/row ceiling has been reached.
  *  @param {{ budgeted?: boolean }} [opts]  also apply the wall-clock budget (automatic run). */
-function requestOlderPage(entry, opts = {}) {
+function createHistoryStage(entry) {
+  const stage = document.createElement('div');
+  stage.className = 'flow-agent-chat';
+  if (entry?.container?.dataset?.nfBareProcessRows) stage.dataset.nfBareProcessRows = entry.container.dataset.nfBareProcessRows;
+  if (entry?.container?.dataset?.nfBgFoldProcess) stage.dataset.nfBgFoldProcess = entry.container.dataset.nfBgFoldProcess;
+  return stage;
+}
+
+function requestOlderPage(entry) {
   const pag = entry.view.pagination;
-  const bf = entry.backfill;
-  if (!bf || !pag || pag.loading || !pag.hasMore || !(pag.offset > 0)) return false;
-  if (bf.pages >= BG_MAX_BACKFILL_PAGES || bf.rows >= BG_MAX_BACKFILL_ROWS) return false;
-  if (opts.budgeted) {
-    if (!bf.startedAt) bf.startedAt = Date.now();
-    if (Date.now() - bf.startedAt > BG_BACKFILL_BUDGET_MS) return false;
+  if (!pag || pag.loading || !pag.hasMore || !(pag.offset > 0)) return false;
+  if (entry.scrollTopTimer) {
+    clearTimeout(entry.scrollTopTimer);
+    entry.scrollTopTimer = null;
   }
+  entry.suppressScrollGateUntil = Date.now() + 400;
   pag.loading = true;
+  syncHistoryBar(entry);
   setActiveView(entry.view);
-  sendWs({ type: 'getHistory', sessionId: entry.view.sessionId, limit: BG_PAGE_LIMIT, beforeIndex: pag.offset });
+  sendWs({ type: 'getHistory', sessionId: entry.view.sessionId, limit: BG_PAGE_LIMIT, beforeIndex: pag.offset, maxBytes: BG_MAX_PAGE_BYTES });
   return true;
 }
 
@@ -962,10 +1041,13 @@ export function handleBgAgentHistory(msg) {
 
   const view = entry.view;
   view.pagination.loading = false;
+  entry.suppressScrollGateUntil = Date.now() + 800;
 
   const isInitialLoad = view.pagination.pendingInitialLoad;
   if (isInitialLoad) {
     view.pagination.pendingInitialLoad = false;
+    entry.historyLoaded = true;
+    entry.renderGen = (entry.renderGen || 0) + 1;
     if (dirtyDurableHistories.has(msg.sessionId)) {
       dirtyDurableHistories.delete(msg.sessionId);
       setTimeout(refreshDurablePopupHistory, 0);
@@ -993,45 +1075,41 @@ export function handleBgAgentHistory(msg) {
     // stays in place.
     const preserveLive = !historyCarriesRenderedRows(msg.messages);
     if (preserveLive) {
-      // Detach the rows first (they are the LATER part of the timeline), then
-      // let history render into the emptied container, then re-attach. Moving
-      // nodes preserves identity and listeners, so a still-open stream bubble
-      // stays attached and keeps rendering, and a closed round keeps its rows.
-      // Injected rows are the one kind the frame re-provides (they are
-      // persisted before they are broadcast), so they are dropped here to keep
-      // the bubble count exact — the history copy is byte-identical.
-      const keptLive = document.createDocumentFragment();
-      for (const child of Array.from(entry.container.children)) {
+      const keptLive = [];
+      const seenLive = new Set();
+      const liveCandidates = entry.vlist.items.length
+        ? entry.vlist.items.map((it) => it.el)
+        : Array.from(entry.container.children);
+      for (const child of liveCandidates) {
+        if (!child || seenLive.has(child)) continue;
+        if (child === entry.vlist.historyBar || child.classList?.contains('bgagent-vspacer-top') || child.classList?.contains('bgagent-vspacer-bottom')) continue;
         if (child.querySelector && child.querySelector('.bubble.injected')) continue;
-        keptLive.appendChild(child);
+        seenLive.add(child);
+        keptLive.push(child);
       }
-      entry.container.innerHTML = '';
       view.pagination.offset = msg.offset;
       view.pagination.total = msg.total;
       view.pagination.hasMore = msg.hasMore;
-      // Fresh load cycle → fresh (bounded) back-fill budget.
-      entry.backfill.pages = 0;
-      entry.backfill.rows = 0;
-      entry.backfill.startedAt = Date.now();
-      entry.backfill.active = !!msg.hasMore;
 
+      const { preparedMsgs, truncatedMap } = prepareMessagesForPopup(msg.messages);
+      const prevActive = activeView;
       setActiveView(view);
-      // #346 boundary fix: mid-turn tail stays flat when the agent is still
-      // active (running/thinking/tool/frozen/stuck) — terminal event gathers it.
+      const origChat = view.dom.chat;
+      const stage = createHistoryStage(entry);
+      view.dom.chat = stage;
       const busyTail = ['running', 'thinking', 'tool', 'frozen', 'stuck'].includes(entry.meta.status);
-      restoreFromBackendHistory(msg.messages, { busyTail });
-      // 九点⑦：首刷回执含派发 brief（首条 delegate 注入行全文）→ 详情条任务区回填。
+      restoreFromBackendHistory(preparedMsgs, { busyTail, scrollToBottom: false });
+      view.dom.chat = origChat;
+      if (prevActive !== view) setActiveView(prevActive);
+      attachMarkdownExpandButtons(stage, msg.messages, truncatedMap);
       fillStripTaskBody(msg.sessionId, msg.messages);
-      entry.container.appendChild(keptLive);
+
+      entry.vlist.setInitialRows(Array.from(stage.children).concat(keptLive));
+      syncHistoryBar(entry);
 
       requestAnimationFrame(() => {
         entry.container.scrollTop = entry.container.scrollHeight;
       });
-      // Bounded head-seek: the injected task prompt — and any other early row —
-      // sits at index 0, which the tail page never reached.
-      if (entry.backfill.active && !requestOlderPage(entry, { budgeted: true })) {
-        entry.backfill.active = false;
-      }
       return true;
     }
     // Frame reproduces the container (its rows are persisted live): keep the
@@ -1039,7 +1117,6 @@ export function handleBgAgentHistory(msg) {
     // per-session buffers, which state.js accumulates for EVERY session — so
     // the stream state broken by the wipe is restored, not dropped.
     cleanupCardIframes(entry.container);
-    entry.container.innerHTML = '';
     view.resetStream();
     const sid = view.sessionId;
     if (state.sessionTexts[sid]) view.stream.aiText = state.sessionTexts[sid];
@@ -1047,72 +1124,101 @@ export function handleBgAgentHistory(msg) {
     view.pagination.offset = msg.offset;
     view.pagination.total = msg.total;
     view.pagination.hasMore = msg.hasMore;
-    // Fresh load cycle → fresh (bounded) back-fill budget.
-    entry.backfill.pages = 0;
-    entry.backfill.rows = 0;
-    entry.backfill.startedAt = Date.now();
-    entry.backfill.active = !!msg.hasMore;
 
-    setActiveView(view);
-    // #346 boundary fix: mid-turn tail stays flat when the agent is still
-    // active (running/thinking/tool/frozen/stuck) — terminal event gathers it.
+    const rawMsgs = Array.isArray(msg.messages) ? msg.messages : [];
+    entry.lastRawMsgs = rawMsgs;
+    const tailCount = rawMsgs.length > 1 ? 1 : rawMsgs.length;
+    const tailMsgs = rawMsgs.slice(rawMsgs.length - tailCount);
+    const headMsgs = rawMsgs.slice(0, rawMsgs.length - tailCount);
+
+    const renderSliceToStage = (sliceMsgs, sliceOpts) => {
+      const { preparedMsgs, truncatedMap } = prepareMessagesForPopup(sliceMsgs);
+      const prevActive = activeView;
+      setActiveView(view);
+      const origChat = view.dom.chat;
+      const stage = createHistoryStage(entry);
+      view.dom.chat = stage;
+      restoreFromBackendHistory(preparedMsgs, sliceOpts);
+      view.dom.chat = origChat;
+      if (prevActive !== view) setActiveView(prevActive);
+      attachMarkdownExpandButtons(stage, sliceMsgs, truncatedMap);
+      return Array.from(stage.children);
+    };
+
     const busyTail = ['running', 'thinking', 'tool', 'frozen', 'stuck'].includes(entry.meta.status);
-    restoreFromBackendHistory(msg.messages, { busyTail });
-    // 九点⑦：首刷回执含派发 brief（首条 delegate 注入行全文）→ 详情条任务区回填。
-    fillStripTaskBody(msg.sessionId, msg.messages);
+    const gen = entry.renderGen;
+    setTimeout(() => {
+      if (entry.renderGen !== gen || !entry.view.visible) return;
+      const tailEls = renderSliceToStage(tailMsgs, { busyTail, scrollToBottom: false });
+      setTimeout(() => {
+        if (entry.renderGen !== gen || !entry.view.visible) return;
+        entry.vlist.setInitialRows(tailEls);
+        syncHistoryBar(entry);
+        requestAnimationFrame(() => {
+          entry.container.scrollTop = entry.container.scrollHeight;
+        });
 
-    requestAnimationFrame(() => {
-      entry.container.scrollTop = entry.container.scrollHeight;
-    });
-    // Bounded head-seek: the injected task prompt — and any other early row —
-    // sits at index 0, which the tail page never reached. Walk back page by
-    // page until index 0 is in hand or a ceiling trips.
-    if (entry.backfill.active && !requestOlderPage(entry, { budgeted: true })) {
-      entry.backfill.active = false;
-    }
+        if (headMsgs.length > 0 || rawMsgs.length > 0) {
+          setTimeout(() => {
+            if (entry.renderGen === gen && entry.view.visible) {
+              fillStripTaskBody(msg.sessionId, rawMsgs);
+            }
+          }, 30);
+          let cursor = headMsgs.length;
+          const pumpHead = () => {
+            if (entry.renderGen !== gen || !entry.view.visible || cursor <= 0) return;
+            const nextStart = Math.max(0, cursor - 1);
+            const slice = headMsgs.slice(nextStart, cursor);
+            cursor = nextStart;
+            if (slice.length > 0) {
+              const els = renderSliceToStage(slice, { scrollToBottom: false });
+              for (const el of els) {
+                if (el instanceof Element && el.classList.contains('row')) el.classList.add('prepend-skip-anim');
+              }
+              setTimeout(() => {
+                if (entry.renderGen !== gen || !entry.view.visible) return;
+                entry.vlist.prependRows(els);
+              }, 0);
+            }
+            if (cursor > 0) setTimeout(pumpHead, 64);
+          };
+          if (cursor > 0) setTimeout(pumpHead, 64);
+        }
+      }, 0);
+    }, 0);
     return true;
   }
 
-  // Older page → prepend. Same guard as the primary window's scroll-up path:
-  // skip a response that is not older than what is already rendered (a
-  // duplicate offset-0 page is NOT skipped — offset 0 is the oldest page).
-  if (msg.offset >= view.pagination.offset) return true;
-  // Panel closed mid-walk: stop fetching instead of filling a hidden
-  // container. The next full load re-runs a fresh bounded cycle.
-  if (!view.visible) { entry.backfill.active = false; return true; }
+  // Older page → prepend (仅由用户主动点击「加载更早的消息」或滚顶防抖触发，不再自动回填).
+  if (msg.offset >= view.pagination.offset) {
+    syncHistoryBar(entry);
+    return true;
+  }
+  if (!view.visible) {
+    syncHistoryBar(entry);
+    return true;
+  }
 
-  const bf = entry.backfill;
-  bf.pages += 1;
-  bf.rows += (msg.messages || []).length;
-
-  const prevScrollHeight = entry.container.scrollHeight;
-  const prevScrollTop = entry.container.scrollTop;
-  // restoreFromBackendHistory renders into activeView.dom.chat — point the view
-  // at a detached staging div for the duration of the call (the primary
-  // window's scroll-up path swaps the same way), then move the rendered rows
-  // to the top and restore the reading position.
+  const { preparedMsgs, truncatedMap } = prepareMessagesForPopup(msg.messages);
   const prevActive = activeView;
   setActiveView(view);
   const origChat = view.dom.chat;
-  const stage = document.createElement('div');
+  const stage = createHistoryStage(entry);
   view.dom.chat = stage;
-  restoreFromBackendHistory(msg.messages, { scrollToBottom: false });
+  restoreFromBackendHistory(preparedMsgs, { scrollToBottom: false });
   view.dom.chat = origChat;
   if (prevActive !== view) setActiveView(prevActive);
-  const fragment = document.createDocumentFragment();
-  while (stage.firstChild) {
-    const child = stage.firstChild;
-    // `classList` lives on Element, not on ChildNode; text nodes keep the old
-    // "no classList ⇒ skip" branch and any Element (incl. SVG) is still tagged.
+  attachMarkdownExpandButtons(stage, msg.messages, truncatedMap);
+
+  const prependedEls = [];
+  for (const child of Array.from(stage.children)) {
     if (child instanceof Element && child.classList.contains('row')) child.classList.add('prepend-skip-anim');
-    fragment.appendChild(child);
+    prependedEls.push(child);
   }
-  entry.container.prepend(fragment);
-  entry.container.scrollTop = prevScrollTop + (entry.container.scrollHeight - prevScrollHeight);
+  entry.vlist.prependRows(prependedEls);
   view.pagination.offset = msg.offset;
   view.pagination.hasMore = msg.hasMore;
-  if (!msg.hasMore) bf.active = false;
-  if (bf.active && !requestOlderPage(entry, { budgeted: true })) bf.active = false;
+  syncHistoryBar(entry);
   return true;
 }
 

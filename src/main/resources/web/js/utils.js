@@ -1889,6 +1889,18 @@ function toolImgRefEl(paths, alts) {
  * @param {{detailHtml?:string, promptText?:string|null, content?:string|null, label?:string, labelTail?:string}} spec
  * @param {boolean} full true=全文（展开面），false=预览面（≤TOOL_PREVIEW_LINES 行，遗留）
  */
+const TOOL_EXPAND_CHUNK_LINES = 120;
+const TOOL_EXPAND_CHUNK_CHARS = 16000;
+
+function appendToolContentChunk(container, chunkText, label) {
+  for (const block of splitToolBodyImages(chunkText)) {
+    if (block.kind === 'img') { container.appendChild(toolImgRefEl(block.paths, block.alts)); continue; }
+    const highlighted = renderHighlightedContent(block.text, label);
+    container.insertAdjacentHTML('beforeend',
+      highlighted || '<pre class="tool-body-pre">' + escapeHtml(block.text) + '</pre>');
+  }
+}
+
 function mountToolFold(container, { detailHtml = '', promptText = null, content = null, label = '', labelTail = '' }, full) {
   if (detailHtml) container.insertAdjacentHTML('beforeend', detailHtml);
   // 摘要行只显 label 首行（单行摘要面）；label 第二行（"Tool(args)\n  (detail)" 形态
@@ -1902,12 +1914,36 @@ function mountToolFold(container, { detailHtml = '', promptText = null, content 
   }
   if (!content) return;
   const src = full ? String(content) : capLines(content, TOOL_PREVIEW_LINES).text;
-  for (const block of splitToolBodyImages(src)) {
-    if (block.kind === 'img') { container.appendChild(toolImgRefEl(block.paths, block.alts)); continue; }
-    const highlighted = renderHighlightedContent(block.text, label);
-    container.insertAdjacentHTML('beforeend',
-      highlighted || '<pre class="tool-body-pre">' + escapeHtml(block.text) + '</pre>');
+  const lines = src.split('\n');
+  if (!full || (lines.length <= TOOL_EXPAND_CHUNK_LINES && src.length <= TOOL_EXPAND_CHUNK_CHARS)) {
+    appendToolContentChunk(container, src, label);
+    return;
   }
+  let cursor = 0;
+  const renderNextChunk = (oldBtn) => {
+    if (oldBtn) oldBtn.remove();
+    let end = Math.min(cursor + TOOL_EXPAND_CHUNK_LINES, lines.length);
+    let slice = lines.slice(cursor, end).join('\n');
+    while (end > cursor + 1 && slice.length > TOOL_EXPAND_CHUNK_CHARS) {
+      end = Math.max(cursor + 1, Math.floor(cursor + (end - cursor) / 2));
+      slice = lines.slice(cursor, end).join('\n');
+    }
+    cursor = end;
+    appendToolContentChunk(container, slice, label);
+    const remaining = lines.length - cursor;
+    if (remaining > 0) {
+      const moreBtn = document.createElement('button');
+      moreBtn.type = 'button';
+      moreBtn.className = 'ds-tool-expand-more';
+      moreBtn.textContent = `继续展开（剩余 ${remaining} 行）`;
+      moreBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        renderNextChunk(moreBtn);
+      });
+      container.appendChild(moreBtn);
+    }
+  };
+  renderNextChunk(null);
 }
 
 /**
@@ -2285,6 +2321,7 @@ export function refreshScrollPill(view) {
 // sets in sync if the tuck set ever changes.
 export function countsAsRealMessage(row) {
   if (!row || !row.classList || !row.classList.contains('row')) return false;
+  if (row.dataset && row.dataset.nfVirtualHistory === '1') return false;
   if (row.classList.contains('user')) return false;
   if (row.classList.contains('thinking-row')) return false;
   if (row.classList.contains('tool')) return false;
@@ -2721,4 +2758,18 @@ export function onMinuteTick(cb) {
       }
     }
   };
+}
+
+if (typeof window !== 'undefined' && !window.__nfMdWarmed) {
+  window.__nfMdWarmed = true;
+  const warmMd = () => {
+    try {
+      if (typeof marked !== 'undefined') {
+        renderMarkdownWithMath('### 预热 ok\n\n- 要点 **b** `c`\n\n```js\nfunction f(x) { return x; }\n```', true, { report: false });
+      } else {
+        setTimeout(warmMd, 50);
+      }
+    } catch (_) {}
+  };
+  setTimeout(warmMd, 20);
 }
