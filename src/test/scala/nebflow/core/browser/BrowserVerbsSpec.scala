@@ -392,8 +392,8 @@ class BrowserVerbsSpec extends CatsEffectSuite:
 
   // ══════════ 3. 注册面 ══════════
 
-  test("注册面：浏览器动词（现十一名）进 TOOL_MAP，eq 同实例，ALL_TOOLS 暴露 schema，均要求可信执行身份") {
-    assertEquals(verbNames.size, 11)
+  test("注册面：浏览器动词（现十四名）进 TOOL_MAP，eq 同实例，ALL_TOOLS 暴露 schema，均要求可信执行身份") {
+    assertEquals(verbNames.size, 14)
     verbNames.foreach { n =>
       assert(ToolRegistry.TOOL_MAP.contains(n), s"$n must be registered")
       assert(ToolRegistry.TOOL_MAP(n).requiresTrustedExecutionIdentity, s"$n requires trusted identity")
