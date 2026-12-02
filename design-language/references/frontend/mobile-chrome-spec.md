@@ -162,10 +162,10 @@ make mobile-dock-float                               # 单闸入口（= FRONTEND
 | 16 | 社交·设备会话 (`conversation-device`) | `panelHeader` + `sessionHead` 身份头族 | `js/mobile/sessionHead.js` (`conversation`) | 同好友会话：`.mh-idhead` + `.mh-sess-more.g2-fab` 挂设备描述入口 |
 | 17 | 聊天根 (`chat`) | `chatChrome` 身份头族 | `js/mobile/chatChrome.js` | `#mobile-fab-layer.ds-chrome-band` + `.mh-chrome-btn.g2-fab` + `.mh-idhead` 共享胶囊外框 |
 | 18 | Dock 根页 (`messages`/`contacts`/`workbench`) | 无顶部悬浮件（仅流内搜索/Logo） | `js/mobile/navController.js` | 登记免检：无顶部悬浮返回/胶囊按钮 |
-| 19 | 待办首页 (`tasks`) | `panelHeader` 左钮 + `todoApple` 动作胶囊 | `js/mobile/todoAppleFace.js` | 左钮走 `panelHeader`，右上 `.ta-pill.nf-glass` 对齐 `--band-d`/`--mchrome-top` |
+| 19 | 待办首页 (`tasks`) | `panelHeader` 左钮 + `todoV2Panel` | `js/mobile/todoAppleFace.js` / `js/todoV2Panel.js` | 左钮走 `panelHeader`（`.mobile-back-btn.g2-fab`），页体挂载 `.v2-shell`（含 `.v2-header` 与底部 `.v2-fab`） |
 | 20 | 待办列表 (`todo-apple-list`) | `panelHeader` 左钮 | `js/mobile/todoAppleFace.js` | 左钮走 `panelHeader` 共享族 |
 | 21 | 待办详情 (`todo-apple-item`) | `panelHeader` 左钮 + `todoApple` 动作槽 | `js/mobile/todoAppleFace.js` | 左钮走 `panelHeader`，右上 `.ta-pill.nf-glass` + `.ta-save.g2-fab` 对齐共享令牌 |
-| 22 | 待办快速决策 (`todo-quick-decision`) | `panelHeader` 左钮 + `todoApple` 动作槽 | `js/mobile/todoAppleFace.js` | 左钮走 `panelHeader`，右上 `.ta-pill.nf-glass` + `.ta-save.g2-fab` 对齐共享令牌 |
+| 22 | 待办快速决策 (`todo-quick-decision`) | `panelHeader` 左钮 + `todoV2Panel` | `js/mobile/todoAppleFace.js` / `js/todoV2Panel.js` | 左钮走 `panelHeader`（`.mobile-back-btn.g2-fab`），页体挂载 `.v2-shell` |
 | 23 | 待办列表右上菜单 (`todoFace`) | 共享圆钮 `.g2-fab` | `js/todoFace.js` | `.tfl-topmenu-btn.g2-fab` 统一消费 `--band-d` (48px) 与 `--mchrome-top` (16px) |
 | 24 | Canvas 查看器顶栏 (`canvas` / `canvas-doc`) | `canvasStrip` + `.g2-fab` | `js/mobile/navController.js` | `.mf-cv-toolbar.ds-chrome-band` 左右 `.g2-fab` 去多余阴影/圆角差异；`.mf-strip-chip.on` 标题禁 `ellipsis` 与截断 |
 | 25 | Canvas 叠卡视图 (`canvas-stack`) | `panelHeader` / `canvasStack` 共享族 | `js/mobile/navController.js` | `.mf-stack-head` 对齐共享零高悬浮带 + 标题胶囊 + `.mf-stack-x.g2-fab` (48px / 20px 图标) |

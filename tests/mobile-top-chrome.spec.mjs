@@ -361,13 +361,12 @@ const SCENARIOS = [
   {
     id: 'tasks',
     left: '.mobile-page[data-page="tasks"].live .mobile-back-btn',
-    right: '.mobile-page[data-page="tasks"].live .ta-pill',
     open: async (page) => {
       await page.evaluate(async () => {
         const nav = await import('/js/mobile/navController.js');
         nav.pushPage('tasks');
       });
-      await page.waitForSelector('.mobile-page[data-page="tasks"].live .ta-pill', { timeout: 10000 });
+      await page.waitForSelector('.mobile-page[data-page="tasks"].live .v2-shell', { timeout: 10000 });
     },
   },
   {
@@ -398,14 +397,13 @@ const SCENARIOS = [
   {
     id: 'todo-quick-decision',
     left: '.mobile-page[data-page="todo-quick-decision"].live .mobile-back-btn',
-    right: '.mobile-page[data-page="todo-quick-decision"].live .ta-save',
     open: async (page) => {
       await page.evaluate(async () => {
         const nav = await import('/js/mobile/navController.js');
         nav.pushPage('tasks');
         setTimeout(() => nav.pushPage('todo-quick-decision'), 80);
       });
-      await page.waitForSelector('.mobile-page[data-page="todo-quick-decision"].live .ta-save', { timeout: 10000 });
+      await page.waitForSelector('.mobile-page[data-page="todo-quick-decision"].live .v2-shell', { timeout: 10000 });
     },
   },
   {
