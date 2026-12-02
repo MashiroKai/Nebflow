@@ -37,6 +37,14 @@ import { setSideBarCollapsed, isMobileViewport } from './activityBar.js';
 import { splitCapsuleLabel, createTextMeasurer, capsuleTextAvail, CAPSULE_ELLIPSIS } from './capsuleLabel.js';
 // 文档收藏（2026-11-23 前端功能批）：胶囊左座收藏钮 + 侧边栏收藏区；存储与渲染单源在 canvasFavorites.js。
 import { toggleFavoritePath, isFavoritePath, onFavoritesChange, FAV_STAR_PATH } from './canvasFavorites.js';
+// canvas-notify-unify 批（2026-12-02，阶段 1 样张）：统一通知宿主层。仅
+// `?notifyDemo=1` 时挂载与转译；常态零行为（initCanvasNotifyDemo 内部自判）。
+import {
+  initCanvasNotify,
+  publish as publishCanvasNotice,
+  dismissKind as dismissCanvasNoticeKind,
+  hasNotice as hasCanvasNotice,
+} from './canvasNotify.js';
 // keyboard-first 三期：叠卡/胶囊环/卡窗的键位搬进规则表（keyRules.js），本模块
 // 提供三件事——① 状态 → 上下文键（派生，无推送）② 动作函数（deckKeyAction 等）
 // ③ 不再持有任何 document 级 keydown 监听。
@@ -222,37 +230,23 @@ const canvasWriter = createCanvasWriterClient({
 const CLAIM_RETRY_DELAYS_MS = [500, 1000, 2000];
 let claimEnsurePromise = null;
 
-function canvasPersistAlertEl() {
-  let el = document.getElementById('canvas-persist-alert');
-  if (!el) {
-    el = document.createElement('div');
-    el.id = 'canvas-persist-alert';
-    el.hidden = true;
-    el.setAttribute('role', 'status');
-    // R5（component-contract）：DOM 走构建器，不走裸 innerHTML（文案经 t() 且
-    // 全部 textContent，零 HTML 拼接面）。
-    const text = document.createElement('span');
-    text.className = 'canvas-persist-alert-text';
-    text.textContent = t('canvas.persistSyncFailed');
-    const retry = document.createElement('button');
-    retry.type = 'button';
-    retry.className = 'canvas-persist-retry';
-    retry.textContent = t('canvas.retry');
-    retry.addEventListener('click', () => { ensureCanvasWriterClaim(); });
-    el.appendChild(text);
-    el.appendChild(retry);
-    document.body.appendChild(el);
-  }
-  return el;
-}
-
 function showCanvasPersistAlert() {
-  canvasPersistAlertEl().hidden = false;
+  publishCanvasNotice({
+    id: 'canvas-persist-alert',
+    kind: 'persist-alert',
+    tone: 'status',
+    title: t('canvas.persistSyncFailed'),
+    attrs: { id: 'canvas-persist-alert', role: 'status' },
+    actions: [{
+      label: t('canvas.retry'),
+      extraClass: 'canvas-persist-retry',
+      onClick: () => { ensureCanvasWriterClaim(); },
+    }],
+  });
 }
 
 function hideCanvasPersistAlert() {
-  const el = document.getElementById('canvas-persist-alert');
-  if (el) el.hidden = true;
+  dismissCanvasNoticeKind('persist-alert');
 }
 
 /** 显式申请席位（前移触发点 + 有界重试）。火后不理；进行中去重；成功（晋升）在
@@ -1956,42 +1950,27 @@ const UPDATE_HINT_CLASS = 'canvas-update-hint';
 function showUpdateHint(entry) {
   const pane = entry && entry.paneEl;
   if (!pane || !pane.isConnected) return;
-  if (pane.querySelector('.' + CONFLICT_BAR_CLASS)) return;
-  if (pane.querySelector('.' + UPDATE_HINT_CLASS)) return;
-  const chip = document.createElement('div');
-  chip.className = UPDATE_HINT_CLASS;
-  chip.setAttribute('role', 'status');
-  chip.dataset.path = entry.absPath || '';
-  chip.setAttribute('style', [
-    // md 族查看器的滚动面是 pane 内 absolute inset:0（split.css .canvas-md-scroll），
-    // 会盖住 pane 静态流子元素的指针层——relative+z:5 把提示抬到滚动面之上、
-    // 圆钮簇（z:10）之下（与下方冲突条同修，见彼处注释）。
-    'position:relative', 'z-index:5',
-    'display:flex', 'align-items:center', 'gap:var(--ds-space-inline-gap)',
-    'margin:var(--cv-safe-top, 56px) var(--ds-space-indent-x) var(--ds-space-2)', 'padding:var(--ds-space-2) var(--ds-space-inline-x) var(--ds-space-2) var(--ds-space-3)',
-    'border-radius:var(--ds-radius-button)',
-    'background:rgba(28,30,38,0.92)', 'color:#f4f5f7',
-    'font:var(--ds-fs-hint)/1.4 -apple-system,"Segoe UI",sans-serif',
-    'border:1px solid rgba(255,255,255,0.12)',
-    'box-shadow:0 4px 14px rgba(0,0,0,0.22)',
-  ].join(';'));
-  const text = document.createElement('span');
-  text.className = 'canvas-update-hint-text';
-  text.textContent = t('canvas.updateHint');
-  text.setAttribute('style', 'flex:1 1 auto;');
-  const now = document.createElement('button');
-  now.className = 'canvas-update-hint-refresh';
-  now.type = 'button';
-  now.textContent = t('canvas.updateNow');
-  now.setAttribute('style', 'flex:0 0 auto;cursor:pointer;padding:var(--ds-space-1) var(--ds-space-inline-x);border-radius:var(--ds-radius-input);border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.14);color:inherit;font:inherit;');
-  now.onclick = () => { refreshFileTab(entry); };
-  chip.append(text, now);
-  pane.prepend(chip);
+  if (hasCanvasNotice('file-conflict', pane)) return;
+  if (hasCanvasNotice('file-update', pane)) return;
+  publishCanvasNotice({
+    kind: 'file-update',
+    tone: 'update',
+    title: t('canvas.updateHint'),
+    paneEl: pane,
+    extraClass: UPDATE_HINT_CLASS,
+    attrs: { role: 'status', 'data-path': entry.absPath || '' },
+    actions: [{
+      label: t('canvas.updateNow'),
+      extraClass: 'canvas-update-hint-refresh',
+      onClick: () => { refreshFileTab(entry); },
+    }],
+  });
 }
 
 /** 撤某页签的「有更新」提示（幂等；页签不在 = 无事可做）。 */
 function hideUpdateHint(entry) {
-  entry?.paneEl?.querySelector('.' + UPDATE_HINT_CLASS)?.remove();
+  const pane = entry?.paneEl;
+  if (pane) dismissCanvasNoticeKind('file-update', pane);
 }
 
 // 迟滞判定的只读测试面（spec 断言常数 = 60s 与 t=59/t=60 边界用；零行为能力，
@@ -2019,43 +1998,28 @@ const CONFLICT_BAR_CLASS = 'nf-file-conflict';
 function showExternalConflict(entry) {
   const pane = entry && entry.paneEl;
   if (!pane || !pane.isConnected) return;
-  hideUpdateHint(entry);  // 冲突条是更强提示（自带重载一键），顶掉弱一档的「有更新」
-  const old = pane.querySelector('.' + CONFLICT_BAR_CLASS);
-  if (old) old.remove();
-  const bar = document.createElement('div');
-  bar.className = CONFLICT_BAR_CLASS;
-  bar.setAttribute('role', 'status');
-  bar.dataset.path = entry.absPath || '';
-  bar.setAttribute('style', [
-    // canvas-auto-refresh 批顺手修（E4b 验收暴露）：md 族查看器的滚动面是 pane 内
-    // absolute inset:0（split.css .canvas-md-scroll），盖住本条的指针层 ⇒ md 页签
-    // 上「保留/重载」两键看得见点不着（B7-2 落地即如此，未被抓到——彼时验收走
-    // 的是代码页签）。relative+z:5 抬到滚动面之上、圆钮簇（z:10）之下。
-    'position:relative', 'z-index:5',
-    'display:flex', 'align-items:center', 'gap:var(--ds-space-inline-gap)',
-    'margin:var(--cv-safe-top, 56px) var(--ds-space-indent-x) var(--ds-space-2)', 'padding:var(--ds-space-2) var(--ds-space-inline-x) var(--ds-space-2) var(--ds-space-3)',
-    'border-radius:var(--ds-radius-button)',
-    'background:rgba(28,30,38,0.92)', 'color:#f4f5f7',
-    'font:var(--ds-fs-hint)/1.4 -apple-system,"Segoe UI",sans-serif',
-    'border:1px solid rgba(255,255,255,0.12)',
-    'box-shadow:0 4px 14px rgba(0,0,0,0.22)',
-  ].join(';'));
-  const text = document.createElement('span');
-  text.className = 'nf-file-conflict-text';
-  text.textContent = t('canvas.conflictDirty');
-  text.setAttribute('style', 'flex:1 1 auto;');
-  const keep = document.createElement('button');
-  keep.className = 'nf-file-conflict-keep';
-  keep.textContent = t('canvas.conflictKeep');
-  keep.setAttribute('style', 'flex:0 0 auto;cursor:pointer;padding:var(--ds-space-1) var(--ds-space-inline-x);border-radius:var(--ds-radius-input);border:1px solid rgba(255,255,255,0.22);background:transparent;color:inherit;font:inherit;');
-  keep.onclick = () => { entry._externalConflict = null; bar.remove(); };
-  const reload = document.createElement('button');
-  reload.className = 'nf-file-conflict-reload';
-  reload.textContent = t('canvas.conflictReload');
-  reload.setAttribute('style', 'flex:0 0 auto;cursor:pointer;padding:var(--ds-space-1) var(--ds-space-inline-x);border-radius:var(--ds-radius-input);border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.14);color:inherit;font:inherit;');
-  reload.onclick = () => { entry._externalConflict = null; bar.remove(); refreshFileTab(entry, { force: true }); };
-  bar.append(text, keep, reload);
-  pane.prepend(bar);
+  hideUpdateHint(entry);
+  dismissCanvasNoticeKind('file-conflict', pane);
+  publishCanvasNotice({
+    kind: 'file-conflict',
+    tone: 'warn',
+    title: t('canvas.conflictDirty'),
+    paneEl: pane,
+    extraClass: CONFLICT_BAR_CLASS,
+    attrs: { role: 'status', 'data-path': entry.absPath || '' },
+    actions: [
+      {
+        label: t('canvas.conflictKeep'),
+        extraClass: 'nf-file-conflict-keep',
+        onClick: () => { entry._externalConflict = null; dismissCanvasNoticeKind('file-conflict', pane); },
+      },
+      {
+        label: t('canvas.conflictReload'),
+        extraClass: 'nf-file-conflict-reload',
+        onClick: () => { entry._externalConflict = null; dismissCanvasNoticeKind('file-conflict', pane); refreshFileTab(entry, { force: true }); },
+      },
+    ],
+  });
 }
 
 /** Which live file tab owns this absolute path (null when none is open). */
@@ -2616,29 +2580,12 @@ export async function openWorkspaceItem(item) {
   const viaRestore = item.viaRestore || requestedFilePaths.delete(absPath) || (itemKey && requestedFilePaths.delete(itemKey)) || requestedFilePaths.delete(item.path);
 
   // BEGIN BROWSER TAKEOVER VIEWER GLUE
-  if (itemType === 'browser-takeover') {
-    if (!item.correlationId || !item.ticket) return;
-    if (tabs.has(id)) { setActiveTab(id); return; }
-    const entry = openTab(id, '浏览器人工接管', { type: 'browser-takeover' });
-    if (!entry) return;
-    const viewer = await importFileViewers();
-    if (!viewer) { renderFilePlaceholder(entry.paneEl, t('canvas.unreadableHint'), id); return; }
-    const { renderFile } = viewer;
-    await renderFile(entry.paneEl, { itemType, ticket: item.ticket, correlationId: item.correlationId });
-    return;
-  }
-  // BU 按需围观入口批 · 支3（设计稿 §三）：围观签 `browser-watch:<agent会话id>`
-  // ——一个 agent 一签，重复点击聚焦既有签不重复建签（幂等腿与接管签同款）。
-  // 人点钮打开 = 显式腿，开签即激活（标签页闸不动）；agent 侧永不自动开围观签。
-  if (itemType === 'browser-watch') {
-    if (!item.agentSessionId || !item.ticket) return;
-    if (tabs.has(id)) { setActiveTab(id); return; }
-    const entry = openTab(id, t('browserWatch.tabTitle', { name: String(item.agentName || '').trim() }), { type: 'browser-watch' });
-    if (!entry) return;
-    const viewer = await importFileViewers();
-    if (!viewer) { renderFilePlaceholder(entry.paneEl, t('canvas.unreadableHint'), id); return; }
-    const { renderFile } = viewer;
-    await renderFile(entry.paneEl, { itemType, ticket: item.ticket, agentSessionId: item.agentSessionId, agentName: item.agentName });
+  if (itemType === 'browser-takeover' || itemType === 'browser-watch') {
+    const { openBrowserWorkspaceTab } = await import('./viewers/browserTakeover.js');
+    await openBrowserWorkspaceTab(id, item, {
+      tabs, openTab, setActiveTab, disposeTabEditor, renderCanvasHeader, importFileViewers, renderFilePlaceholder,
+      getActiveTabId: () => activeTabId,
+    });
     return;
   }
   // END BROWSER TAKEOVER VIEWER GLUE
@@ -3503,6 +3450,24 @@ function deckFlushQueuedToggle() {
   deckFabToggle();
 }
 
+function fitDesktopCapsuleTitle(nameEl) {
+  if (!nameEl || document.body.classList.contains('mobile-layer')) return;
+  nameEl.style.fontSize = '';
+  if (!nameEl.clientWidth) return;
+  const baseSize = parseFloat(getComputedStyle(nameEl).fontSize) || 12;
+  const lhRatio = 1.25;
+  if (nameEl.scrollHeight <= Math.ceil(baseSize * lhRatio * 1.35)) return;
+  for (const sz of [11, 10]) {
+    nameEl.style.fontSize = sz + 'px';
+    if (nameEl.scrollHeight <= Math.ceil(sz * lhRatio * 1.35)) return;
+  }
+  for (const sz of [10.5, 9.5]) {
+    nameEl.style.fontSize = sz + 'px';
+    if (nameEl.scrollHeight <= Math.ceil(sz * lhRatio * 2.35)) return;
+  }
+  nameEl.style.fontSize = '9.5px';
+}
+
 // ── 居中标题头（v2①：常态头只留居中标题；deck 态兼作前卡卡顶名称条）──
 function renderCanvasHeader() {
   if (!deckTitleEl) {
@@ -3515,13 +3480,52 @@ function renderCanvasHeader() {
   const family = deckTypeFamily(entry);
   if (deckTitleIconEl) deckTitleIconEl.innerHTML = entry ? deckIconOf(family) : '';
   if (deckTitleNameEl) deckTitleNameEl.textContent = entry ? (entry.title || entry.id) : '看板';
+  const buStatusEl = document.getElementById('canvas-bu-status');
+  if (buStatusEl) {
+    const st = (entry && entry.buStatus) ? entry.buStatus : '';
+    if (st === 'takingOver' || st === 'pending') {
+      buStatusEl.hidden = false;
+      buStatusEl.dataset.status = st;
+      buStatusEl.textContent = t(st === 'takingOver' ? 'browserWatch.statusTakingOver' : 'browserWatch.pendingTag');
+    } else {
+      buStatusEl.hidden = true;
+      buStatusEl.textContent = '';
+      delete buStatusEl.dataset.status;
+    }
+  }
   deckTitleEl.classList.toggle('is-dirty', !!(entry && isTabDirty(entry)));
   syncHeaderActions();
   syncRefBackButton();   // F5 返回原文档：随激活页签重sync可见性/座位
   syncFavoriteButton();  // 收藏钮：随激活页签刷新已收藏态（胶囊左座）
+  if (deckTitleNameEl) fitDesktopCapsuleTitle(deckTitleNameEl);
   // 触屏常驻横向档同步（作者令 2026-11-05 12:10）：本函数是「页签集 / 激活签 /
   // 脏标记」三处变化的公共出口 ⇒ 横排胶囊环在这里对齐新状态（桌面腿 no-op）。
   if (ringSyncFn) ringSyncFn();
+}
+
+export function updateBrowserTabMeta(id, { title, buStatus } = {}) {
+  const entry = tabs.get(id);
+  if (!entry) return;
+  let changed = false;
+  if (title && title !== entry.title) {
+    entry.title = title;
+    const label = entry.tabEl?.querySelector('.canvas-tab-label, .tab-title, .canvas-tab-title');
+    if (label) label.textContent = title;
+    changed = true;
+  }
+  const nextStatus = buStatus || '';
+  if (nextStatus !== (entry.buStatus || '')) {
+    entry.buStatus = nextStatus;
+    if (entry.tabEl) {
+      if (nextStatus) entry.tabEl.dataset.buStatus = nextStatus;
+      else delete entry.tabEl.dataset.buStatus;
+    }
+    changed = true;
+  }
+  if (!changed) return;
+  if (activeTabId === id) renderCanvasHeader();
+  else if (ringSyncFn) ringSyncFn();
+  document.dispatchEvent(new CustomEvent('canvas-tab-meta-updated', { detail: { id } }));
 }
 
 /* ── Canvas 改造批②⑤（2026-10-31 作者令「顶栏换代：左叉号右堆叠视角钮」；
@@ -5590,6 +5594,13 @@ function initCapsuleRing() {
       const title = entry.title || entry.id;
       b.innerHTML = '<span class="cr-icon">' + deckIconOf(deckTypeFamily(entry)) + '</span>' +
         '<span class="cr-dot"></span><span class="cr-name"></span>';
+      if (entry.buStatus === 'takingOver' || entry.buStatus === 'pending') {
+        const badge = document.createElement('span');
+        badge.className = 'bu-header-status';
+        badge.dataset.status = entry.buStatus;
+        badge.textContent = t(entry.buStatus === 'takingOver' ? 'browserWatch.statusTakingOver' : 'browserWatch.pendingTag');
+        b.appendChild(badge);
+      }
       /* 标签文字：细指针腿与改前逐字一致（纯文本 + CSS ellipsis 尾切，桌面零变化）；
          粗指针腿留空，由 layout() 末尾 fillCapsuleNames() 按**实时可用宽**切成
          「可辨识前缀 … 关键尾部」（作者令 2026-11-05 第④条，切法单源 =
@@ -5651,15 +5662,28 @@ function initCapsuleRing() {
     const { ids, cursor } = ringState;
     const n = ids.length;
     const kids = /** @type {HTMLElement[]} */ ([...root.children]);
+    if (!coarsePointer()) {
+      for (const k of kids) fitDesktopCapsuleTitle(k.querySelector('.cr-name'));
+    }
     const centerKid = cursor >= 0 && cursor < n ? kids[cursor] : null;
     const h = centerKid ? centerKid.offsetHeight : 28;
     const out = Math.max(8, Math.min(24, h * RING_TOP_OUT));
     // 环锚面板纵深（真越出批视口版）= 锚视口 y − 面板视口顶（getBoundingClientRect，
     // 对 offsetParent 链免疫，语义与旧 hdr.offsetTop + root.offsetTop 同一）；
-    // edgeY 反解自「上缘位顶 = 锚 − edgeY − h/2 = 面板顶 − out」。
+    // edgeY 反解自「上缘位顶 = 锚 − edgeY − h/2 = 面板顶 − out」，
+    // 并按 3D 透视（perspective:640px, translateZ:-110px, rotateX:±34deg）反解
+    // 下缘胶囊屏幕顶边 >= 头部底沿 + 6px，确保零重叠、不压在头部下。
     const pr = panelEl.getBoundingClientRect();
+    const hdrRect = hdr.getBoundingClientRect();
+    const hdrHalf = (hdrRect.height || h) / 2;
+    const edgeMaxH = kids.reduce((mx, k) => Math.max(mx, k.offsetHeight || 0), h);
+    const PERSP = 640;
+    const EDGE_Z = 110;
+    const RAD34 = (34 * Math.PI) / 180;
+    const halfEdgeH = edgeMaxH / 2;
+    const minClearEdgeY = ((hdrHalf + 6) * (PERSP + EDGE_Z - halfEdgeH * Math.sin(RAD34))) / PERSP + halfEdgeH * Math.cos(RAD34);
     const ay = parseFloat(root.style.top) || 0;
-    const edgeY = Math.max(h + 2, ay - pr.top - h / 2 + out);
+    const edgeY = Math.max(minClearEdgeY, h + 2, ay - pr.top - h / 2 + out);
     for (let i = 0; i < kids.length; i++) {
       let rel = (i - cursor + n) % n;
       if (rel > n / 2) rel -= n;
@@ -6084,6 +6108,8 @@ export function quoteActiveCardRef() {
 
 /** Initialize canvas event listeners. Call on DOM ready. */
 export function initCanvas() {
+  // canvas-notify-unify 批（阶段 1 样张）：统一通知宿主层挂线（无 flag 零动作）。
+  initCanvasNotify();
   // 收藏变化回写胶囊钮态；列表由独立收藏面板承载。
   onFavoritesChange(() => syncFavoriteButton());
   writerChanged('reader');
@@ -6935,7 +6961,7 @@ function recordTombstone(id, entry = null) {
 
 // 页签存档的**唯一序列化核**（persistTabs 与失权端草稿共用；纯函数、零副作用）。
 // 过滤规则集中一处，禁第二份（第二份 = 漂移源：草稿与服务端存档的页签集合必须逐条同口径）。
-function collectSerializableTabs() {
+export function collectSerializableTabs() {
   const serializable = [];
   for (const [, t] of tabs) {
     if (readerLocalTabs.has(t.id)) continue;
@@ -6947,7 +6973,7 @@ function collectSerializableTabs() {
     // has no renderer for type 'url'). Losing URL tabs across a reload is
     // acceptable per spec.
     // BEGIN BROWSER TAKEOVER VIEWER GLUE
-    if (t.type === 'url' || t.type === 'browser-takeover') continue;
+    if (t.type === 'url' || t.type === 'browser-takeover' || t.type === 'browser-watch') continue;
     // END BROWSER TAKEOVER VIEWER GLUE
     // Skip retired panel tabs (2026-09-05 旧 UI 退役): the legacy
     // Teams/Flows panels no longer exist client-side — persisting them

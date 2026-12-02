@@ -33,9 +33,10 @@ import java.time.format.DateTimeFormatter
  */
 object MigrateCommand extends CliCommand:
   def name = "migrate"
-  def description = "Migrate a legacy flat data root into an isolated account root (originals preserved)"
+  private[cli] val DeprecationNotice = "已改名，请用 stand account migrate"
+  def description = "[deprecated — use 'stand account migrate'] Migrate a legacy flat data root into an isolated account root (originals preserved)"
   def subcommands = List(MigrateRun)
-  def examples = List("stand migrate", "stand migrate --force", "stand migrate --json")
+  def examples = List("stand account migrate", "stand account migrate --force", "stand account migrate --json")
 
   case class MigrateDeps(
     machineRoot: () => os.Path,
@@ -62,17 +63,20 @@ object MigrateCommand extends CliCommand:
     )
 
     def run(ctx: CliContext): IO[CliResult] =
-      val force = ctx.args.get("force").contains("true")
-      val json = ctx.json || ctx.args.get("json").contains("true")
-      GatewayConfig.load
-        .flatMap { cfg =>
-          executeMigrate(force, json, defaultDeps(cfg.port.value))
-        }
-        .handleErrorWith {
-          case e: PortRefusal => IO.pure(CliResult.Error(e.getMessage, 1))
-          case e => IO.pure(CliResult.Error(s"migrate failed: ${e.getMessage}", 1))
-        }
+      IO.blocking(System.err.println(DeprecationNotice)) *> runMigrate(ctx)
   end MigrateRun
+
+  private[cli] def runMigrate(ctx: CliContext): IO[CliResult] =
+    val force = ctx.args.get("force").contains("true")
+    val json = ctx.json || ctx.args.get("json").contains("true")
+    GatewayConfig.load
+      .flatMap { cfg =>
+        executeMigrate(force, json, defaultDeps(cfg.port.value))
+      }
+      .handleErrorWith {
+        case e: PortRefusal => IO.pure(CliResult.Error(e.getMessage, 1))
+        case e => IO.pure(CliResult.Error(s"migrate failed: ${e.getMessage}", 1))
+      }
 
   private[cli] def executeMigrate(
     force: Boolean,

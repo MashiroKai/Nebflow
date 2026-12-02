@@ -349,6 +349,7 @@ export const CHECKS = [
   // 页面的胶囊几何逐值正确（r999/三边 inset/blur 全在档）⇒ 只扫本体必全绿，而作者看到的
   // 红就在带区。单源正文 = design-language/references/frontend/mobile-chrome-spec.md。
   nodeCheck('mobile-dock-float', 'check-mobile-dock-float', ['static', 'frontend']),
+  nodeCheck('mobile-top-chrome', 'check-mobile-top-chrome', ['static', 'frontend']),
   nodeCheck('panel-unify', 'check-panel-unify', ['static', 'frontend']),
   nodeCheck('settings-ios-rows', 'check-settings-ios-rows'),
   // 前端设计要求批（ui-design-requirements 2026-11-18）：作者令「浮现式披露 / 不要有重复的
@@ -384,7 +385,7 @@ export const CHECKS = [
     // nebflow/net/，其余走具名豁免清单（棘轮：陈旧豁免项同判红）。独立脚本路线
     // （scala-layers 边收集只认 nebflow.* import，不覆盖本语义）；判据与豁免台账
     // 见 scripts/check-outbound-net.mjs 头注。
-    ['outbound-net', 'check-outbound-net'], ['windowless-win', 'check-windowless-win'],
+    ['outbound-net', 'check-outbound-net', { argv: [process.execPath, 'scripts/check-outbound-net.mjs', '--strict-empty'] }], ['windowless-win', 'check-windowless-win'],
     ['cross-platform', 'check-cross-platform'],
     ['provider-models', 'check-provider-modellist'],
     ['local-coupling', 'check-local-coupling'], ['tag-format', 'check-tag-format'],
@@ -446,6 +447,8 @@ export const CHECKS = [
     argv: [PYTHON, '-B', 'scripts/tests/commit-attribution.test.py'] },
   { name: 'visual-report-paths-tests', profiles: ['static'], timeoutMs: 120_000,
     argv: [PYTHON, '-B', 'scripts/tests/test-visual-report-paths.py'] },
+  { name: 'doc-figures-tests', profiles: ['static'], timeoutMs: 120_000,
+    argv: [PYTHON, '-B', 'scripts/tests/test-check-doc-figures.py'] },
   { name: 'stand-wt-tests', profiles: ['static'], timeoutMs: 120_000,
     argv: [PYTHON, '-B', 'scripts/tests/test_stand_wt.py'] },
   // 隔离启动守卫（panel-glass-align 落支批 2026-11-20 残差移植）：本仓的隔离跑法全靠

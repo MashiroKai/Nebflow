@@ -52,19 +52,43 @@ object RemoteUpdateAction:
   /** 已校验交接件。 */
   final case class StagedJar(path: os.Path, sha256: String, sizeBytes: Long)
 
+  private[hotupdate] def isWindowsOs(osName: String = sys.props.getOrElse("os.name", "")): Boolean =
+    osName.toLowerCase.contains("win")
+
+  /**
+   * Windows PowerShell 安装脚本正文（由 `runScript` 写入临时 `.ps1` 后经
+   * `powershell.exe -NoProfile -ExecutionPolicy Bypass -File ...` 执行，避开
+   * `/bin/sh` 缺失及 `cmd /c` 引号剥离陷阱）。
+   */
+  private[hotupdate] def psInstallScript(beta: Boolean): String =
+    val prefix = if beta then "$env:CHANNEL = 'beta'\n" else ""
+    s"${prefix}Invoke-Expression (Invoke-WebRequest -UseBasicParsing '${nebflow.shared.Branding.installPs1Url}').Content\n"
+
+  /** Windows 下拉起 `.ps1` 安装脚本的标准参数列表（路径含空格/中文时由 ProcessBuilder 原样传递）。 */
+  private[hotupdate] def buildPsFileInvocation(ps1Path: String): Seq[String] =
+    Seq("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps1Path)
+
+  /**
+   * 按操作系统构造 `overrideCmd`（验证注入命令）或 Unix 安装脚本的执行参数列表。
+   * Unix 维持 `/bin/sh -c`；Windows 走 `cmd.exe /c`（绝不硬编码 `/bin/sh`）。
+   */
+  private[hotupdate] def buildShellInvocation(cmd: String, isWindows: Boolean): Seq[String] =
+    if isWindows then Seq("cmd.exe", "/c", cmd)
+    else Seq("/bin/sh", "-c", cmd)
+
   /**
    * The exact install command this action would run for the given channel (single
    * source: [[runInstallScript]] executes what this returns, the hot-update batch-1
    * verification reads it without executing).
    */
   def installCommand(beta: Boolean): String =
-    val isWindows = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+    val isWindows = isWindowsOs()
     if beta then
       if isWindows then
-        """powershell -Command "$env:CHANNEL='beta'; iwr """ + nebflow.shared.Branding.installPs1Url + """ | iex" """
+        """powershell -NoProfile -ExecutionPolicy Bypass -Command "$env:CHANNEL='beta'; iwr """ + nebflow.shared.Branding.installPs1Url + """ | iex" """
       else "curl -fsSL " + nebflow.shared.Branding.installUrl + " | sh -s -- --beta"
     else if isWindows then
-      """powershell -Command "& { iwr """ + nebflow.shared.Branding.installPs1Url + """ | iex }" """
+      """powershell -NoProfile -ExecutionPolicy Bypass -Command "& { iwr """ + nebflow.shared.Branding.installPs1Url + """ | iex }" """
     else "curl -fsSL " + nebflow.shared.Branding.installUrl + " | sh"
 
   /** Run the install script. Returns Right(msg) on success, Left(error) on failure. */
@@ -191,9 +215,10 @@ object RemoteUpdateAction:
         logger.warn(
           s"[hotupdate] install command OVERRIDDEN by verification injection: $cmd — the real install script is NOT run"
         )
+        val argv = buildShellInvocation(cmd, isWindowsOs())
         IO.blocking {
           import sys.process.*
-          Process(Seq("/bin/sh", "-c", cmd), None, extraEnv*).!
+          Process(argv, None, extraEnv*).!
         }.map {
           case 0 => Right("verification install command succeeded")
           case code => Left(s"verification install command failed (exit code: $code)")
@@ -201,13 +226,34 @@ object RemoteUpdateAction:
           IO.pure(Left(s"verification install command error: ${Option(e.getMessage).getOrElse(e.toString)}"))
         )
       case None =>
-        IO.blocking {
-          import sys.process.*
-          Process(Seq("/bin/sh", "-c", installCommand(beta)), None, extraEnv*).!
-        }.flatMap {
-          case 0 => IO.pure(Right("Update installed, restarting..."))
-          case code => IO.pure(Left(s"Install script failed (exit code: $code)"))
-        }.handleErrorWith(e => IO.pure(Left(s"Install error: ${e.getMessage}")))
+        if isWindowsOs() then
+          IO.blocking {
+            val ps1 = os.temp(prefix = "stand-install-", suffix = ".ps1")
+            val bom = Array(0xef.toByte, 0xbb.toByte, 0xbf.toByte)
+            os.write.over(ps1, bom ++ psInstallScript(beta).getBytes(java.nio.charset.StandardCharsets.UTF_8), createFolders = true)
+            ps1
+          }.flatMap { ps1 =>
+            val argv = buildPsFileInvocation(ps1.toString)
+            IO.blocking {
+              import sys.process.*
+              Process(argv, None, extraEnv*).!
+            }.guarantee(IO.blocking(os.remove(ps1)).void.handleErrorWith(_ => IO.unit))
+              .flatMap {
+                case 0 => IO.pure(Right("Update installed, restarting..."))
+                case code => IO.pure(Left(s"Install script failed (exit code: $code)"))
+              }
+              .handleErrorWith(e => IO.pure(Left(s"Install error: ${e.getMessage}")))
+          }
+        else
+          val argv = buildShellInvocation(installCommand(beta), isWindows = false)
+          IO.blocking {
+            import sys.process.*
+            Process(argv, None, extraEnv*).!
+          }.flatMap {
+            case 0 => IO.pure(Right("Update installed, restarting..."))
+            case code => IO.pure(Left(s"Install script failed (exit code: $code)"))
+          }.handleErrorWith(e => IO.pure(Left(s"Install error: ${e.getMessage}")))
+        end if
     end match
   end runScript
 

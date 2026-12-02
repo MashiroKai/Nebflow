@@ -2203,6 +2203,33 @@ function bgRowActionsHtml({ rowKey, state, restorable = false, watch = null, age
     + '</span>';
 }
 
+/**
+ * 谁在 CU（操作电脑）判据：只读既有 `info.currentTool`（后端 AgentRecord.currentToolName
+ * ∪ 实时 agentToolStart），不另造状态；且仅在行处于活跃运行态（bgRowState === 'active'）
+ * 时为真，确保工具结束 / 冻结 / 退出后不残留。
+ * @param {any} info
+ * @returns {boolean}
+ */
+export function isCuToolActive(info) {
+  if (!info) return false;
+  if (bgRowState(info) !== 'active') return false;
+  const tool = String(info.currentTool || '').trim();
+  return /^desktop_/.test(tool);
+}
+
+/**
+ * 后台智能体行「正在操作电脑」图标（仅展示，无点击交互；桌面与手机同款）。
+ * @param {any} info
+ * @returns {string}
+ */
+export function bgCuIconHtml(info) {
+  if (!isCuToolActive(info)) return '';
+  const label = t('subagents.cuActive');
+  return '<span class="bg-row-cu" role="img" aria-label="' + escapeHtml(label) + '" title="' + escapeHtml(label) + '">'
+    + statusIcon('monitor', 13)
+    + '</span>';
+}
+
 export function bgTaskRowHtml(id, info, opts = {}) {
   const rawState0 = bgRowState(info);
   // 取消/失败可读批（bg-lifecycle 审计 D1，作者实证「取消长得很像完成」）：store 行的
@@ -2658,6 +2685,7 @@ export function bgTaskRowHtml(id, info, opts = {}) {
       '<div class="bg-task-line bg-task-main bg-task-row-line1">' +
         namePart +
         bgStatusHtml(statusState, { label: statusLabel, title: execution?.reason || chainTip, tone: statusTone }) +
+        bgCuIconHtml(info) +
         endedPart +
         uptimePart +
       '</div>' +
@@ -3482,14 +3510,27 @@ export function renderBgAgentDropdown() {
     });
   });
   // BU 支2（设计稿 §二）：围观钮 = 人点即显式意图——索票（一次一票 120s 只驻内存），
-  // 建签/聚焦由 browserWatchTicketResult 回执单点接（下方模块级订阅）。停冒泡：行体
-  // 点击仍是开详情。禁用态钮不进此分支（disabled 钮不派发 click）。
+  // 有几个窗口就开几页，默认聚焦正在接管或有待处理请求的那一页。
   listEl.querySelectorAll('[data-bg-watch]').forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       const sid = btn.getAttribute('data-bg-watch');
       if (!sid) return;
-      sendWs({ type: 'browserWatchTicket', agentSessionId: sid });
+      const bw = findAgentWatch(sid);
+      const windows = Array.isArray(bw && bw.windows) ? bw.windows : [];
+      if (windows.length > 0) {
+        const focusWin = windows.find(w => w.takingOver) || windows.find(w => w.pendingRequest) || windows[0];
+        const fs = String((focusWin && focusWin.session) || '').trim();
+        const ft = String((focusWin && focusWin.tabId) || '').trim();
+        const focusKey = (fs && ft) ? `browser-watch:${sid}:${fs}:${ft}` : (fs ? `browser-watch:${sid}:${fs}` : `browser-watch:${sid}`);
+        pendingWatchFocus.set(sid, { focusKey, remaining: windows.length });
+        for (const w of windows) {
+          sendWs({ type: 'browserWatchTicket', agentSessionId: sid, session: w.session, tabId: w.tabId });
+        }
+      } else {
+        pendingWatchFocus.delete(sid);
+        sendWs({ type: 'browserWatchTicket', agentSessionId: sid });
+      }
     });
   });
   const restoreAllBtn = headerEl ? headerEl.querySelector('[data-bg-restore-all]') : null;
@@ -3680,23 +3721,66 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 // 幂等聚焦，人点钮 = 显式腿，开签即激活）；引擎拒绝（暂无活跃浏览器会话等）
 // = 如实 toast，不伪装成签。行名（签题「浏览器围观 · <agent 短名>」）从面板行
 // 镜像取（快照权威；取不到 = 空串兜底，签仍开）。
+const pendingWatchFocus = new Map();
+function findAgentWatch(sid) {
+  for (const bucket of Object.values(state.sessionBgAgents || {})) {
+    const hit = Object.values(bucket || {}).find((e) => e && e.sessionId === sid);
+    if (hit) return hit.browserWatch || hit.watch || null;
+  }
+  return null;
+}
+
 onMessage('browserWatchTicketResult', (msg) => {
   const sid = String((msg && msg.agentSessionId) || '');
   if (!sid) return;
   if (msg.error) {
+    const batch = pendingWatchFocus.get(sid);
+    if (batch) {
+      batch.remaining -= 1;
+      if (batch.remaining <= 0) pendingWatchFocus.delete(sid);
+    }
     import('../modal.js').then((m) => m.showToast(t('subagents.watchTicketError', { error: String(msg.error) }), 'error')).catch(() => {});
     return;
   }
-  let agentName = '';
-  for (const bucket of Object.values(state.sessionBgAgents || {})) {
-    const hit = Object.values(bucket || {}).find((e) => e && e.sessionId === sid);
-    if (hit && hit.name) { agentName = hit.name; break; }
-  }
-  import('../canvas.js').then((c) => c.openWorkspaceItem({
-    id: `browser-watch:${sid}`,
-    itemType: 'browser-watch',
-    ticket: msg.ticket,
-    agentSessionId: sid,
-    agentName,
-  })).catch(() => { /* canvas 腿失败 = 签未开，重按面板钮即可（票一次性，重铸无副作用） */ });
+  import('../viewers/browserTakeover.js').then((bt) => {
+    let agentName = '';
+    for (const bucket of Object.values(state.sessionBgAgents || {})) {
+      const hit = Object.values(bucket || {}).find((e) => e && e.sessionId === sid);
+      if (hit && hit.name) { agentName = hit.name; break; }
+    }
+    const session = String((msg && msg.session) || '').trim();
+    const tabId = String((msg && msg.tabId) || '').trim();
+    const tabKey = bt.watchTabKey ? bt.watchTabKey(sid, session, tabId)
+      : ((session && tabId) ? `browser-watch:${sid}:${session}:${tabId}` : (session ? `browser-watch:${sid}:${session}` : `browser-watch:${sid}`));
+    const bw = findAgentWatch(sid);
+    const windows = Array.isArray(bw && bw.windows) ? bw.windows : [];
+    const winMeta = windows.find(w => (!tabId || String(w.tabId || '') === tabId) && (!session || !w.session || String(w.session) === session)) || null;
+    const rawTitle = String((msg && msg.title) || (winMeta && winMeta.title) || '').trim();
+    const rawUrl = String((msg && msg.url) || (winMeta && winMeta.url) || '').trim();
+    const title = (rawTitle || rawUrl) && bt.formatWindowLabel
+      ? bt.formatWindowLabel({ title: rawTitle, url: rawUrl, tabId, session })
+      : rawTitle;
+    const buStatus = winMeta && winMeta.takingOver
+      ? 'takingOver'
+      : ((winMeta && winMeta.pendingRequest) ? 'pending' : '');
+    const batch = pendingWatchFocus.get(sid);
+    let background = false;
+    if (batch) {
+      background = tabKey !== batch.focusKey;
+      batch.remaining -= 1;
+      if (batch.remaining <= 0) pendingWatchFocus.delete(sid);
+    }
+    return import('../canvas.js').then((c) => c.openWorkspaceItem({
+      id: tabKey,
+      itemType: 'browser-watch',
+      ticket: msg.ticket,
+      agentSessionId: sid,
+      agentName,
+      session,
+      tabId,
+      title,
+      buStatus,
+      background,
+    }));
+  }).catch(() => { /* canvas 腿失败 = 签未开，重按面板钮即可（票一次性，重铸无副作用） */ });
 });

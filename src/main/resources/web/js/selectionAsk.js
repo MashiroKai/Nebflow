@@ -113,6 +113,17 @@ function ensureDialog() {
     termLinks: (node) => { linkifyAskAnswer(node); },
   } });
   dlg = face.dialog;
+  if (typeof ResizeObserver === 'function' && dlg && dlg.panel) {
+    let rafId = 0;
+    const ro = new ResizeObserver(() => {
+      if (!isSelectionAskOpen() || rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        if (isSelectionAskOpen()) reseat();
+      });
+    });
+    ro.observe(dlg.panel);
+  }
   return dlg;
 }
 
@@ -156,11 +167,12 @@ export function openSelectionAsk(snapshot, anchor, span) {
   const s = ensureSession(sid);
   const segs = Array.isArray(snapshot && snapshot.segments) ? snapshot.segments : [];
   askContext = { sid, block: buildSelectionContext(snapshot), count: Math.max(1, segs.length) };
-  // 面板座位不再贴着入口钮（作者令 2026-11-26 23:15 B：从消息区顶部开始 + 把消息下拉
-  // 让位），故这里不再预量钮/选区矩形；被引用消息的位置由 seatDialogForward 在
-  // 占位插入后现量（见 keepReferenceBelow）。
-  // 选区跨度必须先取（面板一开、焦点进输入框，浏览器选区即被折叠）。
+  // 选区跨度与触发钮矩形必须先取（面板一开、按钮隐藏且焦点进输入框）。
   const cur = span || selectionSpan();
+  const ar = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
+  const anchorRect = ar && ar.width > 0 && ar.height > 0
+    ? { left: ar.left, right: ar.right, top: ar.top, bottom: ar.bottom, width: ar.width, height: ar.height }
+    : null;
   face.open();
   hideAnchor();
   // 面板内容走**转录行**（不手搓 DOM）：用户随后提问触发的 render 不会把这两行擦掉。
@@ -187,7 +199,7 @@ export function openSelectionAsk(snapshot, anchor, span) {
     `Ask about the ${askContext.count} selected message${askContext.count > 1 ? 's' : ''}…`,
   );
   d.input.style.height = 'auto';
-  seatDialogForward(d, cur);
+  seatDialogForward(d, cur, anchorRect);
   try { d.input.focus(); } catch { /* 无焦点环境（后台标签页）静默 */ }
   // 上一次的原文词条先撤回（气泡结构回到原样），再包这一次（既有腿）。
   unwrapExplainChips();
@@ -235,15 +247,9 @@ export function closeSelectionAsk() {
   reanchor();
 }
 
-// ── 面板座位（作者令 2026-11-26 23:15 B：「点击之后，会将消息下拉 保证对话框是从
-//    顶部开始」）───────────────────────────────────────────────────────────────
-// 落法 = **在消息滚动容器的顶部插入占位块把内容整体下拉**（不是滚消息列表）：
-//   · 滚列表滚不动多少——要"面板从顶开始且不盖当前消息"，消息必须整体下移一个面板
-//     的高度，滚列表只能把内容往上推（方向相反）；
-//   · 占位块可精确还原：关窗删掉占位、写回点开前的 scrollTop，视图回到原位（±1px）；
-//     滚列表方案要额外记录/恢复，且与主会话"贴底吸附"逻辑互相打架；
-//   · 手机档同理：占位在滚动容器内、面板固定顶部，软键盘弹起只是压小可用高度
-//     （下面按 visualViewport 重算上限），不靠滚列表重排，故不会把消息甩出视口。
+// ── 面板座位（ask-multiselect-ergonomics 批：按钮靠会话内部侧；弹窗按锚点与窗口可用
+//    空间自适应摆放——上方放不下翻到下方、左右越界内收、避开顶栏/输入栏/底栏/安全区、
+//    手机端空间不足时底部弹出限高可滚、流式增高时不抖不跳）─────────────────────────
 /** 消息滚动容器（主会话列的实际滚动宿主；找不到就退回 #chat 自身）。 */
 function scrollHostOf() {
   const chat = document.getElementById('chat');
@@ -258,42 +264,58 @@ function scrollHostOf() {
   return chat;
 }
 
-/** 面板可用高度上限：不压主输入条、不超出可视视口（软键盘弹起时 = visualViewport）。
- *  顶部基准 = **消息滚动视口**的实测上缘（#chat 自身或它的滚动宿主；桌面档 #chat 是
- *  滚动内容，其 rect.top 常为 0，直接拿它会把面板顶到视口最上沿）。 */
+/** 计算弹窗安全工作区（避开顶栏/通知带、主输入栏、手机底栏、画布与可视视口边缘）。 */
 function seatBounds() {
+  const vv = window.visualViewport;
+  const vw = vv && vv.width ? vv.width : window.innerWidth;
+  const vh = vv && vv.height ? vv.height : window.innerHeight;
+  const vLeft = vv ? vv.offsetLeft : 0;
+  const vTop = vv ? vv.offsetTop : 0;
+  const isMobile = document.body.classList.contains('mobile-layer') || vw <= 640;
+
   const chat = document.getElementById('chat');
   const host = scrollHostOf() || chat;
   const hostR = host && host.getBoundingClientRect ? host.getBoundingClientRect() : null;
-  const chatR = hostR || (chat ? chat.getBoundingClientRect() : { left: 4, top: 8, right: window.innerWidth - 4, width: window.innerWidth - 8 });
-  const vv = window.visualViewport;
-  const vh = vv && vv.height ? vv.height : window.innerHeight;
-  const bar = document.getElementById('input-bar');
-  const ib = bar ? bar.getBoundingClientRect() : null;
-  const barTop = ib && ib.height > 0 ? ib.top : vh;
-  const top = Math.max(8, Math.round(chatR.top));
-  const bottom = Math.max(top + 120, Math.min(barTop - 8, vh - 8));
-  return { top, bottom, maxH: Math.max(120, bottom - top), left: Math.max(4, Math.round(chatR.left)),
-    right: Math.min(window.innerWidth - 4, Math.round(chatR.right)) };
+  const chatR = hostR || (chat ? chat.getBoundingClientRect() : { left: vLeft + 8, top: vTop + 8, right: vLeft + vw - 8, bottom: vTop + vh - 8, width: vw - 16 });
+
+  let safeTop = vTop + 8;
+  for (const sel of ['#header', '#top-overlays', '#g2-edge-fade']) {
+    const el = document.querySelector(sel);
+    if (!el) continue;
+    const r = el.getBoundingClientRect();
+    if (r.height > 0 && r.bottom > safeTop && r.top < vTop + vh * 0.4) {
+      safeTop = Math.max(safeTop, Math.round(r.bottom) + 8);
+    }
+  }
+
+  let safeBottom = vTop + vh - 8;
+  for (const sel of ['#input-bar', '#mobile-dock']) {
+    const el = document.querySelector(sel);
+    if (!el) continue;
+    const r = el.getBoundingClientRect();
+    if (r.height > 0 && r.top > safeTop + 80) {
+      safeBottom = Math.min(safeBottom, Math.round(r.top) - 8);
+    }
+  }
+
+  const left = isMobile ? Math.round(vLeft + 8) : Math.max(Math.round(vLeft + 8), Math.round(chatR.left));
+  const right = isMobile ? Math.round(vLeft + vw - 8) : Math.min(Math.round(vLeft + vw - 8), Math.round(chatR.right));
+  const availH = Math.max(140, safeBottom - safeTop);
+  return {
+    top: safeTop,
+    bottom: safeBottom,
+    maxH: availH,
+    left,
+    right: Math.max(left + 200, right),
+    isMobile,
+  };
 }
 
 let pushEl = null;
 /** @type {{host: HTMLElement, top: number}|null} */
 let pushedFrom = null;
-
-/** 下拉占位：在滚动容器顶部插入高度 = 面板高 + 缝 的一块空白（aria-hidden，不朗读）。 */
-function pushMessages(h) {
-  const host = scrollHostOf();
-  if (!host || !h) return;
-  unpushMessages();
-  pushedFrom = { host, top: host.scrollTop };
-  pushEl = document.createElement('div');
-  pushEl.className = 'nf-ask-push';
-  pushEl.setAttribute('aria-hidden', 'true');
-  pushEl.style.height = Math.round(h) + 'px';
-  host.insertBefore(pushEl, host.firstChild);
-  host.scrollTop = pushedFrom.top; // 插入后按原滚动位置对齐（下拉而非平移）
-}
+/** @type {{placement: 'above'|'below'|'bottom-sheet', anchorTop: number, anchorBottom: number, left: number}|null} */
+let seatPlan = null;
 
 /** 撤下拉占位并还原点开前的滚动位置（幂等；关窗/重开/卸载都走这里）。 */
 function unpushMessages() {
@@ -306,44 +328,111 @@ function unpushMessages() {
   pushedFrom = null;
 }
 
-/** 让被引用的那条消息完整落在面板之下（能滚就滚一点；滚不动就保持）。 */
-function keepReferenceBelow(span, panelBottom) {
-  if (!span || !span.startB) return;
-  const host = scrollHostOf();
-  if (!host) return;
-  const r = span.startB.getBoundingClientRect();
-  const chat = document.getElementById('chat');
-  const chatR = chat ? chat.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
-  if (r.top >= panelBottom + 4) return; // 已在面板之下
-  const need = panelBottom + 4 - r.top;
-  const room = Math.max(0, host.scrollHeight - host.clientHeight - host.scrollTop);
-  host.scrollTop = host.scrollTop - Math.min(need, room) + 0;
+function syncPanelHeights(panel, maxH) {
+  const cap = Math.max(140, Math.round(maxH));
+  panel.style.maxHeight = cap + 'px';
+  const input = panel.querySelector('.ask-input');
+  const stateLine = panel.querySelector('.ask-state-line');
+  const addr = panel.querySelector('.ask-addr');
+  const cs = getComputedStyle(panel);
+  const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+  const chromeH = (input ? input.offsetHeight : 48)
+    + (stateLine && !stateLine.hidden ? stateLine.offsetHeight : 0)
+    + (addr && !addr.hidden ? addr.offsetHeight : 0)
+    + padY + 12;
+  const colMax = Math.max(72, cap - chromeH);
+  panel.style.setProperty('--ask-col-maxh', colMax + 'px');
 }
 
-/** 面板座位（桌面/手机同一条：从消息区顶部开始 + 下拉让位 + 高度上限）。 */
-function seatDialogForward(d, span) {
-  const panel = d.panel;
-  const b = seatBounds();
-  panel.style.left = b.left + 'px';
-  panel.style.top = b.top + 'px';
+function applySeatGeometry(panel, b, placement, anchorTop, anchorBottom, desiredLeft) {
+  const availW = Math.max(200, b.right - b.left);
+  if (b.isMobile) {
+    panel.style.width = Math.min(availW, 420) + 'px';
+  } else {
+    panel.style.width = '';
+  }
+  const gap = 10;
+  let maxH = b.maxH;
+  if (placement === 'above') {
+    maxH = Math.max(140, Math.min(b.maxH, Math.round(anchorTop - gap - b.top)));
+  } else if (placement === 'below') {
+    maxH = Math.max(140, Math.min(b.maxH, Math.round(b.bottom - (anchorBottom + gap))));
+  } else {
+    maxH = Math.max(140, Math.min(b.maxH, Math.round(b.maxH * (b.isMobile ? 0.72 : 0.85))));
+  }
+  syncPanelHeights(panel, maxH);
+
+  const pw = panel.offsetWidth || Math.min(372, availW);
+  const ph = Math.min(maxH, panel.offsetHeight || maxH);
+  // 桌面端（画布开/关）在对话区内右侧对齐，留 12px 常规边距，把左侧空间让给列宽拉手；
+  // 宽度仍按内容自适应，仅超出可用宽度时收到左沿。手机端维持居中落位。
+  const rightMargin = b.isMobile ? 0 : 12;
+  const left = b.isMobile
+    ? Math.round(b.left + (availW - pw) / 2)
+    : Math.round(Math.max(b.left, b.right - rightMargin - pw));
+
+  let top;
+  if (placement === 'above') {
+    top = Math.max(b.top, Math.round(anchorTop - gap - ph));
+  } else if (placement === 'below') {
+    top = Math.min(Math.max(b.top, Math.round(anchorBottom + gap)), Math.max(b.top, b.bottom - ph));
+  } else {
+    top = Math.max(b.top, Math.round(b.bottom - ph));
+  }
+
+  panel.style.left = left + 'px';
+  panel.style.top = top + 'px';
   panel.style.right = 'auto';
   panel.style.bottom = 'auto';
-  panel.style.maxHeight = Math.round(b.maxH) + 'px';
-  const h = Math.min(b.maxH, panel.offsetHeight || b.maxH);
-  pushMessages(h + 8);
-  // 占位插入后再量面板底（内容变化会改列高），并保被引用消息在面板之下。
-  const bottom = b.top + Math.min(h, b.maxH);
-  keepReferenceBelow(span, bottom);
+  panel.dataset.askPlacement = placement;
+  seatPlan = { placement, anchorTop, anchorBottom, left };
 }
 
-/** 软键盘/视口变化：面板跟着重算座位与上限（手机档必须验这一档）。 */
+/** 面板自适应座位：按锚点与选区可用空间，优先贴近选区上方；上方不足翻到下方；
+ *  两侧都受限（尤其手机端/窄高/键盘弹起）则落到底部安全区限高可滚。 */
+function seatDialogForward(d, span, anchorRect) {
+  const panel = d.panel;
+  const b = seatBounds();
+  const br = span && span.startB && span.startB.getBoundingClientRect ? span.startB.getBoundingClientRect() : null;
+  const er = span && span.endB && span.endB.getBoundingClientRect ? span.endB.getBoundingClientRect() : null;
+  const selTop = br && er ? Math.min(br.top, er.top) : (anchorRect ? anchorRect.top : Math.round((b.top + b.bottom) / 2));
+  const selBottom = br && er ? Math.max(br.bottom, er.bottom) : (anchorRect ? anchorRect.bottom : selTop);
+
+  syncPanelHeights(panel, b.maxH);
+  const pw = panel.offsetWidth || Math.min(372, b.right - b.left);
+  const ph = Math.min(b.maxH, panel.offsetHeight || 240);
+  const gap = 10;
+
+  const spaceAbove = Math.max(0, Math.round(selTop - gap - b.top));
+  const spaceBelow = Math.max(0, Math.round(b.bottom - (selBottom + gap)));
+
+  let placement;
+  if (spaceAbove >= ph) {
+    placement = 'above';
+  } else if (spaceBelow >= ph) {
+    placement = 'below';
+  } else if (b.isMobile) {
+    placement = 'bottom-sheet';
+  } else if (Math.max(spaceAbove, spaceBelow) >= 180) {
+    placement = spaceAbove >= spaceBelow ? 'above' : 'below';
+  } else {
+    placement = 'bottom-sheet';
+  }
+
+  const refCenterX = anchorRect
+    ? (anchorRect.left + anchorRect.right) / 2
+    : (br ? (br.left + br.right) / 2 : (b.left + b.right) / 2);
+  const desiredLeft = Math.round(refCenterX - pw / 2);
+
+  applySeatGeometry(panel, b, placement, selTop, selBottom, desiredLeft);
+}
+
+/** 软键盘/视口/内容高度变化：保持已选方向重算座位与上限，避免抖跳。 */
 function reseat() {
   if (!dlg || !isSelectionAskOpen || !isSelectionAskOpen()) return;
-  const s = seatBounds();
-  dlg.panel.style.left = s.left + 'px';
-  dlg.panel.style.top = s.top + 'px';
-  dlg.panel.style.maxHeight = Math.round(s.maxH) + 'px';
-  if (pushEl) pushEl.style.height = Math.round(Math.min(s.maxH, dlg.panel.offsetHeight || s.maxH) + 8) + 'px';
+  const b = seatBounds();
+  const plan = seatPlan || { placement: b.isMobile ? 'bottom-sheet' : 'above', anchorTop: b.bottom, anchorBottom: b.top, left: b.left };
+  applySeatGeometry(dlg.panel, b, plan.placement, plan.anchorTop, plan.anchorBottom, plan.left);
 }
 
 /** 把「用户选中的是哪几段字」压成可重建的坐标：{起行 msgId, 起行的正文字符偏移,
@@ -721,21 +810,24 @@ function placeAnchor(span) {
   // （#input-bar）与覆盖段气泡都不得被这枚钮盖住（「气泡不许遮住输入框」+ M2 非相交
   // 判据）；避让是**尽力**口径，候选全不合法时退回期望位，绝不外溢。
   const bar = document.getElementById('input-bar');
+  const mobileDock = document.getElementById('mobile-dock');
   const avoid = [
     ...(bar ? [bar.getBoundingClientRect()] : []),
+    ...(mobileDock ? [mobileDock.getBoundingClientRect()] : []),
     br,
     er,
   ];
-  // 带外落法需要外侧真有位置：窄屏里用户气泡可贴到会话列外缘（实测 390 档右缘 374、
-  // 钮 48 ⇒ 374+8+48 > 视口 390-4），此时硬走外边会被夹回气泡上方，纵向居中立刻失效。
-  // 故这里按**实测可行**选档：外侧放得下 ⇒ outward（同侧带外，B16 与 21 日 G6 的既有
-  // 验收）；放不下 ⇒ 退回内侧（贴气泡另一侧，仍然"在气泡外侧、不压文字、纵向居中"，
-  // 作者 23:15 的三条硬要求都在，只是退一格）。两条都对得上，不存在第三种几何。
-  const bounds = { left: 4, right: window.innerWidth - 4 };
+  // 靠会话内部侧（ask-multiselect-ergonomics 批）：按钮优先贴在气泡朝向会话中线的
+  // 内侧（outward: false）。仅当内侧实测放不下且外侧放得下时，才退回外侧。
+  const bounds = { left: Math.max(4, Math.round(cr.left)), right: Math.min(window.innerWidth - 4, Math.round(cr.right)) };
   const sideOfRef = (br.left + br.width / 2) >= (cr.left + cr.width / 2) ? 'right' : 'left';
+  const innerFits = sideOfRef === 'right'
+    ? (br.left - 8 - w) >= bounds.left
+    : (br.right + 8 + w) <= bounds.right;
   const outerFits = sideOfRef === 'right'
     ? (br.right + 8 + w) <= bounds.right
     : (br.left - 8 - w) >= bounds.left;
+  const useOutward = !innerFits && outerFits;
   const pos = placeAskAnchor({
     // 纵向基准 = 起选气泡（G6 + 23:15 令）：按钮中心对齐该气泡中心，不取覆盖段跨度。
     reference: { left: br.left, right: br.right, width: br.width, top: br.top, bottom: br.bottom },
@@ -745,14 +837,12 @@ function placeAnchor(span) {
     gap: 8,
     horizontalBounds: bounds,
     avoid,
-    // 主会话多选档优先贴**外边**（契约见 placeAskAnchor 的 @param outward）；只有外侧
-    // 实测放不下时才退内侧。缺省内侧仍留给规则面板入口 —— 同一函数，不各写一份几何。
-    outward: outerFits,
+    outward: useOutward,
   });
   btn.dataset.askSide = pos.side;
   btn.dataset.bubbleSide = pos.side;
   btn.dataset.spanCount = String(span.multi ? selectionSegments(span).length : 1);
-  btn.dataset.askPos = outerFits ? 'outer' : 'inner-fit';
+  btn.dataset.askPos = useOutward ? 'outer-fit' : 'inner';
   btn.style.top = Math.round(pos.top) + 'px';
   btn.style.left = Math.round(pos.left) + 'px';
   anchorSpan = span;
@@ -863,7 +953,10 @@ export function selectionExplainFrame(type, msg) {
   if (p.row) p.row.text = text;
   // 面板开着 ⇒ 就地换掉那一行正文（不整列重渲：重渲会吞掉正在飞的回答 spinner）。
   const node = explainNode();
-  if (node) node.textContent = text;
+  if (node) {
+    node.textContent = text;
+    if (isSelectionAskOpen()) reseat();
+  }
   // 弹窗开着 ⇒ 同步到最新解释（回包晚于点击时）。
   const tipEl = /** @type {HTMLElement|null} */ (document.querySelector('.nf-term-tip.interactive, .nf-term-tip'));
   if (explainPickEl && explainPickEl.isConnected && explainTipBody && tipEl && tipEl.style.display !== 'none') {

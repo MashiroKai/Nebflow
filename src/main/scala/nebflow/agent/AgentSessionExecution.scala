@@ -1899,7 +1899,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         // 权限 Ask/AskUserQuestion 等待由前端 askUser 处理器既有
                         // 「抑制 timer」契约覆盖，包裹会反向重武装 timer，故排除）。
                         withToolHeartbeat(nebflow.core.summarizeToolCall(call), state.wsSend, isSubagent, sessionIdOpt)(
-                          executeTool(call, callCtx)
+                          withAuthoritativeFallbackGuard(call, callCtx, resources, state, sessionIdOpt)(
+                            executeTool(call, callCtx)
+                          )
                         )
                     case PermissionDecision.Ask =>
                       askUserPermission(call, state, resources, permissionDeferredRef, permissionDenialsRef, callCtx)
@@ -2332,6 +2334,61 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
      */
     case Deny(reason: String)
 
+  private def effectiveAuthoritativeCwd(call: ToolCall, toolCtx: ToolContext): Option[String] =
+    call
+      .input("cwd")
+      .flatMap(_.asString)
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .orElse(toolCtx.sessionCwd.map(_.trim).filter(_.nonEmpty))
+      .orElse(toolCtx.projectBinding.filter(_.isLocal).map(_.projectRoot.trim).filter(_.nonEmpty))
+      .orElse(Option(toolCtx.projectRoot).map(_.trim).filter(_.nonEmpty))
+
+  private def withAuthoritativeFallbackGuard(
+    call: ToolCall,
+    toolCtx: ToolContext,
+    resources: SharedResources,
+    state: AgentState,
+    sessionIdOpt: Option[String]
+  )(exec: IO[ToolExecResult]): IO[ToolExecResult] =
+    if call.name != "Bash" then exec
+    else
+      for
+        cfg <- resources.providerRegistry.currentConfig
+        authConfig = nebflow.core.tools.AuthoritativeFilesConfig.fromJsonOpt(cfg.authoritativeFiles)
+        role = nebflow.core.tools.AuthoritativeWritePolicy.SessionRole.fromToolContext(toolCtx)
+        cwdOpt = effectiveAuthoritativeCwd(call, toolCtx)
+        gateDecision = nebflow.core.tools.AgentInstructionWriteGate.evaluate(call, role, authConfig, cwdOpt)
+        sid = sessionIdOpt.getOrElse("")
+        agentName = toolCtx.agentDef.map(_.name).getOrElse("agent")
+        rootSid = Option(state.session.rootSessionId).filter(_.nonEmpty).orElse(sessionIdOpt)
+        res <- nebflow.core.tools.AuthoritativeFallbackGuard.wrapExecution(
+          call = call,
+          role = role,
+          gateDecision = gateDecision,
+          config = authConfig,
+          cwdOpt = cwdOpt,
+          projectRoot = Option(toolCtx.projectRoot).map(_.trim).filter(_.nonEmpty),
+          sessionId = sid,
+          agentName = agentName,
+          onRollback = ev =>
+            state
+              .wsSend(
+                Json.obj(
+                  "type" -> "authoritativeFileReverted".asJson,
+                  "sessionId" -> sid.asJson,
+                  "rootSessionId" -> rootSid.asJson,
+                  "agent" -> agentName.asJson,
+                  "file" -> ev.protectedLabel.asJson,
+                  "path" -> ev.path.asJson,
+                  "deleted" -> ev.deleted.asJson,
+                  "message" -> ev.message.asJson
+                )
+              )
+              .handleErrorWith(_ => IO.unit)
+        )(exec)
+      yield res
+
   private def auditAuthoritativeRootWrite(
     call: ToolCall,
     matched: nebflow.core.tools.AuthoritativeFiles.ProtectedMatch,
@@ -2370,7 +2427,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       cfg <- resources.providerRegistry.currentConfig
       authConfig = nebflow.core.tools.AuthoritativeFilesConfig.fromJsonOpt(cfg.authoritativeFiles)
       role = nebflow.core.tools.AuthoritativeWritePolicy.SessionRole.fromToolContext(toolContext)
-      decision <- nebflow.core.tools.AgentInstructionWriteGate.evaluate(call, role, authConfig) match
+      cwdOpt = effectiveAuthoritativeCwd(call, toolContext)
+      decision <- nebflow.core.tools.AgentInstructionWriteGate.evaluate(call, role, authConfig, cwdOpt) match
         case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.RequireCard(_) =>
           IO.pure(PermissionDecision.Ask)
         case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.AllowWithAudit(matched) =>
@@ -2395,7 +2453,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               // 宿主永拒 → 禁区（管理面/凭据形状）→ 只读禁区探针（密码框）→ 熔断；
               // 全过 ⇒ Ask（最高审确认卡），任一命中 ⇒ Deny（先于卡拒绝并落账）。
               if nebflow.core.desktop.DesktopWriteGate.isWriteVerb(call.name) then
-                desktopWritePreCardDecision(call, sessionId, toolContext)
+                desktopWritePreCardDecision(
+                  call,
+                  sessionId,
+                  toolContext,
+                  safetyAutoAll = mode == nebflow.core.SafetyMode.AutoAll
+                )
               else
                 IO.pure(
                   if ToolReversibility.isReversible(call.name, call.input, mode) then PermissionDecision.Allow
@@ -2464,7 +2527,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
   private def desktopWritePreCardDecision(
     call: ToolCall,
     sessionId: String,
-    toolContext: ToolContext
+    toolContext: ToolContext,
+    safetyAutoAll: Boolean = false
   ): IO[PermissionDecision] =
     val verb = call.name
     val input = call.input
@@ -2472,7 +2536,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     def denyAudit(code: String): IO[Unit] = writeDenyRow(call, toolContext, sessionId, "denied", code)
 
     val callerOk = nebflow.core.desktop.DesktopPolicy.callerAllowed(toolContext.isNebulaRoot, toolContext.sessionId)
-    nebflow.core.desktop.DesktopWriteGate.preCardDecision(callerOk, verb, input, sessionId).flatMap {
+    nebflow.core.desktop.DesktopWriteGate.preCardDecision(callerOk, verb, input, sessionId, safetyAutoAll).flatMap {
       case nebflow.core.desktop.DesktopWriteGate.PreCardOutcome.Allow(code) =>
         writeRow("allow-all", code) *> IO.pure(PermissionDecision.Allow)
       case nebflow.core.desktop.DesktopWriteGate.PreCardOutcome.Ask =>
@@ -2513,7 +2577,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               cfg <- resources.providerRegistry.currentConfig
               authConfig = nebflow.core.tools.AuthoritativeFilesConfig.fromJsonOpt(cfg.authoritativeFiles)
               role = nebflow.core.tools.AuthoritativeWritePolicy.SessionRole.fromToolContext(toolCtx)
-              gateDecision = nebflow.core.tools.AgentInstructionWriteGate.evaluate(call, role, authConfig)
+              cwdOpt = effectiveAuthoritativeCwd(call, toolCtx)
+              gateDecision = nebflow.core.tools.AgentInstructionWriteGate.evaluate(call, role, authConfig, cwdOpt)
               targetDeviceOpt = nebflow.core.tools.RealDiffPreview.resolveTargetDevice(call, Some(toolCtx))
               diffPreviewOpt <- nebflow.core.tools.RealDiffPreview.previewIO(
                 call,
@@ -2611,7 +2676,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 decision <- AgentCore.awaitPermissionDecisionBounded(
                   deferred,
                   if isWriteVerb then writeWaitMs else AgentCore.permissionWaitTimeoutMs,
-                  withdrawPermissionRequest(toolCtx.sharedResources, ridOpt)
+                  markPermissionRequestTimedOut(toolCtx.sharedResources, ridOpt)
                 )
                 _ <- permissionDeferredRef.set(None)
                 // R2 closure: the decision landed — restore Processing with a
@@ -2633,13 +2698,13 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                     val r =
                       if isWriteVerb then
                         ToolExecResult(
-                          s"写类确认卡等待超时（${afterMs / 1000}s 未决，设计稿口径 120s）：引擎侧自动拒绝并落账（计入连败，2 次连败将暂停写类 10 分钟）。",
+                          s"写类确认卡等待超时（${afterMs / 1000}s 未决，可用环境变量 NEBFLOW_DESKTOP_WRITE_CONFIRM_TIMEOUT_SEC 调整）：引擎侧自动拒绝并落账（计入连败，2 次连败将暂停写类 10 分钟；卡片保留，用户仍可迟到答复）。",
                           isError = true
                         )
                       else
                         ToolExecResult(
                           s"权限等待超时（${afterMs / 1000}s，可用环境变量 NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC 调整）："
-                            + "等待期间无任何可达窗口作答，已失败关闭——本次按拒绝处理（未计入用户拒绝）",
+                            + "等待期间未收到答复，本次按拒绝收口（未计入用户拒绝；卡片保留，用户仍可迟到答复）",
                           isError = true
                         )
                     auditTimeout *> logToolStructured(call, toolCtx, r).as(r)
@@ -2685,13 +2750,19 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
    * 与 `CleanupForSession` 的区别同 #147 接线段：不按 sourceSession 批量回收，同
    * 会话其它 pending 卡不受牵连。`ridOpt=None`（hub 未接线 / 本地渲染腿）⇒ no-op。
    */
-  private def withdrawPermissionRequest(
+  /**
+   * permission-card-timeout 批（2026-12-02）：等待超时后不再销毁 hub 槽位——改为发送
+   * `TimeoutRequest(rid)` 标记 `timedOut = true` 并广播 `askPermissionTimedOut`，
+   * 卡片保持可点，用户迟到答复仍可送达并唤醒对应会话。`ridOpt=None`（hub 未接线 / 本地
+   * 渲染腿）⇒ no-op。
+   */
+  private def markPermissionRequestTimedOut(
     resourcesOpt: Option[AgentRuntimePort],
     requestIdOpt: Option[String]
   ): IO[Unit] =
     requestIdOpt.traverse_ { rid =>
       resourcesOpt.traverse_(_.interactionHubRef.get.flatMap {
-        case Some(hub) => (hub ! InteractionHubCommand.CloseRequest(rid)).void
+        case Some(hub) => (hub ! InteractionHubCommand.TimeoutRequest(rid)).void
         case None => IO.unit
       })
     }
@@ -2824,7 +2895,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 decision <- AgentCore.awaitMcpPermissionDecisionBounded(
                   deferred,
                   AgentCore.permissionWaitTimeoutMs,
-                  withdrawPermissionRequest(toolCtx.sharedResources, ridOpt)
+                  markPermissionRequestTimedOut(toolCtx.sharedResources, ridOpt)
                 )
                 _ <- answerRef.set(None)
                 _ <- touchRegistryActivity(resources, state.sessionId, AgentStatus.Processing)
@@ -2832,7 +2903,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   case Left(afterMs) =>
                     val r = ToolExecResult(
                       s"mcpPermission 等待超时（${afterMs / 1000}s，可用环境变量 NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC 调整）："
-                        + "等待期间无任何可达窗口作答，已失败关闭——本次按拒绝处理（未计入用户拒绝）",
+                        + "等待期间未收到答复，本次按拒绝收口（未计入用户拒绝；卡片保留，用户仍可迟到答复）",
                       isError = true
                     )
                     logToolStructured(call, toolCtx, r).as(r)

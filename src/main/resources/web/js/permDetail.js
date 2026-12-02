@@ -430,7 +430,7 @@ export function renderPermDetail(host, detail, t, opts = {}) {
       return item;
     };
     row.appendChild(mkItem('scope', String(write.scope || 'single-action'), true));
-    const sec = Number(write.timeoutSec) || 120;
+    const sec = Number(write.timeoutSec) || 300;
     row.appendChild(mkItem('', '· ' + t('perm.detail.write.timeoutNote', { sec: String(sec) }), false));
     row.appendChild(mkItem('', '· ' + t('perm.detail.write.hostNote'), false));
     frag.appendChild(row);

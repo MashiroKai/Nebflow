@@ -10,6 +10,11 @@
 //      若出现在卡族选择器（FAMILY_CLASSES 中任一根类）的规则里，其值必须经 `var(--…)` 取得；
 //      出现 px 数值 / #十六进制 / rgb(a)( / gradient 字面量即红。
 //   R2 卡族登记 FAMILY_CLASSES：新增交互卡 = 在此登记其根类（单点，禁止散落）。
+//   R3 Ask 媒体预览不得出现放大镜角标（ask-media-no-magnifier 批 2026-12-02）：
+//      - web/css/*.css 不得出现 `.ask-media-zoom-btn`；
+//      - web/js/askMediaPreview.js 不得出现 `ask-media-zoom-btn` / `buildZoomRoundButton`
+//        / 向 `.pop-stack-view` 追加角标，且 `buildMediaFlat` 须显式 `corner: null`、
+//        `buildMediaStack` 须显式 `cornerFor: () => null`（防止回落默认角标）。
 //   白名单 SURFACE_ALLOWLIST：具体「文件|选择器」+ 理由。默认空；新增须作者裁定并写理由。
 //
 // 与 check-component-contract 的边界：后者管 innerHTML 裸赋值、attachShadow、跨面 DOM 直查；
@@ -24,6 +29,7 @@ import { join } from 'node:path';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CSS_DIR = join(ROOT, 'src/main/resources/web/css');
+const ASK_MEDIA_JS = join(ROOT, 'src/main/resources/web/js/askMediaPreview.js');
 
 /** 卡族根类登记（R2）。新增主会话交互卡 = 在此登记。 */
 // `.nfc` = NebulaInteractionCard（接管卡）根类；登记于 2026-11-21 作者裁定（新卡面须过规范闸）。
@@ -65,6 +71,10 @@ export function extractRules(css) {
 export function scanCss(fileName, css, allowlist = SURFACE_ALLOWLIST) {
   const violations = [];
   for (const { selector, body } of extractRules(css)) {
+    if (/\.ask-media-zoom-btn\b/.test(selector)) {
+      violations.push({ file: fileName, selector, prop: 'R3', value: 'Ask 媒体预览不得出现放大镜角标 (.ask-media-zoom-btn)' });
+      continue;
+    }
     if (!famRe.test(selector)) continue;
     if (allowlist.has(`${fileName}|${selector}`)) continue;
     for (const decl of body.split(';')) {
@@ -81,32 +91,56 @@ export function scanCss(fileName, css, allowlist = SURFACE_ALLOWLIST) {
   return violations;
 }
 
+/** R3：Ask 媒体预览 JS 不得构造/挂载放大镜角标，且须显式禁用默认角标。 */
+export function scanAskMediaJs(jsText, fileName = 'askMediaPreview.js') {
+  const violations = [];
+  if (/ask-media-zoom-btn/.test(jsText)) {
+    violations.push({ file: fileName, selector: 'askMediaPreview.js', prop: 'R3', value: '不得引用 ask-media-zoom-btn' });
+  }
+  if (/buildZoomRoundButton/.test(jsText)) {
+    violations.push({ file: fileName, selector: 'askMediaPreview.js', prop: 'R3', value: '不得存在 buildZoomRoundButton' });
+  }
+  if (/view\.appendChild\s*\(/.test(jsText)) {
+    violations.push({ file: fileName, selector: '.pop-stack-view', prop: 'R3', value: '不得向 .pop-stack-view 追加角标元素' });
+  }
+  if (/buildMediaFlat\s*\(/.test(jsText) && !/corner\s*:\s*null/.test(jsText)) {
+    violations.push({ file: fileName, selector: 'buildMediaFlat', prop: 'R3', value: 'buildMediaFlat 须显式传 corner: null 防止回落默认角标' });
+  }
+  if (/buildMediaStack\s*\(/.test(jsText) && !/cornerFor\s*:\s*\(\)\s*=>\s*null/.test(jsText)) {
+    violations.push({ file: fileName, selector: 'buildMediaStack', prop: 'R3', value: 'buildMediaStack 须显式传 cornerFor: () => null 防止回落默认角标' });
+  }
+  return violations;
+}
+
 function scanRepo() {
   const all = [];
   for (const f of readdirSync(CSS_DIR).filter(n => n.endsWith('.css')).sort()) {
     all.push(...scanCss(f, readFileSync(join(CSS_DIR, f), 'utf8')));
   }
+  all.push(...scanAskMediaJs(readFileSync(ASK_MEDIA_JS, 'utf8')));
   return all;
 }
 
 function main() {
   if (process.argv.includes('--negative-control')) {
-    const fake = '.option-box.llm-failure-card { background: linear-gradient(#fff, #eee); border-radius: 14px; }';
+    const fake = '.option-box.llm-failure-card { background: linear-gradient(#fff, #eee); border-radius: 14px; }\n.ask-media-zoom-btn { top: 8px; }';
     const hits = scanCss('negative-control.css', fake);
-    if (hits.length < 2) {
-      console.error(`NEGATIVE-CONTROL FAIL: 注入的字面量卡面只抓到 ${hits.length} 条（应 ≥2）`);
+    const fakeJs = 'const x = buildMediaFlat(a, { corner: buildZoomRoundButton(open) }); view.appendChild(x); // ask-media-zoom-btn';
+    const jsHits = scanAskMediaJs(fakeJs, 'negative-control.js');
+    if (hits.length < 3 || jsHits.length < 4) {
+      console.error(`NEGATIVE-CONTROL FAIL: 注入违例只抓到 CSS=${hits.length}(应≥3) JS=${jsHits.length}(应≥4)`);
       process.exit(1);
     }
-    console.log(`NEGATIVE-CONTROL OK: 注入违例被抓到 ${hits.length} 条（闸有效）`);
+    console.log(`NEGATIVE-CONTROL OK: 注入违例被抓到 CSS=${hits.length} 条 + JS(R3)=${jsHits.length} 条（闸有效）`);
     process.exit(0);
   }
   const v = scanRepo();
   if (v.length) {
-    console.error(`interaction-card-family FAIL：${v.length} 处卡面字面量（卡族须全 token）`);
+    console.error(`interaction-card-family FAIL：${v.length} 处卡面/Ask媒体角标违规`);
     for (const x of v) console.error(`  ${x.file}  ${x.selector}  ${x.prop}: ${x.value}`);
     process.exit(1);
   }
-  console.log(`interaction-card-family PASS：卡族 [${FAMILY_CLASSES.join(', ')}] 卡面表面属性全部经 var(--…) 令牌承载，白名单 ${SURFACE_ALLOWLIST.size} 条`);
+  console.log(`interaction-card-family PASS：卡族 [${FAMILY_CLASSES.join(', ')}] 卡面全部经 var(--…) 令牌承载，Ask 媒体预览无放大镜角标（R3），白名单 ${SURFACE_ALLOWLIST.size} 条`);
 }
 
 main();

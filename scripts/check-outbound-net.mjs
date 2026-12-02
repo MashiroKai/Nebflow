@@ -84,6 +84,37 @@ const PATTERNS = [
   { name: 'com.lark.oapi.Client.newBuilder', re: /\bcom\.lark\.oapi\.Client\s*\.\s*newBuilder\b/g },
 ];
 
+// Scala 语法感知：追踪 import 别名重命名（`import pkg.{Cls => Alias}` / `import pkg.Cls as Alias`），
+// 防止通过别名绕过静态构造检测。
+const ALIAS_TARGETS = [
+  { orig: 'HttpClient', memberRe: (a) => new RegExp(`\\b${a}\\s*\\.\\s*(newBuilder|newHttpClient)\\b`, 'g'), form: 'HttpClient(aliased)' },
+  { orig: 'Socket', memberRe: (a) => new RegExp(`\\bnew\\s+${a}\\s*\\(`, 'g'), form: 'raw Socket(aliased)' },
+  { orig: 'SocketChannel', memberRe: (a) => new RegExp(`\\b${a}\\s*\\.\\s*open\\b`, 'g'), form: 'SocketChannel.open(aliased)' },
+  { orig: 'HttpClientSyncBackend', memberRe: (a) => new RegExp(`\\b${a}\\b`, 'g'), form: 'HttpClientSyncBackend(aliased)' },
+  { orig: 'HttpClientFs2Backend', memberRe: (a) => new RegExp(`\\b${a}\\b`, 'g'), form: 'HttpClientFs2Backend(aliased)' },
+  { orig: 'DefaultSyncBackend', memberRe: (a) => new RegExp(`\\b${a}\\b`, 'g'), form: 'DefaultSyncBackend(aliased)' },
+];
+
+function collectImportAliases(stripped) {
+  const aliases = [];
+  // 匹配单条重命名：import ... Orig as Alias 或 { ..., Orig => Alias, ... } / { ..., Orig as Alias, ... }
+  const re = /\bimport\s+[^\n;]*(?:\b([A-Za-z_]\w*)\s*(?:=>|\bas\b)\s*([A-Za-z_]\w*))/g;
+  // 为处理花括号多别名，先逐段扫 import 行中的 `Orig => Alias` / `Orig as Alias`
+  for (const line of stripped.split('\n')) {
+    if (!/^\s*import\b/.test(line)) continue;
+    const pairRe = /\b([A-Za-z_]\w*)\s*(?:=>|\bas\b)\s*([A-Za-z_]\w*)/g;
+    let m;
+    while ((m = pairRe.exec(line)) !== null) {
+      const [, orig, alias] = m;
+      if (alias === '_' || orig === alias) continue;
+      const target = ALIAS_TARGETS.find((t) => t.orig === orig);
+      if (target) aliases.push({ alias, target });
+    }
+  }
+  void re;
+  return aliases;
+}
+
 const LAYER_PREFIX = 'src/main/scala/nebflow/net/';
 const VALID_PHASES = new Set(['1', '2', '3']);
 
@@ -99,10 +130,12 @@ function usage(code) {
 function parseArgs(argv) {
   let root;
   let verbose = false;
+  let strictEmpty = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') return { help: true };
     else if (arg === '--verbose') verbose = true;
+    else if (arg === '--strict-empty') strictEmpty = true;
     else if (arg === '--root') {
       const value = argv[++i];
       if (!value || value.startsWith('--')) { console.error('outbound-net: --root 需要一个目录参数'); process.exit(usage(2)); }
@@ -110,7 +143,7 @@ function parseArgs(argv) {
       root = resolve(value);
     } else { console.error(`outbound-net: 未知参数 ${arg}`); process.exit(usage(2)); }
   }
-  return { root, verbose };
+  return { root, verbose, strictEmpty };
 }
 
 // —— 剥注释与字符串（保留换行与列位；${...} 插值是代码，原样保留）——
@@ -284,6 +317,17 @@ for (const f of files) {
       hits.push({ rel, line: lineOf(starts, m.index), form: name });
     }
   }
+  for (const { alias, target } of collectImportAliases(stripped)) {
+    const are = target.memberRe(alias);
+    let m;
+    while ((m = are.exec(stripped)) !== null) {
+      // 跳过 import 行自身，只报构造调用点
+      const lineIdx = lineOf(starts, m.index) - 1;
+      const lineText = stripped.slice(starts[lineIdx], stripped.indexOf('\n', starts[lineIdx]) < 0 ? stripped.length : stripped.indexOf('\n', starts[lineIdx]));
+      if (/^\s*import\b/.test(lineText)) continue;
+      hits.push({ rel, line: lineIdx + 1, form: target.form });
+    }
+  }
 }
 
 const relOf = (h) => h.rel;
@@ -309,12 +353,16 @@ if (args.verbose) {
   }
 }
 
-if (violations.length === 0 && stale.length === 0) {
-  console.log(`PASS: 出站连接构造面全部取道 nebflow/net/ 或在具名豁免清单内（${exempt.size} 项豁免，清单无陈旧项）。`);
-  process.exit(0);
-}
+  const strictEmptyViolation = args.strictEmpty && exempt.size > 0;
+  if (violations.length === 0 && stale.length === 0 && !strictEmptyViolation) {
+    console.log(`PASS: 出站连接构造面全部取道 nebflow/net/ 或在具名豁免清单内（${exempt.size} 项豁免，清单无陈旧项）。`);
+    process.exit(0);
+  }
 
-console.error('outbound-net GATE FAILURES:');
+  console.error('outbound-net GATE FAILURES:');
+  if (strictEmptyViolation) {
+    console.error(`  豁免清单非空（${exempt.size} 项）—— 阶段 4 起禁止新增任何豁免，entries 必须恒为空 []。`);
+  }
 for (const v of violations.sort((a, b) => (a.rel + a.line).localeCompare(b.rel + b.line))) {
   console.error(`  ${v.rel}:${v.line}　${v.form} —— 闸外出站构造：迁进 nebflow/net/，或按清零时点入豁免清单`);
 }

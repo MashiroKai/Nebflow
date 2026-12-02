@@ -4,7 +4,6 @@
 
 import state from './state.js';
 import { sendWs } from './ws.js';
-import { batchDeleteSelected, deleteFolder, getTargetPath, getTargetAgent, getCurrentFolderId } from './sidebar.js';
 import { t } from './i18n.js';
 // ⑤ 中文输入收归（作者裁定 2026-09-12）：组字判定唯一来源 = imeGuard.js。
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
@@ -17,6 +16,11 @@ import { mobileSheetBack } from './mobile/popSheet.js';
 // bindModalSheetBack()（六个打开路径的共同尾部，且都在 classList.add('on') 之后）
 // 与 hideModals()（唯一关闭路径），因此**调用方零改动**。
 import { pushLayer } from './focusTrap.js';
+import {
+  publish as publishCanvasNotify,
+  dismiss as dismissCanvasNotify,
+  ensureHost as ensureCanvasNotifyHost,
+} from './canvasNotify.js';
 
 // ---------- Session Modals ----------
 // 控制台单实例批（2026-10-27）：接管模态（#takeover-box，takeoverModal.js 持渲染）
@@ -75,11 +79,12 @@ function armModalTrap() {
   modalLayer = pushLayer(overlay, { name: 'modal' });
 }
 
-export function confirmNewSession() {
+export async function confirmNewSession() {
   const { modalInput } = state.dom;
   const name = modalInput.value.trim();
   hideModals();
   if (!name) return;
+  const { getTargetAgent, getCurrentFolderId } = await import('./sidebar.js');
   const payload = {type: 'createSession', name, agentName: getTargetAgent()};
   const folderId = getCurrentFolderId();
   if (folderId) payload.folderId = folderId;
@@ -87,8 +92,10 @@ export function confirmNewSession() {
 }
 
 // ---------- Inline New Session ----------
-export function startInlineNewSession() {
+export async function startInlineNewSession() {
   const sessionList = state.dom.sessionList;
+  if (sessionList.querySelector('.new-session-input')) return;
+  const { getTargetPath, getTargetAgent, getCurrentFolderId } = await import('./sidebar.js');
   if (sessionList.querySelector('.new-session-input')) return;
   const folderId = getCurrentFolderId();
   const targetPath = getTargetPath(folderId) || t('path.root');
@@ -373,6 +380,32 @@ export const TOAST_TYPES = ['error', 'info', 'success'];
  */
 export function showToast(message, type = 'error', opts = {}) {
   const kind = TOAST_TYPES.includes(type) ? type : 'info';
+  if (document.body.classList.contains('canvas-open') && ensureCanvasNotifyHost()) {
+    const actions = [];
+    if (opts.action && opts.action.label) {
+      actions.push({
+        label: opts.action.label,
+        onClick: (id) => { dismissCanvasNotify(id); opts.action.onClick?.(); },
+      });
+    }
+    if (opts.closable) {
+      actions.push({
+        label: '×',
+        ariaLabel: opts.closeLabel || 'Dismiss',
+        onClick: (id) => { dismissCanvasNotify(id); },
+      });
+    }
+    publishCanvasNotify({
+      kind: 'toast-' + kind,
+      tone: kind,
+      slot: 'bottom',
+      title: message,
+      detail: opts.hint || '',
+      actions,
+      autoHideMs: opts.closable ? 8000 : 4000,
+    });
+    return;
+  }
   const rich = !!(opts.closable || opts.hint || opts.action);
   const toast = document.createElement('div');
   toast.className = 'nebflow-toast nebflow-toast-' + kind + (rich ? ' nebflow-toast-rich' : '');
@@ -447,7 +480,7 @@ export function confirmDeleteSession() {
   if (pendingBatchDelete) {
     pendingBatchDelete = false;
     hideModals();
-    batchDeleteSelected();
+    import('./sidebar.js').then(({ batchDeleteSelected }) => batchDeleteSelected());
     return;
   }
   if (pendingFolderDelete) {
@@ -455,7 +488,7 @@ export function confirmDeleteSession() {
     const fid = pendingFolderDeleteId;
     pendingFolderDeleteId = null;
     hideModals();
-    if (fid) deleteFolder(fid);
+    if (fid) import('./sidebar.js').then(({ deleteFolder }) => deleteFolder(fid));
     return;
   }
   const id = state.pendingDeleteId;

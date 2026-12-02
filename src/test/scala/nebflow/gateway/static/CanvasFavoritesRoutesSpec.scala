@@ -64,7 +64,30 @@ class CanvasFavoritesRoutesSpec extends FunSuite:
     assertEquals(out.head.hcursor.downField("title").as[String].toOption, Some("clip.mp4"))
   }
 
-  test("仍拒绝：纯盘符 / 盘符无分隔 / 相对路径") {
-    val out = CanvasFavoritesRoutes.normalizeList(Vector(entry("C:"), entry("D:no-slash.md"), entry("relative/a.md")))
+  test("仍拒绝：纯盘符 / 盘符无分隔 / 相对路径 / 非法扩展前缀") {
+    val out = CanvasFavoritesRoutes.normalizeList(
+      Vector(
+        entry("C:"),
+        entry("D:no-slash.md"),
+        entry("relative/a.md"),
+        entry("\\\\?\\invalid"),
+        entry("//?/invalid"),
+        entry("\\\\onlyhost")
+      )
+    )
     assertEquals(out.size, 0)
+  }
+
+  test("四类绝对路径全放行：POSIX / 盘符 / 扩展长度路径 / UNC") {
+    val inputs = Vector(
+      entry("/abs/posix/a.md"),
+      entry("D:\\win\\drive\\b.md"),
+      entry("\\\\?\\D:\\ext\\drive\\c.md"),
+      entry("//?/D:/ext/slash/d.md"),
+      entry("\\\\server\\share\\unc\\e.md"),
+      entry("\\\\?\\UNC\\server\\share\\ext-unc\\f.md"),
+      entry("//?/UNC/server/share/ext-unc-slash/g.md")
+    )
+    val out = CanvasFavoritesRoutes.normalizeList(inputs)
+    assertEquals(out.size, 7)
   }

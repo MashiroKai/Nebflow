@@ -126,7 +126,7 @@ export function mountReader(pane, adapter) {
         </div>
         <div class="epub-toc-list" role="listbox"></div>
       </div>
-      <div class="epub-reader-viewport canvas-viewer-safe-top"></div>
+      <div class="epub-reader-viewport canvas-viewer-safe-top canvas-viewer-safe-bottom"></div>
       <div class="epub-reader-nav">
         <button type="button" class="canvas-button epub-nav-btn epub-prev" title="${escapeHtml(t('epub.prev'))}" aria-label="${escapeHtml(t('epub.prev'))}">‹</button>
         <button type="button" class="canvas-button epub-nav-btn epub-next" title="${escapeHtml(t('epub.next'))}" aria-label="${escapeHtml(t('epub.next'))}">›</button>

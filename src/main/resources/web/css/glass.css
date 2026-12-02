@@ -243,12 +243,7 @@ body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .flowmap-nav-bar,
 .ud-tooltip,
 .voice-toggle:hover,
 #voice-mode-overlay,
-.nf-lightbox-bar,
-/* fixclaim 批（2026-12-01 合入批合规提交）：席位申请最终失败 body 级胶囊入册——
-   几何/落位仍在 split.css 的 #canvas-persist-alert 块，玻璃底仍读该块的
-   var(--glass-bg) 单令牌；blur 值不变（--nf-glass-input-filter = blur(24px)
-   saturate(1.15)，与原 var(--nf-glass-filter) 别名解析同值，字面量回退废除）。 */
-#canvas-persist-alert {
+.nf-lightbox-bar {
   -webkit-backdrop-filter: var(--nf-glass-input-filter);
   backdrop-filter: var(--nf-glass-input-filter);
 }
@@ -682,7 +677,10 @@ html[data-theme="light"] {
 .canvas-ref-select,
 .canvas-find-toggle,
 .nf-watch-bridge,
-.takeover-more,
+.takeover-zoom,
+.takeover-pan,
+.takeover-keyboard,
+.takeover-finish,
 :is(.ask-fab, .ask-fab-base),
 #deck-fab,
 #canvas-head-close,
@@ -703,7 +701,10 @@ html[data-theme="light"] {
   .canvas-ref-select:hover,
   .canvas-find-toggle:hover,
   .nf-watch-bridge:hover,
-  .takeover-more:hover,
+  .takeover-zoom:hover,
+  .takeover-pan:hover,
+  .takeover-keyboard:hover,
+  .takeover-finish:hover,
   :is(.ask-fab, .ask-fab-base):hover,
   #deck-fab:hover,
   #canvas-head-close:hover,
@@ -719,7 +720,10 @@ html[data-theme="light"] {
 .canvas-ref-select:active,
 .canvas-find-toggle:active,
 .nf-watch-bridge:active,
-.takeover-more:active,
+.takeover-zoom:active,
+.takeover-pan:active,
+.takeover-keyboard:active,
+.takeover-finish:active,
 :is(.ask-fab, .ask-fab-base):active,
 #deck-fab:active,
 #canvas-head-close:active,
@@ -730,6 +734,8 @@ html[data-theme="light"] {
 /* 选中/接通档（全站选中标准 = ref-select 档：sapphire 12% 底 / 35% 边 /
    primary 字；#deck-fab pressed 14% 并入本档，设计稿 D5） */
 .canvas-ref-select.active,
+.takeover-pan.active,
+.takeover-keyboard.active,
 #deck-fab[aria-pressed="true"] {
   color: var(--color-primary);
   border-color: rgb(var(--sapphire) / 0.35);
@@ -741,7 +747,10 @@ html[data-theme="light"] {
 .canvas-ref-select:disabled,
 .canvas-find-toggle:disabled,
 .nf-watch-bridge:disabled,
-.takeover-more:disabled,
+.takeover-zoom:disabled,
+.takeover-pan:disabled,
+.takeover-keyboard:disabled,
+.takeover-finish:disabled,
 :is(.ask-fab, .ask-fab-base):disabled,
 #deck-fab:disabled,
 #canvas-head-close:disabled,
@@ -754,7 +763,10 @@ html[data-theme="light"] {
   .canvas-ref-select:disabled:hover,
   .canvas-find-toggle:disabled:hover,
   .nf-watch-bridge:disabled:hover,
-  .takeover-more:disabled:hover,
+  .takeover-zoom:disabled:hover,
+  .takeover-pan:disabled:hover,
+  .takeover-keyboard:disabled:hover,
+  .takeover-finish:disabled:hover,
   :is(.ask-fab, .ask-fab-base):disabled:hover,
   #deck-fab:disabled:hover,
   #canvas-head-close:disabled:hover,
@@ -770,7 +782,10 @@ html[data-theme="light"] {
 .canvas-ref-select:focus-visible,
 .canvas-find-toggle:focus-visible,
 .nf-watch-bridge:focus-visible,
-.takeover-more:focus-visible,
+.takeover-zoom:focus-visible,
+.takeover-pan:focus-visible,
+.takeover-keyboard:focus-visible,
+.takeover-finish:focus-visible,
 :is(.ask-fab, .ask-fab-base):focus-visible,
 #deck-fab:focus-visible,
 #canvas-head-close:focus-visible,
@@ -844,7 +859,9 @@ html[data-theme="light"] {
 .canvas-button.epub-toc-item,
 .canvas-button.canvas-diff-fab,
 .canvas-button.nf-watch-bridge,
-.canvas-button.takeover-more,
+.canvas-button.takeover-zoom,
+.canvas-button.takeover-pan,
+.canvas-button.takeover-keyboard,
 .canvas-button.takeover-finish {
   border-radius: var(--ds-radius-pill);
   box-shadow: var(--btn-shadow);

@@ -216,11 +216,21 @@ object MemoryBudget:
       case "project" => (targetPath, ProjectHardBytes)
       case other => (other, -1L)
     val pct = if hard > 0 then f"${newSizeBytes * 100.0 / hard}%.0f%%" else "?"
+    val actionHint =
+      if target == "user" || target == "agent" then
+        "Delete non-persona content first, then write"
+      else
+        "Consolidate first, then write"
+    val trimHint =
+      if target == "user" || target == "agent" then
+        "Soul.md and User.md hold persona only — delete non-persona content (working notes, lessons, incident records, task state) rather than consolidating (memory-consolidation skill)."
+      else
+        "Trim stale/duplicate entries in place (the append and the remove/update are paired in the same round; memory-consolidation skill)."
     s"""Memory write ($action) rejected — $label would reach $newSizeBytes bytes ($pct of the $hard-byte hard budget).
        |Budget is enforced on the WRITE side (injection is never truncated — over-budget memory silently degrades every future session instead).
-       |Consolidate first, then write. Largest sections:
+       |$actionHint. Largest sections:
        |${topSections(newContent)}
-       |Trim stale/duplicate entries in place (the append and the remove/update are paired in the same round; memory-consolidation skill).
+       |$trimHint
        |A write that shrinks the file stays exempt from the hard cap. (MEMORYEDIT_BUDGET)""".stripMargin
   end exceededMessage
 

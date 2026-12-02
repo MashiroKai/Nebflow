@@ -107,7 +107,7 @@
      （meta↔micro、hint↔label、body↔body、title↔sub、display↔title），故只补
      草案里原先空缺的两档；档数增不改五档语义，消费点零改动。 */
   --ds-fs-lead: 17px;      /* Apple body 17（M5：手机档已落地 --mfs-body 17，桌面正文仍 13px 密度档） */
-  --ds-fav-star: currentColor; /* 保持收藏星标原有的继承色 */
+  --ds-fav-star: #d97706; /* 收藏星标点亮态：浅色高对比琥珀金 */
   --ds-fs-title-lg: 28px;  /* 大标题档（与手机层 --mfs-title 28 同值对齐） */
 
   /* ── ③ 行高与字距（SKILL.md §3 + 值重定批 §3.3 H/L 组）── */
@@ -558,7 +558,13 @@
 }
 
 /* 浮层阴影暗档（令牌层单点解析：消费面不再各写一份 prefers-color-scheme）。 */
+html[data-theme="dark"] {
+  --ds-fav-star: #fbbf24; /* 收藏星标点亮态：暗色高对比亮琥珀金 */
+}
 @media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ds-fav-star: #fbbf24;
+  }
   :root {
     --ds-shadow-pop: inset 0 1px 0 0 rgb(91 127 191 / 0.05), 0 4px 16px rgb(0 0 0 / 0.30), 0 8px 32px rgb(0 0 0 / 0.45);
     /* ⑬ Canvas/叠卡槽暗档（与消费面既有暗档读数逐字对齐） */

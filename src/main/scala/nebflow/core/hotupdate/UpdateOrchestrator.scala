@@ -94,7 +94,8 @@ class UpdateOrchestrator(
    */
   def request(
     req: UpdateRequest,
-    onInstallOutcome: Either[String, String] => IO[Unit] = _ => IO.unit
+    onInstallOutcome: Either[String, String] => IO[Unit] = _ => IO.unit,
+    onProgress: Json => IO[Unit] = _ => IO.unit
   ): IO[UpdateAdmission] =
     if !req.confirm then
       IO.pure(
@@ -124,11 +125,11 @@ class UpdateOrchestrator(
         .flatMap { case (fresh, admission) =>
           fresh match
             case Some(run) =>
-              runChain(run, req, onInstallOutcome)
+              runChain(run, req, onInstallOutcome, onProgress)
                 .handleErrorWith(e =>
                   // 兜底：执行体自身异常也必须收敛到中止相位（旧实例继续服务），
                   // 绝不留下「占位不释放 + 准入闸未清」的僵局。
-                  abort(run, UpdateReason.UnexpectedError, s"unexpected orchestrator error: ${msg(e)}", None)
+                  abort(run, UpdateReason.UnexpectedError, s"unexpected orchestrator error: ${msg(e)}", None, onProgress)
                 )
                 .start
                 .as(admission)
@@ -140,10 +141,17 @@ class UpdateOrchestrator(
   private def runChain(
     run: ActiveUpdate,
     req: UpdateRequest,
-    onInstallOutcome: Either[String, String] => IO[Unit]
+    onInstallOutcome: Either[String, String] => IO[Unit],
+    onProgress: Json => IO[Unit]
   ): IO[Unit] =
     for
-      _ <- step(run, UpdatePhase.Checking, s"checking the release pointer (current version ${currentVersion()})", None)
+      _ <- step(
+        run,
+        UpdatePhase.Checking,
+        s"checking the release pointer (current version ${currentVersion()})",
+        None,
+        onProgress = onProgress
+      )
       latest <- latestVersion()
       _ <- step(
         run,
@@ -151,7 +159,8 @@ class UpdateOrchestrator(
         latest.fold(
           "release pointer unreachable — proceeding to the install action (same fail-soft behaviour as before)"
         )(v => s"latest version on the release pointer: $v"),
-        latest
+        latest,
+        onProgress = onProgress
       )
       // 冻结：先读一次在飞明细（五域判定 #1，只读），再委托既有排空环（#4）
       inFlight <- (hotRestart match
@@ -162,7 +171,8 @@ class UpdateOrchestrator(
         run,
         UpdatePhase.Freezing,
         s"freezing: closing work admission (mode=${modeToken(req.mode)}); in-flight now: $inFlight",
-        latest
+        latest,
+        onProgress = onProgress
       )
       frozen <- (hotRestart match
         case Some(hr) => hr.drainForUpdate(req.mode)
@@ -176,8 +186,8 @@ class UpdateOrchestrator(
       )
       // 裁定 4：排空超时 / 忙 = **中止**（不强制、不翻态）——旧实例继续服务
       _ <- frozen.fold(
-        failure => abort(run, reasonOf(failure), s"freeze: ${failure.detailText}", latest),
-        _ => runInstallPhase(run, req, latest, onInstallOutcome)
+        failure => abort(run, reasonOf(failure), s"freeze: ${failure.detailText}", latest, onProgress),
+        _ => runInstallPhase(run, req, latest, onInstallOutcome, onProgress)
       )
     yield ()
 
@@ -185,13 +195,15 @@ class UpdateOrchestrator(
     run: ActiveUpdate,
     req: UpdateRequest,
     latest: Option[String],
-    onInstallOutcome: Either[String, String] => IO[Unit]
+    onInstallOutcome: Either[String, String] => IO[Unit],
+    onProgress: Json => IO[Unit]
   ): IO[Unit] =
     step(
       run,
       UpdatePhase.Updating,
       s"running the install action (channel=${req.channel.wire})",
-      latest
+      latest,
+      onProgress = onProgress
     ) *>
       install(req.channel).attempt
         .map {
@@ -202,23 +214,25 @@ class UpdateOrchestrator(
           case Left(err) =>
             // 既有完成帧（向后兼容）：失败分支
             onInstallOutcome(Left(err)) *>
-              abort(run, UpdateReason.InstallFailed, s"install failed: $err", latest)
+              abort(run, UpdateReason.InstallFailed, s"install failed: $err", latest, onProgress)
           case Right(ok) =>
             // 既有完成帧（向后兼容）：成功分支（安装动作本体 #26 的文案）
-            onInstallOutcome(Right(ok)) *> runRestartPhase(run, req, latest)
+            onInstallOutcome(Right(ok)) *> runRestartPhase(run, req, latest, onProgress)
         }
 
   private def runRestartPhase(
     run: ActiveUpdate,
     req: UpdateRequest,
-    latest: Option[String]
+    latest: Option[String],
+    onProgress: Json => IO[Unit]
   ): IO[Unit] =
     step(
       run,
       UpdatePhase.Restarting,
       "package installed — delegating the restart phase to the existing hot-restart orchestrator " +
         "(drain / flip / spawn / handshake are not re-implemented here)",
-      latest
+      latest,
+      onProgress = onProgress
     ) *>
       (hotRestart match
         case None =>
@@ -226,7 +240,8 @@ class UpdateOrchestrator(
             run,
             UpdateReason.OrchestratorUnavailable,
             "hot-restart orchestrator is unavailable in this instance",
-            latest
+            latest,
+            onProgress
           )
         case Some(hr) =>
           // G0 收口（批 2）：走**窄入口**（`requestRestartAwaitingHandover`）——它在
@@ -239,7 +254,7 @@ class UpdateOrchestrator(
               val reason = err.kind match
                 case HotRestart.FailureKind.HealthCheckFailed => UpdateReason.HealthCheckFailed
                 case _ => UpdateReason.RestartRefused
-              abort(run, reason, s"restart phase aborted [${err.kind.wire}]: ${err.reason}", latest)
+              abort(run, reason, s"restart phase aborted [${err.kind.wire}]: ${err.reason}", latest, onProgress)
             case Right(()) =>
               // 恢复相位零新增：后继进程自己走既有开机链（崩溃恢复 #16 + 开机重入 #18）。
               // 完成判定 = 健康自检已通过且交接已触发（旧进程即将优雅退出）。
@@ -247,14 +262,16 @@ class UpdateOrchestrator(
                 run,
                 UpdatePhase.Recovering,
                 "handover triggered after the new version passed the four-tier health self-check — the successor process runs the existing boot chain (crash recovery + dispatcher wake); zero new recovery machinery",
-                latest
+                latest,
+                onProgress = onProgress
               ) *>
                 step(
                   run,
                   UpdatePhase.Completed,
                   s"update completed: package on disk, the new version passed the health self-check and the handover is running (version ${latest.getOrElse("unknown")})",
                   latest,
-                  Some(1.0)
+                  Some(1.0),
+                  onProgress = onProgress
                 )
           })
 
@@ -267,8 +284,10 @@ class UpdateOrchestrator(
     detail: String,
     latest: Option[String],
     progress: Option[Double] = None,
-    reason: Option[UpdateReason] = None
+    reason: Option[UpdateReason] = None,
+    onProgress: Json => IO[Unit] = _ => IO.unit
   ): IO[Unit] =
+    val frame = progressFrame(run, phase, detail, latest, progress, reason)
     IO(run.moveTo(phase)) *>
       (if phase == UpdatePhase.Completed then run.markFinished(System.currentTimeMillis())
        else IO.unit) *>
@@ -276,7 +295,9 @@ class UpdateOrchestrator(
       // 旁路观察（fleet 批）：**只读**——失败只记日志，绝不改变相位推进结果。
       onPhase(phase, progress, detail)
         .handleErrorWith(e => logger.warn(s"[hotupdate] phase observer failed (ignored): ${msg(e)}")) *>
-      broadcast(progressFrame(run, phase, detail, latest, progress, reason))
+      onProgress(frame)
+        .handleErrorWith(e => logger.warn(s"[hotupdate] request progress observer failed (ignored): ${msg(e)}")) *>
+      broadcast(frame)
 
   /**
    * 中止腿（复用中止路径 #10 的语义：清准入闸、**旧实例继续服务**、端口不动、零停机）
@@ -287,7 +308,8 @@ class UpdateOrchestrator(
     run: ActiveUpdate,
     reason: UpdateReason,
     detail: String,
-    latest: Option[String]
+    latest: Option[String],
+    onProgress: Json => IO[Unit] = _ => IO.unit
   ): IO[Unit] =
     hotRestart.traverse_(_.releaseDrain()) *>
       releasePlaceholder(run) *>
@@ -299,7 +321,8 @@ class UpdateOrchestrator(
         UpdatePhase.Aborted,
         s"update aborted: $detail — this instance keeps serving",
         latest,
-        reason = Some(reason)
+        reason = Some(reason),
+        onProgress = onProgress
       )
 
   private def releasePlaceholder(run: ActiveUpdate): IO[Unit] =

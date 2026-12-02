@@ -102,18 +102,48 @@ object LlmInterface extends LlmRuntime:
    */
   private val thinkingClampLogSeen = new java.util.concurrent.ConcurrentHashMap[String, java.lang.Boolean]()
 
+  private[llm] def emitLlmCooldownExpiryIfAny(): Unit =
+    if llmProxyFallback.consumeCooldownExpiry() then
+      ConnectionEventLog.current.logEvent(
+        ConnectionEvent("llm", "out", "-", "-", -1, "up", "direct-restored", "cooldown-elapsed", -1L, -1L)
+      )
+
   private[llm] def recordLlmConnectSuccess(): IO[Unit] =
-    if llmProxyFallback.recordSuccess() then logger.info("[proxy-fallback] channel=llm restored direct connect")
-    else IO.unit
+    IO(emitLlmCooldownExpiryIfAny()) *> {
+      if llmProxyFallback.recordSuccess() then
+        IO {
+          ConnectionEventLog.current.logEvent(
+            ConnectionEvent("llm", "out", "-", "-", -1, "up", "direct-restored", "direct-success", -1L, -1L)
+          )
+        } *> logger.info("[proxy-fallback] channel=llm restored direct connect")
+      else IO.unit
+    }
 
   private[llm] def recordLlmConnectFailure(err: Throwable): IO[Unit] =
     val hasProxy = LlmProxyRouting.hasFallbackProxy(providerProxySelector)
-    llmProxyFallback.recordFailure(err, hasProxy) match
-      case Some(ev) =>
-        logger.warn(
-          s"[proxy-fallback] channel=${ev.channel} switched to system proxy after ${ev.streak} consecutive connect failures (reason=${ev.reason}, cooldownSec=${ev.cooldownSec})"
-        )
-      case None => IO.unit
+    IO(emitLlmCooldownExpiryIfAny()) *> {
+      llmProxyFallback.recordFailure(err, hasProxy) match
+        case Some(ev) =>
+          IO {
+            ConnectionEventLog.current.logEvent(
+              ConnectionEvent(
+                "llm",
+                "out",
+                "-",
+                "-",
+                -1,
+                "down",
+                "proxy-failover",
+                s"streak=${ev.streak} reason=${ev.reason} cooldownSec=${ev.cooldownSec}",
+                -1L,
+                -1L
+              )
+            )
+          } *> logger.warn(
+            s"[proxy-fallback] channel=${ev.channel} switched to system proxy after ${ev.streak} consecutive connect failures (reason=${ev.reason}, cooldownSec=${ev.cooldownSec})"
+          )
+        case None => IO.unit
+    }
 
   /**
    * 阶段 2 收编（构造面进层，2026-12-02）：装配期读数 → 层内代理面映射。每次构造

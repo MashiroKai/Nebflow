@@ -153,4 +153,37 @@ class BrowserWatchHubSpec extends CatsEffectSuite:
     await(wb.methods.contains("Page.stopScreencast")).unsafeRunSync()
   }
 
+  test("同会话跨 tabId 独立建泵与停泵：互不串帧、互不牵连") {
+    val hub = new BrowserWatchHub
+    val w1 = newWire()
+    val w2 = newWire()
+    val s1 = hub.subscribe("sess-multi", Some("tab-1"), w1.wire)
+    val s2 = hub.subscribe("sess-multi", Some("tab-2"), w2.wire)
+    assertEquals(w1.methods, List("Page.startScreencast"))
+    assertEquals(w2.methods, List("Page.startScreencast"))
+    assertEquals(w1.frameCallbacks.size, 1)
+    assertEquals(w2.frameCallbacks.size, 1)
+
+    w1.frameCallbacks.get(0)(frameEvent(101, "from-tab-1"))
+    w2.frameCallbacks.get(0)(frameEvent(202, "from-tab-2"))
+
+    assertEquals(
+      s1.take().map(j => io.circe.parser.parse(j).toOption.get.hcursor.get[String]("data").toOption.get),
+      Some("from-tab-1")
+    )
+    assertEquals(s1.take(), None)
+    assertEquals(
+      s2.take().map(j => io.circe.parser.parse(j).toOption.get.hcursor.get[String]("data").toOption.get),
+      Some("from-tab-2")
+    )
+    assertEquals(s2.take(), None)
+
+    s1.close()
+    await(w1.methods.contains("Page.stopScreencast")).unsafeRunSync()
+    assertEquals(w2.methods.count(_ == "Page.stopScreencast"), 0)
+
+    s2.close()
+    await(w2.methods.contains("Page.stopScreencast")).unsafeRunSync()
+  }
+
 end BrowserWatchHubSpec

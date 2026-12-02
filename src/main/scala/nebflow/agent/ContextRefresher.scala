@@ -403,10 +403,10 @@ object ContextRefresher:
       ).flatten
       s"""## Memory hygiene — IMMEDIATE TASK
          |
-         |A memory file is over the 80% budget line:
+         |A persona file is over the 80% budget line:
          |${lines.mkString("\n")}
          |
-         |Schedule a consolidation pass THIS TURN (memory-consolidation skill), do not wait for the weekly audit: over-budget memory taxes every future session, and the write-side gate will start rejecting appends at the hard line. Trim stale T2 batch sections, superseded rulings and unpromoted Dream entries first (取代而非追加; replace_section for section-level cleanup).""".stripMargin
+         |Clean it up THIS TURN (memory-consolidation skill): `~/.stand/Soul.md` and `~/.stand/User.md` hold persona only. Delete non-persona content (working notes, dispatch lessons, incident records, task state) rather than consolidating or keeping summaries — past work memory lives in conversation search (`tools/stand-recall`), and the write-side gate will reject appends at the hard line.""".stripMargin
     else if restartPending || compactPending then
       val cause = (restartPending, compactPending) match
         case (true, true) => "The host just restarted AND your memory was just compacted"
@@ -414,7 +414,7 @@ object ContextRefresher:
         case _ => "Your memory was just compacted"
       s"""## Memory hygiene
          |
-         |$cause. Restart/compaction closes out T2 status entries (pending-reboot lists, batch ledgers) and ages T3 Dream entries. If you noticed stale state while resuming, run a quick consolidation pass (memory-consolidation skill) — trim closed-out entries instead of letting them accumulate to the budget line.""".stripMargin
+         |$cause. `~/.stand/Soul.md` and `~/.stand/User.md` hold persona only — never working notes, dispatch lessons, incident records or task state. If non-persona content crept in, delete it this turn (memory-consolidation skill) rather than keeping summaries; rely on conversation history search (`tools/stand-recall`) for past work.""".stripMargin
     else ""
     end if
   end memoryHygieneNotice

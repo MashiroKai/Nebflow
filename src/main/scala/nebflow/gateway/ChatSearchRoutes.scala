@@ -4,7 +4,9 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
+import nebflow.core.RecallEngine
 import nebflow.core.search.SearchIndexService
+import nebflow.shared.PathUtil
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.io.*
@@ -47,7 +49,7 @@ private[gateway] object ChatSearchRoutes:
         val sid = params.get("sid").filter(_.nonEmpty)
         val since = params.get("since").flatMap(v => scala.util.Try(v.toLong).toOption)
         val until = params.get("until").flatMap(v => scala.util.Try(v.toLong).toOption)
-        val limit = params.get("limit").flatMap(v => scala.util.Try(v.toInt).toOption).getOrElse(50)
+        val limit = params.get("limit").flatMap(v => scala.util.Try(v.toInt).toOption).getOrElse(25)
         val offset = params.get("offset").flatMap(v => scala.util.Try(v.toInt).toOption).getOrElse(0)
         val cursor = params.get("cursor").flatMap { raw =>
           scala.util
@@ -69,8 +71,16 @@ private[gateway] object ChatSearchRoutes:
         else if params.contains("cursor") && cursor.isEmpty then
           BadRequest(Json.obj("error" -> "invalid cursor".asJson))
         else
-          SearchIndexService
-            .query("chat", SearchIndexService.Query(q, kinds, sid, since, until, limit, offset, cursor))
+          val queryIo: IO[Either[String, SearchIndexService.QueryResult]] =
+            val root = PathUtil.dataRoot
+            if os.isFile(RecallEngine.dbPathOf(root)) then
+              IO.blocking(RecallEngine.queryChatSearch(root, q, kinds, sid, since, until, limit, cursor))
+            else
+              // chat.db 已退役（GatewayMain 不再注册 "chat" face）：
+              // 生产下 memory.db 未就绪时 SearchIndexService.query 直接返回 Left("face 'chat' not registered") ⇒ 503，
+              // 零创建/零写入旧库，前端收到 503 自动回落旧全扫；仅显式注册了内存/测试 face 的路由契约单测可命中此分支。
+              SearchIndexService.query("chat", SearchIndexService.Query(q, kinds, sid, since, until, limit, offset, cursor))
+          queryIo
             .flatMap {
               case Left(reason) =>
                 // 降级面：索引未就绪/谓词缺失/查询失败 ⇒ 503 + 理由，

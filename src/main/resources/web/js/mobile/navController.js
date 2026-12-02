@@ -53,8 +53,7 @@ import {
   canvasSnapshotFor, canvasSnapshotStamp,
   activeFavoriteTarget, FAV_SYNC_EVENT,
 } from '../canvas.js';
-import { toggleFavoritePath, isFavoritePath, onFavoritesChange } from '../canvasFavorites.js';
-import { CAPSULE_ELLIPSIS, createTextMeasurer, splitCapsuleLabel } from '../capsuleLabel.js';
+import { toggleFavoritePath, isFavoritePath, onFavoritesChange, syncFavoritesFromEngine } from '../canvasFavorites.js';
 import { hasBackHandler } from '../gesture/backSwipe.js';
 import { key } from '../branding.js';
 import { openSettingsPanel, closeSettingsPanel, isSettingsPanelActive } from '../sidebar.js';
@@ -76,7 +75,7 @@ import { buildSettingsSubFace, syncSettingsSubFaces, initSettingsSub, SETTINGS_S
 // 手机面板顶栏单源批（2026-11-30 作者反馈 IMG_2117）：详情页顶栏 DOM 构造单源
 // = panelHeader.js 工厂（收藏页 overlay 同源消费；本模块不再内联建顶栏，
 // check-panel-header-single-source 闸钉死「构造只许在工厂」）。
-import { buildPanelPageHeader, buildPanelBackButton } from './panelHeader.js';
+import { buildPanelPageHeader, buildPanelBackButton, buildPanelTitleCapsule } from './panelHeader.js';
 import { showLoginModal } from '../activityBar.js';
 import { avatarViewState, noteAvatarFailure, paintAvatarSlot, getNeblinkState, onNeblinkStatus, fetchNeblinkStatus } from '../neblink.js';
 import { brand } from '../brand.js';
@@ -162,7 +161,7 @@ export const PAGES = [
   // { id: 'todo',     tabId: null,       icon: 'list-checks',     zh: '待办事项', en: 'To-Dos' },
   { id: 'daemon',   tabId: null,       icon: 'heart-pulse',     zh: '心跳',     en: 'Daemons' },
   { id: 'background', tabId: null,     icon: 'square-terminal', zh: '后台任务', en: 'Background' },
-  { id: 'profile',  tabId: null,       icon: 'bot',             zh: '智能体', en: 'Agent' },
+  { id: 'profile',  tabId: null,       icon: 'bot',             zh: '智能体资料', en: 'Agent Profile' },
   // 手机接入 social 详情页随联系人页顶入口行整链撤除（作者令 2026-10-31
   // 22:55 撤除批，仅手机端；桌面 #social-btn/#social-overlay 不动）。
   { id: 'conversation', tabId: null,   icon: 'message-circle',  zh: '会话',   en: 'Conversation' },
@@ -293,7 +292,7 @@ function buildSection(def) {
     // 详情页 = 仅返回键悬浮带。悬浮钮统一批（作者令 10-31 16:03）的几何
     // 口径（48px g2-fab 基准、左 16 / top 16+safe）由 mobileLayer.css 既有块
     // 承担，本壳只经工厂保证 DOM 结构同源。
-    const workbenchDetails = new Set([...HUB_ROWS.map((row) => row.page), 'me', ...SETTINGS_SUB.map((item) => item.id)]);
+    const workbenchDetails = new Set([...HUB_ROWS.map((row) => row.page), 'me', 'search', 'profile', ...SETTINGS_SUB.map((item) => item.id)]);
     const head = buildPanelPageHeader({
       label: workbenchDetails.has(def.id) ? tt(def.zh, def.en) : '',
       onBack: () => backOut(),
@@ -622,7 +621,6 @@ async function ensurePanelContent(pageId) {
         m.fetchActiveAgentsOnOpen();
         m.renderBgAgentDropdown();
       }).catch(() => { /* 未载即无行 */ });
-      import('../desktopWriteBar.js').then((m) => m.refreshDesktopWriteStatus()).catch(() => {});
       break;
     case 'profile':
       try {
@@ -820,9 +818,14 @@ export function docTabs() {
   if (!bar) return [];
   const out = [];
   for (const el of bar.querySelectorAll('.canvas-tab')) {
-    const id = (/** @type {HTMLElement} */ (el)).dataset.tabId;
+    const htmlEl = /** @type {HTMLElement} */ (el);
+    const id = htmlEl.dataset.tabId;
     if (!id || PANEL_TAB_IDS.has(id)) continue;
-    out.push({ id, label: el.querySelector('.canvas-tab-label')?.textContent || id });
+    out.push({
+      id,
+      label: el.querySelector('.canvas-tab-label')?.textContent || id,
+      buStatus: htmlEl.dataset.buStatus || '',
+    });
   }
   return out;
 }
@@ -1088,38 +1091,25 @@ function fitChipLabel(chip) {
   label.style.maxWidth = `${Math.ceil(keepW * 100) / 100}px`;
 }
 
-/** 活签（.on）label 的**两行硬上限**中省略对账（canvas-reg 批 2026-12-01）。
- *  作者令 07:34 逐字：「canvas顶部这胶囊怎么能开始显示多行了 最多就显示两行
- *  再多就显得非常肥大不好看了」。改前完整文件名批把中签换行档放开成无限行 ⇒
- *  长文件名 3-4 行、胶囊肥大（现场截图 IMG_2125 同形）。本函数在 CSS
- *  `max-height: 2 行` 兜底之上给出**不切半个字**的清晰降级：按 capsuleLabel.js
- *  单源切法（可辨识前缀 + … + 关键尾部/扩展名，grapheme 安全）把绘制文本收进
- *  两行预算；全名通道 = chip.title / chip[aria-label]（构建处已挂）不受影响。
- *  幂等：先回全名再量；预算 = 两行盒宽 × 0.96（anywhere 断行的效率余量），
- *  收完复量仍超再降一档（×0.85）。宽变化（展开 260 ↔ 常态 112 的 220ms
- *  max-width 过渡）由既有 transitionend / 2600ms 收起 / resize / fonts.ready
- *  钩子重入 fitRingLabels ⇒ 本函数自校稳态。 */
+/** 活签（.on）label 的完整文件名缩放/换行对账（禁省略号，沿用 mobile-no-truncate 做法）。
+ *  两行放得下则保持默认字号；超两行则按阶梯微缩字号尽量紧凑，仍超则由 CSS 放开
+ *  max-height 换行完整显示，绝不插「…」省略号、绝不裁剪。 */
 function fitActiveLabel(chip) {
   const label = /** @type {HTMLElement|null} */ (chip.querySelector('.mf-strip-label'));
   if (!label) return;
   const full = chip.dataset.fullLabel ?? label.textContent ?? '';
   chip.dataset.fullLabel = full;
-  if (label.textContent !== full) label.textContent = full;    // 幂等回全名再量
-  const lineW = label.clientWidth;
-  if (lineW <= 0) return;                       // 未布局（隐藏/首帧）：等下一轮钩子
+  if (label.textContent !== full) label.textContent = full;
+  label.style.maxWidth = '';
+  label.style.fontSize = '';
   const lineH = parseFloat(getComputedStyle(label).lineHeight) || 0;
   if (!(lineH > 0)) return;
-  const twoLineH = lineH * 2;
-  if (label.scrollHeight <= twoLineH + 0.5) return;            // 两行装得下：全名原样
-  const measure = createTextMeasurer(label);
-  try {
-    for (const factor of [0.96, 0.85]) {
-      const { head, tail, ellipsis } = splitCapsuleLabel(full, lineW * 2 * factor, measure);
-      if (!ellipsis) break;                     // 预算内放得下全名（竞态）：保持全名
-      label.textContent = tail ? `${head}${CAPSULE_ELLIPSIS}${tail}` : head;
-      if (label.scrollHeight <= twoLineH + 0.5) break;         // 收束生效：稳态
-    }
-  } finally { measure.dispose(); }
+  if (label.scrollHeight <= lineH * 2 + 0.5) return;
+  for (const size of ['12px', '11px', '10px', '9px']) {
+    label.style.fontSize = size;
+    const lh = parseFloat(getComputedStyle(label).lineHeight) || 0;
+    if (lh > 0 && label.scrollHeight <= lh * 2 + 0.5) return;
+  }
 }
 
 /** 全体签的收束对账（方案 C 落地批 2026-11-06：**全组生效**，不再只收中签）。
@@ -1171,7 +1161,7 @@ function syncCanvasPage() {
     setActiveTab(docs[0].id);
     return;
   }
-  const sig = `${docs.map((d) => d.id).join('|')}::${activeId}`;
+  const sig = `${docs.map((d) => `${d.id}:${d.buStatus || ''}`).join('|')}::${activeId}`;
   if (canvasUI.strip.dataset.sig !== sig) {
     canvasUI.strip.dataset.sig = sig;
     canvasUI.star.remove();
@@ -1185,6 +1175,13 @@ function syncCanvasPage() {
       label.className = 'mf-strip-label';
       label.textContent = d.label;
       chip.appendChild(label);
+      if (d.buStatus === 'takingOver' || d.buStatus === 'pending') {
+        const stBadge = document.createElement('span');
+        stBadge.className = 'bu-header-status';
+        stBadge.dataset.status = d.buStatus;
+        stBadge.textContent = d.buStatus === 'takingOver' ? tt('接管中', 'Taking over') : tt('待接管', 'Pending');
+        chip.appendChild(stBadge);
+      }
       // ── 引用钮（canvas-tab-reference 批 2026-11-18）────────────────────────
       // 作者令逐字：「手机端我现在无法引用 canvas 标签页 我需要点击标签页顶部
       // 展开之后 我可以有一个引用按钮 现在是一个箭头 没什么意义」。
@@ -1565,9 +1562,9 @@ function buildDeckView(wrap) {
   view.className = 'mf-stack-view';
   view.hidden = true;
   const head = document.createElement('div');
-  head.className = 'mf-stack-head';
-  const count = document.createElement('span');
-  count.className = 'mf-stack-count';
+  head.className = 'mf-stack-head ds-chrome-band';
+  const count = buildPanelTitleCapsule('');
+  count.classList.add('mf-stack-count');
   const x = document.createElement('button');
   x.type = 'button';
   x.className = 'mf-stack-x g2-fab';
@@ -2967,6 +2964,7 @@ function watchCanvasEvents() {
   unsubs.push(() => {
     document.removeEventListener('canvas-tab-switched', onSync);
     document.removeEventListener('canvas-tab-closed', onSync);
+    document.removeEventListener('canvas-tab-meta-updated', onSync);
     document.removeEventListener('canvas-independent-changed', onSync);
     document.removeEventListener('nf:canvas-open-intent', onIntent);
   });
@@ -2990,6 +2988,7 @@ export function activateNav() {
   (/** @type {any} */ (window)).__nfDeckProbeReset = () => { deckSnapBuilds = 0; deckSnapMaxMs = 0; deckSnapLastMs = 0; };
   ensureContainer();
   buildDock();
+  void syncFavoritesFromEngine();
   // Measure the shared top-control size, rather than its zero-height band.
   const topProbe = document.createElement('button');
   topProbe.className = 'g2-fab';

@@ -66,7 +66,7 @@ async function viewPdf(pane, { absPath, fileName, anchor, objectUrl }) {
   // 与图片视口/图谱/流图同待遇。
   wrap.setAttribute('data-nf-content-gesture', '');
   const pages = document.createElement('div');
-  pages.className = 'pdf-pages';
+  pages.className = 'pdf-pages canvas-viewer-safe-top canvas-viewer-safe-bottom';
   const loading = document.createElement('div');
   loading.className = 'pdf-loading';
   loading.textContent = 'Loading PDF…';
