@@ -560,7 +560,8 @@ export function openStepPopup(stepId, nodeLabel, agentName, flowName, nodeSessio
   }
 
   mountEl.appendChild(popupOverlay);
-  mobileSheetBack(popupOverlay, closeStepPopup);
+  const capsuleTitle = agentDisplayName(agentName || entry.meta.agentName || '') || flowName || 'SubAgent';
+  mobileSheetBack(popupOverlay, closeStepPopup, { title: capsuleTitle });
 
   // Move the pre-rendered container from hidden root into the modal,
   // inserting it BEFORE the footer so the layout is header / chat / footer.

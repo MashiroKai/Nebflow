@@ -922,7 +922,7 @@ body.mobile-layer .mobile-panel-capsule {
   overflow-y: auto;
   scrollbar-width: none;
   max-width: calc(100% - 160px);
-  padding: 0 var(--ds-space-4);
+  padding: var(--ds-space-1) var(--ds-space-4);
   border-radius: var(--ds-radius-pill);
   display: flex;
   align-items: center;
@@ -1436,9 +1436,8 @@ body.mobile-layer #daemon-config-overlay.open {
   max-height: none !important;
   margin: 0 !important;
   border-radius: 0 !important;
-  border-left: none !important;
-  border-right: none !important;
-  padding-top: calc(64px + env(safe-area-inset-top, 0px));
+  border: none !important;
+  padding-top: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px));
   z-index: 320;
 }
 body.mobile-layer #daemon-config-overlay .daemon-config-iframe {
@@ -4065,15 +4064,27 @@ body.mobile-layer #main [data-nf-search-return="1"] { z-index: 170; }
    桌面零变化：全部规则挂 body.mobile-layer；返回钮在非手机层 display:none。
    ═══════════════════════════════════════════════════════════════════════ */
 
-body.mobile-layer .cfg-modal-overlay[data-mfs-has-capsule="1"] .cfg-modal-title {
+body.mobile-layer .cfg-modal-overlay[data-mfs-has-capsule="1"] .cfg-modal-title,
+body.mobile-layer #daemon-config-overlay[data-mfs-has-capsule="1"] .daemon-config-header,
+body.mobile-layer #model-panel-overlay[data-mfs-has-capsule="1"] .mp-title,
+body.mobile-layer #model-panel-overlay[data-mfs-has-capsule="1"] .mp-close,
+body.mobile-layer #secrets-overlay[data-mfs-has-capsule="1"] .secrets-modal-header,
+body.mobile-layer .bgt-overlay[data-mfs-has-capsule="1"] .bgt-title-wrap,
+body.mobile-layer .bgt-overlay[data-mfs-has-capsule="1"] .bgt-close,
+body.mobile-layer .flow-agent-overlay:not(.bgagent-overlay)[data-mfs-has-capsule="1"] .flow-agent-header,
+body.mobile-layer #rules-overlay[data-mfs-has-capsule="1"] #rules-modal-title,
+body.mobile-layer .wsp-overlay[data-mfs-has-capsule="1"] .wsp-title {
   display: none;
 }
 body.mobile-layer .cfg-modal-overlay[data-mfs-has-capsule="1"] .cfg-modal {
   padding-top: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px));
 }
+body.mobile-layer #model-panel-overlay[data-mfs-has-capsule="1"] .mp-header {
+  justify-content: center;
+}
 /* 注入返回钮：压内容层（内盒无 z 值，40 足够）；非手机层/拆层后零残留。 */
 body.mobile-layer .mfs-back { z-index: 40; }
-body.mobile-layer .cfg-modal-overlay > .mobile-panel-capsule,
+body.mobile-layer [data-mfs-has-capsule="1"] > .mobile-panel-capsule,
 body.mobile-layer .bgagent-overlay > .mobile-panel-capsule {
   z-index: 40;
 }
@@ -4178,7 +4189,7 @@ body.mobile-layer #dropbox-overlay .dropbox-modal {
   border-right: none !important;
   transform: none !important;
   animation: none !important;
-  padding-top: calc(64px + env(safe-area-inset-top, 0px));
+  padding-top: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px));
 }
 /* flow-agent 查看器（bgAgentPopup/flowAgentPopup 共用 .fullscreen 族）：同上铺平。 */
 body.mobile-layer .flow-agent-overlay.fullscreen .flow-agent-modal {
@@ -4190,7 +4201,7 @@ body.mobile-layer .flow-agent-overlay.fullscreen .flow-agent-modal {
   border-radius: 0 !important;
   border-left: none !important;
   border-right: none !important;
-  padding-top: calc(64px + env(safe-area-inset-top, 0px));
+  padding-top: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px));
 }
 /* 登录卡：自身即盒（无承接层），居中定位退为铺满屏。 */
 body.mobile-layer .nebflow-login-modal {
@@ -5204,9 +5215,8 @@ body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name) {
   line-height: 1.2;
   letter-spacing: -0.01em;
   color: var(--color-frame-text-bright, var(--color-frame-text));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
   text-align: center;
   user-select: none;
   pointer-events: auto; /* 群窗：胶囊仍是群设置的第二入口（热区随名迁入头） */

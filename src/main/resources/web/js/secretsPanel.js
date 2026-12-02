@@ -1132,9 +1132,10 @@ export function openSecretsPanel() {
   // B4：密钥面板入层栈。本壳的 Esc 三段契约（草稿 / 展开行 / 关闭）由它自己的
   // capture 盾独占 ⇒ 层不加 onEscape（否则草稿态会被直接关窗吞掉）。
   pushLayer(ov, { name: 'secrets' });
-  // 弹窗退场批：跨档重排后补注左上返回（幂等；非手机层不注入）。
-  mobileSheetBack(ov, closeSecretsPanel);
+  // 弹窗退场批：跨档重排后补注左上返回（幂等；非手机层不注入）+ 共享标题胶囊。
   applyStaticText();
+  const titleText = document.getElementById('secrets-modal-title')?.textContent?.trim() || '';
+  mobileSheetBack(ov, closeSecretsPanel, { title: titleText });
   fitToParent();
   window.addEventListener('resize', onWindowResizeFit);
   const first = modal()?.querySelector('button, input, select');

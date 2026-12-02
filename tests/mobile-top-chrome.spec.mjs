@@ -1,15 +1,17 @@
 #!/usr/bin/env node
-// mobile-top-chrome.spec.mjs — 手机端顶部悬浮件运行时几何闸（mobile-chrome-spec.md §3）。
+// mobile-top-chrome.spec.mjs — 手机端顶部悬浮件全量运行时几何闸（mobile-chrome-spec.md §3）。
 //
 // 判据（真实 Chromium，390×844 / 360×780 / 430×932 × dark / light + 桌面对照）：
 //   G1 左返回/关闭圆钮：48×48px、border-radius: 50%、box-shadow: none、backdrop-filter !== none、
-//      top === 16、left === 16（含 safe-area）、与标题胶囊零重叠。
+//      top === 16、left === 16（含 safe-area）、无打开自动焦点环、与标题胶囊零重叠。
 //   G2 居中标题胶囊：height >= 48px、border-radius: 999px、top === 16、居中且不越界、
-//      不出现 text-overflow: ellipsis + nowrap 截断、scrollWidth/scrollHeight <= client + 1。
-//   G3 右侧动作槽/动作钮：top === 16、right === 16（rightGap ~ 16）、不越界、与标题胶囊零重叠。
-//   G4 桌面零改动：1280×800 无 body.mobile-layer，桌面按钮与弹窗保持原形态。
+//      不出现 text-overflow: ellipsis + nowrap 截断、不含省略号、scrollWidth/scrollHeight <= client + 1。
+//      （身份头名字胶囊 .mh-idhead-name 同样禁省略号、禁越界、禁溢出、零重叠。）
+//   G3 右侧动作槽/动作钮：top === 16、right === 16（rightGap ~ 16）、不越界、无焦点环、与胶囊零重叠。
+//   G4 Dock 根页（messages / contacts / workbench）免检顶栏：不得误挂 .mobile-back-btn / .mobile-panel-capsule。
+//   G5 桌面零改动：1280×800 无 body.mobile-layer，桌面按钮与弹窗保持原形态。
 //
-// 用法：node tests/mobile-top-chrome.spec.mjs [--subset=me,lightbox,group-create,...] [--shots-dir=<dir>]
+// 用法：node tests/mobile-top-chrome.spec.mjs [--subset=me,lightbox,...] [--shots-dir=<dir>]
 // 退出码：0 = 绿；1 = 红；2 = 环境跳过（CI 下算红）。
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -42,17 +44,36 @@ const THEMES = ['dark', 'light'];
 
 const API_STUBS = {
   '/api/nf-authcheck': { status: 204 },
-  '/api/neblink/status': { body: { loggedIn: true, device: { id: 'd1', name: 'DESKTOP-SPE3UDA', platform: 'windows', displayName: '本机', email: 'kaimashiro@qq.com' }, peers: [] } },
+  '/api/neblink/status': { body: { loggedIn: true, device: { id: 'd1', name: 'DESKTOP-SPE3UDA', platform: 'windows', displayName: '本机', email: 'kaimashiro@qq.com' }, peers: [{ id: 'd2', deviceId: 'd2', name: 'MacBook-Pro', platform: 'macos', online: true }] } },
   '/api/projects': { body: { projects: [{ name: 'Kai BP', workspace: 'D:\\projects\\kai-bp', agentFile: '', createdAt: 1793940000000, description: 'BP' }], unmounted: [] } },
   '/api/canvas-favorites': { body: { list: [] } },
   '/api/plugins': { body: { plugins: [{ name: 'stand-dev', version: '1.0.0', enabled: true, description: 'dev' }] } },
   '/api/usage': { body: { summary: { totalTokens: 100, totalCost: 0 }, byModel: [] } },
   '/api/reminders': { body: { reminders: [] } },
-  '/api/daemons': { body: { daemons: [] } },
+  '/api/daemons': { body: { daemons: [{ id: 'daily-sync', name: 'daily-sync', schedule: '0 * * * *', enabled: true, status: 'idle' }] } },
+  '/api/daemons/daily-sync/config-panel': { body: { title: '每日同步 · 配置', fields: [{ key: 'interval', label: '间隔', type: 'string' }], values: { interval: '1h' } } },
   '/api/background': { body: { tasks: [] } },
   '/api/todos': { body: { items: [{ id: 't1', title: '待办项', done: false, priority: 'high', createdAt: 1793940000000 }] } },
-  '/api/friends': { body: { friends: [{ userId: 'f1', name: 'Alice', remark: '测试备注', bio: '测试简介', status: 'online' }], groups: [] } },
+  '/api/friends': {
+    body: {
+      friends: [{ userId: 'f1', name: 'Alice', remark: '测试备注', bio: '测试简介', status: 'online' }],
+      groups: [{ groupId: 'g1', name: '测试群聊LongGroupNameWrappingCheck', members: [{ userId: 'f1', name: 'Alice' }], ownerId: 'me' }],
+    },
+  },
+  '/api/groups': {
+    body: [{ groupId: 'g1', title: '测试群聊LongGroupNameWrappingCheck', name: '测试群聊LongGroupNameWrappingCheck', memberCount: 2, myRole: 'owner', updatedAt: 1793940000000 }],
+  },
+  '/api/conversations': {
+    body: [
+      { conversationId: 'conv-f1', kind: 'friend', friend: { userId: 'f1', name: 'Alice', remark: '测试备注', status: 'online' } },
+      { conversationId: 'grp:g1', kind: 'group', groupId: 'g1', title: '测试群聊LongGroupNameWrappingCheck', name: '测试群聊LongGroupNameWrappingCheck', memberCount: 2, myRole: 'owner' },
+    ],
+  },
+  '/api/groups/invites': { body: { incoming: [] } },
+  '/api/groups/g1/members': { body: { members: [{ userId: 'f1', name: 'Alice', role: 'member' }], selfUserId: 'me' } },
+  '/api/friends/messages': { body: { messages: [] } },
   '/api/profile/sync-status': { body: { friendBio: 'synced' } },
+  '/api/secrets': { body: { secrets: [{ name: 'github-token', purpose: 'CI', updatedAt: 1793940000000 }] } },
 };
 
 const overlap = (a, b) => {
@@ -102,23 +123,76 @@ const MEASURE_CHROME = (spec) => {
     right: spec.right ? vis(spec.right) : null,
     headerBand: spec.band ? vis(spec.band) : null,
     forbidden: spec.forbidden ? vis(spec.forbidden) : null,
+    notif: spec.notif ? vis(spec.notif) : null,
   };
 };
 
+const pageCaps = (id) => ({
+  id,
+  left: `.mobile-page[data-page="${id}"].live .mobile-back-btn`,
+  capsule: `.mobile-page[data-page="${id}"].live .mobile-panel-capsule`,
+  right: `.mobile-page[data-page="${id}"].live .mobile-panel-actions`,
+  band: `.mobile-page[data-page="${id}"].live .mobile-page-header`,
+  open: async (page) => {
+    await page.evaluate(async (pid) => {
+      const nav = await import('/js/mobile/navController.js');
+      nav.dockTo('workbench');
+      nav.pushPage(pid);
+    }, id);
+    await page.waitForSelector(`.mobile-page[data-page="${id}"].live`, { timeout: 10000 });
+  },
+});
+
+const dockRootNoHead = (id) => ({
+  id,
+  forbidden: `.mobile-page[data-page="${id}"].live .mobile-back-btn, .mobile-page[data-page="${id}"].live .mobile-panel-capsule`,
+  open: async (page) => {
+    await page.evaluate(async (pid) => {
+      const nav = await import('/js/mobile/navController.js');
+      nav.dockTo(pid);
+    }, id);
+    await page.waitForSelector(`.mobile-page[data-page="${id}"].live`, { timeout: 10000 });
+  },
+});
+
 const SCENARIOS = [
+  // ── 1. 基准 & 工作台各详情页 ──
+  pageCaps('me'),
+  pageCaps('projects'),
+  pageCaps('plugins'),
+  pageCaps('usage'),
+  pageCaps('reminder'),
+  pageCaps('daemon'),
+  pageCaps('background'),
+  pageCaps('settings'),
   {
-    id: 'me',
-    left: '.mobile-page[data-page="me"].live .mobile-back-btn',
-    capsule: '.mobile-page[data-page="me"].live .mobile-panel-capsule',
-    right: '.mobile-page[data-page="me"].live .mobile-panel-actions',
-    band: '.mobile-page[data-page="me"].live .mobile-page-header',
+    id: 'settings-stt',
+    left: '.mobile-page[data-page="settings-stt"].live .mobile-back-btn',
+    capsule: '.mobile-page[data-page="settings-stt"].live .mobile-panel-capsule',
+    right: '.mobile-page[data-page="settings-stt"].live .mobile-panel-actions',
     open: async (page) => {
       await page.evaluate(async () => {
         const nav = await import('/js/mobile/navController.js');
         nav.dockTo('workbench');
-        nav.pushPage('me');
+        nav.pushPage('settings');
+        setTimeout(() => nav.pushPage('settings-stt'), 80);
       });
-      await page.waitForSelector('.mobile-page[data-page="me"].live', { timeout: 10000 });
+      await page.waitForSelector('.mobile-page[data-page="settings-stt"].live', { timeout: 10000 });
+    },
+  },
+  {
+    id: 'settings-ttl',
+    left: '.mobile-page[data-page="settings-ttl"].live .mobile-back-btn',
+    capsule: '.mobile-page[data-page="settings-ttl"].live .mobile-panel-capsule',
+    right: '.mobile-page[data-page="settings-ttl"].live .mobile-panel-actions',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const nav = await import('/js/mobile/navController.js');
+        nav.dockTo('workbench');
+        nav.pushPage('settings');
+        setTimeout(() => nav.pushPage('settings-ttl'), 80);
+      });
+      await page.waitForSelector('.mobile-page[data-page="settings-ttl"].live', { timeout: 10000 });
     },
   },
   {
@@ -134,21 +208,6 @@ const SCENARIOS = [
         openFavoritesPage();
       });
       await page.waitForSelector('#canvas-fav-page', { timeout: 10000 });
-    },
-  },
-  {
-    id: 'settings',
-    left: '.mobile-page[data-page="settings"].live .mobile-back-btn',
-    capsule: '.mobile-page[data-page="settings"].live .mobile-panel-capsule',
-    right: '.mobile-page[data-page="settings"].live .mobile-panel-actions',
-    band: '.mobile-page[data-page="settings"].live .mobile-page-header',
-    open: async (page) => {
-      await page.evaluate(async () => {
-        const nav = await import('/js/mobile/navController.js');
-        nav.dockTo('workbench');
-        nav.pushPage('settings');
-      });
-      await page.waitForSelector('.mobile-page[data-page="settings"].live', { timeout: 10000 });
     },
   },
   {
@@ -177,18 +236,71 @@ const SCENARIOS = [
       await page.waitForSelector('.mobile-page[data-page="profile"].live', { timeout: 10000 });
     },
   },
+
+  // ── 2. 社交与设备各面（聊天根 / Dock 根 / 好友会话 / 群聊会话 / 设备会话 / 建群 / 资料 / Dropbox）──
   {
-    id: 'lightbox',
-    left: '.nf-lightbox .nf-lightbox-close',
-    right: '.nf-lightbox .nf-lightbox-fav',
-    rightIsFab: true,
+    id: 'chat',
+    left: '#mobile-fab-layer .mh-chrome-btn[data-chrome="tasks"]',
+    right: '#mobile-fab-layer .mh-chrome-btn[data-chrome="search"]',
     open: async (page) => {
       await page.evaluate(async () => {
-        const { openLightbox } = await import('/js/lightbox.js');
-        const svg = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="#334"/></svg>');
-        openLightbox(svg, 'sample.png', '/workspace/sample.png');
+        const nav = await import('/js/mobile/navController.js');
+        nav.dockTo('chat');
       });
-      await page.waitForSelector('.nf-lightbox', { timeout: 10000 });
+      await page.waitForSelector('#mobile-fab-layer .mh-chrome-btn[data-chrome="tasks"]', { timeout: 10000 });
+    },
+  },
+  dockRootNoHead('messages'),
+  dockRootNoHead('contacts'),
+  dockRootNoHead('workbench'),
+  {
+    id: 'conversation-friend',
+    left: '.mobile-page[data-page="conversation"].live .mobile-back-btn',
+    capsule: '.mobile-page[data-page="conversation"].live .mh-idhead-name',
+    capsuleMode: 'idhead',
+    right: '.mobile-page[data-page="conversation"].live .mh-sess-more',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const nav = await import('/js/mobile/navController.js');
+        nav.dockTo('messages');
+        const { openChatWithFriend } = await import('/js/messages.js');
+        await openChatWithFriend({ userId: 'f1', name: 'Alice', remark: '测试备注', status: 'online' });
+      });
+      await page.waitForSelector('.mobile-page[data-page="conversation"].live .mh-sess-head', { timeout: 10000 });
+    },
+  },
+  {
+    id: 'conversation-group',
+    left: '.mobile-page[data-page="conversation"].live .mobile-back-btn',
+    capsule: '.mobile-page[data-page="conversation"].live .mh-idhead-name',
+    capsuleMode: 'idhead',
+    right: '.mobile-page[data-page="conversation"].live .mh-sess-more',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const nav = await import('/js/mobile/navController.js');
+        nav.dockTo('messages');
+        const { initMessages, openConversation } = await import('/js/messages.js');
+        initMessages();
+        await new Promise((r) => setTimeout(r, 250));
+        await openConversation('grp:g1');
+      });
+      await page.waitForSelector('.mobile-page[data-page="conversation"].live .mh-sess-head', { timeout: 10000 });
+    },
+  },
+  {
+    id: 'conversation-device',
+    left: '.mobile-page[data-page="conversation"].live .mobile-back-btn',
+    capsule: '.mobile-page[data-page="conversation"].live .mh-idhead-name',
+    capsuleMode: 'idhead',
+    right: '.mobile-page[data-page="conversation"].live .mh-sess-more',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const nav = await import('/js/mobile/navController.js');
+        nav.dockTo('messages');
+        const { openDeviceChat } = await import('/js/messages.js');
+        openDeviceChat({ deviceId: 'd2', deviceName: 'MacBook-Pro', name: 'MacBook-Pro', platform: 'macos', online: true });
+      });
+      await page.waitForSelector('.mobile-page[data-page="conversation"].live .mh-sess-head', { timeout: 10000 });
     },
   },
   {
@@ -206,19 +318,6 @@ const SCENARIOS = [
     },
   },
   {
-    id: 'bgagent-popup',
-    left: '.bgagent-overlay .mfs-back',
-    capsule: '.bgagent-overlay .mobile-panel-capsule',
-    right: '.bgagent-overlay .bgagent-more',
-    open: async (page) => {
-      await page.evaluate(async () => {
-        const { openStepPopup } = await import('/js/bgAgentPopup.js');
-        openStepPopup('bg1', 'Worker-Alpha-Long-Title-Wrapping-Check', 'Task');
-      });
-      await page.waitForSelector('.bgagent-overlay', { timeout: 10000 });
-    },
-  },
-  {
     id: 'profile-modal',
     left: '.pf-modal-overlay .mfs-back, .cfg-modal-overlay .mfs-back',
     capsule: '.cfg-modal-overlay .mobile-panel-capsule',
@@ -232,16 +331,79 @@ const SCENARIOS = [
     },
   },
   {
-    id: 'settings-profile',
-    left: '#settings-profile-overlay .mfs-back',
-    capsule: '#settings-profile-overlay .mobile-panel-capsule',
-    forbidden: '#settings-profile-overlay .cfg-modal-title',
+    id: 'group-profile-modal',
+    left: '.pf-modal-overlay .mfs-back, .cfg-modal-overlay .mfs-back',
+    capsule: '.cfg-modal-overlay .mobile-panel-capsule',
+    forbidden: '.cfg-modal-overlay .cfg-modal-title',
     open: async (page) => {
       await page.evaluate(async () => {
-        const { openProfileFace } = await import('/js/settingsIdentity.js');
-        openProfileFace();
+        const { openGroupProfile } = await import('/js/profileFace.js');
+        await openGroupProfile({ groupId: 'g1', name: '测试群聊LongGroupNameWrappingCheck', members: [{ userId: 'f1', name: 'Alice' }] });
       });
-      await page.waitForSelector('#settings-profile-overlay', { timeout: 10000 });
+      await page.waitForSelector('.pf-modal', { timeout: 10000 });
+    },
+  },
+  {
+    id: 'dropbox-modal',
+    left: '#dropbox-overlay .mfs-back',
+    capsule: '#dropbox-overlay .mobile-panel-capsule',
+    forbidden: '#dropbox-overlay .cfg-modal-title, #dropbox-overlay .dropbox-close',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const { openDropbox } = await import('/js/dropbox.js');
+        openDropbox({ deviceId: 'd2', deviceName: 'MacBook-Pro', name: 'MacBook-Pro', platform: 'macos' });
+      });
+      await page.waitForSelector('.dropbox-modal', { timeout: 10000 });
+    },
+  },
+
+  // ── 3. 待办 / Canvas / 大图 ──
+  {
+    id: 'tasks',
+    left: '.mobile-page[data-page="tasks"].live .mobile-back-btn',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const nav = await import('/js/mobile/navController.js');
+        nav.pushPage('tasks');
+      });
+      await page.waitForSelector('.mobile-page[data-page="tasks"].live .v2-shell', { timeout: 10000 });
+    },
+  },
+  {
+    id: 'todo-apple-list',
+    left: '.mobile-page[data-page="todo-apple-list"].live .mobile-back-btn',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const nav = await import('/js/mobile/navController.js');
+        nav.pushPage('tasks');
+        setTimeout(() => nav.pushPage('todo-apple-list'), 80);
+      });
+      await page.waitForSelector('.mobile-page[data-page="todo-apple-list"].live', { timeout: 10000 });
+    },
+  },
+  {
+    id: 'todo-apple-item',
+    left: '.mobile-page[data-page="todo-apple-item"].live .mobile-back-btn',
+    right: '.mobile-page[data-page="todo-apple-item"].live .ta-save',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const nav = await import('/js/mobile/navController.js');
+        nav.pushPage('tasks');
+        setTimeout(() => nav.pushPage('todo-apple-item'), 80);
+      });
+      await page.waitForSelector('.mobile-page[data-page="todo-apple-item"].live .ta-save', { timeout: 10000 });
+    },
+  },
+  {
+    id: 'todo-quick-decision',
+    left: '.mobile-page[data-page="todo-quick-decision"].live .mobile-back-btn',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const nav = await import('/js/mobile/navController.js');
+        nav.pushPage('tasks');
+        setTimeout(() => nav.pushPage('todo-quick-decision'), 80);
+      });
+      await page.waitForSelector('.mobile-page[data-page="todo-quick-decision"].live .v2-shell', { timeout: 10000 });
     },
   },
   {
@@ -280,27 +442,192 @@ const SCENARIOS = [
     },
   },
   {
-    id: 'tasks',
-    left: '.mobile-page[data-page="tasks"].live .mobile-back-btn',
-    right: '.mobile-page[data-page="tasks"].live .ta-pill',
+    id: 'lightbox',
+    left: '.nf-lightbox .nf-lightbox-close',
+    right: '.nf-lightbox .nf-lightbox-fav',
     open: async (page) => {
       await page.evaluate(async () => {
-        const nav = await import('/js/mobile/navController.js');
-        nav.pushPage('tasks');
+        const { openLightbox } = await import('/js/lightbox.js');
+        const svg = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="#334"/></svg>');
+        openLightbox(svg, 'sample.png', '/workspace/sample.png');
       });
-      await page.waitForSelector('.mobile-page[data-page="tasks"].live .ta-pill', { timeout: 10000 });
+      await page.waitForSelector('.nf-lightbox', { timeout: 10000 });
+    },
+  },
+
+  // ── 4. 全部 popSheet / mobileSheetBack 弹层与通知胶囊 ──
+  {
+    id: 'bgagent-popup',
+    left: '.bgagent-overlay .mfs-back',
+    capsule: '.bgagent-overlay .mobile-panel-capsule',
+    right: '.bgagent-overlay .bgagent-more',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const { openStepPopup } = await import('/js/bgAgentPopup.js');
+        openStepPopup('bg1', 'Worker-Alpha-Long-Title-Wrapping-Check', 'Task');
+      });
+      await page.waitForSelector('.bgagent-overlay', { timeout: 10000 });
     },
   },
   {
-    id: 'chat',
-    left: '#mobile-fab-layer .mh-chrome-btn[data-chrome="tasks"]',
-    right: '#mobile-fab-layer .mh-chrome-btn[data-chrome="search"]',
+    id: 'flow-agent-popup',
+    left: '.flow-agent-overlay:not(.bgagent-overlay) .mfs-back',
+    capsule: '.flow-agent-overlay:not(.bgagent-overlay) .mobile-panel-capsule',
+    forbidden: '.flow-agent-overlay:not(.bgagent-overlay) .flow-agent-header',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const { openStepPopup } = await import('/js/flowAgentPopup.js');
+        openStepPopup('fa1', 'FlowAgent-Long-Title-Check', 'SubAgent');
+      });
+      await page.waitForSelector('.flow-agent-overlay:not(.bgagent-overlay)', { timeout: 10000 });
+    },
+  },
+  {
+    id: 'bg-task-output',
+    left: '.bgt-overlay .mfs-back',
+    capsule: '.bgt-overlay .mobile-panel-capsule',
+    forbidden: '.bgt-overlay .bgt-close, .bgt-overlay .bgt-title-wrap',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const { openBgTaskOutput } = await import('/js/bgTaskOutputPopup.js');
+        openBgTaskOutput({ taskId: 't1', description: '后台任务输出长标题测试：构建并校验产物完整性', status: 'running', output: 'hello\n' }, 'top-chrome');
+      });
+      await page.waitForSelector('.bgt-overlay', { timeout: 10000 });
+    },
+  },
+  {
+    id: 'daemon-config',
+    left: '#daemon-config-overlay .mfs-back',
+    capsule: '#daemon-config-overlay .mobile-panel-capsule',
+    forbidden: '#daemon-config-overlay .daemon-config-header',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const { openDaemonConfig } = await import('/js/daemonPanel.js');
+        await openDaemonConfig('daily-sync');
+      });
+      await page.waitForSelector('#daemon-config-overlay.open', { timeout: 10000 });
+    },
+  },
+  {
+    id: 'model-panel',
+    left: '#model-panel-overlay .mfs-back',
+    capsule: '#model-panel-overlay .mobile-panel-capsule',
+    forbidden: '#model-panel-overlay .mp-title, #model-panel-overlay .mp-close',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const { openModelPanel } = await import('/js/modelPanel.js');
+        openModelPanel();
+      });
+      await page.waitForSelector('#model-panel-overlay', { timeout: 10000 });
+    },
+  },
+  {
+    id: 'secrets-panel',
+    left: '#secrets-overlay .mfs-back',
+    capsule: '#secrets-overlay .mobile-panel-capsule',
+    forbidden: '#secrets-overlay .secrets-modal-header',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const { openSecretsPanel } = await import('/js/secretsPanel.js');
+        openSecretsPanel();
+      });
+      await page.waitForSelector('#secrets-overlay.on', { timeout: 10000 });
+    },
+  },
+  {
+    id: 'provider-modal',
+    left: '#cfg-modal .mfs-back',
+    capsule: '#cfg-modal .mobile-panel-capsule',
+    forbidden: '#cfg-modal .cfg-modal-title',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const { showProviderForm } = await import('/js/sidebar/providersUi.js');
+        showProviderForm({
+          title: '添加服务商',
+          fields: [{ name: 'name', label: '名称', type: 'text', value: '' }],
+          onCancel: () => {},
+          onConfirm: () => {},
+        });
+      });
+      await page.waitForSelector('#cfg-modal', { timeout: 10000 });
+    },
+  },
+  {
+    id: 'rules-overlay',
+    left: '#rules-overlay .mfs-back',
+    capsule: '#rules-overlay .mobile-panel-capsule',
+    forbidden: '#rules-overlay #rules-modal-title',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const { initRulesModal, openRulesEditor } = await import('/js/sidebar/pathRules.js');
+        initRulesModal();
+        openRulesEditor('f1', 'Stand');
+      });
+      await page.waitForSelector('#rules-overlay.on', { timeout: 10000 });
+    },
+  },
+  {
+    id: 'workspace-picker',
+    left: '.wsp-overlay .mfs-back',
+    capsule: '.wsp-overlay .mobile-panel-capsule',
+    forbidden: '.wsp-overlay .wsp-title',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const { openPicker } = await import('/js/workspacePicker.js');
+        openPicker({ title: '选择工作区目录', onPick: () => {}, onCancel: () => {} });
+      });
+      await page.waitForSelector('.wsp-overlay', { timeout: 10000 });
+    },
+  },
+  {
+    id: 'projects-create',
+    left: '.proj-create-overlay .mfs-back',
+    capsule: '.proj-create-overlay .mobile-panel-capsule',
+    forbidden: '.proj-create-overlay .wsp-title',
     open: async (page) => {
       await page.evaluate(async () => {
         const nav = await import('/js/mobile/navController.js');
-        nav.dockTo('chat');
+        nav.dockTo('workbench');
+        nav.pushPage('projects');
       });
-      await page.waitForSelector('#mobile-fab-layer .mh-chrome-btn[data-chrome="tasks"]', { timeout: 10000 });
+      await page.waitForSelector('.mobile-page[data-page="projects"].live .proj-create-fab', { timeout: 10000 });
+      await page.click('.mobile-page[data-page="projects"].live .proj-create-fab');
+      await page.waitForSelector('.proj-create-panel', { timeout: 10000 });
+    },
+  },
+  {
+    id: 'settings-profile',
+    left: '#settings-profile-overlay .mfs-back',
+    capsule: '#settings-profile-overlay .mobile-panel-capsule',
+    forbidden: '#settings-profile-overlay .cfg-modal-title',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const { openProfileFace } = await import('/js/settingsIdentity.js');
+        openProfileFace();
+      });
+      await page.waitForSelector('#settings-profile-overlay', { timeout: 10000 });
+    },
+  },
+  {
+    id: 'context-menu',
+    left: '.fm-context-menu .mfs-back',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const { showPopupMenu } = await import('/js/contextMenu.js');
+        showPopupMenu(100, 100, [{ label: '复制', onClick: () => {} }, { label: '删除', onClick: () => {} }]);
+      });
+      await page.waitForSelector('.fm-context-menu', { timeout: 10000 });
+    },
+  },
+  {
+    id: 'notification-banner',
+    notif: '#notification-banner .notif-item',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const { addNotification } = await import('/js/notificationBanner.js');
+        addNotification({ id: 'n1', kind: 'task', title: '通知标题测试', body: '内容' });
+      });
+      await page.waitForSelector('#notification-banner .notif-item', { timeout: 10000 });
     },
   },
 ];
@@ -321,7 +648,7 @@ try {
           await sc.open(session.page);
           await settle(session.page, 200);
           const m = await session.page.evaluate(MEASURE_CHROME, {
-            left: sc.left || null, capsule: sc.capsule || null, right: sc.right || null, band: sc.band || null, forbidden: sc.forbidden || null,
+            left: sc.left || null, capsule: sc.capsule || null, right: sc.right || null, band: sc.band || null, forbidden: sc.forbidden || null, notif: sc.notif || null,
           });
           readings.push({ id: sc.id, vp: vp.tag, theme, ...m });
           if (SHOTS_DIR && vp.tag === '390' && theme === 'dark') {
@@ -334,7 +661,7 @@ try {
 
           const tag = `[${sc.id} ${vp.tag} ${theme}]`;
           if (m.forbidden) {
-            failures.push(`${tag} 发现已退役私有顶栏: ${m.forbidden.cls}`);
+            failures.push(`${tag} 发现禁止/已退役元素: ${m.forbidden.cls}`);
           }
           if (sc.left) {
             if (!m.left) failures.push(`${tag} 缺失左按钮 (${sc.left})`);
@@ -352,9 +679,11 @@ try {
           if (sc.capsule) {
             if (!m.capsule) failures.push(`${tag} 缺失标题胶囊 (${sc.capsule})`);
             else {
-              if (m.capsule.h < 47) failures.push(`${tag} 胶囊高度 ${m.capsule.h} < 48`);
+              if (sc.capsuleMode !== 'idhead') {
+                if (m.capsule.h < 47) failures.push(`${tag} 胶囊高度 ${m.capsule.h} < 48`);
+                if (Math.abs(m.capsule.top - 16) > 2) failures.push(`${tag} 胶囊 top=${m.capsule.top} !== 16`);
+              }
               if (m.capsule.radius !== '999px') failures.push(`${tag} 胶囊圆角 ${m.capsule.radius} !== 999px`);
-              if (Math.abs(m.capsule.top - 16) > 2) failures.push(`${tag} 胶囊 top=${m.capsule.top} !== 16`);
               if (m.capsule.left < 0 || m.capsule.right > m.vw) failures.push(`${tag} 胶囊越界 left=${m.capsule.left} right=${m.capsule.right} vw=${m.vw}`);
               if (m.capsule.textOverflow === 'ellipsis' && m.capsule.whiteSpace === 'nowrap') failures.push(`${tag} 胶囊仍用 ellipsis+nowrap 截断`);
               if (m.capsule.text.includes('…') || m.capsule.text.includes('...')) failures.push(`${tag} 胶囊文本不得含省略号: "${m.capsule.text}"`);
@@ -374,6 +703,13 @@ try {
             }
             if (overlap(m.capsule, m.right)) failures.push(`${tag} 胶囊与右动作槽重叠`);
           }
+          if (sc.notif) {
+            if (!m.notif) failures.push(`${tag} 缺失通知胶囊 (${sc.notif})`);
+            else {
+              if (!m.notif.blur || m.notif.blur === 'none') failures.push(`${tag} 通知胶囊无毛玻璃`);
+              if (m.notif.left < 0 || m.notif.right > m.vw) failures.push(`${tag} 通知胶囊越界`);
+            }
+          }
         } catch (err) {
           failures.push(`[${sc.id} ${vp.tag} ${theme}] 执行失败: ${String(err.message).split('\n')[0]}`);
         } finally {
@@ -383,7 +719,7 @@ try {
     }
   }
 
-  // G4: 桌面端零改动对照（1280x800）
+  // G5: 桌面端零改动对照（1280x800）
   {
     const session = await createSession(browser, { width: 1280, height: 800, hasTouch: false, isMobile: false, colorScheme: 'dark', apiStubs: API_STUBS });
     try {

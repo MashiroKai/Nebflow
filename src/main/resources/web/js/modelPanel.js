@@ -1626,7 +1626,7 @@ function buildPanel() {
       return;
     }
     closeModelPanel();
-  });
+  }, { title: t('model.title') });
 
   // The conditional-display pair: item 0 = divergence banner (unified mode ∧
   // at least one follower forked), item 1 = follower group (separate mode).

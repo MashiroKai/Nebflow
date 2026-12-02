@@ -793,12 +793,13 @@ export function openBgTaskOutput(task, bucketSid) {
     '</div>';
 
   // 动态文本一律 textContent（XSS 纪律）
-  overlayEl.querySelector('.bgt-title').textContent = task.description || task.taskId;
+  const titleText = task.description || task.taskId || '';
+  overlayEl.querySelector('.bgt-title').textContent = titleText;
   const copyBtn = overlayEl.querySelector('.code-copy-btn');
   wireCopyButton(copyBtn);
 
   document.body.appendChild(overlayEl);
-  mobileSheetBack(overlayEl, closeBgTaskOutput);
+  mobileSheetBack(overlayEl, closeBgTaskOutput, { title: titleText });
 
   // 关闭交互：× 按钮 / 点 overlay 空白 / Esc（capture——避免被其他全局 Esc 抢）
   overlayEl.querySelector('.bgt-close').addEventListener('click', closeBgTaskOutput);

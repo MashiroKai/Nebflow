@@ -34,8 +34,8 @@ function openRulesEditor(folderId, folderName) {
   // B4：目录规则编辑器入层栈（Esc 由 main.js 全局 Esc → 点 overlay → 本模块关闭腿收口）。
   pushLayer(ov, { name: 'rules' });
   document.getElementById('rules-modal').classList.add('show');
-  // 弹窗退场批：跨档重排后补注左上返回（幂等；非手机层不注入）。
-  mobileSheetBack(document.getElementById('rules-overlay'), closeRulesEditor);
+  // 弹窗退场批：跨档重排后补注左上返回（幂等；非手机层不注入）+ 共享标题胶囊。
+  mobileSheetBack(document.getElementById('rules-overlay'), closeRulesEditor, { title: title.textContent });
   // Fetch current content
   sendWs({ type: 'getRules', folderId });
   setTimeout(() => input.focus(), 50);

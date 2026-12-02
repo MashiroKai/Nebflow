@@ -119,6 +119,11 @@ function main() {
   if (sheetUsers.length > 0 && !registryBlob.includes('mobileSheetBack')) {
     problems.push(`R1 popSheet/mobileSheetBack 弹层族未在 §3.2 登记`);
   }
+  for (const rel of sheetUsers) {
+    if (!registryBlob.includes(rel)) {
+      problems.push(`R1 mobileSheetBack 消费模块 '${rel}' 未在 §3.2 登记表中具名登记`);
+    }
+  }
   const requiredAnchors = [
     'canvasFavoritesPage.js',
     'sessionHead.js',
@@ -171,6 +176,9 @@ function main() {
     }
     if (/\.bgagent-mobile-title\s*\{[^}]*text-overflow:\s*ellipsis/s.test(mobileLayerCss)) {
       problems.push('R3 .bgagent-mobile-title 仍声明 text-overflow: ellipsis');
+    }
+    if (/:is\(\.mh-idhead-name,\s*\.mh-idhead\s*>\s*#session-name\)\s*\{[^}]*text-overflow:\s*ellipsis/s.test(mobileLayerCss)) {
+      problems.push('R3 .mh-idhead-name 仍声明 text-overflow: ellipsis');
     }
     const lbPath = join(JS_DIR, 'lightbox.js');
     if (existsSync(lbPath)) {
