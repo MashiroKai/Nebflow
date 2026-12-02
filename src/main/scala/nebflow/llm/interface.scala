@@ -1803,10 +1803,15 @@ object LlmInterface extends LlmRuntime:
                           inactivityTimeout(
                             noProgressTimeoutOverride.getOrElse(Defaults.LlmStreamNoProgressTimeoutSec.seconds),
                             noProgressTimeoutOverride.getOrElse(Defaults.LlmStreamNoProgressTimeoutSec.seconds),
+                            // llm-silent-recovery（作者设计令 2026-12-02 00:43）：流停摆/超时
+                            // 属「静默重试」族 —— 外层守卫升格为 typed StreamInactivityTimeout
+                            // （transientPhase2=true），与内层看门狗同一异常类型，走到 agent 层
+                            // 的 retryable/冻结退避链（退避封顶 5min，无放弃轮），不再 Permanent
+                            // fail-fast 停摆等外部事件（2026-12-01 夜两次 600s 停摆实证）。
+                            transientPhase2 = true,
                             // 时间基修正（hostresume 批 2026-09-22，设计卡 §4 #5，D-3 裁定「扣睡眠
                             // 后仍 Permanent」）：宿主睡眠冻结秒经 PowerStateTracker 扣减，跨睡眠
-                            // 不再误触整流硬超时；超时分类仍是 plain TimeoutException → Permanent
-                            // fail-fast（禁重分类 Transient）。空窗集 / kill-switch ⇒ 逐字节现状。
+                            // 不再误触整流硬超时。空窗集 / kill-switch ⇒ 逐字节现状。
                             effectiveElapsed = nebflow.shared.PowerStateTracker.effectiveElapsed
                           )
                         )

@@ -399,6 +399,14 @@ object DelegateFreeze:
     extraMetadata: io.circe.JsonObject = io.circe.JsonObject.empty
   ): AgentCommand.ExternalEvent =
     val safeDetail = nebflow.shared.ProviderFailureDetail.sanitize(detail)
+    // llm-silent-recovery 批（2026-12-02 作者设计令 00:43；设计差距表 #4 收口）：
+    // provider 故障族（静默族）冻结回执**不再带监督标记**——11-29 监督回执批的
+    // 「静默失败没通知你是不可接受的」被本令显式翻案：这类失败 agent 无能为力，
+    // 通知主会话没有意义。无标记 ⇒ 回执回落 11-06 静默丢弃面
+    // （FreezeNotice.collapseSilentReceipts 整段丢弃），父会话零注入；呈现面 =
+    // 子 agent 面板 digest + LLM 失败卡 + AgentControl 查询。确定性缺陷
+    // （tool-failure / engine-fault = Escalate 族）与 unknown 照旧带标记注入监督席。
+    val silentFamily = reason.exists(r => FreezeNotice.tierOfReason(r, safeDetail) == FreezeNotice.Tier.Silent)
     val body = reason.fold(unknownReceiptText(delegateId, description, safeDetail, workspace))(r =>
       receiptText(delegateId, description, r, safeDetail, workspace)
     )
@@ -424,7 +432,7 @@ object DelegateFreeze:
         "autoRecoverable" -> reason.exists(isProviderRecoverable).asJson,
         "frozenAt" -> frozenAt.asJson,
         "eventTense" -> tense.asJson,
-        SupervisionReceiptMarker -> true.asJson,
+        SupervisionReceiptMarker -> (!silentFamily).asJson,
         "wakeAddress" -> s"delegate:$delegateId".asJson,
         "retryable" -> true.asJson,
         "frozen" -> true.asJson
@@ -477,7 +485,14 @@ object DelegateFreeze:
     event: AgentCommand.ExternalEvent,
     identity: String
   ): IO[SessionMailbox.MailResult] =
-    if parentSessionId.trim.isEmpty then IO.pure(SessionMailbox.MailResult.Failed("no-parent-route"))
+    // llm-silent-recovery 批（2026-12-02 作者设计令 00:43 · 设计差距表 #4 收口第二刀）：
+    // 静默族（provider 可恢复族）回执**不入父会话邮箱**——迟到补投口与转移腿
+    // （BackoffSupervisor）/ 欠账补投腿（FreezeAlertSweep）同口径。返回
+    // Failed("silent-family-suppressed")：唯一调用方 backDeliverResolvedReceipt 的非
+    // Enqueued 臂本就静默处置（`case _ => IO.unit`），无重投、无告警。
+    if FreezeNotice.receiptSilent(event.payload) then
+      IO.pure(SessionMailbox.MailResult.Failed("silent-family-suppressed"))
+    else if parentSessionId.trim.isEmpty then IO.pure(SessionMailbox.MailResult.Failed("no-parent-route"))
     else if identity.trim.isEmpty then IO.pure(SessionMailbox.MailResult.Failed("no-identity"))
     else
       SessionMailbox.mailOnce(
