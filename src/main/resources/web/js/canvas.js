@@ -2521,9 +2521,38 @@ async function openOptimisticFile({ id, title, absPath, pinned, device, srcPath 
       } catch (error) {
         // A gateway restart discards its in-memory tickets while this tab may
         // still consider one fresh. Retry only explicit ticket expiry/loss.
-        if (signal.aborted || error.status !== 403 || !['invalid-ticket', 'expired'].includes(error.nfReason)) throw error;
-        const freshUrl = await reMint(readablePath);
-        res = await fetchBlobWithProgress(freshUrl, onProgress, { signal });
+        // ── 中继门自愈腿（canvas-relay-recover 批 2026-12-02）──────────────────
+        // 修前形态（取证批 2026-12-02 11:22 诊断）：手机页面 relay 会话票（15min
+        // access TTL）过期后，铸票与取字节被中继门裸拒（401/403 + JSON + 无
+        // X-Nf-Reason，引擎零痕）；本腿重试判据只认 invalid-ticket/expired，且
+        // noteAuthRejected 全仓调用面无 canvas ⇒ 作者只看到死红字「凭据判定拒绝」。
+        // 修后：err.relayGate === true（判据与 nfFileCache.js 同形）⇒ 接既有
+        // sessionGate 静默重座伞（单飞/冷却/8s 封顶纪律全复用，零新造）；占位字样
+        // 换「正在重连」，重座成功 ⇒ 自动重试恰一次（无感恢复）；重座不可用 ⇒
+        // 伞自落可见面（横幅 + 自愈 reload），本腿按原样落红字。重试与真导航竞速
+        // 时二者取先，互不吞（导航后乐观腿自然重跑）。
+        if (!signal.aborted && error && /** @type {any} */ (error).relayGate === true) {
+          try {
+            const entry = tabs.get(id);
+            if (entry && entry.paneEl) {
+              const { relabelProgressPane } = await import('./progressPane.js');
+              relabelProgressPane(entry.paneEl, t('canvas.loadRelayGateWait'));
+            }
+          } catch { /* 占位面缺席：跳过字样，伞照拉 */ }
+          const sg = await import('./sessionGate.js');
+          const healed = await sg.noteAuthRejected('canvas-nf-file');
+          if (healed === true) {
+            const { reMint } = await import('./nfTicket.js');
+            const freshUrl = await reMint(readablePath);
+            res = await fetchBlobWithProgress(freshUrl, onProgress, { signal });
+          } else {
+            throw error;
+          }
+        } else if (signal.aborted || error.status !== 403 || !['invalid-ticket', 'expired'].includes(error.nfReason)) throw error;
+        else {
+          const freshUrl = await reMint(readablePath);
+          res = await fetchBlobWithProgress(freshUrl, onProgress, { signal });
+        }
       }
       return { blob: res.blob, version: res.version };
     },

@@ -4929,6 +4929,10 @@ initAskDock(); // canvas ask mode 批（2026-10-28）：右下角入口 + 每文
 // canvas-reg 批（2026-12-01 ⓪ ticket rejected）：随历史持久化的旧票元素级自愈——
 // 聊天正文 markdown / ask 转写的带票 nf-file 资产在引擎重启/TTL 后原地换新票。
 import('./nfTicket.js').then((m) => m.armTicketedAssetRemint()).catch(() => {});
+// canvas-relay-recover 批（2026-12-02）：临期票静默续期——可见期每拍扫临期票走
+// 既有铸票端点重铸（既有退避），隐藏期暂停；修「手机闲置超 15min 后下一动作必吃
+// 中继门裸拒」（取证批 2026-12-02 11:22 缺陷面②）。
+import('./nfTicket.js').then((m) => m.armTicketRenewal()).catch(() => {});
 initSelectionAsk(); // 选区 Ask 批（2026-11-18）：气泡同侧选区按钮 + 共用件 Ask 对话框
 initAskEditReview(); // canvas-inline-diff-review（2026-11-16）：审阅页签动作/快捷键接线
 initColResizers();
