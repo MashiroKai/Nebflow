@@ -101,7 +101,7 @@ private[gateway] object LocalAutoLoginRoutes:
                                 AuthRoutes
                                   .beginPkceLogin(ms, forceLogin = false, uiLocales = "", returnTo = target)
                                   .flatMap {
-                                    case Some(url) =>
+                                    case Some((url, _)) =>
                                       Ok(Json.obj("authorizeUrl" -> url.asJson, "returnTo" -> target.get.asJson))
                                     case None => BadRequest(Json.obj("error" -> "error".asJson))
                                   }

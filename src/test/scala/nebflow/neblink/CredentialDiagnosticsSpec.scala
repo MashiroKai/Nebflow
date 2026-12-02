@@ -455,7 +455,9 @@ class CredentialDiagnosticsSpec extends FunSuite:
   test("R4e PkceLoginSession.statusJson 的分类错误态带 status/error/code/reason/action 五键") {
     val session = PkceLoginSession.unsafe
     val json = (for
-      _ <- session.failClassified(CF.CredentialWriteDenied, "raw detail goes to the log only")
+      // 多槽批（2026-12-02）：failClassified 槽域化 —— 先挂一个槽再落分类失败。
+      slotId <- session.start("v-r4e", "st-r4e")
+      _ <- session.failClassified(slotId, CF.CredentialWriteDenied, "raw detail goes to the log only")
       st <- session.statusJson
     yield st).unsafeRunSync()
     assertEquals(json.hcursor.downField("status").as[String], Right("error"))
