@@ -833,7 +833,8 @@ html[data-theme="light"] {
 .canvas-button.epub-anno-swatch,
 .canvas-button.epub-menu-btn,
 .canvas-button.epub-nav-btn,
-.canvas-button.epub-toc-item {
+.canvas-button.epub-toc-item,
+.canvas-button.canvas-diff-fab {
   border-radius: var(--ds-radius-pill);
   box-shadow: var(--btn-shadow);
 }

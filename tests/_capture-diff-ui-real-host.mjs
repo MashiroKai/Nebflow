@@ -165,6 +165,34 @@ async function canvasCredential(page, tabIdPrefix) {
 }
 
 /** Diff 视角 UI 探针（真实宿主 computed 读数：定稿 ①②③④ 各一条）。 */
+/** 座位硬断言读数（作者退回令①：桌面胶囊必须挂 header 胶囊下方且点选命中自身）：
+ *  capsuleY vs 锚底（桌面 .canvas-header / 手机 .mf-strip）、elementFromPoint 命中、
+ *  以及 shell.js 座位同步写入的 --dv-subbar-top。胶囊**限定活动 diff 面板**——
+ *  全局 querySelector 会抓到后台 askreview 面板的隐藏胶囊（rect 全零，实拍翻车）。 */
+const SEAT_PROBE = `(() => {
+  const pane = document.querySelector('.canvas-tab-pane[data-diff-mode="1"]') || document.querySelector('.canvas-tab-pane.active');
+  const cap = pane ? pane.querySelector('.nf-dv-subbar-capsule') : null;
+  if (!cap) return null;
+  const cr = cap.getBoundingClientRect();
+  const mobile = document.body.classList.contains('mobile-layer');
+  const anchorEl = mobile ? document.querySelector('.mf-strip') : document.querySelector('.canvas-header');
+  const anchorR = anchorEl && anchorEl.getClientRects().length ? anchorEl.getBoundingClientRect() : null;
+  const hint = document.querySelector('.canvas-update-hint');
+  const hr = hint && hint.getClientRects().length ? hint.getBoundingClientRect() : null;
+  const sub = pane ? pane.querySelector('.nf-dv-subbar') : null;
+  const hit = document.elementFromPoint(cr.x + cr.width / 2, cr.y + cr.height / 2);
+  const cls = (el) => el ? String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className).slice(0, 50) : null;
+  return {
+    topVar: sub ? sub.style.getPropertyValue('--dv-subbar-top').trim() || null : null,
+    capsuleY: Math.round(cr.y), capsuleH: Math.round(cr.height),
+    anchorBottom: anchorR ? Math.round(anchorR.bottom) : null,
+    hintTop: hr ? Math.round(hr.top) : null, hintBottom: hr ? Math.round(hr.bottom) : null,
+    capsuleBelowAnchor: anchorR ? cr.y >= anchorR.bottom - 0.5 : null,
+    capsuleBelowHint: hr ? cr.y >= hr.bottom - 0.5 : null,
+    hitSelf: !!hit && (hit === cap || cap.contains(hit)), hitCls: cls(hit), anchorCls: cls(anchorEl),
+  };
+})()`;
+
 const DIFF_PROBE = `(() => {
   const cs = (el) => el ? getComputedStyle(el) : null;
   const alpha0 = (c) => !c || c === 'transparent' || /rgba?\\(\\s*0(?:,\\s*0){2}(?:,\\s*0)?\\s*\\)/.test(c);
@@ -191,13 +219,31 @@ const DIFF_PROBE = `(() => {
   });
   const ask = document.querySelector('.ask-fab:not(.note-fab)');
   const entry = document.querySelector('.canvas-diff-entry');
+  // 反馈批 r3 座位缝距（作者令「间距也不对…按钮不得相碰」）：exit↔ask 与
+  // accept↔reject 的实测水平缝（px，圆整；负值 = 重叠）。
+  const gap = (sa, sb) => {
+    const ra = document.querySelector(sa), rb = document.querySelector(sb);
+    if (!ra || !rb) return null;
+    const A = ra.getBoundingClientRect(), B = rb.getBoundingClientRect();
+    return Math.round(Math.max(B.left - A.right, A.left - B.right));
+  };
+  const subbarCapsule = pane ? pane.querySelector('.nf-dv-subbar-capsule') : null;
+  const capRect = subbarCapsule ? (() => { const r = subbarCapsule.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }; })() : null;
   return {
     subbar: subbar ? { fileSeg: !!subbar.querySelector('.nf-dv-subbar-file'),
       counts: (subbar.querySelector('.nf-dv-subbar-counts') || {}).textContent || null,
       navpos: (subbar.querySelector('.nf-dv-navpos') || {}).textContent || null,
       navbtns: subbar.querySelectorAll('.nf-dv-navbtn').length,
-      border: s.borderBottomWidth + ' ' + s.borderBottomStyle, bgTransparent: alpha0(s.backgroundColor) } : null,
+      border: s.borderBottomWidth + ' ' + s.borderBottomStyle, bgTransparent: alpha0(s.backgroundColor),
+      position: s.position,
+      capsuleClass: subbarCapsule ? subbarCapsule.className : null,
+      capsuleBg: subbarCapsule ? cs(subbarCapsule).backgroundColor : null,
+      capsuleRect: capRect,
+      seatProbe: (() => { return ${SEAT_PROBE}; })(),
+      stripH: pane ? (getComputedStyle(pane).getPropertyValue('--mf-strip-h').trim() || null) : null } : null,
     chunkBtns, band,
+    seats: { exitAskGapPx: gap('.canvas-diff-exit', '.ask-fab:not(.note-fab)'),
+             acceptRejectGapPx: gap('.canvas-diff-accept-all', '.canvas-diff-reject-all') },
     askFab: ask ? { bg: cs(ask).backgroundColor, bgTransparent: alpha0(cs(ask).backgroundColor) } : null,
     entryGateOff: entry ? entry.classList.contains('gate-off') : null,
   };
@@ -205,9 +251,56 @@ const DIFF_PROBE = `(() => {
 
 async function shot(page, name, cred, probe) {
   const file = join(OUT, name);
-  await page.screenshot({ path: file });
-  log('shot', name);
-  return { image: name, ...cred, probe };
+  const buf = await page.screenshot({ path: file });
+  const sha = createHash('sha256').update(buf).digest('hex');
+  log('shot', name, sha.slice(0, 8));
+  return { image: name, sha256: sha, ...cred, probe };
+}
+
+/** 座位硬断言（作者退回令①）：胶囊 boundingBox.top ≥ 锚（header/条带）底边、
+ *  elementFromPoint(胶囊中心) 命中胶囊自身。任一不满足 ⇒ 抛错（本轮取证作废）。 */
+async function assertSeat(page, tag) {
+  const seat = await page.evaluate(SEAT_PROBE);
+  log(`seat[${tag}]`, JSON.stringify(seat));
+  if (seat === null || seat === undefined) throw new Error(`seat assert FAIL ${tag}: capsule not found`);
+  if (seat.capsuleBelowAnchor === false) throw new Error(`seat assert FAIL ${tag}: capsule.y=${seat.capsuleY} < anchor bottom=${seat.anchorBottom}`);
+  if (!seat.hitSelf) throw new Error(`seat assert FAIL ${tag}: elementFromPoint missed capsule (hit=${seat.hitCls})`);
+  return seat;
+}
+
+/** 阶段 1 特写（反馈批 r3 样张②③）：①顶部灵动岛胶囊 element 特写；
+ *  ②底部按钮条 = chrome 圆钮 ∪ ask-fab ∪ mf-dots 的 union clip 特写（外扩 16px）。 */
+async function closeups(page, name, theme, sink) {
+  const capsule = page.locator('.canvas-tab-pane[data-diff-mode="1"] .nf-dv-subbar-capsule');
+  if (await capsule.count()) {
+    const buf = await capsule.screenshot({ path: join(OUT, `${name}-capsule-${theme}.png`) });
+    sink.push({ image: `${name}-capsule-${theme}.png`, sha256: createHash('sha256').update(buf).digest('hex'), closeup: 'capsule' });
+    log('shot', `${name}-capsule-${theme}.png`, buf.length + 'B');
+  }
+  const box = await page.evaluate(() => {
+    const sels = ['.canvas-diff-accept-all', '.canvas-diff-reject-all', '.canvas-diff-exit', '.ask-fab', '.mf-dots'];
+    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+    for (const sel of sels) for (const el of document.querySelectorAll(sel)) {
+      const x = el.getBoundingClientRect();
+      if (x.width < 2 && x.height < 2) continue;
+      l = Math.min(l, x.left); t = Math.min(t, x.top); r = Math.max(r, x.right); b = Math.max(b, x.bottom);
+    }
+    return (l < r && t < b) ? { x: l, y: t, w: r - l, h: b - t } : null;
+  });
+  if (box) {
+    const pad = 16;
+    const cx = Math.max(0, Math.floor(box.x - pad));
+    const cy = Math.max(0, Math.floor(box.y - pad));
+    const clip = {
+      x: cx,
+      y: cy,
+      width: Math.min(page.viewportSize().width - cx, Math.ceil(box.w + pad * 2)),
+      height: Math.min(page.viewportSize().height - cy, Math.ceil(box.h + pad * 2)),
+    };
+    const buf = await page.screenshot({ path: join(OUT, `${name}-band-${theme}.png`), clip });
+    sink.push({ image: `${name}-band-${theme}.png`, sha256: createHash('sha256').update(buf).digest('hex'), closeup: 'band', clip });
+    log('shot', `${name}-band-${theme}.png`, buf.length + 'B');
+  }
 }
 
 /** 手机层把「看板」页提到栈顶（app 自身开卡意图事件）。 */
@@ -221,7 +314,7 @@ async function showCanvasPage(page) {
 
 async function bootPage(browser, { width, height, mobile, theme, base }) {
   const ctx = await browser.newContext({
-    viewport: { width, height }, deviceScaleFactor: mobile ? 3 : 1,
+    viewport: { width, height }, deviceScaleFactor: mobile ? 3 : 2,
     isMobile: mobile, hasTouch: mobile, colorScheme: theme,
   });
   await ctx.addInitScript(() => {
@@ -262,25 +355,113 @@ async function openFile(page, item) {
   await sleep(600);
 }
 
-/** 真·用户路径切画布页签：手机 = 点 `.mf-strip-chip`（环带点签即切）；
- *  桌面 = 点 `#deck-fab` 展开叠卡环 → 点 `.deck-card`（点击切换，环随收）。
- *  不走 import('/js/canvas.js') —— esbuild 把 /js/* 全量吞进 chunk，动态 import
- *  拿到的是**第二份模块实例**（盲Map），setActiveTab 对 app 状态零效果。 */
-async function clickTab(page, tabId) {
-  const esc = tabId.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+/** 切画布页签：开 deck 面（手机 = 工具条 `.mf-cv-stack` 堆叠卡视图 / 桌面 =
+ *  `#deck-fab` 叠卡环）→ **目标卡元素合成 click**（卡片 click 处理器 = 同一条
+ *  setActiveTab；叠卡/环卡语义下目标卡中心常被前卡盖住，坐标点击必落空 —— 四轮
+ *  实证后弃坐标走元素 dispatch）。不走 import('/js/canvas.js') —— esbuild 把
+ *  /js/* 全量吞进 chunk，动态 import 拿到的是**第二份模块实例**（盲Map），
+ *  setActiveTab 对 app 状态零效果。失败返回 false（重试 ×3 + 活动签硬验证），
+ *  调用方跳过依赖镜头 —— 宁缺勿 dup（退回令③：静默拍下同帧双名）。 */
+async function clickTab(page, tabId, tries = 3) {
   const mobile = await page.evaluate(() => document.body.classList.contains('mobile-layer'));
-  if (mobile) {
-    const chip = page.locator(`.mf-strip-chip[data-tab-id="${esc}"]`);
-    await chip.click({ timeout: 8000, force: true }).catch((e) => log('chip click err', String(e).slice(0, 120)));
-  } else {
-    await page.locator('#deck-fab').click({ timeout: 8000 }).catch((e) => log('deck-fab click err', String(e).slice(0, 120)));
-    await page.waitForSelector('.deck-card', { state: 'visible', timeout: 6000 }).catch(() => {});
-    await sleep(400);
-    const card = page.locator(`.deck-card[data-tab="${esc}"]`);
-    await card.click({ timeout: 8000, force: true }).catch((e) => log('deck card click err', String(e).slice(0, 120)));
+  const isActive = () => page.evaluate((id) => document.querySelector('.canvas-tab-pane.active')?.dataset.tabId === id, tabId).catch(() => false);
+  if (await isActive()) return true;
+  for (let k = 1; k <= tries; k++) {
+    if (mobile) await showCanvasPage(page);
+    // 开 deck 面：手机 = 工具条「堆叠卡视图」.mf-cv-stack，桌面 = #deck-fab 叠卡环。
+    const stackSel = mobile ? '.mf-cv-stack' : '#deck-fab';
+    const cardSel = mobile ? '.mf-deck-card' : '.deck-card';
+    const cardKey = mobile ? 'tabId' : 'tab';
+    const opened = await page.locator(cardSel).first().isVisible().catch(() => false);
+    if (!opened) {
+      await page.locator(stackSel).click({ timeout: 6000, force: true })
+        .catch(async () => { await page.evaluate((s) => document.querySelector(s)?.click(), stackSel).catch(() => {}); });
+      await page.waitForSelector(cardSel, { state: 'visible', timeout: 6000 }).catch(() => {});
+    }
+    await sleep(500);
+    // 目标卡**元素合成 click**：卡片的 click 处理器就是 setActiveTab —— 直接对
+    // 元素 dispatch，零 hit-test。坐标点击在叠卡/环卡语义下必落空（目标卡中心被
+    // 前卡盖住，force 也按坐标派发）——四轮实证，弃坐标走元素。
+    const hit = await page.evaluate(([sel, key, id]) => {
+      const card = [...document.querySelectorAll(sel)].find((c) => (c.dataset[key] || '') === id);
+      if (!card) return false;
+      card.click();
+      return true;
+    }, [cardSel, cardKey, tabId]).catch(() => false);
+    if (!hit) log(`clickTab: card not in deck → ${tabId.slice(0, 60)}`);
     await sleep(900);
+    if (mobile) {
+      // 收 deck 面（点卡换签后 deck 不自收）：Esc → 兜底 ✕。deck 不许留着盖屏
+      // （seat 断言的 elementFromPoint 会被它吃掉 —— 第五轮实摄入此坑）。
+      await page.keyboard.press('Escape').catch(() => {});
+      await sleep(600);
+      await page.evaluate(() => document.querySelector('.mf-stack-view:not([hidden]) .mf-stack-x')?.click()).catch(() => {});
+      await sleep(400);
+    }
+    if (await isActive()) { await sleep(400); return true; }
+    log(`clickTab retry ${k}/${tries} → ${tabId.slice(0, 70)}`);
   }
-  await sleep(500);
+  log('clickTab FAIL', tabId.slice(0, 70));
+  return false;
+}
+
+/** 「磁盘有更新」提示条 × 胶囊让位四对照（退回令②：有/无提示条 × 亮/暗，手机档）。
+ *  专设一次性上下文：ask 回合 → diff 视角（提示条挂出的真腿之一 = diffMode）→
+ *  页内装钟（boot 已完 ⇒ boot 期定时不受影响；此后页内定时/rAF 冻结只随快进走）
+ *  → 真事件通道布防（window `nf-file-external-change`）→ fastForward 快进 60s 静默窗
+ *  → fireAutoRefresh → showUpdateHint。硬断言：有 ⇒ 胶囊在提示条底缘下方；
+ *  无 ⇒ 座位回常（锚下 + 点选命中）。 */
+async function hintShots(browser, { name, theme, base, notesAbs, sid }) {
+  log(`== hint ${name}-${theme} ==`);
+  const { ctx, page } = await bootPage(browser, { width: 375, height: 812, mobile: true, theme, base });
+  const out = [];
+  try {
+    await openFile(page, { abs: notesAbs, type: 'markdown', title: 'notes.md', content: NOTES_SEED });
+    await page.locator('.ask-fab').first().click({ timeout: 6000 }).catch((e) => log('ask-fab err', String(e).slice(0, 120)));
+    await sleep(1200);
+    const ta = page.locator('.ask-input textarea').first();
+    await ta.click().catch(() => {});
+    await ta.fill('do ask edit now');
+    await sleep(250);
+    await ta.press('Enter').catch((e) => log('enter err', String(e).slice(0, 120)));
+    await page.locator('.ask-send').first().click({ timeout: 3000, force: true }).catch((e) => log('send err', String(e).slice(0, 120)));
+    const appeared = await page.waitForSelector(`.canvas-tab-pane[data-tab-id="askreview:${sid}"]`, { state: 'attached', timeout: 60_000 }).then(() => true).catch(() => false);
+    const reviewTabId = appeared ? 'askreview:' + sid : await page.evaluate(() => [...document.querySelectorAll('.canvas-tab-pane')].find((e) => String(e.dataset.tabId || '').startsWith('askreview:'))?.dataset.tabId || null).catch(() => null);
+    if (!reviewTabId) throw new Error('hint: askreview tab never appeared');
+    if (!(await clickTab(page, 'file:' + notesAbs))) throw new Error('hint: switch to file tab failed');
+    await showCanvasPage(page);
+    await page.waitForSelector('.canvas-diff-entry', { state: 'attached', timeout: 10000 });
+    await page.waitForFunction(() => { const b = document.querySelector('.canvas-diff-entry'); return b && !b.classList.contains('gate-off') && b.getClientRects().length > 0; }, null, { timeout: 20000 }).catch(() => {});
+    await page.evaluate(() => document.querySelector('.canvas-diff-entry').click());
+    await page.waitForSelector('.canvas-tab-pane[data-diff-mode="1"] .nf-dv-subbar', { state: 'attached', timeout: 20000 });
+    await sleep(1200);
+    await page.clock.install();
+    await page.evaluate((p) => window.dispatchEvent(new CustomEvent('nf-file-external-change', { detail: { path: p } })), notesAbs);
+    await page.clock.fastForward(61_000);       // 静默窗 60s → fireAutoRefresh
+    await page.clock.fastForward(400);          // 冲 rAF 队列 → 座位同步落 --dv-subbar-top
+    await page.waitForSelector('.canvas-update-hint', { state: 'visible', timeout: 8000 });
+    await sleep(600);
+    const seatP = await page.evaluate(SEAT_PROBE);
+    log('hint-pres seat', JSON.stringify(seatP));
+    if (!seatP || seatP.capsuleBelowHint !== true) throw new Error(`hint assert FAIL pres: ${JSON.stringify(seatP)}`);
+    out.push(await shot(page, `${name}-hint-pres-${theme}.png`, null, seatP));
+    // 撤提示条：真路径 = 「立即刷新」钮（源码态/diff 态守卫可能静默拒）；
+    // 兜底 = 直接 remove（同一条 childList 变异通路，座位回常机制不变）。
+    let how = 'refresh-click';
+    await page.locator('.canvas-update-hint-refresh').click({ timeout: 4000 }).catch(() => { how = 'direct-remove'; });
+    await page.waitForSelector('.canvas-update-hint', { state: 'detached', timeout: 8000 }).catch(() => { how = 'direct-remove'; });
+    if (how === 'direct-remove') await page.evaluate(() => document.querySelector('.canvas-update-hint')?.remove());
+    log('hint withdraw path:', how);
+    await page.clock.fastForward(400);
+    await sleep(600);
+    const seatG = await page.evaluate(SEAT_PROBE);
+    log('hint-gone seat', JSON.stringify(seatG));
+    if (!seatG || seatG.hintBottom !== null || seatG.capsuleBelowAnchor === false || !seatG.hitSelf) throw new Error(`hint assert FAIL gone: ${JSON.stringify(seatG)}`);
+    out.push(await shot(page, `${name}-hint-gone-${theme}.png`, null, seatG));
+    return out;
+  } finally {
+    await ctx.close();
+  }
 }
 
 async function main() {
@@ -345,12 +526,16 @@ async function main() {
       try { writeFileSync(join(OUT, '_frames-tail.json'), JSON.stringify(diag, null, 1)); } catch { /* */ }
     }
     log('askreview appeared', appeared);
-    // 人点签（canvas-tab-no-auto 批：自动帧开签为 background）
-    await clickTab(page, reviewTabId);
-    await showCanvasPage(page);
-    await sleep(1400);
-    layerShots.push(await shot(page, `${name}-askreview-light.png`,
-      await canvasCredential(page, 'askreview:'), await page.evaluate(DIFF_PROBE).catch(() => null)));
+    // 人点签（canvas-tab-no-auto 批：自动帧开签为 background）；切换失败 ⇒ 跳拍
+    // （宁缺勿 dup —— 退回令③的教训：静默拍下同帧双名）。
+    if (!(await clickTab(page, reviewTabId))) {
+      log('SKIP askreview-light (switch failed)');
+    } else {
+      await showCanvasPage(page);
+      await sleep(1400);
+      layerShots.push(await shot(page, `${name}-askreview-light.png`,
+        await canvasCredential(page, 'askreview:'), await page.evaluate(DIFF_PROBE).catch(() => null)));
+    }
 
     // 收起 ask 抽屉（真用户路径：ask 钮再点即收）——抽屉开着会遮 Diff 视角画面、
     // 且把底带右侧实心钮顶成收起 chevron，实心 Ask 钮就拍不到了。
@@ -396,33 +581,82 @@ async function main() {
     await sleep(1200);
     layerShots.push(await shot(page, `${name}-difftab-light.png`,
       await canvasCredential(page, 'file:'), await page.evaluate(DIFF_PROBE)));
+    await assertSeat(page, `${name}-difftab-light`);
+    await closeups(page, name, 'light', layerShots);
 
-    // ── 暗色同三面 ────────────────────────────────────────────────────────
+    // ── 暗色同三面（退回令③重排）：亮档序列尾停在 diff 视角 ⇒ 旧脚本直接拍
+    // 「viewer-md-dark」实为 diff 帧（与 askreview-dark 同帧双名 sha 同）。先退
+    // diff 回**明面查看器**，再依序补齐，最后重进 diff 拍暗档主面。 ──────────
     await page.emulateMedia({ colorScheme: 'dark' });
     await sleep(800);
+    // 退 diff（force + evaluate 兜底 + **硬验证**真退出，拍错帧 = 与 askreview-dark
+    // 同帧 dup）。注意 exit 钮不是 pane 后代 —— 它是 body 层（mobile）/ #canvas-panel
+    // 层（desktop）的浮角钮（diffView.css `body.mobile-layer > .canvas-diff-exit`），
+    // 后代选择器抓不到它（上一轮就是这个静默空转）。
+    await page.locator('.canvas-diff-exit').click({ timeout: 6000, force: true })
+      .catch(async () => { await page.evaluate(() => document.querySelector('.canvas-diff-exit')?.click()).catch(() => {}); });
+    const exited = await page.waitForFunction(() => !document.querySelector('.canvas-tab-pane[data-diff-mode="1"]'), null, { timeout: 10000 }).then(() => true).catch(() => false);
+    if (!exited) throw new Error('diff mode did not exit (dark viewer-md shot would be a dup frame)');
+    await sleep(900);
     layerShots.push(await shot(page, `${name}-viewer-md-dark.png`, await canvasCredential(page, 'file:'), null));
-    await clickTab(page, reviewTabId);
+    if (!(await clickTab(page, reviewTabId))) {
+      log('SKIP askreview-dark (switch failed)');
+    } else {
+      await showCanvasPage(page);
+      await sleep(900);
+      layerShots.push(await shot(page, `${name}-askreview-dark.png`, await canvasCredential(page, 'askreview:'), null));
+    }
+    if (!(await clickTab(page, 'file:' + notesAbs))) throw new Error('switch back to file tab failed (dark)');
     await showCanvasPage(page);
-    await sleep(900);
-    layerShots.push(await shot(page, `${name}-askreview-dark.png`, await canvasCredential(page, 'askreview:'), null));
-    await clickTab(page, 'file:' + notesAbs);
-    await showCanvasPage(page);
-    await sleep(900);
-    layerShots.push(await shot(page, `${name}-difftab-dark.png`, await canvasCredential(page, 'file:'), await page.evaluate(DIFF_PROBE)));
+    await page.waitForSelector('.canvas-diff-entry', { state: 'attached', timeout: 10000 });
+    const gateLitD = await page.waitForFunction(() => {
+      const b = document.querySelector('.canvas-diff-entry');
+      return b && !b.classList.contains('gate-off') && b.getClientRects().length > 0;
+    }, null, { timeout: 20000 }).then(() => true).catch(() => false);
+    if (!gateLitD) throw new Error('entry gate did not re-light (dark)');
+    await page.evaluate(() => document.querySelector('.canvas-diff-entry').click());
+    await page.waitForSelector('.canvas-tab-pane[data-diff-mode="1"] .nf-dv-subbar', { state: 'attached', timeout: 20000 });
+    await sleep(1200);
+    layerShots.push(await shot(page, `${name}-difftab-dark.png`,
+      await canvasCredential(page, 'file:'), await page.evaluate(DIFF_PROBE)));
+    await assertSeat(page, `${name}-difftab-dark`);
+    await closeups(page, name, 'dark', layerShots);
 
     manifest.images.push(...layerShots);
     manifest.notes[name] = { pageErrors: errors.slice(0, 6) };
     await ctx.close();
   };
 
+  const MOBILE_W = Number(process.env.NF_CAPTURE_MOBILE_WIDTH) || 375;
+  const MOBILE_NAME = `mobile-${MOBILE_W}`;
   try {
-    await runLayer('mobile-375', { width: 375, height: 812, mobile: true });
+    await runLayer(MOBILE_NAME, { width: MOBILE_W, height: 812, mobile: true });
     await runLayer('desk-1440', { width: 1440, height: 900, mobile: false });
+    // 提示条四对照（退回令②）：手机档 有/无提示条 × 亮/暗。每上下文**独立文件**
+    // （hint-light.md / hint-dark.md）—— ask 会话按文件隔离，防同文件多轮 ask 的
+    // dedupe/空块把入口闸顶灭（第七轮 desk gate-off 教训）；且 desk 层已先行，
+    // notes.md 的 ask 语义与 round 2（第二轮取证全绿）相同 = 每层首轮。
+    for (const theme of ['light', 'dark']) {
+      const hintAbs = join(engine.ws, `hint-${theme}.md`);
+      try { writeFileSync(hintAbs, NOTES_SEED); } catch (e) { log('hint seed err', String(e).slice(0, 100)); }
+      manifest.images.push(...await hintShots(browser, {
+        name: MOBILE_NAME, theme, base: engine.base, notesAbs: hintAbs,
+        sid: 'ask-' + createHash('sha256').update(hintAbs).digest('hex').slice(0, 8),
+      }));
+    }
   } finally {
     await browser.close();
   }
   writeFileSync(join(OUT, 'manifest.json'), JSON.stringify(manifest, null, 1) + '\n');
   log('manifest →', join(OUT, 'manifest.json'), `images=${manifest.images.length}`);
+  // 零重复自查（退回令③）：任意两图 sha256 相同 ⇒ 抛错（本轮作废重跑）。
+  const seen = new Map();
+  for (const img of manifest.images) {
+    if (!img.sha256) continue;
+    if (seen.has(img.sha256)) throw new Error(`DUPLICATE image sha ${img.sha256.slice(0, 10)}: ${seen.get(img.sha256)} === ${img.image}`);
+    seen.set(img.sha256, img.image);
+  }
+  log('sha dup self-check ok:', seen.size, 'unique /', manifest.images.length, 'images');
 }
 
 try {

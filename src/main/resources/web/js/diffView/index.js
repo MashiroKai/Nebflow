@@ -8,7 +8,10 @@
 // js/askEditReview.js）都**调用本组件**，不各留一套渲染器 —— 硬不变式①。
 //
 // 组件回答报告的 D1–D9：
-//   D1 折行开关（lineWrapping，偏好持久化；手机缺省开）
+//   D1 折行（反馈批 r3 作者令 2026-12-02「折行是默认打开的所以不用单独一行按钮
+//      去掉 就默认折行」）：**永远折行**（EditorView.lineWrapping 恒开）——折行
+//      开关（.nf-dv-wrapbtn）、偏好持久化键（nf_diff_wrap）与 mountDiff wrap
+//      选项整族退役，零死状态。
 //   D2 行号（lineNumbers）
 //   D3 词级差异（highlightChanges ⇒ .cm-changedText）
 //   D6 逐块接受/拒绝按钮改壳到 ≥44px（mergeControls 自定义元素）
@@ -40,31 +43,15 @@
 //     mode: 'read' | 'review',
 //     hunks,                        // review 面：可审块表 [{id, oldStart, oldCount, newStart, newCount}]
 //     onChunkAction(hunkId, action) // review 面：'accept' | 'reject'；hunkId=null ⇒ 全量
-//     wrap, waiting
-//   }) -> { view, destroy(), setWrap(bool), getWrap(), setWaiting(bool), loadFile(i) }
+//   }) -> { view, destroy(), setWaiting(bool), loadFile(i) }
 
 import { loadCodeMirror } from './cmLoader.js';
 import { diffTheme } from './theme.js';
 import { parseUnifiedDiffFiles, unifiedDiffToDocs } from './unifiedDiff.js';
-import { mountShell } from './shell.js';
+import { mountShell, renderDiffCounts } from './shell.js';
 
 export { unifiedDiffToDocs, parseUnifiedDiffFiles } from './unifiedDiff.js';
 export { DIFF_VIEW_CHROME, chromeButton } from './shell.js';
-
-const WRAP_PREF_KEY = 'nf_diff_wrap';
-
-/** Wrap preference (persisted; default ON — 手机缺省折行，D1). */
-export function getWrapPref() {
-  try {
-    const v = localStorage.getItem(WRAP_PREF_KEY);
-    if (v === '0') return false;
-    if (v === '1') return true;
-  } catch { /* private mode */ }
-  return true;
-}
-function setWrapPref(v) {
-  try { localStorage.setItem(WRAP_PREF_KEY, v ? '1' : '0'); } catch { /* ignore */ }
-}
 
 /** pane → mount generation; a newer mount invalidates an in-flight async load. */
 const mountGen = new WeakMap();
@@ -169,7 +156,7 @@ function resolveHunk(cm, view, btn, hunks) {
 /** Mount the shared diff component into `host`.
  *  @param {HTMLElement} host
  *  @param {object} opts
- *  @returns {Promise<{view:any, destroy:Function, setWrap:Function, getWrap:Function,
+ *  @returns {Promise<{view:any, destroy:Function,
  *                     setWaiting:Function, loadFile:Function, sections:Array}>} */
 export async function mountDiff(host, opts = {}) {
   const cm = await loadCodeMirror();
@@ -217,7 +204,7 @@ export async function mountDiff(host, opts = {}) {
     if (titleInfo.counts) {
       const countsEl = document.createElement('span');
       countsEl.className = 'nf-dv-title-counts';
-      countsEl.textContent = titleInfo.counts;
+      renderDiffCounts(countsEl, titleInfo.counts);
       pill.append(countsEl);
     }
     if (titleInfo.status) {
@@ -230,12 +217,10 @@ export async function mountDiff(host, opts = {}) {
     root.append(head);
   }
 
-  const toolbar = document.createElement('div');
-  toolbar.className = 'nf-dv-toolbar';
-  const wrapBtn = document.createElement('button');
-  wrapBtn.type = 'button';
-  wrapBtn.className = 'nf-dv-wrapbtn';
-
+  // 工具条整行退役（反馈批 r3 2026-12-02）：折行恒开 ⇒ 常驻工具行没有存在理由，
+  // `.nf-dv-toolbar` 只在**长按折叠带展开全文后**临时出现（装「恢复折叠」回退钮，
+  // 见下方 syncFoldAllBtn）——缺省 DOM 零工具行。
+  //
   // 动作钮工厂（review 专用；read 模式根本不建 —— DOM 里零残留）。
   // G10（keyboard-focus-audit 批 2026-11-21 作者令「补可见键位提示」）：快捷键的
   // **所有权**在 askEditReview.js（⌘↩ 接受 / ⌘⌫ 拒绝，作用域 = 审阅页签激活），
@@ -255,17 +240,9 @@ export async function mountDiff(host, opts = {}) {
     b.textContent = label;
     return b;
   };
-  // 工具区（折行开关）留在顶部工具条；**动作区已迁 canvas 右下角控件带**
-  // （review 专用，DOM 末尾建 —— 见下方 allbar 段）。read 模式只有工具区 ⇒
-  // 折行钮仍在右缘，与迁移批几何逐值一致（零回归）。
-  const tools = document.createElement('div');
-  tools.className = 'nf-dv-tools';
-  tools.append(wrapBtn);
-  toolbar.append(tools);
 
   const editorHost = document.createElement('div');
   editorHost.className = 'nf-dv-editor';
-  root.append(toolbar);
 
   // 多文件：文件列表（每节一行，含路径/计数，≥44px 触控档）在编辑面之上。
   let filesEl = /** @type {HTMLDivElement|null} */ (null);
@@ -310,9 +287,7 @@ export async function mountDiff(host, opts = {}) {
   }
   host.append(root);
 
-  const wrapComp = new Compartment();
   const mergeComp = new Compartment();
-  let wrap = opts.wrap == null ? getWrapPref() : !!opts.wrap;
 
   const controls = mode === 'review'
     ? (name /*, cmHandler */) => {
@@ -358,25 +333,11 @@ export async function mountDiff(host, opts = {}) {
         mergeComp.of(mkMerge(sections[activeIdx])),
         EditorView.editable.of(false),
         EditorState.readOnly.of(true),
-        wrapComp.of(wrap ? EditorView.lineWrapping : []),
+        EditorView.lineWrapping,   // D1（反馈批 r3）：折行恒开，无开关无偏好键
         diffTheme(cm),
       ],
     }),
   });
-
-  const syncWrapBtn = () => {
-    wrapBtn.textContent = wrap ? tt('折行', 'Wrap') : tt('不折行', 'No wrap');
-    wrapBtn.setAttribute('aria-pressed', wrap ? 'true' : 'false');
-    wrapBtn.title = wrap ? tt('关闭自动折行', 'Disable line wrapping') : tt('开启自动折行', 'Enable line wrapping');
-  };
-  const setWrap = (v) => {
-    wrap = !!v;
-    view.dispatch({ effects: wrapComp.reconfigure(wrap ? EditorView.lineWrapping : []) });
-    setWrapPref(wrap);
-    syncWrapBtn();
-  };
-  syncWrapBtn();
-  wrapBtn.addEventListener('click', () => setWrap(!wrap));
 
   // ── 多文件：文件列表 + 单选装载（单文件折叠 = 只展开被选中的那一节）──
   /** @type {HTMLButtonElement[]} */ const fileRows = [];
@@ -476,7 +437,7 @@ export async function mountDiff(host, opts = {}) {
   };
   root.addEventListener('click', onAllClick);
 
-  // 等待面（防双发）：整组动作钮禁用；不动折行开关与文件切换（可继续观察）。
+  // 等待面（防双发）：整组动作钮禁用；文件切换不动（可继续观察）。
   const setWaiting = (w) => {
     const on = !!w;
     root.setAttribute('data-waiting', on ? '1' : '0');
@@ -569,7 +530,9 @@ export async function mountDiff(host, opts = {}) {
   };
 
   // ── 折叠带长按 400ms = 展开全文 ⇄ 恢复折叠（M13；点按展开是 merge 内建）───
-  // 展开全文后工具区出现「恢复折叠」可见 affordance（不然无路可回）。
+  // 展开全文后「恢复折叠」可见 affordance（不然无路可回）——常驻工具行已随折行
+  // 开关退役（反馈批 r3），本钮改**临时行**：仅在 expandedAll 时插入、收起即整行
+  // 摘除（缺省 DOM 零工具行）。行复用 .nf-dv-toolbar 几何（右缘单子）。
   let expandedAll = false;
   let foldTimer = 0;
   let foldSuppressUntil = 0;    // 长按已处理 ⇒ 放手 click 短窗内不进内建「展开该段」
@@ -580,8 +543,14 @@ export async function mountDiff(host, opts = {}) {
   foldAllBtn.setAttribute('aria-label', tt('恢复未变段折叠', 'Re-collapse unchanged ranges'));
   foldAllBtn.addEventListener('click', () => setCollapseAll(false));
   const syncFoldAllBtn = () => {
-    if (expandedAll && !foldAllBtn.isConnected) tools.append(foldAllBtn);
-    else if (!expandedAll && foldAllBtn.isConnected) foldAllBtn.remove();
+    if (expandedAll && !foldAllBtn.isConnected) {
+      const row = document.createElement('div');
+      row.className = 'nf-dv-toolbar';
+      row.append(foldAllBtn);
+      root.insertBefore(row, filesEl || editorHost);
+    } else if (!expandedAll && foldAllBtn.isConnected) {
+      foldAllBtn.parentElement.remove();
+    }
   };
   /** 折叠 ⇄ 展开全文：重配 merge 扩展（同一条工厂），滚位与已画逐块状态保位。 */
   const setCollapseAll = (expand) => {
@@ -639,6 +608,7 @@ export async function mountDiff(host, opts = {}) {
   const shellApi = mountShell(root, {
     adapter,
     info: tabChrome ? titleInfo : null,
+    hasOwnTitle: !!(titleInfo && !tabChrome),   // 组件已自建标题胶囊（页/流形态）——壳层据此跳挂浮动胶囊
     tt,
   });
 
@@ -660,7 +630,7 @@ export async function mountDiff(host, opts = {}) {
   // 挂载后若已被后续 mount 取代，立即拆掉（切换文件竞态）。
   if (mountGen.get(host) !== gen) destroy();
 
-  const api = { view, destroy, setWrap, getWrap: () => wrap, setWaiting, loadFile, sections, adapter };
+  const api = { view, destroy, setWaiting, loadFile, sections, adapter };
   // 测试/取证接缝：把组件 api 挂在编辑宿主上（规格与截图脚本读取虚拟化读数）。
   /** @type {any} */ (editorHost).__nfDiffApi = api;
   return api;
