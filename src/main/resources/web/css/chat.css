@@ -256,6 +256,15 @@
   background: var(--color-success);
   animation: bg-pulse 1.5s ease-in-out infinite;
 }
+/* BU 按需围观入口批 · 支2（2026-12-02 · 设计稿 §二）：围观钮「接管中」状态点——
+   品牌绿（--color-primary）右上小点，尺寸同既有状态点 7px 档（.bg-dot 同族）。 */
+.bg-watch-dot {
+  position: absolute;
+  top: 1px; right: 1px;
+  width: 7px; height: 7px;
+  border-radius: 50%;
+  background: var(--color-primary);
+}
 @keyframes bg-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
@@ -1127,6 +1136,12 @@
 .nf-ic-btn[data-nf-ic="refresh"],
 .nf-ic-labeled[data-nf-ic="retry"],
 .nf-ic-labeled[data-nf-ic="refresh"] { color: rgb(var(--sapphire)); }
+/* BU 按需围观入口批 · 支2（2026-12-02 · 设计稿 §二）：围观钮（globe 语义键）同走
+   sapphire 墨（retry/refresh 族同档取色）。禁用态沿用族内既有 0.5 档
+   （.bg-row-btn:disabled），tooltip 由 title 承担；接管中状态点（.bg-watch-dot）
+   归档在下方 .bg-dot 族块（状态点单块，尺寸同既有 7px 档）。 */
+.nf-ic-btn[data-nf-ic="watch"],
+.bg-row-btn[data-nf-ic="watch"] { color: rgb(var(--sapphire)); position: relative; }
 /* 扁平按压（与 .set-btn 族同口径）：只换底色，不做缩放——缩放是输入面族
    （.icon-btn / .ds-turn-btn）的表达，不搬到动作族来。 */
 .nf-ic-btn:active,
@@ -6923,10 +6938,25 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
+  /* 引用chip居中r2批（作者令 2026-12-02「按推荐实施」）：外层 overflow 必须保持
+     visible——inline-block 的 overflow 非 visible 会把基线退化成底边距缘（整牌相对
+     行文字偏高 ≈ 半个 (1.3em−1em)/2，r1 居中偏差根因）；省略号职责下放内层
+     .msg-token-chip-text。vertical-align 用 baseline（inline-block overflow 可见 ⇒
+     基线 = 内层末行文字基线，与相邻行内文字天然对齐）。 */
+  vertical-align: baseline;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+/* 省略号内层（同批）：外层管对齐（baseline + overflow 可见），内层管截断——
+   超宽短名在 375×812 窄屏仍以 … 收口、不横向溢出气泡。
+   🔴 内层必须 inline-block 而非 block（r2 五轮探针定案）：Chromium 对「inline-block
+   外层 + block 内层」不按内层文字基线对齐（整牌上浮 ≈ (strut−内层行高) 量级），
+   对「inline-block 内层」则与直接文字几何全等（探针⑤：delta=0／dy=0.5＝V1 基准）。 */
+.msg-token-chip-text {
+  display: inline-block;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-  vertical-align: middle;
-  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+  white-space: nowrap;
 }
 .msg-token-chip:hover {
   border-color: var(--glass-etched-border-focus, rgba(91, 127, 191, 0.3));
@@ -6954,9 +6984,10 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
   line-height: 1.3;
   cursor: default;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: middle;
+  /* 引用chip居中r2批：与 .msg-token-chip 同理——外层 overflow 可见保基线（非
+     visible 的 overflow 会把 inline-block 基线退化成底边距缘），截断下放内层
+     .msg-token-chip-text（utils.js 降级渲染同样包内层）。 */
+  vertical-align: baseline;
 }
 @media (prefers-color-scheme: dark) {
   .msg-token-fallback { background: rgba(255, 255, 255, 0.045); }

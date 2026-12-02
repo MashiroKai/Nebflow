@@ -19,6 +19,9 @@
   <meta charset="UTF-8">
   <title>msg-token-chip harness</title>
   <link rel="stylesheet" href="/css/base.css">
+  <!-- 引用chip居中r2批：tokens 层（--ds-*，index.html 同序置于 sapphire 之前）——
+       缺它则 --ds-fs-hint/--ds-space-hair 全 unset，chip 退化 16px/零 padding 失真几何。 -->
+  <link rel="stylesheet" href="/css/design-system.css">
   <link rel="stylesheet" href="/css/sapphire.css">
   <link rel="stylesheet" href="/css/chat.css">
   <!-- marked/katex = renderMarkdownWithMath 管线的真依赖（与 index.html 同款 vendor

@@ -574,7 +574,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         // 动态工具装载开关快照（browser-tools-wire-grant 批 2026-12-02）：本请求
         // 装配内两处工具计划评估共用一次读盘——键 `dynload.*`（默认全 true：
         // 静态授予上 wire + 通告护栏 + 腿能力闸；全 false = 旧 ExecutionGate 行为）。
-        val dynCfg = nebflow.llm.DynamicToolLoadConfig.snapshot()
+        val dynCfg = nebflow.core.DynamicToolLoadConfig.snapshot()
         // Phase-aware compaction: Compact turn disables tools (existing behavior).
         val isCompactTurn = state.pendingCompaction.exists(_.phase == CompactionPhase.Compact)
         val isAskTurn = state.askMode.isDefined
@@ -3601,7 +3601,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     /** 双模式批：delegate 会话生效执行形态（None = 总闸关/未判定）。 */
     delegateMode: Option[String] = None,
     /** browser-tools-wire-grant 批：dynload 开关快照（缺省 = 读盘；测试显式传）。 */
-    dynCfg: nebflow.llm.DynamicToolLoadConfig.Snapshot = nebflow.llm.DynamicToolLoadConfig.snapshot(),
+    dynCfg: nebflow.core.DynamicToolLoadConfig.Snapshot = nebflow.core.DynamicToolLoadConfig.snapshot(),
     /** dynload-layer2 批：所属会话 id（透传 buildToolPlan；None = 旧形态）。 */
     sessionId: Option[String] = None
   ): Option[List[ToolDefinition]] =
@@ -3657,7 +3657,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     /** 双模式批：delegate 会话生效执行形态（None = 总闸关/未判定）。 */
     delegateMode: Option[String] = None,
     /** browser-tools-wire-grant 批：dynload 开关快照（缺省 = 读盘；测试显式传）。 */
-    dynCfg: nebflow.llm.DynamicToolLoadConfig.Snapshot = nebflow.llm.DynamicToolLoadConfig.snapshot(),
+    dynCfg: nebflow.core.DynamicToolLoadConfig.Snapshot = nebflow.core.DynamicToolLoadConfig.snapshot(),
     /** dynload-layer2 批：所属会话 id（观测面 / 第二层挂载账本判据；None = 旧形态）。 */
     sessionId: Option[String] = None
   ): nebflow.llm.DynamicToolLoad.Plan =

@@ -1,4 +1,4 @@
-package nebflow.cli
+package nebflow.core
 
 import munit.FunSuite
 import io.circe.parser.parse

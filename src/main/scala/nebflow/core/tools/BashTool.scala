@@ -696,7 +696,7 @@ Git safety:
     // （命令环境逐字节回现行）。无会话 id 的 harness 形态（"default"）注入同样值——
     // mount 端按注册表拒未知会话，fail-closed。
     val sessionEnv: Map[String, String] =
-      if nebflow.llm.DynamicToolLoadConfig.snapshot().agentLoad then
+      if nebflow.core.DynamicToolLoadConfig.snapshot().agentLoad then
         Map(nebflow.shared.Branding.sessionEnvName -> sessionId)
       else Map.empty
     val secretEnv: Map[String, String] = {

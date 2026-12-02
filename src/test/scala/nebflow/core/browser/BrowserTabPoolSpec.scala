@@ -18,7 +18,7 @@ import scala.util.Try
  *  5. max_tabs：NEBFLOW_BROWSER_MAX_TABS 覆盖，非法回缺省 4，钳制 1..8。
  *  6. 全列表协议：稳定 tabId 透传、url 脱敏、active 标记、按最近使用排序。
  *  7. 防串号：同站连开复用同签（不产生第二签）；异站连开各自独立签。
- *  8. 注册面：browser_tabs_* 三名进 TOOL_MAP / ALL_TOOLS / 引擎白名单，要求可信身份；动词面十四名。
+ *  8. 注册面：browser_tabs_* 三名进 TOOL_MAP / ALL_TOOLS / 引擎白名单，要求可信身份；动词面十六名。
  */
 class BrowserTabPoolSpec extends FunSuite:
 
@@ -163,7 +163,7 @@ class BrowserTabPoolSpec extends FunSuite:
 
   // ── 8. 注册面 ──────────────────────────────────────────────────────
 
-  test("注册面：browser_tabs_* 三名进 TOOL_MAP / ALL_TOOLS / 白名单，可信身份；动词面十四名") {
+  test("注册面：browser_tabs_* 三名进 TOOL_MAP / ALL_TOOLS / 白名单，可信身份；动词面十六名") {
     import nebflow.core.tools.*
     List(BrowserTabsListTool.Name, BrowserTabsOpenTool.Name, BrowserTabsCloseTool.Name).foreach { n =>
       assert(ToolRegistry.TOOL_MAP.contains(n), s"$n in TOOL_MAP")
@@ -171,7 +171,7 @@ class BrowserTabPoolSpec extends FunSuite:
       assert(ToolRegistry.ALL_TOOLS.exists(_.name == n), s"$n in ALL_TOOLS")
       assert(nebflow.core.plugin.PluginRegistry.EngineToolWhitelist.contains(n), s"$n in engine whitelist")
     }
-    assertEquals(BrowserVerbNames.All.size, 14, "动词面：九动词＋download_batch＋login＋tabs×3 = 14")
+    assertEquals(BrowserVerbNames.All.size, 16, "动词面：九动词＋download_batch＋login＋tabs×3 = 14")
     val schema = ToolRegistry.TOOL_MAP(BrowserTabsOpenTool.Name).inputSchema
     assert(schema("properties").flatMap(_.asObject).exists(_.contains("url")))
   }

@@ -99,7 +99,7 @@ class ApplyChannelE2ESpec extends munit.FunSuite:
       .redirectErrorStream(true)
       .start()
     val raw = p.getInputStream.readAllBytes() // 控制台输出可能非 UTF-8（中文 Windows 码页），走容错解码
-    val out = DetachedApply.decodeChildOutput(raw)
+    val out = nebflow.shared.ChildProcOutput.decodeChildOutput(raw)
     val code = p.waitFor()
     assertEquals(code, 0, s"launcher start failed: $out")
     await("engine health after start", 60)(healthOk)

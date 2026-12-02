@@ -114,8 +114,11 @@ class DualModeToolFaceSpec extends FunSuite:
    * Kernel-leg expected face = `NebflowFixedTools` (file/shell six + BgWait + AskUserQuestion + Subagent)
    * + `Mail`. The kernel gets Subagent (read-only reconnaissance leg) by ruling. The four Node tools and
    * the terminal report tools are not on this leg.
+   * static-layers-fix 批 2026-12-02 断言同步：+request_plugin_mount——dynload-layer2 第二层挂载面
+   * （55d99fb3e）把挂载请求件注入全部角色面（AgentSessionExecution buildAllowedToolSet 单点）。
    */
-  private val ExpectedKernelFace = nebflow.agent.AgentCore.NebflowFixedTools + "Mail"
+  private val ExpectedKernelFace =
+    nebflow.agent.AgentCore.NebflowFixedTools + "Mail" + "request_plugin_mount"
 
   /** Dispatcher delegates retain reconnaissance alongside the node orchestration face. */
   private val ExpectedDispatcherFace: Set[String] = ExpectedKernelFace ++ NodeFace

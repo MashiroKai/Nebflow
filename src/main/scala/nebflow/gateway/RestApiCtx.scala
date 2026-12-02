@@ -322,9 +322,10 @@ final class RestApiCtx(
     json: Json,
     logtoRefresh: Option[String] = None,
     logtoIdToken: Option[String] = None,
-    explicitUserAction: Boolean = false
+    explicitUserAction: Boolean = false,
+    takeover: Boolean = false
   ): IO[Either[String, String]] =
-    persistEnrollment(ms, resolvedUrl, json, logtoRefresh, logtoIdToken, explicitUserAction).map(
+    persistEnrollment(ms, resolvedUrl, json, logtoRefresh, logtoIdToken, explicitUserAction, takeover).map(
       _.map(_ => json.hcursor.downField("networkId").as[String].toOption.getOrElse(""))
     )
 
@@ -339,7 +340,8 @@ final class RestApiCtx(
     json: Json,
     logtoRefresh: Option[String],
     logtoIdToken: Option[String] = None,
-    explicitUserAction: Boolean = false
+    explicitUserAction: Boolean = false,
+    takeover: Boolean = false
   ): IO[Either[String, String]] =
     NeblinkEnrollment.persist(
       ms,
@@ -350,7 +352,8 @@ final class RestApiCtx(
       gatewayPort,
       reloginHook = Some(LogtoSilentRelogin.make(ms, IO.pure(neblinkDiscovery), gatewayPort, neblinkServerUrl(None))),
       logtoIdToken = logtoIdToken,
-      explicitUserAction = explicitUserAction
+      explicitUserAction = explicitUserAction,
+      takeover = takeover
     )
   end persistEnrollment
 

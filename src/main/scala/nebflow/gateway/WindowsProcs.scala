@@ -30,9 +30,13 @@ import scala.collection.mutable.ListBuffer
  */
 object WindowsProcs:
 
-  /** Cached once — os.name never changes inside a JVM. */
-  lazy val isWindows: Boolean =
-    sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+  /**
+   * Cached once — os.name never changes inside a JVM. static-layers-fix 批
+   * （2026-12-02）：实现下沉 [[nebflow.shared.OsFamily]]（cli 面曾直读本谓词
+   * 造成 cli→gateway 反向边，scala-layers 闸红）——本面仅委托，gateway 内部
+   * 调用点签名不变。
+   */
+  lazy val isWindows: Boolean = nebflow.shared.OsFamily.isWindows
 
   /** Hard cap for every spawned probe (PowerShell cold start can exceed 2s). */
   private[gateway] val ProbeTimeoutMs: Long = 8_000L

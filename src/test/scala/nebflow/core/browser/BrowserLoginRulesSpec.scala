@@ -97,14 +97,14 @@ class BrowserLoginRulesSpec extends FunSuite:
 
   // ── 5. 注册面 ──────────────────────────────────────────────────────
 
-  test("注册面：browser_login 进 TOOL_MAP/白名单，可信身份；动词面十四名") {
+  test("注册面：browser_login 进 TOOL_MAP/白名单，可信身份；动词面十六名") {
     import nebflow.core.tools.*
     val n = BrowserLoginTool.Name
     assert(ToolRegistry.TOOL_MAP.contains(n))
     assert(ToolRegistry.TOOL_MAP(n).requiresTrustedExecutionIdentity)
     assert(ToolRegistry.ALL_TOOLS.exists(_.name == n))
     assert(nebflow.core.plugin.PluginRegistry.EngineToolWhitelist.contains(n))
-    assert(BrowserVerbNames.All.size == 14)
+    assert(BrowserVerbNames.All.size == 16)
     val schema = ToolRegistry.TOOL_MAP(n).inputSchema
     assert(schema("properties").flatMap(_.asObject).exists(p => p.contains("wait_ms") && p.contains("success_url")))
   }

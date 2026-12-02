@@ -735,11 +735,10 @@ function renderListInner() {
   const sig = rosterSignature(conversations);
 
   if (!loggedIn()) {
+    // 登录架构落地批 A（2026-12-02 作者令）：控制台零登录 UI —— 登录键整件退役；
+    // 未登录跳转 = neblink.js status 单点自动跳官网 + sessionGate 自愈链，本面只留说明文字。
     const empty = el('div', 'fm-login-empty');
     empty.appendChild(el('div', 'fm-login-text', t('messages.loginRequired')));
-    const btn = el('button', 'glass-control fm-login-btn', t('messages.login'));
-    btn.addEventListener('click', () => openLoginModal());
-    empty.appendChild(btn);
     box.appendChild(empty);
     renderedListSig = sig;
     return;
@@ -751,13 +750,12 @@ function renderListInner() {
   // 不教用户怎么排查网络。
   if (convListError) {
     // auth = NebLink 会话失效（网关 401 `neblink_not_logged_in`）：动作是重新登录，
-    // 重试恒无效 ⇒ 复用既有登录引导面（同一条链 openLoginModal，零新文案）。
+    // 重试恒无效 ⇒ 走全局链（fm-auth-required → openLoginModal ⇒ 跳官网）。
     if (convListError === 'auth') {
+      // 登录架构落地批 A：登录键退役 —— 401/403 统一走 noteAuthRejected（sessionGate
+      // 自愈 / 跳官网），此处只留兜底说明文字。
       const relogin = el('div', 'fm-login-empty fm-list-auth');
       relogin.appendChild(el('div', 'fm-login-text', t('messages.loginRequired')));
-      const btn = el('button', 'glass-control fm-login-btn', t('messages.login'));
-      btn.addEventListener('click', () => openLoginModal());
-      relogin.appendChild(btn);
       box.appendChild(relogin);
       renderedListSig = sig;
       return;

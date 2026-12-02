@@ -130,6 +130,10 @@ class AllowedToolSetSpec extends FunSuite:
   test("team agent concrete tools list yields those tools + base + Mail (TeamTask* retired)"):
     val defn = mkDef("researcher", List("Read", "Glob", "Grep")).copy(category = "team")
     val allowed = CoreProbe.allowed(defn)
+    // static-layers-fix 批 2026-12-02 断言同步：+request_plugin_mount——dynload-layer2
+    // 第二层挂载面（55d99fb3e）把挂载请求件注入全部角色面（AgentSessionExecution
+    // buildAllowedToolSet 单点 `+ "request_plugin_mount"`），其自有 spec
+    // （DynamicToolLoadWiringSpec "request mount tool appears in role execution faces"）绿钉在案＝设计行为。
     assertEquals(
       allowed,
       Set(
@@ -139,7 +143,8 @@ class AllowedToolSetSpec extends FunSuite:
         "Write",
         "Edit",
         "Bash",
-        "Mail"
+        "Mail",
+        "request_plugin_mount"
       )
     )
 
@@ -652,10 +657,12 @@ class AllowedToolSetSpec extends FunSuite:
     // imagegen 双层批（2026-10-24）resume 合入适配：GenerateImage 的编译期 seal
     // 在单点 AgentCore.imageGenSealedStrip 剥除（release 形态剥、dev 形态在场）——
     // 期望面扣同一单点，静态集与件数常量不动，零裸数字（friendseal 同款纪律）。
+    // static-layers-fix 批 2026-12-02 断言同步：交付面 = 机制集 + request_plugin_mount
+    // （dynload-layer2 注入全部角色面，见 AgentSessionExecution buildAllowedToolSet 单点）。
     assertEquals(
       allowed,
-      AgentCore.RootOrchestrationTools -- sealStrip -- AgentCore.imageGenSealedStrip,
-      "converged 名 tools 声明整体失效（base=∅）：交付面 ≡ 机制集常量（friendseal 封存期与 imagegen 编译期 seal 均按单点 strip 派生），与声明无关"
+      (AgentCore.RootOrchestrationTools -- sealStrip -- AgentCore.imageGenSealedStrip) + "request_plugin_mount",
+      "converged 名 tools 声明整体失效（base=∅）：交付面 ≡ 机制集常量＋挂载请求件（friendseal 封存期与 imagegen 编译期 seal 均按单点 strip 派生；request_plugin_mount 为 dynload-layer2 全角色注入），与声明无关"
     )
     Set("Read", "Glob", "Grep", "Bash", "Write", "Edit").foreach { t =>
       assert(allowed.contains(t), s"Nebula 文件面六件因**机制集**而在场（2026-09-18 18:18 令；非因声明）: $t")

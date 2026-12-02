@@ -3,7 +3,10 @@ package nebflow.core.hotupdate
 
 import cats.effect.IO
 import cats.syntax.all.*
+import nebflow.net.HttpFaces
 import nebflow.shared.NebflowLogger
+
+import scala.concurrent.duration.*
 
 /**
  * Runs the remote update install script and returns the result.
@@ -127,9 +130,9 @@ object RemoteUpdateAction:
     IO.blocking {
       val target = os.temp(prefix = "stand-staged-jar-", suffix = ".jar")
       try
-        val conn = java.net.URI.create(url).toURL.openConnection()
-        conn.setConnectTimeout(5000)
-        conn.setReadTimeout(5000)
+        val conn = HttpFaces.urlConnection(
+          HttpFaces.UrlConnRequest(java.net.URI.create(url).toURL, Some(5.seconds), Some(5.seconds))
+        )
         val in = conn.getInputStream
         try
           java.nio.file.Files.copy(

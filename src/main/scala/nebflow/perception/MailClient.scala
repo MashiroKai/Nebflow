@@ -3,11 +3,9 @@ package nebflow.perception
 import nebflow.perception.PerceptionModel.IncomingMail
 
 import java.io.{BufferedInputStream, BufferedReader, InputStreamReader, OutputStream}
-import java.net.{InetSocketAddress, Socket}
+import java.net.Socket
 import java.nio.charset.StandardCharsets
-import java.security.SecureRandom
 import java.util.Base64
-import javax.net.ssl.{SSLContext, SSLSocket, SSLSocketFactory, TrustManagerFactory}
 
 import scala.util.matching.Regex
 
@@ -285,9 +283,12 @@ object MailClient:
   def connectImap(host: String, port: Int, timeoutMs: Int = 15000, soTimeoutMs: Int = 0): Either[String, ImapSession] =
     val soMs = if soTimeoutMs <= 0 then timeoutMs else soTimeoutMs
     try
-      val socket = tlsFactory.createSocket().asInstanceOf[SSLSocket]
-      socket.setSoTimeout(soMs)
-      socket.connect(new InetSocketAddress(host, port), timeoutMs)
+      // 统一出站网络层（阶段 3 第二批，2026-12-02）：`tlsFactory.createSocket()` 构造点
+      // 进层——SocketFaces.dial(ImplicitTls) 逐字承接（create→setSoTimeout→connect
+      // 调用序同；TLS 工厂＝层内默认信任库同款 lazy 单例）。greeting/读写/关闭留腿。
+      val socket = nebflow.net.SocketFaces.dial(
+        nebflow.net.SocketFaces.DialRequest(host, port, timeoutMs, soMs, nebflow.net.SocketFaces.DialFace.ImplicitTls)
+      )
       val s = new ImapSession(socket)
       s.readGreeting().map(_ => s) match
         case Right(sess) => Right(sess)
@@ -688,23 +689,26 @@ object MailClient:
     def attempt(): Either[PerceptionModel.SendFailure, String] =
       var socket: Socket = null
       try
-        socket = if implicitTls then
-          val s = tlsFactory.createSocket()
-          s.setSoTimeout(timeoutMs)
-          s.connect(new InetSocketAddress(smtpHost, smtpPort), connectTimeoutMs)
-          s
-        else
-          val s = new Socket()
-          s.setSoTimeout(timeoutMs)
-          s.connect(new InetSocketAddress(smtpHost, smtpPort), connectTimeoutMs)
-          s
+        // 构造点进层（阶段 3 第二批，2026-12-02）：implicitTls→dial(ImplicitTls)、
+        // 明文→dial(Plain)——create→setSoTimeout→connect 调用序与改前逐字同。
+        socket = nebflow.net.SocketFaces.dial(
+          nebflow.net.SocketFaces.DialRequest(
+            smtpHost,
+            smtpPort,
+            connectTimeoutMs,
+            timeoutMs,
+            if implicitTls then nebflow.net.SocketFaces.DialFace.ImplicitTls
+            else nebflow.net.SocketFaces.DialFace.Plain
+          )
+        )
         val in = new BufferedReader(new InputStreamReader(socket.getInputStream, StandardCharsets.ISO_8859_1))
         val upgrade =
           if implicitTls then None
           else
             Some(() =>
-              val ssl = tlsFactory.createSocket(socket, smtpHost, smtpPort, true).asInstanceOf[SSLSocket]
-              ssl.setSoTimeout(timeoutMs)
+              // STARTTLS 升级构造点进层（阶段 3 第二批）：SocketFaces.startTls 逐字
+              // （createSocket(base,host,port,autoClose=true)＋setSoTimeout）。
+              val ssl = nebflow.net.SocketFaces.startTls(socket, smtpHost, smtpPort, timeoutMs)
               socket = ssl
               (
                 new BufferedReader(new InputStreamReader(ssl.getInputStream, StandardCharsets.ISO_8859_1)),
@@ -736,13 +740,7 @@ object MailClient:
     sendWithRetry(maxAttempts = 2)(attempt())
   end send
 
-  // ════════════════════════ TLS ════════════════════════
-
-  private lazy val tlsFactory: SSLSocketFactory =
-    val ctx = SSLContext.getInstance("TLS")
-    val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm)
-    tmf.init(null.asInstanceOf[java.security.KeyStore])
-    ctx.init(null, tmf.getTrustManagers, new SecureRandom())
-    ctx.getSocketFactory
+  // TLS 段随阶段 3 第二批收编进层（nebflow/net/SocketFaces.tlsFactory——默认信任库
+  // lazy 单例逐字承接；本腿零 TLS 构造残留，出站闸对文件零命中）。
 
 end MailClient

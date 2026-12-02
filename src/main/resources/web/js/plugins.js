@@ -146,7 +146,6 @@ import { contentText } from './contentI18n.js';
 import { escapeHtml, statusIcon } from './utils.js';
 import { toggleHTML, setToggleState } from './toggle.js';
 import { key } from './branding.js';
-import { openLoginModal } from './activityBar.js';
 // 登录失效单例闩（作者根因批 2026-10-31）：插件面板的 401/403 与好友域共用
 // friendsApi.js 的全局闩 —— 同一失效回合全站只派一次 fm-auth-required，
 // 面板不再各自为政、不各自拉登录弹窗。
@@ -170,7 +169,7 @@ function esc(s) { return escapeHtml(s); }
   *  `notifyAuthRequired()` 派 **既有** 全局事件 `fm-auth-required`（单例闩 ——
   *  一个失效回合全站只派一次，作者根因批 2026-10-31）——**不新造形态**，
   *  由既有两个消费方（`messages.js` / `contacts.js` 的 fm-auth-required 监听）
-  *  开页面内登录卡（`{auto:true, deferPopup:true}`，零 window.open）。
+  *  走全局链（登录架构落地批 A 起 = 跳官网，sessionGate 兜底）。
  *  · 本函数**只**在 `!resp.ok && (401|403)` 时派事件：200 路径零触碰（不读 body、
  *    不改 headers、不改返回值），非鉴权错误（5xx / 404 / 网络错）**不派**事件。
  *  · ⚠ **不搬好友域码表**：`friendsApi.js` 的 `FRIEND_TERMINAL_CODES` /
@@ -643,24 +642,19 @@ export function renderPlugins() {
     bindInstallLinks(content);
   }).catch(err => {
     if (!content.isConnected) return;
-    // 失败分态（2026-09-22 作者裁定 (c) 之②）：401/403 ⇒ 面板内**可见兜底**登录引导卡；
+    // 失败分态（2026-09-22 作者裁定 (c) 之②）：401/403 ⇒ 面板内**可见兜底**文案卡；
     // 其余（5xx / 404 / 网络 / 解析）⇒ 既有「加载失败」文案（原键**保留**）。
-    // 分工逐字照 `contacts.js:747` 注释所述（「401/403→登录失效卡+重登按钮
-    // （`fm-auth-required` 全局链保留，卡片为兜底可见反馈）」）：链负责弹窗、
-    // 卡片负责**面板内可见反馈**（用户没看到弹窗时面板不留白、不误报「加载失败」）。
+    // 登录架构落地批 A（2026-12-02 作者令）：控制台零登录 UI —— 重登键整件退役；
+    // 登录跳转 = 全局链（fm-auth-required → openLoginModal ⇒ 跳官网，sessionGate 兜底），
+    // 卡片只负责面板内可见反馈（不留白、不误报「加载失败」）。
     if (err?.status === 401 || err?.status === 403) renderAuthRequired(content);
     else content.innerHTML = `<div class="plugins-loading" data-cv-hint="loading">${esc(t('plugins.loadFailed', { error: err?.message || err }))}</div>`;
   });
 }
 
 /** 登录引导卡（本批裁定 (c) 之②「未登录 · 需注册」可见降级）—— 形态照
- *  `contacts.js:794-810 buildSearchError()` 的 `auth` 分态：`fm-empty` 语义文案
- *  + `fm-result-foot` 内的 `glass-control fm-login-btn` 重登键 → `openLoginModal()`。
- *  🔴 只**复用**既有 `fm-*` 类与 `.fm-login-btn`（登录键族正典，sapphire.css:538
- *  起）：零新 class 形态、零新 token、零新色值；不往 CSS 面加任何东西
- *  （本批改动面 = `web/js/plugins.js` + `locales/{en,zh-CN}.js`）。
- *  重登键是**真手势** ⇒ 按族内既有纪律走无参 `openLoginModal()`（不加 `{auto:true}`：
- *  自动档是给非手势调用方的 burst 守卫，手势调用不受限，同四枚既有键逐字同形）。 */
+ *  `contacts.js` 的 `auth` 分态：`fm-empty` 语义文案；批 A 起不再有重登键，
+ *  只**复用**既有 `fm-*` 类：零新 class 形态、零新 token、零新色值。 */
 function renderAuthRequired(content) {
   content.innerHTML = `
     <div class="plugins-topbar">
@@ -669,12 +663,8 @@ function renderAuthRequired(content) {
     <div class="plugins-section">
       <div class="fm-result-card fm-search-error" role="alert" data-plugins-auth-card>
         <div class="fm-empty" data-cv-hint="empty">${esc(t('plugins.authRequired'))}</div>
-        <div class="fm-result-foot">
-          <button type="button" class="glass-control fm-login-btn" data-plugins-relogin>${esc(t('plugins.relogin'))}</button>
-        </div>
       </div>
     </div>`;
-  content.querySelector('[data-plugins-relogin]')?.addEventListener('click', () => openLoginModal());
 }
 
 /** The per-card dispatch-toggle view（单 toggle 定版 2026-10-29）：详情区 actions 行

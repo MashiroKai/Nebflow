@@ -131,4 +131,33 @@ class VersionCheckManifestSpec extends CatsEffectSuite:
   test("等值 ⇔ 0（前向-only 采纳闸的收敛判据）") {
     assertEquals(VersionCheck.compareVersions("2026.10.20", "2026.10.20"), 0)
   }
+
+  // ── 附带项（阶段 3 第二批，2026-12-02）：失败必落一条 conn-event ──────────
+
+  test("fetchRaw 失败必落一条 conn-event（layer=update-check / down）；返回值 None 语义不变") {
+    // peer 取唯一 host ⇒ 独立聚合键（宿主 60s 风暴窗不会把它算进他行计数）；
+    // file:// 两斜杠形（host=nc-stage3b-unique-host）⇒ file URL handler 拒非本机 host
+    // 抛 IOException ⇒ 折返 None（与既有语义逐字节一致）＋恰一条 down 行。
+    val url = "file://nc-stage3b-unique-host/latest.txt"
+    for
+      r <- VersionCheck.fetchRaw(url)
+    yield
+      assertEquals(r, None, "返回值语义不变：仍 None")
+      val line = nebflow.shared.ConnectionEventLog.current.recentLines(500).find { l =>
+        l.contains("layer=update-check") && l.contains("peer=nc-stage3b-unique-host") && l.contains("event=down")
+      }
+      assert(line.isDefined, "failed fetch must land exactly one conn-event line")
+  }
+
+  test("fetchRaw 成功路径零 conn-event（只记失败）") {
+    val fixture = writeFixture("nc-stage3b-ok", "2027.1.1")
+    for
+      r <- VersionCheck.fetchRaw(fixture)
+    yield
+      assert(r.isDefined, "file:// fixture must read back")
+      val fresh = nebflow.shared.ConnectionEventLog.current.recentLines(500).count { l =>
+        l.contains("layer=update-check") && l.contains("event=down") && l.contains("nc-stage3b-ok")
+      }
+      assertEquals(fresh, 0, "success path must land NO conn-event line")
+  }
 end VersionCheckManifestSpec

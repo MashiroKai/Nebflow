@@ -139,6 +139,7 @@ object AskHostLedger:
               appendSync(
                 Json.obj(
                   "correlationId" -> id.asJson,
+                  "decision" -> TakeoverDecision.asJson,
                   "status" -> "takeover-late-claimed".asJson,
                   "at" -> System.currentTimeMillis().asJson
                 )
@@ -197,7 +198,13 @@ object AskHostLedger:
     question: String,
     terminal: Option[Terminal],
     /** Decisions already delivered as late replies (idempotency + conflict detection). */
-    lateReplies: List[String]
+    lateReplies: List[String],
+    /**
+     * BU P2 支3（2026-12-02）：真投递行（status=`late-reply`）是否在场——root 常规
+     * 迟答腿或此前 outbox 排空**实际投递过**才为 true。认领行（takeover-late-claimed）
+     * 只入箱不算投递；本字段是完成桥 outbox 去重的唯一键。
+     */
+    lateReplyDelivered: Boolean = false
   )
 
   def requestState(id: String): IO[Option[RequestState]] = IO.blocking {
@@ -224,6 +231,41 @@ object AskHostLedger:
         .nextOption()
     }
 
+  /**
+   * BU P2 支3（2026-12-02）：完成桥迟答 outbox 的箱面读数——已认领（takeover-late-claimed，
+   * 认领行内嵌 decision 载荷＝入箱原子写）且尚未结箱（takeover-outbox-done）的关联号，
+   * journal 落序。排空三判见 [[AskHostReplyTool.drainOutboxedTakeoverReply]]。
+   */
+  private[nebflow] def takeoverOutboxPendingSync(): List[String] =
+    if !os.exists(file) then Nil
+    else
+      var claimed = List.empty[String]
+      var done = Set.empty[String]
+      os.read.lines(file).foreach { line =>
+        io.circe.parser.parse(line).toOption.flatMap(_.asObject).foreach { row =>
+          def str(key: String): String = row(key).flatMap(_.asString).getOrElse("")
+          str("status") match
+            case "takeover-late-claimed" => claimed = str("correlationId") :: claimed
+            case "takeover-outbox-done" => done += str("correlationId")
+            case _ => ()
+        }
+      }
+      claimed.reverse.filterNot(done.contains)
+
+  /** [[takeoverOutboxPendingSync]] 的 IO 面（journalLock 内扫，纯读零副作用）。 */
+  def takeoverOutboxPending(): IO[List[String]] =
+    IO.blocking(journalLock.synchronized(takeoverOutboxPendingSync()))
+
+  /** outbox 结箱行：一次认领只结一次（幂等重 append 由箱面扫描自然收敛）。 */
+  def markTakeoverOutboxDone(id: String): IO[Unit] =
+    append(
+      Json.obj(
+        "correlationId" -> id.asJson,
+        "status" -> "takeover-outbox-done".asJson,
+        "at" -> System.currentTimeMillis().asJson
+      )
+    )
+
   private def requestStateSync(id: String): Option[RequestState] =
     if !os.exists(file) then None
     else
@@ -233,6 +275,7 @@ object AskHostLedger:
       var timeout: Option[(String, String)] = None
       var unavailable: Option[String] = None
       var delivered = false
+      var lateReplyDelivered = false
       val late = scala.collection.mutable.ListBuffer.empty[String]
       os.read.lines(file).foreach { line =>
         io.circe.parser.parse(line).toOption.flatMap(_.asObject).foreach { row =>
@@ -247,7 +290,9 @@ object AskHostLedger:
               case "timeout" => timeout = Some((str("outcome"), str("reason")))
               case "unavailable" => unavailable = Some(str("reason"))
               case "delivered" => delivered = true
-              case "late-reply" => late += str("decision")
+              case "late-reply" =>
+                late += str("decision")
+                lateReplyDelivered = true
               case "takeover-late-claimed" => late += TakeoverDecision
               case _ => ()
         }
@@ -258,7 +303,7 @@ object AskHostLedger:
           else if unavailable.isDefined then Some(Terminal.Unavailable(unavailable.get))
           else if delivered then Some(Terminal.Delivered(decision))
           else decision.map(Terminal.Answered.apply)
-        RequestState(p, question, terminal, late.toList)
+        RequestState(p, question, terminal, late.toList, lateReplyDelivered)
       }
 
   def begin(
@@ -463,6 +508,24 @@ object AskHostLedger:
         }
       })
       .map(_.count(identity))
+      // BU P2 支3（2026-12-02）：启动扫补腿——认领未结箱的完成桥 outbox 重投（崩溃在
+      // 认领后投递前也不再丢通知）。排空三判在 drain 单点；本腿只负责「重启后有人扫」。
+      .flatMap { replayed =>
+        takeoverOutboxPending().flatMap { ids =>
+          if ids.isEmpty then IO.pure(replayed)
+          else
+            ids.foldLeft(IO.pure(replayed)) { (acc, id) =>
+              acc.flatMap(n =>
+                AskHostReplyTool
+                  .drainOutboxedTakeoverReply(
+                    resources,
+                    ToolContext(projectRoot = os.pwd.toString, sharedResources = Some(resources)),
+                    id
+                  ).map(if _ then n + 1 else n)
+              )
+            }
+        }
+      }
 
   def answer(correlationId: String, answer: String): IO[Boolean] =
     IO.blocking {
@@ -951,6 +1014,41 @@ object AskHostReplyTool extends Tool:
     }
 
   end deliverLateReply
+
+  /**
+   * BU P2 支3（2026-12-02）：完成桥迟答 outbox 的**排空单点**——认领（takeover-late-claimed
+   * 内嵌 decision 载荷）后的投递一律走这里，直接调 [[deliverLateReply]] 已废弃。三判：
+   *
+   *   1. 请求不存在（journal 无此 id）→ 结箱收敛（无可路由物，防毒丸重扫）；
+   *   2. `lateReplyDelivered`（真投递行在场＝root 常规迟答腿或此前排空已投）→ 幂等结箱，
+   *      绝不二次投递（声明局限「与 root 常规迟答并发双投」的去重键）；
+   *   3. 未投递 → [[deliverLateReply]]，Right（mailbox 持久化/continuation 送达）才结箱；
+   *      Left＝投递未持久化，**留箱**——本次启动扫或下次启动重投（声明局限「认领后
+   *      投递前崩溃丢通知」的闭环）。
+   *
+   * 返回 true＝该 id 的 outbox 已收敛（已投递或幂等确认），false＝留箱待重投。
+   */
+  private[nebflow] def drainOutboxedTakeoverReply(
+    resources: nebflow.core.AgentRuntimePort,
+    ctx: ToolContext,
+    id: String
+  ): IO[Boolean] =
+    AskHostLedger.requestState(id).flatMap {
+      case None => AskHostLedger.markTakeoverOutboxDone(id).as(true)
+      case Some(state) if state.lateReplyDelivered => AskHostLedger.markTakeoverOutboxDone(id).as(true)
+      case Some(state) =>
+        deliverLateReply(
+          resources,
+          ctx,
+          state.pending,
+          id,
+          AskHostLedger.TimeoutOutcome,
+          AskHostLedger.TakeoverDecision
+        ).flatMap {
+          case Right(_) => AskHostLedger.markTakeoverOutboxDone(id).as(true)
+          case Left(_) => IO.pure(false)
+        }
+    }
 
   /**
    * Classify a known request and act: answer while pending, distinguish the terminal

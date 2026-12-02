@@ -517,7 +517,7 @@ class DetachedApplySpec extends CatsEffectSuite:
   // ── launcher 解析 ────────────────────────────────────────────────────────
 
   test("resolveLauncher honours the STAND_LAUNCHER override before platform defaults") {
-    val got = DetachedApply.resolveLauncher(Map("STAND_LAUNCHER" -> "/opt/x/stand"), "/home/u", isWindows = false)
+    val got = nebflow.core.RestartHelper.resolveLauncher(Map("STAND_LAUNCHER" -> "/opt/x/stand"), "/home/u", isWindows = false)
     assertEquals(got, Some("/opt/x/stand"))
   }
 
@@ -529,7 +529,7 @@ class DetachedApplySpec extends CatsEffectSuite:
     val bin = root / "custom-install-dir"
     os.makeDir.all(bin)
     os.write.over(bin / "stand", "#!/bin/sh\n") // posix launcher 名 = 品牌 lowerName
-    val got = DetachedApply.resolveLauncher(
+    val got = nebflow.core.RestartHelper.resolveLauncher(
       Map("INSTALL_DIR" -> bin.toString),
       "/home/u",
       isWindows = false
@@ -539,12 +539,12 @@ class DetachedApplySpec extends CatsEffectSuite:
     // 负控：INSTALL_DIR 指向没有 launcher 的目录 ⇒ 不静默接受，继续落到平台缺省判定
     val empty = root / "no-launcher-here"
     os.makeDir.all(empty)
-    val fallback = DetachedApply.resolveLauncher(Map("INSTALL_DIR" -> empty.toString), "/home/u", isWindows = false)
+    val fallback = nebflow.core.RestartHelper.resolveLauncher(Map("INSTALL_DIR" -> empty.toString), "/home/u", isWindows = false)
     assert(!fallback.exists(_.startsWith(empty.toString)), s"空目录不得被当成安装根：$fallback")
 
     // STAND_LAUNCHER 仍然最优先（既有契约不被这条补丁改动）
     assertEquals(
-      DetachedApply.resolveLauncher(
+      nebflow.core.RestartHelper.resolveLauncher(
         Map("STAND_LAUNCHER" -> "/opt/x/stand", "INSTALL_DIR" -> bin.toString),
         "/home/u",
         isWindows = false
@@ -581,7 +581,7 @@ class DetachedApplySpec extends CatsEffectSuite:
     val gbk = text.getBytes("GBK")
     // 前置：这批字节不是合法严格 UTF-8（否则用例测不到 fall-through 腿）
     assert(!java.util.Arrays.equals(gbk, text.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
-    assertEquals(DetachedApply.decodeChildOutput(gbk), text)
+    assertEquals(nebflow.shared.ChildProcOutput.decodeChildOutput(gbk), text)
   }
 
   test("decodeChildOutput: REAL captured schtasks console bytes (chcp 936) decode via the GBK leg") {
@@ -595,17 +595,17 @@ class DetachedApplySpec extends CatsEffectSuite:
     val bytes = hex.grouped(2).map(Integer.parseInt(_, 16).toByte).toArray
     assertEquals(bytes.length, 64)
     assertEquals(
-      DetachedApply.decodeChildOutput(bytes),
+      nebflow.shared.ChildProcOutput.decodeChildOutput(bytes),
       "\r\n文件夹: \\\r\n主机名:       DESKTOP-SPE3UDA\r\n任务名:       \\Stand"
     )
   }
 
   test("decodeChildOutput: strict UTF-8 round-trips byte-exact; empty ⇒ empty; garbage never throws") {
     val text = "stand update ok — 中文版本 2026.12.01"
-    assertEquals(DetachedApply.decodeChildOutput(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)), text)
-    assertEquals(DetachedApply.decodeChildOutput(Array.emptyByteArray), "")
+    assertEquals(nebflow.shared.ChildProcOutput.decodeChildOutput(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)), text)
+    assertEquals(nebflow.shared.ChildProcOutput.decodeChildOutput(Array.emptyByteArray), "")
     // 永不抛（ISO-8859-1 兜底腿）：任意非法字节序列都有答案
-    val _ = DetachedApply.decodeChildOutput(Array[Byte](0xFF.toByte, 0x81.toByte))
+    val _ = nebflow.shared.ChildProcOutput.decodeChildOutput(Array[Byte](0xFF.toByte, 0x81.toByte))
   }
 
   test("liveRun: exit code is the sole authority — rc=0 with noisy output ⇒ Right") {
@@ -693,7 +693,7 @@ class DetachedApplySpec extends CatsEffectSuite:
   test("twoPhaseLocal: health version snapshot rides the registered plan as rollbackVersion") {
     // defaultPlan 经 sys.env 解析 launcher（不可注入）⇒ 装配臂只在已装 launcher
     // 的宿主上跑；宿主无关的契约由上面渲染/注册面用例覆盖。
-    val launcherOpt = DetachedApply.resolveLauncher(sys.env, sys.props.getOrElse("user.home", ""), isWin)
+    val launcherOpt = nebflow.core.RestartHelper.resolveLauncher(sys.env, sys.props.getOrElse("user.home", ""), isWin)
     assume(launcherOpt.isDefined, "no launcher resolvable in sys.env — assembly arm not runnable on this host")
     val root = sandbox()
     val bin = root / "bin"
