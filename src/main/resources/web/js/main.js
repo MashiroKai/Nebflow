@@ -250,7 +250,7 @@ import { applyVoiceSeal } from './voiceSeal.js';
 import { stopThinkingTimer } from './main/thinkingTimer.js';
 import { applyLocalFreeze, setFrozenBarState, skipCurrentFreeze } from './main/freeze.js';
 import { showHistoryLoader, hideHistoryLoader, showHistoryEnd, clearHistoryIndicators } from './main/historyIndicators.js';
-import { updateBgAgentIndicator, bgAgentKindFromSession, renderBgAgentDropdown, armBgUptimeTick, fetchActiveAgentsOnOpen, clearBgStuck, bgScopeRootForBucket, refreshAllBgAgentIndicators } from './main/bgAgents.js';
+import { updateBgAgentIndicator, bgAgentKindFromSession, renderBgAgentDropdown, armBgUptimeTick, fetchActiveAgentsOnOpen, clearBgStuck, bgScopeRootForBucket, refreshAllBgAgentIndicators, clearBgTerminalGrace, isBgTerminalGraceActive, BG_TERMINAL_GRACE_MS } from './main/bgAgents.js';
 // 术语统一批（2026-11-06 作者令「统一 根据英文」）：身份/类型徽标词只从单源词表取
 // （js/termWords.js）——后台任务面板的 mode chip 不再走 locale 键。
 import { badgeWord } from './termWords.js';
@@ -1456,23 +1456,16 @@ onMessage('done', (msg, view) => {
     for (const [root, agents] of Object.entries(state.sessionBgAgents || {})) {
       let touched = false;
       for (const [key, entry] of Object.entries(agents)) {
-        if (key === doneSid || (entry && entry.sessionId === doneSid)) { delete agents[key]; touched = true; }
+        if (key === doneSid || (entry && entry.sessionId === doneSid)) {
+          entry.done = true;
+          entry.stuck = null;
+          touched = true;
+        }
       }
-      if (Object.keys(agents).length === 0) delete state.sessionBgAgents[root];
       if (touched) touchedRoots.push(root);
     }
-    // 取消/终态实时收尾（2026-09-03）：行已删，立即刷新归属桶徽标 + 打开中的
-    // 面板——此前只删状态不渲染，面板行滞留到下次交互/刷新才消失。此刻活跃
-    // 视图是拦截器切入的弹窗视图（ws.js bg/flow interceptor），须临时切到归属
-    // 视图渲染再还原（与 agentDone 2s 收尾同款模式）；后端取消链路补发的
-    // agentDone 帧先经 ws.js 转换为会话级 done 到达此处。
-    // Flow 会话可见性批（2026-11-01）：桶键两步解析——① 直查（主桶键=视图会话，
-    // 既有形态）；② delegate 作用域桶键经 bgScopeRootForBucket 反查宿主主桶（链行
-    // 挂主桶组头下，宿主视图才持有指示器）。判读与 updateBgAgentIndicator 同款
-    // 「无可刷新视图」口径：拦截器为先建的 step 视图（无指示器）不得终止解析，
-    // 否则开面板场景的终态重渲染在第一拍短路（B1 实证——头行滞留「链运行中」）。
-    // ③ 全视图重算兜底：链全终态拍作用域桶整桶清空，桶键再无可反查的行——延续
-    // 态组头消失的同一拍，徽标必须归零回收（「链运行中」绝不滞留死链）。
+    // 终态 2s 留白收尾（2026-12-02 bg-panel-lifecycle-2s）：node-*/dispatcher-* 与
+    // agentDone 同律，先翻终态停 2s 再移除，确保完成/取消行可见 2 秒后自动离场。
     const resolveTargetView = (sid) => {
       let v = findViewBySessionId(sid);
       if (!v || !v.dom || !v.dom.bgagentIndicatorEl) {
@@ -1480,16 +1473,36 @@ onMessage('done', (msg, view) => {
       }
       return v && v.dom && v.dom.bgagentIndicatorEl ? v : null;
     };
-    for (const root of touchedRoots) {
-      const targetView = resolveTargetView(root);
-      if (targetView) {
-        const savedView = activeView;
-        setActiveView(targetView);
-        updateBgAgentIndicator();
-        setActiveView(savedView);
-      } else {
-        refreshAllBgAgentIndicators();
+    const refreshRoots = () => {
+      for (const root of touchedRoots) {
+        const targetView = resolveTargetView(root);
+        if (targetView) {
+          const savedView = activeView;
+          setActiveView(targetView);
+          updateBgAgentIndicator();
+          setActiveView(savedView);
+        } else {
+          refreshAllBgAgentIndicators();
+        }
       }
+    };
+    refreshRoots();
+    if (touchedRoots.length) {
+      setTimeout(() => {
+        let removedAny = false;
+        for (const root of touchedRoots) {
+          const agents = state.sessionBgAgents && state.sessionBgAgents[root];
+          if (!agents) continue;
+          for (const [key, entry] of Object.entries(agents)) {
+            if ((key === doneSid || (entry && entry.sessionId === doneSid)) && entry && entry.done) {
+              delete agents[key];
+              removedAny = true;
+            }
+          }
+          if (Object.keys(agents).length === 0) delete state.sessionBgAgents[root];
+        }
+        if (removedAny) refreshRoots();
+      }, BG_TERMINAL_GRACE_MS);
     }
   }
   clearBusyFor(msg);
@@ -2508,6 +2521,8 @@ onMessage('agentStart', (msg, view) => {
       outstandingSubagents: (prev && prev.outstandingSubagents) || 0,
       lastActivityMs: (prev && prev.lastActivityMs) || 0,
     };
+  const restartKey = (msg.nodeSessionId || aid || '').replace(/^team-/, '');
+  if (restartKey) clearBgTerminalGrace(restartKey);
   // Always refresh the badge of the view displaying the OWNING session (sid),
   // regardless of which view this event was routed through (popup views have
   // no indicator; activeView-based updates silently no-op'd).
@@ -2887,7 +2902,7 @@ onMessage('agentDone', (msg, view) => {
         touched = true;
       }
     }
-    if (touched && view) renderBgAgentDropdown();
+    if (touched) updateBgAgentIndicator(sid);
     // Clean up bg-agent popup view after a delay
     if (aid && isBgAgentId(aid)) cleanupBgAgentView(aid);
     // Remove after 2s — always runs, even if the parent session isn't displayed
@@ -2895,7 +2910,10 @@ onMessage('agentDone', (msg, view) => {
       if (!state.sessionBgAgents[sid]) return;
       let removedAny = false;
       for (const k of keys) {
-        if (state.sessionBgAgents[sid][k]) { delete state.sessionBgAgents[sid][k]; removedAny = true; }
+        if (state.sessionBgAgents[sid][k] && state.sessionBgAgents[sid][k].done) {
+          delete state.sessionBgAgents[sid][k];
+          removedAny = true;
+        }
       }
       if (!removedAny) return;
       // Clean up empty session entries
@@ -2909,8 +2927,10 @@ onMessage('agentDone', (msg, view) => {
         setActiveView(targetView);
         updateBgAgentIndicator();
         setActiveView(saved);
+      } else {
+        refreshAllBgAgentIndicators();
       }
-    }, 2000);
+    }, BG_TERMINAL_GRACE_MS);
   }
   if (view) view.stream.activeAgentId = null;
 });
@@ -5506,6 +5526,7 @@ onMessage('activeAgents', (msg) => {
   for (const [sid, bucket] of Object.entries(state.sessionBgAgents)) {
     for (const [key, info] of Object.entries(bucket)) {
       if (seen.has(sid + '\u0000' + key)) continue;
+      if (info && info.done && isBgTerminalGraceActive(info.sessionId || key, now)) continue;
       if (info && (info.done || isFailedSnapshotStatus(info.status))) {   // ①
         delete bucket[key];
         continue;
