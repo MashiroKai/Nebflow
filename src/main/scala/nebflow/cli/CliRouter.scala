@@ -328,7 +328,11 @@ object CliRouter:
       // 宿主保护第一期（heap-cap 支，2026-12-02）：`jvm-args` 是纯本机读面
       // （JvmHeapPlan 解析链 + 本进程参数，零网关）——离线归类同 recall 判据；
       // 网关不在时恰恰更该可用（配置坏/起不来的场景要先看堆面）。
-      "jvm-args"
+      "jvm-args",
+      // 主机平滑迁移 S2/S3（2026-12-02）：`pack` / `apply` 均为纯本机离线数据根操作
+      // （停服迁移场景下网关不在）。
+      "pack",
+      "apply"
     )
 
   private val OfflineSubcommands: Set[(String, String)] = Set(
