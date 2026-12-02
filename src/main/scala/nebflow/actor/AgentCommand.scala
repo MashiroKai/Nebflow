@@ -471,6 +471,12 @@ object AgentCommand:
   /** Explicit protected recovery only: continue from the restored durable checkpoint. */
   case object ContinueProtectedRun extends AgentCommand
 
+  /**
+   * 正常边界恢复指令：transcript 已在初始化/回退时对齐到正常边界（末尾为 User / ToolResult），
+   * 直接从该边界发起模型请求，不追加多余的用户消息或崩溃提示。
+   */
+  case class ResumeFromBoundary(replyTo: Option[ActorRef[AgentEvent]] = None) extends AgentCommand
+
   case class TriggerCompaction(
     mode: String,
     replyDeferred: Option[cats.effect.Deferred[IO, Either[String, CompactionResult]]] = None,

@@ -1804,94 +1804,119 @@ object BackoffSupervisor:
           )
           handoff <- nebflow.core.ResumeHandoff.resolveAskHost(subagentId, handoff0)
           _ <- IO(nebflow.core.ResumeHandoff.logPlan(subagentId, handoff, nebflow.core.ResumeHandoff.Cause.Crash))
-          _ <- requireCurrentRun
-          newChild <- childSpawnFn(ctx.system, handoff.transcript)
-          _ <- ctx.watch(newChild)
-          // Spec C2: 回写 registry（新 ref + supervisor 指向自己 + 活动时
-          // 间刷新）。无旧记录（ghost respawn）时按 source 重建最小条目。
-          _ <- resources.agentRegistry.update { registry =>
-            val fallback = AgentRecord(
-              sessionId = subagentId,
-              ref = newChild,
-              // B4 去 SubTask 名（§4.1 Q3 / 衍生清单 2：恢复机制保留、只去名）——
-              // ghost respawn 重建的条目统一为 Delegate kind；`source`（"subagent"/
-              // "subtask"/"delegate"）仍按原样区分通知轨与任务行域，逐字不动。
-              kind = AgentKind.Delegate,
-              rootSessionId = parentSessionId,
-              supervisorRef = Some(ctx.self),
-              parentSessionId = parentSessionId
-            )
-            val refreshed = oldRecord
-              .getOrElse(fallback)
-              .copy(
-                ref = newChild,
-                supervisorRef = Some(ctx.self),
-                status = AgentStatus.Idle,
-                lastActivityMs = System.currentTimeMillis(),
-                // v2 反推送风暴批（2026-10-28，修复面①销账）：respawn = 旧代终结——
-                // 旧代 actor 的升级链随死亡消失（内存态），registry 快照同步清零，
-                // 防陈旧 escalateAt（已过期）让扫描器对新代第一次冻结即刻 Escalate
-                // （击穿 10min 升级窗）。新代失败走全新 L1 链（enterFrozen 正常判定）。
-                escalation = None,
-                frozenReason = None
-              )
-            // 缺口② ③（子代理等待三缺口批 2026-10-25）：落 Idle 必须同步清工具相位
-            // ——「离开 Processing 一律清工具相位」不变式（AgentRegistryEmit
-            // .touchRegistryActivity 头注）的恢复点同款。旧写法绕过该不变式，崩溃前
-            // 的 currentToolStartedAt 残留成幽灵相位：watcher 拿它反复杂死刚 respawn
-            // 的会话，把健康的续跑轮当卡死掐杀（990bd848 实证 "tool 'Subagent'
-            // running 655s" 跨两代 respawn 追杀）。
-            registry.updated(subagentId, SubagentCrashRecovery.staleToolPhaseCleared(refreshed))
-          }
-          // If we recovered messages, hand the round back at the tool boundary
-          // (crash: the interrupted call's result; empty burn: the four-fix ①
-          // nudge — act with tools, produce output). Otherwise re-inject the
-          // original prompt (fresh start fallback).
+          rbOutcome <- handoff.rollbackResult match
+            case Some(rb) =>
+              nebflow.core.ResumeHandoff
+                .recordRollbackEvidence(subagentId, rb, nebflow.core.ResumeHandoff.Cause.Crash)
+                .handleErrorWith(e =>
+                  logger.warn(s"BackoffSupervisor: rollback evidence failed for $subagentId: ${e.getMessage}")
+                    .as(nebflow.core.ResumeHandoff.RollbackOutcome(false, 0, nebflow.core.ResumeHandoff.maxConsecutiveRollbacks, false, None))
+                )
+            case None =>
+              IO.pure(nebflow.core.ResumeHandoff.RollbackOutcome(false, 0, nebflow.core.ResumeHandoff.maxConsecutiveRollbacks, false, None))
           _ <-
-            if recoveredMessages.nonEmpty then
-              newChild ! nebflow.core.ResumeHandoff.userInput(handoff, replyTo = Some(ctx.self))
-            else newChild ! AgentCommand.UserInput(initialPrompt, Some(ctx.self))
-          _ <- logger.info(
-            s"BackoffSupervisor: respawned $childName ($trigger), " +
-              s"recovered ${recoveredMessages.size} messages" +
-              (if recoveredMessages.nonEmpty then " (resuming from checkpoint)"
-               else " (re-injected original prompt)")
-          )
-          // respawn 后重新装配预算（Delegate 轨）——上一条已在释放时退出。
-          _ <-
-            if source == "delegate" then
-              DelegateBudget.register(subagentId)(ctx.self ! AgentEvent.Cancelled(subagentId, "timeout"))
+            if handoff.droppedCount > 0 then
+              resources.sessionStore
+                .saveMessagesForSession(subagentId, handoff.transcript)
+                .handleErrorWith(e =>
+                  logger.warn(s"BackoffSupervisor: failed to persist rolled-back transcript for $subagentId: ${e.getMessage}")
+                )
             else IO.unit
-        yield active(
-          newChild,
-          childSpawnFn,
-          childName,
-          parentRef,
-          description,
-          agentName,
-          subagentId,
-          parentSessionId,
-          resources,
-          initialPrompt,
-          source,
-          extraMetadata,
-          wsSend,
-          newRestartCount,
-          newHistory,
-          minBackoff,
-          maxBackoff,
-          maxRestarts,
-          withinTimeRange,
-          completionCapMs,
-          bgIdleCapMs,
-          checkBackoffMs,
-          backgroundHeld,
-          completionCapArm,
-          completionCapFired,
-          checksDoneRef,
-          lastSeenWaitRef,
-          nextCheckAtRef
-        )
+          _ <- requireCurrentRun
+          nextBehavior <-
+            if rbOutcome.limitExceeded then
+              val reason =
+                s"rollback retry limit exceeded (${rbOutcome.attempt}/${rbOutcome.maxAttempts}) at boundary " +
+                  s"${handoff.rollbackResult.map(_.boundarySignature).getOrElse("-")}: ${handoff.rollbackReason.getOrElse("incomplete-tail")}"
+              logger.warn(s"BackoffSupervisor: $childName $reason — freezing instead of infinite rollback loop") *>
+                (if source == "delegate" && Defaults.DelegateFreezeEnabled then
+                   freezeAndHold(
+                     reason,
+                     nebflow.core.delegate.DelegateFreeze.Reason.EngineFault,
+                     childAlive = false,
+                     trigger = "rollback-retry-exhausted",
+                     errorType = "RollbackRetryExhausted"
+                   )
+                 else
+                   notifyParentAndStop(
+                     "failed",
+                     s""""$description": $reason""",
+                     JsonObject(
+                       "failedSessionId" -> subagentId.asJson,
+                       "retryable" -> false.asJson,
+                       "failureType" -> "rollback-retry-exhausted".asJson
+                     )
+                   ))
+            else
+              for
+                newChild <- childSpawnFn(ctx.system, handoff.transcript)
+                _ <- ctx.watch(newChild)
+                _ <- resources.agentRegistry.update { registry =>
+                  val fallback = AgentRecord(
+                    sessionId = subagentId,
+                    ref = newChild,
+                    kind = AgentKind.Delegate,
+                    rootSessionId = parentSessionId,
+                    supervisorRef = Some(ctx.self),
+                    parentSessionId = parentSessionId
+                  )
+                  val refreshed = oldRecord
+                    .getOrElse(fallback)
+                    .copy(
+                      ref = newChild,
+                      supervisorRef = Some(ctx.self),
+                      status = AgentStatus.Idle,
+                      lastActivityMs = System.currentTimeMillis(),
+                      escalation = None,
+                      frozenReason = None
+                    )
+                  registry.updated(subagentId, SubagentCrashRecovery.staleToolPhaseCleared(refreshed))
+                }
+                _ <-
+                  if handoff.transcript.nonEmpty then
+                    newChild ! nebflow.core.ResumeHandoff.dispatchCommand(handoff, replyTo = Some(ctx.self))
+                  else newChild ! AgentCommand.UserInput(initialPrompt, Some(ctx.self))
+                _ <- logger.info(
+                  s"BackoffSupervisor: respawned $childName ($trigger), " +
+                    s"recovered ${recoveredMessages.size} messages, kept=${handoff.transcript.size}, dropped=${handoff.droppedCount}" +
+                    (if handoff.transcript.nonEmpty then " (resuming from normal boundary)"
+                     else " (re-injected original prompt)")
+                )
+                _ <-
+                  if source == "delegate" then
+                    DelegateBudget.register(subagentId)(ctx.self ! AgentEvent.Cancelled(subagentId, "timeout"))
+                  else IO.unit
+              yield active(
+                newChild,
+                childSpawnFn,
+                childName,
+                parentRef,
+                description,
+                agentName,
+                subagentId,
+                parentSessionId,
+                resources,
+                initialPrompt,
+                source,
+                extraMetadata,
+                wsSend,
+                newRestartCount,
+                newHistory,
+                minBackoff,
+                maxBackoff,
+                maxRestarts,
+                withinTimeRange,
+                completionCapMs,
+                bgIdleCapMs,
+                checkBackoffMs,
+                backgroundHeld,
+                completionCapArm,
+                completionCapFired,
+                checksDoneRef,
+                lastSeenWaitRef,
+                nextCheckAtRef
+              )
+        yield nextBehavior
         end for
       end respawnBody
 
