@@ -1,5 +1,5 @@
 import { authHeaders } from './flowHelpers.js';
-import { state } from './state.js';
+import state from './state.js';
 import { sendWs } from './ws.js';
 import { resetChatForActiveSession } from './sidebar.js';
 
@@ -419,11 +419,7 @@ function mountPanelFab({ panelId, fabKey, label, actionLabel, onAction }) {
   panel.appendChild(wrap);
 }
 
-let fabsInitialized = false;
 export function initBotFabs() {
-  if (fabsInitialized) return;
-  fabsInitialized = true;
-
   mountPanelFab({
     panelId: 'panel-contacts',
     fabKey: 'contacts',

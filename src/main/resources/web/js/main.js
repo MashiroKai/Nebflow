@@ -3219,6 +3219,7 @@ onMessage('configData', (msg, view) => {
       enableFriendPanels();
       initContacts();
       initMessages();
+      initBotFabs();
       initPanelSearch();
     }
   }
