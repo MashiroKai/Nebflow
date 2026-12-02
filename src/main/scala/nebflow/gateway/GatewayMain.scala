@@ -2165,7 +2165,7 @@ object GatewayMain extends IOApp:
                                           outboxDrain = Some(
                                             nebflow.core.delegate.DeviceDelegate
                                               .drainOutbox(sharedResources)
-                                              .void
+                                              .void *> neblinkService.drainLogoutOutbox.void
                                           ),
                                           // 备腿种子（第 2 阶段条目 2）：relay 腿经统一网络层拿
                                           // 连接（直连优先，连败 2 次→代理备腿，冷却后回直连）。

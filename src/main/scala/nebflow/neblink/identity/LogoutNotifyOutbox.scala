@@ -245,6 +245,38 @@ object LogoutNotifyOutbox:
     }
   }
 
+  /**
+   * 消费装配辅助：先廉价检查 `pending`；非空时才向调用方要发送腿（未就绪返回 None 时
+   * 保守留盘、零出队；就绪时按序 `drain` 并记录结果日志，不向重连/启动面抛错）。
+   */
+  def drainIfConnected(sendOpt: IO[Option[Entry => IO[Unit]]]): IO[DrainReport] =
+    pending
+      .flatMap {
+        case Nil => IO.pure(DrainReport())
+        case _ =>
+          sendOpt.flatMap {
+            case None => IO.pure(DrainReport())
+            case Some(send) =>
+              drain(send).flatTap { report =>
+                val logReplayed =
+                  if report.replayed.nonEmpty then
+                    logger.info(s"logout uplink drained ${report.replayed.size} pending notification(s)")
+                  else IO.unit
+                val logKept =
+                  if report.kept.nonEmpty then
+                    logger.warn(
+                      s"logout uplink kept ${report.kept.size} pending notification(s): " +
+                        report.kept.map { case (id, err) => s"$id ($err)" }.mkString(", ")
+                    )
+                  else IO.unit
+                logReplayed *> logKept
+              }
+          }
+      }
+      .handleErrorWith { err =>
+        logger.warn(s"logout uplink drainIfConnected failed (entries kept on disk): ${err.getMessage}").as(DrainReport())
+      }
+
   /** 清空（运维/spec 用；正常路径绝不调用 —— 零删除纪律）。 */
   def clear(): IO[Unit] =
     IO.blocking(if os.exists(dir) then os.remove.all(dir))
