@@ -1,9 +1,8 @@
 package nebflow.gateway
 
 import cats.effect.IO
-import io.circe.Json
 import io.circe.syntax.*
-import io.circe.JsonObject
+import io.circe.{Json, JsonObject}
 import nebflow.core.desktop.DesktopWriteGate
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
