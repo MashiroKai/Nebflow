@@ -104,11 +104,13 @@ object DaemonSpawn:
     noBrowser: Boolean,
     inheritedJvmArgs: List[String],
     classPath: String,
-    posix: Boolean
+    posix: Boolean,
+    extraJvmArgs: List[String] = Nil
   ): List[String] =
     (if posix then List("nohup") else Nil) ++
       List(s"$javaHome/bin/java") ++
       inheritedJvmArgs ++
+      extraJvmArgs ++
       List("-cp", classPath, "nebflow.Main", "--home", home, "--port", port.toString, "--daemon-child") ++
       (if noBrowser then List("--no-browser") else Nil)
 
@@ -210,14 +212,24 @@ object DaemonSpawn:
 
     val posix = !sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
     val classPath = sys.props.getOrElse("java.class.path", "")
+    val inherited = filterJvmArgs(currentJvmArgs)
+    // 堆上限进发行面（宿主保护第一期，JvmHeapPlan 单点）：继承面**没有**任何堆
+    // 参数时补自动/配置值；显式 -Xmx/-Xms/-XX:*RAMPercentage 的启动照旧继承
+    // （白名单语义不变，自动计算整体让位）。转储/GC 目录前置创建（JVM 不自建
+    // 父目录，build.sbt 同款纪律）；目录创建失败不挡启动（转储闸说明随 args 落
+    // daemon.out 一行，见 spawnHeapArgs 的 stderr 侧）。
+    val heapArgs =
+      try JvmHeapPlan.spawnArgs(inherited = inherited, home = home)
+      catch case _: Throwable => Nil // 计算面任何异常 = 零自动参数（维持改前行为），绝不挡启动
     val args = buildChildArgs(
       sys.props.getOrElse("java.home", "java"),
       home.toString,
       port,
       noBrowser,
-      filterJvmArgs(currentJvmArgs),
+      inherited,
       classPath,
-      posix
+      posix,
+      extraJvmArgs = heapArgs
     )
 
     val pb = new ProcessBuilder(args*)

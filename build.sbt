@@ -224,6 +224,9 @@ lazy val root = (project in file("."))
         // 堆上限按机器比例（12.5%：本机 16GB ⇒ 2GB，与旧 -Xmx2g 等价、零行为变化，
         // 换机自适应）。作者已显式拒绝「升 3GB」⇒ 🔴 不得取 25%（本机即 4GB）；
         // 日后加大配额 = 只改这一个数（须新裁）。🔴 不得与任何 -Xmx 并存（会被覆盖成死码）。
+        // 宿主保护第一期（2026-12-02）：本块只剩 dev/sbt fork 面的 JVM 选项；**发行面
+        // 的堆上限单点 = `nebflow.cli.JvmHeapPlan`**（比例+夹取+配置键 + OOM 开关/转储
+        // 水位闸，`stand jvm-args` 可对账）——改堆默认去那里，不要在本块加发行面参数。
         "-XX:MaxRAMPercentage=12.5",
         "-XX:+UseStringDeduplication",
         "-XX:+AlwaysPreTouch",

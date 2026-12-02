@@ -189,11 +189,20 @@ import nebflow.shared.{FriendListResponse, GroupSummary, PeerInfo}
  * 立项时上限 = 100,000,000 B，该代价按 100 MB 级登记并接受。
  *
  * 🔴 **上限升到 1024 MB = 1 GiB 后本代价放大 10.7 倍，已不再可接受**（2026-09-14
- * 附件上限批 r2 实测登记，**本批未改此腿**）：宿主 JVM 堆 = `MaxRAMPercentage=12.5`
- * ⇒ 本机 2 GB，且配 `-XX:+ExitOnOutOfMemoryError`（OOM = 硬退出，看门狗再拉起）。
- * 一次 1 GiB 附件的 E3 下载会在该堆里一次分配 ≈1 GiB（`Array[Byte]`），叠加
- * `RestApiRoutes` 的 `Stream.emits(fetch.bytes)` 还会再留一份引用 ⇒ 逼近/触顶 2 GB
- * 堆。**修复方向（未实施，交下一批）**：E3 改流式落盘（`BodyHandlers.ofFile` /
+ * 附件上限批 r2 实测登记，**本批未改此腿**）：一次 1 GiB 附件的 E3 下载会在堆里
+ * 一次分配 ≈1 GiB（`Array[Byte]`），叠加 `RestApiRoutes` 的 `Stream.emits(fetch.bytes)`
+ * 还会再留一份引用。
+ *
+ * 推导前提复核（宿主保护第一期 2026-12-02，`JvmHeapPlan` 落地后）：
+ *  - 旧文前提「宿主堆 = dev 面 `MaxRAMPercentage=12.5` ⇒ 2 GB；产品面无上限无看门狗」
+ *    已失效——发行面现由产品内单点 `JvmHeapPlan` 拼装：自动档 `clamp(12.5%, 1, 4) GiB`
+ *    + `-XX:+ExitOnOutOfMemoryError` 默认开 + 守护默认在岗（feat/hostprotect-guard）。
+ *    「OOM = 硬退出且有人拉起」这半句从 dev 专属变成产品语义，前提**成立**。
+ *  - 但**结构性风险未消**：自动档上限 4 GiB 时，1 GiB 单发分配 ≈ 堆的 25%（叠加
+ *    emits 引用 ≈ 50%）仍是最大单点；作者开发机若按 `jvm.heapPercent=90` 放开
+ *    （64 GiB ⇒ ≈57 GB 堆）则余量充足。结论不变：**流式落盘仍是正修**，登记为
+ *    后续项；本复核只改「推导前提」的描述，不改任何行为。
+ *  **修复方向（未实施，交下一批）**：E3 改流式落盘（`BodyHandlers.ofFile` /
  * 分块 GET），`AttachmentFetch` 由 `bytes: Array[Byte]` 换成临时文件句柄 + 响应
  * 完成即删；或对**好友下载腿**单列一个内存可承载的上限（与作者给定数解耦）。
  * 详见报告 `.nebflow/reports/20260914_dropbox-attach-fix-impl2-r2.md` 的开放项。
