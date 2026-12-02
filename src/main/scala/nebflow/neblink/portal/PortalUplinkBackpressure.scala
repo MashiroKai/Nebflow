@@ -217,10 +217,17 @@ object PortalUplinkDeadLetter:
 
   private val seq = new AtomicLong(0L)
 
+  private val queuedFrameHashes = java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
+
+  private def frameDedupKey(frameText: String): String =
+    val md = java.security.MessageDigest.getInstance("SHA-256")
+    md.digest(frameText.getBytes(java.nio.charset.StandardCharsets.UTF_8)).map("%02x".format(_)).mkString
+
   /**
    * 落盘一件（同步核心，listener / teardown 线程纪律）。写失败只 WARN 绝不抛
    * （簿记挂掉不拖垮生命周期路径）。**永不抛** = 死信语义的底线：件进不了盘
    * 也要给调用方一个如实的 WARN 读数。
+   * 同帧去重：若相同 frameText 已在死信队列中，跳过双写。
    */
   def enqueueSync(
     requestId: String,
@@ -230,31 +237,39 @@ object PortalUplinkDeadLetter:
     bytes: Long,
     reason: String
   ): Unit =
-    val e = Entry(
-      // seq 零填充 20 位：文件名/id 的字典序 == 数值序 == 入队序（同毫秒批内
-      // 也不因 9→10 进位翻序——补投按序是本区的文档化不变量）。
-      id = f"${seq.incrementAndGet()}%020d-$requestId",
-      requestId = requestId,
-      source = source,
-      kind = kind,
-      frameText = frameText,
-      bytes = bytes,
-      reason = reason,
-      enqueuedAt = System.currentTimeMillis()
-    )
-    try
-      if !os.exists(dir) then os.makeDir.all(dir)
-      AtomicJson.writeSync(fileOf(e), e.asJson.noSpaces)
-      logger.warnSync(
-        s"portal uplink dead-letter: requestId=$requestId kind=$kind bytes=$bytes source=$source " +
-          s"file=${fileOf(e).last} — item preserved for in-order replay (ledger #949)"
+    val dedupKey = frameDedupKey(frameText)
+    if !queuedFrameHashes.add(dedupKey) then
+      logger.debugSync(
+        s"portal uplink dead-letter: duplicate frame skipped requestId=$requestId kind=$kind bytes=$bytes source=$source"
       )
-    catch
-      case t: Throwable =>
+    else
+      val e = Entry(
+        // seq 零填充 20 位：文件名/id 的字典序 == 数值序 == 入队序（同毫秒批内
+        // 也不因 9→10 进位翻序——补投按序是本区的文档化不变量）。
+        id = f"${seq.incrementAndGet()}%020d-$requestId",
+        requestId = requestId,
+        source = source,
+        kind = kind,
+        frameText = frameText,
+        bytes = bytes,
+        reason = reason,
+        enqueuedAt = System.currentTimeMillis()
+      )
+      try
+        if !os.exists(dir) then os.makeDir.all(dir)
+        AtomicJson.writeSync(fileOf(e), e.asJson.noSpaces)
         logger.warnSync(
-          s"portal uplink dead-letter WRITE FAILED: requestId=$requestId kind=$kind bytes=$bytes " +
-            s"source=$reason ${Option(t.getMessage).getOrElse(t.getClass.getSimpleName)} — item could not be preserved"
+          s"portal uplink dead-letter: requestId=$requestId kind=$kind bytes=$bytes source=$source " +
+            s"file=${fileOf(e).last} — item preserved for in-order replay (ledger #949)"
         )
+      catch
+        case t: Throwable =>
+          queuedFrameHashes.remove(dedupKey)
+          logger.warnSync(
+            s"portal uplink dead-letter WRITE FAILED: requestId=$requestId kind=$kind bytes=$bytes " +
+              s"source=$reason ${Option(t.getMessage).getOrElse(t.getClass.getSimpleName)} — item could not be preserved"
+          )
+    end if
   end enqueueSync
 
   /** 全量待补投件（按入队序；坏文件跳过并 WARN——簿记坏件不阻断其余补投）。 */
@@ -283,7 +298,12 @@ object PortalUplinkDeadLetter:
   /** 补投成功 ⇒ 删除该件（幂等：不存在即 no-op）。 */
   def delivered(id: String): IO[Unit] =
     IO.blocking {
-      pendingSync().filter(_.id == id).foreach(e => if os.exists(fileOf(e)) then os.remove(fileOf(e)))
+      pendingSync()
+        .filter(_.id == id)
+        .foreach { e =>
+          queuedFrameHashes.remove(frameDedupKey(e.frameText))
+          if os.exists(fileOf(e)) then os.remove(fileOf(e))
+        }
     }.void
       .handleErrorWith(e => logger.warn(s"PortalUplinkDeadLetter.delivered failed for id=$id: ${e.getMessage}").void)
 
@@ -309,16 +329,44 @@ object PortalUplinkDeadLetter:
   def drain(send: Entry => IO[Unit]): IO[DrainReport] =
     drainBatched(batchSize = Int.MaxValue, batchPause = scala.concurrent.duration.Duration.Zero)(send)
 
+  private def selectWithinQuota(entries: List[Entry], maxEntries: Int, maxBytes: Long): List[Entry] =
+    val capEntries = math.max(1, maxEntries)
+    val capBytes = math.max(1L, maxBytes)
+    val out = scala.collection.mutable.ListBuffer.empty[Entry]
+    var bytesAcc = 0L
+    val it = entries.iterator
+    var stop = false
+    while it.hasNext && !stop do
+      val e = it.next()
+      val eb = math.max(0L, e.bytes)
+      if out.size >= capEntries || (out.nonEmpty && bytesAcc + eb > capBytes) then stop = true
+      else
+        out += e
+        bytesAcc += eb
+    out.toList
+
   /**
    * 按入队序分批节流补投死信（防重连首拍自激）：每批最多 `batchSize` 条，
-   * 批间停顿 `batchPause`；单件成功即出队，失败留盘并递增 attempts。
+   * 批间停顿 `batchPause`；单连接最多补投 `maxEntries` 条 / `maxBytes` 字节
+   * （超额留盘等下一轮重连，不递增 attempts）；同帧去重；单件成功即出队，失败留盘并递增 attempts。
    */
-  def drainBatched(batchSize: Int, batchPause: scala.concurrent.duration.FiniteDuration)(
+  def drainBatched(
+    batchSize: Int,
+    batchPause: scala.concurrent.duration.FiniteDuration,
+    maxEntries: Int = Int.MaxValue,
+    maxBytes: Long = Long.MaxValue
+  )(
     send: Entry => IO[Unit]
   ): IO[DrainReport] =
     pending.flatMap { entries =>
-      val batches = entries.grouped(math.max(1, batchSize)).toList
-      batches.zipWithIndex.foldLeft(IO.pure(DrainReport())) { case (acc, (batch, idx)) =>
+      val seenFrames = scala.collection.mutable.HashSet.empty[String]
+      val (unique, dups) = entries.partition(e => seenFrames.add(e.frameText))
+      val cleanupDups =
+        if dups.isEmpty then IO.unit
+        else IO.blocking(dups.foreach(d => if os.exists(fileOf(d)) then os.remove(fileOf(d))))
+      val eligible = selectWithinQuota(unique, maxEntries, maxBytes)
+      val batches = eligible.grouped(math.max(1, batchSize)).toList
+      cleanupDups *> batches.zipWithIndex.foldLeft(IO.pure(DrainReport())) { case (acc, (batch, idx)) =>
         acc.flatMap { report =>
           val pause =
             if idx > 0 && batchPause > scala.concurrent.duration.Duration.Zero then IO.sleep(batchPause)
@@ -341,8 +389,10 @@ object PortalUplinkDeadLetter:
 
   /** 清空（运维/spec 用；正常路径绝不调用——零删除纪律）。 */
   def clear(): IO[Unit] =
-    IO.blocking(if os.exists(dir) then os.remove.all(dir))
-      .void
+    IO.blocking {
+      queuedFrameHashes.clear()
+      if os.exists(dir) then os.remove.all(dir)
+    }.void
       .handleErrorWith(e => logger.warn(s"PortalUplinkDeadLetter.clear failed: ${e.getMessage}").void)
 
 end PortalUplinkDeadLetter

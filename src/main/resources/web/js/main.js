@@ -2224,6 +2224,7 @@ onMessage('nf-cache-invalidate', (msg) => {
 // --- Session list (global) ---
 let restoredSessionId = null;
 onMessage('sessionList', (msg, view) => {
+  state.initialSessionListReceived = true;
   // Build sessionAgentMap from ALL sessions
   const allSessions = msg.sessions || [];
   const allFolders = msg.folders || [];
@@ -3073,7 +3074,9 @@ onMessage('agentList', (msg, view) => {
   // Auto-select first agent if none selected
   if (!state.selectedAgent && state.agentsData.length > 0) {
     import('./sidebar.js').then(({ selectAgent }) => {
-      selectAgent(state.agentsData[0]?.name || 'Nebula');
+      selectAgent(state.agentsData[0]?.name || 'Nebula', {
+        skipFetch: Boolean(state.initialSessionListReceived),
+      });
     });
   }
 });
@@ -5197,7 +5200,7 @@ document.getElementById('new-folder-btn')?.addEventListener('click', () => creat
 // After OS sleep/wake or network drop, the agent may have produced output
 // while the frontend was disconnected. On reconnect, re-fetch the active
 // session's history so the user sees the latest state.
-onReconnect(() => {
+onReconnect((isReconnect) => {
   // identity-sync 批（2026-10-23）：重连 = 会话恢复 —— 离线期间另一台机器改的
   // 名称/头像（引擎侧已由跨机收敛通道落盘）在此重读：rootName 探针重跑 +
   // agentsData 行刷新（会话头重绘由 agentProfile 的重连钩子强制对账补齐）。
@@ -5235,8 +5238,8 @@ onReconnect(() => {
   // 活跃会话也纳入（旧快照同步恰恰把它豁免，正是幽灵停止钮缺口）。
   const busySyncIds = [...new Set([state.activeSessionId, ...state.busySessionIds].filter(Boolean))];
   if (busySyncIds.length) sendWs({ type: 'getSessionBusy', sessionIds: busySyncIds });
-  // Re-fetch session list — sessions may have been created/removed during disconnect
-  sendWs({ type: 'listSessions' });
+  // Re-fetch session list on actual reconnect — initial connect already receives server-pushed sessionList
+  if (isReconnect) sendWs({ type: 'listSessions' });
   // queue-idle-return（2026-10-25）：重连 = 帧流被切断的权威事件——两条补腿：
   //   ① 补触发清扫：断线窗内被 ws 闸/丢帧吞掉的 drain 触发在此补发（缺口 A）；
   //   ② 重连对账网：持有形态（busy + 有在跑事实 + 无越界终态戳）的会话武装对账
