@@ -17,6 +17,7 @@ import nebflow.shared.{DeviceMail, NebflowLogger, RelayMailResult, TransferContr
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
 import java.net.{NetworkInterface, URI}
 
+import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 
 /** NebLink Server configuration. */
@@ -295,19 +296,20 @@ class NeblinkClient(
   // — it only says "not triggered here, in this window, on this JDK build".
   //
   // Judge-red (any one ⇒ reopen the pin + a rollback review; until then
-  // HTTP/1.1 stays and no h1/h2 decision moves):
+  // 阶段 1 收编（2026-12-02）：构造进层（`HttpFaces.httpClient`，per-policy
+  // memoized 单例语义同改前的 `private val`）。HTTP/1.1 stays and no h1/h2 decision
+  // moves)：
   //   ① the outbound-failure buckets logged by sendRequestTimed report
   //      IOException(GOAWAY) or IOException(closed/reset) on a non-idempotent
   //      POST (those are never retried);
   //   ② bad_record_mac or any TLS alert reproduces against this topology;
   //   ③ a same-window h1-vs-h2 comparison (n ≥ 100 per arm) shows h2 p95 >
   //      h1 p95 × 1.2.
-  private val httpClient = HttpClient
-    .newBuilder()
-    .version(HttpClient.Version.HTTP_1_1)
-    .proxy(OutboundHttpClients.directOrFallbackProxySelector)
-    .connectTimeout(java.time.Duration.ofSeconds(15))
-    .build()
+  // 直连面：改前挂 `OutboundHttpClients.directOrFallbackProxySelector`（部署 JVM
+  // 死路 ⇒ 恒直连），层内 `Bypass`（`of(null)`）行为逐字节一致。
+  private val httpClient = nebflow.net.HttpFaces.httpClient(
+    nebflow.net.HttpPolicy("neblink-link-client", 15.seconds)
+  )
 
   @volatile private var sessionToken: Option[String] = sessionTokenOverride
 

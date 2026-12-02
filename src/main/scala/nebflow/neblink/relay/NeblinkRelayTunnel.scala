@@ -105,7 +105,8 @@ final class NeblinkRelayTunnel(
    * 备腿种子（第 2 阶段条目 2，作者裁定 2026-12-01）：统一网络层（`nebflow.net`）。
    * 装配后本隧道**只经 `stream(policy)` 拿连接计划**（直连 or 代理 + 成败回执），
    * 不直接碰代理解析；每次走代理备腿由层内打 `conn-event … detail=via-proxy`。
-   * None（specs / 未装配形态）= 改前行为逐字节不变（`directOrFallbackProxySelector`）。
+   * None（specs / 未装配形态）= `NetLayer.directOnly` 裸层（恒直连 + 无宿主事件——
+   * 改前恒直连行为的层内承接）。
    */
   netLayer: Option[nebflow.net.NetLayer] = None
 )(dispatcher: Dispatcher[IO])
@@ -705,15 +706,9 @@ final class NeblinkRelayTunnel(
                                             val restoreLog =
                                               if heldMs >= NeblinkRelayTunnel.StableConnectionMs then
                                                 shortLivedStreak.set(0)
-                                                plan match
-                                                  // 备腿种子（条目 2）：层内回执（恢复行由层内打）。
-                                                  case Some(p) => p.recordSuccess()
-                                                  case None =>
-                                                    if OutboundHttpClients.recordDirectConnectSuccess() then
-                                                      logger.info(
-                                                        "[proxy-fallback] channel=neblink restored direct connect"
-                                                      )
-                                                    else IO.unit
+                                                // 阶段 1 收编：恒层内回执（恢复行由层内打）——
+                                                // 旧 OutboundHttpClients 状态机出口已随该 object 退役。
+                                                plan.recordSuccess()
                                               else
                                                 shortLivedStreak.incrementAndGet()
                                                 IO.unit
@@ -761,18 +756,12 @@ final class NeblinkRelayTunnel(
                                     }
                                     if failure.authRejected then handleAuthRejection(failure, attempt)
                                     else
-                                      val probeUri = scala.util.Try(URI.create(url)).toOption
-                                      val fallbackLog = plan match
-                                        // 备腿种子（条目 2）：层内回执（激活行由层内打，隧道不重复）。
-                                        case Some(p) => p.recordFailure(e)
-                                        case None =>
-                                          OutboundHttpClients.recordDirectConnectFailure(probeUri, e) match
-                                            case Some(ev) =>
-                                              logger.warn(
-                                                s"[proxy-fallback] channel=${ev.channel} host=${nebflow.shared.DirectProxyFallback.sanitizeHost(probeUri)} switched to system proxy after ${ev.streak} consecutive connect failures (reason=${ev.reason}, cooldownSec=${ev.cooldownSec})"
-                                              )
-                                            case None => IO.unit
-                                      fallbackLog *> logger.warn(s"Relay tunnel error: ${failure.summary}").flatMap {
+                                      // 阶段 1 收编：恒层内回执（激活行由层内打，隧道不重复）——
+                                      // 旧 OutboundHttpClients 状态机出口（连败计数 + 恒 NO_PROXY
+                                      // 探测）已随该 object 退役；备腿切换语义由层内状态机承载
+                                      // （NetLayerSpec 钉死）。
+                                      plan
+                                        .recordFailure(e) *> logger.warn(s"Relay tunnel error: ${failure.summary}").flatMap {
                                         _ =>
                                           if running.get() then connectLoop(attempt + 1) else IO.unit
                                       }
@@ -923,29 +912,30 @@ final class NeblinkRelayTunnel(
     }
 
   /**
-   * 备腿种子（条目 2）：relay 腿的层内策略——直连优先（`Route.Auto`，连败 2 次→
-   * 代理备腿，冷却 5min 后回直连），代理只做备腿（`Route.ProxyOnly`）。每次走备腿
-   * 的 `conn-event … detail=via-proxy` 由层内打。未装配层时本值不进任何决策面。
+   * 备腿种子（条目 2）+ 阶段 1 收编（2026-12-02）：relay 腿的层内策略。定义在
+   * [[NeblinkRelayTunnel.relayLegsPolicy]]（companion，公开供 spec 直测装配读数），
+   * 每次调用实时读属性。
    */
-  private val relayLegsPolicy = nebflow.net.StreamPolicy(
-    "relay",
-    List(
-      nebflow.net.Leg("direct", nebflow.net.LegKind.Ws, route = nebflow.net.Route.Auto(), connectTimeout = 15.seconds),
-      nebflow.net.Leg("proxy", nebflow.net.LegKind.Ws, route = nebflow.net.Route.ProxyOnly, connectTimeout = 15.seconds)
-    )
-  )
+  private def legsPolicy: nebflow.net.StreamPolicy = NeblinkRelayTunnel.relayLegsPolicy
 
-  /** 本拍拨号的层内连接计划（None = 未装配层，行为与改前逐字节相同）。 */
-  private def netPlan: IO[Option[nebflow.net.NetStream]] = netLayer match
-    case None => IO.pure(None)
-    case Some(l) => l.stream(relayLegsPolicy).allocated.map(_._1).map(Some(_))
+  /**
+   * 本拍拨号的层内连接计划（阶段 1 收编后恒经层）。未装配生产层（specs / None
+   * 形态）⇒ `NetLayer.directOnly` 裸层：恒直连 + 无宿主事件——改前 None 轨的
+   * 生产行为（`directOrFallbackProxySelector` 恒直连）的层内承接。
+   */
+  private def netPlan: IO[nebflow.net.NetStream] =
+    netLayer
+      .getOrElse(nebflow.net.NetLayer.directOnly)
+      .stream(legsPolicy)
+      .allocated
+      .map(_._1)
 
   /** Establish a single WS connection; returns when the connection ends. */
   private def connectOnce(
     id: DeviceIdentity,
     url: String,
     token: String,
-    plan: Option[nebflow.net.NetStream] = None
+    plan: nebflow.net.NetStream
   ): IO[Unit] =
     Deferred[IO, Unit].flatMap { closed =>
       // conn-event 读数：链路 id = 设备 id 前 8 位（跨重连稳定）；对端 host 随每次拨号刷新。
@@ -957,6 +947,10 @@ final class NeblinkRelayTunnel(
       IO.blocking {
         val wsUri = buildRelayWsUri(url, id)
         val listener = new RelayWsListener(this, closed, dispatcher, portalConn)
+        // 阶段 1 收编（2026-12-02）：HttpClient+WebSocketBuilder 的构造进层
+        // （`HttpFaces.wsConnect`）、15s 建连超时、代理面由
+        // 层内计划给定）。本类不再有任何拨号构造面；`.get` 超时纪律留腿（10s 死线）。
+        //
         // HTTP/1.1 pinned (D1). Evidence: this peer is neblink-server behind
         // the SAME Caddy as NeblinkClient — see the canonical note there. The
         // old "avoid HTTP/2 TLS issues with Caddy" wording asserted a cause
@@ -964,35 +958,29 @@ final class NeblinkRelayTunnel(
         // HTTP_2 200, 0 GOAWAY, 0 TLS alert); 未证 either way (intermittent
         // original symptom, no logs kept). Judge-red: a WS upgrade failure
         // whose classified outbound-failure bucket is GOAWAY / closed-reset
-        // while h2 is selected. Not converged into OutboundHttpClients: one
-        // client per WS connection is the tunnel's own lifecycle, not a
-        // per-call construction (D5 scope = 4 sites).
+        // while h2 is selected.
         //
-        // 备腿种子（条目 2）：代理面改由层内计划给定——备腿激活 ⇒ 显式代理选择器
-        // （已解析地址）；直连 ⇒ 既有 `directOrFallbackProxySelector`（未装配层同此）。
-        // 本类不再有第二份代理解析逻辑。
-        val proxySelector = plan
-          .flatMap(_.viaProxy)
-          .map { p =>
-            java.net.ProxySelector.of(new java.net.InetSocketAddress(p.host, p.port))
-          }
-          .getOrElse(OutboundHttpClients.directOrFallbackProxySelector)
-        val client = HttpClient
-          .newBuilder()
-          .version(HttpClient.Version.HTTP_1_1)
-          .proxy(proxySelector)
-          .connectTimeout(java.time.Duration.ofSeconds(15))
-          .build()
+        // 备腿代理面：plan.viaProxy = Some ⇒ 层内 `Explicit(host, port)` 显式代理；
+        // None（直连臂）⇒ 层内 `of(null)` 直连——旧 `directOrFallbackProxySelector`
+        // 的生产行为（死路状态机 ⇒ 恒直连）的显式承接。
+        //
         // v1.3（契约 2.15）：portal-v2 能力协商 offer。总闸关（NEBLINK_PORTAL_V2
         // =0/false/off）⇒ 不 offer = 即时回退到 v1 整帧；relay 侧灰度未放行 ⇒
         // 不 echo ⇒ 下面的 getSubprotocol 读回空 ⇒ v1 整帧，零行为漂移（「协商
         // 失败不破链」，契约 2.15 I2 纪律）。
-        val wsBuilder = client
-          .newWebSocketBuilder()
-          .header("Authorization", s"Bearer $token")
-        if PortalTunnelBridge.portalV2OfferEnabled then wsBuilder.subprotocols(PortalWireCodec.PortalV2Subprotocol)
-        val w = wsBuilder
-          .buildAsync(URI.create(wsUri), listener)
+        val w = nebflow.net.HttpFaces
+          .wsConnect(
+            nebflow.net.WsConnectRequest(
+              uri = URI.create(wsUri),
+              listener = listener,
+              headers = List("Authorization" -> s"Bearer $token"),
+              subprotocol =
+                Option.when(PortalTunnelBridge.portalV2OfferEnabled)(PortalWireCodec.PortalV2Subprotocol),
+              viaProxy = plan.viaProxy,
+              connectTimeout = 15.seconds,
+              version = Some(HttpClient.Version.HTTP_1_1)
+            )
+          )
           .get(10, TimeUnit.SECONDS)
         // 🔴 relay-honest 批（2026-10-20）：**stop-during-upgrade 诚实闸**。
         //
@@ -1720,6 +1708,38 @@ final class NeblinkRelayTunnel(
 end NeblinkRelayTunnel
 
 object NeblinkRelayTunnel:
+
+  /**
+   * 备腿种子（条目 2）+ 阶段 1 收编（2026-12-02）：relay 腿的层内策略——直连优先
+   * （`Route.Auto`，连败 2 次→代理备腿，冷却 5min 后回直连），代理只做备腿
+   * （`Route.ProxyOnly`）。每次走备腿的 `conn-event … detail=via-proxy` 由层内打。
+   *
+   * 属性承接（设计稿 §2.5「属性名保持不变、只换消费方」）：旧 `nebflow.neblink.
+   * directConnect` / `nebflow.neblink.proxyFallback` 的消费方从 OutboundHttpClients
+   * （已退役）移到这里——任一为 `false` ⇒ 主腿降级 `Route.Direct` 且备腿剔除
+   * （恒直连）。改前这两属性为 `false` 的生产行为同样是恒直连（旧直连臂委托
+   * `ProxySelector.getDefault()`，而部署 JVM 无 `setDefault` 且未开
+   * `useSystemProxies` ⇒ 恒 NO_PROXY——死路状态机从未激活过），行为逐字节一致；
+   * 缺省 `true` ⇒ 现行生产形态（备腿种子上线即此）。
+   *
+   * 每次调用实时读属性（改前 `directOrFallbackProxySelector.select` 就是每 select
+   * 读 sys.props——运行中改属性仍生效）。公开在 companion 供 spec 直测装配读数
+   * （HttpFacesSpec 的属性承接用例）。
+   */
+  def relayLegsPolicy: nebflow.net.StreamPolicy =
+    val constantDirect =
+      !nebflow.shared.Defaults.NeblinkDirectConnect || !nebflow.shared.Defaults.NeblinkProxyFallback
+    val legs =
+      if constantDirect then
+        // 备腿剔除 ⇒ selectBackup 恒 None ⇒ 拨号恒留直连主腿（层内语义见
+        // NetLayerSpec「未配置对照」：备腿缺席不切换、不卡死）。
+        List(nebflow.net.Leg("direct", nebflow.net.LegKind.Ws, route = nebflow.net.Route.Direct, connectTimeout = 15.seconds))
+      else
+        List(
+          nebflow.net.Leg("direct", nebflow.net.LegKind.Ws, route = nebflow.net.Route.Auto(), connectTimeout = 15.seconds),
+          nebflow.net.Leg("proxy", nebflow.net.LegKind.Ws, route = nebflow.net.Route.ProxyOnly, connectTimeout = 15.seconds)
+        )
+    nebflow.net.StreamPolicy("relay", legs)
 
   /**
    * D-B（2026-09-13）ack 帧 —— **帧形状的唯一定义点**（可独立单测，无需真 socket）。

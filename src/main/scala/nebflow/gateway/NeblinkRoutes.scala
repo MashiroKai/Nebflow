@@ -1720,9 +1720,12 @@ private[gateway] object NeblinkRoutes:
    */
   private def proxyPost(serverUrl: String, path: String, body: String): IO[Either[String, Json]] =
     IO.blocking {
-      // The shared OutboundHttpClients.Policy.Direct15s client: HTTP/1.1, system
+      // 阶段 1 收编（2026-12-02）：`OutboundHttpClients` 已退役，工厂在层内
+      // `nebflow.net.HttpFaces`（outboundDirect15s：HTTP/1.1、直连、15s——语义同档）。
+      val client = nebflow.net.HttpFaces.httpClient(nebflow.net.HttpFaces.outboundDirect15s)
       // proxy bypassed, 15 s connect. Previously built per call (device-flow
-      // code/token/enroll) — now one memoized instance (D5, 2026-09-13).
+      // code/token/enroll) — now one memoized instance (D5, 2026-09-13; 阶段 1
+      // 收编后单源在 `nebflow.net.HttpFaces`，per-policy memoized 语义保持).
       //
       // D1 — why HTTP/1.1 here, and what would flip it:
       //   · Evidence: this peer is the neblink-server, behind the SAME Caddy as
@@ -1738,7 +1741,6 @@ private[gateway] object NeblinkRoutes:
       //     POST in the outbound-failure counters, or a reproduced TLS alert,
       //     or same-window h2 p95 > h1 p95 × 1.2 (n ≥ 100/arm) — then re-review
       //     the pin (not before; no version decision moves on this evidence).
-      val client = OutboundHttpClients.client(OutboundHttpClients.Policy.Direct15s)
       val request = java.net.http.HttpRequest
         .newBuilder()
         .uri(java.net.URI.create(s"${serverUrl.stripSuffix("/")}$path"))

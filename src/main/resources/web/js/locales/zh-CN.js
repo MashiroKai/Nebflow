@@ -954,9 +954,12 @@ export default {
   'subagents.rowActions': '条目操作',
   'subagents.rowDelete': '删除这一条',
   'subagents.rowStopDelete': '停止并删除',
-  'subagents.rowDeleteTip': '只把这一条从面板移除（本地隐藏，不动其他条目与会话数据）',
+  'subagents.rowDeleteTip': '把这一条从台账剪除（各设备面板同步消失；不动会话转录）',
   'subagents.rowStopDeleteTip': '停止这个会话（请求取消）并把这一条从面板移除；后端没有 pause 端点，「暂停」当前就等于这条停止请求',
   'subagents.rowRestoreTip': '恢复这个会话（同 id 续原转录）',
+  // 一键清理终态行（bg-lifecycle 批 B1 · 2026-12-01 作者裁定「一键清理已完成已取消」）
+  'subagents.clearTerminal': '清理已结束',
+  'subagents.clearTerminalTip': '把已完成／已取消／失败的行从台账剪除（所有设备同步消失）；待恢复与置顶行保留',
   'subagents.indicatorTitle': '后台子智能体',
   'subagents.status.running': '进行中',
   // 显式等待停靠态（Waiting）：行状态位直显「停靠等待中」（legacy 快照无申报槽的

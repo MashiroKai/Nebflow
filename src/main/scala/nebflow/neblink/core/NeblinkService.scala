@@ -690,14 +690,18 @@ class NeblinkService private (
    * P2P HTTP backend with a short 3s connect timeout (P0-1): unreachable peers
    * fail fast instead of stalling 15s+ per attempt, so the relay fallback kicks
    * in quickly. Read timeout is still controlled per-request via .readTimeout().
+   *
+   * 阶段 1 收编（2026-12-02）：构造进层（`HttpFaces.sttpSync`，per-policy memoized
+   * 语义同改前 `lazy val` 单例）。P2P 直连 `of(null)` + 3s 建连 + version=None
+   * （改前无 `.version()` 调用——JDK 缺省偏好，逐字节保持）。
    */
   private[nebflow] lazy val httpBackend: sttp.client4.SyncBackend =
-    sttp.client4.httpclient.HttpClientSyncBackend.usingClient(
-      java.net.http.HttpClient
-        .newBuilder()
-        .proxy(java.net.ProxySelector.of(null)) // bypass system HTTP proxy for LAN/Tailscale P2P
-        .connectTimeout(java.time.Duration.ofSeconds(3))
-        .build()
+    nebflow.net.HttpFaces.sttpSync(
+      nebflow.net.HttpPolicy(
+        "neblink-p2p-lan",
+        3.seconds,
+        version = None
+      )
     )
 
   // ===== Data Channel =====

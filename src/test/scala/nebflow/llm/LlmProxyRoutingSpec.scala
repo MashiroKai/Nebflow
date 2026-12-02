@@ -144,44 +144,15 @@ class LlmProxyRoutingSpec extends FunSuite:
     assertEquals(fb.currentFailureStreak, 0)
   }
 
-  test("OutboundHttpClients.directOrFallbackProxySelector: default direct, switches on explicit flag or consecutive connect failures") {
-    val prevDefault = ProxySelector.getDefault
-    val prevProp = sys.props.get("nebflow.neblink.directConnect")
-    val fakeProxy = new ProxySelector:
-      override def select(uri: URI): java.util.List[Proxy] =
-        java.util.List.of(new Proxy(Proxy.Type.HTTP, new java.net.InetSocketAddress("127.0.0.1", 7897)))
-      override def connectFailed(uri: URI, sa: java.net.SocketAddress, ioe: java.io.IOException): Unit = ()
-    try
-      ProxySelector.setDefault(fakeProxy)
-      nebflow.neblink.core.OutboundHttpClients.recordDirectConnectSuccess()
-      sys.props.remove("nebflow.neblink.directConnect")
-
-      val target = URI.create("https://link.mystand.space/ws")
-      val sel = nebflow.neblink.core.OutboundHttpClients.directOrFallbackProxySelector
-      assertEquals(sel.select(target), java.util.List.of(Proxy.NO_PROXY))
-
-      // Explicit switch to system proxy
-      sys.props("nebflow.neblink.directConnect") = "false"
-      assertEquals(sel.select(target).get(0).`type`(), Proxy.Type.HTTP)
-      sys.props.remove("nebflow.neblink.directConnect")
-      assertEquals(sel.select(target), java.util.List.of(Proxy.NO_PROXY))
-
-      // Consecutive connect timeouts trigger fallback
-      val tmo = new java.net.http.HttpConnectTimeoutException("connect timed out")
-      nebflow.neblink.core.OutboundHttpClients.recordDirectConnectFailure(Some(target), tmo)
-      assertEquals(sel.select(target), java.util.List.of(Proxy.NO_PROXY))
-      val ev = nebflow.neblink.core.OutboundHttpClients.recordDirectConnectFailure(Some(target), tmo)
-      assert(ev.isDefined)
-      assertEquals(sel.select(target).get(0).`type`(), Proxy.Type.HTTP)
-
-      // Success restores direct
-      assert(nebflow.neblink.core.OutboundHttpClients.recordDirectConnectSuccess())
-      assertEquals(sel.select(target), java.util.List.of(Proxy.NO_PROXY))
-    finally
-      nebflow.neblink.core.OutboundHttpClients.recordDirectConnectSuccess()
-      prevProp match
-        case Some(v) => sys.props("nebflow.neblink.directConnect") = v
-        case None    => sys.props.remove("nebflow.neblink.directConnect")
-      ProxySelector.setDefault(prevDefault)
-  }
+  // 阶段 1 收编（2026-12-02）：原「OutboundHttpClients.directOrFallbackProxySelector:
+  // default direct, switches on explicit flag or consecutive connect failures」用例
+  // 随该 object 退役，等价语义钉在：
+  //   - default direct ⇒ net/HttpFacesSpec「outboundDirect15s: h1 + bypass-proxy
+  //     selector + 15s」（NO_PROXY 断言同款）；
+  //   - explicit flag ⇒ net/HttpFacesSpec「relayLegsPolicy: default ⇒ Auto +
+  //     ProxyOnly backup; either legacy flag=false ⇒ direct-only」；
+  //   - consecutive failures ⇒ net/NetLayerSpec「直连连续失败 2 次 ⇒ 下一拍走代理
+  //     备腿（plan 携带已解析代理地址）」；
+  //   - success restores ⇒ net/NetLayerSpec「直连成功/健康时绝不碰代理（直连成功
+  //     清零连败）」。
 end LlmProxyRoutingSpec
