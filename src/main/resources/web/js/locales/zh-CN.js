@@ -818,6 +818,13 @@ export default {
   'browserWatch.statusTakingOver': '接管中',
   'browserWatch.bridge': '接入接管',
   'browserWatch.streamError': '画面流启动失败；可稍后从面板重开围观',
+  // BU watch-entry batch · branch 2 (2026-12-02, design §2): panel row watch button.
+  // watchTip 三态 tooltip（无会话禁用态 / 正常 / 接管中）；watchTicketError = 索票
+  // 被引擎拒绝时的如实 toast（不伪装成签）。
+  'subagents.watchTip': '围观浏览器画面',
+  'subagents.watchTipIdle': '暂无活跃浏览器会话',
+  'subagents.watchTipTakingOver': '接管中——围观画面照常可开',
+  'subagents.watchTicketError': '围观未开启：{error}',
   // f1-send-queue（2026-10-19）：断线入队的待送达小标 tooltip + 队列溢出告警。
   'chat.pendingSend': '待送达 · 重连后自动补发',
   'input.queueOverflow': '消息队列已满（100 条）：最早的一条已丢弃',

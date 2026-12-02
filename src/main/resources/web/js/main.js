@@ -5371,6 +5371,20 @@ onMessage('activeAgents', (msg) => {
       taskTitle: a.taskTitle || '',
       startedAt: a.startedAt || (prev && prev.startedAt) || null,
       status: a.status || '',
+      // BU 按需围观入口批 · 支2（2026-12-02 · 设计稿 §二）：快照行 `browserWatch`
+      // 三态块（引擎单点投影：available/session/takingOver/pendingRequest）——快照
+      // 权威（引擎投影、前端零推导，地址 chip 同款惯例）；旧后端无此键 ⇒ 回落本地值
+      // 不降级已渲染行。接管开始（takingOver false→true 翻转）时若围观签在场且非
+      // 激活 ⇒ markTabUnread 落未读点（canvas 单点内建「只在开且非激活生效」= 不切签
+      // 不弹层，A9）；围观签关闭时 tabs.get 未命中 = no-op。
+      browserWatch: (() => {
+        const block = a.browserWatch || null;
+        const prevBlock = prev ? prev.browserWatch : null;
+        if (block && block.takingOver && prevBlock && !prevBlock.takingOver && a.sessionId) {
+          import('./canvas.js').then((c) => c.markTabUnread(`browser-watch:${a.sessionId}`)).catch(() => { /* 无 canvas 面（弹窗视图）= 无签可标 */ });
+        }
+        return block || prevBlock || null;
+      })(),
       // 面板行活性位批（2026-11-18 · 方案 A）：引擎**权威活性位**随快照出帧（后端
       // WebSocketRoutes.panelRowActivity 单点派生：注册表在册 ∧ status==Processing ∧
       // 未停靠/未冻结/未重启中断 ⇒ true）。与上一行 `status`（turn 相位）显式分家——
