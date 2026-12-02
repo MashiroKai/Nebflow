@@ -161,12 +161,17 @@ export function relabelProgressPane(paneEl, text) {
  *  @param {''|'timeout'|'user'} abortReason
  *  @returns {string} */
 export function describeLoadFailure(err, abortReason) {
-  const e = /** @type {{ name?: string, message?: string, status?: number, nfReason?: string }} */ (err || {});
+  const e = /** @type {{ name?: string, message?: string, status?: number, nfReason?: string, relayGate?: boolean }} */ (err || {});
   if (abortReason === 'timeout') return t('canvas.loadTimeout');
   if (abortReason === 'user') return t('canvas.loadCancelled');
   if (e.name === 'AbortError') return t('canvas.loadCancelled');
   if (e.status === 404) return t('canvas.loadNotFound');
   if (e.status === 401 || e.status === 403) {
+    // 中继门拒分流（canvas-relay-recover 批 2026-12-02）：relayGate 形状（401/403 +
+    // JSON 体 + 无 X-Nf-Reason，判据与 nfFileCache.js 同形）= 中继平面会话过期，
+    // **判定根本没有发生**——沿用「凭据判定拒绝」是把审判者写错（取证批 2026-12-02
+    // 11:22 诊断缺陷面③）。引擎判定拒（带 X-Nf-Reason）保持原文案 + reason 后缀。
+    if (e.relayGate === true) return t('canvas.loadRelayGate');
     return e.nfReason ? `${t('canvas.loadDenied')} (${e.nfReason})` : t('canvas.loadDenied');
   }
   if (e.status === 429 || e.status === 503) return `${t('canvas.loadBusy')} (HTTP ${e.status})`;

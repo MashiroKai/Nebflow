@@ -250,6 +250,46 @@ for (const [label, engine] of [['chromium', chromium], ['webkit(Safari引擎族)
     await browser.close();
   }
 
+  // ── 站 C1：中继门拒的红字文案分流——「连接已过期，请刷新页面」，不再冒「凭据判定拒绝」──
+  {
+    const { browser, page, errors, counters } = await bootPage(engine,
+      {
+        nfFileScript: async () => ({ status: 401, jsonBody: '{"error":"Missing token"}' }),
+        nfTicketScript: async () => ({ status: 401 }),
+      });
+    try { await page.evaluate(ARM_GATE); } catch (e) { t('站内异常（arm）', false, String(e).slice(0, 200)); }
+    await page.evaluate(() => { window.__reseatMode = 'false'; });
+    await page.evaluate(CLICK(IMG_PATH, 'shot.png'));
+    try { await page.waitForSelector('[data-nf-error]', { timeout: 9000 }); } catch { /* 交给断言判 */ }
+    await sleep(300);
+    const st = await paneState(page);
+    t('C1a 中继门拒终态文案 =「连接已过期，请刷新页面」', /连接已过期，请刷新页面/.test(st.errText || ''), String(st.errText));
+    t('C1b 中继门拒不冒「凭据判定拒绝」（误导性同貌已除）', !(st.errText || '').includes('凭据判定拒绝'), String(st.errText));
+    t('C1c 重试键在位（失败面语义不变）', st.error === true && !!(await page.$('[data-nf-retry]')), String(st.errText).slice(0, 60));
+    t('C1d 页面零 JS 异常', errors.length === 0, errors.join(' | '));
+    void counters;
+    await browser.close();
+  }
+
+  // ── 站 C2：引擎判定拒（带 X-Nf-Reason）仍走原文案——分流只动中继门形状 ──
+  {
+    const { browser, page, errors, counters } = await bootPage(engine,
+      {
+        nfFileScript: async () => ({ status: 403, headers: { 'X-Nf-Reason': 'credential-path' } }),
+        nfTicketScript: async () => ({ json: { tickets: { [IMG_PATH]: { t: 'tk-cred', exp: Date.now() + 3600000, uses: -1 } }, rejected: [] } }),
+      });
+    await page.evaluate(CLICK(IMG_PATH, 'shot.png'));
+    try { await page.waitForSelector('[data-nf-error]', { timeout: 9000 }); } catch { /* 交给断言判 */ }
+    await sleep(300);
+    const st = await paneState(page);
+    t('C2a 引擎判定拒仍带判据原文案「无权读取该文件（凭据判定拒绝）」', /凭据判定拒绝/.test(st.errText || ''), String(st.errText));
+    t('C2b reason 后缀在位（credential-path）', /credential-path/.test(st.errText || ''), String(st.errText));
+    t('C2c 判定拒不拉横幅（引擎形状 ≠ 中继平面死亡）', st.gateBanner === false);
+    t('C2d 页面零 JS 异常', errors.length === 0, errors.join(' | '));
+    void counters;
+    await browser.close();
+  }
+
   report[label] = rows;
   for (const [k, v] of Object.entries(rows)) if (v !== 'PASS') fail += 1;
 }

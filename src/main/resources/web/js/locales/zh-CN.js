@@ -2446,6 +2446,9 @@ export default {
   // canvas-relay-recover 批 2026-12-02：中继门拒（401/403+JSON+无 X-Nf-Reason）的
   // 等待字样——乐观打开腿接静默重座伞的在途窗显示，不再让中继面失败冒「凭据判定拒绝」。
   'canvas.loadRelayGateWait': '连接过期，正在重连…',
+  // canvas-relay-recover 批 2026-12-02：中继门拒的重座失败终态文案——先提示可行动作
+  // （刷新页面会重走登录腿静默重铸），不再写「凭据判定拒绝」（该形状判定从未发生）。
+  'canvas.loadRelayGate': '连接已过期，请刷新页面',
   'canvas.loadNotFound': '文件不存在或已被清理。',
   'canvas.loadTimeout': '取数超时，请重试。',
   'canvas.loadCancelled': '已取消。',

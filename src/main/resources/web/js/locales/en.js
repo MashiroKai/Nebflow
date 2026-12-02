@@ -2509,6 +2509,10 @@ export default {
   // canvas-relay-recover batch 2026-12-02: wait label while the relay-gate silent
   // reseat umbrella is in flight — relay-plane failures must not read as credential denials.
   'canvas.loadRelayGateWait': 'Connection expired — reconnecting…',
+  // canvas-relay-recover batch 2026-12-02: terminal copy when the relay-gate reseat
+  // fails — an actionable hint (refresh re-walks the login leg), never "credential denied"
+  // (no verdict ever happened for this shape).
+  'canvas.loadRelayGate': 'Connection expired — please refresh the page',
   'canvas.loadNotFound': 'File not found or already removed.',
   'canvas.loadTimeout': 'Loading timed out — retry.',
   'canvas.loadCancelled': 'Cancelled.',
