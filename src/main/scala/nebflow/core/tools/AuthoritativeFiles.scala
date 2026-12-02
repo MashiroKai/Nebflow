@@ -175,25 +175,35 @@ object AuthoritativeFiles:
     command: String,
     config: AuthoritativeFilesConfig = AuthoritativeFilesConfig.default
   ): Option[ProtectedMatch] =
-    if command == null || command.trim.isEmpty then None
+    allCommandMentionsProtected(command, config).headOption
+
+  /** Return all protected file targets mentioned in an opaque shell command. */
+  def allCommandMentionsProtected(
+    command: String,
+    config: AuthoritativeFilesConfig = AuthoritativeFilesConfig.default
+  ): List[ProtectedMatch] =
+    if command == null || command.trim.isEmpty then Nil
     else
       val lower = command.replace('\\', '/').toLowerCase(Locale.ROOT)
-      val defaultMatch =
-        if !config.includeDefaults then None
-        else if lower.contains("agents.md") then Some(ProtectedMatch("AGENTS.md", ProtectedKind.AgentsDoc, "AGENTS.md"))
-        else if lower.contains("soul.md") then Some(ProtectedMatch("Soul.md", ProtectedKind.MemoryFile, "Soul.md"))
-        else if lower.contains("user.md") then Some(ProtectedMatch("User.md", ProtectedKind.MemoryFile, "User.md"))
-        else None
-
-      defaultMatch.orElse {
-        config.extraPatterns.collectFirst {
-          case pat
-              if pat.trim.nonEmpty && lower.contains(
-                expandHome(pat.trim).replace('\\', '/').toLowerCase(Locale.ROOT)
-              ) =>
-            val label = pat.trim.replace('\\', '/').split('/').lastOption.filter(_.nonEmpty).getOrElse(pat.trim)
-            ProtectedMatch(label, ProtectedKind.Custom, pat.trim)
-        }
+      val defaults =
+        if !config.includeDefaults then Nil
+        else
+          List(
+            if lower.contains("agents.md") then Some(ProtectedMatch("AGENTS.md", ProtectedKind.AgentsDoc, "AGENTS.md"))
+            else None,
+            if lower.contains("soul.md") then Some(ProtectedMatch("Soul.md", ProtectedKind.MemoryFile, "Soul.md"))
+            else None,
+            if lower.contains("user.md") then Some(ProtectedMatch("User.md", ProtectedKind.MemoryFile, "User.md"))
+            else None
+          ).flatten
+      val extras = config.extraPatterns.collect {
+        case pat
+            if pat.trim.nonEmpty && lower.contains(
+              expandHome(pat.trim).replace('\\', '/').toLowerCase(Locale.ROOT)
+            ) =>
+          val label = pat.trim.replace('\\', '/').split('/').lastOption.filter(_.nonEmpty).getOrElse(pat.trim)
+          ProtectedMatch(label, ProtectedKind.Custom, pat.trim)
       }
+      defaults ::: extras
 
 end AuthoritativeFiles

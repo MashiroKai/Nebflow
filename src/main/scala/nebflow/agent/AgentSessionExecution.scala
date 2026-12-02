@@ -1854,7 +1854,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         // 权限 Ask/AskUserQuestion 等待由前端 askUser 处理器既有
                         // 「抑制 timer」契约覆盖，包裹会反向重武装 timer，故排除）。
                         withToolHeartbeat(nebflow.core.summarizeToolCall(call), state.wsSend, isSubagent, sessionIdOpt)(
-                          executeTool(call, callCtx)
+                          withAuthoritativeFallbackGuard(call, callCtx, resources, state, sessionIdOpt)(
+                            executeTool(call, callCtx)
+                          )
                         )
                     case PermissionDecision.Ask =>
                       askUserPermission(call, state, resources, permissionDeferredRef, permissionDenialsRef, callCtx)
@@ -2287,6 +2289,61 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
      */
     case Deny(reason: String)
 
+  private def effectiveAuthoritativeCwd(call: ToolCall, toolCtx: ToolContext): Option[String] =
+    call
+      .input("cwd")
+      .flatMap(_.asString)
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .orElse(toolCtx.sessionCwd.map(_.trim).filter(_.nonEmpty))
+      .orElse(toolCtx.projectBinding.filter(_.isLocal).map(_.projectRoot.trim).filter(_.nonEmpty))
+      .orElse(Option(toolCtx.projectRoot).map(_.trim).filter(_.nonEmpty))
+
+  private def withAuthoritativeFallbackGuard(
+    call: ToolCall,
+    toolCtx: ToolContext,
+    resources: SharedResources,
+    state: AgentState,
+    sessionIdOpt: Option[String]
+  )(exec: IO[ToolExecResult]): IO[ToolExecResult] =
+    if call.name != "Bash" then exec
+    else
+      for
+        cfg <- resources.providerRegistry.currentConfig
+        authConfig = nebflow.core.tools.AuthoritativeFilesConfig.fromJsonOpt(cfg.authoritativeFiles)
+        role = nebflow.core.tools.AuthoritativeWritePolicy.SessionRole.fromToolContext(toolCtx)
+        cwdOpt = effectiveAuthoritativeCwd(call, toolCtx)
+        gateDecision = nebflow.core.tools.AgentInstructionWriteGate.evaluate(call, role, authConfig, cwdOpt)
+        sid = sessionIdOpt.getOrElse("")
+        agentName = toolCtx.agentDef.map(_.name).getOrElse("agent")
+        rootSid = Option(state.session.rootSessionId).filter(_.nonEmpty).orElse(sessionIdOpt)
+        res <- nebflow.core.tools.AuthoritativeFallbackGuard.wrapExecution(
+          call = call,
+          role = role,
+          gateDecision = gateDecision,
+          config = authConfig,
+          cwdOpt = cwdOpt,
+          projectRoot = Option(toolCtx.projectRoot).map(_.trim).filter(_.nonEmpty),
+          sessionId = sid,
+          agentName = agentName,
+          onRollback = ev =>
+            state
+              .wsSend(
+                Json.obj(
+                  "type" -> "authoritativeFileReverted".asJson,
+                  "sessionId" -> sid.asJson,
+                  "rootSessionId" -> rootSid.asJson,
+                  "agent" -> agentName.asJson,
+                  "file" -> ev.protectedLabel.asJson,
+                  "path" -> ev.path.asJson,
+                  "deleted" -> ev.deleted.asJson,
+                  "message" -> ev.message.asJson
+                )
+              )
+              .handleErrorWith(_ => IO.unit)
+        )(exec)
+      yield res
+
   private def auditAuthoritativeRootWrite(
     call: ToolCall,
     matched: nebflow.core.tools.AuthoritativeFiles.ProtectedMatch,
@@ -2325,7 +2382,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       cfg <- resources.providerRegistry.currentConfig
       authConfig = nebflow.core.tools.AuthoritativeFilesConfig.fromJsonOpt(cfg.authoritativeFiles)
       role = nebflow.core.tools.AuthoritativeWritePolicy.SessionRole.fromToolContext(toolContext)
-      decision <- nebflow.core.tools.AgentInstructionWriteGate.evaluate(call, role, authConfig) match
+      cwdOpt = effectiveAuthoritativeCwd(call, toolContext)
+      decision <- nebflow.core.tools.AgentInstructionWriteGate.evaluate(call, role, authConfig, cwdOpt) match
         case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.RequireCard(_) =>
           IO.pure(PermissionDecision.Ask)
         case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.AllowWithAudit(matched) =>
@@ -2474,7 +2532,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               cfg <- resources.providerRegistry.currentConfig
               authConfig = nebflow.core.tools.AuthoritativeFilesConfig.fromJsonOpt(cfg.authoritativeFiles)
               role = nebflow.core.tools.AuthoritativeWritePolicy.SessionRole.fromToolContext(toolCtx)
-              gateDecision = nebflow.core.tools.AgentInstructionWriteGate.evaluate(call, role, authConfig)
+              cwdOpt = effectiveAuthoritativeCwd(call, toolCtx)
+              gateDecision = nebflow.core.tools.AgentInstructionWriteGate.evaluate(call, role, authConfig, cwdOpt)
               targetDeviceOpt = nebflow.core.tools.RealDiffPreview.resolveTargetDevice(call, Some(toolCtx))
               diffPreviewOpt <- nebflow.core.tools.RealDiffPreview.previewIO(
                 call,

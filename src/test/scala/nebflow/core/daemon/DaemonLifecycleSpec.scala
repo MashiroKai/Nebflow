@@ -277,6 +277,27 @@ class DaemonLifecycleSpec extends FunSuite:
     }
   }
 
+  test("daemon start: real listener on IPv6 ::1 → Stopped+portOpen (both 127.0.0.1 and ::1 probed)") {
+    withDispatcher { disp =>
+      val dir = tmpDir("probe-real-v6")
+      val svc = new DaemonService(disp, dir / "daemon-pids.json")
+      val ss = new java.net.ServerSocket()
+      val bound =
+        try
+          ss.bind(new java.net.InetSocketAddress("::1", 0))
+          true
+        catch case _: Exception => false
+      assume(bound, "IPv6 loopback ::1 not available on this host")
+      val port = ss.getLocalPort
+      try
+        val state = svc.start(DaemonConfig("web-v6", "WebV6", sleeperArgv(30), port = Some(port))).unsafeRunSync()
+        assertEquals(state.status, DaemonStatus.Stopped, s"IPv6 ::1 port $port is held by a real listener — must not spawn")
+        assertEquals(state.portOpen, Some(true))
+      finally ss.close()
+      svc.stopAll().unsafeRunSync()
+    }
+  }
+
   test("daemon start: freed port → Running (probePort has NO phantom ::1 false-positive)") {
     withDispatcher { disp =>
       val dir = tmpDir("probe-free")

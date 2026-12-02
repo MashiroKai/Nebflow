@@ -37,6 +37,8 @@ object CommandRisk:
 
   private val SedInPlace =
     """(?s)(?:^|[\s;|&(])sed\s+(?:-[^\s]*i[^\s]*|--in-place(?:=[^\s]*)?)(?=$|[\s;|&)])""".r
+  private val ScriptWrite =
+    """(?s)\b(?:open\s*\([^)]*,\s*(?:mode\s*=\s*)?['"](?:[wax]|r\+)[^'"]*['"]|writeFileSync\s*\(|writeFile\s*\(|Files\.write(?:String)?\s*\(|os\.write\s*\()""".r
   // `> f` / `>>f` 是写；`->` `=>` 与 `2>&1` 不算；写 /dev/null 的噪音不计。
   private val Redirection = """(?s)(?<![=<-])>{1,2}\s*(?!&|/dev/null|$)[^\s;|&]""".r
   private val DeleteFlags = """(?s)(?:-delete\b|git\s+clean\s+-[a-zA-Z]*f)""".r
@@ -52,7 +54,7 @@ object CommandRisk:
       val out = scala.collection.mutable.LinkedHashSet.empty[CommandRisk]
       if WriteVerbs.findFirstIn(c).nonEmpty || EditorVerbs.findFirstIn(c).nonEmpty ||
         SedInPlace.findFirstIn(c).nonEmpty || GitMutations.findFirstIn(c).nonEmpty ||
-        Redirection.findFirstIn(c).nonEmpty
+        Redirection.findFirstIn(c).nonEmpty || ScriptWrite.findFirstIn(c).nonEmpty
       then out += CommandRisk.Write
       if DeleteVerbs.findFirstIn(c).nonEmpty || DeleteFlags.findFirstIn(c).nonEmpty then out += CommandRisk.Delete
       if NetworkVerbs.findFirstIn(c).nonEmpty then out += CommandRisk.NetworkEgress
