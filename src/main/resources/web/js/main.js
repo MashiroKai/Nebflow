@@ -4332,6 +4332,11 @@ onMessage('bgRateAlert', (msg) => {
   import('./modal.js').then((m) => m.showToast(t('bg.rateAlert', params), 'info')).catch(() => {});
 });
 
+onMessage('authoritativeFileReverted', (msg) => {
+  const text = msg.message || `会话 ${msg.agent || msg.sessionId || ''} 修改了权威文件 ${msg.file || ''}，已自动撤回`;
+  import('./modal.js').then((m) => m.showToast(text, 'error')).catch(() => {});
+});
+
 // --- /ask command ---
 import { selectionAskFrame, selectionExplainFrame, initSelectionAsk } from './selectionAsk.js';
 // 选区解释（r2 批 2026-11-23）：小模型一次解释的回包（非 /ask 会话帧）。

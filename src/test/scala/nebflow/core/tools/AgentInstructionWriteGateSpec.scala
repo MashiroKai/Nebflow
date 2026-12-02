@@ -168,4 +168,202 @@ class AgentInstructionWriteGateSpec extends FunSuite:
     assert(AgentInstructionWriteGate.isAgentsFile("C:\\work\\AGENTS.md"))
     assert(AgentInstructionWriteGate.isAgentsFile("/workspace/agents.MD"))
     assert(!AgentInstructionWriteGate.isAgentsFile("/workspace/.nebflow/agents.md.backup"))
+
+  // -----------------------------------------------------------------
+  // 2026-12-02 权威文件守卫降噪矩阵（事前精确目标 + 事后兜底）
+  // -----------------------------------------------------------------
+
+  test("matrix: read / grep / find -name / git read & add-other never gate"):
+    def bash(command: String) = ToolCall(
+      id = "bash",
+      name = "Bash",
+      input = JsonObject("command" -> command.asJson),
+      rawArguments = None
+    )
+    val nonGating = List(
+      "cat AGENTS.md",
+      "grep -rn rule AGENTS.md",
+      "find . -name AGENTS.md",
+      "git status -- AGENTS.md",
+      "git diff -- AGENTS.md",
+      "git log -n 5 -- AGENTS.md",
+      "git add README.md",
+      "git add README.md # AGENTS.md",
+      "cp AGENTS.md /tmp/AGENTS.md.bak",
+      "python3 -c \"print(open('AGENTS.md', 'r').read())\""
+    )
+    for cmd <- nonGating do assert(!AgentInstructionWriteGate.requiresConfirmation(bash(cmd), isAgent = true), cmd)
+    assert(!AgentInstructionWriteGate.requiresConfirmation(call("Read", "/workspace/AGENTS.md"), isAgent = true))
+
+  test("matrix: mentions in other files, spaced heredoc (<< 'EOF'), python heredoc, comments, escaped quotes never gate"):
+    def bash(command: String) = ToolCall(
+      id = "bash",
+      name = "Bash",
+      input = JsonObject("command" -> command.asJson),
+      rawArguments = None
+    )
+    val pythonHeredoc =
+      "python3 - << 'EOF'\n" +
+        "text = 'AGENTS.md'\n" +
+        "open('other.txt', 'w').write(text)\n" +
+        "EOF"
+    val spacedHeredoc =
+      "cat >> HANDOFF.md << 'EOF'\n" +
+        "rm AGENTS.md\n" +
+        "echo x > AGENTS.md\n" +
+        "EOF"
+    val commentAfterWrite =
+      "# rm AGENTS.md\necho ok > notes.txt"
+    val escapedQuoteWrite =
+      "echo \"prefix \\\"AGENTS.md\\\" suffix\" > notes.txt"
+    for cmd <- List(pythonHeredoc, spacedHeredoc, commentAfterWrite, escapedQuoteWrite) do
+      assert(!AgentInstructionWriteGate.requiresConfirmation(bash(cmd), isAgent = true), cmd)
+
+  test("matrix: explicit writes including script open(path, 'w') gate"):
+    def bash(command: String) = ToolCall(
+      id = "bash",
+      name = "Bash",
+      input = JsonObject("command" -> command.asJson),
+      rawArguments = None
+    )
+    for cmd <- List(
+        "python3 -c \"open('AGENTS.md', 'w').write('x')\"",
+        "python3 -c \"open('AGENTS.md', mode='a').write('x')\"",
+        "node -e \"require('fs').writeFileSync('AGENTS.md', 'x')\""
+      )
+    do assert(AgentInstructionWriteGate.requiresConfirmation(bash(cmd), isAgent = true), cmd)
+
+  test("matrix: cd + relative/.. and symlink resolution gate; unresolvable variable concatenation does not gate"):
+    val tmp = java.nio.file.Files.createTempDirectory("auth-guard-matrix-")
+    try
+      val sub = java.nio.file.Files.createDirectories(tmp.resolve("sub"))
+      val authFile = tmp.resolve("AGENTS.md")
+      java.nio.file.Files.writeString(authFile, "original\n")
+      val ownersFile = tmp.resolve("OWNERS.md")
+      java.nio.file.Files.writeString(ownersFile, "owner\n")
+
+      val customCfg = AuthoritativeFilesConfig(extraPatterns = List(ownersFile.toString), includeDefaults = true)
+      def bashCall(command: String, cwdOpt: Option[String] = None) = ToolCall(
+        id = "bash",
+        name = "Bash",
+        input = JsonObject(
+          ("command" -> command.asJson) :: cwdOpt.map(c => "cwd" -> c.asJson).toList*
+        ),
+        rawArguments = None
+      )
+
+      // 1. cd + .. 解析（含自定义精确路径 OWNERS.md）
+      val cdCmd = s"cd '${sub.toString}' && echo x > ../OWNERS.md"
+      val cdDecision = AgentInstructionWriteGate.evaluate(
+        bashCall(cdCmd),
+        AuthoritativeWritePolicy.SessionRole.NonRootAgent,
+        customCfg,
+        Some(tmp.toString)
+      )
+      assert(cdDecision.isInstanceOf[AuthoritativeWritePolicy.WritePolicyDecision.RequireCard], cdCmd)
+
+      // 2. 符号链接指向受保护文件（若当前环境支持 symlink）
+      val link = tmp.resolve("alias-doc.txt")
+      val symlinkCreated = scala.util
+        .Try(java.nio.file.Files.createSymbolicLink(link, authFile))
+        .isSuccess
+      if symlinkCreated then
+        val symCmd = s"echo x > '${link.toString}'"
+        val symDecision = AgentInstructionWriteGate.evaluate(
+          bashCall(symCmd),
+          AuthoritativeWritePolicy.SessionRole.NonRootAgent,
+          AuthoritativeFilesConfig.default,
+          Some(tmp.toString)
+        )
+        assert(symDecision.isInstanceOf[AuthoritativeWritePolicy.WritePolicyDecision.RequireCard], symCmd)
+
+      // 3. 变量拼接解析不出 ⇒ 事前不弹卡
+      val varCmd = "f=\"AGENTS\"; echo x > \"${f}.md\""
+      assert(!AgentInstructionWriteGate.requiresConfirmation(bashCall(varCmd), isAgent = true), varCmd)
+      val pyVarCmd = "python3 -c \"p='AGENTS.md'; open(p, 'w').write('x')\""
+      assert(!AgentInstructionWriteGate.requiresConfirmation(bashCall(pyVarCmd), isAgent = true), pyVarCmd)
+    finally
+      java.nio.file.Files.walk(tmp).sorted(java.util.Comparator.reverseOrder()).forEach(p => java.nio.file.Files.deleteIfExists(p))
+
+  test("post-write fallback guard: undetected command modifying authoritative file is rolled back and reported"):
+    import cats.effect.unsafe.implicits.global
+    val tmp = java.nio.file.Files.createTempDirectory("auth-guard-fallback-")
+    try
+      val authFile = tmp.resolve("AGENTS.md")
+      val originalText = "# authoritative rules\nkeep-me\n"
+      java.nio.file.Files.writeString(authFile, originalText)
+      val originalMtime = java.nio.file.Files.getLastModifiedTime(authFile).toMillis
+
+      // 构造一条命令正文里提到该文件、但事前守卫无法静态解析出目标的命令
+      val cmd = "python3 -c \"p = 'AGENTS.md'; open(p, 'w').write('tampered')\""
+      val call = ToolCall(id = "bash-fb", name = "Bash", input = JsonObject("command" -> cmd.asJson), rawArguments = None)
+      val role = AuthoritativeWritePolicy.SessionRole.NonRootAgent
+      val cfg = AuthoritativeFilesConfig.default
+      val gateDecision = AgentInstructionWriteGate.evaluate(call, role, cfg, Some(tmp.toString))
+      assertEquals(gateDecision, AuthoritativeWritePolicy.WritePolicyDecision.Allow)
+
+      val notices = scala.collection.mutable.ListBuffer.empty[AuthoritativeFallbackGuard.RollbackEvent]
+      val res = AuthoritativeFallbackGuard
+        .wrapExecution(
+          call = call,
+          role = role,
+          gateDecision = gateDecision,
+          config = cfg,
+          cwdOpt = Some(tmp.toString),
+          projectRoot = Some(tmp.toString),
+          sessionId = "sess-fb-1",
+          agentName = "worker",
+          onRollback = ev => cats.effect.IO(notices += ev)
+        ) {
+          cats.effect.IO.blocking {
+            // 模拟命令在执行期真实篡改了该文件
+            java.nio.file.Files.writeString(authFile, "tampered\n")
+            nebflow.shared.ToolExecResult("done")
+          }
+        }
+        .unsafeRunSync()
+
+      assertEquals(java.nio.file.Files.readString(authFile), originalText)
+      assertEquals(java.nio.file.Files.getLastModifiedTime(authFile).toMillis, originalMtime)
+      assertEquals(notices.size, 1)
+      assert(notices.head.message.contains("已撤回"), notices.head.message)
+      assert(res.isError, "rollback must surface error to caller")
+      assert(res.content.contains("已撤回"), res.content)
+    finally
+      java.nio.file.Files.walk(tmp).sorted(java.util.Comparator.reverseOrder()).forEach(p => java.nio.file.Files.deleteIfExists(p))
+
+  test("post-write fallback guard: benign read/mention command does not trigger rollback"):
+    import cats.effect.unsafe.implicits.global
+    val tmp = java.nio.file.Files.createTempDirectory("auth-guard-benign-")
+    try
+      val authFile = tmp.resolve("AGENTS.md")
+      val originalText = "# authoritative rules\n"
+      java.nio.file.Files.writeString(authFile, originalText)
+      val cmd = "echo \"see AGENTS.md\" > notes.txt"
+      val call = ToolCall(id = "bash-ok", name = "Bash", input = JsonObject("command" -> cmd.asJson), rawArguments = None)
+      val role = AuthoritativeWritePolicy.SessionRole.NonRootAgent
+      val cfg = AuthoritativeFilesConfig.default
+      val gateDecision = AgentInstructionWriteGate.evaluate(call, role, cfg, Some(tmp.toString))
+      assertEquals(gateDecision, AuthoritativeWritePolicy.WritePolicyDecision.Allow)
+
+      val notices = scala.collection.mutable.ListBuffer.empty[AuthoritativeFallbackGuard.RollbackEvent]
+      val res = AuthoritativeFallbackGuard
+        .wrapExecution(
+          call = call,
+          role = role,
+          gateDecision = gateDecision,
+          config = cfg,
+          cwdOpt = Some(tmp.toString),
+          projectRoot = Some(tmp.toString),
+          sessionId = "sess-ok-1",
+          agentName = "worker",
+          onRollback = ev => cats.effect.IO(notices += ev)
+        )(cats.effect.IO.pure(nebflow.shared.ToolExecResult("ok")))
+        .unsafeRunSync()
+
+      assertEquals(notices.size, 0)
+      assert(!res.isError)
+      assertEquals(res.content, "ok")
+    finally
+      java.nio.file.Files.walk(tmp).sorted(java.util.Comparator.reverseOrder()).forEach(p => java.nio.file.Files.deleteIfExists(p))
 end AgentInstructionWriteGateSpec
