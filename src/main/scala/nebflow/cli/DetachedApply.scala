@@ -3,6 +3,7 @@ package nebflow.cli
 import cats.effect.IO
 import cats.syntax.all.*
 import nebflow.core.AtomicJson
+import nebflow.core.GuardPlan
 import nebflow.shared.{Branding, PathUtil}
 
 import java.nio.charset.StandardCharsets
@@ -173,47 +174,6 @@ object DetachedApply:
 
   // ── launcher / 安装根解析（两平台生产形态的既定布局）───────────────────
 
-  /**
-   * 平台 launcher 解析。候选链（先命中先赢）：
-   *   1. `STAND_LAUNCHER` 显式覆盖；
-   *   2. `INSTALL_DIR` —— 安装器自己的安装根旋钮（隔离安装正是这么装的）；
-   *   3. **本进程正在跑的那个 jar 所在目录** —— 唯一不靠假设的证词：launcher
-   *      就躺在它启动的 jar 旁边（2026-11-21 跨机 E2E 缺陷 ⑥）；
-   *   4. 平台缺省（posix `~/.stand/bin/stand`；windows `%LOCALAPPDATA%\stand\stand.cmd`）。
-   *
-   * 为什么补 2/3：原先只有 1/4 ⇒ **隔离安装后 `stand update --from <jar>` 必然失败**
-   * （实测：`stand launcher not found (posix: ~/.stand/bin/stand; windows:
-   * %LOCALAPPDATA%\stand\stand.cmd)`，而该实例装在 `C:\stand-e2e\bin`）。
-   * `update`/`restart` 是隔离实例验收的核心面，装得下却更新不了不算装成功。
-   */
-  def resolveLauncher(env: Map[String, String], home: String, isWindows: Boolean): Option[String] =
-    val launcherName = if isWindows then s"${Branding.lowerName}.cmd" else Branding.lowerName
-    def at(dir: os.Path): Option[String] =
-      Some((dir / launcherName).toString).filter(p => os.exists(os.Path(p)))
-    env
-      .get("STAND_LAUNCHER")
-      .map(_.trim)
-      .filter(_.nonEmpty)
-      .orElse(env.get("INSTALL_DIR").map(_.trim).filter(_.nonEmpty).flatMap(d => at(os.Path(d))))
-      .orElse(launcherBesideRunningJar(isWindows).flatMap(dir => at(dir)))
-      .orElse(
-        if isWindows then
-          env.get("LOCALAPPDATA").map(l => os.Path(l) / "stand" / "stand.cmd").filter(os.exists).map(_.toString)
-        else
-          Some((os.Path(home) / Branding.homeDirName / "bin" / "stand").toString)
-            .filter(p => os.exists(os.Path(p)))
-      )
-
-  /**
-   * 正在运行的 jar 所在目录（= 安装根）。打包形态下 `java.class.path` 就是那个 fat jar
-   * 的绝对路径；sbt/dev 形态解析不出 ⇒ None（各腿自然落到下一候选，绝不猜）。
-   */
-  private def launcherBesideRunningJar(isWindows: Boolean): Option[os.Path] =
-    nebflow.core.RestartHelper.resolveJarPath().flatMap { jar =>
-      val p = os.Path(jar, os.pwd)
-      if os.exists(p) then Some(p / os.up) else None
-    }
-
   /** 安装根 = launcher 所在目录（Mac: ~/.stand/bin 指针布局；Windows: AppData 扁平布局）。 */
   def installDirOf(launcher: String): os.Path = os.Path(launcher) / os.up
 
@@ -225,33 +185,6 @@ object DetachedApply:
 
   /** 命令执行注入口（spec 注入 fake；生产 = ProcessBuilder 直执行，零 shell 解析）。 */
   type Run = List[String] => IO[Either[String, String]]
-
-  /**
-   * 子进程输出的字符集判定（GBK 控制台批 2026-12-01 · #3606 阶段二）：**严格
-   * UTF-8 探测 → GBK → ISO-8859-1（永不抛）**。中文 Windows 的 schtasks/netstat
-   * 控制台文案是 OEM 936/GBK 字节，旧实现按 UTF-8 严格解码直接抛
-   * MalformedInputException，把 rc=0 的成功误判成注册失败（#3605 事故缺陷一）。
-   * 判定口径与 [[nebflow.core.tools.shell]] 的 detectCharset 同源（严格探测优先，
-   * 防「GBK 可解码的 UTF-8」误判）；本处整段字节一次判定，无探测切片截断，
-   * 故不需要 shell.scala 的切半尾字容忍。
-   */
-  def decodeChildOutput(bytes: Array[Byte]): String =
-    if bytes.isEmpty then ""
-    else if isStrictUtf8(bytes) then new String(bytes, StandardCharsets.UTF_8)
-    else
-      try new String(bytes, "GBK")
-      catch case _: Throwable => new String(bytes, StandardCharsets.ISO_8859_1)
-
-  private def isStrictUtf8(bytes: Array[Byte]): Boolean =
-    try
-      java.nio.charset.Charset
-        .forName("UTF-8")
-        .newDecoder()
-        .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
-        .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
-        .decode(java.nio.ByteBuffer.wrap(bytes))
-      true
-    catch case _: java.nio.charset.CharacterCodingException => false
 
   /**
    * 生产 runner：argv 直执行（无 shell），stdout+stderr 合并；**退出码是唯一
@@ -269,7 +202,7 @@ object DetachedApply:
             proc.destroy()
             throw e
       val code = proc.waitFor()
-      val out = decodeChildOutput(raw)
+      val out = nebflow.shared.ChildProcOutput.decodeChildOutput(raw)
       if code == 0 then Right(out.take(2000))
       else Left(s"rc=$code: ${out.take(2000)}")
     }.attempt
@@ -957,7 +890,7 @@ object DetachedApply:
   def defaultPlan(kind: Kind, port: Int, targetVersion: Option[String], oldPid: Option[Long]): Either[String, Plan] =
     val env = sys.env
     val isWindows = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
-    resolveLauncher(env, sys.props.getOrElse("user.home", ""), isWindows) match
+    nebflow.core.RestartHelper.resolveLauncher(env, sys.props.getOrElse("user.home", ""), isWindows) match
       case None =>
         Left(
           "stand launcher not found (posix: ~/.stand/bin/stand; windows: %LOCALAPPDATA%\\stand\\stand.cmd; override: STAND_LAUNCHER)"

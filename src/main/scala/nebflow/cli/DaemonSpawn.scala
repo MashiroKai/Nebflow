@@ -2,6 +2,7 @@ package nebflow.cli
 
 import cats.effect.{ExitCode, IO}
 import cats.syntax.all.*
+import nebflow.core.GuardPlan
 import nebflow.neblink.core.*
 
 import java.lang.management.ManagementFactory

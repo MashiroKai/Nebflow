@@ -98,8 +98,8 @@ class RootSixBaseToolsSpec extends FunSuite:
     // 让「常量与集合一起漂移」测不出来，与原 12 行同款结构、非以裸数字替代常量）
     assertEquals(
       AgentCore.RootOrchestrationTools.size,
-      22,
-      "RootOrchestrationTools remains at 22 items; this assertion guards unrelated root-only tools"
+      23,
+      "RootOrchestrationTools remains at 23 items; this assertion guards unrelated root-only tools (22 → 23 by #3425 agent-xfer-file-transfer d0d7c63a6: +DeviceFileTransfer; static-layers-fix 批同步)"
     )
 
   // ===== ② 六件基础 ⊆ general 机制集（回归钉死）=====

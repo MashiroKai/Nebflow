@@ -279,10 +279,10 @@ X-GNOME-Autostart-enabled=true
    * 查询失败/任务缺失 ⇒ false（不动手，对账只告警）。
    */
   def bootReconcileOwnsRegistration(): Boolean =
-    nebflow.cli.AutoStartAudit.productTaskSnapshot match
+    AutoStartAudit.productTaskSnapshot match
       case None       => false
       case Some(snap) =>
-        val (regHome, regPort) = nebflow.cli.AutoStartAudit.extractHomePort(snap.arguments)
+        val (regHome, regPort) = AutoStartAudit.extractHomePort(snap.arguments)
         ownsRegistration(regHome, regPort, autostartHome, autostartPort)
 
   def linuxAutostartFile: os.Path = os.home / ".config" / "autostart" / "nebflow.desktop"
@@ -381,7 +381,7 @@ X-GNOME-Autostart-enabled=true
     // rc=0 引擎起 health=200（GuardLauncherDirectTest，2026-12-02）。launcher 解析
     // 不出（dev/sbt 形态等）回退 jar 形态（直启 java；自检面 stand autostart audit
     // 会照出「版本化登记」提示重登记）。
-    val launcherOpt = nebflow.cli.DetachedApply.resolveLauncher(sys.env, PathUtil.machineRoot.toString, isWindows = true)
+    val launcherOpt = RestartHelper.resolveLauncher(sys.env, PathUtil.machineRoot.toString, isWindows = true)
     val (actionCmd, actionArgs, formNote) = launcherOpt match
       case Some(l) =>
         val args = "start --no-browser" +
@@ -431,8 +431,8 @@ X-GNOME-Autostart-enabled=true
    * 登记非提权巡检任务（NebflowGuard）。返回追加进 OpResult.detail 的行。
    */
   private def installGuardIfEnabled(launcherOpt: Option[String], jar: String): List[String] =
-    val cfg = nebflow.cli.JvmHeapPlan.readConfigJson()
-    if !nebflow.cli.GuardPlan.guardEnabledFromConfig(cfg) then
+    val cfg = nebflow.shared.Config.readConfigJson()
+    if !GuardPlan.guardEnabledFromConfig(cfg) then
       List("  Guard: disabled by config (guard.enabled=false) — no watchdog task installed")
     else
       launcherOpt match
@@ -447,11 +447,11 @@ X-GNOME-Autostart-enabled=true
             case None =>
               List("  Guard: NOT installed (this root has no resolvable port — register from a packaged, port-resolvable instance)")
             case Some(port) =>
-              nebflow.cli.GuardPlan.guardScriptFromClasspath() match
+              GuardPlan.guardScriptFromClasspath() match
                 case Left(err) => List(s"  Guard: NOT installed (script resource error: $err)")
                 case Right(script) =>
                   val installDir = os.Path(launcher) / os.up
-                  nebflow.cli.GuardPlan.install(script, installDir, autostartHome.getOrElse(PathUtil.machineRoot), port, launcher) match
+                  GuardPlan.install(script, installDir, autostartHome.getOrElse(PathUtil.machineRoot), port, launcher) match
                     case Right(line) => List(s"  Guard: $line")
                     case Left(err)   => List(s"  Guard: NOT installed ($err)")
 
@@ -503,7 +503,7 @@ X-GNOME-Autostart-enabled=true
     // 守护与登录自启同装同卸（宿主保护第一期②）：disable 一并卸守护任务（幂等，
     // 任务不存在也算成功；失败只进 detail 不连坐主登记的卸载）。
     val guardRemoved =
-      try nebflow.cli.GuardPlan.uninstall()
+      try GuardPlan.uninstall()
       catch case _: Exception => false
     val deleteCmd = Seq("schtasks", "/delete", "/tn", RestartHelper.WinTaskName, "/f")
     val exitCode =
