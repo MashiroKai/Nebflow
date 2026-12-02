@@ -167,6 +167,7 @@ import { bgStatusHtml } from './bgRowStatus.js';
 import { noteSelfDeviceName, currentSelfDeviceName } from './deviceRoster.js';
 import { showMemoryButton, handleMemoryData, handleMemoryChanged, initMemory, clearMemoryCache } from './memory.js';
 import { initBgMergedPanel } from './bgMergedPanel.js';
+import { isDesktopWriteActive, refreshDesktopWriteStatus, setDesktopWriteStatusListener } from './desktopWriteBar.js';
 import { addNotification } from './notificationBanner.js';
 import { handleRulesData, handleRulesSaved, handleRulesDeleted, initRulesModal } from './sidebar.js';
 import { t, getLocale } from './i18n.js';
@@ -4144,7 +4145,7 @@ function updateBgTasksUI(targetView) {
   const countEl = view.dom.bgCountEl;
   const dropdown = view.dom.bgDropdownEl;
   if (!el || !countEl) return;
-  if (totalCount > 0) {
+  if (totalCount > 0 || isDesktopWriteActive()) {
     el.classList.remove('hidden');
     countEl.textContent = totalCount;
   } else {
@@ -4155,7 +4156,7 @@ function updateBgTasksUI(targetView) {
     // last value must be zeroed — otherwise the hidden badge keeps counting a
     // row that no longer exists (0 rows ⇔ badge "0", hidden).
     countEl.textContent = '0';
-    if (dropdown) dropdown.classList.add('hidden');
+    if (dropdown && !document.body.classList.contains('mobile-layer')) dropdown.classList.add('hidden');
     stopBgTimer();
   }
   if (dropdown && !dropdown.classList.contains('hidden')) {
@@ -4197,6 +4198,7 @@ Object.values(chatViews).forEach(v => {
         dropdown.classList.add('bg-view-tasks');
       }
       dropdown.classList.remove('hidden');
+      void refreshDesktopWriteStatus();
       // Any retained row (terminal included) keeps the 1s sweep running while the
       // panel is open; ensureBgTimer() also covers the bucket-non-empty case.
       ensureBgTimer();
@@ -4932,7 +4934,11 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
   }).observe(overlays);
 })();
 initMemory();
+setDesktopWriteStatusListener(() => {
+  Object.values(chatViews).forEach((v) => updateBgTasksUI(v));
+});
 initBgMergedPanel(); // 后台合并批（2026-10-23 ⑥）：子智能体列表收编进 #bg-dropdown 单面板
+onReconnect(() => { void refreshDesktopWriteStatus(); });
 initExplorer();
 initCanvas();
 // 滑返批（作者令 2026-11-07 12:17「全局次级面板的ui交互 都应该要能支持从左向右滑返回

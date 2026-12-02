@@ -645,6 +645,7 @@ async function ensurePanelContent(pageId) {
         m.fetchActiveAgentsOnOpen();
         m.renderBgAgentDropdown();
       }).catch(() => { /* 未载即无行 */ });
+      import('../desktopWriteBar.js').then((m) => m.refreshDesktopWriteStatus()).catch(() => {});
       break;
     case 'profile':
       try {
