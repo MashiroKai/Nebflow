@@ -42,7 +42,12 @@
         {"path": "src/test/scala/nebflow/core/browser/BrowserWatchTicketSpec.scala", "name": "归属不匹配拒绝：谓词不过 ⇒ None 且不消耗票（可原票重试）"},
         {"path": "src/test/scala/nebflow/core/browser/BrowserWatchTicketSpec.scala", "name": "无主会话拒围观：isOwned=false 的会话在消费端谓词处被拒"},
         {"path": "src/test/scala/nebflow/core/browser/BrowserWatchTicketSpec.scala", "name": "两族票互不通用：围观票不能当接管票用（实例隔离）"}
-      ]
+      ],
+      "manual": {
+        "reason": "Valid-ticket handshake and live frame fan-out need a real browser session under ownership; the local Edge instability (first-open ~6s exit) is a declared environment leftover.",
+        "steps": "Closing gate after 支2-4: mount browser-use on a delegate, run open→snapshot verbs, request a watch ticket from the panel button path and verify the real-frame subscription on bundled Playwright Chromium.",
+        "expected": "Real-content end-to-end passes on the bundled Playwright Chromium; the Edge path is documented as an environment leftover if hit."
+      }
     },
     {
       "requirement": "BWE-REQ-004",
@@ -69,10 +74,5 @@
         {"path": "src/test/scala/nebflow/gateway/ws/ActiveAgentsEntrySpec.scala", "name": "browserWatch aggregation: three flags are independent (no cross-derivation)"}
       ]
     }
-  ],
-  "manual": {
-    "reason": "Valid-ticket handshake and live frame fan-out need a real browser session under takeover/watch; the Edge instability (first-open ~6s exit) is a declared environment leftover.",
-    "steps": "Closing gate after 支2-4: mount browser-use on a delegate, run open→snapshot verbs, open the watch tab from the panel button and verify real frames.",
-    "expected": "Real-content end-to-end passes on the bundled Playwright Chromium; Edge path documented as environment leftover if hit."
-  }
+  ]
 }
