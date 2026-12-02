@@ -7,6 +7,7 @@ import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.actor.AgentCommand
 import nebflow.core.{NeblinkClientPort, NeblinkServicePort}
+import nebflow.net.{HttpFaces, HttpPolicy, HttpProxyFace}
 import nebflow.shared.{AttachContract, ContentBlock, NebflowLogger, PeerInfo}
 import sttp.client4.*
 
@@ -539,14 +540,14 @@ class RemoteExecutor(
    * HTTP backend for a probe budget (A): the short-connect backend when the
    * budget is a fast-fail probe, otherwise the shared 3s-connect backend
    * (`NeblinkService.httpBackend`, the existing P0-1 posture).
+   *
+   * 构造经统一出站网络层（阶段 3 第三批收编）：lazy val 单例＝层内 memoized
+   * 单例（policy 键恒定），构造参数逐字承接（Bypass＋1500ms connectTimeout、
+   * version 无钉定＝JDK 缺省 h2 偏好、无 followRedirects 调用）。
    */
   private lazy val shortConnectBackend: sttp.client4.SyncBackend =
-    sttp.client4.httpclient.HttpClientSyncBackend.usingClient(
-      java.net.http.HttpClient
-        .newBuilder()
-        .proxy(java.net.ProxySelector.of(null)) // bypass system HTTP proxy for LAN/Tailscale P2P
-        .connectTimeout(java.time.Duration.ofMillis(P2pPathDecision.ProbeConnectTimeout.toMillis))
-        .build()
+    HttpFaces.sttpSync(
+      HttpPolicy("p2p-short-connect", P2pPathDecision.ProbeConnectTimeout, HttpProxyFace.Bypass, version = None)
     )
 
   private def backendFor(budget: P2pPathDecision.ProbeBudget): sttp.client4.SyncBackend =

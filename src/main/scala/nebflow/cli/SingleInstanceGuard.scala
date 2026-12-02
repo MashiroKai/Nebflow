@@ -2,10 +2,12 @@ package nebflow.cli
 
 import cats.effect.IO
 import io.circe.parser.parse
+import nebflow.net.{HttpFaces, SocketFaces}
 import nebflow.shared.Branding
 
 import java.net.*
 
+import scala.concurrent.duration.*
 import scala.util.{Try, Using}
 
 /**
@@ -285,10 +287,11 @@ object SingleInstanceGuard:
    */
   private def connectAccepted(port: Int): Boolean =
     Try {
-      val s = new Socket()
-      try
-        s.connect(new InetSocketAddress("127.0.0.1", port), ConnectProbeTimeoutMs)
-        true
+      // 拨号构造经统一出站网络层（阶段 3 第三批收编）：构造＋connect＋失败清理在
+      // SocketFaces.connectedSocket（connect 失败 close 后抛＝改前 finally-close 语义）；
+      // close 纪律留腿。
+      val s = SocketFaces.connectedSocket(new InetSocketAddress("127.0.0.1", port), ConnectProbeTimeoutMs)
+      try true
       finally s.close()
     }.getOrElse(false)
 
@@ -334,13 +337,18 @@ object SingleInstanceGuard:
    */
   private def probeNebflow(port: Int): Option[ProbeHit] =
     Try {
-      val conn = java.net.URI
-        .create(s"http://127.0.0.1:$port/api/health")
-        .toURL
-        .openConnection(java.net.Proxy.NO_PROXY)
+      // 打开构造经统一出站网络层（阶段 3 第三批收编）：NoProxy 显式恒直连＋1500/1500
+      // 超时逐字承接（打开即设，与第一批九腿同口径）；响应消费留腿。
+      val conn = HttpFaces
+        .urlConnection(
+          HttpFaces.UrlConnRequest(
+            java.net.URI.create(s"http://127.0.0.1:$port/api/health").toURL,
+            Some(1500.millis),
+            Some(1500.millis),
+            HttpFaces.UrlProxyFace.NoProxy
+          )
+        )
         .asInstanceOf[HttpURLConnection]
-      conn.setConnectTimeout(1500)
-      conn.setReadTimeout(1500)
       try
         val code = conn.getResponseCode
         if code != 200 then None

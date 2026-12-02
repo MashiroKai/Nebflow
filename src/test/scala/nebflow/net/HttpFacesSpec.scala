@@ -241,6 +241,43 @@ class HttpFacesSpec extends FunSuite:
     assert(!(b1 eq b2), "bare sync backend is per-call new, never memoized")
   }
 
+  // ── 阶段 3 第三批：freshClient（每调用新建完整策略）与 wsBuilderOn（既有 client 的 WS 构造）──
+
+  test("freshClient: per-call new full-policy clients; never memoized; reads pinned") {
+    val before = HttpFaces.constructedClients
+    val c1 = HttpFaces.freshClient(HttpPolicy("spec-fresh", 7.seconds, HttpProxyFace.JdkDefault, version = None))
+    val c2 = HttpFaces.freshClient(HttpPolicy("spec-fresh", 7.seconds, HttpProxyFace.JdkDefault, version = None))
+    assert(!(c1 eq c2), "freshClient is per-call new (per-instance/per-object field legs never share)")
+    assert(!(c1 eq HttpFaces.httpClient(HttpPolicy("spec-fresh", 7.seconds, HttpProxyFace.JdkDefault, version = None))),
+      "freshClient must bypass the memoized map (resource semantics stay per-leg)")
+    assertEquals(HttpFaces.constructedClients - before, 3L, "each fresh call constructs once (incl. the memoized comparison arm)")
+    assertEquals(c1.connectTimeout().get().toMillis, 7000L)
+    assertEquals(c1.version(), HttpClient.Version.HTTP_2, "version=None keeps the JDK default h2 preference")
+    assert(c1.proxy().isEmpty, "JdkDefault face leaves the builder default selector")
+  }
+
+  test("freshClient: Bypass face pins of(null) — P2pReachability probe semantics") {
+    val c = HttpFaces.freshClient(
+      HttpPolicy("spec-fresh-bypass", 1200.millis, HttpProxyFace.Bypass, version = None,
+        followRedirects = Some(HttpClient.Redirect.NEVER))
+    )
+    assertEquals(
+      c.proxy().get.select(URI.create("http://127.0.0.1:1/x")),
+      java.util.List.of(Proxy.NO_PROXY)
+    )
+    assertEquals(c.followRedirects(), HttpClient.Redirect.NEVER)
+    assertEquals(c.connectTimeout().get().toMillis, 1200L)
+  }
+
+  test("wsBuilderOn: builds from the given client without dialing; per-call builder") {
+    val c = HttpFaces.freshClient(HttpPolicy("spec-wsb", 5.seconds, HttpProxyFace.JdkDefault, version = None))
+    val b1 = HttpFaces.wsBuilderOn(c)
+    val b2 = HttpFaces.wsBuilderOn(c, headers = List("X-Probe" -> "1"), subprotocol = None)
+    assert(b1 != null && b2 != null, "upgrade construction must yield usable builders (no dial at build time)")
+    // headers 装配不抛即面行为（WebSocket.Builder 无读数接口；装配错误在 buildAsync 才暴露——
+    // 非法头名在此会抛，本用例同时钉定「构造面允许装配头」）。
+  }
+
   // ── 阶段 3 第二批收编面（feishu rawHttpLive 承接） ────────────────────────
 
   test("dialClient: per-call new + policy readings verbatim (feishu raw-http shape)") {

@@ -2,11 +2,12 @@ package nebflow.net
 
 import munit.FunSuite
 
-import java.net.{InetAddress, ServerSocket}
+import java.net.{InetAddress, InetSocketAddress, ServerSocket, Socket}
 import java.nio.channels.SocketChannel
 import javax.net.ssl.SSLSocket
 
 import scala.util.Try
+import java.nio.charset.StandardCharsets
 
 /**
  * 裸套接字出站构造面（阶段 3 第二批收编批，2026-12-02）的层内钉定：
@@ -90,6 +91,62 @@ class SocketFacesSpec extends FunSuite:
         Try(ssl.close())
         Try(base.close())
     }
+  }
+
+
+  // ── 阶段 3 第三批追加：connectedSocket／dialJudged（探针一步连接＋判过地址直连）──
+
+  test("c3: connectedSocket dials the given loopback addr; server sees the connect") {
+    withListening { port =>
+      val s = SocketFaces.connectedSocket(new InetSocketAddress("127.0.0.1", port), 2000)
+      try
+        assertEquals(s.getLocalPort > 0, true, "connected socket must be bound (dial completed)")
+      finally s.close()
+    }
+  }
+
+  test("c3: connectedSocket dead port throws and the socket is closed inside the face") {
+    val refused = intercept[java.io.IOException](
+      SocketFaces.connectedSocket(new InetSocketAddress("127.0.0.1", DeadPort), 1500)
+    )
+    assert(refused != null, "connect failure must propagate (Try leg turns it into a verdict)")
+  }
+
+  test("c3: dialJudged http form dials the judged addr and exchanges bytes with the fixture") {
+    val ss = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+    try
+      val server = new Thread(() =>
+        val accepted = ss.accept()
+        try
+          val reader = new java.io.BufferedReader(new java.io.InputStreamReader(accepted.getInputStream, StandardCharsets.UTF_8))
+          while { val line = reader.readLine(); line != null && line.nonEmpty } do ()
+          val out = accepted.getOutputStream
+          out.write("HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong".getBytes(StandardCharsets.UTF_8))
+          out.flush()
+        finally accepted.close()
+      )
+      server.setDaemon(true)
+      server.start()
+      val s = SocketFaces.dialJudged("http", "fixture.example", InetAddress.getByName("127.0.0.1"), ss.getLocalPort, 2000, 2000)
+      try
+        s.getOutputStream.write("GET /x HTTP/1.1\r\nHost: fixture.example\r\n\r\n".getBytes(StandardCharsets.UTF_8))
+        s.getOutputStream.flush()
+        val body = new String(s.getInputStream.readAllBytes(), StandardCharsets.UTF_8)
+        assert(body.contains("HTTP/1.1 200 OK"), s"http form must complete one judged-addr round trip, got: $body")
+        assert(body.endsWith("pong"), "response body must round-trip")
+      finally s.close()
+      server.join(3000)
+    finally ss.close()
+  }
+
+  test("c3: dialJudged https form against a plaintext port fails at handshake and cleans up") {
+    val ss = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+    try
+      val failed = intercept[Exception](
+        SocketFaces.dialJudged("https", "fixture.example", InetAddress.getByName("127.0.0.1"), ss.getLocalPort, 2000, 2000)
+      )
+      assert(failed != null, "handshake failure must propagate (cleanup stays inside the face)")
+    finally ss.close()
   }
 
 end SocketFacesSpec
