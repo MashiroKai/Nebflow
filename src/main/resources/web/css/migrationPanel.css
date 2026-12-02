@@ -147,7 +147,7 @@
 }
 .mig-input:focus {
   outline: 2px solid var(--nf-focus-ring);
-  outline-offset: 1px;
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 .mig-hint {
   font-size: var(--ds-fs-hint);

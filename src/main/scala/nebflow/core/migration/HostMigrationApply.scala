@@ -2,7 +2,6 @@ package nebflow.core.migration
 
 import io.circe.Json
 import io.circe.parser.decode
-import nebflow.cli.ProcessManager
 import nebflow.core.{AtomicJson, CredentialFileAcl, RecallEngine}
 import nebflow.core.migration.MigrationManifest.*
 import nebflow.core.project.ProjectOrigin
@@ -534,10 +533,12 @@ object HostMigrationApply:
       pidOpt match
         case None => Right(())
         case Some(pid) =>
-          ProcessManager.pidExistence(pid) match
-            case ProcessManager.PidExistence.Gone => Right(())
-            case ProcessManager.PidExistence.Accessible | ProcessManager.PidExistence.Inaccessible =>
-              Left(s"检测到目标数据目录仍有 Stand 正在运行（PID=$pid），请先退出后再执行导入")
+          val alive =
+            try java.lang.ProcessHandle.of(pid).map(_.isAlive).orElse(false)
+            catch case _: Throwable => true
+          if alive then
+            Left(s"检测到目标数据目录仍有 Stand 正在运行（PID=$pid），请先退出后再执行导入")
+          else Right(())
 
   private[migration] def checkAccountMatch(dataRoot: os.Path, manifest: Manifest): Either[(String, String), Unit] =
     manifest.sourceAccountDir match
