@@ -1874,6 +1874,8 @@ export default {
   // askUserClosed{reason:"caller-withdrew"}）与前端超时对账（快照清扫 / 点击兜底 /
   // 历史恢复标注）共用——卡面明确写「未执行」，与「已取消」「已答」区分。
   'askUser.timeoutClosed': '已超时关闭，未执行',
+  // permission-card-timeout 批（2026-12-02）：超时后卡片不作废，仅提示可迟到答复。
+  'askUser.timeoutLateReplyHint': '等待已超时，你仍可以答复，答复会迟到送达',
   // 重启孤儿对账批（2026-10-22）：引擎 boot 清点跨重启残留挂起提问的过期关闭终态
   // （PendingAskLedger.bootReconcile → askUserClosed{reason:"expired-orphan"}）。
   'askUser.expiredOrphan': '问题已过期（引擎重启，提问方已结束）',

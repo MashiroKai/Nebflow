@@ -59,8 +59,16 @@ object DesktopWriteGate:
   /** 连败暂停时长（10 分钟）。 */
   val PauseMillis: Long = 10L * 60L * 1000L
 
-  /** 确认卡未决超时：引擎侧自动拒绝并落账（reason=timeout）。 */
-  val ConfirmTimeoutMs: Long = 120L * 1000L
+  /** 确认卡未决超时缺省值（300 秒）；可通过 NEBFLOW_DESKTOP_WRITE_CONFIRM_TIMEOUT_SEC 覆盖。 */
+  val DefaultConfirmTimeoutMs: Long = 300L * 1000L
+
+  def ConfirmTimeoutMs: Long =
+    sys.env
+      .get("NEBFLOW_DESKTOP_WRITE_CONFIRM_TIMEOUT_SEC")
+      .flatMap(_.trim.toLongOption)
+      .filter(_ > 0)
+      .map(_ * 1000L)
+      .getOrElse(DefaultConfirmTimeoutMs)
 
   // ── 判定码（审计与回执单点）─────────────────────────────────────────────
   val CodeSwitchOff: String = "WRITE-SWITCH-OFF"
