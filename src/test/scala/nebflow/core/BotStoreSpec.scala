@@ -28,6 +28,7 @@ class BotStoreSpec extends FunSuite:
       assertEquals(bot.intro, "Drafts and sends emails")
       assertEquals(bot.plugins, List("mail-sender", "calendar"))
       assertEquals(bot.avatar.color, "#10b981")
+      assert(bot.sessionId.startsWith("bot-sess-"))
 
       val listed = store.list.unsafeRunSync()
       assertEquals(listed.map(_.id), List(bot.id))

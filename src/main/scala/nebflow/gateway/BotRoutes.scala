@@ -35,7 +35,10 @@ private[gateway] object BotRoutes:
             val intro = c.downField("intro").as[Option[String]].toOption.flatten.getOrElse("")
             val plugins = c.downField("plugins").as[Option[List[String]]].toOption.flatten.getOrElse(Nil)
             store.create(name = name, avatar = avatar, intro = intro, plugins = plugins).flatMap {
-              case Right(bot) => Ok(Json.obj("bot" -> bot.asJson))
+              case Right(bot) =>
+                sessionStore
+                  .getOrCreateSession(bot.sessionId, bot.name, sessionKind = Some("bot"))
+                  .attempt *> Ok(Json.obj("bot" -> bot.asJson))
               case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
             }
           }

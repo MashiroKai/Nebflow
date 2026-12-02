@@ -42,6 +42,7 @@ case class BotRecord(
   avatar: BotAvatar = BotAvatar(),
   intro: String = "",
   plugins: List[String] = Nil,
+  sessionId: String = "",
   createdAt: Long,
   updatedAt: Long
 )
@@ -54,6 +55,7 @@ object BotRecord:
       "avatar" -> b.avatar.asJson,
       "intro" -> b.intro.asJson,
       "plugins" -> b.plugins.asJson,
+      "sessionId" -> b.sessionId.asJson,
       "createdAt" -> b.createdAt.asJson,
       "updatedAt" -> b.updatedAt.asJson
     )
@@ -66,9 +68,10 @@ object BotRecord:
       avatar <- c.downField("avatar").as[Option[BotAvatar]].map(_.getOrElse(BotAvatar()))
       intro <- c.downField("intro").as[Option[String]].map(_.getOrElse(""))
       plugins <- c.downField("plugins").as[Option[List[String]]].map(_.getOrElse(Nil))
+      sessionId <- c.downField("sessionId").as[Option[String]].map(_.map(_.trim).filter(_.nonEmpty).getOrElse(s"bot-sess-$id"))
       createdAt <- c.downField("createdAt").as[Option[Long]].map(_.getOrElse(0L))
       updatedAt <- c.downField("updatedAt").as[Option[Long]].map(_.getOrElse(createdAt))
-    yield BotRecord(id, name, avatar, intro, plugins, createdAt, updatedAt)
+    yield BotRecord(id, name, avatar, intro, plugins, sessionId, createdAt, updatedAt)
   }
 
 final class BotStore(storeFile: => os.Path):
@@ -107,7 +110,8 @@ final class BotStore(storeFile: => os.Path):
     name: String,
     avatar: BotAvatar = BotAvatar(),
     intro: String = "",
-    plugins: List[String] = Nil
+    plugins: List[String] = Nil,
+    sessionId: Option[String] = None
   ): IO[Either[String, BotRecord]] =
     val cleanName = name.trim
     if cleanName.isEmpty then IO.pure(Left("Bot name must not be empty"))
@@ -117,6 +121,7 @@ final class BotStore(storeFile: => os.Path):
         try
           val now = System.currentTimeMillis()
           val id = s"bot-${UUID.randomUUID().toString.take(8)}"
+          val resolvedSessionId = sessionId.map(_.trim).filter(_.nonEmpty).getOrElse(s"bot-sess-$id")
           val cleanPlugins = plugins.map(_.trim).filter(_.nonEmpty).distinct
           val record = BotRecord(
             id = id,
@@ -124,6 +129,7 @@ final class BotStore(storeFile: => os.Path):
             avatar = avatar,
             intro = intro.trim,
             plugins = cleanPlugins,
+            sessionId = resolvedSessionId,
             createdAt = now,
             updatedAt = now
           )
