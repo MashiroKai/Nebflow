@@ -447,6 +447,8 @@ export const CHECKS = [
     argv: [PYTHON, '-B', 'scripts/tests/commit-attribution.test.py'] },
   { name: 'visual-report-paths-tests', profiles: ['static'], timeoutMs: 120_000,
     argv: [PYTHON, '-B', 'scripts/tests/test-visual-report-paths.py'] },
+  { name: 'doc-figures-tests', profiles: ['static'], timeoutMs: 120_000,
+    argv: [PYTHON, '-B', 'scripts/tests/test-check-doc-figures.py'] },
   { name: 'stand-wt-tests', profiles: ['static'], timeoutMs: 120_000,
     argv: [PYTHON, '-B', 'scripts/tests/test_stand_wt.py'] },
   // 隔离启动守卫（panel-glass-align 落支批 2026-11-20 残差移植）：本仓的隔离跑法全靠
