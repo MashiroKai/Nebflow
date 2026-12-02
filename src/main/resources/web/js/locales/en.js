@@ -775,6 +775,9 @@ export default {
   'browserWatch.statusTakingOver': 'Taking over',
   'browserWatch.bridge': 'Take over',
   'browserWatch.streamError': 'Stream failed to start; reopen the watch from the panel',
+  // BU P2 takeover tail · branch 4 (2026-12-02): cross-restart gap — the engine restart
+  // kills the gateway and the watch socket dies; honest status-line copy on the flip.
+  'browserWatch.statusRestartGap': 'Disconnected: the engine restarted — the watch ticket and subscription are gone; reopen the watch from the panel',
   // BU watch-entry batch · branch 2 (2026-12-02, design §2): panel row watch button.
   'subagents.watchTip': 'Watch browser view',
   'subagents.watchTipIdle': 'No active browser session',

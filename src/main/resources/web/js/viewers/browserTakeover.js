@@ -239,6 +239,8 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   let closed = false;
   let viewport = null;
   let engineError = false;
+  // 支4（跨重启空窗提示）：翻面旗——空窗是终局事实，后到快照不许覆写回旧态。
+  let restartGap = false;
   const send = data => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(data)); };
   socket.onopen = () => { send({ type: 'start', ticket }); ticket = null; };
   socket.onmessage = event => {
@@ -274,6 +276,18 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
     }
     if (msg.type === 'finish' && !watch) window.dispatchEvent(new CustomEvent(EVENTS.BROWSER_TAKEOVER_FINISHED, { detail: { correlationId } }));
   };
+  // 支4（跨重启空窗提示 · 设计稿 §八「引擎重启」行）：引擎重启杀网关 ⇒ socket 异断
+  // （无 close 帧的 abrupt close，浏览器给 1006）；引擎 settle 后流自然收尾是**正常
+  // 关断（1000）**——不翻空窗、不惊扰。异断即翻面：状态行如实提示「票/归属/订阅
+  // 已失效」，恢复路径 = 回面板重开（重开 = 新的会话归属登记），不自动重连。
+  socket.onclose = ev => {
+    if (closed || ev.code === 1000) return;
+    restartGap = true;
+    status.textContent = watch
+      ? t('browserWatch.statusRestartGap')
+      : '画面断开：引擎重启，接管连接与归属已失效——请回面板重新发起接管';
+    if (watch) bridge.hidden = true;
+  };
   socket.onerror = () => { status.textContent = watch ? t('browserWatch.streamError') : '画面流启动失败；可在运行 stand 的机器前操作真实浏览器窗口'; };
   // 围观态零输入通道（A4 前端半）：pointer/wheel/key/IME 转发整族不挂载——不是
   // 藏起来，是页面上根本没有这些监听（元素选择/键盘/平移/完成钮同理不渲染）。
@@ -282,6 +296,7 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
     // 快照权威、缺行不渲染。「接管中」同帧读数驱动状态行（§三/A8 前端半）；
     // 引擎错误帧（画面流故障等）是硬事实，快照不覆写。
     const applyRow = row => {
+      if (restartGap) return; // 空窗终局事实：主 ws 后到的快照行不覆写状态行（支4）
       const block = (row && typeof row === 'object') ? row : null;
       bridgeCorrelationId = String((block && block.pendingRequest) || '');
       bridge.hidden = !bridgeCorrelationId;
