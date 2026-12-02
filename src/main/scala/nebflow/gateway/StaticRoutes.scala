@@ -391,17 +391,17 @@ object StaticRoutes:
 
   private[gateway] def cdnEnabled: Boolean =
     sys.props
-      .get(s"${Brand.lowerName}.console.cdn.enabled")
+      .get(s"${Branding.lowerName}.console.cdn.enabled")
       .orElse(sys.props.get("nebflow.console.cdn.enabled"))
       .forall(v => !Set("0", "false", "no").contains(v.trim.toLowerCase))
 
   private[gateway] def cdnBase: String =
     sys.props
-      .get(s"${Brand.lowerName}.console.cdn.base")
+      .get(s"${Branding.lowerName}.console.cdn.base")
       .orElse(sys.props.get("nebflow.console.cdn.base"))
       .map(_.trim)
       .filter(_.nonEmpty)
-      .getOrElse(s"https://cdn.${Brand.lowerName}.ai/web")
+      .getOrElse(s"https://cdn.${Branding.lowerName}.ai/web")
 
   private[gateway] def assetCdnScriptTag: String =
     val esc = cdnBase.replace("\\", "\\\\").replace("\"", "\\\"")
@@ -696,7 +696,7 @@ object StaticRoutes:
           val etag = weakEtagOf(bytes)
           val inm = req.headers.get(org.typelevel.ci.CIString("If-None-Match")).map(_.head.value)
           val baseHeaders: List[Header.ToRaw] =
-            List("Cache-Control" -> "no-cache", "ETag" -> etag) ++ cors
+            List[Header.ToRaw]("Cache-Control" -> "no-cache", "ETag" -> etag) ++ cors
           if ifNoneMatchHits(inm, etag) then
             IO.pure(Response[IO](Status.NotModified).putHeaders(baseHeaders*))
           else
