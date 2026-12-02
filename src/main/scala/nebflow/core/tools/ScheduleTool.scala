@@ -196,7 +196,11 @@ object ScheduleTool extends Tool:
           val taskStore = sr.scheduledTaskStore
           val taskService = sr.scheduledTaskService
           action match
-            case "list" => EventTaskTool.call(JsonObject("action" -> Json.fromString("list")), ctx)
+            case "list" =>
+              sr.eventTaskStore.listAll().flatMap { evs =>
+                if evs.nonEmpty then EventTaskTool.call(JsonObject("action" -> Json.fromString("list")), ctx)
+                else listAction(taskStore)
+              }
             case "get" =>
               input("id").flatMap(_.asString).map(_.trim).filter(_.nonEmpty) match
                 case None => IO.pure(Left(ToolError("get requires id")))
@@ -211,7 +215,13 @@ object ScheduleTool extends Tool:
                       }
                   }
             case "cancel" =>
-              EventTaskTool.call(input.add("action", Json.fromString("cancel")), ctx)
+              input("id").flatMap(_.asString).map(_.trim).filter(_.nonEmpty) match
+                case None => IO.pure(Left(ToolError("cancel requires id")))
+                case Some(id) =>
+                  sr.eventTaskStore.findById(id).flatMap {
+                    case Some(_) => EventTaskTool.call(input.add("action", Json.fromString("cancel")), ctx)
+                    case None => cancelAction(taskStore, taskService, input, ctx)
+                  }
             case "done" =>
               IO.pure(Left(ToolError("待办已转为纯面向人管理，仅界面可增改；事件任务请使用 EventTask(action=\"cancel\")。")))
             case "edit" => editAction(taskStore, taskService, input, ctx)

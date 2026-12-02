@@ -152,12 +152,16 @@ object EventTaskTool extends Tool:
                 case Left(err) => IO.pure(Left(ToolError(err)))
                 case Right(kind) =>
                   val refPath = input("referencePath").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
-                  val repeat = input("repeat").flatMap(_.asString).map(_.trim.toLowerCase).filter(_.nonEmpty)
+                  val validRepeats = Set("hourly", "daily", "weekly")
+                  val repeat = input("repeat").flatMap(_.asString).map(_.trim.toLowerCase).filter(validRepeats.contains)
                   val detail = input("detail").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
                   val nameOpt = input("name").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
                   val specOrErr: Either[String, EventTriggerSpec] = kind match
                     case EventTaskKind.Scheduled =>
-                      parseTriggerAt(input, now).map(at => EventTriggerSpec.Scheduled(at, repeat, refPath))
+                      parseTriggerAt(input, now).flatMap { at =>
+                        if at <= now then Left("triggerAt must be in the future")
+                        else Right(EventTriggerSpec.Scheduled(at, repeat, refPath))
+                      }
                     case EventTaskKind.Conditional =>
                       input("condition").flatMap(_.asString).map(_.trim).filter(_.nonEmpty) match
                         case None => Left("conditional event task requires condition")

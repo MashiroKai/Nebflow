@@ -241,7 +241,7 @@ object EventTask:
       source = source,
       createdAt = now,
       updatedAt = now,
-      name = name.map(_.trim).filter(_.nonEmpty).orElse(Some(title.trim).filter(_.nonEmpty))
+      name = name.map(_.trim).filter(_.nonEmpty)
     )
 end EventTask
 

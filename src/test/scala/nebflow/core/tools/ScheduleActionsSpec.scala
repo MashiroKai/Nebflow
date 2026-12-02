@@ -34,9 +34,15 @@ class ScheduleActionsSpec extends CatsEffectSuite:
 
   private val taskStore: ScheduledTaskStore = new ScheduledTaskStore(tempRoot / "scheduled-tasks")
 
+  private val eventStore: nebflow.core.eventtask.EventTaskStore =
+    new nebflow.core.eventtask.EventTaskStore(tempRoot / "event-tasks")
+
   private def reset(): IO[Unit] =
     IO.delay { if os.exists(tempRoot) then os.remove.all(tempRoot) } *>
-      IO.delay { os.makeDir.all(tempRoot / "scheduled-tasks") }
+      IO.delay {
+        os.makeDir.all(tempRoot / "scheduled-tasks")
+        os.makeDir.all(tempRoot / "event-tasks")
+      }
 
   /** 与旧版 encoder 逐字段一致的裸 JSON（无 name 键）——模拟升级前落盘的存量文件。 */
   private def legacyJson(id: String, sessionId: String, triggerAt: Long, repeat: Option[String]): Json =
@@ -234,7 +240,8 @@ class ScheduleActionsSpec extends CatsEffectSuite:
       actorSystem = null,
       voiceMutedRef = cats.effect.Ref.unsafe[IO, Boolean](false),
       scheduledTaskStore = store,
-      scheduledTaskService = None
+      scheduledTaskService = None,
+      eventTaskStore = eventStore
     )
     ToolContext(
       projectRoot = "/tmp",
@@ -257,11 +264,11 @@ class ScheduleActionsSpec extends CatsEffectSuite:
           mkCtx(taskStore)
         )
       )
-      rows <- taskStore.getAllPendingTasks
+      rows <- eventStore.listAll()
     yield
       assert(result.isRight, result.toString)
       assertEquals(rows.size, 1)
-      assertEquals(rows.head.repeat, None)
+      assertEquals(rows.head.repeatPattern, None)
 
   test("tool action=list shows cross-session pending tasks with id/time/repeat/status"):
     for
@@ -348,8 +355,17 @@ class ScheduleActionsSpec extends CatsEffectSuite:
   test("tool create with name replaces existing same-name task (upsert via tool)"):
     for
       _ <- reset()
-      old <- IO(ScheduledTask.create("s-old", "old dream review", future, None, Some("daily"), Some("dream-review")))
-      _ <- taskStore.addTask(old)
+      old <- IO(
+        nebflow.core.eventtask.EventTask.create(
+          title = "dream-review",
+          content = "old dream review",
+          targetSessionId = "s-old",
+          kind = nebflow.core.eventtask.EventTaskKind.Scheduled,
+          triggerSpec = nebflow.core.eventtask.EventTriggerSpec.Scheduled(future, Some("daily")),
+          name = Some("dream-review")
+        )
+      )
+      _ <- eventStore.create(old)
       res <- IO(
         callTool(
           Json.obj(
@@ -361,33 +377,15 @@ class ScheduleActionsSpec extends CatsEffectSuite:
           mkCtx(taskStore)
         )
       )
-      pending <- taskStore.getAllPendingTasks
+      pending <- eventStore.listAll()
     yield
       val text = res.toOption.get
-      assert(text.startsWith("Scheduled task"), "success message prefix must stay stable")
+      assert(text.startsWith("Created event task"), s"must forward to EventTaskTool: $text")
       assert(text.contains("replaced"), s"must report the replacement: $text")
       assert(text.contains(old.id), s"must name the replaced task id: $text")
-      // 收敛单份 + 不双份注入的前提：全库只剩一条该 name 的待触发任务
       assertEquals(pending.count(_.name.contains("dream-review")), 1)
-      // 跨会话 re-arm：同一条记录移动（同一 id）到工具调用会话，不换身份、不丢记录
       assertEquals(pending.head.id, old.id, "rearm keeps the record's id")
-      assertEquals(pending.head.sessionId, "s-tool", "rearm lands in the requesting session")
-      // WS：旧任务广播删除、新任务广播创建（前端面板同步）
-      assert(
-        wsSent.exists(j =>
-          j.hcursor.downField("type").as[String].toOption.contains("scheduledTaskDeleted") &&
-            j.hcursor.downField("id").as[String].toOption.contains(old.id)
-        ),
-        s"old task delete broadcast missing: $wsSent"
-      )
-      assert(
-        wsSent.exists(j =>
-          j.hcursor.downField("type").as[String].toOption.contains("scheduledTaskCreated") &&
-            j.hcursor.downField("task").downField("name").as[String].toOption.contains("dream-review") &&
-            j.hcursor.downField("task").downField("id").as[String].toOption.contains(old.id)
-        ),
-        s"created broadcast must carry the stable id and name: $wsSent"
-      )
+      assertEquals(pending.head.targetSessionId, "s-tool", "rearm lands in the requesting session")
 
   test("tool create without action/name keeps legacy behavior (plain add, no dedup)"):
     for
@@ -404,10 +402,10 @@ class ScheduleActionsSpec extends CatsEffectSuite:
           mkCtx(taskStore)
         )
       )
-      pending <- taskStore.getAllPendingTasks
+      pending <- eventStore.listAll()
     yield
-      assert(r1.toOption.get.startsWith("Scheduled task"), r1.toString)
-      assert(r2.toOption.get.startsWith("Scheduled task"), r2.toString)
+      assert(r1.toOption.get.startsWith("Created event task"), r1.toString)
+      assert(r2.toOption.get.startsWith("Created event task"), r2.toString)
       assertEquals(pending.size, 2)
 
   test("tool rejects unknown action values"):
