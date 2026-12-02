@@ -4,7 +4,8 @@ import cats.effect.IO
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.core.CredentialFileAcl
-import nebflow.shared.{NebflowLogger, SharedBackend}
+import nebflow.net.HttpFaces
+import nebflow.shared.NebflowLogger
 import nebflow.social.outbound.{OutboundRetry, RetryPolicy}
 import sttp.client4.*
 
@@ -499,7 +500,11 @@ object WeixinOutboundAdapter:
                 .body(body.noSpaces)
                 .readTimeout(timeout)
                 .response(asStringAlways)
-              val r = resp.send(SharedBackend.instance)
+              // 统一出站网络层（阶段 3 第二批，2026-12-02）：SharedBackend.instance
+              // 消费点改走层内 sharedToolsSync memoized 单例（阶段 2 模板一行替换；
+              // 构造参数逐字同：connectTimeout 10s＋NORMAL 重定向＋显式 getDefault
+              // 绑定＋无 version 钉定）。请求级 wire 形态（头/body/readTimeout）留腿。
+              val r = resp.send(HttpFaces.sttpSync(HttpFaces.sharedToolsSync))
               parseSendResponse(r.code.code, r.body)
             }.handleErrorWith(e =>
               // 超时/连接异常 ⇒ `sidecar_unreachable`：**不进重试**（重发会重复
