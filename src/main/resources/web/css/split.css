@@ -4802,7 +4802,10 @@ html.nf-tier-remote-lite #explorer-section,
 html.nf-tier-remote-lite #panel-sessions,
 html.nf-tier-remote-lite #projects-btn,
 html.nf-tier-remote-lite #agents-btn,
-html.nf-tier-remote-lite #usage-btn {
+html.nf-tier-remote-lite #usage-btn,
+html.nf-tier-remote-lite #sidebar,
+html.nf-tier-remote-lite .col-resizer[data-left="sidebar"],
+html.nf-tier-remote-lite #sidebar-toggle {
   display: none !important;
 }
 html.nf-hide-chat-search #search-btn,
