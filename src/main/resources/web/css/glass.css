@@ -247,12 +247,7 @@ body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .flowmap-nav-bar,
 .ud-tooltip,
 .voice-toggle:hover,
 #voice-mode-overlay,
-.nf-lightbox-bar,
-/* fixclaim 批（2026-12-01 合入批合规提交）：席位申请最终失败 body 级胶囊入册——
-   几何/落位仍在 split.css 的 #canvas-persist-alert 块，玻璃底仍读该块的
-   var(--glass-bg) 单令牌；blur 值不变（--nf-glass-input-filter = blur(24px)
-   saturate(1.15)，与原 var(--nf-glass-filter) 别名解析同值，字面量回退废除）。 */
-#canvas-persist-alert {
+.nf-lightbox-bar {
   -webkit-backdrop-filter: var(--nf-glass-input-filter);
   backdrop-filter: var(--nf-glass-input-filter);
 }

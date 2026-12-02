@@ -13,6 +13,7 @@
 // 不成环（scripts/check-circular.mjs 面）。
 
 import { t } from './i18n.js';
+import { publish as publishCanvasNotice, dismissKind as dismissCanvasNoticeKind } from './canvasNotify.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 /** 环半径 18（viewBox 44×44）——与 split.css `.nf-progress-ring` 的 44px 盒同源。 */
@@ -48,6 +49,10 @@ const PROGRESS_ATTR = 'data-nf-progress';
 export function dismissProgressPane(paneEl) {
   if (!paneEl || !paneEl.querySelectorAll) return;
   paneEl.querySelectorAll(`:scope > [${PROGRESS_ATTR}]`).forEach((n) => n.remove());
+  if (paneEl.classList?.contains('canvas-tab-pane')) {
+    dismissCanvasNoticeKind('load-error', paneEl);
+    dismissCanvasNoticeKind('load-note', paneEl);
+  }
 }
 
 /** 该 pane 上是否还有占位（诊断/兜底判据用）。 */
@@ -65,6 +70,10 @@ export function hasProgressPane(paneEl) {
 export function renderProgressPane(paneEl, label) {
   paneEl.classList.add('scrollable');
   paneEl.replaceChildren();   // 组件契约 R5：新文件禁裸 innerHTML 赋值
+  if (paneEl.classList?.contains('canvas-tab-pane')) {
+    dismissCanvasNoticeKind('load-error', paneEl);
+    dismissCanvasNoticeKind('load-note', paneEl);
+  }
   const wrap = document.createElement('div');
   wrap.className = 'nf-progress-pane';
   wrap.setAttribute(PROGRESS_ATTR, 'indeterminate');
@@ -179,11 +188,30 @@ export function renderProgressFailure(paneEl, err, subject, onRetry, abortReason
   if (!paneEl.isConnected) return;
   paneEl.classList.add('scrollable');
   paneEl.replaceChildren();   // 组件契约 R5：新文件禁裸 innerHTML 赋值
+  const reason = describeLoadFailure(err, abortReason || '');
+  if (paneEl.classList?.contains('canvas-tab-pane')) {
+    dismissCanvasNoticeKind('load-note', paneEl);
+    dismissCanvasNoticeKind('load-error', paneEl);
+    publishCanvasNotice({
+      kind: 'load-error',
+      tone: 'error',
+      title: reason,
+      detail: subject || '',
+      paneEl,
+      attrs: { 'data-nf-error': '1' },
+      actions: [{
+        label: t('canvas.retry'),
+        attrs: { 'data-nf-retry': '1' },
+        onClick: () => { if (paneEl.isConnected) onRetry(); },
+      }],
+    });
+    return;
+  }
   const box = document.createElement('div');
   box.className = 'canvas-error';
   box.setAttribute('data-nf-error', '1');
   const msg = document.createElement('div');
-  msg.textContent = describeLoadFailure(err, abortReason || '');
+  msg.textContent = reason;
   const sub = document.createElement('div');
   sub.className = 'nf-error-subject';
   sub.textContent = subject || '';
@@ -210,6 +238,23 @@ export function renderProgressNote(paneEl, message, onRetry) {
   if (!paneEl.isConnected) return;
   paneEl.classList.add('scrollable');
   paneEl.replaceChildren();   // 组件契约 R5：新文件禁裸 innerHTML 赋值
+  if (paneEl.classList?.contains('canvas-tab-pane')) {
+    dismissCanvasNoticeKind('load-error', paneEl);
+    dismissCanvasNoticeKind('load-note', paneEl);
+    publishCanvasNotice({
+      kind: 'load-note',
+      tone: 'error',
+      title: message,
+      paneEl,
+      attrs: { 'data-nf-note': '1' },
+      actions: typeof onRetry === 'function' ? [{
+        label: t('canvas.retry'),
+        attrs: { 'data-nf-retry': '1' },
+        onClick: () => { if (paneEl.isConnected) onRetry(); },
+      }] : [],
+    });
+    return;
+  }
   const box = document.createElement('div');
   box.className = 'canvas-error';
   box.setAttribute('data-nf-note', '1');
