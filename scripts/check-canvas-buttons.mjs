@@ -18,7 +18,7 @@ for (const [file, patterns] of Object.entries({
   'js/askDock.js': ['ask-fab', 'ask-fab note-fab'],
   'js/canvas.js': ['deck-fab g2-fab', 'g2-fab canvas-button', 'canvas-pop-btn', 'canvas-refback-btn', 'deck-card-pop', 'canvas-merge-btn'],
   'js/mobile/navController.js': ['mf-cv-close g2-fab', 'mf-cv-stack g2-fab', 'mf-cv-star canvas-button'],
-  'js/viewers/browserTakeover.js': ['takeover-zoom', 'nf-watch-bridge', 'takeover-more', 'takeover-finish'],
+  'js/viewers/browserTakeover.js': ['takeover-zoom', 'nf-watch-bridge', 'takeover-pan', 'takeover-keyboard', 'takeover-finish'],
 })) {
   const src = read(file);
   for (const name of patterns) {
@@ -123,7 +123,7 @@ const REGISTERED_FAMILIES = [
   'epub-nav-btn', 'epub-toc-item', 'epub-menu-btn', 'epub-anno-swatch', 'xlsx-sheet-tab',
   'g2-fab', 'ask-fab', 'note-fab',
   'lt-btn', 'viewer-retry-btn', 'nf-frame-nav-back', 'glass-control', 'mf-cv-close', 'mf-cv-stack', 'mf-cv-star',
-  'nf-watch-bridge', 'takeover-zoom', 'takeover-more', 'takeover-finish',
+  'nf-watch-bridge', 'takeover-zoom', 'takeover-pan', 'takeover-keyboard', 'takeover-finish',
 ];
 const jsFiles = [...readdirSync(join(web, 'js')).filter(f => f.endsWith('.js')).map(f => `js/${f}`),
   ...readdirSync(join(web, 'js', 'viewers')).filter(f => f.endsWith('.js')).map(f => `js/viewers/${f}`),
@@ -271,9 +271,9 @@ try {
     if (splitNegative) {
       await vpPage.evaluate(() => {
         const pane = document.querySelector('.canvas-tab-pane[data-type="browser-takeover"]');
-        const more = pane?.querySelector('.takeover-more');
+        const pan = pane?.querySelector('.takeover-pan');
         const finish = pane?.querySelector('.takeover-finish');
-        if (more) { more.style.setProperty('left', '120px', 'important'); more.style.setProperty('right', 'auto', 'important'); }
+        if (pan) { pan.style.setProperty('left', '120px', 'important'); pan.style.setProperty('right', 'auto', 'important'); }
         if (finish) { finish.style.setProperty('left', '172px', 'important'); finish.style.setProperty('right', 'auto', 'important'); }
       });
     }
@@ -305,8 +305,10 @@ try {
         if (leftRects.length >= 2 && leftRects[0].r.right > leftRects[1].r.left + 1) {
           errs.push(`${vpName} ${label}: left tools overlap (${leftRects[0].s} right=${Math.round(leftRects[0].r.right)} > ${leftRects[1].s} left=${Math.round(leftRects[1].r.left)})`);
         }
-        if (rightRects.length >= 2 && rightRects[0].r.right > rightRects[1].r.left + 1) {
-          errs.push(`${vpName} ${label}: right actions overlap (${rightRects[0].s} right=${Math.round(rightRects[0].r.right)} > ${rightRects[1].s} left=${Math.round(rightRects[1].r.left)})`);
+        for (let i = 0; i + 1 < rightRects.length; i++) {
+          if (rightRects[i].r.right > rightRects[i + 1].r.left + 1) {
+            errs.push(`${vpName} ${label}: right actions overlap (${rightRects[i].s} right=${Math.round(rightRects[i].r.right)} > ${rightRects[i + 1].s} left=${Math.round(rightRects[i + 1].r.left)})`);
+          }
         }
         if (leftRects.length && rightRects.length) {
           const maxLeftRight = Math.max(...leftRects.map(x => x.r.right));
@@ -324,8 +326,8 @@ try {
         }
       };
 
-      // 接管态：左下工具组 [.takeover-zoom, .takeover-select]，右下动作组 [.takeover-more, .takeover-finish]
-      checkSplit('.canvas-tab-pane[data-type="browser-takeover"]', ['.takeover-zoom', '.takeover-select'], ['.takeover-more', '.takeover-finish'], 'takeover');
+      // 接管态：左下工具组 [.takeover-zoom, .takeover-select]，右下动作组 [.takeover-pan, .takeover-keyboard, .takeover-finish]
+      checkSplit('.canvas-tab-pane[data-type="browser-takeover"]', ['.takeover-zoom', '.takeover-select'], ['.takeover-pan', '.takeover-keyboard', '.takeover-finish'], 'takeover');
       return errs;
     }, { vpName: vp.name, isMobile: vp.hasTouch });
 

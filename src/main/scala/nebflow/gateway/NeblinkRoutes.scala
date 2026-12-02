@@ -1193,29 +1193,90 @@ private[gateway] object NeblinkRoutes:
         }
 
       // ===== Remote Update (P2P — triggered by another Stand instance) =====
-      // Downloads and installs the latest JAR, then restarts Stand.
+      // Delegates to UpdateOrchestrator (freeze -> install -> hot-restart -> health check / rollback).
       // The caller must be a trusted peer (verified by IP).
       case req @ POST -> Root / "neblink" / "update" =>
         verifyPeerAccess(req).flatMap {
           case Left(resp) => IO.pure(resp)
           case Right((_, req)) =>
             req.as[Json].flatMap { body =>
-              val beta = body.hcursor.downField("beta").as[Boolean].getOrElse(false)
-              logger.info(s"[neblink] Remote update requested (beta=$beta), running install script...") *>
-                nebflow.core.hotupdate.RemoteUpdateAction.runInstallScript(beta).flatMap {
-                  case Right(msg) =>
-                    logger.info("[neblink] Install succeeded, spawning restart helper and shutting down...") *>
-                      IO.blocking(nebflow.core.RestartHelper.spawnRestart()) *>
-                      IO.delay {
-                        sharedResources.dispatcher.unsafeRunAndForget(
-                          IO.sleep(1.second) *> IO(System.exit(0))
+              val hc = body.hcursor
+              val beta = hc.downField("beta").as[Boolean].getOrElse(false)
+              val confirmed = hc.downField("confirm").as[Boolean].getOrElse(true)
+              val idemKey = hc
+                .downField("idempotencyKey")
+                .as[String]
+                .toOption
+                .map(_.trim)
+                .filter(_.nonEmpty)
+                .orElse(hc.downField("clientRequestId").as[String].toOption.map(_.trim).filter(_.nonEmpty))
+              val source = hc.downField("source").as[String].toOption.map(_.trim.toLowerCase) match
+                case Some("website") => nebflow.core.hotupdate.UpdateSource.Website
+                case Some("relay") => nebflow.core.hotupdate.UpdateSource.Relay
+                case Some("heartbeat") => nebflow.core.hotupdate.UpdateSource.Heartbeat
+                case _ => nebflow.core.hotupdate.UpdateSource.DeviceList
+              val channel =
+                if beta then nebflow.core.hotupdate.UpdateChannel.Beta
+                else nebflow.core.hotupdate.UpdateChannel.Stable
+              sharedResources.updateOrchestrator match
+                case None =>
+                  Ok(Json.obj("ok" -> false.asJson, "error" -> "Update orchestrator is unavailable in this instance".asJson))
+                case Some(orchestrator) =>
+                  val updateReq = nebflow.core.hotupdate.UpdateRequest(
+                    source = source,
+                    confirm = confirmed,
+                    channel = channel,
+                    mode = nebflow.core.hotrestart.RestartMode.WaitIdle(nebflow.core.hotupdate.UpdateDefaults.awaitIdleMs),
+                    idempotencyKey = idemKey
+                  )
+                  logger.info(
+                    s"[neblink] Remote update requested via P2P (source=${source.wire}, channel=${channel.wire}, key=${updateReq.effectiveKey})"
+                  ) *>
+                    orchestrator.request(updateReq).flatMap {
+                      case nebflow.core.hotupdate.UpdateAdmission.Accepted(key) =>
+                        Ok(
+                          Json.obj(
+                            "ok" -> true.asJson,
+                            "accepted" -> true.asJson,
+                            "status" -> "accepted".asJson,
+                            "source" -> source.wire.asJson,
+                            "channel" -> channel.wire.asJson,
+                            "idempotencyKey" -> key.asJson,
+                            "message" -> s"Update accepted (source=${source.wire})".asJson
+                          )
                         )
-                      } *>
-                      Ok(ApiJson.okMessage(msg))
-                  case Left(err) =>
-                    // 未走 ApiJson 信封助手:此处为 Ok(200)+{ok:false,error}(无 message 键),与 ok 信封族不同形且状态码属客户端可见契约,保持手写(2026-09-25)
-                    Ok(Json.obj("ok" -> false.asJson, "error" -> err.asJson))
-                }
+                      case nebflow.core.hotupdate.UpdateAdmission.AlreadyInFlight(key, phase) =>
+                        Ok(
+                          Json.obj(
+                            "ok" -> true.asJson,
+                            "accepted" -> true.asJson,
+                            "status" -> "already-in-flight".asJson,
+                            "phase" -> phase.wire.asJson,
+                            "source" -> source.wire.asJson,
+                            "idempotencyKey" -> key.asJson,
+                            "message" -> s"Update already in flight (phase=${phase.wire})".asJson
+                          )
+                        )
+                      case nebflow.core.hotupdate.UpdateAdmission.Busy(phase, activeSource, key) =>
+                        Ok(
+                          Json.obj(
+                            "ok" -> false.asJson,
+                            "status" -> "busy".asJson,
+                            "phase" -> phase.wire.asJson,
+                            "activeSource" -> activeSource.wire.asJson,
+                            "idempotencyKey" -> key.asJson,
+                            "error" -> s"Update already in flight (phase=${phase.wire}, source=${activeSource.wire}, key=$key)".asJson
+                          )
+                        )
+                      case nebflow.core.hotupdate.UpdateAdmission.Refused(reason, detail) =>
+                        Ok(
+                          Json.obj(
+                            "ok" -> false.asJson,
+                            "reason" -> reason.wire.asJson,
+                            "error" -> s"${reason.wire}: $detail".asJson
+                          )
+                        )
+                    }
             }
         }
 

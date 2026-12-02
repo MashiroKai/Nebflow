@@ -22,6 +22,53 @@ object RestartHelper:
   val WinTaskName = "NebflowAutoStart"
 
   /**
+   * 构造重启命令（纯函数，供单测直接断言）：
+   * 优先走平台 launcher（Windows = `stand.cmd start --no-browser`，Unix = `stand start --no-browser`），
+   * 由启动器自带的版本排序/指针选最新包，绝不复用旧 JAR 路径；
+   * 仅当安装器 launcher 不存在（dev / sbt 形态）时，才回退到 `java -jar <jar> start --no-browser`。
+   */
+  def buildRestartCommand(
+    delaySeconds: Int,
+    isWindows: Boolean,
+    launcherOpt: Option[String],
+    javaBin: String,
+    jarPathOpt: Option[String]
+  ): Option[Seq[String]] =
+    val addOpens = "--add-opens java.base/java.lang=ALL-UNNAMED"
+    launcherOpt.map(_.trim).filter(_.nonEmpty) match
+      case Some(launcher) =>
+        if isWindows then
+          val escaped = launcher.replace("\"", "\\\"")
+          Some(
+            WindowlessTaskAction.wrapHeadlessProcess(
+              Seq(
+                "cmd",
+                "/c",
+                s"""timeout /t $delaySeconds /nobreak >NUL & call "$escaped" start --no-browser"""
+              )
+            )
+          )
+        else
+          val singleQuoted = launcher.replace("'", "'\\''")
+          Some(Seq("bash", "-c", s"sleep $delaySeconds && exec '$singleQuoted' start --no-browser"))
+      case None =>
+        jarPathOpt.map { jar =>
+          if isWindows then
+            WindowlessTaskAction.wrapHeadlessProcess(
+              Seq(
+                "cmd",
+                "/c",
+                s"timeout /t $delaySeconds /nobreak >NUL & \"$javaBin\" $addOpens -jar \"$jar\" start --no-browser"
+              )
+            )
+          else
+            val script = s"sleep $delaySeconds && exec '$javaBin' $addOpens -jar '$jar' start --no-browser"
+            Seq("bash", "-c", script)
+        }
+    end match
+  end buildRestartCommand
+
+  /**
    * Spawn a detached process that waits, then starts Stand.
    * Call this BEFORE exiting the current JVM.
    *
@@ -29,48 +76,25 @@ object RestartHelper:
    */
   def spawnRestart(delaySeconds: Int = 3): Unit =
     val isWindows = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+    val home = sys.props.getOrElse("user.home", "")
+    val launcherOpt = resolveLauncher(sys.env, home, isWindows)
     val javaBin = resolveJavaBin()
-    val jarPath = resolveJarPath()
-    val addOpens = "--add-opens java.base/java.lang=ALL-UNNAMED"
+    val jarPath = if launcherOpt.isDefined then None else resolveJarPath()
 
-    jarPath match
-      case None => logger.warn("Cannot restart: JAR path not found")
-      case Some(jar) =>
-        if isWindows then
-          // Windows: cmd /c "timeout & java -jar ..."
-          val cmd =
-            s"""cmd /c "timeout /t $delaySeconds /nobreak >NUL & \\"$javaBin\\" $addOpens -jar \\"$jar\\" start --no-browser" """
-          logger.info(s"Spawning restart helper: $cmd")
-          try
-            val wrappedCmd = WindowlessTaskAction.wrapHeadlessProcess(
-              Seq(
-                "cmd",
-                "/c",
-                s"timeout /t $delaySeconds /nobreak >NUL & \"$javaBin\" $addOpens -jar \"$jar\" start --no-browser"
-              )
-            )
-            val pb = new ProcessBuilder(wrappedCmd*)
-            pb.directory(new File(sys.props("user.home")))
-            ensureLogsDir()
-            val logFile = new File(new File(PathUtil.dataRoot.toString, "logs"), "restart.log")
-            pb.redirectOutput(logFile)
-            pb.redirectError(logFile)
-            pb.start()
-          catch case e: Exception => logger.warn(s"Failed to spawn restart helper: ${e.getMessage}")
-        else
-          // Unix: bash -c "sleep N && exec java -jar ..."
-          val script = s"sleep $delaySeconds && exec '$javaBin' $addOpens -jar '$jar' start --no-browser"
-          logger.info(s"Spawning restart helper: bash -c '$script'")
-          try
-            val pb = new ProcessBuilder("bash", "-c", script)
-            pb.directory(new File(sys.props("user.home")))
-            ensureLogsDir()
-            val logFile = new File(new File(PathUtil.dataRoot.toString, "logs"), "restart.log")
-            pb.redirectOutput(logFile)
-            pb.redirectError(logFile)
-            pb.start()
-          catch case e: Exception => logger.warn(s"Failed to spawn restart helper: ${e.getMessage}")
-        end if
+    buildRestartCommand(delaySeconds, isWindows, launcherOpt, javaBin, jarPath) match
+      case None => logger.warn("Cannot restart: neither platform launcher nor JAR path found")
+      case Some(cmdParts) =>
+        val mode = launcherOpt.fold("fallback-jar")(l => s"launcher=$l")
+        logger.info(s"Spawning restart helper ($mode): ${cmdParts.mkString(" ")}")
+        try
+          val pb = new ProcessBuilder(cmdParts*)
+          pb.directory(new File(home))
+          ensureLogsDir()
+          val logFile = new File(new File(PathUtil.dataRoot.toString, "logs"), "restart.log")
+          pb.redirectOutput(logFile)
+          pb.redirectError(logFile)
+          pb.start()
+        catch case e: Exception => logger.warn(s"Failed to spawn restart helper: ${e.getMessage}")
     end match
   end spawnRestart
 

@@ -4,7 +4,6 @@
 
 import state from './state.js';
 import { sendWs } from './ws.js';
-import { batchDeleteSelected, deleteFolder, getTargetPath, getTargetAgent, getCurrentFolderId } from './sidebar.js';
 import { t } from './i18n.js';
 // ⑤ 中文输入收归（作者裁定 2026-09-12）：组字判定唯一来源 = imeGuard.js。
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
@@ -80,11 +79,12 @@ function armModalTrap() {
   modalLayer = pushLayer(overlay, { name: 'modal' });
 }
 
-export function confirmNewSession() {
+export async function confirmNewSession() {
   const { modalInput } = state.dom;
   const name = modalInput.value.trim();
   hideModals();
   if (!name) return;
+  const { getTargetAgent, getCurrentFolderId } = await import('./sidebar.js');
   const payload = {type: 'createSession', name, agentName: getTargetAgent()};
   const folderId = getCurrentFolderId();
   if (folderId) payload.folderId = folderId;
@@ -92,8 +92,10 @@ export function confirmNewSession() {
 }
 
 // ---------- Inline New Session ----------
-export function startInlineNewSession() {
+export async function startInlineNewSession() {
   const sessionList = state.dom.sessionList;
+  if (sessionList.querySelector('.new-session-input')) return;
+  const { getTargetPath, getTargetAgent, getCurrentFolderId } = await import('./sidebar.js');
   if (sessionList.querySelector('.new-session-input')) return;
   const folderId = getCurrentFolderId();
   const targetPath = getTargetPath(folderId) || t('path.root');
@@ -478,7 +480,7 @@ export function confirmDeleteSession() {
   if (pendingBatchDelete) {
     pendingBatchDelete = false;
     hideModals();
-    batchDeleteSelected();
+    import('./sidebar.js').then(({ batchDeleteSelected }) => batchDeleteSelected());
     return;
   }
   if (pendingFolderDelete) {
@@ -486,7 +488,7 @@ export function confirmDeleteSession() {
     const fid = pendingFolderDeleteId;
     pendingFolderDeleteId = null;
     hideModals();
-    if (fid) deleteFolder(fid);
+    if (fid) import('./sidebar.js').then(({ deleteFolder }) => deleteFolder(fid));
     return;
   }
   const id = state.pendingDeleteId;

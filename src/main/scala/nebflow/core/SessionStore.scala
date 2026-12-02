@@ -2292,18 +2292,38 @@ class SessionStore(
   def getHistoryPage(
     sessionId: String,
     limit: Int,
-    beforeIndex: Option[Int]
+    beforeIndex: Option[Int],
+    maxBytes: Option[Int] = None
   ): IO[(List[UiMessage], Int, Int, Boolean)] =
     loadHistoryMessages(sessionId).map { all =>
       val total = all.size
-      beforeIndex match
+      val (rawOffset, rawSlice, rawHasMore) = beforeIndex match
         case None =>
           val offset = Math.max(0, total - limit)
-          (all.slice(offset, total), total, offset, total > limit)
+          (offset, all.slice(offset, total), total > limit)
         case Some(before) =>
           val offset = Math.max(0, before - limit)
           val actualLimit = Math.min(limit, before)
-          (all.slice(offset, offset + actualLimit), total, offset, before > limit)
+          (offset, all.slice(offset, offset + actualLimit), before > limit)
+      maxBytes match
+        case Some(cap) if cap > 0 && rawSlice.size > 1 =>
+          import io.circe.syntax.*
+          var bytes = 0
+          var keepFrom = rawSlice.size - 1
+          var i = rawSlice.size - 1
+          var stop = false
+          while i >= 0 && !stop do
+            val sz = rawSlice(i).asJson.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+            if i == rawSlice.size - 1 || bytes + sz <= cap then
+              bytes += sz
+              keepFrom = i
+              i -= 1
+            else
+              stop = true
+          val finalOffset = rawOffset + keepFrom
+          (rawSlice.drop(keepFrom), total, finalOffset, finalOffset > 0)
+        case _ =>
+          (rawSlice, total, rawOffset, rawHasMore)
     }
 
   /** Delete UI messages file when session is deleted. Already called from deleteSession. */

@@ -2580,56 +2580,11 @@ export async function openWorkspaceItem(item) {
   const viaRestore = item.viaRestore || requestedFilePaths.delete(absPath) || (itemKey && requestedFilePaths.delete(itemKey)) || requestedFilePaths.delete(item.path);
 
   // BEGIN BROWSER TAKEOVER VIEWER GLUE
-  if (itemType === 'browser-takeover') {
-    if (!item.correlationId || !item.ticket) return;
-    const existing = tabs.get(id);
-    if (existing) {
-      setActiveTab(id);
-      if (existing.type === 'browser-takeover' && existing.paneEl?.dataset.correlationId === String(item.correlationId)) {
-        return;
-      }
-      disposeTabEditor(existing);
-      existing.type = 'browser-takeover';
-      existing.paneEl.dataset.type = 'browser-takeover';
-      existing.paneEl.replaceChildren();
-      if (item.title) {
-        existing.title = item.title;
-        const label = existing.tabEl?.querySelector('.tab-title, .canvas-tab-title');
-        if (label) label.textContent = item.title;
-      }
-      const viewer = await importFileViewers();
-      if (!viewer) { renderFilePlaceholder(existing.paneEl, t('canvas.unreadableHint'), id); return; }
-      await viewer.renderFile(existing.paneEl, {
-        itemType, ticket: item.ticket, correlationId: item.correlationId,
-        agentSessionId: item.agentSessionId, session: item.session, tabId: item.tabId, title: item.title,
-      });
-      return;
-    }
-    const entry = openTab(id, item.title || '浏览器人工接管', { type: 'browser-takeover', pinned: true });
-    if (!entry) return;
-    const viewer = await importFileViewers();
-    if (!viewer) { renderFilePlaceholder(entry.paneEl, t('canvas.unreadableHint'), id); return; }
-    const { renderFile } = viewer;
-    await renderFile(entry.paneEl, {
-      itemType, ticket: item.ticket, correlationId: item.correlationId,
-      agentSessionId: item.agentSessionId, session: item.session, tabId: item.tabId, title: item.title,
-    });
-    return;
-  }
-  // BU 按需围观入口批 · 支3（设计稿 §三）：围观签 `browser-watch:<agent>:<session>:<tabId>`
-  // ——pinned: true 防止 preview 槽互相顶替，支持多窗口多智能体并存，同键可原地升级接管态。
-  if (itemType === 'browser-watch') {
-    if (!item.agentSessionId || !item.ticket) return;
-    if (tabs.has(id)) { setActiveTab(id); return; }
-    const tabTitle = item.title || t('browserWatch.tabTitle', { name: String(item.agentName || '').trim() });
-    const entry = openTab(id, tabTitle, { type: 'browser-watch', pinned: true });
-    if (!entry) return;
-    const viewer = await importFileViewers();
-    if (!viewer) { renderFilePlaceholder(entry.paneEl, t('canvas.unreadableHint'), id); return; }
-    const { renderFile } = viewer;
-    await renderFile(entry.paneEl, {
-      itemType, ticket: item.ticket, agentSessionId: item.agentSessionId, agentName: item.agentName,
-      session: item.session, tabId: item.tabId, title: item.title,
+  if (itemType === 'browser-takeover' || itemType === 'browser-watch') {
+    const { openBrowserWorkspaceTab } = await import('./viewers/browserTakeover.js');
+    await openBrowserWorkspaceTab(id, item, {
+      tabs, openTab, setActiveTab, disposeTabEditor, renderCanvasHeader, importFileViewers, renderFilePlaceholder,
+      getActiveTabId: () => activeTabId,
     });
     return;
   }
@@ -3495,6 +3450,24 @@ function deckFlushQueuedToggle() {
   deckFabToggle();
 }
 
+function fitDesktopCapsuleTitle(nameEl) {
+  if (!nameEl || document.body.classList.contains('mobile-layer')) return;
+  nameEl.style.fontSize = '';
+  if (!nameEl.clientWidth) return;
+  const baseSize = parseFloat(getComputedStyle(nameEl).fontSize) || 12;
+  const lhRatio = 1.25;
+  if (nameEl.scrollHeight <= Math.ceil(baseSize * lhRatio * 1.35)) return;
+  for (const sz of [11, 10]) {
+    nameEl.style.fontSize = sz + 'px';
+    if (nameEl.scrollHeight <= Math.ceil(sz * lhRatio * 1.35)) return;
+  }
+  for (const sz of [10.5, 9.5]) {
+    nameEl.style.fontSize = sz + 'px';
+    if (nameEl.scrollHeight <= Math.ceil(sz * lhRatio * 2.35)) return;
+  }
+  nameEl.style.fontSize = '9.5px';
+}
+
 // ── 居中标题头（v2①：常态头只留居中标题；deck 态兼作前卡卡顶名称条）──
 function renderCanvasHeader() {
   if (!deckTitleEl) {
@@ -3507,13 +3480,52 @@ function renderCanvasHeader() {
   const family = deckTypeFamily(entry);
   if (deckTitleIconEl) deckTitleIconEl.innerHTML = entry ? deckIconOf(family) : '';
   if (deckTitleNameEl) deckTitleNameEl.textContent = entry ? (entry.title || entry.id) : '看板';
+  const buStatusEl = document.getElementById('canvas-bu-status');
+  if (buStatusEl) {
+    const st = (entry && entry.buStatus) ? entry.buStatus : '';
+    if (st === 'takingOver' || st === 'pending') {
+      buStatusEl.hidden = false;
+      buStatusEl.dataset.status = st;
+      buStatusEl.textContent = t(st === 'takingOver' ? 'browserWatch.statusTakingOver' : 'browserWatch.pendingTag');
+    } else {
+      buStatusEl.hidden = true;
+      buStatusEl.textContent = '';
+      delete buStatusEl.dataset.status;
+    }
+  }
   deckTitleEl.classList.toggle('is-dirty', !!(entry && isTabDirty(entry)));
   syncHeaderActions();
   syncRefBackButton();   // F5 返回原文档：随激活页签重sync可见性/座位
   syncFavoriteButton();  // 收藏钮：随激活页签刷新已收藏态（胶囊左座）
+  if (deckTitleNameEl) fitDesktopCapsuleTitle(deckTitleNameEl);
   // 触屏常驻横向档同步（作者令 2026-11-05 12:10）：本函数是「页签集 / 激活签 /
   // 脏标记」三处变化的公共出口 ⇒ 横排胶囊环在这里对齐新状态（桌面腿 no-op）。
   if (ringSyncFn) ringSyncFn();
+}
+
+export function updateBrowserTabMeta(id, { title, buStatus } = {}) {
+  const entry = tabs.get(id);
+  if (!entry) return;
+  let changed = false;
+  if (title && title !== entry.title) {
+    entry.title = title;
+    const label = entry.tabEl?.querySelector('.canvas-tab-label, .tab-title, .canvas-tab-title');
+    if (label) label.textContent = title;
+    changed = true;
+  }
+  const nextStatus = buStatus || '';
+  if (nextStatus !== (entry.buStatus || '')) {
+    entry.buStatus = nextStatus;
+    if (entry.tabEl) {
+      if (nextStatus) entry.tabEl.dataset.buStatus = nextStatus;
+      else delete entry.tabEl.dataset.buStatus;
+    }
+    changed = true;
+  }
+  if (!changed) return;
+  if (activeTabId === id) renderCanvasHeader();
+  else if (ringSyncFn) ringSyncFn();
+  document.dispatchEvent(new CustomEvent('canvas-tab-meta-updated', { detail: { id } }));
 }
 
 /* ── Canvas 改造批②⑤（2026-10-31 作者令「顶栏换代：左叉号右堆叠视角钮」；
@@ -5582,6 +5594,13 @@ function initCapsuleRing() {
       const title = entry.title || entry.id;
       b.innerHTML = '<span class="cr-icon">' + deckIconOf(deckTypeFamily(entry)) + '</span>' +
         '<span class="cr-dot"></span><span class="cr-name"></span>';
+      if (entry.buStatus === 'takingOver' || entry.buStatus === 'pending') {
+        const badge = document.createElement('span');
+        badge.className = 'bu-header-status';
+        badge.dataset.status = entry.buStatus;
+        badge.textContent = t(entry.buStatus === 'takingOver' ? 'browserWatch.statusTakingOver' : 'browserWatch.pendingTag');
+        b.appendChild(badge);
+      }
       /* 标签文字：细指针腿与改前逐字一致（纯文本 + CSS ellipsis 尾切，桌面零变化）；
          粗指针腿留空，由 layout() 末尾 fillCapsuleNames() 按**实时可用宽**切成
          「可辨识前缀 … 关键尾部」（作者令 2026-11-05 第④条，切法单源 =
@@ -5643,15 +5662,28 @@ function initCapsuleRing() {
     const { ids, cursor } = ringState;
     const n = ids.length;
     const kids = /** @type {HTMLElement[]} */ ([...root.children]);
+    if (!coarsePointer()) {
+      for (const k of kids) fitDesktopCapsuleTitle(k.querySelector('.cr-name'));
+    }
     const centerKid = cursor >= 0 && cursor < n ? kids[cursor] : null;
     const h = centerKid ? centerKid.offsetHeight : 28;
     const out = Math.max(8, Math.min(24, h * RING_TOP_OUT));
     // 环锚面板纵深（真越出批视口版）= 锚视口 y − 面板视口顶（getBoundingClientRect，
     // 对 offsetParent 链免疫，语义与旧 hdr.offsetTop + root.offsetTop 同一）；
-    // edgeY 反解自「上缘位顶 = 锚 − edgeY − h/2 = 面板顶 − out」。
+    // edgeY 反解自「上缘位顶 = 锚 − edgeY − h/2 = 面板顶 − out」，
+    // 并按 3D 透视（perspective:640px, translateZ:-110px, rotateX:±34deg）反解
+    // 下缘胶囊屏幕顶边 >= 头部底沿 + 6px，确保零重叠、不压在头部下。
     const pr = panelEl.getBoundingClientRect();
+    const hdrRect = hdr.getBoundingClientRect();
+    const hdrHalf = (hdrRect.height || h) / 2;
+    const edgeMaxH = kids.reduce((mx, k) => Math.max(mx, k.offsetHeight || 0), h);
+    const PERSP = 640;
+    const EDGE_Z = 110;
+    const RAD34 = (34 * Math.PI) / 180;
+    const halfEdgeH = edgeMaxH / 2;
+    const minClearEdgeY = ((hdrHalf + 6) * (PERSP + EDGE_Z - halfEdgeH * Math.sin(RAD34))) / PERSP + halfEdgeH * Math.cos(RAD34);
     const ay = parseFloat(root.style.top) || 0;
-    const edgeY = Math.max(h + 2, ay - pr.top - h / 2 + out);
+    const edgeY = Math.max(minClearEdgeY, h + 2, ay - pr.top - h / 2 + out);
     for (let i = 0; i < kids.length; i++) {
       let rel = (i - cursor + n) % n;
       if (rel > n / 2) rel -= n;

@@ -255,18 +255,15 @@ nf-ask-dock { display: contents; }
   position: fixed;
   right: auto;
   bottom: auto;
-  max-height: min(60vh, 420px);
+  max-height: min(70vh, 520px);
   pointer-events: none;
 }
 .ask-dock.selection-dock > * { pointer-events: auto; }
-/* 手机档座位（ask-entry-unify 批 2026-11-26；作者 23:15 B 令后改口径）：面板**不再**
-   是贴输入条的底部浮层 —— 桌面与手机同一条座位：从**消息区顶部**开始，left/top 与
-   高度上限由 selectionAsk.js 的 seatDialogForward/reseat 按实测布局现写（手机软键盘
-   弹起时按 visualViewport 重算上限，故这里不再钉 right/bottom）。本规则只留一条
-   **样式表侧兜底上限**（内联未写前的首帧不溢出）；上限仍配 .ask-col 的
-   overflow-y:auto（no-clip 铁律：高度上限必配可滚轴，无裁切）。 */
+.ask-dock.selection-dock .ask-colwrap { flex: 1 1 auto; min-height: 0; }
+.ask-dock.selection-dock .ask-col { max-height: var(--ask-col-maxh); }
 body.mobile-layer .ask-dock.selection-dock {
-  max-height: min(66vh, 480px);
+  --ask-dock-w: min(420px, calc(100vw - 16px));
+  max-height: min(72vh, 520px);
 }
 /* 下拉让位占位（作者令 23:15 B1）：插在消息滚动容器最前面的空白块，高度 = 面板高 + 缝，
    JS 现写；零边框零底色（它不是浮件、不参与 floating 闸），关窗即整块删除。 */
