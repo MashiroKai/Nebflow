@@ -123,7 +123,9 @@ class WindowlessTaskActionSpec extends FunSuite:
     assert(applyXml.contains("<LogonType>InteractiveToken</LogonType>"))
   }
 
-  test("ChildProcOutput: GBK schtasks output triggers MalformedInputException under strict UTF-8, decodes cleanly via decodeChildOutput") {
+  test(
+    "ChildProcOutput: GBK schtasks output triggers MalformedInputException under strict UTF-8, decodes cleanly via decodeChildOutput"
+  ) {
     val gbkMsg = "成功: 成功创建计划任务 \"StandApplyRestart\"。"
     val gbkBytes = gbkMsg.getBytes(Charset.forName("GBK"))
 
