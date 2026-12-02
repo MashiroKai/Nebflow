@@ -593,7 +593,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               askSession = nebflow.core.ask.AskSessions.isAskSession(state.sessionId),
               askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(state.sessionId),
               delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(state.sessionId),
-              dynCfg = dynCfg
+              dynCfg = dynCfg,
+              sessionId = state.sessionId
             )
         val isSubagent = depth > 0
         val sessionIdOpt = state.sessionId
@@ -1069,7 +1070,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   askSession = nebflow.core.ask.AskSessions.isAskSession(stateForLlm.sessionId),
                   askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(stateForLlm.sessionId),
                   delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(stateForLlm.sessionId),
-                  dynCfg = dynCfg
+                  dynCfg = dynCfg,
+                  sessionId = stateForLlm.sessionId
                 )
               )
           freshTools = if isCompactTurn then Some(Nil) else toolPlan.map(_.wireTools)
@@ -1867,8 +1869,16 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 logToolStructured(call, callCtx, r).as((call, r))
             }
             .flatTap { (call, r) =>
+              // dynload-layer2 阶段 1（观测面）：动态面工具（plugin MCP 前缀 / 插件
+              // 引擎动词）的真实 tool_use 落观测事件——纯日志零行为（判据单点
+              // DynLoadObservation.isDynamicFaceTool；无 sessionId 不记）。
+              val dynCallObserve =
+                sessionIdOpt.filter(_ => nebflow.core.plugin.DynLoadObservation.isDynamicFaceTool(call.name)) match
+                  case Some(sid) =>
+                    IO(nebflow.core.plugin.DynLoadObservation.observeDynamicToolCall(sid, call.name, !r.isError))
+                  case None => IO.unit
               // pi-logic 接线点 9：单调用收束审计行（与 ToolEnd 帧位同步——纯增日志）。
-              IO(piBridge.toolEnd(call.id, r.isError)) *>
+              dynCallObserve *> IO(piBridge.toolEnd(call.id, r.isError)) *>
                 (if call.name != "AskUserQuestion" then
                    val summary = summarizeToolResult(call, r.content)
                    val frontendContent = r.frontendContent.getOrElse(r.content)
@@ -3411,7 +3421,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     /** 双模式批：delegate 会话生效执行形态（None = 总闸关/未判定）。 */
     delegateMode: Option[String] = None,
     /** browser-tools-wire-grant 批：dynload 开关快照（缺省 = 读盘；测试显式传）。 */
-    dynCfg: nebflow.llm.DynamicToolLoadConfig.Snapshot = nebflow.llm.DynamicToolLoadConfig.snapshot()
+    dynCfg: nebflow.llm.DynamicToolLoadConfig.Snapshot = nebflow.llm.DynamicToolLoadConfig.snapshot(),
+    /** dynload-layer2 批：所属会话 id（透传 buildToolPlan；None = 旧形态）。 */
+    sessionId: Option[String] = None
   ): Option[List[ToolDefinition]] =
     Some(
       buildToolPlan(
@@ -3429,7 +3441,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         askSession,
         askGitViz,
         delegateMode,
-        dynCfg
+        dynCfg,
+        sessionId
       ).wireTools
     )
 
@@ -3464,7 +3477,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     /** 双模式批：delegate 会话生效执行形态（None = 总闸关/未判定）。 */
     delegateMode: Option[String] = None,
     /** browser-tools-wire-grant 批：dynload 开关快照（缺省 = 读盘；测试显式传）。 */
-    dynCfg: nebflow.llm.DynamicToolLoadConfig.Snapshot = nebflow.llm.DynamicToolLoadConfig.snapshot()
+    dynCfg: nebflow.llm.DynamicToolLoadConfig.Snapshot = nebflow.llm.DynamicToolLoadConfig.snapshot(),
+    /** dynload-layer2 批：所属会话 id（观测面 / 第二层挂载账本判据；None = 旧形态）。 */
+    sessionId: Option[String] = None
   ): nebflow.llm.DynamicToolLoad.Plan =
     val allowedSet = buildAllowedToolSet(
       agentDef,
@@ -3501,6 +3516,13 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     def isPluginLoaded(n: String): Boolean =
       pluginMcpPrefixes.exists(n.startsWith) || agentDef.pluginTools.contains(n) || pluginEngineTools.contains(n)
     val (dynamicDefs, baseDefs) = allDefs.partition(td => isPluginLoaded(td.name))
+    // dynload-layer2 阶段 1（观测面，插件粒度——作者 08:27 裁定）：本会话装配观测
+    // 到的插件挂载 serverId 集落观测账（logs/dynload-events.jsonl + toolload 日志，
+    // 集合变化才落事件）。**纯观测零 wire 行为**；无 sessionId（旧调用点/测试缺省）
+    // ⇒ 不记（与改动前行为逐字节一致）。
+    sessionId.foreach(sid =>
+      nebflow.core.plugin.DynLoadObservation.observeSessionMounts(sid, agentDef.pluginMcpServers)
+    )
     // browser-tools-wire-grant 批（2026-12-02）：①静态授予——`dynload.wireGrant.enabled`
     //（默认 true）开时非 Deferred 白名单腿判 StaticWire，动态工具从会话起始进请求
     // tools 数组（spawn 即带插件 ⇒ 每请求 wire 恒同 ⇒ 前缀从头稳定）；③腿能力闸——
