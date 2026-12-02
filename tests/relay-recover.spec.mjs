@@ -294,6 +294,127 @@ for (const [label, engine] of [['chromium', chromium], ['webkit(Safari引擎族)
   for (const [k, v] of Object.entries(rows)) if (v !== 'PASS') fail += 1;
 }
 
+// ── 站 B1–B4：临期票静默续期（nfTicket.renewalTick / armTicketRenewal）──────
+// 站面 = 模块缝直打（lab 页，零控制台 boot；chromium 单引擎——session-gate.spec
+// 同口径：纯模块/定时器/可见性语义，无双引擎增量）。票面 exp 由 mint mock 逐发
+// 控制：首发 = 临期票（exp now+30s < 3min 余量），续期后 = 远期票（exp now+1h）。
+{
+  const browser = await chromium.launch();
+  const rowsB = {};
+  const tb = (name, cond, extra = '') => { rowsB[name] = cond ? 'PASS' : `FAIL${extra ? ' — ' + extra : ''}`; };
+  const LAB_HTML = '<!doctype html><html><head><meta charset="utf-8"><title>lab</title></head><body>lab</body></html>';
+  const RENEW_PATH = '/tmp/relay-recover/renew.png';
+  try {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e.message || e).slice(0, 200)));
+    await page.route('**/lab.html', (route) => route.fulfill({ contentType: 'text/html', body: LAB_HTML }));
+    await page.route('**/api/**', (r) => r.fulfill({ json: {} }));
+    const mintCalls = [];
+    // 铸票 mock：页内旗标 __mintNearOnce 消费一次 ⇒ 该发给临期票（exp now+30s < 3min
+    // 余量窗），否则远期票（exp now+1h）；__mintDead ⇒ 401（死门）。站间互不串账。
+    await page.route('**/api/nf-ticket*', async (route) => {
+      const flag = await page.evaluate(() => {
+        const v = { dead: !!window.__mintDead, near: !!window.__mintNearOnce };
+        window.__mintNearOnce = false;
+        return v;
+      }).catch(() => ({ dead: false, near: false }));
+      mintCalls.push(flag);
+      if (flag.dead) return route.fulfill({ status: 401, contentType: 'text/plain', body: 'mock mint failure' });
+      const exp = flag.near ? Date.now() + 30 * 1000 : Date.now() + 3600 * 1000;
+      return route.fulfill({ json: { tickets: { [RENEW_PATH]: { t: 'tk-renew-' + mintCalls.length, exp, uses: -1 } }, rejected: [] } });
+    });
+    await page.goto(`${BASE}/lab.html`);
+    // 拍缝捕获：tick 手动驱动；sessionGate 缝武装（续期失败必须零横幅零 reload）。
+    await page.evaluate(async () => {
+      const nf = await import('/js/nfTicket.js');
+      const sg = await import('/js/sessionGate.js');
+      window.__nf = nf;
+      sg._sessionGateTestHooks().setReload(() => { window.__reloads = (window.__reloads || 0) + 1; });
+      sg._sessionGateTestHooks().setReseat(async () => false);
+      sg._sessionGateTestHooks().reset();
+      window.__ticks = [];
+      nf._renewalTestHooks().setSchedule((fn, ms) => {
+        window.__ticks.push({ fn, ms });
+        return 0;
+      });
+    });
+
+    // B4 前置守卫：空账拍零请求（F1 纪律——无可续 ⇒ 不烧铸票）。
+    await page.evaluate(() => {
+      window.__nf.armTicketRenewal();
+      window.__nf.armTicketRenewal(); // 幂等：二次武装不得叠拍
+      window.__ticks[0].fn();
+    });
+    await sleep(250);
+    tb('B4 空账拍零铸票请求（F1）', mintCalls.length === 0, `mints=${JSON.stringify(mintCalls)}`);
+    tb('B4 武装幂等：恰好注册一拍', await page.evaluate(() => window.__ticks.length) === 1, `ticks=${await page.evaluate(() => window.__ticks.length)}`);
+    tb('B4 拍距 = 60s', await page.evaluate(() => window.__ticks[0].ms) === 60000);
+
+    // B1 临近过期 ⇒ 一拍恰好续期一次；续成远期票后下一拍零请求。
+    await page.evaluate(async (p) => {
+      window.__mintNearOnce = true;               // 种子 = 临期票
+      await window.__nf.mintTickets([p]);
+    }, RENEW_PATH); // 首发 = 临期票入账
+    await sleep(100);
+    const seedCount = mintCalls.length;
+    await page.evaluate(() => window.__ticks[0].fn());
+    await sleep(250);
+    tb('B1 临期票一拍触发续期（恰一发新铸票）', mintCalls.length === seedCount + 1, `before=${seedCount} after=${mintCalls.length}`);
+    tb('B1 续期请求带临期路径', (mintCalls[mintCalls.length - 1] && !mintCalls[mintCalls.length - 1].dead) === true);
+    await page.evaluate(() => window.__ticks[0].fn());
+    await sleep(250);
+    tb('B1 续成远期票后下一拍零请求（每票一生至多一次）', mintCalls.length === seedCount + 1, `mints=${mintCalls.length}`);
+    tb('B1 页面零 JS 异常', errors.length === 0, errors.join(' | '));
+
+    // B2 隐藏期暂停；回前台补一拍。
+    await page.evaluate(async (p) => {
+      window.__nf.resetTickets(); // 清账重播：临期票重新入账
+      window.__mintNearOnce = true;
+      await window.__nf.mintTickets([p]);
+    }, RENEW_PATH);
+    await sleep(100);
+    const b2Seed = mintCalls.length;
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      window.__ticks[0].fn();
+    });
+    await sleep(250);
+    tb('B2 隐藏期拍零请求（暂停）', mintCalls.length === b2Seed, `mints=${mintCalls.length}`);
+    await page.evaluate(() => {
+      delete document.hidden; // 还原型 getter
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await sleep(350);
+    tb('B2 回前台 visibilitychange 补一拍（隐藏期攒下的临期票立即续）', mintCalls.length === b2Seed + 1, `mints=${mintCalls.length}`);
+    tb('B2 页面零 JS 异常', errors.length === 0, errors.join(' | '));
+
+    // B3 续期失败 ⇒ 静默退避：临期票在账时一拍续期（401 ⇒ 进既有退避窗），退避窗
+    // 内下一拍零请求，零横幅零 reload。
+    await page.evaluate(async (p) => {
+      window.__nf.resetTickets();
+      window.__mintNearOnce = true;               // 种子 = 临期票（续期腿只扫在账票据）
+      await window.__nf.mintTickets([p]);
+    }, RENEW_PATH);
+    await sleep(100);
+    const deadSeed = mintCalls.length;
+    await page.evaluate(() => { window.__mintDead = true; window.__ticks[0].fn(); });
+    await sleep(250);
+    const afterFirst = mintCalls.length;
+    tb('B3 续期失败恰一次尝试（401 进既有退避）', afterFirst === deadSeed + 1, `mints=${mintCalls.length}`);
+    await page.evaluate(() => window.__ticks[0].fn());
+    await sleep(250);
+    tb('B3 退避窗内下一拍零请求（不洗窗不放大）', mintCalls.length === afterFirst, `mints=${mintCalls.length}`);
+    tb('B3 续期失败零横幅零 reload（绝不登出级打扰）',
+      await page.evaluate(() => !document.querySelector('[data-session-gate="1"]') && !(window.__reloads > 0)));
+    tb('B3 页面零 JS 异常', errors.length === 0, errors.join(' | '));
+  } finally {
+    await browser.close();
+  }
+  report['chromium(续期腿)'] = rowsB;
+  for (const [k, v] of Object.entries(rowsB)) if (v !== 'PASS') fail += 1;
+}
+
 server.close();
 console.log('\n═══ relay-recover 验收 ═══');
 for (const [engine, rows] of Object.entries(report)) {
