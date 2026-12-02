@@ -142,7 +142,7 @@
 }
 .cnx-pill-count[hidden] { display: none; }
 .cnx-pill-count:hover { background: color-mix(in srgb, var(--color-primary) 24%, transparent); }
-.cnx-pill-count:focus-visible { outline: 2px solid color-mix(in srgb, var(--color-primary) 60%, transparent); outline-offset: 1px; }
+.cnx-pill-count:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 
 /* 同 kind 合并展开浮层 */
 .cnx-merge-popover {
@@ -208,7 +208,7 @@
   cursor: pointer;
 }
 .cnx-act:hover { background: color-mix(in srgb, var(--color-primary) 16%, transparent); }
-.cnx-act:focus-visible { outline: 2px solid color-mix(in srgb, var(--color-primary) 60%, transparent); outline-offset: 1px; }
+.cnx-act:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 @media (pointer: coarse) {
   .cnx-act {
     min-height: 44px;   /* 作者令：触控目标 ≥44 */

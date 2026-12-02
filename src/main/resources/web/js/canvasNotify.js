@@ -381,7 +381,7 @@ export function publish(opts) {
       rec.count += 1;
       rec.items.push(item);
       const badge = rec.el.querySelector('.cnx-pill-count');
-      if (badge) { badge.textContent = '+' + (rec.count - 1); badge.hidden = rec.count <= 1; }
+      if (badge instanceof HTMLElement) { badge.textContent = '+' + (rec.count - 1); badge.hidden = rec.count <= 1; }
       if (mergePopover && !mergePopover.hidden && mergePopoverRecId === rec.id) {
         renderMergePopoverContent(rec);
       }
@@ -471,7 +471,7 @@ export function geometrySnapshot() {
     host: grab(host),
     slotTop: grab(slotTop),
     slotBottom: grab(slotBottom),
-    pills: [...document.querySelectorAll('.cnx-pill')].map((el) => ({
+    pills: /** @type {HTMLElement[]} */ ([...document.querySelectorAll('.cnx-pill')]).map((el) => ({
       id: el.dataset.cnxId, kind: el.dataset.cnxKind, tone: el.dataset.tone,
       queued: el.classList.contains('cnx-queued'),
       inactive: el.classList.contains('cnx-inactive'),
