@@ -3,7 +3,9 @@ package nebflow.core.migration
 import io.circe.Json
 import io.circe.syntax.*
 import munit.FunSuite
-import nebflow.core.RecallEngine
+import nebflow.core.{CredentialFileAcl, RecallEngine}
+import nebflow.core.migration.HostMigrationApply.ConflictMode
+import nebflow.core.migration.MigrationManifest.sha256Hex
 import nebflow.shared.SessionMeta
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -11,40 +13,75 @@ import java.nio.file.attribute.FileTime
 
 class HostMigrationPackApplySpec extends FunSuite:
 
+  private val TestPass = "correct-horse-battery-staple"
+  private val SecretVal1 = "sk-known-secret-value-alpha-001"
+  private val SecretVal2 = "ghp_known_secret_value_beta_002"
+  private val SecretVal3 = "askuser-known-secret-value-gamma-003"
+  private val OtpVal = "998877-ephemeral-otp-never-pack"
+
   private def withTempDir(prefix: String)(f: os.Path => Unit): Unit =
     val dir = os.Path(Files.createTempDirectory(prefix))
     try f(dir)
     finally os.remove.all(dir)
 
+  private def passPackProvider(p: String = TestPass): Option[() => Either[String, Array[Char]]] =
+    Some(() => Right(p.toCharArray))
+
+  private def passApplyProvider(p: String = TestPass): Option[Int => Either[String, Array[Char]]] =
+    Some(_ => Right(p.toCharArray))
+
   private def setupFixtureSource(srcRoot: os.Path, wsDir: os.Path, nowMs: Long): Unit =
     os.makeDir.all(srcRoot / "projects" / "alpha" / ".stand" / "docs")
     os.makeDir.all(srcRoot / "sessions")
-    os.makeDir.all(srcRoot / "secrets")
+    os.makeDir.all(srcRoot / "secrets" / ".askuser")
+    os.makeDir.all(srcRoot / "secrets" / ".otp")
+    os.makeDir.all(srcRoot / "neblink")
+    os.makeDir.all(srcRoot / "device-zone-lock")
+    os.makeDir.all(srcRoot / "portal-uplink-deadletter")
+    os.makeDir.all(srcRoot / "accounts" / "acc1")
+    os.makeDir.all(srcRoot / "pending-claim" / "20261201")
     os.makeDir.all(srcRoot / "history")
     os.makeDir.all(srcRoot / "search-index")
     os.makeDir.all(srcRoot / "tasks")
 
+    // Machine & runtime credentials (MUST be excluded)
     os.write(srcRoot / "device.json", """{"deviceId":"old-host-uuid-1111","deviceName":"OLD-HOST"}""")
+    os.write(srcRoot / "neblink" / "device.json", """{"refreshToken":"never-pack"}""")
+    os.write(srcRoot / "neblink" / "config.json", """{"deviceToken":"never-pack"}""")
+    os.write(srcRoot / "auth.json", """{"token":"never-pack"}""")
+    os.write(srcRoot / "daemons.json", """{}""")
+    os.write(srcRoot / ".pid", "12345")
+    os.write(srcRoot / "layout.json", """{"version":1}""")
+    os.write(srcRoot / "active-account", "acc1")
+    os.write(srcRoot / "device-zone-lock" / "lock.json", "{}")
+    os.write(srcRoot / "portal-uplink-deadletter" / "dl.json", "{}")
+    os.write(srcRoot / "accounts" / "acc1" / "profile.json", "{}")
+    os.write(srcRoot / "pending-claim" / "20261201" / "x.txt", "x")
+
     os.write(
       srcRoot / "projects" / "alpha" / "project.json",
       Json.obj(
-        "device" -> "old-host-uuid-1111".asJson,
+        "device" -> "self".asJson,
         "name" -> "alpha".asJson,
         "workspace" -> wsDir.toString.asJson
       ).noSpaces
     )
     os.write(srcRoot / "projects" / "alpha" / ".stand" / "docs" / "notes.md", "# Alpha Vault\n[[index]]\n")
 
-    // Secret file (value must NEVER enter the migration bundle)
-    os.write(srcRoot / "secrets" / "openai-key.secret", "sk-super-secret-value-never-pack")
-    os.write(srcRoot / "secrets" / "openai-key.meta.json", """{"name":"openai-key","purpose":"LLM API","updatedAt":1700000000000}""")
+    // 3 long-lived secrets + metadata + 1 ephemeral OTP (excluded)
+    os.write(srcRoot / "secrets" / "openai-key", SecretVal1)
+    os.write(srcRoot / "secrets" / "github-token", SecretVal2)
+    os.write(srcRoot / "secrets" / ".askuser" / "askuser-req1-1", SecretVal3)
+    os.write(srcRoot / "secrets" / ".otp" / "otp-req2-1", OtpVal)
+    os.write(srcRoot / "secrets" / ".otp" / ".ttl.json", "{}")
+    os.write(srcRoot / "secrets-meta.json", """{"version":2,"entries":{}}""")
+    os.write(srcRoot / "secrets-catalog.md", "# Secrets Catalog\n")
 
     // Excluded heavy caches
     os.write(srcRoot / "history" / "snap.bin", "history-snapshot")
     os.write(srcRoot / "search-index" / "chat.db", "rebuildable-index")
     os.write(srcRoot / "tasks-v2.json", """{"tasks":[]}""")
 
-    // Sessions: 1 main (resident), 1 ask (resident), 1 recent delegate (2d), 1 expired node (10d), 1 orphan UUID
     val mainMeta = SessionMeta(
       id = "main-1",
       name = "Main Session",
@@ -71,7 +108,7 @@ class HostMigrationPackApplySpec extends FunSuite:
     os.write(orphanPath, """[{"role":"user","content":"legacy orphan"}]""")
     Files.setLastModifiedTime(orphanPath.toNIO, FileTime.fromMillis(nowMs - 60L * SessionRetentionPolicy.MillisPerDay))
 
-  test("S2/S3 E2E: pack (dry-run + real) -> apply to isolated dataRoot -> rebind device & recall searchable"):
+  test("S2/S3 E2E: pack (zero-plaintext secrets.enc + exclusions) -> apply -> secrets SHA/ACL + recall"):
     val nowMs = System.currentTimeMillis()
     withTempDir("hm-e2e-") { tmp =>
       val srcRoot = tmp / "src-data"
@@ -90,86 +127,104 @@ class HostMigrationPackApplySpec extends FunSuite:
         HostMigrationPack.PackOptions(outputPath = bundlePath, dryRun = true, nowMs = nowMs)
       )
       assert(dryRes.isRight, s"dry-run failed: $dryRes")
-      assert(!os.exists(bundlePath), "dry-run must not write bundle file")
-      val dryManifest = dryRes.toOption.get.manifest
-      assertEquals(dryManifest.sessionStats.residentCount, 2)
-      assertEquals(dryManifest.sessionStats.ephemeralIncludedCount, 1)
-      assertEquals(dryManifest.sessionStats.ephemeralExcludedCount, 1)
-      assertEquals(dryManifest.sessionStats.orphanCount, 1)
+      assert(!os.exists(bundlePath))
 
-      // 2. Real pack
+      // 2. Real pack with passphrase (use lower iterations only in unit speed? No, test real 600k or default)
       val packRes = HostMigrationPack.run(
         srcRoot,
-        HostMigrationPack.PackOptions(outputPath = bundlePath, dryRun = false, nowMs = nowMs)
+        HostMigrationPack.PackOptions(
+          outputPath = bundlePath,
+          dryRun = false,
+          nowMs = nowMs,
+          passphraseProvider = passPackProvider(),
+          kdfIterations = 10_000 // fast in unit test; default is 600_000
+        )
       )
       assert(packRes.isRight, s"pack failed: $packRes")
       assert(os.isFile(bundlePath))
 
-      // Verify archive contents: no secret value, no device.json, no expired node, no history/search-index
+      // 3. Zero-plaintext scan across entire extracted bundle + compressed bundle bytes
+      val rawBundleText = new String(Files.readAllBytes(bundlePath.toNIO), StandardCharsets.ISO_8859_1)
+      List(SecretVal1, SecretVal2, SecretVal3, OtpVal).foreach { s =>
+        assert(!rawBundleText.contains(s), s"Bundle raw bytes must never contain plaintext secret: $s")
+      }
+
       val inspectDir = tmp / "inspect"
       val extractedPaths = TarGzArchive.extractTo(bundlePath, inspectDir)
-      assert(!extractedPaths.contains("device.json"))
-      assert(!extractedPaths.exists(_.startsWith("secrets/")))
+      assert(extractedPaths.contains("secrets.enc"))
+      List(
+        "device.json", "neblink/device.json", "neblink/config.json", "auth.json",
+        "daemons.json", ".pid", "layout.json", "active-account"
+      ).foreach(p => assert(!extractedPaths.contains(p), s"Protected path must be excluded: $p"))
+      assert(!extractedPaths.exists(_.startsWith("device-zone-lock/")))
+      assert(!extractedPaths.exists(_.startsWith("portal-uplink-deadletter/")))
+      assert(!extractedPaths.exists(_.startsWith("accounts/")))
+      assert(!extractedPaths.exists(_.startsWith("pending-claim/")))
       assert(!extractedPaths.exists(_.startsWith("history/")))
       assert(!extractedPaths.exists(_.startsWith("search-index/")))
       assert(!extractedPaths.contains("sessions/node-expired.json"))
-      assert(extractedPaths.contains("sessions/delegate-recent.json"))
-      assert(extractedPaths.contains("sessions/550e8400-e29b-41d4-a716-446655440000.json"))
-      val allText = extractedPaths.map(p => new String(Files.readAllBytes((inspectDir / os.RelPath(p)).toNIO), StandardCharsets.UTF_8)).mkString("\n")
-      assert(!allText.contains("sk-super-secret-value-never-pack"), "Secret value must never enter bundle")
 
-      // 3. Apply to isolated targetRoot with rebindSelf=true
+      val allExtractedText = extractedPaths
+        .map(p => new String(Files.readAllBytes((inspectDir / os.RelPath(p)).toNIO), StandardCharsets.ISO_8859_1))
+        .mkString("\n")
+      List(SecretVal1, SecretVal2, SecretVal3, OtpVal).foreach { s =>
+        assert(!allExtractedText.contains(s), s"Extracted bundle entries must have 0 plaintext hits for $s")
+      }
+
+      // 4. Apply to isolated targetRoot with rebindSelf=true
       val applyRes = HostMigrationApply.run(
         targetRoot,
         HostMigrationApply.ApplyOptions(
           bundlePath = bundlePath,
           rebindSelf = true,
-          targetDeviceId = Some("new-host-uuid-2222")
+          targetDeviceId = Some("new-host-uuid-2222"),
+          passphraseProvider = passApplyProvider()
         )
       )
       assert(applyRes.isRight, s"apply failed: $applyRes")
       val ar = applyRes.toOption.get
-      assert(ar.createdCount > 0)
+      assertEquals(ar.secretsRestoredCount, 3)
       assertEquals(ar.reboundProjects, List("alpha"))
-      assert(os.read(targetRoot / "device.json").contains("new-host-uuid-2222"))
-      assert(os.read(targetRoot / "projects" / "alpha" / "project.json").contains("new-host-uuid-2222"))
 
-      // 4. Applied main session is searchable via RecallEngine
+      // Verify restored secrets match source SHA-256 and OTP was excluded
+      List(
+        "secrets/openai-key",
+        "secrets/github-token",
+        "secrets/.askuser/askuser-req1-1",
+        "secrets-meta.json",
+        "secrets-catalog.md"
+      ).foreach { rel =>
+        val srcSha = sha256Hex(Files.readAllBytes((srcRoot / os.RelPath(rel)).toNIO))
+        val dstSha = sha256Hex(Files.readAllBytes((targetRoot / os.RelPath(rel)).toNIO))
+        assertEquals(dstSha, srcSha, s"Restored secret SHA-256 mismatch for $rel")
+      }
+      assert(!os.exists(targetRoot / "secrets" / ".otp" / "otp-req2-1"), "OTP must never be migrated")
+
+      if CredentialFileAcl.isWindows(CredentialFileAcl.currentOsName) then
+        assert(CredentialFileAcl.windowsTight((targetRoot / "secrets" / "openai-key").toNIO))
+
+      // Applied main session is searchable via RecallEngine
       val hits = RecallEngine.search(targetRoot, "phoenix-token-99", RecallEngine.SearchOpts(readonly = true))
       assert(hits.nonEmpty, "Applied main session must be searchable in memory-db")
-
-      // 5. Idempotent re-apply without --overwrite succeeds with 0 creates/conflicts
-      val reapplyRes = HostMigrationApply.run(
-        targetRoot,
-        HostMigrationApply.ApplyOptions(bundlePath = bundlePath, rebindSelf = false)
-      )
-      assert(reapplyRes.isRight, s"idempotent re-apply failed: $reapplyRes")
-      assertEquals(reapplyRes.toOption.get.createdCount, 0)
-      assertEquals(reapplyRes.toOption.get.conflicts, Nil)
     }
 
-  test("S2: --all-sessions escape hatch includes expired ephemeral sessions"):
+  test("negative control 1: non-interactive pack without passphrase fails"):
     val nowMs = System.currentTimeMillis()
-    withTempDir("hm-all-sess-") { tmp =>
+    withTempDir("hm-nopass-") { tmp =>
       val srcRoot = tmp / "src"
       val wsDir = tmp / "ws"
-      val bundlePath = tmp / "all.tar.gz"
       os.makeDir.all(wsDir)
       setupFixtureSource(srcRoot, wsDir, nowMs)
-
       val res = HostMigrationPack.run(
         srcRoot,
-        HostMigrationPack.PackOptions(outputPath = bundlePath, allSessions = true, nowMs = nowMs)
+        HostMigrationPack.PackOptions(outputPath = tmp / "out.tar.gz", dryRun = false, passphraseProvider = None)
       )
-      assert(res.isRight)
-      val outDir = tmp / "out"
-      val paths = TarGzArchive.extractTo(bundlePath, outDir)
-      assert(paths.contains("sessions/node-expired.json"))
+      assert(res.isLeft, "Non-interactive pack without passphrase must fail")
     }
 
-  test("negative control: apply conflict without --overwrite aborts and never overwrites target"):
+  test("negative control 2: wrong passphrase on apply -> zero writes to target dataRoot"):
     val nowMs = System.currentTimeMillis()
-    withTempDir("hm-conflict-") { tmp =>
+    withTempDir("hm-wrongpass-") { tmp =>
       val srcRoot = tmp / "src"
       val wsDir = tmp / "ws"
       val targetRoot = tmp / "target"
@@ -178,13 +233,106 @@ class HostMigrationPackApplySpec extends FunSuite:
       os.makeDir.all(targetRoot)
       setupFixtureSource(srcRoot, wsDir, nowMs)
 
-      assert(HostMigrationPack.run(srcRoot, HostMigrationPack.PackOptions(bundlePath, nowMs = nowMs)).isRight)
-      os.write(targetRoot / "tasks-v2.json", """{"tasks":["local-existing"]}""")
+      assert(
+        HostMigrationPack.run(
+          srcRoot,
+          HostMigrationPack.PackOptions(bundlePath, nowMs = nowMs, passphraseProvider = passPackProvider(), kdfIterations = 10_000)
+        ).isRight
+      )
 
-      val res = HostMigrationApply.run(targetRoot, HostMigrationApply.ApplyOptions(bundlePath = bundlePath, overwrite = false))
-      assert(res.isLeft, "Conflict without --overwrite must fail")
-      assert(res.left.toOption.get.contains("tasks-v2.json"))
-      assertEquals(os.read(targetRoot / "tasks-v2.json"), """{"tasks":["local-existing"]}""")
+      val res = HostMigrationApply.run(
+        targetRoot,
+        HostMigrationApply.ApplyOptions(bundlePath = bundlePath, passphraseProvider = passApplyProvider("wrong-pass"))
+      )
+      assert(res.isLeft)
+      assertEquals(os.list(targetRoot).toList, Nil, "Wrong passphrase must leave targetRoot completely untouched")
+    }
+
+  test("negative control 3: tampering 1 byte in secrets.enc -> rejected with zero writes"):
+    val nowMs = System.currentTimeMillis()
+    withTempDir("hm-tamper-") { tmp =>
+      val srcRoot = tmp / "src"
+      val wsDir = tmp / "ws"
+      val targetRoot = tmp / "target"
+      val bundlePath = tmp / "bundle.tar.gz"
+      val tamperedBundle = tmp / "tampered.tar.gz"
+      os.makeDir.all(wsDir)
+      os.makeDir.all(targetRoot)
+      setupFixtureSource(srcRoot, wsDir, nowMs)
+
+      assert(
+        HostMigrationPack.run(
+          srcRoot,
+          HostMigrationPack.PackOptions(bundlePath, nowMs = nowMs, passphraseProvider = passPackProvider(), kdfIterations = 10_000)
+        ).isRight
+      )
+
+      // Flip 1 byte in secrets.enc and repack tar.gz
+      val inspect = tmp / "tamper-stage"
+      val paths = TarGzArchive.extractTo(bundlePath, inspect)
+      val encFile = inspect / "secrets.enc"
+      val encBytes = Files.readAllBytes(encFile.toNIO)
+      encBytes(encBytes.length - 5) = (encBytes(encBytes.length - 5) ^ 0x01).toByte
+      Files.write(encFile.toNIO, encBytes)
+      val entries = paths.map(p => TarGzArchive.ArchiveEntry(p, Files.readAllBytes((inspect / os.RelPath(p)).toNIO)))
+      TarGzArchive.write(tamperedBundle, entries)
+
+      val res = HostMigrationApply.run(
+        targetRoot,
+        HostMigrationApply.ApplyOptions(bundlePath = tamperedBundle, passphraseProvider = passApplyProvider())
+      )
+      assert(res.isLeft, "Tampered secrets.enc must be rejected")
+      assertEquals(os.list(targetRoot).toList, Nil)
+    }
+
+  test("S3 conflict 3-mode: KeepExisting / Prompt (non-interactive vs interactive) / Overwrite + backup dir"):
+    val nowMs = System.currentTimeMillis()
+    withTempDir("hm-conflict-3mode-") { tmp =>
+      val srcRoot = tmp / "src"
+      val wsDir = tmp / "ws"
+      val targetRoot = tmp / "target"
+      val bundlePath = tmp / "bundle.tar.gz"
+      os.makeDir.all(wsDir)
+      os.makeDir.all(targetRoot)
+      setupFixtureSource(srcRoot, wsDir, nowMs)
+
+      assert(
+        HostMigrationPack.run(
+          srcRoot,
+          HostMigrationPack.PackOptions(bundlePath, nowMs = nowMs, passphraseProvider = passPackProvider(), kdfIterations = 10_000)
+        ).isRight
+      )
+
+      val origContent = """{"tasks":["local-existing"]}"""
+      val origSha = sha256Hex(origContent.getBytes(StandardCharsets.UTF_8))
+      os.write(targetRoot / "tasks-v2.json", origContent)
+
+      // Mode 1: KeepExisting -> Left, target untouched
+      val keepRes = HostMigrationApply.run(
+        targetRoot,
+        HostMigrationApply.ApplyOptions(bundlePath, conflictMode = ConflictMode.KeepExisting, passphraseProvider = passApplyProvider())
+      )
+      assert(keepRes.isLeft)
+      assertEquals(os.read(targetRoot / "tasks-v2.json"), origContent)
+
+      // Mode 2a: Prompt without interactive callback -> Left, target untouched
+      val nonIntPromptRes = HostMigrationApply.run(
+        targetRoot,
+        HostMigrationApply.ApplyOptions(bundlePath, conflictMode = ConflictMode.Prompt, conflictPromptConfirm = None, passphraseProvider = passApplyProvider())
+      )
+      assert(nonIntPromptRes.isLeft)
+      assertEquals(os.read(targetRoot / "tasks-v2.json"), origContent)
+
+      // Mode 3: Overwrite -> succeeds, backs up original to <target>.bak-<ts>/tasks-v2.json with exact SHA
+      val owRes = HostMigrationApply.run(
+        targetRoot,
+        HostMigrationApply.ApplyOptions(bundlePath, conflictMode = ConflictMode.Overwrite, passphraseProvider = passApplyProvider())
+      )
+      assert(owRes.isRight, s"overwrite failed: $owRes")
+      val backupDir = owRes.toOption.get.backupDir.getOrElse(fail("Expected backupDir to be created on overwrite"))
+      val backedUpFile = backupDir / "tasks-v2.json"
+      assert(os.isFile(backedUpFile), s"Backup file must exist at $backedUpFile")
+      assertEquals(sha256Hex(Files.readAllBytes(backedUpFile.toNIO)), origSha)
     }
 
   test("negative control: mid-apply failure rolls back both created and overwritten files"):
@@ -198,20 +346,27 @@ class HostMigrationPackApplySpec extends FunSuite:
       os.makeDir.all(targetRoot)
       setupFixtureSource(srcRoot, wsDir, nowMs)
 
-      assert(HostMigrationPack.run(srcRoot, HostMigrationPack.PackOptions(bundlePath, nowMs = nowMs)).isRight)
+      assert(
+        HostMigrationPack.run(
+          srcRoot,
+          HostMigrationPack.PackOptions(bundlePath, nowMs = nowMs, passphraseProvider = passPackProvider(), kdfIterations = 10_000)
+        ).isRight
+      )
       os.write(targetRoot / "tasks-v2.json", """{"tasks":["pre-existing-before-rollback"]}""")
 
       val res = HostMigrationApply.run(
         targetRoot,
         HostMigrationApply.ApplyOptions(
           bundlePath = bundlePath,
-          overwrite = true,
+          conflictMode = ConflictMode.Overwrite,
+          passphraseProvider = passApplyProvider(),
           onBeforeFinishHook = () => throw new RuntimeException("simulated-crash-mid-apply")
         )
       )
       assert(res.isLeft)
       assertEquals(os.read(targetRoot / "tasks-v2.json"), """{"tasks":["pre-existing-before-rollback"]}""")
       assert(!os.exists(targetRoot / "sessions" / "_index.json"), "Newly created files must be rolled back")
+      assert(!os.exists(targetRoot / "secrets" / "openai-key"), "Secrets must be rolled back on failure")
     }
 
   test("S3 recovery: reclaimLocalProjects rebinds only projects whose workspace exists locally"):

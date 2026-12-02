@@ -8,6 +8,7 @@ object MigrationManifest:
 
   val FormatVersion: Int = 1
   val ManifestFileName: String = "manifest.json"
+  val SecretsBundleFileName: String = "secrets.enc"
 
   final case class ManifestItem(
     archivePath: String,
@@ -31,6 +32,14 @@ object MigrationManifest:
     updatedAt: Long
   )
 
+  final case class EncryptionMeta(
+    secretsEncrypted: Boolean,
+    kdf: String,
+    iterations: Int,
+    cipher: String,
+    saltBase64: String
+  )
+
   final case class Manifest(
     formatVersion: Int,
     createdAt: Long,
@@ -40,7 +49,8 @@ object MigrationManifest:
     allSessions: Boolean,
     items: List[ManifestItem],
     sessionStats: SessionStats,
-    secretsMetadata: List[SecretMetaEntry]
+    secretsMetadata: List[SecretMetaEntry],
+    encryption: Option[EncryptionMeta] = None
   )
 
   given Encoder[ManifestItem] = deriveEncoder
@@ -49,6 +59,8 @@ object MigrationManifest:
   given Decoder[SessionStats] = deriveDecoder
   given Encoder[SecretMetaEntry] = deriveEncoder
   given Decoder[SecretMetaEntry] = deriveDecoder
+  given Encoder[EncryptionMeta] = deriveEncoder
+  given Decoder[EncryptionMeta] = deriveDecoder
   given Encoder[Manifest] = deriveEncoder
   given Decoder[Manifest] = deriveDecoder
 

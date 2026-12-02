@@ -1,20 +1,27 @@
 package nebflow.core.migration
 
+import io.circe.Json
 import io.circe.parser.decode
 import io.circe.syntax.*
 import nebflow.core.migration.MigrationManifest.*
+import nebflow.core.project.ProjectOrigin
 import nebflow.core.secrets.SecretsStore
 import nebflow.shared.SessionMeta
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.util.Arrays
 
 /**
  * S2 (`stand pack`) 核心打包引擎：
  *   - 对源 `dataRoot` 严格只读（不删不改）；
  *   - 会话过滤唯一调用 `SessionRetentionPolicy.classifySessionRetention`；
- *   - 密钥值不进包（仅写入 `secretsMetadata` 名称与用途清单）；
- *   - `device.json`、`search-index/`、`history/`、`logs/`、`.pid` 不进包；
- *   - 支持 `--dry-run` 预览类别、文件数与字节数，以及 `--all-sessions` 逃生开关。
+ *   - 凭据随包加密：`secrets/`（含 `.askuser/` 长期命名凭据，排除 `.otp/` 一次性验证码）+
+ *     `secrets-meta.json` + `secrets-catalog.md` 整体以 PBKDF2WithHmacSHA256 (600,000 次) +
+ *     AES-256-GCM 加密为 `secrets.enc`；
+ *   - 强制排除设备身份与运行时凭据：`device.json`、`neblink/device.json`、`neblink/config.json`、
+ *     `auth.json`、`daemons.json`、`.pid`、`.pid.meta`、`device-zone-lock/`、
+ *     `portal-uplink-deadletter/`、`layout.json`、`active-account`、`accounts/`、`pending-claim/`；
+ *   - 支持 `--dry-run` 预览与 `--all-sessions` 逃生开关；非交互无口令必败。
  */
 object HostMigrationPack:
 
@@ -23,7 +30,9 @@ object HostMigrationPack:
     dryRun: Boolean = false,
     allSessions: Boolean = false,
     retentionDays: Int = SessionRetentionPolicy.DefaultRetentionDays,
-    nowMs: Long = System.currentTimeMillis()
+    nowMs: Long = System.currentTimeMillis(),
+    passphraseProvider: Option[() => Either[String, Array[Char]]] = None,
+    kdfIterations: Int = SecretsCrypto.DefaultIterations
   )
 
   final case class CategorySummary(
@@ -43,7 +52,8 @@ object HostMigrationPack:
   private final case class StagedFile(
     archivePath: String,
     category: String,
-    sourcePath: os.Path
+    sourcePath: os.Path,
+    overrideBytes: Option[Array[Byte]] = None
   )
 
   def run(dataRoot: os.Path, opts: PackOptions): Either[String, PackResult] =
@@ -56,14 +66,15 @@ object HostMigrationPack:
           try java.net.InetAddress.getLocalHost.getHostName
           catch case _: Throwable => sys.env.getOrElse("COMPUTERNAME", sys.env.getOrElse("HOSTNAME", "unknown-host"))
 
-        val (staged, sessionStats) = collectFiles(dataRoot, opts)
+        val (staged, sessionStats) = collectFiles(dataRoot, opts, sourceDeviceId)
+        val secretStaged = collectSecretsFiles(dataRoot)
         val secretsMeta = readSecretsMetadataReadOnly(dataRoot)
 
         val entriesBuilder = List.newBuilder[TarGzArchive.ArchiveEntry]
         val itemsBuilder = List.newBuilder[ManifestItem]
 
         staged.foreach { sf =>
-          val bytes = Files.readAllBytes(sf.sourcePath.toNIO)
+          val bytes = sf.overrideBytes.getOrElse(Files.readAllBytes(sf.sourcePath.toNIO))
           val sha = sha256Hex(bytes)
           val mtime =
             try Files.getLastModifiedTime(sf.sourcePath.toNIO).toMillis
@@ -71,6 +82,36 @@ object HostMigrationPack:
           itemsBuilder += ManifestItem(sf.archivePath, sf.category, bytes.length.toLong, sha)
           if !opts.dryRun then entriesBuilder += TarGzArchive.ArchiveEntry(sf.archivePath, bytes, mtime)
         }
+
+        var encryptionMeta: Option[EncryptionMeta] = None
+        if opts.dryRun then
+          secretStaged.foreach { sf =>
+            val bytes = Files.readAllBytes(sf.sourcePath.toNIO)
+            itemsBuilder += ManifestItem(sf.archivePath, "secrets", bytes.length.toLong, sha256Hex(bytes))
+          }
+        else
+          val passRes = opts.passphraseProvider match
+            case Some(fn) => fn()
+            case None     => Left("Passphrase is required for stand pack (provide --passphrase-file or run interactively)")
+          val passChars = passRes match
+            case Right(chars) => chars
+            case Left(err)    => return Left(err)
+
+          try
+            val secretArchiveEntries = secretStaged.map { sf =>
+              val bytes = Files.readAllBytes(sf.sourcePath.toNIO)
+              val mtime =
+                try Files.getLastModifiedTime(sf.sourcePath.toNIO).toMillis
+                catch case _: Throwable => 0L
+              TarGzArchive.ArchiveEntry(sf.archivePath, bytes, mtime)
+            }
+            SecretsCrypto.encrypt(secretArchiveEntries, passChars, opts.kdfIterations) match
+              case Left(err) => return Left(err)
+              case Right((encBytes, meta)) =>
+                encryptionMeta = Some(meta)
+                itemsBuilder += ManifestItem(SecretsBundleFileName, "secrets", encBytes.length.toLong, sha256Hex(encBytes))
+                entriesBuilder += TarGzArchive.ArchiveEntry(SecretsBundleFileName, encBytes, opts.nowMs)
+          finally Arrays.fill(passChars, '\u0000')
 
         val items = itemsBuilder.result()
         val manifest = Manifest(
@@ -82,7 +123,8 @@ object HostMigrationPack:
           allSessions = opts.allSessions,
           items = items,
           sessionStats = sessionStats,
-          secretsMetadata = secretsMeta
+          secretsMetadata = secretsMeta,
+          encryption = encryptionMeta
         )
 
         val categories = items
@@ -123,17 +165,50 @@ object HostMigrationPack:
           case Left(_)        => Nil
       catch case _: Throwable => Nil
 
-  private def collectFiles(dataRoot: os.Path, opts: PackOptions): (List[StagedFile], SessionStats) =
+  /**
+   * 收集随包加密的凭据文件：
+   *   - `secrets/` 顶层常规文件（排除 `.tmp`、`rollback*`）
+   *   - `secrets/.askuser/` 长期命名凭据（排除 `.tmp`）
+   *   - 强制排除 `secrets/.otp/`（一次性验证码及 `.ttl.json`）
+   *   - `<dataRoot>/secrets-meta.json` 与 `<dataRoot>/secrets-catalog.md`
+   */
+  private def collectSecretsFiles(dataRoot: os.Path): List[StagedFile] =
+    val out = List.newBuilder[StagedFile]
+    val secretsDir = dataRoot / "secrets"
+    if os.isDir(secretsDir) then
+      os.list(secretsDir).sortBy(_.last).foreach { p =>
+        val name = p.last
+        if os.isFile(p) && !name.startsWith(".") && !name.endsWith(".tmp") && !name.startsWith("rollback") then
+          out += StagedFile(s"secrets/$name", "secrets", p)
+      }
+      val askUserDir = secretsDir / ".askuser"
+      if os.isDir(askUserDir) then
+        os.walk(askUserDir).filter(os.isFile).sortBy(_.toString).foreach { f =>
+          if !f.last.endsWith(".tmp") && !f.last.startsWith(".") then
+            val rel = f.relativeTo(askUserDir).segments.mkString("/")
+            out += StagedFile(s"secrets/.askuser/$rel", "secrets", f)
+        }
+    addIfFile(dataRoot / "secrets-meta.json", "secrets", "secrets-meta.json", out)
+    addIfFile(dataRoot / "secrets-catalog.md", "secrets", "secrets-catalog.md", out)
+    out.result()
+
+  private def collectFiles(
+    dataRoot: os.Path,
+    opts: PackOptions,
+    sourceDeviceId: Option[String]
+  ): (List[StagedFile], SessionStats) =
     val out = List.newBuilder[StagedFile]
 
-    // 1. Projects (registrations + registration-dir .stand/docs vault + brain; never local workspace source code)
+    // 1. Projects (registrations + registration-dir .stand/docs vault + brain; solidify self/local -> sourceDeviceId)
     val projectsDir = dataRoot / "projects"
     if os.isDir(projectsDir) then
       os.list(projectsDir).sortBy(_.last).foreach { projDir =>
         if os.isDir(projDir) then
           val name = projDir.last
           val pj = projDir / "project.json"
-          if os.isFile(pj) then out += StagedFile(s"projects/$name/project.json", "projects", pj)
+          if os.isFile(pj) then
+            val solidifiedBytes = solidifyProjectDevice(pj, sourceDeviceId)
+            out += StagedFile(s"projects/$name/project.json", "projects", pj, solidifiedBytes)
           collectTree(projDir / ".stand" / "docs", s"projects/$name/.stand/docs", "projects", out)
           collectTree(projDir / "brain", s"projects/$name/brain", "projects", out)
       }
@@ -151,7 +226,6 @@ object HostMigrationPack:
         if os.isDir(entry) && includedSessionIds.contains(entry.last) then
           collectTree(entry, s"uploads/${entry.last}", "uploads", out)
         else if os.isDir(entry) then
-          // Preserve ask-* uploads under uploads/<root>/ask-* when ask sessions are included
           os.list(entry).filter(sub => sub.last.startsWith(SessionRetentionPolicy.AskPrefix)).foreach { askSub =>
             if includedSessionIds.contains(askSub.last) then
               if os.isDir(askSub) then collectTree(askSub, s"uploads/${entry.last}/${askSub.last}", "uploads", out)
@@ -166,7 +240,9 @@ object HostMigrationPack:
           collectTree(entry, s"tool-results/${entry.last}", "tool-results", out)
       }
 
-    // 4. Ask index, tasks, delegates, chains, memory-db, config, plugins (never device.json / secrets / search-index / history)
+    // 4. Ask index, tasks, delegates, chains, memory-db, config, plugins
+    //    (forced exclusions: device.json, neblink/*, auth.json, daemons.json, .pid*, device-zone-lock/,
+    //     portal-uplink-deadletter/, layout.json, active-account, accounts/, pending-claim/, search-index/, history/, logs/)
     addIfFile(dataRoot / "ask" / "index.json", "ask", "ask/index.json", out)
     addIfFile(dataRoot / "tasks-v2.json", "tasks", "tasks-v2.json", out)
     collectTree(dataRoot / "tasks", "tasks", "tasks", out)
@@ -175,11 +251,26 @@ object HostMigrationPack:
     collectTree(dataRoot / "memory-db", "memory-db", "memory-db", out)
     collectTree(dataRoot / "plugins", "plugins", "plugins", out)
     collectTree(dataRoot / "weekly-report", "config", "weekly-report", out)
-    List("config.json", "nebflow.json", "daemons.json", "friend-remarks.json", "actor-watches.json").foreach { f =>
+    List("config.json", "nebflow.json", "stand.json", "models.json", "model-chains.json", "preferences.json",
+         "Soul.md", "User.md", "friend-remarks.json", "actor-watches.json").foreach { f =>
       addIfFile(dataRoot / f, "config", f, out)
     }
 
     (out.result(), sessionStats)
+
+  private def solidifyProjectDevice(pj: os.Path, sourceDeviceId: Option[String]): Option[Array[Byte]] =
+    sourceDeviceId.flatMap { sid =>
+      try
+        val raw = os.read(pj)
+        io.circe.parser.parse(raw).toOption.flatMap { json =>
+          val curDev = json.hcursor.get[String]("device").toOption.map(_.trim).getOrElse("")
+          if curDev.isEmpty || ProjectOrigin.isSelfLiteral(curDev) then
+            val updated = json.deepMerge(Json.obj("device" -> Json.fromString(sid)))
+            Some(updated.noSpaces.getBytes(StandardCharsets.UTF_8))
+          else None
+        }
+      catch case _: Throwable => None
+    }
 
   private def collectSessions(
     sessionsDir: os.Path,
