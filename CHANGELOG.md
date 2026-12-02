@@ -7,6 +7,44 @@
 - Add the ELI5 conclusion/report writing principle and a creation-stamp-gated validator rule; existing documents are not newly failed by this rule.
 - Portal 压缩降流量 B2/B3/B4（契约 v1.4 增量）：`body_frame` 加可选 `enc`（none|gzip，缺省缺字段＝none，旧帧逐字节不变；v2 协商＋请求方 `x-neblink-body-enc: gzip` 声明双门控才压，类型表＋512B 小帧门＋4MiB 发送/解压同钳帽）；`relay_response` 输出压缩通道（请求方 `relay_request.params` 声明 `respEnc: "gzip"`，应答方达标才把 output 换成 `NEBGZ1:` 标记形态，16MiB 帽，解码失败按协议错整请求报错）；面板解码模块 `portalEnc.js`（DecompressionStream 解 gzip 帧循环＋同帽同纪律，能力缺失即不声明、面板照常工作）。向量文件升 v1.4（v1.3 的 50 条逐字节保头＋4 条 body_frame enc 向量）；今天线上 relay echo 门未放开 ⇒ 全链行为与历史逐字一致、零流量变化。
 
+
+## 2026.12.02-beta.1
+
+### 界面
+
+- 后台面板新增浏览器围观入口：面板行围观钮（未挂载/无会话/接管中三态投影）、围观签只读模式（输入面不渲染、1–3x 缩放保留）、接管请求 Pop 卡（短名/URL/理由事实行＋「在 Canvas 打开」＋状态行）。
+- 主会话补页账本去重与 Ask 缝行位移补偿：修复消息重复显示与底锚定列盒跳动。
+- 引用 chip 居中结构性修与右键菜单范围收紧（无内容盒回退行矩形、盒外整菜单不弹）；Ask 代码块加复制按钮。
+- 手机端中继票过期自愈：乐观打开失败接静默重座伞（重试恰一次，不可用才落红字）、临期票可见期静默续期；中继门拒与引擎凭据判定拒文案分流。
+- 后台面板终态可读、逐行删除/恢复、服务端真删除与一键清账。
+- 浏览器动词面扩到 16 名：页签池三动词与录制两动词入口同步面板。
+
+### 能力
+
+- 浏览器工具：browser_login 两段式人在环登录（判据与 seed 同源）；browser_download_batch 清单驱动批量下载（预探针/断点续传/终局对账）；页签池 tabsList/tabsOpen/tabsClose（按站复用、闲置 TTL+LRU 回收）；recordStart/recordStop 录制 WebM（CDP 截帧＋ffmpeg 编码）；BrowserEvidence 证据批次（截图/下载产物随批 manifest、TTL 可清扫）；完成桥迟答 outbox 化（认领即入箱、已投递幂等、启动扫重投）。
+- 桌面控制：写类五动词（点击/键入/按键/滚动/聚焦）带逐条确认卡；macOS 写类执行体（osascript/System Events 语义面＋Quartz CGEvent 坐标备选、密码框双层红线）。
+- 登录架构落地：网关有界多槽＋boot 登录腿；CLI authorizeUrl 两入口＋槽轮询＋409 接管确认；控制台零登录 UI。
+- LLM 失败静默自恢复：静默退避阶梯（5s→300s 封顶无放弃轮）、AgentControl 台账、Mail 门双文案、重启对账缺口（未答卡重挂/requesterGone 闸）；Irical 条目请求 gzip 与首字节前短退避重试。
+- 统一出站网络层：阶段 0b/1/2/3 全量收编（构造进层、消费留腿、行为逐字节不变），阶段 3 豁免清零；新增 conn-event 连接事件观测（p2p/回退状态机/更新检查）与诊断面（legFacts/NetLayerDiagnostics）。
+- 宿主保护第一期：守护默认在岗＋去版本化＋boot 对账改写权闸门；自启动作直启 java 化＋ps1 解析闸＋清账闸活账保全；堆上限可调（缺省自动档）；磁盘 A 档水位闸（低水位告警＋新附件上传写闸＋GET /api/health/disk 读数面，探测失败 fail-open、判低含等号、回升即恢复）。
+- 中继压缩降流量：body_frame 可选 gzip 与 relay_response 压缩输出（契约 v1.4；v2 协商＋声明头双门控，缺省行为与历史逐字一致）＋面板 portalEnc.js 解码。
+- 其他：缓存保温与冷态小模型预压缩；Canvas 记忆阶段一；个人主页；agent 跨设备文件传输（scope=xfer）；stand-plugins Windows 安装/回滚 CLI；视觉报告 ELI5 原则与创建戳闸。
+
+### 修复
+
+- Windows Canvas 页签同文件去重点段身份边界（标签无法切换）；历史消息引用入口；上滑补页注入事件漏显；Enter 发送后焦点留在输入框。
+- LLM 失败卡片不再错标陈旧 preferred；provider unknown 归组缺口（内部工具循环归引擎故障、传输中断可证呈现）；跨机 Pop 交付 filePath {device,path} 引用对象。
+- 远端 Bash 后台取消/等待不再注入执行 timeout；Delegate 空转终轮不再提前 Completed；Windows 任务台账写入 AccessDenied 退避重试。
+- webpageshot root escape；NebLink 恢复期负缓存；worker-executor-only 收口；录制 isLive 改端口即真相（Edge 自重启换主进程误判）。
+
+### 已知问题
+
+- 云 CI 打包作业保持 FROZEN（本地构建为权威产物），本版由发布负责人手动发布。
+- 磁盘 B 档（低水位主动清理）未裁，本版只落 A 档告警＋写闸。
+- 浏览器 E2E 在本机以 chrome-headless-shell 兼容执行（headed 浏览器 re-exec 环境面）；手机端中继自愈实机验证留作者。
+- scala-layers 两处环边（shared→net 单池合一、net→shared 0b 观测面）具名登记豁免，待阶段 4 退役。
+- 静态闸基点既有红（Windows 环境面：TIME_WAIT 分类/poll/8s occupant/404/400/sweep/os-lib 盘符等）照台账保留。
+
 ## 2026.11.26-beta.1
 
 ### 界面
