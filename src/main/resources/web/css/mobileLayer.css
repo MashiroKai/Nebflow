@@ -5421,9 +5421,12 @@ body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-finish 
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-zoom {
   left: var(--ds-space-4);
 }
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-watch-bridge,
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-ref-select.takeover-select {
   left: calc(var(--ds-space-4) + var(--mtap-lg) + var(--ds-space-2));
+}
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-watch-bridge {
+  left: auto;
+  right: var(--ds-space-4);
 }
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-more {
   left: auto;

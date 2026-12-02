@@ -192,6 +192,146 @@ try {
   });
   failures.push(...issues);
   await context.close();
+
+  // 底部工具条左右分组规则（fix/bu-toolbar-split）：
+  // 校验桌面(1280x800)与手机(390x844)下 BU 接管态与围观态的底部工具条：
+  // 工具组（左下：.takeover-zoom, .takeover-select）全部位于容器左半区；
+  // 动作组（右下：.takeover-more, .takeover-finish / .nf-watch-bridge）全部位于容器右半区；
+  // 两组互不重叠、顺序正确，手机端不落入 #mobile-dock 区域。
+  const splitNegative = process.env.CANVAS_BUTTON_NEGATIVE === 'toolbar-split';
+  for (const vp of [
+    { name: 'desktop1280', width: 1280, height: 800, hasTouch: false },
+    { name: 'mobile390', width: 390, height: 844, hasTouch: true },
+  ]) {
+    const vpCtx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.hasTouch });
+    const { page: vpPage, boot: vpBoot } = await createSession({ newPage: () => vpCtx.newPage() }, { width: vp.width, height: vp.height, baseURL: 'https://stand.test/' });
+    await vpBoot();
+    if (vp.hasTouch) await vpPage.waitForSelector('body.mobile-layer');
+    await vpPage.evaluate(async (isMobile) => {
+      const { openWorkspaceItem } = await import('/js/canvas.js');
+      await openWorkspaceItem({
+        id: 'browser-watch:agent-split',
+        itemType: 'browser-watch',
+        ticket: 'wtk-split-1',
+        agentSessionId: 'agent-split',
+        agentName: 'AgentSplit',
+      });
+      const s = (await import('/js/state.js')).default;
+      s.ws.onmessage({ data: JSON.stringify({
+        type: 'activeAgents',
+        agents: [{ sessionId: 'agent-split', agentId: 'agent-split', agentName: 'AgentSplit', browserWatch: { available: true, session: true, takingOver: false, pendingRequest: 'req-split-1' } }],
+      }) });
+      if (isMobile) {
+        const { dockTo } = await import('/js/mobile/navController.js');
+        dockTo('canvas');
+      }
+    }, vp.hasTouch);
+    await settle(vpPage);
+
+    const watchIssues = await vpPage.evaluate(({ vpName, isMobile }) => {
+      const errs = [];
+      const vis = e => { if (!e) return false; const s = getComputedStyle(e); return e.getClientRects().length > 0 && s.display !== 'none' && s.visibility === 'visible' && Number(s.opacity) > 0; };
+      const pane = document.querySelector('.canvas-tab-pane[data-type="browser-watch"]');
+      if (!pane) return [`${vpName} watch: missing pane`];
+      const pr = pane.getBoundingClientRect();
+      const midX = pr.left + pr.width / 2;
+      const zoom = pane.querySelector('.takeover-zoom');
+      const bridge = pane.querySelector('.nf-watch-bridge');
+      if (!vis(zoom)) errs.push(`${vpName} watch: .takeover-zoom not visible`);
+      if (!vis(bridge)) errs.push(`${vpName} watch: .nf-watch-bridge not visible`);
+      if (vis(zoom) && vis(bridge)) {
+        const zr = zoom.getBoundingClientRect();
+        const br = bridge.getBoundingClientRect();
+        if (zr.right > midX + 1) errs.push(`${vpName} watch: .takeover-zoom crossed midX (${Math.round(zr.right)} > ${Math.round(midX)})`);
+        if (br.left < midX - 1) errs.push(`${vpName} watch: .nf-watch-bridge crossed midX (${Math.round(br.left)} < ${Math.round(midX)})`);
+        if (zr.right >= br.left) errs.push(`${vpName} watch: left/right overlap`);
+        if (isMobile) {
+          const dock = document.querySelector('#mobile-dock');
+          const dr = dock ? dock.getBoundingClientRect() : null;
+          if (dr && dr.height > 0 && (zr.bottom > dr.top + 1 || br.bottom > dr.top + 1)) {
+            errs.push(`${vpName} watch: buttons overlap #mobile-dock`);
+          }
+        }
+      }
+      return errs;
+    }, { vpName: vp.name, isMobile: vp.hasTouch });
+    failures.push(...watchIssues);
+
+    await vpPage.evaluate(async () => {
+      const { openWorkspaceItem } = await import('/js/canvas.js');
+      await openWorkspaceItem({
+        id: 'browser-takeover:req-split-1',
+        itemType: 'browser-takeover',
+        correlationId: 'req-split-1',
+        ticket: 'ttk-split-1',
+      });
+    });
+    await settle(vpPage);
+
+    if (splitNegative) {
+      await vpPage.evaluate(() => {
+        const pane = document.querySelector('.canvas-tab-pane[data-type="browser-takeover"]');
+        const more = pane?.querySelector('.takeover-more');
+        const finish = pane?.querySelector('.takeover-finish');
+        if (more) { more.style.setProperty('left', '120px', 'important'); more.style.setProperty('right', 'auto', 'important'); }
+        if (finish) { finish.style.setProperty('left', '172px', 'important'); finish.style.setProperty('right', 'auto', 'important'); }
+      });
+    }
+
+    const splitIssues = await vpPage.evaluate(({ vpName, isMobile }) => {
+      const errs = [];
+      const vis = e => { if (!e) return false; const s = getComputedStyle(e); return e.getClientRects().length > 0 && s.display !== 'none' && s.visibility === 'visible' && Number(s.opacity) > 0; };
+      const checkSplit = (paneSel, leftSels, rightSels, label) => {
+        const pane = document.querySelector(paneSel);
+        if (!pane) { errs.push(`${vpName} ${label}: missing pane ${paneSel}`); return; }
+        const pr = pane.getBoundingClientRect();
+        const midX = pr.left + pr.width / 2;
+        const leftRects = [];
+        const rightRects = [];
+        for (const s of leftSels) {
+          const el = pane.querySelector(s);
+          if (!vis(el)) { errs.push(`${vpName} ${label}: ${s} not visible`); continue; }
+          const r = el.getBoundingClientRect();
+          leftRects.push({ s, r });
+          if (r.right > midX + 1) errs.push(`${vpName} ${label}: left tool ${s} crossed midX (${Math.round(r.right)} > ${Math.round(midX)})`);
+        }
+        for (const s of rightSels) {
+          const el = pane.querySelector(s);
+          if (!vis(el)) { errs.push(`${vpName} ${label}: ${s} not visible`); continue; }
+          const r = el.getBoundingClientRect();
+          rightRects.push({ s, r });
+          if (r.left < midX - 1) errs.push(`${vpName} ${label}: right action ${s} crossed midX (${Math.round(r.left)} < ${Math.round(midX)})`);
+        }
+        if (leftRects.length >= 2 && leftRects[0].r.right > leftRects[1].r.left + 1) {
+          errs.push(`${vpName} ${label}: left tools overlap (${leftRects[0].s} right=${Math.round(leftRects[0].r.right)} > ${leftRects[1].s} left=${Math.round(leftRects[1].r.left)})`);
+        }
+        if (rightRects.length >= 2 && rightRects[0].r.right > rightRects[1].r.left + 1) {
+          errs.push(`${vpName} ${label}: right actions overlap (${rightRects[0].s} right=${Math.round(rightRects[0].r.right)} > ${rightRects[1].s} left=${Math.round(rightRects[1].r.left)})`);
+        }
+        if (leftRects.length && rightRects.length) {
+          const maxLeftRight = Math.max(...leftRects.map(x => x.r.right));
+          const minRightLeft = Math.min(...rightRects.map(x => x.r.left));
+          if (maxLeftRight >= minRightLeft) errs.push(`${vpName} ${label}: left/right groups overlap (${Math.round(maxLeftRight)} >= ${Math.round(minRightLeft)})`);
+        }
+        if (isMobile) {
+          const dock = document.querySelector('#mobile-dock');
+          const dr = dock ? dock.getBoundingClientRect() : null;
+          if (dr && dr.height > 0) {
+            for (const x of [...leftRects, ...rightRects]) {
+              if (x.r.bottom > dr.top + 1) errs.push(`${vpName} ${label}: ${x.s} overlaps #mobile-dock (${Math.round(x.r.bottom)} > ${Math.round(dr.top)})`);
+            }
+          }
+        }
+      };
+
+      // 接管态：左下工具组 [.takeover-zoom, .takeover-select]，右下动作组 [.takeover-more, .takeover-finish]
+      checkSplit('.canvas-tab-pane[data-type="browser-takeover"]', ['.takeover-zoom', '.takeover-select'], ['.takeover-more', '.takeover-finish'], 'takeover');
+      return errs;
+    }, { vpName: vp.name, isMobile: vp.hasTouch });
+
+    failures.push(...splitIssues);
+    await vpCtx.close();
+  }
 } finally { await browser.close(); }
 if (failures.length) { console.error(`canvas-buttons FAIL (${failures.length} hits)\n` + failures.join('\n')); process.exitCode = 1; }
 else console.log('canvas-buttons PASS: shared face, rendered registration and overlap guard');
