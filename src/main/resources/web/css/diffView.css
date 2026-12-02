@@ -1186,6 +1186,11 @@ span.nf-rcpt-note { cursor: default; }
 body.mobile-layer .canvas-tab-pane .nf-dv-subbar {
   top: var(--dv-subbar-top, calc(var(--mf-strip-h, 48px) + var(--ds-space-1, 4px)));
 }
+/* ⑤ 正文初态占位（收尾令 2026-12-02 14:5x「胶囊压正文首行要有占位或让位」）：
+   --dv-clear-top（shell.js 座位同步写在 pane 上 = 胶囊底缘 − 正文根顶 + 一档呼吸）
+   让首屏内容让出胶囊高度——占位随流滚走，内容照常从胶囊下滚过（灵动岛同一读法，
+   滚动不重算占位）。变量缺省 0 = 无胶囊面零回归。 */
+.canvas-tab-pane .nf-dv .cm-scroller { padding-top: var(--dv-clear-top, 0px); }
 /* 胶囊本体（.tfl-capsule）在本面的两处语境校正：容器不是可点钮（待办胶囊点击
    开面板，本胶囊只承载信息与导航箭头）⇒ cursor 归默认；箭头 ‹ › 从 44px 触控盒
    降为胶囊内小件，命中面用透明 padding 外扩补回 ≥44px 高（26px 胶囊装不下

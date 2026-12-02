@@ -160,12 +160,27 @@ export function mountShell(root, opts) {
   nav.append(prevBtn, pos, nextBtn);
   capsule.append(nav);
   subbar.append(capsule);
-  root.prepend(subbar);
 
-  // ── 悬浮座纵位同步（反馈批 r3 修补 2026-12-02）：实测几何写入
-  //    `--dv-subbar-top`，CSS 只消费该变量（缺省回退各档原值）。基座两把尺
-  //    （都读**真实 rect**，不读 token 链 —— --mf-strip-h 是 var(--mchrome-clear)
-  //    的 calc 链，自定义属性 getComputedStyle 不化简 calc，parseFloat 必 NaN）：
+  // ── 收尾令（2026-12-02 14:5x 退回①）：**同带已有组件自建标题胶囊**（页/流形态
+  //    title chip：「notes.md · +N −M · N 块待审」，index.js hasOwnTitle）且本面在
+  //    canvas pane 内走浮动座时——浮动状态胶囊再挂上去就是同带相撞 + 信息重复
+  //    （实拍 askreview 页签胶囊压住标题胶囊半截）⇒ 跳挂浮动胶囊。文件页签 Diff
+  //    视角（chrome:'tab'，无自建标题）不受影响——灵动岛胶囊照常；纯流形态（无
+  //    pane，静态流内行）也不受影响（无相撞面，既有行为保留）。元素仍创建（返回
+  //    值 API 兼容），只是不入树。
+  const pane = root.closest ? root.closest('.canvas-tab-pane') : null;
+  const skipFloat = opts.hasOwnTitle === true && !!pane;
+  let seatRaf = 0;
+  let seatObs = null;
+  let clearPending = false;
+
+  if (!skipFloat) root.prepend(subbar);
+
+  // ── 悬浮座纵位同步 + 正文初态占位（退回修补 + 收尾令 14:5x ③）：实测几何写入
+  //    pane 级 `--dv-subbar-top`（胶囊 top）与 `--dv-clear-top`（正文初态让位），
+  //    CSS 只消费（缺省回退原值/0）。基座两把尺（都读**真实 rect**，不读 token 链
+  //    —— --mf-strip-h 是 var(--mchrome-clear) 的 calc 链，自定义属性
+  //    getComputedStyle 不化简 calc，parseFloat 必 NaN）：
   //    · 桌面 = 卡头胶囊 `.canvas-header` 底缘 + --ds-space-2 —— 挂在 header
   //      **下方**（实拍 top:12px 与 header 同带居中 = 被盖不可见，硬伤①）；
   //    · 手机 = `.mf-strip` 底缘 + --ds-space-1（与 CSS 的 --mf-strip-h 档同一读法）。
@@ -173,10 +188,12 @@ export function mountShell(root, opts) {
   //      pane 流内首件）在场 ⇒ 其底缘 + --ds-space-1 与基座取大 —— 胶囊让到
   //      提示条下方，撤场/滚走即回常位（硬伤②最小让位；提示条体系归既有批，
   //      这里只读几何，不碰通知逻辑）。
-  const pane = root.closest ? root.closest('.canvas-tab-pane') : null;
-  let seatRaf = 0;
-  let seatObs = null;
-  const seatSync = () => {
+  //    · 占位（③）：--dv-clear-top = 首行顶距胶囊底缘的差额（**按 .cm-line 实测**，
+  //      根内已有安全顶/内距不可粗算）+ --ds-space-2，累加到 cm-scroller padding-top
+  //      —— 首屏内容让出胶囊高度，滚动语义不变（占位随流滚走，内容从胶囊下滚过，
+  //      灵动岛同一读法）。**只在挂载/提示条挂撤/resize 且未滚动时重算**，滚动不
+  //      重算 —— 占位是静态的，正文照常从胶囊下滚过，不被动态顶开。
+  const seatSync = (withClear) => {
     seatRaf = 0;
     if (!pane || !pane.isConnected) return;
     const paneTop = pane.getBoundingClientRect().top;
@@ -185,9 +202,6 @@ export function mountShell(root, opts) {
     const sp1 = num(tok.getPropertyValue('--ds-space-1')) || 4;
     const sp2 = num(tok.getPropertyValue('--ds-space-2')) || 8;
     const mobile = document.body.classList.contains('mobile-layer');
-    // 基座读**真实几何**（条带/header 的 rect 底缘），不读 token 链 —— --mf-strip-h
-    // 是 var(--mchrome-clear)（calc 链），自定义属性 getComputedStyle 不化简 calc，
-    // parseFloat 必NaN（实测 topVar 落 48 缺省 ≠ 实际 72）。
     const strip = mobile ? document.querySelector('.mf-strip') : null;
     const header = mobile ? null : document.querySelector('.canvas-header');
     const base = mobile
@@ -201,15 +215,40 @@ export function mountShell(root, opts) {
     const hintMin = hint && hint.getClientRects().length
       ? Math.round(hint.getBoundingClientRect().bottom - paneTop) + sp1
       : 0;
-    subbar.style.setProperty('--dv-subbar-top', `${Math.max(base, hintMin)}px`);
+    const top = Math.max(base, hintMin);
+    pane.style.setProperty('--dv-subbar-top', `${top}px`);
+    if (withClear) {
+      // 占位（③）按**首行实位**精算（根内已有安全顶/内距，粗算会过让）：首行顶
+      // 距胶囊底缘不足一档呼吸 ⇒ 把差额累加到 --dv-clear-top（CSS = cm-scroller
+      // padding-top）。只修初态：scroller 已滚动（scrollTop>0）时不占位——正文
+      // 该从胶囊下滚过，不该被顶开。
+      const sc = root.querySelector('.cm-scroller');
+      if (sc && sc.scrollTop <= 0) {
+        const capH = Math.round(capsule.getBoundingClientRect().height) || 26;
+        const capBottomVp = paneTop + top + capH;
+        const line = root.querySelector('.cm-line');
+        const lineTop = line ? line.getBoundingClientRect().top : null;
+        const cur = parseFloat(getComputedStyle(sc).paddingTop) || 0;
+        const need = lineTop != null ? Math.max(0, capBottomVp + sp2 - lineTop) : 0;
+        pane.style.setProperty('--dv-clear-top', `${Math.round(cur + need)}px`);
+      }
+    }
   };
-  const seatQueue = () => { if (!seatRaf) seatRaf = requestAnimationFrame(seatSync); };
-  if (pane) {
-    seatSync();
-    seatObs = new MutationObserver(seatQueue);              // 提示条挂/撤 ⇒ 重测
+  const seatQueue = (withClear) => {
+    if (withClear) clearPending = true;
+    if (!seatRaf) seatRaf = requestAnimationFrame(() => {
+      seatRaf = 0;
+      const wc = clearPending;
+      clearPending = false;
+      seatSync(wc);
+    });
+  };
+  if (pane && !skipFloat) {
+    seatQueue(true);
+    seatObs = new MutationObserver(() => seatQueue(true));   // 提示条挂/撤 ⇒ 座位+占位都重算
     seatObs.observe(pane, { childList: true });
-    pane.addEventListener('scroll', seatQueue, { passive: true });   // 提示条随流滚走 ⇒ 回常位
-    window.addEventListener('resize', seatQueue);
+    pane.addEventListener('scroll', () => seatQueue(false), { passive: true });  // 滚动只让位，占位不重算
+    window.addEventListener('resize', () => seatQueue(true));
   }
 
   // ── 计数与导航（末块 › 绕回首块；‹ 对称 —— M12）──────────────────────────

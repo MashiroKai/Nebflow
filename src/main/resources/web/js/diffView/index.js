@@ -608,6 +608,7 @@ export async function mountDiff(host, opts = {}) {
   const shellApi = mountShell(root, {
     adapter,
     info: tabChrome ? titleInfo : null,
+    hasOwnTitle: !!(titleInfo && !tabChrome),   // 组件已自建标题胶囊（页/流形态）——壳层据此跳挂浮动胶囊
     tt,
   });
 
