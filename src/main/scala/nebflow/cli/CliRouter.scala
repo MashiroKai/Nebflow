@@ -324,11 +324,19 @@ object CliRouter:
       // 工具 CLI 原生化批（作者令 2026-12-01）：`recall` 是纯本机面（进程内
       // SQLite 检索/建库，零网关零外部脚本）——help 离线组与免网关分发的同款
       // 判据（health/logs/secrets 族）。
-      "recall"
+      "recall",
+      // 宿主保护第一期（heap-cap 支，2026-12-02）：`jvm-args` 是纯本机读面
+      // （JvmHeapPlan 解析链 + 本进程参数，零网关）——离线归类同 recall 判据；
+      // 网关不在时恰恰更该可用（配置坏/起不来的场景要先看堆面）。
+      "jvm-args"
     )
 
   private val OfflineSubcommands: Set[(String, String)] = Set(
     ("skill", "audit"),
+    // 自启自检面（宿主保护第一期 2026-12-02）：`autostart audit` 是纯读对账
+    // （schtasks/PowerShell 只查 + 本机文件读），零写零启停——网关不在时恰恰
+    // 更该可用（「蓝屏后回旧包」的场景引擎多半已经不在跑）。同一 T10 判据。
+    ("autostart", "audit"),
     // 只读、纯本机，不经网关：配置校验尤其必须在「网关起不来」时可用，否则
     // 配置坏掉的场景下校验器本身就不可达。沿用 T10 的同一分类机制（见
     // isOfflineCmd 注释），不新造第二套「可离线子命令」判据。

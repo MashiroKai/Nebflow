@@ -396,7 +396,10 @@ object LlmInterface extends LlmRuntime:
             .version(java.net.http.HttpClient.Version.HTTP_1_1)
             .connectTimeout(java.time.Duration.ofSeconds(Defaults.LlmConnectTimeoutSec.toLong))
         ).build()
-        val backend = HttpClientFs2Backend.usingClient[IO](client, dispatcher)
+        // irical-gzip-retry 批（2026-12-02，A2）：per-attempt 后端同样套 host 级重试档案——
+        // 生产流式路径走 attemptBackend（见 OpenAiAdapter/AnthropicAdapter），不包则白名单
+        // host 的流式请求漏挂重试面。
+        val backend = PreFirstByteRetryBackend.retryingBackend(HttpClientFs2Backend.usingClient[IO](client, dispatcher))
         val abort = abortedRef.set(true) *> IO(abortHttpClient(client)).attempt.void
         val release =
           IO(abortHttpClient(client)).attempt.void *>
@@ -544,7 +547,11 @@ object LlmInterface extends LlmRuntime:
           // JDK default connect timeout is infinite).
           .connectTimeout(java.time.Duration.ofSeconds(Defaults.LlmConnectTimeoutSec.toLong))
       ).build()
-      val backend = HttpClientFs2Backend.usingClient[IO](httpClient, dispatcher)
+      // irical-gzip-retry 批（2026-12-02，A2）：host 级首字节前短退避重试档案——同 host
+      // 全部 provider 条目共享（缺省 sub.lrical.com），send 抛错（首字节前）且 err ∈
+      // {对端断连族, 建连超时} 才重试（1s/3s ≤2 次）；send 返回后绝不重试。非白名单 host
+      // 逐字节直达底层后端（零行为变化）。详见 PreFirstByteRetryBackend。
+      val backend = PreFirstByteRetryBackend.retryingBackend(HttpClientFs2Backend.usingClient[IO](httpClient, dispatcher))
       // Release is idempotent: both the graceful `.guarantee` path (server
       // stopped normally) and the JVM shutdown hook (Ctrl+C / SIGTERM) call
       // it, and either may win the race. The guard makes the second call a
@@ -1803,10 +1810,15 @@ object LlmInterface extends LlmRuntime:
                           inactivityTimeout(
                             noProgressTimeoutOverride.getOrElse(Defaults.LlmStreamNoProgressTimeoutSec.seconds),
                             noProgressTimeoutOverride.getOrElse(Defaults.LlmStreamNoProgressTimeoutSec.seconds),
+                            // llm-silent-recovery（作者设计令 2026-12-02 00:43）：流停摆/超时
+                            // 属「静默重试」族 —— 外层守卫升格为 typed StreamInactivityTimeout
+                            // （transientPhase2=true），与内层看门狗同一异常类型，走到 agent 层
+                            // 的 retryable/冻结退避链（退避封顶 5min，无放弃轮），不再 Permanent
+                            // fail-fast 停摆等外部事件（2026-12-01 夜两次 600s 停摆实证）。
+                            transientPhase2 = true,
                             // 时间基修正（hostresume 批 2026-09-22，设计卡 §4 #5，D-3 裁定「扣睡眠
                             // 后仍 Permanent」）：宿主睡眠冻结秒经 PowerStateTracker 扣减，跨睡眠
-                            // 不再误触整流硬超时；超时分类仍是 plain TimeoutException → Permanent
-                            // fail-fast（禁重分类 Transient）。空窗集 / kill-switch ⇒ 逐字节现状。
+                            // 不再误触整流硬超时。空窗集 / kill-switch ⇒ 逐字节现状。
                             effectiveElapsed = nebflow.shared.PowerStateTracker.effectiveElapsed
                           )
                         )

@@ -232,6 +232,18 @@ object Defaults:
   val TimeDisciplineRule: String = PromptCatalog.Shared.TimeDisciplineRule
 
   /**
+   * 动态插件加载用法节（dynload-layer2 批，作者令三连：02:02→02:22「两层」→
+   * 08:12「使用cli来查询和加载…在system prefix里教如何使用」→ 08:27「动态加载的
+   * 单位是插件」）。段体 = 本常量——**所有会话同一份、逐字节稳定**（改令硬约束：
+   * 不随挂载情况变化，缓存友好）；注入面 = `PromptSections` order-380 条件段
+   * （条件 = `dynload.agentLoad.enabled`，默认开）。静态体落 systemStable
+   * （生命周期节点重建时携带）。约 70 tokens。
+   */
+  val DynamicPluginLoadRule: String =
+    """── Dynamic plugin loading ──
+      |Plugins extend your capabilities (tools, skills, MCP servers). Mounted plugins are ready to use; other installed plugins are NOT preloaded. Run `stand plugin available` to list installed-but-unmounted plugins for this session (pass --json for machine-readable output), and `stand plugin mount <name>` to mount one — mounting asks the user for confirmation via a permission card and takes effect from your NEXT turn (tools appear in your tools array then). Only call tools that appear in your tools array; never fabricate tool names.""".stripMargin
+
+  /**
    * A 段（等待屏障）开关：delegate 会话结束回合时存在未结等待型后台作业 ⇒
    * 不终态化（hold + 完成通知唤醒 + 复检），对齐 Project node 完成闸语义。
    * 默认 **true**（作者令本体行为）；现读 prop `nebflow.delegate.completionHold.enabled`
@@ -2410,6 +2422,34 @@ object Defaults:
     sys.props.get("nebflow.llm.requestGzipHosts") match
       case Some(v) => v.split(',').map(_.trim.toLowerCase(java.util.Locale.ROOT)).filter(_.nonEmpty).toSet
       case None => Set("sub.lrical.com")
+
+  /**
+   * 首字节前短退避重试 host 白名单（irical-gzip-retry 批 2026-12-02，`-Dnebflow.llm.preFirstByteRetryHosts`）。
+   *
+   * 触发面（传输层 [[nebflow.llm.PreFirstByteRetryBackend]]）：`send` 抛错（= 响应头未达，即首字节前）
+   * 且 err ∈ {RemoteDisconnected 族（对端关闭／重置／EOF），HttpConnectTimeoutException（建连超时）}；
+   * 短退避 1s→3s，最多重试 2 次。**send 一旦返回（响应头已达）绝不重试**——首字节后的流中断沿用既有
+   * 失败面，不重发、不重复计费。预算：3 发 × 30s 建连超时 + 1s + 3s = 94s < 120s（irical 并发矩阵
+   * §一超时口径）。请求级 readTimeout 抛的 HttpTimeoutException **不在**重试面（挂死腿单发 600s 已是
+   * 既有行为上限，若纳入重试会把总耗时放大 3 倍）。
+   *
+   * 缺省 `sub.lrical.com`：维护者已确认该中转层对超时请求会主动 FIN、且失败请求未达后端（访问日志），
+   * 重试不会重复处理。host 级传输档案——同 host 的全部 provider 条目共享，其它提供方逐字节不变。
+   */
+  def LlmPreFirstByteRetryHosts: Set[String] =
+    sys.props.get("nebflow.llm.preFirstByteRetryHosts") match
+      case Some(v) => v.split(',').map(_.trim.toLowerCase(java.util.Locale.ROOT)).filter(_.nonEmpty).toSet
+      case None => Set("sub.lrical.com")
+
+  /** 首字节前重试次数上限（`-Dnebflow.llm.preFirstByteRetryMaxRetries`；1–2 次，缺省 2，>2 视为未配置）。 */
+  def LlmPreFirstByteRetryMaxRetries: Int =
+    sys.props.get("nebflow.llm.preFirstByteRetryMaxRetries").flatMap(_.trim.toIntOption).filter(n => n >= 0 && n <= 2).getOrElse(2)
+
+  /** 首字节前重试短退避序列毫秒（`-Dnebflow.llm.preFirstByteRetryBackoffMs`，逗号分隔；缺省 1s／3s）。 */
+  def LlmPreFirstByteRetryBackoffsMs: List[Long] =
+    sys.props.get("nebflow.llm.preFirstByteRetryBackoffMs") match
+      case Some(v) => v.split(',').flatMap(_.trim.toLongOption).filter(_ >= 0).toList
+      case None => List(1000L, 3000L)
 
   /**
    * 按 host 配置的默认最大在飞请求并发上限（`-Dnebflow.llm.hostMaxConcurrency`，格式 `host:N,host2:M`）。

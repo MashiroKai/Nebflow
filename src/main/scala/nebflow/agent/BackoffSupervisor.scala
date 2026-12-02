@@ -1407,17 +1407,19 @@ object BackoffSupervisor:
           .getOrElse("")
         // 冻结通知策略批（2026-11-05 作者令两连：「然后frozen这种可恢复的，不需要通知，」
         // + 10:36「不论是节点还是delegate，由于provider 故障，都不需要向上通知……」）
-        // 的**收窄修订**（监督回执批 2026-11-29 作者令逐字「三个会话都已冻结。 这种静默
-        // 失败 没通知你的是不可接受的，不满足我们的actor设计思想」）：provider 族不再
-        // 零投递——**任何原因族的冻结转移都必须给发起/监督 Actor 一条结构化回执**
-        // （per-event，needsHuman 标注；硬门详见 `DelegateFreeze` 监督回执节头注）。
+        // → 监督回执批（2026-11-29 作者令逐字「三个会话都已冻结。 这种静默失败 没通知
+        // 你的是不可接受的，不满足我们的actor设计思想」）→ **llm-silent-recovery 批
+        //（2026-12-02 作者设计令 00:43 · 设计差距表 #4 收口第二刀）终态口径**：投递
+        // 分族——Escalate 族（tool-failure / engine-fault 确定性缺陷）转移必达一条结构化
+        // 回执；Silent 族（llm-failure / cancelled-by-quota provider 可恢复族）零向上
+        //（静默自恢复机件在背后：退避阶梯封顶 5min 无限轮 + AgentControl 可查）。旧
+        // 11-05 静默总闸 val quiet（Defaults.DelegateFreezeSilence）自 11-29 起只旁路
+        // 聚合告警腿（见 Defaults 文档），冻结腿死值已删（check-freeze-silence ① 随批改锚）。
         // 呈现面分类（FreezeNotice.Tier）原样保留：provider 族 needsHuman=false（面板
         // 「等待恢复」口径不变，自动续跑不变），确定性缺陷 needsHuman=true 且聚合告警
         // 照常由 `FreezeAlertSweep.alertTick` 发（既有去重 claimAlert + 邮箱墓碑，
-        // 与回执面零双发——两类身份各自独立去重）。静默总闸关闭（回滚开关）= 只省
-        // 聚合告警腿，回执面不受其影响（转移必达是本批硬门）。
+        // 与回执面零双发——两类身份各自独立去重）。
         val tier = nebflow.core.delegate.FreezeNotice.tierOfReason(reason, d)
-        val quiet = nebflow.shared.Defaults.DelegateFreezeSilence
         val persistAndAnnounce =
           nebflow.core.delegate.DelegateFreeze
             .park(
@@ -1453,33 +1455,46 @@ object BackoffSupervisor:
               )
               nebflow.core.delegate.DelegateFreeze.markRegistryState(resources, subagentId, reason) *>
                 DelegateBudget.release(subagentId) *>
-                // 监督回执必达（转移现场；不分原因族）：投递经 MailboxProducer ——
-                // 父在盘判定 + mailOnce 幂等入箱 + 就地有限重试 + **门铃**（idle 父
-                // 无需任何人发消息即被 W5 扫箱注入）；身份 = per-event，重试不刷屏。
+                // 监督回执投递分族（llm-silent-recovery 批 2026-12-02 作者设计令 00:43 ·
+                // 设计差距表 #4 收口第二刀，替换旧「必达（不分原因族）」口径）：
+                // Escalate 族（tool-failure / engine-fault 确定性缺陷）照旧必达——投递经
+                // MailboxProducer：父在盘判定 + mailOnce 幂等入箱 + 就地有限重试 + **门铃**
+                // （idle 父无需任何人发消息即被 W5 扫箱注入）；身份 = per-event，重试不刷屏；
                 // 失败不阻断冻结腿其余动作——registry 四槽已落盘 = 持久投递义务，
                 // `FreezeAlertSweep.receiptTick` 每拍补投直至墓碑确认送达。
-                MailboxProducer
-                  .deliver(
-                    resources,
-                    parentSessionId,
-                    receiptEvent,
-                    identity = nebflow.core.delegate.DelegateFreeze.receiptIdentity(subagentId, at),
-                    kind = "delegate-frozen",
-                    coalesce = false,
-                    producer = "backoff-supervisor"
-                  )
-                  .flatMap { r =>
-                    logger.info(
-                      s"[delegate-freeze] supervision receipt for $subagentId (" +
-                        s"${nebflow.core.delegate.DelegateFreeze.wire(reason)}, tier=${nebflow.core.delegate.FreezeNotice
-                            .tierWire(tier)}, needsHuman=${tier == nebflow.core.delegate.FreezeNotice.Tier.Escalate}) " +
-                        s"→ parent $parentSessionId result=$r (per-event identity anchored at frozenAt=$at)"
-                    )
-                  }
-                  .handleErrorWith(e =>
-                    logger
-                      .warn(s"[delegate-freeze] supervision receipt delivery failed for $subagentId: ${e.getMessage}")
-                  ) *>
+                // Silent 族（llm-failure / cancelled-by-quota provider 可恢复族）**零向上**：
+                // 静默重试自恢复对主会话不可见，呈现面 = 面板 digest 帧 + LLM 失败卡 +
+                // `AgentControl status <id>`；本腿只留 INFO 计数，义务台账照旧（恢复腿清槽）。
+                (if tier == nebflow.core.delegate.FreezeNotice.Tier.Escalate then
+                   MailboxProducer
+                     .deliver(
+                       resources,
+                       parentSessionId,
+                       receiptEvent,
+                       identity = nebflow.core.delegate.DelegateFreeze.receiptIdentity(subagentId, at),
+                       kind = "delegate-frozen",
+                       coalesce = false,
+                       producer = "backoff-supervisor"
+                     )
+                     .flatMap { r =>
+                       logger.info(
+                         s"[delegate-freeze] supervision receipt for $subagentId (" +
+                           s"${nebflow.core.delegate.DelegateFreeze.wire(reason)}, tier=${nebflow.core.delegate.FreezeNotice
+                               .tierWire(tier)}, needsHuman=${tier == nebflow.core.delegate.FreezeNotice.Tier.Escalate}) " +
+                           s"→ parent $parentSessionId result=$r (per-event identity anchored at frozenAt=$at)"
+                       )
+                     }
+                     .handleErrorWith(e =>
+                       logger
+                         .warn(s"[delegate-freeze] supervision receipt delivery failed for $subagentId: ${e.getMessage}")
+                     )
+                 else
+                   logger.info(
+                     s"[delegate-freeze] silent-family receipt for $subagentId SUPPRESSED " +
+                       s"(tier=${nebflow.core.delegate.FreezeNotice.tierWire(tier)}; stays off the parent " +
+                       s"session — digest frame + AgentControl remain the visibility surface)"
+                   )
+                 ) *>
                 // 面板即时读数（静默统计帧）：冻结一落盘就刷新「N 条已冻结（可唤醒）」。
                 FreezeAlertSweep
                   .digestTick(resources, wsSend)

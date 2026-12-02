@@ -4,13 +4,13 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.core.ModelRoles
 import nebflow.core.delegate.{ChainStore, DelegateFreeze, DelegateRegistry}
-import nebflow.core.AgentRuntimePort
+import nebflow.core.{AgentRuntimePort, ModelRoles}
 import nebflow.shared.{Defaults, NebflowLogger, PathUtil}
 
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 

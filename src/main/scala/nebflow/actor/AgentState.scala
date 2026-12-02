@@ -175,6 +175,16 @@ case class AgentRecord(
    */
   frozenReason: Option[String] = None,
   /**
+   * llm-silent-recovery 批（2026-12-02 作者设计令 00:43；设计差距表 #6 四元组）：
+   * 错误冻结的「第几次／退避等待／自何时」快照——enterErrorFrozen 写入，恢复
+   * （updateRegistryFrozenReason(None)）与唤醒归零；AgentControl list/status
+   * 的 freeze.wait 行数据源（作者令「agentcontrol 可以查就行」）。
+   */
+  errorFreezeRound: Int = 0,
+  errorFreezeResumeAt: Long = 0L,
+  errorFreezeSince: Long = 0L,
+
+  /**
    * Block 3 循环检测器观测镜像（supervision trio §D2-B）：当前 turn 的
    * 同参同败连续计数 / 非进展轮数——pipeToolExecutions 每轮随 touchRegistryActivity
    * 同步写入。AgentControl list 的 stuck? 列旁显示 loop×N（诊断「高活动零进展」）。

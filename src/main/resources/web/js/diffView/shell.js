@@ -4,8 +4,8 @@
 //
 // 职责（边界铁律：本文件**不得** import CodeMirror 或 Monaco —— 只经
 // EngineAdapter 与引擎通信；换引擎 = 换 adapter，外壳零重写）：
-//   ① 吸顶信息条（.nf-dv-subbar）：文件信息（文件名 + +N/−M）+ `‹ i/N ›` 变更导航。
-//      确认令（派发席 2026-12-01）：吸顶条**只放**这两样 —— 标题/动作区都不进。
+//   ① 吸顶信息条（.nf-dv-subbar）：只留 +N/−M 与 `‹ i/N ›`（定稿 ① 顶部去重，
+//      2026-12-02；文件名归 .canvas-header / .mf-strip 激活芯片，不再三处重复）。
 //   ② 键盘：`n` 下一处 / `N` 上一处 / `Alt+↓` 下一处 / `Alt+↑` 上一处。
 //   ③ 手势：正文水平左滑 >48px = 下一处、右滑 = 上一处；垂直滚动不误触。
 //   ④ 桌面/手机按钮位**唯一落点配置**（DIFF_VIEW_CHROME，见下）——两处布局
@@ -29,29 +29,36 @@
 export const DIFF_VIEW_CHROME = {
   desktop: {
     diffEntry: { seat: 'fab-row', slot: 2, icon: 'diff', title: '进入 Diff 视角' },
-    acceptAll: { seat: 'pane-left', slot: 0, icon: 'check', title: '全部接受' },
-    rejectAll: { seat: 'pane-left', slot: 1, icon: 'x', title: '全部拒绝' },
+    // 定稿 ③（2026-12-02 选 B）：双勾 = 全部剩余块、双叉 = 拒绝全部剩余块 ——
+    // 图标-only 双笔画与块尾单勾/单叉区分；悬停 title =「全部接受 / 全部拒绝」。
+    acceptAll: { seat: 'pane-left', slot: 0, icon: 'checks', title: '全部接受' },
+    rejectAll: { seat: 'pane-left', slot: 1, icon: 'xx', title: '全部拒绝' },
     exit: { seat: 'fab-row', slot: 1, icon: 'eye', title: '回原视角' },
   },
   mobile: {
     diffEntry: { seat: 'fab-row', slot: 2, icon: 'diff', title: '进入 Diff 视角' },
-    acceptAll: { seat: 'band-left', slot: 0, icon: 'check', title: '全部接受' },
-    rejectAll: { seat: 'band-left', slot: 1, icon: 'x', title: '全部拒绝' },
+    acceptAll: { seat: 'band-left', slot: 0, icon: 'checks', title: '全部接受' },
+    rejectAll: { seat: 'band-left', slot: 1, icon: 'xx', title: '全部拒绝' },
     exit: { seat: 'fab-row', slot: 1, icon: 'eye', title: '回原视角' },
   },
 };
 
-/** Chrome 图标字形（SVG path 单源；stroke 族与 viewers/shared.js 同风格）。 */
+/** Chrome 图标字形（SVG path 单源；stroke 族与 viewers/shared.js 同风格）。
+ *  checks/xx = 双勾/双叉（Lucide check-check / x-x 同形对角布局，定稿 ③ 选 B）。 */
 const CHROME_ICONS = {
   diff: '<line x1="6" y1="4" x2="6" y2="20"/><circle cx="6" cy="6" r="2"/><line x1="18" y1="4" x2="18" y2="20"/><circle cx="18" cy="18" r="2"/>',
   check: '<polyline points="20 6 9 17 4 12"/>',
+  checks: '<path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/>',
   x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+  xx: '<path d="m2.5 3.5 6 6"/><path d="m8.5 3.5-6 6"/><path d="m15 15 6 6"/><path d="m21 15-6 6"/>',
   eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
 };
 
 /** 造一颗外壳 chrome 圆钮（canvas-button g2-fab 家族 = 材质/六态由 glass.css
- *  共享档供给，几何/座位归 css/diffView.css §P0 块 —— 不新开第二份实现）。 */
-export function chromeButton(kind, icon, title) {
+ *  共享档供给，几何/座位归 css/diffView.css §P0 块 —— 不新开第二份实现）。
+ *  定稿 ③：`hint` 有值时长按 500ms 弹一次性说明（「接受全部剩余块」），放手约
+ *  0.9s 自动收 —— 手机无悬停 title 的语义补偿。 */
+export function chromeButton(kind, icon, title, hint) {
   const b = document.createElement('button');
   b.type = 'button';
   b.className = 'canvas-button g2-fab canvas-diff-fab canvas-diff-' + kind;
@@ -60,6 +67,28 @@ export function chromeButton(kind, icon, title) {
   b.title = title;
   b.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
     + (CHROME_ICONS[icon] || '') + '</svg>';
+  if (hint) {
+    let holdTimer = 0;
+    let tip = null;
+    const hideTip = () => { if (tip) { tip.remove(); tip = null; } };
+    const showTip = () => {
+      hideTip();
+      tip = document.createElement('div');
+      tip.className = 'nf-dv-holdhint';
+      tip.setAttribute('role', 'status');
+      tip.textContent = hint;
+      document.body.append(tip);
+      const r = b.getBoundingClientRect();
+      tip.style.left = Math.max(8, Math.round(r.left + r.width / 2 - (tip.offsetWidth || 0) / 2)) + 'px';
+      tip.style.top = Math.max(8, Math.round(r.top - (tip.offsetHeight || 0) - 8)) + 'px';
+    };
+    const onDown = () => { hideTip(); clearTimeout(holdTimer); holdTimer = setTimeout(showTip, 500); };
+    const onUp = () => { clearTimeout(holdTimer); setTimeout(hideTip, 900); };
+    b.addEventListener('pointerdown', onDown);
+    b.addEventListener('pointerup', onUp);
+    b.addEventListener('pointercancel', onUp);
+    b.addEventListener('pointerleave', () => { clearTimeout(holdTimer); hideTip(); });
+  }
   return b;
 }
 
@@ -83,26 +112,18 @@ export function mountShell(root, opts) {
   const tt = opts.tt || ((zh) => zh);
   const info = opts.info && (opts.info.file || opts.info.counts || opts.info.status) ? opts.info : null;
 
-  // ── ① 吸顶信息条：文件信息 + ‹ i/N ›（确认令：只放这两样）────────────────
+  // ── ① 吸顶信息条：只留 +N/−M 与 ‹ i/N ›（定稿 ① 2026-12-01 顶部去重）──────
+  //    文件名/路径不再进吸顶条：桌面 `.canvas-header`（deckTitleNameEl）已显文件
+  //    名、手机 `.mf-strip` 激活芯片已显 —— 吸顶条第三处重复 = 去重对象。原
+  //    `.nf-dv-subbar-file` 段与状态字一并退役（hairline + 透明底见 diffView.css）。
   const subbar = document.createElement('div');
   subbar.className = 'nf-dv-subbar';
-  let fileEl = null;
   let countsEl = null;
-  if (info) {
-    const infoSeg = document.createElement('span');
-    infoSeg.className = 'nf-dv-subbar-info';
-    fileEl = document.createElement('span');
-    fileEl.className = 'nf-dv-subbar-file';
-    fileEl.textContent = info.file || info.path || '';
-    if (info.path) fileEl.title = info.path;
-    infoSeg.append(fileEl);
-    if (info.counts) {
-      countsEl = document.createElement('span');
-      countsEl.className = 'nf-dv-subbar-counts';
-      countsEl.textContent = info.counts;
-      infoSeg.append(countsEl);
-    }
-    subbar.append(infoSeg);
+  if (info && info.counts) {
+    countsEl = document.createElement('span');
+    countsEl.className = 'nf-dv-subbar-counts';
+    countsEl.textContent = info.counts;
+    subbar.append(countsEl);
   }
   const nav = document.createElement('span');
   nav.className = 'nf-dv-subbar-nav';
