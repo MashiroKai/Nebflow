@@ -2443,6 +2443,9 @@ export default {
   // 离线 / 取不到 / 凭据判定拒绝 / 类型不支持 / 超时不再同貌，也不再有空白页。
   'canvas.loadOffline': '网络不可用（离线），无法取到文件。',
   'canvas.loadDenied': '无权读取该文件（凭据判定拒绝）。',
+  // canvas-relay-recover 批 2026-12-02：中继门拒（401/403+JSON+无 X-Nf-Reason）的
+  // 等待字样——乐观打开腿接静默重座伞的在途窗显示，不再让中继面失败冒「凭据判定拒绝」。
+  'canvas.loadRelayGateWait': '连接过期，正在重连…',
   'canvas.loadNotFound': '文件不存在或已被清理。',
   'canvas.loadTimeout': '取数超时，请重试。',
   'canvas.loadCancelled': '已取消。',

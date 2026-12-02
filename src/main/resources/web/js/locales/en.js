@@ -2506,6 +2506,9 @@ export default {
   // unsupported / timeout are no longer the same sentence, and never a blank page.
   'canvas.loadOffline': 'Network unavailable (offline) — cannot fetch the file.',
   'canvas.loadDenied': 'Not allowed to read this file (credential denied).',
+  // canvas-relay-recover batch 2026-12-02: wait label while the relay-gate silent
+  // reseat umbrella is in flight — relay-plane failures must not read as credential denials.
+  'canvas.loadRelayGateWait': 'Connection expired — reconnecting…',
   'canvas.loadNotFound': 'File not found or already removed.',
   'canvas.loadTimeout': 'Loading timed out — retry.',
   'canvas.loadCancelled': 'Cancelled.',

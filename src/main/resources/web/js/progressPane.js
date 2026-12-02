@@ -132,6 +132,21 @@ export function renderProgressPane(paneEl, label) {
   };
 }
 
+/**
+ * 在飞占位的字样改写（canvas-relay-recover 批 2026-12-02）：乐观打开腿接中继门
+ * 静默重座伞后，等待窗里把占位标签从「正在打开…」换成「连接过期，正在重连…」
+ * （键 `canvas.loadRelayGateWait`）。只改既有 `.nf-progress-label` 的 textContent
+ * ——零新增 DOM 形态、零样式（文案口径）。占位已不在场（真容/失败面已挂）⇒
+ * no-op，幂等。
+ * @param {HTMLElement|null|undefined} paneEl
+ * @param {string} text
+ */
+export function relabelProgressPane(paneEl, text) {
+  if (!paneEl || !paneEl.querySelector) return;
+  const label = paneEl.querySelector(`:scope > [${PROGRESS_ATTR}] .nf-progress-label`);
+  if (label) label.textContent = text;
+}
+
 /** 可读失败原因（pop-optimistic-canvas 批）：把取数腿的失败**分型**成一句话，
  *  让「离线 / 取不到 / 凭据判定拒绝 / 类型不支持 / 超时」在占位里各不相同 ——
  *  修前只有一句 `Failed to open (HTTP 403)`，离线与凭据拒绝同貌。
