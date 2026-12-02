@@ -1,6 +1,6 @@
 # Contributing
 
-This guide is for developers preparing changes to this repository. It covers environment setup, building, testing, and the branch/commit/PR conventions. Development happens on an internal USTC Git instance (`https://git.ustc.edu.cn/kaiyu/nebflow`) — external pull requests are not accepted. The GitHub repository (`github.com/MashiroKai/Nebflow`) stays frozen read-only as the historical archive; it no longer receives pushes, issues, or pull requests.
+This guide is for developers preparing changes to this repository. It covers environment setup, building, testing, and the branch/commit/PR conventions. Daily development happens on the internal USTC Git instance (`git.ustc.edu.cn:kaiyu/stand`), while the GitHub repository (`github.com/MashiroKai/Nebflow`, remote `origin`) serves as the active CI and release repository.
 
 ## Prerequisites
 
@@ -338,6 +338,22 @@ Canvas control changes: add `canvas-button` to each new canvas button and regist
 - Keep `<LogonType>InteractiveToken</LogonType>` (gateway child processes and door focus require the user's interactive session; never switch to `S4U` or non-interactive logon). On Win11 (`build >= 22000`), `WindowlessTaskAction` wraps via `conhost.exe --headless`; on pre-Win11 it falls back to `-WindowStyle Hidden`.
 - Never decode `schtasks` output via `scala.sys.process..!!` (throws `MalformedInputException` under OEM 936/GBK); use `nebflow.shared.ChildProcOutput.runAndDecode` / `decodeChildOutput`.
 - Enforced by `node scripts/check-windowless-win.mjs` inside `npm run check:static` (exemptions in `scripts/check-windowless-win.exemptions.json` must carry a retirement condition and ratchet down only).
+
+### Cross-platform compatibility
+
+- **Platform tiers**:
+  - **Tier 1 (blocking delivery)**: **Windows 11 (x64)** and **macOS (arm64)** — core features, windowless execution, installer scripts, and smoke tests must pass on both.
+  - **Tier 2 (CI gate)**: **Linux (Ubuntu x64)** — runs cross-platform static gates, frontend unit tests, and cross-platform Scala unit tests on every PR; desktop GUI, Windows Task Scheduler, and macOS Seatbelt features are not required here.
+  - **Tier 3 (best effort)**: other POSIX distributions (Linux arm64, Intel macOS).
+- **Forbidden patterns**:
+  - Hardcoded path separators (`/` vs `\`), raw `/` vs `\` string comparisons without normalization, or hardcoded `/Library/Java/...`, `/Users/...`, or `/tmp/...` paths in shared code/tests.
+  - Case-sensitivity assumptions (Windows and macOS default filesystems are case-insensitive; never distinguish files by case alone).
+  - Hardcoded shells or interpreter aliases (`sh -c`, `bash`, `cmd /c`, bare `python3`) without cross-platform resolution.
+  - Uncontrolled line endings (`.gitattributes` enforces LF for source and CRLF for `.ps1`/`.bat`; scripts comparing text/hashes must normalize `\r?\n`).
+  - Bare platform-specific APIs without OS guards (`process.getuid()`, `import pwd`/`fcntl`/`termios`, `chmod`, `os.symlink` without capability check, `PosixFileAttributeView`, `sandbox-exec`).
+- **Required abstractions**: use `java.nio.file.Path`, Node `path.join` / `path.posix` normalization, Python `pathlib.Path.home()` (never rely solely on `HOME` on Windows), and centralized OS helpers (`CredentialFileAcl.isWindows`, `ExecutorRegistry.isWindows`, `process.platform`, `terminateTree`).
+- **Tests & DoD**: never silently swallow assertions via `if (!isWindows) { ... }`. Platform-specific skips MUST use explicit, countable `assume(cond, "[PLATFORM:posix-only] ...")` / `[PLATFORM:win-only]` / `[CAPABILITY:...]` markers. Pure OS features (NTFS ACL / Task Scheduler / Seatbelt / `launchd`) must actually run on their corresponding Tier 1 host before release.
+- Enforced by `node scripts/check-cross-platform.mjs` (parallel to `check-windowless-win.mjs`; existing debt is tracked in `scripts/check-cross-platform.exemptions.json`, new violations fail closed).
 
 ### Checkout-only quality gates
 
