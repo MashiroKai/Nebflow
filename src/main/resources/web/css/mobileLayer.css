@@ -5440,11 +5440,36 @@ body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-zoom-bar 
   display: none;
 }
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-ref-select,
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-find-toggle {
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-find-toggle,
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-watch-bridge,
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-select,
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-more,
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-finish {
   /* 底锚 = dock 之上的那把尺（--mf-row-bottom，几何单源见 .mf-canvas-page 块）：
      写死 --ds-space-4（16）的旧档落在**视口底**、被 dock 胶囊整片盖住 ⇒ 不可见不可点
      （作者报障 2026-11-18）。 */
   bottom: var(--mf-row-bottom);
+  width: var(--mtap-lg);
+  height: var(--mtap-lg);
+}
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-watch-bridge,
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-ref-select.takeover-select {
+  left: var(--ds-space-4);
+}
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-more {
+  left: calc(var(--ds-space-4) + var(--mtap-lg) + var(--ds-space-2));
+}
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-finish {
+  left: auto;
+  right: var(--ds-space-4);
+}
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-menu:not([hidden]) {
+  left: var(--ds-space-4);
+  bottom: calc(var(--mf-row-bottom) + var(--mtap-lg) + var(--ds-space-2));
+}
+body.mobile-layer .mobile-page[data-page="canvas"] .takeover-viewport {
+  padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end));
+  scroll-padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end));
 }
 
 /* ── 手机层 canvas **底部控件带**的族清单与进带判据（2026-11-19 补漏批）───────

@@ -775,6 +775,7 @@ export default {
   'browserWatch.statusTakingOver': 'Taking over',
   'browserWatch.bridge': 'Take over',
   'browserWatch.streamError': 'Stream failed to start; reopen the watch from the panel',
+  'browserWatch.statusRestartGap': 'Stream disconnected: engine restarted, watch ticket & subscription expired — reopen from panel',
   // BU watch-entry batch · branch 2 (2026-12-02, design §2): panel row watch button.
   'subagents.watchTip': 'Watch browser view',
   'subagents.watchTipIdle': 'No active browser session',
