@@ -3,6 +3,7 @@ package nebflow.gateway
 import cats.effect.IO
 import scala.concurrent.duration.*
 
+import nebflow.core.root.{LoginGuard, Refusal}
 import nebflow.neblink.core.NeblinkService
 import nebflow.neblink.identity.{DeviceCredential, EnrollGuard}
 import nebflow.neblink.logto.PkceLoginSession
@@ -42,14 +43,23 @@ private[gateway] object BootLoginLeg:
    * `bootCtxHolder`）—— 本对象只按名取 [[RestApiCtx.neblinkServerUrl]]，不
    * `import ctx.*`（与 [[logger]] 同名歧义，2026-12-02 编译实证）。
    */
-  def launch(ms: NeblinkService, ctxHolder: Option[RestApiCtx], openBrowser: String => IO[Unit]): IO[Boolean] =
+  def launch(
+    ms: NeblinkService,
+    ctxHolder: Option[RestApiCtx],
+    openBrowser: String => IO[Unit],
+    loginGate: String => IO[Either[Refusal, Unit]] = LoginGuard.checkLoginAllowed
+  ): IO[Boolean] =
     ctxHolder match
       // 装配顺序保证 Some（RestApiRoutes 在服务 Resource 装配期构造，早于 boot
       // 门执行）；None = 防御臂：不发起登录，回落既有开门腿。
       case None => logger.info("[boot-login] skipped: no rest api ctx (defensive)").as(false)
-      case Some(ctx) => launchWith(ctx)(ms, openBrowser)
+      case Some(ctx) => launchWith(ctx)(ms, openBrowser, loginGate)
 
-  private def launchWith(ctx: RestApiCtx)(ms: NeblinkService, openBrowser: String => IO[Unit]): IO[Boolean] =
+  private def launchWith(ctx: RestApiCtx)(
+    ms: NeblinkService,
+    openBrowser: String => IO[Unit],
+    loginGate: String => IO[Either[Refusal, Unit]]
+  ): IO[Boolean] =
     import ctx.neblinkServerUrl
     for
       // 本机登录态：凭据文件可读出账号 sub = 已登录（D1 直开门）。读失败按未登录
@@ -74,24 +84,29 @@ private[gateway] object BootLoginLeg:
                 .info("[boot-login] skipped: isolation guard (non-default home × prod target)")
                 .as(false)
             case Some(_) =>
-              AuthRoutes
-                .beginPkceLogin(
-                  ms,
-                  forceLogin = false,
-                  uiLocales = "",
-                  provider = "",
-                  // 登录完成 → 官网个人主页（D2/D3：官网回跳入口；不开 /login）。
-                  returnTo = Some(Branding.profileUrl)
-                )(using ctx)
-                .flatMap {
-                  case None => logger.info("[boot-login] skipped: logto not configured").as(false)
-                  case Some((authorizeUrl, slotId)) =>
-                    logger.info(
-                      s"event=boot_login_start slot=${slotId.take(6)}… returnTo=${Branding.profileUrl}"
-                    ) *>
-                      openBrowser(authorizeUrl) *>
-                      waitForSlot(slotId).as(true)
-                }
+              loginGate("").flatMap {
+                case Left(refusal) =>
+                  logger.warn(s"[boot-login] refused by LoginGuard: ${refusal.message}").as(false)
+                case Right(()) =>
+                  AuthRoutes
+                    .beginPkceLogin(
+                      ms,
+                      forceLogin = false,
+                      uiLocales = "",
+                      provider = "",
+                      // 登录完成 → 官网个人主页（D2/D3：官网回跳入口；不开 /login）。
+                      returnTo = Some(Branding.profileUrl)
+                    )(using ctx)
+                    .flatMap {
+                      case None => logger.info("[boot-login] skipped: logto not configured").as(false)
+                      case Some((authorizeUrl, slotId)) =>
+                        logger.info(
+                          s"event=boot_login_start slot=${slotId.take(6)}… returnTo=${Branding.profileUrl}"
+                        ) *>
+                          openBrowser(authorizeUrl) *>
+                          waitForSlot(slotId).as(true)
+                    }
+              }
           }
     yield launched
 

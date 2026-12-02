@@ -967,4 +967,15 @@ class LoginCommandSpec extends FunSuite:
     assertEquals(LoginFlow.BrowserFastFailMs, 500L)
   }
 
+  test("stand login --switch 进程内热切退役：直接拒绝并引导使用 stand switch") {
+    val client = new GatewayClient("http://127.0.0.1:1", "tok")
+    val ctx = CliContext.offline().copy(client = Some(client))
+    val res = LoginFlow.signIn(ctx, switchAccount = true).unsafeRunSync()
+    res match
+      case CliResult.Error(msg, code) =>
+        assertEquals(code, 1)
+        assert(msg.contains("stand switch"), s"必须引导用户使用 stand switch: $msg")
+      case other => fail(s"expected Error guiding to stand switch, got $other")
+  }
+
 end LoginCommandSpec

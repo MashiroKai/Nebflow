@@ -55,14 +55,12 @@ object NeblinkEnrollment:
       .flatMap { sub =>
         layer match
           case RootLayer.Account(_, owner, _) if owner == sub => None
-          // 登录架构批（L7 接管位，2026-12-02）：takeover = 终端确认后的显式换号
-          // —— 服务端已在 register 阶段吊销旧账号 live 会话并改绑本机，这里的
-          // 「引擎服务于另一账号」拒绝会让改绑后的登录死在 persist 半途（服务端
-          // 已是新账号、本地还在旧账号 = 半态）。只有显式 takeover 位放行；
-          // 静默/自动路径的 explicit=false 语义与闸 1（EnrollGuard）零改动。
-          case RootLayer.Account(_, _, _) if takeover => None
-          case RootLayer.Account(_, _, _) =>
-            Some("account-switch-requires-logout: this engine serves a different account")
+          // 步骤 2 收口（2026-12-02）：绝不在 A 进程内热写 B 凭据，takeover 不再放行异账号 enroll。
+          case RootLayer.Account(_, owner, _) =>
+            Some(
+              s"account-switch-requires-logout: this engine is currently running as '$owner'; " +
+                "switch accounts with 'stand switch', or run 'stand logout' first"
+            )
           case RootLayer.Flat(_, _) => None
           // 首次登录切根（步骤 1）：未登录层在显式用户登录且携带有效 sub 时放行，
           // 由 FirstLoginCutover 状态机建账号根、铸账号域 deviceId 并落盘；自动路径仍拒绝。

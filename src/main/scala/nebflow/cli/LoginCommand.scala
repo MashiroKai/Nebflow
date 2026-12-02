@@ -451,32 +451,33 @@ private[cli] object LoginFlow:
     ctx.client match
       case None => IO.pure(CliResult.Error(LoginCopy.GatewayRequired, 1))
       case Some(client) =>
-        // `--switch` 的前半步：先走既有 logout 链清本机凭据（device.json / refresh token /
-        // NebLink 关闭），再登录 —— 切换 = 「清掉旧的」+「以 takeover 登新的」两件事，
-        // 少一步都会留下旧账号的残留。logout 本身幂等（无凭据也 200），失败只影响时机。
-        val teardown = teardownOverride.getOrElse(
-          if switchAccount then client.post(LogoutPath, Json.obj()).attempt.void else IO.unit
-        )
-        teardown *>
-          (if headless then
-             signInWith(
-               ctx,
-               (p, b) => client.post(p, b).attempt,
-               readAccountInteractive,
-               readPasswordInteractive,
-               getStatus = () => client.get(StatusPath).attempt,
-               takeover = takeover || switchAccount
-             )
-           else
-             signInWebWith(
-               ctx,
-               post = (p, b) => client.post(p, b).attempt,
-               // 登录架构批（2026-12-02）：发起方持槽读自己的槽（?slot=<slotId>）。
-               getAuthState = slot => client.get(s"$AuthStatePath?slot=$slot").attempt,
-               getStatus = () => client.get(StatusPath).attempt,
-               openBrowser = openBrowserDefault,
-               takeover = takeover || switchAccount
-             ))
+        if switchAccount then
+          val _ = teardownOverride // 保留参数签名兼容，进程内热切已退役
+          IO.pure(
+            CliResult.Error(
+              "In-process switching via 'stand login --switch' is disabled — run 'stand switch' to switch accounts cleanly (logout -> stop -> web sign-in -> restart).",
+              1
+            )
+          )
+        else if headless then
+          signInWith(
+            ctx,
+            (p, b) => client.post(p, b).attempt,
+            readAccountInteractive,
+            readPasswordInteractive,
+            getStatus = () => client.get(StatusPath).attempt,
+            takeover = takeover
+          )
+        else
+          signInWebWith(
+            ctx,
+            post = (p, b) => client.post(p, b).attempt,
+            // 登录架构批（2026-12-02）：发起方持槽读自己的槽（?slot=<slotId>）。
+            getAuthState = slot => client.get(s"$AuthStatePath?slot=$slot").attempt,
+            getStatus = () => client.get(StatusPath).attempt,
+            openBrowser = openBrowserDefault,
+            takeover = takeover
+          )
 
   private[cli] def browserLauncherCommand(
     osName: String = sys.props.getOrElse("os.name", ""),

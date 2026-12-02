@@ -73,7 +73,10 @@ object CommandRegistry:
       RecallCommand,
       // 宿主保护第一期（heap-cap 支，2026-12-02）：append-only 一行 —— `jvm-args`
       // （堆上限只读对账口；单点 JvmHeapPlan，与 DaemonSpawn 拼装同源）。离线归类。
-      JvmArgsCommand
+      JvmArgsCommand,
+      // 多租户隔离步骤 2（2026-12-02）：append-only 一行 —— `switch`（显式切号：
+      // 登出A → 停引擎 → 未登录层网页登录B → 指针就位 → 重启引擎）。离线归类。
+      SwitchCommand
     ).map(c => c.name -> c).toMap
 
   def get(name: String): Option[CliCommand] = commands.get(name)
