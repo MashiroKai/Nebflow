@@ -7,21 +7,6 @@
       "reason": "SharedBackend 单源本体：HttpClient.newBuilder + HttpClientSyncBackend.usingClient——层收编时整体退役"
     },
     {
-      "path": "src/main/scala/nebflow/perception/PerceptionEngineLeg.scala",
-      "phase": "3",
-      "reason": "感知引擎 HTTP 腿：HttpClient.newBuilder"
-    },
-    {
-      "path": "src/main/scala/nebflow/perception/PerceptionClient.scala",
-      "phase": "3",
-      "reason": "感知客户端：HttpClient.newBuilder"
-    },
-    {
-      "path": "src/main/scala/nebflow/perception/MailClient.scala",
-      "phase": "3",
-      "reason": "邮件 IMAP/SMTP 裸 socket：SSLSocketFactory/createSocket/new Socket"
-    },
-    {
       "path": "src/main/scala/nebflow/core/browser/BrowserCdp.scala",
       "phase": "3",
       "reason": "CDP 控制：HttpClient.newBuilder + newWebSocketBuilder"
@@ -90,36 +75,6 @@
       "path": "src/main/scala/nebflow/cli/SingleInstanceGuard.scala",
       "phase": "3",
       "reason": "单实例互斥探测（本机回环）：new Socket + URL.openConnection"
-    },
-    {
-      "path": "src/main/scala/nebflow/core/daemon/DaemonService.scala",
-      "phase": "3",
-      "reason": "daemon IPC（本机回环）：SocketChannel.open"
-    },
-    {
-      "path": "src/main/scala/nebflow/social/WeixinIlinkScanBind.scala",
-      "phase": "3",
-      "reason": "微信扫码绑轮询：HttpClient.newHttpClient"
-    },
-    {
-      "path": "src/main/scala/nebflow/social/WeixinBindAutoWire.scala",
-      "phase": "3",
-      "reason": "微信 shim 探活（本机回环）：HttpClient.newHttpClient"
-    },
-    {
-      "path": "src/main/scala/nebflow/social/WeixinOutboundAdapter.scala",
-      "phase": "3",
-      "reason": "微信出站（sidecar 本地）：SharedBackend.instance 消费点"
-    },
-    {
-      "path": "src/main/scala/nebflow/social/FeishuChannel.scala",
-      "phase": "3",
-      "reason": "飞书：com.lark.oapi.ws.Client（WS 长连）+ LarkClient.newBuilder（REST）+ HttpClient.newBuilder（裸 HTTP）——SDK 持有连接"
-    },
-    {
-      "path": "src/main/scala/nebflow/social/outbound/RichFeishuAdapter.scala",
-      "phase": "3",
-      "reason": "飞书富媒体出站：LarkClient.newBuilder——SDK 持有连接"
     }
   ]
 }
