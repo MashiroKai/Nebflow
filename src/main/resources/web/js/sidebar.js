@@ -388,7 +388,7 @@ export function computeAgentStates() {
 }
 
 /** Select an agent and load its sessions. */
-export function selectAgent(agentName) {
+export function selectAgent(agentName, { skipFetch = false } = {}) {
   const isSame = state.selectedAgent === agentName;
   if (isSame) return;
   // Agent tab switches only filter the sidebar list.
@@ -407,8 +407,8 @@ export function selectAgent(agentName) {
   // Exit batch mode and clear active folder when switching agents
   if (state.selectedSessionIds.size > 0) exitBatchMode();
   clearActiveFolder();
-  // Load sessions for this agent
-  sendWs({type: 'listAgentSessions', name: agentName});
+  // Load sessions for this agent (skipped on initial auto-select when sessionList already arrived)
+  if (!skipFetch) sendWs({type: 'listAgentSessions', name: agentName});
 }
 
 // ---------- Settings Panel ----------

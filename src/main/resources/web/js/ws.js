@@ -1503,7 +1503,8 @@ export function connect() {
     }, HB_INTERVAL_MS);
     // On (re)connect, notify callbacks so they can fetch state that
     // requires an open WS (e.g. workspace items, scheduled tasks).
-    reconnectCallbacks.forEach(cb => { try { cb(); } catch (e) { console.error('[ws] connect callback error:', e); } });
+    const isReconnect = hasConnectedBefore;
+    reconnectCallbacks.forEach(cb => { try { cb(isReconnect); } catch (e) { console.error('[ws] connect callback error:', e); } });
     // 主动近路探测（console-fastpath 批·腿①）：会话打开/重连即探——记录结论
     // 到会话（nearpath.js sessionStorage），大文件 LAN 直传腿（腿③）消费它。
     // 失败静默（停留 relay），绝不拖延 onopen 后续。
