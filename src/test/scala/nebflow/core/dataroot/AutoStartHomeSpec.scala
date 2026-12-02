@@ -187,15 +187,17 @@ class AutoStartHomeSpec extends munit.FunSuite:
     // 这两个事实写进了命令行（三个平台腿同一条纪律）。
     val home = os.Path("/tmp/e2e-isolated-home")
     val winCmd = AutoStartService.renderWindowsTaskCmd("/usr/bin/java", "/opt/a.jar", Some(home), Some(6139))
-    assert(winCmd.contains("--home \"/tmp/e2e-isolated-home\""), s"Windows 自启必须带 --home：$winCmd")
+    // 断言按 os.Path 的本平台渲染回写（os.Path("/tmp/…") 在 Windows 渲染成 <盘>:\tmp\…）
+    // ——钉住的事实是「命令行带 --home <给定根> 与 --port」，不是 POSIX 字面量。
+    assert(winCmd.contains(s"--home \"$home\""), s"Windows 自启必须带 --home：$winCmd")
     assert(winCmd.contains("--port 6139"), s"Windows 自启必须带 --port：$winCmd")
 
     val args = AutoStartService.programArguments("/usr/bin/java", "/opt/a.jar", Some(home), Some(6139))
-    assert(args.contains("/tmp/e2e-isolated-home"), s"macOS plist 参数必须含 home：$args")
+    assert(args.contains(home.toString), s"macOS plist 参数必须含 home：$args")
     assert(args.sliding(2).exists(w => w == List("--port", "6139")), s"macOS plist 参数必须含 --port 6139：$args")
 
     val desktop = AutoStartService.renderDesktopEntry("/usr/bin/java", "/opt/a.jar", Some(home), Some(6139))
-    assert(desktop.contains("--home '/tmp/e2e-isolated-home'"), s"Linux Exec 行必须带 --home：$desktop")
+    assert(desktop.contains(s"--home '$home'"), s"Linux Exec 行必须带 --home：$desktop")
     assert(desktop.contains("--port 6139"), s"Linux Exec 行必须带 --port：$desktop")
 
     // 负控：默认根（与今日字节相同）仍不带 --port 覆盖时不得凭空多出该旗标

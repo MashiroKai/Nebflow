@@ -7,6 +7,7 @@ import java.net.http.{HttpClient, WebSocket}
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.{CompletableFuture, ConcurrentHashMap}
+
 import scala.concurrent.duration.*
 
 /**
