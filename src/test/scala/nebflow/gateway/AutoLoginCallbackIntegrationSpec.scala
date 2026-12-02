@@ -65,6 +65,10 @@ class AutoLoginCallbackIntegrationSpec extends CatsEffectSuite:
     val url = s"http://127.0.0.1:${server.getAddress.getPort}"
     PathUtil.setMachineRoot(temp)
     PathUtil.setDataRoot(temp)
+    // 环境闸封缝（见 EnrollGuard.explicitAllowOverrideForTests）：本机 User/Machine 级
+    // NEBFLOW_ALLOW_PROD_ENROLL=1 会穿透测试 JVM，令案 b① 的隔离闸恒放行 —— 修前
+    // 「isolated root without configured target」一例真打了一次生产 register（403 拒）。
+    EnrollGuard.explicitAllowOverrideForTests = Some(false)
     val run = Dispatcher.parallel[IO].use { dispatcher =>
       for
         ms <- NeblinkService.create(0, dispatcher)
@@ -93,6 +97,7 @@ class AutoLoginCallbackIntegrationSpec extends CatsEffectSuite:
       yield result
     }
     run.guarantee(IO {
+      EnrollGuard.explicitAllowOverrideForTests = None
       server.stop(0); PathUtil.setDataRoot(data); PathUtil.setMachineRoot(machine); os.remove.all(temp)
     })
 

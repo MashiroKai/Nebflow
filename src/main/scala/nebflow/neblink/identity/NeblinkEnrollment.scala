@@ -48,12 +48,19 @@ object NeblinkEnrollment:
   private[nebflow] def accountCutoverRefusal(
     layer: RootLayer,
     incomingSub: Option[String],
-    explicit: Boolean
+    explicit: Boolean,
+    takeover: Boolean = false
   ): Option[String] =
     incomingSub
       .flatMap { sub =>
         layer match
           case RootLayer.Account(_, owner, _) if owner == sub => None
+          // 登录架构批（L7 接管位，2026-12-02）：takeover = 终端确认后的显式换号
+          // —— 服务端已在 register 阶段吊销旧账号 live 会话并改绑本机，这里的
+          // 「引擎服务于另一账号」拒绝会让改绑后的登录死在 persist 半途（服务端
+          // 已是新账号、本地还在旧账号 = 半态）。只有显式 takeover 位放行；
+          // 静默/自动路径的 explicit=false 语义与闸 1（EnrollGuard）零改动。
+          case RootLayer.Account(_, _, _) if takeover => None
           case RootLayer.Account(_, _, _) =>
             Some("account-switch-requires-logout: this engine serves a different account")
           case RootLayer.Flat(_, _) => None
@@ -111,12 +118,13 @@ object NeblinkEnrollment:
     gatewayPort: Int,
     reloginHook: Option[IO[Option[String]]],
     logtoIdToken: Option[String] = None,
-    explicitUserAction: Boolean = false
+    explicitUserAction: Boolean = false,
+    takeover: Boolean = false
   ): IO[Either[String, String]] =
     val incomingSub = logtoIdToken.flatMap(t =>
       LogtoAuthCode.decodeIdTokenClaims(t, Seq("sub")).get("sub").map(_.trim).filter(_.nonEmpty)
     )
-    val cutoverRefusal = accountCutoverRefusal(RootLadder.current, incomingSub, explicitUserAction)
+    val cutoverRefusal = accountCutoverRefusal(RootLadder.current, incomingSub, explicitUserAction, takeover)
     cutoverRefusal.orElse(EnrollGuard.enrollRefusal(resolvedUrl, explicitUserAction)) match
       case Some(reason) =>
         logger.warn(s"enrollment refused by the isolation guard: $reason").as(Left(reason))

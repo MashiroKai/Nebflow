@@ -1699,12 +1699,12 @@ async function beginInlineScan(channelId) {
     // scan-bind 403 族收口（scan-bind-403 批 2026-10-22）：401/403 = 同源凭据被拒
     // （relay 门会话过期 / 引擎重启把宿主会话清零）。这是作者实报的
     // 「扫码绑定失败：io」误导根——403 与真网络错在旧代码里同落 'io' 兜底文案，
-    // 且不拉 sessionGate 的自愈链。现在 401/403 ⇒ 交统一收口（可见横幅 + 静默
-    // 重铸 reload，单飞+60s 冷却防环），卡内文案改说登录过期；其余非 2xx 与
-    // 传输错保持既有 'io' 兜底不动。
+    // 且不拉 sessionGate 的自愈链。现在 401/403 ⇒ 交统一收口（登录架构落地批 A：
+    // sessionGate 跳官网自愈，或可见横幅 + 静默重铸 reload，单飞+60s 冷却防环）；
+    // 其余非 2xx 与传输错保持既有 'io' 兜底不动。（卡内不再写「登录过期」文案 ——
+    // 批 A 起控制台零登录 UI，自愈/跳转链负责全部反馈。）
     if (resp.status === 401 || resp.status === 403) {
       noteAuthRejected('social-scan');
-      setScanStatus(channelId, t(scanKey(channelId, 'failed'), { reason: t('social.scan.authExpired') }));
       return;
     }
     if (!resp.ok) throw new Error(`begin ${resp.status}`);

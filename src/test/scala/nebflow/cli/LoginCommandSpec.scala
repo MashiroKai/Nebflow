@@ -5,6 +5,7 @@ import cats.effect.unsafe.implicits.global
 import io.circe.Json
 import io.circe.syntax.*
 import munit.FunSuite
+import nebflow.shared.Branding
 
 import scala.collection.mutable.ListBuffer
 
@@ -708,9 +709,9 @@ class LoginCommandSpec extends FunSuite:
     assert(LoginCopy.signOutFailedLine("r", "c").contains("(code: c)"))
   }
 
-  // ── J. 网页默认登录（#3451 批 A：signInWebWith + browserLauncherCommand） ──────
+  // ── J. 网页默认登录（登录架构批 2026-12-02：authorizeUrl + 槽轮询 + L7 确认重跑）────
 
-  test("signInWebWith happy path：POST /api/neblink/auth/start → 打开登录页 → 轮询 auth/state → GET status → H3 成功行") {
+  test("signInWebWith happy path：POST auth/start → 开 authorizeUrl → 轮询 state?slot → GET status → H3 成功行") {
     val events = ListBuffer.empty[String]
     val pollSeq = Iterator("pending", "pending", "success")
     val result = LoginFlow
@@ -718,14 +719,15 @@ class LoginCommandSpec extends FunSuite:
         CliContext.offline(),
         post = (path, body) =>
           IO {
-            events += s"POST $path:${body.hcursor.downField("forceLogin").as[Boolean].getOrElse(false)}"
-            Right(json("""{"status":"pending"}"""))
+            events += s"POST $path:${body.hcursor.downField("forceLogin").as[Boolean].getOrElse(false)}" +
+              s":${body.hcursor.downField("returnTo").as[String].toOption.getOrElse("-")}"
+            Right(json("""{"authorizeUrl":"https://auth.mystand.space/authorize?x=1","slotId":"slot-abc"}"""))
           },
-        getAuthState = () =>
+        getAuthState = slot =>
           IO {
             val st = if pollSeq.hasNext then pollSeq.next() else "success"
-            events += s"STATE:$st"
-            Right(json(s"""{"status":"$st"}"""))
+            events += s"STATE:$slot:$st"
+            Right(json(s"""{"status":"$st","slotId":"$slot"}"""))
           },
         getStatus = () =>
           IO {
@@ -738,7 +740,6 @@ class LoginCommandSpec extends FunSuite:
             Right(())
           },
         loginGate = _ => IO { events += "GATE"; Right(()) },
-        loginUrl = "https://example.invalid/login",
         pollInterval = scala.concurrent.duration.Duration.Zero
       )
       .unsafeRunSync()
@@ -747,11 +748,11 @@ class LoginCommandSpec extends FunSuite:
       events.toList,
       List(
         "GATE",
-        s"POST ${LoginFlow.AuthStartPath}:false",
-        "OPEN:https://example.invalid/login",
-        "STATE:pending",
-        "STATE:pending",
-        "STATE:success",
+        s"POST ${LoginFlow.AuthStartPath}:false:${Branding.profileUrl}",
+        "OPEN:https://auth.mystand.space/authorize?x=1",
+        "STATE:slot-abc:pending",
+        "STATE:slot-abc:pending",
+        "STATE:slot-abc:success",
         s"GET ${LoginFlow.StatusPath}"
       )
     )
@@ -763,12 +764,11 @@ class LoginCommandSpec extends FunSuite:
     val result = LoginFlow
       .signInWebWith(
         ctx,
-        post = (_, _) => IO.pure(Right(json("""{"status":"pending"}"""))),
-        getAuthState = () => IO.pure(Right(json("""{"status":"success"}"""))),
+        post = (_, _) => IO.pure(Right(json("""{"authorizeUrl":"https://auth.mystand.space/a","slotId":"s1"}"""))),
+        getAuthState = _ => IO.pure(Right(json("""{"status":"success"}"""))),
         getStatus = () => IO.pure(Right(json(statusJson))),
         openBrowser = _ => IO.pure(Right(())),
         loginGate = _ => IO.pure(Right(())),
-        loginUrl = "https://example.invalid/login",
         pollInterval = scala.concurrent.duration.Duration.Zero
       )
       .unsafeRunSync()
@@ -784,12 +784,11 @@ class LoginCommandSpec extends FunSuite:
     val result = LoginFlow
       .signInWebWith(
         CliContext.offline(),
-        post = (_, _) => IO.pure(Right(json("""{"status":"pending"}"""))),
-        getAuthState = () => IO { statePolls += 1; Right(json("""{"status":"success"}""")) },
+        post = (_, _) => IO.pure(Right(json("""{"authorizeUrl":"https://auth.mystand.space/a","slotId":"s1"}"""))),
+        getAuthState = _ => IO { statePolls += 1; Right(json("""{"status":"success"}""")) },
         getStatus = () => IO.pure(Right(json(statusJson))),
         openBrowser = _ => IO.pure(Left("no graphical display session detected")),
-        loginGate = _ => IO.pure(Right(())),
-        loginUrl = "https://example.invalid/login"
+        loginGate = _ => IO.pure(Right(()))
       )
       .unsafeRunSync()
     assertEquals(statePolls, 0, "打开浏览器失败后不得继续轮询 auth/state")
@@ -801,22 +800,24 @@ class LoginCommandSpec extends FunSuite:
       case other => fail(s"expected browser_unavailable Error, got $other")
   }
 
-  test("signInWebWith：auth/state 返回 error ⇒ 分类失败码并透传服务端细节，不读 status") {
+  test("signInWebWith：auth/state 机器指纹闸 error ⇒ 终端确认答 n ⇒ 分类失败码，不读 status") {
     var statusCalls = 0
+    var confirmations = 0
     val result = LoginFlow
       .signInWebWith(
         CliContext.offline(),
-        post = (_, _) => IO.pure(Right(json("""{"status":"pending"}"""))),
-        getAuthState = () =>
+        post = (_, _) => IO.pure(Right(json("""{"authorizeUrl":"https://auth.mystand.space/a","slotId":"s1"}"""))),
+        getAuthState = _ =>
           IO.pure(Right(json("""{"status":"error","code":"device_bound_other_account","error":"bound elsewhere"}"""))),
         getStatus = () => IO { statusCalls += 1; Right(json(statusJson)) },
         openBrowser = _ => IO.pure(Right(())),
         loginGate = _ => IO.pure(Right(())),
-        loginUrl = "https://example.invalid/login",
+        confirmTakeover = IO { confirmations += 1; false },
         pollInterval = scala.concurrent.duration.Duration.Zero
       )
       .unsafeRunSync()
     assertEquals(statusCalls, 0)
+    assertEquals(confirmations, 1, "机器指纹闸 409 必须先终端确认（L7），答 n 才原样失败")
     result match
       case CliResult.Error(msg, 1) =>
         assert(msg.contains("(code: device_bound_other_account)"), msg)
@@ -824,16 +825,69 @@ class LoginCommandSpec extends FunSuite:
       case other => fail(s"expected device_bound_other_account Error, got $other")
   }
 
+  test("signInWebWith：auth/state 机器指纹闸 error ⇒ 终端确认答 y ⇒ 带 takeover 整链重跑（L7）") {
+    val posts = ListBuffer.empty[(String, Boolean)]
+    var opens = 0
+    val result = LoginFlow
+      .signInWebWith(
+        CliContext.offline(),
+        post = (path, body) =>
+          IO {
+            posts += (path -> body.hcursor.downField("forceLogin").as[Boolean].getOrElse(false))
+            if posts.size == 1 then
+              Right(json("""{"authorizeUrl":"https://auth.mystand.space/a?n=1","slotId":"slot-1"}"""))
+            else Right(json("""{"authorizeUrl":"https://auth.mystand.space/a?n=2","slotId":"slot-2"}"""))
+          },
+        getAuthState = slot =>
+          IO.pure {
+            if slot == "slot-1" then
+              Right(json("""{"status":"error","code":"device_bound_other_account","error":"bound"}"""))
+            else Right(json("""{"status":"success","slotId":"slot-2"}"""))
+          },
+        getStatus = () => IO.pure(Right(json(statusJson))),
+        openBrowser = url =>
+          IO {
+            opens += 1
+            assert(url.contains(if opens == 1 then "n=1" else "n=2"), s"第 $opens 次开卡应开新 authorizeUrl: $url")
+            Right(())
+          },
+        loginGate = _ => IO.pure(Right(())),
+        confirmTakeover = IO.pure(true),
+        pollInterval = scala.concurrent.duration.Duration.Zero
+      )
+      .unsafeRunSync()
+    assertEquals(posts.map(_._2).toList, List(false, true), "重跑链的 forceLogin 必须置 takeover")
+    assertEquals(opens, 2, "整链重跑 = 新槽新 authorizeUrl 再开一次卡")
+    assertEquals(result, CliResult.Text(List("Signed in as kai@example.com.")))
+  }
+
+  test("signInWebWith：superseded 终态 ⇒ protocol_error（轮询方停止等待，不等满超时）") {
+    val result = LoginFlow
+      .signInWebWith(
+        CliContext.offline(),
+        post = (_, _) => IO.pure(Right(json("""{"authorizeUrl":"https://auth.mystand.space/a","slotId":"gone"}"""))),
+        getAuthState = _ => IO.pure(Right(json("""{"status":"superseded","slotId":"gone"}"""))),
+        getStatus = () => IO.pure(Right(json(statusJson))),
+        openBrowser = _ => IO.pure(Right(())),
+        loginGate = _ => IO.pure(Right(())),
+        pollInterval = scala.concurrent.duration.Duration.Zero,
+        timeout = scala.concurrent.duration.Duration.Zero
+      )
+      .unsafeRunSync()
+    result match
+      case CliResult.Error(msg, 1) => assert(msg.contains("(code: protocol_error)"), msg)
+      case other => fail(s"expected protocol_error, got $other")
+  }
+
   test("signInWebWith：轮询超时 ⇒ web_login_timed_out") {
     val result = LoginFlow
       .signInWebWith(
         CliContext.offline(),
-        post = (_, _) => IO.pure(Right(json("""{"status":"pending"}"""))),
-        getAuthState = () => IO.pure(Right(json("""{"status":"pending"}"""))),
+        post = (_, _) => IO.pure(Right(json("""{"authorizeUrl":"https://auth.mystand.space/a","slotId":"s1"}"""))),
+        getAuthState = _ => IO.pure(Right(json("""{"status":"pending"}"""))),
         getStatus = () => IO.pure(Right(json(statusJson))),
         openBrowser = _ => IO.pure(Right(())),
         loginGate = _ => IO.pure(Right(())),
-        loginUrl = "https://example.invalid/login",
         pollInterval = scala.concurrent.duration.Duration.Zero,
         timeout = scala.concurrent.duration.Duration.Zero
       )
@@ -880,6 +934,37 @@ class LoginCommandSpec extends FunSuite:
       ),
       Right(Seq("/usr/bin/custom-browser"))
     )
+  }
+
+  // ── K. 浏览器启动等待修复（登录架构批 2026-12-02，审计问题 #11）────────────
+
+  test("browserOpenVerdict：失败重试一次即终局；成功不重试（负控=快失败启动器恰被调 2 次）") {
+    var calls = 0
+    val recovered =
+      LoginFlow.browserOpenVerdict { () =>
+        calls += 1
+        if calls == 1 then Left("browser launcher exited with code 1") else Right(())
+      }
+    assertEquals(recovered, Right(()))
+    assertEquals(calls, 2, "首次快失败必须恰好重试一次（杀软误报容忍）")
+    var calls2 = 0
+    val failed = LoginFlow.browserOpenVerdict { () =>
+      calls2 += 1
+      Left("browser launcher exited with code 1")
+    }
+    assert(failed.isLeft)
+    assertEquals(calls2, 2, "重试结果即终局，不再第三次尝试")
+    var calls3 = 0
+    LoginFlow.browserOpenVerdict { () =>
+      calls3 += 1
+      Right(())
+    }
+    assertEquals(calls3, 1, "成功不重试")
+  }
+
+  test("浏览器等待窗常量：3s 窗 / 500ms 快失败线（禁回 500ms 窗——慢机/杀软首扫误报 browser_unavailable）") {
+    assertEquals(LoginFlow.BrowserWaitWindowMs, 3000L)
+    assertEquals(LoginFlow.BrowserFastFailMs, 500L)
   }
 
 end LoginCommandSpec
