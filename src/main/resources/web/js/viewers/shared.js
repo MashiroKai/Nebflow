@@ -682,6 +682,13 @@ export function addSourceToggle(pane, renderFn, ctx) {
         });
         container.querySelector('.canvas-loading')?.remove();
         pane._editorHandle = handle;
+        observeCanvasSafeArea(pane, ({ top, bottom }) => {
+          try {
+            handle.editor.updateOptions({
+              padding: { top: Math.max(12, top), bottom: Math.max(12, bottom) },
+            });
+          } catch { /* editor disposed */ }
+        });
 
         // Same wiring as viewMonaco: dirty indicator + global Ctrl+S routing
         handle.onDirty((dirty) => {
@@ -1021,6 +1028,97 @@ export function observeBottomClearance(pane) {
     }
   }
   syncBottomClearance(pane);
+}
+
+/**
+ * Diff 查看器（askreview / pane[data-diff-mode="1"]）由 diffView/shell.js 自持
+ * `--dv-clear-top` / `--dv-subbar-top` 实测让位，公共安全区机制主动避让以免冲突。
+ * @param {HTMLElement | null | undefined} pane
+ * @returns {boolean}
+ */
+export function isDiffSafeAreaExempt(pane) {
+  if (!pane) return false;
+  return pane.dataset?.diffMode === '1' || !!pane.querySelector?.('.nf-dv');
+}
+
+/**
+ * 读取当前 pane 的初态安全区尺寸（px），单源来自 CSS 变量（--cv-safe-top /
+ * --cv-head-2row / --mf-strip-h / --canvas-bottom-clearance / --mobile-scroll-end）。
+ * 不硬编码像素，由隐藏测量探针直接让浏览器计算最终 CSS 值。
+ * @param {HTMLElement} pane
+ * @returns {{ top: number, bottom: number }}
+ */
+export function readCanvasSafeAreaInsets(pane) {
+  if (!pane || !pane.isConnected || isDiffSafeAreaExempt(pane)) {
+    return { top: 0, bottom: 0 };
+  }
+  const slot = /** @type {any} */ (pane);
+  let probe = slot._nfSafeAreaProbe;
+  if (!probe || probe.parentElement !== pane) {
+    probe = document.createElement('div');
+    probe.className = 'canvas-viewer-safe-top canvas-viewer-safe-bottom';
+    probe.setAttribute('aria-hidden', 'true');
+    probe.style.cssText = 'position:absolute;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;overflow:hidden;margin:0;border:0;padding-left:0;padding-right:0;';
+    pane.appendChild(probe);
+    slot._nfSafeAreaProbe = probe;
+  }
+  const cs = getComputedStyle(probe);
+  const top = Math.max(0, Math.round(parseFloat(cs.paddingTop) || 0));
+  const bottom = Math.max(0, Math.round(parseFloat(cs.paddingBottom) || 0));
+  return { top, bottom };
+}
+
+/**
+ * 监听 pane 顶部/底部安全区变化（底部浮钮实测、两行返回钮、桌面/手机切换、窗口缩放），
+ * 在首帧与每次变更时以 `{ top, bottom }` 回调消费方（供 Monaco / HTML iframe 使用）。
+ * @param {HTMLElement} pane
+ * @param {(insets: { top: number, bottom: number }) => void} onChange
+ * @returns {() => void}
+ */
+export function observeCanvasSafeArea(pane, onChange) {
+  let raf = 0;
+  let lastTop = -1;
+  let lastBottom = -1;
+  let disposed = false;
+  const emit = () => {
+    raf = 0;
+    if (disposed || !pane.isConnected) {
+      disconnect();
+      return;
+    }
+    const { top, bottom } = readCanvasSafeAreaInsets(pane);
+    if (top !== lastTop || bottom !== lastBottom) {
+      lastTop = top;
+      lastBottom = bottom;
+      onChange({ top, bottom });
+    }
+  };
+  const schedule = () => {
+    if (!disposed && !raf) raf = requestAnimationFrame(emit);
+  };
+  const moPane = new MutationObserver(schedule);
+  moPane.observe(pane, { attributes: true, attributeFilter: ['style', 'class', 'data-diff-mode'] });
+  const moBody = new MutationObserver(schedule);
+  moBody.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  const panel = document.getElementById('canvas-panel');
+  let moPanel = null;
+  if (panel) {
+    moPanel = new MutationObserver(schedule);
+    moPanel.observe(panel, { attributes: true, attributeFilter: ['class'] });
+  }
+  const ro = new ResizeObserver(schedule);
+  ro.observe(pane, { box: 'border-box' });
+  const disconnect = () => {
+    if (disposed) return;
+    disposed = true;
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    moPane.disconnect();
+    moBody.disconnect();
+    if (moPanel) moPanel.disconnect();
+    ro.disconnect();
+  };
+  emit();
+  return disconnect;
 }
 
 // ── ZIP utilities (EPUB viewer) ────────────────────────────────────────
