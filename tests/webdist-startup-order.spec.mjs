@@ -62,9 +62,11 @@ async function startIsolated() {
 
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
-  const env = { ...process.env, STAND_HOME: home, NEBFLOW_HOME: home, NEBFLOW_GATEWAY_PORT: String(port) };
+  const env = { ...process.env, STAND_HOME: home, NEBFLOW_HOME: home, NEBFLOW_HOME_DIR: home, NEBFLOW_GATEWAY_PORT: String(port) };
   delete env.STAND_OPEN_BROWSER;
   delete env.NEBFLOW_OPEN_BROWSER;
+  delete env.STAND_ALLOW_PROD_ENROLL;
+  delete env.NEBFLOW_ALLOW_PROD_ENROLL;
 
   const child = spawn('java', ['-cp', CP, 'nebflow.Main', '--home', home, '--port', String(port), '--no-browser', '--foreground'], {
     cwd: REPO, env, stdio: ['ignore', 'pipe', 'pipe'],
@@ -101,8 +103,16 @@ async function run() {
 
     await page.goto(`${engine.base}/?ticket=${encodeURIComponent(ticket)}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('#activity-bar', { state: 'attached', timeout: 30_000 });
-    await page.waitForFunction(() => document.readyState === 'complete');
-    await sleep(1200);
+    await page.waitForFunction(() => document.readyState === 'complete', null, { timeout: 30_000 });
+    await page.waitForFunction(
+      () => Boolean(
+        window.__nfFileViewers
+        && typeof window.__nfFileViewers.names === 'function'
+        && window.__nfFileViewers.names().length >= 16,
+      ),
+      null,
+      { timeout: 15_000 },
+    ).catch(() => {});
 
     const staticLine = engine.getBootStaticLine();
     assert('isolated engine served disk web-dist', staticLine.includes('disk web-dist'), staticLine);
