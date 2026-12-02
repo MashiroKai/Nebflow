@@ -140,6 +140,7 @@ object FirstLoginCutover:
       val existing = AccountRoot.readProfile(ensured)
       if !existing.exists(_.accountSub == accountSub) then
         AccountRoot.writeProfile(ensured, AccountProfile(accountSub, email, switchedAt, None))
+      if createdNew then RootLayout.claimPendingIfAny(machineRoot, ensured)
       (journal, ensured)
     catch
       case e: Throwable =>

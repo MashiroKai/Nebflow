@@ -14,7 +14,7 @@ import nebflow.core.daemon.{DaemonService, DaemonStore}
 import nebflow.core.hooks.*
 import nebflow.core.mcp.*
 import nebflow.core.project.{ProjectRuntimeRegistry, ProjectStore}
-import nebflow.core.root.{OwnerGuard, RootLadder, RootLayer}
+import nebflow.core.root.{FirstLoginCutover, OwnerGuard, RootLadder, RootLayer}
 import nebflow.core.scheduler.{ScheduledTaskService, ScheduledTaskStore}
 import nebflow.core.seed.SeedService
 import nebflow.core.skill.SkillService
@@ -503,8 +503,18 @@ object GatewayMain extends IOApp:
               logger.error(s"[root] REFUSING to start: ${refusal.message}") *>
                 IO.raiseError(new IllegalStateException(refusal.message))
         }
+      case flat @ RootLayer.Flat(mr, _) =>
+        // 平铺档：没有「本引擎服务的账号」可对，不新增拒绝面；若有既有业务数据，提示显式迁移入口
+        logger.info(s"[root] owner check skipped (root layer=${flat.name})") *>
+          IO.blocking(FirstLoginCutover.isEmptyDataRoot(mr)).flatMap {
+            case false =>
+              logger.info(
+                s"[root] legacy flat data root detected at $mr; run 'stand migrate' to migrate to an isolated account root (originals are preserved)"
+              )
+            case true => IO.unit
+          }
       case other =>
-        // 平铺档 / 未登录层：没有「本引擎服务的账号」可对，不新增拒绝面
+        // 未登录层：没有「本引擎服务的账号」可对，不新增拒绝面
         logger.info(s"[root] owner check skipped (root layer=${other.name})")
 
   private def runGateway: IO[Unit] =

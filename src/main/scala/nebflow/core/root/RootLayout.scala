@@ -267,4 +267,23 @@ object RootLayout:
           }
           (entries, files)
 
+  /**
+   * 认领最新一份未登录待认领区（`machineRoot/pending-claim/<ts>/`）到目标账号根（只复制不删原件，
+   * 跳过 `neblink/` 以免覆盖新账号刚铸造的凭据面）。无待认领目录时返回 None。
+   */
+  def claimPendingIfAny(machineRoot: os.Path, accountDir: os.Path): Option[os.Path] =
+    val claimBase = machineRoot / PendingClaimDirName
+    if !os.isDir(claimBase) then None
+    else
+      val latestOpt = os.list(claimBase).filter(os.isDir).toList.sortBy(_.last).lastOption
+      latestOpt.map { srcDir =>
+        val out = mutable.ListBuffer.empty[FileRecord]
+        val entries = os.list(srcDir).toList.filterNot(p => p.last == "neblink" || managedNames.contains(p.last))
+        entries.sortBy(_.last).foreach { src =>
+          copyTree(src, accountDir / src.last, accountDir, out)
+        }
+        logger.infoSync(s"[migrate] claimed pending-claim '${srcDir.last}' (${out.size} files) -> $accountDir")
+        srcDir
+      }
+
 end RootLayout
