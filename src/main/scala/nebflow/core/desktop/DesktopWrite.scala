@@ -10,7 +10,8 @@ import java.nio.charset.StandardCharsets
 import java.util.Base64
 
 /* ═══════════════════════════════════════════════════════════════════════════
- * cu-write-gate（2026-12-02）· CU 写类执行器（Windows，PowerShell + .NET UIA）
+ * cu-write-gate（2026-12-02）· CU 写类执行器（Windows 腿 PowerShell + .NET UIA；
+ * cu-stage2 起入口分派：mac → DesktopWriteMac.MacOsascriptExecutor，见 executorFor）
  *
  * 选型（设计稿 §三，作者 12-02 01:58 全按推荐点头）：**语义级优先，SendInput 坐标兜底**——
  *   desktop_click  = UIA InvokePattern（控件名命中）→ SendInput 坐标兜底（点前 FromPoint 复探 IsPassword）
@@ -43,11 +44,25 @@ object DesktopWrite:
   trait Executor:
     /** 前置动词：目标窗带前台并对账。 */
     def focus(target: TargetSpec): IO[Either[String, ExecOutcome]]
-    def click(target: TargetSpec, x: Option[Int], y: Option[Int], control: Option[String], button: String): IO[Either[String, ExecOutcome]]
+
+    def click(
+      target: TargetSpec,
+      x: Option[Int],
+      y: Option[Int],
+      control: Option[String],
+      button: String
+    ): IO[Either[String, ExecOutcome]]
+
     /** 键入：`secret:` 引用由调用方在进程内解析后传入明文（明文不落账、不上卡）。 */
     def typeText(target: TargetSpec, resolvedText: String): IO[Either[String, ExecOutcome]]
-    /** 按键：入参已是 SendKeys 形（[[translateKeys]] 白名单翻译产物）。 */
-    def keySequence(sendKeysForm: String): IO[Either[String, ExecOutcome]]
+
+    /**
+     * 按键：入参 = 白名单 tokens **原文**（如 `Ctrl+C`；非翻译产物）——平台翻译在
+     * 各执行体内（Windows=SendKeys 形 translateKeys；macOS=key code/keystroke 形
+     * DesktopWriteMac.translateKeysMac）。工具面先用 translateKeys 做语法校验
+     * （两平台同词表，Left=INVALID-PARAM 拒绝），再原文下发。
+     */
+    def keySequence(keys: String): IO[Either[String, ExecOutcome]]
     def scroll(target: TargetSpec, direction: String, amount: Int): IO[Either[String, ExecOutcome]]
 
     /**
@@ -62,6 +77,7 @@ object DesktopWrite:
   final case class TargetSpec(app: Option[String], window: Option[String])
 
   object TargetSpec:
+
     def fromInput(verb: String, input: JsonObject): TargetSpec =
       def s(k: String): Option[String] = input(k).flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
       if verb == "desktop_key" then TargetSpec(None, None)
@@ -69,10 +85,24 @@ object DesktopWrite:
 
   // ── 键名白名单翻译（纯函数；key 动词防自由文本通道）────────────────────
   private val NamedKeys: Map[String, String] = Map(
-    "enter" -> "{ENTER}", "return" -> "{ENTER}", "tab" -> "{TAB}", "esc" -> "{ESC}", "escape" -> "{ESC}",
-    "space" -> " ", "backspace" -> "{BS}", "delete" -> "{DEL}", "del" -> "{DEL}", "insert" -> "{INS}",
-    "home" -> "{HOME}", "end" -> "{END}", "pageup" -> "{PGUP}", "pagedown" -> "{PGDN}",
-    "up" -> "{UP}", "down" -> "{DOWN}", "left" -> "{LEFT}", "right" -> "{RIGHT}"
+    "enter" -> "{ENTER}",
+    "return" -> "{ENTER}",
+    "tab" -> "{TAB}",
+    "esc" -> "{ESC}",
+    "escape" -> "{ESC}",
+    "space" -> " ",
+    "backspace" -> "{BS}",
+    "delete" -> "{DEL}",
+    "del" -> "{DEL}",
+    "insert" -> "{INS}",
+    "home" -> "{HOME}",
+    "end" -> "{END}",
+    "pageup" -> "{PGUP}",
+    "pagedown" -> "{PGDN}",
+    "up" -> "{UP}",
+    "down" -> "{DOWN}",
+    "left" -> "{LEFT}",
+    "right" -> "{RIGHT}"
   ) ++
     (1 to 12).map(f => s"f$f" -> s"{F$f}")
 
@@ -117,7 +147,16 @@ object DesktopWrite:
   end translateKeys
 
   // ── 执行器装配缝（模式同 ExecForm.install）──────────────────────────────
-  @volatile private var current: Executor = PowerShellExecutor
+  /**
+   * 平台分派单点（cu-stage2）：mac → DesktopWriteMac.MacOsascriptExecutor（System
+   * Events 腿），其余 → PowerShellExecutor（Windows 腿逐字不变；Linux 无桌面写腿，
+   * 与分派前一致走 PowerShell 腿在执行时报平台错）。纯函数便于单测钉死分派。
+   */
+  def executorFor(osNameLower: String): Executor =
+    if osNameLower.contains("mac") then DesktopWriteMac.MacOsascriptExecutor else PowerShellExecutor
+
+  @volatile private var current: Executor =
+    executorFor(Option(sys.props("os.name")).getOrElse("").toLowerCase)
 
   def executor: Executor = current
 
@@ -200,10 +239,12 @@ object DesktopWrite:
 
   /** 从输出行取 KEY=VALUE。 */
   private def fieldOf(out: String, key: String): Option[String] =
-    out.linesIterator.flatMap { l =>
-      val idx = l.indexOf('=')
-      if idx > 0 && l.take(idx) == key then Some(l.drop(idx + 1)) else None
-    }.nextOption()
+    out.linesIterator
+      .flatMap { l =>
+        val idx = l.indexOf('=')
+        if idx > 0 && l.take(idx) == key then Some(l.drop(idx + 1)) else None
+      }
+      .nextOption()
 
   private def commandLine(script: String, sta: Boolean): List[String] =
     val base = List("powershell", "-NoProfile", "-NonInteractive")
@@ -228,7 +269,9 @@ object DesktopWrite:
   /** UIA 找命名控件（目标窗内 Name 精确匹配，只读）；找不到即错。 */
   private def findControlScript(control: String): String =
     s"""$$ctl=$$null;
-       |$$nc=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, ${psQuote(control)});
+       |$$nc=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, ${psQuote(
+        control
+      )});
        |$$ctl=$$target.FindFirst([Windows.Automation.TreeScope]::Descendants,$$nc);
        |if ($$ctl -eq $$null) { Write-Output 'RESULT=ERROR'; Write-Output 'CODE=CONTROL-NOT-FOUND'; exit 3 }""".stripMargin
 
@@ -240,7 +283,13 @@ object DesktopWrite:
     override def focus(target: TargetSpec): IO[Either[String, ExecOutcome]] =
       IO.blocking(toOutcome(runScript(focusPre(target) + "\nWrite-Output 'RESULT=OK'", sta = false)))
 
-    override def click(target: TargetSpec, x: Option[Int], y: Option[Int], control: Option[String], button: String): IO[Either[String, ExecOutcome]] =
+    override def click(
+      target: TargetSpec,
+      x: Option[Int],
+      y: Option[Int],
+      control: Option[String],
+      button: String
+    ): IO[Either[String, ExecOutcome]] =
       IO.blocking {
         val down = if button == "right" then "[CUWin]::RIGHTDOWN" else "[CUWin]::LEFTDOWN"
         val up = if button == "right" then "[CUWin]::RIGHTUP" else "[CUWin]::LEFTUP"
@@ -283,13 +332,17 @@ object DesktopWrite:
         toOutcome(runScript(focusPre(target) + "\n" + body, sta = true))
       }
 
-    override def keySequence(sendKeysForm: String): IO[Either[String, ExecOutcome]] =
+    override def keySequence(keys: String): IO[Either[String, ExecOutcome]] =
       IO.blocking {
-        val body =
-          s"""[System.Windows.Forms.SendKeys]::SendWait(${psQuote(sendKeysForm)});
-             |Write-Output 'EXECLEVEL=sendinput'; Write-Output 'RESULT=OK'""".stripMargin
-        // key 动词走当前焦点（无目标解析；入参已是白名单翻译产物，自由文本通道结构性关闭）。
-        toOutcome(runScript(WritePreamble + "\n" + body, sta = true))
+        // 入参 = 白名单 tokens 原文；翻译（SendKeys 形）在本执行体内完成。
+        translateKeys(keys) match
+          case Left(why) => Left(s"INVALID-PARAM: $why")
+          case Right(sendKeysForm) =>
+            val body =
+              s"""[System.Windows.Forms.SendKeys]::SendWait(${psQuote(sendKeysForm)});
+                 |Write-Output 'EXECLEVEL=sendinput'; Write-Output 'RESULT=OK'""".stripMargin
+            // key 动词走当前焦点（无目标解析；自由文本通道结构性关闭）。
+            toOutcome(runScript(WritePreamble + "\n" + body, sta = true))
       }
 
     override def scroll(target: TargetSpec, direction: String, amount: Int): IO[Either[String, ExecOutcome]] =
@@ -314,7 +367,8 @@ object DesktopWrite:
       IO.blocking {
         // 只读探针：解析目标窗 + 统计窗口内 Edit/Document 控件的密码形状（不做任何输入）。
         val appOk = spec.app.map(a => s"$$appN -eq ${psQuote(a.toLowerCase)}").getOrElse("$true")
-        val winOk = spec.window.map(w => psQuote("*" + w.toLowerCase + "*")).map(p => s"$$tN -like $p").getOrElse("$true")
+        val winOk =
+          spec.window.map(w => psQuote("*" + w.toLowerCase + "*")).map(p => s"$$tN -like $p").getOrElse("$true")
         val script =
           s"""${WritePreamble}
              |$$root=[Windows.Automation.AutomationElement]::RootElement;

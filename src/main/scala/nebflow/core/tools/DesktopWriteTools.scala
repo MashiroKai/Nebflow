@@ -44,12 +44,24 @@ abstract class DesktopWriteVerbTool extends Tool:
     s"${DesktopWriteGate.CodePassword}: 目标控件是密码框（UIA IsPassword=true）——按凭据红线拒绝，未输入任何内容，已落账并计入熔断。"
 
   /** 拒绝收口：审计一行（result=denied）+ ToolError。 */
-  protected def deny(code: String, message: String, input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
+  protected def deny(
+    code: String,
+    message: String,
+    input: JsonObject,
+    ctx: ToolContext
+  ): IO[Either[ToolError, String]] =
     audit(input, ctx, result = "denied", code = code, ms = 0L, execLevel = "none") *>
       IO.pure(Left(ToolError(s"$verb: $message")))
 
   /** 审计一行（JSONL + nebflow.audit 人读行，双面 best-effort）。 */
-  protected def audit(input: JsonObject, ctx: ToolContext, result: String, code: String, ms: Long, execLevel: String): IO[Unit] =
+  protected def audit(
+    input: JsonObject,
+    ctx: ToolContext,
+    result: String,
+    code: String,
+    ms: Long,
+    execLevel: String
+  ): IO[Unit] =
     val sid = ctx.sessionId.getOrElse("")
     val snap = DesktopWriteGate.DesktopWriteBreaker.snapshot(sid)
     val row = DesktopWriteGate.auditJson(
@@ -75,7 +87,9 @@ abstract class DesktopWriteVerbTool extends Tool:
         .handleErrorWith(_ => IO.unit)
 
   /** 共用骨架：身份 → 静态门（纵深防御）→ 熔断 → 动词本体（body 自带执行记账）。 */
-  protected def guarded(ctx: ToolContext)(input: JsonObject)(body: => IO[Either[ToolError, String]]): IO[Either[ToolError, String]] =
+  protected def guarded(ctx: ToolContext)(input: JsonObject)(
+    body: => IO[Either[ToolError, String]]
+  ): IO[Either[ToolError, String]] =
     val callerOk = DesktopPolicy.callerAllowed(ctx.isNebulaRoot, ctx.sessionId)
     DesktopWriteGate.writeEnabled.flatMap { switchOn =>
       DesktopWriteGate.staticCheck(callerOk, switchOn, verb, input) match
@@ -109,7 +123,9 @@ abstract class DesktopWriteVerbTool extends Tool:
         audit(input, ctx, result = "ok", code = DesktopWriteGate.CodeOk, ms = ms, execLevel = outcome.level)
           .as(
             Right(
-              s"$verb executed: execLevel=${outcome.level}${if outcome.detail.nonEmpty then s" ($outcome.detail)" else ""}, ${ms}ms — " +
+              s"$verb executed: execLevel=${outcome.level}${
+                  if outcome.detail.nonEmpty then s" ($outcome.detail)" else ""
+                }, ${ms}ms — " +
                 s"本会话第 ${snap.approved}/${DesktopWriteGate.SessionLimit} 次；审计=events/desktop-write.jsonl"
             )
           )
@@ -192,7 +208,10 @@ object DesktopTypeTool extends DesktopWriteVerbTool:
     obj(
       "app" -> prop("string", "Target process name. Give `app` and/or `window`."),
       "window" -> prop("string", "Target window title (substring)."),
-      "text" -> prop("string", "Text to type, or a `secret:<name>` reference (resolved engine-side; prefer this for anything credential-shaped).")
+      "text" -> prop(
+        "string",
+        "Text to type, or a `secret:<name>` reference (resolved engine-side; prefer this for anything credential-shaped)."
+      )
     )("text")
 
   override def summarize(input: JsonObject): String =
@@ -227,7 +246,12 @@ object DesktopKeyTool extends DesktopWriteVerbTool:
     """Send a key sequence to the current foreground window (WRITE VERB — per-action confirmation card). `keys` uses named tokens joined by `+`: Enter, Tab, Esc, Backspace, Delete, Insert, Home, End, PageUp, PageDown, Up/Down/Left/Right, F1-F12, Space; modifiers Ctrl/Alt/Shift combine with a key (Ctrl+C, Alt+F4, Shift+Tab). Unknown multi-char tokens are REFUSED — this verb cannot type free text (use desktop_type). Credential-shaped sequences are refused before the card. Session breaker applies."""
 
   override def inputSchema: JsonObject =
-    obj("keys" -> prop("string", "Named key tokens joined by `+`: Enter | Tab | Esc | F1-F12 | Ctrl+C | Alt+F4 | Shift+Tab …"))("keys")
+    obj(
+      "keys" -> prop(
+        "string",
+        "Named key tokens joined by `+`: Enter | Tab | Esc | F1-F12 | Ctrl+C | Alt+F4 | Shift+Tab …"
+      )
+    )("keys")
 
   override def summarize(input: JsonObject): String =
     s"desktop_key(${str(input, "keys").map(k => s"${k.length} chars").getOrElse("?")})"
@@ -237,10 +261,12 @@ object DesktopKeyTool extends DesktopWriteVerbTool:
       str(input, "keys") match
         case None => deny(DesktopWriteGate.CodeInvalidParam, "needs `keys`", input, ctx)
         case Some(keys) =>
+          // cu-stage2：语法校验用 translateKeys（两平台同词表单点）；翻译产物不再下发——
+          // 原文进执行体，平台翻译各自完成（Windows=SendKeys 形；macOS=key code/keystroke 形）。
           DesktopWrite.translateKeys(keys) match
             case Left(why) => deny(DesktopWriteGate.CodeInvalidParam, why, input, ctx)
-            case Right(sendKeysForm) =>
-              execAndAudit(input, ctx)(DesktopWrite.executor.keySequence(sendKeysForm))
+            case Right(_) =>
+              execAndAudit(input, ctx)(DesktopWrite.executor.keySequence(keys))
     }
 
 object DesktopScrollTool extends DesktopWriteVerbTool:

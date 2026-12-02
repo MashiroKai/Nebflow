@@ -339,6 +339,53 @@ object BrowserLoginTool extends BrowserVerbTool:
       )
     }
 
+object BrowserTabsListTool extends BrowserVerbTool:
+  val Name: String = "browser_tabs_list"
+  override def name: String = Name
+
+  override def description: String =
+    """List all tabs of the session's browser (full-list protocol): each entry has a stable `tabId` (the browser target id — valid for the tab's lifetime), url (query redacted), origin, title, and an `active` flag. Read-only; targeting always goes by tab id, never by list position."""
+
+  override def inputSchema: JsonObject = schema()()
+
+  override def summarize(input: JsonObject): String =
+    s"browser_tabs_list(${sessionOf(input)})"
+
+  override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
+    guarded(input, ctx) { s => BrowserSessions.tabsList(s) }
+
+object BrowserTabsOpenTool extends BrowserVerbTool:
+  val Name: String = "browser_tabs_open"
+  override def name: String = Name
+
+  override def description: String =
+    """Open a tab in the session's browser, or REUSE an existing same-origin tab (most recently used first) — same-site navigation never creates a duplicate tab. A pool caps live tabs (`max_tabs`, default 4, env NEBFLOW_BROWSER_MAX_TABS, clamp 1-8); before creating one it recycles idle tabs (unused >10 min) first, then least-recently-used. Afterwards the session's classic verbs (snapshot/click/fill/download/...) act on THIS tab, pinned to its id so they cannot drift to tabs opened elsewhere. Navigates to `url`. Returns page info plus `tabId` and `reused`."""
+
+  override def inputSchema: JsonObject =
+    schema("url" -> prop("string", "Absolute URL to load in the (reused or new) tab."))("url")
+
+  override def summarize(input: JsonObject): String =
+    s"browser_tabs_open(${str(input, "url").getOrElse("?")})"
+
+  override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
+    guarded(input, ctx) { s => BrowserSessions.tabsOpen(s, required(input, "url")) }
+
+object BrowserTabsCloseTool extends BrowserVerbTool:
+  val Name: String = "browser_tabs_close"
+  override def name: String = Name
+
+  override def description: String =
+    """Close one tab of the session's browser by its stable `tab_id` (from browser_tabs_list / browser_tabs_open). Closing the active tab falls the session back to the legacy attach behavior for the next classic verb (last page, or a fresh page when none remains)."""
+
+  override def inputSchema: JsonObject =
+    schema("tab_id" -> prop("string", "Tab id from browser_tabs_list or browser_tabs_open."))("tab_id")
+
+  override def summarize(input: JsonObject): String =
+    s"browser_tabs_close(${str(input, "tab_id").getOrElse("?")})"
+
+  override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
+    guarded(input, ctx) { s => BrowserSessions.tabsClose(s, required(input, "tab_id")) }
+
 /** 插件分发的引擎工具实现登记（browser-use 插件挂载后可用；不进 builtins 默认面）。 */
 object BrowserPluginTools:
 
@@ -354,10 +401,13 @@ object BrowserPluginTools:
       BrowserDownloadBatchTool,
       BrowserStateTool,
       BrowserCloseTool,
-      BrowserLoginTool
+      BrowserLoginTool,
+      BrowserTabsListTool,
+      BrowserTabsOpenTool,
+      BrowserTabsCloseTool
     ).map(t => t.name -> t).toMap
 
-/** 九动词名单（单点）：插件白名单（PluginRegistry.EngineToolWhitelist）、挂载面与测试共用。 */
+/** 浏览器动词名单（单点）：插件白名单（PluginRegistry.EngineToolWhitelist）、挂载面与测试共用。 */
 object BrowserVerbNames:
 
   val All: List[String] = List(
@@ -371,5 +421,8 @@ object BrowserVerbNames:
     BrowserDownloadBatchTool.Name,
     BrowserStateTool.Name,
     BrowserCloseTool.Name,
-    BrowserLoginTool.Name
+    BrowserLoginTool.Name,
+    BrowserTabsListTool.Name,
+    BrowserTabsOpenTool.Name,
+    BrowserTabsCloseTool.Name
   )
