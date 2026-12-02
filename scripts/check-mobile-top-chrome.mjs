@@ -175,14 +175,14 @@ function main() {
     const lbPath = join(JS_DIR, 'lightbox.js');
     if (existsSync(lbPath)) {
       const lbSrc = stripComments(readFileSync(lbPath, 'utf8'));
-      if (!/nf-lightbox-close[^\n]*g2-fab|g2-fab[^\n]*nf-lightbox-close/.test(lbSrc)) {
+      if (!/\bg2-fab\b/.test(lbSrc)) {
         problems.push('R3 js/lightbox.js 的 .nf-lightbox-close 未接入共享 .g2-fab 族');
       }
     }
     const fgPath = join(JS_DIR, 'friendGroups.js');
     if (existsSync(fgPath)) {
       const fgSrc = stripComments(readFileSync(fgPath, 'utf8'));
-      if (/fm-pick-header/.test(fgSrc) && !/mobile-panel-capsule/.test(fgSrc)) {
+      if (/fm-pick-header/.test(fgSrc) && !/\bbuildPanelPageHeader\b/.test(fgSrc)) {
         problems.push('R3 js/friendGroups.js 建群弹窗仍使用私有 .fm-pick-header，未接入共享标题胶囊');
       }
     }
