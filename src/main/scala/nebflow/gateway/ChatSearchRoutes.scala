@@ -49,7 +49,7 @@ private[gateway] object ChatSearchRoutes:
         val sid = params.get("sid").filter(_.nonEmpty)
         val since = params.get("since").flatMap(v => scala.util.Try(v.toLong).toOption)
         val until = params.get("until").flatMap(v => scala.util.Try(v.toLong).toOption)
-        val limit = params.get("limit").flatMap(v => scala.util.Try(v.toInt).toOption).getOrElse(50)
+        val limit = params.get("limit").flatMap(v => scala.util.Try(v.toInt).toOption).getOrElse(25)
         val offset = params.get("offset").flatMap(v => scala.util.Try(v.toInt).toOption).getOrElse(0)
         val cursor = params.get("cursor").flatMap { raw =>
           scala.util
