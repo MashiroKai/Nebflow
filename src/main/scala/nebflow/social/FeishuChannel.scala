@@ -1,17 +1,18 @@
 package nebflow.social
 
-import com.lark.oapi.Client as LarkClient
 import com.lark.oapi.core.enums.BaseUrlEnum
 import com.lark.oapi.event.EventDispatcher
 import com.lark.oapi.event.cardcallback.P2CardActionTriggerHandler
 import com.lark.oapi.event.cardcallback.model.*
 import com.lark.oapi.service.im.ImService
 import com.lark.oapi.service.im.v1.model.{CreateMessageReq, CreateMessageReqBody, P2MessageReceiveV1}
-import com.lark.oapi.ws.Client as WsClient
+import nebflow.net.{HttpFaces, HttpPolicy, HttpProxyFace, LarkFaces}
 
 import java.time.format.DateTimeFormatter
 import java.time.{Instant, ZoneOffset}
 import java.util.concurrent.{LinkedBlockingQueue, TimeUnit}
+
+import scala.concurrent.duration.*
 
 /**
  * Feishu channel — the LIVE half (feishu-chan, 2026-09-23).
@@ -205,7 +206,9 @@ object FeishuChannel:
       FeishuChannel.CardActionResponse.none
   ):
     private val queue = new LinkedBlockingQueue[FeishuMessage.Inbound]()
-    private var ws: Option[WsClient] = None
+    // 类型经层内别名 LarkFaces.WsHandle（阶段 3 第二批收编：SDK ws 客户端 FQN
+    // 不入腿——闸对 import 行与类型引用同样命中）。
+    private var ws: Option[LarkFaces.WsHandle] = None
     @volatile private var connectedAt: Option[String] = None
     @volatile private var lastError: Option[String] = None
 
@@ -350,11 +353,16 @@ object FeishuChannel:
      */
     def start(): ConnectResult =
       try
-        val client = new WsClient.Builder(appId, appSecret)
-          .eventHandler(dispatcher)
-          .domain(baseUrlFor(region).getUrl)
-          .autoReconnect(true)
-          .build()
+        // 构造点进层（阶段 3 第二批，2026-12-02）：`new WsClient.Builder(...)...build()`
+        // → LarkFaces.wsClient 逐字（eventHandler/domain/autoReconnect(true) 同参透传）；
+        // start/awaitReady/close 生命周期与失败折返留腿。
+        val client = LarkFaces.wsClient(
+          appId,
+          appSecret,
+          dispatcher,
+          baseUrlFor(region).getUrl,
+          autoReconnect = true
+        )
         client.start()
         client.awaitReady(readyMs)
         ws = Some(client)
@@ -422,10 +430,9 @@ object FeishuChannel:
   ): SendResult =
     val at = stamp()
     try
-      val client = LarkClient
-        .newBuilder(appId, appSecret)
-        .openBaseUrl(baseUrlFor(region))
-        .build()
+      // 构造点进层（阶段 3 第二批）：`LarkClient.newBuilder(...).openBaseUrl(...).build()`
+      // → LarkFaces.restClient 逐字（每调用新建）；im().v1().message().create 消费链留腿。
+      val client = LarkFaces.restClient(appId, appSecret, baseUrlFor(region))
       val body = CreateMessageReqBody
         .newBuilder()
         .receiveId(receiveId)
@@ -491,11 +498,19 @@ object FeishuChannel:
   def rawHttpLive(timeoutMs: Int = 15_000): RawHttp =
     (url, headers, body) =>
       try
-        val client = java.net.http.HttpClient
-          .newBuilder()
-          .connectTimeout(java.time.Duration.ofMillis(timeoutMs))
-          .followRedirects(java.net.http.HttpClient.Redirect.NEVER)
-          .build()
+        // 构造点进层（阶段 3 第二批）：`HttpClient.newBuilder().connectTimeout(…)
+        // .followRedirects(NEVER).build()` → HttpFaces.dialClient 策略逐字
+        // （无 `.proxy()`＝JdkDefault、无 `.version()`＝JDK 缺省 h2 偏好、每调用新建）；
+        // request 构造与 send 消费留腿。
+        val client = HttpFaces.dialClient(
+          HttpPolicy(
+            "feishu-raw-http",
+            timeoutMs.millis,
+            HttpProxyFace.JdkDefault,
+            version = None,
+            followRedirects = Some(java.net.http.HttpClient.Redirect.NEVER)
+          )
+        )
         val builder = java.net.http.HttpRequest
           .newBuilder()
           .uri(java.net.URI.create(url))
@@ -880,10 +895,8 @@ object FeishuChannel:
   ): SendResult =
     val at = stamp()
     try
-      val client = LarkClient
-        .newBuilder(appId, appSecret)
-        .openBaseUrl(baseUrlFor(region))
-        .build()
+      // 构造点进层（阶段 3 第二批）：同 sendText——LarkFaces.restClient 逐字承接。
+      val client = LarkFaces.restClient(appId, appSecret, baseUrlFor(region))
       val body = CreateMessageReqBody
         .newBuilder()
         .receiveId(receiveId)

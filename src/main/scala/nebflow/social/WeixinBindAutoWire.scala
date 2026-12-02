@@ -3,6 +3,7 @@ package nebflow.social
 import cats.effect.IO
 import cats.syntax.all.*
 import nebflow.bridge.BridgeManager
+import nebflow.net.{HttpFaces, HttpProxyFace}
 import nebflow.shared.{NebflowLogger, SessionMeta}
 
 import scala.concurrent.duration.*
@@ -576,7 +577,10 @@ object WeixinBindAutoWire:
    */
   val liveHealthProbe: HealthProbe = port =>
     IO.blocking {
-      val client = java.net.http.HttpClient.newHttpClient()
+      // 统一出站网络层（阶段 3 第二批，2026-12-02）：`HttpClient.newHttpClient()` 构造点
+      // 进层——`HttpFaces.bareClient(JdkDefault)` 逐字承接（JdkDefault 形不调 `.proxy()`；
+      // 无 connectTimeout＝请求级 2s 死线留腿）。每探测一只、从不共享，同改前。
+      val client = HttpFaces.bareClient(HttpProxyFace.JdkDefault)
       val req = java.net.http.HttpRequest
         .newBuilder(java.net.URI.create(s"http://127.0.0.1:$port/healthz"))
         .timeout(java.time.Duration.ofSeconds(2))

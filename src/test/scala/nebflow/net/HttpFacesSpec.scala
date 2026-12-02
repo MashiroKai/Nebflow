@@ -241,4 +241,39 @@ class HttpFacesSpec extends FunSuite:
     assert(!(b1 eq b2), "bare sync backend is per-call new, never memoized")
   }
 
+  // ── 阶段 3 第二批收编面（feishu rawHttpLive 承接） ────────────────────────
+
+  test("dialClient: per-call new + policy readings verbatim (feishu raw-http shape)") {
+    val before = HttpFaces.constructedClients
+    val p = HttpPolicy(
+      "spec-dial",
+      15.seconds,
+      HttpProxyFace.JdkDefault,
+      version = None,
+      followRedirects = Some(HttpClient.Redirect.NEVER)
+    )
+    val c1 = HttpFaces.dialClient(p)
+    val c2 = HttpFaces.dialClient(p)
+    assert(!(c1.eq(c2)), "dial client is per-call new (rawHttpLive never shared/memoized)")
+    assertEquals(HttpFaces.constructedClients - before, 2L)
+    assertEquals(c1.connectTimeout().get().toMillis, 15000L)
+    assertEquals(c1.followRedirects(), HttpClient.Redirect.NEVER, "followRedirects() is non-Optional in the JDK API")
+    assertEquals(c1.version(), HttpClient.Version.HTTP_2, "no .version() ⇒ JDK default h2 preference preserved")
+    assert(c1.proxy().isEmpty, "JdkDefault face must leave the builder default selector")
+    // memoized 面不受影响：同策略 httpClient 仍单例、且与 dialClient 产物互不共享。
+    val memo = HttpFaces.httpClient(p)
+    val memo2 = HttpFaces.httpClient(p)
+    assert(memo.eq(memo2), "httpClient stays memoized per policy")
+    assert(!(memo.eq(c1)), "dialClient must not pollute the memoized per-policy instance")
+  }
+
+  test("bareClient(JdkDefault) is byte-identical to newHttpClient() (weixin scan-bind/probe shape)") {
+    val before = HttpFaces.constructedClients
+    val c = HttpFaces.bareClient(HttpProxyFace.JdkDefault)
+    assertEquals(HttpFaces.constructedClients - before, 1L)
+    assert(c.connectTimeout().isEmpty, "newHttpClient() never sets connectTimeout")
+    assertEquals(c.version(), HttpClient.Version.HTTP_2, "newHttpClient() keeps the JDK default h2 preference")
+    assert(c.proxy().isEmpty, "JdkDefault = no .proxy() call — identical to newHttpClient()")
+  }
+
 end HttpFacesSpec
