@@ -2236,7 +2236,23 @@ private[agent] object AgentProcessing:
         else
           resources.sessionStore
             .loadMessagesForSession(sid)
-            .map(msgs => base.copy(execution = base.execution.copy(messages = msgs)))
+            .flatMap { msgs =>
+              val rb = nebflow.core.ResumeHandoff.rollbackToNormalBoundary(msgs)
+              val persistIO =
+                if rb.dropped.nonEmpty then
+                  nebflow.core.ResumeHandoff
+                    .recordRollbackEvidence(sid, rb, nebflow.core.ResumeHandoff.Cause.NodeRecovery)
+                    .handleErrorWith(e =>
+                      logger.warn(s"Full restart: rollback evidence failed for $sid: ${e.getMessage}")
+                    ) *>
+                    resources.sessionStore
+                      .saveMessagesForSession(sid, rb.kept)
+                      .handleErrorWith(e =>
+                        logger.warn(s"Full restart: persist rolled-back messages failed for $sid: ${e.getMessage}")
+                      )
+                else IO.unit
+              persistIO.as(base.copy(execution = base.execution.copy(messages = rb.kept)))
+            }
             .handleErrorWith { e =>
               logger.warn(
                 s"Full restart: history reload failed for $sid (${e.getMessage}) — degrading to Soft"

@@ -2,8 +2,12 @@ package nebflow.core
 
 import cats.effect.IO
 import cats.syntax.all.*
+import io.circe.*
+import io.circe.generic.semiauto.*
+import io.circe.parser.*
+import io.circe.syntax.*
 import nebflow.actor.{ActorRef, AgentCommand, AgentEvent}
-import nebflow.shared.{ContentBlock, Message, MessageRole, NebflowLogger}
+import nebflow.shared.{ContentBlock, Message, MessageRole, NebflowLogger, PathUtil}
 
 /**
  * ResumeHandoff —— **中断续跑的唯一交接单点**（无感恢复批 2026-11-07，作者令逐字：
@@ -134,8 +138,282 @@ object ResumeHandoff:
     injectText: String,
     atToolBoundary: Boolean,
     fallbackReason: Option[String],
-    repairedMidHistory: Int
+    repairedMidHistory: Int,
+    droppedCount: Int = 0,
+    rollbackReason: Option[String] = None,
+    rollbackSummary: Option[String] = None,
+    rollbackResult: Option[RollbackResult] = None
+  ):
+    /** True when the rolled-back transcript ends at a User/ToolResult boundary and can re-issue the model call directly. */
+    def continueFromBoundary: Boolean =
+      injectBlocks.isEmpty && transcript.lastOption.exists(_.role == MessageRole.User)
+
+  /** 正常边界回退结果（纯函数产出）。 */
+  final case class RollbackResult(
+    kept: List[Message],
+    dropped: List[Message],
+    reason: String,
+    summary: String,
+    boundaryIndex: Int,
+    boundarySignature: String
   )
+
+  /** 旁证记录单条（落盘 JSON）。 */
+  final case class RollbackRecord(
+    timestampMs: Long,
+    cause: String,
+    droppedCount: Int,
+    reason: String,
+    summary: String,
+    boundaryIndex: Int,
+    boundarySignature: String,
+    attempt: Int
+  )
+
+  /** 单会话旁证与连续回退计数状态（落盘 JSON）。 */
+  final case class RollbackEvidenceFile(
+    sessionId: String,
+    consecutiveCount: Int,
+    lastBoundarySignature: String,
+    lastUpdatedMs: Long,
+    records: List[RollbackRecord]
+  )
+
+  /** 旁证落盘与有界重试判定结果。 */
+  final case class RollbackOutcome(
+    recorded: Boolean,
+    attempt: Int,
+    maxAttempts: Int,
+    limitExceeded: Boolean,
+    evidencePath: Option[os.Path]
+  )
+
+  private given Encoder[RollbackRecord] = deriveEncoder
+  private given Decoder[RollbackRecord] = deriveDecoder
+  private given Encoder[RollbackEvidenceFile] = deriveEncoder
+  private given Decoder[RollbackEvidenceFile] = deriveDecoder
+
+  val DefaultMaxConsecutiveRollbacks: Int = 3
+
+  def maxConsecutiveRollbacks: Int =
+    sys.props
+      .getOrElse("nebflow.recovery.maxConsecutiveRollbacks", DefaultMaxConsecutiveRollbacks.toString)
+      .toIntOption
+      .filter(_ > 0)
+      .getOrElse(DefaultMaxConsecutiveRollbacks)
+
+  private def isTruncatedToolUse(u: ContentBlock.ToolUse): Boolean =
+    u.id.trim.isEmpty ||
+      u.name.trim.isEmpty ||
+      u.input.contains("__truncated") ||
+      u.input.contains("__incomplete") ||
+      u.input.contains("_truncated") ||
+      u.input.contains("parseError")
+
+  private def isTruncatedToolText(raw: String): Boolean =
+    val t = raw.trim
+    (t.startsWith("{\"type\":\"tool_use\"") || t.startsWith("{\"tool_use\"")) && !t.endsWith("}") ||
+      (t.startsWith("<tool_call>") && !t.endsWith("</tool_call>"))
+
+  private def incompleteAssistantReason(msg: Message): Option[String] =
+    if msg.role != MessageRole.Assistant then None
+    else
+      msg.content match
+        case Left(text) =>
+          if text.trim.isEmpty then Some("incomplete-assistant-message")
+          else if isTruncatedToolText(text) then Some("truncated-tool-json")
+          else None
+        case Right(blocks) =>
+          if blocks.isEmpty then Some("incomplete-assistant-message")
+          else if blocks.exists {
+              case u: ContentBlock.ToolUse => isTruncatedToolUse(u)
+              case _                       => false
+            }
+          then Some("truncated-tool-json")
+          else if blocks.exists {
+              case ContentBlock.Text(t) => isTruncatedToolText(t)
+              case _                    => false
+            }
+          then Some("truncated-tool-json")
+          else
+            val hasToolUse = blocks.exists(_.isInstanceOf[ContentBlock.ToolUse])
+            val hasNonEmptyText = blocks.exists {
+              case ContentBlock.Text(t) => t.trim.nonEmpty
+              case _                    => false
+            }
+            if !hasToolUse && !hasNonEmptyText then Some("incomplete-assistant-message")
+            else None
+
+  private def summarizeDropped(dropped: List[Message]): String =
+    if dropped.isEmpty then ""
+    else
+      dropped
+        .take(5)
+        .map { m =>
+          val detail = m.content match
+            case Left(t) => s"text(${t.trim.take(30)})"
+            case Right(bs) =>
+              val parts = bs.map {
+                case ContentBlock.ToolUse(id, name, _, _) => s"tool_use($name:$id)"
+                case ContentBlock.ToolResult(id, _, err) => s"tool_result($id,err=${err.getOrElse(false)})"
+                case ContentBlock.Text(t) => s"text(${t.trim.take(24)})"
+                case ContentBlock.Thinking(_, _) => "thinking"
+                case ContentBlock.Image(_, _) => "image"
+              }
+              parts.mkString(",")
+          s"${m.role}:$detail"
+        }
+        .mkString("; ")
+        .take(200)
+
+  private def computeBoundarySignature(kept: List[Message]): String =
+    val lastHash = kept.lastOption.map(m => s"${m.role}:${m.content.toString.hashCode}").getOrElse("empty")
+    s"${kept.size}:$lastHash"
+
+  /**
+   * 回退到最近一次正常边界（纯函数）：
+   * 正常边界 = 最后一轮其工具调用都已有结果，或一条完整的纯文本助手消息（或其前的 User 消息）。
+   * 边界之后的不完整助手消息、截断的工具调用 JSON、悬空工具调用、部分完成的工具批一律去掉。
+   */
+  def rollbackToNormalBoundary(messages: List[Message]): RollbackResult =
+    if messages.isEmpty then
+      RollbackResult(Nil, Nil, "empty", "", -1, "empty:-1")
+    else
+      val n = messages.size
+      var i = 0
+      var lastNormalIdx = -1
+      var failureReason: Option[String] = None
+      var stopped = false
+
+      while i < n && !stopped do
+        val msg = messages(i)
+        msg.role match
+          case MessageRole.User | MessageRole.System =>
+            lastNormalIdx = i
+            i += 1
+          case MessageRole.Assistant =>
+            incompleteAssistantReason(msg) match
+              case Some(reason) =>
+                failureReason = Some(reason)
+                stopped = true
+              case None =>
+                val toolUses = msg.content match
+                  case Right(blocks) => blocks.collect { case u: ContentBlock.ToolUse => u }
+                  case Left(_)       => Nil
+                if toolUses.isEmpty then
+                  lastNormalIdx = i
+                  i += 1
+                else
+                  val callIds = toolUses.map(_.id).toSet
+                  var j = i + 1
+                  val answered = scala.collection.mutable.Set.empty[String]
+                  while j < n && messages(j).role != MessageRole.Assistant do
+                    if messages(j).role == MessageRole.User then
+                      messages(j).content match
+                        case Right(blocks) =>
+                          blocks.foreach {
+                            case ContentBlock.ToolResult(id, _, _) if callIds.contains(id) =>
+                              answered += id
+                            case _ => ()
+                          }
+                        case Left(_) => ()
+                    j += 1
+                  if answered.size == callIds.size then
+                    lastNormalIdx = j - 1
+                    i = j
+                  else
+                    failureReason = Some(
+                      if answered.isEmpty then "dangling-tool-call"
+                      else "partial-tool-batch"
+                    )
+                    stopped = true
+      end while
+
+      val keepCount = if lastNormalIdx >= 0 then lastNormalIdx + 1 else 0
+      val (kept, dropped) = messages.splitAt(keepCount)
+      val reason =
+        if dropped.isEmpty then "clean"
+        else failureReason.getOrElse("incomplete-tail")
+      RollbackResult(
+        kept = kept,
+        dropped = dropped,
+        reason = reason,
+        summary = summarizeDropped(dropped),
+        boundaryIndex = lastNormalIdx,
+        boundarySignature = computeBoundarySignature(kept)
+      )
+    end if
+  end rollbackToNormalBoundary
+
+  private def evidenceFileFor(sessionId: String): os.Path =
+    val safe = sessionId.replaceAll("[^a-zA-Z0-9._-]", "_").take(120)
+    PathUtil.dataRoot / "recovery-evidence" / s"$safe.rollback.json"
+
+  /** 落旁证文件 + 写审计日志 + 统计同一边界连续回退次数（有界重试上限默认 3）。 */
+  def recordRollbackEvidence(
+    sessionId: String,
+    rollback: RollbackResult,
+    cause: Cause
+  ): IO[RollbackOutcome] =
+    val maxAttempts = maxConsecutiveRollbacks
+    val file = evidenceFileFor(sessionId)
+    if rollback.dropped.isEmpty then
+      IO.blocking {
+        if os.exists(file) then
+          decode[RollbackEvidenceFile](os.read(file)).toOption.foreach { prev =>
+            if prev.consecutiveCount != 0 then
+              val reset = prev.copy(consecutiveCount = 0, lastUpdatedMs = System.currentTimeMillis())
+              AtomicJson.writeSync(file, reset.asJson.spaces2)
+          }
+      }.handleErrorWith(_ => IO.unit)
+        .as(RollbackOutcome(recorded = false, attempt = 0, maxAttempts = maxAttempts, limitExceeded = false, evidencePath = None))
+    else
+      IO.blocking {
+        val dir = file / os.up
+        if !os.exists(dir) then os.makeDir.all(dir)
+        val now = System.currentTimeMillis()
+        val prevOpt =
+          if os.exists(file) then decode[RollbackEvidenceFile](os.read(file)).toOption
+          else None
+        val attempt = prevOpt match
+          case Some(prev) if prev.lastBoundarySignature == rollback.boundarySignature =>
+            prev.consecutiveCount + 1
+          case _ => 1
+        val limitExceeded = attempt > maxAttempts
+        val rec = RollbackRecord(
+          timestampMs = now,
+          cause = causeWire(cause),
+          droppedCount = rollback.dropped.size,
+          reason = rollback.reason,
+          summary = rollback.summary,
+          boundaryIndex = rollback.boundaryIndex,
+          boundarySignature = rollback.boundarySignature,
+          attempt = attempt
+        )
+        val updated = RollbackEvidenceFile(
+          sessionId = sessionId,
+          consecutiveCount = attempt,
+          lastBoundarySignature = rollback.boundarySignature,
+          lastUpdatedMs = now,
+          records = (prevOpt.map(_.records).getOrElse(Nil) :+ rec).takeRight(20)
+        )
+        AtomicJson.writeSync(file, updated.asJson.spaces2)
+        val msg =
+          s"[recovery-rollback] session=$sessionId cause=${causeWire(cause)} " +
+            s"dropped=${rollback.dropped.size} reason=${rollback.reason} " +
+            s"boundary=${rollback.boundaryIndex} attempt=$attempt/$maxAttempts " +
+            s"limitExceeded=$limitExceeded summary=${rollback.summary}"
+        if limitExceeded then logger.warnSync(msg) else logger.infoSync(msg)
+        RollbackOutcome(
+          recorded = true,
+          attempt = attempt,
+          maxAttempts = maxAttempts,
+          limitExceeded = limitExceeded,
+          evidencePath = Some(file)
+        )
+      }
+    end if
+  end recordRollbackEvidence
 
   /** 已配对的 tool_use id 集（其后任何 user 消息里的 tool_result 都算配对）。 */
   private def answeredIds(messages: List[Message]): Set[String] =
@@ -203,45 +481,67 @@ object ResumeHandoff:
     val midCalls = danglingAll.filter { case (i, _) => i != lastIdx }
     val instr = Option(instruction).getOrElse("").trim
 
-    if tailCalls.nonEmpty then
+    // 例外：尾部悬空全部是合法 AskHost 调用（批前已落盘、等待 AskHostLedger 人工审批），
+    // 保留无感工具边界等待 resolveAskHost 填入审批结果。
+    val pureAskHostTail =
+      tailCalls.nonEmpty &&
+        midCalls.isEmpty &&
+        tailCalls.forall { case (u, n) => n == "AskHost" && !isTruncatedToolUse(u) }
+
+    if pureAskHostTail then
       val results = tailCalls.map { case (u, n) =>
         ContentBlock.ToolResult(u.id, interruptedResultText(cause, n, u.id), Some(true))
       }
       val blocks = if instr.isEmpty then results else results :+ ContentBlock.Text(instr)
       Plan(
-        // ② 尾部悬挂：transcript 一个字节不动（结果由注入块承担，绝不重复配对）。
-        transcript = repairMidHistory(transcript, midCalls, cause)._1,
+        transcript = transcript,
         pending = tailCalls.map { case (u, n) => PendingCall(n, u.id) },
         injectBlocks = Some(blocks),
         injectText = if instr.nonEmpty then instr else results.head.content,
         atToolBoundary = true,
         fallbackReason = None,
-        repairedMidHistory = midCalls.size
-      )
-    else if danglingAll.nonEmpty then
-      val (repaired, count) = repairMidHistory(transcript, midCalls, cause)
-      Plan(
-        transcript = repaired,
-        pending = Nil,
-        injectBlocks = None,
-        injectText = legacyText,
-        atToolBoundary = false,
-        fallbackReason = Some(
-          s"${danglingAll.size} dangling tool call(s) are not at the transcript tail — the history already " +
-            "continued past them (legacy injected notice): repaired in place, injection stays textual"
-        ),
-        repairedMidHistory = count
-      )
-    else
-      Plan(
-        transcript = transcript,
-        pending = Nil,
-        injectBlocks = None,
-        injectText = legacyText,
-        atToolBoundary = false,
-        fallbackReason = Some("no pending tool call — ordinary interruption, textual continuation"),
         repairedMidHistory = 0
       )
+    else
+      val rb = rollbackToNormalBoundary(transcript)
+      if rb.dropped.nonEmpty then
+        // 回退到最近一次正常边界：去掉异常尾部，不伪造 [tool-call interrupted] 结果。
+        val textToInject =
+          if instr.nonEmpty then instr
+          else if rb.kept.lastOption.exists(_.role == MessageRole.User) then ""
+          else legacyText
+        Plan(
+          transcript = rb.kept,
+          pending = Nil,
+          injectBlocks = None,
+          injectText = textToInject,
+          atToolBoundary = false,
+          fallbackReason = Some(s"rolled back ${rb.dropped.size} message(s) to normal boundary (${rb.reason})"),
+          repairedMidHistory = 0,
+          droppedCount = rb.dropped.size,
+          rollbackReason = Some(rb.reason),
+          rollbackSummary = Some(rb.summary),
+          rollbackResult = Some(rb)
+        )
+      else
+        val textToInject =
+          if instr.nonEmpty then instr
+          else if rb.kept.lastOption.exists(_.role == MessageRole.User) && legacyText.isEmpty then ""
+          else legacyText
+        Plan(
+          transcript = rb.kept,
+          pending = Nil,
+          injectBlocks = None,
+          injectText = textToInject,
+          atToolBoundary = false,
+          fallbackReason = Some("no pending tool call — ordinary interruption, textual continuation"),
+          repairedMidHistory = 0,
+          droppedCount = 0,
+          rollbackReason = None,
+          rollbackSummary = None,
+          rollbackResult = Some(rb)
+        )
+      end if
     end if
   end plan
 
@@ -337,6 +637,21 @@ object ResumeHandoff:
       eventType = eventType,
       fromUser = false
     )
+
+  /**
+   * 选择恢复投递命令：
+   * 若已回退到 User / ToolResult 正常边界且无额外注入文本，直接发出 [[AgentCommand.ResumeFromBoundary]]，
+   * 不追加多余的用户/系统提示；否则走 [[userInput]]。
+   */
+  def dispatchCommand(
+    p: Plan,
+    replyTo: Option[ActorRef[AgentEvent]] = None,
+    clientMessageId: Option[String] = None,
+    sender: Option[String] = None,
+    eventType: Option[String] = None
+  ): AgentCommand =
+    if p.continueFromBoundary && p.injectText.trim.isEmpty then AgentCommand.ResumeFromBoundary(replyTo)
+    else userInput(p, replyTo, clientMessageId, sender, eventType)
 
   /** 交接单的一行审计读数（日志/ChainStore；机械可核）。 */
   def describe(p: Plan, cause: Cause): String =
