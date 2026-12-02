@@ -1085,7 +1085,7 @@ class WebSocketRoutes(
     StaticRoutes.uploadsRoutes(
       tokenRef,
       sessions
-    ) <+> StaticRoutes.jsRoutes <+> StaticRoutes.assetsRoutes <+> NfFileRoutes.nfFileRoutes(
+    ) <+> StaticRoutes.jsRoutes <+> StaticRoutes.assetsRoutes <+> StaticRoutes.staticManifestRoutes <+> NfFileRoutes.nfFileRoutes(
       nfTicketStore,
       nfPathPolicy
     ) <+> NfFileRoutes.nfTicketRoutes(

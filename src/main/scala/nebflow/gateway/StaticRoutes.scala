@@ -308,7 +308,7 @@ object StaticRoutes:
     // 隧道内联打包脸的字节与之不同，按请求算指纹会让同引擎各脸互判陈旧——假阳）。
     // 三个注入件同点同载体：__BRAND__（品牌契约）、__WEB_FINGERPRINT__（陈旧
     // 标签页判据）、NF_HOME（家目录缩写的取值来源，见 [[homeScriptTag]]）。
-    val served = injectBeforeHeadClose(html, brandScriptTag + fingerprintScriptTag + homeScriptTag).getOrElse(html)
+    val served = injectBeforeHeadClose(html, brandScriptTag + fingerprintScriptTag + homeScriptTag + assetCdnScriptTag).getOrElse(html)
     val bytes = served.getBytes(java.nio.charset.StandardCharsets.UTF_8)
     val etag = weakEtagOf(bytes)
     if ifNoneMatchHits(inm, etag) then
@@ -388,6 +388,30 @@ object StaticRoutes:
     val fp = webFingerprint
     if fp.isEmpty then ""
     else s"""<script>window.__WEB_FINGERPRINT__="$fp";</script>"""
+
+  private[gateway] def cdnEnabled: Boolean =
+    sys.props
+      .get(s"${Brand.lowerName}.console.cdn.enabled")
+      .orElse(sys.props.get("nebflow.console.cdn.enabled"))
+      .forall(v => !Set("0", "false", "no").contains(v.trim.toLowerCase))
+
+  private[gateway] def cdnBase: String =
+    sys.props
+      .get(s"${Brand.lowerName}.console.cdn.base")
+      .orElse(sys.props.get("nebflow.console.cdn.base"))
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .getOrElse(s"https://cdn.${Brand.lowerName}.ai/web")
+
+  private[gateway] def assetCdnScriptTag: String =
+    val esc = cdnBase.replace("\\", "\\\\").replace("\"", "\\\"")
+    s"""<script>window.__ASSET_CDN__={"enabled":$cdnEnabled,"base":"$esc"};</script>"""
+
+  /** 为后续全局 CSP 收敛预留的策略生成器（放行 'self'、官网 CDN 与本机回环）。 */
+  private[gateway] def buildCspHeader(cdnBaseOpt: Option[String]): String =
+    val cdn = cdnBaseOpt.map(_.trim).filter(_.nonEmpty).map(b => s" $b").getOrElse("")
+    val loopback = " http://127.0.0.1:* http://localhost:*"
+    s"default-src 'self'; script-src 'self' 'unsafe-inline'$cdn$loopback; style-src 'self' 'unsafe-inline'$cdn$loopback; connect-src 'self' ws: wss:$cdn$loopback; img-src 'self' data: blob:$cdn$loopback;"
 
   // ── 家目录注入（NF_HOME 补注入批，2026-11）────────────────────────────────
   //
@@ -642,7 +666,54 @@ object StaticRoutes:
    */
   def assetsRoutes: HttpRoutes[IO] = assetsRoutesFor(staticSource)
 
+  def staticManifestRoutes: HttpRoutes[IO] = staticManifestRoutesFor(staticSource)
+
+  private def readStaticManifestBytes(source: StaticSource): Option[Array[Byte]] =
+    source match
+      case StaticSource.BundledDist =>
+        Option(getClass.getClassLoader.getResourceAsStream("web-dist/assets/manifest.json")).map { is =>
+          try is.readAllBytes() finally is.close()
+        }
+      case StaticSource.DiskDist(root) =>
+        val f = root / "assets" / "manifest.json"
+        if os.isFile(f) then Some(os.read.bytes(f)) else None
+      case StaticSource.DevTree =>
+        val fp = webFingerprint
+        val json = s"""{"version":"dev","webFingerprint":"$fp","files":{}}"""
+        Some(json.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+
+  def staticManifestRoutesFor(source: StaticSource): HttpRoutes[IO] = HttpRoutes.of[IO] {
+    case req @ OPTIONS -> Root / "api" / "static-manifest" =>
+      val cors = HealthRoutes.probeCorsHeaders(req)
+      if cors.isEmpty then Forbidden()
+      else Ok().map(_.putHeaders(cors*))
+
+    case req @ GET -> Root / "api" / "static-manifest" =>
+      val cors = HealthRoutes.probeCorsHeaders(req)
+      readStaticManifestBytes(source) match
+        case None => NotFound()
+        case Some(bytes) =>
+          val etag = weakEtagOf(bytes)
+          val inm = req.headers.get(org.typelevel.ci.CIString("If-None-Match")).map(_.head.value)
+          val baseHeaders: List[Header.ToRaw] =
+            List("Cache-Control" -> "no-cache", "ETag" -> etag) ++ cors
+          if ifNoneMatchHits(inm, etag) then
+            IO.pure(Response[IO](Status.NotModified).putHeaders(baseHeaders*))
+          else
+            IO.pure(
+              Response[IO](Status.Ok)
+                .withBodyStream(Stream.emits(bytes))
+                .withContentType(`Content-Type`(MediaType.application.json, Charset.`UTF-8`))
+                .putHeaders((("Content-Length" -> bytes.length.toString): Header.ToRaw) :: baseHeaders*)
+            )
+  }
+
   def assetsRoutesFor(source: StaticSource): HttpRoutes[IO] = HttpRoutes.of[IO] {
+    case req @ OPTIONS -> _ if req.uri.path.renderString.startsWith("/assets/") =>
+      val cors = HealthRoutes.probeCorsHeaders(req)
+      if cors.isEmpty then Forbidden()
+      else NoContent().map(_.putHeaders(cors*))
+
     case req @ GET -> _ if req.uri.path.renderString.startsWith("/assets/") =>
       if req.uri.path.endsWithSlash then NotFound()
       else
@@ -651,11 +722,13 @@ object StaticRoutes:
         else if relParts.exists(s => s == ".." || s.contains("\\")) then NotFound()
         else
           val path = relParts.mkString("/")
+          val cors = HealthRoutes.probeCorsHeaders(req)
+          val headers: List[Header.ToRaw] = (("Cache-Control" -> HashedAssetCacheControl): Header.ToRaw) :: cors
           source match
             case StaticSource.BundledDist =>
               StaticFile
                 .fromResource(s"web-dist/assets/$path", Some(req))
-                .map(_.putHeaders("Cache-Control" -> HashedAssetCacheControl))
+                .map(_.putHeaders(headers*))
                 .getOrElseF(NotFound())
             case StaticSource.DiskDist(root) =>
               val base = root / "assets"
@@ -663,7 +736,7 @@ object StaticRoutes:
               if file.startsWith(base) && os.isFile(file) then
                 StaticFile
                   .fromPath(fs2.io.file.Path(file.toString), Some(req))
-                  .map(_.putHeaders("Cache-Control" -> HashedAssetCacheControl))
+                  .map(_.putHeaders(headers*))
                   .getOrElseF(NotFound())
               else NotFound()
             case StaticSource.DevTree => NotFound()
