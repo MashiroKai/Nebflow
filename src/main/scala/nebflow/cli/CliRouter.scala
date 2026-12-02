@@ -329,6 +329,10 @@ object CliRouter:
 
   private val OfflineSubcommands: Set[(String, String)] = Set(
     ("skill", "audit"),
+    // 自启自检面（宿主保护第一期 2026-12-02）：`autostart audit` 是纯读对账
+    // （schtasks/PowerShell 只查 + 本机文件读），零写零启停——网关不在时恰恰
+    // 更该可用（「蓝屏后回旧包」的场景引擎多半已经不在跑）。同一 T10 判据。
+    ("autostart", "audit"),
     // 只读、纯本机，不经网关：配置校验尤其必须在「网关起不来」时可用，否则
     // 配置坏掉的场景下校验器本身就不可达。沿用 T10 的同一分类机制（见
     // isOfflineCmd 注释），不新造第二套「可离线子命令」判据。
