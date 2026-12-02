@@ -3,6 +3,7 @@ package nebflow.core.tools
 import cats.effect.IO
 import io.circe.JsonObject
 import io.circe.syntax.*
+import nebflow.net.HttpFaces
 import nebflow.shared.{Defaults, HttpUtils, SharedBackend}
 import sttp.client4.*
 
@@ -93,7 +94,9 @@ Usage:
       val schemeOk = sanitizedUrl.startsWith("http://") || sanitizedUrl.startsWith("https://")
       if !schemeOk then Left(ToolError(s"Unsupported protocol: URL must start with http:// or https://"))
       else
-        val backend = SharedBackend.instance
+        // 连接构造经统一出站网络层（阶段 3 第三批收编）：sharedToolsSync 单例与改前
+        // SharedBackend.instance 构造参数逐字同（10s＋NORMAL＋显式 getDefault＋无 version）。
+        val backend = HttpFaces.sttpSync(HttpFaces.sharedToolsSync)
         val baseReq = method match
           case "GET" => basicRequest.get(uri"$sanitizedUrl")
           case "POST" => basicRequest.post(uri"$sanitizedUrl")
