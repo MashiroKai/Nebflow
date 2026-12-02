@@ -412,7 +412,6 @@ export default {
   'contacts.alreadyFriends': '已是好友',
   'contacts.searchError': '搜索失败，请重试',
   'contacts.searchAuthError': '登录已失效，请重新登录',
-  'contacts.relogin': '重新登录',
   'contacts.neblinkOff': '设备互联未启用，暂无法使用好友功能',
   'contacts.listError': '好友列表加载失败',
   'contacts.requestsError': '好友请求加载失败',
@@ -657,89 +656,13 @@ export default {
   'messages.attachUnsupportedGroup': '群聊窗暂无附件发送入口（附件可正常接收与下载）',
   'messages.notFriendBlocked': '对方已不是你的好友，无法发送消息',
   'messages.loginRequired': '登录 {lowerBrand} 账号后使用消息与联系人',
-  'login.popupBlocked': '弹窗被拦截，请允许后重试',
-  'login.openPage': '打开登录页',
-  // 登录卡社交一键批（2026-10-15）：卡面选择键文案（provider 官方名不译；
-  // 「其他方式」= 弹出壳内的统一账号登录，邮箱/用户名等并列——mail 次选）。
-  'login.social.github': '使用 GitHub 登录',
-  'login.social.google': '使用 Google 登录',
-  'login.social.other': '使用邮箱或其他方式登录',
-  // 登录入口 / 登录面板（2026-09-16 登录入口批）：面板文案此前是 activityBar.js
-  // 注入样式一族的硬编码中文字面量，本批整体搬进 i18n（zh/en 成对，禁死键）。
-  'login.title': '登录 {lowerBrand}，连接你的其他设备',
-  // 登录卡 v3 单键面（mobile-mockup-375 v3④）：官方横排 lockup + 单键制。
-  'login.unifiedPrimary': '登录 {lowerBrand} 账号',
-  'login.connectTitle': '连接你的其他设备',
-  'login.connectHint': '登录后此设备与账号下其他设备互联',
-  'login.authNote': '将打开浏览器完成认证；GitHub / Google 快捷登录在认证页内',
-  'login.starting': '正在启动登录…',
-  'login.hintBrowser': '在浏览器中登录 {lowerBrand} 账号，此设备即与账号下的其他设备互联',
-  'login.reopenAuthPage': '重新打开登录页面',
-  'login.switchAccount': '使用其他账号登录',
-  'login.waitingPopupOpened': '已在新标签页打开登录页面，等待完成…',
-  'login.waiting': '等待登录完成…',
-  'login.retry': '重试',
-  'login.failed': '登录失败',
-  'login.success': '✓ 连接成功，设备已加入网络',
-  // 面板内可见的流程错文案（来源 = neblink.js 的 PKCE 失败路径；设备流文案随
-  // 该流程退役，#924）。
-  'login.startFailed': '启动登录失败',
-  'login.timeout': '登录超时，请重试',
-  'login.networkError': '网络错误：{msg}',
-  // 缺陷 A（2026-09-18 换号登录失败批）· 失败面**三段式**：
-  //   登录失败：<原因>。下一步：<动作>。诊断码：<code>
-  // `login.reason.*` / `login.action.*` 的 code 枚举与后端 `CredentialFailure`
-  // **逐字同源**（镜像漂移由 `CredentialDiagnosticsSpec` 钉住）；UI 只 `t()`，
-  // 后端串仅作老网关/未知码的兜底。文案纪律（判据 G2/G3）：**禁出现文件系统路径
-  // 或 Java 异常类名** —— 那些只进日志。
-  'login.failureLine': '登录失败：{reason}。下一步：{action}。',
-  'login.diagnosticCode': '诊断码：{code}',
-  // 本地凭据文件类（这六条才给「清理并重登」入口）
-  'login.reason.credential-missing': '本机还没有登录凭据',
-  'login.action.credential-missing': '点「登录」重新登录',
-  'login.reason.credential-unreadable': '本机凭据文件打不开（权限或占用）',
-  'login.action.credential-unreadable': '先退出其他 {lowerBrand} 实例再重试；仍失败则点「清理并重登」',
-  'login.reason.credential-undecodable': '本机凭据文件已损坏（已备份留档）',
-  'login.action.credential-undecodable': '点「登录」重建本机凭据（坏件已改名留档）',
-  'login.reason.credential-write-denied': '凭据写不进去（权限或占用）',
-  'login.action.credential-write-denied': '不要再反复点；先退出其他实例再重试，仍失败则点「清理并重登」',
-  'login.reason.credential-acl-not-applied': '凭据文件权限未收窄（安全隐患）',
-  'login.action.credential-acl-not-applied': '共享机器上请检查该文件权限；日志已记录',
-  'login.reason.credential-delete-denied': '本机凭据清理不掉（权限或占用）',
-  'login.action.credential-delete-denied': '先退出其他实例再试；仍失败请在停机后手工改名该文件留档',
-  // 其余登录腿（无本地文件可清 ⇒ 不给清理入口）
-  // coldstart DX 批②（2026-10-14）：出路文案带两种逃生口（--net staging / 显式放行开关）。
-  'login.reason.enroll-refused-isolated-home': '调试/隔离实例未放行生产网：登录被本地隔离护栏拒绝（非网络故障）',
-  'login.action.enroll-refused-isolated-home': '两种出路：① 用 staging 档重启调试实例（冷启动脚本加 --net staging，登录即入网 staging 网络）；② 确需进生产网时显式设 NEBFLOW_ALLOW_PROD_ENROLL=1 后重试',
-  'login.reason.server-no-device-token': '登录服务器没有发回设备凭据',
-  'login.action.server-no-device-token': '点「重试」；仍失败则「使用其他账号登录」',
-  'login.reason.token-exchange-failed': '与登录服务器交换令牌失败',
-  'login.action.token-exchange-failed': '点「重试」；仍失败则「使用其他账号登录」',
-  'login.reason.device-register-failed': '登录服务器设备注册失败',
-  'login.action.device-register-failed': '点「重试」；仍失败则「使用其他账号登录」',
-  // 单设备单账号批（机器指纹闸 409；码 = 服务端 wire reason 逐字同源）。
-  'login.reason.device_bound_other_account': '此设备已登录另一个账号：同一台设备同一时间只能登录一个账号',
-  'login.action.device_bound_other_account': '先在本机退出原账号（如原实例仍在本机运行），或到官网「设备管理」移除该设备后再登录',
-  'login.reason.device_already_logged_in': '此设备已有一个登录中的实例：同一台机器同一时间只能登录一个账号',
-  'login.action.device_already_logged_in': '在原有实例中退出登录后重试；隔离测试请使用测试账号',
-  'login.reason.callback-state-invalid': '登录回调校验失败（一次性校验码不匹配或已过期）',
-  'login.action.callback-state-invalid': '回到 {lowerBrand} 重新点「登录」',
-  'login.reason.provider-error': '登录被服务方拒绝或中断',
-  'login.action.provider-error': '重新点「登录」；必要时换一个账号',
-  'login.reason.service-unavailable': '{lowerBrand} 服务未初始化',
-  'login.action.service-unavailable': '重启 {lowerBrand} 后重新登录',
-  'login.reason.logto-not-configured': '登录服务未配置（缺少应用标识）',
-  'login.action.logto-not-configured': '检查 {lowerBrand} 的登录配置后重试',
-  // 账号归属闸三条（logout-login-recovery 批 2026-11-08，与后端 CredentialFailure 同码单源）。
-  'login.reason.account-switch-requires-logout': '本机的账号根属于另一个账号：同一台机器同一时间只能服务一个账号',
-  'login.action.account-switch-requires-logout': '先在本机退出当前账号，然后再登录新账号（退出登录不会删除本机账号数据）',
-  'login.reason.enroll-refused-no-account-root': '本机处于未登录层（还没有账号根）：登录服务已连通，但设备注册在这个状态下不可完成',
-  'login.action.enroll-refused-no-account-root': '本机账号数据不受影响；该状态需要账号根建立流程处理，当前版本暂未提供，请不要反复重试',
-  'login.reason.account-identity-missing': '登录服务没有返回账号身份：无法确认这台机器该归属哪个账号',
-  'login.action.account-identity-missing': '点「重试」重新登录；仍失败请附日志反馈',
-  'login.reason.login-failed': '登录过程中出现未分类的错误',
-  'login.action.login-failed': '点「重试」；仍失败请附日志反馈',
-  'messages.login': '登录',
+  // 登录架构落地批 A（2026-12-02 作者令）：控制台零登录 UI —— App 内登录卡整件退役，
+  // 登录一律跳官网账号页；`login.*` 全族（登录卡/三段式失败面文案，64 键）连同
+  // 7 个孤儿键（messages.login / contacts.relogin / plugins.relogin /
+  // settings.switchAccount / neblink.cleanupRelogin / social.scan.authExpired /
+  // externalOpen.err.credentialRequired）随卡对称删除，代码面零引用（grep 验证）。
+  // 后端 CredentialFailure 文案镜像改由 CLI/网关（wire error 串）承担，
+  // `CredentialDiagnosticsSpec` 的 R4 断言同步翻转。
   'messages.reconnecting': '连接已断开，正在重连…',
   'messages.networkError': '网络错误，请检查连接',
   'messages.inputPlaceholder': '发送消息',
@@ -1569,7 +1492,6 @@ export default {
   'settings.avatarChangeUnavailable': '账号服务暂未提供头像上传接口，图片未上传。',
   'settings.profileSelf': '个人资料',
   'settings.profileClose': '关闭',
-  'settings.switchAccount': '切换账号',
   'settings.profileUsername': '用户名',
   'settings.profileNickname': '昵称',
   'settings.profileEmail': '邮箱',
@@ -2631,9 +2553,6 @@ export default {
   'neblink.reachDirect': 'P2P 直连已建立',
   'neblink.reachRelay': '可经服务器中继',
   'neblink.reachServerOnly': '在线——暂无直连通道',
-  // 「清理并重登」入口（缺陷 A，2026-09-18）：**保留** —— activityBar 登录失败面仍用
-  // （`#login-cleanup` → `openEndSessionHandoff(true)`）。
-  'neblink.cleanupRelogin': '清理并重登',
   // 账户卡的 `neblink.loggedOutHint` / `neblink.statusDegraded` /
   // `neblink.signedOutElsewhere(提示)` / `neblink.pairing` / `neblink.loggedInAs` /
   // `settings.account` 七键随「登录账号」账户卡整件退役（2026-11-18 作者令）：卡片没了，
@@ -3136,7 +3055,6 @@ export default {
   'plugins.loading': '加载中...',
   'plugins.loadFailed': '插件清单加载失败：{error}',
   'plugins.authRequired': '未登录 · 需注册 — 登录后使用插件面板',
-  'plugins.relogin': '登录',
   'plugins.builtinBadge': '内置',
   'plugins.builtinTitle': '内置 agent：定义在代码中（BuiltinAgents），面板只读',
   'plugins.detail': '详情',
@@ -3397,9 +3315,6 @@ export default {
   'social.weixinIlink.scan.confirmed': '手机已确认，正在写入凭据…',
   'social.weixinIlink.scan.done': '机器人已登录，凭据已写入',
   'social.weixinIlink.scan.failed': '扫码绑定失败：{reason}',
-  // scan-bind 403 族收口（2026-10-22）：401/403 不再误报 'io'，改说登录过期
-  // （sessionGate 横幅 + 自愈 reload 随后接管）。
-  'social.scan.authExpired': '登录已过期，正在重新进入控制台…',
   'social.weixinIlink.scan.userCode': '确认码：{code}',
   'social.weixinIlink.scan.qrFallback': '若二维码未显示，请在手机上打开此链接：',
   'social.weixinIlink.archive.action': '解除绑定',
@@ -3761,7 +3676,6 @@ export default {
   'externalOpen.failed': '没能打开：{msg}',
   'externalOpen.err.credentialPath': '这是凭据位置或凭据形态的文件（~/.ssh、~/.aws、secrets 子树、auth.json、*.pem 等）——本入口一律拒绝。',
   'externalOpen.err.credentialHardlink': '这个文件与凭据文件是同一个 inode（硬链接），本入口拒绝。',
-  'externalOpen.err.credentialRequired': '登录状态已失效，请重新登录后再试。',
   'externalOpen.err.privateAddress': '这个链接指向本机 / 私网 / 链路本地 / 元数据地址，出于安全考虑拒绝拉取。',
   'externalOpen.err.scheme': '只允许 http 与 https 链接。',
   'externalOpen.err.host': '这个链接没有可用的主机名。',

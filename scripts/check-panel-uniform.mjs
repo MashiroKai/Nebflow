@@ -45,7 +45,13 @@ check(/settingsModelCard\(roleLabel\(role\)/.test(model) && /settingsModelCard\(
 check(/renderSwitchGroups\(list, \{ settings: true \}\)/.test(model) && /mp-add-select mp-settings-role-model/.test(model), 'both additional settings must use full-width role controls');
 check(/\.mp-settings-role-model\s*\{[^}]*width:\s*100%/s.test(modal), 'settings model controls must fill their card');
 check(!/id="neblink-logout"|querySelector\('#neblink-logout'\)/.test(neblink), 'settings must not render or bind logout');
-check(/openEndSessionHandoff\(false\)/.test(activity), 'account menu must retain logout');
+// 登录架构落地批 A（2026-12-02 作者令：控制台零登录/退出 UI）：account menu 的登出链
+// `openEndSessionHandoff(false)` 整件退役，登录/登出入口只剩「跳官网个人主页」
+// （officialSite.js 单点；隔离闸判据在彼处）。断言翻转为同一边的禁死键 + 跳转在场。
+const activityCode = stripComments(activity);
+check(!/openEndSessionHandoff|showLoginCard|reservePopup|LOCAL_FILE_CODES/.test(activityCode), 'account menu must not retain the retired logout/login-card chain');
+check(/import \{ jumpOfficialProfile \} from '\.\/officialSite\.js'/.test(activityCode) && /export function openOfficialProfile/.test(activityCode), 'account menu entry must be the official-site jump (officialSite single source)');
+check(/export function showLoginModal/.test(activityCode), 'mobile layer entry face (showLoginModal) must survive as the jump wrapper');
 if (errors.length) {
   for (const error of errors) console.error('FAIL panel-uniform:', error);
   process.exitCode = 1;
