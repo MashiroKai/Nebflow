@@ -89,6 +89,27 @@ object AgentActor extends AgentCore with AgentSession:
   private[agent] val OverloadRetryMax = 1
 
   /**
+   * Max in-place retries at the same LLM boundary for mid-flight stream read
+   * drops (e.g. chunked READING_LENGTH / EOFException). Decoupled from
+   * OverloadRetryMax so 429 rate-limits never enter this path and stream drops
+   * do not freeze on the first transient cut.
+   */
+  private[agent] val StreamDropRetryMax = 3
+
+  /** Short backoff schedule (ms) for consecutive mid-flight stream drop retries. */
+  private[agent] val StreamDropBackoffMs: Vector[Long] = Vector(500L, 1500L, 3000L)
+
+  /** Test hook to shorten stream-drop backoff in unit/integration specs; reset to None in finally. */
+  var testStreamDropBackoffMs: Option[Long] = None
+
+  private[agent] def effectiveStreamDropBackoffMs(retryCount: Int): Long =
+    testStreamDropBackoffMs.getOrElse {
+      val idx = math.max(0, math.min(retryCount - 1, StreamDropBackoffMs.length - 1))
+      val jitter = java.util.concurrent.ThreadLocalRandom.current().nextLong(0, 300L)
+      StreamDropBackoffMs(idx) + jitter
+    }
+
+  /**
    * Flow-node supervision P1: stream-inactivity retries back off at least
    * this long — the upstream stall lasted 60s+ (watchdog window), an
    * immediate re-send would hit the same stall.

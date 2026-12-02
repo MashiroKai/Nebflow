@@ -30,6 +30,14 @@ class AllProvidersDownTimeout(
     )
 
 /**
+ * Raised when mid-flight stream read drops exhaust all in-place retry attempts
+ * (StreamDropRetryMax = 3) at the current LLM boundary. Carries the explicit
+ * "重试 3 次仍断流" detail for freeze/error reporting while preserving the
+ * underlying cause for FailoverReason.ConnectionReset classification.
+ */
+class StreamDropExhaustedException(message: String, cause: Throwable) extends RuntimeException(message, cause)
+
+/**
  * Raised when a single turn has already made [[Fallback.MaxTurnLlmCalls]]
  * failed-retry re-dispatches (plan C: normal tool-loop calls do NOT count).
  * Token incident (2026-08-18): retry amplification re-sends the full
@@ -286,6 +294,66 @@ object Fallback:
   def isWaitingRetryableExhaustion(error: Throwable): Boolean =
     isNetworkUnreachableExhaustion(error) || isUpstreamUnavailableExhaustion(error)
 
+  private val StreamReadDropMarkers: List[String] = List(
+    "reading_length",
+    "transfer encoding",
+    "chunked",
+    "invalid chunk",
+    "unexpected eof",
+    "premature eof",
+    "connection reset",
+    "econnreset",
+    "broken pipe",
+    "epipe",
+    "socket hang up",
+    "forcibly closed",
+    "stream closed"
+  )
+
+  private def hasCause[T <: Throwable](error: Throwable)(using ct: scala.reflect.ClassTag[T]): Boolean =
+    var cur: Throwable = error
+    var depth = 0
+    var found = false
+    while cur != null && depth < 8 && !found do
+      if ct.runtimeClass.isInstance(cur) then found = true
+      else
+        val next = cur.getCause
+        cur = if next eq cur then null else next
+        depth += 1
+    found
+
+  /**
+   * 读流被掐断（mid-flight stream read drop，如 chunked READING_LENGTH / ReadException /
+   * EOFException）单点判据：与 429 限流、529 过载、5xx、网络不可达（ConnectException 等）、
+   * StreamInactivityTimeout、RecoverableAbort 明确隔离，仅命中读流中断一类。
+   */
+  def isStreamReadDrop(error: Throwable): Boolean =
+    if error == null then false
+    else
+      error match
+        case _: sttp.client4.HttpError[?] | _: StreamInactivityTimeout | _: RecoverableAbort | _: StuckAbort |
+            _: TurnBudgetExceeded | _: AllProvidersDownTimeout | _: StreamDropExhaustedException =>
+          false
+        case e: FallbackExhaustedError =>
+          e.attempts.nonEmpty &&
+          e.attempts.forall(_.reason.contains(FailoverReason.ConnectionReset)) &&
+          e.attempts.exists { a =>
+            val m = a.message.map(_.toLowerCase(java.util.Locale.ROOT)).getOrElse("")
+            StreamReadDropMarkers.exists(m.contains) || m.contains("readexception")
+          }
+        case _ =>
+          if hasCause[sttp.client4.HttpError[?]](error) || hasCause[StreamInactivityTimeout](error) ||
+            hasCause[RecoverableAbort](error) || isNetworkUnreachableThrowable(error)
+          then false
+          else
+            val cls = classifyError(error)
+            if cls.reason != FailoverReason.ConnectionReset || cls.permanence != ErrorPermanence.Transient then false
+            else
+              val msg = causeChainMessages(error)
+              hasCause[sttp.client4.SttpClientException.ReadException](error) ||
+              hasCause[java.io.EOFException](error) ||
+              StreamReadDropMarkers.exists(msg.contains)
+
   /**
    * **驱逐判据单点**（「这次失败要不要把该 provider/model 记进健康 Down」）：回答
    * 「provider 本身是不是坏了」。
@@ -422,7 +490,7 @@ object Fallback:
             ErrorPermanence.Transient,
             message = Some(fullErrorSummary(error))
           )
-        else if error.isInstanceOf[sttp.client4.SttpClientException.ReadException] then
+        else if error.isInstanceOf[sttp.client4.SttpClientException.ReadException] || hasCause[java.io.EOFException](error) then
           ErrorClassification(
             FailoverReason.ConnectionReset,
             ErrorPermanence.Transient,

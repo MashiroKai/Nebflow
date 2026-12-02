@@ -159,6 +159,8 @@ function convertAgentEvent(msg) {
       return { type: 'textDelta', sessionId: sid, delta: msg.delta || '', round: msg.round, block: msg.block };
     case 'agentThinking':
       return { type: 'thinkingDelta', sessionId: sid, delta: msg.delta || '', round: msg.round, block: msg.block };
+    case 'agentStreamReset':
+      return { type: 'streamReset', sessionId: sid, reason: msg.reason || '', attempt: msg.attempt, maxAttempts: msg.maxAttempts };
     case 'agentToolCallDetected':
       return { type: 'toolCallDetected', sessionId: sid, name: msg.name || '' };
     case 'agentToolStart':
@@ -468,7 +470,7 @@ const TERMINAL_MSG_TYPES = new Set([
   'historyPage' // flow agent popups receive historyPage with their own sessionId
 ]);
 const STREAM_MSG_TYPES = new Set([
-  'thinkingDelta', 'textDelta', 'textDone',
+  'thinkingDelta', 'textDelta', 'textDone', 'streamReset',
   'toolCallDetected', 'toolCallStart', 'toolCallChunk', 'toolStart', 'toolEnd',
   'toolHeartbeat', // 审计 20260903 子项①：工具执行期心跳（喂活 busy timer）——
   'agentToolHeartbeat', // 非 active 会话也必须过过滤器才能到 resetStreamTimeout。
@@ -476,7 +478,7 @@ const STREAM_MSG_TYPES = new Set([
   'roundComplete',
   'agentStart', 'agentTextDelta', 'agentToolCallDetected',
   'agentToolStart', 'agentToolEnd', 'agentEnd',
-  'agentThinking', 'agentRetryStatus', 'agentDone',
+  'agentThinking', 'agentRetryStatus', 'agentStreamReset', 'agentDone',
   // 任务工具重做 (2026-08-30): team 域任务帧（{team, tasks}，无 sessionId）——
   // 裁定② 统一进 Nebula 会话任务列表面板（taskList.js 合并渲染）。
   // teamTaskListUpdate 已移出（2026-09-05 10:54 裁定：旧任务区退役）——

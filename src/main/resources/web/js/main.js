@@ -80,7 +80,7 @@ import { connect, onMessage, sendWs, onReconnect } from './ws.js';
 import { syncFavoritesFromEngine, handleFavoritesChangedFrame } from './canvasFavorites.js';
 import {
   setBusy, clearBusy, clearStatus,
-  renderUserBubble, renderInjectedBubble, appendAiText, finishAi,
+  renderUserBubble, renderInjectedBubble, appendAiText, finishAi, resetStreamingDraft,
   appendAgentText, finishAgent, getAgentColor,
   renderTool, renderToolPending, renderError, renderTimeoutNotice,
   feedBusyWatchdog, removeStillProcessingNotice,
@@ -1222,6 +1222,22 @@ onMessage('textDelta', (msg, view) => {
     if (activeView.stream.currentThinkingBubble) finishThinking();
     // B2 (RC-2): hand the frame's identity (round, block) to the renderer.
     appendAiText(msg.delta, { round: msg.round, block: msg.block, isRoot: msg.isRoot });
+  }
+});
+
+onMessage('streamReset', (msg, view) => {
+  const sid = msg.sessionId;
+  if (sid) {
+    state.sessionTexts[sid] = '';
+    state.sessionThinkingBuffers[sid] = '';
+  }
+  resetStreamTimeout(sid);
+  state.lastStreamActivity = Date.now();
+  if (view) {
+    resetStreamingDraft();
+    if (msg.attempt && msg.maxAttempts) {
+      renderRetryStatus(`流传输中断，正在就地重发 (${msg.attempt}/${msg.maxAttempts})…`);
+    }
   }
 });
 
