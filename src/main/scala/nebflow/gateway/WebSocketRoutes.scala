@@ -3630,6 +3630,10 @@ class WebSocketRoutes(
             sessionTextBuffers.update(m => m.updatedWith(sessionId)(_.map(_ + delta).orElse(Some(delta))))
         else IO.unit
 
+      case "streamReset" =>
+        sessionTextBuffers.update(_ - sessionId) *>
+          sessionThinkingBuffers.update(_ - sessionId)
+
       case "toolStart" =>
         sessionTurnStarts
           .update(m => if m.contains(sessionId) then m else m.updated(sessionId, System.currentTimeMillis()))
