@@ -3,7 +3,6 @@ package nebflow.cli
 import cats.effect.IO
 import io.circe.syntax.given
 import nebflow.core.AutoStartService
-import nebflow.gateway.WindowsProcs
 
 object AutoStartCommand extends CliCommand:
   def name = "autostart"
@@ -68,7 +67,9 @@ object AutoStartCommand extends CliCommand:
     def params = Nil
 
     def run(ctx: CliContext): IO[CliResult] =
-      if WindowsProcs.isWindows then
+      // static-layers-fix 批（2026-12-02）：平台判定改读 shared.OsFamily 单源——
+      // 原经 gateway.WindowsProcs 读 isWindows 是 cli→gateway 反向边（scala-layers 闸红）。
+      if nebflow.shared.OsFamily.isWindows then
         IO.blocking {
           val (findings, notes) = AutoStartAudit.run()
           if ctx.json then
