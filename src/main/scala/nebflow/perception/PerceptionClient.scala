@@ -46,7 +46,7 @@ object PerceptionClient:
   // 构造点进层（阶段 3 第二批，2026-12-02）：`HttpClient.newBuilder.version(HTTP_1_1)
   // .connectTimeout(3s).build()` 逐字承接为层内策略（无 `.proxy()`＝JdkDefault；
   // memoized 每策略一实例——object 单例语义同形），消费面（send）留腿。
-  private val httpPolicy: HttpPolicy =
+  private[perception] val httpPolicy: HttpPolicy =
     HttpPolicy("perception-client", 3.seconds, HttpProxyFace.JdkDefault)
 
   private val http: HttpClient = HttpFaces.httpClient(httpPolicy)
