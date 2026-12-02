@@ -3,7 +3,9 @@ package nebflow.core.tools
 import cats.effect.IO
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
-import nebflow.core.browser.{BrowserPolicy, BrowserSecretRef, BrowserSessions}
+import nebflow.core.browser.{BrowserDownloadBatch, BrowserPolicy, BrowserSecretRef, BrowserSessions}
+
+import java.nio.file.{Files, Paths}
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * browser-verbs-p0（2026-11-22）· 浏览器九动词一等工具面
@@ -249,6 +251,50 @@ object BrowserStateTool extends BrowserVerbTool:
   override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     guarded(input, ctx) { s => BrowserSessions.state(s) }
 
+object BrowserDownloadBatchTool extends BrowserVerbTool:
+  val Name: String = "browser_download_batch"
+  override def name: String = Name
+
+  override def description: String =
+    """Download a batch of files from the CURRENT page, driven by a manifest. Items are `{id, ref, expect_min_bytes?, expect_prefix?}`; `ref` MUST come from the LATEST browser_snapshot of this session (snapshot the page first — a manifest is a ref list; navigation invalidates refs, so multi-page tasks submit one batch per page). Each item clicks its ref, waits for the completed file and verifies it (0-byte refusals; size / content-prefix when expected). Progress is persisted per `batch_id`: re-run the same id to skip already-downloaded items (resume). Serial; LOGIN/ANTIBOT pages fail fast as NEEDS_LOGIN / BLOCKED_ANTIBOT and are never retried. Returns a reconciliation JSON: summary counts, per-item status/file/size, `complete`. Provide `manifest` (inline JSON array or {"items":[...]}) or `manifest_path` (absolute, or relative to the project root). `retries` 0-2 (default 0) applies to retryable failures only; `timeout_ms` per item (default and cap 120000)."""
+
+  override def inputSchema: JsonObject =
+    schema(
+      "manifest" -> prop("string", "Inline manifest JSON: an array (or {\"items\":[...]}) of {id, ref, expect_min_bytes?, expect_prefix?}."),
+      "manifest_path" -> prop("string", "Absolute path (or project-root relative) to a manifest JSON file (alternative to `manifest`)."),
+      "batch_id" -> prop("string", "Batch id for the resume state file (default `batch`). Re-run with the same id to skip already-downloaded items."),
+      "timeout_ms" -> prop("integer", "Per-item download wait budget in ms (default and cap 120000)."),
+      "retries" -> prop("integer", "Retries per item for retryable failures (default 0, cap 2). LOGIN/ANTIBOT failures are terminal and never retried.")
+    )()
+
+  override def summarize(input: JsonObject): String =
+    s"browser_download_batch(${sessionOf(input)})"
+
+  override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
+    guarded(input, ctx) { s =>
+      val manifestText = str(input, "manifest_path") match
+        case Some(p) =>
+          val path = Paths.get(p)
+          val resolved =
+            if path.isAbsolute then path
+            else Paths.get(ctx.projectRoot).resolve(path).normalize()
+          Files.readString(resolved)
+        case None => required(input, "manifest")
+      val batchId = str(input, "batch_id").getOrElse("batch")
+      if !batchId.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,63}") then
+        throw new IllegalArgumentException("`batch_id` must match [A-Za-z0-9][A-Za-z0-9._-]{0,63} (it names the resume state file).")
+      val items = BrowserDownloadBatch.parseManifest(manifestText) match
+        case Right(list) => list
+        case Left(msg)   => throw new IllegalArgumentException(msg)
+      BrowserSessions.downloadBatch(
+        s,
+        batchId,
+        items,
+        BrowserPolicy.clampInt(intOf(input, "retries").getOrElse(0), 0, 2),
+        longOf(input, "timeout_ms").getOrElse(BrowserPolicy.DefaultDownloadTimeoutMs)
+      )
+    }
+
 object BrowserCloseTool extends BrowserVerbTool:
   val Name: String = "browser_close"
   override def name: String = Name
@@ -276,6 +322,7 @@ object BrowserPluginTools:
       BrowserWaitTool,
       BrowserScreenshotTool,
       BrowserDownloadTool,
+      BrowserDownloadBatchTool,
       BrowserStateTool,
       BrowserCloseTool
     ).map(t => t.name -> t).toMap
@@ -291,6 +338,7 @@ object BrowserVerbNames:
     BrowserWaitTool.Name,
     BrowserScreenshotTool.Name,
     BrowserDownloadTool.Name,
+    BrowserDownloadBatchTool.Name,
     BrowserStateTool.Name,
     BrowserCloseTool.Name
   )

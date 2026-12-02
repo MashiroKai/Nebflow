@@ -27,7 +27,7 @@ import java.nio.file.Files
  */
 class BrowserVerbsSpec extends CatsEffectSuite:
 
-  private val nineNames = BrowserVerbNames.All.toSet
+  private val verbNames = BrowserVerbNames.All.toSet
 
   test("element query returns data only for the active input lease") {
     val registry = new BrowserTakeoverRegistry
@@ -393,8 +393,8 @@ class BrowserVerbsSpec extends CatsEffectSuite:
   // ══════════ 3. 注册面 ══════════
 
   test("注册面：九动词进 TOOL_MAP，eq 同实例，ALL_TOOLS 暴露 schema，均要求可信执行身份") {
-    assertEquals(nineNames.size, 9)
-    nineNames.foreach { n =>
+    assertEquals(verbNames.size, 10)
+    verbNames.foreach { n =>
       assert(ToolRegistry.TOOL_MAP.contains(n), s"$n must be registered")
       assert(ToolRegistry.TOOL_MAP(n).requiresTrustedExecutionIdentity, s"$n requires trusted identity")
       assert(ToolRegistry.ALL_TOOLS.exists(_.name == n), s"$n must expose schema")
@@ -408,7 +408,7 @@ class BrowserVerbsSpec extends CatsEffectSuite:
     assertEquals(fill("required").flatMap(_.asArray).map(_.toList.flatMap(_.asString)), Some(List("ref", "text")))
     val snap = BrowserSnapshotTool.inputSchema
     assert(snap("properties").flatMap(_.asObject).exists(_.contains("max_nodes")))
-    nineNames.foreach { n =>
+    verbNames.foreach { n =>
       val t = ToolRegistry.TOOL_MAP(n)
       assert(
         t.inputSchema("properties").flatMap(_.asObject).exists(_.contains("session")),
@@ -420,15 +420,15 @@ class BrowserVerbsSpec extends CatsEffectSuite:
   // ══════════ 4. 授权面 ══════════
 
   test("授权（默认面）：九动词不在 RootExclusiveTools、不在 builtins 清单，任何身份默认面无名字") {
-    assert(nineNames.intersect(AgentCore.RootExclusiveTools).isEmpty, "不得再经防声明逃逸集授能")
-    assert(nineNames.intersect(ToolRegistry.builtinToolNames.toSet).isEmpty, "builtins 清单不得含浏览器动词")
-    assert(!nebflow.core.plugin.PluginRegistry.BuiltinToolWhitelist.exists(nineNames.contains))
-    assert(RemoteExecutor.remoteableTools.intersect(nineNames).isEmpty, "remoteableTools 不得含浏览器动词")
+    assert(verbNames.intersect(AgentCore.RootExclusiveTools).isEmpty, "不得再经防声明逃逸集授能")
+    assert(verbNames.intersect(ToolRegistry.builtinToolNames.toSet).isEmpty, "builtins 清单不得含浏览器动词")
+    assert(!nebflow.core.plugin.PluginRegistry.BuiltinToolWhitelist.exists(verbNames.contains))
+    assert(RemoteExecutor.remoteableTools.intersect(verbNames).isEmpty, "remoteableTools 不得含浏览器动词")
   }
 
   test("授权（挂载态）：挂载 browser-use（plugin_browser-use_engine 前缀来源）⇒ 九动词全授予") {
     val granted = nebflow.core.plugin.PluginRegistry.engineGrantFor(List("plugin_browser-use_engine"))
-    assertEquals(granted, nineNames)
+    assertEquals(granted, verbNames)
   }
 
   test("授权（分域，回灌 8f3521b6a）：未登记插件的 _engine 前缀不串授浏览器九动词") {
@@ -437,7 +437,7 @@ class BrowserVerbsSpec extends CatsEffectSuite:
       nebflow.core.plugin.PluginRegistry.engineGrantFor(List("plugin_other-plugin_engine")),
       Set.empty[String]
     )
-    assertEquals(nebflow.core.plugin.PluginRegistry.EngineToolsByPlugin("browser-use"), nineNames)
+    assertEquals(nebflow.core.plugin.PluginRegistry.EngineToolsByPlugin("browser-use"), verbNames)
   }
 
   test("授权（未挂载态）：无引擎前缀来源 ⇒ 空集；他插件 MCP 前缀不误判为引擎挂载") {
