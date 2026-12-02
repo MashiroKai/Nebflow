@@ -970,7 +970,7 @@ body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-reply-error {
 body.mobile-layer .mobile-page:is([data-page="todo-apple-item"], [data-page="todo-quick-decision"]) .ta-save {
   /* 圆钮 = g2-fab 族圆（50%，glass.css 单源），与左上返回钮同形（2026-11-23 作者令「按钮统一是圆的」，
      修正 f62594fc7 沿用的 --ds-radius-chip 6px 方角）。 */
-  border-radius: 50%;
+  border-radius: var(--ds-radius-pill);
   width: var(--band-d, 48px);
   height: var(--band-d, 48px);
   position: absolute;
