@@ -64,6 +64,18 @@ object BrowserSessions:
 
   private val handles = new ConcurrentHashMap[String, Handle]()
 
+  /**
+   * 页签池内存态（BU P2）：tabId → 最近使用时刻，＋活动签标记。只在内存：引擎重启即失，
+   * 下次附着按旧口径重连（同接管/围观「重启后归属全失」口径）；会话 close 时清除。
+   */
+  private final class PoolState:
+    val lastUsed = new ConcurrentHashMap[String, Long]()
+    val active = new AtomicReference[Option[String]](None)
+
+  private val pools = new ConcurrentHashMap[String, PoolState]()
+
+  private def poolOf(name: String): PoolState = pools.computeIfAbsent(name, _ => new PoolState)
+
   private val Utf8 = StandardCharsets.UTF_8
 
   // 页面状态读数（口径同种子 lib.mjs pageState 的 evaluate 段；纯读，不改页面）。
@@ -194,7 +206,31 @@ object BrowserSessions:
     List("Page.enable", "DOM.enable", "Accessibility.enable", "Runtime.enable").foreach(m => conn.send(m))
     val h = new Handle(rec, conn)
     handles.put(rec.name, h)
+    // 页签池态顺手记录（纯内存读数，不改附着行为）：附着页即活动签。
+    val pool = poolOf(rec.name)
+    pool.active.set(Some(target.id))
+    pool.lastUsed.put(target.id, System.currentTimeMillis())
     h
+
+  /** 附着指定 target id 的页面目标（页签池路径）：找不到即显式报错——绝不静默换签（防串号）。 */
+  private def attachTo(rec: BrowserRecord, tabId: String): Handle =
+    val target = CdpConnection.pageTargets(rec.port).find(_.id == tabId).getOrElse(
+      throw new IllegalArgumentException(
+        s"页签 $tabId 不在会话 '${rec.name}' 的页签列表中（可能已被关闭）。先调用 browser_tabs_list 取新列表。"
+      )
+    )
+    val conn = CdpConnection.connect(target.wsUrl)
+    List("Page.enable", "DOM.enable", "Accessibility.enable", "Runtime.enable").foreach(m => conn.send(m))
+    val h = new Handle(rec, conn)
+    handles.put(rec.name, h)
+    h
+
+  /** browser 级 CDP 连接上的 Target.closeTarget（短连接，用完即关）。 */
+  private def closeTab(port: Int, tabId: String): Unit =
+    val wsUrl = CdpConnection.browserWsUrl(port).getOrElse(throw new IllegalStateException("无浏览器级 CDP 目标"))
+    val c = CdpConnection.connect(wsUrl)
+    try c.send("Target.closeTarget", Json.obj("targetId" -> tabId.asJson))
+    finally c.close()
 
   private def closeHandle(name: String): Unit =
     Option(handles.remove(name)).foreach(h => Try(h.page.close()))
@@ -731,6 +767,90 @@ object BrowserSessions:
     ).spaces2
   }
 
+  // ── 页签池（BU P2：多 target 池——全列表协议＋按站复用＋上限与闲置回收） ──────
+
+  private def liveRecord(name: String, home: Path): BrowserRecord =
+    readRecord(home, name) match
+      case Some(r) if isLive(r) => r
+      case None =>
+        throw new IllegalStateException(s"浏览器会话 '$name' 不存在。先调用 browser_open 打开它。")
+      case Some(_) =>
+        throw new IllegalStateException(
+          s"浏览器会话 '$name' 已不在线（进程或调试端口已退出）。调用 browser_open 重开；登录态保存在其 profile 中。"
+        )
+
+  /** 会话当前页签读数（含未知近期 0 值的同步投影）。 */
+  private def poolEntries(rec: BrowserRecord): List[BrowserTabPool.TabEntry] =
+    val pool = poolOf(rec.name)
+    CdpConnection.pageTargets(rec.port).map(t =>
+      BrowserTabPool.TabEntry(t.id, t.url, t.title, pool.lastUsed.getOrDefault(t.id, 0L))
+    )
+
+  /**
+   * browser_tabs_list：全列表协议（稳定 tabId＋脱敏 url＋origin＋active 标记）。只读，
+   * 不触碰页签、不改池态时刻（回收只在开签时机惰性发生）。
+   */
+  def tabsList(name: String, home: Path = homeRoot()): String =
+    val rec = liveRecord(name, home)
+    val pool = poolOf(name)
+    Json.obj("session" -> name.asJson)
+      .deepMerge(BrowserTabPool.renderList(poolEntries(rec), pool.active.get))
+      .spaces2
+
+  /**
+   * browser_tabs_open：按站复用——同 origin 存活页签直接附着并导航（最近使用优先；
+   * 结构性「每站单签」，池不为已有同站签的站点开第二签），否则建新签。建签前按池策略
+   * 惰性回收（闲置超 TTL 先回收，超 max_tabs 再按 LRU 压回）。会话经典动词随本动词
+   * 附着切换到该签（句柄钉 target id，不被其他页签漂移带走——防串号）。
+   * 返回页面读数＋tabId＋reused 旗。
+   */
+  def tabsOpen(name: String, url: String, home: Path = homeRoot()): String = takeoverRegistry.withVerb(name) {
+    val rec = ensure(name, home).record
+    val pool = poolOf(name)
+    val now = System.currentTimeMillis()
+    val cap = BrowserTabPool.maxTabs(k => sys.env.get(k))
+    val plan = BrowserTabPool.planOpen(poolEntries(rec), url, cap, now, BrowserTabPool.IdleTtlMs)
+    plan.evict.foreach { id =>
+      closeTab(rec.port, id)
+      pool.lastUsed.remove(id)
+      if pool.active.get.contains(id) then pool.active.set(None)
+    }
+    val tabId = plan.reuse.getOrElse {
+      val t = CdpConnection.newPageTarget(rec.port).getOrElse(
+        throw new IllegalStateException("CDP 无法新建页签（浏览器无响应或目标上限）。")
+      )
+      pool.lastUsed.put(t.id, now)
+      t.id
+    }
+    val h = attachTo(rec, tabId)
+    navigate(h, url)
+    pool.active.set(Some(tabId))
+    pool.lastUsed.put(tabId, now)
+    pageInfoJson(name, h)
+      .deepMerge(Json.obj("tabId" -> tabId.asJson, "reused" -> plan.reuse.isDefined.asJson))
+      .spaces2
+  }
+
+  /**
+   * browser_tabs_close：按 tab_id 关签（绝不按位置猜）。关的是活动签时交还活动标记并
+   * 掉手柄——经典动词下次使用按旧口径重新附着（末个页面，无页面则新开）。
+   */
+  def tabsClose(name: String, tabId: String, home: Path = homeRoot()): String = takeoverRegistry.withVerb(name) {
+    val rec = liveRecord(name, home)
+    val pool = poolOf(name)
+    if !CdpConnection.pageTargets(rec.port).exists(_.id == tabId) then
+      throw new IllegalArgumentException(
+        s"页签 $tabId 不在会话 '$name' 的页签列表中。先调用 browser_tabs_list 取新列表再关。"
+      )
+    closeTab(rec.port, tabId)
+    pool.lastUsed.remove(tabId)
+    if pool.active.get.contains(tabId) then
+      pool.active.set(None)
+      closeHandle(name)
+    val left = CdpConnection.pageTargets(rec.port).size
+    s"closed tab $tabId; tabs_left=$left"
+  }
+
   /**
    * browser_close：优雅 Browser.close → 仅当 pid 仍是本会话记录的 Chrome 可执行文件时发 SIGTERM
    * （防 pid 复用误杀）→ 校验 pid 消失与端口无监听，把校验结果写进回执。profile 保留。
@@ -738,6 +858,7 @@ object BrowserSessions:
   def close(name: String, home: Path = homeRoot()): String = takeoverRegistry.withVerb(name) {
     takeoverRegistry.remove(name)
     closeHandle(name)
+    pools.remove(name)
     readRecord(home, name) match
       case None => s"no session '$name' (nothing to close)"
       case Some(r) =>
