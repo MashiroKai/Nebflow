@@ -25,6 +25,7 @@
 // navigation = injected nav {push, pop} (same convention as meFace.js).
 
 import { t } from '../i18n.js';
+import { mountTodoV2Panel } from '../todoV2Panel.js';
 // 正文 md 渲染单点（作者令 2026-11-21 ②）：待办卡片/详情正文与消息气泡走**同一条**
 // 渲染管线（utils.renderMarkdownWithMath，marked+KaTeX+hljs + 同一 sanitize 档）。
 // 本模块不自建第二套 md 解析、不拼 HTML —— 只调渲染器 + 单一链接处置点。
@@ -2056,6 +2057,7 @@ export function mountTodoAppleInto(pageId, body, nav) {
   // Draft state lives in module state, so a rebuild does not lose it.
   const prev = mounts.get(pageId);
   if (prev) {
+    if (prev.destroy) prev.destroy();
     if (prev.root.parentElement === body) prev.root.remove();
     mounts.delete(pageId);
   }
@@ -2064,24 +2066,15 @@ export function mountTodoAppleInto(pageId, body, nav) {
   root.dataset.taPage = pageId;
   body.appendChild(root);
 
-  /** @type {{ root: HTMLElement, render: () => void }} */
+  /** @type {{ root: HTMLElement, render: () => void, destroy?: () => void }} */
   let built;
-  if (pageId === 'tasks') {
-    searchOpen = false;
-    searchQuery = '';
-    newListOpen = false;
-    moreOpen = false;
-    built = buildHome(root, section, nav);
+  if (pageId === 'tasks' || pageId === 'todo-quick-decision') {
+    root.style.height = '100%';
+    root.style.width = '100%';
+    const v2 = mountTodoV2Panel(root, { isMobile: true, onBack: () => nav && nav.pop && nav.pop() });
+    built = { root, render: () => {}, destroy: () => v2.destroy() };
   } else if (pageId === 'todo-apple-list') {
     built = buildList(root, section, nav);
-  } else if (pageId === 'todo-quick-decision') {
-    // Re-entry restarts the queue and drops a settle timer left over from the
-    // previous mount (a stale timer must never pose the new card).
-    if (qdTimer) { clearTimeout(qdTimer); qdTimer = null; }
-    if (qdFloatTimer) { clearTimeout(qdFloatTimer); qdFloatTimer = null; }
-    qdIndex = 0;
-    qdFilterOpen = false;   // 过滤面板收起（过滤条件本身保留：视图态跟着人走）
-    built = buildQuick(root, section);
   } else {
     resetDraft();
     built = buildItem(root, section, nav);

@@ -54,6 +54,7 @@ const inventory = [
   ['GitViz ask', 'gitViz.css', /^\.gitviz-ask-dock\s*$/, /position\s*:\s*absolute/, /body\.mobile-layer\s+\.gitviz-main\s*$/, /scroll-padding-bottom\s*:[^;]*--gitviz-bottom-clearance/],
   ['GitViz sheet', 'gitViz.css', /^\.gitviz-sheet\s*$/, /position\s*:\s*absolute/, /body\.mobile-layer\s+\.gitviz-main\s*$/, /scroll-padding-bottom\s*:[^;]*--gitviz-bottom-clearance/],
   ['modal drawer', 'mobileLayer.css', /^\.mf-drawer\s*$/, /position\s*:\s*absolute/, /^\.mf-drawer-body\s*$/, /overflow-y\s*:\s*auto/],
+  ['todo v2 FAB', 'todo-v2.css', /body\.mobile-layer\s+\.v2-fab\s*$/, /bottom\s*:[^;]*--mobile-dock-clearance/, /body\.mobile-layer\s+\.v2-scroll\s*$/, /padding-bottom\s*:[^;]*--mobile-scroll-end/],
 ];
 export function checkInventory(get = css) {
   const errors = [];
