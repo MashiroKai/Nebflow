@@ -105,6 +105,17 @@ class WebSocketRoutes(
     new nebflow.core.browser.BrowserTakeoverTickets(() => System.currentTimeMillis(), 120000L)
 
   /**
+   * BU 按需围观入口批 · 支1（2026-12-02）：同会话**单泵多订**画面扇出核——接管与
+   * 围观连接的 `BrowserFrameSource` 都从这里出（一条 `Page.screencast` 订阅、Ack 由
+   * 泵单点回）。进程内单实例，与票族同款生命周期。
+   */
+  private val browserWatchHub = new nebflow.core.browser.BrowserWatchHub
+
+  /** 围观票族（与接管票同形态：一次性、120 秒、只驻内存；两族互不通用）。 */
+  private val browserWatchTickets =
+    new nebflow.core.browser.BrowserTakeoverTickets(() => System.currentTimeMillis(), 120000L)
+
+  /**
    * #295 热更：setSttConfig 写配置后重建服务并替换此 Ref——transcribe 立即
    * 走新配置，无需重启。构造参数保留为初始值（GatewayMain 启动时装载）。
    */
@@ -1186,22 +1197,24 @@ class WebSocketRoutes(
                                                 IO.blocking {
                                                   val page =
                                                     nebflow.core.browser.BrowserSessions.takeoverPage(b.session)
-                                                  lazy val stream: nebflow.core.browser.BrowserScreencast =
-                                                    new nebflow.core.browser.BrowserScreencast(
+                                                  // BU 按需围观入口批 · 支1（2026-12-02）：接管订户也走
+                                                  // 单泵 hub——同会话一条 `Page.screencast` 订阅，Ack 由泵
+                                                  // 单点回（围观订户与接管订户扇出并存，避免双泵双 Ack）。
+                                                  // 泵失败经订户失败回调上达 settler（终态结算链不变）；
+                                                  // _4（页面级退订）归泵生命周期管，此处恒 no-op。
+                                                  val sub = browserWatchHub.subscribe(
+                                                    b.session,
+                                                    nebflow.core.browser.PumpWire(
                                                       (method, params) =>
                                                         page.send(method, params);
                                                         ()
                                                       ,
-                                                      () => settler.markFailed(stream)
+                                                      callback => page.subscribe("Page.screencastFrame")(callback)
                                                     )
-                                                  val unsubscribe = page.subscribe("Page.screencastFrame")(stream.frame)
-                                                  try stream.start()
-                                                  catch
-                                                    case e: Throwable =>
-                                                      unsubscribe()
-                                                      stream.close()
-                                                      throw e
-                                                  (b.request, b.session, stream, unsubscribe)
+                                                  )
+                                                  sub.setFailHandler(() => settler.markFailed(sub))
+                                                  val stream: nebflow.core.browser.BrowserFrameSource = sub
+                                                  (b.request, b.session, stream, () => ())
                                                 }.attempt
                                                   .flatMap {
                                                     case Left(_) =>
@@ -1336,6 +1349,122 @@ class WebSocketRoutes(
                         .noSpaces
                     )
                   )
+                response <- wsb.build(Stream.fromQueueUnterminated(outbound).merge(frames), receive)
+              yield response
+          }
+        case req @ GET -> Root / "ws" / "browser-watch" =>
+          // BU 按需围观入口批 · 支1（2026-12-02）：只读围观订阅面（设计稿 §三/§六/§十一支1）。
+          // 闸全取自已上线的接管面：owner 锚 + 可信 Origin（同款判定，零新闸）；票 = 一次性
+          // 120 秒只驻内存（与接管票同形态、两族互不通用）；画面 = 单泵 hub 的围观订户。
+          // 本路由**没有** input／elements 分支：任何输入一律回错误状态（A4 服务端半）——
+          // 围观永远「人点才开、关签即断」，输入只走接管链。
+          val origin = req.headers.headers.find(_.name.toString.equalsIgnoreCase("Origin")).map(_.value)
+          val host = req.headers.headers.find(_.name.toString.equalsIgnoreCase("Host")).map(_.value).getOrElse("")
+          (
+            tokenRef.get.flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth)),
+            OwnerIdentity.localAnchor
+          ).tupled.flatMap { (cred, anchor) =>
+            val subject = cred.collect { case Credential.ViaSession(record) => record.accountSub }
+            if !BrowserTakeoverAuth.allowed(subject, anchor.map(_.sub)) || !BrowserTakeoverAuth.validOrigin(
+                origin,
+                host,
+                HealthRoutes.allowedProbeOrigins
+              )
+            then Forbidden("围观未授权")
+            else
+              for
+                outbound <- Queue.bounded[IO, WebSocketFrame](16)
+                started <- Ref.of[IO, Boolean](false)
+                send = (j: Json) => outbound.offer(WebSocketFrame.Text(j.noSpaces))
+                subRef <- Ref.of[IO, Option[browserWatchHub.Sub]](None)
+                receive: Pipe[IO, WebSocketFrame, Unit] = incoming =>
+                  incoming
+                    .evalMap {
+                      case WebSocketFrame.Text(text, _) if text.length <= 16384 =>
+                        val message = parsedJson(text)
+                        message.hcursor.get[String]("type").getOrElse("") match
+                          case "start" =>
+                            started.get.flatMap { already =>
+                              if already then send(Json.obj("type" -> "status".asJson, "error" -> "此连接已启动围观".asJson))
+                              else
+                                val ticket = message.hcursor.get[String]("ticket").getOrElse("")
+                                // 消费谓词 = 可信归属登记在场（无主会话拒围观）；谓词不过 =
+                                // 失败不消耗票（同接管票语义，重开卡面即可重铸）。
+                                browserWatchTickets
+                                  .consume(
+                                    ticket,
+                                    b => nebflow.core.browser.BrowserSessions.takeoverRegistry.isOwned(b.session)
+                                  ) match
+                                  case None =>
+                                    send(Json.obj("type" -> "status".asJson, "error" -> "围观票无效或已过期".asJson))
+                                  case Some(b) =>
+                                    IO.uncancelable { _ =>
+                                      IO.blocking {
+                                        val page = nebflow.core.browser.BrowserSessions.watchPage(b.session)
+                                        browserWatchHub.subscribe(
+                                          b.session,
+                                          nebflow.core.browser.PumpWire(
+                                            (method, params) =>
+                                              page.send(method, params);
+                                              ()
+                                            ,
+                                            callback => page.subscribe("Page.screencastFrame")(callback)
+                                          )
+                                        )
+                                      }.attempt.flatMap {
+                                        case Left(_) =>
+                                          send(
+                                            Json.obj(
+                                              "type" -> "status".asJson,
+                                              "error" -> "画面流启动失败；可稍后从面板重开围观".asJson
+                                            )
+                                          )
+                                        case Right(sub) =>
+                                          subRef.set(Some(sub)) *> started.set(true) *>
+                                            send(Json.obj("type" -> "status".asJson, "ready" -> true.asJson))
+                                      }
+                                    }
+                            }
+                          // A4 服务端半：input／elements 一律拒（围观的语义分界——不提供输入路径）
+                          case "input" | "elements" =>
+                            send(Json.obj("type" -> "status".asJson, "error" -> "围观连接不接受输入；如需操作请走接管".asJson))
+                          case _ => IO.unit
+                      case _ => IO.unit
+                    }
+                    .onFinalize(subRef.get.flatMap {
+                      // 关签即断：退订本订户；尾订停泵（Page.stopScreencast）。
+                      case Some(sub) => IO(sub.close()).attempt.void
+                      case None => IO.unit
+                    })
+                // 帧泵：200ms 取走本订户最新帧（订户间互不消费）。失败信令走订户
+                // `isFailed` 读数（泵失败是终态）——终态帧由本 fiber 发送，CDP 线程
+                // 零 IO（与接管 settler 的 tick 结算同款线程纪律）。
+                frames = fs2.Stream
+                  .awakeEvery[IO](200.millis)
+                  .evalMap { _ =>
+                    subRef.get.flatMap {
+                      case Some(sub) =>
+                        if sub.isFailed then
+                          send(Json.obj("type" -> "status".asJson, "error" -> "画面流故障，围观已停止".asJson)) *>
+                            IO(sub.close()).attempt.void *> subRef.set(None).as(None)
+                        else IO(sub.take()).map {
+                          case Some(data) =>
+                            Some(
+                              WebSocketFrame.Text(
+                                Json
+                                  .obj(
+                                    "type" -> "frame".asJson,
+                                    "frame" -> io.circe.parser.parse(data).getOrElse(Json.obj())
+                                  )
+                                  .noSpaces
+                              )
+                            )
+                          case None => None
+                        }
+                      case None => IO.pure(None)
+                    }
+                  }
+                  .collect { case Some(frame) => frame }
                 response <- wsb.build(Stream.fromQueueUnterminated(outbound).merge(frames), receive)
               yield response
           }
@@ -1606,6 +1735,53 @@ class WebSocketRoutes(
                                             "ticket" -> ticket.asJson
                                           )
                                         )
+                                  }
+                                // BU 按需围观入口批 · 支1（2026-12-02）：围观票发放——面板行
+                                // 围观钮点击时前端索票（一次一票、120 秒、只驻内存）。闸与接管
+                                // 索票同款：owner 锚 + 可信 Origin；会话判据 = 该 agent 名下有
+                                // 在线浏览器会话（归属登记 ∩ 在线，无主/掉线一律不可围观）。
+                                else if parsedJson(text).hcursor
+                                    .get[String]("type")
+                                    .toOption
+                                    .contains("browserWatchTicket")
+                                then
+                                  val origin =
+                                    req.headers.headers.find(_.name.toString.equalsIgnoreCase("Origin")).map(_.value)
+                                  val host = req.headers.headers
+                                    .find(_.name.toString.equalsIgnoreCase("Host"))
+                                    .map(_.value)
+                                    .getOrElse("")
+                                  val agentSessionId =
+                                    parsedJson(text).hcursor.get[String]("agentSessionId").toOption.getOrElse("")
+                                  OwnerIdentity.localAnchor.flatMap { anchor =>
+                                    val owner = BrowserTakeoverAuth
+                                      .allowed(sessionIdentity.map(_.accountSub), anchor.map(_.sub))
+                                    val allowedOrigin =
+                                      BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins)
+                                    val sessionsOwned =
+                                      if owner && allowedOrigin then
+                                        try nebflow.core.browser.BrowserSessions.watchableSessionsOf(agentSessionId)
+                                        catch case _: Exception => Nil
+                                      else Nil
+                                    if sessionsOwned.isEmpty then
+                                      perConnJsonSend(
+                                        Json.obj(
+                                          "type" -> "browserWatchTicketResult".asJson,
+                                          "agentSessionId" -> agentSessionId.asJson,
+                                          "error" -> "暂无活跃浏览器会话".asJson
+                                        )
+                                      )
+                                    else
+                                      // 一行一签：代理名下在线会话取首个（多开会话的下一次点击按
+                                      // 同序再取；viewer 侧一个 agent 会话只开一签，签数不随此漂）。
+                                      val ticket = browserWatchTickets.issue("watch", agentSessionId, sessionsOwned.head)
+                                      perConnJsonSend(
+                                        Json.obj(
+                                          "type" -> "browserWatchTicketResult".asJson,
+                                          "agentSessionId" -> agentSessionId.asJson,
+                                          "ticket" -> ticket.asJson
+                                        )
+                                      )
                                   }
                                 else handleMessage(text, perConnJsonSend, watchSession, sessionIdentity, Some(cred))
                               handled.handleErrorWith { e =>
@@ -3942,6 +4118,36 @@ object WebSocketRoutes:
     }
 
   /**
+   * BU 按需围观入口批 · 支1（2026-12-02）：快照行 `browserWatch` 三态块——引擎单点
+   * 投影、面板零推导（地址 chip 同款惯例，设计稿 §二）。`available` = 本行挂载了
+   * browser-use 插件（delegate 盘面 `plugins` 挂载记录；其余 kind 无逐行挂载记录
+   * ⇒ false——引擎不诚实投影的字段前端就不渲染钮）；`session` = 本行名下有在线
+   * 浏览器会话（归属登记 ∩ 在线探测）；`takingOver` = 名下会话在场接管租约。
+   * standalone 纯值，[[ActiveAgentsEntrySpec]] 可直接断言。
+   */
+  final case class BrowserWatchRow(available: Boolean, session: Boolean, takingOver: Boolean):
+    def json: Json = Json.obj(
+      "available" -> available.asJson,
+      "session" -> session.asJson,
+      "takingOver" -> takingOver.asJson
+    )
+
+  object BrowserWatchRow:
+    /** 未投影缺省（旧调用方逐字节兼容）：三 false = 前端 falsy，不渲染围观钮。 */
+    val None: BrowserWatchRow = BrowserWatchRow(false, false, false)
+
+    /**
+     * 投影聚合单点（纯函数，可直接单测）：挂载读数 + 名下浏览器会话的
+     * (在线, 接管中) 读数列表 → 行三态。三态判据相互独立、不互推。
+     */
+    def of(mounted: Boolean, sessions: List[(Boolean, Boolean)]): BrowserWatchRow =
+      BrowserWatchRow(
+        available = mounted,
+        session = sessions.exists(_._1),
+        takingOver = sessions.exists { case (live, taking) => live && taking }
+      )
+
+  /**
    * One entry of the getActiveAgents ("activeAgents") restore reply.
    *
    * Contract: agentId == sessionId. The frontend keys its bg-agent map by
@@ -3996,7 +4202,11 @@ object WebSocketRoutes:
     // [[panelRowActivity]] 调用）。两批对 `taskStatus` 的读法互不冲突（读法 = 词表
     // 判终态 / 等值判 `pending-recovery`），故单字段双用途保留。
     taskStatus: Option[String] = None,
-    taskEndedAt: Option[Long] = None
+    taskEndedAt: Option[Long] = None,
+    // BU 按需围观入口批 · 支1（2026-12-02）：快照行 `browserWatch` 三态块——调用方
+    // （handleGetActiveAgents）逐行预算后传入（挂载记录 + 归属登记 ∩ 在线 + 接管租约）。
+    // 缺省 [[BrowserWatchRow.None]] = 未投影（旧调用方逐字节兼容，前端不渲染钮）。
+    browserWatch: BrowserWatchRow = BrowserWatchRow.None
   ): Json =
     // 冻结态诚实呈现批（2026-11-05）：快照行的**呈现分类**随快照出帧——与线包
     // （AgentStreamEvent.Frozen）/ 工具面（AgentControl status）同判定单点
@@ -4174,7 +4384,9 @@ object WebSocketRoutes:
           // ownerName 直取；空 = 非 delegate/无名 ⇒ 前端回退现显示）。
           "ownerName" -> ownerName.asJson
         )
-      }.asJson
+      }.asJson,
+      // BU 按需围观入口批 · 支1：围观钮三态块随行出帧（引擎单点投影，前端零推导）。
+      "browserWatch" -> browserWatch.json
     )
   end activeAgentEntryJson
 
