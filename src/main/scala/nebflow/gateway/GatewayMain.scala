@@ -732,32 +732,10 @@ object GatewayMain extends IOApp:
                   catch case _: Exception => nebflow.core.ExecutorRoleGate.failClosed()
                 nebflow.core.ExecutorRoleGate.install(gateState, PathUtil.dataRoot)
               }
-              // datalayer-spec 批 2026-10-30（C1）：数据层检索骨架的聊天面注册——
-              // 索引文件落 `<dataRoot>/search-index/chat.db`（memory-db 目录先例
-              // 同款；只读 sessions 真源，绝不回写）。写路径钩子 = 既有
-              // sessionChangedHook 单缝（不新增写面）；冷建/对账走 boot 后台
-              // fiber（下方），不阻塞启动，建库期间查询降级旧全扫（§4.6 R1/R4）。
-              val chatSearchAdapter = new nebflow.core.search.chat.ChatSearchAdapter(PathUtil.dataRoot / "sessions")
-              nebflow.core.search.SearchIndexService.register(chatSearchAdapter, PathUtil.dataRoot).unsafeRunSync()
-              sessionStore.setSessionChangedHook { sid =>
-                IO(nebflow.core.search.SearchIndexService.markSessionChanged(sid)) *>
-                  nebflow.core.MemoryRecallDaemon.notifySessionChanged(sid)
-              }
-              sessionStore.setSessionDeletedHook { sid =>
-                nebflow.core.search.SearchIndexService.removeSession("chat", sid)
-              }
+              // chat.db（search-index/chat.db）已退役：聊天检索统一走 memory-db/memory.db（RecallEngine）。
+              // 仅保留 MemoryRecallDaemon.notifySessionChanged(sid) 异步增量同步，不再注册/重建/写入 chat.db。
+              wireChatSearchHooks(sessionStore)
               sessionStore.load
-                .flatMap { _ =>
-                  // datalayer-spec 批（C1 冷建）：全量对账后台 fiber——逐会话
-                  // 指纹比对，缺失/陈旧者重建；不阻塞 boot（§4.3）；零超时红线：
-                  // 不设 wall-clock 超时，完成读数走日志（`search-index rebuild:`）。
-                  (sessionStore.listSessionsIncludeUnindexed
-                    .flatMap { sessions =>
-                      nebflow.core.search.SearchIndexService.fullRebuild("chat", sessions.map(_.id))
-                    }
-                    .start)
-                    .void
-                }
                 .flatMap { _ =>
                   // Single-session architecture: guarantee the primary agent Nebula
                   // has exactly one session and that it is the active session shown in
@@ -3324,5 +3302,14 @@ object GatewayMain extends IOApp:
           }
         }
       }
+
+  /**
+   * 聊天检索会话变更钩子单点（chat.db 退役批）：只触发 memory-db 增量入库，
+   * 不再注册/写入/删除 search-index/chat.db。
+   */
+  private[gateway] def wireChatSearchHooks(sessionStore: nebflow.core.SessionStore): Unit =
+    sessionStore.setSessionChangedHook { sid =>
+      nebflow.core.MemoryRecallDaemon.notifySessionChanged(sid)
+    }
 
 end GatewayMain

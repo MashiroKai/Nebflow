@@ -1075,7 +1075,7 @@ object RecallEngine:
       case Some(c) if c.generation == gen => Seq(java.lang.Long.valueOf(c.ts))
       case _                              => Nil
 
-    val baseParams = matchParams ++ params.result()
+    val baseParams = params.result() ++ matchParams
     val countSql = s"SELECT COUNT(*) c $fromSql WHERE ${where.result()}$matchWhere"
     val total = queryOne(conn, countSql, baseParams)(_.getLong("c")).getOrElse(0L).toInt
 
@@ -1098,7 +1098,7 @@ object RecallEngine:
         ord = (id % Int.MaxValue).toInt,
         kind = "message",
         ts = ts,
-        snippet = trim(text, 160),
+        snippet = trim(text, 100),
         extra = extra,
         stableId = stableId,
         occurrenceCount = 1
