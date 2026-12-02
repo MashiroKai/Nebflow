@@ -350,6 +350,8 @@ html[data-theme="dark"] .mcp-card__diff-after {
 @media (max-width: 480px) {
   .mcp-card {
     padding: 12px;
+    margin-bottom: calc(var(--ds-space-4, 16px) + env(safe-area-inset-bottom, 0px));
+    scroll-margin-bottom: calc(var(--mobile-composer-reserve, 80px) + var(--ds-space-4, 16px));
   }
   .mcp-card__actions {
     flex-direction: column;

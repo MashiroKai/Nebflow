@@ -527,6 +527,27 @@ async function run() {
 
       await card.locator('[data-field-key="subject"] input').fill('移动端修订主题');
       await page.waitForTimeout(200);
+      await page.evaluate(() => {
+        const chat = document.getElementById('chat');
+        if (chat) chat.scrollTop = chat.scrollHeight;
+      });
+      await page.waitForTimeout(250);
+      const mobileBottomCheck = await page.evaluate(() => {
+        const cards = document.querySelectorAll('.mcp-card[data-status="pending"]');
+        const c = cards[cards.length - 1];
+        const inputArea = document.getElementById('input-area');
+        const inputTop = inputArea ? inputArea.getBoundingClientRect().top : window.innerHeight;
+        const btns = Array.from(c.querySelectorAll('.mcp-card__btn'));
+        const btnBoxes = btns.map((b) => {
+          const r = b.getBoundingClientRect();
+          return { text: b.textContent.trim(), top: r.top, bottom: r.bottom, height: r.height };
+        });
+        return { inputTop, btnBoxes };
+      });
+      for (const b of mobileBottomCheck.btnBoxes) {
+        assert(b.height >= 44, `Mobile modified button "${b.text}" height ${b.height} < 44`);
+        assert(b.bottom <= mobileBottomCheck.inputTop, `Mobile modified button "${b.text}" bottom ${b.bottom} overlaps input bar top ${mobileBottomCheck.inputTop}`);
+      }
       const ms2 = path.join(EVIDENCE_DIR, 'mobile-state2-modified.png');
       await card.screenshot({ path: ms2 });
       report.screenshots.push(ms2);
