@@ -2443,8 +2443,13 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                       s"写类熔断：本会话已达执行上限 ${nebflow.core.desktop.DesktopWriteGate.SessionLimit} 次，写类全停（解锁需作者侧操作）。"
                   denyAudit(code).as(PermissionDecision.Deny(s"$verb: $msg"))
                 case None =>
-                  val spec = nebflow.core.desktop.DesktopWrite.TargetSpec.fromInput(verb, input)
-                  nebflow.core.desktop.DesktopWrite.executor.probeForbidden(spec).flatMap {
+                  // cu-stage2 P2：目标自由动词（key / desktop_record）无目标窗——
+                  // 跳过 probeForbidden（它只解析目标窗），预检通过即出卡。
+                  if nebflow.core.desktop.DesktopWriteGate.TargetFreeVerbs.contains(verb) then
+                    writeRow("ask", "CARD") *> IO.pure(PermissionDecision.Ask)
+                  else
+                    val spec = nebflow.core.desktop.DesktopWrite.TargetSpec.fromInput(verb, input)
+                    nebflow.core.desktop.DesktopWrite.executor.probeForbidden(spec).flatMap {
                     case None =>
                       nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.recordFailure(sessionId)
                       denyAudit(nebflow.core.desktop.DesktopWriteGate.CodeTargetMissing).as(

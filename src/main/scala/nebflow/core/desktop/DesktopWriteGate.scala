@@ -33,11 +33,21 @@ import scala.util.matching.Regex
  * ═══════════════════════════════════════════════════════════════════════════ */
 object DesktopWriteGate:
 
-  /** 写类动词首版名单：4 写动词 + 1 前置动词（focus）。单点，测试与注册表共用。 */
+  /**
+   * 写类动词名单：4 写动词 + 1 前置动词（focus）+ desktop_record（cu-stage2 P2，
+   * 桌面录制 start——写类同门：开关+急停+熔断+逐条确认卡）。单点，测试与注册表共用。
+   */
   val Verbs: Vector[String] =
-    Vector("desktop_click", "desktop_type", "desktop_key", "desktop_scroll", "desktop_focus")
+    Vector("desktop_click", "desktop_type", "desktop_key", "desktop_scroll", "desktop_focus", "desktop_record")
 
   def isWriteVerb(name: String): Boolean = Verbs.contains(name)
+
+  /**
+   * 目标自由动词（cu-stage2 P2）：不指名 app/window 的写类动词——key 走当前焦点，
+   * desktop_record 全屏录制无目标窗。staticCheck 免目标形状校验；卡前判定跳过
+   * 目标窗口探针（DesktopWrite.probeForbidden 只解析目标窗）。
+   */
+  val TargetFreeVerbs: Vector[String] = Vector("desktop_key", "desktop_record")
 
   // ── 参数（作者 12-02 01:58 答卡逐项）────────────────────────────────────
   /** 每会话写类执行上限（超限会话写类全停）。 */
@@ -165,8 +175,8 @@ object DesktopWriteGate:
                 s"FORBIDDEN-TARGET: `$a` is a system administration surface (admin face) — write verbs are refused before any card."
               )
             case None =>
-              // 目标形状：click/type/scroll/focus 必须指名 app 或 window（key 免，走当前焦点）。
-              val needsTarget = verb != "desktop_key"
+              // 目标形状：目标自由动词（key / desktop_record）免目标；其余必须指名 app 或 window。
+              val needsTarget = !TargetFreeVerbs.contains(verb)
               val appValid = app.forall(DesktopPolicy.validAppName(_).isDefined)
               if needsTarget && app.isEmpty && window.isEmpty then
                 StaticDecision.Deny(
@@ -348,6 +358,7 @@ object DesktopWriteGate:
     case "desktop_key" => "桌面按键"
     case "desktop_scroll" => "桌面滚动"
     case "desktop_focus" => "窗口聚焦"
+    case "desktop_record" => "桌面录制"
     case other => other
 
   /** 卡首横幅标签（dangerLevel 2 ⇒ 「危险操作：桌面键入（desktop_type）」）。 */

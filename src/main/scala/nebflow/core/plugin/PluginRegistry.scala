@@ -111,16 +111,17 @@ object PluginRegistry:
    * `plugin_<p>_engine` 前缀来源），不进 agent 默认工具面。
    */
   /**
-   * 按插件分域的引擎工具表（单点）：插件名 → 允许它声明的引擎工具集。授权按**挂载的那个插件**
-   * 逐个落地——挂载 browser-use 只得浏览器九动词，挂载 computer-use 只得桌面动词
-   * （观测六动词＋写类五动词，cu-write-gate 批 2026-12-02；写类执行前另有写类门：
-   * 确认卡/审计/熔断/全局开关默认关，见 DesktopWriteGate），互不串授。
+ * 按插件分域的引擎工具表（单点）：插件名 → 允许它声明的引擎工具集。授权按**挂载的那个插件**
+ * 逐个落地——挂载 browser-use 只得浏览器九动词，挂载 computer-use 只得桌面动词
+ * （观测六动词＋写类五动词＋录制两动词，cu-write-gate 批 2026-12-02／cu-stage2 P2；
+ * 写类执行前另有写类门：确认卡/审计/熔断/全局开关默认关，见 DesktopWriteGate），互不串授。
    * （分域修复回灌自 feat/desktop-observe-p0 8f3521b6a，修 engineGrantFor 整表串授。）
    */
   val EngineToolsByPlugin: Map[String, Set[String]] = Map(
     "browser-use" -> nebflow.core.tools.BrowserVerbNames.All.toSet,
     "computer-use" ->
-      (nebflow.core.tools.DesktopVerbNames.All ++ nebflow.core.tools.DesktopWriteVerbNames.All).toSet
+      (nebflow.core.tools.DesktopVerbNames.All ++ nebflow.core.tools.DesktopWriteVerbNames.All ++
+        nebflow.core.tools.DesktopRecordVerbNames.All).toSet
   )
 
   /** 全部引擎工具名（并集；仅作参考，授权一律经 [[engineGrantFor]] 按插件）。 */
