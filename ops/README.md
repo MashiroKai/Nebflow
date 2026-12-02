@@ -593,6 +593,21 @@ Windows、零实机可验，不投未测代码（后续批）。
 rewrite 破坏语法实证（WeixinSidecarSupervisor `catch{}` 改写后编译红）——格式对齐需要专门
 批＋人工过目，不塞进功能支；④ WSL 未验（方案稿同口径）。
 
+**实机演练与事故（guard 支，隔离实例 guard-iso-home/39152，产品登记全程未触碰——事故即时还原）**：
+三场景全过：A 崩溃→两轮探测→DEAD→launcher 拉起（winsort 正确选真包 2026.11.28-beta.1，
+落选 22 字节假包陷阱 2026.9.19；拉起进程命令行同程带堆腿 JVM 参数 -Xmx4096m/ExitOnOOM/
+HeapDumpPath——①②两支联运实证）；B stop→旗标→连续 5 发现窗「暂停中——健康不管，不动作」
+引擎保持死；C start→旗标清→恢复。演练前修出两脚本缺陷：.ps1 无 BOM 被 PowerShell 5.1 按
+GBK 解析炸语法（资源加 UTF-8 BOM＋spec 钉死不变量）、`-Home` 参数撞 PowerShell 只读自动
+变量（改名 `-EngineHome`，scriptArgs/spec 同步）。**事故与修复**：演练实例 boot 对账把产品
+任务「登记 30.4 ≠ 在役 beta.1」当成自己的失配，改写 \NebflowAutoStart 为演练 home/port 并
+连带装出 \NebflowGuard（生产登记被劫持）——以演练前基线 XML 原样还原＋清残留后，guard 支
+加「改写权归属闸门」（AutoStartService.ownsRegistration：登记 --home/--port 与本进程身份
+同实例才许自动重登记；解析不出/不同/身份残缺一律只告警）；负控复验：同一失配场景
+daemon.out 前后对照（10:32「已自动重登记」→10:48「不属于本实例——不改写」），产品任务
+与基线逐行一致。XML 细节备忘：Windows 计划任务 Repetition Interval 下限 PT1M（PT30S
+被拒）；powershell 管道输出编码不定→枚举腿 -EncodedCommand＋强制 UTF-8（autodoc 支同教训）。
+
 ## 版本纪律
 
 1. 改动只发生在本目录（commit 进 stand 仓）。
