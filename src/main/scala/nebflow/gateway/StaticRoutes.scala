@@ -392,19 +392,22 @@ object StaticRoutes:
     if fp.isEmpty then ""
     else s"""<script>window.__WEB_FINGERPRINT__="$fp";</script>"""
 
-  private[gateway] def cdnEnabled: Boolean =
-    sys.props
-      .get(s"${Branding.lowerName}.console.cdn.enabled")
-      .orElse(sys.props.get("nebflow.console.cdn.enabled"))
-      .forall(v => !Set("0", "false", "no").contains(v.trim.toLowerCase))
-
-  private[gateway] def cdnBase: String =
+  private[gateway] def configuredCdnBase: Option[String] =
     sys.props
       .get(s"${Branding.lowerName}.console.cdn.base")
       .orElse(sys.props.get("nebflow.console.cdn.base"))
       .map(_.trim)
       .filter(_.nonEmpty)
-      .getOrElse(s"https://cdn.${Branding.lowerName}.ai/web")
+
+  private[gateway] def cdnEnabled: Boolean =
+    val explicitlyDisabled = sys.props
+      .get(s"${Branding.lowerName}.console.cdn.enabled")
+      .orElse(sys.props.get("nebflow.console.cdn.enabled"))
+      .exists(v => Set("0", "false", "no").contains(v.trim.toLowerCase))
+    !explicitlyDisabled && configuredCdnBase.isDefined
+
+  private[gateway] def cdnBase: String =
+    configuredCdnBase.getOrElse("")
 
   private[gateway] def assetCdnScriptTag: String =
     val esc = cdnBase.replace("\\", "\\\\").replace("\"", "\\\"")
@@ -417,9 +420,9 @@ object StaticRoutes:
       .forall(v => !Set("0", "false", "no").contains(v.trim.toLowerCase))
 
   private[gateway] def currentCspHeader: String =
-    buildCspHeader(if cdnEnabled then Some(cdnBase) else None)
+    buildCspHeader(if cdnEnabled then configuredCdnBase else None)
 
-  /** 控制台首页 HTML 默认下发的 CSP 策略（放行 'self'、官网 CDN 前缀、本机端口及查看器 blob/srcdoc/worker）。 */
+  /** 控制台首页 HTML 默认下发的 CSP 策略（放行 'self'、显式配置的 CDN 前缀、本机端口及查看器 blob/srcdoc/worker）。 */
   private[gateway] def buildCspHeader(cdnBaseOpt: Option[String]): String =
     val cdn = cdnBaseOpt
       .map(_.trim)
@@ -427,7 +430,7 @@ object StaticRoutes:
       .map(b => if b.endsWith("/") then s" $b" else s" $b/")
       .getOrElse("")
     val loopback = " http://127.0.0.1:* http://localhost:*"
-    s"default-src 'self'; script-src 'self' 'unsafe-inline'$cdn$loopback; style-src 'self' 'unsafe-inline'$cdn$loopback; connect-src 'self' ws: wss:$cdn$loopback; img-src 'self' data: blob:$cdn$loopback; font-src 'self' data:$cdn$loopback; media-src 'self' blob: data:$cdn$loopback; worker-src 'self' blob:; frame-src 'self' blob: data:; object-src 'self' blob: data:;"
+    s"default-src 'self'; script-src 'self' 'unsafe-inline'$cdn$loopback; style-src 'self' 'unsafe-inline'$cdn$loopback; connect-src 'self'$cdn$loopback; img-src 'self' data: blob:$cdn$loopback; font-src 'self' data:$cdn$loopback; media-src 'self' blob: data:$cdn$loopback; worker-src 'self' blob:; frame-src 'self' blob: data:; object-src 'none';"
 
   // ── 家目录注入（NF_HOME 补注入批，2026-11）────────────────────────────────
   //
