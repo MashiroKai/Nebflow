@@ -275,9 +275,10 @@ export async function openDaemonConfig(id, trigger) {
   // B4：daemon 配置面板入层栈（与 modal.js:65 同款）。Esc 仍由本模块的 capture
   // 处理器（bindKeyHandler）独占 —— 层这里不加 onEscape，避免两条腿各关一次。
   pushLayer(overlay, { name: 'daemon-config' });
-  // 弹窗退场批：跨档重排后补注左上返回（幂等；非手机层不注入）。
-  mobileSheetBack(overlay, () => closeDaemonConfig());
-  const first = overlay.querySelector('input, select, textarea, button');
+  // 弹窗退场批：跨档重排后补注左上返回（幂等；非手机层不注入）+ 共享标题胶囊。
+  const title = decl.title || `${id} · ${t('daemons.config') || 'Config'}`;
+  mobileSheetBack(overlay, () => closeDaemonConfig(), { title });
+  const first = overlay.querySelector('input, select, textarea, button:not(.mfs-back)');
   if (first) first.focus();
   bindKeyHandler();
 }

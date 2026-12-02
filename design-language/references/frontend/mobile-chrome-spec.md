@@ -145,30 +145,50 @@ make mobile-dock-float                               # 单闸入口（= FRONTEND
 | 编号 | 面板/浮层 | 现属族 | 构造/模块锚点 | 处置与规范口径 |
 |---:|---|---|---|---|
 | 1 | 个人主页 (`me`) | `panelHeader` 基准族 | `js/mobile/navController.js` (`me`) | 基准不改：`.mobile-page-header.ds-chrome-band` + `.mobile-back-btn.g2-fab` + `.mobile-panel-capsule.nf-glass` |
-| 2 | 工作台详情页 (`projects`/`plugins`/`usage`/`reminder`/`daemon`/`background`/`settings-stt`/`settings-ttl`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`workbenchDetails`) | 共享族基准一致，纳入全量登记与三档视口几何闸 |
-| 3 | 收藏页 (`favorites`) | `panelHeader` 共享族 | `js/canvasFavoritesPage.js` | 走 `buildPanelPageHeader` 共享工厂，焦点环仅 `:focus-visible` 触发 |
-| 4 | 设置首页 (`settings`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`settings`) | 去除实底条覆写，统一为零高悬浮带 + 正文 `padding-top` 让位 |
-| 5 | 搜索页 (`search`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`search`) | 补齐居中标题胶囊「搜索」，删正文重复大字标题（若有） |
-| 6 | 智能体资料页 (`profile`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`profile`) | 补齐居中标题胶囊「智能体资料」 |
-| 7 | 会话详情 (`conversation`) | `panelHeader` + `sessionHead` 身份头族 | `js/mobile/sessionHead.js` | 保留头像身份头，外框几何对齐共享胶囊 + `.mh-sess-more.g2-fab` |
-| 8 | 聊天根 (`chat`) | `chatChrome` 身份头族 | `js/mobile/chatChrome.js` | `#mobile-fab-layer.ds-chrome-band` + `.mh-chrome-btn.g2-fab` + `.mh-idhead` 共享胶囊外框 |
-| 9 | Dock 根页 (`messages`/`contacts`/`workbench`) | 无顶部悬浮件（仅流内搜索/Logo） | `js/mobile/navController.js` | 登记免检：无顶部悬浮返回/胶囊按钮 |
-| 10 | 待办首页 (`tasks`) | `panelHeader` 左钮 + `todoApple` 动作胶囊 | `js/mobile/todoAppleFace.js` | 左钮走 `panelHeader`，右上 `.ta-pill.nf-glass` 对齐 `--band-d`/`--mchrome-top` |
-| 11 | 待办列表 (`todo-apple-list`) | `panelHeader` 左钮 | `js/mobile/todoAppleFace.js` | 左钮走 `panelHeader` 共享族 |
-| 12 | 待办详情与快速决策 (`todo-apple-item`/`todo-quick-decision`) | `panelHeader` 左钮 + `todoApple` 动作槽 | `js/mobile/todoAppleFace.js` | 左钮走 `panelHeader`，右上 `.ta-pill.nf-glass` + `.ta-save.g2-fab` 对齐共享令牌 |
-| 13 | 待办列表右上菜单 (`todoFace`) | 共享圆钮 `.g2-fab` | `js/todoFace.js` | `.tfl-topmenu-btn.g2-fab` 统一消费 `--band-d` (48px) 与 `--mchrome-top` (16px) |
-| 14 | Canvas 查看器顶栏 (`canvas` / `canvas-doc`) | `canvasStrip` + `.g2-fab` | `js/mobile/navController.js` | `.mf-cv-toolbar.ds-chrome-band` 左右 `.g2-fab` 去多余阴影/圆角差异；`.mf-strip-chip.on` 标题禁 `ellipsis` 与截断 |
-| 15 | Canvas 叠卡视图 (`canvas-stack`) | `panelHeader` / `canvasStack` 共享族 | `js/mobile/navController.js` | `.mf-stack-head` 对齐共享零高悬浮带 + 标题胶囊 + `.mf-stack-x.g2-fab` (48px / 20px 图标) |
-| 16 | 图片大图 (`lightbox`) | `panelHeader` / `.g2-fab` 共享族 | `js/lightbox.js` | 关闭/返回钮与收藏/新标签钮全部改为 `48×48` `.g2-fab` 共享悬浮钮，去 30px 暗底私有样式 |
-| 17 | 后台智能体浮层 (`bgagent-popup`) | `popSheet` + 共享胶囊族 | `js/bgAgentMobileChrome.js` | `.mfs-back.g2-fab` + `.bgagent-more.g2-fab` + 中间标题改用共享 `.mobile-panel-capsule.nf-glass`（换行禁 `ellipsis`） |
-| 18 | 资料编辑浮层 (`settings-profile`) | `popSheet` + 共享胶囊族 | `js/settingsIdentity.js` | `.mfs-back.g2-fab` + 顶部共享标题胶囊，去正文冗余大标题 |
-| 19 | 好友/群资料弹窗 (`profile-modal`) | `popSheet` + 共享胶囊族 | `js/profileFace.js` | `.mfs-back.g2-fab` + 顶部共享标题胶囊，去正文冗余 `.cfg-modal-title` 大标题 |
-| 20 | 其余 13 个 `mobileSheetBack` 浮层 | `popSheet` + 共享胶囊族 | `js/mobile/popSheet.js` | 统一经 `mobileSheetBack` 挂 `.mfs-back.mobile-back-btn.g2-fab`，顶部标题统一走共享胶囊，正文统一 `--mchrome-clear` 让位 |
-| 21 | 建群弹窗 (`group-create`) | `panelHeader` 共享族 | `js/friendGroups.js` | 去除 `.fm-pick-header` 实底横条，改用 `buildPanelPageHeader`（零高悬浮返回钮 + 共享标题胶囊） |
-| 22 | GitViz 手机角钮 (`gitviz`) | 共享圆钮 `.g2-fab` | `js/gitVizView.js` | `.gitviz-corner.g2-fab` 复用共享顶栏位置与 48px `--band-d` 令牌 |
-| 23 | 浏览器接管与围观 (`takeover`/`spectate`) | 边界登记（底部工具条归 dock-float） | `js/takeoverModal.js` / `js/viewers/browserTakeover.js` | 底部工具条不动；若独立弹窗打开则走 `mobileSheetBack` 共享返回钮 |
-| 24 | 顶部通知胶囊 (`notification-banner`) | 通知胶囊族 | `js/notificationBanner.js` | `#top-overlays > #notification-banner .notif-item` 对齐胶囊圆角 `--ds-radius-pill` 与 `.nf-glass` |
-| 25 | 登录提示 (`login-modal`) | 已退役（直跳官网） | `js/activityBar.js` | 手机端无弹窗 DOM（登记留档） |
+| 2 | 工作台·项目 (`projects`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`projects`) | 共享族基准一致，纳入全量登记与三档视口几何闸 |
+| 3 | 工作台·插件 (`plugins`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`plugins`) | 共享族基准一致，纳入全量登记与三档视口几何闸 |
+| 4 | 工作台·用量 (`usage`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`usage`) | 共享族基准一致，纳入全量登记与三档视口几何闸 |
+| 5 | 工作台·定时任务 (`reminder`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`reminder`) | 共享族基准一致，纳入全量登记与三档视口几何闸 |
+| 6 | 工作台·心跳 (`daemon`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`daemon`) | 共享族基准一致，纳入全量登记与三档视口几何闸 |
+| 7 | 工作台·后台任务 (`background`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`background`) | 共享族基准一致，纳入全量登记与三档视口几何闸 |
+| 8 | 设置首页 (`settings`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`settings`) | 去除实底条覆写，统一为零高悬浮带 + 正文 `padding-top` 让位 |
+| 9 | 设置·STT 高级 (`settings-stt`) | `panelHeader` 共享族 | `js/mobile/navController.js` / `settingsSub.js` (`settings-stt`) | 共享族基准一致，纳入全量登记与三档视口几何闸 |
+| 10 | 设置·旧工具结果清理 (`settings-ttl`) | `panelHeader` 共享族 | `js/mobile/navController.js` / `settingsSub.js` (`settings-ttl`) | 共享族基准一致，纳入全量登记与三档视口几何闸 |
+| 11 | 收藏页 (`favorites`) | `panelHeader` 共享族 | `js/canvasFavoritesPage.js` | 走 `buildPanelPageHeader` 共享工厂，焦点环仅 `:focus-visible` 触发 |
+| 12 | 搜索页 (`search`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`search`) | 补齐居中标题胶囊「搜索」，删正文重复大字标题（若有） |
+| 13 | 智能体资料页 (`profile`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`profile`) | 补齐居中标题胶囊「智能体资料」 |
+| 14 | 社交·好友会话 (`conversation-friend`) | `panelHeader` + `sessionHead` 身份头族 | `js/mobile/sessionHead.js` (`conversation`) | 左 `.mobile-back-btn.g2-fab` + 悬浮身份头 `.mh-idhead`（名字胶囊禁 `ellipsis`）+ `.mh-sess-more.g2-fab` |
+| 15 | 社交·群聊会话 (`conversation-group`) | `panelHeader` + `sessionHead` 身份头族 | `js/mobile/sessionHead.js` (`conversation`) | 同好友会话：长群名换行完整显示禁 `ellipsis`，`.mh-sess-more.g2-fab` 挂群资料/群设置 |
+| 16 | 社交·设备会话 (`conversation-device`) | `panelHeader` + `sessionHead` 身份头族 | `js/mobile/sessionHead.js` (`conversation`) | 同好友会话：`.mh-idhead` + `.mh-sess-more.g2-fab` 挂设备描述入口 |
+| 17 | 聊天根 (`chat`) | `chatChrome` 身份头族 | `js/mobile/chatChrome.js` | `#mobile-fab-layer.ds-chrome-band` + `.mh-chrome-btn.g2-fab` + `.mh-idhead` 共享胶囊外框 |
+| 18 | Dock 根页 (`messages`/`contacts`/`workbench`) | 无顶部悬浮件（仅流内搜索/Logo） | `js/mobile/navController.js` | 登记免检：无顶部悬浮返回/胶囊按钮 |
+| 19 | 待办首页 (`tasks`) | `panelHeader` 左钮 + `todoV2Panel` | `js/mobile/todoAppleFace.js` / `js/todoV2Panel.js` | 左钮走 `panelHeader`（`.mobile-back-btn.g2-fab`），页体挂载 `.v2-shell`（含 `.v2-header` 与底部 `.v2-fab`） |
+| 20 | 待办列表 (`todo-apple-list`) | `panelHeader` 左钮 | `js/mobile/todoAppleFace.js` | 左钮走 `panelHeader` 共享族 |
+| 21 | 待办详情 (`todo-apple-item`) | `panelHeader` 左钮 + `todoApple` 动作槽 | `js/mobile/todoAppleFace.js` | 左钮走 `panelHeader`，右上 `.ta-pill.nf-glass` + `.ta-save.g2-fab` 对齐共享令牌 |
+| 22 | 待办快速决策 (`todo-quick-decision`) | `panelHeader` 左钮 + `todoV2Panel` | `js/mobile/todoAppleFace.js` / `js/todoV2Panel.js` | 左钮走 `panelHeader`（`.mobile-back-btn.g2-fab`），页体挂载 `.v2-shell` |
+| 23 | 待办列表右上菜单 (`todoFace`) | 共享圆钮 `.g2-fab` | `js/todoFace.js` | `.tfl-topmenu-btn.g2-fab` 统一消费 `--band-d` (48px) 与 `--mchrome-top` (16px) |
+| 24 | Canvas 查看器顶栏 (`canvas` / `canvas-doc`) | `canvasStrip` + `.g2-fab` | `js/mobile/navController.js` | `.mf-cv-toolbar.ds-chrome-band` 左右 `.g2-fab` 去多余阴影/圆角差异；`.mf-strip-chip.on` 标题禁 `ellipsis` 与截断 |
+| 25 | Canvas 叠卡视图 (`canvas-stack`) | `panelHeader` / `canvasStack` 共享族 | `js/mobile/navController.js` | `.mf-stack-head` 对齐共享零高悬浮带 + 标题胶囊 + `.mf-stack-x.g2-fab` (48px / 20px 图标) |
+| 26 | 图片大图 (`lightbox`) | `panelHeader` / `.g2-fab` 共享族 | `js/lightbox.js` | 关闭/返回钮与收藏/新标签钮全部改为 `48×48` `.g2-fab` 共享悬浮钮，去 30px 暗底私有样式 |
+| 27 | 后台智能体浮层 (`bgagent-popup`) | `popSheet` + 共享胶囊族 | `js/bgAgentMobileChrome.js` / `js/bgAgentPopup.js` | `.mfs-back.g2-fab` + `.bgagent-more.g2-fab` + 中间标题改用共享 `.mobile-panel-capsule.nf-glass`（换行禁 `ellipsis`） |
+| 28 | Flow 智能体浮层 (`flow-agent-popup`) | `popSheet` + 共享胶囊族 | `js/flowAgentPopup.js` | 经 `mobileSheetBack` 注入 `.mfs-back.g2-fab` + 共享标题胶囊，隐藏 `.flow-agent-header` |
+| 29 | 后台任务输出浮层 (`bg-task-output`) | `popSheet` + 共享胶囊族 | `js/bgTaskOutputPopup.js` | 经 `mobileSheetBack` 注入 `.mfs-back.g2-fab` + 共享标题胶囊，隐藏 `.bgt-title-wrap` 与 `.bgt-close` |
+| 30 | 心跳配置浮层 (`daemon-config`) | `popSheet` + 共享胶囊族 | `js/daemonPanel.js` | 经 `mobileSheetBack` 注入 `.mfs-back.g2-fab` + 共享标题胶囊，隐藏 `.daemon-config-header` |
+| 31 | 模型配置浮层 (`model-panel`) | `popSheet` + 共享胶囊族 | `js/modelPanel.js` | 经 `mobileSheetBack` 注入 `.mfs-back.g2-fab` + 共享标题胶囊，隐藏 `.mp-title` 与 `.mp-close` |
+| 32 | 密钥管理浮层 (`secrets-panel`) | `popSheet` + 共享胶囊族 | `js/secretsPanel.js` | 经 `mobileSheetBack` 注入 `.mfs-back.g2-fab` + 共享标题胶囊，隐藏 `.secrets-modal-header` |
+| 33 | 服务商配置浮层 (`provider-modal`) | `popSheet` + 共享胶囊族 | `js/sidebar/providersUi.js` | 经 `mobileSheetBack` 注入 `.mfs-back.g2-fab` + 共享标题胶囊，隐藏 `.cfg-modal-title` |
+| 34 | 目录规则浮层 (`rules-overlay`) | `popSheet` + 共享胶囊族 | `js/sidebar/pathRules.js` | 经 `mobileSheetBack` 注入 `.mfs-back.g2-fab` + 共享标题胶囊，隐藏 `#rules-modal-title` |
+| 35 | 工作区目录选择器 (`workspace-picker`) | `popSheet` + 共享胶囊族 | `js/workspacePicker.js` | 经 `mobileSheetBack` 注入 `.mfs-back.g2-fab` + 共享标题胶囊，隐藏 `.wsp-title` |
+| 36 | 新建项目浮层 (`projects-create`) | `popSheet` + 共享胶囊族 | `js/projectTab.js` | 经 `mobileSheetBack` 注入 `.mfs-back.g2-fab` + 共享标题胶囊，隐藏 `.wsp-title` |
+| 37 | 资料编辑浮层 (`settings-profile`) | `popSheet` + 共享胶囊族 | `js/settingsIdentity.js` | `.mfs-back.g2-fab` + 顶部共享标题胶囊，去正文冗余大标题 |
+| 38 | 好友/群资料弹窗 (`profile-modal`) | `popSheet` + 共享胶囊族 | `js/profileFace.js` | `.mfs-back.g2-fab` + 顶部共享标题胶囊，去正文冗余 `.cfg-modal-title` 大标题 |
+| 39 | 设备传输/描述浮层 (`dropbox-modal`) | `popSheet` + 共享胶囊族 | `js/dropbox.js` | `.mfs-back.g2-fab` + 顶部共享标题胶囊（手机层不建 `.dropbox-close` 叉号） |
+| 40 | 建群弹窗 (`group-create`) | `panelHeader` 共享族 | `js/friendGroups.js` | 去除 `.fm-pick-header` 实底横条，改用 `buildPanelPageHeader`（零高悬浮返回钮 + 共享标题胶囊） |
+| 41 | 上下文/下拉/确认动作表 (`context-menu`/`dropdown`/`modal`) | `popSheet` 无标题动作表族 | `js/mobile/popSheet.js` / `js/contextMenu.js` / `js/dropdown.js` / `js/modal.js` | 统一经 `mobileSheetBack` 挂 `.mfs-back.mobile-back-btn.g2-fab` |
+| 42 | GitViz 手机角钮 (`gitviz`) | 共享圆钮 `.g2-fab` | `js/gitVizView.js` | `.gitviz-corner.g2-fab` 复用共享顶栏位置与 48px `--band-d` 令牌 |
+| 43 | 浏览器接管与围观 (`takeover`/`spectate`) | 边界登记（底部工具条归 dock-float） | `js/takeoverModal.js` / `js/viewers/browserTakeover.js` | 底部工具条不动；若独立弹窗打开则走 `mobileSheetBack` 共享返回钮 |
+| 44 | 顶部通知胶囊 (`notification-banner`) | 通知胶囊族 | `js/notificationBanner.js` | `#top-overlays > #notification-banner .notif-item` 对齐胶囊圆角 `--ds-radius-pill` 与 `.nf-glass` |
+| 45 | 登录提示 (`login-modal`) | 已退役（直跳官网） | `js/activityBar.js` | 手机端无弹窗 DOM（登记留档） |
 
 ### 3.3 顶部统一机检
 

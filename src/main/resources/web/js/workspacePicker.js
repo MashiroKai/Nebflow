@@ -288,8 +288,8 @@ export function openPicker(opts = {}) {
     else if (outcome.type === 'clear') ctx.onClear();
     else ctx.onCancel();
   };
-  // 返回 = 取消（与 .wsp-cancel 同语义——不触发 onPick/onClear）。
-  mobileSheetBack(overlay, () => finish({ type: 'cancel' }));
+  // 返回 = 取消（与 .wsp-cancel 同语义——不触发 onPick/onClear）+ 共享标题胶囊。
+  mobileSheetBack(overlay, () => finish({ type: 'cancel' }), { title: titleEl.textContent });
 
   // ── 设备选择行（picker-device-switch 批）：平级设备列表，所有设备平等 ──────
   const devBtn = ctx.deviceSwitch ? /** @type {HTMLElement} */ (overlay.querySelector('.wsp-dev-btn')) : null;

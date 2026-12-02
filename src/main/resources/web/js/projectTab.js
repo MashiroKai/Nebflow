@@ -1,6 +1,7 @@
 import { mountProjectWorkspaces } from './projectWorkspaces.js';
 import { panelWorkspaceSectionsHidden, gitvizSealed } from './featureFlags.js';
 import { openDropdownMenu } from './dropdownMenu.js';
+import { mobileSheetBack } from './mobile/popSheet.js';
 // projectTab.js — Project 标签页（#27 方向调整：项目入口以标签页呈现，参考 team 面板设计）。
 // 点击侧边栏 Project 按钮 → 打开 `projects` Canvas 标签页；一行/卡片一个 project，
 // 沿用 .team-card 视觉与交互范式。点击 project name → 同一标签页就地切换到
@@ -258,6 +259,7 @@ function openProjectsCreateDialog(trigger) {
       '</div>' +
     '</div>';
   document.body.appendChild(overlay);
+  mobileSheetBack(overlay, () => closeProjectsCreateDialog(), { title: t('project.createTitle') });
 
   const descEl = /** @type {HTMLTextAreaElement} */ (overlay.querySelector(`#${PROJECT_CREATE_DESC_ID}`));
   const countEl = /** @type {HTMLElement} */ (overlay.querySelector('.proj-create-count'));

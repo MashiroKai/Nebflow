@@ -19,7 +19,7 @@ import { loadDeviceMessages, saveDeviceMessages } from './fmDropboxCache.js';
 // ⑩ 合并期滚动位保持（与好友消息面**共用一份实现**，无第二个公式）。
 import { preserveScrollAnchor } from './msgScrollAnchor.js';
 // 弹窗退场批（作者令 2026-10-31②）：手机层 dropbox 窗铺满屏 + 左上返回（桌面零变化）。
-import { mobileSheetBack } from './mobile/popSheet.js';
+import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
 
 // Per-device message cache: deviceId -> DropboxMessage[]
 // ⑩ 语义变更：本对象从「服务端回包的镜像」升级为「**先缓存、后增量合并**的工作集」
@@ -306,7 +306,7 @@ function renderModal(device) {
     <div class="cfg-modal dropbox-modal">
       <div class="cfg-modal-title">
         <span>${deviceName}</span>
-        <span class="dropbox-close" id="dropbox-close-btn">×</span>
+        ${isMobileLayer() ? '' : '<span class="dropbox-close" id="dropbox-close-btn">×</span>'}
       </div>
       <div class="dropbox-device-info">
         <span class="dropbox-info-badge">${platform}</span>
@@ -318,7 +318,7 @@ function renderModal(device) {
       ${descHtml}
     </div>`;
 
-  mobileSheetBack(overlay, closeDropbox);
+  mobileSheetBack(overlay, closeDropbox, { title: deviceName });
   document.body.appendChild(overlay);
 
   // 🔴 件 1 真因面（2026-09-14 作者报「附件的按钮不可见」）：图标渲染必须显式触发。
@@ -332,7 +332,8 @@ function renderModal(device) {
   createIconsIn(overlay);
 
   // Bind events
-  document.getElementById('dropbox-close-btn').onclick = closeDropbox;
+  const closeBtnEl = document.getElementById('dropbox-close-btn');
+  if (closeBtnEl) closeBtnEl.onclick = closeDropbox;
   overlay.addEventListener('click', (e) => {
     if (e.target === overlay) closeDropbox();
   });
