@@ -55,6 +55,18 @@ class MuskFiveStepPromptSpec extends FunSuite:
 
     assert(nodeText != delegateText, "node and delegate prompts must remain distinct")
 
+  test("Flow Node and Delegate share DocFiguresDiscipline (inline figures with relative paths)"):
+    val nodeText = promptOf(BuiltinAgents.ExecutorName)
+    val delegateText = BuiltinAgents
+      .delegateEntry(BuiltinAgents.ExecutorName)
+      .map(_.systemPrompt)
+      .getOrElse(fail("BuiltinAgents missing delegateEntry for nebflow"))
+
+    for (face, text) <- Seq("node" -> nodeText, "delegate" -> delegateText) do
+      assert(text.contains("Document figures (iron rule):"), s"$face missing DocFiguresDiscipline")
+      assert(text.contains("RELATIVE paths ONLY"), s"$face missing relative path rule")
+      assert(text.contains("Never use absolute paths"), s"$face missing absolute path ban")
+
   test("project-dispatcher enforces Step 2 delete unnecessary steps and automate after deletion"):
     val text = promptOf("project-dispatcher")
     assert(text.contains("## Five-step dispatch discipline"))

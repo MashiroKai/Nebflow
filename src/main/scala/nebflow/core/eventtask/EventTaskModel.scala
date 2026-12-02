@@ -187,6 +187,7 @@ final case class EventTask(
   idleStreak: Int = 0,
   reviewFlag: Boolean = false,
   lastFiredAt: Option[Long] = None,
+  lastResultSummary: Option[String] = None,
   lastError: Option[String] = None,
   revision: Long = 0L,
   executionPolicy: Option[String] = None,

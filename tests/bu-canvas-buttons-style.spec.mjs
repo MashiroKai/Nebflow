@@ -186,9 +186,44 @@ for (const c of COMBOS) {
     });
     await page.waitForSelector('.canvas-tab-pane[data-type="browser-takeover"] .takeover-finish', { state: 'visible', timeout: 10000 });
 
-    for (const sel of ['.takeover-zoom', '.takeover-select', '.takeover-more', '.takeover-finish']) {
+    for (const sel of ['.takeover-zoom', '.takeover-select', '.takeover-pan', '.takeover-keyboard', '.takeover-finish']) {
       const st = await pickStyle(`.canvas-tab-pane[data-type="browser-takeover"] ${sel}`);
       assertMatchesBaseline(st, `${c.name} takeover ${sel}`);
     }
+    await expect(page.locator('.canvas-tab-pane[data-type="browser-takeover"] .takeover-more')).toHaveCount(0);
+    await expect(page.locator('.canvas-tab-pane[data-type="browser-takeover"] .takeover-menu')).toHaveCount(0);
+
+    // 4. 几何零重叠：5 枚底部圆钮互不重叠，且与 .mf-dots / #mobile-dock / .nebflow-toast 零重叠
+    await page.evaluate(async () => {
+      const { showToast } = await import('/js/modal.js');
+      showToast('通知让位检测');
+    });
+    await page.waitForTimeout(150);
+    const geomErrors = await page.evaluate(() => {
+      const errs = [];
+      const pane = document.querySelector('.canvas-tab-pane[data-type="browser-takeover"]');
+      const sels = ['.takeover-zoom', '.takeover-select', '.takeover-pan', '.takeover-keyboard', '.takeover-finish'];
+      const rects = sels.map(s => ({ s, r: pane.querySelector(s).getBoundingClientRect() }));
+      const inter = (a, b) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left))
+        * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+      for (let i = 0; i < rects.length; i++) {
+        for (let j = i + 1; j < rects.length; j++) {
+          if (inter(rects[i].r, rects[j].r) > 0.5) errs.push(`button overlap: ${rects[i].s} & ${rects[j].s}`);
+        }
+      }
+      for (const extraSel of ['#mobile-dock', '.mf-dots', '.nebflow-toast.show']) {
+        const el = document.querySelector(extraSel);
+        if (!el) continue;
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+        const er = el.getBoundingClientRect();
+        if (er.width < 1 || er.height < 1) continue;
+        for (const b of rects) {
+          if (inter(b.r, er) > 0.5) errs.push(`${b.s} overlaps ${extraSel}`);
+        }
+      }
+      return errs;
+    });
+    expect(geomErrors).toEqual([]);
   });
 }

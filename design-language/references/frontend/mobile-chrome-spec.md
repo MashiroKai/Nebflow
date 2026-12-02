@@ -72,6 +72,7 @@ status: active
 |---|---|---|---|
 | 会话输入卡 | `.fm-input-bar` / `#input-area` | 会话页 / 聊天根 | `--mobile-dock-clearance` |
 | 待办底右浮钮组 | `.ta-fab-wrap` | 待办根页 | `--mobile-dock-clearance` + `--ds-space-2` |
+| 待办 V2 悬浮加号 | `.v2-fab` | 待办页 | `--mobile-dock-clearance` + `--ds-space-2` |
 | 待办详情工具条 | `.ta-tool` | 待办详情页 | `--mobile-dock-clearance`（经 `--ta-band-bottom`） |
 | 项目新建钮 | `.proj-create-fab` | 项目/看板页 | `--mobile-dock-clearance` |
 | 插件加号 | `[data-plugins-add]` | 插件页 | `--mobile-dock-clearance` |

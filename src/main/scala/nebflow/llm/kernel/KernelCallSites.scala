@@ -118,9 +118,21 @@ object KernelCallSites:
         "there is no cross-call shared system prefix"
   )
 
+  /**
+   * 临时会话自动起名腿（`SessionAutoTitle`；Bot v2 P0，small-llm 单次调用，4 秒超时兜底）。
+   * 前缀 = 起名指令常量整体入 system；首条用户消息留在 user 消息。
+   */
+  val SessionAutoTitle: Site = Site(
+    id = "session-auto-title",
+    logName = "nebflow.llm.session-auto-title",
+    logTag = "session-auto-title",
+    systemPrefix =
+      "Stable(SessionAutoTitleLeg.Instruction) — the constant title-generation instruction; the user prompt stays in the user message"
+  )
+
   /** 全部登记调用点。 */
   val all: List[Site] =
-    List(MainAgent, PluginAlloc, DelegateJudge, HealthProbe, SelectionExplain, ColdPreCompact)
+    List(MainAgent, PluginAlloc, DelegateJudge, HealthProbe, SelectionExplain, ColdPreCompact, SessionAutoTitle)
 
   /** 白名单缺席理由全集（K2 闸的比对基准）。 */
   val absenceReasons: List[String] = List(MainLegAbsence, HealthProbeAbsence, ColdPreCompactAbsence)

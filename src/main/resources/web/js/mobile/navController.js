@@ -818,9 +818,14 @@ export function docTabs() {
   if (!bar) return [];
   const out = [];
   for (const el of bar.querySelectorAll('.canvas-tab')) {
-    const id = (/** @type {HTMLElement} */ (el)).dataset.tabId;
+    const htmlEl = /** @type {HTMLElement} */ (el);
+    const id = htmlEl.dataset.tabId;
     if (!id || PANEL_TAB_IDS.has(id)) continue;
-    out.push({ id, label: el.querySelector('.canvas-tab-label')?.textContent || id });
+    out.push({
+      id,
+      label: el.querySelector('.canvas-tab-label')?.textContent || id,
+      buStatus: htmlEl.dataset.buStatus || '',
+    });
   }
   return out;
 }
@@ -1156,7 +1161,7 @@ function syncCanvasPage() {
     setActiveTab(docs[0].id);
     return;
   }
-  const sig = `${docs.map((d) => d.id).join('|')}::${activeId}`;
+  const sig = `${docs.map((d) => `${d.id}:${d.buStatus || ''}`).join('|')}::${activeId}`;
   if (canvasUI.strip.dataset.sig !== sig) {
     canvasUI.strip.dataset.sig = sig;
     canvasUI.star.remove();
@@ -1170,6 +1175,13 @@ function syncCanvasPage() {
       label.className = 'mf-strip-label';
       label.textContent = d.label;
       chip.appendChild(label);
+      if (d.buStatus === 'takingOver' || d.buStatus === 'pending') {
+        const stBadge = document.createElement('span');
+        stBadge.className = 'bu-header-status';
+        stBadge.dataset.status = d.buStatus;
+        stBadge.textContent = d.buStatus === 'takingOver' ? tt('接管中', 'Taking over') : tt('待接管', 'Pending');
+        chip.appendChild(stBadge);
+      }
       // ── 引用钮（canvas-tab-reference 批 2026-11-18）────────────────────────
       // 作者令逐字：「手机端我现在无法引用 canvas 标签页 我需要点击标签页顶部
       // 展开之后 我可以有一个引用按钮 现在是一个箭头 没什么意义」。
@@ -2952,6 +2964,7 @@ function watchCanvasEvents() {
   unsubs.push(() => {
     document.removeEventListener('canvas-tab-switched', onSync);
     document.removeEventListener('canvas-tab-closed', onSync);
+    document.removeEventListener('canvas-tab-meta-updated', onSync);
     document.removeEventListener('canvas-independent-changed', onSync);
     document.removeEventListener('nf:canvas-open-intent', onIntent);
   });

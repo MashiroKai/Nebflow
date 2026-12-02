@@ -1300,7 +1300,8 @@ class SessionStore(
     agentName: Option[String] = None,
     folderId: Option[String] = None,
     flowName: Option[String] = None,
-    safetyMode: String = "confirm-edits"
+    safetyMode: String = "confirm-edits",
+    sessionKind: Option[String] = None
   ): IO[SessionMeta] =
     val id = UUID.randomUUID().toString
     val now = System.currentTimeMillis()
@@ -1313,7 +1314,8 @@ class SessionStore(
       agentName = agentName,
       folderId = folderId,
       safetyMode = safetyMode,
-      flowName = flowName
+      flowName = flowName,
+      sessionKind = sessionKind
     )
     indexRef.get.flatMap { case (activeId, sessions, folders) =>
       saveSessionMessages(id, initialMsgs) *>
@@ -1331,14 +1333,15 @@ class SessionStore(
   def getOrCreateSession(
     id: String,
     name: String,
-    agentName: Option[String] = None
+    agentName: Option[String] = None,
+    sessionKind: Option[String] = None
   ): IO[(SessionMeta, Boolean)] =
     indexRef.get.flatMap { case (_, sessions, _) =>
       sessions.find(_.id == id) match
         case Some(meta) => IO.pure((meta, false))
         case None =>
           val now = System.currentTimeMillis()
-          val meta = SessionMeta(id, name, now, now, hasUnread = false, agentName = agentName)
+          val meta = SessionMeta(id, name, now, now, hasUnread = false, agentName = agentName, sessionKind = sessionKind)
           indexRef.get.flatMap { case (activeId, sessions, folders) =>
             saveSessionMessages(id, Nil) *>
               indexRef.set((activeId, meta :: sessions, folders)) *> saveIndex *> IO.pure((meta, true))
@@ -2292,18 +2295,38 @@ class SessionStore(
   def getHistoryPage(
     sessionId: String,
     limit: Int,
-    beforeIndex: Option[Int]
+    beforeIndex: Option[Int],
+    maxBytes: Option[Int] = None
   ): IO[(List[UiMessage], Int, Int, Boolean)] =
     loadHistoryMessages(sessionId).map { all =>
       val total = all.size
-      beforeIndex match
+      val (rawOffset, rawSlice, rawHasMore) = beforeIndex match
         case None =>
           val offset = Math.max(0, total - limit)
-          (all.slice(offset, total), total, offset, total > limit)
+          (offset, all.slice(offset, total), total > limit)
         case Some(before) =>
           val offset = Math.max(0, before - limit)
           val actualLimit = Math.min(limit, before)
-          (all.slice(offset, offset + actualLimit), total, offset, before > limit)
+          (offset, all.slice(offset, offset + actualLimit), before > limit)
+      maxBytes match
+        case Some(cap) if cap > 0 && rawSlice.size > 1 =>
+          import io.circe.syntax.*
+          var bytes = 0
+          var keepFrom = rawSlice.size - 1
+          var i = rawSlice.size - 1
+          var stop = false
+          while i >= 0 && !stop do
+            val sz = rawSlice(i).asJson.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+            if i == rawSlice.size - 1 || bytes + sz <= cap then
+              bytes += sz
+              keepFrom = i
+              i -= 1
+            else
+              stop = true
+          val finalOffset = rawOffset + keepFrom
+          (rawSlice.drop(keepFrom), total, finalOffset, finalOffset > 0)
+        case _ =>
+          (rawSlice, total, rawOffset, rawHasMore)
     }
 
   /** Delete UI messages file when session is deleted. Already called from deleteSession. */

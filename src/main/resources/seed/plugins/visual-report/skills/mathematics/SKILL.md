@@ -37,7 +37,7 @@ description: 数学讲解（过程动画+误差定量+manim）；函数、收敛
 - **收敛 / 逼近 / 参数扫描的过程叙事** → matplotlib.animation，经 `${SKILL_DIR}/../motion-toolkit` 封装出片（`scripts/mpl_anim.py`，MP4/GIF）；数学场景默认这条栈；
 - **公式推演 / 逐项镜头**（对照讲解）→ manim 0.21.0 直调 `python -m manim`（不在 motion-toolkit 三栈内，其 SKILL §2 标注「未封装」）；**本机无 LaTeX：MathTex/Tex 不可用**，公式一律 `Text`/`MarkupText`（Pango 渲染）；
 - **静态结论 / 误差图** → matplotlib 单帧（对数轴误差图是本场景标配）；
-- 动画计入 ≤3 图预算（core §1.3）；MP4 是文件交付（正文写 `~/...` 路径，core §2），静态图以 PNG 直接嵌入，GIF 作为文件交付。
+- 动画计入 ≤3 图预算（core §1.3）；静态图与文档同目录（或 `figs/`/`assets/`）以 PNG **相对路径**直接内嵌正文，MP4/GIF 同目录或白名单交付。
 
 ## 工具链与自检
 

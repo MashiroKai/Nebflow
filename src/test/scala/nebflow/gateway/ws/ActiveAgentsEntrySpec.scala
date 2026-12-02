@@ -373,4 +373,42 @@ class ActiveAgentsEntrySpec extends FunSuite:
     assertEquals(watch, WebSocketRoutes.BrowserWatchRow(true, true, false, Some("req-watch-1")))
   }
 
+  test("browserWatch: windows list frames WindowSummary entries and defaults to empty") {
+    val emptyWatch = WebSocketRoutes.BrowserWatchRow.of(mounted = true, sessions = List((true, false)))
+    val emptyJson =
+      WebSocketRoutes.activeAgentEntryJson(rec("sid-bw4", AgentKind.Delegate), None, browserWatch = emptyWatch)
+    assertEquals(emptyJson.hcursor.downField("browserWatch").get[List[io.circe.Json]]("windows"), Right(Nil))
+
+    val win1 = WebSocketRoutes.WindowSummary(
+      session = "bs-1",
+      tabId = "tab-a",
+      title = "GitHub",
+      url = "https://github.com/org/repo",
+      takingOver = false,
+      pendingRequest = Some("req-tab-a")
+    )
+    val win2 = WebSocketRoutes.WindowSummary(
+      session = "bs-1",
+      tabId = "tab-b",
+      title = "Docs",
+      url = "https://docs.example.com",
+      takingOver = true,
+      pendingRequest = None
+    )
+    val watch = WebSocketRoutes.BrowserWatchRow.of(
+      mounted = true,
+      sessions = List((true, true)),
+      pendingRequest = Some("req-tab-a"),
+      windows = List(win1, win2)
+    )
+    val json = WebSocketRoutes.activeAgentEntryJson(rec("sid-bw5", AgentKind.Delegate), None, browserWatch = watch)
+    val wins = json.hcursor.downField("browserWatch").downField("windows").values.get.toList
+    assertEquals(wins.size, 2)
+    assertEquals(wins(0).hcursor.get[String]("tabId"), Right("tab-a"))
+    assertEquals(wins(0).hcursor.get[Option[String]]("pendingRequest"), Right(Some("req-tab-a")))
+    assertEquals(wins(1).hcursor.get[String]("tabId"), Right("tab-b"))
+    assertEquals(wins(1).hcursor.get[Boolean]("takingOver"), Right(true))
+    assertEquals(wins(1).hcursor.get[Option[String]]("pendingRequest"), Right(None))
+  }
+
 end ActiveAgentsEntrySpec

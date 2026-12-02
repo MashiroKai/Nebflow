@@ -47,14 +47,16 @@ async function bootApp(page) {
       else if (m.type === 'getSessions' || m.type === 'listSessions') sendSessions();
       else if (m.type === 'getHistory') ws.send(JSON.stringify({ type: 'historyPage', sessionId: m.sessionId, messages: [], hasMore: false, offset: 0 }));
       else if (m.type === 'browserTakeoverTicket') {
+        const isTab2 = m.correlationId === '11111111-2222-3333-4444-555555555555';
         ws.send(JSON.stringify({
           type: 'browserTakeoverTicketResult',
           correlationId: m.correlationId,
-          ticket: 'ttk-mw-1',
+          ticket: isTab2 ? 'ttk-mw-2' : 'ttk-mw-1',
           agentSessionId: 'agent-a',
           session: 'sess-1',
-          tabId: 'tab-1',
-          title: 'GitHub · Sign in',
+          tabId: isTab2 ? 'tab-2' : 'tab-1',
+          title: isTab2 ? 'Docs' : 'GitHub · Sign in',
+          url: isTab2 ? 'https://docs.example.com/guide' : 'https://github.com/login',
         }));
       }
     });
@@ -164,6 +166,98 @@ test('M3 同键原地升级：围观签在同 tabId 原地升级为接管态，�
   await expect(pane).toHaveAttribute('data-type', 'browser-takeover');
   await expect(pane.locator('.takeover-finish')).toHaveCount(1);
   await expect(pane.locator('.takeover-select')).toHaveCount(1);
-  await expect(pane.locator('.takeover-more')).toHaveCount(1);
+  await expect(pane.locator('.takeover-pan')).toHaveCount(1);
+  await expect(pane.locator('.takeover-keyboard')).toHaveCount(1);
+  await expect(pane.locator('.takeover-more')).toHaveCount(0);
+  await expect(pane.locator('.takeover-menu')).toHaveCount(0);
   await expect(pane.locator('.nf-watch-bridge')).toHaveCount(0);
+});
+
+test('M4 接管请求卡「打开接管」直接聚焦或新开对应窗口那一页', async ({ page }) => {
+  await bootApp(page);
+  await page.evaluate(async () => {
+    const { openWorkspaceItem } = await import('/js/canvas.js');
+    await openWorkspaceItem({
+      id: 'browser-watch:agent-a:sess-1:tab-1',
+      itemType: 'browser-watch',
+      ticket: 'wtk-1',
+      agentSessionId: 'agent-a',
+      agentName: 'AgentA',
+      session: 'sess-1',
+      tabId: 'tab-1',
+      title: 'GitHub · github.com',
+      buStatus: 'takingOver',
+    });
+    await openWorkspaceItem({
+      id: 'browser-watch:agent-a:sess-1:tab-2',
+      itemType: 'browser-watch',
+      ticket: 'wtk-2',
+      agentSessionId: 'agent-a',
+      agentName: 'AgentA',
+      session: 'sess-1',
+      tabId: 'tab-2',
+      title: 'Docs · docs.example.com',
+      buStatus: 'pending',
+      background: true,
+    });
+    const { renderInjectedBubble } = await import('/js/chat/injectedRows.js');
+    const body = `[AskHost request 11111111-2222-3333-4444-555555555555 from AgentA / agent-a]\n[BU-TAKEOVER]\nsession: sess-1\ntab: tab-2\nurl: https://docs.example.com/guide\ntitle: Docs\nreason: 需要登录`;
+    renderInjectedBubble(body, 'askhost', Date.now(), '', '', '', undefined, undefined, undefined, undefined, undefined, undefined);
+  });
+  // 当前在 tab-1，点请求卡「打开接管」应直接切到并升级 tab-2
+  await expect(page.locator('#canvas-title-name')).toHaveText('GitHub · github.com');
+  await page.locator('.takeover-card .takeover-open-btn').first().click();
+  await page.waitForTimeout(300);
+  await expect(page.locator('.canvas-tab-pane[data-tab-id="browser-watch:agent-a:sess-1:tab-2"]')).toHaveClass(/active/);
+  await expect(page.locator('.canvas-tab-pane[data-tab-id="browser-watch:agent-a:sess-1:tab-2"]')).toHaveAttribute('data-type', 'browser-takeover');
+  await expect(page.locator('#canvas-title-name')).toHaveText('Docs · docs.example.com');
+});
+
+test('M5 手机端 390px 页面栈：每窗口一页，返回回到上一页', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await bootApp(page);
+  await page.waitForSelector('body.mobile-layer', { timeout: 5000 });
+  await page.evaluate(async () => {
+    const { openWorkspaceItem } = await import('/js/canvas.js');
+    await openWorkspaceItem({
+      id: 'browser-watch:agent-m:sess-m:tab-1',
+      itemType: 'browser-watch',
+      ticket: 'wtk-m1',
+      agentSessionId: 'agent-m',
+      agentName: 'AgentM',
+      session: 'sess-m',
+      tabId: 'tab-1',
+      title: 'GitHub · github.com',
+      buStatus: 'takingOver',
+    });
+    await openWorkspaceItem({
+      id: 'browser-watch:agent-m:sess-m:tab-2',
+      itemType: 'browser-watch',
+      ticket: 'wtk-m2',
+      agentSessionId: 'agent-m',
+      agentName: 'AgentM',
+      session: 'sess-m',
+      tabId: 'tab-2',
+      title: 'Docs · docs.example.com',
+      buStatus: 'pending',
+      background: true,
+    });
+  });
+  await page.waitForTimeout(300);
+  await page.evaluate(async () => {
+    const { dockTo } = await import('/js/mobile/navController.js');
+    dockTo('canvas');
+  });
+  await expect(page.locator('.bu-window-bar')).toHaveCount(0);
+  await expect(page.locator('.mf-strip-chip')).toContainText('GitHub · github.com');
+  await expect(page.locator('.mf-strip-chip .bu-header-status')).toHaveText('接管中');
+  await expect(page.locator('.mf-dots .mf-dot')).toHaveCount(2);
+
+  // 返回键回到上一页（chat）
+  await page.evaluate(async () => {
+    const { goHome } = await import('/js/mobile/navController.js');
+    goHome();
+  });
+  await page.waitForTimeout(200);
+  await expect(page.locator('.mf-canvas-page')).toBeHidden();
 });

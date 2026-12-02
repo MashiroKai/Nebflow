@@ -409,8 +409,8 @@ function cardInWindow(requestId) {
  */
 export function askPlacement(requestId) {
   if (!requestId || !pending.has(requestId)) return null;
-  if (!conversationLoaded()) return 'inline'; // 边界①：无对话上下文 ⇒ 既有行为
-  return cardInWindow(requestId) ? 'inline' : 'todo';
+  // todo-ui-v2（作者 2026-12-01 17:56 裁定）：askUser 不再转待办，全部保留在对话面内。
+  return 'inline';
 }
 
 /** 仍在对话面（待办条 + 计数气泡）的那批，hub 序（旧在前）。 */

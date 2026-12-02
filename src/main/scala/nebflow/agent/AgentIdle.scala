@@ -180,6 +180,11 @@ private[agent] object AgentIdle:
       case AgentCommand.ContinueProtectedRun =>
         IO.pure(idle(agentDef, resources, depth, parentRef, state))
 
+      case AgentCommand.ResumeFromBoundary(replyTo) =>
+        if state.messages.nonEmpty then
+          pipeLlmCall(agentDef, resources, depth, parentRef, state, replyTo, DispatchCause.UserWake)
+        else IO.pure(idle(agentDef, resources, depth, parentRef, state))
+
       case msg: AgentCommand.UserInput if state.sessionId.exists(resources.protectedExecutions.contains) =>
         val handle = resources.protectedExecutions(state.sessionId.get)
         InputLanding.protectedUserReceipt(handle, msg).flatMap {

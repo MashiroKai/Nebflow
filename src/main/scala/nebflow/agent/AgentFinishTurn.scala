@@ -675,6 +675,20 @@ private[agent] object AgentFinishTurn:
           // finishTurnCont with the barrier at 0 and pays it off there.
           // dispatcher 终态批：发信统一走 [[emitCompletion]]（目标兜底）。
           emitCompletion(newMessages)
+        _ <- state.sessionId.fold(IO.unit)(sid =>
+          ctx.forkTurn(
+            nebflow.llm.decision.SessionAutoTitleLeg
+              .autoTitleIfNeeded(
+                resources.sessionStore,
+                resources.providerRegistry,
+                state.wsSend,
+                sid,
+                newMessages
+              )
+              .void
+              .handleErrorWith(_ => IO.unit)
+          )
+        )
         // Turn fully finished (no pending events / immediate inputs) — back to
         // idle, so clear the team busy mark. The two earlier branches re-enter
         // pipeLlmCall which re-marks busy, so they must NOT clear here.

@@ -678,7 +678,8 @@ html[data-theme="light"] {
 .canvas-find-toggle,
 .nf-watch-bridge,
 .takeover-zoom,
-.takeover-more,
+.takeover-pan,
+.takeover-keyboard,
 .takeover-finish,
 :is(.ask-fab, .ask-fab-base),
 #deck-fab,
@@ -701,7 +702,8 @@ html[data-theme="light"] {
   .canvas-find-toggle:hover,
   .nf-watch-bridge:hover,
   .takeover-zoom:hover,
-  .takeover-more:hover,
+  .takeover-pan:hover,
+  .takeover-keyboard:hover,
   .takeover-finish:hover,
   :is(.ask-fab, .ask-fab-base):hover,
   #deck-fab:hover,
@@ -719,7 +721,8 @@ html[data-theme="light"] {
 .canvas-find-toggle:active,
 .nf-watch-bridge:active,
 .takeover-zoom:active,
-.takeover-more:active,
+.takeover-pan:active,
+.takeover-keyboard:active,
 .takeover-finish:active,
 :is(.ask-fab, .ask-fab-base):active,
 #deck-fab:active,
@@ -731,6 +734,8 @@ html[data-theme="light"] {
 /* 选中/接通档（全站选中标准 = ref-select 档：sapphire 12% 底 / 35% 边 /
    primary 字；#deck-fab pressed 14% 并入本档，设计稿 D5） */
 .canvas-ref-select.active,
+.takeover-pan.active,
+.takeover-keyboard.active,
 #deck-fab[aria-pressed="true"] {
   color: var(--color-primary);
   border-color: rgb(var(--sapphire) / 0.35);
@@ -743,7 +748,8 @@ html[data-theme="light"] {
 .canvas-find-toggle:disabled,
 .nf-watch-bridge:disabled,
 .takeover-zoom:disabled,
-.takeover-more:disabled,
+.takeover-pan:disabled,
+.takeover-keyboard:disabled,
 .takeover-finish:disabled,
 :is(.ask-fab, .ask-fab-base):disabled,
 #deck-fab:disabled,
@@ -758,7 +764,8 @@ html[data-theme="light"] {
   .canvas-find-toggle:disabled:hover,
   .nf-watch-bridge:disabled:hover,
   .takeover-zoom:disabled:hover,
-  .takeover-more:disabled:hover,
+  .takeover-pan:disabled:hover,
+  .takeover-keyboard:disabled:hover,
   .takeover-finish:disabled:hover,
   :is(.ask-fab, .ask-fab-base):disabled:hover,
   #deck-fab:disabled:hover,
@@ -776,7 +783,8 @@ html[data-theme="light"] {
 .canvas-find-toggle:focus-visible,
 .nf-watch-bridge:focus-visible,
 .takeover-zoom:focus-visible,
-.takeover-more:focus-visible,
+.takeover-pan:focus-visible,
+.takeover-keyboard:focus-visible,
 .takeover-finish:focus-visible,
 :is(.ask-fab, .ask-fab-base):focus-visible,
 #deck-fab:focus-visible,
@@ -852,7 +860,8 @@ html[data-theme="light"] {
 .canvas-button.canvas-diff-fab,
 .canvas-button.nf-watch-bridge,
 .canvas-button.takeover-zoom,
-.canvas-button.takeover-more,
+.canvas-button.takeover-pan,
+.canvas-button.takeover-keyboard,
 .canvas-button.takeover-finish {
   border-radius: var(--ds-radius-pill);
   box-shadow: var(--btn-shadow);

@@ -770,6 +770,10 @@ export default {
   // on i18n, never hardcoded strings.
   'takeover.openInCanvas': 'Open in Canvas',
   'takeover.openAndTakeover': 'Open in Canvas and take over',
+  'takeover.openBtn': 'Open takeover',
+  'takeover.pan': 'Pan view',
+  'takeover.keyboard': 'Keyboard',
+  'takeover.hideKeyboard': 'Hide keyboard',
   'takeover.requestFrom': 'Takeover request',
   'takeover.pending': 'Waiting',
   'takeover.timedOut': 'This request timed out; the agent has resumed',
@@ -777,6 +781,9 @@ export default {
   'browserWatch.tabTitle': 'Browser watch · {name}',
   'browserWatch.statusWatching': 'Watching',
   'browserWatch.statusTakingOver': 'Taking over',
+  'browserWatch.pendingTag': 'Pending',
+  'browserWatch.windowClosed': 'This window has been closed',
+  'browserWatch.closeThisTab': 'Close this tab',
   'browserWatch.bridge': 'Take over',
   'browserWatch.streamError': 'Stream failed to start; reopen the watch from the panel',
   'browserWatch.statusRestartGap': 'Stream disconnected: engine restarted, watch ticket & subscription expired — reopen from panel',
@@ -3370,6 +3377,12 @@ export default {
   'contacts.sectionDevices': 'Devices',
   'contacts.devicesEmpty': 'No other devices',
   'messages.deviceTag': 'Device',
+  'contacts.botNew': '+ New',
+  'contacts.botEmpty': 'No Bots yet — click "+ New" above to add',
+  'contacts.botProfileCard': 'Profile',
+  'contacts.botRemove': 'Remove',
+  'contacts.botRowSub': 'Bot · {n} plugins',
+  'contacts.botRowSubOne': 'Bot · {n} plugin',
 
   // === ctxthresh batch (Nebula-window compaction threshold): `ctxthresh.title`
   // (the ring's aria-label) was removed with the 2026-10-23 context-usage

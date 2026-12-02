@@ -857,4 +857,31 @@ class AskHostToolsSpec extends CatsEffectSuite:
     yield ()).guarantee(IO { PathUtil.setDataRoot(previous); AskHostLedger.clearForTests(); os.remove.all(tmp) })
   }
 
+  test("takeoverTab and takeoverTitle parse optional metadata and reject duplicates or non-takeover") {
+    val q = "[BU-TAKEOVER]\nsession: work\ntab: tab-9\nurl: https://example.com\ntitle: 登录页\nreason: captcha"
+    assertEquals(AskHostTool.takeoverTab(q), Some("tab-9"))
+    assertEquals(AskHostTool.takeoverTitle(q), Some("登录页"))
+    assertEquals(AskHostTool.takeoverTab("[BU-TAKEOVER]\nsession: work\ntab:   "), None)
+    assertEquals(AskHostTool.takeoverTab("[BU-TAKEOVER]\nsession: work\ntab: a\ntab: b"), None)
+    assertEquals(AskHostTool.takeoverTitle("ordinary\ntitle: 登录页"), None)
+  }
+
+  test("pendingTakeoverId filters by optional tabId when request declares tab") {
+    val tmp = os.temp.dir()
+    val previous = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    (for
+      (reqTab, _) <- AskHostLedger.beginForCall(
+        "worker",
+        "root",
+        "agent",
+        "[BU-TAKEOVER]\nsession: multi\ntab: tab-1\nurl: https://a.invalid\nreason: login",
+        "call-tab-1"
+      )
+      _ = assertEquals(AskHostLedger.pendingTakeoverId("multi", Some("tab-1")), Some(reqTab.correlationId))
+      _ = assertEquals(AskHostLedger.pendingTakeoverId("multi", Some("tab-2")), None)
+      _ = assertEquals(AskHostLedger.pendingTakeoverId("multi"), Some(reqTab.correlationId))
+    yield ()).guarantee(IO { PathUtil.setDataRoot(previous); AskHostLedger.clearForTests(); os.remove.all(tmp) })
+  }
+
 end AskHostToolsSpec

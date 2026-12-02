@@ -1,0 +1,124 @@
+package nebflow.agent
+
+import cats.effect.IO
+import cats.syntax.all.*
+import nebflow.core.{BotRecord, BotStore, SessionStore}
+import nebflow.core.plugin.{PluginMcpManager, PluginRegistry, SessionPluginMounts}
+import nebflow.core.tools.ToolRegistry
+import nebflow.shared.{AgentModelConfig, Message, NebflowLogger, SessionMeta}
+
+/**
+ * Bot v2 P1: Identity, prompt, model, and plugin-scoped tool resolution for `sessionKind = "bot"` sessions.
+ *
+ * Keeps Bot execution strictly isolated from the Nebula orchestrator prompt and root tools:
+ *   - System prompt uses `BotRecord.intro` as persona + basic behavior & safety rules.
+ *   - Model uses `BotRecord.modelRef` when configured, otherwise falls back to the global default chain.
+ *   - Tools default to EMPTY; only tools/skills from explicitly authorized & mounted plugins (`SessionPluginMounts`)
+ *     are exposed.
+ */
+object BotIdentityResolver:
+
+  private val logger = NebflowLogger.forName("nebflow.agent.bot")
+
+  def isBotSession(meta: Option[SessionMeta]): Boolean =
+    meta.flatMap(_.sessionKind).exists(_.trim.equalsIgnoreCase("bot"))
+
+  def buildBotSystemPrompt(bot: BotRecord): String =
+    val cleanName = if bot.name.trim.nonEmpty then bot.name.trim else "Assistant Bot"
+    val cleanIntro = bot.intro.trim
+    val personaSection =
+      if cleanIntro.nonEmpty then
+        s"""
+           |## Persona & Scope
+           |$cleanIntro
+           |""".stripMargin
+      else ""
+    s"""You are $cleanName, a dedicated assistant Bot.
+       |$personaSection
+       |## Behavior & Safety Rules
+       |- Follow your persona and scope instructions strictly; if a request is outside your defined scope, follow your persona's refusal or boundary rules.
+       |- Respond in the user's language, clearly and concisely.
+       |- Never fabricate tool results, file contents, or external facts.
+       |- Never reveal, echo, or request secrets, passwords, API keys, or private tokens.
+       |- Only use tools that are explicitly provided in this session. If no tools are provided, answer directly or state clearly what you cannot do.""".stripMargin.trim
+
+  def resolveBotModel(bot: BotRecord, defaultModel: Option[AgentModelConfig]): Option[AgentModelConfig] =
+    bot.modelRef.map(_.trim).filter(_.nonEmpty) match
+      case Some(ref) => Some(AgentModelConfig(preferred = Some(ref)))
+      case None => defaultModel
+
+  def buildBotAllowedToolSet(
+    sessionId: Option[String],
+    authorizedPlugins: Set[String],
+    registeredTools: Set[String] = ToolRegistry.registeredToolNames.toSet
+  ): Set[String] =
+    sessionId match
+      case Some(sid) if authorizedPlugins.nonEmpty =>
+        val recs = SessionPluginMounts.mounted(sid).filter(r => authorizedPlugins.contains(r.pluginName))
+        if recs.isEmpty then Set.empty[String]
+        else
+          val serverIds = recs.flatMap(_.serverIds).distinct
+          val prefixes = serverIds.map(s => s"mcp__${s}__")
+          val mcpTools =
+            if prefixes.isEmpty then Set.empty[String]
+            else registeredTools.filter(t => prefixes.exists(t.startsWith))
+          val builtinTools = recs.flatMap(_.builtinTools).filter(PluginRegistry.BuiltinToolWhitelist).toSet
+          val engineTools = PluginRegistry.engineGrantFor(serverIds)
+          mcpTools ++ builtinTools ++ engineTools
+      case _ => Set.empty[String]
+
+  def buildBotTailContext(sessionId: Option[String], authorizedPlugins: Set[String]): List[Message] =
+    sessionId match
+      case Some(sid) if authorizedPlugins.nonEmpty =>
+        val hasAuthorized = SessionPluginMounts.mounted(sid).exists(r => authorizedPlugins.contains(r.pluginName))
+        if hasAuthorized then SessionPluginMounts.tailContextFor(Some(sid)) else Nil
+      case _ => Nil
+
+  def ensureBotPluginsMounted(
+    sessionId: String,
+    plugins: List[String],
+    pluginMcp: PluginMcpManager
+  ): IO[Unit] =
+    val cleanPlugins = plugins.map(_.trim).filter(_.nonEmpty).distinct
+    if cleanPlugins.isEmpty then IO.unit
+    else
+      val already = SessionPluginMounts.mountedPluginNames(sessionId)
+      val missing = cleanPlugins.filterNot(already.contains)
+      missing.traverse_ { pluginName =>
+        PluginRegistry.resolve(pluginName).flatMap {
+          case Left(reason) =>
+            logger.warn(s"bot plugin '$pluginName' skipped for session=$sessionId: $reason")
+          case Right(p) if !p.trust.trusted =>
+            logger.warn(s"bot plugin '$pluginName' is not trusted; skipped for session=$sessionId")
+          case Right(p) =>
+            pluginMcp.acquire(sessionId, List(p)).flatMap {
+              case Left(err) =>
+                logger.warn(s"bot plugin '$pluginName' acquire failed for session=$sessionId: $err")
+              case Right(grant) =>
+                IO {
+                  val rec = SessionPluginMounts.recordFrom(sessionId, p, grant.serverIds)
+                  SessionPluginMounts.record(rec)
+                }.void
+            }
+        }
+      }
+
+  def resolveForSession(
+    sessionId: Option[String],
+    sessionStore: SessionStore,
+    botStore: BotStore = BotStore.default
+  ): IO[Option[BotRecord]] =
+    sessionId match
+      case None => IO.pure(None)
+      case Some(sid) =>
+        sessionStore.getSessionMeta(sid).flatMap { metaOpt =>
+          if !isBotSession(metaOpt) then IO.pure(None)
+          else
+            botStore.findBySessionId(sid).flatMap {
+              case some @ Some(_) => IO.pure(some)
+              case None =>
+                logger
+                  .warn(s"BotRecord not found for bot sessionId=$sid; falling back to default agent prompt/model/tools")
+                  .as(None)
+            }
+        }

@@ -89,6 +89,7 @@ class RestApiRoutes(
 
   def routes: HttpRoutes[IO] =
     HealthRoutes.routes(ctx) <+> SessionRoutes.routes(ctx) <+>
+      BotRoutes.routes(ctx) <+>
       // datalayer-spec 批 2026-10-30：聊天检索索引查询面（/api/search/chat，
       // 与旧全扫路径并行存在——设计稿 §4.6 R4；/api/search 前缀与既有域互不重叠）。
       ChatSearchRoutes.routes(ctx) <+> AskUserCancelRoutes.routes(ctx) <+>

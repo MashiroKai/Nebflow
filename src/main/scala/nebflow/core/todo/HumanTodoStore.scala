@@ -109,6 +109,21 @@ class HumanTodoStore(baseDir: os.Path = PathUtil.dataRoot / "human-todos"):
   def setPinned(id: String, pinned: Boolean, now: Long = System.currentTimeMillis()): IO[Option[HumanTodo]] =
     update(id)(t => t.copy(pinned = pinned, updatedAt = now))
 
+  def markForwarded(
+    id: String,
+    sessionId: String,
+    label: String,
+    now: Long = System.currentTimeMillis()
+  ): IO[Option[HumanTodo]] =
+    update(id)(t =>
+      t.copy(
+        forwardedToSessionId = Some(sessionId),
+        forwardedToLabel = Some(label),
+        forwardedAt = Some(now),
+        updatedAt = now
+      )
+    )
+
   def delete(id: String): IO[Boolean] =
     withStoreLock(IO.blocking {
       val existing = loadUnlocked()

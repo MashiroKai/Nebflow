@@ -620,6 +620,7 @@ enum AgentStreamEvent:
   case Thinking
   case ToolCallDetected(name: String)
   case RetryStatus(message: String)
+  case StreamReset(reason: String, attempt: Int, maxAttempts: Int)
 
   case Done(
     model: Option[String] = None,
@@ -749,6 +750,23 @@ enum AgentStreamEvent:
         if isSubagent then
           Json.obj("type" -> "agentRetryStatus".asJson, "agentId" -> agentId.asJson, "message" -> message.asJson)
         else Json.obj("type" -> "retryStatus".asJson, "sessionId" -> sessionId.asJson, "message" -> message.asJson)
+      case StreamReset(reason, attempt, maxAttempts) =>
+        if isSubagent then
+          Json.obj(
+            "type" -> "agentStreamReset".asJson,
+            "agentId" -> agentId.asJson,
+            "reason" -> reason.asJson,
+            "attempt" -> attempt.asJson,
+            "maxAttempts" -> maxAttempts.asJson
+          )
+        else
+          Json.obj(
+            "type" -> "streamReset".asJson,
+            "sessionId" -> sessionId.asJson,
+            "reason" -> reason.asJson,
+            "attempt" -> attempt.asJson,
+            "maxAttempts" -> maxAttempts.asJson
+          )
       case Done(model, contextWindow, inputTokens, compactThreshold, outputTokens, finalText) =>
         val base =
           if isSubagent then Json.obj("type" -> "agentDone".asJson, "agentId" -> agentId.asJson)

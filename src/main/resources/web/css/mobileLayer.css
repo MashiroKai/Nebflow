@@ -5415,7 +5415,8 @@ body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-find-togg
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-zoom,
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-watch-bridge,
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-select,
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-more,
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-pan,
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-keyboard,
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-finish {
   /* 底锚 = dock 之上的那把尺（--mf-row-bottom，几何单源见 .mf-canvas-page 块）：
      写死 --ds-space-4（16）的旧档落在**视口底**、被 dock 胶囊整片盖住 ⇒ 不可见不可点
@@ -5434,7 +5435,11 @@ body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-watch-bridge 
   left: auto;
   right: var(--ds-space-4);
 }
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-more {
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-pan {
+  left: auto;
+  right: calc(var(--ds-space-4) + 2 * (var(--mtap-lg) + var(--ds-space-2)));
+}
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-keyboard {
   left: auto;
   right: calc(var(--ds-space-4) + var(--mtap-lg) + var(--ds-space-2));
 }
@@ -5442,10 +5447,14 @@ body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-finish 
   left: auto;
   right: var(--ds-space-4);
 }
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-menu:not([hidden]) {
-  left: auto;
-  right: calc(var(--ds-space-4) + var(--mtap-lg) + var(--ds-space-2));
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-text-input:not([hidden]) {
   bottom: calc(var(--mf-row-bottom) + var(--mtap-lg) + var(--ds-space-2));
+}
+body.mobile-layer:has(.mf-cv-host > .canvas-tab-pane[data-type="browser-takeover"].active) .mf-dots {
+  left: calc(var(--ds-space-4) + 2 * var(--mtap-lg) + 2 * var(--ds-space-2));
+  right: calc(var(--ds-space-4) + 3 * var(--mtap-lg) + 3 * var(--ds-space-2));
+  max-width: 100%;
+  overflow: hidden;
 }
 body.mobile-layer .mobile-page[data-page="canvas"] .takeover-viewport {
   padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end));
