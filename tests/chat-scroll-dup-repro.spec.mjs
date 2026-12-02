@@ -646,7 +646,7 @@ async function runAskLeg(pw, browser, inst) {
       window.__ih0 = ir ? ir.offsetHeight : -1;
       // 祖先几何链两拍差分：定位「列盒整体位移」的真正源头（哪一层长高了）
       window.__chain0 = (() => {
-        const out = []; let n = col.parentElement; let i = 0;
+        const out = []; let n = c.parentElement; let i = 0;
         while (n && i < 8) { const r = n.getBoundingClientRect(); out.push({ cls: String(n.className).slice(0, 50), top: Math.round(r.top * 10) / 10, h: Math.round(r.height * 10) / 10 }); n = n.parentElement; i++; }
         return out;
       })();

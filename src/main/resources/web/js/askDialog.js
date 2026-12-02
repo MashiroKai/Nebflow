@@ -685,6 +685,27 @@ export function createAskDialog(cfg) {
     // ── 贴底跟随 ──────────────────────────────────────────────────────────
     colAtBottom() { return bottomDistance(col) < AT_BOTTOM_PX; },
     colFollows() { return colSnapped === true || dlg.colAtBottom(); },
+    /**
+     * 列盒位移补偿（chat-scroll-dup 批 2026-12-02）：面板缝内一行（状态行 /
+     * 转交行）显隐 = dock 高度 ±行高，dock 底锚定、列盒贴顶 ⇒ 整列位移一格
+     * （实测 26.8px：ask-dock dH=-26.8、ask-colwrap dTop=+26.8，列盒与输入条
+     * 自身高度零变化 ⇒ measureUnder 的 inputRow 观察者不触发；证据
+     * evidence/observe-r9-askchain chainDiff）。单源实现：colShiftProbe() 在
+     * 缝行改动**前**记列顶，colShiftSettle(probe) 下一帧量净位移，非贴底时
+     * scrollTop += d 把行拉回原视口位；贴底态不补（钉底几何由 settleCol/
+     * snapCol 单点管——列盒回落时 scrollTop 已顶在 max，跳变是缝行设计的
+     * 固有代价）。调用方 = askDock.js 缝行唯一写点（syncTurnStatus /
+     * renderHandoff），范式与 measureUnder 同款。
+     */
+    colShiftProbe() { return col.getBoundingClientRect().top; },
+    colShiftSettle(probe) {
+      if (typeof probe !== 'number') return;
+      requestAnimationFrame(() => {
+        if (!col.isConnected || panel.classList.contains('closed')) return;
+        const d = col.getBoundingClientRect().top - probe;
+        if (Math.abs(d) > 0.5 && !colSnapped && !dlg.colAtBottom()) col.scrollTop += d;
+      });
+    },
     askPillSync(count, atBottom) {
       if (!askPill) return;
       askPill.sync(atBottom === true ? { count: 0, atBottom: true } : { count });
