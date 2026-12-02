@@ -154,7 +154,7 @@ class EventTaskServiceSpec extends CatsEffectSuite:
       _ = assertEquals(active, Nil)
       res <- ScheduleTool.call(
         io.circe.JsonObject("action" -> Json.fromString("create"), "kind" -> Json.fromString("todo"), "content" -> Json.fromString("x")),
-        ToolContext(sessionId = Some("s1"))
+        ToolContext(projectRoot = tempRoot.toString, sessionId = Some("s1"))
       )
     yield
       assert(res.isLeft)

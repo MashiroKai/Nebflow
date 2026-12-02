@@ -6,7 +6,7 @@ import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.actor.AgentCommand
-import nebflow.core.scheduler.{ConditionVerdict, ScheduledTask, TaskConditionEvaluator}
+import nebflow.core.scheduler.{ConditionVerdict, ScheduledTask, SessionToolActivity, TaskConditionEvaluator}
 import nebflow.core.{InjectionChannel, SessionStorePort}
 import nebflow.shared.{NebflowLogger, UiMessage}
 
@@ -24,7 +24,7 @@ class EventTaskService(
   bootAtMs: Long = System.currentTimeMillis(),
   timerHook: Option[Long => IO[Unit]] = None
 ):
-  private val logger = NebflowLogger.getLogger(getClass)
+  private val logger = NebflowLogger.forName("nebflow.event-task.service")
   private val wakeSignal = Ref.unsafe[IO, Boolean](false)
   private val timeFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
 
@@ -241,12 +241,13 @@ class EventTaskService(
       task.lastFiredAt match
         case None => IO.pure((None, false))
         case Some(since) =>
-          sessionStore.hasToolActionSince(task.targetSessionId, since).map { hadAction =>
-            if hadAction then (Some(0), false)
-            else
+          SessionToolActivity.idleSince(task.targetSessionId, since).map {
+            case Some(false) => (Some(0), false)
+            case Some(true) =>
               val next = task.idleStreak + 1
               val crossed = next >= IdleStreakThreshold
               (Some(next), crossed)
+            case None => (None, false)
           }.handleError(_ => (None, false))
 
   private def resolveSession(sessionId: String): IO[String] =

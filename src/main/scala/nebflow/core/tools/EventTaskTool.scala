@@ -1,6 +1,7 @@
 package nebflow.core.tools
 
 import cats.effect.IO
+import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.eventtask.*
@@ -73,6 +74,17 @@ object EventTaskTool extends Tool:
             input("triggerAt").flatMap(_.asNumber).flatMap(_.toLong) match
               case Some(ms) => Right(ms)
               case None => Right(now)
+
+  def summarize(input: JsonObject): String =
+    val action = input("action").flatMap(_.asString).getOrElse("list")
+    val idOpt = input("id").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+    idOpt match
+      case Some(id) => s"EventTask($action $id)"
+      case None => s"EventTask($action)"
+
+  def summarizeResult(input: JsonObject, result: String): String =
+    val action = input("action").flatMap(_.asString).getOrElse("list")
+    s"EventTask($action): ${result.linesIterator.nextOption().getOrElse("").take(60)}"
 
   def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     ctx.sharedResources match

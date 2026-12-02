@@ -11,7 +11,7 @@ import java.util.concurrent.ConcurrentHashMap
 import scala.concurrent.duration.*
 
 class HumanTodoStore(baseDir: os.Path = PathUtil.dataRoot / "human-todos"):
-  private val logger = NebflowLogger.getLogger(getClass)
+  private val logger = NebflowLogger.forName("nebflow.human-todo.store")
   private val filePath: os.Path = baseDir / "todos.json"
 
   def storeFilePath: os.Path = filePath
@@ -56,7 +56,7 @@ class HumanTodoStore(baseDir: os.Path = PathUtil.dataRoot / "human-todos"):
         io.circe.parser.decode[HumanTodoFile](raw) match
           case Right(f) => f.items
           case Left(err) =>
-            logger.errorUnsafe(s"Failed to decode human-todos/todos.json: ${err.getMessage}")
+            logger.warnSync(s"Failed to decode human-todos/todos.json: ${err.getMessage}")
             Nil
 
   private def saveUnlocked(items: List[HumanTodo]): Unit =

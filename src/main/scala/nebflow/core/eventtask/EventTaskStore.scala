@@ -11,7 +11,7 @@ import java.util.concurrent.ConcurrentHashMap
 import scala.concurrent.duration.*
 
 class EventTaskStore(baseDir: os.Path = PathUtil.dataRoot / "event-tasks"):
-  private val logger = NebflowLogger.getLogger(getClass)
+  private val logger = NebflowLogger.forName("nebflow.event-task.store")
   private val filePath: os.Path = baseDir / "event-tasks.json"
 
   def storeFilePath: os.Path = filePath
@@ -56,7 +56,7 @@ class EventTaskStore(baseDir: os.Path = PathUtil.dataRoot / "event-tasks"):
         io.circe.parser.decode[EventTaskFile](raw) match
           case Right(f) => f.tasks
           case Left(err) =>
-            logger.errorUnsafe(s"Failed to decode event-tasks.json: ${err.getMessage}")
+            logger.warnSync(s"Failed to decode event-tasks.json: ${err.getMessage}")
             Nil
 
   private def saveUnlocked(tasks: List[EventTask]): Unit =

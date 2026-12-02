@@ -48,7 +48,7 @@ object MigrationResult:
   given Codec[MigrationResult] = io.circe.generic.semiauto.deriveCodec
 
 object TodoEventMigration:
-  private val logger = NebflowLogger.getLogger(getClass)
+  private val logger = NebflowLogger.forName("nebflow.event-task.migration")
   private val MarkerFileName = ".migration-todo-event-v1.done"
   private val PerceptionDaemonId = "perception-daemon"
   private val TsFmt = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS").withZone(ZoneOffset.UTC)
