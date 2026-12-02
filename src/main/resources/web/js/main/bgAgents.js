@@ -2203,6 +2203,33 @@ function bgRowActionsHtml({ rowKey, state, restorable = false, watch = null, age
     + '</span>';
 }
 
+/**
+ * 谁在 CU（操作电脑）判据：只读既有 `info.currentTool`（后端 AgentRecord.currentToolName
+ * ∪ 实时 agentToolStart），不另造状态；且仅在行处于活跃运行态（bgRowState === 'active'）
+ * 时为真，确保工具结束 / 冻结 / 退出后不残留。
+ * @param {any} info
+ * @returns {boolean}
+ */
+export function isCuToolActive(info) {
+  if (!info) return false;
+  if (bgRowState(info) !== 'active') return false;
+  const tool = String(info.currentTool || '').trim();
+  return /^desktop_/.test(tool);
+}
+
+/**
+ * 后台智能体行「正在操作电脑」图标（仅展示，无点击交互；桌面与手机同款）。
+ * @param {any} info
+ * @returns {string}
+ */
+export function bgCuIconHtml(info) {
+  if (!isCuToolActive(info)) return '';
+  const label = t('subagents.cuActive');
+  return '<span class="bg-row-cu" role="img" aria-label="' + escapeHtml(label) + '" title="' + escapeHtml(label) + '">'
+    + statusIcon('monitor', 13)
+    + '</span>';
+}
+
 export function bgTaskRowHtml(id, info, opts = {}) {
   const rawState0 = bgRowState(info);
   // 取消/失败可读批（bg-lifecycle 审计 D1，作者实证「取消长得很像完成」）：store 行的
@@ -2658,6 +2685,7 @@ export function bgTaskRowHtml(id, info, opts = {}) {
       '<div class="bg-task-line bg-task-main bg-task-row-line1">' +
         namePart +
         bgStatusHtml(statusState, { label: statusLabel, title: execution?.reason || chainTip, tone: statusTone }) +
+        bgCuIconHtml(info) +
         endedPart +
         uptimePart +
       '</div>' +

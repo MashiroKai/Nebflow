@@ -1101,6 +1101,7 @@ onMessage('agentFrozen', (msg, view) => {
   const aid = msg.agentId || (view && view.stream.activeAgentId);
   if (aid && state.sessionBgAgents[sid] && state.sessionBgAgents[sid][aid]) {
     state.sessionBgAgents[sid][aid].frozen = true;
+    state.sessionBgAgents[sid][aid].currentTool = null;
     state.sessionBgAgents[sid][aid].frozenResumeAt = msg.resumeAt || null;
     // Error-recovery family: pass the reason (UI-7 amber dot vs sapphire).
     state.sessionBgAgents[sid][aid].freezeReason = normalizeReason(msg.reason);
@@ -2543,7 +2544,16 @@ onMessage('agentToolStart', (msg, view) => {
   }
 });
 
-onMessage('agentToolEnd', (msg, view) => { resetStreamTimeout(msg.sessionId); });
+onMessage('agentToolEnd', (msg, view) => {
+  resetStreamTimeout(msg.sessionId);
+  const sid = msg.rootSessionId || msg.sessionId || state.activeSessionId;
+  if (!sid) return;
+  const aid = msg.agentId || (view && view.stream.activeAgentId);
+  if (aid && state.sessionBgAgents[sid] && state.sessionBgAgents[sid][aid]) {
+    state.sessionBgAgents[sid][aid].currentTool = null;
+    if (view) renderBgAgentDropdown();
+  }
+});
 // 审计 20260903 子项①：工具执行期心跳——长工具执行（toolStart→toolEnd 之间零
 // 事件段）由后端每 30s 推送心跳重置 busy timer，前端 630s 纯静默超时不再误杀
 // 正在干活的 turn。agentToolHeartbeat（子代理原事件）与 toolHeartbeat（主会话
@@ -2894,6 +2904,7 @@ onMessage('agentDone', (msg, view) => {
     for (const k of keys) {
       if (state.sessionBgAgents[sid][k]) {
         state.sessionBgAgents[sid][k].done = true;
+        state.sessionBgAgents[sid][k].currentTool = null;
         state.sessionBgAgents[sid][k].stuck = null; // done supersedes stuck (bgRowState order)
         touched = true;
       }
@@ -5076,11 +5087,31 @@ initDropbox();
   const menu = document.getElementById('bypass-menu');
   if (btn && menu) {
     const v = chatViews.primary;
+    const positionBypassMenu = () => {
+      if (!menu.classList.contains('show')) return;
+      if (document.body.classList.contains('mobile-layer')) {
+        menu.style.top = '';
+        menu.style.right = '';
+        menu.style.left = '';
+        return;
+      }
+      const btnRect = btn.getBoundingClientRect();
+      const parent = /** @type {HTMLElement} */ (menu.offsetParent || menu.parentElement || document.documentElement);
+      const parentRect = parent.getBoundingClientRect();
+      const right = Math.max(8, Math.round(parentRect.right - btnRect.right));
+      const top = Math.round(btnRect.bottom - parentRect.top + 6);
+      menu.style.left = 'auto';
+      menu.style.right = `${right}px`;
+      menu.style.top = `${top}px`;
+    };
+    window.addEventListener('resize', positionBypassMenu);
     // Toggle dropdown on icon click
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       setActiveView(v);
-      menu.classList.toggle('show');
+      const opening = !menu.classList.contains('show');
+      menu.classList.toggle('show', opening);
+      if (opening) positionBypassMenu();
     });
     // Select mode from dropdown
     menu.querySelectorAll('button').forEach(item => {
@@ -5409,9 +5440,15 @@ onMessage('activeAgents', (msg) => {
       waiting: (prev && prev.waiting) || (a.standbySince ? { mode: 'standby', detail: '' } : undefined),
       retryCount: typeof a.retryCount === 'number' ? a.retryCount : ((prev && prev.retryCount) || 0),
       // 只由实时帧写入的字段：快照不表态 ⇒ 保留本地值（不降级已渲染行）。
-      // currentTool 例外面：实时值优先，实时缺席时快照 currentToolName 兜底
-      // （#752 最近动作摘要在刷新恢复路径可用——旧行为刷新后工具行丢失）。
-      currentTool: (prev && prev.currentTool) || a.currentTool || null,
+      // currentTool：服务端快照带 currentTool 字段时以服务端为权威（已清位则清零，
+      // 不保留陈旧 prev.currentTool）；服务端仍在执行同一工具时保留实时帧的带参摘要。
+      currentTool: (a.active === false || a.status === 'Frozen')
+        ? null
+        : ('currentTool' in a)
+          ? (a.currentTool
+            ? ((prev && prev.currentTool && String(prev.currentTool).startsWith(a.currentTool)) ? prev.currentTool : a.currentTool)
+            : null)
+          : ((prev && prev.currentTool) || null),
       stuck: (prev && prev.stuck) || null,
       // 冻结状态两套真相批（2026-11-05 10:42 报障「显示需要我唤醒，点了又说不在冻结
       // 态」）：冻结面改为**带时间戳的权威块**驱动。快照每一行都带 `freeze` 块

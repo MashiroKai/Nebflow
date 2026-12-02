@@ -404,13 +404,15 @@ object DesktopWriteGate:
   /**
    * CU 写类卡前总判定：
    * 身份/开关/静态宿主/禁区/凭据形状 → 急停（全局/会话，最优先）→ 熔断 →
-   * 只读禁区探针（目标存在性/解析后标题复跑宿主名单/密码框）→ 全部放行检查（默认关 ⇒ Ask；开 ⇒ Allow）。
+   * 只读禁区探针（目标存在性/解析后标题复跑宿主名单/密码框）→ 全部放行检查（默认关 ⇒ Ask；
+   * 盾牌全局「全部放行」`safetyAutoAll` 或 CU 内存开关 `AllowAll` 任一开启 ⇒ Allow）。
    */
   def preCardDecision(
     callerOk: Boolean,
     verb: String,
     input: JsonObject,
-    sessionId: String
+    sessionId: String,
+    safetyAutoAll: Boolean = false
   ): IO[PreCardOutcome] =
     writeEnabled.flatMap { switchOn =>
       staticCheck(callerOk, switchOn, verb, input) match
@@ -431,7 +433,7 @@ object DesktopWriteGate:
                   IO.pure(PreCardOutcome.Deny(code, msg))
                 case None =>
                   def passOrAsk: PreCardOutcome =
-                    if AllowAll.isAllowed(sessionId) then PreCardOutcome.Allow(CodeAllowAll)
+                    if safetyAutoAll || AllowAll.isAllowed(sessionId) then PreCardOutcome.Allow(CodeAllowAll)
                     else PreCardOutcome.Ask
 
                   if TargetFreeVerbs.contains(verb) then IO.pure(passOrAsk)

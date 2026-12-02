@@ -978,6 +978,18 @@
   line-height: 0;
 }
 .bg-row-status .st-ic { width: 13px; height: 13px; }
+/* 谁在 CU（操作电脑）行级图标：与 .bg-row-status 同尺（14x14 格、13px 图标），纯展示无交互。 */
+.bg-row-cu {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  line-height: 0;
+  color: var(--color-primary);
+}
+.bg-row-cu .st-ic { width: 13px; height: 13px; }
 /* 运行中：绿（活动性）+ 慢转（≤2.4s 一圈，reduced-motion 关掉，只留绿色） */
 .bg-status-active { color: var(--color-success); }
 .bg-status-active .st-ic { animation: bg-row-status-spin 2.4s linear infinite; }

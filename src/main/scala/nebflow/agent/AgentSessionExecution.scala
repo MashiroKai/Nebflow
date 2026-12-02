@@ -2350,7 +2350,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               // 宿主永拒 → 禁区（管理面/凭据形状）→ 只读禁区探针（密码框）→ 熔断；
               // 全过 ⇒ Ask（最高审确认卡），任一命中 ⇒ Deny（先于卡拒绝并落账）。
               if nebflow.core.desktop.DesktopWriteGate.isWriteVerb(call.name) then
-                desktopWritePreCardDecision(call, sessionId, toolContext)
+                desktopWritePreCardDecision(
+                  call,
+                  sessionId,
+                  toolContext,
+                  safetyAutoAll = mode == nebflow.core.SafetyMode.AutoAll
+                )
               else
                 IO.pure(
                   if ToolReversibility.isReversible(call.name, call.input, mode) then PermissionDecision.Allow
@@ -2419,7 +2424,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
   private def desktopWritePreCardDecision(
     call: ToolCall,
     sessionId: String,
-    toolContext: ToolContext
+    toolContext: ToolContext,
+    safetyAutoAll: Boolean = false
   ): IO[PermissionDecision] =
     val verb = call.name
     val input = call.input
@@ -2427,7 +2433,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     def denyAudit(code: String): IO[Unit] = writeDenyRow(call, toolContext, sessionId, "denied", code)
 
     val callerOk = nebflow.core.desktop.DesktopPolicy.callerAllowed(toolContext.isNebulaRoot, toolContext.sessionId)
-    nebflow.core.desktop.DesktopWriteGate.preCardDecision(callerOk, verb, input, sessionId).flatMap {
+    nebflow.core.desktop.DesktopWriteGate.preCardDecision(callerOk, verb, input, sessionId, safetyAutoAll).flatMap {
       case nebflow.core.desktop.DesktopWriteGate.PreCardOutcome.Allow(code) =>
         writeRow("allow-all", code) *> IO.pure(PermissionDecision.Allow)
       case nebflow.core.desktop.DesktopWriteGate.PreCardOutcome.Ask =>

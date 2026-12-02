@@ -909,6 +909,7 @@ export default {
   'subagents.clearTerminal': '清理已结束',
   'subagents.clearTerminalTip': '把已完成／已取消／失败的行从台账剪除（所有设备同步消失）；待恢复与置顶行保留',
   'subagents.indicatorTitle': '后台子智能体',
+  'subagents.cuActive': '正在操作电脑',
   'subagents.status.running': '进行中',
   // 显式等待停靠态（Waiting）：行状态位直显「停靠等待中」（legacy 快照无申报槽的
   // Waiting 行同词；申报 standby 的行走 standby 词）。

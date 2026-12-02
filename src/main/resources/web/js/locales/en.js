@@ -950,6 +950,7 @@ export default {
   'subagents.clearTerminal': 'Clear ended',
   'subagents.clearTerminalTip': 'Cuts completed, cancelled and failed rows from the task ledger (they disappear on every device); pending-recovery and pinned rows are kept',
   'subagents.indicatorTitle': 'Background sub-agents',
+  'subagents.cuActive': 'Controlling desktop',
   'subagents.status.running': 'Running',
   // Explicit waiting dock (Waiting): the row status word is "Docked, waiting"
   // (legacy Waiting snapshots without a declaration slot share the word; declared
