@@ -1,7 +1,8 @@
 /* Browser takeover: shared Canvas surface and compact mobile toolbar. */
 .takeover-viewer { display:flex; flex-direction:column; min-height:0; height:100%; position:relative; }
 .takeover-title { margin:0; padding:var(--ds-space-3); color:var(--color-frame-text, var(--color-text)); background:var(--color-bg); position:relative; z-index:2; }
-/* Takeover/watch action buttons sit right after .canvas-zoom-bar on desktop. */
+/* Takeover/watch action buttons sit in a uniform bottom-left row on desktop. */
+.takeover-viewer > .takeover-zoom,
 .takeover-viewer > .nf-watch-bridge,
 .takeover-viewer > .takeover-more,
 .takeover-viewer > .takeover-finish {
@@ -18,20 +19,15 @@
   color: var(--color-text);
   transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
+.takeover-viewer > .takeover-zoom { left: var(--ds-space-4); }
 .takeover-viewer > .nf-watch-bridge {
-  left: calc(var(--ds-space-4) + var(--takeover-zoom-w, 48px) + var(--ds-space-2));
+  left: calc(var(--ds-space-4) + var(--cv-row-pitch-lg));
 }
 .takeover-viewer > .nf-watch-bridge[hidden] { display: none; }
-.takeover-viewer > .takeover-select { left: calc(var(--ds-space-4) + var(--takeover-zoom-w, 48px) + var(--ds-space-2)); }
-.takeover-viewer > .takeover-more { left: calc(var(--ds-space-4) + var(--takeover-zoom-w, 48px) + var(--ds-space-2) + var(--cv-row-pitch-lg)); }
-.takeover-viewer > .takeover-finish { left: calc(var(--ds-space-4) + var(--takeover-zoom-w, 48px) + var(--ds-space-2) + 2 * var(--cv-row-pitch-lg)); }
-.takeover-menu:not([hidden]) { position:absolute; left:calc(var(--ds-space-4) + var(--takeover-zoom-w, 48px) + var(--ds-space-2) + var(--cv-row-pitch-lg)); bottom:calc(var(--ds-space-4) + var(--cv-row-pitch-lg)); z-index:11; display:flex; align-items:center; background:var(--color-surface); border-radius:var(--ds-radius-md); box-shadow:var(--cv-shadow); }
-.takeover-viewer > .takeover-finish,
-.takeover-viewer > .takeover-finish:hover,
-.takeover-viewer > .takeover-finish:active,
-.takeover-viewer > .takeover-finish.active { background:var(--color-primary); color:#101820; border:1px solid transparent; }
-@media (hover: hover) { .takeover-viewer > .takeover-finish:hover { transform:scale(var(--cv-hover-scale, 1.05)); } }
-.takeover-viewer > .takeover-finish:active { transform:scale(var(--cv-active-scale, 0.96)); }
+.takeover-viewer > .takeover-select { left: calc(var(--ds-space-4) + var(--cv-row-pitch-lg)); }
+.takeover-viewer > .takeover-more { left: calc(var(--ds-space-4) + 2 * var(--cv-row-pitch-lg)); }
+.takeover-viewer > .takeover-finish { left: calc(var(--ds-space-4) + 3 * var(--cv-row-pitch-lg)); }
+.takeover-menu:not([hidden]) { position:absolute; left:calc(var(--ds-space-4) + 2 * var(--cv-row-pitch-lg)); bottom:calc(var(--ds-space-4) + var(--cv-row-pitch-lg)); z-index:11; display:flex; align-items:center; background:var(--color-surface); border-radius:var(--ds-radius-md); box-shadow:var(--cv-shadow); }
 .takeover-menu button { min-height:44px; min-width:44px; }
 /* On-demand exception/status notice below top safe area (zero text in normal watch). */
 .takeover-viewer > .nf-watch-notice {
