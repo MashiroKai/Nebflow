@@ -38,6 +38,13 @@ import scala.concurrent.duration.*
  * [[HttpProxyFace.JdkDefaultSelector]]（SharedBackend 显式钉定形态）、
  * [[HttpPolicy.followRedirects]]（SharedBackend NORMAL 重定向）、[[sharedToolsSync]]
  * 策略（LLM 腿三个 SharedBackend.instance 消费点改走层内 memoized 单例）。
+ *
+ * 阶段 3 第一批（2026-12-02）新增：[[urlConnection]]（`URL.openConnection` 九腿构造点
+ * 进层——hotupdate×3／plugin×4／seed／hotrestart；消费面留腿）、[[bareClient]]
+ * （dropbox P2P 两腿的裸 builder 每调用新建形态）、[[sttpSyncBare]]（远程 MCP 的
+ * 无参 `HttpClientSyncBackend()` 承接）；EmbeddingService 经既有 [[sttpSync]]·
+ * [[sharedToolsSync]] 单例收编（SharedBackend 单池合一仍在 shared/http.scala
+ * 退役时点——组三 tools 三消费点迁完才动）。
  */
 
 /** HTTP 出站面的代理形态：
@@ -126,19 +133,24 @@ object HttpFaces:
     * 构造的 JDK client 数——memoized 策略每 policy 至多 1 次。 */
   def constructedClients: Long = constructions.get()
 
+  /** 代理形态 → builder 挂装（[[buildClient]] 与 [[bareClient]] 共用；各形语义见
+    * [[HttpProxyFace]] 枚举注——JdkDefault 的「不调 `.proxy()`」即返回原 builder）。 */
+  private def applyProxyFace(b: HttpClient.Builder, face: HttpProxyFace): HttpClient.Builder =
+    face match
+      case HttpProxyFace.Bypass               => b.proxy(java.net.ProxySelector.of(null))
+      case HttpProxyFace.JdkDefault           => b
+      case HttpProxyFace.Selector(sel)        => b.proxy(sel)
+      case HttpProxyFace.JdkDefaultSelector   => b.proxy(java.net.ProxySelector.getDefault())
+      case HttpProxyFace.Explicit(host, port) =>
+        b.proxy(java.net.ProxySelector.of(new java.net.InetSocketAddress(host, port)))
+
   /** 单一构造点：JDK client 的全部拨号形态从这里出（闸的层内白名单）。 */
   private[net] def buildClient(policy: HttpPolicy): HttpClient =
     constructions.incrementAndGet()
     val b = HttpClient.newBuilder()
     policy.version.foreach(v => b.version(v))
     policy.followRedirects.foreach(r => b.followRedirects(r))
-    policy.proxyFace match
-      case HttpProxyFace.Bypass               => b.proxy(java.net.ProxySelector.of(null))
-      case HttpProxyFace.JdkDefault           => () // builder 缺省选择器（尊重系统属性）
-      case HttpProxyFace.Selector(sel)        => b.proxy(sel)
-      case HttpProxyFace.JdkDefaultSelector   => b.proxy(java.net.ProxySelector.getDefault())
-      case HttpProxyFace.Explicit(host, port) =>
-        b.proxy(java.net.ProxySelector.of(new java.net.InetSocketAddress(host, port)))
+    applyProxyFace(b, policy.proxyFace)
     b.connectTimeout(Duration.ofMillis(policy.connectTimeout.toMillis)).build()
 
   /**
@@ -190,6 +202,60 @@ object HttpFaces:
   def sttpStream(req: SttpStreamRequest): SttpStreamGrant =
     val client = buildClient(HttpPolicy(req.name, req.connectTimeout, req.proxyFace, req.version))
     SttpStreamGrant(client, HttpClientFs2Backend.usingClient[IO](client, req.dispatcher))
+
+  // —— 阶段 3 第一批：URLConnection 打开构造面（`URL.openConnection` 腿收编，2026-12-02）——
+
+  /** URLConnection 打开的代理形态（与 [[HttpProxyFace]] 分立：URLConnection 的直连语义
+    * 是 `openConnection(Proxy)` 重载而非 Selector 构造，两者不是同一语法面）：
+    *   - `System`：无参 `openConnection()`——`ProxySelector.getDefault()` 语义
+    *     （部署 JVM 无 `setDefault` ⇒ 恒直连；装桩时吃桩——hotupdate/plugin/seed 的
+    *     http(s) 腿与 jar:/file: 资源枚举腿的既有形态，九处）；
+    *   - `NoProxy`：`openConnection(java.net.Proxy.NO_PROXY)`——显式恒直连
+    *     （HealthHttp 探针既有语义：本地代理会吞 loopback 慢失败）。
+    */
+  enum UrlProxyFace:
+    case System
+    case NoProxy
+
+  /** 一次 URLConnection 打开的构造请求（策略即构造参数；消费面留腿——请求方法/头/
+    * 响应码/流读取/instanceFollowRedirects 全在腿，行为逐字节保持）。
+    *
+    * connectTimeout/readTimeout：`Some` = 打开后随即 `setConnectTimeout` /
+    * `setReadTimeout`（与改前腿内 openConnection 之后立刻设的两行调用序逐字节同）；
+    * `None` = 不设（jar: 资源枚举两腿改前就没设——差异保留，不悄悄补齐）。
+    */
+  final case class UrlConnRequest(
+    url: java.net.URL,
+    connectTimeout: Option[FiniteDuration] = None,
+    readTimeout: Option[FiniteDuration] = None,
+    proxyFace: UrlProxyFace = UrlProxyFace.System
+  )
+
+  /** 裸 JDK client（阶段 3 第一批收编面，2026-12-02）：`newBuilder().proxy(...).build()`
+    * ——**不设 version / connectTimeout / followRedirects**（dropbox P2P 三处改前链上
+    * 就没有这三环：死线走请求级 `.timeout(...)` 留腿、JDK 缺省 h2 偏好保留——不悄悄
+    * 统一）。每调用新建（改前就是每 put/probe 一只 client，从不 close 也不共享——
+    * memoize 会改连接池资源语义），构造计数并入 [[constructedClients]] 观测缝。 */
+  def bareClient(proxyFace: HttpProxyFace): HttpClient =
+    constructions.incrementAndGet()
+    applyProxyFace(HttpClient.newBuilder(), proxyFace).build()
+
+  /** [[UrlConnRequest]] 的层内单一打开点（闸的层内白名单：`.openConnection` 语法命中
+    * 只许在 nebflow/net/）。返回未连接的 URLConnection——`connect()`/流消费时序留腿
+    * （打开即设超时的调用序与改前腿内逐字节同，见 [[UrlConnRequest]]）。 */
+  def urlConnection(req: UrlConnRequest): java.net.URLConnection =
+    val conn = req.proxyFace match
+      case UrlProxyFace.System  => req.url.openConnection()
+      case UrlProxyFace.NoProxy => req.url.openConnection(java.net.Proxy.NO_PROXY)
+    req.connectTimeout.foreach(d => conn.setConnectTimeout(d.toMillis.toInt))
+    req.readTimeout.foreach(d => conn.setReadTimeout(d.toMillis.toInt))
+    conn
+
+  /** 无参 `HttpClientSyncBackend()` 的层内承接（阶段 3 第一批：远程 MCP HTTP 传输）：
+    * 每调用新建——每传输实例一只 backend，`close()` 释放纪律留腿；builder 缺省 =
+    * JDK 缺省选择器、无 connectTimeout、无 version 钉定（改前无参形态逐字承接；
+    * 不并入 [[constructedClients]] 计数——本面不经 [[buildClient]]）。 */
+  def sttpSyncBare(): SyncBackend = HttpClientSyncBackend()
 
   /** [[WsConnectRequest]] 的 client 构造（spec introspection 缝：proxy / version /
     * connectTimeout 读数）。每拨号新建——relay/presence/portal 三腿改前就是一个

@@ -5,7 +5,7 @@
 // 过滤、两级组头/子行、空态自动收起），本文件骨架（indicator/uptime/fetch/stuck
 // 族）沿用远端抽取形态。
 import state from '../state.js';
-import { sendWs } from '../ws.js';
+import { sendWs, onMessage } from '../ws.js';
 import { t } from '../i18n.js';
 import { key } from '../branding.js';
 // 术语统一批（2026-11-06 作者令逐字「统一 根据英文」）：身份/类型徽标词**只**从单源
@@ -2157,18 +2157,36 @@ function bgAddrPart(info) {
  *     session 级 pause 端点 ⇒ 删除运行行 = 停止 + 移出面板），故带 `data-bg-row-stop`；
  *   · 恢复 = 既有 `data-bg-restore` 路径（POST /api/delegates/restore），只给**真可恢复**
  *     的行（pending-recovery）；cancelled 在 `ManualRevival.isRestorableRow` 里不可恢复
- *     ⇒ 不给钮（不做死按钮）。
+ *     ⇒ 不给钮（不做死按钮）；
+ *   · 围观（BU 支2 · 设计稿 §二）：globe 圆钮，**恢复钮之前**——三态由引擎快照行
+ *     `browserWatch` 投影单点决定（前端零推导）：未挂载 = 零钮；挂载无活跃会话 =
+ *     禁用态（族内既有 0.5 档）tooltip「暂无活跃浏览器会话」；有会话 = 可点（建
+ *     `browser-watch:<agent会话id>` 签并激活/幂等聚焦）；接管中 = 品牌绿状态点 +
+ *     tooltip「接管中——围观画面照常可开」。按钮永远只开只读围观，输入只走接管链。
  *
- * @param {{rowKey: string, state: string, restorable?: boolean}} args
+ * @param {{rowKey: string, state: string, restorable?: boolean, watch?: {available: boolean, session: boolean, takingOver: boolean}, agentName?: string}} args
  * @returns {string} 行右槽 HTML（rowKey 缺席 = 不给槽——没有键就没法定位这一行）
  */
-function bgRowActionsHtml({ rowKey, state, restorable = false }) {
+function bgRowActionsHtml({ rowKey, state, restorable = false, watch = null, agentName = '' }) {
   const rowKeyStr = String(rowKey || '');
   if (!rowKeyStr) return '';
   const running = String(state || '') === 'active';
   const delLabel = running ? t('subagents.rowStopDelete') : t('subagents.rowDelete');
   const delTip = running ? t('subagents.rowStopDeleteTip') : t('subagents.rowDeleteTip');
   const stopAttr = running ? ' data-bg-row-stop="1"' : '';
+  // 围观钮（BU 支2 · §二）：available 缺席/ false = 未挂载 = 零钮（falsy 契约）。
+  const watchTipKey = watch && watch.available
+    ? (!watch.session ? 'subagents.watchTipIdle' : (watch.takingOver ? 'subagents.watchTipTakingOver' : 'subagents.watchTip'))
+    : '';
+  const watchBtn = (watch && watch.available)
+    ? '<button type="button" class="nf-ic-btn bg-row-btn nf-ic-key" data-nf-ic="watch"'
+      + ' data-bg-watch="' + escapeHtml(rowKeyStr) + '" data-bg-watch-agent="' + escapeHtml(String(agentName || '')) + '"'
+      + (watch.session ? '' : ' disabled')
+      + ' aria-label="' + escapeHtml(t(watchTipKey)) + '" title="' + escapeHtml(t(watchTipKey)) + '">'
+      + nfIconHtml('watch')
+      + (watch.takingOver ? '<span class="bg-watch-dot" aria-hidden="true"></span>' : '')
+      + '</button>'
+    : '';
   const restoreBtn = restorable
     ? '<button type="button" class="nf-ic-btn bg-row-btn nf-ic-key" data-nf-ic="restore"'
       + ' data-bg-restore="' + escapeHtml(rowKeyStr)
@@ -2176,6 +2194,7 @@ function bgRowActionsHtml({ rowKey, state, restorable = false }) {
       + escapeHtml(t('subagents.rowRestoreTip')) + '">' + nfIconHtml('restore') + '</button>'
     : '';
   return '<span class="bg-row-actions" role="group" aria-label="' + escapeHtml(t('subagents.rowActions')) + '">'
+    + watchBtn
     + restoreBtn
     + '<button type="button" class="nf-ic-btn bg-row-btn nf-ic-key" data-nf-ic="delete"'
     + ' data-bg-row-clear="' + escapeHtml(rowKeyStr) + '"'
@@ -2627,6 +2646,9 @@ export function bgTaskRowHtml(id, info, opts = {}) {
     rowKey: String((info && info.sessionId) || id || '').replace(/^team-/, ''),
     state: rowState,
     restorable: rowState === 'pending-recovery',
+    // BU 支2：围观钮三态随快照行 browserWatch 投影（引擎单点、前端零推导）。
+    watch: (info && info.browserWatch) || null,
+    agentName: (info && info.name) || '',
   });
   return    '<div class="bg-task-row' + ((rawState === 'done' || rawState === 'cancelled') && !chainContinued ? ' done' : '') + levelCls + '"' + levelAttr + wildAttr + absentAttr + agentflowAttr + bgDepthAttrs(Number(opts.depth) || 0) + bgCollapseAttrs(childCount, collapsedNow) + ' role="listitem" tabindex="0" ' + clickAttr + '>' +
     bgDepthText(opts.depth) +
@@ -3397,6 +3419,17 @@ export function renderBgAgentDropdown() {
       }).catch(() => {});
     });
   });
+  // BU 支2（设计稿 §二）：围观钮 = 人点即显式意图——索票（一次一票 120s 只驻内存），
+  // 建签/聚焦由 browserWatchTicketResult 回执单点接（下方模块级订阅）。停冒泡：行体
+  // 点击仍是开详情。禁用态钮不进此分支（disabled 钮不派发 click）。
+  listEl.querySelectorAll('[data-bg-watch]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const sid = btn.getAttribute('data-bg-watch');
+      if (!sid) return;
+      sendWs({ type: 'browserWatchTicket', agentSessionId: sid });
+    });
+  });
   const restoreAllBtn = headerEl ? headerEl.querySelector('[data-bg-restore-all]') : null;
   if (restoreAllBtn) {
     restoreAllBtn.addEventListener('click', () => {
@@ -3578,3 +3611,30 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     }, MIRROR_REFRESH_DEBOUNCE_MS);
   });
 }
+
+// ── BU 按需围观入口批 · 支2（2026-12-02 · 设计稿 §二/§三）：索票回执单点 ─────
+// 面板钮点击只发索票帧（renderBgAgentDropdown 内委托）；票/拒绝都回本帧——
+// 到手即走 canvas 的 browser-watch glue（`browser-watch:<agent会话id>` 一行一签
+// 幂等聚焦，人点钮 = 显式腿，开签即激活）；引擎拒绝（暂无活跃浏览器会话等）
+// = 如实 toast，不伪装成签。行名（签题「浏览器围观 · <agent 短名>」）从面板行
+// 镜像取（快照权威；取不到 = 空串兜底，签仍开）。
+onMessage('browserWatchTicketResult', (msg) => {
+  const sid = String((msg && msg.agentSessionId) || '');
+  if (!sid) return;
+  if (msg.error) {
+    import('../modal.js').then((m) => m.showToast(t('subagents.watchTicketError', { error: String(msg.error) }), 'error')).catch(() => {});
+    return;
+  }
+  let agentName = '';
+  for (const bucket of Object.values(state.sessionBgAgents || {})) {
+    const hit = Object.values(bucket || {}).find((e) => e && e.sessionId === sid);
+    if (hit && hit.name) { agentName = hit.name; break; }
+  }
+  import('../canvas.js').then((c) => c.openWorkspaceItem({
+    id: `browser-watch:${sid}`,
+    itemType: 'browser-watch',
+    ticket: msg.ticket,
+    agentSessionId: sid,
+    agentName,
+  })).catch(() => { /* canvas 腿失败 = 签未开，重按面板钮即可（票一次性，重铸无副作用） */ });
+});

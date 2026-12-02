@@ -4167,12 +4167,23 @@ object WebSocketRoutes:
    * ⇒ false——引擎不诚实投影的字段前端就不渲染钮）；`session` = 本行名下有在线
    * 浏览器会话（归属登记 ∩ 在线探测）；`takingOver` = 名下会话在场接管租约。
    * standalone 纯值，[[ActiveAgentsEntrySpec]] 可直接断言。
+   *
+   * 支3（2026-12-02）：`pendingRequest` = 名下浏览器会话的**在途**接管请求关联号
+   * （最旧优先；`AskHostLedger.pendingTakeoverId` 单点读数）——围观签「接入接管」
+   * 桥的在场判据（设计稿 §三：桥仅在途请求在场时渲染）。缺省 None = 旧调用方
+   * 逐字节兼容（JSON null = 前端 falsy 契约，桥不渲染）。
    */
-  final case class BrowserWatchRow(available: Boolean, session: Boolean, takingOver: Boolean):
+  final case class BrowserWatchRow(
+    available: Boolean,
+    session: Boolean,
+    takingOver: Boolean,
+    pendingRequest: Option[String] = scala.None
+  ):
     def json: Json = Json.obj(
       "available" -> available.asJson,
       "session" -> session.asJson,
-      "takingOver" -> takingOver.asJson
+      "takingOver" -> takingOver.asJson,
+      "pendingRequest" -> pendingRequest.asJson
     )
 
   object BrowserWatchRow:
@@ -4182,12 +4193,14 @@ object WebSocketRoutes:
     /**
      * 投影聚合单点（纯函数，可直接单测）：挂载读数 + 名下浏览器会话的
      * (在线, 接管中) 读数列表 → 行三态。三态判据相互独立、不互推。
+     * `pendingRequest` 由调用方按名下会话预算（缺省 None = 旧调用方逐字节兼容）。
      */
-    def of(mounted: Boolean, sessions: List[(Boolean, Boolean)]): BrowserWatchRow =
+    def of(mounted: Boolean, sessions: List[(Boolean, Boolean)], pendingRequest: Option[String] = scala.None): BrowserWatchRow =
       BrowserWatchRow(
         available = mounted,
         session = sessions.exists(_._1),
-        takingOver = sessions.exists { case (live, taking) => live && taking }
+        takingOver = sessions.exists { case (live, taking) => live && taking },
+        pendingRequest = pendingRequest
       )
 
   /**

@@ -1161,3 +1161,61 @@ test.describe('B18 — ④ 引用作者自己的消息', () => {
     await context.close();
   });
 });
+
+/* ═ B18 — 右键作用域整体门控（引用chip居中r2批，作者令 2026-12-02「按推荐实施」）═
+ * brief ③④ 语义落地：③ AI 气泡外留白、④ 用户行气泡外留白 ⇒ `.fm-context-menu`
+ * 数量 0（r2 整体门控：盒外整菜单一项不弹——复制/引用都不出，非 r1 的「仅去引用」）；
+ * ①② 盒内点位仍为 复制＋引用 全菜单。footer 引用按钮与选区面（Ask）不在本断言面
+ * （零改动回归由 B11/B16 守）。派发 = 真鼠标 contextmenu，点位由几何读数算出。 */
+
+test.describe('B18 — 右键作用域整体门控（r2）', () => {
+  test('③ AI 气泡外留白、④ 用户行气泡外留白 ⇒ 零菜单；①② 盒内仍复制+引用', async ({ browser }) => {
+    const { context, page, pageErrors } = await newPage(browser);
+    await page.evaluate(() => window.__renderUserRow('用户消息正文，验证右键范围。'));
+    await page.evaluate(() => window.__renderHistory([{ type: 'ai', text: '助手回复正文，验证右键范围四点位。' }]));
+    // 🔴 .row.ai 内有隐藏腿 .bubble.ai.nf-main-filtered（高 0）——几何读取必须用可见腿。
+    const aiSel = '#chat .row.ai .bubble.ai.nf-main-original';
+    await page.waitForSelector(aiSel);
+    const geom = await page.evaluate((sel) => {
+      const pick = (s) => {
+        const el = document.querySelector(s);
+        const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, cx: (r.left + r.right) / 2, cy: (r.top + r.bottom) / 2 };
+      };
+      return {
+        aiBubble: pick(sel),
+        userBubble: pick('#chat .row.user .bubble.user:not(.att-bubble)'),
+        chat: pick('#chat'),
+      };
+    }, aiSel);
+    const rightClick = async (x, y) => {
+      await page.mouse.click(x, y, { button: 'right' });
+      const labels = await page.evaluate(() => {
+        const menus = document.querySelectorAll('.fm-context-menu');
+        if (!menus.length) return null; // r2：盒外整菜单不弹 ⇒ null
+        return Array.from(menus[0].querySelectorAll('button')).map(b => (b.textContent || '').trim());
+      });
+      await page.mouse.click(8, 620).catch(() => {});
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.fm-context-menu', { state: 'hidden', timeout: 3000 }).catch(() => {});
+      await page.waitForTimeout(60);
+      return labels;
+    };
+    // ① AI 气泡正文中心 ⇒ 复制 + 引用
+    const onText = await rightClick(geom.aiBubble.cx, geom.aiBubble.cy);
+    expect(Array.isArray(onText) && onText.some(l => l.includes('复制')), '① 正文中心含「复制」').toBe(true);
+    expect(Array.isArray(onText) && onText.some(l => l.includes('引用')), '① 正文中心含「引用」').toBe(true);
+    // ② 盒内缘（右上 padding 区，仍在内容盒内）⇒ 复制 + 引用
+    const inPadding = await rightClick(geom.aiBubble.right - 7, geom.aiBubble.top + 7);
+    expect(Array.isArray(inPadding) && inPadding.some(l => l.includes('复制')), '② 盒内缘含「复制」').toBe(true);
+    expect(Array.isArray(inPadding) && inPadding.some(l => l.includes('引用')), '② 盒内缘含「引用」').toBe(true);
+    // ③ AI 气泡外行留白（chat 右缘）⇒ 零菜单
+    const outside = await rightClick(geom.chat.right - 30, geom.aiBubble.cy);
+    expect(outside, '③ 气泡外留白零菜单（.fm-context-menu 数量 0）').toBeNull();
+    // ④ 用户行气泡外留白（chat 左缘；用户气泡右对齐）⇒ 零菜单
+    const userOutside = await rightClick(geom.chat.left + 30, geom.userBubble.cy);
+    expect(userOutside, '④ 用户行气泡外留白零菜单').toBeNull();
+    expect(pageErrors).toEqual([]);
+    await context.close();
+  });
+});

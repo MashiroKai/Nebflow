@@ -848,6 +848,17 @@ export default {
   'takeover.requestFrom': 'Takeover request',
   'takeover.pending': 'Waiting',
   'takeover.timedOut': 'This request timed out; the agent has resumed',
+  // BU watch-entry batch · branch 3 (2026-12-02, design §3): watch tab face.
+  'browserWatch.tabTitle': 'Browser watch · {name}',
+  'browserWatch.statusWatching': 'Watching',
+  'browserWatch.statusTakingOver': 'Taking over',
+  'browserWatch.bridge': 'Take over',
+  'browserWatch.streamError': 'Stream failed to start; reopen the watch from the panel',
+  // BU watch-entry batch · branch 2 (2026-12-02, design §2): panel row watch button.
+  'subagents.watchTip': 'Watch browser view',
+  'subagents.watchTipIdle': 'No active browser session',
+  'subagents.watchTipTakingOver': 'Taking over - watch view stays available',
+  'subagents.watchTicketError': 'Watch not opened: {error}',
   // f1-send-queue (2026-10-19): pending-mark tooltip for offline-queued bubbles + queue overflow toast.
   'chat.pendingSend': 'Pending - auto-resends on reconnect',
   'input.queueOverflow': 'Message queue full (100): oldest message dropped',

@@ -552,23 +552,33 @@ export function openQuoteMenuForRow(rowEl, x, y) {
     rowEl.contains(selection.getRangeAt(0).startContainer) &&
     rowEl.contains(selection.getRangeAt(0).endContainer) ? selection.toString() : '';
   if (selected.trim()) return false; // 选区面归 Ask 按钮（本菜单不出；复制/引用不进选区）
+  // 右键作用域整体门控（引用chip居中r2批，作者令 2026-12-02「按推荐实施」）：坐标
+  // 不在消息内容盒（气泡/复合引用气泡/工具卡/媒体卡组）内 ⇒ 整个菜单（复制/引用/
+  // 取消引用）一项都不弹——原「引用」项的局部判断收上来管全菜单；footer 引用按钮
+  // 与选区面（Ask 按钮）零改动。
+  // 防回归：内容盒列表为空（内容选择器未命中：纯媒体行无匹配卡、系统行等）⇒ 回退
+  // 用行矩形判定，保证这些行的菜单照常出现（既有行为不缩水）。
+  const contentRects = getMessageContentRects(rowEl);
+  const inContent = contentRects.length
+    ? isPointInContentRects(x, y, contentRects)
+    : isPointInContentRects(x, y, [rowEl.getBoundingClientRect()]);
+  if (!inContent) return false;
   const items = [];
   const body = String(resolveQuoteDesc(rowEl, d).text || '');
   if (rowEl.matches('#chat > .row.ai') && document.documentElement.classList.contains('nf-hide-main-non-report') && !body.trim()) return false;
   if (body.trim()) {
     items.push({ label: t('messages.copy'), onClick: () => { navigator.clipboard?.writeText(body).catch(() => {}); } });
   }
-  // 右键「引用」作用范围限定：仅当右键落在消息内容盒（气泡/正文/工具卡/媒体卡）内才提供。
-  if (isPointInMessageContent(rowEl, x, y)) {
-    // 多选引用批（2026-11-22）：菜单项文案随引用态切换 —— 已在引用态 ⇒「取消引用」
-    // （再点是 toggle 移除，见 startQuote①）；不在 ⇒「引用」。入口名与动作始终一致，
-    // 多选的「连续点多条」由此可发现（同一条的退出也有明确出口，零隐藏手势）。
-    const quoted = isQuotedTarget(resolveQuoteDesc(rowEl, d));
-    items.push({
-      label: quoted ? t('messages.unquote') : t('messages.quote'),
-      onClick: () => startQuote(resolveQuoteDesc(rowEl, d)),
-    });
-  }
+  // 多选引用批（2026-11-22）：菜单项文案随引用态切换 —— 已在引用态 ⇒「取消引用」
+  // （再点是 toggle 移除，见 startQuote①）；不在 ⇒「引用」。入口名与动作始终一致，
+  // 多选的「连续点多条」由此可发现（同一条的退出也有明确出口，零隐藏手势）。
+  // 引用chip居中r2批：作用范围判断已上收为全菜单门控（选区判断后的 inContent），
+  // 此处不再局部判断。
+  const quoted = isQuotedTarget(resolveQuoteDesc(rowEl, d));
+  items.push({
+    label: quoted ? t('messages.unquote') : t('messages.quote'),
+    onClick: () => startQuote(resolveQuoteDesc(rowEl, d)),
+  });
   if (items.length === 0) return false;
   showPopupMenu(x, y, items);
   return true;

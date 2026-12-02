@@ -4,6 +4,7 @@ import cats.effect.IO
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.core.AtomicJson
+import nebflow.net.HttpFaces
 import nebflow.shared.PathUtil
 
 import java.nio.charset.StandardCharsets.UTF_8
@@ -11,6 +12,7 @@ import java.security.spec.X509EncodedKeySpec
 import java.security.{KeyFactory, Signature}
 import java.util.Base64
 
+import scala.concurrent.duration.*
 import scala.util.control.NonFatal
 
 /** Signed distribution catalog. Catalog trust roots are independent of publisher keys. */
@@ -191,9 +193,8 @@ object PluginDistributionCatalog:
       val uri =
         if source.isDir then (os.Path(source.location) / "catalog.json").toNIO.toUri
         else java.net.URI.create(source.location)
-      val conn = uri.toURL.openConnection()
-      conn.setConnectTimeout(5000)
-      conn.setReadTimeout(15000)
+      val conn =
+        HttpFaces.urlConnection(HttpFaces.UrlConnRequest(uri.toURL, Some(5.seconds), Some(15.seconds)))
       conn match
         case h: java.net.HttpURLConnection =>
           h.setInstanceFollowRedirects(false)

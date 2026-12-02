@@ -6,10 +6,11 @@ import io.circe.Json
 import io.circe.parser.decode
 import io.circe.syntax.*
 import nebflow.core.NeblinkClientPort
+import nebflow.net.{HttpFaces, HttpProxyFace}
 import nebflow.shared.{AttachContract, FileTransfer, NebflowLogger}
 
 import java.net.URI
-import java.net.http.{HttpClient, HttpRequest, HttpResponse}
+import java.net.http.{HttpRequest, HttpResponse}
 import java.util.Base64
 
 import scala.concurrent.duration.*
@@ -64,7 +65,7 @@ final class P2PChunkTransport(
       )
     else
       IO.blocking {
-        val client = HttpClient.newBuilder().proxy(java.net.ProxySelector.of(null)).build()
+        val client = HttpFaces.bareClient(HttpProxyFace.Bypass) // P2P 禁代理（恒直连）
         val deadline = AttachContract.chunkDeadline(
           frame.bytes.toLong,
           rateHintBytesPerSec,
@@ -121,7 +122,7 @@ final class P2PChunkTransport(
       )
     else
       IO.blocking {
-        val client = HttpClient.newBuilder().proxy(java.net.ProxySelector.of(null)).build()
+        val client = HttpFaces.bareClient(HttpProxyFace.Bypass) // P2P 禁代理（恒直连）
         val request = HttpRequest
           .newBuilder()
           .uri(URI.create(s"$peerAddress/api/neblink/dropbox/probe/${target.transferId}"))
