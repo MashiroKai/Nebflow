@@ -2,7 +2,6 @@ package nebflow.core.plugin
 
 import nebflow.shared.{NebflowLogger, PathUtil}
 
-import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import io.circe.syntax.*
 import io.circe.Json
@@ -39,6 +38,17 @@ object DynLoadObservation:
 
   /** 每会话最近一次观测到的 serverId 集签名（变化才落 `observed-mounts` 事件）。 */
   private val lastMountsSignature = new ConcurrentHashMap[String, String]()
+
+  /**
+   * 每会话最近一次观测到的 serverId 集（**可查询面**——第二层 available 查询的
+   * spawn 侧基线：`本会话已挂载 = 观测基线 ∪ 第二层账本`。会话首腿装配前为空——
+   * 模型不可能在首腿前发起查询，空集只对无会话查询可见，无害）。
+   */
+  private val lastMountsById = new ConcurrentHashMap[String, Set[String]]()
+
+  /** 读面：该会话最近装配观测到的 serverId 集（无记录 = 空集）。 */
+  def lastObservedServerIds(sessionId: String): Set[String] =
+    Option(lastMountsById.get(sessionId)).getOrElse(Set.empty)
 
   /** 事件种类（阶段 1 落前三类；阶段 2 的 query/mount-* 事件复用本出口）。 */
   val ObservedMounts = "observed-mounts"
@@ -85,11 +95,13 @@ object DynLoadObservation:
    * `observed-mounts` 事件（键序固定的签名判重——每腿重复装配零噪声）。
    */
   def observeSessionMounts(sessionId: String, serverIds: List[String]): Unit =
-    val signature = serverIds.distinct.sorted.mkString(",")
+    val distinct = serverIds.distinct
+    val signature = distinct.sorted.mkString(",")
+    lastMountsById.put(sessionId, distinct.toSet)
     val prev = lastMountsSignature.putIfAbsent(sessionId, signature)
     if prev == null then
-      if serverIds.nonEmpty then
-        event(ObservedMounts, sessionId, Map("serverIds" -> signature, "count" -> serverIds.distinct.size.toString))
+      if distinct.nonEmpty then
+        event(ObservedMounts, sessionId, Map("serverIds" -> signature, "count" -> distinct.size.toString))
     else if prev != signature then
       lastMountsSignature.put(sessionId, signature)
       event(
@@ -97,7 +109,7 @@ object DynLoadObservation:
         sessionId,
         Map(
           "serverIds" -> signature,
-          "count" -> serverIds.distinct.size.toString,
+          "count" -> distinct.size.toString,
           "previous" -> prev
         )
       )
@@ -107,6 +119,8 @@ object DynLoadObservation:
     event(DynamicToolCall, sessionId, Map("tool" -> toolName, "ok" -> ok.toString))
 
   /** 测试缝：清空进程内判重记忆（落盘文件不动）。 */
-  private[plugin] def resetForSpec(): Unit = lastMountsSignature.clear()
+  private[plugin] def resetForSpec(): Unit =
+    lastMountsSignature.clear()
+    lastMountsById.clear()
 
 end DynLoadObservation

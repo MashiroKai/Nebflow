@@ -448,6 +448,20 @@ object PromptSections:
       body = nebflow.shared.Defaults.TimeDisciplineRule
     ),
 
+    // --- 动态插件加载用法（dynload-layer2 批，作者令三连 02:22/08:12/08:27）：
+    // 条件 = `dynload.agentLoad.enabled`（默认 true，热读）——第二层 CLI 查询/挂载
+    // 面的提示词面。**所有 agent 会话**（root / 分发器 / delegate / 节点）：挂载动作
+    // 从任何有 Bash 的面都可能发起（改令「根会话与 delegate 两种系统提示都要有」，
+    // 收窄判据与 order-377/378/379 同族）。段体 = Defaults.DynamicPluginLoadRule
+    // 固定常量——所有会话同一份、不随挂载情况变化（缓存友好，改令硬约束）；
+    // 静态体落 systemStable（生命周期节点重建时携带）。开关关 ⇒ 段不注入 ⇒
+    // system prefix 逐字节回现行（U7 判据）。
+    PromptSection(
+      380,
+      condition = _ => nebflow.llm.DynamicToolLoadConfig.snapshot().agentLoad,
+      body = nebflow.shared.Defaults.DynamicPluginLoadRule
+    ),
+
     // --- 轨道二 #5 identity clauses (before tool guides — who reads your
     // output comes first). Only when dedicatedAgents guardrails are enabled:
     // T1 flow nodes get the strict machine-consumer clause (or its

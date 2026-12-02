@@ -28,6 +28,8 @@ object PluginCommand extends CliCommand:
 
   def subcommands = List(
     PluginList,
+    PluginAvailable,
+    PluginMount,
     PluginAdd,
     PluginSources,
     PluginUpdates,
@@ -42,6 +44,9 @@ object PluginCommand extends CliCommand:
 
   def examples = List(
     "stand plugin list",
+    "stand plugin available",
+    "stand plugin available --json",
+    "stand plugin mount browser-use",
     "stand plugin add /path/to/my-plugin",
     "stand plugin add visual-report",
     "stand plugin add visual-report@1.6.0",
@@ -107,6 +112,150 @@ object PluginCommand extends CliCommand:
           }
 
   end PluginList
+
+  // ── dynload-layer2 第二层（作者令三连 02:22 两层 / 08:12 CLI / 08:27 插件为单位）──
+
+  /**
+   * 会话绑定解析（改令第 1 条的 CLI 侧单点）：会话 id 来源 =
+   * Bash 注入的环境变量（[[nebflow.shared.Branding.sessionEnvName]]）优先，
+   * 显式 `--session <id>` 其次（人的终端手敲形态）。**跨会话拒绝**：环境标识
+   * 在场且与显式 --session 不一致 ⇒ 拒（不得把挂载打进另一个会话）。
+   */
+  private def resolveSession(ctx: CliContext): Either[String, Option[String]] =
+    val envSid = sys.env.get(nebflow.shared.Branding.sessionEnvName).map(_.trim).filter(_.nonEmpty)
+    val explicit = ctx.args.get("session").map(_.trim).filter(_.nonEmpty)
+    (envSid, explicit) match
+      case (Some(env), Some(exp)) if env != exp =>
+        Left(
+          s"cross-session refusal: this shell's session is '$env' (--env ${nebflow.shared.Branding.sessionEnvName}) " +
+            s"but --session '$exp' was given — an agent may never mount into another session"
+        )
+      case (Some(env), _) => Right(Some(env))
+      case (None, exp)    => Right(exp)
+
+  /** `stand plugin available [--session <id>] [--json]` — 查询可挂载插件清单。 */
+  private object PluginAvailable extends CliSubcommand:
+    def name = "available"
+
+    def description =
+      "List installed, dispatch-allowed, NOT-yet-mounted plugins for this session (name, description, tools/skills/mcp; mount state). " +
+        "Session binding: the Bash-injected session env var, or explicit --session. Querying without a session lists the global catalog (mountable=false)."
+
+    def params = List(CliParam("session", None, "Explicit session id (default: the Bash-injected session env var)"))
+
+    def run(ctx: CliContext): IO[CliResult] =
+      ctx.client match
+        case None => IO.pure(CliResult.Error("Gateway not running"))
+        case Some(client) =>
+          resolveSession(ctx) match
+            case Left(err) => IO.pure(CliResult.Error(err))
+            case Right(sessionOpt) =>
+              val q = sessionOpt.map(sid => "/api/plugins/available?session=" + java.net.URLEncoder.encode(sid, "UTF-8"))
+                .getOrElse("/api/plugins/available")
+              client.get(q).map { resp =>
+                if ctx.json then CliResult.Json(resp)
+                else
+                  val entries = resp.hcursor.downField("available").as[List[Json]].getOrElse(Nil)
+                  val sessionKnown = resp.hcursor.downField("sessionKnown").as[Boolean].getOrElse(false)
+                  val mountable = entries.filter(_.hcursor.downField("mountable").as[Boolean].getOrElse(false))
+                  val lines = entries.map { p =>
+                    val name = p.hcursor.downField("name").as[String].getOrElse("?")
+                    val desc = p.hcursor.downField("description").as[String].getOrElse("")
+                    val mounted = p.hcursor.downField("mounted").as[Boolean].getOrElse(false)
+                    val mountableP = p.hcursor.downField("mountable").as[Boolean].getOrElse(false)
+                    val engine = p.hcursor.downField("tools").downField("engine").as[List[String]].getOrElse(Nil)
+                    val builtins = p.hcursor.downField("tools").downField("builtinGrants").as[List[String]].getOrElse(Nil)
+                    val mcp = p.hcursor.downField("mcpServers").as[List[String]].getOrElse(Nil)
+                    val skills = p.hcursor.downField("skills").as[List[Json]].getOrElse(Nil).size
+                    val cap = Seq(
+                      if engine.isEmpty then None else Some(s"tools: ${engine.mkString(",")}"),
+                      if builtins.isEmpty then None else Some(s"builtin: ${builtins.mkString(",")}"),
+                      if mcp.isEmpty then None else Some(s"mcp: ${mcp.mkString(",")}"),
+                      if skills == 0 then None else Some(s"skills: $skills")
+                    ).flatten.mkString("; ")
+                    val state =
+                      if mounted then "[mounted]"
+                      else if mountableP then "[mountable — `stand plugin mount " + name + "`]"
+                      else "[mount refused: no session binding (pass --session, agents get it via Bash env)]"
+                    s"  $name  ${if desc.isEmpty then "" else "— " + desc}${if cap.isEmpty then "" else "  (" + cap + ")"}  $state"
+                  }
+                  val header =
+                    if sessionKnown then "Available plugins for this session (installed ∧ dispatch-allowed):"
+                    else "Installed plugins (no session binding — mount requires a session; query-only here):"
+                  if lines.isEmpty then CliResult.text("No installable plugins (registry empty or none dispatch-allowed)")
+                  else CliResult.Text(header :: lines)
+              }
+
+    end run
+
+  end PluginAvailable
+
+  /** `stand plugin mount <name> [--session <id>] [--wait-secs <n>]` — 整插件挂载（确认卡）。 */
+  private object PluginMount extends CliSubcommand:
+    def name = "mount"
+
+    def description =
+      "Mount an installed, dispatch-allowed plugin into THIS session (whole plugin: tools join the tools array next turn, " +
+        "skills enter the request tail, MCP servers start on demand; confirmation card required; monotonic — no unmount). " +
+        "Refused without a session binding: the Bash-injected session env var (agent path) or explicit --session (human path)."
+
+    def params = List(
+      CliParam("plugin", None, "Plugin name (as listed by `stand plugin available`)"),
+      CliParam("session", None, "Explicit session id (default: the Bash-injected session env var; mismatch = refused)"),
+      CliParam("wait-secs", None, "Confirmation-card wait in seconds (default 240, clamp 10-900)")
+    )
+
+    def run(ctx: CliContext): IO[CliResult] =
+      ctx.client match
+        case None => IO.pure(CliResult.Error("Gateway not running"))
+        case Some(client) =>
+          val plugin = ctx.positionalArgs.headOption.getOrElse("")
+          if plugin.isEmpty then IO.pure(CliResult.Error("Plugin name required: stand plugin mount <name>"))
+          else
+            resolveSession(ctx) match
+              case Left(err) => IO.pure(CliResult.Error(err))
+              case Right(None) =>
+                IO.pure(
+                  CliResult.Error(
+                    "No session binding: mount is refused without a session (agents get " +
+                      s"${nebflow.shared.Branding.sessionEnvName} injected by Bash; humans pass --session <id>). " +
+                      "Querying is still allowed: stand plugin available"
+                  )
+                )
+              case Right(Some(session)) =>
+                val waitSecs = ctx.args.get("wait-secs").flatMap(_.toIntOption).getOrElse(240)
+                client
+                  .post(
+                    "/api/plugins/mount",
+                    io.circe.Json.obj(
+                      "session" -> io.circe.Json.fromString(session),
+                      "plugin" -> io.circe.Json.fromString(plugin),
+                      "waitSecs" -> io.circe.Json.fromInt(waitSecs)
+                    )
+                  )
+                  .map { resp =>
+                    if ctx.json then CliResult.Json(resp)
+                    else
+                      val status = resp.hcursor.downField("status").as[String].getOrElse("error")
+                      val errOpt = resp.hcursor.downField("error").as[String].toOption
+                      errOpt match
+                        case Some(err) => CliResult.Error(s"Mount refused: $err")
+                        case None =>
+                          val detail = resp.hcursor.downField("detail").as[String].getOrElse("")
+                          status match
+                            case "mounted" =>
+                              val tools = resp.hcursor.downField("tools").as[List[String]].getOrElse(Nil)
+                              CliResult.text(
+                                s"Mounted '$plugin' into session $session (user approved). " +
+                                  s"Tools joining the tools array next turn: ${if tools.isEmpty then "(provider-side MCP)" else tools.mkString(", ")}."
+                              )
+                            case "already-mounted" => CliResult.text(s"'$plugin' is already mounted (idempotent no-op): $detail")
+                            case other             => CliResult.text(s"Mount result: $other — $detail")
+                  }
+
+    end run
+
+  end PluginMount
 
   private object PluginAdd extends CliSubcommand:
     def name = "add"
