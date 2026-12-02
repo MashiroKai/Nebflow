@@ -19,16 +19,19 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { establishSession } from './helpers/session-rail.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const root = `/private/tmp/qa-selmulti-live-${process.pid}`;
-const privateHome = `/private/tmp/qa-selmulti-user-${process.pid}`;
+const tmpBase = process.platform === 'darwin' ? '/private/tmp' : os.tmpdir();
+const root = path.join(tmpBase, `qa-selmulti-live-${process.pid}`);
+const privateHome = path.join(tmpBase, `qa-selmulti-user-${process.pid}`);
 // 证据落项目 .stand/tmp/<wt>/evidence（工件规则）：worktree 下取其项目根，主检出即项目根。
-const project = repo.includes('/.stand/worktrees/') ? repo.split('/.stand/worktrees/')[0] : repo;
+const repoNorm = repo.replace(/\\/g, '/');
+const project = repoNorm.includes('/.stand/worktrees/') ? repoNorm.split('/.stand/worktrees/')[0] : repo;
 const artifacts = process.env.SELMULTI_EVIDENCE || path.join(project, '.stand/tmp', path.basename(repo), 'evidence', String(process.pid));
 // jar 缺省 = 本 worktree 自己构建的最新 assembly（mtime 最新）；旧的硬编码 11-08 jar 不含 selectionExplain 路由。
 const ownJar = (() => {
@@ -40,8 +43,10 @@ const ownJar = (() => {
   } catch { return null; }
 })();
 const jar = process.env.STAND_JAR || ownJar || '/Users/kaiyu/Claude code/Stand/target/scala-3.5.2/stand-assembly-2026.11.8-beta.1.jar';
-const JAVA = process.env.STAND_JAVA || '/Library/Java/JavaVirtualMachines/temurin-23.jdk/Contents/Home/bin/java';
-if (root === '/Users/kaiyu/.stand' || !root.startsWith('/private/tmp/')) throw Error('unsafe root');
+const JAVA = process.env.STAND_JAVA
+  || (process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'java.exe' : 'java') : null)
+  || (process.platform === 'darwin' ? '/Library/Java/JavaVirtualMachines/temurin-23.jdk/Contents/Home/bin/java' : 'java');
+if (path.basename(root) === '.stand') throw Error('unsafe root');
 mkdirSync(privateHome, { recursive: true }); mkdirSync(artifacts, { recursive: true });
 const freePort = () => new Promise((resolve, reject) => {
   const server = net.createServer(); server.on('error', reject);

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "totalDebtHits": 32,
+  "totalDebtHits": 29,
   "exemptions": [
     {
       "file": "scripts/artifact-capacity.py",
@@ -40,12 +40,6 @@
     },
     {
       "file": "scripts/rules-e2e/relay/relay_shutdown_test.py",
-      "rule": "XP03_BARE_POSIX_PY_MOD",
-      "maxCount": 1,
-      "reason": "existing-debt-2026-12-02: ratchet down"
-    },
-    {
-      "file": "scripts/tests/test-isolated-java-launch.py",
       "rule": "XP03_BARE_POSIX_PY_MOD",
       "maxCount": 1,
       "reason": "existing-debt-2026-12-02: ratchet down"
@@ -141,12 +135,6 @@
       "reason": "existing-debt-2026-12-02: ratchet down"
     },
     {
-      "file": "tests/selection-ask-multi-live.mjs",
-      "rule": "XP01_HARDCODED_MAC_JDK",
-      "maxCount": 1,
-      "reason": "existing-debt-2026-12-02: ratchet down"
-    },
-    {
       "file": "tests/selection-ask-side-matrix.mjs",
       "rule": "XP01_HARDCODED_MAC_JDK",
       "maxCount": 1,
@@ -161,12 +149,6 @@
     {
       "file": "tests/selection-explain-smoke.mjs",
       "rule": "XP01_HARDCODED_MAC_JDK",
-      "maxCount": 1,
-      "reason": "existing-debt-2026-12-02: ratchet down"
-    },
-    {
-      "file": "tools/weixin-sidecar/install-launchd.test.mjs",
-      "rule": "XP02_BARE_POSIX_UID",
       "maxCount": 1,
       "reason": "existing-debt-2026-12-02: ratchet down"
     }

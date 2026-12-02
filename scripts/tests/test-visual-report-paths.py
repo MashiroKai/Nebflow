@@ -40,7 +40,7 @@ class PortablePathsTest(unittest.TestCase):
                     home.mkdir()
                     primary = home / 'primary data'
                     legacy = home / 'legacy data'
-                    env = {'HOME': str(home), 'TMPDIR': temp}
+                    env = {'HOME': str(home), 'USERPROFILE': str(home), 'TMPDIR': temp}
                     expected = home / '.stand'
                     if mode in {'stand', 'explicit-mpl'}:
                         env.update(STAND_HOME=str(primary), NEBFLOW_HOME=str(legacy))

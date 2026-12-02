@@ -26,7 +26,7 @@
  *
  * Run: node --test tools/weixin-sidecar/install-launchd.test.mjs
  */
-import test from "node:test";
+import nodeTest from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync, spawn } from "node:child_process";
 import fs from "node:fs";
@@ -34,11 +34,14 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+const test = process.platform === "win32"
+  ? (name, fn) => nodeTest(name, { skip: "macOS/POSIX launchd-only" }, fn)
+  : nodeTest;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.join(HERE, "install-launchd.sh");
 const LABEL = "com.nebflow.weixin-sidecar";
 const NODE_DIR = path.dirname(process.execPath);
-const UID = process.getuid();
+const UID = process.platform !== "win32" ? process.getuid() : 0;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // the C1.1 v2 env matrix; sample values = the hand-fixed live plist shape (C1.8)
