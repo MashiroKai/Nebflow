@@ -16,8 +16,8 @@ import scala.concurrent.duration.*
  * `newHttpClient` / `newWebSocketBuilder` / `ProxySelector` 构造的语法命中只许出现在
  * `nebflow/net/` 层内。阶段 1 把六处腿内构造收进本文件：NeblinkClient 单例、
  * NeblinkService 的 P2P sttp backend、relay／presence／portal 三腿的 WS 拨号、
- * `OutboundHttpClients` 工厂（该 object 整体退役——`:99` 的「恒 NO_PROXY」探测与
- * `:107` 直连臂选择器随状态机出口一并退役：部署 JVM 无 `ProxySelector.setDefault`
+ * `OutboundHttpClients` 工厂（该 object 整体退役——恒 NO_PROXY 探测与旧直连臂
+ * 选择器随状态机出口一并退役：部署 JVM 无 `ProxySelector.setDefault`
  * 且未开 `useSystemProxies` ⇒ 默认选择器恒 NO_PROXY，旧直连臂的生产行为就是恒直连）。
  *
  * 口径（设计稿 §2.2/§五 + 裁定②）：**只收构造点**——消费面（`send`／`buildAsync`
