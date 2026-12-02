@@ -76,4 +76,12 @@ class BrowserWatchTicketSpec extends FunSuite:
     assertEquals(takeover.consume(wt, _ => true), None)
   }
 
+  test("tabId 随票据保存并归一化空白值") {
+    val (tickets, _) = newTickets()
+    val tWithTab = tickets.issue("watch", "agent-1", "browser-1", Some(" tab-42 "))
+    val tBlankTab = tickets.issue("watch", "agent-1", "browser-1", Some("   "))
+    assertEquals(tickets.consume(tWithTab, _ => true).flatMap(_.tabId), Some("tab-42"))
+    assertEquals(tickets.consume(tBlankTab, _ => true).flatMap(_.tabId), None)
+  }
+
 end BrowserWatchTicketSpec

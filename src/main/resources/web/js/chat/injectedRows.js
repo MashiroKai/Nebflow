@@ -839,6 +839,17 @@ export function renderInjectedBubble(text, source, timestamp, eventType, sender,
   const chat = activeView.dom.chat;
   // 来源链批（2026-11-01 19:23）：收件会话 id 随 builder 下传（完工卡归属链上层段）。
   const row = buildInjectedRow(text, source, timestamp || Date.now(), eventType, sender, sourceTeam, undefined, delivery, intake, header, fileChanges, schedule, activeView?.sessionId, askAddress);
+  // F4：同一会话同一窗口重复请求时原地升级原卡票据，不叠新卡。
+  const incomingCard = row.querySelector('.file-card.takeover-card[data-takeover-key]');
+  if (incomingCard && chat) {
+    const key = incomingCard.dataset.takeoverKey;
+    const existing = [...chat.querySelectorAll('.file-card.takeover-card[data-takeover-key]')].find((el) => el.dataset.takeoverKey === key);
+    if (existing && typeof existing._upgradeTakeover === 'function') {
+      existing._upgradeTakeover(incomingCard._takeoverParams);
+      if (typeof incomingCard._disposeTakeoverWatch === 'function') incomingCard._disposeTakeoverWatch();
+      return;
+    }
+  }
   // A 侧 #491 单点落序（chat.js appendChatRow = `chat.append(row)`）随簇同位落此：
   // 纯 doc-order 追加，等价语义、同为唯一追加语义（禁反向 import chat.js 成环）。
   chat.append(row);
@@ -847,19 +858,75 @@ export function renderInjectedBubble(text, source, timestamp, eventType, sender,
 }
 
 // ── BU 查看器二期 F4（2026-12-02 · 设计稿 §2.3）：Pop 文件卡统一样式 ──────────
-// 退役 .nf-takeover-pop 自造四行盒，复用 popArtifacts.js buildFileCard(item, opts)
-// 与 chat.css .file-card（300px 圆角卡面）：图标 .fc-icon.code 地球、主标题 title/url、
-// 副行 `<agent> · <reason>`（timedOut 原地翻为 `<agent> · 已超时`）、右侧 .fwd-btn 前进钮。
-function buildTakeoverPopCard({ requestId, agentSessionId, agentName, session, tabId, url, title, reason }) {
-  const shortAgent = agentName || String(requestId || '').slice(0, 8);
-  const displayTitle = title || url || `${t('takeover.requestFrom')} · ${shortAgent}`;
-  const reasonText = reason || t('takeover.pending');
+// 复用 popArtifacts.js buildFileCard(item, opts) 与 chat.css .file-card：
+// 图标 .fc-icon.code 地球、主标题目标窗口标题（title / 域名 / tab）、副行 `<agent> · <reason>`
+// （timedOut 原地翻为 `<agent> · 已超时`）、右侧可见「打开接管」按钮；
+// 同会话同窗口重复请求原地升级票据，不叠新卡。
+function takeoverDedupKey(agentSessionId, session, tabId) {
+  const a = String(agentSessionId || '').trim();
+  const s = String(session || '').trim();
+  const tid = String(tabId || '').trim();
+  if (!a && !s && !tid) return '';
+  return `${a}::${s}::${tid}`;
+}
+
+function takeoverWindowTitle({ shortAgent, tabId, url, title }) {
+  const cleanTitle = String(title || '').trim();
+  if (cleanTitle) return cleanTitle;
+  let domain = '';
+  if (url) {
+    try { domain = new URL(url).hostname.replace(/^www\./i, ''); } catch { /* ignore */ }
+  }
+  if (domain && tabId) return `${domain} (${tabId})`;
+  if (domain) return domain;
+  if (tabId) return `${shortAgent} · ${tabId}`;
+  return url || `${t('takeover.requestFrom')} · ${shortAgent}`;
+}
+
+function buildTakeoverPopCard(initialParams) {
+  let params = { ...initialParams };
+  let stopWatch = null;
+  const dedupKey = takeoverDedupKey(params.agentSessionId, params.session, params.tabId);
+  const openBtn = document.createElement('button');
+  openBtn.type = 'button';
+  openBtn.className = 'takeover-open-btn';
+  openBtn.textContent = t('takeover.openBtn');
+
   const open = () => {
+    const shortAgent = params.agentName || String(params.requestId || '').slice(0, 8);
+    const displayTitle = takeoverWindowTitle({
+      shortAgent,
+      tabId: params.tabId,
+      url: params.url,
+      title: params.title,
+    });
     import('../viewers/browserTakeover.js').then(({ requestBrowserTakeover }) => {
-      requestBrowserTakeover(requestId, { agentSessionId, agentName, session, tabId, title: displayTitle, url });
+      requestBrowserTakeover(params.requestId, {
+        agentSessionId: params.agentSessionId,
+        agentName: params.agentName,
+        session: params.session,
+        tabId: params.tabId,
+        title: displayTitle,
+        url: params.url,
+      });
     });
   };
-  const card = buildFileCard({ name: displayTitle, path: url || '', ext: 'html' }, { onOpen: open });
+  openBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    open();
+  });
+
+  const initialShortAgent = params.agentName || String(params.requestId || '').slice(0, 8);
+  const initialDisplayTitle = takeoverWindowTitle({
+    shortAgent: initialShortAgent,
+    tabId: params.tabId,
+    url: params.url,
+    title: params.title,
+  });
+  const card = buildFileCard({ name: initialDisplayTitle, path: params.url || '', ext: 'html' }, {
+    trailing: openBtn,
+    onOpen: open,
+  });
   card.classList.add('takeover-card');
   const icon = card.querySelector('.fc-icon');
   if (icon) {
@@ -867,26 +934,63 @@ function buildTakeoverPopCard({ requestId, agentSessionId, agentName, session, t
     icon.classList.add('code');
     icon.innerHTML = viewerControlIcon('globe');
   }
+  const nameEl = card.querySelector('.fc-name');
   const sub = card.querySelector('.fc-sub');
-  if (sub) {
-    sub.textContent = `${shortAgent} · ${reasonText}`;
-    if (reason) sub.title = reason;
-  }
-  const fwdBtn = card.querySelector('.fwd-btn');
-  if (fwdBtn) {
-    const tipText = t('takeover.openAndTakeover');
-    fwdBtn.setAttribute('aria-label', tipText);
-    const tip = fwdBtn.querySelector('.fwd-tip');
-    if (tip) tip.textContent = tipText;
-  }
-  import('../viewers/browserTakeover.js').then(({ watchTakeoverState }) => {
-    const stop = watchTakeoverState(requestId, state => {
-      if (state === 'timedOut') {
-        if (sub) sub.textContent = `${shortAgent} · ${t('takeover.timedOut')}`;
-        card.dataset.takeoverState = 'timedOut';
-        stop();
-      }
+
+  const applyMeta = () => {
+    const shortAgent = params.agentName || String(params.requestId || '').slice(0, 8);
+    const displayTitle = takeoverWindowTitle({
+      shortAgent,
+      tabId: params.tabId,
+      url: params.url,
+      title: params.title,
     });
-  }).catch(() => { /* 模块腿失败 = 状态停在等待中（如实），卡面其余不受影响 */ });
+    const reasonText = params.reason || t('takeover.pending');
+    card.dataset.correlationId = String(params.requestId || '');
+    card.dataset.takeoverState = 'pending';
+    if (dedupKey) card.dataset.takeoverKey = dedupKey;
+    if (params.session) card.dataset.session = params.session;
+    if (params.tabId) card.dataset.tabId = params.tabId;
+    if (nameEl) {
+      nameEl.textContent = displayTitle;
+      nameEl.title = params.url || displayTitle;
+    }
+    if (sub) {
+      sub.textContent = `${shortAgent} · ${reasonText}`;
+      if (params.reason) sub.title = params.reason;
+      else sub.removeAttribute('title');
+    }
+    openBtn.textContent = t('takeover.openBtn');
+    openBtn.setAttribute('aria-label', `${t('takeover.openBtn')} · ${displayTitle}`);
+  };
+
+  const subscribeState = () => {
+    if (stopWatch) { stopWatch(); stopWatch = null; }
+    const reqId = params.requestId;
+    const shortAgent = params.agentName || String(reqId || '').slice(0, 8);
+    import('../viewers/browserTakeover.js').then(({ watchTakeoverState }) => {
+      if (params.requestId !== reqId) return;
+      stopWatch = watchTakeoverState(reqId, (state) => {
+        if (params.requestId !== reqId) return;
+        if (state === 'timedOut') {
+          if (sub) sub.textContent = `${shortAgent} · ${t('takeover.timedOut')}`;
+          card.dataset.takeoverState = 'timedOut';
+          if (stopWatch) { stopWatch(); stopWatch = null; }
+        }
+      });
+    }).catch(() => { /* 模块腿失败 = 状态停在等待中（如实），卡面其余不受影响 */ });
+  };
+
+  applyMeta();
+  subscribeState();
+
+  card._takeoverParams = params;
+  card._disposeTakeoverWatch = () => { if (stopWatch) { stopWatch(); stopWatch = null; } };
+  card._upgradeTakeover = (nextParams) => {
+    params = { ...params, ...nextParams };
+    card._takeoverParams = params;
+    applyMeta();
+    subscribeState();
+  };
   return card;
 }
