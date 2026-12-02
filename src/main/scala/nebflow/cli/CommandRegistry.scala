@@ -76,7 +76,10 @@ object CommandRegistry:
       JvmArgsCommand,
       // 多租户隔离步骤 2（2026-12-02）：append-only 一行 —— `switch`（显式切号：
       // 登出A → 停引擎 → 未登录层网页登录B → 指针就位 → 重启引擎）。离线归类。
-      SwitchCommand
+      SwitchCommand,
+      // 多租户隔离步骤 3（2026-12-02）：append-only 一行 —— `migrate`（平铺老用户
+      // 显式迁移到账号根，保留原件可回滚）。离线归类。
+      MigrateCommand
     ).map(c => c.name -> c).toMap
 
   def get(name: String): Option[CliCommand] = commands.get(name)

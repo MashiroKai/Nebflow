@@ -331,7 +331,9 @@ object CliRouter:
       "jvm-args",
       // 多租户隔离步骤 2（2026-12-02）：`switch` 自行编排登出A→停引擎→未登录层登录B→重启，
       // 不依赖事前 ctx.client，必须离线归类。
-      "switch"
+      "switch",
+      // 多租户隔离步骤 3（2026-12-02）：`migrate` 自行检查/停启网关，必须离线归类。
+      "migrate"
     )
 
   private val OfflineSubcommands: Set[(String, String)] = Set(
@@ -379,7 +381,7 @@ object CliRouter:
    * Help grouping is per command: a command is listed on the offline face when
    * any of its subcommands is offline (T10 — `skill audit` belongs there).
    */
-  private def isOfflineCmd(cmd: CliCommand): Boolean =
+  private[cli] def isOfflineCmd(cmd: CliCommand): Boolean =
     OfflineCommands.contains(cmd.name) || cmd.subcommands.exists(sc => isOffline(cmd.name, sc.name))
 
   // ===== Help =====

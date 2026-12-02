@@ -357,10 +357,19 @@ class NeblinkService private (
   def ensureRelayTunnel: IO[Unit] =
     relayTunnelEnsureGate.permit.use { _ =>
       relayTunnelStarter.get.flatMap {
-        case Some(starter) => starter
-        case None => IO.unit
+        case Some(starter) => starter *> drainLogoutOutbox.start.void
+        case None => drainLogoutOutbox.start.void
       }
     }
+
+  /**
+   * 消费机器层 `LogoutNotifyOutbox`（步骤 4）：仅在 `relayClientOpt` 就绪时尝试按序补投，
+   * 失败留盘 + 递增 `attempts`，绝不阻塞启动或隧道。
+   */
+  def drainLogoutOutbox: IO[nebflow.neblink.identity.LogoutNotifyOutbox.DrainReport] =
+    nebflow.neblink.identity.LogoutNotifyOutbox.drainIfConnected(
+      IO(relayClientOpt.map(c => (e: nebflow.neblink.identity.LogoutNotifyOutbox.Entry) => c.sendLogoutNotify(e)))
+    )
 
   def setPresenceService(ps: NeblinkPresenceService): Unit = _presenceService = Some(ps)
   def presenceServiceOpt: Option[NeblinkPresenceService] = _presenceService

@@ -37,7 +37,7 @@ object LoginCommand extends CliCommand:
   def name = "login"
   def description = LoginCopy.SignInDesc
   def subcommands = List(LoginRun)
-  def examples = List("stand login", "stand login --headless", "stand login --switch")
+  def examples = List("stand login", "stand login --headless", "stand switch", "stand switch --force")
 
   private object LoginRun extends CliSubcommand:
     def name = "run"
@@ -158,7 +158,7 @@ private[cli] object LoginCopy:
    */
   def signInTakeoverLine(reason: String, code: String): String =
     s"Sign-in failed: $reason; this machine is signed in to another account (code: $code) — " +
-      "run 'stand login --takeover' to sign in here instead (that account's session is revoked)."
+      "run 'stand switch' (or 'stand switch --force' if background tasks are running) to sign in here instead (that account's session is revoked)."
 
   /**
    * 无浏览器 / 打开浏览器失败的 H3 变体（#3451 批 A）：严禁静默降级到密码登录，
