@@ -204,6 +204,19 @@ class P2pReachabilitySpec extends CatsEffectSuite:
     assertEquals(evs.get(1).reason, "online-evidence")
   }
 
+  test("读数面(0b)：entries 快照——记入在册、清账即空（诊断查询取数）") {
+    val l = new P2pReachability
+    assertEquals(l.entries, Nil)
+    l.noteFailure("dev", "k", 1_000L)
+    val es = l.entries
+    assertEquals(es.map(_._1), List("dev"))
+    assertEquals(es.head._2.addressKey, "k")
+    assertEquals(es.head._2.consecutive, 1)
+    assertEquals(es.head._2.untilMs, 61_000L, "到期绝对时刻随行（remainingMs 由查询时刻现算）")
+    l.noteSuccess("dev")
+    assertEquals(l.entries, Nil, "可达证据 ⇒ 条目即空")
+  }
+
   // ===== ③ 并发探测：首胜即放行 + 耗时上界 =====
 
   /** 无 HTTP 服务的本机端口（探针必须判不可用）。 */

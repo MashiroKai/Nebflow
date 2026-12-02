@@ -149,3 +149,39 @@ class ConnectionEventLogSpec extends FunSuite:
     assert(!l.contains("\n"), l)
     assert(l.length < 500, s"line too long: ${l.length}")
   }
+
+  // ===== 阶段 0b 观测收口（2026-12-02）：最近事件环（诊断查询取数面） =====
+  //
+  // 「最近 N 次回退事件」的取数底座：宿主有界保留最近渲染行（conn-event 原样），
+  // 查询面（NetLayerDiagnostics / 装配层）取尾部子集。风暴静默计数不进环——环里
+  // 只有真落过日志的行，与日志流一一对应。
+
+  test("recent(0b): rendered lines land in the ring, old→new order") {
+    val (log, _) = newLog()
+    log.decide(ev(peer = "a", event = "down"))
+    log.decide(ev(peer = "b", event = "up"))
+    val recent = log.recentLines(10)
+    assertEquals(recent.size, 2)
+    assert(recent.head.contains("peer=a"), s"old first: $recent")
+    assert(recent.last.contains("peer=b"), s"newest last: $recent")
+  }
+
+  test("recent(0b): storm-counted repeats do NOT enter the ring (rendered lines only)") {
+    val (log, clock) = newLog()
+    log.decide(ev()) // rendered
+    for _ <- 1 to 5 do
+      log.decide(ev()) // silently counted inside the storm window
+      clock.addAndGet(100)
+    assertEquals(log.recentLines(10).size, 1, "silently-counted repeats leave no line")
+  }
+
+  test("recent(0b): take bounded by max, ring capped, reset clears") {
+    val (log, _) = newLog()
+    for i <- 0 until ConnectionEventLog.RecentMax + 20 do
+      log.decide(ev(peer = s"p-$i", event = "down"))
+    assertEquals(log.recentLines(Int.MaxValue).size, ConnectionEventLog.RecentMax, "ring cap holds memory bounded")
+    assertEquals(log.recentLines(3).size, 3, "take bounded by max")
+    assert(log.recentLines(1).head.contains("p-147"), "newest line wins")
+    log.reset()
+    assertEquals(log.recentLines(10).size, 0, "reset clears the ring")
+  }

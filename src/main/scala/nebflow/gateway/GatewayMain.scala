@@ -2038,6 +2038,31 @@ object GatewayMain extends IOApp:
                                           netLayer = Some(nebflow.net.NetLayer.production)
                                         )(dispatcher)
                                         neblinkService.setRelayTunnel(relayTunnel)
+                                        // 阶段 0b 观测收口：一次诊断查询落日志（设计稿 §4.3「启动时打印
+                                        // 生效网络策略表」+ 任务书第 3 项）——生效腿表 + P2P 负缓存条目 +
+                                        // 最近回退事件，三类行同一观测流，扩既有 conn 面、不另起诊断入口。
+                                        // 启动拍腿表可能为空（层内策略在首拨登记），conn-summary 拍后读数即满。
+                                        dispatcher.unsafeRunAndForget(
+                                          IO {
+                                            val nowMs = System.currentTimeMillis()
+                                            val negcache = nebflow.core.tools.P2pReachability.current.entries.map {
+                                              case (dev, f) =>
+                                                nebflow.net.NetLayerDiagnostics.NegcacheFact(
+                                                  dev,
+                                                  f.addressKey,
+                                                  f.consecutive,
+                                                  math.max(0L, f.untilMs - nowMs)
+                                                )
+                                            }
+                                            val recent = nebflow.shared.ConnectionEventLog.current
+                                              .recentLines(128)
+                                              .filter(nebflow.net.NetLayerDiagnostics.isFallbackRow)
+                                              .takeRight(20)
+                                            nebflow.net.NetLayerDiagnostics
+                                              .report(nebflow.net.NetLayer.production.legFacts, negcache, recent)
+                                              .foreach(logger.info)
+                                          }
+                                        )
                                         // Baseline refresh (spec §5.2 startup entry): conversations +
                                         // per-conversation keyset pull + friends. Silently no-ops when
                                         // not logged in yet (FriendService catches upstream errors);

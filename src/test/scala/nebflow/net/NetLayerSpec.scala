@@ -371,4 +371,36 @@ class NetLayerSpec extends CatsEffectSuite:
     assert(NetLayer.directOnly.events eq ConnectionEventLog.current, "directOnly.events 必须是唯一宿主单例")
   }
 
+  test("观测(0b)：诊断查询 legFacts——每策略一行（腿表/最近选腿/回退态/连败数/解析结果）") {
+    val (_, events) = newEvents
+    val resolver = StubResolver(Some(proxyAddr))
+    val layer = DefaultNetLayer(resolver, events, () => clock.get)
+    val p = directProxyPolicy
+    (IO(clock.set(T0)) *> (for
+      _ <- planOf(layer, p) // 首拨登记策略腿表 + 最近选腿读数
+      s1 <- planOf(layer, p)
+      _ <- s1.recordFailure(new java.net.ConnectException("x"))
+      facts0 = layer.legFacts
+      _ <- IO {
+        assertEquals(facts0.map(_.policy), List("relay"), "未拨过的策略不在册；拨过的恰一行")
+        val f0 = facts0.head
+        assertEquals(f0.legs, "direct(auto),proxy(proxy)", "装配腿表按声明序")
+        assertEquals(f0.currentLeg, "direct")
+        assertEquals(f0.viaProxy, "-")
+        assertEquals(f0.fallback, "idle", "未达阈值 ⇒ 回退态 idle")
+        assertEquals(f0.streak, 1)
+      }
+      _ <- planOf(layer, p).flatMap(s => s.recordFailure(new java.net.ConnectException("y")))
+      _ <- planOf(layer, p) // 备腿拍（选腿=proxy）
+      facts = layer.legFacts
+      _ <- IO {
+        val f = facts.head
+        assertEquals(f.currentLeg, "proxy", "最近选腿=备腿（选了哪条腿可观测）")
+        assertEquals(f.viaProxy, "127.0.0.1:7897", "代理解析结果可观测")
+        assertEquals(f.fallback, "active", "回退态在册")
+        assertEquals(f.streak, 2)
+      }
+    yield ()))
+  }
+
 end NetLayerSpec

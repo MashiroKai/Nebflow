@@ -50,6 +50,8 @@ final class ConnectionEventLog(clockMs: () => Long, sink: String => Unit = Conne
   private val snapshots = new ConcurrentHashMap[String, LinkSnapshot]()
   private val dropped = new AtomicLong(0L)
   private val sweepInstalled = new AtomicBoolean(false)
+  /** 最近事件环（阶段 0b 诊断查询取数面）：最近**渲染**的 conn-event 行，有界。 */
+  private val recent = new java.util.concurrent.ConcurrentLinkedDeque[String]()
 
   private final class Window(val startMs: Long, val count: Int, val firstMs: Long, val lastMs: Long)
   private final case class LinkSnapshot(
@@ -84,7 +86,23 @@ final class ConnectionEventLog(clockMs: () => Long, sink: String => Unit = Conne
       lines += render(e)
       rememberSnapshot(e, now)
     else windows.put(key, new Window(prev.startMs, prev.count + 1, prev.firstMs, now))
-    lines.result()
+    val out = lines.result()
+    out.foreach(rememberRecent) // 阶段 0b：渲染过的行进最近环（静默计数行不进——与日志流一一对应）
+    out
+
+  /** 最近环入环（有界：超 [[ConnectionEventLog.RecentMax]] 淘汰最旧）。 */
+  private def rememberRecent(line: String): Unit =
+    recent.addLast(line)
+    while recent.size() > RecentMax do recent.pollFirst()
+    ()
+
+  /** 诊断查询面（阶段 0b）：最近 N 条 conn-event 行（旧→新；N 截断尾部）。 */
+  def recentLines(max: Int): List[String] =
+    val take = math.max(0, max)
+    val acc = scala.collection.mutable.ListBuffer.empty[String]
+    val it = recent.descendingIterator()
+    while it.hasNext && acc.size < take do acc += it.next()
+    acc.reverse.toList
 
   /** 生产入口：decide 后逐行落日志。 */
   def logEvent(e: ConnectionEvent): Unit = decide(e).foreach(sink)
@@ -149,7 +167,7 @@ final class ConnectionEventLog(clockMs: () => Long, sink: String => Unit = Conne
 
   /** 测试复位（仅 spec 用）。 */
   private[shared] def reset(): Unit =
-    windows.clear(); snapshots.clear(); dropped.set(0L)
+    windows.clear(); snapshots.clear(); dropped.set(0L); recent.clear()
 
   private def droppedNow: Long = dropped.get()
   private[shared] def droppedCount: Long = droppedNow
@@ -194,6 +212,9 @@ object ConnectionEventLog:
 
   /** 在册窗口键数上限（超过即丢弃新键并计 dropped）。 */
   val MaxTrackedKeys: Int = 512
+
+  /** 最近事件环容量（阶段 0b 诊断查询取数面；有界内存）。 */
+  val RecentMax: Int = 128
 
   /** 汇总拍间隔（system prop 可覆盖，下限 30s）。 */
   val SummaryIntervalSec: Int = sys.props.getOrElse("nebflow.conn.summaryIntervalSec", "300").toInt.max(30)

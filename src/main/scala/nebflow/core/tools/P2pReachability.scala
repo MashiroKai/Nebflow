@@ -560,6 +560,14 @@ final class P2pReachability:
   /** 读数面（报告取数用）：当前负证据条目数 / 累计探测次数 / 累计旁路次数。 */
   def stats: (Int, Long, Long) = (failures.size, probeCount.get(), skipCount.get())
 
+  /**
+   * 读数面（阶段 0b 诊断查询）：当前负证据条目快照（deviceId → 条目原样）。
+   * 剩余窗由查询方按查询时刻对 `untilMs` 现算——快照不带时刻，不伪造读数。
+   */
+  def entries: List[(String, P2pReachability.Failure)] =
+    import scala.jdk.CollectionConverters.*
+    failures.asScala.view.map((k, v) => (k, v)).toList
+
   /** 记一次探测（供读数面；`RemoteExecutor` 每次真拨前调用）。 */
   def noteProbeAttempt(): Unit =
     probeCount.incrementAndGet(); ()

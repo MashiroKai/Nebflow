@@ -4,6 +4,7 @@ import cats.effect.{IO, Resource}
 import nebflow.shared.{ConnectionEvent, ConnectionEventLog, DirectProxyFallback, NebflowLogger}
 
 import java.util.concurrent.ConcurrentHashMap
+import scala.jdk.CollectionConverters.*
 
 /**
  * 统一网络层 · 种子实现（第 2 阶段条目 2，作者裁定 2026-12-01「relay 腿的代理备腿」）。
@@ -30,6 +31,8 @@ trait NetLayer:
   def stream(policy: StreamPolicy): Resource[IO, NetStream]
   /** conn-event／conn-summary 唯一宿主（`nebflow.conn` 观测面，第 1 阶段词汇原样沿用）。 */
   def events: ConnectionEventLog
+  /** 阶段 0b 诊断查询读数面：每策略一行腿状态快照（装配腿表／最近选腿／回退态／连败数）。 */
+  def legFacts: List[NetLayerDiagnostics.LegFact]
 
 /** 一次拨号的层内产物：生效腿 + 代理地址 + 成败回执面。 */
 trait NetStream:
@@ -82,6 +85,33 @@ final case class DefaultNetLayer(
   /** 每策略一个回退状态机（复用 [[DirectProxyFallback]]——同一语义零新实现）。 */
   private val fallbacks = new ConcurrentHashMap[String, DirectProxyFallback]()
 
+  // ---- 阶段 0b 诊断查询读数面：策略腿表（首拨登记）+ 最近选腿快照 ----
+
+  private val policyLegs = new ConcurrentHashMap[String, StreamPolicy]()
+  private val lastSelection = new ConcurrentHashMap[String, (String, Option[ProxyEndpoint])]()
+
+  private def routeShape(r: Route): String = r match
+    case Route.Direct    => "direct"
+    case Route.ProxyOnly => "proxy"
+    case Route.Auto(_)   => "auto"
+
+  override def legFacts: List[NetLayerDiagnostics.LegFact] =
+    policyLegs.values().asScala.toList.map { p =>
+      val fb = fallbacks.get(p.name)
+      val (active, streak) =
+        if fb == null then (false, 0)
+        else (fb.isFallbackActive, fb.currentFailureStreak)
+      val sel = Option(lastSelection.get(p.name)) // get 返回 null ⇒ Option 包一层
+      NetLayerDiagnostics.LegFact(
+        policy = p.name,
+        legs = p.legs.map(l => s"${l.name}(${routeShape(l.route)})").mkString(","),
+        currentLeg = sel.fold("-")(_._1),
+        viaProxy = sel.flatMap(_._2).fold("-")(ep => s"${ep.host}:${ep.port}"),
+        fallback = if active then "active" else "idle",
+        streak = streak
+      )
+    }.toList.sortBy(_.policy)
+
   private def fallbackFor(policy: StreamPolicy): DirectProxyFallback =
     fallbacks.computeIfAbsent(
       policy.name,
@@ -120,6 +150,9 @@ final case class DefaultNetLayer(
         if !fb.isFallbackActive then (policy.legs.head, None) // 主腿健康：解析器零咨询
         else selectBackup(policy).getOrElse((policy.legs.head, None)) // 无可用备腿 ⇒ 留主腿
       IO {
+        // 诊断读数面登记（纯观测：腿表与最近选腿快照，读数不回流进选腿）。
+        policyLegs.put(policy.name, policy)
+        lastSelection.put(policy.name, (selected._1.name, selected._2))
         // 阶段 0b 观测收口：状态转移与代理解析缺席的结构化行（选腿行为零变更）。
         if fb.consumeCooldownExpiry() then
           // 冷却到期自动回直连的转移边（此前零可观测——恢复行只在直连在回退态内成功时发）。
