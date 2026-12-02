@@ -279,6 +279,30 @@ const SCENARIOS = [
       await page.waitForSelector('.mf-stack-view:not([hidden])', { timeout: 10000 });
     },
   },
+  {
+    id: 'tasks',
+    left: '.mobile-page[data-page="tasks"].live .mobile-back-btn',
+    right: '.mobile-page[data-page="tasks"].live .ta-pill',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const nav = await import('/js/mobile/navController.js');
+        nav.pushPage('tasks');
+      });
+      await page.waitForSelector('.mobile-page[data-page="tasks"].live .ta-pill', { timeout: 10000 });
+    },
+  },
+  {
+    id: 'chat',
+    left: '#mobile-fab-layer .mh-chrome-btn[data-chrome="tasks"]',
+    right: '#mobile-fab-layer .mh-chrome-btn[data-chrome="search"]',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const nav = await import('/js/mobile/navController.js');
+        nav.dockTo('chat');
+      });
+      await page.waitForSelector('#mobile-fab-layer .mh-chrome-btn[data-chrome="tasks"]', { timeout: 10000 });
+    },
+  },
 ];
 
 const targetScenarios = SUBSET ? SCENARIOS.filter((s) => SUBSET.has(s.id)) : SCENARIOS;
