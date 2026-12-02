@@ -42,6 +42,45 @@ object ProcessManager:
   def isRunning(pid: Long): Boolean =
     java.lang.ProcessHandle.of(pid).map(_.isAlive).orElse(false)
 
+  // ── 清账闸（2026-12-02 批）：isRunning 假阴性 ≠ 死 ─────────────────────
+
+  /** OS 级 pid 存在性三态（清账闸批 2026-12-02）。 */
+  sealed trait PidExistence
+  object PidExistence:
+    /** 句柄可开（isRunning 可信：true=活 / false=已退出）。 */
+    case object Accessible extends PidExistence
+    /** OS 进程表里有、句柄打不开 —— 多半是提权/受保护实例（12-01/12-02 事故形）。 */
+    case object Inaccessible extends PidExistence
+    /** OS 进程表里没有 —— 真死（允许清账）。 */
+    case object Gone extends PidExistence
+
+  /**
+   * OS 进程表枚举腿（不需要句柄权限）：Windows = `tasklist /FI "PID eq X" /FO CSV /NH`
+   * （所有进程可枚举，命中行必含带引号的 pid 字段；未命中打印本机语言 INFO 行、
+   * 无 pid 字段 —— 判据与 UI 语言无关）；POSIX = `/proc/<pid>` 在场。
+   * 探测本身失败 ⇒ Inaccessible（fail-closed：宁拒不删活账，不因探测坏了就清）。
+   */
+  def pidExistence(pid: Long): PidExistence =
+    import scala.jdk.OptionConverters.*
+    java.lang.ProcessHandle.of(pid).toScala.map(_.isAlive) match
+      case Some(true) => PidExistence.Accessible
+      case _          => if osProcessListed(pid) then PidExistence.Inaccessible else PidExistence.Gone
+
+  private def osProcessListed(pid: Long): Boolean =
+    val os = sys.props.getOrElse("os.name", "").toLowerCase
+    try
+      if os.contains("win") then
+        val p = new ProcessBuilder("tasklist", "/FI", s"PID eq $pid", "/FO", "CSV", "/NH")
+          .redirectErrorStream(true)
+          .start()
+        val out =
+          try new String(p.getInputStream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+          finally p.waitFor(8, java.util.concurrent.TimeUnit.SECONDS)
+        out.contains("\"" + pid + "\"")
+      else java.nio.file.Files.exists(java.nio.file.Path.of("/proc", pid.toString))
+    catch case _: Exception => true // 探测失败按「存在但打不开」处理（fail-closed）
+
+
   // ── hardened stop (phase 2 daemon plan §3.2) ───────────────────────────
 
   final case class StopOptions(force: Boolean = false, tree: Boolean = false)
@@ -85,7 +124,13 @@ object ProcessManager:
      * 找在役实例的证据腿。生产默认走 [[StopSupport.pidListeningOn]]（Windows =
      * netstat -ano 反查，POSIX = lsof -t）；spec 注入即零真实进程依赖。
      */
-    pidListeningOn: Int => Option[Long] = port => StopSupport.pidListeningOn(port)
+    pidListeningOn: Int => Option[Long] = port => StopSupport.pidListeningOn(port),
+    /**
+     * 台账 pid 的 OS 级存在性（清账闸批 2026-12-02）：`isRunning` 假阴性时区分
+     * 「打不开（多半提权实例）」与「真死」。生产默认 = [[ProcessManager.pidExistence]]；
+     * spec 注入即零真实进程依赖。
+     */
+    pidExists: Long => PidExistence = ProcessManager.pidExistence
   )
 
   /**
@@ -176,6 +221,11 @@ object ProcessManager:
         .blocking {
           val recorded = readPid()
           val recordedAlive = recorded.exists(deps.isRunning)
+          // 清账闸（2026-12-02 批）：只在「有账 + isRunning 假阴性」时才花一次
+          // OS 进程表探测；活账快路径与空账保持零额外探测。
+          val recordedExists =
+            if recordedAlive || recorded.isEmpty then PidExistence.Accessible
+            else deps.pidExists(recorded.get)
           // 端口反查只在台账缺失/过期时才跑（活的在途账保持零探测快路径）；
           // 排除调用方自身 pid（stop CLI 自己从不监听网关口，防御性过滤）。
           val listener =
@@ -194,17 +244,29 @@ object ProcessManager:
             port = portOpt,
             listener = listener,
             listenerCmd = listenerCmd,
-            dataRoot = PathUtil.dataRoot.toString
+            dataRoot = PathUtil.dataRoot.toString,
+            recordedExists = recordedExists
           ) match
             case LedgerVerdict.Ours(pid) => Right(pid)
             case LedgerVerdict.CleanableStale(_) =>
               // Stale pid file — idempotent cleanup, still "not running" success.
+              // （清账闸批：能到这里 = OS 进程表确认 pid 已不在场，清的是真死账。）
               removePid()
               // 手动停不拉起（宿主保护第一期② · 方案稿 §3.2 缺口三）：stop 成功路径
               // 落守护暂停旗标（TTL 2h 过期自动恢复巡检）——「没在跑还喊停」同样是
               // 停机意图，守护不得把实例拉起来。
               GuardPlan.touchPauseFlag(PathUtil.dataRoot)
               Left(StopOutcome.NotRunning)
+            case LedgerVerdict.LedgerPidInaccessible(pid) =>
+              // 12-01 00:35 / 12-02 01:20 事故的修面：打不开 ≠ 死。零信号、零清账，
+              // 如实改口「实例以更高权限运行，请从提权终端停」。
+              Left(
+                StopOutcome.Refused(
+                  s"recorded pid $pid still exists in the OS process table but cannot be inspected from this " +
+                    "token (access denied - the instance likely runs ELEVATED). Nothing signaled, pid ledger " +
+                    "untouched; stop it from an elevated terminal, or verify the pid is gone before cleanup."
+                )
+              )
             case LedgerVerdict.StaleButPortServed(pid, p) =>
               Left(
                 StopOutcome.Failed(
@@ -267,6 +329,13 @@ object ProcessManager:
     final case class Ours(pid: Long) extends LedgerVerdict
     /** 登记过期、端口无人接盘 ⇒ 清账 + NotRunning（幂等，语义不变）。 */
     final case class CleanableStale(pid: Long) extends LedgerVerdict
+    /**
+     * 台账 pid 仍在 OS 进程表里但打不开（清账闸批 2026-12-02）⇒ 零信号、零清账、
+     * 如实报「实例以更高权限运行」。12-01 00:35 / 12-02 01:20 事故的直接修面：
+     * 受限令牌 CLI 对提权引擎 `isAlive` 假阴性 → 旧面把活账当过期删掉 → 之后
+     * 只能拒停。凡 CleanableStale 之前都要过这道闸。
+     */
+    final case class LedgerPidInaccessible(pid: Long) extends LedgerVerdict
     /** 登记过期但端口仍被占 ⇒ 拒绝清账（防 isRunning 假阴性误删活账）。 */
     final case class StaleButPortServed(pid: Long, port: Int) extends LedgerVerdict
     /** 登记缺失 + 端口无人监听 = 真「没在跑」。 */
@@ -278,9 +347,12 @@ object ProcessManager:
 
   /**
    * 六态分类的纯函数（零 IO，spec 直测）：输入全部来自 stopHardened 的注入面。
-   * 判序：活账快路径 → 端口证据（可证归属 ⇒ 兜底温和链；不可证 ⇒ 有账拒清、
+   * 判序：活账快路径 → 清账闸（recordedExists=Inaccessible ⇒ 第七态拒绝，绝不
+   * 进清账分支）→ 端口证据（可证归属 ⇒ 兜底温和链；不可证 ⇒ 有账拒清、
    * 无账拒停）→ 端口空 ⇒ 有账清账、无账如实 NotRunning。listener 有值时
    * port 必有值（stopHardened 的反查只在 portOpt.flatMap 里发生）。
+   * `recordedExists` 缺省 Accessible = 旧六态语义（既有 spec 断言零改动）；
+   * 生产路径由 stopHardened 用 [[StopDeps.pidExists]] 真值注入。
    */
   private[cli] def ledgerVerdict(
     recorded: Option[Long],
@@ -288,7 +360,8 @@ object ProcessManager:
     port: Option[Int],
     listener: Option[Long],
     listenerCmd: Option[String],
-    dataRoot: String
+    dataRoot: String,
+    recordedExists: PidExistence = PidExistence.Accessible
   ): LedgerVerdict =
     if recordedAlive then LedgerVerdict.Ours(recorded.get)
     else
@@ -297,8 +370,10 @@ object ProcessManager:
           // 反查只在 stopHardened 的 portOpt.flatMap 里发生 ⇒ port=None 时
           // listener 必为 None；分穷尽式仍显式处理（构造不变式不进类型）。
           recorded match
-            case Some(pid) => LedgerVerdict.CleanableStale(pid)
-            case None      => LedgerVerdict.NoListener
+            case Some(pid) =>
+              if recordedExists == PidExistence.Inaccessible then LedgerVerdict.LedgerPidInaccessible(pid)
+              else LedgerVerdict.CleanableStale(pid)
+            case None => LedgerVerdict.NoListener
         case Some(p) =>
           listener match
             case Some(lpid) =>
@@ -320,8 +395,10 @@ object ProcessManager:
                       )
             case None =>
               recorded match
-                case Some(pid) => LedgerVerdict.CleanableStale(pid)
-                case None      => LedgerVerdict.NoListener
+                case Some(pid) =>
+                  if recordedExists == PidExistence.Inaccessible then LedgerVerdict.LedgerPidInaccessible(pid)
+                  else LedgerVerdict.CleanableStale(pid)
+                case None => LedgerVerdict.NoListener
 
   /**
    * 端口反查命中者的归属谓词：命令行含 nebflow.Main 且带与端口对应的

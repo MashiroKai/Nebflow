@@ -107,8 +107,13 @@ class DesktopObserveSpec extends FunSuite:
     six.foreach(n => assert(!ToolRegistry.builtinToolNames.contains(n), s"$n leaked into builtin face"))
   }
 
-  test("挂载态：挂载 computer-use（plugin_computer-use_engine）⇒ 六动词全授予") {
-    assertEquals(PluginRegistry.engineGrantFor(List("plugin_computer-use_engine")), six)
+  test("挂载态：挂载 computer-use（plugin_computer-use_engine）⇒ 六观测动词全授予＋写类五动词同面授予（cu-write-gate）") {
+    val grants = PluginRegistry.engineGrantFor(List("plugin_computer-use_engine"))
+    assert(six.forall(grants.contains), s"observe verbs missing from grants: $grants")
+    assert(
+      nebflow.core.tools.DesktopWriteVerbNames.All.forall(grants.contains),
+      s"write verbs missing from grants: $grants"
+    )
   }
 
   test("未挂载态：无引擎前缀来源 ⇒ 空集") {
@@ -124,7 +129,8 @@ class DesktopObserveSpec extends FunSuite:
   }
 
   test("声明校验按插件分域：computer-use 不得声明浏览器动词，反之亦然") {
-    assertEquals(PluginRegistry.EngineToolsByPlugin("computer-use"), six)
-    assert(PluginRegistry.EngineToolsByPlugin("computer-use").intersect(BrowserVerbNames.All.toSet).isEmpty)
+    val desktopAll = PluginRegistry.EngineToolsByPlugin("computer-use")
+    assertEquals(desktopAll, (six ++ nebflow.core.tools.DesktopWriteVerbNames.All).toSet)
+    assert(desktopAll.intersect(BrowserVerbNames.All.toSet).isEmpty)
   }
 end DesktopObserveSpec

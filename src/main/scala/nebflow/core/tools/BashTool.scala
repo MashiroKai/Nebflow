@@ -691,7 +691,15 @@ Git safety:
     // session's command environments are byte-identical to the pre-batch
     // behaviour. 🔴 `materialize` is the only place a credential value is read
     // for injection, and it is not reached at all when the list is empty.
-    val secretEnv: Map[String, String] =
+    // dynload-layer2 第二层（作者令 08:12/08:27）：会话绑定环境变量——CLI 挂载命令
+    // 作用到「正在执行它的那个会话」。`dynload.agentLoad.enabled` 门控：关 ⇒ 不注入
+    // （命令环境逐字节回现行）。无会话 id 的 harness 形态（"default"）注入同样值——
+    // mount 端按注册表拒未知会话，fail-closed。
+    val sessionEnv: Map[String, String] =
+      if nebflow.llm.DynamicToolLoadConfig.snapshot().agentLoad then
+        Map(nebflow.shared.Branding.sessionEnvName -> sessionId)
+      else Map.empty
+    val secretEnv: Map[String, String] = {
       val injection = nebflow.core.secrets.SecretInjection.load(nebflow.shared.PathUtil.dataRoot)
       val entries = nebflow.core.secrets.SecretInjection.resolve(injection, ctx.agentDef.map(_.name))
       val env = nebflow.core.secrets.SecretInjection.materialize(nebflow.shared.PathUtil.dataRoot / "secrets", entries)
@@ -704,6 +712,7 @@ Git safety:
           .forName("nebflow.secrets")
           .warn(s"allowlisted secrets did not resolve (absent / unreadable / oversized): ${missing.mkString(", ")}")
       env
+    } ++ sessionEnv
 
     // If background_job_id is provided, enter wait/cancel mode
     // (askuser-secret 批：执行面前先经 otpFace 拒绝闸——引用已消费/过期的一次性

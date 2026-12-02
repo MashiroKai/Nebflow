@@ -362,6 +362,8 @@ private object MainBoot:
                 val msg = MainDispatch
                   .strictRefusalMessage(state, cfg.port.value)
                   .getOrElse("daemon child refused to start")
+                // 启动留痕（自启 rc=1 事故批 2026-12-02）：daemon-child 拒启同样落一行。
+                nebflow.cli.StartAttemptLog.io(s"start: daemon child refused (port ${cfg.port.value}): $msg")
                 IO.blocking(System.err.println(msg)).as(code)
           }
       }
@@ -439,7 +441,11 @@ private object MainBoot:
                 IO.println(
                   "Stop it from its own home (--home <that root>), pass --takeover to take it over explicitly, " +
                     "or pick another port (--port / config 'port' key)."
-                ) *> IO.pure(ExitCode.Error)
+                ) *>
+                nebflow.cli.StartAttemptLog.io(
+                  s"start refused: port ${cfg.port.value} held by ANOTHER home ($home, pid $pid) - zero signal"
+                ) *>
+                IO.pure(ExitCode.Error)
           case nebflow.cli.SingleInstanceGuard.OtherInstance(brand, _) =>
             // 双实例并存批 2026-10-30：同机并存的对家命令品牌占着这个口 ——
             // 绝不 focus（那是别人的实例/别人的家），拒启并点名。
@@ -450,12 +456,20 @@ private object MainBoot:
               IO.println(
                 s"'${Branding.productName}' and '$brand' are isolated and meant to coexist — they never share " +
                   s"a port. Stop that instance ('$brand stop') or pick another port (--port / GATEWAY_PORT / config 'port' key)."
-              ) *> IO.pure(ExitCode.Error)
+              ) *>
+              nebflow.cli.StartAttemptLog.io(
+                s"start refused: port ${cfg.port.value} held by the OTHER brand '$brand' - zero signal"
+              ) *>
+              IO.pure(ExitCode.Error)
           case nebflow.cli.SingleInstanceGuard.ForeignOccupant(detail) =>
             IO.println(s"ERROR: $detail — ${Branding.productName} cannot start.") *>
               IO.println(
                 "Stop it, or pick another port (--port / GATEWAY_PORT / config 'port' key)."
-              ) *> IO.pure(ExitCode.Error)
+              ) *>
+              nebflow.cli.StartAttemptLog.io(
+                s"start refused: foreign occupant on port ${cfg.port.value} ($detail)"
+              ) *>
+              IO.pure(ExitCode.Error)
         }
     }
 

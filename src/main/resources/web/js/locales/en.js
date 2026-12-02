@@ -841,6 +841,13 @@ export default {
   'takeover.errAuth': 'Session expired — sign in again, then retry',
   'takeover.errDisabled': 'Single-instance switch is off — this window needs no retake',
   'takeover.errRefused': 'The host refused this retake',
+  // BU watch-entry batch · branch 4 (2026-12-02, design §5): structured takeover
+  // request card — button uses the author's verbatim phrase; copy assertions key
+  // on i18n, never hardcoded strings.
+  'takeover.openInCanvas': 'Open in Canvas',
+  'takeover.requestFrom': 'Takeover request',
+  'takeover.pending': 'Waiting',
+  'takeover.timedOut': 'This request timed out; the agent has resumed',
   // f1-send-queue (2026-10-19): pending-mark tooltip for offline-queued bubbles + queue overflow toast.
   'chat.pendingSend': 'Pending - auto-resends on reconnect',
   'input.queueOverflow': 'Message queue full (100): oldest message dropped',

@@ -607,6 +607,50 @@ GBK 解析炸语法（资源加 UTF-8 BOM＋spec 钉死不变量）、`-Home` �
 daemon.out 前后对照（10:32「已自动重登记」→10:48「不属于本实例——不改写」），产品任务
 与基线逐行一致。XML 细节备忘：Windows 计划任务 Repetition Interval 下限 PT1M（PT30S
 被拒）；powershell 管道输出编码不定→枚举腿 -EncodedCommand＋强制 UTF-8（autodoc 支同教训）。
+## apply 通道与登录自启事故批（2026-12-01/02，进当晚 beta）
+
+**三起事故，两族根因，全部 Windows 实机证实。**
+
+### 事故时间线（只读证据：apply 日志／state／计划任务快照；本批 evidence 目录存捕获文本）
+
+1. **12-01 00:35 update ／ 12-02 01:20 restart**：apply 的 stop 腿在计划任务
+   （RunLevel=Limited）里跑 `stand stop`，对**提权**引擎 `ProcessHandle.isAlive`
+   假阴性 → 旧面把活账判过期并 `removePid()` → 之后只能报 `stand is not running`
+   → 端口 6138 仍被占 90 s → apply 失败回滚。feat/base 六态裁决
+   （`ProcessManager.ledgerVerdict`，#3606 阶段二）已挡住「端口有主」分支，但
+   **端口上下文缺失（port=None）时仍会清账**——12-02 01:20 正是此形。
+2. **12-02 01:10 restart**：`apply-restart.ps1` 无 BOM 且模板带中文注释
+   （提交 14cce1b84 引入）→ PS 5.1 按 ANSI(GBK) 读 → 第 71 行语法错 →
+   任务 exit 1、零动作。XML 腿当时已正确带 BOM（写出点只漏了 ps1 腿）。
+3. **12-02 02:53 登录自启**：`\NebflowAutoStart`（02:06 注册，从无成功记录）
+   Arguments＝powershell 包装 `-Command ""<带空格 java 路径>" …"`——
+   powershell.exe 的去引号规则把 `C:\Program Files\…` 按空格裂开 ⇒
+   CommandNotFoundException ⇒ exit 1，**java 从未执行**（stand.log／daemon.out
+   双零、端口静默）⇒ 引擎没起来，机器空转 4 h20 m，07:14 才由重建的提权任务拉起。
+   真实计划任务复现（隔离 home＋隔离口）：坏形 LastTaskResult=1＋端口静默；
+   修形（call 运算符／直启 java）LastTaskResult=0＋引擎起＋health OK。
+
+### 修法（五件，全部进产品）
+
+| # | 面 | 修法 |
+|---|---|---|
+| 1 | `DetachedApply.renderPowerShell`／写点 | 模板纯 ASCII（中文注释与 em-dash 外移，12-01 日志 `鈥?` 乱码即 em-dash 实锤）；写点 `ps1Bytes` 契约：非 ASCII ⇒ 强制 UTF-8 BOM（与 XML 腿同待遇的兜底闸） |
+| 2 | `DetachedApply.registerWindows` | 注册前解析闸：`Parser::ParseFile` errors>0 ⇒ 不注册、零 schtasks 调用，FATAL 落日志＋state（坏脚本从「运行时事故」变成「注册时刻显式失败」） |
+| 3 | `ProcessManager.ledgerVerdict` | 清账闸：`isRunning` 假阴性 ≠ 死——OS 进程表复核（Windows tasklist／POSIX /proc），「在表但打不开」＝第七态 `LedgerPidInaccessible`：零信号、零清账，如实报「实例以更高权限运行，请从提权终端停」；探测失败 fail-closed 同样拒不删 |
+| 4 | apply ps1 `StopOld` | 身份核对兜底：超时后 netstat 反查监听 pid ＝ Plan.oldPid 才允许 `Stop-Process -Force`（硬化停机已走完 TERM→KILL 仍未见进程的唯一可纠形状）；Stop-Process 被拒（提权）如实记日志；身份不配或无 oldPid ⇒ 零信号零强杀 |
+| 5 | `AutoStartService`（Windows 发射器） | 登录自启任务**直启 java**（Command=javaBin 全路径、Arguments=纯参数串），整层删除 powershell 包装——少一层进程、一层解析、一层失败面；XML 逐字面保参不回归（11-21 缺陷④） |
+
+外加 `StartAttemptLog`：启动臂各出口（就绪／子进程先死／就绪超时／端口裁决拒启）
+一行落 `<机器层>/logs/start-attempt.log`——无控制台宿主里唯一可对账面
+（best-effort，恒不拦启动主链）。
+
+### 排除面（同样重要）
+
+工作目录 System32、`--no-browser`、Limited 令牌、跨盘 junction home、
+「任务计划程序触发 vs 手工」：修正形任务在**完全相同的宿主形状**下 rc=0 且引擎起
+——以上全部排除。任务计划程序运转日志未启用、事故窗口无 java WER／资源耗尽事件
+（环境性杀因排除）。复现与证据：坏形／修形驱动脚本、verbatim 捕获文本、事件窗口
+导出，均在本批 evidence 目录。
 
 ## 版本纪律
 

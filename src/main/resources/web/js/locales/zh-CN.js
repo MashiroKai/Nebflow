@@ -801,6 +801,14 @@ export default {
   'takeover.errAuth': '登录状态已过期——重新登录后再试',
   'takeover.errDisabled': '单实例开关已关闭，此窗口无需接管',
   'takeover.errRefused': '主机拒绝了本次接管',
+  // BU 按需围观入口批 · 支4（2026-12-02 · 设计稿 §五）：接管请求结构卡四键——
+  // 按钮逐字用作者原话「在 Canvas 打开」（替换现状「打开浏览器接管」）；文案断言
+  // 挂键不硬编码。openInCanvas 是动作钮；requestFrom 是卡头来源行前缀；pending /
+  // timedOut 是状态行两态（timedOut 沿用围观签现状句逐字）。
+  'takeover.openInCanvas': '在 Canvas 打开',
+  'takeover.requestFrom': '接管请求',
+  'takeover.pending': '等待中',
+  'takeover.timedOut': '该请求已超时，agent 已恢复运行',
   // f1-send-queue（2026-10-19）：断线入队的待送达小标 tooltip + 队列溢出告警。
   'chat.pendingSend': '待送达 · 重连后自动补发',
   'input.queueOverflow': '消息队列已满（100 条）：最早的一条已丢弃',

@@ -32,27 +32,42 @@ import nebflow.shared.PathUtil
  *     「缺通告 = 装载不可用」既有先例）；false ⇒ 旧行为（照产通告）。
  *     wireGrant=true 时本开关自然满足（StaticWire 档通告恒空）。
  *
+ *   - `dynload.agentLoad.enabled`（Boolean，默认 true）——**④ 第二层·agent 自选挂载**
+ *     （dynload-layer2 批 2026-12-02，作者 02:22「两层」令 + 08:12「CLI」令 + 08:27
+ *     「插件为单位」裁定）：true ⇒ (a) system prefix 注入固定用法段
+ *     （`Defaults.DynamicPluginLoadRule`——所有会话同一份、逐字节稳定）；
+ *     (b) `stand plugin available` / `stand plugin mount` CLI 查询/挂载面可用
+ *     （确认卡批准后把整插件挂进当前会话：工具经 StaticWire 下一腿批量进 tools、
+ *     技能知识进请求尾部、MCP 按需启动、授权一并——挂载集会话内单调递增）；
+ *     (c) Bash 环境注入会话标识（`<envPrefix>_SESSION_ID`）。false ⇒ 全部不可用，
+ *     装载账本恒空 ⇒ wire / 授权 / 提示词**逐字节回现行**（第一层 ①②③ 不受本键影响）。
+ *
  * == 典型组合 ==
  *
- *   · 默认（全 true）：动态工具上 wire、无通告——模型真实可调，前缀会话内稳定。
- *   · 全 false：逐字节旧行为（通告 + 按名调用指令）——回退开关。
+ *   · 默认（全 true）：动态工具上 wire、无通告；第二层挂载面可用。
+ *   · 全 false：逐字节旧行为（通告 + 按名调用指令 + 无第二层）——回退开关。
  *   · wireGrant=false + legGate=true：工具既不上 wire 也不通告 ⇒ 明确不可用（诚实
  *     状态），模型不会再被诱导进占位循环。
  */
 object DynamicToolLoadConfig:
 
-  /** 三个开关的命名快照（装配点一次读盘、单请求内共用；纯值，可测）。 */
+  /** 四个开关的命名快照（装配点一次读盘、单请求内共用；纯值，可测）。 */
   final case class Snapshot(
     wireGrant: Boolean,
     advertGuard: Boolean,
-    legCapabilityGate: Boolean
+    legCapabilityGate: Boolean,
+    /** 第二层·agent 自选挂载（dynload-layer2 批；默认 true）。 */
+    agentLoad: Boolean
   )
 
   /** 显式旧行为快照（测试与「回退组合」共用）：等价于全 false 的配置面。 */
-  val LegacyOff: Snapshot = Snapshot(wireGrant = false, advertGuard = false, legCapabilityGate = false)
+  val LegacyOff: Snapshot = Snapshot(wireGrant = false, advertGuard = false, legCapabilityGate = false, agentLoad = false)
 
   /** 默认新行为快照（配置缺省/读盘失败时的回落面）。 */
-  val DefaultOn: Snapshot = Snapshot(wireGrant = true, advertGuard = true, legCapabilityGate = true)
+  val DefaultOn: Snapshot = Snapshot(wireGrant = true, advertGuard = true, legCapabilityGate = true, agentLoad = true)
+
+  /** 第二层单关快照（测试「全关＝逐字节回现行」与「第一层不受④影响」用）。 */
+  val AgentLoadOff: Snapshot = Snapshot(wireGrant = true, advertGuard = true, legCapabilityGate = true, agentLoad = false)
 
   /** 同步读盘一次，返回当前开关快照。读盘失败/键缺席 ⇒ 逐键落默认 true。 */
   def snapshot(): Snapshot =
@@ -62,7 +77,8 @@ object DynamicToolLoadConfig:
     Snapshot(
       wireGrant = flag("wireGrant"),
       advertGuard = flag("advertGuard"),
-      legCapabilityGate = flag("legCapabilityGate")
+      legCapabilityGate = flag("legCapabilityGate"),
+      agentLoad = flag("agentLoad")
     )
 
   private def readDynloadSection(): Option[io.circe.Json] =
