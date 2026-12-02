@@ -1,4 +1,4 @@
-# nebflow-watchdog.win.ps1 — Windows Tier-2 守护巡检（宿主保护第一期 · 方案稿 4.2 / P1-4）
+﻿# nebflow-watchdog.win.ps1 — Windows Tier-2 守护巡检（宿主保护第一期 · 方案稿 4.2 / P1-4）
 # =====================================================================
 # 职责链（语义照抄 ops/bin/nebflow-watchdog.sh v3，进程原语换 Windows）：
 #   HTTP 健康连续 N 次失败 → 【五态鉴别：DEAF / NOJUDGE / DEAD / FOREIGN / UNKNOWN】
@@ -37,7 +37,7 @@
 # 退出码：0 = 巡检完成（含「健康」「暂停」「失聪/外人/判据不可用不动作」）；
 #         2 = 已执行拉起（成功）；3 = 拉起失败（已落冷却）；4 = 参数/环境不可用。
 param(
-    [Parameter(Mandatory = $true)][string]$Home,
+    [Parameter(Mandatory = $true)][string]$EngineHome,
     [Parameter(Mandatory = $true)][int]$Port,
     [string]$Launcher = "",
     [int]$FailThreshold = 3,
@@ -51,7 +51,7 @@ param(
 
 $ErrorActionPreference = "SilentlyContinue"
 
-$LogDir = Join-Path $Home "logs"
+$LogDir = Join-Path $EngineHome "logs"
 $WLog = Join-Path $LogDir "watchdog.log"
 $GuardDir = Join-Path $LogDir "guard"
 $LockDir = Join-Path $GuardDir "lock"
@@ -150,7 +150,7 @@ if ($null -ne $listenerPid) {
 }
 
 # 「像本实例」判据：命令行带本数据根路径（隔离实例钉自己的根，天然区分多实例）。
-$homeMarker = $Home
+$homeMarker = $EngineHome
 function Cmd-IsOurs([string]$cmd) {
     if ([string]::IsNullOrEmpty($cmd)) { return $false }
     return ($cmd.IndexOf($homeMarker, [System.StringComparison]::OrdinalIgnoreCase) -ge 0)
@@ -245,10 +245,10 @@ if ([string]::IsNullOrEmpty($Launcher) -or -not (Test-Path -LiteralPath $Launche
     Cleanup-Lock; exit 3
 }
 
-Write-Wd "=== Stage1: 经 launcher 拉起（winsort 永远最新包）：$Launcher start --no-browser --home $Home --port $Port ==="
+Write-Wd "=== Stage1: 经 launcher 拉起（winsort 永远最新包）：$Launcher start --no-browser --home $EngineHome --port $Port ==="
 $rc = 1
 try {
-    $out = & cmd /c "`"$Launcher`" start --no-browser --home `"$Home`" --port $Port" 2>&1
+    $out = & cmd /c "`"$Launcher`" start --no-browser --home `"$EngineHome`" --port $Port" 2>&1
     $rc = $LASTEXITCODE
 } catch { $rc = 1 }
 Add-Content -Path $S1Log -Value "$now" -Encoding ASCII

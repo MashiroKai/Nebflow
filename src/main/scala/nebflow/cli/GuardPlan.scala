@@ -55,7 +55,7 @@ object GuardPlan:
   // ── 纯渲染（spec 直测）────────────────────────────────────────────────
 
   /**
-   * 巡检脚本的命令行参数串（纯）：`-NoProfile … -File "<script>" -Home "<home>"
+   * 巡检脚本的命令行参数串（纯）：`-NoProfile … -File "<script>" -EngineHome "<home>"
    * -Port <p> -Launcher "<launcher>" …`。隔离演练的阈值/节拍经显式参传入；
    * 生产缺省 = v3 常量（参数串里省略同值键，脚本侧缺省即生效）。
    */
@@ -73,7 +73,7 @@ object GuardPlan:
   ): String =
     val sb = new StringBuilder
     sb ++= "-NoProfile -ExecutionPolicy Bypass -File \"" + scriptPath + "\""
-    sb ++= " -Home \"" + home + "\""
+    sb ++= " -EngineHome \"" + home + "\""
     sb ++= " -Port " + port
     if launcher.trim.nonEmpty then sb ++= " -Launcher \"" + launcher + "\""
     if failThreshold != FailThreshold then sb ++= " -FailThreshold " + failThreshold

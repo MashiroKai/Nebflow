@@ -10,7 +10,7 @@ import scala.jdk.CollectionConverters.*
  * 纯逻辑/文件面矩阵。钉死：
  *  - 任务 XML：非提权（显式 LeastPrivilege）、InteractiveToken、LogonTrigger +
  *    Repetition(节拍)、电池闸关断、IgnoreNew、执行限时；
- *  - 脚本参数串：-Home/-Port/-Launcher 钉住；演练阈值只在偏离 v3 缺省时才出现；
+ *  - 脚本参数串：-EngineHome/-Port/-Launcher 钉住；演练阈值只在偏离 v3 缺省时才出现；
  *  - v3 常量同值（120s/3/2每小时/6h/2h/600s/45min —— 语义照抄不另造曲线）；
  *  - 旗标状态流：touch → 存在（巡检跳过）；clear → 不存在（巡检恢复）；幂等；
  *  - guard.enabled 配置读：缺 true，显式 false 生效。
@@ -18,7 +18,7 @@ import scala.jdk.CollectionConverters.*
 class GuardPlanSpec extends FunSuite:
 
   test("renderWindowsTaskXml: 非提权 + LogonTrigger + Repetition(120s) 四件齐") {
-    val xml = GuardPlan.renderWindowsTaskXml("-NoProfile -File \"C:\\i\\nebflow-watchdog.win.ps1\" -Home \"C:\\h\" -Port 6138 -Launcher \"C:\\i\\stand.cmd\"")
+    val xml = GuardPlan.renderWindowsTaskXml("-NoProfile -File \"C:\\i\\nebflow-watchdog.win.ps1\" -EngineHome \"C:\\h\" -Port 6138 -Launcher \"C:\\i\\stand.cmd\"")
     assert(xml.contains("<RunLevel>LeastPrivilege</RunLevel>")) // 显式非提权——自检面照得出
     assert(xml.contains("<LogonType>InteractiveToken</LogonType>"))
     assert(xml.contains("<LogonTrigger>"))
@@ -28,12 +28,12 @@ class GuardPlanSpec extends FunSuite:
     assert(xml.contains("<ExecutionTimeLimit>PT10M</ExecutionTimeLimit>"))
     assert(xml.contains("nebflow-watchdog.win.ps1"))
     // XML 转义面：参数串里的引号原样进 Arguments（schtasks /xml 逐字面保存）
-    assert(xml.contains("-Home \"C:\\h\""))
+    assert(xml.contains("-EngineHome \"C:\\h\""))
   }
 
   test("scriptArgs: Home/Port/Launcher 钉住；演练阈值偏离时显式落参") {
     val prod = GuardPlan.scriptArgs("C:\\i\\nebflow-watchdog.win.ps1", "C:\\h", 6138, "C:\\i\\stand.cmd")
-    assert(prod.contains("-Home \"C:\\h\""))
+    assert(prod.contains("-EngineHome \"C:\\h\""))
     assert(prod.contains("-Port 6138"))
     assert(prod.contains("-Launcher \"C:\\i\\stand.cmd\""))
     assert(!prod.contains("-FailThreshold")) // 缺省 = v3 常量，不写冗余参
@@ -101,4 +101,13 @@ class GuardPlanSpec extends FunSuite:
     assert(content.contains("-Launcher"))
     assert(content.contains("watchdog-paused"))
     assert(content.contains("DEAD"))
+    // UTF-8 BOM 不变量：Windows PowerShell 5.1 对无 BOM 的 .ps1 按系统 ANSI（GBK）
+    // 读——中文注释被解成乱码并破坏语法（ParserError「缺少关闭}」，实机踩过：
+    // 计划任务每 60s 起一次脚本、静默死 4 分钟无一行日志）。资源头必须带
+    // EF BB BF，写盘路径（UTF-8 字符串→字节）才保真传递。
+    assert(content.startsWith("\uFEFF"), "guard script resource must start with UTF-8 BOM (EF BB BF)")
+    // 参数名钉死：-Home 撞 PowerShell 只读自动变量 $Home（实机踩过：
+    // 「无法覆盖变量 Home」），脚本形参必须是 -EngineHome。
+    assert(content.contains("$EngineHome"), "param name must be EngineHome, never Home")
+    assert(!content.contains("$Home"), "no bare $Home may remain")
   }
