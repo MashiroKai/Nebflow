@@ -61,17 +61,19 @@ export function renderMigrationSection() {
   };
   const cats = migState.categories || [];
   const inv = migState.inventory || [];
-  const tierABytes = cats.length > 0
+  const defaultPackBytes = cats.length > 0
     ? cats.reduce((acc, c) => acc + (c.totalBytes || 0), 0)
     : (stats.totalSessionBytes || 0);
-  const tierAFileCount = cats.length > 0
+  const defaultPackFiles = cats.length > 0
     ? cats.reduce((acc, c) => acc + (c.fileCount || 0), 0)
     : ((stats.residentCount || 0) + (stats.ephemeralIncludedCount || 0));
 
   const tierBInv = inv.filter(e => e.tier === 'B');
-  const tierBBytes = (stats.excludedSessionBytes || 0) + tierBInv.reduce((acc, e) => acc + (e.totalBytes || 0), 0);
-  const tierBFileCount = (stats.ephemeralExcludedCount || 0) + tierBInv.reduce((acc, e) => acc + (e.fileCount || 0), 0);
+  const tierBPotentialBytes = (stats.excludedSessionBytes || 0) + tierBInv.reduce((acc, e) => acc + (e.rawTotalBytes || e.totalBytes || 0), 0);
+  const tierBPotentialFiles = (stats.ephemeralExcludedCount || 0) + tierBInv.reduce((acc, e) => acc + (e.rawFileCount || e.fileCount || 0), 0);
 
+  const tierABytes = defaultPackBytes;
+  const tierBBytes = migState.allSessions ? tierBPotentialBytes : 0;
   const tierCInv = inv.filter(e => e.tier === 'C');
   const tierCBytes = tierCInv.reduce((acc, e) => acc + (e.totalBytes || 0), 0);
 
@@ -80,8 +82,8 @@ export function renderMigrationSection() {
   const tierBPct = grandTotal === 0 ? 25 : (tierBBytes > 0 ? Math.max(6, Math.round((tierBBytes / grandTotal) * 100)) : 0);
   const tierCPct = grandTotal === 0 ? 25 : Math.max(tierCBytes > 0 ? 6 : 0, 100 - tierAPct - tierBPct);
 
-  const packedBytes = migState.allSessions ? (tierABytes + tierBBytes) : tierABytes;
-  const packedFiles = migState.allSessions ? (tierAFileCount + tierBFileCount) : tierAFileCount;
+  const packedBytes = migState.allSessions ? (tierABytes + tierBPotentialBytes) : tierABytes;
+  const packedFiles = migState.allSessions ? (defaultPackFiles + tierBPotentialFiles) : defaultPackFiles;
 
   return `
     <section class="sp-panel-group" data-panel-group="migration"><h2>${escHtml(t('settings.migration'))}</h2>
@@ -99,7 +101,7 @@ export function renderMigrationSection() {
         </div>
         <div class="mig-bar-legend">
           <span class="mig-legend-item"><span class="mig-legend-dot mig-legend-dot--retained"></span>${escHtml(t('migration.barRetained'))} (${fmtBytes(tierABytes)})</span>
-          <span class="mig-legend-item"><span class="mig-legend-dot mig-legend-dot--ephemeral"></span>${escHtml(t('migration.barEphemeral'))} (${fmtBytes(tierBBytes)})</span>
+          <span class="mig-legend-item"><span class="mig-legend-dot mig-legend-dot--ephemeral"></span>${escHtml(t('migration.barEphemeral'))} (${migState.allSessions ? fmtBytes(tierBBytes) : `${t('migration.previewTierBExcluded')} · +${fmtBytes(tierBPotentialBytes)}`})</span>
           <span class="mig-legend-item"><span class="mig-legend-dot mig-legend-dot--expired"></span>${escHtml(t('migration.barExpired'))} (${fmtBytes(tierCBytes)})</span>
         </div>
       </div>
@@ -475,6 +477,27 @@ export async function openPreviewModal() {
     const tierC = inv.filter(e => e.tier === 'C');
     const totalCatFiles = cats.reduce((acc, c) => acc + (c.fileCount || 0), 0);
     const totalCatBytes = cats.reduce((acc, c) => acc + (c.totalBytes || 0), 0);
+    const sStats = data.sessionStats || migState.sessionStats || {};
+    const tierBBytesIfOn = (sStats.excludedSessionBytes || 0) + tierB.reduce((acc, e) => acc + (e.rawTotalBytes ?? e.totalBytes ?? 0), 0);
+    const tierBBytesCurrentlyPacked = migState.allSessions
+      ? tierB.reduce((acc, e) => acc + (e.totalBytes || 0), 0)
+      : 0;
+    const defaultTotalBytes = migState.allSessions
+      ? Math.max(0, totalCatBytes - (sStats.excludedSessionBytes || 0) - tierBBytesCurrentlyPacked)
+      : totalCatBytes;
+    const allHistoryTotalBytes = migState.allSessions
+      ? totalCatBytes
+      : (totalCatBytes + tierBBytesIfOn);
+
+    const formatRowSize = (r) => {
+      if (r.tier === 'B' && !migState.allSessions) {
+        return `${escHtml(t('migration.previewTierBExcluded'))} (+${fmtBytes(r.rawTotalBytes ?? r.totalBytes ?? 0)})`;
+      }
+      if (r.tier === 'C') {
+        return `${escHtml(t('migration.previewTierCLocalSize'))}: ${r.fileCount || 0} · ${fmtBytes(r.totalBytes || 0)}`;
+      }
+      return `${r.fileCount || 0} · ${fmtBytes(r.totalBytes || 0)}`;
+    };
 
     const renderTable = (rows) => `
       <div class="mig-inv-table-wrap">
@@ -491,7 +514,7 @@ export async function openPreviewModal() {
           <tbody>
             ${rows.map(r => `<tr>
               <td><code>${escHtml(r.name)}/</code></td>
-              <td>${r.fileCount || 0} · ${fmtBytes(r.totalBytes || 0)}</td>
+              <td>${formatRowSize(r)}</td>
               <td>${escHtml(r.storageEngine)}</td>
               <td>${escHtml(r.snapshotMethod)}</td>
               <td>${escHtml(r.reasonAndConsequence)}</td>
@@ -503,9 +526,13 @@ export async function openPreviewModal() {
     const tierBStatus = migState.allSessions ? t('migration.previewTierBOn') : t('migration.previewTierBOff');
 
     ov.querySelector('#mig-preview-body').innerHTML = `
-      <div class="mig-preview-item" style="font-weight:600;margin-bottom:8px">
+      <div class="mig-preview-item" style="font-weight:600;margin-bottom:4px">
         <span>${escHtml(t('migration.retentionTitle'))}</span>
         <span>${totalCatFiles} · ${fmtBytes(totalCatBytes)}</span>
+      </div>
+      <div class="mig-preview-item" style="margin-bottom:8px;opacity:0.85">
+        <span>${escHtml(t('migration.previewDefaultTotal'))}: ${fmtBytes(defaultTotalBytes)}</span>
+        <span>${escHtml(t('migration.previewAllHistoryTotal'))}: ${fmtBytes(allHistoryTotalBytes)}</span>
       </div>
       <div class="mig-preview-list">
         ${cats.map(c => `<div class="mig-preview-item"><span>${escHtml(c.category)}</span><span>${c.fileCount} · ${fmtBytes(c.totalBytes)}</span></div>`).join('')}

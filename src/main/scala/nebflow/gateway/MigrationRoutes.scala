@@ -284,7 +284,9 @@ private[gateway] object MigrationRoutes:
       "snapshotMethod" -> e.snapshotMethod.asJson,
       "reasonAndConsequence" -> e.reasonAndConsequence.asJson,
       "fileCount" -> e.fileCount.asJson,
-      "totalBytes" -> e.totalBytes.asJson
+      "totalBytes" -> e.totalBytes.asJson,
+      "rawFileCount" -> e.rawFileCount.asJson,
+      "rawTotalBytes" -> e.rawTotalBytes.asJson
     )
 
 end MigrationRoutes

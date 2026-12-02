@@ -56,7 +56,9 @@ object HostMigrationPack:
     snapshotMethod: String,
     reasonAndConsequence: String,
     fileCount: Int = 0,
-    totalBytes: Long = 0L
+    totalBytes: Long = 0L,
+    rawFileCount: Int = 0,
+    rawTotalBytes: Long = 0L
   ):
     def included: Boolean = tier == InventoryTier.A
 
@@ -111,17 +113,17 @@ object HostMigrationPack:
     DataRootInventoryEntry("portal-uplink-deadletter", InventoryTier.C, "JSONL", "不进包（链路队列）", "理由：本机上行死信队列；后果：仅限本机链路状态，不跨机迁移"),
     DataRootInventoryEntry("accounts", InventoryTier.C, "accounts-v1 容器目录", "不进包（多账号容器）", "理由：机器层账号容器；后果：每次迁移只针对当前登录账号，不嵌套打包其它账号"),
     DataRootInventoryEntry("pending-claim", InventoryTier.C, "临时队列", "不进包（本机临时态）", "理由：本机待认领状态临时文件；后果：新机按实际状态生成"),
-    DataRootInventoryEntry("logs", InventoryTier.C, "日志文本", "不进包（诊断日志）", "理由：本机运行诊断日志；后果：新机从零记录，不影响业务数据"),
+    DataRootInventoryEntry("logs", InventoryTier.C, "日志文本", "不进包（诊断日志）", "理由：本机运行诊断日志；后果：新机从零记录，旧会话里引用的诊断日志路径将打不开"),
     DataRootInventoryEntry("cache", InventoryTier.C, "临时缓存", "不进包（可再生缓存）", "理由：可再生下载与编译缓存；后果：无数据损失，按需自动重建"),
-    DataRootInventoryEntry("tmp", InventoryTier.C, "临时目录", "不进包（临时文件）", "理由：运行期临时交换文件；后果：无数据损失"),
+    DataRootInventoryEntry("tmp", InventoryTier.C, "临时目录", "不进包（临时文件）", "理由：运行期临时交换文件；后果：旧会话里引用的临时输出路径将打不开，不影响业务数据"),
     DataRootInventoryEntry("apply", InventoryTier.C, "JSON / 备份快照", "不进包（本机应用记录）", "理由：本机迁移 apply 审计与回滚记录；后果：仅记录本机变更历史，不跨机迁移"),
     DataRootInventoryEntry("askhost", InventoryTier.C, "JSON / 交互缓存", "不进包（本机交互态）", "理由：本机 AskHost 临时交互记录；后果：仅限本机运行期交互，不影响新机"),
     DataRootInventoryEntry("backups", InventoryTier.C, "备份目录", "不进包（本机备份）", "理由：本机自动备份与回滚快照；后果：避免嵌套打包历史备份"),
-    DataRootInventoryEntry("bg-task-logs", InventoryTier.C, "日志文本", "不进包（后台任务日志）", "理由：本机后台命令执行输出日志；后果：新机按新任务重新记录，不影响业务状态"),
-    DataRootInventoryEntry("browser-use", InventoryTier.C, "浏览器缓存/快照", "不进包（本机浏览器态）", "理由：本机无头浏览器运行态与截图缓存；后果：新机按需重建"),
-    DataRootInventoryEntry("cards", InventoryTier.C, "HTML / 卡片产物", "不进包（派生展示产物）", "理由：可视化卡片渲染产物；后果：可由会话与数据重新生成"),
+    DataRootInventoryEntry("bg-task-logs", InventoryTier.C, "日志文本", "不进包（后台任务日志）", "理由：本机后台命令执行输出日志；后果：新机按新任务重新记录，旧会话里引用的后台任务日志将打不开"),
+    DataRootInventoryEntry("browser-use", InventoryTier.C, "浏览器缓存/快照", "不进包（本机浏览器态）", "理由：本机无头浏览器运行态与截图缓存；后果：新机按需重建，旧会话里引用的临时截图将打不开"),
+    DataRootInventoryEntry("cards", InventoryTier.C, "HTML / 卡片产物", "不进包（派生展示产物）", "理由：可视化卡片渲染产物；后果：可由会话数据重新生成，旧会话里直接引用的历史卡片文件在新机将打不开"),
     DataRootInventoryEntry("child-report-journal", InventoryTier.C, "JSONL / 流水", "不进包（运行期流水）", "理由：子节点汇报中间流水日志；后果：结果已汇总至会话/任务，流水不迁移"),
-    DataRootInventoryEntry("memory-backups", InventoryTier.C, "SQLite 备份", "不进包（本机备份）", "理由：memory-db 的本机历史备份；后果：最新记忆库已通过 memory-db/ 事务导出"),
+    DataRootInventoryEntry("memory-backups", InventoryTier.C, "SQLite 备份", "不进包（本机备份）", "理由：memory-db 的本机历史备份；后果：最新记忆库已随 memory-db/ 迁移，旧会话里引用的历史备份路径将打不开"),
     DataRootInventoryEntry("plugin-sources", InventoryTier.C, "源码/下载包", "不进包（插件源缓存）", "理由：插件安装源缓存（已装插件位于 plugins/）；后果：已安装插件随 plugins/ 迁移"),
     DataRootInventoryEntry("plugins-backups", InventoryTier.C, "插件备份", "不进包（本机备份）", "理由：插件升级前的本机备份；后果：避免冗余备份进包"),
     DataRootInventoryEntry("state", InventoryTier.C, "JSON / 标记", "不进包（本机运行态）", "理由：本机运行状态标记；后果：新机启动时自动初始化"),
@@ -145,27 +147,60 @@ object HostMigrationPack:
 
   def measureInventory(dataRoot: os.Path): List[DataRootInventoryEntry] =
     DataRootInventory.map { entry =>
-      val (cnt, bytes) = entry.name match
-        case "neblink" =>
-          val dir = (dataRoot / "neblink").toNIO
-          val capDir = dir.resolve("captures")
-          walkSize(dir, p => p.startsWith(capDir))
-        case "neblink/captures" =>
-          walkSize((dataRoot / "neblink" / "captures").toNIO, _ => false)
-        case "scheduled-tasks" =>
-          walkSize((dataRoot / "scheduled-tasks").toNIO, p => p.getFileName.toString == ".scheduled-tasks.lock")
-        case "secrets" =>
-          val (c1, b1) = walkSize((dataRoot / "secrets").toNIO, p => p.getFileName.toString == ".otp" || p.toString.contains(s"${java.io.File.separator}.otp"))
-          val extra = List("secrets-meta.json", "secrets-catalog.md").map(dataRoot / _).filter(os.isFile)
-          (c1 + extra.size, b1 + extra.map(os.size).sum)
-        case "db" =>
-          val (c1, b1) = walkSize((dataRoot / "db" / "events").toNIO, _ => false)
-          val counter = dataRoot / "db" / "seq" / "counter.json"
-          if os.isFile(counter) then (c1 + 1, b1 + os.size(counter)) else (c1, b1)
-        case other =>
-          walkSize((dataRoot / other).toNIO, _ => false)
-      entry.copy(fileCount = cnt, totalBytes = bytes)
+      val (cnt, bytes) = measureRawDir(dataRoot, entry.name)
+      entry.copy(fileCount = cnt, totalBytes = bytes, rawFileCount = cnt, rawTotalBytes = bytes)
     }
+
+  def measureInventoryForPack(
+    dataRoot: os.Path,
+    items: List[ManifestItem],
+    allSessions: Boolean
+  ): List[DataRootInventoryEntry] =
+    DataRootInventory.map { entry =>
+      val (rawCnt, rawBytes) = measureRawDir(dataRoot, entry.name)
+      val (packCnt, packBytes) = entry.tier match
+        case InventoryTier.A =>
+          entry.name match
+            case "secrets" | "lt-secrets" => (rawCnt, rawBytes)
+            case "tasks" =>
+              val matched = items.filter(i => i.archivePath.startsWith("tasks/") || i.archivePath == "tasks-v2.json")
+              (matched.size, matched.map(_.sizeBytes).sum)
+            case other =>
+              val prefix = s"$other/"
+              val matched = items.filter(i => i.archivePath.startsWith(prefix) || i.archivePath == other)
+              (matched.size, matched.map(_.sizeBytes).sum)
+        case InventoryTier.B =>
+          if allSessions then (rawCnt, rawBytes) else (0, 0L)
+        case InventoryTier.C =>
+          (rawCnt, rawBytes)
+      entry.copy(
+        fileCount = packCnt,
+        totalBytes = packBytes,
+        rawFileCount = rawCnt,
+        rawTotalBytes = rawBytes
+      )
+    }
+
+  private def measureRawDir(dataRoot: os.Path, name: String): (Int, Long) =
+    name match
+      case "neblink" =>
+        val dir = (dataRoot / "neblink").toNIO
+        val capDir = dir.resolve("captures")
+        walkSize(dir, p => p.startsWith(capDir))
+      case "neblink/captures" =>
+        walkSize((dataRoot / "neblink" / "captures").toNIO, _ => false)
+      case "scheduled-tasks" =>
+        walkSize((dataRoot / "scheduled-tasks").toNIO, p => p.getFileName.toString == ".scheduled-tasks.lock")
+      case "secrets" =>
+        val (c1, b1) = walkSize((dataRoot / "secrets").toNIO, p => p.getFileName.toString == ".otp" || p.toString.contains(s"${java.io.File.separator}.otp"))
+        val extra = List("secrets-meta.json", "secrets-catalog.md").map(dataRoot / _).filter(os.isFile)
+        (c1 + extra.size, b1 + extra.map(os.size).sum)
+      case "db" =>
+        val (c1, b1) = walkSize((dataRoot / "db" / "events").toNIO, _ => false)
+        val counter = dataRoot / "db" / "seq" / "counter.json"
+        if os.isFile(counter) then (c1 + 1, b1 + os.size(counter)) else (c1, b1)
+      case other =>
+        walkSize((dataRoot / other).toNIO, _ => false)
 
   private def walkSize(dir: java.nio.file.Path, skipDirOrFile: java.nio.file.Path => Boolean): (Int, Long) =
     if !Files.isDirectory(dir) then (0, 0L)
@@ -293,7 +328,7 @@ object HostMigrationPack:
             CategorySummary(cat, catItems.size, catItems.map(_.sizeBytes).sum)
           }
 
-        val measuredInventory = measureInventory(dataRoot)
+        val measuredInventory = measureInventoryForPack(dataRoot, items, opts.allSessions)
 
         if opts.dryRun then
           Right(PackResult(dryRun = true, outputPath = None, archiveBytes = 0L, manifest = manifest, categories = categories, inventory = measuredInventory))

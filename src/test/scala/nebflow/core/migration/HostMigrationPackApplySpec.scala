@@ -653,6 +653,13 @@ class HostMigrationPackApplySpec extends FunSuite:
       assert(!pathsDef.exists(_.startsWith("delegates-archive/")))
       assert(!pathsDef.exists(_.startsWith("delegate-attachments/")))
 
+      // Default pack inventory: Tier B must report 0 bytes (not included), rawTotalBytes > 0; sessions reports only filtered bytes
+      val invDef = resDefault.toOption.get.inventory
+      val sessDefInv = invDef.find(_.name == "sessions").get
+      val delArchDefInv = invDef.find(_.name == "delegates-archive").get
+      assertEquals(delArchDefInv.totalBytes, 0L)
+      assert(delArchDefInv.rawTotalBytes > 0L)
+
       // lt-secrets must be encrypted inside secrets.enc, never plaintext in bundle
       val rawDef = new String(Files.readAllBytes(bundleDefault.toNIO), StandardCharsets.ISO_8859_1)
       assert(!rawDef.contains("lt-secret-value-xyz"), "lt-secrets must be encrypted inside secrets.enc")
@@ -667,6 +674,11 @@ class HostMigrationPackApplySpec extends FunSuite:
       assert(pathsAll.exists(_.startsWith("history/")))
       assert(pathsAll.contains("delegates-archive/batch1/d.json"))
       assert(pathsAll.contains("delegate-attachments/1001/att.png"))
+      val invAll = resAll.toOption.get.inventory
+      val sessAllInv = invAll.find(_.name == "sessions").get
+      val delArchAllInv = invAll.find(_.name == "delegates-archive").get
+      assert(sessAllInv.totalBytes > sessDefInv.totalBytes, s"Expected allSessions sessions bytes (${sessAllInv.totalBytes}) > default (${sessDefInv.totalBytes})")
+      assert(delArchAllInv.totalBytes > 0L && delArchAllInv.totalBytes == delArchAllInv.rawTotalBytes)
     }
 
   test("db/ events/ and seq/counter.json are packed under DbHandle.writeGate while excluding INSTANCE.lock and db/sessions/"):
