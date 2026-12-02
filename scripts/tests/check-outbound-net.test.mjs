@@ -215,3 +215,33 @@ test('⑦ 用法提示退出码 ≠ 违规退出码（2 ≠ 1，--help 为 0）'
     assert.notEqual(unknownArg.code, violation.code);
   } finally { fx.dispose(); }
 });
+
+test('⑧ --strict-empty 下非空豁免清单直接判红（阶段 4 零豁免）', () => {
+  const fx = fixture([EXEMPT_ENTRY], {
+    'src/main/scala/nebflow/foo/Legacy.scala': 'package nebflow.foo\nval c = HttpClient.newBuilder().build()\n',
+  });
+  try {
+    const r = gate(fx.root, ['--strict-empty']);
+    assert.equal(r.code, 1, r.output);
+    assert.match(r.output, /豁免清单非空/);
+  } finally { fx.dispose(); }
+});
+
+test('⑨ Scala import 别名重命名绕过同样被拦截', () => {
+  const fx = fixture([], {
+    'src/main/scala/nebflow/foo/Aliased.scala': [
+      'package nebflow.foo',
+      'import java.net.http.HttpClient as HC',
+      'import java.net.{Socket => RawSock}',
+      'val c = HC.newBuilder().build()',
+      'val s = new RawSock("127.0.0.1", 80)',
+      '',
+    ].join('\n'),
+  });
+  try {
+    const r = gate(fx.root);
+    assert.equal(r.code, 1, r.output);
+    assert.match(r.output, /Aliased\.scala:4\u3000HttpClient\(aliased\)/);
+    assert.match(r.output, /Aliased\.scala:5\u3000raw Socket\(aliased\)/);
+  } finally { fx.dispose(); }
+});

@@ -1,5 +1,6 @@
 package nebflow.net
 
+// scalafix:off Disable
 import cats.effect.{IO, Resource}
 import nebflow.shared.{ConnectionEvent, ConnectionEventLog, DirectProxyFallback, NebflowLogger}
 
