@@ -302,7 +302,16 @@ class NodeBgReclaimSpec extends CatsEffectSuite:
       supRef = reg(nodeSid).supervisorRef
       // 模拟 TaskStuckWatcher giveUp / AgentControl cancel（supervisorRef Cancelled 同链）
       _ <- supRef.traverse_(sup => (sup ! AgentEvent.Cancelled(nodeSid, "stuck — cancelled by spec")).void)
-      _ <- waitUntil(20.seconds)(byName(rt, "cancel-a").map(n => NodeLifecycle.Terminal.contains(n.status)))
+      _ <- waitUntil(20.seconds)(
+        for
+          n <- byName(rt, "cancel-a")
+          fin <- BgTaskRegistry.finalizedAt(nodeSid)
+          evs <- readEvents(ws)
+        yield NodeLifecycle.Terminal.contains(n.status) &&
+          n.destroyAt.isDefined &&
+          fin.isDefined &&
+          evs.exists(_.contains("\"node-destroy-scheduled\""))
+      )
       done <- byName(rt, "cancel-a")
       // ① 窗口刚开启的读数：任务**仍在册**（窗口内进程/任务照跑 = 作者裁定 (b) 的
       //    可取证窗口），且禁 spawn 表已登记该会话。
