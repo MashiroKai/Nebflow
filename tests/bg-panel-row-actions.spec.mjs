@@ -233,22 +233,23 @@ test('R1 运行中行：无文字删除圆钮可点，确认后发 cancelAgent �
   expect(errors).toEqual([]);
 });
 
-// ── R2：正常完成行自动消失（行集与计数同源）───────────────────────────────
-test('R2 正常完成行：completed 行不在列表，行数/头部计数与剩余行一致', async ({ page }) => {
+// ── R2：正常完成与重启恢复终态行自动消失（行集与计数同源）──────────────────
+test('R2 终态恢复行：completed/cancelled 恢复行不在列表，行数/头部计数与剩余行一致', async ({ page }) => {
   const errors = watchErrors(page);
   await bootApp(page);
   await seedStorePanel(page);
   await openPanel(page);
   const rows = await dumpRows(page);
   const sids = rows.map((r) => r.sid);
-  expect(sids).not.toContain('store-done-1');                 // 完成即消失
+  expect(sids).not.toContain('store-done-1');                 // 完成恢复行不堆回
+  expect(sids).not.toContain('store-cancel-1');               // 取消恢复行不堆回
   expect(sids).toEqual(expect.arrayContaining([
-    'delegate-bgra-head', 'store-fail-1', 'store-fail-2', 'store-cancel-1', 'store-resume-1',
+    'delegate-bgra-head', 'store-fail-1', 'store-fail-2', 'store-resume-1',
   ]));
-  // 行集 = 组头 + 四条异常行；data-bg-row-total 与渲染行数同源。
-  expect(rows).toHaveLength(5);
-  expect(await rowTotal(page)).toBe(5);
-  // 头部计数只数运行中（组头 1 条）；完成行的消失不影响它。
+  // 行集 = 组头 + 三条异常行；data-bg-row-total 与渲染行数同源。
+  expect(rows).toHaveLength(4);
+  expect(await rowTotal(page)).toBe(4);
+  // 头部计数只数运行中（组头 1 条）；终态行的消失不影响它。
   expect(await headerText(page)).toContain('1');
   // 没有任何「历史折叠」残留结构。
   expect(await page.locator('[data-bg-history-fold]').count()).toBe(0);
@@ -257,14 +258,14 @@ test('R2 正常完成行：completed 行不在列表，行数/头部计数与剩
   expect(errors).toEqual([]);
 });
 
-// ── R3：异常行（failed / cancelled）—— 删除圆钮只删这一条 ────────────────────
-test('R3 异常行：failed/cancelled 都有无文字删除圆钮，点 cancelled 只移除该行', async ({ page }) => {
+// ── R3：异常行（failed）—— 删除圆钮只删这一条 ───────────────────────────────
+test('R3 异常行：failed 都有无文字删除圆钮，点删除只移除该行', async ({ page }) => {
   const errors = watchErrors(page);
   await bootApp(page);
   await seedStorePanel(page);
   await openPanel(page);
   const before = await dumpRows(page);
-  for (const sid of ['store-fail-1', 'store-fail-2', 'store-cancel-1']) {
+  for (const sid of ['store-fail-1', 'store-fail-2']) {
     const row = before.find((r) => r.sid === sid);
     expect(row, sid + ' 应在列表').toBeTruthy();
     const del = row.buttons.find((b) => b.clear === sid);
@@ -273,12 +274,12 @@ test('R3 异常行：failed/cancelled 都有无文字删除圆钮，点 cancelle
     expect(del.aria.length).toBeGreaterThan(0);
     expect(del.stop, '异常行删除不请求停止').toBe('');
   }
-  await page.locator('[data-bg-row-clear="store-cancel-1"]').click();
+  await page.locator('[data-bg-row-clear="store-fail-1"]').click();
   await page.waitForTimeout(200);
   const after = await dumpRows(page);
-  expect(after.map((r) => r.sid)).not.toContain('store-cancel-1');
-  expect(after).toHaveLength(4);
-  expect(await rowTotal(page)).toBe(4);
+  expect(after.map((r) => r.sid)).not.toContain('store-fail-1');
+  expect(after).toHaveLength(3);
+  expect(await rowTotal(page)).toBe(3);
   // 无文字删除不产生任何 WS 帧。
   expect(sentFrames.filter((f) => f.type === 'cancelAgent')).toEqual([]);
   expect(errors).toEqual([]);
@@ -307,7 +308,7 @@ test('R4 interrupted 行：恢复+删除两枚圆钮都无文字，点恢复打�
   // 恢复请求不返回新状态 ⇒ 该行仍在（等快照翻新），行数不变。
   await page.waitForTimeout(200);
   expect((await dumpRows(page)).map((r) => r.sid)).toContain('store-resume-1');
-  expect(await rowTotal(page)).toBe(5);
+  expect(await rowTotal(page)).toBe(4);
   expect(errors).toEqual([]);
 });
 
@@ -318,8 +319,8 @@ test('R5 单行隔离（删除）：点第 2 行只删第 2 行，其余行 DOM 
   await seedStorePanel(page);
   await openPanel(page);
   const before = await dumpRows(page);
-  expect(before).toHaveLength(5);
-  const target = before[2].sid;               // 第 3 行（索引 2）= 第一条 failed 子行
+  expect(before).toHaveLength(4);
+  const target = before[1].sid;               // 第 2 行（索引 1）= 第一条 failed 子行
   const others = before.filter((r) => r.sid !== target);
   const totalBefore = await rowTotal(page);
   const headerBefore = await headerText(page);

@@ -33,20 +33,23 @@ class ApplyChannelE2ESpec extends munit.FunSuite:
   private val Brand = "applyfixes"
 
   private def smokeEnabled: Boolean = sys.env.get("STAND_HOST_SMOKE").contains("1")
+
   private def jarPath: Option[String] =
     sys.env.get("APPLY_E2E_JAR").map(_.trim).filter(p => p.nonEmpty && os.exists(os.Path(p, os.pwd)))
   private def isWindows: Boolean = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
 
   /** 端口监听者（netstat 反查；与本批 GetListenerPid 同口径）。 */
   private def listenerPid: Option[Long] =
-    Seq("netstat", "-ano", "-p", "tcp").!!.linesIterator.flatMap { line =>
-      val cols = line.trim.split("\\s+")
-      if cols.length >= 5 && cols(0).equalsIgnoreCase("TCP") && cols(3) == "LISTENING" then
-        val addr = cols(1)
-        val idx = addr.lastIndexOf(':')
-        if idx > 0 && addr.substring(idx + 1) == Port.toString then Some(cols.last.toLong) else None
-      else None
-    }.nextOption()
+    Seq("netstat", "-ano", "-p", "tcp").!!.linesIterator
+      .flatMap { line =>
+        val cols = line.trim.split("\\s+")
+        if cols.length >= 5 && cols(0).equalsIgnoreCase("TCP") && cols(3) == "LISTENING" then
+          val addr = cols(1)
+          val idx = addr.lastIndexOf(':')
+          if idx > 0 && addr.substring(idx + 1) == Port.toString then Some(cols.last.toLong) else None
+        else None
+      }
+      .nextOption()
 
   private def healthOk: Boolean =
     try
@@ -85,17 +88,25 @@ class ApplyChannelE2ESpec extends munit.FunSuite:
   private def stopHomeEngine(launcher: os.Path, root: os.Path): Unit =
     try
       val p = new java.lang.ProcessBuilder("cmd", "/c", launcher.toString, "stop", "--home", root.toString)
-        .redirectErrorStream(true).start()
+        .redirectErrorStream(true)
+        .start()
       p.getInputStream.readAllBytes()
       p.waitFor()
     catch case _: Exception => ()
-    if listenerPid.isDefined then
-      listenerPid.foreach(pid => Seq("taskkill", "/F", "/PID", pid.toString).!)
+    if listenerPid.isDefined then listenerPid.foreach(pid => Seq("taskkill", "/F", "/PID", pid.toString).!)
 
   private def startEngine(launcher: os.Path, root: os.Path): Unit =
     val p = new java.lang.ProcessBuilder(
-        "cmd", "/c", launcher.toString, "start", "--no-browser", "--port", Port.toString, "--home", root.toString
-      )
+      "cmd",
+      "/c",
+      launcher.toString,
+      "start",
+      "--no-browser",
+      "--port",
+      Port.toString,
+      "--home",
+      root.toString
+    )
       .redirectErrorStream(true)
       .start()
     val raw = p.getInputStream.readAllBytes() // 控制台输出可能非 UTF-8（中文 Windows 码页），走容错解码
@@ -132,7 +143,8 @@ class ApplyChannelE2ESpec extends munit.FunSuite:
     try Seq("schtasks", "/Delete", "/F", "/TN", name).!
     catch case _: Exception => ()
 
-  test("apply channel e2e A: register→task→parse gate→stop→start→done (real schtasks+PS)".tag(
+  test(
+    "apply channel e2e A: register→task→parse gate→stop→start→done (real schtasks+PS)".tag(
       munit.Tag("host-smoke")
     )
   ) {
@@ -165,7 +177,8 @@ class ApplyChannelE2ESpec extends munit.FunSuite:
 
       // 清场：停掉本 spec 的隔离引擎（自家 home 台账，正常 stop 面）
       val stop = new java.lang.ProcessBuilder("cmd", "/c", launcher.toString, "stop", "--home", root.toString)
-        .redirectErrorStream(true).start()
+        .redirectErrorStream(true)
+        .start()
       stop.getInputStream.readAllBytes()
       stop.waitFor()
       await("isolated engine stopped", 30)(listenerPid.isEmpty)
@@ -176,7 +189,8 @@ class ApplyChannelE2ESpec extends munit.FunSuite:
     end try
   }
 
-  test("apply channel e2e B: fallback force-stop fires when launcher is blind (identity verified)".tag(
+  test(
+    "apply channel e2e B: fallback force-stop fires when launcher is blind (identity verified)".tag(
       munit.Tag("host-smoke")
     )
   ) {

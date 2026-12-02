@@ -2,7 +2,7 @@ package nebflow.neblink.identity
 
 import cats.effect.IO
 import io.circe.Json
-import nebflow.core.root.{AccountProfile, AccountRoot, ActiveAccount, RootLadder, RootLayer, RootLayout}
+import nebflow.core.root.{AccountProfile, AccountRoot, ActiveAccount, FirstLoginCutover, RootLadder, RootLayer, RootLayout}
 import nebflow.neblink.core.*
 import nebflow.neblink.logto.*
 import nebflow.neblink.relay.*
@@ -55,15 +55,16 @@ object NeblinkEnrollment:
       .flatMap { sub =>
         layer match
           case RootLayer.Account(_, owner, _) if owner == sub => None
-          // 登录架构批（L7 接管位，2026-12-02）：takeover = 终端确认后的显式换号
-          // —— 服务端已在 register 阶段吊销旧账号 live 会话并改绑本机，这里的
-          // 「引擎服务于另一账号」拒绝会让改绑后的登录死在 persist 半途（服务端
-          // 已是新账号、本地还在旧账号 = 半态）。只有显式 takeover 位放行；
-          // 静默/自动路径的 explicit=false 语义与闸 1（EnrollGuard）零改动。
-          case RootLayer.Account(_, _, _) if takeover => None
-          case RootLayer.Account(_, _, _) =>
-            Some("account-switch-requires-logout: this engine serves a different account")
+          // 步骤 2 收口（2026-12-02）：绝不在 A 进程内热写 B 凭据，takeover 不再放行异账号 enroll。
+          case RootLayer.Account(_, owner, _) =>
+            Some(
+              s"account-switch-requires-logout: this engine is currently running as '$owner'; " +
+                "switch accounts with 'stand switch', or run 'stand logout' first"
+            )
           case RootLayer.Flat(_, _) => None
+          // 首次登录切根（步骤 1）：未登录层在显式用户登录且携带有效 sub 时放行，
+          // 由 FirstLoginCutover 状态机建账号根、铸账号域 deviceId 并落盘；自动路径仍拒绝。
+          case RootLayer.Unauthenticated(_, _) if explicit => None
           case RootLayer.Unauthenticated(_, _) =>
             Some(
               "enroll-refused-no-account-root: the unauthenticated layer has no account root; device registration is not available in this state"
@@ -119,7 +120,11 @@ object NeblinkEnrollment:
     reloginHook: Option[IO[Option[String]]],
     logtoIdToken: Option[String] = None,
     explicitUserAction: Boolean = false,
-    takeover: Boolean = false
+    takeover: Boolean = false,
+    cutoverJournal: Option[FirstLoginCutover.Journal] = None,
+    cutoverIdentity: Option[DeviceIdentity] = None,
+    cutoverEmail: String = "",
+    cutoverNow: String = ""
   ): IO[Either[String, String]] =
     val incomingSub = logtoIdToken.flatMap(t =>
       LogtoAuthCode.decodeIdTokenClaims(t, Seq("sub")).get("sub").map(_.trim).filter(_.nonEmpty)
@@ -127,7 +132,8 @@ object NeblinkEnrollment:
     val cutoverRefusal = accountCutoverRefusal(RootLadder.current, incomingSub, explicitUserAction, takeover)
     cutoverRefusal.orElse(EnrollGuard.enrollRefusal(resolvedUrl, explicitUserAction)) match
       case Some(reason) =>
-        logger.warn(s"enrollment refused by the isolation guard: $reason").as(Left(reason))
+        val rb = cutoverJournal.fold(IO.unit)(j => IO.blocking(FirstLoginCutover.rollback(PathUtil.machineRoot, j)))
+        rb *> logger.warn(s"enrollment refused by the isolation guard: $reason").as(Left(reason))
       case None =>
         persistImpl(
           ms,
@@ -138,7 +144,11 @@ object NeblinkEnrollment:
           gatewayPort,
           reloginHook,
           logtoIdToken,
-          explicitUserAction
+          explicitUserAction,
+          cutoverJournal,
+          cutoverIdentity,
+          cutoverEmail,
+          cutoverNow
         )
 
     end match
@@ -171,7 +181,11 @@ object NeblinkEnrollment:
     gatewayPort: Int,
     reloginHook: Option[IO[Option[String]]],
     logtoIdToken: Option[String],
-    explicitUserAction: Boolean
+    explicitUserAction: Boolean,
+    cutoverJournal: Option[FirstLoginCutover.Journal],
+    cutoverIdentity: Option[DeviceIdentity],
+    cutoverEmail: String,
+    cutoverNow: String
   ): IO[Either[String, String]] =
     val deviceToken = json.hcursor.downField("deviceToken").as[String].toOption
     val networkId = json.hcursor.downField("networkId").as[String].toOption.getOrElse("")
@@ -179,10 +193,12 @@ object NeblinkEnrollment:
     val avatarUrl = json.hcursor.downField("avatarUrl").as[Option[String]].toOption.flatten
     // neblink-server serializes github_username as "githubUsername" (camelCase)
     val githubLogin = json.hcursor.downField("githubUsername").as[Option[String]].toOption.flatten
+    val rollbackCutover: IO[Unit] =
+      cutoverJournal.fold(IO.unit)(j => IO.blocking(FirstLoginCutover.rollback(PathUtil.machineRoot, j)))
     deviceToken match
       case Some(tok) =>
         for
-          identity <- ms.identity
+          identity <- cutoverIdentity.map(IO.pure).getOrElse(ms.identity)
           out <- NeblinkSingleFlight
             .serialize(
               NeblinkSingleFlight.key("enroll", identity.deviceId, networkId)
@@ -200,7 +216,10 @@ object NeblinkEnrollment:
                 gatewayPort,
                 reloginHook,
                 explicitUserAction,
-                identity
+                identity,
+                cutoverJournal,
+                cutoverEmail,
+                cutoverNow
               )
             }
             // 🔴 凭据落盘失败（缺陷 A / 上游 §8.2 第 3 项）：收敛进 `Left` 通道，
@@ -208,14 +227,16 @@ object NeblinkEnrollment:
             // 已由 `DeviceCredentialStore` 写进 WARN（带分类码），`Left` 只承载三段式
             // 用户可见文案（§8.3），因此登录框再也不会出现「只有路径」的字面。
             .handleErrorWith {
-              case e: CredentialDiagnostics.CredentialStoreError => IO.pure(Left(e.diagnostic.message))
-              case other => IO.raiseError(other)
+              case e: CredentialDiagnostics.CredentialStoreError =>
+                rollbackCutover *> IO.pure(Left(e.diagnostic.message))
+              case other =>
+                rollbackCutover *> IO.raiseError(other)
             }
         yield out
       case None =>
         // 服务端没发回凭据：同样走分类文案（老串 `Server did not return a device token`
         // 的语义由 `server-no-device-token` 这个稳定码承接，不再作为自由串流转）。
-        IO.pure(
+        rollbackCutover *> IO.pure(
           Left(CredentialDiagnostics.diagnosticOf(CredentialFailure.ServerNoDeviceToken).message)
         )
 
@@ -237,7 +258,10 @@ object NeblinkEnrollment:
     gatewayPort: Int,
     reloginHook: Option[IO[Option[String]]],
     explicitUserAction: Boolean,
-    identity: DeviceIdentity
+    identity: DeviceIdentity,
+    cutoverJournal: Option[FirstLoginCutover.Journal],
+    cutoverEmail: String,
+    cutoverNow: String
   ): IO[Either[String, String]] =
     for
       // O5 companion fix (2026-09-11) — the `logto` block is no longer
@@ -262,7 +286,13 @@ object NeblinkEnrollment:
       // 「无凭据」返回（自愈已定案：作者 2026-09-18 五条之①）。所以「换号时凭据件
       // 坏掉」不再是一条不可完成的登录：本次登录按空盘重建，写不进去才失败（那时
       // 由 `save` 的分类承载原因）。
-      stored <- DeviceCredential.load
+      stored <- cutoverJournal match
+        case Some(j) =>
+          IO.blocking {
+            val p = os.Path(j.accountRoot) / "neblink" / "device.json"
+            if os.isFile(p) then io.circe.parser.decode[DeviceCredential](os.read(p)).toOption else None
+          }
+        case None => DeviceCredential.load
       storedBlock = stored.filter(_.serverUrl == resolvedUrl).flatMap(_.logto)
       logtoBlock = LogtoRefresh.of(
         logtoRefresh.filter(_.nonEmpty).orElse(storedBlock.map(_.refreshToken)),
@@ -273,20 +303,43 @@ object NeblinkEnrollment:
       // 注记）⇒ 本文件（`neblink/device.json`）只留 `logto` 块 + 身份面字段。
       // 零删除纪律：字段既不删、旧文件也照旧可解码（读侧只忽略）。
       cred = DeviceCredential(resolvedUrl, networkId, identity.deviceId, tok, logtoBlock)
-      _ <- DeviceCredential.save(cred)
-      // 三层数据根批（b1-ladder；契约 design-api.md §4.1 (a)）：登录成功 ⇒ 机器层写
-      // active-account 指针 + 账号根 + profile.json。平铺机器（阶梯判 flat）先
-      // `RootLayout.migrate`（复制 + 逐条 sha256 记账，原件不动）再写指针；迁移流程失败 ⇒
-      // `RootLayout.rollback`（旧根字节不变 + 指针清空，下次启动回到 flat）。
-      // 凭据已落地后才走这一步（凭据落地在前、指针在后 —— 契约 §4.1 的次序）。
-      _ <- writeActiveAccountPointer(logtoIdToken, storedBlock)
       newConfig = NeblinkServerConfig(
         url = resolvedUrl,
         networkId = networkId,
         secret = "",
         deviceToken = Some(tok)
       )
-      _ <- ms.updateConfig(cfg => cfg.copy(enabled = true, neblinkServer = Some(newConfig)))
+      _ <- cutoverJournal match
+        case Some(j1) =>
+          val accountDir = os.Path(j1.accountRoot)
+          for
+            _ <- DeviceCredential.saveAt(accountDir, cred)
+            _ <- ms.setIdentityInMemory(identity)
+            updatedCfg <- ms.updateConfigInMemory(cfg => cfg.copy(enabled = true, neblinkServer = Some(newConfig)))
+            _ <- NeblinkConfig.saveAt(accountDir, updatedCfg)
+            j2 <- IO.blocking(FirstLoginCutover.markRegisteredAndPersisted(PathUtil.machineRoot, j1, cutoverNow))
+            _ <- IO.blocking(
+              FirstLoginCutover.commit(
+                PathUtil.machineRoot,
+                j2,
+                ActiveAccount(j2.accountSub, cutoverEmail, cutoverNow)
+              )
+            )
+            _ <- logger.info(
+              s"[cutover] first-login cutover committed -> '${j2.accountSub}' ($accountDir); takes effect on next process start"
+            )
+          yield ()
+        case None =>
+          for
+            _ <- DeviceCredential.save(cred)
+            // 三层数据根批（b1-ladder；契约 design-api.md §4.1 (a)）：登录成功 ⇒ 机器层写
+            // active-account 指针 + 账号根 + profile.json。平铺机器（阶梯判 flat）先
+            // `RootLayout.migrate`（复制 + 逐条 sha256 记账，原件不动）再写指针；迁移流程失败 ⇒
+            // `RootLayout.rollback`（旧根字节不变 + 指针清空，下次启动回到 flat）。
+            // 凭据已落地后才走这一步（凭据落地在前、指针在后 —— 契约 §4.1 的次序）。
+            _ <- writeActiveAccountPointer(logtoIdToken, storedBlock)
+            _ <- ms.updateConfig(cfg => cfg.copy(enabled = true, neblinkServer = Some(newConfig)))
+          yield ()
       // Hot-swap the client in the discovery service. The fresh client
       // carries the silent re-login hook (Logto refresh on 401) and the
       // device identity (API-level session self-heal, F2 of the

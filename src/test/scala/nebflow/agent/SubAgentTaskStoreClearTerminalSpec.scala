@@ -7,12 +7,14 @@ import io.circe.syntax.*
 import munit.FunSuite
 import nebflow.shared.*
 
-/** bg-lifecycle 批 B1/C1（2026-12-01 作者裁定「× 真删／一键清理已完成已取消」）：
+/**
+ * bg-lifecycle 批 B1/C1（2026-12-01 作者裁定「× 真删／一键清理已完成已取消」）：
  *  [[SubAgentTaskStore.clearTerminalRows]] 与路由侧两步（findByTaskId → removeTask）
  *  的值域与墓碑契约——终态三档（completed/cancelled/failed）剪除，pending-recovery
  *  与 running/restarting 保留（待恢复动作面 + 在飞红线）；skipPinned 生效（registry
  *  置顶行永不清）；每剪一行 fireWriteHook 外推 `status="removed"` 墓碑（跨端收敛
- *  唯一载体，台账 #929 同缝）。种子 = 直写 JSON（与新盘行同形，零专用口）。 */
+ *  唯一载体，台账 #929 同缝）。种子 = 直写 JSON（与新盘行同形，零专用口）。
+ */
 class SubAgentTaskStoreClearTerminalSpec extends FunSuite:
 
   private def newStore(): SubAgentTaskStore =
@@ -39,7 +41,9 @@ class SubAgentTaskStoreClearTerminalSpec extends FunSuite:
     os.makeDir.all(store.baseDir)
     os.write.over(store.baseDir / s"$parent.json", rows.asJson.noSpaces)
 
-  test("clearTerminalRows sweeps the three terminal statuses, keeps pending-recovery/running, fires removed tombstones"):
+  test(
+    "clearTerminalRows sweeps the three terminal statuses, keeps pending-recovery/running, fires removed tombstones"
+  ):
     val store = newStore()
     val t0 = System.currentTimeMillis()
     seed(
@@ -68,7 +72,10 @@ class SubAgentTaskStoreClearTerminalSpec extends FunSuite:
     assert(store.findByTaskId("delegate-fail").unsafeRunSync().isEmpty, "failed row must be cut")
     // 墓碑契约：每剪一行外推 status="removed"（LWW 戳 = 剪行时刻，必新于种子戳）。
     assertEquals(tomb.map(_.taskId).toSet, Set("delegate-done", "delegate-cxl", "delegate-fail"))
-    assert(tomb.forall(_.status == SubAgentTaskStore.StatusRemoved), s"tombstones must carry removed status, got ${tomb.map(_.status)}")
+    assert(
+      tomb.forall(_.status == SubAgentTaskStore.StatusRemoved),
+      s"tombstones must carry removed status, got ${tomb.map(_.status)}"
+    )
     assert(tomb.forall(_.statusAt.exists(_ >= t0)), "tombstone LWW stamp must be the cut moment")
 
   test("skipPinned spares the pinned terminal row"):

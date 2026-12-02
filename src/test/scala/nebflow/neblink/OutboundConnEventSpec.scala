@@ -45,6 +45,7 @@ class OutboundConnEventSpec extends FunSuite:
 
   /** 触到真传输面的 probe（sendRequestTimed 是 protected）。 */
   private class Probe(config: NeblinkServerConfig) extends NeblinkClient(config, serverPort = 1):
+
     def rawSend(method: String, url: String, body: String, timeoutMs: Long): IO[Either[String, String]] =
       sendRequestTimed(
         method,
@@ -76,7 +77,9 @@ class OutboundConnEventSpec extends FunSuite:
 
   test("① 传输失败 ⇒ 恰一条 conn-event retry 行（layer=link-server reason=<bucket> detail=路径形状）") {
     val dead = deadEndpoint()
-    val _ = probe(dead).rawSend("POST", s"$dead/api/relay/12345/exec", """{"deviceToken":"SECRET-TOKEN"}""", 4000).unsafeRunSync()
+    val _ = probe(dead)
+      .rawSend("POST", s"$dead/api/relay/12345/exec", """{"deviceToken":"SECRET-TOKEN"}""", 4000)
+      .unsafeRunSync()
     val all = events.asScala.toList
     assertEquals(all.size, 1, s"恰一条 conn-event，got $all")
     val e = all.head

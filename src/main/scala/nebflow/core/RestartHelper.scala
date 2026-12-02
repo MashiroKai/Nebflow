@@ -1,6 +1,6 @@
 package nebflow.core
 
-import nebflow.shared.{Branding, NebflowLogger, PathUtil}
+import nebflow.shared.{Branding, NebflowLogger, PathUtil, WindowlessTaskAction}
 
 import java.io.File
 
@@ -42,11 +42,14 @@ object RestartHelper:
             s"""cmd /c "timeout /t $delaySeconds /nobreak >NUL & \\"$javaBin\\" $addOpens -jar \\"$jar\\" start --no-browser" """
           logger.info(s"Spawning restart helper: $cmd")
           try
-            val pb = new ProcessBuilder(
-              "cmd",
-              "/c",
-              s"timeout /t $delaySeconds /nobreak >NUL & \"$javaBin\" $addOpens -jar \"$jar\" start --no-browser"
+            val wrappedCmd = WindowlessTaskAction.wrapHeadlessProcess(
+              Seq(
+                "cmd",
+                "/c",
+                s"timeout /t $delaySeconds /nobreak >NUL & \"$javaBin\" $addOpens -jar \"$jar\" start --no-browser"
+              )
             )
+            val pb = new ProcessBuilder(wrappedCmd*)
             pb.directory(new File(sys.props("user.home")))
             ensureLogsDir()
             val logFile = new File(new File(PathUtil.dataRoot.toString, "logs"), "restart.log")

@@ -157,9 +157,8 @@ class PortalWsShardSpec extends CatsEffectSuite:
     assert(frames.forall(_.data.length == PortalTunnelBridge.WsShardBytes))
 
   test("encodeWsUplink v2 shards sit in the bulk lane (base64 far above the control-lane threshold)"):
-    val bytes = Array.fill[Byte](PortalTunnelBridge.WsShardBytes)(5)
-    // 恰在压缩阈值上（WsCompressMinBytes=WsShardBytes，`>` 严格）⇒ 不尝试 gzip
-    // ⇒ 单满片原字节；base64 ≈349K 字符远离 64KiB 控制车道阈值（bulk 车道，设计 §7）。
+    val bytes = randomBytes(PortalTunnelBridge.WsShardBytes)
+    // 不可压满片（worth 门保持 enc=none）⇒ 单满片原字节；base64 ≈349K 字符远离 64KiB 控制车道阈值（bulk 车道，设计 §7）。
     val texts = PortalTunnelBridge.encodeWsUplink(portalV2 = true, Rid, "text", bytes)
     assert(
       texts.forall(_.length > RelayFrameSender.ControlLaneMaxChars),

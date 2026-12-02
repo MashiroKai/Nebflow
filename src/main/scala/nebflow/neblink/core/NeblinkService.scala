@@ -5,12 +5,13 @@ import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.core.NeblinkServicePort
+import nebflow.core.{AtomicJson, NeblinkServicePort}
+import nebflow.core.root.{RootLadder, RootLayer}
 import nebflow.core.tools.P2pReachability
 import nebflow.neblink.identity.*
 import nebflow.neblink.logto.*
 import nebflow.neblink.relay.{PresenceCandidateProbe, *}
-import nebflow.shared.{NebflowLogger, PeerInfo}
+import nebflow.shared.{NebflowLogger, PathUtil, PeerInfo}
 import sttp.client4.*
 
 import scala.concurrent.duration.*
@@ -356,10 +357,19 @@ class NeblinkService private (
   def ensureRelayTunnel: IO[Unit] =
     relayTunnelEnsureGate.permit.use { _ =>
       relayTunnelStarter.get.flatMap {
-        case Some(starter) => starter
-        case None => IO.unit
+        case Some(starter) => starter *> drainLogoutOutbox.start.void
+        case None => drainLogoutOutbox.start.void
       }
     }
+
+  /**
+   * 消费机器层 `LogoutNotifyOutbox`（步骤 4）：仅在 `relayClientOpt` 就绪时尝试按序补投，
+   * 失败留盘 + 递增 `attempts`，绝不阻塞启动或隧道。
+   */
+  def drainLogoutOutbox: IO[nebflow.neblink.identity.LogoutNotifyOutbox.DrainReport] =
+    nebflow.neblink.identity.LogoutNotifyOutbox.drainIfConnected(
+      IO(relayClientOpt.map(c => (e: nebflow.neblink.identity.LogoutNotifyOutbox.Entry) => c.sendLogoutNotify(e)))
+    )
 
   def setPresenceService(ps: NeblinkPresenceService): Unit = _presenceService = Some(ps)
   def presenceServiceOpt: Option[NeblinkPresenceService] = _presenceService
@@ -421,7 +431,16 @@ class NeblinkService private (
         )
         (newId, newId)
       }
-      _ <- DeviceIdentity.save(updated)
+      _ <-
+        if updated.deviceId.isEmpty then IO.unit
+        else
+          (PathUtil.dataRoot == PathUtil.machineRoot, RootLadder.resolve(PathUtil.machineRoot)) match
+            case (true, RootLayer.Account(_, _, acctRoot)) =>
+              IO.blocking(AtomicJson.writeSyncRestricted(acctRoot / "device.json", updated.asJson.spaces2))
+            case _ if RootLadder.current.name == RootLayer.UnauthenticatedName =>
+              IO.unit
+            case _ =>
+              DeviceIdentity.save(updated)
     yield ()
 
   /** Update a peer's description locally and persist to disk. */
@@ -487,6 +506,16 @@ class NeblinkService private (
         val u = fn(cfg); (u, u)
       }
       .flatMap(NeblinkConfig.save)
+
+  /** 首次登录切根暂存：只更新内存 configRef，不向未登录/空平铺的机器根落盘 deviceToken。 */
+  private[neblink] def updateConfigInMemory(fn: NeblinkConfig => NeblinkConfig): IO[NeblinkConfig] =
+    configRef.modify { cfg =>
+      val u = fn(cfg); (u, u)
+    }
+
+  /** 首次登录切根暂存：将内存占位身份替换为已铸造的账号域身份。 */
+  private[neblink] def setIdentityInMemory(identity: DeviceIdentity): IO[Unit] =
+    identityRef.set(identity)
 
   // ===== Peers =====
 
@@ -825,8 +854,10 @@ class NeblinkService private (
       // 空转形态 = **仍在同一 45s 拍上醒来**（下面 sleepIO 不动）⇒ 只是本拍两个
       // cycle 体被跳过；这样重登后最多等一拍（45s）即恢复，且 45s 唤醒本身不触网。
       active <- activityEnabled
+      id <- identityRef.get
+      identifiable = id.deviceId.nonEmpty
       _ <-
-        if running && active then
+        if running && active && identifiable then
           runSyncCycle.handleErrorWith(e => logger.warn(s"Sync cycle failed: ${e.getMessage}").void)
         else IO.unit
       // 批 C（§3.6）：同一拍上再跑一次**好友消息面对账**。独立 try/catch ⇒ 消息面
@@ -834,7 +865,7 @@ class NeblinkService private (
       // friendService 时 runMessageReconcile 是显式 no-op。
       // 腿 A 闸同时覆盖本腿：它同样是**外发**（上游 REST 补拉）⇒ `enabled=false` 时不跑。
       _ <-
-        if running && active then
+        if running && active && identifiable then
           runMessageReconcile.handleErrorWith(e => logger.warn(s"Message reconcile cycle failed: ${e.getMessage}").void)
         else
           logger.debug(
@@ -898,7 +929,9 @@ object NeblinkService:
     gracePeriod: FiniteDuration
   ): IO[NeblinkService] =
     for
-      identity <- DeviceIdentity.loadOrCreate
+      identity <-
+        if DeviceIdentity.isUnauthenticatedLayer then IO.pure(DeviceIdentity.unauthenticatedPlaceholder)
+        else DeviceIdentity.loadOrCreate
       config <- NeblinkConfig.load
       peerDescs <- PeerDescriptionStore.load
       idRef <- Ref.of[IO, DeviceIdentity](identity)

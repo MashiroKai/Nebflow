@@ -260,11 +260,23 @@ object BrowserDownloadBatchTool extends BrowserVerbTool:
 
   override def inputSchema: JsonObject =
     schema(
-      "manifest" -> prop("string", "Inline manifest JSON: an array (or {\"items\":[...]}) of {id, ref, expect_min_bytes?, expect_prefix?}."),
-      "manifest_path" -> prop("string", "Absolute path (or project-root relative) to a manifest JSON file (alternative to `manifest`)."),
-      "batch_id" -> prop("string", "Batch id for the resume state file (default `batch`). Re-run with the same id to skip already-downloaded items."),
+      "manifest" -> prop(
+        "string",
+        "Inline manifest JSON: an array (or {\"items\":[...]}) of {id, ref, expect_min_bytes?, expect_prefix?}."
+      ),
+      "manifest_path" -> prop(
+        "string",
+        "Absolute path (or project-root relative) to a manifest JSON file (alternative to `manifest`)."
+      ),
+      "batch_id" -> prop(
+        "string",
+        "Batch id for the resume state file (default `batch`). Re-run with the same id to skip already-downloaded items."
+      ),
       "timeout_ms" -> prop("integer", "Per-item download wait budget in ms (default and cap 120000)."),
-      "retries" -> prop("integer", "Retries per item for retryable failures (default 0, cap 2). LOGIN/ANTIBOT failures are terminal and never retried.")
+      "retries" -> prop(
+        "integer",
+        "Retries per item for retryable failures (default 0, cap 2). LOGIN/ANTIBOT failures are terminal and never retried."
+      )
     )()
 
   override def summarize(input: JsonObject): String =
@@ -282,10 +294,12 @@ object BrowserDownloadBatchTool extends BrowserVerbTool:
         case None => required(input, "manifest")
       val batchId = str(input, "batch_id").getOrElse("batch")
       if !batchId.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,63}") then
-        throw new IllegalArgumentException("`batch_id` must match [A-Za-z0-9][A-Za-z0-9._-]{0,63} (it names the resume state file).")
+        throw new IllegalArgumentException(
+          "`batch_id` must match [A-Za-z0-9][A-Za-z0-9._-]{0,63} (it names the resume state file)."
+        )
       val items = BrowserDownloadBatch.parseManifest(manifestText) match
         case Right(list) => list
-        case Left(msg)   => throw new IllegalArgumentException(msg)
+        case Left(msg) => throw new IllegalArgumentException(msg)
       BrowserSessions.downloadBatch(
         s,
         batchId,

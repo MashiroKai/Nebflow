@@ -33,19 +33,32 @@ import scala.util.matching.Regex
  * ═══════════════════════════════════════════════════════════════════════════ */
 object DesktopWriteGate:
 
-  /** 写类动词首版名单：4 写动词 + 1 前置动词（focus）。单点，测试与注册表共用。 */
+  /**
+   * 写类动词名单：4 写动词 + 1 前置动词（focus）+ desktop_record（cu-stage2 P2，
+   * 桌面录制 start——写类同门：开关+急停+熔断+逐条确认卡）。单点，测试与注册表共用。
+   */
   val Verbs: Vector[String] =
-    Vector("desktop_click", "desktop_type", "desktop_key", "desktop_scroll", "desktop_focus")
+    Vector("desktop_click", "desktop_type", "desktop_key", "desktop_scroll", "desktop_focus", "desktop_record")
 
   def isWriteVerb(name: String): Boolean = Verbs.contains(name)
+
+  /**
+   * 目标自由动词（cu-stage2 P2）：不指名 app/window 的写类动词——key 走当前焦点，
+   * desktop_record 全屏录制无目标窗。staticCheck 免目标形状校验；卡前判定跳过
+   * 目标窗口探针（DesktopWrite.probeForbidden 只解析目标窗）。
+   */
+  val TargetFreeVerbs: Vector[String] = Vector("desktop_key", "desktop_record")
 
   // ── 参数（作者 12-02 01:58 答卡逐项）────────────────────────────────────
   /** 每会话写类执行上限（超限会话写类全停）。 */
   val SessionLimit: Int = 3
+
   /** 同会话连续失败次数（目标丢失/超时/拒绝回环）达到即暂停写类。 */
   val ConsecutiveFailureLimit: Int = 2
+
   /** 连败暂停时长（10 分钟）。 */
   val PauseMillis: Long = 10L * 60L * 1000L
+
   /** 确认卡未决超时：引擎侧自动拒绝并落账（reason=timeout）。 */
   val ConfirmTimeoutMs: Long = 120L * 1000L
 
@@ -63,13 +76,17 @@ object DesktopWriteGate:
   val CodeOk: String = "OK"
   val CodeFailed: String = "EXEC-FAILED"
   val CodePassword: String = "PASSWORD-FIELD"
+  val CodeAllowAll: String = "ALLOW-ALL"
 
   // ── 全局开关（缺省关；设计稿 §四④）──────────────────────────────────────
   /** 纯读法（可单测）：config JSON 文本 → desktop.write.enabled；缺文件/缺键/类型不符 ⇒ false。 */
   def writeEnabledFromConfigText(textOpt: Option[String]): Boolean =
-    textOpt.flatMap(io.circe.parser.parse(_).toOption).flatMap { json =>
-      json.hcursor.downField("desktop").downField("write").downField("enabled").as[Boolean].toOption
-    }.getOrElse(false)
+    textOpt
+      .flatMap(io.circe.parser.parse(_).toOption)
+      .flatMap { json =>
+        json.hcursor.downField("desktop").downField("write").downField("enabled").as[Boolean].toOption
+      }
+      .getOrElse(false)
 
   /** 引擎读法：数据根配置 desktop.write.enabled，缺省 false（fail-closed）。 */
   @volatile var switchOverride: Option[Boolean] = None
@@ -120,6 +137,7 @@ object DesktopWriteGate:
   object StaticDecision:
     /** 直接拒绝（不弹卡）。code ∈ 判定码；message 面向模型的回执。 */
     final case class Deny(code: String, message: String) extends StaticDecision
+
     /** 静态面全过 → 运行时禁区探针（密码框 IsPassword，只读）→ 探针干净才出卡。 */
     case object NeedRuntimeProbe extends StaticDecision
 
@@ -158,8 +176,8 @@ object DesktopWriteGate:
                 s"FORBIDDEN-TARGET: `$a` is a system administration surface (admin face) — write verbs are refused before any card."
               )
             case None =>
-              // 目标形状：click/type/scroll/focus 必须指名 app 或 window（key 免，走当前焦点）。
-              val needsTarget = verb != "desktop_key"
+              // 目标形状：目标自由动词（key / desktop_record）免目标；其余必须指名 app 或 window。
+              val needsTarget = !TargetFreeVerbs.contains(verb)
               val appValid = app.forall(DesktopPolicy.validAppName(_).isDefined)
               if needsTarget && app.isEmpty && window.isEmpty then
                 StaticDecision.Deny(
@@ -247,8 +265,7 @@ object DesktopWriteGate:
             if ok then prev.copy(consecFail = 0)
             else
               val n = prev.consecFail + 1
-              if n >= ConsecutiveFailureLimit then
-                prev.copy(consecFail = n, pausedUntilMs = now + PauseMillis)
+              if n >= ConsecutiveFailureLimit then prev.copy(consecFail = n, pausedUntilMs = now + PauseMillis)
               else prev.copy(consecFail = n)
         )
         ()
@@ -266,18 +283,192 @@ object DesktopWriteGate:
     /** 测试观测面：会话条目数。 */
     def sessionCount: Int = states.size()
 
+    /** 面板聚合读数（cu-stage2 P2：会话计数面板/状态端点）：快照列表（无序进、排序出）。 */
+    def snapshotAll: List[(String, Snapshot)] =
+      import scala.jdk.CollectionConverters.*
+      states.asScala.toList.map { (id, s) => (id, s) }.sortBy(_._1)
+
   end DesktopWriteBreaker
+
+  // ══════════ 急停面（cu-stage2 P2 · 选型方案 §四④：作者侧一键）══════════
+
+  /**
+   * 写类急停（作者侧一键）：两档——全局冻结（killAll，一键冻结全部写类）与会话停手
+   * （面板会话行急停钮，冻结单个会话）。判定点在**卡之前**（与熔断同位、熔断之前
+   * ——作者动作最急）；命中不出卡零执行并落账（result=denied）。解锁 = 解除对应档
+   * （会话档顺带清熔断计数，符合「超限会话写类全停，需作者在面板解锁」的语义）。
+   * 内存态、不持久（重启即失——急停是会话内的现场动作，与熔断同口径）。
+   */
+  object KillSwitch:
+
+    /** 判定码（审计与回执单点）。 */
+    val CodeKillAll: String = "WRITE-KILL-ALL"
+    val CodeKillSession: String = "WRITE-KILL-SESSION"
+
+    @volatile private var all: Boolean = false
+    private val stopped: java.util.Set[String] = java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
+
+    def stopAll(): Unit = all = true
+
+    def stopSession(sessionId: String): Unit =
+      if sessionId.nonEmpty then stopped.add(sessionId); ()
+
+    def resumeAll(): Unit = all = false
+
+    /** 解除会话档；返回解除前是否在停手集（幂等调用无害）。 */
+    def resumeSession(sessionId: String): Boolean =
+      if sessionId.nonEmpty then stopped.remove(sessionId) else false
+
+    def isAll: Boolean = all
+
+    def isStopped(sessionId: String): Boolean =
+      sessionId.nonEmpty && stopped.contains(sessionId)
+
+    /** 停手会话清单（面板/状态端点聚合读数）。 */
+    def stoppedSessions: List[String] =
+      import scala.jdk.CollectionConverters.*
+      stopped.asScala.toList.sorted
+
+    /** 封闸判定：Some(判定码) = 当前拒绝（全局档优先于会话档——作者动作最急）。 */
+    def blockedCode(sessionId: String): Option[String] =
+      if all then Some(CodeKillAll)
+      else if isStopped(sessionId) then Some(CodeKillSession)
+      else None
+
+    /** 面向模型的拒绝文案（不出卡零执行的口径说明）。 */
+    def blockedMessage(code: String): String = code match
+      case CodeKillAll =>
+        s"$CodeKillAll: 写类急停——作者已一键冻结全部写类动作（面板急停钮）。本动作未出卡、未执行；解锁需作者侧操作。"
+      case _ =>
+        s"$CodeKillSession: 写类急停——作者已冻结本会话写类动作（面板会话行急停钮）。本动作未出卡、未执行；解锁需作者侧操作。"
+
+    /** 测试装配点（全清）。 */
+    def reset(): Unit =
+      all = false
+      stopped.clear()
+      ()
+
+  end KillSwitch
+
+  // ══════════ 全部放行模式（cu-allow-all · 作者显式开关，默认关；急停/宿主/开关优先）══════════
+
+  /**
+   * 全部放行模式（作者显式开启，默认关）：两档作用域对齐 [[KillSwitch]]——
+   * 全局档（`all`）与会话档（`allowedSessions`）。开启后 CU 写类动作跳过逐条确认卡
+   * 直接执行；但 `desktop.write.enabled` 总开关、急停（KillSwitch）、宿主名单
+   * （HOST-PROTECTED）、禁区/密码框探针与熔断仍全部照常生效并优先于放行。
+   */
+  object AllowAll:
+
+    @volatile private var all: Boolean = false
+    private val allowedSessions: java.util.Set[String] =
+      java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
+
+    def enableAll(): Unit = all = true
+
+    def disableAll(): Unit = all = false
+
+    def enableSession(sessionId: String): Unit =
+      if sessionId.nonEmpty then allowedSessions.add(sessionId); ()
+
+    def disableSession(sessionId: String): Boolean =
+      if sessionId.nonEmpty then allowedSessions.remove(sessionId) else false
+
+    def isAll: Boolean = all
+
+    def isSessionAllowed(sessionId: String): Boolean =
+      sessionId.nonEmpty && allowedSessions.contains(sessionId)
+
+    def allowedSessionIds: List[String] =
+      import scala.jdk.CollectionConverters.*
+      allowedSessions.asScala.toList.sorted
+
+    def isAllowed(sessionId: String): Boolean =
+      all || isSessionAllowed(sessionId)
+
+    /** 测试装配点（全清）。 */
+    def reset(): Unit =
+      all = false
+      allowedSessions.clear()
+      ()
+
+  end AllowAll
+
+  // ══════════ 卡前总判定（AgentSessionExecution 与单测共用单点）══════════
+
+  enum PreCardOutcome:
+    case Allow(code: String)
+    case Ask
+    case Deny(code: String, message: String)
+
+  /**
+   * CU 写类卡前总判定：
+   * 身份/开关/静态宿主/禁区/凭据形状 → 急停（全局/会话，最优先）→ 熔断 →
+   * 只读禁区探针（目标存在性/解析后标题复跑宿主名单/密码框）→ 全部放行检查（默认关 ⇒ Ask；开 ⇒ Allow）。
+   */
+  def preCardDecision(
+    callerOk: Boolean,
+    verb: String,
+    input: JsonObject,
+    sessionId: String
+  ): IO[PreCardOutcome] =
+    writeEnabled.flatMap { switchOn =>
+      staticCheck(callerOk, switchOn, verb, input) match
+        case StaticDecision.Deny(code, message) =>
+          IO.pure(PreCardOutcome.Deny(code, message))
+        case StaticDecision.NeedRuntimeProbe =>
+          KillSwitch.blockedCode(sessionId) match
+            case Some(killCode) =>
+              IO.pure(PreCardOutcome.Deny(killCode, KillSwitch.blockedMessage(killCode)))
+            case None =>
+              DesktopWriteBreaker.blockedCode(sessionId) match
+                case Some(code) =>
+                  val msg = code match
+                    case CodeBreakerPaused =>
+                      s"写类熔断：本会话连续失败 $ConsecutiveFailureLimit 次，暂停 ${DesktopWriteBreaker.pauseRemainingSec(sessionId)}s（连败停 10 分钟）。"
+                    case _ =>
+                      s"写类熔断：本会话已达执行上限 $SessionLimit 次，写类全停（解锁需作者侧操作）。"
+                  IO.pure(PreCardOutcome.Deny(code, msg))
+                case None =>
+                  def passOrAsk: PreCardOutcome =
+                    if AllowAll.isAllowed(sessionId) then PreCardOutcome.Allow(CodeAllowAll)
+                    else PreCardOutcome.Ask
+
+                  if TargetFreeVerbs.contains(verb) then IO.pure(passOrAsk)
+                  else
+                    val spec = DesktopWrite.TargetSpec.fromInput(verb, input)
+                    DesktopWrite.executor.probeForbidden(spec).map {
+                      case None =>
+                        DesktopWriteBreaker.recordFailure(sessionId)
+                        PreCardOutcome.Deny(
+                          CodeTargetMissing,
+                          "目标窗口不存在（app/window 无法解析到可见窗口）——已落账并计一次连败（2 次连败将暂停写类 10 分钟）。"
+                        )
+                      case Some((info, _)) if DesktopPolicy.isHostName(info.title) =>
+                        PreCardOutcome.Deny(
+                          DesktopPolicy.HostProtectedCode,
+                          s"${DesktopPolicy.HostProtectedCode} — 解析后的窗口标题命中宿主名单（fail-closed），卡之前直接拒绝。"
+                        )
+                      case Some((_, hit)) =>
+                        runtimeCheck(hit) match
+                          case Some((code, message)) => PreCardOutcome.Deny(code, message)
+                          case None => passOrAsk
+                    }
+    }
+
+  end preCardDecision
 
   // ══════════ 卡面派生（permissionCardDetail 的写类投影；全部纯函数）══════════
 
   /** 动词人话名（卡横幅/问句用）。 */
   def humanVerb(verb: String): String = verb match
-    case "desktop_click"  => "桌面点击"
-    case "desktop_type"   => "桌面键入"
-    case "desktop_key"    => "桌面按键"
+    case "desktop_click" => "桌面点击"
+    case "desktop_type" => "桌面键入"
+    case "desktop_key" => "桌面按键"
     case "desktop_scroll" => "桌面滚动"
-    case "desktop_focus"  => "窗口聚焦"
-    case other            => other
+    case "desktop_focus" => "窗口聚焦"
+    case "desktop_record" => "桌面录制"
+    case other => other
 
   /** 卡首横幅标签（dangerLevel 2 ⇒ 「危险操作：桌面键入（desktop_type）」）。 */
   def levelLabel(verb: String): String = s"${humanVerb(verb)}（$verb）"
@@ -402,8 +593,7 @@ object DesktopWriteGate:
         Json.obj("keys" -> k.length.asJson, "credentialShape" -> credentialShape(k).asJson)
       case "desktop_click" =>
         val xy =
-          for
-            x <- num("x"); y <- num("y")
+          for x <- num("x"); y <- num("y")
           yield Json.obj("x" -> x.asJson, "y" -> y.asJson)
         val ctl = str(input, "control").map(c => Json.obj("control" -> c.asJson))
         val btn = Json.obj("button" -> str(input, "button").getOrElse("left").asJson)

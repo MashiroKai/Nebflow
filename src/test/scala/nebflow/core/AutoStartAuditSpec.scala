@@ -98,14 +98,26 @@ class AutoStartAuditSpec extends FunSuite:
   // ── 形态判定 ───────────────────────────────────────────────────────────
 
   test("isLauncherForm: 品牌 .cmd/.ps1 命中；-jar 形态不命中") {
-    assert(AutoStartAudit.isLauncherForm("powershell.exe", "-Command \"& 'C:\\Users\\a\\AppData\\Local\\stand\\stand.cmd' start --no-browser\""))
+    assert(
+      AutoStartAudit.isLauncherForm(
+        "powershell.exe",
+        "-Command \"& 'C:\\Users\\a\\AppData\\Local\\stand\\stand.cmd' start --no-browser\""
+      )
+    )
     assert(!AutoStartAudit.isLauncherForm("java.exe", "-jar \"C:\\dir\\stand-assembly-2026.11.30.4.jar\" start"))
   }
 
   test("looksEngineLike: java/-jar/品牌 jar 命中；Edge 更新命令不命中") {
-    assert(AutoStartAudit.looksEngineLike("powershell.exe", "-Command \"java.exe -jar C:\\x\\stand-assembly-1.jar start\""))
+    assert(
+      AutoStartAudit.looksEngineLike("powershell.exe", "-Command \"java.exe -jar C:\\x\\stand-assembly-1.jar start\"")
+    )
     assert(AutoStartAudit.looksEngineLike("cmd.exe", "/c stand.cmd start"))
-    assert(!AutoStartAudit.looksEngineLike("C:\\Program Files\\Microsoft\\EdgeUpdate\\MicrosoftEdgeUpdate.exe", "/installsource cronet"))
+    assert(
+      !AutoStartAudit.looksEngineLike(
+        "C:\\Program Files\\Microsoft\\EdgeUpdate\\MicrosoftEdgeUpdate.exe",
+        "/installsource cronet"
+      )
+    )
   }
 
   // ── winsort 排名（诊断读数）────────────────────────────────────────────
@@ -147,7 +159,11 @@ class AutoStartAuditSpec extends FunSuite:
       installedDirNewest = Some("stand-assembly-2026.12.1.0.jar")
     )
     assert(findings.exists(f => f.severity == "ok" && f.message.contains(jarName)))
-    assert(findings.exists(f => f.severity == "info" && f.message.contains("stand-assembly-2026.12.1.0.jar") && f.message.contains("重登记")))
+    assert(
+      findings.exists(f =>
+        f.severity == "info" && f.message.contains("stand-assembly-2026.12.1.0.jar") && f.message.contains("重登记")
+      )
+    )
     assert(!findings.exists(_.severity == "high"))
   }
 
@@ -209,9 +225,11 @@ class AutoStartAuditSpec extends FunSuite:
       "-jar C:\\old\\nebflow-assembly-1.jar start",
       Some("S-1-5-21-1")
     )
-    assert(AutoStartAudit.classify("MyOldEngine", elevatedEngine, None, None).exists(f =>
-      f.severity == "high" && f.message.contains("HighestAvailable")
-    ))
+    assert(
+      AutoStartAudit
+        .classify("MyOldEngine", elevatedEngine, None, None)
+        .exists(f => f.severity == "high" && f.message.contains("HighestAvailable"))
+    )
   }
 
   test("classify 非产品用户任务: 引擎形态 ⇒ high；普通用户任务 ⇒ info") {

@@ -1,41 +1,54 @@
 /* Browser takeover: shared Canvas surface and compact mobile toolbar. */
 .takeover-viewer { display:flex; flex-direction:column; min-height:0; height:100%; position:relative; }
 .takeover-title { margin:0; padding:var(--ds-space-3); color:var(--color-frame-text, var(--color-text)); background:var(--color-bg); position:relative; z-index:2; }
-/* Takeover controls use the Canvas floating-button family and row pitch. */
-.takeover-viewer > .takeover-zoom-out { left:var(--ds-space-4); }
-.takeover-viewer > .takeover-zoom-in { left:calc(var(--ds-space-4) + var(--cv-row-pitch-lg)); }
-.takeover-viewer > .takeover-select { left:calc(var(--ds-space-4) + 2 * var(--cv-row-pitch-lg)); }
-.takeover-viewer > .takeover-more { left:calc(var(--ds-space-4) + 3 * var(--cv-row-pitch-lg)); }
-.takeover-viewer > .takeover-finish { left:calc(var(--ds-space-4) + 4 * var(--cv-row-pitch-lg)); }
-.takeover-menu:not([hidden]) { position:absolute; left:var(--ds-space-4); bottom:calc(var(--ds-space-4) + var(--cv-row-pitch-lg)); z-index:11; display:flex; align-items:center; background:var(--color-surface); border-radius:var(--ds-radius-md); }
-.takeover-menu .takeover-status { display:block; padding:var(--ds-space-2); }
+/* Takeover/watch action buttons sit right after .canvas-zoom-bar on desktop. */
+.takeover-viewer > .nf-watch-bridge,
+.takeover-viewer > .takeover-more,
+.takeover-viewer > .takeover-finish {
+  position: absolute;
+  bottom: 16px;
+  width: var(--cv-size-circle-lg);
+  height: var(--cv-size-circle-lg);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 10;
+  color: var(--color-text);
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.takeover-viewer > .nf-watch-bridge {
+  left: calc(var(--ds-space-4) + var(--takeover-zoom-w, 48px) + var(--ds-space-2));
+}
+.takeover-viewer > .nf-watch-bridge[hidden] { display: none; }
+.takeover-viewer > .takeover-select { left: calc(var(--ds-space-4) + var(--takeover-zoom-w, 48px) + var(--ds-space-2)); }
+.takeover-viewer > .takeover-more { left: calc(var(--ds-space-4) + var(--takeover-zoom-w, 48px) + var(--ds-space-2) + var(--cv-row-pitch-lg)); }
+.takeover-viewer > .takeover-finish { left: calc(var(--ds-space-4) + var(--takeover-zoom-w, 48px) + var(--ds-space-2) + 2 * var(--cv-row-pitch-lg)); }
+.takeover-menu:not([hidden]) { position:absolute; left:calc(var(--ds-space-4) + var(--takeover-zoom-w, 48px) + var(--ds-space-2) + var(--cv-row-pitch-lg)); bottom:calc(var(--ds-space-4) + var(--cv-row-pitch-lg)); z-index:11; display:flex; align-items:center; background:var(--color-surface); border-radius:var(--ds-radius-md); box-shadow:var(--cv-shadow); }
 .takeover-viewer > .takeover-finish,
 .takeover-viewer > .takeover-finish:hover,
 .takeover-viewer > .takeover-finish:active,
-.takeover-viewer > .takeover-finish.active { background:var(--color-primary); color:#101820; }
+.takeover-viewer > .takeover-finish.active { background:var(--color-primary); color:#101820; border:1px solid transparent; }
 @media (hover: hover) { .takeover-viewer > .takeover-finish:hover { transform:scale(var(--cv-hover-scale, 1.05)); } }
 .takeover-viewer > .takeover-finish:active { transform:scale(var(--cv-active-scale, 0.96)); }
 .takeover-menu button { min-height:44px; min-width:44px; }
-.takeover-status { flex:1; color:var(--color-frame-text, var(--color-text)); }
-/* BU 按需围观入口批 · 支3（2026-12-02 · 设计稿 §三）：围观签控制行——状态行 +
-   「接入接管」桥同处一枚左下浮层（.takeover-menu 同位同形）；缩放对沿用
-   .canvas-source-toggle 现状绝对槽（left 槽位在 .takeover-zoom-* 上）。 */
-.takeover-viewer > .nf-watch-status {
+/* On-demand exception/status notice below top safe area (zero text in normal watch). */
+.takeover-viewer > .nf-watch-notice {
   position: absolute;
+  top: calc(var(--cv-safe-top, 56px) + var(--ds-space-2));
   left: var(--ds-space-4);
-  bottom: calc(var(--ds-space-4) + var(--cv-row-pitch-lg));
+  right: var(--ds-space-4);
   z-index: 11;
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-2);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-radius: var(--ds-radius-md);
   background: var(--color-surface);
-  border-radius: var(--ds-radius-badge);
-  max-width: calc(100% - 2 * var(--ds-space-4));
-  padding: var(--ds-space-1) var(--ds-space-1h);
+  color: var(--color-frame-text, var(--color-text));
+  box-shadow: var(--cv-shadow);
+  font-size: var(--ds-fs-body);
 }
-.takeover-viewer > .nf-watch-status .takeover-status { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.takeover-viewer > .nf-watch-status .nf-watch-bridge { position: static; flex: none; }
-.takeover-viewport { overflow:auto; min-height:0; flex:1; padding:var(--ds-space-3); background:var(--color-bg); }
+.takeover-viewer > .nf-watch-notice[hidden] { display: none; }
+.takeover-viewport { overflow:auto; min-height:0; flex:1; padding-inline:var(--ds-space-3); padding-bottom:max(var(--ds-space-3), var(--canvas-bottom-clearance, 0px)); scroll-padding-bottom:var(--canvas-bottom-clearance, 0px); background:var(--color-bg); }
 .takeover-stage { position:relative; width:max-content; max-width:100%; margin-inline:auto; }
 .takeover-image { display:block; max-width:100%; max-height:75vh; touch-action:none; border-radius:var(--ds-radius-md); box-shadow:var(--cv-shadow); }
 .takeover-elements { position:absolute; inset:0; pointer-events:none; }
@@ -3961,97 +3974,6 @@ mark.nf-find-current { background: rgba(94, 106, 210, 0.55); color: #fff; border
   100% { background: transparent; box-shadow: none; }
 }
 
-/* ── Wiki graph · canvas face (wiki-graph redesign 2026-10-21 batch;
-      控制面迁左栏 author order: canvas = graph body + hover tooltip ONLY) ── */
-/* The design-doc implementation (docs/design/wiki-graph-redesign-design.
-   zh-CN.md §4): a graphite surface aligned with mystand.space — no aurora
-   wash, no glass stack, no accent hue. The palette lives in scoped --wg-*
-   tokens on the pane (the exact §4 two-theme table); the canvas reads them
-   via getComputedStyle, the DOM via var(). Visibility still rides the canvas
-   tab mechanism (.canvas-tab-pane / .active) — no display declaration here:
-   a display:flex on the bare pane class would win the cascade over
-   .canvas-tab-pane's display:none (same specificity, later in source).
-   The control face itself lives in the LEFT COLUMN (sidebar.css-adjacent
-   styles further down, #wiki-graph-side) — this block only dresses the
-   canvas pane: canvas + tooltip (+ the mobile-layer panebar). */
-.wiki-graph-pane {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip);
-  --wg-background: #f5f6f7;
-  --wg-card: #ffffff;
-  --wg-foreground: #141416;
-  --wg-muted: #6f727b;
-  --wg-border: #e8e9ec;
-  position: relative;
-  flex-direction: column;
-  overflow: hidden;
-  background: var(--wg-background);
-  color: var(--wg-foreground);
-}
-@media (prefers-color-scheme: dark) {
-  .wiki-graph-pane {
-    --wg-background: #101112;
-    --wg-card: #1b1c1e;
-    --wg-foreground: #f2f2f4;
-    --wg-muted: #8f929b;
-    --wg-border: #313236;
-  }
-}
-
-/* The canvas fills the whole pane — the tooltip floats above it. An
-   absolutely-positioned REPLACED element keeps its intrinsic height under
-   bare `inset: 0`, so the explicit 100%/100% is load-bearing: without it the
-   bitmap never learns the pane grew and ResizeObserver never fires. */
-.wiki-canvas {
-  position: absolute; inset: 0;
-  width: 100%; height: 100%;
-  display: block;
-  cursor: default;
-  background: transparent;
-  /* 触摸即拖批（2026-11-01 作者令「图谱默认可直接拖动/平移，不需要模式切换」）：
-     画布无滚动语义，touch-action 收归指针管线 —— 修前默认 auto 让浏览器手势
-     接管触屏拖动（≈2 个 move 后 pointercancel），手机端图谱永远拖不动；
-     桌面鼠标路径零影响（touch-action 只约束触屏/滚轮默认行为，wheel 已
-     preventDefault）。双指捏合缩放走 wikiGraph.js pinch 管线。 */
-  touch-action: none;
-}
-.wiki-canvas.grabbing { cursor: grabbing; }
-.wiki-canvas.hovering { cursor: pointer; }
-
-/* Hover tooltip (control surface, not a control): frosted card material —
-   the same --glass-* / --frost-shadow single source as the left-panel search
-   box and chips (2026-10-22 全站一套毛玻璃 author order; 段落级引用批 moves the
-   tip onto it). Pane-local (position:absolute inside the relative+hidden pane
-   — can never surface over the conversation UI); pointer-events:none keeps
-   the canvas live underneath. Light/dark both ride prefers-color-scheme via
-   the sapphire tokens + the --wg-* pane palette. */
-.wg-tip {
-  position: absolute; z-index: 30; display: none; max-width: 320px;
-  background: var(--glass-bg, var(--wg-card));
-  border: 1px solid var(--glass-border, var(--wg-border));
-  border-radius: var(--ds-radius-xl); padding: var(--ds-space-block-y) 14px;
-  box-shadow: var(--frost-shadow, 0 8px 28px rgba(0, 0, 0, 0.10));
-  pointer-events: none;
-  color: var(--wg-foreground);
-}
-.wg-tip .tt { font-weight: 500; font-size: var(--ds-fs-body); margin-bottom: var(--ds-space-1); word-break: break-all; }
-.wg-tip .ts {
-  color: var(--wg-muted); font-size: var(--ds-fs-hint);
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-}
-.wg-tip .td { color: var(--wg-muted); font-size: var(--ds-fs-meta); margin-top: var(--ds-space-1h); font-variant-numeric: tabular-nums; }
-
-/* Paragraph-snapshot mode (段落级引用批): the § title + the target PARAGRAPH,
-   not the whole doc — a slightly wider window with a 6-line clamp. */
-.wg-tip.para { max-width: 360px; }
-.wg-tip.para .tt { color: var(--wg-foreground); }
-.wg-tip.para .ts {
-  -webkit-line-clamp: 6;
-  line-height: 1.55;
-  margin-bottom: var(--ds-space-half);
-}
-.wg-tip.para .td { color: var(--color-frame-text-dim, var(--wg-muted)); }
-
 /* ═══════════════════════════════════════════════════════════════════════════
  * 悬浮小弹层族（popover family）—— canvas 文件说明卡 × 词条释义弹层
  * canvas-popup-unify 批 2026-11-22 · 作者令逐字：
@@ -4367,252 +4289,10 @@ body.mobile-layer #canvas-refback-btn {
   height: 32px;
 }
 
-/* ── Compact in-pane bar — MOBILE LAYER ONLY. The phone shell hosts the pane
-   full-page and has no left column, so search/chips/stats ride inside the
-   pane (wikiGraph.js builds .wg-panebar; display:none everywhere else so the
-   desktop canvas stays a pure graph). */
-.wg-panebar { display: none; }
-body.mobile-layer #mobile-pages .wg-panebar {
-  position: absolute; top: 10px; left: 12px; right: 12px; z-index: 6;
-  display: flex; flex-direction: column; gap: var(--ds-space-2);
-  pointer-events: none;
-}
-body.mobile-layer #mobile-pages .wg-panebar > * { pointer-events: auto; }
-body.mobile-layer #mobile-pages .wg-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-
 @media (prefers-reduced-motion: reduce) {
   .nf-findbar { animation: none; }
   .canvas-md-viewer .nf-jump-flash { animation: none; background: rgba(94, 106, 210, 0.18); }
 }
-
-/* ═══════════════════════════════════════════════════════════════════════
-   Wiki graph · LEFT-COLUMN control face (#wiki-graph-side)
-   (控制面迁左栏 author order, 2026-10-21)
-   ═══════════════════════════════════════════════════════════════════════
-   Mounted inside #panel-sessions as #explorer-section's sibling. While the
-   wiki graph is the visible canvas content, body.wg-side-active swaps the
-   explorer for this face; any other state restores the explorer. The face
-   wears the sidebar's own glass material (--color-frame-* / --glass-*)
-   instead of the canvas graphite palette — one glass card, one text family;
-   light/dark rides prefers-color-scheme like every other sidebar face. */
-.wg-side {
-  display: none;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  gap: var(--ds-space-inline-gap);
-  padding: var(--ds-space-half) var(--ds-space-3) var(--ds-space-block-y);
-  overflow: hidden;
-  container-type: inline-size;
-  container-name: wgside;
-}
-body.wg-side-active #panel-sessions .wg-side { display: flex; }
-body.wg-side-active #panel-sessions #explorer-section { display: none; }
-
-.wg-side-head { flex: none; padding: var(--ds-space-half) var(--ds-space-half) 0; }
-.wg-side-title {
-  font-size: var(--ds-fs-meta); font-weight: 600; color: var(--color-frame-text-muted);
-  text-transform: uppercase; letter-spacing: 0.5px;
-}
-
-/* Project switcher (#744-B): one vault = one graph; glass-chip material —
-   same --glass-* family as .wg-search below (禁各画各的). */
-.wg-switch { margin-top: var(--ds-space-1h); }
-/* F 批 2026-11-17（下拉统一）：select 被 .nf-select 包裹后，块容器里的
-   width:100% 填充职责上移到包裹层（display:grid = 块级填满）。 */
-.wg-switch .nf-select { display: grid; width: 100%; }
-.wg-switch-select {
-  width: 100%;
-  color: var(--color-frame-text); font: inherit; font-size: var(--ds-fs-hint);
-  padding: var(--ds-space-1h) var(--ds-space-2);
-  cursor: pointer;
-  appearance: none;
-}
-/* 造型 + 焦点态 + 原生下拉箭头：归 css/inputSurface.css（输入面唯一标准批
-   2026-11-06；`.wg-switch-select` 登记在标准的下拉成员表里）。 */
-.wg-switch-select option {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip); color: var(--color-frame-text); background: var(--color-surface, #fff); }
-
-/* Breadcrumb row (#744-B drill-in views): X › sub › …, last crumb static. */
-.wg-crumbs { flex: none; font-size: var(--cv-hint-fs-m); font-weight: var(--cv-hint-fw); line-height: var(--cv-hint-lh-m); color: var(--cv-hint-color); padding: 0 var(--ds-space-half); }
-.wg-crumbs .crumb {
-  border: 0; background: transparent; padding: 0; font: inherit; font-size: var(--ds-fs-hint);
-  color: var(--color-frame-text-muted); cursor: pointer;
-}
-@media (hover: hover) {
-  .wg-crumbs button.crumb:hover { color: var(--color-frame-text); text-decoration: underline; }
-}
-
-.wg-crumbs .crumb.cur { color: var(--color-frame-text); font-weight: 500; cursor: default; }
-
-/* Search + chips (shared with the mobile panebar). Material = frosted 标准
-   （2026-10-22 作者令：与 chat header 同一套 --glass-bg/--glass-blur/
-   --glass-border/--frost-shadow，禁各画各的）。 */
-.wg-search {
-  flex: none;
-  display: flex; align-items: center; gap: var(--ds-space-2);
-  background: var(--glass-bg);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--ds-radius-button); padding: var(--ds-space-1h) var(--ds-space-inline-x);
-  box-shadow: var(--frost-shadow);
-}
-/* 焦点态：输入面唯一标准批（2026-11-06）—— 容器不再变蓝边。此前
-   `:focus-within` 把整条搜索胶囊的描边换成 --glass-etched-border-focus（蓝族
-   rgba(91,127,191)），是作者实拍「到处是蓝框」的一处；现在焦点可见性由内层
-   裸件在标准里拿键盘环承担，外壳保持玻璃静息态。 */
-.wg-search svg { flex: none; color: var(--color-frame-text-muted); }
-.wg-search-input {
-  color: var(--color-frame-text); font: inherit; font-size: var(--ds-fs-hint); width: 100%;
-}
-/* 裸件（无底/无边/无环）：归 css/inputSurface.css 的裸件成员表。 */
-/* 占位（placeholder 形态）：色走 dim 令牌、透明度归 1（修前只写 muted，暗档
-   与输入本体几乎同色 ⇒ 占位不像占位）。 */
-.wg-search-input::placeholder { font-size: var(--cv-hint-fs-placeholder); font-weight: var(--cv-hint-fw); color: var(--cv-hint-color-dim); opacity: 1; }
-.wg-chips { display: flex; gap: var(--ds-space-1h); flex-wrap: wrap; }
-/* chips 与搜索框同属 frosted 家族（2026-10-22 作者令「全站一套毛玻璃」）：
-   --glass-bg / blur(--glass-blur) saturate(1.4) / --glass-border /
-   --frost-shadow —— 与 chat header 同 token，仅无 sapphire-refraction 顶缘线
-   （小控件不挂折射线）。`.on` = 选中态 accent 材质，不在本契约内。 */
-.wg-chip {
-  border: 1px solid var(--glass-border); background: var(--glass-bg);
-  box-shadow: var(--frost-shadow);
-  color: var(--color-frame-text-muted); border-radius: var(--ds-radius-pill); padding: var(--ds-space-1) var(--ds-space-inline-x);
-  font: inherit; font-size: var(--ds-fs-hint); cursor: pointer; outline: none;
-  white-space: nowrap;
-}
-.wg-chip:hover { color: var(--color-frame-text); }
-.wg-chip:focus-visible { border-color: var(--glass-etched-border-focus, var(--color-frame-active)); }
-.wg-chip.on {
-  background: var(--color-frame-active); border-color: var(--color-frame-active);
-  color: var(--color-frame-text-bright);
-}
-
-/* Detail card (选中节点详情卡 — the sidebar replacement of the floating
-   preview card): 徽标 / 摘要 / 目录 / 引出 / 被引 / 路径 / 打开文档. */
-.wg-detail {
-  flex: 1; min-height: 60px;
-  overflow-y: auto; overscroll-behavior: contain;
-  border-top: 1px solid var(--color-frame-border);
-  padding-top: var(--ds-space-block-y);
-}
-/* 详情区空态（empty 形态，H 档 12/400/1.45/muted）：修前 dim + `--ds-fs-hint`
-   —— 全屏唯一文案却用最淡档，与规范「空态主体走 H/muted」不符。 */
-.wg-detail-empty {
-  font-size: var(--cv-hint-fs-h);
-  font-weight: var(--cv-hint-fw);
-  line-height: var(--cv-hint-lh-h);
-  color: var(--cv-hint-color);
-  padding: var(--ds-space-half) 0 var(--ds-space-1h);
-}
-.wg-detail-body header {
-  display: flex; align-items: flex-start; justify-content: space-between; gap: var(--ds-space-2);
-}
-.wg-detail-body h2 { font-size: var(--ds-fs-subtitle); font-weight: 500; line-height: 1.4; word-break: break-all; }
-.wg-detail-body .close {
-  flex: none; width: 22px; height: 22px;
-  border: 0; background: transparent; color: var(--color-frame-text-muted); cursor: pointer;
-  border-radius: var(--ds-radius-chip); font-size: var(--ds-fs-subtitle); line-height: 22px;
-}
-.wg-detail-body .close:hover { color: var(--color-frame-text); background: var(--color-frame-hover); }
-.wg-detail-body .badges { display: flex; gap: var(--ds-space-1); flex-wrap: wrap; margin: var(--ds-space-1h) 0 var(--ds-space-2); }
-.wg-detail-body .badge {
-  font-size: var(--ds-fs-meta); color: var(--color-frame-text-muted);
-  border: 1px solid var(--color-frame-border); border-radius: var(--ds-radius-pill); padding: var(--ds-space-hair) var(--ds-space-2);
-}
-.wg-detail-body .summary { color: var(--color-frame-text-muted); font-size: var(--ds-fs-hint); line-height: 1.5; margin: 0 0 var(--ds-space-stack-gap); }
-.wg-detail-body h3 {
-  font-size: var(--ds-fs-meta); font-weight: 500; color: var(--color-frame-text-muted); letter-spacing: .8px;
-  margin: var(--ds-space-3) 0 var(--ds-space-1h); text-transform: uppercase;
-}
-.wg-detail-body ul { list-style: none; margin: 0; padding: 0; }
-.wg-detail-body li { margin: var(--ds-space-1) 0; }
-.wg-detail-body li.ghost { color: var(--color-frame-text-dim); }
-.wg-detail-body .ref-anchor {
-  color: var(--color-frame-text-dim); font-size: var(--ds-fs-meta);
-  margin-left: var(--ds-space-1h); font-variant-numeric: tabular-nums; word-break: break-all;
-}
-.wg-detail-body .ref {
-  border: 0; background: transparent; padding: 0; font: inherit; font-size: var(--ds-fs-hint); cursor: pointer;
-  color: var(--color-frame-text); text-align: left; display: block; width: 100%;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.wg-detail-body .ref:hover { text-decoration: underline; }
-.wg-detail-body .path {
-  font: var(--ds-fs-meta) ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--color-frame-text-muted); word-break: break-all;
-  background: var(--glass-control-bg); border-radius: var(--ds-radius-input); padding: var(--ds-space-1h) var(--ds-space-2); margin-top: var(--ds-space-stack-gap);
-}
-.wg-detail-body .openbtn {
-  margin-top: var(--ds-space-stack-gap); width: 100%; padding: var(--ds-space-2) 0;
-  border: 1px solid var(--color-frame-text-bright); border-radius: var(--ds-radius-button);
-  background: var(--color-frame-text-bright); color: var(--color-surface);
-  font: inherit; font-size: var(--ds-fs-btn); font-weight: 500; cursor: pointer;
-}
-.wg-detail-body .openbtn:hover { opacity: .88; }
-
-/* Broken-reference section (断链清单 — fixed block, not an overlay): vault
-   errors first, then the unresolved list; a row selects its SOURCE document
-   on the canvas. Hidden entirely when nothing is broken. */
-.wg-broken {
-  flex: none; max-height: 132px; overflow-y: auto; overscroll-behavior: contain;
-  border-top: 1px dashed var(--color-frame-border);
-  padding-top: var(--ds-space-2);
-}
-.wg-broken.none { display: none; }
-.wg-broken h3 {
-  font-size: var(--ds-fs-meta); font-weight: 500; color: var(--color-frame-text-muted);
-  letter-spacing: .8px; margin: 0 0 var(--ds-space-1h); text-transform: uppercase;
-}
-.wg-broken .row {
-  display: block; width: 100%; text-align: left;
-  border: 0; background: transparent; padding: 0; font: inherit;
-  font-size: var(--ds-fs-meta); color: var(--color-frame-text-muted); margin: var(--ds-space-1) 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
-}
-.wg-broken .row b { color: var(--color-frame-text); font-weight: 500; }
-.wg-broken .row:hover b { text-decoration: underline; }
-.wg-broken .row.more { cursor: default; }
-
-/* Stats line (统计行): N 篇文档 · N 条引用 · N 条未解析.
-   canvas-hint-text 批：foot 形态 ⇒ M 档（11/500/1/muted），修前写的是
-   `--ds-fs-hint`(12) + muted —— 与同面板的图例行（M 档）字号不一致。 */
-.wg-stats {
-  flex: none; padding-top: var(--ds-space-2);
-  border-top: 1px solid var(--color-frame-border);
-  font-size: var(--cv-hint-fs-m);
-  font-weight: var(--cv-hint-fw-s);
-  line-height: var(--cv-hint-lh-m);
-  color: var(--cv-hint-color);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Input-convention legend line (图例注明, 作者令 2026-10-22): the wheel/pinch
-   contract lives here — the canvas itself stays pure.
-   canvas-hint-text 批：divider 形态 ⇒ M 档 / dim（原样即 M + dim，改写只为
-   让字档来源单点 = css/canvasHint.css 的三字档令牌）。 */
-.wg-hint {
-  flex: none; padding-top: var(--ds-space-1);
-  font-size: var(--cv-hint-fs-m);
-  font-weight: var(--cv-hint-fw);
-  line-height: var(--cv-hint-lh-m);
-  color: var(--cv-hint-color-dim);
-}
-
-/* Narrow panel (container query — the sidebar column is resizable; the
-   先例 face keyed off the pane width, this one keys off the face width). */
-@container wgside (max-width: 209px) {
-  .wg-side { gap: var(--ds-space-2); padding: var(--ds-space-half) var(--ds-space-2) var(--ds-space-2); }
-  .wg-chip { padding: var(--ds-space-half) var(--ds-space-2); font-size: var(--ds-fs-meta); }
-  .wg-detail-body h2 { font-size: var(--ds-fs-body); }
-  .wg-detail-body .summary { font-size: var(--ds-fs-hint); }
-  .wg-broken .row { font-size: var(--ds-fs-meta); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .wg-detail-body, .wg-broken { scroll-behavior: auto; }
-}
-
 
 /* ═══════════════ UI 批⑧ canvas 单卡独立窗口 ═══════════════
    主窗：卡头 toggle（独立 ⧉ / 合并 ⇲ 同位换形）+ 独立中轻态浮标（占位不消失）；

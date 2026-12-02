@@ -75,7 +75,7 @@ object LoginGuard:
               Refusal(
                 LoginCode,
                 s"This machine is already signed in as '$current' (single instance, single port) — " +
-                  s"run 'stand logout' first, then 'stand login' to sign in as '$targetAccountSub'. " +
+                  s"switch accounts with 'stand switch', or run 'stand logout' first and then 'stand login' to sign in as '$targetAccountSub'. " +
                   s"($LoginCode)"
               )
             )

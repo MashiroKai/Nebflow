@@ -59,7 +59,7 @@ const INDEX_STORAGE_KEY = 'nfFileCacheV1';
 /** Cache Storage 里的哑 URL 前缀（Cache.put 需要 http(s) Request；.invalid 保留 TLD）。 */
 const DUMMY_URL_PREFIX = 'https://nf-cache.invalid/';
 
-/** @typedef {{ size: number, at: number, last: number, ver: string, hash: string, cid: string, bucket: 'local'|'device'|'server', srcPath: string }} NfCacheMeta */
+/** @typedef {{ size: number, at: number, last: number, ver: string, hash: string, contentCid?: string, cid: string, bucket: 'local'|'device'|'server', srcPath: string }} NfCacheMeta */
 /** @typedef {{ size: number, refs: number }} NfCacheContent */
 /** @typedef {{ v: number, bytes: number, order: string[], meta: Record<string, NfCacheMeta>, contents: Record<string, NfCacheContent> }} NfCacheIndex */
 
@@ -251,9 +251,9 @@ async function evictToBudget(keep, bucket) {
  * 命中读数：键在场且未过 TTL ⇒ Blob（LRU touch；字节按 cid 取——多键同内容共享
  * 一份）。否则按未命中处理并**顺手清掉**过期/孤儿条目。绝不抛（缓存故障 ⇒ 未命中，
  * 回到档3 取数腿）。
- * @param {string} cacheKey @returns {Promise<Blob|null>}
+ * @param {string} cacheKey @param {string} [expectedCid] @returns {Promise<Blob|null>}
  */
-export async function nfCachedBlob(cacheKey) {
+export async function nfCachedBlob(cacheKey, expectedCid) {
   if (!cacheKey || !configNow().enabled) return null;
   loadIndex();
   const meta = index.meta[cacheKey];
@@ -261,6 +261,11 @@ export async function nfCachedBlob(cacheKey) {
   const now = Date.now();
   if (now - meta.at >= configNow().ttlMs) {
     await dropEntry(cacheKey); // 过期：按未命中，重取即刷新
+    return null;
+  }
+  if (expectedCid && meta.contentCid !== expectedCid) {
+    await dropEntry(cacheKey);
+    freshOnce.add(cacheKey);
     return null;
   }
   const store = await cacheStore();
@@ -310,7 +315,7 @@ export async function nfCacheLookupByHash(hash16) {
  *
  * @param {string} cacheKey @param {Blob} blob @param {string} [version]
  *   取数时顺手拿到的版本读数（`size:mtimeMs`；仅记录，命中判据 = TTL）
- * @param {{ hash?: string, srcPath?: string, bucket?: 'local'|'device'|'server' }} [opts]
+ * @param {{ hash?: string, contentCid?: string, srcPath?: string, bucket?: 'local'|'device'|'server' }} [opts]
  * @returns {Promise<void>}
  */
 export async function nfCachePut(cacheKey, blob, version, opts) {
@@ -344,7 +349,7 @@ export async function nfCachePut(cacheKey, blob, version, opts) {
   }
   index.meta[cacheKey] = {
     size: blob.size, at: now, last: now, ver: String(version || ''),
-    hash: (opts && opts.hash) || '', cid, bucket, srcPath: (opts && opts.srcPath) || '',
+    hash: (opts && opts.hash) || '', contentCid: (opts && opts.contentCid) || '', cid, bucket, srcPath: (opts && opts.srcPath) || '',
   };
   const i = index.order.indexOf(cacheKey);
   if (i >= 0) index.order.splice(i, 1);
@@ -574,32 +579,18 @@ export async function nfViewerSource(p) {
   const wNum = Number(width);
   const previewW = Number.isFinite(wNum) && wNum > 0 ? Math.round(wNum) : 0;
   const cacheKey = 'nf:' + absPath + (previewW ? '@w' + previewW : '');
-  const hit = await nfCachedBlob(cacheKey);
+  const nfTicket = await import('./nfTicket.js');
+  const ticketedUrl = await nfTicket.contentAddressedUrl(absPath, previewW || undefined, { freshMeta: true });
+  let currentCid = nfTicket.cidOf(absPath);
+  const hit = await nfCachedBlob(cacheKey, currentCid);
   if (hit) {
     const typed = ensureBlobType(hit, absPath);
     const url = trackViewerUrl(pane || document.body, URL.createObjectURL(typed));
     return { url, cached: true };
   }
-  // 未命中：票据链（动态 import——静态边会成环：nfTicket ← viewers/shared ← …）。
-  // 铸票改走**合帧批量**出口（二次加载清剿批 2026-10-24）：账本接入的消费面
-  // （设备内联图/多图 markdown/搜索缩略）同帧 N 个未命中各调一次本函数，逐个
-  // `ticketUrl` 会退化成 N 发 POST /api/nf-ticket；`queuedTicketUrl` 把同一
-  // setTimeout(0) 窗内的铸票合成一次（imgdoor #542 档1 同款语义，N 图 ≤ 1 铸票）。
-  // 大文件 LAN 直传腿（console-fastpath 批·腿③）：≥4MiB 且近路在册 ⇒ 绝对
-  // URL 跨源直取（凭据仍 ticket，服务端 CORS/PNA 已放）；否则原票据腿。
-  // 同键**并发**未命中（在飞合流表）：合流为恰一次抓取（见 viewerFetchInFlight
-  // 头注）——首发起者跑全腿，分身等同一枚 promise。自愈腿（Pop 图片 403 批
-  // 2026-10-24）在合流腿**内部**：首发起者的重铸重试惠及全体分身（同 promise）。
   let shared = viewerFetchInFlight.get(cacheKey);
   if (!shared) {
     shared = (async () => {
-      const nfTicket = await import('./nfTicket.js');
-      // 按对象复用批（2026-11-18·第 1 件）：URL 取**内容寻址优先**形态 ——
-      // `contentAddressedUrl` 在铸票应答带回 cid（且非流式件）时给
-      // `/api/nf-obj/<cid>/<name>`，与 Card/iframe 腿（injectTickets 同一升级）
-      // **逐字同 URL** ⇒ 第二条腿是浏览器 HTTP 缓存命中（零字节、零请求）。
-      // cid 缺席（旧 mock / 大件）⇒ 逐字回落既有票据 URL，行为零差异。
-      const ticketedUrl = await nfTicket.contentAddressedUrl(absPath, previewW || undefined);
       // 预览腿**不**走大件 LAN 直传（那是整件直取的腿）：预览字节小，走近路无所得，
       // 且直传 URL 不带 `w` ⇒ 会把整件取回（正好是本腿要避免的）。
       let url = (previewW ? null : await nfTicket.largeFileDirectUrl(absPath)) || ticketedUrl;
@@ -631,6 +622,7 @@ export async function nfViewerSource(p) {
               throw e;
             }
             const fresh = await nfTicket.reMint(absPath);
+            currentCid = nfTicket.cidOf(absPath) || currentCid;
             if (fresh && fresh !== url && /[?&]ticket=/.test(fresh)) {
               url = fresh;
               continue;
@@ -641,9 +633,10 @@ export async function nfViewerSource(p) {
       }
       if (!res) throw new Error('nfViewerSource: fetch failed');
       freshOnce.delete(cacheKey);   // 新字节已到手 ⇒ 复用面重新放行
-      // 入账带 hash（设备取件腿已知时）+ srcPath（事件失效/对账的路径锚）。
+      // 入账带 hash（设备取件腿已知时）+ contentCid（内容变更校验）+ srcPath（事件失效/对账的路径锚）。
       void nfCachePut(cacheKey, res.blob, res.version, {
         hash: knownHashes.get(cacheKey) || '',
+        contentCid: currentCid,
         srcPath: absPath,
       });
       return res.blob;

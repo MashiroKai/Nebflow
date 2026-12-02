@@ -1,6 +1,6 @@
 # 贡献指南
 
-本指南面向为本仓库提交变更的开发者，覆盖环境准备、构建、测试与分支/提交/PR 规范。开发在内部 USTC Git 实例（`https://git.ustc.edu.cn/kaiyu/nebflow`）上进行，不接受外部 PR；GitHub 仓（`github.com/MashiroKai/Nebflow`）就地冻结为只读历史存档，不再接收推送、issue 与 PR。
+本指南面向为本仓库提交变更的开发者，覆盖环境准备、构建、测试与分支/提交/PR 规范。日常开发在内部 USTC Git 实例（`git.ustc.edu.cn:kaiyu/stand`）上进行；GitHub 仓（`github.com/MashiroKai/Nebflow`，远端 `origin`）作为现行的持续集成（CI）与发布仓使用。
 
 ## 环境准备
 
@@ -144,6 +144,29 @@ USTC 保护与旧分支清理由作者按[保护清单](CONTRIBUTING.md#ustc-ser
 
 - **Scala 3**（3.5.2，缩进语法）。格式由 scalafmt 与 scalafix 强制——`make check` 运行 `sbt scalafmtCheckAll "scalafix --check"`。编译器开 `-Xfatal-warnings`：修掉 warning，而不是压制它。
 - **前端**是原生 JS，没有 TypeScript 构建步骤。`scripts/run-checks.mjs` 是 checkout 静态检查成员的单一注册表；先运行 `npm ci` 安装锁定工具，不会隐式下载编译器或 linter。
+
+### Windows 无窗执行
+
+- Windows 上所有计划任务注册（`\NebflowGuard`、`\NebflowAutoStart`、`StandApplyRestart`、doctor/drill 任务）与 fire-and-forget 控制台助手必须走 `nebflow.shared.WindowlessTaskAction`（`wrapTaskAction` / `wrapHeadlessProcess`）。禁止不经 `WindowlessTaskAction` 直接在 `<Exec>` 中调用 `powershell.exe` / `cmd.exe` / `java.exe` / `.cmd`。
+- 必须保留 `<LogonType>InteractiveToken</LogonType>`（网关子进程与窗口聚焦需要交互式会话，严禁切到 `S4U` 或非交互式登录）。Win11（`build >= 22000`）走 `conhost.exe --headless`，更早版本回退 `-WindowStyle Hidden`。
+- 禁止用 `scala.sys.process..!!` 解码 `schtasks` 输出（OEM 936/GBK 下会抛 `MalformedInputException`），须使用 `nebflow.shared.ChildProcOutput.runAndDecode` / `decodeChildOutput`。
+- 由 `node scripts/check-windowless-win.mjs`（纳入 `npm run check:static`）强制校验，豁免名单在 `scripts/check-windowless-win.exemptions.json` 维护且只减不增。
+
+### 多平台兼容
+
+- **平台三档分级**：
+  - **Tier 1（阻断级 / 主力交付）**：**Windows 11 (x64)** 与 **macOS (arm64)**——核心功能、无窗执行、安装脚本与冒烟必须在双端真跑通过。
+  - **Tier 2（CI 门禁级）**：**Linux (Ubuntu x64)**——承担 PR 阶段跨平台静态闸、前端单测与 Scala 跨平台单测，不强制桌面 GUI、Windows 计划任务与 macOS Seatbelt 特性。
+  - **Tier 3（尽力兼容）**：其他 POSIX 发行版（Linux arm64、Intel macOS）。
+- **禁止写法清单**：
+  - 禁硬编码路径分隔符（`/` vs `\`）拼接或未归一化直接字符串比对，禁在共享代码/测试中硬编码 `/Library/Java/...`、`/Users/...` 或 `/tmp/...`。
+  - 禁假设文件系统大小写敏感（Windows/macOS 默认不敏感）。
+  - 禁硬编码 shell 或解释器别名（`sh -c`、`bash`、`cmd /c`、裸 `python3`）而未做跨平台解析。
+  - 禁行尾混用导致断言/hash 漂移（`.gitattributes` 统一源码 LF、`.ps1`/`.bat` CRLF，文本比较须归一化 `\r?\n`）。
+  - 禁未判平台裸用平台专属 API（`process.getuid()`、`import pwd`/`fcntl`/`termios`、`chmod`、无能力探测的 `os.symlink`、`PosixFileAttributeView`、`sandbox-exec`）。
+- **必须走的抽象**：统一使用 `java.nio.file.Path`、Node `path.join` / `path.posix` 归一化、Python `pathlib.Path.home()`（Windows 下不可只改 `HOME` 环境变量），以及集中 OS 判定/进程树清理封装（`CredentialFileAcl.isWindows`、`ExecutorRegistry.isWindows`、`process.platform`、`terminateTree`）。
+- **测试与合并前 DoD**：禁止用静默 `if (!isWindows) { ... }` 吞掉断言；平台条件跳过必须使用显式可计数的 `assume(cond, "[PLATFORM:posix-only] ...")` / `[PLATFORM:win-only]` / `[CAPABILITY:...]` 前缀。纯平台特性必须在对应 Tier 1 宿主真跑。
+- 由 `node scripts/check-cross-platform.mjs`（与 `check-windowless-win.mjs` 并列）强制校验；存量债务登记于 `scripts/check-cross-platform.exemptions.json`，新增违规零容忍。
 
 ### Checkout 静态质量门禁
 

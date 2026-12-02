@@ -93,7 +93,9 @@ class BrowserWatchLiveSpec extends CatsEffectSuite:
         val hub = new BrowserWatchHub
         val p = BrowserSessions.watchPage(session)
         val wire = PumpWire(
-          (method, params) => { p.send(method, params); () },
+          (method, params) =>
+            p.send(method, params); ()
+          ,
           callback => p.subscribe("Page.screencastFrame")(callback)
         )
         val a = hub.subscribe(session, wire)
@@ -113,8 +115,10 @@ class BrowserWatchLiveSpec extends CatsEffectSuite:
           val js = io.circe.parser.parse(f).getOrElse(fail(s"帧非 JSON：${f.take(80)}"))
           val data = js.hcursor.get[String]("data").getOrElse("")
           val bytes = decode.decode(data)
-          assert(bytes.length > 2 && bytes(0) == 0xFF.toByte && bytes(1) == 0xD8.toByte && bytes(2) == 0xFF.toByte,
-            s"订户 $tag 帧非 JPEG（SOI 缺失，len=${bytes.length}）")
+          assert(
+            bytes.length > 2 && bytes(0) == 0xff.toByte && bytes(1) == 0xd8.toByte && bytes(2) == 0xff.toByte,
+            s"订户 $tag 帧非 JPEG（SOI 缺失，len=${bytes.length}）"
+          )
         asserted.set(s"frames A=${fa.length}ch B=${fb.length}ch")
       }
       // L3 票链（真登记上的真谓词）。

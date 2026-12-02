@@ -33,7 +33,11 @@ class DynLoadObservationSpec extends FunSuite:
 
   test("event: append-only jsonl 落盘 + 判据键齐全（ts/event/sessionId/detail）"):
     withTempDataRoot {
-      DynLoadObservation.event(DynLoadObservation.DynamicToolCall, "sess-1", Map("tool" -> "browser_open", "ok" -> "true"))
+      DynLoadObservation.event(
+        DynLoadObservation.DynamicToolCall,
+        "sess-1",
+        Map("tool" -> "browser_open", "ok" -> "true")
+      )
       val lines = readLines()
       assertEquals(lines.size, 1, "一条事件一行")
       val json = io.circe.parser.parse(lines.head).getOrElse(fail("事件行必须是合法 JSON"))

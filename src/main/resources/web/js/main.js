@@ -167,6 +167,7 @@ import { bgStatusHtml } from './bgRowStatus.js';
 import { noteSelfDeviceName, currentSelfDeviceName } from './deviceRoster.js';
 import { showMemoryButton, handleMemoryData, handleMemoryChanged, initMemory, clearMemoryCache } from './memory.js';
 import { initBgMergedPanel } from './bgMergedPanel.js';
+import { isDesktopWriteActive, refreshDesktopWriteStatus, setDesktopWriteStatusListener } from './desktopWriteBar.js';
 import { addNotification } from './notificationBanner.js';
 import { handleRulesData, handleRulesSaved, handleRulesDeleted, initRulesModal } from './sidebar.js';
 import { t, getLocale } from './i18n.js';
@@ -227,7 +228,7 @@ import { initLightbox } from './lightbox.js';
 import './agentManager.js';
 import { openPlugins } from './plugins.js';
 import { initColResizers } from './colResizer.js';
-import { initActivityBar, toggleSideBar, enableFriendPanels, enableWikiGraphEntry } from './activityBar.js';
+import { initActivityBar, toggleSideBar, enableFriendPanels } from './activityBar.js';
 // diff 拆面板批（2026-10-22）：左栏「变更文件」面板 boot 挂点（面板 DOM + 注册；
 // 调用时序在 initActivityBar 之后——持久化的陈旧面板 id 先行回落 files，diff
 // 面板是瞬态视图，由交付消息上的摘要条按需唤起）。
@@ -241,7 +242,7 @@ import { initSocialPanel } from './socialPanel.js';
 // from the settings page entry row (#btn-open-secrets). Document-level wiring,
 // so it survives the settings re-renders that rebuild that button.
 import { initSecretsPanel } from './secretsPanel.js';
-import { friendsEnabled, voiceEnabled, voiceOrbEnabled, wikiGraphEnabled } from './featureFlags.js';
+import { friendsEnabled, voiceEnabled, voiceOrbEnabled } from './featureFlags.js';
 // voiceseal 批（批 #508）：全双工语音 + 同源语音气泡 封存面的 DOM 挡板
 // （hidden 挡面，零删除；flag = features.voice，默认封存）。
 import { applyVoiceSeal } from './voiceSeal.js';
@@ -250,7 +251,7 @@ import { applyVoiceSeal } from './voiceSeal.js';
 import { stopThinkingTimer } from './main/thinkingTimer.js';
 import { applyLocalFreeze, setFrozenBarState, skipCurrentFreeze } from './main/freeze.js';
 import { showHistoryLoader, hideHistoryLoader, showHistoryEnd, clearHistoryIndicators } from './main/historyIndicators.js';
-import { updateBgAgentIndicator, bgAgentKindFromSession, renderBgAgentDropdown, armBgUptimeTick, fetchActiveAgentsOnOpen, clearBgStuck, bgScopeRootForBucket, refreshAllBgAgentIndicators } from './main/bgAgents.js';
+import { updateBgAgentIndicator, bgAgentKindFromSession, renderBgAgentDropdown, armBgUptimeTick, fetchActiveAgentsOnOpen, clearBgStuck, bgScopeRootForBucket, refreshAllBgAgentIndicators, clearBgTerminalGrace, isBgTerminalGraceActive, BG_TERMINAL_GRACE_MS } from './main/bgAgents.js';
 // 术语统一批（2026-11-06 作者令「统一 根据英文」）：身份/类型徽标词只从单源词表取
 // （js/termWords.js）——后台任务面板的 mode chip 不再走 locale 键。
 import { badgeWord } from './termWords.js';
@@ -272,11 +273,6 @@ let friendsGateDecided = false;
 // 一次性判定（不热切换，flag 改动刷新页面生效）。latch 前两面维持 index.html
 // 的静态封存姿态（`hidden`，预绘制零闪现）。
 let voiceGateDecided = false;
-
-// graphseal 批（作者手写想法① 2026-10-29）wiki-graph 边栏入口封存 latch：
-// 同好友/语音批 —— 本 boot 首帧 configData 一次性判定（缺席 = 封存 = 默认藏
-// 入口；显式 "features": {"wikiGraph": true} 回挂，配置改动刷新页面生效）。
-let wikiGraphGateDecided = false;
 
 // Expose for cross-module cleanup (input.js)
 window.__stopThinkingTimer = stopThinkingTimer;
@@ -1456,23 +1452,16 @@ onMessage('done', (msg, view) => {
     for (const [root, agents] of Object.entries(state.sessionBgAgents || {})) {
       let touched = false;
       for (const [key, entry] of Object.entries(agents)) {
-        if (key === doneSid || (entry && entry.sessionId === doneSid)) { delete agents[key]; touched = true; }
+        if (key === doneSid || (entry && entry.sessionId === doneSid)) {
+          entry.done = true;
+          entry.stuck = null;
+          touched = true;
+        }
       }
-      if (Object.keys(agents).length === 0) delete state.sessionBgAgents[root];
       if (touched) touchedRoots.push(root);
     }
-    // 取消/终态实时收尾（2026-09-03）：行已删，立即刷新归属桶徽标 + 打开中的
-    // 面板——此前只删状态不渲染，面板行滞留到下次交互/刷新才消失。此刻活跃
-    // 视图是拦截器切入的弹窗视图（ws.js bg/flow interceptor），须临时切到归属
-    // 视图渲染再还原（与 agentDone 2s 收尾同款模式）；后端取消链路补发的
-    // agentDone 帧先经 ws.js 转换为会话级 done 到达此处。
-    // Flow 会话可见性批（2026-11-01）：桶键两步解析——① 直查（主桶键=视图会话，
-    // 既有形态）；② delegate 作用域桶键经 bgScopeRootForBucket 反查宿主主桶（链行
-    // 挂主桶组头下，宿主视图才持有指示器）。判读与 updateBgAgentIndicator 同款
-    // 「无可刷新视图」口径：拦截器为先建的 step 视图（无指示器）不得终止解析，
-    // 否则开面板场景的终态重渲染在第一拍短路（B1 实证——头行滞留「链运行中」）。
-    // ③ 全视图重算兜底：链全终态拍作用域桶整桶清空，桶键再无可反查的行——延续
-    // 态组头消失的同一拍，徽标必须归零回收（「链运行中」绝不滞留死链）。
+    // 终态 2s 留白收尾（2026-12-02 bg-panel-lifecycle-2s）：node-*/dispatcher-* 与
+    // agentDone 同律，先翻终态停 2s 再移除，确保完成/取消行可见 2 秒后自动离场。
     const resolveTargetView = (sid) => {
       let v = findViewBySessionId(sid);
       if (!v || !v.dom || !v.dom.bgagentIndicatorEl) {
@@ -1480,16 +1469,36 @@ onMessage('done', (msg, view) => {
       }
       return v && v.dom && v.dom.bgagentIndicatorEl ? v : null;
     };
-    for (const root of touchedRoots) {
-      const targetView = resolveTargetView(root);
-      if (targetView) {
-        const savedView = activeView;
-        setActiveView(targetView);
-        updateBgAgentIndicator();
-        setActiveView(savedView);
-      } else {
-        refreshAllBgAgentIndicators();
+    const refreshRoots = () => {
+      for (const root of touchedRoots) {
+        const targetView = resolveTargetView(root);
+        if (targetView) {
+          const savedView = activeView;
+          setActiveView(targetView);
+          updateBgAgentIndicator();
+          setActiveView(savedView);
+        } else {
+          refreshAllBgAgentIndicators();
+        }
       }
+    };
+    refreshRoots();
+    if (touchedRoots.length) {
+      setTimeout(() => {
+        let removedAny = false;
+        for (const root of touchedRoots) {
+          const agents = state.sessionBgAgents && state.sessionBgAgents[root];
+          if (!agents) continue;
+          for (const [key, entry] of Object.entries(agents)) {
+            if ((key === doneSid || (entry && entry.sessionId === doneSid)) && entry && entry.done) {
+              delete agents[key];
+              removedAny = true;
+            }
+          }
+          if (Object.keys(agents).length === 0) delete state.sessionBgAgents[root];
+        }
+        if (removedAny) refreshRoots();
+      }, BG_TERMINAL_GRACE_MS);
     }
   }
   clearBusyFor(msg);
@@ -2210,6 +2219,7 @@ onMessage('nf-cache-invalidate', (msg) => {
 // --- Session list (global) ---
 let restoredSessionId = null;
 onMessage('sessionList', (msg, view) => {
+  state.initialSessionListReceived = true;
   // Build sessionAgentMap from ALL sessions
   const allSessions = msg.sessions || [];
   const allFolders = msg.folders || [];
@@ -2508,6 +2518,8 @@ onMessage('agentStart', (msg, view) => {
       outstandingSubagents: (prev && prev.outstandingSubagents) || 0,
       lastActivityMs: (prev && prev.lastActivityMs) || 0,
     };
+  const restartKey = (msg.nodeSessionId || aid || '').replace(/^team-/, '');
+  if (restartKey) clearBgTerminalGrace(restartKey);
   // Always refresh the badge of the view displaying the OWNING session (sid),
   // regardless of which view this event was routed through (popup views have
   // no indicator; activeView-based updates silently no-op'd).
@@ -2887,7 +2899,7 @@ onMessage('agentDone', (msg, view) => {
         touched = true;
       }
     }
-    if (touched && view) renderBgAgentDropdown();
+    if (touched) updateBgAgentIndicator(sid);
     // Clean up bg-agent popup view after a delay
     if (aid && isBgAgentId(aid)) cleanupBgAgentView(aid);
     // Remove after 2s — always runs, even if the parent session isn't displayed
@@ -2895,7 +2907,10 @@ onMessage('agentDone', (msg, view) => {
       if (!state.sessionBgAgents[sid]) return;
       let removedAny = false;
       for (const k of keys) {
-        if (state.sessionBgAgents[sid][k]) { delete state.sessionBgAgents[sid][k]; removedAny = true; }
+        if (state.sessionBgAgents[sid][k] && state.sessionBgAgents[sid][k].done) {
+          delete state.sessionBgAgents[sid][k];
+          removedAny = true;
+        }
       }
       if (!removedAny) return;
       // Clean up empty session entries
@@ -2909,8 +2924,10 @@ onMessage('agentDone', (msg, view) => {
         setActiveView(targetView);
         updateBgAgentIndicator();
         setActiveView(saved);
+      } else {
+        refreshAllBgAgentIndicators();
       }
-    }, 2000);
+    }, BG_TERMINAL_GRACE_MS);
   }
   if (view) view.stream.activeAgentId = null;
 });
@@ -3052,7 +3069,9 @@ onMessage('agentList', (msg, view) => {
   // Auto-select first agent if none selected
   if (!state.selectedAgent && state.agentsData.length > 0) {
     import('./sidebar.js').then(({ selectAgent }) => {
-      selectAgent(state.agentsData[0]?.name || 'Nebula');
+      selectAgent(state.agentsData[0]?.name || 'Nebula', {
+        skipFetch: Boolean(state.initialSessionListReceived),
+      });
     });
   }
 });
@@ -3218,16 +3237,6 @@ onMessage('configData', (msg, view) => {
     if (voiceOrbEnabled()) initMicOrb();
   }
   // Wiki-graph 边栏入口封存 latch（graphseal 批，作者手写想法① 2026-10-29）：
-  // 缺席 = 封存（activityBar.js boot 已摘 `#wiki-btn`，维持藏态即可）；显式
-  // "features": {"wikiGraph": true} → enableWikiGraphEntry() 回挂静态槽
-  // （Projects 与 Plugins 之间 + 补 i18n 标题）。点击接线在 canvas.js 的
-  // #activity-bar 事件委托上（回挂接线修复批 2026-10-30）——与按钮元素是否
-  // 在场无关，回挂即复活；per-element 绑定曾在封存态下注册落空（监听从未
-  // 挂上）。词条/文档关联引用链路零触碰。
-  if (!wikiGraphGateDecided) {
-    wikiGraphGateDecided = true;
-    if (wikiGraphEnabled()) enableWikiGraphEntry();
-  }
   const editor = document.getElementById('config-editor');
   if (editor) (/** @type {HTMLTextAreaElement} */ (editor)).value = state.configText;
   // Re-render settings if the modal is open
@@ -4124,7 +4133,7 @@ function updateBgTasksUI(targetView) {
   const countEl = view.dom.bgCountEl;
   const dropdown = view.dom.bgDropdownEl;
   if (!el || !countEl) return;
-  if (totalCount > 0) {
+  if (totalCount > 0 || isDesktopWriteActive()) {
     el.classList.remove('hidden');
     countEl.textContent = totalCount;
   } else {
@@ -4135,7 +4144,7 @@ function updateBgTasksUI(targetView) {
     // last value must be zeroed — otherwise the hidden badge keeps counting a
     // row that no longer exists (0 rows ⇔ badge "0", hidden).
     countEl.textContent = '0';
-    if (dropdown) dropdown.classList.add('hidden');
+    if (dropdown && !document.body.classList.contains('mobile-layer')) dropdown.classList.add('hidden');
     stopBgTimer();
   }
   if (dropdown && !dropdown.classList.contains('hidden')) {
@@ -4177,6 +4186,7 @@ Object.values(chatViews).forEach(v => {
         dropdown.classList.add('bg-view-tasks');
       }
       dropdown.classList.remove('hidden');
+      void refreshDesktopWriteStatus();
       // Any retained row (terminal included) keeps the 1s sweep running while the
       // panel is open; ensureBgTimer() also covers the bucket-non-empty case.
       ensureBgTimer();
@@ -4912,7 +4922,11 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
   }).observe(overlays);
 })();
 initMemory();
+setDesktopWriteStatusListener(() => {
+  Object.values(chatViews).forEach((v) => updateBgTasksUI(v));
+});
 initBgMergedPanel(); // 后台合并批（2026-10-23 ⑥）：子智能体列表收编进 #bg-dropdown 单面板
+onReconnect(() => { void refreshDesktopWriteStatus(); });
 initExplorer();
 initCanvas();
 // 滑返批（作者令 2026-11-07 12:17「全局次级面板的ui交互 都应该要能支持从左向右滑返回
@@ -4938,12 +4952,6 @@ initAskEditReview(); // canvas-inline-diff-review（2026-11-16）：审阅页签
 initColResizers();
 // #27: Project 标签页按钮（取代 Team/Flow 主导位置）——打开发布 projects 标签页
 registerCanvasPanelButton('projects', 'projects-btn', () => openProjectsTab());
-// wiki-graph batch (2026-10-14): star button opens the wiki document graph
-// tab — same 4-state panel-button machine as Projects (dynamic import keeps
-// the boot path free of one more eager module).
-import('./wikiGraph.js').then(({ openWikiGraphTab }) => {
-  registerCanvasPanelButton('wiki-graph', 'wiki-btn', () => openWikiGraphTab());
-}).catch(() => { /* module unavailable — the button stays inert */ });
 // In-file Ctrl/Cmd+F routing (file content first, chat search as fallback —
 // the fallback itself lives in chatSearch.js's own binding).
 initFileSearch();
@@ -5171,7 +5179,7 @@ document.getElementById('new-folder-btn')?.addEventListener('click', () => creat
 // After OS sleep/wake or network drop, the agent may have produced output
 // while the frontend was disconnected. On reconnect, re-fetch the active
 // session's history so the user sees the latest state.
-onReconnect(() => {
+onReconnect((isReconnect) => {
   // identity-sync 批（2026-10-23）：重连 = 会话恢复 —— 离线期间另一台机器改的
   // 名称/头像（引擎侧已由跨机收敛通道落盘）在此重读：rootName 探针重跑 +
   // agentsData 行刷新（会话头重绘由 agentProfile 的重连钩子强制对账补齐）。
@@ -5209,8 +5217,8 @@ onReconnect(() => {
   // 活跃会话也纳入（旧快照同步恰恰把它豁免，正是幽灵停止钮缺口）。
   const busySyncIds = [...new Set([state.activeSessionId, ...state.busySessionIds].filter(Boolean))];
   if (busySyncIds.length) sendWs({ type: 'getSessionBusy', sessionIds: busySyncIds });
-  // Re-fetch session list — sessions may have been created/removed during disconnect
-  sendWs({ type: 'listSessions' });
+  // Re-fetch session list on actual reconnect — initial connect already receives server-pushed sessionList
+  if (isReconnect) sendWs({ type: 'listSessions' });
   // queue-idle-return（2026-10-25）：重连 = 帧流被切断的权威事件——两条补腿：
   //   ① 补触发清扫：断线窗内被 ws 闸/丢帧吞掉的 drain 触发在此补发（缺口 A）；
   //   ② 重连对账网：持有形态（busy + 有在跑事实 + 无越界终态戳）的会话武装对账
@@ -5506,6 +5514,7 @@ onMessage('activeAgents', (msg) => {
   for (const [sid, bucket] of Object.entries(state.sessionBgAgents)) {
     for (const [key, info] of Object.entries(bucket)) {
       if (seen.has(sid + '\u0000' + key)) continue;
+      if (info && info.done && isBgTerminalGraceActive(info.sessionId || key, now)) continue;
       if (info && (info.done || isFailedSnapshotStatus(info.status))) {   // ①
         delete bucket[key];
         continue;

@@ -21,15 +21,19 @@ package nebflow.net
  */
 object LarkFaces:
 
-  /** `com.lark.oapi.ws.Client` 的层内类型别名——腿侧字段/局部量声明用它，
-    * 不在腿内写 SDK ws 客户端 FQN（闸对 `com.lark.oapi.ws.Client` 的保守匹配
-    * 含 import 行；类型引用也判命中，只有本层可写）。 */
+  /**
+   * `com.lark.oapi.ws.Client` 的层内类型别名——腿侧字段/局部量声明用它，
+   * 不在腿内写 SDK ws 客户端 FQN（闸对 `com.lark.oapi.ws.Client` 的保守匹配
+   * 含 import 行；类型引用也判命中，只有本层可写）。
+   */
   type WsHandle = com.lark.oapi.ws.Client
 
-  /** 飞书 REST 客户端单一构造点（`com.lark.oapi.Client.newBuilder(appId, appSecret)
-    * .openBaseUrl(baseUrl).build()` 逐字——sendText/sendInteractive/RichFeishuAdapter
-    * 三处改前同链同参）。[[baseUrl]] 用 SDK 的 `BaseUrlEnum`（FeiShu/LarkSuite，
-    * FeishuChannel.baseUrlFor 的产物）原样透传。每调用新建，零 memoize。 */
+  /**
+   * 飞书 REST 客户端单一构造点（`com.lark.oapi.Client.newBuilder(appId, appSecret)
+   * .openBaseUrl(baseUrl).build()` 逐字——sendText/sendInteractive/RichFeishuAdapter
+   * 三处改前同链同参）。[[baseUrl]] 用 SDK 的 `BaseUrlEnum`（FeiShu/LarkSuite，
+   * FeishuChannel.baseUrlFor 的产物）原样透传。每调用新建，零 memoize。
+   */
   def restClient(
     appId: String,
     appSecret: String,
@@ -37,11 +41,13 @@ object LarkFaces:
   ): com.lark.oapi.Client =
     com.lark.oapi.Client.newBuilder(appId, appSecret).openBaseUrl(baseUrl).build()
 
-  /** 飞书 WS 长连客户端单一构造点（`new com.lark.oapi.ws.Client.Builder(appId, appSecret)
-    * .eventHandler(handler).domain(domain).autoReconnect(autoReconnect).build()`
-    * 逐字——Listener.start 改前同链同参；eventHandler 是腿装配的
-    * `EventDispatcher`（回调对与 P2 handler 都在腿），start/awaitReady/close
-    * 生命周期留在腿）。每连接新建，零 memoize。 */
+  /**
+   * 飞书 WS 长连客户端单一构造点（`new com.lark.oapi.ws.Client.Builder(appId, appSecret)
+   * .eventHandler(handler).domain(domain).autoReconnect(autoReconnect).build()`
+   * 逐字——Listener.start 改前同链同参；eventHandler 是腿装配的
+   * `EventDispatcher`（回调对与 P2 handler 都在腿），start/awaitReady/close
+   * 生命周期留在腿）。每连接新建，零 memoize。
+   */
   def wsClient(
     appId: String,
     appSecret: String,

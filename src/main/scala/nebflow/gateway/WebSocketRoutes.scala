@@ -1085,7 +1085,7 @@ class WebSocketRoutes(
     StaticRoutes.uploadsRoutes(
       tokenRef,
       sessions
-    ) <+> StaticRoutes.jsRoutes <+> StaticRoutes.assetsRoutes <+> NfFileRoutes.nfFileRoutes(
+    ) <+> StaticRoutes.jsRoutes <+> StaticRoutes.assetsRoutes <+> StaticRoutes.staticManifestRoutes <+> NfFileRoutes.nfFileRoutes(
       nfTicketStore,
       nfPathPolicy
     ) <+> NfFileRoutes.nfTicketRoutes(
@@ -1407,18 +1407,19 @@ class WebSocketRoutes(
                                             callback => page.subscribe("Page.screencastFrame")(callback)
                                           )
                                         )
-                                      }.attempt.flatMap {
-                                        case Left(_) =>
-                                          send(
-                                            Json.obj(
-                                              "type" -> "status".asJson,
-                                              "error" -> "画面流启动失败；可稍后从面板重开围观".asJson
+                                      }.attempt
+                                        .flatMap {
+                                          case Left(_) =>
+                                            send(
+                                              Json.obj(
+                                                "type" -> "status".asJson,
+                                                "error" -> "画面流启动失败；可稍后从面板重开围观".asJson
+                                              )
                                             )
-                                          )
-                                        case Right(sub) =>
-                                          subRef.set(Some(sub)) *> started.set(true) *>
-                                            send(Json.obj("type" -> "status".asJson, "ready" -> true.asJson))
-                                      }
+                                          case Right(sub) =>
+                                            subRef.set(Some(sub)) *> started.set(true) *>
+                                              send(Json.obj("type" -> "status".asJson, "ready" -> true.asJson))
+                                        }
                                     }
                             }
                           // A4 服务端半：input／elements 一律拒（围观的语义分界——不提供输入路径）
@@ -1443,20 +1444,21 @@ class WebSocketRoutes(
                         if sub.isFailed then
                           send(Json.obj("type" -> "status".asJson, "error" -> "画面流故障，围观已停止".asJson)) *>
                             IO(sub.close()).attempt.void *> subRef.set(None).as(None)
-                        else IO(sub.take()).map {
-                          case Some(data) =>
-                            Some(
-                              WebSocketFrame.Text(
-                                Json
-                                  .obj(
-                                    "type" -> "frame".asJson,
-                                    "frame" -> io.circe.parser.parse(data).getOrElse(Json.obj())
-                                  )
-                                  .noSpaces
+                        else
+                          IO(sub.take()).map {
+                            case Some(data) =>
+                              Some(
+                                WebSocketFrame.Text(
+                                  Json
+                                    .obj(
+                                      "type" -> "frame".asJson,
+                                      "frame" -> io.circe.parser.parse(data).getOrElse(Json.obj())
+                                    )
+                                    .noSpaces
+                                )
                               )
-                            )
-                          case None => None
-                        }
+                            case None => None
+                          }
                       case None => IO.pure(None)
                     }
                   }
@@ -1525,7 +1527,16 @@ class WebSocketRoutes(
                       // conn-event reject（linkdiag 第 1 阶段 2026-12-01）：升级被拒的机器可读行。
                       nebflow.shared.ConnectionEventLog.stateChange(
                         nebflow.shared.ConnectionEvent(
-                          "console", "in", wsIp, "-", -1, "reject", reason, "", -1L, -1L
+                          "console",
+                          "in",
+                          wsIp,
+                          "-",
+                          -1,
+                          "reject",
+                          reason,
+                          "",
+                          -1L,
+                          -1L
                         )
                       ) *>
                       TooManyRequests(
@@ -1770,7 +1781,8 @@ class WebSocketRoutes(
                                     else
                                       // 一行一签：代理名下在线会话取首个（多开会话的下一次点击按
                                       // 同序再取；viewer 侧一个 agent 会话只开一签，签数不随此漂）。
-                                      val ticket = browserWatchTickets.issue("watch", agentSessionId, sessionsOwned.head)
+                                      val ticket =
+                                        browserWatchTickets.issue("watch", agentSessionId, sessionsOwned.head)
                                       perConnJsonSend(
                                         Json.obj(
                                           "type" -> "browserWatchTicketResult".asJson,
@@ -1858,8 +1870,16 @@ class WebSocketRoutes(
                             // conn-event down：心跳判死（silentMs = 入向沉默毫秒）。
                             nebflow.shared.ConnectionEventLog.stateChange(
                               nebflow.shared.ConnectionEvent(
-                                "console", "in", wsIp, logConnId, -1, "down", "heartbeat-dead",
-                                s"$silentMs", -1L, -1L
+                                "console",
+                                "in",
+                                wsIp,
+                                logConnId,
+                                -1,
+                                "down",
+                                "heartbeat-dead",
+                                s"$silentMs",
+                                -1L,
+                                -1L
                               )
                             )
                       )
@@ -1867,7 +1887,16 @@ class WebSocketRoutes(
                         // conn-event up：控制台/网页会话建立（linkId=connId）。
                         nebflow.shared.ConnectionEventLog.stateChange(
                           nebflow.shared.ConnectionEvent(
-                            "console", "in", wsIp, logConnId, -1, "up", "open", "", -1L, -1L
+                            "console",
+                            "in",
+                            wsIp,
+                            logConnId,
+                            -1,
+                            "up",
+                            "open",
+                            "",
+                            -1L,
+                            -1L
                           )
                         )
                       // 控制台在用判据（工作过程中开新标签页批 2026-11-05）：连接建立
@@ -3784,7 +3813,9 @@ class WebSocketRoutes(
         if toolName.nonEmpty then
           sharedResources.sessionStore.appendUiMessages(
             sessionId,
-            List(UiMessage.AskPermission(toolName, summary, permInput, permDetail = permDetail, requestId = permRequestId))
+            List(
+              UiMessage.AskPermission(toolName, summary, permInput, permDetail = permDetail, requestId = permRequestId)
+            )
           )
         else IO.unit
 
@@ -4175,6 +4206,7 @@ object WebSocketRoutes:
     takingOver: Boolean,
     pendingRequest: Option[String] = scala.None
   ):
+
     def json: Json = Json.obj(
       "available" -> available.asJson,
       "session" -> session.asJson,
@@ -4191,7 +4223,11 @@ object WebSocketRoutes:
      * (在线, 接管中) 读数列表 → 行三态。三态判据相互独立、不互推。
      * `pendingRequest` 由调用方按名下会话预算（缺省 None = 旧调用方逐字节兼容）。
      */
-    def of(mounted: Boolean, sessions: List[(Boolean, Boolean)], pendingRequest: Option[String] = scala.None): BrowserWatchRow =
+    def of(
+      mounted: Boolean,
+      sessions: List[(Boolean, Boolean)],
+      pendingRequest: Option[String] = scala.None
+    ): BrowserWatchRow =
       BrowserWatchRow(
         available = mounted,
         session = sessions.exists(_._1),

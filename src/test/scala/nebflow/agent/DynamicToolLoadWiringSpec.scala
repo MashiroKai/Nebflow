@@ -171,11 +171,12 @@ class DynamicToolLoadWiringSpec extends FunSuite:
   // BrowserVerbNames.All 十一名），本 spec 断言未随扩容同步而红。
   // static-layers-fix 批 2026-12-02 二次同步：十一→十四（bu-p2 页签池 895b51697 加 tabsList/tabsOpen/tabsClose，声明处 BrowserVerbNames.All 十四名）。
 
-  private val browserUseDef: AgentDef = AgentDef(name = "general", description = "", tools = Nil, category = "standalone")
-    .copy(
-      pluginMcpServers = List("plugin_browser-use_engine"),
-      model = Some(AgentModelConfig(preferred = Some("zhipu/glm-5.3-flash")))
-    )
+  private val browserUseDef: AgentDef =
+    AgentDef(name = "general", description = "", tools = Nil, category = "standalone")
+      .copy(
+        pluginMcpServers = List("plugin_browser-use_engine"),
+        model = Some(AgentModelConfig(preferred = Some("zhipu/glm-5.3-flash")))
+      )
 
   private val VerbNames = nebflow.core.tools.BrowserVerbNames.All
 

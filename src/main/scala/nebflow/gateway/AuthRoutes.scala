@@ -464,13 +464,9 @@ private[gateway] object AuthRoutes:
                                     .filter(_.nonEmpty)
                                 )
                                 DeviceCredential.readAccountSubOnly.flatMap { existing =>
-                                  // 本地「账号不同」两闸（device.json 归属 + 根层换号）→
-                                  // 统一映射 account-mismatch。L7（网页流 409 确认接管）：
-                                  // takeover 槽 = 终端 y 确认后的显式接管 —— 两闸让位于
-                                  // 服务端改绑（register 带 takeover，旧 live 会话被吊销、
-                                  // 本机改绑新账号，persist 的换号闸同样放行）；本地凭据
-                                  // 读不开（local-state-invalid）仍 fail-closed，不因
-                                  // takeover 放行。
+                                  // 步骤 2 收口（2026-12-02）：绝不在 A 进程内热写 B 凭据，
+                                  // takeover 不再绕过 account-mismatch（本地已有账号或处于 Account(A)
+                                  // 根时一律 409 拒绝并引导使用 stand switch 或先 stand logout）。
                                   val accountRefusal = DeviceCredential
                                     .accountRefusal(existing, incomingSub)
                                     .orElse(
@@ -482,15 +478,23 @@ private[gateway] object AuthRoutes:
                                         )
                                         .map(_ => "account-mismatch")
                                     )
-                                  val refusal = accountRefusal match
-                                    case Some("account-mismatch") if flight.takeover => None
-                                    case other => other
+                                  val refusal = accountRefusal
                                   refusal match
                                     case Some(reason) =>
+                                      val activeOwner = existing.toOption.flatten.orElse {
+                                        nebflow.core.root.RootLadder.current match
+                                          case nebflow.core.root.RootLayer.Account(_, owner, _) => Some(owner)
+                                          case _ => None
+                                      }
+                                      val refusalMsg = activeOwner match
+                                        case Some(acct) =>
+                                          s"当前以 $acct 运行；切号用 stand switch，或先 stand logout 再登录"
+                                        case None =>
+                                          "本机已登录的账号无法确认或与当前账号不同；切号用 stand switch，或先 stand logout 再登录"
                                       logger.warn(s"event=browser_auth_account_refused reason=$reason") *>
-                                        pkceLogin.fail(slotId, "本机已登录的账号无法确认或与当前账号不同，请先 stand logout 再登录") *>
+                                        pkceLogin.fail(slotId, refusalMsg) *>
                                         htmlResponse(
-                                          callbackPage(ok = false, "本机已登录的账号无法确认或与当前账号不同，请先 stand logout 再登录"),
+                                          callbackPage(ok = false, refusalMsg),
                                           Status.Conflict
                                         )
                                           .map(
@@ -499,7 +503,58 @@ private[gateway] object AuthRoutes:
                                             )
                                           )
                                     case None =>
-                                      ms.identity.flatMap { identity =>
+                                      val cutoverEmail = tokens.idToken
+                                        .flatMap(t => LogtoAuthCode.decodeIdTokenClaims(t, Seq("email")).get("email"))
+                                        .getOrElse("")
+                                      val cutoverNow = java.time.format.DateTimeFormatter
+                                        .ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'")
+                                        .withZone(java.time.ZoneId.of("UTC"))
+                                        .format(java.time.Instant.now())
+                                      val cutoverActive =
+                                        nebflow.core.root.FirstLoginCutover.shouldCutover(
+                                          nebflow.core.root.RootLadder.current
+                                        ) && incomingSub.isDefined
+                                      val prepareAndMint: IO[(Option[nebflow.core.root.FirstLoginCutover.Journal], nebflow.neblink.core.DeviceIdentity)] =
+                                        if cutoverActive then
+                                          val sub = incomingSub.get
+                                          for
+                                            (j0, _) <- IO.blocking(
+                                              nebflow.core.root.FirstLoginCutover.prepare(
+                                                PathUtil.machineRoot,
+                                                sub,
+                                                cutoverEmail,
+                                                cutoverNow
+                                              )
+                                            )
+                                            id <- nebflow.neblink.core.DeviceIdentity
+                                              .loadOrCreateAtAccount(PathUtil.machineRoot, sub)
+                                              .handleErrorWith { e =>
+                                                IO.blocking(
+                                                  nebflow.core.root.FirstLoginCutover.rollback(PathUtil.machineRoot, j0)
+                                                ) *> IO.raiseError(e)
+                                              }
+                                            j1 <- IO
+                                              .blocking(
+                                                nebflow.core.root.FirstLoginCutover.markIdentityMinted(
+                                                  PathUtil.machineRoot,
+                                                  j0,
+                                                  cutoverNow
+                                                )
+                                              )
+                                              .handleErrorWith { e =>
+                                                IO.blocking(
+                                                  nebflow.core.root.FirstLoginCutover.rollback(PathUtil.machineRoot, j0)
+                                                ) *> IO.raiseError(e)
+                                              }
+                                          yield (Some(j1), id)
+                                        else ms.identity.map(id => (None, id))
+                                      prepareAndMint.flatMap { case (cutoverJournalOpt, identity) =>
+                                        val rollbackCutover: IO[Unit] =
+                                          cutoverJournalOpt.fold(IO.unit)(j =>
+                                            IO.blocking(
+                                              nebflow.core.root.FirstLoginCutover.rollback(PathUtil.machineRoot, j)
+                                            )
+                                          )
                                         LogtoTransport
                                           .register(LogtoTransport.jdkSend)(
                                             serverUrl,
@@ -512,6 +567,7 @@ private[gateway] object AuthRoutes:
                                             // 账号 live 会话）。非 takeover 槽逐字 false。
                                             flight.takeover
                                           )
+                                          .handleErrorWith(e => rollbackCutover *> IO.raiseError(e))
                                           .flatMap {
                                             case Right(json) =>
                                               // 案 C（2026-09-14 作者裁定 C+B·客户端一刀）：
@@ -536,7 +592,11 @@ private[gateway] object AuthRoutes:
                                                 tokens.refreshToken,
                                                 tokens.idToken,
                                                 explicitUserAction = true,
-                                                takeover = flight.takeover
+                                                takeover = flight.takeover,
+                                                cutoverJournal = cutoverJournalOpt,
+                                                cutoverIdentity = if cutoverJournalOpt.isDefined then Some(identity) else None,
+                                                cutoverEmail = cutoverEmail,
+                                                cutoverNow = cutoverNow
                                               ).attempt
                                                 .flatMap {
                                                   case Right(Right(_)) =>
@@ -585,13 +645,14 @@ private[gateway] object AuthRoutes:
                                               // 两条机器指纹闸 409 走各自的稳定码与文案键，
                                               // 其余保持 `DeviceRegisterFailed`（原文进日志）。
                                               val diagnostic = classifyRegisterRejection(rejection)
-                                              logger.warn(
-                                                diagnostic.logLine(
-                                                  s"device register failed (status=${rejection.status}" +
-                                                    s", reason=${rejection.reason.getOrElse("-")})"
-                                                ),
-                                                "code" -> diagnostic.code
-                                              ) *>
+                                              rollbackCutover *>
+                                                logger.warn(
+                                                  diagnostic.logLine(
+                                                    s"device register failed (status=${rejection.status}" +
+                                                      s", reason=${rejection.reason.getOrElse("-")})"
+                                                  ),
+                                                  "code" -> diagnostic.code
+                                                ) *>
                                                 pkceLogin.failDiagnosed(slotId, diagnostic) *>
                                                 htmlResponse(
                                                   callbackPage(ok = false, diagnostic.message),

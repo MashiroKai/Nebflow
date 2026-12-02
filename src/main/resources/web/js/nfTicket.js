@@ -356,7 +356,7 @@ async function mintRound(paths) {
  * @param {string[]} paths
  * @returns {Promise<Map<string, string>>}
  */
-export async function mintTickets(paths) {
+export async function mintTickets(paths, opts) {
   const wanted = normalize(paths);
   if (wanted.length === 0) return new Map(); // F1 — no request at all
   // Dedupe: an in-flight round may already be minting some of these.
@@ -365,7 +365,8 @@ export async function mintTickets(paths) {
     await current;
     if (inFlight === current) break;
   }
-  const fresh = wanted.filter((p) => !isFresh(p));
+  const freshMeta = !!(opts && opts.freshMeta);
+  const fresh = freshMeta ? wanted : wanted.filter((p) => !isFresh(p));
   if (fresh.length === 0) return collected(wanted);
   if (Date.now() < breakerUntil) return collected(wanted); // F6
   // authgate 批：鉴权退避窗内零请求（静默重试的「退避」半边）——直接吃缓存
@@ -507,11 +508,12 @@ export function objUrl(path, cid, width) {
  * 合帧铸票后：cid 在场且非流式件 ⇒ `/api/nf-obj/<cid>/<name>`；否则逐字回落
  * `urlWithTicket`（= `queuedTicketUrl` 的 URL 形状）。绝不 reject（与
  * `queuedTicketUrl` 同失败契约）。
- * `@param {string} path @param {number} [width] 预览目标宽（见 [[objUrl]]；缺席 = 原图腿）
+ * @param {string} path @param {number} [width] 预览目标宽（见 [[objUrl]]；缺席 = 原图腿）
+ * @param {{ freshMeta?: boolean }} [opts]
  * @returns {Promise<string>}
  */
-export async function contentAddressedUrl(path, width) {
-  const map = await mintTicketsQueued([path]);
+export async function contentAddressedUrl(path, width, opts) {
+  const map = await mintTicketsQueued([path], opts);
   const ticket = map.get(path) || '';
   const cid = cidOf(path);
   if (cid && !isStreamingPath(path)) return objUrl(path, cid, width);
@@ -631,13 +633,15 @@ export function _renewalTestHooks() {
 const batchWaiters = new Map();
 /** @type {string[]} 当前合帧窗内待铸的路径（去重） */
 let batchPending = [];
+/** @type {boolean} 本合帧窗是否有路径要求刷新内容版本（cid） */
+let batchFreshMeta = false;
 /** @type {number|null} 合帧窗定时器 */
 let batchTimer = null;
 
-/** @param {string} path @returns {Promise<string>} 已缓存则当场给，否则进队。 */
-function queueOne(path) {
+/** @param {string} path @param {boolean} [freshMeta] @returns {Promise<string>} 已缓存则当场给，否则进队。 */
+function queueOne(path, freshMeta) {
   const hit = cache.get(path);
-  if (hit && isFresh(path)) return Promise.resolve(hit.t);
+  if (!freshMeta && hit && isFresh(path)) return Promise.resolve(hit.t);
   const existing = batchWaiters.get(path);
   if (existing) return existing.promise;
   /** @type {(t: string) => void} */
@@ -651,11 +655,13 @@ function queueOne(path) {
 function flushBatch() {
   batchTimer = null;
   const paths = batchPending;
+  const freshMeta = batchFreshMeta;
   batchPending = [];
+  batchFreshMeta = false;
   const waiters = new Map(batchWaiters);
   batchWaiters.clear();
   if (paths.length === 0) return;
-  mintTickets(paths).then((map) => {
+  mintTickets(paths, freshMeta ? { freshMeta: true } : undefined).then((map) => {
     for (const [p, waiter] of waiters) waiter.resolve(map.get(p) || '');
   });
 }
@@ -664,14 +670,17 @@ function flushBatch() {
  * 合帧批量铸票：本拍（同一 setTimeout 0 窗）内所有调用合并为一次
  * `POST /api/nf-ticket`（N 图 ≤ 1 铸票的机械保证，spec 按请求数断言）。
  * @param {string[]} paths
+ * @param {{ freshMeta?: boolean }} [opts]
  * @returns {Promise<Map<string, string>>} 拿到票的路径 → 票（缺席路径不在表内）
  */
-export function mintTicketsQueued(paths) {
+export function mintTicketsQueued(paths, opts) {
   const wanted = normalize(paths);
   if (wanted.length === 0) return Promise.resolve(new Map());
+  const freshMeta = !!(opts && opts.freshMeta);
+  if (freshMeta) batchFreshMeta = true;
   if (batchTimer === null) batchTimer = setTimeout(flushBatch, 0);
   // queueOne 与 wanted 严格同序同长（未命中者进队，命中者当场 resolve）。
-  return Promise.all(wanted.map(queueOne)).then((list) => {
+  return Promise.all(wanted.map((p) => queueOne(p, freshMeta))).then((list) => {
     /** @type {Map<string, string>} */
     const out = new Map();
     for (let i = 0; i < wanted.length; i++) {
@@ -714,7 +723,7 @@ let remintArmed = false;
 /** 对一棵子树里的带票 nf-file 资产换新票（幂等；单元素单闸）。 */
 export async function reMintTicketedAssets(root) {
   const els = (root || document).querySelectorAll(
-    '[src*="/api/nf-file?"][src*="ticket="]:not([data-nf-reminted]), [href*="/api/nf-file?"][href*="ticket="]:not([data-nf-reminted])',
+    '[src*="/api/nf-file?"][src*="ticket="]:not([data-nf-reminted]):not([data-nf-hydrated]), [href*="/api/nf-file?"][href*="ticket="]:not([data-nf-reminted]):not([data-nf-hydrated])',
   );
   if (!els.length) return;
   const paths = [];

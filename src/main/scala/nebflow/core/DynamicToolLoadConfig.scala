@@ -61,13 +61,15 @@ object DynamicToolLoadConfig:
   )
 
   /** 显式旧行为快照（测试与「回退组合」共用）：等价于全 false 的配置面。 */
-  val LegacyOff: Snapshot = Snapshot(wireGrant = false, advertGuard = false, legCapabilityGate = false, agentLoad = false)
+  val LegacyOff: Snapshot =
+    Snapshot(wireGrant = false, advertGuard = false, legCapabilityGate = false, agentLoad = false)
 
   /** 默认新行为快照（配置缺省/读盘失败时的回落面）。 */
   val DefaultOn: Snapshot = Snapshot(wireGrant = true, advertGuard = true, legCapabilityGate = true, agentLoad = true)
 
   /** 第二层单关快照（测试「全关＝逐字节回现行」与「第一层不受④影响」用）。 */
-  val AgentLoadOff: Snapshot = Snapshot(wireGrant = true, advertGuard = true, legCapabilityGate = true, agentLoad = false)
+  val AgentLoadOff: Snapshot =
+    Snapshot(wireGrant = true, advertGuard = true, legCapabilityGate = true, agentLoad = false)
 
   /** 同步读盘一次，返回当前开关快照。读盘失败/键缺席 ⇒ 逐键落默认 true。 */
   def snapshot(): Snapshot =

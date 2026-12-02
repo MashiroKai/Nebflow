@@ -229,8 +229,11 @@ object ToolRegistry:
     // cu-write-gate 批（2026-12-02，作者 12-02 00:25/01:58 裁定）：桌面写类五动词
     // （click/type/key/scroll/focus）同经 computer-use 插件声明挂载——执行前另有
     // 写类门（确认卡/审计/熔断/全局开关默认关），见 DesktopWriteGate。
+    // cu-stage2 P2（2026-12-02）：桌面录制两动词（desktop_record／desktop_record_stop）
+    // 同经 computer-use 挂载——start 走写类同门，stop 安全动词。
     val pluginEngine: Map[String, Tool] =
-      BrowserPluginTools.All ++ DesktopPluginTools.All ++ DesktopWritePluginTools.All
+      BrowserPluginTools.All ++ DesktopPluginTools.All ++ DesktopWritePluginTools.All ++
+        DesktopRecordPluginTools.All
     // imagegen 双层批（2026-10-24）+ 功能开放批（2026-10-30 作者令「直接开放
     // 出来」，缺省编入）：编译期 seal 门控保留为应急开关——显式 `STAND_IMAGEGEN=0`
     // 构建（ImageGenSeal.CompiledIn=false，final val 常量折叠）本注册整段消失；
@@ -278,7 +281,7 @@ object ToolRegistry:
 
   /** 插件分发的引擎工具名（不进内建清单）。 */
   private val pluginEngineNames: Set[String] =
-    (BrowserVerbNames.All ++ DesktopVerbNames.All ++ DesktopWriteVerbNames.All).toSet
+    (BrowserVerbNames.All ++ DesktopVerbNames.All ++ DesktopWriteVerbNames.All ++ DesktopRecordVerbNames.All).toSet
 
   /**
    * 面判定（P0-1 / P-M1，2026-09-20）：该注册名对应的实例是否为**外部工具**

@@ -34,13 +34,13 @@ class LlmTransportPolicySpec extends FunSuite:
       LlmInterface.providerProxySelector = Some(sel)
       LlmInterface.providerProxyFace match
         case HttpProxyFace.Selector(carried) => assert(carried eq sel, "must carry the assembled selector instance")
-        case other                           => fail(s"expected Selector face, got $other")
+        case other => fail(s"expected Selector face, got $other")
       // 构造期读取：var 换装后下一次读数跟着变（不缓存）。
       val sel2 = ProxySelector.of(InetSocketAddress("127.0.0.1", 7898))
       LlmInterface.providerProxySelector = Some(sel2)
       LlmInterface.providerProxyFace match
         case HttpProxyFace.Selector(carried) => assert(carried eq sel2)
-        case other                           => fail(s"expected Selector face after re-assembly, got $other")
+        case other => fail(s"expected Selector face after re-assembly, got $other")
     finally LlmInterface.providerProxySelector = prev
   }
 

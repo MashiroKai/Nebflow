@@ -117,15 +117,17 @@ async function i18nValue(page, key) {
   return page.evaluate(async (k) => (await import('/js/i18n.js')).t(k), key);
 }
 
-test('W1 (A4 前端半) 围观签只读解剖：画面台/状态行/缩放在场，输入族全缺席', async ({ page }) => {
+test('W1 (A4 前端半) 围观签只读解剖：无围观中文字/共享缩放胶囊/安全区/输入族全缺席', async ({ page }) => {
   await bootApp(page);
   await openWatchTab(page);
   await expect(pane(page)).toHaveCount(1);
-  // 在场件：状态行（围观中）+ 缩放对 + 画面台 img。
-  await expect(pane(page).locator('.nf-watch-status .takeover-status')).toHaveText(await i18nValue(page, 'browserWatch.statusWatching'));
-  expect(await i18nValue(page, 'browserWatch.statusWatching')).toBe('围观中');
-  await expect(pane(page).locator('.takeover-zoom-in')).toHaveCount(1);
-  await expect(pane(page).locator('.takeover-zoom-out')).toHaveCount(1);
+  // 常态零「围观中」文字与 .nf-watch-status；按需提示条隐藏；手写缩放双钮已退役，复用 .canvas-zoom-bar；安全区就位。
+  await expect(pane(page).locator('.nf-watch-status')).toHaveCount(0);
+  await expect(pane(page).locator('.nf-watch-notice')).toBeHidden();
+  await expect(pane(page).locator('.takeover-zoom-in')).toHaveCount(0);
+  await expect(pane(page).locator('.takeover-zoom-out')).toHaveCount(0);
+  await expect(pane(page).locator('.canvas-zoom-bar')).toHaveCount(1);
+  await expect(pane(page).locator('.takeover-viewport.canvas-safe-top')).toHaveCount(1);
   await expect(pane(page).locator('img.takeover-image')).toHaveCount(1);
   // 输入族不渲染（DOM 里无此通道——不是藏起来）：元素选择/键盘/文字输入/平移/
   // 更多菜单/完成钮全部缺席。
@@ -153,18 +155,22 @@ test('W2 帧腿：start{ticket} 上行 → ready + frame 下行 → 画面台吃
   expect(String(src || '')).toMatch(/^data:image\/jpeg;base64,/);
 });
 
-test('W3+W4 (A5) 桥两态与索票链一致', async ({ page }) => {
+test('W3+W4 (A5) 桥两态（手形圆钮 + aria/title）与索票链一致', async ({ page }) => {
   await bootApp(page);
   await openWatchTab(page);
-  // 快照：该 agent 行带在途请求 ⇒ 桥可见，文案挂 i18n 键（zh-CN 逐字「接入接管」）。
+  // 快照：该 agent 行带在途请求 ⇒ 桥可见，使用 .canvas-button 手形图标圆钮，无正文文字，aria-label/title = i18n「接入接管」。
   await page.evaluate(async ({ sid, agent }) => {
     const s = (await import('/js/state.js')).default;
     s.ws.onmessage({ data: JSON.stringify({ type: 'activeAgents', agents: [{ sessionId: agent, agentId: agent, agentName: 'BU-agent', browserWatch: { available: true, session: true, takingOver: false, pendingRequest: 'req-777' } }] }) });
   }, { sid: ROOT_SID, agent: AGENT_SID });
   const bridge = pane(page).locator('.nf-watch-bridge');
   await expect(bridge).toBeVisible();
-  expect(await bridge.textContent()).toBe(await i18nValue(page, 'browserWatch.bridge'));
-  expect(await i18nValue(page, 'browserWatch.bridge')).toBe('接入接管');
+  await expect(bridge).toHaveClass(/canvas-button/);
+  const expectedLabel = await i18nValue(page, 'browserWatch.bridge');
+  expect(expectedLabel).toBe('接入接管');
+  expect(await bridge.getAttribute('aria-label')).toBe(expectedLabel);
+  expect(await bridge.getAttribute('title')).toBe(expectedLabel);
+  expect((await bridge.textContent() || '').trim()).toBe('');
   // 点桥 ⇒ 既有索票链，关联号 = 快照行的 pendingRequest。
   await bridge.click();
   await page.waitForTimeout(200);

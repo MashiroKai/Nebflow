@@ -168,10 +168,10 @@ class HttpFacesSpec extends FunSuite:
     finally
       prevDirect match
         case Some(v) => sys.props("nebflow.neblink.directConnect") = v
-        case None    => sys.props.remove("nebflow.neblink.directConnect")
+        case None => sys.props.remove("nebflow.neblink.directConnect")
       prevFallback match
         case Some(v) => sys.props("nebflow.neblink.proxyFallback") = v
-        case None    => sys.props.remove("nebflow.neblink.proxyFallback")
+        case None => sys.props.remove("nebflow.neblink.proxyFallback")
   }
 
   // ── 阶段 3 第一批：URLConnection 打开构造面 ───────────────────────────────
@@ -200,8 +200,7 @@ class HttpFacesSpec extends FunSuite:
       ProxySelector.setDefault(new ProxySelector:
         def select(u: URI): java.util.List[Proxy] =
           java.util.List.of(new Proxy(java.net.Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", 1)))
-        def connectFailed(u: URI, sa: java.net.SocketAddress, e: java.io.IOException): Unit = ()
-      )
+        def connectFailed(u: URI, sa: java.net.SocketAddress, e: java.io.IOException): Unit = ())
       val url = URI.create(s"http://127.0.0.1:${fixture.port}/ping").toURL
       // NoProxy（HealthHttp 既有语义）：显式恒直连——桩在场也拐不走，直连夹具成功。
       val direct = HttpFaces.urlConnection(
@@ -213,7 +212,9 @@ class HttpFacesSpec extends FunSuite:
       val viaSystem = HttpFaces.urlConnection(
         HttpFaces.UrlConnRequest(url, Some(2.seconds), Some(2.seconds), HttpFaces.UrlProxyFace.System)
       )
-      val failed = try { viaSystem.getInputStream.readAllBytes(); false }
+      val failed =
+        try
+          viaSystem.getInputStream.readAllBytes(); false
         catch case _: java.io.IOException => true
       assert(failed, "System face must honor the stubbed default selector (dead proxy ⇒ fail)")
     finally
@@ -231,7 +232,10 @@ class HttpFacesSpec extends FunSuite:
       c1.proxy().get.select(URI.create("http://127.0.0.1:1/x")),
       java.util.List.of(Proxy.NO_PROXY)
     )
-    assert(c1.connectTimeout().isEmpty, "bare face must not inject connectTimeout (request-level .timeout stays in the leg)")
+    assert(
+      c1.connectTimeout().isEmpty,
+      "bare face must not inject connectTimeout (request-level .timeout stays in the leg)"
+    )
     assertEquals(c1.version(), HttpClient.Version.HTTP_2, "no .version() call ⇒ JDK default h2 preference preserved")
   }
 

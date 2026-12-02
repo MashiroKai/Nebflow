@@ -328,7 +328,12 @@ object CliRouter:
       // 宿主保护第一期（heap-cap 支，2026-12-02）：`jvm-args` 是纯本机读面
       // （JvmHeapPlan 解析链 + 本进程参数，零网关）——离线归类同 recall 判据；
       // 网关不在时恰恰更该可用（配置坏/起不来的场景要先看堆面）。
-      "jvm-args"
+      "jvm-args",
+      // 多租户隔离步骤 2（2026-12-02）：`switch` 自行编排登出A→停引擎→未登录层登录B→重启，
+      // 不依赖事前 ctx.client，必须离线归类。
+      "switch",
+      // 多租户隔离步骤 3（2026-12-02）：`migrate` 自行检查/停启网关，必须离线归类。
+      "migrate"
     )
 
   private val OfflineSubcommands: Set[(String, String)] = Set(
@@ -369,11 +374,14 @@ object CliRouter:
   private[cli] def isOffline(cmdName: String, subName: String): Boolean =
     OfflineCommands.contains(cmdName) || OfflineSubcommands.contains((cmdName, subName))
 
+  private[cli] def isOfflineCommand(cmdName: String): Boolean =
+    OfflineCommands.contains(cmdName)
+
   /**
    * Help grouping is per command: a command is listed on the offline face when
    * any of its subcommands is offline (T10 — `skill audit` belongs there).
    */
-  private def isOfflineCmd(cmd: CliCommand): Boolean =
+  private[cli] def isOfflineCmd(cmd: CliCommand): Boolean =
     OfflineCommands.contains(cmd.name) || cmd.subcommands.exists(sc => isOffline(cmd.name, sc.name))
 
   // ===== Help =====

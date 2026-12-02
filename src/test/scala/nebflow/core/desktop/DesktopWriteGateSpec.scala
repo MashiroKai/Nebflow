@@ -5,7 +5,14 @@ import cats.syntax.all.*
 import io.circe.JsonObject
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.core.tools.{DesktopClickTool, DesktopFocusTool, DesktopKeyTool, DesktopScrollTool, DesktopTypeTool, ToolContext}
+import nebflow.core.tools.{
+  DesktopClickTool,
+  DesktopFocusTool,
+  DesktopKeyTool,
+  DesktopScrollTool,
+  DesktopTypeTool,
+  ToolContext
+}
 
 import scala.collection.mutable
 
@@ -39,6 +46,8 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
     DesktopWriteGate.DesktopWriteBreaker.reset()
     DesktopWriteGate.DesktopWriteBreaker.clockMillis = () => System.currentTimeMillis()
     DesktopWriteGate.switchOverride = Some(true)
+    DesktopWriteGate.KillSwitch.reset()
+    DesktopWriteGate.AllowAll.reset()
     DesktopWrite.reset()
     DesktopWrite.Audit.reset()
 
@@ -50,20 +59,34 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
     assertEquals(DesktopWriteGate.writeEnabledFromConfigText(None), false)
     assertEquals(DesktopWriteGate.writeEnabledFromConfigText(Some("{}")), false)
     assertEquals(DesktopWriteGate.writeEnabledFromConfigText(Some("""{"desktop":{"write":{}}}""")), false)
-    assertEquals(DesktopWriteGate.writeEnabledFromConfigText(Some("""{"desktop":{"write":{"enabled":"yes"}}}""")), false)
-    assertEquals(DesktopWriteGate.writeEnabledFromConfigText(Some("""{"desktop":{"write":{"enabled":false}}}""")), false)
+    assertEquals(
+      DesktopWriteGate.writeEnabledFromConfigText(Some("""{"desktop":{"write":{"enabled":"yes"}}}""")),
+      false
+    )
+    assertEquals(
+      DesktopWriteGate.writeEnabledFromConfigText(Some("""{"desktop":{"write":{"enabled":false}}}""")),
+      false
+    )
     assertEquals(DesktopWriteGate.writeEnabledFromConfigText(Some("""{"desktop":{"write":{"enabled":true}}}""")), true)
   }
 
   test("开关关 → 全部拒绝（先于宿主/禁区判定；不出卡）") {
-    val d = DesktopWriteGate.staticCheck(callerOk = true, switchOn = false, verb = "desktop_type",
-      input = inputOf("app" -> "notepad".asJson, "text" -> "hi".asJson))
+    val d = DesktopWriteGate.staticCheck(
+      callerOk = true,
+      switchOn = false,
+      verb = "desktop_type",
+      input = inputOf("app" -> "notepad".asJson, "text" -> "hi".asJson)
+    )
     assertEquals(d.asInstanceOf[DesktopWriteGate.StaticDecision.Deny].code, DesktopWriteGate.CodeSwitchOff)
   }
 
   test("匿名直调 → 拒绝（身份闸最先）") {
-    val d = DesktopWriteGate.staticCheck(callerOk = false, switchOn = true, verb = "desktop_focus",
-      input = inputOf("app" -> "notepad".asJson))
+    val d = DesktopWriteGate.staticCheck(
+      callerOk = false,
+      switchOn = true,
+      verb = "desktop_focus",
+      input = inputOf("app" -> "notepad".asJson)
+    )
     assertEquals(d.asInstanceOf[DesktopWriteGate.StaticDecision.Deny].code, DesktopWriteGate.CodeCallerDenied)
   }
 
@@ -72,15 +95,23 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
   test("宿主永拒（写类静态面）：app 命中名单 → HOST-PROTECTED，先于卡，零例外") {
     val hosts = List("stand", "nebflow", "Nebula", "sbt", "java", "openjdk 21", "Stand Helper")
     hosts.foreach { h =>
-      val d = DesktopWriteGate.staticCheck(callerOk = true, switchOn = true, verb = "desktop_click",
-        input = inputOf("app" -> h.asJson, "x" -> 1.asJson, "y" -> 2.asJson))
+      val d = DesktopWriteGate.staticCheck(
+        callerOk = true,
+        switchOn = true,
+        verb = "desktop_click",
+        input = inputOf("app" -> h.asJson, "x" -> 1.asJson, "y" -> 2.asJson)
+      )
       assertEquals(d.asInstanceOf[DesktopWriteGate.StaticDecision.Deny].code, DesktopWriteGate.CodeHost, s"app=$h")
     }
   }
 
   test("宿主永拒（写类静态面）：window 标题命中名单同样拒绝") {
-    val d = DesktopWriteGate.staticCheck(callerOk = true, switchOn = true, verb = "desktop_type",
-      input = inputOf("app" -> "notepad".asJson, "window" -> "nebflow engine console".asJson, "text" -> "hi".asJson))
+    val d = DesktopWriteGate.staticCheck(
+      callerOk = true,
+      switchOn = true,
+      verb = "desktop_type",
+      input = inputOf("app" -> "notepad".asJson, "window" -> "nebflow engine console".asJson, "text" -> "hi".asJson)
+    )
     assertEquals(d.asInstanceOf[DesktopWriteGate.StaticDecision.Deny].code, DesktopWriteGate.CodeHost)
   }
 
@@ -88,43 +119,80 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
 
   test("禁区：系统管理面（systemsettings/control/taskmgr/regedit/mmc）精确名拒绝；ControlCenter 不误伤") {
     List("SystemSettings", "control", "Taskmgr", "regedit", "mmc").foreach { a =>
-      val d = DesktopWriteGate.staticCheck(callerOk = true, switchOn = true, verb = "desktop_focus",
-        input = inputOf("app" -> a.asJson))
+      val d = DesktopWriteGate.staticCheck(
+        callerOk = true,
+        switchOn = true,
+        verb = "desktop_focus",
+        input = inputOf("app" -> a.asJson)
+      )
       assertEquals(d.asInstanceOf[DesktopWriteGate.StaticDecision.Deny].code, DesktopWriteGate.CodeForbidden, s"app=$a")
     }
-    val ok = DesktopWriteGate.staticCheck(callerOk = true, switchOn = true, verb = "desktop_focus",
-      input = inputOf("app" -> "ControlCenter".asJson))
+    val ok = DesktopWriteGate.staticCheck(
+      callerOk = true,
+      switchOn = true,
+      verb = "desktop_focus",
+      input = inputOf("app" -> "ControlCenter".asJson)
+    )
     assert(!ok.isInstanceOf[DesktopWriteGate.StaticDecision.Deny], "ControlCenter must not be over-blocked")
   }
 
   test("禁区：凭据形状键入拒绝（password= / token= / api_key= / PEM 头）；secret: 引用放行") {
-    val bads = List("password=hunter2", "Password : x", "api_key = abc", "Bearer xyz", "-----BEGIN RSA PRIVATE KEY-----")
+    val bads =
+      List("password=hunter2", "Password : x", "api_key = abc", "Bearer xyz", "-----BEGIN RSA PRIVATE KEY-----")
     bads.foreach { t =>
-      val d = DesktopWriteGate.staticCheck(callerOk = true, switchOn = true, verb = "desktop_type",
-        input = inputOf("app" -> "notepad".asJson, "text" -> t.asJson))
-      assertEquals(d.asInstanceOf[DesktopWriteGate.StaticDecision.Deny].code, DesktopWriteGate.CodeForbidden, s"text=$t")
+      val d = DesktopWriteGate.staticCheck(
+        callerOk = true,
+        switchOn = true,
+        verb = "desktop_type",
+        input = inputOf("app" -> "notepad".asJson, "text" -> t.asJson)
+      )
+      assertEquals(
+        d.asInstanceOf[DesktopWriteGate.StaticDecision.Deny].code,
+        DesktopWriteGate.CodeForbidden,
+        s"text=$t"
+      )
     }
-    val ref = DesktopWriteGate.staticCheck(callerOk = true, switchOn = true, verb = "desktop_type",
-      input = inputOf("app" -> "notepad".asJson, "text" -> "secret:login-password".asJson))
+    val ref = DesktopWriteGate.staticCheck(
+      callerOk = true,
+      switchOn = true,
+      verb = "desktop_type",
+      input = inputOf("app" -> "notepad".asJson, "text" -> "secret:login-password".asJson)
+    )
     assert(!ref.isInstanceOf[DesktopWriteGate.StaticDecision.Deny], "secret: ref must pass static face")
   }
 
   test("禁区：key 序列凭据形状同样拒绝") {
-    val d = DesktopWriteGate.staticCheck(callerOk = true, switchOn = true, verb = "desktop_key",
-      input = inputOf("keys" -> "password=1".asJson))
+    val d = DesktopWriteGate.staticCheck(
+      callerOk = true,
+      switchOn = true,
+      verb = "desktop_key",
+      input = inputOf("keys" -> "password=1".asJson)
+    )
     assertEquals(d.asInstanceOf[DesktopWriteGate.StaticDecision.Deny].code, DesktopWriteGate.CodeForbidden)
   }
 
   test("参数形状：click/type/scroll/focus 必须指名 app 或 window；app 非法形状拒绝；key 免目标") {
     List("desktop_click", "desktop_type", "desktop_scroll", "desktop_focus").foreach { v =>
       val d = DesktopWriteGate.staticCheck(callerOk = true, switchOn = true, verb = v, input = inputOf())
-      assertEquals(d.asInstanceOf[DesktopWriteGate.StaticDecision.Deny].code, DesktopWriteGate.CodeInvalidParam, s"verb=$v")
+      assertEquals(
+        d.asInstanceOf[DesktopWriteGate.StaticDecision.Deny].code,
+        DesktopWriteGate.CodeInvalidParam,
+        s"verb=$v"
+      )
     }
-    val badApp = DesktopWriteGate.staticCheck(callerOk = true, switchOn = true, verb = "desktop_focus",
-      input = inputOf("app" -> "../etc".asJson))
+    val badApp = DesktopWriteGate.staticCheck(
+      callerOk = true,
+      switchOn = true,
+      verb = "desktop_focus",
+      input = inputOf("app" -> "../etc".asJson)
+    )
     assertEquals(badApp.asInstanceOf[DesktopWriteGate.StaticDecision.Deny].code, DesktopWriteGate.CodeInvalidParam)
-    val key = DesktopWriteGate.staticCheck(callerOk = true, switchOn = true, verb = "desktop_key",
-      input = inputOf("keys" -> "Enter".asJson))
+    val key = DesktopWriteGate.staticCheck(
+      callerOk = true,
+      switchOn = true,
+      verb = "desktop_key",
+      input = inputOf("keys" -> "Enter".asJson)
+    )
     assert(!key.isInstanceOf[DesktopWriteGate.StaticDecision.Deny], "key needs no target")
   }
 
@@ -183,23 +251,35 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
   // ══════════ 5. 卡面派生（写类投影）══════════
 
   test("卡面：写类动词 dangerLevel=2 + 横幅标签「桌面键入（desktop_type）」") {
-    val call = nebflow.shared.ToolCall(id = "t1", name = "desktop_type", input = inputOf("app" -> "cubu-probe".asJson, "text" -> "cubu-probe".asJson), rawArguments = None)
+    val call = nebflow.shared.ToolCall(
+      id = "t1",
+      name = "desktop_type",
+      input = inputOf("app" -> "cubu-probe".asJson, "text" -> "cubu-probe".asJson),
+      rawArguments = None
+    )
     val level = nebflow.core.PermissionCardDetail.levelOf(call)
     assertEquals(level.value, 2)
     assertEquals(level.label, "桌面键入（desktop_type）")
     val text = nebflow.core.PermissionCardDetail.commandText(call)
     assert(text.startsWith("desktop_type"), text)
     assert(text.contains("chars   = （10 字符 · 摘要脱敏）"), text)
-    assert(!text.contains("cubu-probe\n") || text.indexOf("cubu-probe") == text.indexOf("app"), "typed value must not appear outside the app/window lines")
+    assert(
+      !text.contains("cubu-probe\n") || text.indexOf("cubu-probe") == text.indexOf("app"),
+      "typed value must not appear outside the app/window lines"
+    )
   }
 
   test("卡面：动作摘要脱敏——键入值本体零出现（app/window 除外），secret 引用如实标注") {
-    val s = DesktopWriteGate.actionSummary("desktop_type",
-      inputOf("app" -> "cubu-probe".asJson, "window" -> "cubu-probe 测试窗".asJson, "text" -> "s3cr3t-VALUE".asJson))
+    val s = DesktopWriteGate.actionSummary(
+      "desktop_type",
+      inputOf("app" -> "cubu-probe".asJson, "window" -> "cubu-probe 测试窗".asJson, "text" -> "s3cr3t-VALUE".asJson)
+    )
     assert(!s.contains("s3cr3t-VALUE"), s)
     assert(s.contains("12 字符"), s)
-    val s2 = DesktopWriteGate.actionSummary("desktop_type",
-      inputOf("app" -> "x".asJson, "text" -> "secret:login-password".asJson))
+    val s2 = DesktopWriteGate.actionSummary(
+      "desktop_type",
+      inputOf("app" -> "x".asJson, "text" -> "secret:login-password".asJson)
+    )
     assert(s2.contains("secret 引用"), s2)
     assert(!s2.contains("login-password"), s2)
   }
@@ -214,11 +294,20 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
   }
 
   test("卡面：写类 permDetail.build 带 write 字段 + 门名/规则名固定标签") {
-    val call = nebflow.shared.ToolCall(id = "t2", name = "desktop_click",
-      input = inputOf("app" -> "notepad".asJson, "x" -> 5.asJson, "y" -> 6.asJson), rawArguments = None)
+    val call = nebflow.shared.ToolCall(
+      id = "t2",
+      name = "desktop_click",
+      input = inputOf("app" -> "notepad".asJson, "x" -> 5.asJson, "y" -> 6.asJson),
+      rawArguments = None
+    )
     val detail = nebflow.core.PermissionCardDetail.build(
-      call, cwd = "/tmp", mode = nebflow.core.SafetyMode.AutoAll, reason = None,
-      isRemoteExec = false, deviceName = "dev", diffPreview = None,
+      call,
+      cwd = "/tmp",
+      mode = nebflow.core.SafetyMode.AutoAll,
+      reason = None,
+      isRemoteExec = false,
+      deviceName = "dev",
+      diffPreview = None,
       writeExtra = Some(DesktopWriteGate.cardExtra(sid))
     )
     val reason = detail("reason").getOrElse(fail("no reason")).hcursor
@@ -254,7 +343,13 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
   private def installFakeExec(): Unit =
     DesktopWrite.install(new DesktopWrite.Executor:
       def focus(target: DesktopWrite.TargetSpec) = IO.pure(Right(DesktopWrite.ExecOutcome("uia", "")))
-      def click(target: DesktopWrite.TargetSpec, x: Option[Int], y: Option[Int], control: Option[String], button: String) =
+      def click(
+        target: DesktopWrite.TargetSpec,
+        x: Option[Int],
+        y: Option[Int],
+        control: Option[String],
+        button: String
+      ) =
         IO.pure(Right(DesktopWrite.ExecOutcome("uia", "control")))
       def typeText(target: DesktopWrite.TargetSpec, resolvedText: String) =
         IO.pure(Right(DesktopWrite.ExecOutcome("uia", s"${resolvedText.length} chars")))
@@ -262,8 +357,7 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
       def scroll(target: DesktopWrite.TargetSpec, direction: String, amount: Int) =
         IO.pure(Right(DesktopWrite.ExecOutcome("sendinput", "")))
       def probeForbidden(spec: DesktopWrite.TargetSpec) =
-        IO.pure(Some((DesktopWrite.TargetInfo(spec.app.getOrElse(""), Some(100L), "Test", None), None)))
-    )
+        IO.pure(Some((DesktopWrite.TargetInfo(spec.app.getOrElse(""), Some(100L), "Test", None), None))))
     DesktopWrite.Audit.install(row => IO { auditRows += row })
     auditRows.clear()
 
@@ -273,12 +367,12 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
     var executed = 0
     DesktopWrite.install(new DesktopWrite.Executor:
       def focus(t: DesktopWrite.TargetSpec) = IO { executed += 1; Right(DesktopWrite.ExecOutcome("uia", "")) }
-      def click(t: DesktopWrite.TargetSpec, x: Option[Int], y: Option[Int], c: Option[String], b: String) = IO.pure(Left("unreachable"))
+      def click(t: DesktopWrite.TargetSpec, x: Option[Int], y: Option[Int], c: Option[String], b: String) =
+        IO.pure(Left("unreachable"))
       def typeText(t: DesktopWrite.TargetSpec, r: String) = IO.pure(Left("unreachable"))
       def keySequence(s: String) = IO.pure(Left("unreachable"))
       def scroll(t: DesktopWrite.TargetSpec, d: String, a: Int) = IO.pure(Left("unreachable"))
-      def probeForbidden(spec: DesktopWrite.TargetSpec) = IO.pure(None)
-    )
+      def probeForbidden(spec: DesktopWrite.TargetSpec) = IO.pure(None))
     DesktopTypeTool
       .call(inputOf("app" -> "notepad".asJson, "text" -> "cubu-probe".asJson), ctx)
       .map { r =>
@@ -295,12 +389,12 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
     var executed = 0
     DesktopWrite.install(new DesktopWrite.Executor:
       def focus(t: DesktopWrite.TargetSpec) = IO { executed += 1; Right(DesktopWrite.ExecOutcome("uia", "")) }
-      def click(t: DesktopWrite.TargetSpec, x: Option[Int], y: Option[Int], c: Option[String], b: String) = IO.pure(Left("unreachable"))
+      def click(t: DesktopWrite.TargetSpec, x: Option[Int], y: Option[Int], c: Option[String], b: String) =
+        IO.pure(Left("unreachable"))
       def typeText(t: DesktopWrite.TargetSpec, r: String) = IO.pure(Left("unreachable"))
       def keySequence(s: String) = IO.pure(Left("unreachable"))
       def scroll(t: DesktopWrite.TargetSpec, d: String, a: Int) = IO.pure(Left("unreachable"))
-      def probeForbidden(spec: DesktopWrite.TargetSpec) = IO.pure(None)
-    )
+      def probeForbidden(spec: DesktopWrite.TargetSpec) = IO.pure(None))
     DesktopFocusTool
       .call(inputOf("app" -> "sbt".asJson), ctx)
       .map { r =>
@@ -372,6 +466,229 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
         assert(!all.contains("TOPSECRETVALUE"), s"content leaked: $all")
         IO.unit
       }
+  }
+
+  // ══════════ 8. 急停面（cu-stage2 P2：作者侧一键；卡之前、熔断之前）══════════
+
+  test("急停全局：killAll → 全部会话 WRITE-KILL-ALL，且优先于熔断档") {
+    installFakeExec()
+    // 先把会话推到熔断上限（3 次放行）
+    val call = DesktopTypeTool.call(inputOf("app" -> "notepad".asJson, "text" -> "cubu-probe".asJson), ctx)
+    List.fill(3)(call).sequence.flatMap { rs =>
+      assert(rs.forall(_.isRight))
+      DesktopWriteGate.KillSwitch.stopAll()
+      assertEquals(
+        DesktopWriteGate.KillSwitch.blockedCode(sid),
+        Some(DesktopWriteGate.KillSwitch.CodeKillAll),
+        "kill-all must outrank the breaker"
+      )
+      call.map { r =>
+        assert(r.isLeft, "write must be refused while kill-all is on")
+        assert(r.left.toOption.exists(_.message.contains("WRITE-KILL-ALL")), r.toString)
+        val row = auditRows.lastOption.getOrElse(fail("no audit row"))
+        assertEquals(row("result").flatMap(_.asString), Some("denied"))
+        assertEquals(row("code").flatMap(_.asString), Some(DesktopWriteGate.KillSwitch.CodeKillAll))
+      }
+    }
+  }
+
+  test("急停会话：stopSession 只冻结被点会话；解锁会话＝解除停手＋清熔断计数") {
+    installFakeExec()
+    val other = "cu-write-gate-other"
+    DesktopWriteGate.KillSwitch.stopSession(sid)
+    assertEquals(DesktopWriteGate.KillSwitch.blockedCode(sid), Some(DesktopWriteGate.KillSwitch.CodeKillSession))
+    assertEquals(DesktopWriteGate.KillSwitch.blockedCode(other), None, "other sessions must be untouched")
+    // 解锁：解除停手 + 清熔断（批准计数归零）
+    DesktopWriteGate.DesktopWriteBreaker.recordApproved(sid)
+    DesktopWriteGate.DesktopWriteBreaker.recordApproved(sid)
+    DesktopWriteGate.KillSwitch.resumeSession(sid)
+    DesktopWriteGate.DesktopWriteBreaker.clear(sid)
+    assertEquals(DesktopWriteGate.KillSwitch.blockedCode(sid), None)
+    assertEquals(DesktopWriteGate.DesktopWriteBreaker.snapshot(sid).approved, 0, "unlock must clear the breaker count")
+    DesktopTypeTool
+      .call(inputOf("app" -> "notepad".asJson, "text" -> "cubu-probe".asJson), ctx)
+      .map(r => assert(r.isRight, "write must pass again after session unlock"))
+  }
+
+  test("急停解锁全局：resumeAll → 全部会话恢复（会话档未被点过时无残留）") {
+    DesktopWriteGate.KillSwitch.stopAll()
+    DesktopWriteGate.KillSwitch.stopSession("x1")
+    DesktopWriteGate.KillSwitch.resumeAll()
+    assertEquals(
+      DesktopWriteGate.KillSwitch.blockedCode("x1"),
+      Some(DesktopWriteGate.KillSwitch.CodeKillSession),
+      "session stop must survive a global resume"
+    )
+    DesktopWriteGate.KillSwitch.resumeSession("x1")
+    assertEquals(DesktopWriteGate.KillSwitch.blockedCode("x1"), None)
+  }
+
+  test("工具面：急停全局 → 拒绝零执行（假执行器不可达也不许跑）") {
+    var executed = 0
+    DesktopWrite.install(new DesktopWrite.Executor:
+      def focus(t: DesktopWrite.TargetSpec) = IO { executed += 1; Right(DesktopWrite.ExecOutcome("uia", "")) }
+      def click(t: DesktopWrite.TargetSpec, x: Option[Int], y: Option[Int], c: Option[String], b: String) =
+        IO.pure(Left("unreachable"))
+      def typeText(t: DesktopWrite.TargetSpec, r: String) = IO.pure(Left("unreachable"))
+      def keySequence(s: String) = IO.pure(Left("unreachable"))
+      def scroll(t: DesktopWrite.TargetSpec, d: String, a: Int) = IO.pure(Left("unreachable"))
+      def probeForbidden(spec: DesktopWrite.TargetSpec) = IO.pure(None))
+    DesktopWrite.Audit.install(row => IO { auditRows += row })
+    auditRows.clear()
+    DesktopWriteGate.KillSwitch.stopAll()
+    DesktopFocusTool
+      .call(inputOf("app" -> "notepad".asJson), ctx)
+      .map { r =>
+        assert(r.isLeft)
+        assert(r.left.toOption.exists(_.message.contains("未出卡、未执行")), r.toString)
+        assertEquals(executed, 0, "executor must never run under kill-all")
+        val row = auditRows.lastOption.getOrElse(fail("no audit row"))
+        assertEquals(row("code").flatMap(_.asString), Some(DesktopWriteGate.KillSwitch.CodeKillAll))
+      }
+  }
+
+  test("面板聚合：snapshotAll 按会话排序返回双会话快照；stoppedSessions 列停手集") {
+    DesktopWriteGate.DesktopWriteBreaker.recordApproved("b-session")
+    DesktopWriteGate.DesktopWriteBreaker.recordApproved("a-session")
+    DesktopWriteGate.DesktopWriteBreaker.recordApproved("a-session")
+    DesktopWriteGate.DesktopWriteBreaker.recordExecuted("b-session", ok = false)
+    DesktopWriteGate.KillSwitch.stopSession("b-session")
+    val all = DesktopWriteGate.DesktopWriteBreaker.snapshotAll
+    assertEquals(all.map(_._1), List("a-session", "b-session"), "sorted by session id")
+    assertEquals(all.find(_._1 == "a-session").map(_._2.approved), Some(2))
+    assertEquals(all.find(_._1 == "b-session").map(_._2.consecFail), Some(1))
+    assertEquals(DesktopWriteGate.KillSwitch.stoppedSessions, List("b-session"))
+  }
+
+  // ══════════ 全部放行模式（cu-allow-all · 默认关；急停/宿主/开关优先；审计必写）══════════
+
+  test("全部放行：默认关；enableAll/enableSession 两档作用域各自生效与复位") {
+    assertEquals(DesktopWriteGate.AllowAll.isAll, false)
+    assertEquals(DesktopWriteGate.AllowAll.isAllowed(sid), false)
+    assertEquals(DesktopWriteGate.AllowAll.allowedSessionIds, Nil)
+
+    DesktopWriteGate.AllowAll.enableSession(sid)
+    assertEquals(DesktopWriteGate.AllowAll.isAll, false)
+    assertEquals(DesktopWriteGate.AllowAll.isAllowed(sid), true)
+    assertEquals(DesktopWriteGate.AllowAll.isAllowed("other-session"), false)
+    assertEquals(DesktopWriteGate.AllowAll.allowedSessionIds, List(sid))
+
+    DesktopWriteGate.AllowAll.enableAll()
+    assertEquals(DesktopWriteGate.AllowAll.isAll, true)
+    assertEquals(DesktopWriteGate.AllowAll.isAllowed("other-session"), true)
+
+    DesktopWriteGate.AllowAll.disableSession(sid)
+    assertEquals(DesktopWriteGate.AllowAll.isSessionAllowed(sid), false)
+    assertEquals(DesktopWriteGate.AllowAll.isAllowed(sid), true, "global allow-all stays active")
+
+    DesktopWriteGate.AllowAll.disableAll()
+    assertEquals(DesktopWriteGate.AllowAll.isAll, false)
+    assertEquals(DesktopWriteGate.AllowAll.isAllowed(sid), false)
+  }
+
+  test("全部放行关（默认）⇒ 卡前判定仍返回 Ask（弹确认卡）") {
+    installFakeExec()
+    DesktopWriteGate
+      .preCardDecision(callerOk = true, verb = "desktop_type", input = inputOf("app" -> "notepad".asJson, "text" -> "hi".asJson), sessionId = sid)
+      .map(res => assertEquals(res, DesktopWriteGate.PreCardOutcome.Ask))
+  }
+
+  test("全部放行开（全局 / 会话）⇒ 不弹卡直接放行（Allow），执行并写审计") {
+    installFakeExec()
+    DesktopWriteGate.AllowAll.enableSession(sid)
+    for
+      d1 <- DesktopWriteGate.preCardDecision(
+        callerOk = true,
+        verb = "desktop_type",
+        input = inputOf("app" -> "notepad".asJson, "text" -> "hello".asJson),
+        sessionId = sid
+      )
+      d2 <- DesktopWriteGate.preCardDecision(
+        callerOk = true,
+        verb = "desktop_type",
+        input = inputOf("app" -> "notepad".asJson, "text" -> "hello".asJson),
+        sessionId = "other-session"
+      )
+      execRes <- DesktopTypeTool.call(inputOf("app" -> "notepad".asJson, "text" -> "hello".asJson), ctx)
+    yield
+      assertEquals(d1, DesktopWriteGate.PreCardOutcome.Allow(DesktopWriteGate.CodeAllowAll))
+      assertEquals(d2, DesktopWriteGate.PreCardOutcome.Ask, "session-scoped allow-all must not leak to other sessions")
+      assert(execRes.isRight, s"expected execution ok, got $execRes")
+      val row = auditRows.lastOption.getOrElse(fail("audit row must be written"))
+      assertEquals(row("result").flatMap(_.asString), Some("ok"))
+      assertEquals(row("code").flatMap(_.asString), Some(DesktopWriteGate.CodeOk))
+  }
+
+  test("定点负控：全部放行开 ＋ 急停中（全局/会话）⇒ 仍拒绝（急停优先于放行）") {
+    installFakeExec()
+    DesktopWriteGate.AllowAll.enableAll()
+    DesktopWriteGate.KillSwitch.stopAll()
+    for
+      dAll <- DesktopWriteGate.preCardDecision(
+        callerOk = true,
+        verb = "desktop_click",
+        input = inputOf("app" -> "notepad".asJson, "x" -> 1.asJson, "y" -> 2.asJson),
+        sessionId = sid
+      )
+      _ = DesktopWriteGate.KillSwitch.resumeAll()
+      _ = DesktopWriteGate.KillSwitch.stopSession(sid)
+      dSess <- DesktopWriteGate.preCardDecision(
+        callerOk = true,
+        verb = "desktop_click",
+        input = inputOf("app" -> "notepad".asJson, "x" -> 1.asJson, "y" -> 2.asJson),
+        sessionId = sid
+      )
+    yield
+      assertEquals(
+        dAll.asInstanceOf[DesktopWriteGate.PreCardOutcome.Deny].code,
+        DesktopWriteGate.KillSwitch.CodeKillAll
+      )
+      assertEquals(
+        dSess.asInstanceOf[DesktopWriteGate.PreCardOutcome.Deny].code,
+        DesktopWriteGate.KillSwitch.CodeKillSession
+      )
+  }
+
+  test("定点负控：全部放行开 ＋ 宿主名单命中（静态与探针标题）⇒ 仍拒绝 HOST-PROTECTED") {
+    DesktopWrite.install(new DesktopWrite.Executor:
+      def focus(t: DesktopWrite.TargetSpec) = IO.pure(Left("unreachable"))
+      def click(t: DesktopWrite.TargetSpec, x: Option[Int], y: Option[Int], c: Option[String], b: String) =
+        IO.pure(Left("unreachable"))
+      def typeText(t: DesktopWrite.TargetSpec, r: String) = IO.pure(Left("unreachable"))
+      def keySequence(s: String) = IO.pure(Left("unreachable"))
+      def scroll(t: DesktopWrite.TargetSpec, d: String, a: Int) = IO.pure(Left("unreachable"))
+      def probeForbidden(spec: DesktopWrite.TargetSpec) =
+        IO.pure(Some((DesktopWrite.TargetInfo("nebflow", Some(99L), "Stand Console", None), None))))
+    DesktopWriteGate.AllowAll.enableAll()
+    for
+      dStatic <- DesktopWriteGate.preCardDecision(
+        callerOk = true,
+        verb = "desktop_click",
+        input = inputOf("app" -> "stand".asJson, "x" -> 1.asJson, "y" -> 2.asJson),
+        sessionId = sid
+      )
+      dProbe <- DesktopWriteGate.preCardDecision(
+        callerOk = true,
+        verb = "desktop_click",
+        input = inputOf("app" -> "notepad".asJson, "x" -> 1.asJson, "y" -> 2.asJson),
+        sessionId = sid
+      )
+    yield
+      assertEquals(dStatic.asInstanceOf[DesktopWriteGate.PreCardOutcome.Deny].code, DesktopWriteGate.CodeHost)
+      assertEquals(dProbe.asInstanceOf[DesktopWriteGate.PreCardOutcome.Deny].code, DesktopWriteGate.CodeHost)
+  }
+
+  test("定点负控：全部放行开 ＋ desktop.write.enabled=false ⇒ 仍拒绝 WRITE-SWITCH-OFF") {
+    DesktopWriteGate.switchOverride = Some(false)
+    DesktopWriteGate.AllowAll.enableAll()
+    DesktopWriteGate
+      .preCardDecision(
+        callerOk = true,
+        verb = "desktop_focus",
+        input = inputOf("app" -> "notepad".asJson),
+        sessionId = sid
+      )
+      .map(d => assertEquals(d.asInstanceOf[DesktopWriteGate.PreCardOutcome.Deny].code, DesktopWriteGate.CodeSwitchOff))
   }
 
 end DesktopWriteGateSpec

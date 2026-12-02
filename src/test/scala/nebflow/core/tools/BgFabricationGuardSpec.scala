@@ -39,6 +39,7 @@ class BgFabricationGuardSpec extends CatsEffectSuite:
     description = "来源支 check:static（wave2d-2 步骤1）",
     startedAtMs = 1000L
   )
+
   private val runningB = BgFabricationGuard.RunningTask(
     jobId = "739601dc",
     description = "w2d2 来源支自捕获轮",
@@ -187,7 +188,10 @@ class BgFabricationGuardSpec extends CatsEffectSuite:
     yield
       assertEquals(batched.size, 3)
       val first = batched.head._2
-      assert(first.content.startsWith("[BG-STILL-RUNNING]"), s"first result must be prefixed: ${first.content.take(80)}")
+      assert(
+        first.content.startsWith("[BG-STILL-RUNNING]"),
+        s"first result must be prefixed: ${first.content.take(80)}"
+      )
       assert(first.content.contains("START 7"), "original first-result content must be preserved after the prefix")
       assertEquals(batched(1)._2.content, "other output", "second result untouched")
       assertEquals(batched(2)._2.content, "error path", "error result untouched")
@@ -231,8 +235,7 @@ class BgFabricationGuardSpec extends CatsEffectSuite:
   }
 
   test("fab-14: applyToBatch——无会话上下文（None）⇒ 原样透传") {
-    for
-      batched <- BgFabricationGuard.applyToBatch(None, fixtureText173, List((call("c1"), result("x"))))
+    for batched <- BgFabricationGuard.applyToBatch(None, fixtureText173, List((call("c1"), result("x"))))
     yield assertEquals(batched.head._2.content, "x")
   }
 end BgFabricationGuardSpec

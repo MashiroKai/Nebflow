@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 import os
-import pwd
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+if sys.platform == 'win32':
+    print('SKIP isolated-java-launch-tests: POSIX-only (requires pwd and /usr/bin/true)')
+    sys.exit(2)
+
+import pwd
 
 launcher = Path(__file__).resolve().parents[2] / 'scripts/isolated-java-launch.py'
 production = str((Path(pwd.getpwuid(os.getuid()).pw_dir) / '.stand').resolve())

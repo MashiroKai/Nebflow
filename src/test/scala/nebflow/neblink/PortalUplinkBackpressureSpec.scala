@@ -385,4 +385,86 @@ class PortalUplinkBackpressureSpec extends CatsEffectSuite:
       _ = assertEquals(sent.size, 0, "empty dead letter must not touch the wire")
     yield ()
 
+  test("面二: 同帧双写去重（enqueue 与 drain 均不重复补投）"):
+    val dupFrame = """{"type":"ws_frame","requestId":"r-dup","data":"same"}"""
+    for
+      _ <- IO {
+        PortalUplinkDeadLetter.enqueueSync(
+          "r-dup",
+          PortalUplinkDeadLetter.SourceWaitCycleDeath,
+          "ws_frame",
+          dupFrame,
+          42L,
+          "wait-death"
+        )
+        PortalUplinkDeadLetter.enqueueSync(
+          "r-dup",
+          PortalUplinkDeadLetter.SourceTeardown,
+          "ws_frame",
+          dupFrame,
+          42L,
+          "teardown"
+        )
+      }
+      pendingBefore <- PortalUplinkDeadLetter.pending
+      _ = assertEquals(pendingBefore.size, 1, "duplicate frameText must be deduplicated on enqueue")
+      seen <- IO(new ConcurrentLinkedQueue[String]())
+      rep <- PortalUplinkDeadLetter.drain(e => IO(seen.add(e.frameText)).void)
+      _ = assertEquals(rep.replayed.size, 1)
+      _ = assertEquals(seen.size(), 1)
+      after <- PortalUplinkDeadLetter.pending
+      _ = assertEquals(after, Nil)
+    yield ()
+
+  test("面二: 单连接死信重放配额（条数上限 + 字节上限），超额留盘待下次连接"):
+    assertEquals(PortalTunnelBridge.DeadLetterReplayMaxEntriesPerConn, 20)
+    assertEquals(PortalTunnelBridge.DeadLetterReplayMaxBytesPerConn, 64L * 1024L)
+    for
+      _ <- IO {
+        (1 to 25).foreach { i =>
+          PortalUplinkDeadLetter.enqueueSync(
+            s"req-q-$i",
+            PortalUplinkDeadLetter.SourceTeardown,
+            "ws_frame",
+            s"""{"seq":$i}""",
+            100L,
+            "quota-count"
+          )
+        }
+      }
+      rep1 <- PortalUplinkDeadLetter.drainBatched(
+        batchSize = 5,
+        batchPause = scala.concurrent.duration.Duration.Zero,
+        maxEntries = 20,
+        maxBytes = 64L * 1024L
+      )(_ => IO.unit)
+      _ = assertEquals(rep1.replayed.size, 20, "must cap replay at maxEntries=20")
+      _ = assertEquals(rep1.kept, Nil)
+      rem1 <- PortalUplinkDeadLetter.pending
+      _ = assertEquals(rem1.size, 5, "remaining 5 entries stay on disk")
+      _ = assert(rem1.forall(_.attempts == 0), "deferred entries must not bump attempts")
+      _ <- PortalUplinkDeadLetter.clear()
+      _ <- IO {
+        (1 to 5).foreach { i =>
+          PortalUplinkDeadLetter.enqueueSync(
+            s"req-b-$i",
+            PortalUplinkDeadLetter.SourceTeardown,
+            "ws_frame",
+            s"""{"big":$i}""",
+            20L * 1024L,
+            "quota-bytes"
+          )
+        }
+      }
+      rep2 <- PortalUplinkDeadLetter.drainBatched(
+        batchSize = 5,
+        batchPause = scala.concurrent.duration.Duration.Zero,
+        maxEntries = 20,
+        maxBytes = 64L * 1024L
+      )(_ => IO.unit)
+      _ = assertEquals(rep2.replayed.size, 3, "must cap replay at 3 * 20 KiB = 60 KiB <= 64 KiB")
+      rem2 <- PortalUplinkDeadLetter.pending
+      _ = assertEquals(rem2.size, 2)
+    yield ()
+
 end PortalUplinkBackpressureSpec

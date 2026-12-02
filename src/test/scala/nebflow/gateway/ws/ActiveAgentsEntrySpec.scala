@@ -349,8 +349,11 @@ class ActiveAgentsEntrySpec extends FunSuite:
   // ── BU 按需围观入口批 · 支3（2026-12-02）：pendingRequest 投影（接入接管桥读数）──
 
   test("browserWatch: pendingRequest absent by default (legacy callers, JSON null = falsy bridge)") {
-    val json = WebSocketRoutes.activeAgentEntryJson(rec("sid-bw2", AgentKind.Delegate), None, browserWatch =
-      WebSocketRoutes.BrowserWatchRow.of(mounted = true, sessions = List((true, false))))
+    val json = WebSocketRoutes.activeAgentEntryJson(
+      rec("sid-bw2", AgentKind.Delegate),
+      None,
+      browserWatch = WebSocketRoutes.BrowserWatchRow.of(mounted = true, sessions = List((true, false)))
+    )
     val cur = json.hcursor.downField("browserWatch")
     assertEquals(cur.get[Option[String]]("pendingRequest"), Right(None))
   }

@@ -1,11 +1,21 @@
 #!/usr/bin/env node
 // Shared checkout-only checks. Runtime, browser, JVM and installed-plugin gates stay separate.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { isAbsolute, resolve } from 'node:path';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const PYTHON = (() => {
+  const candidates = process.platform === 'win32' ? ['python3', 'python'] : ['python3'];
+  for (const bin of candidates) {
+    try {
+      const r = spawnSync(bin, ['--version'], { stdio: 'ignore', shell: false });
+      if (!r.error && r.status === 0) return bin;
+    } catch { /* try next */ }
+  }
+  return 'python3';
+})();
 const nodeCheck = (name, script, profiles = ['static', 'frontend'], options = {}) => ({
   name, argv: [process.execPath, `scripts/${script}.mjs`], profiles, timeoutMs: name === 'js-types' ? 150_000 : 120_000,
   ...options,
@@ -374,7 +384,9 @@ export const CHECKS = [
     // nebflow/net/，其余走具名豁免清单（棘轮：陈旧豁免项同判红）。独立脚本路线
     // （scala-layers 边收集只认 nebflow.* import，不覆盖本语义）；判据与豁免台账
     // 见 scripts/check-outbound-net.mjs 头注。
-    ['outbound-net', 'check-outbound-net'], ['provider-models', 'check-provider-modellist'],
+    ['outbound-net', 'check-outbound-net'], ['windowless-win', 'check-windowless-win'],
+    ['cross-platform', 'check-cross-platform'],
+    ['provider-models', 'check-provider-modellist'],
     ['local-coupling', 'check-local-coupling'], ['tag-format', 'check-tag-format'],
     ['evidence-manifests', 'check-evidence-manifests'], ['scala-layers', 'check-scala-layers'],
     ['dispatcher-seal', 'check-dispatcher-seal'],
@@ -412,7 +424,7 @@ export const CHECKS = [
   { name: 'script-tests', profiles: ['static'], timeoutMs: 120_000,
     argv: [process.execPath, '--test', ...scriptTests] },
   { name: 'worktree-manifest', profiles: ['static'], timeoutMs: 120_000,
-    argv: ['python3', '-B', 'scripts/check-delivery.py', '--manifest-only'] },
+    argv: [PYTHON, '-B', 'scripts/check-delivery.py', '--manifest-only'] },
   // 合并即清树兜底闸（作者裁定 2026-11-19 20:31「合并就清树」；规范面 branch-governance
   // BG-REQ-003 / CONTRIBUTING「Landing rules」）。判据＝已并入整合线（main / feat/base）的
   // 分支仍挂着一棵工作树 ⇒ 红。**为什么单列 `worktree` 档而不是并入 static**：这条判的是
@@ -423,25 +435,25 @@ export const CHECKS = [
   { name: 'worktree-cleanup', profiles: ['worktree'], timeoutMs: 120_000,
     argv: [process.execPath, 'scripts/check-worktree-cleanup.mjs'] },
   { name: 'cli-logo', profiles: ['static'], timeoutMs: 150_000,
-    argv: ['python3', '-B', 'scripts/check-logo-matrix.py'] },
+    argv: [PYTHON, '-B', 'scripts/check-logo-matrix.py'] },
   { name: 'cli-logo-tests', profiles: ['static'], timeoutMs: 120_000,
-    argv: ['python3', '-B', 'scripts/tests/test-cli-banner-payload.py'] },
+    argv: [PYTHON, '-B', 'scripts/tests/test-cli-banner-payload.py'] },
   // 2026-11-19 普查收编批：三个 python 单测此前谁都不跑（check:commit-attribution
   // 只在 CI 跑脚本本体、其单测连 CI 也没跑）。这里按名注册为 static 档闸。
   { name: 'release-branch-routing', profiles: ['static'], timeoutMs: 120_000,
-    argv: ['python3', '-B', 'tests/release-branch-routing.test.py'] },
+    argv: [PYTHON, '-B', 'tests/release-branch-routing.test.py'] },
   { name: 'commit-attribution-tests', profiles: ['static'], timeoutMs: 120_000,
-    argv: ['python3', '-B', 'scripts/tests/commit-attribution.test.py'] },
+    argv: [PYTHON, '-B', 'scripts/tests/commit-attribution.test.py'] },
   { name: 'visual-report-paths-tests', profiles: ['static'], timeoutMs: 120_000,
-    argv: ['python3', '-B', 'scripts/tests/test-visual-report-paths.py'] },
+    argv: [PYTHON, '-B', 'scripts/tests/test-visual-report-paths.py'] },
   { name: 'stand-wt-tests', profiles: ['static'], timeoutMs: 120_000,
-    argv: ['python3', '-B', 'scripts/tests/test_stand_wt.py'] },
+    argv: [PYTHON, '-B', 'scripts/tests/test_stand_wt.py'] },
   // 隔离启动守卫（panel-glass-align 落支批 2026-11-20 残差移植）：本仓的隔离跑法全靠
   // 约定（--home / 环境变量 / JVM 属性三处必须同指一个隔离根），漏一处就把日志与数据
   // 写进生产 ~/.stand 而无人发现。该守卫在 Java（进而 Logback）启动前拒掉越界组合，
   // 单测覆盖四类拒绝面；不注册则等于没有这道闸。
-  { name: 'isolated-java-launch-tests', profiles: ['static'], timeoutMs: 120_000,
-    argv: ['python3', '-B', 'scripts/tests/test-isolated-java-launch.py'] },
+  { name: 'isolated-java-launch-tests', profiles: ['static'], timeoutMs: 120_000, envSkip: true,
+    argv: [PYTHON, '-B', 'scripts/tests/test-isolated-java-launch.py'] },
   // 写时复制建树 M1 闸（workspace-compute R1a，作者令 2026-11-19）。envSkip：非 darwin
   // 下 clonefile(2) 不存在，闸以退出码 2 显式 SKIP 并打印原因 —— 记 SKIP 而不是 PASS。
   // 判据与负控口径见脚本文件头（①②③④ + 三条回退面；STAND_WT_DEGRADE 为负控开关）。
@@ -449,7 +461,7 @@ export const CHECKS = [
     argv: [process.execPath, 'scripts/check-wt-cow.mjs'] },
   // 写时复制后端的单元测试（种子索引、回退原因枚举、中断恢复），与 stand-wt 单测同档。
   { name: 'stand-wt-cow-tests', profiles: ['static'], timeoutMs: 300_000, envSkip: true,
-    argv: ['python3', '-B', 'scripts/tests/test-stand-wt-cow.py'] },
+    argv: [PYTHON, '-B', 'scripts/tests/test-stand-wt-cow.py'] },
   // 微信侧车单测（九个 *.test.mjs）按目录点名收集，防目录新增文件漏跑。
   { name: 'weixin-sidecar-tests', profiles: ['static'], timeoutMs: 180_000,
     argv: [process.execPath, '--test', ...weixinTests] },
@@ -535,11 +547,13 @@ export async function runCheck(check, { cwd = ROOT, log = console.log } = {}) {
       process.removeListener('SIGINT', onInterrupt);
       process.removeListener('SIGTERM', onTerminate);
       const elapsedMs = Math.round(performance.now() - start);
-      // 没有「跳过」这一档：任何非零退出（含规范面缺失的退出码 2）都是失败的检查。
-      const ok = !failure && !timedOut && !interrupted && !signal && code === 0;
-      const reason = interrupted ?? (timedOut ? 'timeout' : failure ? failure.message : signal ? `signal ${signal}` : `exit ${code}`);
-      log(`${ok ? 'PASS' : 'FAIL'} ${check.name} (${elapsedMs}ms; ${reason})`);
-      resolveResult({ name: check.name, ok, code, signal, interrupted, timedOut, error: failure?.message, elapsedMs });
+      // 没有「跳过」这一档：任何非零退出（含规范面缺失的退出码 2）都是失败的检查；
+      // 仅显式声明 `envSkip: true` 的平台专属闸在返回退出码 2 时记 SKIP。
+      const skipped = Boolean(check.envSkip && !failure && !timedOut && !interrupted && !signal && code === 2);
+      const ok = skipped || (!failure && !timedOut && !interrupted && !signal && code === 0);
+      const reason = interrupted ?? (timedOut ? 'timeout' : failure ? failure.message : signal ? `signal ${signal}` : skipped ? 'envSkip exit 2' : `exit ${code}`);
+      log(`${skipped ? 'SKIP' : ok ? 'PASS' : 'FAIL'} ${check.name} (${elapsedMs}ms; ${reason})`);
+      resolveResult({ name: check.name, ok, skipped, code, signal, interrupted, timedOut, error: failure?.message, elapsedMs });
     };
     const stop = () => {
       if (stopping || finished) return;

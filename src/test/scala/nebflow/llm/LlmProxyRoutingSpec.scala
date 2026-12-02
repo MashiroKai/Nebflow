@@ -96,7 +96,9 @@ class LlmProxyRoutingSpec extends FunSuite:
     assertEquals(sel.select(URI.create("https://sub.lrical.com/chat/completions")), java.util.List.of(Proxy.NO_PROXY))
   }
 
-  test("DirectProxyFallback: activates on consecutive connect timeouts/unreachable when proxy exists, resets on success or cooldown") {
+  test(
+    "DirectProxyFallback: activates on consecutive connect timeouts/unreachable when proxy exists, resets on success or cooldown"
+  ) {
     var now = 1000L
     var enabled = true
     val fb = new DirectProxyFallback(

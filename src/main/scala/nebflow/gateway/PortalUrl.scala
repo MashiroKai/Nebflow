@@ -111,8 +111,7 @@ object PortalUrl:
         conn.setInstanceFollowRedirects(true)
         val code = conn.getResponseCode
         code >= 200 && code < 400
-      finally
-        conn.disconnect()
+      finally conn.disconnect()
     }.handleError(_ => false)
 
   /**

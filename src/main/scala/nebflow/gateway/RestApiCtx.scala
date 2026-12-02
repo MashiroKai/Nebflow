@@ -323,9 +323,25 @@ final class RestApiCtx(
     logtoRefresh: Option[String] = None,
     logtoIdToken: Option[String] = None,
     explicitUserAction: Boolean = false,
-    takeover: Boolean = false
+    takeover: Boolean = false,
+    cutoverJournal: Option[nebflow.core.root.FirstLoginCutover.Journal] = None,
+    cutoverIdentity: Option[nebflow.neblink.core.DeviceIdentity] = None,
+    cutoverEmail: String = "",
+    cutoverNow: String = ""
   ): IO[Either[String, String]] =
-    persistEnrollment(ms, resolvedUrl, json, logtoRefresh, logtoIdToken, explicitUserAction, takeover).map(
+    persistEnrollment(
+      ms,
+      resolvedUrl,
+      json,
+      logtoRefresh,
+      logtoIdToken,
+      explicitUserAction,
+      takeover,
+      cutoverJournal,
+      cutoverIdentity,
+      cutoverEmail,
+      cutoverNow
+    ).map(
       _.map(_ => json.hcursor.downField("networkId").as[String].toOption.getOrElse(""))
     )
 
@@ -341,7 +357,11 @@ final class RestApiCtx(
     logtoRefresh: Option[String],
     logtoIdToken: Option[String] = None,
     explicitUserAction: Boolean = false,
-    takeover: Boolean = false
+    takeover: Boolean = false,
+    cutoverJournal: Option[nebflow.core.root.FirstLoginCutover.Journal] = None,
+    cutoverIdentity: Option[nebflow.neblink.core.DeviceIdentity] = None,
+    cutoverEmail: String = "",
+    cutoverNow: String = ""
   ): IO[Either[String, String]] =
     NeblinkEnrollment.persist(
       ms,
@@ -353,7 +373,11 @@ final class RestApiCtx(
       reloginHook = Some(LogtoSilentRelogin.make(ms, IO.pure(neblinkDiscovery), gatewayPort, neblinkServerUrl(None))),
       logtoIdToken = logtoIdToken,
       explicitUserAction = explicitUserAction,
-      takeover = takeover
+      takeover = takeover,
+      cutoverJournal = cutoverJournal,
+      cutoverIdentity = cutoverIdentity,
+      cutoverEmail = cutoverEmail,
+      cutoverNow = cutoverNow
     )
   end persistEnrollment
 

@@ -41,9 +41,11 @@ object EgressWhitelist:
     selfIdRead match
       case Some(v) => v
       case None =>
-        if selfIdWarned.compareAndSet(false, true) then
-          log.warnSync("[egress] selfId provider 未接线——origin.device contains-match 腿降级跳过（字面 self 判据不受影响）")
-        None
+        ProjectStore.currentSelfDeviceId.orElse {
+          if selfIdWarned.compareAndSet(false, true) then
+            log.warnSync("[egress] selfId provider 未接线——origin.device contains-match 腿降级跳过（字面 self 判据不受影响）")
+          None
+        }
 
   /** captures 根（与 `CapturePull.capturesRoot` 同值——彼处 private[tools]，此处按 spec 定值复刻并加锚点注释）。 */
   def capturesRoot: os.Path = PathUtil.dataRoot / "neblink" / "captures"
@@ -83,11 +85,9 @@ object EgressWhitelist:
       IO.blocking {
         val selfId = currentSelfId
         val projectRoots = defs.flatMap { pd =>
-          pd.origin match
-            case None => Some(pd.workspace)
-            case Some(o) if nebflow.core.project.ProjectOrigin.isSelfLiteral(o.device) => Some(o.path)
-            case Some(o) if selfId.contains(o.device) => Some(o.path)
-            case Some(_) => None // 绑在别的设备上的项目：其 origin.path 不在本机白名单
+          if ProjectStore.isLocalDevice(pd, selfId) then
+            Some(pd.origin.map(_.path).getOrElse(pd.workspace))
+          else None // 绑在别的设备上的项目（含从旧主机迁移的项目）：其路径不在本机白名单
         }
         val fixed = List(capturesRoot.toString, dataCapturesRoot.toString, uploadsRoot.toString)
         (projectRoots ++ fixed ++ extraPaths).flatMap { p =>
@@ -212,18 +212,17 @@ object EgressWhitelist:
               IO.pure(Left(s"project:<name> '$name' is not registered on this device — nothing to resolve"))
             case pd :: Nil =>
               val selfId = currentSelfId
-              pd.origin match
-                case None => IO.pure(Right(Some(join(pd.workspace, relSegs))))
-                case Some(o) if nebflow.core.project.ProjectOrigin.isSelfLiteral(o.device) =>
-                  IO.pure(Right(Some(join(o.path, relSegs))))
-                case Some(o) if selfId.contains(o.device) => IO.pure(Right(Some(join(o.path, relSegs))))
-                case Some(o) =>
-                  IO.pure(
-                    Left(
-                      s"project '$name' is bound to device '${o.device}' — its workspace lives on that machine's disk " +
-                        "and is not addressable as project:<name> from this device"
-                    )
+              if ProjectStore.isLocalDevice(pd, selfId) then
+                val root = pd.origin.map(_.path).getOrElse(pd.workspace)
+                IO.pure(Right(Some(join(root, relSegs))))
+              else
+                val dev = ProjectStore.effectiveDevice(pd, selfId)
+                IO.pure(
+                  Left(
+                    s"project '$name' is bound to device '$dev' — its workspace lives on that machine's disk " +
+                      "and is not addressable as project:<name> from this device"
                   )
+                )
             // 收尾兜底（Nil 与单件已被上文接收 ⇒ 此处必 ≥2 件）——编译器可证的穷尽形态。
             case many =>
               IO.pure(

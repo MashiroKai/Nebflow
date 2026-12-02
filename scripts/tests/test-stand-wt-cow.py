@@ -12,6 +12,7 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -43,7 +44,12 @@ def make_repo(root, files=6, attributes='*' + ' eol=lf\n'):
     (Path(root) / 'bin').mkdir()
     (Path(root) / 'bin' / 'tool.sh').write_text('#!/bin/sh\necho hi\n')
     os.chmod(Path(root) / 'bin' / 'tool.sh', 0o755)
-    os.symlink('../bin/tool.sh', Path(root) / 'alias.sh')
+    try:
+        os.symlink('../bin/tool.sh', Path(root) / 'alias.sh')
+    except OSError as exc:
+        if sys.platform == 'win32':
+            raise unittest.SkipTest(f'Windows symlink privilege unavailable: {exc}') from exc
+        raise
     for i in range(files):
         (Path(root) / f'f{i}.txt').write_text(f'body {i}\n')
     run(['git', 'add', '-A'], root)

@@ -119,7 +119,7 @@ walk(join(web, 'js'));
 const triggerWriters = jsFiles.filter((f) => {
   const src = readFileSync(f, 'utf8');
   return /nf-select-trigger|nf-select-val|nf-select-menu/.test(src);
-}).map((f) => f.slice(web.length + 1));
+}).map((f) => f.slice(web.length + 1).replace(/\\/g, '/'));
 check(triggerWriters.length === 1 && triggerWriters[0] === 'js/dropdown.js',
   `D3 下拉形态（.nf-select-trigger/.nf-select-menu）只允许在 js/dropdown.js 构造，实际：${triggerWriters.join(', ') || '（无）'}`);
 

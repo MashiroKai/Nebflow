@@ -126,7 +126,7 @@ class LogoutNotifyOutboxSpec extends CatsEffectSuite:
           "python3",
           "-u",
           "-c",
-          "import fcntl,sys; f=open(sys.argv[1], 'w'); fcntl.lockf(f, fcntl.LOCK_EX); print('locked',flush=True); sys.stdin.read()",
+          "import os,sys; f=open(sys.argv[1],'w'); (lambda: (__import__('msvcrt').locking(f.fileno(), __import__('msvcrt').LK_NBLCK, 1)) if os.name=='nt' else __import__('fcntl').lockf(f, __import__('fcntl').LOCK_EX))(); print('locked',flush=True); sys.stdin.read()",
           lockPath.toString
         ).start()
       )
@@ -186,5 +186,44 @@ class LogoutNotifyOutboxSpec extends CatsEffectSuite:
     // 本条把该字面与单源常量钉在一起 —— 任一侧漂移即红。
     assertEquals(LogoutNotifyOutbox.PendingDirName, "logout-notify-pending")
     assertEquals(LogoutNotifyOutbox.dir.last, LogoutNotifyOutbox.PendingDirName)
+
+  test("drainIfConnected：无 live sender 时留盘零出队；就绪后 200/409 幂等出队，404/500 留盘 + attempts 递增"):
+    for
+      _ <- LogoutNotifyOutbox.enqueue("logto|user-A", "a@example.com", LogoutNotifyOutbox.ReasonAccountTransportPending)
+      _ <- LogoutNotifyOutbox.enqueue("logto|user-B", "b@example.com", LogoutNotifyOutbox.ReasonAccountTransportPending)
+      // 1. 无 live client ⇒ 留盘不动
+      rNone <- LogoutNotifyOutbox.drainIfConnected(IO.pure(None))
+      pAfterNone <- LogoutNotifyOutbox.pending
+      _ = assertEquals(rNone, LogoutNotifyOutbox.DrainReport())
+      _ = assertEquals(pAfterNone.size, 2)
+
+      // 2. 服务端返回 500 / 404 ⇒ 失败留盘 + attempts=1，不丢单不越序
+      rFail <- LogoutNotifyOutbox.drainIfConnected(
+        IO.pure(
+          Some((e: LogoutNotifyOutbox.Entry) =>
+            nebflow.neblink.core.NeblinkClient.interpretLogoutNotifyResponse(e, 500, "internal error")
+          )
+        )
+      )
+      pAfterFail <- LogoutNotifyOutbox.pending
+      _ = assertEquals(rFail.replayed, Nil)
+      _ = assertEquals(rFail.kept.size, 1)
+      _ = assertEquals(pAfterFail.size, 2)
+      _ = assertEquals(pAfterFail.head.attempts, 1)
+
+      // 3. 服务端返回 200（A）和 409 幂等重复（B）⇒ 全部出队清零
+      rOk <- LogoutNotifyOutbox.drainIfConnected(
+        IO.pure(
+          Some((e: LogoutNotifyOutbox.Entry) =>
+            val code = if e.accountSub == "logto|user-A" then 200 else 409
+            nebflow.neblink.core.NeblinkClient.interpretLogoutNotifyResponse(e, code, "{}")
+          )
+        )
+      )
+      pAfterOk <- LogoutNotifyOutbox.pending
+      _ = assertEquals(rOk.replayed.size, 2)
+      _ = assertEquals(rOk.kept, Nil)
+      _ = assertEquals(pAfterOk, Nil)
+    yield ()
 
 end LogoutNotifyOutboxSpec
