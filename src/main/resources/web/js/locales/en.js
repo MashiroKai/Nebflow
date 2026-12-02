@@ -766,6 +766,7 @@ export default {
   // request card — button uses the author's verbatim phrase; copy assertions key
   // on i18n, never hardcoded strings.
   'takeover.openInCanvas': 'Open in Canvas',
+  'takeover.openAndTakeover': 'Open in Canvas and take over',
   'takeover.requestFrom': 'Takeover request',
   'takeover.pending': 'Waiting',
   'takeover.timedOut': 'This request timed out; the agent has resumed',

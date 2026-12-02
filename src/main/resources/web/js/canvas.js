@@ -2618,27 +2618,55 @@ export async function openWorkspaceItem(item) {
   // BEGIN BROWSER TAKEOVER VIEWER GLUE
   if (itemType === 'browser-takeover') {
     if (!item.correlationId || !item.ticket) return;
-    if (tabs.has(id)) { setActiveTab(id); return; }
-    const entry = openTab(id, '浏览器人工接管', { type: 'browser-takeover' });
+    const existing = tabs.get(id);
+    if (existing) {
+      setActiveTab(id);
+      if (existing.type === 'browser-takeover' && existing.paneEl?.dataset.correlationId === String(item.correlationId)) {
+        return;
+      }
+      disposeTabEditor(existing);
+      existing.type = 'browser-takeover';
+      existing.paneEl.dataset.type = 'browser-takeover';
+      existing.paneEl.replaceChildren();
+      if (item.title) {
+        existing.title = item.title;
+        const label = existing.tabEl?.querySelector('.tab-title, .canvas-tab-title');
+        if (label) label.textContent = item.title;
+      }
+      const viewer = await importFileViewers();
+      if (!viewer) { renderFilePlaceholder(existing.paneEl, t('canvas.unreadableHint'), id); return; }
+      await viewer.renderFile(existing.paneEl, {
+        itemType, ticket: item.ticket, correlationId: item.correlationId,
+        agentSessionId: item.agentSessionId, session: item.session, tabId: item.tabId, title: item.title,
+      });
+      return;
+    }
+    const entry = openTab(id, item.title || '浏览器人工接管', { type: 'browser-takeover', pinned: true });
     if (!entry) return;
     const viewer = await importFileViewers();
     if (!viewer) { renderFilePlaceholder(entry.paneEl, t('canvas.unreadableHint'), id); return; }
     const { renderFile } = viewer;
-    await renderFile(entry.paneEl, { itemType, ticket: item.ticket, correlationId: item.correlationId });
+    await renderFile(entry.paneEl, {
+      itemType, ticket: item.ticket, correlationId: item.correlationId,
+      agentSessionId: item.agentSessionId, session: item.session, tabId: item.tabId, title: item.title,
+    });
     return;
   }
-  // BU 按需围观入口批 · 支3（设计稿 §三）：围观签 `browser-watch:<agent会话id>`
-  // ——一个 agent 一签，重复点击聚焦既有签不重复建签（幂等腿与接管签同款）。
-  // 人点钮打开 = 显式腿，开签即激活（标签页闸不动）；agent 侧永不自动开围观签。
+  // BU 按需围观入口批 · 支3（设计稿 §三）：围观签 `browser-watch:<agent>:<session>:<tabId>`
+  // ——pinned: true 防止 preview 槽互相顶替，支持多窗口多智能体并存，同键可原地升级接管态。
   if (itemType === 'browser-watch') {
     if (!item.agentSessionId || !item.ticket) return;
     if (tabs.has(id)) { setActiveTab(id); return; }
-    const entry = openTab(id, t('browserWatch.tabTitle', { name: String(item.agentName || '').trim() }), { type: 'browser-watch' });
+    const tabTitle = item.title || t('browserWatch.tabTitle', { name: String(item.agentName || '').trim() });
+    const entry = openTab(id, tabTitle, { type: 'browser-watch', pinned: true });
     if (!entry) return;
     const viewer = await importFileViewers();
     if (!viewer) { renderFilePlaceholder(entry.paneEl, t('canvas.unreadableHint'), id); return; }
     const { renderFile } = viewer;
-    await renderFile(entry.paneEl, { itemType, ticket: item.ticket, agentSessionId: item.agentSessionId, agentName: item.agentName });
+    await renderFile(entry.paneEl, {
+      itemType, ticket: item.ticket, agentSessionId: item.agentSessionId, agentName: item.agentName,
+      session: item.session, tabId: item.tabId, title: item.title,
+    });
     return;
   }
   // END BROWSER TAKEOVER VIEWER GLUE
@@ -6935,7 +6963,7 @@ function recordTombstone(id, entry = null) {
 
 // 页签存档的**唯一序列化核**（persistTabs 与失权端草稿共用；纯函数、零副作用）。
 // 过滤规则集中一处，禁第二份（第二份 = 漂移源：草稿与服务端存档的页签集合必须逐条同口径）。
-function collectSerializableTabs() {
+export function collectSerializableTabs() {
   const serializable = [];
   for (const [, t] of tabs) {
     if (readerLocalTabs.has(t.id)) continue;
@@ -6947,7 +6975,7 @@ function collectSerializableTabs() {
     // has no renderer for type 'url'). Losing URL tabs across a reload is
     // acceptable per spec.
     // BEGIN BROWSER TAKEOVER VIEWER GLUE
-    if (t.type === 'url' || t.type === 'browser-takeover') continue;
+    if (t.type === 'url' || t.type === 'browser-takeover' || t.type === 'browser-watch') continue;
     // END BROWSER TAKEOVER VIEWER GLUE
     // Skip retired panel tabs (2026-09-05 旧 UI 退役): the legacy
     // Teams/Flows panels no longer exist client-side — persisting them
