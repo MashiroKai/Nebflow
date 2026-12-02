@@ -132,11 +132,76 @@ class P2pReachabilitySpec extends CatsEffectSuite:
     l.noteProbeAttempt()
     l.noteFailure("dev", "k", 1_000L)
     l.shouldSkip("dev", "k", 1_100L)
-    l.noteSkip()
+    l.noteSkip("dev", "k", remainingMs = 0L)
     val (entries, probes, skips) = l.stats
     assertEquals(entries, 1)
     assertEquals(probes, 2L)
     assertEquals(skips, 1L)
+  }
+
+  // ===== ②b 观测出线（阶段 0b 观测收口，2026-12-02）：台账转移 → conn-event =====
+  //
+  // 设计稿 §4.3「P2P 负缓存台账接进 conn-event」：记入/命中/清账三类转移各发一条
+  // 结构化行（layer=p2p）；判据与窗口一字不动，纯观测出线（风暴刷屏由宿主 60s
+  // 聚合窗承担）。spec 注入记录桩保证确定性（NeblinkClient.connEventSink 同款缝）。
+
+  /** 记录桩：截住台账发出的 conn-event（事件对象，确定性断言面）。 */
+  private def capturedLedger(): (java.util.List[nebflow.shared.ConnectionEvent], P2pReachability) =
+    val captured = new java.util.concurrent.CopyOnWriteArrayList[nebflow.shared.ConnectionEvent]()
+    val l = new P2pReachability
+    l.setEventSink(e => { captured.add(e); () })
+    (captured, l)
+
+  test("观测(0b)：记负缓存 ⇒ conn-event down/negative-cache（地址集、连败数、TTL 窗随行）") {
+    val (evs, l) = capturedLedger()
+    assertEquals(l.noteFailure("dev-12345678", "addr-key", 1_000L), 1)
+    assertEquals(l.noteFailure("dev-12345678", "addr-key", 2_000L), 2)
+    assertEquals(evs.size, 2, "两次记入 ⇒ 两行 down（风暴聚合由宿主承担，台账只如实发）")
+    val first = evs.get(0)
+    assertEquals(first.layer, "p2p")
+    assertEquals(first.dir, "out")
+    assertEquals(first.event, "down")
+    assertEquals(first.reason, "negative-cache")
+    assertEquals(first.peer, "dev-12345678")
+    assertEquals(first.linkId, "dev-1234")
+    assert(first.reasonDetail.contains("addr=addr-key"), first.reasonDetail)
+    assert(first.reasonDetail.contains("n=1"), first.reasonDetail)
+    assertEquals(first.backoffMs, P2pProbePolicy.NegativeTtlBaseMs, "TTL 窗 = 滚动基窗 60s")
+    assert(evs.get(1).reasonDetail.contains("n=2"), "续败行带累计连败数")
+  }
+
+  test("观测(0b)：负缓存命中旁路 ⇒ conn-event retry/negative-cache（剩余窗随行；本拍直接走 relay）") {
+    val (evs, l) = capturedLedger()
+    l.noteFailure("dev", "k", 1_000L)
+    l.noteSkip("dev", "k", remainingMs = 55_000L)
+    assertEquals(evs.size, 2)
+    val hit = evs.get(1)
+    assertEquals(hit.event, "retry")
+    assertEquals(hit.reason, "negative-cache")
+    assertEquals(hit.backoffMs, 55_000L, "backoffMs = 旁路拍实读剩余窗")
+    assert(hit.reasonDetail.contains("relay"), "命中即走 relay 的决策随行")
+  }
+
+  test("观测(0b)：可达证据清账 ⇒ conn-event up/reachable；无条目的成功零事件（常态不刷屏）") {
+    val (evs, l) = capturedLedger()
+    l.noteSuccess("dev")
+    assertEquals(evs.size, 0, "无负证据的成功不发事件")
+    l.noteFailure("dev", "k", 1_000L)
+    l.noteSuccess("dev")
+    assertEquals(evs.size, 2, "1 行 down（记入）+ 1 行 up（清账）")
+    assertEquals(evs.get(1).event, "up")
+    assertEquals(evs.get(1).reason, "reachable")
+  }
+
+  test("观测(0b)：在线证据打断 ⇒ conn-event up/online-evidence；空打断零事件") {
+    val (evs, l) = capturedLedger()
+    assertEquals(l.interruptWithOnlineEvidence("dev"), false)
+    assertEquals(evs.size, 0, "常态（无负证据）零事件、零开销语义不变")
+    l.noteFailure("dev", "k", 1_000L)
+    assertEquals(l.interruptWithOnlineEvidence("dev"), true)
+    assertEquals(evs.size, 2, "1 行 down（记入）+ 1 行 up（在线证据清账）")
+    assertEquals(evs.get(1).event, "up")
+    assertEquals(evs.get(1).reason, "online-evidence")
   }
 
   // ===== ③ 并发探测：首胜即放行 + 耗时上界 =====
