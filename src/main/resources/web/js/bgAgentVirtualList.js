@@ -1,0 +1,399 @@
+// bgAgentVirtualList.js — 后台智能体弹窗的虚拟滚动窗口与长 Markdown 分批展开控制器
+//
+// 目标：
+// 1. 首屏与翻页后仅将视口附近（<= MAX_WINDOW_ROWS）的消息行挂载进 DOM，其余行以
+//    topSpacer / bottomSpacer 占位，确保 .flow-agent-chat DOM 节点数稳定 < 1500；
+// 2. 切走/关闭弹窗时主动回收窗口外 DOM 节点；
+// 3. 对超长助手 Markdown（> MD_COLLAPSE_CHARS）首屏截断渲染并附「继续展开」按钮，
+//    每次点击按 MD_EXPAND_STEP_CHARS 分批展开，避免主线程长任务。
+
+import { renderMarkdownWithMath } from './utils.js';
+
+export const DEFAULT_ROW_HEIGHT = 72;
+export const WINDOW_OVERSCAN_PX = 420;
+export const MAX_WINDOW_ROWS = 14;
+export const MD_COLLAPSE_CHARS = 120;
+export const MD_EXPAND_STEP_CHARS = 800;
+
+/**
+ * 在传给 restoreFromBackendHistory 前对超长 ai 消息做首屏截断浅拷贝，
+ * 返回 { preparedMsgs, truncatedMap } 供挂载后挂接「继续展开」按钮。
+ */
+export function prepareMessagesForPopup(msgs) {
+  if (!Array.isArray(msgs) || msgs.length === 0) {
+    return { preparedMsgs: msgs || [], truncatedMap: new Map() };
+  }
+  const truncatedMap = new Map();
+  const preparedMsgs = msgs.map((m, idx) => {
+    if (m && m.type === 'ai' && typeof m.text === 'string' && m.text.length > MD_COLLAPSE_CHARS) {
+      truncatedMap.set(idx, m.text);
+      let cut = m.text.slice(0, MD_COLLAPSE_CHARS);
+      const firstFence = cut.indexOf('```');
+      if (firstFence >= 20) {
+        cut = cut.slice(0, firstFence).trimEnd();
+      } else {
+        const fenceIdx = cut.lastIndexOf('```');
+        if (fenceIdx >= 20) {
+          const fenceCount = (cut.match(/```/g) || []).length;
+          if (fenceCount % 2 === 1) cut = cut.slice(0, fenceIdx).trimEnd();
+        }
+      }
+      return { ...m, text: cut + '\n\n…' };
+    }
+    return m;
+  });
+  return { preparedMsgs, truncatedMap };
+}
+
+/**
+ * 为已构建的阶段容器（stage）内超长 ai 行挂接「继续展开」按钮。
+ * 由于 restoreFromBackendHistory 按顺序构建 .row.ai，我们按出现顺序匹配被截断的原文。
+ */
+export function attachMarkdownExpandButtons(stage, msgs, truncatedMap) {
+  if (!stage || !truncatedMap || truncatedMap.size === 0) return;
+  const fullTexts = [];
+  for (let i = 0; i < msgs.length; i++) {
+    if (truncatedMap.has(i)) fullTexts.push(truncatedMap.get(i));
+  }
+  if (fullTexts.length === 0) return;
+
+  // 找出所有包含较长文本的 ai 气泡（排除注入气泡和主窗过滤副本）
+  const aiBubbles = Array.from(stage.querySelectorAll('.row.ai .bubble.ai:not(.injected):not(.nf-main-filtered)'));
+  let matchIdx = 0;
+  for (const bubble of aiBubbles) {
+    if (matchIdx >= fullTexts.length) break;
+    const row = bubble.closest('.row');
+    if (row && row.querySelector('.bgagent-md-expand-btn')) continue;
+
+    const fullText = fullTexts[matchIdx++];
+    let shownChars = MD_COLLAPSE_CHARS;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'bgagent-md-expand-btn';
+    const updateBtnLabel = () => {
+      const rem = Math.max(0, fullText.length - shownChars);
+      btn.textContent = `继续展开（剩余 ${rem} 字）`;
+    };
+    updateBtnLabel();
+
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      shownChars = Math.min(fullText.length, shownChars + MD_EXPAND_STEP_CHARS);
+      const hasMore = shownChars < fullText.length;
+      const slice = hasMore ? fullText.slice(0, shownChars) + '\n\n…' : fullText;
+      const target = bubble.querySelector('.bubble-text, .markdown-body, .md-content') || bubble;
+      try {
+        target.innerHTML = renderMarkdownWithMath(slice, true);
+      } catch (_) {
+        target.textContent = slice;
+      }
+      if (!hasMore) {
+        btn.remove();
+      } else {
+        updateBtnLabel();
+      }
+    });
+
+    bubble.after(btn);
+  }
+}
+
+export function createVirtualList(container) {
+  const historyBar = document.createElement('div');
+  historyBar.className = 'bgagent-history-bar';
+
+  const topSpacer = document.createElement('div');
+  topSpacer.className = 'bgagent-vspacer-top';
+  topSpacer.setAttribute('aria-hidden', 'true');
+
+  const bottomSpacer = document.createElement('div');
+  bottomSpacer.className = 'bgagent-vspacer-bottom';
+  bottomSpacer.setAttribute('aria-hidden', 'true');
+
+  /** @type {Array<{ el: HTMLElement, height: number, pinned?: boolean }>} */
+  let items = [];
+  let windowStart = 0;
+  let windowEnd = -1;
+  let rafPending = 0;
+  let internalMutating = false;
+
+  function ensureScaffold() {
+    if (!container.contains(historyBar)) container.prepend(historyBar);
+    if (!container.contains(topSpacer)) historyBar.after(topSpacer);
+    if (!container.contains(bottomSpacer)) container.appendChild(bottomSpacer);
+  }
+
+  function sumHeight(from, to) {
+    let h = 0;
+    for (let i = from; i < to && i < items.length; i++) {
+      h += items[i].height || DEFAULT_ROW_HEIGHT;
+    }
+    return h;
+  }
+
+  function computeRange(anchorBottom) {
+    const n = items.length;
+    if (n === 0) return [0, -1];
+    if (anchorBottom) {
+      const end = n - 1;
+      const start = Math.max(0, end - MAX_WINDOW_ROWS + 1);
+      return [start, end];
+    }
+    const viewTop = container.scrollTop;
+    const viewH = container.clientHeight || 600;
+    const targetTop = Math.max(0, viewTop - WINDOW_OVERSCAN_PX);
+    const targetBottom = viewTop + viewH + WINDOW_OVERSCAN_PX;
+
+    let acc = 0;
+    let start = 0;
+    while (start < n && acc + (items[start].height || DEFAULT_ROW_HEIGHT) < targetTop) {
+      acc += items[start].height || DEFAULT_ROW_HEIGHT;
+      start++;
+    }
+    if (start >= n) start = Math.max(0, n - 1);
+
+    let end = start;
+    let accEnd = acc;
+    while (end < n - 1 && accEnd < targetBottom && (end - start + 1) < MAX_WINDOW_ROWS) {
+      accEnd += items[end].height || DEFAULT_ROW_HEIGHT;
+      end++;
+    }
+    // 尽量填满窗口上限，避免滚动过快露出空白
+    while (start > 0 && (end - start + 1) < Math.min(MAX_WINDOW_ROWS, n) && acc > targetTop - 200) {
+      start--;
+      acc -= items[start].height || DEFAULT_ROW_HEIGHT;
+    }
+    return [start, end];
+  }
+
+  function reconcile(opts = {}) {
+    const anchorBottom = !!opts.anchorBottom;
+    ensureScaffold();
+    const [nextStart, nextEnd] = computeRange(anchorBottom);
+    const prevStart = windowStart;
+    const prevEnd = windowEnd;
+
+    // 检查是否需要变更 DOM
+    let needsUpdate = nextStart !== prevStart || nextEnd !== prevEnd;
+    if (!needsUpdate) {
+      for (let i = nextStart; i <= nextEnd; i++) {
+        if (items[i] && items[i].el.parentNode !== container) {
+          needsUpdate = true;
+          break;
+        }
+      }
+    }
+
+    internalMutating = true;
+    try {
+      if (needsUpdate) {
+        // 先读取即将卸载节点的高度（避免先写 spacer 再读 offsetHeight 触发强制同步回流）
+        for (let i = 0; i < items.length; i++) {
+          if (i >= nextStart && i <= nextEnd) continue;
+          const it = items[i];
+          if (it.el.parentNode === container && !it.pinned && it.height === DEFAULT_ROW_HEIGHT) {
+            const h = it.el.offsetHeight;
+            if (h > 0) it.height = h;
+          }
+        }
+        // 卸载窗口之外的节点（流式 pinned 节点不强行拆掉，除非超出太多）
+        for (let i = 0; i < items.length; i++) {
+          if (i >= nextStart && i <= nextEnd) continue;
+          const it = items[i];
+          if (it.el.parentNode === container && !it.pinned) {
+            it.el.remove();
+          }
+        }
+        // 按顺序挂载窗口内节点
+        let cursor = topSpacer;
+        for (let i = nextStart; i <= nextEnd; i++) {
+          const it = items[i];
+          if (!it) continue;
+          if (it.el.parentNode !== container || cursor.nextElementSibling !== it.el) {
+            cursor.after(it.el);
+          }
+          cursor = it.el;
+        }
+        if (bottomSpacer.previousElementSibling !== cursor && container.lastElementChild !== bottomSpacer) {
+          container.appendChild(bottomSpacer);
+        }
+        windowStart = nextStart;
+        windowEnd = nextEnd;
+      }
+
+      topSpacer.style.height = `${sumHeight(0, nextStart)}px`;
+      bottomSpacer.style.height = `${sumHeight(nextEnd + 1, items.length)}px`;
+
+      // 异步测量当前已挂载行真实高度，放到独立定时器中避免与 rAF 帧渲染叠出长任务
+      setTimeout(() => {
+        for (let i = nextStart; i <= nextEnd; i++) {
+          const it = items[i];
+          if (it && it.el.isConnected && it.height === DEFAULT_ROW_HEIGHT) {
+            const h = it.el.offsetHeight;
+            if (h > 0) it.height = h;
+          }
+        }
+      }, 80);
+    } finally {
+      internalMutating = false;
+    }
+  }
+
+  function scheduleReconcile() {
+    if (rafPending) return;
+    rafPending = requestAnimationFrame(() => {
+      rafPending = 0;
+      reconcile({ anchorBottom: false });
+    });
+  }
+
+  // 监听实时流式追加的新节点，纳入 items 末尾并保持 bottomSpacer 在末位
+  const childObserver = new MutationObserver((mutations) => {
+    if (internalMutating) return;
+    let addedAny = false;
+    for (const m of mutations) {
+      for (const n of m.addedNodes) {
+        if (!(n instanceof HTMLElement)) continue;
+        if (n === historyBar || n === topSpacer || n === bottomSpacer) continue;
+        if (items.some((it) => it.el === n)) continue;
+        items.push({ el: n, height: n.offsetHeight || DEFAULT_ROW_HEIGHT, pinned: true });
+        addedAny = true;
+      }
+    }
+    if (addedAny) {
+      // 取消较老行的 pinned 标记，只保留最后 2 行为 pinned
+      for (let i = 0; i < items.length - 2; i++) items[i].pinned = false;
+      reconcile({ anchorBottom: true });
+    }
+  });
+  childObserver.observe(container, { childList: true });
+
+  return {
+    historyBar,
+    get items() { return items; },
+    setHistoryBarState({ loading, hasMore, hasItems, onLoadMore }) {
+      ensureScaffold();
+      historyBar.textContent = '';
+      if (loading) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'bgagent-load-more-btn';
+        btn.disabled = true;
+        btn.setAttribute('aria-busy', 'true');
+        btn.textContent = '正在加载更早的消息…';
+        historyBar.appendChild(btn);
+        historyBar.hidden = false;
+      } else if (hasMore) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'bgagent-load-more-btn';
+        btn.textContent = '加载更早的消息';
+        btn.addEventListener('click', () => {
+          if (typeof onLoadMore === 'function') onLoadMore();
+        });
+        historyBar.appendChild(btn);
+        historyBar.hidden = false;
+      } else if (hasItems) {
+        const endEl = document.createElement('div');
+        endEl.className = 'bgagent-history-end';
+        endEl.textContent = '已加载全部消息';
+        historyBar.appendChild(endEl);
+        historyBar.hidden = false;
+      } else {
+        historyBar.hidden = true;
+      }
+    },
+    setInitialRows(elements) {
+      internalMutating = true;
+      try {
+        for (const it of items) {
+          if (it.el.parentNode === container) it.el.remove();
+        }
+        items = [];
+        windowStart = 0;
+        windowEnd = -1;
+        for (const el of elements) {
+          if (!(el instanceof HTMLElement)) continue;
+          el.dataset.nfVirtualHistory = '1';
+          items.push({ el, height: DEFAULT_ROW_HEIGHT, pinned: false });
+        }
+      } finally {
+        internalMutating = false;
+      }
+      reconcile({ anchorBottom: true });
+    },
+    prependRows(elements) {
+      const valid = elements.filter((el) => el instanceof HTMLElement);
+      if (valid.length === 0) return;
+
+      const newItems = valid.map((el) => {
+        el.dataset.nfVirtualHistory = '1';
+        return { el, height: DEFAULT_ROW_HEIGHT, pinned: false };
+      });
+
+      // 若当前窗口不在列表最顶部，且不需要立刻挂载新加的顶部行，直接增量更新 topSpacer 与 scrollTop，避免强制回流
+      if (windowStart > 0 && container.scrollTop > WINDOW_OVERSCAN_PX) {
+        const addedH = newItems.length * DEFAULT_ROW_HEIGHT;
+        items = newItems.concat(items);
+        windowStart += newItems.length;
+        windowEnd += newItems.length;
+        internalMutating = true;
+        try {
+          topSpacer.style.height = `${sumHeight(0, windowStart)}px`;
+          container.scrollTop += addedH;
+        } finally {
+          internalMutating = false;
+        }
+        return;
+      }
+
+      // 锚定当前窗口第一行位置
+      const anchorItem = items[windowStart] || null;
+      const prevTop = (anchorItem && anchorItem.el.isConnected)
+        ? anchorItem.el.getBoundingClientRect().top - container.getBoundingClientRect().top
+        : null;
+
+      items = newItems.concat(items);
+      windowStart += newItems.length;
+      windowEnd += newItems.length;
+
+      // 保持当前锚点附近窗口
+      internalMutating = true;
+      try {
+        topSpacer.style.height = `${sumHeight(0, windowStart)}px`;
+        if (prevTop !== null && anchorItem && anchorItem.el.isConnected) {
+          const newTop = anchorItem.el.getBoundingClientRect().top - container.getBoundingClientRect().top;
+          container.scrollTop += (newTop - prevTop);
+        }
+      } finally {
+        internalMutating = false;
+      }
+      reconcile({ anchorBottom: false });
+    },
+    onScroll() {
+      scheduleReconcile();
+    },
+    collapseForHidden() {
+      // 关闭弹窗/切走时只保留最后 6 行或全部卸载，降低隐藏树 DOM 规模
+      internalMutating = true;
+      try {
+        const keepFrom = Math.max(0, items.length - 6);
+        for (let i = 0; i < keepFrom; i++) {
+          if (items[i].el.parentNode === container) items[i].el.remove();
+        }
+        windowStart = keepFrom;
+        windowEnd = items.length - 1;
+        topSpacer.style.height = `${sumHeight(0, windowStart)}px`;
+        bottomSpacer.style.height = '0px';
+      } finally {
+        internalMutating = false;
+      }
+    },
+    destroy() {
+      if (rafPending) cancelAnimationFrame(rafPending);
+      childObserver.disconnect();
+      items = [];
+    },
+  };
+}

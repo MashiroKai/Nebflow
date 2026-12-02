@@ -129,7 +129,6 @@ export function mountBgAgentMobileChrome({ overlay, modal, bar, nodeSessionId, a
   moreBtn.setAttribute('aria-expanded', 'false');
   moreBtn.appendChild(h('i', { 'data-lucide': 'more-horizontal' }));
   overlay.appendChild(moreBtn);
-  if (typeof lucide !== 'undefined') createIconsIn(moreBtn);
 
   // ⋯ 详情浮层：scrim（点外关闭，无暗幕——菜单形态）+ 毛玻璃卡（nf-glass 单源）。
   const sheet = document.createElement('div');
@@ -181,20 +180,23 @@ export function mountBgAgentMobileChrome({ overlay, modal, bar, nodeSessionId, a
   if (stopFab) {
     stopFab.classList.add('g2-fab', 'bgagent-stop-fab');
     overlay.appendChild(stopFab);
-    // 迁位补转换：openStepPopup 对图标做的是 bar.root 子树的异步 createIconsIn
-    // —— 本同步迁位发生在它之前，迁出的钮不在子树里会漏转（实测圆钮空壳）。
-    // 幂等（lucide 只替换未转换的 <i data-lucide>），与后到的 bar.root 转换不叠。
-    if (typeof lucide !== 'undefined') createIconsIn(stopFab);
   }
   // ⑥ retry + 计数 chip 迁入详情浮层动作区（syncManageControls 照旧驱动可见性）。
   if (bar && bar.retryBtn) {
     bar.retryBtn.classList.add('bgagent-sheet-retry');
     actions.appendChild(bar.retryBtn);
-    if (typeof lucide !== 'undefined') createIconsIn(bar.retryBtn); // 迁位补转换（同上）
   }
   if (bar && bar.retriesEl) {
     bar.retriesEl.classList.add('bgagent-sheet-retries');
     actions.appendChild(bar.retriesEl);
+  }
+  if (typeof lucide !== 'undefined') {
+    setTimeout(() => {
+      if (!overlay.isConnected) return;
+      createIconsIn(moreBtn);
+      if (stopFab && stopFab.isConnected) createIconsIn(stopFab);
+      if (bar && bar.retryBtn && bar.retryBtn.isConnected) createIconsIn(bar.retryBtn);
+    }, 0);
   }
 
   // ③ Detail meta rows (a row exists only when its data arrived): source, created. Worktree and plugins are intentionally absent.

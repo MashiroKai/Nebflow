@@ -1736,9 +1736,10 @@ private[gateway] object WsSessionChatHandlers:
     // ≤0 回落默认 50（今日行为逐字节不变），无 TTL、无丢弃、无常态限流。
     val limit = clampHistoryLimit(json.hcursor.downField("limit").as[Int].toOption)
     val beforeIndex = json.hcursor.downField("beforeIndex").as[Option[Int]].getOrElse(None)
+    val maxBytes = json.hcursor.downField("maxBytes").as[Option[Int]].getOrElse(None).filter(_ > 0)
     if sessionId.nonEmpty then
       (sharedResources.sessionStore
-        .getHistoryPage(sessionId, limit, beforeIndex)
+        .getHistoryPage(sessionId, limit, beforeIndex, maxBytes)
         .attempt
         .flatMap {
           case Right((msgs, total, offset, hasMore)) =>
