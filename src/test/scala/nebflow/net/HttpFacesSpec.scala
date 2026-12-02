@@ -254,7 +254,7 @@ class HttpFacesSpec extends FunSuite:
     )
     val c1 = HttpFaces.dialClient(p)
     val c2 = HttpFaces.dialClient(p)
-    assert(!(c1 eq c2), "dial client is per-call new (rawHttpLive never shared/memoized)")
+    assert(!(c1.eq(c2)), "dial client is per-call new (rawHttpLive never shared/memoized)")
     assertEquals(HttpFaces.constructedClients - before, 2L)
     assertEquals(c1.connectTimeout().get().toMillis, 15000L)
     assertEquals(c1.followRedirects(), HttpClient.Redirect.NEVER, "followRedirects() is non-Optional in the JDK API")
@@ -263,8 +263,8 @@ class HttpFacesSpec extends FunSuite:
     // memoized 面不受影响：同策略 httpClient 仍单例、且与 dialClient 产物互不共享。
     val memo = HttpFaces.httpClient(p)
     val memo2 = HttpFaces.httpClient(p)
-    assert(memo eq memo2, "httpClient stays memoized per policy")
-    assert(!(memo eq c1), "dialClient must not pollute the memoized per-policy instance")
+    assert(memo.eq(memo2), "httpClient stays memoized per policy")
+    assert(!(memo.eq(c1)), "dialClient must not pollute the memoized per-policy instance")
   }
 
   test("bareClient(JdkDefault) is byte-identical to newHttpClient() (weixin scan-bind/probe shape)") {

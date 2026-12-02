@@ -29,7 +29,7 @@ class PerceptionLegHttpPolicySpec extends FunSuite:
     assertEquals(c.connectTimeout().get().getSeconds, 3L)
     assert(c.proxy().isEmpty)
     val engineLeg = HttpFaces.httpClient(PerceptionEngineLeg.httpPolicy)
-    assert(!(c eq engineLeg), "two legs = two policies = two clients (pre-migration shape: each leg held its own)")
+    assert(!(c.eq(engineLeg)), "two legs = two policies = two clients (pre-migration shape: each leg held its own)")
   }
 
 end PerceptionLegHttpPolicySpec

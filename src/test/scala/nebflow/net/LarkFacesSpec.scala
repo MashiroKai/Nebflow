@@ -21,17 +21,19 @@ class LarkFacesSpec extends FunSuite:
     val c1 = LarkFaces.restClient("spec-app", "spec-secret", com.lark.oapi.core.enums.BaseUrlEnum.FeiShu)
     val c2 = LarkFaces.restClient("spec-app", "spec-secret", com.lark.oapi.core.enums.BaseUrlEnum.FeiShu)
     assert(c1 != null, "rest client must be constructed")
-    assert(!(c1 eq c2), "REST client is per-call new (sendText/sendInteractive/RichFeishuAdapter shape)")
+    assert(!(c1.eq(c2)), "REST client is per-call new (sendText/sendInteractive/RichFeishuAdapter shape)")
     val lark = LarkFaces.restClient("spec-app", "spec-secret", com.lark.oapi.core.enums.BaseUrlEnum.LarkSuite)
-    assert(lark != null && !(lark eq c1), "different base url = different instance, same face")
+    assert(lark != null && !(lark.eq(c1)), "different base url = different instance, same face")
   }
 
   test("wsClient: per-call new; WsHandle alias is the SDK ws client; handler/domain passthrough") {
-    val h1 = LarkFaces.wsClient("spec-app", "spec-secret", new com.lark.oapi.event.EventDispatcher.Builder().build(), "https://open.feishu.cn", true)
-    val h2 = LarkFaces.wsClient("spec-app", "spec-secret", new com.lark.oapi.event.EventDispatcher.Builder().build(), "https://open.feishu.cn", true)
+    // 空 callback 对合法（长连形态——FeishuChannel 类注：缺省凭据对即长连原形）。
+    def dispatcher = new com.lark.oapi.event.EventDispatcher.Builder("", "").build()
+    val h1 = LarkFaces.wsClient("spec-app", "spec-secret", dispatcher, "https://open.feishu.cn", true)
+    val h2 = LarkFaces.wsClient("spec-app", "spec-secret", dispatcher, "https://open.feishu.cn", true)
     assert(h1 != null, "ws client must be constructed")
     assert(h1.isInstanceOf[com.lark.oapi.ws.Client], "WsHandle must alias com.lark.oapi.ws.Client")
-    assert(!(h1 eq h2), "ws client is per-connection new (Listener.start shape)")
+    assert(!(h1.eq(h2)), "ws client is per-connection new (Listener.start shape)")
   }
 
 end LarkFacesSpec
