@@ -3171,7 +3171,9 @@ private[gateway] object PresenceRoutes:
             case None => Ok(Json.obj("daemons" -> List.empty[String].asJson))
             case Some(svc) =>
               val store = new DaemonStore()
-              store.load().flatMap { configs =>
+              store.load().flatMap { allConfigs =>
+                // perception-daemon 已收敛为引擎内置感知通道，不出现在可见心跳进程面板
+                val configs = allConfigs.filterNot(_.id == PerceptionDaemonDock.EntryId)
                 // Reconcile first: a daemons.json hot-edit (config removed /
                 // changed under a running entry) must stop the stale process NOW,
                 // not leave a ghost holding the port until the panel's stop can

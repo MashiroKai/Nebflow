@@ -192,46 +192,40 @@ object ScheduleTool extends Tool:
       ctx.sharedResources match
         case None => IO.pure(Left(ToolError("SharedResources not available")))
         case Some(sr) =>
-          // Phase 5 D 步:scheduledTaskStore / scheduledTaskService 均为 core.scheduler
-          // 类型——以底层值直传,不再以 agent 定位器类型流经本文件。
+          // S1 薄转发：定时/条件任务统一转发至 EventTask 新载体；待办仅界面可写
           val taskStore = sr.scheduledTaskStore
           val taskService = sr.scheduledTaskService
           action match
-            case "list" => listAction(taskStore)
+            case "list" => EventTaskTool.call(JsonObject("action" -> Json.fromString("list")), ctx)
             case "get" =>
               input("id").flatMap(_.asString).map(_.trim).filter(_.nonEmpty) match
                 case None => IO.pure(Left(ToolError("get requires id")))
                 case Some(id) =>
-                  taskStore.findTaskById(id).map {
-                    case None => Left(ToolError(s"Entry not found: $id"))
-                    case Some(t) => Right(s"Entry ${t.id} · ${t.name.getOrElse("")}\n${t.detail.getOrElse(t.content)}")
+                  sr.eventTaskStore.findById(id).flatMap {
+                    case Some(t) =>
+                      IO.pure(Right(s"EventTask ${t.id} · ${t.title} (${t.kind.wire}/${t.status.wire})\n${t.detail.getOrElse(t.content)}"))
+                    case None =>
+                      taskStore.findTaskById(id).map {
+                        case None => Left(ToolError(s"Entry not found: $id"))
+                        case Some(t) => Right(s"Entry ${t.id} · ${t.name.getOrElse("")}\n${t.detail.getOrElse(t.content)}")
+                      }
                   }
-            case "cancel" => cancelAction(taskStore, taskService, input, ctx)
-            case "done" => doneAction(taskStore, taskService, input, ctx)
+            case "cancel" =>
+              EventTaskTool.call(input.add("action", Json.fromString("cancel")), ctx)
+            case "done" =>
+              IO.pure(Left(ToolError("待办已转为纯面向人管理，仅界面可增改；事件任务请使用 EventTask(action=\"cancel\")。")))
             case "edit" => editAction(taskStore, taskService, input, ctx)
             case "create" =>
-              ctx.sessionId match
-                case None => IO.pure(Left(ToolError("No session ID available")))
-                case Some(sessionId) =>
-                  // 双面化（2026-10-24）：kind="todo" 走待办面（无 triggerAt，
-                  // 每日浮出直至 done/cancel）；默认/缺省走定时任务面（现状零变化）。
-                  val isTodo = input("kind").flatMap(_.asString).map(_.trim.toLowerCase).contains("todo")
-                  // 待办数据模型批（2026-11-18）：「待办必须有选项」的**唯一写侧强制点**。
-                  // 判定依据 = 本工具的创建一律 source="tool" ⇒ 落入 TodoClass.Todo
-                  // （作者令「你创建的是待办和定时任务」）⇒ 选项必备。定时任务面
-                  // （kind≠todo）不强制，但带了 decision 就必须成形。
-                  val createKind = Option.when(isTodo)(ScheduledTask.KindTodo)
-                  TodoTaxonomy.decodeDecision(Json.fromJsonObject(input)) match
-                    case Left(v) => IO.pure(Left(ToolError(v.message)))
-                    case Right(decision) =>
-                      TodoTaxonomy.validateCreate(createKind, Some(TodoTaxonomy.SourceTool), decision) match
-                        case Left(v) => IO.pure(Left(ToolError(v.message)))
-                        case Right(_) =>
-                          // 只在通过校验后归一化（空白选项 id 补齐 / title 定案），
-                          // 保证落库形态干净且与校验所见一致。
-                          val normalized = decision.map(TodoTaxonomy.normalizeDecision)
-                          if isTodo then createTodoAction(taskStore, taskService, input, ctx, sessionId, normalized)
-                          else createAction(taskStore, taskService, input, ctx, sessionId, normalized)
+              val isTodo = input("kind").flatMap(_.asString).map(_.trim.toLowerCase).contains("todo")
+              if isTodo then
+                IO.pure(Left(ToolError("待办已转为纯面向人管理，仅界面可增改；agent 工具面不提供待办写入口。")))
+              else
+                val hasCond = input("condition").flatMap(_.asString).exists(_.trim.nonEmpty)
+                val mappedKind = if hasCond then "conditional" else "scheduled"
+                val forwarded = input
+                  .add("action", Json.fromString("create"))
+                  .add("kind", Json.fromString(mappedKind))
+                EventTaskTool.call(forwarded, ctx)
             case other => IO.pure(Left(ToolError(s"Unhandled action $other"))) // unreachable (guarded above)
           end match
     end if

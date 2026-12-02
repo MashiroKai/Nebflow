@@ -2413,8 +2413,20 @@ object GatewayMain extends IOApp:
                                                 weeklyReport = Some(weeklyReport)
                                               )
                                               dispatcher.unsafeRunAndForget(scheduledTaskService.start())
+                                              val eventTaskService = new nebflow.core.eventtask.EventTaskService(
+                                                sharedResourcesWithBridge.dispatcher,
+                                                sharedResourcesWithBridge.eventTaskStore,
+                                                (sid, event) =>
+                                                  wsRoutesHolder match
+                                                    case Some(routes) => routes.handleBridgeAgentCommand(sid, event)
+                                                    case None => IO.unit,
+                                                wsHub.broadcast,
+                                                sessionStore
+                                              )
+                                              dispatcher.unsafeRunAndForget(eventTaskService.start())
                                               val sharedResourcesFinal = sharedResourcesWithBridge.copy(
-                                                scheduledTaskService = Some(scheduledTaskService)
+                                                scheduledTaskService = Some(scheduledTaskService),
+                                                eventTaskService = Some(eventTaskService)
                                               )
                                               // device-mail 批（2026-09-15）：跨设备 Nebula
                                               // 邮件的收件腿装配——注入本机 Nebula 会话需要

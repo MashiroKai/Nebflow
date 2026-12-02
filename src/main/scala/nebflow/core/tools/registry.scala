@@ -77,8 +77,9 @@ object ToolRegistry:
       // （作者裁定 Q11）：它们的注入面 = category=team 机制层，团队退役后无注入方；
       // ToolContext.teamName 恒 None ⇒ 三个工具必 hard-reject。存储 TaskStore 保留
       // （session 域 TaskList 仍在用），本批只撤工具面。
-      // Scheduled tasks
+      // Scheduled tasks & unified event tasks
       "Schedule" -> ScheduleTool,
+      "EventTask" -> EventTaskTool,
       // Unified agent communication —— **唯一消息原语**（R2「一个 Mail 统一」，
       // 2026-09-12 作者裁定）。三条腿共用一套地址语法：`project:<name>`（Nebula →
       // 项目分发器；裸项目名等价接受）/ `Nebula`（分发器 → root；解析到真正的
