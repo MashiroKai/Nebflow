@@ -2,26 +2,6 @@
   "_header": "出站连接静态闸豁免清单（统一出站网络层 阶段 0a，2026-12-01）。规则：出站连接构造面（scripts/check-outbound-net.mjs 的 PATTERNS）只许出现在 src/main/scala/nebflow/net/；其余命中必须在本清单。棘轮只减不增：条目对应文件零命中（已迁进 nebflow/net/ 或已删除）⇒ 闸红提示删除；新代码零豁免。phase＝清零时点：\"1\"=nebflow/neblink/**（阶段 1），\"2\"=nebflow/llm/**（阶段 2），\"3\"=其余腿（阶段 3）。设计正本：统一出站网络层设计与迁移（2026-12-01）§4.1。",
   "entries": [
     {
-      "path": "src/main/scala/nebflow/llm/interface.scala",
-      "phase": "2",
-      "reason": "LLM 补全装配/每请求传输：HttpClient.newBuilder（含代理装配）+ HttpClientFs2Backend.usingClient"
-    },
-    {
-      "path": "src/main/scala/nebflow/llm/imagegen/ImageGenService.scala",
-      "phase": "2",
-      "reason": "imagegen：SharedBackend.instance 消费点"
-    },
-    {
-      "path": "src/main/scala/nebflow/llm/imagegen/ImageGenProbe.scala",
-      "phase": "2",
-      "reason": "imagegen 探针：SharedBackend.instance 消费点"
-    },
-    {
-      "path": "src/main/scala/nebflow/llm/SearchProviderResolver.scala",
-      "phase": "2",
-      "reason": "独立搜索：SharedBackend.instance 消费点"
-    },
-    {
       "path": "src/main/scala/nebflow/shared/http.scala",
       "phase": "3",
       "reason": "SharedBackend 单源本体：HttpClient.newBuilder + HttpClientSyncBackend.usingClient——层收编时整体退役"
