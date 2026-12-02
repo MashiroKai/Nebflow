@@ -16,8 +16,16 @@ object GatewayConfig:
 
   /** CLI --port override, takes priority over env var and default. */
   private var _portOverride: Option[Int] = None
+  @volatile private var _effectivePort: Option[Int] = None
 
   def setPort(port: Int): Unit = _portOverride = Some(port)
+
+  /** 网关实际生效端口（已启动优先取 build 解析结果，否则依次回落 CLI/config/品牌默认）。 */
+  private[nebflow] def effectiveLocalPort: Int =
+    _effectivePort
+      .orElse(_portOverride.filter(p => p > 0 && p <= 65535))
+      .orElse(configFilePort().filter(p => p > 0 && p <= 65535))
+      .getOrElse(Defaults.brandDefaultPort)
 
   /** When true, skip opening the browser on startup (used by auto-start). */
   @volatile private var _noBrowser: Boolean = false
@@ -104,6 +112,7 @@ object GatewayConfig:
     ) match
       case nebflow.shared.InstanceScope.PortVerdict.Resolved(p, via, warnings) =>
         warnings.foreach(w => System.err.println(w))
+        _effectivePort = Some(p)
         GatewayConfig(host, Port.fromInt(p).get, via)
       case nebflow.shared.InstanceScope.PortVerdict.Refused(reason) =>
         // fail-closed：隔离实例没有自己的端口声明时绝不抢品牌缺省口。

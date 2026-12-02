@@ -152,7 +152,7 @@ class LargeTextView {
     const pane = this.pane;
     pane.innerHTML = '';
     const root = document.createElement('div');
-    root.className = 'lt-root';
+    root.className = 'lt-root canvas-viewer-safe-top';
     root.dataset.streamPath = this.path;
     root.dataset.streamSize = String(this.ctx.size || 0);
     this.root = root;
@@ -229,7 +229,7 @@ class LargeTextView {
     this.gutterInner = gutterInner;
 
     const scroller = document.createElement('div');
-    scroller.className = 'lt-scroll';
+    scroller.className = 'lt-scroll canvas-viewer-safe-bottom';
     const sizer = document.createElement('div');
     sizer.className = 'lt-sizer';
     const rows = document.createElement('div');

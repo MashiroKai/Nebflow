@@ -796,7 +796,7 @@ class AnthropicAdapter(
             .contentType("application/json")
             .body(bodyStr),
           p.sessionId
-        )
+        ).readTimeout(Defaults.LlmReadTimeoutSec.seconds)
 
         backend.send(request).flatMap { response =>
           if response.code.isClientError then

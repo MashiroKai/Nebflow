@@ -691,4 +691,35 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
       .map(d => assertEquals(d.asInstanceOf[DesktopWriteGate.PreCardOutcome.Deny].code, DesktopWriteGate.CodeSwitchOff))
   }
 
+  test("盾牌全局全部放行（safetyAutoAll=true）⇒ 写类动词（含 desktop_record）直接放行，急停/宿主仍拦") {
+    installFakeExec()
+    for
+      dType <- DesktopWriteGate.preCardDecision(
+        callerOk = true,
+        verb = "desktop_type",
+        input = inputOf("app" -> "notepad".asJson, "text" -> "hi".asJson),
+        sessionId = sid,
+        safetyAutoAll = true
+      )
+      dRec <- DesktopWriteGate.preCardDecision(
+        callerOk = true,
+        verb = "desktop_record",
+        input = inputOf("frameMs" -> 1000.asJson),
+        sessionId = sid,
+        safetyAutoAll = true
+      )
+      _ = DesktopWriteGate.KillSwitch.stopAll()
+      dKill <- DesktopWriteGate.preCardDecision(
+        callerOk = true,
+        verb = "desktop_click",
+        input = inputOf("app" -> "notepad".asJson, "x" -> 1.asJson, "y" -> 2.asJson),
+        sessionId = sid,
+        safetyAutoAll = true
+      )
+    yield
+      assertEquals(dType, DesktopWriteGate.PreCardOutcome.Allow(DesktopWriteGate.CodeAllowAll))
+      assertEquals(dRec, DesktopWriteGate.PreCardOutcome.Allow(DesktopWriteGate.CodeAllowAll))
+      assertEquals(dKill.asInstanceOf[DesktopWriteGate.PreCardOutcome.Deny].code, DesktopWriteGate.KillSwitch.CodeKillAll)
+  }
+
 end DesktopWriteGateSpec
