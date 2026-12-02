@@ -4070,8 +4070,18 @@ body.mobile-layer #main [data-nf-search-return="1"] { z-index: 170; }
    桌面零变化：全部规则挂 body.mobile-layer；返回钮在非手机层 display:none。
    ═══════════════════════════════════════════════════════════════════════ */
 
+body.mobile-layer .cfg-modal-overlay[data-mfs-has-capsule="1"] .cfg-modal-title {
+  display: none;
+}
+body.mobile-layer .cfg-modal-overlay[data-mfs-has-capsule="1"] .cfg-modal {
+  padding-top: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px));
+}
 /* 注入返回钮：压内容层（内盒无 z 值，40 足够）；非手机层/拆层后零残留。 */
 body.mobile-layer .mfs-back { z-index: 40; }
+body.mobile-layer .cfg-modal-overlay > .mobile-panel-capsule,
+body.mobile-layer .bgagent-overlay > .mobile-panel-capsule {
+  z-index: 40;
+}
 body:not(.mobile-layer) .mfs-back { display: none !important; }
 
 /* ── A 族：透明承接层 + 居中玻璃盒，手机端铺平 ──
@@ -6542,23 +6552,21 @@ body.mobile-layer .bgagent-overlay .flow-agent-footer { display: none; }
    backdrop——悬浮钮统一批的标题胶囊语言，零新配方）。只读面：不拦交互。 */
 body.mobile-layer .bgagent-overlay .bgagent-mobile-heading {
   position: absolute;
-  top: calc(12px + env(safe-area-inset-top, 0px));
-  left: 76px;
-  right: 76px;
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
+  left: 0;
+  right: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   z-index: 40;
   pointer-events: none;
 }
-body.mobile-layer .bgagent-overlay .bgagent-mobile-title {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: var(--ds-fw-btn);
-  color: var(--color-frame-text, var(--color-text));
+body.mobile-layer .bgagent-overlay .bgagent-mobile-heading .mobile-panel-capsule {
+  position: relative;
+  top: auto;
+  left: auto;
+  transform: none;
 }
 body.mobile-layer .bgagent-overlay .bgagent-status-pill {
   max-width: 100%;

@@ -17,6 +17,7 @@
 import { registerOverlayBack } from '../gesture/backSwipe.js';
 import { createIconsIn } from '../utils.js';
 import { key } from '../branding.js';
+import { buildPanelTitleCapsule } from './panelHeader.js';
 
 /** 与 navController.js 同源的语言判定（localStorage → html lang → navigator）。 */
 function tt(zh, en) {
@@ -45,7 +46,7 @@ export function isMobileLayer() {
  * @param {() => void} onBack 返回语义（该弹窗自己的取消/关闭路径）
  * @returns {HTMLButtonElement} 注入的返回钮
  */
-export function mobileSheetBack(overlay, onBack) {
+export function mobileSheetBack(overlay, onBack, opts = {}) {
   if (!(overlay instanceof HTMLElement)) return null;
   // 桌面零变化的第一道闸：非手机层直接不注入（桌面 DOM 逐字节不变——
   // friend-remark 等桌面 spec 按 button 数/textContent 精确断言）。跨档
@@ -82,5 +83,22 @@ export function mobileSheetBack(overlay, onBack) {
   // 弹层的返回钮同时登记进**单点手势层** —— 右滑与点这颗「<」走同一条 onBack
   // （不写第二套关闭逻辑；同一 overlay 重复调用 = 幂等换绑，栈里挪到顶）。
   registerOverlayBack('sheet:' + (overlay.id || 'anonymous'), () => onBack(), overlay);
+  // 共享标题胶囊（mobile-top-chrome-unify items 18-20）：若弹层带有 .cfg-modal-title 或显式
+  // opts.title（且非自定义顶部带的 flow/bgagent 查看器），提升为共享 .mobile-panel-capsule.nf-glass。
+  if (!overlay.classList.contains('bgagent-overlay') && !overlay.classList.contains('flow-agent-overlay')) {
+    const rawTitle = typeof opts.title === 'string'
+      ? opts.title.trim()
+      : (overlay.querySelector('.cfg-modal-title > span, .cfg-modal-title')?.textContent || '').trim();
+    if (rawTitle) {
+      let cap = overlay.querySelector(':scope > .mobile-panel-capsule');
+      if (!cap) {
+        cap = buildPanelTitleCapsule(rawTitle);
+        overlay.appendChild(cap);
+      } else {
+        cap.textContent = rawTitle;
+      }
+      overlay.dataset.mfsHasCapsule = '1';
+    }
+  }
   return back;
 }

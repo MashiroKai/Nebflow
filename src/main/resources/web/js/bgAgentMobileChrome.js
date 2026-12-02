@@ -38,6 +38,7 @@ import { fetchDelegateDetail, isDelegateDomainId } from './delegateApi.js';
 import { FREEZE_KIND, freezeKindOf } from './freezeState.js';
 import { isErrorReason } from './errorRecovery.js';
 import { h } from './dom.js';
+import { buildPanelTitleCapsule } from './mobile/panelHeader.js';
 
 const REFRESH_MS = 15000; // 与 bgAgentWorkStrip 同拍（时长/活动戳滚动节奏一致）
 
@@ -107,12 +108,13 @@ export function mountBgAgentMobileChrome({ overlay, modal, bar, nodeSessionId, a
   pill.append(pillIcon, pillWord, pillDur);
   const heading = document.createElement('div');
   heading.className = 'bgagent-mobile-heading';
-  const title = document.createElement('div');
-  title.className = 'bgagent-mobile-title';
+  const title = buildPanelTitleCapsule('');
+  title.classList.add('bgagent-mobile-title');
   const setTitle = (value) => {
     const name = String(value || '').trim();
     title.textContent = name;
     title.title = name;
+    title.hidden = !name;
     cardTitle.textContent = name;
     cardTitle.hidden = !name;
   };

@@ -36,6 +36,19 @@ export function buildPanelBackButton({ onBack, extraClass = '', dataset } = {}) 
 }
 
 /**
+ * 构建居中标题胶囊（单源构造原语）：页面壳顶栏与弹层（popSheet / bgAgentMobileChrome）
+ * 共用同一枚 .mobile-panel-capsule.nf-glass。
+ * @param {string} [label]
+ * @returns {HTMLDivElement}
+ */
+export function buildPanelTitleCapsule(label = '') {
+  const capsule = document.createElement('div');
+  capsule.className = 'mobile-panel-capsule nf-glass';
+  capsule.textContent = label;
+  return capsule;
+}
+
+/**
  * 构建面板页顶栏。
  * @param {{ label?: string, onBack?: () => void, extraClass?: string }} [opts]
  *   label：页名（空串 = 仅返回键的详情页顶栏，如 canvas 页详情）；
@@ -51,9 +64,7 @@ export function buildPanelPageHeader({ label = '', onBack, extraClass = '' } = {
 
   if (label) {
     // 居中胶囊页名 + 右动作槽（槽留空 = 预留位，几何由 CSS 承担）。
-    const capsule = document.createElement('div');
-    capsule.className = 'mobile-panel-capsule nf-glass';
-    capsule.textContent = label;
+    const capsule = buildPanelTitleCapsule(label);
     const actions = document.createElement('div');
     actions.className = 'mobile-panel-actions';
     head.append(capsule, actions);
