@@ -1015,9 +1015,11 @@ object StaticRoutes:
       else if segs.exists(s => s == ".." || s.contains("\\")) then NotFound()
       else
         val path = segs.mkString("/")
+        val cors = HealthRoutes.probeCorsHeaders(req)
+        val headers: List[Header.ToRaw] = (("Cache-Control" -> assetCacheControl(req)): Header.ToRaw) :: cors
         StaticFile
           .fromResource(s"web/vendor/$path", Some(req))
-          .map(_.putHeaders("Cache-Control" -> assetCacheControl(req)))
+          .map(_.putHeaders(headers*))
           .getOrElseF(NotFound())
       end if
     end if
