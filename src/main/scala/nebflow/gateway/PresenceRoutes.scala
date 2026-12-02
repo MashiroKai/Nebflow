@@ -376,6 +376,8 @@ private[gateway] object PresenceRoutes:
                       "permDetail" -> detail.asJson
                     )
                     val deferred = cats.effect.Deferred.unsafe[IO, Boolean]
+                    // tell 是 IO（ActorRef.! 返回 IO[Unit]）——必须串进链里跑，
+                    // 裸语句不会投递（e2e 实测卡未进 hub 的根因）。
                     (hub ! nebflow.actor.InteractionHubCommand.Request(
                       nebflow.actor.InteractionRequest(
                         requestId = rid,
@@ -386,7 +388,7 @@ private[gateway] object PresenceRoutes:
                         sourceAgent = "stand plugin mount (agent-initiated)",
                         sourceSession = session
                       )
-                    ))
+                    )) *>
                     // 有界等待（CLI 侧同步回执；超时 = 先按 requestId 精确撤卡再失败关闭，
                     // 与 askUserPermission 的有界等待同纪律）。
                     deferred.get.timeout(waitSecs.seconds).attempt.flatMap {
@@ -408,17 +410,20 @@ private[gateway] object PresenceRoutes:
                                 case mounted: nebflow.core.plugin.SessionPluginMounts.Mounted =>
                                   // 会话通知（ImmediateInput：turn 边界注入，Idle 唤醒）——
                                   // 工具面下一腿装配生效（StaticWire 批量）。
-                                  recordOpt.foreach { rec0 =>
-                                    rec0.ref ! nebflow.actor.AgentCommand.ImmediateInput(
-                                      text =
-                                        s"<system-reminder>\nPlugin '${p.name}' was mounted into this session via `stand plugin mount` (user approved). " +
-                                          "Its tools are in your tools array from your next turn; use `stand plugin available` to review. " +
-                                          s"Skills: ${if rec.skills.isEmpty then "none" else rec.skills.map(_.id).mkString(", ")}.\n</system-reminder>",
-                                      source = Some("dynload-mount"),
-                                      eventType = Some("plugin-mounted"),
-                                      fromUser = false
-                                    )
-                                  }
+                                  // tell 串链（ActorRef.! 返回 IO，裸语句不投递）。
+                                  recordOpt
+                                    .map { rec0 =>
+                                      rec0.ref ! nebflow.actor.AgentCommand.ImmediateInput(
+                                        text =
+                                          s"<system-reminder>\nPlugin '${p.name}' was mounted into this session via `stand plugin mount` (user approved). " +
+                                            "Its tools are in your tools array from your next turn; use `stand plugin available` to review. " +
+                                            s"Skills: ${if rec.skills.isEmpty then "none" else rec.skills.map(_.id).mkString(", ")}.\n</system-reminder>",
+                                        source = Some("dynload-mount"),
+                                        eventType = Some("plugin-mounted"),
+                                        fromUser = false
+                                      )
+                                    }
+                                    .getOrElse(IO.unit) *>
                                   IO(
                                     nebflow.core.plugin.SessionPluginMounts.audit(
                                       nebflow.core.plugin.DynLoadObservation.MountApproved,
@@ -460,16 +465,17 @@ private[gateway] object PresenceRoutes:
                           )
                       case Left(_) =>
                         // 超时：先撤卡（CloseRequest 按 requestId 精确）再失败关闭。
-                        (hub ! nebflow.actor.InteractionHubCommand.CloseRequest(rid))
-                        IO(
-                          nebflow.core.plugin.SessionPluginMounts
-                            .audit(nebflow.core.plugin.DynLoadObservation.MountDenied, session, p.name, Map("reason" -> "card-timeout"))
-                        ).as(
-                          Left(
-                            s"confirmation card for '${p.name}' timed out after ${waitSecs}s — nothing was mounted; " +
-                              "re-run `stand plugin mount` if approval is still wanted"
+                        // tell 串链（同上：裸语句不投递）。
+                        (hub ! nebflow.actor.InteractionHubCommand.CloseRequest(rid)) *>
+                          IO(
+                            nebflow.core.plugin.SessionPluginMounts
+                              .audit(nebflow.core.plugin.DynLoadObservation.MountDenied, session, p.name, Map("reason" -> "card-timeout"))
+                          ).as(
+                            Left(
+                              s"confirmation card for '${p.name}' timed out after ${waitSecs}s — nothing was mounted; " +
+                                "re-run `stand plugin mount` if approval is still wanted"
+                            )
                           )
-                        )
                     }
                   }
                 }
@@ -477,6 +483,10 @@ private[gateway] object PresenceRoutes:
         yield outcome).flatMap {
           case Right(json) => Ok(json)
           case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+        }.handleErrorWith { e =>
+          // 守门腿的显式拒绝（guard Left / 未知会话）以 raiseError 走错误通道——
+          // 收敛成可读 400 回执（CLI 的 Error 显示面同文），不外溢成 500。
+          BadRequest(Json.obj("error" -> (if e.getMessage == null then "mount refused" else e.getMessage).asJson))
         }
       }
 
