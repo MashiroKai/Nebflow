@@ -100,6 +100,8 @@
   --color-frame-input-bg: #f5f6f8;
   --color-frame-input-border: #ddd;
   --color-frame-input-text: #3a3d45;
+  --color-code-block-bg: rgba(0, 0, 0, 0.045);
+  --color-code-block-scrollbar: rgba(0, 0, 0, 0.15);
 
   /* ── 搜索结果角色徽标（chatSearch 异色批 2026-10-30 作者令②：结果列表用户/
      AI 异色，跟随面板明暗 token）。徽标字 = 10px 小字 → AA 4.5:1 判读，底色
@@ -171,6 +173,8 @@ html[data-theme="dark"] {
   --color-frame-input-bg: #0e1117;
   --color-frame-input-border: #2a2d35;
   --color-frame-input-text: #c8cad0;
+  --color-code-block-bg: rgba(0, 0, 0, 0.28);
+  --color-code-block-scrollbar: rgba(255, 255, 255, 0.15);
   --search-kind-user: #6fce8e;
   --search-kind-user-bg: rgba(111, 206, 142, 0.12);
   --search-kind-ai: #7d9fd4;
@@ -206,6 +210,8 @@ html[data-theme="light"] {
   --color-frame-input-bg: #f5f6f8;
   --color-frame-input-border: #ddd;
   --color-frame-input-text: #3a3d45;
+  --color-code-block-bg: rgba(0, 0, 0, 0.045);
+  --color-code-block-scrollbar: rgba(0, 0, 0, 0.15);
   --search-kind-user: #067a40;
   --search-kind-user-bg: rgba(6, 122, 64, 0.08);
   --search-kind-ai: #4a6da7;
@@ -249,6 +255,8 @@ html[data-theme="light"] {
     --color-frame-input-bg: #0e1117;
     --color-frame-input-border: #2a2d35;
     --color-frame-input-text: #c8cad0;
+    --color-code-block-bg: rgba(0, 0, 0, 0.28);
+    --color-code-block-scrollbar: rgba(255, 255, 255, 0.15);
 
     /* 搜索结果角色徽标暗档（#1c1f27 面板底读数）：user 8.6:1 ✓ / ai 6.1:1 ✓
        （旧值暗档仅 4.1:1，抬档达标；tint 同步提亮保可见）。 */

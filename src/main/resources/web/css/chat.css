@@ -2069,14 +2069,14 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 }
 .bubble.ai li, .bubble.injected li, .ask-bub.ai li { margin: var(--ds-space-half) 0; }
 .bubble.ai pre, .bubble.injected pre, .ask-bub.ai pre {
-  background: #f5f5f5;
+  background: var(--color-code-block-bg);
   padding: var(--ds-space-2) var(--ds-space-3) var(--ds-space-block-y);
   border-radius: var(--ds-radius-input);
   overflow-x: auto;
   font-size: var(--ds-fs-hint);
   margin: var(--ds-space-1h) 0;
   line-height: 1.4;
-  scrollbar-color: rgba(0,0,0,0.15) transparent;
+  scrollbar-color: var(--color-code-block-scrollbar) transparent;
 }
 .bubble.ai pre::-webkit-scrollbar-track, .bubble.injected pre::-webkit-scrollbar-track, .ask-bub.ai pre::-webkit-scrollbar-track {
   background: transparent;
@@ -2479,10 +2479,6 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
   .bubble.user,
   .bubble.ours { color: var(--nf-bub-ours-ink); }
   .bubble.ai .file-tag { background: rgba(255,255,255,0.08); }
-  .bubble.ai pre, .bubble.injected pre, .ask-bub.ai pre {
-    background: #111419;
-    scrollbar-color: rgba(255,255,255,0.15) transparent;
-  }
   .bubble.ai pre::-webkit-scrollbar-thumb, .bubble.injected pre::-webkit-scrollbar-thumb, .ask-bub.ai pre::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); }
   .bubble.ai pre::-webkit-scrollbar-thumb:hover, .bubble.injected pre::-webkit-scrollbar-thumb:hover, .ask-bub.ai pre::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.25); }
   .bubble.ai code, .bubble.injected code, .ask-bub.ai code { background: rgba(255,255,255,0.08); }
