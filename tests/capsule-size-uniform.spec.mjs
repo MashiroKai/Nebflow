@@ -89,12 +89,7 @@ const FILE_CONTENTS = new Map([
 
 function makeServerWsMocks(ctx) {
   return ctx.routeWebSocket(/\/ws/, (ws) => {
-    // graphseal 批（2026-10-29，作者手写想法①）：wiki 图谱入口默认封存
-    // （activityBar.js boot 摘 #wiki-btn）——重挂 = configData 首帧 latch
-    // features.wikiGraph:true（featureFlags.js wikiGraphEnabled，零改码恢复）。
-    // 合并注记：graphseal 夹具两侧同义双写（main 侧为字符串字面量），取本批
-    // JSON.stringify 写法，语义等价。
-    ws.send(JSON.stringify({ type: 'configData', config: JSON.stringify({ features: { wikiGraph: true } }), configured: true, onboarding: 'done', models: [], defaults: {} }));
+    ws.send(JSON.stringify({ type: 'configData', config: JSON.stringify({}), configured: true, onboarding: 'done', models: [], defaults: {} }));
     ws.send(JSON.stringify({ type: 'sessionList', sessions: [{ id: 'sess-1', agentName: 'Nebula', title: 'T', updatedAt: Date.now() }], activeId: 'sess-1', folders: [] }));
     ws.onMessage((raw) => {
       let m; try { m = JSON.parse(raw); } catch { return; }
@@ -172,29 +167,29 @@ const activate = async (page, tabId) => { await page.evaluate((id) => document.q
   await openFile(page, '/tmp/cu-fixture/long.md', LONG_NAME);
   await openFile(page, '/tmp/cu-fixture/short.md', 'short.md');
   const mFile = await measure(page);       // short.md（pop 钮在场：文件卡）— 先量，图谱打开即换签
-  // 前置两文件页签 + 两个功能面板（plugins 常驻页签 + 图谱）
-  await page.click('#wiki-btn');
+  // 前置两文件页签 + 两个功能面板（plugins + projects）
+  await page.click('#projects-btn');
   await sleep(1200);
   await activate(page, 'plugins');
   const mPlugins = await measure(page);    // 插件（pop 钮 hidden：功能面板）
-  await activate(page, 'wiki-graph');
-  const mGraph = await measure(page);      // 文档图谱（pop 钮 hidden：功能面板）
+  await activate(page, 'projects');
+  const mProjects = await measure(page);   // 项目（pop 钮 hidden：功能面板）
 
-  ok('C0 前置：三面标题在位', mFile.text === 'short.md' && mPlugins.text === '插件' && mGraph.text === '文档图谱',
-    `${mFile.text}/${mPlugins.text}/${mGraph.text}`);
+  ok('C0 前置：三面标题在位', mFile.text === 'short.md' && mPlugins.text === '插件' && mProjects.text === '项目',
+    `${mFile.text}/${mPlugins.text}/${mProjects.text}`);
 
   ok('C1a 跨面板同高（文件卡 vs 插件面板）', Math.abs(mFile.h - mPlugins.h) <= 0.5, `file=${mFile.h} plugins=${mPlugins.h}`);
-  ok('C1b 跨面板同高（文件卡 vs 图谱面板）', Math.abs(mFile.h - mGraph.h) <= 0.5, `file=${mFile.h} graph=${mGraph.h}`);
+  ok('C1b 跨面板同高（文件卡 vs 项目面板）', Math.abs(mFile.h - mProjects.h) <= 0.5, `file=${mFile.h} projects=${mProjects.h}`);
   ok('C1c 面板页签不再小一圈：高度回到文件卡档 36px',
-    mPlugins.h === 36 && mGraph.h === 36 && mFile.h === 36, `plugins=${mPlugins.h} graph=${mGraph.h} file=${mFile.h}`);
+    mPlugins.h === 36 && mProjects.h === 36 && mFile.h === 36, `plugins=${mPlugins.h} projects=${mProjects.h} file=${mFile.h}`);
 
   ok('C2a 短标题零截断：short.md 全显示', mFile.truncated === false, `${mFile.text} w=${mFile.w}`);
   ok('C2b 短标题零截断：插件 全显示（修前 6.9px/24px 自然宽）', mPlugins.truncated === false, `w=${mPlugins.w}`);
-  ok('C2c 短标题零截断：文档图谱 全显示（修前 21.8px/48px 自然宽）', mGraph.truncated === false, `w=${mGraph.w}`);
+  ok('C2c 短标题零截断：项目 全显示', mProjects.truncated === false, `w=${mProjects.w}`);
 
   ok('C4 高度跨签种一致（件1 回归批 2026-11-05：pop 钮以 .canvas-pop-btn 回位胶囊右座，仍是 26px 小钮档 ⇒ 与 36px 胶囊高解耦，三面高度仍全等）',
-    mFile.h === mPlugins.h && mFile.h === mGraph.h,
-    `file=${mFile.h} plugins=${mPlugins.h} graph=${mGraph.h}`);
+    mFile.h === mPlugins.h && mFile.h === mProjects.h,
+    `file=${mFile.h} plugins=${mPlugins.h} projects=${mProjects.h}`);
 
   // C3 长文件名：按设计省略号截断且不溢出（面板 cap 内、右缘不出面板）
   await activate(page, 'file:/tmp/cu-fixture/long.md');
@@ -209,10 +204,10 @@ const activate = async (page, tabId) => { await page.evaluate((id) => document.q
   /* ── F 固定尺寸批：胶囊固定几何（作者令 2026-10-25 13:18）── */
   // F1 跨面板同宽：三面胶囊宽度全等 = token 档 180px（同高已由 C1 钉）
   const tokW = 180, tokH = 36;
-  ok('F1 跨面板同宽（文件卡 vs 插件 vs 图谱）= --capsule-w 180px',
-    Math.abs(mFile.w - mPlugins.w) <= 0.5 && Math.abs(mFile.w - mGraph.w) <= 0.5
-    && mFile.w === tokW && mPlugins.w === tokW && mGraph.w === tokW,
-    `file=${mFile.w} plugins=${mPlugins.w} graph=${mGraph.w}`);
+  ok('F1 跨面板同宽（文件卡 vs 插件 vs 项目）= --capsule-w 180px',
+    Math.abs(mFile.w - mPlugins.w) <= 0.5 && Math.abs(mFile.w - mProjects.w) <= 0.5
+    && mFile.w === tokW && mPlugins.w === tokW && mProjects.w === tokW,
+    `file=${mFile.w} plugins=${mPlugins.w} projects=${mProjects.w}`);
 
   // F2 几何不随内容变：短名（short.md）与长名两态盒逐像素同宽同高
   ok('F2 胶囊盒不随内容变（short 52px 文本 vs 长名 250px 文本同盒）',
@@ -240,7 +235,7 @@ const activate = async (page, tabId) => { await page.evaluate((id) => document.q
   });
 
   // C6 环开态：胶囊高度不变（面板页签腿的尺寸恒定钉）＋ F4 环胶囊固定几何
-  await activate(page, 'wiki-graph');
+  await activate(page, 'projects');
   const cp = await page.evaluate(() => {
     const r = document.querySelector('#canvas-panel .canvas-header').getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };

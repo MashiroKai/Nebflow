@@ -4,7 +4,6 @@
   {"file":"js/modelPanel.js","line":657,"reason":"Legacy small model selector pending migration."},
   {"file":"js/modelPanel.js","line":814,"reason":"Legacy provider group selector pending migration."},
   {"file":"js/onboarding.js","line":874,"reason":"Legacy onboarding model selector pending migration."},
-  {"file":"js/wikiGraph.js","line":389,"reason":"Legacy wiki vault selector pending migration."},
   {"file":"js/orbSettingsUI.js","line":92,"reason":"Legacy orb state selector pending migration."},
   {"file":"js/orbSettingsUI.js","line":100,"reason":"Legacy orb base selector pending migration."},
   {"file":"js/orbSettingsUI.js","line":114,"reason":"Legacy orb source selector pending migration."},

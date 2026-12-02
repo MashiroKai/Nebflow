@@ -1351,7 +1351,6 @@ function onCanvasPanelButtonClick(tabId, openFn) {
 /** @type {Map<string, () => unknown>} tabId -> 该页签既有刷新入口 */
 const panelTabRefresh = new Map([
   ['projects', () => import('./projectTab.js').then((m) => m.rerenderProjectsTab())],
-  ['wiki-graph', () => import('./wikiGraph.js').then((m) => m.rerenderWikiGraph())],
 ]);
 
 /** state 3 补拉（D 项）：切回已在册页签时补一次该页签自己的刷新入口。
@@ -3259,7 +3258,7 @@ function deckTypeFamily(entry) {
   if (type === 'image') return 'image';
   if (type === 'pdf' || type === 'epub' || type === 'docx' || type === 'pptx') return 'doc';
   if (type === 'sheet' || type === 'xlsx' || type === 'xls' || type === 'csv') return 'sheet';
-  if (type === 'flow' || type === 'flow-run' || type === 'wiki-graph') return 'flow';
+  if (type === 'flow' || type === 'flow-run') return 'flow';
   if (type === 'projects' || type === 'tasks' || type === 'teams' || type === 'agents') return 'tasks';
   if (/\.(md|markdown)$/i.test(name)) return 'markdown';
   if (/\.(png|jpe?g|gif|webp|svg|avif)$/i.test(name)) return 'image';

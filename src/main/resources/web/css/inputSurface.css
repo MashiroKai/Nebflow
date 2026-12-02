@@ -87,7 +87,6 @@
 .ask-input textarea,
 .note-body textarea,
 .nf-findbar-input,
-.wg-search-input,
 .mh-search-input,
 .sf-field-input,
 .fm-search-input,
@@ -133,7 +132,6 @@ body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-notes,
    双登记收编：无底无边（外壳 = 弹窗头已给材质），只留字与标准箭头。 */
 .nf-field--select,
 .ud-select,
-.wg-switch-select,
 .cfg-select,
 .mp-add-select,
 .bgagent-model-switch {

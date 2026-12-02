@@ -148,7 +148,7 @@ async function boot(page) {
 // 批（2026-10-15）的 pre-paint brand slot apply 经典脚本——惰性零交互节点，
 // 结构枚举滤除 SCRIPT（判据意图是钉交互条目结构 + 防 legacy 复活，脚本不构成
 // 结构成员；legacy 复活物都是 button/div，滤除不削弱判据）。
-const ACTIVITY_ORDER_IDS = ['activity-avatar', 'messages-btn', 'contacts-btn', 'social-btn', 'activity-spacer', 'files-btn', 'projects-btn', 'wiki-btn', 'agents-btn', 'usage-btn', 'settings-btn'];
+const ACTIVITY_ORDER_IDS = ['activity-avatar', 'messages-btn', 'contacts-btn', 'social-btn', 'activity-spacer', 'files-btn', 'projects-btn', 'agents-btn', 'usage-btn', 'settings-btn'];
 
 test('T1 § sidebar order: top = avatar+messages+contacts+social; bottom fixed order; no legacy revival', async ({ page }) => {
   await boot(page);

@@ -80,7 +80,6 @@ import { buildPanelPageHeader, buildPanelBackButton } from './panelHeader.js';
 import { showLoginModal } from '../activityBar.js';
 import { avatarViewState, noteAvatarFailure, paintAvatarSlot, getNeblinkState, onNeblinkStatus, fetchNeblinkStatus } from '../neblink.js';
 import { brand } from '../brand.js';
-import { wikiGraphEnabled } from '../featureFlags.js';
 import { agentAvatarDataUrl, onAgentAvatarChange } from '../agentProfile.js';
 import { avatarImgNode } from '../avatarRender.js';
 // 手机看板页「引用」钮字样（canvas-tab-reference 批 2026-11-18）：**单源引用入口字形**
@@ -114,7 +113,6 @@ const HUB_ROWS = [
   { page: 'projects',   icon: 'folder-kanban',   zh: '项目',      en: 'Projects' },
   { page: 'plugins',    icon: 'puzzle',          zh: '插件',      en: 'Plugins' },
   { page: 'usage',      icon: 'bar-chart-3',     zh: 'token 用量', en: 'Usage' },
-  { page: 'graph',      icon: 'sparkles',        zh: '图谱',      en: 'Wiki Graph', flagGated: true },
   { page: 'reminder',   icon: 'alarm-clock',     zh: '定时任务',  en: 'Scheduled' },
   { page: 'daemon',     icon: 'heart-pulse',     zh: '心跳',      en: 'Daemons' },
   { page: 'background', icon: 'square-terminal', zh: '后台任务',  en: 'Background' },
@@ -132,7 +130,6 @@ export const PAGES = [
   { id: 'workbench',     dock: true, icon: 'layout-grid',    zh: '工作台', en: 'Workspace' },
   { id: 'settings',      tabId: null,      icon: 'settings',  zh: '设置',   en: 'Settings' },
   { id: 'projects', tabId: 'projects', icon: 'folder-kanban',   zh: '项目',     en: 'Projects' },
-  { id: 'graph',    tabId: 'wiki-graph', icon: 'sparkles',      zh: '图谱',     en: 'Wiki Graph' },
   { id: 'plugins',  tabId: 'plugins',  icon: 'puzzle',          zh: '插件',     en: 'Plugins' },
   { id: 'usage',    tabId: null,       icon: 'bar-chart-3',     zh: 'token 用量', en: 'Usage' },
   // 'tasks' 页（**恢复**：作者令 2026-11-05 09:28 —— 手机端待办入口回到左上
@@ -202,13 +199,12 @@ function lazy(key, loader) {
   return lazyMods[key];
 }
 const modProjects = () => lazy('projects', () => import('../projectTab.js'));
-const modGraph = () => lazy('graph', () => import('../wikiGraph.js'));
 const modPlugins = () => lazy('plugins', () => import('../plugins.js'));
 const modUsage = () => lazy('usage', () => import('../usageDashboard.js'));
 const modAgentProfile = () => lazy('agentProfile', () => import('../agentProfile.js'));
 
 /** 空闲预热（首次点击零延迟；失败静默 —— 页面路径有兜底）。 */
-export function warm() { modProjects(); modGraph(); modPlugins(); modUsage(); }
+export function warm() { modProjects(); modPlugins(); modUsage(); }
 
 function tt(zh, en) {
   // 语言源 = i18n.js 同源键（key('locale')，branding.js 命名空间派生）。
@@ -364,7 +360,8 @@ function buildHub(body) {
   hub.appendChild(rows);
   body.appendChild(hub);
   hubBodies.set('workbench', hub);
-  syncHubGate();
+  for (const r of HUB_ROWS) rows.appendChild(buildHubRow(r));
+  if (typeof lucide !== 'undefined') createIconsIn(rows);
   // 状态拍重绘（登录/登出/头像变更）：订阅 neblink 状态流，拆除时随层注销。
   unsubs.push(onNeblinkStatus(() => paintWorkbenchMe()));
   void fetchNeblinkStatus().then(() => paintWorkbenchMe()).catch(() => {});
@@ -443,25 +440,6 @@ function paintWorkbenchMe() {
   if (subEl) subEl.textContent = st.loggedIn
     ? (st.device?.email || '')
     : tt('点击登录账号', 'Tap to sign in');
-}
-
-/** flag 门控行（graph）随配置到达重对账：ensureContainer 在 boot 早期建全部
- *  页面，首帧 configData 可能尚未写入 parsedConfig —— 若只按建行当时的 flag
- *  判定，graph 行会缺席到下次刷新（p9 单跑/全量均实测同点 flaky）。
- *  renderPages 每次翻页对账一次：行集与 flag 期望不一致才重建（一致零成本）。 */
-function syncHubGate() {
-  const hub = hubBodies.get('workbench');
-  const rows = hub?.querySelector('.mf-hub-rows');
-  if (!rows) return;
-  const want = HUB_ROWS.filter((r) => !r.flagGated || wikiGraphEnabled()).map((r) => r.page);
-  const have = [...rows.querySelectorAll('.mf-hub-row')].map((el) => (/** @type {HTMLElement} */ (el)).dataset.hubPage);
-  if (want.length === have.length && want.every((p, i) => p === have[i])) return;
-  rows.replaceChildren();
-  for (const r of HUB_ROWS) {
-    if (r.flagGated && !wikiGraphEnabled()) continue; // graphseal 同 flag（featureFlags 惯例）
-    rows.appendChild(buildHubRow(r));
-  }
-  if (typeof lucide !== 'undefined') createIconsIn(rows);
 }
 
 function ensureContainer() {
@@ -579,7 +557,6 @@ function syncOverlayFaces() {
 /** 页面 → 桌面模块入口（pane 的创建/渲染全部走桌面导出 API，零复制）。 */
 const openFnByPage = {
   projects: () => modProjects().then((m) => m.openProjectsTab()),
-  graph: () => modGraph().then((m) => m.openWikiGraphTab()),
   plugins: () => modPlugins().then((m) => m.openPlugins()),
 };
 
@@ -2453,8 +2430,6 @@ function renderPages() {
   syncDockActive();
   // 徽标可能晚于 buildDock 建出（封存态剖面好友面不初始化）——翻页时重查补绑。
   syncDockBadges();
-  // hub 门控行（graph 随 wikiGraph flag）与 configData 到达时序重对账（p9 flaky 实证）。
-  syncHubGate();
   syncOverlayFaces();
   syncSettingsSubFaces(stack);
   syncSocialFaces((id) => stack.includes(id));

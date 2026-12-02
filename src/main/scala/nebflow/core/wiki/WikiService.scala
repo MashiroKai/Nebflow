@@ -167,45 +167,6 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
         }.handleErrorWith(e => IO.pure(Left(msgOf(e))))
     }
 
-  /**
-   * Lightweight vault manifest for the panel switcher (#744-B): one entry per
-   * registered project with its vault path and (local) presence — NO content
-   * scan, so the switcher can render before any graph is built.
-   */
-  def vaults: IO[Json] =
-    ProjectStore.list().flatMap { defs =>
-      defs
-        .traverse { pd =>
-          val device = deviceOf(pd)
-          if ProjectStore.isSelfDevice(device) then
-            IO.blocking {
-              val ws = workspacePath(pd)
-              // 读面兼容解析（迁移分级期）：注册目录 vault 优先、workspace docs/ 兜底
-              // （[[ProjectStore.localVault]]）。
-              val vault = ProjectStore.localVault(pd)
-              Json.obj(
-                "project" -> pd.name.asJson,
-                "device" -> device.asJson,
-                "workspace" -> ws.toString.asJson,
-                "vault" -> vault.toString.asJson,
-                "present" -> os.isDir(vault).asJson
-              )
-            }
-          else
-            IO.pure(
-              Json.obj(
-                "project" -> pd.name.asJson,
-                "device" -> device.asJson,
-                "workspace" -> pd.origin.map(_.path).getOrElse(pd.workspace).asJson,
-                "vault" -> joinRemote(pd.origin.map(_.path).getOrElse(pd.workspace), WikiIndex.VaultDirName).asJson,
-                "present" -> Json.Null // presence unknown without a peer round-trip
-              )
-            )
-          end if
-        }
-        .map(entries => Json.obj("vaults" -> entries.asJson))
-    }
-
   // ── View dispatch ────────────────────────────────────────────────
 
   private def cacheKey(project: Option[String], vault: Option[String]): String =

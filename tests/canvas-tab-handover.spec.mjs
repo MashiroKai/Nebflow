@@ -53,7 +53,7 @@ const record = (id, name, ok, readout) => {
 // 自愈闸的那一行源码锚（负控以「换成 if (false)」中和它 —— 只中和**本修复**，
 // 其余字节逐字不动；「真删源码直跑」是同一实验的手工版，读数见 evidence 记录）。
 const FIX_ANCHOR = "if (docs.length && !activeId && stack[stack.length - 1] === 'canvas') {";
-const PANEL_IDS = ['plugins', 'projects', 'wiki-graph'];
+const PANEL_IDS = ['plugins', 'projects'];
 
 /** 内容区读数（判据面）：可见 pane / 文本 / 中心点命中 / 空态 / 活动签 / 自愈事件。 */
 const CONTENT_PROBE = `(() => {
