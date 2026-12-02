@@ -474,7 +474,6 @@ export async function openPreviewModal() {
     const inv = Array.isArray(data.inventory) ? data.inventory : [];
     const tierA = inv.filter(e => e.tier === 'A');
     const tierB = inv.filter(e => e.tier === 'B');
-    const tierC = inv.filter(e => e.tier === 'C');
     const totalCatFiles = cats.reduce((acc, c) => acc + (c.fileCount || 0), 0);
     const totalCatBytes = cats.reduce((acc, c) => acc + (c.totalBytes || 0), 0);
     const sStats = data.sessionStats || migState.sessionStats || {};
@@ -489,15 +488,7 @@ export async function openPreviewModal() {
       ? totalCatBytes
       : (totalCatBytes + tierBBytesIfOn);
 
-    const formatRowSize = (r) => {
-      if (r.tier === 'B' && !migState.allSessions) {
-        return `${escHtml(t('migration.previewTierBExcluded'))} (+${fmtBytes(r.rawTotalBytes ?? r.totalBytes ?? 0)})`;
-      }
-      if (r.tier === 'C') {
-        return `${escHtml(t('migration.previewTierCLocalSize'))}: ${r.fileCount || 0} · ${fmtBytes(r.totalBytes || 0)}`;
-      }
-      return `${r.fileCount || 0} · ${fmtBytes(r.totalBytes || 0)}`;
-    };
+    const formatRowSize = (r) => `${r.fileCount || 0} · ${fmtBytes(r.totalBytes || 0)}`;
 
     const renderTable = (rows) => `
       <div class="mig-inv-table-wrap">
@@ -523,8 +514,6 @@ export async function openPreviewModal() {
         </table>
       </div>`;
 
-    const tierBStatus = migState.allSessions ? t('migration.previewTierBOn') : t('migration.previewTierBOff');
-
     ov.querySelector('#mig-preview-body').innerHTML = `
       <div class="mig-preview-item" style="font-weight:600;margin-bottom:4px">
         <span>${escHtml(t('migration.retentionTitle'))}</span>
@@ -538,7 +527,6 @@ export async function openPreviewModal() {
         ${cats.map(c => `<div class="mig-preview-item"><span>${escHtml(c.category)}</span><span>${c.fileCount} · ${fmtBytes(c.totalBytes)}</span></div>`).join('')}
       </div>
       ${tierA.length > 0 ? `<div class="mig-field-label" style="margin-top:12px">${escHtml(t('migration.previewTierATitle'))} (${tierA.length})</div>${renderTable(tierA)}` : ''}
-      ${tierB.length > 0 ? `<div class="mig-field-label" style="margin-top:12px">${escHtml(t('migration.previewTierBTitle'))} (${tierB.length}) — ${escHtml(tierBStatus)}</div>${renderTable(tierB)}` : ''}
-      ${tierC.length > 0 ? `<div class="mig-field-label" style="margin-top:12px">${escHtml(t('migration.previewTierCTitle'))} (${tierC.length})</div>${renderTable(tierC)}` : ''}`;
+      ${migState.allSessions && tierB.length > 0 ? `<div class="mig-field-label" style="margin-top:12px">${escHtml(t('migration.previewTierBTitle'))} (${tierB.length}) — ${escHtml(t('migration.previewTierBOn'))}</div>${renderTable(tierB)}` : ''}`;
   } catch { /* keep fallback */ }
 }
