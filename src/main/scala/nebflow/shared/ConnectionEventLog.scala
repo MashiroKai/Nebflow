@@ -2,8 +2,9 @@ package nebflow.shared
 
 import cats.effect.IO
 
-import java.util.concurrent.{ConcurrentHashMap, Executors, ScheduledExecutorService, TimeUnit}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
+import java.util.concurrent.{ConcurrentHashMap, Executors, ScheduledExecutorService, TimeUnit}
+
 import scala.jdk.CollectionConverters.*
 
 /**

@@ -20,7 +20,7 @@
 | [`NeblinkSwitchHandoff.scala`](NeblinkSwitchHandoff.scala) | Switch-account **single-window handoff** marker (one-window switch batch, 2026-09-16). Gateway memory only. |
 | [`NeblinkUpdateConvergence.scala`](NeblinkUpdateConvergence.scala) | 统一更新收敛闭环 · 设备侧领账与采纳闸（M3 ③，DESIGN §7.2）。 职责单一：心跳响应带来 `update.target` 挂账（[[onHeartbeatTarget]]）→ **采纳闸 |
 | [`NeblinkWiring.scala`](NeblinkWiring.scala) | Boot wiring seam for the A2A friend domain (2026-09-11 boot-snapshot fix). WHY a seam: the 2026-09-11 incident |
-| [`OutboundHttpClients.scala`](OutboundHttpClients.scala) | Single, auditable source of truth for the gateway's **short-lived** outbound HTTP clients (D5 收敛，2026-09-13 cl |
+| ~~`OutboundHttpClients.scala`~~ | **已退役**（net-layer-stage1 批，2026-12-02）：短连接出站工厂单点迁层——`nebflow/net/HttpFaces.scala`（httpClient/sttpSync/wsConnect 构造面）；恒 NO_PROXY 探测与旧直连臂随文件退役（部署 JVM 死路 ⇒ 生产行为恒直连，层内 `directOnly` 裸层承接）。 |
 | [`Protocol.scala`](Protocol.scala) | Wire-contract constants for the device-interop subsystem (L3 rebrand batch 3, 2026-08-17). D2 decision: the ne |
 
 ## 依赖的兄弟模块

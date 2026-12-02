@@ -49,6 +49,13 @@ export const DELEGATE_API = {
   // 零向上通知——结果只在本响应；面板行状态随引擎翻新（delegate-chain-mirror-updated）。
   restore: () => '/api/delegates/restore',
   restoreAll: () => '/api/delegates/restore-all',
+  // bg-lifecycle 批（C1/B1 · 2026-12-01 作者裁定「× 真删／一键清理已完成已取消」）：
+  //   POST /api/delegates/remove-task    — body {taskId}；面板 ×（非运行行）服务端剪行
+  //                                        （removed 墓碑外推，跨端收敛载体）
+  //   POST /api/delegates/clear-terminal — 一键清理终态行（批量剪行 → 墓碑外推；
+  //                                        pending-recovery 与 pinned 保留）
+  removeTask: () => '/api/delegates/remove-task',
+  clearTerminal: () => '/api/delegates/clear-terminal',
   // delegates 列表读面（delegate 视图重设计实施批 2026-10-21 · 引擎 UI 最小集）：
   // /api/chains 行投影同源（含 G1 taskStatus=merging 覆写 + mergeQueue/mergeQueuePos）
   // + `?project=` 过滤参数 + 行内 `topology` 子过程拓扑载荷（children=星扇全集 /
@@ -210,6 +217,44 @@ export async function restoreDelegate(taskId) {
 export async function restoreAllDelegates() {
   try {
     const r = await fetch(DELEGATE_API.restoreAll(), {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+    });
+    let data = null;
+    try { data = await r.json(); } catch (_) { data = null; }
+    if (!r.ok) return { state: 'http', status: r.status, data };
+    return { state: 'ok', data };
+  } catch (_) {
+    return { state: 'network' };
+  }
+}
+
+/**
+ * bg-lifecycle 批（C1/B1 · 2026-12-01 作者裁定「× 真删／一键清理已完成已取消」）：
+ *   removeBgTask(id)         — POST /api/delegates/remove-task  body {taskId}（× 非运行行）
+ *   clearTerminalBgTasks()   — POST /api/delegates/clear-terminal（面板一键清理终态行）
+ * 返回可判别结果对象（restoreDelegate 同形；不抛异常）。404 = 老引擎（端点尚未
+ * 部署）——调用方据此降级为既有本地隐藏语义。
+ */
+export async function removeBgTask(taskId) {
+  try {
+    const r = await fetch(DELEGATE_API.removeTask(), {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ taskId: String(taskId || '') }),
+    });
+    let data = null;
+    try { data = await r.json(); } catch (_) { data = null; }
+    if (!r.ok) return { state: 'http', status: r.status, data };
+    return { state: 'ok', data };
+  } catch (_) {
+    return { state: 'network' };
+  }
+}
+
+export async function clearTerminalBgTasks() {
+  try {
+    const r = await fetch(DELEGATE_API.clearTerminal(), {
       method: 'POST',
       headers: { ...authHeaders(), 'Content-Type': 'application/json' },
     });

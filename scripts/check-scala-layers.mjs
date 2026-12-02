@@ -48,6 +48,10 @@ const LAYER_ORDER = [
   'pilogic',  // Independent loop contracts; providers are injected by callers.
   'shared',   // 底层:纯支撑面(日志等),零上层依赖
   'actor',    // 底层:actor 原语
+  'net',      // 统一出站网络层(种子 2026-12-01 f98397872;本行 2026-12-02 显式入表,
+              // 补种子合入时漏掉的登记——只入表,判据零改动)。依赖只向下(shared);
+              // 拨号构造/代理解析单源,被 core/llm/neblink/social/gateway 引用。
+              // 出站构造面另有专项从严闸 scripts/check-outbound-net.mjs。
   'core',     // 引擎核心:只准依赖底下两层(C/D 步倒置 core→agent/core→gateway 后成形)
   'llm',      // 适配层:协议面在上、core 在下
   'bridge',

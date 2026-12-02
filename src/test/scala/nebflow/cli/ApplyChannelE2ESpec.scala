@@ -25,6 +25,10 @@ import scala.sys.process.*
  */
 class ApplyChannelE2ESpec extends munit.FunSuite:
 
+  // 真链路（schtasks 登记→触发→引擎起停→健康）分钟级；munit 默认 30s 测级超时不够。
+  override def munitTimeout: scala.concurrent.duration.FiniteDuration =
+    scala.concurrent.duration.FiniteDuration(8, scala.concurrent.duration.MINUTES)
+
   private val Port = 39241
   private val Brand = "applyfixes"
 
@@ -78,10 +82,11 @@ class ApplyChannelE2ESpec extends munit.FunSuite:
     l
 
   private def startEngine(launcher: os.Path): Unit =
-    val p = new java.lang.ProcessBuilder("cmd", "/c", launcher.toString, "start", "--no-browser")
+    val p = new java.lang.ProcessBuilder("cmd", "/c", launcher.toString, "start", "--no-browser", "--port", Port.toString)
       .redirectErrorStream(true)
       .start()
-    val out = scala.io.Source.fromInputStream(p.getInputStream).mkString
+    val raw = p.getInputStream.readAllBytes() // 控制台输出可能非 UTF-8（中文 Windows 码页），走容错解码
+    val out = DetachedApply.decodeChildOutput(raw)
     val code = p.waitFor()
     assertEquals(code, 0, s"launcher start failed: $out")
     await("engine health after start", 60)(healthOk)

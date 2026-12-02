@@ -846,7 +846,22 @@ When to use:
             List(
               s"freeze: kind=${fd.kind.wire} needsHuman=${fd.needsHuman} autoRecoverable=${fd.autoRecoverable} " +
                 s"reason=${fd.reasonWire}",
-              s"freeze.label: ${fd.labelEn}",
+              s"freeze.label: ${fd.labelEn}"
+            ) ++ (if rec.errorFreezeRound > 0 then
+                    // llm-silent-recovery 批（作者设计令 2026-12-02 00:43；差距表 #6）：
+                    // 四元组查询行——第几次（round）/退避等待（resumes in）/自何时
+                    // （frozen since）。最后一次错误见 task.lastError 行（delegate）。
+                    val resumeTxt =
+                      if rec.errorFreezeResumeAt > now then s"resumes in ~${fmtDuration(rec.errorFreezeResumeAt - now)}"
+                      else "resuming"
+                    List(
+                      s"freeze.wait: silent-recovery round=${rec.errorFreezeRound}, $resumeTxt" +
+                        (if rec.errorFreezeSince > 0 then
+                           s", frozen since ${fmtDuration(now - rec.errorFreezeSince)} ago"
+                         else "") +
+                        " (backoff caps at 5min; retries indefinitely until recovery or a provider switch)"
+                    )
+                  else Nil) ++ List(
               "freeze.recovery: " +
                 (if fd.needsHuman then
                    "AgentControl restart (resume from the checkpoint in the SAME session) or cancel (terminal); " +

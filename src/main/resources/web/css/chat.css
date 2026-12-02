@@ -988,6 +988,9 @@
 .bg-status-error { color: var(--status-error-icon); }
 /* 已完成：最暗一档（终态让位给活行，行体另有 .done 0.6 透明度） */
 .bg-status-done { color: var(--ds-text-dim); }
+/* 已取消（终态）：中性 muted——与完成（dim ✓）/失败（红 ✗）靠图标形+色档三态分离
+   （取消/失败可读批 · bg-lifecycle 审计 D1；色调复用既有 token，零新色值）。 */
+.bg-status-cancelled { color: var(--ds-text-muted); }
 /* 取消中：琥珀 */
 .bg-status-cancelling { color: var(--status-warn-icon); }
 /* 链运行中（Flow 会话可见性批的延续态）：琥珀 workflow */
@@ -1538,6 +1541,9 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
    `markCopyFailed()` 生成后 2000ms 自清）。ui-status-redesign（盘点 #43 / S6）：
    10px 红字 → circle-x 红图标 + 中性词；🔴 不新增 toast。 */
 .msg-copy.copy-failed { color: var(--status-error-icon); opacity: 1; }
+/* ask-code-copy 修（2026-12-01）：代码块复制钮对称失败态——markCopyFailed 通用
+   （.copy-failed-live 即通用类无需新规则）；钮本体 hover 显隐，失败态强制可见。 */
+.code-copy-btn.copy-failed { color: var(--status-error-icon); opacity: 1; }
 .copy-failed-live {
   font-size: var(--ds-fs-meta);
   color: var(--status-word);

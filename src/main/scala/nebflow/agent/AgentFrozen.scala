@@ -89,6 +89,17 @@ private[agent] object AgentFrozen:
         resources.sessionStore.durableSwapMessages(sid, state.messages) *>
           resources.sessionStore.flushIndex
       }
+      // llm-silent-recovery 批（作者设计令 2026-12-02 00:43；设计差距表 #6 四元组）：
+      // 错误冻结窗口快照——轮数 = 同 reason 连续计数（与 enterFrozen 同判据单点
+      // nextErrorFreezeCount）、续跑点 = 本进入的 resumeIn 末端、自何时 = now。
+      // AgentControl list/status 的 freeze.wait 行读这三个值；恢复/唤醒归零。
+      _ <- AgentActor.updateErrorFreezeWindow(
+        resources,
+        state.sessionId,
+        round = AgentActor.nextErrorFreezeCount(state, reason),
+        resumeAtMs = System.currentTimeMillis() + resumeInMs,
+        sinceMs = System.currentTimeMillis()
+      )
       // ── 可观测性补洞（2026-11-21 作者裁定）────────────────────────────────
       // 冻结有两条腿：supervisor 的 freezeAndHold 会调 DelegateFreeze.park（registry 冻结槽 +
       // 台账 status=frozen），而本函数（在途 agent 的 error-freeze）此前**不写**——于是同一类
@@ -371,6 +382,24 @@ private[agent] object AgentFrozen:
                   state.sessionId
                 ) *> updateRegistryFrozenReason(resources, state.sessionId, None) *>
                   updateRegistryEscalation(resources, state.sessionId, None) *>
+                  // ── 台账回写（llm-silent-recovery 批 2026-12-02 · 作者设计令 00:43）──
+                  // 自动续跑腿此前只清 registry 两槽，delegate 台账行停在 frozen——
+                  // 面板/收殓把跑着的会话当冻结遗留（2026-12-01 夜 panel-width 等
+                  // 三例实测），Mail 唤醒门读到的两套真相互相矛盾。委托 onWoken
+                  // （唤醒=冻结生命周期唯一出口）归位任务行 + 发 delegateWoken 帧；
+                  // 非 delegate 会话（root/ask 无台账行）查无任务行即跳过，零副作用。
+                  (state.sessionId.fold(IO.unit)(sid =>
+                    resources.subAgentTaskStore.findByTaskId(sid).flatMap {
+                      case Some(_) =>
+                        nebflow.core.delegate.DelegateFreeze.onWoken(
+                          resources,
+                          sid,
+                          "auto-recovery-backoff",
+                          Some(state.wsSend)
+                        )
+                      case None => IO.unit
+                    }
+                  )) *>
                   // ═══ W4 解冻扫箱（P2 邮箱化批）——错误族恢复同拍（判红锚：
                   // error-freeze 覆盖投递窗 ⇒ 解冻首拍终态必注入）══════════════
                   MailboxDrain

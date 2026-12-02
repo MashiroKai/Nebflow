@@ -235,6 +235,30 @@ object BrowserSessions:
     if !takeoverRegistry.isTakingOver(name) then throw new IllegalStateException("接管未授权")
     existing(name).page
 
+  /**
+   * BU 按需围观入口批 · 支1（2026-12-02）：围观会话是否在线（记录在册 + pid/端口活）。
+   * 快照行 `browserWatch` 投影与围观票发放共用的唯一在线读数（纯读，零副作用）。
+   */
+  def isSessionLive(name: String): Boolean =
+    readRecord(homeRoot(), name).exists(isLive)
+
+  /**
+   * BU 按需围观入口批 · 支1：某 agent 会话名下**在线**的浏览器会话名——归属登记为
+   * 主（`sessionsOwnedBy`，登记 ≈ 开着）、在线探测为辅（兜引擎重启后登记被清的窗口，
+   * 与接管同款「重启后归属全失」口径）。围观票发放判据：空集 = 暂无活跃浏览器会话。
+   */
+  def watchableSessionsOf(owner: String): List[String] =
+    takeoverRegistry.sessionsOwnedBy(owner).filter(isSessionLive)
+
+  /**
+   * BU 按需围观入口批 · 支1：围观路径的页面获取——闸 = 可信归属登记（`isOwned`，
+   * 无主会话拒围观，同接管口径），**不读接管租约**（围观不持租约、不挡动词）。
+   * Caller must pass the watch gate; callbacks must not block the CDP listener.
+   */
+  private[nebflow] def watchPage(name: String): CdpConnection =
+    if !takeoverRegistry.isOwned(name) then throw new IllegalStateException("该浏览器会话没有归属记录")
+    existing(name).page
+
   /** Fixed, read-only query; caller must hold the request's input lease. */
   private[nebflow] def takeoverElements(name: String, request: String): Either[String, Json] =
     takeoverElementsWith(takeoverRegistry, name, request)(page =>
