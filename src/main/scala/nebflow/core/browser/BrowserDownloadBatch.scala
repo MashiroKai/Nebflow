@@ -40,7 +40,8 @@ object BrowserDownloadBatch:
     detail: String,
     file: Option[String],
     size: Long,
-    attempts: Int
+    attempts: Int,
+    evidence: Option[String] = None
   ):
     def toJson: Json = Json.obj(
       "index" -> index.asJson,
@@ -50,7 +51,8 @@ object BrowserDownloadBatch:
       "attempts" -> attempts.asJson,
       "file" -> file.fold(Json.Null)(_.asJson),
       "size" -> size.asJson,
-      "detail" -> detail.asJson
+      "detail" -> detail.asJson,
+      "evidence" -> evidence.fold(Json.Null)(_.asJson)
     )
 
   final case class BatchReport(
@@ -209,7 +211,8 @@ object BrowserDownloadBatch:
       detail = c.get[String]("detail").getOrElse(""),
       file = c.get[String]("file").toOption,
       size = c.get[Long]("size").getOrElse(0L),
-      attempts = attempts
+      attempts = attempts,
+      evidence = c.get[String]("evidence").toOption
     )
 
 end BrowserDownloadBatch
