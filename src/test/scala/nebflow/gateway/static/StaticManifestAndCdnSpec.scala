@@ -117,33 +117,60 @@ class StaticManifestAndCdnSpec extends FunSuite:
     }
   }
 
-  test("CDN config defaults and CSP header builder + disable switch") {
-    assert(StaticRoutes.cdnEnabled, "CDN should be enabled by default")
-    assert(StaticRoutes.cspEnabled, "CSP should be enabled by default")
-    assertEquals(StaticRoutes.cdnBase, s"https://cdn.${Branding.lowerName}.ai/web")
-    assert(
-      StaticRoutes.assetCdnScriptTag.contains("window.__ASSET_CDN__="),
-      StaticRoutes.assetCdnScriptTag
-    )
-    val csp = StaticRoutes.buildCspHeader(Some("https://cdn.stand.ai/web"))
-    assert(csp.contains("'self'"))
-    assert(csp.contains("https://cdn.stand.ai/web/"))
-    assert(csp.contains("http://127.0.0.1:*"))
-    assert(csp.contains("http://localhost:*"))
-    assert(csp.contains("frame-src 'self' blob: data:"))
-    assert(csp.contains("worker-src 'self' blob:"))
-    assert(csp.contains("font-src 'self' data:"))
-    assert(csp.contains("media-src 'self' blob: data:"))
-    assert(csp.contains("object-src 'self' blob: data:"))
-
-    val propKey = s"${Branding.lowerName}.console.csp.enabled"
-    val prev = sys.props.get(propKey)
+  test("CDN is disabled by default, enabled only with explicit base, and CSP tightens object-src and connect-src") {
+    val baseProp = s"${Branding.lowerName}.console.cdn.base"
+    val enabledProp = s"${Branding.lowerName}.console.cdn.enabled"
+    val cspProp = s"${Branding.lowerName}.console.csp.enabled"
+    val prevBase = sys.props.get(baseProp)
+    val prevEnabled = sys.props.get(enabledProp)
+    val prevCsp = sys.props.get(cspProp)
     try
-      sys.props.put(propKey, "false")
+      sys.props.remove(baseProp)
+      sys.props.remove(enabledProp)
+      sys.props.remove(cspProp)
+
+      assert(!StaticRoutes.cdnEnabled, "CDN must be disabled by default")
+      assertEquals(StaticRoutes.cdnBase, "")
+      assert(StaticRoutes.cspEnabled, "CSP should be enabled by default")
+      assert(
+        StaticRoutes.assetCdnScriptTag.contains("""window.__ASSET_CDN__={"enabled":false,"base":""};"""),
+        StaticRoutes.assetCdnScriptTag
+      )
+
+      val defaultCsp = StaticRoutes.currentCspHeader
+      assert(!defaultCsp.contains("cdn."), s"default CSP must not contain any cdn. origin: $defaultCsp")
+      assert(defaultCsp.contains("'self'"), defaultCsp)
+      assert(defaultCsp.contains("http://127.0.0.1:*"), defaultCsp)
+      assert(defaultCsp.contains("http://localhost:*"), defaultCsp)
+      assert(defaultCsp.contains("frame-src 'self' blob: data:"), defaultCsp)
+      assert(defaultCsp.contains("worker-src 'self' blob:"), defaultCsp)
+      assert(defaultCsp.contains("font-src 'self' data:"), defaultCsp)
+      assert(defaultCsp.contains("media-src 'self' blob: data:"), defaultCsp)
+      assert(defaultCsp.contains("object-src 'none';"), defaultCsp)
+      assert(!defaultCsp.contains("ws:") && !defaultCsp.contains("wss:"), defaultCsp)
+      assert(defaultCsp.contains("connect-src 'self' http://127.0.0.1:* http://localhost:*;"), defaultCsp)
+
+      // Explicit stand.console.cdn.base enables CDN and derives the exact CSP origin
+      sys.props.put(baseProp, "https://cdn.mystand.space/web")
+      assert(StaticRoutes.cdnEnabled, "CDN must enable when stand.console.cdn.base is set")
+      assertEquals(StaticRoutes.cdnBase, "https://cdn.mystand.space/web")
+      val configuredCsp = StaticRoutes.currentCspHeader
+      assert(configuredCsp.contains("https://cdn.mystand.space/web/"), configuredCsp)
+      assert(!configuredCsp.contains("cdn.stand.ai"), configuredCsp)
+      val cdnMatches = """cdn\.[a-z0-9.-]+""".r.findAllIn(configuredCsp).toSet
+      assertEquals(cdnMatches, Set("cdn.mystand.space"))
+
+      // Explicit disable overrides configured base
+      sys.props.put(enabledProp, "false")
+      assert(!StaticRoutes.cdnEnabled)
+      assert(!StaticRoutes.currentCspHeader.contains("cdn."))
+
+      // CSP disable switch
+      sys.props.put(cspProp, "false")
       assert(!StaticRoutes.cspEnabled, "CSP must disable when stand.console.csp.enabled=false")
     finally
-      prev match
-        case Some(v) => sys.props.put(propKey, v)
-        case None    => sys.props.remove(propKey)
+      prevBase.fold(sys.props.remove(baseProp))(v => sys.props.put(baseProp, v))
+      prevEnabled.fold(sys.props.remove(enabledProp))(v => sys.props.put(enabledProp, v))
+      prevCsp.fold(sys.props.remove(cspProp))(v => sys.props.put(cspProp, v))
   }
 end StaticManifestAndCdnSpec
