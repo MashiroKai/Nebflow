@@ -54,26 +54,79 @@ object ConfigSnapshot:
    * 该形态现可被 Config.loadServiceConfig 正常解码（llm 缺省），恢复仅兜底真
    * 损坏文件。
    */
-  def restoreLatest(): IO[Boolean] = IO.blocking {
+  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.config")
+
+  private[service] final case class SnapshotRestoreResult(
+    restored: Boolean,
+    unreadableConfig: Boolean = false,
+    warnings: List[String] = Nil
+  )
+
+  def restoreLatest(): IO[Boolean] =
+    restoreLatestWith(warn = msg => logger.warnSync(msg)).map(_.restored)
+
+  private[service] def restoreLatestWith(
+    readText: Path => String = p => os.read(p),
+    warn: String => Unit = _ => ()
+  ): IO[SnapshotRestoreResult] = IO.blocking {
     // Corrupt check goes through the READ face (legacy-name fallback); the
     // restore itself is a WRITE, so it always lands on the canonical name.
     val configPath = PathUtil.configJsonReadPath(PathUtil.dataRoot)
     val writePath = PathUtil.configJsonWritePath(PathUtil.dataRoot)
-    // 当前配置是否真损坏（而非「合法 JSON、只是字段不全」）。
-    val corrupt =
-      try
-        if os.exists(configPath) then parse(os.read(configPath)).isLeft
-        else false
-      catch case _: Exception => true // 不可读 → 视为损坏，尝试从快照恢复
-    if !corrupt then false
-    else
-      snapshots().find { snap =>
-        parse(os.read(snap)).isRight
-      } match
-        case Some(snap) =>
-          os.copy.over(snap, writePath, createFolders = true)
-          true
-        case None => false
+    val warns = scala.collection.mutable.ListBuffer.empty[String]
+    def emitWarn(msg: String): Unit =
+      warns += msg
+      warn(msg)
+
+    // 当前配置是否真损坏（而非「合法 JSON、只是字段不全」，也非「不可读」）。
+    enum ConfigState:
+      case Healthy
+      case Corrupt
+      case Unreadable(reason: String)
+
+    val state: ConfigState =
+      if !os.exists(configPath) then ConfigState.Healthy
+      else
+        try
+          if parse(readText(configPath)).isLeft then ConfigState.Corrupt
+          else ConfigState.Healthy
+        catch
+          case e: Exception =>
+            val msg =
+              s"当前配置不可读 (config unreadable): ${configPath.last} (${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("")})"
+            ConfigState.Unreadable(msg)
+
+    state match
+      case ConfigState.Healthy =>
+        SnapshotRestoreResult(restored = false)
+      case ConfigState.Unreadable(msg) =>
+        emitWarn(msg)
+        SnapshotRestoreResult(restored = false, unreadableConfig = true, warnings = warns.toList)
+      case ConfigState.Corrupt =>
+        val chosen = snapshots().iterator.flatMap { snap =>
+          try
+            val content = readText(snap)
+            parse(content) match
+              case Right(_) => Some(snap)
+              case Left(err) =>
+                emitWarn(
+                  s"跳过无法解析的配置快照 ${snap.last} (${err.getClass.getSimpleName}: ${err.message})"
+                )
+                None
+          catch
+            case e: Exception =>
+              emitWarn(
+                s"跳过不可读的配置快照 ${snap.last} (${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("")})"
+              )
+              None
+        }.nextOption()
+
+        chosen match
+          case Some(snap) =>
+            os.copy.over(snap, writePath, createFolders = true)
+            SnapshotRestoreResult(restored = true, warnings = warns.toList)
+          case None =>
+            SnapshotRestoreResult(restored = false, warnings = warns.toList)
   }
 
   /**

@@ -569,6 +569,11 @@ object GatewayMain extends IOApp:
                   if n > 0 then logger.info(s"Cleaned $n stale config tmp file(s) (data root + backups)")
               cfg
             catch
+              case e: java.io.IOException =>
+                logger.warn(
+                  s"Current config is unreadable (${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("")}) — starting with defaults without snapshot recovery"
+                )
+                defaultConfig
               case e: Exception =>
                 logger.warn(s"Config load failed: ${e.getMessage}")
                 // Try restoring from latest snapshot
