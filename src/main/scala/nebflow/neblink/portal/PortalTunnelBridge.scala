@@ -1109,8 +1109,17 @@ private[neblink] final class PortalTunnelBridge(
    * 同款装配位）。
    */
   private[neblink] def replayDeadLetters: IO[Unit] =
+    replayDeadLetters(
+      batchSize = PortalTunnelBridge.DeadLetterReplayBatchSize,
+      batchPause = PortalTunnelBridge.DeadLetterReplayBatchPause
+    )
+
+  private[neblink] def replayDeadLetters(
+    batchSize: Int,
+    batchPause: scala.concurrent.duration.FiniteDuration
+  ): IO[Unit] =
     PortalUplinkDeadLetter
-      .drain(entry => sender.send(entry.frameText))
+      .drainBatched(batchSize, batchPause)(entry => sender.send(entry.frameText))
       .flatMap {
         case PortalUplinkDeadLetter.DrainReport(Nil, Nil) => IO.unit
         case report =>
@@ -1193,13 +1202,17 @@ private[neblink] final class RelayFrameSender(
   private val laneGate = lock.newCondition()
 
   /**
-   * 正在等待发送位的控制面发送数。控制线程在**拿锁之前**自增（拿锁后可能被
-   * bulk 持有者阻塞——那时它还不可见），让已持锁的 bulk 让位判据看得见；
-   * Atomic 读写在锁外自增/锁内判读之间无竞态危害（最坏 = 多等一轮 1s 重查）。
+   * 正在等待发送位的**真正隧道控制帧**（pong / ping / ack / bind_confirm）计数。
+   * 独占最高优先级车道：任何业务帧（含 ≤64 KiB 的 ws_frame 与死信重放）都不得排在它前面。
+   */
+  private val tunnelControlWaiters = new java.util.concurrent.atomic.AtomicInteger(0)
+
+  /**
+   * 正在等待发送位的业务小帧（≤64 KiB）发送数。仅在无隧道控制帧等待时相对 bulk 让位。
    */
   private val controlWaiters = new java.util.concurrent.atomic.AtomicInteger(0)
 
-  /** 连续控制让位计数（仅锁内读写）：控制每放行一个 +1，bulk 放行即清零。 */
+  /** 连续小帧让位计数（仅锁内读写）：小帧每放行一个 +1，bulk 放行即清零。 */
   private var bulkCredit: Int = 0
 
   /**
@@ -1210,45 +1223,57 @@ private[neblink] final class RelayFrameSender(
   private var inFlight: CompletableFuture[WebSocket] = null
 
   /**
-   * Send one complete text frame. The lock serializes ALL portal uplink
+   * 真正的隧道控制帧（pong / ping / ack / bind_confirm）独占最高优先级发送口：
+   * 任何业务帧（含 ≤64 KiB 的 ws_frame、死信重放、bulk）在锁内均让位于本车道。
+   */
+  def sendControl(text: String): IO[Unit] =
+    sendWithLane(text, isTunnelControl = true)
+
+  /**
+   * Send one complete business text frame. The lock serializes ALL portal uplink
    * frames on this socket: `java.net.http.WebSocket.sendText` fails while the
    * previous text send has not completed, so concurrent fibers (mailbox
    * consumer + per-cycle streamers) must not race the position.
-   *
-   * Budgeting (implementation constants, not contract): acquiring the
-   * single-send position — draining a still-in-flight predecessor plus
-   * retrying transient rejections — shares ONE [[RelayFrameSender.SendTimeoutSec]]
-   * window; once enqueued, the frame's own write gets a fresh full window.
-   * The bounded waits keep a stalled relay from wedging the senders forever
-   * without ever tearing the session from inside the sender.
-   *
-   * 车道决策（稳定性批 2026-10-26）按**帧尺寸**单点判定：小帧（控制面族）在
-   * bulk 等待者之前放行，等待上界 = 一个在飞帧的写完；调用点零改动（body_frame
-   * 256KiB→base64 与 ws 大帧天然超出阈值，永远进不了控制车道）。
    */
   def send(text: String): IO[Unit] =
+    sendWithLane(text, isTunnelControl = false)
+
+  private def sendWithLane(text: String, isTunnelControl: Boolean): IO[Unit] =
     IO.blocking {
-      val control = RelayFrameSender.isControlSized(text)
-      if control then controlWaiters.incrementAndGet()
+      val smallBusiness = !isTunnelControl && RelayFrameSender.isControlSized(text)
+      if isTunnelControl then tunnelControlWaiters.incrementAndGet()
+      else if smallBusiness then controlWaiters.incrementAndGet()
+      var waiterActive = isTunnelControl || smallBusiness
       try
         lock.lock()
         try
-          if !control then
-            // bulk 让位环：有控制等待者且让位信用未耗尽 ⇒ 等待（1s 有界重查，
-            // 防信号丢失长睡）。信用耗尽 = 连续 ControlGrantCap 个控制放行后
-            // bulk 强制放行（防控制洪泛饿死 bulk 的理论面）。
-            while controlWaiters.get() > 0 && bulkCredit < controlGrantCap do laneGate.await(1, TimeUnit.SECONDS)
-            bulkCredit = 0
+          if !isTunnelControl then
+            if smallBusiness then
+              // 业务小帧（含 ≤64 KiB ws_frame / 死信重放）也必须让位于真正的隧道控制帧。
+              while tunnelControlWaiters.get() > 0 do laneGate.await(1, TimeUnit.SECONDS)
+            else
+              // bulk 让位环：优先让位于隧道控制帧，其次让位于小帧（受 controlGrantCap 上限约束）。
+              while tunnelControlWaiters.get() > 0 || (controlWaiters.get() > 0 && bulkCredit < controlGrantCap) do
+                laneGate.await(1, TimeUnit.SECONDS)
+              bulkCredit = 0
           val positionDeadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(sendTimeoutSec.toLong)
           drainPrevious(positionDeadlineNs)
           enqueueAndAwait(text, positionDeadlineNs)
-          if control then bulkCredit += 1
+          if smallBusiness then bulkCredit += 1
           ()
         finally
+          // 先在锁内归零等待计数再 signalAll，避免被唤醒的业务线程看到陈旧计数再睡 1s。
+          if waiterActive then
+            if isTunnelControl then tunnelControlWaiters.decrementAndGet()
+            else if smallBusiness then controlWaiters.decrementAndGet()
+            waiterActive = false
           laneGate.signalAll()
           lock.unlock()
         end try
-      finally if control then controlWaiters.decrementAndGet()
+      finally
+        if waiterActive then
+          if isTunnelControl then tunnelControlWaiters.decrementAndGet()
+          else if smallBusiness then controlWaiters.decrementAndGet()
       end try
     }
 
@@ -1425,6 +1450,10 @@ private[neblink] object PortalTunnelBridge:
   val WsQueueSlots: Int = 64
   // Base64 plus envelope stays below the relay listener's 8 MiB frame cap.
   val MaxWsMessageBytes: Int = 4 * 1024 * 1024
+
+  /** 死信重放防自激：每批最多补投条数与批间节流停顿。 */
+  val DeadLetterReplayBatchSize: Int = 5
+  val DeadLetterReplayBatchPause: scala.concurrent.duration.FiniteDuration = 250.millis
 
   /**
    * v1.3 WS 分片常量（契约 2.14）：上行单条 ws_data_frame 的 raw 载荷切片上限。
@@ -1925,41 +1954,34 @@ private[neblink] final class PortalConnection(dispatcher: Dispatcher[IO]):
    * Frames offered before the consumer starts are buffered by the unbounded
    * mailbox and processed as soon as it runs.
    */
-  def armLifecycle(closed: cats.effect.Deferred[IO, Unit]): Unit =
+  def armLifecycle(closed: cats.effect.Deferred[IO, Unit], readyToReplay: IO[Unit] = IO.unit): Unit =
     bridgeRef.get.foreach { bridge =>
       dispatcher.unsafeRunAndForget(
-        bridge.run.start.flatMap(f => IO(consumer.set(Some(f)))) *>
-          // 台账 #949：连接活了 ⇒ 上行死信区按序补投的第一刻（fire-and-forget：
-          // 失败件留盘，等下一轮重连或下一次 boot；零墙钟，不设重试节拍——
-          // #944 outboxDrain 同款装配位，位于 connected 生命周期内）。
-          bridge.replayDeadLetters *>
-          closed.get *> bridge.teardown() *> IO(consumer.getAndSet(None)).flatMap {
-            _.fold(IO.unit)(_.cancel).void
-          }
+        for
+          f <- bridge.run.start
+          _ <- IO(consumer.set(Some(f)))
+          // 台账 #949 + 2026-12-02 防自激：重连后先等首个 ping/pong 往返成功（readyToReplay），
+          // 再按配额分批节流重放；断连时立即取消重放纤维并执行 teardown。
+          replayFib <- (readyToReplay *> bridge.replayDeadLetters).start
+          _ <- closed.get
+          _ <- replayFib.cancel
+          _ <- bridge.teardown()
+          _ <- IO(consumer.getAndSet(None)).flatMap(_.fold(IO.unit)(_.cancel).void)
+        yield ()
       )
     }
 
   /**
    * pong-reliability 批（2026-10-22「大传输触发重连」诊断修复批）：**隧道活性
-   * pong 的可靠上行口**。修前 relay ping 的应答走 listener 线程裸
-   * `ws.sendText` 且无视返回的 future —— 而 JDK 单发位被 bulk 帧占住时
-   * `sendText` 不同步抛、只回携 `IllegalStateException("Send pending")` 的失败
-   * future（NeblinkRelayTunnelHeartbeatSendSpec P1 真 socket 契约钉）⇒ bulk
-   * 洪峰下 pong **静默丢失** ⇒ relay 侧 2-miss liveness 判死撕隧道（本文件
-   * mailbox 注释记载的口径）⇒ 骑隧道的浏览器 WS 全体重连 = 作者症状。
-   *
-   * 修后：pong 过 [[RelayFrameSender]]（与业务 bulk 同一把单发位锁）——
-   * `send` 内建「Send pending 重试 + 15s 预算」，且持锁等待期间 bulk 泵取不到
-   * 发送位，pong 不会被业务洪峰饿死（等待上界 = 一个在飞帧的写完，有序流上
-   * pong 落在其后的帧之前，线序保持）。发送失败（预算耗尽/socket 真死）在此
-   * 显化留痕后吞掉——连接生死归隧道 liveness 机械管辖，pong 路径永不撕连接。
-   * 桥未绑（升级竞态窗）回落修前裸发语义：尽力而为，不新增失败面。
+   * pong 的可靠上行口**。
+   * 2026-12-02：改走 [[RelayFrameSender.sendControl]] 独占最高优先级车道，
+   * 任何业务帧（含 ≤64 KiB 的 ws_frame 与死信重放）都不得排在它前面。
    */
   def sendControlText(text: String, ws: java.net.http.WebSocket): Unit =
     bridgeRef.get match
       case Some(bridge) =>
         dispatcher.unsafeRunAndForget(
-          bridge.controlSender.send(text).handleErrorWith { e =>
+          bridge.controlSender.sendControl(text).handleErrorWith { e =>
             logger.debug(
               s"tunnel control frame (pong) not delivered after sender budget: ${NeblinkRelayTunnel.describeErr(e)}"
             )
