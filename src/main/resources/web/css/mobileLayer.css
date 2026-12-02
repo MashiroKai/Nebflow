@@ -5403,6 +5403,7 @@ body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-zoom-bar 
 }
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-ref-select,
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-find-toggle,
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-zoom,
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-watch-bridge,
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-select,
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-more,
@@ -5414,19 +5415,24 @@ body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-finish 
   width: var(--mtap-lg);
   height: var(--mtap-lg);
 }
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-watch-bridge,
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-ref-select.takeover-select {
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-zoom {
   left: var(--ds-space-4);
 }
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-more {
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-watch-bridge,
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-ref-select.takeover-select {
   left: calc(var(--ds-space-4) + var(--mtap-lg) + var(--ds-space-2));
+}
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-more {
+  left: auto;
+  right: calc(var(--ds-space-4) + var(--mtap-lg) + var(--ds-space-2));
 }
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-finish {
   left: auto;
   right: var(--ds-space-4);
 }
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-menu:not([hidden]) {
-  left: var(--ds-space-4);
+  left: auto;
+  right: calc(var(--ds-space-4) + var(--mtap-lg) + var(--ds-space-2));
   bottom: calc(var(--mf-row-bottom) + var(--mtap-lg) + var(--ds-space-2));
 }
 body.mobile-layer .mobile-page[data-page="canvas"] .takeover-viewport {
