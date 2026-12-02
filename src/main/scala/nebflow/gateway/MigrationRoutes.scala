@@ -65,6 +65,7 @@ private[gateway] object MigrationRoutes:
               )
             )
             val catsJson = previewOpt.map(_.categories.map(categoryJson)).getOrElse(Nil).asJson
+            val invJson = previewOpt.map(_.inventory).getOrElse(HostMigrationPack.DataRootInventory).map(inventoryJson).asJson
 
             Json.obj(
               "hostName" -> hostName.asJson,
@@ -72,7 +73,8 @@ private[gateway] object MigrationRoutes:
               "selfDeviceId" -> selfDeviceId.asJson,
               "claimableProjects" -> claimable.asJson,
               "sessionStats" -> statsJson,
-              "categories" -> catsJson
+              "categories" -> catsJson,
+              "inventory" -> invJson
             )
           }.flatMap(Ok(_))
         }
@@ -126,6 +128,7 @@ private[gateway] object MigrationRoutes:
                         "sourceHostName" -> res.manifest.sourceHostName.asJson,
                         "sourceAccountDir" -> res.manifest.sourceAccountDir.asJson,
                         "categories" -> res.categories.map(categoryJson).asJson,
+                        "inventory" -> res.inventory.map(inventoryJson).asJson,
                         "sessionStats" -> sessionStatsJson(res.manifest.sessionStats)
                       )
                     )
@@ -272,6 +275,15 @@ private[gateway] object MigrationRoutes:
       "category" -> c.category.asJson,
       "fileCount" -> c.fileCount.asJson,
       "totalBytes" -> c.totalBytes.asJson
+    )
+
+  private def inventoryJson(e: HostMigrationPack.DataRootInventoryEntry): Json =
+    Json.obj(
+      "name" -> e.name.asJson,
+      "included" -> e.included.asJson,
+      "storageEngine" -> e.storageEngine.asJson,
+      "snapshotMethod" -> e.snapshotMethod.asJson,
+      "reasonAndConsequence" -> e.reasonAndConsequence.asJson
     )
 
 end MigrationRoutes

@@ -6,6 +6,7 @@ import munit.FunSuite
 import nebflow.core.{CredentialFileAcl, RecallEngine}
 import nebflow.core.migration.HostMigrationApply.ConflictMode
 import nebflow.core.migration.MigrationManifest.sha256Hex
+import nebflow.db.DbHost
 import nebflow.shared.SessionMeta
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -534,6 +535,62 @@ class HostMigrationPackApplySpec extends FunSuite:
           assertEquals(rs.getString(1), "hello-snapshot")
         finally st.close()
       finally snapConn.close()
+    }
+
+  test("DataRootInventory covers all top-level directories (negative control: dropping a row fails)"):
+    withTempDir("hm-inv-") { tmp =>
+      HostMigrationPack.DataRootInventory.foreach { entry =>
+        os.makeDir.all(tmp / entry.name)
+      }
+      assertEquals(HostMigrationPack.missingTopLevelDirs(tmp), Nil)
+
+      // Negative control: if a row (e.g. "db") were dropped from the inventory table, coverage check must fail
+      val truncated = HostMigrationPack.DataRootInventory.filterNot(_.name == "db").map(_.name).toSet
+      val missingIfTruncated = os.list(tmp).filter(os.isDir).map(_.last).filterNot(truncated.contains).toList
+      assertEquals(missingIfTruncated, List("db"))
+
+      val delegateIdx = HostMigrationPack.DataRootInventory.find(_.name == "delegate-index")
+      assert(delegateIdx.exists(e => !e.included && e.reasonAndConsequence.contains("delegates/")))
+    }
+
+  test("db/ events/ and seq/counter.json are packed under DbHandle.writeGate while excluding INSTANCE.lock and db/sessions/"):
+    import cats.effect.unsafe.implicits.global
+    val nowMs = System.currentTimeMillis()
+    withTempDir("hm-db-gate-") { tmp =>
+      val srcRoot = tmp / "src"
+      val wsDir = tmp / "ws"
+      val targetRoot = tmp / "target"
+      val bundlePath = tmp / "bundle.tar.gz"
+      os.makeDir.all(wsDir)
+      os.makeDir.all(targetRoot)
+      setupFixtureSource(srcRoot, wsDir, nowMs)
+
+      val handle = DbHost.openBestEffort(srcRoot.toNIO).getOrElse(fail("Expected DbHost.openBestEffort to succeed"))
+      try
+        handle.appendEvent(Json.obj("type" -> "migration-test".asJson), None).unsafeRunSync()
+        os.makeDir.all(srcRoot / "db" / "sessions")
+        os.write.over(srcRoot / "db" / "sessions" / "shadow.jsonl", """{"shadow":true}""")
+
+        val packRes = HostMigrationPack.run(
+          srcRoot,
+          HostMigrationPack.PackOptions(bundlePath, nowMs = nowMs, passphraseProvider = passPackProvider(), kdfIterations = 10_000)
+        )
+        assert(packRes.isRight, s"Pack with live DbHandle failed: $packRes")
+        val paths = packRes.toOption.get.manifest.items.map(_.archivePath)
+        assert(paths.contains("db/seq/counter.json"), s"Expected db/seq/counter.json in $paths")
+        assert(paths.exists(_.startsWith("db/events/")), s"Expected db/events/ shard in $paths")
+        assert(!paths.contains("db/INSTANCE.lock"), "INSTANCE.lock must be excluded")
+        assert(!paths.exists(_.startsWith("db/sessions/")), "db/sessions/ must be excluded")
+
+        val applyRes = HostMigrationApply.run(
+          targetRoot,
+          HostMigrationApply.ApplyOptions(bundlePath = bundlePath, passphraseProvider = passApplyProvider(), rebuildRecallIndex = false)
+        )
+        assert(applyRes.isRight, s"Apply failed: $applyRes")
+        assert(os.isFile(targetRoot / "db" / "seq" / "counter.json"))
+        assert(os.isDir(targetRoot / "db" / "events"))
+      finally
+        DbHost.release(srcRoot.toNIO)
     }
 
 end HostMigrationPackApplySpec

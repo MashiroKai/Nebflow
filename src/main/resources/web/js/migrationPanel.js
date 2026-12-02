@@ -431,7 +431,7 @@ export function openImportModal() {
 
 export async function openPreviewModal() {
   const ov = ensureOverlay('migration-preview-overlay', `
-    <div class="mig-modal nf-glass ds-layer" role="dialog" aria-modal="true" aria-labelledby="mig-preview-title">
+    <div class="mig-modal mig-modal--wide nf-glass ds-layer" role="dialog" aria-modal="true" aria-labelledby="mig-preview-title">
       <div class="mig-modal-header">
         <span class="mig-modal-title" id="mig-preview-title">${escHtml(t('migration.previewTitle'))}</span>
         <button type="button" class="panel-btn g2-fab" id="mig-preview-close" aria-label="${escHtml(t('migration.close'))}">×</button>
@@ -453,9 +453,36 @@ export async function openPreviewModal() {
     });
     const data = await res.json();
     const cats = Array.isArray(data.categories) ? data.categories : [];
+    const inv = Array.isArray(data.inventory) ? data.inventory : [];
+    const includedInv = inv.filter(e => e.included);
+    const excludedInv = inv.filter(e => !e.included);
+    const renderTable = (rows) => `
+      <div class="mig-inv-table-wrap">
+        <table class="mig-inv-table">
+          <thead>
+            <tr>
+              <th>${escHtml(t('migration.previewColDir'))}</th>
+              <th>${escHtml(t('migration.previewColEngine'))}</th>
+              <th>${escHtml(t('migration.previewColMethod'))}</th>
+              <th>${escHtml(t('migration.previewColDetail'))}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map(r => `<tr>
+              <td><code>${escHtml(r.name)}/</code></td>
+              <td>${escHtml(r.storageEngine)}</td>
+              <td>${escHtml(r.snapshotMethod)}</td>
+              <td>${escHtml(r.reasonAndConsequence)}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>`;
+
     ov.querySelector('#mig-preview-body').innerHTML = `
       <div class="mig-preview-list">
         ${cats.map(c => `<div class="mig-preview-item"><span>${escHtml(c.category)}</span><span>${c.fileCount} · ${fmtBytes(c.totalBytes)}</span></div>`).join('')}
-      </div>`;
+      </div>
+      ${includedInv.length > 0 ? `<div class="mig-field-label" style="margin-top:12px">${escHtml(t('migration.previewIncludedTitle'))} (${includedInv.length})</div>${renderTable(includedInv)}` : ''}
+      ${excludedInv.length > 0 ? `<div class="mig-field-label" style="margin-top:12px">${escHtml(t('migration.previewExcludedTitle'))} (${excludedInv.length})</div>${renderTable(excludedInv)}` : ''}`;
   } catch { /* keep fallback */ }
 }
