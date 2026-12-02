@@ -4,7 +4,7 @@ package nebflow.gateway
 import cats.effect.IO
 import io.circe.syntax.*
 import io.circe.{Json, parser}
-import nebflow.neblink.core.{OutboundHttpClients, *}
+import nebflow.neblink.core.*
 
 private[gateway] object ProviderProbe:
 
@@ -57,7 +57,7 @@ private[gateway] object ProviderProbe:
     protocol: String
   ): IO[Either[String, List[Json]]] =
     IO.blocking {
-      val client = OutboundHttpClients.client(OutboundHttpClients.Policy.SystemProxy10s)
+      val client = nebflow.net.HttpFaces.httpClient(nebflow.net.HttpFaces.outboundSystemProxy10s)
 
       // Declared candidates, probed in order; only a missing endpoint advances.
       def probe(urls: List[String], missing: Option[String]): Either[String, List[Json]] =

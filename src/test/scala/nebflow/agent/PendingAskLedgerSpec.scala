@@ -100,7 +100,7 @@ class PendingAskLedgerSpec extends CatsEffectSuite:
 
   // ── bootReconcile ─────────────────────────────────────────────────────
 
-  test("bootReconcile expires ALL leftovers: close frames + receipts + ledger cleared") {
+  test("bootReconcile closes leftovers whose requester is GONE: close frames + receipts + ledger cleared") {
     val ledger = tempLedger()
     for
       frames <- Ref.of[IO, List[Json]](Nil)
@@ -114,7 +114,9 @@ class PendingAskLedgerSpec extends CatsEffectSuite:
           val text = msg match
             case s: UiMessage.System => s.content
             case other => other.toString
-          receipts.update(_ :+ (rootSid -> text))
+          receipts.update(_ :+ (rootSid -> text)),
+        // llm-silent-recovery 批：过期关闭只属于「确认死」的请求方（判据显式给 Some）。
+        requesterGone = _ => IO.pure(Some("session-terminal(status=cancelled)"))
       )
       loaded <- ledger.load()
       fs <- frames.get
@@ -133,6 +135,34 @@ class PendingAskLedgerSpec extends CatsEffectSuite:
       assertEquals(rs.map(_._1).toSet, Set("root-A", "root-B"))
       assert(rs.forall(_._2.contains("问题已过期关闭")), "receipt must carry the expiry semantics")
       assert(rs.exists((sid, txt) => sid == "root-A" && txt.contains("fresh-1")), "receipt names the requestId")
+    end for
+  }
+
+  // llm-silent-recovery 批（2026-12-02 作者设计令 + 00:27 报障）：请求方存活/判据外
+  // 的未答条目**不关不丢**——根会话跨重启会被恢复，00:20 蓝屏曾把一张三问答卡误关
+  // （ask-expired=1）。缺省 gate（requesterGone 缺省恒 None）= 保守保留。
+  test("bootReconcile RETAINS leftovers whose requester is alive or unjudged (default gate)") {
+    val ledger = tempLedger()
+    for
+      frames <- Ref.of[IO, List[Json]](Nil)
+      receipts <- Ref.of[IO, List[(String, String)]](Nil)
+      _ <- ledger.record(entry("alive-1", ageH = 1, root = "root-C"))
+      report <- ledger.bootReconcile(
+        broadcast = j => frames.update(_ :+ j),
+        appendReceipt = (rootSid, msg) =>
+          val text = msg match
+            case s: UiMessage.System => s.content
+            case other => other.toString
+          receipts.update(_ :+ (rootSid -> text))
+      )
+      loaded <- ledger.load()
+      fs <- frames.get
+      rs <- receipts.get
+    yield
+      assertEquals(report, PendingAskLedger.Report(inspected = 1, closed = 0))
+      assertEquals(loaded.map(_.requestId), List("alive-1"), "alive/unjudged entries stay in the ledger (不关不丢)")
+      assertEquals(fs, Nil, "no close frames for retained entries")
+      assertEquals(rs, Nil, "no expiry receipts for retained entries")
     end for
   }
 

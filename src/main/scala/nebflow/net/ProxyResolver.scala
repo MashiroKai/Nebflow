@@ -39,8 +39,9 @@ object ProxyResolver:
    * 纯解析链（spec 直测）：显式配置 → 环境变量（HTTPS_PROXY 先于 HTTP_PROXY，
    * 大小写两式都认）→ 注册表（ProxyServer 取段按目标 scheme：wss/https ⇒ `https=`
    * 段优先、ws/http ⇒ `http=` 段优先，缺则互退再退 socks=，单条目格式不受影响；
-   * **显式** ProxyEnable=0x0 才拒绝——键缺席不等于关闭）→ None。任何一段解析失败
-   * 降级到下一段，绝不抛出。
+   * §2.6 收严：ProxyEnable=1 且 ProxyServer 在场才可用，缺一项 ⇒ 直连；
+   * AutoConfigURL 在场＝PAC 模式 ⇒ 静态代理不可判定，备腿不可用）→ None。
+   * 任何一段解析失败降级到下一段，绝不抛出。
    */
   def resolveChain(
     configUrl: Option[String],
@@ -57,12 +58,17 @@ object ProxyResolver:
         candidates.view.map(env.get).flatten.flatMap(parseProxyAuthority).headOption
       }
       .orElse {
-        // 3) Windows 注册表（显式读）：ProxyServer 在场即可用；**显式** ProxyEnable=0x0
-        //    （用户关了系统代理）才拒绝——键缺席不等于关闭（旧配置可以只有 ProxyServer）。
-        val explicitlyOff = registry("ProxyEnable").exists(raw => !parseRegistryEnabled(raw))
-        if explicitlyOff then None
+        // 3) Windows 注册表（显式读，§2.6 收严——作者裁定 2026-12-01 23:18）：仅当
+        //    ProxyEnable=1 且 ProxyServer 在场才可用；缺一项（0x0、键缺席、Server 缺席）
+        //    ⇒ 直连——键缺席不等于开启，绝不猜（旧口径「ProxyServer 在场即可用」会把
+        //    残留配置误当活代理，基点红证据见本支 run-01）。AutoConfigURL 在场＝PAC
+        //    模式：静态代理不可判定（§2.7 不做脚本求值）⇒ 备腿不可用，走直连。
+        val pacMode = registry("AutoConfigURL").exists(_.trim.nonEmpty)
+        if pacMode then None
         else
           for
+            enableRaw <- registry("ProxyEnable")
+            if parseRegistryEnabled(enableRaw)
             serverRaw <- registry("ProxyServer")
             ep <- parseRegistryProxyServer(serverRaw, targetScheme)
           yield ep

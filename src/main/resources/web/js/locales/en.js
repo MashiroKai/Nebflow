@@ -1002,9 +1002,13 @@ export default {
   'subagents.rowActions': 'Row actions',
   'subagents.rowDelete': 'Remove this row',
   'subagents.rowStopDelete': 'Stop and remove',
-  'subagents.rowDeleteTip': 'Removes only this row from the panel (local hide; other rows and session data untouched)',
+  'subagents.rowDeleteTip': 'Cuts this row from the task ledger (it disappears on every device; the session transcript is untouched)',
   'subagents.rowStopDeleteTip': 'Stops this session (cancel request) and removes this row; the backend has no pause endpoint, so "pause" is this stop request',
   'subagents.rowRestoreTip': 'Restore this session (same id, continues the saved transcript)',
+  // One-click clear of terminal rows (bg-lifecycle batch B1 · 2026-12-01: "one-click clear of
+  // completed / cancelled rows")
+  'subagents.clearTerminal': 'Clear ended',
+  'subagents.clearTerminalTip': 'Cuts completed, cancelled and failed rows from the task ledger (they disappear on every device); pending-recovery and pinned rows are kept',
   'subagents.indicatorTitle': 'Background sub-agents',
   'subagents.status.running': 'Running',
   // Explicit waiting dock (Waiting): the row status word is "Docked, waiting"

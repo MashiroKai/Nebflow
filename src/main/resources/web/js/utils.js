@@ -1,6 +1,10 @@
 import { sanitizeMarkdownHtml, markTrustedMath } from './mdSanitize.js';
 import state from './state.js';
 
+// ask-code-copy 修（2026-12-01）：代码块复制改走剪贴板单源（安全上下文
+// navigator.clipboard；局域网 http 非安全上下文回退 textarea+execCommand）。
+import { copyToClipboard } from './clipboard.js';
+
 import { t, getLocale } from './i18n.js';// 本机设备显示名读数（设备角标本名批 2026-10-27）：deviceRoster 单一读取点
 // （花名册 self + configData.selfDevice 两源缓存），utils 只消费其同步读数面。
 import { currentSelfDeviceName } from './deviceRoster.js';
@@ -2466,12 +2470,37 @@ export function renderHighlightedContent(content, label) {
 }
 
 // === Code copy button handler ===
+// ask-code-copy 修（2026-12-01，作者 18:56 反馈「canvas ask 代码块复制按钮点不动
+// 复制不了」）三拼：
+// ① 真根因（红相位六~十跑铁证）= ask 面板 stopPropagation——askDialog.js wire()
+//    在 panel（buildAskDialogShell 整壳 ask-dock，覆盖全部气泡）上拦 click/
+//    pointerdown 冒泡 ⇒ 下方 document 冒泡相委托收不到事件 ⇒ window.copyCode 从未
+//    执行、无反馈、剪贴板不变——与安全上下文无关，8/8 格复现。修 = 委托改捕获相
+//    （见下）：捕获自 document 下行，先于面板的冒泡拦截。
+// ② copyCode 单源改 clipboard.js copyToClipboard：安全上下文仍 navigator.clipboard，
+//    非安全上下文自动回退 textarea+execCommand('copy')——修次要加重因素（局域网
+//    http 下 navigator.clipboard 缺失的同步 TypeError）。
+// ③ 失败反馈接 markCopyFailed（R4 作者裁定「要提示但🔴不用 toast」——本批 brief 原文
+//    写 toast，与在库裁定冲突，按在库裁定走并在批次报告明写偏离）；彻底失败保留
+//    老语义就地选中文本，用户仍可 Ctrl+C。成功反馈节奏不变（chat.copied + .copied 2s）。
 window.copyCode = function(btn) {
   const wrap = btn.closest('.code-block-wrap');
   const pre = wrap && wrap.querySelector('pre');
   const code = pre ? pre.textContent : '';
   if (!code) return;
-  navigator.clipboard.writeText(code).then(() => {
+  copyToClipboard(code).then((ok) => {
+    if (!ok) {
+      console.error('[chat] Code copy failed: clipboard API 与 execCommand 回退均未成功');
+      markCopyFailed(btn); // R4：失败可见兜底（与 createMsgCopyButton 同源；🔴 不用 toast）
+      if (pre) {
+        const range = document.createRange();
+        range.selectNodeContents(pre);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      return;
+    }
     const span = btn.querySelector('span');
     const orig = span.textContent;
     span.textContent = t('chat.copied');
@@ -2480,22 +2509,17 @@ window.copyCode = function(btn) {
       span.textContent = orig;
       btn.classList.remove('copied');
     }, 2000);
-  }).catch(() => {
-    // Fallback: select the code text
-    if (pre) {
-      const range = document.createRange();
-      range.selectNodeContents(pre);
-      const sel = window.getSelection();
-      sel.removeAllRanges();
-      sel.addRange(range);
-    }
   });
 };
 
+// document 级委托改【捕获相】（ask-code-copy 修 ①）：气泡所在面板普遍 stopPropagation
+// 拦冒泡（askDialog.js wire() 的 panel 拦截即一例）。捕获相自 document 下行、先于一
+// 切冒泡拦截；closest 闸不变——仍只认 .code-block-wrap 内的 .code-copy-btn，行为面
+// 零扩散。（bgTaskOutputPopup 等自带直连监听的面不受影响，多点一次为幂等重写。）
 document.addEventListener('click', (event) => {
   const button = event.target instanceof Element && event.target.closest('.code-copy-btn');
   if (button instanceof HTMLElement && button.closest('.code-block-wrap')) window.copyCode(button);
-});
+}, true);
 
 // === Message copy button factory ===
 // Creates a hover-revealed copy button for chat messages (user & AI).
