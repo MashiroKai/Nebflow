@@ -53,6 +53,7 @@ class BrowserWatchHubSpec extends CatsEffectSuite:
       .compile
       .lastOrError
       .timeout(5.seconds)
+      .void
 
   private def ackedCount(wire: Wire): Int =
     wire.sendLog.asScala.count(_._1 == "Page.screencastFrameAck")
