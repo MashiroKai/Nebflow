@@ -265,9 +265,11 @@ object JvmHeapPlan:
       Option(bean).map(_.getTotalMemorySize / (1024L * 1024)).filter(_ > 0)
     catch case _: Throwable => None
 
-  /** 目录所在盘可用字节（读不到 ⇒ None）。 */
-  def freeDiskBytes(dir: os.Path): Option[Long] =
-    try
-      Option(new java.io.File(dir.toString).getUsableSpace).filter(_ > 0)
-    catch case _: Throwable => None
+  /**
+   * 目录所在盘可用字节（读不到 ⇒ None）。
+   * 磁盘 A 档（第二期）起**委托 shared 单点** `DiskWatermark.freeBytes` —— 探测口径
+   * 与磁盘水位闸同源（一个探测口径；任务书口径）。判据逐字节不变
+   * （`File.getUsableSpace`，非正/读不到 = None，fail-open 语义同前）。
+   */
+  def freeDiskBytes(dir: os.Path): Option[Long] = nebflow.shared.DiskWatermark.freeBytes(dir)
 end JvmHeapPlan
