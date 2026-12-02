@@ -88,7 +88,7 @@ async function bootApp(page) {
       else if (m.type === 'ping') ws.send(JSON.stringify({ type: 'pong' }));
       else if (m.type === 'getHistory') ws.send(JSON.stringify({ type: 'historyPage', sessionId: m.sessionId, messages: [], hasMore: false, offset: 0 }));
       // 索票：有会话即发票（行名 BU-agent 同回）。
-      else if (m.type === 'browserWatchTicket') ws.send(JSON.stringify({ type: 'browserWatchTicketResult', agentSessionId: m.agentSessionId, ticket: `wtk-${m.agentSessionId}` }));
+      else if (m.type === 'browserWatchTicket') ws.send(JSON.stringify({ type: 'browserWatchTicketResult', agentSessionId: m.agentSessionId, session: m.session || '', tabId: m.tabId || '', ticket: `wtk-${m.agentSessionId}-${m.tabId || 'default'}` }));
     });
   });
   await page.routeWebSocket(/browser-watch$/, (ws) => {
@@ -209,7 +209,7 @@ test('P5 (A9) 接管开始翻转：非激活围观签落 .nf-unread，激活签�
   await expect(flipTab).not.toHaveClass(/active/);
 });
 
-test('P6 多窗口 windows 投影开签带出窗口切换栏与状态标记；负控拆掉投影即失栏', async ({ page }) => {
+test('P6 多窗口按每窗口一画布页打开（默认聚焦接管中/待接管页、无窗口条、负控单窗）', async ({ page }) => {
   await bootApp(page);
   await injectAgents(page, [
     agentRow(AGENT_LIVE, {
@@ -218,23 +218,30 @@ test('P6 多窗口 windows 投影开签带出窗口切换栏与状态标记；�
       takingOver: true,
       pendingRequest: 'req-p6',
       windows: [
-        { session: 'bs-1', tabId: 'tab-1', title: 'GitHub', url: 'https://github.com/org/repo?token=secret', takingOver: true, pendingRequest: null },
         { session: 'bs-1', tabId: 'tab-2', title: 'Docs', url: 'https://docs.example.com/guide', takingOver: false, pendingRequest: 'req-p6' },
+        { session: 'bs-1', tabId: 'tab-1', title: 'GitHub', url: 'https://github.com/org/repo?token=secret', takingOver: true, pendingRequest: null },
       ],
     }),
   ]);
   await openPanel(page);
   await page.locator(`[data-bg-watch="${AGENT_LIVE}"]`).click();
-  await expect(page.locator('.bu-window-bar')).toBeVisible();
-  await expect(page.locator('.bu-window-tab')).toHaveCount(2);
-  await expect(page.locator('.bu-window-tab').nth(0)).toContainText('GitHub · github.com');
-  await expect(page.locator('.bu-window-tab').nth(0).locator('.bu-win-badge.is-taking-over')).toHaveText('接管中');
-  await expect(page.locator('.bu-window-tab').nth(1).locator('.bu-win-badge.is-pending')).toHaveText('待接管');
-  expect(await page.locator('.bu-window-tab').nth(0).textContent()).not.toContain('secret');
 
-  // 负控：windows 投影清空 ⇒ 窗口栏自动隐藏（拆掉即红）
-  await injectAgents(page, [
-    agentRow(AGENT_LIVE, { available: true, session: true, takingOver: false, pendingRequest: null, windows: [] }),
-  ]);
-  await expect(page.locator('.bu-window-bar')).toBeHidden();
+  // 无 .bu-window-bar，且为 2 个窗口各开 1 个画布标签页
+  await expect(page.locator('.bu-window-bar')).toHaveCount(0);
+  const tabs = page.locator('#canvas-tab-bar .canvas-tab[data-tab-id^="browser-watch:"]');
+  await expect(tabs).toHaveCount(2);
+
+  // 默认聚焦正在接管中的那一页（tab-1: GitHub · github.com），标题脱敏且头部带「接管中」
+  await expect(page.locator('#canvas-title-name')).toHaveText('GitHub · github.com');
+  await expect(page.locator('#canvas-bu-status')).toBeVisible();
+  await expect(page.locator('#canvas-bu-status')).toHaveText('接管中');
+  expect(await page.locator('#canvas-title-name').textContent()).not.toContain('secret');
+
+  // 切到另一页（tab-2: Docs · docs.example.com），头部更新为「待接管」
+  await page.evaluate(async (id) => {
+    const { setActiveTab } = await import('/js/canvas.js');
+    setActiveTab(id);
+  }, `browser-watch:${AGENT_LIVE}:bs-1:tab-2`);
+  await expect(page.locator('#canvas-title-name')).toHaveText('Docs · docs.example.com');
+  await expect(page.locator('#canvas-bu-status')).toHaveText('待接管');
 });

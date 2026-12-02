@@ -3510,14 +3510,27 @@ export function renderBgAgentDropdown() {
     });
   });
   // BU 支2（设计稿 §二）：围观钮 = 人点即显式意图——索票（一次一票 120s 只驻内存），
-  // 建签/聚焦由 browserWatchTicketResult 回执单点接（下方模块级订阅）。停冒泡：行体
-  // 点击仍是开详情。禁用态钮不进此分支（disabled 钮不派发 click）。
+  // 有几个窗口就开几页，默认聚焦正在接管或有待处理请求的那一页。
   listEl.querySelectorAll('[data-bg-watch]').forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       const sid = btn.getAttribute('data-bg-watch');
       if (!sid) return;
-      sendWs({ type: 'browserWatchTicket', agentSessionId: sid });
+      const bw = findAgentWatch(sid);
+      const windows = Array.isArray(bw && bw.windows) ? bw.windows : [];
+      if (windows.length > 0) {
+        const focusWin = windows.find(w => w.takingOver) || windows.find(w => w.pendingRequest) || windows[0];
+        const fs = String((focusWin && focusWin.session) || '').trim();
+        const ft = String((focusWin && focusWin.tabId) || '').trim();
+        const focusKey = (fs && ft) ? `browser-watch:${sid}:${fs}:${ft}` : (fs ? `browser-watch:${sid}:${fs}` : `browser-watch:${sid}`);
+        pendingWatchFocus.set(sid, { focusKey, remaining: windows.length });
+        for (const w of windows) {
+          sendWs({ type: 'browserWatchTicket', agentSessionId: sid, session: w.session, tabId: w.tabId });
+        }
+      } else {
+        pendingWatchFocus.delete(sid);
+        sendWs({ type: 'browserWatchTicket', agentSessionId: sid });
+      }
     });
   });
   const restoreAllBtn = headerEl ? headerEl.querySelector('[data-bg-restore-all]') : null;
@@ -3708,15 +3721,28 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 // 幂等聚焦，人点钮 = 显式腿，开签即激活）；引擎拒绝（暂无活跃浏览器会话等）
 // = 如实 toast，不伪装成签。行名（签题「浏览器围观 · <agent 短名>」）从面板行
 // 镜像取（快照权威；取不到 = 空串兜底，签仍开）。
+const pendingWatchFocus = new Map();
+function findAgentWatch(sid) {
+  for (const bucket of Object.values(state.sessionBgAgents || {})) {
+    const hit = Object.values(bucket || {}).find((e) => e && e.sessionId === sid);
+    if (hit) return hit.browserWatch || hit.watch || null;
+  }
+  return null;
+}
+
 onMessage('browserWatchTicketResult', (msg) => {
   const sid = String((msg && msg.agentSessionId) || '');
   if (!sid) return;
   if (msg.error) {
+    const batch = pendingWatchFocus.get(sid);
+    if (batch) {
+      batch.remaining -= 1;
+      if (batch.remaining <= 0) pendingWatchFocus.delete(sid);
+    }
     import('../modal.js').then((m) => m.showToast(t('subagents.watchTicketError', { error: String(msg.error) }), 'error')).catch(() => {});
     return;
   }
   import('../viewers/browserTakeover.js').then((bt) => {
-    if (bt.consumeWindowSwitchResult && bt.consumeWindowSwitchResult(msg)) return;
     let agentName = '';
     for (const bucket of Object.values(state.sessionBgAgents || {})) {
       const hit = Object.values(bucket || {}).find((e) => e && e.sessionId === sid);
@@ -3724,9 +3750,26 @@ onMessage('browserWatchTicketResult', (msg) => {
     }
     const session = String((msg && msg.session) || '').trim();
     const tabId = String((msg && msg.tabId) || '').trim();
-    const tabKey = (session && tabId)
-      ? `browser-watch:${sid}:${session}:${tabId}`
-      : (session ? `browser-watch:${sid}:${session}` : `browser-watch:${sid}`);
+    const tabKey = bt.watchTabKey ? bt.watchTabKey(sid, session, tabId)
+      : ((session && tabId) ? `browser-watch:${sid}:${session}:${tabId}` : (session ? `browser-watch:${sid}:${session}` : `browser-watch:${sid}`));
+    const bw = findAgentWatch(sid);
+    const windows = Array.isArray(bw && bw.windows) ? bw.windows : [];
+    const winMeta = windows.find(w => (!tabId || String(w.tabId || '') === tabId) && (!session || !w.session || String(w.session) === session)) || null;
+    const rawTitle = String((msg && msg.title) || (winMeta && winMeta.title) || '').trim();
+    const rawUrl = String((msg && msg.url) || (winMeta && winMeta.url) || '').trim();
+    const title = (rawTitle || rawUrl) && bt.formatWindowLabel
+      ? bt.formatWindowLabel({ title: rawTitle, url: rawUrl, tabId, session })
+      : rawTitle;
+    const buStatus = winMeta && winMeta.takingOver
+      ? 'takingOver'
+      : ((winMeta && winMeta.pendingRequest) ? 'pending' : '');
+    const batch = pendingWatchFocus.get(sid);
+    let background = false;
+    if (batch) {
+      background = tabKey !== batch.focusKey;
+      batch.remaining -= 1;
+      if (batch.remaining <= 0) pendingWatchFocus.delete(sid);
+    }
     return import('../canvas.js').then((c) => c.openWorkspaceItem({
       id: tabKey,
       itemType: 'browser-watch',
@@ -3735,7 +3778,9 @@ onMessage('browserWatchTicketResult', (msg) => {
       agentName,
       session,
       tabId,
-      title: String((msg && msg.title) || '').trim(),
+      title,
+      buStatus,
+      background,
     }));
   }).catch(() => { /* canvas 腿失败 = 签未开，重按面板钮即可（票一次性，重铸无副作用） */ });
 });

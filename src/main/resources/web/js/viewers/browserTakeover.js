@@ -47,6 +47,56 @@ export function renderTakeoverCards(root) {
   }
 }
 
+export async function openBrowserWorkspaceTab(id, item, { tabs, openTab, setActiveTab, disposeTabEditor, renderCanvasHeader, importFileViewers, renderFilePlaceholder, getActiveTabId }) {
+  const { itemType } = item;
+  if (itemType === 'browser-takeover') {
+    if (!item.correlationId || !item.ticket) return;
+    const existing = tabs.get(id);
+    if (existing) {
+      setActiveTab(id);
+      if (existing.type === 'browser-takeover' && existing.paneEl?.dataset.correlationId === String(item.correlationId)) return;
+      disposeTabEditor(existing);
+      existing.type = 'browser-takeover';
+      existing.paneEl.dataset.type = 'browser-takeover';
+      existing.paneEl.replaceChildren();
+      existing.buStatus = item.buStatus || 'takingOver';
+      if (existing.tabEl) existing.tabEl.dataset.buStatus = existing.buStatus;
+      if (item.title) {
+        existing.title = item.title;
+        const label = existing.tabEl?.querySelector('.tab-title, .canvas-tab-title, .canvas-tab-label');
+        if (label) label.textContent = item.title;
+      }
+      renderCanvasHeader();
+      const viewer = await importFileViewers();
+      if (!viewer) { renderFilePlaceholder(existing.paneEl, t('canvas.unreadableHint'), id); return; }
+      await viewer.renderFile(existing.paneEl, { itemType, ticket: item.ticket, correlationId: item.correlationId, agentSessionId: item.agentSessionId, session: item.session, tabId: item.tabId, title: item.title });
+      return;
+    }
+    const entry = openTab(id, item.title || '浏览器人工接管', { type: 'browser-takeover', pinned: true, background: !!item.background });
+    if (!entry) return;
+    entry.buStatus = item.buStatus || 'takingOver';
+    if (entry.tabEl) entry.tabEl.dataset.buStatus = entry.buStatus;
+    if (getActiveTabId() === id) renderCanvasHeader();
+    const viewer = await importFileViewers();
+    if (!viewer) { renderFilePlaceholder(entry.paneEl, t('canvas.unreadableHint'), id); return; }
+    await viewer.renderFile(entry.paneEl, { itemType, ticket: item.ticket, correlationId: item.correlationId, agentSessionId: item.agentSessionId, session: item.session, tabId: item.tabId, title: item.title });
+    return;
+  }
+  if (itemType === 'browser-watch') {
+    if (!item.agentSessionId || !item.ticket) return;
+    if (tabs.has(id)) { if (!item.background) setActiveTab(id); return; }
+    const tabTitle = item.title || t('browserWatch.tabTitle', { name: String(item.agentName || '').trim() });
+    const entry = openTab(id, tabTitle, { type: 'browser-watch', pinned: true, background: !!item.background });
+    if (!entry) return;
+    entry.buStatus = item.buStatus || '';
+    if (entry.tabEl) { if (entry.buStatus) entry.tabEl.dataset.buStatus = entry.buStatus; else delete entry.tabEl.dataset.buStatus; }
+    if (getActiveTabId() === id) renderCanvasHeader();
+    const viewer = await importFileViewers();
+    if (!viewer) { renderFilePlaceholder(entry.paneEl, t('canvas.unreadableHint'), id); return; }
+    await viewer.renderFile(entry.paneEl, { itemType, ticket: item.ticket, agentSessionId: item.agentSessionId, agentName: item.agentName, session: item.session, tabId: item.tabId, title: item.title });
+  }
+}
+
 export function watchTabKey(agentSessionId, session, tabId) {
   const a = String(agentSessionId || '').trim();
   const s = String(session || '').trim();
@@ -54,19 +104,6 @@ export function watchTabKey(agentSessionId, session, tabId) {
   if (s && t) return `browser-watch:${a}:${s}:${t}`;
   if (s) return `browser-watch:${a}:${s}`;
   return `browser-watch:${a}`;
-}
-
-const pendingWindowSwitches = new Map();
-function windowSwitchKey(agentSessionId, session, tabId) {
-  return `${String(agentSessionId || '').trim()}::${String(session || '').trim()}::${String(tabId || '').trim()}`;
-}
-export function consumeWindowSwitchResult(msg) {
-  const key = windowSwitchKey(msg?.agentSessionId, msg?.session, msg?.tabId);
-  const cb = pendingWindowSwitches.get(key);
-  if (!cb) return false;
-  pendingWindowSwitches.delete(key);
-  cb(msg);
-  return true;
 }
 
 function sanitizeWindowDomain(url) {
@@ -79,7 +116,7 @@ function sanitizeWindowDomain(url) {
   }
 }
 
-function formatWindowLabel(win) {
+export function formatWindowLabel(win) {
   const title = String(win?.title || '').trim();
   const domain = sanitizeWindowDomain(win?.url);
   if (title && domain) {
@@ -100,8 +137,9 @@ export function requestBrowserTakeover(correlationId, meta = {}) {
     const agentSessionId = String(message.agentSessionId || meta.agentSessionId || '').trim();
     const session = String(message.session || meta.session || '').trim();
     const tabId = String(message.tabId || meta.tabId || '').trim();
-    const title = String(message.title || meta.title || '').trim();
+    const rawTitle = String(message.title || meta.title || '').trim();
     const url = String(message.url || meta.url || '').trim();
+    const title = (rawTitle || url) ? formatWindowLabel({ title: rawTitle, url, tabId, session }) : '';
     const id = agentSessionId ? watchTabKey(agentSessionId, session, tabId) : `browser-takeover:${correlationId}`;
     const { openWorkspaceItem } = await import('../canvas.js');
     await openWorkspaceItem({
@@ -114,6 +152,7 @@ export function requestBrowserTakeover(correlationId, meta = {}) {
       tabId,
       title,
       url,
+      buStatus: 'takingOver',
       pinned: true,
     });
   });
@@ -186,12 +225,6 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   let currentSession = String(session || '').trim();
   let currentTabId = String(tabId || '').trim();
   pane.classList.add('takeover-viewer');
-  // F1 多窗口标签栏：由快照行 browserWatch.windows 投影驱动，空列表时保持隐藏。
-  const windowBar = document.createElement('div');
-  windowBar.className = 'bu-window-bar';
-  windowBar.setAttribute('role', 'tablist');
-  windowBar.setAttribute('aria-label', t('browserWatch.windowSwitch'));
-  windowBar.hidden = true;
   // 异常/终态轻量提示条（正常围观态零文字不显示，仅在异常/超时/断连时弹出）。
   const notice = document.createElement('div');
   notice.className = 'nf-watch-notice';
@@ -202,6 +235,23 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
     notice.textContent = msg;
     notice.hidden = !msg;
   };
+  // 窗口已关闭态：不自动跳页，原地提示并提供关闭本页按钮。
+  const closedOverlay = document.createElement('div');
+  closedOverlay.className = 'bu-window-closed';
+  closedOverlay.setAttribute('role', 'status');
+  closedOverlay.hidden = true;
+  const closedText = document.createElement('div');
+  closedText.className = 'bu-window-closed-text';
+  closedText.textContent = t('browserWatch.windowClosed');
+  const closedBtn = document.createElement('button');
+  closedBtn.type = 'button';
+  closedBtn.className = 'bu-window-closed-btn';
+  closedBtn.textContent = t('browserWatch.closeThisTab');
+  closedBtn.onclick = () => {
+    const tid = pane.dataset.tabId;
+    if (tid) import('../canvas.js').then(({ closeTab }) => closeTab(tid));
+  };
+  closedOverlay.append(closedText, closedBtn);
   const image = document.createElement('img');
   const finish = document.createElement('button');
   finish.innerHTML = viewerControlIcon('check');
@@ -284,11 +334,11 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   zoomBtn.title = t('canvas.zoomFit');
   zoomBtn.setAttribute('aria-label', t('canvas.zoomFit'));
   if (!watch) {
-    pane.replaceChildren(windowBar, viewportBox, notice, textInput, zoomBtn, select, pan, keyboard, finish);
+    pane.replaceChildren(viewportBox, notice, closedOverlay, textInput, zoomBtn, select, pan, keyboard, finish);
     select.style.display = '';
   } else {
-    // 围观态面：多窗口条 + 画面台 + 按需异常提示 + 缩放圆钮 + 接入接管手形圆钮。输入族不挂载。
-    pane.replaceChildren(windowBar, viewportBox, notice, zoomBtn, bridge);
+    // 围观态面：每窗口独立画布页 + 画面台 + 按需异常提示 + 关闭态 + 缩放圆钮 + 接入接管手形圆钮。输入族不挂载。
+    pane.replaceChildren(viewportBox, notice, closedOverlay, zoomBtn, bridge);
   }
   createIconsIn(pane);
   let zoom = 1;
@@ -393,104 +443,29 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   connectStream(ticket);
   ticket = null;
 
-  let lastWindows = [];
-  const renderWindowBar = (windows) => {
-    const list = Array.isArray(windows) ? windows : [];
-    lastWindows = list;
-    windowBar.replaceChildren();
-    if (!list.length) {
-      windowBar.hidden = true;
-      viewportBox.classList.add('canvas-safe-top');
-      return;
-    }
-    windowBar.hidden = false;
-    viewportBox.classList.remove('canvas-safe-top');
-    // 若未指定初始 tabId，默认高亮首个匹配 session 或第一项
-    if (!currentTabId) {
-      const match = list.find(w => (!currentSession || w.session === currentSession));
-      if (match) {
-        currentSession = String(match.session || currentSession);
-        currentTabId = String(match.tabId || '');
-      }
-    }
-    for (const win of list) {
-      const wsess = String(win.session || '').trim();
-      const wtab = String(win.tabId || '').trim();
-      const isActive = (wtab && currentTabId)
-        ? (wtab === currentTabId && (!wsess || !currentSession || wsess === currentSession))
-        : (wsess && wsess === currentSession);
-      const tabBtn = document.createElement('button');
-      tabBtn.type = 'button';
-      tabBtn.className = 'bu-window-tab';
-      if (isActive) tabBtn.classList.add('active');
-      tabBtn.setAttribute('role', 'tab');
-      tabBtn.setAttribute('aria-selected', String(isActive));
-      tabBtn.dataset.session = wsess;
-      tabBtn.dataset.tabId = wtab;
-      const labelText = formatWindowLabel(win);
-      tabBtn.title = labelText;
-      const labelSpan = document.createElement('span');
-      labelSpan.className = 'bu-window-label';
-      labelSpan.textContent = labelText;
-      tabBtn.append(labelSpan);
-      if (win.takingOver) {
-        tabBtn.dataset.takingOver = 'true';
-        const dot = document.createElement('span');
-        dot.className = 'bu-win-badge is-taking-over';
-        dot.textContent = t('browserWatch.statusTakingOver');
-        tabBtn.append(dot);
-      }
-      if (win.pendingRequest) {
-        tabBtn.dataset.pendingRequest = String(win.pendingRequest);
-        const badge = document.createElement('span');
-        badge.className = 'bu-win-badge is-pending';
-        badge.textContent = t('browserWatch.pendingTag');
-        tabBtn.append(badge);
-      }
-      tabBtn.onclick = () => {
-        if (isActive || !agentSessionId) return;
-        if (watch) {
-          const key = windowSwitchKey(agentSessionId, wsess, wtab);
-          const timer = setTimeout(() => pendingWindowSwitches.delete(key), 10000);
-          pendingWindowSwitches.set(key, (res) => {
-            clearTimeout(timer);
-            if (closed || !res || res.error || !res.ticket) return;
-            currentSession = String(res.session || wsess);
-            currentTabId = String(res.tabId || wtab);
-            restartGap = false;
-            engineError = false;
-            setNotice('');
-            connectStream(res.ticket);
-            renderWindowBar(lastWindows);
-            const activeWin = lastWindows.find(w => String(w.tabId || '') === currentTabId && (!w.session || w.session === currentSession));
-            bridgeCorrelationId = String((activeWin && activeWin.pendingRequest) || '');
-            bridge.hidden = !bridgeCorrelationId;
-          });
-          if (!sendWsIfOpen({ type: 'browserWatchTicket', agentSessionId, session: wsess, tabId: wtab })) {
-            clearTimeout(timer);
-            pendingWindowSwitches.delete(key);
-          }
-        } else {
-          // 接管态点击其他窗口：打开/聚焦该窗口围观签，不中断当前接管与后台泵。
-          sendWsIfOpen({ type: 'browserWatchTicket', agentSessionId, session: wsess, tabId: wtab });
-        }
-      };
-      windowBar.append(tabBtn);
-    }
-  };
-
   let unsubAgents = null;
   if (agentSessionId) {
     const applyRow = row => {
       if (restartGap) return;
       const block = (row && typeof row === 'object') ? row : null;
-      const windows = (block && Array.isArray(block.windows)) ? block.windows : [];
-      renderWindowBar(windows);
+      const hasWindowsList = !!(block && Array.isArray(block.windows));
+      const windows = hasWindowsList ? block.windows : [];
+      const win = currentTabId
+        ? windows.find(w => String(w.tabId || '') === currentTabId && (!currentSession || !w.session || String(w.session) === currentSession))
+        : (currentSession ? windows.find(w => String(w.session || '') === currentSession) : null);
+      const isWinClosed = (hasWindowsList && !!currentTabId && !win) || (!!block && block.session === false);
+      closedOverlay.hidden = !isWinClosed;
+      if (win && pane.dataset.tabId) {
+        const nextTitle = (win.title || win.url) ? formatWindowLabel(win) : '';
+        const nextStatus = win.takingOver ? 'takingOver' : (win.pendingRequest ? 'pending' : '');
+        import('../canvas.js').then(({ updateBrowserTabMeta }) => {
+          if (!closed && updateBrowserTabMeta && pane.dataset.tabId) {
+            updateBrowserTabMeta(pane.dataset.tabId, { title: nextTitle, buStatus: nextStatus });
+          }
+        }).catch(() => {});
+      }
       if (watch) {
-        const activeWin = windows.find(w =>
-          (currentTabId && String(w.tabId || '') === currentTabId && (!currentSession || !w.session || w.session === currentSession))
-        );
-        bridgeCorrelationId = String((activeWin ? activeWin.pendingRequest : (block && block.pendingRequest)) || '');
+        bridgeCorrelationId = isWinClosed ? '' : String((win ? win.pendingRequest : (!currentTabId && block ? block.pendingRequest : '')) || '');
         bridge.hidden = !bridgeCorrelationId;
         if (!engineError) setNotice('');
       }

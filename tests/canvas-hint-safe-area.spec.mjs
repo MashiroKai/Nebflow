@@ -467,16 +467,16 @@ let buSafeResult = null;
   });
   await settle(page, 400);
   if (MUTATE === 'drop-bu-safe-top') {
-    await page.addStyleTag({ content: '.bu-window-bar { padding-top: 0 !important; }' });
+    await page.addStyleTag({ content: '.takeover-viewport.canvas-safe-top { padding-top: 0 !important; }' });
     await settle(page, 200);
   }
   buSafeResult = await page.evaluate(() => {
     const pane = document.querySelector('.canvas-tab-pane[data-type="browser-takeover"]');
     if (!pane) return { ok: false, reason: 'missing takeover pane' };
-    const pr = pane.getBoundingClientRect();
     const safeTop = parseFloat(getComputedStyle(pane).getPropertyValue('--cv-safe-top')) || 56;
-    const winTab = pane.querySelector('.bu-window-tab');
-    const winClear = winTab ? (winTab.getBoundingClientRect().top - pr.top) : null;
+    const vp = pane.querySelector('.takeover-viewport');
+    const vpPadTop = vp ? parseFloat(getComputedStyle(vp).paddingTop) : null;
+    const hasWinBar = !!pane.querySelector('.bu-window-bar');
     const sels = ['.takeover-zoom', '.takeover-select', '.takeover-pan', '.takeover-keyboard', '.takeover-finish'];
     const rects = sels.map((sel) => ({ sel, r: pane.querySelector(sel)?.getBoundingClientRect() || null }));
     const inter = (a, b) => (!a || !b) ? 0 : Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left))
@@ -495,9 +495,10 @@ let buSafeResult = null;
     }
     const hasMore = !!pane.querySelector('.takeover-more') || !!pane.querySelector('.takeover-menu');
     return {
-      ok: winClear !== null && winClear >= safeTop - 1 && overlaps.length === 0 && !hasMore,
-      winClear: winClear !== null ? Math.round(winClear * 100) / 100 : null,
+      ok: vpPadTop !== null && vpPadTop >= safeTop - 1 && !hasWinBar && overlaps.length === 0 && !hasMore,
+      vpPadTop: vpPadTop !== null ? Math.round(vpPadTop * 100) / 100 : null,
       safeTop,
+      hasWinBar,
       overlaps,
       hasMore,
     };
