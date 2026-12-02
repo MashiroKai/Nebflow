@@ -332,6 +332,13 @@ When stopping a branch and reporting its SHA, also report its `delivery/<batch-n
 
 Canvas control changes: add `canvas-button` to each new canvas button and register dynamic emitters in `scripts/check-canvas-buttons.mjs`; reader templates are scanned automatically. Run `npm run check:frontend` and the affected visual fixture. The current registry is not a complete DOM-wide proof, especially for embedded content.
 
+### Windows windowless execution
+
+- On Windows, every scheduled task registration (`\NebflowGuard`, `\NebflowAutoStart`, `StandApplyRestart`, doctor/drill tasks) and fire-and-forget console helper MUST route through `nebflow.shared.WindowlessTaskAction` (`wrapTaskAction` / `wrapHeadlessProcess`). Direct `<Exec>` task actions invoking `powershell.exe` / `cmd.exe` / `java.exe` / `.cmd` without `WindowlessTaskAction` are forbidden.
+- Keep `<LogonType>InteractiveToken</LogonType>` (gateway child processes and door focus require the user's interactive session; never switch to `S4U` or non-interactive logon). On Win11 (`build >= 22000`), `WindowlessTaskAction` wraps via `conhost.exe --headless`; on pre-Win11 it falls back to `-WindowStyle Hidden`.
+- Never decode `schtasks` output via `scala.sys.process..!!` (throws `MalformedInputException` under OEM 936/GBK); use `nebflow.shared.ChildProcOutput.runAndDecode` / `decodeChildOutput`.
+- Enforced by `node scripts/check-windowless-win.mjs` inside `npm run check:static` (exemptions in `scripts/check-windowless-win.exemptions.json` must carry a retirement condition and ratchet down only).
+
 ### Checkout-only quality gates
 
 ```bash

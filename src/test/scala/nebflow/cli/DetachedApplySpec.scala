@@ -172,8 +172,12 @@ class DetachedApplySpec extends CatsEffectSuite:
       _ = assert(xml.contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"), xml)
       _ = assert(xml.contains("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"), xml)
       _ = assert(
-        xml.contains("\\WindowsPowerShell\\v1.0\\powershell.exe<"),
-        "Command must be the FULL powershell path (bare name unresolvable in TS service context)"
+        xml.contains("\\WindowsPowerShell\\v1.0\\powershell.exe"),
+        "Full powershell path must be preserved inside the windowless task action (bare name unresolvable in TS service context)"
+      )
+      _ = assert(
+        xml.contains("\\System32\\conhost.exe</Command>") || xml.contains("-WindowStyle Hidden"),
+        "Task action must route through WindowlessTaskAction (conhost.exe --headless or -WindowStyle Hidden)"
       )
       _ = assert(xml.contains("-File \""), "ps1 path must stay quoted inside Arguments")
       _ = assert(!xml.contains("/TR"), "legacy /TR face must be gone")

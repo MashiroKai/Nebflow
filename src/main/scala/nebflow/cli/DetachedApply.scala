@@ -350,6 +350,47 @@ object DetachedApply:
    * DisallowStartIfOnBatteries=true（电池机上 /Run 假成功不执行）。XML 逐字面存储
    * 参数、显式关断电池闸；trigger = now+1min 作 /Run 失败时的兜底自动触发。
    */
+  def renderWindowsTaskXml(
+    scriptPath: String,
+    triggerFmt: String,
+    osBuild: Option[Int] = nebflow.shared.WindowlessTaskAction.detectWindowsBuild()
+  ): String =
+    val psFull = nebflow.shared.WindowlessTaskAction.powershellExe()
+    val rawArgs = "-NoProfile -ExecutionPolicy Bypass -File \"" + scriptPath + "\""
+    val wrapped = nebflow.shared.WindowlessTaskAction.wrapTaskAction(psFull, rawArgs, osBuild = osBuild)
+    val cmdXml = nebflow.shared.WindowlessTaskAction.xmlEscape(wrapped.command)
+    val argsXml = nebflow.shared.WindowlessTaskAction.xmlEscape(wrapped.arguments)
+    s"""<?xml version="1.0" encoding="UTF-16"?>
+       |<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+       |  <Principals>
+       |    <Principal id="Author">
+       |      <LogonType>InteractiveToken</LogonType>
+       |      <!-- 修法⑥（E2E 实证）：管理员档跑 stand 时引擎提权；apply 任务默认
+       |           LeastPrivilege 令牌 Stop-Process 提权进程必遭拒绝访问，兜底腿形同
+       |           虚设。HighestAvailable 在非管理员账户 = 普通令牌，零回归面。 -->
+       |      <RunLevel>HighestAvailable</RunLevel>
+       |    </Principal>
+       |  </Principals>
+       |  <Settings>
+       |    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+       |    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+       |    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+       |    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>
+       |  </Settings>
+       |  <Triggers>
+       |    <TimeTrigger>
+       |      <StartBoundary>$triggerFmt</StartBoundary>
+       |    </TimeTrigger>
+       |  </Triggers>
+       |  <Actions Context="Author">
+       |    <Exec>
+       |      <Command>$cmdXml</Command>
+       |      <Arguments>$argsXml</Arguments>
+       |    </Exec>
+       |  </Actions>
+       |</Task>
+       |""".stripMargin
+
   private def registerWindows(
     plan: Plan,
     script: os.Path,
@@ -359,52 +400,10 @@ object DetachedApply:
     val xmlPath = plan.dataRoot / "apply" / s"${plan.winTask}.xml"
     val triggerAt = java.time.LocalDateTime.now().plusMinutes(1).truncatedTo(java.time.temporal.ChronoUnit.MINUTES)
     val triggerFmt = triggerAt.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
-    val argsXml = ("-NoProfile -ExecutionPolicy Bypass -File \"" + script.toString + "\"")
-      .replace("&", "&amp;")
-      .replace("<", "&lt;")
-      .replace(">", "&gt;")
-    // 裸 "powershell.exe" 在 Task Scheduler 服务上下文里解析不到（硬化 PATH ⇒ 0x80070002
-    // 假成功）——必须写全路径；SystemRoot 兜底 C:\Windows（PS 5.1 内置于每台 Windows）
-    val psFull = sys.env
-      .get("SystemRoot")
-      .orElse(sys.env.get("SYSTEMROOT"))
-      .getOrElse("C:\\Windows") +
-      "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
-    val xml =
-      s"""<?xml version="1.0" encoding="UTF-16"?>
-         |<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-         |  <Principals>
-         |    <Principal id="Author">
-         |      <LogonType>InteractiveToken</LogonType>
-         |      <!-- 修法⑥（E2E 实证）：管理员档跑 stand 时引擎提权；apply 任务默认
-         |           LeastPrivilege 令牌 Stop-Process 提权进程必遭拒绝访问，兜底腿形同
-         |           虚设。HighestAvailable 在非管理员账户 = 普通令牌，零回归面。 -->
-         |      <RunLevel>HighestAvailable</RunLevel>
-         |    </Principal>
-         |  </Principals>
-         |  <Settings>
-         |    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-         |    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-         |    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-         |    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>
-         |  </Settings>
-         |  <Triggers>
-         |    <TimeTrigger>
-         |      <StartBoundary>$triggerFmt</StartBoundary>
-         |    </TimeTrigger>
-         |  </Triggers>
-         |  <Actions Context="Author">
-         |    <Exec>
-         |      <Command>$psFull</Command>
-         |      <Arguments>$argsXml</Arguments>
-         |    </Exec>
-         |  </Actions>
-         |</Task>
-         |""".stripMargin
+    val xml = renderWindowsTaskXml(script.toString, triggerFmt)
     IO.blocking {
       // schtasks 的解析器只认 UTF-16LE+BOM（它自己写出来的就是 LE）；Java UTF_16 默认 BE BOM ⇒ malformed
-      val le = xml.getBytes(java.nio.charset.StandardCharsets.UTF_16LE)
-      os.write.over(xmlPath, Array(0xff.toByte, 0xfe.toByte) ++ le, createFolders = true)
+      nebflow.shared.WindowlessTaskAction.writeTaskXmlUtf16Le(xmlPath, xml)
     }.attempt
       .flatMap {
         case Left(e) => IO.pure(Left(s"apply task xml write failed: ${Option(e.getMessage).getOrElse(e.toString)}"))

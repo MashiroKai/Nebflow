@@ -2,7 +2,7 @@ package nebflow.core
 
 import cats.effect.IO
 import nebflow.core.root.{RootLadder, RootLayer}
-import nebflow.shared.{Branding, PathUtil}
+import nebflow.shared.{Branding, ChildProcOutput, PathUtil, WindowlessTaskAction}
 
 import scala.sys.process.*
 
@@ -408,7 +408,9 @@ X-GNOME-Autostart-enabled=true
       case Right(_) =>
         val createCmd =
           Seq("schtasks", "/create", "/tn", RestartHelper.WinTaskName, "/xml", xmlPath.toString, "/f")
-        val exitCode = createCmd.!
+        val (exitCode, createOut) =
+          try ChildProcOutput.runAndDecode(createCmd)
+          catch case e: Exception => (1, Option(e.getMessage).getOrElse(e.toString))
         if exitCode == 0 then
           // 守护默认在岗（方案稿 4.2）：登录自启 enable 的同时安装守护任务
           // （guard.enabled=false 可关）。守护失败不连坐登记本身（detail 如实带出）。
@@ -422,7 +424,10 @@ X-GNOME-Autostart-enabled=true
               s"  ${nebflow.shared.Branding.productName} will start automatically on login."
             ) ++ guardLine
           )
-        else OpResult(ok = false, s"Failed to create scheduled task (exit code: $exitCode)")
+        else
+          val detail = createOut.trim
+          val suffix = if detail.nonEmpty then s": $detail" else ""
+          OpResult(ok = false, s"Failed to create scheduled task (exit code: $exitCode)$suffix")
 
   end enableWindows
 
@@ -474,7 +479,12 @@ X-GNOME-Autostart-enabled=true
    * 本渲染只做「(Command, Arguments) → XML 文本节点」的逐字面保存，不再包 powershell。
    * 纯函数、平台无关 ⇒ 本机（macOS）也能直测动作面最易碎的那一段。
    */
-  def renderWindowsTaskXml(command: String, arguments: String): String =
+  def renderWindowsTaskXml(
+    command: String,
+    arguments: String,
+    osBuild: Option[Int] = WindowlessTaskAction.detectWindowsBuild()
+  ): String =
+    val wrapped = WindowlessTaskAction.wrapTaskAction(command, arguments, osBuild = osBuild)
     s"""<?xml version="1.0" encoding="UTF-16"?>
        |<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
        |  <Principals>
@@ -495,8 +505,8 @@ X-GNOME-Autostart-enabled=true
        |  </Triggers>
        |  <Actions Context="Author">
        |    <Exec>
-       |      <Command>${xmlEscape(command)}</Command>
-       |      <Arguments>${xmlEscape(arguments)}</Arguments>
+       |      <Command>${xmlEscape(wrapped.command)}</Command>
+       |      <Arguments>${xmlEscape(wrapped.arguments)}</Arguments>
        |    </Exec>
        |  </Actions>
        |</Task>
@@ -504,8 +514,7 @@ X-GNOME-Autostart-enabled=true
 
   /** 跑步点：XML 文件落位（UTF-16LE + BOM）。 */
   private def writeWindowsTaskXml(path: os.Path, xml: String): Unit =
-    val le = xml.getBytes(java.nio.charset.StandardCharsets.UTF_16LE)
-    os.write.over(path, Array(0xff.toByte, 0xfe.toByte) ++ le, createFolders = true)
+    WindowlessTaskAction.writeTaskXmlUtf16Le(path, xml)
 
   private def disableWindows(): OpResult =
     // 守护与登录自启同装同卸（宿主保护第一期②）：disable 一并卸守护任务（幂等，
@@ -515,7 +524,7 @@ X-GNOME-Autostart-enabled=true
       catch case _: Exception => false
     val deleteCmd = Seq("schtasks", "/delete", "/tn", RestartHelper.WinTaskName, "/f")
     val exitCode =
-      try deleteCmd.!
+      try ChildProcOutput.runAndDecode(deleteCmd)._1
       catch case _: Exception => 1
     if exitCode == 0 then
       OpResult(
@@ -526,7 +535,9 @@ X-GNOME-Autostart-enabled=true
     else OpResult(ok = true, "Auto-start was not enabled")
 
   private def checkWindowsTask(): Boolean =
-    try Seq("schtasks", "/query", "/tn", RestartHelper.WinTaskName).!!.nonEmpty
+    try
+      val (rc, out) = ChildProcOutput.runAndDecode(Seq("schtasks", "/query", "/tn", RestartHelper.WinTaskName))
+      rc == 0 && out.nonEmpty
     catch case _: Exception => false
 
   // ===== Linux =====
