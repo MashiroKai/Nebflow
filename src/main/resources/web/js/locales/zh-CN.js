@@ -809,6 +809,15 @@ export default {
   'takeover.requestFrom': '接管请求',
   'takeover.pending': '等待中',
   'takeover.timedOut': '该请求已超时，agent 已恢复运行',
+  // BU watch-entry batch · branch 3 (2026-12-02, design §3): watch tab face.
+  // tabTitle = 签题（「浏览器围观 · <agent 短名>」）；statusWatching / statusTakingOver
+  // 是状态行两态（事实行，快照驱动）；bridge = 「接入接管」桥（仅在途请求在场渲染）；
+  // streamError = 连接腿失败的可读事实。
+  'browserWatch.tabTitle': '浏览器围观 · {name}',
+  'browserWatch.statusWatching': '围观中',
+  'browserWatch.statusTakingOver': '接管中',
+  'browserWatch.bridge': '接入接管',
+  'browserWatch.streamError': '画面流启动失败；可稍后从面板重开围观',
   // f1-send-queue（2026-10-19）：断线入队的待送达小标 tooltip + 队列溢出告警。
   'chat.pendingSend': '待送达 · 重连后自动补发',
   'input.queueOverflow': '消息队列已满（100 条）：最早的一条已丢弃',

@@ -1538,16 +1538,20 @@ private[gateway] object WsSessionChatHandlers:
                                 .find(rec.sessionId)
                                 .flatMap(_.plugins)
                                 .exists(_.contains("browser-use"))
-                            val sessions =
+                            val owned =
                               nebflow.core.browser.BrowserSessions.takeoverRegistry
                                 .sessionsOwnedBy(rec.sessionId)
-                                .map(n =>
-                                  (
-                                    nebflow.core.browser.BrowserSessions.isSessionLive(n),
-                                    nebflow.core.browser.BrowserSessions.takeoverRegistry.isTakingOver(n)
-                                  )
-                                )
-                            WebSocketRoutes.BrowserWatchRow.of(mounted, sessions)
+                            val sessions = owned.map(n =>
+                              (
+                                nebflow.core.browser.BrowserSessions.isSessionLive(n),
+                                nebflow.core.browser.BrowserSessions.takeoverRegistry.isTakingOver(n)
+                              )
+                            )
+                            // BU 按需围观入口批 · 支3：在途接管请求关联号投影（名下会话
+                            // 逐个问账本，首个命中即桥面读数；无 = None = 桥不渲染）。
+                            val pendingRequest =
+                              owned.iterator.flatMap(n => nebflow.core.tools.AskHostLedger.pendingTakeoverId(n)).nextOption()
+                            WebSocketRoutes.BrowserWatchRow.of(mounted, sessions, pendingRequest)
                           }
                           .handleErrorWith(_ => IO.pure(WebSocketRoutes.BrowserWatchRow.None))
                       delegateTitleIO.flatMap { delegateTitle =>
