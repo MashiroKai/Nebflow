@@ -509,7 +509,7 @@ object GatewayMain extends IOApp:
           IO.blocking(FirstLoginCutover.isEmptyDataRoot(mr)).flatMap {
             case false =>
               logger.info(
-                s"[root] legacy flat data root detected at $mr; run 'stand migrate' to migrate to an isolated account root (originals are preserved)"
+                s"[root] legacy flat data root detected at $mr; run 'stand account migrate' to migrate to an isolated account root (originals are preserved)"
               )
             case true => IO.unit
           }
@@ -715,8 +715,8 @@ object GatewayMain extends IOApp:
               // 热重启顺序修复：LlmInterface.createLlm 先行就绪 healthMonitor，随后
               // 立即走 succeedPortGate（写 readyToBind 并等待旧进程退出释放端口、
               // db/INSTANCE.lock 与 execution-authority.lock）；只有确认旧进程已死
-              // 后才打开 DbHost / SearchIndexService / ExecutionCommitStore，避免
-              // --succeed 后继进程在 readyToBind 前撞锁失败。
+              // 后才打开 DbHost / ExecutionCommitStore，避免 --succeed 后继进程
+              // 在 readyToBind 前撞锁失败。
               (configRef.get.flatMap { bootCfg =>
                 val st = bootCfg.llm.streamTimeouts.getOrElse(nebflow.shared.StreamTimeoutsConfig())
                 IO(LlmInterface.applyStreamTimeouts(st.firstTokenSec, st.inactivitySec, st.noProgressSec))
@@ -745,31 +745,10 @@ object GatewayMain extends IOApp:
                     )
                     // Global session state shared across all connections
                     val sessionStore = new SessionStore(PathUtil.dataRoot / "sessions", PathUtil.dataRoot / "tasks")
-                    // datalayer-spec 批 2026-10-30（C1）：数据层检索骨架的聊天面注册——
-                    // 索引文件落 `<dataRoot>/search-index/chat.db`（memory-db 目录先例
-                    // 同款；只读 sessions 真源，绝不回写）。写路径钩子 = 既有
-                    // sessionChangedHook 单缝（不新增写面）；冷建/对账走 boot 后台
-                    // fiber（下方），不阻塞启动，建库期间查询降级旧全扫（§4.6 R1/R4）。
-                    val chatSearchAdapter = new nebflow.core.search.chat.ChatSearchAdapter(PathUtil.dataRoot / "sessions")
-                    nebflow.core.search.SearchIndexService.register(chatSearchAdapter, PathUtil.dataRoot).unsafeRunSync()
-                    sessionStore.setSessionChangedHook { sid =>
-                      IO(nebflow.core.search.SearchIndexService.markSessionChanged(sid))
-                    }
-                    sessionStore.setSessionDeletedHook { sid =>
-                      nebflow.core.search.SearchIndexService.removeSession("chat", sid)
-                    }
+                    // chat.db（search-index/chat.db）已退役：聊天检索统一走 memory-db/memory.db（RecallEngine）。
+                    // 仅保留 MemoryRecallDaemon.notifySessionChanged(sid) 异步增量同步，不再注册/重建/写入 chat.db。
+                    wireChatSearchHooks(sessionStore)
                     sessionStore.load
-                      .flatMap { _ =>
-                        // datalayer-spec 批（C1 冷建）：全量对账后台 fiber——逐会话
-                        // 指纹比对，缺失/陈旧者重建；不阻塞 boot（§4.3）；零超时红线：
-                        // 不设 wall-clock 超时，完成读数走日志（`search-index rebuild:`）。
-                        (sessionStore.listSessionsIncludeUnindexed
-                          .flatMap { sessions =>
-                            nebflow.core.search.SearchIndexService.fullRebuild("chat", sessions.map(_.id))
-                          }
-                          .start)
-                          .void
-                      }
                       .flatMap { _ =>
                         // Single-session architecture: guarantee the primary agent Nebula
                         // has exactly one session and that it is the active session shown in
@@ -2418,8 +2397,20 @@ object GatewayMain extends IOApp:
                                                 weeklyReport = Some(weeklyReport)
                                               )
                                               dispatcher.unsafeRunAndForget(scheduledTaskService.start())
+                                              val eventTaskService = new nebflow.core.eventtask.EventTaskService(
+                                                sharedResourcesWithBridge.dispatcher,
+                                                sharedResourcesWithBridge.eventTaskStore,
+                                                (sid, event) =>
+                                                  wsRoutesHolder match
+                                                    case Some(routes) => routes.handleBridgeAgentCommand(sid, event)
+                                                    case None => IO.unit,
+                                                wsHub.broadcast,
+                                                sessionStore
+                                              )
+                                              dispatcher.unsafeRunAndForget(eventTaskService.start())
                                               val sharedResourcesFinal = sharedResourcesWithBridge.copy(
-                                                scheduledTaskService = Some(scheduledTaskService)
+                                                scheduledTaskService = Some(scheduledTaskService),
+                                                eventTaskService = Some(eventTaskService)
                                               )
                                               // device-mail 批（2026-09-15）：跨设备 Nebula
                                               // 邮件的收件腿装配——注入本机 Nebula 会话需要
@@ -3316,5 +3307,14 @@ object GatewayMain extends IOApp:
           }
         }
       }
+
+  /**
+   * 聊天检索会话变更钩子单点（chat.db 退役批）：只触发 memory-db 增量入库，
+   * 不再注册/写入/删除 search-index/chat.db。
+   */
+  private[gateway] def wireChatSearchHooks(sessionStore: nebflow.core.SessionStore): Unit =
+    sessionStore.setSessionChangedHook { sid =>
+      nebflow.core.MemoryRecallDaemon.notifySessionChanged(sid)
+    }
 
 end GatewayMain

@@ -222,10 +222,10 @@ test('localAssetReuse: remote origin with LNA granted probes configured localPor
 });
 
 test('deviceTier: hidden heavy features have 0 visible buttons/entries on remote-lite and mobile + negative control', async () => {
-  const hiddenIds = ['files-btn', 'projects-btn', 'agents-btn', 'usage-btn', 'search-btn'];
+  const hiddenIds = ['files-btn', 'projects-btn', 'agents-btn', 'usage-btn'];
   const countVisible = (elMap) => hiddenIds.filter((id) => elMap.get(id) && elMap.get(id).hidden === false).length;
 
-  // 1. Remote + prompt -> remote-lite: ALL hidden feature buttons count = 0, no card
+  // 1. Remote + prompt -> remote-lite: ALL hidden feature buttons count = 0, no card, but search-btn stays visible
   const env1 = setupBrowserEnv({
     hostname: 'app.stand.ai',
     protocol: 'https:',
@@ -237,7 +237,8 @@ test('deviceTier: hidden heavy features have 0 visible buttons/entries on remote
   dt1.initDeviceTier();
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(dt1.getDeviceTier(), 'remote-lite');
-  assert.equal(dt1.canUseChatSearch(), false);
+  assert.equal(dt1.canUseChatSearch(), true);
+  assert.equal(env1.elMap.get('search-btn').hidden, false, 'remote-lite must keep #search-btn visible');
   assert.equal(countVisible(env1.elMap), 0, 'remote-lite desktop must have 0 visible hidden-feature buttons');
   assert.equal(env1.elMap.get('nf-remote-explorer-card'), undefined, 'must not render collapsed card');
   assert.equal(env1.elMap.get('panel-sessions').hidden, true);
@@ -264,7 +265,7 @@ test('deviceTier: hidden heavy features have 0 visible buttons/entries on remote
   assert.equal(env2.elMap.get('sidebar').hidden, false, 'remote-with-stand must restore #sidebar');
   assert.equal(env2.elMap.get('sidebar-toggle').hidden, false, 'remote-with-stand must restore #sidebar-toggle');
 
-  // 3. Mobile + remote prompt -> mobile: ALL hidden feature buttons count = 0, #sidebar unaffected by deviceTier
+  // 3. Mobile + remote prompt -> mobile: ALL hidden feature buttons count = 0, search-btn visible, #sidebar unaffected by deviceTier
   const env3 = setupBrowserEnv({
     hostname: 'app.stand.ai',
     protocol: 'https:',
@@ -276,7 +277,8 @@ test('deviceTier: hidden heavy features have 0 visible buttons/entries on remote
   dt3.initDeviceTier();
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(dt3.getDeviceTier(), 'mobile');
-  assert.equal(dt3.canUseChatSearch(), false);
+  assert.equal(dt3.canUseChatSearch(), true);
+  assert.equal(env3.elMap.get('search-btn').hidden, false, 'mobile must keep #search-btn visible');
   assert.equal(countVisible(env3.elMap), 0, 'mobile must have 0 visible hidden-feature buttons');
   assert.equal(env3.elMap.get('sidebar').hidden, false, 'mobile #sidebar must remain unaffected by deviceTier');
   assert.equal(env3.classSet.has('nf-tier-mobile'), true);

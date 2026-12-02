@@ -187,6 +187,7 @@ object SearchIndexService:
 
   /** 重置全部 face（测试隔离——只清测试注册的内存库，生产注册幂等不受影响）。 */
   private[nebflow] def unsafeResetForTests(): Unit =
+    faces.values().forEach(fs => scala.util.Try(fs.conn.close()))
     faces.clear()
     disabledReason = None
 

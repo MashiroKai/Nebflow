@@ -2016,9 +2016,9 @@ private[gateway] object NeblinkRoutes:
                         }
                         val msg = activeOwner match
                           case Some(acct) =>
-                            s"Currently running as '$acct'; switch accounts with 'stand switch', or run 'stand logout' first"
+                            s"Currently running as '$acct'; switch accounts with 'stand account switch', or run 'stand logout' first"
                           case None =>
-                            "This machine is signed in as another account; switch accounts with 'stand switch', or run 'stand logout' first"
+                            "This machine is signed in as another account; switch accounts with 'stand account switch', or run 'stand logout' first"
                         logger.warn(s"headless login refused: $reason") *>
                           Conflict(
                             Json.obj(

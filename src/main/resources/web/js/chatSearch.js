@@ -89,15 +89,21 @@ import { activeSocialScope } from './messages/mainHost.js';
 // 看不到」。现在续取直到 total 取尽，可一路翻到最早一条；渲染仍走
 // RENDER_BATCH + 哨兵懒渲染（手机不会一次渲染上千行），状态行恒报
 // 「已加载 N/M 条」（search.loadedOf）。
-const SEARCH_PAGE = 50;       // 首屏/每页命中数（服务端 limit clamp ≤200）
+const SEARCH_PAGE = 25;       // 首屏/每页命中数（轻量化按需拉取，服务端 limit clamp ≤200）
 const SEARCH_PAGE_MAX = 200;  // 单页上限（与服务端 clamp 同一口径）
 const FETCH_PAGE = 100;       // stream page size (spec §6.3 caps a page at ≤200;
                               // 100 keeps cursor pagination reachable for B9's ≥120-seed)
-const RENDER_BATCH = 50;      // lazy-render batch (spec §6.1)
+const RENDER_BATCH = 25;      // lazy-render batch (spec §6.1)
 const FETCH_CONCURRENCY = 1;
 const DEBOUNCE_MS = 300;
 const SEARCH_TIMEOUT_MS = 15000;
 const PAGE_JUMP = 5;
+
+// 单次打开会话内的会话列表与分页命中缓存（关窗即清；避免同查询/切 tab 重复拉取）
+let cachedSessionList = null;
+let cachedSessionListAt = 0;
+const SESSION_LIST_TTL_MS = 30000;
+const searchPageMemCache = new Map();
 
 // ── 数据层检索骨架（datalayer-spec 批 2026-10-30，设计稿 §4.5 C2-C6）─────
 // 搜索模式优先走服务端 SQLite FTS5 索引查询 `GET /api/search/chat`
@@ -642,6 +648,9 @@ export function closeSearchModal() {
   searchAbort?.abort();
   searchAbort = null;
   clearTimeout(debounceTimer);
+  cachedSessionList = null;
+  cachedSessionListAt = 0;
+  searchPageMemCache.clear();
   if (calOpen) closeCalendar(false);
   sentinelObserver?.disconnect();
   sentinelEl = null;
@@ -697,7 +706,7 @@ function renderStaticLabels() {
   setFilterOptions('search-scope', [
     { value: 'current', label: t('search.scopeCurrent') },
     { value: 'all', label: t('search.scopeAll') }
-  ], 'current');
+  ], isMobileLayer() ? 'current' : 'all');
   setToolOptions([{ value: '', label: t('search.allTypes') }]);
   setFilterOptions('search-agent', [{ value: '', label: t('search.allAgents') }]);
   for (const tab of CONTENT_TABS) {
@@ -1260,6 +1269,9 @@ async function searchFetch(url, options = {}) {
 }
 
 async function fetchSessionList(signal) {
+  if (cachedSessionList && (Date.now() - cachedSessionListAt) < SESSION_LIST_TTL_MS) {
+    return cachedSessionList;
+  }
   // includeUnindexed=1：会话搜索范围收窄批（2026-11-01，作者 17:29 令）之后，
   // 服务端只回**主会话**（索引会话 ∪ 盘上主会话；后台 agent 族 delegate/subtask/
   // subagent/workflow/node/dispatcher/external/dag 一条不回——判据单点 =
@@ -1269,7 +1281,9 @@ async function fetchSessionList(signal) {
   const resp = await searchFetch('/api/sessions?includeUnindexed=1', { headers: authHeaders(), signal });
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   const data = await resp.json();
-  return data.sessions || [];
+  cachedSessionList = data.sessions || [];
+  cachedSessionListAt = Date.now();
+  return cachedSessionList;
 }
 
 /**
@@ -1611,6 +1625,11 @@ async function runStream() {
   const deadline = searchDeadline(ac, mySeq, statusEl, resultsEl);
 
   try {
+    if (!convScope && SEARCH_API_ENABLED) {
+      const anchorEnd = anchorDate ? anchorEndTs(anchorDate) : null;
+      const handled = await runSearchIndex('', scope, agentSel, ac, mySeq, statusEl, resultsEl, anchorEnd);
+      if (handled) return;
+    }
     let sessions;
     if (convScope) {
       // 3(b)：会话档 = 只搜当前会话（scope 隔离）。数据源 = 会话消息 API
@@ -1822,10 +1841,11 @@ function indexPageUrl(base, cursor) {
   });
   if (cursor) params.set('cursor', cursor);
   if (base.sid) params.set('sid', base.sid);
+  if (base.until) params.set('until', String(base.until));
   return `/api/search/chat?${params.toString()}`;
 }
 
-async function runSearchIndex(kw, scope, agentSel, ac, mySeq, statusEl, resultsEl) {
+async function runSearchIndex(kw, scope, agentSel, ac, mySeq, statusEl, resultsEl, until = null) {
   try {
     let sessions;
     let sessionNameById = new Map();
@@ -1854,14 +1874,9 @@ async function runSearchIndex(kw, scope, agentSel, ac, mySeq, statusEl, resultsE
     }
 
     const kinds = MEDIA_TABS.includes(currentTab) ? (TAB_KINDS[currentTab] || []) : SEARCH_KINDS_ALL;
-    const pages = { q: kw, kinds, sid: scope === 'current' ? (state.activeSessionId || '') : '' };
+    const pages = { q: kw, kinds, sid: scope === 'current' ? (state.activeSessionId || '') : '', until: until || 0 };
     const url = indexPageUrl(pages, '');
 
-    // C6 条件请求：缓存凭证命中 ⇒ 带 If-None-Match，304 零重发。
-    const cached = searchEtagCache.get(url);
-    const headers = { ...authHeaders() };
-    if (cached) headers['If-None-Match'] = cached.etag;
-    const resp = await searchFetch(url, { headers, signal: ac.signal });
     /** 首页到手 ⇒ 落分页档（续取基址/已取偏移/命中总数/是否还有下一页）。 */
     const take = (body) => {
       const n = Array.isArray(body.hits) ? body.hits.length : 0;
@@ -1874,13 +1889,25 @@ async function runSearchIndex(kw, scope, agentSel, ac, mySeq, statusEl, resultsE
       searchNameById = sessionNameById;
       return applyIndexResults(body, sessions, sessionNameById, mySeq, statusEl, resultsEl, false);
     };
-    if (resp.status === 304 && cached) return take(cached.body);
+    const memHit = searchPageMemCache.get(url);
+    if (memHit) return take(memHit);
+
+    // C6 条件请求：缓存凭证命中 ⇒ 带 If-None-Match，304 零重发。
+    const cached = searchEtagCache.get(url);
+    const headers = { ...authHeaders() };
+    if (cached) headers['If-None-Match'] = cached.etag;
+    const resp = await searchFetch(url, { headers, signal: ac.signal });
+    if (resp.status === 304 && cached) {
+      searchPageMemCache.set(url, cached.body);
+      return take(cached.body);
+    }
     if (!resp.ok) return false;          // 503 降级面 / 5xx ⇒ 回落旧全扫
     const etag = resp.headers.get('ETag') || '';
     const body = await resp.json();
     // 形状把关：夹具/代理误答的 200（hits/total 缺字段）不得吞掉结果——
     // 不是合法索引响应 ⇒ 回落旧全扫（与 fetchHistory 的 malformed 同律）。
     if (!body || !Array.isArray(body.hits) || typeof body.total !== 'number' || typeof body.indexGeneration !== 'string') return false;
+    searchPageMemCache.set(url, body);
     if (etag) searchEtagCache.set(url, { etag, body });
     return take(body);
   } catch (e) {
@@ -1905,6 +1932,7 @@ function applyIndexResults(body, sessions, sessionNameById, mySeq, statusEl, res
   if (MEDIA_TABS.includes(currentTab)) {
     const entries = [];
     for (const h of hits) {
+      if (selectById('search-agent')?.value && !sessionNameById.has(h.sid)) continue;
       const extra = (h.extra && typeof h.extra === 'object') ? h.extra : {};
       const e = {
         ...extra,
@@ -1927,7 +1955,15 @@ function applyIndexResults(body, sessions, sessionNameById, mySeq, statusEl, res
       updateStatus();
       return true;
     }
-    streamSessions = sessions.map(s => {
+    const extraSids = [];
+    const knownSids = new Set(sessions.map(s => s.id));
+    for (const e of entries) {
+      if (!knownSids.has(e.sessionId)) {
+        knownSids.add(e.sessionId);
+        extraSids.push({ id: e.sessionId, name: e.sessionName || e.sessionId });
+      }
+    }
+    streamSessions = [...sessions, ...extraSids].map(s => {
       const mine = entries.filter(e => e.sessionId === s.id);
       return { id: s.id, name: s.name || s.id, all: [], view: mine, entries: mine,
                start: 0, end: mine.length, el: null, headerEl: null };
@@ -1948,8 +1984,10 @@ function applyIndexResults(body, sessions, sessionNameById, mySeq, statusEl, res
       selectById('search-tool')?.value || '');
   }
   const toolSel = activeToolFilter();
+  const hasAgentSel = !!(selectById('search-agent')?.value);
   const rows = [];
   for (const h of hits) {
+    if (hasAgentSel && !sessionNameById.has(h.sid)) continue;
     // kind 词汇对齐前端 messageKind（user|agent|ai|tool）——索引片只有
     // message|tool 两档，message 的角色由 extra.role 投影（adapter 同源）。
     const kind = h.kind === 'tool' ? 'tool' : ((h.extra && h.extra.role) || 'ai');
@@ -1988,7 +2026,15 @@ function applyIndexResults(body, sessions, sessionNameById, mySeq, statusEl, res
   }
 
   lastTotal = typeof body.total === 'number' ? body.total : rows.length;
-  streamSessions = sessions.map(s => {
+  const extraSids = [];
+  const knownSids = new Set(sessions.map(s => s.id));
+  for (const r of rows) {
+    if (!knownSids.has(r.sessionId)) {
+      knownSids.add(r.sessionId);
+      extraSids.push({ id: r.sessionId, name: r.sessionName || r.sessionId });
+    }
+  }
+  streamSessions = [...sessions, ...extraSids].map(s => {
     const view = rows.filter(r => r.sessionId === s.id);
     return {
       id: s.id, name: s.name || s.id, all: [], view,
@@ -2139,16 +2185,21 @@ async function loadMoreSearch() {
     }
     if (!searchIndexPages) { p.more = false; return; }
     const url = indexPageUrl(searchIndexPages, p.cursor);
-    const cached = searchEtagCache.get(url);
-    const headers = { ...authHeaders() };
-    if (cached) headers['If-None-Match'] = cached.etag;
-    const resp = await searchFetch(url, { headers, signal: searchAbort?.signal });
-    let body = null;
-    if (resp.status === 304 && cached) body = cached.body;
-    else if (resp.ok) {
-      body = await resp.json();
-      const etag = resp.headers.get('ETag') || '';
-      if (etag && body) searchEtagCache.set(url, { etag, body });
+    let body = searchPageMemCache.get(url) || null;
+    if (!body) {
+      const cached = searchEtagCache.get(url);
+      const headers = { ...authHeaders() };
+      if (cached) headers['If-None-Match'] = cached.etag;
+      const resp = await searchFetch(url, { headers, signal: searchAbort?.signal });
+      if (resp.status === 304 && cached) body = cached.body;
+      else if (resp.ok) {
+        body = await resp.json();
+        const etag = resp.headers.get('ETag') || '';
+        if (etag && body) searchEtagCache.set(url, { etag, body });
+      }
+      if (body && Array.isArray(body.hits) && typeof body.total === 'number') {
+        searchPageMemCache.set(url, body);
+      }
     }
     if (mySeq !== searchSeq) return;
     if (!body || !Array.isArray(body.hits) || typeof body.total !== 'number') {

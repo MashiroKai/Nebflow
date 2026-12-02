@@ -213,7 +213,18 @@ class WebSocketRoutes(
     val broadcastWsSend = (json: io.circe.Json) => wsHub.broadcast(json)
     val recordingWsSend = makeRecordingWsSend(sessionId, broadcastWsSend)
     val agentIo = for
-      history <- sharedResources.sessionStore.loadMessagesForSession(sessionId)
+      rawHistory <- sharedResources.sessionStore.loadMessagesForSession(sessionId)
+      rb = nebflow.core.ResumeHandoff.rollbackToNormalBoundary(rawHistory)
+      _ <-
+        if rb.dropped.nonEmpty then
+          nebflow.core.ResumeHandoff
+            .recordRollbackEvidence(sessionId, rb, nebflow.core.ResumeHandoff.Cause.EngineRestart)
+            .handleErrorWith(_ => IO.unit) *>
+            sharedResources.sessionStore
+              .saveMessagesForSession(sessionId, rb.kept)
+              .handleErrorWith(_ => IO.unit)
+        else IO.unit
+      history = rb.kept
       metaOpt <- sharedResources.sessionStore.getSessionMeta(sessionId)
       agentDef <- resolveAgentDef(sessionId, metaOpt, sharedResources)
       modelOverrides <- sharedResources.sessionModelOverrides.get
