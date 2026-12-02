@@ -3630,11 +3630,19 @@ onMessage('browserWatchTicketResult', (msg) => {
     const hit = Object.values(bucket || {}).find((e) => e && e.sessionId === sid);
     if (hit && hit.name) { agentName = hit.name; break; }
   }
+  const session = String((msg && msg.session) || '').trim();
+  const tabId = String((msg && msg.tabId) || '').trim();
+  const tabKey = (session && tabId)
+    ? `browser-watch:${sid}:${session}:${tabId}`
+    : (session ? `browser-watch:${sid}:${session}` : `browser-watch:${sid}`);
   import('../canvas.js').then((c) => c.openWorkspaceItem({
-    id: `browser-watch:${sid}`,
+    id: tabKey,
     itemType: 'browser-watch',
     ticket: msg.ticket,
     agentSessionId: sid,
     agentName,
+    session,
+    tabId,
+    title: String((msg && msg.title) || '').trim(),
   })).catch(() => { /* canvas 腿失败 = 签未开，重按面板钮即可（票一次性，重铸无副作用） */ });
 });

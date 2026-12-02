@@ -2,8 +2,11 @@
 const disposers = new WeakMap();
 export default {
   name: 'browser-takeover', label: '浏览器人工接管', extensions: [], binary: false, priority: 0,
-  render(pane, ctx) { disposers.set(pane, mountBrowserTakeover(pane, ctx.ticket, ctx.correlationId)); },
-  dispose(pane) { disposers.get(pane)?.(); disposers.delete(pane); },
+  render(pane, ctx) {
+    pane.dataset.correlationId = String(ctx.correlationId || '');
+    disposers.set(pane, mountBrowserTakeover(pane, ctx.ticket, ctx.correlationId));
+  },
+  dispose(pane) { disposers.get(pane)?.(); disposers.delete(pane); delete pane.dataset.correlationId; },
 };
 import { onMessage, sendWsIfOpen } from '../ws.js';
 import { EVENTS } from '../events.js';
@@ -43,8 +46,17 @@ export function renderTakeoverCards(root) {
   }
 }
 
+export function watchTabKey(agentSessionId, session, tabId) {
+  const a = String(agentSessionId || '').trim();
+  const s = String(session || '').trim();
+  const t = String(tabId || '').trim();
+  if (s && t) return `browser-watch:${a}:${s}:${t}`;
+  if (s) return `browser-watch:${a}:${s}`;
+  return `browser-watch:${a}`;
+}
+
 let awaiting = false;
-export function requestBrowserTakeover(correlationId) {
+export function requestBrowserTakeover(correlationId, meta = {}) {
   if (awaiting) return;
   awaiting = true;
   const unsubscribe = onMessage('browserTakeoverTicketResult', async message => {
@@ -52,8 +64,25 @@ export function requestBrowserTakeover(correlationId) {
     unsubscribe();
     awaiting = false;
     if (message.error) { window.alert(message.error); return; }
+    const agentSessionId = String(message.agentSessionId || meta.agentSessionId || '').trim();
+    const session = String(message.session || meta.session || '').trim();
+    const tabId = String(message.tabId || meta.tabId || '').trim();
+    const title = String(message.title || meta.title || '').trim();
+    const url = String(message.url || meta.url || '').trim();
+    const id = agentSessionId ? watchTabKey(agentSessionId, session, tabId) : `browser-takeover:${correlationId}`;
     const { openWorkspaceItem } = await import('../canvas.js');
-    await openWorkspaceItem({ id: `browser-takeover:${correlationId}`, itemType: 'browser-takeover', correlationId, ticket: message.ticket });
+    await openWorkspaceItem({
+      id,
+      itemType: 'browser-takeover',
+      correlationId,
+      ticket: message.ticket,
+      agentSessionId,
+      session,
+      tabId,
+      title,
+      url,
+      pinned: true,
+    });
   });
   if (!sendWsIfOpen({ type: 'browserTakeoverTicket', correlationId })) {
     unsubscribe(); awaiting = false;
@@ -103,15 +132,15 @@ export function watchTakeoverState(correlationId, callback) {
 // （DOM 里无此通道——A4 前端半）；「接入接管」桥仅在途请求在场时出现（快照行
 // browserWatch.pendingRequest 为唯一读数，A5）；连接走只读 /ws/browser-watch
 // （start {ticket}，服务端 input/elements 一律拒）。接管态 = 现状全量，逐字节不动。
-export function mountBrowserWatch(pane, { ticket, agentSessionId, agentName } = {}) {
-  return mountBrowserViewer(pane, { mode: 'watch', ticket, agentSessionId, agentName });
+export function mountBrowserWatch(pane, { ticket, agentSessionId, agentName, session, tabId } = {}) {
+  return mountBrowserViewer(pane, { mode: 'watch', ticket, agentSessionId, agentName, session, tabId });
 }
 
 export function mountBrowserTakeover(pane, ticket, correlationId) {
   return mountBrowserViewer(pane, { mode: 'takeover', ticket, correlationId });
 }
 
-function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId, agentName }) {
+function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId, agentName, session, tabId }) {
   const watch = mode === 'watch';
   pane.classList.add('takeover-viewer');
   // 异常/终态轻量提示条（正常围观态零文字不显示，仅在异常/超时/断连时弹出）。
@@ -156,7 +185,9 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   bridge.title = t('browserWatch.bridge');
   bridge.hidden = true;
   let bridgeCorrelationId = '';
-  bridge.onclick = () => { if (bridgeCorrelationId) requestBrowserTakeover(bridgeCorrelationId); };
+  bridge.onclick = () => {
+    if (bridgeCorrelationId) requestBrowserTakeover(bridgeCorrelationId, { agentSessionId, agentName, session, tabId });
+  };
   let selecting = false;
   let select = null;
   let keyboard = null;
