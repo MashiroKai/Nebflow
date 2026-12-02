@@ -22,7 +22,7 @@ class WindowsLauncherEncodingTests(unittest.TestCase):
         text = p.read_text(encoding="utf-8-sig")
         self.assertIn("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8", text)
         self.assertIn("$OutputEncoding = [System.Text.Encoding]::UTF8", text)
-        self.assertIn("-Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8", text)
+        self.assertIn('"-Dstdout.encoding=UTF-8" "-Dstderr.encoding=UTF-8"', text)
 
     def test_install_ps1_embeds_utf8_cmd_and_ps1_wrappers_with_bom(self):
         p = ROOT / "release/install.ps1"
@@ -36,7 +36,7 @@ class WindowsLauncherEncodingTests(unittest.TestCase):
         # stand.ps1 block
         ps1_section = text.split("$wrapperContent = @\"", 1)[1].split("\"@", 1)[0]
         self.assertIn("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8", ps1_section)
-        self.assertIn("-Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8", ps1_section)
+        self.assertIn('"-Dstdout.encoding=UTF-8" "-Dstderr.encoding=UTF-8"', ps1_section)
 
     @unittest.skipUnless(os.name == "nt", "Windows-only PowerShell 5.1 host assertion")
     def test_install_ps1_banner_under_redirected_cp936_has_no_mojibake_or_qmarks(self):

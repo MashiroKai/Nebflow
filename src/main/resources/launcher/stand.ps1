@@ -88,5 +88,5 @@ if ($javaMajor -lt 21) {
     Write-Host "  Then re-run: stand <command>" -ForegroundColor Red
     exit 11
 }
-& $javaExe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 --add-opens java.base/java.lang=ALL-UNNAMED -jar $jar.FullName @args
+& $javaExe "-Dstdout.encoding=UTF-8" "-Dstderr.encoding=UTF-8" --add-opens java.base/java.lang=ALL-UNNAMED -jar $jar.FullName @args
 exit $LASTEXITCODE

@@ -46,7 +46,7 @@ class LauncherRefreshSpec extends FunSuite:
       )
       val newPs1 = new String(newPs1Bytes, 3, newPs1Bytes.length - 3, StandardCharsets.UTF_8)
       assert(newPs1.contains("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8"))
-      assert(newPs1.contains("-Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8"))
+      assert(newPs1.contains("\"-Dstdout.encoding=UTF-8\" \"-Dstderr.encoding=UTF-8\""))
 
       // Second run must be a no-op (no duplicate backups)
       val t2 = Instant.parse("2026-12-02T09:01:00Z")

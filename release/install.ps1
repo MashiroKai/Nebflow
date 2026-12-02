@@ -1062,7 +1062,7 @@ if (`$javaMajor -lt $JdkMajorRequired) {
     Write-Host "  Then re-run: $WrapperName <command>" -ForegroundColor Red
     exit 11
 }
-& `$javaExe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 --add-opens java.base/java.lang=ALL-UNNAMED -jar `$jar.FullName `$args
+& `$javaExe "-Dstdout.encoding=UTF-8" "-Dstderr.encoding=UTF-8" --add-opens java.base/java.lang=ALL-UNNAMED -jar `$jar.FullName `$args
 "@
 Set-Content -Path $wrapperPath -Value $wrapperContent -Encoding UTF8
 Write-Ok "Wrapper created: $wrapperPath"
