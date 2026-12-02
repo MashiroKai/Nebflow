@@ -224,17 +224,16 @@ try {
       && (!res.mobile ? (!!res.bandExitBtn && res.chunkAcceptBtn.w === res.bandExitBtn.w && res.chunkAcceptBtn.svgW === res.bandExitBtn.svgW) : true);
 
     const checkSemanticColors = (res) => !!res.chunkAcceptBtn && !!res.chunkRejectBtn
-      && !!res.bandAcceptBtn && !!res.bandRejectBtn
+      && !!res.bandAcceptBtn && !!res.bandRejectBtn && !!res.bandExitBtn
       && res.chunkAcceptBtn.color === res.expectAdd
       && res.chunkAcceptBtn.borderColor === res.expectAdd
       && res.chunkRejectBtn.color === res.expectDel
       && res.chunkRejectBtn.borderColor === res.expectDel
       && res.chunkAcceptBtn.color !== res.chunkRejectBtn.color
-      && res.bandAcceptBtn.color === res.expectAdd
-      && res.bandAcceptBtn.borderColor === res.expectAdd
-      && res.bandRejectBtn.color === res.expectDel
-      && res.bandRejectBtn.borderColor === res.expectDel
-      && res.bandAcceptBtn.color !== res.bandRejectBtn.color;
+      && res.bandAcceptBtn.color === res.bandExitBtn.color
+      && res.bandAcceptBtn.borderColor === res.bandExitBtn.borderColor
+      && res.bandRejectBtn.color === res.bandExitBtn.color
+      && res.bandRejectBtn.borderColor === res.bandExitBtn.borderColor;
 
     record(`S1-count-subbar-${theme}`, `浮动胶囊计数红绿与符号并存 (${theme})`, checkCounts(p.subbar), JSON.stringify(p.subbar));
     record(`S2-count-title-${theme}`, `标题胶囊计数红绿与符号并存 (${theme})`, checkCounts(p.title), JSON.stringify(p.title));
@@ -243,8 +242,8 @@ try {
       JSON.stringify({ accept: p.chunkAcceptBtn, reject: p.chunkRejectBtn, exit: p.bandExitBtn }));
     record(`S5-chunk-size-mobile-${theme}`, `手机逐条圆钮与底栏圆钮同尺寸 48px / 图标 18px (${theme})`, checkChunkSize(pm, 48),
       JSON.stringify({ accept: pm.chunkAcceptBtn, reject: pm.chunkRejectBtn, exit: pm.bandExitBtn }));
-    record(`S6-semantic-color-${theme}`, `逐条与底栏接受绿/拒绝红且图标描边同色 (${theme})`, checkSemanticColors(p),
-      JSON.stringify({ chunkA: p.chunkAcceptBtn, chunkR: p.chunkRejectBtn, bandA: p.bandAcceptBtn, bandR: p.bandRejectBtn }));
+    record(`S6-semantic-color-${theme}`, `逐条接受绿/拒绝红同色，底栏回归规范 canvas 按钮样式 (${theme})`, checkSemanticColors(p),
+      JSON.stringify({ chunkA: p.chunkAcceptBtn, chunkR: p.chunkRejectBtn, bandA: p.bandAcceptBtn, bandR: p.bandRejectBtn, exit: p.bandExitBtn }));
     record(`S0-health-${theme}`, `零 pageerror (${theme})`, errors.length === 0, JSON.stringify(errors));
 
     if (theme === 'dark') {
