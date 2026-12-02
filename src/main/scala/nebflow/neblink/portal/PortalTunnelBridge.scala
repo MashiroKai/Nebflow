@@ -22,6 +22,8 @@ import java.util.concurrent.{
   TimeoutException
 }
 
+import scala.concurrent.duration.*
+
 /**
  * Portal frame bridge for ONE relay WebSocket connection (phase 3a design
  * sections 3.1-3.5): consumes the downlink contract frames
@@ -529,26 +531,25 @@ private[neblink] final class PortalTunnelBridge(
     headers: Option[PortalWireCodec.Headers],
     cycle: WsCycle
   ): IO[WebSocket] =
-    IO {
-      val client = HttpClient
-        .newBuilder()
-        .version(HttpClient.Version.HTTP_1_1)
-        // Loopback call: a system proxy must never intercept it (same face as
-        // the relay tunnel's client — a proxied environment answered the
-        // loopback ws connect with ConnectException).
-        .proxy(java.net.ProxySelector.of(null))
-        .connectTimeout(java.time.Duration.ofSeconds(LocalConnectTimeoutSec))
-        .build()
-      val builder = client.newWebSocketBuilder()
-      subprotocol.foreach(builder.subprotocols(_))
-      headers.foreach(h => wsHandshakeHeaders(h).foreach { (name, value) => builder.header(name, value) })
-      // Stage C: self-signed tunnel-origin mark on the loopback handshake —
-      // the WS face has no mechanical origin signal (the socket IS loopback),
-      // so this header is the tunnel discriminator GatewayAuth consumes. A
-      // client-supplied same-named header never survives wsHandshakeHeaders.
-      TunnelOriginMark.injectHeader.foreach { (name, v) => builder.header(name, v) }
-      builder.buildAsync(URI.create(uri), new LocalWsListener(cycle))
-    }.flatMap(cf => IO.fromCompletableFuture(IO(cf)))
+    // 阶段 1 收编（2026-12-02）：HttpClient+WebSocketBuilder 构造进层
+    // （`HttpFaces.wsConnect`——HTTP/1.1、回环直连 `of(null)`、LocalConnectTimeoutSec）。
+    // 本类不再有任何拨号构造面；完成语义留腿（IO.fromCompletableFuture，无显式 .get）。
+    IO(
+      nebflow.net.HttpFaces.wsConnect(
+        nebflow.net.WsConnectRequest(
+          uri = URI.create(uri),
+          listener = new LocalWsListener(cycle),
+          subprotocol = subprotocol,
+          // Stage C: self-signed tunnel-origin mark on the loopback handshake —
+          // the WS face has no mechanical origin signal (the socket IS loopback),
+          // so this header is the tunnel discriminator GatewayAuth consumes. A
+          // client-supplied same-named header never survives wsHandshakeHeaders.
+          headers = headers.toList.flatMap(wsHandshakeHeaders) ++ TunnelOriginMark.injectHeader.toList,
+          connectTimeout = LocalConnectTimeoutSec.seconds,
+          version = Some(HttpClient.Version.HTTP_1_1)
+        )
+      )
+    ).flatMap(cf => IO.fromCompletableFuture(IO(cf)))
 
   private def startPumps(cycle: WsCycle): IO[Unit] =
     downPumpLoop(cycle).start.flatMap(f => IO(cycle.downPump.set(Some(f)))) *>

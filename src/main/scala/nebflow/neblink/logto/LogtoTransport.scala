@@ -3,7 +3,7 @@ package nebflow.neblink.logto
 import cats.effect.IO
 import io.circe.syntax.*
 import io.circe.{Json, parser}
-import nebflow.neblink.core.{OutboundHttpClients, Protocol, *}
+import nebflow.neblink.core.{Protocol, *}
 
 import java.net.http.{HttpRequest, HttpResponse}
 import java.net.{URI, URLEncoder}
@@ -176,7 +176,7 @@ object LogtoTransport:
    */
   val jdkSend: Send = req =>
     IO.blocking {
-      val client = OutboundHttpClients.client(OutboundHttpClients.Policy.Direct15s)
+      val client = nebflow.net.HttpFaces.httpClient(nebflow.net.HttpFaces.outboundDirect15s)
       val builder = HttpRequest
         .newBuilder()
         .uri(URI.create(req.url))
