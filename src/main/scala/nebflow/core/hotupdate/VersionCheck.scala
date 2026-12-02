@@ -1,7 +1,10 @@
 package nebflow.core.hotupdate
 
 import cats.effect.IO
+import nebflow.net.HttpFaces
 import nebflow.shared.Branding
+
+import scala.concurrent.duration.*
 
 /**
  * 版本指针读取与比对——**单一实现**。
@@ -50,9 +53,9 @@ object VersionCheck:
   def fetchRaw(url: String): IO[Option[String]] =
     IO.blocking {
       try
-        val conn = java.net.URI.create(url).toURL.openConnection()
-        conn.setConnectTimeout(5000)
-        conn.setReadTimeout(5000)
+        val conn = HttpFaces.urlConnection(
+          HttpFaces.UrlConnRequest(java.net.URI.create(url).toURL, Some(5.seconds), Some(5.seconds))
+        )
         val raw =
           new String(conn.getInputStream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).trim
         if raw.nonEmpty then Some(raw) else None
