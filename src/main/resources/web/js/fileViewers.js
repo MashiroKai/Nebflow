@@ -37,12 +37,43 @@ import largeTextViewer from './viewers/largeText.js';
 
 const registry = new Map();  // itemType → viewer protocol object
 
+let builtInsRegistered = false;
+function ensureBuiltIns() {
+  if (builtInsRegistered) return;
+  builtInsRegistered = true;
+  for (const viewer of [
+    codeViewer, jsonViewer, csvViewer,
+    markdownViewer, yamlViewer, htmlViewer, browserTakeoverViewer, browserWatchViewer,
+    imageViewer, pdfViewer, docxViewer, xlsxViewer, pptxViewer, epubViewer, mobiViewer,
+    videoViewer,
+  ]) {
+    // The built-in viewer modules predate the ViewerProtocol typedef and
+    // destructure ctx fields with locally-required shapes — cast at this
+    // boundary; new viewers should conform to ViewerProtocol directly.
+    registry.set(/** @type {import('./utils.js').ViewerProtocol} */ (viewer).name, /** @type {import('./utils.js').ViewerProtocol} */ (viewer));
+  }
+}
+
 /**
  * Register (or overwrite) a viewer. name = itemType it handles.
  * @param {import('./utils.js').ViewerProtocol} viewer
  */
 export function registerViewer(viewer) {
+  ensureBuiltIns();
   registry.set(viewer.name, viewer);
+}
+
+/** @returns {string[]} */
+export function registeredViewerNames() {
+  ensureBuiltIns();
+  return [...registry.keys()];
+}
+
+if (typeof window !== 'undefined') {
+  /** @type {any} */ (window).__nfFileViewers = {
+    names: registeredViewerNames,
+    itemTypeForFileName: (/** @type {string} */ f) => itemTypeForFileName(f),
+  };
 }
 
 // ── Viewer teardown (阅读/编辑体验优化批 2026-11-01) ──────────────────────
@@ -79,20 +110,9 @@ export function disposeViewer(pane) {
   }
 }
 
-function registerBuiltIns() {
-  for (const viewer of [
-    codeViewer, jsonViewer, csvViewer,
-    markdownViewer, yamlViewer, htmlViewer, browserTakeoverViewer, browserWatchViewer,
-    imageViewer, pdfViewer, docxViewer, xlsxViewer, pptxViewer, epubViewer, mobiViewer,
-    videoViewer,
-  ]) {
-    // The built-in viewer modules predate the ViewerProtocol typedef and
-    // destructure ctx fields with locally-required shapes — cast at this
-    // boundary; new viewers should conform to ViewerProtocol directly.
-    registerViewer(/** @type {import('./utils.js').ViewerProtocol} */ (viewer));
-  }
-}
-registerBuiltIns();
+// Register built-ins after all modules in the bundle chunk finish evaluating
+// (breaks static-cycle TDZ on browserTakeoverViewer when esbuild splits chunks).
+if (typeof queueMicrotask === 'function') queueMicrotask(ensureBuiltIns);
 
 /**
  * File name → viewer itemType，判据 = **注册表自身**各 viewer 声明的 `extensions`。
@@ -108,6 +128,7 @@ registerBuiltIns();
  *   （它是未知文本类型的注册表回落项），故不在此返回 'code'。
  */
 export function itemTypeForFileName(fileName) {
+  ensureBuiltIns();
   const m = /\.([A-Za-z0-9]+)\s*$/.exec(String(fileName || ''));
   if (!m) return null;
   const ext = '.' + m[1].toLowerCase();
@@ -155,6 +176,7 @@ function renderViewerError(pane, ctx, err) {
  * @param {import('./utils.js').ViewerContext} ctx
  */
 export async function renderFile(pane, ctx) {
+  ensureBuiltIns();
   // 上一个 viewer 的资源先卸（重渲/切格式都会走到这里）：协议新增的可选
   // dispose(pane) 是唯一出口，未实现的 viewer 等于「pane 之外无残留」。
   disposeViewer(pane);

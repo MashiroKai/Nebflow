@@ -59,7 +59,7 @@ object NeblinkEnrollment:
           case RootLayer.Account(_, owner, _) =>
             Some(
               s"account-switch-requires-logout: this engine is currently running as '$owner'; " +
-                "switch accounts with 'stand switch', or run 'stand logout' first"
+                "switch accounts with 'stand account switch', or run 'stand logout' first"
             )
           case RootLayer.Flat(_, _) => None
           // 首次登录切根（步骤 1）：未登录层在显式用户登录且携带有效 sub 时放行，

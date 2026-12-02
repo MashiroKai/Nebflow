@@ -523,13 +523,11 @@ object WeixinSidecarSupervisor:
       .flatMap(l => Try(l.toLong).toOption.filter(_ > 0))
 
   /** Probe failures read as their safe direction — never a raise past the seam.
-    * The connection constructions live in `nebflow/net/LoopbackProbes` (the
-    * outbound gate allows connection clients only inside the net layer —
-    * net-layer-followups, 2026-12-02: the loopback probe bodies moved there
-    * verbatim, behavior unchanged). */
-  private def livePortProbe: PortProbe = port => nebflow.net.LoopbackProbes.portListening(port)
+    * Delegated to `nebflow.net.NetLayer.production.selfCheck` (stage 4 absorbed
+    * `LoopbackProbes` into `NetLayer.selfCheck`, behavior unchanged). */
+  private def livePortProbe: PortProbe = port => nebflow.net.NetLayer.production.selfCheck.portListening(port)
 
-  private def liveHealthProbe: HealthProbe = port => nebflow.net.LoopbackProbes.healthzOk(port)
+  private def liveHealthProbe: HealthProbe = port => nebflow.net.NetLayer.production.selfCheck.healthzOk(port)
 
   val LiveDeps: Deps = Deps(livePortProbe, liveHealthProbe, liveSpawner, () => System.currentTimeMillis(), ms => Thread.sleep(ms))
 

@@ -77,6 +77,7 @@ import { initHotStampWatch } from './hotStamp.js'; // 台账 #919：热更新地
 // （`mergeFreeze` 按后端权威块的 asOf 定序，允许「不再冻结」降级）。
 import { mergeFreeze } from './freezeState.js';
 import { connect, onMessage, sendWs, onReconnect } from './ws.js';
+import { syncFavoritesFromEngine, handleFavoritesChangedFrame } from './canvasFavorites.js';
 import {
   setBusy, clearBusy, clearStatus,
   renderUserBubble, renderInjectedBubble, appendAiText, finishAi,
@@ -85,7 +86,7 @@ import {
   feedBusyWatchdog, removeStillProcessingNotice,
   renderSystemBubble, renderRetryStatus, clearRetryStatus,
   renderCompactDoneCard,
-  showOptions, renderAskUser, renderPermissionPrompt, closeAskUserCard,
+  showOptions, renderAskUser, renderPermissionPrompt, closeAskUserCard, markPermissionCardTimedOut,
   renderModelUnavailable,
   reclaimAskUserCards,
   renderAttachmentPreview,
@@ -2080,6 +2081,13 @@ onMessage('askUserClosed', (msg) => {
   removePendingAsk(msg.requestId);
 });
 
+// permission-card-timeout 批（2026-12-02）：权限等待超时后不作废卡片——只更新
+// 提示文案（「等待已超时，你仍可以答复，答复会迟到送达」），按钮保持可点。
+onMessage('askPermissionTimedOut', (msg) => {
+  if (!msg || !msg.requestId) return;
+  markPermissionCardTimedOut(msg.sessionId, msg.requestId);
+});
+
 // askucancel 批位2（2026-10-08）：卡上/渠道取消的裁决回执（{type, ok, requestId,
 // state, error?}，state ∈ cancelled/unknown/not-ask-user/no-hub/bad-request）。
 // ok=true 的关卡面已由 askUserClosed 广播先行承载（引擎序：hub 先广播后回执，
@@ -2188,6 +2196,7 @@ onMessage('askPermission', (msg, view) => {
     if (view) {
       reclaimAskUserCards(view.dom.chat, msg.requestId);
       renderPermissionPrompt(msg.toolName, msg.summary, msg.input, msg.sessionId, msg.dangerLevel, msg.sourceAgent, msg.sourceSession, msg.sourceTeam, msg.requestId, msg.safetyMode, msg.retargetedFrom, msg.permDetail);
+      if (msg.timedOut) markPermissionCardTimedOut(msg.sessionId, msg.requestId);
     }
     // 无视图（非活动会话）：不再重复落盘（后端历史已有该行），快照清扫与重放腿
     // 会把卡面带到正确的终态——这里静默返回即可。
@@ -2195,6 +2204,7 @@ onMessage('askPermission', (msg, view) => {
   }
   if (view) {
     renderPermissionPrompt(msg.toolName, msg.summary, msg.input, msg.sessionId, msg.dangerLevel, msg.sourceAgent, msg.sourceSession, msg.sourceTeam, msg.requestId, msg.safetyMode, msg.retargetedFrom, msg.permDetail);
+    if (msg.timedOut) markPermissionCardTimedOut(msg.sessionId, msg.requestId);
   } else if (sid) {
     // Non-active session: persist so it can be restored on session switch
     saveMsg({ type: 'askPermission', toolName: msg.toolName, summary: msg.summary, input: msg.input, dangerLevel: msg.dangerLevel, sourceAgent: msg.sourceAgent, sourceSession: msg.sourceSession, sourceTeam: msg.sourceTeam, requestId: msg.requestId, safetyMode: msg.safetyMode, retargetedFrom: msg.retargetedFrom, permDetail: msg.permDetail }, sid);
@@ -4322,6 +4332,11 @@ onMessage('bgRateAlert', (msg) => {
   import('./modal.js').then((m) => m.showToast(t('bg.rateAlert', params), 'info')).catch(() => {});
 });
 
+onMessage('authoritativeFileReverted', (msg) => {
+  const text = msg.message || `会话 ${msg.agent || msg.sessionId || ''} 修改了权威文件 ${msg.file || ''}，已自动撤回`;
+  import('./modal.js').then((m) => m.showToast(text, 'error')).catch(() => {});
+});
+
 // --- /ask command ---
 import { selectionAskFrame, selectionExplainFrame, initSelectionAsk } from './selectionAsk.js';
 // 选区解释（r2 批 2026-11-23）：小模型一次解释的回包（非 /ask 会话帧）。
@@ -5759,6 +5774,9 @@ initRootNameProbe();
 // 信号——执行到这里 = 模块图 + vendor 全局 + 壳装配全部落地（本文件体顶端
 // await waitForGlobals 已把 vendor 面纳入同一门槛），入场揭幕等的就是这条。
 try { window.__nfEntry && window.__nfEntry.mark && window.__nfEntry.mark('ui', 'done'); } catch (_) {}
+onMessage('canvasFavoritesChanged', (msg) => { void handleFavoritesChangedFrame(msg); });
+onReconnect((isReconnect) => { if (isReconnect) void syncFavoritesFromEngine({ force: true }); });
+void syncFavoritesFromEngine();
 connect();
 chatViews.primary.dom.input.focus();
 

@@ -313,6 +313,17 @@ final class DbHandle private[db] (
       finally writeGate.release()
     finally g.release()
 
+  /**
+   * 持全局写闸（`writeGate`）并刷盘 Batched 脏页后执行一致快照回调（host-migration 批）。
+   * 全部写入路径最终都经 `writeGate`，因此持此锁即可在运行中安全拷贝 `events/` 与 `seq/counter.json`。
+   */
+  def withWriteGateSnapshot[A](f: Path => A): A =
+    writeGate.acquire()
+    try
+      flushSync()
+      f(dbRoot)
+    finally writeGate.release()
+
   // ── 测试面钩子（private[db]；V5/V6/V8/V9 的 kill-9 模拟）───────────────────
   /** 模拟 kill -9：OS 锁先行消失、不做优雅 flush/close（Batched 档允许丢批）。 */
   private[db] def simulateCrash(): Unit = instanceLock.release()

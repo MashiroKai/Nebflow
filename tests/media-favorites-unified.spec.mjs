@@ -89,6 +89,21 @@ const server = http.createServer((req, res) => {
     </body></html>`);
     return;
   }
+  if (p === '/api/canvas-favorites/mutate' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      try {
+        const parsed = JSON.parse(body || '{}');
+        const entry = parsed.entry || {};
+        if (parsed.op === 'add' && entry.path) serverFavs = [entry, ...serverFavs.filter((e) => e.path !== entry.path)];
+        else if (parsed.op === 'remove' && entry.path) serverFavs = serverFavs.filter((e) => e.path !== entry.path);
+      } catch { /* ignore */ }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, list: serverFavs }));
+    });
+    return;
+  }
   if (p === '/api/canvas-favorites') {
     if (req.method === 'PUT') {
       let body = '';

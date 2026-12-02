@@ -9,8 +9,9 @@
 // 纯逻辑（增删/去重/归一化）在 canvasFavoritesCore.js；本文件只做 IO 与 DOM。
 import { key } from './branding.js';
 import { t } from './i18n.js';
+import { showToast } from './modal.js';
 import {
-  normalizeList, isFavorited, toggleFavorite, FAVORITES_MAX,
+  normalizeList, isFavorited, toggleFavorite, addFavorite, removeFavorite, FAVORITES_MAX,
 } from './canvasFavoritesCore.js';
 
 export { FAVORITES_MAX };
@@ -39,12 +40,26 @@ function readRaw() {
 function remember(list) {
   cache = list;
   cacheRaw = readRaw();
-}/** 一次性同步的 promise（mount 多处调用，只发一次 GET）。 */
+}
+
+/** 一次性同步的 promise（mount 多处调用，只发一次 GET；force=true 时强制重拉）。 */
 let syncPromise = null;
+let hasSyncedOnce = false;
+let remoteVersion = 0;
+let mutationQueue = Promise.resolve();
+let inFlightMutations = 0;
 
 function favoritesAuthHeaders() {
   const tok = localStorage.getItem(key('token')) || '';
   return tok ? { Authorization: `Bearer ${tok}` } : {};
+}
+
+function applyFavoritesView(list) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+  } catch (_) { /* 配额/隐私模式：镜像失效不影响内存与引擎真源 */ }
+  remember(list);
+  window.dispatchEvent(new CustomEvent(FAVORITES_CHANGE_EVENT));
 }
 
 /** @returns {FavoriteEntry[]} */
@@ -60,102 +75,142 @@ export function loadFavorites() {
   }
 }
 
-/** 写回：缓存 + 本地镜像 + 引擎（best-effort；引擎不可达时本地仍生效，下次同步再推）。
- *  @param {FavoriteEntry[]} list */
-function saveFavorites(list) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
-  } catch (_) { /* 配额/隐私模式：镜像失效不影响引擎真源 */ }
-  remember(list);
-  window.dispatchEvent(new CustomEvent(FAVORITES_CHANGE_EVENT));
-  void fetch('/api/canvas-favorites', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...favoritesAuthHeaders() },
-    body: JSON.stringify({ list }),
-  }).catch(() => { /* 离线：本地缓存仍是当前视图，下次同步回推 */ });
-}
-
 /**
- * 与引擎同步（一次性，幂等）。GET 得真源；若引擎为空而本地镜像有条目（旧版 localStorage
- * 收藏），整表迁入引擎（一次性迁移，之后以引擎为准）。引擎不可达 ⇒ 保留本地视图，不抛错。
+ * 与引擎同步（启动即尽早调用；force=true 时用于 WS 推送后强制重拉）。
+ * 仅在「首次同步且网关为空、本地有旧镜像」时执行一次带版本校验的迁移 PUT；
+ * 其余情况一律以网关真源为准，禁止空表/旧表整表覆盖。
+ * @param {{ force?: boolean }} [opts]
  * @returns {Promise<void>}
  */
-export function syncFavoritesFromEngine() {
-  if (syncPromise) return syncPromise;
-  syncPromise = (async () => {
+export function syncFavoritesFromEngine(opts = {}) {
+  const force = Boolean(opts && opts.force);
+  if (!force && syncPromise) return syncPromise;
+  const run = (async () => {
     try {
-      const resp = await fetch('/api/canvas-favorites', { headers: favoritesAuthHeaders() });
+      const resp = await fetch('/api/canvas-favorites', {
+        headers: favoritesAuthHeaders(),
+        credentials: 'same-origin',
+      });
       if (!resp.ok) return;
       const data = await resp.json();
       const remote = normalizeList(data && data.list);
+      const serverVer = Number.isFinite(data && data.version) ? Number(data.version) : 0;
       const local = loadFavorites();
-      if (!remote.length && local.length) {
-        // 迁移：旧 localStorage 收藏 → 引擎（仅一次；此后引擎为空也不再回填本地）。
-        remember(local);
-        await fetch('/api/canvas-favorites', {
+      if (!hasSyncedOnce && !remote.length && local.length) {
+        // 唯一保留的整表写场景：首次启动且网关真源为空时，将旧 localStorage 迁入引擎（带版本+非空校验）。
+        hasSyncedOnce = true;
+        remoteVersion = serverVer;
+        const migResp = await fetch('/api/canvas-favorites', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json', ...favoritesAuthHeaders() },
-          body: JSON.stringify({ list: local }),
+          credentials: 'same-origin',
+          body: JSON.stringify({ list: local, expectedVersion: serverVer, ifEmpty: true }),
         });
+        if (migResp.status === 409) {
+          const conflictData = await migResp.json().catch(() => null);
+          const authoritative = normalizeList(conflictData && conflictData.list);
+          if (Number.isFinite(conflictData && conflictData.version)) remoteVersion = Number(conflictData.version);
+          applyFavoritesView(authoritative);
+          return;
+        }
+        if (migResp.ok) {
+          const okData = await migResp.json().catch(() => null);
+          if (Number.isFinite(okData && okData.version)) remoteVersion = Number(okData.version);
+        }
+        remember(local);
         return;
       }
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(remote)); } catch (_) { /* 镜像可失效 */ }
-      remember(remote);
-      window.dispatchEvent(new CustomEvent(FAVORITES_CHANGE_EVENT));
+      hasSyncedOnce = true;
+      remoteVersion = serverVer;
+      applyFavoritesView(remote);
     } catch (_) {
       // 引擎不可达：沿用本地镜像视图（离线可读）。
     }
   })();
-  return syncPromise;
+  syncPromise = run;
+  return run;
 }
 
-/** 按 path 切换收藏（桌面钮与列表共用的唯一写入口）。
- *  @param {{ path: string, title?: string }} item @returns {boolean} 切换后是否为已收藏 */
+/** WS `canvasFavoritesChanged` 推送处理：若版本更新则重新拉取真源并触发 FAVORITES_CHANGE_EVENT。 */
+export function handleFavoritesChangedFrame(msg) {
+  const pushedVer = Number.isFinite(msg && msg.version) ? Number(msg.version) : -1;
+  if (pushedVer >= 0 && pushedVer <= remoteVersion && hasSyncedOnce) return Promise.resolve();
+  return syncFavoritesFromEngine({ force: true });
+}
+
+/** 单条变更持久化（串行队列 + resp.ok 校验 + 失败回滚与提示，绝不静默吞错）。 */
+function enqueueSingleMutation(op, entry, rollbackFn) {
+  inFlightMutations += 1;
+  const task = mutationQueue.then(async () => {
+    try {
+      const resp = await fetch('/api/canvas-favorites/mutate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...favoritesAuthHeaders() },
+        credentials: 'same-origin',
+        body: JSON.stringify({ op, entry }),
+      });
+      if (!resp.ok) throw new Error(`Favorites mutate failed (${resp.status})`);
+      const data = await resp.json().catch(() => null);
+      hasSyncedOnce = true;
+      if (data && Number.isFinite(data.version)) remoteVersion = Number(data.version);
+      if (data && Array.isArray(data.list) && inFlightMutations <= 1) {
+        applyFavoritesView(normalizeList(data.list));
+      }
+      return true;
+    } catch (_) {
+      rollbackFn();
+      showToast(t('canvas.fav.saveFailed'), 'error');
+      return false;
+    } finally {
+      inFlightMutations = Math.max(0, inFlightMutations - 1);
+    }
+  });
+  mutationQueue = task.then(() => undefined, () => undefined);
+  return task;
+}
+
+/** 按 path 从收藏页移除（单条变更接口 + 失败回滚与提示）。 */
 const pendingPageRemovals = new Set();
-let pageRemovalQueue = Promise.resolve();
 export async function removeFavoriteFromPage(entry) {
   if (pendingPageRemovals.has(entry.path)) return false;
   pendingPageRemovals.add(entry.path);
-  const previous = pageRemovalQueue;
-  /** @type {() => void} */
-  let release = () => {};
-  pageRemovalQueue = new Promise((resolve) => { release = resolve; });
-  await previous;
   const before = loadFavorites().slice();
-  if (!isFavorited(before, entry.path)) { pendingPageRemovals.delete(entry.path); release(); return true; }
-  const next = before.filter((item) => item.path !== entry.path);
-  const updateView = (list) => {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(list)); } catch (_) { /* cache still works */ }
-    remember(list);
-    window.dispatchEvent(new CustomEvent(FAVORITES_CHANGE_EVENT));
-  };
-  updateView(next);
+  if (!isFavorited(before, entry.path)) { pendingPageRemovals.delete(entry.path); return true; }
+  const idx = before.findIndex((item) => item.path === entry.path);
+  const next = removeFavorite(before, entry.path);
+  applyFavoritesView(next);
   try {
-    const response = await fetch('/api/canvas-favorites', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', ...favoritesAuthHeaders() },
-      body: JSON.stringify({ list: next }),
+    return await enqueueSingleMutation('remove', { path: entry.path }, () => {
+      const current = loadFavorites();
+      if (!isFavorited(current, entry.path)) {
+        const restored = current.slice();
+        restored.splice(Math.min(Math.max(0, idx), restored.length), 0, entry);
+        applyFavoritesView(restored);
+      }
     });
-    if (!response.ok) throw new Error('Favorites save failed');
-    return true;
-  } catch (_) {
-    const current = loadFavorites();
-    if (!isFavorited(current, entry.path)) {
-      const restored = current.slice();
-      restored.splice(Math.min(before.findIndex((item) => item.path === entry.path), restored.length), 0, entry);
-      updateView(restored);
-    }
-    window.__showToast?.(t('canvas.fav.saveFailed'), 'error');
-    return false;
   } finally {
     pendingPageRemovals.delete(entry.path);
-    release();
   }
 }
 
+/** 按 path 切换收藏（桌面钮与列表共用的唯一写入口；单条增删 + 失败回滚）。
+ *  @param {{ path: string, title?: string }} item @returns {boolean} 切换后是否为已收藏 */
 export function toggleFavoritePath(item) {
-  const { list, favorited } = toggleFavorite(loadFavorites(), item, Date.now());
-  saveFavorites(list);
+  const before = loadFavorites().slice();
+  const wasOn = isFavorited(before, item.path);
+  const prevEntry = wasOn ? before.find((e) => e.path === item.path) : null;
+  const { list, favorited } = toggleFavorite(before, item, Date.now());
+  applyFavoritesView(list);
+  const entryPayload = favorited
+    ? (list.find((e) => e.path === item.path) || { path: item.path, title: item.title || '', savedAt: Date.now() })
+    : { path: item.path };
+  void enqueueSingleMutation(favorited ? 'add' : 'remove', entryPayload, () => {
+    const cur = loadFavorites();
+    const rolled = favorited
+      ? removeFavorite(cur, item.path)
+      : addFavorite(cur, prevEntry || item, prevEntry ? prevEntry.savedAt : Date.now());
+    applyFavoritesView(rolled);
+  });
   return favorited;
 }
 

@@ -466,7 +466,7 @@ private[gateway] object AuthRoutes:
                                 DeviceCredential.readAccountSubOnly.flatMap { existing =>
                                   // 步骤 2 收口（2026-12-02）：绝不在 A 进程内热写 B 凭据，
                                   // takeover 不再绕过 account-mismatch（本地已有账号或处于 Account(A)
-                                  // 根时一律 409 拒绝并引导使用 stand switch 或先 stand logout）。
+                                  // 根时一律 409 拒绝并引导使用 stand account switch 或先 stand logout）。
                                   val accountRefusal = DeviceCredential
                                     .accountRefusal(existing, incomingSub)
                                     .orElse(
@@ -488,9 +488,9 @@ private[gateway] object AuthRoutes:
                                       }
                                       val refusalMsg = activeOwner match
                                         case Some(acct) =>
-                                          s"当前以 $acct 运行；切号用 stand switch，或先 stand logout 再登录"
+                                          s"当前以 $acct 运行；切号用 stand account switch，或先 stand logout 再登录"
                                         case None =>
-                                          "本机已登录的账号无法确认或与当前账号不同；切号用 stand switch，或先 stand logout 再登录"
+                                          "本机已登录的账号无法确认或与当前账号不同；切号用 stand account switch，或先 stand logout 再登录"
                                       logger.warn(s"event=browser_auth_account_refused reason=$reason") *>
                                         pkceLogin.fail(slotId, refusalMsg) *>
                                         htmlResponse(
