@@ -323,12 +323,13 @@ export function openFavoritesPage(opts = {}) {
   if (current) return;
   const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const built = buildPage(() => closeFavoritesPage(), opts.onOpened);
+  built.el.tabIndex = -1;
+  built.el.style.outline = 'none';
   document.body.appendChild(built.el);
   current = { ...built, previousFocus };
   requestAnimationFrame(() => {
     built.el.classList.add('is-open');
-    const back = built.el.querySelector('.mobile-back-btn');
-    if (back instanceof HTMLElement) back.focus();
+    built.el.focus({ preventScroll: true });
   });
   document.addEventListener('keydown', onKey);
   void syncFavoritesFromEngine();   // 打开即与引擎真源对齐（同步完成派发变更 ⇒ 页内重绘）

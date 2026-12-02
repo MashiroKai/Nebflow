@@ -370,6 +370,8 @@ function ensureDom() {
   if (overlayEl) { syncMobileLightboxFabs(); return; }
   overlayEl = document.createElement('div');
   overlayEl.className = 'nf-lightbox';
+  overlayEl.tabIndex = -1;
+  overlayEl.style.outline = 'none';
   overlayEl.setAttribute('role', 'dialog');
   overlayEl.setAttribute('aria-modal', 'true');
 
@@ -787,7 +789,7 @@ export function openDiagramLightbox(svg) {
     pushLayer(overlayEl, { name: 'lightbox' });
     document.body.classList.add('nf-lightbox-open');
   }
-  overlayEl.querySelector('.nf-lightbox-close').focus();
+  overlayEl.focus({ preventScroll: true });
 }
 
 /**
@@ -812,7 +814,7 @@ export function openLightbox(src, alt, path) {
   // B4：看图大图 = 第 9 个壳（body 级 overlay）。入层栈 ⇒ Tab 不跑到背后的画布。
   pushLayer(overlayEl, { name: 'lightbox' });
   document.body.classList.add('nf-lightbox-open');
-  overlayEl.querySelector('.nf-lightbox-close').focus();
+  overlayEl.focus({ preventScroll: true });
 }
 
 /**
@@ -1276,7 +1278,7 @@ export function openImageGallery(items, index) {
     pushLayer(overlayEl, { name: 'lightbox' });
     document.body.classList.add('nf-lightbox-open');
   }
-  overlayEl.querySelector('.nf-lightbox-close').focus();
+  overlayEl.focus({ preventScroll: true });
   return true;
 }
 

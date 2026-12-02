@@ -87,6 +87,9 @@ const MEASURE_CHROME = (spec) => {
         cw: el.clientWidth,
         sh: el.scrollHeight,
         ch: el.clientHeight,
+        focusVisible: el.matches(':focus-visible'),
+        outlineW: parseFloat(cs.outlineWidth) || 0,
+        outlineStyle: cs.outlineStyle,
         text: (el.textContent || '').trim().slice(0, 40),
       };
     }
@@ -316,6 +319,9 @@ try {
               if (m.left.radius !== '50%' && m.left.radius !== '999px') failures.push(`${tag} 左按钮圆角 ${m.left.radius} 非圆形`);
               if (m.left.shadow !== 'none') failures.push(`${tag} 左按钮带多余阴影 ${m.left.shadow}`);
               if (!m.left.blur || m.left.blur === 'none') failures.push(`${tag} 左按钮无毛玻璃`);
+              if (m.left.focusVisible || (m.left.outlineStyle !== 'none' && m.left.outlineW > 0)) {
+                failures.push(`${tag} 左按钮打开时不得自动出现焦点环 (focusVisible=${m.left.focusVisible}, outline=${m.left.outlineW}px ${m.left.outlineStyle})`);
+              }
               if (Math.abs(m.left.top - 16) > 1 || Math.abs(m.left.left - 16) > 1) failures.push(`${tag} 左按钮位置 top=${m.left.top} left=${m.left.left} !== 16`);
             }
           }
@@ -334,6 +340,9 @@ try {
           if (sc.right && m.right) {
             if (Math.abs(m.right.top - 16) > 2 || Math.abs(m.right.rightGap - 16) > 2) {
               failures.push(`${tag} 右动作槽位置 top=${m.right.top} rightGap=${m.right.rightGap} !== 16`);
+            }
+            if (m.right.focusVisible || (m.right.outlineStyle !== 'none' && m.right.outlineW > 0)) {
+              failures.push(`${tag} 右动作钮打开时不得自动出现焦点环 (focusVisible=${m.right.focusVisible}, outline=${m.right.outlineW}px ${m.right.outlineStyle})`);
             }
             if (overlap(m.capsule, m.right)) failures.push(`${tag} 胶囊与右动作槽重叠`);
           }
