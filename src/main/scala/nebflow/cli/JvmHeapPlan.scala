@@ -61,10 +61,8 @@ object JvmHeapPlan:
 
   /** 堆设置下限护栏（设置面/CLI 校验用）：低于 256 MiB 的堆连 web 面都跑不开。 */
   val MinHeapMb: Long = 256L
-
   /** 堆设置上限护栏：64 GiB 机器 ×95% 已到极限，防止手滑写 999999。 */
   val MaxHeapMb: Long = 131072L
-
   /** 百分比形态合法域（1..100，>100 物理内存无意义）。 */
   val MinHeapPercent: Double = 1.0d
   val MaxHeapPercent: Double = 100.0d
@@ -283,6 +281,7 @@ object JvmHeapPlan:
 
   /** 目录所在盘可用字节（读不到 ⇒ None）。 */
   def freeDiskBytes(dir: os.Path): Option[Long] =
-    try Option(new java.io.File(dir.toString).getUsableSpace).filter(_ > 0)
+    try
+      Option(new java.io.File(dir.toString).getUsableSpace).filter(_ > 0)
     catch case _: Throwable => None
 end JvmHeapPlan

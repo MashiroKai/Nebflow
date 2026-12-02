@@ -81,20 +81,15 @@ class NeblinkAttachStabilityFixtureSpec extends CatsEffectSuite:
     val attempts = mutable.ListBuffer[ChunkAttempt]()
     val attemptByOffset = mutable.Map[Long, Int]()
     val totalPostBytes = new AtomicInteger(0)
-    val probeRequests = new AtomicInteger(0) // GET /api/attachments/{id} （E3 探针/下载）
-    val receivedCalls = new AtomicInteger(0) // POST .../received （E4）
+    val probeRequests = new AtomicInteger(0)   // GET /api/attachments/{id} （E3 探针/下载）
+    val receivedCalls = new AtomicInteger(0)   // POST .../received （E4）
     val e1Bodies = mutable.ListBuffer[String]()
     var lastDownloadStatus: Int = 0
 
     private val server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0)
     private var seq = 0
 
-    private def respond(
-      ex: HttpExchange,
-      status: Int,
-      body: Array[Byte],
-      headers: Map[String, String] = Map.empty
-    ): Unit =
+    private def respond(ex: HttpExchange, status: Int, body: Array[Byte], headers: Map[String, String] = Map.empty): Unit =
       headers.foreach { case (k, v) => ex.getResponseHeaders.add(k, v) }
       ex.sendResponseHeaders(status, body.length.toLong)
       val os = ex.getResponseBody
@@ -107,19 +102,21 @@ class NeblinkAttachStabilityFixtureSpec extends CatsEffectSuite:
     def start(): String =
       server.createContext(
         "/api/device/login",
-        ex =>
+        ex => {
           ex.getRequestBody.readAllBytes()
           json(ex, 200, """{"token":"fixture-token","networkId":"n1","deviceId":"d1","peers":[]}""")
+        }
       )
       server.createContext(
         "/api/friends/",
-        ex =>
+        ex => {
           val body = new String(ex.getRequestBody.readAllBytes(), "UTF-8")
           seq += 1
           val id = s"att-$seq"
           e1Bodies += body
           attachments.update(id, mutable.ArrayBuffer.empty[Byte])
           json(ex, 201, s"""{"attachmentId":"$id","receivedBytes":0,"state":"uploading"}""")
+        }
       )
       server.createContext(
         "/api/attachments/",
@@ -158,7 +155,8 @@ class NeblinkAttachStabilityFixtureSpec extends CatsEffectSuite:
                 buf.remove(offset.toInt, buf.length - offset.toInt)
                 buf.appendAll(bytes)
                 json(ex, 200, s"""{"attachmentId":"$id","receivedBytes":${buf.length},"state":"uploading"}""")
-              else json(ex, 409, s"""{"error":"OFFSET_OUT_OF_RANGE","receivedBytes":${buf.length}}""")
+              else
+                json(ex, 409, s"""{"error":"OFFSET_OUT_OF_RANGE","receivedBytes":${buf.length}}""")
       else if tail == "received" then
         receivedCalls.incrementAndGet()
         ex.getRequestBody.readAllBytes()
@@ -167,12 +165,7 @@ class NeblinkAttachStabilityFixtureSpec extends CatsEffectSuite:
         probeRequests.incrementAndGet()
         val body = buf.toArray
         lastDownloadStatus = 200
-        respond(
-          ex,
-          200,
-          body,
-          Map("x-attachment-sha256" -> sha256Hex(body), "Content-Type" -> "application/octet-stream")
-        )
+        respond(ex, 200, body, Map("x-attachment-sha256" -> sha256Hex(body), "Content-Type" -> "application/octet-stream"))
 
     def storedBytes(id: String): Array[Byte] = attachments.getOrElse(id, mutable.ArrayBuffer.empty[Byte]).toArray
 
@@ -228,12 +221,10 @@ class NeblinkAttachStabilityFixtureSpec extends CatsEffectSuite:
           _ = assertEquals(sha256Hex(stored), sha)
           _ = assertEquals(sha, up.sha256, "client-returned digest must be the local whole-file digest")
           attempts = srv.attempts.toList
-          _ = emit(
-            s"S1 size=$size chunks=${progress.size} posts=${attempts.size} " +
-              s"retry_offsets=${attempts.filter(_.status != 200).map(_.offset).distinct} " +
-              s"total_post_bytes=${srv.totalPostBytes.get} duplicate_bytes=${srv.totalPostBytes.get - size} " +
-              s"restored_sha_match=${sha256Hex(stored) == sha} probes=${srv.probeRequests.get} e4=${srv.receivedCalls.get}"
-          )
+          _ = emit(s"S1 size=$size chunks=${progress.size} posts=${attempts.size} " +
+            s"retry_offsets=${attempts.filter(_.status != 200).map(_.offset).distinct} " +
+            s"total_post_bytes=${srv.totalPostBytes.get} duplicate_bytes=${srv.totalPostBytes.get - size} " +
+            s"restored_sha_match=${sha256Hex(stored) == sha} probes=${srv.probeRequests.get} e4=${srv.receivedCalls.get}")
           _ = assertEquals(attempts.count(_.status != 200), 1, "exactly one injected failure")
           _ = assertEquals(attempts.size, 3 + 1, "3 chunks + exactly 1 retry (retry budget = 1)")
           _ = assertEquals(srv.probeRequests.get, 0, "upload leg issues no resume probe")
@@ -255,11 +246,9 @@ class NeblinkAttachStabilityFixtureSpec extends CatsEffectSuite:
           _ <- login(c)
           out <- AttachUpload.uploadFile(c, "conv-2", src, "s2.bin")
           attempts = srv.attempts.toList
-          _ = emit(
-            s"S2 result=${out.left.toOption.map(_.render)} attempts_at_err=${attempts.count(_.offset == errOffset)} " +
-              s"total_attempts=${attempts.size} last_status=${attempts.last.status} " +
-              s"server_prefix_bytes=${srv.attachments.head._2.length}"
-          )
+          _ = emit(s"S2 result=${out.left.toOption.map(_.render)} attempts_at_err=${attempts.count(_.offset == errOffset)} " +
+            s"total_attempts=${attempts.size} last_status=${attempts.last.status} " +
+            s"server_prefix_bytes=${srv.attachments.head._2.length}")
           _ = assert(out.isLeft, "S2 must fail, never report completion")
           _ = assertEquals(attempts.count(_.offset == errOffset), 2, "1 initial + exactly 1 retry ⇒ then terminal")
           _ = assertEquals(attempts.last.status, 500)
@@ -291,19 +280,15 @@ class NeblinkAttachStabilityFixtureSpec extends CatsEffectSuite:
           out2 <- AttachUpload.uploadFile(c2, "conv-3", src, "s3.bin", AttachUpload.Hooks.none)
           totalPostBytes = srv.totalPostBytes.get
           stored = srv.storedBytes(out2.toOption.get.attachmentId)
-          _ = emit(
-            s"S3 first_run_post_bytes=$firstRunPostBytes server_prefix_after_first=$prefixAfterFirst " +
-              s"total_post_bytes=$totalPostBytes duplicate_bytes=${totalPostBytes - size} duplicate_ratio=" +
-              f"${totalPostBytes.toDouble / size.toDouble}%.3f post_restart_offsets_start=0 " +
-              s"probes=${srv.probeRequests.get} final_sha_match=${sha256Hex(stored) == sha}"
-          )
+          _ = emit(s"S3 first_run_post_bytes=$firstRunPostBytes server_prefix_after_first=$prefixAfterFirst " +
+            s"total_post_bytes=$totalPostBytes duplicate_bytes=${totalPostBytes - size} duplicate_ratio=" +
+            f"${totalPostBytes.toDouble / size.toDouble}%.3f post_restart_offsets_start=0 " +
+            s"probes=${srv.probeRequests.get} final_sha_match=${sha256Hex(stored) == sha}")
           _ = assert(out2.isRight)
           _ = assertEquals(sha256Hex(stored), sha)
           // 关键判据：恢复不是「接着传」，而是把服务端已持有的前缀又传了一遍。
-          _ = assert(
-            totalPostBytes >= size + prefixAfterFirst,
-            s"expected full re-send after restart: total=$totalPostBytes, prefix=$prefixAfterFirst, size=$size"
-          )
+          _ = assert(totalPostBytes >= size + prefixAfterFirst,
+            s"expected full re-send after restart: total=$totalPostBytes, prefix=$prefixAfterFirst, size=$size")
         yield ()
       }
     }
@@ -329,10 +314,8 @@ class NeblinkAttachStabilityFixtureSpec extends CatsEffectSuite:
           chunk = whole.slice(lastOffset.toInt, whole.length)
           _ <- c.uploadAttachmentChunk(id, lastOffset, chunk, sha256Hex(chunk))
           after = srv.storedBytes(id)
-          _ = emit(
-            s"S4 bytes_before=$before bytes_after=${after.length} grown=${after.length - before} " +
-              s"content_unchanged=${sha256Hex(after) == sha}"
-          )
+          _ = emit(s"S4 bytes_before=$before bytes_after=${after.length} grown=${after.length - before} " +
+            s"content_unchanged=${sha256Hex(after) == sha}")
           _ = assertEquals(after.length, before, "replay must not grow the stored prefix")
           _ = assertEquals(sha256Hex(after), sha)
         yield ()
@@ -352,23 +335,15 @@ class NeblinkAttachStabilityFixtureSpec extends CatsEffectSuite:
           out <- AttachUpload.uploadFile(c, "conv-5", src, "s5.bin")
           code = out.left.toOption.map(AttachUpload.errorCode)
           attempts = srv.attempts.toList
-          _ = emit(
-            s"S5 code=${code} attempts_at_413=${attempts.count(_.offset == errOffset)} " +
-              s"wasted_bytes=${attempts.filter(_.offset == errOffset).map(_.bytes).sum}"
-          )
+          _ = emit(s"S5 code=${code} attempts_at_413=${attempts.count(_.offset == errOffset)} " +
+            s"wasted_bytes=${attempts.filter(_.offset == errOffset).map(_.bytes).sum}")
           // 实测：413 经分块驱动后**不是** attach_too_large —— 包装文案不再以 "HTTP " 起首，
           // 而 AttachmentCapability.httpStatus 的锚是 ^HTTP （AttachmentCapability.scala:64）
           // ⇒ 413/403/422/429/503/404 在分块腿全部折叠成 upload_failed。
-          _ = assertEquals(
-            code,
-            Some("upload_failed"),
-            "413 collapses to upload_failed: the error text no longer starts with 'HTTP '"
-          )
-          _ = assertEquals(
-            attempts.count(_.offset == errOffset),
-            2,
-            "current code retries terminal 413 once (wasted one chunk read+send)"
-          )
+          _ = assertEquals(code, Some("upload_failed"),
+            "413 collapses to upload_failed: the error text no longer starts with 'HTTP '")
+          _ = assertEquals(attempts.count(_.offset == errOffset), 2,
+            "current code retries terminal 413 once (wasted one chunk read+send)")
         yield ()
       }
     }
@@ -378,9 +353,7 @@ class NeblinkAttachStabilityFixtureSpec extends CatsEffectSuite:
     import nebflow.neblink.attachment.AttachmentCapability
     val raw = AttachmentCapability.httpStatus("HTTP 413: {\"error\":\"ATTACH_TOO_LARGE\"}")
     val wrapped =
-      AttachmentCapability.httpStatus(
-        "attachment upload failed for 'x' at offset 0: HTTP 413: {\"error\":\"ATTACH_TOO_LARGE\"}"
-      )
+      AttachmentCapability.httpStatus("attachment upload failed for 'x' at offset 0: HTTP 413: {\"error\":\"ATTACH_TOO_LARGE\"}")
     emit(s"S6 raw_status=$raw wrapped_status=$wrapped anchor=\\^HTTP")
     assertEquals(raw, Some(413))
     assertEquals(wrapped, None, "the ^HTTP anchor never matches a wrapped message ⇒ all codes collapse")

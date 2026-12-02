@@ -179,11 +179,7 @@ class McpPermissionReplaySpec extends FunSuite:
     val f = frames.head
     assertEquals(f.hcursor.downField("replayed").as[Boolean].toOption, Some(true), "快照重发标")
     assertEquals(f.hcursor.downField("replaces").as[Boolean].toOption, Some(true), "同 id 替代标（案 C）")
-    assertEquals(
-      f.hcursor.downField("requestId").as[String].toOption,
-      Some("req-perm"),
-      "快照重放帧自带 requestId（前端去重/登记权威集的键）"
-    )
+    assertEquals(f.hcursor.downField("requestId").as[String].toOption, Some("req-perm"), "快照重放帧自带 requestId（前端去重/登记权威集的键）")
     // 注：快照信封的 covers 标（InteractionHub.snapshotCovers → routes `covers` 键）
     // 的消费面在前端 askPending（E2E perm-card-lifecycle 钉），hub 层不重复断言。
   }

@@ -169,7 +169,7 @@ object FrozenAutoWake:
               plans += WakePlan(sid, fpBefore, currentFp)
               updates(sid) = currentFp // WakeOnce：唤醒并翻锚（同一次配置变更只叫一次）
             // 超 cap：既不计划也不翻锚（留给下一次配置变更或人工批量钮）
-    // 非 model-unavailable：一律不动（负控①）
+      // 非 model-unavailable：一律不动（负控①）
     }
     (plans.toList, updates.toMap)
 
@@ -219,26 +219,25 @@ object FrozenAutoWake:
   def tickAndDrain(resources: AgentRuntimePort, wsSend: Option[Json => IO[Unit]]): IO[Unit] =
     if !Defaults.FrozenAutoWakeEnabled then IO.unit
     else
-      fingerprintIO()
-        .flatMap { fp =>
-          val prev = confirmedFp.get
-          if fp == prev then
-            firstChangeAt.set(0L) // 指纹回落/稳定：防抖窗作废
+      fingerprintIO().flatMap { fp =>
+        val prev = confirmedFp.get
+        if fp == prev then
+          firstChangeAt.set(0L) // 指纹回落/稳定：防抖窗作废
+          drain(resources, wsSend)
+        else
+          val now = System.currentTimeMillis()
+          val first = firstChangeAt.get
+          if first == 0L then
+            firstChangeAt.set(now) // 防抖窗开窗：本拍不成事件（连续保存算一次）
             drain(resources, wsSend)
-          else
-            val now = System.currentTimeMillis()
-            val first = firstChangeAt.get
-            if first == 0L then
-              firstChangeAt.set(now) // 防抖窗开窗：本拍不成事件（连续保存算一次）
-              drain(resources, wsSend)
-            else if debounceDue(first, now, Defaults.FrozenAutoWakeDebounceMs) then
-              confirmedFp.set(fp)
-              firstChangeAt.set(0L)
-              planAndEnqueue(currentFp = fp, now = now).flatMap(_ => drain(resources, wsSend))
-            else IO.unit
-          end if
-        }
-        .handleErrorWith(e => logger.warn(s"[frozen-auto-wake] tick failed: ${e.getMessage}"))
+          else if debounceDue(first, now, Defaults.FrozenAutoWakeDebounceMs) then
+            confirmedFp.set(fp)
+            firstChangeAt.set(0L)
+            planAndEnqueue(currentFp = fp, now = now).flatMap(_ => drain(resources, wsSend))
+          else IO.unit
+        end if
+      }
+      .handleErrorWith(e => logger.warn(s"[frozen-auto-wake] tick failed: ${e.getMessage}"))
 
   /** 扫在冻记录 → [[planEvent]] → 锚更新 + 入队（供排水腿错峰执行）。 */
   private def planAndEnqueue(currentFp: String, now: Long): IO[Int] =
@@ -355,9 +354,7 @@ object FrozenAutoWake:
         _ = plans.foreach(p => frozenAtFp.put(p.sid, fp))
         _ <- drain(resources, wsSend).start.void
         _ <- logger
-          .info(
-            s"[frozen-auto-wake] panel wake-all (model-unavailable): ${plans.size} session(s) queued (fp=${shortFp(fp)})"
-          )
+          .info(s"[frozen-auto-wake] panel wake-all (model-unavailable): ${plans.size} session(s) queued (fp=${shortFp(fp)})")
           .whenA(plans.nonEmpty)
       yield plans.size
 

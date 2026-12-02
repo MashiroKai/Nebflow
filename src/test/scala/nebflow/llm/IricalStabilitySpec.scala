@@ -82,9 +82,7 @@ class IricalStabilitySpec extends CatsEffectSuite:
       assert(s5.isInstanceOf[HealthState.Down], s"expected Down after 3 consecutive failures, got $s5")
   }
 
-  test(
-    "ProviderFault does not misclassify internal card text as ModelUnavailable, while 404/401 keep original behavior"
-  ) {
+  test("ProviderFault does not misclassify internal card text as ModelUnavailable, while 404/401 keep original behavior") {
     val cardText = "因模型不可用未完成，原始错误已转入卡片，不进入上级上下文 [session=delegate-nebflow-123]"
     assert(!ProviderFault.isConfigInvalid(cardText), "internal card text must not trigger ConfigInvalid")
 

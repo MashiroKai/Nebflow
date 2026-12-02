@@ -51,8 +51,8 @@ class BgGuaranteeLockSpec extends CatsEffectSuite:
   private def waitUntilDone(shell: ShellSession, jobId: String, budgetMs: Long = 20000): IO[Boolean] =
     IO.sleep(200.millis) *> shell.getBackgroundJobHealth(jobId).flatMap {
       case Some(h) if !h.isAlive => IO.pure(true)
-      case _ if budgetMs <= 200 => IO.pure(false)
-      case _ => waitUntilDone(shell, jobId, budgetMs - 200)
+      case _ if budgetMs <= 200  => IO.pure(false)
+      case _                     => waitUntilDone(shell, jobId, budgetMs - 200)
     }
 
   // ── lock-1：恰一次完成通知 ───────────────────────────────────────────

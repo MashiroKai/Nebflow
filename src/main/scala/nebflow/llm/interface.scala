@@ -103,7 +103,8 @@ object LlmInterface extends LlmRuntime:
   private val thinkingClampLogSeen = new java.util.concurrent.ConcurrentHashMap[String, java.lang.Boolean]()
 
   private[llm] def recordLlmConnectSuccess(): IO[Unit] =
-    if llmProxyFallback.recordSuccess() then logger.info("[proxy-fallback] channel=llm restored direct connect")
+    if llmProxyFallback.recordSuccess() then
+      logger.info("[proxy-fallback] channel=llm restored direct connect")
     else IO.unit
 
   private[llm] def recordLlmConnectFailure(err: Throwable): IO[Unit] =
@@ -1173,13 +1174,7 @@ object LlmInterface extends LlmRuntime:
                                               )
                                             )
                                             .flatMap(_ =>
-                                              tryCandidate(
-                                                up,
-                                                maxRetries,
-                                                Defaults.LlmTransientInitialBackoffMs,
-                                                Set.empty,
-                                                round
-                                              )
+                                              tryCandidate(up, maxRetries, Defaults.LlmTransientInitialBackoffMs, Set.empty, round)
                                             )
                                       }
 
@@ -1621,8 +1616,7 @@ object LlmInterface extends LlmRuntime:
                                                         // 次才真正 DOWN，期间任何成功（重试成功 / 并发请求
                                                         // 赢家）经 markUp 清零——直连中转的偶发 ~5s/~19s
                                                         // SSLEOF 不再把健康候选一击出链。
-                                                        else if classification.reason == FailoverReason.Auth || classification.reason == FailoverReason.ModelNotFound
-                                                        then
+                                                        else if classification.reason == FailoverReason.Auth || classification.reason == FailoverReason.ModelNotFound then
                                                           healthMonitor
                                                             .markDown(candidate.providerId, candidate.model, downReason)
                                                         else
@@ -1635,16 +1629,16 @@ object LlmInterface extends LlmRuntime:
                                                         logger.warn(
                                                           s"Stream: ${candidate.providerId}/${candidate.model} permanent error (${classification.reason})" +
                                                             s" [session=${req.sessionId}, attemptMs=$attemptMs, reqBytes=$approxReqBytes]"
-                                                            // 案① A3：补回被丢弃的 provider 响应体（原 warn 只报
-                                                            // reason 串 —— 这正是事故当日「无法定因」的直接原因）。
-                                                            // 前缀 `permanent error (Format)` 逐字保留（现场 grep 锚点）。
-                                                            //
-                                                            // 🔴 隐私面（与 A5 同口径）：provider 可能把收到的凭据
-                                                            // 回显在错误体里 ⇒ 落盘前先走 `redactSecrets`。不抹除的话
-                                                            // 本行会在事故形态下（秒级重投 × 每候选每轮一条）把密钥
-                                                            // 写进 stand.log，而同一份响应体在 httperror.jsonl 里
-                                                            // 反而是抹除过的——两条腿不一致。截断 + 抹除都不影响
-                                                            // 「响应体可读」这个 A3 目的。
+                                                          // 案① A3：补回被丢弃的 provider 响应体（原 warn 只报
+                                                          // reason 串 —— 这正是事故当日「无法定因」的直接原因）。
+                                                          // 前缀 `permanent error (Format)` 逐字保留（现场 grep 锚点）。
+                                                          //
+                                                          // 🔴 隐私面（与 A5 同口径）：provider 可能把收到的凭据
+                                                          // 回显在错误体里 ⇒ 落盘前先走 `redactSecrets`。不抹除的话
+                                                          // 本行会在事故形态下（秒级重投 × 每候选每轮一条）把密钥
+                                                          // 写进 stand.log，而同一份响应体在 httperror.jsonl 里
+                                                          // 反而是抹除过的——两条腿不一致。截断 + 抹除都不影响
+                                                          // 「响应体可读」这个 A3 目的。
                                                             + classification.message
                                                               .map(m =>
                                                                 s" — provider response: ${nebflow.core.LlmLogWriter.redactSecrets(m.take(2048))}"
@@ -1751,14 +1745,9 @@ object LlmInterface extends LlmRuntime:
                                                           // 驱逐同 permanent 腿分流——Auth/ModelNotFound 立即
                                                           // DOWN；其余（ConnectionReset/EmptyStream/Unknown/
                                                           // RateLimit 耗尽）连续 3 次才 DOWN。
-                                                          else if classification.reason == FailoverReason.Auth || classification.reason == FailoverReason.ModelNotFound
-                                                          then
+                                                          else if classification.reason == FailoverReason.Auth || classification.reason == FailoverReason.ModelNotFound then
                                                             healthMonitor
-                                                              .markDown(
-                                                                candidate.providerId,
-                                                                candidate.model,
-                                                                downReason
-                                                              )
+                                                              .markDown(candidate.providerId, candidate.model, downReason)
                                                           else
                                                             healthMonitor.recordConsecutiveFailure(
                                                               candidate.providerId,

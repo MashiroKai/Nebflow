@@ -28,7 +28,6 @@ import java.util.concurrent.ConcurrentHashMap
 trait NetLayer:
   /** 长连接拨号计划：acquire = 选腿（备腿时打 via-proxy conn-event）；种子版 release 为 no-op。 */
   def stream(policy: StreamPolicy): Resource[IO, NetStream]
-
   /** conn-event／conn-summary 唯一宿主（`nebflow.conn` 观测面，第 1 阶段词汇原样沿用）。 */
   def events: ConnectionEventLog
 
@@ -36,13 +35,10 @@ trait NetLayer:
 trait NetStream:
   /** 本次生效腿（直连腿 / 备腿）。 */
   def leg: Leg
-
   /** 走备腿时 = 已解析代理地址；直连 = None。 */
   def viaProxy: Option[ProxyEndpoint]
-
   /** 连接成功回执：直连腿 ⇒ 清零连败（若由此退出回退态，打一行恢复日志）。 */
   def recordSuccess(): IO[Unit]
-
   /** 连接失败回执：直连腿计连败；达到阈值即切备腿。备腿失败不动层内状态。 */
   def recordFailure(err: Throwable): IO[Unit]
 
@@ -84,7 +80,7 @@ final case class DefaultNetLayer(
 
   private def primaryFallback(policy: StreamPolicy): Option[Fallback] = policy.legs.headOption.flatMap {
     case Leg(_, _, Route.Auto(fb), _, _) => fb
-    case _ => None
+    case _                               => None
   }
 
   /**
@@ -93,15 +89,11 @@ final case class DefaultNetLayer(
    * 也不在直连腿之间翻飞），回退状态对全 Direct 策略是空转。
    */
   private def selectBackup(policy: StreamPolicy): Option[(Leg, Option[ProxyEndpoint])] =
-    policy.legs
-      .drop(1)
-      .iterator
-      .flatMap { leg =>
-        leg.route match
-          case Route.ProxyOnly => resolver.resolve.map(addr => (leg, Some(addr)))
-          case _ => None // Direct/Auto 备腿不参与回退切换
-      }
-      .nextOption()
+    policy.legs.drop(1).iterator.flatMap { leg =>
+      leg.route match
+        case Route.ProxyOnly => resolver.resolve.map(addr => (leg, Some(addr)))
+        case _               => None // Direct/Auto 备腿不参与回退切换
+    }.nextOption()
 
   override def stream(policy: StreamPolicy): Resource[IO, NetStream] =
     Resource.eval {
@@ -114,16 +106,7 @@ final case class DefaultNetLayer(
           // 每次走备腿打一行（作者令：conn-event … detail=via-proxy）。
           eventsLog.logEvent(
             ConnectionEvent(
-              policy.name,
-              "out",
-              proxy.host,
-              "-",
-              -1,
-              "retry",
-              "proxy-failover",
-              "via-proxy",
-              -1L,
-              -1L
+              policy.name, "out", proxy.host, "-", -1, "retry", "proxy-failover", "via-proxy", -1L, -1L
             )
           )
         }

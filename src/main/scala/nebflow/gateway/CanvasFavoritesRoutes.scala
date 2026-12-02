@@ -27,31 +27,28 @@ private[gateway] object CanvasFavoritesRoutes:
 
   private def storeFile: os.Path = PathUtil.dataRoot / "canvas-favorites.json"
 
-  /**
-   * 绝对路径判据（纯，pop-favorite-star 批 2026-12-01 放宽）：POSIX `/` 前缀
+  /** 绝对路径判据（纯，pop-favorite-star 批 2026-12-01 放宽）：POSIX `/` 前缀
    *  **或** Windows 盘符形 `[A-Za-z]:[/\\]…`。背景：Pop 交付行 footer 星标收藏
    *  （作者令 2026-12-01 20:01「pop 的文件 以及图片视频 都可以直接收藏」）把
    *  Windows 引擎上的文件以盘符路径写入引擎真源；原 `startsWith("/")` 把它们
    *  静默丢弃 ⇒ Windows 端收藏不持久（PUT 归一化丢、GET 同步覆盖本地镜像）。
-   *  与前端归一口径同宽（canvasPath.normalizeWindowsPath 认盘符形）。
-   */
+   *  与前端归一口径同宽（canvasPath.normalizeWindowsPath 认盘符形）。 */
   private[gateway] def isAcceptedAbsolutePath(p: String): Boolean =
     p.startsWith("/") || p.matches("""(?i)[a-z]:[/\\].+""")
 
   /** 单条校验（纯）：返回归一化条目或 None（丢弃）。 */
   def normalizeEntry(item: Json): Option[Json] =
     val c = item.hcursor
-    c.downField("path").as[String].toOption.map(_.trim).filter(p => p.nonEmpty && isAcceptedAbsolutePath(p)).map {
-      path =>
-        val title = c
-          .downField("title")
-          .as[String]
-          .toOption
-          .map(_.trim)
-          .filter(_.nonEmpty)
-          .getOrElse(path.split("[\\\\/]").lastOption.filter(_.nonEmpty).getOrElse(path))
-        val savedAt = c.downField("savedAt").as[Long].toOption.getOrElse(0L)
-        Json.obj("path" -> path.asJson, "title" -> title.asJson, "savedAt" -> savedAt.asJson)
+    c.downField("path").as[String].toOption.map(_.trim).filter(p => p.nonEmpty && isAcceptedAbsolutePath(p)).map { path =>
+      val title = c
+        .downField("title")
+        .as[String]
+        .toOption
+        .map(_.trim)
+        .filter(_.nonEmpty)
+        .getOrElse(path.split("[\\\\/]").lastOption.filter(_.nonEmpty).getOrElse(path))
+      val savedAt = c.downField("savedAt").as[Long].toOption.getOrElse(0L)
+      Json.obj("path" -> path.asJson, "title" -> title.asJson, "savedAt" -> savedAt.asJson)
     }
 
   /** 整表归一化（纯）：去重（按 path，保首见）、丢非法、截上限。 */

@@ -1400,16 +1400,7 @@ class WebSocketRoutes(
                       // conn-event reject（linkdiag 第 1 阶段 2026-12-01）：升级被拒的机器可读行。
                       nebflow.shared.ConnectionEventLog.stateChange(
                         nebflow.shared.ConnectionEvent(
-                          "console",
-                          "in",
-                          wsIp,
-                          "-",
-                          -1,
-                          "reject",
-                          reason,
-                          "",
-                          -1L,
-                          -1L
+                          "console", "in", wsIp, "-", -1, "reject", reason, "", -1L, -1L
                         )
                       ) *>
                       TooManyRequests(
@@ -1673,16 +1664,8 @@ class WebSocketRoutes(
                             // conn-event down：心跳判死（silentMs = 入向沉默毫秒）。
                             nebflow.shared.ConnectionEventLog.stateChange(
                               nebflow.shared.ConnectionEvent(
-                                "console",
-                                "in",
-                                wsIp,
-                                logConnId,
-                                -1,
-                                "down",
-                                "heartbeat-dead",
-                                s"$silentMs",
-                                -1L,
-                                -1L
+                                "console", "in", wsIp, logConnId, -1, "down", "heartbeat-dead",
+                                s"$silentMs", -1L, -1L
                               )
                             )
                       )
@@ -1690,16 +1673,7 @@ class WebSocketRoutes(
                         // conn-event up：控制台/网页会话建立（linkId=connId）。
                         nebflow.shared.ConnectionEventLog.stateChange(
                           nebflow.shared.ConnectionEvent(
-                            "console",
-                            "in",
-                            wsIp,
-                            logConnId,
-                            -1,
-                            "up",
-                            "open",
-                            "",
-                            -1L,
-                            -1L
+                            "console", "in", wsIp, logConnId, -1, "up", "open", "", -1L, -1L
                           )
                         )
                       // 控制台在用判据（工作过程中开新标签页批 2026-11-05）：连接建立
@@ -3616,9 +3590,7 @@ class WebSocketRoutes(
         if toolName.nonEmpty then
           sharedResources.sessionStore.appendUiMessages(
             sessionId,
-            List(
-              UiMessage.AskPermission(toolName, summary, permInput, permDetail = permDetail, requestId = permRequestId)
-            )
+            List(UiMessage.AskPermission(toolName, summary, permInput, permDetail = permDetail, requestId = permRequestId))
           )
         else IO.unit
 

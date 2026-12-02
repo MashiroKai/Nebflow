@@ -107,7 +107,7 @@ object BgFabricationGuard:
     pending.modify { m =>
       m.get(sessionId) match
         case Some(text) => (m - sessionId, Some(text))
-        case None => (m, None)
+        case None       => (m, None)
     }
 
   /** spec 清扫面。 */

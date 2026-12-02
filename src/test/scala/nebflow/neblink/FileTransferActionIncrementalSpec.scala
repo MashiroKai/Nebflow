@@ -68,7 +68,7 @@ class FileTransferActionIncrementalSpec extends CatsEffectSuite:
   private def fullOrFail(json: Json): JsonObject =
     json.hcursor.downField("entries").as[Vector[Json]] match
       case Right(rows) if rows.nonEmpty => json.asObject.get
-      case _ => fail(s"expected full listing, got: $json")
+      case _                            => fail(s"expected full listing, got: $json")
 
   // ── 规格①：无变化 → 空响应 ────────────────────────────────────────────
 
@@ -87,11 +87,7 @@ class FileTransferActionIncrementalSpec extends CatsEffectSuite:
     val again = listWith("ifListDigest" -> d.asJson).fold(l => fail(s"probe failed: $l"), x => x)
     assertEquals(again.hcursor.downField("notModified").as[Boolean].getOrElse(false), true, "must be a 304-style reply")
     assertEquals(again.hcursor.downField("listDigest").as[String].getOrElse(""), d, "digest echoed unchanged")
-    assertEquals(
-      again.hcursor.downField("entries").focus.isEmpty,
-      true,
-      "304 must carry NO entries (zero listing bytes)"
-    )
+    assertEquals(again.hcursor.downField("entries").focus.isEmpty, true, "304 must carry NO entries (zero listing bytes)")
     assertEquals(again.hcursor.downField("content").focus.isEmpty, true, "zero byte flow stays an invariant")
   }
 
@@ -184,7 +180,7 @@ class FileTransferActionIncrementalSpec extends CatsEffectSuite:
         req += params.asJson.noSpaces.getBytes("UTF-8").length.toLong
         FileTransferAction.handle(params).unsafeRunSync() match
           case Right(json) => res += json.noSpaces.getBytes("UTF-8").length.toLong
-          case Left(err) => fail(s"fixture list failed: $err")
+          case Left(err)   => fail(s"fixture list failed: $err")
       }
       req + res
 

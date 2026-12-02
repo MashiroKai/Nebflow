@@ -1041,17 +1041,13 @@ object GatewayMain extends IOApp:
                                             .handleErrorWith(_ => IO.unit) *>
                                           askTodoBridge.retire(rid).handleErrorWith(_ => IO.unit) *>
                                           sharedResources.interactionHubRef.get
-                                            .flatMap(
-                                              _.traverse_(hub =>
-                                                (hub ! nebflow.actor.InteractionHubCommand.CloseRequest(rid)).void
-                                              )
-                                            )
+                                            .flatMap(_.traverse_(hub => (hub ! nebflow.actor.InteractionHubCommand.CloseRequest(rid)).void))
                                             .void
-                                            .as(
-                                              Some(
-                                                s"kind=${e.kind} rootSessionId=${e.rootSessionId} source=${e.sourceAgent}/${e.sourceSession}"
-                                              )
+                                          .as(
+                                            Some(
+                                              s"kind=${e.kind} rootSessionId=${e.rootSessionId} source=${e.sourceAgent}/${e.sourceSession}"
                                             )
+                                          )
                                     }
                                   val hubSetup: IO[Unit] =
                                     actorSystem

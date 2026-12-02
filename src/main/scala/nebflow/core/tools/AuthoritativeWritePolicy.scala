@@ -16,7 +16,6 @@ object AuthoritativeWritePolicy:
     case RootNebula, NonRootAgent, HumanConsole
 
   object SessionRole:
-
     def fromToolContext(ctx: ToolContext): SessionRole =
       if ctx.agentDef.isEmpty && !ctx.isDispatcher && !ctx.isRemoteExec then SessionRole.HumanConsole
       else if ctx.isNebulaRoot && !ctx.isDispatcher && !ctx.isRemoteExec then SessionRole.RootNebula

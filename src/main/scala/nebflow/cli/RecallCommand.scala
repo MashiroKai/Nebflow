@@ -22,7 +22,6 @@ object RecallCommand extends CliCommand:
   def name = "recall"
   def description = "对话历史检索库（stand-recall 原生迁移）：检索 / --update 增量 / --rebuild 重建"
   def subcommands = List(Search)
-
   def examples = List(
     "stand recall --readonly \"关键词\"",
     "stand recall --update",
@@ -52,8 +51,10 @@ object RecallCommand extends CliCommand:
       val dataRoot = PathUtil.dataRoot
 
       // 脚本孪生错误口径：--readonly 仅限纯检索；写操作与检索词二选一。
-      if readonly && (update || rebuild) then CliResult.Error("--readonly is only valid for query-only searches", 2)
-      else if !update && !rebuild && query.isEmpty then CliResult.Error("需要检索词，或 --update/--rebuild", 1)
+      if readonly && (update || rebuild) then
+        CliResult.Error("--readonly is only valid for query-only searches", 2)
+      else if !update && !rebuild && query.isEmpty then
+        CliResult.Error("需要检索词，或 --update/--rebuild", 1)
       else
         try
           if update || rebuild then
@@ -77,7 +78,8 @@ object RecallCommand extends CliCommand:
             val hits = nebflow.core.RecallEngine.search(dataRoot, query, opts)
             if ctx.json then CliResult.Json(nebflow.core.RecallEngine.renderJson(hits))
             else CliResult.Text(nebflow.core.RecallEngine.renderText(hits, opts))
-        catch case e: nebflow.core.RecallError => CliResult.Error(e.getMessage, 1)
+        catch
+          case e: nebflow.core.RecallError => CliResult.Error(e.getMessage, 1)
       end if
     }
   end Search

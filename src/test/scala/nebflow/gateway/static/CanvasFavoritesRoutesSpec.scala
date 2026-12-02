@@ -48,14 +48,13 @@ class CanvasFavoritesRoutesSpec extends FunSuite:
   // 文件路径是盘符形态（`D:/…` / `D:\…`）。原校验 `path.startsWith("/")` 把它们
   // 静默丢弃 ⇒ Windows 端收藏不持久（PUT 归一化丢、GET 同步覆盖本地镜像）。
   test("Windows 盘符绝对路径接受：正斜杠与反斜杠两形") {
-    val out =
-      CanvasFavoritesRoutes.normalizeList(Vector(entry("D:/popdemo/交付/报告.md"), entry("D:\\popdemo\\影\\clip.mp4")))
+    val out = CanvasFavoritesRoutes.normalizeList(Vector(entry("D:/popdemo/交付/报告.md"), entry("D:\\popdemo\\影\\clip.mp4")))
     assertEquals(out.size, 2)
     val paths: Set[Option[String]] =
       out.map(_.hcursor.downField("path").as[String].toOption).toSet
     assertEquals(
       paths,
-      Set[Option[String]](Some("D:/popdemo/交付/报告.md"), Some("D:\\popdemo\\影\\clip.mp4"))
+      Set[Option[String]](Some("D:/popdemo/交付/报告.md"), Some("D:\\popdemo\\影\\clip.mp4")),
     )
   }
 

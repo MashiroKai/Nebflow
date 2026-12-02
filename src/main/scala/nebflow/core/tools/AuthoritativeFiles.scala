@@ -97,7 +97,8 @@ object AuthoritativeFiles:
       if name.nonEmpty then suffix = name :: suffix
       cur = cur.getParent
     val base =
-      if cur != null && Files.exists(cur) then Try(cur.toRealPath().toString).getOrElse(cur.toString)
+      if cur != null && Files.exists(cur) then
+        Try(cur.toRealPath().toString).getOrElse(cur.toString)
       else p.toString
     if suffix.isEmpty then base
     else
@@ -109,10 +110,9 @@ object AuthoritativeFiles:
 
   private def endsWithSegment(normalized: String, segment: String, caseInsensitive: Boolean): Boolean =
     if caseInsensitive then
-      normalized.equalsIgnoreCase(segment) || normalized
-        .toLowerCase(Locale.ROOT)
-        .endsWith("/" + segment.toLowerCase(Locale.ROOT))
-    else normalized == segment || normalized.endsWith("/" + segment)
+      normalized.equalsIgnoreCase(segment) || normalized.toLowerCase(Locale.ROOT).endsWith("/" + segment.toLowerCase(Locale.ROOT))
+    else
+      normalized == segment || normalized.endsWith("/" + segment)
 
   def matchProtected(
     rawPath: String,
@@ -128,7 +128,8 @@ object AuthoritativeFiles:
         if !config.includeDefaults then None
         else if endsWithSegment(simpleNorm, "AGENTS.md", caseInsensitive = true) ||
           endsWithSegment(normalized, "AGENTS.md", caseInsensitive = true)
-        then Some(ProtectedMatch("AGENTS.md", ProtectedKind.AgentsDoc, "AGENTS.md"))
+        then
+          Some(ProtectedMatch("AGENTS.md", ProtectedKind.AgentsDoc, "AGENTS.md"))
         else
           // 根层记忆两文件：数据根精确位（globalBases 归一后比对）命中之外，
           // 文件名末端命中也判 —— 与 AGENTS.md「各仓根都算」对偶：引擎上下文里
@@ -160,7 +161,7 @@ object AuthoritativeFiles:
     val patSlash = pattern.replace('\\', '/')
     if !patSlash.contains("/") then
       endsWithSegment(simpleNorm, patSlash, caseInsensitive) ||
-      endsWithSegment(realNorm, patSlash, caseInsensitive)
+        endsWithSegment(realNorm, patSlash, caseInsensitive)
     else
       val patReal = normalizeRealPath(pattern)
       val patSimple = expandHome(pattern).replace('\\', '/').replaceAll("/+$", "")
@@ -180,17 +181,17 @@ object AuthoritativeFiles:
       val lower = command.replace('\\', '/').toLowerCase(Locale.ROOT)
       val defaultMatch =
         if !config.includeDefaults then None
-        else if lower.contains("agents.md") then Some(ProtectedMatch("AGENTS.md", ProtectedKind.AgentsDoc, "AGENTS.md"))
-        else if lower.contains("soul.md") then Some(ProtectedMatch("Soul.md", ProtectedKind.MemoryFile, "Soul.md"))
-        else if lower.contains("user.md") then Some(ProtectedMatch("User.md", ProtectedKind.MemoryFile, "User.md"))
+        else if lower.contains("agents.md") then
+          Some(ProtectedMatch("AGENTS.md", ProtectedKind.AgentsDoc, "AGENTS.md"))
+        else if lower.contains("soul.md") then
+          Some(ProtectedMatch("Soul.md", ProtectedKind.MemoryFile, "Soul.md"))
+        else if lower.contains("user.md") then
+          Some(ProtectedMatch("User.md", ProtectedKind.MemoryFile, "User.md"))
         else None
 
       defaultMatch.orElse {
         config.extraPatterns.collectFirst {
-          case pat
-              if pat.trim.nonEmpty && lower.contains(
-                expandHome(pat.trim).replace('\\', '/').toLowerCase(Locale.ROOT)
-              ) =>
+          case pat if pat.trim.nonEmpty && lower.contains(expandHome(pat.trim).replace('\\', '/').toLowerCase(Locale.ROOT)) =>
             val label = pat.trim.replace('\\', '/').split('/').lastOption.filter(_.nonEmpty).getOrElse(pat.trim)
             ProtectedMatch(label, ProtectedKind.Custom, pat.trim)
         }

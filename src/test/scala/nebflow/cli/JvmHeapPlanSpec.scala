@@ -179,14 +179,12 @@ class JvmHeapPlanSpec extends FunSuite:
     assert(!noDump.args.exists(_.contains("HeapDump")))
     // 显式关硬退出：jvm.exitOnOom=false ⇒ 只剩 Xmx（freeBytes 给小值让水位闸挡下转储）
     assertEquals(
-      JvmHeapPlan
-        .resolvePlan(
-          Map.empty,
-          cfg("""{"jvm":{"exitOnOom":false}}"""),
-          Some(16 * GiB),
-          Some(512L * 1024 * 1024)
-        )
-        .args,
+      JvmHeapPlan.resolvePlan(
+        Map.empty,
+        cfg("""{"jvm":{"exitOnOom":false}}"""),
+        Some(16 * GiB),
+        Some(512L * 1024 * 1024)
+      ).args,
       List("-Xmx2048m")
     )
     // 路径形参由拼装方追加（依赖 home，不进纯函数）

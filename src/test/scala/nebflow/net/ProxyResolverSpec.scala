@@ -163,8 +163,8 @@ class ProxyResolverSpec extends FunSuite:
   test("§2.6 收严：AutoConfigURL 在场＝PAC 模式 ⇒ 备腿不可用（§2.7 不做脚本求值；enable+server 全在场也一样）") {
     val pac: String => Option[String] =
       case "AutoConfigURL" => Some("http://wpad/wpad.dat")
-      case "ProxyEnable" => Some("0x1")
-      case "ProxyServer" => Some("127.0.0.1:7897")
+      case "ProxyEnable"   => Some("0x1")
+      case "ProxyServer"   => Some("127.0.0.1:7897")
       case _ => None
     assertEquals(
       ProxyResolver.resolveChain(None, Map.empty, pac),

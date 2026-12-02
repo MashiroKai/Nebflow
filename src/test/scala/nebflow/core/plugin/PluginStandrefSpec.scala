@@ -89,18 +89,17 @@ class PluginStandrefSpec extends CatsEffectSuite:
       }
       defs <- scan
       shadowed = defs.filter(_.name == "p-shadow")
-      _ <- IO(
-        assert(shadowed.size == 1, s"exactly one candidate must survive the shadow rule, got ${shadowed.map(_.dir)}")
-      )
+      _ <- IO(assert(shadowed.size == 1, s"exactly one candidate must survive the shadow rule, got ${shadowed.map(_.dir)}"))
       _ <- IO(assert(os.Path(shadowed.head.dir) == leaf, "shadow rule must keep the pointer version live"))
       rej <- rejectedNames
       _ <- IO(assert(!rej.contains("p-shadow"), s"no duplicate-identity rejection may fire, got $rej"))
       _ <- IO(os.remove(tempRoot / "plugins" / "p-shadow.standref"))
       defs2 <- scan
-    yield assert(
-      defs2.filter(_.name == "p-shadow").exists(p => os.Path(p.dir) == real),
-      "removing the pointer must surface the real dir again (legacy rollback path)"
-    )
+    yield
+      assert(
+        defs2.filter(_.name == "p-shadow").exists(p => os.Path(p.dir) == real),
+        "removing the pointer must surface the real dir again (legacy rollback path)"
+      )
   }
 
   test("悬空指针 = 显式拒载点名（绝不静默缺席）") {
@@ -110,7 +109,8 @@ class PluginStandrefSpec extends CatsEffectSuite:
       defs <- scan
       _ <- IO(assert(!defs.exists(_.name == "p-dangling"), "dangling pointer must not load"))
       rej <- rejectedNames
-    yield assert(rej.get("p-dangling").exists(_.contains("standref pointer dangling")), s"got $rej")
+    yield
+      assert(rej.get("p-dangling").exists(_.contains("standref pointer dangling")), s"got $rej")
   }
 
   test("坏指针 JSON = 显式拒载点名") {
@@ -133,10 +133,11 @@ class PluginStandrefSpec extends CatsEffectSuite:
       leaf2 = makeVersionTree("p-flip", "p-flip", "2.0.0", "t2")
       _ <- IO(writeSidecar("p-flip", "plugins-versions/p-flip/t2/p-flip"))
       defs2 <- scan
-    yield assert(
-      defs2.find(_.name == "p-flip").exists(p => os.Path(p.dir) == leaf2),
-      "after the flip the scan must serve the new version leaf"
-    )
+    yield
+      assert(
+        defs2.find(_.name == "p-flip").exists(p => os.Path(p.dir) == leaf2),
+        "after the flip the scan must serve the new version leaf"
+      )
   }
 
   test("两个指针指向同一 manifest 身份 = 双双显式拒载（身份配对结构性排除重名，绝不静默仲裁）") {
@@ -165,7 +166,8 @@ class PluginStandrefSpec extends CatsEffectSuite:
       defs <- scan
       _ <- IO(assert(!defs.exists(p => p.name == "other-name" || p.name == "mismatch-p")))
       rej <- rejectedNames
-    yield assert(rej.get("mismatch-p").exists(_.contains("does not match target manifest name")), s"got $rej")
+    yield
+      assert(rej.get("mismatch-p").exists(_.contains("does not match target manifest name")), s"got $rej")
   }
 
   test("协议标记：首次扫描补写、缺则重写、内容可解析 standref=true（引擎写，CLI 只读）") {

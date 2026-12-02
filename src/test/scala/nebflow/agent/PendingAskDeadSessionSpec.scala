@@ -37,7 +37,6 @@ import scala.concurrent.duration.*
 class PendingAskDeadSessionSpec extends CatsEffectSuite:
 
   extension (h: nebflow.db.DbHandle)
-
     private def foldState(stream: PendingStream, requestId: String): IO[Option[PendingRecord]] =
       h.readPending(stream).map {
         case ReadResult.Present(sr) => nebflow.db.Recovery.foldPending(sr.records).find(_.requestId == requestId)
@@ -189,7 +188,7 @@ class PendingAskDeadSessionSpec extends CatsEffectSuite:
         case "delegate-fin-1" => IO.pure(Some(taskRow(taskId, "cancelled")))
         case "delegate-run-1" => IO.pure(Some(taskRow(taskId, "running")))
         case "delegate-rec-1" => IO.pure(Some(taskRow(taskId, "pending-recovery")))
-        case _ => IO.pure(None)
+        case _                => IO.pure(None)
     (for
       _ <- IO(PathUtil.setDataRoot(tmp))
       gate = PendingAskSessionGate.requesterGone(port, (_: String) => IO.pure(None))
@@ -214,18 +213,9 @@ class PendingAskDeadSessionSpec extends CatsEffectSuite:
     val roots = List(wsA, wsB, wsC).map(_ / ".nebflow")
     val write = (f: os.Path, content: String) => IO.blocking { os.makeDir.all(f / os.up); os.write.over(f, content) }
     for
-      _ <- write(
-        wsA / ".nebflow" / "flow-map.json",
-        """{"project":"a","nodes":{"n1":{"sessionRef":"node-abc","status":"completed"}}}"""
-      )
-      _ <- write(
-        wsB / ".nebflow" / "flow-maps" / "scope-1" / "flow-map.json",
-        """{"project":"b","nodes":{"n2":{"sessionRef":"node-def","status":"running"}}}"""
-      )
-      _ <- write(
-        wsC / ".nebflow" / "flow-map-archive" / "b1.json",
-        """{"batch":"b1","nodes":{"n3":{"sessionRefVerify":"node-ghi","status":"failed"}}}"""
-      )
+      _ <- write(wsA / ".nebflow" / "flow-map.json", """{"project":"a","nodes":{"n1":{"sessionRef":"node-abc","status":"completed"}}}""")
+      _ <- write(wsB / ".nebflow" / "flow-maps" / "scope-1" / "flow-map.json", """{"project":"b","nodes":{"n2":{"sessionRef":"node-def","status":"running"}}}""")
+      _ <- write(wsC / ".nebflow" / "flow-map-archive" / "b1.json", """{"batch":"b1","nodes":{"n3":{"sessionRefVerify":"node-ghi","status":"failed"}}}""")
       abc <- nebflow.core.project.FlowMapNodeProbe.statusOfSession("node-abc", roots)
       _ = assertEquals(abc, Some("completed"), "项目活动区命中")
       defg <- nebflow.core.project.FlowMapNodeProbe.statusOfSession("node-def", roots)
@@ -246,8 +236,7 @@ class PendingAskDeadSessionSpec extends CatsEffectSuite:
             completedAt: Option[Long]
           ): IO[Unit] = IO.unit
           def findRunningTasks: IO[List[nebflow.shared.SubAgentTask]] = IO.pure(Nil)
-          def findByTaskId(taskId: String): IO[Option[nebflow.shared.SubAgentTask]] = IO.pure(None)
-        ,
+          def findByTaskId(taskId: String): IO[Option[nebflow.shared.SubAgentTask]] = IO.pure(None),
         (sid: String) => nebflow.core.project.FlowMapNodeProbe.statusOfSession(sid, roots)
       )
       dead <- gate("node-abc")

@@ -75,24 +75,10 @@ class FrozenAutoWakeSpec extends CatsEffectSuite:
   test("fingerprint: 提供方条目增删改 / 启停 / 凭据（llm 段）变化 ⇒ 指纹必变") {
     def fp(llm: String) = FrozenAutoWake.computeFingerprint(List("kernel" -> Some(bytes("k"))), Some(llm))
     val base = fp("""{"providers":{"a":{"baseUrl":"https://x","apiKey":"k1","enabled":true}}}""")
-    assert(
-      fp("""{"providers":{"a":{"baseUrl":"https://x","apiKey":"k1","enabled":false}}}""") != base,
-      "disable/enable must change fp"
-    )
-    assert(
-      fp("""{"providers":{"a":{"baseUrl":"https://x","apiKey":"k2","enabled":true}}}""") != base,
-      "credential change must change fp"
-    )
-    assert(
-      fp("""{"providers":{"a":{"baseUrl":"https://y","apiKey":"k1","enabled":true}}}""") != base,
-      "baseUrl change must change fp"
-    )
-    assert(
-      fp(
-        """{"providers":{"a":{"baseUrl":"https://x","apiKey":"k1","enabled":true},"b":{"baseUrl":"https://z","apiKey":"k3","enabled":true}}}"""
-      ) != base,
-      "provider add must change fp"
-    )
+    assert(fp("""{"providers":{"a":{"baseUrl":"https://x","apiKey":"k1","enabled":false}}}""") != base, "disable/enable must change fp")
+    assert(fp("""{"providers":{"a":{"baseUrl":"https://x","apiKey":"k2","enabled":true}}}""") != base, "credential change must change fp")
+    assert(fp("""{"providers":{"a":{"baseUrl":"https://y","apiKey":"k1","enabled":true}}}""") != base, "baseUrl change must change fp")
+    assert(fp("""{"providers":{"a":{"baseUrl":"https://x","apiKey":"k1","enabled":true},"b":{"baseUrl":"https://z","apiKey":"k3","enabled":true}}}""") != base, "provider add must change fp")
     assert(fp("""{"providers":{}}""") != base, "provider remove must change fp")
   }
 

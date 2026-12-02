@@ -126,11 +126,9 @@ class PendingAskLedger(
           )
       case None => IO.unit
 
-  /**
-   * db 闭单（追加决议事件行；两流都试——remove 不携带 kind，幂等命中即闭）。
-   * fix3618：closedBy/closeReason 参数化（缺省 = 原值「hub/slot-closed」逐字节不变；
-   * 清除面按语义带原因——requester-session-gone / root-withdrew / caller-withdrew）。
-   */
+  /** db 闭单（追加决议事件行；两流都试——remove 不携带 kind，幂等命中即闭）。
+    * fix3618：closedBy/closeReason 参数化（缺省 = 原值「hub/slot-closed」逐字节不变；
+    * 清除面按语义带原因——requester-session-gone / root-withdrew / caller-withdrew）。 */
   private def closeInDb(
     requestId: String,
     closedBy: String = "hub",
@@ -158,9 +156,7 @@ class PendingAskLedger(
   /** 只读：未闭条目查询（fix3618 清除面/撤回面的前置判定——文件面是权威镜像）。 */
   def findOpen(requestId: String): IO[Option[Entry]] =
     IO.blocking(synchronized(readEntries().find(_.requestId == requestId)))
-      .handleErrorWith(e =>
-        logger.warn(s"PendingAskLedger.findOpen failed requestId=$requestId: ${e.getMessage}").as(None)
-      )
+      .handleErrorWith(e => logger.warn(s"PendingAskLedger.findOpen failed requestId=$requestId: ${e.getMessage}").as(None))
 
   /**
    * fix3618 清除面：删一条持久条目（文件删行 + db 闭单，语义带原因）+ 一行审计
@@ -178,20 +174,19 @@ class PendingAskLedger(
             Some(entry)
           case None => None
       }
-    }.handleErrorWith(e =>
-      logger.warn(s"PendingAskLedger.withdraw failed requestId=$requestId: ${e.getMessage}").as(None)
-    ).flatMap {
-      case Some(entry) =>
-        audit
-          .info(
-            s"event=ask-cleared requestId=$requestId kind=${entry.kind} rootSessionId=${entry.rootSessionId} " +
-              s"sourceSession=${entry.sourceSession} sourceAgent=${entry.sourceAgent} " +
-              s"reason=$closeReason closedBy=$closedBy"
-          )
-          .handleErrorWith(_ => IO.unit) *>
-          closeInDb(requestId, closedBy = closedBy, closeReason = closeReason).as(Some(entry))
-      case None => IO.pure(None)
-    }
+    }.handleErrorWith(e => logger.warn(s"PendingAskLedger.withdraw failed requestId=$requestId: ${e.getMessage}").as(None))
+      .flatMap {
+        case Some(entry) =>
+          audit
+            .info(
+              s"event=ask-cleared requestId=$requestId kind=${entry.kind} rootSessionId=${entry.rootSessionId} " +
+                s"sourceSession=${entry.sourceSession} sourceAgent=${entry.sourceAgent} " +
+                s"reason=$closeReason closedBy=$closedBy"
+            )
+            .handleErrorWith(_ => IO.unit) *>
+            closeInDb(requestId, closedBy = closedBy, closeReason = closeReason).as(Some(entry))
+        case None => IO.pure(None)
+      }
 
   // ── 文件面（原子 tmp+rename，AskUserSecretSink.atomicWriteJson 先例）────────
   // 类内私有：path 是实例字段，读写必须随实例走（单例账本、测试临时根各一实例）。
@@ -311,10 +306,8 @@ class PendingAskLedger(
 
   // ── D-8 db 重水合执行腿 ─────────────────────────────────────────────────
 
-  /**
-   * db 面一次对账的动作单（handledIds = 已处置的 requestId 集——legacy 腿去重用；
-   * fix3618：cleared = 死请求方条目清除数——不再重装、db 已闭单）。
-   */
+  /** db 面一次对账的动作单（handledIds = 已处置的 requestId 集——legacy 腿去重用；
+    * fix3618：cleared = 死请求方条目清除数——不再重装、db 已闭单）。 */
   private final case class DbBootPlan(handledIds: Set[String], reinstalled: Int, askExpired: Int, cleared: Int)
 
   /**
@@ -414,10 +407,7 @@ class PendingAskLedger(
                           None,
                           Some(
                             Json
-                              .obj(
-                                "requestId" -> row.requestId.asJson,
-                                "expiredKind" -> "requester-session-gone".asJson
-                              )
+                              .obj("requestId" -> row.requestId.asJson, "expiredKind" -> "requester-session-gone".asJson)
                           )
                         )
                       ).handleErrorWith(err =>
@@ -436,7 +426,7 @@ class PendingAskLedger(
                             s"detail=$detail source=db-pending"
                         )
                         .handleErrorWith(_ => IO.unit)
-                        .as((0, 1))
+                      .as((0, 1))
                   case None =>
                     // 请求方存活/判据外 ⇒ 现行重装语义逐字节保留。
                     reinstallSink match

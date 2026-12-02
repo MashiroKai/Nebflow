@@ -25,10 +25,7 @@ class RecallCommandSpec extends FunSuite:
   private def seedRoot(root: os.Path): Unit =
     val sessions = root / "sessions"
     os.makeDir.all(sessions)
-    os.write(
-      sessions / s"cli-main.json",
-      "[" + msg("user", "CLI 检索关键词探针：聚变堆第一壁材料", T0) + "," + msg("assistant", "已记录", T0 + 1L) + "]"
-    )
+    os.write(sessions / s"cli-main.json", "[" + msg("user", "CLI 检索关键词探针：聚变堆第一壁材料", T0) + "," + msg("assistant", "已记录", T0 + 1L) + "]")
     os.write(
       sessions / "_index.json",
       s"""{"activeId":"cli-main","sessions":[{"agentName":"Nebula","id":"cli-main","name":"CLI 测试主会话","createdAt":$T0,"updatedAt":$Tnow,"hasUnread":false}],"folders":[]}"""
@@ -50,13 +47,7 @@ class RecallCommandSpec extends FunSuite:
 
   private def sub = RecallCommand.subcommands.head
   private def runSync(ctx: CliContext): CliResult = sub.run(ctx).unsafeRunSync()
-
-  private def ctxOf(
-    root: os.Path,
-    named: Map[String, String] = Map.empty,
-    positional: List[String] = Nil,
-    json: Boolean = false
-  ): CliContext =
+  private def ctxOf(root: os.Path, named: Map[String, String] = Map.empty, positional: List[String] = Nil, json: Boolean = false): CliContext =
     CliContext(named, positional, json = json, quiet = false, client = None, root)
 
   // ── 注册与帮助面 ────────────────────────────────────────────────────────
@@ -95,9 +86,8 @@ class RecallCommandSpec extends FunSuite:
       withDataRoot(root) {
         val out = runSync(ctxOf(root, named = Map("update" -> "true")))
         out match
-          case CliResult.Text(lines) =>
-            assert(lines.mkString("\n").contains("indexed: +2 msgs (2 total)"), lines.mkString("\n"))
-          case other => fail(s"应为 Text: $other")
+          case CliResult.Text(lines) => assert(lines.mkString("\n").contains("indexed: +2 msgs (2 total)"), lines.mkString("\n"))
+          case other                 => fail(s"应为 Text: $other")
       }
     }
   }
@@ -109,7 +99,7 @@ class RecallCommandSpec extends FunSuite:
         // 默认检索
         runSync(ctxOf(root, positional = List("聚变堆"))) match
           case CliResult.Text(lines) => assert(lines.exists(_.contains("#1")), lines.mkString("\n"))
-          case other => fail(s"应为 Text: $other")
+          case other                 => fail(s"应为 Text: $other")
         // -n 1：只回一条
         runSync(ctxOf(root, named = Map("n" -> "1"), positional = List("聚变堆"))) match
           case CliResult.Text(lines) =>
@@ -120,15 +110,15 @@ class RecallCommandSpec extends FunSuite:
         // 故 0 命中；换用 --role user 断言全部为 user 由引擎 spec 承担，这里断言旗标生效路径）
         runSync(ctxOf(root, named = Map("role" -> "user"), positional = List("聚变堆"))) match
           case CliResult.Text(lines) => assert(lines.exists(_.contains("#1")), lines.mkString("\n"))
-          case other => fail(s"应为 Text: $other")
+          case other                 => fail(s"应为 Text: $other")
         // --since 未来时间：锚定过滤 → 无命中
         runSync(ctxOf(root, named = Map("since" -> "2099-01-01"), positional = List("聚变堆"))) match
           case CliResult.Text(lines) => assert(lines.contains("(no hits)"), lines.mkString("\n"))
-          case other => fail(s"应为 Text: $other")
+          case other                 => fail(s"应为 Text: $other")
         // --context 2：邻句数生效（引擎面已断言；此处断言旗标可解析不报错）
         runSync(ctxOf(root, named = Map("context" -> "2"), positional = List("聚变堆"))) match
           case CliResult.Text(_) => ()
-          case other => fail(s"应为 Text: $other")
+          case other             => fail(s"应为 Text: $other")
       }
     }
   }
@@ -154,14 +144,14 @@ class RecallCommandSpec extends FunSuite:
         val _ = runSync(ctxOf(root, named = Map("update" -> "true")))
         runSync(ctxOf(root, named = Map("readonly" -> "true"), positional = List("聚变堆"))) match
           case CliResult.Text(lines) => assert(lines.exists(_.contains("#1")), lines.mkString("\n"))
-          case other => fail(s"应为 Text: $other")
+          case other                 => fail(s"应为 Text: $other")
         // 库缺失（干净根）→ 显式错误
         val emptyRoot = os.temp.dir(prefix = "nb-recall-cli-empty-")
         try
           withDataRoot(emptyRoot) {
             runSync(ctxOf(emptyRoot, named = Map("readonly" -> "true"), positional = List("聚变堆"))) match
               case CliResult.Error(m, _) => assert(m.contains("read-only history index does not exist"), m)
-              case other => fail(s"应为 Error: $other")
+              case other                 => fail(s"应为 Error: $other")
           }
         finally os.remove.all(emptyRoot)
       }
@@ -175,7 +165,7 @@ class RecallCommandSpec extends FunSuite:
       withDataRoot(root) {
         runSync(ctxOf(root)) match
           case CliResult.Error(m, _) => assert(m.contains("需要检索词"), m)
-          case other => fail(s"应为 Error: $other")
+          case other                 => fail(s"应为 Error: $other")
       }
     }
   }
@@ -190,7 +180,7 @@ class RecallCommandSpec extends FunSuite:
           case other => fail(s"应为 Error: $other")
         runSync(ctxOf(root, named = Map("readonly" -> "true", "rebuild" -> "true"))) match
           case CliResult.Error(m, _) => assert(m.contains("--readonly is only valid for query-only searches"), m)
-          case other => fail(s"应为 Error: $other")
+          case other                 => fail(s"应为 Error: $other")
       }
     }
   }

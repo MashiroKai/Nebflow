@@ -2418,13 +2418,11 @@ object Defaults:
   def LlmDefaultHostMaxConcurrency: Map[String, Int] =
     sys.props.get("nebflow.llm.hostMaxConcurrency") match
       case Some(v) =>
-        v.split(',')
-          .flatMap { entry =>
-            entry.split(':') match
-              case Array(h, n) => n.trim.toIntOption.filter(_ > 0).map(h.trim.toLowerCase(java.util.Locale.ROOT) -> _)
-              case _ => None
-          }
-          .toMap
+        v.split(',').flatMap { entry =>
+          entry.split(':') match
+            case Array(h, n) => n.trim.toIntOption.filter(_ > 0).map(h.trim.toLowerCase(java.util.Locale.ROOT) -> _)
+            case _ => None
+        }.toMap
       case None => Map("sub.lrical.com" -> 2)
 end Defaults
 

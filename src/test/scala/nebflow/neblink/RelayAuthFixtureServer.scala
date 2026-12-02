@@ -97,11 +97,7 @@ final class RelayAuthFixtureServer extends AutoCloseable:
 
   /** 毒丸回退判据读数：历次升级里 offer 了 v2 token 的次数。 */
   def offeredV2Count: Int =
-    offeredSubprotocols
-      .stream()
-      .filter(_.toLowerCase(java.util.Locale.ROOT).contains("neblink.portal.v2"))
-      .count()
-      .toInt
+    offeredSubprotocols.stream().filter(_.toLowerCase(java.util.Locale.ROOT).contains("neblink.portal.v2")).count().toInt
 
   /**
    * 波3（①opt-A1 通道自愈）健康路径开关：true ⇒ 解析客户端 WS 文本帧并对

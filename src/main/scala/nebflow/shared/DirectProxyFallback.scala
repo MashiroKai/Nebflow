@@ -80,10 +80,10 @@ object DirectProxyFallback:
     while cur != null && depth < 16 && !matched do
       cur match
         case _: HttpConnectTimeoutException => matched = true
-        case _: ConnectException => matched = true
-        case _: NoRouteToHostException => matched = true
-        case _: UnknownHostException => matched = true
-        case _: TimeoutException => matched = true
+        case _: ConnectException            => matched = true
+        case _: NoRouteToHostException      => matched = true
+        case _: UnknownHostException        => matched = true
+        case _: TimeoutException            => matched = true
         case st: SocketTimeoutException =>
           val msg = Option(st.getMessage).map(_.toLowerCase).getOrElse("")
           if msg.contains("connect") then matched = true

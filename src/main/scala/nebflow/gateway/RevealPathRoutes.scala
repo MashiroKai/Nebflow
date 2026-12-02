@@ -165,20 +165,18 @@ private[gateway] object RevealPathRoutes:
                           end if
                   }
               end match
+            }
           }
         }
-    }
   end routes
 
   // ---- 远端腿（pop-file-card-ctx 批 2026-12-01）----
 
-  /**
-   * 远端腿动作失败 → (HTTP 状态, 稳定 code)。**纯函数，spec 直测**：
-   *   - `Unknown tool: RevealPath` = 对端引擎过旧（无本 action 的分发 case）；
-   *   - `unsupported-platform` 前缀 = 对端引擎在但本机没有文件管理器打开器；
-   *   - 其余按对端动作的结构化前缀分档，未知原文兜底 `peer-failed`。
-   * 「对端过旧」与「对端不支持」是**用户必须看见**的两档（作者令：不静默失败）。
-   */
+  /** 远端腿动作失败 → (HTTP 状态, 稳定 code)。**纯函数，spec 直测**：
+    *   - `Unknown tool: RevealPath` = 对端引擎过旧（无本 action 的分发 case）；
+    *   - `unsupported-platform` 前缀 = 对端引擎在但本机没有文件管理器打开器；
+    *   - 其余按对端动作的结构化前缀分档，未知原文兜底 `peer-failed`。
+    * 「对端过旧」与「对端不支持」是**用户必须看见**的两档（作者令：不静默失败）。 */
   private[gateway] def classifyPeerRevealError(message: String): (Status, String) =
     val m = Option(message).getOrElse("")
     if m.contains("Unknown tool: RevealPath") then (Status.NotImplemented, "peer-too-old")
@@ -190,10 +188,8 @@ private[gateway] object RevealPathRoutes:
       (Status.NotFound, "not-found")
     else (Status.BadGateway, "peer-failed")
 
-  /**
-   * 远端腿单点：设备解析 → `RevealPath` 动作下发 → 回执换算（ctx 显式入参——本
-   * 方法在 `routes` 的 `import ctx.*` 作用域之外）。
-   */
+  /** 远端腿单点：设备解析 → `RevealPath` 动作下发 → 回执换算（ctx 显式入参——本
+    * 方法在 `routes` 的 `import ctx.*` 作用域之外）。 */
   private def revealOnPeer(
     ctx: RestApiCtx
   )(device: String, rawPath: String, dryRun: Boolean): IO[Response[IO]] =
@@ -203,8 +199,7 @@ private[gateway] object RevealPathRoutes:
       case Left(err) =>
         IO.pure(
           Response[IO](Status.BadGateway).withEntity(
-            descriptor
-              .deepMerge(Json.obj("ok" -> false.asJson, "code" -> "peer-unresolved".asJson, "error" -> err.asJson))
+            descriptor.deepMerge(Json.obj("ok" -> false.asJson, "code" -> "peer-unresolved".asJson, "error" -> err.asJson))
           )
         )
       case Right(None) =>
@@ -245,11 +240,9 @@ private[gateway] object RevealPathRoutes:
                   )
                 )
               case Right(out) =>
-                val parsed = io.circe.parser
-                  .parse(out)
-                  .getOrElse(
-                    Json.obj("ok" -> false.asJson, "code" -> "bad-peer-reply".asJson, "error" -> out.asJson)
-                  )
+                val parsed = io.circe.parser.parse(out).getOrElse(
+                  Json.obj("ok" -> false.asJson, "code" -> "bad-peer-reply".asJson, "error" -> out.asJson)
+                )
                 Ok(parsed.deepMerge(descriptor))
             }
     }

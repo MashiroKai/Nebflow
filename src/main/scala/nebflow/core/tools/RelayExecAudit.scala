@@ -235,7 +235,7 @@ object RelayExecAudit:
       // F4 加性键：attempted 带 Some 才落键；skipReason 非空才落键
       val withAttempted = attempted match
         case Some(v) => withKind.add("attempted", v.asJson)
-        case None => withKind
+        case None    => withKind
       val entry =
         if skipReason.nonEmpty then Json.fromJsonObject(withAttempted.add("skipReason", skipReason.asJson))
         else Json.fromJsonObject(withAttempted)

@@ -8,14 +8,7 @@ import io.circe.JsonObject
 import io.circe.parser.parse
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.core.tools.{
-  P2pPathDecision,
-  P2pProbePolicy,
-  P2pReachability,
-  RelayExecAudit,
-  RemoteExecutor,
-  ToolContext
-}
+import nebflow.core.tools.{P2pPathDecision, P2pProbePolicy, P2pReachability, RelayExecAudit, RemoteExecutor, ToolContext}
 import nebflow.neblink.core.*
 import nebflow.shared.{PathUtil, PeerInfo}
 
@@ -355,11 +348,7 @@ class RemoteExecutorP2pAuditSpec extends CatsEffectSuite:
           lines <- IO.blocking(auditLines)
           stillClean <- IO(
             P2pReachability.current
-              .shouldSkip(
-                "peer-1",
-                P2pPathDecision.addressKey(PeerInfo("peer-1", "peer-one", "macos", s"http://127.0.0.1:$deadPort")),
-                System.currentTimeMillis()
-              )
+              .shouldSkip("peer-1", P2pPathDecision.addressKey(PeerInfo("peer-1", "peer-one", "macos", s"http://127.0.0.1:$deadPort")), System.currentTimeMillis())
           )
         yield (lines, stillClean)
       }

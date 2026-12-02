@@ -104,9 +104,7 @@ object RecallEngine:
 
   private val ExcludeIdPrefixes: Seq[String] = Seq("external-")
   private val ExcludeNamePrefixes: Seq[String] = Seq("Recovered Session", "=== Flow", "📬 Mail from")
-
-  private val SkipTextPrefixes: Seq[String] =
-    Seq("<system-reminder>", "<context-compact", "[Request interrupted", "<context-compa")
+  private val SkipTextPrefixes: Seq[String] = Seq("<system-reminder>", "<context-compact", "[Request interrupted", "<context-compa")
   private val InjectedSources: Set[String] = Set("mail", "delegate", "subtask", "flow", "skill", "tool")
 
   /** python `re.match` 语义：串首锚定（无 MULTILINE 的 `^` 只命中串首）。 */
@@ -139,7 +137,7 @@ object RecallEngine:
     val p = dataRoot / "sessions" / "_index.json"
     if !os.exists(p) then throw RecallError(s"sessions/_index.json not found under $dataRoot")
     io.circe.parser.parse(os.read(p)) match
-      case Left(e) => throw RecallError(s"sessions/_index.json unreadable: $e")
+      case Left(e)    => throw RecallError(s"sessions/_index.json unreadable: $e")
       case Right(json) =>
         json.hcursor.downField("sessions").as[List[Json]].getOrElse(Nil).map { s =>
           SessionMeta(
@@ -162,19 +160,18 @@ object RecallEngine:
           if s.agentName.contains("Nebula") then Classified(s, Some("main-current"), "agentName=Nebula（当前根会话）")
           else if s.agentName.isDefined then Classified(s, None, s"agentName=${s.agentName.get}（team/子 agent 会话）")
           else if ExcludeIdPrefixes.exists(sid.startsWith) then Classified(s, None, "外部执行器会话")
-          else
-            ExcludeNamePrefixes.find(name.startsWith) match
-              case Some(p) => Classified(s, None, s"排除名前缀「$p」")
-              case None =>
-                if name.startsWith("<context-compact") then
-                  Classified(s, Some("main-compacted"), "主会话压缩续篇（采样验证为主 agent 对话）")
-                else
-                  firstRealUserText(sid, dataRoot) match
-                    case None => Classified(s, None, "无真实用户文本（工具结果/思考碎片或空会话）")
-                    case Some(first) =>
-                      val m = TaskDispatchPattern.matcher(first.strip())
-                      if m.find() then Classified(s, None, s"派发/节点/广播工件（首用户文本命中「${m.group(0).take(12)}…」）")
-                      else Classified(s, Some("main-legacy"), "多会话时代用户↔主 agent 聊天")
+          else ExcludeNamePrefixes.find(name.startsWith) match
+            case Some(p) => Classified(s, None, s"排除名前缀「$p」")
+            case None =>
+              if name.startsWith("<context-compact") then
+                Classified(s, Some("main-compacted"), "主会话压缩续篇（采样验证为主 agent 对话）")
+              else firstRealUserText(sid, dataRoot) match
+                case None => Classified(s, None, "无真实用户文本（工具结果/思考碎片或空会话）")
+                case Some(first) =>
+                  val m = TaskDispatchPattern.matcher(first.strip())
+                  if m.find() then
+                    Classified(s, None, s"派发/节点/广播工件（首用户文本命中「${m.group(0).take(12)}…」）")
+                  else Classified(s, Some("main-legacy"), "多会话时代用户↔主 agent 聊天")
     }
 
   /** 首条真实用户文本（跳 system-reminder / context-compact / 注入 / 纯工具结果；不剥壳，脚本同）。 */
@@ -182,18 +179,16 @@ object RecallEngine:
     val path = dataRoot / "sessions" / s"$sid.json"
     if !os.exists(path) then None
     else
-      readSessionFile(path)
-        .collectFirst {
-          // python 真值语义：source 空串不算注入
-          case m if msgRole(m).contains("user") && !msgSource(m).exists(_.nonEmpty) =>
-            textOf(msgContent(m))
-        }
-        .filter(t => t.nonEmpty && !SkipTextPrefixes.exists(t.startsWith))
+      readSessionFile(path).collectFirst {
+        // python 真值语义：source 空串不算注入
+        case m if msgRole(m).contains("user") && !msgSource(m).exists(_.nonEmpty) =>
+          textOf(msgContent(m))
+      }.filter(t => t.nonEmpty && !SkipTextPrefixes.exists(t.startsWith))
 
   private def readSessionFile(path: os.Path): List[Json] =
     try
       io.circe.parser.parse(os.read(path)) match
-        case Left(_) => Nil
+        case Left(_)      => Nil
         case Right(jsons) => jsons.asArray.fold(Nil)(_.toList)
     catch case _: Throwable => Nil
 
@@ -205,8 +200,7 @@ object RecallEngine:
   private def textOf(content: Json): String =
     if content.isString then content.asString.getOrElse("")
     else if content.isArray then
-      content.asArray
-        .fold(Nil)(_.toList)
+      content.asArray.fold(Nil)(_.toList)
         .filter(b => b.hcursor.downField("type").as[Json].toOption.flatMap(_.asString).contains("text"))
         .map(b => b.hcursor.downField("text").as[Json].toOption.flatMap(_.asString).getOrElse(""))
         .mkString("\n")
@@ -229,8 +223,7 @@ object RecallEngine:
   private def imageBlocks(content: Json): List[String] =
     if !content.isArray then Nil
     else
-      content.asArray
-        .fold(Nil)(_.toList)
+      content.asArray.fold(Nil)(_.toList)
         .filter(b => b.hcursor.downField("type").as[Json].toOption.flatMap(_.asString).contains("image"))
         .map(b => b.hcursor.downField("mediaType").as[Json].toOption.flatMap(_.asString).getOrElse("?"))
 
@@ -282,11 +275,11 @@ object RecallEngine:
   // ── bigram 影子列与 FTS 查询构造（python cjk_bigram_text/fts_query 孪生）──
 
   private val CjkRanges: Seq[(Int, Int)] = Seq(
-    (0x4e00, 0x9fff), // CJK 统一表意文字
-    (0x3400, 0x4dbf), // 扩展 A
-    (0x3040, 0x30ff), // 平假名/片假名
-    (0xac00, 0xd7af), // 谚文
-    (0xf900, 0xfaff) // 兼容表意文字
+    (0x4E00, 0x9FFF), // CJK 统一表意文字
+    (0x3400, 0x4DBF), // 扩展 A
+    (0x3040, 0x30FF), // 平假名/片假名
+    (0xAC00, 0xD7AF), // 谚文
+    (0xF900, 0xFAFF)  // 兼容表意文字
   )
 
   private def isCjk(ch: Char): Boolean =
@@ -322,17 +315,12 @@ object RecallEngine:
     val runs = List.newBuilder[(String, String)]
     val run = new StringBuilder
     val buf = new StringBuilder
-    def flushAscii(): Unit = if buf.nonEmpty then
-      runs += (("ascii", buf.toString)); buf.clear()
-    def flushCjk(): Unit = if run.nonEmpty then
-      runs += (("cjk", run.toString)); run.clear()
+    def flushAscii(): Unit = if buf.nonEmpty then { runs += (("ascii", buf.toString)); buf.clear() }
+    def flushCjk(): Unit = if run.nonEmpty then { runs += (("cjk", run.toString)); run.clear() }
     query.foreach { ch =>
-      if ch.isWhitespace then
-        flushAscii(); flushCjk()
-      else if isCjk(ch) then
-        flushAscii(); run += ch
-      else
-        flushCjk(); buf += ch
+      if ch.isWhitespace then { flushAscii(); flushCjk() }
+      else if isCjk(ch) then { flushAscii(); run += ch }
+      else { flushCjk(); buf += ch }
     }
     flushAscii()
     flushCjk()
@@ -428,12 +416,12 @@ object RecallEngine:
     finally st.close()
 
   private def setParam(ps: PreparedStatement, idx: Int, v: Any): Unit = v match
-    case null => ps.setObject(idx, null)
+    case null     => ps.setObject(idx, null)
     case s: String => ps.setString(idx, s)
-    case l: Long => ps.setLong(idx, l)
-    case i: Int => ps.setLong(idx, i.toLong)
+    case l: Long  => ps.setLong(idx, l)
+    case i: Int   => ps.setLong(idx, i.toLong)
     case d: Double => ps.setDouble(idx, d)
-    case other => ps.setObject(idx, other)
+    case other    => ps.setObject(idx, other)
 
   private def execUpdate(conn: Connection, sql: String, params: Seq[Any] = Nil): Int =
     val ps = conn.prepareStatement(sql)
@@ -508,9 +496,7 @@ object RecallEngine:
             val (rows, atts) =
               iterSessionSources(s.id, dataRoot)
                 .map { p => extractMessages(readSessionFile(p)) }
-                .foldLeft((List.empty[MessageRow], List.empty[AttachmentRow])) { case ((r1, a1), (r2, a2)) =>
-                  (r1 ++ r2, a1 ++ a2)
-                }
+                .foldLeft((List.empty[MessageRow], List.empty[AttachmentRow])) { case ((r1, a1), (r2, a2)) => (r1 ++ r2, a1 ++ a2) }
             if rows.isEmpty then
               nExcluded += 1
               manifest += Json.fromJsonObject(base.add("note", Json.fromString("0 条可收录消息（空/纯工件）")))
@@ -523,13 +509,8 @@ object RecallEngine:
                   "reason=excluded.reason, agent_name=excluded.agent_name, created_at=excluded.created_at, " +
                   "updated_at=excluded.updated_at, first_ts=excluded.first_ts, last_ts=excluded.last_ts",
                 Seq(
-                  s.id,
-                  s.name,
-                  k,
-                  reason,
-                  s.agentName.orNull,
-                  java.lang.Long.valueOf(s.createdAt),
-                  java.lang.Long.valueOf(s.updatedAt),
+                  s.id, s.name, k, reason, s.agentName.orNull,
+                  java.lang.Long.valueOf(s.createdAt), java.lang.Long.valueOf(s.updatedAt),
                   java.lang.Long.valueOf(rows.length.toLong),
                   java.lang.Long.valueOf(rows.map(_.ts).min),
                   java.lang.Long.valueOf(rows.map(_.ts).max)
@@ -556,13 +537,8 @@ object RecallEngine:
                   Seq(s.id, mid.map(java.lang.Long.valueOf).orNull, java.lang.Long.valueOf(ts), akind, apath)
                 )
               }
-              val cnt = queryOne(conn, "SELECT COUNT(*) c FROM messages WHERE session_id=?", Seq(s.id))(_.getLong("c"))
-                .getOrElse(0L)
-              execUpdate(
-                conn,
-                "UPDATE sessions SET msg_count=? WHERE session_id=?",
-                Seq(java.lang.Long.valueOf(cnt), s.id)
-              )
+              val cnt = queryOne(conn, "SELECT COUNT(*) c FROM messages WHERE session_id=?", Seq(s.id))(_.getLong("c")).getOrElse(0L)
+              execUpdate(conn, "UPDATE sessions SET msg_count=? WHERE session_id=?", Seq(java.lang.Long.valueOf(cnt), s.id))
               nSessions += 1
               nMessages += nNew
               nAttachments += atts.length
@@ -605,14 +581,8 @@ object RecallEngine:
   // ── 检索（脚本 search/fts_search/like_search/neighbors/attachments_for 孪生）──
 
   private final case class PreHit(
-    id: Long,
-    sessionId: String,
-    ts: Long,
-    role: String,
-    text: String,
-    sessionName: String,
-    kind: String,
-    score: Double
+    id: Long, sessionId: String, ts: Long, role: String, text: String,
+    sessionName: String, kind: String, score: Double
   )
 
   private def recencyOn(opts: SearchOpts): Boolean =
@@ -621,18 +591,10 @@ object RecallEngine:
   private def filtersSql(opts: SearchOpts): (String, Seq[Any]) =
     val sql = new StringBuilder
     val params = List.newBuilder[Any]
-    opts.role.foreach { r =>
-      sql.append(" AND m.role=?"); params += r
-    }
-    opts.sessionIdPrefix.foreach { s =>
-      sql.append(" AND m.session_id LIKE ?"); params += (s + "%")
-    }
-    opts.since.foreach { s =>
-      sql.append(" AND m.ts>=?"); params += java.lang.Long.valueOf(parseTimeMs(s))
-    }
-    opts.until.foreach { u =>
-      sql.append(" AND m.ts<=?"); params += java.lang.Long.valueOf(parseTimeMs(u))
-    }
+    opts.role.foreach { r => sql.append(" AND m.role=?"); params += r }
+    opts.sessionIdPrefix.foreach { s => sql.append(" AND m.session_id LIKE ?"); params += (s + "%") }
+    opts.since.foreach { s => sql.append(" AND m.ts>=?"); params += java.lang.Long.valueOf(parseTimeMs(s)) }
+    opts.until.foreach { u => sql.append(" AND m.ts<=?"); params += java.lang.Long.valueOf(parseTimeMs(u)) }
     (sql.result(), params.result())
 
   private def ftsSearch(conn: Connection, opts: SearchOpts, matchExpr: String, limit: Int): List[PreHit] =
@@ -679,9 +641,7 @@ object RecallEngine:
           queryOne(conn, bySeq, Seq(sessionId, java.lang.Long.valueOf(seq + sign * d))) { rs =>
             (rs.getString("role"), rs.getLong("ts"), rs.getString("text"))
           }.foreach { case (role, ts, text) => out += ((d, sign, role, ts, text)) }
-        out
-          .result()
-          .sortBy { case (d, sign, _, _, _) => (d, sign) }
+        out.result().sortBy { case (d, sign, _, _, _) => (d, sign) }
           .map { case (d, sign, role, ts, text) => Neighbor(d * sign, role, ts, text) }
 
   private def attachmentsFor(conn: Connection, sessionId: String, ts: Long, windowMs: Long = 1000): List[Attachment] =
@@ -697,11 +657,7 @@ object RecallEngine:
       val pool = math.min(math.max(opts.n * 20, PoolMin), PoolMax)
       // 渐进放宽（AND 全词 → OR 放宽 → BM25 排序）；iterator 惰性，命中即止
       var hits: List[PreHit] =
-        Seq(andExpr, orExpr).iterator
-          .filter(_.nonEmpty)
-          .map(ftsSearch(conn, opts, _, pool))
-          .find(_.nonEmpty)
-          .getOrElse(Nil)
+        Seq(andExpr, orExpr).iterator.filter(_.nonEmpty).map(ftsSearch(conn, opts, _, pool)).find(_.nonEmpty).getOrElse(Nil)
       if hits.isEmpty && likePattern.nonEmpty then hits = likeSearch(conn, opts, likePattern, pool)
       val on = recencyOn(opts)
       val nowMs = System.currentTimeMillis()
@@ -714,20 +670,12 @@ object RecallEngine:
       // python annotate_hits：衰减开启才重排（-score_final, -ts——并列时新者优先），
       // 关闭时保持 SQL 序（时间窗本身即排序意图）
       val ordered =
-        if on then annotated.sortBy { case (h, _, _, fin) => (-fin, -h.ts) } else annotated
+        if on then annotated.sortBy { case (h, _, _, fin) => (-fin, -h.ts) }
+        else annotated
       ordered.take(opts.n).map { case (h, rel, ageDays, fin) =>
         Hit(
-          h.id,
-          h.sessionId,
-          h.ts,
-          h.role,
-          h.text,
-          h.sessionName,
-          h.kind,
-          h.score,
-          rel,
-          ageDays,
-          fin,
+          h.id, h.sessionId, h.ts, h.role, h.text, h.sessionName, h.kind, h.score,
+          rel, ageDays, fin,
           neighbors(conn, h.sessionId, h.id, opts.context),
           attachmentsFor(conn, h.sessionId, h.ts)
         )
@@ -806,20 +754,10 @@ object RecallEngine:
 
   private[core] def parseTimeMs(s: String): Long =
     val t = s.trim
-    try
-      LocalDateTime
-        .parse(t, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-        .atZone(ZoneId.systemDefault())
-        .toInstant
-        .toEpochMilli
+    try LocalDateTime.parse(t, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")).atZone(ZoneId.systemDefault()).toInstant.toEpochMilli
     catch
       case _: Throwable =>
-        try
-          LocalDate
-            .parse(t, DateTimeFormatter.ofPattern("yyyy-MM-dd"))
-            .atStartOfDay(ZoneId.systemDefault())
-            .toInstant
-            .toEpochMilli
+        try LocalDate.parse(t, DateTimeFormatter.ofPattern("yyyy-MM-dd")).atStartOfDay(ZoneId.systemDefault()).toInstant.toEpochMilli
         catch
           case _: Throwable =>
             try java.lang.Long.parseLong(t)
@@ -833,10 +771,7 @@ object RecallEngine:
 
   private def fmtTs(ms: Long): String =
     if ms == 0 then "?"
-    else
-      LocalDateTime
-        .ofInstant(Instant.ofEpochMilli(ms), ZoneId.systemDefault())
-        .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+    else LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
 
   private def sha116(text: String): String =
     val d = MessageDigest.getInstance("SHA-1").digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8))

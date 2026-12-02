@@ -15,10 +15,8 @@ import scala.concurrent.duration.*
 enum Route:
   /** 禁代理（P2P/LAN 语义，有意差异保留）。 */
   case Direct
-
   /** 必须走代理（只做备腿；解析器无代理 ⇒ 该腿不可用）。 */
   case ProxyOnly
-
   /** 优先直连，失败 `fallback.threshold` 次 → 代理备腿，`fallback.cooldown` 后回直连。 */
   case Auto(fallback: Option[Fallback] = Some(Fallback()))
 
@@ -48,14 +46,9 @@ final case class Leg(
  * 备腿；守卫在构造处）。种子版 `backoff`/`pingTimeout` 为声明面（业务腿仍用既有
  * 梯子；v2 收编时生效），行为面 = 腿选择（[[DefaultNetLayer.stream]]）。
  */
-final case class StreamPolicy(
-  name: String,
-  legs: List[Leg],
-  backoff: Backoff = Backoff(),
-  pingTimeout: FiniteDuration = 30.seconds
-):
+final case class StreamPolicy(name: String, legs: List[Leg], backoff: Backoff = Backoff(),
+  pingTimeout: FiniteDuration = 30.seconds):
   require(legs.nonEmpty, s"StreamPolicy('$name'): at least one leg required")
-
   require(
     !legs.head.route.isInstanceOf[Route.ProxyOnly.type],
     s"StreamPolicy('$name'): primary leg must not be ProxyOnly (proxy is a backup, not a primary)"

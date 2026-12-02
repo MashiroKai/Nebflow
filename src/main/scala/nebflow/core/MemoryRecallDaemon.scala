@@ -257,15 +257,10 @@ object MemoryRecallDaemon:
           else
             fingerprintGate(dataRoot, state, st, now) {
               IO.blocking(
-                scala.util
-                  .Try(RecallEngine.update(dataRoot, source = "auto"))
-                  .toEither
-                  .left
-                  .map {
-                    case e: RecallError => e.getMessage
-                    case e => s"${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse(e.toString)}"
-                  }
-                  .map { st2 => (st2.messages.toLong, st2.totalMessages) }
+                scala.util.Try(RecallEngine.update(dataRoot, source = "auto")).toEither.left.map {
+                  case e: RecallError => e.getMessage
+                  case e              => s"${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse(e.toString)}"
+                }.map { st2 => (st2.messages.toLong, st2.totalMessages) }
               )
             }
         end if
@@ -291,7 +286,9 @@ object MemoryRecallDaemon:
                    logger.debug(
                      s"[memory-recall] auto --update: +$n msgs ($total total) in ${dur.toMillis}ms"
                    )
-                 else logger.debug(s"[memory-recall] auto --update ok (${dur.toMillis}ms, counts unavailable)")) *>
+                 else
+                   logger.debug(s"[memory-recall] auto --update ok (${dur.toMillis}ms, counts unavailable)")
+                ) *>
                   state
                     .set(State(now, Some(fp), warnedNoTool = st.warnedNoTool, consecutiveFailures = 0))
                     .as(TickOutcome.Updated(n, total, dur.toMillis))

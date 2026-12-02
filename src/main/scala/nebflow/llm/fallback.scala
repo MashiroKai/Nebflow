@@ -462,12 +462,7 @@ object Fallback:
             if Defaults.LlmEmptyStreamRetries > 0 then ErrorPermanence.Transient else ErrorPermanence.Permanent,
             message = Some(error.getMessage)
           )
-        else
-          ErrorClassification(
-            FailoverReason.Unknown,
-            ErrorPermanence.Transient,
-            message = Some(fullErrorSummary(error))
-          )
+        else ErrorClassification(FailoverReason.Unknown, ErrorPermanence.Transient, message = Some(fullErrorSummary(error)))
         end if
 
   end classifyBase

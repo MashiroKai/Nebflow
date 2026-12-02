@@ -167,7 +167,7 @@ object DynamicToolLoad:
     mode match
       case ToolLoadMode.ExecutionGate =>
         // 不上 wire：前缀字节零变化；新工具进「尾部通告 + 执行门」通道
-        // （legGateSuppressAdvert=true 时通告面关闸——腿发不出按名调用，装载不可用）。
+        //（legGateSuppressAdvert=true 时通告面关闸——腿发不出按名调用，装载不可用）。
         val advertised = if legGateSuppressAdvert then Nil else newlyLoaded
         Plan(
           currentWire,

@@ -485,7 +485,7 @@ class DetachedApplySpec extends CatsEffectSuite:
     assertEquals(DetachedApply.decodeChildOutput(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)), text)
     assertEquals(DetachedApply.decodeChildOutput(Array.emptyByteArray), "")
     // 永不抛（ISO-8859-1 兜底腿）：任意非法字节序列都有答案
-    val _ = DetachedApply.decodeChildOutput(Array[Byte](0xff.toByte, 0x81.toByte))
+    val _ = DetachedApply.decodeChildOutput(Array[Byte](0xFF.toByte, 0x81.toByte))
   }
 
   test("liveRun: exit code is the sole authority — rc=0 with noisy output ⇒ Right") {
@@ -494,7 +494,7 @@ class DetachedApplySpec extends CatsEffectSuite:
       r <- DetachedApply.liveRun(cmd)
       _ = r match
         case Right(out) => assert(out.contains("ok"), out)
-        case Left(e) => fail(s"rc=0 must be Right, got: $e")
+        case Left(e)    => fail(s"rc=0 must be Right, got: $e")
     yield ()
   }
 

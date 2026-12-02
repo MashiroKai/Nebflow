@@ -16,10 +16,8 @@ import scala.util.Try
  */
 object LoopbackProbes:
 
-  /**
-   * `true` = 有进程 LISTEN 在 `127.0.0.1:port`（裸 TCP connect，1.5s 超时；
-   * 失败/超时/拒绝 ⇒ `false`）。
-   */
+  /** `true` = 有进程 LISTEN 在 `127.0.0.1:port`（裸 TCP connect，1.5s 超时；
+    * 失败/超时/拒绝 ⇒ `false`）。 */
   def portListening(port: Int): Boolean =
     val s = new java.net.Socket()
     try
@@ -28,11 +26,9 @@ object LoopbackProbes:
     catch case _: Exception => false
     finally Try(s.close())
 
-  /**
-   * `true` = `http://127.0.0.1:port/healthz` 答 2xx **且** body 带 `"ok":true`
-   * （ensure-shim.ps1 的采纳判据——裸 2xx 的外来监听读作不健康）。
-   * 请求超时 2s；连接失败/超时 ⇒ `false`。
-   */
+  /** `true` = `http://127.0.0.1:port/healthz` 答 2xx **且** body 带 `"ok":true`
+    * （ensure-shim.ps1 的采纳判据——裸 2xx 的外来监听读作不健康）。
+    * 请求超时 2s；连接失败/超时 ⇒ `false`。 */
   def healthzOk(port: Int): Boolean =
     val client = java.net.http.HttpClient.newHttpClient()
     val req = java.net.http.HttpRequest

@@ -729,7 +729,8 @@ class AnthropicAdapter(
       params.agentId.map("agent_id" -> _.asJson)
     ).flatten
     val body =
-      if metadataFields.nonEmpty then withThinking.deepMerge(Json.obj("metadata" -> Json.obj(metadataFields*)))
+      if metadataFields.nonEmpty then
+        withThinking.deepMerge(Json.obj("metadata" -> Json.obj(metadataFields*)))
       else withThinking
     // 可归因观测（cache-warmup 批）：最终 wire 装配点采指纹（辅助面 sessionId=None
     // 在 observeWire 内零采集；指纹无正文，见 [[CacheAttribution]]）。

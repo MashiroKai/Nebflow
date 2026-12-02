@@ -162,13 +162,8 @@ final class AskSessionIdentitySpec extends munit.FunSuite:
     // Junction 只能指向**目录**（指向文件的联接 stat 不解析）：复刻数据根
     // `C:\Users\admin\.stand` → `D:\stand-data` 的形态 —— 目录联接，文件在联接内。
     val linkDir = root / "jlink"
-    val res = os
-      .proc("cmd", "/c", "mklink", "/J", linkDir.toString, realDir.toString)
-      .call(check = false, stderr = os.Pipe, stdout = os.Pipe)
-    assume(
-      os.exists(linkDir / "report.md"),
-      s"junction 不可用（非 Windows / 权限受限）：exit=${res.exitCode} out=${res.out.text().trim} err=${res.err.text().trim}"
-    )
+    val res = os.proc("cmd", "/c", "mklink", "/J", linkDir.toString, realDir.toString).call(check = false, stderr = os.Pipe, stdout = os.Pipe)
+    assume(os.exists(linkDir / "report.md"), s"junction 不可用（非 Windows / 权限受限）：exit=${res.exitCode} out=${res.out.text().trim} err=${res.err.text().trim}")
     val reg = new AskSessionRegistry(root)
     val viaTarget = reg.bind(target.toString, "report.md").unsafeRunSync()
     val viaLink = reg.bind((linkDir / "report.md").toString, "report.md").unsafeRunSync()

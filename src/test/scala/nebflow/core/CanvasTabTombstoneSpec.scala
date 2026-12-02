@@ -345,20 +345,14 @@ class CanvasTabTombstoneSpec extends CatsEffectSuite:
     val fsId = """file:D:/stand-tmp/demo/NebLink.html"""
     val prev = json(
       s"""{"v":2,"tabs":[
-         |{"id":${Json.fromString(bsId).noSpaces},"title":"NebLink.html","type":"html","absPath":${Json
-          .fromString("""D:\stand-tmp\demo\NebLink.html""")
-          .noSpaces}},
-         |{"id":${Json.fromString(fsId).noSpaces},"title":"NebLink.html","type":"html","absPath":${Json
-          .fromString("""D:/stand-tmp/demo/NebLink.html""")
-          .noSpaces},"pinned":true},
+         |{"id":${Json.fromString(bsId).noSpaces},"title":"NebLink.html","type":"html","absPath":${Json.fromString("""D:\stand-tmp\demo\NebLink.html""").noSpaces}},
+         |{"id":${Json.fromString(fsId).noSpaces},"title":"NebLink.html","type":"html","absPath":${Json.fromString("""D:/stand-tmp/demo/NebLink.html""").noSpaces},"pinned":true},
          |{"id":"b","title":"b","type":"code"}
          |],"activeTabId":${Json.fromString(fsId).noSpaces}}""".stripMargin
     )
     val closePut = json(
       s"""{"v":2,"tabs":[
-         |{"id":${Json.fromString(fsId).noSpaces},"title":"NebLink.html","type":"html","absPath":${Json
-          .fromString("""D:/stand-tmp/demo/NebLink.html""")
-          .noSpaces},"pinned":true},
+         |{"id":${Json.fromString(fsId).noSpaces},"title":"NebLink.html","type":"html","absPath":${Json.fromString("""D:/stand-tmp/demo/NebLink.html""").noSpaces},"pinned":true},
          |{"id":"b","title":"b","type":"code"}
          |],"tombstones":[{"id":${Json.fromString(bsId).noSpaces},"closedAt":$NOW}]}""".stripMargin
     )
@@ -372,12 +366,8 @@ class CanvasTabTombstoneSpec extends CatsEffectSuite:
     val fsId = """file:D:/stand-tmp/demo/NebLink.html"""
     val put = json(
       s"""{"v":2,"tabs":[
-         |{"id":${Json.fromString(bsId).noSpaces},"title":"NebLink.html","type":"html","absPath":${Json
-          .fromString("""D:\stand-tmp\demo\NebLink.html""")
-          .noSpaces}},
-         |{"id":${Json.fromString(fsId).noSpaces},"title":"NebLink.html","type":"html","absPath":${Json
-          .fromString("""D:/stand-tmp/demo/NebLink.html""")
-          .noSpaces},"pinned":true}
+         |{"id":${Json.fromString(bsId).noSpaces},"title":"NebLink.html","type":"html","absPath":${Json.fromString("""D:\stand-tmp\demo\NebLink.html""").noSpaces}},
+         |{"id":${Json.fromString(fsId).noSpaces},"title":"NebLink.html","type":"html","absPath":${Json.fromString("""D:/stand-tmp/demo/NebLink.html""").noSpaces},"pinned":true}
          |],"activeTabId":${Json.fromString(fsId).noSpaces}}""".stripMargin
     )
     val merged = CanvasTabs.merge(None, put, NOW)
@@ -396,9 +386,7 @@ class CanvasTabTombstoneSpec extends CatsEffectSuite:
     val reopened = CanvasTabs.merge(
       Some(closed),
       json(
-        s"""{"v":2,"tabs":[{"id":${Json.fromString(fsId).noSpaces},"title":"NebLink.html","type":"html","absPath":${Json
-            .fromString("""D:/stand-tmp/demo/NebLink.html""")
-            .noSpaces}}],
+        s"""{"v":2,"tabs":[{"id":${Json.fromString(fsId).noSpaces},"title":"NebLink.html","type":"html","absPath":${Json.fromString("""D:/stand-tmp/demo/NebLink.html""").noSpaces}}],
            |"reopened":[{"id":${Json.fromString(fsId).noSpaces},"reopenedAt":${NOW + 5}}]}""".stripMargin
       ),
       NOW + 6
