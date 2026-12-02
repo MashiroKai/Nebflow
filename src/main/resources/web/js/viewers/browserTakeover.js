@@ -2,8 +2,11 @@
 const disposers = new WeakMap();
 export default {
   name: 'browser-takeover', label: '浏览器人工接管', extensions: [], binary: false, priority: 0,
-  render(pane, ctx) { disposers.set(pane, mountBrowserTakeover(pane, ctx.ticket, ctx.correlationId)); },
-  dispose(pane) { disposers.get(pane)?.(); disposers.delete(pane); },
+  render(pane, ctx) {
+    pane.dataset.correlationId = String(ctx.correlationId || '');
+    disposers.set(pane, mountBrowserTakeover(pane, ctx.ticket, ctx.correlationId));
+  },
+  dispose(pane) { disposers.get(pane)?.(); disposers.delete(pane); delete pane.dataset.correlationId; },
 };
 import { onMessage, sendWsIfOpen } from '../ws.js';
 import { EVENTS } from '../events.js';
@@ -43,8 +46,17 @@ export function renderTakeoverCards(root) {
   }
 }
 
+export function watchTabKey(agentSessionId, session, tabId) {
+  const a = String(agentSessionId || '').trim();
+  const s = String(session || '').trim();
+  const t = String(tabId || '').trim();
+  if (s && t) return `browser-watch:${a}:${s}:${t}`;
+  if (s) return `browser-watch:${a}:${s}`;
+  return `browser-watch:${a}`;
+}
+
 let awaiting = false;
-export function requestBrowserTakeover(correlationId) {
+export function requestBrowserTakeover(correlationId, meta = {}) {
   if (awaiting) return;
   awaiting = true;
   const unsubscribe = onMessage('browserTakeoverTicketResult', async message => {
@@ -52,8 +64,25 @@ export function requestBrowserTakeover(correlationId) {
     unsubscribe();
     awaiting = false;
     if (message.error) { window.alert(message.error); return; }
+    const agentSessionId = String(message.agentSessionId || meta.agentSessionId || '').trim();
+    const session = String(message.session || meta.session || '').trim();
+    const tabId = String(message.tabId || meta.tabId || '').trim();
+    const title = String(message.title || meta.title || '').trim();
+    const url = String(message.url || meta.url || '').trim();
+    const id = agentSessionId ? watchTabKey(agentSessionId, session, tabId) : `browser-takeover:${correlationId}`;
     const { openWorkspaceItem } = await import('../canvas.js');
-    await openWorkspaceItem({ id: `browser-takeover:${correlationId}`, itemType: 'browser-takeover', correlationId, ticket: message.ticket });
+    await openWorkspaceItem({
+      id,
+      itemType: 'browser-takeover',
+      correlationId,
+      ticket: message.ticket,
+      agentSessionId,
+      session,
+      tabId,
+      title,
+      url,
+      pinned: true,
+    });
   });
   if (!sendWsIfOpen({ type: 'browserTakeoverTicket', correlationId })) {
     unsubscribe(); awaiting = false;
@@ -103,15 +132,15 @@ export function watchTakeoverState(correlationId, callback) {
 // （DOM 里无此通道——A4 前端半）；「接入接管」桥仅在途请求在场时出现（快照行
 // browserWatch.pendingRequest 为唯一读数，A5）；连接走只读 /ws/browser-watch
 // （start {ticket}，服务端 input/elements 一律拒）。接管态 = 现状全量，逐字节不动。
-export function mountBrowserWatch(pane, { ticket, agentSessionId, agentName } = {}) {
-  return mountBrowserViewer(pane, { mode: 'watch', ticket, agentSessionId, agentName });
+export function mountBrowserWatch(pane, { ticket, agentSessionId, agentName, session, tabId } = {}) {
+  return mountBrowserViewer(pane, { mode: 'watch', ticket, agentSessionId, agentName, session, tabId });
 }
 
 export function mountBrowserTakeover(pane, ticket, correlationId) {
   return mountBrowserViewer(pane, { mode: 'takeover', ticket, correlationId });
 }
 
-function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId, agentName }) {
+function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId, agentName, session, tabId }) {
   const watch = mode === 'watch';
   pane.classList.add('takeover-viewer');
   // 异常/终态轻量提示条（正常围观态零文字不显示，仅在异常/超时/断连时弹出）。
@@ -156,7 +185,9 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   bridge.title = t('browserWatch.bridge');
   bridge.hidden = true;
   let bridgeCorrelationId = '';
-  bridge.onclick = () => { if (bridgeCorrelationId) requestBrowserTakeover(bridgeCorrelationId); };
+  bridge.onclick = () => {
+    if (bridgeCorrelationId) requestBrowserTakeover(bridgeCorrelationId, { agentSessionId, agentName, session, tabId });
+  };
   let selecting = false;
   let select = null;
   let keyboard = null;
@@ -188,6 +219,12 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   if (pan) pan.onclick = () => { panning = !panning; pan.setAttribute('aria-pressed', String(panning)); };
   for (const button of [select, keyboard, pan, finish].filter(Boolean)) button.type = 'button';
   finish.className = 'canvas-button takeover-finish';
+  const zoomBtn = document.createElement('button');
+  zoomBtn.type = 'button';
+  zoomBtn.className = 'canvas-button takeover-zoom';
+  zoomBtn.innerHTML = viewerControlIcon('maximize');
+  zoomBtn.title = t('canvas.zoomFit');
+  zoomBtn.setAttribute('aria-label', t('canvas.zoomFit'));
   if (!watch) {
     menu = document.createElement('div');
     menu.className = 'takeover-menu';
@@ -199,11 +236,11 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
     more.setAttribute('aria-label', '更多操作');
     more.onclick = () => { menu.hidden = !menu.hidden; more.setAttribute('aria-expanded', String(!menu.hidden)); };
     menu.append(pan, keyboard);
-    pane.replaceChildren(viewportBox, notice, textInput, select, more, finish, menu);
+    pane.replaceChildren(viewportBox, notice, textInput, zoomBtn, select, more, finish, menu);
     select.style.display = '';
   } else {
-    // 围观态面：画面台 + 按需异常提示 + 接入接管手形圆钮 + 共享缩放胶囊。输入族不挂载。
-    pane.replaceChildren(viewportBox, notice, bridge);
+    // 围观态面：画面台 + 按需异常提示 + 缩放圆钮 + 接入接管手形圆钮。输入族不挂载。
+    pane.replaceChildren(viewportBox, notice, zoomBtn, bridge);
   }
   createIconsIn(pane);
   let zoom = 1;
@@ -216,17 +253,14 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
     stage.style.maxWidth = zoom === 1 ? '' : 'none';
     if (selecting && !watch) send({ type: 'elements' });
   };
+  zoomBtn.onclick = () => { zoom = 1; updateZoom(); };
   const sharedZoom = enableViewerZoom(pane, {
     min: 1, max: 3,
     getScale: () => zoom,
     applyScale: value => { zoom = value; updateZoom(); },
     reset: () => { zoom = 1; updateZoom(); },
     attachTo: viewportBox,
-    controls: 'mobile-gesture',
-    onBarMount: bar => {
-      const w = bar.getBoundingClientRect().width;
-      if (w > 0) pane.style.setProperty('--takeover-zoom-w', `${w}px`);
-    },
+    controls: 'none',
   });
   if (!watch) keyboard.onclick = () => {
     textInput.hidden = !textInput.hidden;

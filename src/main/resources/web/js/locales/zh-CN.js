@@ -729,6 +729,7 @@ export default {
   // 挂键不硬编码。openInCanvas 是动作钮；requestFrom 是卡头来源行前缀；pending /
   // timedOut 是状态行两态（timedOut 沿用围观签现状句逐字）。
   'takeover.openInCanvas': '在 Canvas 打开',
+  'takeover.openAndTakeover': '在 Canvas 打开并接入接管',
   'takeover.requestFrom': '接管请求',
   'takeover.pending': '等待中',
   'takeover.timedOut': '该请求已超时，agent 已恢复运行',

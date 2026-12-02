@@ -1,7 +1,8 @@
 /* Browser takeover: shared Canvas surface and compact mobile toolbar. */
 .takeover-viewer { display:flex; flex-direction:column; min-height:0; height:100%; position:relative; }
 .takeover-title { margin:0; padding:var(--ds-space-3); color:var(--color-frame-text, var(--color-text)); background:var(--color-bg); position:relative; z-index:2; }
-/* Takeover/watch action buttons sit right after .canvas-zoom-bar on desktop. */
+/* Takeover/watch action buttons sit in a uniform bottom-left row on desktop. */
+.takeover-viewer > .takeover-zoom,
 .takeover-viewer > .nf-watch-bridge,
 .takeover-viewer > .takeover-more,
 .takeover-viewer > .takeover-finish {
@@ -18,20 +19,15 @@
   color: var(--color-text);
   transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
+.takeover-viewer > .takeover-zoom { left: var(--ds-space-4); }
 .takeover-viewer > .nf-watch-bridge {
-  left: calc(var(--ds-space-4) + var(--takeover-zoom-w, 48px) + var(--ds-space-2));
+  left: calc(var(--ds-space-4) + var(--cv-row-pitch-lg));
 }
 .takeover-viewer > .nf-watch-bridge[hidden] { display: none; }
-.takeover-viewer > .takeover-select { left: calc(var(--ds-space-4) + var(--takeover-zoom-w, 48px) + var(--ds-space-2)); }
-.takeover-viewer > .takeover-more { left: calc(var(--ds-space-4) + var(--takeover-zoom-w, 48px) + var(--ds-space-2) + var(--cv-row-pitch-lg)); }
-.takeover-viewer > .takeover-finish { left: calc(var(--ds-space-4) + var(--takeover-zoom-w, 48px) + var(--ds-space-2) + 2 * var(--cv-row-pitch-lg)); }
-.takeover-menu:not([hidden]) { position:absolute; left:calc(var(--ds-space-4) + var(--takeover-zoom-w, 48px) + var(--ds-space-2) + var(--cv-row-pitch-lg)); bottom:calc(var(--ds-space-4) + var(--cv-row-pitch-lg)); z-index:11; display:flex; align-items:center; background:var(--color-surface); border-radius:var(--ds-radius-md); box-shadow:var(--cv-shadow); }
-.takeover-viewer > .takeover-finish,
-.takeover-viewer > .takeover-finish:hover,
-.takeover-viewer > .takeover-finish:active,
-.takeover-viewer > .takeover-finish.active { background:var(--color-primary); color:#101820; border:1px solid transparent; }
-@media (hover: hover) { .takeover-viewer > .takeover-finish:hover { transform:scale(var(--cv-hover-scale, 1.05)); } }
-.takeover-viewer > .takeover-finish:active { transform:scale(var(--cv-active-scale, 0.96)); }
+.takeover-viewer > .takeover-select { left: calc(var(--ds-space-4) + var(--cv-row-pitch-lg)); }
+.takeover-viewer > .takeover-more { left: calc(var(--ds-space-4) + 2 * var(--cv-row-pitch-lg)); }
+.takeover-viewer > .takeover-finish { left: calc(var(--ds-space-4) + 3 * var(--cv-row-pitch-lg)); }
+.takeover-menu:not([hidden]) { position:absolute; left:calc(var(--ds-space-4) + 2 * var(--cv-row-pitch-lg)); bottom:calc(var(--ds-space-4) + var(--cv-row-pitch-lg)); z-index:11; display:flex; align-items:center; background:var(--color-surface); border-radius:var(--ds-radius-md); box-shadow:var(--cv-shadow); }
 .takeover-menu button { min-height:44px; min-width:44px; }
 /* On-demand exception/status notice below top safe area (zero text in normal watch). */
 .takeover-viewer > .nf-watch-notice {
@@ -4273,11 +4269,12 @@ a.nf-term:hover { border-bottom-color: currentColor; }
    行起笔），不是「把内容往下推"的一次性补丁：只在钮真在场（body.has-refback，
    syncRefBackButton 挂/摘）时生效，无钮即无垫。手机档同族：第二行钮 72..104 ，
    面顶垫换 --cv-head-2row 手机值（72 + 36 + 8 = 116）。 */
-body.has-refback #canvas-panel.is-head-tight #canvas-content .canvas-md-scroll.canvas-viewer-safe-top,
-body.has-refback #canvas-panel.is-head-tight #canvas-content .canvas-txt-scroll.canvas-viewer-safe-top,
-body.mobile-layer.has-refback .canvas-md-scroll.canvas-viewer-safe-top,
-body.mobile-layer.has-refback .canvas-txt-scroll.canvas-viewer-safe-top {
+body.has-refback #canvas-panel.is-head-tight #canvas-content .canvas-viewer-safe-top:not(.canvas-monaco-container),
+body.has-refback #canvas-panel.is-head-tight #canvas-content .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer)),
+body.mobile-layer.has-refback .canvas-viewer-safe-top:not(.canvas-monaco-container),
+body.mobile-layer.has-refback .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer)) {
   padding-top: var(--cv-head-2row, 100px);
+  scroll-padding-top: var(--cv-head-2row, 100px);
 }
 body.mobile-layer #canvas-refback-btn {
   /* 手机层顶行 = 环标签带（高 72，签居中）+ 两颗 48 悬浮钮 ⇒ 无横向净位，
@@ -4661,15 +4658,18 @@ body.card-window #canvas-panel.card-win-merging { animation: nf-card-win-out 0.1
    padding 同一把尺，语义 = 「首条内容落在按钮/胶囊正下方」。
    safe-area 注：手机页壳 .mobile-page-nohead 已统一垫 env(safe-area-inset-top)
    （dock 页），滚动面在壳内再垫一份会双计 —— 故此处不叠 safe。 */
-body.mobile-layer .canvas-viewer-safe-top {
+body.mobile-layer .canvas-viewer-safe-top:not(.canvas-monaco-container) {
   padding-top: var(--cv-safe-top, var(--mchrome-clear, 72px));
+  scroll-padding-top: var(--cv-safe-top, var(--mchrome-clear, 72px));
 }
 /* md 面例外：卡头胶囊浮带是真实遮挡（移位批 2026-10-22 作者报障实测），
    桌面常态保留顶垫 —— 值同源 `--cv-safe-top`（sapphire.css 单一出生地；
    canvas-overlap-fix 批 2026-11-05 前此处写的是 `calc(--capsule-h 36 + 16)` = 52，
    比统一安全区少 4px，正是「首行贴着胶囊下沿」的档差来源，本批收档到 56）。 */
-#canvas-content .canvas-md-scroll.canvas-viewer-safe-top {
+#canvas-content .canvas-viewer-safe-top:not(.canvas-monaco-container),
+#canvas-content .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer)) {
   padding-top: var(--cv-safe-top, calc(var(--capsule-h, 36px) + 16px));
+  scroll-padding-top: var(--cv-safe-top, 52px);
 }
 
 /* ── Canvas 正文顶部安全区 · 面板型正文（统一布局层，canvas-overlap-fix 批
@@ -4734,10 +4734,15 @@ body.mobile-layer .canvas-viewer-safe-top {
    同特异性下按源码序取后者。 */
 .canvas-md-scroll,
 .canvas-txt-scroll,
-.canvas-tab-pane.scrollable {
+.canvas-viewer-safe-bottom,
+.canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer)) {
   padding-bottom: var(--canvas-bottom-clearance, 0px);
   /* 跳转类落点（引用跳转 / 查找命中 roll-into-view）也不许停在钮带底下。 */
   scroll-padding-bottom: var(--canvas-bottom-clearance, 0px);
+}
+.pdf-pages.canvas-viewer-safe-bottom {
+  padding-bottom: max(var(--ds-space-4), var(--canvas-bottom-clearance, 0px));
+  scroll-padding-bottom: max(var(--ds-space-4), var(--canvas-bottom-clearance, 0px));
 }
 
 /* ══ fixclaim 批（2026-12-01）：席位申请最终失败的可见失败态 + 重试入口 ══

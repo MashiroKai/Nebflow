@@ -5418,7 +5418,11 @@ onMessage('activeAgents', (msg) => {
         const block = a.browserWatch || null;
         const prevBlock = prev ? prev.browserWatch : null;
         if (block && block.takingOver && prevBlock && !prevBlock.takingOver && a.sessionId) {
-          import('./canvas.js').then((c) => c.markTabUnread(`browser-watch:${a.sessionId}`)).catch(() => { /* 无 canvas 面（弹窗视图）= 无签可标 */ });
+          import('./canvas.js').then((c) => {
+            if (block.session && block.tabId) c.markTabUnread(`browser-watch:${a.sessionId}:${block.session}:${block.tabId}`);
+            else if (block.session) c.markTabUnread(`browser-watch:${a.sessionId}:${block.session}`);
+            c.markTabUnread(`browser-watch:${a.sessionId}`);
+          }).catch(() => { /* 无 canvas 面（弹窗视图）= 无签可标 */ });
         }
         return block || prevBlock || null;
       })(),

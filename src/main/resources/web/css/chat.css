@@ -1650,13 +1650,9 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
    显隐只认标记——`#chat > .row:has(…)` 是「直接子项」结构判据，上滑补页腿把整页
    行装进 `.history-page` 容器（main.js onBuilt）后就不再命中，故补页行漏显。
    结构判据保留（对无标记的历史行兜底），补页/容器形态由行标记覆盖。 */
-/* BU 按需围观入口批 · 支4（设计稿 §五）：接管请求 Pop 卡行豁免于隐藏开关——
-   卡面是**待决请求**（用户必须点「在 Canvas 打开」），不是事件流噪音；缺省
-   （mainBlueMessages 无值=关）下整行 display:none 曾让裸钮同样不可见，入口
-   等于死路。豁免走 :has(.nf-takeover-pop) 单点判据（live/补页/历史三形态通吃），
-   其余注入行降噪口径不变。 */
-.nf-hide-main-blue #chat > .row:has(> .bubble.injected:not(.schedule-card)):not(:has(.nf-takeover-pop)),
-.nf-hide-main-blue #chat .row.nf-main-injected:not(:has(.nf-takeover-pop)) { display: none; }
+/* BU 按需围观入口批 · 支4 / 二期 F4：接管请求 Pop 文件卡行豁免于隐藏开关（.takeover-card）。 */
+.nf-hide-main-blue #chat > .row:has(> .bubble.injected:not(.schedule-card)):not(:has(.takeover-card)),
+.nf-hide-main-blue #chat .row.nf-main-injected:not(:has(.takeover-card)) { display: none; }
 /* procleak 批（2026-12-01，作者报障「开关已关仍泄露」）：同一 `>` 直子项判据
    在**补页容器**（.history-page）与初载重放腿上不命中 —— 补页把整页行装进容器
    后 `.row` 不再是 #chat 直子，零块戳行与无块行照显（实测 h≈43 徽标泄露）。
@@ -1723,63 +1719,6 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 }
 .bubble.injected .injected-source-label[aria-expanded='true'] + .nf-inject-summary {
   display: none;
-}
-
-/* BU 按需围观入口批 · 支4（2026-12-02 · 设计稿 §五）：AskHost 接管请求结构卡。
-   同一注入位只换脸：裸钮 → 头行（来源行式）+ 事实两行（url 单行省略号 / reason）
-   + 动作钮「在 Canvas 打开」+ 状态行（等待中/已超时）。配色、字号、圆角、间距
-   全走既有点令牌（亮暗玻璃底、发丝边、--ds-* 刻度），不设新色值。 */
-.nf-takeover-pop {
-  margin-top: var(--ds-space-1);
-  padding: var(--ds-space-1) var(--ds-space-1h);
-  border: var(--ds-border-width) solid var(--ds-border-hairline);
-  border-radius: var(--ds-radius-badge);
-  background: rgb(var(--sapphire) / 0.06);
-  display: grid;
-  gap: var(--ds-space-1);
-  max-width: 34rem;
-}
-.nf-takeover-pop-head {
-  font-size: var(--ds-fs-hint);
-  color: rgb(var(--sapphire) / 0.85);
-}
-.nf-takeover-pop-url {
-  font-size: var(--ds-fs-hint);
-  color: var(--color-text);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.nf-takeover-pop-reason {
-  font-size: var(--ds-fs-hint);
-  color: var(--color-text);
-  opacity: 0.85;
-}
-.nf-takeover-pop-actions {
-  display: flex;
-}
-/* 动作钮 = 既有扁平钮族（flatButtons 族令牌），不另造钮形。 */
-.nf-takeover-pop-open {
-  cursor: pointer;
-  border: var(--ds-border-width) solid rgb(var(--sapphire) / 0.4);
-  border-radius: var(--ds-radius-badge);
-  background: rgb(var(--sapphire) / 0.12);
-  color: rgb(var(--sapphire) / 0.95);
-  padding: 2px var(--ds-space-1h);
-  font-size: var(--ds-fs-hint);
-}
-@media (hover: hover) {
-  .nf-takeover-pop-open:hover { background: rgb(var(--sapphire) / 0.2); }
-}
-.nf-takeover-pop-open:active { opacity: 0.7; }
-.nf-takeover-pop-status {
-  font-size: var(--ds-fs-hint);
-  color: var(--color-text);
-  opacity: 0.7;
-}
-.nf-takeover-pop-status.nf-takeover-pop-timed-out {
-  opacity: 1;
-  color: var(--color-text);
 }
 
 /* BU 按需围观入口批 · 支3（2026-12-02 · 设计稿 §三）：围观签面。
