@@ -1,5 +1,6 @@
 package nebflow.core.plugin
 
+import nebflow.net.HttpFaces
 import nebflow.shared.NebflowLogger
 
 import java.net.JarURLConnection
@@ -180,7 +181,7 @@ object OfficialPackages:
               pkg.last -> files
             }
         case "jar" =>
-          val conn = url.openConnection().asInstanceOf[JarURLConnection]
+          val conn = HttpFaces.urlConnection(HttpFaces.UrlConnRequest(url)).asInstanceOf[JarURLConnection]
           val base = s"$BuiltinRoot/"
           val rels = conn.getJarFile
             .entries()

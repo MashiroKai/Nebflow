@@ -4,6 +4,8 @@ import cats.effect.{Fiber, IO, Ref}
 import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, parser}
+import nebflow.core.NeblinkClientPort
+import nebflow.net.HttpFaces
 import nebflow.shared.{NebflowLogger, PathUtil}
 
 import java.util.concurrent.atomic.AtomicReference
@@ -995,9 +997,9 @@ object FleetUpdateCoordinator:
       IO.blocking {
         try
           val url = java.net.URI.create(s"${peer.address.stripSuffix("/")}/api/health").toURL
-          val conn = url.openConnection().asInstanceOf[java.net.HttpURLConnection]
-          conn.setConnectTimeout(2500)
-          conn.setReadTimeout(2500)
+          val conn = HttpFaces
+            .urlConnection(HttpFaces.UrlConnRequest(url, Some(2500.millis), Some(2500.millis)))
+            .asInstanceOf[java.net.HttpURLConnection]
           conn.setRequestMethod("GET")
           try
             if conn.getResponseCode != 200 then ProbeResult(None, false)

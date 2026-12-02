@@ -7,6 +7,7 @@ import io.circe.syntax.*
 import nebflow.core.AtomicJson
 import nebflow.core.plugin.{OfficialPackages, PluginRegistry}
 import nebflow.core.project.ProjectStore
+import nebflow.net.HttpFaces
 import nebflow.shared.{NebflowLogger, PathUtil}
 
 import java.net.JarURLConnection
@@ -796,7 +797,7 @@ object SeedService:
             .toList
             .map(p => os.SubPath(p.relativeTo(dir).toString))
         case "jar" =>
-          val conn = url.openConnection().asInstanceOf[JarURLConnection]
+          val conn = HttpFaces.urlConnection(HttpFaces.UrlConnRequest(url)).asInstanceOf[JarURLConnection]
           val jar = conn.getJarFile
           val base = s"${prefix.toString}/"
           jar

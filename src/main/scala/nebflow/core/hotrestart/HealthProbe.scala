@@ -6,6 +6,7 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.core.ProviderHealthPort
+import nebflow.net.HttpFaces
 import nebflow.shared.{Branding, NebflowLogger}
 
 import java.net.*
@@ -154,13 +155,18 @@ object HealthHttp:
     // 下面三处插值都用归一化后的 host，免得 URL 与日志说两个地址。
     val h = nebflow.neblink.core.EndpointPreference.urlHost(host)
     IO.blocking {
-      val conn = URI
-        .create(s"http://$h:$port$path")
-        .toURL
-        .openConnection(Proxy.NO_PROXY)
+      val conn = HttpFaces
+        .urlConnection(
+          // 恒直连（HttpFaces.UrlProxyFace.NoProxy＝openConnection(Proxy.NO_PROXY)）——loopback 探测
+          // 不过 JVM 系统代理（本地代理会吞 loopback 慢失败，既有口径保持）。
+          HttpFaces.UrlConnRequest(
+            URI.create(s"http://$h:$port$path").toURL,
+            Some(timeoutMs.millis),
+            Some(timeoutMs.millis),
+            HttpFaces.UrlProxyFace.NoProxy
+          )
+        )
         .asInstanceOf[HttpURLConnection]
-      conn.setConnectTimeout(timeoutMs)
-      conn.setReadTimeout(timeoutMs)
       conn.setRequestMethod("GET")
       try
         val code = conn.getResponseCode
