@@ -7,7 +7,7 @@ import munit.FunSuite
  * 聊天记录检索全历史覆盖回归与负控（chat-history-search 批）。
  *
  * 验证面：
- *   1. 压缩前早期消息（compaction/*-before.json）与历史 Pop/Card 文件卡片可检索；
+ *   1. 压缩前早期消息（compaction/<ts>-before.json）与历史 Pop/Card 文件卡片可检索；
  *   2. 跨主会话、Bot 桥接会话（bridges）、画布问答（ask-*）全覆盖，后台节点（delegate-/node-）与 team 子代理严格排除；
  *   3. 无关键词浏览流（q=""）支持 message 与 file 分页；
  *   4. 单会话增量 upsertSession 后立即可查；

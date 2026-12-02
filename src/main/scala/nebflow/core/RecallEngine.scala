@@ -845,7 +845,7 @@ object RecallEngine:
         catch case _: Throwable => ()
         throw e
     finally conn.close()
-  end update
+  }
 
   // ── 检索（脚本 search/fts_search/like_search/neighbors/attachments_for 孪生）──
 
