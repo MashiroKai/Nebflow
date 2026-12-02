@@ -1927,43 +1927,83 @@ private[gateway] object NeblinkRoutes:
                         )
                       )
                 case Right(tokens) =>
-                  ms.identity.flatMap { identity =>
-                    LogtoTransport
-                      .register(LogtoTransport.jdkSend)(
-                        serverUrl,
-                        tokens.accessToken,
-                        identity.deviceId,
-                        identity.deviceName,
-                        identity.platform,
-                        DeviceIdentity.machineFingerprint(),
-                        takeover
+                  val incomingSub = tokens.idToken.flatMap(t =>
+                    LogtoAuthCode
+                      .decodeIdTokenClaims(t, Seq("sub"))
+                      .get("sub")
+                      .map(_.trim)
+                      .filter(_.nonEmpty)
+                  )
+                  DeviceCredential.readAccountSubOnly.flatMap { existing =>
+                    val accountRefusal = DeviceCredential
+                      .accountRefusal(existing, incomingSub)
+                      .orElse(
+                        NeblinkEnrollment
+                          .accountCutoverRefusal(
+                            nebflow.core.root.RootLadder.current,
+                            incomingSub,
+                            explicit = true
+                          )
+                          .map(_ => "account-mismatch")
                       )
-                      .flatMap {
-                        case Right(enrollJson) =>
-                          loginRateGuard.recordSuccess(remoteKey) *>
-                            logger.info("headless login: registered, completing enrollment") *>
-                            completeDeviceEnrollment(
-                              ms,
+                    accountRefusal match
+                      case Some(reason) =>
+                        val activeOwner = existing.toOption.flatten.orElse {
+                          nebflow.core.root.RootLadder.current match
+                            case nebflow.core.root.RootLayer.Account(_, owner, _) => Some(owner)
+                            case _ => None
+                        }
+                        val msg = activeOwner match
+                          case Some(acct) =>
+                            s"Currently running as '$acct'; switch accounts with 'stand switch', or run 'stand logout' first"
+                          case None =>
+                            "This machine is signed in as another account; switch accounts with 'stand switch', or run 'stand logout' first"
+                        logger.warn(s"headless login refused: $reason") *>
+                          Conflict(
+                            Json.obj(
+                              "error" -> msg.asJson,
+                              "code" -> "account_switch_requires_logout".asJson
+                            )
+                          )
+                      case None =>
+                        ms.identity.flatMap { identity =>
+                          LogtoTransport
+                            .register(LogtoTransport.jdkSend)(
                               serverUrl,
-                              enrollJson,
-                              tokens.refreshToken,
-                              tokens.idToken,
-                              explicitUserAction = true,
-                              takeover = takeover
+                              tokens.accessToken,
+                              identity.deviceId,
+                              identity.deviceName,
+                              identity.platform,
+                              DeviceIdentity.machineFingerprint(),
+                              takeover
                             )
-                        case Left(rejection) =>
-                          loginRateGuard.recordFailure(remoteKey) *>
-                            logger.warn(
-                              s"headless login register failed: status=${rejection.status}, " +
-                                s"reason=${rejection.reason.getOrElse("-")}"
-                            ) *>
-                            BadRequest(
-                              Json.obj(
-                                "error" -> rejection.message.asJson,
-                                "code" -> rejection.reason.getOrElse("register_failed").asJson
-                              )
-                            )
-                      }
+                            .flatMap {
+                              case Right(enrollJson) =>
+                                loginRateGuard.recordSuccess(remoteKey) *>
+                                  logger.info("headless login: registered, completing enrollment") *>
+                                  completeDeviceEnrollment(
+                                    ms,
+                                    serverUrl,
+                                    enrollJson,
+                                    tokens.refreshToken,
+                                    tokens.idToken,
+                                    explicitUserAction = true,
+                                    takeover = takeover
+                                  )
+                              case Left(rejection) =>
+                                loginRateGuard.recordFailure(remoteKey) *>
+                                  logger.warn(
+                                    s"headless login register failed: status=${rejection.status}, " +
+                                      s"reason=${rejection.reason.getOrElse("-")}"
+                                  ) *>
+                                  BadRequest(
+                                    Json.obj(
+                                      "error" -> rejection.message.asJson,
+                                      "code" -> rejection.reason.getOrElse("register_failed").asJson
+                                    )
+                                  )
+                            }
+                        }
                   }
               }
         }

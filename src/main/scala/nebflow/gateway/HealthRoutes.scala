@@ -142,6 +142,7 @@ private[gateway] object HealthRoutes:
                 // 原语义放行（停机本意即结束进程），但 WARN 列出将失联任务（对账
                 // 诚实面；崩溃对账在下一次 boot 兜底）。
                 val restartIntent = req.uri.params.get("intent").exists(_.contains("restart"))
+                val dryRun = req.uri.params.get("dryRun").contains("true")
                 BgTaskRegistry.restartBlockers.flatMap { blockers =>
                   val waiting = blockers.filter(!_.persistent)
                   val svcLocal = blockers.filter(t => t.persistent && t.kind != "remote")
@@ -151,6 +152,7 @@ private[gateway] object HealthRoutes:
                   val listing =
                     (waiting.map(t => s"${t.jobId}:${t.description.take(50)}") ++
                       (svcLocal ++ svcRemote).map(t => s"${t.jobId}:${t.description.take(50)}")).mkString(", ")
+                  val taskLabels = blockers.map(t => s"${t.jobId}:${t.description.take(50)}")
                   if restartIntent && blockers.nonEmpty then
                     val detail =
                       s"${blockers.size} background task(s) still running — restart refused (no safe takeover " +
@@ -173,9 +175,19 @@ private[gateway] object HealthRoutes:
                           "busy" -> true.asJson,
                           "reason" -> "background-tasks-running".asJson,
                           "detail" -> detail.asJson,
+                          "tasks" -> taskLabels.asJson,
                           "pid" -> ProcessHandle.current().pid().asJson
                         )
                       )
+                  else if dryRun then
+                    Ok(
+                      Json.obj(
+                        "busy" -> false.asJson,
+                        "draining" -> false.asJson,
+                        "tasks" -> Json.arr(),
+                        "pid" -> ProcessHandle.current().pid().asJson
+                      )
+                    )
                   else
                     val warnList =
                       if blockers.nonEmpty then

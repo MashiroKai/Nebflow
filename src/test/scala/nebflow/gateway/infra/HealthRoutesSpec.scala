@@ -466,4 +466,29 @@ class HealthRoutesSpec extends FunSuite:
       assertEquals(resp.status, Status.Accepted, "plain app-stop keeps its drain semantics")
       assertEquals(res.gatewayShutdown.tryGet.unsafeRunSync(), Some(()))
     finally BgTaskRegistry.unregister("job-door-stop").unsafeRunSync()
+
+  test("POST /api/shutdown?intent=restart&dryRun=true: returns 409 + tasks when busy and 200 busy=false when idle, never triggering drain"):
+    val (res, target) = mkShutdownTarget
+    BgTaskRegistry.register("job-dry-run", "sess-dry", "dry run task", "local", persistent = false).unsafeRunSync()
+    try
+      val busyResp = target(
+        shutdownReq(Method.POST, path = "/api/shutdown?intent=restart&dryRun=true", bearer = Some(TestToken))
+      ).unsafeRunSync()
+      assertEquals(busyResp.status, Status.Conflict)
+      val busyJson = bodyJson(busyResp)
+      assertEquals(busyJson.hcursor.downField("busy").as[Boolean].toOption, Some(true))
+      assert(
+        busyJson.hcursor.downField("tasks").as[List[String]].getOrElse(Nil).exists(_.contains("job-dry-run")),
+        s"tasks array must list running job: $busyJson"
+      )
+      assertEquals(res.gatewayShutdown.tryGet.unsafeRunSync(), None, "dryRun must never trigger drain")
+    finally BgTaskRegistry.unregister("job-dry-run").unsafeRunSync()
+
+    val freeResp = target(
+      shutdownReq(Method.POST, path = "/api/shutdown?intent=restart&dryRun=true", bearer = Some(TestToken))
+    ).unsafeRunSync()
+    assertEquals(freeResp.status, Status.Ok)
+    val freeJson = bodyJson(freeResp)
+    assertEquals(freeJson.hcursor.downField("busy").as[Boolean].toOption, Some(false))
+    assertEquals(res.gatewayShutdown.tryGet.unsafeRunSync(), None, "dryRun when idle must never trigger drain")
 end HealthRoutesSpec
