@@ -1327,9 +1327,11 @@ object AgentActor extends AgentCore with AgentSession:
     // 「不落盘 + 会话终态失效 ⇒ 零跨会话残留」。**放在 depth 判据之外**：子代理会话
     // （depth>0）的放行记忆同样必须随其终态释放（否则 map 只增不减）。
     // 只清本会话键（`SessionApprovals.clear(sessionId)` 幂等）。
+    // cu-write-gate 批（2026-12-02）：写类熔断计数同点清空（零跨会话残留，幂等）。
     val clearMcpSessionApprovals =
       IO.delay {
         nebflow.core.SessionApprovals.clear(state.sessionId.getOrElse(""))
+        nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.clear(state.sessionId.getOrElse(""))
         state.sessionId.foreach(nebflow.core.plugin.SessionPluginGrants.closeSession)
       }.handleErrorWith(_ => IO.unit)
     if state.depth == 0 then
