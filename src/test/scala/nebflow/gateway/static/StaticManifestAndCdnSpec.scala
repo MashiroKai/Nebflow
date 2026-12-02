@@ -117,8 +117,9 @@ class StaticManifestAndCdnSpec extends FunSuite:
     }
   }
 
-  test("CDN config defaults and CSP header builder") {
+  test("CDN config defaults and CSP header builder + disable switch") {
     assert(StaticRoutes.cdnEnabled, "CDN should be enabled by default")
+    assert(StaticRoutes.cspEnabled, "CSP should be enabled by default")
     assertEquals(StaticRoutes.cdnBase, s"https://cdn.${Branding.lowerName}.ai/web")
     assert(
       StaticRoutes.assetCdnScriptTag.contains("window.__ASSET_CDN__="),
@@ -126,8 +127,23 @@ class StaticManifestAndCdnSpec extends FunSuite:
     )
     val csp = StaticRoutes.buildCspHeader(Some("https://cdn.stand.ai/web"))
     assert(csp.contains("'self'"))
-    assert(csp.contains("https://cdn.stand.ai/web"))
+    assert(csp.contains("https://cdn.stand.ai/web/"))
     assert(csp.contains("http://127.0.0.1:*"))
     assert(csp.contains("http://localhost:*"))
+    assert(csp.contains("frame-src 'self' blob: data:"))
+    assert(csp.contains("worker-src 'self' blob:"))
+    assert(csp.contains("font-src 'self' data:"))
+    assert(csp.contains("media-src 'self' blob: data:"))
+    assert(csp.contains("object-src 'self' blob: data:"))
+
+    val propKey = s"${Branding.lowerName}.console.csp.enabled"
+    val prev = sys.props.get(propKey)
+    try
+      sys.props.put(propKey, "false")
+      assert(!StaticRoutes.cspEnabled, "CSP must disable when stand.console.csp.enabled=false")
+    finally
+      prev match
+        case Some(v) => sys.props.put(propKey, v)
+        case None    => sys.props.remove(propKey)
   }
 end StaticManifestAndCdnSpec
