@@ -1,22 +1,24 @@
 package nebflow.core
 
-import io.circe.JsonObject
+import io.circe.{Json, JsonObject}
 import munit.FunSuite
-import nebflow.shared.{ContentBlock, Message, MessageRole}
+import nebflow.actor.AgentCommand
+import nebflow.shared.{ContentBlock, Message, MessageRole, PathUtil}
 
 /**
- * 无感恢复批（2026-11-07）验收 spec：[[ResumeHandoff]] 的交接单判据。
- *
- * 覆盖作者令点名的三条硬要求（⑥）：
- *   A. 中断那一轮**含工具调用** ⇒ 续跑后模型看到的是 `tool_result`，不是提示消息；
- *   B. **不含工具调用**的普通中断 ⇒ 仍能正常续（逐字回落既有文案，行为零改）；
- *   C. **旧格式会话可读**（历史里带旧的注入消息）⇒ 不崩、不重复配对、可再次续跑。
- *
- * 判据全部落在**模型可见的那一层**（注入块 / transcript 消息序列），不测日志文案。
+ * recovery-rollback 批验收 spec：[[ResumeHandoff]] 的正常边界回退、旁证落盘与有界重试判据。
  */
 class ResumeHandoffSpec extends FunSuite:
 
-  private def userText(t: String): Message = Message(MessageRole.User, Left(t))
+  private val LegacyRestartNotice =
+    "[system] The engine process restarted while your task was in flight. Your work so far (1 transcript " +
+      "messages) is loaded below — continue the task from where you left off."
+
+  private def userText(s: String): Message =
+    Message(MessageRole.User, Left(s))
+
+  private def assistantText(s: String): Message =
+    Message(MessageRole.Assistant, Left(s))
 
   private def assistantToolUse(calls: (String, String)*): Message =
     Message(
@@ -24,55 +26,40 @@ class ResumeHandoffSpec extends FunSuite:
       Right(calls.toList.map { case (id, name) => ContentBlock.ToolUse(id, name, JsonObject.empty) })
     )
 
-  private def assistantText(t: String): Message =
-    Message(MessageRole.Assistant, Right(List(ContentBlock.Text(t))))
-
   private def userToolResults(results: (String, String)*): Message =
     Message(
       MessageRole.User,
-      Right(results.toList.map { case (id, content) => ContentBlock.ToolResult(id, content, Some(false)) })
+      Right(results.toList.map { case (id, out) => ContentBlock.ToolResult(id, out, Some(false)) })
     )
 
-  private val LegacyRestartNotice: String =
-    "[system] The engine process restarted while your task was in flight. Your work so far (3 transcript " +
-      "messages) is loaded below — continue the task from where you left off."
-
-  /** 注入块里的 ToolResult 列表（模型实际读到的东西）。 */
-  private def toolResults(p: ResumeHandoff.Plan): List[ContentBlock.ToolResult] =
-    p.injectBlocks.getOrElse(Nil).collect { case r: ContentBlock.ToolResult => r }
-
-  /** 注入块里的 Text 列表。 */
-  private def textBlocks(p: ResumeHandoff.Plan): List[String] =
-    p.injectBlocks.getOrElse(Nil).collect { case ContentBlock.Text(t) => t }
-
   // ══════════════════════════════════════════════════════════════════════════
-  // A. 中断那一轮含工具调用 ⇒ tool_result 而非提示消息
+  // A. 正常边界回退（悬空调用 / 截断 JSON / 部分完成 / 连续两轮残缺 / 纯文本完整尾部）
   // ══════════════════════════════════════════════════════════════════════════
 
-  test("A1 断点在工具调用中途：注入载荷 = tool_result 块，模型读不到任何 [system] 提示") {
+  test("A1 悬空工具调用：回退去掉悬空 assistant(tool_use)，停在上一正常边界，不生成 [tool-call interrupted]") {
     val transcript = List(
       userText("refactor the parser"),
       assistantToolUse("t1" -> "Edit", "t2" -> "Bash")
     )
     val p = ResumeHandoff.plan(transcript, ResumeHandoff.Cause.EngineRestart, legacyText = LegacyRestartNotice)
 
-    assert(p.atToolBoundary, "must take the tool boundary")
-    assertEquals(p.pending.map(_.toolUseId), List("t1", "t2"), "both interrupted calls are handed back")
-    val results = toolResults(p)
-    assertEquals(results.size, 2, "one tool_result per interrupted call")
-    results.foreach { r =>
-      assert(r.content.startsWith(ResumeHandoff.InterruptedToken), s"result must carry the marker: ${r.content}")
-      assertEquals(r.isError, Some(true), "an interrupted call is an error-shaped result")
-    }
-    assert(textBlocks(p).isEmpty, "no instruction ⇒ no text block at all (the model sees ONLY the tool boundary)")
+    assert(!p.atToolBoundary, "must roll back instead of synthesizing tool_result")
+    assertEquals(p.droppedCount, 1)
+    assertEquals(p.rollbackReason, Some("dangling-tool-call"))
+    assertEquals(p.transcript, transcript.take(1))
+    assert(p.continueFromBoundary, "ends at User boundary and continues directly")
+    assertEquals(p.injectText, "", "must not inject crash/restart notice at User boundary")
     assert(
-      !textBlocks(p).exists(_.contains("[system]")),
-      "the legacy [system] notice must NOT reach the model when a tool boundary exists"
+      !p.injectBlocks.toList.flatten.exists {
+        case ContentBlock.ToolResult(_, c, _) => c.contains(ResumeHandoff.InterruptedToken)
+        case _                                => false
+      },
+      "must never synthesize [tool-call interrupted]"
     )
-    assertEquals(p.transcript, transcript, "paired history is byte-for-byte untouched")
+    assert(ResumeHandoff.dispatchCommand(p).isInstanceOf[AgentCommand.ResumeFromBoundary])
   }
 
-  test("A2 已经完成的工具回合原样保留：只给未完成的那条补 result") {
+  test("A2 已完成工具回合原样保留，只去掉尾部悬空的一轮"):
     val transcript = List(
       userText("go"),
       assistantToolUse("done-1" -> "Read"),
@@ -80,15 +67,83 @@ class ResumeHandoffSpec extends FunSuite:
       assistantToolUse("hanging-1" -> "Bash")
     )
     val p = ResumeHandoff.plan(transcript, ResumeHandoff.Cause.Crash, legacyText = "legacy")
-    assert(p.atToolBoundary)
-    assertEquals(p.pending.map(_.toolUseId), List("hanging-1"), "only the unfinished call is pending")
-    val results = toolResults(p)
-    assertEquals(results.size, 1)
-    assertEquals(results.head.toolUseId, "hanging-1")
-    assertEquals(p.transcript, transcript, "the completed round stays exactly as persisted")
-  }
+    assertEquals(p.droppedCount, 1)
+    assertEquals(p.rollbackReason, Some("dangling-tool-call"))
+    assertEquals(p.transcript, transcript.take(3), "completed round stays untouched")
+    assert(p.continueFromBoundary)
+    assertEquals(p.injectText, "")
 
-  test("A3 带新指令：tool_result 在前、指令文本块在后（协议块序），且走同一条注入命令") {
+  test("A3 截断的工具调用 JSON：整轮去掉，停在最近正常边界"):
+    val truncatedCall = Message(
+      MessageRole.Assistant,
+      Right(
+        List(
+          ContentBlock.ToolUse(
+            "t-trunc",
+            "Write",
+            JsonObject("__truncated" -> Json.fromBoolean(true))
+          )
+        )
+      )
+    )
+    val transcript = List(
+      userText("step 1"),
+      assistantToolUse("ok-1" -> "Read"),
+      userToolResults("ok-1" -> "ok"),
+      truncatedCall
+    )
+    val rb = ResumeHandoff.rollbackToNormalBoundary(transcript)
+    assertEquals(rb.kept, transcript.take(3))
+    assertEquals(rb.dropped, List(truncatedCall))
+    assertEquals(rb.reason, "truncated-tool-json")
+
+  test("A4 工具批部分完成：把未完整配对的那一轮整批去掉，回退到上一正常边界"):
+    val transcript = List(
+      userText("run batch"),
+      assistantToolUse("done-1" -> "Read"),
+      userToolResults("done-1" -> "ok"),
+      assistantToolUse("b1" -> "Edit", "b2" -> "Bash"),
+      userToolResults("b1" -> "partial only")
+    )
+    val rb = ResumeHandoff.rollbackToNormalBoundary(transcript)
+    assertEquals(rb.kept, transcript.take(3))
+    assertEquals(rb.dropped.size, 2)
+    assertEquals(rb.reason, "partial-tool-batch")
+
+  test("A5 纯文本完整尾部：零改动、零回退"):
+    val clean: List[Message] = List(
+      userText("go"),
+      assistantToolUse("x1" -> "Read"),
+      userToolResults("x1" -> "ok"),
+      assistantText("done")
+    )
+    val rb = ResumeHandoff.rollbackToNormalBoundary(clean)
+    assertEquals(rb.kept, clean)
+    assertEquals(rb.dropped, Nil)
+    assertEquals(rb.reason, "clean")
+
+    val p = ResumeHandoff.plan(clean, ResumeHandoff.Cause.Continuation, legacyText = "n")
+    assertEquals(p.transcript, clean)
+    assertEquals(p.droppedCount, 0)
+
+  test("A6 连续两轮残缺（残缺工具调用 + 空助手消息）：全部剥掉，停在最近正常边界"):
+    val transcript = List(
+      userText("go"),
+      assistantToolUse("ok-1" -> "Read"),
+      userToolResults("ok-1" -> "ok"),
+      assistantToolUse("bad-1" -> "Bash"),
+      assistantText("   ")
+    )
+    val rb = ResumeHandoff.rollbackToNormalBoundary(transcript)
+    assertEquals(rb.kept, transcript.take(3))
+    assertEquals(rb.dropped.size, 2)
+    assertEquals(rb.reason, "dangling-tool-call")
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // B. 带新指令与普通中断
+  // ══════════════════════════════════════════════════════════════════════════
+
+  test("B1 带新指令时先回退到正常边界再把新指令作为 UserInput 注入"):
     val transcript = List(userText("go"), assistantToolUse("t7" -> "Bash"))
     val p = ResumeHandoff.plan(
       transcript,
@@ -96,106 +151,71 @@ class ResumeHandoffSpec extends FunSuite:
       instruction = "also update the changelog",
       legacyText = "[system] legacy"
     )
-    val blocks = p.injectBlocks.getOrElse(Nil)
-    assert(blocks.head.isInstanceOf[ContentBlock.ToolResult], "tool_result must be the first block")
-    assertEquals(textBlocks(p), List("also update the changelog"), "the instruction follows the tool boundary")
+    assertEquals(p.transcript, List(userText("go")))
+    assertEquals(p.droppedCount, 1)
+    assertEquals(p.injectText, "also update the changelog")
+    val cmd = ResumeHandoff.dispatchCommand(p)
+    assert(cmd.isInstanceOf[AgentCommand.UserInput])
+    assertEquals(cmd.asInstanceOf[AgentCommand.UserInput].text, "also update the changelog")
 
-    val cmd = ResumeHandoff.userInput(p)
-    assert(cmd.blocks.contains(blocks), "the delivered command carries the blocks (model-visible payload)")
-    assertEquals(cmd.text, "also update the changelog", "text stays the human-facing line")
-    assertEquals(cmd.source, Some(ResumeHandoff.Source))
-  }
-
-  test("A4 原因词入正文：不同中断原因给出不同的事实句（机器可核）") {
-    val transcript = List(userText("go"), assistantToolUse("t9" -> "Bash"))
-    val freeze = ResumeHandoff.plan(transcript, ResumeHandoff.Cause.Freeze)
-    val restart = ResumeHandoff.plan(transcript, ResumeHandoff.Cause.EngineRestart)
-    assert(toolResults(freeze).head.content.contains("frozen"))
-    assert(toolResults(restart).head.content.contains("engine process restarted"))
-    assertEquals(ResumeHandoff.causeWire(ResumeHandoff.Cause.EngineRestart), "engine-restart")
-  }
-
-  // ══════════════════════════════════════════════════════════════════════════
-  // B. 不含工具调用的普通中断 ⇒ 仍能正常续
-  // ══════════════════════════════════════════════════════════════════════════
-
-  test("B1 普通中断（末条是 assistant 文本）：无块注入，逐字回落既有文案") {
+  test("B2 普通中断（末条是 assistant 文本）：无回退，回落既有文案"):
     val transcript = List(userText("do the thing"), assistantText("I was halfway through…"))
     val p = ResumeHandoff.plan(transcript, ResumeHandoff.Cause.EngineRestart, legacyText = LegacyRestartNotice)
+    assertEquals(p.droppedCount, 0)
+    assertEquals(p.injectBlocks, None)
+    assertEquals(p.injectText, LegacyRestartNotice)
+    assertEquals(p.transcript, transcript)
 
-    assert(!p.atToolBoundary, "no tool call in flight ⇒ no tool boundary")
-    assertEquals(p.injectBlocks, None, "injection stays a plain message")
-    assertEquals(p.injectText, LegacyRestartNotice, "the pre-change text is preserved byte-for-byte")
-    assertEquals(p.transcript, transcript, "history unchanged")
-    assertEquals(p.pending, Nil)
-
-    val cmd = ResumeHandoff.userInput(p)
-    assertEquals(cmd.blocks, None)
-    assertEquals(cmd.text, LegacyRestartNotice)
-  }
-
-  test("B2 空历史（首轮前崩溃）：同样回落文本，绝不造 tool_result") {
+  test("B3 空历史：同样零回退"):
     val p = ResumeHandoff.plan(Nil, ResumeHandoff.Cause.EngineRestart, legacyText = "original prompt")
-    assert(!p.atToolBoundary)
+    assertEquals(p.droppedCount, 0)
     assertEquals(p.injectBlocks, None)
     assertEquals(p.injectText, "original prompt")
     assertEquals(p.transcript, Nil)
-  }
 
   // ══════════════════════════════════════════════════════════════════════════
-  // C. 旧格式会话可读（历史里带旧的注入消息）
+  // C. 旁证落盘与有界重试（默认上限 3 次，第 4 次冻结）
   // ══════════════════════════════════════════════════════════════════════════
 
-  test("C1 旧格式（tool_use 之后已经有旧注入文本）：就地修补 + 文本注入，旧消息逐字保留") {
-    val legacy: List[Message] = List(
-      userText("do the thing"),
-      assistantToolUse("old-1" -> "Bash"),
-      userText(LegacyRestartNotice) // 改前的恢复腿插进去的那条消息
-    )
-    val p = ResumeHandoff.plan(legacy, ResumeHandoff.Cause.EngineRestart, legacyText = "next notice")
+  test("C1 旁证落盘记录条数/原因/摘要，同一边界连续回退超过上限 3 次后触发 limitExceeded，边界前进后重置"):
+    val tmp = os.temp.dir()
+    val prevRoot = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    try
+      val sid = "spec-rollback-bounded"
+      val bad1 = List(userText("go"), assistantToolUse("d1" -> "Bash"))
+      val rb1 = ResumeHandoff.rollbackToNormalBoundary(bad1)
 
-    assert(!p.atToolBoundary, "a legacy session already continued past the call ⇒ stay on the textual leg")
-    assertEquals(p.injectBlocks, None)
-    assertEquals(p.injectText, "next notice")
-    assertEquals(p.repairedMidHistory, 1, "the dangling call is repaired in place")
-    assertEquals(p.transcript.size, legacy.size + 1, "exactly one repair message is inserted")
-    // 修补消息紧随那条 assistant 消息，内容是这则调用的结果
-    val repaired = p.transcript(2)
-    assertEquals(repaired.role, MessageRole.User)
-    val repairedResults = repaired.content.toOption.toList.flatten.collect { case r: ContentBlock.ToolResult => r }
-    assertEquals(repairedResults.map(_.toolUseId), List("old-1"))
-    assert(repairedResults.head.content.startsWith(ResumeHandoff.InterruptedToken))
-    // 旧注入消息原样留着（存量会话的读数不丢）
-    assertEquals(p.transcript.last, legacy.last)
-    assertEquals(p.transcript.head, legacy.head)
-  }
+      val o1 = ResumeHandoff.recordRollbackEvidence(sid, rb1, ResumeHandoff.Cause.Crash).unsafeRunSync()
+      val o2 = ResumeHandoff.recordRollbackEvidence(sid, rb1, ResumeHandoff.Cause.Crash).unsafeRunSync()
+      val o3 = ResumeHandoff.recordRollbackEvidence(sid, rb1, ResumeHandoff.Cause.Crash).unsafeRunSync()
+      val o4 = ResumeHandoff.recordRollbackEvidence(sid, rb1, ResumeHandoff.Cause.Crash).unsafeRunSync()
 
-  test("C2 旧格式幂等：修补过的历史再判一次 = 不再生长（可反复续跑）") {
-    val legacy: List[Message] = List(
-      userText("do the thing"),
-      assistantToolUse("old-1" -> "Bash"),
-      userText(LegacyRestartNotice)
-    )
-    val once = ResumeHandoff.plan(legacy, ResumeHandoff.Cause.EngineRestart, legacyText = "n1")
-    val twice = ResumeHandoff.plan(once.transcript, ResumeHandoff.Cause.EngineRestart, legacyText = "n2")
+      assert(o1.recorded && o1.evidencePath.exists(os.exists))
+      assertEquals((o1.attempt, o1.limitExceeded), (1, false))
+      assertEquals((o2.attempt, o2.limitExceeded), (2, false))
+      assertEquals((o3.attempt, o3.limitExceeded), (3, false))
+      assertEquals((o4.attempt, o4.limitExceeded), (4, true))
 
-    assertEquals(twice.transcript, once.transcript, "second pass is a no-op on history")
-    assertEquals(twice.repairedMidHistory, 0)
-    assert(!twice.atToolBoundary)
-    assertEquals(twice.injectText, "n2")
-  }
+      val jsonText = os.read(o4.evidencePath.get)
+      assert(jsonText.contains("dangling-tool-call"), s"evidence must contain reason: $jsonText")
+      assert(jsonText.contains("tool_use(Bash:d1)"), s"evidence must contain summary: $jsonText")
+      assert(jsonText.contains("\"droppedCount\" : 1"), s"evidence must contain droppedCount: $jsonText")
 
-  test("C3 完全干净的完整历史（无悬挂）：零改动、零修补") {
-    val clean: List[Message] = List(
-      userText("go"),
-      assistantToolUse("x1" -> "Read"),
-      userToolResults("x1" -> "ok"),
-      assistantText("done")
-    )
-    val p = ResumeHandoff.plan(clean, ResumeHandoff.Cause.Continuation, legacyText = "n")
-    assertEquals(p.transcript, clean)
-    assertEquals(p.repairedMidHistory, 0)
-    assertEquals(p.pending, Nil)
-    assert(!p.atToolBoundary)
-  }
+      // 边界推进（新的一轮正常完成）后再遇到异常，计数从 1 重新开始
+      val clean = List(userText("go"), assistantToolUse("d1" -> "Bash"), userToolResults("d1" -> "ok"))
+      val rbClean = ResumeHandoff.rollbackToNormalBoundary(clean)
+      val oClean = ResumeHandoff.recordRollbackEvidence(sid, rbClean, ResumeHandoff.Cause.Crash).unsafeRunSync()
+      assertEquals(oClean.attempt, 0)
+      assert(!oClean.limitExceeded)
+
+      val badNext = clean :+ assistantToolUse("d2" -> "Edit")
+      val rbNext = ResumeHandoff.rollbackToNormalBoundary(badNext)
+      val oNext = ResumeHandoff.recordRollbackEvidence(sid, rbNext, ResumeHandoff.Cause.Crash).unsafeRunSync()
+      assertEquals((oNext.attempt, oNext.limitExceeded), (1, false))
+    finally
+      PathUtil.setDataRoot(prevRoot)
+      os.remove.all(tmp)
+
+  private implicit val runtime: cats.effect.unsafe.IORuntime = cats.effect.unsafe.IORuntime.global
 end ResumeHandoffSpec

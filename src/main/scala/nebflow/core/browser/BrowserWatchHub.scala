@@ -27,9 +27,9 @@ import scala.jdk.CollectionConverters.*
  * subscribe 时被替换重建。
  */
 private[nebflow] final class BrowserWatchHub:
-  private val pumps = new ConcurrentHashMap[String, Pump]()
+  private val pumps = new ConcurrentHashMap[(String, String), Pump]()
 
-  private final class Pump(val session: String, wire: PumpWire):
+  private final class Pump(val session: String, val tabId: String, wire: PumpWire):
 
     val stream: BrowserScreencast = new BrowserScreencast(
       (method, params) => wire.send(method, params),
@@ -59,7 +59,7 @@ private[nebflow] final class BrowserWatchHub:
     /** 停泵（调用方持 pump 锁，经 detach 到达）：Page.stopScreencast + 页面退订 + 出册。 */
     private def shutdown(): Unit =
       dead = true
-      pumps.remove(session, this)
+      pumps.remove((session, tabId), this)
       pageUnsub()
       stream.close()
 
@@ -119,12 +119,17 @@ private[nebflow] final class BrowserWatchHub:
    * （幂等多订）；已死/失败泵替换重建。页面由调用方按各自授权闸校验后给线
    * （接管路径先过租约闸 `takeoverPage`；围观路径只取在线会话页）。
    */
-  def subscribe(session: String, wire: PumpWire): Sub = synchronized {
-    val existing = pumps.get(session)
+  def subscribe(session: String, wire: PumpWire): Sub =
+    subscribe(session, None, wire)
+
+  def subscribe(session: String, tabId: Option[String], wire: PumpWire): Sub = synchronized {
+    val tid = tabId.map(_.trim).filter(_.nonEmpty).getOrElse("")
+    val key = (session, tid)
+    val existing = pumps.get(key)
     val pump =
       if existing == null || existing.dead then
-        val fresh = newPump(session, wire)
-        pumps.put(session, fresh)
+        val fresh = newPump(session, tid, wire)
+        pumps.put(key, fresh)
         fresh
       else existing
     pump.attach()
@@ -135,8 +140,8 @@ private[nebflow] final class BrowserWatchHub:
     if !sub.pump.dead then sub.pump.detach(sub)
   }
 
-  private def newPump(session: String, wire: PumpWire): Pump =
-    val pump = new Pump(session, wire)
+  private def newPump(session: String, tabId: String, wire: PumpWire): Pump =
+    val pump = new Pump(session, tabId, wire)
     val unsub = wire.subscribeFrame(pump.stream.frame)
     pump.pageUnsub = unsub
     try pump.stream.start()

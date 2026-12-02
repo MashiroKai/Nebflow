@@ -352,18 +352,17 @@ class HotRestart(
                       IO.pure(Left(s"spawn exception: ${Option(e.getMessage).getOrElse(e.toString)}"))
                     )
                     .flatMap {
-                      case Left(err) => abort(Some(intent), err, outcome).as(Left(err))
+                      case Left(err) =>
+                        pointerRollbackOnHealthFailure(err) *>
+                          abort(Some(intent), err, outcome).as(Left(err))
                       case Right(proc) =>
                         // [6] C1：spawn 存活闸（「才许死」）
                         IO.sleep(timing.c1GraceMs.millis) *>
                           proc.isAlive.flatMap { alive =>
                             if !alive then
-                              abort(
-                                Some(intent),
-                                s"C1: successor (pid ${proc.pid}) died within ${timing.c1GraceMs}ms of spawn",
-                                outcome
-                              )
-                                .as(Left("successor died immediately"))
+                              val reason = s"C1: successor (pid ${proc.pid}) died within ${timing.c1GraceMs}ms of spawn"
+                              pointerRollbackOnHealthFailure(reason) *>
+                                abort(Some(intent), reason, outcome).as(Left("successor died immediately"))
                             else
                               logger.info(
                                 s"[hot-restart] C1 ok (successor pid ${proc.pid} alive) — waiting for readyToBind"
@@ -373,6 +372,7 @@ class HotRestart(
                                   case Left(err) =>
                                     // C2 超时/后继中途死亡 → TERM 自家后继（未 bind 未持资源）
                                     proc.destroy.attempt.void *>
+                                      pointerRollbackOnHealthFailure(err) *>
                                       abort(Some(intent), err, outcome).as(Left(err))
                                   case Right(()) =>
                                     // [7.5] ===== 四档新版本健康自检（hotupdate 批 2 G3 · 结构性唯一窗口）=====
@@ -559,13 +559,15 @@ class HotRestart(
   private def writeIntent(source: String): IO[Either[String, HotRestartIntent]] =
     val now = System.currentTimeMillis()
     val form = HotRestart.detectForm
+    val launcher = if form == "jar" then HotRestart.launcherResolver() else None
     val cmdPreview = HotRestart.buildCommand(
       form,
       HotRestart.javaBinResolver(),
       AutoStartService.resolveRunJar(),
       intentFile.toString,
       PathUtil.dataRoot.toString,
-      port
+      port,
+      launcher
     ) match
       case Right(cmd) => cmd.mkString(" ")
       case Left(msg) => msg
@@ -857,7 +859,8 @@ object HotRestart:
     jarPath: Option[String],
     intentPath: String,
     home: String,
-    port: Int
+    port: Int,
+    launcherOpt: Option[String] = None
   ): Either[String, List[String]] =
     val belt = List("--home", home, "--port", port.toString)
     form match
@@ -867,13 +870,21 @@ object HotRestart:
             Right(List(exe) ++ belt ++ List("--succeed", intentPath, "--no-browser"))
           case None => Left("bundled form detected but bundle executable not resolvable from jar path")
       case "jar" =>
-        jarPath match
-          case Some(jar) =>
-            Right(
-              List(javaBin, "--add-opens", "java.base/java.lang=ALL-UNNAMED", "-jar", jar, "start") ++
-                belt ++ List("--succeed", intentPath, "--no-browser")
-            )
-          case None => Left("cannot resolve run JAR (sbt run / dev classpath?) — hot restart unavailable")
+        launcherOpt.map(_.trim).filter(_.nonEmpty) match
+          case Some(launcher) =>
+            val args = List("start") ++ belt ++ List("--succeed", intentPath, "--no-browser")
+            val lower = launcher.toLowerCase
+            if lower.endsWith(".cmd") || lower.endsWith(".bat") then
+              Right(List("cmd.exe", "/c", "call", launcher) ++ args)
+            else Right(List(launcher) ++ args)
+          case None =>
+            jarPath match
+              case Some(jar) =>
+                Right(
+                  List(javaBin, "--add-opens", "java.base/java.lang=ALL-UNNAMED", "-jar", jar, "start") ++
+                    belt ++ List("--succeed", intentPath, "--no-browser")
+                )
+              case None => Left("cannot resolve run JAR (sbt run / dev classpath?) — hot restart unavailable")
       case other =>
         Left(s"cannot resolve run form '$other' (sbt run / dev classpath?) — hot restart unavailable")
     end match
@@ -884,6 +895,17 @@ object HotRestart:
    * 默认 = RestartHelper 既有资产复用。
    */
   private[hotrestart] var javaBinResolver: () => String = () => RestartHelper.resolveJavaBin()
+
+  /**
+   * 平台 launcher 解析注入点：命中时由启动器（Windows `stand.cmd` / Unix `stand`）
+   * 选最新包启动，绝不复用旧进程 classpath 的旧 JAR；未命中（dev/test）时回退 `resolveRunJar`。
+   */
+  private[hotrestart] var launcherResolver: () => Option[String] = () =>
+    RestartHelper.resolveLauncher(
+      sys.env,
+      sys.props.getOrElse("user.home", ""),
+      sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+    )
 
   /** spawn 出来的后继进程的最小操作面（测试注入 fake，不依赖 java.lang.Process）。 */
   trait SpawnedProcess:
@@ -907,7 +929,7 @@ object HotRestart:
    * 编排器走零损失中止（沙箱场景降级 = fail-safe 保持服务，绝不硬闯）。
    */
   def defaultSpawn(intent: HotRestartIntent): IO[Either[String, SpawnedProcess]] =
-    defaultSpawnWithJar(intent, AutoStartService.resolveRunJar())
+    defaultSpawnWithJar(intent, AutoStartService.resolveRunJar(), launcherResolver())
 
   /**
    * 同 [[defaultSpawn]]，但**显式指定包路径**（hotupdate 批 2 G4 回滚复起用：只替换包
@@ -916,7 +938,8 @@ object HotRestart:
    */
   def defaultSpawnWithJar(
     intent: HotRestartIntent,
-    jarPath: Option[String]
+    jarPath: Option[String],
+    launcherOpt: Option[String] = None
   ): IO[Either[String, SpawnedProcess]] =
     val cmd = buildCommand(
       intent.form,
@@ -924,7 +947,8 @@ object HotRestart:
       jarPath,
       SuccessorGate.intentPath(PathUtil.dataRoot).toString,
       intent.home,
-      intent.port
+      intent.port,
+      launcherOpt
     )
     cmd match
       case Left(err) => IO.pure(Left(err))

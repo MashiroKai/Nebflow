@@ -7,7 +7,15 @@ import io.circe.parser.decode
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.RelayTunnelPort
-import nebflow.core.hotupdate.RemoteUpdateAction
+import nebflow.core.hotrestart.RestartMode
+import nebflow.core.hotupdate.{
+  UpdateAdmission,
+  UpdateChannel,
+  UpdateDefaults,
+  UpdateOrchestrator,
+  UpdateRequest,
+  UpdateSource
+}
 import nebflow.core.tools.{RemoteShellLane, ToolContext, ToolRegistry}
 import nebflow.neblink.core.*
 import nebflow.neblink.identity.*
@@ -108,7 +116,14 @@ final class NeblinkRelayTunnel(
    * None（specs / 未装配形态）= `NetLayer.directOnly` 裸层（恒直连 + 无宿主事件——
    * 改前恒直连行为的层内承接）。
    */
-  netLayer: Option[nebflow.net.NetLayer] = None
+  netLayer: Option[nebflow.net.NetLayer] = None,
+  /**
+   * 统一更新编排器（remote-update-hotrestart 批）：远端经中继隧道下发的
+   * `RemoteUpdate` 动作统一走编排器七相位（检查/准备/冻结/安装/重启/恢复/回滚），
+   * 并经 `sendControlFrame` 回传 `remote_update_status` 状态回执。
+   * None = 未装配（spec / 降级形态），`RemoteUpdate` 显式报错不绕过。
+   */
+  updateOrchestrator: Option[UpdateOrchestrator] = None
 )(dispatcher: Dispatcher[IO])
     extends RelayTunnelPort: // 严格DAG第⑥步第二批裁定(2026-09-27,R3):原地混入 core 窄视图(isAlive,RemoteExecutor 选路读数)
   import NeblinkRelayTunnel.{AckOutcome, TunnelAuthStatus, shouldHealAuthFailure}
@@ -1211,14 +1226,73 @@ final class NeblinkRelayTunnel(
           neblinkService.handleDataMessage(payload).as(("notified", ""))
         case "RemoteUpdate" =>
           val beta = params("beta").flatMap(_.asBoolean).getOrElse(false)
-          RemoteUpdateAction.runInstallScript(beta).flatMap {
-            case Right(msg) =>
-              // Schedule restart — same logic as RestApiRoutes POST /neblink/update
-              IO.blocking(nebflow.core.RestartHelper.spawnRestart()) *>
-                IO.delay(dispatcher.unsafeRunAndForget(IO.sleep(1.second) *> IO(System.exit(0)))) *>
-                IO.pure((msg, ""))
-            case Left(err) => IO.pure(("", err))
-          }
+          val confirmed = params("confirm").flatMap(_.asBoolean).getOrElse(true)
+          val idemKey = params("idempotencyKey")
+            .flatMap(_.asString)
+            .map(_.trim)
+            .filter(_.nonEmpty)
+            .orElse(params("clientRequestId").flatMap(_.asString).map(_.trim).filter(_.nonEmpty))
+            .orElse(Option(requestId).map(_.trim).filter(_.nonEmpty))
+          val source = params("source").flatMap(_.asString).map(_.trim.toLowerCase) match
+            case Some("website") => UpdateSource.Website
+            case Some("device-list") => UpdateSource.DeviceList
+            case Some("heartbeat") => UpdateSource.Heartbeat
+            case _ => UpdateSource.Relay
+          val channel = if beta then UpdateChannel.Beta else UpdateChannel.Stable
+          updateOrchestrator match
+            case None =>
+              IO.pure(("", "update orchestrator is not available in this instance"))
+            case Some(orchestrator) =>
+              val updateReq = UpdateRequest(
+                source = source,
+                confirm = confirmed,
+                channel = channel,
+                mode = RestartMode.WaitIdle(UpdateDefaults.awaitIdleMs),
+                idempotencyKey = idemKey
+              )
+              val onProgress: Json => IO[Unit] = frame =>
+                sendControlFrame(
+                  "remote-update-status",
+                  s"remote_update_status dropped: no live socket (requestId=$requestId)",
+                  s"remote_update_status dropped: socket output closed (requestId=$requestId)",
+                  NeblinkRelayTunnel.remoteUpdateStatusFrame(requestId, frame)
+                ).void
+              logger.info(
+                s"[neblink] RemoteUpdate accepted via relay tunnel (requestId=$requestId, source=${source.wire}, channel=${channel.wire}, key=${updateReq.effectiveKey})"
+              ) *>
+                orchestrator.request(updateReq, onProgress = onProgress).map {
+                  case UpdateAdmission.Accepted(key) =>
+                    (
+                      Json
+                        .obj(
+                          "accepted" -> true.asJson,
+                          "status" -> "accepted".asJson,
+                          "source" -> source.wire.asJson,
+                          "channel" -> channel.wire.asJson,
+                          "idempotencyKey" -> key.asJson
+                        )
+                        .noSpaces,
+                      ""
+                    )
+                  case UpdateAdmission.AlreadyInFlight(key, phase) =>
+                    (
+                      Json
+                        .obj(
+                          "accepted" -> false.asJson,
+                          "status" -> "already-in-flight".asJson,
+                          "phase" -> phase.wire.asJson,
+                          "source" -> source.wire.asJson,
+                          "channel" -> channel.wire.asJson,
+                          "idempotencyKey" -> key.asJson
+                        )
+                        .noSpaces,
+                      ""
+                    )
+                  case UpdateAdmission.Busy(phase, activeSource, key) =>
+                    ("", s"update already in flight (phase=${phase.wire}, source=${activeSource.wire}, key=$key)")
+                  case UpdateAdmission.Refused(reason, detail) =>
+                    ("", s"${reason.wire}: $detail")
+                }
         case _ =>
           toolOpt match
             case Some(tool) =>
@@ -1763,6 +1837,29 @@ final class NeblinkRelayTunnel(
 end NeblinkRelayTunnel
 
 object NeblinkRelayTunnel:
+
+  /**
+   * 远端更新状态回执帧（设备 → 中继 → 官网/发起端）：把 [[UpdateOrchestrator]] 的
+   * 统一进度帧 `updateProgress` 封装为带 `requestId` 的上行控制帧 `remote_update_status`，
+   * 覆盖开始/校验/换包/重启/完成/中止/回滚全相位与失败原因。
+   */
+  def remoteUpdateStatusFrame(requestId: String, progressFrame: Json): Json =
+    val hc = progressFrame.hcursor
+    Json.obj(
+      "type" -> "remote_update_status".asJson,
+      "requestId" -> requestId.asJson,
+      "phase" -> hc.downField("phase").as[Json].getOrElse(Json.Null),
+      "state" -> hc.downField("state").as[Json].getOrElse(Json.Null),
+      "messageKey" -> hc.downField("messageKey").as[Json].getOrElse(Json.Null),
+      "reason" -> hc.downField("reason").as[Json].getOrElse(Json.Null),
+      "detail" -> hc.downField("detail").as[Json].getOrElse(Json.Null),
+      "source" -> hc.downField("source").as[Json].getOrElse(Json.Null),
+      "channel" -> hc.downField("channel").as[Json].getOrElse(Json.Null),
+      "idempotencyKey" -> hc.downField("idempotencyKey").as[Json].getOrElse(Json.Null),
+      "currentVersion" -> hc.downField("currentVersion").as[Json].getOrElse(Json.Null),
+      "latestVersion" -> hc.downField("latestVersion").as[Json].getOrElse(Json.Null),
+      "progress" -> hc.downField("progress").as[Json].getOrElse(Json.Null)
+    )
 
   /**
    * 备腿种子（条目 2）+ 阶段 1 收编（2026-12-02）：relay 腿的层内策略——直连优先
@@ -2407,7 +2504,7 @@ object RelayWsListener:
    * 噪声源，而**噪声化 = 真信号被淹 = 另一种静默**（与修 W10 的初衷相悖）。
    * 名单之外的未知类型一律 WARN（= 契约漂移信号）。
    */
-  private[neblink] val BenignUnknownFrameTypes: Set[String] = Set("ack", "relay_response")
+  private[neblink] val BenignUnknownFrameTypes: Set[String] = Set("ack", "relay_response", "remote_update_status")
 
   /**
    * P0 front check (design §3.1): `proto` present AND above the supported

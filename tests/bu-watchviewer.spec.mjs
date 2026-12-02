@@ -78,6 +78,7 @@ async function bootApp(page) {
       else if (m.type === 'getSessions' || m.type === 'listSessions') sendSessions();
       else if (m.type === 'ping') ws.send(JSON.stringify({ type: 'pong' }));
       else if (m.type === 'getHistory') ws.send(JSON.stringify({ type: 'historyPage', sessionId: m.sessionId, messages: [], hasMore: false, offset: 0 }));
+      else if (m.type === 'browserWatchTicket') ws.send(JSON.stringify({ type: 'browserWatchTicketResult', agentSessionId: m.agentSessionId, session: m.session || 'bs-1', tabId: m.tabId || 'tab-2', ticket: `wtk-switch-${m.tabId || 'tab-2'}` }));
       else if (m.type === 'browserTakeoverTicket') ws.send(JSON.stringify({ type: 'browserTakeoverTicketResult', correlationId: m.correlationId, error: '测试环境不发票' }));
     });
   });
@@ -183,4 +184,112 @@ test('W3+W4 (A5) 桥两态（手形圆钮 + aria/title）与索票链一致', as
     s.ws.onmessage({ data: JSON.stringify({ type: 'activeAgents', agents: [{ sessionId: agent, agentId: agent, agentName: 'BU-agent', browserWatch: { available: true, session: true, takingOver: false, pendingRequest: null } }] }) });
   }, { agent: AGENT_SID });
   await expect(bridge).toBeHidden();
+});
+
+test('W5+W6 (F1) 每窗口独立画布页：独立流、头部脱敏标题+状态、关闭窗口原地提示不自动跳页（含负控）', async ({ page }) => {
+  await bootApp(page);
+  await page.evaluate(async ({ agent }) => {
+    const { openWorkspaceItem } = await import('/js/canvas.js');
+    await openWorkspaceItem({
+      id: `browser-watch:${agent}:bs-1:tab-1`,
+      itemType: 'browser-watch',
+      ticket: 'wtk-e2e-1',
+      agentSessionId: agent,
+      agentName: 'BU-agent',
+      session: 'bs-1',
+      tabId: 'tab-1',
+      title: 'GitHub · github.com',
+      buStatus: 'takingOver',
+      background: false,
+    });
+    await openWorkspaceItem({
+      id: `browser-watch:${agent}:bs-1:tab-2`,
+      itemType: 'browser-watch',
+      ticket: 'wtk-switch-tab-2',
+      agentSessionId: agent,
+      agentName: 'BU-agent',
+      session: 'bs-1',
+      tabId: 'tab-2',
+      title: 'Docs · docs.example.com',
+      buStatus: 'pending',
+      background: true,
+    });
+    const s = (await import('/js/state.js')).default;
+    s.ws.onmessage({ data: JSON.stringify({
+      type: 'activeAgents',
+      agents: [{
+        sessionId: agent,
+        agentId: agent,
+        agentName: 'BU-agent',
+        browserWatch: {
+          available: true,
+          session: true,
+          takingOver: true,
+          pendingRequest: 'req-tab-2',
+          windows: [
+            { session: 'bs-1', tabId: 'tab-1', title: 'GitHub', url: 'https://www.github.com/org/repo?token=secret123', takingOver: true, pendingRequest: null },
+            { session: 'bs-1', tabId: 'tab-2', title: 'Docs', url: 'https://docs.example.com/guide?auth=xyz', takingOver: false, pendingRequest: 'req-tab-2' },
+          ],
+        },
+      }],
+    }) });
+  }, { agent: AGENT_SID });
+
+  // 无内嵌窗口切换条
+  await expect(page.locator('.bu-window-bar')).toHaveCount(0);
+  await expect(page.locator('#canvas-tab-bar .canvas-tab[data-tab-id^="browser-watch:"]')).toHaveCount(2);
+
+  // 两页各自独立发起自己的观看流（互不依赖）
+  expect(watchFrames.some((m) => m.type === 'start' && m.ticket === 'wtk-e2e-1')).toBe(true);
+  expect(watchFrames.some((m) => m.type === 'start' && m.ticket === 'wtk-switch-tab-2')).toBe(true);
+
+  // 当前页（tab-1）：标题脱敏、头部显示「接管中」、无接入桥（pendingRequest=null）
+  await expect(page.locator('#canvas-title-name')).toHaveText('GitHub · github.com');
+  expect(await page.locator('#canvas-title-name').textContent()).not.toContain('token=');
+  await expect(page.locator('#canvas-bu-status')).toHaveText('接管中');
+  const pane1 = page.locator(`.canvas-tab-pane[data-tab-id="browser-watch:${AGENT_SID}:bs-1:tab-1"]`);
+  const pane2 = page.locator(`.canvas-tab-pane[data-tab-id="browser-watch:${AGENT_SID}:bs-1:tab-2"]`);
+  await expect(pane1.locator('.nf-watch-bridge')).toBeHidden();
+
+  // 切到 tab-2：标题脱敏、头部显示「待接管」、接入接管桥可见
+  await page.evaluate(async (id) => {
+    const { setActiveTab } = await import('/js/canvas.js');
+    setActiveTab(id);
+  }, `browser-watch:${AGENT_SID}:bs-1:tab-2`);
+  await expect(pane2.locator('.nf-watch-bridge')).toBeVisible();
+  await expect(page.locator('#canvas-title-name')).toHaveText('Docs · docs.example.com');
+  expect(await page.locator('#canvas-title-name').textContent()).not.toContain('auth=');
+  await expect(page.locator('#canvas-bu-status')).toHaveText('待接管');
+
+  // 窗口 tab-2 被关掉：当前页原地显示「该窗口已关闭」+「关闭本页」按钮，不自动跳回 tab-1
+  await page.evaluate(async ({ agent }) => {
+    const s = (await import('/js/state.js')).default;
+    s.ws.onmessage({ data: JSON.stringify({
+      type: 'activeAgents',
+      agents: [{
+        sessionId: agent,
+        agentId: agent,
+        agentName: 'BU-agent',
+        browserWatch: {
+          available: true,
+          session: true,
+          takingOver: true,
+          windows: [
+            { session: 'bs-1', tabId: 'tab-1', title: 'GitHub', url: 'https://www.github.com/org/repo', takingOver: true, pendingRequest: null },
+          ],
+        },
+      }],
+    }) });
+  }, { agent: AGENT_SID });
+
+  await expect(pane2).toHaveClass(/active/);
+  await expect(pane2.locator('.bu-window-closed')).toBeVisible();
+  await expect(pane2.locator('.bu-window-closed-text')).toHaveText('该窗口已关闭');
+  await expect(pane2.locator('.bu-window-closed-btn')).toHaveText('关闭本页');
+  await expect(pane1.locator('.bu-window-closed')).toBeHidden();
+
+  // 点「关闭本页」才关掉 tab-2
+  await pane2.locator('.bu-window-closed-btn').click();
+  await expect(page.locator('#canvas-tab-bar .canvas-tab[data-tab-id^="browser-watch:"]')).toHaveCount(1);
+  await expect(pane1).toHaveClass(/active/);
 });

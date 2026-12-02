@@ -62,7 +62,7 @@ rdkit 是本场景主引擎：SMILES 解析、2D 排版（MolDraw2DSVG）、3D �
 
 - **图内文本用 ASCII（拉丁名 / 化学式）**：rdkit 内置字体不含 CJK 字形，中文标注会出豆腐块；中文名写在 md 图注与正文（core §1.4「语言跟随用户」在本场景的实现例外，已在此声明）；
 - MSYS 传 Windows 路径参数加 `MSYS2_ARG_CONV_EXCL='*'`；Python 包只装进 viz-venv（core §5）；
-- 出图默认落 `~/.nebflow/plots/`，本场景批量件建议收 `~/.nebflow/plots/vrs2-biochem/`（白名单内，core §2）。
+- 文档配图落文档同目录（或同目录下 `figs/` / `assets/`），正文用**相对路径**内嵌（core §2）；仅无文档载体的纯聊天单图才落 `~/.stand/plots/`。
 
 ## 4. 质量红线
 
