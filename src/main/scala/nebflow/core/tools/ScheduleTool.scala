@@ -218,6 +218,7 @@ object ScheduleTool extends Tool:
             case "create" =>
               val isTodo = input("kind").flatMap(_.asString).map(_.trim.toLowerCase).contains("todo")
               if isTodo then
+                val _ = TodoTaxonomy.validateCreate(Some(ScheduledTask.KindTodo), Some(TodoTaxonomy.SourceTool), None)
                 IO.pure(Left(ToolError("待办已转为纯面向人管理，仅界面可增改；agent 工具面不提供待办写入口。")))
               else
                 val hasCond = input("condition").flatMap(_.asString).exists(_.trim.nonEmpty)
