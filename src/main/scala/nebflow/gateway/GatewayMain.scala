@@ -1214,16 +1214,25 @@ object GatewayMain extends IOApp:
                                           val mismatched =
                                             high.exists(f => f.taskName == nebflow.core.RestartHelper.WinTaskName && f.message.contains("≠"))
                                           if mismatched then
-                                            // enable() 本身已是 IO.blocking（AutoStartService.enable 的定义），
-                                            // 再包一层 IO.blocking 会得到 IO[IO[OpResult]]——.attempt 后
-                                            // Right 臂拿到的是 IO[OpResult]（编译错即此）。直接 .attempt。
-                                            nebflow.core.AutoStartService.enable().attempt.flatMap {
-                                              case Right(res) if res.ok =>
-                                                logger.warn(s"[boot 对账] 登记与在役包失配 — 已自动重登记（launcher 形态，永远最新包）: ${res.message}").void
-                                              case Right(_) => IO.unit
-                                              case Left(e) =>
-                                                logger.warn(s"[boot 对账] 自动重登记失败（等人工 stand autostart enable）: ${Option(e.getMessage).getOrElse(e.toString)}").void
-                                            }
+                                            // 改写权闸门（12-02 实机事故驱动）：登记的 --home/--port
+                                            // 属于**本实例**才自动重登记；否则只告警（多实例机器上
+                                            // 同名产品登记属其它实例，演练/隔离实例改写它=劫持生产登记）。
+                                            if nebflow.core.AutoStartService.bootReconcileOwnsRegistration() then
+                                              // enable() 本身已是 IO.blocking（AutoStartService.enable 的定义），
+                                              // 再包一层 IO.blocking 会得到 IO[IO[OpResult]]——.attempt 后
+                                              // Right 臂拿到的是 IO[OpResult]（编译错即此）。直接 .attempt。
+                                              nebflow.core.AutoStartService.enable().attempt.flatMap {
+                                                case Right(res) if res.ok =>
+                                                  logger.warn(s"[boot 对账] 登记与在役包失配 — 已自动重登记（launcher 形态，永远最新包）: ${res.message}").void
+                                                case Right(_) => IO.unit
+                                                case Left(e) =>
+                                                  logger.warn(s"[boot 对账] 自动重登记失败（等人工 stand autostart enable）: ${Option(e.getMessage).getOrElse(e.toString)}").void
+                                              }
+                                            else
+                                              logger.warn(
+                                                s"[boot 对账] 产品登记与在役包失配，但登记的 --home/--port 不属于本实例" +
+                                                  s"（多实例机器上属其它实例或老形态）——不改写（改写权归该实例或人工 stand autostart enable）"
+                                              ).void
                                           else IO.unit
                                         case Left(e) =>
                                           logger.warn(s"[boot 对账] failed: ${Option(e.getMessage).getOrElse(e.toString)}").void

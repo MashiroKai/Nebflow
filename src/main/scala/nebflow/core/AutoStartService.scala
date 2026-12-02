@@ -246,6 +246,43 @@ X-GNOME-Autostart-enabled=true
   def launchAgentPlist: os.Path =
     os.home / "Library" / "LaunchAgents" / s"${RestartHelper.LaunchAgentLabel}.plist"
 
+  // ── boot 对账改写权闸门（宿主保护第一期②补丁；12-02 实机事故驱动）────────
+  //
+  // 事故：演练隔离实例（guard-iso-home/39152）boot 时跑对账，见产品任务
+  // \NebflowAutoStart「登记 2026.11.30.4 ≠ 在役 2026.11.28-beta.1」high——那对
+  // 「登记/在役」差是**生产实例与演练 jar 之间**的差，与本演练实例无关；旧对账
+  // 不问归属直接 enable()，把产品任务改写成演练 home/port 并连带装了 \NebflowGuard
+  // （生产登记被劫持，靠演练前基线 XML 原样还原）。根因：改写权缺「这任务是我的吗」
+  // 闸门。规则：登记的 --home/--port 与本进程将要写出的 (autostartHome, autostartPort)
+  // 同实例才允许自动重登记；解析不出或不同 ⇒ 只告警不改写（改写权归该实例或人工）。
+
+  /** Windows 路径同实例比较：大小写不敏感 + 尾分隔符不敏感（登记面与机器根的组合两处来源）。 */
+  private[core] def sameHome(a: String, b: String): Boolean =
+    def norm(s: String) = s.trim.stripSuffix("\\").stripSuffix("/")
+    norm(a).equalsIgnoreCase(norm(b))
+
+  /** 纯判定：登记 (home, port) 是否归属 (ownHome, ownPort)。任一解析不出 ⇒ 不归属。 */
+  private[core] def ownsRegistration(
+    regHome: Option[String],
+    regPort: Option[Int],
+    ownHome: Option[os.Path],
+    ownPort: Option[Int]
+  ): Boolean =
+    (regHome, regPort, ownHome, ownPort) match
+      case (Some(rh), Some(rp), Some(oh), Some(op)) => sameHome(rh, oh.toString) && rp == op
+      case _                                        => false
+
+  /**
+   * 活查询版闸门（boot 对账专用；一次 schtasks 只读 + 本进程身份）。
+   * 查询失败/任务缺失 ⇒ false（不动手，对账只告警）。
+   */
+  def bootReconcileOwnsRegistration(): Boolean =
+    nebflow.cli.AutoStartAudit.productTaskSnapshot match
+      case None       => false
+      case Some(snap) =>
+        val (regHome, regPort) = nebflow.cli.AutoStartAudit.extractHomePort(snap.arguments)
+        ownsRegistration(regHome, regPort, autostartHome, autostartPort)
+
   def linuxAutostartFile: os.Path = os.home / ".config" / "autostart" / "nebflow.desktop"
 
   private def osName: String =
