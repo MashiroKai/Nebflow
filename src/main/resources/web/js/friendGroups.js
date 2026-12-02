@@ -36,6 +36,7 @@ import { bindImeGuard, isImeComposing } from './imeGuard.js';
 // 头像已解码节点复用池（uifix 批 2026-09-17，「群头像没有被缓存」修复）：
 // 唯一入口 = avatarRender.js（本模块只消费，不复制池/判定）。
 import { avatarImgNode, avatarNodeFor } from './avatarRender.js';
+import { buildPanelPageHeader } from './mobile/panelHeader.js';
 
 // ── 九项裁定常量（唯一落点）────────────────────────────────
 // 成员上限 50（O①，root 裁定 ④「成员上限 50」）：权威闸在服务端；客户端只在
@@ -400,30 +401,25 @@ export function openCreateGroupDialog() {
 
   const close = () => overlay.remove();
 
-  // ── ① 顶栏（标准面板顶栏：左上返回圆钮 + 标题；标题**全局面只此一处**）
-  // 作者令 2026-11-06 08:48：「顶栏标题（不包含订单标题）」「叉号键改成左上角的
-  // 返回按钮」。修前 = 右上 `.fm-modal-close`（`span` + role/tabindex 手搓按钮），
-  // 现 = **原生 `<button>` 返回圆钮**：类 `.g2-fab`（全站悬浮圆钮基准：40px 圆 /
-  // 图标 `--cv-icon` / 材质与四态与焦点环单源 = css/glass.css「圆钮级浮件档」）
-  // + `.nf-glass`（毛玻璃唯一工具类）+ `.fm-pick-back`（本面落位与手机 48 档，
-  // 见 friends.css 同名块）。零第二套圆钮；键盘可达性由原生 button 承担
-  // （Enter/Space 原生激活），并补 `aria-label` 与 title 双读屏面。
-  const header = el('div', 'fm-modal-header fm-pick-header');
-  const backBtn = el('button', 'g2-fab nf-glass fm-pick-back');
-  backBtn.type = 'button';
-  // 图标 = `<i data-lucide>` 占位节点（`createIconsIn(modal)` 收尾统一升级成 svg）；
-  // 走 appendChild 而非字符串写入 —— 组件契约 R5（禁裸 innerHTML 赋值）的基线
-  // 只降不升，新增一处赋值即红（见 scripts/check-component-contract.mjs）。
-  backBtn.appendChild(lucideStub('chevron-left'));
-  backBtn.title = t('contacts.back');
-  backBtn.setAttribute('aria-label', t('contacts.back'));
-  backBtn.addEventListener('click', close);
-  header.appendChild(backBtn);
-  const title = el('div', 'fm-modal-title');
-  title.appendChild(el('span', 'fm-modal-name', t('contacts.createGroupTitle')));
-  header.appendChild(title);
-  header.appendChild(el('div', 'fm-pick-actions'));
-  modal.appendChild(header);
+  // ── ① 顶栏（手机层走共享工厂 buildPanelPageHeader：零高悬浮带 + 48 圆钮 + 居中胶囊；
+  // 桌面保留原 .fm-pick-header 模态顶栏，零改动）
+  if (document.body.classList.contains('mobile-layer')) {
+    modal.appendChild(buildPanelPageHeader({ label: t('contacts.createGroupTitle'), onBack: close }));
+  } else {
+    const header = el('div', 'fm-modal-header fm-pick-header');
+    const backBtn = el('button', 'g2-fab nf-glass fm-pick-back');
+    backBtn.type = 'button';
+    backBtn.appendChild(lucideStub('chevron-left'));
+    backBtn.title = t('contacts.back');
+    backBtn.setAttribute('aria-label', t('contacts.back'));
+    backBtn.addEventListener('click', close);
+    header.appendChild(backBtn);
+    const title = el('div', 'fm-modal-title');
+    title.appendChild(el('span', 'fm-modal-name', t('contacts.createGroupTitle')));
+    header.appendChild(title);
+    header.appendChild(el('div', 'fm-pick-actions'));
+    modal.appendChild(header);
+  }
 
   // 主体（② 输入区 + ③ 列表区同处一个滚动容器 —— 单一滚动条；主操作改为卡片右下悬浮加号）
   const bodyBox = el('div', 'fm-pick-body');

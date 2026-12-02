@@ -359,8 +359,15 @@ function syncLightboxFav(target) {
   favBtnEl.setAttribute('aria-label', lbl);
 }
 
+function syncMobileLightboxFabs() {
+  const on = document.body.classList.contains('mobile-layer');
+  for (const btn of [overlayEl?.querySelector('.nf-lightbox-close'), favBtnEl, galTabBtnEl]) {
+    if (btn) btn.classList.toggle('g2-fab', on);
+  }
+}
+
 function ensureDom() {
-  if (overlayEl) return;
+  if (overlayEl) { syncMobileLightboxFabs(); return; }
   overlayEl = document.createElement('div');
   overlayEl.className = 'nf-lightbox';
   overlayEl.setAttribute('role', 'dialog');
@@ -422,6 +429,7 @@ function ensureDom() {
     closeLightbox();
   });
   document.body.appendChild(overlayEl);
+  syncMobileLightboxFabs();
   registerOverlayBack('lightbox', closeLightbox, overlayEl);
   // 画廊跟手手势（只在画廊态起作用；非画廊的点击/滚轮语义零变化）。
   bindGalleryGestures();
@@ -933,7 +941,7 @@ export function closeLightbox() {
 /** 画廊 chrome（页码 + 「在标签页打开」钮）：惰性建一次、只在画廊态显示——桌面
  *  DOM 永不出现这两枚节点（画廊只在手机层进入）。 */
 function ensureGalleryChrome() {
-  if (galPagerEl && galPagerEl.isConnected) return;
+  if (galPagerEl && galPagerEl.isConnected) { syncMobileLightboxFabs(); return; }
   galPagerEl = document.createElement('div');
   galPagerEl.className = 'nf-lightbox-pager';
   galPagerEl.setAttribute('aria-live', 'polite');
@@ -941,6 +949,7 @@ function ensureGalleryChrome() {
   galTabBtnEl = document.createElement('button');
   galTabBtnEl.type = 'button';
   galTabBtnEl.className = 'nf-lightbox-opentab';
+  if (document.body.classList.contains('mobile-layer')) galTabBtnEl.classList.add('g2-fab');
   const label = /^zh/i.test(document.documentElement.lang || navigator.language) ? '下载' : 'Download';
   galTabBtnEl.title = label;
   galTabBtnEl.setAttribute('aria-label', label);

@@ -3687,52 +3687,43 @@ body.mobile-layer .note-dock {
 body.mobile-layer .ask-dock.closed .ask-input {
   transform: translate(calc(var(--ask-fab-gap) - 16px + var(--ask-dock-pad)), calc(10px + var(--ask-seed-size) + var(--ask-dock-pad)));
 }
-/* ── 建群面板（统一面板批 2026-11-06）：顶栏返回圆钮 / 右下悬浮加号 = 手机 48 档 ──
-   尺寸档与页面壳返回钮 `.mobile-back-btn`、手机 `.ask-fab` 同一档
-   （48 = --mtap-lg / 图标 20 = --micon-sm）；桌面档 40 由 `.g2-fab` 基准承担
-   ⇒ 同一套 DOM、同一套类，只换尺寸档（无第二份实现）。
-   顶垫：弹窗退场批给 `.cfg-modal` 的 64px 顶垫是给**浮动**返回钮让位的；本面板
-   的返回钮在顶栏**流内**，顶垫收回一档（8 + safe）⇒ 顶栏与页面壳同缘，
-   不再留一条空带。 */
+/* ── 大图查看器顶部悬浮圆钮（item 16：手机层归 48px g2-fab 基准；桌面保持 30px）── */
+body.mobile-layer .nf-lightbox-close,
+body.mobile-layer .nf-lightbox-fav,
+body.mobile-layer .nf-lightbox-opentab {
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
+  width: var(--mtap-lg, 48px);
+  height: var(--mtap-lg, 48px);
+  opacity: 1;
+}
+body.mobile-layer .nf-lightbox-close { left: var(--mchrome-top, 16px); }
+body.mobile-layer .nf-lightbox-fav,
+body.mobile-layer .nf-lightbox-opentab { right: var(--mchrome-top, 16px); }
+body.mobile-layer .nf-lightbox[data-nf-lb-gallery="on"] .nf-lightbox-fav {
+  right: calc(var(--mchrome-top, 16px) + var(--mtap-lg, 48px) + var(--ds-space-2, 8px));
+}
+body.mobile-layer .nf-lightbox-close svg,
+body.mobile-layer .nf-lightbox-fav svg,
+body.mobile-layer .nf-lightbox-opentab svg {
+  width: var(--micon-sm, 20px);
+  height: var(--micon-sm, 20px);
+}
+
+/* ── 建群面板（item 21：手机端改用共享 buildPanelPageHeader 零高悬浮带 + 居中胶囊）── */
 body.mobile-layer #fm-group-create-overlay .fm-pick-modal {
-  padding-top: calc(var(--ds-space-2) + env(safe-area-inset-top, 0px));
+  padding-top: 0;
 }
-/* The header is absolutely positioned: modal padding alone cannot move it. */
-body.mobile-layer #fm-group-create-overlay .fm-pick-header {
-  top: env(safe-area-inset-top, 0px);
-}
-body.mobile-layer #fm-group-create-overlay .fm-pick-header .fm-modal-title {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  width: auto;
-  max-width: calc(100% - 160px);
-  min-height: var(--band-d, 48px);
-  padding: 0 var(--ds-space-4);
-  border-radius: var(--ds-radius-pill);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-body.mobile-layer #fm-group-create-overlay .fm-pick-actions {
-  position: absolute;
-  right: var(--ds-space-4);
-  width: var(--band-d, 48px);
-  height: var(--band-d, 48px);
-  pointer-events: none;
-}
-body.mobile-layer .fm-pick-back,
 body.mobile-layer .fm-pick-fab {
   width: var(--mtap-lg, 48px);
   height: var(--mtap-lg, 48px);
+  right: var(--ds-space-4);
 }
-body.mobile-layer .fm-pick-back svg,
 body.mobile-layer .fm-pick-fab svg {
   width: var(--micon-sm, 20px);
   height: var(--micon-sm, 20px);
 }
-body.mobile-layer .fm-pick-fab { right: var(--ds-space-4); }
 body.mobile-layer .fm-pick-modal .fm-pick-body {
+  padding-top: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px));
   padding-bottom: calc(var(--ask-fab-bottom, 24px) + var(--mtap-lg, 48px) + var(--ds-space-3));
 }
 body.mobile-layer .canvas-source-toggle,
