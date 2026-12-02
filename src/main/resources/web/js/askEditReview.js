@@ -146,8 +146,8 @@ function mountTabDiff(pane, sid) {
   }).catch(() => { /* 装载失败：外壳仍在（可见响应面），不静默炸页 */ });
   // chrome 圆钮（材质/六态 = g2-fab 家族；座位 = diffView.css §P0 块）。
   const conf = DIFF_VIEW_CHROME[isMobileLayer() ? 'mobile' : 'desktop'];
-  const acceptBtn = chromeButton('accept-all', conf.acceptAll.icon, tt('全部接受（保留全部改动）', 'Accept all (keep every change)'));
-  const rejectBtn = chromeButton('reject-all', conf.rejectAll.icon, tt('全部拒绝（回退全部改动）', 'Reject all (revert every change)'));
+  const acceptBtn = chromeButton('accept-all', conf.acceptAll.icon, tt('全部接受', 'Accept all'), tt('接受全部剩余块', 'Accept all remaining blocks'));
+  const rejectBtn = chromeButton('reject-all', conf.rejectAll.icon, tt('全部拒绝', 'Reject all'), tt('拒绝全部剩余块', 'Reject all remaining blocks'));
   const exitBtn = chromeButton('exit', conf.exit.icon, tt('返回原视角', 'Back to original view'));
   acceptBtn.addEventListener('click', () => send('accept', sid));
   rejectBtn.addEventListener('click', () => send('reject', sid));
