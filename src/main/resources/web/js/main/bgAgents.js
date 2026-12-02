@@ -33,7 +33,9 @@ import { resolveProviderLabel } from '../providerFailureStatus.js';
 // liveSource 挂载在 delegateChainProvider.js，由 main.js 侧 import 触发）。
 import { listDelegateRows, listDelegateChildren, getChainByTask } from '../delegateChainStub.js';
 // 模型粒度批（作者令 2026-11-06 20:36）：手动恢复两档的 REST 缝（逐个 / 一键全部）。
-import { restoreDelegate, restoreAllDelegates } from '../delegateApi.js';
+// bg-lifecycle 批（C1/B1 · 2026-12-01 作者裁定「× 真删／一键清理」）：服务端剪行两档
+// ——逐行 ×（remove-task）与头部一键清理终态（clear-terminal）。
+import { restoreDelegate, restoreAllDelegates, removeBgTask, clearTerminalBgTasks } from '../delegateApi.js';
 // 节点子智能体可见性批（2026-11-07）：节点父的 store 子条目补拉（provider 镜像的唯一
 // 补拉口——读面仍是 delegateChainStub.listDelegateChildren 那一个）。
 import { ensureChildren, listScopedTasks, refreshScopedTasks } from '../delegateChainProvider.js';
@@ -2833,6 +2835,28 @@ function countModelUnavailableFrozen(model) {
   return n;
 }
 
+// bg-lifecycle 批 B1：终态行值域 = 服务端 ClearableTerminalStatuses 同构三档
+// （completed/cancelled/failed）。pending-recovery 不在其内（待恢复动作面，剪了就
+// 没得恢复）；running/restarting 当然不在。
+const BG_TERMINAL_ROW_STATUSES = new Set(['completed', 'cancelled', 'failed']);
+
+/** 终态行计数（bg-lifecycle 批 B1）：「一键清理已结束」按钮的显隐单点。live 行
+ *  （entries 的 info.storeStatus）与 store 子行（groups 的 c.child.status）同扫；
+ *  判据用**原始 store 状态**（同 bgRowLifecycleState 的红线：不能读 bgPlanRowState
+ *  的折法——cancelled 在那里折成 done=true，会漏计）。 */
+function countTerminalRows(model) {
+  let n = 0;
+  for (const [, info] of (model.entries || [])) {
+    if (info && BG_TERMINAL_ROW_STATUSES.has(String(info.storeStatus || ''))) n += 1;
+  }
+  for (const g of (model.groups || [])) {
+    for (const c of (g.children || [])) {
+      if (c.type === 'store' && BG_TERMINAL_ROW_STATUSES.has(String((c.child && c.child.status) || ''))) n += 1;
+    }
+  }
+  return n;
+}
+
 // ── 逐行本地隐藏（行级删除）与行生命周期 prune ─────────────────────────────────
 // 作者令 2026-11-26 17:09：「不用历史折叠态…完成了的，就正常消失，不正常的和进行中
 // 的就留在面板，然后在各条目右边用圆形按钮来删除或者恢复。」
@@ -2842,6 +2866,12 @@ function countModelUnavailableFrozen(model) {
 //   · 后端归档端点早已整体退役（PresenceRoutes.scala:1204）⇒ 无法真删，删除 = 本地
 //     隐藏（前端视图事实，不伪装成服务端权威）；
 //   · 键名 `bg_history_hidden_v1` 原样保留：线上已有的隐藏状态继续有效，不迁移、不丢。
+// C2 口径（bg-lifecycle 批 2026-12-01）：**本地隐藏只是过滤层、台账为准**——服务端
+//   剪行（remove-task / clear-terminal + removed 墓碑外推）是删除的权威事实；本地集合
+//   只兜「即时视觉」（服务端已剪、本端镜像还没转完的那一两帧）与老引擎降级（端点
+//   404/405）。台账全量 reconcile（面板打开/refreshScopedTasks → provider 重建
+//   scopedTasks，缺席行即弃）会把服务端已剪的行在任何设备上摘掉——本地集合不承担
+//   跨端收敛职责。
 const BG_ROW_HIDDEN_KEY = key('bg_history_hidden_v1');
 
 function bgRowHiddenSet() {
@@ -3006,6 +3036,22 @@ export function renderBgAgentDropdown() {
       btn.insertAdjacentHTML('beforeend', nfIconHtml('restore', 12));
       btn.append(document.createTextNode(t('delegate.restoreAll')));
       headerEl.appendChild(btn);
+    }
+    // bg-lifecycle 批 B1（2026-12-01 作者裁定「一键清理已完成／已取消」）：面板有
+    // 终态行（completed/cancelled/failed）⇒ 头部给「清理已结束」按钮——服务端批量
+    // 剪行（POST /api/delegates/clear-terminal，逐行 removed 墓碑外推，所有设备同步
+    // 消失）；pending-recovery 与 registry 置顶行保留。与一键恢复同族版式
+    // （nf-ic-labeled：图形走唯一发点，词走文本节点——组件契约 R5 同款，不裸写 innerHTML）。
+    if (countTerminalRows(model) > 0) {
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'bg-task-wake bg-restore-all nf-ic-labeled';
+      clearBtn.setAttribute('data-bg-clear-terminal', '');
+      clearBtn.setAttribute('data-nf-ic', 'delete');
+      clearBtn.title = t('subagents.clearTerminalTip');
+      clearBtn.insertAdjacentHTML('beforeend', nfIconHtml('delete', 12));
+      clearBtn.append(document.createTextNode(t('subagents.clearTerminal')));
+      headerEl.appendChild(clearBtn);
     }
   }
   if (model.total === 0 && remoteHtml === '') {
@@ -3194,8 +3240,24 @@ export function renderBgAgentDropdown() {
       // 人工取消确认批（作者令 2026-11-28「含面板快捷入口」）：运行中行的删除 =
       // 停止 + 移出面板，所以它是**人取消后台智能体**的一条入口——先出确认弹窗；
       // 确认后才移行 + 发帧。Esc/返回/关闭 = 什么都没发生（行留着、零帧）。
-      // 非运行行没有取消动作，删除照旧即时：不拿一条无关的确认去拦纯视图操作。
-      if (btn.getAttribute('data-bg-row-stop') !== '1') { hideRow(); return; }
+      // 非运行行没有取消动作。bg-lifecycle 批 C1（2026-12-01 作者裁定「× 真删」）：
+      // 非运行行 × 先走服务端剪行（POST /api/delegates/remove-task——台账剪行 +
+      // removed 墓碑外推，所有设备同步消失）。行键轴：store 子行 = taskId（与服务端
+      // findByTaskId 同轴）；合并 live 行 = sessionId（台账本无行 ⇒ 幂等 removed=false，
+      // 落本地隐藏兜底）。ok（含幂等）⇒ 本地隐藏兜住即时视觉；404/405 = 老引擎端点
+      // 未部署 ⇒ 降级回既有本地隐藏语义；其它失败 = 行留着（A1/A2 裁定：失败路径
+      // 零新增通知腿，不弹 toast——下一帧照旧可再点）。
+      if (btn.getAttribute('data-bg-row-stop') !== '1') {
+        removeBgTask(key)
+          .then((r) => {
+            if (!r) return;
+            if (r.state === 'ok') hideRow();
+            else if (r.state === 'http' && (r.status === 404 || r.status === 405)) hideRow();
+            // 其它 http / network：行留着——不发明第二套反馈面。
+          })
+          .catch(() => {});
+        return;
+      }
       const rowEl = btn.closest('.bg-task-row');
       const nameEl = rowEl ? rowEl.querySelector('.bg-task-name') : null;
       // 失败关闭（续验 #3297）：确认窗打不开 ⇒ 零取消 + 可见提示，且**行留着**——
@@ -3352,7 +3414,40 @@ export function renderBgAgentDropdown() {
       }).catch(() => {});
     });
   }
-  // frozen-auto-wake 批（2026-12-01）：「唤醒全部（模型不可用）」直出条绑定——批量条
+  // bg-lifecycle 批 B1：头部「清理已结束」按钮接线——POST /api/delegates/clear-terminal
+  // （服务端批量剪终态行 + 每行 removed 墓碑外推，所有设备同步消失）。成功 = 台账为准
+  // （C2）：本端即时消失靠两层——被剪 taskId 落本地隐藏集合（下一帧模型单点摘行）＋
+  // 强制一次台账全量 reconcile（refreshScopedTasks → provider 重建 scopedTasks，缺席
+  // 行即弃——delegateChainProvider 单点）。失败 = 行留着、按钮复原可点（A1/A2 裁定：
+  // 零新增通知腿，不弹 toast）；404/405 = 老引擎端点未部署——服务端剪不了，不伪装
+  // 成本地清理（行照旧保留）。
+  const clearTerminalBtn = headerEl ? headerEl.querySelector('[data-bg-clear-terminal]') : null;
+  if (clearTerminalBtn) {
+    clearTerminalBtn.addEventListener('click', (e) => {
+      // 停冒泡（行钮同款纪律）：头部钮点击若冒到 document 的「点外关闭」判定，
+      // 面板会被当场点关 ⇒ 清理后的重渲在 hidden 载体上早退，面板重开前停在旧帧。
+      e.stopPropagation();
+      clearTerminalBtn.disabled = true;
+      clearTerminalBgTasks().then((r) => {
+        if (r && r.state === 'ok') {
+          const ids = Array.isArray(r && r.data && r.data.removed) ? r.data.removed.map(String) : [];
+          if (ids.length) {
+            const hidden = bgRowHiddenSet();
+            for (const id of ids) hidden.add(id);
+            bgRowHiddenSave(hidden);
+          }
+          // 台账为准：立即拉一次全量对账（缺席行即弃），落定后重渲面板。
+          try {
+            Promise.resolve(refreshScopedTasks())
+              .catch(() => {})
+              .then(() => renderBgAgentDropdown());
+          } catch (_) { renderBgAgentDropdown(); }
+        } else {
+          clearTerminalBtn.disabled = false;
+        }
+      }).catch(() => { clearTerminalBtn.disabled = false; });
+    });
+  }
   // 直出在**列表流首行**（listEl 在可见合并面板的收编子树内；ghost 头部挂点被合并
   // 面板批滞留在 display:none 容器，见 countModelUnavailableFrozen 注）。锚不变
   // （data-bg-wake-all → WS delegateWakeAll）；e.stopPropagation 与行内唤醒钮同款

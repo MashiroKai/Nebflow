@@ -1035,6 +1035,73 @@ private[gateway] object PresenceRoutes:
                   }
         }
 
+      // POST /delegates/remove-task — 面板 ×（非运行行）升级为服务端动作（bg-lifecycle
+      // 批 C1 · 2026-12-01 作者裁定「× 真删」；此前 × = 浏览器本地隐藏
+      // `bg_history_hidden_v1`，跨端永不收敛——审计 §2.3 已证）。body
+      // {"taskId": "..."} → [[SubAgentTaskStore.findByTaskId]] 定位父 →
+      // [[SubAgentTaskStore.removeTask]] 剪行，removed 墓碑随 writeHook 外推
+      // （跨端收敛载体，台账 #929 同缝）。幂等：行已不在（另一端已剪/从未存在）
+      // ⇒ 200 removed=false——删的是视图事实，重复点击无害。
+      // worker-executor-only 批同款门：从机拒剪旧主控台账。
+      case req @ POST -> Root / "delegates" / "remove-task" =>
+        withAuth(req) {
+          if !nebflow.core.ExecutorRoleGate.allowed then
+            IO(nebflow.core.ExecutorRoleGate.noteSkipped("route.delegates.remove-task")) *>
+              Forbidden(
+                Json.obj(
+                  "error" -> "executor_role_denied".asJson,
+                  "reason" -> s"this instance runs as a pure executor (${nebflow.core.ExecutorRoleGate.current.statusWire}); removing old master-side task rows is refused".asJson
+                )
+              )
+          else
+            req.as[Json].flatMap { body =>
+              val taskId = body.hcursor.downField("taskId").as[String].getOrElse("").trim
+              if taskId.isEmpty then BadRequest(Json.obj("error" -> "missing taskId".asJson))
+              else if !nebflow.core.delegate.DelegateRegistry.validId(taskId) then
+                BadRequest(Json.obj("error" -> "invalid task id".asJson))
+              else
+                sharedResources.subAgentTaskStore.findByTaskId(taskId).flatMap {
+                  case None => Ok(Json.obj("ok" -> true.asJson, "taskId" -> taskId.asJson, "removed" -> false.asJson))
+                  case Some(row) =>
+                    sharedResources.subAgentTaskStore
+                      .removeTask(row.parentSessionId, taskId)
+                      .flatMap(_ => Ok(Json.obj("ok" -> true.asJson, "taskId" -> taskId.asJson, "removed" -> true.asJson)))
+                }.handleErrorWith(e => InternalServerError(Json.obj("error" -> e.getMessage.asJson)))
+            }
+        }
+
+      // POST /delegates/clear-terminal — 一键清理终态行（bg-lifecycle 批 B1 · 2026-12-01
+      // 作者裁定「一键清理已完成／已取消」）：服务端批量剪行 → removed 墓碑外推 →
+      // 跨端收敛。值域 = completed/cancelled/failed（pending-recovery 保留——待恢复
+      // 动作面；running/restarting 在飞红线当然不碰）；registry pinned 行保留（与
+      // DelegateTerminalTtl「Pinned 永不清」同语义）。单遍扫目录、每文件一次重写
+      // （逐行 removeTask 是 N² 次全文件重写）。返回 {ok, removed:[taskId…], count}。
+      case req @ POST -> Root / "delegates" / "clear-terminal" =>
+        withAuth(req) {
+          if !nebflow.core.ExecutorRoleGate.allowed then
+            IO(nebflow.core.ExecutorRoleGate.noteSkipped("route.delegates.clear-terminal")) *>
+              Forbidden(
+                Json.obj(
+                  "error" -> "executor_role_denied".asJson,
+                  "reason" -> s"this instance runs as a pure executor (${nebflow.core.ExecutorRoleGate.current.statusWire}); clearing old master-side terminal rows is refused".asJson
+                )
+              )
+          else
+            sharedResources.subAgentTaskStore
+              .clearTerminalRows(taskId => nebflow.core.delegate.DelegateRegistry.pinnedOf(taskId).isDefined)
+              .flatMap { removed =>
+                val ids = removed.map(_._2.taskId)
+                Ok(
+                  Json.obj(
+                    "ok" -> true.asJson,
+                    "removed" -> ids.map(_.asJson).asJson,
+                    "count" -> ids.size.asJson
+                  )
+                )
+              }
+              .handleErrorWith(e => InternalServerError(Json.obj("error" -> e.getMessage.asJson)))
+        }
+
       // GET /delegates — delegate 列表读面（delegate 视图重设计实施批 2026-10-21 ·
       // 引擎 UI 最小集）：行投影与 /api/chains 同源同语义（rowsJson 单点——live/
       // verdict/taskStatus），
