@@ -5276,6 +5276,16 @@ body.mobile-layer .mobile-page[data-page='conversation'] .fm-modal-header > * {
 body.mobile-layer #top-overlays {
   top: calc(96px + env(safe-area-inset-top, 0px));
 }
+/* item 24：顶部通知胶囊对齐 canvasNotify.css .cnx-pill 令牌 */
+body.mobile-layer #notification-banner .notif-item {
+  min-height: 34px;
+  padding: calc(var(--ds-space-1, 4px) + 2px) var(--ds-space-inline-x, 12px)
+           calc(var(--ds-space-1, 4px) + 2px) var(--ds-space-3, 12px);
+  gap: var(--ds-space-2, 8px);
+  border-radius: var(--cv-radius-pill, 999px);
+  color: var(--color-frame-text);
+  box-shadow: var(--cv-shadow);
+}
 
 /* ── 件四：设置页身份卡（手机层适配）+ App 内个人资料面铺平 ──────────────────
    桌面形态在 sidebar.css（同一 DOM）；本块只补手机层差异：
