@@ -279,7 +279,6 @@ G5 的气泡腿随批改判：气泡不再挂 `.nf-glass`，判据改为「气�
 | T17 | 手机返回钮 | `.mobile-back-btn` | 毛玻璃@g2-fab | 左上「<」，材质由 `.g2-fab` 供 |
 | T18 | 手机聊天钮带 | `#mobile-fab-layer` | 零画 | `.ds-chrome-band` 族：零画 + 手势落穿 |
 | T19 | 手机 canvas 工具带 | `.mf-cv-toolbar` | 零画 | 同上，子件是 `.g2-fab` 圆钮 |
-| T20 | 手机图谱 pane 条 | `.wg-panebar` | 零画 | 同上，子件是 `.wg-search`/`.wg-chip`（成员表在册） |
 | T21 | 手机 canvas 原整宽底层 | `.mf-strip::before` | 零画 | content:none；无实底顶栏、无分隔线；S4 禁止恢复整宽底层 |
 | T22 | 会话窗顶栏（好友/群/设备） | `.fm-modal-header` | 毛玻璃/零画 | 桌面保留共享玻璃；手机旧头完全退场，由主会话同源 mh-idhead、ds-chrome-band 与 g2-fab 承担悬浮控件 |
 

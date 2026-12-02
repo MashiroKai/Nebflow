@@ -228,7 +228,7 @@ import { initLightbox } from './lightbox.js';
 import './agentManager.js';
 import { openPlugins } from './plugins.js';
 import { initColResizers } from './colResizer.js';
-import { initActivityBar, toggleSideBar, enableFriendPanels, enableWikiGraphEntry } from './activityBar.js';
+import { initActivityBar, toggleSideBar, enableFriendPanels } from './activityBar.js';
 // diff 拆面板批（2026-10-22）：左栏「变更文件」面板 boot 挂点（面板 DOM + 注册；
 // 调用时序在 initActivityBar 之后——持久化的陈旧面板 id 先行回落 files，diff
 // 面板是瞬态视图，由交付消息上的摘要条按需唤起）。
@@ -242,7 +242,7 @@ import { initSocialPanel } from './socialPanel.js';
 // from the settings page entry row (#btn-open-secrets). Document-level wiring,
 // so it survives the settings re-renders that rebuild that button.
 import { initSecretsPanel } from './secretsPanel.js';
-import { friendsEnabled, voiceEnabled, voiceOrbEnabled, wikiGraphEnabled } from './featureFlags.js';
+import { friendsEnabled, voiceEnabled, voiceOrbEnabled } from './featureFlags.js';
 // voiceseal 批（批 #508）：全双工语音 + 同源语音气泡 封存面的 DOM 挡板
 // （hidden 挡面，零删除；flag = features.voice，默认封存）。
 import { applyVoiceSeal } from './voiceSeal.js';
@@ -273,11 +273,6 @@ let friendsGateDecided = false;
 // 一次性判定（不热切换，flag 改动刷新页面生效）。latch 前两面维持 index.html
 // 的静态封存姿态（`hidden`，预绘制零闪现）。
 let voiceGateDecided = false;
-
-// graphseal 批（作者手写想法① 2026-10-29）wiki-graph 边栏入口封存 latch：
-// 同好友/语音批 —— 本 boot 首帧 configData 一次性判定（缺席 = 封存 = 默认藏
-// 入口；显式 "features": {"wikiGraph": true} 回挂，配置改动刷新页面生效）。
-let wikiGraphGateDecided = false;
 
 // Expose for cross-module cleanup (input.js)
 window.__stopThinkingTimer = stopThinkingTimer;
@@ -3242,16 +3237,6 @@ onMessage('configData', (msg, view) => {
     if (voiceOrbEnabled()) initMicOrb();
   }
   // Wiki-graph 边栏入口封存 latch（graphseal 批，作者手写想法① 2026-10-29）：
-  // 缺席 = 封存（activityBar.js boot 已摘 `#wiki-btn`，维持藏态即可）；显式
-  // "features": {"wikiGraph": true} → enableWikiGraphEntry() 回挂静态槽
-  // （Projects 与 Plugins 之间 + 补 i18n 标题）。点击接线在 canvas.js 的
-  // #activity-bar 事件委托上（回挂接线修复批 2026-10-30）——与按钮元素是否
-  // 在场无关，回挂即复活；per-element 绑定曾在封存态下注册落空（监听从未
-  // 挂上）。词条/文档关联引用链路零触碰。
-  if (!wikiGraphGateDecided) {
-    wikiGraphGateDecided = true;
-    if (wikiGraphEnabled()) enableWikiGraphEntry();
-  }
   const editor = document.getElementById('config-editor');
   if (editor) (/** @type {HTMLTextAreaElement} */ (editor)).value = state.configText;
   // Re-render settings if the modal is open
@@ -4967,12 +4952,6 @@ initAskEditReview(); // canvas-inline-diff-review（2026-11-16）：审阅页签
 initColResizers();
 // #27: Project 标签页按钮（取代 Team/Flow 主导位置）——打开发布 projects 标签页
 registerCanvasPanelButton('projects', 'projects-btn', () => openProjectsTab());
-// wiki-graph batch (2026-10-14): star button opens the wiki document graph
-// tab — same 4-state panel-button machine as Projects (dynamic import keeps
-// the boot path free of one more eager module).
-import('./wikiGraph.js').then(({ openWikiGraphTab }) => {
-  registerCanvasPanelButton('wiki-graph', 'wiki-btn', () => openWikiGraphTab());
-}).catch(() => { /* module unavailable — the button stays inert */ });
 // In-file Ctrl/Cmd+F routing (file content first, chat search as fallback —
 // the fallback itself lives in chatSearch.js's own binding).
 initFileSearch();
