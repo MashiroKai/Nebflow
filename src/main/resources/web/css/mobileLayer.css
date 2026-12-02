@@ -6161,12 +6161,12 @@ body.mobile-layer .mf-drawer-box.is-open {
 /* ── ① 顶部悬浮「⋯」（落位镜像页面壳返回钮：top 16+safe / 右 16）───────── */
 body.mobile-layer .tfl-topmenu-btn {
   position: absolute;
-  top: calc(var(--mchrome-top) + env(safe-area-inset-top, 0px));
-  right: var(--mpage-fab-inset);
-  width: var(--ds-hit-tap-min);
-  height: var(--ds-hit-tap-min);
-  min-width: var(--ds-hit-box-min);
-  min-height: var(--ds-hit-box-min);
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
+  right: var(--mchrome-top, 16px);
+  width: var(--band-d, 48px);
+  height: var(--band-d, 48px);
+  min-width: var(--band-d, 48px);
+  min-height: var(--band-d, 48px);
   padding: 0;
   border-radius: 50%;
   display: flex;
@@ -6180,8 +6180,8 @@ body.mobile-layer .tfl-topmenu-btn {
 }
 body.mobile-layer .tfl-topmenu-btn svg {
   display: block;
-  width: var(--micon-sm);
-  height: var(--micon-sm);
+  width: var(--band-icon, 20px);
+  height: var(--band-icon, 20px);
 }
 
 /* ── ② 菜单根 + 一级面板 ─────────────────────────────────────────────── */
