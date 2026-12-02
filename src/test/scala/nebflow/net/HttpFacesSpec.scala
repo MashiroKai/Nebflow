@@ -257,7 +257,7 @@ class HttpFacesSpec extends FunSuite:
     assert(!(c1 eq c2), "dial client is per-call new (rawHttpLive never shared/memoized)")
     assertEquals(HttpFaces.constructedClients - before, 2L)
     assertEquals(c1.connectTimeout().get().toMillis, 15000L)
-    assertEquals(c1.followRedirects().get(), HttpClient.Redirect.NEVER)
+    assertEquals(c1.followRedirects(), HttpClient.Redirect.NEVER, "followRedirects() is non-Optional in the JDK API")
     assertEquals(c1.version(), HttpClient.Version.HTTP_2, "no .version() ⇒ JDK default h2 preference preserved")
     assert(c1.proxy().isEmpty, "JdkDefault face must leave the builder default selector")
     // memoized 面不受影响：同策略 httpClient 仍单例、且与 dialClient 产物互不共享。
