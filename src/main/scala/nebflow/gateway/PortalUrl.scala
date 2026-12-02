@@ -2,10 +2,13 @@ package nebflow.gateway
 
 import cats.effect.IO
 import nebflow.neblink.core.{DeviceIdentity, NeblinkConfig, *}
+import nebflow.net.HttpFaces
 import nebflow.shared.{Branding, Defaults, NebflowLogger}
 
 import java.net.{HttpURLConnection, URI, URLEncoder}
 import java.nio.charset.StandardCharsets
+
+import scala.concurrent.duration.*
 
 /**
  * Browser entry resolution. The website portal is independent of the relay
@@ -98,12 +101,14 @@ object PortalUrl:
   private[gateway] def probePortalReachable(portalUrl: String, timeoutMs: Int = 2500): IO[Boolean] =
     IO.blocking {
       val ms = timeoutMs.max(200)
-      val conn = URI.create(portalUrl).toURL.openConnection().asInstanceOf[HttpURLConnection]
+      // 打开构造经统一出站网络层（阶段 3 第三批收编）：System 形（无参 openConnection）
+      // ＋ms/ms 超时逐字承接；方法/重定向跟随/响应码消费留腿。
+      val conn = HttpFaces
+        .urlConnection(HttpFaces.UrlConnRequest(URI.create(portalUrl).toURL, Some(ms.millis), Some(ms.millis)))
+        .asInstanceOf[HttpURLConnection]
       try
         conn.setRequestMethod("GET")
         conn.setInstanceFollowRedirects(true)
-        conn.setConnectTimeout(ms)
-        conn.setReadTimeout(ms)
         val code = conn.getResponseCode
         code >= 200 && code < 400
       finally

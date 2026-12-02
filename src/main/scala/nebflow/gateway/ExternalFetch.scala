@@ -10,7 +10,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 import java.security.MessageDigest
 import java.util.Locale
-import javax.net.ssl.{SNIHostName, SSLSocket, SSLSocketFactory}
+import nebflow.net.SocketFaces
 
 import scala.util.control.NoStackTrace
 
@@ -178,33 +178,11 @@ object ExternalFetch:
     end try
   end transferOnce
 
+  /** 拨号构造经统一出站网络层（阶段 3 第三批收编）：判过的地址直连＋可选 TLS 升级
+    * 的构造序列在 `nebflow.net.SocketFaces.dialJudged`（原体逐字进层；超时由腿传参——
+    * 层不读本包策略常量）；消费（requestBytes/readHead/readBody 与 close）留腿。 */
   private def openSocket(scheme: String, host: String, addr: InetAddress, port: Int): java.net.Socket =
-    val plain = new java.net.Socket()
-    try
-      plain.connect(new java.net.InetSocketAddress(addr, port), P.UrlConnectTimeoutMs)
-      plain.setSoTimeout(P.UrlReadTimeoutMs)
-      if scheme == "https" then
-        // `createSocket(plain, host, port, true)`：peerHost = 域名 ⇒ SNI 与证书校验
-        // 都按域名走，只有**连接目标**被钉在判过的地址上。
-        val factory = SSLSocketFactory.getDefault.asInstanceOf[SSLSocketFactory]
-        val ssl = factory.createSocket(plain, host, port, true).asInstanceOf[SSLSocket]
-        val params = ssl.getSSLParameters
-        params.setEndpointIdentificationAlgorithm("HTTPS")
-        try params.setServerNames(java.util.List.of(new SNIHostName(host)))
-        catch case _: Throwable => () // 非 ASCII 域名等：SNI 缺席不削弱证书校验
-        ssl.setSSLParameters(params)
-        ssl.startHandshake()
-        ssl
-      else plain
-    catch
-      case e: Throwable =>
-        try plain.close()
-        catch case _: Throwable => ()
-        throw e
-
-    end try
-
-  end openSocket
+    SocketFaces.dialJudged(scheme, host, addr, port, P.UrlConnectTimeoutMs, P.UrlReadTimeoutMs)
 
   private def requestBytes(uri: URI, host: String, port: Int, defaultPort: Int): Array[Byte] =
     val path = Option(uri.getRawPath).filter(_.nonEmpty).getOrElse("/")
