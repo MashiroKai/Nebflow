@@ -4,6 +4,7 @@ import cats.effect.{IO, Resource}
 import nebflow.shared.{ConnectionEvent, ConnectionEventLog, DirectProxyFallback, NebflowLogger}
 
 import java.util.concurrent.ConcurrentHashMap
+import scala.jdk.CollectionConverters.*
 
 /**
  * 统一网络层 · 种子实现（第 2 阶段条目 2，作者裁定 2026-12-01「relay 腿的代理备腿」）。
@@ -30,6 +31,8 @@ trait NetLayer:
   def stream(policy: StreamPolicy): Resource[IO, NetStream]
   /** conn-event／conn-summary 唯一宿主（`nebflow.conn` 观测面，第 1 阶段词汇原样沿用）。 */
   def events: ConnectionEventLog
+  /** 阶段 0b 诊断查询读数面：每策略一行腿状态快照（装配腿表／最近选腿／回退态／连败数）。 */
+  def legFacts: List[NetLayerDiagnostics.LegFact]
 
 /** 一次拨号的层内产物：生效腿 + 代理地址 + 成败回执面。 */
 trait NetStream:
@@ -49,8 +52,10 @@ object NetLayer:
     DefaultNetLayer(ProxyResolver.production(), ConnectionEventLog.current)
 
   /**
-   * 阶段 1 裸层（2026-12-02 收编批）：恒直连（解析器恒 `None`）+ 无宿主事件
-   * （no-op sink）。腿未装配生产层时的缺省面——旧 `OutboundHttpClients`
+   * 阶段 1 裸层（2026-12-02 收编批）：恒直连（解析器恒 `None`）+ 事件面接**唯一宿主**
+   * （阶段 0b 观测收口：阶段 1 的 no-op sink 退役——`events` 即
+   * `ConnectionEventLog.current`，默认订阅者 = `nebflow.conn` 结构化日志，恒直连裸层下
+   * 事件面仍能出、诊断查询同面可见）。腿未装配生产层时的缺省面——旧 `OutboundHttpClients`
    * `directOrFallbackProxySelector` 生产行为的层内承接：部署 JVM 无
    * `ProxySelector.setDefault` 且未开 `useSystemProxies` ⇒ 默认选择器恒 NO_PROXY，
    * 旧直连臂在任何属性组合下都恒直连；本裸层的「解析器恒 None ⇒ 备腿缺席不切换」
@@ -61,7 +66,7 @@ object NetLayer:
   lazy val directOnly: NetLayer = DefaultNetLayer(
     new ProxyResolver:
       def resolve: Option[ProxyEndpoint] = None,
-    ConnectionEventLog(() => System.currentTimeMillis(), _ => ())
+    ConnectionEventLog.current
   )
 
 end NetLayer
@@ -79,6 +84,33 @@ final case class DefaultNetLayer(
 
   /** 每策略一个回退状态机（复用 [[DirectProxyFallback]]——同一语义零新实现）。 */
   private val fallbacks = new ConcurrentHashMap[String, DirectProxyFallback]()
+
+  // ---- 阶段 0b 诊断查询读数面：策略腿表（首拨登记）+ 最近选腿快照 ----
+
+  private val policyLegs = new ConcurrentHashMap[String, StreamPolicy]()
+  private val lastSelection = new ConcurrentHashMap[String, (String, Option[ProxyEndpoint])]()
+
+  private def routeShape(r: Route): String = r match
+    case Route.Direct    => "direct"
+    case Route.ProxyOnly => "proxy"
+    case Route.Auto(_)   => "auto"
+
+  override def legFacts: List[NetLayerDiagnostics.LegFact] =
+    policyLegs.values().asScala.toList.map { p =>
+      val fb = fallbacks.get(p.name)
+      val (active, streak) =
+        if fb == null then (false, 0)
+        else (fb.isFallbackActive, fb.currentFailureStreak)
+      val sel = Option(lastSelection.get(p.name)) // get 返回 null ⇒ Option 包一层
+      NetLayerDiagnostics.LegFact(
+        policy = p.name,
+        legs = p.legs.map(l => s"${l.name}(${routeShape(l.route)})").mkString(","),
+        currentLeg = sel.fold("-")(_._1),
+        viaProxy = sel.flatMap(_._2).fold("-")(ep => s"${ep.host}:${ep.port}"),
+        fallback = if active then "active" else "idle",
+        streak = streak
+      )
+    }.toList.sortBy(_.policy)
 
   private def fallbackFor(policy: StreamPolicy): DirectProxyFallback =
     fallbacks.computeIfAbsent(
@@ -118,14 +150,32 @@ final case class DefaultNetLayer(
         if !fb.isFallbackActive then (policy.legs.head, None) // 主腿健康：解析器零咨询
         else selectBackup(policy).getOrElse((policy.legs.head, None)) // 无可用备腿 ⇒ 留主腿
       IO {
-        selected._2.foreach { proxy =>
-          // 每次走备腿打一行（作者令：conn-event … detail=via-proxy）。
+        // 诊断读数面登记（纯观测：腿表与最近选腿快照，读数不回流进选腿）。
+        policyLegs.put(policy.name, policy)
+        lastSelection.put(policy.name, (selected._1.name, selected._2))
+        // 阶段 0b 观测收口：状态转移与代理解析缺席的结构化行（选腿行为零变更）。
+        if fb.consumeCooldownExpiry() then
+          // 冷却到期自动回直连的转移边（此前零可观测——恢复行只在直连在回退态内成功时发）。
           eventsLog.logEvent(
-            ConnectionEvent(
-              policy.name, "out", proxy.host, "-", -1, "retry", "proxy-failover", "via-proxy", -1L, -1L
-            )
+            ConnectionEvent(policy.name, "out", "-", "-", -1, "up", "direct-restored", "cooldown-elapsed", -1L, -1L)
           )
-        }
+        selected._2 match
+          case Some(proxy) =>
+            // 每次走备腿打一行（作者令：conn-event … detail=via-proxy）。
+            eventsLog.logEvent(
+              ConnectionEvent(
+                policy.name, "out", proxy.host, "-", -1, "retry", "proxy-failover", "via-proxy", -1L, -1L
+              )
+            )
+          case None if fb.isFallbackActive =>
+            // 回退态在册却没走成备腿 ⇒「想切切不走」可观测（代理解析缺席；选腿结果不变
+            // ＝留主腿）。风暴刷屏由宿主 60s 聚合窗承担。
+            eventsLog.logEvent(
+              ConnectionEvent(
+                policy.name, "out", "-", "-", -1, "retry", "proxy-failover", "no-proxy-resolved", -1L, -1L
+              )
+            )
+          case None => ()
         StreamPlan(policy, fb, selected._1, selected._2, logger)
       }
     }
@@ -142,6 +192,10 @@ final case class DefaultNetLayer(
     def recordSuccess(): IO[Unit] = IO {
       // 直连腿成功才清零（备腿成功不迁移状态：冷却到期自然回直连）。
       if viaProxy.isEmpty && fb.recordSuccess() then
+        // 阶段 0b：直连在回退态内成功 ⇒ 恢复转移行（与冷却到期恢复行同词，detail 分路）。
+        eventsLog.logEvent(
+          ConnectionEvent(policy.name, "out", "-", "-", -1, "up", "direct-restored", "direct-success", -1L, -1L)
+        )
         logger.info(s"[net-layer] channel=${policy.name} restored direct connect")
     }
 
@@ -151,6 +205,15 @@ final case class DefaultNetLayer(
         // proxyAvailable 在选腿时才核实（成功路径零解析器咨询）；这里只看「总闸开」。
         fb.recordFailure(err, proxyAvailable = proxyFallbackEnabled) match
           case Some(ev) =>
+            // 阶段 0b：状态机切换 ⇒ `conn-event down/proxy-failover`（streak/根因/冷却随行；
+            // peer 留 "-"——此刻不咨询解析器，解析结果由随后选腿拍的 via-proxy 行携带）。
+            eventsLog.logEvent(
+              ConnectionEvent(
+                policy.name, "out", "-", "-", -1, "down", "proxy-failover",
+                s"streak=${ev.streak} reason=${ev.reason} cooldownSec=${ev.cooldownSec}",
+                -1L, ev.cooldownSec * 1000L
+              )
+            )
             logger.warn(
               s"[net-layer] channel=${ev.channel} switched to proxy backup after ${ev.streak} consecutive " +
                 s"connect failures (reason=${ev.reason}, cooldownSec=${ev.cooldownSec})"

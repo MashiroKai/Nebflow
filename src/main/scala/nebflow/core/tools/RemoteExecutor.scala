@@ -2343,7 +2343,7 @@ class RemoteExecutor(
         else if reachLedger.shouldSkip(peer.deviceId, addressKey, now) && !reachLedger
             .dueForReprobe(peer.deviceId, addressKey, now) then
           val left = reachLedger.negativeRemainingMs(peer.deviceId, addressKey, now).getOrElse(0L)
-          routeLog *> IO(reachLedger.noteSkip()) *> logger.info(
+          routeLog *> IO(reachLedger.noteSkip(peer.deviceId, addressKey, left)) *> logger.info(
             s"[p2p-probe] device=${peer.deviceName} decision=relay (negative cache, ${left}ms left, 0ms paid)"
           ) *>
             IO.pure(
