@@ -3,6 +3,7 @@
 import state, { LS_SESSIONS_KEY, LS_DRAFTS_KEY } from './state.js';
 import { brand } from './brand.js';
 import { key } from './branding.js';
+import { getLocalReusePort, setLocalReusePort, syncAssetConfigToSw } from './localAssetReuse.js';
 
 /** 消息展示两开关的**缺省 = 关**读取口（作者令 2026-11-26 18:40 网页控制台，逐字：
  *  「消息展示的事件注入消息和过程性文本要默认关闭」）。
@@ -1041,6 +1042,30 @@ export function renderSettings() {
   }
   bindSettingsDisclosure(content);
   bindSettingsEvents(content, cfg);
+  // 本机资源加速端口手动登记（app-level-cache P1 兜底：无弹窗浏览器或非标端口可显式登记）
+  if (location.hostname !== '127.0.0.1' && location.hostname !== 'localhost') {
+    const reuseSec = document.createElement('div');
+    reuseSec.className = 'cfg-group';
+    reuseSec.innerHTML = `
+      <div class="cfg-group-title">本机资源加速（回环端口）</div>
+      <div class="cfg-row" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <input id="local-reuse-port-input" type="number" min="1" max="65535" placeholder="默认 6138（留空不主动探测）" value="${getLocalReusePort()}" style="width:190px;" />
+        <button id="local-reuse-port-save" type="button" class="cfg-btn">保存并同步</button>
+        <span id="local-reuse-port-status" style="font-size:12px;color:var(--text-muted,#9ca3af);"></span>
+      </div>
+    `;
+    content.appendChild(reuseSec);
+    const inp = /** @type {HTMLInputElement|null} */ (reuseSec.querySelector('#local-reuse-port-input'));
+    const btn = reuseSec.querySelector('#local-reuse-port-save');
+    const st = reuseSec.querySelector('#local-reuse-port-status');
+    btn?.addEventListener('click', async () => {
+      const saved = setLocalReusePort(inp?.value || '');
+      if (inp) inp.value = saved;
+      if (st) st.textContent = saved ? `已登记端口 ${saved}，正在同步…` : '已清除手动登记端口';
+      await syncAssetConfigToSw();
+      if (st && saved) st.textContent = `已启用本机端口 ${saved} 资源复用`;
+    });
+  }
   // Secrets entry count pill (secrets-ui-redesign, 2026-10-08): read/cached
   // module-side, repainted on every render and on `secrets-changed`.
   refreshSecretsEntryCount();
