@@ -23,6 +23,7 @@ import { removePendingAsk } from './askPending.js';
 // 未接伞的 REST 面——修前 401/403 只会把服务端错误体原样印进卡片死底。
 import { noteAuthRejected } from './sessionGate.js';
 import { toggleHTML, setToggleState, setToggleBusy } from './toggle.js';
+import { createTagInput, getTagInput } from './components/tagInput.js';
 
 // ── api ─────────────────────────────────────────────────────────────────
 
@@ -471,7 +472,7 @@ function openConfigCard(existing) {
               <div class="pp-field"><label for="pp-cfg-smtpport">${esc(t('perception.cfgPort'))}</label><input id="pp-cfg-smtpport" placeholder="465" spellcheck="false" inputmode="numeric"></div>
             </div>
             <div class="pp-field"><label for="pp-cfg-name">${esc(t('perception.cfgDisplayName'))}</label><input id="pp-cfg-name" placeholder="${esc(t('perception.cfgDisplayNamePh'))}"></div>
-            <div class="pp-field"><label for="pp-cfg-trusted">${esc(t('perception.cfgTrusted'))}</label><input id="pp-cfg-trusted" placeholder="${esc(t('perception.cfgTrustedPh'))}" spellcheck="false" autocapitalize="off" autocorrect="off"><div class="hint">${esc(t('perception.cfgTrustedHint'))}</div></div>
+            <div class="pp-field"><label for="pp-cfg-trusted">${esc(t('perception.cfgTrusted'))}</label><div id="pp-cfg-trusted-mount"></div><div class="hint">${esc(t('perception.cfgTrustedHint'))}</div></div>
           </div>
         </details>
       </div>
@@ -483,6 +484,19 @@ function openConfigCard(existing) {
       </div>
     </div>`;
   document.body.appendChild(overlay);
+  const trustedMount = overlay.querySelector('#pp-cfg-trusted-mount');
+  if (trustedMount) {
+    const trustedTi = createTagInput({
+      inputId: 'pp-cfg-trusted',
+      normalize: (s) => s.trim().toLowerCase(),
+      maxTags: 64,
+      chipPrefix: '',
+      placeholder: t('perception.cfgTrustedPh'),
+      ariaLabel: t('perception.cfgTrusted'),
+      removeLabel: (tag) => t('secrets.removeTag', { tag }),
+    });
+    trustedMount.replaceChildren(trustedTi.el);
+  }
   overlay.addEventListener('click', (e) => { if (e.target === overlay) closeConfigCard(); });
   overlay.querySelector('#pp-cfg-cancel').addEventListener('click', closeConfigCard);
   // 自动配置显形（根治批 2026-11-01）：地址可识别 ⇒ 即时回显将拨的 host:port
@@ -553,7 +567,8 @@ function openConfigCard(existing) {
       smtpHost: val(overlay, 'pp-cfg-smtp') || undefined,
       smtpPort: intOrNull(val(overlay, 'pp-cfg-smtpport')) || undefined,
       displayName: val(overlay, 'pp-cfg-name') || undefined,
-      trustedSenders: (val(overlay, 'pp-cfg-trusted') || '').split(/[,;\s]+/).map(s => s.trim()).filter(Boolean)
+      trustedSenders: getTagInput(overlay.querySelector('#pp-cfg-trusted'))?.getTags({ includePending: true })
+        ?? (val(overlay, 'pp-cfg-trusted') || '').split(/[,;\s]+/).map(s => s.trim()).filter(Boolean)
     };
     const r = await api('POST', '/api/perception/mail/connect', body);
     if (btn instanceof HTMLButtonElement) btn.disabled = false;

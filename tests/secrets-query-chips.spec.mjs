@@ -304,13 +304,14 @@ test('P5 editing description+tags commits ONE whole-replace PATCH and never a va
     const row = document.querySelector('.secrets-row[data-name="vercel-token"]');
     return {
       desc: row.querySelector('[data-edit-desc]')?.value,
-      tags: row.querySelector('[data-edit-tags]')?.value,
+      tags: [...row.querySelectorAll('.nf-tag-chip')].map((c) => c.dataset.tagValue),
     };
   });
   expect(prefilled.desc, 'the description field opens pre-filled').toBe('Vercel deploy token');
-  expect(prefilled.tags, 'the tag field opens pre-filled').toBe('deploy');
+  expect(prefilled.tags, 'the tag field opens pre-filled as chips').toEqual(['deploy']);
   await page.fill('.secrets-row[data-name="vercel-token"] [data-edit-desc]', 'Vercel deploy token (docs)');
   await page.fill('.secrets-row[data-name="vercel-token"] [data-edit-tags]', 'Deploy, docs, ci');
+  await page.press('.secrets-row[data-name="vercel-token"] [data-edit-tags]', 'Enter');
   await page.press('.secrets-row[data-name="vercel-token"] [data-edit-tags]', 'Enter');
   await page.waitForTimeout(400);
   const writes = record.filter((r) => r.method !== 'GET');

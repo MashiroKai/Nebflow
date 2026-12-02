@@ -46,7 +46,8 @@
   textarea,
   select
 ),
-.nf-field {
+.nf-field,
+.nf-tag-input {
   /* 底：与 #input-bar 同一个玻璃底（--nf-glass-bg 单源，逐值同） */
   background: var(--nf-field-bg);
   /* 边：中性灰细边（正文色 14% 混色，两主题自适应，**永不是品牌蓝**） */
@@ -175,7 +176,8 @@ body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-notes,
   textarea,
   select
 ):focus,
-.nf-field:focus {
+.nf-field:focus,
+.nf-tag-input:focus-within {
   border-color: var(--nf-field-border-focus);
 }
 
@@ -197,7 +199,8 @@ body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-notes,
   textarea,
   select
 ):focus-visible,
-.nf-field:focus-visible {
+.nf-field:focus-visible,
+.nf-tag-input:has(.nf-tag-input-field:focus-visible) {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
@@ -212,7 +215,8 @@ html[data-nf-modality="pointer"] :where(
   textarea,
   select
 ):focus-visible,
-html[data-nf-modality="pointer"] .nf-field:focus-visible {
+html[data-nf-modality="pointer"] .nf-field:focus-visible,
+html[data-nf-modality="pointer"] .nf-tag-input:has(.nf-tag-input-field:focus-visible) {
   outline: none;
 }
 
@@ -264,7 +268,9 @@ html[data-nf-modality="pointer"] .nf-field:focus-visible {
 #input:focus,
 #input:focus-visible,
 .fm-input:focus,
-.fm-input:focus-visible {
+.fm-input:focus-visible,
+.nf-tag-input-field:focus,
+.nf-tag-input-field:focus-visible {
   outline: none;
   box-shadow: none;
 }
