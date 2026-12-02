@@ -768,6 +768,51 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
       case None => IO.unit
     }
 
+  // bg-lifecycle 批 B1（2026-12-01 作者裁定「一键清理已完成／已取消」）：服务端批量
+  // 剪行值域 = 真终态三档；pending-recovery 保留——它是「待你恢复」的动作面，剪了就
+  // 没得恢复。running/restarting 当然不碰（在飞红线）。
+  private val ClearableTerminalStatuses = Set("completed", "cancelled", "failed")
+
+  /**
+   * 一键清理终态行（bg-lifecycle 批 B1）：单遍扫描全部父文件，把 completed /
+   * cancelled / failed 行剪除；每文件**一次**读-改-写（锁内串行——逐行 removeTask
+   * 是 N² 次全文件重写，535 行的账面会放大成千次级写盘）。`skipPinned` 由路由侧
+   * 给（registry pinnedAt 在场的行跳过——与 DelegateTerminalTtl「Pinned 永不清」
+   * 同语义）。每剪一行外推 removed 墓碑（与 removeTask 同形：LWW 戳 = 剪行时刻，
+   * 对端据此退役该行——跨端收敛的唯一载体，台账 #929 同缝）。
+   *
+   * 返回被剪行（父 id → 行原文，供路由回执与墓碑构造）。坏文件跳过（与
+   * findAllTasks / findRunningTasks 同纪律）。
+   */
+  def clearTerminalRows(skipPinned: String => Boolean): IO[List[(String, SubAgentTask)]] =
+    withLock {
+      if !os.exists(baseDir) then List.empty[(String, SubAgentTask)]
+      else
+        val removed = scala.collection.mutable.ListBuffer.empty[(String, SubAgentTask)]
+        os.list(baseDir)
+          .filter(_.toString.endsWith(".json"))
+          .foreach { f =>
+            decode[List[SubAgentTask]](os.read(f)) match
+              case Right(list) =>
+                val doomedIds = list
+                  .filter(t => ClearableTerminalStatuses.contains(t.status) && !skipPinned(t.taskId))
+                  .map(_.taskId)
+                  .toSet
+                if doomedIds.nonEmpty then
+                  val parent = f.last.stripSuffix(".json")
+                  val doomedRows = list.filter(t => doomedIds.contains(t.taskId))
+                  writeTasksSync(parent, list.filterNot(t => doomedIds.contains(t.taskId)))
+                  doomedRows.foreach(t => removed += (parent -> t))
+              case Left(_) => () // 坏文件跳过，不拖垮整批清理
+          }
+        removed.toList
+    }.flatMap { removed =>
+      val now = System.currentTimeMillis()
+      removed.traverse_ { case (_, row) =>
+        fireWriteHook(row.copy(status = SubAgentTaskStore.StatusRemoved, statusAt = Some(now)))
+      }.as(removed)
+    }
+
   /**
    * V1 (2026-09-03): mark every in-flight task of a parent session cancelled.
    * Called by deleteSession's cascade-stop — the parent (and its children with
