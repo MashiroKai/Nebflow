@@ -1,0 +1,180 @@
+package nebflow.core
+
+import cats.effect.IO
+import io.circe.{Decoder, Encoder, Json}
+import io.circe.syntax.*
+import nebflow.shared.PathUtil
+
+import java.util.UUID
+import java.util.concurrent.locks.ReentrantLock
+
+/**
+ * Bot v2 P0: 7×7 pixel avatar representation for a resident Bot.
+ * `pattern` holds 7 strings of 7 `'0'`/`'1'` characters (or empty for default).
+ */
+case class BotAvatar(
+  color: String = "#6366f1",
+  pattern: List[String] = Nil
+)
+
+object BotAvatar:
+  given Encoder[BotAvatar] = Encoder.instance { a =>
+    Json.obj(
+      "color" -> a.color.asJson,
+      "pattern" -> a.pattern.asJson
+    )
+  }
+
+  given Decoder[BotAvatar] = Decoder.instance { c =>
+    for
+      color <- c.downField("color").as[Option[String]].map(_.map(_.trim).filter(_.nonEmpty).getOrElse("#6366f1"))
+      pattern <- c.downField("pattern").as[Option[List[String]]].map(_.getOrElse(Nil))
+    yield BotAvatar(color, pattern)
+  }
+
+/**
+ * Bot v2 P0: Resident Bot record persisted in `<dataRoot>/bots/bots.json`.
+ * `plugins` reserves the "capability = plugin set" data slot for P1 without exposing a picker UI in P0.
+ */
+case class BotRecord(
+  id: String,
+  name: String,
+  avatar: BotAvatar = BotAvatar(),
+  intro: String = "",
+  plugins: List[String] = Nil,
+  createdAt: Long,
+  updatedAt: Long
+)
+
+object BotRecord:
+  given Encoder[BotRecord] = Encoder.instance { b =>
+    Json.obj(
+      "id" -> b.id.asJson,
+      "name" -> b.name.asJson,
+      "avatar" -> b.avatar.asJson,
+      "intro" -> b.intro.asJson,
+      "plugins" -> b.plugins.asJson,
+      "createdAt" -> b.createdAt.asJson,
+      "updatedAt" -> b.updatedAt.asJson
+    )
+  }
+
+  given Decoder[BotRecord] = Decoder.instance { c =>
+    for
+      id <- c.downField("id").as[String]
+      name <- c.downField("name").as[String]
+      avatar <- c.downField("avatar").as[Option[BotAvatar]].map(_.getOrElse(BotAvatar()))
+      intro <- c.downField("intro").as[Option[String]].map(_.getOrElse(""))
+      plugins <- c.downField("plugins").as[Option[List[String]]].map(_.getOrElse(Nil))
+      createdAt <- c.downField("createdAt").as[Option[Long]].map(_.getOrElse(0L))
+      updatedAt <- c.downField("updatedAt").as[Option[Long]].map(_.getOrElse(createdAt))
+    yield BotRecord(id, name, avatar, intro, plugins, createdAt, updatedAt)
+  }
+
+final class BotStore(storeFile: => os.Path):
+  private val ioLock = new ReentrantLock()
+
+  private def readAllSync(): List[BotRecord] =
+    ioLock.lock()
+    try
+      val f = storeFile
+      if !os.isFile(f) then Nil
+      else
+        io.circe.parser
+          .parse(os.read(f))
+          .toOption
+          .flatMap(_.hcursor.downField("bots").as[List[BotRecord]].toOption)
+          .getOrElse(Nil)
+    finally ioLock.unlock()
+
+  private def writeAllSync(bots: List[BotRecord]): Unit =
+    ioLock.lock()
+    try
+      val f = storeFile
+      os.makeDir.all(f / os.up)
+      val tmp = f / os.up / s"${f.last}.${UUID.randomUUID()}.tmp"
+      os.write.over(tmp, Json.obj("bots" -> bots.asJson).spaces2)
+      os.move(tmp, f, replaceExisting = true, atomicMove = true)
+    finally ioLock.unlock()
+
+  def list: IO[List[BotRecord]] =
+    IO.blocking(readAllSync())
+
+  def get(id: String): IO[Option[BotRecord]] =
+    list.map(_.find(_.id == id))
+
+  def create(
+    name: String,
+    avatar: BotAvatar = BotAvatar(),
+    intro: String = "",
+    plugins: List[String] = Nil
+  ): IO[Either[String, BotRecord]] =
+    val cleanName = name.trim
+    if cleanName.isEmpty then IO.pure(Left("Bot name must not be empty"))
+    else
+      IO.blocking {
+        ioLock.lock()
+        try
+          val now = System.currentTimeMillis()
+          val id = s"bot-${UUID.randomUUID().toString.take(8)}"
+          val cleanPlugins = plugins.map(_.trim).filter(_.nonEmpty).distinct
+          val record = BotRecord(
+            id = id,
+            name = cleanName,
+            avatar = avatar,
+            intro = intro.trim,
+            plugins = cleanPlugins,
+            createdAt = now,
+            updatedAt = now
+          )
+          val existing = readAllSync()
+          writeAllSync(record :: existing)
+          Right(record)
+        finally ioLock.unlock()
+      }
+
+  def update(
+    id: String,
+    name: Option[String] = None,
+    avatar: Option[BotAvatar] = None,
+    intro: Option[String] = None,
+    plugins: Option[List[String]] = None
+  ): IO[Either[String, BotRecord]] =
+    IO.blocking {
+      ioLock.lock()
+      try
+        val existing = readAllSync()
+        existing.find(_.id == id) match
+          case None => Left(s"Bot not found: $id")
+          case Some(cur) =>
+            val nextName = name.map(_.trim).filter(_.nonEmpty).getOrElse(cur.name)
+            val nextAvatar = avatar.getOrElse(cur.avatar)
+            val nextIntro = intro.map(_.trim).getOrElse(cur.intro)
+            val nextPlugins = plugins.map(_.map(_.trim).filter(_.nonEmpty).distinct).getOrElse(cur.plugins)
+            val updated = cur.copy(
+              name = nextName,
+              avatar = nextAvatar,
+              intro = nextIntro,
+              plugins = nextPlugins,
+              updatedAt = System.currentTimeMillis()
+            )
+            writeAllSync(existing.map(b => if b.id == id then updated else b))
+            Right(updated)
+      finally ioLock.unlock()
+    }
+
+  def delete(id: String): IO[Boolean] =
+    IO.blocking {
+      ioLock.lock()
+      try
+        val existing = readAllSync()
+        val remaining = existing.filterNot(_.id == id)
+        if remaining.size == existing.size then false
+        else
+          writeAllSync(remaining)
+          true
+      finally ioLock.unlock()
+    }
+
+object BotStore:
+  val default: BotStore = new BotStore(PathUtil.dataRoot / "bots" / "bots.json")
