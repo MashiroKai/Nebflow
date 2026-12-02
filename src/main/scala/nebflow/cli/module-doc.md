@@ -12,6 +12,7 @@
 
 | 文件 | 说明 |
 |---|---|
+| [`AccountCommand.scala`](AccountCommand.scala) | `stand account switch` / `stand account migrate` — 本机账号切号与旧版平铺数据根迁移（离线编排）。 |
 | [`AgentCommand.scala`](AgentCommand.scala) | 定义: AgentCommand |
 | [`AutoStartCommand.scala`](AutoStartCommand.scala) | 定义: AutoStartCommand |
 | [`BindCommand.scala`](BindCommand.scala) | D6 binding-transfer guard, host face (phase 3c plan §8 component ①): - `stand bind confirm` — run on the OLD h |

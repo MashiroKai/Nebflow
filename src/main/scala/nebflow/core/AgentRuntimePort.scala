@@ -109,6 +109,10 @@ trait AgentRuntimePort extends AgentRegistryPort:
   /** 镜像 `SharedResources.scheduledTaskService`(core.scheduler)。 */
   def scheduledTaskService: Option[ScheduledTaskService]
 
+  def eventTaskStore: nebflow.core.eventtask.EventTaskStore = new nebflow.core.eventtask.EventTaskStore()
+  def eventTaskService: Option[nebflow.core.eventtask.EventTaskService] = None
+  def humanTodoStore: nebflow.core.todo.HumanTodoStore = new nebflow.core.todo.HumanTodoStore()
+
   /** 镜像 `SharedResources.neblinkService`(窄化批二 NeblinkServicePort)。 */
   def neblinkService: Option[NeblinkServicePort]
 

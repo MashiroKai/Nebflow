@@ -334,10 +334,12 @@ object CliRouter:
       "pack",
       "apply",
       // 多租户隔离步骤 2（2026-12-02）：`switch` 自行编排登出A→停引擎→未登录层登录B→重启，
-      // 不依赖事前 ctx.client，必须离线归类。
+      // 不依赖事前 ctx.client，必须离线归类（现为 `account switch` 的弃用别名）。
       "switch",
-      // 多租户隔离步骤 3（2026-12-02）：`migrate` 自行检查/停启网关，必须离线归类。
-      "migrate"
+      // 多租户隔离步骤 3（2026-12-02）：`migrate` 自行检查/停启网关，必须离线归类（现为 `account migrate` 的弃用别名）。
+      "migrate",
+      // 命名收拢（cli-account-rename，2026-12-02）：`account` 组（switch / migrate）纯本机离线编排。
+      "account"
     )
 
   private val OfflineSubcommands: Set[(String, String)] = Set(
@@ -390,6 +392,10 @@ object CliRouter:
 
   // ===== Help =====
 
+  private val HostMigrationCommands: Set[String] = Set("pack", "apply")
+  private val LocalAccountCommands: Set[String] = Set("account")
+  private val DeprecatedAliasCommands: Set[String] = Set("switch", "migrate")
+
   private def printHelp(jsonMode: Boolean): IO[Unit] =
     if jsonMode then
       val cmds = CommandRegistry.all.map { c =>
@@ -397,6 +403,19 @@ object CliRouter:
       }
       IO.println(io.circe.Json.obj("commands" -> cmds.asJson).spaces2: String)
     else
+      val allCmds = CommandRegistry.all
+      val systemOffline = allCmds.filter { c =>
+        isOfflineCmd(c) &&
+        c.name != "start" &&
+        c.name != "stop" &&
+        !HostMigrationCommands.contains(c.name) &&
+        !LocalAccountCommands.contains(c.name) &&
+        !DeprecatedAliasCommands.contains(c.name)
+      }
+      val hostMigration = allCmds.filter(c => HostMigrationCommands.contains(c.name))
+      val localAccount = allCmds.filter(c => LocalAccountCommands.contains(c.name))
+      val gatewayCmds = allCmds.filterNot(isOfflineCmd)
+      val deprecatedCmds = allCmds.filter(c => DeprecatedAliasCommands.contains(c.name))
       IO.println(s"${nebflow.shared.Branding.productName} ${nebflow.Version.string}") *>
         IO.println("") *>
         IO.println("Usage: stand <command> [subcommand] [options]") *>
@@ -407,17 +426,21 @@ object CliRouter:
         IO.println(s"  ${"stop".padTo(16, ' ')}Stop the running Gateway") *>
         IO.println("  -s, --server          (alias) same as 'stand start'") *>
         IO.println("") *>
-        IO.println("System commands (offline):") *> {
-          CommandRegistry.all
-            .filter(c => isOfflineCmd(c) && c.name != "start" && c.name != "stop")
-            .traverse_ { c =>
-              IO.println(s"  ${c.name.padTo(16, ' ')}${c.description}")
-            }
-        } *> IO.println("") *> IO.println("Gateway commands:") *> {
-          CommandRegistry.all.filterNot(isOfflineCmd).traverse_ { c =>
-            IO.println(s"  ${c.name.padTo(16, ' ')}${c.description}")
-          }
-        } *> IO.println("") *>
+        IO.println("Host migration (cross-machine):") *>
+        hostMigration.traverse_(c => IO.println(s"  ${c.name.padTo(16, ' ')}${c.description}")) *>
+        IO.println("") *>
+        IO.println("Local account (offline):") *>
+        localAccount.traverse_(c => IO.println(s"  ${c.name.padTo(16, ' ')}${c.description}")) *>
+        IO.println("") *>
+        IO.println("System commands (offline):") *>
+        systemOffline.traverse_(c => IO.println(s"  ${c.name.padTo(16, ' ')}${c.description}")) *>
+        IO.println("") *>
+        IO.println("Gateway commands:") *>
+        gatewayCmds.traverse_(c => IO.println(s"  ${c.name.padTo(16, ' ')}${c.description}")) *>
+        IO.println("") *>
+        IO.println("Deprecated aliases:") *>
+        deprecatedCmds.traverse_(c => IO.println(s"  ${c.name.padTo(16, ' ')}${c.description}")) *>
+        IO.println("") *>
         IO.println("Global flags: --json, --quiet, --home <dir>, --port <n>, --no-browser, --foreground") *>
         IO.println("Exit codes: 0 ok · 1 error · 2 unreachable/timeout · 3 not running · 4 abnormal") *>
         IO.println("Use 'stand <command> --help' for command details")

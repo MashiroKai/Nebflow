@@ -1229,19 +1229,10 @@ body.mobile-layer .mobile-page[data-page='settings'] .mobile-page-body {
   padding-top: 0;
   padding-bottom: 0;
 }
-body.mobile-layer .mobile-page[data-page='settings'] > .mobile-page-header {
-  position: relative;
-  flex: none;
-  height: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
-  background: var(--color-bg, #f3f4f6);
-  pointer-events: auto;
-  /* 全面圆角（规范 §2.6）：本带是页体顶缘的底色带（bg 与页底同色），不自画一族圆角，
-     随页面壳 `.mobile-page` 的圆角档继承 —— 与壳合成一条圆边，不在壳内壁画假缝。 */
-  border-radius: inherit;
-}
+/* item 4：settings 首页顶栏回归共享零高悬浮带（与个人主页一致），正文通过 #settings-content 让位。 */
 body.mobile-layer .mobile-page[data-page='settings'] #settings-content {
-  padding-top: var(--ds-space-4);
-  scroll-padding-top: var(--ds-space-4);
+  padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+  scroll-padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
 }
 
 /* ── 任务页面板（taskPanel.js 数据/卡渲染同源；浮层几何退役）────────── */
@@ -2307,7 +2298,7 @@ body.mobile-layer .mf-strip-chip.on .mf-strip-label {
      前缀 + … + 关键尾部/扩展名，两行预算）；全名通道 = chip.title /
      chip[aria-label] / 展开腿。参照标准 = 控制台「个人主页」悬浮胶囊的
      有界高度形态（.mobile-panel-capsule）。 */
-  max-height: calc(2 * 1.3em);
+  max-height: none;
   /* 换行后的多行文件名在 label 盒内居中排（单行档视觉不变：盒随内容收缩）。
      flex: 1 1 auto = 展开腿既有档（.is-expanded .mf-strip-label）的稳态兜底：
      签内星标/引用钮是 0 收缩件，label 吃完剩余宽度再换行，不在窄列里断行。 */
@@ -2341,7 +2332,7 @@ body.mobile-layer .mf-strip-chip.is-expanded .mf-strip-label {
    （展开 ~220 ≫ 常态 112，label 拿到的份额仍大于常态档）。
    2600ms 自动收，换签即收 —— JS 侧定时。 */
 body.mobile-layer .mf-strip-chip.is-expanded {
-  padding-inline: 12px;
+  padding-inline: 8px;
   z-index: 3;
   max-width: min(calc((100vw - 2 * var(--mchrome-inset)) / var(--rsc, 1)), 260px);
   opacity: 1;
@@ -2375,6 +2366,8 @@ body.mobile-layer .mf-cv-toolbar[hidden] { display: none; }
 body.mobile-layer .mf-cv-toolbar .g2-fab {
   position: absolute;
   top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
+  border-radius: 50%;
+  box-shadow: none;
   pointer-events: auto;
 }
 body.mobile-layer .mf-cv-toolbar .mf-cv-close { left: var(--mchrome-top, 16px); }
@@ -2595,13 +2588,8 @@ body.mobile-layer .mf-stack-view::before {
   pointer-events: none;
 }
 body.mobile-layer .mf-stack-head {
-  position: relative;
-  z-index: 2;
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: calc(16px + env(safe-area-inset-top, 0px)) var(--ds-space-4) var(--ds-space-block-y);
+  height: 0;
+  z-index: 20;
 }
 body.mobile-layer .mf-stack-count {
   font-size: var(--mfs-min);
@@ -2609,8 +2597,15 @@ body.mobile-layer .mf-stack-count {
   color: var(--color-frame-text);
   font-variant-numeric: tabular-nums;
 }
-body.mobile-layer .mf-stack-x { width: 48px; height: 48px; }
-body.mobile-layer .mf-stack-x svg { width: 18px; height: 18px; }
+body.mobile-layer .mf-stack-x {
+  position: absolute;
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
+  right: var(--mchrome-top, 16px);
+  width: var(--mtap-lg, 48px);
+  height: var(--mtap-lg, 48px);
+  pointer-events: auto;
+}
+body.mobile-layer .mf-stack-x svg { width: var(--band-icon, 20px); height: var(--band-icon, 20px); }
 /* 卡列舞台：全幅吃满余高；左右溢出裁切（邻卡被视口裁掉一部分 = 参考图里
    「两边的卡只露一截」的读感），纵向不裁（中央卡下坠跟手时不被切）。 */
 body.mobile-layer .mf-deck {
@@ -2618,7 +2613,7 @@ body.mobile-layer .mf-deck {
   z-index: 1;
   flex: 1;
   min-height: 0;
-  margin: var(--ds-space-1) 0 calc(16px + env(safe-area-inset-bottom, 0px));
+  margin: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px)) 0 calc(16px + env(safe-area-inset-bottom, 0px));
   touch-action: none;   /* 手势区：横拖换卡 / 纵拖收面或关卡，全部自己接管 */
   overflow: hidden;
   perspective: 1200px;
@@ -3687,52 +3682,43 @@ body.mobile-layer .note-dock {
 body.mobile-layer .ask-dock.closed .ask-input {
   transform: translate(calc(var(--ask-fab-gap) - 16px + var(--ask-dock-pad)), calc(10px + var(--ask-seed-size) + var(--ask-dock-pad)));
 }
-/* ── 建群面板（统一面板批 2026-11-06）：顶栏返回圆钮 / 右下悬浮加号 = 手机 48 档 ──
-   尺寸档与页面壳返回钮 `.mobile-back-btn`、手机 `.ask-fab` 同一档
-   （48 = --mtap-lg / 图标 20 = --micon-sm）；桌面档 40 由 `.g2-fab` 基准承担
-   ⇒ 同一套 DOM、同一套类，只换尺寸档（无第二份实现）。
-   顶垫：弹窗退场批给 `.cfg-modal` 的 64px 顶垫是给**浮动**返回钮让位的；本面板
-   的返回钮在顶栏**流内**，顶垫收回一档（8 + safe）⇒ 顶栏与页面壳同缘，
-   不再留一条空带。 */
+/* ── 大图查看器顶部悬浮圆钮（item 16：手机层归 48px g2-fab 基准；桌面保持 30px）── */
+body.mobile-layer .nf-lightbox-close,
+body.mobile-layer .nf-lightbox-fav,
+body.mobile-layer .nf-lightbox-opentab {
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
+  width: var(--mtap-lg, 48px);
+  height: var(--mtap-lg, 48px);
+  opacity: 1;
+}
+body.mobile-layer .nf-lightbox-close { left: var(--mchrome-top, 16px); }
+body.mobile-layer .nf-lightbox-fav,
+body.mobile-layer .nf-lightbox-opentab { right: var(--mchrome-top, 16px); }
+body.mobile-layer .nf-lightbox[data-nf-lb-gallery="on"] .nf-lightbox-fav {
+  right: calc(var(--mchrome-top, 16px) + var(--mtap-lg, 48px) + var(--ds-space-2, 8px));
+}
+body.mobile-layer .nf-lightbox-close svg,
+body.mobile-layer .nf-lightbox-fav svg,
+body.mobile-layer .nf-lightbox-opentab svg {
+  width: var(--micon-sm, 20px);
+  height: var(--micon-sm, 20px);
+}
+
+/* ── 建群面板（item 21：手机端改用共享 buildPanelPageHeader 零高悬浮带 + 居中胶囊）── */
 body.mobile-layer #fm-group-create-overlay .fm-pick-modal {
-  padding-top: calc(var(--ds-space-2) + env(safe-area-inset-top, 0px));
+  padding-top: 0;
 }
-/* The header is absolutely positioned: modal padding alone cannot move it. */
-body.mobile-layer #fm-group-create-overlay .fm-pick-header {
-  top: env(safe-area-inset-top, 0px);
-}
-body.mobile-layer #fm-group-create-overlay .fm-pick-header .fm-modal-title {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  width: auto;
-  max-width: calc(100% - 160px);
-  min-height: var(--band-d, 48px);
-  padding: 0 var(--ds-space-4);
-  border-radius: var(--ds-radius-pill);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-body.mobile-layer #fm-group-create-overlay .fm-pick-actions {
-  position: absolute;
-  right: var(--ds-space-4);
-  width: var(--band-d, 48px);
-  height: var(--band-d, 48px);
-  pointer-events: none;
-}
-body.mobile-layer .fm-pick-back,
 body.mobile-layer .fm-pick-fab {
   width: var(--mtap-lg, 48px);
   height: var(--mtap-lg, 48px);
+  right: var(--ds-space-4);
 }
-body.mobile-layer .fm-pick-back svg,
 body.mobile-layer .fm-pick-fab svg {
   width: var(--micon-sm, 20px);
   height: var(--micon-sm, 20px);
 }
-body.mobile-layer .fm-pick-fab { right: var(--ds-space-4); }
 body.mobile-layer .fm-pick-modal .fm-pick-body {
+  padding-top: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px));
   padding-bottom: calc(var(--ask-fab-bottom, 24px) + var(--mtap-lg, 48px) + var(--ds-space-3));
 }
 body.mobile-layer .canvas-source-toggle,
@@ -4079,8 +4065,18 @@ body.mobile-layer #main [data-nf-search-return="1"] { z-index: 170; }
    桌面零变化：全部规则挂 body.mobile-layer；返回钮在非手机层 display:none。
    ═══════════════════════════════════════════════════════════════════════ */
 
+body.mobile-layer .cfg-modal-overlay[data-mfs-has-capsule="1"] .cfg-modal-title {
+  display: none;
+}
+body.mobile-layer .cfg-modal-overlay[data-mfs-has-capsule="1"] .cfg-modal {
+  padding-top: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px));
+}
 /* 注入返回钮：压内容层（内盒无 z 值，40 足够）；非手机层/拆层后零残留。 */
 body.mobile-layer .mfs-back { z-index: 40; }
+body.mobile-layer .cfg-modal-overlay > .mobile-panel-capsule,
+body.mobile-layer .bgagent-overlay > .mobile-panel-capsule {
+  z-index: 40;
+}
 body:not(.mobile-layer) .mfs-back { display: none !important; }
 
 /* ── A 族：透明承接层 + 居中玻璃盒，手机端铺平 ──
@@ -5280,6 +5276,16 @@ body.mobile-layer .mobile-page[data-page='conversation'] .fm-modal-header > * {
 body.mobile-layer #top-overlays {
   top: calc(96px + env(safe-area-inset-top, 0px));
 }
+/* item 24：顶部通知胶囊对齐 canvasNotify.css .cnx-pill 令牌 */
+body.mobile-layer #notification-banner .notif-item {
+  min-height: 34px;
+  padding: calc(var(--ds-space-1, 4px) + 2px) var(--ds-space-inline-x, 12px)
+           calc(var(--ds-space-1, 4px) + 2px) var(--ds-space-3, 12px);
+  gap: var(--ds-space-2, 8px);
+  border-radius: var(--cv-radius-pill, 999px);
+  color: var(--color-frame-text);
+  box-shadow: var(--cv-shadow);
+}
 
 /* ── 件四：设置页身份卡（手机层适配）+ App 内个人资料面铺平 ──────────────────
    桌面形态在 sidebar.css（同一 DOM）；本块只补手机层差异：
@@ -6174,12 +6180,12 @@ body.mobile-layer .mf-drawer-box.is-open {
 /* ── ① 顶部悬浮「⋯」（落位镜像页面壳返回钮：top 16+safe / 右 16）───────── */
 body.mobile-layer .tfl-topmenu-btn {
   position: absolute;
-  top: calc(var(--mchrome-top) + env(safe-area-inset-top, 0px));
-  right: var(--mpage-fab-inset);
-  width: var(--ds-hit-tap-min);
-  height: var(--ds-hit-tap-min);
-  min-width: var(--ds-hit-box-min);
-  min-height: var(--ds-hit-box-min);
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
+  right: var(--mchrome-top, 16px);
+  width: var(--band-d, 48px);
+  height: var(--band-d, 48px);
+  min-width: var(--band-d, 48px);
+  min-height: var(--band-d, 48px);
   padding: 0;
   border-radius: 50%;
   display: flex;
@@ -6193,8 +6199,8 @@ body.mobile-layer .tfl-topmenu-btn {
 }
 body.mobile-layer .tfl-topmenu-btn svg {
   display: block;
-  width: var(--micon-sm);
-  height: var(--micon-sm);
+  width: var(--band-icon, 20px);
+  height: var(--band-icon, 20px);
 }
 
 /* ── ② 菜单根 + 一级面板 ─────────────────────────────────────────────── */
@@ -6563,23 +6569,21 @@ body.mobile-layer .bgagent-overlay .flow-agent-footer { display: none; }
    backdrop——悬浮钮统一批的标题胶囊语言，零新配方）。只读面：不拦交互。 */
 body.mobile-layer .bgagent-overlay .bgagent-mobile-heading {
   position: absolute;
-  top: calc(12px + env(safe-area-inset-top, 0px));
-  left: 76px;
-  right: 76px;
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
+  left: 0;
+  right: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   z-index: 40;
   pointer-events: none;
 }
-body.mobile-layer .bgagent-overlay .bgagent-mobile-title {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: var(--ds-fw-btn);
-  color: var(--color-frame-text, var(--color-text));
+body.mobile-layer .bgagent-overlay .bgagent-mobile-heading .mobile-panel-capsule {
+  position: relative;
+  top: auto;
+  left: auto;
+  transform: none;
 }
 body.mobile-layer .bgagent-overlay .bgagent-status-pill {
   max-width: 100%;

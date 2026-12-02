@@ -349,6 +349,7 @@ export const CHECKS = [
   // 页面的胶囊几何逐值正确（r999/三边 inset/blur 全在档）⇒ 只扫本体必全绿，而作者看到的
   // 红就在带区。单源正文 = design-language/references/frontend/mobile-chrome-spec.md。
   nodeCheck('mobile-dock-float', 'check-mobile-dock-float', ['static', 'frontend']),
+  nodeCheck('mobile-top-chrome', 'check-mobile-top-chrome', ['static', 'frontend']),
   nodeCheck('panel-unify', 'check-panel-unify', ['static', 'frontend']),
   nodeCheck('settings-ios-rows', 'check-settings-ios-rows'),
   // 前端设计要求批（ui-design-requirements 2026-11-18）：作者令「浮现式披露 / 不要有重复的

@@ -30,9 +30,10 @@ import sttp.client4.*
  */
 object SwitchCommand extends CliCommand:
   def name = "switch"
-  def description = "Switch this machine to another account (logout -> stop -> web sign-in -> restart)"
+  private[cli] val DeprecationNotice = "已改名，请用 stand account switch"
+  def description = "[deprecated — use 'stand account switch'] Switch this machine to another account (logout -> stop -> web sign-in -> restart)"
   def subcommands = List(SwitchRun)
-  def examples = List("stand switch", "stand switch b@example.com", "stand switch --force")
+  def examples = List("stand account switch", "stand account switch b@example.com", "stand account switch --force")
 
   case class SwitchTaskBlocker(detail: String, tasks: List[String])
 
@@ -50,7 +51,7 @@ object SwitchCommand extends CliCommand:
 
   private object SwitchRun extends CliSubcommand:
     def name = "run"
-    def description = "Switch this machine to another account"
+    def description = "[deprecated — use 'stand account switch'] Switch this machine to another account"
 
     def params = List(
       CliParam("force", None, "Stop running background tasks along with the engine", isFlag = true),
@@ -58,20 +59,23 @@ object SwitchCommand extends CliCommand:
     )
 
     def run(ctx: CliContext): IO[CliResult] =
-      val target = ctx.positionalArgs.headOption.map(_.trim).filter(_.nonEmpty)
-      val force = ctx.args.get("force").contains("true")
-      val json = ctx.json || ctx.args.get("json").contains("true")
-      GatewayConfig.load
-        .flatMap { cfg =>
-          val deps = defaultDeps(cfg.port.value)
-          executeSwitch(target, force, json, deps)
-        }
-        .handleErrorWith {
-          case e: PortRefusal => IO.pure(CliResult.Error(e.getMessage, 1))
-          case e => IO.pure(CliResult.Error(s"switch failed: ${e.getMessage}", 1))
-        }
+      IO.blocking(System.err.println(DeprecationNotice)) *> runSwitch(ctx)
 
   end SwitchRun
+
+  private[cli] def runSwitch(ctx: CliContext): IO[CliResult] =
+    val target = ctx.positionalArgs.headOption.map(_.trim).filter(_.nonEmpty)
+    val force = ctx.args.get("force").contains("true")
+    val json = ctx.json || ctx.args.get("json").contains("true")
+    GatewayConfig.load
+      .flatMap { cfg =>
+        val deps = defaultDeps(cfg.port.value)
+        executeSwitch(target, force, json, deps)
+      }
+      .handleErrorWith {
+        case e: PortRefusal => IO.pure(CliResult.Error(e.getMessage, 1))
+        case e => IO.pure(CliResult.Error(s"switch failed: ${e.getMessage}", 1))
+      }
 
   private[cli] def executeSwitch(
     targetAccount: Option[String],
@@ -116,7 +120,7 @@ object SwitchCommand extends CliCommand:
                     CliResult.Error(
                       s"Step 2/5 (stop engine) failed: $err. " +
                         "Account A has been signed out and the machine is now in the unauthenticated layer (data untouched). " +
-                        "Stop the remaining process manually ('stand stop --force') and run 'stand switch' or 'stand login'.",
+                        "Stop the remaining process manually ('stand stop --force') and run 'stand account switch' or 'stand login'.",
                       1
                     )
                   )
@@ -129,7 +133,7 @@ object SwitchCommand extends CliCommand:
                         CliResult.Error(
                           s"Step 3/5 (start unauthenticated login gateway) failed: $err. " +
                             "The machine is stopped in the unauthenticated layer and all account data is untouched. " +
-                            "Run 'stand switch' or 'stand start' to sign in.",
+                            "Run 'stand account switch' or 'stand start' to sign in.",
                           1
                         )
                       )
@@ -141,7 +145,7 @@ object SwitchCommand extends CliCommand:
                             CliResult.Error(
                               s"Step 3/5 (web sign-in for new account) failed: $err. " +
                                 "Stopped the temporary login gateway; the machine remains in the unauthenticated layer " +
-                                "and all account data is untouched. Run 'stand switch' or 'stand login' to retry.",
+                                "and all account data is untouched. Run 'stand account switch' or 'stand login' to retry.",
                               1
                             )
                           )

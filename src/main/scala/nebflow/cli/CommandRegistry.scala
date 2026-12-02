@@ -83,7 +83,10 @@ object CommandRegistry:
       SwitchCommand,
       // 多租户隔离步骤 3（2026-12-02）：append-only 一行 —— `migrate`（平铺老用户
       // 显式迁移到账号根，保留原件可回滚）。离线归类。
-      MigrateCommand
+      MigrateCommand,
+      // 命名收拢（cli-account-rename，2026-12-02）：append-only 一行 —— `account`
+      // （本机账号组：switch / migrate 子命令；旧 switch / migrate 保留为弃用别名）。
+      AccountCommand
     ).map(c => c.name -> c).toMap
 
   def get(name: String): Option[CliCommand] = commands.get(name)

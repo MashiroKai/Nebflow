@@ -50,7 +50,7 @@ class TakeoverBypassClosureSpec extends CatsEffectSuite:
       gatewayPort = port
     )
 
-  test("T1: accountCutoverRefusal 对异账号 + takeover=true 必须拒绝并给出 stand switch / stand logout 出路"):
+  test("T1: accountCutoverRefusal 对异账号 + takeover=true 必须拒绝并给出 stand account switch / stand logout 出路"):
     val temp = os.Path(Files.createTempDirectory("mt-step2-cutover-"), os.pwd)
     try
       val acctA = setupAccountMachine(temp, SubA, "a@example.com")
@@ -60,11 +60,11 @@ class TakeoverBypassClosureSpec extends CatsEffectSuite:
       val msg = refusal.get
       assert(msg.startsWith("account-switch-requires-logout:"), s"unexpected code: $msg")
       assert(msg.contains(SubA), s"文案应点名当前运行账号 $SubA: $msg")
-      assert(msg.contains("stand switch"), s"文案应给出 stand switch 出路: $msg")
+      assert(msg.contains("stand account switch"), s"文案应给出 stand account switch 出路: $msg")
       assert(msg.contains("stand logout"), s"文案应给出 stand logout 出路: $msg")
     finally os.remove.all(temp)
 
-  test("T2: LoginGuard.checkLoginAllowed 被拒文案同时包含 stand switch 与 stand logout 出路"):
+  test("T2: LoginGuard.checkLoginAllowed 被拒文案同时包含 stand account switch 与 stand logout 出路"):
     val prevData = PathUtil.dataRoot
     val prevMachine = PathUtil.machineRoot
     val temp = os.Path(Files.createTempDirectory("mt-step2-guard-"), os.pwd)
@@ -89,7 +89,7 @@ class TakeoverBypassClosureSpec extends CatsEffectSuite:
         LoginGuard.checkLoginAllowed(SubB).unsafeRunSync() match
           case Left(refusal) =>
             assert(refusal.message.contains(SubA), refusal.message)
-            assert(refusal.message.contains("stand switch"), s"missing stand switch: ${refusal.message}")
+            assert(refusal.message.contains("stand account switch"), s"missing stand account switch: ${refusal.message}")
             assert(refusal.message.contains("stand logout"), s"missing stand logout: ${refusal.message}")
           case Right(_) =>
             fail("A 活实例在跑时 B 登录必须被 LoginGuard 拒绝")
@@ -159,7 +159,7 @@ class TakeoverBypassClosureSpec extends CatsEffectSuite:
       }.unsafeRunSync()
 
       assertEquals(outcome._1, Status.Conflict, s"应 409 拒绝，实际: ${outcome._1} ${outcome._2}")
-      assert(outcome._2.contains("stand switch"), s"回调拒绝页应给出 stand switch: ${outcome._2}")
+      assert(outcome._2.contains("stand account switch"), s"回调拒绝页应给出 stand account switch: ${outcome._2}")
       assert(outcome._2.contains("stand logout"), s"回调拒绝页应给出 stand logout: ${outcome._2}")
       assertEquals(registerCalls.get(), 0, "被拒时绝不调 register")
       assert(!os.exists(acctA / "neblink" / "device.json"), "绝不在 A 账号根内热写 B 凭据")
@@ -261,7 +261,7 @@ class TakeoverBypassClosureSpec extends CatsEffectSuite:
       }.unsafeRunSync()
 
       assertEquals(outcome._1, Status.Conflict, s"headless takeover 应 409 拒绝，实际: ${outcome._1} ${outcome._2}")
-      assert(outcome._2.contains("stand switch"), s"拒绝响应应含 stand switch: ${outcome._2}")
+      assert(outcome._2.contains("stand account switch"), s"拒绝响应应含 stand account switch: ${outcome._2}")
       assertEquals(registerCalls.get(), 0, "被拒时绝不调 register")
       assert(!os.exists(acctA / "neblink" / "device.json"), "绝不在 A 账号根内热写 B 凭据")
     finally

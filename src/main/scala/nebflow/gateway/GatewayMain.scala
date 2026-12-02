@@ -509,7 +509,7 @@ object GatewayMain extends IOApp:
           IO.blocking(FirstLoginCutover.isEmptyDataRoot(mr)).flatMap {
             case false =>
               logger.info(
-                s"[root] legacy flat data root detected at $mr; run 'stand migrate' to migrate to an isolated account root (originals are preserved)"
+                s"[root] legacy flat data root detected at $mr; run 'stand account migrate' to migrate to an isolated account root (originals are preserved)"
               )
             case true => IO.unit
           }
@@ -740,7 +740,8 @@ object GatewayMain extends IOApp:
               val chatSearchAdapter = new nebflow.core.search.chat.ChatSearchAdapter(PathUtil.dataRoot / "sessions")
               nebflow.core.search.SearchIndexService.register(chatSearchAdapter, PathUtil.dataRoot).unsafeRunSync()
               sessionStore.setSessionChangedHook { sid =>
-                IO(nebflow.core.search.SearchIndexService.markSessionChanged(sid))
+                IO(nebflow.core.search.SearchIndexService.markSessionChanged(sid)) *>
+                  nebflow.core.MemoryRecallDaemon.notifySessionChanged(sid)
               }
               sessionStore.setSessionDeletedHook { sid =>
                 nebflow.core.search.SearchIndexService.removeSession("chat", sid)
@@ -2414,8 +2415,20 @@ object GatewayMain extends IOApp:
                                                 weeklyReport = Some(weeklyReport)
                                               )
                                               dispatcher.unsafeRunAndForget(scheduledTaskService.start())
+                                              val eventTaskService = new nebflow.core.eventtask.EventTaskService(
+                                                sharedResourcesWithBridge.dispatcher,
+                                                sharedResourcesWithBridge.eventTaskStore,
+                                                (sid, event) =>
+                                                  wsRoutesHolder match
+                                                    case Some(routes) => routes.handleBridgeAgentCommand(sid, event)
+                                                    case None => IO.unit,
+                                                wsHub.broadcast,
+                                                sessionStore
+                                              )
+                                              dispatcher.unsafeRunAndForget(eventTaskService.start())
                                               val sharedResourcesFinal = sharedResourcesWithBridge.copy(
-                                                scheduledTaskService = Some(scheduledTaskService)
+                                                scheduledTaskService = Some(scheduledTaskService),
+                                                eventTaskService = Some(eventTaskService)
                                               )
                                               // device-mail 批（2026-09-15）：跨设备 Nebula
                                               // 邮件的收件腿装配——注入本机 Nebula 会话需要
