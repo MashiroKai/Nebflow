@@ -198,6 +198,21 @@ async function runMobileFlow(browser, colorScheme) {
   await page.locator('#chat').screenshot({ path: shotPath, timeout: 8000 });
   check(`screenshot: mobile 390 ${colorScheme} starred vs unstarred`, true);
 
+  // M3: 手机宿主下写失败也必须真实弹出 toast 并回滚
+  state.failNextMutate = true;
+  await page.$$eval('#chat > .row.pop-artifact .duration-badge .msg-fav', (els) => els[1]?.click());
+  await settle(page, 260);
+  const mobileToast = await page.evaluate(() => Array.from(document.querySelectorAll('.nebflow-toast .nebflow-toast-msg')).map((el) => ({
+    text: el.textContent || '',
+    visible: el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0,
+  })));
+  const mobileStar2AfterFail = await page.$$eval('#chat > .row.pop-artifact .duration-badge .msg-fav', (els) => ({
+    on: els[1]?.classList.contains('is-on'),
+    pressed: els[1]?.getAttribute('aria-pressed'),
+  }));
+  check(`M3a (${colorScheme}): mobile mutate failure shows visible toast in DOM`, mobileToast.some((x) => /收藏保存失败|Could not save favorite/i.test(x.text) && x.visible), JSON.stringify(mobileToast));
+  check(`M3b (${colorScheme}): mobile mutate failure rolls back star state`, mobileStar2AfterFail.on === false && mobileStar2AfterFail.pressed === 'false', JSON.stringify(mobileStar2AfterFail));
+
   await sess.close();
   return shotPath;
 }

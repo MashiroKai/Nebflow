@@ -9,6 +9,7 @@
 // 纯逻辑（增删/去重/归一化）在 canvasFavoritesCore.js；本文件只做 IO 与 DOM。
 import { key } from './branding.js';
 import { t } from './i18n.js';
+import { showToast } from './modal.js';
 import {
   normalizeList, isFavorited, toggleFavorite, addFavorite, removeFavorite, FAVORITES_MAX,
 } from './canvasFavoritesCore.js';
@@ -158,7 +159,7 @@ function enqueueSingleMutation(op, entry, rollbackFn) {
       return true;
     } catch (_) {
       rollbackFn();
-      window.__showToast?.(t('canvas.fav.saveFailed'), 'error');
+      showToast(t('canvas.fav.saveFailed'), 'error');
       return false;
     } finally {
       inFlightMutations = Math.max(0, inFlightMutations - 1);

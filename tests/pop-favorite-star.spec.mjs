@@ -54,8 +54,24 @@ const check = (name, ok, detail = '') => {
 };
 const uniq = (arr) => Array.from(new Set(arr));
 
-/** 收藏引擎功能性桩：GET 返回当前真源；PUT 记账（截 body.list 的 path 序）并落真源。 */
+/** 收藏引擎功能性桩：GET 返回当前真源；POST /mutate 与 PUT 记账并落真源。 */
 async function wireFavorites(page, engineRef, putsRef) {
+  await page.route('**/api/canvas-favorites/mutate', async (route) => {
+    const body = JSON.parse(route.request().postData() || '{}');
+    const op = body.op;
+    const entry = body.entry || {};
+    if (op === 'add' && entry.path) {
+      engineRef.list = [entry, ...engineRef.list.filter((e) => e.path !== entry.path)];
+    } else if (op === 'remove' && entry.path) {
+      engineRef.list = engineRef.list.filter((e) => e.path !== entry.path);
+    }
+    putsRef.push(engineRef.list.map((e) => e.path));
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: true, count: engineRef.list.length, version: putsRef.length, list: engineRef.list }),
+    });
+  });
   await page.route('**/api/canvas-favorites', async (route) => {
     const req = route.request();
     if (req.method() === 'GET') {
@@ -103,7 +119,7 @@ async function clickStar(page, rowIdx) {
     el.click();
     return true;
   }, rowIdx);
-  await settle(page, 220);
+  await settle(page, 500);
   return ok;
 }
 
