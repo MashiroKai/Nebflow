@@ -1538,6 +1538,9 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
    `markCopyFailed()` 生成后 2000ms 自清）。ui-status-redesign（盘点 #43 / S6）：
    10px 红字 → circle-x 红图标 + 中性词；🔴 不新增 toast。 */
 .msg-copy.copy-failed { color: var(--status-error-icon); opacity: 1; }
+/* ask-code-copy 修（2026-12-01）：代码块复制钮对称失败态——markCopyFailed 通用
+   （.copy-failed-live 即通用类无需新规则）；钮本体 hover 显隐，失败态强制可见。 */
+.code-copy-btn.copy-failed { color: var(--status-error-icon); opacity: 1; }
 .copy-failed-live {
   font-size: var(--ds-fs-meta);
   color: var(--status-word);
