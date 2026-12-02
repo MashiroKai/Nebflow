@@ -719,7 +719,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(stateForLlm.sessionId),
             askSession = nebflow.core.ask.AskSessions.isAskSession(stateForLlm.sessionId),
             askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(stateForLlm.sessionId),
-            delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(stateForLlm.sessionId)
+            delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(stateForLlm.sessionId),
+            sessionId = stateForLlm.sessionId
           )
           // #16 observability: one log line per LLM call when MCP tools are
           // injected — names the servers explicitly so phantom-tool suspicion
@@ -1163,6 +1164,13 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   s"falling back to the configured chain (head=${to.getOrElse("none")})"
               )
             case _ => ()
+          // dynload-layer2 第二层（改令第 3 条）：会话挂载账本的技能知识进**请求尾部
+          // 上下文**（request-only 尾巴，不落持久历史、不改 system prefix）；无挂载
+          // ⇒ Nil（请求面逐字节不变）。工具面本体走 tools 数组（StaticWire 批量），
+          // 本段只承载技能入口（名称/描述/SKILL.md 路径）。
+          dynMountSkillsMsg =
+            if dynCfg.agentLoad then nebflow.core.plugin.SessionPluginMounts.tailContextFor(stateForLlm.sessionId)
+            else Nil
           request = LlmRequest(
             // cache-warmup 批（2026-11-06）：messages 只装**持久历史**（会与
             // stateWithReminder 一起落盘/下一轮重放的序列），REQUEST-ONLY 提醒段
@@ -1171,7 +1179,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             // 会让尾断点落在 R 上 ⇒ 缓存写到 H+R ⇒ 下一轮（H+assistant）必 miss
             // （CachePrefixAssemblySpec 判据①②的红）。
             messages = ttlCleanedMessages.getOrElse(stateWithReminder.messages),
-            requestOnlyContext = contextMsg ++ branchMsg ++ maintenanceMsg ++ dynAdvertMsg,
+            requestOnlyContext = contextMsg ++ branchMsg ++ maintenanceMsg ++ dynAdvertMsg ++ dynMountSkillsMsg,
             sessionId = stateForLlm.sessionId.getOrElse(ctx.self.path.name),
             agentId = freshDef.name,
             tools = freshTools,
@@ -1528,7 +1536,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(state.sessionId),
         askSession = nebflow.core.ask.AskSessions.isAskSession(state.sessionId),
         askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(state.sessionId),
-        delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(state.sessionId)
+        delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(state.sessionId),
+        sessionId = state.sessionId
       )
       // An AskHost must not become externally visible before its original tool-use
       // boundary is durable. Mixed batches remain subject to the existing
@@ -3227,7 +3236,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     /** GitViz retains scoped extra tools in addition to ordinary grants. */
     askGitViz: Boolean = false,
     /** 双模式批：delegate 会话生效执行形态（None = 总闸关/未判定——本参数全部分叉即失效）。 */
-    delegateMode: Option[String] = None
+    delegateMode: Option[String] = None,
+    /** dynload-layer2 批：所属会话 id（第二层挂载账本判据腿；None = 旧形态逐字节）。 */
+    sessionId: Option[String] = None
   ): Set[String] =
     // Ask uses the ordinary authorization chain; scoped extras are added at the end.
     // 阶段 2c（§C.1/裁定 11）：收敛三定义（Nebula/project-dispatcher/general）
@@ -3292,7 +3303,11 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // 注：这是「追加」而非「保留」——base 宇宙（agentDef.tools + fixed）天然
     // 不含 mcp__* 名，须从注册表按前缀捞取并入（蓝图 §B.4-③「追加对应前缀」）；
     // 配额期间 server 未注册的工具名自然落空（注册表即事实源）。
-    val pluginPrefixes = agentDef.pluginMcpServers.map(sid => s"mcp__${sid}__")
+    // dynload-layer2 第二层（作者令 08:27）：会话挂载账本（agent 自选挂载，确认卡
+    // 批准后记账）的 serverId 并回同一判据腿——与 spawn 授予同形状，零新机制；
+    // 账本空 / 无 sessionId ⇒ 逐字节不变。
+    val allGrantIds = agentDef.pluginMcpServers ++ nebflow.core.plugin.SessionPluginMounts.serverIdsFor(sessionId)
+    val pluginPrefixes = allGrantIds.map(sid => s"mcp__${sid}__")
     val pluginAppended =
       if pluginPrefixes.isEmpty then taskFiltered
       else
@@ -3343,8 +3358,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // 在 PluginRegistry 装载层强制，此处再过滤一次（纵深防御：损坏的 AgentDef
     // 也造不出白名单外授予）。编排类工具（Task/Mail/NodeEdit 等）永不进白名单，
     // §C.1 静态矩阵不被 plugin 授予绕过。
+    // dynload-layer2 第二层：会话挂载账本贡献的白名单 builtin 授予（装载层过滤
+    // 已在记账时做——这里纵深防御再过滤一次，同款纪律）。
     val pluginGranted =
-      categoryFiltered ++ agentDef.pluginTools.filter(nebflow.core.plugin.PluginRegistry.BuiltinToolWhitelist)
+      categoryFiltered ++ (agentDef.pluginTools ++
+        nebflow.core.plugin.SessionPluginMounts.builtinToolsFor(sessionId))
+        .filter(nebflow.core.plugin.PluginRegistry.BuiltinToolWhitelist)
     // TaskBoard（20260908 任务板批 2，规格 §1c）：project 会话按身份挂载——
     // projectBoardSession = isDispatcher || flowNodeId.isDefined（分发器/项目节点）。
     // 追加点在全部角色过滤与 NebulaExclusiveTools 剥离【之后】：分发器固定面
@@ -3393,7 +3412,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // `plugin_<p>_engine`（无子进程）。本腿仅认挂载态：agentDef.pluginMcpServers 含该前缀 ⇒ 并入
     // EngineToolWhitelist（现即九动词；挂载判据是插件有 engine-tools 声明，粒度为白名单整集——
     // 按插件逐名授予需 AgentDef 新增字段，留作后续）；无挂载 ⇒ 空集（默认工具面无名字）。不看身份名单。
-    val pluginEngineGrant = nebflow.core.plugin.PluginRegistry.engineGrantFor(agentDef.pluginMcpServers)
+    // dynload-layer2 第二层：账本 serverId 并入同一 engineGrant 判据（含 plugin_<p>_engine
+    // 前缀——挂载即整插件授权，改令第 1 条）。
+    val pluginEngineGrant =
+      nebflow.core.plugin.PluginRegistry.engineGrantFor(
+        agentDef.pluginMcpServers ++ nebflow.core.plugin.SessionPluginMounts.serverIdsFor(sessionId)
+      )
     val ordinary =
       ((withDelegateMail ++ pluginEngineGrant) -- nebflow.core.ask.AskSessions.AskExclusiveTools) + "request_plugin_mount"
     if askGitViz then ordinary ++ Set("gitviz_graph", "gitviz_handoff")
@@ -3494,7 +3518,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       delegateSession,
       askSession,
       askGitViz,
-      delegateMode
+      delegateMode,
+      sessionId = sessionId
     )
     // 2026-09-06 工具面裁撤批：FlowReport 的 per-node contract describe 注入
     // 随工具退役一并移除（contract 数据本体仍在 AgentDef.flowContract，引擎
@@ -3511,10 +3536,17 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // 动态装载面 = 本会话插件授予的工具（plugin MCP 前缀 `mcp__plugin_<p>_<s>__*`
     // / plugin builtin 白名单名），与 buildAllowedToolSet 的 pluginAppended /
     // pluginGranted 同源（同两个 agentDef 字段：pluginMcpServers / pluginTools）。
-    val pluginMcpPrefixes = agentDef.pluginMcpServers.map(sid => s"mcp__${sid}__")
-    val pluginEngineTools = nebflow.core.plugin.PluginRegistry.engineGrantFor(agentDef.pluginMcpServers)
+    // dynload-layer2 第二层（作者令 08:27）：会话挂载账本的 serverId/builtin 并入
+    // 同一判据——挂载插件的工具从下一腿起经 StaticWire 批量进 tools（按腿分流、
+    // 一次 miss）；账本空 ⇒ 逐字节不变。
+    val ledgerServerIds = nebflow.core.plugin.SessionPluginMounts.serverIdsFor(sessionId)
+    val allGrantIds = agentDef.pluginMcpServers ++ ledgerServerIds
+    val pluginMcpPrefixes = allGrantIds.map(sid => s"mcp__${sid}__")
+    val pluginEngineTools = nebflow.core.plugin.PluginRegistry.engineGrantFor(allGrantIds)
+    val ledgerBuiltins = nebflow.core.plugin.SessionPluginMounts.builtinToolsFor(sessionId)
     def isPluginLoaded(n: String): Boolean =
-      pluginMcpPrefixes.exists(n.startsWith) || agentDef.pluginTools.contains(n) || pluginEngineTools.contains(n)
+      pluginMcpPrefixes.exists(n.startsWith) || agentDef.pluginTools.contains(n) || ledgerBuiltins.contains(n) ||
+        pluginEngineTools.contains(n)
     val (dynamicDefs, baseDefs) = allDefs.partition(td => isPluginLoaded(td.name))
     // dynload-layer2 阶段 1（观测面，插件粒度——作者 08:27 裁定）：本会话装配观测
     // 到的插件挂载 serverId 集落观测账（logs/dynload-events.jsonl + toolload 日志，

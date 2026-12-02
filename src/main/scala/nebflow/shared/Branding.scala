@@ -128,6 +128,15 @@ object Branding:
   val envPrefix: String = get("envPrefix")
 
   /**
+   * 会话绑定环境变量名（dynload-layer2 批，作者令 08:12/08:27「CLI 必须作用到
+   * 正在执行它的那个会话——走引擎给 Bash 工具环境注入的会话标识」）：BashTool 按
+   * 本名注入会话 id（`dynload.agentLoad.enabled` 门控），`stand plugin mount` 的
+   * CLI 侧按本名读取。品牌前缀派生（stand 构建 = `STAND_SESSION_ID`）——注入端
+   * 与读取端共用同一单点，永不漂移。
+   */
+  val sessionEnvName: String = envPrefix + "_SESSION_ID"
+
+  /**
    * Config file name — L3 batch 3 dual-read: reads prefer this name and fall
    * back to the hardcoded legacy "nebflow.json" (read in place, never
    * touched); writes always use this name.
