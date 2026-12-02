@@ -36,9 +36,10 @@ class SessionService(
     name: String,
     agentName: Option[String] = None,
     folderId: Option[String] = None,
-    flowName: Option[String] = None
+    flowName: Option[String] = None,
+    sessionKind: Option[String] = None
   ): IO[SessionMeta] =
-    store.createSession(name, agentName = agentName, folderId = folderId, flowName = flowName)
+    store.createSession(name, agentName = agentName, folderId = folderId, flowName = flowName, sessionKind = sessionKind)
 
   def deleteSession(id: String): IO[Unit] =
     store.deleteSession(id)

@@ -733,6 +733,10 @@ export default {
   // timedOut 是状态行两态（timedOut 沿用围观签现状句逐字）。
   'takeover.openInCanvas': '在 Canvas 打开',
   'takeover.openAndTakeover': '在 Canvas 打开并接入接管',
+  'takeover.openBtn': '打开接管',
+  'takeover.pan': '平移画面',
+  'takeover.keyboard': '键盘',
+  'takeover.hideKeyboard': '收起键盘',
   'takeover.requestFrom': '接管请求',
   'takeover.pending': '等待中',
   'takeover.timedOut': '该请求已超时，agent 已恢复运行',
@@ -743,6 +747,9 @@ export default {
   'browserWatch.tabTitle': '浏览器围观 · {name}',
   'browserWatch.statusWatching': '围观中',
   'browserWatch.statusTakingOver': '接管中',
+  'browserWatch.pendingTag': '待接管',
+  'browserWatch.windowClosed': '该窗口已关闭',
+  'browserWatch.closeThisTab': '关闭本页',
   'browserWatch.bridge': '接入接管',
   'browserWatch.streamError': '画面流启动失败；可稍后从面板重开围观',
   'browserWatch.statusRestartGap': '画面断开：引擎重启，围观票与订阅已失效——请回面板重新打开围观',
@@ -3290,6 +3297,12 @@ export default {
   'contacts.sectionDevices': '设备',
   'contacts.devicesEmpty': '暂无其他设备',
   'messages.deviceTag': '设备',
+  'contacts.botNew': '+ 新建',
+  'contacts.botEmpty': '暂无 Bot，点击上方“+ 新建”添加',
+  'contacts.botProfileCard': '资料卡',
+  'contacts.botRemove': '移除',
+  'contacts.botRowSub': 'Bot · {n} 个插件',
+  'contacts.botRowSubOne': 'Bot · {n} 个插件',
 
   // === ctxthresh 批（Nebula 窗口上下文压缩阈值）：`ctxthresh.title`（环的
   // aria-label）已随 2026-10-23 上下文用量显示整链退役删除 —— 作者令逐字

@@ -619,6 +619,10 @@ case class ExecutionContext(
   // Consecutive transient LLM failures auto-retried this turn (bounded by
   // AgentActor.LlmFailRetryMax). Reset on any successful LLM completion.
   llmFailRetries: Int = 0,
+  // Consecutive mid-flight stream read drops (e.g. chunked READING_LENGTH)
+  // retried in-place at the current LLM boundary (bounded by
+  // AgentActor.StreamDropRetryMax = 3). Reset on any successful LLM completion.
+  streamDropRetries: Int = 0,
   // Per-turn LLM RETRY counter (2026-08-18 token incident, plan C): counts
   // ONLY failed-retry re-dispatches (incremented in the AgentActor LlmFailed
   // retry branch). Normal tool-loop calls do NOT count — tool-intensive agents
@@ -1290,6 +1294,11 @@ extension (s: AgentState)
 
   def withLlmFailRetries(count: Int): AgentState =
     s.copy(execution = s.execution.copy(llmFailRetries = count))
+
+  def streamDropRetries: Int = s.execution.streamDropRetries
+
+  def withStreamDropRetries(count: Int): AgentState =
+    s.copy(execution = s.execution.copy(streamDropRetries = count))
 
   def llmCallsThisTurn: Int = s.execution.llmCallsThisTurn
 

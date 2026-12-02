@@ -24,6 +24,7 @@ import { showPopupMenu } from './contextMenu.js';
 // 谓词单开在 `descSearch.js`（零依赖叶子）—— 三个过滤面共用一份，禁各写一套 includes。
 import { openFriendProfile } from './profileFace.js';
 import { descMatches } from './descSearch.js';
+import { fetchBots, deleteBot, renderBotAvatarSvg, openBotSession, openBotProfileModal, openCreateBotModal, setCachedBots } from './botMode.js';
 
 // ⑥ 信任好友封存（作者裁定 2026-09-12）：静态常量，非配置读取、不过 latch。
 import { TRUST_SEALED } from './featureFlags.js';
@@ -289,6 +290,137 @@ function avatarEl(person, size) {
   return a;
 }
 
+let botsCache = [];
+let botsExpanded = true;
+
+async function refreshBots() {
+  try {
+    botsCache = await fetchBots();
+    setCachedBots(botsCache);
+    render();
+    window.dispatchEvent(new CustomEvent('bot-cache-updated'));
+  } catch (err) {
+    console.debug('[contacts] refreshBots failed:', err);
+  }
+}
+
+function buildBotsEntry() {
+  const entry = el('div', 'fm-nf-entry fm-bots-entry');
+  entry.setAttribute('role', 'button');
+  entry.setAttribute('tabindex', '0');
+  entry.setAttribute('aria-expanded', String(botsExpanded));
+  entry.dataset.botsEntry = '1';
+
+  const icon = el('span', 'fm-nf-icon');
+  icon.innerHTML = '<i data-lucide="bot"></i>';
+  entry.appendChild(icon);
+
+  const labelText = botsCache.length > 0 ? `Bot (${botsCache.length})` : 'Bot';
+  entry.appendChild(el('span', 'fm-nf-label', labelText));
+
+  const addBtn = el('button', 'fm-nf-add-btn', t('contacts.botNew'));
+  addBtn.type = 'button';
+  addBtn.setAttribute('aria-label', t('contacts.botNew'));
+  addBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openCreateBotModal();
+  });
+  entry.appendChild(addBtn);
+
+  const chevron = el('span', 'fm-nf-chevron', '');
+  chevron.innerHTML = `<i data-lucide="${botsExpanded ? 'chevron-down' : 'chevron-right'}"></i>`;
+  entry.appendChild(chevron);
+
+  const toggle = () => {
+    botsExpanded = !botsExpanded;
+    render();
+  };
+  entry.addEventListener('click', toggle);
+  entry.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      toggle();
+    }
+  });
+  return entry;
+}
+
+function botContactRow(bot) {
+  const row = el('div', 'fm-row fm-friend-row fm-bot-row');
+  row.dataset.botId = bot.id;
+  row.setAttribute('role', 'option');
+  row.setAttribute('tabindex', '0');
+  row.setAttribute('aria-selected', 'false');
+
+  const avatarWrap = el('div', 'bot-avatar-wrap');
+  avatarWrap.appendChild(renderBotAvatarSvg(bot.avatar, 36));
+  row.appendChild(avatarWrap);
+
+  const meta = el('div', 'fm-row-meta');
+  meta.appendChild(el('div', 'fm-row-name', bot.name || 'Bot'));
+  const pluginCount = Array.isArray(bot.plugins) ? bot.plugins.length : 0;
+  const subKey = pluginCount === 1 ? 'contacts.botRowSubOne' : 'contacts.botRowSub';
+  const baseSub = t(subKey, { n: pluginCount });
+  const rawModel = typeof bot.modelRef === 'string' ? bot.modelRef.trim() : '';
+  const modelShort = rawModel ? (rawModel.includes('/') ? rawModel.split('/').pop() : rawModel) : '';
+  const subText = modelShort ? `${baseSub} · ${modelShort}` : baseSub;
+  meta.appendChild(el('div', 'fm-row-sub', subText));
+  row.appendChild(meta);
+
+  const profileLabel = t('contacts.botProfileCard');
+  const profileBtn = el('button', 'fm-row-action-btn', profileLabel);
+  profileBtn.type = 'button';
+  profileBtn.setAttribute('aria-label', `${bot.name || 'Bot'} ${profileLabel}`);
+  profileBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openBotProfileModal(bot);
+  });
+  row.appendChild(profileBtn);
+
+  const openBot = () => openBotSession(bot);
+  row.addEventListener('click', openBot);
+  row.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openBot();
+    }
+  });
+  row.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    showPopupMenu(e.clientX, e.clientY, [
+      { label: profileLabel, onClick: () => openBotProfileModal(bot) },
+      {
+        label: t('contacts.botRemove'),
+        danger: true,
+        onClick: async () => {
+          try {
+            await deleteBot(bot.id);
+            botsCache = botsCache.filter((b) => b.id !== bot.id);
+            setCachedBots(botsCache);
+            render();
+            window.dispatchEvent(new CustomEvent('bot-cache-updated'));
+          } catch (err) {
+            console.warn('[contacts] deleteBot failed:', err);
+          }
+        },
+      },
+    ]);
+  });
+  return row;
+}
+
+function buildBotRows() {
+  const wrap = el('div', 'fm-bot-list');
+  wrap.dataset.botSection = '1';
+  wrap.dataset.botCount = String(botsCache.length);
+  if (botsCache.length === 0) {
+    wrap.appendChild(el('div', 'fm-empty', t('contacts.botEmpty')));
+    return wrap;
+  }
+  for (const bot of botsCache) wrap.appendChild(botContactRow(bot));
+  return wrap;
+}
+
 function render() {
   const body = document.getElementById('fm-contacts-body');
   if (!body) return;
@@ -354,6 +486,9 @@ function render() {
   // 同条目规格：在线态 + 系统 + 点进对话）。
   body.appendChild(buildDevicesEntry());
   if (devicesExpanded) body.appendChild(buildDeviceRows());
+
+  body.appendChild(buildBotsEntry());
+  if (botsExpanded) body.appendChild(buildBotRows());
 
   // ── 群组一期（friendgroups 客户端腿）──
   // 入站群邀请（pending 态；「邀请需对方确认」= 主卡 A-4/O② 的被邀请侧确认面）。
@@ -1307,7 +1442,10 @@ export function initContacts() {
     dismissSearchCard('escape');
   });
 
+  window.addEventListener('bot-list-changed', () => { void refreshBots(); });
+
   render();
+  void refreshBots();
   if (loggedIn()) refresh();
 }
 

@@ -48,7 +48,7 @@ visual-report 插件场景之一：把测试 / 实验 / 性能验证结果写成
 
 本机 Windows/MSYS2 实机：传 Windows 路径参数加 `MSYS2_ARG_CONV_EXCL='*'`；Python 一律走 viz-venv，禁动系统 Python。
 
-- **matplotlib（主绘图）**：viz-venv 全局 matplotlibrc 已配 Microsoft YaHei，中文默认可读；输出 SVG 落 `~/.nebflow/plots/`。
+- **matplotlib（主绘图）**：viz-venv 全局 matplotlibrc 已配 Microsoft YaHei，中文默认可读；图文件落文档同目录（或 `figs/`/`assets/`），正文用**相对路径**内嵌。
 - **numpy / scipy / pandas（辅助计算）**：拟合、FFT、滤波、统计；与 matplotlib 同环境直调，无需额外自检记录（随装随用）。
 - **graphviz (dot)**：测试流程 / 信号链框图。
 

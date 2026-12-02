@@ -1,0 +1,666 @@
+/* Bot v2 P0: Resident Bot list, creation modal, and dual-entry + FAB */
+
+#panel-messages,
+#panel-contacts {
+  position: relative;
+}
+
+.bot-fab-wrap {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: none;
+}
+
+body.mobile-layer .mobile-page > .bot-fab-wrap {
+  position: fixed;
+  right: 16px;
+  bottom: calc(var(--mobile-dock-measured, 72px) + 16px);
+  z-index: 25;
+}
+
+.bot-fab-btn {
+  pointer-events: auto;
+  box-shadow: var(--shadow-md, 0 6px 20px rgba(0, 0, 0, 0.18));
+}
+
+.bot-fab-btn[aria-expanded="true"] svg {
+  transform: rotate(45deg);
+}
+
+.bot-fab-btn svg {
+  transition: transform 0.18s ease;
+}
+
+.bot-fab-menu {
+  pointer-events: auto;
+  min-width: 168px;
+  padding: 6px;
+  border-radius: var(--ds-radius-card, 14px);
+  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.22));
+  box-shadow: var(--shadow-lg, 0 12px 32px rgba(0, 0, 0, 0.22));
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bot-fab-menu[hidden] {
+  display: none;
+}
+
+.bot-fab-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  border-radius: var(--ds-radius-button, 10px);
+  background: transparent;
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  text-align: left;
+  transition: background 0.15s ease;
+}
+
+.bot-fab-menu-item:hover,
+.bot-fab-menu-item:focus-visible {
+  background: var(--glass-control-bg-hover, rgba(99, 102, 241, 0.12));
+  outline: none;
+}
+
+/* Resident Bot section in Contacts */
+.bot-section {
+  padding: 6px 10px 10px;
+  border-bottom: 1px solid var(--glass-border, rgba(128, 128, 128, 0.16));
+  margin-bottom: 6px;
+}
+
+.bot-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 4px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+}
+
+.bot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bot-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--ds-radius-button, 10px);
+  background: var(--glass-control-bg, rgba(128, 128, 128, 0.06));
+  border: 1px solid transparent;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.bot-row:hover {
+  background: var(--glass-control-bg-hover, rgba(128, 128, 128, 0.12));
+  border-color: var(--glass-border, rgba(128, 128, 128, 0.18));
+}
+
+.bot-avatar-wrap {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(99, 102, 241, 0.12);
+}
+
+.bot-row-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bot-row-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-row-intro {
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 小修 2: 「移除」按钮不折行 */
+.bot-remove-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+  word-break: keep-all;
+  padding: 5px 10px;
+  border-radius: var(--ds-radius-button, 8px);
+  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.24));
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.bot-remove-btn:hover,
+.bot-remove-btn:focus-visible {
+  color: var(--color-danger, #ef4444);
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.08);
+  outline: none;
+}
+
+/* Create Bot Modal */
+.bot-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(0, 0, 0, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.bot-modal {
+  width: min(400px, 100%);
+  border-radius: var(--ds-radius-card, 16px);
+  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.25));
+  box-shadow: var(--shadow-lg, 0 20px 50px rgba(0, 0, 0, 0.3));
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--color-text);
+}
+
+.bot-modal-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.bot-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bot-field-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+}
+
+.bot-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: var(--ds-radius-button, 8px);
+  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.28));
+  background: var(--nf-glass-input-bg, rgba(128, 128, 128, 0.08));
+  color: var(--color-text);
+  font-size: 13px;
+}
+
+.bot-input:focus {
+  outline: none;
+  border-color: var(--color-primary, #6366f1);
+}
+
+.bot-avatar-editor {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.bot-pixel-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 16px);
+  grid-template-rows: repeat(7, 16px);
+  gap: 2px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.22));
+  background: var(--nf-glass-input-bg, rgba(128, 128, 128, 0.06));
+}
+
+.bot-pixel-cell {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: rgba(128, 128, 128, 0.16);
+  cursor: pointer;
+}
+
+.bot-avatar-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bot-color-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.bot-color-swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+}
+
+.bot-color-swatch.active {
+  border-color: var(--color-text);
+  transform: scale(1.1);
+}
+
+.bot-preset-btn {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.25));
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  cursor: pointer;
+  align-self: flex-start;
+}
+
+.bot-modal-error {
+  font-size: 12px;
+  color: var(--color-danger, #ef4444);
+  min-height: 16px;
+}
+
+.bot-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.bot-btn-secondary,
+.bot-btn-primary {
+  padding: 7px 14px;
+  border-radius: var(--ds-radius-button, 8px);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.bot-btn-secondary {
+  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.28));
+  background: transparent;
+  color: var(--color-text);
+}
+
+.bot-btn-primary {
+  border: none;
+  background: var(--color-primary, #6366f1);
+  color: #ffffff;
+}
+
+.bot-btn-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Clickable resident Bot row (friend-like feel) */
+.bot-row-clickable {
+  cursor: pointer;
+}
+
+.bot-row-clickable:focus-visible {
+  outline: 2px solid var(--color-primary, #6366f1);
+  outline-offset: -2px;
+}
+
+/* Main chat header: Return to Main Session button + Bot avatar */
+.bot-return-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: var(--ds-radius-pill, 999px);
+  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.24));
+  background: var(--glass-control-bg, rgba(128, 128, 128, 0.08));
+  color: var(--color-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.bot-return-btn:hover,
+.bot-return-btn:focus-visible {
+  background: var(--glass-control-bg-hover, rgba(99, 102, 241, 0.12));
+  border-color: var(--color-primary, #6366f1);
+  outline: none;
+}
+
+.bot-return-btn[hidden] {
+  display: none;
+}
+
+.bot-header-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-right: 6px;
+}
+
+.bot-header-avatar[hidden] {
+  display: none;
+}
+
+body.mobile-layer .mh-idhead .bot-header-avatar {
+  margin-right: 0;
+  margin-bottom: 6px;
+}
+
+body.mobile-layer .mh-idhead .bot-header-avatar svg {
+  width: 48px;
+  height: 48px;
+}
+
+/* Mobile top-left return button reusing .mobile-back-btn.g2-fab */
+.bot-mobile-return-btn {
+  position: absolute;
+  left: var(--mchrome-top, 16px);
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
+  width: auto !important;
+  padding: 0 14px 0 10px !important;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+}
+
+.bot-mobile-return-btn[hidden] {
+  display: none !important;
+}
+
+/* Hide engineering/main-agent-only controls when #main is in bot or temp session */
+#main[data-session-kind="bot"] #sidebar-toggle,
+#main[data-session-kind="temp"] #sidebar-toggle,
+#main[data-session-kind="bot"] #memory-btn,
+#main[data-session-kind="temp"] #memory-btn,
+#main[data-session-kind="bot"] #reminder-btn,
+#main[data-session-kind="temp"] #reminder-btn,
+#main[data-session-kind="bot"] #daemon-btn,
+#main[data-session-kind="temp"] #daemon-btn,
+#main[data-session-kind="bot"] #bg-indicator,
+#main[data-session-kind="temp"] #bg-indicator,
+#main[data-session-kind="bot"] #held-receipts-indicator,
+#main[data-session-kind="temp"] #held-receipts-indicator,
+#main[data-session-kind="bot"] #bgagent-indicator,
+#main[data-session-kind="temp"] #bgagent-indicator,
+#main[data-session-kind="bot"] #task-list,
+#main[data-session-kind="temp"] #task-list,
+#main[data-session-kind="bot"] .mh-chrome-btn[data-chrome="tasks"],
+#main[data-session-kind="temp"] .mh-chrome-btn[data-chrome="tasks"] {
+  display: none !important;
+}
+
+/* Bot & temp sessions are conversational — never hide non-<report> assistant bubbles */
+#main[data-session-kind="bot"] #chat .row.ai,
+#main[data-session-kind="temp"] #chat .row.ai,
+#main[data-session-kind="bot"] #chat .row.nf-main-no-report,
+#main[data-session-kind="temp"] #chat .row.nf-main-no-report {
+  display: flex !important;
+}
+
+#main[data-session-kind="bot"] #chat .bubble.ai[data-nf-zero-output],
+#main[data-session-kind="temp"] #chat .bubble.ai[data-nf-zero-output] {
+  display: block !important;
+}
+
+#main[data-session-kind="bot"] #chat .nf-main-original,
+#main[data-session-kind="temp"] #chat .nf-main-original {
+  display: block !important;
+}
+
+#main[data-session-kind="bot"] #chat .nf-main-filtered,
+#main[data-session-kind="temp"] #chat .nf-main-filtered {
+  display: none !important;
+}
+
+/* Mixed Bot/Temp session rows in Messages (#fm-conversations) */
+.bot-conv-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--ds-radius-button, 10px);
+  cursor: pointer;
+}
+
+.bot-conv-row:hover,
+.bot-conv-row:focus-visible {
+  background: var(--glass-control-bg-hover, rgba(128, 128, 128, 0.1));
+  outline: none;
+}
+
+.bot-conv-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bot-conv-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bot-conv-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-conv-badge {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.14);
+  color: var(--color-primary, #6366f1);
+}
+
+.bot-conv-time {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.bot-conv-sub {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Contacts Bot section add button & row profile card button */
+.fm-nf-add-btn {
+  margin-left: auto;
+  margin-right: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.28));
+  background: transparent;
+  color: var(--color-primary, #6366f1);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.fm-nf-add-btn:hover {
+  background: rgba(99, 102, 241, 0.1);
+}
+
+.fm-row-action-btn {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.25));
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.fm-row-action-btn:hover {
+  color: var(--color-text);
+  border-color: var(--color-primary, #6366f1);
+  background: rgba(99, 102, 241, 0.08);
+}
+
+/* Model select & plugin picker in Create Bot modal */
+.bot-select {
+  appearance: auto;
+}
+
+.bot-plugin-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 150px;
+  overflow-y: auto;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.24));
+  background: var(--glass-control-bg, rgba(128, 128, 128, 0.05));
+  font-size: 12.5px;
+}
+
+.bot-plugin-empty {
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.bot-plugin-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.bot-plugin-item-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bot-plugin-item-desc {
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+}
+
+/* Read-only Bot Profile Card modal */
+.bot-profile-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.bot-profile-title-wrap {
+  min-width: 0;
+}
+
+.bot-profile-name {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.bot-profile-addr {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  margin-top: 2px;
+}
+
+.bot-profile-section {
+  margin-bottom: 12px;
+}
+
+.bot-profile-value {
+  font-size: 13px;
+  color: var(--color-text);
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.bot-profile-plugins {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bot-profile-plugin-chip {
+  font-size: 12px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.14);
+  color: var(--color-primary, #6366f1);
+  font-weight: 500;
+}
+
+.bot-profile-muted {
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+}

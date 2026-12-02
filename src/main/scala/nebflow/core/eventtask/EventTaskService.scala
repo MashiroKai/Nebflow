@@ -36,6 +36,27 @@ class EventTaskService(
   def notifyTaskChange(): IO[Unit] =
     wakeSignal.set(true)
 
+  def fireNow(id: String): IO[Option[EventTask]] =
+    val now = clock()
+    store.findById(id).flatMap {
+      case None => IO.pure(None)
+      case Some(task) =>
+        val summary = "已立即转发至 Spider（主会话）"
+        for
+          sid <- resolveSession(task.targetSessionId)
+          updatedOpt <- store.updateById(id)(cur =>
+            cur.copy(
+              lastFiredAt = Some(now),
+              lastTriggeredAt = Some(now),
+              lastResultSummary = Some(summary),
+              updatedAt = now,
+              revision = cur.revision + 1
+            )
+          )
+          _ <- updatedOpt.traverse_(t => fireSingle(sid, t, now))
+        yield updatedOpt
+    }
+
   def start(): IO[Unit] =
     def loop: IO[Unit] =
       for
@@ -121,7 +142,14 @@ class EventTaskService(
             }.void *> logger.info(s"Condition unmet for ${task.id} ($r) — skipped to ${formatTime(next)}")
           case None =>
             if now - task.createdAt > ConditionWatcherTtlMs then
-              store.pause(task.id, now).void *>
+              store.updateById(task.id) { cur =>
+                cur.copy(
+                  status = EventTaskStatus.Paused,
+                  lastResultSummary = Some("连续 24 小时未满足，已自动暂停"),
+                  updatedAt = now,
+                  revision = cur.revision + 1
+                )
+              }.void *>
                 logger.warn(s"Condition watcher ${task.id} unmet >24h — auto-PAUSED")
             else
               val next = now + math.max(1000L, c.intervalMs.min(ConditionRetryMs))
@@ -167,6 +195,10 @@ class EventTaskService(
   private def settleOnClaim(t: EventTask, now: Long, streakOpt: Option[Int], crossed: Boolean): EventTask =
     val nextStreak = streakOpt.getOrElse(t.idleStreak)
     val nextReview = t.reviewFlag || crossed
+    val fireSummary = t.kind match
+      case EventTaskKind.Scheduled => Some("定时到了已转发至 Spider（主会话）")
+      case EventTaskKind.Conditional => Some("条件满足已转发至 Spider（主会话）")
+      case EventTaskKind.Heartbeat => Some("心跳触发已转发至 Spider（主会话）")
     t.triggerSpec match
       case s: EventTriggerSpec.Scheduled =>
         s.repeat.filter(nextPeriodMs(_).isDefined) match
@@ -177,6 +209,7 @@ class EventTaskService(
               triggerSpec = s.copy(triggerAt = next, repeat = Some(r2)),
               lastTriggeredAt = Some(now),
               lastFiredAt = Some(now),
+              lastResultSummary = fireSummary,
               nextTriggerAt = Some(next),
               idleStreak = nextStreak,
               reviewFlag = nextReview,
@@ -188,6 +221,7 @@ class EventTaskService(
               status = EventTaskStatus.Completed,
               lastTriggeredAt = Some(now),
               lastFiredAt = Some(now),
+              lastResultSummary = fireSummary,
               nextTriggerAt = None,
               idleStreak = nextStreak,
               reviewFlag = nextReview,
@@ -203,6 +237,7 @@ class EventTaskService(
               triggerSpec = c.copy(nextCheckAt = next, repeat = Some(r2)),
               lastTriggeredAt = Some(now),
               lastFiredAt = Some(now),
+              lastResultSummary = fireSummary,
               nextTriggerAt = Some(next),
               idleStreak = nextStreak,
               reviewFlag = nextReview,
@@ -214,6 +249,7 @@ class EventTaskService(
               status = EventTaskStatus.Completed,
               lastTriggeredAt = Some(now),
               lastFiredAt = Some(now),
+              lastResultSummary = fireSummary,
               nextTriggerAt = None,
               idleStreak = nextStreak,
               reviewFlag = nextReview,
@@ -227,6 +263,7 @@ class EventTaskService(
           triggerSpec = h.copy(intervalMs = interval2, nextBeatAt = next),
           lastTriggeredAt = Some(now),
           lastFiredAt = Some(now),
+          lastResultSummary = fireSummary,
           nextTriggerAt = Some(next),
           idleStreak = nextStreak,
           reviewFlag = nextReview,

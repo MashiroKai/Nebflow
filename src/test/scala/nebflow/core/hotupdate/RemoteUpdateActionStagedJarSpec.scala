@@ -190,9 +190,13 @@ class RemoteUpdateActionStagedJarSpec extends CatsEffectSuite:
     val marker = os.temp(prefix = "staged-marker-", suffix = ".log")
     os.remove(marker)
     val manifestUrl = writeFile("m-good", manifestFor())
+    val isWin = System.getProperty("os.name", "").toLowerCase.contains("win")
+    val cmd =
+      if isWin then s"""echo staged=%NEBFLOW_STAGED_JAR% sha=%NEBFLOW_EXPECTED_JAR_SHA256%> "$marker""""
+      else s"echo staged=$$NEBFLOW_STAGED_JAR sha=$$NEBFLOW_EXPECTED_JAR_SHA256 > $marker"
     withProps(
       manifestProp -> manifestUrl.toNIO.toUri.toString,
-      installProp -> s"echo staged=$$NEBFLOW_STAGED_JAR sha=$$NEBFLOW_EXPECTED_JAR_SHA256 > $marker"
+      installProp -> cmd
     ) {
       RemoteUpdateAction.runInstallScript(beta = false).flatMap { result =>
         IO {
@@ -200,7 +204,7 @@ class RemoteUpdateActionStagedJarSpec extends CatsEffectSuite:
           assert(os.exists(marker), "injected install command never ran")
           val out = os.read(marker)
           assert(out.contains(s"sha=${sha256Of(fakeJar)}"), s"expected sha env, got: $out")
-          assert(out.contains("staged=/"), s"expected staged jar path env, got: $out")
+          assert(out.contains("staged=") && out.contains(".jar"), s"expected staged jar path env, got: $out")
         }
       }
     }

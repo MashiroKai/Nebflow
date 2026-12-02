@@ -1032,10 +1032,54 @@ export function finishAi(durationMs, model) {
     // B2: the segment closed — drop its identity so the next segment's first
     // frame is judged against an empty (not a stale) key.
     activeView.stream.aiSeg = '';
+    activeView.stream.streamingThinkingRow = null;
     bubble._nfSeg = null;
     return result;
   }
+  activeView.stream.streamingThinkingRow = null;
   return null;
+}
+
+/**
+ * Reset in-flight partial AI/thinking draft on streamReset (mid-flight stream drop retry)
+ * so the re-dispatched LLM stream replaces the dropped partial output cleanly without
+ * duplicate concatenation or leftover half-sentences.
+ */
+export function resetStreamingDraft() {
+  cancelStreamRender(activeView, 'ai');
+  cancelThinkingRAF();
+  const s = activeView.stream;
+  if (s.currentAiBubble) {
+    const row = s.currentAiBubble.closest('.row');
+    if (row) row.remove();
+    else s.currentAiBubble.remove();
+  }
+  const placeholder = activeView.dom && activeView.dom.chat
+    ? activeView.dom.chat.querySelector('.thinking-placeholder')
+    : null;
+  if (placeholder) {
+    const row = placeholder.closest('.row');
+    if (row) row.remove();
+    else placeholder.remove();
+  }
+  s.currentAiBubble = null;
+  s.aiText = '';
+  s.aiSeg = '';
+  s.aiRound = null;
+  s.aiStreamAskBox = null;
+
+  if (s.currentThinkingBubble) {
+    const row = s.currentThinkingBubble.closest('.row');
+    if (row) row.remove();
+    else s.currentThinkingBubble.remove();
+  } else if (s.streamingThinkingRow && s.streamingThinkingRow.parentNode) {
+    s.streamingThinkingRow.remove();
+  }
+  s.currentThinkingBubble = null;
+  s.streamingThinkingRow = null;
+  s.thinkingText = '';
+  s.thinkSeg = '';
+  s.thinkRound = null;
 }
 
 // ---------- Multi-agent rendering ----------
@@ -4811,6 +4855,7 @@ export function appendThinkingDelta(delta, mark) {
     // （c）面：弹窗裸行（9.19 形态）—— 在飞 thinking 气泡可见裸流；§③ 5 行窗
     // 上限照钉（下方 rAF 的 applyThinkingWindowCap 与主窗同一入口，后令治前令）。
     row.className = bareProcessRows(activeView) ? 'row ai thinking-row' : 'row ai thinking-row nf-tucked';
+    activeView.stream.streamingThinkingRow = row;
     // UI-B: the process row carries the round it belongs to (same contract as
     // the tool rows), so a reader can verify the round split from the DOM.
     stampRound(activeView, row);

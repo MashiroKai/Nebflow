@@ -13,26 +13,16 @@ description: 全场景公共规范（铁律/嵌入路径/暗色/渲染器兼容/
 2. **数值逐字红线**：图内与正文数值必须与数据源逐字一致——不四舍五入、不写「约」、不脑补缺失值、不改单位与口径；源里没有的数不画不写。来源口径（实测/拟合/引用）标注跟数走。
 3. **单文档 ≤3 图（硬性）**：命中类别 n≤3 全画；n>3 只画权重前 3（结论依赖的数据关系 > 时间线 > 流程/调用链 > 三方对比 > 结构/分层），其余降级表格/文字并在首屏加一行「图预算超限」声明。被省略类别是结论唯一载体 ⇒ 拆文档。
 4. **语言跟随用户**：图内标题/轴标签/图例/注释与交付正文同语言，不混用。
-5. **展示权归 Nebula**：节点只落盘 + 在交付文本写绝对路径；禁止指示人类打开路径，禁止调用 Pop。
+5. **图随文档、相对路径内嵌（硬性）**：撰写文档交付物时，凡正文含结构、流程、对比或数据内容，必须配图并直接内嵌在对应段落处（如 `![图题](figs/xxx.png)` 或 `![图题](xxx.svg)`）；图文件与文档放在同一目录（或同目录下的 `figs/` / `assets/` 子目录），正文一律使用**相对路径**引用。**禁止**在文档中使用绝对路径（含 `~/...`、`file://`、盘符/根路径）、**禁止**只在文末或回复里列路径而不嵌图、**禁止**把图放在与文档不相干的目录。
 
 ## 2. 图片嵌入路径规范
 
-> **适用面（作者令 2026-11-05 09:24「文档相关的图片要放文档里」）**：本节管**交付文本 /
-> 卡片里的嵌图**（聊天面渲染，后端按白名单直服绝对路径）。**vault 知识文档**
-> （`.stand/docs/**` 的 md/HTML）里的图片是另一个渲染面、另一套解析器——那里一律
-> **vault 内文件 + vault 相对路径**，绝对路径 `~/...`/`file://` 反而不合规；规则与
-> 校验见 wiki-docs 强制条款 ⑥（`check_wiki_docs.py` 规则 `image-outside-vault`）。
-> 一件产物两用时的正解：出图落白名单 → 同批把图拷进 vault（`attachments/` 或
-> `assets/`）→ 文档里引用 vault 内副本。两节不合并、不改写。
-
-- 一律使用 `~/...` 形式的绝对路径（`~` = `C:\Users\name`）嵌入：`![信号对比](~/.stand/plots/20261004_chart.png)`。禁止相对路径、裸文件名、`file://`。
-- **出图落位 = 数据根下 `plots/`**：命名空间固定是 `plots`，**根随实例走**——默认数据根 = `~/.stand`（2026-10-20 数据根迁移后的口径，运行时解析点 `PathUtil.dataRoot`，见 `src/main/scala/nebflow/shared/paths.scala`）；隔离实例（`--home` / `STAND_HOME`）换根时前缀随之替换。`~/.nebflow/plots/` 是迁移前的旧根，只在老机器未迁移时才是数据根。
-- 可服务面白名单（出图落这些位置，前端才能加载）——与引擎侧 `FileRefs.DataRootServedNamespaces`（`src/main/scala/nebflow/core/tools/FileRefs.scala:135`）和 `NfFilePolicy.NfDataRootAllowlist`（`src/main/scala/nebflow/gateway/NfFilePolicy.scala:152`）是同一张清单，三处不许各写一份：
-  - `~/.stand/plots/**`（默认出图位）
-  - `<ws>/.nebflow/evidence*/**`（工程工作区的 `.nebflow` 目录名是历史事实，不随数据根改名）
-  - `~/.stand/{projects,uploads,workspace-items,voice-models}/**`
-  - `~/.stand/docs/**` 只放人读件文档本体（图不入这里，图归 `plots/` 或证据树）。
-- 路径含空格或中文时整体用 `<...>` 包裹：`![图](~/<带 空格 目录>/a.svg)`。
+- **文档交付物（Markdown 报告 / 方案 / 设计 / 审计 / vault 知识文档，一律适用）**：
+  - 图文件必须**与文档放在一起**——同目录，或文档同目录下的 `figs/` / `assets/` 子目录；
+  - 正文对应段落处必须直接用**相对路径**内嵌：`![信号对比](figs/chart.png)` 或 `![架构图](assets/arch.svg)`（路径含空格或中文时整体用 `<...>` 包裹）；
+  - **禁止**在文档正文中写绝对路径（`~/...`、`C:\...`、`/Users/...`、`file://`）、**禁止**用 `../` 跳出文档所在目录、**禁止**只列图路径不嵌图、**禁止**把文档配图扔进与文档不相干的全局目录。
+  - **vault 知识文档**（`.stand/docs/**`）同时遵守 `wiki-docs` 强制条款 ⑥（`<vault>/attachments/` 或 `<vault>/assets/` 的 vault 相对路径，校验器 `check_wiki_docs.py`）。
+- **无文档载体的纯聊天消息**（仅在对话中直接返回单图时）：才落数据根下 `plots/`（默认 `~/.stand/plots/`，运行时由 `PathUtil.dataRoot` 解析），供前端白名单服务（与引擎侧 `FileRefs.DataRootServedNamespaces` `src/main/scala/nebflow/core/tools/FileRefs.scala:135` 和 `NfFilePolicy.NfDataRootAllowlist` `src/main/scala/nebflow/gateway/NfFilePolicy.scala:152` 一致）。一旦有文档交付物，图必须随文档落盘并以相对路径内嵌正文。
 - 大图集（>20 张）：正文只嵌决策相关子集（对照拼图 `cmp-*`、逐项配对 `adj-*`），全量清单进附录 MANIFEST/index。
 
 ## 3. dark-mode 规范与 Card/Pop 嵌入约定

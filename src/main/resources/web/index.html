@@ -80,6 +80,7 @@
        token = 样张 v2 + token 规格页 E 表（品牌蓝/紫/几何材质档）；玻璃基底
        引用 sapphire.css 单源（sapphire 仍最后加载，同特异性胜出）。 -->
   <link rel="stylesheet" href="css/ask.css">
+  <link rel="stylesheet" href="css/botMode.css">
   <link rel="stylesheet" href="css/voice.css">
   <link rel="stylesheet" href="css/mermaid.css">
   <!-- ```human filter fence（人面子批 2026-10-30）：框内卡片 + 框外细节抽屉，
@@ -154,6 +155,7 @@
        --mfs-* / --mtap-* tokens; this sheet only derives from them, never
        redefines them). -->
   <link rel="stylesheet" href="css/mobile-todo-apple.css">
+  <link rel="stylesheet" href="css/todo-v2.css">
   <link rel="stylesheet" href="css/mobileSearchFlat.css">
   <!-- 时间滚轮选择器（time-wheel-picker 实施批 2026-11-03，作者令 22:16「把它补回来」
        + 22:20「编辑面也采用同款的滚轮」）：全站时间/日期类输入面的唯一交互单源。
@@ -805,11 +807,16 @@
         <button id="sidebar-toggle" class="panel-toggle-btn">
           <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
         </button>
+        <button id="bot-return-main-btn" class="bot-return-btn" type="button" hidden title="返回主会话">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+          <span>返回主会话</span>
+        </button>
         <!-- 上下文用量环（ctxring 批）已整链退役 —— 2026-10-23 作者令
              逐字「把桌面端的上下文用量显示也去掉」。本处不留挂载点；
              防复活钉：tests/remove-context-usage.spec.mjs。 -->
       </div>
       <div class="header-center">
+        <span id="bot-header-avatar" class="bot-header-avatar" hidden aria-hidden="true"></span>
         <span id="session-name"></span>
         <button id="memory-btn" class="memory-btn" title="Memory" hidden><i data-lucide="brain"></i></button>
       </div>
@@ -1011,6 +1018,7 @@
             <span class="t-icon" id="canvas-title-icon"></span>
             <span class="t-dot"></span>
             <span class="t-name" id="canvas-title-name"></span>
+            <span class="bu-header-status" id="canvas-bu-status" hidden></span>
           </span>
         </div>
         <div class="canvas-tab-bar" id="canvas-tab-bar"></div>

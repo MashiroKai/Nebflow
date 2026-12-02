@@ -1378,8 +1378,9 @@ private[gateway] object WsSessionChatHandlers:
     val name = json.hcursor.downField("name").as[String].getOrElse("New Session")
     val agentName = json.hcursor.downField("agentName").as[Option[String]].getOrElse(None)
     val folderId = json.hcursor.downField("folderId").as[Option[String]].getOrElse(None)
+    val sessionKind = json.hcursor.downField("sessionKind").as[Option[String]].getOrElse(None)
     sessionService
-      .createSession(name, agentName = agentName, folderId = folderId)
+      .createSession(name, agentName = agentName, folderId = folderId, sessionKind = sessionKind)
       .flatMap { meta =>
         // Send unified session list (all agents)
         val sendList = agentName match
@@ -1619,7 +1620,21 @@ private[gateway] object WsSessionChatHandlers:
                               owned.iterator
                                 .flatMap(n => nebflow.core.tools.AskHostLedger.pendingTakeoverId(n))
                                 .nextOption()
-                            WebSocketRoutes.BrowserWatchRow.of(mounted, sessions, pendingRequest)
+                            val windows = owned.flatMap { n =>
+                              val taking = nebflow.core.browser.BrowserSessions.takeoverRegistry.isTakingOver(n)
+                              nebflow.core.browser.BrowserSessions.livePageTargets(n).map { t =>
+                                val winPending = nebflow.core.tools.AskHostLedger.pendingTakeoverId(n, Some(t.id))
+                                WebSocketRoutes.WindowSummary(
+                                  session = n,
+                                  tabId = t.id,
+                                  title = t.title,
+                                  url = nebflow.core.browser.BrowserPolicy.redactUrl(t.url),
+                                  takingOver = taking,
+                                  pendingRequest = winPending
+                                )
+                              }
+                            }
+                            WebSocketRoutes.BrowserWatchRow.of(mounted, sessions, pendingRequest, windows)
                           }
                           .handleErrorWith(_ => IO.pure(WebSocketRoutes.BrowserWatchRow.None))
                       delegateTitleIO.flatMap { delegateTitle =>
@@ -1802,9 +1817,10 @@ private[gateway] object WsSessionChatHandlers:
     // ≤0 回落默认 50（今日行为逐字节不变），无 TTL、无丢弃、无常态限流。
     val limit = clampHistoryLimit(json.hcursor.downField("limit").as[Int].toOption)
     val beforeIndex = json.hcursor.downField("beforeIndex").as[Option[Int]].getOrElse(None)
+    val maxBytes = json.hcursor.downField("maxBytes").as[Option[Int]].getOrElse(None).filter(_ > 0)
     if sessionId.nonEmpty then
       (sharedResources.sessionStore
-        .getHistoryPage(sessionId, limit, beforeIndex)
+        .getHistoryPage(sessionId, limit, beforeIndex, maxBytes)
         .attempt
         .flatMap {
           case Right((msgs, total, offset, hasMore)) =>

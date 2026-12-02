@@ -158,3 +158,45 @@ class EventTaskServiceSpec extends CatsEffectSuite:
       )
     yield
       assert(res.isLeft)
+
+  test("HumanTodoStore.markForwarded preserves todo and EventTaskService.fireNow records summary (plus negative controls)"):
+    val nowMs = 1_764_672_000_000L
+    val routed = ListBuffer.empty[(String, AgentCommand.ExternalEvent)]
+    val store = new EventTaskStore(tempRoot / "event-tasks")
+    val todoStore = new HumanTodoStore(tempRoot / "human-todos")
+    val svc = new EventTaskService(
+      dispatcher = null,
+      store = store,
+      routeToAgent = (sid, ev) => IO.delay { routed += ((sid, ev)) }.void,
+      broadcast = _ => IO.unit,
+      sessionStore = fakeSessionStore(routed),
+      clock = () => nowMs,
+      bootAtMs = nowMs
+    )
+    val todo = HumanTodo.create("核对账单", listName = "工作", now = nowMs, id = "ht-fwd")
+    val ev = EventTask.create(
+      title = "每日汇报",
+      content = "汇报进度",
+      targetSessionId = "s1",
+      kind = EventTaskKind.Scheduled,
+      triggerSpec = EventTriggerSpec.Scheduled(nowMs + 60_000L, repeat = Some("daily")),
+      now = nowMs,
+      id = "ev-now"
+    )
+    for
+      _ <- resetRoot()
+      _ <- todoStore.create(todo)
+      fwdOpt <- todoStore.markForwarded("ht-fwd", "s1", "Spider · 主会话", nowMs)
+      missingFwd <- todoStore.markForwarded("non-existent", "s1", "Spider · 主会话", nowMs)
+      _ = assertEquals(missingFwd, None)
+      _ = assertEquals(fwdOpt.flatMap(_.forwardedToSessionId), Some("s1"))
+      _ = assertEquals(fwdOpt.flatMap(_.forwardedToLabel), Some("Spider · 主会话"))
+      allTodos <- todoStore.listAll()
+      _ = assertEquals(allTodos.map(_.id), List("ht-fwd"))
+      _ <- store.create(ev)
+      firedOpt <- svc.fireNow("ev-now")
+      missingFire <- svc.fireNow("non-existent")
+      _ = assertEquals(missingFire, None)
+      _ = assertEquals(firedOpt.flatMap(_.lastResultSummary), Some("已立即转发至 Spider（主会话）"))
+      _ = assertEquals(routed.size, 1)
+    yield ()

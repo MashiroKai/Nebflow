@@ -1783,7 +1783,9 @@ export function restoreFromBackendHistory(msgs, opts = {}) {
   // Processes a few elements per frame to avoid blocking the main thread.
   // 冷启动批⑤：单元素 try/catch 护栏 —— 一枚病态输入不再炸断整条 rAF 链
   // （修前 upgradeBatch 中途抛错 ⇒ 后续消息永久滞留原始 markdown 文本态）。
-  const BATCH_SIZE = 6;
+  const isBgFold = chat && chat.dataset && chat.dataset.nfBgFoldProcess === '1';
+  const BATCH_SIZE = isBgFold ? 1 : 6;
+  const scheduleUpgrade = isBgFold ? (fn) => setTimeout(fn, 16) : requestAnimationFrame;
   let ri = 0;
   function upgradeBatch() {
     const end = Math.min(ri + BATCH_SIZE, pendingRenders.length);
@@ -1799,13 +1801,13 @@ export function restoreFromBackendHistory(msgs, opts = {}) {
         const faced = el.dataset && el.dataset.nfDeferOutput === '1' && applyOutputFace(el, text);
         if (!faced) el.innerHTML = renderMarkdownWithMath(text, parseVoice, opts);
         if (opts?.report) renderTakeoverCards(el);
-        if (el.closest('#chat')) el.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
+        if (!isBgFold && el.closest('#chat')) el.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
       } catch (e) {
         el.textContent = text; // 回落纯文本（renderer 自身另有永不抛护栏，双保险）
       }
     }
     if (ri < pendingRenders.length) {
-      requestAnimationFrame(upgradeBatch);
+      scheduleUpgrade(upgradeBatch);
     } else if (followBottom) {
       chat.scrollTop = chat.scrollHeight;
       if (activeView) activeView.stream.scrollSnapped = true;
@@ -1816,7 +1818,7 @@ export function restoreFromBackendHistory(msgs, opts = {}) {
     }
   }
   if (pendingRenders.length > 0) {
-    requestAnimationFrame(upgradeBatch);
+    scheduleUpgrade(upgradeBatch);
   }
 }
 

@@ -487,7 +487,36 @@ case class SharedResources(
             )
         titlesIo
           .handleErrorWith(_ => IO.pure(Map.empty[String, String]))
-          .map(titles => nebflow.shared.SessionMeta.withTaskAttribution(base, attribution, titles))
+          .flatMap { titles =>
+            val withAttr = nebflow.shared.SessionMeta.withTaskAttribution(base, attribution, titles)
+            val botOrTemp = sessions.filter(m => m.sessionKind.exists(k => k == "bot" || k == "temp"))
+            if botOrTemp.isEmpty then IO.pure(withAttr)
+            else
+              import cats.syntax.traverse.*
+              botOrTemp
+                .traverse { m =>
+                  sessionStore
+                    .getHistoryPage(m.id, 10, None)
+                    .map { case (msgs, _, _, _) =>
+                      val lastTextOpt = msgs.reverseIterator.collectFirst {
+                        case ai: nebflow.shared.UiMessage.Ai if ai.text.trim.nonEmpty =>
+                          (ai.text, if ai.timestamp > 0L then ai.timestamp else m.updatedAt)
+                        case u: nebflow.shared.UiMessage.User if u.text.trim.nonEmpty =>
+                          (u.text, if u.timestamp > 0L then u.timestamp else m.updatedAt)
+                      }
+                      lastTextOpt.map { case (raw, ts) =>
+                        val cleaned = raw
+                          .replaceAll("</?report>", " ")
+                          .replaceAll("\\s+", " ")
+                          .trim
+                        val snippet = if cleaned.length > 80 then cleaned.take(80) + "…" else cleaned
+                        m.id -> (snippet, ts)
+                      }
+                    }
+                    .handleErrorWith(_ => IO.pure(None))
+                }
+                .map(opts => nebflow.shared.SessionMeta.withLastPreviews(withAttr, opts.flatten.toMap))
+          }
       }
     }
 

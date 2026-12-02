@@ -68,6 +68,7 @@ private[agent] object AgentProcessing:
             .withLatestUsage(result.usage.orElse(state.latestUsage))
             .withLastModel(result.model.orElse(state.lastModel))
             .withLlmFailRetries(0)
+            .withStreamDropRetries(0)
             .updateContextWindowIfNeeded(result.contextWindow)
           val isSubagent = depth > 0
           // Emit usageUpdate: use provider-reported tokens if available, otherwise
@@ -236,8 +237,27 @@ private[agent] object AgentProcessing:
           // shouldErrorFreeze=false 的 fatal 分支 ⇒ delegate FROZEN
           // reason=llm-failure（作者 2026-11-05 10:19 现场）。单点判据见
           // Fallback.isWaitingRetryableExhaustion（网络不可达 + 5xx 两面的并集）。
-          val networkWaitable = !state.isFlowNode && Fallback.isWaitingRetryableExhaustion(error)
-          if networkWaitable then
+          val isStreamDrop = Fallback.isStreamReadDrop(error)
+          val networkWaitable = !isStreamDrop && !state.isFlowNode && Fallback.isWaitingRetryableExhaustion(error)
+          if isStreamDrop && state.streamDropRetries < StreamDropRetryMax then
+            val retryState = state.withStreamDropRetries(state.streamDropRetries + 1)
+            val delayMs = effectiveStreamDropBackoffMs(retryState.streamDropRetries)
+            val resetFrame = AgentStreamEvent
+              .StreamReset("stream-drop-retry", retryState.streamDropRetries, StreamDropRetryMax)
+              .toJson(ctx.self.path.name, isSubagent = depth > 0, state.sessionId)
+            logAgentEvent(
+              agentDef,
+              depth,
+              state.sessionId,
+              state.sessionName,
+              "stream-drop-retry",
+              s"err=${Option(error.getMessage).getOrElse(error.getClass.getSimpleName).take(80)} " +
+                s"retry=${retryState.streamDropRetries}/$StreamDropRetryMax backoff=${delayMs}ms"
+            )
+            state.wsSend(resetFrame).handleErrorWith(_ => IO.unit) *>
+              IO.sleep(delayMs.millis) *>
+              pipeLlmCall(agentDef, resources, depth, parentRef, retryState, replyTo)
+          else if networkWaitable then
             val reason = FreezeReason.WaitingNetwork
             val waitRound = AgentActor.nextErrorFreezeCount(state, reason)
             val resumeInMs =
@@ -392,17 +412,30 @@ private[agent] object AgentProcessing:
             // 天然闭环）；同 reason 连续 ≥3 次 → 升级父干预（不直接 fatal）。
             // 保留 Permanent/Fatal（Timeout/EmptyStream/Auth/Format/ModelNotFound/
             // TurnBudgetExceeded/StuckAbort/context overflow）→ 下方 fatal 路径。
-            val errCls = Fallback.classifyError(error)
+            val effectiveError: Throwable =
+              if isStreamDrop then
+                val msg = s"重试 ${StreamDropRetryMax} 次仍断流: ${Option(error.getMessage).getOrElse(error.getClass.getSimpleName)}"
+                logAgentEvent(
+                  agentDef,
+                  depth,
+                  state.sessionId,
+                  state.sessionName,
+                  "stream-drop-exhausted",
+                  msg.take(120)
+                )
+                new StreamDropExhaustedException(msg, error)
+              else error
+            val errCls = Fallback.classifyError(effectiveError)
             // Flow-node supervision P2: flow nodes are exempt from ErrorFrozen —
             // a DAG is deterministic execution, there is no "wait for the
             // condition to clear" semantics. A retryable-exhausted stall fails
             // the turn (AgentError.retryable=true) so the flow executor's
             // Restart path checkpoint-resumes the node. Root/team agents keep
             // the v2 freeze-then-resume semantics for the same error class.
-            val shouldErrorFreeze = !state.isFlowNode && (error match
+            val shouldErrorFreeze = !state.isFlowNode && (effectiveError match
               // retryable 预算耗尽（attempts 全 overload/inactivity）：饱和或上游
               // 抖动可能恢复 → 冻结等待（与 llmFailureRetryable 同判定，单点来源）
-              case _: FallbackExhaustedError => AgentActor.llmFailureRetryable(error)
+              case _: FallbackExhaustedError => AgentActor.llmFailureRetryable(effectiveError)
               // 工具管道错误：工具链路问题，不是 provider 条件性错误 → 不冻结（原语义）
               case _: ToolPipelineError => false
               // Block 3 循环检测器 L1：turn 级终止，非条件性错误 → 不冻结
@@ -417,7 +450,7 @@ private[agent] object AgentProcessing:
               // 也不该等）照旧走 fatal，flow 节点豁免（Restart 链处置）不变。
               case _ => errCls.permanence != ErrorPermanence.Fatal)
             if shouldErrorFreeze then
-              val errReason = error match
+              val errReason = effectiveError match
                 case _: AllProvidersDownTimeout => FreezeReason.ProviderDown
                 case _ =>
                   errCls.reason match
@@ -441,7 +474,7 @@ private[agent] object AgentProcessing:
               // 退避到期自动续跑，续跑成功由 recordSuccess 发 recovered 收卡）。
               // provider-notice-card-unify 批（2026-11-23）：失败分类与窗口描述经
               // LlmFailureCard 单点投影——时段窗全受限出 `llm-schedule-window` 卡态。
-              (if nebflow.llm.LlmFailureSignal.isLlmClass(error) then
+              (if nebflow.llm.LlmFailureSignal.isLlmClass(effectiveError) then
                  state.sessionId.fold(IO.unit)(sid =>
                    state
                      .wsSend(
@@ -450,19 +483,19 @@ private[agent] object AgentProcessing:
                          agentDef.name,
                          // 卡片摘要/分类走 LlmFailureCard 单点投影（作者令 2026-11-29 18:45：
                          // 失败阶段 + 可证原因；跳过候选不写成调用失败；未知写未知）。
-                         nebflow.llm.LlmFailureCard.summaryOf(error),
+                         nebflow.llm.LlmFailureCard.summaryOf(effectiveError),
                          LlmFailureCard
-                           .failureClassOf(error, nebflow.llm.LlmFailureCard.reasonCardClass(errCls.reason)),
+                           .failureClassOf(effectiveError, nebflow.llm.LlmFailureCard.reasonCardClass(errCls.reason)),
                          LlmFailureCard.layerOf(depth, replyTo.isEmpty && parentRef.isDefined),
-                         LlmFailureCard.modelRefOf(error, agentDef.model.flatMap(_.preferred)),
-                         LlmFailureCard.windowDescOf(error).getOrElse(""),
-                         LlmFailureCard.noAttemptOf(error)
+                         LlmFailureCard.modelRefOf(effectiveError, agentDef.model.flatMap(_.preferred)),
+                         LlmFailureCard.windowDescOf(effectiveError).getOrElse(""),
+                         LlmFailureCard.noAttemptOf(effectiveError)
                        )
                      )
                      .handleErrorWith(_ => IO.unit)
                  )
                else IO.unit) *>
-                enterErrorFrozen(agentDef, resources, depth, parentRef, state, replyTo, errReason, resumeInMs, error)
+                enterErrorFrozen(agentDef, resources, depth, parentRef, state, replyTo, errReason, resumeInMs, effectiveError)
             else
               // 2026-11-02「循环检测误杀整批任务」批 ③：L1 终止路径的**交付面
               // 文本** = 终止原因 + 被终止那一轮已产出的助手输出（salvagedText）。
@@ -471,9 +504,9 @@ private[agent] object AgentProcessing:
               // 只写错误串，父会话/用户只看到 "loop-detected"。fullMessage 把
               // 「已完成的部分」并列进 AgentError.message（⇒ AgentEvent.Failed ⇒
               // NodeStarter FailOutcome ⇒ failNode 的 result 文件）与 WS error 帧。
-              val errorText = error match
+              val errorText = effectiveError match
                 case e: LoopDetectedError => e.fullMessage
-                case _ => error.getMessage
+                case _ => effectiveError.getMessage
               val agentError =
                 AgentError(
                   ctx.self.path.name,
@@ -481,11 +514,11 @@ private[agent] object AgentProcessing:
                   depth,
                   AgentErrorType.LlmFailed,
                   errorText,
-                  retryable = Some(AgentActor.llmFailureRetryable(error)),
+                  retryable = Some(AgentActor.llmFailureRetryable(effectiveError)),
                   // 判据单点：LlmFailureSignal（卡片批）。团队路径与 subtask 路径共读此位。
-                  llmClass = nebflow.llm.LlmFailureSignal.isLlmClass(error)
+                  llmClass = nebflow.llm.LlmFailureSignal.isLlmClass(effectiveError)
                 )
-              val errMsg = error match
+              val errMsg = effectiveError match
                 case e: FallbackExhaustedError =>
                   // visionfix (甲): the user-facing "images could not be sent"
                   // text is gated on whether THIS turn carried images, so the
@@ -510,7 +543,7 @@ private[agent] object AgentProcessing:
                   e.fullMessage
                 case _ =>
                   NebflowError.toUserMessage(
-                    NebflowError.Internal(Option(error.getMessage).getOrElse("internalError"))
+                    NebflowError.Internal(Option(effectiveError.getMessage).getOrElse("internalError"))
                   )
               for
 

@@ -99,7 +99,7 @@ object AskEditTool extends Tool:
   override def name: String = Name
 
   override def description: String =
-    """Apply a search-and-replace edit with Canvas inline diff review. Changes are written immediately; rejection reverts them. Ordinary Edit is also available for general file edits."""
+    """Preferred tool for search-and-replace edits on the bound document in Ask mode, with Canvas inline diff review. Changes are written immediately; rejection reverts them."""
 
   override def inputSchema: JsonObject = JsonObject(
     "type" -> "object".asJson,
@@ -205,7 +205,7 @@ object AskWriteTool extends Tool:
   override def name: String = Name
 
   override def description: String =
-    """Rewrite an existing text file with Canvas inline diff review. Changes are written immediately; rejection reverts them. Ordinary Write is also available for general file writes."""
+    """Preferred tool for rewriting the bound document in Ask mode, with Canvas inline diff review. Changes are written immediately; rejection reverts them."""
 
   override def inputSchema: JsonObject = JsonObject(
     "type" -> "object".asJson,

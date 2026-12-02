@@ -403,10 +403,18 @@ export function consumeApplied(msg) {
   if (!sid) return;
   const st = upsertFromWire(sid, msg);
   if (st && st.hunks.length) {
-    if (tabDiffViews.has(sid)) remountTabDiff(sid);
-    else ensureTab(sid);
+    if (tabDiffViews.has(sid)) {
+      remountTabDiff(sid);
+    } else {
+      ensureTab(sid);
+      if (st.path) refreshFileTabByPath(st.path, { force: true });
+    }
     syncDiffEntryGate();
-  } else if (st) { render(sid); syncDiffEntryGate(); }
+  } else if (st) {
+    render(sid);
+    if (st.path && !tabDiffViews.has(sid)) refreshFileTabByPath(st.path, { force: true });
+    syncDiffEntryGate();
+  }
 }
 
 /** askEditResolved：done（review 空则收页签 + 重载文件页签）／error（冲突条）。 */
