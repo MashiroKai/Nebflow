@@ -3,10 +3,12 @@ package nebflow.gateway
 import cats.effect.IO
 import io.circe.parser.parse
 import nebflow.cli.GatewayClient
+import nebflow.net.HttpFaces
 
-import java.net.{HttpURLConnection, Proxy, URI, URLEncoder}
+import java.net.{HttpURLConnection, URI, URLEncoder}
 import java.nio.charset.StandardCharsets
 
+import scala.concurrent.duration.*
 import scala.util.Using
 
 /**
@@ -19,13 +21,18 @@ object LocalConsoleUrl:
     val base = URI.create(localUrl)
     require(base.getScheme == "http" && Set("localhost", "127.0.0.1", "[::1]").contains(base.getHost))
     require(base.getRawUserInfo == null && base.getRawQuery == null && base.getRawFragment == null)
-    val conn = base
-      .resolve("/api/auth/console-ticket")
-      .toURL
-      .openConnection(Proxy.NO_PROXY)
+    // 打开构造经统一出站网络层（阶段 3 第三批收编）：NoProxy 显式恒直连＋1500/1500
+    // 超时逐字承接（打开即设的调用序与第一批九腿同口径）；请求方法/头/流消费留腿。
+    val conn = HttpFaces
+      .urlConnection(
+        HttpFaces.UrlConnRequest(
+          base.resolve("/api/auth/console-ticket").toURL,
+          Some(1500.millis),
+          Some(1500.millis),
+          HttpFaces.UrlProxyFace.NoProxy
+        )
+      )
       .asInstanceOf[HttpURLConnection]
-    conn.setConnectTimeout(1500)
-    conn.setReadTimeout(1500)
     conn.setInstanceFollowRedirects(false)
     conn.setRequestMethod("POST")
     conn.setRequestProperty("Authorization", s"Bearer $token")
