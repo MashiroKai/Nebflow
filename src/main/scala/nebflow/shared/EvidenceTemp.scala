@@ -25,8 +25,26 @@ object EvidenceTemp:
   private val owner = UUID.randomUUID().toString
   private val ownedRoots = scala.collection.mutable.Map.empty[Path, (Path, AnyRef)]
 
+  /**
+   * 进程内根的身份：POSIX 用 fileKey（dev/ino，防符号链接换体）；Windows NTFS 的 fileKey()
+   * 返回 null，退化用 real-path 字符串（同一 JVM 内该目录身份已由 toRealPath 固定）。修复
+   * 基点缺陷：Windows 上 createBatch 因 fileKey 恒 null 而全线不可用（EvidenceTempSpec 7/8 红）。
+   */
+  private def identityOf(path: Path, attrs: java.nio.file.attribute.BasicFileAttributes): AnyRef =
+    val key = attrs.fileKey()
+    if key != null then key else path.toString
+
   private def ownedRoot(create: Boolean): Option[Path] = synchronized {
     val tmp = tempRoot
+    def createRoot(): Option[Path] =
+      Files.createDirectories(tmp)
+      val root = Files.createTempDirectory(tmp, s"$Namespace-process-").toRealPath()
+      val key = identityOf(
+        root,
+        Files.readAttributes(root, classOf[java.nio.file.attribute.BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+      )
+      ownedRoots.put(tmp, (root, key))
+      Some(root)
     ownedRoots.get(tmp) match
       case Some((root, key)) =>
         val attrs = scala.util
@@ -34,17 +52,14 @@ object EvidenceTemp:
             Files.readAttributes(root, classOf[java.nio.file.attribute.BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
           )
           .toOption
-        attrs.filter(a => a.isDirectory && a.fileKey() != null && a.fileKey() == key).map(_ => root)
-      case None if create =>
-        Files.createDirectories(tmp)
-        val root = Files.createTempDirectory(tmp, s"$Namespace-process-").toRealPath()
-        val key = Files
-          .readAttributes(root, classOf[java.nio.file.attribute.BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
-          .fileKey()
-        require(key != null, "evidence root identity unavailable")
-        ownedRoots.put(tmp, (root, key))
-        Some(root)
-      case None => None
+        // 修复基点缺陷：失效命中（根被外部清走/身份不符）原实现直接产出 None，
+        // 此后的 createBatch 恒「evidence root unavailable」——改为清缓存后重建。
+        attrs.collect { case a if a.isDirectory && identityOf(root, a) == key => root } match
+          case Some(valid)    => Some(valid)
+          case None if create => ownedRoots.remove(tmp); createRoot()
+          case None           => None
+      case None if create => createRoot()
+      case None           => None
     end match
   }
 

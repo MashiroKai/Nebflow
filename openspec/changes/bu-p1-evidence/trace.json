@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "change": "bu-p1-evidence",
+  "mappings": [
+    {
+      "requirement": "BEV-REQ-001",
+      "scenario": "BEV-SCN-001",
+      "implementation": [
+        "src/main/scala/nebflow/core/browser/BrowserEvidence.scala",
+        "src/main/scala/nebflow/core/browser/BrowserSessions.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/browser/BrowserEvidenceSpec.scala", "name": "evidencePng：manifest.json 在、无 .active、字节一致、段形状 browser-use/screenshot-…/名带会话"}
+      ]
+    },
+    {
+      "requirement": "BEV-REQ-002",
+      "scenario": "BEV-SCN-002",
+      "implementation": [
+        "src/main/scala/nebflow/core/browser/BrowserEvidence.scala",
+        "src/main/scala/nebflow/core/browser/BrowserSessions.scala",
+        "src/main/scala/nebflow/core/browser/BrowserDownloadBatch.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/browser/BrowserEvidenceSpec.scala", "name": "evidenceCopy：副本字节一致＋manifest 在＋无 .active；源文件原样"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserEvidenceSpec.scala", "name": "批对账记录 evidence 字段：toJson/decode 随状态文件往返"}
+      ]
+    },
+    {
+      "requirement": "BEV-REQ-003",
+      "scenario": "BEV-SCN-003",
+      "implementation": [
+        "src/main/scala/nebflow/shared/EvidenceTemp.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/shared/EvidenceTempSpec.scala", "name": "shared legacy namespace is never swept"},
+        {"path": "src/test/scala/nebflow/shared/EvidenceTempSpec.scala", "name": "sweep refuses manifest belonging to another project or process"},
+        {"path": "src/test/scala/nebflow/shared/EvidenceTempSpec.scala", "name": "sweep removes a symlink without traversing its external target"},
+        {"path": "src/test/scala/nebflow/shared/EvidenceTempSpec.scala", "name": "create batch and explicitly promote with provenance and checksum metadata"},
+        {"path": "src/test/scala/nebflow/shared/EvidenceTempSpec.scala", "name": "sweep deletes only expired, inactive batches with valid manifests"},
+        {"path": "src/test/scala/nebflow/shared/EvidenceTempSpec.scala", "name": "sweep is fail-closed: an expired, inactive batch WITHOUT a manifest is never reclaimed"},
+        {"path": "src/test/scala/nebflow/shared/EvidenceTempSpec.scala", "name": "rejects path traversal and missing retention reason"},
+        {"path": "src/test/scala/nebflow/shared/EvidenceTempSpec.scala", "name": "producer lifecycle: active batches survive sweeps, finished ones age out, promotions persist"}
+      ]
+    }
+  ]
+}

@@ -449,7 +449,7 @@ object BrowserSessions:
       "var okT=!t||b.indexOf(t)>=0;var okU=!u||location.href.indexOf(u)>=0;return okT&&okU;})(" +
       t + "," + u + ")"
 
-  private def stamp(): String =
+  private[browser] def stamp(): String =
     DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS").format(java.time.LocalDateTime.now)
 
   private[browser] def writePrivateScreenshot(file: Path, bytes: Array[Byte]): Unit =
@@ -461,7 +461,11 @@ object BrowserSessions:
     else Files.write(file, bytes)
     ()
 
-  /** browser_screenshot：PNG 落盘到 screenshots/<session>/，返回绝对路径（视觉判定请用 Read 打开）。 */
+  /**
+   * browser_screenshot：PNG 落盘到 stand-evidence 命名空间（manifest 契约＋7 天 TTL 可清扫），
+   * 返回绝对路径（视觉判定请用 Read 打开）。取证批次写入失败时兜底回旧 screenshots/<session>/
+   * 目录（browser-use home），如实降级、不让截图动词整体失败。
+   */
   def screenshot(name: String, fullPage: Boolean, home: Path = homeRoot()): String =
     val h = existing(name, home)
     val res = h.page.send(
@@ -470,11 +474,14 @@ object BrowserSessions:
       30.seconds
     )
     val data = res.hcursor.get[String]("data").getOrElse(throw new IllegalStateException("截图无数据"))
-    val dir = home.resolve("screenshots").resolve(name)
-    Files.createDirectories(dir)
-    val file = dir.resolve(stamp() + ".png")
-    writePrivateScreenshot(file, Base64.getDecoder.decode(data))
-    file.toAbsolutePath.toString
+    val bytes = Base64.getDecoder.decode(data)
+    Try(BrowserEvidence.evidencePng(name, bytes)).getOrElse {
+      val dir = home.resolve("screenshots").resolve(name)
+      Files.createDirectories(dir)
+      val file = dir.resolve(stamp() + ".png")
+      writePrivateScreenshot(file, bytes)
+      file
+    }.toAbsolutePath.toString
 
   /**
    * 文件快照：名字 → (大小, mtime)。按名字比较会漏掉「同名覆盖」的新下载（上次运行留下的同名文件），
@@ -511,7 +518,11 @@ object BrowserSessions:
       val before = listFiles(staging)
       clickAt(h, backendIdOf(h, ref))
       awaitDownload(staging, before, timeoutMs) match
-        case Some(p) => s"downloaded ${p.toAbsolutePath} (${Files.size(p)} bytes)"
+        case Some(p) =>
+          val base = s"downloaded ${p.toAbsolutePath} (${Files.size(p)} bytes)"
+          BrowserEvidence.evidenceCopy("download", p, p.getFileName.toString) match
+            case Some(ev) => s"$base\nevidence ${ev.toAbsolutePath}"
+            case None     => s"$base\nevidence copy failed"
         case None =>
           throw new IllegalStateException(downloadTimeoutMsg(timeoutMs))
     }
@@ -599,14 +610,20 @@ object BrowserSessions:
             case Some(p) =>
               val size = Files.size(p)
               val head = Try(new String(headBytes(p, 16), StandardCharsets.ISO_8859_1)).getOrElse("")
+              val (ev, evNote) =
+                BrowserEvidence.evidenceCopy("download", p, s"${item.id}-${p.getFileName.toString}") match
+                  case Some(e) => (Some(e.toAbsolutePath.toString), "")
+                  case None    => (None, "；evidence 副本失败")
               BrowserDownloadBatch.validate(size, head, item) match
                 case None =>
                   BrowserDownloadBatch.ItemRecord(
-                    idx, item.id, "-", "SUCCESS", s"attempt=$attempt", Some(p.toAbsolutePath.toString), size, attempt
+                    idx, item.id, "-", "SUCCESS", s"attempt=$attempt$evNote",
+                    Some(p.toAbsolutePath.toString), size, attempt, ev
                   )
                 case Some(reason) =>
                   BrowserDownloadBatch.ItemRecord(
-                    idx, item.id, "-", "INVALID_PDF", reason, Some(p.toAbsolutePath.toString), size, attempt
+                    idx, item.id, "-", "INVALID_PDF", s"$reason$evNote",
+                    Some(p.toAbsolutePath.toString), size, attempt, ev
                   )
             case None =>
               pageTerminal(name, h, item, idx, attempt, downloadTimeoutMsg(timeoutMs))
