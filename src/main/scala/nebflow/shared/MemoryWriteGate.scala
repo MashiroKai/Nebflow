@@ -185,17 +185,31 @@ object MemoryWriteGate:
       case "user" => s"${PathUtil.dataRootRenderValue}/User.md"
       case "agent" => s"${PathUtil.dataRootRenderValue}/Soul.md"
       case other => path.toString
+    val isPersona = target == "user" || target == "agent"
+    val actionHint =
+      if isPersona then "Delete non-persona content first, then write"
+      else "Consolidate first, then write"
+    val trimHint =
+      if isPersona then
+        "Soul.md and User.md hold persona only — delete non-persona content (working notes, lessons, incident records, task state) rather than consolidating."
+      else
+        "Trim stale/duplicate entries in place."
     s"""$path would reach $bytes bytes ($pct of the $hard-byte hard budget for target='$target'), so the write was refused; $label is untouched.
        |Budget is enforced on the WRITE side (injection is never truncated — an over-budget memory taxes every future session instead).
-       |Consolidate first, then write. Largest sections:
+       |$actionHint. Largest sections:
        |${MemoryBudget.topSections(newContent)}
-       |Trim stale/duplicate entries in place.
-       |If this write only shrinks the file, it stays exempt from the hard cap — retry as an in-place shrink (delete stale `- ` entries or rewrite the largest `## ` section down). (${Code.Budget})""".stripMargin
+       |$trimHint
+       |If this write only shrinks the file, it stays exempt from the hard cap — retry as an in-place shrink (delete non-persona or stale `- ` entries, or rewrite the largest `## ` section down). (${Code.Budget})""".stripMargin
 
   end budgetDetail
 
   private def warnDetail(target: String, path: os.Path, bytes: Long, soft: Long, hard: Long): String =
+    val nextAction =
+      if target == "user" || target == "agent" then
+        "Delete any non-persona content this turn (memory-consolidation skill)."
+      else
+        "Schedule a consolidation pass this turn or at the next lifecycle node."
     s"$WarnMarker target='$target' $path is now $bytes bytes (over the 80% soft line of $soft bytes; hard budget $hard) — " +
-      "the write was allowed. Schedule a consolidation pass this turn or at the next lifecycle node."
+      s"the write was allowed. $nextAction"
 
 end MemoryWriteGate

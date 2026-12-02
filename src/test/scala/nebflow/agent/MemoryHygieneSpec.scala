@@ -67,6 +67,8 @@ class MemoryHygieneSpec extends FunSuite:
     assert(n.contains("41000 bytes"), "列明当前字节")
     assert(n.contains(s"${MemoryBudget.UserSoftBytes}"), "列明软线")
     assert(n.contains("THIS TURN"), "当轮安排整理")
+    assert(n.contains("Delete non-persona content"), "新口径：处理动作是删掉非形象内容")
+    assert(!n.contains("Schedule a consolidation pass"), "不再要求做归并整理")
 
   test("notice: agent 文件 >24KB 同样升级"):
     val agentBig = Some("x" * 24577) // > 24KB 软线

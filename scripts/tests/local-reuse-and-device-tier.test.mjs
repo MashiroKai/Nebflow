@@ -67,6 +67,8 @@ function setupBrowserEnv({
   makeEl('panel-sessions').classList.add('active');
   makeEl('panel-messages');
   makeEl('explorer-section');
+  makeEl('sidebar');
+  makeEl('sidebar-toggle');
   makeEl('files-btn').classList.add('active');
   makeEl('messages-btn');
   makeEl('projects-btn');
@@ -240,9 +242,12 @@ test('deviceTier: hidden heavy features have 0 visible buttons/entries on remote
   assert.equal(env1.elMap.get('nf-remote-explorer-card'), undefined, 'must not render collapsed card');
   assert.equal(env1.elMap.get('panel-sessions').hidden, true);
   assert.equal(env1.elMap.get('panel-messages').classList.contains('active'), true);
+  assert.equal(env1.elMap.get('sidebar').hidden, true, 'remote-lite desktop must hide #sidebar');
+  assert.equal(env1.elMap.get('sidebar').getAttribute('aria-hidden'), 'true');
+  assert.equal(env1.elMap.get('sidebar-toggle').hidden, true, 'remote-lite desktop must hide #sidebar-toggle');
   assert.equal(env1.classSet.has('nf-tier-remote-lite'), true);
 
-  // 2. Remote + granted -> remote-with-stand, all buttons visible
+  // 2. Remote + granted -> remote-with-stand, all buttons & sidebar restored
   const env2 = setupBrowserEnv({
     hostname: 'app.stand.ai',
     protocol: 'https:',
@@ -256,8 +261,10 @@ test('deviceTier: hidden heavy features have 0 visible buttons/entries on remote
   assert.equal(dt2.getDeviceTier(), 'remote-with-stand');
   assert.equal(dt2.canUseChatSearch(), true);
   assert.equal(countVisible(env2.elMap), hiddenIds.length);
+  assert.equal(env2.elMap.get('sidebar').hidden, false, 'remote-with-stand must restore #sidebar');
+  assert.equal(env2.elMap.get('sidebar-toggle').hidden, false, 'remote-with-stand must restore #sidebar-toggle');
 
-  // 3. Mobile + remote prompt -> mobile: ALL hidden feature buttons count = 0
+  // 3. Mobile + remote prompt -> mobile: ALL hidden feature buttons count = 0, #sidebar unaffected by deviceTier
   const env3 = setupBrowserEnv({
     hostname: 'app.stand.ai',
     protocol: 'https:',
@@ -271,9 +278,10 @@ test('deviceTier: hidden heavy features have 0 visible buttons/entries on remote
   assert.equal(dt3.getDeviceTier(), 'mobile');
   assert.equal(dt3.canUseChatSearch(), false);
   assert.equal(countVisible(env3.elMap), 0, 'mobile must have 0 visible hidden-feature buttons');
+  assert.equal(env3.elMap.get('sidebar').hidden, false, 'mobile #sidebar must remain unaffected by deviceTier');
   assert.equal(env3.classSet.has('nf-tier-mobile'), true);
 
-  // 4. Local origin -> local, all buttons visible
+  // 4. Local origin -> local, all buttons & sidebar visible
   const env4 = setupBrowserEnv({
     hostname: '127.0.0.1',
     protocol: 'http:',
@@ -287,8 +295,11 @@ test('deviceTier: hidden heavy features have 0 visible buttons/entries on remote
   assert.equal(dt4.getDeviceTier(), 'local');
   assert.equal(dt4.canUseChatSearch(), true);
   assert.equal(countVisible(env4.elMap), hiddenIds.length);
+  assert.equal(env4.elMap.get('sidebar').hidden, false, 'local must restore #sidebar');
+  assert.equal(env4.elMap.get('sidebar-toggle').hidden, false, 'local must restore #sidebar-toggle');
 
-  // 5. Negative control: must NOT regress to "收起 + 展开完整功能" card or nf-explorer-expanded
+  // 5. Negative control: must NOT regress to "收起 + 展开完整功能" card or nf-explorer-expanded,
+  //    and remote-lite must hide #sidebar & sidebar col-resizer without hiding them in full tiers
   const deviceTierSrc = readFileSync(join(ROOT, 'src/main/resources/web/js/deviceTier.js'), 'utf8');
   const splitCssSrc = readFileSync(join(ROOT, 'src/main/resources/web/css/split.css'), 'utf8');
   assert.ok(!deviceTierSrc.includes('nf-remote-explorer-card'), 'must not contain nf-remote-explorer-card');
@@ -296,4 +307,8 @@ test('deviceTier: hidden heavy features have 0 visible buttons/entries on remote
   assert.ok(!deviceTierSrc.includes('manualExplorerExpanded'), 'must not contain manualExplorerExpanded');
   assert.ok(!splitCssSrc.includes('nf-explorer-expanded'), 'split.css must not use nf-explorer-expanded');
   assert.ok(!splitCssSrc.includes('nf-remote-explorer-card'), 'split.css must not style nf-remote-explorer-card');
+  assert.ok(splitCssSrc.includes('html.nf-tier-remote-lite #sidebar'), 'split.css must hide #sidebar in remote-lite');
+  assert.ok(splitCssSrc.includes('html.nf-tier-remote-lite .col-resizer[data-left="sidebar"]'), 'split.css must hide sidebar resizer in remote-lite');
+  assert.ok(!splitCssSrc.includes('html.nf-tier-local #sidebar'), 'negative control: must not hide #sidebar in local tier');
+  assert.ok(!splitCssSrc.includes('html.nf-tier-remote-stand #sidebar'), 'negative control: must not hide #sidebar in remote-with-stand tier');
 });
