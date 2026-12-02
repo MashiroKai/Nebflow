@@ -142,7 +142,37 @@ object HttpFaces:
 
   private val httpClients = new ConcurrentHashMap[HttpPolicy, HttpClient]()
   private val sttpBackends = new ConcurrentHashMap[HttpPolicy, SyncBackend]()
+  private val registeredPolicies = new ConcurrentHashMap[String, HttpPolicy]()
   private val constructions = new AtomicLong(0L)
+
+  private def proxyFaceShape(face: HttpProxyFace): String = face match
+    case HttpProxyFace.Bypass => "bypass"
+    case HttpProxyFace.JdkDefault => "jdk-default"
+    case HttpProxyFace.Selector(_) => "selector"
+    case HttpProxyFace.JdkDefaultSelector => "jdk-default-selector"
+    case HttpProxyFace.Explicit(h, p) => s"explicit($h:$p)"
+
+  /** 各腿 LegFact 快照（阶段 4 收口：所有经 [[buildClient]] 构造的策略腿并入 [[NetLayerDiagnostics]]）。 */
+  def legFacts: List[NetLayerDiagnostics.LegFact] =
+    import scala.jdk.CollectionConverters.*
+    registeredPolicies
+      .values()
+      .asScala
+      .toList
+      .map { p =>
+        val via = p.proxyFace match
+          case HttpProxyFace.Explicit(h, port) => s"$h:$port"
+          case _ => "-"
+        NetLayerDiagnostics.LegFact(
+          policy = p.name,
+          legs = s"http(${proxyFaceShape(p.proxyFace)})",
+          currentLeg = "http",
+          viaProxy = via,
+          fallback = "idle",
+          streak = 0
+        )
+      }
+      .sortBy(_.policy)
 
   /**
    * 观测缝（spec 用；原 `OutboundHttpClients.constructedClients` 语义）：本面累计
@@ -166,6 +196,7 @@ object HttpFaces:
   /** 单一构造点：JDK client 的全部拨号形态从这里出（闸的层内白名单）。 */
   private[net] def buildClient(policy: HttpPolicy): HttpClient =
     constructions.incrementAndGet()
+    registeredPolicies.putIfAbsent(policy.name, policy)
     val b = HttpClient.newBuilder()
     policy.version.foreach(v => b.version(v))
     policy.followRedirects.foreach(r => b.followRedirects(r))

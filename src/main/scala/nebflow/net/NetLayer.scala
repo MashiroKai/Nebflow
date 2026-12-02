@@ -36,6 +36,14 @@ trait NetLayer:
   /** 阶段 0b 诊断查询读数面：每策略一行腿状态快照（装配腿表／最近选腿／回退态／连败数）。 */
   def legFacts: List[NetLayerDiagnostics.LegFact]
 
+  /** 阶段 4 收口：诊断自检面（吸收原 LoopbackProbes；不进 HealthMonitor 台账）。 */
+  def selfCheck: NetLayerSelfCheck
+
+/** 层内自检面：本机回环进程存活/健康探测。 */
+trait NetLayerSelfCheck:
+  def portListening(port: Int): Boolean
+  def healthzOk(port: Int): Boolean
+
 /** 一次拨号的层内产物：生效腿 + 代理地址 + 成败回执面。 */
 trait NetStream:
   /** 本次生效腿（直连腿 / 备腿）。 */
@@ -102,7 +110,7 @@ final case class DefaultNetLayer(
     case Route.Auto(_) => "auto"
 
   override def legFacts: List[NetLayerDiagnostics.LegFact] =
-    policyLegs
+    val streamFacts = policyLegs
       .values()
       .asScala
       .toList
@@ -121,8 +129,28 @@ final case class DefaultNetLayer(
           streak = streak
         )
       }
-      .toList
-      .sortBy(_.policy)
+    val seen = streamFacts.iterator.map(_.policy).toSet
+    val httpFacts = HttpFaces.legFacts.filterNot(f => seen.contains(f.policy))
+    (streamFacts ++ httpFacts).sortBy(_.policy)
+
+  override val selfCheck: NetLayerSelfCheck = new NetLayerSelfCheck:
+    override def portListening(port: Int): Boolean =
+      val s = new java.net.Socket()
+      try
+        s.connect(new java.net.InetSocketAddress("127.0.0.1", port), 1500)
+        true
+      catch case _: Exception => false
+      finally scala.util.Try(s.close())
+
+    override def healthzOk(port: Int): Boolean =
+      val client = HttpFaces.bareClient(HttpProxyFace.JdkDefault)
+      val req = java.net.http.HttpRequest
+        .newBuilder(java.net.URI.create(s"http://127.0.0.1:$port/healthz"))
+        .timeout(java.time.Duration.ofSeconds(2))
+        .GET()
+        .build()
+      val resp = client.send(req, java.net.http.HttpResponse.BodyHandlers.ofString())
+      resp.statusCode() / 100 == 2 && resp.body().contains("\"ok\":true")
 
   private def fallbackFor(policy: StreamPolicy): DirectProxyFallback =
     fallbacks.computeIfAbsent(
