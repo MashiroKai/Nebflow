@@ -232,6 +232,18 @@ object Defaults:
   val TimeDisciplineRule: String = PromptCatalog.Shared.TimeDisciplineRule
 
   /**
+   * 动态插件加载用法节（dynload-layer2 批，作者令三连：02:02→02:22「两层」→
+   * 08:12「使用cli来查询和加载…在system prefix里教如何使用」→ 08:27「动态加载的
+   * 单位是插件」）。段体 = 本常量——**所有会话同一份、逐字节稳定**（改令硬约束：
+   * 不随挂载情况变化，缓存友好）；注入面 = `PromptSections` order-380 条件段
+   * （条件 = `dynload.agentLoad.enabled`，默认开）。静态体落 systemStable
+   * （生命周期节点重建时携带）。约 70 tokens。
+   */
+  val DynamicPluginLoadRule: String =
+    """── Dynamic plugin loading ──
+      |Plugins extend your capabilities (tools, skills, MCP servers). Mounted plugins are ready to use; other installed plugins are NOT preloaded. Run `stand plugin available` to list installed-but-unmounted plugins for this session (pass --json for machine-readable output), and `stand plugin mount <name>` to mount one — mounting asks the user for confirmation via a permission card and takes effect from your NEXT turn (tools appear in your tools array then). Only call tools that appear in your tools array; never fabricate tool names.""".stripMargin
+
+  /**
    * A 段（等待屏障）开关：delegate 会话结束回合时存在未结等待型后台作业 ⇒
    * 不终态化（hold + 完成通知唤醒 + 复检），对齐 Project node 完成闸语义。
    * 默认 **true**（作者令本体行为）；现读 prop `nebflow.delegate.completionHold.enabled`
