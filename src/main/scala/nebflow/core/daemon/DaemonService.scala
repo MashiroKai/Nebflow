@@ -620,13 +620,10 @@ final class DaemonService(
    * SocketChannel performs a real handshake: refused stays refused.
    */
   private def probePort(port: Int): Boolean =
-    // 统一出站网络层（阶段 3 第二批，2026-12-02）：`SocketChannel.open()` 构造点
-    // 进层——`SocketFaces.channelConnect` 逐字承接（open→connect(500ms)→close、
-    // 异常读 false；SocketChannel 真握手渠道保留＝phantom-::1 语义不变）。
-    // 下两行连写两次是 600f1a6a8 既有形态（首行值被丢弃、次行返回）——
-    // 行为逐字节不变批原样保留，重复清理归阶段 4 行为收口候选。
+    // 统一出站网络层（阶段 3/4 收编）：`SocketChannel.open()` 经 `SocketFaces.channelConnect`
+    // （open→connect(500ms)→close、异常读 false；SocketChannel 真握手保留＝phantom-::1）。
+    // 阶段 4 清旧：移除 600f1a6a8 遗留的冗余首行探测（原首行值被丢弃，现单次探测返回）。
     def tryConnect(host: String): Boolean = nebflow.net.SocketFaces.channelConnect(host, port, 500)
-    tryConnect("127.0.0.1") || tryConnect("::1")
     tryConnect("127.0.0.1") || tryConnect("::1")
 
   private def getPid(process: Process): Option[Long] =

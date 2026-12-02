@@ -126,7 +126,7 @@ test('W1 (A4 前端半) 围观签只读解剖：无围观中文字/共享缩放�
   await expect(pane(page).locator('.nf-watch-notice')).toBeHidden();
   await expect(pane(page).locator('.takeover-zoom-in')).toHaveCount(0);
   await expect(pane(page).locator('.takeover-zoom-out')).toHaveCount(0);
-  await expect(pane(page).locator('.canvas-zoom-bar')).toHaveCount(1);
+  await expect(pane(page).locator('.takeover-zoom')).toHaveCount(1);
   await expect(pane(page).locator('.takeover-viewport.canvas-safe-top')).toHaveCount(1);
   await expect(pane(page).locator('img.takeover-image')).toHaveCount(1);
   // 输入族不渲染（DOM 里无此通道——不是藏起来）：元素选择/键盘/文字输入/平移/

@@ -43,6 +43,7 @@ import { avatarNodeFor } from './avatarRender.js';
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
 import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
 import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
+import { canUseChatSearch } from './deviceTier.js';
 // 🔴 搜索面板（`js/chatSearch.js`）**不静态引**：它是全仓最重的一张面（chat / card
 // registry / 媒体索引…），且本仓静态环闸要求 Profile 面不得新增静态边 ⇒ 点击时
 // 动态 import（与 `mobile/navController.js` 开搜索页、`messages.js` 开本面同一条纪律）。
@@ -506,29 +507,31 @@ export async function openFriendProfile(friend) {
   //       开前先收本面（面板是页级浮层，两面叠着会抢焦点/滚动容器）。
   //       3(b) 会话内独立搜索批（2026-11-06 作者令）：会话窗内搜索**只搜当前会话**
   //       （scope 隔离，不串全局）⇒ 开面板时带上本主体的会话身份（convScope）。
-  body.appendChild(navRow({
-    labelKey: 'profile.searchMessages',
-    node: 'search',
-    onClick: () => {
-      const scope = convScopeForCurrent();
-      closeProfile();
-      // 手机层走搜索**页**（C5 实证批 2026-11-06）：body 级 overlay 在页面世界是
-      // pointer-events:none 的状态载体（mobileLayer.css 遮罩/指针全退族），直开 =
-      // 面可见但点不可交互 ⇒ stageConvScope + pushPage('search')（overlay 收编进
-      // 页体后可交互；页栈顺序 = 搜索页盖会话页；scope 由页面激活的
-      // openSearchModal() 无参一次性消费）。桌面 = 既有直开路径零变化。
-      if (isMobileLayer()) {
+  if (canUseChatSearch()) {
+    body.appendChild(navRow({
+      labelKey: 'profile.searchMessages',
+      node: 'search',
+      onClick: () => {
+        const scope = convScopeForCurrent();
+        closeProfile();
+        // 手机层走搜索**页**（C5 实证批 2026-11-06）：body 级 overlay 在页面世界是
+        // pointer-events:none 的状态载体（mobileLayer.css 遮罩/指针全退族），直开 =
+        // 面可见但点不可交互 ⇒ stageConvScope + pushPage('search')（overlay 收编进
+        // 页体后可交互；页栈顺序 = 搜索页盖会话页；scope 由页面激活的
+        // openSearchModal() 无参一次性消费）。桌面 = 既有直开路径零变化。
+        if (isMobileLayer()) {
+          void import('./chatSearch.js')
+            .then((m) => { m.stageConvScope(scope); return import('./mobile/navController.js'); })
+            .then((nav) => { nav.pushPage('search'); })
+            .catch((e) => console.debug('[profileFace] open search failed', e && e.message));
+          return;
+        }
         void import('./chatSearch.js')
-          .then((m) => { m.stageConvScope(scope); return import('./mobile/navController.js'); })
-          .then((nav) => { nav.pushPage('search'); })
+          .then((m) => m.openSearchModal(scope || undefined))
           .catch((e) => console.debug('[profileFace] open search failed', e && e.message));
-        return;
-      }
-      void import('./chatSearch.js')
-        .then((m) => m.openSearchModal(scope || undefined))
-        .catch((e) => console.debug('[profileFace] open search failed', e && e.message));
-    },
-  }));
+      },
+    }));
+  }
 
   //    ② ③ 两个本地偏好（后端 = `profile-descriptions.json` 的 friendMuted/friendPinned，
   //      真值经 `GET /api/friends` 的 `muted`/`pinned` 键回读 ⇒ 关掉重进仍在）。

@@ -269,4 +269,37 @@ test.describe('权限卡生命周期（#3619）· 手机面 375×812 · 录屏',
     await context.close();
     await saveVideo(video, 't5-old-backend-no-degradation');
   });
+
+  test('T6 超时后卡片不作废：仅改提示文案、按钮保持可点、点击仍发带原 requestId 的答复', async ({ browser }) => {
+    const { context, page, pageErrors } = await newPage(browser);
+    await page.evaluate((m) => window.__permCard(m), PERM_MSG('perm-timeout-keep'));
+    await page.evaluate(([a, c]) => window.__snapshot(a, c), [SNAPSHOT_WITH([
+      { type: 'askPermission', requestId: 'perm-timeout-keep', sessionId: 'harness-session', toolName: 'Edit', summary: 'edit protected', input: 'edit protected', dangerLevel: 2 },
+    ]), NEW_COVERS]);
+    // 收到 askPermissionTimedOut：不锁卡、不隐藏确认钮、仅展示迟到答复提示文案
+    await page.evaluate(() => window.__timedOutFrame({ sessionId: 'harness-session', requestId: 'perm-timeout-keep' }));
+    const card = await page.evaluate(() => window.__cardOf('perm-timeout-keep'));
+    pinNewFace(!!card, '超时后卡片仍在场');
+    pinNewFace(card.locked === false, '超时后卡片不被锁死');
+    pinNewFace(card.confirmsHidden === false, '超时后确认/取消钮保持可见可点');
+    pinNewFace(card.buttons.every(b => !b.disabled), '超时后选项按钮保持可点');
+    pinNewFace(card.timeoutNote.includes('等待已超时，你仍可以答复，答复会迟到送达'),
+      `超时后提示文案如实（got「${card.timeoutNote}」）`);
+    // 快照重放（带 timedOut:true）同样保持可点与提示文案
+    await page.evaluate((m) => window.__permCard(m), PERM_MSG('perm-timeout-keep', { replayed: true, replaces: true, timedOut: true }));
+    const replayedCard = await page.evaluate(() => window.__cardOf('perm-timeout-keep'));
+    pinNewFace(!!replayedCard && replayedCard.locked === false && replayedCard.timeoutNote.includes('等待已超时，你仍可以答复，答复会迟到送达'),
+      '重放后仍保持可点与超时提示文案');
+    // 点击允许 → 正常发出带原 requestId 的 permissionAnswer
+    await page.evaluate(() => { window.__sent.length = 0; });
+    const clicked = await page.evaluate(() => window.__click('perm-timeout-keep', '允许'));
+    pinGuard(clicked === true, '超时后仍可点击允许');
+    const answers = await page.evaluate(() => window.__sent.filter(f => f.type === 'permissionAnswer'));
+    expect(answers).toHaveLength(1);
+    expect(answers[0]).toMatchObject({ type: 'permissionAnswer', sessionId: 'harness-session', approved: true, requestId: 'perm-timeout-keep' });
+    expect(pageErrors).toEqual([]);
+    const video = page.video();
+    await context.close();
+    await saveVideo(video, 't6-timeout-keeps-card-clickable');
+  });
 });

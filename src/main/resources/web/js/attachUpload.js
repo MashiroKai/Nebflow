@@ -172,6 +172,16 @@ export function uploadsOf(convId) {
   return convUploads(convId).slice();
 }
 
+/** 是否有任意会话仍有进行中的上传（含排队/上传中）。 */
+export function hasActiveUploads() {
+  for (const list of uploadsByConv.values()) {
+    if (Array.isArray(list) && list.some((it) => it && (it.state === UPLOAD_STATE.UPLOADING || it.state === UPLOAD_STATE.QUEUED))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** convId → **可重试提示**记录数组（(c) 臂的工作集；一个失败**动作**一条）。 */
 const retryHintsByConv = new Map();
 function convRetryHints(convId) {

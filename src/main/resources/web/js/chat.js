@@ -2341,17 +2341,10 @@ function fillOptionText(host, label, desc, wrapInSpan) {
   return host;
 }
 
-/** 媒体选项的**卡片体**（askuser-media 批 2026-11-18）：媒体面在上、文字在下
- *  （label + 可选 description），整块占满选项行宽。
- *
- *  媒体组消费自身操作；文字及媒体组外的选项区域仍由选项按钮处理。 */
-function buildOptionMediaBody(pv, label, desc) {
-  const body = document.createElement('div');
-  body.className = 'option-media-body';
-  const node = buildAskPreviewNode(pv);
-  if (node) body.appendChild(node);
-  fillOptionText(body, label, desc, true);
-  return body;
+function syncOptionAriaChecked(root) {
+  root.querySelectorAll('.option-btn[aria-checked]').forEach((el) => {
+    el.setAttribute('aria-checked', el.classList.contains('picked') ? 'true' : 'false');
+  });
 }
 
 /** Broadcast an answered/locked AskUser card to every Canvas iframe so their
@@ -2543,6 +2536,7 @@ export function showOptions(container, questions, onConfirm, doneLabel, onCancel
       if (answers[qi] !== null) {
         answers[qi] = null;
         wrapper.querySelectorAll('.option-btn').forEach(el => el.classList.remove('picked'));
+        syncOptionAriaChecked(wrapper);
         const input = /** @type {HTMLTextAreaElement|null} */ (wrapper.querySelector('.option-custom-input'));
         if (input) input.value = '';
       }
@@ -2872,23 +2866,28 @@ export function showOptions(container, questions, onConfirm, doneLabel, onCancel
     if (hasOptions) {
       item.options.forEach((opt, oi) => {
         const btn = document.createElement('button');
+        btn.type = 'button';
         btn.className = 'option-btn';
         const isStr = typeof opt === 'string';
         const label = isStr ? opt : opt.label;
         const desc = isStr ? '' : (opt.desc || opt.description || '');
+        const preview = typeof opt === 'object' && opt !== null ? opt.preview : null;
+        const mediaPreview = preview && askPreviewKind(preview) === 'media';
         // Optional extra class (e.g. permission escalation options).
-        if (!isStr && typeof opt.cls === 'string' && opt.cls) btn.classList.add(opt.cls);
+        if (!isStr && typeof opt.cls === 'string' && opt.cls) {
+          btn.classList.add(opt.cls);
+        }
+        btn.dataset.label = label;
+        btn.setAttribute('role', isMulti ? 'checkbox' : 'radio');
+        btn.setAttribute('aria-checked', 'false');
+        if (preview) btn.classList.add('has-preview');
+
         if (isMulti) {
-          btn.dataset.label = label;
-          const preview = typeof opt === 'object' && opt !== null ? opt.preview : null;
-          const mediaPreview = preview && askPreviewKind(preview) === 'media';
-          if (preview) btn.classList.add('has-preview');
           const check = document.createElement('span');
           check.className = 'option-check';
           btn.appendChild(check);
           if (mediaPreview) {
-            btn.classList.add('has-media');
-            btn.appendChild(buildOptionMediaBody(preview, label, desc));
+            fillOptionText(btn, label, desc, true);
           } else {
             const pvNode = buildOptionPreviewEl(preview);
             if (pvNode) btn.appendChild(pvNode);
@@ -2896,29 +2895,29 @@ export function showOptions(container, questions, onConfirm, doneLabel, onCancel
           }
           btn.onclick = () => {
             btn.classList.toggle('picked');
+            syncOptionAriaChecked(optsDiv);
             syncMulti(qi);
             updateVisibility();
             checkAllAnswered();
           };
         } else {
-          btn.dataset.label = label;
-          const preview = typeof opt === 'object' && opt !== null ? opt.preview : null;
-          const pvNode = buildOptionPreviewEl(preview);
-          if (preview) btn.classList.add('has-preview');
-          if (preview && askPreviewKind(preview) === 'media') {
-            btn.classList.add('has-media');
-            btn.appendChild(buildOptionMediaBody(preview, label, desc));
-          } else if (pvNode) {
-            btn.appendChild(pvNode);
+          if (mediaPreview) {
             fillOptionText(btn, label, desc, true);
           } else {
-            fillOptionText(btn, label, desc, false);
+            const pvNode = buildOptionPreviewEl(preview);
+            if (pvNode) {
+              btn.appendChild(pvNode);
+              fillOptionText(btn, label, desc, true);
+            } else {
+              fillOptionText(btn, label, desc, false);
+            }
           }
           btn.onclick = () => {
             answers[qi] = label;
             optsDiv.querySelectorAll('.option-btn').forEach((el, i) => {
               el.classList.toggle('picked', i === oi);
             });
+            syncOptionAriaChecked(optsDiv);
             if (customInput) {
               customInput.style.display = 'none';
               customInput.value = '';
@@ -2928,7 +2927,21 @@ export function showOptions(container, questions, onConfirm, doneLabel, onCancel
             checkAllAnswered();
           };
         }
-        optsDiv.appendChild(btn);
+
+        if (mediaPreview) {
+          btn.classList.add('option-media-select');
+          const card = document.createElement('div');
+          card.className = 'option-media-card';
+          if (!isStr && typeof opt.cls === 'string' && opt.cls) card.classList.add(opt.cls);
+          const mediaZone = document.createElement('div');
+          mediaZone.className = 'option-media-zone';
+          const pvNode = buildOptionPreviewEl(preview);
+          if (pvNode) mediaZone.appendChild(pvNode);
+          card.append(btn, mediaZone);
+          optsDiv.appendChild(card);
+        } else {
+          optsDiv.appendChild(btn);
+        }
       });
     }
 
@@ -3008,6 +3021,7 @@ export function showOptions(container, questions, onConfirm, doneLabel, onCancel
         otherBtn.onclick = () => {
           optsDiv.querySelectorAll('.option-btn').forEach(el => el.classList.remove('picked'));
           otherBtn.classList.add('picked');
+          syncOptionAriaChecked(optsDiv);
           customInput.style.display = '';
           customInput.focus();
           mountOtherAttachments(); // askuser-otherattach 批：Other 自由输入态挂附件区
@@ -3181,6 +3195,7 @@ export function showOptions(container, questions, onConfirm, doneLabel, onCancel
         wrapper.querySelectorAll('.option-btn').forEach(el => {
           if (el.dataset.label === label) el.classList.add('picked');
         });
+        syncOptionAriaChecked(wrapper);
         checkAllAnswered();
       },
       confirmIfReady() { if (!confirmBtn.disabled) confirmBtn.click(); },
@@ -3817,6 +3832,37 @@ export function closeAskUserCard(sessionId, requestId, note) {
     return true;
   }
   return false;
+}
+
+/**
+ * permission-card-timeout 批（2026-12-02）：权限等待超时后不作废卡片——仅追加/更新
+ * 提示文案（「等待已超时，你仍可以答复，答复会迟到送达」），不调用 lockOptionBox，
+ * 「允许／拒绝／其他」保持可点。
+ */
+export function markPermissionCardTimedOut(sessionId, requestId, note) {
+  if (!sessionId || !requestId) return false;
+  const view = findViewBySessionId(sessionId);
+  const chat = view && view.dom && view.dom.chat;
+  if (!chat) return false;
+  const boxes = chat.querySelectorAll('.option-box[data-request-id="' + CSS.escape(requestId) + '"]');
+  let updated = false;
+  for (const box of boxes) {
+    if (box.querySelector('.option-answer')) continue; // 已作答/终态跳过
+    let noteEl = box.querySelector('.perm-timeout-note');
+    if (!noteEl) {
+      noteEl = document.createElement('div');
+      noteEl.className = 'perm-timeout-note';
+      noteEl.style.fontSize = '12px';
+      noteEl.style.color = 'var(--warning, #d97706)';
+      noteEl.style.margin = '4px 0 6px';
+      const actions = box.querySelector('.option-actions');
+      if (actions) box.insertBefore(noteEl, actions);
+      else box.appendChild(noteEl);
+    }
+    noteEl.textContent = note || t('askUser.timeoutLateReplyHint');
+    updated = true;
+  }
+  return updated;
 }
 
 // ---------- AskUser history replay ----------

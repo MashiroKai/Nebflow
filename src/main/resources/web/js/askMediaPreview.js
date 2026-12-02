@@ -37,6 +37,7 @@
 // 媒体区独立于选项选择：媒体操作打开共享画廊或操作叠卡，不触发选项。
 
 import { buildMediaStack, buildMediaFlat, openMediaLightbox } from './popArtifacts.js';
+import { t } from './i18n.js';
 
 /** 带 scheme 的串 = URL（`https:` / `data:` / `blob:` …）；其余视作本地路径。 */
 const URL_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
@@ -194,23 +195,33 @@ export function buildAskMediaGroup(items) {
   wrap.addEventListener('click', (e) => e.stopPropagation());
   if (list.length === 1) {
     wrap.classList.add('option-preview-media--single');
-    const face = buildMediaFlat(list[0], { onOpen: () => openMediaLightbox(list[0]), corner: null });
+    const open = () => openMediaLightbox(list[0], list, 0);
+    const face = buildMediaFlat(list[0], { onOpen: open, corner: null });
     face.tabIndex = 0;
+    face.setAttribute('role', 'button');
+    face.setAttribute('aria-label', list[0].name || t('chat.viewLargeImage'));
     face.addEventListener('keydown', (e) => {
-      if (e.target === face && (e.key === 'Enter' || e.key === ' ')) {
+      if (e.target === face && (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar')) {
         e.preventDefault();
         e.stopPropagation();
-        openMediaLightbox(list[0]);
+        open();
       }
     });
     wrap.appendChild(face);
     return wrap;
   }
   const stack = buildMediaStack(list, {
-    onOpen: (item) => openMediaLightbox(item),
+    onOpen: (item, idx) => openMediaLightbox(item, list, idx),
     cornerFor: () => null,
+    disableSwipe: true,
+    hideCardFavorite: true,
   });
   stack.classList.add('option-media-stack');
+  const view = stack.querySelector('.pop-stack-view');
+  if (view) {
+    view.setAttribute('role', 'button');
+    view.setAttribute('aria-label', list[0].name || t('chat.viewLargeImage'));
+  }
   wrap.appendChild(stack);
   return wrap;
 }

@@ -71,6 +71,7 @@ import { renderWithRegistry, cleanupCardIframes } from './cardRegistry.js';
 import { chatViews } from './chatView.js';
 import { sendWs } from './ws.js';
 import { expandGroupContaining } from './turnGroup.js';
+import { canUseChatSearch } from './deviceTier.js';
 // 手机层导航事件日志（来源档切换 / 同行化归位留痕；手机层统一 logEvent 单点）。
 import { logEvent } from './mobile/navEvents.js';
 // 日期滚轮（手机层「日期」tab）：全站唯一滚轮组件单源（作者令 2026-11-21）。
@@ -510,10 +511,10 @@ export function initChatSearch() {
     if (e.target instanceof Element && e.target.closest('.monaco-editor')) return;
     import('./fileSearch.js').then(({ findInActiveTab }) => {
       findInActiveTab().then((handled) => {
-        if (!handled) openSearchModal(activeSocialScope());
-      }).catch(() => openSearchModal(activeSocialScope()));
-    }).catch(() => openSearchModal(activeSocialScope()));
-    e.preventDefault();
+        if (!handled && canUseChatSearch()) openSearchModal(activeSocialScope());
+      }).catch(() => { if (canUseChatSearch()) openSearchModal(activeSocialScope()); });
+    }).catch(() => { if (canUseChatSearch()) openSearchModal(activeSocialScope()); });
+    if (canUseChatSearch()) e.preventDefault();
   });
 
   // Result click — event delegation on the results container

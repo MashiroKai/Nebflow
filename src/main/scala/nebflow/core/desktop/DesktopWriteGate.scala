@@ -59,8 +59,16 @@ object DesktopWriteGate:
   /** 连败暂停时长（10 分钟）。 */
   val PauseMillis: Long = 10L * 60L * 1000L
 
-  /** 确认卡未决超时：引擎侧自动拒绝并落账（reason=timeout）。 */
-  val ConfirmTimeoutMs: Long = 120L * 1000L
+  /** 确认卡未决超时缺省值（300 秒）；可通过 NEBFLOW_DESKTOP_WRITE_CONFIRM_TIMEOUT_SEC 覆盖。 */
+  val DefaultConfirmTimeoutMs: Long = 300L * 1000L
+
+  def ConfirmTimeoutMs: Long =
+    sys.env
+      .get("NEBFLOW_DESKTOP_WRITE_CONFIRM_TIMEOUT_SEC")
+      .flatMap(_.trim.toLongOption)
+      .filter(_ > 0)
+      .map(_ * 1000L)
+      .getOrElse(DefaultConfirmTimeoutMs)
 
   // ── 判定码（审计与回执单点）─────────────────────────────────────────────
   val CodeSwitchOff: String = "WRITE-SWITCH-OFF"
@@ -404,13 +412,15 @@ object DesktopWriteGate:
   /**
    * CU 写类卡前总判定：
    * 身份/开关/静态宿主/禁区/凭据形状 → 急停（全局/会话，最优先）→ 熔断 →
-   * 只读禁区探针（目标存在性/解析后标题复跑宿主名单/密码框）→ 全部放行检查（默认关 ⇒ Ask；开 ⇒ Allow）。
+   * 只读禁区探针（目标存在性/解析后标题复跑宿主名单/密码框）→ 全部放行检查（默认关 ⇒ Ask；
+   * 盾牌全局「全部放行」`safetyAutoAll` 或 CU 内存开关 `AllowAll` 任一开启 ⇒ Allow）。
    */
   def preCardDecision(
     callerOk: Boolean,
     verb: String,
     input: JsonObject,
-    sessionId: String
+    sessionId: String,
+    safetyAutoAll: Boolean = false
   ): IO[PreCardOutcome] =
     writeEnabled.flatMap { switchOn =>
       staticCheck(callerOk, switchOn, verb, input) match
@@ -431,7 +441,7 @@ object DesktopWriteGate:
                   IO.pure(PreCardOutcome.Deny(code, msg))
                 case None =>
                   def passOrAsk: PreCardOutcome =
-                    if AllowAll.isAllowed(sessionId) then PreCardOutcome.Allow(CodeAllowAll)
+                    if safetyAutoAll || AllowAll.isAllowed(sessionId) then PreCardOutcome.Allow(CodeAllowAll)
                     else PreCardOutcome.Ask
 
                   if TargetFreeVerbs.contains(verb) then IO.pure(passOrAsk)

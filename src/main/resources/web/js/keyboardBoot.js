@@ -17,6 +17,7 @@ import { initMode, enterEdit, enterMeta } from './mode.js';
 import { registerCommand, togglePalette, openPalette } from './commandPalette.js';
 import { installKeyRules } from './keyRules.js';
 import { installFocusContextKeys } from './keyContext.js';
+import { canUseChatSearch } from './deviceTier.js';
 
 /**
  * 点一个既有控件（命令实现的唯一形态）。
@@ -40,16 +41,16 @@ function visibleId(id) {
 
 /** @type {Array<{id:string,title:string,group:string,keywords:string[],sel:string,when:(()=>boolean)|null}>} */
 const COMMAND_DEFS = [
-  { id: 'panel.files', title: '切到文件面板', group: '面板', keywords: ['files', 'explorer', '文件'], sel: '#files-btn', when: null },
-  { id: 'panel.projects', title: '切到项目面板', group: '面板', keywords: ['project', '项目'], sel: '#projects-btn', when: null },
-  { id: 'panel.plugins', title: '切到插件面板', group: '面板', keywords: ['agents', 'plugin', '插件'], sel: '#agents-btn', when: null },
+  { id: 'panel.files', title: '切到文件面板', group: '面板', keywords: ['files', 'explorer', '文件'], sel: '#files-btn', when: () => visibleId('files-btn') },
+  { id: 'panel.projects', title: '切到项目面板', group: '面板', keywords: ['project', '项目'], sel: '#projects-btn', when: () => visibleId('projects-btn') },
+  { id: 'panel.plugins', title: '切到插件面板', group: '面板', keywords: ['agents', 'plugin', '插件'], sel: '#agents-btn', when: () => visibleId('agents-btn') },
   { id: 'panel.messages', title: '切到消息面板', group: '面板', keywords: ['messages', '消息', '会话'], sel: '#messages-btn', when: () => visibleId('messages-btn') },
   { id: 'panel.contacts', title: '切到联系人面板', group: '面板', keywords: ['contacts', '联系人'], sel: '#contacts-btn', when: () => visibleId('contacts-btn') },
   { id: 'sidebar.toggle', title: '收起 / 展开侧栏', group: '布局', keywords: ['sidebar', '侧栏'], sel: '#sidebar-toggle', when: null },
   { id: 'canvas.toggle', title: '切换画布面板', group: '布局', keywords: ['canvas', '画布'], sel: '#canvas-toggle-btn', when: null },
   { id: 'canvas.deck', title: '切换叠卡视角', group: '布局', keywords: ['deck', '叠卡', 'stack'], sel: '#deck-fab', when: null },
   { id: 'settings.open', title: '打开设置', group: '入口', keywords: ['settings', 'config', '设置'], sel: '#settings-btn', when: null },
-  { id: 'chat.search', title: '搜索聊天记录', group: '入口', keywords: ['search', '搜索'], sel: '#search-btn', when: null },
+  { id: 'chat.search', title: '搜索聊天记录', group: '入口', keywords: ['search', '搜索'], sel: '#search-btn', when: () => visibleId('search-btn') && canUseChatSearch() },
   { id: 'reminder.open', title: '打开定时任务', group: '入口', keywords: ['reminder', '定时'], sel: '#reminder-btn', when: null },
 ];
 

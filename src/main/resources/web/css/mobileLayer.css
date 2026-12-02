@@ -1950,9 +1950,12 @@ body.mobile-layer .mf-strip-chip { pointer-events: auto; }
    放在顶栏下面」的原语义，只是顶栏变高了）。
    特异性注：split.css 的同源规则是 `#canvas-content .canvas-md-scroll.canvas-viewer-
    safe-top`（(1,2,0)），本条带 id + 类链 (1,4,0) 才压得住；别把它降成无 id 形态。 */
-body.mobile-layer #canvas-content .canvas-md-scroll.canvas-viewer-safe-top,
-body.mobile-layer .mf-canvas-page .canvas-viewer-safe-top {
+body.mobile-layer #canvas-content .canvas-viewer-safe-top:not(.canvas-monaco-container),
+body.mobile-layer .mf-canvas-page .canvas-viewer-safe-top:not(.canvas-monaco-container),
+body.mobile-layer #canvas-content .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer)),
+body.mobile-layer .mf-canvas-page .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer)) {
   padding-top: var(--mf-strip-h, calc(var(--mchrome-clear) + var(--ds-space-6) - var(--ds-space-1)));
+  scroll-padding-top: var(--mf-strip-h, calc(var(--mchrome-clear) + var(--ds-space-6) - var(--ds-space-1)));
 }
 /* 环带水平渐隐**整条退役**（方案 C 落地批，作者令「文字两边不要渐隐」）：
    旧档 = `.mf-strip.fade` 的 14px 双侧 alpha mask。它同时是 hit-test 裁剪源
@@ -5403,6 +5406,7 @@ body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-zoom-bar 
 }
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-ref-select,
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-find-toggle,
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-zoom,
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-watch-bridge,
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-select,
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-more,
@@ -5414,19 +5418,27 @@ body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-finish 
   width: var(--mtap-lg);
   height: var(--mtap-lg);
 }
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-watch-bridge,
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-ref-select.takeover-select {
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-zoom {
   left: var(--ds-space-4);
 }
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-more {
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-ref-select.takeover-select {
   left: calc(var(--ds-space-4) + var(--mtap-lg) + var(--ds-space-2));
+}
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-watch-bridge {
+  left: auto;
+  right: var(--ds-space-4);
+}
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-more {
+  left: auto;
+  right: calc(var(--ds-space-4) + var(--mtap-lg) + var(--ds-space-2));
 }
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-finish {
   left: auto;
   right: var(--ds-space-4);
 }
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-menu:not([hidden]) {
-  left: var(--ds-space-4);
+  left: auto;
+  right: calc(var(--ds-space-4) + var(--mtap-lg) + var(--ds-space-2));
   bottom: calc(var(--mf-row-bottom) + var(--mtap-lg) + var(--ds-space-2));
 }
 body.mobile-layer .mobile-page[data-page="canvas"] .takeover-viewport {
@@ -5524,13 +5536,10 @@ body.mobile-layer .epub-reader-viewport {
    bottom 语义不变 ⇒ 各自既有让位档零波及。
    桌面零触碰（body.mobile-layer + #mobile-pages 双重限定；桌面侧仍走
    split.css 文件尾 --canvas-bottom-clearance 既有判据）。 */
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane:is(
-  :has(> .canvas-monaco-container),
-  :has(> .canvas-pdf-viewer),
-  :has(> iframe[data-nf-canvas-html])
-) {
-  padding-bottom: max(calc(var(--mf-ctrl-row, 64px) + 12px), var(--canvas-bottom-clearance, 0px));
-}
+/* canvas-safe-area: Monaco / PDF / HTML iframe 改由各自滚动面消费统一安全区
+   （Monaco padding.{top,bottom} / PDF .pdf-pages.canvas-viewer-safe-bottom /
+   HTML iframe body padding），不再缩短 pane 底边，保证滚动时内容可从底部工具条
+   下方穿过（与 Markdown 统一灵动岛语义）。 */
 
 /* ── ④ 手机端阅读面字档（本批硬约束：正文 ≥17px / 辅助字 ≥13px）──────────
    读数事实（隔离实例实测，改前）：手机 canvas md 面 `.canvas-md-viewer`
@@ -6786,7 +6795,7 @@ body.mobile-layer .mobile-page[data-page="canvas"] .mobile-page-body {
   padding-top: 0;
   padding-bottom: 0;
 }
-body.mobile-layer .mobile-page[data-page="canvas"] :is(.canvas-md-scroll, .canvas-txt-scroll, .canvas-tab-pane.scrollable) {
+body.mobile-layer .mobile-page[data-page="canvas"] :is(.canvas-md-scroll, .canvas-txt-scroll, .canvas-viewer-safe-bottom, .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer))) {
   bottom: 0;
   padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end));
   scroll-padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end));

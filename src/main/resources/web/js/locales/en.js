@@ -745,6 +745,9 @@ export default {
   // interjections + disconnect banner texts.
   'ws.connBanner.reconnecting': 'Connection lost · reconnecting…',
   'ws.connBanner.pending': 'Connection lost · reconnecting… {n} message(s) waiting to send',
+  'ws.connBanner.offline': 'Offline · viewing cached content',
+  'ws.connBanner.offlinePending': 'Offline · {n} message(s) will send when online',
+  'sw.indexUpdatedPending': 'A new console version is available — refresh when your current task finishes',
   // Console single-instance batch (2026-10-27): takeover modal (takeoverModal.js);
   // four-fix batch (2026-10-29 author ruling): exit-face/re-enter retired (exit now
   // navigates to the website profile); retake loading + failure hint added.
@@ -766,6 +769,7 @@ export default {
   // request card — button uses the author's verbatim phrase; copy assertions key
   // on i18n, never hardcoded strings.
   'takeover.openInCanvas': 'Open in Canvas',
+  'takeover.openAndTakeover': 'Open in Canvas and take over',
   'takeover.requestFrom': 'Takeover request',
   'takeover.pending': 'Waiting',
   'takeover.timedOut': 'This request timed out; the agent has resumed',
@@ -950,6 +954,7 @@ export default {
   'subagents.clearTerminal': 'Clear ended',
   'subagents.clearTerminalTip': 'Cuts completed, cancelled and failed rows from the task ledger (they disappear on every device); pending-recovery and pinned rows are kept',
   'subagents.indicatorTitle': 'Background sub-agents',
+  'subagents.cuActive': 'Controlling desktop',
   'subagents.status.running': 'Running',
   // Explicit waiting dock (Waiting): the row status word is "Docked, waiting"
   // (legacy Waiting snapshots without a declaration slot share the word; declared
@@ -1581,6 +1586,69 @@ export default {
   'settings.fileCache': 'File cache',
   'settings.fileCacheClear': 'Clear file cache',
   'settings.fileCacheClearConfirm': 'Confirm clear?',
+  'settings.migration': 'Host Migration & Data Backup',
+  'migration.claimBannerTitle': '{n} local project(s) ready to reclaim',
+  'migration.claimBannerDesc': 'Folders exist locally—reclaim to resume. Non-project flow maps with source absolute paths need reopening if data root differs.',
+  'migration.claimBtn': 'Reclaim Local Projects',
+  'migration.claimingBtn': 'Reclaiming…',
+  'migration.claimedSuccess': 'Reclaimed {n} local project(s)',
+  'migration.claimedNone': 'No local projects need reclaiming',
+  'migration.retentionTitle': 'What will be packed',
+  'migration.barRetained': 'Tier A · Always included',
+  'migration.barEphemeral': 'Tier B · With history toggle',
+  'migration.barExpired': 'Tier C · Excluded',
+  'migration.allSessions': 'Include all past background sessions',
+  'migration.allSessionsHint': 'When off, packs Tier A user data (pinned chats + last 30 days). Turn on to also pack Tier B cold archives, expired sessions, and delegate attachments',
+  'migration.exportBtn': 'Export Bundle',
+  'migration.importBtn': 'Import Bundle',
+  'migration.previewBtn': 'Preview Contents',
+  'migration.exportTitle': 'Export Migration Bundle',
+  'migration.exportPassLabel': 'Set protection passphrase',
+  'migration.exportPassConfirmLabel': 'Confirm passphrase',
+  'migration.exportPassHint': 'Remember this passphrase — you will need it on the new computer to unlock saved secrets.',
+  'migration.exportPassMismatch': 'Passphrases do not match',
+  'migration.exportPassEmpty': 'Please enter a protection passphrase',
+  'migration.exportStartBtn': 'Start Export',
+  'migration.exportingBtn': 'Exporting…',
+  'migration.exportDoneTitle': 'Migration bundle ready',
+  'migration.exportDoneDesc': 'Copy this file to your new computer and import it there.',
+  'migration.importTitle': 'Import Migration Bundle',
+  'migration.importFileLabel': 'Choose migration bundle',
+  'migration.importFilePlaceholder': 'Click to choose or drop a bundle file',
+  'migration.importPassLabel': 'Enter protection passphrase',
+  'migration.importPassHint': 'Used only to unlock secrets inside the bundle (up to 3 attempts).',
+  'migration.importVerifyBtn': 'Verify Bundle',
+  'migration.importVerifyingBtn': 'Verifying…',
+  'migration.importAttemptsLeft': 'Incorrect passphrase. {n} attempt(s) remaining.',
+  'migration.importAttemptsExhausted': '3 failed passphrase attempts. Please close and double-check your passphrase.',
+  'migration.step1': 'Extract and verify',
+  'migration.step2': 'Verify passphrase and unlock secrets',
+  'migration.step3': 'Check for conflicts with local files',
+  'migration.step4': 'Write chats, projects, and task records',
+  'migration.step5': 'Refresh search index and reclaim local projects',
+  'migration.importReadyHint': 'Verified. Sign in, quit Stand, and run below. Reopen non-project flow maps if source absolute paths differ:',
+  'migration.copyCmdBtn': 'Copy command',
+  'migration.copiedCmdBtn': 'Copied',
+  'migration.conflictsTitle': 'Existing files that differ (backed up automatically before overwrite):',
+  'migration.noConflicts': 'No file conflicts — existing local files will not be overwritten.',
+  'migration.skippedIdentical': '{n} identical file(s) will be skipped',
+  'migration.previewTitle': 'Export Preview',
+  'migration.previewTierATitle': 'Tier A · Always Included (User Data)',
+  'migration.previewTierBTitle': 'Tier B · Included When History Toggle Is On',
+  'migration.previewTierCTitle': 'Tier C · Excluded (Derived Indexes, Locks, Caches, Logs & Device Identity)',
+  'migration.previewTierBOn': 'History toggle ON: will be packed',
+  'migration.previewTierBOff': 'History toggle OFF: not counted',
+  'migration.previewTierBExcluded': 'Not counted',
+  'migration.previewTierCLocalSize': 'Stays on this device',
+  'migration.previewDefaultTotal': 'Bundle size (default toggle)',
+  'migration.previewAllHistoryTotal': 'With all history enabled',
+  'migration.previewColDir': 'Directory',
+  'migration.previewColSize': 'Size',
+  'migration.previewColEngine': 'Storage engine',
+  'migration.previewColMethod': 'Snapshot method',
+  'migration.previewColDetail': 'Notes / reason & consequence',
+  'migration.cancel': 'Cancel',
+  'migration.close': 'Close',
   'settings.fileCacheEntries': 'items',
 
   // Provider card fields
@@ -1795,6 +1863,7 @@ export default {
   // pop-upgrade batch (2026-10-03): Pop artifact faces (media stack / file cards)
   'chat.popExpand': 'Expand {n}',
   'chat.popCollapse': 'Collapse',
+  'chat.viewLargeImage': 'View full size',
   'chat.popOpenCanvas': 'Open in Canvas',
   'chat.popFailed': '{n} path(s) could not be shown',
   // The failed-media placeholder NOTE (缺陷 D fix, 2026-10-03): a Pop image /
@@ -1924,6 +1993,9 @@ export default {
   // the frontend timeout reconciliation (snapshot sweep / click fallback / history
   // annotation) — the card explicitly says NOT executed.
   'askUser.timeoutClosed': 'Timed out and closed — not executed',
+  // permission-card-timeout batch (2026-12-02): card stays clickable on timeout;
+  // only show a late-reply hint without invalidating buttons.
+  'askUser.timeoutLateReplyHint': 'Wait timed out — you can still reply and your answer will be delivered late',
   // Restart-orphan reconcile batch (2026-10-22): boot-sweep expiry terminal
   // state (PendingAskLedger.bootReconcile → askUserClosed{reason:"expired-orphan"}).
   'askUser.expiredOrphan': 'Question expired (engine restart, asker gone)',
@@ -2388,7 +2460,7 @@ export default {
   'canvas.fav.invalid': 'Unavailable',
   'canvas.fav.added': 'Added to favorites',
   'canvas.fav.removed': 'Removed from favorites',
-  'canvas.fav.saveFailed': 'Could not remove favorite. Please try again',
+  'canvas.fav.saveFailed': 'Could not save favorite. Please try again',
   'canvas.fav.open': 'Favorites',
   'canvas.favPage.open': 'Open favorites',
   'canvas.favPage.title': 'Favorites',

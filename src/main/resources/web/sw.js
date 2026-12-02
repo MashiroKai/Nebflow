@@ -1,15 +1,15 @@
-/* sw.js — 应用级四级静态资源复用与落盘缓存 Service Worker (v2)
+/* sw.js — 应用级四级静态资源复用与落盘缓存 Service Worker (v2 + P3 扩展)
  *
  * 四级来源优先级：
  *   1. 浏览器落盘缓存 (CacheStorage nfsw-assets-v2, 按 (relPath, sha256) 建键)
- *   2. 本机 Stand 回环复用 (仅当页面侧无弹窗探测/手动登记命中且 sha256 一致, 200ms 熔断)
+ *   2. 本机 Stand 回环复用 (仅当浏览器 LNA 已授权且 sha256 一致, 200ms 熔断)
  *   3. 官网 CDN (仅当 cdnEnabled && cdnBase 且 sha256 校验通过)
  *   4. 隧道兜底 (同源 fetch, 校验 sha256 后落盘)
  *
- * 跨版本复用与防混版：
- *   · 仅当文件 sha256 与当前 manifest 一致时才复用缓存或回环文件；
- *   · 任何哈希校验失败立即丢弃并降级到下一来源，绝不混用两版文件；
- *   · 128 MiB / 600 条 LRU 淘汰，新版本只增量拉取 sha256 变化的文件。
+ * P3 缓存扩展：
+ *   · 首页 HTML（/ 与 /index.html）：SWR 缓存优先秒开 + 后台校验哈希增量更新；
+ *   · /api/static-manifest：SWR 缓存 + 后台刷新（离线/弱网直接回落缓存）；
+ *   · 未入清单的同源 JS 及允许前缀静态资产：SWR 缓存落盘与 LRU 管理。
  */
 
 const CACHE_PREFIX = 'nfsw';
@@ -17,6 +17,7 @@ const CACHE_VER = 'v2';
 const APP_CACHE = `${CACHE_PREFIX}-assets-${CACHE_VER}`;
 const INDEX_CACHE = `${CACHE_PREFIX}-index-${CACHE_VER}`;
 const INDEX_URL = '/';
+const MANIFEST_URL = '/api/static-manifest';
 const INDEX_HASH_KEY = '/__nfsw-index-hash';
 const CONFIG_KEY = '/__nfsw-asset-config';
 const LRU_KEY = '/__nfsw-assets-lru';
@@ -27,6 +28,7 @@ const LOOPBACK_TIMEOUT_MS = 200;
 
 const ALLOW_PREFIXES = ['/js/', '/css/', '/vendor/', '/brand/', '/assets/'];
 const ALLOW_ROOT_RE = /^\/favicon(\.ico|-16\.png|-32\.png|-180\.png|-192\.png|-512\.png|\.svg)$/;
+const ALLOW_ROOT_JS_RE = /^\/(?!sw\.js$)[^/]+\.js$/;
 
 /** @type {{ manifest?: any, cdnBase?: string, cdnEnabled?: boolean, loopbackBase?: string, loopbackFiles?: Record<string, string> } | null} */
 let memConfig = null;
@@ -110,16 +112,47 @@ async function touchAndEnforceLru(key, size, activeHashes) {
   await writeLru(lru);
 }
 
+async function clearUnhashedAssetCaches() {
+  const appCache = await caches.open(APP_CACHE);
+  const lru = await readLru();
+  let lruChanged = false;
+  for (const k of Object.keys(lru)) {
+    if (!k.startsWith('https://nfsw-hash.local/')) {
+      await appCache.delete(k).catch(() => {});
+      delete lru[k];
+      lruChanged = true;
+    }
+  }
+  if (typeof appCache.keys === 'function') {
+    const reqs = await appCache.keys().catch(() => []);
+    for (const r of reqs) {
+      const u = typeof r === 'string' ? r : (r && r.url) || '';
+      if (u && !u.startsWith('https://nfsw-hash.local/')) {
+        await appCache.delete(r).catch(() => {});
+      }
+    }
+  }
+  if (lruChanged) {
+    await writeLru(lru);
+  }
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
       try {
-        const res = await fetch(INDEX_URL, { cache: 'no-cache', credentials: 'same-origin' });
-        if (res && res.ok) {
-          const cache = await caches.open(INDEX_CACHE);
-          await cache.put(INDEX_URL, res.clone());
-          const hash = await sha256Hex(await res.arrayBuffer());
+        const cache = await caches.open(INDEX_CACHE);
+        const [indexRes, manifestRes] = await Promise.all([
+          fetch(INDEX_URL, { cache: 'no-cache', credentials: 'same-origin' }).catch(() => null),
+          fetch(MANIFEST_URL, { cache: 'no-cache', credentials: 'same-origin' }).catch(() => null),
+        ]);
+        if (indexRes && indexRes.ok) {
+          await cache.put(INDEX_URL, indexRes.clone());
+          const hash = await sha256Hex(await indexRes.arrayBuffer());
           await cache.put(INDEX_HASH_KEY, new Response(hash));
+        }
+        if (manifestRes && manifestRes.ok) {
+          await cache.put(MANIFEST_URL, manifestRes.clone());
         }
       } catch (_) {}
       await self.skipWaiting();
@@ -170,6 +203,7 @@ function isAllowlisted(url) {
   if (url.searchParams.has('nfsw')) return false;
   const p = url.pathname;
   if (ALLOW_ROOT_RE.test(p)) return true;
+  if (ALLOW_ROOT_JS_RE.test(p)) return true;
   return ALLOW_PREFIXES.some((pre) => p.startsWith(pre));
 }
 
@@ -268,11 +302,46 @@ async function resolveFromFourTiers(event, url) {
     }
   }
 
-  // 无 manifest 记录时（如 DevTree 模式），保留原 SWR 路径行为
-  const cached = await appCache.match(req);
+  // P3: 未入清单的 js 与其它允许前缀静态资产，SWR 纳入缓存并登记 LRU
+  const unkeyedUrl = url.origin + url.pathname + url.search;
+  const cached = await appCache.match(unkeyedUrl);
   const reval = fetch(req, { cache: 'no-cache', credentials: 'same-origin' })
-    .then((res) => (res && res.ok ? appCache.put(req, res.clone()).then(() => res) : res))
+    .then(async (res) => {
+      if (res && res.ok) {
+        const buf = await res.clone().arrayBuffer();
+        const headers = new Headers(res.headers);
+        const toCache = new Response(buf, { status: res.status, statusText: res.statusText, headers });
+        await appCache.put(unkeyedUrl, toCache.clone());
+        await touchAndEnforceLru(unkeyedUrl, buf.byteLength).catch(() => {});
+        return toCache;
+      }
+      return res;
+    })
     .catch(() => null);
+  event.waitUntil(reval.then(() => undefined));
+  if (cached) return cached;
+  const res = await reval;
+  return res || Response.error();
+}
+
+async function resolveStaticManifest(event) {
+  const req = event.request;
+  const idxCache = await caches.open(INDEX_CACHE);
+  const cached = await idxCache.match(MANIFEST_URL);
+
+  const reval = fetch(req, { cache: 'no-cache', credentials: 'same-origin' })
+    .then(async (res) => {
+      if (res && res.ok) {
+        const buf = await res.clone().arrayBuffer();
+        const headers = new Headers(res.headers);
+        const toCache = new Response(buf, { status: res.status, statusText: res.statusText, headers });
+        await idxCache.put(MANIFEST_URL, toCache.clone());
+        return toCache;
+      }
+      return res;
+    })
+    .catch(() => null);
+
   event.waitUntil(reval.then(() => undefined));
   if (cached) return cached;
   const res = await reval;
@@ -287,36 +356,43 @@ function isShellNavigation(url) {
 async function navigateResponse(event) {
   const req = event.request;
   const shellNav = isShellNavigation(new URL(req.url));
-  let fresh = null;
-  try {
-    fresh = await fetch(req, { cache: 'no-cache' });
-  } catch (_) {}
-  if (!fresh || !fresh.ok) {
-    if (fresh && fresh.status >= 400 && fresh.status < 500) return fresh;
-    if (!shellNav) return fresh || Response.error();
-    const idxCache = await caches.open(INDEX_CACHE);
-    const fallback = await idxCache.match(INDEX_URL);
-    if (fallback) return fallback;
-    return fresh || Response.error();
+  if (!shellNav) {
+    try {
+      return await fetch(req, { cache: 'no-cache' });
+    } catch (_) {
+      return Response.error();
+    }
   }
-  if (!shellNav) return fresh;
 
   const idxCache = await caches.open(INDEX_CACHE);
-  const prevHashRes = await idxCache.match(INDEX_HASH_KEY);
-  const prevHash = prevHashRes ? await prevHashRes.text() : null;
-  const hash = await sha256Hex(await fresh.clone().arrayBuffer());
-  await idxCache.put(INDEX_URL, fresh.clone());
-  await idxCache.put(INDEX_HASH_KEY, new Response(hash));
+  const cached = await idxCache.match(INDEX_URL);
 
-  // v2: 版本变更时不清空 nfsw-assets-v2，保留 sha256 一致的文件实现增量复用
-  if (prevHash && prevHash !== hash) {
-    try {
-      const clients = await self.clients.matchAll({ type: 'window' });
-      const target = clients.find((c) => c.url === fresh.url || c.url === req.url) || clients[0];
-      if (target) await target.navigate(req.url);
-    } catch (_) {}
-  }
-  return fresh;
+  const reval = fetch(req, { cache: 'no-cache', credentials: 'same-origin' })
+    .then(async (fresh) => {
+      if (!fresh || !fresh.ok) return fresh;
+      const buf = await fresh.clone().arrayBuffer();
+      const hash = await sha256Hex(buf);
+      const prevHashRes = await idxCache.match(INDEX_HASH_KEY);
+      const prevHash = prevHashRes ? await prevHashRes.text() : null;
+      await idxCache.put(INDEX_URL, fresh.clone());
+      await idxCache.put(INDEX_HASH_KEY, new Response(hash));
+      if (prevHash && prevHash !== hash) {
+        await clearUnhashedAssetCaches().catch(() => {});
+        if (self.clients && self.clients.matchAll) {
+          const clients = await self.clients.matchAll({ type: 'window' }).catch(() => []);
+          for (const c of clients) {
+            c.postMessage({ type: 'INDEX_UPDATED', hash });
+          }
+        }
+      }
+      return fresh;
+    })
+    .catch(() => null);
+
+  event.waitUntil(reval.then(() => undefined));
+  if (cached) return cached;
+  const res = await reval;
+  return res || Response.error();
 }
 
 self.addEventListener('fetch', (event) => {
@@ -326,6 +402,10 @@ self.addEventListener('fetch', (event) => {
   try {
     url = new URL(req.url);
   } catch (_) {
+    return;
+  }
+  if (url.origin === self.location.origin && url.pathname === MANIFEST_URL && !url.searchParams.has('nfsw')) {
+    event.respondWith(resolveStaticManifest(event));
     return;
   }
   if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return;

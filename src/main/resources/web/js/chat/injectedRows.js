@@ -21,6 +21,8 @@ import { attachQuoteMenu, nextChatMsgId } from '../msgQuote.js';
 // schedcard 批（2026-10-29）：卡片「预定时间」读全局时钟偏好面（12h/24h + 日分层
 // ——今天纯时钟、昨天/星期/日期分层），与消息 footer 同一实现（timeFormat 单源）。
 import { formatFooterTime } from '../timeFormat.js';
+import { buildFileCard } from '../popArtifacts.js';
+import { viewerControlIcon } from '../viewers/shared.js';
 // 来源链批（作者令 2026-11-01 19:23）：完工卡归属链上层段读数（bgSourceChain
 // 单点——收件 delegate 的批次短名；解析不到 = ''，卡面零变化）。
 import { chainNameOf } from '../bgSourceChain.js';
@@ -789,12 +791,17 @@ export function buildInjectedRow(text, source, timestamp, eventType, sender, sou
     const requestId = marker[1];
     // 短名捕获贪婪到最后一枚 " / "（agent 名可含斜杠，如 team/agent——旧正则等宽）。
     const agentName = (marker[2] || '').trim();
+    const agentSessionId = (marker[3] || '').trim();
     const pointerLines = {};
     for (const m of trimmed.matchAll(/^([A-Za-z][A-Za-z0-9_-]*):[ \t](.*)$/gm)) pointerLines[m[1]] = m[2].trim();
     bubble.appendChild(buildTakeoverPopCard({
       requestId,
+      agentSessionId,
       agentName,
+      session: pointerLines.session || '',
+      tabId: pointerLines.tab || '',
       url: pointerLines.url || '',
+      title: pointerLines.title || '',
       reason: pointerLines.reason || '',
     }));
   }
@@ -839,62 +846,47 @@ export function renderInjectedBubble(text, source, timestamp, eventType, sender,
   if (shouldFollowBottom(activeView, chat)) chat.scrollTop = chat.scrollHeight;
 }
 
-// ── BU 按需围观入口批 · 支4（2026-12-02 · 设计稿 §五）：AskHost 接管请求结构卡 ──
-// 同一注入位、同一事件流，只换脸：裸钮 → 结构卡。头行 = `接管请求 · <agent 短名>`
-// （无短名回落请求 id 前 8 位）；事实两行 = 页面地址（单行省略号，title 全文兜底）
-// + 阻塞原因（缺行不渲染——falsy 契约）；动作钮逐字「在 Canvas 打开」（作者原话，
-// i18n 键 takeover.openInCanvas——文案断言挂键不硬编码）；状态行 = 等待中/已超时
-// 两态（设计稿 §五），唯一真相 = 引擎账本（askhostState 查询），timedOut 翻面并
-// 停订阅，其余读数不翻面（不发明第三态词）。点击 = 既有 requestBrowserTakeover
-// 索票链（索票、握手、建签全走现链——本卡不新增任何授权面）。
-function buildTakeoverPopCard({ requestId, agentName, url, reason }) {
-  const card = document.createElement('div');
-  card.className = 'nf-takeover-pop';
-  const head = document.createElement('div');
-  head.className = 'nf-takeover-pop-head';
-  head.textContent = t('takeover.requestFrom') + ' · ' + (agentName || String(requestId || '').slice(0, 8));
-  card.appendChild(head);
-  if (url) {
-    const urlLine = document.createElement('div');
-    urlLine.className = 'nf-takeover-pop-url';
-    urlLine.textContent = url;
-    urlLine.title = url;
-    card.appendChild(urlLine);
+// ── BU 查看器二期 F4（2026-12-02 · 设计稿 §2.3）：Pop 文件卡统一样式 ──────────
+// 退役 .nf-takeover-pop 自造四行盒，复用 popArtifacts.js buildFileCard(item, opts)
+// 与 chat.css .file-card（300px 圆角卡面）：图标 .fc-icon.code 地球、主标题 title/url、
+// 副行 `<agent> · <reason>`（timedOut 原地翻为 `<agent> · 已超时`）、右侧 .fwd-btn 前进钮。
+function buildTakeoverPopCard({ requestId, agentSessionId, agentName, session, tabId, url, title, reason }) {
+  const shortAgent = agentName || String(requestId || '').slice(0, 8);
+  const displayTitle = title || url || `${t('takeover.requestFrom')} · ${shortAgent}`;
+  const reasonText = reason || t('takeover.pending');
+  const open = () => {
+    import('../viewers/browserTakeover.js').then(({ requestBrowserTakeover }) => {
+      requestBrowserTakeover(requestId, { agentSessionId, agentName, session, tabId, title: displayTitle, url });
+    });
+  };
+  const card = buildFileCard({ name: displayTitle, path: url || '', ext: 'html' }, { onOpen: open });
+  card.classList.add('takeover-card');
+  const icon = card.querySelector('.fc-icon');
+  if (icon) {
+    icon.classList.remove('html');
+    icon.classList.add('code');
+    icon.innerHTML = viewerControlIcon('globe');
   }
-  if (reason) {
-    const reasonLine = document.createElement('div');
-    reasonLine.className = 'nf-takeover-pop-reason';
-    reasonLine.textContent = reason;
-    card.appendChild(reasonLine);
+  const sub = card.querySelector('.fc-sub');
+  if (sub) {
+    sub.textContent = `${shortAgent} · ${reasonText}`;
+    if (reason) sub.title = reason;
   }
-  const actions = document.createElement('div');
-  actions.className = 'nf-takeover-pop-actions';
-  const open = document.createElement('button');
-  open.type = 'button';
-  open.className = 'nf-takeover-pop-open';
-  open.textContent = t('takeover.openInCanvas');
-  open.setAttribute('aria-label', t('takeover.openInCanvas'));
-  open.addEventListener('click', async event => {
-    event.stopPropagation();
-    const { requestBrowserTakeover } = await import('../viewers/browserTakeover.js');
-    requestBrowserTakeover(requestId);
-  });
-  actions.appendChild(open);
-  card.appendChild(actions);
-  const status = document.createElement('div');
-  status.className = 'nf-takeover-pop-status';
-  status.textContent = t('takeover.pending');
-  card.appendChild(status);
-  // 状态行翻面：订阅引擎账本读数（模块单点 watchTakeoverState——连接级单监听 +
-  // 可见期 60s 轻轮询）；timedOut 翻超时文案（文案键与围观签共用现状句）并退订。
+  const fwdBtn = card.querySelector('.fwd-btn');
+  if (fwdBtn) {
+    const tipText = t('takeover.openAndTakeover');
+    fwdBtn.setAttribute('aria-label', tipText);
+    const tip = fwdBtn.querySelector('.fwd-tip');
+    if (tip) tip.textContent = tipText;
+  }
   import('../viewers/browserTakeover.js').then(({ watchTakeoverState }) => {
     const stop = watchTakeoverState(requestId, state => {
       if (state === 'timedOut') {
-        status.textContent = t('takeover.timedOut');
-        status.classList.add('nf-takeover-pop-timed-out');
+        if (sub) sub.textContent = `${shortAgent} · ${t('takeover.timedOut')}`;
+        card.dataset.takeoverState = 'timedOut';
         stop();
       }
     });
-  }).catch(() => { /* 模块腿失败 = 状态行停在等待中（如实），卡面其余不受影响 */ });
+  }).catch(() => { /* 模块腿失败 = 状态停在等待中（如实），卡面其余不受影响 */ });
   return card;
 }

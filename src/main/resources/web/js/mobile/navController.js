@@ -53,7 +53,7 @@ import {
   canvasSnapshotFor, canvasSnapshotStamp,
   activeFavoriteTarget, FAV_SYNC_EVENT,
 } from '../canvas.js';
-import { toggleFavoritePath, isFavoritePath, onFavoritesChange } from '../canvasFavorites.js';
+import { toggleFavoritePath, isFavoritePath, onFavoritesChange, syncFavoritesFromEngine } from '../canvasFavorites.js';
 import { CAPSULE_ELLIPSIS, createTextMeasurer, splitCapsuleLabel } from '../capsuleLabel.js';
 import { hasBackHandler } from '../gesture/backSwipe.js';
 import { key } from '../branding.js';
@@ -622,7 +622,6 @@ async function ensurePanelContent(pageId) {
         m.fetchActiveAgentsOnOpen();
         m.renderBgAgentDropdown();
       }).catch(() => { /* 未载即无行 */ });
-      import('../desktopWriteBar.js').then((m) => m.refreshDesktopWriteStatus()).catch(() => {});
       break;
     case 'profile':
       try {
@@ -2990,6 +2989,7 @@ export function activateNav() {
   (/** @type {any} */ (window)).__nfDeckProbeReset = () => { deckSnapBuilds = 0; deckSnapMaxMs = 0; deckSnapLastMs = 0; };
   ensureContainer();
   buildDock();
+  void syncFavoritesFromEngine();
   // Measure the shared top-control size, rather than its zero-height band.
   const topProbe = document.createElement('button');
   topProbe.className = 'g2-fab';

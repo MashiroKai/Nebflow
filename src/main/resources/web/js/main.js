@@ -25,6 +25,8 @@ import './focusModality.js';
 
 // Branding first: correct the tab title before any other module body runs.
 initBranding();
+import { initDeviceTier } from './deviceTier.js';
+initDeviceTier();
 
 // Embedded-context gate (flag set by the inline classic script in index.html —
 // see its comment). Module imports above already executed, but they are
@@ -75,6 +77,7 @@ import { initHotStampWatch } from './hotStamp.js'; // 台账 #919：热更新地
 // （`mergeFreeze` 按后端权威块的 asOf 定序，允许「不再冻结」降级）。
 import { mergeFreeze } from './freezeState.js';
 import { connect, onMessage, sendWs, onReconnect } from './ws.js';
+import { syncFavoritesFromEngine, handleFavoritesChangedFrame } from './canvasFavorites.js';
 import {
   setBusy, clearBusy, clearStatus,
   renderUserBubble, renderInjectedBubble, appendAiText, finishAi,
@@ -83,7 +86,7 @@ import {
   feedBusyWatchdog, removeStillProcessingNotice,
   renderSystemBubble, renderRetryStatus, clearRetryStatus,
   renderCompactDoneCard,
-  showOptions, renderAskUser, renderPermissionPrompt, closeAskUserCard,
+  showOptions, renderAskUser, renderPermissionPrompt, closeAskUserCard, markPermissionCardTimedOut,
   renderModelUnavailable,
   reclaimAskUserCards,
   renderAttachmentPreview,
@@ -167,7 +170,6 @@ import { bgStatusHtml } from './bgRowStatus.js';
 import { noteSelfDeviceName, currentSelfDeviceName } from './deviceRoster.js';
 import { showMemoryButton, handleMemoryData, handleMemoryChanged, initMemory, clearMemoryCache } from './memory.js';
 import { initBgMergedPanel } from './bgMergedPanel.js';
-import { isDesktopWriteActive, refreshDesktopWriteStatus, setDesktopWriteStatusListener } from './desktopWriteBar.js';
 import { addNotification } from './notificationBanner.js';
 import { handleRulesData, handleRulesSaved, handleRulesDeleted, initRulesModal } from './sidebar.js';
 import { t, getLocale } from './i18n.js';
@@ -1102,6 +1104,7 @@ onMessage('agentFrozen', (msg, view) => {
   const aid = msg.agentId || (view && view.stream.activeAgentId);
   if (aid && state.sessionBgAgents[sid] && state.sessionBgAgents[sid][aid]) {
     state.sessionBgAgents[sid][aid].frozen = true;
+    state.sessionBgAgents[sid][aid].currentTool = null;
     state.sessionBgAgents[sid][aid].frozenResumeAt = msg.resumeAt || null;
     // Error-recovery family: pass the reason (UI-7 amber dot vs sapphire).
     state.sessionBgAgents[sid][aid].freezeReason = normalizeReason(msg.reason);
@@ -2078,6 +2081,13 @@ onMessage('askUserClosed', (msg) => {
   removePendingAsk(msg.requestId);
 });
 
+// permission-card-timeout 批（2026-12-02）：权限等待超时后不作废卡片——只更新
+// 提示文案（「等待已超时，你仍可以答复，答复会迟到送达」），按钮保持可点。
+onMessage('askPermissionTimedOut', (msg) => {
+  if (!msg || !msg.requestId) return;
+  markPermissionCardTimedOut(msg.sessionId, msg.requestId);
+});
+
 // askucancel 批位2（2026-10-08）：卡上/渠道取消的裁决回执（{type, ok, requestId,
 // state, error?}，state ∈ cancelled/unknown/not-ask-user/no-hub/bad-request）。
 // ok=true 的关卡面已由 askUserClosed 广播先行承载（引擎序：hub 先广播后回执，
@@ -2186,6 +2196,7 @@ onMessage('askPermission', (msg, view) => {
     if (view) {
       reclaimAskUserCards(view.dom.chat, msg.requestId);
       renderPermissionPrompt(msg.toolName, msg.summary, msg.input, msg.sessionId, msg.dangerLevel, msg.sourceAgent, msg.sourceSession, msg.sourceTeam, msg.requestId, msg.safetyMode, msg.retargetedFrom, msg.permDetail);
+      if (msg.timedOut) markPermissionCardTimedOut(msg.sessionId, msg.requestId);
     }
     // 无视图（非活动会话）：不再重复落盘（后端历史已有该行），快照清扫与重放腿
     // 会把卡面带到正确的终态——这里静默返回即可。
@@ -2193,6 +2204,7 @@ onMessage('askPermission', (msg, view) => {
   }
   if (view) {
     renderPermissionPrompt(msg.toolName, msg.summary, msg.input, msg.sessionId, msg.dangerLevel, msg.sourceAgent, msg.sourceSession, msg.sourceTeam, msg.requestId, msg.safetyMode, msg.retargetedFrom, msg.permDetail);
+    if (msg.timedOut) markPermissionCardTimedOut(msg.sessionId, msg.requestId);
   } else if (sid) {
     // Non-active session: persist so it can be restored on session switch
     saveMsg({ type: 'askPermission', toolName: msg.toolName, summary: msg.summary, input: msg.input, dangerLevel: msg.dangerLevel, sourceAgent: msg.sourceAgent, sourceSession: msg.sourceSession, sourceTeam: msg.sourceTeam, requestId: msg.requestId, safetyMode: msg.safetyMode, retargetedFrom: msg.retargetedFrom, permDetail: msg.permDetail }, sid);
@@ -2544,7 +2556,16 @@ onMessage('agentToolStart', (msg, view) => {
   }
 });
 
-onMessage('agentToolEnd', (msg, view) => { resetStreamTimeout(msg.sessionId); });
+onMessage('agentToolEnd', (msg, view) => {
+  resetStreamTimeout(msg.sessionId);
+  const sid = msg.rootSessionId || msg.sessionId || state.activeSessionId;
+  if (!sid) return;
+  const aid = msg.agentId || (view && view.stream.activeAgentId);
+  if (aid && state.sessionBgAgents[sid] && state.sessionBgAgents[sid][aid]) {
+    state.sessionBgAgents[sid][aid].currentTool = null;
+    if (view) renderBgAgentDropdown();
+  }
+});
 // 审计 20260903 子项①：工具执行期心跳——长工具执行（toolStart→toolEnd 之间零
 // 事件段）由后端每 30s 推送心跳重置 busy timer，前端 630s 纯静默超时不再误杀
 // 正在干活的 turn。agentToolHeartbeat（子代理原事件）与 toolHeartbeat（主会话
@@ -2895,6 +2916,7 @@ onMessage('agentDone', (msg, view) => {
     for (const k of keys) {
       if (state.sessionBgAgents[sid][k]) {
         state.sessionBgAgents[sid][k].done = true;
+        state.sessionBgAgents[sid][k].currentTool = null;
         state.sessionBgAgents[sid][k].stuck = null; // done supersedes stuck (bgRowState order)
         touched = true;
       }
@@ -4133,7 +4155,7 @@ function updateBgTasksUI(targetView) {
   const countEl = view.dom.bgCountEl;
   const dropdown = view.dom.bgDropdownEl;
   if (!el || !countEl) return;
-  if (totalCount > 0 || isDesktopWriteActive()) {
+  if (totalCount > 0) {
     el.classList.remove('hidden');
     countEl.textContent = totalCount;
   } else {
@@ -4144,7 +4166,7 @@ function updateBgTasksUI(targetView) {
     // last value must be zeroed — otherwise the hidden badge keeps counting a
     // row that no longer exists (0 rows ⇔ badge "0", hidden).
     countEl.textContent = '0';
-    if (dropdown && !document.body.classList.contains('mobile-layer')) dropdown.classList.add('hidden');
+    if (dropdown) dropdown.classList.add('hidden');
     stopBgTimer();
   }
   if (dropdown && !dropdown.classList.contains('hidden')) {
@@ -4186,7 +4208,6 @@ Object.values(chatViews).forEach(v => {
         dropdown.classList.add('bg-view-tasks');
       }
       dropdown.classList.remove('hidden');
-      void refreshDesktopWriteStatus();
       // Any retained row (terminal included) keeps the 1s sweep running while the
       // panel is open; ensureBgTimer() also covers the bucket-non-empty case.
       ensureBgTimer();
@@ -4922,11 +4943,7 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
   }).observe(overlays);
 })();
 initMemory();
-setDesktopWriteStatusListener(() => {
-  Object.values(chatViews).forEach((v) => updateBgTasksUI(v));
-});
 initBgMergedPanel(); // 后台合并批（2026-10-23 ⑥）：子智能体列表收编进 #bg-dropdown 单面板
-onReconnect(() => { void refreshDesktopWriteStatus(); });
 initExplorer();
 initCanvas();
 // 滑返批（作者令 2026-11-07 12:17「全局次级面板的ui交互 都应该要能支持从左向右滑返回
@@ -5082,11 +5099,31 @@ initDropbox();
   const menu = document.getElementById('bypass-menu');
   if (btn && menu) {
     const v = chatViews.primary;
+    const positionBypassMenu = () => {
+      if (!menu.classList.contains('show')) return;
+      if (document.body.classList.contains('mobile-layer')) {
+        menu.style.top = '';
+        menu.style.right = '';
+        menu.style.left = '';
+        return;
+      }
+      const btnRect = btn.getBoundingClientRect();
+      const parent = /** @type {HTMLElement} */ (menu.offsetParent || menu.parentElement || document.documentElement);
+      const parentRect = parent.getBoundingClientRect();
+      const right = Math.max(8, Math.round(parentRect.right - btnRect.right));
+      const top = Math.round(btnRect.bottom - parentRect.top + 6);
+      menu.style.left = 'auto';
+      menu.style.right = `${right}px`;
+      menu.style.top = `${top}px`;
+    };
+    window.addEventListener('resize', positionBypassMenu);
     // Toggle dropdown on icon click
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       setActiveView(v);
-      menu.classList.toggle('show');
+      const opening = !menu.classList.contains('show');
+      menu.classList.toggle('show', opening);
+      if (opening) positionBypassMenu();
     });
     // Select mode from dropdown
     menu.querySelectorAll('button').forEach(item => {
@@ -5393,7 +5430,11 @@ onMessage('activeAgents', (msg) => {
         const block = a.browserWatch || null;
         const prevBlock = prev ? prev.browserWatch : null;
         if (block && block.takingOver && prevBlock && !prevBlock.takingOver && a.sessionId) {
-          import('./canvas.js').then((c) => c.markTabUnread(`browser-watch:${a.sessionId}`)).catch(() => { /* 无 canvas 面（弹窗视图）= 无签可标 */ });
+          import('./canvas.js').then((c) => {
+            if (block.session && block.tabId) c.markTabUnread(`browser-watch:${a.sessionId}:${block.session}:${block.tabId}`);
+            else if (block.session) c.markTabUnread(`browser-watch:${a.sessionId}:${block.session}`);
+            c.markTabUnread(`browser-watch:${a.sessionId}`);
+          }).catch(() => { /* 无 canvas 面（弹窗视图）= 无签可标 */ });
         }
         return block || prevBlock || null;
       })(),
@@ -5415,9 +5456,15 @@ onMessage('activeAgents', (msg) => {
       waiting: (prev && prev.waiting) || (a.standbySince ? { mode: 'standby', detail: '' } : undefined),
       retryCount: typeof a.retryCount === 'number' ? a.retryCount : ((prev && prev.retryCount) || 0),
       // 只由实时帧写入的字段：快照不表态 ⇒ 保留本地值（不降级已渲染行）。
-      // currentTool 例外面：实时值优先，实时缺席时快照 currentToolName 兜底
-      // （#752 最近动作摘要在刷新恢复路径可用——旧行为刷新后工具行丢失）。
-      currentTool: (prev && prev.currentTool) || a.currentTool || null,
+      // currentTool：服务端快照带 currentTool 字段时以服务端为权威（已清位则清零，
+      // 不保留陈旧 prev.currentTool）；服务端仍在执行同一工具时保留实时帧的带参摘要。
+      currentTool: (a.active === false || a.status === 'Frozen')
+        ? null
+        : ('currentTool' in a)
+          ? (a.currentTool
+            ? ((prev && prev.currentTool && String(prev.currentTool).startsWith(a.currentTool)) ? prev.currentTool : a.currentTool)
+            : null)
+          : ((prev && prev.currentTool) || null),
       stuck: (prev && prev.stuck) || null,
       // 冻结状态两套真相批（2026-11-05 10:42 报障「显示需要我唤醒，点了又说不在冻结
       // 态」）：冻结面改为**带时间戳的权威块**驱动。快照每一行都带 `freeze` 块
@@ -5722,6 +5769,9 @@ initRootNameProbe();
 // 信号——执行到这里 = 模块图 + vendor 全局 + 壳装配全部落地（本文件体顶端
 // await waitForGlobals 已把 vendor 面纳入同一门槛），入场揭幕等的就是这条。
 try { window.__nfEntry && window.__nfEntry.mark && window.__nfEntry.mark('ui', 'done'); } catch (_) {}
+onMessage('canvasFavoritesChanged', (msg) => { void handleFavoritesChangedFrame(msg); });
+onReconnect((isReconnect) => { if (isReconnect) void syncFavoritesFromEngine({ force: true }); });
+void syncFavoritesFromEngine();
 connect();
 chatViews.primary.dom.input.focus();
 

@@ -50,6 +50,7 @@ import { pushPage, touchLayer } from './navController.js';
 import { logEvent } from './navEvents.js';
 import { paintSlot } from '../agentProfile.js';
 import { brand } from '../brand.js';
+import { canUseChatSearch } from '../deviceTier.js';
 
 /** @type {HTMLButtonElement|null} */
 let taskBtn = null;
@@ -274,17 +275,23 @@ export function activateChatChrome() {
   });
 
   // 双键同层（恢复：作者令 2026-11-05 09:28 —— 左任务 / 右搜索）。
+  searchBtn.hidden = !canUseChatSearch();
   fabLayer.append(taskBtn, searchBtn);
   main.appendChild(fabLayer);
   if (typeof lucide !== 'undefined') createIconsIn(fabLayer);
 
+  const onTierChanged = () => {
+    if (searchBtn) searchBtn.hidden = !canUseChatSearch();
+  };
   const onLocale = () => {
     syncTaskBadge();
     if (searchBtn) searchBtn.title = t('search.placeholder') || '搜索聊天记录';
   };
   window.addEventListener('locale-changed', onLocale);
+  window.addEventListener('nf:device-tier-changed', onTierChanged);
   unsubs.push(() => {
     window.removeEventListener('locale-changed', onLocale);
+    window.removeEventListener('nf:device-tier-changed', onTierChanged);
   });
 
   return function teardownChatChrome() {
