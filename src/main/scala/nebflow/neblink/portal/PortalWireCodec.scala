@@ -8,10 +8,11 @@ import nebflow.neblink.relay.*
 import java.util.Base64
 
 /**
- * Production codec for the portal wire contract (v1.3 additive re-freeze,
- * 2026-10-27; v1.1 phase 3c / v1.2 errata remain the historical records).
- * Single source: `src/test/resources/neblink/portal-wire-contract-v1.3.md`
- * and its companion vector file `portal-wire-vectors-v1.3.json`; the
+ * Production codec for the portal wire contract (v1.4 additive re-freeze,
+ * 2026-12-02; v1.1 phase 3c / v1.2 errata / v1.3 ws-shard re-freeze remain the
+ * historical records). Single source:
+ * `src/test/resources/neblink/portal-wire-contract-v1.4.md`
+ * and its companion vector file `portal-wire-vectors-v1.4.json`; the
  * link-server relay repo holds byte-identical copies and runs its own Rust
  * conformance suite against the same vectors.
  *
@@ -23,6 +24,20 @@ import java.util.Base64
  * unknown type (`unknown_type`) — fail-closed, never a silent truncation. The
  * 13 pre-v1.3 frames are byte-for-byte unchanged. Senders gate the new family
  * on the negotiated readiness — freeze first, then send (contract 2.15).
+ *
+ * v1.4 additions (zero breakage — one optional field + one application-level
+ * face): `body_frame` gains the SAME optional whole-cycle `enc` (none|gzip,
+ * contract 2.5) — absent is encoded by omission, so an enc-absent body_frame
+ * is exactly a v1.3 frame and the 50 frozen v1.3 vectors keep their bytes.
+ * Senders gate `enc: gzip` on BOTH the tunnel negotiation (contract 2.15, the
+ * relay ingress is the reader that must understand it) AND the end-consumer
+ * declaration on the `http_request` headers (`x-neblink-body-enc: gzip`,
+ * contract 2.15 v1.4 extension); a reader without a gzip decoder rejects the
+ * enc it cannot decode — fail-closed. The `relay_response` output compression
+ * face (contract 2.16) is application-level: the compressed payload rides the
+ * `output` STRING under a self-describing marker (the exec HTTP aggregation
+ * rebuilds `{output, error}` on the server, so a new frame field would be
+ * silently dropped there), pinned by unit suites rather than wire vectors.
  *
  * Scope (phase 3a design section 3.1): the tunnel's outbound frames for the
  * NEW fourteen contract frames are encoded here (canonical key order single
@@ -114,7 +129,19 @@ object PortalWireCodec:
   final case class HttpResponse(requestId: String, status: Int, headers: Headers, setCookie: Vector[String])
       extends PortalFrame
 
-  final case class BodyFrame(requestId: String, seq: Int, more: Boolean, data: Array[Byte]) extends PortalFrame
+  /**
+   * Contract 2.5 (v1.4): one slice of an HTTP body cycle. `enc` pins the
+   * cycle-wide body byte-stream encoding — `None` (absent on the wire, encoded
+   * by omission) is exactly a v1.3 frame and means `none`; with `Some("gzip")`
+   * the concatenation of the cycle's payloads in seq order is a complete gzip
+   * member stream and decompression happens once, at reassembly completion —
+   * never per frame (same discipline as [[WsDataFrame]]). Legal only on a
+   * negotiated tunnel with the end-consumer declaration (contract 2.15 v1.4);
+   * stream-level discipline (seq series, same-cycle enc agreement) is the
+   * reassembler's face, not a per-frame codec verdict.
+   */
+  final case class BodyFrame(requestId: String, seq: Int, more: Boolean, enc: Option[String], data: Array[Byte])
+      extends PortalFrame
 
   /** Contract 2.6 (v1.1 D9): optional bridge `headers`, cookie carried verbatim. */
   final case class WsOpen(
@@ -261,8 +288,12 @@ object PortalWireCodec:
           // the whole cycle with a diagnostic (never a partial body).
           _ <- Either.cond(seq >= 0, (), Rejection("invalid_format", field = Some("seq")))
           more <- reqBool(o, "more")
+          // Contract 2.5 (v1.4): optional cycle-wide `enc`, absent = none.
+          // Canonical omission keeps every enc-absent frame byte-identical to
+          // v1.3; an unknown value (zstd et al) is invalid_enum — fail-closed.
+          enc <- opt(o, "enc")(jsonEnum(_, "enc", WsDataEncodings))
           data <- req(o, "data")(jsonBase64(_, "data"))
-        yield BodyFrame(requestId, seq, more, data)
+        yield BodyFrame(requestId, seq, more, enc, data)
 
       case "ws_open" =>
         for
@@ -432,6 +463,9 @@ object PortalWireCodec:
           "requestId" -> Some(Json.fromString(fr.requestId)),
           "seq" -> Some(Json.fromInt(fr.seq)),
           "more" -> Some(Json.fromBoolean(fr.more)),
+          // Contract 2.5 (v1.4): optional, absent omitted — an enc-absent frame
+          // keeps its exact v1.3 bytes (vector prefix discipline).
+          "enc" -> fr.enc.map(Json.fromString),
           "data" -> Some(Json.fromString(b64Encode(fr.data)))
         )
       case fr: WsOpen =>

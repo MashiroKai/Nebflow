@@ -4,7 +4,7 @@ import cats.effect.IO
 import cats.effect.std.{Dispatcher, Queue}
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
-import fs2.{Chunk, Stream}
+import fs2.{Chunk, Pull, Stream}
 import nebflow.neblink.relay.*
 import nebflow.shared.{NebflowLogger, TunnelOriginMark}
 import org.http4s.{Header, Headers, HttpApp, Method, Request, Response, Uri}
@@ -190,6 +190,10 @@ private[neblink] final class PortalTunnelBridge(
 
   private def handleHttpRequest(frame: PortalWireCodec.HttpRequest): IO[Unit] =
     val envelopeIp = envelopeIpOf(frame)
+    // B2（契约 2.15 v1.4 扩展）：请求方的 gzip 解码声明在读帧处判一次、随后随周期
+    // 传递；声明头在下方的 toRequestHeaders 处剥离（DropRequestHeaderNames），
+    // 绝不进本地调用。无声明 ⇒ 响应体永不压缩（enc 缺省，逐字 v1.3 面）。
+    val bodyEncWanted = PortalTunnelBridge.bodyEncDeclared(frame.headers)
     deps.faces.tunnelGuard match
       case Some(guard) =>
         guard.observe(envelopeIp, frame.path) *> guard.check(envelopeIp, frame.path).flatMap {
@@ -207,15 +211,15 @@ private[neblink] final class PortalTunnelBridge(
                 s"""{"error":"rate_limited","reason":"$reason"}""",
                 Vector("retry-after" -> guard.retryAfterSeconds.toString)
               ).start.void
-          case None => startHttpCycle(frame)
+          case None => startHttpCycle(frame, bodyEncWanted)
         }
-      case None => startHttpCycle(frame)
+      case None => startHttpCycle(frame, bodyEncWanted)
 
     end match
 
   end handleHttpRequest
 
-  private def startHttpCycle(frame: PortalWireCodec.HttpRequest): IO[Unit] =
+  private def startHttpCycle(frame: PortalWireCodec.HttpRequest, bodyEncWanted: Boolean): IO[Unit] =
     deps.faces.httpApp match
       case None =>
         logger.warn(
@@ -255,7 +259,7 @@ private[neblink] final class PortalTunnelBridge(
             // can CANCEL it — "drop the cycle" must mean no http_response
             // leaves a poisoned request, not a truncated-body 200.
             val spawn =
-              runLocalRequest(frame.requestId, app, req).start.flatMap { fiber =>
+              runLocalRequest(frame.requestId, app, req, bodyEncWanted).start.flatMap { fiber =>
                 IO(channelOpt.foreach(_.cycle.set(Some(fiber))))
               }.void
             // Empty-body backstop on bodyful verbs: the contract allows ZERO
@@ -287,7 +291,18 @@ private[neblink] final class PortalTunnelBridge(
         )
       }).start.void
 
-  private def runLocalRequest(requestId: String, app: HttpApp[IO], req: Request[IO]): IO[Unit] =
+  /**
+   * B2（契约 2.5/2.15 v1.4/§4）资格判定在响应就位处一次完成：v2 隧道（relay echo，
+   * 连接常量）∧ 请求方声明（[[PortalTunnelBridge.bodyEncDeclared]]）∧ 响应头类型面
+   * 可压（[[PortalTunnelBridge.bodyCompressibleResponse]]）。三面缺一 ⇒ 资格 false ⇒
+   * 原样流（enc 缺省，逐字 v1.3 字节）。
+   */
+  private def runLocalRequest(
+    requestId: String,
+    app: HttpApp[IO],
+    req: Request[IO],
+    bodyEncWanted: Boolean
+  ): IO[Unit] =
     val headSent = new java.util.concurrent.atomic.AtomicBoolean(false)
     (for
       resp <- app.run(req)
@@ -298,7 +313,9 @@ private[neblink] final class PortalTunnelBridge(
         )
       )
       _ = headSent.set(true)
-      _ <- streamResponseBody(requestId, resp.body)
+      bodyGzipEligible =
+        portalV2 && bodyEncWanted && PortalTunnelBridge.bodyCompressibleResponse(headers)
+      _ <- streamResponseBody(requestId, resp.body, bodyGzipEligible)
     yield ())
       .guarantee(IO { bodyChannels.remove(requestId); () })
       .handleErrorWith { e =>
@@ -318,8 +335,50 @@ private[neblink] final class PortalTunnelBridge(
    * aggregator ends the browser's body stream only on a `more=false` frame, so a head-only
    * cycle (204/303/304) would otherwise park the browser until timeout (staging evidence
    * 2026-10-11: redemption 303 head arrived, body stream never closed).
+   *
+   * B2（契约 2.5/§4，v1.4）：`gzipEligible=false` ⇒ 原样流（下方 raw 面，逐字 v1.3）。
+   * 资格成立 ⇒ 「资格缓冲（≤解压帽+1）→ worth 门 → 整体变换 → 切片」：缓冲打满
+   * cap+1 ＝ 契约「发送端不压超帽体」⇒ 从缓冲前缀续原样流（绝不无界缓冲、绝不
+   * 压缩超帽体——接收端解压帽两面同钳）；缓冲不足帽 ⇒ [[PortalTunnelBridge
+   * .encodeBodyUplink]] 判 enc（worth 门：gzip 不严格更小 ⇒ none 原字节）。两种路径
+   * 在 enc 缺省时的线字节与 raw 面逐字一致（同切片尺寸/同 seq/同 more）。
    */
-  private def streamResponseBody(requestId: String, body: Stream[IO, Byte]): IO[Unit] =
+  private def streamResponseBody(requestId: String, body: Stream[IO, Byte], gzipEligible: Boolean): IO[Unit] =
+    if !gzipEligible then streamRawBody(requestId, body)
+    else
+      // 资格缓冲（≤解压帽+1）→ worth 门 → 整体变换 → 切片；取满帽+1 ＝ 契约
+      // 「发送端不压超帽体」⇒ 从缓冲前缀续原样流（绝不无界缓冲、绝不压缩超帽体
+      // ——接收端解压帽两面同钳）；帽内耗尽 ⇒ [[PortalTunnelBridge.encodeBodyUplink]]
+      // 判 enc（worth 门：gzip 不严格更小 ⇒ none 原字节）。enc 缺省时线字节与
+      // raw 面逐字一致（同切片尺寸/同 seq/同 more）。显式类型标注：unconsN 的
+      // Option 解构需要标注让 head/rest 恢复 Chunk[Byte]/Stream[IO, Byte]
+      // （fs2 3.11 的 pull.take 是「输出+余流」形状，不是取块面）。
+      val capped: Pull[IO, Byte, Option[(Chunk[Byte], Stream[IO, Byte])]] =
+        // 帽+1 在 Int 域内（帽 ≤ 64MiB）；unconsN 取块面即「拿到的字节」+ 余流。
+        body.pull.unconsN(math.min(BodyGzipMaxBytes.toLong + 1L, Int.MaxValue.toLong).toInt, allowFewer = true)
+      capped
+        .flatMap {
+          case Some((head, rest)) =>
+            Pull.eval {
+              if head.size > BodyGzipMaxBytes.toLong then
+                logger.debug(
+                  s"portal body over gzip cap: requestId=$requestId raw>=${head.size} — streaming uncompressed"
+                )
+                streamRawBody(requestId, Stream.chunk(head) ++ rest)
+              else
+                val (enc, payload) = PortalTunnelBridge.encodeBodyUplink(eligible = true, head.toArray)
+                streamSlicedBody(requestId, enc, payload)
+            }
+          case None =>
+            // 空体：单条空终结帧（enc 缺省），D6 面逐字。
+            Pull.eval(streamSlicedBody(requestId, None, Array.emptyByteArray))
+        }
+        .stream
+        .compile
+        .drain
+
+  /** 既有原样流面（enc 缺省；非资格周期与超帽回落的共同路径，字节逐字 v1.3）。 */
+  private def streamRawBody(requestId: String, body: Stream[IO, Byte]): IO[Unit] =
     for
       seq <- cats.effect.Ref.of[IO, Int](0)
       _ <- body
@@ -329,7 +388,7 @@ private[neblink] final class PortalTunnelBridge(
           seq.getAndUpdate(_ + 1).flatMap { n =>
             sender.send(
               PortalWireCodec.encode(
-                PortalWireCodec.BodyFrame(requestId, n, more = next.isDefined, chunk.toArray)
+                PortalWireCodec.BodyFrame(requestId, n, more = next.isDefined, enc = None, chunk.toArray)
               )
             )
           }
@@ -339,10 +398,29 @@ private[neblink] final class PortalTunnelBridge(
       sent <- seq.get
       _ <- IO.whenA(sent == 0)(
         sender.send(
-          PortalWireCodec.encode(PortalWireCodec.BodyFrame(requestId, 0, more = false, Array.emptyByteArray))
+          PortalWireCodec.encode(PortalWireCodec.BodyFrame(requestId, 0, more = false, enc = None, Array.emptyByteArray))
         )
       )
     yield ()
+
+  /**
+   * 已选定的 (enc, payload) 切片面（契约 2.5：切片是 raw-byte，边界与编码无关）：
+   * seq 0..n-1、末片 more=false；空 payload = 单条空终结帧。enc 缺省 ⇒ 线字节与
+   * raw 面逐字一致。
+   */
+  private def streamSlicedBody(requestId: String, enc: Option[String], payload: Array[Byte]): IO[Unit] =
+    val n = math.max(1, (payload.length + BodyChunkBytes - 1) / BodyChunkBytes)
+    Vector
+      .tabulate(n) { i =>
+        val from = i * BodyChunkBytes
+        val to = math.min(from + BodyChunkBytes, payload.length)
+        (i, java.util.Arrays.copyOfRange(payload, from, to))
+      }
+      .traverse_ { (i, slice) =>
+        sender.send(
+          PortalWireCodec.encode(PortalWireCodec.BodyFrame(requestId, i, more = i < n - 1, enc, slice))
+        )
+      }
 
   private def registerBodyChannel(requestId: String): BodyChannel =
     val previous = bodyChannels.put(requestId, new BodyChannel)
@@ -366,22 +444,31 @@ private[neblink] final class PortalTunnelBridge(
           s"portal body_frame dropped: no open cycle requestId=${frame.requestId} seq=${frame.seq}"
         )
       case Some(ch) =>
-        ch.nextSeq.modify { n => (n + 1, n) }.flatMap { expected =>
-          if expected != frame.seq then
-            dropBodyCycle(frame.requestId, s"seq out of order (expected=$expected got=${frame.seq})")
-          else
-            ch.receivedAny.set(true)
-            ch.queue.tryOffer(BodySignal.Data(frame.data)).flatMap {
-              case true =>
-                if !frame.more then
-                  ch.queue.tryOffer(BodySignal.End).flatMap {
-                    case true => IO.unit
-                    case false => dropBodyCycle(frame.requestId, "body queue full at End")
-                  }
-                else IO.unit
-              case false => dropBodyCycle(frame.requestId, "body queue full")
-            }
-        }
+        // B2（契约 2.5 v1.4 门控）：下行 body_frame 是请求体面——本批宿主桥在该面
+        // 无解压器 ⇒ enc=gzip 下行＝契约漂移信号 ⇒ 丢整个周期（fail-closed，绝不把
+        // gzip 字节当请求体喂本地 face；请求体压缩属后续对称批）。
+        if frame.enc.contains(BodyEncGzip) then
+          dropBodyCycle(
+            frame.requestId,
+            "downlink body_frame carries enc=gzip (contract drift: this face has no request-body decoder)"
+          )
+        else
+          ch.nextSeq.modify { n => (n + 1, n) }.flatMap { expected =>
+            if expected != frame.seq then
+              dropBodyCycle(frame.requestId, s"seq out of order (expected=$expected got=${frame.seq})")
+            else
+              ch.receivedAny.set(true)
+              ch.queue.tryOffer(BodySignal.Data(frame.data)).flatMap {
+                case true =>
+                  if !frame.more then
+                    ch.queue.tryOffer(BodySignal.End).flatMap {
+                      case true => IO.unit
+                      case false => dropBodyCycle(frame.requestId, "body queue full at End")
+                    }
+                  else IO.unit
+                case false => dropBodyCycle(frame.requestId, "body queue full")
+              }
+          }
 
   /**
    * Drop-cycle discipline (design 2.3 analog): WARN + CANCEL the app-run
@@ -460,7 +547,7 @@ private[neblink] final class PortalTunnelBridge(
       // Every cycle ends with a `more=false` frame — empty body included; the
       // ingress terminates the browser stream on that frame alone.
       sender.send(
-        PortalWireCodec.encode(PortalWireCodec.BodyFrame(requestId, 0, more = false, body.getBytes(UTF_8)))
+        PortalWireCodec.encode(PortalWireCodec.BodyFrame(requestId, 0, more = false, enc = None, body.getBytes(UTF_8)))
       )
 
   // ────────────────────────── WS face ──────────────────────────
@@ -1367,7 +1454,7 @@ private[neblink] object PortalTunnelBridge:
     math.max(1024, math.min(picked, MaxWsMessageBytes))
 
   /**
-   * 压缩毒丸粘性回退位（压缩降流量方案 B 批 2026-12-01）。**解压失败**（坏 gzip
+   * B2 压缩毒丸粘性回退位（压缩降流量方案 B 批 2026-12-01）。**解压失败**（坏 gzip
    * 流：非魔数/deflate 损坏/CRC 尾码错/截断——[[gunzipBytes]] 的 decode-failure
    * 面）＝对端压缩面已坏 ⇒ 进程级置位，[[portalV2OfferEnabled]] 从此恒 false：
    * 重连连接不再 offer v2 ⇒ relay 无从 echo ⇒ v1 整帧面（回退到不压缩），直到
@@ -1378,6 +1465,76 @@ private[neblink] object PortalTunnelBridge:
    * 钳制，永久回退是把单帧事故放大成全程降级，不划算。
    */
   private[neblink] val compressionPoisoned = new java.util.concurrent.atomic.AtomicBoolean(false)
+
+  // ────────────────────────── B2：HTTP 响应体 gzip（契约 v1.4 §2.5/§2.15/§4） ──────────────────────────
+
+  /**
+   * 端消费者声明头（契约 2.15 v1.4 扩展）：http_request.headers 携带
+   * `x-neblink-body-enc: gzip` ＝「响应体的最终消费者能解 body_frame gzip 循环」。
+   * 桥在读帧处消费（[[bodyEncDeclared]]）并在注入本地调用前剥离
+   * （DropRequestHeaderNames）。缺声明 ⇒ 该响应永不压缩。
+   */
+  val BodyEncDeclarationHeader: String = "x-neblink-body-enc"
+
+  /** 声明/编码的唯一 v1.4 值（契约 2.5：zstd 为保留值，须后续 minor re-freeze）。 */
+  val BodyEncGzip: String = "gzip"
+
+  /**
+   * B2 解压帽（契约 §4：4 MiB，与 §2.14 重组帽/loopback 消息帽取等）＝**发送端
+   * 资格上限**（超帽不压，自动回原样流）与**接收端拒收面**两面同钳——契约 2.5
+   * 「合法流永不失败合规接收端」。env `NEBLINK_BODY_GZIP_MAX_BYTES` 可覆写，
+   * 钳位 [64KiB, 64MiB]。声明顺序先于 [[BodyCompressMinBytes]]（对象 val 依
+   * 声明序初始化，前向引用会取到 0）。
+   */
+  val BodyGzipMaxBytes: Int =
+    val raw = sys.env.get("NEBLINK_BODY_GZIP_MAX_BYTES").map(_.trim).filter(_.nonEmpty).flatMap(_.toIntOption)
+    math.max(64 * 1024, math.min(raw.getOrElse(4 * 1024 * 1024), 64 * 1024 * 1024))
+
+  /**
+   * B2 小体不压阈值（契约 §4 参考值 512B，与 ws_data_frame 门控同理由：控制/心跳级
+   * 载荷压缩反膨胀）。env `NEBLINK_BODY_COMPRESS_MIN_BYTES` 可覆写，钳位
+   * [1, [[BodyGzipMaxBytes]]]。
+   */
+  val BodyCompressMinBytes: Int =
+    val raw = sys.env.get("NEBLINK_BODY_COMPRESS_MIN_BYTES").map(_.trim).filter(_.nonEmpty).flatMap(_.toIntOption)
+    math.max(1, math.min(raw.getOrElse(512), BodyGzipMaxBytes))
+
+  /** 请求方声明判定（契约 2.15 v1.4）：headers 带 `x-neblink-body-enc: gzip`。 */
+  private[neblink] def bodyEncDeclared(headers: PortalWireCodec.Headers): Boolean =
+    headers.exists { (name, value) =>
+      name.equalsIgnoreCase(BodyEncDeclarationHeader) && value.trim.equalsIgnoreCase(BodyEncGzip)
+    }
+
+  /**
+   * 响应体可压判定（契约 §4 类型表）：缺省拒绝（default-deny）——只有可压类型表
+   * 内且无已压缩标记（`content-encoding` 非 identity）的响应才可压。可压表：
+   * `application/json`、`text/` 任意子类型、`application/javascript`、
+   * `image/svg+xml`、`+json`/`+xml` 结构化后缀；「绝不压」族（image 非 svg、
+   * video、audio、font、zip、gzip、octet-stream、pdf）由缺省拒绝自然覆盖。
+   */
+  private[neblink] def bodyCompressibleResponse(headers: PortalWireCodec.Headers): Boolean =
+    def first(name: String): Option[String] =
+      headers.find(_._1.equalsIgnoreCase(name)).map(_._2.trim).filter(_.nonEmpty)
+    val alreadyEncoded = first("content-encoding").exists(!_.equalsIgnoreCase("identity"))
+    if alreadyEncoded then false
+    else
+      first("content-type").map { ct =>
+        val mt = ct.takeWhile(_ != ';').trim.toLowerCase(java.util.Locale.ROOT)
+        mt.startsWith("text/") || mt == "application/json" || mt == "application/javascript" ||
+        mt == "image/svg+xml" || mt.endsWith("+json") || mt.endsWith("+xml")
+      }.getOrElse(false)
+
+  /**
+   * B2 整体变换单点（契约 2.5「whole-message transform first, byte-slicing
+   * second」；与 [[encodeWsUplink]] 同构）：eligible=false／小体（< 阈值）／超帽
+   * ＝ enc 缺省原字节（缺省省略 ⇒ 逐字 v1.3 帧）；命中 ⇒ gzip 一次、worth 门
+   * （gzip **严格**更小才采用——不可压载荷 wire 字节不增）。纯函数、spec 直测。
+   */
+  private[neblink] def encodeBodyUplink(eligible: Boolean, bytes: Array[Byte]): (Option[String], Array[Byte]) =
+    if !eligible || bytes.length < BodyCompressMinBytes || bytes.length > BodyGzipMaxBytes then (None, bytes)
+    else
+      val gz = gzipBytes(bytes)
+      if gz.length < bytes.length then (Some(BodyEncGzip), gz) else (None, bytes) // worth 门：不划算不压
 
   /** 测试复位缝：毒丸粘性位跨用例污染的复位点（仅测试面）。 */
   private[neblink] def resetCompressionPoison(): Unit = compressionPoisoned.set(false)
@@ -1414,7 +1571,8 @@ private[neblink] object PortalTunnelBridge:
     scala.concurrent.duration.DurationInt(30).seconds
 
   private val DropRequestHeaderNames: Set[String] =
-    Set("transfer-encoding", "connection", "keep-alive", "upgrade")
+    // x-neblink-body-enc（契约 2.15 v1.4 扩展）：声明头在桥面消费，绝不进本地调用。
+    Set("transfer-encoding", "connection", "keep-alive", "upgrade", BodyEncDeclarationHeader)
 
   private val DropResponseHeaderNames: Set[String] =
     Set("transfer-encoding", "connection", "keep-alive")
