@@ -2427,38 +2427,45 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         case nebflow.core.desktop.DesktopWriteGate.StaticDecision.Deny(code, message) =>
           denyAudit(code).as(PermissionDecision.Deny(s"$verb: $message"))
         case nebflow.core.desktop.DesktopWriteGate.StaticDecision.NeedRuntimeProbe =>
-          nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.blockedCode(sessionId) match
-            case Some(code) =>
-              val msg = code match
-                case nebflow.core.desktop.DesktopWriteGate.CodeBreakerPaused =>
-                  s"写类熔断：本会话连续失败 ${nebflow.core.desktop.DesktopWriteGate.ConsecutiveFailureLimit} 次，暂停 ${nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.pauseRemainingSec(sessionId)}s（连败停 10 分钟）。"
-                case _ =>
-                  s"写类熔断：本会话已达执行上限 ${nebflow.core.desktop.DesktopWriteGate.SessionLimit} 次，写类全停（解锁需作者侧操作）。"
-              denyAudit(code).as(PermissionDecision.Deny(s"$verb: $msg"))
+          // cu-stage2 P2：急停面在熔断之前（作者动作最急；命中不出卡零执行并落账）。
+          nebflow.core.desktop.DesktopWriteGate.KillSwitch.blockedCode(sessionId) match
+            case Some(killCode) =>
+              denyAudit(killCode).as(
+                PermissionDecision.Deny(s"$verb: ${nebflow.core.desktop.DesktopWriteGate.KillSwitch.blockedMessage(killCode)}")
+              )
             case None =>
-              val spec = nebflow.core.desktop.DesktopWrite.TargetSpec.fromInput(verb, input)
-              nebflow.core.desktop.DesktopWrite.executor.probeForbidden(spec).flatMap {
+              nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.blockedCode(sessionId) match
+                case Some(code) =>
+                  val msg = code match
+                    case nebflow.core.desktop.DesktopWriteGate.CodeBreakerPaused =>
+                      s"写类熔断：本会话连续失败 ${nebflow.core.desktop.DesktopWriteGate.ConsecutiveFailureLimit} 次，暂停 ${nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.pauseRemainingSec(sessionId)}s（连败停 10 分钟）。"
+                    case _ =>
+                      s"写类熔断：本会话已达执行上限 ${nebflow.core.desktop.DesktopWriteGate.SessionLimit} 次，写类全停（解锁需作者侧操作）。"
+                  denyAudit(code).as(PermissionDecision.Deny(s"$verb: $msg"))
                 case None =>
-                  nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.recordFailure(sessionId)
-                  denyAudit(nebflow.core.desktop.DesktopWriteGate.CodeTargetMissing).as(
-                    PermissionDecision.Deny(
-                      s"$verb: 目标窗口不存在（app/window 无法解析到可见窗口）——已落账并计一次连败（2 次连败将暂停写类 10 分钟）。"
-                    )
-                  )
-                case Some((info, hit)) if nebflow.core.desktop.DesktopPolicy.isHostName(info.title) =>
-                  denyAudit(nebflow.core.desktop.DesktopPolicy.HostProtectedCode).as(
-                    PermissionDecision.Deny(
-                      s"$verb: ${nebflow.core.desktop.DesktopPolicy.HostProtectedCode} — 解析后的窗口标题命中宿主名单（fail-closed），卡之前直接拒绝。"
-                    )
-                  )
-                case Some((info, hit)) =>
-                  nebflow.core.desktop.DesktopWriteGate.runtimeCheck(hit) match
-                    case Some((code, message)) =>
-                      denyAudit(code).as(PermissionDecision.Deny(s"$verb: $message"))
+                  val spec = nebflow.core.desktop.DesktopWrite.TargetSpec.fromInput(verb, input)
+                  nebflow.core.desktop.DesktopWrite.executor.probeForbidden(spec).flatMap {
                     case None =>
-                      // 卡前审计：result=ask（通过预检，进入逐条确认卡）。
-                      writeRow("ask", "CARD") *> IO.pure(PermissionDecision.Ask)
-              }
+                      nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.recordFailure(sessionId)
+                      denyAudit(nebflow.core.desktop.DesktopWriteGate.CodeTargetMissing).as(
+                        PermissionDecision.Deny(
+                          s"$verb: 目标窗口不存在（app/window 无法解析到可见窗口）——已落账并计一次连败（2 次连败将暂停写类 10 分钟）。"
+                        )
+                      )
+                    case Some((info, hit)) if nebflow.core.desktop.DesktopPolicy.isHostName(info.title) =>
+                      denyAudit(nebflow.core.desktop.DesktopPolicy.HostProtectedCode).as(
+                        PermissionDecision.Deny(
+                          s"$verb: ${nebflow.core.desktop.DesktopPolicy.HostProtectedCode} — 解析后的窗口标题命中宿主名单（fail-closed），卡之前直接拒绝。"
+                        )
+                      )
+                    case Some((info, hit)) =>
+                      nebflow.core.desktop.DesktopWriteGate.runtimeCheck(hit) match
+                        case Some((code, message)) =>
+                          denyAudit(code).as(PermissionDecision.Deny(s"$verb: $message"))
+                        case None =>
+                          // 卡前审计：result=ask（通过预检，进入逐条确认卡）。
+                          writeRow("ask", "CARD") *> IO.pure(PermissionDecision.Ask)
+                  }
     }
 
   end desktopWritePreCardDecision

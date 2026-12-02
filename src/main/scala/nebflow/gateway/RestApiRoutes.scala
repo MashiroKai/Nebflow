@@ -99,6 +99,9 @@ class RestApiRoutes(
       // 唯一触发解析的是 `ask`（= 发一条提问消息）；open 与 note 恒不解析。
       PdfRoutes.routes(ctx) <+>
       ConfigRoutes.routes(ctx) <+>
+      // cu-stage2（2026-12-02）：CU 写类管理面（急停/解锁/会话计数，/api/desktop-write/*，
+      // 与既有域互不重叠）。
+      DesktopWriteAdminRoutes.routes(ctx) <+>
       ProjectsRoutes.routes(ctx) <+> WikiRoutes.routes(ctx) <+> RegistryRoutes.routes(ctx) <+>
       // canvas-reveal-in-finder 批（2026-11-19，作者令「电脑端的canvas标签页右键，
       // 多一个选项，在访达/文件浏览器打开」）：GET = 平台能力（前端据它挑文案），

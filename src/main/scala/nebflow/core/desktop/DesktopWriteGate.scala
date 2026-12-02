@@ -42,10 +42,13 @@ object DesktopWriteGate:
   // ── 参数（作者 12-02 01:58 答卡逐项）────────────────────────────────────
   /** 每会话写类执行上限（超限会话写类全停）。 */
   val SessionLimit: Int = 3
+
   /** 同会话连续失败次数（目标丢失/超时/拒绝回环）达到即暂停写类。 */
   val ConsecutiveFailureLimit: Int = 2
+
   /** 连败暂停时长（10 分钟）。 */
   val PauseMillis: Long = 10L * 60L * 1000L
+
   /** 确认卡未决超时：引擎侧自动拒绝并落账（reason=timeout）。 */
   val ConfirmTimeoutMs: Long = 120L * 1000L
 
@@ -67,9 +70,12 @@ object DesktopWriteGate:
   // ── 全局开关（缺省关；设计稿 §四④）──────────────────────────────────────
   /** 纯读法（可单测）：config JSON 文本 → desktop.write.enabled；缺文件/缺键/类型不符 ⇒ false。 */
   def writeEnabledFromConfigText(textOpt: Option[String]): Boolean =
-    textOpt.flatMap(io.circe.parser.parse(_).toOption).flatMap { json =>
-      json.hcursor.downField("desktop").downField("write").downField("enabled").as[Boolean].toOption
-    }.getOrElse(false)
+    textOpt
+      .flatMap(io.circe.parser.parse(_).toOption)
+      .flatMap { json =>
+        json.hcursor.downField("desktop").downField("write").downField("enabled").as[Boolean].toOption
+      }
+      .getOrElse(false)
 
   /** 引擎读法：数据根配置 desktop.write.enabled，缺省 false（fail-closed）。 */
   @volatile var switchOverride: Option[Boolean] = None
@@ -120,6 +126,7 @@ object DesktopWriteGate:
   object StaticDecision:
     /** 直接拒绝（不弹卡）。code ∈ 判定码；message 面向模型的回执。 */
     final case class Deny(code: String, message: String) extends StaticDecision
+
     /** 静态面全过 → 运行时禁区探针（密码框 IsPassword，只读）→ 探针干净才出卡。 */
     case object NeedRuntimeProbe extends StaticDecision
 
@@ -247,8 +254,7 @@ object DesktopWriteGate:
             if ok then prev.copy(consecFail = 0)
             else
               val n = prev.consecFail + 1
-              if n >= ConsecutiveFailureLimit then
-                prev.copy(consecFail = n, pausedUntilMs = now + PauseMillis)
+              if n >= ConsecutiveFailureLimit then prev.copy(consecFail = n, pausedUntilMs = now + PauseMillis)
               else prev.copy(consecFail = n)
         )
         ()
@@ -266,18 +272,83 @@ object DesktopWriteGate:
     /** 测试观测面：会话条目数。 */
     def sessionCount: Int = states.size()
 
+    /** 面板聚合读数（cu-stage2 P2：会话计数面板/状态端点）：快照列表（无序进、排序出）。 */
+    def snapshotAll: List[(String, Snapshot)] =
+      import scala.jdk.CollectionConverters.*
+      states.asScala.toList.map { (id, s) => (id, s) }.sortBy(_._1)
+
   end DesktopWriteBreaker
+
+  // ══════════ 急停面（cu-stage2 P2 · 选型方案 §四④：作者侧一键）══════════
+
+  /**
+   * 写类急停（作者侧一键）：两档——全局冻结（killAll，一键冻结全部写类）与会话停手
+   * （面板会话行急停钮，冻结单个会话）。判定点在**卡之前**（与熔断同位、熔断之前
+   * ——作者动作最急）；命中不出卡零执行并落账（result=denied）。解锁 = 解除对应档
+   * （会话档顺带清熔断计数，符合「超限会话写类全停，需作者在面板解锁」的语义）。
+   * 内存态、不持久（重启即失——急停是会话内的现场动作，与熔断同口径）。
+   */
+  object KillSwitch:
+
+    /** 判定码（审计与回执单点）。 */
+    val CodeKillAll: String = "WRITE-KILL-ALL"
+    val CodeKillSession: String = "WRITE-KILL-SESSION"
+
+    @volatile private var all: Boolean = false
+    private val stopped: java.util.Set[String] = java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
+
+    def stopAll(): Unit = all = true
+
+    def stopSession(sessionId: String): Unit =
+      if sessionId.nonEmpty then stopped.add(sessionId); ()
+
+    def resumeAll(): Unit = all = false
+
+    /** 解除会话档；返回解除前是否在停手集（幂等调用无害）。 */
+    def resumeSession(sessionId: String): Boolean =
+      if sessionId.nonEmpty then stopped.remove(sessionId) else false
+
+    def isAll: Boolean = all
+
+    def isStopped(sessionId: String): Boolean =
+      sessionId.nonEmpty && stopped.contains(sessionId)
+
+    /** 停手会话清单（面板/状态端点聚合读数）。 */
+    def stoppedSessions: List[String] =
+      import scala.jdk.CollectionConverters.*
+      stopped.asScala.toList.sorted
+
+    /** 封闸判定：Some(判定码) = 当前拒绝（全局档优先于会话档——作者动作最急）。 */
+    def blockedCode(sessionId: String): Option[String] =
+      if all then Some(CodeKillAll)
+      else if isStopped(sessionId) then Some(CodeKillSession)
+      else None
+
+    /** 面向模型的拒绝文案（不出卡零执行的口径说明）。 */
+    def blockedMessage(code: String): String = code match
+      case CodeKillAll =>
+        s"$CodeKillAll: 写类急停——作者已一键冻结全部写类动作（面板急停钮）。本动作未出卡、未执行；解锁需作者侧操作。"
+      case _ =>
+        s"$CodeKillSession: 写类急停——作者已冻结本会话写类动作（面板会话行急停钮）。本动作未出卡、未执行；解锁需作者侧操作。"
+
+    /** 测试装配点（全清）。 */
+    def reset(): Unit =
+      all = false
+      stopped.clear()
+      ()
+
+  end KillSwitch
 
   // ══════════ 卡面派生（permissionCardDetail 的写类投影；全部纯函数）══════════
 
   /** 动词人话名（卡横幅/问句用）。 */
   def humanVerb(verb: String): String = verb match
-    case "desktop_click"  => "桌面点击"
-    case "desktop_type"   => "桌面键入"
-    case "desktop_key"    => "桌面按键"
+    case "desktop_click" => "桌面点击"
+    case "desktop_type" => "桌面键入"
+    case "desktop_key" => "桌面按键"
     case "desktop_scroll" => "桌面滚动"
-    case "desktop_focus"  => "窗口聚焦"
-    case other            => other
+    case "desktop_focus" => "窗口聚焦"
+    case other => other
 
   /** 卡首横幅标签（dangerLevel 2 ⇒ 「危险操作：桌面键入（desktop_type）」）。 */
   def levelLabel(verb: String): String = s"${humanVerb(verb)}（$verb）"
@@ -402,8 +473,7 @@ object DesktopWriteGate:
         Json.obj("keys" -> k.length.asJson, "credentialShape" -> credentialShape(k).asJson)
       case "desktop_click" =>
         val xy =
-          for
-            x <- num("x"); y <- num("y")
+          for x <- num("x"); y <- num("y")
           yield Json.obj("x" -> x.asJson, "y" -> y.asJson)
         val ctl = str(input, "control").map(c => Json.obj("control" -> c.asJson))
         val btn = Json.obj("button" -> str(input, "button").getOrElse("left").asJson)

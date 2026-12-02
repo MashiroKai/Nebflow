@@ -39,6 +39,7 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
     DesktopWriteGate.DesktopWriteBreaker.reset()
     DesktopWriteGate.DesktopWriteBreaker.clockMillis = () => System.currentTimeMillis()
     DesktopWriteGate.switchOverride = Some(true)
+    DesktopWriteGate.KillSwitch.reset()
     DesktopWrite.reset()
     DesktopWrite.Audit.reset()
 
@@ -372,6 +373,95 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
         assert(!all.contains("TOPSECRETVALUE"), s"content leaked: $all")
         IO.unit
       }
+  }
+
+  // ══════════ 8. 急停面（cu-stage2 P2：作者侧一键；卡之前、熔断之前）══════════
+
+  test("急停全局：killAll → 全部会话 WRITE-KILL-ALL，且优先于熔断档") {
+    installFakeExec()
+    // 先把会话推到熔断上限（3 次放行）
+    val call = DesktopTypeTool.call(inputOf("app" -> "notepad".asJson, "text" -> "cubu-probe".asJson), ctx)
+    List.fill(3)(call).sequence.flatMap { rs =>
+      assert(rs.forall(_.isRight))
+      DesktopWriteGate.KillSwitch.stopAll()
+      assertEquals(
+        DesktopWriteGate.KillSwitch.blockedCode(sid),
+        Some(DesktopWriteGate.KillSwitch.CodeKillAll),
+        "kill-all must outrank the breaker"
+      )
+      call.map { r =>
+        assert(r.isLeft, "write must be refused while kill-all is on")
+        assert(r.left.toOption.exists(_.message.contains("WRITE-KILL-ALL")), r.toString)
+        val row = auditRows.lastOption.getOrElse(fail("no audit row"))
+        assertEquals(row("result").flatMap(_.asString), Some("denied"))
+        assertEquals(row("code").flatMap(_.asString), Some(DesktopWriteGate.KillSwitch.CodeKillAll))
+      }
+    }
+  }
+
+  test("急停会话：stopSession 只冻结被点会话；解锁会话＝解除停手＋清熔断计数") {
+    installFakeExec()
+    val other = "cu-write-gate-other"
+    DesktopWriteGate.KillSwitch.stopSession(sid)
+    assertEquals(DesktopWriteGate.KillSwitch.blockedCode(sid), Some(DesktopWriteGate.KillSwitch.CodeKillSession))
+    assertEquals(DesktopWriteGate.KillSwitch.blockedCode(other), None, "other sessions must be untouched")
+    // 解锁：解除停手 + 清熔断（批准计数归零）
+    DesktopWriteGate.DesktopWriteBreaker.recordApproved(sid)
+    DesktopWriteGate.DesktopWriteBreaker.recordApproved(sid)
+    DesktopWriteGate.KillSwitch.resumeSession(sid)
+    DesktopWriteGate.DesktopWriteBreaker.clear(sid)
+    assertEquals(DesktopWriteGate.KillSwitch.blockedCode(sid), None)
+    assertEquals(DesktopWriteGate.DesktopWriteBreaker.snapshot(sid).approved, 0, "unlock must clear the breaker count")
+    DesktopTypeTool
+      .call(inputOf("app" -> "notepad".asJson, "text" -> "cubu-probe".asJson), ctx)
+      .map(r => assert(r.isRight, "write must pass again after session unlock"))
+  }
+
+  test("急停解锁全局：resumeAll → 全部会话恢复（会话档未被点过时无残留）") {
+    DesktopWriteGate.KillSwitch.stopAll()
+    DesktopWriteGate.KillSwitch.stopSession("x1")
+    DesktopWriteGate.KillSwitch.resumeAll()
+    assertEquals(DesktopWriteGate.KillSwitch.blockedCode("x1"), Some(DesktopWriteGate.KillSwitch.CodeKillSession),
+      "session stop must survive a global resume")
+    DesktopWriteGate.KillSwitch.resumeSession("x1")
+    assertEquals(DesktopWriteGate.KillSwitch.blockedCode("x1"), None)
+  }
+
+  test("工具面：急停全局 → 拒绝零执行（假执行器不可达也不许跑）") {
+    var executed = 0
+    DesktopWrite.install(new DesktopWrite.Executor:
+      def focus(t: DesktopWrite.TargetSpec) = IO { executed += 1; Right(DesktopWrite.ExecOutcome("uia", "")) }
+      def click(t: DesktopWrite.TargetSpec, x: Option[Int], y: Option[Int], c: Option[String], b: String) = IO.pure(Left("unreachable"))
+      def typeText(t: DesktopWrite.TargetSpec, r: String) = IO.pure(Left("unreachable"))
+      def keySequence(s: String) = IO.pure(Left("unreachable"))
+      def scroll(t: DesktopWrite.TargetSpec, d: String, a: Int) = IO.pure(Left("unreachable"))
+      def probeForbidden(spec: DesktopWrite.TargetSpec) = IO.pure(None)
+    )
+    DesktopWrite.Audit.install(row => IO { auditRows += row })
+    auditRows.clear()
+    DesktopWriteGate.KillSwitch.stopAll()
+    DesktopFocusTool
+      .call(inputOf("app" -> "notepad".asJson), ctx)
+      .map { r =>
+        assert(r.isLeft)
+        assert(r.left.toOption.exists(_.message.contains("未出卡、未执行")), r.toString)
+        assertEquals(executed, 0, "executor must never run under kill-all")
+        val row = auditRows.lastOption.getOrElse(fail("no audit row"))
+        assertEquals(row("code").flatMap(_.asString), Some(DesktopWriteGate.KillSwitch.CodeKillAll))
+      }
+  }
+
+  test("面板聚合：snapshotAll 按会话排序返回双会话快照；stoppedSessions 列停手集") {
+    DesktopWriteGate.DesktopWriteBreaker.recordApproved("b-session")
+    DesktopWriteGate.DesktopWriteBreaker.recordApproved("a-session")
+    DesktopWriteGate.DesktopWriteBreaker.recordApproved("a-session")
+    DesktopWriteGate.DesktopWriteBreaker.recordExecuted("b-session", ok = false)
+    DesktopWriteGate.KillSwitch.stopSession("b-session")
+    val all = DesktopWriteGate.DesktopWriteBreaker.snapshotAll
+    assertEquals(all.map(_._1), List("a-session", "b-session"), "sorted by session id")
+    assertEquals(all.find(_._1 == "a-session").map(_._2.approved), Some(2))
+    assertEquals(all.find(_._1 == "b-session").map(_._2.consecFail), Some(1))
+    assertEquals(DesktopWriteGate.KillSwitch.stoppedSessions, List("b-session"))
   }
 
 end DesktopWriteGateSpec
