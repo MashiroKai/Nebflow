@@ -48,7 +48,7 @@
 import { loadCodeMirror } from './cmLoader.js';
 import { diffTheme } from './theme.js';
 import { parseUnifiedDiffFiles, unifiedDiffToDocs } from './unifiedDiff.js';
-import { mountShell } from './shell.js';
+import { mountShell, renderDiffCounts } from './shell.js';
 
 export { unifiedDiffToDocs, parseUnifiedDiffFiles } from './unifiedDiff.js';
 export { DIFF_VIEW_CHROME, chromeButton } from './shell.js';
@@ -204,7 +204,7 @@ export async function mountDiff(host, opts = {}) {
     if (titleInfo.counts) {
       const countsEl = document.createElement('span');
       countsEl.className = 'nf-dv-title-counts';
-      countsEl.textContent = titleInfo.counts;
+      renderDiffCounts(countsEl, titleInfo.counts);
       pill.append(countsEl);
     }
     if (titleInfo.status) {

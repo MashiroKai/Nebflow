@@ -1198,6 +1198,9 @@ body.mobile-layer .canvas-tab-pane .nf-dv-subbar {
 .nf-dv-subbar .tfl-capsule { cursor: default; }
 .nf-dv-subbar-counts,
 .nf-dv-subbar .nf-dv-navpos { color: inherit; }
+/* 增删计数红绿区分（stage2 定稿 2026-12-02）：复用现有差异语义令牌，符号与颜色并存 */
+.nf-dv-count-add { color: var(--nf-dv-accept-fg); }
+.nf-dv-count-del { color: var(--nf-dv-reject-fg); }
 .nf-dv-subbar .nf-dv-navpos {
   min-width: 3.5em;
   text-align: center;

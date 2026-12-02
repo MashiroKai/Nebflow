@@ -33,8 +33,8 @@
 export const DIFF_VIEW_CHROME = {
   desktop: {
     diffEntry: { seat: 'fab-row', slot: 2, icon: 'diff', title: '进入 Diff 视角' },
-    // 定稿 ③（2026-12-02 选 B）：双勾 = 全部剩余块、双叉 = 拒绝全部剩余块 ——
-    // 图标-only 双笔画与块尾单勾/单叉区分；悬停 title =「全部接受 / 全部拒绝」。
+    // 定稿 ③（2026-12-02）：双勾 = 全部剩余块；全部拒绝定稿（stage2 2026-12-02）：
+    // C1 族单叉（plain ✕，不带圈/计数点，与逐块拒绝同形同字）；悬停 title =「全部接受 / 全部拒绝」。
     acceptAll: { seat: 'pane-left', slot: 0, icon: 'checks', title: '全部接受' },
     rejectAll: { seat: 'pane-left', slot: 1, icon: 'xx', title: '全部拒绝' },
     exit: { seat: 'fab-row', slot: 1, icon: 'eye', title: '回原视角' },
@@ -49,18 +49,40 @@ export const DIFF_VIEW_CHROME = {
 
 /** Chrome 图标字形（SVG path 单源；stroke 族与 viewers/shared.js 同风格）。
  *  checks = 双勾（Lucide check-check 同形对角布局，定稿 ③ 选 B）。
- *  xx = 双叉（反馈批 r3 2026-12-02 换形）：与 checks 同语法的对角「大叉＋小叉」
- *  （旧四笔等宽小叉作者嫌丑）——大叉左上、小叉右下，笔画读法与双勾逐值镜像。
- *  候选对照（同形档 / 圈叉档 / 单叉计数档）见批样张 samples/，作者挑定后只换
- *  本条字形串，落点不变。 */
+ *  xx = 单叉（stage2 定稿 2026-12-02：作者选 C1 族单叉，不带圈、不带计数点，
+ *  与逐块拒绝 .nf-dv-chunkbtn-reject 同形同字）。 */
 const CHROME_ICONS = {
   diff: '<line x1="6" y1="4" x2="6" y2="20"/><circle cx="6" cy="6" r="2"/><line x1="18" y1="4" x2="18" y2="20"/><circle cx="18" cy="18" r="2"/>',
   check: '<polyline points="20 6 9 17 4 12"/>',
   checks: '<path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/>',
   x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
-  xx: '<path d="M4 4l11 11"/><path d="M15 4 4 15"/><path d="m17 13.5 4.5 4.5"/><path d="m21.5 13.5-4.5 4.5"/>',
+  xx: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
   eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
 };
+
+/** 渲染增删计数（+N 成功色 / −M 危险色，符号与颜色并存，色盲可辨）。
+ *  @param {HTMLElement} el
+ *  @param {string} rawCounts */
+export function renderDiffCounts(el, rawCounts) {
+  el.textContent = '';
+  const parts = String(rawCounts ?? '').trim().split(/\s+/).filter(Boolean);
+  parts.forEach((part, idx) => {
+    if (idx > 0) el.append(document.createTextNode(' '));
+    if (/^\+/.test(part)) {
+      const s = document.createElement('span');
+      s.className = 'nf-dv-count-add';
+      s.textContent = part;
+      el.append(s);
+    } else if (/^[−-]/.test(part)) {
+      const s = document.createElement('span');
+      s.className = 'nf-dv-count-del';
+      s.textContent = part;
+      el.append(s);
+    } else {
+      el.append(document.createTextNode(part));
+    }
+  });
+}
 
 /** 造一颗外壳 chrome 圆钮（canvas-button g2-fab 家族 = 材质/六态由 glass.css
  *  共享档供给，几何/座位归 css/diffView.css §P0 块 —— 不新开第二份实现）。
@@ -139,7 +161,7 @@ export function mountShell(root, opts) {
   if (info && info.counts) {
     countsEl = document.createElement('span');
     countsEl.className = 'nf-dv-subbar-counts';
-    countsEl.textContent = info.counts;
+    renderDiffCounts(countsEl, info.counts);
     capsule.append(countsEl);
   }
   const nav = document.createElement('span');

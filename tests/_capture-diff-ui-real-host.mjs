@@ -627,8 +627,10 @@ async function main() {
     await ctx.close();
   };
 
+  const MOBILE_W = Number(process.env.NF_CAPTURE_MOBILE_WIDTH) || 375;
+  const MOBILE_NAME = `mobile-${MOBILE_W}`;
   try {
-    await runLayer('mobile-375', { width: 375, height: 812, mobile: true });
+    await runLayer(MOBILE_NAME, { width: MOBILE_W, height: 812, mobile: true });
     await runLayer('desk-1440', { width: 1440, height: 900, mobile: false });
     // 提示条四对照（退回令②）：手机档 有/无提示条 × 亮/暗。每上下文**独立文件**
     // （hint-light.md / hint-dark.md）—— ask 会话按文件隔离，防同文件多轮 ask 的
@@ -638,7 +640,7 @@ async function main() {
       const hintAbs = join(engine.ws, `hint-${theme}.md`);
       try { writeFileSync(hintAbs, NOTES_SEED); } catch (e) { log('hint seed err', String(e).slice(0, 100)); }
       manifest.images.push(...await hintShots(browser, {
-        name: 'mobile-375', theme, base: engine.base, notesAbs: hintAbs,
+        name: MOBILE_NAME, theme, base: engine.base, notesAbs: hintAbs,
         sid: 'ask-' + createHash('sha256').update(hintAbs).digest('hex').slice(0, 8),
       }));
     }
