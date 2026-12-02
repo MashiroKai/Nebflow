@@ -25,6 +25,7 @@
 | `ops/bin/nebflow-watchdog.sh` | `~/.stand/bin/nebflow-watchdog.sh` | **Tier-2 外部监督看门狗 v3（2026-11-05 运维修复批 verbatim 入库——此前是孤儿脚本，门禁覆盖不到）**：健康探针 → 失聪/真死鉴别 → Stage1 优雅重启（`--restart-if-idle`，非 `--force`）→ Stage2 外部 agent 修复（6h 冷却）。v3 修两处生产失配：**①失聪探针**改多日志候选（`NEBFLOW_WD_LOG_CANDIDATES`，取最近 mtime 更新者；全不可读 ⇒ 判「判据不可用」且**禁判 DEAD**）；**②执行顺序**日志哨兵移到健康探针**之后**且只在健康轮跑（宕轮不再先付 find 的账）。三态夹具 `ops/test/watchdog-deaf-probe.test.sh` |
 | `ops/bin/nebflow-log-sentinel.sh` | `~/.stand/bin/nebflow-log-sentinel.sh` | **日志失控哨兵 v2（2026-11-05 运维修复批 verbatim 入库——此前是孤儿脚本）**：只读告警腿（判据①噪声型 >10MB 且单行重复、判据②窗口内增长 >5MB），由看门狗调用、自带 30min 节流。v2 收窄扫描面：**尺寸闸** `SENTINEL_SCAN_MIN_MB=1`（<1MB 的文件触发不了任何判据）+ **剪 `history/`**（19,646 目录 / 151,091 文件 / 单文件最大 26KB 的本地历史快照树 = 纯遍历成本），逃生口 `SENTINEL_SCAN_FULL=1` 逐字回到改前全量口径 |
 | `ops/test/watchdog-deaf-probe.test.sh` | —（不入 live） | 失聪鉴别三态隔离夹具（2026-11-05 运维修复批，24 断言）：C0 健康 / C1 DEAF(`stand.log` 新) / C2 DEAF(`nebflow.log` 新) / C3 DEAD(无监听) / C4 DEAD(日志陈旧) / C5 判据不可用(禁判 DEAD) / C6 FOREIGN；全沙箱化（夹具端口独立、`CLAUDE_BIN=/usr/bin/false` 挡死真 claude），收尾断言真实 6138 监听 pid 前后一致 |
+| `src/main/resources/nebflow-watchdog.win.ps1` | `<安装目录>\nebflow-watchdog.win.ps1`（`stand autostart enable` 从 jar 资源写出到 launcher 旁） | **Windows Tier-2 守护巡检（宿主保护第一期 2026-12-02，guard 支）**：v3 语义的 Windows 形态（五态鉴别/限速/冷却/暂停旗标；start-only 宁漏勿杀——见「宿主保护第一期落地记录」段）。登记任务 `NebflowGuard`（非提权）由 `stand autostart enable` 同装、`disable` 同卸 |
 | `ops/test/release-pipeline.test.sh` | —（不入 live） | release.sh 的纯 bash 断言测试（沙箱化：假构建/假冒烟/假 java + fixture git 仓） |
 | `ops/stand-restart-os.sh` | `~/.stand/bin/stand-restart-os.sh` | **`stand-restart.sh` 的 OS adapter（POSIX/macOS，2026-11-28 跨平台复用批）**：只承载平台原语（端口→pid / 进程表 / 信号 / 脱离启动 / mtime），逐字取自 v4.6 脚本原实现；编排与护栏仍在 `stand-restart.sh`，本件不含判定。契约（两侧必须同函数集）见该文件头 |
 | `ops/stand-restart-os.win.sh` | `%USERPROFILE%\.stand\bin\stand-restart-os.win.sh` | **同上，Windows 实现**：netstat/Toolhelp 进程原语 + 无 fork/setsid 的启动器；与 POSIX 侧的六条实测差异（无 lsof、`kill` 只认自家 pid、无收养语义、读不到别的进程 cwd、无 SIGTERM、GNU stat）逐条写在该文件头 |
@@ -544,6 +545,53 @@ python3 -B ops/test/restart-source-guard.test.py
 作者另裁，本批零部署；② Windows 侧「优雅停机」现在**能**做到，但只对**带门**的包成立——
 现网在跑的包没有门，所以第一次升级必然是 TERM→KILL；③ `--hot` 仍不做版本比对：
 它比的是 SHA 与 boot，版本号留给人读。
+
+## 宿主保护第一期落地记录（2026-12-02 · heap/guard/audit 三支）
+
+方案稿 `宿主保护策略-方案稿__20261201_150804.md`（vault）第一期的仓内落地记录。三支各自
+独立合入 feat/base（heap → autodoc → guard 顺序），验收证据在各支工作树 evidence 目录。
+
+**① 堆上限进发行面（feat/hostprotect-heap）**：产品内单点 `nebflow.cli.JvmHeapPlan`
+（解析链 env `STAND_HEAP_MB` > `jvm.heapMb` > `jvm.heapPercent`（不夹取）> 自动
+`clamp(12.5%, 1, 4) GiB` > 回落 2 GiB；`ExitOnOutOfMemoryError` 默认开；HeapDump 默认开且受
+磁盘水位闸 free > 2×heap 约束、探测失败 fail-open）。消费方：`DaemonSpawn` 子进程拼装
+（继承面无任何堆形参时才补，显式 `-Xmx` 的隔离实例不受影响）+ `stand jvm-args` 只读对账口 +
+设置面板「内存堆上限（%）」行（写 `jvm.heapPercent`，null 删键回落自动档）。生效时机 =
+**下一次引擎子进程拉起**（重启/换包/开机自启/守护拉起），对已在跑的进程零影响。dev 面
+`build.sbt` javaOptions 注释已指向新单点；`NeblinkClient` 附件上限推导前提复核注释已更新
+（流式落盘仍是后续正修）。
+
+**② 守护默认在岗 · Windows 先行（feat/hostprotect-guard）**：巡检脚本
+`src/main/resources/nebflow-watchdog.win.ps1`（jar 资源随包分发，登记时写到 launcher 所在
+安装目录）+ 登记面 `nebflow.cli.GuardPlan`。语义照抄 v3（`ops/bin/nebflow-watchdog.sh`）：
+节拍 120s × 阈值 3 ⇒ 发现窗约 6 分钟、Stage1 限速每小时 2 次、拉起失败冷却 6h、暂停旗标
+TTL 2h、日志新鲜窗 600s、锁陈旧 45min。**start-only 边界（宁漏勿杀）**：只有
+DEAD（无引擎进程，含「开机后引擎没起来」形态）才经 launcher 拉起；DEAF/NOJUDGE/FOREIGN/
+WEDGED（本实例进程活着：失聪/判据不可用/外人占口/楔死）一律不杀不拉只 WARN——v3 的
+Stage1 是 restart.sh 杀树重启，Windows 无 SIGTERM，第一期不引杀。登记任务 `NebflowGuard`
+（非提权、显式 LeastPrivilege、LogonTrigger+Repetition）。`stand autostart enable` 同装守护
+（`guard.enabled=false` 可关）、disable 同卸。
+
+**②′ 拉起入口去版本化**：`stand autostart enable`（Windows）登记命令优先指向品牌
+launcher（`stand.cmd`，install.ps1 的 WINSORT v1 数值序永远选最新包），不再写死 jar 路径；
+launcher 解析不出回退 jar 形态（自检面照出）。`stand stop` 成功路径（含幂等 NotRunning）、
+apply 窗（`DetachedApply.register`）落 `<home>/logs/watchdog-paused`（沿用 v3 旗标名），
+`stand start` 成功路径（DaemonSpawn.Launched）清除——守护默认在岗不再跟「作者手动停/
+apply 窗」打架。boot 对账（GatewayMain 引导链，fire-and-forget）：登记指向的包 ≠ 在役包
+⇒ 告警 + **自动重登记为 launcher 形态**（apply 成功后自动重登记的落法）；非产品/提权
+登录自启任务 ⇒ 告警。macOS launchd 侧（plist 参数化 + 在岗安装）**本批未落**——本机
+Windows、零实机可验，不投未测代码（后续批）。
+
+**③ 自启自检面（feat/hostprotect-autostart-doctor）**：`stand autostart audit`（纯读，
+离线可用）——列出登记指向的包/运行级别/是否提权/与在役包是否一致、非产品登录自启任务
+（分级：引擎形态 high；系统组件/普通任务 info）、并给重登记命令。派发席删除旁路任务与
+重登记照它的输出执行。`AutoStartAudit` 的纯解析面（任务 XML 解析/形态判定/winsort 排名/
+分级矩阵）spec 直测；实采 XML 样张进 spec。
+
+**未过/后续（如实）**：① macOS 侧守护与去版本化登记未落（见上）；② Linux systemd unit
+未落（方案稿 P1-6，第二期）；③ scalafmtCheckAll 全仓 87 文件基点既有漂移 + scalafmt
+rewrite 破坏语法实证（WeixinSidecarSupervisor `catch{}` 改写后编译红）——格式对齐需要专门
+批＋人工过目，不塞进功能支；④ WSL 未验（方案稿同口径）。
 
 ## 版本纪律
 

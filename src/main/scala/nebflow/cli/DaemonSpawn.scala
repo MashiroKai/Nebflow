@@ -176,6 +176,9 @@ object DaemonSpawn:
       }
       .flatMap {
         case Launched(childPid) =>
+          // 手动停不拉起（宿主保护第一期②）：start 成功路径清守护暂停旗标——
+          // 守护巡检恢复在岗（stop 落的旗标至此闭环；TTL 过期自愈是兜底）。
+          GuardPlan.clearPauseFlag(home)
           nebflow.gateway.PortalUrl
             .openUrl(nebflow.neblink.core.DeviceIdentity.readDeviceIdOnly)
             .map(_.getOrElse(s"http://localhost:$port"))

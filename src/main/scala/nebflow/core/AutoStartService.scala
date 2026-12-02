@@ -331,11 +331,38 @@ X-GNOME-Autostart-enabled=true
 
   // ===== Windows =====
 
+  /**
+   * launcher 形态的任务命令串（纯）：`& '<launcher.cmd>' start --no-browser
+   * --home '<home>' --port <p>`。拉起入口去版本化（宿主保护第一期②）——launcher
+   * 由 install.ps1 生成、自带 WINSORT v1 数值序选最新包，登记从此不写死 jar；
+   * 12-02 00:20 事故的「登记写死旧包、蓝屏后回旧包」形态在产品登记面上除名。
+   */
+  def renderWindowsLauncherTaskCmd(
+    launcher: String,
+    accountHome: Option[os.Path] = None,
+    port: Option[Int] = None
+  ): String =
+    val base = s"& '$launcher' start --no-browser"
+    val withHome = accountHome match
+      case None => base
+      case Some(home) => base + " --home '" + home.toString + "'"
+    port match
+      case None    => withHome
+      case Some(p) => withHome + s" --port $p"
+
   private def enableWindows(jar: String): OpResult =
     val javaBin = RestartHelper.resolveJavaBin()
     val dir = logsDir
     if !os.exists(dir) then os.makeDir.all(dir)
-    val cmd = renderWindowsTaskCmd(javaBin, jar, autostartHome, autostartPort)
+    // 拉起入口去版本化：优先 launcher 形态（winsort 永远最新）；launcher 解析不出
+    // （dev/sbt 形态等）回退 jar 形态（自检面 stand autostart audit 会照出「版本化
+    // 登记」提示重登记）。
+    val launcherOpt = DetachedApply.resolveLauncher(sys.env, PathUtil.machineRoot.toString, isWindows = true)
+    val (cmd, formNote) = launcherOpt match
+      case Some(l) =>
+        (renderWindowsLauncherTaskCmd(l, autostartHome, autostartPort), "launcher form (winsort picks newest jar)")
+      case None =>
+        (renderWindowsTaskCmd(javaBin, jar, autostartHome, autostartPort), "jar form (launcher not found — version-bound)")
     // `/tr` 是**纯字符串**接口：命令行里给再多引号，schtasks 解析 /tr 时会剥掉一层，
     // 于是含空格的 java 路径（%ProgramFiles%\Eclipse Adoptium\…\java.exe —— 本机
     // Windows 的默认装法）被按空白切开 ⇒ 任务建不出来（实测 exit -2147467259 /
@@ -355,17 +382,52 @@ X-GNOME-Autostart-enabled=true
           Seq("schtasks", "/create", "/tn", RestartHelper.WinTaskName, "/xml", xmlPath.toString, "/f")
         val exitCode = createCmd.!
         if exitCode == 0 then
+          // 守护默认在岗（方案稿 4.2）：登录自启 enable 的同时安装守护任务
+          // （guard.enabled=false 可关）。守护失败不连坐登记本身（detail 如实带出）。
+          val guardLine = installGuardIfEnabled(launcherOpt, jar)
           OpResult(
             ok = true,
             "Auto-start enabled (Windows Scheduled Task)",
             List(
               s"  Task: ${RestartHelper.WinTaskName}",
+              s"  Form: $formNote",
               s"  ${nebflow.shared.Branding.productName} will start automatically on login."
-            )
+            ) ++ guardLine
           )
         else OpResult(ok = false, s"Failed to create scheduled task (exit code: $exitCode)")
 
   end enableWindows
+
+  /**
+   * 守护安装腿（宿主保护第一期②）：launcher 在场且 `guard.enabled` 未关 ⇒ 写脚本 +
+   * 登记非提权巡检任务（NebflowGuard）。返回追加进 OpResult.detail 的行。
+   */
+  private def installGuardIfEnabled(launcherOpt: Option[String], jar: String): List[String] =
+    val cfg = nebflow.cli.JvmHeapPlan.readConfigJson()
+    if !nebflow.cli.GuardPlan.guardEnabledFromConfig(cfg) then
+      List("  Guard: disabled by config (guard.enabled=false) — no watchdog task installed")
+    else
+      launcherOpt match
+        case None =>
+          List(
+            "  Guard: NOT installed (launcher not found — the guard pulls up via the launcher; resolve it first)"
+          )
+        case Some(launcher) =>
+          // 端口解析不出（隔离根 Refused 等）⇒ 守护无从探活，宁可缺位也不装一个
+          // 探错口的守护（失败如实带出，不连坐登录自启登记本身）。
+          autostartPort match
+            case None =>
+              List("  Guard: NOT installed (this root has no resolvable port — register from a packaged, port-resolvable instance)")
+            case Some(port) =>
+              nebflow.cli.GuardPlan.guardScriptFromClasspath() match
+                case Left(err) => List(s"  Guard: NOT installed (script resource error: $err)")
+                case Right(script) =>
+                  val installDir = os.Path(launcher) / os.up
+                  nebflow.cli.GuardPlan.install(script, installDir, autostartHome.getOrElse(PathUtil.machineRoot), port, launcher) match
+                    case Right(line) => List(s"  Guard: $line")
+                    case Left(err)   => List(s"  Guard: NOT installed ($err)")
+
+  end installGuardIfEnabled
 
   /**
    * 计划任务 XML（`schtasks /create /xml`）—— 唯一能**逐字面**保存带空格命令行的
@@ -414,11 +476,21 @@ X-GNOME-Autostart-enabled=true
     os.write.over(path, Array(0xff.toByte, 0xfe.toByte) ++ le, createFolders = true)
 
   private def disableWindows(): OpResult =
+    // 守护与登录自启同装同卸（宿主保护第一期②）：disable 一并卸守护任务（幂等，
+    // 任务不存在也算成功；失败只进 detail 不连坐主登记的卸载）。
+    val guardRemoved =
+      try nebflow.cli.GuardPlan.uninstall()
+      catch case _: Exception => false
     val deleteCmd = Seq("schtasks", "/delete", "/tn", RestartHelper.WinTaskName, "/f")
     val exitCode =
       try deleteCmd.!
       catch case _: Exception => 1
-    if exitCode == 0 then OpResult(ok = true, "Auto-start disabled (scheduled task removed)")
+    if exitCode == 0 then
+      OpResult(
+        ok = true,
+        "Auto-start disabled (scheduled task removed)",
+        List(if guardRemoved then "  Guard task removed" else "  Guard task was not registered (or removal failed)")
+      )
     else OpResult(ok = true, "Auto-start was not enabled")
 
   private def checkWindowsTask(): Boolean =

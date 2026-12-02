@@ -1196,6 +1196,36 @@ object GatewayMain extends IOApp:
                                   // 未注册 = no-op，故 spec/CLI 场景零副作用。
                                   val nfCacheInvalidatorSetup: IO[Unit] =
                                     IO(nebflow.core.tools.NfCacheInvalidator.register(json => wsHub.broadcast(json)))
+                                  // 自启登记 boot 对账（宿主保护第一期②；防「蓝屏后回旧包」）：
+                                  // 纯读对账（登记指向的包 ≠ 在役包 → 告警 + 自动重登记为 launcher
+                                  // 形态；非产品/提权登录自启任务 → 告警）。只在 Windows 跑（查询面
+                                  // 是 schtasks/PowerShell）；失败只 WARN 不连坐 boot。登记已一致
+                                  // （launcher 形态或 jar=在役包）时零动作零日志噪音。
+                                  val autostartBootReconcile: IO[Unit] =
+                                    if nebflow.gateway.WindowsProcs.isWindows then
+                                      IO.blocking(nebflow.cli.AutoStartAudit.run()).attempt.flatMap {
+                                        case Right((findings, notes)) =>
+                                          val high = findings.filter(_.severity == "high")
+                                          notes.foreach(n => logger.warn(s"[boot 对账] $n"))
+                                          high.foreach(f => logger.warn(s"[boot 对账] ${f.taskName}: ${f.message}"))
+                                          // 自动重登记（apply 成功后自动重登记的落法）：产品登记是
+                                          // jar 形态且指向 ≠ 在役包 → 重写为 launcher 形态（winsort
+                                          // 永远最新）。只在确实失配时动手（幂等；launcher 形态永不触发）。
+                                          val mismatched =
+                                            high.exists(f => f.taskName == nebflow.core.RestartHelper.WinTaskName && f.message.contains("≠"))
+                                          if mismatched then
+                                            IO.blocking(nebflow.core.AutoStartService.enable()).attempt.flatMap {
+                                              case Right(res) if res.ok =>
+                                                logger.warn(s"[boot 对账] 登记与在役包失配 — 已自动重登记（launcher 形态，永远最新包）: ${res.message}").void
+                                              case Right(_) => IO.unit
+                                              case Left(e) =>
+                                                logger.warn(s"[boot 对账] 自动重登记失败（等人工 stand autostart enable）: ${Option(e.getMessage).getOrElse(e.toString)}").void
+                                            }
+                                          else IO.unit
+                                        case Left(e) =>
+                                          logger.warn(s"[boot 对账] failed: ${Option(e.getMessage).getOrElse(e.toString)}").void
+                                      }
+                                    else IO.unit
                                   // 重启孤儿对账 boot sweep（2026-10-22「Header 待答徽标僵尸态」批
                                   // 修复①）：清点 PendingAskLedger 里跨重启残留的挂起提问——
                                   // 重启后每条的等待方（deferred/发起会话 actor）都已随旧进程
@@ -1606,7 +1636,7 @@ object GatewayMain extends IOApp:
                                   // daemonService autoStart 块（构造序：dock 依赖
                                   // DaemonService 实例）。失败只 WARN 绝不阻塞启动的
                                   // 契约由 dock 腿逐字保持。
-                                  actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> succeedPortGate(
+                                  actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> succeedPortGate(
                                     cfg,
                                     sharedResources.healthMonitor
                                   ) *> {

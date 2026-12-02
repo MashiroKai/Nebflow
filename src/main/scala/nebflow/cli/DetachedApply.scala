@@ -295,6 +295,11 @@ object DetachedApply:
       existingApplyInFlight(plan.dataRoot).flatMap {
         case Some(phase) => IO.pure(Left(s"apply already in flight (phase=$phase); preserving existing state and job"))
         case None =>
+          // 手动停不拉起（宿主保护第一期② · 方案稿 §3.2）：apply 窗开闸即落守护
+          // 暂停旗标（stop→start 几十秒窗 ≪ 6 分钟发现窗；旗标再叠一层 = 双保险，
+          // 与 restart.sh 动作模式 touch 同惯例）。新实例 start 成功路径会清除；
+          // apply 中途死掉时旗标 2h TTL 自愈，不会把守护永久摁住。
+          GuardPlan.touchPauseFlag(plan.dataRoot)
           val isWindows = !forcePosix.getOrElse(!sys.props.getOrElse("os.name", "").toLowerCase.contains("win"))
           writeScriptAndState(plan, isWindows).flatMap {
             case Left(err) => IO.pure(Left(err))
