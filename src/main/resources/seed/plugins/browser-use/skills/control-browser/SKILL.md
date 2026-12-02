@@ -116,7 +116,7 @@ STAND_PROCESS_ROSTER="$HOME/.stand/browser-use/roster.json" node <包根>/skills
 perl -e 'alarm 120; exec @ARGV' -- node <你的脚本.mjs> --base http://127.0.0.1:<自有端口> --out <证据目录>
 ```
 
-截图落盘后用 `Read` 读图片文件才算「看过」；报告里给**绝对路径**。
+截图落盘后用 `Read` 读图片文件才算「看过」；写入文档/报告时将截图放到文档同目录（或 `figs/`/`assets/`），正文用**相对路径**直接内嵌，禁止绝对路径或只列不嵌。
 自起进程收尾自清（`trap EXIT`），并给清理后现读。
 
 ## 八、暂不可用的面（登记，不假装有）
