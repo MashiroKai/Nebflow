@@ -10,7 +10,14 @@ import java.util.concurrent.atomic.AtomicReference
 import scala.concurrent.duration.FiniteDuration
 
 private[nebflow] object TakeoverSettler:
-  type Active = (String, String, nebflow.core.browser.BrowserScreencast, () => Unit)
+  /**
+   * BU 按需围观入口批 · 支1（2026-12-02）：_3 从具体 `BrowserScreencast` 收窄为
+   * [[nebflow.core.browser.BrowserFrameSource]]（单泵多订核的订户句柄面）——接管
+   * 连接与围观连接共用同一会话泵（一条 `Page.screencast` 订阅 + Ack 泵单点回，
+   * 避免双泵双 Ack）。语义契约与原直连用法逐字同型：`take()` 取走本订户最新帧、
+   * `close()` 退订（尾订停泵）、`input()` 仅接管路径触达。
+   */
+  type Active = (String, String, nebflow.core.browser.BrowserFrameSource, () => Unit)
 
   enum Outcome:
     case NothingToSettle, SettledAsFailure, SettledNormally
@@ -32,11 +39,11 @@ private[nebflow] object TakeoverSettler:
     logError: (String, Throwable) => F[Unit]
   ):
     private val state = Ref.unsafe[F, Option[Active]](None)
-    private val failedStream = new AtomicReference[nebflow.core.browser.BrowserScreencast](null)
+    private val failedStream = new AtomicReference[nebflow.core.browser.BrowserFrameSource](null)
     private val failureFrame = Json.obj("type" -> Json.fromString("status"), "error" -> Json.fromString("画面流故障，接管已停止"))
 
     private def isFailed(a: Active): F[Boolean] = Async[F].delay(failedStream.get() eq a._3)
-    def markFailed(stream: nebflow.core.browser.BrowserScreencast): Unit = failedStream.set(stream)
+    def markFailed(stream: nebflow.core.browser.BrowserFrameSource): Unit = failedStream.set(stream)
     def current: F[Option[Active]] = state.get
     def register(a: Active): F[Unit] = state.set(Some(a)) *> recheck
     def recheck: F[Unit] = state.get.flatMap(_.traverse_(a => isFailed(a).ifM(settle(true).void, Async[F].unit)))

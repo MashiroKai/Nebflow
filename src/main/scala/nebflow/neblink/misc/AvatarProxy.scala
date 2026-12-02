@@ -95,7 +95,7 @@ object AvatarProxy:
    */
   val jdkFetch: Fetch = url =>
     IO.blocking {
-      val client = OutboundHttpClients.client(OutboundHttpClients.Policy.Direct15s)
+      val client = nebflow.net.HttpFaces.httpClient(nebflow.net.HttpFaces.outboundDirect15s)
       val families = redirectHostFamilies
       def send(uri: URI): HttpResponse[Array[Byte]] =
         val request = HttpRequest

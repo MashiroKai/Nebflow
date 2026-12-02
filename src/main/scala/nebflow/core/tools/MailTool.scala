@@ -1481,10 +1481,12 @@ Delivery follows recipient state (there is no delivery parameter to set):
                       "was injected into the SAME session and the freeze cleared. No restart budget was spent."
                   )
                 )
-              case Left(reason) =>
-                queueRecoverySupplement(id, message, blocks, ctx).map(
-                  _.map(saved => s"Gate release refused ($reason); $saved")
-                )
+              case Left(reason) => queueRecoverySupplement(id, message, blocks, ctx, stillFrozen = false).map(
+                _.map(saved => s"Gate release refused ($reason); $saved")
+              )
+              // （拒收面 = 门判「不在 delegate-error 冻结态」⇒ 会话多半已静默自恢复
+              //   在跑，也可能是从未冻结的死会话——补充文案两态如实，验证指路
+              //   `AgentControl status <id>`；锚点形态受 check-freeze-state ⑥ 钉死。）
             }
         case false =>
           resumeDelegateInPlace(
@@ -1507,7 +1509,8 @@ Delivery follows recipient state (there is no delivery parameter to set):
     id: String,
     message: String,
     blocks: Option[List[ContentBlock]],
-    ctx: ToolContext
+    ctx: ToolContext,
+    stillFrozen: Boolean
   ): IO[Either[ToolError, String]] =
     val invocation = Option(ctx.toolCallId).filter(_.nonEmpty).getOrElse(java.util.UUID.randomUUID().toString)
     val identity = s"mail-supplement:${ctx.sessionId.getOrElse("unknown")}:$invocation:$id"
@@ -1529,9 +1532,26 @@ Delivery follows recipient state (there is no delivery parameter to set):
         case nebflow.core.mail.SessionMailbox.MailResult.Failed(error) =>
           Left(ToolError(s"Could not persist the supplement: $error"))
         case _ =>
+          // llm-silent-recovery 批（2026-12-02 · 作者设计令）：文案如实——两条语境
+          // 分叉。押闸面（仍冻结/仍押闸）= 真停摆，手工恢复话术保留；拒收面（门
+          // 判「不在 delegate-error 冻结态」）= 会话多半已自动续跑（静默自恢复），
+          // 旧话术「execution remains stopped」与事实相反（2026-12-01 夜三例实测），
+          // 改为指路 AgentControl 查活态。
           Right(
-            s"[delegate #$id] Supplement saved in the original session mailbox; execution remains stopped. " +
-              "Explicit manual recovery is required (MANUAL_RECOVERY_REQUIRED). Retaining this supplement does not resume execution or replay a tool."
+            if stillFrozen then
+              s"[delegate #$id] Supplement saved in the original session mailbox; execution remains stopped. " +
+                "Explicit manual recovery is required (MANUAL_RECOVERY_REQUIRED). Retaining this supplement does not resume execution or replay a tool."
+            else
+              // 拒收面双态如实：门判「不在冻结态」既可能是静默自恢复后的在跑，
+              // 也可能是从未冻结的死会话——条件句两态都给，验证指路 AgentControl；
+              // MANUAL_RECOVERY_REQUIRED 保留为死会话态的兜底指引（不再无条件
+              // 断言「execution remains stopped」——2026-12-01 夜三例实测反例）。
+              s"[delegate #$id] Supplement saved in the original session mailbox — it will be injected at the " +
+                "session's next turn boundary (the mailbox is durable). The wake gate refused because the session " +
+                "was not in the delegate-error frozen state at gate time. Check AgentControl status " + id + ": " +
+                "if the session is running again (llm silent recovery auto-resumed it), no manual recovery is " +
+                "needed — the supplement rides the next turn; otherwise explicit manual recovery is required " +
+                "(MANUAL_RECOVERY_REQUIRED)."
           )
       }
 
@@ -1847,7 +1867,8 @@ $message"""
           // 押闸释放失败（再冻结 / 仍押闸）⇒ 补充照旧落原会话邮箱，不丢。
           IO.blocking(DelegateRegistry.isFrozen(id)).map(_ || gateReleased).flatMap {
             case true =>
-              queueRecoverySupplement(id, message, blocks, ctx).map(
+              // 押闸面 = 仍冻结/仍押闸 ⇒ 真停摆，手工恢复话术如实保留。
+              queueRecoverySupplement(id, message, blocks, ctx, stillFrozen = true).map(
                 _.map(saved => s"Continuation could not start (${error.message}); $saved")
               )
             case false => IO.pure(Left(error))

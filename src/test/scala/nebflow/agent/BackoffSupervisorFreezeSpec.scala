@@ -243,28 +243,16 @@ class BackoffSupervisorFreezeSpec extends CatsEffectSuite:
         Nil,
         s"the legacy push chain must not carry a terminal either, got: $refEvents"
       )
-      // ② 上报（监督回执批 2026-11-29 作者令「静默失败没通知你…不可接受」——对
-      // 11-05「provider 族零通知」旧令的显式收窄）：转移必达——恰**一条**结构化
-      // 冻结回执（per-event 身份 + supervisionReceipt 标记；provider 族
-      // needsHuman=false 如实标注、无终端判词）。回执正文仍由 `receiptText` 单点
-      // 提供（升级/回滚路径与审计面用它），故按纯函数断言其判词诚实。
-      val receipts = events.filter(e => e.eventType == "frozen" && e.source == "delegate")
+      // ② 静默族零向上（llm-silent-recovery 批 2026-12-02 作者设计令 00:43 · 设计差距
+      // 表 #4 收口第二刀；对 11-29「转移必达」口径的再收窄——这次静默背后有真实自
+      // 恢复机件：退避阶梯 5s→300s 封顶无限轮 + AgentControl 可查，呈现面 = 面板
+      // digest + LLM 失败卡）：主会话邮箱**零** frozen 件（投递点直闸，转移腿不留信）。
+      // 回执正文仍由 `receiptText` 单点提供（升级/回滚路径与审计面用它），故按纯函数
+      // 断言其判词诚实。
       assertEquals(
-        receipts.map(_.eventType),
-        List("frozen"),
-        s"a provider-fault freeze must deliver exactly ONE supervision receipt, got: ${events.map(_.eventType)}"
-      )
-      assert(
-        receipts.forall(FreezeNotice.isSupervisionReceipt),
-        s"the receipt carries the supervision marker: $receipts"
-      )
-      assert(
-        receipts.forall(e => !e.metadata("needsHuman").flatMap(_.asBoolean).getOrElse(true)),
-        s"provider family reads needsHuman=false: ${receipts.map(_.metadata)}"
-      )
-      assert(
-        receipts.head.metadata("frozenAt").flatMap(_.asNumber).isDefined,
-        s"the receipt anchors the per-event identity at frozenAt: ${receipts.head.metadata}"
+        events.filter(e => e.eventType == "frozen" && e.source == "delegate").map(_.eventType),
+        Nil,
+        s"a silent-family freeze must not reach the parent mailbox, got: ${events.map(_.eventType)}"
       )
       val honestText = DelegateFreeze.receiptText(
         childSid,
@@ -397,22 +385,18 @@ class BackoffSupervisorFreezeSpec extends CatsEffectSuite:
         "a quota-exhausted cancel freezes with its own reason code"
       )
       assert(quotaRec.frozenSince.isDefined)
-      // 冻结通知策略批（2026-11-05）+ 监督回执批收窄（2026-11-29 作者令「静默失败
-      // 没通知你…不可接受」）：配额耗尽同属 provider 故障族 ⇒ 不发聚合告警（呈现面
-      // 靠面板徽标 + 引擎自愈续跑），但**转移回执必达**——恰一条 cancelled-by-quota
-      // 冻结回执（needsHuman=false，无终端判词）。
+      // 冻结通知策略批（2026-11-05）→ 监督回执批收窄（2026-11-29）→ **再收窄**
+      //（llm-silent-recovery 批 2026-12-02 作者设计令 00:43 · #4 收口第二刀）：配额耗尽
+      // 同属 provider 故障族（autoRecoverable ⇒ Silent）⇒ 不发聚合告警、回执也**零向上**
+      //（呈现面 = 面板徽标 + 引擎自愈续跑 + AgentControl）。
       val quotaReceipts = events.filter(e =>
         e.eventType == "frozen" && e.metadata("frozenReason").flatMap(_.asString).contains("cancelled-by-quota")
       )
       assertEquals(
-        quotaReceipts.map(_.eventType),
-        List("frozen"),
-        s"a quota freeze delivers its supervision receipt, got: ${events
+        quotaReceipts,
+        Nil,
+        s"a quota freeze stays off the parent mailbox (silent family), got: ${events
             .map(e => e.eventType -> e.metadata("frozenReason"))}"
-      )
-      assert(
-        quotaReceipts.forall(e => !e.metadata("needsHuman").flatMap(_.asBoolean).getOrElse(true)),
-        s"quota family reads needsHuman=false: ${quotaReceipts.map(_.metadata)}"
       )
       assert(
         !events.exists(e => e.eventType == "freeze-alert"),
