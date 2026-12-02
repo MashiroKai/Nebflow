@@ -4,6 +4,7 @@ import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
+import nebflow.net.{HttpFaces, HttpPolicy, HttpProxyFace}
 import nebflow.shared.NebflowLogger
 
 import java.net.URI
@@ -42,10 +43,13 @@ object PerceptionClient:
 
   def current: IO[Option[Endpoint]] = endpoint.get
 
-  private val http: HttpClient = HttpClient.newBuilder
-    .version(HttpClient.Version.HTTP_1_1)
-    .connectTimeout(Duration.ofSeconds(3))
-    .build()
+  // 构造点进层（阶段 3 第二批，2026-12-02）：`HttpClient.newBuilder.version(HTTP_1_1)
+  // .connectTimeout(3s).build()` 逐字承接为层内策略（无 `.proxy()`＝JdkDefault；
+  // memoized 每策略一实例——object 单例语义同形），消费面（send）留腿。
+  private[perception] val httpPolicy: HttpPolicy =
+    HttpPolicy("perception-client", 3.seconds, HttpProxyFace.JdkDefault)
+
+  private val http: HttpClient = HttpFaces.httpClient(httpPolicy)
 
   /** 裸健康探针（dock 握手腿用——不依赖 endpoint 登记）。true = /health 200。 */
   def probeHealth(daemonPort: Int, token: String, timeoutSec: Long): IO[Boolean] =

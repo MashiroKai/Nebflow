@@ -140,7 +140,10 @@ try {
     document.querySelectorAll('[data-session-gate]').forEach((n) => n.remove()); // ①b 横幅随真导航销毁的 lab 等价
     window.__gate._sessionGateTestHooks().setReseat(() => new Promise(() => {})); // 永悬挂
   });
-  await page.evaluate(() => window.__gate.noteAuthRejected('hang'));
+  // canvas-relay-recover 批 2026-12-02 起 noteAuthRejected 返回判定回执 promise；
+  // 本站要的是「悬挂期先不横幅」的 fire-then-observe 时序 ⇒ 显式 void，不 await
+  // 回执（await 会拖到 8s 封顶后才断言，前置条件失去意义）。
+  await page.evaluate(() => { void window.__gate.noteAuthRejected('hang'); });
   ok('①d 前置：悬挂期不横幅（等竞速封顶）', await page.locator('[data-session-gate="1"]').count() === 0);
   await sleep(8600); // > RESEAT_CAP_MS(8s) + RELOAD_DELAY_MS(1.5s) 余量见下
   await sleep(1200);

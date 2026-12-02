@@ -34,8 +34,8 @@
         "src/main/scala/nebflow/core/browser/BrowserSessions.scala"
       ],
       "tests": [
-        {"path": "src/test/scala/nebflow/core/browser/BrowserLoginRulesSpec.scala", "name": "注册面：browser_login 进 TOOL_MAP/白名单，可信身份；动词面十一名"},
-        {"path": "src/test/scala/nebflow/core/browser/BrowserVerbsSpec.scala", "name": "注册面：浏览器动词（现十一名）进 TOOL_MAP，eq 同实例，ALL_TOOLS 暴露 schema，均要求可信执行身份"}
+        {"path": "src/test/scala/nebflow/core/browser/BrowserLoginRulesSpec.scala", "name": "注册面：browser_login 进 TOOL_MAP/白名单，可信身份；动词面十六名"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserVerbsSpec.scala", "name": "注册面：浏览器动词（现十六名）进 TOOL_MAP，eq 同实例，ALL_TOOLS 暴露 schema，均要求可信执行身份"}
       ]
     }
   ]

@@ -485,7 +485,9 @@ object RichFeishuAdapter:
    *  and are never returned or logged.
    */
   private def client(appId: String, appSecret: String, region: String): LarkClient =
-    LarkClient.newBuilder(appId, appSecret).openBaseUrl(FeishuChannel.baseUrlFor(region)).build()
+    // 构造点进层（阶段 3 第二批，2026-12-02）：`LarkClient.newBuilder(...).openBaseUrl(...)
+    // .build()` → LarkFaces.restClient 逐字（每调用新建）；上传/下载消费链留腿。
+    nebflow.net.LarkFaces.restClient(appId, appSecret, FeishuChannel.baseUrlFor(region))
 
   /**
    * Translate the SDK's `BaseResponse` shape into a reading. A null response and

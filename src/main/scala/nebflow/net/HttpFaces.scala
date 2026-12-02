@@ -249,6 +249,16 @@ object HttpFaces:
     constructions.incrementAndGet()
     applyProxyFace(HttpClient.newBuilder(), proxyFace).build()
 
+  /** 按策略**每调用新建**的 JDK client（阶段 3 第二批收编面，2026-12-02）：
+    * [[buildClient]] 的非 memoized 形——策略即构造参数（version/followRedirects/
+    * proxyFace/connectTimeout 全部显式在场），与 [[httpClient]] 的 per-policy 单例
+    * 相对。承接改前「每调用一只、参数含运行期变量」的腿（FeishuChannel.rawHttpLive：
+    * connectTimeout(timeoutMs)＋followRedirects(NEVER)＋无 `.proxy()`＝JdkDefault＋
+    * 无 `.version()`＝JdkDefault 偏好——请求级 wire 形态留腿）。构造计数在
+    * [[buildClient]] 内并入 [[constructedClients]] 观测缝。 */
+  def dialClient(policy: HttpPolicy): HttpClient =
+    buildClient(policy)
+
   /** [[UrlConnRequest]] 的层内单一打开点（闸的层内白名单：`.openConnection` 语法命中
     * 只许在 nebflow/net/）。返回未连接的 URLConnection——`connect()`/流消费时序留腿
     * （打开即设超时的调用序与改前腿内逐字节同，见 [[UrlConnRequest]]）。 */
