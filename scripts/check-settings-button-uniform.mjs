@@ -57,7 +57,10 @@ const cacheReadout = (sidebar.match(/control:\s*`<span id="nf-cache-usage"[^`]*`
 
 const rules = [
   // ── B1 登记表 ────────────────────────────────────────────────────────
-  ['B1 signout registered into action family', /class:\s*'pd-device-signout cfg-btn set-btn'/.test(devices)],
+  // 登录架构落地批 A（2026-12-02 作者令：控制台零登录/退出 UI）：设备行退出钮
+  // `pd-device-signout` 整件退役（退出的两口 = 官网个人主页、CLI），断言翻转为
+  // 同一边的禁死键；bg-agent / 高级区动作钮判据原样保留。
+  ['B1 signout face retired (zero residue)', !/pd-device-signout/.test(devices)],
   ['B1 signout dropped glass-control', !/(?:class|className)\s*[:=]\s*'[^']*glass-control/.test(devices)],
   ['B1 bg-agent stop registered into action family', /'fa-mgmt-btn fa-mgmt-stop cfg-btn set-btn'/.test(manage)],
   ['B1 bg-agent retry registered into action family', /'fa-mgmt-btn fa-mgmt-retry cfg-btn set-btn'/.test(manage)],

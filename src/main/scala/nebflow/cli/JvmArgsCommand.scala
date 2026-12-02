@@ -35,7 +35,7 @@ object JvmArgsCommand extends CliCommand:
         val free = JvmHeapPlan.freeDiskBytes(dumpDir)
         val plan = JvmHeapPlan.resolvePlan(
           sys.env,
-          JvmHeapPlan.readConfigJson(),
+          nebflow.shared.Config.readConfigJson(),
           JvmHeapPlan.physicalMemoryMb,
           free
         )

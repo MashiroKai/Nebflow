@@ -5,6 +5,7 @@ import cats.effect.unsafe.implicits.global
 import io.circe.generic.auto.*
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject, parser}
+import nebflow.net.HttpFaces
 import nebflow.shared.NebflowLogger
 
 import java.io.{BufferedReader, InputStreamReader, PrintWriter}
@@ -219,10 +220,11 @@ end StdioTransport
 class HttpTransport(url: String, headers: Map[String, String]) extends McpTransport:
 
   import sttp.client4.*
-  import sttp.client4.httpclient.HttpClientSyncBackend
 
   private val logger = NebflowLogger.forName("nebflow.mcp.http")
-  private val backend = HttpClientSyncBackend()
+  // backend 构造经统一出站网络层（阶段 3 第一批收编）：每实例新建（无参
+  // HttpClientSyncBackend 形态逐字承接），close() 释放纪律在本类保留。
+  private val backend = HttpFaces.sttpSyncBare()
   private val baseUrl = url.replaceAll("/+$", "")
   private val counter = new atomic.AtomicInteger(0)
   private val notificationHandlers = new java.util.concurrent.CopyOnWriteArrayList[JsonRpcNotification => IO[Unit]]()

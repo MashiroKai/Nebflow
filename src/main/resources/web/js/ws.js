@@ -2,7 +2,7 @@ import state from './state.js';
 import { findViewBySessionId, setActiveView, activeView, chatViews } from './chatView.js';
 import { isBgAgentId } from './utils.js';
 import { addNotification } from './notificationBanner.js';
-import { brand, getWebsiteLoginUrl } from './brand.js';
+import { brand } from './brand.js';
 import { armSessionKeepalive } from './sessionGate.js';
 // 渲染遮蔽门（perf 台账 922 号 · 2026-10-26）：补页/大帧渲染在途时心跳宽限窗
 // 的 miss 走传输遮蔽同款旁路（不放松 HB_MAX_MISSES 与 sessionGate 重座阈值）。

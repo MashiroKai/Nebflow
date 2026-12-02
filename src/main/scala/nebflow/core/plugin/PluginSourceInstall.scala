@@ -2,10 +2,12 @@ package nebflow.core.plugin
 
 import cats.effect.IO
 import nebflow.core.plugin.PluginSourceLedger.{Kind, Pin, Via}
+import nebflow.net.HttpFaces
 import nebflow.shared.{EvidenceTemp, NebflowLogger, PathUtil}
 
 import java.security.MessageDigest
 
+import scala.concurrent.duration.*
 import scala.util.control.NonFatal
 
 /**
@@ -317,9 +319,9 @@ object PluginSourceInstall:
   private def fetchBytes(url: String): IO[Either[String, Array[Byte]]] =
     IO.blocking {
       try
-        val conn = java.net.URI.create(url).toURL.openConnection()
-        conn.setConnectTimeout(5000)
-        conn.setReadTimeout(60000)
+        val conn = HttpFaces.urlConnection(
+          HttpFaces.UrlConnRequest(java.net.URI.create(url).toURL, Some(5.seconds), Some(60.seconds))
+        )
         val code = conn match
           case hc: java.net.HttpURLConnection => hc.getResponseCode
           case _ => 200

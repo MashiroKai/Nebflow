@@ -106,9 +106,13 @@ end LogdevTestSupport
  *     POSIX 泄漏必须被追加的两条拦住 —— 否则负控是空断言）。
  *  R3 **坏件自愈**（判据 G4③④）：坏件 ⇒ 盘上出现**一次性**备份件 + 恰好**一条**带分类码的
  *     WARN；第二次读不再改名/不再刷日志，但分类读数仍在。
- *  R4 **镜像漂移**：`neblink.js` 的 `LOCAL_FILE_CODES` 与后端 `CredentialFailure` 的本地
- *     文件类码**逐字同源**；每个 code 在 zh-CN / en 两份 locale 里都有 `reason`+`action`
- *     键（禁死键 / 禁漏键，两向都钉）。
+ *  R4 **镜像面退役**（登录架构落地批 A，2026-12-02 作者令：控制台零登录 UI）：
+ *     webui 的登录卡整件退役 ⇒ `neblink.js` 的 `LOCAL_FILE_CODES` / 三段式组装点
+ *     （`loginFailureText` / `openEndSessionHandoff`）与 zh-CN / en 两份 locale 的
+ *     `login.*` 全族键**对称删除**；后端 `CredentialFailure` 的用户可见串改由
+ *     CLI / 网关（wire error 串，`CredentialDiagnostics.message/reason/action` 本体）
+ *     承担。R4 断言随之**翻转**为「禁死键 / 禁死符号」（两向都钉：翻回来忘了删，
+ *     或删了还有残留引用，都红）。
  */
 class CredentialDiagnosticsSpec extends FunSuite:
 
@@ -388,74 +392,106 @@ class CredentialDiagnosticsSpec extends FunSuite:
       case Some(p) => Files.readString(p)
       case None => fail(s"repo file not found from cwd=${Path.of(".").toAbsolutePath}: $rel")
 
-  test("R4a neblink.js 的 LOCAL_FILE_CODES 与后端本地文件类码逐字同源") {
-    val js = repoFile("src/main/resources/web/js/neblink.js")
-    val block = js.split("export const LOCAL_FILE_CODES")(1).split("\\]")(0)
-    val codes = "'([^']+)'".r.findAllMatchIn(block).map(_.group(1)).toList
-    assertEquals(codes.sorted, CD.localFileCodes.sorted, "前端门控表与后端分类表必须逐字同源")
+  // ── R4 镜像面退役（登录架构落地批 A，2026-12-02：控制台零登录 UI）────────
+  // 修前（缺陷 A 批）：neblink.js 持有 `LOCAL_FILE_CODES` 镜像 + `loginFailureText`
+  // 三段式组装点 + locale `login.reason.*`/`login.action.*` 全族键。批 A 落地：
+  // 控制台登录卡整件退役，登录一律跳官网 ⇒ 上述三件随卡对称删除；后端分类文案
+  // 的用户可见面改由 CLI / 网关 wire error 串承担（R2/R4e/R5b/R6 的断言面不动）。
+  // 本节断言**翻转**为「退役要退干净」：死键 / 死符号残留 = 红。
+
+  /** 随登录卡退役的 neblink.js 符号（含 PKCE 发起/轮询链与失败分类器）。 */
+  private val RetiredNeblinkSymbols = List(
+    "LOCAL_FILE_CODES",
+    "loginFailureText",
+    "openEndSessionHandoff",
+    "startPkceLogin",
+    "pollPkceState",
+    "cancelPkceFlow",
+    "classifyLoginFailureCode"
+  )
+
+  /** 随登录卡退役的 locale 死键（全族 + 六枚孤儿键；两份 locale 都不许再有）。 */
+  private val RetiredLocaleKeyPrefix = "'login."
+  private val RetiredLocaleKeys = List(
+    "messages.login'",
+    "contacts.relogin",
+    "plugins.relogin",
+    "settings.switchAccount",
+    "neblink.cleanupRelogin",
+    "social.scan.authExpired",
+    "externalOpen.err.credentialRequired"
+  )
+
+  /** 剥掉注释行（行注释记号、块注释开启行、块注释续行三种开头），断言只打在代码面。
+    * 粗粒度但够用：这些 web 文件里没有以星号起行的代码（生成器方法不在此列）。 */
+  private def jsCode(js: String): String =
+    js.linesIterator.filterNot(l => { val t = l.trim; t.startsWith("//") || t.startsWith("/*") || t.startsWith("*") }).mkString("\n")
+
+  test("R4a neblink.js 的镜像符号整段退役（LOCAL_FILE_CODES/三段式/PKCE 链零残留）") {
+    val code = jsCode(repoFile("src/main/resources/web/js/neblink.js"))
+    // 断言打在**代码**面：退役勘误注释会引用旧符号名（讲清删了什么），剥掉注释
+    // 再断言，与 R4d 同一纪律。
+    RetiredNeblinkSymbols.foreach { sym =>
+      assert(!code.contains(sym), s"neblink.js 遗留死符号（控制台登录卡已整件退役）：$sym")
+    }
+    // 状态面降级读数与未登录跳转（C3）仍在：退役 ≠ 连自愈出口一起删。
+    assert(code.contains("statusDegraded"), "状态面降级读数必须保留（判据 G6 面）")
+    assert(code.contains("jumpOfficialProfile(data)"), "未登录腿必须跳官网个人主页（C3）")
+    assert(
+      code.contains("await fetch('/api/neblink/status')"),
+      "M1：status 轮询只信 ticket cookie 会话，不得回退 Authorization 头"
+    )
+    assert(!code.contains("headers['Authorization']"), "M1：neblink.js 不得再带 Authorization 头")
   }
 
-  test("R4b zh-CN / en 两份 locale 都有每个 code 的 reason + action 键（禁死键/禁漏键）") {
+  test("R4b zh-CN / en 两份 locale 的 login.* 全族对称退役（禁死键，零残留）") {
     val locales = List(
       "src/main/resources/web/js/locales/zh-CN.js",
       "src/main/resources/web/js/locales/en.js"
     ).map(f => f -> repoFile(f))
-    // 期望值同步到真实形态（2026-11-19 作者裁「同裁定①同一修法」，**产品零改动**）：
-    // 「登录账号」账户卡整件退役（作者支 `dcd0945e2`，我树落点 `957af85ba`）时，随卡片
-    // 一起从 zh/en **对称删除**的 6 个键在代码面已零引用。⇒ 本 spec 原先「`neblink.statusDegraded`
-    // 必须在场」的期望已陈旧（它断言的是**已被合法删掉的键**），改为同一边的**禁死键**断言：
-    // 这 6 键两份 locale 都不许再有。断言强度只增不减 —— 原 1 条陈旧 presence 断言 ⇒ 现
-    // 「6 键 × 2 文件」12 条带键名的 absence 断言；`'neblink.cleanupRelogin'` 仍需在场
-    // （activityBar 登录失败面仍在用）。
-    val retiredAccountCardKeys = List(
-      "neblink.loggedOutHint",
-      "neblink.statusDegraded",
-      "neblink.signedOutElsewhere",
-      "neblink.signedOutElsewhereHint",
-      "neblink.loggedInAs",
-      "settings.account"
-    )
     locales.foreach { (file, body) =>
-      CD.all.foreach { f =>
-        assert(body.contains(s"'login.reason.${f.code}':"), s"$file 缺 login.reason.${f.code}")
-        assert(body.contains(s"'login.action.${f.code}':"), s"$file 缺 login.action.${f.code}")
-      }
-      assert(body.contains("'login.failureLine':"), s"$file 缺三段式模板键")
-      assert(body.contains("'login.diagnosticCode':"), s"$file 缺诊断码行键")
-      assert(body.contains("'neblink.cleanupRelogin':"), s"$file 缺清理并重登键")
-      retiredAccountCardKeys.foreach { k =>
-        assert(!body.contains(s"'$k':"), s"$file 遗留死键（账户卡已整件退役，代码面零引用）：$k")
+      assert(!body.contains(RetiredLocaleKeyPrefix), s"$file 遗留 login.* 死键（登录卡已退役）")
+      RetiredLocaleKeys.foreach { k =>
+        assert(!body.contains(s"'$k"), s"$file 遗留孤儿死键：$k")
       }
     }
+    // zh/en 全量键集合 parity 不在本 spec 断言面（批前已有与本批无关的漂移，
+    // 归 verify-i18n-sweep 面）；本批只钉「删过的键不许回来」这一向。
   }
 
-  test("R4c activityBar.js 的模态失败面按 data.code 渲染 + 清理键只在本地文件类出现") {
-    val js = repoFile("src/main/resources/web/js/activityBar.js")
-    assert(js.contains("data-code=\"${escapeHtml(failureCode)}\""), "失败面板必须暴露分类码（二值断言契约）")
-    assert(js.contains("LOCAL_FILE_CODES.includes(failureCode)"), "清理键必须按分类门控")
-    // 既有两键档位与主/次键视觉逐字保留（§13：禁造新轮子）。
-    assert(js.contains("id=\"login-retry\""), "重试键必须保留")
-    assert(js.contains("id=\"login-switch-account\""), "切换账号键必须保留")
-    assert(js.contains("cfg-btn-primary"), "主键档位必须保留")
-    assert(js.contains("login-modal-btn-secondary"), "次键档位必须保留")
+  test("R4c activityBar.js 无登录卡面：登录入口只剩跳官网（护栏保留）") {
+    val code = jsCode(repoFile("src/main/resources/web/js/activityBar.js"))
+    // 断言打在**代码**面（头注/块注勘误引用旧符号名，剥注释再断言 —— 同 R4d）。
+    // 登录卡整件退役的死面（模态失败面 / 主次键 / 分类码）零残留。
+    assert(!code.contains("login-retry"), "activityBar.js 遗留登录卡重试键")
+    assert(!code.contains("login-switch-account"), "activityBar.js 遗留登录卡切换账号键")
+    assert(!code.contains("login-modal-btn"), "activityBar.js 遗留登录卡键档位")
+    assert(!code.contains("data-code="), "activityBar.js 遗留分类码暴露面")
+    assert(!code.contains("LOCAL_FILE_CODES"), "activityBar.js 遗留本地文件类门控表")
+    assert(!code.contains("reservePopup") && !code.contains("showLoginCard"), "activityBar.js 遗留弹窗预留/登录卡面")
+    // 唯一登录入口 = 跳官网（隔离闸判据在 officialSite.js 单点），自动档护栏逐字保留。
+    assert(code.contains("import { jumpOfficialProfile } from './officialSite.js'"), "登录入口必须接 officialSite 单点")
+    assert(code.contains("export function openOfficialProfile"), "跳转入口必须存在")
+    assert(code.contains("export function showLoginModal") && code.contains("export function openLoginModal"),
+      "导出面语义不变：手机层 / fm-auth-required 消费方零改动")
+    assert(code.contains("loginFlowGuardUntil"), "自动档护栏（一次失效回合至多一次跳转）必须保留")
   }
 
-  test("R4d neblink.js 状态面不再静默（判据 G6）+ 失败文案走 i18n 单点") {
-    val js = repoFile("src/main/resources/web/js/neblink.js")
-    // 断言必须打在**代码**面：修前原形在新代码的注释里被引用（讲清改了什么），若拿整份文件
-    // 做 `contains` 就会把「注释里提到旧写法」判成回归 —— 故先剥掉整行注释再断言。
-    val code = js.linesIterator.filterNot(_.trim.startsWith("//")).mkString("\n")
+  test("R4d neblink.js 状态面不再静默（判据 G6）+ 失败文案改由 CLI/网关承担") {
+    val code = jsCode(repoFile("src/main/resources/web/js/neblink.js"))
     assert(!code.contains("if (!resp.ok) return;"), "状态面静默吞掉（修前原形）必须消失")
     assert(!code.contains("if (!resp.ok) return\n"), "状态面静默吞掉（无分号变体）必须消失")
-    assert(js.contains("statusDegraded"), "状态面降级读数必须存在")
-    assert(js.contains("export function loginFailureText"), "三段式组装点必须存在")
-    assert(js.contains("export function openEndSessionHandoff"), "清理并重登必须复用既有 end-session 链")
+    assert(code.contains("statusDegraded = { status: resp.status }"), "失败必须有可见痕迹（降级读数）")
+    assert(!code.contains("loginFailureText"), "三段式组装点已随登录卡退役，零残留")
+    assert(!code.contains("openEndSessionHandoff"), "end-session 链已随登录卡退役，零残留")
   }
 
   test("R4e PkceLoginSession.statusJson 的分类错误态带 status/error/code/reason/action 五键") {
     val session = PkceLoginSession.unsafe
     val json = (for
-      _ <- session.failClassified(CF.CredentialWriteDenied, "raw detail goes to the log only")
+      // 多槽批（2026-12-02）：failClassified 槽域化 —— 先挂一个槽再落分类失败。
+      slotId <- session.start("v-r4e", "st-r4e")
+      _ <- session.failClassified(slotId, CF.CredentialWriteDenied, "raw detail goes to the log only")
       st <- session.statusJson
     yield st).unsafeRunSync()
     assertEquals(json.hcursor.downField("status").as[String], Right("error"))

@@ -1,6 +1,11 @@
 // profile-devices-geometry.spec.mjs — 个人资料面「设备清单」的**几何 / 交互**判据
 //（profile-multidevice 修残批，2026-11-18 独立评审 blocker ②）。
 //
+// 登录架构落地批 A 适配（2026-12-02 作者令：控制台零登录/退出 UI）：逐设备退出键
+// `data-device-signout` 整件退役（C7 只读化，退出的两口 = 官网个人主页、CLI）。
+// 判据随之换代：几何/触达判据保留（行级读数照旧要能命中），按钮判据反转为
+// 「禁死键」—— 行里不许再有退出键；对端行点击不得再发任何设备域请求。
+//
 // 为什么单开本 spec：`tests/profile-multidevice.spec.mjs` 证明的是**文本与请求
 // 口径**（行内容、deviceId 隔离、零可编辑控件），它读的是 `textContent` 和路由
 // 足迹 —— 一行被 `overflow: hidden` 裁掉之后，这两条读数**照样全绿**（DOM 在、
@@ -180,7 +185,7 @@ function geometry(sel) {
   return { clippers, scroll: scrollEl, list: { ...lb, scrollH: list.scrollHeight, clientH: list.clientHeight }, rows };
 }
 
-/** 逐行触达：把该行滚到视口中央，再看它自己（及其退出键）能不能被命中。 */
+/** 逐行触达：把该行滚到视口中央，再看它自己（退出键已随批 A 退役，读数带 null）。 */
 async function rowReachability(page, rootSel) {
   const rows = page.locator(`${rootSel} [data-device-list="1"] .pd-device-row`);
   const count = await rows.count();
@@ -194,14 +199,14 @@ async function rowReachability(page, rootSel) {
       const cx = r.x + r.width / 2; const cy = r.y + r.height / 2;
       const hitRow = document.elementFromPoint(cx, cy);
       const btn = el.querySelector('[data-device-signout]');
-      const b = btn.getBoundingClientRect();
-      const hitBtn = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+      const b = btn ? btn.getBoundingClientRect() : null;
+      const hitBtn = b ? document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2) : null;
       return {
         id: el.dataset.deviceId,
         inViewport: r.top >= -0.5 && r.bottom <= innerHeight + 0.5,
         rect: { top: Math.round(r.top), bottom: Math.round(r.bottom), h: Math.round(r.height) },
         centerHitOwnRow: !!hitRow && (hitRow === el || el.contains(hitRow)),
-        centerHitOwnButton: !!hitBtn && (hitBtn === btn || btn.contains(hitBtn)),
+        centerHitOwnButton: !!btn && !!hitBtn && (hitBtn === btn || btn.contains(hitBtn)),
       };
     }));
   }
@@ -226,7 +231,7 @@ test('G1 mobile: device list is not flex-clipped and the page grows a real scrol
   expect(g.list.scrollH, '清单自身不得再裁内容').toBeLessThanOrEqual(g.list.clientH + 1);
 });
 
-test('G2 mobile: every device row and its sign-out key is touch-reachable after scrolling', async ({ page }) => {
+test('G2 mobile: every device row is touch-reachable and carries no retired sign-out key', async ({ page }) => {
   await boot(page);
   await openMobileMe(page);
   const reach = await rowReachability(page, MOBILE_ROOT);
@@ -235,14 +240,11 @@ test('G2 mobile: every device row and its sign-out key is touch-reachable after 
     expect(r.id, `${r.id} 行高必须撑住内容（≥44）`).toBeTruthy();
     expect(r.rect.h, `${r.id} 行高`).toBeGreaterThanOrEqual(MIN_TAP);
     expect(r.centerHitOwnRow, `${r.id} 行中心必须命中该行（修前 dev-1…dev-4 为 false）`).toBe(true);
-    expect(r.centerHitOwnButton, `${r.id} 退出键中心必须命中该键`).toBe(true);
+    expect(r.centerHitOwnButton, `${r.id} 不许再有退出键（批 A 只读化）`).toBe(false);
   }
   const g = await page.evaluate(geometry, MOBILE_ROOT);
   for (const r of g.rows) {
-    expect(r.button, `${r.id} 行必须有退出键`).not.toBeNull();
-    expect(r.button.hitBox.h, `${r.id} 退出键命中盒高度 < ${MIN_TAP}（手机触控下限）`).toBeGreaterThanOrEqual(MIN_TAP);
-    expect(r.button.hitBox.w, `${r.id} 退出键命中盒宽度 < ${MIN_TAP}`).toBeGreaterThanOrEqual(MIN_TAP);
-    expect(r.button.id, '退出键必须带该行自己的 deviceId').toBe(r.id);
+    expect(r.button, `${r.id} 行不得残留退出键（登录架构批 A 退役面禁死键）`).toBeNull();
   }
 });
 
@@ -262,26 +264,21 @@ test('G3 mobile: the clipping detector itself catches a shrink regression (anti-
   expect(restored.clippers).toEqual([]);
 });
 
-test('G4 mobile: tapping a peer row at its own coordinates signs out exactly that device', async ({ page }) => {
+test('G4 mobile: tapping a peer row is inert (read-only list, zero device-domain requests)', async ({ page }) => {
   await boot(page);
   await openMobileMe(page);
   const row = page.locator(`${MOBILE_ROOT} .pd-device-row[data-device-id="dev-4"]`);
   await row.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await page.waitForTimeout(80);
-  const box = await row.locator('[data-device-signout]').boundingBox();
-  expect(box, '退出键必须可见').not.toBeNull();
-  // 真按坐标点（触控语义，不走 locator 的自动滚动/命中重试）。
-  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  // 真按坐标点行中心（触控语义，不走 locator 的自动滚动/命中重试）。批 A：行是
+  // 纯只读读数，点击不得触发任何动作（退出键已退役）。
+  const rb = await row.boundingBox();
+  await page.touchscreen.tap(rb.x + rb.width / 2, rb.y + rb.height / 2);
   await page.waitForTimeout(300);
   const paths = await page.evaluate(() => window.__reqs.filter((r) => r.path.startsWith('/api/')).map((r) => `${r.method} ${r.path}`));
-  // 只认设备域足迹：恰好一发，且路径段 = 该行自己的 deviceId；链上不得出现别的
-  // 设备 id，也不得触发账号级 end-session（隔离判据 + 可达性判据同时成立）。
-  const deviceCalls = paths.filter((p) => p.includes('/devices/'));
-  expect(deviceCalls).toEqual(['POST /api/neblink/devices/dev-4/sign-out']);
-  expect(paths.filter((p) => p.includes('/devices/')).join(' ')).not.toMatch(/dev-0|dev-1|dev-2|dev-3|dev-self/);
-  expect(paths.filter((p) => p.includes('end-session'))).toEqual([]);
-  // 失败禁静默：409 的「无此能力」读数必须在该行可见（不是假装已退出）。
-  await expect(page.locator(`${MOBILE_ROOT} .pd-device-notice`)).toContainText('keeps its own credential locally');
+  expect(paths.filter((p) => p.includes('/devices/')), '设备域请求必须为零（只读清单）').toEqual([]);
+  expect(paths.filter((p) => p.includes('end-session')), '账号级 end-session 不得被行点击触发').toEqual([]);
+  await expect(page.locator(`${MOBILE_ROOT} .pd-device-notice`)).toHaveCount(0);
 });
 
 test('G5 desktop: the profile overlay device list is not clipped and every row is hit-testable', async ({ page }) => {
@@ -296,6 +293,6 @@ test('G5 desktop: the profile overlay device list is not clipped and every row i
   const reach = await rowReachability(page, DESKTOP_ROOT);
   for (const r of reach) {
     expect(r.centerHitOwnRow, `${r.id} 行中心必须命中该行`).toBe(true);
-    expect(r.centerHitOwnButton, `${r.id} 退出键中心必须命中该键`).toBe(true);
+    expect(r.centerHitOwnButton, `${r.id} 不许再有退出键（批 A 只读化）`).toBe(false);
   }
 });

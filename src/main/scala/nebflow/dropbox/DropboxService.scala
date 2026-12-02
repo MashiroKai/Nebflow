@@ -8,10 +8,11 @@ import io.circe.Json
 import io.circe.parser.decode
 import io.circe.syntax.*
 import nebflow.core.*
+import nebflow.net.{HttpFaces, HttpProxyFace}
 import nebflow.shared.*
 
 import java.net.URI
-import java.net.http.{HttpClient, HttpRequest, HttpResponse}
+import java.net.http.{HttpRequest, HttpResponse}
 import java.time.ZonedDateTime
 
 import scala.concurrent.duration.*
@@ -1860,10 +1861,7 @@ final class DropboxService private (
     tempPath: os.Path
   ): IO[Either[String, String]] =
     IO.blocking {
-      val client = HttpClient
-        .newBuilder()
-        .proxy(java.net.ProxySelector.of(null)) // bypass HTTP proxy for P2P
-        .build()
+      val client = HttpFaces.bareClient(HttpProxyFace.Bypass) // bypass HTTP proxy for P2P
       val request = HttpRequest
         .newBuilder()
         .uri(URI.create(s"$peerAddress/api/neblink/dropbox/transfer/$transferId"))

@@ -185,11 +185,22 @@ object EnrollGuard:
    * Parsed explicit switch: `1` / `true` / `yes` (case-insensitive).
    * `Branding.env` takes the bare suffix and prepends the brand prefix, so this
    * reads `NEBFLOW_ALLOW_PROD_ENROLL` today.
+   *
+   * 测试缝（登录架构批 2026-12-02）：本机 User/Machine 级若置位
+   * `NEBFLOW_ALLOW_PROD_ENROLL=1`，会**穿透进测试 JVM**，令隔离根用例
+   * （AutoLoginCallbackIntegrationSpec 的案 b① 两例）的闸恒放行 —— 修前 test 3
+   * 甚至真打了一次生产 register（403 拒绝，无落库副作用，但「测试不碰生产」
+   * 是红线）。`None` = 生产语义（读环境）；spec 的 fixture 置 `Some(false)` 并
+   * 保证还原。测试进程内串行（`Test / parallelExecution := false`）⇒ var 缝安全。
    */
+  private[nebflow] var explicitAllowOverrideForTests: Option[Boolean] = None
+
   private[neblink] def explicitAllowEnv: Boolean =
-    Branding
-      .env(AllowProdEnrollEnv.stripPrefix("NEBFLOW_"))
-      .map(_.trim.toLowerCase)
-      .exists(v => v == "1" || v == "true" || v == "yes")
+    explicitAllowOverrideForTests.getOrElse(
+      Branding
+        .env(AllowProdEnrollEnv.stripPrefix("NEBFLOW_"))
+        .map(_.trim.toLowerCase)
+        .exists(v => v == "1" || v == "true" || v == "yes")
+    )
 
 end EnrollGuard

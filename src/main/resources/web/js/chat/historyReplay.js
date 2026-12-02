@@ -26,7 +26,7 @@ import { t } from '../i18n.js';
 import { renderMarkdownWithMath, shouldFollowBottom, extractOutputInner } from '../utils.js';
 import { setHtmlTree } from '../dom.js';
 import { applyReplayFace } from '../outputTag.js';
-import { restoreFromBackendHistory, findLastRealMessage } from '../persistence.js';
+import { restoreFromBackendHistory, findLastRealMessage, historyRowKey } from '../persistence.js';
 import {
   renderToolPending, renderAskUser, renderPermissionPrompt, reclaimAskUserCards,
   bindCollapsibleToggle, closeAskUserCard,
@@ -82,6 +82,10 @@ export function replayHistoryPageInitialLoad(msg, view) {
   view.pagination.offset = msg.offset;
   view.pagination.total = msg.total;
   view.pagination.hasMore = msg.hasMore;
+  // cap 前裁去重账本基线（chat-scroll-dup 批 2026-12-02）：初载帧的行全集 =
+  // 已挂载行键账本的基线（幂等重放帧同消息 ⇒ 同账本，重建也幂等）。
+  // 补页腿读它过滤裁移重叠（main.js onMessage('historyPage') 分页分支）。
+  view.pagination.mountedKeys = new Set((msg.messages || []).map(historyRowKey));
 
   if (sigUnchanged) {
     // 重连循环的重复帧：DOM 已是同一签名的产物 ⇒ 一个节点都不碰。

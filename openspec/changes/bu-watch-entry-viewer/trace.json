@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "change": "bu-watch-entry-viewer",
+  "mappings": [
+    {
+      "requirement": "BWB-REQ-001",
+      "scenario": "BWB-SCN-001",
+      "implementation": [
+        "src/main/resources/web/js/viewers/browserTakeover.js",
+        "src/main/resources/web/js/viewers/browserWatch.js",
+        "src/main/resources/web/js/fileViewers.js",
+        "src/main/resources/web/js/canvas.js",
+        "src/main/resources/web/css/split.css",
+        "src/main/resources/web/css/chat.css"
+      ],
+      "tests": [
+        {"path": "tests/bu-watchviewer.spec.mjs", "name": "W1 (A4 前端半) 围观签只读解剖：画面台/状态行/缩放在场，输入族全缺席"}
+      ]
+    },
+    {
+      "requirement": "BWB-REQ-001",
+      "scenario": "BWB-SCN-002",
+      "implementation": [
+        "src/main/resources/web/js/viewers/browserTakeover.js"
+      ],
+      "tests": [
+        {"path": "tests/bu-watchviewer.spec.mjs", "name": "W2 帧腿：start{ticket} 上行 → ready + frame 下行 → 画面台吃帧"}
+      ]
+    },
+    {
+      "requirement": "BWB-REQ-002",
+      "scenario": "BWB-SCN-003",
+      "implementation": [
+        "src/main/resources/web/js/viewers/browserTakeover.js",
+        "src/main/resources/web/js/locales/zh-CN.js",
+        "src/main/resources/web/js/locales/en.js"
+      ],
+      "tests": [
+        {"path": "tests/bu-watchviewer.spec.mjs", "name": "W3+W4 (A5) 桥两态与索票链一致"}
+      ]
+    },
+    {
+      "requirement": "BWB-REQ-003",
+      "scenario": "BWB-SCN-004",
+      "implementation": [
+        "src/main/scala/nebflow/core/tools/AskHostTools.scala",
+        "src/main/scala/nebflow/gateway/WebSocketRoutes.scala",
+        "src/main/scala/nebflow/gateway/WsSessionChatHandlers.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/tools/AskHostToolsSpec.scala", "name": "pendingTakeoverId surfaces the in-flight takeover id by browser session; terminal and foreign sessions stay silent"},
+        {"path": "src/test/scala/nebflow/gateway/ws/ActiveAgentsEntrySpec.scala", "name": "browserWatch: pendingRequest absent by default (legacy callers, JSON null = falsy bridge)"},
+        {"path": "src/test/scala/nebflow/gateway/ws/ActiveAgentsEntrySpec.scala", "name": "browserWatch: in-flight correlation id frames through the row (bridge presence reading)"}
+      ]
+    }
+  ]
+}

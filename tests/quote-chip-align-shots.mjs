@@ -1,15 +1,20 @@
 // quote-chip-align-shots.mjs — quote-chip-align 批证据脚本（分支
-// bug/quote-chip-align-hitarea）。真机 Chromium + 真实前端 harness，两腿：
+// bug/quote-chip-align-hitarea；r2 批判据收紧）。真机 Chromium + 真实前端 harness，
+// 两腿：
 //
 //   A. chip 垂直居中（tests/fixtures/msg-token-chip/harness.html，真实
 //      renderMarkdownWithMath 管线）：行首/行中/行尾/独占一行/中英混排，
 //      量测「chip 垂直中点 vs 同行相邻文字行盒中点」偏差 dy；小/中/大三档字号
 //      （--ds-fs-hint × 气泡字号覆写模拟——应用层无聊天字号设置，见回执假设）；
 //      窄屏 375×812 换行不破版。截图存证。
+//      r2 判据：三档 |dy| ≤ 1px（目标 ≤0.5px）；独占一行 chip 高 ≤ 行距+2；
+//      窄屏 overflowX = 0（省略号内层承接后不得横向溢出）。
 //   B. 右键「引用」作用范围（tests/fixtures/quote-message/harness.html，真实
-//      chat/persistence/msgQuote 模块）：真鼠标 contextmenu 三点位——
-//      ① 气泡正文中心 ② 气泡内容盒内缘（padding 区）③ 气泡外行留白；
-//      读菜单项：①② 必含「引用」，③ 不得含「引用」。截图存证。
+//      chat/persistence/msgQuote 模块）：真鼠标 contextmenu 四点位——
+//      ① 气泡正文中心 ② 气泡内容盒内缘（padding 区）③ 气泡外行留白
+//      ④ 用户行气泡外留白。r2：①② 菜单 = 复制＋引用（全菜单在内容盒内）；
+//      ③④ **零菜单**（r2 整体门控：盒外整菜单一项不弹，非「仅去引用」）。
+//      四点位截图全拍（③④ 无菜单也留证——空场帧即零菜单证据）。
 //
 // 运行：PLAYWRIGHT_BROWSERS_PATH=<cache> ENGINE=chromium SHOTS_DIR=<dir> \
 //       PREFIX=after|before [ASSERT=1] node tests/quote-chip-align-shots.mjs
@@ -144,8 +149,9 @@ const run = async () => {
       console.log(`[tier ${tier}] lineH=${m.lineH} chips=${m.chips.length} withLine=${withLine.length} lone=${lone.length} maxDy=${Math.max(...withLine.map((c) => c.dy))}`);
       console.log(JSON.stringify(m.chips));
       if (ASSERT) {
+        const maxDy = Math.max(...withLine.map((c) => c.dy));
         ok(withLine.length >= 4, `[${tier}] ≥4 枚 chip 与同行文字可比（got ${withLine.length}）`);
-        ok(Math.max(...withLine.map((c) => c.dy)) <= 2.5, `[${tier}] 全部同行 chip 垂直偏差 ≤2.5px（got ${Math.max(...withLine.map((c) => c.dy))}）`);
+        ok(maxDy <= 1, `[${tier}] 全部同行 chip 垂直偏差 ≤1px（r2 收紧；目标 ≤0.5px，got ${maxDy}）`);
         for (const c of lone) ok(c.chipH <= m.lineH + 2, `[${tier}] 独占一行 chip 高 ${c.chipH}px ≤ 行距 ${m.lineH}px+2（不撑高行距）`);
         ok(m.overflowX <= 1, `[${tier}] 桌面无横向溢出（got ${m.overflowX}px）`);
       }
@@ -158,7 +164,7 @@ const run = async () => {
     metrics['narrow-375'] = mNarrow;
     await page.screenshot({ path: join(SHOTS_DIR, `${PREFIX}-chips-narrow-375.png`) });
     console.log(`[narrow 375] overflowX=${mNarrow.overflowX}px chips=${mNarrow.chips.length}`);
-    if (ASSERT) ok(mNarrow.overflowX <= 1, `[narrow] 375 视口无横向溢出（got ${mNarrow.overflowX}px）`);
+    if (ASSERT) ok(mNarrow.overflowX === 0, `[narrow] 375 视口零横向溢出（r2 收紧：省略号由内层承接；got ${mNarrow.overflowX}px）`);
     ok(errors.length === 0, `A 腿零 page error（got ${errors.length}）`);
     await ctx.close();
 
@@ -201,8 +207,9 @@ const run = async () => {
           const menu = document.querySelector('.fm-context-menu');
           return menu ? Array.from(menu.children).map((el) => (el.textContent || '').trim()).filter(Boolean) : [];
         }));
-        await page2.screenshot({ path: join(SHOTS_DIR, `${PREFIX}-${shot}.png`) });
-      } catch { /* 无菜单（items 为空不弹窗） */ }
+      } catch { /* 无菜单（r2：盒外整菜单不弹——③④ 走此分支） */ }
+      // r2：四点位截图全拍——③④ 无菜单也留证（空场帧即「零菜单」证据，非跳拍）。
+      await page2.screenshot({ path: join(SHOTS_DIR, `${PREFIX}-${shot}.png`) });
       await page2.mouse.click(8, 620).catch(() => {});
       await page2.keyboard.press('Escape');
       await page2.waitForSelector('.fm-context-menu', { state: 'hidden', timeout: 1500 }).catch(() => {});
@@ -222,9 +229,13 @@ const run = async () => {
 
     if (ASSERT) {
       ok(Array.isArray(onText) && onText.some((l) => l.includes('引用')), `① 正文中心菜单含「引用」（got ${JSON.stringify(onText)}）`);
+      ok(Array.isArray(onText) && onText.some((l) => l.includes('复制')), `① 正文中心菜单含「复制」（r2：全菜单在内容盒内）`);
       ok(Array.isArray(inPadding) && inPadding.some((l) => l.includes('引用')), `② 盒内缘菜单含「引用」（got ${JSON.stringify(inPadding)}）`);
-      ok(!Array.isArray(outside) || !outside.some((l) => l.includes('引用')), `③ 气泡外留白无「引用」（got ${JSON.stringify(outside)}）`);
-      ok(!Array.isArray(userOutside) || !userOutside.some((l) => l.includes('引用')), `④ 用户行气泡外留白无「引用」（got ${JSON.stringify(userOutside)}）`);
+      ok(Array.isArray(inPadding) && inPadding.some((l) => l.includes('复制')), `② 盒内缘菜单含「复制」`);
+      // r2 整体门控：盒外 ⇒ 整菜单一项不弹（labels=null = waitForSelector 超时），
+      // 非 r1 的「仅去引用、复制仍在」。
+      ok(outside === null, `③ 气泡外留白零菜单（r2 整体门控；got ${JSON.stringify(outside)}）`);
+      ok(userOutside === null, `④ 用户行气泡外留白零菜单（r2 整体门控；got ${JSON.stringify(userOutside)}）`);
       ok(errors2.length === 0, `B 腿零 page error（got ${errors2.length}）`);
     }
 

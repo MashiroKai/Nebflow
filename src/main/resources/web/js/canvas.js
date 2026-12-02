@@ -2628,6 +2628,20 @@ export async function openWorkspaceItem(item) {
     await renderFile(entry.paneEl, { itemType, ticket: item.ticket, correlationId: item.correlationId });
     return;
   }
+  // BU 按需围观入口批 · 支3（设计稿 §三）：围观签 `browser-watch:<agent会话id>`
+  // ——一个 agent 一签，重复点击聚焦既有签不重复建签（幂等腿与接管签同款）。
+  // 人点钮打开 = 显式腿，开签即激活（标签页闸不动）；agent 侧永不自动开围观签。
+  if (itemType === 'browser-watch') {
+    if (!item.agentSessionId || !item.ticket) return;
+    if (tabs.has(id)) { setActiveTab(id); return; }
+    const entry = openTab(id, t('browserWatch.tabTitle', { name: String(item.agentName || '').trim() }), { type: 'browser-watch' });
+    if (!entry) return;
+    const viewer = await importFileViewers();
+    if (!viewer) { renderFilePlaceholder(entry.paneEl, t('canvas.unreadableHint'), id); return; }
+    const { renderFile } = viewer;
+    await renderFile(entry.paneEl, { itemType, ticket: item.ticket, agentSessionId: item.agentSessionId, agentName: item.agentName });
+    return;
+  }
   // END BROWSER TAKEOVER VIEWER GLUE
 
   // canvas-reg 批（2026-12-01 · 作者令「只有用户主动打开才切到 Canvas」＋裁定 Pop 推送腿

@@ -723,4 +723,29 @@ class AskHostToolsSpec extends CatsEffectSuite:
     yield ()).guarantee(IO { PathUtil.setDataRoot(previous); AskHostLedger.clearForTests(); os.remove.all(tmp) })
   }
 
+  // ── BU 按需围观入口批 · 支3（2026-12-02）：pendingTakeoverId（接入接管桥读数）──
+
+  test("pendingTakeoverId surfaces the in-flight takeover id by browser session; terminal and foreign sessions stay silent") {
+    val tmp = os.temp.dir()
+    val previous = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    (for
+      (request, _) <- AskHostLedger.beginForCall(
+        "worker",
+        "root",
+        "agent",
+        "[BU-TAKEOVER]\nsession: watch-me\nurl: https://example.invalid/login\nreason: 登录墙",
+        "watch-bridge-call"
+      )
+      _ = assertEquals(AskHostLedger.pendingTakeoverId("watch-me"), Some(request.correlationId))
+      // 无关浏览器会话名 = 静默（桥只看本会话的在途请求）。
+      _ = assertEquals(AskHostLedger.pendingTakeoverId("other-session"), None)
+      // 展示行不参与匹配：session 行是唯一判据（准入同款单点解析）。
+      _ = assertEquals(AskHostLedger.pendingTakeoverId("https://example.invalid/login"), None)
+      _ <- AskHostLedger.releaseOnTimeout(request.correlationId, "timeout")
+      // 终态后静默：桥随快照消失，围观签不再给「接入接管」。
+      _ = assertEquals(AskHostLedger.pendingTakeoverId("watch-me"), None)
+    yield ()).guarantee(IO { PathUtil.setDataRoot(previous); AskHostLedger.clearForTests(); os.remove.all(tmp) })
+  }
+
 end AskHostToolsSpec

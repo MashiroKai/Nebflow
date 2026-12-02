@@ -4,6 +4,7 @@ import cats.effect.IO
 import io.circe.Json
 import io.circe.parser.*
 import io.circe.syntax.*
+import nebflow.core.RestartHelper
 import nebflow.service.ConfigSnapshot
 
 // ===== System Commands (Offline) =====
@@ -94,7 +95,7 @@ object UpdateCommand extends CliCommand:
       jar: os.Path,
       stageOnly: Boolean,
       resolveL: () => Option[String] = () =>
-        DetachedApply.resolveLauncher(sys.env, sys.props.getOrElse("user.home", ""), isWindows),
+        RestartHelper.resolveLauncher(sys.env, sys.props.getOrElse("user.home", ""), isWindows),
       doStage: (os.Path, os.Path, DetachedApply.Layout) => IO[Either[String, UpdateStage.Staged]] = (j, dir, lay) =>
         UpdateStage.stage(j, dir, lay),
       doRegister: DetachedApply.Plan => IO[Either[String, String]] = p => DetachedApply.register(p),

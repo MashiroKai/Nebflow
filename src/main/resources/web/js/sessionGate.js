@@ -119,7 +119,8 @@ export function armSessionKeepalive() {
  *   既有调用方全部忽略返回值、行为逐字不变）：true = 静默重座已接管（正在导航，
  *   调用方可就地自愈重试恰一次）；false = 重座不可用/被拒/8s 封顶（可见横幅 +
  *   自愈 reload 已排定）或本次调用被单飞/冷却无害化。单飞在途时后续调用共享
- *   同一枚回执 promise（同一批并发 403 同判）。
+ *   同一枚回执 promise（同一批并发 403 同判）。C4 跳官网个人主页接管时回执
+ *   false（非重座，但自愈已接管——调用方落红字，导航随后换页）。
  */
 export function noteAuthRejected(source) {
   if (fired) return reseatVerdict || Promise.resolve(false);
@@ -135,9 +136,20 @@ export function noteAuthRejected(source) {
   reseatVerdict = Promise.race([
     Promise.resolve(reseatImpl(source)).catch(() => false),
     new Promise((r) => setTimeout(() => r('cap'), RESEAT_CAP_MS)),
-  ]).then((verdict) => {
+  ]).then(async (verdict) => {
     reseatVerdict = null;
     if (verdict === true) return true; // 导航接管：横幅/reload 都不让路
+    // C4（登录架构批 2026-12-02）：重座失败 = 本机会话真死了 —— 作者口径
+    // 「检测到未登录一律跳官网个人主页（未登录即 bug）」。动态 import
+    // officialSite.exitToOfficialProfile（依赖纪律：本模块零静态 import，运行期
+    // 后向边同 ws.js 先例；判据/单飞在 officialSite 单点）：跳官网个人主页成功
+    // 即止（横幅与 reload 都不发生）；不允许（隔离实例 / 旧网关形状 / status
+    // 不可达 / 已登录）⇒ 落既有横幅 + reload（本地源 reload 落未登录卡，行为不变）。
+    // （canvas-relay-recover 批合取：跳转接管 ⇒ 回执 false——非重座、但自愈已接管。）
+    try {
+      const site = await import('./officialSite.js');
+      if (await site.exitToOfficialProfile()) return false;
+    } catch (e) { /* 跳转腿不可用：照旧落可见面 */ }
     showBanner(source);
     setTimeout(() => { try { reloadImpl(); } catch (e) { /* 测试缝缺席等 */ } }, RELOAD_DELAY_MS);
     return false;

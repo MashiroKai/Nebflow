@@ -17,6 +17,10 @@
 //   ③ 瞬态失败（5xx）不触发（保持既有静默降级面）；
 //   ④ 跨 reload 冷却（sessionStorage 60s）：真 reload 后冷却窗内的 403 不再
 //      横幅不再 reload（防连环刷新；armer = 统一入口）。
+//   ⑤ 会话保活腿（session TTL 批 2026-10-21 / 稳定性批 2026-10-26 收紧 1h）。
+//   ⑥ C4 双支（登录架构落地批 A 2026-12-02）：重座失败 ⇒ 跳官网个人主页允许则
+//      零横幅零 reload；隔离/旧形状读数则回落既有横幅 + reload（assign/fetchImpl
+//      测试缝驱动，生产零注入）。
 //
 // 判据换代注记（2026-10-23 spec-hygiene 批）：原 ①「铸票 403 ⇒ 横幅」钉的是
 // authgate 批前的旧漏斗，该漏斗已被作者令拆除（nfTicket.js mint 401/403 静默退避），
@@ -42,8 +46,12 @@ const server = createServer((req, res) => {
   const file = join(WEB_DIR, p);
   if (!file.startsWith(WEB_DIR)) { res.writeHead(403); res.end(); return; }
   try {
+    // 先读后写（登录架构批 A 适配）：C4 的 exitToOfficialProfile 会在 lab 里真 fetch
+    // `/api/neblink/status`（不存在 ⇒ 404）。修前先 writeHead(200) 再 readFileSync，
+    // 未命中路径会让 catch 里的 writeHead(404) 撞上已发送的头（ERR_HTTP_HEADERS_SENT）。
+    const body = readFileSync(file);
     res.writeHead(200, { 'Content-Type': MIME[file.slice(file.lastIndexOf('.'))] || 'application/octet-stream' });
-    res.end(readFileSync(file));
+    res.end(body);
   } catch { res.writeHead(404); res.end('nf'); }
 });
 await new Promise((r) => server.listen(PORT, '127.0.0.1', r));
@@ -235,6 +243,52 @@ try {
     (await page.locator('[data-session-gate="1"]').getAttribute('data-source')) === 'keepalive');
   await sleep(1500);
   ok('⑤ 403 拍拉自愈 reload 腿', (await page.evaluate(() => window.__reloads)) === 1);
+
+  // ⑥ C4 双支（登录架构落地批 A，2026-12-02）：重座失败 ⇒ 先试「跳官网个人主页」
+  //    （officialSite.exitToOfficialProfile 动态单点）——允许（显式 enrollIsolated=false
+  //    且未登录）⇒ 跳成即止：零横幅零 reload；不允许（隔离实例 / 旧形状 / 不可达）
+  //    ⇒ 落既有横幅 + reload。测试缝 = officialSite 的 assign/fetchImpl 注入
+  //    （生产零注入 = 真 location / 真 fetch）。
+  await page.reload(); // 模块态/单飞归零
+  await page.evaluate(() => {
+    Object.keys(sessionStorage).filter((k) => k.includes('auth_gate_at')).forEach((k) => sessionStorage.removeItem(k));
+  });
+  await page.evaluate(async () => {
+    window.__gate = await import('/js/sessionGate.js');
+    window.__site = await import('/js/officialSite.js');
+    window.__reloads = 0;
+    window.__assigns = [];
+    window.__gate._sessionGateTestHooks().setReload(() => { window.__reloads += 1; });
+    window.__gate._sessionGateTestHooks().setReseat(async () => false); // 重座恒不可用
+    window.__site._officialSiteTestHooks.assign = (url) => { window.__assigns.push(url); };
+    window.__site._officialSiteTestHooks.fetchImpl = async () =>
+      ({ ok: true, json: async () => ({ loggedIn: false, enrollIsolated: false }) });
+  });
+  await page.evaluate(() => window.__gate.noteAuthRejected('c4-jump'));
+  await sleep(300);
+  ok('⑥a C4 跳转腿：允许 ⇒ 零横幅', await page.locator('[data-session-gate="1"]').count() === 0);
+  ok('⑥a C4 跳转腿：允许 ⇒ 零 reload（跳成即止）', (await page.evaluate(() => window.__reloads)) === 0);
+  ok('⑥a C4 跳转腿：assign 恰一次且落官网个人主页',
+    (await page.evaluate(() => window.__assigns.length)) === 1
+    && String((await page.evaluate(() => window.__assigns[0]))).includes('mystand.space'));
+  // ⑥b 不允许（隔离实例读数）⇒ 回落既有横幅 + reload。
+  await page.evaluate(() => {
+    window.__site._officialSiteTestHooks.fetchImpl = async () =>
+      ({ ok: true, json: async () => ({ loggedIn: false, enrollIsolated: true }) });
+    window.__gate._sessionGateTestHooks().reset();
+    window.__reloads = 0;
+  });
+  await page.evaluate(() => window.__gate.noteAuthRejected('c4-isolated'));
+  await sleep(300);
+  ok('⑥b C4 隔离读数 ⇒ 横幅出现', await page.locator('[data-session-gate="1"]').count() === 1);
+  await sleep(1500); // > RELOAD_DELAY_MS
+  ok('⑥b C4 隔离读数 ⇒ reload 腿被拉动', (await page.evaluate(() => window.__reloads)) === 1);
+  ok('⑥b C4 隔离读数 ⇒ 零 assign（不跳产线域）', (await page.evaluate(() => window.__assigns.length)) === 1);
+  // 还原测试缝（生产零注入形态），不留注入泄漏。
+  await page.evaluate(() => {
+    window.__site._officialSiteTestHooks.assign = null;
+    window.__site._officialSiteTestHooks.fetchImpl = null;
+  });
 } finally {
   await browser.close();
   server.close();

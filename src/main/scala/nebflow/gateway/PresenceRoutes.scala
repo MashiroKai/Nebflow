@@ -291,7 +291,7 @@ private[gateway] object PresenceRoutes:
     waitSecs: Int,
     sharedResources: nebflow.agent.SharedResources
   ): IO[Response[IO]] =
-    val cfg = nebflow.llm.DynamicToolLoadConfig.snapshot()
+    val cfg = nebflow.core.DynamicToolLoadConfig.snapshot()
     if !cfg.agentLoad then
       BadRequest(Json.obj("error" -> "dynamic plugin loading is disabled (dynload.agentLoad.enabled=false)".asJson))
     else
@@ -2077,7 +2077,7 @@ private[gateway] object PresenceRoutes:
       // 会话——改令第 1 条）。agentLoad 开关关 ⇒ 400（全关=面不可用）。
       case req @ GET -> Root / "plugins" / "available" =>
         withAuth(req) {
-          if !nebflow.llm.DynamicToolLoadConfig.snapshot().agentLoad then
+          if !nebflow.core.DynamicToolLoadConfig.snapshot().agentLoad then
             BadRequest(
               Json.obj("error" -> "dynamic plugin loading is disabled (dynload.agentLoad.enabled=false)".asJson)
             )

@@ -204,6 +204,26 @@ object AskHostLedger:
     journalLock.synchronized(requestStateSync(id))
   }
 
+  /**
+   * BU 按需围观入口批 · 支3（2026-12-02）：按浏览器会话名找**在途**接管请求的
+   * 关联号（最旧优先，journal 落序）——快照行 `browserWatch.pendingRequest` 与
+   * 围观签「接入接管」桥的唯一读数（设计稿 §三：桥仅在途请求在场时出现）。
+   * 在途 = terminal 为空且无迟回复；会话匹配走 [[AskHostTool.takeoverSession]]
+   * 单点解析（准入同款判据，不另造第二张解析面）。纯读零副作用。
+   */
+  private[nebflow] def pendingTakeoverId(browserSession: String): Option[String] =
+    journalLock.synchronized {
+      recoverSync().iterator
+        .map(r => requestStateSync(r.pending.correlationId))
+        .collect {
+          case Some(st)
+              if st.terminal.isEmpty && st.lateReplies.isEmpty &&
+                AskHostTool.takeoverSession(st.question).contains(browserSession) =>
+            st.pending.correlationId
+        }
+        .nextOption()
+    }
+
   private def requestStateSync(id: String): Option[RequestState] =
     if !os.exists(file) then None
     else

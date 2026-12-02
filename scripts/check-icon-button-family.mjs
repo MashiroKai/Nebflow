@@ -60,6 +60,9 @@ const EXPECTED = {
   stop: 'square',
   delete: 'x',
   refresh: 'refresh-cw',
+  // BU 按需围观入口批 · 支2（2026-12-02 · 设计稿 §二）：面板行围观钮（globe 语义键，
+  // 行右槽圆钮族、恢复钮之前）。
+  watch: 'globe',
 };
 
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, ' ');

@@ -1203,7 +1203,7 @@ object GatewayMain extends IOApp:
                                   // （launcher 形态或 jar=在役包）时零动作零日志噪音。
                                   val autostartBootReconcile: IO[Unit] =
                                     if nebflow.gateway.WindowsProcs.isWindows then
-                                      IO.blocking(nebflow.cli.AutoStartAudit.run()).attempt.flatMap {
+                                      IO.blocking(nebflow.core.AutoStartAudit.run()).attempt.flatMap {
                                         case Right((findings, notes)) =>
                                           val high = findings.filter(_.severity == "high")
                                           notes.foreach(n => logger.warn(s"[boot 对账] $n"))
@@ -1723,6 +1723,12 @@ object GatewayMain extends IOApp:
 
                                     // Holder for wsRoutes so we can wire bridge refs after safe construction
                                     var wsRoutesHolder: Option[WebSocketRoutes] = None
+
+                                    // 登录架构批（L1，2026-12-02）：boot 登录腿的 ctx 桥。
+                                    // RestApiCtx 只由 RestApiRoutes 构造（装配层禁另造第二份），
+                                    // 而服务期 .use 作用域拿不到 restApiRoutes —— 装配块内构造后
+                                    // 置入，boot 门读取（wsRoutesHolder 同款桥）。
+                                    var bootCtxHolder: Option[RestApiCtx] = None
 
                                     val bridgeCtx = new BridgeContext:
                                       def injectMessage(
@@ -2700,6 +2706,7 @@ object GatewayMain extends IOApp:
                                                             connGuard = connGuard,
                                                             canvasTakeover = consoleTakeover
                                                           )
+                                                          bootCtxHolder = Some(restApiRoutes.restApiCtx)
 
                                                           // 服务端吊销自清钩（2026-11-26 批 ③，作者 18:18
                                                           // 定稿）：NebLink 层发现「服务端不再认本机凭据」时，
@@ -3121,21 +3128,34 @@ object GatewayMain extends IOApp:
                                                                 nebflow.core.HeadlessMode.enabled
                                                               then IO.unit
                                                               else
-                                                                // 门户开门（neblink portal MVP, 2026-10-10）：
-                                                                // 目标经 PortalUrl 单点解析（env > config >
-                                                                // 生产缺省；NEBFLOW_OPEN_UI=local / config
-                                                                // portalUrl="" 回落 localhost 现状）。:503-505 的
-                                                                // baseUrl/sys.props nebflow.url 原样保留——那是他处
-                                                                // 消费的 sys prop 与本地回落值。deviceId 读失败降级
-                                                                // 为不带参数开门（失败不该把用户拦在本地）。
-                                                                PortalUrl
-                                                                  .startupUrlWithFallback(
-                                                                    deviceId = neblinkService.identity.attempt.map(
-                                                                      _.toOption.map(_.deviceId)
-                                                                    ),
-                                                                    localUrl = url
+                                                                // 登录架构批（L1·D1，2026-12-02）：boot 后先问
+                                                                // 登录态 —— 未登录 ⇒ BootLoginLeg 发起网页登录
+                                                                // （auth/start 挂新槽 + 开 authorizeUrl，完成后由
+                                                                // returnTo 302 落官网个人主页）并接管本次开门；
+                                                                // 已登录（D1）/ D4 隔离闸挡 / logto 未配置 ⇒ false，
+                                                                // 走下方既有门户开门腿（行为逐字不变）。
+                                                                BootLoginLeg
+                                                                  .launch(neblinkService, bootCtxHolder, target =>
+                                                                    openBrowser(target)
                                                                   )
-                                                                  .flatMap { target =>
+                                                                  .flatMap {
+                                                                    case true => IO.unit
+                                                                    case false =>
+                                                                      // 门户开门（neblink portal MVP, 2026-10-10）：
+                                                                      // 目标经 PortalUrl 单点解析（env > config >
+                                                                      // 生产缺省；NEBFLOW_OPEN_UI=local / config
+                                                                      // portalUrl="" 回落 localhost 现状）。:503-505 的
+                                                                      // baseUrl/sys.props nebflow.url 原样保留——那是他处
+                                                                      // 消费的 sys prop 与本地回落值。deviceId 读失败降级
+                                                                      // 为不带参数开门（失败不该把用户拦在本地）。
+                                                                      PortalUrl
+                                                                        .startupUrlWithFallback(
+                                                                          deviceId = neblinkService.identity.attempt.map(
+                                                                            _.toOption.map(_.deviceId)
+                                                                          ),
+                                                                          localUrl = url
+                                                                        )
+                                                                        .flatMap { target =>
                                                                     // #512 门审计批：开门目标与载体落日志——
                                                                     // 「重启后开的是哪条门」从终端日志即可对账
                                                                     // （此前 openBrowser 静默 exec，验收只能靠肉眼）。
@@ -3154,6 +3174,7 @@ object GatewayMain extends IOApp:
                                                                           s"[door] boot 开门 suppressed: $why —— 控制台在用，不给作者开新标签页（事件只在日志里体现；NEBFLOW_DOOR_INUSE_POLICY=open ⇒ 恢复旧行为）"
                                                                         )
                                                                     }
+                                                                  }
                                                                   }
                                                             // --- Background init: skills dir, MCP servers ---
                                                             _ <- SkillService

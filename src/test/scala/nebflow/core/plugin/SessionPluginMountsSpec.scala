@@ -1,7 +1,7 @@
 package nebflow.core.plugin
 
 import munit.FunSuite
-import nebflow.llm.DynamicToolLoadConfig
+import nebflow.core.DynamicToolLoadConfig
 import nebflow.shared.{Defaults, McpServerConfig, PathUtil}
 
 import java.nio.file.Files
