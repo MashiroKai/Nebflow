@@ -3550,36 +3550,6 @@ body.mobile-layer #mobile-pages .project-field-value {
   font-variant-numeric: tabular-nums;
 }
 
-/* ── P9 图谱：命令条收紧 + 画布满页 + 缩放三钮 ────────────────────────── */
-body.mobile-layer #mobile-pages .wiki-graph-pane {
-  flex: 1;
-  min-height: 0;
-}
-body.mobile-layer #mobile-pages .wiki-toolbar {
-  flex-wrap: nowrap;
-  gap: var(--ds-space-1h);
-  padding: var(--ds-space-2) var(--ds-space-3);
-}
-body.mobile-layer #mobile-pages .wiki-toolbar-search {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--mfs-callout);
-}
-body.mobile-layer #mobile-pages .wiki-toolbar-status {
-  font-size: var(--mfs-min);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-body.mobile-layer #mobile-pages .wiki-canvas {
-  flex: 1;
-  min-height: 0;
-}
-body.mobile-layer #mobile-pages .wx-zoom {
-  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-}
-
 /* ── P10 插件：插件卡全宽单列 + 封禁整卡降透明 ────────────────────────── */
 body.mobile-layer #mobile-pages #plugins-content {
   /* 手机档只缩左右与底（12 / 安全区底垫）——**顶部让位不在这里写**：canvas 正文
@@ -5050,14 +5020,6 @@ body.mobile-layer .proj-flowmap-fab svg {
   height: var(--micon);
 }
 
-/* ── 图谱面命令条 chips（.wg-chip 46×25）→ 44 触区 ─────────────────────── */
-body.mobile-layer #mobile-pages .wg-chip {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--mtap);
-  padding: 0 var(--mpad-x);
-}
-
 /* ── 搜索面：类型行 tabs（44×31）与「重试」小键（50×27）───────────────── */
 body.mobile-layer .search-tabs .search-tab,
 body.mobile-layer #search-modal .search-tab {
@@ -5440,11 +5402,36 @@ body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-zoom-bar 
   display: none;
 }
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-ref-select,
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-find-toggle {
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-find-toggle,
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-watch-bridge,
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-select,
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-more,
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-finish {
   /* 底锚 = dock 之上的那把尺（--mf-row-bottom，几何单源见 .mf-canvas-page 块）：
      写死 --ds-space-4（16）的旧档落在**视口底**、被 dock 胶囊整片盖住 ⇒ 不可见不可点
      （作者报障 2026-11-18）。 */
   bottom: var(--mf-row-bottom);
+  width: var(--mtap-lg);
+  height: var(--mtap-lg);
+}
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-watch-bridge,
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-ref-select.takeover-select {
+  left: var(--ds-space-4);
+}
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-more {
+  left: calc(var(--ds-space-4) + var(--mtap-lg) + var(--ds-space-2));
+}
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-finish {
+  left: auto;
+  right: var(--ds-space-4);
+}
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-menu:not([hidden]) {
+  left: var(--ds-space-4);
+  bottom: calc(var(--mf-row-bottom) + var(--mtap-lg) + var(--ds-space-2));
+}
+body.mobile-layer .mobile-page[data-page="canvas"] .takeover-viewport {
+  padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end));
+  scroll-padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end));
 }
 
 /* ── 手机层 canvas **底部控件带**的族清单与进带判据（2026-11-19 补漏批）───────
@@ -5628,7 +5615,7 @@ body.mobile-layer :is(
   .plugins-card-meta, .plugins-item-summary,
   /* 守护 / 提醒 / 项目 / 图谱 / 后台任务 / 搜索 / 关系 */
   .daemon-empty-hint, .daemon-empty-text, .reminder-empty-hint, .reminder-empty-text,
-  .hint, .ap-note, .ap-name-label, .wg-stats, .wg-chip, .bg-dropdown-header,
+  .hint, .ap-note, .ap-name-label, .bg-dropdown-header,
   .bg-dropdown-empty, #search-status, .search-tab, .fm-login-text,
   /* 设置面按钮族 / 生图未编入位 / 项目空态主键（探针点名的 12 / 12.5 档） */
   .cfg-btn, .cfg-btn-sm, .cfg-btn-add, .imagegen-notcompiled, .team-empty-cta,
@@ -5669,8 +5656,8 @@ body.mobile-layer :is(.bubble pre, .bubble pre code, .bubble .md code, .bubble .
      · 孤立小图标键（待办面 .tfl-icon-btn 族：一行一键、四周空白）：本体视觉
        不动，::after 外扩命中盒到 --mhit（既有解法，单点不另造）。 */
 body.mobile-layer :is(
-  .mh-search-input, .wg-search-input, #search-keyword, .ap-name-input, .cfg-input:not(.fm-input),
-  .team-empty-cta, .wg-switch-select, .plugins-card-head,
+  .mh-search-input, #search-keyword, .ap-name-input, .cfg-input:not(.fm-input),
+  .team-empty-cta, .plugins-card-head,
   .merged-tab, .mf-me-login, .cfg-btn, .cfg-eye-btn
 ) {
   min-height: var(--mtap);
@@ -6852,7 +6839,7 @@ body.mobile-layer #mobile-pages .mobile-page-body > #usage-dashboard {
           756–812）。该页的「最后一件」不需要从 dock 下方穿过（它是一根
           脚注，不是滚动的行）⇒ 保留页体底垫，面板整体止于 dock 上缘之上
           （脚注 684–740），滚动末行仍满足「≤ dock 上缘 − 呼吸缝」。 */
-body.mobile-layer .mobile-page-body:has(> :is(#settings-modal, #usage-dashboard, #search-modal, #reminder-panel, #bg-dropdown, #memory-modal, #mobile-task-panel, .fm-modal, .ta-root, .canvas-tab-pane:not(.wiki-graph-pane))) {
+body.mobile-layer .mobile-page-body:has(> :is(#settings-modal, #usage-dashboard, #search-modal, #reminder-panel, #bg-dropdown, #memory-modal, #mobile-task-panel, .fm-modal, .ta-root, .canvas-tab-pane)) {
   padding-bottom: 0;
   scroll-padding-bottom: 0;
 }

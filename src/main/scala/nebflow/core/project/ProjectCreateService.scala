@@ -144,7 +144,7 @@ object ProjectCreateService:
             case Some(refusal) => IO.pure(Left(ToolError(refusal)))
             case None => emitAndMount(resolvedName, workspace, description, identity)
           }
-        case Some(d) if ProjectOrigin.isSelfLiteral(d) =>
+        case Some(d) if ProjectStore.isSelfDevice(d) =>
           IO.blocking(ProjectMountPreflight.checkLocalWorkspace(workspace, PathUtil.dataRoot)).flatMap {
             case Some(refusal) => IO.pure(Left(ToolError(refusal)))
             case None => emitAndMount(resolvedName, workspace, description, identity)

@@ -97,6 +97,9 @@ const FAMILIES = [
   { family: 'mf-cv-close', to: 'companion' },
   { family: 'mf-cv-stack', to: 'companion' },
   { family: 'mf-cv-star', to: 'companion' },
+  { family: 'nf-watch-bridge', to: 'shared-glass-round' },
+  { family: 'takeover-more', to: 'shared-glass-round' },
+  { family: 'takeover-finish', to: 'exempt', reason: '完成接管绿钮：族文件 split.css 内自带 --color-primary 实底与 hover/active 声明（本脚本实测），态层在族内。' },
 ];
 
 // ── 态层**未覆盖**族（本批实测：既不在三份共享态层文件的状态选择器里、族内也
@@ -202,7 +205,7 @@ const listMatch = /const REGISTERED_FAMILIES = \[([\s\S]*?)\];/.exec(gateSrc);
 if (!listMatch) { console.error('check-canvas-families: 取不到 check-canvas-buttons.mjs 的族名单'); process.exit(2); }
 const gateFamilies = [...listMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
 const mine = FAMILIES.map((f) => f.family);
-if (gateFamilies.length !== 28) failures.push(`族名单不是 28 个（实测 ${gateFamilies.length}）`);
+if (gateFamilies.length !== 31) failures.push(`族名单不是 31 个（实测 ${gateFamilies.length}）`);
 for (const f of gateFamilies) if (!mine.includes(f)) failures.push(`族 ${f} 在本台账里没有归宿`);
 for (const f of mine) if (!gateFamilies.includes(f)) failures.push(`本台账多出未登记族 ${f}`);
 if (new Set(mine).size !== mine.length) failures.push('本台账存在重复族名');

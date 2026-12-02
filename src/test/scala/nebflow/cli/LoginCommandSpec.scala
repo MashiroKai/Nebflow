@@ -73,7 +73,7 @@ class LoginCommandSpec extends FunSuite:
     assertEquals(names.distinct.size, names.size, s"参数不得重复: $names")
     assertEquals(
       CommandRegistry.get("login").map(_.examples),
-      Some(List("stand login", "stand login --headless", "stand login --switch"))
+      Some(List("stand login", "stand login --headless", "stand switch", "stand switch --force"))
     )
   }
 
@@ -368,7 +368,7 @@ class LoginCommandSpec extends FunSuite:
       case CliResult.Error(msg, code) =>
         assertEquals(code, 1)
         assert(msg.contains("device_bound_other_account"), msg)
-        assert(msg.contains("stand login --takeover"), msg)
+        assert(msg.contains("stand switch") && msg.contains("--force"), msg)
       case other => fail(s"expected H3 failure, got $other")
   }
 
@@ -586,7 +586,7 @@ class LoginCommandSpec extends FunSuite:
         assert(msg.contains("(code: device_bound_other_account)"), msg)
         assert(!msg.contains("(code: register_failed)"), s"闸因不得塌回笼统码: $msg")
         assert(msg.contains("server: device bound to another account"), s"上游 reason 不得丢: $msg")
-        assert(msg.contains("stand login --takeover"), s"必须给出可执行的出路: $msg")
+        assert(msg.contains("stand switch") && msg.contains("--force"), s"必须给出可执行的出路: $msg")
         assert(msg.contains("revoked"), s"须说清代价（旧会话被吊销）: $msg")
       case other => fail(s"expected device_bound_other_account, got $other")
   }
@@ -821,7 +821,7 @@ class LoginCommandSpec extends FunSuite:
     result match
       case CliResult.Error(msg, 1) =>
         assert(msg.contains("(code: device_bound_other_account)"), msg)
-        assert(msg.contains("stand login --takeover"), msg)
+        assert(msg.contains("stand switch") && msg.contains("--force"), msg)
       case other => fail(s"expected device_bound_other_account Error, got $other")
   }
 

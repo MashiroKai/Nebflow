@@ -1113,15 +1113,19 @@ private[neblink] final class PortalTunnelBridge(
   private[neblink] def replayDeadLetters: IO[Unit] =
     replayDeadLetters(
       batchSize = PortalTunnelBridge.DeadLetterReplayBatchSize,
-      batchPause = PortalTunnelBridge.DeadLetterReplayBatchPause
+      batchPause = PortalTunnelBridge.DeadLetterReplayBatchPause,
+      maxEntries = PortalTunnelBridge.DeadLetterReplayMaxEntriesPerConn,
+      maxBytes = PortalTunnelBridge.DeadLetterReplayMaxBytesPerConn
     )
 
   private[neblink] def replayDeadLetters(
     batchSize: Int,
-    batchPause: scala.concurrent.duration.FiniteDuration
+    batchPause: scala.concurrent.duration.FiniteDuration,
+    maxEntries: Int = PortalTunnelBridge.DeadLetterReplayMaxEntriesPerConn,
+    maxBytes: Long = PortalTunnelBridge.DeadLetterReplayMaxBytesPerConn
   ): IO[Unit] =
     PortalUplinkDeadLetter
-      .drainBatched(batchSize, batchPause)(entry => sender.send(entry.frameText))
+      .drainBatched(batchSize, batchPause, maxEntries, maxBytes)(entry => sender.send(entry.frameText))
       .flatMap {
         case PortalUplinkDeadLetter.DrainReport(Nil, Nil) => IO.unit
         case report =>
@@ -1209,9 +1213,7 @@ private[neblink] final class RelayFrameSender(
    */
   private val tunnelControlWaiters = new java.util.concurrent.atomic.AtomicInteger(0)
 
-  /**
-   * 正在等待发送位的业务小帧（≤64 KiB）发送数。仅在无隧道控制帧等待时相对 bulk 让位。
-   */
+  /** 正在等待发送位的业务小帧（≤64 KiB）发送数。仅在无隧道控制帧等待时相对 bulk 让位。 */
   private val controlWaiters = new java.util.concurrent.atomic.AtomicInteger(0)
 
   /** 连续小帧让位计数（仅锁内读写）：小帧每放行一个 +1，bulk 放行即清零。 */
@@ -1453,9 +1455,17 @@ private[neblink] object PortalTunnelBridge:
   // Base64 plus envelope stays below the relay listener's 8 MiB frame cap.
   val MaxWsMessageBytes: Int = 4 * 1024 * 1024
 
-  /** 死信重放防自激：每批最多补投条数与批间节流停顿。 */
+  /** 死信重放防自激：每批最多补投条数、批间节流停顿、单连接重放条数/字节配额。 */
   val DeadLetterReplayBatchSize: Int = 5
   val DeadLetterReplayBatchPause: scala.concurrent.duration.FiniteDuration = 250.millis
+
+  val DeadLetterReplayMaxEntriesPerConn: Int =
+    val raw = sys.env.get("NEBLINK_DEADLETTER_REPLAY_MAX_ENTRIES").map(_.trim).filter(_.nonEmpty).flatMap(_.toIntOption)
+    math.max(1, raw.getOrElse(20))
+
+  val DeadLetterReplayMaxBytesPerConn: Long =
+    val raw = sys.env.get("NEBLINK_DEADLETTER_REPLAY_MAX_BYTES").map(_.trim).filter(_.nonEmpty).flatMap(_.toLongOption)
+    math.max(1024L, raw.getOrElse(64L * 1024L))
 
   /**
    * v1.3 WS 分片常量（契约 2.14）：上行单条 ws_data_frame 的 raw 载荷切片上限。
@@ -1472,16 +1482,17 @@ private[neblink] object PortalTunnelBridge:
 
   /**
    * v1.3 WS 压缩阈值（B2 压缩批；契约 2.14：enc 选择是**发送端实现策略**非契约
-   * 值）：raw 消息超过该值才尝试整消息 gzip；不超过 ⇒ enc=none 原样（小帧不压
-   * ——压缩不划算：CPU/字节收益口径对齐设计稿 §2 痛点量级与 §3.2 收益面）。
-   * 默认 256KiB，与 [[WsShardBytes]] 同源同值（body_frame 既有口径）；env
-   * `NEBLINK_WS_COMPRESS_MIN_BYTES` 可覆写，钳位 [1KiB, MaxWsMessageBytes]。
+   * 值）：raw 消息超过该值才尝试整消息 gzip；不超过 ⇒ enc=none 原样。
+   * 默认 4 KiB：<= 4 KiB 的小帧（心跳/RPC ack/短文本流）gzip 头尾固定开销 ~18-23 B
+   * 且每次触发 Deflater JNI/堆分配 CPU 成本，收益极微甚至反膨胀；>= 4 KiB 的
+   * 结构化 JSON（sessionList/toolsList/configData 等）实测压缩率 70%-85%，单帧
+   * 立省 >3 KiB。env `NEBLINK_WS_COMPRESS_MIN_BYTES` 可覆写，钳位 [1KiB, MaxWsMessageBytes]。
    * 附加 worth 门（[[encodeWsUplink]]）：gzip 流**严格**小于 raw 才采用——
    * 不可压载荷 wire 字节不增（「压缩不划算的不压」的字节级表述）。
    */
   val WsCompressMinBytes: Int =
     val raw = sys.env.get("NEBLINK_WS_COMPRESS_MIN_BYTES").map(_.trim).filter(_.nonEmpty).flatMap(_.toIntOption)
-    val picked = raw.getOrElse(256 * 1024)
+    val picked = raw.getOrElse(4 * 1024)
     math.max(1024, math.min(picked, MaxWsMessageBytes))
 
   /**

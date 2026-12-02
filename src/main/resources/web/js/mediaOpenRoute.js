@@ -140,7 +140,67 @@ export function mediaKind(item) {
   return ['image', 'video', 'audio'].includes(item.kind) ? item.kind : '';
 }
 
-export function routeMediaClick(item, openCanvas, fallback, group, index) {
+function normalizeGalleryItem(it) {
+  return { ...it, kind: mediaKind(it) };
+}
+
+/**
+ * Collect all image and video items in the current session's chat stream
+ * (`#messages`) in chronological DOM order, across Pop stacks, flat Pop cards,
+ * user media attachments, image refs, and markdown bubble images.
+ * Skips Ask cards (`.option-box`) and quoted previews (`.msg-quote`, `.quote-block`).
+ * Returns `null` when the clicked item does not belong to `#messages` (e.g.
+ * Canvas docs, search drawer, friends windows), so callers keep their own scope.
+ */
+export function collectSessionMedia(anchorItem, anchorEl) {
+  if (typeof document === 'undefined') return null;
+  const msgs = document.getElementById('messages');
+  if (!msgs) return null;
+  if (anchorEl && !msgs.contains(anchorEl)) return null;
+
+  const entries = [];
+  const nodes = msgs.querySelectorAll('.pop-stack-area, .pop-media-flat, img.nf-zoom-img');
+  for (const el of nodes) {
+    if (el.closest('.option-box, .msg-quote, .quote-block')) continue;
+    if (el.classList.contains('pop-stack-area') || el.classList.contains('pop-media-flat')) {
+      const faces = /** @type {any} */ (el).popFaces;
+      if (!Array.isArray(faces)) continue;
+      for (const face of faces) {
+        if (!face || !face.item) continue;
+        const k = mediaKind(face.item);
+        if (k !== 'image' && k !== 'video') continue;
+        entries.push({
+          item: normalizeGalleryItem(face.item),
+          raw: face.item,
+          el: (Array.isArray(face.els) && face.els[0]) || el,
+        });
+      }
+      continue;
+    }
+    if (el.matches('img.nf-zoom-img')) {
+      if (el.closest('.pop-stack-area, .pop-media-flat')) continue;
+      const img = /** @type {HTMLImageElement} */ (el);
+      const src = img.currentSrc || img.src || '';
+      const dsPath = (img.dataset && img.dataset.nfMdPath) || '';
+      const path = dsPath || (src.startsWith('/') && !src.startsWith('//') && !src.startsWith('/uploads/') && !src.startsWith('/api/') ? src : '');
+      const item = {
+        kind: 'image',
+        name: img.alt || (path ? path.split('/').pop() : '') || '',
+        src,
+        path,
+      };
+      entries.push({ item, raw: null, el: img });
+    }
+  }
+  if (!entries.length) return null;
+
+  let idx = entries.findIndex(e => e.raw && e.raw === anchorItem);
+  if (idx < 0 && anchorEl) idx = entries.findIndex(e => e.el === anchorEl);
+  if (idx < 0) return null;
+  return { items: entries.map(e => e.item), index: idx };
+}
+
+export function routeMediaClick(item, openCanvas, fallback, group, index, anchorEl) {
   const kind = mediaKind(item);
   if (!kind) {
     if (item && item.path) {
@@ -150,9 +210,16 @@ export function routeMediaClick(item, openCanvas, fallback, group, index) {
     } else fallback();
     return;
   }
-  const list = (Array.isArray(group) && group.length ? group : [item]).filter(it => mediaKind(it));
-  const i = Math.max(0, list.indexOf(item));
+  let list = (Array.isArray(group) && group.length ? group : [item]).filter(it => mediaKind(it)).map(normalizeGalleryItem);
+  let i = Math.max(0, (Array.isArray(group) && group.length ? group : [item]).filter(it => mediaKind(it)).indexOf(item));
+  if (kind === 'image' || kind === 'video') {
+    const session = collectSessionMedia(item, anchorEl);
+    if (session && session.items.length) {
+      list = session.items;
+      i = session.index;
+    }
+  }
   import('./lightbox.js').then(lb => {
-    if (!lb.openImageGallery(list.map(it => ({ ...it, kind: mediaKind(it) })), i)) fallback();
+    if (!lb.openImageGallery(list, i)) fallback();
   }).catch(fallback);
 }

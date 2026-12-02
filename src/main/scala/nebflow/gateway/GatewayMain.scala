@@ -14,7 +14,7 @@ import nebflow.core.daemon.{DaemonService, DaemonStore}
 import nebflow.core.hooks.*
 import nebflow.core.mcp.*
 import nebflow.core.project.{ProjectRuntimeRegistry, ProjectStore}
-import nebflow.core.root.{OwnerGuard, RootLadder, RootLayer}
+import nebflow.core.root.{FirstLoginCutover, OwnerGuard, RootLadder, RootLayer}
 import nebflow.core.scheduler.{ScheduledTaskService, ScheduledTaskStore}
 import nebflow.core.seed.SeedService
 import nebflow.core.skill.SkillService
@@ -503,8 +503,18 @@ object GatewayMain extends IOApp:
               logger.error(s"[root] REFUSING to start: ${refusal.message}") *>
                 IO.raiseError(new IllegalStateException(refusal.message))
         }
+      case flat @ RootLayer.Flat(mr, _) =>
+        // 平铺档：没有「本引擎服务的账号」可对，不新增拒绝面；若有既有业务数据，提示显式迁移入口
+        logger.info(s"[root] owner check skipped (root layer=${flat.name})") *>
+          IO.blocking(FirstLoginCutover.isEmptyDataRoot(mr)).flatMap {
+            case false =>
+              logger.info(
+                s"[root] legacy flat data root detected at $mr; run 'stand migrate' to migrate to an isolated account root (originals are preserved)"
+              )
+            case true => IO.unit
+          }
       case other =>
-        // 平铺档 / 未登录层：没有「本引擎服务的账号」可对，不新增拒绝面
+        // 未登录层：没有「本引擎服务的账号」可对，不新增拒绝面
         logger.info(s"[root] owner check skipped (root layer=${other.name})")
 
   private def runGateway: IO[Unit] =
@@ -512,6 +522,8 @@ object GatewayMain extends IOApp:
     // EW 迁 core.xfer 后不可直引 neblink DeviceIdentity；boot 一次接线，未接线 ⇒
     // origin.device contains-match 腿 fail-closed 跳过（字面 self 判据不受影响）。
     nebflow.core.xfer.EgressWhitelist.selfIdRead = Some(nebflow.neblink.core.DeviceIdentity.readDeviceIdOnly)
+    nebflow.core.project.ProjectStore.selfDeviceIdProvider = () => nebflow.neblink.core.DeviceIdentity.readDeviceIdOnly
+    nebflow.core.project.ProjectStore.selfDeviceNameProvider = () => Some(nebflow.neblink.core.DeviceIdentity.selfDeviceNameOrHost)
     // 三层数据根批（b1-guards）：owner 闸先于一切 HTTP 面（T2 拒启 —— 占位注释
     // Main.scala:189-193 的落地，真实 boot 面就是这里）。
     ownerGate(RootLadder.current, OwnerIdentity.localAnchor) *>
@@ -2155,7 +2167,7 @@ object GatewayMain extends IOApp:
                                           outboxDrain = Some(
                                             nebflow.core.delegate.DeviceDelegate
                                               .drainOutbox(sharedResources)
-                                              .void
+                                              .void *> neblinkService.drainLogoutOutbox.void
                                           ),
                                           // 备腿种子（第 2 阶段条目 2）：relay 腿经统一网络层拿
                                           // 连接（直连优先，连败 2 次→代理备腿，冷却后回直连）。

@@ -227,18 +227,30 @@ class ProjectStoreSpec extends CatsEffectSuite:
       assert(!visible.exists(_.name == "la-two"), "list() 语义不变：归档不在列")
   }
 
-  // ── 台账 #913 ②：设备归属显式标注（device 字段）────────────────────
+  // ── 台账 #913 ② + S1 host-migration：设备归属显式标注（deviceId 替代 self/local）────────
 
-  test("#913②: create annotates local projects with device=self (explicit on disk)"):
+  private def withSelfDevice[A](id: String, name: String = "Test-Host")(f: => IO[A]): IO[A] =
+    IO {
+      ProjectStore.selfDeviceIdProvider = () => Some(id)
+      ProjectStore.selfDeviceNameProvider = () => Some(name)
+    } *> f.guarantee(IO {
+      ProjectStore.selfDeviceIdProvider = () => None
+      ProjectStore.selfDeviceNameProvider = () => None
+    })
+
+  test("S1: create annotates local projects with concrete selfDeviceId (never self/local)"):
     val wsD = tempRoot / "ws-dev-self"
     os.makeDir.all(wsD)
-    for
-      _ <- ProjectStore.create("dev-self", wsD.toString, None, template)
-      onDisk <- IO(os.read(ProjectStore.projectJsonPath("dev-self")))
-      loaded <- ProjectStore.load("dev-self")
-    yield
-      assert(onDisk.contains("\"device\" : \"self\"") || onDisk.contains("\"device\":\"self\""), onDisk)
-      assertEquals(loaded.flatMap(_.device), Some("self"))
+    withSelfDevice("self-uuid-001") {
+      for
+        _ <- ProjectStore.create("dev-self", wsD.toString, None, template)
+        onDisk <- IO(os.read(ProjectStore.projectJsonPath("dev-self")))
+        loaded <- ProjectStore.load("dev-self")
+      yield
+        assert(onDisk.contains("self-uuid-001"), onDisk)
+        assert(!onDisk.contains("\"self\"") && !onDisk.contains("\"local\""), onDisk)
+        assertEquals(loaded.flatMap(_.device), Some("self-uuid-001"))
+    }
 
   test("#913②: create with remote origin annotates device=origin.device"):
     val wsR = tempRoot / "ws-dev-remote"
@@ -257,54 +269,104 @@ class ProjectStoreSpec extends CatsEffectSuite:
       assertEquals(r.toOption.get._1.device, Some("peer-device-uuid-1234"))
       assertEquals(loaded.flatMap(_.device), Some("peer-device-uuid-1234"))
 
-  test("#913②: load backfills the device key into a legacy project.json (surgical, other bytes stable)"):
+  test("S1: load backfills missing, 'self', and 'local' device keys into selfDeviceId (surgical, idempotent)"):
     val wsL = tempRoot / "ws-dev-legacy"
     os.makeDir.all(wsL)
-    val legacy =
+    val legacyMissing =
       """{"name":"dev-legacy","description":"旧定义","workspace":"WORKSPACE","agentFile":"WORKSPACE/AGENTS.md","createdAt":1700000000000}"""
-    val dir = tempRoot / "projects" / "dev-legacy"
-    os.makeDir.all(dir)
-    os.write.over(dir / "project.json", legacy.replace("WORKSPACE", wsL.toString.replace("\\", "\\\\")))
-    for
-      loaded <- ProjectStore.load("dev-legacy")
-      _ <- IO {
-        assertEquals(loaded.flatMap(_.device), Some("self"), "legacy local project backfills to self")
-        val after = os.read(dir / "project.json")
-        assert(after.contains("\"device\""), "device key written back")
-        assert(after.contains("旧定义"), "existing description kept byte-for-byte")
-        assert(after.contains("1700000000000"), "existing createdAt kept")
-      }
-      // 幂等：二次 load 零重写（mtime 不再前进）
-      mtime1 <- IO(os.mtime(dir / "project.json"))
-      _ <- IO(Thread.sleep(5))
-      _ <- ProjectStore.load("dev-legacy")
-      mtime2 <- IO(os.mtime(dir / "project.json"))
-    yield assertEquals(mtime2, mtime1, "second load must not rewrite (idempotent backfill)")
+    val legacySelf =
+      """{"name":"dev-legacy-self","description":"旧self","workspace":"WORKSPACE","agentFile":"WORKSPACE/AGENTS.md","createdAt":1700000000000,"device":"self"}"""
+    val legacyLocal =
+      """{"name":"dev-legacy-local","description":"旧local","workspace":"WORKSPACE","agentFile":"WORKSPACE/AGENTS.md","createdAt":1700000000000,"device":"local"}"""
+    val dir1 = tempRoot / "projects" / "dev-legacy"
+    val dir2 = tempRoot / "projects" / "dev-legacy-self"
+    val dir3 = tempRoot / "projects" / "dev-legacy-local"
+    List(dir1, dir2, dir3).foreach(os.makeDir.all)
+    val wsEsc = wsL.toString.replace("\\", "\\\\")
+    os.write.over(dir1 / "project.json", legacyMissing.replace("WORKSPACE", wsEsc))
+    os.write.over(dir2 / "project.json", legacySelf.replace("WORKSPACE", wsEsc))
+    os.write.over(dir3 / "project.json", legacyLocal.replace("WORKSPACE", wsEsc))
+    withSelfDevice("self-uuid-backfill") {
+      for
+        l1 <- ProjectStore.load("dev-legacy")
+        l2 <- ProjectStore.load("dev-legacy-self")
+        l3 <- ProjectStore.load("dev-legacy-local")
+        _ <- IO {
+          assertEquals(l1.flatMap(_.device), Some("self-uuid-backfill"))
+          assertEquals(l2.flatMap(_.device), Some("self-uuid-backfill"))
+          assertEquals(l3.flatMap(_.device), Some("self-uuid-backfill"))
+          val after1 = os.read(dir1 / "project.json")
+          assert(after1.contains("self-uuid-backfill"), after1)
+          assert(after1.contains("旧定义"), "existing description kept byte-for-byte")
+          assert(after1.contains("1700000000000"), "existing createdAt kept")
+          val after2 = os.read(dir2 / "project.json")
+          assert(after2.contains("self-uuid-backfill") && !after2.contains("\"self\""), after2)
+          val after3 = os.read(dir3 / "project.json")
+          assert(after3.contains("self-uuid-backfill") && !after3.contains("\"local\""), after3)
+        }
+        // 幂等：二次 load 零重写（mtime 不再前进）
+        mtime1 <- IO(os.mtime(dir1 / "project.json"))
+        _ <- IO(Thread.sleep(5))
+        _ <- ProjectStore.load("dev-legacy")
+        mtime2 <- IO(os.mtime(dir1 / "project.json"))
+      yield assertEquals(mtime2, mtime1, "second load must not rewrite (idempotent backfill)")
+    }
 
-    end for
-
-  test("#913②: effectiveDevice is the single normalization point (device field > origin > self)"):
+  test("S1: effectiveDevice normalizes explicit > origin > selfDeviceId (retiring self/local)"):
     val wsE = tempRoot / "ws-eff"
     os.makeDir.all(wsE)
     val base = ProjectDef(name = "eff", workspace = wsE.toString, agentFile = "x", createdAt = 1L)
-    // ① 无任何标注 → self
-    assertEquals(ProjectStore.effectiveDevice(base), "self")
-    // ② origin 回导（非 self 字面）
-    val withOrigin =
-      base.copy(origin = Some(ProjectOrigin("peer-origin-id", "/remote/ws")))
-    assertEquals(ProjectStore.effectiveDevice(withOrigin), "peer-origin-id")
-    // ③ 显式 device 字段优先于 origin
-    assertEquals(ProjectStore.effectiveDevice(withOrigin.copy(device = Some("explicit-id"))), "explicit-id")
-    // ④ self 字面 origin 不回导（本机项目）
-    assertEquals(ProjectStore.effectiveDevice(base.copy(origin = Some(ProjectOrigin("self", wsE.toString)))), "self")
-    // ⑤ 空串 device 视作缺席
-    assertEquals(ProjectStore.effectiveDevice(base.copy(device = Some("  "))), "self")
+    withSelfDevice("self-uuid-eff") {
+      IO {
+        // ① 无任何标注 → selfDeviceId
+        assertEquals(ProjectStore.effectiveDevice(base), "self-uuid-eff")
+        // ② origin 回导（非 self 字面）
+        val withOrigin =
+          base.copy(origin = Some(ProjectOrigin("peer-origin-id", "/remote/ws")))
+        assertEquals(ProjectStore.effectiveDevice(withOrigin), "peer-origin-id")
+        // ③ 显式 device 字段优先于 origin
+        assertEquals(ProjectStore.effectiveDevice(withOrigin.copy(device = Some("explicit-id"))), "explicit-id")
+        // ④ self/local 字面量回退到 selfDeviceId
+        assertEquals(ProjectStore.effectiveDevice(base.copy(device = Some("self"))), "self-uuid-eff")
+        assertEquals(ProjectStore.effectiveDevice(base.copy(device = Some("local"))), "self-uuid-eff")
+        assertEquals(ProjectStore.effectiveDevice(base.copy(origin = Some(ProjectOrigin("self", wsE.toString)))), "self-uuid-eff")
+        // ⑤ 空串 device 视作缺席
+        assertEquals(ProjectStore.effectiveDevice(base.copy(device = Some("  "))), "self-uuid-eff")
+      }
+    }
 
-  test("#913②: displayDevice resolves self→local, roster hit→name, miss→raw id (honest fallback)"):
-    assertEquals(ProjectStore.displayDevice("self", _ => Some("X")), "local")
-    assertEquals(ProjectStore.displayDevice("", _ => Some("X")), "local")
-    assertEquals(ProjectStore.displayDevice("id-9", Map("id-9" -> "Mac").get), "Mac")
-    assertEquals(ProjectStore.displayDevice("id-9", _ => None), "id-9")
+  test("S1: displayDevice never returns 'local' — resolves roster hit→name, miss→raw id, self→selfName"):
+    withSelfDevice("self-uuid-disp", "My-Workstation") {
+      IO {
+        assertEquals(ProjectStore.displayDevice("self-uuid-disp", Map("self-uuid-disp" -> "Renamed-Host").get), "Renamed-Host")
+        assertEquals(ProjectStore.displayDevice("self", _ => None), "My-Workstation")
+        assertEquals(ProjectStore.displayDevice("", _ => None), "My-Workstation")
+        assertEquals(ProjectStore.displayDevice("id-9", Map("id-9" -> "Mac").get), "Mac")
+        assertEquals(ProjectStore.displayDevice("id-9", _ => None), "id-9")
+        assert(ProjectStore.displayDevice("self", _ => Some("X")) != "local")
+      }
+    }
+
+  test("S1: deviceOrigin & isLocalDevice detect migrated projects from old host even when origin is None"):
+    val wsM = tempRoot / "ws-migrated"
+    os.makeDir.all(wsM)
+    val migrated = ProjectDef(
+      name = "migrated-proj",
+      workspace = "C:\\Users\\old\\proj",
+      agentFile = "C:\\Users\\old\\proj\\AGENTS.md",
+      createdAt = 1L,
+      origin = None,
+      device = Some("old-host-uuid")
+    )
+    val localOnNew = migrated.copy(workspace = wsM.toString, device = Some("new-host-uuid"))
+    withSelfDevice("new-host-uuid", "New-Host") {
+      IO {
+        assert(!ProjectStore.isLocalDevice(migrated))
+        assertEquals(ProjectStore.deviceOrigin(migrated), Some(ProjectOrigin("old-host-uuid", "C:\\Users\\old\\proj")))
+        assert(ProjectStore.isLocalDevice(localOnNew))
+        assertEquals(ProjectStore.deviceOrigin(localOnNew), None)
+      }
+    }
 
   // ── 台账 #913 ④：description 单字段 update ────────────────────────
 

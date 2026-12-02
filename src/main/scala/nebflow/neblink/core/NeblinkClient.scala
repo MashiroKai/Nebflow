@@ -1982,9 +1982,55 @@ class NeblinkClient(
           Left(if e.getMessage == null then e.toString else e.getMessage)
     }.handleErrorWith(e => IO.pure(Left(e.getMessage)))
 
+  /**
+   * 账号域「我登出了」补投端点（步骤 4，`LogoutNotifyOutbox.drain` 消费端）：
+   * 向中继上报待决账号登出通知（携带幂等键 `id`）；2xx / 409(已处理) 视为送达，
+   * 其余状态码或传输异常抛出以令 `LogoutNotifyOutbox` 留盘 + 递增 `attempts`。
+   */
+  def sendLogoutNotify(entry: nebflow.neblink.identity.LogoutNotifyOutbox.Entry): IO[Unit] =
+    val payload = io.circe.Json
+      .obj(
+        "id" -> entry.id.asJson,
+        "accountSub" -> entry.accountSub.asJson,
+        "email" -> entry.email.asJson,
+        "reason" -> entry.reason.asJson,
+        "enqueuedAt" -> entry.enqueuedAt.asJson
+      )
+      .noSpaces
+    withSession { token =>
+      sendRequestJsonWithStatus(
+        "POST",
+        s"${config.url}${NeblinkClient.LogoutNotifyEndpoint}",
+        payload,
+        Some(token)
+      ).flatMap {
+        case Left(err) => IO.pure(Left(err))
+        case Right((status, body)) =>
+          NeblinkClient.interpretLogoutNotifyResponse(entry, status, body).attempt.map {
+            case Right(()) => Right(())
+            case Left(e) => Left(Option(e.getMessage).getOrElse(e.getClass.getSimpleName))
+          }
+      }
+    }.flatMap {
+      case Right(()) => IO.unit
+      case Left(err) => IO.raiseError(new java.io.IOException(s"logout-notify failed: $err"))
+    }
+
 end NeblinkClient
 
 object NeblinkClient:
+
+  /** 账号域登出补投专用契约端点（受权、按 `id` 幂等）。 */
+  val LogoutNotifyEndpoint: String = "/api/device/logout-notify"
+
+  /** 2xx 与 409（幂等重复）均视为服务端已确认消费，其余状态码保盘待下次重放。 */
+  def interpretLogoutNotifyResponse(
+    entry: nebflow.neblink.identity.LogoutNotifyOutbox.Entry,
+    status: Int,
+    body: String
+  ): IO[Unit] =
+    if (status >= 200 && status < 300) || status == 409 then IO.unit
+    else IO.raiseError(new java.io.IOException(s"logout-notify(${entry.id}) HTTP $status: ${body.take(160)}"))
 
   // 严格DAG第⑥步第二批裁定(2026-09-27,R7):DefaultRelayTimeout 自本处剪出下沉
   // nebflow.shared(承载件 shared/PeerModels.scala,顶层 val);NeblinkClient 内部与

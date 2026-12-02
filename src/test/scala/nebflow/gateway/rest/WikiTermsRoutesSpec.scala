@@ -234,4 +234,14 @@ class WikiTermsRoutesSpec extends CatsEffectSuite:
       assertEquals(tags.downField("extra").as[List[String]].toOption, Some(List("ctx/engine")))
     }
   }
+
+  test("WT-9 GET /wiki/vaults 已下线（drop-graph-view：图谱面板已删，路由不再匹配）") {
+    val req = bearer(Request[IO](Method.GET, uri("/wiki/vaults")))
+    for
+      matched <- mkRoutes().routes(req).value
+      notFound <- mkRoutes().routes.orNotFound(req)
+    yield
+      assertEquals(matched, None)
+      assertEquals(notFound.status, Status.NotFound)
+  }
 end WikiTermsRoutesSpec

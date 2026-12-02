@@ -1295,16 +1295,6 @@ body.mobile-layer .canvas-tab-pane .nf-dv-subbar {
 }
 .canvas-tab-pane > .canvas-diff-accept-all { left: var(--ds-space-4, 16px); }
 .canvas-tab-pane > .canvas-diff-reject-all { left: calc(var(--ds-space-4, 16px) + var(--cv-row-pitch, 48px)); }
-/* 底栏「全部接受／全部拒绝」语义色（2026-12-02 续令）：复用 --nf-dv-accept-fg /
-   --nf-dv-reject-fg，图标与描边同色（覆盖 .g2-fab 的中性墨/玻璃描边）。 */
-.canvas-diff-fab.canvas-diff-accept-all {
-  color: var(--nf-dv-accept-fg);
-  border-color: var(--nf-dv-accept-fg);
-}
-.canvas-diff-fab.canvas-diff-reject-all {
-  color: var(--nf-dv-reject-fg);
-  border-color: var(--nf-dv-reject-fg);
-}
 /* 桌面：右缘 Ask 同行（#canvas-panel 内 absolute，与 .ask-fab 同 token 座）。
    slot 格距 = ask-fab 尺寸 + 8 缝；exit 第 1 格（笔记位）、entry 第 2 格。 */
 #canvas-panel > .canvas-diff-fab {

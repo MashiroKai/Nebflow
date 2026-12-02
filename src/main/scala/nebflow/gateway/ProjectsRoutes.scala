@@ -52,7 +52,7 @@ private[gateway] object ProjectsRoutes:
         withAuth(req) {
           ProjectStore.load(name).flatMap {
             case None => NotFound(Json.obj("error" -> "Project not found".asJson))
-            case Some(project) if ProjectStore.effectiveDevice(project) != "self" =>
+            case Some(project) if !ProjectStore.isLocalDevice(project) =>
               Conflict(Json.obj("error" -> "Remote workspace lifecycle is not available on this device".asJson))
             case Some(project) =>
               IO.blocking {
@@ -122,7 +122,7 @@ private[gateway] object ProjectsRoutes:
             ProjectStore.list().flatMap { projects =>
               projects.find(_.name == name) match
                 case None => NotFound(Json.obj("error" -> "Project not found".asJson))
-                case Some(project) if ProjectStore.effectiveDevice(project) != "self" =>
+                case Some(project) if !ProjectStore.isLocalDevice(project) =>
                   BadRequest(Json.obj("error" -> "Remote workspaces cannot be opened on the engine host".asJson))
                 case Some(project) =>
                   ProjectOpenApps.registeredPath(path, project.workspace) match
@@ -327,7 +327,7 @@ private[gateway] object ProjectsRoutes:
         withAuth(req) {
           ProjectStore.load(name).flatMap {
             case None => NotFound(Json.obj("error" -> "Project not found".asJson))
-            case Some(project) if ProjectStore.effectiveDevice(project) != "self" =>
+            case Some(project) if !ProjectStore.isLocalDevice(project) =>
               Conflict(Json.obj("error" -> "Remote workspace git graph is not available on this device".asJson))
             case Some(project) =>
               val limit = req.params.get("limit").flatMap(_.toIntOption).getOrElse(1200)
