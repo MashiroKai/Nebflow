@@ -2,8 +2,11 @@ package nebflow.core.tools
 
 import cats.effect.IO
 import cats.syntax.all.*
+import nebflow.net.{HttpFaces, HttpPolicy, HttpProxyFace}
 
 import java.net.URI
+
+import scala.concurrent.duration.*
 
 /**
  * P2P 候选端点可达性判据 —— 「砍探测税」实施批（作者令 2026-11-04 10:43）。
@@ -243,18 +246,19 @@ object P2pReachability:
    * （本机无对应出口，结构性必败 ⇒ 候选短窗压制）与 [[ProbeVerdict.NotResponding]]
    * （拨了但不在 ⇒ 正常负证据）分开，分类依据见 [[P2pProbePolicy.isNoRoute]]。
    */
-  private val probeClients = new java.util.concurrent.ConcurrentHashMap[Int, java.net.http.HttpClient]()
-
+  /** 探针 client 构造经统一出站网络层（阶段 3 第三批收编）：层内 [[HttpFaces.httpClient]]
+    * 按 policy memoize——policy 其余字段恒定（Bypass＋NEVER＋version 无钉定），桶键就是
+    * 归一化超时值，与改前按超时 ms 分桶的 map 语义等价（bypass proxy for LAN/Tailscale
+    * P2P probes 逐字保持）。 */
   private[nebflow] def probeHttpClient(timeoutMs: Int): java.net.http.HttpClient =
-    probeClients.computeIfAbsent(
-      math.max(1, timeoutMs),
-      ms =>
-        java.net.http.HttpClient
-          .newBuilder()
-          .proxy(java.net.ProxySelector.of(null)) // bypass system HTTP proxy for LAN/Tailscale P2P probes
-          .connectTimeout(java.time.Duration.ofMillis(ms.toLong))
-          .followRedirects(java.net.http.HttpClient.Redirect.NEVER)
-          .build()
+    HttpFaces.httpClient(
+      HttpPolicy(
+        "p2p-probe",
+        math.max(1, timeoutMs).millis,
+        HttpProxyFace.Bypass,
+        version = None,
+        followRedirects = Some(java.net.http.HttpClient.Redirect.NEVER)
+      )
     )
 
   // ---- 进程内单例账本（与 `RemoteExecutor` 的路径记忆同生命周期：进程重启即清） ----

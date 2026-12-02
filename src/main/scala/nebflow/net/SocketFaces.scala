@@ -17,6 +17,15 @@ package nebflow.net
  * （try/catch 分类文案）留在腿。TLS 工厂＝默认信任库（改前 MailClient 腿内
  * `private lazy val tlsFactory` 逐字：`SSLContext("TLS")`＋缺省算法
  * TrustManagerFactory＋`ctx.getSocketFactory`；lazy 单例同形）。
+ *
+ * 阶段 3 第三批（2026-12-02）追加两构造面（与组二面独立共存）：
+ *   - [[connectedSocket]]：单实例互斥探针腿（cli/SingleInstanceGuard）的无参
+ *     `new Socket()` ＋ `connect(addr, timeoutMs)` 一步（失败 close 后抛＝改前
+ *     finally-close 清理语义）；
+ *   - [[dialJudged]]：SSRF 硬闸外链拉取腿（gateway/ExternalFetch）的「判过的地址
+ *     直连＋可选 TLS 升级」构造序列原体——host 与 addr 分立入参＝「判 A 连 B」的
+ *     DNS 重绑定窗口不重开（该腿**不走** [[dial]] 的 host 直拨形态：判据需要
+ *     连接目标钉在已解析地址上）。
  */
 object SocketFaces:
 
@@ -92,5 +101,61 @@ object SocketFaces:
     finally
       try channel.close()
       catch case _: Exception => ()
+
+  // —— 阶段 3 第三批追加：判过地址直连＋可选 TLS 升级（ExternalFetch 腿）与探针一步连接 ——
+  // 与 [[dial]] 的分工：dial 以 host 直拨（DNS 在 connect 内解析）；本两面的连接
+  // 目标由腿侧判据先解析后传入（addr 即「判过的那一个」）。
+
+  /** 已连接的 TCP socket（单实例互斥探针腿，阶段 3 第三批）：无参 `new Socket()` ＋
+    * `connect(addr, timeoutMs)` 一步进层；connect 失败时 close 后原样抛（改前
+    * finally-close 清理语义逐字保持）；close 纪律留腿。 */
+  def connectedSocket(addr: java.net.InetSocketAddress, connectTimeoutMs: Int): java.net.Socket =
+    val s = new java.net.Socket()
+    try s.connect(addr, connectTimeoutMs)
+    catch
+      case e: Throwable =>
+        try s.close()
+        catch case _: Throwable => ()
+        throw e
+    s
+
+  /** 「判过的地址直连＋可选 TLS 升级」拨号构造（SSRF 硬闸外链拉取腿，阶段 3 第三批：
+    * 原 openSocket 体逐字进层——plain connect＋soTimeout；https 时
+    * `createSocket(plain, host, port, true)`（peerHost＝域名 ⇒ SNI 与证书校验按域名、
+    * 连接目标钉在判过的地址）＋ endpointIdentificationAlgorithm="HTTPS" ＋ SNI 挂装
+    * ＋ startHandshake；任一步失败 close plain 后原样抛）。TLS 工厂＝默认
+    * SSLSocketFactory（改前 `SSLSocketFactory.getDefault` 逐字——与 [[tlsFactory]]
+    * 的自建 SSLContext 形分立，各自承接各自腿的改前形态，不悄悄统一）。
+    * requestBytes／readHead／readBody 与 socket.close 消费留腿。 */
+  def dialJudged(
+    scheme: String,
+    host: String,
+    addr: java.net.InetAddress,
+    port: Int,
+    connectTimeoutMs: Int,
+    readTimeoutMs: Int
+  ): java.net.Socket =
+    val plain = new java.net.Socket()
+    try
+      plain.connect(new java.net.InetSocketAddress(addr, port), connectTimeoutMs)
+      plain.setSoTimeout(readTimeoutMs)
+      if scheme == "https" then
+        // `createSocket(plain, host, port, true)`：peerHost = 域名 ⇒ SNI 与证书校验
+        // 都按域名走，只有**连接目标**被钉在判过的地址上。
+        val factory = javax.net.ssl.SSLSocketFactory.getDefault.asInstanceOf[javax.net.ssl.SSLSocketFactory]
+        val ssl = factory.createSocket(plain, host, port, true).asInstanceOf[javax.net.ssl.SSLSocket]
+        val params = ssl.getSSLParameters
+        params.setEndpointIdentificationAlgorithm("HTTPS")
+        try params.setServerNames(java.util.List.of(new javax.net.ssl.SNIHostName(host)))
+        catch case _: Throwable => () // 非 ASCII 域名等：SNI 缺席不削弱证书校验
+        ssl.setSSLParameters(params)
+        ssl.startHandshake()
+        ssl
+      else plain
+    catch
+      case e: Throwable =>
+        try plain.close()
+        catch case _: Throwable => ()
+        throw e
 
 end SocketFaces

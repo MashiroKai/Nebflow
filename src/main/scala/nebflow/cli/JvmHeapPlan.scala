@@ -61,10 +61,8 @@ object JvmHeapPlan:
 
   /** 堆设置下限护栏（设置面/CLI 校验用）：低于 256 MiB 的堆连 web 面都跑不开。 */
   val MinHeapMb: Long = 256L
-
   /** 堆设置上限护栏：64 GiB 机器 ×95% 已到极限，防止手滑写 999999。 */
   val MaxHeapMb: Long = 131072L
-
   /** 百分比形态合法域（1..100，>100 物理内存无意义）。 */
   val MinHeapPercent: Double = 1.0d
   val MaxHeapPercent: Double = 100.0d
@@ -267,8 +265,11 @@ object JvmHeapPlan:
       Option(bean).map(_.getTotalMemorySize / (1024L * 1024)).filter(_ > 0)
     catch case _: Throwable => None
 
-  /** 目录所在盘可用字节（读不到 ⇒ None）。 */
-  def freeDiskBytes(dir: os.Path): Option[Long] =
-    try Option(new java.io.File(dir.toString).getUsableSpace).filter(_ > 0)
-    catch case _: Throwable => None
+  /**
+   * 目录所在盘可用字节（读不到 ⇒ None）。
+   * 磁盘 A 档（第二期）起**委托 shared 单点** `DiskWatermark.freeBytes` —— 探测口径
+   * 与磁盘水位闸同源（一个探测口径；任务书口径）。判据逐字节不变
+   * （`File.getUsableSpace`，非正/读不到 = None，fail-open 语义同前）。
+   */
+  def freeDiskBytes(dir: os.Path): Option[Long] = nebflow.shared.DiskWatermark.freeBytes(dir)
 end JvmHeapPlan

@@ -45,6 +45,15 @@ import scala.concurrent.duration.*
  * 无参 `HttpClientSyncBackend()` 承接）；EmbeddingService 经既有 [[sttpSync]]·
  * [[sharedToolsSync]] 单例收编（SharedBackend 单池合一仍在 shared/http.scala
  * 退役时点——组三 tools 三消费点迁完才动）。
+ *
+ * 阶段 3 第三批（2026-12-02）新增（追加件）：[[freshClient]]（每调用新建完整策略
+ * client——BrowserCdp／PatAuth 的 object 单例字段与 Stt/TtsService 每实例字段的
+ * 「一处字段一只 client」形态承接，不经 memoize）、[[wsBuilderOn]]（既有 client
+ * 上的 WS upgrade 构造——BrowserCdp 单例 client 兼担 HTTP 发现与 WS upgrade，
+ * 连接池语义保持）；socket 面独立成件见 [[SocketFaces]]。GatewayClient 的
+ * `DefaultSyncBackend()` 经既有 [[sttpSyncBare]] 承接（字节码证据：
+ * `DefaultSyncBackend.apply = HttpClientSyncBackend(BackendOptions.Default,
+ * identity, empty)`，与无参 `HttpClientSyncBackend()` 同参等价）。
  */
 
 /**
@@ -310,5 +319,28 @@ object HttpFaces:
     req.headers.foreach { case (k, v) => b.header(k, v); () }
     req.subprotocol.foreach(b.subprotocols(_))
     b.buildAsync(req.uri, req.listener)
+
+  // —— 阶段 3 第三批：每调用新建的完整策略 client 与既有 client 的 WS upgrade 构造（2026-12-02）——
+
+  /** 每调用新建一只完整 [[HttpPolicy]] 的 JDK client（[[buildClient]] 直通——闸的层内
+    * 白名单对腿侧公开的唯一「非 memoized」构造面）。与 [[httpClient]] 的差异：无
+    * per-policy 单例缓存——BrowserCdp／PatAuth 的 object 单例字段、Stt/TtsService 的
+    * 每实例字段改前就是「一处字段一只 client」，memoize 会让本不共享连接池的腿共享
+    * 资源语义（不悄悄统一）。构造计数并入 [[constructedClients]] 观测缝。 */
+  def freshClient(policy: HttpPolicy): HttpClient = buildClient(policy)
+
+  /** 既有 client 上的 WS upgrade 构造（阶段 3 第三批：BrowserCdp 腿——单例 client
+    * 同时承担 HTTP 发现接口与 WS upgrade，连接池语义保持；`newWebSocketBuilder` 语法
+    * 命中随本面进层白名单）。headers／subprotocol 可选；`buildAsync` 发起与 `.get`
+    * 超时纪律留腿（[[wsConnect]] 的「每拨号新建 client」形态不适用该腿，故分立成面）。 */
+  def wsBuilderOn(
+    client: HttpClient,
+    headers: List[(String, String)] = Nil,
+    subprotocol: Option[String] = None
+  ): WebSocket.Builder =
+    val b = client.newWebSocketBuilder()
+    headers.foreach { case (k, v) => b.header(k, v); () }
+    subprotocol.foreach(b.subprotocols(_))
+    b
 
 end HttpFaces

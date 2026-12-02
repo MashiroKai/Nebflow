@@ -2,6 +2,7 @@ package nebflow.gateway
 
 import io.circe.{HCursor, Json, parser}
 import nebflow.neblink.core.{NeblinkConfig, *}
+import nebflow.net.{HttpFaces, HttpPolicy, HttpProxyFace}
 import nebflow.shared.PathUtil
 
 import java.math.BigInteger
@@ -15,6 +16,7 @@ import java.time.Duration
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicReference
 
+import scala.concurrent.duration.*
 import scala.util.control.NonFatal
 
 /**
@@ -153,7 +155,11 @@ object PatAuth:
 
   // ── JWKS 取数（本文件唯一的网络面） ─────────────────────────────────────────
 
-  private val httpClient = HttpClient.newBuilder().connectTimeout(FetchTimeout).build()
+  /** 构造经统一出站网络层（阶段 3 第三批收编）：freshClient 每调用新建＝object 单例
+    * 字段一只，与改前一致；构造参数逐字承接（无 proxy 调用＝JdkDefault、5s
+    * connectTimeout、无 version 钉定＝JDK 缺省 h2 偏好）。 */
+  private val httpClient =
+    HttpFaces.freshClient(HttpPolicy("pat-auth-jwks", 5.seconds, HttpProxyFace.JdkDefault, version = None))
 
   /** 显式 timeout（连接 + 请求各 5s）；失败只回粗粒度原因（**不含**响应体，防回显）。 */
   private[gateway] def httpJwksFetch(url: String): Either[String, String] =

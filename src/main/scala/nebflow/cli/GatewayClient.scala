@@ -5,6 +5,7 @@ import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, parser}
+import nebflow.net.HttpFaces
 import nebflow.shared.PathUtil
 import sttp.client4.*
 import sttp.model.{StatusCode, Uri}
@@ -14,7 +15,10 @@ import sttp.model.{StatusCode, Uri}
  * Reads the auth token from ~/.nebflow/auth.json.
  */
 class GatewayClient(baseUri: String, token: String):
-  private val backend = DefaultSyncBackend()
+  // 构造经统一出站网络层（阶段 3 第三批收编）：sttpSyncBare() 与改前 DefaultSyncBackend()
+  // 字节码同参等价（DefaultSyncBackend.apply = HttpClientSyncBackend(Default, identity,
+  // empty)——反编译 core_3-4.0.0-M1 实证）；每实例一只、close/消费留腿。
+  private val backend = HttpFaces.sttpSyncBare()
 
   /** HTTP GET — returns JSON */
   def get(path: String): IO[Json] = IO.blocking {
