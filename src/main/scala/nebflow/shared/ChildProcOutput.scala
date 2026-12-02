@@ -1,5 +1,7 @@
 package nebflow.shared
 
+import java.nio.charset.StandardCharsets
+
 /**
  * 子进程输出的字符集判定单源（static-layers-fix 批 2026-12-02 自 cli.DetachedApply
  * 下沉；GBK 控制台批 2026-12-01 · #3606 阶段二引入）：**严格 UTF-8 探测 → GBK →
