@@ -160,15 +160,16 @@ class DynamicToolLoadWiringSpec extends FunSuite:
     assert(grant.forall(n => deferred.wireTools.exists(t => t.name == n && t.deferLoading)))
 
   // ── browser-tools-wire-grant 批（2026-12-02）：静态授予装配面 ──────
-  // 真实十一动词（ToolRegistry 全局注册面，BrowserVerbNames 单点）经 buildToolPlan：
-  //   · DefaultOn（线上默认）+ GLM 腿 ⇒ StaticWire：十一动词全进请求 tools 数组、
+  // 真实十四动词（ToolRegistry 全局注册面，BrowserVerbNames 单点）经 buildToolPlan：
+  //   · DefaultOn（线上默认）+ GLM 腿 ⇒ StaticWire：十四动词全进请求 tools 数组、
   //     无通告、事件记 10->21 形态——断点修复的本体（GLM 发不出未声明名，通告
   //     通道必然塌缩；上 wire 是唯一可调形态）；
-  //   · LegacyOff ⇒ 回退面逐字：十一动词不上 wire、通告在（旧 ExecutionGate 闸）；
+  //   · LegacyOff ⇒ 回退面逐字：十四动词不上 wire、通告在（旧 ExecutionGate 闸）；
   //   · claude-5 白名单腿恒 Deferred（不受开关影响）。
   // static-layers-fix 批 2026-12-02 断言同步：动词面九→十一（bu-p1-login-rules
   // 4650a7f8e 加 browser_login、browser_download_batch；声明处 BrowserTools.scala
   // BrowserVerbNames.All 十一名），本 spec 断言未随扩容同步而红。
+  // static-layers-fix 批 2026-12-02 二次同步：十一→十四（bu-p2 页签池 895b51697 加 tabsList/tabsOpen/tabsClose，声明处 BrowserVerbNames.All 十四名）。
 
   private val browserUseDef: AgentDef = AgentDef(name = "general", description = "", tools = Nil, category = "standalone")
     .copy(
@@ -178,24 +179,24 @@ class DynamicToolLoadWiringSpec extends FunSuite:
 
   private val VerbNames = nebflow.core.tools.BrowserVerbNames.All
 
-  test("wire grant 装配面: DefaultOn ⇒ 十一动词全上 wire、无通告；LegacyOff ⇒ 旧行为闸；claude 腿恒 Deferred"):
+  test("wire grant 装配面: DefaultOn ⇒ 十四动词全上 wire、无通告；LegacyOff ⇒ 旧行为闸；claude 腿恒 Deferred"):
     val verbs = VerbNames
     val on = CoreProbe.planFor(browserUseDef, dynCfg = nebflow.core.DynamicToolLoadConfig.DefaultOn)
     assertEquals(
       verbs.count(v => on.wireTools.exists(_.name == v)),
-      11,
-      "静态授予：十一动词必须全部进请求 tools 数组（GLM 腿可发真实 tool_use）"
+      14,
+      "静态授予：十四动词必须全部进请求 tools 数组（GLM 腿可发真实 tool_use）"
     )
     assertEquals(on.advertisedTools, Nil, "静态授予：无通告")
     assertEquals(on.event.mode, ToolLoadMode.StaticWire)
-    assertEquals(on.event.wireToolsAfter - on.event.wireToolsBefore, 11, "事件如实记 10->21 形态")
+    assertEquals(on.event.wireToolsAfter - on.event.wireToolsBefore, 14, "事件如实记 10->24 形态")
     // 授权面同源（执行门照常授权——上 wire 不改授权判据）
     val grant = nebflow.core.plugin.PluginRegistry.engineGrantFor(browserUseDef.pluginMcpServers)
     assertEquals(grant, verbs.toSet)
     assert(grant.subsetOf(CoreProbe.allowed(browserUseDef)))
 
     val legacy = CoreProbe.planFor(browserUseDef, dynCfg = nebflow.core.DynamicToolLoadConfig.LegacyOff)
-    assertEquals(verbs.count(v => legacy.wireTools.exists(_.name == v)), 0, "回退面：十一动词不上 wire")
+    assertEquals(verbs.count(v => legacy.wireTools.exists(_.name == v)), 0, "回退面：十四动词不上 wire")
     assertEquals(legacy.advertisedTools.map(_.name).sorted, verbs.sorted, "回退面：通告在（旧 ExecutionGate 闸）")
 
     val deferred =
@@ -206,7 +207,7 @@ class DynamicToolLoadWiringSpec extends FunSuite:
     assertEquals(deferred.event.mode, ToolLoadMode.Deferred, "白名单腿不受开关影响")
     assert(
       verbs.forall(v => deferred.wireTools.find(_.name == v).exists(_.deferLoading)),
-      "Deferred 腿：十一动词带 deferred 标记上 wire"
+      "Deferred 腿：十四动词带 deferred 标记上 wire"
     )
 
 end DynamicToolLoadWiringSpec

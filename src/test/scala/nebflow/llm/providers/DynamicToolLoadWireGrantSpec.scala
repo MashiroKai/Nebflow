@@ -45,13 +45,14 @@ class DynamicToolLoadWireGrantSpec extends FunSuite:
   private val baseTools = List(td("Read"), td("Bash"))
   private val newTool = td("browser_open")
 
-  /** 真实十一动词 ToolDefinition（ToolRegistry 注册面，与线上一致）。 */
+  /** 真实十四动词 ToolDefinition（ToolRegistry 注册面，与线上一致）。 */
   private def browserDefs: List[ToolDefinition] =
     val names = nebflow.core.tools.BrowserVerbNames.All.toSet
     val defs = nebflow.core.tools.ToolRegistry.ALL_TOOLS.filter(t => names.contains(t.name))
     // static-layers-fix 批 2026-12-02 断言同步：动词面九→十一（bu-p1-login-rules
     // 4650a7f8e 加 browser_login、browser_download_batch；声明处 BrowserVerbNames.All）。
-    assertEquals(defs.size, 11, "十一动词必须在 ToolRegistry 注册面齐全")
+    // 895b51697（bu-p2 页签池）再加 tabsList/tabsOpen/tabsClose：十一→十四。
+    assertEquals(defs.size, 14, "十四动词必须在 ToolRegistry 注册面齐全")
     defs
 
   private def params(tools: List[ToolDefinition], model: String): SendMessageParams =
@@ -144,7 +145,7 @@ class DynamicToolLoadWireGrantSpec extends FunSuite:
 
   // ── WG4 两面核（anthropic / openai）──────────────────────────────
 
-  test("WG4 两面核: 静态授予后 anthropic/openai 请求 tools 数组真含十一动词（普通形态）"):
+  test("WG4 两面核: 静态授予后 anthropic/openai 请求 tools 数组真含十四动词（普通形态）"):
     val plan = DynamicToolLoad.plan("s-wire", ToolLoadMode.StaticWire, baseTools, browserDefs)
     for face <- List("anthropic" -> anthropicBody(plan.wireTools), "openai" -> openaiBody(plan.wireTools)) do
       val names = bodyToolNames(face._2)
@@ -214,18 +215,18 @@ class DynamicToolLoadWireGrantSpec extends FunSuite:
 
   // ── WG9 代价素材（报告引用）──────────────────────────────────────
 
-  test("WG9 代价素材: 十一动词 wire JSON 字符数（anthropic 全量 / openai 实发两口径）"):
+  test("WG9 代价素材: 十四动词 wire JSON 字符数（anthropic 全量 / openai 实发两口径）"):
     val plan = DynamicToolLoad.plan("s-cost", ToolLoadMode.StaticWire, baseTools, browserDefs)
     val verbs = nebflow.core.tools.BrowserVerbNames.All.toSet
     val aTools = anthropicBody(plan.wireTools).hcursor.downField("tools").focus.get.asArray.get
       .filter(t => verbs.contains(t.hcursor.get[String]("name").getOrElse("")))
-    assertEquals(aTools.size, 11)
+    assertEquals(aTools.size, 14)
     val aChars = aTools.map(t => t.noSpaces.length).sum
     val oTools = openaiBody(plan.wireTools).hcursor.downField("tools").focus.get.asArray.get
       .filter(t => verbs.contains(t.hcursor.downField("function").downField("name").as[String].getOrElse("")))
-    assertEquals(oTools.size, 11)
+    assertEquals(oTools.size, 14)
     val oChars = oTools.map(t => t.noSpaces.length).sum
-    println(s"[WG9] browser verbs wire chars: anthropic(full)=$aChars openai(sent)=$oChars avg=${oChars / 11}")
+    println(s"[WG9] browser verbs wire chars: anthropic(full)=$aChars openai(sent)=$oChars avg=${oChars / 14}")
     assert(aChars > 0 && oChars > 0)
 
 end DynamicToolLoadWireGrantSpec
