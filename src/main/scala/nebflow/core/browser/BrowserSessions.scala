@@ -668,6 +668,69 @@ object BrowserSessions:
       case Some(_) =>
         pageInfoJson(name, existing(name, home)).spaces2
 
+  // ── login-rules 接 daemon（BU P1：判定需登录即转人在环，登录回执后放行） ──────
+
+  /**
+   * 判据求值读数：真实 URL（正则判据要看全 URL，输出仍走脱敏的 pageInfoJson）＋页面状态
+   * ＋success selector 在场读数（非法 selector 一律 false——判据永不满足即超时如实上报）。
+   */
+  private def loginProbe(h: Handle, selector: Option[String]): BrowserLoginRules.LoginProbe =
+    val v = evalValue(h.page, PageStateJs).hcursor
+    val url = v.get[String]("url").getOrElse("")
+    val markers = v.get[List[String]]("markers").getOrElse(Nil)
+    val hasPassword = v.get[Boolean]("hasPassword").getOrElse(false)
+    val hasCaptcha = v.get[Boolean]("hasCaptcha").getOrElse(false)
+    val textLen = v.get[Int]("textLen").getOrElse(0)
+    val state = BrowserPolicy.classify(markers, textLen, hasPassword, url, hasCaptcha)
+    val selectorPresent = selector.map { sel =>
+      val expr =
+        "(function(){try{return !!document.querySelector(" + sel.asJson.noSpaces + ")}catch(e){return false}})()"
+      evalValue(h.page, expr).asBoolean.getOrElse(false)
+    }
+    BrowserLoginRules.LoginProbe(url, state, selectorPresent)
+
+  /**
+   * browser_login：login-rules 接 daemon 的人在环登录两段式（BU P1）。
+   * 判据优先序 seed 同：显式旗标 > <home>/config/login-rules.json 按主机正则 > 启发式。
+   * wait_ms=0 纯探测；>0 轮询至判据满足或预算用尽（封顶 30 秒）。登录永远由人在可见
+   * Chrome 窗口完成（本动词不填任何凭据）；返回 LOGIN_OK 即登录回执放行。
+   */
+  def login(
+    name: String,
+    url: Option[String],
+    successUrl: Option[String],
+    successSelector: Option[String],
+    waitMs: Long,
+    home: Path = homeRoot()
+  ): String = takeoverRegistry.withVerb(name) {
+    val h = ensure(name, home)
+    url.foreach(u => navigate(h, u))
+    val initial = loginProbe(h, None)
+    val criteria = BrowserLoginRules.criteriaFor(initial.url, successUrl, successSelector, BrowserLoginRules.loadRules(home.resolve("config"))) match
+      case Right(c) => c
+      case Left(msg) => throw new IllegalArgumentException(msg)
+    val budget = BrowserPolicy.clampLong(waitMs, 0L, BrowserPolicy.MaxWaitMs)
+    val deadline = System.currentTimeMillis + budget
+    var probe = loginProbe(h, criteria.successSelector)
+    var metNow = BrowserLoginRules.met(criteria, probe)
+    while !metNow && System.currentTimeMillis < deadline do
+      Thread.sleep(500)
+      probe = loginProbe(h, criteria.successSelector)
+      metNow = BrowserLoginRules.met(criteria, probe)
+    val phase = if metNow then "LOGIN_OK" else "LOGIN_ASSISTANCE_NEEDED"
+    val how =
+      if metNow then "登录判据已满足（登录回执）：任务放行。"
+      else "登录/验证码需人工完成：请人在可见 Chrome 窗口操作，然后再次调用本动词（可带 wait_ms 轮询）直至 phase=LOGIN_OK。"
+    Json.obj(
+      "phase" -> phase.asJson,
+      "source" -> criteria.source.asJson,
+      "url" -> BrowserPolicy.redactUrl(probe.url).asJson,
+      "state" -> probe.state.asJson,
+      "wait_ms" -> budget.asJson,
+      "how" -> how.asJson
+    ).spaces2
+  }
+
   /**
    * browser_close：优雅 Browser.close → 仅当 pid 仍是本会话记录的 Chrome 可执行文件时发 SIGTERM
    * （防 pid 复用误杀）→ 校验 pid 消失与端口无监听，把校验结果写进回执。profile 保留。

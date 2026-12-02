@@ -241,7 +241,7 @@ object BrowserStateTool extends BrowserVerbTool:
   override def name: String = Name
 
   override def description: String =
-    """Health and login probe for a session (read-only). Returns JSON: alive, url (query redacted), title, state = OK | LOGIN | CAPTCHA | ANTIBOT, hasPassword, hasCaptcha, guardMarkers. state NONE = no such session; DEAD = registered but its browser has exited. On LOGIN or ANTIBOT stop and report to the user; do not work around it."""
+    """Health and login probe for a session (read-only). Returns JSON: alive, url (query redacted), title, state = OK | LOGIN | CAPTCHA | ANTIBOT, hasPassword, hasCaptcha, guardMarkers. state NONE = no such session; DEAD = registered but its browser has exited. On LOGIN use browser_login for the human-assisted login flow (login rules + receipt); on ANTIBOT stop and report to the user; do not work around it."""
 
   override def inputSchema: JsonObject = schema()()
 
@@ -310,6 +310,35 @@ object BrowserCloseTool extends BrowserVerbTool:
   override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     guarded(input, ctx) { s => BrowserSessions.close(s) }
 
+object BrowserLoginTool extends BrowserVerbTool:
+  val Name: String = "browser_login"
+  override def name: String = Name
+
+  override def description: String =
+    """Human-assisted login flow per login rules (detect + optional wait). Reads `<browser-use home>/config/login-rules.json` (shared with the seed browser-session skill): a per-host `hostPattern` regex picks a rule with `successUrl`/`successSelector`; explicit `success_url` / `success_selector` override rules; with neither, the heuristic is `state == OK`. With `url` it navigates first. Returns JSON with `phase`: `LOGIN_OK` (login receipt — criteria met, task may proceed) or `LOGIN_ASSISTANCE_NEEDED` (a human must complete the login/captcha in the visible Chrome window; call again — optionally with `wait_ms`, cap 30000 — until LOGIN_OK). This verb never fills credentials or types into password fields; the human types. `wait_ms=0` (default) is detect-only."""
+
+  override def inputSchema: JsonObject =
+    schema(
+      "url" -> prop("string", "Optional URL to navigate to first."),
+      "success_url" -> prop("string", "Explicit success URL regex (overrides per-host login rules)."),
+      "success_selector" -> prop("string", "Explicit success CSS selector (overrides per-host login rules)."),
+      "wait_ms" -> prop("integer", "Poll budget in ms (default 0 = detect only; cap 30000).")
+    )()
+
+  override def summarize(input: JsonObject): String =
+    s"browser_login(${sessionOf(input)})"
+
+  override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
+    guarded(input, ctx) { s =>
+      BrowserSessions.login(
+        s,
+        str(input, "url"),
+        str(input, "success_url"),
+        str(input, "success_selector"),
+        longOf(input, "wait_ms").getOrElse(0L)
+      )
+    }
+
 /** 插件分发的引擎工具实现登记（browser-use 插件挂载后可用；不进 builtins 默认面）。 */
 object BrowserPluginTools:
 
@@ -324,7 +353,8 @@ object BrowserPluginTools:
       BrowserDownloadTool,
       BrowserDownloadBatchTool,
       BrowserStateTool,
-      BrowserCloseTool
+      BrowserCloseTool,
+      BrowserLoginTool
     ).map(t => t.name -> t).toMap
 
 /** 九动词名单（单点）：插件白名单（PluginRegistry.EngineToolWhitelist）、挂载面与测试共用。 */
@@ -340,5 +370,6 @@ object BrowserVerbNames:
     BrowserDownloadTool.Name,
     BrowserDownloadBatchTool.Name,
     BrowserStateTool.Name,
-    BrowserCloseTool.Name
+    BrowserCloseTool.Name,
+    BrowserLoginTool.Name
   )
