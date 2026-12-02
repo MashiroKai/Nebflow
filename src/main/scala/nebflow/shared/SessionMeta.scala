@@ -65,7 +65,9 @@ case class SessionMeta(
    * positional call compiling verbatim.
    */
   taskId: Option[String] = None,
-  taskTitle: Option[String] = None
+  taskTitle: Option[String] = None,
+  /** Bot v2 P0: `"temp"` for chatbot-style temporary sessions, `"bot"` for resident bots, `None` for standard sessions. */
+  sessionKind: Option[String] = None
 )
 
 object SessionMeta:
@@ -146,7 +148,9 @@ object SessionMeta:
     val withTaskId = m.taskId.fold(withRatio)(t => withRatio.deepMerge(Json.obj("taskId" -> t.asJson)))
     val withTaskTitle =
       m.taskTitle.fold(withTaskId)(s => withTaskId.deepMerge(Json.obj("taskTitle" -> s.asJson)))
-    if m.bridges.nonEmpty then withTaskTitle.deepMerge(Json.obj("bridges" -> m.bridges.asJson)) else withTaskTitle
+    val withSessionKind =
+      m.sessionKind.fold(withTaskTitle)(k => withTaskTitle.deepMerge(Json.obj("sessionKind" -> k.asJson)))
+    if m.bridges.nonEmpty then withSessionKind.deepMerge(Json.obj("bridges" -> m.bridges.asJson)) else withSessionKind
   }
 
   given Decoder[SessionMeta] = Decoder.instance { c =>
@@ -179,6 +183,7 @@ object SessionMeta:
       // serialization never carries them).
       taskId <- c.downField("taskId").as[Option[String]]
       taskTitle <- c.downField("taskTitle").as[Option[String]]
+      sessionKind <- c.downField("sessionKind").as[Option[String]]
     yield
       val mode = safetyMode.getOrElse(if legacyBypass.getOrElse(false) then "auto-all" else "confirm-edits")
       SessionMeta(
@@ -196,7 +201,8 @@ object SessionMeta:
         flowName,
         compactThresholdRatio,
         taskId,
-        taskTitle
+        taskTitle,
+        sessionKind
       )
   }
 
