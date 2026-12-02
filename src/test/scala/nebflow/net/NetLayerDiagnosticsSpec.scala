@@ -14,7 +14,7 @@ class NetLayerDiagnosticsSpec extends FunSuite:
   test("report(0b): 每策略一行腿状态（腿表/当前腿/viaProxy/回退态/连败数）") {
     val rows = NetLayerDiagnostics.report(
       legs = List(
-        NetLayerDiagnostics.LegFact("relay", "direct(auto),proxy(proxy)", "proxy", "127.0.0.1:7897", "active", 2)
+        NetLayerDiagnostics.LegFact("relay", "direct(auto),proxy(proxy)", "proxy", "198.51.100.7:7897", "active", 2)
       ),
       negcache = Nil,
       recentFallback = Nil
@@ -26,7 +26,7 @@ class NetLayerDiagnosticsSpec extends FunSuite:
       "layer=relay",
       "legs=direct(auto),proxy(proxy)",
       "leg=proxy",
-      "viaProxy=127.0.0.1:7897",
+      "viaProxy=198.51.100.7:7897",
       "fallback=active",
       "streak=2"
     ).foreach(f => assert(r.contains(f), s"missing [$f] in: $r"))

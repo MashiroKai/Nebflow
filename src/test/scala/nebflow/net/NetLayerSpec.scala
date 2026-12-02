@@ -396,7 +396,7 @@ class NetLayerSpec extends CatsEffectSuite:
       _ <- IO {
         val f = facts.head
         assertEquals(f.currentLeg, "proxy", "最近选腿=备腿（选了哪条腿可观测）")
-        assertEquals(f.viaProxy, "127.0.0.1:7897", "代理解析结果可观测")
+        assertEquals(f.viaProxy, s"${proxyAddr.host}:${proxyAddr.port}", "代理解析结果可观测")
         assertEquals(f.fallback, "active", "回退态在册")
         assertEquals(f.streak, 2)
       }
