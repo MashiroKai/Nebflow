@@ -1176,6 +1176,12 @@ span.nf-rcpt-note { cursor: default; }
   z-index: 5;
   padding: 0;
 }
+/* 手机层：顶胶囊行（.mf-strip）是**悬浮覆盖**不占 pane 盒 ⇒ 桌面 12px 会把本胶囊
+   压到条后（实拍 12/375 被盖）。挂座改锚条带高 --mf-strip-h（.mf-canvas-page 单源，
+   正文初态让位同一把尺）+ 一档呼吸 —— 与 mobileLayer「条下挂件」先例同一读法。 */
+body.mobile-layer .canvas-tab-pane .nf-dv-subbar {
+  top: calc(var(--mf-strip-h, 48px) + var(--ds-space-1, 4px));
+}
 /* 胶囊本体（.tfl-capsule）在本面的两处语境校正：容器不是可点钮（待办胶囊点击
    开面板，本胶囊只承载信息与导航箭头）⇒ cursor 归默认；箭头 ‹ › 从 44px 触控盒
    降为胶囊内小件，命中面用透明 padding 外扩补回 ≥44px 高（26px 胶囊装不下
@@ -1299,15 +1305,22 @@ body:has(.canvas-tab-pane[data-diff-mode='1']) .canvas-diff-entry {
    （g2-fab / ask-fab 族成员，本文件零覆盖）；单钮 999 圆角 + 投影由 glass.css
    「Canvas 单钮共享面」按成员供给（`.canvas-button.canvas-diff-fab` 已登记为
    该条新成员 —— 共享规则纯增成员，既有成员计算值零变化）。 */
-/* ⑤ 手机档座位 token 校正（同令「间距也不对」实测根因）：:root 的
-   --ask-fab-size = 40px（桌面档），手机档 48px 只覆写在 .ask-fab 元素上
+/* ⑤ 手机档座位 token 校正（同令「间距也不对」实测两处根因）：
+   ① :root 的 --ask-fab-size = 40px（桌面档），手机档 48px 只覆写在 .ask-fab 元素上
    （ask.css 手机档），**不跨元素继承** —— 本面座位 calc 读到 40 ⇒ exit 右缘
-   = 12 + (40+8) = 60px 恰好贴住 ask-fab 左缘（实占 12..60px），缝 = 0（作者
-   截图「Ask 与眼睛按钮贴在一起」）。此处把手机档同名 token 对齐到 ask.css
-   手机档同值（48 / 12），座位格距恢复「一格钮宽 + --ds-space-2」= 56px。 */
+   恰好贴住 ask-fab 左缘，缝 = 0（作者截图「Ask 与眼睛按钮贴在一起」）。
+   ② 手机 fab 的**实际右锚 = 16px**（mobileLayer.css 悬浮钮统一批「位右 12 归
+   16 栅格」硬写 right:16，--ask-fab-gap 的 12 不再生效）—— exit/entry 座位
+   锚必须同锚 16，否则与 ask 错位 4px。
+   此处把手机档同名 token 对齐到实锚（48 / 16），座位格距恢复「一格钮宽 +
+   --ds-space-2」= 56px；左对钮槽距同理：手机成员 48 宽，槽距用
+   --mtap-lg + --ds-space-2（桌面 --cv-row-pitch 的 40 基准在手机档会贴住）。 */
 body.mobile-layer > .canvas-diff-fab {
   --ask-fab-size: 48px;
-  --ask-fab-gap: 12px;
+  --ask-fab-gap: 16px;
+}
+body.mobile-layer .canvas-tab-pane > .canvas-diff-reject-all {
+  left: calc(var(--ds-space-4, 16px) + var(--mtap-lg, 48px) + var(--ds-space-2, 8px));
 }
 /* ③ 长按说明浮层（chromeButton hint）：手机无悬停 title 的语义补偿 —— 按住 500ms
    出现（「接受全部剩余块」），放手约 0.9s 自动收。色值全走既有 token。 */
