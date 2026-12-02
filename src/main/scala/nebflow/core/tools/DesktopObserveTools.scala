@@ -9,7 +9,8 @@ import nebflow.core.desktop.{DesktopObserve, DesktopPolicy}
  * desktop-observe-p0（2026-11-22）· 桌面观测六动词一等工具面（只读，写类不做）
  *
  * desktop_list_apps / desktop_list_windows / desktop_screenshot / desktop_clipboard_read /
- * desktop_open（后台启动） / desktop_displays。执行体 = nebflow.core.desktop.DesktopObserve。
+ * desktop_open（后台启动） / desktop_displays。执行体 = nebflow.core.desktop.DesktopObserve
+ * （入口平台分派：macOS=osascript 族，Windows=PowerShell+UIA 族，cu-windows-observe 批）。
  *
  * 授权面（插件分发裁定，作者 2026-11-22）：六动词**不在** builtins 与 RootExclusiveTools；
  * 由 seed 插件 computer-use 的 `org.nebflow/engine-tools` 声明经 PluginMcpManager 前缀来源
@@ -17,7 +18,7 @@ import nebflow.core.desktop.{DesktopObserve, DesktopPolicy}
  * 工具内侧仅做身份基本校验：DesktopPolicy.callerAllowed（挂载即授权）。
  *
  * 宿主保护：名单命中（nebflow/nebula/stand/sbt/java/openjdk）的应用/窗口在清单里剔除；
- * 指名宿主应用的截图与启动 → HOST-PROTECTED，不发起任何系统调用。
+ * 指名宿主应用的截图与启动 → HOST-PROTECTED，不发起任何系统调用（两腿同款语义）。
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 /** 六动词共用基座：身份闸 → 参数校验 → 阻塞执行 → 错误收口为 ToolError。 */
@@ -67,7 +68,7 @@ object DesktopListAppsTool extends DesktopVerbTool:
   override def name: String = Name
 
   override def description: String =
-    """List currently running visible (non-background) macOS applications as `name · pid`. Read-only. Host applications (Stand/engine/sbt/java) are never listed. Requires no focus change."""
+    """List currently running visible (non-background) applications as `name · pid`. Read-only (macOS System Events / Windows process list with a main window). Host applications (Stand/engine/sbt/java) are never listed. Requires no focus change."""
 
   override def inputSchema: JsonObject = obj()()
 
@@ -86,7 +87,7 @@ object DesktopListWindowsTool extends DesktopVerbTool:
   override def name: String = Name
 
   override def description: String =
-    """List visible windows as `app · title · x,y,w,h` (global screen points, read-only). Optional `app` filters to one application. Host windows are never listed. Titles require the Accessibility permission; without it the title may be empty."""
+    """List visible windows as `app · title · x,y,w,h` (global screen points, read-only). Optional `app` filters to one application. Host windows are never listed. Titles require the Accessibility permission on macOS (empty title when denied); on Windows titles come from UI Automation."""
 
   override def inputSchema: JsonObject =
     obj("app" -> prop("string", "Optional application name to filter by (exact, case-insensitive)."))()
@@ -110,7 +111,7 @@ object DesktopScreenshotTool extends DesktopVerbTool:
   override def name: String = Name
 
   override def description: String =
-    """Take a read-only screenshot (macOS screencapture -x). Modes: `region` (global points `region: "x,y,w,h"`) or `window` (the first visible window of `app`, by its rectangle; occluding windows are included). `full` (whole screen) is NOT available yet — it awaits a masking mechanism, since an unmasked full capture would include host private windows. Returns the PNG path and byte size under the engine captures directory; the image itself is not inlined. Refused for host applications. Requires the Screen Recording permission; if denied, the error is reported and not retried."""
+    """Take a read-only screenshot (macOS screencapture -x / Windows CopyFromScreen). Modes: `region` (global points `region: "x,y,w,h"`) or `window` (the first visible window of `app`, by its rectangle; occluding windows are included). `full` (whole screen) is NOT available yet — it awaits a masking mechanism, since an unmasked full capture would include host private windows. Returns the PNG path and byte size under the engine captures directory; the image itself is not inlined. Refused for host applications. On macOS requires the Screen Recording permission; if denied, the error is reported and not retried."""
 
   override def inputSchema: JsonObject =
     obj(
@@ -155,7 +156,7 @@ object DesktopClipboardReadTool extends DesktopVerbTool:
   override def name: String = Name
 
   override def description: String =
-    """Read the macOS clipboard as plain text (pbpaste, read-only), capped at 64 KB and marked when truncated. The clipboard may contain secrets: do not repeat credential-looking content in your answer, and never write it to files."""
+    """Read the clipboard as plain text (macOS pbpaste / Windows Get-Clipboard, read-only), capped at 64 KB and marked when truncated. The clipboard may contain secrets: do not repeat credential-looking content in your answer, and never write it to files."""
 
   override def inputSchema: JsonObject = obj()()
 
@@ -175,7 +176,7 @@ object DesktopOpenTool extends DesktopVerbTool:
   override def name: String = Name
 
   override def description: String =
-    """Launch a macOS application in the BACKGROUND (open -g -a <app>): it does not take focus. The only state-changing verb in this observation face — use only when the task needs the app running. Refused for host applications; the app name must be a plain name (letters, digits, space . + _ -)."""
+    """Launch an application in the BACKGROUND (macOS `open -g -a <app>`: does not take focus; Windows `Start-Process`: no background-start primitive exists — the app or the shell may take focus, use only when a focus change is acceptable). The only state-changing verb in this observation face — use only when the task needs the app running. Refused for host applications; the app name must be a plain name (letters, digits, space . + _ -)."""
 
   override def inputSchema: JsonObject =
     obj("app" -> prop("string", "Application name, e.g. `Calculator`."))("app")
@@ -199,7 +200,7 @@ object DesktopDisplaysTool extends DesktopVerbTool:
   override def name: String = Name
 
   override def description: String =
-    """List connected displays and the GPU that drives them (system_profiler, read-only). Global window coordinates may be negative when a display sits left of the main one."""
+    """List connected displays and the GPU that drives them (macOS system_profiler / Windows Screen.AllScreens, read-only). Global window coordinates may be negative when a display sits left of the main one."""
 
   override def inputSchema: JsonObject = obj()()
 

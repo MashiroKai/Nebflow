@@ -1,5 +1,6 @@
 package nebflow.shared
 
+import java.net.http.HttpConnectTimeoutException
 import java.net.{
   ConnectException,
   NoRouteToHostException,
@@ -10,9 +11,9 @@ import java.net.{
   URI,
   UnknownHostException
 }
-import java.net.http.HttpConnectTimeoutException
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
+
 import scala.jdk.CollectionConverters.*
 
 /**

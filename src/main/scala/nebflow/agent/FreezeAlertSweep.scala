@@ -340,31 +340,47 @@ object FreezeAlertSweep:
                             payload = s"${DelegateFreeze.backlogBanner(rec.id, at)}\n\n${ev0.payload}",
                             metadata = ev0.metadata.add("deliveryMode", io.circe.Json.fromString("backlog"))
                           )
-                          // 走生产者单点（在场判定 + mailOnce 幂等 + 就地重试 + 门铃）：
-                          // 父暂不可达 ⇒ Failed = 义务仍挂（registry 台账不清），下拍再来。
-                          MailboxProducer
-                            .deliver(
-                              resources,
-                              parent,
-                              ev,
-                              identity = identity,
-                              kind = "delegate-frozen",
-                              coalesce = false,
-                              producer = "freeze-alert-sweep"
+                          // llm-silent-recovery 批（2026-12-02 作者设计令 00:43 · 设计差距表
+                          // #4 收口第二刀）：静默族（llm-failure / cancelled-by-quota）欠账
+                          // **不补投**（零向上，与转移腿同口径）；台账不清 = 冻结窗真态
+                          // （静默自恢复仍在途），恢复腿清槽后本腿自然停拍——不计失败、
+                          // 不 WARN 刷屏，只留 debug 计数。
+                          val silentRec = DelegateFreeze
+                            .parse(rec.frozenReason.getOrElse(""))
+                            .exists(r =>
+                              FreezeNotice.tierOfReason(r, rec.frozenDetail.getOrElse("")) ==
+                                FreezeNotice.Tier.Silent
                             )
-                            .flatMap {
-                              case SessionMailbox.MailResult.Enqueued(_) =>
-                                logger.info(
-                                  s"[freeze-alert-sweep] supervision receipt back-delivered for ${rec.id} " +
-                                    s"(frozenAt=$at; missed at transition) → $parent"
-                                )
-                              case SessionMailbox.MailResult.AlreadyPresent => IO.unit
-                              case SessionMailbox.MailResult.Failed(why) =>
-                                logger.warn(
-                                  s"[freeze-alert-sweep] supervision receipt back-delivery still pending for ${rec.id}: $why (delivery obligation stays)"
-                                )
-                              case _ => IO.unit
-                            }
+                          if silentRec then
+                            logger.debug(
+                              s"[freeze-alert-sweep] silent-family receipt ${rec.id} stays off the parent session (suppressed; silent auto-recovery in flight keeps the obligation)"
+                            )
+                          else
+                            // 走生产者单点（在场判定 + mailOnce 幂等 + 就地重试 + 门铃）：
+                            // 父暂不可达 ⇒ Failed = 义务仍挂（registry 台账不清），下拍再来。
+                            MailboxProducer
+                              .deliver(
+                                resources,
+                                parent,
+                                ev,
+                                identity = identity,
+                                kind = "delegate-frozen",
+                                coalesce = false,
+                                producer = "freeze-alert-sweep"
+                              )
+                              .flatMap {
+                                case SessionMailbox.MailResult.Enqueued(_) =>
+                                  logger.info(
+                                    s"[freeze-alert-sweep] supervision receipt back-delivered for ${rec.id} " +
+                                      s"(frozenAt=$at; missed at transition) → $parent"
+                                  )
+                                case SessionMailbox.MailResult.AlreadyPresent => IO.unit
+                                case SessionMailbox.MailResult.Failed(why) =>
+                                  logger.warn(
+                                    s"[freeze-alert-sweep] supervision receipt back-delivery still pending for ${rec.id}: $why (delivery obligation stays)"
+                                  )
+                                case _ => IO.unit
+                              }
                       }
                   }
               }

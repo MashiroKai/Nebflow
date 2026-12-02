@@ -36,9 +36,14 @@ import scala.concurrent.duration.*
  *
  * == 本批钉死的硬门（冻结转移 ⇒ 结构化回执必达发起/监督 Actor）==
  *
- *   ② **冻结转移必达**：任何原因族（含 provider 静默族）的冻结转移都发**恰好一条**
- *      结构化回执进父会话持久邮箱（needsHuman 标注；不依赖子 Actor 活着、不要求父
- *      恰好活跃——邮箱在盘，W1/W3/W4/W5 任一唤醒点必扫出）；
+ *   ② **冻结转移分族投递**（llm-silent-recovery 批 2026-12-02 作者设计令 00:43 · 设计
+ *      差距表 #4 收口第二刀，再收窄 11-29「必达（含静默族）」口径）：Escalate 族
+ *      （tool-failure / engine-fault 确定性缺陷）照旧**必达**一条结构化回执进父会话
+ *      持久邮箱（needsHuman 标注；不依赖子 Actor 活着、不要求父恰好活跃——邮箱在盘，
+ *      W1/W3/W4/W5 任一唤醒点必扫出）；Silent 族（llm-failure / cancelled-by-quota
+ *      provider 可恢复族）**零向上**——投递点直闸（转移腿 / 欠账补投腿 / 迟到补投口
+ *      三处同闸），义务台账照旧挂 registry（恢复腿清槽），呈现面 = 面板 digest 帧 +
+ *      LLM 失败卡 + `AgentControl status <id>`；
  *   ③ **同事件重试不刷屏**：同一冻结事件（`frozen-<id>-<frozenAt>` 凭据外可核去重
  *      标识）重投 ⇒ 邮箱仍只有一条；
  *   ④ **新冻结独立回执**：同一 delegate 再冻（新 frozenAt）⇒ 第二条独立回执；
@@ -277,9 +282,9 @@ class FreezeSupervisionReceiptSpec extends CatsEffectSuite:
       since <- IO(DelegateRegistry.find(childSid).flatMap(_.frozenSince).getOrElse(0L))
     yield (since, sup)
 
-  // ── ②+⑤ 冻结转移必达 + 门铃（监督席空闲即收）──────────────────────────────
+  // ── ②+⑤ 静默族零向上（投递点闸；Escalate 族的必达+门铃面由 ②/②b/③④ 载）────
 
-  test("②⑤ a provider-family freeze delivers exactly ONE structured receipt and rings the parent doorbell") {
+  test("②⑤ a silent-family (llm-failure) freeze stays OFF the parent mailbox — no receipt, no doorbell, obligation persists") {
     val system = ActorSystem(s"fsr-1-${scala.util.Random.nextInt(100000)}")
     val tmp = os.temp.dir(prefix = "nb-fsr1-")
     val parentSid = "fsr-parent-1"
@@ -289,7 +294,7 @@ class FreezeSupervisionReceiptSpec extends CatsEffectSuite:
       _ <- resources.sessionStore.getOrCreateSession(parentSid, "receipt parent", agentName = Some("Nebula"))
       childCmds <- Ref.of[IO, List[AgentCommand]](Nil)
       parentRef <- Ref.of[IO, List[AgentCommand]](Nil)
-      (since, _) <- freezeDelegate(
+      (_, _) <- freezeDelegate(
         resources,
         system,
         parentSid,
@@ -305,40 +310,24 @@ class FreezeSupervisionReceiptSpec extends CatsEffectSuite:
       _ <- system.stopAll
     yield
       assert(rec.frozenSince.isDefined, "the freeze is persisted (registry = the obligation ledger)")
-      val receipts = events.filter(e => e.source == "delegate" && e.eventType == "frozen")
-      assertEquals(receipts.size, 1, s"exactly ONE supervision receipt, got ${events.map(_.eventType)}")
-      val r = receipts.head
-      // 最小知情面：任务/会话、实际原因、需人状态全在。
-      assert(r.payload.contains(childSid), s"receipt names the session: ${r.payload.take(200)}")
+      // 静默族零向上（llm-silent-recovery 批 2026-12-02 作者设计令 00:43 · 设计差距表
+      // #4 收口第二刀）：投递点直闸——主会话邮箱零 frozen 件；义务台账照旧挂 registry
+      //（真在冻，恢复腿清槽），呈现面 = 面板 digest 帧 + LLM 失败卡 + AgentControl。
       assertEquals(
-        r.metadata("frozenReason").flatMap(_.asString),
-        Some(DelegateFreeze.wire(DelegateFreeze.Reason.LlmFailure)),
-        "the receipt carries the persisted reason verbatim"
+        events.filter(e => e.source == "delegate" && e.eventType == "frozen").map(_.eventType),
+        Nil,
+        s"a silent-family (llm-failure) receipt must not reach the parent mailbox, got ${events.map(_.eventType)}"
       )
-      assertEquals(r.metadata("needsHuman").flatMap(_.asBoolean), Some(false), "provider family is auto-recoverable")
-      assertEquals(r.metadata("autoRecoverable").flatMap(_.asBoolean), Some(true))
-      assertEquals(r.metadata("eventTense").flatMap(_.asString), Some("frozen"), "fresh receipt = frozen tense")
-      assertEquals(
-        r.metadata("frozenAt").flatMap(_.asNumber.flatMap(_.toLong)),
-        Some(since),
-        "the freeze event timestamp is the dedup anchor"
+      // 门铃不挂：被闸掉的回执不 ring MailboxArrived（父零打扰）。
+      assert(
+        !pushed.exists { case AgentCommand.MailboxArrived => true; case _ => false },
+        s"no doorbell for a suppressed receipt, got ${pushed.map(_.getClass.getSimpleName)}"
       )
       // blocked 非终报：无任何终态件。
       assertEquals(
         events.filter(e => Set("failed", "completed", "cancelled").contains(e.eventType)).map(_.eventType),
         Nil,
-        s"a frozen receipt is never a terminal, got ${events.map(_.eventType)}"
-      )
-      // 门铃已挂：父 ref 收到 MailboxArrived ⇒ idle 父无需任何人发消息即扫箱（W5）。
-      assert(
-        pushed.exists { case AgentCommand.MailboxArrived => true; case _ => false },
-        s"the doorbell must ring on the parent ref, got ${pushed.map(_.getClass.getSimpleName)}"
-      )
-      // 回执正文不泄漏密钥形态（真实 sk- 密钥 ≥12 位连续凭据字符；固定文案里的
-      // "task-ledger" 字样不含真实密钥形态，不误伤）。
-      assert(
-        !"""sk-[A-Za-z0-9_-]{12,}""".r.findFirstIn(r.payload).isDefined,
-        "no api-key shape in the receipt"
+        s"a frozen delegate is never a terminal, got ${events.map(_.eventType)}"
       )
     end for
   }
@@ -447,7 +436,8 @@ class FreezeSupervisionReceiptSpec extends CatsEffectSuite:
     end for
   }
 
-  // ── ③ 同事件重试不刷屏 + ④ 新冻结独立回执 ─────────────────────────────────
+  // ── ③ 同事件重试不刷屏 + ④ 新冻结独立回执（载体 = engine-fault：Escalate 族照旧
+  //    投递，静默族的零向上由 ②⑤ 专测；本测的去重/独立身份机械需要必达族作载体）──
 
   test("③④ same-event retries dedup on the verifiable identity; a NEW freeze gets its own independent receipt") {
     val system = ActorSystem(s"fsr-3-${scala.util.Random.nextInt(100000)}")
@@ -464,8 +454,8 @@ class FreezeSupervisionReceiptSpec extends CatsEffectSuite:
         system,
         parentSid,
         childSid,
-        AgentErrorType.LlmFailed,
-        "provider anthropic/claude-x: 401 unauthorized - invalid_api_key",
+        AgentErrorType.Unknown,
+        RespawnFaultMessage,
         childCmds,
         parentRef
       )
@@ -485,7 +475,7 @@ class FreezeSupervisionReceiptSpec extends CatsEffectSuite:
       r3 <- DelegateFreeze.deliverSupervisionReceipt(parentSid, ev, DelegateFreeze.receiptIdentity(childSid, since1))
       events2 <- mailboxEvents(parentSid)
       // 同一 delegate 新冻结（同一个监督者再吃一次 Failed ⇒ 新 frozenAt）。
-      _ <- sup ! AgentEvent.Failed(childSid, AgentError(childSid, "Worker", 2, AgentErrorType.LlmFailed, "froze again for the spec"))
+      _ <- sup ! AgentEvent.Failed(childSid, AgentError(childSid, "Worker", 2, AgentErrorType.Unknown, s"$RespawnFaultMessage (again for the spec)"))
       _ <- waitUntil(20.seconds)(
         IO(DelegateRegistry.find(childSid).flatMap(_.frozenSince)).map {
           case Some(at) => at > since1
@@ -597,12 +587,14 @@ class FreezeSupervisionReceiptSpec extends CatsEffectSuite:
     for
       resources <- mkResources(system, tmp)
       now <- IO(System.currentTimeMillis())
-      // 脏盘面同形：已结算旧轮的冻结四槽残留（#3444 现场实证的 9 条形态）。
+      // 脏盘面同形：已结算旧轮的冻结四槽残留。载体用 engine-fault（Escalate 族）：
+      // 结算闸必须与静默闸（llm 族零向上，②⑤ 专测）隔离——否则负面断言 Nil 会因
+      // 错误的原因变绿。
       _ <- IO(
                DelegateRegistry.put(
                  mkRecord(staleId, parentSid).copy(
                    frozenSince = Some(now - 3600_000L),
-                   frozenReason = Some(DelegateFreeze.wireValue(DelegateFreeze.Reason.LlmFailure)),
+                   frozenReason = Some(DelegateFreeze.wireValue(DelegateFreeze.Reason.EngineFault)),
                    frozenDetail = Some("stale residue of a settled round")
                  )
                )
@@ -652,12 +644,13 @@ class FreezeSupervisionReceiptSpec extends CatsEffectSuite:
         system,
         parentSid,
         childSid,
-        AgentErrorType.LlmFailed,
-        "provider anthropic/claude-x: 401 unauthorized - invalid_api_key",
+        AgentErrorType.Unknown,
+        RespawnFaultMessage,
         childCmds,
         parentRef
       )
-      // 回执先未达：清掉邮箱（模拟父暂不可达窗口内投递失败）。
+      // 回执先未达：清掉邮箱（模拟父暂不可达窗口内投递失败）。载体 = engine-fault
+      //（Escalate 族照旧补投；静默族的恢复补投同闸由 ⑦c 专测）。
       _ <- SessionMailbox.clearAll(parentSid)
       // 受监督方恢复（唤醒）⇒ onWoken 补投，且必须带 resolved 时态。
       _ <- DelegateFreeze.onWoken(resources, childSid, "spec-wake", None)
@@ -700,8 +693,8 @@ class FreezeSupervisionReceiptSpec extends CatsEffectSuite:
         system,
         parentSid,
         childSid,
-        AgentErrorType.LlmFailed,
-        "provider anthropic/claude-x: 401 unauthorized - invalid_api_key",
+        AgentErrorType.Unknown,
+        RespawnFaultMessage,
         childCmds,
         parentRef
       )
@@ -721,6 +714,48 @@ class FreezeSupervisionReceiptSpec extends CatsEffectSuite:
     yield
       assertEquals(after.head.metadata("eventTense").flatMap(_.asString), Some("frozen"), "still frozen stays frozen")
       assert(!after.head.payload.contains("[freeze-resolved]"), "no resolved marker for a current fault")
+    end for
+  }
+
+  // ── ⑦c 静默族的恢复补投同闸（llm-silent-recovery 批 2026-12-02 · #4 收口第二刀）──
+
+  test("⑦c a silent-family recovery back-delivery is suppressed too — the resolved receipt stays off the parent") {
+    val system = ActorSystem(s"fsr-5c-${scala.util.Random.nextInt(100000)}")
+    val tmp = os.temp.dir(prefix = "nb-fsr5c-")
+    val parentSid = "fsr-parent-5c"
+    val childSid = "delegate-fsr-5c"
+    for
+      resources <- mkResources(system, tmp)
+      _ <- resources.sessionStore.getOrCreateSession(parentSid, "receipt parent", agentName = Some("Nebula"))
+      childCmds <- Ref.of[IO, List[AgentCommand]](Nil)
+      parentRef <- Ref.of[IO, List[AgentCommand]](Nil)
+      _ <- freezeDelegate(
+        resources,
+        system,
+        parentSid,
+        childSid,
+        AgentErrorType.LlmFailed,
+        "provider anthropic/claude-x: 401 unauthorized - invalid_api_key",
+        childCmds,
+        parentRef
+      )
+      _ <- SessionMailbox.clearAll(parentSid)
+      // 静默自恢复（唤醒）⇒ onWoken 的迟到补投口同样被闸：零 frozen 件（恢复本身
+      // 对主会话不可见；呈现面 = 面板 digest 帧 + AgentControl）。
+      _ <- DelegateFreeze.onWoken(resources, childSid, "spec-wake", None)
+      events <- mailboxEvents(parentSid)
+      _ <- system.stopAll
+    yield
+      assertEquals(
+        events.filter(_.eventType == "frozen").map(_.eventType),
+        Nil,
+        s"no resolved receipt for the silent family, got ${events.map(_.eventType)}"
+      )
+      assertEquals(
+        events.filter(e => Set("failed", "completed", "cancelled").contains(e.eventType)).map(_.eventType),
+        Nil,
+        "a recovery is never a terminal either"
+      )
     end for
   }
 

@@ -7,6 +7,14 @@
 //         行。然后在面板显示，这个是需要用户去处理的，我们引擎要做的就行检测恢复了能
 //         接着工作。所以不需要向上汇报。因为provider 故障上级也基本死了，汇报给上级没用。」
 //
+// 判据收窄链：监督回执批（2026-11-29 作者令逐字「三个会话都已冻结。 这种静默失败
+//   没通知你的是不可接受的，不满足我们的actor设计思想」）一度改锚「转移必达」；
+//   **llm-silent-recovery 批（2026-12-02 作者设计令 00:43 · 设计差距表 #4 收口第二刀）
+//   再收窄为分族投递**——Escalate 族（tool-failure / engine-fault）必达、Silent 族
+//  （llm-failure / cancelled-by-quota）零向上；判定形态由 11-05 的「val quiet 总闸」
+//   改为「tier==Escalate 分支」，本门禁 ① 随批改锚（旧 11-05 形态自 11-29 起即死锚，
+//   基点上本就红）。
+//
 // 本门禁把「这一族冻结到底还吵不吵人」变成**常驻断言**（对应回执 ②③④）：
 //   ① 监督者冻结腿**不再无条件投回执**（provider 故障族零投递，闸门在场的机械判据）；
 //   ② agent 级升级链对 provider 故障族**不通知上级**（只有确定性循环才升级）；
@@ -81,16 +89,22 @@ check('① 监督者冻结腿按分类闸门投递（provider 故障族零投递
   assert(start >= 0 && end > start, 'Missing bounded freezeAndHold implementation');
   const src = full.slice(start, end).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
   assert(/FreezeNotice\.tierOfReason/.test(src), 'freezeAndHold 必须走分类单点 FreezeNotice.tierOfReason');
-  assert(/val quiet\s*=\s*(nebflow\.shared\.)?Defaults\.DelegateFreezeSilence/.test(src), '静默闸（val quiet）必须在场');
-  assert(/if quiet then/.test(src), '投递必须包在 `if quiet then` 的分支里（静默 ⇒ 不投）');
-  const quietIdx = src.indexOf('if quiet then');
-  const elseIdx = src.indexOf('else', quietIdx);
-  const deliverIdx = src.indexOf('MailboxProducer', quietIdx);
-  assert(elseIdx > quietIdx && deliverIdx > elseIdx, 'Frozen receipt delivery must remain in the nonquiet branch');
-  assert(!/MailboxProducer|\.deliver\(/.test(src.slice(quietIdx, elseIdx)), 'Quiet freezes must never deliver mail');
+  // llm-silent-recovery 批（2026-12-02 作者设计令 00:43 · 设计差距表 #4 收口第二刀）再收窄
+  // 11-29「必达（不分原因族）」口径：静默族（llm-failure / cancelled-by-quota）零向上——
+  // 投递必须包在 tier==Escalate 分支里。旧 11-05 静默总闸 val quiet（Defaults.
+  // DelegateFreezeSilence）自 11-29 起只旁路聚合告警腿、冻结腿侧已是死值，随批删除。
+  assert(!/val quiet\s*=/.test(src), '11-05 静默总闸 val quiet 已随 11-29/12-02 口径退役，冻结腿死值不许留');
+  assert(/if tier == (nebflow\.core\.delegate\.)?FreezeNotice\.Tier\.Escalate then/.test(src),
+    '投递必须包在 `if tier == FreezeNotice.Tier.Escalate then` 的分支里（静默族 ⇒ 不投）');
+  const gateIdx = src.indexOf('if tier ==');
+  const elseIdx = src.indexOf('else', gateIdx);
+  const deliverIdx = src.indexOf('MailboxProducer', gateIdx);
+  assert(gateIdx >= 0 && elseIdx > gateIdx && deliverIdx > gateIdx && deliverIdx < elseIdx,
+    'Frozen receipt delivery must live inside the Escalate branch');
+  assert(!/MailboxProducer|\.deliver\(/.test(src.slice(elseIdx)), 'Silent-family arm (past the else) must never deliver mail');
   assert((src.match(/MailboxProducer/g) || []).length === 1, 'freezeAndHold must have exactly one guarded mailbox delivery');
   assert(src.includes('kind = "delegate-frozen"'), 'The guarded delivery must be the frozen receipt');
-  return 'quiet 闸门在场，投递只在闸门外分支';
+  return '分族闸门在场（tier==Escalate 才投递），静默族零向上';
 });
 
 // ── ② agent 级升级链：provider 故障族不通知上级 ───────────────────────────
