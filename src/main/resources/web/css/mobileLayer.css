@@ -2375,6 +2375,8 @@ body.mobile-layer .mf-cv-toolbar[hidden] { display: none; }
 body.mobile-layer .mf-cv-toolbar .g2-fab {
   position: absolute;
   top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
+  border-radius: 50%;
+  box-shadow: none;
   pointer-events: auto;
 }
 body.mobile-layer .mf-cv-toolbar .mf-cv-close { left: var(--mchrome-top, 16px); }
@@ -2595,13 +2597,8 @@ body.mobile-layer .mf-stack-view::before {
   pointer-events: none;
 }
 body.mobile-layer .mf-stack-head {
-  position: relative;
-  z-index: 2;
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: calc(16px + env(safe-area-inset-top, 0px)) var(--ds-space-4) var(--ds-space-block-y);
+  height: 0;
+  z-index: 20;
 }
 body.mobile-layer .mf-stack-count {
   font-size: var(--mfs-min);
@@ -2609,8 +2606,15 @@ body.mobile-layer .mf-stack-count {
   color: var(--color-frame-text);
   font-variant-numeric: tabular-nums;
 }
-body.mobile-layer .mf-stack-x { width: 48px; height: 48px; }
-body.mobile-layer .mf-stack-x svg { width: 18px; height: 18px; }
+body.mobile-layer .mf-stack-x {
+  position: absolute;
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
+  right: var(--mchrome-top, 16px);
+  width: var(--mtap-lg, 48px);
+  height: var(--mtap-lg, 48px);
+  pointer-events: auto;
+}
+body.mobile-layer .mf-stack-x svg { width: var(--band-icon, 20px); height: var(--band-icon, 20px); }
 /* 卡列舞台：全幅吃满余高；左右溢出裁切（邻卡被视口裁掉一部分 = 参考图里
    「两边的卡只露一截」的读感），纵向不裁（中央卡下坠跟手时不被切）。 */
 body.mobile-layer .mf-deck {
@@ -2618,7 +2622,7 @@ body.mobile-layer .mf-deck {
   z-index: 1;
   flex: 1;
   min-height: 0;
-  margin: var(--ds-space-1) 0 calc(16px + env(safe-area-inset-bottom, 0px));
+  margin: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px)) 0 calc(16px + env(safe-area-inset-bottom, 0px));
   touch-action: none;   /* 手势区：横拖换卡 / 纵拖收面或关卡，全部自己接管 */
   overflow: hidden;
   perspective: 1200px;

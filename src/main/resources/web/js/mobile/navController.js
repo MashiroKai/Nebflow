@@ -76,7 +76,7 @@ import { buildSettingsSubFace, syncSettingsSubFaces, initSettingsSub, SETTINGS_S
 // 手机面板顶栏单源批（2026-11-30 作者反馈 IMG_2117）：详情页顶栏 DOM 构造单源
 // = panelHeader.js 工厂（收藏页 overlay 同源消费；本模块不再内联建顶栏，
 // check-panel-header-single-source 闸钉死「构造只许在工厂」）。
-import { buildPanelPageHeader, buildPanelBackButton } from './panelHeader.js';
+import { buildPanelPageHeader, buildPanelBackButton, buildPanelTitleCapsule } from './panelHeader.js';
 import { showLoginModal } from '../activityBar.js';
 import { avatarViewState, noteAvatarFailure, paintAvatarSlot, getNeblinkState, onNeblinkStatus, fetchNeblinkStatus } from '../neblink.js';
 import { brand } from '../brand.js';
@@ -1564,9 +1564,9 @@ function buildDeckView(wrap) {
   view.className = 'mf-stack-view';
   view.hidden = true;
   const head = document.createElement('div');
-  head.className = 'mf-stack-head';
-  const count = document.createElement('span');
-  count.className = 'mf-stack-count';
+  head.className = 'mf-stack-head ds-chrome-band';
+  const count = buildPanelTitleCapsule('');
+  count.classList.add('mf-stack-count');
   const x = document.createElement('button');
   x.type = 'button';
   x.className = 'mf-stack-x g2-fab';
