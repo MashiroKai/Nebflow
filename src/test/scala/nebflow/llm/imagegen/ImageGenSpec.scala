@@ -217,10 +217,14 @@ class ImageGenSpec extends munit.FunSuite:
     assert(!nebflow.agent.AgentCore.fixedToolsFor(execDef).contains("GenerateImage"))
   }
 
-  test("seal: 期望常量 = 静态集大小（22；AskHostReply/AskHostClarify 在集内）") {
+  test("seal: 期望常量 = 静态集大小（23；AskHostReply/AskHostClarify 在集内）") {
     // 3007e48da（2026-11-13 托管树退场批）：−MergerRequest/WorktreeContext/
     // WorkspaceSummary/WorkspaceReconcile（26 → 22）——seal 字面量随集更新。
-    // 防呆语义不变：期望常量必须与静态集大小同源同步（上一条 seal 钉已验 size==constant）。
-    assertEquals(nebflow.agent.AgentCore.RootOrchestrationToolsExpectedSize, 22)
+    // d0d7c63a6（#3425/#3427 agent 跨设备文件传输批，2026-11-29；并入 feat/base =
+    // 111d47a0b）：+DeviceFileTransfer（22 → 23）——产品常量与集合已同步更新，
+    // 本 seal 字面量该批漏更（基点红，网络层阶段 2 批干净基点对照归因）；
+    // static-layers-fix 批 2026-12-02 同步字面量。防呆语义不变：期望常量必须与
+    // 静态集大小同源同步（上一条 seal 钉已验 size==constant）。
+    assertEquals(nebflow.agent.AgentCore.RootOrchestrationToolsExpectedSize, 23)
   }
 end ImageGenSpec
