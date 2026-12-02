@@ -28,15 +28,30 @@ private[gateway] object CanvasFavoritesRoutes:
   private def storeFile: os.Path = PathUtil.dataRoot / "canvas-favorites.json"
 
   /**
-   * 绝对路径判据（纯，pop-favorite-star 批 2026-12-01 放宽）：POSIX `/` 前缀
-   *  **或** Windows 盘符形 `[A-Za-z]:[/\\]…`。背景：Pop 交付行 footer 星标收藏
-   *  （作者令 2026-12-01 20:01「pop 的文件 以及图片视频 都可以直接收藏」）把
-   *  Windows 引擎上的文件以盘符路径写入引擎真源；原 `startsWith("/")` 把它们
-   *  静默丢弃 ⇒ Windows 端收藏不持久（PUT 归一化丢、GET 同步覆盖本地镜像）。
-   *  与前端归一口径同宽（canvasPath.normalizeWindowsPath 认盘符形）。
+   * 绝对路径判据（与前端 canvasPath.normalizeWindowsPath 对齐）：
+   *  1) POSIX：`/` 开头（排除 `//?/` 扩展前缀，后者走扩展路径校验）；
+   *  2) Windows 盘符：`D:\…` / `D:/…`；
+   *  3) Windows 扩展长度路径：`\\?\D:\…` / `//?/D:/…` / `\\?\UNC\server\share…` / `//?/UNC/server/share…`；
+   *  4) Windows UNC：`\\server\share` / `\\server\share\…`。
    */
   private[gateway] def isAcceptedAbsolutePath(p: String): Boolean =
-    p.startsWith("/") || p.matches("""(?i)[a-z]:[/\\].+""")
+    val s = p.trim
+    (s.startsWith("/") && !s.startsWith("//?/")) ||
+    s.matches("""(?i)[a-z]:[/\\].+""") ||
+    s.matches("""(?i)(?:\\\\\?\\|//\?/)(?:[a-z]:[/\\].+|unc[/\\][^/\\]+[/\\][^/\\].*)""") ||
+    s.matches("""\\\\[^/\\]+[/\\][^/\\]+(?:[/\\].*)?""")
+
+  private def canonicalFavKey(raw: String): String =
+    var s = raw.trim
+    val extUnc = """(?i)^(?:\\\\\?\\|//\?/)UNC[\\/](.*)$""".r
+    val extDrive = """(?i)^(?:\\\\\?\\|//\?/)([a-z]:[\\/].*)$""".r
+    s = s match
+      case extUnc(rest)   => "\\\\" + rest
+      case extDrive(rest) => rest
+      case _              => s
+    if s.matches("""(?i)^[a-z]:[/\\].*""") then s.replace('\\', '/').toLowerCase
+    else if s.matches("""^\\\\[^\\/]+[\\/][^\\/]+.*""") then s.replace('\\', '/').toLowerCase
+    else s
 
   /** 单条校验（纯）：返回归一化条目或 None（丢弃）。 */
   def normalizeEntry(item: Json): Option[Json] =
@@ -73,48 +88,125 @@ private[gateway] object CanvasFavoritesRoutes:
   // 不变（整表替换、最后写者赢，读恒见完整旧档或完整新档）。KB 级小档，锁无竞争之忧。
   private val storeIoLock = new java.util.concurrent.locks.ReentrantLock()
 
-  private def readList(): Vector[Json] =
+  private def writeStateUnlocked(list: Vector[Json], version: Long): Unit =
+    val f = storeFile
+    os.makeDir.all(f / os.up)
+    // tmp 名每次唯一：即使有锁，唯一名也让任何绕开锁的写腿互不可见（纵深防御）。
+    val tmp = f / os.up / s"${f.last}.${java.util.UUID.randomUUID()}.tmp"
+    os.write.over(tmp, Json.obj("version" -> version.asJson, "list" -> Json.arr(list*)).spaces2)
+    os.move(tmp, f, replaceExisting = true, atomicMove = true)
+
+  private def readStateUnlocked(): (Long, Vector[Json]) =
+    val f = storeFile
+    if !os.isFile(f) then (0L, Vector.empty)
+    else
+      val parsed = io.circe.parser.parse(os.read(f)).toOption
+      val ver = parsed.flatMap(_.hcursor.downField("version").as[Long].toOption).getOrElse(0L)
+      val list = parsed
+        .flatMap(_.hcursor.downField("list").focus)
+        .flatMap(_.asArray)
+        .map(_.toVector)
+        .getOrElse(Vector.empty)
+      (ver, list)
+
+  private def readState(): (Long, Vector[Json]) =
     storeIoLock.lock()
-    try
-      val f = storeFile
-      if !os.isFile(f) then Vector.empty
-      else
-        io.circe.parser
-          .parse(os.read(f))
-          .toOption
-          .flatMap(_.hcursor.downField("list").focus)
-          .flatMap(_.asArray)
-          .map(_.toVector)
-          .getOrElse(Vector.empty)
+    try readStateUnlocked()
     finally storeIoLock.unlock()
 
-  private def writeList(list: Vector[Json]): Unit =
+  private def writeListVersioned(
+    list: Vector[Json],
+    expectedVersion: Option[Long],
+    ifEmpty: Boolean
+  ): Either[(Long, Vector[Json]), (Long, Vector[Json])] =
     storeIoLock.lock()
     try
-      val f = storeFile
-      os.makeDir.all(f / os.up)
-      // tmp 名每次唯一：即使有锁，唯一名也让任何绕开锁的写腿互不可见（纵深防御）。
-      val tmp = f / os.up / s"${f.last}.${java.util.UUID.randomUUID()}.tmp"
-      os.write.over(tmp, Json.obj("list" -> Json.arr(list*)).spaces2)
-      os.move(tmp, f, replaceExisting = true, atomicMove = true)
+      val (curVer, curList) = readStateUnlocked()
+      if expectedVersion.exists(_ != curVer) || (ifEmpty && curList.nonEmpty) || (expectedVersion.isEmpty && curList.nonEmpty) then
+        Left((curVer, curList))
+      else
+        val nextVer = curVer + 1L
+        writeStateUnlocked(list, nextVer)
+        Right((nextVer, list))
     finally storeIoLock.unlock()
+
+  private[gateway] def mutateEntry(op: String, entryJson: Json): Either[String, (Long, Vector[Json])] =
+    op match
+      case "add" =>
+        normalizeEntry(entryJson) match
+          case None => Left("invalid entry path")
+          case Some(norm) =>
+            val path = norm.hcursor.downField("path").as[String].getOrElse("")
+            val key = canonicalFavKey(path)
+            storeIoLock.lock()
+            try
+              val (curVer, cur) = readStateUnlocked()
+              val prevSavedAt = cur
+                .find(e => e.hcursor.downField("path").as[String].exists(p => canonicalFavKey(p) == key))
+                .flatMap(_.hcursor.downField("savedAt").as[Long].toOption)
+              val merged = prevSavedAt.fold(norm)(ts => norm.deepMerge(Json.obj("savedAt" -> ts.asJson)))
+              val rest = cur.filterNot(e => e.hcursor.downField("path").as[String].exists(p => canonicalFavKey(p) == key))
+              val next = (merged +: rest).take(MaxEntries)
+              val nextVer = curVer + 1L
+              writeStateUnlocked(next, nextVer)
+              Right((nextVer, next))
+            finally storeIoLock.unlock()
+      case "remove" =>
+        val rawPath = entryJson.hcursor.downField("path").as[String].toOption.map(_.trim).getOrElse("")
+        if rawPath.isEmpty then Left("missing path")
+        else
+          val key = canonicalFavKey(rawPath)
+          storeIoLock.lock()
+          try
+            val (curVer, cur) = readStateUnlocked()
+            val next = cur.filterNot(e => e.hcursor.downField("path").as[String].exists(p => canonicalFavKey(p) == key))
+            val nextVer = curVer + 1L
+            writeStateUnlocked(next, nextVer)
+            Right((nextVer, next))
+          finally storeIoLock.unlock()
+      case _ => Left("unsupported op")
 
   def routes(ctx: RestApiCtx): HttpRoutes[IO] =
     import ctx.*
+    def changedFrame(ver: Long) = Json.obj("type" -> "canvasFavoritesChanged".asJson, "version" -> ver.asJson)
     HttpRoutes.of[IO] {
       case req @ GET -> Root / "canvas-favorites" =>
         withAuth(req) {
-          IO.blocking(readList()).flatMap(l => Ok(Json.obj("list" -> Json.arr(l*))))
+          IO.blocking(readState()).flatMap { (ver, l) =>
+            Ok(Json.obj("version" -> ver.asJson, "list" -> Json.arr(l*)))
+          }
+        }
+      case req @ POST -> Root / "canvas-favorites" / "mutate" =>
+        withAuth(req) {
+          req.as[Json].flatMap { body =>
+            val c = body.hcursor
+            val op = c.downField("op").as[String].getOrElse("")
+            val entry = c.downField("entry").focus.getOrElse(body)
+            IO.blocking(mutateEntry(op, entry)).flatMap {
+              case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+              case Right((ver, next)) =>
+                wsHub.broadcast(changedFrame(ver)) *>
+                  Ok(Json.obj("ok" -> true.asJson, "version" -> ver.asJson, "list" -> Json.arr(next*)))
+            }
+          }
         }
       case req @ PUT -> Root / "canvas-favorites" =>
         withAuth(req) {
           req.as[Json].flatMap { body =>
-            body.hcursor.downField("list").focus.flatMap(_.asArray) match
+            val c = body.hcursor
+            val expectedVer = c.downField("expectedVersion").as[Long].toOption
+            val ifEmpty = c.downField("ifEmpty").as[Boolean].getOrElse(false)
+            c.downField("list").focus.flatMap(_.asArray) match
               case None => BadRequest(Json.obj("error" -> "list must be an array".asJson))
               case Some(arr) =>
                 val cleaned = normalizeList(arr.toVector)
-                IO.blocking(writeList(cleaned)) *>
-                  Ok(Json.obj("ok" -> true.asJson, "count" -> cleaned.size.asJson))
+                IO.blocking(writeListVersioned(cleaned, expectedVer, ifEmpty)).flatMap {
+                  case Left((curVer, existing)) =>
+                    Conflict(Json.obj("error" -> "favorites version conflict".asJson, "version" -> curVer.asJson, "list" -> Json.arr(existing*)))
+                  case Right((ver, written)) =>
+                    wsHub.broadcast(changedFrame(ver)) *>
+                      Ok(Json.obj("ok" -> true.asJson, "version" -> ver.asJson, "count" -> written.size.asJson))
+                }
           }
         }
     }
