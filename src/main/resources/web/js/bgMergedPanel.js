@@ -21,6 +21,7 @@
 // bgStatusFace.js 的收编腿由此接管（该控制器只留键拦截/morph 呈现职责）。
 
 import { t } from './i18n.js';
+import { mountDesktopWriteBar, refreshDesktopWriteStatus } from './desktopWriteBar.js';
 
 /** @type {MutationObserver|null} 空节收签观察者（拆层无——面板结构恒久）。 */
 let grpMo = null;
@@ -103,4 +104,7 @@ export function initBgMergedPanel() {
       nameEl.setAttribute('aria-expanded', nameEl.classList.contains('is-expanded') ? 'true' : 'false');
     }, true);
   }
+
+  mountDesktopWriteBar(carrier);
+  void refreshDesktopWriteStatus();
 }
