@@ -1229,19 +1229,10 @@ body.mobile-layer .mobile-page[data-page='settings'] .mobile-page-body {
   padding-top: 0;
   padding-bottom: 0;
 }
-body.mobile-layer .mobile-page[data-page='settings'] > .mobile-page-header {
-  position: relative;
-  flex: none;
-  height: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
-  background: var(--color-bg, #f3f4f6);
-  pointer-events: auto;
-  /* 全面圆角（规范 §2.6）：本带是页体顶缘的底色带（bg 与页底同色），不自画一族圆角，
-     随页面壳 `.mobile-page` 的圆角档继承 —— 与壳合成一条圆边，不在壳内壁画假缝。 */
-  border-radius: inherit;
-}
+/* item 4：settings 首页顶栏回归共享零高悬浮带（与个人主页一致），正文通过 #settings-content 让位。 */
 body.mobile-layer .mobile-page[data-page='settings'] #settings-content {
-  padding-top: var(--ds-space-4);
-  scroll-padding-top: var(--ds-space-4);
+  padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+  scroll-padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
 }
 
 /* ── 任务页面板（taskPanel.js 数据/卡渲染同源；浮层几何退役）────────── */

@@ -162,7 +162,7 @@ export const PAGES = [
   // { id: 'todo',     tabId: null,       icon: 'list-checks',     zh: '待办事项', en: 'To-Dos' },
   { id: 'daemon',   tabId: null,       icon: 'heart-pulse',     zh: '心跳',     en: 'Daemons' },
   { id: 'background', tabId: null,     icon: 'square-terminal', zh: '后台任务', en: 'Background' },
-  { id: 'profile',  tabId: null,       icon: 'bot',             zh: '智能体', en: 'Agent' },
+  { id: 'profile',  tabId: null,       icon: 'bot',             zh: '智能体资料', en: 'Agent Profile' },
   // 手机接入 social 详情页随联系人页顶入口行整链撤除（作者令 2026-10-31
   // 22:55 撤除批，仅手机端；桌面 #social-btn/#social-overlay 不动）。
   { id: 'conversation', tabId: null,   icon: 'message-circle',  zh: '会话',   en: 'Conversation' },
@@ -293,7 +293,7 @@ function buildSection(def) {
     // 详情页 = 仅返回键悬浮带。悬浮钮统一批（作者令 10-31 16:03）的几何
     // 口径（48px g2-fab 基准、左 16 / top 16+safe）由 mobileLayer.css 既有块
     // 承担，本壳只经工厂保证 DOM 结构同源。
-    const workbenchDetails = new Set([...HUB_ROWS.map((row) => row.page), 'me', ...SETTINGS_SUB.map((item) => item.id)]);
+    const workbenchDetails = new Set([...HUB_ROWS.map((row) => row.page), 'me', 'search', 'profile', ...SETTINGS_SUB.map((item) => item.id)]);
     const head = buildPanelPageHeader({
       label: workbenchDetails.has(def.id) ? tt(def.zh, def.en) : '',
       onBack: () => backOut(),
