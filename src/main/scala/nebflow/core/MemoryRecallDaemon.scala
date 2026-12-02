@@ -345,4 +345,15 @@ object MemoryRecallDaemon:
         IO.defer(loop)
     logger.debug("[memory-recall] daemon started") *> loop.start
   end spawn
+
+  /** 会话落盘/压缩后增量入库（秒级可检索；仅主/问答/桥接会话触发，不阻塞写入）。 */
+  def notifySessionChanged(sid: String): IO[Unit] =
+    if !Defaults.MemoryRecallEnabled then IO.unit
+    else
+      IO.blocking(RecallEngine.upsertSession(PathUtil.dataRoot, sid))
+        .handleErrorWith(e =>
+          logger.debug(s"[memory-recall] incremental upsert failed ($sid): ${Option(e.getMessage).getOrElse(e.toString)}")
+        )
+        .start
+        .void
 end MemoryRecallDaemon

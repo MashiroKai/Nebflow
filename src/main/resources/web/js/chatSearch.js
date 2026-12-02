@@ -696,7 +696,7 @@ function renderStaticLabels() {
   setFilterOptions('search-scope', [
     { value: 'current', label: t('search.scopeCurrent') },
     { value: 'all', label: t('search.scopeAll') }
-  ], 'current');
+  ], isMobileLayer() ? 'current' : 'all');
   setToolOptions([{ value: '', label: t('search.allTypes') }]);
   setFilterOptions('search-agent', [{ value: '', label: t('search.allAgents') }]);
   for (const tab of CONTENT_TABS) {
@@ -1610,6 +1610,11 @@ async function runStream() {
   const deadline = searchDeadline(ac, mySeq, statusEl, resultsEl);
 
   try {
+    if (!convScope && SEARCH_API_ENABLED) {
+      const anchorEnd = anchorDate ? anchorEndTs(anchorDate) : null;
+      const handled = await runSearchIndex('', scope, agentSel, ac, mySeq, statusEl, resultsEl, anchorEnd);
+      if (handled) return;
+    }
     let sessions;
     if (convScope) {
       // 3(b)：会话档 = 只搜当前会话（scope 隔离）。数据源 = 会话消息 API
@@ -1821,10 +1826,11 @@ function indexPageUrl(base, cursor) {
   });
   if (cursor) params.set('cursor', cursor);
   if (base.sid) params.set('sid', base.sid);
+  if (base.until) params.set('until', String(base.until));
   return `/api/search/chat?${params.toString()}`;
 }
 
-async function runSearchIndex(kw, scope, agentSel, ac, mySeq, statusEl, resultsEl) {
+async function runSearchIndex(kw, scope, agentSel, ac, mySeq, statusEl, resultsEl, until = null) {
   try {
     let sessions;
     let sessionNameById = new Map();
@@ -1853,7 +1859,7 @@ async function runSearchIndex(kw, scope, agentSel, ac, mySeq, statusEl, resultsE
     }
 
     const kinds = MEDIA_TABS.includes(currentTab) ? (TAB_KINDS[currentTab] || []) : SEARCH_KINDS_ALL;
-    const pages = { q: kw, kinds, sid: scope === 'current' ? (state.activeSessionId || '') : '' };
+    const pages = { q: kw, kinds, sid: scope === 'current' ? (state.activeSessionId || '') : '', until: until || 0 };
     const url = indexPageUrl(pages, '');
 
     // C6 条件请求：缓存凭证命中 ⇒ 带 If-None-Match，304 零重发。
@@ -1904,6 +1910,7 @@ function applyIndexResults(body, sessions, sessionNameById, mySeq, statusEl, res
   if (MEDIA_TABS.includes(currentTab)) {
     const entries = [];
     for (const h of hits) {
+      if (selectById('search-agent')?.value && !sessionNameById.has(h.sid)) continue;
       const extra = (h.extra && typeof h.extra === 'object') ? h.extra : {};
       const e = {
         ...extra,
@@ -1926,7 +1933,15 @@ function applyIndexResults(body, sessions, sessionNameById, mySeq, statusEl, res
       updateStatus();
       return true;
     }
-    streamSessions = sessions.map(s => {
+    const extraSids = [];
+    const knownSids = new Set(sessions.map(s => s.id));
+    for (const e of entries) {
+      if (!knownSids.has(e.sessionId)) {
+        knownSids.add(e.sessionId);
+        extraSids.push({ id: e.sessionId, name: e.sessionName || e.sessionId });
+      }
+    }
+    streamSessions = [...sessions, ...extraSids].map(s => {
       const mine = entries.filter(e => e.sessionId === s.id);
       return { id: s.id, name: s.name || s.id, all: [], view: mine, entries: mine,
                start: 0, end: mine.length, el: null, headerEl: null };
@@ -1947,8 +1962,10 @@ function applyIndexResults(body, sessions, sessionNameById, mySeq, statusEl, res
       selectById('search-tool')?.value || '');
   }
   const toolSel = activeToolFilter();
+  const hasAgentSel = !!(selectById('search-agent')?.value);
   const rows = [];
   for (const h of hits) {
+    if (hasAgentSel && !sessionNameById.has(h.sid)) continue;
     // kind 词汇对齐前端 messageKind（user|agent|ai|tool）——索引片只有
     // message|tool 两档，message 的角色由 extra.role 投影（adapter 同源）。
     const kind = h.kind === 'tool' ? 'tool' : ((h.extra && h.extra.role) || 'ai');
@@ -1987,7 +2004,15 @@ function applyIndexResults(body, sessions, sessionNameById, mySeq, statusEl, res
   }
 
   lastTotal = typeof body.total === 'number' ? body.total : rows.length;
-  streamSessions = sessions.map(s => {
+  const extraSids = [];
+  const knownSids = new Set(sessions.map(s => s.id));
+  for (const r of rows) {
+    if (!knownSids.has(r.sessionId)) {
+      knownSids.add(r.sessionId);
+      extraSids.push({ id: r.sessionId, name: r.sessionName || r.sessionId });
+    }
+  }
+  streamSessions = [...sessions, ...extraSids].map(s => {
     const view = rows.filter(r => r.sessionId === s.id);
     return {
       id: s.id, name: s.name || s.id, all: [], view,
