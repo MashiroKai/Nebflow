@@ -125,7 +125,7 @@ import {
   showDeleteFolderModal,
   initModals
 } from './modal.js';
-import { send, handleSlash, addFileAttachment, initInput, initGlobalFileDrop, injectUserMessage, enterAskMode, cancelAskMode, registerSkillCommands, drainMessageQueue, restoreQueue, takeRealUserTurn } from './input.js';import { saveMsg, loadMsgs, restoreFromStorage, mountHistoryPageChunked, captureHistoryAnchor, restoreHistoryAnchor, migrateLegacyIfNeeded, emergencyCacheCleanup, findLastRealMessage, saveAskMsgDedup } from './persistence.js';
+import { send, handleSlash, addFileAttachment, initInput, initGlobalFileDrop, injectUserMessage, enterAskMode, cancelAskMode, registerSkillCommands, drainMessageQueue, restoreQueue, takeRealUserTurn } from './input.js';import { saveMsg, loadMsgs, restoreFromStorage, mountHistoryPageChunked, captureHistoryAnchor, restoreHistoryAnchor, migrateLegacyIfNeeded, emergencyCacheCleanup, findLastRealMessage, saveAskMsgDedup, historyRowKey } from './persistence.js';
 import { initMicOrb } from './micOrb.js';
 // delegate 链真 provider（N1 刀3 · #1228 setSource 换源）：模块副作用 = setSource
 // 挂 liveSource + boot 首刷 + WS 触发防刷/重连对账。渲染面（taskList/delegateChainView
@@ -2312,7 +2312,32 @@ onMessage('historyPage', (msg, view) => {
     // 对象（chatView.js:175 / sidebar.js:2194）——守卫用对象**身份**比对
     // （数值比对在「新会话初载恰回同 offset」的窄竞态下会漏判）。
     const paginationAtStart = view.pagination;
-    mountHistoryPageChunked(msg.messages, { scrollAnchor: chat }, {
+    // cap 前裁去重（chat-scroll-dup 批 2026-12-02）：回放档顶格后任何追加都会
+    // **前裁最老行**（SessionStore.trimUiMessages takeRight）⇒ 索引窗口整体漂移
+    // ⇒ 后续补页窗口与已挂载行重叠 = 用户看见的历史行成对重复（wire 行无 id，
+    // 改前的 `offset >=` 数值守卫拦不住「不同 offset 的重叠窗口」）。修法 =
+    // 每视图**已挂载行键账本**（historyRowKey 稳定内容指纹；初载帧建基线，
+    // 见 historyReplay.js）：补页先过滤已挂载键。offset/hasMore **仍随服务端
+    // 窗口落账**（整页皆重也要前进，否则同窗重请求死循环）；被前裁出的行从
+    // 服务端消失 = 数据面真相，不在此补（回放档语义）。
+    const ledger = view.pagination.mountedKeys || (view.pagination.mountedKeys = new Set());
+    const fresh = [];
+    for (const m of (msg.messages || [])) {
+      const k = historyRowKey(m);
+      if (ledger.has(k)) continue;
+      ledger.add(k);
+      fresh.push(m);
+    }
+    if (!fresh.length) {
+      // 整页皆已挂载（裁移重叠）：窗口落账前进 + 放闸，无行可挂。
+      view.pagination.offset = msg.offset;
+      view.pagination.hasMore = msg.hasMore;
+      if (!view.pagination.hasMore) showHistoryEnd();
+      view.pagination.loading = false;
+      hideHistoryLoader();
+      return;
+    }
+    mountHistoryPageChunked(fresh, { scrollAnchor: chat }, {
       onBuilt: (container) => {
         // 中途被整替（resetPagination 换对象）⇒ 本页作废（行未挂载，整页弃置；
         // 已挂载行只会随 wipe 一起被清）。

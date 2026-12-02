@@ -1830,6 +1830,26 @@ function historyLayoutTop(el) {
 
 const historyAnchorSessions = new WeakMap();
 
+/**
+ * 历史行稳定指纹（chat-scroll-dup 批 2026-12-02）：分页去重账本的键。
+ * wire 历史行**无 id**（getHistoryPage 只回内容/索引），唯一稳定身份是内容——
+ * 取判别字段子集（类型 + 正文 + 时间戳 + 请求/作答 id + 引用 ref）拼键。
+ * 两个数据里逐字节相同的行会被并成一行：视觉不可分、真实数据里几乎不存在
+ * （时间戳同毫秒 + 正文同串），可接受窄边界（cap 前裁重叠复现见
+ * tests/chat-scroll-dup-repro.spec.mjs maincap 腿）。
+ */
+export function historyRowKey(m) {
+  if (!m || typeof m !== 'object') return String(m);
+  return [
+    m.type || '',
+    typeof m.text === 'string' ? m.text : (m.summary || m.question || m.content || ''),
+    m.timestamp || 0,
+    m.requestId || '',
+    m.answerOf || '',
+    (m.quote && m.quote.refMessageId) || '',
+  ].join('|');
+}
+
 // One observer and one current reading position per scrolling container.
 function watchHistoryPrepend(chat, page, anchor) {
   if (!anchor || typeof ResizeObserver === 'undefined') return () => {};

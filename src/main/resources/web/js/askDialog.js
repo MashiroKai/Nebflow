@@ -477,15 +477,26 @@ export function createAskDialog(cfg) {
       // ── 气泡穿入输入条批（作者令 2026-11-05 16:50）：气泡列盒底 = 输入条垂直中线。
       if (typeof ResizeObserver === 'function') {
         const measureUnder = () => {
-          // 下一帧再量：RO 回调可能落在「输入条刚插入、发送钮/字号还没落位」的那一拍。
           requestAnimationFrame(() => {
-            // ⚠ 必须用 offsetHeight（布局高度），不能用 getBoundingClientRect()：
-            // 位移腿（液态形变）会让 bbox 返回变换后的几何。
             if (panel.classList.contains('closed')) return;
+            // 列盒位移补偿（chat-scroll-dup 批 2026-12-02）：--ask-under 变化
+            // （输入条长高：busy 态按钮/textarea 自动长高）会连带列盒在 dock 里
+            // **整体位移**——实测流式回合中列盒下移 +26.8px（逐行 top 一致偏移、
+            // 行高零变化、scrollTop 零变化、无插入/移除）⇒ 上滑阅读的人看到全列
+            // 内容「跳一下」（作者现场「上滑的时候 消息会跳 不连贯」的几何面）。
+            // 修法：非贴底态先记列顶，写变量落定后量位移，按位移补偿 scrollTop
+            // （列下移 d ⇒ 行随之下移 d ⇒ scrollTop += d 把行拉回原视口位）；
+            // 贴底态维持原钉底（跟随几何由 settleCol/snapCol 单点管）。
+            const colTopBefore = col.getBoundingClientRect().top;
             const hh = inputRow.offsetHeight;
             if (hh > 0) panel.style.setProperty('--ask-under', (hh / 2).toFixed(2) + 'px');
             if (askPill) askPill.refresh();
-            if (colSnapped) col.scrollTop = col.scrollHeight;
+            if (colSnapped) { col.scrollTop = col.scrollHeight; return; }
+            requestAnimationFrame(() => {
+              if (!col.isConnected || panel.classList.contains('closed')) return;
+              const d = col.getBoundingClientRect().top - colTopBefore;
+              if (Math.abs(d) > 0.5 && !colSnapped && !dlg.colAtBottom()) col.scrollTop += d;
+            });
           });
         };
         measureUnder();
@@ -663,7 +674,12 @@ export function createAskDialog(cfg) {
         // 流式轮自成一轮 epoch（同 render：新轮结果落地前，旧轮的图片 pass 弃写）。
         renderImages(/** @type {HTMLElement} */ (node), nextMdEpoch());
       } else node.replaceChildren();
-      col.scrollTop = col.scrollHeight;
+      // 钉底跟随守卫（chat-scroll-dup 批 2026-12-02）：改前每 delta 无条件
+      // `col.scrollTop = col.scrollHeight` —— 用户上滑阅读时被逐帧拽回底部
+      // （作者现场「上滑的时候 消息会跳」的钉底面；代码路径已证，量测 A2 因
+      // mock 收口过快未入窗）。与 settleCol 同款判据：只在贴底跟随
+      // （colSnapped/贴底距离）时钉底；非跟随态留给 settleCol 的未读计数面。
+      if (dlg.colFollows()) col.scrollTop = col.scrollHeight;
     },
 
     // ── 贴底跟随 ──────────────────────────────────────────────────────────
