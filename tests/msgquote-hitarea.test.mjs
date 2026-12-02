@@ -210,7 +210,12 @@ test('.msg-token-fallback 同样 baseline＋外层 overflow 可见', () => {
 
 test('.msg-token-chip-text 内层承接省略号（r2 新 DOM，禁删）', () => {
   const body = ruleBody('.msg-token-chip-text');
-  assert.match(body, /display:\s*block/);
+  // merge-quote-chip 合入批 2026-12-02 对齐：r2 批探针⑤定案内层 display
+  // block→inline-block（Chromium 对「inline-block 外层＋block 内层」不按内层文字
+  // 基线对齐，内层 inline-block 与直接文字几何全等；作者拍板四象限截图即
+  // inline-block 终态）。本钉写于 block 时代未随终态更新——对齐为 inline-block，
+  // 钉的意图（内层盒承接 max-width/overflow/ellipsis/nowrap 四件）不变。
+  assert.match(body, /display:\s*inline-block/);
   assert.match(body, /max-width:\s*100%/, '窄屏 375×812 超宽短名仍受气泡宽约束');
   assert.match(body, /overflow:\s*hidden/);
   assert.match(body, /text-overflow:\s*ellipsis/);
