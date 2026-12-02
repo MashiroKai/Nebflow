@@ -1,5 +1,6 @@
 package nebflow.shared
 
+import cats.effect.IO
 import io.circe.Json
 import io.circe.syntax.*
 
@@ -177,5 +178,52 @@ object DiskWatermark:
 
   /** 进程级单例（60 秒拍装配点 / 写闸读面共用；探测目录 = 数据根）。 */
   lazy val current: DiskWatermark = new DiskWatermark(() => System.currentTimeMillis(), Some(PathUtil.dataRoot))
+
+  // ── 60 秒周期拍（方案稿 4.4 A 行「启动与周期（60 秒）读数据根可用空间」）────────
+
+  private val logger = NebflowLogger.forName("nebflow.shared.disk-watermark")
+
+  /**
+   * 一拍探测 + 迁移日志：进入低态 WARN（点名写闸后果 + 关闸回滚键）、恢复 INFO、
+   * 持续低态每 10 分钟重申一行（可见性不断流，又不逐拍刷屏）。探测失败 = fail-open
+   * 不判低，但**保留一行** INFO（防「探测腿死了闸就静默」）。
+   */
+  @volatile private var beatCount: Long = 0L
+  def beat(): IO[Unit] =
+    IO {
+      val dir = PathUtil.dataRoot
+      val cfg = watermarkGbFromConfig(Config.readConfigJson())
+      val prev = current.stateSnapshot
+      val next = current.evaluate(cfg, totalBytes(dir), freeBytes(dir))
+      beatCount += 1L
+      def fmtGb(b: Option[Long]): String = b.map(v => f"${v / (1024.0 * 1024 * 1024)}%.1fG").getOrElse("?")
+      (prev.low, next.low) match
+        case (false, true) =>
+          logger.warn(
+            s"[disk-watermark] data root BELOW watermark: free=${fmtGb(next.freeBytes)} ≤ " +
+              s"watermark=${fmtGb(next.watermarkBytes)} — new attachment uploads paused (existing writes unaffected); " +
+              s"rollback key: disk.watermarkGb=0"
+          )
+        case (true, false) =>
+          logger.info(
+            s"[disk-watermark] data root recovered: free=${fmtGb(next.freeBytes)} > watermark=${fmtGb(next.watermarkBytes)} — upload gate open"
+          )
+        case (true, true) if beatCount % 10L == 0L =>
+          logger.warn(
+            s"[disk-watermark] still below watermark (low since ${next.lowSinceMs.getOrElse(0L)}): " +
+              s"free=${fmtGb(next.freeBytes)} — upload gate stays paused"
+          )
+        case (_, _) if next.freeBytes.isEmpty && beatCount % 10L == 0L =>
+          logger.info("[disk-watermark] free-space probe failed (fail-open: gate open) — probe unavailable")
+        case (_, _) => ()
+    }
+
+  /** 周期腿（EvidenceTempSweep 同形：首拍后一个 interval；调用方 `.start`）。 */
+  def launch(interval: scala.concurrent.duration.FiniteDuration): IO[Unit] =
+    def loop: IO[Unit] =
+      IO.sleep(interval) *> beat().handleErrorWith(e =>
+        logger.warn(s"[disk-watermark] periodic beat failed: ${e.getMessage}")
+      ) *> IO.defer(loop)
+    loop
 
 end DiskWatermark
