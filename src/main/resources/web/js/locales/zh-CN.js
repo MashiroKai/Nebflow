@@ -741,6 +741,7 @@ export default {
   'browserWatch.statusTakingOver': '接管中',
   'browserWatch.bridge': '接入接管',
   'browserWatch.streamError': '画面流启动失败；可稍后从面板重开围观',
+  'browserWatch.statusRestartGap': '画面断开：引擎重启，围观票与订阅已失效——请回面板重新打开围观',
   // BU watch-entry batch · branch 2 (2026-12-02, design §2): panel row watch button.
   // watchTip 三态 tooltip（无会话禁用态 / 正常 / 接管中）；watchTicketError = 索票
   // 被引擎拒绝时的如实 toast（不伪装成签）。

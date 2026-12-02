@@ -14,7 +14,7 @@
         "src/main/resources/web/css/chat.css"
       ],
       "tests": [
-        {"path": "tests/bu-watchviewer.spec.mjs", "name": "W1 (A4 前端半) 围观签只读解剖：画面台/状态行/缩放在场，输入族全缺席"}
+        {"path": "tests/bu-watchviewer.spec.mjs", "name": "W1 (A4 前端半) 围观签只读解剖：无围观中文字/共享缩放胶囊/安全区/输入族全缺席"}
       ]
     },
     {
@@ -36,7 +36,7 @@
         "src/main/resources/web/js/locales/en.js"
       ],
       "tests": [
-        {"path": "tests/bu-watchviewer.spec.mjs", "name": "W3+W4 (A5) 桥两态与索票链一致"}
+        {"path": "tests/bu-watchviewer.spec.mjs", "name": "W3+W4 (A5) 桥两态（手形圆钮 + aria/title）与索票链一致"}
       ]
     },
     {

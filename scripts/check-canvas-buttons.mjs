@@ -18,6 +18,7 @@ for (const [file, patterns] of Object.entries({
   'js/askDock.js': ['ask-fab', 'ask-fab note-fab'],
   'js/canvas.js': ['deck-fab g2-fab', 'g2-fab canvas-button', 'canvas-pop-btn', 'canvas-refback-btn', 'deck-card-pop', 'canvas-merge-btn'],
   'js/mobile/navController.js': ['mf-cv-close g2-fab', 'mf-cv-stack g2-fab', 'mf-cv-star canvas-button'],
+  'js/viewers/browserTakeover.js': ['nf-watch-bridge', 'takeover-more', 'takeover-finish'],
 })) {
   const src = read(file);
   for (const name of patterns) {
@@ -122,6 +123,7 @@ const REGISTERED_FAMILIES = [
   'epub-nav-btn', 'epub-toc-item', 'epub-menu-btn', 'epub-anno-swatch', 'xlsx-sheet-tab',
   'g2-fab', 'ask-fab', 'note-fab',
   'lt-btn', 'viewer-retry-btn', 'nf-frame-nav-back', 'glass-control', 'mf-cv-close', 'mf-cv-stack', 'mf-cv-star',
+  'nf-watch-bridge', 'takeover-more', 'takeover-finish',
 ];
 const jsFiles = [...readdirSync(join(web, 'js')).filter(f => f.endsWith('.js')).map(f => `js/${f}`),
   ...readdirSync(join(web, 'js', 'viewers')).filter(f => f.endsWith('.js')).map(f => `js/viewers/${f}`),
