@@ -8,6 +8,44 @@
 - Portal 压缩降流量 B2/B3/B4（契约 v1.4 增量）：`body_frame` 加可选 `enc`（none|gzip，缺省缺字段＝none，旧帧逐字节不变；v2 协商＋请求方 `x-neblink-body-enc: gzip` 声明双门控才压，类型表＋512B 小帧门＋4MiB 发送/解压同钳帽）；`relay_response` 输出压缩通道（请求方 `relay_request.params` 声明 `respEnc: "gzip"`，应答方达标才把 output 换成 `NEBGZ1:` 标记形态，16MiB 帽，解码失败按协议错整请求报错）；面板解码模块 `portalEnc.js`（DecompressionStream 解 gzip 帧循环＋同帽同纪律，能力缺失即不声明、面板照常工作）。向量文件升 v1.4（v1.3 的 50 条逐字节保头＋4 条 body_frame enc 向量）；今天线上 relay echo 门未放开 ⇒ 全链行为与历史逐字一致、零流量变化。
 
 
+## 2026.12.02-beta.2
+
+### 修复
+
+- **NebLink 中继隧道稳定性修复**（`bug/neblink-relay-rc` → `47a592563`）：
+  - 控制帧优先发送、心跳经发送出口串行化，避免并发写帧交错或阻塞控制面。
+  - 死信重放增加节流控制，防止重连恢复期发生重放自激。
+- **配置快照容错恢复与 Windows ACL 自锁修复**（`bug/config-acl-selflock` → `be5f65728`）：
+  - `ConfigSnapshot` 逐文件容错恢复，避免将不可读的配置文件误判为损坏而触发整套覆盖或拒绝启动。
+  - `CredentialFileAcl` 在 Windows 文件所有者为 `Administrators` 时保留当前交互式用户的访问权限，防止高权/普通权切换后配置与凭据文件自锁不可读。
+  - `GatewayMain` 启动阶段对配置快照与权限自愈链路做防锁护栏。
+- **Windows 启动脚本编码修复与 CLI 控制台出口统一**（`bug/windows-launcher-encoding` → `b07a9b9c2`）：
+  - 安装器与 `stand.ps1`/`stand.cmd` 内联模板固定 `-Dstdout.encoding=UTF-8` / `-Dstderr.encoding=UTF-8` 并正确引号转义。
+  - 统一 `CliConsole` 控制台输出回退路径，新增 `LauncherRefresh` 自动刷新已安装启动脚本，解决 Windows 中文乱码。
+- **Windows 计划任务与重启彻底无窗化**（`bug/no-console-window` → `a6005924f`）：
+  - 统一经 `WindowlessTaskAction` 无窗出口创建 Windows 计划任务与重启助手，修复 `stand restart` 触发 `schtasks` 报错。
+  - 新增 `check-windowless-win` 静态闸与规则文档约束，阻断退回弹窗调用。
+
+### 改进
+
+- **Desktop Control（CU）阶段 2 收尾与权限分级**（`feat/cu-stage2-p2-longtail` → `9c2eb8cdf`、`feat/cu-allow-all` → `66e6f0418`）：
+  - 新增 P2 长尾写类管理面接口（`/api/desktop-write/{status,kill,unlock}` 全局/会话急停与熔断计数解锁）与桌面录制两动词 `desktop_record` / `desktop_record_stop`。
+  - 新增两档 `AllowAll` 模式用于 CU 写类动词全部放行（默认关闭）。
+- **工程质量基线清理**：
+  - 全树 `scalafmt` 债务清偿（`c5ad43afe`、`6b9a3cc47`），`scalafmtCheckAll` 恢复通过。
+
+### 已知问题
+
+- `NodeBgReclaimSpec.R1` 在 `H_final2`（`47a592563`）单跑两轮均红（取消节点后带存活后台任务的会话未在销毁窗口到期后被回收），H1 通过，根因在查。
+- Windows 上 `nebflow.cli.RestartCommandSpec` 两条用例卡在按命令行查进程那一步、各超时一次（H1 与 `H_final2` 均复现，已对称排除并单独留证）。
+- `PluginSourceInstallSpec` 4 项 git 腿用例在本地直连境外仓库不通环境下与 H1 同因同红。
+- `script-tests` 中 2 项浏览器级测试（`portalEnc.js` 面板解码闸、`md` 长图腿）因隔离工作树未安装 playwright 而跳过（未跑）。
+- 云 CI 打包作业保持 FROZEN（本地构建为权威产物），本版由发布负责人手动发布。
+- 磁盘 B 档（低水位主动清理）未裁，本版只落 A 档告警＋写闸。
+- 浏览器 E2E 在本机以 `chrome-headless-shell` 兼容执行（headed 浏览器 re-exec 环境面）；手机端中继自愈实机验证留作者。
+- `scala-layers` 两处环边（`shared→net` 单池合一、`net→shared` 0b 观测面）具名登记豁免，待阶段 4 退役。
+
+
 ## 2026.12.02-beta.1
 
 ### 界面
