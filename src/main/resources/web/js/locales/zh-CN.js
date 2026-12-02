@@ -1781,6 +1781,10 @@ export default {
   'chat.cancel': '取消',
   'chat.allow': '允许',
   'chat.deny': '拒绝',
+  // 写类确认卡（cu-write-card 批 2026-12-02 · 样张作者 01:58 认可）：
+  // 问句按动词派生；允许键「允许执行」——写类是系统级动作，泛「允许」不足说明批的是什么。
+  'chat.allowToolWrite': '允许这次桌面{action}吗？',
+  'chat.allowExecute': '允许执行',
   // cardguard（作者裁定 2026-09-17 · #687①）：含卡片哨兵的工具结果不再以 <pre>
   // 兜底渲染原文 ⇒ 走卡片路径，提取失败时显示本占位（🔴 原文不进 DOM）。
   'chat.toolCardUnavailable': '卡片内容不可用（未渲染原始数据）',
@@ -1811,6 +1815,22 @@ export default {
   'perm.detail.realdiff.title': '文件实际 diff（弹卡当刻预演）',
   'perm.detail.realdiff.newFile': '新文件（全部为新增，共 {lines} 行）',
   'perm.detail.realdiff.unavailable': '无法预演文件实际 diff：',
+  // 写类卡事实位（cu-write-card 批）：摘要说明 / 门控行 / scope 行 / 卡尾宿主前置校验注。
+  // 键入/按键的值本体永不上卡（引擎 actionSummary 与前端兜底同规：只有计数）。
+  'perm.detail.write.summaryNote': '动作摘要（参数经凭据遮蔽；敏感值整段 ***，不上卡）',
+  'perm.detail.write.gateLabel': '写类门控 · 逐条确认',
+  'perm.detail.write.count': '本会话第 {n} 次 / 熔断上限 {limit} 次',
+  'perm.detail.write.action.type': '键入',
+  'perm.detail.write.action.click': '点击',
+  'perm.detail.write.action.key': '按键',
+  'perm.detail.write.action.scroll': '滚动',
+  'perm.detail.write.action.focus': '聚焦',
+  'perm.detail.write.timeoutNote': '{sec}s 未决自动拒绝',
+  'perm.detail.write.hostNote': '宿主名单命中永不弹卡直接拒绝',
+  'perm.detail.write.footNote': '⚠ 目标窗口由宿主名单前置校验；命中密码框 / 支付 / 系统设置禁区时本卡不会出现，动作直接拒绝并落账。',
+  'perm.detail.write.chars': '（{n} 字符 · 摘要脱敏）',
+  'perm.detail.write.keys': '（{n} 键 · 摘要脱敏）',
+  'perm.detail.write.focusLine': '窗口内当前焦点控件',
   'chat.permUpgradeAutoEdits': '允许并切换到编辑放行',
   'chat.permUpgradeAutoEditsDesc': '全局档位改为编辑放行：所有会话生效，重启后仍生效',
   'chat.permUpgradeAutoAll': '允许并切换到全部放行',
