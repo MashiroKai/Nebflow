@@ -147,9 +147,15 @@ object BrowserSessions:
     val h = ProcessHandle.of(pid)
     if h.isPresent then h.get.info().command().orElse("") else ""
 
-  /** 会话在线 = 记录的 pid 仍活着（若记录了）且 CDP 端口可达。 */
+  /**
+   * 会话在线 = CDP 端口可达（端口即真相）。本机实测（BU P2 支2 门控 E2E，Edge 158）：
+   * Chromium 系浏览器起动后会自重启换主进程——launcher pid 退出、子进程按原命令行接管
+   * 同一调试端口；旧 pidAlive 判据因此把活会话误判为死，ensure 随即对同一 profile 重起：
+   * 新进程把参数委托给在跑实例后退出，新端口永不绑定，动词恒「30 秒未就绪」。
+   * pid 仍作为 close 的 SIGTERM 防误杀护栏保留（那里另有命令行核验），在线判定不再依赖它。
+   */
   private def isLive(rec: BrowserRecord): Boolean =
-    rec.pid.forall(pidAlive) && CdpConnection.cdpAlive(rec.port)
+    CdpConnection.cdpAlive(rec.port)
 
   private def waitUntil(timeoutMs: Long)(cond: => Boolean): Boolean =
     val deadline = System.currentTimeMillis + timeoutMs
@@ -849,6 +855,137 @@ object BrowserSessions:
       closeHandle(name)
     val left = CdpConnection.pageTargets(rec.port).size
     s"closed tab $tabId; tabs_left=$left"
+  }
+
+  // ── 录制（BU P2：CDP screencast → WebM，任务回放存证） ──────────────
+
+  private val recordings = new ConcurrentHashMap[String, RecordingSession]()
+
+  private def recordingsRoot(home: Path): Path = home.resolve("recordings")
+
+  /** ffmpeg 探测（fail-fast）：`-version` 跑通才算可用；缺席/起不来显式报错（不空跑）。 */
+  private def requireFfmpeg(): Path =
+    val exe = BrowserRecording.ffmpegExecutable(k => sys.env.get(k), System.getProperty("os.name")).getOrElse(Paths.get("ffmpeg"))
+    val pb = new ProcessBuilder(List(exe.toString, "-version").asJava)
+      .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+      .redirectError(ProcessBuilder.Redirect.DISCARD)
+    val proc =
+      try pb.start()
+      catch case scala.util.control.NonFatal(_) => throw new IllegalStateException(BrowserRecording.NoEncoderMsg)
+    if !proc.waitFor(10, java.util.concurrent.TimeUnit.SECONDS) then
+      proc.destroyForcibly()
+      throw new IllegalStateException(BrowserRecording.NoEncoderMsg)
+    if proc.exitValue() != 0 then throw new IllegalStateException(BrowserRecording.NoEncoderMsg)
+    exe
+
+  /** ffmpeg 编码：JPEG 帧序经 stdin image2pipe → libvpx WebM。进程 120s 预算。 */
+  private def ffmpegEncode(frames: List[Path], out: Path): Unit =
+    val exe = BrowserRecording.ffmpegExecutable(k => sys.env.get(k), System.getProperty("os.name")).getOrElse(Paths.get("ffmpeg"))
+    val pb = new ProcessBuilder((List(exe.toString) ++ BrowserRecording.ffmpegArgs(out)).asJava)
+      .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+      .redirectError(ProcessBuilder.Redirect.DISCARD)
+    val proc = pb.start()
+    try
+      val in = proc.getOutputStream
+      frames.foreach(f => Files.copy(f, in))
+      in.close()
+      if !proc.waitFor(120, java.util.concurrent.TimeUnit.SECONDS) then
+        proc.destroyForcibly()
+        throw new IllegalStateException("WebM 编码超时（ffmpeg 120s 预算）。")
+      if proc.exitValue() != 0 then throw new IllegalStateException(s"WebM 编码失败（ffmpeg exit=${proc.exitValue()}）。")
+    finally if proc.isAlive then proc.destroyForcibly()
+
+  /**
+   * browser_record_start：起录会话活动页签（CDP screencast jpeg，损伤驱动出帧）。单会话单
+   * 录制；编码器 `-version` fail-fast；帧帽到达内部停流（回执注记 capped）；崩溃残留帧目录
+   * （>1h）起录时惰性清扫。录制态只在内存（重启即失，同池态口径）。
+   */
+  def recordStart(name: String, home: Path = homeRoot()): String = takeoverRegistry.withVerb(name) {
+    if recordings.containsKey(name) then throw new IllegalStateException(BrowserRecording.alreadyRecordingMsg(name))
+    val h = ensure(name, home)
+    requireFfmpeg()
+    val root = recordingsRoot(home)
+    Files.createDirectories(root)
+    BrowserRecording.sweepStale(root, System.currentTimeMillis(), 3600_000L)
+    val dir = root.resolve(s"$name-${stamp()}")
+    Files.createDirectories(dir)
+    val conn = CdpConnection.connect(h.page.url)
+    conn.send("Page.enable")
+    val buffer = new RecordingBuffer
+    val rec = new RecordingSession(conn, dir, System.currentTimeMillis(), buffer)
+    val unsub: () => Unit = conn.subscribe("Page.screencastFrame") { params =>
+      try
+        BrowserRecording.parseScreencastFrame(params).foreach { f =>
+          buffer.offer(f.sessionId, f.dataBase64)
+          rec.executor.execute(() => rec.drain())
+        }
+      catch case scala.util.control.NonFatal(e) =>
+        if rec.failed.isEmpty then rec.failed = Some(Option(e.getMessage).getOrElse(e.getClass.getSimpleName))
+    }
+    try conn.send("Page.startScreencast", BrowserRecording.startScreencastParams)
+    catch
+      case e: Throwable =>
+        unsub()
+        rec.executor.shutdown()
+        conn.close()
+        BrowserRecording.deleteTree(dir)
+        throw e
+    recordings.put(name, rec)
+    Json.obj("session" -> name.asJson, "state" -> "recording".asJson, "frame_cap" -> BrowserRecording.MaxFrames.asJson).spaces2
+  }
+
+  /**
+   * browser_record_stop：停流→排空→ffmpeg image2pipe→libvpx WebM→stand-evidence 批次
+   * （evidenceCopy；批次失败路径也 finish 防滞留）。任何失败路径都清帧目录——不留半成品。
+   * 无帧/编码失败/画面流中断显式报错（不产空视频、不误报成功）；副本失败时原件移至
+   * recordings 根留存并在回执注记。
+   */
+  def recordStop(name: String, home: Path = homeRoot()): String = takeoverRegistry.withVerb(name) {
+    val rec = Option(recordings.remove(name)).getOrElse(
+      throw new IllegalStateException(s"会话 '$name' 没有进行中的录制。")
+    )
+    val startedAt = rec.startedAtMs
+    try
+      scala.util.Try(rec.conn.send("Page.stopScreencast", Json.obj()))
+      rec.conn.close()
+      rec.executor.shutdown()
+      rec.executor.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)
+      rec.failed.foreach { f =>
+        BrowserRecording.deleteTree(rec.dir)
+        throw new IllegalStateException(s"录制失败（画面流中断）：$f。未产出 WebM。")
+      }
+      val frames =
+        val st = Files.list(rec.dir)
+        try
+          st.iterator.asScala.toList
+            .filter(p => p.getFileName.toString.endsWith(".jpg"))
+            .sortBy(_.getFileName.toString)
+        finally st.close()
+      if frames.isEmpty then
+        BrowserRecording.deleteTree(rec.dir)
+        throw new IllegalStateException("录制无帧（录制期间页面无任何画面变化）——未产出 WebM。")
+      val pad = BrowserRecording.padFrames(frames.size)
+      val ordered = frames ++ frames.take(pad)
+      val webm = rec.dir.resolve("recording.webm")
+      ffmpegEncode(ordered, webm)
+      val bytes = Files.size(webm)
+      val durationMs = System.currentTimeMillis - startedAt
+      val artifact = s"$name-${stamp()}.webm"
+      BrowserEvidence.evidenceCopy("recording", webm, artifact) match
+        case Some(ev) =>
+          BrowserRecording.deleteTree(rec.dir)
+          BrowserRecording.receipt(name, ev.toAbsolutePath.toString, frames.size, durationMs, bytes, rec.capped, "").spaces2
+        case None =>
+          val kept = recordingsRoot(home).resolve(artifact)
+          Files.move(webm, kept, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+          BrowserRecording.deleteTree(rec.dir)
+          BrowserRecording
+            .receipt(name, kept.toAbsolutePath.toString, frames.size, durationMs, bytes, rec.capped, "evidence 副本失败；原件留存于回执路径")
+            .spaces2
+    catch
+      case e: Throwable =>
+        BrowserRecording.deleteTree(rec.dir)
+        throw e
   }
 
   /**
