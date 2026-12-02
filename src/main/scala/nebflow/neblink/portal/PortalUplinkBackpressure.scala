@@ -307,18 +307,34 @@ object PortalUplinkDeadLetter:
    * `send` 抛异常按失败处理（一件炸不拖垮其余——继续补后面的件）。
    */
   def drain(send: Entry => IO[Unit]): IO[DrainReport] =
+    drainBatched(batchSize = Int.MaxValue, batchPause = scala.concurrent.duration.Duration.Zero)(send)
+
+  /**
+   * 按入队序分批节流补投死信（防重连首拍自激）：每批最多 `batchSize` 条，
+   * 批间停顿 `batchPause`；单件成功即出队，失败留盘并递增 attempts。
+   */
+  def drainBatched(batchSize: Int, batchPause: scala.concurrent.duration.FiniteDuration)(
+    send: Entry => IO[Unit]
+  ): IO[DrainReport] =
     pending.flatMap { entries =>
-      entries.foldLeft(IO.pure(DrainReport())) { (acc, e) =>
+      val batches = entries.grouped(math.max(1, batchSize)).toList
+      batches.zipWithIndex.foldLeft(IO.pure(DrainReport())) { case (acc, (batch, idx)) =>
         acc.flatMap { report =>
-          send(e).attempt
-            .flatMap {
-              case Right(_) =>
-                delivered(e.id).as(report.copy(replayed = report.replayed :+ e.id))
-              case Left(t) =>
-                bumpAttempt(e).as(
-                  report.copy(kept = report.kept :+ (e.id, Option(t.getMessage).getOrElse(t.getClass.getSimpleName)))
-                )
+          val pause =
+            if idx > 0 && batchPause > scala.concurrent.duration.Duration.Zero then IO.sleep(batchPause)
+            else IO.unit
+          pause *> batch.foldLeft(IO.pure(report)) { (bAcc, e) =>
+            bAcc.flatMap { r =>
+              send(e).attempt.flatMap {
+                case Right(_) =>
+                  delivered(e.id).as(r.copy(replayed = r.replayed :+ e.id))
+                case Left(t) =>
+                  bumpAttempt(e).as(
+                    r.copy(kept = r.kept :+ (e.id, Option(t.getMessage).getOrElse(t.getClass.getSimpleName)))
+                  )
+              }
             }
+          }
         }
       }
     }
