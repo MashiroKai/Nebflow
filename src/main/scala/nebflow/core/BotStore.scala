@@ -42,6 +42,7 @@ case class BotRecord(
   avatar: BotAvatar = BotAvatar(),
   intro: String = "",
   plugins: List[String] = Nil,
+  modelRef: Option[String] = None,
   sessionId: String = "",
   createdAt: Long,
   updatedAt: Long
@@ -55,6 +56,7 @@ object BotRecord:
       "avatar" -> b.avatar.asJson,
       "intro" -> b.intro.asJson,
       "plugins" -> b.plugins.asJson,
+      "modelRef" -> b.modelRef.asJson,
       "sessionId" -> b.sessionId.asJson,
       "createdAt" -> b.createdAt.asJson,
       "updatedAt" -> b.updatedAt.asJson
@@ -68,10 +70,11 @@ object BotRecord:
       avatar <- c.downField("avatar").as[Option[BotAvatar]].map(_.getOrElse(BotAvatar()))
       intro <- c.downField("intro").as[Option[String]].map(_.getOrElse(""))
       plugins <- c.downField("plugins").as[Option[List[String]]].map(_.getOrElse(Nil))
+      modelRef <- c.downField("modelRef").as[Option[String]].map(_.map(_.trim).filter(_.nonEmpty))
       sessionId <- c.downField("sessionId").as[Option[String]].map(_.map(_.trim).filter(_.nonEmpty).getOrElse(s"bot-sess-$id"))
       createdAt <- c.downField("createdAt").as[Option[Long]].map(_.getOrElse(0L))
       updatedAt <- c.downField("updatedAt").as[Option[Long]].map(_.getOrElse(createdAt))
-    yield BotRecord(id, name, avatar, intro, plugins, sessionId, createdAt, updatedAt)
+    yield BotRecord(id, name, avatar, intro, plugins, modelRef, sessionId, createdAt, updatedAt)
   }
 
 final class BotStore(storeFile: => os.Path):
@@ -106,11 +109,17 @@ final class BotStore(storeFile: => os.Path):
   def get(id: String): IO[Option[BotRecord]] =
     list.map(_.find(_.id == id))
 
+  def findBySessionId(sessionId: String): IO[Option[BotRecord]] =
+    val clean = sessionId.trim
+    if clean.isEmpty then IO.pure(None)
+    else list.map(_.find(_.sessionId == clean))
+
   def create(
     name: String,
     avatar: BotAvatar = BotAvatar(),
     intro: String = "",
     plugins: List[String] = Nil,
+    modelRef: Option[String] = None,
     sessionId: Option[String] = None
   ): IO[Either[String, BotRecord]] =
     val cleanName = name.trim
@@ -123,12 +132,14 @@ final class BotStore(storeFile: => os.Path):
           val id = s"bot-${UUID.randomUUID().toString.take(8)}"
           val resolvedSessionId = sessionId.map(_.trim).filter(_.nonEmpty).getOrElse(s"bot-sess-$id")
           val cleanPlugins = plugins.map(_.trim).filter(_.nonEmpty).distinct
+          val cleanModelRef = modelRef.map(_.trim).filter(_.nonEmpty)
           val record = BotRecord(
             id = id,
             name = cleanName,
             avatar = avatar,
             intro = intro.trim,
             plugins = cleanPlugins,
+            modelRef = cleanModelRef,
             sessionId = resolvedSessionId,
             createdAt = now,
             updatedAt = now
@@ -144,7 +155,8 @@ final class BotStore(storeFile: => os.Path):
     name: Option[String] = None,
     avatar: Option[BotAvatar] = None,
     intro: Option[String] = None,
-    plugins: Option[List[String]] = None
+    plugins: Option[List[String]] = None,
+    modelRef: Option[Option[String]] = None
   ): IO[Either[String, BotRecord]] =
     IO.blocking {
       ioLock.lock()
@@ -157,11 +169,13 @@ final class BotStore(storeFile: => os.Path):
             val nextAvatar = avatar.getOrElse(cur.avatar)
             val nextIntro = intro.map(_.trim).getOrElse(cur.intro)
             val nextPlugins = plugins.map(_.map(_.trim).filter(_.nonEmpty).distinct).getOrElse(cur.plugins)
+            val nextModelRef = modelRef.map(_.map(_.trim).filter(_.nonEmpty)).getOrElse(cur.modelRef)
             val updated = cur.copy(
               name = nextName,
               avatar = nextAvatar,
               intro = nextIntro,
               plugins = nextPlugins,
+              modelRef = nextModelRef,
               updatedAt = System.currentTimeMillis()
             )
             writeAllSync(existing.map(b => if b.id == id then updated else b))

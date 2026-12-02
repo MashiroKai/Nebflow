@@ -2,6 +2,7 @@ import { authHeaders } from './flowHelpers.js';
 import state from './state.js';
 import { sendWs } from './ws.js';
 import { resetChatForActiveSession } from './sidebar.js';
+import { flipAvatarToAgent, restoreAvatarAccountFace } from './activityBar.js';
 
 export const BOT_AVATAR_COLORS = [
   '#6366f1',
@@ -110,16 +111,46 @@ export async function fetchBots() {
   return Array.isArray(data.bots) ? data.bots : [];
 }
 
-export async function createBot({ name, avatar, intro, plugins = [] }) {
+export async function createBot({ name, avatar, intro, plugins = [], modelRef = null }) {
   const res = await fetch('/api/bots', {
     method: 'POST',
     credentials: 'same-origin',
     headers: apiHeaders(true),
-    body: JSON.stringify({ name, avatar, intro, plugins }),
+    body: JSON.stringify({ name, avatar, intro, plugins, modelRef: modelRef || null }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data.bot;
+}
+
+export async function fetchAvailableModels() {
+  try {
+    const res = await fetch('/api/models', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data.models) ? data.models : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchAvailablePlugins() {
+  try {
+    const res = await fetch('/api/plugins', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data.plugins) ? data.plugins : [];
+  } catch {
+    return [];
+  }
 }
 
 export async function deleteBot(id) {
@@ -245,14 +276,87 @@ export function openCreateBotModal({ onCreated } = {}) {
   introField.className = 'bot-field';
   const introLabel = document.createElement('label');
   introLabel.className = 'bot-field-label';
-  introLabel.textContent = '一句话介绍';
+  introLabel.textContent = '人设 / 介绍';
   const introInput = document.createElement('input');
   introInput.className = 'bot-input';
   introInput.type = 'text';
-  introInput.placeholder = '例如：帮我整理并起草邮件';
-  introInput.maxLength = 120;
+  introInput.placeholder = '例如：你是日程小助手，只回答日程相关问题…';
+  introInput.maxLength = 300;
   introField.append(introLabel, introInput);
   modal.appendChild(introField);
+
+  // Model field
+  const modelField = document.createElement('div');
+  modelField.className = 'bot-field';
+  const modelLabel = document.createElement('label');
+  modelLabel.className = 'bot-field-label';
+  modelLabel.textContent = '模型（可选）';
+  const modelSelect = document.createElement('select');
+  modelSelect.className = 'bot-input bot-select';
+  const defaultOpt = document.createElement('option');
+  defaultOpt.value = '';
+  defaultOpt.textContent = '跟随全局默认';
+  modelSelect.appendChild(defaultOpt);
+  modelField.append(modelLabel, modelSelect);
+  modal.appendChild(modelField);
+
+  // Plugins authorization field
+  const pluginsField = document.createElement('div');
+  pluginsField.className = 'bot-field';
+  const pluginsLabel = document.createElement('span');
+  pluginsLabel.className = 'bot-field-label';
+  pluginsLabel.textContent = '授权插件（默认零工具，仅开放勾选能力）';
+  const pluginsList = document.createElement('div');
+  pluginsList.className = 'bot-plugin-picker';
+  pluginsList.textContent = '加载插件列表中…';
+  pluginsField.append(pluginsLabel, pluginsList);
+  modal.appendChild(pluginsField);
+
+  const selectedPlugins = new Set();
+  void fetchAvailableModels().then((models) => {
+    for (const m of models) {
+      if (!m || !m.ref) continue;
+      const opt = document.createElement('option');
+      opt.value = m.ref;
+      opt.textContent = m.label ? `${m.label} (${m.ref})` : m.ref;
+      modelSelect.appendChild(opt);
+    }
+  });
+  void fetchAvailablePlugins().then((plugins) => {
+    pluginsList.innerHTML = '';
+    if (!plugins.length) {
+      const empty = document.createElement('div');
+      empty.className = 'bot-plugin-empty';
+      empty.textContent = '暂无已安装插件（默认无任何工具）';
+      pluginsList.appendChild(empty);
+      return;
+    }
+    for (const p of plugins) {
+      if (!p || !p.name) continue;
+      const item = document.createElement('label');
+      item.className = 'bot-plugin-item';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.value = p.name;
+      cb.addEventListener('change', () => {
+        if (cb.checked) selectedPlugins.add(p.name);
+        else selectedPlugins.delete(p.name);
+      });
+      const textWrap = document.createElement('span');
+      textWrap.className = 'bot-plugin-item-text';
+      const pname = document.createElement('strong');
+      pname.textContent = p.name;
+      textWrap.appendChild(pname);
+      if (p.description) {
+        const pdesc = document.createElement('span');
+        pdesc.className = 'bot-plugin-item-desc';
+        pdesc.textContent = p.description;
+        textWrap.appendChild(pdesc);
+      }
+      item.append(cb, textWrap);
+      pluginsList.appendChild(item);
+    }
+  });
 
   const errEl = document.createElement('div');
   errEl.className = 'bot-modal-error';
@@ -293,12 +397,12 @@ export function openCreateBotModal({ onCreated } = {}) {
     submitBtn.disabled = true;
     try {
       const pattern = grid.map((row) => row.map((v) => (v ? '1' : '0')).join(''));
-      // P0 reserves plugins: [] data slot without plugin picker UI
       const bot = await createBot({
         name,
         avatar: { color, pattern },
         intro: introInput.value.trim(),
-        plugins: [],
+        plugins: Array.from(selectedPlugins),
+        modelRef: modelSelect.value.trim() || null,
       });
       close();
       window.dispatchEvent(new CustomEvent('bot-list-changed', { detail: { bot } }));
@@ -314,6 +418,107 @@ export function openCreateBotModal({ onCreated } = {}) {
   backdrop.appendChild(modal);
   document.body.appendChild(backdrop);
   nameInput.focus();
+}
+
+/** Read-only Bot Profile Card modal (P1). */
+export function openBotProfileModal(bot) {
+  if (!bot) return;
+  document.querySelector('.bot-modal-backdrop')?.remove();
+
+  const backdrop = document.createElement('div');
+  backdrop.className = 'bot-modal-backdrop';
+  backdrop.setAttribute('role', 'dialog');
+  backdrop.setAttribute('aria-modal', 'true');
+  backdrop.setAttribute('aria-label', `${bot.name || 'Bot'} 资料卡`);
+
+  const modal = document.createElement('div');
+  modal.className = 'bot-modal bot-profile-modal';
+
+  const header = document.createElement('div');
+  header.className = 'bot-profile-header';
+  header.appendChild(renderBotAvatarSvg(bot.avatar, 52));
+  const titleWrap = document.createElement('div');
+  titleWrap.className = 'bot-profile-title-wrap';
+  const nameEl = document.createElement('div');
+  nameEl.className = 'bot-profile-name';
+  nameEl.textContent = bot.name || 'Bot';
+  const addrEl = document.createElement('div');
+  addrEl.className = 'bot-profile-addr';
+  addrEl.textContent = `bot:${bot.name || bot.id} · ${bot.id}`;
+  titleWrap.append(nameEl, addrEl);
+  header.appendChild(titleWrap);
+  modal.appendChild(header);
+
+  const addSection = (label, valueNode) => {
+    const sec = document.createElement('div');
+    sec.className = 'bot-profile-section';
+    const lbl = document.createElement('div');
+    lbl.className = 'bot-field-label';
+    lbl.textContent = label;
+    sec.append(lbl, valueNode);
+    modal.appendChild(sec);
+  };
+
+  const introVal = document.createElement('div');
+  introVal.className = 'bot-profile-value';
+  introVal.textContent = bot.intro || '暂无介绍';
+  addSection('人设 / 介绍', introVal);
+
+  const modelVal = document.createElement('div');
+  modelVal.className = 'bot-profile-value';
+  modelVal.textContent = bot.modelRef || '跟随全局默认';
+  addSection('模型配置', modelVal);
+
+  const pluginsVal = document.createElement('div');
+  pluginsVal.className = 'bot-profile-plugins';
+  const plugins = Array.isArray(bot.plugins) ? bot.plugins : [];
+  if (plugins.length === 0) {
+    const empty = document.createElement('span');
+    empty.className = 'bot-profile-muted';
+    empty.textContent = '无（默认零工具）';
+    pluginsVal.appendChild(empty);
+  } else {
+    for (const p of plugins) {
+      const chip = document.createElement('span');
+      chip.className = 'bot-profile-plugin-chip';
+      chip.textContent = p;
+      pluginsVal.appendChild(chip);
+    }
+  }
+  addSection(`已授权插件 (${plugins.length})`, pluginsVal);
+
+  const actions = document.createElement('div');
+  actions.className = 'bot-modal-actions';
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'bot-btn-secondary';
+  closeBtn.textContent = '关闭';
+  const chatBtn = document.createElement('button');
+  chatBtn.type = 'button';
+  chatBtn.className = 'bot-btn-primary';
+  chatBtn.textContent = '发消息';
+
+  const close = () => {
+    backdrop.remove();
+    document.removeEventListener('keydown', onKey);
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape') close();
+  };
+  document.addEventListener('keydown', onKey);
+  closeBtn.addEventListener('click', close);
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) close();
+  });
+  chatBtn.addEventListener('click', () => {
+    close();
+    openBotSession(bot);
+  });
+
+  actions.append(closeBtn, chatBtn);
+  modal.appendChild(actions);
+  backdrop.appendChild(modal);
+  document.body.appendChild(backdrop);
 }
 
 let cachedBots = [];
@@ -384,6 +589,17 @@ export function syncMainSessionChrome() {
 
   const mobileReturnBtn = document.getElementById('bot-mobile-return-btn');
   if (mobileReturnBtn) mobileReturnBtn.hidden = !isSpecial;
+
+  const mobileTaskBtn = document.querySelector('#mobile-fab-layer .mh-chrome-btn[data-chrome="tasks"]');
+  if (mobileTaskBtn) mobileTaskBtn.hidden = isSpecial;
+
+  if (!document.body.classList.contains('mobile-layer')) {
+    if (isSpecial) {
+      flipAvatarToAgent(() => returnToMainSession());
+    } else {
+      restoreAvatarAccountFace();
+    }
+  }
 
   const avatarEl = document.getElementById('bot-header-avatar');
   const agentAvatarBtn = document.getElementById('agent-avatar-btn');

@@ -277,11 +277,13 @@ export function activateChatChrome() {
   mobileReturnBtn.id = 'bot-mobile-return-btn';
   mobileReturnBtn.type = 'button';
   mobileReturnBtn.className = 'mobile-back-btn g2-fab bot-mobile-return-btn';
-  mobileReturnBtn.title = '返回主会话';
-  mobileReturnBtn.setAttribute('aria-label', '返回主会话');
+  mobileReturnBtn.title = '返回';
+  mobileReturnBtn.setAttribute('aria-label', '返回');
   const k = main.dataset.sessionKind;
-  mobileReturnBtn.hidden = !(k === 'bot' || k === 'temp');
-  mobileReturnBtn.innerHTML = '<i data-lucide="chevron-left"></i><span>返回主会话</span>';
+  const isSpecial = k === 'bot' || k === 'temp';
+  taskBtn.hidden = isSpecial;
+  mobileReturnBtn.hidden = !isSpecial;
+  mobileReturnBtn.innerHTML = '<i data-lucide="chevron-left"></i><span>返回</span>';
   mobileReturnBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     window.dispatchEvent(new CustomEvent('bot-return-main'));

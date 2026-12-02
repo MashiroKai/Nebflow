@@ -3298,6 +3298,12 @@ export default {
   'contacts.sectionDevices': 'Devices',
   'contacts.devicesEmpty': 'No other devices',
   'messages.deviceTag': 'Device',
+  'contacts.botNew': '+ New',
+  'contacts.botEmpty': 'No Bots yet — click "+ New" above to add',
+  'contacts.botProfileCard': 'Profile',
+  'contacts.botRemove': 'Remove',
+  'contacts.botRowSub': 'Bot · {n} plugins',
+  'contacts.botRowSubOne': 'Bot · {n} plugin',
 
   // === ctxthresh batch (Nebula-window compaction threshold): `ctxthresh.title`
   // (the ring's aria-label) was removed with the 2026-10-23 context-usage

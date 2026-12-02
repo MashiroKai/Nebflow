@@ -722,22 +722,9 @@ function getBotAndTempSessions() {
   const map = new Map();
   if (Array.isArray(state.sessions)) {
     for (const s of state.sessions) {
-      if (s && (s.sessionKind === 'bot' || s.sessionKind === 'temp')) {
+      if (s && (s.sessionKind === 'bot' || s.sessionKind === 'temp') && (s.lastMessageAt || s.lastPreview)) {
         map.set(s.id, s);
       }
-    }
-  }
-  for (const bot of getCachedBots()) {
-    const sid = bot.sessionId || `bot-sess-${bot.id}`;
-    if (!map.has(sid)) {
-      map.set(sid, {
-        id: sid,
-        name: bot.name || 'Bot',
-        sessionKind: 'bot',
-        createdAt: bot.createdAt || 0,
-        updatedAt: bot.updatedAt || bot.createdAt || 0,
-        hasUnread: false,
-      });
     }
   }
   return Array.from(map.values());
@@ -792,13 +779,9 @@ function renderListInner() {
   const botTempSessions = getBotAndTempSessions();
 
   if (!loggedIn()) {
-    for (const s of [...botTempSessions].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))) {
-      box.appendChild(botSessionRow(s));
-    }
     const empty = el('div', 'fm-login-empty');
     empty.appendChild(el('div', 'fm-login-text', t('messages.loginRequired')));
     box.appendChild(empty);
-    createIconsIn(box);
     renderedListSig = sig;
     return;
   }

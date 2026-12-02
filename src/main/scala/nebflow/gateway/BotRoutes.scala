@@ -34,7 +34,8 @@ private[gateway] object BotRoutes:
             val avatar = c.downField("avatar").as[Option[BotAvatar]].toOption.flatten.getOrElse(BotAvatar())
             val intro = c.downField("intro").as[Option[String]].toOption.flatten.getOrElse("")
             val plugins = c.downField("plugins").as[Option[List[String]]].toOption.flatten.getOrElse(Nil)
-            store.create(name = name, avatar = avatar, intro = intro, plugins = plugins).flatMap {
+            val modelRef = c.downField("modelRef").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+            store.create(name = name, avatar = avatar, intro = intro, plugins = plugins, modelRef = modelRef).flatMap {
               case Right(bot) =>
                 sessionStore
                   .getOrCreateSession(bot.sessionId, bot.name, sessionKind = Some("bot"))
@@ -52,7 +53,11 @@ private[gateway] object BotRoutes:
             val avatar = c.downField("avatar").as[Option[BotAvatar]].toOption.flatten
             val intro = c.downField("intro").as[Option[String]].toOption.flatten
             val plugins = c.downField("plugins").as[Option[List[String]]].toOption.flatten
-            store.update(botId, name = name, avatar = avatar, intro = intro, plugins = plugins).flatMap {
+            val modelRefField = c.downField("modelRef")
+            val modelRef =
+              if modelRefField.succeeded then Some(modelRefField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
+              else None
+            store.update(botId, name = name, avatar = avatar, intro = intro, plugins = plugins, modelRef = modelRef).flatMap {
               case Right(bot) => Ok(Json.obj("bot" -> bot.asJson))
               case Left(err) => NotFound(Json.obj("error" -> err.asJson))
             }

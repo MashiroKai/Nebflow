@@ -68,11 +68,44 @@ class BotStoreSpec extends FunSuite:
     val decoded = encoded.as[SessionMeta]
     assertEquals(decoded.map(_.sessionKind), Right(Some("temp")))
 
-    val legacyJson = io.circe.Json.obj(
-      "id" -> "s-0".asJson,
-      "name" -> "Legacy".asJson,
-      "createdAt" -> 10L.asJson,
-      "updatedAt" -> 20L.asJson
-    )
-    assertEquals(legacyJson.as[SessionMeta].map(_.sessionKind), Right(None))
+      val legacyJson = io.circe.Json.obj(
+        "id" -> "s-0".asJson,
+        "name" -> "Legacy".asJson,
+        "createdAt" -> 10L.asJson,
+        "updatedAt" -> 20L.asJson
+      )
+      assertEquals(legacyJson.as[SessionMeta].map(_.sessionKind), Right(None))
+  }
+
+  test("BotStore modelRef roundtrip, backward compatibility, and findBySessionId") {
+    val dir = os.temp.dir()
+    try
+      val store = new BotStore(dir / "bots.json")
+      val created = store
+        .create(
+          name = "Schedule Bot",
+          intro = "Only schedules",
+          modelRef = Some("Irical/schedule-fast")
+        )
+        .unsafeRunSync()
+        .toOption
+        .get
+
+      assertEquals(created.modelRef, Some("Irical/schedule-fast"))
+      assertEquals(store.findBySessionId(created.sessionId).unsafeRunSync().map(_.id), Some(created.id))
+      assertEquals(store.findBySessionId("unknown-session").unsafeRunSync(), None)
+
+      val cleared = store.update(created.id, modelRef = Some(None)).unsafeRunSync().toOption.get
+      assertEquals(cleared.modelRef, None)
+
+      val legacyBotJson = io.circe.Json.obj(
+        "id" -> "bot-legacy".asJson,
+        "name" -> "LegacyBot".asJson,
+        "createdAt" -> 1L.asJson,
+        "updatedAt" -> 2L.asJson
+      )
+      val decoded = legacyBotJson.as[BotRecord]
+      assertEquals(decoded.map(_.modelRef), Right(None))
+      assertEquals(decoded.map(_.sessionId), Right("bot-sess-bot-legacy"))
+    finally os.remove.all(dir)
   }
