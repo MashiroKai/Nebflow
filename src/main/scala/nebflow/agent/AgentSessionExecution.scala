@@ -1793,6 +1793,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         folderId = state.folderId,
         mailboxAddress = state.session.sessionId,
         sharedResources = Some(resources),
+        mcpCardCoordinator = Some(resources.mcpCardStore),
         actorSystem = Some(ctx.system),
         messages = state.messages,
         requestId = result.requestId,

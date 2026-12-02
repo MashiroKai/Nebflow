@@ -588,6 +588,23 @@ object UiMessage:
   case class System(content: String, i18nKey: Option[String] = None, params: Option[Json] = None) extends UiMessage:
     val typeName = "system"
 
+  case class McpCard(
+    requestId: String,
+    serverId: String,
+    toolName: String,
+    card: Json,
+    status: String = "pending",
+    decision: Option[String] = None,
+    finalValues: Option[Json] = None,
+    diff: Option[Json] = None,
+    resultSummary: Option[String] = None,
+    isError: Boolean = false,
+    createdAtMs: Long = 0L,
+    expiresAtMs: Long = 0L,
+    resolvedAtMs: Option[Long] = None
+  ) extends UiMessage:
+    val typeName = "mcpCard"
+
   /**
    * 卡片作答的**落盘行构造单点**（双开缺陷批「案 B」2026-09-21，chain-askuserdup）。
    *
@@ -718,6 +735,24 @@ object UiMessage:
       val base = Json.obj("type" -> "system".asJson, "content" -> m.content.asJson)
       val withKey = m.i18nKey.fold(base)(k => base.deepMerge(Json.obj("i18nKey" -> k.asJson)))
       m.params.fold(withKey)(p => withKey.deepMerge(Json.obj("params" -> p)))
+    case m: McpCard =>
+      val base = JsonObject(
+        "type" -> "mcpCard".asJson,
+        "requestId" -> m.requestId.asJson,
+        "serverId" -> m.serverId.asJson,
+        "toolName" -> m.toolName.asJson,
+        "card" -> m.card,
+        "status" -> m.status.asJson,
+        "isError" -> m.isError.asJson,
+        "createdAtMs" -> m.createdAtMs.asJson,
+        "expiresAtMs" -> m.expiresAtMs.asJson
+      )
+      val withDec = m.decision.fold(base)(d => base.add("decision", d.asJson))
+      val withFv = m.finalValues.fold(withDec)(fv => withDec.add("finalValues", fv))
+      val withDiff = m.diff.fold(withFv)(df => withFv.add("diff", df))
+      val withRes = m.resultSummary.fold(withDiff)(r => withDiff.add("resultSummary", r.asJson))
+      val withResolved = m.resolvedAtMs.fold(withRes)(t => withRes.add("resolvedAtMs", t.asJson))
+      Json.fromJsonObject(withResolved)
   }
 
   given Decoder[UiMessage] = Decoder.instance { cursor =>
@@ -853,6 +888,36 @@ object UiMessage:
           i18nKey <- cursor.downField("i18nKey").as[Option[String]]
           params <- cursor.downField("params").as[Option[Json]]
         yield System(content, i18nKey, params)
+      case "mcpCard" =>
+        for
+          requestId <- cursor.downField("requestId").as[String]
+          serverId <- cursor.downField("serverId").as[String]
+          toolName <- cursor.downField("toolName").as[String]
+          card <- cursor.downField("card").as[Json]
+          status <- cursor.downField("status").as[Option[String]]
+          decision <- cursor.downField("decision").as[Option[String]]
+          finalValues <- cursor.downField("finalValues").as[Option[Json]]
+          diff <- cursor.downField("diff").as[Option[Json]]
+          resultSummary <- cursor.downField("resultSummary").as[Option[String]]
+          isError <- cursor.downField("isError").as[Option[Boolean]]
+          createdAtMs <- cursor.downField("createdAtMs").as[Option[Long]]
+          expiresAtMs <- cursor.downField("expiresAtMs").as[Option[Long]]
+          resolvedAtMs <- cursor.downField("resolvedAtMs").as[Option[Long]]
+        yield McpCard(
+          requestId = requestId,
+          serverId = serverId,
+          toolName = toolName,
+          card = card,
+          status = status.getOrElse("pending"),
+          decision = decision,
+          finalValues = finalValues,
+          diff = diff,
+          resultSummary = resultSummary,
+          isError = isError.getOrElse(false),
+          createdAtMs = createdAtMs.getOrElse(0L),
+          expiresAtMs = expiresAtMs.getOrElse(0L),
+          resolvedAtMs = resolvedAtMs
+        )
       case other => Left(DecodingFailure(s"Unknown UiMessage type: $other", cursor.history))
     }
   }

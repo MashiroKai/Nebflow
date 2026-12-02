@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 460" width="920" height="460" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#374151"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#07c160"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"/>
+    </marker>
+  </defs>
+
+  <rect width="920" height="460" rx="12" fill="#f8fafc"/>
+  <text x="460" y="34" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">MCP 交互卡片协议 v1 处理流程图 (stand.mcp.card/v1)</text>
+
+  <!-- Step 1: LLM calls MCP tool -->
+  <rect x="30" y="70" width="170" height="64" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="115" y="96" text-anchor="middle" font-size="13" font-weight="600" fill="#111827">1. 模型发起工具调用</text>
+  <text x="115" y="116" text-anchor="middle" font-size="11" fill="#64748b">tools/call(name, args)</text>
+
+  <!-- Arrow 1->2 -->
+  <line x1="200" y1="102" x2="245" y2="102" stroke="#374151" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Step 2: Plugin returns -->
+  <rect x="250" y="70" width="180" height="64" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="340" y="96" text-anchor="middle" font-size="13" font-weight="600" fill="#111827">2. 宿主解析返回载荷</text>
+  <text x="340" y="116" text-anchor="middle" font-size="11" fill="#64748b">检测 pending_user_action</text>
+
+  <!-- Branch Normal -->
+  <line x1="340" y1="70" x2="340" y2="50" stroke="#374151" stroke-width="1.5"/>
+  <line x1="340" y1="50" x2="660" y2="50" stroke="#374151" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="500" y="43" text-anchor="middle" font-size="11" fill="#475569">普通工具结果 (无挂起)</text>
+
+  <rect x="665" y="25" width="225" height="50" rx="8" fill="#ecfdf5" stroke="#07c160" stroke-width="1.5"/>
+  <text x="777" y="47" text-anchor="middle" font-size="12" font-weight="600" fill="#065f46">直接返回文本结果给模型</text>
+  <text x="777" y="63" text-anchor="middle" font-size="10" fill="#047857">100% 兼容既有 MCP 工具</text>
+
+  <!-- Branch Malformed -->
+  <line x1="430" y1="102" x2="485" y2="102" stroke="#dc2626" stroke-width="1.5" marker-end="url(#arrow-red)"/>
+  <rect x="490" y="76" width="160" height="52" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.5"/>
+  <text x="570" y="98" text-anchor="middle" font-size="12" font-weight="600" fill="#991b1b">格式校验失败</text>
+  <text x="570" y="115" text-anchor="middle" font-size="10" fill="#b91c1c">不渲染卡片，报错回模型</text>
+
+  <!-- Branch Pending -->
+  <line x1="340" y1="134" x2="340" y2="178" stroke="#374151" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="395" y="160" font-size="11" font-weight="600" fill="#1d4ed8">挂起待确认</text>
+
+  <!-- Step 3: Persist & Render -->
+  <rect x="210" y="182" width="260" height="72" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="340" y="206" text-anchor="middle" font-size="13" font-weight="600" fill="#1e3a8a">3. 持久化快照 &amp; 渲染卡片</text>
+  <text x="340" y="225" text-anchor="middle" font-size="11" fill="#1e40af">写入 .ui.json + mcp-cards 持久库</text>
+  <text x="340" y="242" text-anchor="middle" font-size="11" fill="#1e40af">单调用挂起 awaiting_card (不卡其它会话)</text>
+
+  <!-- Timeout branch -->
+  <line x1="470" y1="218" x2="565" y2="218" stroke="#dc2626" stroke-width="1.5" marker-end="url(#arrow-red)"/>
+  <rect x="570" y="186" width="180" height="64" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.5"/>
+  <text x="660" y="210" text-anchor="middle" font-size="12" font-weight="600" fill="#9a3412">超时触发 (默认 24h)</text>
+  <text x="660" y="228" text-anchor="middle" font-size="10" fill="#c2410c">卡片锁定「已过期」</text>
+  <text x="660" y="242" text-anchor="middle" font-size="10" fill="#c2410c">回传 decision="timeout"</text>
+
+  <!-- Step 4: User edit & submit -->
+  <line x1="340" y1="254" x2="340" y2="292" stroke="#374151" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <rect x="210" y="296" width="260" height="66" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="340" y="320" text-anchor="middle" font-size="13" font-weight="600" fill="#111827">4. 用户编辑字段并提交动作</text>
+  <text x="340" y="338" text-anchor="middle" font-size="11" fill="#64748b">前端实时对比 diff；提交 finalValues</text>
+  <text x="340" y="354" text-anchor="middle" font-size="11" fill="#64748b">仅会话主人有权限操作</text>
+
+  <!-- Step 5: Host authoritative diff -->
+  <line x1="340" y1="362" x2="340" y2="394" stroke="#374151" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <rect x="170" y="398" width="340" height="48" rx="8" fill="#111827"/>
+  <text x="340" y="420" text-anchor="middle" font-size="13" font-weight="600" fill="#ffffff">5. 宿主校验类型与约束 + 权威重算 Diff</text>
+  <text x="340" y="437" text-anchor="middle" font-size="10" fill="#d1d5db">忽略客户端伪造 diff；只读字段不可篡改</text>
+
+  <!-- Step 6: Callback plugin & lock -->
+  <line x1="510" y1="422" x2="565" y2="422" stroke="#07c160" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+  <rect x="570" y="378" width="320" height="68" rx="8" fill="#ecfdf5" stroke="#07c160" stroke-width="1.5"/>
+  <text x="730" y="402" text-anchor="middle" font-size="13" font-weight="600" fill="#065f46">6. mcp/card_action 回传插件</text>
+  <text x="730" y="420" text-anchor="middle" font-size="11" fill="#047857">插件执行终态动作并返回结果给模型</text>
+  <text x="730" y="436" text-anchor="middle" font-size="11" fill="#047857">卡片更新为态③只读锁定并持久化</text>
+</svg>

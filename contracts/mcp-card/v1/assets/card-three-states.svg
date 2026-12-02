@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" width="960" height="360" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+  <rect width="960" height="360" rx="12" fill="#f5f6f8"/>
+  <text x="480" y="32" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">控制台交互卡片三态示意图</text>
+
+  <!-- State 1: Pending -->
+  <g transform="translate(24, 54)">
+    <rect width="288" height="282" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+    <rect width="288" height="40" rx="12" fill="#f8fafc"/>
+    <text x="16" y="25" font-size="13" font-weight="700" fill="#111827">态① 待确认 (Pending)</text>
+    <rect x="218" y="10" width="56" height="20" rx="10" fill="#eff6ff"/>
+    <text x="246" y="24" text-anchor="middle" font-size="10" font-weight="600" fill="#1d4ed8">待确认</text>
+
+    <text x="16" y="62" font-size="11" font-weight="600" fill="#475569">收件人</text>
+    <rect x="16" y="68" width="256" height="30" rx="6" fill="#ffffff" stroke="#cbd5e1"/>
+    <text x="24" y="87" font-size="11" fill="#111827">alice@example.com</text>
+
+    <text x="16" y="116" font-size="11" font-weight="600" fill="#475569">主题</text>
+    <rect x="16" y="122" width="256" height="30" rx="6" fill="#ffffff" stroke="#cbd5e1"/>
+    <text x="24" y="141" font-size="11" fill="#111827">Q4 项目进度同步</text>
+
+    <text x="16" y="170" font-size="11" font-weight="600" fill="#475569">正文</text>
+    <rect x="16" y="176" width="256" height="44" rx="6" fill="#ffffff" stroke="#cbd5e1"/>
+    <text x="24" y="196" font-size="11" fill="#111827">Hi Alice，附件是本周进度…</text>
+
+    <!-- Buttons >= 44px touch target -->
+    <rect x="16" y="230" width="122" height="40" rx="8" fill="#111827"/>
+    <text x="77" y="254" text-anchor="middle" font-size="12" font-weight="600" fill="#ffffff">确认发送</text>
+    <rect x="150" y="230" width="122" height="40" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+    <text x="211" y="254" text-anchor="middle" font-size="12" font-weight="600" fill="#374151">取消</text>
+  </g>
+
+  <!-- State 2: Modified with Diff -->
+  <g transform="translate(336, 54)">
+    <rect width="288" height="282" rx="12" fill="#ffffff" stroke="#eab308" stroke-width="1.5"/>
+    <rect width="288" height="40" rx="12" fill="#fefce8"/>
+    <text x="16" y="25" font-size="13" font-weight="700" fill="#111827">态② 已修改带对比 (Modified)</text>
+
+    <rect x="16" y="48" width="256" height="24" rx="6" fill="#fef9c3"/>
+    <text x="24" y="64" font-size="10.5" font-weight="600" fill="#854d0e">已修改 2 项，确认后将回传 diff</text>
+
+    <text x="16" y="90" font-size="11" font-weight="600" fill="#475569">收件人</text>
+    <rect x="214" y="79" width="58" height="16" rx="4" fill="#fef08a"/>
+    <text x="243" y="90" text-anchor="middle" font-size="9.5" font-weight="600" fill="#854d0e">已修改</text>
+    <rect x="16" y="96" width="256" height="28" rx="6" fill="#ffffff" stroke="#eab308"/>
+    <text x="24" y="114" font-size="10.5" fill="#111827">alice@example.com, bob@example.com</text>
+    <text x="16" y="137" font-size="9.5" fill="#9ca3af" text-decoration="line-through">alice@example.com</text>
+    <text x="120" y="137" font-size="9.5" fill="#15803d">→ +bob@example.com</text>
+
+    <text x="16" y="156" font-size="11" font-weight="600" fill="#475569">主题</text>
+    <rect x="214" y="145" width="58" height="16" rx="4" fill="#fef08a"/>
+    <text x="243" y="156" text-anchor="middle" font-size="9.5" font-weight="600" fill="#854d0e">已修改</text>
+    <rect x="16" y="162" width="256" height="28" rx="6" fill="#ffffff" stroke="#eab308"/>
+    <text x="24" y="180" font-size="10.5" fill="#111827">Q4 项目进度同步（终版）</text>
+    <text x="16" y="203" font-size="9.5" fill="#9ca3af" text-decoration="line-through">Q4 项目进度同步</text>
+    <text x="115" y="203" font-size="9.5" fill="#15803d">→ …（终版）</text>
+
+    <rect x="16" y="230" width="122" height="40" rx="8" fill="#111827"/>
+    <text x="77" y="254" text-anchor="middle" font-size="12" font-weight="600" fill="#ffffff">确认发送</text>
+    <rect x="150" y="230" width="122" height="40" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+    <text x="211" y="254" text-anchor="middle" font-size="12" font-weight="600" fill="#374151">取消</text>
+  </g>
+
+  <!-- State 3: Confirmed Locked -->
+  <g transform="translate(648, 54)">
+    <rect width="288" height="282" rx="12" fill="#ffffff" stroke="#07c160" stroke-width="1.5"/>
+    <rect width="288" height="40" rx="12" fill="#ecfdf5"/>
+    <text x="16" y="25" font-size="13" font-weight="700" fill="#065f46">态③ 已确认锁定 (Confirmed)</text>
+
+    <text x="16" y="62" font-size="11" font-weight="600" fill="#64748b">收件人（只读）</text>
+    <rect x="16" y="68" width="256" height="28" rx="6" fill="#f8fafc" stroke="#e2e8f0"/>
+    <text x="24" y="86" font-size="10.5" fill="#475569">alice@example.com, bob@example.com</text>
+
+    <text x="16" y="114" font-size="11" font-weight="600" fill="#64748b">主题（只读）</text>
+    <rect x="16" y="120" width="256" height="28" rx="6" fill="#f8fafc" stroke="#e2e8f0"/>
+    <text x="24" y="138" font-size="10.5" fill="#475569">Q4 项目进度同步（终版）</text>
+
+    <text x="16" y="166" font-size="11" font-weight="600" fill="#64748b">执行回执</text>
+    <rect x="16" y="172" width="256" height="44" rx="6" fill="#f0fdf4" stroke="#bbf7d0"/>
+    <text x="24" y="191" font-size="10.5" fill="#166534">邮件已投递至本地收件箱</text>
+    <text x="24" y="207" font-size="10" fill="#15803d">messageId=msg-1733155920</text>
+
+    <rect x="16" y="232" width="256" height="36" rx="8" fill="#ecfdf5" stroke="#86efac"/>
+    <text x="144" y="254" text-anchor="middle" font-size="11.5" font-weight="600" fill="#065f46">✓ 已确认并发送 · 已应用 2 项修改</text>
+  </g>
+</svg>

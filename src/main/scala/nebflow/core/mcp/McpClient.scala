@@ -92,19 +92,7 @@ class McpClient(serverId: String, transport: McpTransport, callTimeout: Option[F
       .fold(send)(send.timeout(_))
       .map { response =>
         response.result match
-          case Some(result) =>
-            val content = result.hcursor.downField("content").as[List[Json]].getOrElse(Nil)
-            content
-              .flatMap { c =>
-                c.hcursor
-                  .downField("text")
-                  .as[String]
-                  .toOption
-                  .orElse(
-                    c.hcursor.downField("data").as[String].toOption
-                  )
-              }
-              .mkString("\n")
+          case Some(result) => McpCardProtocol.extractContentText(result)
           case None =>
             response.error match
               case Some(err) => s"[MCP Error ${err.code}] ${err.message}"
@@ -112,18 +100,88 @@ class McpClient(serverId: String, transport: McpTransport, callTimeout: Option[F
       }
   end callTool
 
+  def callToolOutcome(name: String, arguments: JsonObject): IO[McpCardProtocol.McpCallOutcome] =
+    val request = JsonRpcRequest(
+      id = nextId,
+      method = "tools/call",
+      params = Some(
+        JsonObject.fromIterable(
+          List(
+            "name" -> name.asJson,
+            "arguments" -> Json.fromJsonObject(arguments)
+          )
+        )
+      )
+    )
+    val send = transport.send(request)
+    callTimeout
+      .fold(send)(send.timeout(_))
+      .map { response =>
+        McpCardProtocol.parseCallToolResult(response.result, response.error)
+      }
+  end callToolOutcome
+
+  def sendCardAction(
+    cardId: String,
+    toolName: String,
+    decision: String,
+    finalValues: Map[String, Json],
+    diff: McpCardProtocol.McpCardDiff,
+    originalArguments: JsonObject
+  ): IO[Either[String, (String, Boolean)]] =
+    val params = McpCardProtocol.buildCardActionParams(cardId, toolName, decision, finalValues, diff, originalArguments)
+    val request = JsonRpcRequest(
+      id = nextId,
+      method = "mcp/card_action",
+      params = Some(params)
+    )
+    val send = transport.send(request)
+    callTimeout
+      .fold(send)(send.timeout(_))
+      .map { response =>
+        response.result match
+          case Some(result) =>
+            val text = McpCardProtocol.extractContentText(result)
+            val isErr = result.hcursor.downField("isError").as[Boolean].getOrElse(false)
+            Right((text, isErr))
+          case None =>
+            response.error match
+              case Some(err) => Left(s"[MCP Error ${err.code}] ${err.message}")
+              case None => Left("Empty mcp/card_action response")
+      }
+      .handleError(e => Left(s"mcp/card_action failed: ${e.getMessage}"))
+  end sendCardAction
+
   def close(): IO[Unit] = transport.close()
 
 end McpClient
 
+object McpClientRegistry:
+  private val activeClients = new java.util.concurrent.ConcurrentHashMap[String, McpClient]()
+  def register(serverId: String, client: McpClient): Unit = activeClients.put(serverId, client)
+  def unregister(serverId: String): Unit = activeClients.remove(serverId)
+  def get(serverId: String): Option[McpClient] = Option(activeClients.get(serverId))
+
 def createMcpToolWrapper(serverId: String, tool: McpTool, client: McpClient): Tool =
+  McpClientRegistry.register(serverId, client)
   val toolName = s"mcp__${serverId}__${tool.name}"
   new Tool:
     def name: String = toolName
     def description: String = tool.description.getOrElse(s"MCP tool: ${tool.name}")
     def inputSchema: JsonObject = tool.inputSchema
     def call(input: JsonObject, ctx: ToolContext): IO[Either[nebflow.core.tools.ToolError, String]] =
-      client.callTool(tool.name, input).map(Right(_)).handleError { e =>
+      client.callToolOutcome(tool.name, input).flatMap {
+        case McpCardProtocol.McpCallOutcome.Normal(text, isError) =>
+          if isError then IO.pure(Left(nebflow.core.tools.ToolError(text)))
+          else IO.pure(Right(text))
+        case McpCardProtocol.McpCallOutcome.MalformedCard(err) =>
+          IO.pure(Left(nebflow.core.tools.ToolError(s"Malformed MCP card payload: $err")))
+        case McpCardProtocol.McpCallOutcome.PendingCard(card, _) =>
+          ctx.mcpCardCoordinator match
+            case Some(coord) => coord.awaitCard(serverId, tool.name, input, card, client, ctx)
+            case None =>
+              IO.pure(Right(card.fallbackText.getOrElse(s"[Card Pending] ${card.title} (cardId=${card.cardId})")))
+      }.handleError { e =>
         Left(nebflow.core.tools.ToolError(s"Error: ${e.getMessage}"))
       }
     def summarize(input: JsonObject): String = s"[MCP] ${tool.name}"

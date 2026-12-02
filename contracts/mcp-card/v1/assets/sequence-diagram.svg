@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 520" width="920" height="520" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+  <defs>
+    <marker id="seq-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1e293b"/>
+    </marker>
+    <marker id="seq-dashed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+  </defs>
+
+  <rect width="920" height="520" rx="12" fill="#f8fafc"/>
+  <text x="460" y="32" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">MCP 交互卡片协议 v1 时序图（含修改 Diff 与重启恢复）</text>
+
+  <!-- Lifelines -->
+  <g font-size="13" font-weight="700" fill="#111827" text-anchor="middle">
+    <rect x="45" y="52" width="130" height="36" rx="6" fill="#ffffff" stroke="#94a3b8"/>
+    <text x="110" y="75">LLM 模型</text>
+    <line x1="110" y1="88" x2="110" y2="495" stroke="#cbd5e1" stroke-dasharray="4 4"/>
+
+    <rect x="260" y="52" width="150" height="36" rx="6" fill="#111827"/>
+    <text x="335" y="75" fill="#ffffff">Stand 宿主引擎</text>
+    <line x1="335" y1="88" x2="335" y2="495" stroke="#cbd5e1" stroke-dasharray="4 4"/>
+
+    <rect x="505" y="52" width="150" height="36" rx="6" fill="#ffffff" stroke="#94a3b8"/>
+    <text x="580" y="75">控制台前端 UI</text>
+    <line x1="580" y1="88" x2="580" y2="495" stroke="#cbd5e1" stroke-dasharray="4 4"/>
+
+    <rect x="740" y="52" width="140" height="36" rx="6" fill="#ecfdf5" stroke="#07c160"/>
+    <text x="810" y="75" fill="#065f46">MCP 插件服务</text>
+    <line x1="810" y1="88" x2="810" y2="495" stroke="#cbd5e1" stroke-dasharray="4 4"/>
+  </g>
+
+  <!-- 1. LLM -> Host -->
+  <line x1="110" y1="120" x2="330" y2="120" stroke="#1e293b" stroke-width="1.5" marker-end="url(#seq-arrow)"/>
+  <text x="220" y="113" text-anchor="middle" font-size="11" fill="#1e293b">1. tool_use: send_email(to, subject, body)</text>
+
+  <!-- 2. Host -> Plugin -->
+  <line x1="335" y1="150" x2="805" y2="150" stroke="#1e293b" stroke-width="1.5" marker-end="url(#seq-arrow)"/>
+  <text x="570" y="143" text-anchor="middle" font-size="11" fill="#1e293b">2. JSON-RPC tools/call (name, arguments)</text>
+
+  <!-- 3. Plugin -> Host -->
+  <line x1="810" y1="184" x2="340" y2="184" stroke="#2563eb" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#seq-dashed)"/>
+  <text x="570" y="177" text-anchor="middle" font-size="11" fill="#1d4ed8">3. 返回 status="pending_user_action" (cardId, fields, actions, timeoutSec)</text>
+
+  <!-- 4. Host Persist -->
+  <rect x="245" y="198" width="180" height="34" rx="5" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="335" y="219" text-anchor="middle" font-size="11" fill="#1e3a8a">4. 落盘 .ui.json + mcp-cards</text>
+
+  <!-- 5. Host -> UI -->
+  <line x1="335" y1="252" x2="575" y2="252" stroke="#1e293b" stroke-width="1.5" marker-end="url(#seq-arrow)"/>
+  <text x="455" y="245" text-anchor="middle" font-size="11" fill="#1e293b">5. WS mcpCard (态① 待确认)</text>
+
+  <!-- 6. UI Edit -->
+  <rect x="495" y="266" width="170" height="34" rx="5" fill="#fefce8" stroke="#eab308"/>
+  <text x="580" y="287" text-anchor="middle" font-size="11" fill="#854d0e">6. 用户修改主题/收件人 (态②)</text>
+
+  <!-- 7. UI -> Host -->
+  <line x1="580" y1="322" x2="340" y2="322" stroke="#1e293b" stroke-width="1.5" marker-end="url(#seq-arrow)"/>
+  <text x="460" y="315" text-anchor="middle" font-size="11" fill="#1e293b">7. WS mcpCardAction (decision="confirm", finalValues)</text>
+
+  <!-- 8. Host Authoritative Diff -->
+  <rect x="235" y="336" width="200" height="36" rx="5" fill="#111827"/>
+  <text x="335" y="358" text-anchor="middle" font-size="11" fill="#ffffff">8. 校验字段类型 + 权威重算 diff</text>
+
+  <!-- 9. Host -> Plugin -->
+  <line x1="335" y1="392" x2="805" y2="392" stroke="#1e293b" stroke-width="1.5" marker-end="url(#seq-arrow)"/>
+  <text x="570" y="385" text-anchor="middle" font-size="11" fill="#1e293b">9. JSON-RPC mcp/card_action (cardId, decision, finalValues, diff)</text>
+
+  <!-- 10. Plugin -> Host -->
+  <line x1="810" y1="424" x2="340" y2="424" stroke="#2563eb" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#seq-dashed)"/>
+  <text x="570" y="417" text-anchor="middle" font-size="11" fill="#1d4ed8">10. 执行发送并返回最终 content (messageId)</text>
+
+  <!-- 11. Host -> UI & LLM -->
+  <line x1="335" y1="456" x2="575" y2="456" stroke="#1e293b" stroke-width="1.5" marker-end="url(#seq-arrow)"/>
+  <text x="455" y="449" text-anchor="middle" font-size="11" fill="#065f46">11. WS mcpCardUpdated (态③ 锁定)</text>
+
+  <line x1="335" y1="482" x2="115" y2="482" stroke="#2563eb" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#seq-dashed)"/>
+  <text x="225" y="475" text-anchor="middle" font-size="11" fill="#1d4ed8">12. 工具结果交还模型继续对话</text>
+</svg>

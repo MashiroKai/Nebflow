@@ -77,6 +77,7 @@ import { initHotStampWatch } from './hotStamp.js'; // 台账 #919：热更新地
 // （`mergeFreeze` 按后端权威块的 asOf 定序，允许「不再冻结」降级）。
 import { mergeFreeze } from './freezeState.js';
 import { connect, onMessage, sendWs, onReconnect } from './ws.js';
+import { renderMcpCard, updateMcpCardInDom, showMcpCardActionError } from './mcpCard.js';
 import { syncFavoritesFromEngine, handleFavoritesChangedFrame } from './canvasFavorites.js';
 import {
   setBusy, clearBusy, clearStatus,
@@ -2054,6 +2055,38 @@ onMessage('askUser', (msg, view) => {
   } else if (sid) {
     // Non-active session: persist so it can be restored on session switch
     saveMsg({ type: 'askUser', items: msg.items, agentName: msg.agentName, requestId: msg.requestId, project: msg.project, nodeName: msg.nodeName, ownerName: msg.ownerName, attachments: msg.attachments }, sid);
+  }
+});
+
+onMessage('mcpCard', (msg, targetView) => {
+  const sid = msg.sessionId;
+  const view = targetView || (sid ? findViewBySessionId(sid) : activeView) || activeView;
+  const activeSid = (view && view.sessionId) || state.activeSessionId;
+  if (view && view.dom && view.dom.chat && (!sid || activeSid === sid)) {
+    renderMcpCard(view.dom.chat, msg, { sendFn: sendWs });
+  }
+  if (sid) {
+    saveMsg({
+      type: 'mcpCard',
+      requestId: msg.requestId,
+      serverId: msg.serverId,
+      toolName: msg.toolName,
+      card: msg.card,
+      status: msg.status || 'pending',
+      createdAtMs: msg.createdAtMs,
+      expiresAtMs: msg.expiresAtMs,
+      sessionId: sid
+    }, sid);
+  }
+});
+
+onMessage('mcpCardUpdated', (msg) => {
+  updateMcpCardInDom(msg, { sendFn: sendWs });
+});
+
+onMessage('mcpCardActionResult', (msg) => {
+  if (msg && msg.ok === false && msg.requestId) {
+    showMcpCardActionError(msg.requestId, msg.error || '操作失败');
   }
 });
 

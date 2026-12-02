@@ -67,6 +67,7 @@ case class ToolContext(
   folderId: Option[String] = None,
   mailboxAddress: Option[String] = None,
   sharedResources: Option[AgentRuntimePort] = None,
+  mcpCardCoordinator: Option[nebflow.core.mcp.McpCardCoordinator] = None,
   actorSystem: Option[ActorSystem] = None,
   messages: List[Message] = Nil,
   toolCallId: String = "",
