@@ -761,10 +761,11 @@ final class NeblinkRelayTunnel(
                                       // 探测）已随该 object 退役；备腿切换语义由层内状态机承载
                                       // （NetLayerSpec 钉死）。
                                       plan
-                                        .recordFailure(e) *> logger.warn(s"Relay tunnel error: ${failure.summary}").flatMap {
-                                        _ =>
+                                        .recordFailure(e) *> logger
+                                        .warn(s"Relay tunnel error: ${failure.summary}")
+                                        .flatMap { _ =>
                                           if running.get() then connectLoop(attempt + 1) else IO.unit
-                                      }
+                                        }
                                   }
                                 } // netPlan.flatMap
                             })
@@ -974,8 +975,7 @@ final class NeblinkRelayTunnel(
               uri = URI.create(wsUri),
               listener = listener,
               headers = List("Authorization" -> s"Bearer $token"),
-              subprotocol =
-                Option.when(PortalTunnelBridge.portalV2OfferEnabled)(PortalWireCodec.PortalV2Subprotocol),
+              subprotocol = Option.when(PortalTunnelBridge.portalV2OfferEnabled)(PortalWireCodec.PortalV2Subprotocol),
               viaProxy = plan.viaProxy,
               connectTimeout = 15.seconds,
               version = Some(HttpClient.Version.HTTP_1_1)
@@ -1743,11 +1743,16 @@ object NeblinkRelayTunnel:
       if constantDirect then
         // 备腿剔除 ⇒ selectBackup 恒 None ⇒ 拨号恒留直连主腿（层内语义见
         // NetLayerSpec「未配置对照」：备腿缺席不切换、不卡死）。
-        List(nebflow.net.Leg("direct", nebflow.net.LegKind.Ws, route = nebflow.net.Route.Direct, connectTimeout = 15.seconds))
+        List(
+          nebflow.net
+            .Leg("direct", nebflow.net.LegKind.Ws, route = nebflow.net.Route.Direct, connectTimeout = 15.seconds)
+        )
       else
         List(
-          nebflow.net.Leg("direct", nebflow.net.LegKind.Ws, route = nebflow.net.Route.Auto(), connectTimeout = 15.seconds),
-          nebflow.net.Leg("proxy", nebflow.net.LegKind.Ws, route = nebflow.net.Route.ProxyOnly, connectTimeout = 15.seconds)
+          nebflow.net
+            .Leg("direct", nebflow.net.LegKind.Ws, route = nebflow.net.Route.Auto(), connectTimeout = 15.seconds),
+          nebflow.net
+            .Leg("proxy", nebflow.net.LegKind.Ws, route = nebflow.net.Route.ProxyOnly, connectTimeout = 15.seconds)
         )
     nebflow.net.StreamPolicy("relay", legs)
 

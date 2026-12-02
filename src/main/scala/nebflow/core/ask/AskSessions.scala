@@ -348,11 +348,12 @@ final class AskSessionRegistry(dataRoot: os.Path):
   private def buildAliasMap(bindings: Map[String, AskBinding]): Map[String, String] =
     bindings.values.foldLeft(Map.empty[String, String]) { (acc, b) =>
       if b.device.nonEmpty || b.isGitViz then acc
-      else AskSessions.canonicalSpelling(b.file) match
-        case Some(norm) =>
-          val cid = AskSessions.sessionIdFor(norm)
-          if cid != b.id && !bindings.contains(cid) then acc + (cid -> b.id) else acc
-        case None => acc
+      else
+        AskSessions.canonicalSpelling(b.file) match
+          case Some(norm) =>
+            val cid = AskSessions.sessionIdFor(norm)
+            if cid != b.id && !bindings.contains(cid) then acc + (cid -> b.id) else acc
+          case None => acc
     }
 
   /** 内存权威；启动时懒加载（首个 bind/find 前读盘一次）。 */
@@ -443,12 +444,17 @@ final class AskSessionRegistry(dataRoot: os.Path):
    * 域 + 同 kind ⇒ 视为同一文件身份，复用既有绑定（会话号/转录随之收敛，不另立
    * 第二会话）。
    */
-  private def findReusable(bindings: Map[String, AskBinding], spelling: String, device: Option[String], kind: String): Option[AskBinding] =
+  private def findReusable(
+    bindings: Map[String, AskBinding],
+    spelling: String,
+    device: Option[String],
+    kind: String
+  ): Option[AskBinding] =
     bindings.values.find { b =>
       b.kind == kind && b.device == device && b.file != spelling && {
         AskSessions.canonicalSpelling(b.file).contains(spelling) ||
-          (AskSessions.canonicalSpelling(b.file) != AskSessions.canonicalSpelling(spelling) &&
-            sameRealFile(b.file, spelling))
+        (AskSessions.canonicalSpelling(b.file) != AskSessions.canonicalSpelling(spelling) &&
+          sameRealFile(b.file, spelling))
       }
     }
 

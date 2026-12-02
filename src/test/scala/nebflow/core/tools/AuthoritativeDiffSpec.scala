@@ -138,7 +138,8 @@ class AuthoritativeDiffSpec extends CatsEffectSuite:
 
   test("AuthoritativeWritePolicy: non-root sessions require card; root Nebula is exempt with audit") {
     val soulMatch = AuthoritativeFiles.ProtectedMatch("Soul.md", AuthoritativeFiles.ProtectedKind.MemoryFile, "Soul.md")
-    val agentsMatch = AuthoritativeFiles.ProtectedMatch("AGENTS.md", AuthoritativeFiles.ProtectedKind.AgentsDoc, "AGENTS.md")
+    val agentsMatch =
+      AuthoritativeFiles.ProtectedMatch("AGENTS.md", AuthoritativeFiles.ProtectedKind.AgentsDoc, "AGENTS.md")
 
     val rootCtx = ToolContext(
       projectRoot = "/workspace",
@@ -163,10 +164,22 @@ class AuthoritativeDiffSpec extends CatsEffectSuite:
       agentDef = Some(AgentDef(RootAgentIdentity.Name, "root", Nil))
     )
 
-    assertEquals(AuthoritativeWritePolicy.SessionRole.fromToolContext(rootCtx), AuthoritativeWritePolicy.SessionRole.RootNebula)
-    assertEquals(AuthoritativeWritePolicy.SessionRole.fromToolContext(delegateCtx), AuthoritativeWritePolicy.SessionRole.NonRootAgent)
-    assertEquals(AuthoritativeWritePolicy.SessionRole.fromToolContext(dispatcherCtx), AuthoritativeWritePolicy.SessionRole.NonRootAgent)
-    assertEquals(AuthoritativeWritePolicy.SessionRole.fromToolContext(remoteCtx), AuthoritativeWritePolicy.SessionRole.NonRootAgent)
+    assertEquals(
+      AuthoritativeWritePolicy.SessionRole.fromToolContext(rootCtx),
+      AuthoritativeWritePolicy.SessionRole.RootNebula
+    )
+    assertEquals(
+      AuthoritativeWritePolicy.SessionRole.fromToolContext(delegateCtx),
+      AuthoritativeWritePolicy.SessionRole.NonRootAgent
+    )
+    assertEquals(
+      AuthoritativeWritePolicy.SessionRole.fromToolContext(dispatcherCtx),
+      AuthoritativeWritePolicy.SessionRole.NonRootAgent
+    )
+    assertEquals(
+      AuthoritativeWritePolicy.SessionRole.fromToolContext(remoteCtx),
+      AuthoritativeWritePolicy.SessionRole.NonRootAgent
+    )
 
     assertEquals(
       AuthoritativeWritePolicy.decide(AuthoritativeWritePolicy.SessionRole.RootNebula, Some(soulMatch)),

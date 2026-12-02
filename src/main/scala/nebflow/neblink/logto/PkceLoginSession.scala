@@ -65,7 +65,8 @@ final class PkceLoginSession private (
     for
       id <- IO.delay(newSlotId())
       _ <- slots.update { v =>
-        val next = v :+ Slot(id, Some(InFlight(verifier, state, createdAt, returnTo, takeover)), Status.Pending, createdAt)
+        val next =
+          v :+ Slot(id, Some(InFlight(verifier, state, createdAt, returnTo, takeover)), Status.Pending, createdAt)
         if next.length > MaxSlots then next.drop(next.length - MaxSlots) else next
       }
     yield id
@@ -77,51 +78,55 @@ final class PkceLoginSession private (
    * slots:
    *   · exact match but expired → that slot flips to error
    *   · replay of an already-consumed state → its slot flips to error while
-     *     still Pending (a post-outcome replay never clobbers the sticky
-     *     success/error the CLI poller is about to read);
+   *     still Pending (a post-outcome replay never clobbers the sticky
+   *     success/error the CLI poller is about to read);
    *   · fully unknown state (stray hit / foreign gateway replay) → nothing.
    */
   def takeFlight(state: String): IO[Option[(String, InFlight)]] =
-    slots.modify { v =>
-      val idx = v.indexWhere(_.flight.exists(_.state == state))
-      // Ref.modify 的函数形是 `A => (A, B)`：**新状态在前、读数在后**。
-      val hit =
-        if idx >= 0 then
-          val s = v(idx)
-          val f = s.flight.getOrElse(sys.error("unreachable: indexWhere predicate guarantees the flight"))
-          Option.unless(expired(f))((s.id, f))
-        else None
-      val next =
-        if idx < 0 then v
-        else
-          val s = v(idx)
-          val f = s.flight.getOrElse(sys.error("unreachable: indexWhere predicate guarantees the flight"))
-          if expired(f) then
-            v.updated(idx, s.copy(flight = None, status = Status.of(CredentialFailure.CallbackStateInvalid)))
-          else v.updated(idx, s.copy(flight = None))
-      (next, hit)
-    }.flatMap {
-      case some @ Some((slotId, f)) =>
-        consumed
-          .update(m => m.filter { case (_, sid) => sid != slotId }.updated(f.state, slotId))
-          .as(some)
-      case None =>
-        // No live flight matched: a replay of an already-consumed state (its
-        // slot is still resolvable through the consumed map) or a stray hit.
-        consumed.get.map(_.get(state)).flatMap {
-          case Some(slotId) =>
-            // Replay of a consumed state while its slot is still Pending → that
-            // slot flips to error; a post-outcome replay never clobbers the
-            // sticky success/error the CLI poller is about to read.
-            slots.update { v =>
-              val idx = v.indexWhere(s => s.id == slotId && s.status == Status.Pending)
-              if idx >= 0 then
-                v.updated(idx, v(idx).copy(status = Status.of(CredentialFailure.CallbackStateInvalid)))
-              else v
-            }.as(None)
-          case None => IO.pure(None)
-        }
-    }
+    slots
+      .modify { v =>
+        val idx = v.indexWhere(_.flight.exists(_.state == state))
+        // Ref.modify 的函数形是 `A => (A, B)`：**新状态在前、读数在后**。
+        val hit =
+          if idx >= 0 then
+            val s = v(idx)
+            val f = s.flight.getOrElse(sys.error("unreachable: indexWhere predicate guarantees the flight"))
+            Option.unless(expired(f))((s.id, f))
+          else None
+        val next =
+          if idx < 0 then v
+          else
+            val s = v(idx)
+            val f = s.flight.getOrElse(sys.error("unreachable: indexWhere predicate guarantees the flight"))
+            if expired(f) then
+              v.updated(idx, s.copy(flight = None, status = Status.of(CredentialFailure.CallbackStateInvalid)))
+            else v.updated(idx, s.copy(flight = None))
+        (next, hit)
+      }
+      .flatMap {
+        case some @ Some((slotId, f)) =>
+          consumed
+            .update(m => m.filter { case (_, sid) => sid != slotId }.updated(f.state, slotId))
+            .as(some)
+        case None =>
+          // No live flight matched: a replay of an already-consumed state (its
+          // slot is still resolvable through the consumed map) or a stray hit.
+          consumed.get.map(_.get(state)).flatMap {
+            case Some(slotId) =>
+              // Replay of a consumed state while its slot is still Pending → that
+              // slot flips to error; a post-outcome replay never clobbers the
+              // sticky success/error the CLI poller is about to read.
+              slots
+                .update { v =>
+                  val idx = v.indexWhere(s => s.id == slotId && s.status == Status.Pending)
+                  if idx >= 0 then
+                    v.updated(idx, v(idx).copy(status = Status.of(CredentialFailure.CallbackStateInvalid)))
+                  else v
+                }
+                .as(None)
+            case None => IO.pure(None)
+          }
+      }
 
   /**
    * Store the token-exchange / registration failure (callback renders it).

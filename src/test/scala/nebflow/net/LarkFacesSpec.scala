@@ -6,7 +6,7 @@ import munit.FunSuite
  * 飞书 Lark SDK 出站构造面（阶段 3 第二批收编批，2026-12-02）的层内钉定：
  *
  *   - [[LarkFaces.restClient]]：`Client.newBuilder(appId, appSecret).openBaseUrl(...)
-     * .build()` 逐字——每调用新建、参数透传（base 读数经 SDK 内部状态，断言到实例
+ * .build()` 逐字——每调用新建、参数透传（base 读数经 SDK 内部状态，断言到实例
  *     面为止）；
  *   - [[LarkFaces.wsClient]]：`new WsClient.Builder(...).eventHandler(...).domain(...)
  *     .autoReconnect(...).build()` 逐字——每连接新建、[[LarkFaces.WsHandle]] 别名

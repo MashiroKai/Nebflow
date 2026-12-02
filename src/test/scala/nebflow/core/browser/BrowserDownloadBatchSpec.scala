@@ -33,7 +33,8 @@ class BrowserDownloadBatchSpec extends FunSuite:
   test("清单解析：数组与 items 包装两形都收；字段往返一致") {
     val arr = """[{"id":"a","ref":"e1"},{"id":"b","ref":"e2","expect_min_bytes":10,"expect_prefix":"%PDF-"}]"""
     assertEquals(BrowserDownloadBatch.parseManifest(arr), Right(items))
-    val wrapped = """{"items":[{"id":"a","ref":"e1"},{"id":"b","ref":"e2","expect_min_bytes":10,"expect_prefix":"%PDF-"}]}"""
+    val wrapped =
+      """{"items":[{"id":"a","ref":"e1"},{"id":"b","ref":"e2","expect_min_bytes":10,"expect_prefix":"%PDF-"}]}"""
     assertEquals(BrowserDownloadBatch.parseManifest(wrapped), Right(items))
   }
 
@@ -73,10 +74,10 @@ class BrowserDownloadBatchSpec extends FunSuite:
       retries = 0,
       resumed = resumed,
       now = () => "T",
-      execute = (it, att) => {
+      execute = (it, att) =>
         executed = executed :+ (it.id -> att)
         BrowserDownloadBatch.ItemRecord(items.indexWhere(_.id == it.id), it.id, "-", "SUCCESS", "", Some("/f"), 1L, att)
-      },
+      ,
       onProgress = _ => (),
       batchId = "b1",
       session = "s"
@@ -92,16 +93,14 @@ class BrowserDownloadBatchSpec extends FunSuite:
 
   test("重试：DOWNLOAD_FAILED 按 retries 上限重试；NEEDS_LOGIN / BLOCKED_ANTIBOT 不可自愈不重试") {
     var calls = 0
-    def failExec(it: BrowserDownloadBatch.BatchItem, att: Int): BrowserDownloadBatch.ItemRecord = {
+    def failExec(it: BrowserDownloadBatch.BatchItem, att: Int): BrowserDownloadBatch.ItemRecord =
       calls += 1
       BrowserDownloadBatch.ItemRecord(0, it.id, "-", "DOWNLOAD_FAILED", "timeout", None, 0L, att)
-    }
     val r1 = BrowserDownloadBatch.run(List(items(0)), 2, Map.empty, () => "T", failExec, _ => (), "b", "s")
     assertEquals(r1.records(0).attempts, 3, "retries=2 ⇒ 首跑+2 重试")
-    val loginExec = (it: BrowserDownloadBatch.BatchItem, att: Int) => {
+    val loginExec = (it: BrowserDownloadBatch.BatchItem, att: Int) =>
       calls += 1
       BrowserDownloadBatch.ItemRecord(0, it.id, "-", "NEEDS_LOGIN", "login wall", None, 0L, att)
-    }
     val r2 = BrowserDownloadBatch.run(List(items(0)), 2, Map.empty, () => "T", loginExec, _ => (), "b", "s")
     assertEquals(r2.records(0).attempts, 1, "登录墙不可自愈：一次即终态")
   }
@@ -137,8 +136,7 @@ class BrowserDownloadBatchSpec extends FunSuite:
       assertEquals(BrowserDownloadBatch.loadState(dir.resolve("nope.json")), Map.empty)
       Files.writeString(dir.resolve("bad.json"), "{not json")
       assertEquals(BrowserDownloadBatch.loadState(dir.resolve("bad.json")), Map.empty)
-    finally
-      Files.walk(dir).sorted(java.util.Comparator.reverseOrder[Path]()).forEach(Files.deleteIfExists(_))
+    finally Files.walk(dir).sorted(java.util.Comparator.reverseOrder[Path]()).forEach(Files.deleteIfExists(_))
   }
 
   // ── 7. 注册面 ──────────────────────────────────────────────────────

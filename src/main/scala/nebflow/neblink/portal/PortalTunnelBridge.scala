@@ -398,7 +398,9 @@ private[neblink] final class PortalTunnelBridge(
       sent <- seq.get
       _ <- IO.whenA(sent == 0)(
         sender.send(
-          PortalWireCodec.encode(PortalWireCodec.BodyFrame(requestId, 0, more = false, enc = None, Array.emptyByteArray))
+          PortalWireCodec.encode(
+            PortalWireCodec.BodyFrame(requestId, 0, more = false, enc = None, Array.emptyByteArray)
+          )
         )
       )
     yield ()
@@ -1518,11 +1520,13 @@ private[neblink] object PortalTunnelBridge:
     val alreadyEncoded = first("content-encoding").exists(!_.equalsIgnoreCase("identity"))
     if alreadyEncoded then false
     else
-      first("content-type").map { ct =>
-        val mt = ct.takeWhile(_ != ';').trim.toLowerCase(java.util.Locale.ROOT)
-        mt.startsWith("text/") || mt == "application/json" || mt == "application/javascript" ||
-        mt == "image/svg+xml" || mt.endsWith("+json") || mt.endsWith("+xml")
-      }.getOrElse(false)
+      first("content-type")
+        .map { ct =>
+          val mt = ct.takeWhile(_ != ';').trim.toLowerCase(java.util.Locale.ROOT)
+          mt.startsWith("text/") || mt == "application/json" || mt == "application/javascript" ||
+          mt == "image/svg+xml" || mt.endsWith("+json") || mt.endsWith("+xml")
+        }
+        .getOrElse(false)
 
   /**
    * B2 整体变换单点（契约 2.5「whole-message transform first, byte-slicing

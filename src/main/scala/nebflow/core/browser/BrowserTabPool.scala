@@ -35,14 +35,16 @@ object BrowserTabPool:
 
   /** origin 归一：http(s) 取 scheme://host（80/443 显式端口归一省略）；非 http(s)/坏 url → ""。 */
   def originOf(url: String): String =
-    Try(URI(url)).toOption.flatMap { u =>
-      Option(u.getScheme).map(_.toLowerCase).filter(s => s == "http" || s == "https").map { s =>
-        val host = Option(u.getHost).getOrElse("")
-        val port = u.getPort
-        if port == -1 || (s == "http" && port == 80) || (s == "https" && port == 443) then s"$s://$host"
-        else s"$s://$host:$port"
+    Try(URI(url)).toOption
+      .flatMap { u =>
+        Option(u.getScheme).map(_.toLowerCase).filter(s => s == "http" || s == "https").map { s =>
+          val host = Option(u.getHost).getOrElse("")
+          val port = u.getPort
+          if port == -1 || (s == "http" && port == 80) || (s == "https" && port == 443) then s"$s://$host"
+          else s"$s://$host:$port"
+        }
       }
-    }.getOrElse("")
+      .getOrElse("")
 
   /** 按站复用：同 origin 存活页签（最近使用优先）；无命中 / url 无 origin → None。 */
   def findReusable(entries: List[TabEntry], url: String): Option[String] =
@@ -72,7 +74,7 @@ object BrowserTabPool:
   def planOpen(entries: List[TabEntry], url: String, cap: Int, nowMs: Long, idleTtlMs: Long): TabPlan =
     findReusable(entries, url) match
       case Some(id) => TabPlan(Some(id), Nil, false)
-      case None     => TabPlan(None, planEviction(entries, cap - 1, nowMs, idleTtlMs), true)
+      case None => TabPlan(None, planEviction(entries, cap - 1, nowMs, idleTtlMs), true)
 
   /** 池上限：NEBFLOW_BROWSER_MAX_TABS 覆盖（非法值回缺省），钳制 1..8，缺省 4。 */
   def maxTabs(env: String => Option[String]): Int =

@@ -1409,10 +1409,10 @@ object BackoffSupervisor:
         // + 10:36「不论是节点还是delegate，由于provider 故障，都不需要向上通知……」）
         // → 监督回执批（2026-11-29 作者令逐字「三个会话都已冻结。 这种静默失败 没通知
         // 你的是不可接受的，不满足我们的actor设计思想」）→ **llm-silent-recovery 批
-        //（2026-12-02 作者设计令 00:43 · 设计差距表 #4 收口第二刀）终态口径**：投递
+        // （2026-12-02 作者设计令 00:43 · 设计差距表 #4 收口第二刀）终态口径**：投递
         // 分族——Escalate 族（tool-failure / engine-fault 确定性缺陷）转移必达一条结构化
         // 回执；Silent 族（llm-failure / cancelled-by-quota provider 可恢复族）零向上
-        //（静默自恢复机件在背后：退避阶梯封顶 5min 无限轮 + AgentControl 可查）。旧
+        // （静默自恢复机件在背后：退避阶梯封顶 5min 无限轮 + AgentControl 可查）。旧
         // 11-05 静默总闸 val quiet（Defaults.DelegateFreezeSilence）自 11-29 起只旁路
         // 聚合告警腿（见 Defaults 文档），冻结腿死值已删（check-freeze-silence ① 随批改锚）。
         // 呈现面分类（FreezeNotice.Tier）原样保留：provider 族 needsHuman=false（面板
@@ -1486,15 +1486,16 @@ object BackoffSupervisor:
                      }
                      .handleErrorWith(e =>
                        logger
-                         .warn(s"[delegate-freeze] supervision receipt delivery failed for $subagentId: ${e.getMessage}")
+                         .warn(
+                           s"[delegate-freeze] supervision receipt delivery failed for $subagentId: ${e.getMessage}"
+                         )
                      )
                  else
                    logger.info(
                      s"[delegate-freeze] silent-family receipt for $subagentId SUPPRESSED " +
                        s"(tier=${nebflow.core.delegate.FreezeNotice.tierWire(tier)}; stays off the parent " +
                        s"session — digest frame + AgentControl remain the visibility surface)"
-                   )
-                 ) *>
+                   )) *>
                 // 面板即时读数（静默统计帧）：冻结一落盘就刷新「N 条已冻结（可唤醒）」。
                 FreezeAlertSweep
                   .digestTick(resources, wsSend)

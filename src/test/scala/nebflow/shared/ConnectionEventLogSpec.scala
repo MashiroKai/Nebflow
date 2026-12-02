@@ -109,7 +109,15 @@ class ConnectionEventLogSpec extends FunSuite:
 
   test("summary sweep renders required fields and dropped counter; stale storms flush there too") {
     val (log, clock) = newLog()
-    log.noteHeartbeat("relay", "link.mystand.space", "t-abc12345", "up", lastInboundAgoMs = 42, rttMs = Some(118), reconnects = 3)
+    log.noteHeartbeat(
+      "relay",
+      "link.mystand.space",
+      "t-abc12345",
+      "up",
+      lastInboundAgoMs = 42,
+      rttMs = Some(118),
+      reconnects = 3
+    )
     log.decide(ev()) // open a storm window (state flips to down: event is newer than the heartbeat)
     clock.addAndGet(1000)
     for _ <- 1 to 9 do
@@ -177,8 +185,7 @@ class ConnectionEventLogSpec extends FunSuite:
 
   test("recent(0b): take bounded by max, ring capped, reset clears") {
     val (log, _) = newLog()
-    for i <- 0 until ConnectionEventLog.RecentMax + 20 do
-      log.decide(ev(peer = s"p-$i", event = "down"))
+    for i <- 0 until ConnectionEventLog.RecentMax + 20 do log.decide(ev(peer = s"p-$i", event = "down"))
     assertEquals(log.recentLines(Int.MaxValue).size, ConnectionEventLog.RecentMax, "ring cap holds memory bounded")
     assertEquals(log.recentLines(3).size, 3, "take bounded by max")
     assert(log.recentLines(1).head.contains("p-147"), "newest line wins")

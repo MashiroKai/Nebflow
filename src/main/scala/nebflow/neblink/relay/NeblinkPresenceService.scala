@@ -351,6 +351,7 @@ final class NeblinkPresenceService(
   // ===== conn-event（linkdiag 第 1 阶段 2026-12-01）：设备通道层的观测面读数 =====
   /** deviceId -> 最近发过的 conn-event 状态（"up"/"down"）——迁移边才发，重复态不发。 */
   private val connEventState = new ConcurrentHashMap[String, String]()
+
   /** deviceId -> 汇总 5min 桶（去重）。 */
   private val connSummaryBuckets = new ConcurrentHashMap[String, AtomicLong]()
 
@@ -366,7 +367,16 @@ final class NeblinkPresenceService(
           dispatcher.unsafeRunAndForget(
             nebflow.shared.ConnectionEventLog.stateChange(
               nebflow.shared.ConnectionEvent(
-                "presence", "out", peer.deviceName, linkId, -1, "up", "p2p", ep, -1L, -1L
+                "presence",
+                "out",
+                peer.deviceName,
+                linkId,
+                -1,
+                "up",
+                "p2p",
+                ep,
+                -1L,
+                -1L
               )
             )
           )
@@ -378,8 +388,16 @@ final class NeblinkPresenceService(
           dispatcher.unsafeRunAndForget(
             nebflow.shared.ConnectionEventLog.stateChange(
               nebflow.shared.ConnectionEvent(
-                "presence", "out", peer.deviceName, linkId, -1, "down", "dial-no-answer", detail,
-                -1L, NeblinkPresenceService.SyncBeatFloorMs
+                "presence",
+                "out",
+                peer.deviceName,
+                linkId,
+                -1,
+                "down",
+                "dial-no-answer",
+                detail,
+                -1L,
+                NeblinkPresenceService.SyncBeatFloorMs
               )
             )
           )
@@ -392,8 +410,16 @@ final class NeblinkPresenceService(
       dispatcher.unsafeRunAndForget(
         nebflow.shared.ConnectionEventLog.stateChange(
           nebflow.shared.ConnectionEvent(
-            "presence", "out", peer.deviceName, peer.deviceId.take(8), -1, "abort", "ping-timeout",
-            s"${System.currentTimeMillis() - lastPongMs}", -1L, 0L
+            "presence",
+            "out",
+            peer.deviceName,
+            peer.deviceId.take(8),
+            -1,
+            "abort",
+            "ping-timeout",
+            s"${System.currentTimeMillis() - lastPongMs}",
+            -1L,
+            0L
           )
         )
       )
@@ -407,9 +433,13 @@ final class NeblinkPresenceService(
     if bucket != cell.getAndSet(bucket) then
       dispatcher.unsafeRunAndForget(
         nebflow.shared.ConnectionEventLog.noteHeartbeat(
-          "presence", peer.deviceName, peer.deviceId.take(8),
+          "presence",
+          peer.deviceName,
+          peer.deviceId.take(8),
           if connEventState.get(peer.deviceId) == "up" then "up" else "down",
-          now - lastPongMs, None, -1L
+          now - lastPongMs,
+          None,
+          -1L
         )
       )
 
@@ -1679,8 +1709,15 @@ final class NeblinkPresenceService(
         dispatcher.unsafeRunAndForget(
           nebflow.shared.ConnectionEventLog.stateChange(
             nebflow.shared.ConnectionEvent(
-              "presence", "out", peer.deviceName, peer.deviceId.take(8), attempt, "gaveup",
-              "ladder-exhausted", "handing back to the 45s sync beat", -1L,
+              "presence",
+              "out",
+              peer.deviceName,
+              peer.deviceId.take(8),
+              attempt,
+              "gaveup",
+              "ladder-exhausted",
+              "handing back to the 45s sync beat",
+              -1L,
               NeblinkPresenceService.SyncBeatFloorMs
             )
           )
@@ -1980,8 +2017,8 @@ private final class PresenceWsListener(
               // Respond to server-side heartbeat
               try ws.sendText("""{"type":"pong"}""", true)
               catch case _: Exception => ()
-              // 对端发来的 ping 同样是入向帧（hblife 口径：任意入向帧刷新活性）⇒
-              // 走 updateLastPong 一并覆盖在线证据打断（条目 1）。
+                // 对端发来的 ping 同样是入向帧（hblife 口径：任意入向帧刷新活性）⇒
+                // 走 updateLastPong 一并覆盖在线证据打断（条目 1）。
               service.updateLastPong(peer.deviceId)
             case "data" =>
               // Forward data message to registered handlers

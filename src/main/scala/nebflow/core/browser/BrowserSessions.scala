@@ -220,11 +220,14 @@ object BrowserSessions:
 
   /** 附着指定 target id 的页面目标（页签池路径）：找不到即显式报错——绝不静默换签（防串号）。 */
   private def attachTo(rec: BrowserRecord, tabId: String): Handle =
-    val target = CdpConnection.pageTargets(rec.port).find(_.id == tabId).getOrElse(
-      throw new IllegalArgumentException(
-        s"页签 $tabId 不在会话 '${rec.name}' 的页签列表中（可能已被关闭）。先调用 browser_tabs_list 取新列表。"
+    val target = CdpConnection
+      .pageTargets(rec.port)
+      .find(_.id == tabId)
+      .getOrElse(
+        throw new IllegalArgumentException(
+          s"页签 $tabId 不在会话 '${rec.name}' 的页签列表中（可能已被关闭）。先调用 browser_tabs_list 取新列表。"
+        )
       )
-    )
     val conn = CdpConnection.connect(target.wsUrl)
     List("Page.enable", "DOM.enable", "Accessibility.enable", "Runtime.enable").foreach(m => conn.send(m))
     val h = new Handle(rec, conn)
@@ -517,13 +520,16 @@ object BrowserSessions:
     )
     val data = res.hcursor.get[String]("data").getOrElse(throw new IllegalStateException("截图无数据"))
     val bytes = Base64.getDecoder.decode(data)
-    Try(BrowserEvidence.evidencePng(name, bytes)).getOrElse {
-      val dir = home.resolve("screenshots").resolve(name)
-      Files.createDirectories(dir)
-      val file = dir.resolve(stamp() + ".png")
-      writePrivateScreenshot(file, bytes)
-      file
-    }.toAbsolutePath.toString
+    Try(BrowserEvidence.evidencePng(name, bytes))
+      .getOrElse {
+        val dir = home.resolve("screenshots").resolve(name)
+        Files.createDirectories(dir)
+        val file = dir.resolve(stamp() + ".png")
+        writePrivateScreenshot(file, bytes)
+        file
+      }
+      .toAbsolutePath
+      .toString
 
   /**
    * 文件快照：名字 → (大小, mtime)。按名字比较会漏掉「同名覆盖」的新下载（上次运行留下的同名文件），
@@ -564,7 +570,7 @@ object BrowserSessions:
           val base = s"downloaded ${p.toAbsolutePath} (${Files.size(p)} bytes)"
           BrowserEvidence.evidenceCopy("download", p, p.getFileName.toString) match
             case Some(ev) => s"$base\nevidence ${ev.toAbsolutePath}"
-            case None     => s"$base\nevidence copy failed"
+            case None => s"$base\nevidence copy failed"
         case None =>
           throw new IllegalStateException(downloadTimeoutMsg(timeoutMs))
     }
@@ -635,15 +641,25 @@ object BrowserSessions:
     val stateFile = staging.resolve(s"batch-$batchId.state.json")
     val preState =
       Try(pageInfoJson(name, h).hcursor.get[String]("state").getOrElse("OK")).getOrElse("OK")
-    def preProbeTerminal(item: BrowserDownloadBatch.BatchItem, idx: Int, attempt: Int): BrowserDownloadBatch.ItemRecord =
+    def preProbeTerminal(
+      item: BrowserDownloadBatch.BatchItem,
+      idx: Int,
+      attempt: Int
+    ): BrowserDownloadBatch.ItemRecord =
       val status = if preState == "LOGIN" then "NEEDS_LOGIN" else "BLOCKED_ANTIBOT"
       BrowserDownloadBatch.ItemRecord(
-        idx, item.id, "-", status, s"batch pre-probe: page state=$preState（不可自愈，未点击）", None, 0L, attempt
+        idx,
+        item.id,
+        "-",
+        status,
+        s"batch pre-probe: page state=$preState（不可自愈，未点击）",
+        None,
+        0L,
+        attempt
       )
     def execute(item: BrowserDownloadBatch.BatchItem, attempt: Int): BrowserDownloadBatch.ItemRecord =
       val idx = items.indexWhere(_.id == item.id)
-      if preState == "LOGIN" || preState == "ANTIBOT" || preState == "CAPTCHA" then
-        preProbeTerminal(item, idx, attempt)
+      if preState == "LOGIN" || preState == "ANTIBOT" || preState == "CAPTCHA" then preProbeTerminal(item, idx, attempt)
       else
         try
           val before = listFiles(staging)
@@ -655,22 +671,37 @@ object BrowserSessions:
               val (ev, evNote) =
                 BrowserEvidence.evidenceCopy("download", p, s"${item.id}-${p.getFileName.toString}") match
                   case Some(e) => (Some(e.toAbsolutePath.toString), "")
-                  case None    => (None, "；evidence 副本失败")
+                  case None => (None, "；evidence 副本失败")
               BrowserDownloadBatch.validate(size, head, item) match
                 case None =>
                   BrowserDownloadBatch.ItemRecord(
-                    idx, item.id, "-", "SUCCESS", s"attempt=$attempt$evNote",
-                    Some(p.toAbsolutePath.toString), size, attempt, ev
+                    idx,
+                    item.id,
+                    "-",
+                    "SUCCESS",
+                    s"attempt=$attempt$evNote",
+                    Some(p.toAbsolutePath.toString),
+                    size,
+                    attempt,
+                    ev
                   )
                 case Some(reason) =>
                   BrowserDownloadBatch.ItemRecord(
-                    idx, item.id, "-", "INVALID_PDF", s"$reason$evNote",
-                    Some(p.toAbsolutePath.toString), size, attempt, ev
+                    idx,
+                    item.id,
+                    "-",
+                    "INVALID_PDF",
+                    s"$reason$evNote",
+                    Some(p.toAbsolutePath.toString),
+                    size,
+                    attempt,
+                    ev
                   )
             case None =>
               pageTerminal(name, h, item, idx, attempt, downloadTimeoutMsg(timeoutMs))
-        catch case scala.util.control.NonFatal(e) =>
-          pageTerminal(name, h, item, idx, attempt, Option(e.getMessage).getOrElse(e.getClass.getSimpleName))
+        catch
+          case scala.util.control.NonFatal(e) =>
+            pageTerminal(name, h, item, idx, attempt, Option(e.getMessage).getOrElse(e.getClass.getSimpleName))
     val report = BrowserDownloadBatch.run(
       items,
       BrowserPolicy.clampInt(retries, 0, 2),
@@ -695,9 +726,9 @@ object BrowserSessions:
   ): BrowserDownloadBatch.ItemRecord =
     val state = Try(pageInfoJson(name, h).hcursor.get[String]("state").getOrElse("OK")).getOrElse("OK")
     val status = state match
-      case "LOGIN"           => "NEEDS_LOGIN"
+      case "LOGIN" => "NEEDS_LOGIN"
       case "ANTIBOT" | "CAPTCHA" => "BLOCKED_ANTIBOT"
-      case _                 => "DOWNLOAD_FAILED"
+      case _ => "DOWNLOAD_FAILED"
     BrowserDownloadBatch.ItemRecord(idx, item.id, "-", status, detail, None, 0L, attempt)
 
   /** browser_state：健康与登录态探针（纯读）。DEAD = 注册表有记录但进程/端口已退出；NONE = 无记录。 */
@@ -748,7 +779,12 @@ object BrowserSessions:
     val h = ensure(name, home)
     url.foreach(u => navigate(h, u))
     val initial = loginProbe(h, None)
-    val criteria = BrowserLoginRules.criteriaFor(initial.url, successUrl, successSelector, BrowserLoginRules.loadRules(home.resolve("config"))) match
+    val criteria = BrowserLoginRules.criteriaFor(
+      initial.url,
+      successUrl,
+      successSelector,
+      BrowserLoginRules.loadRules(home.resolve("config"))
+    ) match
       case Right(c) => c
       case Left(msg) => throw new IllegalArgumentException(msg)
     val budget = BrowserPolicy.clampLong(waitMs, 0L, BrowserPolicy.MaxWaitMs)
@@ -763,14 +799,16 @@ object BrowserSessions:
     val how =
       if metNow then "登录判据已满足（登录回执）：任务放行。"
       else "登录/验证码需人工完成：请人在可见 Chrome 窗口操作，然后再次调用本动词（可带 wait_ms 轮询）直至 phase=LOGIN_OK。"
-    Json.obj(
-      "phase" -> phase.asJson,
-      "source" -> criteria.source.asJson,
-      "url" -> BrowserPolicy.redactUrl(probe.url).asJson,
-      "state" -> probe.state.asJson,
-      "wait_ms" -> budget.asJson,
-      "how" -> how.asJson
-    ).spaces2
+    Json
+      .obj(
+        "phase" -> phase.asJson,
+        "source" -> criteria.source.asJson,
+        "url" -> BrowserPolicy.redactUrl(probe.url).asJson,
+        "state" -> probe.state.asJson,
+        "wait_ms" -> budget.asJson,
+        "how" -> how.asJson
+      )
+      .spaces2
   }
 
   // ── 页签池（BU P2：多 target 池——全列表协议＋按站复用＋上限与闲置回收） ──────
@@ -788,9 +826,9 @@ object BrowserSessions:
   /** 会话当前页签读数（含未知近期 0 值的同步投影）。 */
   private def poolEntries(rec: BrowserRecord): List[BrowserTabPool.TabEntry] =
     val pool = poolOf(rec.name)
-    CdpConnection.pageTargets(rec.port).map(t =>
-      BrowserTabPool.TabEntry(t.id, t.url, t.title, pool.lastUsed.getOrDefault(t.id, 0L))
-    )
+    CdpConnection
+      .pageTargets(rec.port)
+      .map(t => BrowserTabPool.TabEntry(t.id, t.url, t.title, pool.lastUsed.getOrDefault(t.id, 0L)))
 
   /**
    * browser_tabs_list：全列表协议（稳定 tabId＋脱敏 url＋origin＋active 标记）。只读，
@@ -799,7 +837,8 @@ object BrowserSessions:
   def tabsList(name: String, home: Path = homeRoot()): String =
     val rec = liveRecord(name, home)
     val pool = poolOf(name)
-    Json.obj("session" -> name.asJson)
+    Json
+      .obj("session" -> name.asJson)
       .deepMerge(BrowserTabPool.renderList(poolEntries(rec), pool.active.get))
       .spaces2
 
@@ -822,9 +861,11 @@ object BrowserSessions:
       if pool.active.get.contains(id) then pool.active.set(None)
     }
     val tabId = plan.reuse.getOrElse {
-      val t = CdpConnection.newPageTarget(rec.port).getOrElse(
-        throw new IllegalStateException("CDP 无法新建页签（浏览器无响应或目标上限）。")
-      )
+      val t = CdpConnection
+        .newPageTarget(rec.port)
+        .getOrElse(
+          throw new IllegalStateException("CDP 无法新建页签（浏览器无响应或目标上限）。")
+        )
       pool.lastUsed.put(t.id, now)
       t.id
     }
@@ -865,7 +906,9 @@ object BrowserSessions:
 
   /** ffmpeg 探测（fail-fast）：`-version` 跑通才算可用；缺席/起不来显式报错（不空跑）。 */
   private def requireFfmpeg(): Path =
-    val exe = BrowserRecording.ffmpegExecutable(k => sys.env.get(k), System.getProperty("os.name")).getOrElse(Paths.get("ffmpeg"))
+    val exe = BrowserRecording
+      .ffmpegExecutable(k => sys.env.get(k), System.getProperty("os.name"))
+      .getOrElse(Paths.get("ffmpeg"))
     val pb = new ProcessBuilder(List(exe.toString, "-version").asJava)
       .redirectOutput(ProcessBuilder.Redirect.DISCARD)
       .redirectError(ProcessBuilder.Redirect.DISCARD)
@@ -880,7 +923,9 @@ object BrowserSessions:
 
   /** ffmpeg 编码：JPEG 帧序经 stdin image2pipe → libvpx WebM。进程 120s 预算。 */
   private def ffmpegEncode(frames: List[Path], out: Path): Unit =
-    val exe = BrowserRecording.ffmpegExecutable(k => sys.env.get(k), System.getProperty("os.name")).getOrElse(Paths.get("ffmpeg"))
+    val exe = BrowserRecording
+      .ffmpegExecutable(k => sys.env.get(k), System.getProperty("os.name"))
+      .getOrElse(Paths.get("ffmpeg"))
     val pb = new ProcessBuilder((List(exe.toString) ++ BrowserRecording.ffmpegArgs(out)).asJava)
       .redirectOutput(ProcessBuilder.Redirect.DISCARD)
       .redirectError(ProcessBuilder.Redirect.DISCARD)
@@ -919,8 +964,9 @@ object BrowserSessions:
           buffer.offer(f.sessionId, f.dataBase64)
           rec.executor.execute(() => rec.drain())
         }
-      catch case scala.util.control.NonFatal(e) =>
-        if rec.failed.isEmpty then rec.failed = Some(Option(e.getMessage).getOrElse(e.getClass.getSimpleName))
+      catch
+        case scala.util.control.NonFatal(e) =>
+          if rec.failed.isEmpty then rec.failed = Some(Option(e.getMessage).getOrElse(e.getClass.getSimpleName))
     }
     try conn.send("Page.startScreencast", BrowserRecording.startScreencastParams)
     catch
@@ -931,7 +977,9 @@ object BrowserSessions:
         BrowserRecording.deleteTree(dir)
         throw e
     recordings.put(name, rec)
-    Json.obj("session" -> name.asJson, "state" -> "recording".asJson, "frame_cap" -> BrowserRecording.MaxFrames.asJson).spaces2
+    Json
+      .obj("session" -> name.asJson, "state" -> "recording".asJson, "frame_cap" -> BrowserRecording.MaxFrames.asJson)
+      .spaces2
   }
 
   /**
@@ -974,13 +1022,23 @@ object BrowserSessions:
       BrowserEvidence.evidenceCopy("recording", webm, artifact) match
         case Some(ev) =>
           BrowserRecording.deleteTree(rec.dir)
-          BrowserRecording.receipt(name, ev.toAbsolutePath.toString, frames.size, durationMs, bytes, rec.capped, "").spaces2
+          BrowserRecording
+            .receipt(name, ev.toAbsolutePath.toString, frames.size, durationMs, bytes, rec.capped, "")
+            .spaces2
         case None =>
           val kept = recordingsRoot(home).resolve(artifact)
           Files.move(webm, kept, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
           BrowserRecording.deleteTree(rec.dir)
           BrowserRecording
-            .receipt(name, kept.toAbsolutePath.toString, frames.size, durationMs, bytes, rec.capped, "evidence 副本失败；原件留存于回执路径")
+            .receipt(
+              name,
+              kept.toAbsolutePath.toString,
+              frames.size,
+              durationMs,
+              bytes,
+              rec.capped,
+              "evidence 副本失败；原件留存于回执路径"
+            )
             .spaces2
     catch
       case e: Throwable =>

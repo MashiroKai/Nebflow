@@ -100,10 +100,12 @@ end PerceptionEngineLeg
 
 object PerceptionEngineLeg:
 
-  /** 统一出站网络层（阶段 3 第二批，2026-12-02）· 构造策略承接（属性搬 companion）：
-    * 改前腿内 `HttpClient.newBuilder.version(HTTP_1_1).connectTimeout(3s).build()`
-    * 逐字——无 `.proxy()` 调用＝[[HttpProxyFace.JdkDefault]]（JDK 缺省选择器）；
-    * 层内 memoized 每策略一实例（NeblinkClient 先例同款，类注原话）。 */
+  /**
+   * 统一出站网络层（阶段 3 第二批，2026-12-02）· 构造策略承接（属性搬 companion）：
+   * 改前腿内 `HttpClient.newBuilder.version(HTTP_1_1).connectTimeout(3s).build()`
+   * 逐字——无 `.proxy()` 调用＝[[HttpProxyFace.JdkDefault]]（JDK 缺省选择器）；
+   * 层内 memoized 每策略一实例（NeblinkClient 先例同款，类注原话）。
+   */
   private[perception] val httpPolicy: HttpPolicy =
     HttpPolicy("perception-engine-leg", 3.seconds, HttpProxyFace.JdkDefault)
 

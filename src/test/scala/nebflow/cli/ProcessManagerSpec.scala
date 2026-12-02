@@ -241,7 +241,7 @@ class ProcessManagerSpec extends FunSuite:
       )
       runStop(ProcessManager.StopOptions(force = true), deps) match
         case ProcessManager.StopOutcome.Stopped(msg) => assert(msg.contains("770003"), msg)
-        case other                                   => fail(s"expected Stopped via port fallback, got $other")
+        case other => fail(s"expected Stopped via port fallback, got $other")
       assert(rec.destroyed.contains(770003L), s"fallback target must be destroyed, got ${rec.destroyed}")
     }
   }
@@ -309,7 +309,11 @@ class ProcessManagerSpec extends FunSuite:
     // missing ledger + unreadable listener ⇒ UnverifiedListener
     assertEquals(
       ProcessManager.ledgerVerdict(None, false, Some(6138), Some(11L), None, "r"),
-      LedgerVerdict.UnverifiedListener(6138, 11L, "command line unreadable (Windows foreign-pid shape or hardened sandbox)")
+      LedgerVerdict.UnverifiedListener(
+        6138,
+        11L,
+        "command line unreadable (Windows foreign-pid shape or hardened sandbox)"
+      )
     )
   }
 

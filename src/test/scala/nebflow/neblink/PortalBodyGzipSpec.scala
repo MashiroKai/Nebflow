@@ -253,7 +253,11 @@ class PortalBodyGzipSpec extends CatsEffectSuite:
         _ = assert(frames.map(_.more).dropRight(1).forall(x => x), "all but last carry more=true")
         _ = assert(!frames.last.more, "last frame is the terminator")
         _ = assertEquals(frames.map(_.seq).toList, (0 until frames.length).toList, "seq 0..n-1")
-        _ = assertEquals(gunzip(assembledBody(fake, Rid)).toSeq, bigJson.getBytes(UTF_8).toSeq, "reassembles to the original body")
+        _ = assertEquals(
+          gunzip(assembledBody(fake, Rid)).toSeq,
+          bigJson.getBytes(UTF_8).toSeq,
+          "reassembles to the original body"
+        )
       yield ()
     }
 

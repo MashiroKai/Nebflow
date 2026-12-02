@@ -26,8 +26,7 @@ object BrowserEvidence:
   def evidenceName(raw: String): String =
     val cleaned = raw.replaceAll("[^A-Za-z0-9._-]", "_")
     val trimmed = if cleaned.length > MaxName then cleaned.take(MaxName) else cleaned
-    if trimmed.isEmpty || !trimmed.substring(0, 1).matches("[A-Za-z0-9]") then
-      ("e_" + trimmed).take(MaxName)
+    if trimmed.isEmpty || !trimmed.substring(0, 1).matches("[A-Za-z0-9]") then ("e_" + trimmed).take(MaxName)
     else trimmed
 
   /** 截图取证：PNG 落进 stand-evidence 命名空间，返回绝对路径（失败上抛，调用方兜底旧目录）。 */

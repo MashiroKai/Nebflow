@@ -272,7 +272,7 @@ X-GNOME-Autostart-enabled=true
   ): Boolean =
     (regHome, regPort, ownHome, ownPort) match
       case (Some(rh), Some(rp), Some(oh), Some(op)) => sameHome(rh, oh.toString) && rp == op
-      case _                                        => false
+      case _ => false
 
   /**
    * 活查询版闸门（boot 对账专用；一次 schtasks 只读 + 本进程身份）。
@@ -280,7 +280,7 @@ X-GNOME-Autostart-enabled=true
    */
   def bootReconcileOwnsRegistration(): Boolean =
     AutoStartAudit.productTaskSnapshot match
-      case None       => false
+      case None => false
       case Some(snap) =>
         val (regHome, regPort) = AutoStartAudit.extractHomePort(snap.arguments)
         ownsRegistration(regHome, regPort, autostartHome, autostartPort)
@@ -445,15 +445,23 @@ X-GNOME-Autostart-enabled=true
           // 探错口的守护（失败如实带出，不连坐登录自启登记本身）。
           autostartPort match
             case None =>
-              List("  Guard: NOT installed (this root has no resolvable port — register from a packaged, port-resolvable instance)")
+              List(
+                "  Guard: NOT installed (this root has no resolvable port — register from a packaged, port-resolvable instance)"
+              )
             case Some(port) =>
               GuardPlan.guardScriptFromClasspath() match
                 case Left(err) => List(s"  Guard: NOT installed (script resource error: $err)")
                 case Right(script) =>
                   val installDir = os.Path(launcher) / os.up
-                  GuardPlan.install(script, installDir, autostartHome.getOrElse(PathUtil.machineRoot), port, launcher) match
+                  GuardPlan.install(
+                    script,
+                    installDir,
+                    autostartHome.getOrElse(PathUtil.machineRoot),
+                    port,
+                    launcher
+                  ) match
                     case Right(line) => List(s"  Guard: $line")
-                    case Left(err)   => List(s"  Guard: NOT installed ($err)")
+                    case Left(err) => List(s"  Guard: NOT installed ($err)")
 
   end installGuardIfEnabled
 

@@ -84,12 +84,16 @@ class BrowserRecordingSpec extends FunSuite:
     Files.writeString(fake, "x")
     try
       assertEquals(
-        BrowserRecording.ffmpegExecutable(k => if k == "NEBFLOW_RECORDER_FFMPEG" then Some(fake.toString) else None, "Windows 11"),
+        BrowserRecording
+          .ffmpegExecutable(k => if k == "NEBFLOW_RECORDER_FFMPEG" then Some(fake.toString) else None, "Windows 11"),
         Some(fake),
         "env 显式路径最优先"
       )
       val viaCache =
-        BrowserRecording.ffmpegExecutable(k => if k == "PLAYWRIGHT_BROWSERS_PATH" then Some(tmp.toString) else None, "Windows 11")
+        BrowserRecording.ffmpegExecutable(
+          k => if k == "PLAYWRIGHT_BROWSERS_PATH" then Some(tmp.toString) else None,
+          "Windows 11"
+        )
       assertEquals(viaCache.map(_.toString), Some(fake.toString), "缓存 glob 命中")
       assertEquals(
         BrowserRecording.ffmpegExecutable(_ => None, "Windows 11").map(_.toString),
@@ -98,7 +102,9 @@ class BrowserRecordingSpec extends FunSuite:
       )
       val notAFile = tmp.resolve("nope.exe")
       assertEquals(
-        BrowserRecording.ffmpegExecutable(k => if k == "NEBFLOW_RECORDER_FFMPEG" then Some(notAFile.toString) else None, "Linux").map(_.toString),
+        BrowserRecording
+          .ffmpegExecutable(k => if k == "NEBFLOW_RECORDER_FFMPEG" then Some(notAFile.toString) else None, "Linux")
+          .map(_.toString),
         Some(notAFile.toString),
         "env 显式路径原样带出（存在性由 -version 探测如实报）"
       )
@@ -193,12 +199,13 @@ class BrowserRecordingSpec extends FunSuite:
       assertEquals(startReceipt.get[String]("state").toOption, Some("recording"))
       Thread.sleep(1500)
       val stopReceipt = parse(BrowserSessions.recordStop("brec", home)).toOption.get.hcursor
-      val path = java.nio.file.Paths.get(stopReceipt.get[String]("recording").toOption.getOrElse(fail(stopReceipt.toString)))
+      val path =
+        java.nio.file.Paths.get(stopReceipt.get[String]("recording").toOption.getOrElse(fail(stopReceipt.toString)))
       assert(Files.size(path) > 0, "产物非空")
-      val head = {
+      val head =
         val in = Files.newInputStream(path)
-        try in.readNBytes(4) finally in.close()
-      }
+        try in.readNBytes(4)
+        finally in.close()
       assertEquals(head.toList, List(0x1a.toByte, 0x45.toByte, 0xdf.toByte, 0xa3.toByte), "WebM=EBML 头")
       assert(stopReceipt.get[Int]("frames").toOption.exists(_ >= 1), stopReceipt.toString)
       BrowserSessions.close("brec", home)

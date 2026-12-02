@@ -149,7 +149,9 @@ class P2pReachabilitySpec extends CatsEffectSuite:
   private def capturedLedger(): (java.util.List[nebflow.shared.ConnectionEvent], P2pReachability) =
     val captured = new java.util.concurrent.CopyOnWriteArrayList[nebflow.shared.ConnectionEvent]()
     val l = new P2pReachability
-    l.setEventSink(e => { captured.add(e); () })
+    l.setEventSink(e =>
+      captured.add(e); ()
+    )
     (captured, l)
 
   test("观测(0b)：记负缓存 ⇒ conn-event down/negative-cache（地址集、连败数、TTL 窗随行）") {
