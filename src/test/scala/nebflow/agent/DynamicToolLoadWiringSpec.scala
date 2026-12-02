@@ -26,13 +26,13 @@ class DynamicToolLoadWiringSpec extends FunSuite:
 
     /**
      * browser-tools-wire-grant 批（2026-12-02）：dynload 开关快照显式参。既有闸
-     * 默认钉在 [[nebflow.llm.DynamicToolLoadConfig.LegacyOff]]（= 改动前的线上
+     * 默认钉在 [[nebflow.core.DynamicToolLoadConfig.LegacyOff]]（= 改动前的线上
      * ExecutionGate 形态，判据逐字保留）；新行为判据显式传 `DefaultOn`。
      */
     def planFor(
       defn: AgentDef,
       isFlowNode: Boolean = false,
-      dynCfg: nebflow.llm.DynamicToolLoadConfig.Snapshot = nebflow.llm.DynamicToolLoadConfig.LegacyOff
+      dynCfg: nebflow.core.DynamicToolLoadConfig.Snapshot = nebflow.core.DynamicToolLoadConfig.LegacyOff
     ): nebflow.llm.DynamicToolLoad.Plan =
       buildToolPlan(defn, isFlowNode = isFlowNode, dynCfg = dynCfg)
 
@@ -177,7 +177,7 @@ class DynamicToolLoadWiringSpec extends FunSuite:
 
   test("wire grant 装配面: DefaultOn ⇒ 九动词全上 wire、无通告；LegacyOff ⇒ 旧行为闸；claude 腿恒 Deferred"):
     val verbs = VerbNames
-    val on = CoreProbe.planFor(browserUseDef, dynCfg = nebflow.llm.DynamicToolLoadConfig.DefaultOn)
+    val on = CoreProbe.planFor(browserUseDef, dynCfg = nebflow.core.DynamicToolLoadConfig.DefaultOn)
     assertEquals(
       verbs.count(v => on.wireTools.exists(_.name == v)),
       9,
@@ -191,14 +191,14 @@ class DynamicToolLoadWiringSpec extends FunSuite:
     assertEquals(grant, verbs.toSet)
     assert(grant.subsetOf(CoreProbe.allowed(browserUseDef)))
 
-    val legacy = CoreProbe.planFor(browserUseDef, dynCfg = nebflow.llm.DynamicToolLoadConfig.LegacyOff)
+    val legacy = CoreProbe.planFor(browserUseDef, dynCfg = nebflow.core.DynamicToolLoadConfig.LegacyOff)
     assertEquals(verbs.count(v => legacy.wireTools.exists(_.name == v)), 0, "回退面：九动词不上 wire")
     assertEquals(legacy.advertisedTools.map(_.name).sorted, verbs.sorted, "回退面：通告在（旧 ExecutionGate 闸）")
 
     val deferred =
       CoreProbe.planFor(
         browserUseDef.copy(model = Some(AgentModelConfig(preferred = Some("claude-sonnet-5-5")))),
-        dynCfg = nebflow.llm.DynamicToolLoadConfig.DefaultOn
+        dynCfg = nebflow.core.DynamicToolLoadConfig.DefaultOn
       )
     assertEquals(deferred.event.mode, ToolLoadMode.Deferred, "白名单腿不受开关影响")
     assert(

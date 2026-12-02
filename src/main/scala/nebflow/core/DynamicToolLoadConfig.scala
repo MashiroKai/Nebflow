@@ -1,4 +1,4 @@
-package nebflow.llm
+package nebflow.core
 
 import nebflow.shared.PathUtil
 
