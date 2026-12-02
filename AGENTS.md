@@ -19,3 +19,7 @@
 - 为测试或验证自己启动的隔离实例（JVM）由创建者负责回收：记录启动返回的精确 PID，先执行 `kill -TERM <pid>`，核验 PID 不存在且端口无监听；必要时再执行 `kill -KILL <pid>`，并再次核验退出。
 - 禁止按模式大范围杀进程，例如 `pkill -f java`、`killall java`、`pkill sbt`，以免误伤正在运行的实例和他人的构建。
 - 隔离实例必须核验退出，并保留核验输出作为证据；放宽信号限制不取消此要求。
+
+## 出站网络层纪律
+
+- 改或新增任何出站网络请求前，先完整读本文件，再读它指向的 `src/main/scala/nebflow/net/network-layer.md`；凡出站连接构造必须取道 `nebflow.net`（`HttpFaces` / `SocketFaces` / `NetLayer`），不得在业务层裸建 `HttpClient` / `Socket` / `SocketChannel` / `HttpsURLConnection` 或绕过别名。
