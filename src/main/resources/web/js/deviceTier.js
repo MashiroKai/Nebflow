@@ -76,6 +76,12 @@ export function applyDeviceTierDom() {
     setElementHidden(document.getElementById(id), hideHeavyFeatures);
   }
 
+  // remote-lite 桌面端：左侧文件/会话栏内容全隐后整栏不渲染，对话区占满；
+  // mobile 本来就没有这一栏（由 mobileLayer.css 隐藏），不受影响；回到完整档位时恢复。
+  const hideSidebarInRemoteLite = currentTier === 'remote-lite';
+  setElementHidden(document.getElementById('sidebar'), hideSidebarInRemoteLite);
+  setElementHidden(document.getElementById('sidebar-toggle'), hideSidebarInRemoteLite);
+
   // 若当前激活面板是被隐藏的文件面板（#panel-sessions），切回消息面板避免空侧栏
   if (hideHeavyFeatures) {
     const filesPanel = document.getElementById('panel-sessions');
