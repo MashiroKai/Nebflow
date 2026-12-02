@@ -1723,9 +1723,11 @@ function updateHeaderSessionName() {
       // EMPTY string — the mechanism name is a key, not a display fallback, and
       // the empty <span> keeps the header's center-slot layout intact (no jump).
       // Named root → display name as before; non-root agents keep their own name.
-      const label = agentName === ROOT_AGENT_KEY
-        ? (isRootNamed() ? rootDisplayName() : '')
-        : agentDisplayName(agentName);
+      const label = (active.sessionKind === 'bot' || active.sessionKind === 'temp')
+        ? (active.name || '新对话')
+        : agentName === ROOT_AGENT_KEY
+          ? (isRootNamed() ? rootDisplayName() : '')
+          : agentDisplayName(agentName);
       sessionNameEl.textContent = label;
       sessionNameEl.style.display = '';
     }

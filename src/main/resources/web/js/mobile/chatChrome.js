@@ -273,8 +273,22 @@ export function activateChatChrome() {
     pushPage('search');
   });
 
+  const mobileReturnBtn = document.createElement('button');
+  mobileReturnBtn.id = 'bot-mobile-return-btn';
+  mobileReturnBtn.type = 'button';
+  mobileReturnBtn.className = 'mobile-back-btn g2-fab bot-mobile-return-btn';
+  mobileReturnBtn.title = '返回主会话';
+  mobileReturnBtn.setAttribute('aria-label', '返回主会话');
+  const k = main.dataset.sessionKind;
+  mobileReturnBtn.hidden = !(k === 'bot' || k === 'temp');
+  mobileReturnBtn.innerHTML = '<i data-lucide="chevron-left"></i><span>返回主会话</span>';
+  mobileReturnBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    window.dispatchEvent(new CustomEvent('bot-return-main'));
+  });
+
   // 双键同层（恢复：作者令 2026-11-05 09:28 —— 左任务 / 右搜索）。
-  fabLayer.append(taskBtn, searchBtn);
+  fabLayer.append(taskBtn, mobileReturnBtn, searchBtn);
   main.appendChild(fabLayer);
   if (typeof lucide !== 'undefined') createIconsIn(fabLayer);
 

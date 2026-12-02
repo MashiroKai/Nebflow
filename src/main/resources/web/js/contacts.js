@@ -24,7 +24,7 @@ import { showPopupMenu } from './contextMenu.js';
 // 谓词单开在 `descSearch.js`（零依赖叶子）—— 三个过滤面共用一份，禁各写一套 includes。
 import { openFriendProfile } from './profileFace.js';
 import { descMatches } from './descSearch.js';
-import { fetchBots, deleteBot, renderBotAvatarSvg } from './botMode.js';
+import { fetchBots, deleteBot, renderBotAvatarSvg, openBotSession, setCachedBots } from './botMode.js';
 
 // ⑥ 信任好友封存（作者裁定 2026-09-12）：静态常量，非配置读取、不过 latch。
 import { TRUST_SEALED } from './featureFlags.js';
@@ -295,7 +295,9 @@ let botsCache = [];
 async function refreshBots() {
   try {
     botsCache = await fetchBots();
+    setCachedBots(botsCache);
     render();
+    window.dispatchEvent(new CustomEvent('bot-cache-updated'));
   } catch (err) {
     console.debug('[contacts] refreshBots failed:', err);
   }
@@ -309,8 +311,10 @@ function buildBotsSection() {
   sec.appendChild(hdr);
   const list = el('div', 'bot-list');
   for (const bot of botsCache) {
-    const row = el('div', 'bot-row');
+    const row = el('div', 'bot-row bot-row-clickable');
     row.dataset.botId = bot.id;
+    row.setAttribute('role', 'button');
+    row.setAttribute('tabindex', '0');
     const avatarWrap = el('div', 'bot-avatar-wrap');
     avatarWrap.appendChild(renderBotAvatarSvg(bot.avatar, 36));
     const info = el('div', 'bot-row-info');
@@ -325,10 +329,20 @@ function buildBotsSection() {
       try {
         await deleteBot(bot.id);
         botsCache = botsCache.filter((b) => b.id !== bot.id);
+        setCachedBots(botsCache);
         render();
+        window.dispatchEvent(new CustomEvent('bot-cache-updated'));
       } catch (err) {
         console.warn('[contacts] deleteBot failed:', err);
         rmBtn.disabled = false;
+      }
+    });
+    const openBot = () => openBotSession(bot);
+    row.addEventListener('click', openBot);
+    row.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openBot();
       }
     });
     row.append(avatarWrap, info, rmBtn);

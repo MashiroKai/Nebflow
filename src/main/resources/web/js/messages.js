@@ -3,6 +3,7 @@
 // cfg-modal chat window (560px glass), forward-to-agent (one-way), agent-sent
 // chips, pure-badge notifications (no sound/banner/title — [U3]).
 import { t } from './i18n.js';
+import { getCachedBots, openSessionInMainWindow, renderBotAvatarSvg } from './botMode.js';
 import { fmBubbleRowClass } from './chatUi.js';
 import { bindComposerDrop } from './input/pasteDrop.js';
 // 消息条目统一批 2026-11-18：气泡节点 / 附件区 / footer 基座 / 叠卡 footer 分态
@@ -717,43 +718,90 @@ function renderList() {
   return withFocusKey(document.getElementById('fm-conversations'), renderListInner);
 }
 
+function getBotAndTempSessions() {
+  const map = new Map();
+  if (Array.isArray(state.sessions)) {
+    for (const s of state.sessions) {
+      if (s && (s.sessionKind === 'bot' || s.sessionKind === 'temp')) {
+        map.set(s.id, s);
+      }
+    }
+  }
+  for (const bot of getCachedBots()) {
+    const sid = bot.sessionId || `bot-sess-${bot.id}`;
+    if (!map.has(sid)) {
+      map.set(sid, {
+        id: sid,
+        name: bot.name || 'Bot',
+        sessionKind: 'bot',
+        createdAt: bot.createdAt || 0,
+        updatedAt: bot.updatedAt || bot.createdAt || 0,
+        hasUnread: false,
+      });
+    }
+  }
+  return Array.from(map.values());
+}
+
+function botSessionRow(s) {
+  const row = el('div', 'fm-row fm-conv-row bot-conv-row');
+  row.setAttribute('role', 'option');
+  row.setAttribute('tabindex', '0');
+  row.setAttribute('aria-selected', String(s.id === state.activeSessionId));
+  row.dataset.sessionId = s.id;
+  row.dataset.sessionKind = s.sessionKind || 'temp';
+
+  const bots = getCachedBots();
+  const botMatch = bots.find((b) => (b.sessionId || `bot-sess-${b.id}`) === s.id);
+
+  const av = el('div', 'bot-avatar-wrap');
+  if (s.sessionKind === 'bot' || botMatch) {
+    av.appendChild(renderBotAvatarSvg(botMatch?.avatar, 36));
+  } else {
+    av.innerHTML = '<i data-lucide="message-square"></i>';
+  }
+
+  const main = el('div', 'bot-conv-main');
+  const top = el('div', 'bot-conv-top');
+  top.appendChild(el('span', 'bot-conv-name', s.name || '新对话'));
+  top.appendChild(el('span', 'bot-conv-badge', s.sessionKind === 'bot' ? 'Bot' : '临时会话'));
+  main.appendChild(top);
+  main.appendChild(el('div', 'bot-conv-sub', botMatch?.intro || (s.sessionKind === 'bot' ? '常驻 Bot 对话' : '一问一答临时会话')));
+
+  const open = () => openSessionInMainWindow(s);
+  row.addEventListener('click', open);
+  row.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      open();
+    }
+  });
+  row.append(av, main);
+  return row;
+}
+
 /** 列表重建本体（重渲保焦包装见 renderList）。 */
 function renderListInner() {
   const box = document.getElementById('fm-conversations');
   if (!box) return;
   box.innerHTML = '';
   updateBadge();
-  // 【入口收敛批 todo-unify-entry-collapse 2026-11-04】「待办事项」入口行退役：
-  // 待办唯一入口 = 顶带待办胶囊（双端同现，点开即展开面板），本列表不再置顶
-  // 任何非会话行 —— 消息列表 = 纯会话名册。承载信息去向见文件头 import 注记：
-  // 待销账数 = 胶囊计数节点（.tfl-cap-faces，展开时同节点搬进面板头），
-  // 最早一条摘录 = 展开面板列表首行。旧渲染核保留于 scheduled-task.js。
-  // box.appendChild(buildTodoEntryRow());
-  // 本拍 DOM 与内容指纹对齐（下一次可比对 ⇒ 相同则零重建）。四条出口（登录空态 /
-  // 取数失败态 / 列表空态 / 全量重建）都在此落位 —— `#fm-conversations` 是
-  // index.html 的静态节点 ⇒ 上面 `!box` 一支只在极早期（HTML 未挂载）可达，不参与指纹。
   const sig = rosterSignature(conversations);
+  const botTempSessions = getBotAndTempSessions();
 
   if (!loggedIn()) {
-    // 登录架构落地批 A（2026-12-02 作者令）：控制台零登录 UI —— 登录键整件退役；
-    // 未登录跳转 = neblink.js status 单点自动跳官网 + sessionGate 自愈链，本面只留说明文字。
+    for (const s of [...botTempSessions].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))) {
+      box.appendChild(botSessionRow(s));
+    }
     const empty = el('div', 'fm-login-empty');
     empty.appendChild(el('div', 'fm-login-text', t('messages.loginRequired')));
     box.appendChild(empty);
+    createIconsIn(box);
     renderedListSig = sig;
     return;
   }
-  // 🔴 失败 ≠ 空（empty-state-must-not-lie 批 2026-11-05）：取数失败先于空态判定，
-  // 且**绝不**落到下面那条「暂无会话」。理由 = 两个事实不同：「服务端明确答复没有
-  // 会话」（可以这么说）vs「我压根没拿到答复」（说成空列表 = 把故障伪装成正常态）。
-  // 文案纪律（自解释铁律 8）：只写状态事实 + 下一步动作，一行收口；不给路径指引、
-  // 不教用户怎么排查网络。
   if (convListError) {
-    // auth = NebLink 会话失效（网关 401 `neblink_not_logged_in`）：动作是重新登录，
-    // 重试恒无效 ⇒ 走全局链（fm-auth-required → openLoginModal ⇒ 跳官网）。
     if (convListError === 'auth') {
-      // 登录架构落地批 A：登录键退役 —— 401/403 统一走 noteAuthRejected（sessionGate
-      // 自愈 / 跳官网），此处只留兜底说明文字。
       const relogin = el('div', 'fm-login-empty fm-list-auth');
       relogin.appendChild(el('div', 'fm-login-text', t('messages.loginRequired')));
       box.appendChild(relogin);
@@ -761,11 +809,10 @@ function renderListInner() {
       return;
     }
     const errBox = el('div', 'fm-list-error');
-    errBox.dataset.listError = convListError; // QA 断言面：可机械定位错误态与其分态
+    errBox.dataset.listError = convListError;
     errBox.appendChild(el('div', 'fm-list-error-text', t('messages.listLoadFailed')));
     const retry = el('button', 'glass-control fm-list-retry', t('messages.retry'));
     retry.addEventListener('click', () => {
-      // 清零后立刻重取（错误态不得粘滞：成功一次会自动回到列表/空态）。
       convListError = null;
       renderListIfChanged();
       void refreshConversations({ friends: 'force' });
@@ -775,12 +822,18 @@ function renderListInner() {
     renderedListSig = sig;
     return;
   }
-  if (conversations.length === 0) {
+  if (conversations.length === 0 && botTempSessions.length === 0) {
     box.appendChild(el('div', 'fm-empty', t('messages.empty')));
     renderedListSig = sig;
     return;
   }
-  for (const conv of conversations) box.appendChild(convRow(conv));
+  const mixed = [
+    ...conversations.map((c) => ({ kind: 'conv', ts: c.lastMessageAt || c.updatedAt || 0, item: c })),
+    ...botTempSessions.map((s) => ({ kind: 'botTemp', ts: s.updatedAt || s.createdAt || 0, item: s })),
+  ].sort((a, b) => b.ts - a.ts);
+  for (const entry of mixed) {
+    box.appendChild(entry.kind === 'conv' ? convRow(entry.item) : botSessionRow(entry.item));
+  }
   createIconsIn(box);
   renderedListSig = sig;
 }
@@ -6123,6 +6176,10 @@ export function initMessages() {
   initialized = true;
 
   onMessage('friend_event', onFriendEvent);
+  onMessage('sessionList', () => renderList());
+  onMessage('sessionRenamed', () => renderList());
+  window.addEventListener('bot-cache-updated', () => renderList());
+  window.addEventListener('bot-temp-session-created', () => renderList());
   window.addEventListener('fm-refs-sent', onRefsSent);
   // ①opt-A3：挂上既有 10s beacon（返回的注销函数本模块生命周期内不需要 ——
   // initMessages 本身是一次性 latch，整页生命周期只装一次）。

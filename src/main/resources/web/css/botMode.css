@@ -347,3 +347,160 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
   opacity: 0.6;
   cursor: not-allowed;
 }
+
+/* Clickable resident Bot row (friend-like feel) */
+.bot-row-clickable {
+  cursor: pointer;
+}
+
+.bot-row-clickable:focus-visible {
+  outline: 2px solid var(--color-primary, #6366f1);
+  outline-offset: -2px;
+}
+
+/* Main chat header: Return to Main Session button + Bot avatar */
+.bot-return-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: var(--ds-radius-pill, 999px);
+  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.24));
+  background: var(--glass-control-bg, rgba(128, 128, 128, 0.08));
+  color: var(--color-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.bot-return-btn:hover,
+.bot-return-btn:focus-visible {
+  background: var(--glass-control-bg-hover, rgba(99, 102, 241, 0.12));
+  border-color: var(--color-primary, #6366f1);
+  outline: none;
+}
+
+.bot-return-btn[hidden] {
+  display: none;
+}
+
+.bot-header-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-right: 6px;
+}
+
+.bot-header-avatar[hidden] {
+  display: none;
+}
+
+body.mobile-layer .mh-idhead .bot-header-avatar {
+  margin-right: 0;
+  margin-bottom: 6px;
+}
+
+body.mobile-layer .mh-idhead .bot-header-avatar svg {
+  width: 48px;
+  height: 48px;
+}
+
+/* Mobile top-left return button reusing .mobile-back-btn.g2-fab */
+.bot-mobile-return-btn {
+  position: absolute;
+  left: var(--mchrome-top, 16px);
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
+  width: auto !important;
+  padding: 0 14px 0 10px !important;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+}
+
+.bot-mobile-return-btn[hidden] {
+  display: none !important;
+}
+
+/* Hide engineering/main-agent-only controls when #main is in bot or temp session */
+#main[data-session-kind="bot"] #sidebar-toggle,
+#main[data-session-kind="temp"] #sidebar-toggle,
+#main[data-session-kind="bot"] #memory-btn,
+#main[data-session-kind="temp"] #memory-btn,
+#main[data-session-kind="bot"] #reminder-btn,
+#main[data-session-kind="temp"] #reminder-btn,
+#main[data-session-kind="bot"] #daemon-btn,
+#main[data-session-kind="temp"] #daemon-btn,
+#main[data-session-kind="bot"] #bg-indicator,
+#main[data-session-kind="temp"] #bg-indicator,
+#main[data-session-kind="bot"] #held-receipts-indicator,
+#main[data-session-kind="temp"] #held-receipts-indicator,
+#main[data-session-kind="bot"] #bgagent-indicator,
+#main[data-session-kind="temp"] #bgagent-indicator,
+#main[data-session-kind="bot"] .mh-chrome-btn[data-chrome="tasks"],
+#main[data-session-kind="temp"] .mh-chrome-btn[data-chrome="tasks"] {
+  display: none !important;
+}
+
+/* Mixed Bot/Temp session rows in Messages (#fm-conversations) */
+.bot-conv-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--ds-radius-button, 10px);
+  cursor: pointer;
+}
+
+.bot-conv-row:hover,
+.bot-conv-row:focus-visible {
+  background: var(--glass-control-bg-hover, rgba(128, 128, 128, 0.1));
+  outline: none;
+}
+
+.bot-conv-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bot-conv-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bot-conv-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-conv-badge {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.14);
+  color: var(--color-primary, #6366f1);
+}
+
+.bot-conv-sub {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

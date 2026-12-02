@@ -316,7 +316,149 @@ export function openCreateBotModal({ onCreated } = {}) {
   nameInput.focus();
 }
 
+let cachedBots = [];
+let savedMainSessionId = null;
+
+export function setCachedBots(bots) {
+  cachedBots = Array.isArray(bots) ? bots : [];
+}
+
+export function getCachedBots() {
+  return cachedBots;
+}
+
+export function getBotBySessionId(sessionId) {
+  if (!sessionId) return null;
+  return cachedBots.find((b) => (b.sessionId || `bot-sess-${b.id}`) === sessionId) || null;
+}
+
+function isMainSession(s) {
+  return s && s.sessionKind !== 'bot' && s.sessionKind !== 'temp';
+}
+
+function rememberMainSessionIfApplicable() {
+  const curId = state.activeSessionId;
+  if (!curId || !Array.isArray(state.sessions)) return;
+  const cur = state.sessions.find((s) => s.id === curId);
+  if (isMainSession(cur)) {
+    savedMainSessionId = curId;
+  }
+}
+
+function renderTempSessionIcon(size = 22) {
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const p = document.createElementNS(svgNS, 'path');
+  p.setAttribute('d', 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z');
+  svg.appendChild(p);
+  return svg;
+}
+
+export function syncMainSessionChrome() {
+  const mainEl = document.getElementById('main');
+  if (!mainEl) return;
+  const active = Array.isArray(state.sessions)
+    ? state.sessions.find((s) => s.id === state.activeSessionId)
+    : null;
+  const botMatch = getBotBySessionId(state.activeSessionId);
+  const kind = active?.sessionKind || (botMatch ? 'bot' : '');
+  const isSpecial = kind === 'bot' || kind === 'temp';
+
+  if (isSpecial) {
+    mainEl.dataset.sessionKind = kind;
+  } else {
+    delete mainEl.dataset.sessionKind;
+  }
+
+  const returnBtn = document.getElementById('bot-return-main-btn');
+  if (returnBtn) returnBtn.hidden = !isSpecial;
+
+  const mobileReturnBtn = document.getElementById('bot-mobile-return-btn');
+  if (mobileReturnBtn) mobileReturnBtn.hidden = !isSpecial;
+
+  const avatarEl = document.getElementById('bot-header-avatar');
+  const agentAvatarBtn = document.getElementById('agent-avatar-btn');
+  if (avatarEl) {
+    avatarEl.innerHTML = '';
+    if (kind === 'bot') {
+      avatarEl.appendChild(renderBotAvatarSvg(botMatch?.avatar, 24));
+      avatarEl.hidden = false;
+      if (agentAvatarBtn) agentAvatarBtn.style.display = 'none';
+    } else if (kind === 'temp') {
+      avatarEl.appendChild(renderTempSessionIcon(20));
+      avatarEl.hidden = false;
+      if (agentAvatarBtn) agentAvatarBtn.style.display = 'none';
+    } else {
+      avatarEl.hidden = true;
+      if (agentAvatarBtn) agentAvatarBtn.style.display = '';
+    }
+  }
+
+  const sessionNameEl = document.getElementById('session-name');
+  if (sessionNameEl && isSpecial) {
+    sessionNameEl.textContent = (botMatch?.name || active?.name || '新对话');
+    sessionNameEl.style.display = '';
+  }
+}
+
+export function returnToMainSession() {
+  const sessions = Array.isArray(state.sessions) ? state.sessions : [];
+  const target =
+    (savedMainSessionId && sessions.find((s) => s.id === savedMainSessionId && isMainSession(s))) ||
+    sessions.find(isMainSession);
+  if (!target) return;
+  state.activeSessionId = target.id;
+  resetChatForActiveSession();
+  syncMainSessionChrome();
+  queueMicrotask(() => syncMainSessionChrome());
+  window.dispatchEvent(new CustomEvent('nebflow-root-name-change'));
+}
+
+export function openSessionInMainWindow(sessionMeta) {
+  if (!sessionMeta || !sessionMeta.id) return;
+  rememberMainSessionIfApplicable();
+  if (!Array.isArray(state.sessions)) state.sessions = [];
+  if (!state.sessions.some((s) => s.id === sessionMeta.id)) {
+    state.sessions = [sessionMeta, ...state.sessions];
+  }
+  state.activeSessionId = sessionMeta.id;
+  resetChatForActiveSession();
+  syncMainSessionChrome();
+  queueMicrotask(() => syncMainSessionChrome());
+  if (document.body.classList.contains('mobile-layer')) {
+    document.querySelector('#mobile-dock .dock-key-center')?.click();
+  }
+  const input = document.getElementById('input') || document.querySelector('#input-bar textarea');
+  if (input && typeof input.focus === 'function') input.focus();
+}
+
+export function openBotSession(bot) {
+  if (!bot) return;
+  if (!cachedBots.some((b) => b.id === bot.id)) {
+    cachedBots = [bot, ...cachedBots];
+  }
+  const sid = bot.sessionId || `bot-sess-${bot.id}`;
+  openSessionInMainWindow({
+    id: sid,
+    name: bot.name || 'Bot',
+    sessionKind: 'bot',
+    createdAt: bot.createdAt || Date.now(),
+    updatedAt: bot.updatedAt || Date.now(),
+    hasUnread: false,
+  });
+}
+
 export async function createTempSession() {
+  rememberMainSessionIfApplicable();
   const res = await fetch('/api/sessions', {
     method: 'POST',
     credentials: 'same-origin',
@@ -326,15 +468,8 @@ export async function createTempSession() {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const meta = await res.json();
   if (meta && meta.id) {
-    state.activeSessionId = meta.id;
-    resetChatForActiveSession();
+    openSessionInMainWindow({ ...meta, sessionKind: meta.sessionKind || 'temp' });
     sendWs({ type: 'getSessions' });
-    // On mobile, switch back to center chat page
-    if (document.body.classList.contains('mobile-layer')) {
-      document.querySelector('#mobile-dock .dock-key-center')?.click();
-    }
-    const input = document.getElementById('user-input') || document.querySelector('#chat-input, textarea.chat-input');
-    if (input && typeof input.focus === 'function') input.focus();
     window.dispatchEvent(new CustomEvent('bot-temp-session-created', { detail: { session: meta } }));
   }
   return meta;
@@ -420,6 +555,16 @@ function mountPanelFab({ panelId, fabKey, label, actionLabel, onAction }) {
 }
 
 export function initBotFabs() {
+  const returnBtn = document.getElementById('bot-return-main-btn');
+  if (returnBtn && !returnBtn.dataset.botBound) {
+    returnBtn.dataset.botBound = '1';
+    returnBtn.addEventListener('click', () => returnToMainSession());
+  }
+  if (!window.__botReturnBound) {
+    window.__botReturnBound = true;
+    window.addEventListener('bot-return-main', () => returnToMainSession());
+  }
+
   mountPanelFab({
     panelId: 'panel-contacts',
     fabKey: 'contacts',
