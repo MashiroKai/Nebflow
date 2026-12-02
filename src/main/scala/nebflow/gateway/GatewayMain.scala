@@ -509,7 +509,7 @@ object GatewayMain extends IOApp:
           IO.blocking(FirstLoginCutover.isEmptyDataRoot(mr)).flatMap {
             case false =>
               logger.info(
-                s"[root] legacy flat data root detected at $mr; run 'stand migrate' to migrate to an isolated account root (originals are preserved)"
+                s"[root] legacy flat data root detected at $mr; run 'stand account migrate' to migrate to an isolated account root (originals are preserved)"
               )
             case true => IO.unit
           }
