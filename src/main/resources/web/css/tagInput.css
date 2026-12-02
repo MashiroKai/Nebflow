@@ -1,0 +1,153 @@
+/* ── Shared Tag Input Component (tag-input-ux) ─────────────────────────────
+   Surface chrome (background, border, radius, shadow, focus ring) for
+   .nf-tag-input and .nf-tag-input-field lives in css/inputSurface.css.
+   This file owns layout, chips, remove buttons, and suggestion listbox. */
+
+.nf-tag-input {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  cursor: text;
+  touch-action: manipulation;
+}
+
+.nf-tag-input-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-1);
+  width: 100%;
+  min-width: 0;
+}
+
+.nf-tag-input-field {
+  flex: 1 1 88px;
+  min-width: 88px;
+  width: auto;
+  padding: 2px var(--ds-space-half);
+  margin: 0;
+  color: var(--color-frame-text-bright, var(--color-frame-text));
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.nf-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 1px var(--ds-space-1) 1px var(--ds-space-1h);
+  border: 1px solid var(--glass-control-border);
+  border-radius: var(--ds-radius-chip);
+  background: rgb(var(--sapphire) / 0.1);
+  color: var(--color-frame-text-bright, var(--color-frame-text));
+  font-size: var(--ds-fs-meta);
+  line-height: 1.5;
+  transition: background var(--dur-2) ease, border-color var(--dur-2) ease;
+}
+
+.nf-tag-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 180px;
+}
+
+.nf-tag-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: var(--ds-radius-chip);
+  background: transparent;
+  color: var(--color-frame-text-muted);
+  font-family: inherit;
+  font-size: var(--ds-fs-meta);
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background var(--dur-2) ease, color var(--dur-2) ease;
+}
+
+.nf-tag-chip-remove:hover {
+  background: var(--color-frame-hover);
+  color: var(--color-frame-text-bright, var(--color-frame-text));
+}
+
+.nf-tag-chip-remove:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+
+.nf-tag-suggest {
+  position: static;
+  margin: var(--ds-space-1h) 0 0;
+  padding: var(--ds-space-1);
+  list-style: none;
+  max-height: 160px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--color-bg-elevated, var(--color-bg));
+  border: 1px solid var(--glass-control-border);
+  border-radius: var(--ds-radius-lg, var(--ds-radius-xl));
+}
+
+.nf-tag-suggest[hidden] {
+  display: none;
+}
+
+.nf-tag-suggest-item {
+  padding: var(--ds-space-1) var(--ds-space-2);
+  border-radius: var(--ds-radius-chip);
+  color: var(--color-frame-text);
+  font-size: var(--ds-fs-meta);
+  line-height: 1.5;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background var(--dur-2) ease, color var(--dur-2) ease;
+}
+
+.nf-tag-suggest-item:hover,
+.nf-tag-suggest-item[data-active] {
+  background: rgb(var(--sapphire) / 0.14);
+  color: var(--color-frame-text-bright, var(--color-frame-text));
+}
+
+.nf-tag-input-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 768px) {
+  .nf-tag-chip {
+    padding: 2px var(--ds-space-1) 2px var(--ds-space-2);
+  }
+  .nf-tag-chip-remove,
+  body.mobile-layer .nf-tag-chip-remove {
+    flex: 0 0 24px;
+    min-width: 24px;
+    min-height: 24px;
+    width: 24px;
+    height: 24px;
+    font-size: var(--ds-fs-body, 14px);
+  }
+  .nf-tag-suggest {
+    max-height: 150px;
+  }
+  .nf-tag-suggest-item {
+    padding: var(--ds-space-1h) var(--ds-space-2);
+  }
+}

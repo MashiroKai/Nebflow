@@ -49,3 +49,23 @@ The new SDD checker SHALL have isolated `node:test` coverage for valid artifacts
 - **WHEN** the focused SDD regression suite runs
 - **THEN** valid artifacts pass and invalid fixtures fail as expected, including renames, deletions, unknown bases, and archives with historical file removal
 - **AND** temporary fixture files are removed after each test
+
+### Requirement: [QG-REQ-005] Windows windowless scheduled task and helper gate
+
+Every Windows scheduled task registration (`schemas.microsoft.com/windows/2004/02/mit/task` XML rendering and `schtasks /create` callers) in `src/main/scala/` SHALL route task `<Exec>` actions through `nebflow.shared.WindowlessTaskAction` while preserving `InteractiveToken` logon, and SHALL NOT decode `schtasks` output via `scala.sys.process..!!`. Any unexempted bypass or stale exemption in `scripts/check-windowless-win.exemptions.json` SHALL fail the static gate.
+
+#### Scenario: [QG-SCN-006] Reject bypassed scheduled task actions and unsafe schtasks decoding
+
+- **WHEN** `node scripts/check-windowless-win.mjs` runs against a codebase containing a scheduled task XML or `schtasks /create` caller without `WindowlessTaskAction`, or a `schtasks` `.!!` call
+- **THEN** the gate exits nonzero and identifies the offending file and line
+- **AND** removing the violation or routing through `WindowlessTaskAction` / `ChildProcOutput` restores exit 0
+
+### Requirement: [QG-REQ-006] Cross-platform compatibility static gate
+
+Shared scripts, source files, and tests SHALL NOT introduce unguarded OS-specific paths (`/Library/Java/...`, `/Users/...`, `/tmp/...`), bare POSIX-only runtime APIs (`process.getuid()`, `import pwd`), raw backslash/forward-slash path equality checks, or silent `if (!isWindows)` test assertion swallowing. Existing legacy hits SHALL be ratcheted down in `scripts/check-cross-platform.exemptions.json`; any new or unexempted violation or stale exemption SHALL fail `node scripts/check-cross-platform.mjs`.
+
+#### Scenario: [QG-SCN-007] Reject unguarded platform-specific patterns
+
+- **WHEN** `node scripts/check-cross-platform.mjs` runs against a codebase or fixture containing an unexempted hardcoded macOS JDK path, bare `process.getuid()` / `import pwd`, or unguarded silent OS test skip
+- **THEN** the gate exits nonzero and identifies the offending file, line, and rule ID
+- **AND** guarding the code by platform, using explicit countable `assume(...)`, or removing the violation restores exit 0

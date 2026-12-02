@@ -68,6 +68,13 @@ const ORPHAN_EXEMPTIONS = new Map([
   // node detail layer now (its diff section mounts via flowMapArchive), so this
   // card-list-era entry shim has zero live importers. Kept on disk, do not re-wire.
   ['js/chainDetailEntry.js', 'tasklist-flowmap batch (2026-10-10): L1 switched to the flowmap engine face; the fm-detail card supersedes this shim — zero live importers, kept on disk'],
+  // portalEnc.js (portal-gzip-b24, 8bcd03773, contract v1.4 §2.5/§2.15): the panel-side
+  // body_frame/ws_data_frame decode single point. Wiring intentionally DEFERRED — its
+  // importer arrives with the server pass-through (ingress enc) batch per the B4 batch
+  // design (「消费时机＝server 透传批」); zero in-repo imports is by design (静态环零增量).
+  // Judged by scripts/tests/portal-enc-decode.test.mjs. Do not delete; wire it when the
+  // ingress enc leg lands (same shape as the attachImagePreview deferred-wiring pair above).
+  ['js/portalEnc.js', 'portal-gzip-b24 (8bcd03773): panel decode single point, consumer leg deferred to the server pass-through (ingress enc) batch — do not delete, wire then'],
 ]);
 
 // ── 0. Source fingerprint (freshness single source) ─────────────
@@ -284,6 +291,11 @@ const cssName = `app-${cssHash}.css`;
 writeFileSync(join(OUT, 'assets', cssName), minCss.code);
 
 // ── 6. Rewrite index.html ──────────────────────────────────────
+const sriOf = (buf) => 'sha384-' + createHash('sha384').update(buf).digest('base64');
+const cssSri = sriOf(minCss.code);
+const jsEntrySri = sriOf(readFileSync(join(OUT, jsEntryUrl)));
+const mobileEntrySri = sriOf(readFileSync(join(OUT, mobileEntryUrl)));
+
 let html = indexSrc;
 // Replace the FIRST app css link with the bundle link; drop the rest.
 let firstDone = false;
@@ -291,17 +303,17 @@ html = html.replace(linkRe, (match, href) => {
   if (!href.startsWith('css/')) return match; // vendor css kept as-is
   if (firstDone) return '';
   firstDone = true;
-  return `<link rel="stylesheet" href="assets/${cssName}">`;
+  return `<link rel="stylesheet" href="assets/${cssName}" integrity="${cssSri}" crossorigin="anonymous">`;
 });
 // Entry module -> bundled entry.
 html = html.replace(
   /<script\s+type="module"\s+src="js\/main\.js"><\/script>/,
-  `<script type="module" src="${jsEntryUrl}"></script>`
+  `<script type="module" src="${jsEntryUrl}" integrity="${jsEntrySri}" crossorigin="anonymous"></script>`
 );
 // Mobile bootstrap hook (#510) -> its bundled entry (same discipline).
 html = html.replace(
   /<script\s+type="module"\s+src="js\/mobile\/bootstrap\.js"><\/script>/,
-  `<script type="module" src="${mobileEntryUrl}"></script>`
+  `<script type="module" src="${mobileEntryUrl}" integrity="${mobileEntrySri}" crossorigin="anonymous"></script>`
 );
 // ── 6b. Version the copy-through vendor refs (fingerprint, fix 2) ──
 // 模块图本体已由 esbuild 内容寻址（app-[hash].js / chunks/*-[hash].js → assets/**，
@@ -330,6 +342,39 @@ for (const entry of readdirSync(SRC, { withFileTypes: true })) {
   if (entry.name === 'js' || entry.name === 'css' || entry.name === 'index.html') continue;
   cpSync(join(SRC, entry.name), join(OUT, entry.name), { recursive: true });
 }
+
+// ── 7b. Emit assets/manifest.json (sha256 + sha384 SRI per file) ───
+const manifestFiles = {};
+const walkDist = (dir) => {
+  for (const ent of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, ent.name);
+    if (ent.isDirectory()) {
+      walkDist(full);
+    } else {
+      const rel = relative(OUT, full).replace(/\\/g, '/');
+      if (rel.endsWith('.map') || rel === 'assets/manifest.json' || rel === 'index.html' || rel === 'sw.js' || rel === '.build-stamp') continue;
+      if (!rel.startsWith('assets/') && !rel.startsWith('vendor/') && !rel.startsWith('brand/') && !rel.startsWith('favicon')) continue;
+      const buf = readFileSync(full);
+      manifestFiles[rel] = {
+        sha256: createHash('sha256').update(buf).digest('hex'),
+        sri: sriOf(buf),
+        size: buf.length,
+      };
+    }
+  }
+};
+walkDist(OUT);
+const manifestObj = {
+  version: SOURCE_FP.slice(0, 12),
+  webFingerprint: SOURCE_FP,
+  entry: {
+    js: jsEntryUrl,
+    mobileJs: mobileEntryUrl,
+    css: `assets/${cssName}`,
+  },
+  files: manifestFiles,
+};
+writeFileSync(join(OUT, 'assets', 'manifest.json'), JSON.stringify(manifestObj));
 
 // Stamp last: a build that failed any check above never claims freshness.
 writeFileSync(STAMP, SOURCE_FP + '\n');

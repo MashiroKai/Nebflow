@@ -109,9 +109,7 @@ class BrowserToolsWireGrantE2ESpec extends CatsEffectSuite:
       }
     go(System.currentTimeMillis() + timeout.toMillis)
 
-  /**
-   * transcript 里 assistant 发出的 tool_use 名计数（真实调用计数的判定面）。
-   */
+  /** transcript 里 assistant 发出的 tool_use 名计数（真实调用计数的判定面）。 */
   private def toolUseCounts(res: SharedResources, sid: String): IO[Map[String, Int]] =
     res.sessionStore.loadMessagesForSession(sid).map { msgs =>
       val names = msgs.flatMap {
@@ -194,7 +192,11 @@ class BrowserToolsWireGrantE2ESpec extends CatsEffectSuite:
           pluginMcpServers = List("plugin_browser-use_engine"),
           model = Some(AgentModelConfig(preferred = Some("zhipu/glm-4-flash")))
         )
-      _ <- resources.sessionStore.getOrCreateSession(parentSid, s"wire grant e2e parent $name", agentName = Some("Nebula"))
+      _ <- resources.sessionStore.getOrCreateSession(
+        parentSid,
+        s"wire grant e2e parent $name",
+        agentName = Some("Nebula")
+      )
       _ <- resources.subAgentTaskStore.recordTask(
         SubAgentTask(
           taskId = childSid,
@@ -303,19 +305,27 @@ class BrowserToolsWireGrantE2ESpec extends CatsEffectSuite:
       _ <- system.stopAll.attempt.void
     yield counts
 
-  private val BrowserVerbs = Set("browser_open", "browser_snapshot", "browser_click", "browser_fill", "browser_wait",
-    "browser_screenshot", "browser_download", "browser_state", "browser_close")
+  private val BrowserVerbs = Set(
+    "browser_open",
+    "browser_snapshot",
+    "browser_click",
+    "browser_fill",
+    "browser_wait",
+    "browser_screenshot",
+    "browser_download",
+    "browser_state",
+    "browser_close"
+  )
 
   test("E2E 新行为: 静态授予后 GLM 真实调用 browser_open ≥1 且 browser_screenshot ≥1"):
     assume(keyFile.isDefined, "ZHIPU_KEY_FILE 未指向有效文件 —— 本机凭据缺失，测试跳过")
     runDelegateTask(
       "new",
       wireGrant = true,
-      taskText =
-        "Verify a page using the browser tools. You MUST make BOTH of these tool calls succeed, in order: " +
-          "1) call browser_open with url \"about:blank\"; 2) then call browser_screenshot (no arguments). " +
-          "If a browser tool reports the browser session went offline, call browser_open again with the same url " +
-          "and then retry browser_screenshot. Only after BOTH tool calls have succeeded, reply with exactly DONE."
+      taskText = "Verify a page using the browser tools. You MUST make BOTH of these tool calls succeed, in order: " +
+        "1) call browser_open with url \"about:blank\"; 2) then call browser_screenshot (no arguments). " +
+        "If a browser tool reports the browser session went offline, call browser_open again with the same url " +
+        "and then retry browser_screenshot. Only after BOTH tool calls have succeeded, reply with exactly DONE."
     ).map { counts =>
       assert(
         counts.getOrElse("browser_open", 0) >= 1,
@@ -332,9 +342,8 @@ class BrowserToolsWireGrantE2ESpec extends CatsEffectSuite:
     runDelegateTask(
       "legacy",
       wireGrant = false,
-      taskText =
-        "Browser verification task: call browser_open then browser_screenshot on about:blank. " +
-          "If you cannot call these tools, reply with exactly NO_BROWSER_TOOLS and stop."
+      taskText = "Browser verification task: call browser_open then browser_screenshot on about:blank. " +
+        "If you cannot call these tools, reply with exactly NO_BROWSER_TOOLS and stop."
     ).map { counts =>
       val browserHits = counts.toList.filter { case (n, _) => BrowserVerbs.contains(n) }
       assertEquals(

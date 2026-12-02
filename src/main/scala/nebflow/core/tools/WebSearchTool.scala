@@ -4,6 +4,7 @@ import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{JsonObject, parser}
+import nebflow.net.HttpFaces
 import nebflow.shared.{Branding, HttpUtils, SharedBackend}
 import sttp.client4.*
 
@@ -485,7 +486,9 @@ Usage:
   private def searchOne(query: String, engine: SearchEngine): Either[String, (SearchEngine, String)] =
     try
       val url = engine.url.replace("{keyword}", java.net.URLEncoder.encode(query, "UTF-8"))
-      val backend = SharedBackend.instance
+      // 连接构造经统一出站网络层（阶段 3 第三批收编）：sharedToolsSync 单例与改前
+      // SharedBackend.instance 构造参数逐字同。
+      val backend = HttpFaces.sttpSync(HttpFaces.sharedToolsSync)
       val request = SharedBackend.BrowserHeaders
         .foldLeft(
           basicRequest
@@ -513,7 +516,8 @@ Usage:
   /** Search academic API (arXiv/Semantic Scholar/Crossref). Returns structured paper results. */
   private def searchAcademic(query: String, engine: SearchEngine): Either[String, (SearchEngine, String)] =
     try
-      val backend = SharedBackend.instance
+      // 连接构造经统一出站网络层（阶段 3 第三批收编，同上）。
+      val backend = HttpFaces.sttpSync(HttpFaces.sharedToolsSync)
       val result: Either[String, String] = engine.name match
         case "arXiv" =>
           // Limit to 5 most important terms to avoid over-constrained AND queries

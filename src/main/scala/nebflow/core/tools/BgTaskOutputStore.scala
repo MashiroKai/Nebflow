@@ -191,37 +191,40 @@ object BgTaskOutputStore:
           writers.putIfAbsent(jobId, new BgTaskOutputDisk.LogWriter(BgTaskOutputDisk.logPath(dir, jobId)))
         )
       ()
-    } *> entries.modify { m =>
-      m.get(jobId) match
-        case Some(e) => (m, (e.buffer, false))
-        case None =>
-          val buf = new BgTaskOutputBuffer(CapBytes)
-          (m + (jobId -> Entry(buf, "running", None, None, None, 0L, origin)), (buf, true))
-    }.flatTap { case (_, isNew) =>
-      // 后台任务 × 热重启生存边界批（作者令 2026-11-29）：**在册即落账**——新建
-      // 条目原子写 running start-meta（temp+move）。此前 meta 只在终态写：引擎在
-      // 任务运行中死亡（kill -9 / 断电 / 无门停机）= 盘上无账，后继无从对账。
-      // best-effort：写失败静默（回看兜底是尽力面，不反噬任务发起）。
-      IO.whenA(isNew)(IO {
-        persistDir.foreach { dir =>
-          origin.foreach { o =>
-            BgTaskOutputDisk.writeMeta(
-              dir,
-              BgTaskOutputDisk.Meta(
-                jobId = jobId,
-                status = "running",
-                startedAtMs = Some(if o.startedAtMs > 0L then o.startedAtMs else System.currentTimeMillis()),
-                description = if o.description.nonEmpty then Some(o.description) else None,
-                kind = Some(o.kind),
-                deviceName = if o.deviceName.nonEmpty then Some(o.deviceName) else None,
-                outputPath = if o.outputPath.nonEmpty then Some(o.outputPath) else None,
-                sessionId = o.sessionId
+    } *> entries
+      .modify { m =>
+        m.get(jobId) match
+          case Some(e) => (m, (e.buffer, false))
+          case None =>
+            val buf = new BgTaskOutputBuffer(CapBytes)
+            (m + (jobId -> Entry(buf, "running", None, None, None, 0L, origin)), (buf, true))
+      }
+      .flatTap { case (_, isNew) =>
+        // 后台任务 × 热重启生存边界批（作者令 2026-11-29）：**在册即落账**——新建
+        // 条目原子写 running start-meta（temp+move）。此前 meta 只在终态写：引擎在
+        // 任务运行中死亡（kill -9 / 断电 / 无门停机）= 盘上无账，后继无从对账。
+        // best-effort：写失败静默（回看兜底是尽力面，不反噬任务发起）。
+        IO.whenA(isNew)(IO {
+          persistDir.foreach { dir =>
+            origin.foreach { o =>
+              BgTaskOutputDisk.writeMeta(
+                dir,
+                BgTaskOutputDisk.Meta(
+                  jobId = jobId,
+                  status = "running",
+                  startedAtMs = Some(if o.startedAtMs > 0L then o.startedAtMs else System.currentTimeMillis()),
+                  description = if o.description.nonEmpty then Some(o.description) else None,
+                  kind = Some(o.kind),
+                  deviceName = if o.deviceName.nonEmpty then Some(o.deviceName) else None,
+                  outputPath = if o.outputPath.nonEmpty then Some(o.outputPath) else None,
+                  sessionId = o.sessionId
+                )
               )
-            )
+            }
           }
-        }
-      })
-    }.map(_._1)
+        })
+      }
+      .map(_._1)
 
   /**
    * OS 进程 id 补记（生存边界批）：spawn 落地时由 JobHealth 的 pidListener 调用

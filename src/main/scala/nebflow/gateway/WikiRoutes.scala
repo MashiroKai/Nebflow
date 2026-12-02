@@ -36,9 +36,6 @@ import org.http4s.dsl.io.*
  *                                        完整段落 → none）、frontmatter 的
  *                                        type/status/tags、标题、更新时间、落位。
  *                                        读不到文档 ⇒ 200 + `available:false`。
- * `GET /api/wiki/vaults`               — lightweight manifest (project → vault
- *                                        path + local presence) for the panel
- *                                        project switcher; no content scan.
  * `GET /api/wiki/paragraph`            — paragraph snapshot for one anchored reference
  *                                        (`project` + `rel` + `anchor`; 段落级引用批):
  *                                        paragraph index → best-effort stand-recall →
@@ -103,11 +100,6 @@ private[gateway] object WikiRoutes:
             case Left(err) => NotFound(Json.obj("error" -> err.asJson))
             case Right(body) => Ok(body)
           }
-        }
-
-      case req @ GET -> Root / "wiki" / "vaults" =>
-        withAuth(req) {
-          service.vaults.flatMap(Ok(_))
         }
 
       case req @ GET -> Root / "wiki" / "paragraph" =>

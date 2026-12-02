@@ -35,11 +35,12 @@ class ProjectToolActionsSpec extends FunSuite:
 
   // ── list ─────────────────────────────────────────────────────────
 
-  test("list: renders device tag + workspace + description per project (local = device=local)"):
+  test("list: renders device tag (never device=local) + workspace + description per project"):
     seed("tool-list-a", Some("描述甲"))
     val r = call("action" -> io.circe.Json.fromString("list"))
     val out = r.toOption.getOrElse(fail(s"expected Right, got $r"))
-    assert(out.contains("- tool-list-a [device=local,"), out)
+    assert(out.contains("- tool-list-a [device="), out)
+    assert(!out.contains("device=local"), "local literal must be retired: " + out)
     assert(out.contains("mounted") || out.contains("not mounted"), out)
     assert(out.contains(ws.toString), out)
     assert(out.contains("描述甲"), out)
@@ -81,7 +82,7 @@ class ProjectToolActionsSpec extends FunSuite:
     ).toOption.get
     assert(out.startsWith("Project 'tool-show-one'"), out)
     assert(out.contains("description: 远端项目"), out)
-    assert(out.contains("device: peer-uuid-9999 (peer-uuid-9999)"), "roster miss shows raw id: " + out)
+    assert(out.contains("device: peer-uuid-9999 [offline, read-only]"), "offline remote shows id + offline tag: " + out)
     assert(out.contains("origin: {device: peer-uuid-9999, path: /remote/ws2}"), out)
     assert(out.contains("brainRoot:"), out)
     assert(out.contains("mounted: "), out)

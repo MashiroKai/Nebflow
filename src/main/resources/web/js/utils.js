@@ -1197,11 +1197,13 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
       const tok = msgTokens[parseInt(idx, 10)];
       if (!tok) return m;
       if (tok.invalid) {
-        return '<span class="msg-token-fallback" title="' + escapeHtml(tok.name) + '">' + escapeHtml(tok.name) + '</span>';
+        // 引用chip居中r2批：短名包内层 .msg-token-chip-text 承接省略号（外层
+        // overflow 可见保 inline-block 基线，见 chat.css 同名注释）。
+        return '<span class="msg-token-fallback" title="' + escapeHtml(tok.name) + '"><span class="msg-token-chip-text">' + escapeHtml(tok.name) + '</span></span>';
       }
       return '<span class="msg-token-chip" data-msg-token="' + escapeHtml(tok.token)
         + '" role="button" tabindex="0" aria-label="' + escapeHtml(tok.name + ' · ' + t('chat.msgTokenChipHint'))
-        + '" title="' + escapeHtml(t('chat.msgTokenChipHint')) + '">' + escapeHtml(tok.name) + '</span>';
+        + '" title="' + escapeHtml(t('chat.msgTokenChipHint')) + '"><span class="msg-token-chip-text">' + escapeHtml(tok.name) + '</span></span>';
     });
   }
   // Tag images for lightbox zoom (click → full preview). Skip imgs that

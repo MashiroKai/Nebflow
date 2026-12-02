@@ -42,7 +42,7 @@
 import { t } from './i18n.js';
 import { pushLayer, popLayer } from './focusTrap.js';
 import { createIconsIn } from './utils.js';
-import { reMint, decodePathParam } from './nfTicket.js';
+import { reMint, decodePathParam, contentAddressedUrl, ticketRejects } from './nfTicket.js';
 import { figureSize } from './fenceKit.js';
 // 媒体点击统一批（P16 · 2026-11-11 作者令「电脑端的媒体统一都是canvas打开，手机端
 // 的媒体统一都是直接打开」）：markdown 气泡图与帧消息图片两类入口的分流单点。
@@ -66,6 +66,7 @@ import {
 } from './mediaZoom.js';
 // 弹窗退场批（作者令 2026-10-31②）：手机层灯箱补左上返回（灯箱本已全屏；桌面零变化）。
 import { registerOverlayBack } from './gesture/backSwipe.js';
+import { FAVORITES_CHANGE_EVENT, FAV_STAR_PATH, isFavoritePath, toggleFavoritePath } from './canvasFavorites.js';
 
 let overlayEl = null;   // lazily-created singleton
 let imgEl = null;
@@ -130,7 +131,14 @@ let galIndex = 0;
 let galPagerEl = null;
 /** .nf-lightbox-opentab 「在标签页打开」次级入口钮。 */
 let galTabBtnEl = null;
+let galPrevBtnEl = null;
+let galNextBtnEl = null;
+let favBtnEl = null;
+/** @type {{path: string, title: string}|null} */
+let currentFavTarget = null;
 let galMediaEl = null;
+const GAL_HEAL_BACKOFF_MS = [300, 1000, 3000];
+const galPrefetched = new Set();
 /* ── 缩放/平移态（媒体查看器缩放批 2026-11-18）─────────────────────────
    (galZoom, galPanX, galPanY) 是唯一真值，坐标 = **视口中心相对**；galGesture 是
    「跟手层」（既有横滑/下滑的实时位移与淡出），绘画时与缩放态合成 ⇒ 变换只有一个
@@ -333,6 +341,24 @@ function armViewportPin() {
   syncViewportPin();
 }
 
+function syncLightboxFav(target) {
+  currentFavTarget = target && target.path ? { path: target.path, title: target.title || '' } : null;
+  if (!favBtnEl) return;
+  if (!currentFavTarget) {
+    favBtnEl.style.display = 'none';
+    favBtnEl.classList.remove('is-on');
+    favBtnEl.setAttribute('aria-pressed', 'false');
+    return;
+  }
+  const on = isFavoritePath(currentFavTarget.path);
+  favBtnEl.style.display = '';
+  favBtnEl.classList.toggle('is-on', on);
+  favBtnEl.setAttribute('aria-pressed', on ? 'true' : 'false');
+  const lbl = t(on ? 'chat.popFav.remove' : 'chat.popFav.add');
+  favBtnEl.title = lbl;
+  favBtnEl.setAttribute('aria-label', lbl);
+}
+
 function ensureDom() {
   if (overlayEl) return;
   overlayEl = document.createElement('div');
@@ -348,6 +374,35 @@ function ensureDom() {
   closeBtn.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>';
   closeBtn.addEventListener('click', closeLightbox);
 
+  favBtnEl = document.createElement('button');
+  favBtnEl.type = 'button';
+  favBtnEl.className = 'nf-lightbox-fav';
+  favBtnEl.style.display = 'none';
+  favBtnEl.setAttribute('aria-pressed', 'false');
+  {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    for (const [k, v] of Object.entries({ width: '18', height: '18', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) {
+      svg.setAttribute(k, v);
+    }
+    const p = document.createElementNS(ns, 'path');
+    p.setAttribute('d', FAV_STAR_PATH);
+    svg.appendChild(p);
+    favBtnEl.appendChild(svg);
+  }
+  favBtnEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!currentFavTarget) return;
+    const nowOn = toggleFavoritePath(currentFavTarget);
+    syncLightboxFav(currentFavTarget);
+    window.__showToast?.(t(nowOn ? 'canvas.fav.added' : 'canvas.fav.removed'), 'success');
+  });
+  window.addEventListener(FAVORITES_CHANGE_EVENT, () => {
+    if (overlayEl && overlayEl.classList.contains('on') && currentFavTarget) {
+      syncLightboxFav(currentFavTarget);
+    }
+  });
+
   imgEl = document.createElement('img');
   imgEl.className = 'nf-lightbox-img';
   imgEl.draggable = false;
@@ -356,7 +411,7 @@ function ensureDom() {
   statusEl = document.createElement('div');
   statusEl.className = 'nf-lightbox-status';
 
-  overlayEl.append(closeBtn, imgEl, statusEl);
+  overlayEl.append(closeBtn, favBtnEl, imgEl, statusEl);
   // Backdrop click closes; clicks on the image itself do not.
   // 画廊态多一道「刚拖完」闸：跟手拖动松手会续派一次 click 到遮罩（指针捕获把它
   // 重定向到浮层），那一枚不当作关闭 —— 闸是**一次性旗标**（拖动收尾置位、这一枚
@@ -708,6 +763,7 @@ export function openDiagramLightbox(svg) {
   overlayEl.setAttribute('data-nf-open-seq', String(openCount));
   overlayEl.setAttribute('aria-label', t('lightbox.diagramLabel'));
   setMode('svg');
+  syncLightboxFav(null);
   overlayEl.classList.add('on');
   if (statusEl) statusEl.style.display = 'none';
   imgEl.classList.remove('loaded');
@@ -741,6 +797,7 @@ export function openLightbox(src, alt, path) {
   overlayEl.setAttribute('data-nf-open-seq', String(openCount));
   overlayEl.setAttribute('aria-label', t('lightbox.ariaLabel'));
   lastFocus = document.activeElement;
+  syncLightboxFav({ path: path || nfPathOf(src), title: alt || '' });
   presentImage(src, alt, path);
 
   overlayEl.classList.add('on');
@@ -780,7 +837,7 @@ function presentImage(src, alt, path) {
   /** 既有直取腿（C2-20 语义逐字：本腿永远新铸票据、字节自取）——现在只由账本腿
    *  失败/自愈时出场（二次加载清剿批），修前它是本地路径的**唯一**腿：每次开图
    *  都 reMint（新票据 = 新 URL）⇒ 已在气泡/文档里显示过的同件再全量下载一次。 */
-  const legacyFetch = () => {
+  const legacyFetch = (attempt = 0) => {
     reMint(localPath)
       .then((url) => fetch(url, { credentials: 'same-origin' }))
       .then((resp) => {
@@ -792,7 +849,17 @@ function presentImage(src, alt, path) {
         objectUrl = URL.createObjectURL(blob);
         imgEl.src = objectUrl;
       })
-      .catch(() => { fail(); });
+      .catch(() => {
+        if (seq !== openSeq) return;
+        const rejectReason = ticketRejects().get(localPath);
+        if (!rejectReason && attempt < GAL_HEAL_BACKOFF_MS.length) {
+          setTimeout(() => {
+            if (seq === openSeq) legacyFetch(attempt + 1);
+          }, GAL_HEAL_BACKOFF_MS[attempt]);
+          return;
+        }
+        fail();
+      });
   };
   imgEl.onload = () => {
     imgEl.classList.add('loaded');
@@ -843,6 +910,7 @@ export function closeLightbox() {
   popLayer(overlayEl); // B4：出栈 + 回焦
   overlayEl.classList.remove('on');
   document.body.classList.remove('nf-lightbox-open');
+  syncLightboxFav(null);
   clearGalleryState();            // 画廊态/页码/开标签页钮/组内 objectURL 一并收尾
   openSeq += 1;                   // invalidate any in-flight ticket fetch
   imgEl.onload = null;
@@ -907,7 +975,30 @@ function ensureGalleryChrome() {
     }
   });
 
-  overlayEl.append(galPagerEl, galTabBtnEl);
+  const isZh = /^zh/i.test(document.documentElement.lang || navigator.language);
+  const makeNavBtn = (dir, pathD) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'nf-lightbox-nav ' + (dir < 0 ? 'prev' : 'next');
+    const lbl = dir < 0 ? (isZh ? '上一张' : 'Previous') : (isZh ? '下一张' : 'Next');
+    btn.title = lbl;
+    btn.setAttribute('aria-label', lbl);
+    const svg = document.createElementNS(svgNs, 'svg');
+    for (const [name, value] of Object.entries({ width: '22', height: '22', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) svg.setAttribute(name, value);
+    const p = document.createElementNS(svgNs, 'path');
+    p.setAttribute('d', pathD);
+    svg.append(p);
+    btn.append(svg);
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      galSlide(dir);
+    });
+    return btn;
+  };
+  galPrevBtnEl = makeNavBtn(-1, 'M15 18l-6-6 6-6');
+  galNextBtnEl = makeNavBtn(1, 'M9 18l6-6-6-6');
+
+  overlayEl.append(galPagerEl, galTabBtnEl, galPrevBtnEl, galNextBtnEl);
 }
 
 /** 页码读数（`n / m`；组内 ≥2 才显示）。index/total 同步落 data-*，供验收断言。 */
@@ -916,6 +1007,14 @@ function updateGalChrome() {
   const n = galItems.length;
   galPagerEl.style.display = n > 1 ? '' : 'none';
   galPagerEl.textContent = (galIndex + 1) + ' / ' + n;
+  if (galPrevBtnEl) {
+    galPrevBtnEl.style.display = n > 1 ? '' : 'none';
+    galPrevBtnEl.disabled = galIndex <= 0;
+  }
+  if (galNextBtnEl) {
+    galNextBtnEl.style.display = n > 1 ? '' : 'none';
+    galNextBtnEl.disabled = galIndex >= n - 1;
+  }
   overlayEl.setAttribute('data-nf-lb-gal-index', String(galIndex));
   overlayEl.setAttribute('data-nf-lb-gal-total', String(n));
 }
@@ -926,6 +1025,7 @@ function clearGalleryState() {
   galItems = null;
   galIndex = 0;
   galSlideSeq += 1;               // 作废在飞的滑装载
+  galPrefetched.clear();
   galDrag = null;
   galPts.clear();                 // 指针登记/捏合会话/跟手层一并清零
   galPinch = null;
@@ -956,9 +1056,96 @@ function clearGalleryState() {
   overlayEl.removeAttribute('data-nf-lb-gal-total');
   if (galPagerEl) galPagerEl.style.display = 'none';
   if (galTabBtnEl) galTabBtnEl.style.display = 'none';
+  if (galPrevBtnEl) galPrevBtnEl.style.display = 'none';
+  if (galNextBtnEl) galNextBtnEl.style.display = 'none';
   for (const u of galBlobUrls.splice(0)) {
     try { URL.revokeObjectURL(u); } catch (e) { /* already dead */ }
   }
+}
+
+/** 预取相邻项（i-1, i+1）：图片走 nfViewerSource 账本预热并校验 contentCid（立即
+ *  释放临时 objectURL，字节留在账本）；视频走 contentAddressedUrl 预热票据与 cid。 */
+function galPrefetch(center) {
+  if (!galItems || galItems.length < 2) return;
+  for (const idx of [center - 1, center + 1]) {
+    if (idx < 0 || idx >= galItems.length) continue;
+    const it = galItems[idx];
+    if (!it) continue;
+    const key = `${idx}:${it.kind}:${it.path || it.src || ''}`;
+    if (galPrefetched.has(key)) continue;
+    galPrefetched.add(key);
+    if (it.kind === 'image') {
+      const localPath = it.path || nfPathOf(it.src || '');
+      if (localPath) {
+        nfViewerSource({ absPath: localPath, objectUrl: null, pane: overlayEl })
+          .then(({ url }) => { try { URL.revokeObjectURL(url); } catch (e) { /* noop */ } })
+          .catch(() => {});
+      } else if (typeof it.src === 'string' && it.src) {
+        const pre = new Image();
+        pre.src = it.src;
+      }
+    } else if (it.kind === 'video' && it.path && typeof it.resolver !== 'function') {
+      contentAddressedUrl(it.path, undefined, { freshMeta: true }).catch(() => {});
+    }
+  }
+}
+
+/** 视频/音频装载（画廊态）：本地路径走 contentAddressedUrl({ freshMeta: true }) 校验
+ *  内容版本并带退避自愈重铸；其余走 mediaDirectUrl。视频在大图内直接可播。 */
+function loadGalleryAv(item, media, seq) {
+  let attempt = 0;
+  const fail = () => {
+    if (seq !== galSlideSeq) return;
+    statusEl.textContent = t('lightbox.loadError');
+    statusEl.className = 'nf-lightbox-status error';
+    statusEl.style.display = '';
+  };
+  const resolveUrl = async (forceRemint) => {
+    if (item.path && typeof item.resolver !== 'function') {
+      if (forceRemint) {
+        const u = await reMint(item.path);
+        const sep = u.includes('?') ? '&' : '?';
+        return `${u}${sep}v=${Date.now()}`;
+      }
+      return contentAddressedUrl(item.path, undefined, { freshMeta: true });
+    }
+    return mediaDirectUrl(item);
+  };
+  const start = (forceRemint) => {
+    void resolveUrl(forceRemint).then(url => {
+      if (seq !== galSlideSeq) return;
+      if (url) {
+        media.src = url;
+        if (item.kind === 'video') media.play().catch(() => {});
+      } else {
+        fail();
+      }
+    }).catch(() => {
+      if (seq !== galSlideSeq) return;
+      const rejectReason = item.path ? ticketRejects().get(item.path) : undefined;
+      if (item.path && !rejectReason && attempt < GAL_HEAL_BACKOFF_MS.length) {
+        const delay = GAL_HEAL_BACKOFF_MS[attempt++];
+        setTimeout(() => { if (seq === galSlideSeq) start(true); }, delay);
+        return;
+      }
+      fail();
+    });
+  };
+  media.addEventListener('loadeddata', () => {
+    if (seq !== galSlideSeq) return;
+    statusEl.style.display = 'none';
+  });
+  media.addEventListener('error', () => {
+    if (seq !== galSlideSeq) return;
+    const rejectReason = item.path ? ticketRejects().get(item.path) : undefined;
+    if (item.path && typeof item.resolver !== 'function' && !rejectReason && attempt < GAL_HEAL_BACKOFF_MS.length) {
+      const delay = GAL_HEAL_BACKOFF_MS[attempt++];
+      setTimeout(() => { if (seq === galSlideSeq) start(true); }, delay);
+      return;
+    }
+    fail();
+  });
+  start(false);
 }
 
 /** 画廊装载第 i 张：item 取数序与 mediaOpenRoute.mediaDirectUrl 同源（src >
@@ -969,6 +1156,7 @@ function galGo(i) {
   galIndex = Math.min(Math.max(0, i), galItems.length - 1);
   updateGalChrome();
   const item = galItems[galIndex];
+  syncLightboxFav({ path: item.path || nfPathOf(item.src), title: item.name || '' });
   // 换图 = 回到初始态（作者令「再次打开同一张时回到初始态」，横向切图同理）：
   // 缩放/平移档与捏合会话一并清零，再绘画一次落下 data-* 读数。
   galGesture = null;
@@ -982,23 +1170,25 @@ function galGo(i) {
   if (item.kind === 'video' || item.kind === 'audio') {
     ++openSeq;
     imgEl.removeAttribute('src'); releaseObjectUrl();
-    statusEl.style.display = 'none';
+    statusEl.className = 'nf-lightbox-status loading';
+    statusEl.textContent = t('lightbox.loading');
+    statusEl.style.display = '';
     galMediaEl = document.createElement(item.kind);
     galMediaEl.className = 'nf-lightbox-av';
     galMediaEl.controls = true;
-    if (item.kind === 'video') galMediaEl.setAttribute('playsinline', '');
+    if (item.kind === 'video') {
+      galMediaEl.setAttribute('playsinline', '');
+      galMediaEl.autoplay = true;
+    }
     overlayEl.appendChild(galMediaEl);
-    const media = galMediaEl;
-    void mediaDirectUrl(item).then(url => {
-      if (seq !== galSlideSeq) return;
-      if (url) media.src = url;
-      else { statusEl.textContent = t('lightbox.loadError'); statusEl.className = 'nf-lightbox-status error'; statusEl.style.display = ''; }
-    });
+    loadGalleryAv(item, galMediaEl, seq);
+    galPrefetch(galIndex);
     return;
   }
   const apply = (src, path) => {
     if (seq !== galSlideSeq) return;
     presentImage(src, item.name || '', path || '');
+    galPrefetch(galIndex);
   };
   const fail = () => {
     if (seq !== galSlideSeq) return;
@@ -1032,9 +1222,14 @@ function galSlide(dir) {
   if (!galItems) return;
   const next = galIndex + dir;
   if (next < 0 || next >= galItems.length) return;
-  imgEl.classList.add(dir > 0 ? 'nf-gal-in-right' : 'nf-gal-in-left');
+  const cls = dir > 0 ? 'nf-gal-in-right' : 'nf-gal-in-left';
+  imgEl.classList.add(cls);
   galGo(next);
-  requestAnimationFrame(() => { imgEl.classList.remove('nf-gal-in-right', 'nf-gal-in-left'); });
+  if (galMediaEl) galMediaEl.classList.add(cls);
+  requestAnimationFrame(() => {
+    imgEl.classList.remove('nf-gal-in-right', 'nf-gal-in-left');
+    if (galMediaEl) galMediaEl.classList.remove('nf-gal-in-right', 'nf-gal-in-left');
+  });
 }
 
 /**
@@ -1320,7 +1515,7 @@ function bindGalleryGestures() {
     galGesture = null;
     if (mode === 'fit') {
       const it = current();
-      if (it && it.kind !== 'image') return;
+      if (it && it.kind !== 'image' && it.kind !== 'video') return;
     }
     galDrag = {
       id: e.pointerId, x0: p.x, y0: p.y, t0: performance.now(),
@@ -1529,7 +1724,8 @@ export function initLightbox() {
       openCanvasLazy,
       () => openLightbox(src, img.alt),
       group,
-      gi
+      gi,
+      img
     );
   });
 

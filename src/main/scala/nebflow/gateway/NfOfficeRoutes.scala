@@ -423,7 +423,7 @@ object NfOfficeRoutes:
             _.putHeaders(
               Header.Raw(org.typelevel.ci.CIString("X-Nf-Office-Converter"), kind),
               Header.Raw(org.typelevel.ci.CIString("X-Nf-Office-Cache"), cacheState),
-              Header.Raw(org.typelevel.ci.CIString("Cache-Control"), "private, max-age=300")
+              Header.Raw(org.typelevel.ci.CIString("Cache-Control"), "private, no-cache")
             ).putHeaders(CorsHeaders*)
           )
           .getOrElse(plain(Status.NotFound, "converted artifact vanished"))

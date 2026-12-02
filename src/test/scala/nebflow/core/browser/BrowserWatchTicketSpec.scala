@@ -22,7 +22,11 @@ class BrowserWatchTicketSpec extends FunSuite:
   private def newTickets(ttl: Long = 120_000L): (BrowserTakeoverTickets, () => Long) =
     var now = t0
     val tickets = new BrowserTakeoverTickets(() => now, ttl)
-    (tickets, () => { now += 1_000L; now })
+    (
+      tickets,
+      () =>
+        now += 1_000L; now
+    )
 
   test("一次性：consume 成功即出册，二次消费拒") {
     val (tickets, _) = newTickets()

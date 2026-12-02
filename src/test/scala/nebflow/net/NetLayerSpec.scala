@@ -272,4 +272,135 @@ class NetLayerSpec extends CatsEffectSuite:
     yield ())
   }
 
+  // ===== ⑩ 观测收口（阶段 0b，2026-12-02）：回退状态机转移 ⇒ 结构化 conn-event =====
+  //
+  // 设计稿 §4.3「回退状态机切换事件（现只在 WARN 日志）」：切换（down/proxy-failover）、
+  // 恢复（up/direct-restored：直连在回退态内成功、冷却到期两条路）与「回退态在册但
+  // 代理解析缺席」（retry/proxy-failover detail=no-proxy-resolved）三类事件；选腿与
+  // 代理解析行为零变更（事件是纯增量）。
+
+  test("观测(0b)：连败切备腿 ⇒ conn-event down/proxy-failover（streak/cooldown/backoffMs 随行）") {
+    val (lines, events) = newEvents
+    val resolver = StubResolver(Some(proxyAddr))
+    val layer = DefaultNetLayer(resolver, events, () => clock.get)
+    val p = directProxyPolicy
+    (IO(clock.set(T0)) *> (for
+      s1 <- planOf(layer, p)
+      _ <- s1.recordFailure(new java.net.ConnectException("black-hole"))
+      _ <- planOf(layer, p).flatMap(s => s.recordFailure(new java.net.ConnectException("black-hole")))
+      _ <- IO {
+        val text = String.join("\n", lines)
+        assert(text.contains("event=down reason=proxy-failover"), s"缺切换转移行：$text")
+        assert(text.contains("streak=2"), s"切换行应带连败数：$text")
+        assert(text.contains("reason=ConnectException"), s"切换行应带回退原因（根因类名）：$text")
+        assert(text.contains("cooldownSec=300"), s"切换行应带冷却秒：$text")
+        assert(text.contains("backoffMs=300000"), s"切换行 backoffMs = 冷却窗：$text")
+      }
+    yield ()))
+  }
+
+  test("观测(0b)：冷却到期自动回直连 ⇒ conn-event up/direct-restored（cooldown-elapsed）") {
+    val (lines, events) = newEvents
+    val resolver = StubResolver(Some(proxyAddr))
+    val layer = DefaultNetLayer(resolver, events, () => clock.get)
+    val p = directProxyPolicy
+    (IO(clock.set(T0)) *> (for
+      s1 <- planOf(layer, p)
+      _ <- s1.recordFailure(new java.net.ConnectException("x"))
+      _ <- planOf(layer, p).flatMap(s => s.recordFailure(new java.net.ConnectException("y")))
+      _ <- planOf(layer, p) // 备腿拍（via-proxy 行）
+      _ <- IO(clock.set(T0 + 301_000L))
+      _ <- planOf(layer, p) // 冷却到期 ⇒ 回直连 + 恢复转移行
+      _ <- IO {
+        val text = String.join("\n", lines)
+        assert(
+          text.contains("event=up reason=direct-restored detail=cooldown-elapsed"),
+          s"缺冷却到期恢复行：$text"
+        )
+      }
+    yield ()))
+  }
+
+  test("观测(0b)：直连在回退态内成功 ⇒ conn-event up/direct-restored（direct-success）") {
+    val (lines, events) = newEvents
+    val resolver = StubResolver(None) // 备腿解析缺席 ⇒ 回退态内主腿继续拨（生产未配置形态）
+    val layer = DefaultNetLayer(resolver, events, () => clock.get)
+    val p = directProxyPolicy
+    (IO(clock.set(T0)) *> (for
+      s1 <- planOf(layer, p)
+      _ <- s1.recordFailure(new java.net.ConnectException("x"))
+      _ <- planOf(layer, p).flatMap(s => s.recordFailure(new java.net.ConnectException("y")))
+      s3 <- planOf(layer, p)
+      _ <- IO(assertEquals(s3.viaProxy, None, "无备腿可解析 ⇒ 仍直连（既有 ⑦ 语义）"))
+      _ <- s3.recordSuccess() // 直连在回退态内成功 ⇒ 恢复转移行
+      _ <- IO {
+        val text = String.join("\n", lines)
+        assert(
+          text.contains("event=up reason=direct-restored detail=direct-success"),
+          s"缺直连成功恢复行：$text"
+        )
+      }
+    yield ()))
+  }
+
+  test("观测(0b)：回退态在册但代理解析缺席 ⇒ retry/proxy-failover detail=no-proxy-resolved（选腿结果不变）") {
+    val (lines, events) = newEvents
+    val resolver = StubResolver(None)
+    val layer = DefaultNetLayer(resolver, events, () => clock.get)
+    val p = directProxyPolicy
+    (IO(clock.set(T0)) *> (for
+      s1 <- planOf(layer, p)
+      _ <- s1.recordFailure(new java.net.ConnectException("x"))
+      _ <- planOf(layer, p).flatMap(s => s.recordFailure(new java.net.ConnectException("y")))
+      s3 <- planOf(layer, p)
+      _ <- IO {
+        assertEquals(s3.leg.name, "direct", "解析缺席 ⇒ 留主腿（行为不变）")
+        assertEquals(s3.viaProxy, None, "解析缺席 ⇒ 无代理地址（行为不变）")
+        val text = String.join("\n", lines)
+        assert(
+          text.contains("event=retry reason=proxy-failover detail=no-proxy-resolved"),
+          s"缺「想切备腿但无代理」观测行：$text"
+        )
+      }
+    yield ()))
+  }
+
+  test("观测(0b)：directOnly 裸层事件面接唯一宿主（no-op sink 退役，真实 sink 可出）") {
+    // 阶段 0b：directOnly 的 no-op sink 换成 ConnectionEventLog 单例（默认订阅者 =
+    // nebflow.conn 结构化日志）——同一宿主 ⇒ 恒直连裸层下事件面仍能出、诊断查询可见。
+    assert(NetLayer.directOnly.events eq ConnectionEventLog.current, "directOnly.events 必须是唯一宿主单例")
+  }
+
+  test("观测(0b)：诊断查询 legFacts——每策略一行（腿表/最近选腿/回退态/连败数/解析结果）") {
+    val (_, events) = newEvents
+    val resolver = StubResolver(Some(proxyAddr))
+    val layer = DefaultNetLayer(resolver, events, () => clock.get)
+    val p = directProxyPolicy
+    (IO(clock.set(T0)) *> (for
+      _ <- planOf(layer, p) // 首拨登记策略腿表 + 最近选腿读数
+      s1 <- planOf(layer, p)
+      _ <- s1.recordFailure(new java.net.ConnectException("x"))
+      facts0 = layer.legFacts
+      _ <- IO {
+        assertEquals(facts0.map(_.policy), List("relay"), "未拨过的策略不在册；拨过的恰一行")
+        val f0 = facts0.head
+        assertEquals(f0.legs, "direct(auto),proxy(proxy)", "装配腿表按声明序")
+        assertEquals(f0.currentLeg, "direct")
+        assertEquals(f0.viaProxy, "-")
+        assertEquals(f0.fallback, "idle", "未达阈值 ⇒ 回退态 idle")
+        assertEquals(f0.streak, 1)
+      }
+      _ <- planOf(layer, p).flatMap(s => s.recordFailure(new java.net.ConnectException("y")))
+      _ <- planOf(layer, p) // 备腿拍（选腿=proxy）
+      facts = layer.legFacts
+      _ <- IO {
+        val f = facts.head
+        assertEquals(f.currentLeg, "proxy", "最近选腿=备腿（选了哪条腿可观测）")
+        assertEquals(f.viaProxy, s"${proxyAddr.host}:${proxyAddr.port}", "代理解析结果可观测")
+        assertEquals(f.fallback, "active", "回退态在册")
+        assertEquals(f.streak, 2)
+      }
+    yield ()))
+  }
+
 end NetLayerSpec

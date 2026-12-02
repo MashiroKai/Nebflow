@@ -5,6 +5,7 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.neblink.core.*
+import nebflow.net.{HttpFaces, HttpPolicy, HttpProxyFace}
 import nebflow.perception.PerceptionModel.*
 import nebflow.shared.NebflowLogger
 
@@ -37,10 +38,9 @@ final class PerceptionEngineLeg(enginePort: Int, token: String):
 
   private val logger = NebflowLogger.forName("nebflow.perception.engine-leg")
 
-  private val http: HttpClient = HttpClient.newBuilder
-    .version(HttpClient.Version.HTTP_1_1)
-    .connectTimeout(Duration.ofSeconds(3))
-    .build()
+  // 构造点进层（阶段 3 第二批）：HttpFaces.httpClient(策略) memoized——
+  // version/connectTimeout/proxy 由 httpPolicy 逐字承接，消费面（send）留腿。
+  private val http: HttpClient = HttpFaces.httpClient(PerceptionEngineLeg.httpPolicy)
 
   /** 统一 POST 腿。None = 非 200 / 传输失败 / body 不可解析（调用方自行降级）。 */
   private def call(path: String, body: Json, timeoutSec: Long): IO[Option[Json]] =
@@ -99,6 +99,15 @@ final class PerceptionEngineLeg(enginePort: Int, token: String):
 end PerceptionEngineLeg
 
 object PerceptionEngineLeg:
+
+  /**
+   * 统一出站网络层（阶段 3 第二批，2026-12-02）· 构造策略承接（属性搬 companion）：
+   * 改前腿内 `HttpClient.newBuilder.version(HTTP_1_1).connectTimeout(3s).build()`
+   * 逐字——无 `.proxy()` 调用＝[[HttpProxyFace.JdkDefault]]（JDK 缺省选择器）；
+   * 层内 memoized 每策略一实例（NeblinkClient 先例同款，类注原话）。
+   */
+  private[perception] val httpPolicy: HttpPolicy =
+    HttpPolicy("perception-engine-leg", 3.seconds, HttpProxyFace.JdkDefault)
 
   /**
    * 判定 seam 组装：裁决逻辑（parseVerdict 三值 + 30s 有界 + 降级 Unavailable）

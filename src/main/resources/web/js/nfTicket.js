@@ -356,7 +356,7 @@ async function mintRound(paths) {
  * @param {string[]} paths
  * @returns {Promise<Map<string, string>>}
  */
-export async function mintTickets(paths) {
+export async function mintTickets(paths, opts) {
   const wanted = normalize(paths);
   if (wanted.length === 0) return new Map(); // F1 — no request at all
   // Dedupe: an in-flight round may already be minting some of these.
@@ -365,7 +365,8 @@ export async function mintTickets(paths) {
     await current;
     if (inFlight === current) break;
   }
-  const fresh = wanted.filter((p) => !isFresh(p));
+  const freshMeta = !!(opts && opts.freshMeta);
+  const fresh = freshMeta ? wanted : wanted.filter((p) => !isFresh(p));
   if (fresh.length === 0) return collected(wanted);
   if (Date.now() < breakerUntil) return collected(wanted); // F6
   // authgate 批：鉴权退避窗内零请求（静默重试的「退避」半边）——直接吃缓存
@@ -507,11 +508,12 @@ export function objUrl(path, cid, width) {
  * 合帧铸票后：cid 在场且非流式件 ⇒ `/api/nf-obj/<cid>/<name>`；否则逐字回落
  * `urlWithTicket`（= `queuedTicketUrl` 的 URL 形状）。绝不 reject（与
  * `queuedTicketUrl` 同失败契约）。
- * `@param {string} path @param {number} [width] 预览目标宽（见 [[objUrl]]；缺席 = 原图腿）
+ * @param {string} path @param {number} [width] 预览目标宽（见 [[objUrl]]；缺席 = 原图腿）
+ * @param {{ freshMeta?: boolean }} [opts]
  * @returns {Promise<string>}
  */
-export async function contentAddressedUrl(path, width) {
-  const map = await mintTicketsQueued([path]);
+export async function contentAddressedUrl(path, width, opts) {
+  const map = await mintTicketsQueued([path], opts);
   const ticket = map.get(path) || '';
   const cid = cidOf(path);
   if (cid && !isStreamingPath(path)) return objUrl(path, cid, width);
@@ -560,6 +562,62 @@ export function resetTickets() {
   authBackoffUntil = 0;
 }
 
+// ── 静默续期腿（canvas-relay-recover 批 2026-12-02）────────────────────────
+// 诊断（取证批 2026-12-02 11:22）缺陷面②：前端从不主动续临期票 ⇒ 手机页面闲置
+// 超过 relay 门 15min access TTL 后，下一个动作（点开 Pop 报告）必吃一次中继门
+// 裸拒。本腿：页面**可见**期间每拍扫描已入账票据，把「临近过期」（exp − 余量 ≤
+// now）的路径删账后走**既有** mintTickets 强制重铸——既有铸票端点、既有熔断/
+// 退避（authBackoffUntil 窗内拍点零请求、不洗窗、不放大节奏），绝不抛、绝不
+// 弹窗、绝不打断任何操作。页面隐藏 ⇒ 拍暂停；回前台 visibilitychange 补一拍。
+// sessionGate.armSessionKeepalive（1h 拍）管的是引擎 7d 闲置窗，救不了 15min
+// 中继 TTL（sessionGate.js:8-14 在役明文）——本腿与它各管各的窗，互不替代。
+
+/** 临近过期余量：exp − 3min 起可续（15min TTL ⇒ exp 前 3min 窗内触发，留足余量；
+ *  续期节奏跟随铸票应答里的 exp 字段，不假设具体 TTL 值）。 */
+export const TICKET_RENEW_MARGIN_MS = 3 * 60 * 1000;
+/** 扫描拍距：60s（余量 3min ⇒ 临期票在 exp−3min..exp−2min 窗内必被一拍接住，
+ *  且每张票一生至多重铸一次）。 */
+export const TICKET_RENEW_SWEEP_MS = 60 * 1000;
+
+let renewArmed = false;
+/** 测试缝：换掉扫描拍的定时器实现（仅 specs 使用）。 */
+let renewScheduleImpl = (/** @type {() => void} */ fn, /** @type {number} */ ms) => setInterval(fn, ms);
+
+/** 一拍扫描：见上方腿注。 */
+function renewalTick() {
+  if (typeof document !== 'undefined' && document.hidden) return; // 隐藏期暂停
+  if (Date.now() < authBackoffUntil) return;                      // 失败静默退避（不洗窗）
+  const now = Date.now();
+  const near = [];
+  for (const [p, hit] of cache) {
+    if (hit.exp - TICKET_RENEW_MARGIN_MS <= now) near.push(p);    // 临期（含已过期未清的死票）
+  }
+  if (near.length === 0) return;                                  // F1 纪律：无可续 ⇒ 零请求
+  for (const p of near) cache.delete(p);                          // 强制重铸（绕过 isFresh 的 5s 歪头）
+  void mintTickets(near);                                         // 既有端点+退避+熔断；绝不抛
+}
+
+/**
+ * 武装静默续期（幂等）：main.js 装载期一次调用。此后页面可见期间每
+ * TICKET_RENEW_SWEEP_MS 扫一拍临期票并静默重铸；隐藏期暂停、回前台补一拍。
+ */
+export function armTicketRenewal() {
+  if (renewArmed || typeof document === 'undefined') return;
+  renewArmed = true;
+  renewScheduleImpl(() => renewalTick(), TICKET_RENEW_SWEEP_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) renewalTick();
+  });
+}
+
+/** 测试缝：换扫描拍定时器 / 复位武装态（仅 specs 使用）。 */
+export function _renewalTestHooks() {
+  return {
+    setSchedule(fn) { renewScheduleImpl = fn; },
+    reset() { renewArmed = false; },
+  };
+}
+
 // ── 合帧批量铸票（imgdoor #542 · 档1 + 票据计数面）───────────────────────────
 // 同一渲染帧里 N 张本机图片各问一次票据 ⇒ 今天的 `ticketUrl(path)` 每张一发
 // POST /api/nf-ticket（N 图 = N 铸票）。本出口把同一宏任务窗（setTimeout 0 一拍）
@@ -575,13 +633,15 @@ export function resetTickets() {
 const batchWaiters = new Map();
 /** @type {string[]} 当前合帧窗内待铸的路径（去重） */
 let batchPending = [];
+/** @type {boolean} 本合帧窗是否有路径要求刷新内容版本（cid） */
+let batchFreshMeta = false;
 /** @type {number|null} 合帧窗定时器 */
 let batchTimer = null;
 
-/** @param {string} path @returns {Promise<string>} 已缓存则当场给，否则进队。 */
-function queueOne(path) {
+/** @param {string} path @param {boolean} [freshMeta] @returns {Promise<string>} 已缓存则当场给，否则进队。 */
+function queueOne(path, freshMeta) {
   const hit = cache.get(path);
-  if (hit && isFresh(path)) return Promise.resolve(hit.t);
+  if (!freshMeta && hit && isFresh(path)) return Promise.resolve(hit.t);
   const existing = batchWaiters.get(path);
   if (existing) return existing.promise;
   /** @type {(t: string) => void} */
@@ -595,11 +655,13 @@ function queueOne(path) {
 function flushBatch() {
   batchTimer = null;
   const paths = batchPending;
+  const freshMeta = batchFreshMeta;
   batchPending = [];
+  batchFreshMeta = false;
   const waiters = new Map(batchWaiters);
   batchWaiters.clear();
   if (paths.length === 0) return;
-  mintTickets(paths).then((map) => {
+  mintTickets(paths, freshMeta ? { freshMeta: true } : undefined).then((map) => {
     for (const [p, waiter] of waiters) waiter.resolve(map.get(p) || '');
   });
 }
@@ -608,14 +670,17 @@ function flushBatch() {
  * 合帧批量铸票：本拍（同一 setTimeout 0 窗）内所有调用合并为一次
  * `POST /api/nf-ticket`（N 图 ≤ 1 铸票的机械保证，spec 按请求数断言）。
  * @param {string[]} paths
+ * @param {{ freshMeta?: boolean }} [opts]
  * @returns {Promise<Map<string, string>>} 拿到票的路径 → 票（缺席路径不在表内）
  */
-export function mintTicketsQueued(paths) {
+export function mintTicketsQueued(paths, opts) {
   const wanted = normalize(paths);
   if (wanted.length === 0) return Promise.resolve(new Map());
+  const freshMeta = !!(opts && opts.freshMeta);
+  if (freshMeta) batchFreshMeta = true;
   if (batchTimer === null) batchTimer = setTimeout(flushBatch, 0);
   // queueOne 与 wanted 严格同序同长（未命中者进队，命中者当场 resolve）。
-  return Promise.all(wanted.map(queueOne)).then((list) => {
+  return Promise.all(wanted.map((p) => queueOne(p, freshMeta))).then((list) => {
     /** @type {Map<string, string>} */
     const out = new Map();
     for (let i = 0; i < wanted.length; i++) {
@@ -658,7 +723,7 @@ let remintArmed = false;
 /** 对一棵子树里的带票 nf-file 资产换新票（幂等；单元素单闸）。 */
 export async function reMintTicketedAssets(root) {
   const els = (root || document).querySelectorAll(
-    '[src*="/api/nf-file?"][src*="ticket="]:not([data-nf-reminted]), [href*="/api/nf-file?"][href*="ticket="]:not([data-nf-reminted])',
+    '[src*="/api/nf-file?"][src*="ticket="]:not([data-nf-reminted]):not([data-nf-hydrated]), [href*="/api/nf-file?"][href*="ticket="]:not([data-nf-reminted]):not([data-nf-hydrated])',
   );
   if (!els.length) return;
   const paths = [];

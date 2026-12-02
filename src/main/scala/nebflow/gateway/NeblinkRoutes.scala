@@ -278,9 +278,19 @@ private[gateway] object NeblinkRoutes:
             selfBio <- sharedResources.friendService match
               case Some(fs) => fs.descriptions.map(_.selfBio)
               case None => IO.pure("")
+            // 登录架构批（C3 隔离闸读数，2026-12-02）：本实例是否处于「不得自动
+            // 登录 / 不得跳产线官网」的隔离态 —— **只读** EnrollGuard（闸 1 不改）。
+            // 无目标（案 b①）或隔离根×生产域（显式生产 URL 同判）⇒ true；控制台
+            // 前端只在该读数为**显式 false** 时才执行「未登录 → 跳官网个人主页」
+            // （旧网关/测试桩无此键 ⇒ 不跳：版本偏斜安全，隔离开发实例不误跳）。
+            enrollTarget <- neblinkServerUrl(None)
+            enrollIsolated = enrollTarget.fold(true)(u =>
+              EnrollGuard.prodFallbackRefusal.nonEmpty || EnrollGuard.enrollRefusal(u).nonEmpty
+            )
             r <- Ok(
               Json.obj(
                 "loggedIn" -> loggedIn.asJson,
+                "enrollIsolated" -> enrollIsolated.asJson,
                 "relay" -> relayStatus,
                 "friendPull" -> friendPull,
                 // 缺陷 A（加法字段，老消费方忽略未知键）：本机凭据面的可判读读数。
@@ -998,6 +1008,11 @@ private[gateway] object NeblinkRoutes:
         // 实跑 403 实证的鸡生蛋缺陷）。体语义逐字不变（缺体/坏体 = 纯登录）；
         // 匿名调用与凭据调用同一条 beginPkceLogin（含 switch marker 的显式
         // disarm——与「新 start 顶替旧待决」同语义，单飞槽本来如此）。
+        // 登录架构批（2026-12-02）：体加**可选** `returnTo`（官网回跳入口，CLI 两
+        // 入口传 `Branding.profileUrl`，回调完成后按它 302；白名单 =
+        // `LocalAutoLoginRoutes.validReturnTo` 单点）与 `takeover`（终端确认后的
+        // 显式接管位，L7）；应答加 `slotId` —— 发起方持有槽 id，轮询
+        // `/auth/state?slot=<id>` 读自己的槽（三入口并发不互踩）。
         bootstrapGate(req):
           neblinkService match
             case None => BadRequest(Json.obj("error" -> "NebLink service not initialized".asJson))
@@ -1020,21 +1035,31 @@ private[gateway] object NeblinkRoutes:
                   .flatMap(_.hcursor.downField("provider").as[String].toOption)
                   .flatMap(v => if v == "github" || v == "google" then Some(v) else None)
                   .getOrElse("")
-                // Embedded-default fallback: missing logto block resolves to the
-                // product's hosted auth service (fresh installs get PKCE login).
-                // The authorize URL itself has ONE builder — [[beginPkceLogin]] —
-                // shared with the switch-account landing continuation below.
-                // An explicit login start supersedes any pending switch handoff
-                // (the marker is single-use and must not survive a new attempt).
-                _ <- AuthRoutes.switchHandoff.disarm
-                authorizeUrl <- AuthRoutes.beginPkceLogin(ms, forceLogin, uiLocales, provider)
-                resp <- authorizeUrl match
-                  case Some(url) => Ok(Json.obj("authorizeUrl" -> url.asJson))
-                  // Logto unconfigured, or configured without the AC app id —
-                  // the PKCE login surface treats both as "not configured".
-                  // (Defensive: effectiveLogto always resolves via the embedded
-                  // default, so this arm only fires if that invariant changes.)
-                  case None => NotFound(Json.obj("error" -> "logto-not-configured".asJson))
+                takeover = bodyJson
+                  .flatMap(_.hcursor.downField("takeover").as[Boolean].toOption)
+                  .getOrElse(false)
+                returnTo = bodyJson.flatMap(_.hcursor.downField("returnTo").as[String].toOption)
+                resp <-
+                  if returnTo.exists(t => !LocalAutoLoginRoutes.validReturnTo(t)) then
+                    BadRequest(Json.obj("error" -> "invalid-returnTo".asJson))
+                  else
+                    // Embedded-default fallback: missing logto block resolves to the
+                    // product's hosted auth service (fresh installs get PKCE login).
+                    // The authorize URL itself has ONE builder — [[beginPkceLogin]] —
+                    // shared with the switch-account landing continuation below.
+                    // An explicit login start supersedes any pending switch handoff
+                    // (the marker is single-use and must not survive a new attempt).
+                    AuthRoutes.switchHandoff.disarm.flatMap { _ =>
+                      AuthRoutes.beginPkceLogin(ms, forceLogin, uiLocales, provider, returnTo, takeover).flatMap {
+                        case Some((url, slotId)) =>
+                          Ok(Json.obj("authorizeUrl" -> url.asJson, "slotId" -> slotId.asJson))
+                        // Logto unconfigured, or configured without the AC app id —
+                        // the PKCE login surface treats both as "not configured".
+                        // (Defensive: effectiveLogto always resolves via the embedded
+                        // default, so this arm only fires if that invariant changes.)
+                        case None => NotFound(Json.obj("error" -> "logto-not-configured".asJson))
+                      }
+                    }
               yield resp
 
       // Login-state poll for the frontend (pending while the hosted page is
@@ -1045,7 +1070,13 @@ private[gateway] object NeblinkRoutes:
       // （idle/pending/success/error + 分类诊断三段式，无凭据面），环回腿判据
       // 同 RestApiCtx.bootstrapGate。
       case req @ GET -> Root / "neblink" / "auth" / "state" =>
-        bootstrapGate(req)(AuthRoutes.pkceLogin.statusJson.flatMap(Ok(_)))
+        // 登录架构批（2026-12-02）：可选 `?slot=<id>` —— 发起方持槽读自己的槽；
+        // 未知/被淘汰的 id 回终态 `superseded`（轮询方停止等待）。无 slot =
+        // latest 槽（legacy 形状，加法 slotId 字段），老消费方逐字兼容。
+        bootstrapGate(req) {
+          val slot = req.uri.query.params.get("slot").map(_.trim).filter(_.nonEmpty)
+          AuthRoutes.pkceLogin.statusJsonFor(slot).flatMap(Ok(_))
+        }
 
       // Switch-account handoff readout (one-window switch, 2026-09-16). The app
       // window watches this after a switch gesture to tell the two cases apart:
@@ -1693,11 +1724,12 @@ private[gateway] object NeblinkRoutes:
     json: Json,
     logtoRefresh: Option[String] = None,
     logtoIdToken: Option[String] = None,
-    explicitUserAction: Boolean = false
+    explicitUserAction: Boolean = false,
+    takeover: Boolean = false
   )(using ctx: RestApiCtx): IO[org.http4s.Response[IO]] =
     import ctx.*
 
-    completeDeviceEnrollmentDetailed(ms, resolvedUrl, json, logtoRefresh, logtoIdToken, explicitUserAction)
+    completeDeviceEnrollmentDetailed(ms, resolvedUrl, json, logtoRefresh, logtoIdToken, explicitUserAction, takeover)
       .flatMap {
         case Right(networkId) =>
           // 未走 ApiJson 信封助手:{ok:true,networkId} 两键但非 message,与 {ok,message} 族不同形,保持手写(2026-09-25)
@@ -1895,42 +1927,83 @@ private[gateway] object NeblinkRoutes:
                         )
                       )
                 case Right(tokens) =>
-                  ms.identity.flatMap { identity =>
-                    LogtoTransport
-                      .register(LogtoTransport.jdkSend)(
-                        serverUrl,
-                        tokens.accessToken,
-                        identity.deviceId,
-                        identity.deviceName,
-                        identity.platform,
-                        DeviceIdentity.machineFingerprint(),
-                        takeover
+                  val incomingSub = tokens.idToken.flatMap(t =>
+                    LogtoAuthCode
+                      .decodeIdTokenClaims(t, Seq("sub"))
+                      .get("sub")
+                      .map(_.trim)
+                      .filter(_.nonEmpty)
+                  )
+                  DeviceCredential.readAccountSubOnly.flatMap { existing =>
+                    val accountRefusal = DeviceCredential
+                      .accountRefusal(existing, incomingSub)
+                      .orElse(
+                        NeblinkEnrollment
+                          .accountCutoverRefusal(
+                            nebflow.core.root.RootLadder.current,
+                            incomingSub,
+                            explicit = true
+                          )
+                          .map(_ => "account-mismatch")
                       )
-                      .flatMap {
-                        case Right(enrollJson) =>
-                          loginRateGuard.recordSuccess(remoteKey) *>
-                            logger.info("headless login: registered, completing enrollment") *>
-                            completeDeviceEnrollment(
-                              ms,
+                    accountRefusal match
+                      case Some(reason) =>
+                        val activeOwner = existing.toOption.flatten.orElse {
+                          nebflow.core.root.RootLadder.current match
+                            case nebflow.core.root.RootLayer.Account(_, owner, _) => Some(owner)
+                            case _ => None
+                        }
+                        val msg = activeOwner match
+                          case Some(acct) =>
+                            s"Currently running as '$acct'; switch accounts with 'stand switch', or run 'stand logout' first"
+                          case None =>
+                            "This machine is signed in as another account; switch accounts with 'stand switch', or run 'stand logout' first"
+                        logger.warn(s"headless login refused: $reason") *>
+                          Conflict(
+                            Json.obj(
+                              "error" -> msg.asJson,
+                              "code" -> "account_switch_requires_logout".asJson
+                            )
+                          )
+                      case None =>
+                        ms.identity.flatMap { identity =>
+                          LogtoTransport
+                            .register(LogtoTransport.jdkSend)(
                               serverUrl,
-                              enrollJson,
-                              tokens.refreshToken,
-                              tokens.idToken,
-                              explicitUserAction = true
+                              tokens.accessToken,
+                              identity.deviceId,
+                              identity.deviceName,
+                              identity.platform,
+                              DeviceIdentity.machineFingerprint(),
+                              takeover
                             )
-                        case Left(rejection) =>
-                          loginRateGuard.recordFailure(remoteKey) *>
-                            logger.warn(
-                              s"headless login register failed: status=${rejection.status}, " +
-                                s"reason=${rejection.reason.getOrElse("-")}"
-                            ) *>
-                            BadRequest(
-                              Json.obj(
-                                "error" -> rejection.message.asJson,
-                                "code" -> rejection.reason.getOrElse("register_failed").asJson
-                              )
-                            )
-                      }
+                            .flatMap {
+                              case Right(enrollJson) =>
+                                loginRateGuard.recordSuccess(remoteKey) *>
+                                  logger.info("headless login: registered, completing enrollment") *>
+                                  completeDeviceEnrollment(
+                                    ms,
+                                    serverUrl,
+                                    enrollJson,
+                                    tokens.refreshToken,
+                                    tokens.idToken,
+                                    explicitUserAction = true,
+                                    takeover = takeover
+                                  )
+                              case Left(rejection) =>
+                                loginRateGuard.recordFailure(remoteKey) *>
+                                  logger.warn(
+                                    s"headless login register failed: status=${rejection.status}, " +
+                                      s"reason=${rejection.reason.getOrElse("-")}"
+                                  ) *>
+                                  BadRequest(
+                                    Json.obj(
+                                      "error" -> rejection.message.asJson,
+                                      "code" -> rejection.reason.getOrElse("register_failed").asJson
+                                    )
+                                  )
+                            }
+                        }
                   }
               }
         }

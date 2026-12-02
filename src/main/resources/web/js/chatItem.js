@@ -211,8 +211,8 @@ export function stackGroupFooter(spec = {}) {
 
 /**
  * 叠卡**展开**态每卡独立 footer —— 携带该卡自己的下载键（唯一基座 =
- * `.duration-badge.pop-item-footer`；A 另可有引用钮，由调用方 append）。
- * @param {{ download?: HTMLButtonElement|null, quote?: HTMLElement|null }} spec
+ * `.duration-badge.pop-item-footer`；A 另可有引用钮与收藏星标，由调用方传入）。
+ * @param {{ download?: HTMLButtonElement|null, quote?: HTMLElement|null, favorite?: HTMLElement|null }} spec
  * @returns {HTMLElement} `.duration-badge.pop-item-footer`
  */
 export function stackCardFooter(spec = {}) {
@@ -226,6 +226,7 @@ export function stackCardFooter(spec = {}) {
       footer.appendChild(reason);
     }
   }
+  if (spec.favorite) footer.appendChild(spec.favorite);
   if (spec.quote) footer.appendChild(spec.quote);
   footer.dataset.nfStackFooter = 'card';
   return footer;

@@ -190,4 +190,38 @@ class EgressWhitelistSpec extends CatsEffectSuite:
     end try
   }
 
+  test("S1: resolveProjectAddress & collectRoots block migrated old-host projects and allow current-host projects") {
+    val tmp = os.temp.dir(prefix = "nb-egress-s1-")
+    val prev = nebflow.shared.PathUtil.dataRoot
+    val prevSelfRead = EgressWhitelist.selfIdRead
+    val localWs = tmp / "new-host-ws"
+    val oldWs = tmp / "old-host-ws"
+    os.makeDir.all(localWs)
+    os.makeDir.all(oldWs)
+    os.makeDir.all(tmp / "projects" / "local-proj")
+    os.makeDir.all(tmp / "projects" / "old-proj")
+    val localJson =
+      s"""{"name":"local-proj","workspace":"${localWs.toString.replace("\\", "\\\\")}","agentFile":"AGENTS.md","createdAt":1,"device":"new-host-uuid"}"""
+    val oldJson =
+      s"""{"name":"old-proj","workspace":"${oldWs.toString.replace("\\", "\\\\")}","agentFile":"AGENTS.md","createdAt":1,"device":"old-host-uuid"}"""
+    os.write.over(tmp / "projects" / "local-proj" / "project.json", localJson)
+    os.write.over(tmp / "projects" / "old-proj" / "project.json", oldJson)
+    nebflow.shared.PathUtil.setDataRoot(tmp)
+    EgressWhitelist.selfIdRead = Some(Some("new-host-uuid"))
+    try
+      val resLocal = EgressWhitelist.resolveProjectAddress("project:local-proj/src/Main.scala").unsafeRunSync()
+      assertEquals(resLocal, Right(Some(localWs / "src" / "Main.scala")))
+      val resOld = EgressWhitelist.resolveProjectAddress("project:old-proj/src/Main.scala").unsafeRunSync()
+      assert(resOld.isLeft, s"old-host migrated project must be rejected by resolveProjectAddress: $resOld")
+      assert(resOld.left.toOption.get.contains("old-host-uuid"), resOld.toString)
+      val roots = EgressWhitelist.collectRoots.unsafeRunSync()
+      assert(roots.contains(EgressWhitelist.normalize(localWs)), s"localWs must be in collectRoots: $roots")
+      assert(!roots.contains(EgressWhitelist.normalize(oldWs)), s"oldWs must NOT be in collectRoots: $roots")
+    finally
+      EgressWhitelist.selfIdRead = prevSelfRead
+      nebflow.shared.PathUtil.setDataRoot(prev)
+      os.remove.all(tmp)
+    end try
+  }
+
 end EgressWhitelistSpec

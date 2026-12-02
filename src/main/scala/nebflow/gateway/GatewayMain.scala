@@ -14,7 +14,7 @@ import nebflow.core.daemon.{DaemonService, DaemonStore}
 import nebflow.core.hooks.*
 import nebflow.core.mcp.*
 import nebflow.core.project.{ProjectRuntimeRegistry, ProjectStore}
-import nebflow.core.root.{OwnerGuard, RootLadder, RootLayer}
+import nebflow.core.root.{FirstLoginCutover, OwnerGuard, RootLadder, RootLayer}
 import nebflow.core.scheduler.{ScheduledTaskService, ScheduledTaskStore}
 import nebflow.core.seed.SeedService
 import nebflow.core.skill.SkillService
@@ -503,8 +503,18 @@ object GatewayMain extends IOApp:
               logger.error(s"[root] REFUSING to start: ${refusal.message}") *>
                 IO.raiseError(new IllegalStateException(refusal.message))
         }
+      case flat @ RootLayer.Flat(mr, _) =>
+        // 平铺档：没有「本引擎服务的账号」可对，不新增拒绝面；若有既有业务数据，提示显式迁移入口
+        logger.info(s"[root] owner check skipped (root layer=${flat.name})") *>
+          IO.blocking(FirstLoginCutover.isEmptyDataRoot(mr)).flatMap {
+            case false =>
+              logger.info(
+                s"[root] legacy flat data root detected at $mr; run 'stand migrate' to migrate to an isolated account root (originals are preserved)"
+              )
+            case true => IO.unit
+          }
       case other =>
-        // 平铺档 / 未登录层：没有「本引擎服务的账号」可对，不新增拒绝面
+        // 未登录层：没有「本引擎服务的账号」可对，不新增拒绝面
         logger.info(s"[root] owner check skipped (root layer=${other.name})")
 
   private def runGateway: IO[Unit] =
@@ -512,6 +522,8 @@ object GatewayMain extends IOApp:
     // EW 迁 core.xfer 后不可直引 neblink DeviceIdentity；boot 一次接线，未接线 ⇒
     // origin.device contains-match 腿 fail-closed 跳过（字面 self 判据不受影响）。
     nebflow.core.xfer.EgressWhitelist.selfIdRead = Some(nebflow.neblink.core.DeviceIdentity.readDeviceIdOnly)
+    nebflow.core.project.ProjectStore.selfDeviceIdProvider = () => nebflow.neblink.core.DeviceIdentity.readDeviceIdOnly
+    nebflow.core.project.ProjectStore.selfDeviceNameProvider = () => Some(nebflow.neblink.core.DeviceIdentity.selfDeviceNameOrHost)
     // 三层数据根批（b1-guards）：owner 闸先于一切 HTTP 面（T2 拒启 —— 占位注释
     // Main.scala:189-193 的落地，真实 boot 面就是这里）。
     ownerGate(RootLadder.current, OwnerIdentity.localAnchor) *>
@@ -528,6 +540,13 @@ object GatewayMain extends IOApp:
       // 启动腿 `.start`（fire-and-forget）：子进程绝不允许拖住 boot。
       nebflow.shared.WorkspaceTmpSweep.sweepOnce().start.void *>
       nebflow.shared.WorkspaceTmpSweep.launch(24.hours).start.void *>
+      // 磁盘 A 档水位闸（hostprotect-p2 · 方案稿 4.4）：启动腿 + 60 秒周期腿读数据根
+      // 可用空间；低于水位（缺省 max(2GiB, 5%总容量)，`disk.watermarkGb` 可覆盖，
+      // 0＝关闸）⇒ WARN + health 面暴露（/api/health/disk）+ 写闸暂停**新**附件上传
+      // 落盘（consult 点 = FriendService.uploadStreamChecked；已有写入不受影响；
+      // 无清理逻辑——B 档作者未裁不在本期）。启动腿 `.start` 同上（不拖住 boot）。
+      nebflow.shared.DiskWatermark.beat().start.void *>
+      nebflow.shared.DiskWatermark.launch(60.seconds).start.void *>
       // Team #11 ④: log which Windows toolchain pieces (Git Bash / rg)
       // resolved at boot — missing pieces must be loud up front, not discovered
       // later inside a failing tool call. No-op off Windows.
@@ -562,6 +581,11 @@ object GatewayMain extends IOApp:
                   if n > 0 then logger.info(s"Cleaned $n stale config tmp file(s) (data root + backups)")
               cfg
             catch
+              case e: java.io.IOException =>
+                logger.warn(
+                  s"Current config is unreadable (${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("")}) — starting with defaults without snapshot recovery"
+                )
+                defaultConfig
               case e: Exception =>
                 logger.warn(s"Config load failed: ${e.getMessage}")
                 // Try restoring from latest snapshot
@@ -1041,13 +1065,17 @@ object GatewayMain extends IOApp:
                                             .handleErrorWith(_ => IO.unit) *>
                                           askTodoBridge.retire(rid).handleErrorWith(_ => IO.unit) *>
                                           sharedResources.interactionHubRef.get
-                                            .flatMap(_.traverse_(hub => (hub ! nebflow.actor.InteractionHubCommand.CloseRequest(rid)).void))
-                                            .void
-                                          .as(
-                                            Some(
-                                              s"kind=${e.kind} rootSessionId=${e.rootSessionId} source=${e.sourceAgent}/${e.sourceSession}"
+                                            .flatMap(
+                                              _.traverse_(hub =>
+                                                (hub ! nebflow.actor.InteractionHubCommand.CloseRequest(rid)).void
+                                              )
                                             )
-                                          )
+                                            .void
+                                            .as(
+                                              Some(
+                                                s"kind=${e.kind} rootSessionId=${e.rootSessionId} source=${e.sourceAgent}/${e.sourceSession}"
+                                              )
+                                            )
                                     }
                                   val hubSetup: IO[Unit] =
                                     actorSystem
@@ -1196,6 +1224,63 @@ object GatewayMain extends IOApp:
                                   // 未注册 = no-op，故 spec/CLI 场景零副作用。
                                   val nfCacheInvalidatorSetup: IO[Unit] =
                                     IO(nebflow.core.tools.NfCacheInvalidator.register(json => wsHub.broadcast(json)))
+                                  // 自启登记 boot 对账（宿主保护第一期②；防「蓝屏后回旧包」）：
+                                  // 纯读对账（登记指向的包 ≠ 在役包 → 告警 + 自动重登记为 launcher
+                                  // 形态；非产品/提权登录自启任务 → 告警）。只在 Windows 跑（查询面
+                                  // 是 schtasks/PowerShell）；失败只 WARN 不连坐 boot。登记已一致
+                                  // （launcher 形态或 jar=在役包）时零动作零日志噪音。
+                                  val autostartBootReconcile: IO[Unit] =
+                                    if nebflow.gateway.WindowsProcs.isWindows then
+                                      IO.blocking(nebflow.core.AutoStartAudit.run()).attempt.flatMap {
+                                        case Right((findings, notes)) =>
+                                          val high = findings.filter(_.severity == "high")
+                                          notes.foreach(n => logger.warn(s"[boot 对账] $n"))
+                                          high.foreach(f => logger.warn(s"[boot 对账] ${f.taskName}: ${f.message}"))
+                                          // 自动重登记（apply 成功后自动重登记的落法）：产品登记是
+                                          // jar 形态且指向 ≠ 在役包 → 重写为 launcher 形态（winsort
+                                          // 永远最新）。只在确实失配时动手（幂等；launcher 形态永不触发）。
+                                          val mismatched =
+                                            high.exists(f =>
+                                              f.taskName == nebflow.core.RestartHelper.WinTaskName && f.message
+                                                .contains("≠")
+                                            )
+                                          if mismatched then
+                                            // 改写权闸门（12-02 实机事故驱动）：登记的 --home/--port
+                                            // 属于**本实例**才自动重登记；否则只告警（多实例机器上
+                                            // 同名产品登记属其它实例，演练/隔离实例改写它=劫持生产登记）。
+                                            if nebflow.core.AutoStartService.bootReconcileOwnsRegistration() then
+                                              // enable() 本身已是 IO.blocking（AutoStartService.enable 的定义），
+                                              // 再包一层 IO.blocking 会得到 IO[IO[OpResult]]——.attempt 后
+                                              // Right 臂拿到的是 IO[OpResult]（编译错即此）。直接 .attempt。
+                                              nebflow.core.AutoStartService.enable().attempt.flatMap {
+                                                case Right(res) if res.ok =>
+                                                  logger
+                                                    .warn(
+                                                      s"[boot 对账] 登记与在役包失配 — 已自动重登记（launcher 形态，永远最新包）: ${res.message}"
+                                                    )
+                                                    .void
+                                                case Right(_) => IO.unit
+                                                case Left(e) =>
+                                                  logger
+                                                    .warn(
+                                                      s"[boot 对账] 自动重登记失败（等人工 stand autostart enable）: ${Option(e.getMessage).getOrElse(e.toString)}"
+                                                    )
+                                                    .void
+                                              }
+                                            else
+                                              logger
+                                                .warn(
+                                                  s"[boot 对账] 产品登记与在役包失配，但登记的 --home/--port 不属于本实例" +
+                                                    s"（多实例机器上属其它实例或老形态）——不改写（改写权归该实例或人工 stand autostart enable）"
+                                                )
+                                                .void
+                                          else IO.unit
+                                        case Left(e) =>
+                                          logger
+                                            .warn(s"[boot 对账] failed: ${Option(e.getMessage).getOrElse(e.toString)}")
+                                            .void
+                                      }
+                                    else IO.unit
                                   // 重启孤儿对账 boot sweep（2026-10-22「Header 待答徽标僵尸态」批
                                   // 修复①）：清点 PendingAskLedger 里跨重启残留的挂起提问——
                                   // 重启后每条的等待方（deferred/发起会话 actor）都已随旧进程
@@ -1244,21 +1329,24 @@ object GatewayMain extends IOApp:
                                           case r if r.frozenSince.isDefined || r.frozenReason.isDefined => r.id
                                         }
                                         candidates.traverse { id =>
-                                          sharedResources.subAgentTaskStore.findByTaskId(id).map(_.map(_.status)).flatMap {
-                                            case Some(status) if !Set("completed", "failed", "cancelled")(status) =>
-                                              IO.none
-                                            case other =>
-                                              IO
-                                                .blocking(nebflow.core.delegate.DelegateRegistry.clearFrozen(id))
-                                                .flatMap {
-                                                  case Right(_) =>
-                                                    IO.pure(Some(s"$id(${other.getOrElse("row-pruned")})"))
-                                                  case Left(err) =>
-                                                    logger
-                                                      .warn(s"stale frozen-slot clear skipped for $id: $err")
-                                                      .as(None)
-                                                }
-                                          }
+                                          sharedResources.subAgentTaskStore
+                                            .findByTaskId(id)
+                                            .map(_.map(_.status))
+                                            .flatMap {
+                                              case Some(status) if !Set("completed", "failed", "cancelled")(status) =>
+                                                IO.none
+                                              case other =>
+                                                IO
+                                                  .blocking(nebflow.core.delegate.DelegateRegistry.clearFrozen(id))
+                                                  .flatMap {
+                                                    case Right(_) =>
+                                                      IO.pure(Some(s"$id(${other.getOrElse("row-pruned")})"))
+                                                    case Left(err) =>
+                                                      logger
+                                                        .warn(s"stale frozen-slot clear skipped for $id: $err")
+                                                        .as(None)
+                                                  }
+                                            }
                                         }
                                       }
                                       .flatMap { cleared =>
@@ -1652,7 +1740,7 @@ object GatewayMain extends IOApp:
                                   // daemonService autoStart 块（构造序：dock 依赖
                                   // DaemonService 实例）。失败只 WARN 绝不阻塞启动的
                                   // 契约由 dock 腿逐字保持。
-                                  actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> succeedPortGate(
+                                  actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> succeedPortGate(
                                     cfg,
                                     sharedResources.healthMonitor
                                   ) *> {
@@ -1681,6 +1769,12 @@ object GatewayMain extends IOApp:
 
                                     // Holder for wsRoutes so we can wire bridge refs after safe construction
                                     var wsRoutesHolder: Option[WebSocketRoutes] = None
+
+                                    // 登录架构批（L1，2026-12-02）：boot 登录腿的 ctx 桥。
+                                    // RestApiCtx 只由 RestApiRoutes 构造（装配层禁另造第二份），
+                                    // 而服务期 .use 作用域拿不到 restApiRoutes —— 装配块内构造后
+                                    // 置入，boot 门读取（wsRoutesHolder 同款桥）。
+                                    var bootCtxHolder: Option[RestApiCtx] = None
 
                                     val bridgeCtx = new BridgeContext:
                                       def injectMessage(
@@ -2073,7 +2167,7 @@ object GatewayMain extends IOApp:
                                           outboxDrain = Some(
                                             nebflow.core.delegate.DeviceDelegate
                                               .drainOutbox(sharedResources)
-                                              .void
+                                              .void *> neblinkService.drainLogoutOutbox.void
                                           ),
                                           // 备腿种子（第 2 阶段条目 2）：relay 腿经统一网络层拿
                                           // 连接（直连优先，连败 2 次→代理备腿，冷却后回直连）。
@@ -2084,6 +2178,31 @@ object GatewayMain extends IOApp:
                                           netLayer = Some(nebflow.net.NetLayer.production)
                                         )(dispatcher)
                                         neblinkService.setRelayTunnel(relayTunnel)
+                                        // 阶段 0b 观测收口：一次诊断查询落日志（设计稿 §4.3「启动时打印
+                                        // 生效网络策略表」+ 任务书第 3 项）——生效腿表 + P2P 负缓存条目 +
+                                        // 最近回退事件，三类行同一观测流，扩既有 conn 面、不另起诊断入口。
+                                        // 启动拍腿表可能为空（层内策略在首拨登记），conn-summary 拍后读数即满。
+                                        dispatcher.unsafeRunAndForget(
+                                          IO {
+                                            val nowMs = System.currentTimeMillis()
+                                            val negcache =
+                                              nebflow.core.tools.P2pReachability.current.entries.map { case (dev, f) =>
+                                                nebflow.net.NetLayerDiagnostics.NegcacheFact(
+                                                  dev,
+                                                  f.addressKey,
+                                                  f.consecutive,
+                                                  math.max(0L, f.untilMs - nowMs)
+                                                )
+                                              }
+                                            val recent = nebflow.shared.ConnectionEventLog.current
+                                              .recentLines(128)
+                                              .filter(nebflow.net.NetLayerDiagnostics.isFallbackRow)
+                                              .takeRight(20)
+                                            nebflow.net.NetLayerDiagnostics
+                                              .report(nebflow.net.NetLayer.production.legFacts, negcache, recent)
+                                              .foreach(logger.info)
+                                          }
+                                        )
                                         // Baseline refresh (spec §5.2 startup entry): conversations +
                                         // per-conversation keyset pull + friends. Silently no-ops when
                                         // not logged in yet (FriendService catches upstream errors);
@@ -2633,6 +2752,7 @@ object GatewayMain extends IOApp:
                                                             connGuard = connGuard,
                                                             canvasTakeover = consoleTakeover
                                                           )
+                                                          bootCtxHolder = Some(restApiRoutes.restApiCtx)
 
                                                           // 服务端吊销自清钩（2026-11-26 批 ③，作者 18:18
                                                           // 定稿）：NebLink 层发现「服务端不再认本机凭据」时，
@@ -3054,39 +3174,56 @@ object GatewayMain extends IOApp:
                                                                 nebflow.core.HeadlessMode.enabled
                                                               then IO.unit
                                                               else
-                                                                // 门户开门（neblink portal MVP, 2026-10-10）：
-                                                                // 目标经 PortalUrl 单点解析（env > config >
-                                                                // 生产缺省；NEBFLOW_OPEN_UI=local / config
-                                                                // portalUrl="" 回落 localhost 现状）。:503-505 的
-                                                                // baseUrl/sys.props nebflow.url 原样保留——那是他处
-                                                                // 消费的 sys prop 与本地回落值。deviceId 读失败降级
-                                                                // 为不带参数开门（失败不该把用户拦在本地）。
-                                                                PortalUrl
-                                                                  .startupUrlWithFallback(
-                                                                    deviceId = neblinkService.identity.attempt.map(
-                                                                      _.toOption.map(_.deviceId)
-                                                                    ),
-                                                                    localUrl = url
+                                                                // 登录架构批（L1·D1，2026-12-02）：boot 后先问
+                                                                // 登录态 —— 未登录 ⇒ BootLoginLeg 发起网页登录
+                                                                // （auth/start 挂新槽 + 开 authorizeUrl，完成后由
+                                                                // returnTo 302 落官网个人主页）并接管本次开门；
+                                                                // 已登录（D1）/ D4 隔离闸挡 / logto 未配置 ⇒ false，
+                                                                // 走下方既有门户开门腿（行为逐字不变）。
+                                                                BootLoginLeg
+                                                                  .launch(
+                                                                    neblinkService,
+                                                                    bootCtxHolder,
+                                                                    target => openBrowser(target)
                                                                   )
-                                                                  .flatMap { target =>
-                                                                    // #512 门审计批：开门目标与载体落日志——
-                                                                    // 「重启后开的是哪条门」从终端日志即可对账
-                                                                    // （此前 openBrowser 静默 exec，验收只能靠肉眼）。
-                                                                    //
-                                                                    // 工作过程中开新标签页批（2026-11-05 · 作者令）：boot 门是**自动**
-                                                                    // 开门，作者可能正在用控制台（重启后控制台页自己会重连，不需要谁
-                                                                    // 替他开窗）⇒ 开门前先问 ConsoleActivity（控制台在用标记件）。判据
-                                                                    // 机械：窗口内（默认 900s）有过控制台证据 ⇒ 抑制开门，事件只落日志。
-                                                                    ConsoleActivity.verdict.flatMap {
-                                                                      case ConsoleActivity.Verdict(true, why) =>
-                                                                        logger.info(
-                                                                          s"[door] boot 开门: 载体=${browserLauncher.mkString(" ")} 目标=$target（解析=PortalUrl env>config>brand；NEBFLOW_OPEN_UI=local ⇒ 本地自铸票；判据=$why）"
-                                                                        ) *> openBrowser(target)
-                                                                      case ConsoleActivity.Verdict(false, why) =>
-                                                                        logger.info(
-                                                                          s"[door] boot 开门 suppressed: $why —— 控制台在用，不给作者开新标签页（事件只在日志里体现；NEBFLOW_DOOR_INUSE_POLICY=open ⇒ 恢复旧行为）"
+                                                                  .flatMap {
+                                                                    case true => IO.unit
+                                                                    case false =>
+                                                                      // 门户开门（neblink portal MVP, 2026-10-10）：
+                                                                      // 目标经 PortalUrl 单点解析（env > config >
+                                                                      // 生产缺省；NEBFLOW_OPEN_UI=local / config
+                                                                      // portalUrl="" 回落 localhost 现状）。:503-505 的
+                                                                      // baseUrl/sys.props nebflow.url 原样保留——那是他处
+                                                                      // 消费的 sys prop 与本地回落值。deviceId 读失败降级
+                                                                      // 为不带参数开门（失败不该把用户拦在本地）。
+                                                                      PortalUrl
+                                                                        .startupUrlWithFallback(
+                                                                          deviceId =
+                                                                            neblinkService.identity.attempt.map(
+                                                                              _.toOption.map(_.deviceId)
+                                                                            ),
+                                                                          localUrl = url
                                                                         )
-                                                                    }
+                                                                        .flatMap { target =>
+                                                                          // #512 门审计批：开门目标与载体落日志——
+                                                                          // 「重启后开的是哪条门」从终端日志即可对账
+                                                                          // （此前 openBrowser 静默 exec，验收只能靠肉眼）。
+                                                                          //
+                                                                          // 工作过程中开新标签页批（2026-11-05 · 作者令）：boot 门是**自动**
+                                                                          // 开门，作者可能正在用控制台（重启后控制台页自己会重连，不需要谁
+                                                                          // 替他开窗）⇒ 开门前先问 ConsoleActivity（控制台在用标记件）。判据
+                                                                          // 机械：窗口内（默认 900s）有过控制台证据 ⇒ 抑制开门，事件只落日志。
+                                                                          ConsoleActivity.verdict.flatMap {
+                                                                            case ConsoleActivity.Verdict(true, why) =>
+                                                                              logger.info(
+                                                                                s"[door] boot 开门: 载体=${browserLauncher.mkString(" ")} 目标=$target（解析=PortalUrl env>config>brand；NEBFLOW_OPEN_UI=local ⇒ 本地自铸票；判据=$why）"
+                                                                              ) *> openBrowser(target)
+                                                                            case ConsoleActivity.Verdict(false, why) =>
+                                                                              logger.info(
+                                                                                s"[door] boot 开门 suppressed: $why —— 控制台在用，不给作者开新标签页（事件只在日志里体现；NEBFLOW_DOOR_INUSE_POLICY=open ⇒ 恢复旧行为）"
+                                                                              )
+                                                                          }
+                                                                        }
                                                                   }
                                                             // --- Background init: skills dir, MCP servers ---
                                                             _ <- SkillService

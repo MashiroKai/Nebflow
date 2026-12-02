@@ -1481,9 +1481,10 @@ Delivery follows recipient state (there is no delivery parameter to set):
                       "was injected into the SAME session and the freeze cleared. No restart budget was spent."
                   )
                 )
-              case Left(reason) => queueRecoverySupplement(id, message, blocks, ctx, stillFrozen = false).map(
-                _.map(saved => s"Gate release refused ($reason); $saved")
-              )
+              case Left(reason) =>
+                queueRecoverySupplement(id, message, blocks, ctx, stillFrozen = false).map(
+                  _.map(saved => s"Gate release refused ($reason); $saved")
+                )
               // （拒收面 = 门判「不在 delegate-error 冻结态」⇒ 会话多半已静默自恢复
               //   在跑，也可能是从未冻结的死会话——补充文案两态如实，验证指路
               //   `AgentControl status <id>`；锚点形态受 check-freeze-state ⑥ 钉死。）

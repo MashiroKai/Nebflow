@@ -17,6 +17,7 @@ import { initMode, enterEdit, enterMeta } from './mode.js';
 import { registerCommand, togglePalette, openPalette } from './commandPalette.js';
 import { installKeyRules } from './keyRules.js';
 import { installFocusContextKeys } from './keyContext.js';
+import { canUseChatSearch } from './deviceTier.js';
 
 /**
  * 点一个既有控件（命令实现的唯一形态）。
@@ -49,7 +50,7 @@ const COMMAND_DEFS = [
   { id: 'canvas.toggle', title: '切换画布面板', group: '布局', keywords: ['canvas', '画布'], sel: '#canvas-toggle-btn', when: null },
   { id: 'canvas.deck', title: '切换叠卡视角', group: '布局', keywords: ['deck', '叠卡', 'stack'], sel: '#deck-fab', when: null },
   { id: 'settings.open', title: '打开设置', group: '入口', keywords: ['settings', 'config', '设置'], sel: '#settings-btn', when: null },
-  { id: 'chat.search', title: '搜索聊天记录', group: '入口', keywords: ['search', '搜索'], sel: '#search-btn', when: null },
+  { id: 'chat.search', title: '搜索聊天记录', group: '入口', keywords: ['search', '搜索'], sel: '#search-btn', when: () => visibleId('search-btn') && canUseChatSearch() },
   { id: 'reminder.open', title: '打开定时任务', group: '入口', keywords: ['reminder', '定时'], sel: '#reminder-btn', when: null },
 ];
 

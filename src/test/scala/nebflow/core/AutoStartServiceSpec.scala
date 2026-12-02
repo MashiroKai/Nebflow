@@ -113,4 +113,34 @@ class AutoStartServiceSpec extends FunSuite:
     assertEquals(RestartHelper.resolveJarPathFrom(""), None)
   }
 
+  test("boot 对账改写权闸门 ownsRegistration: 同实例（home 大小写/尾杠不敏感 + port 相等）才归属") {
+    import AutoStartService.{ownsRegistration, sameHome}
+    // 同实例：launcher 形态登记的 --home/--port 与本进程身份一致（大小写、尾杠不敏感）
+    assert(
+      ownsRegistration(
+        Some("D:\\Stand-Tmp\\guard-iso-home"),
+        Some(39152),
+        Some(os.Path("D:/stand-tmp/stand-guard-iso-home")),
+        Some(39152)
+      ) == false
+    ) // 段名不同不是同一目录：只有大小写/尾杠差才算同 home
+    assert(
+      ownsRegistration(
+        Some("D:\\stand-tmp\\guard-iso-home\\"),
+        Some(39152),
+        Some(os.Path("D:\\stand-tmp\\guard-iso-home")),
+        Some(39152)
+      )
+    )
+    assert(sameHome("C:\\Users\\A\\.stand\\", "c:\\users\\a\\.stand"))
+    assert(!sameHome("C:\\Users\\A\\.stand", "C:\\Users\\A\\other"))
+    // 端口不同 = 不同实例（同机器多实例场景）
+    assert(!ownsRegistration(Some("C:\\h"), Some(6138), Some(os.Path("C:\\h")), Some(39152)))
+    // 解析不出 home/port（老形态/外形登记）⇒ 无法证明归属 ⇒ 不改写
+    assert(!ownsRegistration(None, Some(6138), Some(os.Path("C:\\h")), Some(6138)))
+    assert(!ownsRegistration(Some("C:\\h"), None, Some(os.Path("C:\\h")), Some(6138)))
+    // 本进程身份残缺（隔离实例拿不到合法口）⇒ 不改写
+    assert(!ownsRegistration(Some("C:\\h"), Some(6138), Some(os.Path("C:\\h")), None))
+  }
+
 end AutoStartServiceSpec

@@ -97,7 +97,7 @@ object CredentialFileAcl:
       Files.setPosixFilePermissions(path, PosixFilePermissions.fromString(PosixMode))
 
     def ownerOnlyWindows(path: Path): Unit =
-      installOwnerOnlyAce(aclView(path))
+      installOwnerOnlyAce(aclView(path), resolveInteractiveUser(path))
 
     override def ownerOnlyPosixDir(path: Path): Unit =
       Files.setPosixFilePermissions(path, PosixFilePermissions.fromString(PosixDirMode))
@@ -117,13 +117,35 @@ object CredentialFileAcl:
       )
     view
 
+  private[core] def resolveInteractiveUser(
+    path: Path,
+    userName: Option[String] =
+      sys.props.get("user.name").orElse(sys.env.get("USERNAME")).map(_.trim).filter(_.nonEmpty)
+  ): Option[UserPrincipal] =
+    userName.flatMap { name =>
+      try Some(path.getFileSystem.getUserPrincipalLookupService.lookupPrincipalByName(name))
+      catch case _: Exception => None
+    }
+
+  private[core] def allowedPrincipals(owner: UserPrincipal, interactiveUser: Option[UserPrincipal]): List[UserPrincipal] =
+    interactiveUser match
+      case Some(u) if u != owner => List(owner, u)
+      case _ => List(owner)
+
   /**
-   * Install the single owner-only ACE. `setAcl` REPLACES the DACL: ACEs
-   * inherited from the parent directory (profile dir, Everyone,
-   * BUILTIN\Users) are not carried over.
+   * Install owner-only ACE(s). `setAcl` REPLACES the DACL: ACEs inherited from
+   * the parent directory (profile dir, Everyone, BUILTIN\Users) are not
+   * carried over. When an elevated writer produces a file owned by
+   * `BUILTIN\Administrators` (different from `interactiveUser`), both the
+   * owner and the current interactive user are granted `ownerPermissions` so
+   * an unelevated process of the same user is never locked out.
    */
-  private[core] def installOwnerOnlyAce(view: AclFileAttributeView): Unit =
-    view.setAcl(java.util.List.of(ownerOnlyAce(view.getOwner)))
+  private[core] def installOwnerOnlyAce(
+    view: AclFileAttributeView,
+    interactiveUser: Option[UserPrincipal] = None
+  ): Unit =
+    val entries = allowedPrincipals(view.getOwner, interactiveUser).map(ownerOnlyAce).asJava
+    view.setAcl(entries)
 
   /**
    * Permissions of the single ACE the Windows branch installs: read/write data
@@ -394,13 +416,15 @@ object CredentialFileAcl:
       if view == null then None
       else
         val owner = view.getOwner
+        val allowed = allowedPrincipals(owner, resolveInteractiveUser(path)).toSet
         val acl = view.getAcl.asScala.toList
-        // The ACE this module installs is the single ALLOW entry for the owner;
-        // a DACL carrying no such entry reads as mask 0 (⇒ every expected bit
-        // reported missing, which is the truthful reading).
+        // The ACE this module installs is the ALLOW entry for the owner (and
+        // interactive user when elevated); a DACL carrying no such entry reads
+        // as mask 0 (⇒ every expected bit reported missing, which is the truthful
+        // reading).
         val ownerAce = acl.find(e => e.`type` == AclEntryType.ALLOW && e.principal == owner)
         val bits = ownerAce.map(_.permissions.asScala.toSet).getOrElse(Set.empty[AclEntryPermission])
-        Some(AclMask(maskOf(bits), bits, acl.size, acl.count(_.principal != owner)))
+        Some(AclMask(maskOf(bits), bits, acl.size, acl.count(e => !allowed.contains(e.principal))))
 
     def repair(path: Path): RepairOutcome =
       // ── Rung 2a: re-apply the correct ACE to the file ITSELF ────────────────
@@ -410,7 +434,7 @@ object CredentialFileAcl:
       // this succeeds in the exact state where every *data* access (reads
       // included) is denied — which is why the machine could only be rescued by
       // an external `icacls` before this ladder existed.
-      installOwnerOnlyAce(aclView(path))
+      installOwnerOnlyAce(aclView(path), resolveInteractiveUser(path))
       if usable(path) then RepairOutcome.Repaired
       else
         // ── Rung 2b: content-preserving rebuild ──────────────────────────────
@@ -438,7 +462,7 @@ object CredentialFileAcl:
           s"${path.getFileName}.aclrebuild-${CredentialFileAcl.timestamp()}"
         )
         Files.write(copy, bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-        installOwnerOnlyAce(aclView(copy))
+        installOwnerOnlyAce(aclView(copy), resolveInteractiveUser(copy))
         try
           Files.move(copy, path, StandardCopyOption.REPLACE_EXISTING)
           RepairOutcome.Repaired

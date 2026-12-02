@@ -114,4 +114,13 @@ class SplashSpec extends FunSuite:
     for variant <- List("A", "B", "C") do assertEquals(render(base ++ Map("STAND_BANNER" -> variant)), render())
     assertEquals(render(base ++ Map("STAND_BANNER_IMAGE" -> "invalid")), render())
   }
+
+  test("non-UTF8 output degrades half-block art to pure ASCII '#' without '?'") {
+    val output = stripAnsi(Splash.render(Splash.TerminalFacts(base, interactive = true, columns = 80, unicode = false)))
+    assert(output.contains('#'))
+    assert(!output.contains('\u2580'))
+    assert(!output.contains('\u2584'))
+    assert(!output.contains('\u2588'))
+    assert(!output.contains('?'))
+  }
 end SplashSpec

@@ -88,6 +88,7 @@ class DropboxLegSwitchResumeSpec extends CatsEffectSuite:
     val applied = mutable.ListBuffer.empty[Int]
     val attempts = mutable.ListBuffer.empty[Int]
     def leg: String = name
+
     def put(
       t: FileTransfer,
       frame: ChunkedTransfer.ChunkFrame,
@@ -109,6 +110,7 @@ class DropboxLegSwitchResumeSpec extends CatsEffectSuite:
           r.foreach(_ => applied += frame.chunkIndex)
           r
         }
+
     def probe(t: FileTransfer): IO[Either[AttachContract.AttachError, ChunkedTransfer.ReceiveState]] =
       receiver.prime().map(Right(_))
 

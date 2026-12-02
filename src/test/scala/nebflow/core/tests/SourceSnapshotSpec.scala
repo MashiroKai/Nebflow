@@ -105,7 +105,8 @@ class SourceSnapshotSpec extends CatsEffectSuite:
             )
           ).flatMap(_ => SourceSnapshot.capture(root, snapshotRoot = store).map(c => Some(c)))
     yield
-      val ids = List(Some(base), Some(afterEdit), Some(afterDelete), Some(afterRename), afterMode).flatten.map(_.toOption.get.id)
+      val ids = List(Some(base), Some(afterEdit), Some(afterDelete), Some(afterRename), afterMode).flatten
+        .map(_.toOption.get.id)
       assertEquals(
         ids.distinct.size,
         if isWin then 4 else 5,

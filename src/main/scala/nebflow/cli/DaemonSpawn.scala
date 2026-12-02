@@ -2,6 +2,7 @@ package nebflow.cli
 
 import cats.effect.{ExitCode, IO}
 import cats.syntax.all.*
+import nebflow.core.GuardPlan
 import nebflow.neblink.core.*
 
 import java.lang.management.ManagementFactory
@@ -181,6 +182,9 @@ object DaemonSpawn:
           // 启动留痕（自启 rc=1 事故批 2026-12-02）：无控制台宿主里 stdout 被丢弃，
           // 机器层 start-attempt.log 是唯一可对账面。三个出口各一行，恒不拦主链。
           StartAttemptLog.io(s"start: daemon child ready (pid $childPid, port $port)")
+          // 手动停不拉起（宿主保护第一期②）：start 成功路径清守护暂停旗标——
+          // 守护巡检恢复在岗（stop 落的旗标至此闭环；TTL 过期自愈是兜底）。
+          GuardPlan.clearPauseFlag(home)
           nebflow.gateway.PortalUrl
             .openUrl(nebflow.neblink.core.DeviceIdentity.readDeviceIdOnly)
             .map(_.getOrElse(s"http://localhost:$port"))

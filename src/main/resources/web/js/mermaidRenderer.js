@@ -29,7 +29,7 @@ import { normalizeComputedInk } from './svgInk.js';
 const MERMAID_SCRIPT = '/vendor/mermaid/mermaid.min.js';
 // Same stack as base.css body — diagrams must not introduce a foreign face.
 const MERMAID_FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif";
-const SVG_CACHE_CAP = 24;
+const SVG_CACHE_CAP = 128;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /** @typedef {import('./fenceKit.js').FenceKind} FenceKind */
@@ -48,10 +48,25 @@ const MERMAID_KIND = {
 /** @type {Promise<any>|null} single-flight library load (pdf.js shape) */
 let mermaidReady = null;
 let renderUid = 0;
+let lastInitKey = '';
 
-/** Rendered-svg LRU keyed by `${themeKey}|${source}` — streaming faces
+/** Fast deterministic content hash (dual FNV-1a + length) for cache keys. */
+function hashSource(/** @type {string} */ src) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < src.length; i++) {
+    const c = src.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= c + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}:${src.length}`;
+}
+
+/** Rendered-svg LRU keyed by `${themeKey}|${hashSource(src)}` — streaming faces
  *  re-mount placeholders per frame; a cache hit re-attaches synchronously. */
-/** @type {Map<string, Node>} */
+/** @type {Map<string, { src: string, node: Node, aspect: string|null }>} */
 const svgCache = new Map();
 
 /** 主题判据：**每次现读**，不缓存 MediaQueryList。
@@ -85,6 +100,7 @@ function themeConfig() {
     fontFamily,
     securityLevel: 'strict',
     startOnLoad: false,
+    logLevel: 5,
     // 库自带失败面 = 往 <body> 塞一个 "Syntax error in text" 炸弹元素：页面污染
     // 且在我们的错误态之外。错误归 fenceKit.fenceError（原始源码默认可见）。
     suppressErrorRendering: true,
@@ -136,7 +152,9 @@ function loadMermaid() {
     s.src = MERMAID_SCRIPT;
     s.onload = () => {
       if (!w.mermaid) { mermaidReady = null; reject(new Error('mermaid global missing after load')); return; }
+      const initKey = themeKey() + '|' + sapphireRgb();
       w.mermaid.initialize(themeConfig());
+      lastInitKey = initKey;
       resolve(w.mermaid);
     };
     s.onerror = () => { mermaidReady = null; reject(new Error('mermaid load failed')); };
@@ -218,12 +236,19 @@ async function renderBlock(/** @type {HTMLElement} */ el) {
   const gen = (anyEl._mermaidGen = (anyEl._mermaidGen || 0) + 1);
   try {
     const mermaid = await loadMermaid();
-    const key = themeKey() + '|' + src;
-    let node = svgCache.get(key);
-    if (node === undefined) {
-      // Re-initialize per render batch so a theme flip after library load is
-      // picked up (initialize merges into the live config).
-      mermaid.initialize(themeConfig());
+    const theme = themeKey();
+    const key = theme + '|' + hashSource(src);
+    let cached = svgCache.get(key);
+    if (cached && cached.src === src) {
+      svgCache.delete(key);
+      svgCache.set(key, cached);
+    } else {
+      // Re-initialize only when theme or accent token actually changed.
+      const initKey = theme + '|' + sapphireRgb();
+      if (initKey !== lastInitKey) {
+        mermaid.initialize(themeConfig());
+        lastInitKey = initKey;
+      }
       const host = stageFor(el.clientWidth || 640);
       let out;
       try {
@@ -231,18 +256,19 @@ async function renderBlock(/** @type {HTMLElement} */ el) {
       } finally {
         host.remove();   // 测量岛与舞台子容器一起撤，交付后不留 DOM 残渣
       }
-      node = svgToNode(String(out.svg || ''));
-      svgCache.set(key, node);
+      const node = svgToNode(String(out.svg || ''));
+      // 槽高稳定性（mermaid-viewer-stability 批 2026-11-06）：把产物的内禀纵横比
+      // 一起交给 fenceDone —— 槽高因此**一次落定**并被逐次重渲染复用，外层高度不
+      // 再随「骨架 → 半高 → 全高」连跳（实测跳变链见 fenceKit.figureSize 头注）。
+      const size = figureSize(/** @type {Node} */ (node));
+      const aspect = size ? `${Math.round(size.w)} / ${Math.round(size.h)}` : null;
+      cached = { src, node, aspect };
+      svgCache.set(key, cached);
       if (svgCache.size > SVG_CACHE_CAP) svgCache.delete(svgCache.keys().next().value);
     }
     if (anyEl._mermaidGen !== gen) return; // superseded mid-render
-    // 槽高稳定性（mermaid-viewer-stability 批 2026-11-06）：把产物的内禀纵横比
-    // 一起交给 fenceDone —— 槽高因此**一次落定**并被逐次重渲染复用，外层高度不
-    // 再随「骨架 → 半高 → 全高」连跳（实测跳变链见 fenceKit.figureSize 头注）。
-    const size = figureSize(/** @type {Node} */ (node));
-    const aspect = size ? `${Math.round(size.w)} / ${Math.round(size.h)}` : null;
     // 缓存节点可能已被上一处挂载消费 ⇒ 克隆再挂（replaceChildren 会移动原节点）。
-    fenceDone(el, MERMAID_KIND, /** @type {Node} */ (node).cloneNode(true), { aspect });
+    fenceDone(el, MERMAID_KIND, /** @type {Node} */ (cached.node).cloneNode(true), { aspect: cached.aspect });
     // 墨色归一必须**挂载之后**做：mermaid 把自己的配色写在 svg 内部的 `<style>`
     // 里，只有 getComputedStyle 才读得到；暗档实测有文本仍是纯黑（对比度
     // 1.16:1，肉眼不可读），这条 belt 把它换成主题正文墨色（行内 style 压过内部

@@ -346,4 +346,31 @@ class ActiveAgentsEntrySpec extends FunSuite:
     )
   }
 
+  // ── BU 按需围观入口批 · 支3（2026-12-02）：pendingRequest 投影（接入接管桥读数）──
+
+  test("browserWatch: pendingRequest absent by default (legacy callers, JSON null = falsy bridge)") {
+    val json = WebSocketRoutes.activeAgentEntryJson(
+      rec("sid-bw2", AgentKind.Delegate),
+      None,
+      browserWatch = WebSocketRoutes.BrowserWatchRow.of(mounted = true, sessions = List((true, false)))
+    )
+    val cur = json.hcursor.downField("browserWatch")
+    assertEquals(cur.get[Option[String]]("pendingRequest"), Right(None))
+  }
+
+  test("browserWatch: in-flight correlation id frames through the row (bridge presence reading)") {
+    val watch = WebSocketRoutes.BrowserWatchRow.of(
+      mounted = true,
+      sessions = List((true, false)),
+      pendingRequest = Some("req-watch-1")
+    )
+    val json = WebSocketRoutes.activeAgentEntryJson(rec("sid-bw3", AgentKind.Delegate), None, browserWatch = watch)
+    assertEquals(
+      json.hcursor.downField("browserWatch").get[String]("pendingRequest"),
+      Right("req-watch-1")
+    )
+    // 聚合位与桥读数相互独立：pendingRequest 不改变三态判据。
+    assertEquals(watch, WebSocketRoutes.BrowserWatchRow(true, true, false, Some("req-watch-1")))
+  }
+
 end ActiveAgentsEntrySpec

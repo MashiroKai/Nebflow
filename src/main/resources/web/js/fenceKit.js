@@ -46,6 +46,18 @@ import { t } from './i18n.js';
 const kinds = [];
 /** @type {Map<Element, FenceKind>} */
 const queued = new Map();
+/** @type {Set<Element>} */
+const inView = new Set();
+/** @type {WeakMap<Element, number>} */
+const queuedScrollY = new WeakMap();
+/** @type {HTMLElement[]} */
+const renderQueue = [];
+/** @type {Set<Element>} */
+const renderSet = new Set();
+/** @type {ReturnType<typeof setTimeout>|null} */
+let drainTimer = null;
+let draining = false;
+const VIEWPORT_DEBOUNCE_MS = 16;
 /** @type {IntersectionObserver|null} */
 let viewportIO = null;
 /** @type {MutationObserver|null} */
@@ -228,6 +240,8 @@ export function fenceRequeueInPlace(/** @type {HTMLElement} */ el, /** @type {Fe
   el.classList.remove('nf-fence-done', 'nf-fence-error');
   el.removeAttribute('data-fence-error');
   setFenceState(el, kind, null);
+  inView.delete(el);
+  renderSet.delete(el);
   queued.delete(el);
   hydrateFencesIn(el, kind.name);
 }
@@ -243,6 +257,59 @@ export function fenceNotice(/** @type {HTMLElement} */ el, /** @type {string} */
   body.appendChild(h('div', { class: 'nf-fence-notice', text }));
 }
 
+function scrollYOf(/** @type {Element} */ el) {
+  const sc = el.closest && el.closest('.canvas-md-scroll, .canvas-tab-pane, .messages-scroll');
+  return sc ? sc.scrollTop : (window.scrollY || 0);
+}
+
+function yieldToMain() {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
+function scheduleDrain() {
+  if (draining) return;
+  if (drainTimer !== null) clearTimeout(drainTimer);
+  drainTimer = setTimeout(drainQueue, VIEWPORT_DEBOUNCE_MS);
+}
+
+async function drainQueue() {
+  drainTimer = null;
+  if (draining) return;
+  draining = true;
+  try {
+    while (renderQueue.length > 0) {
+      const target = /** @type {HTMLElement} */ (renderQueue.shift());
+      renderSet.delete(target);
+      if (!target.isConnected) {
+        viewportIO?.unobserve(target);
+        queued.delete(target);
+        inView.delete(target);
+        continue;
+      }
+      // 快速滚过长文档（队列堆积 >3）且图已离开视口时跳过，避免抢占主线程；少量图不跳过以免自动滚底漏渲。
+      if (renderQueue.length > 3 && !inView.has(target) && Math.abs(scrollYOf(target) - (queuedScrollY.get(target) ?? 0)) > 200) continue;
+      const k = queued.get(target);
+      if (!k) continue;
+      viewportIO?.unobserve(target);
+      queued.delete(target);
+      inView.delete(target);
+      queuedScrollY.delete(target);
+      setFenceState(target, k, 'loading');
+      try {
+        await k.render(target);
+      } catch (e) {
+        fenceError(target, k, k.bodyClass, fenceSource(target, k), e);
+      }
+      if (renderQueue.length > 0) await yieldToMain();
+    }
+  } finally {
+    draining = false;
+    if (renderQueue.length > 0) scheduleDrain();
+  }
+}
+
 /** 把元素排进视口队列（已排队/已渲染的不重复排）。 */
 export function queueForViewport(/** @type {HTMLElement} */ el, /** @type {FenceKind} */ kind) {
   if (queued.has(el)) return;
@@ -251,17 +318,19 @@ export function queueForViewport(/** @type {HTMLElement} */ el, /** @type {Fence
   if (!viewportIO) {
     viewportIO = new IntersectionObserver((entries) => {
       for (const en of entries) {
-        if (!en.isIntersecting) continue;
         const target = /** @type {HTMLElement} */ (en.target);
-        viewportIO?.unobserve(target);
-        const k = queued.get(target);
-        if (!k) continue;
-        queued.delete(target);
-        setFenceState(target, k, 'loading');
-        Promise.resolve()
-          .then(() => k.render(target))
-          .catch((e) => fenceError(target, k, k.bodyClass, fenceSource(target, k), e));
+        if (en.isIntersecting) {
+          inView.add(target);
+          queuedScrollY.set(target, scrollYOf(target));
+          if (queued.has(target) && !renderSet.has(target)) {
+            renderSet.add(target);
+            renderQueue.push(target);
+          }
+        } else {
+          inView.delete(target);
+        }
       }
+      if (renderQueue.length > 0) scheduleDrain();
     }, { rootMargin: '320px 0px' });
   }
   viewportIO.observe(el);

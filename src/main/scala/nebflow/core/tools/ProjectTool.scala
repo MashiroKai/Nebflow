@@ -133,17 +133,23 @@ object ProjectTool extends Tool:
    * （self + peers 现查，Ref 内存价）；无名册上下文（REST 直调/harness）= 空表
    * ⇒ 显示名诚实降级为原始 id（displayDevice 的兜底语义）。
    */
-  private def rosterNameMap(ctx: ToolContext): IO[Map[String, String]] =
+  private def rosterInfo(ctx: ToolContext): IO[(Map[String, String], Set[String])] =
+    val registryNames =
+      try nebflow.core.device.DeviceRegistry.loadSync.map(e => e.deviceId -> e.deviceName).filter(_._2.nonEmpty).toMap
+      catch case _: Throwable => Map.empty[String, String]
     ctx.sharedResources.flatMap(_.neblinkService) match
-      case None => IO.pure(Map.empty[String, String])
+      case None => IO.pure((registryNames, Set.empty))
       case Some(svc) =>
         (
           svc.identity.attempt,
           svc.peers.attempt
         ).mapN { (self, peers) =>
           val selfEntry = self.toOption.map(i => i.deviceId -> i.deviceName).toMap
-          val peerEntries = peers.getOrElse(Nil).map(p => p.deviceId -> p.deviceName)
-          (selfEntry ++ peerEntries).filter((_, n) => n.nonEmpty)
+          val peerList = peers.getOrElse(Nil)
+          val peerEntries = peerList.map(p => p.deviceId -> p.deviceName)
+          val names = (registryNames ++ selfEntry ++ peerEntries).filter((_, n) => n.nonEmpty)
+          val onlineIds = peerList.map(_.deviceId).toSet ++ self.toOption.map(_.deviceId).toSet
+          (names, onlineIds)
         }
 
   /**
@@ -153,7 +159,7 @@ object ProjectTool extends Tool:
    */
   private def listFace(ctx: ToolContext): IO[Either[ToolError, String]] =
     for
-      names <- rosterNameMap(ctx)
+      (names, onlineIds) <- rosterInfo(ctx)
       projects <- ProjectStore.list()
       unmounted <- ProjectStore
         .listAll()
@@ -165,8 +171,10 @@ object ProjectTool extends Tool:
           "No mounted projects (当前无挂载项目). Create one with action=\"create\" and a workspace path."
         else
           val lines = projects.sortBy(_.name).map { pd =>
-            val dev = ProjectStore.displayDevice(ProjectStore.effectiveDevice(pd), names.get)
-            val devTag = if dev == "local" then "device=local" else s"device=$dev"
+            val devId = ProjectStore.effectiveDevice(pd)
+            val dev = ProjectStore.displayDevice(devId, names.get)
+            val isOffline = !ProjectStore.isLocalDevice(pd) && !onlineIds.contains(devId)
+            val devTag = if isOffline then s"device=$dev (offline, read-only)" else s"device=$dev"
             val mountTag = if mounted.contains(pd.name) then "mounted" else "not mounted"
             val ws = pd.workspace
             val desc = pd.description.filter(_.nonEmpty).map(d => s" — $d").getOrElse("")
@@ -200,7 +208,7 @@ object ProjectTool extends Tool:
         )
       case Some(proj) =>
         for
-          names <- rosterNameMap(ctx)
+          (names, onlineIds) <- rosterInfo(ctx)
           mounted <- ProjectRuntimeRegistry.get(proj).map(_.isDefined)
           pd <- ProjectStore.load(proj)
         yield pd match
@@ -213,10 +221,12 @@ object ProjectTool extends Tool:
           case Some(d) =>
             val devRaw = ProjectStore.effectiveDevice(d)
             val devDisplay = ProjectStore.displayDevice(devRaw, names.get)
+            val isOffline = !ProjectStore.isLocalDevice(d) && !onlineIds.contains(devRaw)
+            val offlineTag = if isOffline then " [offline, read-only]" else ""
             val b = new StringBuilder
             b ++= s"Project '${d.name}'\n"
             b ++= s"  description: ${d.description.filter(_.nonEmpty).getOrElse("(none)")}\n"
-            b ++= s"  device: ${if ProjectOrigin.isSelfLiteral(devRaw) then "local" else s"$devDisplay ($devRaw)"}\n"
+            b ++= s"  device: ${if devDisplay == devRaw then devRaw else s"$devDisplay ($devRaw)"}$offlineTag\n"
             d.origin.foreach { o =>
               b ++= s"  origin: {device: ${o.device}, path: ${o.path}} — workspace lives on that device (device-local path)\n"
             }

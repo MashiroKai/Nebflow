@@ -1,12 +1,10 @@
 // activityBar.js — Vertical icon strip to the left of #sidebar.
 //
 // Layout (top → bottom):
-//   • Avatar — the NebLink login entry. Tap when logged out → opens the
-//     NebLink login modal (Logto OIDC, Authorization Code + PKCE; legacy
-//     device flow as fallback). Tap when logged in → opens the account menu
-//     (「个人资料」/「退出登录」, 2026-11 sign-out-entry fix batch; the profile
-//     item now opens the in-app face, 2026-11-02 batch 四 — sign-out still
-//     needs a second, explicit click).
+//   • Avatar — the account entry. Tap when logged out → same-window jump to the
+//     official profile page (登录架构批 2026-12-02：控制台零登录 UI，入口只有官网;
+//     the official site hosts the whole login and returns via /portal).
+//     Tap when logged in → opens the in-app profile face (settingsIdentity.js).
 //   • Side Bar panel switch buttons (Files; future panels register the same way).
 //   • (spacer)
 //   • Projects / Plugins (Canvas tabs) and Settings.
@@ -21,11 +19,14 @@
 // stays visible when the sidebar is collapsed.
 
 import { openSettingsPanel, closeSettingsPanel, isSettingsPanelActive } from './sidebar.js';
-import { fetchNeblinkStatus, getNeblinkState, startPkceLogin, pollPkceState, cancelPkceFlow, avatarViewState, noteAvatarFailure, paintAvatarSlot, LOCAL_FILE_CODES, openEndSessionHandoff, classifyLoginFailureCode, loginFailureText } from './neblink.js';
+// 登录架构批（2026-12-02）C1/C2/C7：startPkceLogin / pollPkceState / cancelPkceFlow /
+// LOCAL_FILE_CODES / openEndSessionHandoff / classifyLoginFailureCode / loginFailureText
+// 已随控制台登录卡整段退役 —— 本模块的登录入口只剩「跳官网个人主页」。
+import { fetchNeblinkStatus, getNeblinkState, avatarViewState, noteAvatarFailure, paintAvatarSlot } from './neblink.js';
 // setUpdateDot（settings-btn 更新绿点，updateCheck.js）已随 auth-trim 批删除 ——
 // 绿点与静默自动检查整链退役（2026-10-20 作者令，未来由官网统一检测更新取代）。
-import { createIconsIn, escapeHtml, statusIcon } from './utils.js';
-import { standLockupSvg, brand, getWebsiteLoginUrl } from './brand.js';
+import { createIconsIn } from './utils.js';
+import { brand } from './brand.js';
 // Agent face of the avatar (a conversation is shown in the main area): the Agent's own avatar.
 import { agentAvatarDataUrl, onAgentAvatarChange } from './agentProfile.js';
 // 件四（作者令 2026-11-02）：设置页身份卡的头像引擎（换头像流程触发）+ App 内个人资料面。
@@ -35,8 +36,8 @@ import { t } from './i18n.js';
 import { key } from './branding.js';
 // 账号菜单壳（contextMenu.js `showPopupMenu`）随 2026-11-26 作者令退役：已登录态
 // 直接进个人资料面、退出登录键撤除 ⇒ 本模块不再引用该组件。
-// 弹窗退场批（作者令 2026-10-31②）：手机层登录卡铺满屏 + 左上返回（= close，桌面零变化）。
-import { mobileSheetBack } from './mobile/popSheet.js';
+// 跳官网单点（登录架构批 2026-12-02）：同窗导航 + 隔离闸判据都在彼处。
+import { jumpOfficialProfile } from './officialSite.js';
 
 let initialized = false;
 let statusPollTimer = null;
@@ -272,10 +273,6 @@ function initSidePanels() {
   // now; main.js calls enableFriendPanels() once the first configData latches
   // the flag on. Default is ON / unsealed (author ruling 2026-09-14).
   detachFriendEntries();
-  // Wiki-graph entry seal (graphseal batch, author note ① 2026-10-29): the
-  // graph entry is hidden by default; see detachWikiGraphEntry/enableWikiGraphEntry
-  // below for the posture (friendseal-pattern DOM detach, config-only restore).
-  detachWikiGraphEntry();
   // Restore the persisted panel; unregistered ids fall back to files.
   const stored = localStorage.getItem(LS_PANEL);
   activePanelId = stored && sidePanels.has(stored) ? stored : 'files';
@@ -386,50 +383,6 @@ export function enableFriendPanels() {
   syncPanelDom();
 }
 
-// ── Wiki-graph entry seal（graphseal 批，作者手写想法① 2026-10-29）─────────
-// 「词典边栏的图谱入口暂时隐藏……但是保留词条有关的各种关联、引用的功能」
-// （featureFlags.js wikiGraphEnabled：nebflow.json "features": {"wikiGraph":
-// true} 缺席 = 封存 = 默认 OFF；恢复 = 配置加一行，零改码）。姿态沿用好友
-// 封存（DOM 摘挂，非 CSS 藏）：boot 摘 `#wiki-btn`（静态槽在 Projects 与
-// Plugins 之间），flag ON 的 configData latch（main.js）调 enableWikiGraphEntry()
-// 回挂原槽。词条/文档关联引用链路（[[wikilink]] 解析、反链、引用跳转等）
-// 零触碰；main.js 的 canvas 点击接线绑在按钮**元素**上，元素重插即自然复活。
-/** @type {HTMLElement | null} */
-let wikiGraphEntryNode = null;
-
-/** Detach the gated wiki-graph entry from the DOM (default-off boot posture). */
-function detachWikiGraphEntry() {
-  const btn = document.getElementById('wiki-btn');
-  if (!btn) return;
-  wikiGraphEntryNode = btn;
-  btn.remove();
-}
-
-/**
- * Re-attach the gated wiki-graph entry to its static slot (flag confirmed on).
- * Idempotent — a no-op once the entry is back in the DOM.
- */
-export function enableWikiGraphEntry() {
-  if (!wikiGraphEntryNode) return;
-  const btn = wikiGraphEntryNode;
-  wikiGraphEntryNode = null;
-  // Static slot order (index.html): files → projects → wiki → agents(Plugins)
-  // → usage → settings. Anchor on the next sibling; fall down the tail of the
-  // bar if the static markup ever changes (W1-equivalent: keep Projects as the
-  // entry's previous sibling whenever both are present).
-  const anchor = document.getElementById('agents-btn')
-    ?? document.getElementById('usage-btn')
-    ?? document.getElementById('settings-btn');
-  if (anchor) {
-    anchor.before(btn);
-  } else {
-    document.getElementById('activity-bar')?.append(btn);
-  }
-  // The locale apply pass may have run while the entry was detached — re-apply
-  // its title (i18n.js attr map: 'wiki-btn' → wiki.tabTitle).
-  btn.title = t('wiki.tabTitle');
-}
-
 /**
  * Set the count badge on an Activity Bar button (friends-messaging §4 L1/L1b).
  * 0 hides the badge; >99 shows "99+". The badge slot lives inside the button
@@ -523,23 +476,20 @@ export function activateAccountEntry(anchorEl) {
     openProfileFace();
     return;
   }
-  // 未登录 → 官方**官网登录卡**（mystand.space/login，卡上自带「注册一个」）。
-  // 控制台不再渲染自己的登录卡；官网登录完成后本机设备自动注册上线（登录即注册）。
-  openWebsiteLogin();
+  // 未登录（登录架构批 2026-12-02）：同窗跳官网个人主页（作者口径：控制台零登录
+  // UI、入口只有官网 —— 官网侧自带登录，官网登录完成后本机设备自动注册上线）。
+  openOfficialProfile();
 }
 
 /**
- * 官网登录卡（2026-11-26 作者令「登录入口统一到官网登录卡」）。
- *
- * 控制台自己的登录卡撤除后，未登录的唯一入口 = 官网登录页（`brand.getWebsiteLoginUrl`，
- * 与既有的控制台门链同源，URL 里不带任何凭据）。突发重开由 `loginFlowGuardUntil`
- * 同一护栏压住：`fm-auth-required` 这类非手势事件仍最多每窗口开一次新标签页，
- * 不会一次失败回合刷出十几个标签。
+ * 官网个人主页跳转（登录架构批 2026-12-02 取代 `openWebsiteLogin` 的官网 /login 新开窗）：
+ * 同窗 `location.assign` + 判据/单飞在 officialSite.js 单点（隔离实例 / 旧网关不跳）。
+ * `loginFlowGuardUntil` 护栏保留：非手势事件重复触发时压制在守卫窗内。
  */
-export function openWebsiteLogin() {
+export function openOfficialProfile() {
   if (Date.now() < loginFlowGuardUntil) return;
   loginFlowGuardUntil = Date.now() + LOGIN_FLOW_GUARD_MS;
-  window.open(getWebsiteLoginUrl(), '_blank', 'noopener');
+  jumpOfficialProfile(getNeblinkState());
 }
 
 function bindAvatar() {
@@ -689,187 +639,20 @@ function bindSettingsAccountEntry() {
   });
 }
 
-// ── Login modal (PKCE hosted page) ─────
-// Styles are injected once here (rather than a CSS file) so the modal stays
-// self-contained in this module; all values come from the Sapphire Glass
-// design variables so it themes with the rest of the UI.
-let loginModalStylesInjected = false;
-function injectLoginModalStyles() {
-  if (loginModalStylesInjected) return;
-  loginModalStylesInjected = true;
-  const style = document.createElement('style');
-  style.textContent = `
-.nebflow-login-modal {
-  position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
-  width: 320px; z-index: 1000; overflow: hidden;
-  background: var(--nf-glass-bg);
-  border: 1px solid var(--glass-border, rgba(255,255,255,0.1));
-  border-radius: var(--ds-radius-card-lg);
-  box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.25),
-    0px 2px 8px rgba(0, 0, 0, 0.04),
-    0px 8px 24px rgba(0, 0, 0, 0.06);
-  animation: nebflowLoginIn 0.2s ease;
-}
-@media (prefers-color-scheme: dark) {
-  .nebflow-login-modal {
-    box-shadow:
-      inset 0 1px 0 0 rgba(255, 255, 255, 0.04),
-      0px 2px 8px rgba(0, 0, 0, 0.20),
-      0px 8px 24px rgba(0, 0, 0, 0.35);
-  }
-}
-.nebflow-login-modal::before {
-  content: '';
-  position: absolute; top: 0; left: 10%; right: 10%; height: 1px;
-  background: linear-gradient(90deg, transparent 10%, var(--sapphire-refraction, rgba(255,255,255,0.45)) 50%, transparent 90%);
-  pointer-events: none; z-index: 1;
-}
-@keyframes nebflowLoginIn {
-  from { opacity: 0; transform: translate(-50%, -50%) scale(0.96) translateY(8px); }
-  to   { opacity: 1; transform: translate(-50%, -50%) scale(1) translateY(0); }
-}
-/* Panel hierarchy (2026-09-16 login-entry batch) — three levels, in order:
-     ① title  .login-modal-header h3
-     ② hint   .login-hint / .login-code-caption  (what this step needs)
-     ③ keys   .login-actions (primary + secondary; geometry/material are the
-              login-key family's single source in sapphire.css — NOT here)
-   followed by the .login-waiting status line. This block therefore declares
-   LAYOUT/TYPOGRAPHY ONLY: the key form itself is cross-surface (activity bar
-   entry + panel CTAs + friends empty state) and lives in the family block, so
-   it can never drift between surfaces. */
-.login-modal-header {
-  display: flex; justify-content: space-between; align-items: center;
-  padding: var(--ds-space-3) var(--ds-space-4); border-bottom: 1px solid var(--glass-border, rgba(255,255,255,0.05));
-}
-.login-modal-header h3 { font-size: var(--ds-fs-title); margin: 0; color: var(--color-text); font-weight: 600; letter-spacing: -0.01em; }
-.login-modal-close {
-  background: none; border: none; color: var(--color-text-muted);
-  font-size: var(--ds-fs-display); cursor: pointer; padding: 0 var(--ds-space-1); line-height: 1;
-  opacity: 0.5; transition: opacity 0.15s;
-}
-.login-modal-close:hover { opacity: 1; }
-.login-modal-body { padding: var(--ds-space-4); text-align: center; }
-.login-hint { font-size: var(--ds-fs-body); color: var(--color-text-muted); margin-bottom: 14px; line-height: 1.55; }
-.login-user-code {
-  font-family: 'SF Mono', 'Fira Code', monospace;
-  font-size: var(--ds-fs-title-lg); font-weight: 600; letter-spacing: 2px;
-  color: var(--color-primary); margin-bottom: var(--ds-space-1);
-  font-variant-numeric: tabular-nums;
-}
-.login-code-caption { font-size: var(--ds-fs-hint); color: var(--color-text-muted); margin-bottom: 14px; }
-/* Key stack. The two tiers are ONE family (sapphire.css 登录键族块):
-   primary = green solid (cfg-btn-primary carries the white ink),
-   secondary = same geometry, glass material. Geometry itself lives in the
-   family block (single source) — this block only stacks the keys. */
-.login-actions { display: flex; flex-direction: column; gap: var(--ds-space-2); }
-.login-waiting { margin-top: var(--ds-space-3); font-size: var(--ds-fs-hint); color: var(--color-text-muted); }
-.login-success { font-size: var(--ds-fs-subtitle); color: var(--color-primary); padding: var(--ds-space-3) 0; }
-/* ui-status-redesign（S11 / 盘点 G3）：全盘点对比度最差件（#e57373 白底 2.8:1 ✗）
-   → 中性正文（回到 ~10:1 级）＋行首 octagon-alert 红图标（activityBar.js 注入）。 */
-.login-error-msg { font-size: var(--ds-fs-body); color: var(--status-word); margin-bottom: 14px; line-height: 1.5; display: flex; align-items: flex-start; gap: var(--ds-space-2); }
-.login-error-msg .st-ic { width: 15px; height: 15px; margin-top: var(--ds-space-half); flex-shrink: 0; }
-/* Social one-click keys (2026-10-15 login-card batch) — LAYOUT/TYPOGRAPHY
-   ONLY: the keys carry the .login-modal-btn family classes (sapphire.css
-   登录键族块 owns geometry/material — primary green solid tier, the
-   "显眼位" ask), this block only stands the inline brand mark next to the
-   label. Same one-family discipline as the keys above. */
-.login-social-btn { display: flex; align-items: center; justify-content: center; gap: var(--ds-space-1h); }
-.login-social-btn svg { width: 16px; height: 16px; flex-shrink: 0; }
-/* v3 登录卡（mobile-mockup-375 v3④）：单键制 + 官方横排 lockup。idle 面无头栏
-   （lockup 即卡头；关闭 = Esc / 点外，既有链）；面板材质沿用上方 .nebflow-login-modal
-   玻璃族（blur24 与 glass-control 同族色值域，键族 token 在 sapphire.css 登录键族块）。 */
-.nebflow-login-modal.login-idle { width: 300px; }
-.nebflow-login-modal.login-idle .login-modal-header { display: none; }
-.nebflow-login-modal.login-idle .login-modal-body { padding: var(--ds-space-6) 22px var(--ds-space-5); display: flex; flex-direction: column; align-items: center; gap: var(--ds-space-inline-gap); }
-.login-lockup { color: var(--color-text); display: block; margin-bottom: var(--ds-space-half); }
-.login-lockup .stand-lockup { width: 136px; height: 25px; display: block; }
-.login-card-title { font-size: var(--ds-fs-title); font-weight: 600; color: var(--color-text); margin: 0; letter-spacing: -0.01em; }
-.login-sub2 { font-size: var(--ds-fs-meta); color: var(--color-text-muted); line-height: 1.55; }
-.login-idle .login-hint b { color: var(--color-text); font-weight: 500; }
-/* 主键 = 官网登录卡同款（mystand.space/login 的 .auth 主键，作者补充令）：
-   单色反白实色、无图标、全宽居中、rounded-lg、14px/500、hover 提阶、disabled .6。
-   字面值 = 官网 auth 键族变量（:root #111827/#fff、hover #374151；
-   html[data-theme=dark] = 前景/背景互换、hover #fff）→ 控制台主题以
-   prefers-color-scheme + --color-text/--color-bg token 对位。 */
-.nebflow-login-modal .login-primary-btn {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: var(--ds-radius-input);
-  padding: var(--ds-space-block-y) var(--ds-space-4);
-  font-size: var(--ds-fs-subtitle);
-  font-weight: 500;
-  background: #111827;
-  color: #fff;
-  /* sapphire 登录键族块（:is(.fm-login-btn,.login-modal-btn)）的玻璃投影随
-     绿实色一并退役 —— 官网主键是平面单色键。 */
-  box-shadow: none;
-  cursor: pointer;
-  transition: background 0.18s ease, opacity 0.15s ease;
-}
-.nebflow-login-modal .login-primary-btn:hover { background: #374151; }
-.nebflow-login-modal .login-primary-btn:focus-visible { outline: 2px solid rgba(17, 24, 39, 0.35); outline-offset: 2px; }
-.nebflow-login-modal .login-primary-btn:disabled { opacity: 0.6; cursor: not-allowed; }
-.nebflow-login-modal .login-primary-btn span { pointer-events: none; }
-@media (prefers-color-scheme: dark) {
-  .nebflow-login-modal .login-primary-btn { background: var(--color-text, #e8eaed); color: var(--color-bg, #13161c); }
-  .nebflow-login-modal .login-primary-btn:hover { background: #fff; }
-  .nebflow-login-modal .login-primary-btn:focus-visible { outline-color: rgba(255, 255, 255, 0.4); }
-}
-`;
-  document.head.appendChild(style);
-}
-
-// ── Social provider marks — RETIRED (mobile-mockup-375 v3④) ──────────────
-// The idle face's GitHub/Google one-click keys retired with the v3 single-key
-// card (「登录 stand 账号」→ the EXISTING unified PKCE chain; quick social
-// login lives inside the hosted auth page). The inline brand marks left with
-// them — no other consumer existed (grep-clean 2026-10-20).
-
 /**
- * Public entry for the NebLink login modal (used by the
- * friends/messages panels' logged-out empty states).
+ * 登录入口单点（登录架构批 2026-12-02，C1 删净后的形态）：控制台**零登录 UI** ——
+ * 控制台自己的登录卡（PKCE 发起/轮询，`showLoginCard`）连同其机器整段退役，本入口
+ * 与全部调用方（活动条头像、面板未登录态、手机层、`fm-auth-required` 监听）一律
+ * **同窗跳官网个人主页**（`openOfficialProfile`；官网侧自带登录，完成后经
+ * /portal 回控制台）。签名不变（`opts` 被忽略），调用方零改动。
  *
- * `opts.auto === true` marks a caller that is NOT a user gesture — today
- * exactly the two `fm-auth-required` handlers (`contacts.js` / `messages.js`),
- * an event `friendsApi.js` dispatches on EVERY friendship 401/403. Such
- * callers are rate-limited by the repeat guard in `showLoginModal` instead of
- * being allowed to open an OAuth window per failed request. Plain calls stay
- * unguarded: they are either click handlers or the switch-account fallbacks,
- * i.e. real user intent.
- *
- * Two more opt-in flags (one-window switch batch, 2026-09-16), both used ONLY
- * by the switch-account fallback in `neblink.js`:
- *  - `opts.forceLogin === true` → the initial flow starts with
- *    `prompt="login consent"` (forced fresh login) instead of the plain
- *    `consent`. Without it the switch fallback would silently downgrade to a
- *    plain login and could re-enter the OLD account through a still-live SSO
- *    session — the exact defect the switch-account flow exists to prevent.
- *  - `opts.deferPopup === true` → do NOT reserve a popup at all. Used when the
- *    caller has no user gesture (a watchdog, not a click): a reservation there
- *    is either popup-blocked (real browsers) or, with the blocker off, opens a
- *    window the flow must not open. The panel's own 「重新打开登录页面」 button
- *    (a real gesture) then opens the window through the existing
- *    `.authorizeUrl` path. Neither flag touches the guard: `deferPopup` still
- *    arms `loginFlowGuardUntil` like every other open.
+ * 护栏语义逐字保留：`opts.auto === true`（非手势事件）受 `loginFlowGuardUntil`
+ * 压制 —— 一次失败回合至多一次导航，绝不刷屏。
  */
 export function openLoginModal(opts = {}) {
   showLoginModal(opts);
 }
 
-// ── Popup-blocker resilience ─────────────────────────────
-// Browsers only allow window.open inside the synchronous user-gesture stack.
-// The login flow must await the gateway (PKCE / device-flow start) before it
-// knows the authorize URL, so a plain window.open after the await is blocked.
-// Pattern: reserve an about:blank window synchronously in the click handler,
-// then navigate it once the URL arrives. If the reservation itself returns
-// null (blocker), fall back to a toast with a manual glass-control link.
-
-/** @type {Window|null} */
-let reservedPopup = null;
 
 /** Repeat guard for the AUTO-started login flow (2026-09-15 OIDC fix).
  *
@@ -879,357 +662,25 @@ let reservedPopup = null;
  * FULL PKCE flow, so an auth-failure burst opened one OAuth window after
  * another, each landing on the loopback callback page — the "switch account
  * keeps reopening http://127.0.0.1:<port>/auth/callback?code=…" symptom.
- * The modal's own success path closes itself 1.5s later, which re-armed the
- * DOM guard in `showLoginModal` and let the next event start yet another flow
- * (2026-09-15 author-machine reading: 5 complete logins in 19s, no click).
  *
- * Semantics: at most one AUTO flow per guard window; a repeat leaves the
- * panels' 登录失效卡 + 重登按钮 as the visible manual retry surface, so the
- * failure is still surfaced (never a silent no-op). User gestures are not
- * rate-limited — only `openLoginModal({auto:true})` callers consult this. */
+ * Semantics: at most one AUTO jump per guard window; a repeat is a no-op that
+ * leaves the visible surfaces (panel empty states) as the manual retry face —
+ * the failure is still surfaced, never silently swallowed. User gestures are
+ * not rate-limited — only `openLoginModal({auto:true})` callers consult this. */
 const LOGIN_FLOW_GUARD_MS = 15000;
 let loginFlowGuardUntil = 0;
 
-/** Reserve a blank popup. Must be called synchronously in the gesture stack. */
-function reservePopup() {
-  try {
-    reservedPopup = window.open('about:blank', '_blank');
-  } catch (e) {
-    reservedPopup = null;
-  }
-  return reservedPopup;
-}
-
-/** Navigate the reserved popup to url (or close it when url is null). */
-function navigateReserved(url) {
-  const w = reservedPopup;
-  reservedPopup = null;
-  if (!w) return false;
-  try {
-    if (url) { w.location.href = url; return true; }
-    w.close();
-  } catch (e) { /* cross-origin or already closed - ignore */ }
-  return false;
-}
-
-/** Blocked fallback: toast with a manual glass-control link to url. */
-function popupBlockedFallback(url) {
-  const toast = document.createElement('div');
-  toast.className = 'nebflow-toast nebflow-toast-info';
-  const msg = document.createElement('span');
-  msg.textContent = t('login.popupBlocked');
-  const a = document.createElement('a');
-  a.className = 'glass-control nebflow-toast-link';
-  a.href = url;
-  a.target = '_blank';
-  a.rel = 'noopener';
-  a.textContent = t('login.openPage');
-  toast.append(msg, a);
-  document.body.appendChild(toast);
-  requestAnimationFrame(() => toast.classList.add('show'));
-  setTimeout(() => {
-    toast.classList.remove('show');
-    setTimeout(() => toast.remove(), 300);
-  }, 8000);
-}
 
 /**
- * Centered glass modal driving the NebLink login.
- * States: starting → waiting (PKCE browser login) → success | error.
- * A logto-not-configured answer is an ERROR face (台账 #924: the legacy
- * device-flow fallback was retired with the flow itself, 2026-10-26).
- * Closing the modal cancels polling.
- *
- * 导出（顶栏批 2026-10-31）：手机层工作台头像的未登录点击腿与 Activity Bar /
- * 设置头像同一登录面（禁第二份登录实现）。🔴 调用必须在真实用户手势栈内
- * （PKCE 弹窗预留依赖同步手势，见 activateAccountEntry 注记）。
+ * 登录入口（登录架构批 2026-12-02）：同窗跳官网个人主页（跳转单点 =
+ * officialSite.js `jumpOfficialProfile`，隔离闸判据在彼处：旧网关/测试桩/
+ * 隔离实例 ⇒ 不跳）。导出面（顶栏批 2026-10-31）语义不变：手机层与 Activity Bar
+ * 同一入口，禁第二份登录实现。
  */
 export function showLoginModal(_opts = {}) {
-  // 2026-11-26 17:15 作者令（「登录入口统一到官网登录卡」，卡上自带「注册一个」）：
-  // 控制台自己的登录卡退役 —— 本入口（活动条头像、面板未登录态、手机层、重登键）
-  // 一律去官网登录页；官网登录完成后本机设备自动注册上线（登录即注册）。
-  // 卡面机器（下面 `showLoginCard`）保留未删：它承载 PKCE 发起/状态轮询的实现，
-  // 「别把底层登录态逻辑一起删」的边界即此；删净是后续一批的事。
-  openWebsiteLogin();
+  openOfficialProfile();
 }
 
-function showLoginCard(opts = {}) {
-  if (document.getElementById('nebflow-login-modal')) return;
-  // Non-gesture repeat guard (2026-09-15 OIDC fix) — see LOGIN_FLOW_GUARD_MS.
-  // Checked BEFORE the modal is built, so a suppressed repeat leaves no empty
-  // panel behind; the status refresh keeps the visible surfaces current.
-  if (opts.auto && Date.now() < loginFlowGuardUntil) {
-    refresh();
-    return;
-  }
-  injectLoginModalStyles();
-
-  const modal = document.createElement('div');
-  modal.id = 'nebflow-login-modal';
-  modal.className = 'nebflow-login-modal';
-  document.body.appendChild(modal);
-
-  const st = getNeblinkState();
-  let flowInfo = null;
-  let finished = false; // true once success/error reached — close() must not cancel then
-
-  const setPairing = (v) => { st.pairing = v; renderAvatar(); };
-
-  const close = () => {
-    if (!finished) {
-      cancelPkceFlow();
-      setPairing(false);
-    }
-    document.removeEventListener('keydown', onKey);
-    modal.remove();
-  };
-  const onKey = (e) => { if (e.key === 'Escape') close(); };
-  mobileSheetBack(modal, close);
-  document.addEventListener('keydown', onKey);
-  // The recovery key's authorize-URL opener (2026-09-16 login-entry batch).
-  // Behaviour is the pre-existing one, verbatim: open whatever the gateway
-  // handed us.
-  const openAuthPage = () => {
-    if (flowInfo?.authorizeUrl) window.open(flowInfo.authorizeUrl, '_blank');
-  };
-  // Click outside to close (deferred so the opening click doesn't close it).
-  setTimeout(() => {
-    document.addEventListener('click', function outside(e) {
-      if (!document.body.contains(modal)) {
-        document.removeEventListener('click', outside);
-      } else if (!modal.contains(/** @type {Node} */ (e.target))) {
-        close();
-        document.removeEventListener('click', outside);
-      }
-    });
-  }, 100);
-
-  const render = (state, data = {}) => {
-    let body = '';
-    if (state === 'idle') {
-      // v3 登录卡（mobile-mockup-375 v3④，作者已批「单键制 + 官方横排 lockup」，
-      // 20261020_211500 v2⑤ 同裁）：单键制 —— 三键社交选择面退役，一键进入既有
-      // 认证流（PKCE 主路径，GitHub / Google 快捷登录在认证页内）。lockup =
-      // 仓内集中源 stand-horizontal-compact svg 内联（brand.js standLockupSvg，
-      // fill=currentColor 随主题）。单键点击 = 原 #login-unified 链原样（reserve
-      // + startFlow）。
-      // 主键规格（作者补充令 2026-10-19：微信绿实色键退役，对齐官网登录卡）：
-      // mystand.space/login 主键 = 单色反白实色键（无图标、全宽、rounded-lg 8px、
-      // 14px/500、hover 提阶、disabled .6）—— class login-primary-btn，规格见
-      // 下方注入样式的 .login-primary-btn 块（字面值取自官网 auth 键族 CSS 变量）。
-      body = `
-        <div class="login-lockup">${standLockupSvg()}</div>
-        <h3 class="login-card-title">${t('login.connectTitle')}</h3>
-        <div class="login-hint"><b>${t('login.connectHint')}</b></div>
-        <div class="login-actions">
-          <button class="login-modal-btn login-primary-btn" id="login-unified"><span>${t('login.unifiedPrimary')}</span></button>
-        </div>
-        <div class="login-sub2">${t('login.authNote')}</div>`;
-    } else if (state === 'starting') {
-      body = `<div class="login-waiting" style="margin-top:0;padding:var(--ds-space-3) 0">${t('login.starting')}</div>`;
-    } else if (state === 'waiting') {
-      // PKCE primary path: nothing to copy - the browser tab does the whole
-      // hosted login and redirects back to the local gateway.
-      // One-click entry (2026-09-15 session-handoff 案 3 ①): when THIS click
-      // already opened the hosted login page there is no second step left to
-      // perform, so the modal stops asking for one — no "重新打开登录页面"
-      // button, just the wait state. The button is rendered only when the popup
-      // reservation was refused (data.popupOpened === false), i.e. when
-      // clicking it IS the recovery; the blocked toast (popupBlockedFallback)
-      // accompanies it.
-      // "使用其他账号登录" (RP-logout fix, 2026-09-06): restarts the flow
-      // with prompt="login consent" so the hosted page shows the account
-      // form even when this browser still holds a Logto SSO session. Kept in
-      // BOTH branches — it also resets the flow on a failed attempt.
-      // (Absent data.popupOpened = not popup-blocked: no nag.)
-      //
-      // 2026-09-16 login-entry batch — the panel's keys all go through the ONE
-      // login-key family (sapphire.css 登录键族块): the recovery key
-      // (`login-open-auth`) is the primary tier (green solid) and 「使用其他账号
-      // 登录」 is the secondary tier (same geometry, glass). No key is added or
-      // removed here: the one-click entry (no second step to perform) is
-      // unchanged.
-      const popupOpened = data.popupOpened !== false;
-      body = `
-        <div class="login-hint">${t('login.hintBrowser')}</div>
-        <div class="login-actions">
-          ${popupOpened ? '' : `<button class="login-modal-btn glass-control cfg-btn-primary" id="login-open-auth">${t('login.reopenAuthPage')}</button>`}
-          <button class="login-modal-btn glass-control login-modal-btn-secondary" id="login-switch-account">${t('login.switchAccount')}</button>
-        </div>
-        <div class="login-waiting">${popupOpened ? t('login.waitingPopupOpened') : t('login.waiting')}</div>`;
-    } else if (state === 'success') {
-      body = `<div class="login-success">${t('login.success')}</div>`;
-    } else if (state === 'error') {
-      // Error state carries BOTH tiers on purpose: 重试 (primary, green) and
-      // 使用其他账号登录 (secondary, glass) — the tier difference is what the
-      // author's "主键 vs 次键档位要分明" reading can be checked against.
-      //
-      // 缺陷 A（上游 §8.2 第 7 项）：文案 = **三段式**（原因 + 下一步动作 + 诊断码），
-      // 由 `neblink.js` 的 `loginFailureText` 单点组装（i18n 优先，后端分类串兜底）；
-      // 本文件**不**再原样打印后端串。两键档位与主/次键视觉**逐字保留**（§13 禁造新轮子），
-      // 仅在**本地凭据文件类**分类下加一枚「清理并重登」键（门控判据同设置面板）。
-      const failureCode = data.code || '';
-      const cleanupKey = LOCAL_FILE_CODES.includes(failureCode)
-        ? `<button class="login-modal-btn glass-control login-modal-btn-secondary" id="login-cleanup">${t('neblink.cleanupRelogin')}</button>`
-        : '';
-      body = `
-        <div class="login-error-msg" data-code="${escapeHtml(failureCode)}">${statusIcon('octagon-alert', 15, 'st-err')}<span>${escapeHtml(data.message || t('login.failed'))}</span></div>
-        <div class="login-actions">
-          <button class="login-modal-btn glass-control cfg-btn-primary" id="login-retry">${t('login.retry')}</button>
-          <button class="login-modal-btn glass-control login-modal-btn-secondary" id="login-switch-account">${t('login.switchAccount')}</button>
-          ${cleanupKey}
-        </div>`;
-    }
-    // v3④：idle（单键卡）面无头栏 —— lockup 即卡头（关 = Esc / 点外，既有链）；
-    // 其余状态（等待/错误/成功）保留头栏标题 + 关闭钮。
-    modal.classList.toggle('login-idle', state === 'idle');
-    modal.innerHTML = `
-      <div class="login-modal-header">
-        <h3>${t('login.title')}</h3>
-        <button class="login-modal-close">&times;</button>
-      </div>
-      <div class="login-modal-body">${body}</div>`;
-    (/** @type {HTMLElement} */ (modal.querySelector('.login-modal-close'))).onclick = close;
-    modal.querySelector('#login-open-auth')?.addEventListener('click', openAuthPage);
-    // Switch account (RP-logout fix, 2026-09-06): reserve the popup inside
-    // THIS click gesture (same contract as the retry button below), then
-    // restart the flow — startPkceLogin(true) sends prompt="login consent"
-    // so Logto shows the account form instead of silently re-entering the
-    // SSO-session account.
-    modal.querySelector('#login-switch-account')?.addEventListener('click', () => {
-      reservePopup(); // synchronous gesture reservation
-      startFlow(true);
-    });
-    modal.querySelector('#login-retry')?.addEventListener('click', () => {
-      reservePopup(); // synchronous gesture reservation for the retry
-      startFlow();
-    });
-    // 「清理并重登」（缺陷 A / 上游 §8.2 第 6+7 项）：只在**本地凭据文件类**分类下渲染，
-    // 点击 = 复用既有 RP end-session 链（本地拆除 + 续登同一窗），零新增链路。跳转必须在
-    // 手势栈里同步发生（popup-blocker），故直接调 `openEndSessionHandoff(true)`。
-    modal.querySelector('#login-cleanup')?.addEventListener('click', () => {
-      close();
-      openEndSessionHandoff(true);
-    });
-    // Social one-click keys (idle face): popup reserved inside THIS gesture,
-    // then the same startFlow — provider rides direct_sign_in; forceLogin=true
-    // is the guardrail pairing (see the idle branch above). Social and mail
-    // converge on the SAME callback → code exchange → register → persist
-    // chain; only the authorize URL differs.
-    modal.querySelector('#login-social-github')?.addEventListener('click', () => {
-      reservePopup(); // synchronous gesture reservation
-      startFlow(true, false, 'github');
-    });
-    modal.querySelector('#login-social-google')?.addEventListener('click', () => {
-      reservePopup(); // synchronous gesture reservation
-      startFlow(true, false, 'google');
-    });
-    // Unified login (idle face, the「mail 次选」key): the pre-existing chain
-    // verbatim — same reserve + startFlow the switch key below uses; a
-    // caller-passed forceLogin (switch fallback) is honoured here too.
-    modal.querySelector('#login-unified')?.addEventListener('click', () => {
-      reservePopup(); // synchronous gesture reservation
-      startFlow(!!opts.forceLogin);
-    });
-  };
-
-  // `provider` (social one-click leg, 2026-10-15 login-card batch): "github" |
-  // "google" → forwarded to startPkceLogin (direct_sign_in on the authorize
-  // URL). Downstream states are provider-blind on purpose: waiting / success /
-  // error render identically for social and mail because BOTH converge on the
-  // same /auth/callback exchange (fix-plan §5 chain diagram).
-  const startFlow = async (forceLogin = false, deferPopup = false, provider = '') => {
-    setPairing(true);
-    finished = false;
-    render('starting');
-    const onSuccess = () => {
-      finished = true;
-      setPairing(false);
-      render('success');
-      // Keep the auto-flow guard armed past the self-close below (2026-09-15
-      // OIDC fix): an auth-failure event arriving right after a success must
-      // not start another flow now that the DOM guard is about to disarm.
-      loginFlowGuardUntil = Date.now() + LOGIN_FLOW_GUARD_MS;
-      setTimeout(() => { close(); refresh(); }, 1500);
-    };
-    const onError = (errMsg, payload = null) => {
-      finished = true;
-      setPairing(false);
-      // 缺陷 A：把分类码一路带到 error 渲染面（「清理并重登」键的门控判据 +
-      // `data-code` 二值断言契约）。coldstart DX 批②：码缺失时按护栏签名判别
-      // （与 `errMsg` 的组装同判据），保证文与码不劈叉。
-      render('error', { message: errMsg, code: classifyLoginFailureCode(payload || {}) });
-    };
-    try {
-      // Primary path: Authorization Code + PKCE via the hosted Logto page.
-      // forceLogin → prompt="login consent" (switch-account entry, and the
-      // social keys' guardrail pairing). provider → direct_sign_in (social
-      // one-click); empty = the byte-identical legacy mail shape.
-      const pkce = await startPkceLogin(forceLogin, provider);
-      if (pkce) {
-        flowInfo = pkce;
-        st.flowState = 'waiting';
-        // Navigate the popup reserved in the click gesture, and let the result
-        // decide the modal body: an opened hosted login page = this single
-        // click already did everything (one-click entry); a refused popup =
-        // the modal keeps the manual re-open button as the recovery.
-        // `deferPopup` (no gesture at all): nothing was reserved, so nothing is
-        // navigated and no "popup blocked" nag is shown — the panel's manual
-        // button stays the gesture that opens the window.
-        const popupOpened = deferPopup ? false : navigateReserved(pkce.authorizeUrl);
-        render('waiting', { popupOpened });
-        if (!deferPopup && !popupOpened) popupBlockedFallback(pkce.authorizeUrl);
-        pollPkceState(onSuccess, onError);
-        return;
-      }
-      // null = gateway answered logto-not-configured. 台账 #924 (2026-10-26):
-      // this is an ERROR face now — the legacy device-flow fallback it used to
-      // trigger was retired with the flow itself. Same three-part copy the
-      // generic failure face renders (reason + action + diagnostic code, the
-      // locale keys already exist for logto-not-configured).
-      const ncCode = 'logto-not-configured';
-      render('error', {
-        message: loginFailureText({ code: ncCode, error: t('login.reason.' + ncCode) }),
-        code: ncCode
-      });
-    } catch (e) {
-      finished = true;
-      setPairing(false);
-      navigateReserved(null); // release the reserved popup on failure
-      // coldstart DX 批②（2026-10-14）：启动腿的失败原文先过护栏签名判别 —— 命中
-      // `enroll-refused-isolated-home` ⇒ 渲染既有 i18n 分类分支（原因 + 两出路
-      // `--net staging` / `NEBFLOW_ALLOW_PROD_ENROLL=1` + 诊断码），替换裸串（22:20
-      // 截图的「裸报」面）；未命中 ⇒ 与修前逐字同款（原文直出，不猜）。
-      const failMsg = e.message || t('login.startFailed');
-      const failCode = classifyLoginFailureCode({ error: failMsg });
-      render('error', {
-        message: loginFailureText({ code: failCode, error: failMsg }),
-        code: failCode
-      });
-    }
-  };
-
-  // Arm the auto-flow guard on every open (2026-09-15 OIDC fix), then the
-  // entry fork (social-first choice face, 2026-10-15 login-card batch):
-  //  - EXPLICIT-intent callers keep today's verbatim auto-start: the
-  //    switch-account fallback (opts.forceLogin — the forced fresh login
-  //    that must never downgrade) and the fm-auth-required auto handlers
-  //    (opts.auto — burst-guarded). Reserve (unless deferPopup) + startFlow.
-  //  - PLAIN user entries (login card / avatar / settings / empty states /
-  //    relogin keys) render the CHOICE face instead: GitHub/Google one-click
-  //    keys prominent, unified login secondary. Nothing starts and no popup
-  //    is reserved until the user picks — every key on that face reserves
-  //    inside its OWN gesture (same contract as the switch key above).
-  // `opts.deferPopup` (switch-account watchdog, no gesture): skip the
-  // reservation entirely — see openLoginModal's doc.
-  loginFlowGuardUntil = Date.now() + LOGIN_FLOW_GUARD_MS;
-  if (opts.forceLogin || opts.auto) {
-    if (!opts.deferPopup) reservePopup();
-    startFlow(!!opts.forceLogin, opts.deferPopup === true);
-  } else {
-    render('idle');
-  }
-}
 
 // ── State refresh → avatar styling ───────────────────────
 // Dual-state decision (photo vs logo) + the failed-URL latch live in

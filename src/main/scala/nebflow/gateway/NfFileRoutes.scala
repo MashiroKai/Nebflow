@@ -100,7 +100,7 @@ object NfFileRoutes:
       cacheHeader("no-store")
     )
 
-  private val NfCacheControl: String = "private, max-age=300"
+  private val NfCacheControl: String = "private, no-cache"
 
   /**
    * 网关鉴权拒绝的统一 reason 头（稳定性批 2026-10-26）：铸票面 / authcheck 的

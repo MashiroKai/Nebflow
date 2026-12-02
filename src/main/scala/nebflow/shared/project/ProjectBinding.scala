@@ -221,7 +221,8 @@ object DeviceSelfMark:
   /** 字面 self 标记（= 编排权威本机）。 */
   val Self: String = "self"
 
-  /** self 字面判据（`self` / 空 = 本机；其余按对端 deviceId 处理）。 */
+  /** self/local 字面判据（`self` / `local` / 空 = 兼容旧本机字面；其余按对端 deviceId 处理）。 */
   def isSelfLiteral(device: String): Boolean =
-    device.trim.isEmpty || device.trim.equalsIgnoreCase(Self)
+    val t = Option(device).getOrElse("").trim
+    t.isEmpty || t.equalsIgnoreCase(Self) || t.equalsIgnoreCase("local")
 end DeviceSelfMark

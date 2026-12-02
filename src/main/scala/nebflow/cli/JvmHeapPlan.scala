@@ -240,20 +240,6 @@ object JvmHeapPlan:
   // ── 发行面拼装（阻塞面，DaemonSpawn 消费）────────────────────────────
 
   /**
-   * 配置文件容错读（`<dataRoot>/<brand>.json`；缺失/空/非法 ⇒ None，各键独立回落，
-   * 与 `Config.configFilePort` 同纪律）。注入面：spec 传自定义 Json。
-   */
-  def readConfigJson(): Option[Json] =
-    try
-      val path = nebflow.shared.Config.DefaultConfigPath
-      if !os.exists(path) then None
-      else
-        val raw = os.read(path).trim
-        if raw.isEmpty || raw == "{}" then None
-        else io.circe.parser.parse(raw).toOption
-    catch case _: Throwable => None
-
-  /**
    * 发行面拼装口（[[DaemonSpawn.spawnAndAwait]] 消费）：继承面已带堆参数 ⇒ Nil
    * （显式优先，零自动参数）；否则按解析链出参，落位转储目录并按水位闸裁转储
    * 路径形参。任何异常由调用方兜底（catch ⇒ Nil ⇒ 维持改前行为）。
@@ -265,7 +251,7 @@ object JvmHeapPlan:
       try os.makeDir.all(dumpDir)
       catch case _: Throwable => () // 前置创建尽力；失败不挡启动（转储在 OOM 时才写）
       val free = freeDiskBytes(dumpDir)
-      val plan = resolvePlan(sys.env, readConfigJson(), physicalMemoryMb, free)
+      val plan = resolvePlan(sys.env, nebflow.shared.Config.readConfigJson(), physicalMemoryMb, free)
       val pathArgs =
         if plan.heapDumpOnOom then dumpArgs(dumpDir.toString + java.io.File.separator)
         else Nil
@@ -279,9 +265,11 @@ object JvmHeapPlan:
       Option(bean).map(_.getTotalMemorySize / (1024L * 1024)).filter(_ > 0)
     catch case _: Throwable => None
 
-  /** 目录所在盘可用字节（读不到 ⇒ None）。 */
-  def freeDiskBytes(dir: os.Path): Option[Long] =
-    try
-      Option(new java.io.File(dir.toString).getUsableSpace).filter(_ > 0)
-    catch case _: Throwable => None
+  /**
+   * 目录所在盘可用字节（读不到 ⇒ None）。
+   * 磁盘 A 档（第二期）起**委托 shared 单点** `DiskWatermark.freeBytes` —— 探测口径
+   * 与磁盘水位闸同源（一个探测口径；任务书口径）。判据逐字节不变
+   * （`File.getUsableSpace`，非正/读不到 = None，fail-open 语义同前）。
+   */
+  def freeDiskBytes(dir: os.Path): Option[Long] = nebflow.shared.DiskWatermark.freeBytes(dir)
 end JvmHeapPlan

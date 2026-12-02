@@ -1,7 +1,7 @@
 package nebflow.core.plugin
 
 import munit.FunSuite
-import nebflow.llm.DynamicToolLoadConfig
+import nebflow.core.DynamicToolLoadConfig
 import nebflow.shared.{Defaults, McpServerConfig, PathUtil}
 
 import java.nio.file.Files
@@ -56,6 +56,7 @@ class SessionPluginMountsSpec extends FunSuite:
 
   private val trusted: PluginRegistry.TrustStatus =
     PluginRegistry.TrustStatus.Trusted(approvedAt = 0L, digest = "d")
+
   private val blocked: PluginRegistry.TrustStatus =
     PluginRegistry.TrustStatus.Blocked(at = 0L, by = "spec", reason = "spec-blocked")
 
@@ -181,7 +182,11 @@ class SessionPluginMountsSpec extends FunSuite:
         layer2Names = Set("b-fresh"), // 第二层账本已挂 b
         sessionKnown = true
       )
-      assertEquals(entries.map(_.hcursor.downField("name").as[String].getOrElse("?")), List("a-covered", "b-fresh"), "只列许可内+按名排序")
+      assertEquals(
+        entries.map(_.hcursor.downField("name").as[String].getOrElse("?")),
+        List("a-covered", "b-fresh"),
+        "只列许可内+按名排序"
+      )
       val ja = entries.head
       assertEquals(ja.hcursor.downField("mounted").as[Boolean].getOrElse(true), true, "spawn 基线覆盖 ⇒ mounted")
       assertEquals(ja.hcursor.downField("mountable").as[Boolean].getOrElse(true), false, "已挂 ⇒ 不可再挂（幂等面如实）")
@@ -197,7 +202,11 @@ class SessionPluginMountsSpec extends FunSuite:
       val entries = SessionPluginMounts.availableEntries(List(a), Set.empty, Set.empty, sessionKnown = false)
       assertEquals(entries.length, 1, "全局清单照列")
       assertEquals(entries.head.hcursor.downField("mounted").as[Boolean].getOrElse(true), false)
-      assertEquals(entries.head.hcursor.downField("mountable").as[Boolean].getOrElse(true), false, "无会话 ⇒ mountable 恒 false")
+      assertEquals(
+        entries.head.hcursor.downField("mountable").as[Boolean].getOrElse(true),
+        false,
+        "无会话 ⇒ mountable 恒 false"
+      )
     }
 
   // ── 尾部上下文（改令第 3 条：技能知识进请求尾部，不改 system prefix）──────
@@ -211,7 +220,12 @@ class SessionPluginMountsSpec extends FunSuite:
         "alpha",
         engineTools = List("browser_open"),
         skills = List(
-          PluginRegistry.PluginSkill(id = "alpha/skill1", name = "skill1", description = "does X", path = "/plugins/alpha/skills/skill1/SKILL.md")
+          PluginRegistry.PluginSkill(
+            id = "alpha/skill1",
+            name = "skill1",
+            description = "does X",
+            path = "/plugins/alpha/skills/skill1/SKILL.md"
+          )
         )
       )
       SessionPluginMounts.record(SessionPluginMounts.recordFrom(sid, p, List("plugin_alpha_engine")))
@@ -220,7 +234,7 @@ class SessionPluginMountsSpec extends FunSuite:
       val msg = tail.head
       assertEquals(msg.role, nebflow.shared.MessageRole.User, "尾块走 User 角色（尾部上下文，非 system prefix）")
       val text = msg.content match
-        case Left(s)  => s
+        case Left(s) => s
         case Right(_) => fail("尾块必须是纯文本")
       assert(text.startsWith("<system-reminder>"), "形态 = system-reminder 尾块")
       assert(text.contains("stand plugin mount"), "点名挂载来源命令")

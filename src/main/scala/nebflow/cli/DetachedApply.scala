@@ -3,6 +3,7 @@ package nebflow.cli
 import cats.effect.IO
 import cats.syntax.all.*
 import nebflow.core.AtomicJson
+import nebflow.core.GuardPlan
 import nebflow.shared.{Branding, PathUtil}
 
 import java.nio.charset.StandardCharsets
@@ -173,47 +174,6 @@ object DetachedApply:
 
   // ── launcher / 安装根解析（两平台生产形态的既定布局）───────────────────
 
-  /**
-   * 平台 launcher 解析。候选链（先命中先赢）：
-   *   1. `STAND_LAUNCHER` 显式覆盖；
-   *   2. `INSTALL_DIR` —— 安装器自己的安装根旋钮（隔离安装正是这么装的）；
-   *   3. **本进程正在跑的那个 jar 所在目录** —— 唯一不靠假设的证词：launcher
-   *      就躺在它启动的 jar 旁边（2026-11-21 跨机 E2E 缺陷 ⑥）；
-   *   4. 平台缺省（posix `~/.stand/bin/stand`；windows `%LOCALAPPDATA%\stand\stand.cmd`）。
-   *
-   * 为什么补 2/3：原先只有 1/4 ⇒ **隔离安装后 `stand update --from <jar>` 必然失败**
-   * （实测：`stand launcher not found (posix: ~/.stand/bin/stand; windows:
-   * %LOCALAPPDATA%\stand\stand.cmd)`，而该实例装在 `C:\stand-e2e\bin`）。
-   * `update`/`restart` 是隔离实例验收的核心面，装得下却更新不了不算装成功。
-   */
-  def resolveLauncher(env: Map[String, String], home: String, isWindows: Boolean): Option[String] =
-    val launcherName = if isWindows then s"${Branding.lowerName}.cmd" else Branding.lowerName
-    def at(dir: os.Path): Option[String] =
-      Some((dir / launcherName).toString).filter(p => os.exists(os.Path(p)))
-    env
-      .get("STAND_LAUNCHER")
-      .map(_.trim)
-      .filter(_.nonEmpty)
-      .orElse(env.get("INSTALL_DIR").map(_.trim).filter(_.nonEmpty).flatMap(d => at(os.Path(d))))
-      .orElse(launcherBesideRunningJar(isWindows).flatMap(dir => at(dir)))
-      .orElse(
-        if isWindows then
-          env.get("LOCALAPPDATA").map(l => os.Path(l) / "stand" / "stand.cmd").filter(os.exists).map(_.toString)
-        else
-          Some((os.Path(home) / Branding.homeDirName / "bin" / "stand").toString)
-            .filter(p => os.exists(os.Path(p)))
-      )
-
-  /**
-   * 正在运行的 jar 所在目录（= 安装根）。打包形态下 `java.class.path` 就是那个 fat jar
-   * 的绝对路径；sbt/dev 形态解析不出 ⇒ None（各腿自然落到下一候选，绝不猜）。
-   */
-  private def launcherBesideRunningJar(isWindows: Boolean): Option[os.Path] =
-    nebflow.core.RestartHelper.resolveJarPath().flatMap { jar =>
-      val p = os.Path(jar, os.pwd)
-      if os.exists(p) then Some(p / os.up) else None
-    }
-
   /** 安装根 = launcher 所在目录（Mac: ~/.stand/bin 指针布局；Windows: AppData 扁平布局）。 */
   def installDirOf(launcher: String): os.Path = os.Path(launcher) / os.up
 
@@ -225,33 +185,6 @@ object DetachedApply:
 
   /** 命令执行注入口（spec 注入 fake；生产 = ProcessBuilder 直执行，零 shell 解析）。 */
   type Run = List[String] => IO[Either[String, String]]
-
-  /**
-   * 子进程输出的字符集判定（GBK 控制台批 2026-12-01 · #3606 阶段二）：**严格
-   * UTF-8 探测 → GBK → ISO-8859-1（永不抛）**。中文 Windows 的 schtasks/netstat
-   * 控制台文案是 OEM 936/GBK 字节，旧实现按 UTF-8 严格解码直接抛
-   * MalformedInputException，把 rc=0 的成功误判成注册失败（#3605 事故缺陷一）。
-   * 判定口径与 [[nebflow.core.tools.shell]] 的 detectCharset 同源（严格探测优先，
-   * 防「GBK 可解码的 UTF-8」误判）；本处整段字节一次判定，无探测切片截断，
-   * 故不需要 shell.scala 的切半尾字容忍。
-   */
-  def decodeChildOutput(bytes: Array[Byte]): String =
-    if bytes.isEmpty then ""
-    else if isStrictUtf8(bytes) then new String(bytes, StandardCharsets.UTF_8)
-    else
-      try new String(bytes, "GBK")
-      catch case _: Throwable => new String(bytes, StandardCharsets.ISO_8859_1)
-
-  private def isStrictUtf8(bytes: Array[Byte]): Boolean =
-    try
-      java.nio.charset.Charset
-        .forName("UTF-8")
-        .newDecoder()
-        .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
-        .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
-        .decode(java.nio.ByteBuffer.wrap(bytes))
-      true
-    catch case _: java.nio.charset.CharacterCodingException => false
 
   /**
    * 生产 runner：argv 直执行（无 shell），stdout+stderr 合并；**退出码是唯一
@@ -269,7 +202,7 @@ object DetachedApply:
             proc.destroy()
             throw e
       val code = proc.waitFor()
-      val out = decodeChildOutput(raw)
+      val out = nebflow.shared.ChildProcOutput.decodeChildOutput(raw)
       if code == 0 then Right(out.take(2000))
       else Left(s"rc=$code: ${out.take(2000)}")
     }.attempt
@@ -327,6 +260,11 @@ object DetachedApply:
       existingApplyInFlight(plan.dataRoot).flatMap {
         case Some(phase) => IO.pure(Left(s"apply already in flight (phase=$phase); preserving existing state and job"))
         case None =>
+          // 手动停不拉起（宿主保护第一期② · 方案稿 §3.2）：apply 窗开闸即落守护
+          // 暂停旗标（stop→start 几十秒窗 ≪ 6 分钟发现窗；旗标再叠一层 = 双保险，
+          // 与 restart.sh 动作模式 touch 同惯例）。新实例 start 成功路径会清除；
+          // apply 中途死掉时旗标 2h TTL 自愈，不会把守护永久摁住。
+          GuardPlan.touchPauseFlag(plan.dataRoot)
           val isWindows = !forcePosix.getOrElse(!sys.props.getOrElse("os.name", "").toLowerCase.contains("win"))
           writeScriptAndState(plan, isWindows).flatMap {
             case Left(err) => IO.pure(Left(err))
@@ -350,10 +288,10 @@ object DetachedApply:
   private def safePort(p: Int): Boolean = p > 0 && p < 65536
 
   /** 编码契约探针：true = 全文 ASCII（PS 5.1 对这类文件按任何 ANSI 代码页读都不会错）。 */
-  private[cli] def isPureAscii(s: String): Boolean = s.chars().allMatch(c => c <= 0x7F)
+  private[cli] def isPureAscii(s: String): Boolean = s.chars().allMatch(c => c <= 0x7f)
 
   /** UTF-8 BOM（PS 5.1 的 BOM 探测标记）。 */
-  private[cli] val Utf8Bom: Array[Byte] = Array(0xEF.toByte, 0xBB.toByte, 0xBF.toByte)
+  private[cli] val Utf8Bom: Array[Byte] = Array(0xef.toByte, 0xbb.toByte, 0xbf.toByte)
 
   /**
    * ps1 产物字节（编码契约单点，spec 直测）：纯 ASCII 原样 UTF-8（=ASCII）；带
@@ -369,7 +307,8 @@ object DetachedApply:
     IO.blocking {
       os.makeDir.all(logPath(plan.dataRoot) / os.up)
       os.write.append(logPath(plan.dataRoot), s"${isoNow()} apply: FATAL: $line\n")
-    }.attempt.void
+    }.attempt
+      .void
 
   private def writeScriptAndState(plan: Plan, isWindows: Boolean): IO[Either[String, os.Path]] =
     val dir = applyDir(plan.dataRoot)
@@ -411,6 +350,47 @@ object DetachedApply:
    * DisallowStartIfOnBatteries=true（电池机上 /Run 假成功不执行）。XML 逐字面存储
    * 参数、显式关断电池闸；trigger = now+1min 作 /Run 失败时的兜底自动触发。
    */
+  def renderWindowsTaskXml(
+    scriptPath: String,
+    triggerFmt: String,
+    osBuild: Option[Int] = nebflow.shared.WindowlessTaskAction.detectWindowsBuild()
+  ): String =
+    val psFull = nebflow.shared.WindowlessTaskAction.powershellExe()
+    val rawArgs = "-NoProfile -ExecutionPolicy Bypass -File \"" + scriptPath + "\""
+    val wrapped = nebflow.shared.WindowlessTaskAction.wrapTaskAction(psFull, rawArgs, osBuild = osBuild)
+    val cmdXml = nebflow.shared.WindowlessTaskAction.xmlEscape(wrapped.command)
+    val argsXml = nebflow.shared.WindowlessTaskAction.xmlEscape(wrapped.arguments)
+    s"""<?xml version="1.0" encoding="UTF-16"?>
+       |<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+       |  <Principals>
+       |    <Principal id="Author">
+       |      <LogonType>InteractiveToken</LogonType>
+       |      <!-- 修法⑥（E2E 实证）：管理员档跑 stand 时引擎提权；apply 任务默认
+       |           LeastPrivilege 令牌 Stop-Process 提权进程必遭拒绝访问，兜底腿形同
+       |           虚设。HighestAvailable 在非管理员账户 = 普通令牌，零回归面。 -->
+       |      <RunLevel>HighestAvailable</RunLevel>
+       |    </Principal>
+       |  </Principals>
+       |  <Settings>
+       |    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+       |    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+       |    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+       |    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>
+       |  </Settings>
+       |  <Triggers>
+       |    <TimeTrigger>
+       |      <StartBoundary>$triggerFmt</StartBoundary>
+       |    </TimeTrigger>
+       |  </Triggers>
+       |  <Actions Context="Author">
+       |    <Exec>
+       |      <Command>$cmdXml</Command>
+       |      <Arguments>$argsXml</Arguments>
+       |    </Exec>
+       |  </Actions>
+       |</Task>
+       |""".stripMargin
+
   private def registerWindows(
     plan: Plan,
     script: os.Path,
@@ -420,52 +400,10 @@ object DetachedApply:
     val xmlPath = plan.dataRoot / "apply" / s"${plan.winTask}.xml"
     val triggerAt = java.time.LocalDateTime.now().plusMinutes(1).truncatedTo(java.time.temporal.ChronoUnit.MINUTES)
     val triggerFmt = triggerAt.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
-    val argsXml = ("-NoProfile -ExecutionPolicy Bypass -File \"" + script.toString + "\"")
-      .replace("&", "&amp;")
-      .replace("<", "&lt;")
-      .replace(">", "&gt;")
-    // 裸 "powershell.exe" 在 Task Scheduler 服务上下文里解析不到（硬化 PATH ⇒ 0x80070002
-    // 假成功）——必须写全路径；SystemRoot 兜底 C:\Windows（PS 5.1 内置于每台 Windows）
-    val psFull = sys.env
-      .get("SystemRoot")
-      .orElse(sys.env.get("SYSTEMROOT"))
-      .getOrElse("C:\\Windows") +
-      "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
-    val xml =
-      s"""<?xml version="1.0" encoding="UTF-16"?>
-         |<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-         |  <Principals>
-         |    <Principal id="Author">
-         |      <LogonType>InteractiveToken</LogonType>
-         |      <!-- 修法⑥（E2E 实证）：管理员档跑 stand 时引擎提权；apply 任务默认
-         |           LeastPrivilege 令牌 Stop-Process 提权进程必遭拒绝访问，兜底腿形同
-         |           虚设。HighestAvailable 在非管理员账户 = 普通令牌，零回归面。 -->
-         |      <RunLevel>HighestAvailable</RunLevel>
-         |    </Principal>
-         |  </Principals>
-         |  <Settings>
-         |    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-         |    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-         |    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-         |    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>
-         |  </Settings>
-         |  <Triggers>
-         |    <TimeTrigger>
-         |      <StartBoundary>$triggerFmt</StartBoundary>
-         |    </TimeTrigger>
-         |  </Triggers>
-         |  <Actions Context="Author">
-         |    <Exec>
-         |      <Command>$psFull</Command>
-         |      <Arguments>$argsXml</Arguments>
-         |    </Exec>
-         |  </Actions>
-         |</Task>
-         |""".stripMargin
+    val xml = renderWindowsTaskXml(script.toString, triggerFmt)
     IO.blocking {
       // schtasks 的解析器只认 UTF-16LE+BOM（它自己写出来的就是 LE）；Java UTF_16 默认 BE BOM ⇒ malformed
-      val le = xml.getBytes(java.nio.charset.StandardCharsets.UTF_16LE)
-      os.write.over(xmlPath, Array(0xff.toByte, 0xfe.toByte) ++ le, createFolders = true)
+      nebflow.shared.WindowlessTaskAction.writeTaskXmlUtf16Le(xmlPath, xml)
     }.attempt
       .flatMap {
         case Left(e) => IO.pure(Left(s"apply task xml write failed: ${Option(e.getMessage).getOrElse(e.toString)}"))
@@ -753,7 +691,8 @@ object DetachedApply:
   def renderPowerShell(plan: Plan): String =
     val oldPidNote = plan.oldPid.map(p => s" oldPid=$p").getOrElse("")
     val tv = plan.targetVersion.map(v => s"""$$TargetVersion = '${ps(v)}'""").getOrElse("$TargetVersion = $null")
-    val rv = plan.rollbackVersion.map(v => s"""$$RollbackVersion = '${ps(v)}'""").getOrElse(s"$$RollbackVersion = $$null")
+    val rv =
+      plan.rollbackVersion.map(v => s"""$$RollbackVersion = '${ps(v)}'""").getOrElse(s"$$RollbackVersion = $$null")
     // 编码契约（编码事故批 2026-12-02）：本模板**只准 ASCII** —— PS 5.1 对无 BOM 文件按
     // ANSI 读，中文注释即语法错（12-02 01:10 第 71 行事故）。写点另有 BOM 兜底闸，但
     // 渲染面以纯 ASCII 为第一契约，注释一律英文。
@@ -952,7 +891,7 @@ object DetachedApply:
   def defaultPlan(kind: Kind, port: Int, targetVersion: Option[String], oldPid: Option[Long]): Either[String, Plan] =
     val env = sys.env
     val isWindows = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
-    resolveLauncher(env, sys.props.getOrElse("user.home", ""), isWindows) match
+    nebflow.core.RestartHelper.resolveLauncher(env, sys.props.getOrElse("user.home", ""), isWindows) match
       case None =>
         Left(
           "stand launcher not found (posix: ~/.stand/bin/stand; windows: %LOCALAPPDATA%\\stand\\stand.cmd; override: STAND_LAUNCHER)"

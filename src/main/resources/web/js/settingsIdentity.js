@@ -52,20 +52,20 @@
 // 点头像 ≠ 进 profile 面。已登录 ⇒ 触发现役换头像流程的**同一机械形态**
 // （隐藏 `<input type="file" accept="image/*">` + `.click()`，与
 // `agentProfile.js` 头像预览盒同款）。账号头像写面不存在 ⇒ 选完图后**不假上传**，
-// 只给可见提示 `settings.avatarChangeUnavailable`。未登录 ⇒ 登录卡（既有
-// activityBar.activateAccountEntry 腿，本模块不碰：登录弹窗必须在手势栈里同步预留，
-// 归属 activityBar，避免本叶子模块回边成环）。
+// 只给可见提示 `settings.avatarChangeUnavailable`。未登录 ⇒ 跳官网登录（登录架构
+// 落地批 A，2026-12-02 作者令：控制台零登录 UI；activityBar 委托链同一击承担，
+// 本模块不碰，避免本叶子模块回边成环）。
 //
 // 模块纪律：叶子模块（只 import neblink / friendsApi / utils / i18n / brand /
 // mobile/popSheet，均为既有无回边依赖），不 import activityBar / sidebar / navController。
 
-import { getNeblinkState, avatarViewState, paintAvatarSlot, noteAvatarFailure, onNeblinkStatus, openEndSessionHandoff } from './neblink.js';
+import { getNeblinkState, avatarViewState, paintAvatarSlot, noteAvatarFailure, onNeblinkStatus } from './neblink.js';
 import { searchUser } from './friendsApi.js';
 import { escapeHtml, createIconsIn } from './utils.js';
 import { t } from './i18n.js';
-import { brand, getProfileUrl, getWebsiteLoginUrl } from './brand.js';
+import { brand, getProfileUrl } from './brand.js';
 import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
-import { buildDeviceList, paintDeviceList, bindDeviceList, ensureDeviceListLive, deviceIdKey } from './profileDevices.js';
+import { buildDeviceList, paintDeviceList, ensureDeviceListLive, deviceIdKey } from './profileDevices.js';
 
 // ── 自身身份读数（用户名 / userId）─────────────────────────────────────────
 // 缓存键 = 当前账号 email（登录态改变或 email 改变才重探）。结论只有两种：
@@ -324,8 +324,8 @@ function onAvatarFilePicked(file) {
 
 /**
  * 绑定卡片内交互（幂等）。头像按钮本身**不在**这里绑：已登录 = 换头像流程、
- * 未登录 = 登录卡，两条腿都由 activityBar 的既有 document 级委托统一承担
- * （`bindSettingsAccountEntry`），避免两个监听器抢同一击。
+ * 未登录 = 跳官网登录（批 A：控制台零登录 UI），两条腿都由 activityBar 的既有
+ * document 级委托统一承担（`bindSettingsAccountEntry`），避免两个监听器抢同一击。
  */
 function ensureBound() {
   const capsule = document.getElementById('settings-identity-capsule');
@@ -442,28 +442,16 @@ function ensureProfileFace() {
       <p class="sp-note" role="note">${escapeHtml(t('settings.profileReadonlyNote'))}</p>
       <p class="sp-note sp-note-warn" role="note">${escapeHtml(t('settings.accountServiceUnavailable'))}</p>
       <p class="sp-note sp-note-bind" id="settings-profile-bindnote" role="note" hidden></p>
-      <button class="sp-switch-account glass-control" id="settings-profile-switch" type="button">
-        ${escapeHtml(t('settings.switchAccount'))}
-      </button>
       <div class="pd-section-label" role="heading" aria-level="3">${escapeHtml(t('profile.deviceSection'))}</div>
       <div class="sp-fields" id="settings-profile-devices"></div>
     </div>`;
   document.body.appendChild(overlay);
 
   const close = () => closeProfileFace();
-  // 「切换账号」（2026-11-26 18:20 作者令）：清本机登录 → 官网登录页。
-  // 拆除走既有 `openEndSessionHandoff(false)`（本地八步 + provider end-session，把
-  // IdP 会话也结束掉，否则官网页会凭旧 SSO 静默登回原账号）；随后在同一个手势里
-  // 打开官网登录卡。与 CLI 的 `stand login --switch` 是同一件事的两个面。
-  // 「退出登录」键不再加回来 —— 登出/移除设备由官网设备管理负责。
-  const switchBtn = overlay.querySelector('#settings-profile-switch');
-  if (switchBtn instanceof HTMLElement) {
-    switchBtn.addEventListener('click', () => {
-      close();
-      openEndSessionHandoff(false);
-      window.open(getWebsiteLoginUrl(), '_blank', 'noopener');
-    });
-  }
+  // 「切换账号」键不再存在（登录架构落地批 A，2026-12-02 作者令：A 控制台零登录
+  // UI）——App 内不做登出/切换账号，登录/登出/换号一律跳官网账号页（外部入口
+  // = neblink.js → officialSite.js 单点）。逐设备退出键也已随 profileDevices
+  // 只读化移除；设备管理 = 官网设备页。
   const closeBtn = overlay.querySelector('#settings-profile-close');
   if (closeBtn instanceof HTMLElement) closeBtn.addEventListener('click', close);
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
@@ -478,7 +466,6 @@ function ensureProfileFace() {
     devHost.replaceChildren(buildDeviceList());
     devHost.dataset.pdIds = deviceIdKey();
   }
-  bindDeviceList(overlay, paintProfileFace); // 逐设备退出（本机行 = 既有唯一登出链）
   ensureDeviceListLive(overlay);
   if (typeof lucide !== 'undefined') createIconsIn(overlay);
   profileOverlay = overlay;
@@ -546,7 +533,6 @@ function paintProfileFace() {  const overlay = profileOverlay && profileOverlay.
     if (devHost.dataset.pdIds !== wanted) {
       devHost.replaceChildren(buildDeviceList());
       devHost.dataset.pdIds = wanted;
-      bindDeviceList(devHost, paintProfileFace);
     }
     paintDeviceList(devHost);
   }

@@ -1585,10 +1585,14 @@ class NeblinkClient(
     params: JsonObject,
     timeout: scala.concurrent.duration.FiniteDuration = nebflow.shared.DefaultRelayTimeout
   ): IO[Either[String, String]] =
+    // B3（契约 2.16）：请求方声明「能解 relay_response 输出压缩」——server Box<RawValue>
+    // 原样回放（零 relay 改动），旧应答端忽略未知键回 raw（混版安全）。params 不可变
+    // ⇒ addDeclaration 返回新对象，调用方原值不动。总闸关 ⇒ 不声明。
+    val wireParams = RelayRespGzip.addDeclaration(params)
     val body = Json
       .obj(
         "action" -> action.asJson,
-        "params" -> params.asJson,
+        "params" -> wireParams.asJson,
         "projectRoot" -> System.getProperty("user.dir", ".").asJson
       )
       .noSpaces
@@ -1621,7 +1625,12 @@ class NeblinkClient(
             val output = json.hcursor.downField("output").as[String].getOrElse("")
             val error = json.hcursor.downField("error").as[String].getOrElse("")
             if error.nonEmpty then IO.pure(Left(error))
-            else IO.pure(Right(output))
+            else
+              // B3（契约 2.16）：标记形态 ⇒ 严格解码；任何解码失败＝协议错，整请求
+              // 报错（绝不投半截数据）。无标记 ⇒ 原样通过（旧应答端/未压缩合法面）。
+              RelayRespGzip.decode(output) match
+                case Right(text) => IO.pure(Right(text))
+                case Left(reason) => IO.pure(Left(s"relay_response output decode failed: $reason"))
           case Left(err) => IO.pure(Left(s"Decode error: ${err.getMessage}"))
       case Left(err) => IO.pure(Left(err))
     }
@@ -1973,9 +1982,55 @@ class NeblinkClient(
           Left(if e.getMessage == null then e.toString else e.getMessage)
     }.handleErrorWith(e => IO.pure(Left(e.getMessage)))
 
+  /**
+   * 账号域「我登出了」补投端点（步骤 4，`LogoutNotifyOutbox.drain` 消费端）：
+   * 向中继上报待决账号登出通知（携带幂等键 `id`）；2xx / 409(已处理) 视为送达，
+   * 其余状态码或传输异常抛出以令 `LogoutNotifyOutbox` 留盘 + 递增 `attempts`。
+   */
+  def sendLogoutNotify(entry: nebflow.neblink.identity.LogoutNotifyOutbox.Entry): IO[Unit] =
+    val payload = io.circe.Json
+      .obj(
+        "id" -> entry.id.asJson,
+        "accountSub" -> entry.accountSub.asJson,
+        "email" -> entry.email.asJson,
+        "reason" -> entry.reason.asJson,
+        "enqueuedAt" -> entry.enqueuedAt.asJson
+      )
+      .noSpaces
+    withSession { token =>
+      sendRequestJsonWithStatus(
+        "POST",
+        s"${config.url}${NeblinkClient.LogoutNotifyEndpoint}",
+        payload,
+        Some(token)
+      ).flatMap {
+        case Left(err) => IO.pure(Left(err))
+        case Right((status, body)) =>
+          NeblinkClient.interpretLogoutNotifyResponse(entry, status, body).attempt.map {
+            case Right(()) => Right(())
+            case Left(e) => Left(Option(e.getMessage).getOrElse(e.getClass.getSimpleName))
+          }
+      }
+    }.flatMap {
+      case Right(()) => IO.unit
+      case Left(err) => IO.raiseError(new java.io.IOException(s"logout-notify failed: $err"))
+    }
+
 end NeblinkClient
 
 object NeblinkClient:
+
+  /** 账号域登出补投专用契约端点（受权、按 `id` 幂等）。 */
+  val LogoutNotifyEndpoint: String = "/api/device/logout-notify"
+
+  /** 2xx 与 409（幂等重复）均视为服务端已确认消费，其余状态码保盘待下次重放。 */
+  def interpretLogoutNotifyResponse(
+    entry: nebflow.neblink.identity.LogoutNotifyOutbox.Entry,
+    status: Int,
+    body: String
+  ): IO[Unit] =
+    if (status >= 200 && status < 300) || status == 409 then IO.unit
+    else IO.raiseError(new java.io.IOException(s"logout-notify(${entry.id}) HTTP $status: ${body.take(160)}"))
 
   // 严格DAG第⑥步第二批裁定(2026-09-27,R7):DefaultRelayTimeout 自本处剪出下沉
   // nebflow.shared(承载件 shared/PeerModels.scala,顶层 val);NeblinkClient 内部与
@@ -2074,7 +2129,16 @@ object NeblinkClient:
       lastOutboundFailureAtMs = System.currentTimeMillis()
       connEventSink(
         nebflow.shared.ConnectionEvent(
-          "link-server", "out", hostShapeOf(url), "-", -1, "retry", bucket, pathShapeOf(url), -1L, -1L
+          "link-server",
+          "out",
+          hostShapeOf(url),
+          "-",
+          -1,
+          "retry",
+          bucket,
+          pathShapeOf(url),
+          -1L,
+          -1L
         )
       )
       // Single self-contained line (the 1-arg `warnSync`) so all fields form one
@@ -2103,7 +2167,16 @@ object NeblinkClient:
         if now - last < TransportRecoveredWindowMs then
           connEventSink(
             nebflow.shared.ConnectionEvent(
-              "link-server", "out", hostShapeOf(url), "-", -1, "up", "transport-recovered", "", 0L, -1L
+              "link-server",
+              "out",
+              hostShapeOf(url),
+              "-",
+              -1,
+              "up",
+              "transport-recovered",
+              "",
+              0L,
+              -1L
             )
           )
     catch case _: Throwable => ()
@@ -2118,7 +2191,9 @@ object NeblinkClient:
     e => nebflow.shared.ConnectionEventLog.current.logEvent(e)
 
   private[neblink] def setConnEventSink(s: nebflow.shared.ConnectionEvent => Unit): Unit = connEventSink = s
-  private[neblink] def resetConnEventSink(): Unit = connEventSink = e => nebflow.shared.ConnectionEventLog.current.logEvent(e)
+
+  private[neblink] def resetConnEventSink(): Unit =
+    connEventSink = e => nebflow.shared.ConnectionEventLog.current.logEvent(e)
 
   /** spec 缝：把「上次传输失败时刻」拨老（验证恢复行的超窗不发臂）。 */
   private[neblink] def ageLastOutboundFailureForSpec(ageMs: Long): Unit =

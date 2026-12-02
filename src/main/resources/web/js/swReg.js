@@ -12,6 +12,8 @@
 //
 // 陈旧防护链与缓存面 allowlist 见 sw.js 文件头。
 
+import { syncAssetConfigToSw } from './localAssetReuse.js';
+
 export function initServiceWorker() {
   try {
     if (!('serviceWorker' in navigator)) return;
@@ -23,9 +25,12 @@ export function initServiceWorker() {
       return;
     }
     const kick = () => {
-      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
-        /* /sw.js 未上线（引擎未重启）或注册被拒：静默空转 */
-      });
+      navigator.serviceWorker.register('/sw.js', { scope: '/' })
+        .then(() => navigator.serviceWorker.ready)
+        .then(() => syncAssetConfigToSw())
+        .catch(() => {
+          /* /sw.js 未上线（引擎未重启）或注册被拒：静默空转 */
+        });
     };
     if (document.readyState === 'complete') kick();
     else addEventListener('load', kick, { once: true });

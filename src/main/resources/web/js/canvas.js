@@ -1345,7 +1345,6 @@ function onCanvasPanelButtonClick(tabId, openFn) {
 /** @type {Map<string, () => unknown>} tabId -> 该页签既有刷新入口 */
 const panelTabRefresh = new Map([
   ['projects', () => import('./projectTab.js').then((m) => m.rerenderProjectsTab())],
-  ['wiki-graph', () => import('./wikiGraph.js').then((m) => m.rerenderWikiGraph())],
 ]);
 
 /** state 3 补拉（D 项）：切回已在册页签时补一次该页签自己的刷新入口。
@@ -2485,9 +2484,38 @@ async function openOptimisticFile({ id, title, absPath, pinned, device, srcPath 
       } catch (error) {
         // A gateway restart discards its in-memory tickets while this tab may
         // still consider one fresh. Retry only explicit ticket expiry/loss.
-        if (signal.aborted || error.status !== 403 || !['invalid-ticket', 'expired'].includes(error.nfReason)) throw error;
-        const freshUrl = await reMint(readablePath);
-        res = await fetchBlobWithProgress(freshUrl, onProgress, { signal });
+        // ── 中继门自愈腿（canvas-relay-recover 批 2026-12-02）──────────────────
+        // 修前形态（取证批 2026-12-02 11:22 诊断）：手机页面 relay 会话票（15min
+        // access TTL）过期后，铸票与取字节被中继门裸拒（401/403 + JSON + 无
+        // X-Nf-Reason，引擎零痕）；本腿重试判据只认 invalid-ticket/expired，且
+        // noteAuthRejected 全仓调用面无 canvas ⇒ 作者只看到死红字「凭据判定拒绝」。
+        // 修后：err.relayGate === true（判据与 nfFileCache.js 同形）⇒ 接既有
+        // sessionGate 静默重座伞（单飞/冷却/8s 封顶纪律全复用，零新造）；占位字样
+        // 换「正在重连」，重座成功 ⇒ 自动重试恰一次（无感恢复）；重座不可用 ⇒
+        // 伞自落可见面（横幅 + 自愈 reload），本腿按原样落红字。重试与真导航竞速
+        // 时二者取先，互不吞（导航后乐观腿自然重跑）。
+        if (!signal.aborted && error && /** @type {any} */ (error).relayGate === true) {
+          try {
+            const entry = tabs.get(id);
+            if (entry && entry.paneEl) {
+              const { relabelProgressPane } = await import('./progressPane.js');
+              relabelProgressPane(entry.paneEl, t('canvas.loadRelayGateWait'));
+            }
+          } catch { /* 占位面缺席：跳过字样，伞照拉 */ }
+          const sg = await import('./sessionGate.js');
+          const healed = await sg.noteAuthRejected('canvas-nf-file');
+          if (healed === true) {
+            const { reMint } = await import('./nfTicket.js');
+            const freshUrl = await reMint(readablePath);
+            res = await fetchBlobWithProgress(freshUrl, onProgress, { signal });
+          } else {
+            throw error;
+          }
+        } else if (signal.aborted || error.status !== 403 || !['invalid-ticket', 'expired'].includes(error.nfReason)) throw error;
+        else {
+          const freshUrl = await reMint(readablePath);
+          res = await fetchBlobWithProgress(freshUrl, onProgress, { signal });
+        }
       }
       return { blob: res.blob, version: res.version };
     },
@@ -2554,13 +2582,55 @@ export async function openWorkspaceItem(item) {
   // BEGIN BROWSER TAKEOVER VIEWER GLUE
   if (itemType === 'browser-takeover') {
     if (!item.correlationId || !item.ticket) return;
-    if (tabs.has(id)) { setActiveTab(id); return; }
-    const entry = openTab(id, '浏览器人工接管', { type: 'browser-takeover' });
+    const existing = tabs.get(id);
+    if (existing) {
+      setActiveTab(id);
+      if (existing.type === 'browser-takeover' && existing.paneEl?.dataset.correlationId === String(item.correlationId)) {
+        return;
+      }
+      disposeTabEditor(existing);
+      existing.type = 'browser-takeover';
+      existing.paneEl.dataset.type = 'browser-takeover';
+      existing.paneEl.replaceChildren();
+      if (item.title) {
+        existing.title = item.title;
+        const label = existing.tabEl?.querySelector('.tab-title, .canvas-tab-title');
+        if (label) label.textContent = item.title;
+      }
+      const viewer = await importFileViewers();
+      if (!viewer) { renderFilePlaceholder(existing.paneEl, t('canvas.unreadableHint'), id); return; }
+      await viewer.renderFile(existing.paneEl, {
+        itemType, ticket: item.ticket, correlationId: item.correlationId,
+        agentSessionId: item.agentSessionId, session: item.session, tabId: item.tabId, title: item.title,
+      });
+      return;
+    }
+    const entry = openTab(id, item.title || '浏览器人工接管', { type: 'browser-takeover', pinned: true });
     if (!entry) return;
     const viewer = await importFileViewers();
     if (!viewer) { renderFilePlaceholder(entry.paneEl, t('canvas.unreadableHint'), id); return; }
     const { renderFile } = viewer;
-    await renderFile(entry.paneEl, { itemType, ticket: item.ticket, correlationId: item.correlationId });
+    await renderFile(entry.paneEl, {
+      itemType, ticket: item.ticket, correlationId: item.correlationId,
+      agentSessionId: item.agentSessionId, session: item.session, tabId: item.tabId, title: item.title,
+    });
+    return;
+  }
+  // BU 按需围观入口批 · 支3（设计稿 §三）：围观签 `browser-watch:<agent>:<session>:<tabId>`
+  // ——pinned: true 防止 preview 槽互相顶替，支持多窗口多智能体并存，同键可原地升级接管态。
+  if (itemType === 'browser-watch') {
+    if (!item.agentSessionId || !item.ticket) return;
+    if (tabs.has(id)) { setActiveTab(id); return; }
+    const tabTitle = item.title || t('browserWatch.tabTitle', { name: String(item.agentName || '').trim() });
+    const entry = openTab(id, tabTitle, { type: 'browser-watch', pinned: true });
+    if (!entry) return;
+    const viewer = await importFileViewers();
+    if (!viewer) { renderFilePlaceholder(entry.paneEl, t('canvas.unreadableHint'), id); return; }
+    const { renderFile } = viewer;
+    await renderFile(entry.paneEl, {
+      itemType, ticket: item.ticket, agentSessionId: item.agentSessionId, agentName: item.agentName,
+      session: item.session, tabId: item.tabId, title: item.title,
+    });
     return;
   }
   // END BROWSER TAKEOVER VIEWER GLUE
@@ -3180,7 +3250,7 @@ function deckTypeFamily(entry) {
   if (type === 'image') return 'image';
   if (type === 'pdf' || type === 'epub' || type === 'docx' || type === 'pptx') return 'doc';
   if (type === 'sheet' || type === 'xlsx' || type === 'xls' || type === 'csv') return 'sheet';
-  if (type === 'flow' || type === 'flow-run' || type === 'wiki-graph') return 'flow';
+  if (type === 'flow' || type === 'flow-run') return 'flow';
   if (type === 'projects' || type === 'tasks' || type === 'teams' || type === 'agents') return 'tasks';
   if (/\.(md|markdown)$/i.test(name)) return 'markdown';
   if (/\.(png|jpe?g|gif|webp|svg|avif)$/i.test(name)) return 'image';
@@ -6859,7 +6929,7 @@ function recordTombstone(id, entry = null) {
 
 // 页签存档的**唯一序列化核**（persistTabs 与失权端草稿共用；纯函数、零副作用）。
 // 过滤规则集中一处，禁第二份（第二份 = 漂移源：草稿与服务端存档的页签集合必须逐条同口径）。
-function collectSerializableTabs() {
+export function collectSerializableTabs() {
   const serializable = [];
   for (const [, t] of tabs) {
     if (readerLocalTabs.has(t.id)) continue;
@@ -6871,7 +6941,7 @@ function collectSerializableTabs() {
     // has no renderer for type 'url'). Losing URL tabs across a reload is
     // acceptable per spec.
     // BEGIN BROWSER TAKEOVER VIEWER GLUE
-    if (t.type === 'url' || t.type === 'browser-takeover') continue;
+    if (t.type === 'url' || t.type === 'browser-takeover' || t.type === 'browser-watch') continue;
     // END BROWSER TAKEOVER VIEWER GLUE
     // Skip retired panel tabs (2026-09-05 旧 UI 退役): the legacy
     // Teams/Flows panels no longer exist client-side — persisting them

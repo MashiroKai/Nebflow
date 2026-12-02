@@ -196,6 +196,7 @@ final class AskNoteStoreSpec extends munit.FunSuite:
     val v1 = versionOf(put(s, Sid, "kept", Some(0L)))
     val notes = root / "ask" / "notes"
     val record = (notes / s"$Sid.json").toNIO
+
     /**
      * C13-UOE 窄修（Gate F 批2 §五）：原脚手架用 POSIX 目录位（r-x）逼停写路径，
      * Windows 无 POSIX 属性视图 ⇒ UOE。平台分支替换**失败注入手段**，被测语义

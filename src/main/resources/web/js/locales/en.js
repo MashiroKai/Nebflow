@@ -658,93 +658,15 @@ export default {
   'messages.attachUnsupportedGroup': 'No attachment entry point in the group window yet (attachments can be received and downloaded)',
   'messages.notFriendBlocked': 'You can no longer message this contact',
   'messages.loginRequired': 'Log in to your {lowerBrand} account to use messages and contacts',
-  'login.popupBlocked': 'Popup blocked - allow popups and retry',
-  'login.openPage': 'Open login page',
-  // Social one-click keys (2026-10-15 login-card batch): provider names stay
-  // untranslated; "other methods" = the unified account login inside the
-  // hosted shell (email/username et al.) — mail as the secondary pick.
-  'login.social.github': 'Continue with GitHub',
-  'login.social.google': 'Continue with Google',
-  'login.social.other': 'Sign in with email or other methods',
-  // Login entry / login panel (2026-09-16 login-entry batch): the panel strings
-  // used to be hard-coded Chinese literals in activityBar.js's injected style
-  // family; this batch moves them into i18n (zh/en paired, no dead keys).
-  'login.title': 'Sign in to {lowerBrand} — link your devices',
-  // Login card v3 single-key face (mobile-mockup-375 v3④): horizontal lockup + one key.
-  'login.unifiedPrimary': 'Sign in to {lowerBrand}',
-  'login.connectTitle': 'Connect your other devices',
-  'login.connectHint': 'Once signed in, this device links with the others on your account',
-  'login.authNote': 'A browser will open to finish sign-in; GitHub / Google quick sign-in lives inside that page',
-  'login.starting': 'Starting login…',
-  'login.hintBrowser': 'Sign in to your {lowerBrand} account in the browser; this device then interconnects with your other devices',
-  'login.reopenAuthPage': 'Reopen the login page',
-  'login.switchAccount': 'Use another account',
-  'login.waitingPopupOpened': 'Login page opened in a new tab — waiting for completion…',
-  'login.waiting': 'Waiting for login to complete…',
-  'login.retry': 'Retry',
-  'login.failed': 'Login failed',
-  'login.success': '✓ Connected — this device joined the network',
-  // Flow-failure strings surfaced inside the panel (source = neblink.js PKCE
-  // failure paths; the device-flow strings were retired with the flow, #924).
-  'login.startFailed': 'Could not start login',
-  'login.timeout': 'Login timed out — please retry',
-  'login.networkError': 'Network error: {msg}',
-  // Defect A (2026-09-18 login-failure batch) — three-part failure face:
-  //   Login failed: <reason>. Next: <action>. Diagnostic code: <code>
-  // The `login.reason.*` / `login.action.*` codes mirror the backend
-  // `CredentialFailure` enum verbatim (mirror drift is pinned by
-  // `CredentialDiagnosticsSpec`); the UI only calls `t()`. Text discipline
-  // (judgements G2/G3): NO filesystem paths and NO Java exception class names —
-  // those go to the log only.
-  'login.failureLine': 'Login failed: {reason}. Next: {action}.',
-  'login.diagnosticCode': 'Diagnostic code: {code}',
-  // Local credential-file class (only these six offer the cleanup entry)
-  'login.reason.credential-missing': 'this device has no stored login credential yet',
-  'login.action.credential-missing': 'click "Sign in" to authenticate again',
-  'login.reason.credential-unreadable': 'the local credential file cannot be opened (permissions or in use)',
-  'login.action.credential-unreadable': 'quit other {lowerBrand} instances and retry; if it still fails, click "Clean up and sign in again"',
-  'login.reason.credential-undecodable': 'the local credential file is damaged (a copy was archived)',
-  'login.action.credential-undecodable': 'click "Sign in" to rebuild the local credential (the damaged file was renamed aside)',
-  'login.reason.credential-write-denied': 'the credential cannot be written (permissions or in use)',
-  'login.action.credential-write-denied': 'stop retrying for a moment; quit other instances and retry, then click "Clean up and sign in again" if it still fails',
-  'login.reason.credential-acl-not-applied': 'the credential file permissions could not be narrowed (security risk)',
-  'login.action.credential-acl-not-applied': 'check that file permissions on shared machines; this was recorded in the log',
-  'login.reason.credential-delete-denied': 'the local credential cannot be removed (permissions or in use)',
-  'login.action.credential-delete-denied': 'quit other instances and retry; otherwise rename that file aside after stopping {lowerBrand}',
-  // Other login legs (no local file to clean up — no cleanup entry offered)
-  // coldstart DX batch ② (2026-10-14): the way-out copy carries BOTH escapes (--net staging / explicit switch).
-  'login.reason.enroll-refused-isolated-home': 'this debug instance is not allowed into the production network: the local isolation guard refused the login (not a network failure)',
-  'login.action.enroll-refused-isolated-home': 'two ways out: 1) restart the debug instance with the staging tier (add --net staging to the coldstart script, sign-in then joins the staging network); 2) set NEBFLOW_ALLOW_PROD_ENROLL=1 explicitly if the production network is really needed',
-  'login.reason.server-no-device-token': 'the login server did not return a device credential',
-  'login.action.server-no-device-token': 'click "Retry"; if it still fails, use "Sign in with another account"',
-  'login.reason.token-exchange-failed': 'exchanging tokens with the login server failed',
-  'login.action.token-exchange-failed': 'click "Retry"; if it still fails, use "Sign in with another account"',
-  'login.reason.device-register-failed': 'the login server rejected the device registration',
-  'login.action.device-register-failed': 'click "Retry"; if it still fails, use "Sign in with another account"',
-  // Single-device-single-account batch (machine-fingerprint gate 409; codes are verbatim the server wire reasons).
-  'login.reason.device_bound_other_account': 'this device is already signed in to a different account: one device can hold only one live account at a time',
-  'login.action.device_bound_other_account': 'sign out of the original account on this machine first (if that instance still runs here), or remove this device from the website\'s "Devices" page, then sign in again',
-  'login.reason.device_already_logged_in': 'this device already has a signed-in instance: one machine can hold only one live account at a time',
-  'login.action.device_already_logged_in': 'sign out in the existing instance and retry; use a test account for isolated testing',
-  'login.reason.callback-state-invalid': 'the login callback check failed (the one-time token did not match or expired)',
-  'login.action.callback-state-invalid': 'go back to {lowerBrand} and click "Sign in" again',
-  'login.reason.provider-error': 'the login was refused or interrupted by the identity provider',
-  'login.action.provider-error': 'click "Sign in" again; try another account if needed',
-  'login.reason.service-unavailable': 'the {lowerBrand} service is not initialised',
-  'login.action.service-unavailable': 'restart {lowerBrand} and sign in again',
-  'login.reason.logto-not-configured': 'the login service is not configured (application id missing)',
-  'login.action.logto-not-configured': 'check the {lowerBrand} login settings and retry',
-  // Account ownership guard trio (logout-login-recovery batch, 2026-11-08; same code
-  // single source as the backend CredentialFailure enum).
-  'login.reason.account-switch-requires-logout': 'the account root on this machine belongs to a different account: one machine serves one account at a time',
-  'login.action.account-switch-requires-logout': 'sign out of the current account on this machine first, then sign in with the new account (signing out never deletes local account data)',
-  'login.reason.enroll-refused-no-account-root': 'this machine is in the unauthenticated layer (no account root yet): the login service was reached, but device registration cannot complete in this state',
-  'login.action.enroll-refused-no-account-root': 'local account data is unaffected; this state needs the account-root provisioning flow, which the current version does not provide yet — please do not retry repeatedly',
-  'login.reason.account-identity-missing': 'the login service did not return an account identity: this machine cannot be matched to an account safely',
-  'login.action.account-identity-missing': 'click "Retry" to sign in again; if it still fails, send us the log',
-  'login.reason.login-failed': 'an unclassified error occurred during login',
-  'login.action.login-failed': 'click "Retry"; if it still fails, send us the log',
-  'messages.login': 'Log in',
+  // Login-arch batch A (2026-12-02, author order): the console carries NO login UI —
+  // sign-in always jumps to the website account page. The whole `login.*` family
+  // (login card / three-part failure copy, 64 keys) was removed with the card,
+  // together with 7 orphaned keys (messages.login / contacts.relogin / plugins.relogin
+  // / settings.switchAccount / neblink.cleanupRelogin / social.scan.authExpired /
+  // externalOpen.err.credentialRequired), symmetrically in zh/en, zero code
+  // references (grep-verified). The backend CredentialFailure copy mirror is now
+  // carried by CLI/gateway (wire error strings); `CredentialDiagnosticsSpec`'s R4
+  // assertions were flipped accordingly.
   'messages.reconnecting': 'Connection lost, reconnecting…',
   'messages.networkError': 'Network error — please check your connection',
   'messages.inputPlaceholder': 'Type a message',
@@ -773,7 +695,6 @@ export default {
   'contacts.alreadyFriends': 'Already friends',
   'contacts.searchError': 'Search failed, please try again',
   'contacts.searchAuthError': 'Session expired — please log in again',
-  'contacts.relogin': 'Log in again',
   'contacts.neblinkOff': 'Device Interconnect is not enabled — friend features unavailable',
   'contacts.listError': 'Friend list failed to load',
   'contacts.requestsError': 'Friend requests failed to load',
@@ -845,9 +766,22 @@ export default {
   // request card — button uses the author's verbatim phrase; copy assertions key
   // on i18n, never hardcoded strings.
   'takeover.openInCanvas': 'Open in Canvas',
+  'takeover.openAndTakeover': 'Open in Canvas and take over',
   'takeover.requestFrom': 'Takeover request',
   'takeover.pending': 'Waiting',
   'takeover.timedOut': 'This request timed out; the agent has resumed',
+  // BU watch-entry batch · branch 3 (2026-12-02, design §3): watch tab face.
+  'browserWatch.tabTitle': 'Browser watch · {name}',
+  'browserWatch.statusWatching': 'Watching',
+  'browserWatch.statusTakingOver': 'Taking over',
+  'browserWatch.bridge': 'Take over',
+  'browserWatch.streamError': 'Stream failed to start; reopen the watch from the panel',
+  'browserWatch.statusRestartGap': 'Stream disconnected: engine restarted, watch ticket & subscription expired — reopen from panel',
+  // BU watch-entry batch · branch 2 (2026-12-02, design §2): panel row watch button.
+  'subagents.watchTip': 'Watch browser view',
+  'subagents.watchTipIdle': 'No active browser session',
+  'subagents.watchTipTakingOver': 'Taking over - watch view stays available',
+  'subagents.watchTicketError': 'Watch not opened: {error}',
   // f1-send-queue (2026-10-19): pending-mark tooltip for offline-queued bubbles + queue overflow toast.
   'chat.pendingSend': 'Pending - auto-resends on reconnect',
   'input.queueOverflow': 'Message queue full (100): oldest message dropped',
@@ -1017,6 +951,7 @@ export default {
   'subagents.clearTerminal': 'Clear ended',
   'subagents.clearTerminalTip': 'Cuts completed, cancelled and failed rows from the task ledger (they disappear on every device); pending-recovery and pinned rows are kept',
   'subagents.indicatorTitle': 'Background sub-agents',
+  'subagents.cuActive': 'Controlling desktop',
   'subagents.status.running': 'Running',
   // Explicit waiting dock (Waiting): the row status word is "Docked, waiting"
   // (legacy Waiting snapshots without a declaration slot share the word; declared
@@ -1623,7 +1558,6 @@ export default {
   'settings.avatarChangeUnavailable': 'The account service does not offer an avatar upload endpoint yet — the image was not uploaded.',
   'settings.profileSelf': 'Profile',
   'settings.profileClose': 'Close',
-  'settings.switchAccount': 'Switch account',
   'settings.profileUsername': 'Username',
   'settings.profileNickname': 'Nickname',
   'settings.profileEmail': 'Email',
@@ -1837,6 +1771,10 @@ export default {
   'chat.cancel': 'Cancel',
   'chat.allow': 'Allow',
   'chat.deny': 'Deny',
+  // Desktop-write confirm card (cu-write-card batch 2026-12-02; sample approved):
+  // question derives per verb; allow button names the action class explicitly.
+  'chat.allowToolWrite': 'Allow this desktop {action}?',
+  'chat.allowExecute': 'Allow execution',
   // cardguard (author ruling 2026-09-17 · #687①): a tool result carrying the
   // card sentinel is no longer dumped through the <pre> fallback ⇒ it takes the
   // card path, and this placeholder when extraction fails (raw text never in DOM).
@@ -1859,6 +1797,7 @@ export default {
   // pop-upgrade batch (2026-10-03): Pop artifact faces (media stack / file cards)
   'chat.popExpand': 'Expand {n}',
   'chat.popCollapse': 'Collapse',
+  'chat.viewLargeImage': 'View full size',
   'chat.popOpenCanvas': 'Open in Canvas',
   'chat.popFailed': '{n} path(s) could not be shown',
   // The failed-media placeholder NOTE (缺陷 D fix, 2026-10-03): a Pop image /
@@ -1875,6 +1814,23 @@ export default {
   'perm.detail.realdiff.title': 'Actual file diff (previewed at request time)',
   'perm.detail.realdiff.newFile': 'New file (all additions, {lines} lines)',
   'perm.detail.realdiff.unavailable': 'Actual file diff unavailable: ',
+  // Desktop-write card fact slots (cu-write-card batch): summary note / gate row /
+  // scope row / card-foot host-check note. Typed/keyed values never hit the card
+  // (engine actionSummary and the client fallback agree: counts only).
+  'perm.detail.write.summaryNote': 'Action summary (parameters credential-masked; sensitive values never shown)',
+  'perm.detail.write.gateLabel': 'Desktop write gate · per-action confirm',
+  'perm.detail.write.count': 'Attempt {n} of {limit} this session',
+  'perm.detail.write.action.type': 'typing',
+  'perm.detail.write.action.click': 'click',
+  'perm.detail.write.action.key': 'key press',
+  'perm.detail.write.action.scroll': 'scroll',
+  'perm.detail.write.action.focus': 'focus',
+  'perm.detail.write.timeoutNote': '{sec}s auto-deny if unresolved',
+  'perm.detail.write.hostNote': 'host-list targets are refused with no card',
+  'perm.detail.write.footNote': '⚠ Target windows are pre-checked against the host list; password-field / payment / system-settings targets never get a card — the action is refused and audited.',
+  'perm.detail.write.chars': '({n} chars · masked)',
+  'perm.detail.write.keys': '({n} keys · masked)',
+  'perm.detail.write.focusLine': 'currently focused control in the target window',
   'chat.permUpgradeAutoEdits': 'Allow and switch to auto-edits',
   'chat.permUpgradeAutoEditsDesc': 'Global mode becomes auto-edits: applies to every session and persists across restarts',
   'chat.permUpgradeAutoAll': 'Allow and switch to auto-all',
@@ -2485,6 +2441,13 @@ export default {
   // unsupported / timeout are no longer the same sentence, and never a blank page.
   'canvas.loadOffline': 'Network unavailable (offline) — cannot fetch the file.',
   'canvas.loadDenied': 'Not allowed to read this file (credential denied).',
+  // canvas-relay-recover batch 2026-12-02: wait label while the relay-gate silent
+  // reseat umbrella is in flight — relay-plane failures must not read as credential denials.
+  'canvas.loadRelayGateWait': 'Connection expired — reconnecting…',
+  // canvas-relay-recover batch 2026-12-02: terminal copy when the relay-gate reseat
+  // fails — an actionable hint (refresh re-walks the login leg), never "credential denied"
+  // (no verdict ever happened for this shape).
+  'canvas.loadRelayGate': 'Connection expired — please refresh the page',
   'canvas.loadNotFound': 'File not found or already removed.',
   'canvas.loadTimeout': 'Loading timed out — retry.',
   'canvas.loadCancelled': 'Cancelled.',
@@ -2710,9 +2673,6 @@ export default {
   'neblink.reachDirect': 'Direct P2P connection established',
   'neblink.reachRelay': 'Reachable via server relay',
   'neblink.reachServerOnly': 'Online — no direct data path',
-  // "Clean up and sign in again" (defect A, 2026-09-18): KEPT — activityBar's login
-  // failure face still uses it (#login-cleanup → openEndSessionHandoff(true)).
-  'neblink.cleanupRelogin': 'Clean up and sign in again',
   // Account-card keys (neblink.loggedOutHint / statusDegraded / signedOutElsewhere
   // (+Hint) / pairing / loggedInAs / settings.account) were removed with the account
   // card (2026-11-18 author ruling): zero references repo-wide (grep-verified).
@@ -2985,14 +2945,7 @@ export default {
   // order: canvas keeps the graph body + hover tooltip only; the LEFT COLUMN
   // hosts the control face = search + dir chips + detail card + broken list
   // + stats line) ===
-  'wiki.tabTitle': 'Wiki Graph',
-  'wiki.searchPlaceholder': 'Search titles or paths',
-  'wiki.remoteDevice': 'Lives on device: {device}',
   'wiki.remoteFetchFailed': 'Could not fetch the document from the remote device',
-  'wiki.openGraphForDoc': 'Open in wiki graph',
-  'wiki.notInVault': 'This file is not inside a project docs vault (<workspace>/docs)',
-  'wiki.graphUnavailable': 'Wiki graph unavailable',
-  'wiki.kindAttachment': 'attachment',
   'wiki.unresolved': 'Unresolved reference — no document with this name in any project vault',
   'wiki.backlinks': 'Backlinks',
   'termPreview.loading': 'Loading…',
@@ -3007,33 +2960,6 @@ export default {
   // collapsible listing each cited term and the document it lives in.
   'wiki.termIndexCount': 'Term index ({n})',
   'wiki.backToSource': 'Back to source doc',
-  // Side control face (search/chips/detail card/broken list/stats line)
-  'wiki.chipAll': 'All',
-  'wiki.chipRoot': 'Root',
-  'wiki.infoDocs': '{docs} docs · {links} references · ',
-  'wiki.infoUnresolved': '{n} unresolved',
-  'wiki.inputHint': 'Scroll/pinch = zoom (cursor-anchored) · middle-drag/trackpad scroll/drag empty = pan',
-  'wiki.detailEmpty': 'Click a node in the graph to see its details here.',
-  'wiki.brokenTitle': 'Broken references',
-  'wiki.brokenVault': 'No readable docs vault for “{project}” yet — create <workspace>/docs and add markdown files.',
-  'wiki.brokenProject': 'Vault of “{project}” unreadable: {error}',
-  'wiki.tipDegree': 'cited by {in} · cites {out}',
-  'wiki.tipJump': 'Click to jump · highlight the paragraph',
-  'wiki.noSummary': '(no summary — first paragraph is the title or a list)',
-  'wiki.secToc': 'Contents',
-  'wiki.secOut': 'Cites',
-  'wiki.secIn': 'Cited by',
-  'wiki.emptyOut': 'No outgoing references',
-  'wiki.emptyIn': 'No incoming references',
-  'wiki.openDoc': 'Open document',
-  'wiki.closePreview': 'Close details',
-  'wiki.badgeDevice': 'Device: {device}',
-  'wiki.allProjects': 'All projects',
-  'wiki.kindVault': 'sub-graph',
-  'wiki.vaultDocCount': '{n} docs',
-  'wiki.vaultBlurb': 'A sub-project knowledge base — open it to see its own document graph.',
-  'wiki.enterVault': 'Open sub-graph',
-  'wiki.crossVault': '{n} cross-vault references',
   'find.placeholder': 'Find in file',
   'find.previous': 'Previous match (Shift+Enter)',
   'find.next': 'Next match (Enter)',
@@ -3230,7 +3156,6 @@ export default {
   'plugins.loading': 'Loading...',
   'plugins.loadFailed': 'Failed to load plugin registry: {error}',
   'plugins.authRequired': 'Not signed in — sign up or log in to use plugins',
-  'plugins.relogin': 'Log in',
   'plugins.builtinBadge': 'built-in',
   'plugins.builtinTitle': 'Built-in agent: defined in code (BuiltinAgents); the panel is read-only',
   'plugins.detail': 'Details',
@@ -3493,10 +3418,6 @@ export default {
   'social.weixinIlink.scan.confirmed': 'Confirmed on the phone — writing the credentials…',
   'social.weixinIlink.scan.done': 'Bot signed in — credentials stored',
   'social.weixinIlink.scan.failed': 'Scan-bind failed: {reason}',
-  // scan-bind 403 family close-out (2026-10-22): 401/403 no longer misreports
-  // 'io' — the card says the session expired (sessionGate banner + heal reload
-  // take over).
-  'social.scan.authExpired': 'Session expired — re-entering the console…',
   'social.weixinIlink.scan.userCode': 'Confirmation code: {code}',
   'social.weixinIlink.scan.qrFallback': 'If the code does not display, open this link on your phone:',
   'social.weixinIlink.archive.action': 'Unbind',
@@ -3566,7 +3487,8 @@ export default {
   'secrets.description': 'Description',
   'secrets.descriptionPlaceholder': 'What is this credential for? (queryable; not a value)',
   'secrets.tags': 'Tags',
-  'secrets.tagsPlaceholder': 'Keyword tags, comma separated, e.g. cloud, deploy',
+  'secrets.tagsPlaceholder': 'Add tags (Enter or comma), e.g. cloud, deploy',
+  'secrets.removeTag': 'Remove tag {tag}',
   'secrets.path': 'Path',
   'secrets.count': '{n} secret(s)',
   'secrets.countFiltered': '{n} of {total} secret(s)',
@@ -3862,7 +3784,6 @@ export default {
   'externalOpen.failed': 'Could not open: {msg}',
   'externalOpen.err.credentialPath': 'This is a credential location or a credential-shaped file (~/.ssh, ~/.aws, the secrets subtree, auth.json, *.pem ...) - this entry point always refuses it.',
   'externalOpen.err.credentialHardlink': 'This file shares an inode with a credential file (hard link); refused.',
-  'externalOpen.err.credentialRequired': 'Your session has expired - sign in again and retry.',
   'externalOpen.err.privateAddress': 'This link points at a loopback / private / link-local / metadata address; fetching it is refused.',
   'externalOpen.err.scheme': 'Only http and https links are allowed.',
   'externalOpen.err.host': 'This link has no usable host name.',

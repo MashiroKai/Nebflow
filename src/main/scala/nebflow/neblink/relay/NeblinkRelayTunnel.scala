@@ -117,6 +117,8 @@ final class NeblinkRelayTunnel(
 
   @volatile private var wsRef: Option[WebSocket] = None
   @volatile private var senderRef: Option[(WebSocket, RelayFrameSender)] = None
+  @volatile private var firstHeartbeatConfirmed: Option[Deferred[IO, Unit]] = None
+  private val pingSendInFlight = new AtomicBoolean(false)
   private val running = new AtomicBoolean(true)
   private val alive = new AtomicBoolean(false)
   private val lastPong = new AtomicLong(System.currentTimeMillis())
@@ -761,10 +763,11 @@ final class NeblinkRelayTunnel(
                                       // 探测）已随该 object 退役；备腿切换语义由层内状态机承载
                                       // （NetLayerSpec 钉死）。
                                       plan
-                                        .recordFailure(e) *> logger.warn(s"Relay tunnel error: ${failure.summary}").flatMap {
-                                        _ =>
+                                        .recordFailure(e) *> logger
+                                        .warn(s"Relay tunnel error: ${failure.summary}")
+                                        .flatMap { _ =>
                                           if running.get() then connectLoop(attempt + 1) else IO.unit
-                                      }
+                                        }
                                   }
                                 } // netPlan.flatMap
                             })
@@ -974,8 +977,7 @@ final class NeblinkRelayTunnel(
               uri = URI.create(wsUri),
               listener = listener,
               headers = List("Authorization" -> s"Bearer $token"),
-              subprotocol =
-                Option.when(PortalTunnelBridge.portalV2OfferEnabled)(PortalWireCodec.PortalV2Subprotocol),
+              subprotocol = Option.when(PortalTunnelBridge.portalV2OfferEnabled)(PortalWireCodec.PortalV2Subprotocol),
               viaProxy = plan.viaProxy,
               connectTimeout = 15.seconds,
               version = Some(HttpClient.Version.HTTP_1_1)
@@ -1032,6 +1034,9 @@ final class NeblinkRelayTunnel(
             val onPoison = IO(w.abort()) *> IO(armZombieLatchWatchdog(closed))
             portalConn.bind(new PortalTunnelBridge(deps, sender, portalV2, onPoison))
           }
+          val firstPong = Deferred.unsafe[IO, Unit]
+          firstHeartbeatConfirmed = Some(firstPong)
+          pingSendInFlight.set(false)
           senderRef = Some((w, sender))
           wsRef = Some(w)
           alive.set(true)
@@ -1098,12 +1103,14 @@ final class NeblinkRelayTunnel(
           // when the chain runs as a dispatcher task (repro: consumer seconds
           // late on the first connection, never on the second — every answer
           // then left through a stale, output-closed sender).
-          portalConn.armLifecycle(closed)
+          portalConn.armLifecycle(closed, firstPong.get)
           ()
         end if
       } *> closed.get <* IO.blocking {
         alive.set(false)
         stopHeartbeat()
+        firstHeartbeatConfirmed = None
+        pingSendInFlight.set(false)
         senderRef = None
         wsRef = None
       }
@@ -1147,8 +1154,12 @@ final class NeblinkRelayTunnel(
     // Expand ~ to *this* device's user.home — must happen on the receiver so
     // the path resolves to the local filesystem (e.g. C:\Users\name on Windows),
     // not the sender's home directory.
-    val params = PathUtil.expandPathParams(
-      hc.downField("params").as[JsonObject].getOrElse(JsonObject.empty)
+    // B3（契约 2.16）：声明在读参处判一次；声明键随后从工具入参剥离（cwd/seatCwd
+    // 同款纪律——工具面只看到工具自己的参数）。旧引擎不剥离也无碍（工具忽略未知
+    // 键），且它永不发标记 ⇒ 四种混版组合全安全。
+    val respEncWanted = RelayRespGzip.declared(hc.downField("params").as[JsonObject].getOrElse(JsonObject.empty))
+    val params = RelayRespGzip.stripParam(
+      PathUtil.expandPathParams(hc.downField("params").as[JsonObject].getOrElse(JsonObject.empty))
     )
     val projectRoot =
       hc.downField("projectRoot").as[String].getOrElse(System.getProperty("user.dir", "."))
@@ -1230,10 +1241,16 @@ final class NeblinkRelayTunnel(
               }
             case None =>
               IO.pure(("", s"Unknown tool: $action"))
+      // B3（契约 2.16）：声明 ∧ error 空 ∧ 阈值/worth 全过 ⇒ output 走标记形态；
+      // 任一不过 ⇒ 原串。relay_response 帧形零变化（无新字段——server 端 exec 聚合
+      // 只重组 {output, error}，加字段必被丢，契约 §2.16 核实结论）；respEncWanted
+      // 显式保留读取以钉「无声明不压」语义（未声明时 encode 内部不走总闸之外的门，
+      // 这里用声明做第一道门，总闸在 RelayRespGzip.enabled）。
+      outputWire = if error.isEmpty && respEncWanted then RelayRespGzip.encode(output).getOrElse(output) else output
       resp = Json.obj(
         "type" -> "relay_response".asJson,
         "requestId" -> requestId.asJson,
-        "output" -> output.asJson,
+        "output" -> outputWire.asJson,
         "error" -> error.asJson
       )
       _ <- sendTextSerialized(ws, resp.noSpaces).handleErrorWith(e =>
@@ -1269,6 +1286,10 @@ final class NeblinkRelayTunnel(
    */
   private[neblink] def updateLastPong(): Unit =
     lastPong.set(System.currentTimeMillis())
+
+  /** 首个 ping/pong 往返成功时解除死信重放的首拍门闩（防重连首拍自激）。 */
+  private[neblink] def noteHeartbeatRoundTrip(): Unit =
+    firstHeartbeatConfirmed.foreach(d => dispatcher.unsafeRunAndForget(d.complete(()).void))
 
   /**
    * D-B ack 生产者（2026-09-13 好友推送修复批）——**帧形状冻结**，唯一编码点：
@@ -1320,7 +1341,7 @@ final class NeblinkRelayTunnel(
         senderRef match
           case Some((boundWs, sender)) if boundWs eq w =>
             sender
-              .send(payload)
+              .sendControl(payload)
               .as(AckOutcome.Sent)
               .handleErrorWith { e =>
                 val reason = NeblinkRelayTunnel.describeErr(e)
@@ -1647,6 +1668,40 @@ final class NeblinkRelayTunnel(
    *     本 JDK 上不可达）：+ `isOutputClosed` ⇒ 真死 abort；出向开 ⇒ 跳拍不撕。
    */
   private[neblink] def sendHeartbeatPing(ws: WebSocket, closed: Deferred[IO, Unit]): Unit =
+    senderRef match
+      case Some((boundWs, sender)) if boundWs eq ws =>
+        // 2026-12-02：心跳 ping 改走同一 RelayFrameSender 最高优先级控制车道排队，
+        // 不再因单发位被业务帧占用而「Send pending」静默跳拍。
+        if pingSendInFlight.compareAndSet(false, true) then
+          dispatcher.unsafeRunAndForget(
+            sender
+              .sendControl("""{"type":"ping"}""")
+              .flatMap(_ => IO(lastPingSentAt.set(System.currentTimeMillis())))
+              .handleErrorWith { err =>
+                err match
+                  case _: IllegalStateException if !ws.isOutputClosed() =>
+                    logger.debug(
+                      s"Relay tunnel ping beat skipped after sender budget: ${NeblinkRelayTunnel.describeErr(err)}"
+                    )
+                  case _: java.util.concurrent.TimeoutException if !ws.isOutputClosed() =>
+                    logger.debug(
+                      s"Relay tunnel ping write timed out in sender (output open): ${NeblinkRelayTunnel.describeErr(err)}"
+                    )
+                  case _ =>
+                    logger.debug(
+                      s"Relay tunnel ping write failed — aborting broken connection: ${NeblinkRelayTunnel.describeErr(err)}"
+                    ) *> IO {
+                      try ws.abort()
+                      catch case _: Exception => ()
+                      armZombieLatchWatchdog(closed)
+                    }
+              }
+              .guarantee(IO(pingSendInFlight.set(false)))
+          )
+      case _ =>
+        sendHeartbeatPingRaw(ws, closed)
+
+  private def sendHeartbeatPingRaw(ws: WebSocket, closed: Deferred[IO, Unit]): Unit =
     try
       val prevAskedAt = lastPingSentAt.get()
       val fut = ws.sendText("""{"type":"ping"}""", true)
@@ -1733,11 +1788,16 @@ object NeblinkRelayTunnel:
       if constantDirect then
         // 备腿剔除 ⇒ selectBackup 恒 None ⇒ 拨号恒留直连主腿（层内语义见
         // NetLayerSpec「未配置对照」：备腿缺席不切换、不卡死）。
-        List(nebflow.net.Leg("direct", nebflow.net.LegKind.Ws, route = nebflow.net.Route.Direct, connectTimeout = 15.seconds))
+        List(
+          nebflow.net
+            .Leg("direct", nebflow.net.LegKind.Ws, route = nebflow.net.Route.Direct, connectTimeout = 15.seconds)
+        )
       else
         List(
-          nebflow.net.Leg("direct", nebflow.net.LegKind.Ws, route = nebflow.net.Route.Auto(), connectTimeout = 15.seconds),
-          nebflow.net.Leg("proxy", nebflow.net.LegKind.Ws, route = nebflow.net.Route.ProxyOnly, connectTimeout = 15.seconds)
+          nebflow.net
+            .Leg("direct", nebflow.net.LegKind.Ws, route = nebflow.net.Route.Auto(), connectTimeout = 15.seconds),
+          nebflow.net
+            .Leg("proxy", nebflow.net.LegKind.Ws, route = nebflow.net.Route.ProxyOnly, connectTimeout = 15.seconds)
         )
     nebflow.net.StreamPolicy("relay", legs)
 
@@ -2194,6 +2254,7 @@ private final class RelayWsListener(
               portalConn.sendControlText("""{"type":"pong"}""", ws)
             case "pong" =>
               tunnel.updateLastPong()
+              tunnel.noteHeartbeatRoundTrip()
             case "friend_event" =>
               // A2A 一期：好友/消息推送（spec §5.1 复用 relay 隧道）。尽力而为
               // 优化——REST 补拉兜底，事件丢失不影响正确性。

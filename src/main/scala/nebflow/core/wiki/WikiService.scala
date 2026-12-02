@@ -150,7 +150,7 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
   def ensureVault(project: String): IO[Either[String, Json]] =
     ProjectStore.load(project).flatMap {
       case None => IO.pure(Left(s"project '$project' not found"))
-      case Some(pd) if !ProjectOrigin.isSelfLiteral(deviceOf(pd)) =>
+      case Some(pd) if !ProjectStore.isLocalDevice(pd) =>
         IO.pure(Left(s"project '$project' lives on device '${deviceOf(pd)}' — create the vault on that device"))
       case Some(pd) =>
         val vault = ProjectStore.ledgerDocsDir(pd.name)
@@ -165,45 +165,6 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
             )
           )
         }.handleErrorWith(e => IO.pure(Left(msgOf(e))))
-    }
-
-  /**
-   * Lightweight vault manifest for the panel switcher (#744-B): one entry per
-   * registered project with its vault path and (local) presence — NO content
-   * scan, so the switcher can render before any graph is built.
-   */
-  def vaults: IO[Json] =
-    ProjectStore.list().flatMap { defs =>
-      defs
-        .traverse { pd =>
-          val device = deviceOf(pd)
-          if ProjectOrigin.isSelfLiteral(device) then
-            IO.blocking {
-              val ws = workspacePath(pd)
-              // 读面兼容解析（迁移分级期）：注册目录 vault 优先、workspace docs/ 兜底
-              // （[[ProjectStore.localVault]]）。
-              val vault = ProjectStore.localVault(pd)
-              Json.obj(
-                "project" -> pd.name.asJson,
-                "device" -> device.asJson,
-                "workspace" -> ws.toString.asJson,
-                "vault" -> vault.toString.asJson,
-                "present" -> os.isDir(vault).asJson
-              )
-            }
-          else
-            IO.pure(
-              Json.obj(
-                "project" -> pd.name.asJson,
-                "device" -> device.asJson,
-                "workspace" -> pd.origin.map(_.path).getOrElse(pd.workspace).asJson,
-                "vault" -> joinRemote(pd.origin.map(_.path).getOrElse(pd.workspace), WikiIndex.VaultDirName).asJson,
-                "present" -> Json.Null // presence unknown without a peer round-trip
-              )
-            )
-          end if
-        }
-        .map(entries => Json.obj("vaults" -> entries.asJson))
     }
 
   // ── View dispatch ────────────────────────────────────────────────
@@ -252,8 +213,8 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
     ProjectStore.list().flatMap { defs =>
       // Local projects scan first (fast, direct disk); remote projects after —
       // remote legs are network calls and each is individually fault-isolated.
-      val local = defs.filter(pd => ProjectOrigin.isSelfLiteral(deviceOf(pd)))
-      val remote = defs.filterNot(pd => ProjectOrigin.isSelfLiteral(deviceOf(pd)))
+      val local = defs.filter(pd => ProjectStore.isLocalDevice(pd))
+      val remote = defs.filterNot(pd => ProjectStore.isLocalDevice(pd))
       local.traverse(scanLocalRootProject).flatMap { localScans =>
         remote.traverse(scanRemoteRootProject).map { remoteScans =>
           assembleMerged(localScans ++ remoteScans)
@@ -294,7 +255,7 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
    * vaults are LISTED, not parsed (only this vault's documents are read).
    */
   private def buildVaultView(pd: ProjectDef, vaultRel: String): IO[Json] =
-    if ProjectOrigin.isSelfLiteral(deviceOf(pd)) then buildLocalVaultView(pd, vaultRel)
+    if ProjectStore.isLocalDevice(pd) then buildLocalVaultView(pd, vaultRel)
     else buildRemoteVaultView(pd, vaultRel)
 
   private def buildLocalVaultView(pd: ProjectDef, vaultRel: String): IO[Json] =
@@ -554,7 +515,7 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
   // ── Local vault scanning ─────────────────────────────────────────
 
   private def deviceOf(pd: ProjectDef): String =
-    pd.origin.map(_.device).getOrElse(ProjectOrigin.Self)
+    ProjectStore.effectiveDevice(pd)
 
   private def workspacePath(pd: ProjectDef): os.Path =
     os.Path(pd.workspace, PathUtil.dataRoot)
@@ -1054,7 +1015,7 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
           case None => IO.pure(Left(s"project '$project' not found"))
           case Some(pd) =>
             val localFile =
-              if ProjectOrigin.isSelfLiteral(deviceOf(pd)) then
+              if ProjectStore.isLocalDevice(pd) then
                 val segs = rel.split('/').toVector.filter(s => s.nonEmpty && s != "." && s != "..")
                 if segs.isEmpty then None
                 else Some(segs.foldLeft(ProjectStore.localVault(pd))(_ / os.RelPath(_)))
@@ -1126,7 +1087,7 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
    */
   private def readVaultDoc(pd: ProjectDef, rel: String): IO[Option[String]] =
     val device = deviceOf(pd)
-    if ProjectOrigin.isSelfLiteral(device) then
+    if ProjectStore.isSelfDevice(device) then
       IO.blocking {
         val segs = rel.split('/').toVector.filter(s => s.nonEmpty && s != "." && s != "..")
         if segs.isEmpty then None
@@ -1278,7 +1239,7 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
         ProjectStore
           .load(p)
           .flatMap {
-            case Some(pd) if ProjectOrigin.isSelfLiteral(deviceOf(pd)) =>
+            case Some(pd) if ProjectStore.isLocalDevice(pd) =>
               val vault = ProjectStore.localVault(pd)
               if !os.isDir(vault) then IO.pure(None) // 无 vault ⇒ 图谱腿给既有 error 面
               else
@@ -1397,8 +1358,10 @@ object WikiService:
   final case class ScanGateEntry(untilMs: Long, consecutive: Int, wasFresh: Boolean)
 
   sealed trait GateDecision extends Product with Serializable
+
   /** 静默跳过：不拨号、日志只落 DEBUG；stub 照出（图面可见，永不静默）。 */
   final case class QuietSkip(reason: String) extends GateDecision
+
   /** 放行拨号；`resetCounter=true` = 设备败于离线后转在线 ⇒ 计数清零（重新上线即恢复）。 */
   final case class Attempt(resetCounter: Boolean) extends GateDecision
 

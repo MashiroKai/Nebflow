@@ -3,6 +3,7 @@ package nebflow.core.tools
 import cats.effect.IO
 import io.circe.JsonObject
 import io.circe.syntax.*
+import nebflow.net.HttpFaces
 import nebflow.shared.{NebflowLogger, *}
 import sttp.client4.*
 
@@ -303,7 +304,9 @@ Usage:
     IO.blocking {
       val startMs = System.currentTimeMillis()
       try
-        val backend = SharedBackend.instance
+        // 连接构造经统一出站网络层（阶段 3 第三批收编）：sharedToolsSync 单例与改前
+        // SharedBackend.instance 构造参数逐字同。
+        val backend = HttpFaces.sttpSync(HttpFaces.sharedToolsSync)
         val request = SharedBackend.BrowserHeaders
           .foldLeft(
             basicRequest

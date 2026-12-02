@@ -40,8 +40,10 @@ object BrowserDownloadBatch:
     detail: String,
     file: Option[String],
     size: Long,
-    attempts: Int
+    attempts: Int,
+    evidence: Option[String] = None
   ):
+
     def toJson: Json = Json.obj(
       "index" -> index.asJson,
       "id" -> id.asJson,
@@ -50,7 +52,8 @@ object BrowserDownloadBatch:
       "attempts" -> attempts.asJson,
       "file" -> file.fold(Json.Null)(_.asJson),
       "size" -> size.asJson,
-      "detail" -> detail.asJson
+      "detail" -> detail.asJson,
+      "evidence" -> evidence.fold(Json.Null)(_.asJson)
     )
 
   final case class BatchReport(
@@ -61,10 +64,13 @@ object BrowserDownloadBatch:
     manifestItems: Int,
     records: List[ItemRecord]
   ):
+
     def summary: Map[String, Int] =
       records.groupMapReduce(_.status)(_ => 1)(_ + _)
+
     def complete: Boolean =
       records.nonEmpty && records.forall(_.status == "SUCCESS")
+
     def toJson: Json = Json.obj(
       "batch" -> batchId.asJson,
       "session" -> session.asJson,
@@ -103,20 +109,22 @@ object BrowserDownloadBatch:
     val c = j.hcursor
     for
       id <- c.get[String]("id").toOption.toRight("清单条目缺 id。")
-      _ <- if IdPattern.matches(id) then Right(())
+      _ <-
+        if IdPattern.matches(id) then Right(())
         else Left(s"清单条目 id 非法（须 [A-Za-z0-9][A-Za-z0-9._-]{0,79}）：${id.take(20)}。")
-      _ <- if c.get[String]("url").toOption.isEmpty then Right(())
+      _ <-
+        if c.get[String]("url").toOption.isEmpty then Right(())
         else Left("清单条目不接受 url（导航即杀快照 ref）：先 browser_open+browser_snapshot，再以当前快照的 ref 提交清单。")
       refRaw <- c.get[String]("ref").toOption.toRight(s"清单条目缺 ref：$id（ref 须来自最近一次 browser_snapshot）。")
       ref <- BrowserPolicy.parseRef(refRaw).toRight(s"清单条目 ref 形状非法（须 e+数字）：$id。")
       minB = c.get[Long]("expect_min_bytes").toOption
       _ <- minB match
         case Some(m) if m < 1 => Left(s"清单条目 expect_min_bytes 须 ≥1：$id。")
-        case _                => Right(())
+        case _ => Right(())
       prefix = c.get[String]("expect_prefix").toOption
       _ <- prefix match
         case Some(p) if p.isEmpty || p.length > 16 => Left(s"清单条目 expect_prefix 须非空且 ≤16 字符：$id。")
-        case _                                     => Right(())
+        case _ => Right(())
     yield BatchItem(id, ref, minB, prefix)
 
   /**
@@ -209,7 +217,8 @@ object BrowserDownloadBatch:
       detail = c.get[String]("detail").getOrElse(""),
       file = c.get[String]("file").toOption,
       size = c.get[Long]("size").getOrElse(0L),
-      attempts = attempts
+      attempts = attempts,
+      evidence = c.get[String]("evidence").toOption
     )
 
 end BrowserDownloadBatch

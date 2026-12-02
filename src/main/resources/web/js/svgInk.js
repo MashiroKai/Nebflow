@@ -17,25 +17,68 @@
 /** 色彩解析失败时的保底（不透明白）。 */
 const WHITE = { r: 255, g: 255, b: 255, a: 1 };
 
+const parsedColorCache = new Map();
+const COLOR_CACHE_CAP = 256;
+
+function cacheColor(key, val) {
+  if (parsedColorCache.size >= COLOR_CACHE_CAP) {
+    parsedColorCache.delete(parsedColorCache.keys().next().value);
+  }
+  parsedColorCache.set(key, val);
+  return val;
+}
+
 /**
- * CSS 颜色字符串 → {r,g,b,a}（借浏览器自己解析，覆盖 #hex / rgb() / 命名色 /
- * color() 等一切形态）。解析不出来返回 null。
+ * CSS 颜色字符串 → {r,g,b,a}（rgb/rgba/#hex 走纯正则快路径，零 DOM 操作；
+ * 命名色 / color() 等再借浏览器探针解析并缓存）。解析不出来返回 null。
  * @param {string} value
  * @returns {{r:number,g:number,b:number,a:number}|null}
  */
 export function parseColor(value) {
   if (!value) return null;
+  const raw = String(value).trim();
+  if (!raw || raw === 'none' || raw === 'transparent') return null;
+  const cached = parsedColorCache.get(raw);
+  if (cached !== undefined) return cached;
+
+  const rgbMatch = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+%?))?\s*\)$/i.exec(raw);
+  if (rgbMatch) {
+    let a = 1;
+    if (rgbMatch[4] !== undefined) {
+      a = rgbMatch[4].endsWith('%') ? parseFloat(rgbMatch[4]) / 100 : Number(rgbMatch[4]);
+    }
+    return cacheColor(raw, { r: Number(rgbMatch[1]), g: Number(rgbMatch[2]), b: Number(rgbMatch[3]), a });
+  }
+
+  if (raw[0] === '#') {
+    const hex = raw.slice(1);
+    if (/^[0-9a-f]{3,4}$/i.test(hex)) {
+      const r = parseInt(hex[0] + hex[0], 16);
+      const g = parseInt(hex[1] + hex[1], 16);
+      const b = parseInt(hex[2] + hex[2], 16);
+      const a = hex.length === 4 ? parseInt(hex[3] + hex[3], 16) / 255 : 1;
+      return cacheColor(raw, { r, g, b, a });
+    }
+    if (/^[0-9a-f]{6}$/i.test(hex) || /^[0-9a-f]{8}$/i.test(hex)) {
+      const r = parseInt(hex.slice(0, 2), 16);
+      const g = parseInt(hex.slice(2, 4), 16);
+      const b = parseInt(hex.slice(4, 6), 16);
+      const a = hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1;
+      return cacheColor(raw, { r, g, b, a });
+    }
+  }
+
   const probe = document.createElement('span');
   probe.style.color = '';
-  probe.style.color = value;
-  if (!probe.style.color) return null;
+  probe.style.color = raw;
+  if (!probe.style.color) return cacheColor(raw, null);
   probe.style.display = 'none';
   document.body.appendChild(probe);
   const computed = getComputedStyle(probe).color;
   probe.remove();
   const m = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+))?/.exec(computed);
-  if (!m) return null;
-  return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] === undefined ? 1 : Number(m[4]) };
+  if (!m) return cacheColor(raw, null);
+  return cacheColor(raw, { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] === undefined ? 1 : Number(m[4]) });
 }
 
 /** WCAG 相对亮度。 @param {{r:number,g:number,b:number}} c @returns {number} */
@@ -70,8 +113,10 @@ export function tokenColor(token) {
   return v || '';
 }
 
-/** 当前主题的正文墨色（token 优先；token 未定义时退回继承来的正文色，不写字面量）。 */
+/** 当前主题的正文墨色（直接读 CSS 变量，避免无谓 DOM 探针；兜底才走计算值）。 */
 export function themeInk() {
+  const direct = getComputedStyle(document.documentElement).getPropertyValue('--color-text').trim();
+  if (direct) return direct;
   const v = tokenColor('--color-text');
   if (v) return v;
   return getComputedStyle(document.body).color || '';
@@ -146,17 +191,17 @@ export function normalizeComputedInk(root) {
   if (!texts.length) return 0;
   const bg = effectiveBackground(texts[0]);
   const ink = themeInk();
-  let fixed = 0;
+  // 先批量读计算值，再统一写行内 style，消除读写交错导致的样式重算抖动。
+  const toFix = [];
   for (const el of texts) {
     const fill = parseColor(getComputedStyle(el).fill);
     if (!fill || fill.a === 0) continue;
-    if (contrastRatio(fill, bg) < MIN_CONTRAST) {
-      // 行内 style 才压得过 svg 内部的 <style>（表现属性压不过）。
-      /** @type {HTMLElement} */ (el).style.fill = ink;
-      fixed++;
-    }
+    if (contrastRatio(fill, bg) < MIN_CONTRAST) toFix.push(el);
   }
-  return fixed;
+  for (const el of toFix) {
+    /** @type {HTMLElement} */ (el).style.fill = ink;
+  }
+  return toFix.length;
 }
 
 /**

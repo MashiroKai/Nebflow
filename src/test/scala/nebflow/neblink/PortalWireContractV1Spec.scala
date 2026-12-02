@@ -9,11 +9,11 @@ import java.nio.charset.StandardCharsets.UTF_8
 import java.util.{Arrays, Base64}
 
 /**
- * Portal wire contract conformance spec (v1.3 additive re-freeze, main-repo half).
+ * Portal wire contract conformance spec (v1.4 additive re-freeze, main-repo half).
  *
- * Source of truth: `src/test/resources/neblink/portal-wire-contract-v1.3.md` (14-frame wire
- * surface plus the v1.1 optional fields) and its companion vector file
- * `src/test/resources/neblink/portal-wire-vectors-v1.3.json`. The link-server relay repo
+ * Source of truth: `src/test/resources/neblink/portal-wire-contract-v1.4.md` (14-frame wire
+ * surface plus the v1.1/v1.3/v1.4 optional fields) and its companion vector file
+ * `src/test/resources/neblink/portal-wire-vectors-v1.4.json`. The link-server relay repo
  * holds byte-identical copies of both and runs its own conformance suite against the same
  * vectors; both sides must agree on every verdict.
  *
@@ -84,7 +84,10 @@ class PortalWireContractV1Spec extends FunSuite:
 
   final case class HttpResponse(requestId: String, status: Int, headers: Headers, setCookie: Vector[String])
       extends PortalFrame
-  final case class BodyFrame(requestId: String, seq: Int, more: Boolean, data: Vector[Byte]) extends PortalFrame
+
+  /** Contract 2.5 (v1.4): optional cycle-wide `enc`; `None` = absent = exactly a v1.3 frame. */
+  final case class BodyFrame(requestId: String, seq: Int, more: Boolean, enc: Option[String], data: Vector[Byte])
+      extends PortalFrame
 
   final case class WsOpen(
     requestId: String,
@@ -212,8 +215,11 @@ class PortalWireContractV1Spec extends FunSuite:
           // kept identical to the production codec.
           _ <- Either.cond(seq >= 0, (), Rejection("invalid_format", field = Some("seq")))
           more <- reqBool(o, "more")
+          // Contract 2.5 (v1.4): optional cycle-wide enc, absent = none; kept
+          // identical to the production codec.
+          enc <- opt(o, "enc")(jsonEnum(_, "enc", WsDataEncodings))
           data <- req(o, "data")(jsonBase64(_, "data"))
-        yield BodyFrame(requestId, seq, more, data)
+        yield BodyFrame(requestId, seq, more, enc, data)
 
       case "ws_open" =>
         for
@@ -375,6 +381,8 @@ class PortalWireContractV1Spec extends FunSuite:
           "requestId" -> Some(Json.fromString(fr.requestId)),
           "seq" -> Some(Json.fromInt(fr.seq)),
           "more" -> Some(Json.fromBoolean(fr.more)),
+          // v1.4: optional, absent omitted (an enc-absent frame keeps its v1.3 bytes).
+          "enc" -> fr.enc.map(Json.fromString),
           "data" -> Some(Json.fromString(b64Encode(fr.data)))
         )
       case fr: WsOpen =>
@@ -579,7 +587,7 @@ class PortalWireContractV1Spec extends FunSuite:
         .fold(e => fail(s"$res is not valid JSON: ${e.getMessage}"), x => x)
     finally in.close()
 
-  private lazy val vectorsDoc: Json = parseResource("neblink/portal-wire-vectors-v1.3.json")
+  private lazy val vectorsDoc: Json = parseResource("neblink/portal-wire-vectors-v1.4.json")
 
   private def cursorString(c: HCursor, name: String): String =
     c.get[String](name).fold(e => fail(s"vector field '$name' unreadable: ${e.getMessage}"), x => x)
@@ -631,16 +639,16 @@ class PortalWireContractV1Spec extends FunSuite:
 
   // ────────────────────────── tests ──────────────────────────
 
-  test("vector file pins the frozen contract identity (contract file + version v1.3)"):
+  test("vector file pins the frozen contract identity (contract file + version v1.4)"):
     val c = vectorsDoc.hcursor
     assertEquals(
       cursorString(c, "contract"),
-      "portal-wire-contract-v1.3.md",
+      "portal-wire-contract-v1.4.md",
       "the vector file must be the companion of the frozen contract copy"
     )
     assertEquals(
       cursorString(c, "version"),
-      "v1.3",
+      "v1.4",
       "any contract change must land as a re-freeze (v1.x) in both repos, not a silent vector edit"
     )
 
@@ -669,13 +677,31 @@ class PortalWireContractV1Spec extends FunSuite:
     val v11Vecs =
       v11.hcursor.downField("vectors").as[List[Json]].fold(e => fail(s"v1.1 vectors unreadable: $e"), x => x)
     assertEquals(v11Vecs.length, 40, "the frozen v1.1 set is 40 vectors")
+    val v13 = parseResource("neblink/portal-wire-vectors-v1.3.json")
     val v13Vecs =
-      vectorsDoc.hcursor.downField("vectors").as[List[Json]].fold(e => fail(s"v1.3 vectors unreadable: $e"), x => x)
+      v13.hcursor.downField("vectors").as[List[Json]].fold(e => fail(s"v1.3 vectors unreadable: $e"), x => x)
     assertEquals(v13Vecs.length, 50, "the v1.3 set is 40 preserved + 10 ws_data_frame vectors")
     assertEquals(
       v13Vecs.take(v11Vecs.length).map(_.noSpaces),
       v11Vecs.map(_.noSpaces),
       "the v1.3 re-freeze must preserve the v1.1 vectors byte-for-byte, in order"
+    )
+
+  test("the 50 frozen v1.3 vectors are preserved byte-for-byte at the head of the v1.4 file"):
+    // Contract section 6 (v1.4): the v1.4 additive re-freeze preserves the 50
+    // v1/v1.1/v1.3 vectors byte-for-byte, in order, and only APPENDS the
+    // body_frame enc vectors (54 total).
+    val v13 = parseResource("neblink/portal-wire-vectors-v1.3.json")
+    val v13Vecs =
+      v13.hcursor.downField("vectors").as[List[Json]].fold(e => fail(s"v1.3 vectors unreadable: $e"), x => x)
+    assertEquals(v13Vecs.length, 50, "the frozen v1.3 set is 50 vectors")
+    val v14Vecs =
+      vectorsDoc.hcursor.downField("vectors").as[List[Json]].fold(e => fail(s"v1.4 vectors unreadable: $e"), x => x)
+    assertEquals(v14Vecs.length, 54, "the v1.4 set is 50 preserved + 4 body_frame enc vectors")
+    assertEquals(
+      v14Vecs.take(v13Vecs.length).map(_.noSpaces),
+      v13Vecs.map(_.noSpaces),
+      "the v1.4 re-freeze must preserve the v1.3 vectors byte-for-byte, in order"
     )
 
   test("every frame in the inventory has at least one positive and one negative vector"):

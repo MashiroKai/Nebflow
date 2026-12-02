@@ -1580,7 +1580,23 @@ final class FriendService(
     preview: Option[AttachmentPreview],
     previewDialectId: String
   ): IO[Either[(String, String), AttachUpload.Uploaded]] =
-    currentClient.flatMap {
+    // 磁盘 A 档写闸（hostprotect-p2 · 方案稿 4.4）：数据根低于水位 ⇒ 暂停**新**附件
+    // 上传落盘。整单在**任何落盘/任何体读取之前**拒（`body` 流未动 ⇒ 不攒内存——
+    // 红线「不许把上传体攒在内存里等」；已有写入不受影响；无清理逻辑）。
+    // 拒因结构化可读：`("disk_watermark_low", 人类可读说明)`，网关腿映射 507
+    // （SocialRoutes 状态表 `disk_watermark_low → InsufficientStorage`）。
+    if !nebflow.shared.DiskWatermark.current.uploadsAllowed then
+      IO.pure(
+        Left(
+          (
+            "disk_watermark_low",
+            "Attachment upload paused: data-root disk is below the watermark (disk A-tier write gate). " +
+              "Nothing was uploaded or written; free up disk space (or set disk.watermarkGb=0 to disable the gate) and retry."
+          )
+        )
+      )
+    else
+      currentClient.flatMap {
       case None =>
         IO.pure(Left(("not_logged_in", "Not logged in to the NebLink server — nothing was uploaded.")))
       case Some(cli) =>

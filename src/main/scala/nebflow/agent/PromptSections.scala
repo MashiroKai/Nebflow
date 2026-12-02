@@ -458,7 +458,7 @@ object PromptSections:
     // system prefix 逐字节回现行（U7 判据）。
     PromptSection(
       380,
-      condition = _ => nebflow.llm.DynamicToolLoadConfig.snapshot().agentLoad,
+      condition = _ => nebflow.core.DynamicToolLoadConfig.snapshot().agentLoad,
       body = nebflow.shared.Defaults.DynamicPluginLoadRule
     ),
 

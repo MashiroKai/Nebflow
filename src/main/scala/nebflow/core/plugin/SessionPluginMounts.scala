@@ -116,9 +116,14 @@ object SessionPluginMounts:
    * @param resolved  resolve 结果（Left = 未安装/拒载原因）
    * @param agentLoadOn 第二层开关读数
    */
-  def guard(resolved: Either[String, PluginRegistry.PluginDef], agentLoadOn: Boolean): Either[String, PluginRegistry.PluginDef] =
+  def guard(
+    resolved: Either[String, PluginRegistry.PluginDef],
+    agentLoadOn: Boolean
+  ): Either[String, PluginRegistry.PluginDef] =
     if !agentLoadOn then
-      Left("dynamic plugin loading is disabled (dynload.agentLoad.enabled=false) — tools are managed by static grants only")
+      Left(
+        "dynamic plugin loading is disabled (dynload.agentLoad.enabled=false) — tools are managed by static grants only"
+      )
     else
       resolved.flatMap { p =>
         if !p.trust.trusted then Left(s"plugin '${p.name}' is not trusted (blocked or rejected at load)")
@@ -151,13 +156,13 @@ object SessionPluginMounts:
   def serverIdsFor(sessionId: Option[String]): List[String] =
     sessionId match
       case Some(sid) => mounted(sid).flatMap(_.serverIds).distinct
-      case None      => Nil
+      case None => Nil
 
   /** 该会话第二层挂载贡献的白名单 builtin 工具名（并回 pluginTools 判据腿）。 */
   def builtinToolsFor(sessionId: Option[String]): List[String] =
     sessionId match
       case Some(sid) => mounted(sid).flatMap(_.builtinTools).distinct
-      case None      => Nil
+      case None => Nil
 
   // ── 尾部上下文（改令第 3 条：技能知识进请求尾部，不改 system prefix）────────
 
@@ -178,7 +183,9 @@ object SessionPluginMounts:
               "Plugins mounted in this session via `stand plugin mount` (tools are in this request's tools array from this turn; skills are listed below):\n"
             )
             recs.foreach { r =>
-              sb.append(s"- plugin ${r.pluginName}: tools ${if r.toolNames.isEmpty then "(provider-side MCP)" else r.toolNames.mkString(",")}\n")
+              sb.append(s"- plugin ${r.pluginName}: tools ${
+                  if r.toolNames.isEmpty then "(provider-side MCP)" else r.toolNames.mkString(",")
+                }\n")
               r.skills.foreach { s =>
                 sb.append(s"  - skill ${s.id}: ${s.description}\n")
                 sb.append(s"    SKILL.md: ${s.path}\n")

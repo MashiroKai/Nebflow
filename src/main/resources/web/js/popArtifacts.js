@@ -57,7 +57,7 @@ import { t } from './i18n.js';
 import { EVENTS } from './events.js';
 import state from './state.js';
 import { escapeHtml, smartScroll, localizeToolLabel, localizeToolSummary } from './utils.js';
-import { ticketUrl, reMint } from './nfTicket.js';
+import { ticketUrl, reMint, ticketRejects } from './nfTicket.js';
 // 跨机 Pop 批（2026-11-29）：远端引用件的媒体水合腿——每次渲染回来源设备重验
 // 授权/新鲜度后取新鲜 pickup 落点（叶子模块，零环）。
 import { popReadRemote } from './popRemoteRead.js';
@@ -256,6 +256,23 @@ function previewWidth() {
 
 /** Error handlers installed by the last `hydrateMedia` run per element (see the retry note inside). */
 const hydrationHandlers = new WeakMap();
+/** Pending backoff retry timers per element, cancelled on retry/success/teardown. */
+const hydrationTimers = new WeakMap();
+const POP_HEAL_BACKOFF_MS = [300, 1000, 3000];
+const NON_RETRYABLE_REASONS = new Set(['not-found', 'outside-root', 'path-denied', 'forbidden-ext', 'too-large', 'invalid-path']);
+
+function cancelHydrationTimer(el) {
+  const tid = hydrationTimers.get(el);
+  if (tid) {
+    clearTimeout(tid);
+    hydrationTimers.delete(el);
+  }
+}
+
+function healBackoffDelays() {
+  const custom = /** @type {any} */ (window).__nfPopHealBackoffMs;
+  return Array.isArray(custom) ? custom : POP_HEAL_BACKOFF_MS;
+}
 
 /** Hydrate one media element's bytes. `src` (data URI) wins; otherwise the
  *  path rides an /api/nf-file ticket, re-minted once on a load error. On the
@@ -293,6 +310,8 @@ export function hydrateMedia(el, item, onFail) {
   // 失败 = 可见失败态（诚实提示），绝不静默回落本机 pickup 直读。
   // 本地件 `path` 语义不变（let 仅为远端腿的落点回填）。
   let path = item.path;
+  el.dataset.nfHydrated = '1';
+  cancelHydrationTimer(el);
   // A retry runs this function again for the same element: drop the listeners of the previous run so
   // handlers never stack (a stacked error handler would re-mint twice per failure).
   for (const [type, handler] of hydrationHandlers.get(el) || []) el.removeEventListener(type, handler);
@@ -300,14 +319,25 @@ export function hydrateMedia(el, item, onFail) {
   const handlers = [];
   hydrationHandlers.set(el, handlers);
   const listen = (type, handler) => { handlers.push([type, handler]); el.addEventListener(type, handler); };
+  let healAttempt = 0;
+  let healing = false;
   const fail = () => {
+    cancelHydrationTimer(el);
     // 终态闩：双腿各有一次出场机会，fail 只落一次（appendFailureNote 已有
     // 幂等守卫，这里是 class/dataset 面的同款保险）。
     if (el.dataset.nfMediaFailed === '1') return;
     el.classList.add('nf-img-failed');
     el.dataset.nfMediaFailed = '1';
+    if (el.tagName === 'IMG') el.removeAttribute('src');
     if (typeof onFail === 'function') onFail(el);
   };
+  const successEvent = el.tagName === 'IMG' ? 'load' : 'loadedmetadata';
+  listen(successEvent, () => {
+    healAttempt = 0;
+    healing = false;
+    cancelHydrationTimer(el);
+    if (el.dataset.nfMediaFailed === '1') clearMediaFailure(el);
+  });
   // 跨机 Pop 批（2026-11-29）：远端引用件每次渲染都先回到**来源设备**重验授权
   // 与新鲜度（popReadRemote → 服务端探测/缓存-拉取腿 → 新鲜 pickup 落点），
   // 再进既有票腿；绝不拿 payload 里的 pickup 直读——那是 Pop 时刻的旧字节，
@@ -349,49 +379,61 @@ export function hydrateMedia(el, item, onFail) {
   startTicketLeg();
 
   function startTicketLeg() {
-    // No `once` on the error listener: the FIRST error arms the re-mint, and a
-    // second error (re-mint also failed, or the re-minted URL 404s) must reach
-    // the terminal branch — with `once` that case left the element blank.
+    const scheduleHeal = () => {
+      if (el.dataset.nfMediaFailed === '1' || !el.isConnected) return;
+      const reason = ticketRejects().get(path);
+      if (reason && NON_RETRYABLE_REASONS.has(reason)) { fail(); return; }
+      const delays = healBackoffDelays();
+      if (healAttempt >= delays.length) { fail(); return; }
+      const delayMs = Math.max(0, Number(delays[healAttempt++]) || 0);
+      healing = true;
+      cancelHydrationTimer(el);
+      const tid = setTimeout(async () => {
+        hydrationTimers.delete(el);
+        if (!el.isConnected || el.dataset.nfMediaFailed === '1') return;
+        try {
+          if (el.src && el.src.startsWith('blob:')) {
+            const w = previewWidth();
+            await Promise.all([
+              nfCacheDrop('nf:' + path),
+              nfCacheDrop('nf:' + path + '@w' + w),
+            ]);
+          }
+          const url = await reMint(path);
+          if (!el.isConnected || el.dataset.nfMediaFailed === '1') return;
+          if (/[?&]ticket=/.test(url)) {
+            healing = false;
+            el.src = url;
+          } else {
+            scheduleHeal();
+          }
+        } catch {
+          scheduleHeal();
+        }
+      }, delayMs);
+      hydrationTimers.set(el, tid);
+    };
+
     listen('error', () => {
-      if (el.dataset.nfReminted === '1') { fail(); return; }
-      el.dataset.nfReminted = '1';
-      // imgdoor 二次加载批（2026-10-24）：账本腿（blob: URL）解码失败 = 手上这份
-      // 缓存字节坏了 ⇒ 先把该键逐出账本再走既有 reMint 直取链——自愈语义与票腿
-      // 同族，坏字节不粘死账本（否则 TTL 内每次渲染都命中同一份坏字节）。
-      const remedy = el.src.startsWith('blob:')
-        ? nfCacheDrop('nf:' + path).then(() => reMint(path))
-        : reMint(path);
-      Promise.resolve(remedy)
-        .then(url => { if (el.isConnected) el.src = url; })
-        .catch(() => fail());
+      scheduleHeal();
     });
-    // 互斥分派（恰一腿）：图片 = 账本腿；视频/音频 = 既有票腿原样。
-    // 既有票腿（视频/音频恒走这里；图片只在账本腿失败时回落）：ticketUrl ⇒ 裸 src
-    // 直取，error ⇒ 上面的 reMint 自愈链。逐字保留。
     if (el.tagName !== 'IMG') {
       legacyTicketFace();
       return;
     }
 
-    // imgdoor 二次加载批（2026-10-24 · 作者报障「pop 的图片预览会加载一次，点击在
-    // canvas 打开好像又会加载一次」）：图片脸字节改经 **nfFileCache 账本**
-    // （`nfViewerUrl` 单点：`nf:<path>` 命中 = blob URL 直显；未命中 = 既有票据链
-    // 取数并 `nfCachePut` 入账）。修前形态：预览 = 裸 `<img src=票据URL>` 直取，
-    // 字节不进账本 ⇒ Canvas 打开按「账本未命中」把同一件再全量下载一次（取数腿
-    // `cache:'no-store'`，HTTP 缓存帮不上）——同图两次网络抓取。修后：预览取数即
-    // 入账 ⇒ Canvas 打开（image viewer 同走 `nfViewerUrl`）命中零取数，预览 +
-    // 打开 = 恰一次抓取；内容失效仍由既有事件失效/TTL/列目录对账三腿把关，灯箱
-    // 复用同一 hydrateMedia ⇒ 同样零追加抓取。铸票/取数失败（nfViewerUrl 拒绝）
-    // ⇒ 原样回落 legacyTicketFace，失败面与改前逐字一致。视频/音频不进账本
-    // （Range/流式播放语义，非本批症状面）。
     nfViewerUrl({ absPath: path, objectUrl: null, pane: el, width: previewWidth() })
-      .then(url => { if (el.isConnected && !el.dataset.nfReminted) el.src = url; })
-      .catch(() => { if (!el.dataset.nfReminted) legacyTicketFace(); });
+      .then(url => { if (el.isConnected && !healing && !el.dataset.nfMediaFailed) el.src = url; })
+      .catch(() => { if (!healing && !el.dataset.nfMediaFailed) legacyTicketFace(); });
 
     function legacyTicketFace() {
       ticketUrl(path)
-        .then(url => { if (el.isConnected) el.src = url; })
-        .catch(() => fail());
+        .then(url => {
+          if (!el.isConnected || healing || el.dataset.nfMediaFailed) return;
+          if (/[?&]ticket=/.test(url)) el.src = url;
+          else scheduleHeal();
+        })
+        .catch(() => scheduleHeal());
     }
   }
 }
@@ -443,6 +485,7 @@ function noteMediaFailure(el, host, label, name, retry) {
  *  can be loaded again. Only this element is touched. */
 export function clearMediaFailure(el) {
   if (!el) return;
+  cancelHydrationTimer(el);
   el.classList.remove('nf-img-failed');
   if (el.dataset) {
     delete el.dataset.nfMediaFailed;
@@ -626,9 +669,13 @@ const STACK_MAX = { w: 220, h: 320 };
 const EXPAND_MAX = { w: 220, h: 420 };
 
 /** Media previews share the gallery; failure is reported there, never Canvas. */
-export function openMediaLightbox(item) {
+export function openMediaLightbox(item, group, index) {
   if (!item || !['image', 'video', 'audio'].includes(item.kind)) return;
-  import('./lightbox.js').then(lb => lb.openImageGallery([item], 0)).catch(() => {
+  const items = Array.isArray(group) && group.length ? group : [item];
+  const start = Number.isInteger(index) && index >= 0 && index < items.length
+    ? index
+    : Math.max(0, items.indexOf(item));
+  import('./lightbox.js').then(lb => lb.openImageGallery(items, start)).catch(() => {
     window.__showToast?.(t('messages.attachPreviewFailed'), 'error');
   });
 }
@@ -757,6 +804,8 @@ function buildMediaStack(items, opts) {
   // 事件上（唯一态机 = 本组件；不把 footer 塞进 `.pop-stack-area` 的横排行里，
   // 免得改动折叠卡几何与「展开 N」钮位）。
   const cardFooterFor = (opts && typeof opts.cardFooterFor === 'function') ? opts.cardFooterFor : null;
+  const disableSwipe = Boolean(opts && opts.disableSwipe);
+  const hideCardFavorite = Boolean(opts && opts.hideCardFavorite);
   // 自定义载荷（expando）面：lib.dom 无这些属性 —— 同一处声明类型，两个消费者
   // （popFaces 字节填充 / popQuoteState 引用接驳点）读同一份形状。
   const area = /** @type {HTMLDivElement & {
@@ -767,7 +816,7 @@ function buildMediaStack(items, opts) {
   // UI 统一批（ui-unification-20261103-canvas-overlay）：形唯一家 = design-system.css
   // ⑨ .ds-media-stack 族；旧类保留为 DOM 寻址钩子（msgQuote/messages/smartCrop/
   // friends.css 镜像与既有 spec 全兼容）。
-  area.className = 'pop-stack-area ds-media-stack';
+  area.className = 'pop-stack-area ds-media-stack' + (disableSwipe ? ' is-no-swipe' : '');
   const pill = document.createElement('button');
   pill.type = 'button';
   pill.className = 'pill ds-media-stack__pill';
@@ -846,9 +895,11 @@ function buildMediaStack(items, opts) {
     // .stackCardFooter；下载键优先取调用方的 cardFooterFor（fm 面 = 鉴权下载键），
     // 否则回落主会话媒体下载键。字段/排列变体，基座一处。
     const cardDl = cardFooterFor ? cardFooterFor(item, i) : null;
-    if (itemQuote || cardDl) {
+    const cardFav = (!hideCardFavorite && item && item.path) ? createPopFavoriteStarButton([item]) : null;
+    if (itemQuote || cardDl || cardFav) {
       const footer = stackCardFooter({
         download: cardDl || createMediaDownloadButton(item),
+        favorite: cardFav,
         quote: itemQuote ? createMsgQuoteButton(itemQuote) : null,
       });
       card.appendChild(footer);
@@ -940,17 +991,19 @@ function buildMediaStack(items, opts) {
   view.tabIndex = 0;
   view.addEventListener('keydown', (e) => {
     if (e.target !== view) return;
+    if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!stack.suppressClick) openItem(items[front], front);
+      return;
+    }
+    if (disableSwipe) return;
     const n = layers.length;
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') switchFront(1);
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') switchFront(-1);
     else if (e.key === 'Home') switchFront(-front);
     else if (e.key === 'End') switchFront(n - 1 - front);
-    else if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
-      e.preventDefault();
-      e.stopPropagation();
-      if (!stack.suppressClick) openItem(items[front], front);
-      return;
-    } else return;
+    else return;
     e.preventDefault();
   });
 
@@ -1092,6 +1145,7 @@ function buildMediaStack(items, opts) {
     Promise.allSettled(animations.map(a => a.finished)).then(() => { finish(); animations.forEach(a => a.cancel()); });
   };
   view.addEventListener('pointerdown', e => {
+    if (disableSwipe) return;
     const control = e.target instanceof Element ? e.target.closest('button') : null;
     if (control && view.contains(control)) return;
     // Both screen-edge bands belong to back navigation, even over a card.
@@ -1139,7 +1193,7 @@ function buildMediaStack(items, opts) {
     swipeAcc = 0;
   };
   view.addEventListener('wheel', (e) => {
-    if (sx !== null) return;                                   // 拖划进行中：让路
+    if (disableSwipe || sx !== null) return;                                   // 禁滑层或拖划进行中：让路
     const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 100 : 1;
     const wx = e.deltaX * k, wy = e.deltaY * k;
     const d = Math.abs(wx) >= Math.abs(wy) ? wx : (e.shiftKey ? wy : 0);
@@ -1555,7 +1609,7 @@ export function buildUserMediaRow(attachments, opts) {
   // 引用钮由 mountQuoteFooterButton（attachQuoteMenu 的 rAF 收敛）挂进同一徽章。
   // 装配单点 = buildMediaRowFooterBadge（Pop 交付卡 footer 批 2026-11-01 起，
   // 用户媒体行与 LLM Pop 行同一装配器——零第二套装配）。
-  const badge = buildMediaRowFooterBadge(items, ts);
+  const badge = buildMediaRowFooterBadge(items, ts, items);
   if (badge) {
     row.appendChild(badge);
     // 叠卡 footer 分态（消息条目统一批 2026-11-18）：合起态 footer 属**整组**在场；

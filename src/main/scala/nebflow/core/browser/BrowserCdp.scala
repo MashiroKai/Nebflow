@@ -2,6 +2,7 @@ package nebflow.core.browser
 
 import io.circe.syntax.*
 import io.circe.{Json, parser}
+import nebflow.net.{HttpFaces, HttpPolicy, HttpProxyFace}
 
 import java.net.URI
 import java.net.http.{HttpClient, HttpRequest, HttpResponse, WebSocket}
@@ -95,8 +96,11 @@ final case class PageTarget(id: String, url: String, title: String, wsUrl: Strin
 
 object CdpConnection:
 
+  /** 构造经统一出站网络层（阶段 3 第三批收编）：freshClient 每调用新建＝object 单例
+    * 字段一只，与改前一致；构造参数逐字承接（无 proxy 调用＝JdkDefault、5s
+    * connectTimeout、无 version 钉定＝JDK 缺省 h2 偏好）。 */
   private val http: HttpClient =
-    HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(5)).build()
+    HttpFaces.freshClient(HttpPolicy("cdp-console", 5.seconds, HttpProxyFace.JdkDefault, version = None))
 
   private final class Listener(
     pending: ConcurrentHashMap[Long, CompletableFuture[Json]],
@@ -145,7 +149,9 @@ object CdpConnection:
     val listener = new Listener(pending, closedFlag, events)
     val ws =
       try
-        http.newWebSocketBuilder().buildAsync(URI.create(wsUrl), listener).get(timeout.toMillis, TimeUnit.MILLISECONDS)
+        // WS upgrade 构造经统一出站网络层（阶段 3 第三批）：单例 client 兼担 HTTP 发现
+        // 与 WS upgrade（连接池语义保持）；buildAsync 发起与 .get 超时纪律留腿。
+        HttpFaces.wsBuilderOn(http).buildAsync(URI.create(wsUrl), listener).get(timeout.toMillis, TimeUnit.MILLISECONDS)
       catch case _: Exception => throw new CdpException("CDP WebSocket 连接失败")
     new CdpConnection(wsUrl, ws, pending, closedFlag, events)
 

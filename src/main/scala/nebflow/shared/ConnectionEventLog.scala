@@ -51,7 +51,11 @@ final class ConnectionEventLog(clockMs: () => Long, sink: String => Unit = Conne
   private val dropped = new AtomicLong(0L)
   private val sweepInstalled = new AtomicBoolean(false)
 
+  /** 最近事件环（阶段 0b 诊断查询取数面）：最近**渲染**的 conn-event 行，有界。 */
+  private val recent = new java.util.concurrent.ConcurrentLinkedDeque[String]()
+
   private final class Window(val startMs: Long, val count: Int, val firstMs: Long, val lastMs: Long)
+
   private final case class LinkSnapshot(
     layer: String,
     peer: String,
@@ -84,7 +88,23 @@ final class ConnectionEventLog(clockMs: () => Long, sink: String => Unit = Conne
       lines += render(e)
       rememberSnapshot(e, now)
     else windows.put(key, new Window(prev.startMs, prev.count + 1, prev.firstMs, now))
-    lines.result()
+    val out = lines.result()
+    out.foreach(rememberRecent) // 阶段 0b：渲染过的行进最近环（静默计数行不进——与日志流一一对应）
+    out
+
+  /** 最近环入环（有界：超 [[ConnectionEventLog.RecentMax]] 淘汰最旧）。 */
+  private def rememberRecent(line: String): Unit =
+    recent.addLast(line)
+    while recent.size() > RecentMax do recent.pollFirst()
+    ()
+
+  /** 诊断查询面（阶段 0b）：最近 N 条 conn-event 行（旧→新；N 截断尾部）。 */
+  def recentLines(max: Int): List[String] =
+    val take = math.max(0, max)
+    val acc = scala.collection.mutable.ListBuffer.empty[String]
+    val it = recent.descendingIterator()
+    while it.hasNext && acc.size < take do acc += it.next()
+    acc.reverse.toList
 
   /** 生产入口：decide 后逐行落日志。 */
   def logEvent(e: ConnectionEvent): Unit = decide(e).foreach(sink)
@@ -149,7 +169,7 @@ final class ConnectionEventLog(clockMs: () => Long, sink: String => Unit = Conne
 
   /** 测试复位（仅 spec 用）。 */
   private[shared] def reset(): Unit =
-    windows.clear(); snapshots.clear(); dropped.set(0L)
+    windows.clear(); snapshots.clear(); dropped.set(0L); recent.clear()
 
   private def droppedNow: Long = dropped.get()
   private[shared] def droppedCount: Long = droppedNow
@@ -163,8 +183,7 @@ final class ConnectionEventLog(clockMs: () => Long, sink: String => Unit = Conne
     val next =
       if prev == null then
         LinkSnapshot(e.layer, e.peer, e.linkId, if stateFlip then e.event else "unknown", 0L, None, -1L, now)
-      else
-        prev.copy(linkId = e.linkId, state = if stateFlip then e.event else prev.state, atMs = now)
+      else prev.copy(linkId = e.linkId, state = if stateFlip then e.event else prev.state, atMs = now)
     snapshots.put(key, next)
 
   private def render(e: ConnectionEvent): String =
@@ -194,6 +213,9 @@ object ConnectionEventLog:
 
   /** 在册窗口键数上限（超过即丢弃新键并计 dropped）。 */
   val MaxTrackedKeys: Int = 512
+
+  /** 最近事件环容量（阶段 0b 诊断查询取数面；有界内存）。 */
+  val RecentMax: Int = 128
 
   /** 汇总拍间隔（system prop 可覆盖，下限 30s）。 */
   val SummaryIntervalSec: Int = sys.props.getOrElse("nebflow.conn.summaryIntervalSec", "300").toInt.max(30)
@@ -225,19 +247,20 @@ end ConnectionEventLog
 
 /** conn-event 的一个状态变化（不可变值对象；字段语义见 [[ConnectionEventLog]] scaladoc）。 */
 final case class ConnectionEvent(
-  layer: String,          // relay | presence | console
-  dir: String,            // out | in（本机视角的连接方向）
-  peer: String,           // 对端：link-server host / 设备名 / 客户端 ip
-  linkId: String,         // 链路/会话 id（设备 id 前缀、connId、隧道 id）
-  attempt: Int,           // 重连梯第几次尝试；-1 = 不适用
-  event: String,          // up | down | retry | abort | gaveup | reject
-  reason: String,         // close-N(短语) | ping-timeout | <ErrorClass> | 决策码
-  reasonDetail: String,   // 可空：短语补注 / ping 超时毫秒 / 脱敏短消息
-  heldMs: Long,           // 上一段连接存活时长；-1 = 不适用
-  backoffMs: Long         // 本次重连退避；-1 = 不适用
+  layer: String, // relay | presence | console
+  dir: String, // out | in（本机视角的连接方向）
+  peer: String, // 对端：link-server host / 设备名 / 客户端 ip
+  linkId: String, // 链路/会话 id（设备 id 前缀、connId、隧道 id）
+  attempt: Int, // 重连梯第几次尝试；-1 = 不适用
+  event: String, // up | down | retry | abort | gaveup | reject
+  reason: String, // close-N(短语) | ping-timeout | <ErrorClass> | 决策码
+  reasonDetail: String, // 可空：短语补注 / ping 超时毫秒 / 脱敏短消息
+  heldMs: Long, // 上一段连接存活时长；-1 = 不适用
+  backoffMs: Long // 本次重连退避；-1 = 不适用
 )
 
 object ConnectionEvent:
+
   /** RFC 6455 常见关闭码短语（数值码 → 短语；未知码只落数值）。 */
   val ClosePhrases: Map[Int, String] = Map(
     1000 -> "normal",

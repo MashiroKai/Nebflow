@@ -4,7 +4,12 @@ import java.util.Properties
 
 /** The installer and runtime share generated artwork from the official horizontal lockup. */
 object Splash:
-  final case class TerminalFacts(env: Map[String, String], interactive: Boolean, columns: Int = 80)
+  final case class TerminalFacts(
+      env: Map[String, String],
+      interactive: Boolean,
+      columns: Int = 80,
+      unicode: Boolean = true
+  )
 
   private lazy val artwork: Properties =
     val stream = Option(getClass.getClassLoader.getResourceAsStream("brand/stand-terminal-banner.properties"))
@@ -35,7 +40,7 @@ object Splash:
       .flatMap(_.toIntOption)
       .filter(_ > 0)
       .getOrElse(if width > 0 then width else 80)
-    TerminalFacts(env, interactive, columns)
+    TerminalFacts(env, interactive, columns, CliConsole.isUtf8Output)
 
   end currentFacts
 
@@ -54,10 +59,10 @@ object Splash:
     val term = env.getOrElse("TERM", "")
     val plain = noColor || term == "dumb"
     if facts.columns < payload("columns").toInt + 2 then "\n  Stand\n\n"
-    else renderWide(env, plain, term)
+    else renderWide(env, plain, term, facts.unicode)
   end renderInteractive
 
-  private def renderWide(env: Map[String, String], plain: Boolean, term: String): String =
+  private def renderWide(env: Map[String, String], plain: Boolean, term: String, unicode: Boolean): String =
     val theme = setting(env, "BANNER_THEME").filter(Set("dark", "light")).getOrElse {
       if env.get("COLORFGBG").flatMap(_.split(';').lastOption).flatMap(_.toIntOption).exists(_ >= 7)
       then "light"
@@ -106,7 +111,7 @@ object Splash:
               val cell = m.group(2).head
               val glyph =
                 if cell == '.' then " "
-                else if level == 0 then "#"
+                else if level == 0 || !unicode then "#"
                 else
                   cell match
                     case 'u' => "\u2580"

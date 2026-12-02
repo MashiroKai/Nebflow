@@ -4,7 +4,8 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, parser}
-import nebflow.shared.{Config, NebflowLogger, PathUtil, SharedBackend}
+import nebflow.net.HttpFaces
+import nebflow.shared.{Config, NebflowLogger, PathUtil}
 import sttp.client4.*
 
 import scala.concurrent.duration.*
@@ -27,8 +28,9 @@ import scala.concurrent.duration.*
  * JSON。失败分类只携响应体摘录（≤200 字符），绝不携凭据。
  *
  * ==零新增重依赖==
- * HTTP 走仓内既有 sttp + `SharedBackend` 连接池（WebFetchTool /
- * DecisionHttpTransport 同款形态）；向量落盘用 circe + AtomicJson。零新库。
+ * HTTP 走仓内 sttp，连接构造经统一出站网络层 `HttpFaces.sttpSync(sharedToolsSync)`
+ * （与 LLM 腿工具同一层内 memoized 单例；阶段 3 第一批收编，构造参数逐字承接）；
+ * 向量落盘用 circe + AtomicJson。零新库。
  */
 object EmbeddingService:
 
@@ -172,7 +174,7 @@ object EmbeddingService:
             .body(buildRequestJson(settings.model, capped).noSpaces)
             .readTimeout(settings.timeoutMs.millis)
             .response(asStringAlways)
-          val resp = request.send(SharedBackend.instance)
+          val resp = request.send(HttpFaces.sttpSync(HttpFaces.sharedToolsSync))
           if resp.code.isSuccess then
             parseResponse(resp.body) match
               case Some(vectors) if vectors.size == capped.size => Some(vectors)

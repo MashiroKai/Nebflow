@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "change": "bu-p2-tabs",
+  "mappings": [
+    {
+      "requirement": "BTP-REQ-001",
+      "scenario": "BTP-SCN-001",
+      "implementation": [
+        "src/main/scala/nebflow/core/browser/BrowserTabPool.scala",
+        "src/main/scala/nebflow/core/browser/BrowserSessions.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/browser/BrowserTabPoolSpec.scala", "name": "全列表协议：稳定 tabId 透传、url 脱敏、active 标记、按最近使用排序"}
+      ]
+    },
+    {
+      "requirement": "BTP-REQ-002",
+      "scenario": "BTP-SCN-002",
+      "implementation": [
+        "src/main/scala/nebflow/core/browser/BrowserTabPool.scala",
+        "src/main/scala/nebflow/core/browser/BrowserSessions.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/browser/BrowserTabPoolSpec.scala", "name": "origin 归一：http(s) 取 scheme://host（80/443 归一省略）；非 http(s) 与坏 url 给空"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserTabPoolSpec.scala", "name": "按站复用：同 origin 命中最近使用优先；无命中 / blank 不复用"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserTabPoolSpec.scala", "name": "防串号：同站连开复用同签（不产生第二签）；异站连开各自独立签"}
+      ]
+    },
+    {
+      "requirement": "BTP-REQ-003",
+      "scenario": "BTP-SCN-003",
+      "implementation": [
+        "src/main/scala/nebflow/core/browser/BrowserTabPool.scala",
+        "src/main/scala/nebflow/core/browser/BrowserSessions.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/browser/BrowserTabPoolSpec.scala", "name": "上限与闲置回收：未超上限只回收闲置（未知近期 0 最先）；超上限先闲置后 LRU 压回上限"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserTabPoolSpec.scala", "name": "开签计划：命中即复用不淘汰；未命中给淘汰清单＋建新签"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserTabPoolSpec.scala", "name": "max_tabs：环境覆盖；非法回缺省 4；钳制 1..8"}
+      ]
+    },
+    {
+      "requirement": "BTP-REQ-004",
+      "scenario": "BTP-SCN-004",
+      "implementation": [
+        "src/main/scala/nebflow/core/browser/BrowserSessions.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/browser/BrowserTabPoolSpec.scala", "name": "防串号：同站连开复用同签（不产生第二签）；异站连开各自独立签"}
+      ]
+    },
+    {
+      "requirement": "BTP-REQ-005",
+      "scenario": "BTP-SCN-005",
+      "implementation": [
+        "src/main/scala/nebflow/core/tools/BrowserTools.scala",
+        "src/main/resources/seed/plugins/browser-use/plugin.json"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/browser/BrowserTabPoolSpec.scala", "name": "注册面：browser_tabs_* 三名进 TOOL_MAP / ALL_TOOLS / 白名单，可信身份；动词面十六名"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserVerbsSpec.scala", "name": "注册面：浏览器动词（现十六名）进 TOOL_MAP，eq 同实例，ALL_TOOLS 暴露 schema，均要求可信执行身份"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserDownloadBatchSpec.scala", "name": "注册面：browser_download_batch 进 TOOL_MAP / ALL_TOOLS / 白名单，可信身份；动词面十六名"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserLoginRulesSpec.scala", "name": "注册面：browser_login 进 TOOL_MAP/白名单，可信身份；动词面十六名"}
+      ]
+    }
+  ]
+}

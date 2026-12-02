@@ -121,6 +121,7 @@ import { getAuthToken } from './neblink.js';
 import { eyeSvg, eyeOffSvg } from './sidebar/providersUi.js';
 // 弹窗退场批（作者令 2026-10-31②）：手机层 secrets 面板铺满屏 + 左上返回（桌面零变化）。
 import { mobileSheetBack } from './mobile/popSheet.js';
+import { createTagInput, getTagInput } from './components/tagInput.js';
 
 // ── State ────────────────────────────────────────────────────────────────
 /**
@@ -447,8 +448,26 @@ function openRowEl() {
  * @param {HTMLElement} row
  * @param {string} name
  */
+/** @param {Element | null} mountEl @param {string[]} tags @param {Record<string, string>} dataset */
+function mountSecretTagInput(mountEl, tags, dataset) {
+  if (!(mountEl instanceof HTMLElement)) return null;
+  const ti = createTagInput({
+    tags,
+    suggestions: () => allTags(),
+    normalize: normalizeTag,
+    maxTags: 16,
+    placeholder: t('secrets.tagsPlaceholder'),
+    ariaLabel: t('secrets.tags'),
+    removeLabel: (tag) => t('secrets.removeTag', { tag }),
+    inputDataset: dataset,
+  });
+  mountEl.replaceChildren(ti.el);
+  return ti;
+}
+
 function closeRowFace(row, name) {
   baselines.delete(name);
+  getTagInput(row.querySelector('[data-edit-tags]'))?.destroy();
   row.querySelector('.secrets-row-detail')?.remove();
   row.removeAttribute('data-open');
   row.querySelector('[data-row-head]')?.setAttribute('aria-expanded', 'false');
@@ -479,6 +498,7 @@ function expandRow(row) {
   row.setAttribute('data-open', '');
   head?.setAttribute('aria-expanded', 'true');
   head?.insertAdjacentHTML('afterend', detailHTML(s));
+  mountSecretTagInput(row.querySelector('[data-tags-mount="edit"]'), s.tags, { editTags: s.name });
   openName = name;
   rowField(row)?.focus(); // click row → ready to type
 }
@@ -571,6 +591,8 @@ function rowDescription(row) {
 /** @param {HTMLElement} row @returns {string[]} */
 function rowTags(row) {
   const el = row.querySelector('[data-edit-tags]');
+  const ti = getTagInput(el);
+  if (ti) return ti.getTags({ includePending: true });
   return el instanceof HTMLInputElement ? parseTags(el.value) : [];
 }
 
@@ -664,7 +686,7 @@ function detailHTML(s) {
   const eye = `<button type="button" class="secrets-value-eye" data-eye="${name}" aria-label="${escapeHtml(t('secrets.showValue'))}" aria-pressed="false" title="${escapeHtml(t('secrets.showValue'))}">${eyeSvg}</button>`;
   const metaBlock = `<div class="secrets-row-metablock">
       <input type="text" class="secrets-input" data-edit-desc="${name}" value="${escapeHtml(s.description)}" placeholder="${escapeHtml(t('secrets.descriptionPlaceholder'))}" aria-label="${escapeHtml(t('secrets.description'))}" autocomplete="off" spellcheck="false">
-      <input type="text" class="secrets-input" data-edit-tags="${name}" value="${escapeHtml(s.tags.join(', '))}" placeholder="${escapeHtml(t('secrets.tagsPlaceholder'))}" aria-label="${escapeHtml(t('secrets.tags'))}" autocomplete="off" spellcheck="false">
+      <div class="secrets-tags-mount" data-tags-mount="edit"></div>
     </div>`;
   return `<div class="secrets-row-detail" id="secrets-detail-${name}" data-detail="${name}">
       <div class="secrets-row-value">${field}${eye}</div>
@@ -702,7 +724,7 @@ function draftHTML() {
         <input type="text" class="secrets-input" data-draft-desc placeholder="${escapeHtml(t('secrets.descriptionPlaceholder'))}" aria-label="${escapeHtml(t('secrets.description'))}" autocomplete="off" spellcheck="false">
       </div>
       <div class="secrets-row-value">
-        <input type="text" class="secrets-input" data-draft-tags placeholder="${escapeHtml(t('secrets.tagsPlaceholder'))}" aria-label="${escapeHtml(t('secrets.tags'))}" autocomplete="off" spellcheck="false">
+        <div class="secrets-tags-mount" data-tags-mount="draft"></div>
       </div>
       <div class="secrets-add-actions">
         <span class="secrets-draft-error" role="alert" hidden></span>
@@ -947,6 +969,7 @@ function openDraftInPlace(focus = true) {
   draftOpen = true;
   row.setAttribute('data-open', '');
   row.innerHTML = draftHTML();
+  mountSecretTagInput(row.querySelector('[data-tags-mount="draft"]'), [], { draftTags: '' });
   const nameInput = row.querySelector('[data-draft-name]');
   if (focus && nameInput instanceof HTMLElement) nameInput.focus();
 }
@@ -956,6 +979,7 @@ function discardDraft(refocus = true) {
   draftOpen = false;
   const row = addRowEl();
   if (!row) return;
+  getTagInput(row.querySelector('[data-draft-tags]'))?.destroy();
   row.removeAttribute('data-open');
   row.innerHTML = addTriggerHTML();
   if (refocus) {
@@ -998,7 +1022,8 @@ async function submitDraft() {
   // secret is queryable from its first second (no second round trip). Both
   // are metadata — the value stays the only secret in the body.
   const description = descEl instanceof HTMLInputElement ? descEl.value.trim() : '';
-  const tags = tagsEl instanceof HTMLInputElement ? parseTags(tagsEl.value) : [];
+  const tagsTi = getTagInput(tagsEl);
+  const tags = tagsTi ? tagsTi.getTags({ includePending: true }) : (tagsEl instanceof HTMLInputElement ? parseTags(tagsEl.value) : []);
   clearDraftError();
   if (!name || !validName(name)) {
     showDraftError(t('secrets.invalidName'));
@@ -1170,6 +1195,13 @@ function onKeydownCapture(ev) {
   if (!ov || !ov.classList.contains('on')) return;
   const confirmOverlay = document.getElementById('modal-overlay');
   if (confirmOverlay && confirmOverlay.classList.contains('on')) return;
+  const openSuggest = modal()?.querySelector('.nf-tag-input[data-suggest-open="1"]');
+  if (openSuggest) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    getTagInput(openSuggest)?.closeSuggestions();
+    return;
+  }
   ev.preventDefault();
   ev.stopPropagation();
   if (draftOpen) { discardDraft(); return; }

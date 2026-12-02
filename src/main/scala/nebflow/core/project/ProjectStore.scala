@@ -144,60 +144,114 @@ project's OWN registration dir, not in this workspace:
   // ============================================================
 
   /**
-   * 设备归属解析单点：`origin` 在场且 device 非 self 字面 ⇒ Some(origin)——
-   * 该项目的 workspace 本体在**对端设备本盘**，引擎侧一切「把 workspace 当本机
-   * 盘路径读写」的面必须改走 [[brainWorkspace]] 的本机大脑根。None = 本机项目
-   * （现状逐字节）。
+   * 本机设备身份只读缝（S1 host-migration：core 层不可直引 neblink.DeviceIdentity，
+   * 由组合根 GatewayMain.runGateway boot 一次性接线）。未接线时返回 None（离线单测
+   * 兼容，不阻塞加载）。
    */
-  def deviceOrigin(pd: ProjectDef): Option[ProjectOrigin] =
-    pd.origin.filter(o => !ProjectOrigin.isSelfLiteral(o.device))
+  private[nebflow] var selfDeviceIdProvider: () => Option[String] = () => None
+  private[nebflow] var selfDeviceNameProvider: () => Option[String] = () => None
+
+  def currentSelfDeviceId: Option[String] =
+    try selfDeviceIdProvider().map(_.trim).filter(_.nonEmpty)
+    catch case _: Throwable => None
+
+  def currentSelfDeviceName: Option[String] =
+    try selfDeviceNameProvider().map(_.trim).filter(_.nonEmpty)
+    catch case _: Throwable => None
+
+  /**
+   * 判断存储值或设备标识是否指向本机（S1 host-migration）：
+   * 显式等于 `selfDeviceId` 或兼容旧字面 `"self"` / `"local"` / 空串。
+   */
+  def isSelfDevice(device: String, selfDeviceId: Option[String] = currentSelfDeviceId): Boolean =
+    val trimmed = Option(device).getOrElse("").trim
+    ProjectOrigin.isSelfLiteral(trimmed) || selfDeviceId.exists(_.equalsIgnoreCase(trimmed))
+
+  /** 判断项目是否归属当前运行主机（消费方唯一判据，替代 `!= "self"` / `isSelfLiteral`）。 */
+  def isLocalDevice(pd: ProjectDef, selfDeviceId: Option[String] = currentSelfDeviceId): Boolean =
+    isSelfDevice(effectiveDevice(pd, selfDeviceId), selfDeviceId)
+
+  /**
+   * 设备归属解析单点：若项目归属非本机设备，返回 `Some(ProjectOrigin(deviceId, workspacePath))`；
+   * 若项目归属本机，返回 `None`。
+   *
+   * 兼容两类远端项目：
+   *   1. 显式跨设备挂载（`pd.origin` 在场且非本机）；
+   *   2. 从旧主机迁移过来的原本地项目（`pd.origin` 为 None，但 `pd.device` 固化了旧主机的 `deviceId`）。
+   */
+  def deviceOrigin(pd: ProjectDef, selfDeviceId: Option[String] = currentSelfDeviceId): Option[ProjectOrigin] =
+    pd.origin match
+      case Some(o) if !isSelfDevice(o.device, selfDeviceId) => Some(o)
+      case _ =>
+        val eff = effectiveDevice(pd, selfDeviceId)
+        if !isSelfDevice(eff, selfDeviceId) then Some(ProjectOrigin(eff, pd.workspace))
+        else None
 
   // ============================================================
-  // 设备归属显式标注（台账 #913 ②，2026-10-26）
+  // 设备归属显式标注（台账 #913 ② + S1 host-migration）
   // ============================================================
 
   /**
    * 归属判定单点（工具/上下文/REST 各显示面的唯一取值口，禁各自判）：
-   * 显式 `device` 字段优先 → origin 回导（非 self 字面才认）→ 缺省 self。
-   * 返回值 = 存储值域（`self` 字面或对端 deviceId）；显示名由调用面经
-   * [[displayDevice]] 对名册现查（core.device 不持有名册）。
+   * 显式非 self/local `device` 字段优先 → 非 self/local `origin` 回导 → `selfDeviceId` →
+   * 仅当无 `selfDeviceId` 时内存兜底 `ProjectOrigin.Self`。
    */
-  def effectiveDevice(pd: ProjectDef): String =
+  def effectiveDevice(pd: ProjectDef, selfDeviceId: Option[String] = currentSelfDeviceId): String =
     pd.device
       .map(_.trim)
-      .filter(_.nonEmpty)
+      .filter(d => d.nonEmpty && !ProjectOrigin.isSelfLiteral(d))
       .orElse(pd.origin.filter(o => !ProjectOrigin.isSelfLiteral(o.device)).map(_.device))
+      .orElse(selfDeviceId)
       .getOrElse(ProjectOrigin.Self)
 
   /**
-   * 存储值 → 显示名：`self`/空 = "local"；deviceId = 名册现查（`nameOf` 未命中 =
-   * 原样 id——诚实降级，绝不冒认）。
+   * 存储值 → 显示名（S1 host-migration：彻底退役 "local" 字样）：
+   *   - 本机（`selfDeviceId` 或兼容旧字面 `self`/`local`/空）：优先查名册 → `selfDeviceNameProvider` → 主机名兜底；
+   *   - 对端 `deviceId`：名册现查（`nameOf` 未命中 = 原样 id，诚实降级）。
    */
   def displayDevice(device: String, nameOf: String => Option[String]): String =
-    if ProjectOrigin.isSelfLiteral(device) then "local"
-    else nameOf(device.trim).getOrElse(device.trim)
+    val trimmed = Option(device).getOrElse("").trim
+    if isSelfDevice(trimmed) then
+      currentSelfDeviceId
+        .flatMap(nameOf)
+        .orElse(if trimmed.nonEmpty && !ProjectOrigin.isSelfLiteral(trimmed) then nameOf(trimmed) else None)
+        .orElse(currentSelfDeviceName)
+        .orElse(currentSelfDeviceId)
+        .getOrElse(fallbackHostName)
+    else nameOf(trimmed).getOrElse(trimmed)
+
+  private def fallbackHostName: String =
+    try java.net.InetAddress.getLocalHost.getHostName
+    catch case _: Throwable => sys.env.getOrElse("COMPUTERNAME", sys.env.getOrElse("HOSTNAME", "this-host"))
 
   /**
-   * #913 ② 缺字段回填：project.json 无 `device` 键的定义，加载时手术式原位插键
-   * （读原始 Json → deepMerge device → AtomicJson 原子写——与 [[archive]] 同形状，
-   * 不走 ProjectDef 全量 re-encode：存量字段布局逐字节稳定）。幂等：有键不写。
-   * 失败只 WARN（迁移面非关键路径，**绝不阻断加载**）。
+   * #913 ② + S1 缺字段/旧 `"self"`/`"local"` 回填：
+   * project.json 无 `device` 键或仍为 `"self"`/`"local"` 时，若解析出了具体的非字面 `eff`（如 `selfDeviceId`），
+   * 加载时手术式原位插/改键（读原始 Json → deepMerge device → AtomicJson 原子写）。
+   * 幂等：磁盘已是具体 deviceId 时零写入。失败只 WARN，绝不阻断加载。
    */
   private def backfillDevice(name: String, p: os.Path, json: io.circe.Json, eff: String): Unit =
-    val already = json.hcursor.downField("device").as[String].toOption.exists(_.trim.nonEmpty)
-    if already then ()
+    if ProjectOrigin.isSelfLiteral(eff) then ()
     else
-      try
-        val updated = json.deepMerge(io.circe.Json.obj("device" -> io.circe.Json.fromString(eff)))
-        AtomicJson.writeSync(p, updated.noSpaces)
-        logger.infoSync(s"Project '$name': device annotation backfilled (device=$eff)")
-      catch
-        case e: Exception =>
-          logger.warnSync(s"Project '$name': device annotation backfill failed (load continues): ${e.getMessage}")
+      val diskDev = json.hcursor.downField("device").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+      val needsBackfill = diskDev.forall(d => ProjectOrigin.isSelfLiteral(d))
+      if !needsBackfill then ()
+      else
+        try
+          val updated = json.deepMerge(io.circe.Json.obj("device" -> io.circe.Json.fromString(eff)))
+          AtomicJson.writeSync(p, updated.noSpaces)
+          logger.infoSync(s"Project '$name': device annotation backfilled (device=$eff)")
+        catch
+          case e: Exception =>
+            logger.warnSync(s"Project '$name': device annotation backfill failed (load continues): ${e.getMessage}")
 
-  /** Backfill 的纯判定面（spec 直测）：定义缺显式 device ⇒ Some(存储值)；有键 ⇒ None（零写入）。 */
-  def deviceBackfillValue(pd: ProjectDef): Option[String] =
-    pd.device.map(_.trim).filter(_.nonEmpty).fold(Some(effectiveDevice(pd)))(_ => None)
+  /** Backfill 的纯判定面（spec 直测）：定义缺显式 device 或仍为 self/local 且有具体目标值 ⇒ Some(目标值)；否则 None（零写入）。 */
+  def deviceBackfillValue(pd: ProjectDef, selfDeviceId: Option[String] = currentSelfDeviceId): Option[String] =
+    val current = pd.device.map(_.trim).filter(_.nonEmpty)
+    if current.exists(d => !ProjectOrigin.isSelfLiteral(d)) then None
+    else
+      val eff = effectiveDevice(pd, selfDeviceId)
+      if ProjectOrigin.isSelfLiteral(eff) then None else Some(eff)
 
   /**
    * 引擎侧大脑根（跨设备挂载批 2026-10-25 ·「大脑在引擎，账本一本」）：
@@ -512,7 +566,7 @@ project's OWN registration dir, not in this workspace:
         else
           val ws = os.Path(workspace, PathUtil.dataRoot)
           val now = System.currentTimeMillis()
-          val remote = origin.exists(o => !ProjectOrigin.isSelfLiteral(o.device))
+          val remote = origin.exists(o => !isSelfDevice(o.device))
           val pd =
             if remote then
               // 跨设备批（2026-10-25）：设备项目的 `workspace` 字段存**设备本盘原样
@@ -532,15 +586,17 @@ project's OWN registration dir, not in this workspace:
                 device = Some(origin.get.device)
               )
             else
+              // S1 host-migration：本机项目不再写 "self"/"local"，显式写入本机 selfDeviceId；
+              // 若尚未建立 device.json（离线测试/未登录），写 None，后续 load 时自动回填。
+              val selfIdOpt = currentSelfDeviceId
               ProjectDef(
                 name = name,
                 description = description,
                 workspace = ws.toString,
                 agentFile = (ws / "AGENTS.md").toString,
                 createdAt = now,
-                origin = origin,
-                // #913 ②：本机项目显式标 self（缺席由 load 回填补齐，创建面直写省一次回填写）
-                device = Some(ProjectOrigin.Self)
+                origin = origin.map(o => if isSelfDevice(o.device) then o.copy(device = selfIdOpt.getOrElse(o.device)) else o),
+                device = selfIdOpt
               )
           os.makeDir.all(projectDir(name))
           AtomicJson.writeSync(projectJsonPath(name), pd.asJson.noSpaces)

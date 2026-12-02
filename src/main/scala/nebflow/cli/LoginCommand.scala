@@ -37,7 +37,7 @@ object LoginCommand extends CliCommand:
   def name = "login"
   def description = LoginCopy.SignInDesc
   def subcommands = List(LoginRun)
-  def examples = List("stand login", "stand login --headless", "stand login --switch")
+  def examples = List("stand login", "stand login --headless", "stand switch", "stand switch --force")
 
   private object LoginRun extends CliSubcommand:
     def name = "run"
@@ -158,7 +158,7 @@ private[cli] object LoginCopy:
    */
   def signInTakeoverLine(reason: String, code: String): String =
     s"Sign-in failed: $reason; this machine is signed in to another account (code: $code) — " +
-      "run 'stand login --takeover' to sign in here instead (that account's session is revoked)."
+      "run 'stand switch' (or 'stand switch --force' if background tasks are running) to sign in here instead (that account's session is revoked)."
 
   /**
    * 无浏览器 / 打开浏览器失败的 H3 变体（#3451 批 A）：严禁静默降级到密码登录，
@@ -433,10 +433,12 @@ private[cli] object LoginFlow:
 
   /**
    * `stand login`：
-   *   - 默认（`headless = false`）：先在发起网关 `POST /api/neblink/auth/start` 挂起待决
-   *     PKCE 单飞槽，再用本机默认浏览器打开官网登录卡（`Branding.loginUrl`），随后轮询
-   *     `GET /api/neblink/auth/state` 直到本地提交完成，并复读 `GET /api/neblink/status`
-   *     输出 H3 成功行。无浏览器/打开失败时显式报错并指引 `--headless`，不静默降级。
+   *   - 默认（`headless = false`）：先在发起网关 `POST /api/neblink/auth/start` 挂新槽
+   *     （体带 returnTo=官网个人主页），再用本机默认浏览器打开网关应答的
+   *     **authorizeUrl**（auth.mystand.space 的 Logto BYUI 页，D3），随后轮询
+   *     `GET /api/neblink/auth/state?slot=<slotId>` 直到本地提交完成，并复读
+   *     `GET /api/neblink/status` 输出 H3 成功行。无浏览器/打开失败时显式报错并指引
+   *     `--headless`，不静默降级。机器指纹闸 409 在终端确认后带 takeover 整链重跑（L7）。
    *   - 显式无头（`headless = true`）：交互提示输入账号+密码 → `POST /api/neblink/auth/password`。
    */
   def signIn(
@@ -449,31 +451,33 @@ private[cli] object LoginFlow:
     ctx.client match
       case None => IO.pure(CliResult.Error(LoginCopy.GatewayRequired, 1))
       case Some(client) =>
-        // `--switch` 的前半步：先走既有 logout 链清本机凭据（device.json / refresh token /
-        // NebLink 关闭），再登录 —— 切换 = 「清掉旧的」+「以 takeover 登新的」两件事，
-        // 少一步都会留下旧账号的残留。logout 本身幂等（无凭据也 200），失败只影响时机。
-        val teardown = teardownOverride.getOrElse(
-          if switchAccount then client.post(LogoutPath, Json.obj()).attempt.void else IO.unit
-        )
-        teardown *>
-          (if headless then
-             signInWith(
-               ctx,
-               (p, b) => client.post(p, b).attempt,
-               readAccountInteractive,
-               readPasswordInteractive,
-               getStatus = () => client.get(StatusPath).attempt,
-               takeover = takeover || switchAccount
-             )
-           else
-             signInWebWith(
-               ctx,
-               post = (p, b) => client.post(p, b).attempt,
-               getAuthState = () => client.get(AuthStatePath).attempt,
-               getStatus = () => client.get(StatusPath).attempt,
-               openBrowser = openBrowserDefault,
-               takeover = takeover || switchAccount
-             ))
+        if switchAccount then
+          val _ = teardownOverride // 保留参数签名兼容，进程内热切已退役
+          IO.pure(
+            CliResult.Error(
+              "In-process switching via 'stand login --switch' is disabled — run 'stand switch' to switch accounts cleanly (logout -> stop -> web sign-in -> restart).",
+              1
+            )
+          )
+        else if headless then
+          signInWith(
+            ctx,
+            (p, b) => client.post(p, b).attempt,
+            readAccountInteractive,
+            readPasswordInteractive,
+            getStatus = () => client.get(StatusPath).attempt,
+            takeover = takeover
+          )
+        else
+          signInWebWith(
+            ctx,
+            post = (p, b) => client.post(p, b).attempt,
+            // 登录架构批（2026-12-02）：发起方持槽读自己的槽（?slot=<slotId>）。
+            getAuthState = slot => client.get(s"$AuthStatePath?slot=$slot").attempt,
+            getStatus = () => client.get(StatusPath).attempt,
+            openBrowser = openBrowserDefault,
+            takeover = takeover
+          )
 
   private[cli] def browserLauncherCommand(
     osName: String = sys.props.getOrElse("os.name", ""),
@@ -491,41 +495,77 @@ private[cli] object LoginFlow:
           Left("no graphical display session detected (DISPLAY and WAYLAND_DISPLAY are unset)")
         else Right(Seq("xdg-open"))
 
+  /** 浏览器启动等待窗（审计问题 #11 修复：500ms → 3s）。 */
+  val BrowserWaitWindowMs: Long = 3000L
+
+  /** 快失败线：启动器 ≤ 此窗内非零退出才算「启动器坏了」（慢退非零不否决已拉起的浏览器）。 */
+  val BrowserFastFailMs: Long = 500L
+
   /**
-   * 生产浏览器打开腿：使用本机默认浏览器打开官网登录卡 `Branding.loginUrl`。
-   * 若无图形会话或启动器退出非 0 / 抛异常，返回 `Left(reason)`，由调用面显式报错并指引 `--headless`。
+   * 浏览器打开判定核（注入面，spec 直测）：失败重试一次，重试结果即终局；
+   * 成功不重试。负控锚点：快失败启动器整链**恰被调 2 次**。
+   */
+  private[cli] def browserOpenVerdict(attemptOnce: () => Either[String, Unit]): Either[String, Unit] =
+    attemptOnce() match
+      case Left(_) => attemptOnce()
+      case right => right
+
+  /**
+   * 生产浏览器打开腿：使用本机默认浏览器打开登录页。若无图形会话或启动器退出非 0 /
+   * 抛异常，返回 `Left(reason)`，由调用面显式报错并指引 `--headless`。
+   *
+   * 浏览器启动等待修复（登录架构批 2026-12-02，审计问题 #11）：窗 500ms 在慢机 /
+   * 杀软首扫下误报 `browser_unavailable`。现窗 [[BrowserWaitWindowMs]]：
+   *   · 窗内没退出 ⇒ 视为已拉起（浏览器进程仍在初始化，`Right`）；
+   *   · ≤[[BrowserFastFailMs]] 快速非零退出 ⇒ 唯一判失败形态（启动器真坏了），重试
+   *     一次再判（[[browserOpenVerdict]]）；
+   *   · 慢于快失败线的非零退出 ⇒ 不否决已拉起的浏览器（如 xdg-open fork 后迟退非 0）。
    */
   val openBrowserDefault: String => IO[Either[String, Unit]] = url =>
     IO.blocking {
       browserLauncherCommand().flatMap { cmd =>
         try
-          val pb = new ProcessBuilder((cmd :+ url)*)
-          pb.redirectErrorStream(true)
-          val proc = pb.start()
-          val finished = proc.waitFor(500L, TimeUnit.MILLISECONDS)
-          if finished && proc.exitValue() != 0 then Left(s"browser launcher exited with code ${proc.exitValue()}")
-          else Right(())
+          def attemptOnce(): Either[String, Unit] =
+            val pb = new ProcessBuilder((cmd :+ url)*)
+            pb.redirectErrorStream(true)
+            val proc = pb.start()
+            val startedAt = System.currentTimeMillis()
+            val finished = proc.waitFor(BrowserWaitWindowMs, TimeUnit.MILLISECONDS)
+            if !finished then Right(())
+            else if proc.exitValue() == 0 then Right(())
+            else if System.currentTimeMillis() - startedAt <= BrowserFastFailMs then
+              Left(s"browser launcher exited with code ${proc.exitValue()}")
+            else Right(())
+          browserOpenVerdict(() => attemptOnce())
         catch case e: Exception => Left(Option(e.getMessage).filter(_.nonEmpty).getOrElse(e.getClass.getSimpleName))
       }
     }
 
   /**
-   * 网页默认登录注入面（#3451 批 A）：
+   * 网页默认登录注入面（登录架构批 2026-12-02 改形，L2/L3/L7）：
    *   1. 前置门检查（单实例单端口：已登录其它账号且有活实例 ⇒ 拒，不发任何出站）；
-   *   2. `POST /api/neblink/auth/start` 挂起待决 PKCE 单飞槽；
-   *   3. 打开 `loginUrl`（默认 `Branding.loginUrl`）—— 打开失败严禁静默降级到密码登录；
-   *   4. 轮询 `GET /api/neblink/auth/state` 直到 `success` / `error` / 超时；
-   *   5. `success` 后复读 `GET /api/neblink/status` 确认本地提交并输出 H3 成功行。
+   *   2. `POST /api/neblink/auth/start` 挂新槽（体带 `returnTo`=官网个人主页 —— 回调完成后
+   *      网关按它 302 落官网），应答 `{authorizeUrl, slotId}`；
+   *   3. 打开**authorizeUrl**（auth.mystand.space 的 Logto BYUI 页，D3：不开
+   *      mystand.space/login 自绘表单——那会让浏览器拿不到 Logto 会话、握手回本机要二次输密）
+   *      —— 打开失败严禁静默降级到密码登录；
+   *   4. 轮询 `GET /api/neblink/auth/state?slot=<slotId>` 直到 `success` / `error` /
+   *      `superseded` / 超时（发起方持槽 id 读自己的槽 —— 三入口并发不互踩）；
+   *   5. `success` 后复读 `GET /api/neblink/status` 确认本地提交并输出 H3 成功行；
+   *   6. L7：`error` 且 code ∈ 机器指纹闸闭集（device_bound_other_account /
+   *      device_already_logged_in）且未带 takeover ⇒ 终端确认（`--headless` 同款交互），
+   *      y = 带 takeover **整链重跑**（新槽新 authorizeUrl，SSO 秒过），n = 原样失败。
    */
   def signInWebWith(
     ctx: CliContext,
     post: (String, Json) => IO[Either[Throwable, Json]],
-    getAuthState: () => IO[Either[Throwable, Json]],
+    getAuthState: String => IO[Either[Throwable, Json]],
     getStatus: () => IO[Either[Throwable, Json]],
     openBrowser: String => IO[Either[String, Unit]],
     loginGate: String => IO[Either[Refusal, Unit]] = LoginGuard.checkLoginAllowed,
-    loginUrl: String = Branding.loginUrl,
+    returnTo: String = Branding.profileUrl,
     takeover: Boolean = false,
+    confirmTakeover: IO[Boolean] = LoginFlow.readTakeoverConfirmation,
     pollInterval: FiniteDuration = DefaultWebPollInterval,
     timeout: FiniteDuration = DefaultWebLoginTimeout
   ): IO[CliResult] =
@@ -533,53 +573,73 @@ private[cli] object LoginFlow:
       case Left(refusal) =>
         IO.pure(signInFailure(ctx, SignInFailure.AccountSwitchRequiresLogout.copy(reason = refusal.message)))
       case Right(_) =>
-        post(AuthStartPath, Json.obj("forceLogin" -> takeover.asJson)).flatMap {
-          case Left(e) =>
-            val raw = Option(e.getMessage)
-            IO.pure(
-              signInFailure(
-                ctx,
-                withServerDetail(failureOfMessage(raw, SignInFailure.LoginFailed), raw.flatMap(gatewayDetail))
+        // L7 整链重跑：新槽新 authorizeUrl（旧的 409 槽作废，网关侧独立淘汰/粘性，零清理面）。
+        def runChain(tk: Boolean): IO[CliResult] =
+          post(AuthStartPath, Json.obj("forceLogin" -> tk.asJson, "returnTo" -> returnTo.asJson)).flatMap {
+            case Left(e) =>
+              val raw = Option(e.getMessage)
+              IO.pure(
+                signInFailure(
+                  ctx,
+                  withServerDetail(failureOfMessage(raw, SignInFailure.LoginFailed), raw.flatMap(gatewayDetail))
+                )
               )
-            )
-          case Right(json) if json.hcursor.downField("error").succeeded =>
-            val detail =
-              json.hcursor.downField("error").as[String].toOption.getOrElse("unexpected auth start error")
-            IO.pure(signInFailure(ctx, withServerDetail(failureOfDetail(detail), Some(detail))))
-          case Right(_) =>
-            val announce =
-              if !ctx.json && !ctx.quiet then IO(Console.err.println(LoginCopy.openingBrowserLine(loginUrl)))
-              else IO.unit
-            announce *> openBrowser(loginUrl).flatMap {
-              case Left(openErr) =>
-                IO.pure(signInFailure(ctx, withServerDetail(SignInFailure.BrowserUnavailable, Some(openErr))))
-              case Right(()) =>
-                val deadlineNanos = System.nanoTime() + timeout.toNanos
-                def pollLoop: IO[CliResult] =
-                  getAuthState().flatMap {
-                    case Left(e) =>
-                      val raw = Option(e.getMessage)
-                      IO.pure(
-                        signInFailure(
-                          ctx,
-                          withServerDetail(
-                            failureOfMessage(raw, SignInFailure.LoginFailed),
-                            raw.flatMap(gatewayDetail)
-                          )
-                        )
-                      )
-                    case Right(stateJson) =>
-                      val c = stateJson.hcursor
-                      c.downField("status").as[String].getOrElse("") match
-                        case "success" => signInSuccess(ctx, getStatus)
-                        case "error" =>
-                          val codeOrError =
-                            c.downField("code")
-                              .as[String]
-                              .toOption
-                              .filter(_.nonEmpty)
-                              .orElse(c.downField("error").as[String].toOption)
-                              .getOrElse("")
+            case Right(json) if json.hcursor.downField("error").succeeded =>
+              val detail =
+                json.hcursor.downField("error").as[String].toOption.getOrElse("unexpected auth start error")
+              IO.pure(signInFailure(ctx, withServerDetail(failureOfDetail(detail), Some(detail))))
+            case Right(body) =>
+              val authorizeUrl = body.hcursor.downField("authorizeUrl").as[String].toOption.filter(_.nonEmpty)
+              val slotId = body.hcursor.downField("slotId").as[String].toOption.filter(_.nonEmpty)
+              (authorizeUrl, slotId) match
+                case (Some(url), Some(slot)) =>
+                  val announce =
+                    if !ctx.json && !ctx.quiet then IO(Console.err.println(LoginCopy.openingBrowserLine(url)))
+                    else IO.unit
+                  announce *> openBrowser(url).flatMap {
+                    case Left(openErr) =>
+                      IO.pure(signInFailure(ctx, withServerDetail(SignInFailure.BrowserUnavailable, Some(openErr))))
+                    case Right(()) => pollLoop(slot, tk)
+                  }
+                case _ =>
+                  // 应答缺 authorizeUrl/slotId = 网关形状意外（协议面，非网络面）。
+                  val detail = body.noSpaces.take(200)
+                  IO.pure(signInFailure(ctx, withServerDetail(SignInFailure.ProtocolError, Some(detail))))
+          }
+        def pollLoop(slot: String, tk: Boolean): IO[CliResult] =
+          val deadlineNanos = System.nanoTime() + timeout.toNanos
+          def loop: IO[CliResult] =
+            getAuthState(slot).flatMap {
+              case Left(e) =>
+                val raw = Option(e.getMessage)
+                IO.pure(
+                  signInFailure(
+                    ctx,
+                    withServerDetail(
+                      failureOfMessage(raw, SignInFailure.LoginFailed),
+                      raw.flatMap(gatewayDetail)
+                    )
+                  )
+                )
+              case Right(stateJson) =>
+                val c = stateJson.hcursor
+                c.downField("status").as[String].getOrElse("") match
+                  case "success" => signInSuccess(ctx, getStatus)
+                  case "error" =>
+                    val codeOrError =
+                      c.downField("code")
+                        .as[String]
+                        .toOption
+                        .filter(_.nonEmpty)
+                        .orElse(c.downField("error").as[String].toOption)
+                        .getOrElse("")
+                    // L7：机器指纹闸 409 且未带 takeover ⇒ 终端确认（--headless 同款交互）。
+                    val gateHit = codeOrError == SignInFailure.DeviceBoundOtherAccount.code ||
+                      codeOrError == SignInFailure.DeviceAlreadyLoggedIn.code
+                    if gateHit && !tk then
+                      confirmTakeover.flatMap {
+                        case true => runChain(true)
+                        case false =>
                           val detail = stateJson.noSpaces
                           IO.pure(
                             signInFailure(
@@ -587,14 +647,26 @@ private[cli] object LoginFlow:
                               withServerDetail(failureOfDetail(codeOrError + " " + detail), Some(detail))
                             )
                           )
-                        case _ =>
-                          if System.nanoTime() >= deadlineNanos then
-                            IO.pure(signInFailure(ctx, SignInFailure.WebLoginTimedOut))
-                          else IO.sleep(pollInterval) *> pollLoop
-                  }
-                pollLoop
+                      }
+                    else
+                      val detail = stateJson.noSpaces
+                      IO.pure(
+                        signInFailure(
+                          ctx,
+                          withServerDetail(failureOfDetail(codeOrError + " " + detail), Some(detail))
+                        )
+                      )
+                  case "superseded" =>
+                    // 槽被淘汰/未知（网关重启 / 超限逐出 / 异网关回放）⇒ 终态：按协议面失败，
+                    // 轮询方停止等待（修前单飞槽下等价于永远 pending 到超时）。
+                    IO.pure(signInFailure(ctx, withServerDetail(SignInFailure.ProtocolError, Some(stateJson.noSpaces))))
+                  case _ =>
+                    if System.nanoTime() >= deadlineNanos then
+                      IO.pure(signInFailure(ctx, SignInFailure.WebLoginTimedOut))
+                    else IO.sleep(pollInterval) *> loop
             }
-        }
+          loop
+        runChain(takeover)
     }
 
   /** 接管确认（生产输入腿）：stderr 提问 + stdin 行读；只有明确的 y/yes 算同意。 */

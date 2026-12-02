@@ -98,10 +98,6 @@ const INVENTORY = [
   // ask 面 / note 面
   { face: 'ask', sel: '.ask-input textarea', form: null, why: '输入本体（占位的载体，几何哨兵）' },
   { face: 'note', sel: '.note-body textarea', form: null, why: '输入本体（占位的载体，几何哨兵）' },
-  // 知识图谱面
-  { face: 'wiki', sel: '.wg-hint', form: 'divider', why: '操作图例' },
-  { face: 'wiki', sel: '.wg-stats', form: 'foot', why: '统计行' },
-  { face: 'wiki', sel: '.wg-detail-empty', form: 'empty', why: '详情空态' },
 ];
 
 // 占位（::placeholder）没有元素可标 ⇒ 单独按「载体元素上量计算样式」：
@@ -324,12 +320,8 @@ async function newSession(browser, opts) {
   });
   await s.page.route('**/api/plugins/updates**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ updates: [] }) }));
   await s.page.route('**/api/plugins**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ plugins: [], rejected: [] }) }));
-  await s.page.route('**/api/wiki/vaults**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ vaults: [] }) }));
   await s.page.route('**/api/wiki/graph**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ nodes: [], edges: [], projects: [] }) }));
-  // features.wikiGraph = true：知识图谱面的**产品入口**（#wiki-btn）默认封存
-  // （featureFlags.wikiGraphEnabled 缺席 = OFF）。不打开它，那一面上的提示文字
-  //（图例 / 统计 / 详情空态）就永远枚举不到 —— 本脚本拒绝「没打开 = 没违规」。
-  await s.boot({ config: { llm: { providers: {} }, features: { friends: false, wikiGraph: true } } });
+  await s.boot({ config: { llm: { providers: {} }, features: { friends: false } } });
   return s;
 }
 
@@ -414,23 +406,6 @@ if (await askFab.count().catch(() => 0)) {
 faces.ask = await runProbe(page);
 await page.screenshot({ path: join(SHOTS, 'face-ask.png'), animations: 'disabled' }).catch(() => {});
 
-// —— 知识图谱面（空态腿）——
-// 产品入口 = 侧栏星形键 #wiki-btn（main.js:4657 registerCanvasPanelButton 挂的
-// 那个），点击后 wikiGraph.js 自己 openTab + 把控制面挂进左栏（#wiki-graph-side）
-// —— 这正是不直写 DOM 的理由：控制面（图例/统计/空态）由它自己造。
-const wikiBtn = page.locator('#wiki-btn').first();
-if (await wikiBtn.count().catch(() => 0)) {
-  await wikiBtn.click({ timeout: 5000 }).catch(() => {});
-} else {
-  await page.evaluate(async () => {
-    const m = await import('/js/canvas.js');
-    m.openTab('wiki-graph', '文档图谱', { type: 'wiki-graph' });
-  });
-}
-await settle(page, 2200);
-faces.wiki = await runProbe(page);
-await page.screenshot({ path: join(SHOTS, 'face-wiki.png'), animations: 'disabled' }).catch(() => {});
-
 // ── 变异腿（验红）：把插件面统一顶垫压成 0 → 首块必须压进胶囊带 ────────
 let mutated = null;
 if (MUTATE === 'drop-face-safe-top') {
@@ -448,7 +423,7 @@ if (MUTATE === 'drop-face-safe-top') {
 await browser.close();
 
 // ── 断言 ────────────────────────────────────────────────────────────────
-const FACE_NAME = { plugins: '插件面', agents: 'agent 面', doc: '文档面', find: '搜索面', note: 'note 面', ask: 'ask 面', wiki: '知识图谱面' };
+const FACE_NAME = { plugins: '插件面', agents: 'agent 面', doc: '文档面', find: '搜索面', note: 'note 面', ask: 'ask 面' };
 const all = Object.entries(faces).filter(([k, v]) => {
   if (!v || !v.hints) { console.log(`WARN 面 ${k} 未取到读数（页面未就绪）—— 记为未覆盖`); return false; }
   return true;

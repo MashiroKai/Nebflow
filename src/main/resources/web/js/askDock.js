@@ -2065,8 +2065,12 @@ function renderHandoff() {
   const s = activeSession();
   const hd = s && s.handoff;
   if (!hd) {
+    // 缝行显隐补偿（chat-scroll-dup 批）：翻 hidden 前记列顶、落定后下一帧
+    // 量净位移——与 syncTurnStatus 同一处方。
+    const probe = el.handoff.hidden ? null : seamProbe();
     el.handoff.hidden = true;
     el.handoff.textContent = '';
+    seamSettle(probe);
     return;
   }
   const tag = hd.ok ? tt('已转交主会话', 'Handed off') : tt('转交未送达', 'Handoff failed');
@@ -2077,7 +2081,11 @@ function renderHandoff() {
   el.handoff.textContent = '';
   el.handoff.appendChild(h('span', { class: 'ask-handoff-tag' }, [tag]));
   el.handoff.appendChild(h('span', { class: 'ask-handoff-body' }, [body]));
+  // 缝行显隐补偿（chat-scroll-dup 批）：同 syncTurnStatus 处方（hidden 行
+  // 此前的内容写不触发布局，探针记在翻 hidden 前一拍即准）。
+  const probe = seamProbe();
   el.handoff.hidden = false;
+  seamSettle(probe);
 }
 
 // ── 后端 WS 域（发 + 收）───────────────────────────────────────────────────
@@ -2267,6 +2275,22 @@ let lastTurnView = null;
  * 状态行投影（**唯一**写点）：事实 → askTurnState() → askStateView() → 写 DOM。
  * 本文件只在这里读一次投影；别处不许再拼状态文案（门禁 S4）。
  */
+// ── 缝行显隐的列盒位移补偿（chat-scroll-dup 批 2026-12-02）─────────────────
+// 状态行/转交行坐在 .ask-colwrap 与输入条之间（buildDialog 的 insertBefore），
+// 显隐 = dock 高度 ±行高；dock 底锚定、列盒贴顶 ⇒ 整列位移一格（实测 26.8px，
+// evidence observe-r9-askchain chainDiff：ask-dock dH=-26.8、ask-colwrap
+// dTop=+26.8，列盒/输入条自身高度零变化 ⇒ measureUnder 的 inputRow 观察者不
+// 触发）。上滑阅读的人在每一次显隐里看到全列内容「跳一下」（作者现场
+// 「上滑的时候 消息会跳 不连贯」的几何面）。用法：改动前 seamProbe() 记列顶、
+// 改动后 seamSettle(probe) 下一帧量净位移，非贴底时 scrollTop += d 把行拉回
+// 原视口位；实现单源 = 内核 dlg.colShiftProbe / dlg.colShiftSettle。
+function seamProbe() {
+  return (dlg && dlg.colShiftProbe && isOpen()) ? dlg.colShiftProbe() : null;
+}
+function seamSettle(probe) {
+  if (probe !== null && dlg && dlg.colShiftSettle) dlg.colShiftSettle(probe);
+}
+
 function syncTurnStatus() {
   if (!el || !el.stateLine) return;
   const s = activeSession();
@@ -2290,6 +2314,11 @@ function syncTurnStatus() {
   const text = (view.detail ? `${view.label} · ${view.detail}` : view.label) + (hint || diag ? ASK_SEP : '');
   const hintText = hint ? hint + (diag ? ASK_SEP : '') : '';
   const shown = !view.quiet && isOpen();
+  // 缝行显隐 = 列盒整体位移一格（chat-scroll-dup 批；唯一写点即此处）：
+  // 翻显隐前记列顶，同拍内子段显隐落定后由 seamSettle 下一帧统一量净位移
+  // 补偿（非贴底态；贴底态不补，钉底几何归 settleCol/snapCol）。
+  const wasShown = !el.stateLine.hidden;
+  const shiftProbe = (wasShown !== shown) ? seamProbe() : null;
   el.stateLine.hidden = !shown;
   el.stateLine.classList.toggle('is-warn', view.tone === 'warn');
   el.stateLine.classList.toggle('is-error', view.tone === 'error');
@@ -2298,6 +2327,7 @@ function syncTurnStatus() {
   el.stateNext.hidden = !hint;
   if (el.stateDiag.textContent !== diag) el.stateDiag.textContent = diag;
   el.stateDiag.hidden = !diag;
+  seamSettle(shiftProbe);
   lastTurnView = view;
   return view;
 }

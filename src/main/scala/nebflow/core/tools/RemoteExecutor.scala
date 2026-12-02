@@ -7,6 +7,7 @@ import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.actor.AgentCommand
 import nebflow.core.{NeblinkClientPort, NeblinkServicePort}
+import nebflow.net.{HttpFaces, HttpPolicy, HttpProxyFace}
 import nebflow.shared.{AttachContract, ContentBlock, NebflowLogger, PeerInfo}
 import sttp.client4.*
 
@@ -539,14 +540,14 @@ class RemoteExecutor(
    * HTTP backend for a probe budget (A): the short-connect backend when the
    * budget is a fast-fail probe, otherwise the shared 3s-connect backend
    * (`NeblinkService.httpBackend`, the existing P0-1 posture).
+   *
+   * 构造经统一出站网络层（阶段 3 第三批收编）：lazy val 单例＝层内 memoized
+   * 单例（policy 键恒定），构造参数逐字承接（Bypass＋1500ms connectTimeout、
+   * version 无钉定＝JDK 缺省 h2 偏好、无 followRedirects 调用）。
    */
   private lazy val shortConnectBackend: sttp.client4.SyncBackend =
-    sttp.client4.httpclient.HttpClientSyncBackend.usingClient(
-      java.net.http.HttpClient
-        .newBuilder()
-        .proxy(java.net.ProxySelector.of(null)) // bypass system HTTP proxy for LAN/Tailscale P2P
-        .connectTimeout(java.time.Duration.ofMillis(P2pPathDecision.ProbeConnectTimeout.toMillis))
-        .build()
+    HttpFaces.sttpSync(
+      HttpPolicy("p2p-short-connect", P2pPathDecision.ProbeConnectTimeout, HttpProxyFace.Bypass, version = None)
     )
 
   private def backendFor(budget: P2pPathDecision.ProbeBudget): sttp.client4.SyncBackend =
@@ -2338,12 +2339,20 @@ class RemoteExecutor(
           // ① 档不可用且（② 恒不可用）⇒ 零成本 relay 决策：**不探测、不拨号**。
           routeLog.as(
             P2pReachability
-              .Decision(None, probed = 0, probeMs = 0L, negativeHit = false, probeFailed = false, skipReason = "plan-empty")
+              .Decision(
+                None,
+                probed = 0,
+                probeMs = 0L,
+                negativeHit = false,
+                probeFailed = false,
+                skipReason = "plan-empty"
+              )
           )
         else if reachLedger.shouldSkip(peer.deviceId, addressKey, now) && !reachLedger
-            .dueForReprobe(peer.deviceId, addressKey, now) then
+            .dueForReprobe(peer.deviceId, addressKey, now)
+        then
           val left = reachLedger.negativeRemainingMs(peer.deviceId, addressKey, now).getOrElse(0L)
-          routeLog *> IO(reachLedger.noteSkip()) *> logger.info(
+          routeLog *> IO(reachLedger.noteSkip(peer.deviceId, addressKey, left)) *> logger.info(
             s"[p2p-probe] device=${peer.deviceName} decision=relay (negative cache, ${left}ms left, 0ms paid)"
           ) *>
             IO.pure(
@@ -2745,7 +2754,16 @@ class RemoteExecutor(
     kind: String = "",
     relaySkipReason: String = ""
   ): IO[Either[String, String]] =
-    auditDispatch(peer, toolName, params, projectRoot, "relay", kind, attempted = Some(false), skipReason = relaySkipReason) *>
+    auditDispatch(
+      peer,
+      toolName,
+      params,
+      projectRoot,
+      "relay",
+      kind,
+      attempted = Some(false),
+      skipReason = relaySkipReason
+    ) *>
       client.relayExec(peer.deviceId, toolName, params)
 
   // ---- BUG 4: Relay cold-start retry ----

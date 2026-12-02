@@ -1085,7 +1085,7 @@ class WebSocketRoutes(
     StaticRoutes.uploadsRoutes(
       tokenRef,
       sessions
-    ) <+> StaticRoutes.jsRoutes <+> StaticRoutes.assetsRoutes <+> NfFileRoutes.nfFileRoutes(
+    ) <+> StaticRoutes.jsRoutes <+> StaticRoutes.assetsRoutes <+> StaticRoutes.staticManifestRoutes <+> NfFileRoutes.nfFileRoutes(
       nfTicketStore,
       nfPathPolicy
     ) <+> NfFileRoutes.nfTicketRoutes(
@@ -1132,28 +1132,24 @@ class WebSocketRoutes(
                   id => IO(nebflow.core.browser.BrowserSessions.takeoverRegistry.finish(id)).void,
                   id => AskHostLedger.recordTakeoverStreamFailure(id),
                   (id, session) =>
-                    AskHostLedger.requestState(id).flatMap { current =>
-                      AskHostLedger
-                        .finishTakeover(id, session, nebflow.core.browser.BrowserSessions.takeoverRegistry)
-                        .flatMap { result =>
-                          if result == AskHostLedger.TakeoverFinish.LateClaimed then
-                            current.traverse_ { s =>
-                              val ctx =
-                                ToolContext(projectRoot = os.pwd.toString, sharedResources = Some(sharedResources))
-                              AskHostReplyTool
-                                .deliverLateReply(
-                                  sharedResources,
-                                  ctx,
-                                  s.pending,
-                                  id,
-                                  AskHostLedger.TimeoutOutcome,
-                                  AskHostLedger.TakeoverDecision
-                                )
-                                .void
-                            }
-                          else IO.unit
-                        }
-                    },
+                    // BU P2 支3（2026-12-02）：认领后的迟答一律走 outbox 排空单点——认领行
+                    // 内嵌 decision 载荷（认领＝入箱原子写），排空三判在 drain（已投递幂等
+                    // 结箱/未投递投递成功才结箱/Left 留箱由启动扫重投）。直接调
+                    // deliverLateReply 的旧路废弃（认领后投递前崩溃丢通知＋与 root 常规
+                    // 迟答并发双投两处声明局限由 outbox 化闭环）。
+                    AskHostLedger
+                      .finishTakeover(id, session, nebflow.core.browser.BrowserSessions.takeoverRegistry)
+                      .flatMap { result =>
+                        if result == AskHostLedger.TakeoverFinish.LateClaimed then
+                          AskHostReplyTool
+                            .drainOutboxedTakeoverReply(
+                              sharedResources,
+                              ToolContext(projectRoot = os.pwd.toString, sharedResources = Some(sharedResources)),
+                              id
+                            )
+                            .void
+                        else IO.unit
+                      },
                   send,
                   5.seconds,
                   (msg, error) => logger.warn(s"$msg: ${error.getMessage}")
@@ -1411,18 +1407,19 @@ class WebSocketRoutes(
                                             callback => page.subscribe("Page.screencastFrame")(callback)
                                           )
                                         )
-                                      }.attempt.flatMap {
-                                        case Left(_) =>
-                                          send(
-                                            Json.obj(
-                                              "type" -> "status".asJson,
-                                              "error" -> "画面流启动失败；可稍后从面板重开围观".asJson
+                                      }.attempt
+                                        .flatMap {
+                                          case Left(_) =>
+                                            send(
+                                              Json.obj(
+                                                "type" -> "status".asJson,
+                                                "error" -> "画面流启动失败；可稍后从面板重开围观".asJson
+                                              )
                                             )
-                                          )
-                                        case Right(sub) =>
-                                          subRef.set(Some(sub)) *> started.set(true) *>
-                                            send(Json.obj("type" -> "status".asJson, "ready" -> true.asJson))
-                                      }
+                                          case Right(sub) =>
+                                            subRef.set(Some(sub)) *> started.set(true) *>
+                                              send(Json.obj("type" -> "status".asJson, "ready" -> true.asJson))
+                                        }
                                     }
                             }
                           // A4 服务端半：input／elements 一律拒（围观的语义分界——不提供输入路径）
@@ -1447,20 +1444,21 @@ class WebSocketRoutes(
                         if sub.isFailed then
                           send(Json.obj("type" -> "status".asJson, "error" -> "画面流故障，围观已停止".asJson)) *>
                             IO(sub.close()).attempt.void *> subRef.set(None).as(None)
-                        else IO(sub.take()).map {
-                          case Some(data) =>
-                            Some(
-                              WebSocketFrame.Text(
-                                Json
-                                  .obj(
-                                    "type" -> "frame".asJson,
-                                    "frame" -> io.circe.parser.parse(data).getOrElse(Json.obj())
-                                  )
-                                  .noSpaces
+                        else
+                          IO(sub.take()).map {
+                            case Some(data) =>
+                              Some(
+                                WebSocketFrame.Text(
+                                  Json
+                                    .obj(
+                                      "type" -> "frame".asJson,
+                                      "frame" -> io.circe.parser.parse(data).getOrElse(Json.obj())
+                                    )
+                                    .noSpaces
+                                )
                               )
-                            )
-                          case None => None
-                        }
+                            case None => None
+                          }
                       case None => IO.pure(None)
                     }
                   }
@@ -1529,7 +1527,16 @@ class WebSocketRoutes(
                       // conn-event reject（linkdiag 第 1 阶段 2026-12-01）：升级被拒的机器可读行。
                       nebflow.shared.ConnectionEventLog.stateChange(
                         nebflow.shared.ConnectionEvent(
-                          "console", "in", wsIp, "-", -1, "reject", reason, "", -1L, -1L
+                          "console",
+                          "in",
+                          wsIp,
+                          "-",
+                          -1,
+                          "reject",
+                          reason,
+                          "",
+                          -1L,
+                          -1L
                         )
                       ) *>
                       TooManyRequests(
@@ -1774,7 +1781,8 @@ class WebSocketRoutes(
                                     else
                                       // 一行一签：代理名下在线会话取首个（多开会话的下一次点击按
                                       // 同序再取；viewer 侧一个 agent 会话只开一签，签数不随此漂）。
-                                      val ticket = browserWatchTickets.issue("watch", agentSessionId, sessionsOwned.head)
+                                      val ticket =
+                                        browserWatchTickets.issue("watch", agentSessionId, sessionsOwned.head)
                                       perConnJsonSend(
                                         Json.obj(
                                           "type" -> "browserWatchTicketResult".asJson,
@@ -1862,8 +1870,16 @@ class WebSocketRoutes(
                             // conn-event down：心跳判死（silentMs = 入向沉默毫秒）。
                             nebflow.shared.ConnectionEventLog.stateChange(
                               nebflow.shared.ConnectionEvent(
-                                "console", "in", wsIp, logConnId, -1, "down", "heartbeat-dead",
-                                s"$silentMs", -1L, -1L
+                                "console",
+                                "in",
+                                wsIp,
+                                logConnId,
+                                -1,
+                                "down",
+                                "heartbeat-dead",
+                                s"$silentMs",
+                                -1L,
+                                -1L
                               )
                             )
                       )
@@ -1871,7 +1887,16 @@ class WebSocketRoutes(
                         // conn-event up：控制台/网页会话建立（linkId=connId）。
                         nebflow.shared.ConnectionEventLog.stateChange(
                           nebflow.shared.ConnectionEvent(
-                            "console", "in", wsIp, logConnId, -1, "up", "open", "", -1L, -1L
+                            "console",
+                            "in",
+                            wsIp,
+                            logConnId,
+                            -1,
+                            "up",
+                            "open",
+                            "",
+                            -1L,
+                            -1L
                           )
                         )
                       // 控制台在用判据（工作过程中开新标签页批 2026-11-05）：连接建立
@@ -3788,7 +3813,9 @@ class WebSocketRoutes(
         if toolName.nonEmpty then
           sharedResources.sessionStore.appendUiMessages(
             sessionId,
-            List(UiMessage.AskPermission(toolName, summary, permInput, permDetail = permDetail, requestId = permRequestId))
+            List(
+              UiMessage.AskPermission(toolName, summary, permInput, permDetail = permDetail, requestId = permRequestId)
+            )
           )
         else IO.unit
 
@@ -4167,12 +4194,24 @@ object WebSocketRoutes:
    * ⇒ false——引擎不诚实投影的字段前端就不渲染钮）；`session` = 本行名下有在线
    * 浏览器会话（归属登记 ∩ 在线探测）；`takingOver` = 名下会话在场接管租约。
    * standalone 纯值，[[ActiveAgentsEntrySpec]] 可直接断言。
+   *
+   * 支3（2026-12-02）：`pendingRequest` = 名下浏览器会话的**在途**接管请求关联号
+   * （最旧优先；`AskHostLedger.pendingTakeoverId` 单点读数）——围观签「接入接管」
+   * 桥的在场判据（设计稿 §三：桥仅在途请求在场时渲染）。缺省 None = 旧调用方
+   * 逐字节兼容（JSON null = 前端 falsy 契约，桥不渲染）。
    */
-  final case class BrowserWatchRow(available: Boolean, session: Boolean, takingOver: Boolean):
+  final case class BrowserWatchRow(
+    available: Boolean,
+    session: Boolean,
+    takingOver: Boolean,
+    pendingRequest: Option[String] = scala.None
+  ):
+
     def json: Json = Json.obj(
       "available" -> available.asJson,
       "session" -> session.asJson,
-      "takingOver" -> takingOver.asJson
+      "takingOver" -> takingOver.asJson,
+      "pendingRequest" -> pendingRequest.asJson
     )
 
   object BrowserWatchRow:
@@ -4182,12 +4221,18 @@ object WebSocketRoutes:
     /**
      * 投影聚合单点（纯函数，可直接单测）：挂载读数 + 名下浏览器会话的
      * (在线, 接管中) 读数列表 → 行三态。三态判据相互独立、不互推。
+     * `pendingRequest` 由调用方按名下会话预算（缺省 None = 旧调用方逐字节兼容）。
      */
-    def of(mounted: Boolean, sessions: List[(Boolean, Boolean)]): BrowserWatchRow =
+    def of(
+      mounted: Boolean,
+      sessions: List[(Boolean, Boolean)],
+      pendingRequest: Option[String] = scala.None
+    ): BrowserWatchRow =
       BrowserWatchRow(
         available = mounted,
         session = sessions.exists(_._1),
-        takingOver = sessions.exists { case (live, taking) => live && taking }
+        takingOver = sessions.exists { case (live, taking) => live && taking },
+        pendingRequest = pendingRequest
       )
 
   /**

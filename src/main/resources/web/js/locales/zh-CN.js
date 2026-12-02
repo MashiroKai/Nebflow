@@ -412,7 +412,6 @@ export default {
   'contacts.alreadyFriends': '已是好友',
   'contacts.searchError': '搜索失败，请重试',
   'contacts.searchAuthError': '登录已失效，请重新登录',
-  'contacts.relogin': '重新登录',
   'contacts.neblinkOff': '设备互联未启用，暂无法使用好友功能',
   'contacts.listError': '好友列表加载失败',
   'contacts.requestsError': '好友请求加载失败',
@@ -657,89 +656,13 @@ export default {
   'messages.attachUnsupportedGroup': '群聊窗暂无附件发送入口（附件可正常接收与下载）',
   'messages.notFriendBlocked': '对方已不是你的好友，无法发送消息',
   'messages.loginRequired': '登录 {lowerBrand} 账号后使用消息与联系人',
-  'login.popupBlocked': '弹窗被拦截，请允许后重试',
-  'login.openPage': '打开登录页',
-  // 登录卡社交一键批（2026-10-15）：卡面选择键文案（provider 官方名不译；
-  // 「其他方式」= 弹出壳内的统一账号登录，邮箱/用户名等并列——mail 次选）。
-  'login.social.github': '使用 GitHub 登录',
-  'login.social.google': '使用 Google 登录',
-  'login.social.other': '使用邮箱或其他方式登录',
-  // 登录入口 / 登录面板（2026-09-16 登录入口批）：面板文案此前是 activityBar.js
-  // 注入样式一族的硬编码中文字面量，本批整体搬进 i18n（zh/en 成对，禁死键）。
-  'login.title': '登录 {lowerBrand}，连接你的其他设备',
-  // 登录卡 v3 单键面（mobile-mockup-375 v3④）：官方横排 lockup + 单键制。
-  'login.unifiedPrimary': '登录 {lowerBrand} 账号',
-  'login.connectTitle': '连接你的其他设备',
-  'login.connectHint': '登录后此设备与账号下其他设备互联',
-  'login.authNote': '将打开浏览器完成认证；GitHub / Google 快捷登录在认证页内',
-  'login.starting': '正在启动登录…',
-  'login.hintBrowser': '在浏览器中登录 {lowerBrand} 账号，此设备即与账号下的其他设备互联',
-  'login.reopenAuthPage': '重新打开登录页面',
-  'login.switchAccount': '使用其他账号登录',
-  'login.waitingPopupOpened': '已在新标签页打开登录页面，等待完成…',
-  'login.waiting': '等待登录完成…',
-  'login.retry': '重试',
-  'login.failed': '登录失败',
-  'login.success': '✓ 连接成功，设备已加入网络',
-  // 面板内可见的流程错文案（来源 = neblink.js 的 PKCE 失败路径；设备流文案随
-  // 该流程退役，#924）。
-  'login.startFailed': '启动登录失败',
-  'login.timeout': '登录超时，请重试',
-  'login.networkError': '网络错误：{msg}',
-  // 缺陷 A（2026-09-18 换号登录失败批）· 失败面**三段式**：
-  //   登录失败：<原因>。下一步：<动作>。诊断码：<code>
-  // `login.reason.*` / `login.action.*` 的 code 枚举与后端 `CredentialFailure`
-  // **逐字同源**（镜像漂移由 `CredentialDiagnosticsSpec` 钉住）；UI 只 `t()`，
-  // 后端串仅作老网关/未知码的兜底。文案纪律（判据 G2/G3）：**禁出现文件系统路径
-  // 或 Java 异常类名** —— 那些只进日志。
-  'login.failureLine': '登录失败：{reason}。下一步：{action}。',
-  'login.diagnosticCode': '诊断码：{code}',
-  // 本地凭据文件类（这六条才给「清理并重登」入口）
-  'login.reason.credential-missing': '本机还没有登录凭据',
-  'login.action.credential-missing': '点「登录」重新登录',
-  'login.reason.credential-unreadable': '本机凭据文件打不开（权限或占用）',
-  'login.action.credential-unreadable': '先退出其他 {lowerBrand} 实例再重试；仍失败则点「清理并重登」',
-  'login.reason.credential-undecodable': '本机凭据文件已损坏（已备份留档）',
-  'login.action.credential-undecodable': '点「登录」重建本机凭据（坏件已改名留档）',
-  'login.reason.credential-write-denied': '凭据写不进去（权限或占用）',
-  'login.action.credential-write-denied': '不要再反复点；先退出其他实例再重试，仍失败则点「清理并重登」',
-  'login.reason.credential-acl-not-applied': '凭据文件权限未收窄（安全隐患）',
-  'login.action.credential-acl-not-applied': '共享机器上请检查该文件权限；日志已记录',
-  'login.reason.credential-delete-denied': '本机凭据清理不掉（权限或占用）',
-  'login.action.credential-delete-denied': '先退出其他实例再试；仍失败请在停机后手工改名该文件留档',
-  // 其余登录腿（无本地文件可清 ⇒ 不给清理入口）
-  // coldstart DX 批②（2026-10-14）：出路文案带两种逃生口（--net staging / 显式放行开关）。
-  'login.reason.enroll-refused-isolated-home': '调试/隔离实例未放行生产网：登录被本地隔离护栏拒绝（非网络故障）',
-  'login.action.enroll-refused-isolated-home': '两种出路：① 用 staging 档重启调试实例（冷启动脚本加 --net staging，登录即入网 staging 网络）；② 确需进生产网时显式设 NEBFLOW_ALLOW_PROD_ENROLL=1 后重试',
-  'login.reason.server-no-device-token': '登录服务器没有发回设备凭据',
-  'login.action.server-no-device-token': '点「重试」；仍失败则「使用其他账号登录」',
-  'login.reason.token-exchange-failed': '与登录服务器交换令牌失败',
-  'login.action.token-exchange-failed': '点「重试」；仍失败则「使用其他账号登录」',
-  'login.reason.device-register-failed': '登录服务器设备注册失败',
-  'login.action.device-register-failed': '点「重试」；仍失败则「使用其他账号登录」',
-  // 单设备单账号批（机器指纹闸 409；码 = 服务端 wire reason 逐字同源）。
-  'login.reason.device_bound_other_account': '此设备已登录另一个账号：同一台设备同一时间只能登录一个账号',
-  'login.action.device_bound_other_account': '先在本机退出原账号（如原实例仍在本机运行），或到官网「设备管理」移除该设备后再登录',
-  'login.reason.device_already_logged_in': '此设备已有一个登录中的实例：同一台机器同一时间只能登录一个账号',
-  'login.action.device_already_logged_in': '在原有实例中退出登录后重试；隔离测试请使用测试账号',
-  'login.reason.callback-state-invalid': '登录回调校验失败（一次性校验码不匹配或已过期）',
-  'login.action.callback-state-invalid': '回到 {lowerBrand} 重新点「登录」',
-  'login.reason.provider-error': '登录被服务方拒绝或中断',
-  'login.action.provider-error': '重新点「登录」；必要时换一个账号',
-  'login.reason.service-unavailable': '{lowerBrand} 服务未初始化',
-  'login.action.service-unavailable': '重启 {lowerBrand} 后重新登录',
-  'login.reason.logto-not-configured': '登录服务未配置（缺少应用标识）',
-  'login.action.logto-not-configured': '检查 {lowerBrand} 的登录配置后重试',
-  // 账号归属闸三条（logout-login-recovery 批 2026-11-08，与后端 CredentialFailure 同码单源）。
-  'login.reason.account-switch-requires-logout': '本机的账号根属于另一个账号：同一台机器同一时间只能服务一个账号',
-  'login.action.account-switch-requires-logout': '先在本机退出当前账号，然后再登录新账号（退出登录不会删除本机账号数据）',
-  'login.reason.enroll-refused-no-account-root': '本机处于未登录层（还没有账号根）：登录服务已连通，但设备注册在这个状态下不可完成',
-  'login.action.enroll-refused-no-account-root': '本机账号数据不受影响；该状态需要账号根建立流程处理，当前版本暂未提供，请不要反复重试',
-  'login.reason.account-identity-missing': '登录服务没有返回账号身份：无法确认这台机器该归属哪个账号',
-  'login.action.account-identity-missing': '点「重试」重新登录；仍失败请附日志反馈',
-  'login.reason.login-failed': '登录过程中出现未分类的错误',
-  'login.action.login-failed': '点「重试」；仍失败请附日志反馈',
-  'messages.login': '登录',
+  // 登录架构落地批 A（2026-12-02 作者令）：控制台零登录 UI —— App 内登录卡整件退役，
+  // 登录一律跳官网账号页；`login.*` 全族（登录卡/三段式失败面文案，64 键）连同
+  // 7 个孤儿键（messages.login / contacts.relogin / plugins.relogin /
+  // settings.switchAccount / neblink.cleanupRelogin / social.scan.authExpired /
+  // externalOpen.err.credentialRequired）随卡对称删除，代码面零引用（grep 验证）。
+  // 后端 CredentialFailure 文案镜像改由 CLI/网关（wire error 串）承担，
+  // `CredentialDiagnosticsSpec` 的 R4 断言同步翻转。
   'messages.reconnecting': '连接已断开，正在重连…',
   'messages.networkError': '网络错误，请检查连接',
   'messages.inputPlaceholder': '发送消息',
@@ -806,9 +729,27 @@ export default {
   // 挂键不硬编码。openInCanvas 是动作钮；requestFrom 是卡头来源行前缀；pending /
   // timedOut 是状态行两态（timedOut 沿用围观签现状句逐字）。
   'takeover.openInCanvas': '在 Canvas 打开',
+  'takeover.openAndTakeover': '在 Canvas 打开并接入接管',
   'takeover.requestFrom': '接管请求',
   'takeover.pending': '等待中',
   'takeover.timedOut': '该请求已超时，agent 已恢复运行',
+  // BU watch-entry batch · branch 3 (2026-12-02, design §3): watch tab face.
+  // tabTitle = 签题（「浏览器围观 · <agent 短名>」）；statusWatching / statusTakingOver
+  // 是状态行两态（事实行，快照驱动）；bridge = 「接入接管」桥（仅在途请求在场渲染）；
+  // streamError = 连接腿失败的可读事实。
+  'browserWatch.tabTitle': '浏览器围观 · {name}',
+  'browserWatch.statusWatching': '围观中',
+  'browserWatch.statusTakingOver': '接管中',
+  'browserWatch.bridge': '接入接管',
+  'browserWatch.streamError': '画面流启动失败；可稍后从面板重开围观',
+  'browserWatch.statusRestartGap': '画面断开：引擎重启，围观票与订阅已失效——请回面板重新打开围观',
+  // BU watch-entry batch · branch 2 (2026-12-02, design §2): panel row watch button.
+  // watchTip 三态 tooltip（无会话禁用态 / 正常 / 接管中）；watchTicketError = 索票
+  // 被引擎拒绝时的如实 toast（不伪装成签）。
+  'subagents.watchTip': '围观浏览器画面',
+  'subagents.watchTipIdle': '暂无活跃浏览器会话',
+  'subagents.watchTipTakingOver': '接管中——围观画面照常可开',
+  'subagents.watchTicketError': '围观未开启：{error}',
   // f1-send-queue（2026-10-19）：断线入队的待送达小标 tooltip + 队列溢出告警。
   'chat.pendingSend': '待送达 · 重连后自动补发',
   'input.queueOverflow': '消息队列已满（100 条）：最早的一条已丢弃',
@@ -969,6 +910,7 @@ export default {
   'subagents.clearTerminal': '清理已结束',
   'subagents.clearTerminalTip': '把已完成／已取消／失败的行从台账剪除（所有设备同步消失）；待恢复与置顶行保留',
   'subagents.indicatorTitle': '后台子智能体',
+  'subagents.cuActive': '正在操作电脑',
   'subagents.status.running': '进行中',
   // 显式等待停靠态（Waiting）：行状态位直显「停靠等待中」（legacy 快照无申报槽的
   // Waiting 行同词；申报 standby 的行走 standby 词）。
@@ -1580,7 +1522,6 @@ export default {
   'settings.avatarChangeUnavailable': '账号服务暂未提供头像上传接口，图片未上传。',
   'settings.profileSelf': '个人资料',
   'settings.profileClose': '关闭',
-  'settings.switchAccount': '切换账号',
   'settings.profileUsername': '用户名',
   'settings.profileNickname': '昵称',
   'settings.profileEmail': '邮箱',
@@ -1789,6 +1730,10 @@ export default {
   'chat.cancel': '取消',
   'chat.allow': '允许',
   'chat.deny': '拒绝',
+  // 写类确认卡（cu-write-card 批 2026-12-02 · 样张作者 01:58 认可）：
+  // 问句按动词派生；允许键「允许执行」——写类是系统级动作，泛「允许」不足说明批的是什么。
+  'chat.allowToolWrite': '允许这次桌面{action}吗？',
+  'chat.allowExecute': '允许执行',
   // cardguard（作者裁定 2026-09-17 · #687①）：含卡片哨兵的工具结果不再以 <pre>
   // 兜底渲染原文 ⇒ 走卡片路径，提取失败时显示本占位（🔴 原文不进 DOM）。
   'chat.toolCardUnavailable': '卡片内容不可用（未渲染原始数据）',
@@ -1807,6 +1752,7 @@ export default {
   // pop-upgrade 批(2026-10-03):Pop 工件面(叠卡/文件卡片)文案
   'chat.popExpand': '展开 {n}',
   'chat.popCollapse': '收起',
+  'chat.viewLargeImage': '查看大图',
   'chat.popOpenCanvas': '在看板打开',
   'chat.popFailed': '{n} 个路径未能显示',
   // 媒体加载失败的占位说明行（缺陷 D 修复，2026-10-03）：Pop 行里的图片/视频加载失败
@@ -1819,6 +1765,22 @@ export default {
   'perm.detail.realdiff.title': '文件实际 diff（弹卡当刻预演）',
   'perm.detail.realdiff.newFile': '新文件（全部为新增，共 {lines} 行）',
   'perm.detail.realdiff.unavailable': '无法预演文件实际 diff：',
+  // 写类卡事实位（cu-write-card 批）：摘要说明 / 门控行 / scope 行 / 卡尾宿主前置校验注。
+  // 键入/按键的值本体永不上卡（引擎 actionSummary 与前端兜底同规：只有计数）。
+  'perm.detail.write.summaryNote': '动作摘要（参数经凭据遮蔽；敏感值整段 ***，不上卡）',
+  'perm.detail.write.gateLabel': '写类门控 · 逐条确认',
+  'perm.detail.write.count': '本会话第 {n} 次 / 熔断上限 {limit} 次',
+  'perm.detail.write.action.type': '键入',
+  'perm.detail.write.action.click': '点击',
+  'perm.detail.write.action.key': '按键',
+  'perm.detail.write.action.scroll': '滚动',
+  'perm.detail.write.action.focus': '聚焦',
+  'perm.detail.write.timeoutNote': '{sec}s 未决自动拒绝',
+  'perm.detail.write.hostNote': '宿主名单命中永不弹卡直接拒绝',
+  'perm.detail.write.footNote': '⚠ 目标窗口由宿主名单前置校验；命中密码框 / 支付 / 系统设置禁区时本卡不会出现，动作直接拒绝并落账。',
+  'perm.detail.write.chars': '（{n} 字符 · 摘要脱敏）',
+  'perm.detail.write.keys': '（{n} 键 · 摘要脱敏）',
+  'perm.detail.write.focusLine': '窗口内当前焦点控件',
   'chat.permUpgradeAutoEdits': '允许并切换到编辑放行',
   'chat.permUpgradeAutoEditsDesc': '全局档位改为编辑放行：所有会话生效，重启后仍生效',
   'chat.permUpgradeAutoAll': '允许并切换到全部放行',
@@ -2423,6 +2385,12 @@ export default {
   // 离线 / 取不到 / 凭据判定拒绝 / 类型不支持 / 超时不再同貌，也不再有空白页。
   'canvas.loadOffline': '网络不可用（离线），无法取到文件。',
   'canvas.loadDenied': '无权读取该文件（凭据判定拒绝）。',
+  // canvas-relay-recover 批 2026-12-02：中继门拒（401/403+JSON+无 X-Nf-Reason）的
+  // 等待字样——乐观打开腿接静默重座伞的在途窗显示，不再让中继面失败冒「凭据判定拒绝」。
+  'canvas.loadRelayGateWait': '连接过期，正在重连…',
+  // canvas-relay-recover 批 2026-12-02：中继门拒的重座失败终态文案——先提示可行动作
+  // （刷新页面会重走登录腿静默重铸），不再写「凭据判定拒绝」（该形状判定从未发生）。
+  'canvas.loadRelayGate': '连接已过期，请刷新页面',
   'canvas.loadNotFound': '文件不存在或已被清理。',
   'canvas.loadTimeout': '取数超时，请重试。',
   'canvas.loadCancelled': '已取消。',
@@ -2642,9 +2610,6 @@ export default {
   'neblink.reachDirect': 'P2P 直连已建立',
   'neblink.reachRelay': '可经服务器中继',
   'neblink.reachServerOnly': '在线——暂无直连通道',
-  // 「清理并重登」入口（缺陷 A，2026-09-18）：**保留** —— activityBar 登录失败面仍用
-  // （`#login-cleanup` → `openEndSessionHandoff(true)`）。
-  'neblink.cleanupRelogin': '清理并重登',
   // 账户卡的 `neblink.loggedOutHint` / `neblink.statusDegraded` /
   // `neblink.signedOutElsewhere(提示)` / `neblink.pairing` / `neblink.loggedInAs` /
   // `settings.account` 七键随「登录账号」账户卡整件退役（2026-11-18 作者令）：卡片没了，
@@ -2917,14 +2882,7 @@ export default {
   'canvas.largeTextGoToLine': '跳转到行',
   // === 文档图谱（wiki-graph 控制面迁左栏批，2026-10-21 作者令：canvas 只留
   // 图谱本体+悬停 tooltip；左栏控制面 = 搜索框+目录 chips+详情卡+断链清单+统计行）===
-  'wiki.tabTitle': '文档图谱',
-  'wiki.searchPlaceholder': '搜索标题或路径',
-  'wiki.remoteDevice': '位于设备：{device}',
   'wiki.remoteFetchFailed': '无法从远端设备取回该文档',
-  'wiki.openGraphForDoc': '在图谱中打开',
-  'wiki.notInVault': '该文件不在任何项目文档库（<workspace>/docs）内',
-  'wiki.graphUnavailable': '文档图谱不可用',
-  'wiki.kindAttachment': '附件',
   'wiki.unresolved': '未解析的引用——所有项目文档库中都没有这个名字的文档',
   'wiki.backlinks': '反向链接',
   'termPreview.loading': '加载中',
@@ -2939,33 +2897,6 @@ export default {
   // 「本文引用的词条 + 它所在的文档」折叠小节；{n} = 词条条数。
   'wiki.termIndexCount': '词条索引（{n}）',
   'wiki.backToSource': '返回原文档',
-  // 左栏控制面（搜索/chips/详情卡/断链清单/统计行）
-  'wiki.chipAll': '全部',
-  'wiki.chipRoot': '根目录',
-  'wiki.infoDocs': '{docs} 篇文档 · {links} 条引用 · ',
-  'wiki.infoUnresolved': '{n} 条未解析',
-  'wiki.inputHint': '滚轮/捏合 = 缩放（光标锚点）· 中键拖拽·触控板滚动·左键拖空白 = 平移',
-  'wiki.detailEmpty': '在图谱中单击一个节点，这里显示它的详情。',
-  'wiki.brokenTitle': '断链清单',
-  'wiki.brokenVault': '「{project}」还没有可读的文档库——在工作区建 docs 目录并写入 markdown 即可。',
-  'wiki.brokenProject': '「{project}」文档库不可读：{error}',
-  'wiki.tipDegree': '被引 {in} · 引出 {out}',
-  'wiki.tipJump': '点击跳转并高亮该段',
-  'wiki.noSummary': '（无摘要——首段即标题或列表）',
-  'wiki.secToc': '目录',
-  'wiki.secOut': '引出',
-  'wiki.secIn': '被引',
-  'wiki.emptyOut': '无出链',
-  'wiki.emptyIn': '无入链',
-  'wiki.openDoc': '打开文档',
-  'wiki.closePreview': '关闭详情',
-  'wiki.badgeDevice': '设备：{device}',
-  'wiki.allProjects': '全部项目',
-  'wiki.kindVault': '子图谱',
-  'wiki.vaultDocCount': '{n} 篇文档',
-  'wiki.vaultBlurb': '项目下的子项目知识库——进入查看它自己的文档图谱。',
-  'wiki.enterVault': '进入子图谱',
-  'wiki.crossVault': '{n} 条跨库引用',
   'find.placeholder': '在文件内查找',
   'find.previous': '上一处（Shift+Enter）',
   'find.next': '下一处（Enter）',
@@ -3147,7 +3078,6 @@ export default {
   'plugins.loading': '加载中...',
   'plugins.loadFailed': '插件清单加载失败：{error}',
   'plugins.authRequired': '未登录 · 需注册 — 登录后使用插件面板',
-  'plugins.relogin': '登录',
   'plugins.builtinBadge': '内置',
   'plugins.builtinTitle': '内置 agent：定义在代码中（BuiltinAgents），面板只读',
   'plugins.detail': '详情',
@@ -3408,9 +3338,6 @@ export default {
   'social.weixinIlink.scan.confirmed': '手机已确认，正在写入凭据…',
   'social.weixinIlink.scan.done': '机器人已登录，凭据已写入',
   'social.weixinIlink.scan.failed': '扫码绑定失败：{reason}',
-  // scan-bind 403 族收口（2026-10-22）：401/403 不再误报 'io'，改说登录过期
-  // （sessionGate 横幅 + 自愈 reload 随后接管）。
-  'social.scan.authExpired': '登录已过期，正在重新进入控制台…',
   'social.weixinIlink.scan.userCode': '确认码：{code}',
   'social.weixinIlink.scan.qrFallback': '若二维码未显示，请在手机上打开此链接：',
   'social.weixinIlink.archive.action': '解除绑定',
@@ -3477,7 +3404,8 @@ export default {
   'secrets.description': '说明',
   'secrets.descriptionPlaceholder': '这个凭据是干什么用的？（可查询，值无关）',
   'secrets.tags': '标签',
-  'secrets.tagsPlaceholder': '关键词标签，逗号分隔，例如 cloud, deploy',
+  'secrets.tagsPlaceholder': '输入标签后回车或逗号添加，例如 cloud, deploy',
+  'secrets.removeTag': '删除标签 {tag}',
   'secrets.path': '存放路径',
   'secrets.count': '共 {n} 个密钥',
   'secrets.countFiltered': '筛出 {n} / {total} 个密钥',
@@ -3772,7 +3700,6 @@ export default {
   'externalOpen.failed': '没能打开：{msg}',
   'externalOpen.err.credentialPath': '这是凭据位置或凭据形态的文件（~/.ssh、~/.aws、secrets 子树、auth.json、*.pem 等）——本入口一律拒绝。',
   'externalOpen.err.credentialHardlink': '这个文件与凭据文件是同一个 inode（硬链接），本入口拒绝。',
-  'externalOpen.err.credentialRequired': '登录状态已失效，请重新登录后再试。',
   'externalOpen.err.privateAddress': '这个链接指向本机 / 私网 / 链路本地 / 元数据地址，出于安全考虑拒绝拉取。',
   'externalOpen.err.scheme': '只允许 http 与 https 链接。',
   'externalOpen.err.host': '这个链接没有可用的主机名。',

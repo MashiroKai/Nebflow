@@ -141,6 +141,21 @@ export function renderProgressPane(paneEl, label) {
   };
 }
 
+/**
+ * 在飞占位的字样改写（canvas-relay-recover 批 2026-12-02）：乐观打开腿接中继门
+ * 静默重座伞后，等待窗里把占位标签从「正在打开…」换成「连接过期，正在重连…」
+ * （键 `canvas.loadRelayGateWait`）。只改既有 `.nf-progress-label` 的 textContent
+ * ——零新增 DOM 形态、零样式（文案口径）。占位已不在场（真容/失败面已挂）⇒
+ * no-op，幂等。
+ * @param {HTMLElement|null|undefined} paneEl
+ * @param {string} text
+ */
+export function relabelProgressPane(paneEl, text) {
+  if (!paneEl || !paneEl.querySelector) return;
+  const label = paneEl.querySelector(`:scope > [${PROGRESS_ATTR}] .nf-progress-label`);
+  if (label) label.textContent = text;
+}
+
 /** 可读失败原因（pop-optimistic-canvas 批）：把取数腿的失败**分型**成一句话，
  *  让「离线 / 取不到 / 凭据判定拒绝 / 类型不支持 / 超时」在占位里各不相同 ——
  *  修前只有一句 `Failed to open (HTTP 403)`，离线与凭据拒绝同貌。
@@ -155,12 +170,17 @@ export function renderProgressPane(paneEl, label) {
  *  @param {''|'timeout'|'user'} abortReason
  *  @returns {string} */
 export function describeLoadFailure(err, abortReason) {
-  const e = /** @type {{ name?: string, message?: string, status?: number, nfReason?: string }} */ (err || {});
+  const e = /** @type {{ name?: string, message?: string, status?: number, nfReason?: string, relayGate?: boolean }} */ (err || {});
   if (abortReason === 'timeout') return t('canvas.loadTimeout');
   if (abortReason === 'user') return t('canvas.loadCancelled');
   if (e.name === 'AbortError') return t('canvas.loadCancelled');
   if (e.status === 404) return t('canvas.loadNotFound');
   if (e.status === 401 || e.status === 403) {
+    // 中继门拒分流（canvas-relay-recover 批 2026-12-02）：relayGate 形状（401/403 +
+    // JSON 体 + 无 X-Nf-Reason，判据与 nfFileCache.js 同形）= 中继平面会话过期，
+    // **判定根本没有发生**——沿用「凭据判定拒绝」是把审判者写错（取证批 2026-12-02
+    // 11:22 诊断缺陷面③）。引擎判定拒（带 X-Nf-Reason）保持原文案 + reason 后缀。
+    if (e.relayGate === true) return t('canvas.loadRelayGate');
     return e.nfReason ? `${t('canvas.loadDenied')} (${e.nfReason})` : t('canvas.loadDenied');
   }
   if (e.status === 429 || e.status === 503) return `${t('canvas.loadBusy')} (HTTP ${e.status})`;

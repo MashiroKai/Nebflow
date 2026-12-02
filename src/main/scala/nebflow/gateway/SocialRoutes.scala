@@ -823,6 +823,7 @@ private[gateway] object SocialRoutes:
                             else if code == AttachUploadId.ErrorCode then Status.BadRequest
                             else if code == "attach_too_large" then Status.PayloadTooLarge
                             else if code == "empty_file" || code == "invalid_attachment" then Status.UnprocessableEntity
+                            else if code == "disk_watermark_low" then Status.InsufficientStorage
                             else if code == "forbidden" then Status.Forbidden
                             else if code == "not_logged_in" then Status.Forbidden
                             else if code == "attachment_unsupported" then Status.NotImplemented

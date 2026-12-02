@@ -574,7 +574,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         // 动态工具装载开关快照（browser-tools-wire-grant 批 2026-12-02）：本请求
         // 装配内两处工具计划评估共用一次读盘——键 `dynload.*`（默认全 true：
         // 静态授予上 wire + 通告护栏 + 腿能力闸；全 false = 旧 ExecutionGate 行为）。
-        val dynCfg = nebflow.llm.DynamicToolLoadConfig.snapshot()
+        val dynCfg = nebflow.core.DynamicToolLoadConfig.snapshot()
         // Phase-aware compaction: Compact turn disables tools (existing behavior).
         val isCompactTurn = state.pendingCompaction.exists(_.phase == CompactionPhase.Compact)
         val isAskTurn = state.askMode.isDefined
@@ -771,7 +771,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               yield MountedProjectList.renderLinesWithDevice(rts.map { rt =>
                 val raw = ProjectStore.effectiveDevice(rt.project)
                 val display =
-                  if ProjectStore.displayDevice(raw, rosterNames.get) == "local" then ""
+                  if ProjectStore.isLocalDevice(rt.project) then ""
                   else ProjectStore.displayDevice(raw, rosterNames.get)
                 (rt.project.name, display, rt.project.description)
               })
@@ -2350,7 +2350,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               // 宿主永拒 → 禁区（管理面/凭据形状）→ 只读禁区探针（密码框）→ 熔断；
               // 全过 ⇒ Ask（最高审确认卡），任一命中 ⇒ Deny（先于卡拒绝并落账）。
               if nebflow.core.desktop.DesktopWriteGate.isWriteVerb(call.name) then
-                desktopWritePreCardDecision(call, sessionId, toolContext)
+                desktopWritePreCardDecision(
+                  call,
+                  sessionId,
+                  toolContext,
+                  safetyAutoAll = mode == nebflow.core.SafetyMode.AutoAll
+                )
               else
                 IO.pure(
                   if ToolReversibility.isReversible(call.name, call.input, mode) then PermissionDecision.Allow
@@ -2377,7 +2382,13 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
    * cu-write-gate 批 · 写类审计行单点（卡前拒绝 / 卡超时 / 卡拒绝 / 执行成败共用）。
    * JSONL（events/desktop-write.jsonl）+ nebflow.audit 人读行，双面 best-effort。
    */
-  private def writeDenyRow(call: ToolCall, toolCtx: ToolContext, sessionId: String, result: String, code: String): IO[Unit] =
+  private def writeDenyRow(
+    call: ToolCall,
+    toolCtx: ToolContext,
+    sessionId: String,
+    result: String,
+    code: String
+  ): IO[Unit] =
     val verb = call.name
     val input = call.input
     val snap = nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.snapshot(sessionId)
@@ -2413,52 +2424,22 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
   private def desktopWritePreCardDecision(
     call: ToolCall,
     sessionId: String,
-    toolContext: ToolContext
+    toolContext: ToolContext,
+    safetyAutoAll: Boolean = false
   ): IO[PermissionDecision] =
     val verb = call.name
     val input = call.input
     def writeRow(result: String, code: String): IO[Unit] = writeDenyRow(call, toolContext, sessionId, result, code)
-
     def denyAudit(code: String): IO[Unit] = writeDenyRow(call, toolContext, sessionId, "denied", code)
 
     val callerOk = nebflow.core.desktop.DesktopPolicy.callerAllowed(toolContext.isNebulaRoot, toolContext.sessionId)
-    nebflow.core.desktop.DesktopWriteGate.writeEnabled.flatMap { switchOn =>
-      nebflow.core.desktop.DesktopWriteGate.staticCheck(callerOk, switchOn, verb, input) match
-        case nebflow.core.desktop.DesktopWriteGate.StaticDecision.Deny(code, message) =>
-          denyAudit(code).as(PermissionDecision.Deny(s"$verb: $message"))
-        case nebflow.core.desktop.DesktopWriteGate.StaticDecision.NeedRuntimeProbe =>
-          nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.blockedCode(sessionId) match
-            case Some(code) =>
-              val msg = code match
-                case nebflow.core.desktop.DesktopWriteGate.CodeBreakerPaused =>
-                  s"写类熔断：本会话连续失败 ${nebflow.core.desktop.DesktopWriteGate.ConsecutiveFailureLimit} 次，暂停 ${nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.pauseRemainingSec(sessionId)}s（连败停 10 分钟）。"
-                case _ =>
-                  s"写类熔断：本会话已达执行上限 ${nebflow.core.desktop.DesktopWriteGate.SessionLimit} 次，写类全停（解锁需作者侧操作）。"
-              denyAudit(code).as(PermissionDecision.Deny(s"$verb: $msg"))
-            case None =>
-              val spec = nebflow.core.desktop.DesktopWrite.TargetSpec.fromInput(verb, input)
-              nebflow.core.desktop.DesktopWrite.executor.probeForbidden(spec).flatMap {
-                case None =>
-                  nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.recordFailure(sessionId)
-                  denyAudit(nebflow.core.desktop.DesktopWriteGate.CodeTargetMissing).as(
-                    PermissionDecision.Deny(
-                      s"$verb: 目标窗口不存在（app/window 无法解析到可见窗口）——已落账并计一次连败（2 次连败将暂停写类 10 分钟）。"
-                    )
-                  )
-                case Some((info, hit)) if nebflow.core.desktop.DesktopPolicy.isHostName(info.title) =>
-                  denyAudit(nebflow.core.desktop.DesktopPolicy.HostProtectedCode).as(
-                    PermissionDecision.Deny(
-                      s"$verb: ${nebflow.core.desktop.DesktopPolicy.HostProtectedCode} — 解析后的窗口标题命中宿主名单（fail-closed），卡之前直接拒绝。"
-                    )
-                  )
-                case Some((info, hit)) =>
-                  nebflow.core.desktop.DesktopWriteGate.runtimeCheck(hit) match
-                    case Some((code, message)) =>
-                      denyAudit(code).as(PermissionDecision.Deny(s"$verb: $message"))
-                    case None =>
-                      // 卡前审计：result=ask（通过预检，进入逐条确认卡）。
-                      writeRow("ask", "CARD") *> IO.pure(PermissionDecision.Ask)
-              }
+    nebflow.core.desktop.DesktopWriteGate.preCardDecision(callerOk, verb, input, sessionId, safetyAutoAll).flatMap {
+      case nebflow.core.desktop.DesktopWriteGate.PreCardOutcome.Allow(code) =>
+        writeRow("allow-all", code) *> IO.pure(PermissionDecision.Allow)
+      case nebflow.core.desktop.DesktopWriteGate.PreCardOutcome.Ask =>
+        writeRow("ask", "CARD") *> IO.pure(PermissionDecision.Ask)
+      case nebflow.core.desktop.DesktopWriteGate.PreCardOutcome.Deny(code, message) =>
+        denyAudit(code).as(PermissionDecision.Deny(s"$verb: $message"))
     }
 
   end desktopWritePreCardDecision
@@ -2527,8 +2508,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               // cu-write-gate 批：写类动词卡面带 write 扩展字段（第 N 次/熔断上限/120s/scope）。
               val isWriteVerb = nebflow.core.desktop.DesktopWriteGate.isWriteVerb(call.name)
               val writeExtra =
-                if isWriteVerb then
-                  Some(nebflow.core.desktop.DesktopWriteGate.cardExtra(state.sessionId.getOrElse("")))
+                if isWriteVerb then Some(nebflow.core.desktop.DesktopWriteGate.cardExtra(state.sessionId.getOrElse("")))
                 else None
               val permDetail =
                 detail.build(
@@ -2626,12 +2606,18 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                     auditTimeout *> logToolStructured(call, toolCtx, r).as(r)
                   case AgentCore.PermissionWaitOutcome.Answered(approved) =>
                     if approved then executeTool(call, toolCtx)
-                    else {
+                    else
                       // cu-write-gate 批：写类用户拒绝 → 落账 + 计入连败（拒绝回环熔断）。
                       val writeAudit: IO[Unit] =
                         if isWriteVerb then
                           val sid = state.sessionId.getOrElse("")
-                          writeDenyRow(call, toolCtx, sid, "denied", nebflow.core.desktop.DesktopWriteGate.CodeDenied) *>
+                          writeDenyRow(
+                            call,
+                            toolCtx,
+                            sid,
+                            "denied",
+                            nebflow.core.desktop.DesktopWriteGate.CodeDenied
+                          ) *>
                             IO(nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.recordFailure(sid))
                         else IO.unit
                       // #12 劝停（用户 2026-08-20 批准）：第 ≥2 次用户拒绝时注入
@@ -2647,7 +2633,6 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                           val r = ToolExecResult(AgentCore.denialMessage(call.name, n), isError = true)
                           logToolStructured(call, toolCtx, r).as(r)
                         }
-                    }
               yield result
               end for
             }
@@ -3589,7 +3574,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     /** 双模式批：delegate 会话生效执行形态（None = 总闸关/未判定）。 */
     delegateMode: Option[String] = None,
     /** browser-tools-wire-grant 批：dynload 开关快照（缺省 = 读盘；测试显式传）。 */
-    dynCfg: nebflow.llm.DynamicToolLoadConfig.Snapshot = nebflow.llm.DynamicToolLoadConfig.snapshot(),
+    dynCfg: nebflow.core.DynamicToolLoadConfig.Snapshot = nebflow.core.DynamicToolLoadConfig.snapshot(),
     /** dynload-layer2 批：所属会话 id（透传 buildToolPlan；None = 旧形态）。 */
     sessionId: Option[String] = None
   ): Option[List[ToolDefinition]] =
@@ -3645,7 +3630,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     /** 双模式批：delegate 会话生效执行形态（None = 总闸关/未判定）。 */
     delegateMode: Option[String] = None,
     /** browser-tools-wire-grant 批：dynload 开关快照（缺省 = 读盘；测试显式传）。 */
-    dynCfg: nebflow.llm.DynamicToolLoadConfig.Snapshot = nebflow.llm.DynamicToolLoadConfig.snapshot(),
+    dynCfg: nebflow.core.DynamicToolLoadConfig.Snapshot = nebflow.core.DynamicToolLoadConfig.snapshot(),
     /** dynload-layer2 批：所属会话 id（观测面 / 第二层挂载账本判据；None = 旧形态）。 */
     sessionId: Option[String] = None
   ): nebflow.llm.DynamicToolLoad.Plan =
@@ -3700,10 +3685,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       nebflow.core.plugin.DynLoadObservation.observeSessionMounts(sid, agentDef.pluginMcpServers)
     )
     // browser-tools-wire-grant 批（2026-12-02）：①静态授予——`dynload.wireGrant.enabled`
-    //（默认 true）开时非 Deferred 白名单腿判 StaticWire，动态工具从会话起始进请求
+    // （默认 true）开时非 Deferred 白名单腿判 StaticWire，动态工具从会话起始进请求
     // tools 数组（spawn 即带插件 ⇒ 每请求 wire 恒同 ⇒ 前缀从头稳定）；③腿能力闸——
     // `dynload.legCapabilityGate.enabled`（默认 true）在 ExecutionGate 档关通告面
-    //（该腿发不出未声明工具名，通告只会诱发占位循环——2026-12-01 两 delegate 实证），
+    // （该腿发不出未声明工具名，通告只会诱发占位循环——2026-12-01 两 delegate 实证），
     // 抑制时本方法补一条如实登记日志（不许静默降级，同「缺通告 = 装载不可用」先例）。
     val mode = nebflow.llm.ToolLoadMode.forModel(agentDef.model.flatMap(_.preferred), dynCfg.wireGrant)
     val plan =
