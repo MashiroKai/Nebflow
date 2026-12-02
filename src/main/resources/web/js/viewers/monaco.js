@@ -43,8 +43,19 @@ async function viewMonaco(pane, ctx) {
 
   // wiki-graph batch: floating in-file find toggle (opens Monaco's own find
   // widget; right:16px — the code viewer has no source toggle to stack with).
-  const { addFindToggle } = await import('./shared.js');
+  const { addFindToggle, observeCanvasSafeArea } = await import('./shared.js');
   addFindToggle(pane, 16);
+
+  // 统一安全区消费（canvas-safe-area）：Monaco 以原生 padding.{top,bottom} 让出
+  // 顶部悬浮条与底部工具条，初态首行/末行不遮挡，滚动时代码仍从悬浮按钮下方穿过。
+  const stopSafeArea = observeCanvasSafeArea(pane, ({ top, bottom }) => {
+    try {
+      handle.editor.updateOptions({
+        padding: { top: Math.max(12, top), bottom: Math.max(12, bottom) },
+      });
+    } catch { /* editor disposed */ }
+  });
+  /** @type {any} */ (pane)._nfStopMonacoSafeArea = stopSafeArea;
 
   // If this pane is already active (just opened), set as active editor
   if (pane.classList.contains('active')) {
