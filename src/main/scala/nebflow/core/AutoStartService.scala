@@ -357,7 +357,7 @@ X-GNOME-Autostart-enabled=true
     // 拉起入口去版本化：优先 launcher 形态（winsort 永远最新）；launcher 解析不出
     // （dev/sbt 形态等）回退 jar 形态（自检面 stand autostart audit 会照出「版本化
     // 登记」提示重登记）。
-    val launcherOpt = DetachedApply.resolveLauncher(sys.env, PathUtil.machineRoot.toString, isWindows = true)
+    val launcherOpt = nebflow.cli.DetachedApply.resolveLauncher(sys.env, PathUtil.machineRoot.toString, isWindows = true)
     val (cmd, formNote) = launcherOpt match
       case Some(l) =>
         (renderWindowsLauncherTaskCmd(l, autostartHome, autostartPort), "launcher form (winsort picks newest jar)")

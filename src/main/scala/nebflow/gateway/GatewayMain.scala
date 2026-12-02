@@ -1214,7 +1214,10 @@ object GatewayMain extends IOApp:
                                           val mismatched =
                                             high.exists(f => f.taskName == nebflow.core.RestartHelper.WinTaskName && f.message.contains("≠"))
                                           if mismatched then
-                                            IO.blocking(nebflow.core.AutoStartService.enable()).attempt.flatMap {
+                                            // enable() 本身已是 IO.blocking（AutoStartService.enable 的定义），
+                                            // 再包一层 IO.blocking 会得到 IO[IO[OpResult]]——.attempt 后
+                                            // Right 臂拿到的是 IO[OpResult]（编译错即此）。直接 .attempt。
+                                            nebflow.core.AutoStartService.enable().attempt.flatMap {
                                               case Right(res) if res.ok =>
                                                 logger.warn(s"[boot 对账] 登记与在役包失配 — 已自动重登记（launcher 形态，永远最新包）: ${res.message}").void
                                               case Right(_) => IO.unit
