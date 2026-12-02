@@ -1050,17 +1050,22 @@ final class NeblinkPresenceService(
     def handshakeAttempt(wsUri: String): (WebSocket, ConnSlot) =
       val slot = new ConnSlot
       val listener = new PresenceWsListener(this, peer, slot)
-      val client = HttpClient
-        .newBuilder()
-        .proxy(java.net.ProxySelector.of(null)) // bypass HTTP proxy for P2P
-        .connectTimeout(java.time.Duration.ofMillis(PresenceCandidateProbe.MaxConnectTimeoutMs)) // 黑洞候选的 TCP 建连不再无限在飞
-        .build()
-      val wsBuilder = client.newWebSocketBuilder()
-      // A1: our deviceId rides the handshake HEADER (primary carrier on every
-      // attempt — the compat retry below only ADDS the query carrier).
-      presenceHandshakeHeaders(id).foreach { case (k, v) => wsBuilder.header(k, v); () }
-      val ws = wsBuilder
-        .buildAsync(URI.create(wsUri), listener)
+      // 阶段 1 收编（2026-12-02）：HttpClient+WebSocketBuilder 构造进层
+      // （`HttpFaces.wsConnect`——P2P 直连 `of(null)`、建连超时 = MaxConnectTimeoutMs、
+      // version = None（JDK 缺省偏好，改前无 `.version()` 调用——逐字节保持））。
+      // 本类不再有任何拨号构造面；`.get` 逐拨 budget 超时纪律留腿。
+      val ws = nebflow.net.HttpFaces
+        .wsConnect(
+          nebflow.net.WsConnectRequest(
+            uri = URI.create(wsUri),
+            listener = listener,
+            // A1: our deviceId rides the handshake HEADER (primary carrier on every
+            // attempt — the compat retry below only ADDS the query carrier).
+            headers = presenceHandshakeHeaders(id),
+            connectTimeout = PresenceCandidateProbe.MaxConnectTimeoutMs.millis, // 黑洞候选的 TCP 建连不再无限在飞
+            version = None
+          )
+        )
         .get(budgetMs, TimeUnit.MILLISECONDS)
       (ws, slot)
     end handshakeAttempt

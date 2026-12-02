@@ -4,7 +4,7 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, parser}
-import nebflow.neblink.core.{OutboundHttpClients, Protocol, *}
+import nebflow.neblink.core.{Protocol, *}
 import nebflow.neblink.logto.LogtoTransport.Request
 
 import java.net.http.{HttpRequest, HttpResponse}
@@ -489,7 +489,7 @@ object LogtoPasswordFlow:
    */
   val jdkSend: Send = (req, cookieHeader) =>
     IO.blocking {
-      val client = OutboundHttpClients.client(OutboundHttpClients.Policy.Direct15s)
+      val client = nebflow.net.HttpFaces.httpClient(nebflow.net.HttpFaces.outboundDirect15s)
       val builder = HttpRequest
         .newBuilder()
         .uri(URI.create(req.url))

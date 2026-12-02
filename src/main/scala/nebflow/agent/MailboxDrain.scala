@@ -491,6 +491,13 @@ private[agent] object MailboxDrain:
             // 抑制判据见 `FreezeNotice.suppressRepeatedWaiting`——必须在注入面之前，
             // 否则照样冒泡（作者实证：15:29→16:14 每 4 分钟重发同一组 3 行）。
             (events, suppressedWaiting) <- nebflow.core.delegate.FreezeNotice.suppressRepeatedWaiting(collapsed0)
+            // 回收面（bg-lifecycle 批第 4 项 · 2026-12-02）：「同因只播一次」闸把重复/
+            // 已恢复族的 waiting 行丢出注入集（suppressRepeatedWaiting 的 out 至多留一条
+            // 合成行），而 unlink 只跟注入集 ⇒ 被丢行从此滞留 taken/，每拍重放再抑制
+            // （11-04/05 的 15 件 frozen 残件 27 天不散的机械来源）。被闸消费＝已被
+            // 消费：与注入集一并 unlink（幂等；引用判等——合成行是新对象不在 collapsed
+            // 内，天然不误清）。
+            _ <- unlinkConsumed(sid, collapsed0.filterNot(e => events.exists(_ eq e)))
             result <- injectIdleTurn(agentDef, resources, depth, parentRef, baseState, events)
           yield result
       }
@@ -540,6 +547,10 @@ private[agent] object MailboxDrain:
         )
         _ <- notifyBatch(resources, state, events, depth)
         _ <- unlinkConsumed(sid, events)
+        // 回收面（同 W1 recoverSweep 注）：被「同因只播一次」闸消费的 waiting 行
+        // （抑制族/已恢复族——W4 恰是迟到冻结回执的现场）一并 unlink，否则滞留
+        // taken/ 每拍重放再抑制。判等对 events0（reconcile 改判会重建对象）。
+        _ <- unlinkConsumed(sid, collapsed1.filterNot(e => events0.exists(_ eq e)))
         takenSub = takenSubagentSlots(events)
       yield
         if events.isEmpty then state

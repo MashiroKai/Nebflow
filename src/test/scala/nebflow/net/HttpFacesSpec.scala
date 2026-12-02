@@ -1,0 +1,175 @@
+package nebflow.net
+
+import cats.effect.IO
+import cats.effect.unsafe.implicits.global
+import munit.FunSuite
+
+import java.net.http.{HttpClient, WebSocket}
+import java.net.{InetSocketAddress, ProxySelector}
+import java.net.URI
+
+import scala.concurrent.duration.*
+
+/**
+ * HTTP/WS 出站构造面（阶段 1 收编批，2026-12-02）的层内钉定：
+ *
+ *   - 构造语义：`outboundDirect15s` / `outboundSystemProxy10s` 两档的读数
+ *     （version / connectTimeout / proxy 面）与改前 `OutboundHttpClients` 逐字一致
+ *     （同款断言见 neblink 侧 OutboundTransportPolicySpec 件 3，那边还钉网络层复用）；
+ *   - WS 拨号构造面：`wsClientFor` 的代理面翻谱（备腿 Explicit / 直连 Bypass）与
+ *     version 透传（presence 的 JDK 缺省偏好保留）；
+ *   - `directOnly` 裸层：连败后拨号计划恒直连（旧直连臂生产行为的层内承接）；
+ *   - relay 策略装配的属性承接：`nebflow.neblink.directConnect` /
+ *     `nebflow.neblink.proxyFallback` 任一 false ⇒ 备腿剔除恒直连（替代已退役
+ *     `directOrFallbackProxySelector` 的「explicit flag」用例）。
+ *
+ * 全部用 introspection 读数与内存对象：零外部网络、零真实拨号。
+ */
+class HttpFacesSpec extends FunSuite:
+
+  // ── memoized 工厂 ─────────────────────────────────────────────────────────
+
+  test("same policy returns the same instance; different policies never share") {
+    val before = HttpFaces.constructedClients
+    val d1 = HttpFaces.httpClient(HttpFaces.outboundDirect15s)
+    val d2 = HttpFaces.httpClient(HttpFaces.outboundDirect15s)
+    val p1 = HttpFaces.httpClient(HttpFaces.outboundSystemProxy10s)
+    assert(d1 eq d2, "same policy must return the same instance")
+    assert(!(d1 eq p1), "different policies must not share an instance")
+    val built = HttpFaces.constructedClients - before
+    // 首跑到此（同 JVM 内无前序构造）⇒ 恰 2 次（每 policy 一次）；前序 suite 已
+    // 构造过同 policy ⇒ 0。恒 ≤2 = memoized 命中绝不重复构造。
+    assert(built <= 2L, s"memoized lookups must construct at most one client per policy, built=$built")
+  }
+
+  test("sttpSync is memoized per policy and built on the shared client") {
+    val b1 = HttpFaces.sttpSync(HttpPolicy("spec-sttp", 3.seconds, version = None))
+    val b2 = HttpFaces.sttpSync(HttpPolicy("spec-sttp", 3.seconds, version = None))
+    assert(b1 eq b2, "same policy must return the same backend")
+  }
+
+  // ── 两档策略读数（与改前 OutboundHttpClients 逐字一致） ───────────────────
+
+  test("outboundDirect15s: h1 + bypass-proxy selector + 15s") {
+    val c = HttpFaces.httpClient(HttpFaces.outboundDirect15s)
+    assertEquals(c.version(), HttpClient.Version.HTTP_1_1)
+    assertEquals(c.connectTimeout().get().getSeconds, 15L)
+    assert(c.proxy().isPresent, "direct face must pin a selector")
+    // of(null) 的读数：select 恒回 NO_PROXY 列表（直连）。
+    val sel = c.proxy().get
+    assertEquals(
+      sel.select(URI.create("https://link.mystand.space/ws")),
+      java.util.List.of(java.net.Proxy.NO_PROXY)
+    )
+  }
+
+  test("outboundSystemProxy10s: h1 + JDK default selector (no .proxy call) + 10s") {
+    val c = HttpFaces.httpClient(HttpFaces.outboundSystemProxy10s)
+    assertEquals(c.version(), HttpClient.Version.HTTP_1_1)
+    assertEquals(c.connectTimeout().get().getSeconds, 10L)
+    assert(c.proxy().isEmpty, "JdkDefault face must leave the builder default selector")
+  }
+
+  // ── WS 拨号构造面 ─────────────────────────────────────────────────────────
+
+  test("wsClientFor: viaProxy=Some builds the Explicit selector; None stays bypass") {
+    val proxied = HttpFaces.wsClientFor(
+      WsConnectRequest(
+        URI.create("wss://relay.example/ws"),
+        listener = new WebSocket.Listener {},
+        viaProxy = Some(ProxyEndpoint("127.0.0.1", 7897)),
+        connectTimeout = 15.seconds,
+        version = Some(HttpClient.Version.HTTP_1_1)
+      )
+    )
+    val sel = proxied.proxy().get
+    // 备腿显式代理：select 该 URI ⇒ 恰一条 http 代理（127.0.0.1:7897）。
+    val selected = sel.select(URI.create("https://relay.example/ws"))
+    assertEquals(selected.size(), 1)
+    assertEquals(selected.get(0).address(), new InetSocketAddress("127.0.0.1", 7897))
+
+    val direct = HttpFaces.wsClientFor(
+      WsConnectRequest(
+        URI.create("wss://relay.example/ws"),
+        listener = new WebSocket.Listener {},
+        connectTimeout = 15.seconds,
+        version = Some(HttpClient.Version.HTTP_1_1)
+      )
+    )
+    assertEquals(
+      direct.proxy().get.select(URI.create("https://relay.example/ws")),
+      java.util.List.of(java.net.Proxy.NO_PROXY)
+    )
+  }
+
+  test("wsClientFor: version=None preserves the JDK default preference (presence semantics)") {
+    val presenceFace = HttpFaces.wsClientFor(
+      WsConnectRequest(
+        URI.create("ws://127.0.0.1:9/ws"),
+        listener = new WebSocket.Listener {},
+        connectTimeout = 900.millis,
+        version = None
+      )
+    )
+    assertEquals(presenceFace.version(), HttpClient.Version.HTTP_2, "no .version() call ⇒ JDK default h2 preference")
+    assertEquals(presenceFace.connectTimeout().get().toMillis, 900L)
+  }
+
+  // ── directOnly 裸层（旧直连臂生产行为的层内承接） ─────────────────────────
+
+  test("directOnly: plan stays direct after consecutive failures (no backup leg, no switch)") {
+    val layer = NetLayer.directOnly
+    val policy = StreamPolicy(
+      "relay",
+      List(
+        Leg("direct", LegKind.Ws, route = Route.Auto(), connectTimeout = 15.seconds),
+        Leg("proxy", LegKind.Ws, route = Route.ProxyOnly, connectTimeout = 15.seconds)
+      )
+    )
+    val program = for
+      s1 <- layer.stream(policy).allocated.map(_._1)
+      _ <- s1.recordFailure(new java.net.ConnectException("black-hole 1"))
+      _ <- s1.recordFailure(new java.net.ConnectException("black-hole 2"))
+      s2 <- layer.stream(policy).allocated.map(_._1) // 状态机已激活，但解析器恒 None ⇒ 备腿缺席
+    yield assert(s2.viaProxy.isEmpty, s"directOnly must never dial via proxy, got ${s2.viaProxy}")
+    program.unsafeRunSync()
+  }
+
+  // ── relay 策略装配的属性承接（替代已退役 directOrFallbackProxySelector 用例）──
+
+  test("relayLegsPolicy: default ⇒ Auto + ProxyOnly backup; either legacy flag=false ⇒ direct-only") {
+    val prevDirect = sys.props.get("nebflow.neblink.directConnect")
+    val prevFallback = sys.props.get("nebflow.neblink.proxyFallback")
+    try
+      // 缺省（两属性都不在场）⇒ 现行生产形态：直连 Auto + 代理备腿。
+      sys.props.remove("nebflow.neblink.directConnect")
+      sys.props.remove("nebflow.neblink.proxyFallback")
+      val p = nebflow.neblink.relay.NeblinkRelayTunnel.relayLegsPolicy
+      assertEquals(p.legs.size, 2)
+      assertEquals(p.legs.head.name, "direct")
+      assert(p.legs.head.route.isInstanceOf[Route.Auto], s"default main leg must be Auto, got ${p.legs.head.route}")
+      assertEquals(p.legs(1).name, "proxy")
+      assertEquals(p.legs(1).route, Route.ProxyOnly)
+
+      // directConnect=false ⇒ 恒直连（主腿 Direct、备腿剔除）——改前行为一致。
+      sys.props("nebflow.neblink.directConnect") = "false"
+      val d = nebflow.neblink.relay.NeblinkRelayTunnel.relayLegsPolicy
+      assertEquals(d.legs.size, 1)
+      assertEquals(d.legs.head.route, Route.Direct)
+
+      // proxyFallback=false ⇒ 同样恒直连（备腿剔除）。
+      sys.props.remove("nebflow.neblink.directConnect")
+      sys.props("nebflow.neblink.proxyFallback") = "false"
+      val f = nebflow.neblink.relay.NeblinkRelayTunnel.relayLegsPolicy
+      assertEquals(f.legs.size, 1)
+      assertEquals(f.legs.head.route, Route.Direct)
+    finally
+      prevDirect match
+        case Some(v) => sys.props("nebflow.neblink.directConnect") = v
+        case None    => sys.props.remove("nebflow.neblink.directConnect")
+      prevFallback match
+        case Some(v) => sys.props("nebflow.neblink.proxyFallback") = v
+        case None    => sys.props.remove("nebflow.neblink.proxyFallback")
+  }
+
+end HttpFacesSpec

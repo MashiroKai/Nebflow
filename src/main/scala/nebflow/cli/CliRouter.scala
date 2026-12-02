@@ -324,7 +324,11 @@ object CliRouter:
       // 工具 CLI 原生化批（作者令 2026-12-01）：`recall` 是纯本机面（进程内
       // SQLite 检索/建库，零网关零外部脚本）——help 离线组与免网关分发的同款
       // 判据（health/logs/secrets 族）。
-      "recall"
+      "recall",
+      // 宿主保护第一期（heap-cap 支，2026-12-02）：`jvm-args` 是纯本机读面
+      // （JvmHeapPlan 解析链 + 本进程参数，零网关）——离线归类同 recall 判据；
+      // 网关不在时恰恰更该可用（配置坏/起不来的场景要先看堆面）。
+      "jvm-args"
     )
 
   private val OfflineSubcommands: Set[(String, String)] = Set(

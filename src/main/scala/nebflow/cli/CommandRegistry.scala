@@ -70,7 +70,10 @@ object CommandRegistry:
       // 工具 CLI 原生化批（作者令 2026-12-01「tools 下的工具我都是要做成 cli 的」）：
       // append-only 一行 —— `recall`（stand-recall 原生引擎：检索/--update/--rebuild）。
       // 离线归类见 CliRouter.OfflineCommands；迁移模式见 cli/module-doc.md。
-      RecallCommand
+      RecallCommand,
+      // 宿主保护第一期（heap-cap 支，2026-12-02）：append-only 一行 —— `jvm-args`
+      // （堆上限只读对账口；单点 JvmHeapPlan，与 DaemonSpawn 拼装同源）。离线归类。
+      JvmArgsCommand
     ).map(c => c.name -> c).toMap
 
   def get(name: String): Option[CliCommand] = commands.get(name)

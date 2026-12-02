@@ -40,6 +40,12 @@ export const BG_STATUS_VISUAL = {
   stuck: { icon: 'timer-off', tone: 'stuck', labelKey: 'subagents.status.stuck' },
   error: { icon: 'circle-x', tone: 'error', labelKey: 'subagents.status.error' },
   done: { icon: 'circle-check', tone: 'done', labelKey: 'subagents.status.done' },
+  // 取消/失败可读批（bg-lifecycle 审计 D1，2026-12-01）：终态「已取消」不再借 done 的
+  // ✓ 图标（旧呈现链在调用点把 cancelled 折成 done——作者把取消读成完成的直接根源）。
+  // 自此三态终局可辨：完成 = circle-check 灰 / 已取消 = ban 中性灰 / 失败 = circle-x 红；
+  // 行尾结局词（完成/已取消/失败）由行构造器出（bgTaskRowHtml / bgStoreChildHtml 同款
+  // bg-task-ended 形）。键复用既有 flowmap.st.cancelled（'已取消'），零新词。
+  cancelled: { icon: 'ban', tone: 'cancelled', labelKey: 'flowmap.st.cancelled' },
   cancelling: { icon: 'circle-slash', tone: 'cancelling', labelKey: 'bg.cancelling' },
   chain: { icon: 'workflow', tone: 'chain', labelKey: 'subagents.chainRunning' },
   // 模型粒度批（作者令 2026-11-06 20:36）：重启/崩溃中断行（后端
