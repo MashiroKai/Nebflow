@@ -1300,7 +1300,8 @@ class SessionStore(
     agentName: Option[String] = None,
     folderId: Option[String] = None,
     flowName: Option[String] = None,
-    safetyMode: String = "confirm-edits"
+    safetyMode: String = "confirm-edits",
+    sessionKind: Option[String] = None
   ): IO[SessionMeta] =
     val id = UUID.randomUUID().toString
     val now = System.currentTimeMillis()
@@ -1313,7 +1314,8 @@ class SessionStore(
       agentName = agentName,
       folderId = folderId,
       safetyMode = safetyMode,
-      flowName = flowName
+      flowName = flowName,
+      sessionKind = sessionKind
     )
     indexRef.get.flatMap { case (activeId, sessions, folders) =>
       saveSessionMessages(id, initialMsgs) *>
@@ -1331,14 +1333,15 @@ class SessionStore(
   def getOrCreateSession(
     id: String,
     name: String,
-    agentName: Option[String] = None
+    agentName: Option[String] = None,
+    sessionKind: Option[String] = None
   ): IO[(SessionMeta, Boolean)] =
     indexRef.get.flatMap { case (_, sessions, _) =>
       sessions.find(_.id == id) match
         case Some(meta) => IO.pure((meta, false))
         case None =>
           val now = System.currentTimeMillis()
-          val meta = SessionMeta(id, name, now, now, hasUnread = false, agentName = agentName)
+          val meta = SessionMeta(id, name, now, now, hasUnread = false, agentName = agentName, sessionKind = sessionKind)
           indexRef.get.flatMap { case (activeId, sessions, folders) =>
             saveSessionMessages(id, Nil) *>
               indexRef.set((activeId, meta :: sessions, folders)) *> saveIndex *> IO.pure((meta, true))

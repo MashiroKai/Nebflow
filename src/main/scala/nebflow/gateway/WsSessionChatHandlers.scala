@@ -1312,8 +1312,9 @@ private[gateway] object WsSessionChatHandlers:
     val name = json.hcursor.downField("name").as[String].getOrElse("New Session")
     val agentName = json.hcursor.downField("agentName").as[Option[String]].getOrElse(None)
     val folderId = json.hcursor.downField("folderId").as[Option[String]].getOrElse(None)
+    val sessionKind = json.hcursor.downField("sessionKind").as[Option[String]].getOrElse(None)
     sessionService
-      .createSession(name, agentName = agentName, folderId = folderId)
+      .createSession(name, agentName = agentName, folderId = folderId, sessionKind = sessionKind)
       .flatMap { meta =>
         // Send unified session list (all agents)
         val sendList = agentName match

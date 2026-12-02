@@ -274,9 +274,25 @@ export function activateChatChrome() {
     pushPage('search');
   });
 
+  const mobileReturnBtn = document.createElement('button');
+  mobileReturnBtn.id = 'bot-mobile-return-btn';
+  mobileReturnBtn.type = 'button';
+  mobileReturnBtn.className = 'mobile-back-btn g2-fab bot-mobile-return-btn';
+  mobileReturnBtn.title = '返回';
+  mobileReturnBtn.setAttribute('aria-label', '返回');
+  const k = main.dataset.sessionKind;
+  const isSpecial = k === 'bot' || k === 'temp';
+  taskBtn.hidden = isSpecial;
+  mobileReturnBtn.hidden = !isSpecial;
+  mobileReturnBtn.innerHTML = '<i data-lucide="chevron-left"></i><span>返回</span>';
+  mobileReturnBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    window.dispatchEvent(new CustomEvent('bot-return-main'));
+  });
+
   // 双键同层（恢复：作者令 2026-11-05 09:28 —— 左任务 / 右搜索）。
   searchBtn.hidden = !canUseChatSearch();
-  fabLayer.append(taskBtn, searchBtn);
+  fabLayer.append(taskBtn, mobileReturnBtn, searchBtn);
   main.appendChild(fabLayer);
   if (typeof lucide !== 'undefined') createIconsIn(fabLayer);
 
