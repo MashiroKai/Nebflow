@@ -191,13 +191,29 @@ const DIFF_PROBE = `(() => {
   });
   const ask = document.querySelector('.ask-fab:not(.note-fab)');
   const entry = document.querySelector('.canvas-diff-entry');
+  // 反馈批 r3 座位缝距（作者令「间距也不对…按钮不得相碰」）：exit↔ask 与
+  // accept↔reject 的实测水平缝（px，圆整；负值 = 重叠）。
+  const gap = (sa, sb) => {
+    const ra = document.querySelector(sa), rb = document.querySelector(sb);
+    if (!ra || !rb) return null;
+    const A = ra.getBoundingClientRect(), B = rb.getBoundingClientRect();
+    return Math.round(Math.max(B.left - A.right, A.left - B.right));
+  };
+  const subbarCapsule = pane ? pane.querySelector('.nf-dv-subbar-capsule') : null;
+  const capRect = subbarCapsule ? (() => { const r = subbarCapsule.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }; })() : null;
   return {
     subbar: subbar ? { fileSeg: !!subbar.querySelector('.nf-dv-subbar-file'),
       counts: (subbar.querySelector('.nf-dv-subbar-counts') || {}).textContent || null,
       navpos: (subbar.querySelector('.nf-dv-navpos') || {}).textContent || null,
       navbtns: subbar.querySelectorAll('.nf-dv-navbtn').length,
-      border: s.borderBottomWidth + ' ' + s.borderBottomStyle, bgTransparent: alpha0(s.backgroundColor) } : null,
+      border: s.borderBottomWidth + ' ' + s.borderBottomStyle, bgTransparent: alpha0(s.backgroundColor),
+      position: s.position,
+      capsuleClass: subbarCapsule ? subbarCapsule.className : null,
+      capsuleBg: subbarCapsule ? cs(subbarCapsule).backgroundColor : null,
+      capsuleRect: capRect } : null,
     chunkBtns, band,
+    seats: { exitAskGapPx: gap('.canvas-diff-exit', '.ask-fab:not(.note-fab)'),
+             acceptRejectGapPx: gap('.canvas-diff-accept-all', '.canvas-diff-reject-all') },
     askFab: ask ? { bg: cs(ask).backgroundColor, bgTransparent: alpha0(cs(ask).backgroundColor) } : null,
     entryGateOff: entry ? entry.classList.contains('gate-off') : null,
   };
@@ -208,6 +224,41 @@ async function shot(page, name, cred, probe) {
   await page.screenshot({ path: file });
   log('shot', name);
   return { image: name, ...cred, probe };
+}
+
+/** 阶段 1 特写（反馈批 r3 样张②③）：①顶部灵动岛胶囊 element 特写；
+ *  ②底部按钮条 = chrome 圆钮 ∪ ask-fab ∪ mf-dots 的 union clip 特写（外扩 16px）。 */
+async function closeups(page, name, theme, sink) {
+  const capsule = page.locator('.canvas-tab-pane[data-diff-mode="1"] .nf-dv-subbar-capsule');
+  if (await capsule.count()) {
+    await capsule.screenshot({ path: join(OUT, `${name}-capsule-${theme}.png`) });
+    sink.push({ image: `${name}-capsule-${theme}.png`, closeup: 'capsule' });
+    log('shot', `${name}-capsule-${theme}.png`);
+  }
+  const box = await page.evaluate(() => {
+    const sels = ['.canvas-diff-accept-all', '.canvas-diff-reject-all', '.canvas-diff-exit', '.ask-fab', '.mf-dots'];
+    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+    for (const sel of sels) for (const el of document.querySelectorAll(sel)) {
+      const x = el.getBoundingClientRect();
+      if (x.width < 2 && x.height < 2) continue;
+      l = Math.min(l, x.left); t = Math.min(t, x.top); r = Math.max(r, x.right); b = Math.max(b, x.bottom);
+    }
+    return (l < r && t < b) ? { x: l, y: t, w: r - l, h: b - t } : null;
+  });
+  if (box) {
+    const pad = 16;
+    const cx = Math.max(0, Math.floor(box.x - pad));
+    const cy = Math.max(0, Math.floor(box.y - pad));
+    const clip = {
+      x: cx,
+      y: cy,
+      width: Math.min(page.viewportSize().width - cx, Math.ceil(box.w + pad * 2)),
+      height: Math.min(page.viewportSize().height - cy, Math.ceil(box.h + pad * 2)),
+    };
+    await page.screenshot({ path: join(OUT, `${name}-band-${theme}.png`), clip });
+    sink.push({ image: `${name}-band-${theme}.png`, closeup: 'band', clip });
+    log('shot', `${name}-band-${theme}.png`);
+  }
 }
 
 /** 手机层把「看板」页提到栈顶（app 自身开卡意图事件）。 */
@@ -396,6 +447,7 @@ async function main() {
     await sleep(1200);
     layerShots.push(await shot(page, `${name}-difftab-light.png`,
       await canvasCredential(page, 'file:'), await page.evaluate(DIFF_PROBE)));
+    await closeups(page, name, 'light', layerShots);
 
     // ── 暗色同三面 ────────────────────────────────────────────────────────
     await page.emulateMedia({ colorScheme: 'dark' });
@@ -409,6 +461,7 @@ async function main() {
     await showCanvasPage(page);
     await sleep(900);
     layerShots.push(await shot(page, `${name}-difftab-dark.png`, await canvasCredential(page, 'file:'), await page.evaluate(DIFF_PROBE)));
+    await closeups(page, name, 'dark', layerShots);
 
     manifest.images.push(...layerShots);
     manifest.notes[name] = { pageErrors: errors.slice(0, 6) };

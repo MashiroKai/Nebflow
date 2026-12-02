@@ -6,6 +6,10 @@
 // EngineAdapter 与引擎通信；换引擎 = 换 adapter，外壳零重写）：
 //   ① 吸顶信息条（.nf-dv-subbar）：只留 +N/−M 与 `‹ i/N ›`（定稿 ① 顶部去重，
 //      2026-12-02；文件名归 .canvas-header / .mf-strip 激活芯片，不再三处重复）。
+//      反馈批 r3（作者看图令 2026-12-02：状态条改成「灵动岛胶囊」）：信息原样
+//      （+N/−M＋‹ i/N ›），容器换**现成灵动岛胶囊** `.tfl-capsule`（主会话顶带
+//      「● N 待办」同一颗——todo-face.css 单源，圆点/底色/字号/内边距全跟现成
+//      组件走；本文件只落座位，见 css/diffView.css §外壳层块）。
 //   ② 键盘：`n` 下一处 / `N` 上一处 / `Alt+↓` 下一处 / `Alt+↑` 上一处。
 //   ③ 手势：正文水平左滑 >48px = 下一处、右滑 = 上一处；垂直滚动不误触。
 //   ④ 桌面/手机按钮位**唯一落点配置**（DIFF_VIEW_CHROME，见下）——两处布局
@@ -44,13 +48,17 @@ export const DIFF_VIEW_CHROME = {
 };
 
 /** Chrome 图标字形（SVG path 单源；stroke 族与 viewers/shared.js 同风格）。
- *  checks/xx = 双勾/双叉（Lucide check-check / x-x 同形对角布局，定稿 ③ 选 B）。 */
+ *  checks = 双勾（Lucide check-check 同形对角布局，定稿 ③ 选 B）。
+ *  xx = 双叉（反馈批 r3 2026-12-02 换形）：与 checks 同语法的对角「大叉＋小叉」
+ *  （旧四笔等宽小叉作者嫌丑）——大叉左上、小叉右下，笔画读法与双勾逐值镜像。
+ *  候选对照（同形档 / 圈叉档 / 单叉计数档）见批样张 samples/，作者挑定后只换
+ *  本条字形串，落点不变。 */
 const CHROME_ICONS = {
   diff: '<line x1="6" y1="4" x2="6" y2="20"/><circle cx="6" cy="6" r="2"/><line x1="18" y1="4" x2="18" y2="20"/><circle cx="18" cy="18" r="2"/>',
   check: '<polyline points="20 6 9 17 4 12"/>',
   checks: '<path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/>',
   x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
-  xx: '<path d="m2.5 3.5 6 6"/><path d="m8.5 3.5-6 6"/><path d="m15 15 6 6"/><path d="m21 15-6 6"/>',
+  xx: '<path d="M4 4l11 11"/><path d="M15 4 4 15"/><path d="m17 13.5 4.5 4.5"/><path d="m21.5 13.5-4.5 4.5"/>',
   eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
 };
 
@@ -112,18 +120,27 @@ export function mountShell(root, opts) {
   const tt = opts.tt || ((zh) => zh);
   const info = opts.info && (opts.info.file || opts.info.counts || opts.info.status) ? opts.info : null;
 
-  // ── ① 吸顶信息条：只留 +N/−M 与 ‹ i/N ›（定稿 ① 2026-12-01 顶部去重）──────
-  //    文件名/路径不再进吸顶条：桌面 `.canvas-header`（deckTitleNameEl）已显文件
-  //    名、手机 `.mf-strip` 激活芯片已显 —— 吸顶条第三处重复 = 去重对象。原
-  //    `.nf-dv-subbar-file` 段与状态字一并退役（hairline + 透明底见 diffView.css）。
+  // ── ① 顶部状态 = 灵动岛胶囊（反馈批 r3 2026-12-02）：信息仍是定稿 ① 的
+  //    +N/−M 与 ‹ i/N ›（只挪容器），胶囊本体 = 现成 `.tfl-capsule`（主会话
+  //    「● N 待办」同一颗：圆点 + 一行读数，扁平淡底、圆角 999、mono 11px、
+  //    内边距 --tfl-cap-pad-x 全跟现成组件，本文件零新造样式）。座位（悬浮在
+  //    内容之上、挂在 Canvas 顶部胶囊下方）在 css/diffView.css §外壳层块。
+  //    导航 ‹ › 在胶囊内改小件（箭头文本钮），命中区用透明 padding 外扩补回
+  //    ≥44px（CSS 侧）—— 26px 胶囊高装不下 44px 盒，触控档由外扩命中面兑现。
   const subbar = document.createElement('div');
   subbar.className = 'nf-dv-subbar';
+  const capsule = document.createElement('div');
+  capsule.className = 'nf-dv-subbar-capsule tfl-capsule';
+  const dot = document.createElement('span');
+  dot.className = 'tfl-capsule-dot';
+  dot.setAttribute('aria-hidden', 'true');
+  capsule.append(dot);
   let countsEl = null;
   if (info && info.counts) {
     countsEl = document.createElement('span');
     countsEl.className = 'nf-dv-subbar-counts';
     countsEl.textContent = info.counts;
-    subbar.append(countsEl);
+    capsule.append(countsEl);
   }
   const nav = document.createElement('span');
   nav.className = 'nf-dv-subbar-nav';
@@ -141,7 +158,8 @@ export function mountShell(root, opts) {
   nextBtn.textContent = '›';
   nextBtn.setAttribute('aria-label', tt('下一处变更', 'Next change'));
   nav.append(prevBtn, pos, nextBtn);
-  subbar.append(nav);
+  capsule.append(nav);
+  subbar.append(capsule);
   root.prepend(subbar);
 
   // ── 计数与导航（末块 › 绕回首块；‹ 对称 —— M12）──────────────────────────

@@ -809,7 +809,10 @@ span.nf-rcpt-note { cursor: default; }
 }
 .nf-dv-editor { flex: 1 1 auto; min-height: 0; min-width: 0; }
 .nf-dv .cm-editor { height: 100%; }
-/* 折行开关（D1）：两个面共用的同一颗开关，触控档 44px。 */
+/* 折行开关整族退役（反馈批 r3 作者令 2026-12-02「折行默认打开 不用单独一行按钮
+   去掉 就默认折行」）：.nf-dv-wrapbtn / .nf-dv-tools 死选择器随之消失（index.js
+   不再建）。`.nf-dv-toolbar` 降级为**临时行**——只在长按折叠带展开全文后装
+   「恢复折叠」回退钮（index.js syncFoldAllBtn 挂/摘整行），缺省 DOM 零工具行。 */
 .nf-dv-toolbar {
   flex: 0 0 auto;
   display: flex;
@@ -821,27 +824,9 @@ span.nf-rcpt-note { cursor: default; }
   padding: var(--ds-space-1) var(--ds-space-2);
   border-bottom: var(--ds-border-width) solid var(--nf-dv-border);
 }
-/* 工具区（折行开关）居右：动作区随 canvas 特质批（2026-11-19）迁到 canvas 右下角
-   控件带（见下方 .nf-dv-allbar 段），本工具条只剩折行钮 ⇒ `flex-end` 单子即右缘，
-   与迁移批几何逐值一致（零回归）。 */
-.nf-dv-tools {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-1h);
-}
-.nf-dv-wrapbtn {
-  min-height: var(--nf-dv-hit);
-  padding: 0 var(--ds-space-3);
-  font: 600 var(--ds-fs-meta)/1 -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
-  color: var(--color-primary);
-  background: rgb(var(--sapphire) / 0.13);
-  border: var(--ds-border-width) solid rgb(var(--sapphire) / 0.25);
-  border-radius: var(--ds-radius-chip);
-  cursor: pointer;
-}
-.nf-dv-wrapbtn[aria-pressed='true'] { background: rgb(var(--sapphire) / 0.22); }
-.nf-dv-wrapbtn:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
-/* 「恢复折叠」（长按折叠带展开全文后的可见回退钮；同折行开关同族几何）。 */
+.nf-dv-toolbar:empty { display: none; }
+/* 「恢复折叠」（长按折叠带展开全文后的可见回退钮；临时工具行的唯一成员，
+   触控档 44px 同 --nf-dv-hit）。 */
 .nf-dv-foldallbtn {
   min-height: var(--nf-dv-hit);
   padding: 0 var(--ds-space-3);
@@ -1155,56 +1140,76 @@ span.nf-rcpt-note { cursor: default; }
    600ms 聚焦高亮环 + 「Diff 视角」文件页签形态（chrome:'tab'）的页签级 chrome
    圆钮座位。全部流内/常规档（零新 position 选择器）；色值全走既有 token。 */
 
-/* ① 吸顶信息条（定稿 ① 顶部去重 2026-12-01）：只留 +N/−M（辅助色弱化）与右对齐
-   ‹ i/N › 导航（导航钮 ≥44px 触控档）；hairline 细线 + 透明底（无 primary 色调底，
-   文件名归 .canvas-header / .mf-strip 激活芯片 —— 不三处重复）。 */
+/* ① 顶部状态 = 灵动岛胶囊（反馈批 r3 作者令 2026-12-02「顶部的状态显示建议作为
+   顶部canvas胶囊下的灵动岛胶囊 也适用一样的悬浮胶囊设计」）：吸顶条退役——信息
+   仍是定稿 ① 的 +N/−M 与 ‹ i/N ›（只挪容器），容器 = 现成 `.tfl-capsule`（主会话
+   顶带「● N 待办」同一颗，todo-face.css 单源：底 --ctl-neutral-bg / 字
+   --ctl-neutral-ink / 圆角 999 / 高 --tfl-cap-h 26 / 内距 --tfl-cap-pad-x /
+   mono --ds-fs-meta / 圆点 .tfl-capsule-dot —— 全跟现成组件走，本文件零第二套
+   胶囊样式，亮暗两套随现成主题变量）。
+
+   座位（同 .tfl-mount 挂法）：绝对定位悬浮、不占文档流（内容在其下滚动），
+   水平居中（left 50% + 静态 translateX(-50%)，宽度变化向两侧对称生长——灵动岛
+   语义同一读法）；纵向挂座 = 组件壳预留的顶带（.nf-dvt-shell / .nf-ar-shell
+   的 --nf-dv-top-band 56px 定高占位 = .tfl-mount「岛的定位祖先 + 定高占位」
+   同一模式），胶囊顶缘离壳顶 12px（--ds-space-3，桌面手机同档）。flow 形态
+   （委托阅读面 .fcv-view，顶带被 .fcv-filehead 粘顶胶囊占用）保持流内居中行，
+   不悬浮——同一颗胶囊，两种座位，互不越界。 */
 .nf-dv-subbar {
   flex: 0 0 auto;
   display: flex;
+  justify-content: center;
   align-items: center;
-  gap: var(--ds-space-2);
   min-width: 0;
-  padding: var(--ds-space-1) var(--ds-space-2);
-  border-bottom: var(--ds-border-width) solid var(--nf-dv-border);
+  padding: var(--ds-space-2) 0 0;
+  pointer-events: none;
   background: transparent;
 }
-.nf-dv-subbar-counts {
-  flex: 0 0 auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: var(--ds-fs-meta);
-  color: var(--color-text-muted, var(--nf-review-muted-fallback));
+.nf-dv-subbar > * { pointer-events: auto; }
+/* tab 外壳（文件页签 Diff 视角）：悬浮座——绝对定位到 pane 顶带（pane = 组件
+   的绝对定位包含块，viewer 簇同款），挂 Canvas 顶部胶囊下方，内容从它下面滚过。 */
+.canvas-tab-pane .nf-dv-subbar {
+  position: absolute;
+  top: var(--ds-space-3, 12px);
+  left: 0;
+  right: 0;
+  z-index: 5;
+  padding: 0;
+}
+/* 胶囊本体（.tfl-capsule）在本面的两处语境校正：容器不是可点钮（待办胶囊点击
+   开面板，本胶囊只承载信息与导航箭头）⇒ cursor 归默认；箭头 ‹ › 从 44px 触控盒
+   降为胶囊内小件，命中面用透明 padding 外扩补回 ≥44px 高（26px 胶囊装不下
+   44px 盒——外扩不挤胶囊几何）。 */
+.nf-dv-subbar .tfl-capsule { cursor: default; }
+.nf-dv-subbar-counts,
+.nf-dv-subbar .nf-dv-navpos { color: inherit; }
+.nf-dv-subbar .nf-dv-navpos {
+  min-width: 3.5em;
+  text-align: center;
+  white-space: nowrap;
 }
 .nf-dv-subbar-nav {
   flex: 0 0 auto;
-  margin-left: auto;
   display: flex;
   align-items: center;
-  gap: var(--ds-space-1);
 }
-.nf-dv-navbtn {
-  min-width: var(--nf-dv-hit);
-  min-height: var(--nf-dv-hit);
-  padding: 0 var(--ds-space-2);
-  border: var(--ds-border-width) solid transparent;
-  border-radius: var(--ds-radius-chip);
+.nf-dv-subbar .nf-dv-navbtn {
+  min-width: 0;
+  min-height: 0;
+  padding: 14px 8px;
+  margin: -14px 0;
+  border: 0;
+  border-radius: var(--ds-radius-chip, 8px);
   background: none;
-  color: var(--nf-dv-fg);
-  font: 600 var(--ds-fs-hint)/1 -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+  color: inherit;
+  font: 700 var(--ds-fs-meta, 11px)/1 ui-monospace, SFMono-Regular, monospace;
   cursor: pointer;
 }
 @media (hover: hover) {
-  .nf-dv-navbtn:hover { background: var(--color-bg-hover, rgba(128, 128, 128, 0.12)); }
+  .nf-dv-subbar .nf-dv-navbtn:hover { background: none; color: var(--color-primary); }
 }
-.nf-dv-navbtn:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
-.nf-dv-navbtn[disabled] { opacity: var(--nf-dv-ctl-disabled-opacity); cursor: not-allowed; }
-.nf-dv-navpos {
-  min-width: 3.5em;
-  text-align: center;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: var(--ds-fs-meta);
-  color: var(--color-text-muted, var(--nf-review-muted-fallback));
-  white-space: nowrap;
-}
+.nf-dv-subbar .nf-dv-navbtn:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
+.nf-dv-subbar .nf-dv-navbtn[disabled] { opacity: var(--nf-dv-ctl-disabled-opacity); cursor: not-allowed; }
 
 /* ② 600ms 聚焦高亮环（goToChange 落点块；外壳 JS 挂 .nf-dv-chunk-focus）。 */
 .nf-dv .nf-dv-chunk-focus {
@@ -1230,21 +1235,27 @@ span.nf-rcpt-note { cursor: default; }
   width: var(--ds-hit-tap-lg, 48px);
   height: var(--ds-hit-tap-lg, 48px);
   padding: 0;
-  border-radius: 50%;
+  /* 圆角/投影不在此 —— 999 + --btn-shadow 由 glass.css「Canvas 单钮共享面」
+     按 `.canvas-button.canvas-diff-fab` 成员供给（反馈批 r3 回归规范材质）。 */
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
-/* 桌面：pane 内左下角（与视角切换同一座位系：pane 底 16 + 56 格距）。
+/* 桌面：pane 内左下角（与视角切换同一座位系：pane 底 16 + 同族槽距）。
+   尺寸/槽距对齐同族 token（反馈批 r3 ③「固定的 canvas 按钮设计样式…间距」）：
+   圆钮 = --cv-size-circle-lg（与 .canvas-source-toggle 同族档，sapphire.css
+   单一真值），槽距 = --cv-row-pitch（= 圆钮 + --ds-space-2，同族一格）。
    挂载点 = .canvas-tab-pane（绝对定位包含块，viewer 簇同款）。 */
 .canvas-tab-pane > .canvas-diff-accept-all,
 .canvas-tab-pane > .canvas-diff-reject-all {
   position: absolute;
   bottom: var(--ds-space-4, 16px);
   z-index: var(--z-ask-dock, 24);
+  width: var(--cv-size-circle-lg, 40px);
+  height: var(--cv-size-circle-lg, 40px);
 }
 .canvas-tab-pane > .canvas-diff-accept-all { left: var(--ds-space-4, 16px); }
-.canvas-tab-pane > .canvas-diff-reject-all { left: calc(var(--ds-space-4, 16px) + var(--ds-hit-tap-lg, 48px) + var(--ds-space-2, 8px)); }
+.canvas-tab-pane > .canvas-diff-reject-all { left: calc(var(--ds-space-4, 16px) + var(--cv-row-pitch, 48px)); }
 /* 桌面：右缘 Ask 同行（#canvas-panel 内 absolute，与 .ask-fab 同 token 座）。
    slot 格距 = ask-fab 尺寸 + 8 缝；exit 第 1 格（笔记位）、entry 第 2 格。 */
 #canvas-panel > .canvas-diff-fab {
@@ -1278,27 +1289,25 @@ body:has(.canvas-tab-pane[data-diff-mode='1']) .ask-fab.note-fab,
 body:has(.canvas-tab-pane[data-diff-mode='1']) .canvas-diff-entry {
   display: none;
 }
-/* ④ 整屏唯一实心 = Ask（定稿 2026-12-01 选 B）：Diff 视角内 chrome 圆钮全幽灵
-   （透明底 + 细线框；glass g2-fab 的 blur 实底在此中和 —— `.canvas-button.canvas-diff-fab`
-   两位类特异性胜 glass 单位档，无需 !important）；Ask 是唯一实心
-   （--btn-primary-* 配对 token，sapphire.css 主题档单源），块尾/底带/角落钮全部幽灵。 */
-.canvas-button.canvas-diff-fab {
-  background: transparent;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-body:has(.canvas-tab-pane[data-diff-mode='1']) .ask-fab:not(.note-fab) {
-  background: var(--btn-primary-bg);
-  border-color: var(--btn-primary-bg);
-  color: var(--btn-primary-ink);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-@media (hover: hover) {
-  body:has(.canvas-tab-pane[data-diff-mode='1']) .ask-fab:not(.note-fab):hover {
-    background: var(--btn-primary-bg);
-    filter: brightness(1.08);
-  }
+/* ④ 底带按钮回归规范 canvas 按钮材质（反馈批 r3 作者令 2026-12-02「底部的
+   canvas按钮 比如ask 怎么颜色不对？好像没有使用固定的canvas按钮设计样式」）：
+   上一版定稿的「chrome 圆钮全幽灵（透明底中和 glass blur）+ Ask 唯一实心
+   （--btn-primary-* 墨面）」整档退役 —— canvas 按钮族规范里没有实心主操作档
+   （发送键绿实底只属主会话输入条；canvas 单钮 = 玻璃 + --btn-shadow，见
+   flat-button-spec 修订注记 2026-11-22 作者令「以 canvas 的为准」），故所有
+   Diff chrome 圆钮与 Ask 一律回到 glass.css 圆钮级浮件档的同一份材质/六态
+   （g2-fab / ask-fab 族成员，本文件零覆盖）；单钮 999 圆角 + 投影由 glass.css
+   「Canvas 单钮共享面」按成员供给（`.canvas-button.canvas-diff-fab` 已登记为
+   该条新成员 —— 共享规则纯增成员，既有成员计算值零变化）。 */
+/* ⑤ 手机档座位 token 校正（同令「间距也不对」实测根因）：:root 的
+   --ask-fab-size = 40px（桌面档），手机档 48px 只覆写在 .ask-fab 元素上
+   （ask.css 手机档），**不跨元素继承** —— 本面座位 calc 读到 40 ⇒ exit 右缘
+   = 12 + (40+8) = 60px 恰好贴住 ask-fab 左缘（实占 12..60px），缝 = 0（作者
+   截图「Ask 与眼睛按钮贴在一起」）。此处把手机档同名 token 对齐到 ask.css
+   手机档同值（48 / 12），座位格距恢复「一格钮宽 + --ds-space-2」= 56px。 */
+body.mobile-layer > .canvas-diff-fab {
+  --ask-fab-size: 48px;
+  --ask-fab-gap: 12px;
 }
 /* ③ 长按说明浮层（chromeButton hint）：手机无悬停 title 的语义补偿 —— 按住 500ms
    出现（「接受全部剩余块」），放手约 0.9s 自动收。色值全走既有 token。 */
