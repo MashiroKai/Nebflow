@@ -2347,14 +2347,14 @@ body.canvas-overlay #deck-layer { border-radius: var(--ds-radius-shell); }
 }
 
 .canvas-md-viewer pre {
-  background: var(--color-frame-input-bg, #f5f5f5);
+  background: var(--color-code-block-bg);
   padding: var(--ds-space-2) var(--ds-space-3) var(--ds-space-block-y);
   border-radius: var(--ds-radius-input);
   overflow-x: auto;
   font-size: var(--ds-fs-hint);
   margin: var(--ds-space-1h) 0;
   line-height: 1.4;
-  scrollbar-color: rgba(128,128,128,0.2) transparent;
+  scrollbar-color: var(--color-code-block-scrollbar) transparent;
 }
 .canvas-md-viewer pre::-webkit-scrollbar { height: 4px; }
 .canvas-md-viewer pre::-webkit-scrollbar-track { background: transparent; }

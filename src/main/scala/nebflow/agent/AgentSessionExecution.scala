@@ -1562,15 +1562,17 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         else IO.unit
       normalizedCalls <- result.toolCalls.traverse { call =>
         val sid = state.sessionId.getOrElse("")
-        val isAskEdit = nebflow.core.ask.AskSessions.isAskSession(sid) &&
-          (call.name == "ask_edit" || call.name == "ask_write") && allowedTools.contains(call.name)
-        if !isAskEdit || sessionIdOpt.exists(resources.protectedExecutions.contains) then IO.pure(call)
+        val isAsk = nebflow.core.ask.AskSessions.isAskSession(sid) && !sessionIdOpt.exists(resources.protectedExecutions.contains)
+        val isAskEdit = isAsk && (call.name == "ask_edit" || call.name == "ask_write") && allowedTools.contains(call.name)
+        val isPlainEditInAsk = isAsk && (call.name == "Edit" || call.name == "Write") &&
+          allowedTools.contains(if call.name == "Edit" then "ask_edit" else "ask_write")
+        if !isAskEdit && !isPlainEditInAsk then IO.pure(call)
         else
           nebflow.core.ask.AskGatewayServices.instance match
             case None => IO.pure(call)
             case Some(services) =>
               services.registry.byId(sid).map {
-                case Some(binding) if {
+                case Some(binding) if isAskEdit && {
                       val explicit = call.input("device").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
                       val effective = explicit match
                         case Some(d) if d.equalsIgnoreCase("local") => None
@@ -1592,6 +1594,30 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   }
                   call.copy(
                     name = if call.name == "ask_edit" then "Edit" else "Write",
+                    input = mapped,
+                    rawArguments = None
+                  )
+                case Some(binding) if isPlainEditInAsk && {
+                      val explicit = call.input("device").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+                      val effective = explicit match
+                        case Some(d) if d.equalsIgnoreCase("local") => None
+                        case Some(d) => Some(d)
+                        case None => state.session.sessionDevice.map(_.trim).filter(_.nonEmpty)
+                      val targetPath = call.input("file_path").flatMap(_.asString).getOrElse("")
+                      val hasNonEmptyOldStr =
+                        call.name != "Edit" || call.input("old_string").flatMap(_.asString).exists(_.nonEmpty)
+                      effective.isEmpty && binding.device.isEmpty && hasNonEmptyOldStr &&
+                        nebflow.core.ask.AskPathBoundary.isBoundDocument(binding.file, targetPath)
+                    } =>
+                  val rename =
+                    if call.name == "Edit" then
+                      List("file_path" -> "path", "old_string" -> "old_str", "new_string" -> "new_str")
+                    else List("file_path" -> "path")
+                  val mapped = rename.foldLeft(call.input) { case (input, (from, to)) =>
+                    input(from).fold(input)(value => input.remove(from).add(to, value))
+                  }
+                  call.copy(
+                    name = if call.name == "Edit" then "ask_edit" else "ask_write",
                     input = mapped,
                     rawArguments = None
                   )
