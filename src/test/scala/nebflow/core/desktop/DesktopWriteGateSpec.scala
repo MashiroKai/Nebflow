@@ -47,6 +47,7 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
     DesktopWriteGate.DesktopWriteBreaker.clockMillis = () => System.currentTimeMillis()
     DesktopWriteGate.switchOverride = Some(true)
     DesktopWriteGate.KillSwitch.reset()
+    DesktopWriteGate.AllowAll.reset()
     DesktopWrite.reset()
     DesktopWrite.Audit.reset()
 
@@ -557,6 +558,137 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
     assertEquals(all.find(_._1 == "a-session").map(_._2.approved), Some(2))
     assertEquals(all.find(_._1 == "b-session").map(_._2.consecFail), Some(1))
     assertEquals(DesktopWriteGate.KillSwitch.stoppedSessions, List("b-session"))
+  }
+
+  // ══════════ 全部放行模式（cu-allow-all · 默认关；急停/宿主/开关优先；审计必写）══════════
+
+  test("全部放行：默认关；enableAll/enableSession 两档作用域各自生效与复位") {
+    assertEquals(DesktopWriteGate.AllowAll.isAll, false)
+    assertEquals(DesktopWriteGate.AllowAll.isAllowed(sid), false)
+    assertEquals(DesktopWriteGate.AllowAll.allowedSessionIds, Nil)
+
+    DesktopWriteGate.AllowAll.enableSession(sid)
+    assertEquals(DesktopWriteGate.AllowAll.isAll, false)
+    assertEquals(DesktopWriteGate.AllowAll.isAllowed(sid), true)
+    assertEquals(DesktopWriteGate.AllowAll.isAllowed("other-session"), false)
+    assertEquals(DesktopWriteGate.AllowAll.allowedSessionIds, List(sid))
+
+    DesktopWriteGate.AllowAll.enableAll()
+    assertEquals(DesktopWriteGate.AllowAll.isAll, true)
+    assertEquals(DesktopWriteGate.AllowAll.isAllowed("other-session"), true)
+
+    DesktopWriteGate.AllowAll.disableSession(sid)
+    assertEquals(DesktopWriteGate.AllowAll.isSessionAllowed(sid), false)
+    assertEquals(DesktopWriteGate.AllowAll.isAllowed(sid), true, "global allow-all stays active")
+
+    DesktopWriteGate.AllowAll.disableAll()
+    assertEquals(DesktopWriteGate.AllowAll.isAll, false)
+    assertEquals(DesktopWriteGate.AllowAll.isAllowed(sid), false)
+  }
+
+  test("全部放行关（默认）⇒ 卡前判定仍返回 Ask（弹确认卡）") {
+    installFakeExec()
+    DesktopWriteGate
+      .preCardDecision(callerOk = true, verb = "desktop_type", input = inputOf("app" -> "notepad".asJson, "text" -> "hi".asJson), sessionId = sid)
+      .map(res => assertEquals(res, DesktopWriteGate.PreCardOutcome.Ask))
+  }
+
+  test("全部放行开（全局 / 会话）⇒ 不弹卡直接放行（Allow），执行并写审计") {
+    installFakeExec()
+    DesktopWriteGate.AllowAll.enableSession(sid)
+    for
+      d1 <- DesktopWriteGate.preCardDecision(
+        callerOk = true,
+        verb = "desktop_type",
+        input = inputOf("app" -> "notepad".asJson, "text" -> "hello".asJson),
+        sessionId = sid
+      )
+      d2 <- DesktopWriteGate.preCardDecision(
+        callerOk = true,
+        verb = "desktop_type",
+        input = inputOf("app" -> "notepad".asJson, "text" -> "hello".asJson),
+        sessionId = "other-session"
+      )
+      execRes <- DesktopTypeTool.call(inputOf("app" -> "notepad".asJson, "text" -> "hello".asJson), ctx)
+    yield
+      assertEquals(d1, DesktopWriteGate.PreCardOutcome.Allow(DesktopWriteGate.CodeAllowAll))
+      assertEquals(d2, DesktopWriteGate.PreCardOutcome.Ask, "session-scoped allow-all must not leak to other sessions")
+      assert(execRes.isRight, s"expected execution ok, got $execRes")
+      val row = auditRows.lastOption.getOrElse(fail("audit row must be written"))
+      assertEquals(row("result").flatMap(_.asString), Some("ok"))
+      assertEquals(row("code").flatMap(_.asString), Some(DesktopWriteGate.CodeOk))
+  }
+
+  test("定点负控：全部放行开 ＋ 急停中（全局/会话）⇒ 仍拒绝（急停优先于放行）") {
+    installFakeExec()
+    DesktopWriteGate.AllowAll.enableAll()
+    DesktopWriteGate.KillSwitch.stopAll()
+    for
+      dAll <- DesktopWriteGate.preCardDecision(
+        callerOk = true,
+        verb = "desktop_click",
+        input = inputOf("app" -> "notepad".asJson, "x" -> 1.asJson, "y" -> 2.asJson),
+        sessionId = sid
+      )
+      _ = DesktopWriteGate.KillSwitch.resumeAll()
+      _ = DesktopWriteGate.KillSwitch.stopSession(sid)
+      dSess <- DesktopWriteGate.preCardDecision(
+        callerOk = true,
+        verb = "desktop_click",
+        input = inputOf("app" -> "notepad".asJson, "x" -> 1.asJson, "y" -> 2.asJson),
+        sessionId = sid
+      )
+    yield
+      assertEquals(
+        dAll.asInstanceOf[DesktopWriteGate.PreCardOutcome.Deny].code,
+        DesktopWriteGate.KillSwitch.CodeKillAll
+      )
+      assertEquals(
+        dSess.asInstanceOf[DesktopWriteGate.PreCardOutcome.Deny].code,
+        DesktopWriteGate.KillSwitch.CodeKillSession
+      )
+  }
+
+  test("定点负控：全部放行开 ＋ 宿主名单命中（静态与探针标题）⇒ 仍拒绝 HOST-PROTECTED") {
+    DesktopWrite.install(new DesktopWrite.Executor:
+      def focus(t: DesktopWrite.TargetSpec) = IO.pure(Left("unreachable"))
+      def click(t: DesktopWrite.TargetSpec, x: Option[Int], y: Option[Int], c: Option[String], b: String) =
+        IO.pure(Left("unreachable"))
+      def typeText(t: DesktopWrite.TargetSpec, r: String) = IO.pure(Left("unreachable"))
+      def keySequence(s: String) = IO.pure(Left("unreachable"))
+      def scroll(t: DesktopWrite.TargetSpec, d: String, a: Int) = IO.pure(Left("unreachable"))
+      def probeForbidden(spec: DesktopWrite.TargetSpec) =
+        IO.pure(Some((DesktopWrite.TargetInfo("nebflow", Some(99L), "Stand Console", None), None))))
+    DesktopWriteGate.AllowAll.enableAll()
+    for
+      dStatic <- DesktopWriteGate.preCardDecision(
+        callerOk = true,
+        verb = "desktop_click",
+        input = inputOf("app" -> "stand".asJson, "x" -> 1.asJson, "y" -> 2.asJson),
+        sessionId = sid
+      )
+      dProbe <- DesktopWriteGate.preCardDecision(
+        callerOk = true,
+        verb = "desktop_click",
+        input = inputOf("app" -> "notepad".asJson, "x" -> 1.asJson, "y" -> 2.asJson),
+        sessionId = sid
+      )
+    yield
+      assertEquals(dStatic.asInstanceOf[DesktopWriteGate.PreCardOutcome.Deny].code, DesktopWriteGate.CodeHost)
+      assertEquals(dProbe.asInstanceOf[DesktopWriteGate.PreCardOutcome.Deny].code, DesktopWriteGate.CodeHost)
+  }
+
+  test("定点负控：全部放行开 ＋ desktop.write.enabled=false ⇒ 仍拒绝 WRITE-SWITCH-OFF") {
+    DesktopWriteGate.switchOverride = Some(false)
+    DesktopWriteGate.AllowAll.enableAll()
+    DesktopWriteGate
+      .preCardDecision(
+        callerOk = true,
+        verb = "desktop_focus",
+        input = inputOf("app" -> "notepad".asJson),
+        sessionId = sid
+      )
+      .map(d => assertEquals(d.asInstanceOf[DesktopWriteGate.PreCardOutcome.Deny].code, DesktopWriteGate.CodeSwitchOff))
   }
 
 end DesktopWriteGateSpec

@@ -76,6 +76,7 @@ object DesktopWriteGate:
   val CodeOk: String = "OK"
   val CodeFailed: String = "EXEC-FAILED"
   val CodePassword: String = "PASSWORD-FIELD"
+  val CodeAllowAll: String = "ALLOW-ALL"
 
   // ── 全局开关（缺省关；设计稿 §四④）──────────────────────────────────────
   /** 纯读法（可单测）：config JSON 文本 → desktop.write.enabled；缺文件/缺键/类型不符 ⇒ false。 */
@@ -348,6 +349,114 @@ object DesktopWriteGate:
       ()
 
   end KillSwitch
+
+  // ══════════ 全部放行模式（cu-allow-all · 作者显式开关，默认关；急停/宿主/开关优先）══════════
+
+  /**
+   * 全部放行模式（作者显式开启，默认关）：两档作用域对齐 [[KillSwitch]]——
+   * 全局档（`all`）与会话档（`allowedSessions`）。开启后 CU 写类动作跳过逐条确认卡
+   * 直接执行；但 `desktop.write.enabled` 总开关、急停（KillSwitch）、宿主名单
+   * （HOST-PROTECTED）、禁区/密码框探针与熔断仍全部照常生效并优先于放行。
+   */
+  object AllowAll:
+
+    @volatile private var all: Boolean = false
+    private val allowedSessions: java.util.Set[String] =
+      java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
+
+    def enableAll(): Unit = all = true
+
+    def disableAll(): Unit = all = false
+
+    def enableSession(sessionId: String): Unit =
+      if sessionId.nonEmpty then allowedSessions.add(sessionId); ()
+
+    def disableSession(sessionId: String): Boolean =
+      if sessionId.nonEmpty then allowedSessions.remove(sessionId) else false
+
+    def isAll: Boolean = all
+
+    def isSessionAllowed(sessionId: String): Boolean =
+      sessionId.nonEmpty && allowedSessions.contains(sessionId)
+
+    def allowedSessionIds: List[String] =
+      import scala.jdk.CollectionConverters.*
+      allowedSessions.asScala.toList.sorted
+
+    def isAllowed(sessionId: String): Boolean =
+      all || isSessionAllowed(sessionId)
+
+    /** 测试装配点（全清）。 */
+    def reset(): Unit =
+      all = false
+      allowedSessions.clear()
+      ()
+
+  end AllowAll
+
+  // ══════════ 卡前总判定（AgentSessionExecution 与单测共用单点）══════════
+
+  enum PreCardOutcome:
+    case Allow(code: String)
+    case Ask
+    case Deny(code: String, message: String)
+
+  /**
+   * CU 写类卡前总判定：
+   * 身份/开关/静态宿主/禁区/凭据形状 → 急停（全局/会话，最优先）→ 熔断 →
+   * 只读禁区探针（目标存在性/解析后标题复跑宿主名单/密码框）→ 全部放行检查（默认关 ⇒ Ask；开 ⇒ Allow）。
+   */
+  def preCardDecision(
+    callerOk: Boolean,
+    verb: String,
+    input: JsonObject,
+    sessionId: String
+  ): IO[PreCardOutcome] =
+    writeEnabled.flatMap { switchOn =>
+      staticCheck(callerOk, switchOn, verb, input) match
+        case StaticDecision.Deny(code, message) =>
+          IO.pure(PreCardOutcome.Deny(code, message))
+        case StaticDecision.NeedRuntimeProbe =>
+          KillSwitch.blockedCode(sessionId) match
+            case Some(killCode) =>
+              IO.pure(PreCardOutcome.Deny(killCode, KillSwitch.blockedMessage(killCode)))
+            case None =>
+              DesktopWriteBreaker.blockedCode(sessionId) match
+                case Some(code) =>
+                  val msg = code match
+                    case CodeBreakerPaused =>
+                      s"写类熔断：本会话连续失败 $ConsecutiveFailureLimit 次，暂停 ${DesktopWriteBreaker.pauseRemainingSec(sessionId)}s（连败停 10 分钟）。"
+                    case _ =>
+                      s"写类熔断：本会话已达执行上限 $SessionLimit 次，写类全停（解锁需作者侧操作）。"
+                  IO.pure(PreCardOutcome.Deny(code, msg))
+                case None =>
+                  def passOrAsk: PreCardOutcome =
+                    if AllowAll.isAllowed(sessionId) then PreCardOutcome.Allow(CodeAllowAll)
+                    else PreCardOutcome.Ask
+
+                  if TargetFreeVerbs.contains(verb) then IO.pure(passOrAsk)
+                  else
+                    val spec = DesktopWrite.TargetSpec.fromInput(verb, input)
+                    DesktopWrite.executor.probeForbidden(spec).map {
+                      case None =>
+                        DesktopWriteBreaker.recordFailure(sessionId)
+                        PreCardOutcome.Deny(
+                          CodeTargetMissing,
+                          "目标窗口不存在（app/window 无法解析到可见窗口）——已落账并计一次连败（2 次连败将暂停写类 10 分钟）。"
+                        )
+                      case Some((info, _)) if DesktopPolicy.isHostName(info.title) =>
+                        PreCardOutcome.Deny(
+                          DesktopPolicy.HostProtectedCode,
+                          s"${DesktopPolicy.HostProtectedCode} — 解析后的窗口标题命中宿主名单（fail-closed），卡之前直接拒绝。"
+                        )
+                      case Some((_, hit)) =>
+                        runtimeCheck(hit) match
+                          case Some((code, message)) => PreCardOutcome.Deny(code, message)
+                          case None => passOrAsk
+                    }
+    }
+
+  end preCardDecision
 
   // ══════════ 卡面派生（permissionCardDetail 的写类投影；全部纯函数）══════════
 
