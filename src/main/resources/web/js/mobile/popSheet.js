@@ -83,12 +83,12 @@ export function mobileSheetBack(overlay, onBack, opts = {}) {
   // 弹层的返回钮同时登记进**单点手势层** —— 右滑与点这颗「<」走同一条 onBack
   // （不写第二套关闭逻辑；同一 overlay 重复调用 = 幂等换绑，栈里挪到顶）。
   registerOverlayBack('sheet:' + (overlay.id || 'anonymous'), () => onBack(), overlay);
-  // 共享标题胶囊（mobile-top-chrome-unify items 18-20）：若弹层带有 .cfg-modal-title 或显式
-  // opts.title（且非自定义顶部带的 flow/bgagent 查看器），提升为共享 .mobile-panel-capsule.nf-glass。
-  if (!overlay.classList.contains('bgagent-overlay') && !overlay.classList.contains('flow-agent-overlay')) {
+  // 共享标题胶囊（mobile-top-chrome-unify items 18-20 & round2）：若弹层带有 .cfg-modal-title
+  // 或显式 opts.title（且非自定义顶部带的 bgagent 查看器），提升为共享 .mobile-panel-capsule.nf-glass。
+  if (!overlay.classList.contains('bgagent-overlay')) {
     const rawTitle = typeof opts.title === 'string'
       ? opts.title.trim()
-      : (overlay.querySelector('.cfg-modal-title > span, .cfg-modal-title')?.textContent || '').trim();
+      : (overlay.querySelector('.cfg-modal-title > span:not(.dropbox-close), .cfg-modal-title')?.textContent || '').trim();
     if (rawTitle) {
       let cap = overlay.querySelector(':scope > .mobile-panel-capsule');
       if (!cap) {
