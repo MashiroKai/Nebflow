@@ -1,10 +1,10 @@
 // deviceTier.js — 设备分级隐藏策略单源（P2：本机 / 远程已授权 / 远程轻量 / 手机）。
 //
-// 分级口径（2026-12-02 作者逐字口径更正）：
-//   - mobile            : 视口 <= 768px（重数据功能按钮与入口一律不显示，入口不存在）
+// 分级口径（2026-12-02 流量压缩后开放聊天检索入口）：
+//   - mobile            : 视口 <= 768px（重数据功能按钮与入口一律不显示，但保留聊天记录检索入口）
 //   - local             : 127.0.0.1 / localhost / [::1]（完整功能 + 聊天记录检索入口）
 //   - remote-with-stand : 远程来源且 LNA 已授权 granted（完整功能 + 聊天记录检索入口）
-//   - remote-lite       : 远程来源且未授权（重数据功能在侧边栏/面板/快捷键一律不显示按钮、不留任何入口，隐藏聊天记录检索）
+//   - remote-lite       : 远程来源且未授权（重数据功能在侧边栏/面板/快捷键一律不显示按钮、不留任何入口，但保留聊天记录检索入口）
 
 import { isLocalOriginHost, queryLocalNetworkPermissionState } from './localAssetReuse.js';
 
@@ -36,13 +36,11 @@ export function getDeviceTier() {
 
 /**
  * 聊天记录检索入口显隐口径：
- * - 本机来源（127.0.0.1 / localhost）显示；
- * - 经中继打开的远程来源（含手机）默认按「未装 Stand」处理不显示，
- *   除非浏览器里早已授权 local-network-access（granted），不引入任何权限弹窗。
+ * 检索已改为服务端分页 + 摘要截断 + gzip 压缩 + 按需拉取全文，流量可控，
+ * 本机、手机与远程访问均开放聊天检索入口。
  */
 export function canUseChatSearch() {
-  if (isLocalOriginHost()) return true;
-  return currentLnaState === 'granted';
+  return true;
 }
 
 function setElementHidden(el, hide) {
