@@ -88,13 +88,20 @@ const DEFAULT_TAG_COLOR = TAG_COLOR_PRESETS[5];
 
 /** 服务端帧型（与 WsTasksWorkspaceHandlers 逐字对齐）。 */
 const FRAME = {
-  list: 'listScheduledTasks',
-  create: 'createScheduledTask',
-  update: 'updateScheduledTask',
-  complete: 'completeTodo',
-  uncomplete: 'uncompleteTodo',
-  remove: 'deleteScheduledTask',
+  list: 'listHumanTodos',
+  create: 'createHumanTodo',
+  update: 'updateHumanTodo',
+  complete: 'completeHumanTodo',
+  uncomplete: 'uncompleteHumanTodo',
+  remove: 'deleteHumanTodo',
+  forward: 'forwardTodoToSpider',
   answer: 'answerTodoDecision',
+  listEvent: 'listEventTasks',
+  createEvent: 'createEventTask',
+  updateEvent: 'updateEventTask',
+  toggleEvent: 'toggleEventTask',
+  deleteEvent: 'deleteEventTask',
+  fireEventNow: 'fireEventTaskNow',
 };
 
 /** 在飞的决策作答（id → resolve）。作答回执 `todoDecisionAnswered` 或带
@@ -174,6 +181,8 @@ function makeRow(fields) {
 }
 /** @type {Array<TodoRow>} */
 let items = [];
+/** @type {Array<any>} 自动任务（面向 Spider）列表 */
+let eventTasks = [];
 /** 分组 chips 行序（本地展示态；后端无顺序字段）。 @type {string[]} */
 let tagOrder = [];
 /** 当前浏览分组（null = 总条目 All）。 @type {string|null} */
@@ -343,26 +352,54 @@ function isTodoRow(row) {
   return row.project !== '__decision_card_mvp__' && !MIRROR_NAME_RE.test(String(row.name || ''));
 }
 
-/** 后端行 → 读口形状（映射单点；渲染层只认这里产出的键）。 */
+/** 后端 HumanTodo 或兼容行 → 读口形状（映射单点；渲染层只认这里产出的键）。 */
+function mapHumanTodo(row) {
+  const listName = row.listName == null || row.listName === '' ? '默认' : String(row.listName);
+  const titleStr = String(row.title || row.name || '').trim() || '未命名待办';
+  const notesStr = row.notes != null ? String(row.notes) : (row.detail != null ? String(row.detail) : '');
+  const dueAt = Number.isFinite(row.dueAt) ? row.dueAt : (Number.isFinite(row.triggerAt) ? row.triggerAt : null);
+  return makeRow({
+    id: String(row.id),
+    tagId: listName ? groupId(listName) : null,
+    project: listName,
+    listName,
+    name: titleStr,
+    detail: notesStr,
+    source: null,
+    requestId: null,
+    decision: null,
+    due: dueAt,
+    dueAt,
+    dueRule: null,
+    nextDueAt: dueAt,
+    priority: clampPriority(row.priority),
+    pinned: row.pinned === true,
+    completed: row.completed === true || (row.completedAt != null),
+    completedAt: Number.isFinite(row.completedAt) ? row.completedAt : null,
+    createdAt: Number.isFinite(row.createdAt) ? row.createdAt : Date.now(),
+    updatedAt: Number.isFinite(row.updatedAt) ? row.updatedAt : Date.now(),
+    forwardedToSessionId: typeof row.forwardedToSessionId === 'string' ? row.forwardedToSessionId : null,
+    forwardedToLabel: typeof row.forwardedToLabel === 'string' ? row.forwardedToLabel : null,
+    forwardedAt: Number.isFinite(row.forwardedAt) ? row.forwardedAt : null,
+    sessionId: currentSessionId(),
+  });
+}
+
 function mapRow(row) {
+  if (row && (Object.prototype.hasOwnProperty.call(row, 'listName') || Object.prototype.hasOwnProperty.call(row, 'title'))) {
+    return mapHumanTodo(row);
+  }
   const project = row.project == null || row.project === '' ? null : String(row.project);
-  // 两段投影单点（todoText.projectTodoText）：新行直接用后端的 name/detail，
-  // 旧行（无 detail 键）按「首句作 name、其余留 detail」无损投影。
   const parts = projectTodoText(row);
-  // 问句条目身份（溢出转待办批 2026-11-18）：`ask-<requestId>` 前缀 = 唯一来源标记
-  // （对账用）。题面本体**不在行里**——按 requestId 现读 askPending 的待答镜像，
-  // 不存第二份（防两面漂移）。
-  const askRid = askRequestIdOf(row.name);
   return makeRow({
     id: String(row.id),
     tagId: project ? groupId(project) : null,
     project,
     name: parts.name,
     detail: parts.detail,
-    source: askRid ? 'ask' : null,
-    requestId: askRid,
-    decision: row.decision && typeof row.decision === 'object' ? row.decision : null,
-    // due ↔ triggerAt：引擎算出的下次浮出时刻（只读真源）。
+    source: null,
+    requestId: null,
+    decision: null,
     due: Number.isFinite(row.triggerAt) ? row.triggerAt : null,
     dueRule: row.due && typeof row.due === 'object' ? row.due : null,
     nextDueAt: Number.isFinite(row.nextDueAt) ? row.nextDueAt : null,
@@ -370,7 +407,6 @@ function mapRow(row) {
     completed: row.completed === true || (row.completedAt != null),
     completedAt: Number.isFinite(row.completedAt) ? row.completedAt : null,
     createdAt: Number.isFinite(row.createdAt) ? row.createdAt : Date.now(),
-    // 跨会话行级寻址面（写帧必须带**该行**的 sessionId）。
     sessionId: typeof row.sessionId === 'string' && row.sessionId ? row.sessionId : null,
   });
 }
@@ -422,8 +458,7 @@ let refreshTimer = null;
  */
 function requestInbox() {
   if (fixtureMode) return;
-  const sid = currentSessionId();
-  if (!sid) {
+  if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
     if (sidRetryTimer || sidRetries >= SID_RETRY_MAX) return;
     sidRetryTimer = setTimeout(() => {
       sidRetryTimer = null;
@@ -433,11 +468,13 @@ function requestInbox() {
     return;
   }
   sidRetries = 0;
-  const frame = { type: FRAME.list, sessionId: sid, scope: 'all' };
-  // opt-in 归档面（panel 节点的"已完成/撤销"视图）：默认路径**不带**该键，
-  // 后端默认不返回已完成行（CONTRACT.md §2）。
-  if (wantCompleted) frame.includeCompleted = true;
-  sendWs(frame);
+  sendWs({ type: FRAME.list, includeCompleted: true });
+  sendWs({ type: FRAME.listEvent });
+}
+
+function refreshEventTasks() {
+  if (fixtureMode) return;
+  sendWs({ type: FRAME.listEvent });
 }
 
 /** 惰性首拉（首次 subscribe / 首次读口触发；渲染层不必改）。 */
@@ -584,10 +621,90 @@ function errorHandler(msg) {
   refresh();
 }
 
+function humanTodoListHandler(msg) {
+  if (fixtureMode) return;
+  const rows = Array.isArray(msg.items) ? msg.items : [];
+  items = rows.map(mapHumanTodo);
+  serverSeq++;
+  syncGroupRegistry();
+  emit();
+}
+
+function humanTodoCreatedHandler(msg) {
+  if (fixtureMode) return;
+  const row = msg && msg.item;
+  if (!row || !row.id) return;
+  const mapped = mapHumanTodo(row);
+  const pendingIdx = items.findIndex((x) => String(x.id).startsWith('tmp') && x.name === mapped.name);
+  if (pendingIdx >= 0) items.splice(pendingIdx, 1);
+  const existingIdx = items.findIndex((x) => x.id === mapped.id);
+  if (existingIdx >= 0) items[existingIdx] = mapped;
+  else items.push(mapped);
+  syncGroupRegistry();
+  emit();
+}
+
+function humanTodoUpdatedHandler(msg) {
+  if (fixtureMode) return;
+  const row = msg && msg.item;
+  if (!row || !row.id) return;
+  const mapped = mapHumanTodo(row);
+  const i = items.findIndex((x) => x.id === mapped.id);
+  if (i >= 0) items[i] = mapped;
+  else items.push(mapped);
+  syncGroupRegistry();
+  emit();
+}
+
+function humanTodoDeletedHandler(msg) {
+  if (fixtureMode) return;
+  const id = msg && msg.id;
+  if (!id) return;
+  const i = items.findIndex((x) => x.id === id);
+  if (i >= 0) {
+    items.splice(i, 1);
+    syncGroupRegistry();
+    emit();
+  }
+}
+
+function eventTaskListHandler(msg) {
+  if (fixtureMode) return;
+  eventTasks = Array.isArray(msg.tasks) ? msg.tasks.slice() : [];
+  emit();
+}
+
+function eventTaskUpsertHandler(msg) {
+  if (fixtureMode) return;
+  const t = msg && msg.task;
+  if (!t || !t.id) return;
+  const i = eventTasks.findIndex((x) => x.id === t.id);
+  if (i >= 0) eventTasks[i] = t;
+  else eventTasks.unshift(t);
+  emit();
+}
+
+function eventTaskDeletedHandler(msg) {
+  if (fixtureMode) return;
+  const id = msg && msg.id;
+  if (!id) return;
+  eventTasks = eventTasks.filter((x) => x.id !== id);
+  emit();
+}
+
 let wired = false;
 function wire() {
   if (wired) return;
   wired = true;
+  onMessage('humanTodoList', humanTodoListHandler);
+  onMessage('humanTodoCreated', humanTodoCreatedHandler);
+  onMessage('humanTodoUpdated', humanTodoUpdatedHandler);
+  onMessage('humanTodoDeleted', humanTodoDeletedHandler);
+  onMessage('eventTaskList', eventTaskListHandler);
+  onMessage('eventTaskCreated', eventTaskUpsertHandler);
+  onMessage('eventTaskUpdated', eventTaskUpsertHandler);
+  onMessage('eventTaskDeleted', eventTaskDeletedHandler);
+  onMessage('eventTasksUpdated', () => { if (!fixtureMode) refreshEventTasks(); });
   onMessage('scheduledTaskList', listHandler);
   onMessage('scheduledTaskCreated', createdHandler);
   onMessage('scheduledTaskUpdated', updatedHandler);
@@ -597,8 +714,6 @@ function wire() {
   onMessage('error', errorHandler);
   // 重连后重拉（断线期间的写操作/浮出全部补齐）。
   onReconnect(() => { if (!fixtureMode) requestInbox(); });
-  // 溢出转待办批（2026-11-18）：归属（对话分页内 / 已转入待办）一变，问句条目的
-  // 可见性即变 ⇒ 重发一次渲染事件（判据单点 = askPending；本处只是转发）。
   onAskPlacementChange(() => emit());
 }
 wire();
@@ -777,40 +892,40 @@ async function createItemConfirmed({ tagId = null, title = '', notes = '', prior
 
 /** @param {{tagId?: string|null, name?: string, detail?: string, title?: string, notes?: string, due?: number|null, priority?: number}} [input]
  * @returns {string|null} */
-function createItem({ tagId = null, name = '', detail = '', title = '', notes = '', due = null, priority = 0 } = {}) {
+function createItem({ tagId = null, name = '', detail = '', title = '', notes = '', due = null, dueAt = null, priority = 0, listName = '' } = {}) {
   const resolvedName = String(name || title || '').trim();
+  if (!resolvedName) return null;
   const resolvedDetail = String(detail || notes || '').trim();
-  const content = resolvedDetail || resolvedName;
-  const resolvedTagId = tagId || (tags[0] ? tags[0].id : null);
+  const resolvedList = String(listName || projectNameOf(tagId) || '默认').trim() || '默认';
+  const resolvedDue = Number.isFinite(dueAt) ? dueAt : (Number.isFinite(due) ? due : null);
+  const resolvedTagId = tagId || groupId(resolvedList);
   const optimistic = makeRow({
     id: uid('tmp'),
     tagId: resolvedTagId,
-    project: projectNameOf(resolvedTagId) || null,
-    name: resolvedName || content,
+    project: resolvedList,
+    listName: resolvedList,
+    name: resolvedName,
     detail: resolvedDetail,
-    due: Number.isFinite(due) ? due : null,
+    due: resolvedDue,
+    dueAt: resolvedDue,
     priority: clampPriority(priority),
     completed: false,
     completedAt: null,
     createdAt: Date.now(),
+    forwardedToSessionId: null,
+    forwardedToLabel: null,
+    forwardedAt: null,
     sessionId: currentSessionId(),
   });
   items.push(optimistic);
-  if (Number.isFinite(due)) warnUnpersisted('due', 'triggerAt is engine-owned (nextTodoSurfaceAt)');
   if (!fixtureMode) {
-    const sid = currentSessionId();
-    if (!sid) {
-      // 无会话无从落库：撤掉乐观行 + 报错（不静默吞）。
-      items = items.filter((x) => x.id !== optimistic.id);
-      console.error('[todoStore] createItem failed: no active session');
-      emit();
-      return null;
-    }
-    /** @type {Record<string, any>} 帧面（键集随批次增减，样式面走宽松字典） */
-    const frame = { type: FRAME.create, kind: 'todo', sessionId: sid, content, priority: optimistic.priority };
-    if (resolvedName) frame.name = resolvedName;
-    if (resolvedDetail) frame.detail = resolvedDetail;
-    if (optimistic.project) frame.project = optimistic.project;
+    const frame = {
+      type: FRAME.create,
+      title: resolvedName,
+      listName: resolvedList,
+    };
+    if (resolvedDetail) frame.notes = resolvedDetail;
+    if (resolvedDue != null) frame.dueAt = resolvedDue;
     sendWs(frame);
     scheduleRefresh();
   }
@@ -843,29 +958,14 @@ function updateItem(id, patch = {}) {
   if (!it) return;
   const before = { ...it };
   applyLocalPatch(it, patch);
-  if (typeof patch.due === 'number' || ('hasDue' in patch && !patch.hasDue)) {
-    warnUnpersisted('due', 'triggerAt is engine-owned (nextTodoSurfaceAt)');
-  }
   if (!fixtureMode) {
-    /** @type {Record<string, any>} 帧面（键集随批次增减，样式面走宽松字典） */
-    const frame = { type: FRAME.update, id: it.id, sessionId: it.sessionId };
+    const frame = { type: FRAME.update, id: it.id };
     let has = false;
-    // content 是必填的注入面：两段任一变化都重算（detail 优先，缺则 name）。
-    if ((it.name !== before.name || it.detail !== before.detail) && (it.detail || it.name)) {
-      frame.content = it.detail || it.name;
-      frame.name = it.name;
-      frame.detail = it.detail;
-      has = true;
-    }
-    if (it.priority !== before.priority) { frame.priority = it.priority; has = true; }
-    if (it.project !== before.project) { frame.project = it.project || ''; has = true; }
+    if (it.name !== before.name && it.name) { frame.title = it.name; has = true; }
+    if (it.detail !== before.detail) { frame.notes = it.detail || null; has = true; }
+    if (it.due !== before.due) { frame.dueAt = it.due != null ? it.due : null; has = true; }
+    if (it.project !== before.project) { frame.listName = it.project || '默认'; has = true; }
     if (has) {
-      if (!frame.sessionId) {
-        items = items.map((x) => (x.id === id ? before : x));
-        console.error(`[todoStore] updateItem(${id}) failed: no active session`);
-        emit();
-        return;
-      }
       sendWs(frame);
       scheduleRefresh();
     }
@@ -873,90 +973,122 @@ function updateItem(id, patch = {}) {
   emit();
 }
 
-/** 完成（软删：后端置 completedAt；行从可见面退场，可 uncomplete 回退）。 */
+/** 完成（后端置 completedAt）。 */
 function completeItem(id) {
   const it = items.find((x) => x.id === id);
   if (!it) return;
-  const before = { completed: it.completed, completedAt: it.completedAt };
   it.completed = true;
   it.completedAt = Date.now();
   if (!fixtureMode) {
-    const sid = it.sessionId;
-    if (!sid) {
-      it.completed = before.completed;
-      it.completedAt = before.completedAt;
-      console.error(`[todoStore] completeItem(${id}) failed: no addressable session`);
-      emit();
-      return;
-    }
-    sendWs({ type: FRAME.complete, sessionId: sid, id: it.id });
+    sendWs({ type: FRAME.complete, id: it.id });
     scheduleRefresh();
   }
   emit();
 }
 
-/** 决策作答（`answerTodoDecision` 帧，期 1）：作答写后端真源，**不**走聊天文本。
- *  @param {string} id @param {{selectedOptionIds?:string[], otherText?:string, via?:string}} payload
- *  @returns {Promise<{ok:boolean, code?:string, message?:string, answer?:object}>}
- *  完成门控依赖本回执：ok 之后才允许 completeItem（作答即完成的编排在视图层）。 */
-function answerItem(id, payload) {
-  const it = items.find((x) => x.id === id);
-  if (!it || !it.sessionId) return Promise.resolve({ ok: false, code: 'no_session', message: '' });
-  if (fixtureMode) return Promise.resolve({ ok: true, answer: null });
-  return new Promise((resolve) => {
-    pendingAnswers.set(id, resolve);
-    sendWs({
-      type: FRAME.answer,
-      sessionId: it.sessionId,
-      id,
-      selectedOptionIds: Array.isArray(payload.selectedOptionIds) ? payload.selectedOptionIds : [],
-      otherText: payload.otherText || undefined,
-      via: payload.via || 'mobile',
-    });
-  });
-}
-
-/** 取消完成（`uncompleteTodo`；后端清 completedAt + 追加 DoneRecord(via:"undo")）。 */
+/** 取消完成。 */
 function uncompleteItem(id) {
   const it = items.find((x) => x.id === id);
   if (!it) return;
-  const before = { completed: it.completed, completedAt: it.completedAt };
   it.completed = false;
   it.completedAt = null;
   if (!fixtureMode) {
-    const sid = it.sessionId;
-    if (!sid) {
-      it.completed = before.completed;
-      it.completedAt = before.completedAt;
-      console.error(`[todoStore] uncompleteItem(${id}) failed: no addressable session`);
-      emit();
-      return;
-    }
-    sendWs({ type: FRAME.uncomplete, sessionId: sid, id: it.id });
+    sendWs({ type: FRAME.uncomplete, id: it.id });
     scheduleRefresh();
   }
   emit();
 }
 
-/** 物理删除（`deleteScheduledTask`；不可逆，与「完成」区分）。 */
+/** 物理删除。 */
 function removeItem(id) {
   const it = items.find((x) => x.id === id);
   if (!it) return;
-  const idx = items.indexOf(it);
   items = items.filter((x) => x.id !== id);
   if (!fixtureMode) {
-    const sid = it.sessionId;
-    if (!sid) {
-      items.splice(idx, 0, it);
-      console.error(`[todoStore] removeItem(${id}) failed: no addressable session`);
-      emit();
-      return;
-    }
-    sendWs({ type: FRAME.remove, sessionId: sid, id: it.id });
+    sendWs({ type: FRAME.remove, id: it.id });
     scheduleRefresh();
   }
   syncGroupRegistry();
   emit();
+}
+
+/** 一键转发给 Spider（原待办保留，行内显示已转发与去向）。 */
+function forwardItem(id, targetSessionId) {
+  const it = items.find((x) => x.id === id);
+  if (!it) return;
+  it.forwardedToSessionId = targetSessionId || currentSessionId() || 'active';
+  it.forwardedToLabel = 'Spider · 主会话';
+  it.forwardedAt = Date.now();
+  if (!fixtureMode) {
+    const frame = { type: FRAME.forward, id: it.id };
+    if (targetSessionId || currentSessionId()) frame.targetSessionId = targetSessionId || currentSessionId();
+    sendWs(frame);
+    scheduleRefresh();
+  }
+  emit();
+}
+
+// ── 自动任务（面向 Spider：EventTask）写口 ──────────────────────────────────
+
+function createEventTask({ title, content, kind = 'scheduled', triggerAt, repeat, probeParam, intervalMs, targetSessionId } = {}) {
+  const cleanContent = String(content || title || '').trim();
+  if (!cleanContent) return false;
+  const cleanTitle = String(title || '').trim() || cleanContent.split('\n')[0].slice(0, 48);
+  const frame = {
+    type: FRAME.createEvent,
+    title: cleanTitle,
+    content: cleanContent,
+    kind,
+  };
+  if (Number.isFinite(triggerAt)) frame.triggerAt = triggerAt;
+  if (repeat) frame.repeat = repeat;
+  if (probeParam) frame.probeParam = probeParam;
+  if (Number.isFinite(intervalMs)) frame.intervalMs = intervalMs;
+  const sid = targetSessionId || currentSessionId();
+  if (sid) frame.targetSessionId = sid;
+  if (!fixtureMode) sendWs(frame);
+  return true;
+}
+
+function updateEventTask(id, patch = {}) {
+  if (!id) return;
+  const frame = { type: FRAME.updateEvent, id };
+  if (typeof patch.title === 'string' && patch.title.trim()) frame.title = patch.title.trim();
+  if (typeof patch.content === 'string' && patch.content.trim()) frame.content = patch.content.trim();
+  if (typeof patch.kind === 'string') frame.kind = patch.kind;
+  if (Number.isFinite(patch.triggerAt)) frame.triggerAt = patch.triggerAt;
+  if ('repeat' in patch) frame.repeat = patch.repeat || null;
+  if (typeof patch.probeParam === 'string' && patch.probeParam.trim()) frame.probeParam = patch.probeParam.trim();
+  if (Number.isFinite(patch.intervalMs)) frame.intervalMs = patch.intervalMs;
+  if (!fixtureMode) sendWs(frame);
+}
+
+function toggleEventTask(id) {
+  if (!id) return;
+  const t = eventTasks.find((x) => x.id === id);
+  if (t) {
+    t.status = t.status === 'running' ? 'paused' : 'running';
+    emit();
+  }
+  if (!fixtureMode) sendWs({ type: FRAME.toggleEvent, id });
+}
+
+function deleteEventTask(id) {
+  if (!id) return;
+  eventTasks = eventTasks.filter((x) => x.id !== id);
+  emit();
+  if (!fixtureMode) sendWs({ type: FRAME.deleteEvent, id });
+}
+
+function fireEventTaskNow(id) {
+  if (!id) return;
+  const t = eventTasks.find((x) => x.id === id);
+  if (t) {
+    t.lastFiredAt = Date.now();
+    t.lastResultSummary = '已立即转发至 Spider（主会话）';
+    emit();
+  }
+  if (!fixtureMode) sendWs({ type: FRAME.fireEventNow, id });
 }
 
 // ── 分组面（tag = 后端 project 的本地投影；见文件头「标签面」）────────────
@@ -1164,7 +1296,10 @@ export const todoStore = {
   /** 显式拉取/刷新（渲染层挂载点可调用；不调用也已惰性自动首拉）。 */
   init: maybePull,
   refresh,
-  createItem, createItemConfirmed, updateItem, completeItem, answerItem, uncompleteItem, removeItem,
+  createItem, createItemConfirmed, updateItem, completeItem, uncompleteItem, removeItem, forwardItem,
+  answerItem: () => Promise.resolve({ ok: false, code: 'removed', message: '' }),
+  eventTasks: () => eventTasks.slice(),
+  refreshEventTasks, createEventTask, updateEventTask, toggleEventTask, deleteEventTask, fireEventTaskNow,
   createTag, updateTag, deleteTag, reorderTag,
   subscribe,
   /** 测试缝：确定性夹具（shots 几何 spec 用；__ 前缀 = 非产品路径）。 */

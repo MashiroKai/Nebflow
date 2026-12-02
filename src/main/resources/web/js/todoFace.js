@@ -42,6 +42,7 @@ import { isImeComposing } from './imeGuard.js';
 import { bindComposerKeys } from './input/composer.js';
 import { sessionShowsNodeEntries } from './taskList.js';
 import { todoStore, TAG_COLOR_PRESETS, PRIORITY_COLORS, PRIORITY_LABEL_KEYS } from './todoStore.js';
+import { mountTodoV2Panel } from './todoV2Panel.js';
 import { sendWs, onMessage } from './ws.js';
 import { isAskRow, buildAskCardForRow, buildDecisionOption, decisionOptionLabel } from './askTodoQuestion.js';
 // 时间滚轮选择器（time-wheel-picker 实施批 2026-11-03，作者令 22:16/22:20）：
@@ -478,13 +479,13 @@ class TodoFace {
     // 就是胶囊（宽 max-content = 内容层撑盒、高 --tfl-cap-h、圆角 999），展开态仍是
     // 它 —— 由本文件 morphOpen/morphClose 逐帧写 width/height/圆角。全生命周期同一
     // 引用（id `todo-island`，从不重建）；内容层（胶囊 / 面板）在它内部切换。
-    this.card = el('div', 'tfl-card');
+    this.card = el('div', 'tfl-card v2-card-open');
     this.card.id = 'todo-island';
     this.card.dataset.state = this.expanded ? 'open' : 'capsule';
     if (this.mobile) this.card.classList.add('tfl-mobile');
 
-    // 面板（展开态 = ReminderListView 整体）
-    this.panel = el('div', 'tfl-panel');
+    // 面板（展开态 = todo-v2 共享 Apple 面板）
+    this.panel = el('div', 'tfl-panel v2-desktop-panel');
     this.buildHeader();
     // 筛选栏（All + 标签 chips + 垃圾桶 + 重要度四签）= **仅桌面腿**构建。
     // 手机页面态（todo-mobile-topmenu 批 2026-11-06）：`.tfl-filter-toggle` /
@@ -502,6 +503,7 @@ class TodoFace {
     this.listScroll.addEventListener('keydown', (e) => this.onListKey(e));
     this.listInner = el('div', 'tfl-list-inner');
     this.listScroll.appendChild(this.listInner);
+    this._v2Panel = mountTodoV2Panel(this.listInner, { isMobile: !!this.mobile });
     this.listWrap.appendChild(this.listScroll);
     // 2026-11-24: self-created reminder entrypoints are retired.
     this.buildUndoBar();
@@ -1108,10 +1110,6 @@ class TodoFace {
 
   renderAll() {
     this.renderCapsule();
-    this.renderHeader();
-    this.renderFilterBar();
-    this.renderRows();
-    this.renderFooter();
     if (typeof createIconsIn === 'function') createIconsIn(this.card);
   }
 

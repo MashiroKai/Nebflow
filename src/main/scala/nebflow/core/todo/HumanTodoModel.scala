@@ -18,6 +18,9 @@ final case class HumanTodo(
   createdAt: Long,
   updatedAt: Long,
   legacyId: Option[String] = None,
+  forwardedToSessionId: Option[String] = None,
+  forwardedToLabel: Option[String] = None,
+  forwardedAt: Option[Long] = None,
   version: Int = HumanTodo.CurrentVersion
 )
 
