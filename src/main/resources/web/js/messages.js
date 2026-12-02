@@ -765,8 +765,10 @@ function botSessionRow(s) {
   const top = el('div', 'bot-conv-top');
   top.appendChild(el('span', 'bot-conv-name', s.name || '新对话'));
   top.appendChild(el('span', 'bot-conv-badge', s.sessionKind === 'bot' ? 'Bot' : '临时会话'));
+  const ts = s.lastMessageAt || s.updatedAt || s.createdAt;
+  if (ts) top.appendChild(el('span', 'fm-conv-time bot-conv-time', fmtTime(ts)));
   main.appendChild(top);
-  main.appendChild(el('div', 'bot-conv-sub', botMatch?.intro || (s.sessionKind === 'bot' ? '常驻 Bot 对话' : '一问一答临时会话')));
+  main.appendChild(el('div', 'bot-conv-sub', s.lastPreview || botMatch?.intro || (s.sessionKind === 'bot' ? '常驻 Bot 对话' : '一问一答临时会话')));
 
   const open = () => openSessionInMainWindow(s);
   row.addEventListener('click', open);
@@ -6175,9 +6177,34 @@ export function initMessages() {
   if (initialized) return;
   initialized = true;
 
+  let previewSyncInFlight = false;
+  const refreshSessionPreviews = async () => {
+    if (previewSyncInFlight) return;
+    previewSyncInFlight = true;
+    try {
+      const resp = await fetch('/api/sessions');
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (Array.isArray(data.sessions)) {
+        state.sessions = data.sessions;
+        renderList();
+      }
+    } catch (_) {
+    } finally {
+      previewSyncInFlight = false;
+    }
+  };
   onMessage('friend_event', onFriendEvent);
-  onMessage('sessionList', () => renderList());
+  onMessage('sessionList', () => {
+    renderList();
+    const needsPreview = Array.isArray(state.sessions) &&
+      state.sessions.some((s) => s && (s.sessionKind === 'bot' || s.sessionKind === 'temp') && !s.lastPreview);
+    if (needsPreview) void refreshSessionPreviews();
+  });
   onMessage('sessionRenamed', () => renderList());
+  onMessage('done', () => { void refreshSessionPreviews(); });
+  onMessage('agentDone', () => { void refreshSessionPreviews(); });
+  void refreshSessionPreviews();
   window.addEventListener('bot-cache-updated', () => renderList());
   window.addEventListener('bot-temp-session-created', () => renderList());
   window.addEventListener('fm-refs-sent', onRefsSent);

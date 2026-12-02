@@ -497,6 +497,13 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg {
   color: var(--color-primary, #6366f1);
 }
 
+.bot-conv-time {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
 .bot-conv-sub {
   font-size: 12px;
   color: var(--color-text-muted);
