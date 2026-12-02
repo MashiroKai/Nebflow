@@ -262,24 +262,15 @@ function el(tag, cls, text) {
   return e;
 }
 
-// ── 登录失效块单例（作者补充批 2026-10-31 07:36：失效块重复挂载 → 单例）──────
+// ── 登录失效块（作者补充批 2026-10-31 07:36：失效块重复挂载 → 单例）──────────
 // 修前：同一 `listErrorKind/searchErrorKind === 'auth'` 会驱动**多个**区域各自渲染
-// 一整块「登录已失效 + 按钮」（好友列表区、新的朋友请求区、搜索错误卡同屏叠挂，
-// 作者截图同屏两块）——且列表区给的是「重试」（重拉接口，对已死会话毫无意义）。
-// 现收敛：每次面板 render 只允许**第一个**命中 auth 态的区域挂「重新登录」键，
-// 其余区域只留纯文案（失败仍可见，动作面单例）。登录动作本身 = 全局页面内
-// 登录卡（fm-auth-required 自动单飞链），此处按键只是同一卡的手势入口。
-let authActionMounted = false;
+// 一整块「登录已失效 + 按钮」——现只留纯文案（失败仍可见）。
+// 登录架构落地批 A（2026-12-02 作者令）：控制台零登录 UI，App 内不再有登录键；
+// 登录跳转 = 全局链（fm-auth-required → openLoginModal ⇒ 跳官网，sessionGate 兜底）。
 
-/** 在 wrap 上挂「登录已失效」文案；本 render 回合首枚命中区再挂唯一「重新登录」键。 */
+/** 在 wrap 上挂「登录已失效」文案。 */
 function mountAuthExpired(wrap) {
   wrap.appendChild(el('div', null, t('contacts.searchAuthError')));
-  if (authActionMounted) return;
-  authActionMounted = true;
-  const btn = el('button', 'glass-control fm-login-btn', t('contacts.relogin'));
-  btn.style.marginTop = '8px';
-  btn.addEventListener('click', () => openLoginModal());
-  wrap.appendChild(btn);
 }
 
 function avatarEl(person, size) {
@@ -302,15 +293,12 @@ function render() {
   const body = document.getElementById('fm-contacts-body');
   if (!body) return;
   body.innerHTML = '';
-  authActionMounted = false; // 登录失效动作键单例：每个 render 回合重置
   updateBadge();
 
   if (!loggedIn()) {
+    // 登录架构落地批 A：App 内无登录键；未登录跳转 = neblink.js status 单点自动跳官网。
     const empty = el('div', 'fm-login-empty');
     empty.appendChild(el('div', 'fm-login-text', t('messages.loginRequired')));
-    const btn = el('button', 'glass-control fm-login-btn', t('messages.login'));
-    btn.addEventListener('click', () => openLoginModal());
-    empty.appendChild(btn);
     body.appendChild(empty);
     return;
   }
@@ -381,9 +369,9 @@ function render() {
   if (friends.length === 0 && listErrorKind) {
     // F4（20260910）：加载失败且无缓存数据 → 错误态替代空态（复用搜索卡
     // 分态 keys：auth/neblinkOff 与搜索共用文案；retryable 走列表专属 key）。
-    // auth 态（2026-10-31 单例批）：走 mountAuthExpired —— 失效文案 + 本回合唯一
-    // 「重新登录」键（不再给「重试」：对已死会话重拉接口无意义）；同回合其他
-    // 命中区只留文案。data-fm-list-error 断言契约保留。
+    // auth 态：走 mountAuthExpired —— 失效文案（登录架构落地批 A 起不再有
+    // 「重新登录」键：跳转走全局链 fm-auth-required → openLoginModal ⇒ 跳官网；
+    // 也不给「重试」：对已死会话重拉接口无意义）。data-fm-list-error 断言契约保留。
     const errWrap = el('div', 'fm-empty');
     errWrap.setAttribute('data-fm-list-error', listErrorKind); // 断言契约（与视觉文案解耦）
     if (listErrorKind === 'auth') {
@@ -756,9 +744,9 @@ export async function submitSearch(rawQ, opts = {}) {
     searchErrorKind = null;
   } catch (err) {
     // 失败分态（09-06 作者令拆分「未找到」；0908 作者令再按 err.status 三分）：
-    // 401/403→登录失效卡+重登按钮（fm-auth-required 全局链保留，卡片为兜底
-    // 可见反馈）；404→「Neblink 未启用」（≠「未找到」，found:false 恒 200）；
-    // 5xx/422/429/网络/窗口期→可重试卡。
+    // 401/403→登录失效卡（fm-auth-required 全局链保留，卡片为兜底可见反馈；
+    // 登录架构落地批 A 起无重登键 —— 跳转走全局链）；404→「Neblink 未启用」
+    // （≠「未找到」，found:false 恒 200）；5xx/422/429/网络/窗口期→可重试卡。
     searchResult = null;
     searchErrorKind = api.errKind(err);
   }
@@ -837,15 +825,13 @@ function buildSearching() {
 }
 
 // 请求失败态（0908 作者令三分态）：明确反馈，不冒充「未找到」。
-// auth → 登录失效卡 + 重登按钮（→openLoginModal；全局 fm-auth-required 链
-// 保留，卡片为兜底可见反馈）；neblinkOff → 「Neblink 未启用」；retryable →
-// 可重试文案（网络错另有 fm-network-error 全局 toast，并存不冲突）。
+// auth → 登录失效卡（全局 fm-auth-required 链保留，卡片为兜底可见反馈；
+// 登录架构落地批 A 起无重登键 —— 跳转走全局链）；neblinkOff → 「Neblink 未启用」；
+// retryable → 可重试文案（网络错另有 fm-network-error 全局 toast，并存不冲突）。
 function buildSearchError() {
   const card = el('div', 'fm-result-card fm-search-error');
   card.setAttribute('role', 'alert');
   if (searchErrorKind === 'auth') {
-    // 单例批（2026-10-31）：同一 render 回合内全面板只挂一枚「重新登录」键
-    // （mountAuthExpired 首枚命中区独占）；搜索区非首枚时只剩文案。
     mountAuthExpired(card);
   } else if (searchErrorKind === 'neblinkOff') {
     card.appendChild(el('div', 'fm-empty', t('contacts.neblinkOff')));
@@ -1078,8 +1064,7 @@ function buildRequests() {
       const errWrap = el('div', 'fm-empty');
       errWrap.setAttribute('data-fm-req-error', listErrorKind); // 断言契约（与视觉文案解耦，镜像 data-fm-list-error）
       if (listErrorKind === 'auth') {
-        // 单例批（2026-10-31）：与列表区共用 mountAuthExpired —— 同回合只首枚
-        // 命中区挂「重新登录」键，本区只留文案（修前同屏两块各自为政）。
+        // 与列表区共用 mountAuthExpired —— 失效文案（批 A 起无键，跳转走全局链）。
         mountAuthExpired(errWrap);
       } else if (listErrorKind === 'neblinkOff') {
         errWrap.appendChild(el('div', null, t('contacts.neblinkOff')));

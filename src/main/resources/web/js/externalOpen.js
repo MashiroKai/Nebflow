@@ -24,9 +24,11 @@
 // agent 产出的文件卡，这边是用户自己给的外部路径 / URL。
 
 import { t } from './i18n.js';
-import { key } from './branding.js';
 import { EVENTS } from './events.js';
 import { h } from './dom.js';
+// C5（登录架构批 2026-12-02）：本面的 401/403 归 sessionGate 统一收口（静默重座
+// 优先 → 重座失败跳官网 → 横幅+reload），不再自带「凭据必需」错误文案。
+import { noteAuthRejected } from './sessionGate.js';
 
 /** 服务端唯一入口（`ExternalOpenRoutes`）。 */
 const OPEN_URL = '/api/nf-external/open';
@@ -34,11 +36,12 @@ const OPEN_URL = '/api/nf-external/open';
  *  + 落盘/清账余量。超出即视为网络层失败（可重试），不掩盖服务端语义。 */
 const REQUEST_TIMEOUT_MS = 90000;
 
-/** 服务端拒因 → i18n 键。未列出的 reason 直接显示服务端原文（**不许静默**）。 */
+/** 服务端拒因 → i18n 键。未列出的 reason 直接显示服务端原文（**不许静默**）。
+ *  C5（登录架构批 2026-12-02）：`credential-required` 键随「凭据必需」文案一并退役
+ *  —— 401/403 不再是对话框内错误文案，而是 sessionGate 的统一自愈链（见 submit）。 */
 const REASON_KEYS = {
   'credential-path': 'externalOpen.err.credentialPath',
   'credential-hardlink': 'externalOpen.err.credentialHardlink',
-  'credential-required': 'externalOpen.err.credentialRequired',
   'url-private-address': 'externalOpen.err.privateAddress',
   'url-scheme': 'externalOpen.err.scheme',
   'url-host': 'externalOpen.err.host',
@@ -63,20 +66,6 @@ let openBtn = null;
 /** @type {HTMLButtonElement|null} */
 let pasteBtn = null;
 let busy = false;
-
-function storedToken() {
-  try {
-    return localStorage.getItem(key('token')) || '';
-  } catch (e) {
-    return '';
-  }
-}
-
-/** 同源 cookie 优先，401/403 再退 Bearer（与 nfTicket.js 的滞回同族）。 */
-function tokenHeader() {
-  const tok = storedToken();
-  return tok ? { Authorization: 'Bearer ' + tok } : {};
-}
 
 function showError(message) {
   if (!errEl) return;
@@ -241,19 +230,18 @@ async function submit(raw) {
   clearError();
   setBusy(true);
   try {
-    const send = (extraHeaders) =>
-      fetch(OPEN_URL, {
-        method: 'POST',
-        credentials: 'same-origin',
-        cache: 'no-store',
-        headers: Object.assign({ 'Content-Type': 'application/json' }, extraHeaders),
-        body: JSON.stringify(isUrl ? { url: value } : { path: value }),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-    let resp = await send(tokenHeader());
+    // M1（登录架构批 2026-12-02）：只信 ticket 发的 cookie 会话，Bearer/localStorage
+    // 退让腿删除。401/403 ⇒ sessionGate 统一收口（C4：静默重座 → 跳官网 → 横幅）。
+    const resp = await fetch(OPEN_URL, {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(isUrl ? { url: value } : { path: value }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
     if (resp.status === 401 || resp.status === 403) {
-      const tok = storedToken();
-      if (tok) resp = await send({ Authorization: 'Bearer ' + tok });
+      noteAuthRejected('external-open');
     }
     const text = await resp.text();
     if (!resp.ok) {

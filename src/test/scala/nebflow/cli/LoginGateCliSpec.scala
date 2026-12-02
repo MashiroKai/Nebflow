@@ -146,11 +146,10 @@ class LoginGateCliSpec extends FunSuite:
       .signInWebWith(
         CliContext.offline(),
         post = fake.post,
-        getAuthState = () => IO.pure(Right(json("""{"status":"pending"}"""))),
+        getAuthState = _ => IO.pure(Right(json("""{"status":"pending"}"""))),
         getStatus = () => IO.pure(Right(json(statusJson))),
         openBrowser = _ => IO { browserOpened += 1; Right(()) },
-        loginGate = gate,
-        loginUrl = "https://example.invalid/login"
+        loginGate = gate
       )
       .unsafeRunSync()
     assertEquals(fake.calls.size, 0, "前置门拒 ⇒ auth/start 绝不发生")
