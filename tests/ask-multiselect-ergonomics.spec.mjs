@@ -3,7 +3,7 @@
 // 隔离：自包含（本机静态服务 + routeWebSocket mock），不碰宿主端口/进程/主检出。
 // Run: node tests/ask-multiselect-ergonomics.spec.mjs
 import { chromium } from 'playwright';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -211,15 +211,22 @@ try {
     await sleep(350);
     const popBottomM = await page.evaluate(MEASURE);
     const topSafe = Math.max(popBottomM.header?.bottom || 0, popBottomM.overlays?.bottom || 0);
-    ok('D2-closed 底部选区弹窗向上(above)摆放且不压顶栏/输入栏',
+    if (process.env.SAVE_SHOTS === '1') {
+      const r2Dir = resolve(HERE, '..', '..', '..', 'tmp', 'ask-multiselect-ergonomics', 'evidence', 'r2');
+      mkdirSync(r2Dir, { recursive: true });
+      await page.screenshot({ path: join(r2Dir, 'after-desktop-canvas-closed-popup.png') });
+    }
+    ok('D2-closed 底部选区弹窗向上(above)摆放、右侧对齐且左留拉手空隙、不压顶栏/输入栏',
       popBottomM.panelOpen
       && popBottomM.panelPlacement === 'above'
       && popBottomM.panel.top >= topSafe
       && popBottomM.panel.bottom <= popBottomM.inputBar.top
       && popBottomM.panel.left >= popBottomM.chat.left
       && popBottomM.panel.right <= popBottomM.chat.right
+      && (popBottomM.chat.right - popBottomM.panel.right) <= 24
+      && (popBottomM.panel.left - popBottomM.chat.left) >= 16
       && popBottomM.pushCount === 0,
-      JSON.stringify({ placement: popBottomM.panelPlacement, panel: popBottomM.panel, topSafe, inputTop: popBottomM.inputBar.top }));
+      JSON.stringify({ placement: popBottomM.panelPlacement, panel: popBottomM.panel, chat: popBottomM.chat, topSafe, inputTop: popBottomM.inputBar.top }));
 
     await page.keyboard.press('Escape');
     await sleep(250);
@@ -236,12 +243,14 @@ try {
     await page.waitForFunction(() => { const p = document.querySelector('.ask-dock.selection-dock'); return !!p && !p.classList.contains('closed'); });
     await sleep(350);
     const popTopM = await page.evaluate(MEASURE);
-    ok('D3-closed 顶部选区上方空间不足时向下翻转(below)且不压顶栏/输入栏',
+    ok('D3-closed 顶部选区上方空间不足时向下翻转(below)、右侧对齐且不压顶栏/输入栏',
       popTopM.panelOpen
       && popTopM.panelPlacement === 'below'
       && popTopM.panel.top >= topSafe
-      && popTopM.panel.bottom <= popTopM.inputBar.top,
-      JSON.stringify({ placement: popTopM.panelPlacement, panel: popTopM.panel, topSafe }));
+      && popTopM.panel.bottom <= popTopM.inputBar.top
+      && (popTopM.chat.right - popTopM.panel.right) <= 24
+      && (popTopM.panel.left - popTopM.chat.left) >= 16,
+      JSON.stringify({ placement: popTopM.panelPlacement, panel: popTopM.panel, chat: popTopM.chat, topSafe }));
 
     // 1c: AI 气泡(左侧) → 按钮落气泡右侧(靠会话内部侧)
     await page.keyboard.press('Escape');
@@ -305,12 +314,19 @@ try {
     await sleep(350);
     const popOpen = await page.evaluate(MEASURE);
     const topSafe = Math.max(popOpen.header?.bottom || 0, popOpen.overlays?.bottom || 0);
-    ok('C2-open 画布打开时弹窗不越界、不压画布/顶栏/输入栏',
+    if (process.env.SAVE_SHOTS === '1') {
+      const r2Dir = resolve(HERE, '..', '..', '..', 'tmp', 'ask-multiselect-ergonomics', 'evidence', 'r2');
+      mkdirSync(r2Dir, { recursive: true });
+      await page.screenshot({ path: join(r2Dir, 'after-desktop-canvas-open-popup.png') });
+    }
+    ok('C2-open 画布打开时弹窗右侧对齐、左留拉手空隙、不越界、不压画布/顶栏/输入栏',
       popOpen.panelOpen
       && popOpen.panel.top >= topSafe
       && popOpen.panel.bottom <= popOpen.inputBar.top
       && popOpen.panel.left >= popOpen.chat.left
       && popOpen.panel.right <= popOpen.chat.right
+      && (popOpen.chat.right - popOpen.panel.right) <= 24
+      && (popOpen.panel.left - popOpen.chat.left) >= 16
       && (!popOpen.canvas || popOpen.panel.right <= popOpen.canvas.left),
       JSON.stringify({ placement: popOpen.panelPlacement, panel: popOpen.panel, chat: popOpen.chat, canvas: popOpen.canvas }));
 

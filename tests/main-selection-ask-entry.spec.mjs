@@ -461,7 +461,7 @@ async function runLeg(engine, browserType, mobile, theme) {
     const geoSelPanel = await page.evaluate(GEOM);
     ok(engine, `T5b [${tag}] 面板在视口内、无横向溢出`, geoSelPanel.panelInView && geoSelPanel.docOverflowX <= 1,
       JSON.stringify(geoSelPanel));
-    // ── T5c/T5d（作者令 23:15 B1/B2）：面板从消息区顶部开始 + 被引用消息完整在其下方 ──
+    // ── T5c/T5d：弹窗落在安全工作区内（避开顶栏/输入栏/底栏）且不遮盖当前选中消息 ──
     const seatNow = await page.evaluate(() => {
       const d = document.querySelector('.ask-dock.selection-dock');
       const chatEl = document.getElementById('chat');
@@ -478,25 +478,43 @@ async function runLeg(engine, browserType, mobile, theme) {
       const cr = chat ? chat.getBoundingClientRect() : null;
       const bb = bub ? bub.getBoundingClientRect() : null;
       const push = document.querySelector('.nf-ask-push');
+      const vh = window.innerHeight;
+      let topSafe = 8;
+      for (const sel of ['#header', '#top-overlays', '#g2-edge-fade']) {
+        const el = document.querySelector(sel);
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        if (r.height > 0 && r.bottom > topSafe && r.top < vh * 0.4) topSafe = Math.max(topSafe, Math.round(r.bottom));
+      }
+      let botSafe = vh - 8;
+      for (const sel of ['#input-bar', '#mobile-dock']) {
+        const el = document.querySelector(sel);
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        if (r.height > 0 && r.top > topSafe + 80) botSafe = Math.min(botSafe, Math.round(r.top));
+      }
       const bar = document.getElementById('input-bar');
       const ib = bar ? bar.getBoundingClientRect() : null;
       return {
         panelTop: pr ? pr.top : null, panelBottom: pr ? pr.bottom : null,
         chatTop: cr ? cr.top : null, chatBottom: cr ? cr.bottom : null,
         bubbleTop: bb ? bb.top : null, bubbleBottom: bb ? bb.bottom : null,
-        pushH: push ? Math.round(push.getBoundingClientRect().height) : 0,
+        push: !!push,
+        topSafe,
+        botSafe,
         barTop: ib ? ib.top : null,
       };
     });
-    const seatTarget = seatNow.chatTop === null ? null : Math.max(8, Math.round(seatNow.chatTop));
-    ok(engine, `T5c [${tag}] 面板从消息区顶部开始（与滚动视口上缘差 ≤1px，下限 8px 安全缝）`,
-      seatNow.panelTop !== null && seatTarget !== null && Math.abs(seatNow.panelTop - seatTarget) <= 1,
-      JSON.stringify({ ...seatNow, seatTarget }));
-    ok(engine, `T5d [${tag}] 被引用消息完整落在面板之下（不盖当前消息）`,
+    ok(engine, `T5c [${tag}] 弹窗落在安全工作区内（避开顶栏/输入栏/底栏，无下拉占位）`,
+      seatNow.panelTop !== null && seatNow.panelBottom !== null
+      && !seatNow.push
+      && seatNow.panelTop >= seatNow.topSafe
+      && seatNow.panelBottom <= seatNow.botSafe,
+      JSON.stringify(seatNow));
+    ok(engine, `T5d [${tag}] 弹窗贴近选中消息而不遮盖被引用消息`,
       seatNow.bubbleTop !== null && seatNow.panelBottom !== null
-      && seatNow.bubbleTop >= seatNow.panelBottom - 1
-      && seatNow.bubbleBottom <= (seatNow.chatBottom || seatNow.barTop || 1e9) + 1
-      && seatNow.pushH > 0,
+      && (seatNow.panelBottom <= seatNow.bubbleTop + 1 || seatNow.panelTop >= seatNow.bubbleBottom - 1)
+      && seatNow.bubbleBottom <= (seatNow.chatBottom || seatNow.barTop || 1e9) + 1,
       JSON.stringify(seatNow));
     // 面板内容：选中消息摘要行（作者要「能看见他选的那几条消息的摘要」）
     const quoteText = await page.evaluate(() => (document.querySelector('.ask-dock.selection-dock .selection-explain-quote') || {}).textContent || '');
@@ -700,10 +718,46 @@ async function runLeg(engine, browserType, mobile, theme) {
       const push = document.querySelector('.nf-ask-push');
       const d = document.querySelector('.ask-dock.selection-dock');
       const pr = d ? d.getBoundingClientRect() : null;
-      return { push: !!push, pushH: push ? Math.round(push.getBoundingClientRect().height) : 0, panelTop: pr ? Math.round(pr.top) : null };
+      const vv = window.visualViewport;
+      const vw = vv && vv.width ? vv.width : window.innerWidth;
+      const vh = vv && vv.height ? vv.height : window.innerHeight;
+      const vTop = vv ? vv.offsetTop : 0;
+      const isMobile = document.body.classList.contains('mobile-layer') || vw <= 640;
+      let topSafe = vTop + 8;
+      for (const sel of ['#header', '#top-overlays', '#g2-edge-fade']) {
+        const el = document.querySelector(sel);
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        if (r.height > 0 && r.bottom > topSafe && r.top < vTop + vh * 0.4) topSafe = Math.max(topSafe, Math.round(r.bottom));
+      }
+      let botSafe = vTop + vh - 8;
+      for (const sel of ['#input-bar', '#mobile-dock']) {
+        const el = document.querySelector(sel);
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        if (r.height > 0 && r.top > topSafe + 80) botSafe = Math.min(botSafe, Math.round(r.top));
+      }
+      const chat = document.getElementById('chat');
+      const cr = chat ? chat.getBoundingClientRect() : null;
+      return {
+        push: !!push,
+        open: !!d && !d.classList.contains('closed'),
+        isMobile,
+        vw: Math.round(vw),
+        vh: Math.round(vh),
+        topSafe,
+        botSafe,
+        chat: cr ? { left: Math.round(cr.left), right: Math.round(cr.right) } : null,
+        panel: pr ? { left: Math.round(pr.left), right: Math.round(pr.right), top: Math.round(pr.top), bottom: Math.round(pr.bottom) } : null,
+      };
     });
-    ok(engine, `T8a [${tag}] 点开后插入下拉占位（消息整体下移，面板从顶部开始）`,
-      scrollSetup && !!scrollBefore && sel2.ok && opened.push && opened.pushH > 0, JSON.stringify({ scrollBefore, opened }));
+    ok(engine, `T8a [${tag}] 点开后无下拉占位，弹窗落在安全工作区内（避开顶栏/输入栏/底栏）`,
+      scrollSetup && !!scrollBefore && sel2.ok
+      && !opened.push && opened.open && !!opened.panel
+      && opened.panel.top >= opened.topSafe && opened.panel.bottom <= opened.botSafe
+      && opened.panel.left >= 0 && opened.panel.right <= opened.vw
+      && (opened.isMobile || !opened.chat || (opened.panel.left >= opened.chat.left && opened.panel.right <= opened.chat.right)),
+      JSON.stringify({ scrollBefore, opened }));
     await page.keyboard.press('Escape');
     await sleep(500);
     const restored = await page.evaluate(() => {

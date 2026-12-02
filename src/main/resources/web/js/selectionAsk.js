@@ -364,9 +364,12 @@ function applySeatGeometry(panel, b, placement, anchorTop, anchorBottom, desired
 
   const pw = panel.offsetWidth || Math.min(372, availW);
   const ph = Math.min(maxH, panel.offsetHeight || maxH);
+  // 桌面端（画布开/关）在对话区内右侧对齐，留 12px 常规边距，把左侧空间让给列宽拉手；
+  // 宽度仍按内容自适应，仅超出可用宽度时收到左沿。手机端维持居中落位。
+  const rightMargin = b.isMobile ? 0 : 12;
   const left = b.isMobile
     ? Math.round(b.left + (availW - pw) / 2)
-    : Math.round(Math.min(Math.max(desiredLeft, b.left), Math.max(b.left, b.right - pw)));
+    : Math.round(Math.max(b.left, b.right - rightMargin - pw));
 
   let top;
   if (placement === 'above') {
