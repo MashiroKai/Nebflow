@@ -4,7 +4,9 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
+import nebflow.core.RecallEngine
 import nebflow.core.search.SearchIndexService
+import nebflow.shared.PathUtil
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.io.*
@@ -69,8 +71,13 @@ private[gateway] object ChatSearchRoutes:
         else if params.contains("cursor") && cursor.isEmpty then
           BadRequest(Json.obj("error" -> "invalid cursor".asJson))
         else
-          SearchIndexService
-            .query("chat", SearchIndexService.Query(q, kinds, sid, since, until, limit, offset, cursor))
+          val queryIo: IO[Either[String, SearchIndexService.QueryResult]] =
+            val root = PathUtil.dataRoot
+            if os.isFile(RecallEngine.dbPathOf(root)) then
+              IO.blocking(RecallEngine.queryChatSearch(root, q, kinds, sid, since, until, limit, cursor))
+            else
+              SearchIndexService.query("chat", SearchIndexService.Query(q, kinds, sid, since, until, limit, offset, cursor))
+          queryIo
             .flatMap {
               case Left(reason) =>
                 // 降级面：索引未就绪/谓词缺失/查询失败 ⇒ 503 + 理由，
