@@ -215,6 +215,16 @@ async function runSuite(engineName, browser) {
     const chips = await page.evaluate(() => window.__chips());
     eq(chips.length, 2, 'T1 带名形态产 2 枚 chip（输入统一令 + 验收口径）');
     eq(chips[0] && chips[0].name, '输入统一令', 'T1 chip 牌面 = 短名');
+    // 引用chip居中r2批结构钉：短名进内层 .msg-token-chip-text（外层 overflow 可见
+    // 保 inline-block 基线，省略号由内层承接）——外层直接文字子节点应为零。
+    ok(await page.evaluate(() => {
+      const c = document.querySelector('.msg-token-chip');
+      if (!c) return false;
+      const inner = c.querySelector('.msg-token-chip-text');
+      if (!inner) return false;
+      const directText = Array.from(c.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join('');
+      return inner.textContent === c.textContent && directText.trim() === '';
+    }), 'T1 chip 结构 = 外层 span > 内层 .msg-token-chip-text（短名在内层，外层零直接文字）');
     eq(chips[0] && chips[0].token, NAMED, 'T1 chip data-msg-token = 完整牌面');
     eq(chips[0] && chips[0].role, 'button', 'T1 chip role=button');
     ok(chips.every(c => c.tabindex === '0'), 'T1 chip 可聚焦（tabindex=0）');
@@ -259,6 +269,14 @@ async function runSuite(engineName, browser) {
     );
     ok(fallbacks.includes('模型比较'), 'T2 {{msg:未知|模型比较}} 降级保留可读标签「模型比较」');
     ok(fallbacks.includes('坏sid8') && fallbacks.includes('短seq') && fallbacks.includes('无核心'), 'T2 其余带标签畸形牌保留标签');
+    // 引用chip居中r2批：降级面与 chip 同构——短名同样包内层 .msg-token-chip-text
+    // （外层 overflow 可见保基线，省略号内层承接）。
+    ok(await page.evaluate(() => {
+      const f = document.querySelector('.msg-token-fallback');
+      if (!f) return false;
+      const inner = f.querySelector('.msg-token-chip-text');
+      return !!inner && inner.textContent === f.textContent;
+    }), 'T2 fallback 结构 = 外层 span > 内层 .msg-token-chip-text（同构）');
     eq(errors.length, 0, `T2 畸形零 console/page error（不许崩）`);
     await ctx.close();
   }
