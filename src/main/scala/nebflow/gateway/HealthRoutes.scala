@@ -302,6 +302,14 @@ private[gateway] object HealthRoutes:
           )
         }
 
+      // 磁盘 A 档水位读数面（hostprotect-p2 · 方案稿 4.4）：零凭据面（与 /health/conn
+      // 同级——watchdog/作者探视用），载荷 = DiskWatermark 单例快照（容量/可用读数 +
+      // 低态旗 + 写闸状态，无任何密钥/内容面）。新端点新键（NearPathStats 同纪律：
+      // 不碰 /api/health、/api/health/conn 等既有端点的任何键与语义）。
+      // 面的作用 = 防「永远在低水位态」的静默故障（写闸暂停了上传但没人看得见）。
+      case GET -> Root / "health" / "disk" =>
+        Ok(nebflow.shared.DiskWatermark.current.snapshotJson).map(_.putHeaders(NoStoreHeader))
+
       // Token consumption dashboard aggregate (2026-08-18): structured LLM usage
       // telemetry with dimension slicing.
       //   dim=provider|model|agent|hour|day (absent = totals only)

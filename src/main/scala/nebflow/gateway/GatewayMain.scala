@@ -528,6 +528,13 @@ object GatewayMain extends IOApp:
       // 启动腿 `.start`（fire-and-forget）：子进程绝不允许拖住 boot。
       nebflow.shared.WorkspaceTmpSweep.sweepOnce().start.void *>
       nebflow.shared.WorkspaceTmpSweep.launch(24.hours).start.void *>
+      // 磁盘 A 档水位闸（hostprotect-p2 · 方案稿 4.4）：启动腿 + 60 秒周期腿读数据根
+      // 可用空间；低于水位（缺省 max(2GiB, 5%总容量)，`disk.watermarkGb` 可覆盖，
+      // 0＝关闸）⇒ WARN + health 面暴露（/api/health/disk）+ 写闸暂停**新**附件上传
+      // 落盘（consult 点 = FriendService.uploadStreamChecked；已有写入不受影响；
+      // 无清理逻辑——B 档作者未裁不在本期）。启动腿 `.start` 同上（不拖住 boot）。
+      nebflow.shared.DiskWatermark.beat().start.void *>
+      nebflow.shared.DiskWatermark.launch(60.seconds).start.void *>
       // Team #11 ④: log which Windows toolchain pieces (Git Bash / rg)
       // resolved at boot — missing pieces must be loud up front, not discovered
       // later inside a failing tool call. No-op off Windows.
