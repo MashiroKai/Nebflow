@@ -2,11 +2,6 @@
   "_header": "出站连接静态闸豁免清单（统一出站网络层 阶段 0a，2026-12-01）。规则：出站连接构造面（scripts/check-outbound-net.mjs 的 PATTERNS）只许出现在 src/main/scala/nebflow/net/；其余命中必须在本清单。棘轮只减不增：条目对应文件零命中（已迁进 nebflow/net/ 或已删除）⇒ 闸红提示删除；新代码零豁免。phase＝清零时点：\"1\"=nebflow/neblink/**（阶段 1），\"2\"=nebflow/llm/**（阶段 2），\"3\"=其余腿（阶段 3）。设计正本：统一出站网络层设计与迁移（2026-12-01）§4.1。",
   "entries": [
     {
-      "path": "src/main/scala/nebflow/shared/http.scala",
-      "phase": "3",
-      "reason": "SharedBackend 单源本体：HttpClient.newBuilder + HttpClientSyncBackend.usingClient——层收编时整体退役"
-    },
-    {
       "path": "src/main/scala/nebflow/perception/PerceptionEngineLeg.scala",
       "phase": "3",
       "reason": "感知引擎 HTTP 腿：HttpClient.newBuilder"
@@ -20,76 +15,6 @@
       "path": "src/main/scala/nebflow/perception/MailClient.scala",
       "phase": "3",
       "reason": "邮件 IMAP/SMTP 裸 socket：SSLSocketFactory/createSocket/new Socket"
-    },
-    {
-      "path": "src/main/scala/nebflow/core/browser/BrowserCdp.scala",
-      "phase": "3",
-      "reason": "CDP 控制：HttpClient.newBuilder + newWebSocketBuilder"
-    },
-    {
-      "path": "src/main/scala/nebflow/core/tools/P2pReachability.scala",
-      "phase": "3",
-      "reason": "P2P 可达性探针：HttpClient.newBuilder（按超时分桶缓存，bypass proxy）"
-    },
-    {
-      "path": "src/main/scala/nebflow/core/tools/RemoteExecutor.scala",
-      "phase": "3",
-      "reason": "远程执行通道：HttpClientSyncBackend.usingClient + HttpClient.newBuilder（FQN 跨行链）"
-    },
-    {
-      "path": "src/main/scala/nebflow/core/tools/CurlTool.scala",
-      "phase": "3",
-      "reason": "curl 工具：SharedBackend.instance 消费点"
-    },
-    {
-      "path": "src/main/scala/nebflow/core/tools/WebFetchTool.scala",
-      "phase": "3",
-      "reason": "WebFetch：SharedBackend.instance 消费点"
-    },
-    {
-      "path": "src/main/scala/nebflow/core/tools/WebSearchTool.scala",
-      "phase": "3",
-      "reason": "WebSearch：SharedBackend.instance 消费点"
-    },
-    {
-      "path": "src/main/scala/nebflow/gateway/PatAuth.scala",
-      "phase": "3",
-      "reason": "PAT 鉴权外呼：HttpClient.newBuilder"
-    },
-    {
-      "path": "src/main/scala/nebflow/gateway/ExternalFetch.scala",
-      "phase": "3",
-      "reason": "外链拉取 socket 级客户端：new java.net.Socket + SSLSocketFactory/createSocket（TLS 升级）"
-    },
-    {
-      "path": "src/main/scala/nebflow/gateway/LocalConsoleUrl.scala",
-      "phase": "3",
-      "reason": "console 可达性探测（本机回环）：URL.openConnection"
-    },
-    {
-      "path": "src/main/scala/nebflow/gateway/PortalUrl.scala",
-      "phase": "3",
-      "reason": "portal 可达性探测：URL.openConnection"
-    },
-    {
-      "path": "src/main/scala/nebflow/gateway/SttService.scala",
-      "phase": "3",
-      "reason": "STT 出站：HttpClient.newBuilder 单例"
-    },
-    {
-      "path": "src/main/scala/nebflow/gateway/TtsService.scala",
-      "phase": "3",
-      "reason": "TTS 出站：HttpClient.newBuilder 单例"
-    },
-    {
-      "path": "src/main/scala/nebflow/cli/GatewayClient.scala",
-      "phase": "3",
-      "reason": "CLI→网关回环：DefaultSyncBackend"
-    },
-    {
-      "path": "src/main/scala/nebflow/cli/SingleInstanceGuard.scala",
-      "phase": "3",
-      "reason": "单实例互斥探测（本机回环）：new Socket + URL.openConnection"
     },
     {
       "path": "src/main/scala/nebflow/core/daemon/DaemonService.scala",
