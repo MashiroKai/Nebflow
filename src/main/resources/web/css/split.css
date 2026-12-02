@@ -4,7 +4,8 @@
 /* Takeover/watch bottom toolbar split: tools on bottom-left, actions on bottom-right. */
 .takeover-viewer > .takeover-zoom,
 .takeover-viewer > .nf-watch-bridge,
-.takeover-viewer > .takeover-more,
+.takeover-viewer > .takeover-pan,
+.takeover-viewer > .takeover-keyboard,
 .takeover-viewer > .takeover-finish {
   position: absolute;
   bottom: 16px;
@@ -26,10 +27,88 @@
   right: var(--ds-space-4);
 }
 .takeover-viewer > .nf-watch-bridge[hidden] { display: none; }
-.takeover-viewer > .takeover-more { left: auto; right: calc(var(--ds-space-4) + var(--cv-row-pitch-lg)); }
+.takeover-viewer > .takeover-pan { left: auto; right: calc(var(--ds-space-4) + 2 * var(--cv-row-pitch-lg)); }
+.takeover-viewer > .takeover-keyboard { left: auto; right: calc(var(--ds-space-4) + var(--cv-row-pitch-lg)); }
 .takeover-viewer > .takeover-finish { left: auto; right: var(--ds-space-4); }
-.takeover-menu:not([hidden]) { position:absolute; left:auto; right:calc(var(--ds-space-4) + var(--cv-row-pitch-lg)); bottom:calc(var(--ds-space-4) + var(--cv-row-pitch-lg)); z-index:11; display:flex; align-items:center; background:var(--color-surface); border-radius:var(--ds-radius-md); box-shadow:var(--cv-shadow); }
-.takeover-menu button { min-height:44px; min-width:44px; }
+.takeover-viewer > .takeover-text-input:not([hidden]) {
+  position: absolute;
+  left: var(--ds-space-4);
+  right: var(--ds-space-4);
+  bottom: calc(var(--ds-space-4) + var(--cv-size-circle-lg) + var(--ds-space-2));
+  z-index: 11;
+  min-height: 44px;
+  max-height: 96px;
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--glass-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--ds-fs-body);
+  box-shadow: var(--cv-shadow);
+  resize: none;
+}
+/* F1 多窗口/多智能体标签栏：位于顶部安全区之下，切换只换画面不停泵。 */
+.bu-window-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  padding: var(--cv-safe-top, 56px) var(--ds-space-4) var(--ds-space-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex-shrink: 0;
+  background: var(--color-bg);
+  z-index: 5;
+}
+.bu-window-bar::-webkit-scrollbar { display: none; }
+.bu-window-bar[hidden] { display: none; }
+.bu-window-bar:not([hidden]) ~ .takeover-viewport { padding-top: var(--ds-space-2); }
+.bu-window-bar:not([hidden]) ~ .nf-watch-notice { top: calc(var(--cv-safe-top, 56px) + 46px); }
+.bu-window-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1h);
+  max-width: 240px;
+  min-height: 30px;
+  padding: 0 var(--ds-space-3);
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--glass-border);
+  background: var(--nf-glass-input-bg);
+  color: var(--color-text-muted);
+  font-size: var(--ds-fs-meta);
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+.bu-window-tab.active {
+  color: var(--color-primary);
+  border-color: rgb(var(--sapphire) / 0.35);
+  background: var(--color-surface);
+}
+.bu-window-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bu-win-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: var(--ds-radius-pill);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  flex-shrink: 0;
+}
+.bu-win-badge.is-taking-over {
+  background: rgba(7, 193, 96, 0.14);
+  color: var(--color-primary);
+}
+.bu-win-badge.is-pending {
+  background: rgba(245, 158, 11, 0.16);
+  color: #d97706;
+}
 /* On-demand exception/status notice below top safe area (zero text in normal watch). */
 .takeover-viewer > .nf-watch-notice {
   position: absolute;

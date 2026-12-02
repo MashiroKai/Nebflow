@@ -41,13 +41,18 @@ const REQ_ID_2 = 'ffffffff-1111-2222-3333-444444444444';
 
 let sentFrames = [];
 
-function takeoverBody({ withLines = true, id = REQ_ID, agent = 'BU-agent', title = 'GitHub · Sign in' } = {}) {
+function takeoverBody({ withLines = true, id = REQ_ID, agent = 'BU-agent', title = 'GitHub · Sign in', tab = 'tab-1' } = {}) {
   // agent 留空 ⇒ 无短名注入（from 段整体缺席——副行回落请求 id 前 8 位的真实形状）。
   const head = agent
     ? `[AskHost request ${id} from ${agent} / worker-session-1]`
     : `[AskHost request ${id}]`;
   if (!withLines) return `${head}\n[BU-TAKEOVER]\nsession: bu-research`;
-  return `${head}\n[BU-TAKEOVER]\nsession: bu-research\ntab: tab-1\nurl: https://example.invalid/login\ntitle: ${title}\nreason: 站点要求登录`;
+  const lines = [`session: bu-research`];
+  if (tab) lines.push(`tab: ${tab}`);
+  lines.push('url: https://example.invalid/login');
+  if (title) lines.push(`title: ${title}`);
+  lines.push('reason: 站点要求登录');
+  return `${head}\n[BU-TAKEOVER]\n${lines.join('\n')}`;
 }
 
 async function bootApp(page) {
@@ -109,7 +114,7 @@ async function i18nValue(page, key) {
   return page.evaluate(async (k) => (await import('/js/i18n.js')).t(k), key);
 }
 
-test('P1+P2 结构卡五件齐（F4 buildFileCard）：地球图标/标题/副行 + 前进钮文案挂 i18n 键', async ({ page }) => {
+test('P1+P2 结构卡五件齐（F4 buildFileCard）：地球图标/标题/副行 + 可见「打开接管」按钮', async ({ page }) => {
   await bootApp(page);
   await injectAskhostRow(page, takeoverBody());
   const card = page.locator('.file-card.takeover-card').last();
@@ -119,18 +124,19 @@ test('P1+P2 结构卡五件齐（F4 buildFileCard）：地球图标/标题/副�
   await expect(nameLine).toHaveText('GitHub · Sign in');
   await expect(nameLine).toHaveAttribute('title', 'https://example.invalid/login');
   await expect(card.locator('.fc-sub')).toHaveText('BU-agent · 站点要求登录');
-  const fwd = card.locator('.fwd-btn');
-  await expect(fwd).toHaveCount(1);
-  const expectedTip = await i18nValue(page, 'takeover.openAndTakeover');
-  await expect(fwd).toHaveAttribute('aria-label', expectedTip);
-  await expect(fwd.locator('.fwd-tip')).toHaveText(expectedTip);
-  expect(expectedTip).toBe('在 Canvas 打开并接入接管');
+  await expect(card).toHaveAttribute('data-tab-id', 'tab-1');
+  const openBtn = card.locator('.takeover-open-btn');
+  await expect(openBtn).toHaveCount(1);
+  await expect(openBtn).toBeVisible();
+  const expectedBtnText = await i18nValue(page, 'takeover.openBtn');
+  expect(expectedBtnText).toBe('打开接管');
+  await expect(openBtn).toHaveText(expectedBtnText);
 });
 
-test('P3 点击前进钮 ⇒ 索票帧发出且关联号一致', async ({ page }) => {
+test('P3 点击「打开接管」按钮 ⇒ 索票帧发出且关联号一致', async ({ page }) => {
   await bootApp(page);
   await injectAskhostRow(page, takeoverBody());
-  await page.locator('.file-card.takeover-card .fwd-btn').last().click();
+  await page.locator('.file-card.takeover-card .takeover-open-btn').last().click();
   await page.waitForTimeout(200);
   const ticketFrames = sentFrames.filter((m) => m.type === 'browserTakeoverTicket');
   expect(ticketFrames.length).toBeGreaterThanOrEqual(1);
@@ -139,8 +145,8 @@ test('P3 点击前进钮 ⇒ 索票帧发出且关联号一致', async ({ page }
 
 test('P4 状态翻面：timedOut 原地翻超时文案；其余读数不翻', async ({ page }) => {
   await bootApp(page);
-  await injectAskhostRow(page, takeoverBody({ id: REQ_ID }));
-  await injectAskhostRow(page, takeoverBody({ id: REQ_ID_2 }));
+  await injectAskhostRow(page, takeoverBody({ id: REQ_ID, tab: 'tab-1' }));
+  await injectAskhostRow(page, takeoverBody({ id: REQ_ID_2, tab: 'tab-2', title: 'Docs · Page' }));
   const subA = page.locator('.file-card.takeover-card').nth(0).locator('.fc-sub');
   const subB = page.locator('.file-card.takeover-card').nth(1).locator('.fc-sub');
   await page.waitForTimeout(200);
@@ -170,4 +176,37 @@ test('P5 缺展示行回落；P6 非接管注入零卡', async ({ page }) => {
   await expect(card.locator('.fc-sub')).toHaveText(`${shortId} · ${await i18nValue(page, 'takeover.pending')}`);
   await injectAskhostRow(page, '[AskHost request 11111111-1111-1111-1111-111111111111 from plain-agent / w-1]\n普通问询正文，无接管标记。');
   await expect(page.locator('.file-card.takeover-card')).toHaveCount(1);
+});
+
+test('P7 同会话同窗口重复请求原地升级票据不叠新卡；不同窗口独立出卡', async ({ page }) => {
+  await bootApp(page);
+  await injectAskhostRow(page, takeoverBody({ id: REQ_ID, tab: 'tab-1', title: 'GitHub · Step 1' }));
+  await expect(page.locator('.file-card.takeover-card')).toHaveCount(1);
+  // 同会话同窗口（worker-session-1 + bu-research + tab-1）再发新请求 ⇒ 升级原卡、不叠新卡
+  await injectAskhostRow(page, takeoverBody({ id: REQ_ID_2, tab: 'tab-1', title: 'GitHub · Step 2' }));
+  await expect(page.locator('.file-card.takeover-card')).toHaveCount(1);
+  const upgraded = page.locator('.file-card.takeover-card').first();
+  await expect(upgraded.locator('.fc-name')).toHaveText('GitHub · Step 2');
+  await expect(upgraded).toHaveAttribute('data-correlation-id', REQ_ID_2);
+  await upgraded.locator('.takeover-open-btn').click();
+  await page.waitForTimeout(150);
+  expect(sentFrames.filter((m) => m.type === 'browserTakeoverTicket').at(-1).correlationId).toBe(REQ_ID_2);
+
+  // 不同窗口（tab-2）⇒ 新增第二张卡，各自显示对应窗口
+  const REQ_ID_3 = '22222222-3333-4444-5555-666666666666';
+  await injectAskhostRow(page, takeoverBody({ id: REQ_ID_3, tab: 'tab-2', title: 'Docs · API Reference' }));
+  await expect(page.locator('.file-card.takeover-card')).toHaveCount(2);
+  await expect(page.locator('.file-card.takeover-card').nth(1).locator('.fc-name')).toHaveText('Docs · API Reference');
+  await expect(page.locator('.file-card.takeover-card').nth(1)).toHaveAttribute('data-tab-id', 'tab-2');
+});
+
+test('P8 负控：拆掉去重键（data-takeover-key）后重复请求必叠新卡（判据敏感性验证）', async ({ page }) => {
+  await bootApp(page);
+  await injectAskhostRow(page, takeoverBody({ id: REQ_ID, tab: 'tab-1' }));
+  await page.evaluate(() => {
+    document.querySelectorAll('.file-card.takeover-card').forEach((el) => el.removeAttribute('data-takeover-key'));
+  });
+  await injectAskhostRow(page, takeoverBody({ id: REQ_ID_2, tab: 'tab-1' }));
+  // 拆掉去重键后确实叠成 2 张卡，证明 P7 的 count===1 判据对去重机制敏感
+  await expect(page.locator('.file-card.takeover-card')).toHaveCount(2);
 });

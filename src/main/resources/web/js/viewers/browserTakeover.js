@@ -4,11 +4,12 @@ export default {
   name: 'browser-takeover', label: '浏览器人工接管', extensions: [], binary: false, priority: 0,
   render(pane, ctx) {
     pane.dataset.correlationId = String(ctx.correlationId || '');
-    disposers.set(pane, mountBrowserTakeover(pane, ctx.ticket, ctx.correlationId));
+    disposers.set(pane, mountBrowserTakeover(pane, ctx.ticket, ctx.correlationId, ctx));
   },
   dispose(pane) { disposers.get(pane)?.(); disposers.delete(pane); delete pane.dataset.correlationId; },
 };
 import { onMessage, sendWsIfOpen } from '../ws.js';
+import state from '../state.js';
 import { EVENTS } from '../events.js';
 import { bindImeGuard, isImeComposing } from '../imeGuard.js';
 import { createIconsIn } from '../utils.js';
@@ -53,6 +54,38 @@ export function watchTabKey(agentSessionId, session, tabId) {
   if (s && t) return `browser-watch:${a}:${s}:${t}`;
   if (s) return `browser-watch:${a}:${s}`;
   return `browser-watch:${a}`;
+}
+
+const pendingWindowSwitches = new Map();
+function windowSwitchKey(agentSessionId, session, tabId) {
+  return `${String(agentSessionId || '').trim()}::${String(session || '').trim()}::${String(tabId || '').trim()}`;
+}
+export function consumeWindowSwitchResult(msg) {
+  const key = windowSwitchKey(msg?.agentSessionId, msg?.session, msg?.tabId);
+  const cb = pendingWindowSwitches.get(key);
+  if (!cb) return false;
+  pendingWindowSwitches.delete(key);
+  cb(msg);
+  return true;
+}
+
+function sanitizeWindowDomain(url) {
+  const raw = String(url || '').trim();
+  if (!raw) return '';
+  try {
+    return new URL(raw).hostname.replace(/^www\./i, '');
+  } catch {
+    return '';
+  }
+}
+
+function formatWindowLabel(win) {
+  const title = String(win?.title || '').trim();
+  const domain = sanitizeWindowDomain(win?.url);
+  if (title && domain) {
+    return title.toLowerCase().includes(domain.toLowerCase()) ? title : `${title} · ${domain}`;
+  }
+  return title || domain || String(win?.tabId || win?.session || 'Window');
 }
 
 let awaiting = false;
@@ -136,13 +169,29 @@ export function mountBrowserWatch(pane, { ticket, agentSessionId, agentName, ses
   return mountBrowserViewer(pane, { mode: 'watch', ticket, agentSessionId, agentName, session, tabId });
 }
 
-export function mountBrowserTakeover(pane, ticket, correlationId) {
-  return mountBrowserViewer(pane, { mode: 'takeover', ticket, correlationId });
+export function mountBrowserTakeover(pane, ticket, correlationId, ctx = {}) {
+  return mountBrowserViewer(pane, {
+    mode: 'takeover',
+    ticket,
+    correlationId,
+    agentSessionId: ctx.agentSessionId,
+    agentName: ctx.agentName,
+    session: ctx.session,
+    tabId: ctx.tabId,
+  });
 }
 
 function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId, agentName, session, tabId }) {
   const watch = mode === 'watch';
+  let currentSession = String(session || '').trim();
+  let currentTabId = String(tabId || '').trim();
   pane.classList.add('takeover-viewer');
+  // F1 多窗口标签栏：由快照行 browserWatch.windows 投影驱动，空列表时保持隐藏。
+  const windowBar = document.createElement('div');
+  windowBar.className = 'bu-window-bar';
+  windowBar.setAttribute('role', 'tablist');
+  windowBar.setAttribute('aria-label', t('browserWatch.windowSwitch'));
+  windowBar.hidden = true;
   // 异常/终态轻量提示条（正常围观态零文字不显示，仅在异常/超时/断连时弹出）。
   const notice = document.createElement('div');
   notice.className = 'nf-watch-notice';
@@ -176,7 +225,7 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   }
   viewportBox.append(stage);
   // 围观态：「接入接管」桥（A5）——默认缺席，快照行 pendingRequest 在场才渲染。
-  // 统一使用 .canvas-button 手形图标圆钮，紧接 .canvas-zoom-bar 右侧（桌面）或底部动作位（手机）。
+  // 统一使用 .canvas-button 手形图标圆钮，紧接右下动作位。
   const bridge = document.createElement('button');
   bridge.type = 'button';
   bridge.className = 'canvas-button nf-watch-bridge';
@@ -186,15 +235,13 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   bridge.hidden = true;
   let bridgeCorrelationId = '';
   bridge.onclick = () => {
-    if (bridgeCorrelationId) requestBrowserTakeover(bridgeCorrelationId, { agentSessionId, agentName, session, tabId });
+    if (bridgeCorrelationId) requestBrowserTakeover(bridgeCorrelationId, { agentSessionId, agentName, session: currentSession, tabId: currentTabId });
   };
   let selecting = false;
   let select = null;
   let keyboard = null;
   let pan = null;
   let textInput = null;
-  let menu = null;
-  let more = null;
   if (!watch) {
     select = addElementRefToggle(pane, { onToggle: active => {
       selecting = active;
@@ -205,18 +252,29 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
     select.classList.add('takeover-select');
     select.setAttribute('aria-label', t('ref.selectElement'));
     keyboard = document.createElement('button');
-    keyboard.className = 'takeover-keyboard';
-    keyboard.textContent = '键盘';
+    keyboard.className = 'canvas-button takeover-keyboard';
+    keyboard.innerHTML = viewerControlIcon('keyboard');
+    keyboard.setAttribute('aria-label', t('takeover.keyboard'));
+    keyboard.title = t('takeover.keyboard');
+    keyboard.setAttribute('aria-pressed', 'false');
     pan = document.createElement('button');
-    pan.textContent = '平移画面';
+    pan.className = 'canvas-button takeover-pan';
+    pan.innerHTML = viewerControlIcon('pan');
+    pan.setAttribute('aria-label', t('takeover.pan'));
+    pan.title = t('takeover.pan');
     pan.setAttribute('aria-pressed', 'false');
     textInput = document.createElement('textarea');
+    textInput.className = 'takeover-text-input';
     textInput.placeholder = '输入文字；完成后收起键盘';
     textInput.setAttribute('aria-label', '浏览器文字输入');
     textInput.hidden = true;
   }
   let panning = false;
-  if (pan) pan.onclick = () => { panning = !panning; pan.setAttribute('aria-pressed', String(panning)); };
+  if (pan) pan.onclick = () => {
+    panning = !panning;
+    pan.setAttribute('aria-pressed', String(panning));
+    pan.classList.toggle('active', panning);
+  };
   for (const button of [select, keyboard, pan, finish].filter(Boolean)) button.type = 'button';
   finish.className = 'canvas-button takeover-finish';
   const zoomBtn = document.createElement('button');
@@ -226,21 +284,11 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   zoomBtn.title = t('canvas.zoomFit');
   zoomBtn.setAttribute('aria-label', t('canvas.zoomFit'));
   if (!watch) {
-    menu = document.createElement('div');
-    menu.className = 'takeover-menu';
-    menu.hidden = true;
-    more = document.createElement('button');
-    more.type = 'button';
-    more.className = 'canvas-button takeover-more';
-    more.innerHTML = viewerControlIcon('more');
-    more.setAttribute('aria-label', '更多操作');
-    more.onclick = () => { menu.hidden = !menu.hidden; more.setAttribute('aria-expanded', String(!menu.hidden)); };
-    menu.append(pan, keyboard);
-    pane.replaceChildren(viewportBox, notice, textInput, zoomBtn, select, more, finish, menu);
+    pane.replaceChildren(windowBar, viewportBox, notice, textInput, zoomBtn, select, pan, keyboard, finish);
     select.style.display = '';
   } else {
-    // 围观态面：画面台 + 按需异常提示 + 缩放圆钮 + 接入接管手形圆钮。输入族不挂载。
-    pane.replaceChildren(viewportBox, notice, zoomBtn, bridge);
+    // 围观态面：多窗口条 + 画面台 + 按需异常提示 + 缩放圆钮 + 接入接管手形圆钮。输入族不挂载。
+    pane.replaceChildren(windowBar, viewportBox, notice, zoomBtn, bridge);
   }
   createIconsIn(pane);
   let zoom = 1;
@@ -264,88 +312,213 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   });
   if (!watch) keyboard.onclick = () => {
     textInput.hidden = !textInput.hidden;
-    keyboard.textContent = textInput.hidden ? '键盘' : '收起键盘';
+    const open = !textInput.hidden;
+    const label = t(open ? 'takeover.hideKeyboard' : 'takeover.keyboard');
+    keyboard.setAttribute('aria-pressed', String(open));
+    keyboard.classList.toggle('active', open);
+    keyboard.setAttribute('aria-label', label);
+    keyboard.title = label;
     if (textInput.hidden) textInput.blur(); else textInput.focus();
   };
   const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
   // 围观走只读订阅面（支1）：无 input/elements 分支；接管面现状不动。
-  const socket = new WebSocket(`${scheme}//${location.host}/ws/browser${watch ? '-watch' : '-takeover'}`);
+  const wsPath = `${scheme}//${location.host}/ws/browser${watch ? '-watch' : '-takeover'}`;
+  let socket = null;
   let closed = false;
   let viewport = null;
   let engineError = false;
   let restartGap = false;
-  const send = data => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(data)); };
-  socket.onopen = () => { send({ type: 'start', ticket }); ticket = null; };
-  socket.onmessage = event => {
-    const msg = JSON.parse(event.data);
-    if (msg.type === 'frame') {
-      viewport = msg.frame.metadata;
-      image.src = `data:image/jpeg;base64,${msg.frame.data}`;
+  const send = data => { if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(data)); };
+  const connectStream = initialTicket => {
+    if (socket) {
+      try { socket.close(1000); } catch {}
     }
-    if (msg.type === 'elements' && selecting && viewport) {
-      overlay.replaceChildren();
-      const width = viewport.deviceWidth || image.naturalWidth, height = viewport.deviceHeight || image.naturalHeight;
-      for (const item of msg.list || []) {
-        if (![item.x, item.y, item.w, item.h].every(Number.isFinite) || item.w <= 0 || item.h <= 0) continue;
-        const target = document.createElement('button');
-        target.type = 'button'; target.className = 'takeover-element';
-        target.setAttribute('aria-label', item.label || item.role || '元素');
-        target.style.left = `${item.x / width * 100}%`; target.style.top = `${item.y / height * 100}%`;
-        target.style.width = `${item.w / width * 100}%`; target.style.height = `${item.h / height * 100}%`;
-        target.onpointerenter = () => target.setAttribute('data-nf-ref-hover', '');
-        target.onpointerleave = () => target.removeAttribute('data-nf-ref-hover');
-        target.onclick = () => {
-          target.setAttribute('data-nf-ref-picked', '');
-          const point = { x: item.x + item.w / 2, y: item.y + item.h / 2, button: 'left', clickCount: 1 };
-          input({ type: 'mousePressed', ...point }); input({ type: 'mouseReleased', ...point });
-          setTimeout(() => target.removeAttribute('data-nf-ref-picked'), 200);
-        };
-        overlay.append(target);
+    let pendingTicket = initialTicket;
+    const ws = new WebSocket(wsPath);
+    socket = ws;
+    ws.onopen = () => {
+      if (ws !== socket) return;
+      if (pendingTicket) ws.send(JSON.stringify({ type: 'start', ticket: pendingTicket }));
+      pendingTicket = null;
+    };
+    ws.onmessage = event => {
+      if (ws !== socket) return;
+      const msg = JSON.parse(event.data);
+      if (msg.type === 'frame') {
+        viewport = msg.frame.metadata;
+        image.src = `data:image/jpeg;base64,${msg.frame.data}`;
+      }
+      if (msg.type === 'elements' && selecting && viewport) {
+        overlay.replaceChildren();
+        const width = viewport.deviceWidth || image.naturalWidth, height = viewport.deviceHeight || image.naturalHeight;
+        for (const item of msg.list || []) {
+          if (![item.x, item.y, item.w, item.h].every(Number.isFinite) || item.w <= 0 || item.h <= 0) continue;
+          const target = document.createElement('button');
+          target.type = 'button'; target.className = 'takeover-element';
+          target.setAttribute('aria-label', item.label || item.role || '元素');
+          target.style.left = `${item.x / width * 100}%`; target.style.top = `${item.y / height * 100}%`;
+          target.style.width = `${item.w / width * 100}%`; target.style.height = `${item.h / height * 100}%`;
+          target.onpointerenter = () => target.setAttribute('data-nf-ref-hover', '');
+          target.onpointerleave = () => target.removeAttribute('data-nf-ref-hover');
+          target.onclick = () => {
+            target.setAttribute('data-nf-ref-picked', '');
+            const point = { x: item.x + item.w / 2, y: item.y + item.h / 2, button: 'left', clickCount: 1 };
+            input({ type: 'mousePressed', ...point }); input({ type: 'mouseReleased', ...point });
+            setTimeout(() => target.removeAttribute('data-nf-ref-picked'), 200);
+          };
+          overlay.append(target);
+        }
+      }
+      if (msg.type === 'status') {
+        if (watch) {
+          engineError = !!msg.error;
+          setNotice(msg.error || '');
+        } else {
+          setNotice(msg.error || (msg.timedOut ? '该请求已超时，agent 已恢复运行' : ''));
+        }
+      }
+      if (msg.type === 'finish' && !watch) window.dispatchEvent(new CustomEvent(EVENTS.BROWSER_TAKEOVER_FINISHED, { detail: { correlationId } }));
+    };
+    ws.onclose = ev => {
+      if (ws !== socket || closed || ev.code === 1000) return;
+      restartGap = true;
+      setNotice(watch ? t('browserWatch.statusRestartGap') : '画面断开：引擎重启，接管连接与归属已失效——请回面板重新发起接管');
+      if (watch) bridge.hidden = true;
+    };
+    ws.onerror = () => {
+      if (ws !== socket) return;
+      setNotice(watch ? t('browserWatch.streamError') : '画面流启动失败；可在运行 stand 的机器前操作真实浏览器窗口');
+    };
+  };
+  connectStream(ticket);
+  ticket = null;
+
+  let lastWindows = [];
+  const renderWindowBar = (windows) => {
+    const list = Array.isArray(windows) ? windows : [];
+    lastWindows = list;
+    windowBar.replaceChildren();
+    if (!list.length) {
+      windowBar.hidden = true;
+      viewportBox.classList.add('canvas-safe-top');
+      return;
+    }
+    windowBar.hidden = false;
+    viewportBox.classList.remove('canvas-safe-top');
+    // 若未指定初始 tabId，默认高亮首个匹配 session 或第一项
+    if (!currentTabId) {
+      const match = list.find(w => (!currentSession || w.session === currentSession));
+      if (match) {
+        currentSession = String(match.session || currentSession);
+        currentTabId = String(match.tabId || '');
       }
     }
-    if (msg.type === 'status') {
-      if (watch) {
-        engineError = !!msg.error;
-        setNotice(msg.error || '');
-      } else {
-        setNotice(msg.error || (msg.timedOut ? '该请求已超时，agent 已恢复运行' : ''));
+    for (const win of list) {
+      const wsess = String(win.session || '').trim();
+      const wtab = String(win.tabId || '').trim();
+      const isActive = (wtab && currentTabId)
+        ? (wtab === currentTabId && (!wsess || !currentSession || wsess === currentSession))
+        : (wsess && wsess === currentSession);
+      const tabBtn = document.createElement('button');
+      tabBtn.type = 'button';
+      tabBtn.className = 'bu-window-tab';
+      if (isActive) tabBtn.classList.add('active');
+      tabBtn.setAttribute('role', 'tab');
+      tabBtn.setAttribute('aria-selected', String(isActive));
+      tabBtn.dataset.session = wsess;
+      tabBtn.dataset.tabId = wtab;
+      const labelText = formatWindowLabel(win);
+      tabBtn.title = labelText;
+      const labelSpan = document.createElement('span');
+      labelSpan.className = 'bu-window-label';
+      labelSpan.textContent = labelText;
+      tabBtn.append(labelSpan);
+      if (win.takingOver) {
+        tabBtn.dataset.takingOver = 'true';
+        const dot = document.createElement('span');
+        dot.className = 'bu-win-badge is-taking-over';
+        dot.textContent = t('browserWatch.statusTakingOver');
+        tabBtn.append(dot);
       }
+      if (win.pendingRequest) {
+        tabBtn.dataset.pendingRequest = String(win.pendingRequest);
+        const badge = document.createElement('span');
+        badge.className = 'bu-win-badge is-pending';
+        badge.textContent = t('browserWatch.pendingTag');
+        tabBtn.append(badge);
+      }
+      tabBtn.onclick = () => {
+        if (isActive || !agentSessionId) return;
+        if (watch) {
+          const key = windowSwitchKey(agentSessionId, wsess, wtab);
+          const timer = setTimeout(() => pendingWindowSwitches.delete(key), 10000);
+          pendingWindowSwitches.set(key, (res) => {
+            clearTimeout(timer);
+            if (closed || !res || res.error || !res.ticket) return;
+            currentSession = String(res.session || wsess);
+            currentTabId = String(res.tabId || wtab);
+            restartGap = false;
+            engineError = false;
+            setNotice('');
+            connectStream(res.ticket);
+            renderWindowBar(lastWindows);
+            const activeWin = lastWindows.find(w => String(w.tabId || '') === currentTabId && (!w.session || w.session === currentSession));
+            bridgeCorrelationId = String((activeWin && activeWin.pendingRequest) || '');
+            bridge.hidden = !bridgeCorrelationId;
+          });
+          if (!sendWsIfOpen({ type: 'browserWatchTicket', agentSessionId, session: wsess, tabId: wtab })) {
+            clearTimeout(timer);
+            pendingWindowSwitches.delete(key);
+          }
+        } else {
+          // 接管态点击其他窗口：打开/聚焦该窗口围观签，不中断当前接管与后台泵。
+          sendWsIfOpen({ type: 'browserWatchTicket', agentSessionId, session: wsess, tabId: wtab });
+        }
+      };
+      windowBar.append(tabBtn);
     }
-    if (msg.type === 'finish' && !watch) window.dispatchEvent(new CustomEvent(EVENTS.BROWSER_TAKEOVER_FINISHED, { detail: { correlationId } }));
   };
-  socket.onclose = ev => {
-    if (closed || ev.code === 1000) return;
-    restartGap = true;
-    setNotice(watch ? t('browserWatch.statusRestartGap') : '画面断开：引擎重启，接管连接与归属已失效——请回面板重新发起接管');
-    if (watch) bridge.hidden = true;
-  };
-  socket.onerror = () => { setNotice(watch ? t('browserWatch.streamError') : '画面流启动失败；可在运行 stand 的机器前操作真实浏览器窗口'); };
-  // 围观态零输入通道（A4 前端半）：pointer/wheel/key/IME 转发整族不挂载——不是
-  // 藏起来，是页面上根本没有这些监听（元素选择/键盘/平移/完成钮同理不渲染）。
-  if (watch) {
-    // 桥读数（A5）：快照行 browserWatch.pendingRequest = 在途接管请求关联号；
-    // 快照权威、缺行不渲染；常态零文字，仅异常态显示 notice。
+
+  let unsubAgents = null;
+  if (agentSessionId) {
     const applyRow = row => {
       if (restartGap) return;
       const block = (row && typeof row === 'object') ? row : null;
-      bridgeCorrelationId = String((block && block.pendingRequest) || '');
-      bridge.hidden = !bridgeCorrelationId;
-      if (!engineError) setNotice('');
+      const windows = (block && Array.isArray(block.windows)) ? block.windows : [];
+      renderWindowBar(windows);
+      if (watch) {
+        const activeWin = windows.find(w =>
+          (currentTabId && String(w.tabId || '') === currentTabId && (!currentSession || !w.session || w.session === currentSession))
+        );
+        bridgeCorrelationId = String((activeWin ? activeWin.pendingRequest : (block && block.pendingRequest)) || '');
+        bridge.hidden = !bridgeCorrelationId;
+        if (!engineError) setNotice('');
+      }
     };
-    const unsub = onMessage('activeAgents', msg => {
+    unsubAgents = onMessage('activeAgents', msg => {
       const hit = (msg.agents || []).find(a => a.sessionId === agentSessionId);
       if (hit) applyRow(hit.browserWatch);
     });
+    for (const bucket of Object.values(state.sessionBgAgents || {})) {
+      const cached = Object.values(bucket || {}).find(e => e && e.sessionId === agentSessionId);
+      const bw = cached && (cached.browserWatch || cached.watch);
+      if (bw) { applyRow(bw); break; }
+    }
     sendWsIfOpen({ type: 'getActiveAgents' });
+  }
+
+  // 围观态零输入通道（A4 前端半）：pointer/wheel/key/IME 转发整族不挂载——不是
+  // 藏起来，是页面上根本没有这些监听（元素选择/键盘/平移/完成钮同理不渲染）。
+  if (watch) {
     return () => {
       if (!closed) {
         closed = true;
         sharedZoom.destroy();
-        socket.close();
+        if (socket) try { socket.close(1000); } catch {}
         image.removeAttribute('src');
         pane.classList.remove('takeover-viewer');
       }
-      unsub();
+      if (unsubAgents) unsubAgents();
     };
   }
   const coords = event => {
@@ -399,5 +572,14 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   image.onkeydown = event => { event.preventDefault(); if (event.key.length === 1 && !event.ctrlKey && !event.metaKey) input({ type: 'insertText', text: event.key }); else input({ type: 'keyDown', key: event.key, code: event.code }); };
   image.onkeyup = event => { if (event.key.length !== 1) input({ type: 'keyUp', key: event.key, code: event.code }); };
   finish.onclick = () => send({ type: 'finish' });
-  return () => { if (!closed) { closed = true; sharedZoom.destroy(); socket.close(); image.removeAttribute('src'); pane.classList.remove('takeover-viewer'); } };
+  return () => {
+    if (!closed) {
+      closed = true;
+      sharedZoom.destroy();
+      if (socket) try { socket.close(1000); } catch {}
+      image.removeAttribute('src');
+      pane.classList.remove('takeover-viewer');
+    }
+    if (unsubAgents) unsubAgents();
+  };
 }

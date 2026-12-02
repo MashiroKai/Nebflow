@@ -164,6 +164,9 @@ test('M3 同键原地升级：围观签在同 tabId 原地升级为接管态，�
   await expect(pane).toHaveAttribute('data-type', 'browser-takeover');
   await expect(pane.locator('.takeover-finish')).toHaveCount(1);
   await expect(pane.locator('.takeover-select')).toHaveCount(1);
-  await expect(pane.locator('.takeover-more')).toHaveCount(1);
+  await expect(pane.locator('.takeover-pan')).toHaveCount(1);
+  await expect(pane.locator('.takeover-keyboard')).toHaveCount(1);
+  await expect(pane.locator('.takeover-more')).toHaveCount(0);
+  await expect(pane.locator('.takeover-menu')).toHaveCount(0);
   await expect(pane.locator('.nf-watch-bridge')).toHaveCount(0);
 });

@@ -3715,24 +3715,27 @@ onMessage('browserWatchTicketResult', (msg) => {
     import('../modal.js').then((m) => m.showToast(t('subagents.watchTicketError', { error: String(msg.error) }), 'error')).catch(() => {});
     return;
   }
-  let agentName = '';
-  for (const bucket of Object.values(state.sessionBgAgents || {})) {
-    const hit = Object.values(bucket || {}).find((e) => e && e.sessionId === sid);
-    if (hit && hit.name) { agentName = hit.name; break; }
-  }
-  const session = String((msg && msg.session) || '').trim();
-  const tabId = String((msg && msg.tabId) || '').trim();
-  const tabKey = (session && tabId)
-    ? `browser-watch:${sid}:${session}:${tabId}`
-    : (session ? `browser-watch:${sid}:${session}` : `browser-watch:${sid}`);
-  import('../canvas.js').then((c) => c.openWorkspaceItem({
-    id: tabKey,
-    itemType: 'browser-watch',
-    ticket: msg.ticket,
-    agentSessionId: sid,
-    agentName,
-    session,
-    tabId,
-    title: String((msg && msg.title) || '').trim(),
-  })).catch(() => { /* canvas 腿失败 = 签未开，重按面板钮即可（票一次性，重铸无副作用） */ });
+  import('../viewers/browserTakeover.js').then((bt) => {
+    if (bt.consumeWindowSwitchResult && bt.consumeWindowSwitchResult(msg)) return;
+    let agentName = '';
+    for (const bucket of Object.values(state.sessionBgAgents || {})) {
+      const hit = Object.values(bucket || {}).find((e) => e && e.sessionId === sid);
+      if (hit && hit.name) { agentName = hit.name; break; }
+    }
+    const session = String((msg && msg.session) || '').trim();
+    const tabId = String((msg && msg.tabId) || '').trim();
+    const tabKey = (session && tabId)
+      ? `browser-watch:${sid}:${session}:${tabId}`
+      : (session ? `browser-watch:${sid}:${session}` : `browser-watch:${sid}`);
+    return import('../canvas.js').then((c) => c.openWorkspaceItem({
+      id: tabKey,
+      itemType: 'browser-watch',
+      ticket: msg.ticket,
+      agentSessionId: sid,
+      agentName,
+      session,
+      tabId,
+      title: String((msg && msg.title) || '').trim(),
+    }));
+  }).catch(() => { /* canvas 腿失败 = 签未开，重按面板钮即可（票一次性，重铸无副作用） */ });
 });

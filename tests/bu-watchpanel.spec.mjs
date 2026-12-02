@@ -208,3 +208,33 @@ test('P5 (A9) 接管开始翻转：非激活围观签落 .nf-unread，激活签�
   await expect(otherTab).toHaveClass(/active/);
   await expect(flipTab).not.toHaveClass(/active/);
 });
+
+test('P6 多窗口 windows 投影开签带出窗口切换栏与状态标记；负控拆掉投影即失栏', async ({ page }) => {
+  await bootApp(page);
+  await injectAgents(page, [
+    agentRow(AGENT_LIVE, {
+      available: true,
+      session: true,
+      takingOver: true,
+      pendingRequest: 'req-p6',
+      windows: [
+        { session: 'bs-1', tabId: 'tab-1', title: 'GitHub', url: 'https://github.com/org/repo?token=secret', takingOver: true, pendingRequest: null },
+        { session: 'bs-1', tabId: 'tab-2', title: 'Docs', url: 'https://docs.example.com/guide', takingOver: false, pendingRequest: 'req-p6' },
+      ],
+    }),
+  ]);
+  await openPanel(page);
+  await page.locator(`[data-bg-watch="${AGENT_LIVE}"]`).click();
+  await expect(page.locator('.bu-window-bar')).toBeVisible();
+  await expect(page.locator('.bu-window-tab')).toHaveCount(2);
+  await expect(page.locator('.bu-window-tab').nth(0)).toContainText('GitHub · github.com');
+  await expect(page.locator('.bu-window-tab').nth(0).locator('.bu-win-badge.is-taking-over')).toHaveText('接管中');
+  await expect(page.locator('.bu-window-tab').nth(1).locator('.bu-win-badge.is-pending')).toHaveText('待接管');
+  expect(await page.locator('.bu-window-tab').nth(0).textContent()).not.toContain('secret');
+
+  // 负控：windows 投影清空 ⇒ 窗口栏自动隐藏（拆掉即红）
+  await injectAgents(page, [
+    agentRow(AGENT_LIVE, { available: true, session: true, takingOver: false, pendingRequest: null, windows: [] }),
+  ]);
+  await expect(page.locator('.bu-window-bar')).toBeHidden();
+});

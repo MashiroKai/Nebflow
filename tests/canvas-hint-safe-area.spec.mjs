@@ -420,6 +420,90 @@ if (MUTATE === 'drop-face-safe-top') {
   await page.screenshot({ path: join(SHOTS, 'mutation-drop-safe-top.png'), animations: 'disabled' }).catch(() => {});
 }
 
+// —— BU 多窗口查看器安全区与底部工具条让位 ——
+let buSafeResult = null;
+{
+  await page.evaluate(async () => {
+    const { openWorkspaceItem } = await import('/js/canvas.js');
+    await openWorkspaceItem({
+      id: 'browser-watch:bu-safe-agent:bs-1:tab-1',
+      itemType: 'browser-watch',
+      ticket: 'wtk-safe-1',
+      agentSessionId: 'bu-safe-agent',
+      agentName: 'AgentSafe',
+      session: 'bs-1',
+      tabId: 'tab-1',
+    });
+    const s = (await import('/js/state.js')).default;
+    s.ws.onmessage({ data: JSON.stringify({
+      type: 'activeAgents',
+      agents: [{
+        sessionId: 'bu-safe-agent',
+        agentId: 'bu-safe-agent',
+        agentName: 'AgentSafe',
+        browserWatch: {
+          available: true,
+          session: true,
+          takingOver: true,
+          pendingRequest: 'req-safe-2',
+          windows: [
+            { session: 'bs-1', tabId: 'tab-1', title: 'GitHub', url: 'https://github.com/org/repo', takingOver: true, pendingRequest: null },
+            { session: 'bs-1', tabId: 'tab-2', title: 'Docs', url: 'https://docs.example.com', takingOver: false, pendingRequest: 'req-safe-2' },
+          ],
+        },
+      }],
+    }) });
+    await openWorkspaceItem({
+      id: 'browser-takeover:req-safe-1',
+      itemType: 'browser-takeover',
+      correlationId: 'req-safe-1',
+      ticket: 'ttk-safe-1',
+      agentSessionId: 'bu-safe-agent',
+      session: 'bs-1',
+      tabId: 'tab-1',
+    });
+    const { showToast } = await import('/js/modal.js');
+    showToast('BU 安全区检测');
+  });
+  await settle(page, 400);
+  if (MUTATE === 'drop-bu-safe-top') {
+    await page.addStyleTag({ content: '.bu-window-bar { padding-top: 0 !important; }' });
+    await settle(page, 200);
+  }
+  buSafeResult = await page.evaluate(() => {
+    const pane = document.querySelector('.canvas-tab-pane[data-type="browser-takeover"]');
+    if (!pane) return { ok: false, reason: 'missing takeover pane' };
+    const pr = pane.getBoundingClientRect();
+    const safeTop = parseFloat(getComputedStyle(pane).getPropertyValue('--cv-safe-top')) || 56;
+    const winTab = pane.querySelector('.bu-window-tab');
+    const winClear = winTab ? (winTab.getBoundingClientRect().top - pr.top) : null;
+    const sels = ['.takeover-zoom', '.takeover-select', '.takeover-pan', '.takeover-keyboard', '.takeover-finish'];
+    const rects = sels.map((sel) => ({ sel, r: pane.querySelector(sel)?.getBoundingClientRect() || null }));
+    const inter = (a, b) => (!a || !b) ? 0 : Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left))
+      * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+    const overlaps = [];
+    for (let i = 0; i < rects.length; i++) {
+      if (!rects[i].r) overlaps.push(`missing:${rects[i].sel}`);
+      for (let j = i + 1; j < rects.length; j++) {
+        if (inter(rects[i].r, rects[j].r) > 0.5) overlaps.push(`${rects[i].sel}∩${rects[j].sel}`);
+      }
+    }
+    const toast = document.querySelector('.nebflow-toast.show');
+    if (toast) {
+      const tr = toast.getBoundingClientRect();
+      for (const b of rects) if (inter(b.r, tr) > 0.5) overlaps.push(`${b.sel}∩toast`);
+    }
+    const hasMore = !!pane.querySelector('.takeover-more') || !!pane.querySelector('.takeover-menu');
+    return {
+      ok: winClear !== null && winClear >= safeTop - 1 && overlaps.length === 0 && !hasMore,
+      winClear: winClear !== null ? Math.round(winClear * 100) / 100 : null,
+      safeTop,
+      overlaps,
+      hasMore,
+    };
+  });
+}
+
 await browser.close();
 
 // ── 断言 ────────────────────────────────────────────────────────────────
@@ -583,6 +667,16 @@ for (const [face, data] of all) {
 {
   const errs = [...s.pageErrors];
   record('Z', 'pageerror = 0', errs.length === 0, errs.length ? errs.join(' | ') : '0');
+}
+
+// BU 多窗口安全区与零重叠
+{
+  const buOk = !!(buSafeResult && buSafeResult.ok);
+  record('BU', 'BU 多窗口栏安全区 + 5钮零重叠 + 底部通知槽让位 + 无 ⋯ 菜单', buOk, JSON.stringify(buSafeResult));
+  if (MUTATE === 'drop-bu-safe-top') {
+    if (!buOk) console.log('RED-CONFIRMED: drop-bu-safe-top ⇒ BU 安全区判据转红 · 验红通过');
+    else { console.log('RED-MISSED: drop-bu-safe-top 未转红'); fail++; }
+  }
 }
 
 // 变异腿结论

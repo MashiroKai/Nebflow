@@ -78,6 +78,7 @@ async function bootApp(page) {
       else if (m.type === 'getSessions' || m.type === 'listSessions') sendSessions();
       else if (m.type === 'ping') ws.send(JSON.stringify({ type: 'pong' }));
       else if (m.type === 'getHistory') ws.send(JSON.stringify({ type: 'historyPage', sessionId: m.sessionId, messages: [], hasMore: false, offset: 0 }));
+      else if (m.type === 'browserWatchTicket') ws.send(JSON.stringify({ type: 'browserWatchTicketResult', agentSessionId: m.agentSessionId, session: m.session || 'bs-1', tabId: m.tabId || 'tab-2', ticket: `wtk-switch-${m.tabId || 'tab-2'}` }));
       else if (m.type === 'browserTakeoverTicket') ws.send(JSON.stringify({ type: 'browserTakeoverTicketResult', correlationId: m.correlationId, error: '测试环境不发票' }));
     });
   });
@@ -183,4 +184,74 @@ test('W3+W4 (A5) 桥两态（手形圆钮 + aria/title）与索票链一致', as
     s.ws.onmessage({ data: JSON.stringify({ type: 'activeAgents', agents: [{ sessionId: agent, agentId: agent, agentName: 'BU-agent', browserWatch: { available: true, session: true, takingOver: false, pendingRequest: null } }] }) });
   }, { agent: AGENT_SID });
   await expect(bridge).toBeHidden();
+});
+
+test('W5+W6 (F1) 顶部多窗口投影切换：脱敏标题+域名、接管中/待接管标记、切换只换画面不停泵（含负控）', async ({ page }) => {
+  await bootApp(page);
+  await page.evaluate(async ({ agent }) => {
+    const { openWorkspaceItem } = await import('/js/canvas.js');
+    await openWorkspaceItem({
+      id: `browser-watch:${agent}:bs-1:tab-1`,
+      itemType: 'browser-watch',
+      ticket: 'wtk-e2e-1',
+      agentSessionId: agent,
+      agentName: 'BU-agent',
+      session: 'bs-1',
+      tabId: 'tab-1',
+    });
+    const s = (await import('/js/state.js')).default;
+    s.ws.onmessage({ data: JSON.stringify({
+      type: 'activeAgents',
+      agents: [{
+        sessionId: agent,
+        agentId: agent,
+        agentName: 'BU-agent',
+        browserWatch: {
+          available: true,
+          session: true,
+          takingOver: true,
+          pendingRequest: 'req-tab-2',
+          windows: [
+            { session: 'bs-1', tabId: 'tab-1', title: 'GitHub', url: 'https://www.github.com/org/repo?token=secret123', takingOver: true, pendingRequest: null },
+            { session: 'bs-1', tabId: 'tab-2', title: 'Docs', url: 'https://docs.example.com/guide?auth=xyz', takingOver: false, pendingRequest: 'req-tab-2' },
+          ],
+        },
+      }],
+    }) });
+  }, { agent: AGENT_SID });
+
+  const bar = pane(page).locator('.bu-window-bar');
+  await expect(bar).toBeVisible();
+  const tabs = bar.locator('.bu-window-tab');
+  await expect(tabs).toHaveCount(2);
+
+  const label0 = await tabs.nth(0).locator('.bu-window-label').textContent();
+  const label1 = await tabs.nth(1).locator('.bu-window-label').textContent();
+  expect(label0).toBe('GitHub · github.com');
+  expect(label0).not.toContain('token=');
+  expect(label1).toBe('Docs · docs.example.com');
+  expect(label1).not.toContain('auth=');
+
+  await expect(tabs.nth(0)).toHaveClass(/active/);
+  await expect(tabs.nth(0).locator('.bu-win-badge.is-taking-over')).toHaveText('接管中');
+  await expect(tabs.nth(1).locator('.bu-win-badge.is-pending')).toHaveText('待接管');
+  await expect(pane(page).locator('.nf-watch-bridge')).toBeHidden();
+
+  const countBefore = await page.locator('#canvas-tab-bar .canvas-tab').count();
+  await tabs.nth(1).click();
+  await page.waitForTimeout(300);
+  expect(await page.locator('#canvas-tab-bar .canvas-tab').count()).toBe(countBefore);
+  expect(watchFrames.some((m) => m.type === 'start' && m.ticket === 'wtk-switch-tab-2')).toBe(true);
+  expect(watchFrames.some((m) => m.type === 'stop' || m.type === 'closePump')).toBe(false);
+  await expect(tabs.nth(1)).toHaveClass(/active/);
+  await expect(pane(page).locator('.nf-watch-bridge')).toBeVisible();
+
+  await page.evaluate(async ({ agent }) => {
+    const s = (await import('/js/state.js')).default;
+    s.ws.onmessage({ data: JSON.stringify({
+      type: 'activeAgents',
+      agents: [{ sessionId: agent, agentId: agent, agentName: 'BU-agent', browserWatch: { available: true, session: true, takingOver: false, windows: [] } }],
+    }) });
+  }, { agent: AGENT_SID });
+  await expect(bar).toBeHidden();
 });
