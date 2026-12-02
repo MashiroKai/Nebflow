@@ -160,7 +160,7 @@ class LegacyRootMigrationSpec extends munit.FunSuite:
         report.accountRoot.last.matches("""\d{8}-\d{6}"""),
         s"ts 必须是本地 yyyyMMdd-HHmmss（§4.2），实际：${report.accountRoot.last}"
       )
-      assert(report.accountRoot.toString.startsWith(claimRoot.toString + "/"), report.accountRoot.toString)
+      assert(report.accountRoot.startsWith(claimRoot), report.accountRoot.toString)
 
       // ── 内容复制进待认领区；原件仍在
       originals.foreach { case (rel, digest) =>

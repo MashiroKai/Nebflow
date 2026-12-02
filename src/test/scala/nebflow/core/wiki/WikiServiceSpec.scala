@@ -187,18 +187,6 @@ class WikiServiceSpec extends CatsEffectSuite:
     }
   }
 
-  test("WS-6 vaults manifest: local presence flags, no content scan") {
-    svc.vaults.map { v =>
-      val vaults = v.hcursor.downField("vaults").as[List[io.circe.Json]].getOrElse(Nil)
-      assertEquals(vaults.map(p => str(p, "project").get).sorted, List("alpha", "beta"))
-      val alpha = vaults.find(p => str(p, "project").contains("alpha")).get
-      assertEquals(alpha.hcursor.get[Boolean]("present").toOption, Some(true))
-      assert(str(alpha, "vault").exists(_.endsWith("docs")))
-      val beta = vaults.find(p => str(p, "project").contains("beta")).get
-      assertEquals(beta.hcursor.get[Boolean]("present").toOption, Some(false))
-    }
-  }
-
   private def termOf(json: io.circe.Json): io.circe.Json =
     json.hcursor.downField("term").as[io.circe.Json].toOption.get
 

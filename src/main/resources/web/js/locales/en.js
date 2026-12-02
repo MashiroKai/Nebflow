@@ -766,6 +766,7 @@ export default {
   // request card — button uses the author's verbatim phrase; copy assertions key
   // on i18n, never hardcoded strings.
   'takeover.openInCanvas': 'Open in Canvas',
+  'takeover.openAndTakeover': 'Open in Canvas and take over',
   'takeover.requestFrom': 'Takeover request',
   'takeover.pending': 'Waiting',
   'takeover.timedOut': 'This request timed out; the agent has resumed',
@@ -775,6 +776,7 @@ export default {
   'browserWatch.statusTakingOver': 'Taking over',
   'browserWatch.bridge': 'Take over',
   'browserWatch.streamError': 'Stream failed to start; reopen the watch from the panel',
+  'browserWatch.statusRestartGap': 'Stream disconnected: engine restarted, watch ticket & subscription expired — reopen from panel',
   // BU watch-entry batch · branch 2 (2026-12-02, design §2): panel row watch button.
   'subagents.watchTip': 'Watch browser view',
   'subagents.watchTipIdle': 'No active browser session',
@@ -949,6 +951,7 @@ export default {
   'subagents.clearTerminal': 'Clear ended',
   'subagents.clearTerminalTip': 'Cuts completed, cancelled and failed rows from the task ledger (they disappear on every device); pending-recovery and pinned rows are kept',
   'subagents.indicatorTitle': 'Background sub-agents',
+  'subagents.cuActive': 'Controlling desktop',
   'subagents.status.running': 'Running',
   // Explicit waiting dock (Waiting): the row status word is "Docked, waiting"
   // (legacy Waiting snapshots without a declaration slot share the word; declared
@@ -1857,6 +1860,7 @@ export default {
   // pop-upgrade batch (2026-10-03): Pop artifact faces (media stack / file cards)
   'chat.popExpand': 'Expand {n}',
   'chat.popCollapse': 'Collapse',
+  'chat.viewLargeImage': 'View full size',
   'chat.popOpenCanvas': 'Open in Canvas',
   'chat.popFailed': '{n} path(s) could not be shown',
   // The failed-media placeholder NOTE (缺陷 D fix, 2026-10-03): a Pop image /
@@ -3004,14 +3008,7 @@ export default {
   // order: canvas keeps the graph body + hover tooltip only; the LEFT COLUMN
   // hosts the control face = search + dir chips + detail card + broken list
   // + stats line) ===
-  'wiki.tabTitle': 'Wiki Graph',
-  'wiki.searchPlaceholder': 'Search titles or paths',
-  'wiki.remoteDevice': 'Lives on device: {device}',
   'wiki.remoteFetchFailed': 'Could not fetch the document from the remote device',
-  'wiki.openGraphForDoc': 'Open in wiki graph',
-  'wiki.notInVault': 'This file is not inside a project docs vault (<workspace>/docs)',
-  'wiki.graphUnavailable': 'Wiki graph unavailable',
-  'wiki.kindAttachment': 'attachment',
   'wiki.unresolved': 'Unresolved reference — no document with this name in any project vault',
   'wiki.backlinks': 'Backlinks',
   'termPreview.loading': 'Loading…',
@@ -3026,33 +3023,6 @@ export default {
   // collapsible listing each cited term and the document it lives in.
   'wiki.termIndexCount': 'Term index ({n})',
   'wiki.backToSource': 'Back to source doc',
-  // Side control face (search/chips/detail card/broken list/stats line)
-  'wiki.chipAll': 'All',
-  'wiki.chipRoot': 'Root',
-  'wiki.infoDocs': '{docs} docs · {links} references · ',
-  'wiki.infoUnresolved': '{n} unresolved',
-  'wiki.inputHint': 'Scroll/pinch = zoom (cursor-anchored) · middle-drag/trackpad scroll/drag empty = pan',
-  'wiki.detailEmpty': 'Click a node in the graph to see its details here.',
-  'wiki.brokenTitle': 'Broken references',
-  'wiki.brokenVault': 'No readable docs vault for “{project}” yet — create <workspace>/docs and add markdown files.',
-  'wiki.brokenProject': 'Vault of “{project}” unreadable: {error}',
-  'wiki.tipDegree': 'cited by {in} · cites {out}',
-  'wiki.tipJump': 'Click to jump · highlight the paragraph',
-  'wiki.noSummary': '(no summary — first paragraph is the title or a list)',
-  'wiki.secToc': 'Contents',
-  'wiki.secOut': 'Cites',
-  'wiki.secIn': 'Cited by',
-  'wiki.emptyOut': 'No outgoing references',
-  'wiki.emptyIn': 'No incoming references',
-  'wiki.openDoc': 'Open document',
-  'wiki.closePreview': 'Close details',
-  'wiki.badgeDevice': 'Device: {device}',
-  'wiki.allProjects': 'All projects',
-  'wiki.kindVault': 'sub-graph',
-  'wiki.vaultDocCount': '{n} docs',
-  'wiki.vaultBlurb': 'A sub-project knowledge base — open it to see its own document graph.',
-  'wiki.enterVault': 'Open sub-graph',
-  'wiki.crossVault': '{n} cross-vault references',
   'find.placeholder': 'Find in file',
   'find.previous': 'Previous match (Shift+Enter)',
   'find.next': 'Next match (Enter)',
@@ -3580,7 +3550,8 @@ export default {
   'secrets.description': 'Description',
   'secrets.descriptionPlaceholder': 'What is this credential for? (queryable; not a value)',
   'secrets.tags': 'Tags',
-  'secrets.tagsPlaceholder': 'Keyword tags, comma separated, e.g. cloud, deploy',
+  'secrets.tagsPlaceholder': 'Add tags (Enter or comma), e.g. cloud, deploy',
+  'secrets.removeTag': 'Remove tag {tag}',
   'secrets.path': 'Path',
   'secrets.count': '{n} secret(s)',
   'secrets.countFiltered': '{n} of {total} secret(s)',

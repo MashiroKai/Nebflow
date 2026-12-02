@@ -202,7 +202,7 @@ object CredentialDiagnostics:
     case CredentialFailure.ServiceUnavailable => s"重启 ${Branding.lowerName} 后重新登录"
     case CredentialFailure.LogtoNotConfigured => s"检查 ${Branding.lowerName} 的登录配置后重试"
     case CredentialFailure.AccountSwitchRequiresLogout =>
-      "先在本机退出当前账号，然后再登录新账号（退出登录不会删除本机账号数据）"
+      "用 stand switch 切换账号，或先在本机退出当前账号（stand logout）后再登录新账号（退出登录不会删除本机账号数据）"
     case CredentialFailure.EnrollRefusedNoAccountRoot =>
       "本机账号数据不受影响；该状态需要账号根建立流程处理，当前版本暂未提供，请不要反复重试"
     case CredentialFailure.AccountIdentityMissing => "点「重试」重新登录；仍失败请附日志反馈"

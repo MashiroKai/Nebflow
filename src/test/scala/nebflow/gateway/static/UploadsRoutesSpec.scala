@@ -185,7 +185,7 @@ class UploadsRoutesSpec extends CatsEffectSuite:
         _ = assertEquals(resp.status, Status.Ok)
         _ = assertEquals(
           resp.headers.get[org.http4s.headers.`Cache-Control`].map(_.values.toList.mkString(", ")),
-          Some("private, max-age=300")
+          Some("private, no-cache")
         )
       yield ()
     }
@@ -218,7 +218,7 @@ class UploadsRoutesSpec extends CatsEffectSuite:
           assertEquals(req.status, Status.NotModified)
           assertEquals(
             req.headers.get[org.http4s.headers.`Cache-Control`].map(_.values.toList.mkString(", ")),
-            Some("private, max-age=300")
+            Some("private, no-cache")
           )
         missing = get("/uploads/sess-1/nope.png", cookie = Some(cred)).get
         _ = assertEquals(missing.status, Status.Forbidden)

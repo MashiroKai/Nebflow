@@ -5,7 +5,7 @@
 // ctrl/cmd+wheel and ⌘/ctrl key presses over the iframe reach the parent
 // through zoomBridgeScript postMessage (cross-frame events don't bubble).
 
-import { buildThemeVarsCSS, resolveLocalFiles, addSourceToggle, addElementRefToggle, addFindToggle, localLinkNavScript, bindLocalLinkBridge, imgClickScript } from './shared.js';
+import { buildThemeVarsCSS, resolveLocalFiles, addSourceToggle, addElementRefToggle, addFindToggle, localLinkNavScript, bindLocalLinkBridge, imgClickScript, readCanvasSafeAreaInsets, observeCanvasSafeArea } from './shared.js';
 import { frameFindScript } from '../fileSearch.js';
 import { makeReference } from '../reference.js';
 import { t } from '../i18n.js';
@@ -259,18 +259,18 @@ const zoomBridgeScript = `<script>
 /** Watch for system theme changes and propagate CSS vars to all Canvas HTML iframes.
  *  Initialized once on first viewHtml call. */
 let _canvasThemeWatcherInit = false;
-function htmlMobileClearanceCSS() {
-  if (!document.body.classList.contains('mobile-layer')) return '';
-  const chrome = getComputedStyle(document.body);
-  const top = ['--mchrome-top', '--mchrome-btn', '--mchrome-breathe']
-    .map(name => chrome.getPropertyValue(name).trim()).join(' + ');
-  // 底缘（完整文件名/工具条让位批 2026-12-01，作者令「canvas手机端 打开html文件
-  // 底部也是截断的」）：旧值 = --mtap-lg×3 + --ds-space-4×3 = 192px 帧内底盘 ——
-  // 只保证「滚到最底末段可见」，正文滚动途中与帧内 fixed 元素仍从五圆钮带/dock
-  // 底下穿过（IMG_2123）。现由宿主侧形状①接管（mobileLayer.css：canvas 面 pane
-  // padding-bottom 把 iframe 底边抬到工具条顶之上，本帧视口底 = 工具条顶）——
-  // 帧内只剩 12px 呼吸缝（与 md/txt 面 padding-bottom:12 同一把尺）。
-  return `html body{padding-top:calc(${top})!important;padding-bottom:12px!important;}`;
+function htmlSafeAreaCSS(paneOrTop, maybeBottom) {
+  let top = 0;
+  let bottom = 0;
+  if (typeof paneOrTop === 'number') {
+    top = paneOrTop;
+    bottom = Number(maybeBottom) || 0;
+  } else if (paneOrTop) {
+    ({ top, bottom } = readCanvasSafeAreaInsets(paneOrTop));
+  }
+  const padTop = Math.max(12, top);
+  const padBottom = Math.max(12, bottom);
+  return `html body{padding-top:${padTop}px!important;padding-bottom:${padBottom}px!important;scroll-padding-top:${padTop}px!important;scroll-padding-bottom:${padBottom}px!important;}`;
 }
 
 function initCanvasThemeWatcher() {
@@ -296,7 +296,8 @@ function initCanvasThemeWatcher() {
       try {
         const frame = /** @type {HTMLIFrameElement} */ (iframe);
         const style = frame.contentDocument?.getElementById('nf-mobile-clearance');
-        if (style) style.textContent = htmlMobileClearanceCSS();
+        const ownerPane = /** @type {HTMLElement | null} */ (frame.closest('.canvas-tab-pane'));
+        if (style && ownerPane) style.textContent = htmlSafeAreaCSS(ownerPane);
       } catch { /* A navigated cross-origin frame owns its own layout. */ }
     }
   };
@@ -517,7 +518,8 @@ async function viewHtml(pane, { content, absPath, fileName, warnings }) {
   const themeCSS = buildThemeVarsCSS();
   // Iframe content owns scrolling, so its initial chrome clearance must scroll
   // away inside the document, not shrink the iframe below a permanent header.
-  const mobileClearanceCSS = htmlMobileClearanceCSS();
+  const initialSafeArea = readCanvasSafeAreaInsets(pane);
+  const mobileClearanceCSS = htmlSafeAreaCSS(initialSafeArea.top, initialSafeArea.bottom);
 
   // 4. CSS overrides for graphviz SVGs: edges/labels use theme vars, not hardcoded black
   const graphvizCSS = `
@@ -584,15 +586,20 @@ async function viewHtml(pane, { content, absPath, fileName, warnings }) {
     : 'allow-scripts allow-same-origin allow-forms allow-popups');
   iframe.setAttribute('scrolling', 'auto');
   iframe.dataset.nfCanvasHtml = '1';
-  // Reparenting a live iframe can reload srcdoc; apply the current layer then too.
-  iframe.addEventListener('load', () => {
+  const applyFrameSafeArea = (top, bottom) => {
     try {
       const style = iframe.contentDocument?.getElementById('nf-mobile-clearance');
-      if (style) style.textContent = htmlMobileClearanceCSS();
+      if (style) style.textContent = htmlSafeAreaCSS(top, bottom);
     } catch { /* A navigated cross-origin document owns its own layout. */ }
+  };
+  // Reparenting a live iframe can reload srcdoc; apply the current layer then too.
+  iframe.addEventListener('load', () => {
+    const { top, bottom } = readCanvasSafeAreaInsets(pane);
+    applyFrameSafeArea(top, bottom);
   });
   iframe.srcdoc = srcdoc;
   pane.appendChild(iframe);
+  observeCanvasSafeArea(pane, ({ top, bottom }) => applyFrameSafeArea(top, bottom));
 
   // Unresolved local references reported by the Pop tool (toolfail batch): list
   // them above the frame so a broken asset is never a silent blank box. This is

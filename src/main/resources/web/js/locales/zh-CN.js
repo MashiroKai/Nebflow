@@ -729,6 +729,7 @@ export default {
   // 挂键不硬编码。openInCanvas 是动作钮；requestFrom 是卡头来源行前缀；pending /
   // timedOut 是状态行两态（timedOut 沿用围观签现状句逐字）。
   'takeover.openInCanvas': '在 Canvas 打开',
+  'takeover.openAndTakeover': '在 Canvas 打开并接入接管',
   'takeover.requestFrom': '接管请求',
   'takeover.pending': '等待中',
   'takeover.timedOut': '该请求已超时，agent 已恢复运行',
@@ -741,6 +742,7 @@ export default {
   'browserWatch.statusTakingOver': '接管中',
   'browserWatch.bridge': '接入接管',
   'browserWatch.streamError': '画面流启动失败；可稍后从面板重开围观',
+  'browserWatch.statusRestartGap': '画面断开：引擎重启，围观票与订阅已失效——请回面板重新打开围观',
   // BU watch-entry batch · branch 2 (2026-12-02, design §2): panel row watch button.
   // watchTip 三态 tooltip（无会话禁用态 / 正常 / 接管中）；watchTicketError = 索票
   // 被引擎拒绝时的如实 toast（不伪装成签）。
@@ -908,6 +910,7 @@ export default {
   'subagents.clearTerminal': '清理已结束',
   'subagents.clearTerminalTip': '把已完成／已取消／失败的行从台账剪除（所有设备同步消失）；待恢复与置顶行保留',
   'subagents.indicatorTitle': '后台子智能体',
+  'subagents.cuActive': '正在操作电脑',
   'subagents.status.running': '进行中',
   // 显式等待停靠态（Waiting）：行状态位直显「停靠等待中」（legacy 快照无申报槽的
   // Waiting 行同词；申报 standby 的行走 standby 词）。
@@ -1812,6 +1815,7 @@ export default {
   // pop-upgrade 批(2026-10-03):Pop 工件面(叠卡/文件卡片)文案
   'chat.popExpand': '展开 {n}',
   'chat.popCollapse': '收起',
+  'chat.viewLargeImage': '查看大图',
   'chat.popOpenCanvas': '在看板打开',
   'chat.popFailed': '{n} 个路径未能显示',
   // 媒体加载失败的占位说明行（缺陷 D 修复，2026-10-03）：Pop 行里的图片/视频加载失败
@@ -2941,14 +2945,7 @@ export default {
   'canvas.largeTextGoToLine': '跳转到行',
   // === 文档图谱（wiki-graph 控制面迁左栏批，2026-10-21 作者令：canvas 只留
   // 图谱本体+悬停 tooltip；左栏控制面 = 搜索框+目录 chips+详情卡+断链清单+统计行）===
-  'wiki.tabTitle': '文档图谱',
-  'wiki.searchPlaceholder': '搜索标题或路径',
-  'wiki.remoteDevice': '位于设备：{device}',
   'wiki.remoteFetchFailed': '无法从远端设备取回该文档',
-  'wiki.openGraphForDoc': '在图谱中打开',
-  'wiki.notInVault': '该文件不在任何项目文档库（<workspace>/docs）内',
-  'wiki.graphUnavailable': '文档图谱不可用',
-  'wiki.kindAttachment': '附件',
   'wiki.unresolved': '未解析的引用——所有项目文档库中都没有这个名字的文档',
   'wiki.backlinks': '反向链接',
   'termPreview.loading': '加载中',
@@ -2963,33 +2960,6 @@ export default {
   // 「本文引用的词条 + 它所在的文档」折叠小节；{n} = 词条条数。
   'wiki.termIndexCount': '词条索引（{n}）',
   'wiki.backToSource': '返回原文档',
-  // 左栏控制面（搜索/chips/详情卡/断链清单/统计行）
-  'wiki.chipAll': '全部',
-  'wiki.chipRoot': '根目录',
-  'wiki.infoDocs': '{docs} 篇文档 · {links} 条引用 · ',
-  'wiki.infoUnresolved': '{n} 条未解析',
-  'wiki.inputHint': '滚轮/捏合 = 缩放（光标锚点）· 中键拖拽·触控板滚动·左键拖空白 = 平移',
-  'wiki.detailEmpty': '在图谱中单击一个节点，这里显示它的详情。',
-  'wiki.brokenTitle': '断链清单',
-  'wiki.brokenVault': '「{project}」还没有可读的文档库——在工作区建 docs 目录并写入 markdown 即可。',
-  'wiki.brokenProject': '「{project}」文档库不可读：{error}',
-  'wiki.tipDegree': '被引 {in} · 引出 {out}',
-  'wiki.tipJump': '点击跳转并高亮该段',
-  'wiki.noSummary': '（无摘要——首段即标题或列表）',
-  'wiki.secToc': '目录',
-  'wiki.secOut': '引出',
-  'wiki.secIn': '被引',
-  'wiki.emptyOut': '无出链',
-  'wiki.emptyIn': '无入链',
-  'wiki.openDoc': '打开文档',
-  'wiki.closePreview': '关闭详情',
-  'wiki.badgeDevice': '设备：{device}',
-  'wiki.allProjects': '全部项目',
-  'wiki.kindVault': '子图谱',
-  'wiki.vaultDocCount': '{n} 篇文档',
-  'wiki.vaultBlurb': '项目下的子项目知识库——进入查看它自己的文档图谱。',
-  'wiki.enterVault': '进入子图谱',
-  'wiki.crossVault': '{n} 条跨库引用',
   'find.placeholder': '在文件内查找',
   'find.previous': '上一处（Shift+Enter）',
   'find.next': '下一处（Enter）',
@@ -3497,7 +3467,8 @@ export default {
   'secrets.description': '说明',
   'secrets.descriptionPlaceholder': '这个凭据是干什么用的？（可查询，值无关）',
   'secrets.tags': '标签',
-  'secrets.tagsPlaceholder': '关键词标签，逗号分隔，例如 cloud, deploy',
+  'secrets.tagsPlaceholder': '输入标签后回车或逗号添加，例如 cloud, deploy',
+  'secrets.removeTag': '删除标签 {tag}',
   'secrets.path': '存放路径',
   'secrets.count': '共 {n} 个密钥',
   'secrets.countFiltered': '筛出 {n} / {total} 个密钥',

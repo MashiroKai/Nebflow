@@ -61,12 +61,14 @@ class StartupLadderSpec extends munit.FunSuite:
     assertEquals(NeblinkEnrollment.accountCutoverRefusal(flat, None, false), None)
     // 平铺档 + 显式 + 无身份：放行（配对码腿 E6，无 Logto 令牌面；平铺根无归属可串）
     assertEquals(NeblinkEnrollment.accountCutoverRefusal(flat, None, true), None)
-    // 未登录层：fail-closed，稳定码 = enroll-refused-no-account-root（该层不铸设备身份，契约 §6.2）
+    // 未登录层 + 显式登录 + 有效身份：放行（首次登录切根状态机接管建账号根、铸账号域身份）
+    assertEquals(NeblinkEnrollment.accountCutoverRefusal(unauth, Some(Sub), true), None)
+    // 未登录层 + 自动路径（explicit=false）：fail-closed，稳定码 = enroll-refused-no-account-root
     assert(
       NeblinkEnrollment
-        .accountCutoverRefusal(unauth, Some(Sub), true)
+        .accountCutoverRefusal(unauth, Some(Sub), false)
         .exists(_.startsWith("enroll-refused-no-account-root:")),
-      "未登录层拒绝必须带稳定码头（分类面按它映射三段式）"
+      "未登录层自动路径拒绝必须带稳定码头（分类面按它映射三段式）"
     )
     // 未登录层 + 显式无身份：同样拒（有主根收无主凭据 = 串号面）
     assert(NeblinkEnrollment.accountCutoverRefusal(unauth, None, true).isDefined)

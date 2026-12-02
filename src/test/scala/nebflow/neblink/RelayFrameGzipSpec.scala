@@ -223,6 +223,28 @@ class RelayFrameGzipSpec extends CatsEffectSuite:
       "不可压载荷 worth 门保持 enc=none（wire 字节不增）"
     )
 
+  test("WsCompressMinBytes defaults to 4 KiB: 6 KiB text compresses while <= 4 KiB small frames stay enc=none"):
+    assertEquals(PortalTunnelBridge.WsCompressMinBytes, 4 * 1024)
+    val midText = randomLetters(6 * 1024)
+    val midOn = PortalTunnelBridge.encodeWsUplink(portalV2 = true, Rid, "text", midText)
+    val midFrames = midOn.map(t => PortalWireCodec.decode(t).toOption.get.asInstanceOf[WsDataFrame])
+    assert(midFrames.forall(_.enc == "gzip"), "6 KiB compressible text > 4 KiB threshold must compress")
+    assert(wireOf(midOn) < wireOf(PortalTunnelBridge.encodeWsUplink(portalV2 = false, Rid, "text", midText)))
+
+    val atThreshold = Array.fill[Byte](4 * 1024)('a'.toByte)
+    val atOn = PortalTunnelBridge.encodeWsUplink(portalV2 = true, Rid, "text", atThreshold)
+    assert(
+      atOn.map(t => PortalWireCodec.decode(t).toOption.get.asInstanceOf[WsDataFrame]).forall(_.enc == "none"),
+      "exact 4 KiB payload (strict >) must stay enc=none"
+    )
+
+    val smallFrame = Array.fill[Byte](512)('a'.toByte)
+    val smallOn = PortalTunnelBridge.encodeWsUplink(portalV2 = true, Rid, "text", smallFrame)
+    assert(
+      smallOn.map(t => PortalWireCodec.decode(t).toOption.get.asInstanceOf[WsDataFrame]).forall(_.enc == "none"),
+      "512 B small frame must bypass gzip CPU/framing overhead"
+    )
+
   // ────────────────────────── 3. 桥面毒丸组（loopback socket） ──────────────────────────
 
   /** 真 socket 假 gateway（ws_open 的 loopback 面）：101 握手＋记录收到的消息＋可推送大文本。 */

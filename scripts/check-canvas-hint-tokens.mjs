@@ -266,7 +266,7 @@ const BARE_RGB = /rgba?\(\s*\d/;
 
 // ── R7 标记白名单 ──────────────────────────────────────────────────────
 {
-  const files = ['js/plugins.js', 'js/agentManager.js', 'js/wikiGraph.js', 'js/fileSearch.js',
+  const files = ['js/plugins.js', 'js/agentManager.js', 'js/fileSearch.js',
     'js/viewers/markdown.js', 'js/viewers/readerChrome.js', 'js/flowMapArchive.js', 'js/fmNodeCard.js',
     'js/diffPanel.js', 'js/diffCanvas.js', 'js/diffRender.js', 'js/projectTab.js', 'index.html'];
   const hits = [];

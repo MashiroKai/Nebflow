@@ -56,9 +56,10 @@ class AccountIsolationSpec extends munit.FunSuite:
   private def writeProjectSample(accountRoot: os.Path, name: String): Unit =
     val dir = accountRoot / "projects" / name
     os.makeDir.all(dir)
+    val wsEscaped = (accountRoot / "ws" / name).toString.replace("\\", "\\\\")
     os.write.over(
       dir / "project.json",
-      s"""{"name":"$name","workspace":"${accountRoot / "ws" / name}","agentFile":"AGENTS.md","createdAt":1700000000000}"""
+      s"""{"name":"$name","workspace":"$wsEscaped","agentFile":"AGENTS.md","createdAt":1700000000000}"""
     )
 
   /** 工具面 store：与生产同一份 `SecretsStore`（只把根显式固定成本用例的账号根）。 */

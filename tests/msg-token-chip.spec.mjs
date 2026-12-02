@@ -404,16 +404,30 @@ async function runSuite(engineName, browser) {
     // Esc 关
     await page.keyboard.press('Escape');
     eq(await page.evaluate(() => !document.querySelector('.msg-token-pop')), true, 'T8 Esc 关闭');
+    // 第二次点开（命中 resolveCache）：必须仍渲染正文（不许停在「读取中…」）
+    await page.click('.msg-token-chip:has-text("输入统一令")');
+    await page.waitForFunction(() => { const p = document.querySelector('.msg-token-pop'); return p && p.dataset.state === 'ok'; }, { timeout: 2000 });
+    pop = await page.evaluate(() => window.__pop());
+    ok(pop && pop.state === 'ok' && !pop.body.includes('读取中') && pop.body.includes('长文原话'), 'T8 第二次点开命中缓存仍渲染正文（不停在读取中）');
     // 同 chip 再点 = toggle 关
     await page.click('.msg-token-chip:has-text("输入统一令")');
-    ok(await page.evaluate(() => !!document.querySelector('.msg-token-pop')), 'T8 再开');
-    await page.click('.msg-token-chip:has-text("输入统一令")');
     eq(await page.evaluate(() => !document.querySelector('.msg-token-pop')), true, 'T8 同 chip 再点 = 关闭');
-    // 点外关闭
+    // 第三次点外关后再点开
     await page.click('.msg-token-chip:has-text("输入统一令")');
-    ok(await page.evaluate(() => !!document.querySelector('.msg-token-pop')), 'T8 再开（点外腿）');
+    await page.waitForFunction(() => { const p = document.querySelector('.msg-token-pop'); return p && p.dataset.state === 'ok'; }, { timeout: 2000 });
+    pop = await page.evaluate(() => window.__pop());
+    ok(pop && pop.state === 'ok' && pop.body.includes('长文原话'), 'T8 第三次点开（点外腿）仍渲染正文');
     await page.mouse.click(30, 450);
     eq(await page.evaluate(() => !document.querySelector('.msg-token-pop')), true, 'T8 点外 pointerdown 关闭');
+    // 不可达态第二次点开（miss 缓存）：必须仍显示「原消息不可达」（不停在「读取中…」）
+    await page.evaluate((t) => window.__renderAI(t), `引用不可达牌：${MISS_NAMED}`);
+    await page.click('.msg-token-chip:has-text("不存在的牌")');
+    await page.waitForFunction(() => { const p = document.querySelector('.msg-token-pop'); return p && p.dataset.state === 'miss'; }, { timeout: 2000 });
+    await page.keyboard.press('Escape');
+    await page.click('.msg-token-chip:has-text("不存在的牌")');
+    await page.waitForFunction(() => { const p = document.querySelector('.msg-token-pop'); return p && p.dataset.state === 'miss'; }, { timeout: 2000 });
+    const miss2 = await page.evaluate(() => window.__pop());
+    ok(miss2 && miss2.miss && miss2.body.includes('原消息不可达') && !miss2.body.includes('读取中'), 'T8 miss 态第二次点开仍显示原消息不可达');
     eq(errors.length, 0, `T8 零 error`);
     await ctx.close();
     routeBehavior = null;

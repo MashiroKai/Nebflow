@@ -158,12 +158,12 @@ export function updateBgAgentIndicator(targetSid, opts) {
  * 款——renderBgAgentDropdown 只刷 activeView 载体），弹窗/step 视图无指示器元素
  * 跳过。语义 = updateBgAgentIndicator 原样（count=0 收面板走既有令①/②分岔）。
  */
-export function refreshAllBgAgentIndicators() {
+export function refreshAllBgAgentIndicators(opts) {
   for (const v of Object.values(chatViews)) {
     if (!v || !v.dom || !v.dom.bgagentIndicatorEl) continue;
     const saved = activeView;
     setActiveView(v);
-    updateBgAgentIndicator();
+    updateBgAgentIndicator(null, opts);
     setActiveView(saved);
   }
 }
@@ -2203,6 +2203,33 @@ function bgRowActionsHtml({ rowKey, state, restorable = false, watch = null, age
     + '</span>';
 }
 
+/**
+ * 谁在 CU（操作电脑）判据：只读既有 `info.currentTool`（后端 AgentRecord.currentToolName
+ * ∪ 实时 agentToolStart），不另造状态；且仅在行处于活跃运行态（bgRowState === 'active'）
+ * 时为真，确保工具结束 / 冻结 / 退出后不残留。
+ * @param {any} info
+ * @returns {boolean}
+ */
+export function isCuToolActive(info) {
+  if (!info) return false;
+  if (bgRowState(info) !== 'active') return false;
+  const tool = String(info.currentTool || '').trim();
+  return /^desktop_/.test(tool);
+}
+
+/**
+ * 后台智能体行「正在操作电脑」图标（仅展示，无点击交互；桌面与手机同款）。
+ * @param {any} info
+ * @returns {string}
+ */
+export function bgCuIconHtml(info) {
+  if (!isCuToolActive(info)) return '';
+  const label = t('subagents.cuActive');
+  return '<span class="bg-row-cu" role="img" aria-label="' + escapeHtml(label) + '" title="' + escapeHtml(label) + '">'
+    + statusIcon('monitor', 13)
+    + '</span>';
+}
+
 export function bgTaskRowHtml(id, info, opts = {}) {
   const rawState0 = bgRowState(info);
   // 取消/失败可读批（bg-lifecycle 审计 D1，作者实证「取消长得很像完成」）：store 行的
@@ -2658,6 +2685,7 @@ export function bgTaskRowHtml(id, info, opts = {}) {
       '<div class="bg-task-line bg-task-main bg-task-row-line1">' +
         namePart +
         bgStatusHtml(statusState, { label: statusLabel, title: execution?.reason || chainTip, tone: statusTone }) +
+        bgCuIconHtml(info) +
         endedPart +
         uptimePart +
       '</div>' +
@@ -2914,11 +2942,61 @@ function bgRowHiddenForget(rowKey) {
   bgRowHiddenSave(set);
 }
 
+export const BG_TERMINAL_GRACE_MS = 2000;
+const bgSeenNonTerminalKeys = new Set();
+const bgTerminalGraceMap = new Map(); // sessionKey -> { expiresAt: number, timer: any }
+const bgExpiredTerminalKeys = new Set();
+
+function normLifecycleKey(rowKey) {
+  return String(rowKey || '').replace(/^team-/, '').trim();
+}
+
+export function clearBgTerminalGrace(rowKey) {
+  const k = normLifecycleKey(rowKey);
+  if (!k) return;
+  const entry = bgTerminalGraceMap.get(k);
+  if (entry && entry.timer) clearTimeout(entry.timer);
+  bgTerminalGraceMap.delete(k);
+  bgExpiredTerminalKeys.delete(k);
+  bgSeenNonTerminalKeys.add(k);
+}
+
+export function expireBgTerminalGrace(rowKey) {
+  const k = normLifecycleKey(rowKey);
+  if (!k) return;
+  const entry = bgTerminalGraceMap.get(k);
+  if (entry && entry.timer) clearTimeout(entry.timer);
+  bgTerminalGraceMap.delete(k);
+  bgSeenNonTerminalKeys.delete(k);
+  bgExpiredTerminalKeys.add(k);
+}
+
+export function isBgTerminalGraceActive(rowKey, now = Date.now()) {
+  const k = normLifecycleKey(rowKey);
+  if (!k || bgExpiredTerminalKeys.has(k)) return false;
+  const entry = bgTerminalGraceMap.get(k);
+  if (!entry) return false;
+  return Number(now) < entry.expiresAt;
+}
+
+export function armBgTerminalGrace(rowKey, now = Date.now()) {
+  const k = normLifecycleKey(rowKey);
+  if (!k) return;
+  bgExpiredTerminalKeys.delete(k);
+  if (bgTerminalGraceMap.has(k)) return;
+  const expiresAt = Number(now) + BG_TERMINAL_GRACE_MS;
+  const timer = setTimeout(() => {
+    expireBgTerminalGrace(k);
+    refreshAllBgAgentIndicators();
+  }, BG_TERMINAL_GRACE_MS);
+  bgTerminalGraceMap.set(k, { expiresAt, timer });
+}
+
 /**
- * 行生命周期状态（完成即消失的**唯一判据**，只在 prune 内用）：store 侧行必须读
+ * 行生命周期状态（完成/取消 2s 消失的**唯一判据**，只在 prune 内用）：store 侧行必须读
  * **原始 store 状态**（`row.storeChild.status` / info.storeStatus），不能用
  * `bgPlanRowState` 的折法——那里把 cancelled 折成 done=true（`bgScopeStoreInfo`），
- * 而 cancelled 属「不正常、留在面板」。
+ * 渲染面需要区分二者图标。
  */
 function bgRowLifecycleState(row) {
   const c = (row && row.storeChild) || null;
@@ -2931,24 +3009,25 @@ function bgRowLifecycleState(row) {
 /**
  * 行生命周期 prune（模型单点，纯函数、可测）：返回**应当出镜并计入行集**的行集合。
  *
- * 两条真实的删除理由（作者口径逐字）：
- *   ① 正常完成（plan 状态 `done`）且没有「被保留下来的后代」⇒ 完成即消失。带活子/异常
- *      子的完成行是**容器行**，子树不能脱离父行出镜，故留下（活链组头的既有口径不变）；
- *   ② 用户逐行删除（本地隐藏集合命中该会话定位键）⇒ 该行连同其子树消失。
+ * 规则：
+ *   ① 正常完成（`done`）与主动取消（`cancelled`）且没有「被保留下来的后代」：
+ *      在会话内刚进入终态的，停留 2 秒（BG_TERMINAL_GRACE_MS）后自动移除；
+ *      引擎重启后从台账恢复的已有终态行（未曾在本会话内以非终态观测到、且未在 2s 宽限表内）
+ *      不堆回面板，直接摘除。
+ *      带异常/运行中后代的完成行作为容器行保留；但被取消的子任务过期后不再拖住已完成的父行。
+ *   ② 用户逐行删除（本地隐藏集合命中该会话定位键）⇒ 该行连同其子树立即消失。
  *      `struct` / `root` 是标签面行（不计计数）：子树全没了它就是空标签，一并摘掉。
  *
- * 「只影响这一行」由此是结构保证：命中判据 = 该行的会话定位键（单点
- * bgRowSessionKey），删一行不动别人的键、不改别人的行对象。
- *
  * @param {{order: Array<any>, roots: Array<any>, parentOf: Map<any, any>, kids: Map<any, Array<any>>, depth: Map<any, number>}} tree
+ * @param {number} [now]
  * @returns {Set<any>} 保留下来的行对象集合
  */
-export function bgRowLifecyclePrune(tree) {
+export function bgRowLifecyclePrune(tree, now = Date.now()) {
   const hiddenKeys = bgRowHiddenSet();
   const drop = new Set();
   const visit = (row) => {
     const kids = tree.kids.get(row) || [];
-    const rowKey = bgRowSessionKey(row);
+    const rowKey = normLifecycleKey(bgRowSessionKey(row));
     if (rowKey && hiddenKeys.has(String(rowKey))) drop.add(row);
     if (drop.has(row)) for (const k of kids) drop.add(k);
     for (const k of kids) visit(k);
@@ -2961,14 +3040,21 @@ export function bgRowLifecyclePrune(tree) {
     const kids = tree.kids.get(row) || [];
     const keptKid = kids.some((k) => keep.has(k));
     const state = bgRowLifecycleState(row);
-    const normalDone = state === 'done';
+    const rowKey = normLifecycleKey(bgRowSessionKey(row));
+    const autoDismissTerminal = state === 'done' || state === 'cancelled';
     const labelFace = row.level === 'root' || row.level === 'struct';
-    // flow 结构投影行（chain.nodes 的 flow-step）**不按完成消失**：它是所属编排的
-    // 执行序列面（步骤甲乙丙的顺序本身就是信息，少了中间一步就看不懂链），不是一条
-    // 可清理的智能体条目——作者口径里的「条目」= 智能体/子任务行。
     const flowProjection = !!(row.child && row.child.type === 'flow');
+    if (!labelFace && !flowProjection && rowKey) {
+      if (!autoDismissTerminal) {
+        clearBgTerminalGrace(rowKey);
+      } else if (bgSeenNonTerminalKeys.has(rowKey) && !bgExpiredTerminalKeys.has(rowKey) && !bgTerminalGraceMap.has(rowKey)) {
+        armBgTerminalGrace(rowKey, now);
+      }
+    }
     if (labelFace && !keptKid) continue;       // 空标签面行不留
-    if (normalDone && !keptKid && !flowProjection) continue; // 正常完成即消失（容器行留下）
+    if (autoDismissTerminal && !keptKid && !flowProjection) {
+      if (!isBgTerminalGraceActive(rowKey, now)) continue;
+    }
     keep.add(row);
   }
   return keep;
@@ -3254,6 +3340,7 @@ export function renderBgAgentDropdown() {
       const key = btn.getAttribute('data-bg-row-clear');
       if (!key) return;
       const hideRow = () => {
+        expireBgTerminalGrace(key);
         const localHidden = bgRowHiddenSet();
         localHidden.add(String(key));
         bgRowHiddenSave(localHidden);
@@ -3410,7 +3497,10 @@ export function renderBgAgentDropdown() {
       btn.disabled = true;
       restoreDelegate(taskId).then((r) => {
         // 行级圆钮批：恢复是删除的反向决定——成功即解除该行的本地隐藏（若被删过）。
-        if (r && r.state === 'ok') bgRowHiddenForget(taskId);
+        if (r && r.state === 'ok') {
+          bgRowHiddenForget(taskId);
+          clearBgTerminalGrace(taskId);
+        }
         import('../modal.js').then((m) => {
           if (r && r.state === 'ok') m.showToast(t('delegate.restoreDone', { count: 1 }));
           else m.showToast(t('delegate.restoreFailed', { error: String((r && r.data && r.data.error) || (r && r.status) || 'network') }), 'error');
@@ -3605,7 +3695,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     if (mirrorRefreshTimer) return;
     mirrorRefreshTimer = setTimeout(() => {
       mirrorRefreshTimer = 0;
-      updateBgAgentIndicator(null, { keepDropdownOpen: true });
+      refreshAllBgAgentIndicators({ keepDropdownOpen: true });
       const dd = activeView && activeView.dom && activeView.dom.bgDropdownEl;
       if (dd && !dd.classList.contains('hidden')) renderBgAgentDropdown();
     }, MIRROR_REFRESH_DEBOUNCE_MS);
@@ -3630,11 +3720,19 @@ onMessage('browserWatchTicketResult', (msg) => {
     const hit = Object.values(bucket || {}).find((e) => e && e.sessionId === sid);
     if (hit && hit.name) { agentName = hit.name; break; }
   }
+  const session = String((msg && msg.session) || '').trim();
+  const tabId = String((msg && msg.tabId) || '').trim();
+  const tabKey = (session && tabId)
+    ? `browser-watch:${sid}:${session}:${tabId}`
+    : (session ? `browser-watch:${sid}:${session}` : `browser-watch:${sid}`);
   import('../canvas.js').then((c) => c.openWorkspaceItem({
-    id: `browser-watch:${sid}`,
+    id: tabKey,
     itemType: 'browser-watch',
     ticket: msg.ticket,
     agentSessionId: sid,
     agentName,
+    session,
+    tabId,
+    title: String((msg && msg.title) || '').trim(),
   })).catch(() => { /* canvas 腿失败 = 签未开，重按面板钮即可（票一次性，重铸无副作用） */ });
 });

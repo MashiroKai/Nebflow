@@ -151,7 +151,13 @@ export async function lookupLocal(token) {
  */
 export async function resolveMsgToken(token, onUpdate) {
   const raw = String(token || '').trim();
-  if (resolveCache.has(raw)) return resolveCache.get(raw);
+  if (resolveCache.has(raw)) {
+    const cached = resolveCache.get(raw);
+    if (typeof onUpdate === 'function') {
+      onUpdate(cached.status === 'ok' ? cached.data : null);
+    }
+    return cached;
+  }
   const m = RE_TOKEN_PARSE.exec(raw);
   if (!m) return { status: 'miss' };
   const enginePromise = lookupEngine(m[1] + '-' + m[2]);
@@ -264,6 +270,7 @@ function renderPopBody(data) {
     sessEl.textContent = data.sessionName;
     sessEl.hidden = false;
   }
+  if (popCurrentChip && popCurrentChip.isConnected) positionPop(popCurrentChip);
 }
 
 /** 挂点定位：默认 chip 正下方；下放不下翻上方；双向夹取进视口（手机 375 档自适应）。 */
@@ -295,7 +302,7 @@ function positionPop(chip) {
 
 /** 打开 popover（同一 chip 再点 = 关闭；换 chip = 换内容重开）。 */
 export function openMsgTokenPopover(chip, token) {
-  if (popEl && popCurrentChip === chip) {
+  if (popEl && popEl.isConnected && popCurrentChip === chip) {
     closeMsgTokenPopover();
     return;
   }
@@ -366,7 +373,9 @@ export function openMsgTokenPopover(chip, token) {
   popResizeHandler = () => closeMsgTokenPopover();
   window.addEventListener('resize', popResizeHandler);
 
-  resolveMsgToken(raw, (data) => renderPopBody(data));
+  resolveMsgToken(raw, (data) => {
+    if (popEl && popEl.dataset.token === raw) renderPopBody(data);
+  });
 }
 
 // ── 文档级委托（单点安装；innerHTML 重建不掉 listener）──────────────────────

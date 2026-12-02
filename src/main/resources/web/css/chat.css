@@ -978,6 +978,18 @@
   line-height: 0;
 }
 .bg-row-status .st-ic { width: 13px; height: 13px; }
+/* 谁在 CU（操作电脑）行级图标：与 .bg-row-status 同尺（14x14 格、13px 图标），纯展示无交互。 */
+.bg-row-cu {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  line-height: 0;
+  color: var(--color-primary);
+}
+.bg-row-cu .st-ic { width: 13px; height: 13px; }
 /* 运行中：绿（活动性）+ 慢转（≤2.4s 一圈，reduced-motion 关掉，只留绿色） */
 .bg-status-active { color: var(--color-success); }
 .bg-status-active .st-ic { animation: bg-row-status-spin 2.4s linear infinite; }
@@ -1638,13 +1650,9 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
    显隐只认标记——`#chat > .row:has(…)` 是「直接子项」结构判据，上滑补页腿把整页
    行装进 `.history-page` 容器（main.js onBuilt）后就不再命中，故补页行漏显。
    结构判据保留（对无标记的历史行兜底），补页/容器形态由行标记覆盖。 */
-/* BU 按需围观入口批 · 支4（设计稿 §五）：接管请求 Pop 卡行豁免于隐藏开关——
-   卡面是**待决请求**（用户必须点「在 Canvas 打开」），不是事件流噪音；缺省
-   （mainBlueMessages 无值=关）下整行 display:none 曾让裸钮同样不可见，入口
-   等于死路。豁免走 :has(.nf-takeover-pop) 单点判据（live/补页/历史三形态通吃），
-   其余注入行降噪口径不变。 */
-.nf-hide-main-blue #chat > .row:has(> .bubble.injected:not(.schedule-card)):not(:has(.nf-takeover-pop)),
-.nf-hide-main-blue #chat .row.nf-main-injected:not(:has(.nf-takeover-pop)) { display: none; }
+/* BU 按需围观入口批 · 支4 / 二期 F4：接管请求 Pop 文件卡行豁免于隐藏开关（.takeover-card）。 */
+.nf-hide-main-blue #chat > .row:has(> .bubble.injected:not(.schedule-card)):not(:has(.takeover-card)),
+.nf-hide-main-blue #chat .row.nf-main-injected:not(:has(.takeover-card)) { display: none; }
 /* procleak 批（2026-12-01，作者报障「开关已关仍泄露」）：同一 `>` 直子项判据
    在**补页容器**（.history-page）与初载重放腿上不命中 —— 补页把整页行装进容器
    后 `.row` 不再是 #chat 直子，零块戳行与无块行照显（实测 h≈43 徽标泄露）。
@@ -1711,63 +1719,6 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 }
 .bubble.injected .injected-source-label[aria-expanded='true'] + .nf-inject-summary {
   display: none;
-}
-
-/* BU 按需围观入口批 · 支4（2026-12-02 · 设计稿 §五）：AskHost 接管请求结构卡。
-   同一注入位只换脸：裸钮 → 头行（来源行式）+ 事实两行（url 单行省略号 / reason）
-   + 动作钮「在 Canvas 打开」+ 状态行（等待中/已超时）。配色、字号、圆角、间距
-   全走既有点令牌（亮暗玻璃底、发丝边、--ds-* 刻度），不设新色值。 */
-.nf-takeover-pop {
-  margin-top: var(--ds-space-1);
-  padding: var(--ds-space-1) var(--ds-space-1h);
-  border: var(--ds-border-width) solid var(--ds-border-hairline);
-  border-radius: var(--ds-radius-badge);
-  background: rgb(var(--sapphire) / 0.06);
-  display: grid;
-  gap: var(--ds-space-1);
-  max-width: 34rem;
-}
-.nf-takeover-pop-head {
-  font-size: var(--ds-fs-hint);
-  color: rgb(var(--sapphire) / 0.85);
-}
-.nf-takeover-pop-url {
-  font-size: var(--ds-fs-hint);
-  color: var(--color-text);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.nf-takeover-pop-reason {
-  font-size: var(--ds-fs-hint);
-  color: var(--color-text);
-  opacity: 0.85;
-}
-.nf-takeover-pop-actions {
-  display: flex;
-}
-/* 动作钮 = 既有扁平钮族（flatButtons 族令牌），不另造钮形。 */
-.nf-takeover-pop-open {
-  cursor: pointer;
-  border: var(--ds-border-width) solid rgb(var(--sapphire) / 0.4);
-  border-radius: var(--ds-radius-badge);
-  background: rgb(var(--sapphire) / 0.12);
-  color: rgb(var(--sapphire) / 0.95);
-  padding: 2px var(--ds-space-1h);
-  font-size: var(--ds-fs-hint);
-}
-@media (hover: hover) {
-  .nf-takeover-pop-open:hover { background: rgb(var(--sapphire) / 0.2); }
-}
-.nf-takeover-pop-open:active { opacity: 0.7; }
-.nf-takeover-pop-status {
-  font-size: var(--ds-fs-hint);
-  color: var(--color-text);
-  opacity: 0.7;
-}
-.nf-takeover-pop-status.nf-takeover-pop-timed-out {
-  opacity: 1;
-  color: var(--color-text);
 }
 
 /* BU 按需围观入口批 · 支3（2026-12-02 · 设计稿 §三）：围观签面。
@@ -3064,27 +3015,41 @@ html[data-theme="light"] {
 
 /* 无滑动（作者令 2026-11-21）：题与选项直接铺进卡盒，无滚动区。 */
 
-/* 媒体选项行 = 竖排卡（媒体在上、文字在下），整行占满（覆盖 hybrid 表格行档）。 */
-.option-opts .option-btn.has-media,
-.ask-card .opt-row .option-btn.has-media {
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--ds-space-2);
-  width: 100%;
-  box-sizing: border-box;
-}
-.option-opts.multi .option-btn.has-media { width: 100%; }
-/* 卡内媒体体（媒体面 + label/description）；单选腿的 radio 线稿圈（::before）留在顶行。 */
-.option-media-body {
+/* 媒体选项卡（ask-media-card 批）：外层为非按钮容器，标题行（.option-media-select）与
+   缩略图区（.option-media-zone）物理分离、互不嵌套；桌面与手机同款。 */
+.option-opts .option-media-card,
+.ask-card .opt-row .option-media-card {
   display: flex;
   flex-direction: column;
   gap: var(--ds-space-2);
-  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--ds-space-2) 0;
+  border-top: 1px solid var(--ask-line);
+}
+.option-opts .option-media-card:first-child,
+.ask-card .opt-row .option-media-card:first-child {
+  border-top: none;
+}
+.option-opts .option-media-card .option-media-select,
+.ask-card .opt-row .option-media-card .option-media-select {
+  border-top: none;
+  padding: var(--ds-space-1) var(--ds-space-1h);
   width: 100%;
 }
-.option-btn.has-media .option-text {
+.option-opts .option-media-card .option-media-select .option-text,
+.ask-card .opt-row .option-media-card .option-media-select .option-text {
   text-align: left;
   min-width: 0;
+}
+.option-media-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding-left: calc(14px + var(--ds-space-inline-gap) + var(--ds-space-1h));
 }
 
 /* 媒体面宿主：叠卡卡脸尺度仍是**单源变量** `--ds-media-face-w`（design-system.css
@@ -3095,8 +3060,7 @@ html[data-theme="light"] {
   display: flex;
   align-items: center;
   min-width: 0;
-  /* fit-content（不是 auto）⇒ 不被 `.option-media-body` 的 align-items:stretch
-     拉满行宽：选中描边贴着媒体面本身（与消息面「选中环贴着卡」同语言）。 */
+  /* fit-content（不是 auto）⇒ 不被容器拉满行宽：选中描边贴着媒体面本身。 */
   width: fit-content;
   max-width: 100%;
 }
@@ -3104,26 +3068,20 @@ html[data-theme="light"] {
    上限 220 ⇒ 不放大、不裁剪）。不动它的宽度，只兜住不撑破宿主。 */
 .option-preview-media--single .pop-media-flat { max-width: 100%; }
 .option-preview-media .option-media-stack { max-width: 100%; }
+.option-preview-media .pop-stack-view { position: relative; }
+.pop-stack-area.is-no-swipe .pop-stack-view {
+  cursor: pointer;
+  touch-action: pan-y;
+}
 
-/* 媒体块**桌面档居中**（作者令 2026-11-19；本件裁定 D —— 只在能零代价做到的一档做）。
-   桌面提问卡宿主泡吃消息列宽 80%（--ds-ask-card-max-w 缺省 = --ds-bubble-max-w），
-   选项行内容盒比「展开钮 + 缝 + 卡脸」宽得多 ⇒ 媒体块原本贴着 radio/标题左轴、右侧
-   留大片空档（1440×900 实测左 0 / 右 135.5px）。`align-self: center` 让 fit-content 的
-   宿主在选项行内容盒里居中：零新字面量、零新协议、零第二套几何（.option-media-body
-   的 align-items:stretch 被这一条按件覆盖）。
-   手机档**不适用**（选择器排他，非 media query 分支）：那一档的横向预算
-   （--ds-ask-card-max-w: 100%）已被「展开钮 81.3 + 缝 16 + 卡脸 168 + 扇形露边 32.4」
-   占满——375×812 实测可用宽 297px，实心块居中还需 +18.1px；硬居中会把扇形末层推出
-   .option-scroll 的 overflow-x:hidden 裁剪盒 8.5px（正是 #2569 修的「叠卡显示不完整」），
-   故手机档保持现状（该档含露边的媒体块本就居中：实测左右 8 / 7.3px，偏差 0.35px）。 */
 body:not(.mobile-layer) .option-preview-media {
   align-self: center;
 }
 
 /* 媒体选项被选中：绿描边套在媒体面上（与既有 `.option-btn.picked.has-preview
    .option-preview` 的选中环同语言、同 width/offset）。 */
-.option-opts .option-btn.has-media.picked .option-preview-media,
-.ask-card .opt-row .option-btn.has-media.picked .option-preview-media {
+.option-opts .option-media-card:has(> .option-media-select.picked) .option-preview-media,
+.ask-card .opt-row .option-media-card:has(> .option-media-select.picked) .option-preview-media {
   outline: 1.5px solid var(--color-primary);
   outline-offset: 2px;
   border-radius: var(--ds-radius-card-md);
@@ -5950,6 +5908,8 @@ body:not(.mobile-layer) .option-preview-media {
    line the renderer appends under the face (pure text, UI-C family). */
 .pop-img.nf-img-failed, .pop-video.nf-img-failed, .pop-audio.nf-img-failed {
   min-height: 44px;
+  height: auto;
+  flex: 0 0 auto;
   box-sizing: border-box;
   padding: var(--ds-space-3) var(--ds-space-inline-x);
   border: 1px dashed rgba(128, 128, 128, 0.45);
@@ -5958,6 +5918,24 @@ body:not(.mobile-layer) .option-preview-media {
   color: var(--color-text-muted);
   font-size: var(--ds-fs-hint);
   object-fit: contain;
+}
+.pop-media:has(.pop-img.nf-img-failed),
+.pop-media:has(.pop-video.nf-img-failed) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ds-space-2);
+  width: 100%;
+  height: 100%;
+  padding: var(--ds-space-3);
+  box-sizing: border-box;
+  text-align: center;
+}
+.pop-media:has(.pop-img.nf-img-failed) .pop-img.nf-img-failed,
+.pop-media:has(.pop-video.nf-img-failed) .pop-video.nf-img-failed {
+  width: 100%;
+  height: auto;
 }
 .nf-media-failed-note {
   margin-top: var(--ds-space-1h);

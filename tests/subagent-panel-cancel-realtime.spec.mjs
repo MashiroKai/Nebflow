@@ -163,15 +163,17 @@ test.describe('Sub-Agents 面板取消/终止实时刷新', () => {
     }, SID);
     expect(bucketHas).toBe(true);
 
-    // ── 被测行为：取消 → 后端补发 agentDone 帧 → 桶内条目实时移除（终态管线回归）──
+    // ── 被测行为：取消 → 后端补发 agentDone 帧 → 停留 2s 后桶内条目移除（终态管线回归）──
     await inject(page, cancelDoneFrame(SID));
-    const bucketEmpty = await page.evaluate(async (sid) => {
+    // 2s 宽限期内行仍可见、头部运行计数归 0
+    await expect(page.locator(`.bg-task-row[data-node-session-id="${SID}"]`)).toHaveCount(1);
+    await expect(page.locator('#bgagent-indicator .bgagent-count')).toHaveText('0');
+    // 2s 到期后桶内条目与行自动移除，徽标隐藏
+    await expect.poll(async () => page.evaluate(async (sid) => {
       const s = (await import('/js/state.js')).default;
       return !s.sessionBgAgents[sid] || Object.keys(s.sessionBgAgents[sid]).length === 0;
-    }, ROOT_SID);
-    expect(bucketEmpty).toBe(true);
-    // 行实时离场；徽标随计数归零隐藏（终态清理与计数不打架）
-    await expect(page.locator(`.bg-task-row[data-node-session-id="${SID}"]`)).toHaveCount(0);
+    }, ROOT_SID), { timeout: 4000 }).toBe(true);
+    await expect(page.locator(`.bg-task-row[data-node-session-id="${SID}"]`)).toHaveCount(0, { timeout: 4000 });
     await expect(page.locator('#bgagent-indicator.hidden')).toHaveCount(1);
     // 无刷新：探针仍活、URL 未变
     expect(await page.evaluate(() => Boolean(window.__noReloadProbe))).toBe(true);
@@ -193,7 +195,7 @@ test.describe('Sub-Agents 面板取消/终止实时刷新', () => {
     await expect(page.locator('#bgagent-indicator .bgagent-count')).toHaveText('1');
 
     await inject(page, cancelDoneFrame(SID));
-    await expect(row).toHaveCount(0, { timeout: 2000 });
+    await expect(row).toHaveCount(0, { timeout: 4000 });
     await expect(page.locator('#bgagent-indicator.hidden')).toHaveCount(1);
     expect(pageErrors).toEqual([]);
   });

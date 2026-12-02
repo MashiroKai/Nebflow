@@ -298,6 +298,10 @@ object DeviceIdentity:
         "(no account root); sign in first"
     )
 
+  /** 未登录层内存只读占位（绝不写盘）：允许网关仅以登录面启动，不铸造幽灵设备身份。 */
+  private[neblink] def unauthenticatedPlaceholder: DeviceIdentity =
+    DeviceIdentity("", detectDeviceName, detectPlatform, "")
+
   private def requireIdentifiableLayer(): Unit =
     if isUnauthenticatedLayer then throw unauthenticatedLayerRefusal
 

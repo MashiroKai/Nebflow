@@ -77,7 +77,13 @@ object CommandRegistry:
       // 主机平滑迁移 S2/S3（host-migration-engine，2026-12-02）：append-only 两行 ——
       // `pack`（只读打包 + 会话保留单点过滤）与 `apply`（校验清单 + 原子落位/回滚）。
       PackCommand,
-      ApplyCommand
+      ApplyCommand,
+      // 多租户隔离步骤 2（2026-12-02）：append-only 一行 —— `switch`（显式切号：
+      // 登出A → 停引擎 → 未登录层网页登录B → 指针就位 → 重启引擎）。离线归类。
+      SwitchCommand,
+      // 多租户隔离步骤 3（2026-12-02）：append-only 一行 —— `migrate`（平铺老用户
+      // 显式迁移到账号根，保留原件可回滚）。离线归类。
+      MigrateCommand
     ).map(c => c.name -> c).toMap
 
   def get(name: String): Option[CliCommand] = commands.get(name)
