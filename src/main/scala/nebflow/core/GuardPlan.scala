@@ -1,8 +1,7 @@
 package nebflow.core
 
 import io.circe.Json
-
-import scala.sys.process.*
+import nebflow.shared.{ChildProcOutput, WindowlessTaskAction}
 
 /**
  * 守护计划任务面（宿主保护第一期 · 方案稿 4.2/P1-4；分支 feat/hostprotect-guard）：
@@ -91,14 +90,15 @@ object GuardPlan:
    * 登录即起巡 + 死了也能被周期拉起（开机后引擎没起来 = 同一 DEAD 路径）。
    * 单次执行限时 10 分钟（`stand start` 等就绪最长 120s + 探针，绰绰有余）。
    */
-  def renderWindowsTaskXml(args: String, intervalSec: Int = ScheduleIntervalSec): String =
-    val psFull = sys.env
-      .get("SystemRoot")
-      .orElse(sys.env.get("SYSTEMROOT"))
-      .getOrElse("C:\\Windows") +
-      "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
-    val escaped = args.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    val psEscaped = psFull.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+  def renderWindowsTaskXml(
+    args: String,
+    intervalSec: Int = ScheduleIntervalSec,
+    osBuild: Option[Int] = WindowlessTaskAction.detectWindowsBuild()
+  ): String =
+    val psFull = WindowlessTaskAction.powershellExe()
+    val wrapped = WindowlessTaskAction.wrapTaskAction(psFull, args, osBuild = osBuild)
+    val cmdEscaped = WindowlessTaskAction.xmlEscape(wrapped.command)
+    val argsEscaped = WindowlessTaskAction.xmlEscape(wrapped.arguments)
     s"""<?xml version="1.0" encoding="UTF-16"?>
        |<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
        |  <Principals>
@@ -124,8 +124,8 @@ object GuardPlan:
        |  </Triggers>
        |  <Actions Context="Author">
        |    <Exec>
-       |      <Command>$psEscaped</Command>
-       |      <Arguments>$escaped</Arguments>
+       |      <Command>$cmdEscaped</Command>
+       |      <Arguments>$argsEscaped</Arguments>
        |    </Exec>
        |  </Actions>
        |</Task>
@@ -189,21 +189,23 @@ object GuardPlan:
       val xml = renderWindowsTaskXml(
         scriptArgs(scriptPath.toString, home.toString, port, launcher)
       )
-      val le = xml.getBytes(java.nio.charset.StandardCharsets.UTF_16LE)
-      os.write.over(xmlPath, Array(0xff.toByte, 0xfe.toByte) ++ le, createFolders = true)
+      WindowlessTaskAction.writeTaskXmlUtf16Le(xmlPath, xml)
       val create = List("schtasks", "/create", "/f", "/tn", WinGuardTaskName, "/xml", xmlPath.toString)
-      val rc = create.!
+      val (rc, out) = ChildProcOutput.runAndDecode(create)
       if rc == 0 then
         Right(
           s"guard task registered ($WinGuardTaskName, non-elevated, every ${ScheduleIntervalSec}s; script: $scriptPath)"
         )
-      else Left(s"schtasks create failed for $WinGuardTaskName (exit code: $rc)")
+      else
+        val detail = out.trim
+        val suffix = if detail.nonEmpty then s": $detail" else ""
+        Left(s"schtasks create failed for $WinGuardTaskName (exit code: $rc)$suffix")
     catch case e: Throwable => Left(Option(e.getMessage).getOrElse(e.toString))
 
   /** 卸载（幂等：任务不存在也算成功）。 */
   def uninstall(): Boolean =
     try
-      val rc = List("schtasks", "/delete", "/f", "/tn", WinGuardTaskName).!
+      val (rc, _) = ChildProcOutput.runAndDecode(List("schtasks", "/delete", "/f", "/tn", WinGuardTaskName))
       rc == 0
     catch case _: Throwable => false
 
