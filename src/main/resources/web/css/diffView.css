@@ -1167,10 +1167,12 @@ span.nf-rcpt-note { cursor: default; }
 }
 .nf-dv-subbar > * { pointer-events: auto; }
 /* tab 外壳（文件页签 Diff 视角）：悬浮座——绝对定位到 pane 顶带（pane = 组件
-   的绝对定位包含块，viewer 簇同款），挂 Canvas 顶部胶囊下方，内容从它下面滚过。 */
+   的绝对定位包含块，viewer 簇同款），挂 Canvas 顶部胶囊下方，内容从它下面滚过。
+   纵位 = `--dv-subbar-top`（shell.js 座位同步实测写入：桌面 header 底缘+space-2、
+   提示条让位取大；缺省回退 = 各档原值，零 JS 面零回归）。 */
 .canvas-tab-pane .nf-dv-subbar {
   position: absolute;
-  top: var(--ds-space-3, 12px);
+  top: var(--dv-subbar-top, var(--ds-space-3, 12px));
   left: 0;
   right: 0;
   z-index: 5;
@@ -1178,9 +1180,11 @@ span.nf-rcpt-note { cursor: default; }
 }
 /* 手机层：顶胶囊行（.mf-strip）是**悬浮覆盖**不占 pane 盒 ⇒ 桌面 12px 会把本胶囊
    压到条后（实拍 12/375 被盖）。挂座改锚条带高 --mf-strip-h（.mf-canvas-page 单源，
-   正文初态让位同一把尺）+ 一档呼吸 —— 与 mobileLayer「条下挂件」先例同一读法。 */
+   正文初态让位同一把尺）+ 一档呼吸 —— 与 mobileLayer「条下挂件」先例同一读法。
+   提示条让位同由 shell.js 写入的 --dv-subbar-top 覆盖（实拍缺省档下提示条与胶囊
+   相撞，硬伤②）。 */
 body.mobile-layer .canvas-tab-pane .nf-dv-subbar {
-  top: calc(var(--mf-strip-h, 48px) + var(--ds-space-1, 4px));
+  top: var(--dv-subbar-top, calc(var(--mf-strip-h, 48px) + var(--ds-space-1, 4px)));
 }
 /* 胶囊本体（.tfl-capsule）在本面的两处语境校正：容器不是可点钮（待办胶囊点击
    开面板，本胶囊只承载信息与导航箭头）⇒ cursor 归默认；箭头 ‹ › 从 44px 触控盒

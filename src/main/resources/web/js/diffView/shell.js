@@ -162,6 +162,56 @@ export function mountShell(root, opts) {
   subbar.append(capsule);
   root.prepend(subbar);
 
+  // ── 悬浮座纵位同步（反馈批 r3 修补 2026-12-02）：实测几何写入
+  //    `--dv-subbar-top`，CSS 只消费该变量（缺省回退各档原值）。基座两把尺
+  //    （都读**真实 rect**，不读 token 链 —— --mf-strip-h 是 var(--mchrome-clear)
+  //    的 calc 链，自定义属性 getComputedStyle 不化简 calc，parseFloat 必 NaN）：
+  //    · 桌面 = 卡头胶囊 `.canvas-header` 底缘 + --ds-space-2 —— 挂在 header
+  //      **下方**（实拍 top:12px 与 header 同带居中 = 被盖不可见，硬伤①）；
+  //    · 手机 = `.mf-strip` 底缘 + --ds-space-1（与 CSS 的 --mf-strip-h 档同一读法）。
+  //    · 追加尺：「磁盘有更新」提示条 `.canvas-update-hint`（canvas.js 迟滞腿，
+  //      pane 流内首件）在场 ⇒ 其底缘 + --ds-space-1 与基座取大 —— 胶囊让到
+  //      提示条下方，撤场/滚走即回常位（硬伤②最小让位；提示条体系归既有批，
+  //      这里只读几何，不碰通知逻辑）。
+  const pane = root.closest ? root.closest('.canvas-tab-pane') : null;
+  let seatRaf = 0;
+  let seatObs = null;
+  const seatSync = () => {
+    seatRaf = 0;
+    if (!pane || !pane.isConnected) return;
+    const paneTop = pane.getBoundingClientRect().top;
+    const num = (v) => parseFloat(v) || 0;
+    const tok = getComputedStyle(root);
+    const sp1 = num(tok.getPropertyValue('--ds-space-1')) || 4;
+    const sp2 = num(tok.getPropertyValue('--ds-space-2')) || 8;
+    const mobile = document.body.classList.contains('mobile-layer');
+    // 基座读**真实几何**（条带/header 的 rect 底缘），不读 token 链 —— --mf-strip-h
+    // 是 var(--mchrome-clear)（calc 链），自定义属性 getComputedStyle 不化简 calc，
+    // parseFloat 必NaN（实测 topVar 落 48 缺省 ≠ 实际 72）。
+    const strip = mobile ? document.querySelector('.mf-strip') : null;
+    const header = mobile ? null : document.querySelector('.canvas-header');
+    const base = mobile
+      ? ((strip && strip.getClientRects().length
+        ? Math.max(0, Math.round(strip.getBoundingClientRect().bottom - paneTop)) + sp1
+        : (num(getComputedStyle(document.body).getPropertyValue('--mf-strip-h')) || 48) + sp1))
+      : (header && header.getClientRects().length
+        ? Math.max(0, Math.round(header.getBoundingClientRect().bottom - paneTop)) + sp2
+        : 12);
+    const hint = pane.querySelector(':scope > .canvas-update-hint');
+    const hintMin = hint && hint.getClientRects().length
+      ? Math.round(hint.getBoundingClientRect().bottom - paneTop) + sp1
+      : 0;
+    subbar.style.setProperty('--dv-subbar-top', `${Math.max(base, hintMin)}px`);
+  };
+  const seatQueue = () => { if (!seatRaf) seatRaf = requestAnimationFrame(seatSync); };
+  if (pane) {
+    seatSync();
+    seatObs = new MutationObserver(seatQueue);              // 提示条挂/撤 ⇒ 重测
+    seatObs.observe(pane, { childList: true });
+    pane.addEventListener('scroll', seatQueue, { passive: true });   // 提示条随流滚走 ⇒ 回常位
+    window.addEventListener('resize', seatQueue);
+  }
+
   // ── 计数与导航（末块 › 绕回首块；‹ 对称 —— M12）──────────────────────────
   let n = 0;
   let i = 0;
@@ -230,6 +280,12 @@ export function mountShell(root, opts) {
     surface?.removeEventListener?.('touchstart', onTouchStart);
     surface?.removeEventListener?.('touchend', onTouchEnd);
     surface?.removeEventListener?.('touchcancel', onTouchCancel);
+    if (seatRaf) cancelAnimationFrame(seatRaf);
+    seatObs?.disconnect();
+    if (pane) {
+      pane.removeEventListener('scroll', seatQueue);
+      window.removeEventListener('resize', seatQueue);
+    }
     subbar.remove();
   };
 
