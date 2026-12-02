@@ -4,8 +4,8 @@ import nebflow.neblink.relay.*
 import nebflow.shared.{Defaults, DirectProxyFallback}
 
 import java.io.IOException
-import java.net.{Proxy, ProxySelector, SocketAddress, URI}
 import java.net.http.HttpClient
+import java.net.{Proxy, ProxySelector, SocketAddress, URI}
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
