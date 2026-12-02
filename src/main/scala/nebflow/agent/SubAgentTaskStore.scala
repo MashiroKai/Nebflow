@@ -808,9 +808,11 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
         removed.toList
     }.flatMap { removed =>
       val now = System.currentTimeMillis()
-      removed.traverse_ { case (_, row) =>
-        fireWriteHook(row.copy(status = SubAgentTaskStore.StatusRemoved, statusAt = Some(now)))
-      }.as(removed)
+      removed
+        .traverse_ { case (_, row) =>
+          fireWriteHook(row.copy(status = SubAgentTaskStore.StatusRemoved, statusAt = Some(now)))
+        }
+        .as(removed)
     }
 
   /**

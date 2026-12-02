@@ -96,15 +96,19 @@ abstract class DesktopWriteVerbTool extends Tool:
         case DesktopWriteGate.StaticDecision.Deny(code, message) => deny(code, message, input, ctx)
         case DesktopWriteGate.StaticDecision.NeedRuntimeProbe =>
           val sid = ctx.sessionId.getOrElse("")
-          DesktopWriteGate.DesktopWriteBreaker.blockedCode(sid) match
-            case Some(code) =>
-              val msg = code match
-                case DesktopWriteGate.CodeBreakerPaused =>
-                  s"写类熔断：本会话连续失败 ${DesktopWriteGate.ConsecutiveFailureLimit} 次，暂停 ${DesktopWriteGate.DesktopWriteBreaker.pauseRemainingSec(sid)}s（连败停 10 分钟）。"
-                case _ =>
-                  s"写类熔断：本会话已达执行上限 ${DesktopWriteGate.SessionLimit} 次，写类全停（解锁需作者侧操作）。"
-              deny(code, msg, input, ctx)
-            case None => body
+          // cu-stage2 P2：急停面在熔断之前（作者动作最急；命中不出卡零执行并落账）。
+          DesktopWriteGate.KillSwitch.blockedCode(sid) match
+            case Some(killCode) => deny(killCode, DesktopWriteGate.KillSwitch.blockedMessage(killCode), input, ctx)
+            case None =>
+              DesktopWriteGate.DesktopWriteBreaker.blockedCode(sid) match
+                case Some(code) =>
+                  val msg = code match
+                    case DesktopWriteGate.CodeBreakerPaused =>
+                      s"写类熔断：本会话连续失败 ${DesktopWriteGate.ConsecutiveFailureLimit} 次，暂停 ${DesktopWriteGate.DesktopWriteBreaker.pauseRemainingSec(sid)}s（连败停 10 分钟）。"
+                    case _ =>
+                      s"写类熔断：本会话已达执行上限 ${DesktopWriteGate.SessionLimit} 次，写类全停（解锁需作者侧操作）。"
+                  deny(code, msg, input, ctx)
+                case None => body
     }
 
   /** 执行 + 记账（approved 计数 → 执行 → executed 成败 → 审计）。 */

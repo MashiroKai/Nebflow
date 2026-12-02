@@ -55,10 +55,12 @@ private[gateway] object BootLoginLeg:
       // 本机登录态：凭据文件可读出账号 sub = 已登录（D1 直开门）。读失败按未登录
       // 处理？不 —— 读失败（local-state-invalid）说明凭据件坏档：发起登录 = 自愈
       // 正道（persist 重建凭据），照常进入登录腿。
-      enrolled <- DeviceCredential.readAccountSubOnly.map {
-        case Right(Some(_)) => true
-        case _ => false
-      }.handleError(_ => false)
+      enrolled <- DeviceCredential.readAccountSubOnly
+        .map {
+          case Right(Some(_)) => true
+          case _ => false
+        }
+        .handleError(_ => false)
       launched <-
         if enrolled then IO.pure(false)
         else
@@ -66,7 +68,8 @@ private[gateway] object BootLoginLeg:
           neblinkServerUrl(None).flatMap {
             case None =>
               logger.info("[boot-login] skipped: no enrollment target (isolated home / 案 b①)").as(false)
-            case Some(server) if EnrollGuard.prodFallbackRefusal.nonEmpty || EnrollGuard.enrollRefusal(server).nonEmpty =>
+            case Some(server)
+                if EnrollGuard.prodFallbackRefusal.nonEmpty || EnrollGuard.enrollRefusal(server).nonEmpty =>
               logger
                 .info("[boot-login] skipped: isolation guard (non-default home × prod target)")
                 .as(false)

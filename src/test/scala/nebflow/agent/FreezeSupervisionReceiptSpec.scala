@@ -269,9 +269,9 @@ class FreezeSupervisionReceiptSpec extends CatsEffectSuite:
       // 父监督者也注册（门铃面：MailboxProducer.deliver 投递后 ring `MailboxArrived`
       // ——父 idle 无需任何人发消息即被 W5 扫箱注入）。
       _ <- resources.agentRegistry.update(
-             _ + (parentSid -> AgentRecord(parentSid, parentActor, AgentKind.Root, parentSid, None)) +
-               (childSid -> AgentRecord(childSid, child, AgentKind.Delegate, parentSid, Some(parentActor)))
-           )
+        _ + (parentSid -> AgentRecord(parentSid, parentActor, AgentKind.Root, parentSid, None)) +
+          (childSid -> AgentRecord(childSid, child, AgentKind.Delegate, parentSid, Some(parentActor)))
+      )
       _ <- sup ! AgentEvent.Failed(childSid, AgentError(childSid, "Worker", 1, errorType, message))
       _ <- waitUntil(20.seconds)(
         resources.subAgentTaskStore
@@ -284,7 +284,9 @@ class FreezeSupervisionReceiptSpec extends CatsEffectSuite:
 
   // ── ②+⑤ 静默族零向上（投递点闸；Escalate 族的必达+门铃面由 ②/②b/③④ 载）────
 
-  test("②⑤ a silent-family (llm-failure) freeze stays OFF the parent mailbox — no receipt, no doorbell, obligation persists") {
+  test(
+    "②⑤ a silent-family (llm-failure) freeze stays OFF the parent mailbox — no receipt, no doorbell, obligation persists"
+  ) {
     val system = ActorSystem(s"fsr-1-${scala.util.Random.nextInt(100000)}")
     val tmp = os.temp.dir(prefix = "nb-fsr1-")
     val parentSid = "fsr-parent-1"
@@ -312,7 +314,7 @@ class FreezeSupervisionReceiptSpec extends CatsEffectSuite:
       assert(rec.frozenSince.isDefined, "the freeze is persisted (registry = the obligation ledger)")
       // 静默族零向上（llm-silent-recovery 批 2026-12-02 作者设计令 00:43 · 设计差距表
       // #4 收口第二刀）：投递点直闸——主会话邮箱零 frozen 件；义务台账照旧挂 registry
-      //（真在冻，恢复腿清槽），呈现面 = 面板 digest 帧 + LLM 失败卡 + AgentControl。
+      // （真在冻，恢复腿清槽），呈现面 = 面板 digest 帧 + LLM 失败卡 + AgentControl。
       assertEquals(
         events.filter(e => e.source == "delegate" && e.eventType == "frozen").map(_.eventType),
         Nil,
@@ -391,7 +393,9 @@ class FreezeSupervisionReceiptSpec extends CatsEffectSuite:
     end for
   }
 
-  test("②b an engine/respawn fault freeze delivers a needsHuman receipt AND the aggregate defect alert fires exactly once") {
+  test(
+    "②b an engine/respawn fault freeze delivers a needsHuman receipt AND the aggregate defect alert fires exactly once"
+  ) {
     val system = ActorSystem(s"fsr-2b-${scala.util.Random.nextInt(100000)}")
     val tmp = os.temp.dir(prefix = "nb-fsr2b-")
     val parentSid = "fsr-parent-2b"
@@ -424,7 +428,11 @@ class FreezeSupervisionReceiptSpec extends CatsEffectSuite:
         s"an engine fault persists as engine-fault, got ${rec.frozenReason}"
       )
       val receipts = events.filter(e => e.eventType == "frozen")
-      assertEquals(receipts.size, 1, s"one supervision receipt at the freeze transition, got ${events.map(_.eventType)}")
+      assertEquals(
+        receipts.size,
+        1,
+        s"one supervision receipt at the freeze transition, got ${events.map(_.eventType)}"
+      )
       assertEquals(
         receipts.head.metadata("needsHuman").flatMap(_.asBoolean),
         Some(true),
@@ -463,23 +471,26 @@ class FreezeSupervisionReceiptSpec extends CatsEffectSuite:
       // 同一冻结事件重投三次（监督扫描重试面同形：同 identity 再入箱）。
       rec <- IO(DelegateRegistry.find(childSid).get)
       ev = DelegateFreeze.receiptEvent(
-              delegateId = childSid,
-              description = Option(rec.title).getOrElse(""),
-              reason = DelegateFreeze.parse(rec.frozenReason.getOrElse("")),
-              detail = rec.frozenDetail.getOrElse(""),
-              workspace = rec.worktree.getOrElse(rec.cwd),
-              frozenAt = since1,
-              parentSessionId = parentSid
-            )
+        delegateId = childSid,
+        description = Option(rec.title).getOrElse(""),
+        reason = DelegateFreeze.parse(rec.frozenReason.getOrElse("")),
+        detail = rec.frozenDetail.getOrElse(""),
+        workspace = rec.worktree.getOrElse(rec.cwd),
+        frozenAt = since1,
+        parentSessionId = parentSid
+      )
       r2 <- DelegateFreeze.deliverSupervisionReceipt(parentSid, ev, DelegateFreeze.receiptIdentity(childSid, since1))
       r3 <- DelegateFreeze.deliverSupervisionReceipt(parentSid, ev, DelegateFreeze.receiptIdentity(childSid, since1))
       events2 <- mailboxEvents(parentSid)
       // 同一 delegate 新冻结（同一个监督者再吃一次 Failed ⇒ 新 frozenAt）。
-      _ <- sup ! AgentEvent.Failed(childSid, AgentError(childSid, "Worker", 2, AgentErrorType.Unknown, s"$RespawnFaultMessage (again for the spec)"))
+      _ <- sup ! AgentEvent.Failed(
+        childSid,
+        AgentError(childSid, "Worker", 2, AgentErrorType.Unknown, s"$RespawnFaultMessage (again for the spec)")
+      )
       _ <- waitUntil(20.seconds)(
         IO(DelegateRegistry.find(childSid).flatMap(_.frozenSince)).map {
           case Some(at) => at > since1
-          case None     => false
+          case None => false
         }
       )
       since2 <- IO(DelegateRegistry.find(childSid).flatMap(_.frozenSince).getOrElse(0L))
@@ -498,7 +509,7 @@ class FreezeSupervisionReceiptSpec extends CatsEffectSuite:
       assert(
         List(r2, r3).exists {
           case SessionMailbox.MailResult.AlreadyPresent => true
-          case _                                        => false
+          case _ => false
         },
         s"the retry reports the dedup verdict honestly, got $r2 / $r3"
       )
@@ -523,16 +534,16 @@ class FreezeSupervisionReceiptSpec extends CatsEffectSuite:
       // 直接落一条冻结记录（模拟「冻结已落盘、投递腿故障」的盘面：邮箱空、父会话不存在）。
       now <- IO(System.currentTimeMillis())
       _ <- IO(
-               DelegateRegistry.put(
-                 mkRecord(childSid, parentSid).copy(
-                   frozenSince = Some(now),
-                   frozenReason = Some(DelegateFreeze.wireValue(DelegateFreeze.Reason.EngineFault)),
-                   frozenDetail = Some(
-                     "trigger=respawn-failed; errorType=AccessDeniedException; supervisor respawn failed mid-restart (crashed)"
-                   )
-                 )
-               )
-             )
+        DelegateRegistry.put(
+          mkRecord(childSid, parentSid).copy(
+            frozenSince = Some(now),
+            frozenReason = Some(DelegateFreeze.wireValue(DelegateFreeze.Reason.EngineFault)),
+            frozenDetail = Some(
+              "trigger=respawn-failed; errorType=AccessDeniedException; supervisor respawn failed mid-restart (crashed)"
+            )
+          )
+        )
+      )
       eventsBefore <- mailboxEvents(parentSid)
       // 父会话尚不存在 ⇒ 生产者在场判定判死 ⇒ 显式 Failed、条目**不在盘上**——
       // 义务留在 registry（持久投递义务台账），绝不静默吞、也绝不造无人读的垃圾文件。
@@ -567,7 +578,10 @@ class FreezeSupervisionReceiptSpec extends CatsEffectSuite:
       )
       // #3455 时点验收：补投件明示自己是旧事件欠账（backlog 横幅 + deliveryMode），绝不
       // 显示成本次新故障。
-      assert(receipts.head.payload.contains("[freeze-backlog]"), s"back-delivery banner present: ${receipts.head.payload.take(300)}")
+      assert(
+        receipts.head.payload.contains("[freeze-backlog]"),
+        s"back-delivery banner present: ${receipts.head.payload.take(300)}"
+      )
       assertEquals(
         receipts.head.metadata("deliveryMode").flatMap(_.asString),
         Some("backlog"),
@@ -591,25 +605,25 @@ class FreezeSupervisionReceiptSpec extends CatsEffectSuite:
       // 结算闸必须与静默闸（llm 族零向上，②⑤ 专测）隔离——否则负面断言 Nil 会因
       // 错误的原因变绿。
       _ <- IO(
-               DelegateRegistry.put(
-                 mkRecord(staleId, parentSid).copy(
-                   frozenSince = Some(now - 3600_000L),
-                   frozenReason = Some(DelegateFreeze.wireValue(DelegateFreeze.Reason.EngineFault)),
-                   frozenDetail = Some("stale residue of a settled round")
-                 )
-               )
-             )
+        DelegateRegistry.put(
+          mkRecord(staleId, parentSid).copy(
+            frozenSince = Some(now - 3600_000L),
+            frozenReason = Some(DelegateFreeze.wireValue(DelegateFreeze.Reason.EngineFault)),
+            frozenDetail = Some("stale residue of a settled round")
+          )
+        )
+      )
       _ <- IO(nebflow.core.delegate.DelegateRoundLedger.settleRound(staleId, 1, "stale-round", "completed", Nil, None))
       // 真在冻的对照行（当前轮未结算）。
       _ <- IO(
-               DelegateRegistry.put(
-                 mkRecord(liveId, parentSid).copy(
-                   frozenSince = Some(now),
-                   frozenReason = Some(DelegateFreeze.wireValue(DelegateFreeze.Reason.EngineFault)),
-                   frozenDetail = Some("genuinely frozen now")
-                 )
-               )
-             )
+        DelegateRegistry.put(
+          mkRecord(liveId, parentSid).copy(
+            frozenSince = Some(now),
+            frozenReason = Some(DelegateFreeze.wireValue(DelegateFreeze.Reason.EngineFault)),
+            frozenDetail = Some("genuinely frozen now")
+          )
+        )
+      )
       _ <- resources.sessionStore.getOrCreateSession(parentSid, "receipt parent", agentName = Some("Nebula"))
       _ <- FreezeAlertSweep.receiptTick(resources)
       events <- mailboxEvents(parentSid)
@@ -650,17 +664,17 @@ class FreezeSupervisionReceiptSpec extends CatsEffectSuite:
         parentRef
       )
       // 回执先未达：清掉邮箱（模拟父暂不可达窗口内投递失败）。载体 = engine-fault
-      //（Escalate 族照旧补投；静默族的恢复补投同闸由 ⑦c 专测）。
+      // （Escalate 族照旧补投；静默族的恢复补投同闸由 ⑦c 专测）。
       _ <- SessionMailbox.clearAll(parentSid)
       // 受监督方恢复（唤醒）⇒ onWoken 补投，且必须带 resolved 时态。
       _ <- DelegateFreeze.onWoken(resources, childSid, "spec-wake", None)
       events <- mailboxEvents(parentSid)
       // 注入面时态调和（另一条腿）：即使盘上是 frozen 时态，注入前也按 registry 真相改判。
       stale = events
-                .filter(e => e.eventType == "frozen")
-                .headOption
-                .map(e => e.copy(metadata = e.metadata.add("eventTense", io.circe.Json.fromString("frozen"))))
-                .toList
+        .filter(e => e.eventType == "frozen")
+        .headOption
+        .map(e => e.copy(metadata = e.metadata.add("eventTense", io.circe.Json.fromString("frozen"))))
+        .toList
       after <- FreezeNotice.reconcileReceiptTense(stale)
       _ <- system.stopAll
     yield
@@ -701,14 +715,14 @@ class FreezeSupervisionReceiptSpec extends CatsEffectSuite:
       rec <- IO(DelegateRegistry.find(childSid).get)
       // 盘面 frozen 时态 + registry 仍在冻同一事件 ⇒ 调和保持 frozen（真当前故障不误改判）。
       ev = DelegateFreeze.receiptEvent(
-              delegateId = childSid,
-              description = Option(rec.title).getOrElse(""),
-              reason = DelegateFreeze.parse(rec.frozenReason.getOrElse("")),
-              detail = rec.frozenDetail.getOrElse(""),
-              workspace = rec.worktree.getOrElse(rec.cwd),
-              frozenAt = since,
-              parentSessionId = parentSid
-            )
+        delegateId = childSid,
+        description = Option(rec.title).getOrElse(""),
+        reason = DelegateFreeze.parse(rec.frozenReason.getOrElse("")),
+        detail = rec.frozenDetail.getOrElse(""),
+        workspace = rec.worktree.getOrElse(rec.cwd),
+        frozenAt = since,
+        parentSessionId = parentSid
+      )
       after <- FreezeNotice.reconcileReceiptTense(List(ev))
       _ <- system.stopAll
     yield

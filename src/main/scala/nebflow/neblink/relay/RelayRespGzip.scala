@@ -102,8 +102,7 @@ object RelayRespGzip:
         val gz = Base64.getDecoder.decode(b64)
         // 严格 base64（canoncial re-encode check，对齐 codec 的 jsonBase64 纪律）
         if Base64.getEncoder.encodeToString(gz) != b64 then Left("marker payload is not canonical base64")
-        else
-          gunzipBytes(gz, MaxBytes).map(new String(_, UTF_8))
+        else gunzipBytes(gz, MaxBytes).map(new String(_, UTF_8))
       catch case _: IllegalArgumentException => Left("marker payload is not valid base64")
 
   /** gzip 压缩（JDK GZIPOutputStream，级别为实现常量非契约值）。 */

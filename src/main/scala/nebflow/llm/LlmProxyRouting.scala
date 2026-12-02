@@ -106,7 +106,7 @@ object LlmProxyRouting:
   def hasFallbackProxy(selector: Option[ProxySelector], probeUri: Option[URI] = None): Boolean =
     selector match
       case Some(h: HostDirectProxySelector) => nebflow.shared.DirectProxyFallback.hasSystemProxy(h.fallback, probeUri)
-      case Some(other)                      => nebflow.shared.DirectProxyFallback.hasSystemProxy(other, probeUri)
-      case None                             => nebflow.shared.DirectProxyFallback.hasSystemProxy(ProxySelector.getDefault(), probeUri)
+      case Some(other) => nebflow.shared.DirectProxyFallback.hasSystemProxy(other, probeUri)
+      case None => nebflow.shared.DirectProxyFallback.hasSystemProxy(ProxySelector.getDefault(), probeUri)
 
 end LlmProxyRouting

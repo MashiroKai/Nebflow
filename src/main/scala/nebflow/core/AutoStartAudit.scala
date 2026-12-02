@@ -171,8 +171,7 @@ object AutoStartAudit:
           "非产品名单的登录自启任务，命令形态像引擎（旁路拉起风险）——核对后删除：schtasks /Delete /TN " + bareName + " /F",
           Some(snap.command + " " + snap.arguments)
         )
-      else if systemLevel then
-        buf += Finding("info", bareName, "系统级（SYSTEM）登录触发任务（第三方/系统组件），仅列出", None)
+      else if systemLevel then buf += Finding("info", bareName, "系统级（SYSTEM）登录触发任务（第三方/系统组件），仅列出", None)
       else buf += Finding("info", bareName, "非产品名单的登录自启任务，仅列出", None)
     // 提权判据只管产品任务与「像引擎」的外来任务：Windows 系统组件（Edge 更新等）
     // 用 HighestAvailable 是常态，照成 high 会把自检面淹成噪音（实机踩过：9 个
@@ -260,7 +259,7 @@ object AutoStartAudit:
         parts.flatMap { seg =>
           seg.split("::", 2) match
             case Array(name, xml) => parseWindowsTaskXml(xml).map(s => name.trim -> s)
-            case _                => None
+            case _ => None
         }.some
     catch case _: Throwable => None
 
@@ -322,8 +321,8 @@ object AutoStartAudit:
           lines += "⚠ [" + name + "] " + msg
           cmd.foreach(c => lines += "    命令: " + c)
         case Finding("info", name, msg, _) => lines += "· [" + name + "] " + msg
-        case Finding("ok", name, msg, _)   => lines += "✓ [" + name + "] " + msg
-        case Finding(_, name, msg, _)      => lines += "  [" + name + "] " + msg
+        case Finding("ok", name, msg, _) => lines += "✓ [" + name + "] " + msg
+        case Finding(_, name, msg, _) => lines += "  [" + name + "] " + msg
       }
     lines += "重登记命令：stand autostart enable（写 launcher 形态 = 永远最新包；只写登记，不碰任何现有任务）"
     lines.toList

@@ -500,7 +500,12 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
       _ <- p.rebuildRoutes(ctx)
       _ <- p.intake(
         ctx,
-        inbound("oc_bound", None, messageType = "file", contentRaw = """{"file_key":"file_v3_bad","file_name":"x.pptx"}""")
+        inbound(
+          "oc_bound",
+          None,
+          messageType = "file",
+          contentRaw = """{"file_key":"file_v3_bad","file_name":"x.pptx"}"""
+        )
       )
       got <- injected.get
     yield
@@ -534,7 +539,12 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
       _ <- p.rebuildRoutes(ctx)
       _ <- p.intake(
         ctx,
-        inbound("oc_bound", None, messageType = "file", contentRaw = """{"file_key":"file_v3_big","file_name":"huge.zip"}""")
+        inbound(
+          "oc_bound",
+          None,
+          messageType = "file",
+          contentRaw = """{"file_key":"file_v3_big","file_name":"huge.zip"}"""
+        )
       )
       got <- injected.get
     yield
@@ -583,7 +593,12 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
       _ <- p.rebuildRoutes(ctx)
       _ <- p.intake(
         ctx,
-        inbound("oc_bound", None, messageType = "file", contentRaw = """{"file_key":"file_v3_k","file_name":"a.docx"}""")
+        inbound(
+          "oc_bound",
+          None,
+          messageType = "file",
+          contentRaw = """{"file_key":"file_v3_k","file_name":"a.docx"}"""
+        )
       )
       got <- injected.get
       calls <- fetch.calls.get

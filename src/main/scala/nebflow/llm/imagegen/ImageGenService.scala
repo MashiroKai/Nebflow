@@ -91,9 +91,11 @@ object ImageGenService:
 
   // ── 生成一击 ──────────────────────────────────────────────
 
-  /** 同步 HTTP 壳（层内 sharedToolsSync memoized 单例——SharedBackend.instance 的
-    * 阶段 2 层内承接，构造参数逐字一致；首次 send 期构造，时序同改前），包进
-    * IO.blocking 由调用方调度。 */
+  /**
+   * 同步 HTTP 壳（层内 sharedToolsSync memoized 单例——SharedBackend.instance 的
+   * 阶段 2 层内承接，构造参数逐字一致；首次 send 期构造，时序同改前），包进
+   * IO.blocking 由调用方调度。
+   */
   private def httpPostJson(
     resolved: ResolvedProvider,
     body: io.circe.Json

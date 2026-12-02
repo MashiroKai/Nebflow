@@ -25,6 +25,24 @@ object ChildProcOutput:
       try new String(bytes, "GBK")
       catch case _: Throwable => new String(bytes, StandardCharsets.ISO_8859_1)
 
+  /**
+   * 通过 `ProcessBuilder` 执行子进程并合并 stdout/stderr，再用 `decodeChildOutput` 解码输出。
+   * 禁止对 `schtasks` 等 Windows 控制台工具使用 `scala.sys.process..!!`（UTF-8 默认解码在中文
+   * Windows OEM 936/GBK 下会抛 `MalformedInputException`）。
+   */
+  def runAndDecode(cmd: Seq[String]): (Int, String) =
+    val pb = new java.lang.ProcessBuilder(cmd*)
+    pb.redirectErrorStream(true)
+    val proc = pb.start()
+    val raw =
+      try proc.getInputStream.readAllBytes()
+      catch
+        case e: Throwable =>
+          proc.destroyForcibly()
+          throw e
+    val rc = proc.waitFor()
+    (rc, decodeChildOutput(raw))
+
   private def isStrictUtf8(bytes: Array[Byte]): Boolean =
     try
       java.nio.charset.Charset

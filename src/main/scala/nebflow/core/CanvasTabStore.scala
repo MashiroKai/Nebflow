@@ -242,7 +242,10 @@ object CanvasTabs:
   private def canonicalKeyForTab(tab: Json): Option[String] =
     val hc = tab.hcursor
     val dev = hc.downField("device").as[Option[String]].toOption.flatten.getOrElse("")
-    hc.downField("absPath").as[Option[String]].toOption.flatten
+    hc.downField("absPath")
+      .as[Option[String]]
+      .toOption
+      .flatten
       .flatMap(p => canonicalFileKey(p, dev))
       .orElse(hc.downField("id").as[String].toOption.flatMap(canonicalKeyForId))
 

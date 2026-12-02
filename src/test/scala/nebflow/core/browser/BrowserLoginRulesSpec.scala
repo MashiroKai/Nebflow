@@ -58,8 +58,14 @@ class BrowserLoginRulesSpec extends FunSuite:
   test("按主机匹配：第一条命中即用；不匹配与坏 URL → None") {
     val dir = withConfig(goodConfig)
     val rules = BrowserLoginRules.loadRules(dir)
-    assertEquals(BrowserLoginRules.matchRule("https://sep.example.com/login?next=/x", rules).map(_.name), Some(Some("sep")))
-    assertEquals(BrowserLoginRules.matchRule("https://example.org/page", rules).map(_.successSelector), Some(Some("#logout")))
+    assertEquals(
+      BrowserLoginRules.matchRule("https://sep.example.com/login?next=/x", rules).map(_.name),
+      Some(Some("sep"))
+    )
+    assertEquals(
+      BrowserLoginRules.matchRule("https://example.org/page", rules).map(_.successSelector),
+      Some(Some("#logout"))
+    )
     assertEquals(BrowserLoginRules.matchRule("https://other.example/path", rules), None)
     assertEquals(BrowserLoginRules.matchRule("not a url", rules), None)
   }
@@ -69,9 +75,15 @@ class BrowserLoginRulesSpec extends FunSuite:
   test("判据优先序：显式 > 规则 > 启发式；显式坏正则显式报错") {
     val dir = withConfig(goodConfig)
     val rules = BrowserLoginRules.loadRules(dir)
-    val c1 = BrowserLoginRules.criteriaFor(
-      "https://sep.example.com/login", Some("https://x/home"), Some("#ok"), rules
-    ).toOption.get
+    val c1 = BrowserLoginRules
+      .criteriaFor(
+        "https://sep.example.com/login",
+        Some("https://x/home"),
+        Some("#ok"),
+        rules
+      )
+      .toOption
+      .get
     assertEquals(c1.source, "explicit")
     val c2 = BrowserLoginRules.criteriaFor("https://sep.example.com/login", None, None, rules).toOption.get
     assert(c2.source.startsWith("login-rules.json:"), c2.source)
@@ -87,7 +99,10 @@ class BrowserLoginRulesSpec extends FunSuite:
   test("判据求值：url 正则命中即成；否则 selector 在场；启发式仅 state==OK") {
     val c = BrowserLoginRules.Criteria("explicit", Some("https://x/home".r), Some("#logout"))
     assert(BrowserLoginRules.met(c, BrowserLoginRules.LoginProbe("https://x/home?a=1", "LOGIN", None)), "url 命中即成")
-    assert(BrowserLoginRules.met(c, BrowserLoginRules.LoginProbe("https://x/login", "LOGIN", Some(true))), "selector 在场即成")
+    assert(
+      BrowserLoginRules.met(c, BrowserLoginRules.LoginProbe("https://x/login", "LOGIN", Some(true))),
+      "selector 在场即成"
+    )
     assert(!BrowserLoginRules.met(c, BrowserLoginRules.LoginProbe("https://x/login", "LOGIN", Some(false))))
     val h = BrowserLoginRules.Criteria("heuristic", None, None)
     assert(BrowserLoginRules.met(h, BrowserLoginRules.LoginProbe("https://x/a", "OK", None)))

@@ -386,9 +386,9 @@ class BackoffSupervisorFreezeSpec extends CatsEffectSuite:
       )
       assert(quotaRec.frozenSince.isDefined)
       // 冻结通知策略批（2026-11-05）→ 监督回执批收窄（2026-11-29）→ **再收窄**
-      //（llm-silent-recovery 批 2026-12-02 作者设计令 00:43 · #4 收口第二刀）：配额耗尽
+      // （llm-silent-recovery 批 2026-12-02 作者设计令 00:43 · #4 收口第二刀）：配额耗尽
       // 同属 provider 故障族（autoRecoverable ⇒ Silent）⇒ 不发聚合告警、回执也**零向上**
-      //（呈现面 = 面板徽标 + 引擎自愈续跑 + AgentControl）。
+      // （呈现面 = 面板徽标 + 引擎自愈续跑 + AgentControl）。
       val quotaReceipts = events.filter(e =>
         e.eventType == "frozen" && e.metadata("frozenReason").flatMap(_.asString).contains("cancelled-by-quota")
       )

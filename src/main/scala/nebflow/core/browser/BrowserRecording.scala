@@ -56,10 +56,29 @@ object BrowserRecording:
   /** ffmpeg 编码参数：stdin image2pipe（JPEG）→ libvpx WebM。输出路径在尾。 */
   def ffmpegArgs(out: Path): List[String] =
     List(
-      "-nostdin", "-y", "-loglevel", "error",
-      "-f", "image2pipe", "-framerate", NominalFps.toString, "-c:v", "mjpeg", "-i", "pipe:0",
-      "-c:v", "libvpx", "-b:v", "1M", "-deadline", "realtime", "-cpu-used", "8",
-      "-f", "webm", out.toString
+      "-nostdin",
+      "-y",
+      "-loglevel",
+      "error",
+      "-f",
+      "image2pipe",
+      "-framerate",
+      NominalFps.toString,
+      "-c:v",
+      "mjpeg",
+      "-i",
+      "pipe:0",
+      "-c:v",
+      "libvpx",
+      "-b:v",
+      "1M",
+      "-deadline",
+      "realtime",
+      "-cpu-used",
+      "8",
+      "-f",
+      "webm",
+      out.toString
     )
 
   /** 补帧数：0 帧由调用方显式报错（不产空视频）；恰 1 帧补 1（成 2 帧保证合法流）；其余不补。 */
@@ -76,7 +95,7 @@ object BrowserRecording:
       case None =>
         cacheDirs(env, osName).flatMap(dir => globFfmpeg(dir)).headOption match
           case Some(p) => Some(p)
-          case None    => Some(Paths.get("ffmpeg"))
+          case None => Some(Paths.get("ffmpeg"))
 
   /** Playwright 浏览器缓存目录候选（PLAYWRIGHT_BROWSERS_PATH 优先，Windows 默认 %LOCALAPPDATA%）。 */
   private def cacheDirs(env: String => Option[String], osName: String): List[Path] =
@@ -92,7 +111,11 @@ object BrowserRecording:
     if !Files.isDirectory(dir) then Nil
     else
       Try(
-        Files.list(dir).iterator.asScala.toList
+        Files
+          .list(dir)
+          .iterator
+          .asScala
+          .toList
           .filter(d => Files.isDirectory(d) && d.getFileName.toString.startsWith("ffmpeg-"))
           .flatMap(d => Files.list(d).iterator.asScala.toList.filter(p => Files.isRegularFile(p)))
           .filter(p => p.getFileName.toString.toLowerCase.startsWith("ffmpeg"))
@@ -147,7 +170,7 @@ object BrowserRecording:
         Files.list(recordingsRoot).iterator.asScala.toList.foreach { d =>
           Try(Files.getLastModifiedTime(d).toMillis).toOption match
             case Some(m) if nowMs - m > ttlMs => deleteTree(d)
-            case _                            => ()
+            case _ => ()
         }
         ()
       }

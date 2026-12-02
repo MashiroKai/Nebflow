@@ -55,6 +55,7 @@ class PreFirstByteRetryBackendSpec extends CatsEffectSuite:
     val port: Int = ss.getLocalPort
     private val requests = new AtomicInteger(0)
     private val timestamps = new AtomicReference[ListBuffer[Long]](ListBuffer.empty)
+
     private val thread = Thread(() =>
       try
         while !ss.isClosed do
@@ -105,7 +106,8 @@ class PreFirstByteRetryBackendSpec extends CatsEffectSuite:
   private def sendOk(s: Socket, contentType: String, body: String): Unit =
     val b = body.getBytes(UTF_8)
     s.getOutputStream.write(
-      s"HTTP/1.1 200 OK\r\nContent-Type: $contentType\r\nContent-Length: ${b.length}\r\nConnection: close\r\n\r\n".getBytes(UTF_8)
+      s"HTTP/1.1 200 OK\r\nContent-Type: $contentType\r\nContent-Length: ${b.length}\r\nConnection: close\r\n\r\n"
+        .getBytes(UTF_8)
     )
     s.getOutputStream.write(b)
     s.getOutputStream.flush()
@@ -116,7 +118,8 @@ class PreFirstByteRetryBackendSpec extends CatsEffectSuite:
     val declared = full.length
     val half = declared / 2
     s.getOutputStream.write(
-      s"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: $declared\r\nConnection: close\r\n\r\n".getBytes(UTF_8)
+      s"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: $declared\r\nConnection: close\r\n\r\n"
+        .getBytes(UTF_8)
     )
     s.getOutputStream.write(java.util.Arrays.copyOf(full, half))
     s.getOutputStream.flush()
@@ -128,17 +131,19 @@ class PreFirstByteRetryBackendSpec extends CatsEffectSuite:
 
   /** 生产同款后端（真 JDK client + sttp + 包装），档案显式注入（并发安全）。 */
   private def makeBackend(
-      dispatcher: Dispatcher[IO],
-      hook: PreFirstByteRetryBackend.RetryHook,
-      hosts: Set[String],
-      maxRetries: Int = 2,
-      backoffsMs: List[Long] = List(200L, 400L)
+    dispatcher: Dispatcher[IO],
+    hook: PreFirstByteRetryBackend.RetryHook,
+    hosts: Set[String],
+    maxRetries: Int = 2,
+    backoffsMs: List[Long] = List(200L, 400L)
   ): StreamBackend[IO, Fs2Streams[IO]] =
     PreFirstByteRetryBackend.retryingBackend(
       HttpClientFs2Backend.usingClient[IO](
-        java.net.http.HttpClient.newBuilder()
+        java.net.http.HttpClient
+          .newBuilder()
           .version(java.net.http.HttpClient.Version.HTTP_1_1)
-          .connectTimeout(java.time.Duration.ofSeconds(2)).build(),
+          .connectTimeout(java.time.Duration.ofSeconds(2))
+          .build(),
         dispatcher
       ),
       hook,
@@ -168,10 +173,12 @@ class PreFirstByteRetryBackendSpec extends CatsEffectSuite:
     Dispatcher.parallel[IO].allocated.flatMap { case (dispatcher, releaseDispatcher) =>
       val server = ScriptedServer((s, n) =>
         if n == 1 then readFullRequest(s) // FIN：读完整请求后直接 close（finally）
-        else { readFullRequest(s); sendOk(s, "application/json", okJson) }
+        else
+          readFullRequest(s); sendOk(s, "application/json", okJson)
       )
       val (hook, buf) = recordedHook()
-      val adapter = adapterFor(s"http://127.0.0.1:${server.port}", makeBackend(dispatcher, hook, hosts = Set("127.0.0.1")))
+      val adapter =
+        adapterFor(s"http://127.0.0.1:${server.port}", makeBackend(dispatcher, hook, hosts = Set("127.0.0.1")))
       val t0 = System.nanoTime()
       (for
         resp <- adapter.sendMessage(sendParams()).attempt
@@ -214,13 +221,20 @@ class PreFirstByteRetryBackendSpec extends CatsEffectSuite:
 
   test("B2-2 mid-stream close after headers NEVER retries (server sees exactly one request)") {
     Dispatcher.parallel[IO].allocated.flatMap { case (dispatcher, releaseDispatcher) =>
-      val server = ScriptedServer((s, _) => { readFullRequest(s); sendHalfStreamThenClose(s) })
+      val server = ScriptedServer((s, _) =>
+        readFullRequest(s); sendHalfStreamThenClose(s)
+      )
       val (hook, buf) = recordedHook()
-      val adapter = adapterFor(s"http://127.0.0.1:${server.port}", makeBackend(dispatcher, hook, hosts = Set("127.0.0.1")))
+      val adapter =
+        adapterFor(s"http://127.0.0.1:${server.port}", makeBackend(dispatcher, hook, hosts = Set("127.0.0.1")))
       (for
         outcome <- adapter.sendMessageStream(streamParams()).compile.toList.attempt
-        _ <- IO(assert(outcome.isLeft || outcome.fold(_ => List.empty, chunks => chunks).size < 2,
-          "stream must break (error or truncated chunks) — first byte arrived, body cut"))
+        _ <- IO(
+          assert(
+            outcome.isLeft || outcome.fold(_ => List.empty, chunks => chunks).size < 2,
+            "stream must break (error or truncated chunks) — first byte arrived, body cut"
+          )
+        )
         _ <- IO(assertEquals(server.requestCount, 1, "post-first-byte failure must never retry"))
         _ <- IO(assertEquals(buf.synchronized(buf.size), 0, "no retry hook invocations"))
         _ <- server.close()
@@ -232,12 +246,28 @@ class PreFirstByteRetryBackendSpec extends CatsEffectSuite:
 
   test("B2-3 classifier: connect-timeout and disconnect family retryable; request-timeout and refused are not") {
     assert(PreFirstByteRetryBackend.isPreFirstByteRetryable(new HttpConnectTimeoutException("Connection timed out")))
-    assert(!PreFirstByteRetryBackend.isPreFirstByteRetryable(new HttpTimeoutException("request timed out")), "request-level (read) timeout is NOT retryable")
-    assert(!PreFirstByteRetryBackend.isPreFirstByteRetryable(new ConnectException("Connection refused: no further information")), "refused is NOT retryable")
+    assert(
+      !PreFirstByteRetryBackend.isPreFirstByteRetryable(new HttpTimeoutException("request timed out")),
+      "request-level (read) timeout is NOT retryable"
+    )
+    assert(
+      !PreFirstByteRetryBackend.isPreFirstByteRetryable(
+        new ConnectException("Connection refused: no further information")
+      ),
+      "refused is NOT retryable"
+    )
     assert(PreFirstByteRetryBackend.isPreFirstByteRetryable(new java.io.IOException("Connection reset")))
-    assert(PreFirstByteRetryBackend.isPreFirstByteRetryable(new java.io.IOException("An existing connection was forcibly closed by the remote host")))
+    assert(
+      PreFirstByteRetryBackend.isPreFirstByteRetryable(
+        new java.io.IOException("An existing connection was forcibly closed by the remote host")
+      )
+    )
     assert(PreFirstByteRetryBackend.isPreFirstByteRetryable(new java.io.IOException("远程主机强迫关闭了一个现有的连接")))
-    assert(PreFirstByteRetryBackend.isPreFirstByteRetryable(new java.io.IOException("HTTP/1.1 header parser received no bytes")))
+    assert(
+      PreFirstByteRetryBackend.isPreFirstByteRetryable(
+        new java.io.IOException("HTTP/1.1 header parser received no bytes")
+      )
+    )
     assert(PreFirstByteRetryBackend.isPreFirstByteRetryable(new SSLException("Connection reset")))
     assert(!PreFirstByteRetryBackend.isPreFirstByteRetryable(new java.io.IOException("some unrelated parse error")))
     assert(!PreFirstByteRetryBackend.isPreFirstByteRetryable(new RuntimeException("unrelated")))
@@ -248,16 +278,20 @@ class PreFirstByteRetryBackendSpec extends CatsEffectSuite:
   test("B2-3n integration: connection refused (server gone) is NOT retried") {
     Dispatcher.parallel[IO].allocated.flatMap { case (dispatcher, releaseDispatcher) =>
       val server = ScriptedServer((s, _) => readFullRequest(s))
-      server.close().flatMap { _ =>
-        val (hook, buf) = recordedHook()
-        val adapter = adapterFor(s"http://127.0.0.1:${server.port}", makeBackend(dispatcher, hook, hosts = Set("127.0.0.1")))
-        for
-          resp <- adapter.sendMessage(sendParams()).attempt
-          _ <- IO(assert(resp.isLeft, "refused must fail without retry"))
-          _ <- IO(assertEquals(buf.synchronized(buf.size), 0, "refused must not enter the retry face"))
-          _ <- server.close()
-        yield ()
-      }.guarantee(releaseDispatcher)
+      server
+        .close()
+        .flatMap { _ =>
+          val (hook, buf) = recordedHook()
+          val adapter =
+            adapterFor(s"http://127.0.0.1:${server.port}", makeBackend(dispatcher, hook, hosts = Set("127.0.0.1")))
+          for
+            resp <- adapter.sendMessage(sendParams()).attempt
+            _ <- IO(assert(resp.isLeft, "refused must fail without retry"))
+            _ <- IO(assertEquals(buf.synchronized(buf.size), 0, "refused must not enter the retry face"))
+            _ <- server.close()
+          yield ()
+        }
+        .guarantee(releaseDispatcher)
     }
   }
 
@@ -266,11 +300,15 @@ class PreFirstByteRetryBackendSpec extends CatsEffectSuite:
   test("B2-4 backoff sequence and wall time: two FINs then success — 200ms then 400ms") {
     Dispatcher.parallel[IO].allocated.flatMap { case (dispatcher, releaseDispatcher) =>
       val server = ScriptedServer((s, n) =>
-        if n <= 2 then readFullRequest(s) else { readFullRequest(s); sendOk(s, "application/json", okJson) }
+        if n <= 2 then readFullRequest(s)
+        else
+          readFullRequest(s); sendOk(s, "application/json", okJson)
       )
       val (hook, buf) = recordedHook()
-      val adapter = adapterFor(s"http://127.0.0.1:${server.port}",
-        makeBackend(dispatcher, hook, hosts = Set("127.0.0.1"), maxRetries = 2, backoffsMs = List(200L, 400L)))
+      val adapter = adapterFor(
+        s"http://127.0.0.1:${server.port}",
+        makeBackend(dispatcher, hook, hosts = Set("127.0.0.1"), maxRetries = 2, backoffsMs = List(200L, 400L))
+      )
       val t0 = System.nanoTime()
       (for
         resp <- adapter.sendMessage(sendParams()).attempt
@@ -298,8 +336,10 @@ class PreFirstByteRetryBackendSpec extends CatsEffectSuite:
     Dispatcher.parallel[IO].allocated.flatMap { case (dispatcher, releaseDispatcher) =>
       val server = ScriptedServer((s, _) => readFullRequest(s)) // 永远 FIN
       val (hook, buf) = recordedHook()
-      val adapter = adapterFor(s"http://127.0.0.1:${server.port}",
-        makeBackend(dispatcher, hook, hosts = Set("127.0.0.1"), maxRetries = 2, backoffsMs = List(100L, 200L)))
+      val adapter = adapterFor(
+        s"http://127.0.0.1:${server.port}",
+        makeBackend(dispatcher, hook, hosts = Set("127.0.0.1"), maxRetries = 2, backoffsMs = List(100L, 200L))
+      )
       (for
         resp <- adapter.sendMessage(sendParams()).attempt
         _ <- IO(assert(resp.isLeft, "exhausted retries surface the failure"))

@@ -521,7 +521,8 @@ object AskHostLedger:
                     resources,
                     ToolContext(projectRoot = os.pwd.toString, sharedResources = Some(resources)),
                     id
-                  ).map(if _ then n + 1 else n)
+                  )
+                  .map(if _ then n + 1 else n)
               )
             }
         }

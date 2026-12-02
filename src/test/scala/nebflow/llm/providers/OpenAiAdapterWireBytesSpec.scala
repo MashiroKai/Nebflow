@@ -132,7 +132,10 @@ class OpenAiAdapterWireBytesSpec extends CatsEffectSuite:
           assert(r.isRight, s"gzip leg failed: ${r.fold(_.toString, _.toString)}")
           assertEquals(p.lastEncoding, Some("gzip"), "Content-Encoding: gzip must be on the wire")
           val wire = p.lastWireBytes
-          assert(wire > 0 && wire <= 1500, s"200KB pad must compress to hundreds of bytes, got $wire B (§五 direct-connect round: 331 B)")
+          assert(
+            wire > 0 && wire <= 1500,
+            s"200KB pad must compress to hundreds of bytes, got $wire B (§五 direct-connect round: 331 B)"
+          )
           println(s"[wire-bytes] 200KB pad -> $wire B (t_round=${elapsedMs}ms, §五 expected 331 B)")
           ()
       }
@@ -153,14 +156,19 @@ class OpenAiAdapterWireBytesSpec extends CatsEffectSuite:
           assert(r.isRight, s"gzip 750KB leg failed: ${r.fold(_.toString, _.toString)}")
           assertEquals(p.lastEncoding, Some("gzip"))
           val wire = p.lastWireBytes
-          assert(wire > 0 && wire <= 2500, s"750KB pad must compress to ~KB, got $wire B (§五 direct-connect round: 863 B)")
+          assert(
+            wire > 0 && wire <= 2500,
+            s"750KB pad must compress to ~KB, got $wire B (§五 direct-connect round: 863 B)"
+          )
           println(s"[wire-bytes] 750KB pad -> $wire B (§五 expected 863 B)")
           ()
       }
     }
   }
 
-  test("B1-wire-negative: compressRequest=false (base face) sees the SAME wire-size assertion turn red — plain 200KB on the wire, no Content-Encoding") {
+  test(
+    "B1-wire-negative: compressRequest=false (base face) sees the SAME wire-size assertion turn red — plain 200KB on the wire, no Content-Encoding"
+  ) {
     withProvider { (p, base) =>
       backendFor().flatMap { backend =>
         val adapter = OpenAiAdapter(
@@ -174,7 +182,10 @@ class OpenAiAdapterWireBytesSpec extends CatsEffectSuite:
           assert(r.isRight, s"plain leg failed: ${r.fold(_.toString, _.toString)}")
           assertEquals(p.lastEncoding, None, "negative control: no Content-Encoding")
           val wire = p.lastWireBytes
-          assert(wire > 190_000, s"negative control: same compression assertion is RED here — plain body stayed large ($wire B)")
+          assert(
+            wire > 190_000,
+            s"negative control: same compression assertion is RED here — plain body stayed large ($wire B)"
+          )
       }
     }
   }

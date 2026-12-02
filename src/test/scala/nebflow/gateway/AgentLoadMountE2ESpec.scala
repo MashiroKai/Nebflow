@@ -114,7 +114,8 @@ class AgentLoadMountE2ESpec extends CatsEffectSuite:
     os.write.over(
       d / "mcp.json",
       s"""{"$$schema":"${nebflow.core.plugin.PluginRegistry.CanonicalMcpSchema}",
-         |"mcpServers":{"srv":{"type":"stdio","command":"$pythonCmd","args":["${serverFile.toString.replace("\\", "/")}"]}}}""".stripMargin
+         |"mcpServers":{"srv":{"type":"stdio","command":"$pythonCmd","args":["${serverFile.toString
+          .replace("\\", "/")}"]}}}""".stripMargin
     )
     os.write.over(
       d / "skills" / "greet" / "SKILL.md",
@@ -214,9 +215,11 @@ class AgentLoadMountE2ESpec extends CatsEffectSuite:
       }
     go(System.currentTimeMillis() + timeout.toMillis)
 
-  /** hub 里挂起的第一张卡批准（gateway permissionAnswer 同形：Answered→hub；空
-    * requestId = hub 回落匹配 rootSessionId 桶内最老 pending——本测试仅一张卡）。
-    * 先轮询等卡真实挂起（POST fiber 的守门腿完成后才出卡），再答复——零竞态假设。 */
+  /**
+   * hub 里挂起的第一张卡批准（gateway permissionAnswer 同形：Answered→hub；空
+   * requestId = hub 回落匹配 rootSessionId 桶内最老 pending——本测试仅一张卡）。
+   * 先轮询等卡真实挂起（POST fiber 的守门腿完成后才出卡），再答复——零竞态假设。
+   */
   private def approveOldestCard(stack: Stack, rootSessionId: String): IO[Unit] =
     import nebflow.actor.InteractionHubCommand.*
     stack.resources.interactionHubRef.get.flatMap {
@@ -389,7 +392,21 @@ class AgentLoadMountE2ESpec extends CatsEffectSuite:
         _ <- IO {
           val notified = cmds.collect {
             // source(位3)=dynload-mount，eventType(位4)=plugin-mounted（命名定义见 AgentCommand.ImmediateInput）
-            case it @ AgentCommand.ImmediateInput(_, _, Some("dynload-mount"), Some("plugin-mounted"), _, _, _, _, _, _, _, _) => it
+            case it @ AgentCommand.ImmediateInput(
+                  _,
+                  _,
+                  Some("dynload-mount"),
+                  Some("plugin-mounted"),
+                  _,
+                  _,
+                  _,
+                  _,
+                  _,
+                  _,
+                  _,
+                  _
+                ) =>
+              it
           }
           assert(notified.nonEmpty, s"会话必须收到挂载通知（ImmediateInput）——实测 ${cmds.size} 条命令")
         }
@@ -444,7 +461,10 @@ class AgentLoadMountE2ESpec extends CatsEffectSuite:
     Dispatcher.parallel[IO].allocated.flatMap { case (dispatcher, _) =>
       for
         cfgPath <- IO(writeConfig())
-        created <- LlmInterface.createLlm(Ref.unsafe[IO, Map[String, ModelCandidate]](Map.empty), options = Some(LlmOptions(configPath = Some(cfgPath.toString))))
+        created <- LlmInterface.createLlm(
+          Ref.unsafe[IO, Map[String, ModelCandidate]](Map.empty),
+          options = Some(LlmOptions(configPath = Some(cfgPath.toString)))
+        )
         (llm, providerRegistry, healthMonitor, releaseLlm) = created
         resources <- getResources(name, dispatcher, llm, providerRegistry, healthMonitor)
         system = resources.actorSystem
