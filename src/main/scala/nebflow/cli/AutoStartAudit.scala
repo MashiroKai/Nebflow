@@ -175,7 +175,11 @@ object AutoStartAudit:
       else if systemLevel then
         buf += Finding("info", bareName, "系统级（SYSTEM）登录触发任务（第三方/系统组件），仅列出", None)
       else buf += Finding("info", bareName, "非产品名单的登录自启任务，仅列出", None)
-    if elevated then
+    // 提权判据只管产品任务与「像引擎」的外来任务：Windows 系统组件（Edge 更新等）
+    // 用 HighestAvailable 是常态，照成 high 会把自检面淹成噪音（实机踩过：9 个
+    // 系统任务全部误报 high）。产品登记必须是 Limited（提权实例让非提权 CLI 的
+    // 存活探针假阴性）；`\StandEngine` 形态（外来 + 引擎形态 + 提权）才是事故镜像。
+    if elevated && (inProduct || (engineLike && !systemLevel)) then
       buf += Finding(
         "high",
         bareName,
@@ -231,17 +235,26 @@ object AutoStartAudit:
    * 登录触发任务枚举（PowerShell Get-ScheduledTask 单次 CIM 查询 +
    * Export-ScheduledTask 取 XML）。PowerShell 不可用/失败 ⇒ None（判据不可用，
    * 如实上浮，绝不编造空清单）。
+   *
+   * 两处编码钉死（实测：重定向管道下 powershell.exe 的输出编码不定——UTF-16LE
+   * 管道输出会被 decodeChildOutput 的 UTF-8→GBK 链解成乱码、TASK:: 标记丢失）：
+   *  ① 命令首句强制 `[Console]::OutputEncoding=UTF8` ⇒ 输出走 UTF-8，探针命中；
+   *  ② `-EncodedCommand`（UTF-16LE base64）传整个脚本 —— 零 shell 解析、零引号
+   *     剥层（schtasks XML 同一教训的 PowerShell 面）。
    */
   def enumerateLogonTasks: Option[List[(String, TaskSnapshot)]] =
     try
       val ps =
-        "Get-ScheduledTask | Where-Object { $_.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' } } | " +
+        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; " +
+          "Get-ScheduledTask | Where-Object { $_.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' } } | " +
           "ForEach-Object { \"TASK::\" + $_.TaskName + \"::\" + (Export-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath) }"
-      val pb = new java.lang.ProcessBuilder(powershellExe, "-NoProfile", "-NonInteractive", "-Command", ps)
+      val encoded =
+        java.util.Base64.getEncoder.encodeToString(ps.getBytes(java.nio.charset.StandardCharsets.UTF_16LE))
+      val pb = new java.lang.ProcessBuilder(powershellExe, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded)
       pb.redirectErrorStream(true)
       val p = pb.start()
       val out = readChild(p)
-      if p.exitValue() != 0 then None
+      if p.exitValue() != 0 && !out.contains("TASK::") then None
       else
         // PowerShell 管道对多对象逐个渲染：TASK::<名>::<多行 XML> 串接。
         val parts = out.split("TASK::").toList.filter(_.trim.nonEmpty)

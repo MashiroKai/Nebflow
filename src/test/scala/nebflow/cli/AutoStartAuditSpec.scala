@@ -189,6 +189,31 @@ class AutoStartAuditSpec extends FunSuite:
     assertEquals(findings.map(_.severity).distinct, List("info"))
   }
 
+  test("classify 系统组件: SYSTEM + 提权 ⇒ 仍仅 info（实机踩过：系统任务 HighestAvailable 是常态，不报 high）") {
+    val elevatedSystem = AutoStartAudit.TaskSnapshot(
+      Some("HighestAvailable"),
+      true,
+      "C:\\Windows\\system32\\MiningService.exe",
+      "",
+      Some("S-1-5-18")
+    )
+    val findings = AutoStartAudit.classify("LicenseImdsIntegration", elevatedSystem, None, None)
+    assert(!findings.exists(_.severity == "high"), "系统任务提权不得报 high")
+  }
+
+  test("classify 外来引擎任务: 提权 ⇒ 含 high 提权行（\\StandEngine 镜像的第三要件）") {
+    val elevatedEngine = AutoStartAudit.TaskSnapshot(
+      Some("HighestAvailable"),
+      true,
+      "java.exe",
+      "-jar C:\\old\\nebflow-assembly-1.jar start",
+      Some("S-1-5-21-1")
+    )
+    assert(AutoStartAudit.classify("MyOldEngine", elevatedEngine, None, None).exists(f =>
+      f.severity == "high" && f.message.contains("HighestAvailable")
+    ))
+  }
+
   test("classify 非产品用户任务: 引擎形态 ⇒ high；普通用户任务 ⇒ info") {
     val engineLike = AutoStartAudit.TaskSnapshot(
       None,
