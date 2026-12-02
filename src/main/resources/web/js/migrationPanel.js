@@ -12,6 +12,7 @@ let migState = {
   claimableProjects: [],
   sessionStats: null,
   categories: [],
+  inventory: [],
   reclaiming: false,
   reclaimedBannerMsg: '',
 };
@@ -58,17 +59,29 @@ export function renderMigrationSection() {
     totalSessionBytes: 0,
     excludedSessionBytes: 0,
   };
-  const totalBytes = Math.max(1, (stats.totalSessionBytes || 0) + (stats.excludedSessionBytes || 0));
-  const retainedBytes = stats.totalSessionBytes || 0;
-  const expiredBytes = stats.excludedSessionBytes || 0;
-  const retainedPct = stats.totalSessionBytes + stats.excludedSessionBytes === 0
-    ? 60
-    : Math.max(8, Math.round((retainedBytes / totalBytes) * 100));
-  const expiredPct = stats.totalSessionBytes + stats.excludedSessionBytes === 0
-    ? 40
-    : Math.max(expiredBytes > 0 ? 8 : 0, 100 - retainedPct);
+  const cats = migState.categories || [];
+  const inv = migState.inventory || [];
+  const tierABytes = cats.length > 0
+    ? cats.reduce((acc, c) => acc + (c.totalBytes || 0), 0)
+    : (stats.totalSessionBytes || 0);
+  const tierAFileCount = cats.length > 0
+    ? cats.reduce((acc, c) => acc + (c.fileCount || 0), 0)
+    : ((stats.residentCount || 0) + (stats.ephemeralIncludedCount || 0));
 
-  const totalCount = (stats.residentCount || 0) + (stats.ephemeralIncludedCount || 0) + (migState.allSessions ? (stats.ephemeralExcludedCount || 0) : 0);
+  const tierBInv = inv.filter(e => e.tier === 'B');
+  const tierBBytes = (stats.excludedSessionBytes || 0) + tierBInv.reduce((acc, e) => acc + (e.totalBytes || 0), 0);
+  const tierBFileCount = (stats.ephemeralExcludedCount || 0) + tierBInv.reduce((acc, e) => acc + (e.fileCount || 0), 0);
+
+  const tierCInv = inv.filter(e => e.tier === 'C');
+  const tierCBytes = tierCInv.reduce((acc, e) => acc + (e.totalBytes || 0), 0);
+
+  const grandTotal = tierABytes + tierBBytes + tierCBytes;
+  const tierAPct = grandTotal === 0 ? 50 : (tierABytes > 0 ? Math.max(6, Math.round((tierABytes / grandTotal) * 100)) : 0);
+  const tierBPct = grandTotal === 0 ? 25 : (tierBBytes > 0 ? Math.max(6, Math.round((tierBBytes / grandTotal) * 100)) : 0);
+  const tierCPct = grandTotal === 0 ? 25 : Math.max(tierCBytes > 0 ? 6 : 0, 100 - tierAPct - tierBPct);
+
+  const packedBytes = migState.allSessions ? (tierABytes + tierBBytes) : tierABytes;
+  const packedFiles = migState.allSessions ? (tierAFileCount + tierBFileCount) : tierAFileCount;
 
   return `
     <section class="sp-panel-group" data-panel-group="migration"><h2>${escHtml(t('settings.migration'))}</h2>
@@ -77,15 +90,17 @@ export function renderMigrationSection() {
       <div class="mig-bar-wrap" id="mig-retention-bar">
         <div class="mig-bar-head">
           <span>${escHtml(t('migration.retentionTitle'))}</span>
-          <span id="mig-bar-summary">${escHtml(`${totalCount} · ${fmtBytes(migState.allSessions ? retainedBytes + expiredBytes : retainedBytes)}`)}</span>
+          <span id="mig-bar-summary">${escHtml(`${packedFiles} · ${fmtBytes(packedBytes)}`)}</span>
         </div>
         <div class="mig-bar-track" aria-hidden="true">
-          <div class="mig-bar-seg mig-bar-seg--retained" style="width:${retainedPct}%"></div>
-          ${expiredPct > 0 ? `<div class="mig-bar-seg mig-bar-seg--expired" style="width:${expiredPct}%"></div>` : ''}
+          ${tierAPct > 0 ? `<div class="mig-bar-seg mig-bar-seg--retained" style="width:${tierAPct}%"></div>` : ''}
+          ${tierBPct > 0 ? `<div class="mig-bar-seg mig-bar-seg--ephemeral" style="width:${tierBPct}%"></div>` : ''}
+          ${tierCPct > 0 ? `<div class="mig-bar-seg mig-bar-seg--expired" style="width:${tierCPct}%"></div>` : ''}
         </div>
         <div class="mig-bar-legend">
-          <span class="mig-legend-item"><span class="mig-legend-dot mig-legend-dot--retained"></span>${escHtml(t('migration.barRetained'))} (${fmtBytes(retainedBytes)})</span>
-          <span class="mig-legend-item"><span class="mig-legend-dot mig-legend-dot--expired"></span>${escHtml(t('migration.barExpired'))} (${fmtBytes(expiredBytes)})</span>
+          <span class="mig-legend-item"><span class="mig-legend-dot mig-legend-dot--retained"></span>${escHtml(t('migration.barRetained'))} (${fmtBytes(tierABytes)})</span>
+          <span class="mig-legend-item"><span class="mig-legend-dot mig-legend-dot--ephemeral"></span>${escHtml(t('migration.barEphemeral'))} (${fmtBytes(tierBBytes)})</span>
+          <span class="mig-legend-item"><span class="mig-legend-dot mig-legend-dot--expired"></span>${escHtml(t('migration.barExpired'))} (${fmtBytes(tierCBytes)})</span>
         </div>
       </div>
       ${setGroup(
@@ -114,6 +129,7 @@ export async function refreshMigrationStatus(onUpdate) {
     migState.claimableProjects = Array.isArray(data.claimableProjects) ? data.claimableProjects : [];
     migState.sessionStats = data.sessionStats || migState.sessionStats;
     migState.categories = Array.isArray(data.categories) ? data.categories : [];
+    migState.inventory = Array.isArray(data.inventory) ? data.inventory : [];
     if (typeof onUpdate === 'function') onUpdate();
   } catch { /* ignore when offline */ }
 }
@@ -454,14 +470,19 @@ export async function openPreviewModal() {
     const data = await res.json();
     const cats = Array.isArray(data.categories) ? data.categories : [];
     const inv = Array.isArray(data.inventory) ? data.inventory : [];
-    const includedInv = inv.filter(e => e.included);
-    const excludedInv = inv.filter(e => !e.included);
+    const tierA = inv.filter(e => e.tier === 'A');
+    const tierB = inv.filter(e => e.tier === 'B');
+    const tierC = inv.filter(e => e.tier === 'C');
+    const totalCatFiles = cats.reduce((acc, c) => acc + (c.fileCount || 0), 0);
+    const totalCatBytes = cats.reduce((acc, c) => acc + (c.totalBytes || 0), 0);
+
     const renderTable = (rows) => `
       <div class="mig-inv-table-wrap">
         <table class="mig-inv-table">
           <thead>
             <tr>
               <th>${escHtml(t('migration.previewColDir'))}</th>
+              <th>${escHtml(t('migration.previewColSize'))}</th>
               <th>${escHtml(t('migration.previewColEngine'))}</th>
               <th>${escHtml(t('migration.previewColMethod'))}</th>
               <th>${escHtml(t('migration.previewColDetail'))}</th>
@@ -470,6 +491,7 @@ export async function openPreviewModal() {
           <tbody>
             ${rows.map(r => `<tr>
               <td><code>${escHtml(r.name)}/</code></td>
+              <td>${r.fileCount || 0} · ${fmtBytes(r.totalBytes || 0)}</td>
               <td>${escHtml(r.storageEngine)}</td>
               <td>${escHtml(r.snapshotMethod)}</td>
               <td>${escHtml(r.reasonAndConsequence)}</td>
@@ -478,11 +500,18 @@ export async function openPreviewModal() {
         </table>
       </div>`;
 
+    const tierBStatus = migState.allSessions ? t('migration.previewTierBOn') : t('migration.previewTierBOff');
+
     ov.querySelector('#mig-preview-body').innerHTML = `
+      <div class="mig-preview-item" style="font-weight:600;margin-bottom:8px">
+        <span>${escHtml(t('migration.retentionTitle'))}</span>
+        <span>${totalCatFiles} · ${fmtBytes(totalCatBytes)}</span>
+      </div>
       <div class="mig-preview-list">
         ${cats.map(c => `<div class="mig-preview-item"><span>${escHtml(c.category)}</span><span>${c.fileCount} · ${fmtBytes(c.totalBytes)}</span></div>`).join('')}
       </div>
-      ${includedInv.length > 0 ? `<div class="mig-field-label" style="margin-top:12px">${escHtml(t('migration.previewIncludedTitle'))} (${includedInv.length})</div>${renderTable(includedInv)}` : ''}
-      ${excludedInv.length > 0 ? `<div class="mig-field-label" style="margin-top:12px">${escHtml(t('migration.previewExcludedTitle'))} (${excludedInv.length})</div>${renderTable(excludedInv)}` : ''}`;
+      ${tierA.length > 0 ? `<div class="mig-field-label" style="margin-top:12px">${escHtml(t('migration.previewTierATitle'))} (${tierA.length})</div>${renderTable(tierA)}` : ''}
+      ${tierB.length > 0 ? `<div class="mig-field-label" style="margin-top:12px">${escHtml(t('migration.previewTierBTitle'))} (${tierB.length}) — ${escHtml(tierBStatus)}</div>${renderTable(tierB)}` : ''}
+      ${tierC.length > 0 ? `<div class="mig-field-label" style="margin-top:12px">${escHtml(t('migration.previewTierCTitle'))} (${tierC.length})</div>${renderTable(tierC)}` : ''}`;
   } catch { /* keep fallback */ }
 }

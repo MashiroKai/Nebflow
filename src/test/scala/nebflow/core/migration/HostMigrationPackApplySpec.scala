@@ -90,7 +90,7 @@ class HostMigrationPackApplySpec extends FunSuite:
       updatedAt = nowMs - 1L * SessionRetentionPolicy.MillisPerDay,
       hasUnread = false
     )
-    os.write(srcRoot / "sessions" / "_index.json", List(mainMeta).asJson.noSpaces)
+    os.write(srcRoot / "sessions" / "_index.json", Json.obj("sessions" -> List(mainMeta).asJson).noSpaces)
     os.write(
       srcRoot / "sessions" / "main-1.json",
       """[{"role":"user","content":"Remember the migration keyword phoenix-token-99"}]"""
@@ -485,7 +485,7 @@ class HostMigrationPackApplySpec extends FunSuite:
       )
       assert(applyRes.left.exists(msg => msg.contains("正在运行") && msg.contains("请先退出")), s"Expected live-pid rejection, got $applyRes")
 
-      val verifyRes = HostMigrationApply.inspectAndVerify(targetRoot, bundlePath, Some("correct-horse-battery".toCharArray))
+      val verifyRes = HostMigrationApply.inspectAndVerify(targetRoot, bundlePath, Some(TestPass.toCharArray))
       assert(verifyRes.isRight, s"Console inspectAndVerify must succeed while running, got $verifyRes")
     }
 
@@ -537,20 +537,136 @@ class HostMigrationPackApplySpec extends FunSuite:
       finally snapConn.close()
     }
 
-  test("DataRootInventory covers all top-level directories (negative control: dropping a row fails)"):
+  test("DataRootInventory 3-tier covers all top-level directories (negative control: dropping a row or moving scheduled-tasks to Tier C fails)"):
+    import HostMigrationPack.InventoryTier
     withTempDir("hm-inv-") { tmp =>
       HostMigrationPack.DataRootInventory.foreach { entry =>
-        os.makeDir.all(tmp / entry.name)
+        val parts = entry.name.split("/").toList
+        val dir = parts.foldLeft(tmp)(_ / _)
+        os.makeDir.all(dir)
       }
       assertEquals(HostMigrationPack.missingTopLevelDirs(tmp), Nil)
 
-      // Negative control: if a row (e.g. "db") were dropped from the inventory table, coverage check must fail
-      val truncated = HostMigrationPack.DataRootInventory.filterNot(_.name == "db").map(_.name).toSet
+      // Negative control 1: dropping a row (e.g. "db") from the inventory table fails coverage
+      val truncated = HostMigrationPack.DataRootInventory.filterNot(_.name == "db").map(_.name.takeWhile(_ != '/')).toSet
       val missingIfTruncated = os.list(tmp).filter(os.isDir).map(_.last).filterNot(truncated.contains).toList
       assertEquals(missingIfTruncated, List("db"))
 
+      // Required Tier A user-data directories
+      val requiredTierA = Set(
+        "projects", "sessions", "uploads", "tool-results", "ask", "tasks", "scheduled-tasks",
+        "skills", "delegates", "chains", "db", "memory-db", "profile-db", "plugins",
+        "weekly-report", "secrets", "lt-secrets", "captures", "neblink/captures",
+        "usage-records", "checkin-records", "media", "plots", "docs", "general", "agents", "bots"
+      )
+      def validateMandatoryTierA(inv: List[HostMigrationPack.DataRootInventoryEntry]): Either[String, Unit] =
+        val tierANames = inv.filter(_.tier == InventoryTier.A).map(_.name).toSet
+        val missingA = requiredTierA.diff(tierANames)
+        if missingA.nonEmpty then Left(s"Missing mandatory Tier A user data: ${missingA.toList.sorted.mkString(", ")}")
+        else Right(())
+
+      assert(validateMandatoryTierA(HostMigrationPack.DataRootInventory).isRight)
+
+      // Negative control 2: moving scheduled-tasks to Tier C MUST fail
+      val corruptedInv = HostMigrationPack.DataRootInventory.map { e =>
+        if e.name == "scheduled-tasks" then e.copy(tier = InventoryTier.C) else e
+      }
+      val negRes = validateMandatoryTierA(corruptedInv)
+      assert(negRes.isLeft, "Moving scheduled-tasks to Tier C must fail mandatory Tier A check")
+      assert(negRes.left.exists(_.contains("scheduled-tasks")))
+
+      // Tier B & Tier C checks
+      val tierBNames = HostMigrationPack.DataRootInventory.filter(_.tier == InventoryTier.B).map(_.name).toSet
+      assertEquals(tierBNames, Set("history", "delegates-archive", "delegate-attachments"))
+
       val delegateIdx = HostMigrationPack.DataRootInventory.find(_.name == "delegate-index")
-      assert(delegateIdx.exists(e => !e.included && e.reasonAndConsequence.contains("delegates/")))
+      assert(delegateIdx.exists(e => e.tier == InventoryTier.C && !e.included && e.reasonAndConsequence.contains("delegates/")))
+    }
+
+  test("Tier A user dirs (scheduled-tasks/skills/captures/neblink-captures/checkin/usage/media/plots/docs/general/agents/lt-secrets) & Tier B toggle"):
+    val nowMs = System.currentTimeMillis()
+    withTempDir("hm-tiers-") { tmp =>
+      val srcRoot = tmp / "src"
+      val wsDir = tmp / "ws"
+      val bundleDefault = tmp / "default.tar.gz"
+      val bundleAll = tmp / "all.tar.gz"
+      os.makeDir.all(wsDir)
+      setupFixtureSource(srcRoot, wsDir, nowMs)
+
+      // Tier A additions
+      os.makeDir.all(srcRoot / "scheduled-tasks")
+      os.write(srcRoot / "scheduled-tasks" / "job1.json", """{"id":"job1"}""")
+      os.write(srcRoot / "scheduled-tasks" / ".scheduled-tasks.lock", "lock")
+      os.makeDir.all(srcRoot / "skills" / "my-skill")
+      os.write(srcRoot / "skills" / "my-skill" / "SKILL.md", "# Skill")
+      os.makeDir.all(srcRoot / "captures" / "desktop")
+      os.write(srcRoot / "captures" / "desktop" / "cap.png", "png1")
+      os.makeDir.all(srcRoot / "neblink" / "captures" / "peer1")
+      os.write(srcRoot / "neblink" / "captures" / "peer1" / "cap2.png", "png2")
+      os.makeDir.all(srcRoot / "usage-records")
+      os.write(srcRoot / "usage-records" / "usage.jsonl", "{}\n")
+      os.makeDir.all(srcRoot / "checkin-records")
+      os.write(srcRoot / "checkin-records" / "done-records.jsonl", "{}\n")
+      os.makeDir.all(srcRoot / "media" / "weixin-inbound")
+      os.write(srcRoot / "media" / "weixin-inbound" / "img.jpg", "jpg")
+      os.makeDir.all(srcRoot / "plots")
+      os.write(srcRoot / "plots" / "fig.svg", "<svg/>")
+      os.makeDir.all(srcRoot / "docs")
+      os.write(srcRoot / "docs" / "note.md", "# Note")
+      os.makeDir.all(srcRoot / "general" / ".nebflow" / "flow-maps")
+      os.write(srcRoot / "general" / ".nebflow" / "flow-maps" / "map.json", "{}")
+      os.makeDir.all(srcRoot / "agents" / "Coder")
+      os.write(srcRoot / "agents" / "Coder" / "memory.md", "# Mem")
+      os.makeDir.all(srcRoot / "bots")
+      os.write(srcRoot / "bots" / "bots.json", """{"bots":[]}""")
+      os.makeDir.all(srcRoot / "lt-secrets")
+      os.write(srcRoot / "lt-secrets" / "legacy-cred", "lt-secret-value-xyz")
+
+      // Tier B additions
+      os.makeDir.all(srcRoot / "delegates-archive" / "batch1")
+      os.write(srcRoot / "delegates-archive" / "batch1" / "d.json", "{}")
+      os.makeDir.all(srcRoot / "delegate-attachments" / "1001")
+      os.write(srcRoot / "delegate-attachments" / "1001" / "att.png", "att")
+
+      // Default pack (allSessions = false): Tier A included, Tier B excluded
+      val resDefault = HostMigrationPack.run(
+        srcRoot,
+        HostMigrationPack.PackOptions(bundleDefault, allSessions = false, nowMs = nowMs, passphraseProvider = passPackProvider(), kdfIterations = 10_000)
+      )
+      assert(resDefault.isRight, s"Default pack failed: $resDefault")
+      val pathsDef = resDefault.toOption.get.manifest.items.map(_.archivePath)
+      assert(pathsDef.contains("scheduled-tasks/job1.json"))
+      assert(!pathsDef.contains("scheduled-tasks/.scheduled-tasks.lock"))
+      assert(pathsDef.contains("skills/my-skill/SKILL.md"))
+      assert(pathsDef.contains("captures/desktop/cap.png"))
+      assert(pathsDef.contains("neblink/captures/peer1/cap2.png"))
+      assert(!pathsDef.contains("neblink/device.json"))
+      assert(pathsDef.contains("usage-records/usage.jsonl"))
+      assert(pathsDef.contains("checkin-records/done-records.jsonl"))
+      assert(pathsDef.contains("media/weixin-inbound/img.jpg"))
+      assert(pathsDef.contains("plots/fig.svg"))
+      assert(pathsDef.contains("docs/note.md"))
+      assert(pathsDef.contains("general/.nebflow/flow-maps/map.json"))
+      assert(pathsDef.contains("agents/Coder/memory.md"))
+      assert(pathsDef.contains("bots/bots.json"))
+      assert(!pathsDef.exists(_.startsWith("history/")))
+      assert(!pathsDef.exists(_.startsWith("delegates-archive/")))
+      assert(!pathsDef.exists(_.startsWith("delegate-attachments/")))
+
+      // lt-secrets must be encrypted inside secrets.enc, never plaintext in bundle
+      val rawDef = new String(Files.readAllBytes(bundleDefault.toNIO), StandardCharsets.ISO_8859_1)
+      assert(!rawDef.contains("lt-secret-value-xyz"), "lt-secrets must be encrypted inside secrets.enc")
+
+      // Full pack (allSessions = true): Tier B included
+      val resAll = HostMigrationPack.run(
+        srcRoot,
+        HostMigrationPack.PackOptions(bundleAll, allSessions = true, nowMs = nowMs, passphraseProvider = passPackProvider(), kdfIterations = 10_000)
+      )
+      assert(resAll.isRight, s"Full pack failed: $resAll")
+      val pathsAll = resAll.toOption.get.manifest.items.map(_.archivePath)
+      assert(pathsAll.exists(_.startsWith("history/")))
+      assert(pathsAll.contains("delegates-archive/batch1/d.json"))
+      assert(pathsAll.contains("delegate-attachments/1001/att.png"))
     }
 
   test("db/ events/ and seq/counter.json are packed under DbHandle.writeGate while excluding INSTANCE.lock and db/sessions/"):

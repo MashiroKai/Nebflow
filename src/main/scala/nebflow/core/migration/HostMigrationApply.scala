@@ -132,29 +132,30 @@ object HostMigrationApply:
           return Left(VerifyFailure("INVALID_BUNDLE", s"Bundle verification failed: ${verificationErrors.mkString("; ")}"))
 
         var secretsCount = 0
-        manifest.encryption.filter(_.secretsEncrypted).foreach { encMeta =>
-          val encPath = stageDir / SecretsBundleFileName
-          if !os.isFile(encPath) then
-            return Left(VerifyFailure("INVALID_BUNDLE", s"Manifest declares encrypted secrets, but $SecretsBundleFileName is missing"))
-          val pass = passphrase match
-            case Some(p) if p.nonEmpty => p
-            case _ => return Left(VerifyFailure("PASSPHRASE_REQUIRED", "请输入导出时设置的保护口令"))
-          val decStage = stageDir / "_decrypted_secrets"
-          os.makeDir.all(decStage)
-          val encBytes = Files.readAllBytes(encPath.toNIO)
-          SecretsCrypto.decrypt(encBytes, pass, encMeta) match
-            case Left(err) =>
-              return Left(VerifyFailure("BAD_PASSPHRASE", s"保护口令不正确或凭据密文已损坏：$err"))
-            case Right(entries) =>
-              entries.foreach { entry =>
-                val outPath = decStage / os.RelPath(entry.relativePath)
-                os.makeDir.all(outPath / os.up)
-                Files.write(outPath.toNIO, entry.bytes)
-                val sha = sha256Hex(entry.bytes)
-                pendingFiles += PendingFile(entry.relativePath, outPath, sha, isSecret = entry.relativePath.startsWith("secrets/"))
-                if entry.relativePath.startsWith("secrets/") then secretsCount += 1
-              }
-        }
+        manifest.encryption.filter(_.secretsEncrypted) match
+          case None => ()
+          case Some(encMeta) =>
+            val encPath = stageDir / SecretsBundleFileName
+            if !os.isFile(encPath) then
+              return Left(VerifyFailure("INVALID_BUNDLE", s"Manifest declares encrypted secrets, but $SecretsBundleFileName is missing"))
+            val pass = passphrase match
+              case Some(p) if p.nonEmpty => p
+              case _ => return Left(VerifyFailure("PASSPHRASE_REQUIRED", "请输入导出时设置的保护口令"))
+            val decStage = stageDir / "_decrypted_secrets"
+            os.makeDir.all(decStage)
+            val encBytes = Files.readAllBytes(encPath.toNIO)
+            SecretsCrypto.decrypt(encBytes, pass, encMeta, decStage) match
+              case Left(err) =>
+                return Left(VerifyFailure("BAD_PASSPHRASE", s"保护口令不正确或凭据密文已损坏：$err"))
+              case Right(entries) =>
+                entries.foreach { rel =>
+                  val outPath = decStage / os.RelPath(rel)
+                  if os.isFile(outPath) then
+                    val sha = sha256Hex(Files.readAllBytes(outPath.toNIO))
+                    val isSec = rel.startsWith("secrets/") || rel.startsWith("lt-secrets/")
+                    pendingFiles += PendingFile(rel, outPath, sha, isSecret = isSec)
+                    if isSec then secretsCount += 1
+                }
 
         val willCreate = ListBuffer.empty[String]
         val identicalSkipped = ListBuffer.empty[String]
@@ -184,7 +185,7 @@ object HostMigrationApply:
           )
         )
       catch case e: Exception => Left(VerifyFailure("INVALID_BUNDLE", s"Bundle verification failed: ${e.getMessage}"))
-      finally deleteRecursively(stageDir)
+      finally try os.remove.all(stageDir) catch case _: Throwable => ()
 
   def run(dataRoot: os.Path, opts: ApplyOptions): Either[String, ApplyResult] =
     if !os.isFile(opts.bundlePath) then
@@ -242,32 +243,35 @@ object HostMigrationApply:
 
         // 4. Decrypt secrets.enc & enforce ACL in staging BEFORE touching dataRoot
         var secretsRestoredCount = 0
-        manifest.encryption.filter(_.secretsEncrypted).foreach { encMeta =>
-          val encPath = stageDir / SecretsBundleFileName
-          if !os.isFile(encPath) then
-            return Left(s"Manifest declares encrypted secrets, but $SecretsBundleFileName is missing")
+        manifest.encryption.filter(_.secretsEncrypted) match
+          case None => ()
+          case Some(encMeta) =>
+            val encPath = stageDir / SecretsBundleFileName
+            if !os.isFile(encPath) then
+              return Left(s"Manifest declares encrypted secrets, but $SecretsBundleFileName is missing")
 
-          val encBytes = Files.readAllBytes(encPath.toNIO)
-          val decStage = stageDir / "_decrypted_secrets"
-          os.makeDir.all(decStage)
+            val encBytes = Files.readAllBytes(encPath.toNIO)
+            val decStage = stageDir / "_decrypted_secrets"
+            os.makeDir.all(decStage)
 
-          val decResult = decryptWithRetries(encBytes, encMeta, decStage, opts)
-          val extractedSecrets = decResult match
-            case Right(list) => list
-            case Left(err)   => return Left(err)
+            val decResult = decryptWithRetries(encBytes, encMeta, decStage, opts)
+            val extractedSecrets = decResult match
+              case Right(list) => list
+              case Left(err)   => return Left(err)
 
-          // Tighten ACL inside staging before placement; fail-closed if ACL tightening fails
-          val aclErr = tightenStagedSecretsAcl(decStage, extractedSecrets)
-          aclErr.foreach(err => return Left(err))
+            // Tighten ACL inside staging before placement; fail-closed if ACL tightening fails
+            tightenStagedSecretsAcl(decStage, extractedSecrets) match
+              case Some(err) => return Left(err)
+              case None      => ()
 
-          extractedSecrets.foreach { rel =>
-            val sf = decStage / os.RelPath(rel)
-            if os.isFile(sf) then
-              val sha = sha256Hex(Files.readAllBytes(sf.toNIO))
-              pendingFiles += PendingFile(rel, sf, sha, isSecret = rel.startsWith("secrets/"))
-              if rel.startsWith("secrets/") then secretsRestoredCount += 1
-          }
-        }
+            extractedSecrets.foreach { rel =>
+              val sf = decStage / os.RelPath(rel)
+              if os.isFile(sf) then
+                val sha = sha256Hex(Files.readAllBytes(sf.toNIO))
+                val isSec = rel.startsWith("secrets/") || rel.startsWith("lt-secrets/")
+                pendingFiles += PendingFile(rel, sf, sha, isSecret = isSec)
+                if isSec then secretsRestoredCount += 1
+            }
 
         // 5. Inspect target dataRoot for idempotency and conflicts
         val toCreate = ListBuffer.empty[PendingFile]
@@ -420,14 +424,15 @@ object HostMigrationApply:
       val askUserDir = secretsDir / ".askuser"
       if os.isDir(askUserDir) then CredentialFileAcl.restrictDirectory(askUserDir.toNIO)
 
-      relPaths.filter(_.startsWith("secrets/")).foreach { rel =>
-        val p = decStage / os.RelPath(rel)
-        if os.isFile(p) then
-          CredentialFileAcl.restrict(p.toNIO)
-          if CredentialFileAcl.isWindows(CredentialFileAcl.currentOsName) && !CredentialFileAcl.windowsTight(p.toNIO) then
-            return Some(s"Staged secret failed Windows ACL tightening check: $rel")
+      relPaths.filter(_.startsWith("secrets/")).collectFirst {
+        case rel if {
+          val p = decStage / os.RelPath(rel)
+          if os.isFile(p) then
+            CredentialFileAcl.restrict(p.toNIO)
+            CredentialFileAcl.isWindows(CredentialFileAcl.currentOsName) && !CredentialFileAcl.windowsTight(p.toNIO)
+          else false
+        } => s"Staged secret failed Windows ACL tightening check: $rel"
       }
-      None
     catch case e: Exception => Some(s"Failed to tighten ACL on staged secrets: ${e.getMessage}")
 
   private def tightenDestSecretAcl(dataRoot: os.Path, dest: os.Path): Unit =

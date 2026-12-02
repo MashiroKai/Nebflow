@@ -65,7 +65,7 @@ private[gateway] object MigrationRoutes:
               )
             )
             val catsJson = previewOpt.map(_.categories.map(categoryJson)).getOrElse(Nil).asJson
-            val invJson = previewOpt.map(_.inventory).getOrElse(HostMigrationPack.DataRootInventory).map(inventoryJson).asJson
+            val invJson = previewOpt.map(_.inventory).getOrElse(HostMigrationPack.measureInventory(dataRoot)).map(inventoryJson).asJson
 
             Json.obj(
               "hostName" -> hostName.asJson,
@@ -209,17 +209,15 @@ private[gateway] object MigrationRoutes:
     }
 
   private def readSelfDeviceId(ctx: RestApiCtx, dataRoot: os.Path): Option[String] =
-    ctx.neblinkService.map(_.selfDeviceId).orElse {
-      val p = dataRoot / "device.json"
-      if !os.isFile(p) then None
-      else
-        try
-          io.circe.parser.parse(os.read(p)).toOption
-            .flatMap(_.hcursor.get[String]("deviceId").toOption)
-            .map(_.trim)
-            .filter(_.nonEmpty)
-        catch case _: Throwable => None
-    }
+    val p = dataRoot / "device.json"
+    if !os.isFile(p) then None
+    else
+      try
+        io.circe.parser.parse(os.read(p)).toOption
+          .flatMap(_.hcursor.get[String]("deviceId").toOption)
+          .map(_.trim)
+          .filter(_.nonEmpty)
+      catch case _: Throwable => None
 
   private def listClaimableProjects(dataRoot: os.Path, selfDeviceId: Option[String]): List[Json] =
     val projectsDir = dataRoot / "projects"
@@ -280,10 +278,13 @@ private[gateway] object MigrationRoutes:
   private def inventoryJson(e: HostMigrationPack.DataRootInventoryEntry): Json =
     Json.obj(
       "name" -> e.name.asJson,
+      "tier" -> e.tier.code.asJson,
       "included" -> e.included.asJson,
       "storageEngine" -> e.storageEngine.asJson,
       "snapshotMethod" -> e.snapshotMethod.asJson,
-      "reasonAndConsequence" -> e.reasonAndConsequence.asJson
+      "reasonAndConsequence" -> e.reasonAndConsequence.asJson,
+      "fileCount" -> e.fileCount.asJson,
+      "totalBytes" -> e.totalBytes.asJson
     )
 
 end MigrationRoutes
