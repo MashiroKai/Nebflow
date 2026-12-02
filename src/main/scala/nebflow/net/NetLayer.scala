@@ -48,6 +48,22 @@ object NetLayer:
   lazy val production: NetLayer =
     DefaultNetLayer(ProxyResolver.production(), ConnectionEventLog.current)
 
+  /**
+   * 阶段 1 裸层（2026-12-02 收编批）：恒直连（解析器恒 `None`）+ 无宿主事件
+   * （no-op sink）。腿未装配生产层时的缺省面——旧 `OutboundHttpClients`
+   * `directOrFallbackProxySelector` 生产行为的层内承接：部署 JVM 无
+   * `ProxySelector.setDefault` 且未开 `useSystemProxies` ⇒ 默认选择器恒 NO_PROXY，
+   * 旧直连臂在任何属性组合下都恒直连；本裸层的「解析器恒 None ⇒ 备腿缺席不切换」
+   * 形态与 NetLayerSpec 的「未配置对照」用例同形，行为逐字节一致。
+   * 单例共享安全：备腿缺席 ⇒ 回退状态机的状态对拨号行为零影响（激活与否都留主腿），
+   * 多个腿实例 / spec 共享不投毒。
+   */
+  lazy val directOnly: NetLayer = DefaultNetLayer(
+    new ProxyResolver:
+      def resolve: Option[ProxyEndpoint] = None,
+    ConnectionEventLog(() => System.currentTimeMillis(), _ => ())
+  )
+
 end NetLayer
 
 final case class DefaultNetLayer(

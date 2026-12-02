@@ -4,7 +4,7 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, parser}
-import nebflow.neblink.core.OutboundHttpClients
+import nebflow.neblink.core.Protocol
 import nebflow.shared.NebflowLogger
 
 import java.net.http.{HttpRequest, HttpResponse}
@@ -188,7 +188,7 @@ object LogtoIdentityReader:
     bearer: Option[String]
   ): IO[(Int, String)] =
     IO.interruptibleMany {
-      val client = OutboundHttpClients.client(OutboundHttpClients.Policy.Direct15s)
+      val client = nebflow.net.HttpFaces.httpClient(nebflow.net.HttpFaces.outboundDirect15s)
       val b = HttpRequest.newBuilder().uri(URI.create(url)).timeout(java.time.Duration.ofSeconds(15))
       body match
         case Some((payload, ct)) =>

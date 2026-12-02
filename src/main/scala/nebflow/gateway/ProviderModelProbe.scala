@@ -3,7 +3,7 @@ package nebflow.gateway
 
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.neblink.core.{OutboundHttpClients, *}
+import nebflow.neblink.core.*
 import nebflow.shared.LlmProtocol
 
 import java.util.concurrent.atomic.AtomicBoolean
@@ -115,7 +115,7 @@ private[gateway] object ProviderModelProbe:
         .header("Content-Type", "application/json")
         .POST(java.net.http.HttpRequest.BodyPublishers.ofString(requestBody(protocol, model).noSpaces))
       authHeaders(protocol, apiKey).foreach { case (k, v) => builder.header(k, v) }
-      val client = OutboundHttpClients.client(OutboundHttpClients.Policy.SystemProxy10s)
+      val client = nebflow.net.HttpFaces.httpClient(nebflow.net.HttpFaces.outboundSystemProxy10s)
       val response = client.send(builder.build(), java.net.http.HttpResponse.BodyHandlers.ofString())
       val latency = System.currentTimeMillis() - started
       val body = Option(response.body()).getOrElse("")
