@@ -1046,24 +1046,36 @@ export function renderSettings() {
   if (location.hostname !== '127.0.0.1' && location.hostname !== 'localhost') {
     const reuseSec = document.createElement('div');
     reuseSec.className = 'cfg-group';
+    reuseSec.dataset.panelGroup = 'local-accel';
     reuseSec.innerHTML = `
-      <div class="cfg-group-title">本机资源加速（回环端口）</div>
+      <div class="cfg-group-title">本机资源加速</div>
+      <div style="font-size:12px;color:var(--text-muted,#9ca3af);margin-bottom:8px;line-height:1.5;">
+        登记后，这台机器上的浏览器可以直接从本机 Stand 取界面文件，更快
+      </div>
       <div class="cfg-row" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-        <input id="local-reuse-port-input" type="number" min="1" max="65535" placeholder="默认 6138（留空不主动探测）" value="${getLocalReusePort()}" style="width:190px;" />
-        <button id="local-reuse-port-save" type="button" class="cfg-btn">保存并同步</button>
+        <input class="cfg-input" id="local-reuse-port-input" type="number" min="1" max="65535" placeholder="例如 6138（留空关闭）" value="${getLocalReusePort()}" style="width:190px;max-width:100%;" />
+        <button id="local-reuse-port-save" type="button" class="cfg-btn">登记端口</button>
+        <button id="local-reuse-port-clear" type="button" class="cfg-btn">清除</button>
         <span id="local-reuse-port-status" style="font-size:12px;color:var(--text-muted,#9ca3af);"></span>
       </div>
     `;
     content.appendChild(reuseSec);
     const inp = /** @type {HTMLInputElement|null} */ (reuseSec.querySelector('#local-reuse-port-input'));
     const btn = reuseSec.querySelector('#local-reuse-port-save');
+    const clearBtn = reuseSec.querySelector('#local-reuse-port-clear');
     const st = reuseSec.querySelector('#local-reuse-port-status');
     btn?.addEventListener('click', async () => {
       const saved = setLocalReusePort(inp?.value || '');
       if (inp) inp.value = saved;
-      if (st) st.textContent = saved ? `已登记端口 ${saved}，正在同步…` : '已清除手动登记端口';
+      if (st) st.textContent = saved ? `已登记端口 ${saved}，正在连接本机 Stand…` : '请输入有效端口号（1-65535）';
       await syncAssetConfigToSw();
-      if (st && saved) st.textContent = `已启用本机端口 ${saved} 资源复用`;
+      if (st && saved) st.textContent = `已启用本机端口 ${saved} 加速`;
+    });
+    clearBtn?.addEventListener('click', async () => {
+      setLocalReusePort('');
+      if (inp) inp.value = '';
+      if (st) st.textContent = '已清除登记端口';
+      await syncAssetConfigToSw();
     });
   }
   // Secrets entry count pill (secrets-ui-redesign, 2026-10-08): read/cached
