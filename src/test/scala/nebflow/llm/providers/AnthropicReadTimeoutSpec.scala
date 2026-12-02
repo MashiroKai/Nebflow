@@ -31,7 +31,7 @@ class AnthropicReadTimeoutSpec extends CatsEffectSuite:
       IO.delay {
         readTimeouts.add(request.options.readTimeout)
         val okJson = """{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"model":"claude-3-5-sonnet","stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}"""
-        if request.headers.exists(h => h.name.equalsIgnoreCase("accept") && h.value.contains("event-stream")) then
+        if request.body.toString.contains("\"stream\":true") then
           val sse = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
           Response(Right(fs2.Stream.emits(sse.getBytes("UTF-8")).covary[IO].asInstanceOf[Any]).asInstanceOf[T], StatusCode.Ok, "ok", Nil)
         else
