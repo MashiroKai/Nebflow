@@ -49,8 +49,10 @@ object NetLayer:
     DefaultNetLayer(ProxyResolver.production(), ConnectionEventLog.current)
 
   /**
-   * 阶段 1 裸层（2026-12-02 收编批）：恒直连（解析器恒 `None`）+ 无宿主事件
-   * （no-op sink）。腿未装配生产层时的缺省面——旧 `OutboundHttpClients`
+   * 阶段 1 裸层（2026-12-02 收编批）：恒直连（解析器恒 `None`）+ 事件面接**唯一宿主**
+   * （阶段 0b 观测收口：阶段 1 的 no-op sink 退役——`events` 即
+   * `ConnectionEventLog.current`，默认订阅者 = `nebflow.conn` 结构化日志，恒直连裸层下
+   * 事件面仍能出、诊断查询同面可见）。腿未装配生产层时的缺省面——旧 `OutboundHttpClients`
    * `directOrFallbackProxySelector` 生产行为的层内承接：部署 JVM 无
    * `ProxySelector.setDefault` 且未开 `useSystemProxies` ⇒ 默认选择器恒 NO_PROXY，
    * 旧直连臂在任何属性组合下都恒直连；本裸层的「解析器恒 None ⇒ 备腿缺席不切换」
@@ -61,7 +63,7 @@ object NetLayer:
   lazy val directOnly: NetLayer = DefaultNetLayer(
     new ProxyResolver:
       def resolve: Option[ProxyEndpoint] = None,
-    ConnectionEventLog(() => System.currentTimeMillis(), _ => ())
+    ConnectionEventLog.current
   )
 
 end NetLayer
@@ -118,14 +120,29 @@ final case class DefaultNetLayer(
         if !fb.isFallbackActive then (policy.legs.head, None) // 主腿健康：解析器零咨询
         else selectBackup(policy).getOrElse((policy.legs.head, None)) // 无可用备腿 ⇒ 留主腿
       IO {
-        selected._2.foreach { proxy =>
-          // 每次走备腿打一行（作者令：conn-event … detail=via-proxy）。
+        // 阶段 0b 观测收口：状态转移与代理解析缺席的结构化行（选腿行为零变更）。
+        if fb.consumeCooldownExpiry() then
+          // 冷却到期自动回直连的转移边（此前零可观测——恢复行只在直连在回退态内成功时发）。
           eventsLog.logEvent(
-            ConnectionEvent(
-              policy.name, "out", proxy.host, "-", -1, "retry", "proxy-failover", "via-proxy", -1L, -1L
-            )
+            ConnectionEvent(policy.name, "out", "-", "-", -1, "up", "direct-restored", "cooldown-elapsed", -1L, -1L)
           )
-        }
+        selected._2 match
+          case Some(proxy) =>
+            // 每次走备腿打一行（作者令：conn-event … detail=via-proxy）。
+            eventsLog.logEvent(
+              ConnectionEvent(
+                policy.name, "out", proxy.host, "-", -1, "retry", "proxy-failover", "via-proxy", -1L, -1L
+              )
+            )
+          case None if fb.isFallbackActive =>
+            // 回退态在册却没走成备腿 ⇒「想切切不走」可观测（代理解析缺席；选腿结果不变
+            // ＝留主腿）。风暴刷屏由宿主 60s 聚合窗承担。
+            eventsLog.logEvent(
+              ConnectionEvent(
+                policy.name, "out", "-", "-", -1, "retry", "proxy-failover", "no-proxy-resolved", -1L, -1L
+              )
+            )
+          case None => ()
         StreamPlan(policy, fb, selected._1, selected._2, logger)
       }
     }
@@ -142,6 +159,10 @@ final case class DefaultNetLayer(
     def recordSuccess(): IO[Unit] = IO {
       // 直连腿成功才清零（备腿成功不迁移状态：冷却到期自然回直连）。
       if viaProxy.isEmpty && fb.recordSuccess() then
+        // 阶段 0b：直连在回退态内成功 ⇒ 恢复转移行（与冷却到期恢复行同词，detail 分路）。
+        eventsLog.logEvent(
+          ConnectionEvent(policy.name, "out", "-", "-", -1, "up", "direct-restored", "direct-success", -1L, -1L)
+        )
         logger.info(s"[net-layer] channel=${policy.name} restored direct connect")
     }
 
@@ -151,6 +172,15 @@ final case class DefaultNetLayer(
         // proxyAvailable 在选腿时才核实（成功路径零解析器咨询）；这里只看「总闸开」。
         fb.recordFailure(err, proxyAvailable = proxyFallbackEnabled) match
           case Some(ev) =>
+            // 阶段 0b：状态机切换 ⇒ `conn-event down/proxy-failover`（streak/根因/冷却随行；
+            // peer 留 "-"——此刻不咨询解析器，解析结果由随后选腿拍的 via-proxy 行携带）。
+            eventsLog.logEvent(
+              ConnectionEvent(
+                policy.name, "out", "-", "-", -1, "down", "proxy-failover",
+                s"streak=${ev.streak} reason=${ev.reason} cooldownSec=${ev.cooldownSec}",
+                -1L, ev.cooldownSec * 1000L
+              )
+            )
             logger.warn(
               s"[net-layer] channel=${ev.channel} switched to proxy backup after ${ev.streak} consecutive " +
                 s"connect failures (reason=${ev.reason}, cooldownSec=${ev.cooldownSec})"
