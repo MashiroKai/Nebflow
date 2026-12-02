@@ -219,13 +219,13 @@ class DynamicToolLoadWireGrantSpec extends FunSuite:
     val verbs = nebflow.core.tools.BrowserVerbNames.All.toSet
     val aTools = anthropicBody(plan.wireTools).hcursor.downField("tools").focus.get.asArray.get
       .filter(t => verbs.contains(t.hcursor.get[String]("name").getOrElse("")))
-    assertEquals(aTools.size, 9)
+    assertEquals(aTools.size, 11)
     val aChars = aTools.map(t => t.noSpaces.length).sum
     val oTools = openaiBody(plan.wireTools).hcursor.downField("tools").focus.get.asArray.get
       .filter(t => verbs.contains(t.hcursor.downField("function").downField("name").as[String].getOrElse("")))
-    assertEquals(oTools.size, 9)
+    assertEquals(oTools.size, 11)
     val oChars = oTools.map(t => t.noSpaces.length).sum
-    println(s"[WG9] browser verbs wire chars: anthropic(full)=$aChars openai(sent)=$oChars avg=${oChars / 9}")
+    println(s"[WG9] browser verbs wire chars: anthropic(full)=$aChars openai(sent)=$oChars avg=${oChars / 11}")
     assert(aChars > 0 && oChars > 0)
 
 end DynamicToolLoadWireGrantSpec
