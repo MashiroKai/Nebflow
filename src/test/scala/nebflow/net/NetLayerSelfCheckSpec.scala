@@ -4,6 +4,7 @@ import munit.FunSuite
 
 import java.net.{InetSocketAddress, ServerSocket}
 import java.nio.charset.StandardCharsets
+
 import scala.concurrent.duration.*
 
 /**

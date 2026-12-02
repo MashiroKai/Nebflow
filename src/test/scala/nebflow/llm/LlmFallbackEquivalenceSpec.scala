@@ -8,6 +8,7 @@ import nebflow.shared.{ConnectionEvent, ConnectionEventLog, DirectProxyFallback}
 import java.net.{ConnectException, InetSocketAddress, Proxy, ProxySelector, SocketAddress, URI}
 import java.util.List as JList
 import java.util.concurrent.atomic.AtomicLong
+
 import scala.concurrent.duration.*
 
 /**

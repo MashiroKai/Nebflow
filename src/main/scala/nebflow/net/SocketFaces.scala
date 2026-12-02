@@ -1,6 +1,5 @@
 package nebflow.net
 
-// scalafix:off Disable
 /**
  * 裸套接字出站构造面（统一出站网络层 · 阶段 3 第二批收编，2026-12-02）。
  *

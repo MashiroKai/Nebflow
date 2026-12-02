@@ -9,6 +9,7 @@ import sttp.client4.{GenericRequest, Response, StreamBackend}
 import sttp.model.StatusCode
 
 import java.util.concurrent.ConcurrentLinkedQueue
+
 import scala.concurrent.duration.*
 
 /**

@@ -30,9 +30,8 @@
 - **代理语义不可被悄悄抹平**：P2P / LAN / 本机回环必须显式使用 `HttpProxyFace.Bypass` 或 `UrlProxyFace.NoProxy`；禁止把禁代理腿改为系统代理。
 - **观测词汇统一**：回退状态机切换与恢复事件必须复用阶段 0b 词汇写入 `ConnectionEventLog`（`down/proxy-failover`、`up/direct-restored` 含 `direct-success` 与 `cooldown-elapsed`、`retry/proxy-failover`）；`selfCheck` 探活不进 `HealthMonitor` 台账。
 
-## 4. 静态闸、AST 拦截与例外管理
+## 4. 静态闸与例外管理
 
-- **正则闸**：`scripts/check-outbound-net.mjs`（已接入 `npm run check:static` / `scripts/run-checks.mjs`）扫描 `src/main/scala`，豁免清单 `scripts/check-outbound-net.exemptions.json` **恒为空（`entries: []`）**，阶段 4 起禁止新增任何豁免。
-- **Scala AST / 符号级拦截**：`.scalafix.conf` 启用 `Disable` 规则（已接入 `sbt "scalafix --check"` / CI），在语义符号层拦截上述 JDK / sttp 连接构造；仅 `src/main/scala/nebflow/net/` 内对应实现文件通过 `// scalafix:off Disable` 显式划界。
+- **静态闸与别名追踪**：`scripts/check-outbound-net.mjs --strict-empty`（已接入 `npm run check:static` / `scripts/run-checks.mjs`）扫描 `src/main/scala`，对 JDK / sttp / 飞书 SDK 等出站连接构造及 Scala `import` 别名重命名绕过实施拦截；豁免清单 `scripts/check-outbound-net.exemptions.json` **恒为空（`entries: []`）**，阶段 4 起禁止新增任何豁免。
 - **包分层例外**：跨包反向边仅在 `scripts/layer-exemptions.json` 具名登记并附退役条件，遵循只减不增原则（`SharedBackend.instance` 退役后 `shared -> net` 已随同删条）。
 - **前端边界**：`src/main/resources/web/js/` 外链请求受 `StaticRoutes` CSP `connect-src`（`'self' http://127.0.0.1:* http://localhost:*` 及显式 CDN）约束，新增外部域请求须同步评估 CSP。

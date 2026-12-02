@@ -1,14 +1,11 @@
 package nebflow.net
 
-// scalafix:off Disable
 import cats.effect.IO
 import cats.effect.std.Dispatcher
-
 import sttp.capabilities.fs2.Fs2Streams
-import sttp.client4.SyncBackend
-import sttp.client4.StreamBackend
 import sttp.client4.httpclient.HttpClientSyncBackend
 import sttp.client4.httpclient.fs2.HttpClientFs2Backend
+import sttp.client4.{StreamBackend, SyncBackend}
 
 import java.net.http.{HttpClient, WebSocket}
 import java.time.Duration
