@@ -88,7 +88,8 @@ class ToolPhaseStuckAxisSpec extends CatsEffectSuite:
       Behaviors.receiveMessage[AgentCommand](cmd => record.update(_ :+ cmd).as(loop))
     loop
 
-  /** 起一个真实进程（前台长跑命令的进程本体）。
+  /**
+   * 起一个真实进程（前台长跑命令的进程本体）。
    *
    * C4 窄修（Gate F 批2 §五）：POSIX 臂经 `bash -c` 逐字保持；Windows 臂在调用位
    * 直派 argv 等价载体（无 bash、`nul` 替 `/dev/null`；python3/python/py 解析沿

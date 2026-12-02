@@ -33,6 +33,7 @@ final class DirectProxyFallback(
 ):
   private val consecutiveFailures = new AtomicInteger(0)
   private val fallbackUntilMs = new AtomicLong(0L)
+
   /**
    * 冷却到期转移闩（阶段 0b 观测收口，2026-12-02）：`isFallbackActive` 的到期 CAS
    * 把回退态翻回直连——这一转移此前零可观测（恢复行只在「直连在回退态内成功」时发）。
@@ -43,9 +44,11 @@ final class DirectProxyFallback(
 
   def currentFailureStreak: Int = consecutiveFailures.get()
 
-  /** 取走并清掉「冷却到期」转移标记（true 至多一次/次到期；纯观测，不动状态）。
-    * 观测缝：唯一定期消费者 = 统一网络层选腿拍（`nebflow.net.DefaultNetLayer`）；
-    * LlmProxyRouting 腿不消费 ⇒ 闩恒置不取，行为零变化。 */
+  /**
+   * 取走并清掉「冷却到期」转移标记（true 至多一次/次到期；纯观测，不动状态）。
+   * 观测缝：唯一定期消费者 = 统一网络层选腿拍（`nebflow.net.DefaultNetLayer`）；
+   * LlmProxyRouting 腿不消费 ⇒ 闩恒置不取，行为零变化。
+   */
   def consumeCooldownExpiry(): Boolean =
     val v = cooldownExpiryLatch
     cooldownExpiryLatch = false
@@ -96,10 +99,10 @@ object DirectProxyFallback:
     while cur != null && depth < 16 && !matched do
       cur match
         case _: HttpConnectTimeoutException => matched = true
-        case _: ConnectException            => matched = true
-        case _: NoRouteToHostException      => matched = true
-        case _: UnknownHostException        => matched = true
-        case _: TimeoutException            => matched = true
+        case _: ConnectException => matched = true
+        case _: NoRouteToHostException => matched = true
+        case _: UnknownHostException => matched = true
+        case _: TimeoutException => matched = true
         case st: SocketTimeoutException =>
           val msg = Option(st.getMessage).map(_.toLowerCase).getOrElse("")
           if msg.contains("connect") then matched = true

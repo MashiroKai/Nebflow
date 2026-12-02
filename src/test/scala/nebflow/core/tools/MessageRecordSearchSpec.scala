@@ -38,18 +38,20 @@ class MessageRecordSearchSpec extends FunSuite:
     finally nebflow.shared.PathUtil.setDataRoot(original)
 
   private def callQuery(q: String) =
-    MessageRecordSearchTool.call(JsonObject("query" -> Json.fromString(q), "limit" -> 5.asJson), ToolContext(projectRoot = os.pwd.toString)).unsafeRunSync()
+    MessageRecordSearchTool
+      .call(JsonObject("query" -> Json.fromString(q), "limit" -> 5.asJson), ToolContext(projectRoot = os.pwd.toString))
+      .unsafeRunSync()
 
   private def withProp[A](value: Option[String])(test: => A): A =
     val original = sys.props.get("nebflow.memoryRecall.toolPath")
     value match
       case Some(v) => sys.props("nebflow.memoryRecall.toolPath") = v
-      case None    => sys.props.remove("nebflow.memoryRecall.toolPath")
+      case None => sys.props.remove("nebflow.memoryRecall.toolPath")
     try test
     finally
       original match
         case Some(v) => sys.props("nebflow.memoryRecall.toolPath") = v
-        case None    => sys.props.remove("nebflow.memoryRecall.toolPath")
+        case None => sys.props.remove("nebflow.memoryRecall.toolPath")
 
   test("负控①：legacy systemprop 在场而脚本缺席 → 显式 stand-recall CLI not found（基点保留）") {
     withProp(Some("D:/nonexistent/stand-recall-nowhere")) {
@@ -89,10 +91,10 @@ class MessageRecordSearchSpec extends FunSuite:
           val res = callQuery("聚变堆")
           val out: String = res match
             case Right(v) => v
-            case Left(e)  => fail(s"应为 Right: ${e.message}")
+            case Left(e) => fail(s"应为 Right: ${e.message}")
           val json = io.circe.parser.parse(out) match
             case Right(j) => j
-            case Left(e)  => fail(s"JSON 解析失败: $e / $out")
+            case Left(e) => fail(s"JSON 解析失败: $e / $out")
           val arr = json.asArray.getOrElse(fail("必须是数组"))
           assert(arr.size >= 1)
           val keys = arr.head.asObject.get.keys.toVector

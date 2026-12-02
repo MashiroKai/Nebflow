@@ -76,9 +76,9 @@ object PreFirstByteRetryBackend:
    * 避免 suite 并发下的全局属性竞态（实测 propNow=None 的根因，2026-12-02）。
    */
   final case class RetryProfile(
-      hosts: Set[String],
-      maxRetries: Int,
-      backoffsMs: List[Long]
+    hosts: Set[String],
+    maxRetries: Int,
+    backoffsMs: List[Long]
   )
 
   /** StreamBackend[IO, Fs2Streams[IO]] 的实际 capability（send 的类型参数上界）。 */
@@ -86,9 +86,9 @@ object PreFirstByteRetryBackend:
 
   /** 包装后端：仅白名单 host 的请求进入重试面，其余逐字节直达底层后端。 */
   def retryingBackend(
-      under: StreamBackend[IO, Fs2Streams[IO]],
-      onRetry: RetryHook = noopHook,
-      profile: Option[RetryProfile] = None
+    under: StreamBackend[IO, Fs2Streams[IO]],
+    onRetry: RetryHook = noopHook,
+    profile: Option[RetryProfile] = None
   ): StreamBackend[IO, Fs2Streams[IO]] =
     val retryCounter = new AtomicLong(0)
     new StreamBackend[IO, Fs2Streams[IO]]:
@@ -109,26 +109,32 @@ object PreFirstByteRetryBackend:
     if seq.isEmpty then 0L else seq(math.min(attempt, seq.length - 1))
 
   private def retryLoop[T](
-      under: StreamBackend[IO, Fs2Streams[IO]],
-      request: GenericRequest[T, Cap],
-      attempt: Int,
-      retryCounter: AtomicLong,
-      onRetry: RetryHook,
-      profile: Option[RetryProfile]
+    under: StreamBackend[IO, Fs2Streams[IO]],
+    request: GenericRequest[T, Cap],
+    attempt: Int,
+    retryCounter: AtomicLong,
+    onRetry: RetryHook,
+    profile: Option[RetryProfile]
   ): IO[Response[T]] =
     under.send(request).handleErrorWith {
-      case err if attempt < profile.map(_.maxRetries).getOrElse(Defaults.LlmPreFirstByteRetryMaxRetries) && isPreFirstByteRetryable(err) =>
+      case err
+          if attempt < profile
+            .map(_.maxRetries)
+            .getOrElse(Defaults.LlmPreFirstByteRetryMaxRetries) && isPreFirstByteRetryable(err) =>
         val backoffMs = backoffFor(attempt, profile)
         val n = retryCounter.incrementAndGet()
         logger.warn(
           s"pre-first-byte retry #$n on ${request.uri.host} after send failure " +
             s"(${err.getClass.getSimpleName}: ${Option(err.getMessage).getOrElse("")}) — retrying in ${backoffMs}ms"
         )
-        IO(onRetry(n, err, backoffMs)) *> IO.sleep(backoffMs.millis) *> retryLoop(under, request, attempt + 1, retryCounter, onRetry, profile)
+        IO(onRetry(n, err, backoffMs)) *> IO
+          .sleep(backoffMs.millis) *> retryLoop(under, request, attempt + 1, retryCounter, onRetry, profile)
       case err =>
         if attempt > 0 then
           val n = retryCounter.incrementAndGet()
-          logger.warn(s"pre-first-byte retry exhausted after $n retries on ${request.uri.host}: ${err.getClass.getSimpleName}")
+          logger.warn(
+            s"pre-first-byte retry exhausted after $n retries on ${request.uri.host}: ${err.getClass.getSimpleName}"
+          )
         IO.raiseError(err)
     }
 end PreFirstByteRetryBackend

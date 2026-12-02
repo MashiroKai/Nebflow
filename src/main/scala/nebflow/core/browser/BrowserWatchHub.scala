@@ -30,6 +30,7 @@ private[nebflow] final class BrowserWatchHub:
   private val pumps = new ConcurrentHashMap[String, Pump]()
 
   private final class Pump(val session: String, wire: PumpWire):
+
     val stream: BrowserScreencast = new BrowserScreencast(
       (method, params) => wire.send(method, params),
       () => failAll(),
@@ -64,15 +65,19 @@ private[nebflow] final class BrowserWatchHub:
 
     private def nextId(): Int = synchronized { seq += 1; seq }
 
-    /** 泵帧扇出入口（CDP listener 线程内联；只做内存写）。帧字符串与
-      * `BrowserScreencast.take()` 的产出同型：`{"data":…,"metadata":…}`。 */
+    /**
+     * 泵帧扇出入口（CDP listener 线程内联；只做内存写）。帧字符串与
+     * `BrowserScreencast.take()` 的产出同型：`{"data":…,"metadata":…}`。
+     */
     private def fanOut(data: String, metadata: Json): Unit =
       val frame = Json.obj("data" -> data.asJson, "metadata" -> metadata).noSpaces
       val snapshot = synchronized(subs.values.toList)
       snapshot.foreach(_.push(frame))
 
-    /** 泵失败（终态）：在场订户全部标记失败。由 `BrowserScreencast.onFailure`
-      * 在 CDP listener / drain 线程触发，只做内存写。 */
+    /**
+     * 泵失败（终态）：在场订户全部标记失败。由 `BrowserScreencast.onFailure`
+     * 在 CDP listener / drain 线程触发，只做内存写。
+     */
     def failAll(): Unit =
       if failed.compareAndSet(false, true) then
         val snapshot = synchronized(subs.values.toList)
@@ -91,8 +96,10 @@ private[nebflow] final class BrowserWatchHub:
 
     private[BrowserWatchHub] def push(frame: String): Unit = latest.set(Some(frame))
 
-    /** 注册失败回调。若失败已先发生则立即补调（接管侧 `markFailed` 幂等、围观侧
-      * 回调同为幂等置位——补调安全；收窄「订阅成功→回调注册」窗口内的失败丢失）。 */
+    /**
+     * 注册失败回调。若失败已先发生则立即补调（接管侧 `markFailed` 幂等、围观侧
+     * 回调同为幂等置位——补调安全；收窄「订阅成功→回调注册」窗口内的失败丢失）。
+     */
     def setFailHandler(f: () => Unit): Unit = synchronized {
       onFail = f
       if failedFlag then f()

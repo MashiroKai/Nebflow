@@ -2443,7 +2443,11 @@ object Defaults:
 
   /** 首字节前重试次数上限（`-Dnebflow.llm.preFirstByteRetryMaxRetries`；1–2 次，缺省 2，>2 视为未配置）。 */
   def LlmPreFirstByteRetryMaxRetries: Int =
-    sys.props.get("nebflow.llm.preFirstByteRetryMaxRetries").flatMap(_.trim.toIntOption).filter(n => n >= 0 && n <= 2).getOrElse(2)
+    sys.props
+      .get("nebflow.llm.preFirstByteRetryMaxRetries")
+      .flatMap(_.trim.toIntOption)
+      .filter(n => n >= 0 && n <= 2)
+      .getOrElse(2)
 
   /** 首字节前重试短退避序列毫秒（`-Dnebflow.llm.preFirstByteRetryBackoffMs`，逗号分隔；缺省 1s／3s）。 */
   def LlmPreFirstByteRetryBackoffsMs: List[Long] =
@@ -2458,11 +2462,13 @@ object Defaults:
   def LlmDefaultHostMaxConcurrency: Map[String, Int] =
     sys.props.get("nebflow.llm.hostMaxConcurrency") match
       case Some(v) =>
-        v.split(',').flatMap { entry =>
-          entry.split(':') match
-            case Array(h, n) => n.trim.toIntOption.filter(_ > 0).map(h.trim.toLowerCase(java.util.Locale.ROOT) -> _)
-            case _ => None
-        }.toMap
+        v.split(',')
+          .flatMap { entry =>
+            entry.split(':') match
+              case Array(h, n) => n.trim.toIntOption.filter(_ > 0).map(h.trim.toLowerCase(java.util.Locale.ROOT) -> _)
+              case _ => None
+          }
+          .toMap
       case None => Map("sub.lrical.com" -> 2)
 end Defaults
 

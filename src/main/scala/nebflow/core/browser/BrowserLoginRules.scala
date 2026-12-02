@@ -24,7 +24,11 @@ object BrowserLoginRules:
     successSelector: Option[String]
   )
 
-  final case class Criteria(source: String, successUrl: Option[scala.util.matching.Regex], successSelector: Option[String])
+  final case class Criteria(
+    source: String,
+    successUrl: Option[scala.util.matching.Regex],
+    successSelector: Option[String]
+  )
 
   /** 判据求值读数：真实 URL（不脱敏——正则判据要看全 URL）＋页面状态＋selector 在场读数。 */
   final case class LoginProbe(url: String, state: String, selectorPresent: Option[Boolean])
@@ -39,7 +43,11 @@ object BrowserLoginRules:
       parsed match
         case None => Nil
         case Some(json) =>
-          json.hcursor.downField("rules").values.getOrElse(Vector.empty).toList
+          json.hcursor
+            .downField("rules")
+            .values
+            .getOrElse(Vector.empty)
+            .toList
             .flatMap(decodeRule)
 
   private def decodeRule(j: io.circe.Json): Option[LoginRule] =
@@ -75,9 +83,12 @@ object BrowserLoginRules:
     if successUrl.isDefined || successSelector.isDefined then
       successUrl match
         case Some(re) =>
-          scala.util.Try(new scala.util.matching.Regex(re)).toEither
+          scala.util
+            .Try(new scala.util.matching.Regex(re))
+            .toEither
             .map(r => Criteria("explicit", Some(r), successSelector))
-            .left.map(_ => s"success_url 不是合法正则：$re")
+            .left
+            .map(_ => s"success_url 不是合法正则：$re")
         case None => Right(Criteria("explicit", None, successSelector))
     else
       matchRule(url, rules) match
@@ -96,6 +107,6 @@ object BrowserLoginRules:
     else
       criteria.successSelector match
         case Some(_) => probe.selectorPresent.getOrElse(false)
-        case None    => probe.state == "OK"
+        case None => probe.state == "OK"
 
 end BrowserLoginRules

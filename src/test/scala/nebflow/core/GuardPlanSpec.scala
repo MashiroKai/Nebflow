@@ -18,7 +18,9 @@ import scala.jdk.CollectionConverters.*
 class GuardPlanSpec extends FunSuite:
 
   test("renderWindowsTaskXml: 非提权 + LogonTrigger + Repetition(120s) 四件齐") {
-    val xml = GuardPlan.renderWindowsTaskXml("-NoProfile -File \"C:\\i\\nebflow-watchdog.win.ps1\" -EngineHome \"C:\\h\" -Port 6138 -Launcher \"C:\\i\\stand.cmd\"")
+    val xml = GuardPlan.renderWindowsTaskXml(
+      "-NoProfile -File \"C:\\i\\nebflow-watchdog.win.ps1\" -EngineHome \"C:\\h\" -Port 6138 -Launcher \"C:\\i\\stand.cmd\""
+    )
     assert(xml.contains("<RunLevel>LeastPrivilege</RunLevel>")) // 显式非提权——自检面照得出
     assert(xml.contains("<LogonType>InteractiveToken</LogonType>"))
     assert(xml.contains("<LogonTrigger>"))

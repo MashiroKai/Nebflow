@@ -29,7 +29,7 @@ import scala.concurrent.duration.*
  *
  * ==零新增重依赖==
  * HTTP 走仓内 sttp，连接构造经统一出站网络层 `HttpFaces.sttpSync(sharedToolsSync)`
- *（与 LLM 腿工具同一层内 memoized 单例；阶段 3 第一批收编，构造参数逐字承接）；
+ * （与 LLM 腿工具同一层内 memoized 单例；阶段 3 第一批收编，构造参数逐字承接）；
  * 向量落盘用 circe + AtomicJson。零新库。
  */
 object EmbeddingService:

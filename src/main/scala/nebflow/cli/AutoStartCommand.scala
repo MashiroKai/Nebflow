@@ -8,6 +8,7 @@ object AutoStartCommand extends CliCommand:
   def name = "autostart"
   def description = "Enable or disable auto-start on boot"
   def subcommands = List(AutoStartEnable, AutoStartDisable, AutoStartStatus, AutoStartAuditSub)
+
   def examples =
     List("stand autostart enable", "stand autostart disable", "stand autostart status", "stand autostart audit")
 

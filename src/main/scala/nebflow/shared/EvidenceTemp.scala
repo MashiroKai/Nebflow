@@ -55,11 +55,11 @@ object EvidenceTemp:
         // 修复基点缺陷：失效命中（根被外部清走/身份不符）原实现直接产出 None，
         // 此后的 createBatch 恒「evidence root unavailable」——改为清缓存后重建。
         attrs.collect { case a if a.isDirectory && identityOf(root, a) == key => root } match
-          case Some(valid)    => Some(valid)
+          case Some(valid) => Some(valid)
           case None if create => ownedRoots.remove(tmp); createRoot()
-          case None           => None
+          case None => None
       case None if create => createRoot()
-      case None           => None
+      case None => None
     end match
   }
 

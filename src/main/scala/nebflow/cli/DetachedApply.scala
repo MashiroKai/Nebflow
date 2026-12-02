@@ -288,10 +288,10 @@ object DetachedApply:
   private def safePort(p: Int): Boolean = p > 0 && p < 65536
 
   /** 编码契约探针：true = 全文 ASCII（PS 5.1 对这类文件按任何 ANSI 代码页读都不会错）。 */
-  private[cli] def isPureAscii(s: String): Boolean = s.chars().allMatch(c => c <= 0x7F)
+  private[cli] def isPureAscii(s: String): Boolean = s.chars().allMatch(c => c <= 0x7f)
 
   /** UTF-8 BOM（PS 5.1 的 BOM 探测标记）。 */
-  private[cli] val Utf8Bom: Array[Byte] = Array(0xEF.toByte, 0xBB.toByte, 0xBF.toByte)
+  private[cli] val Utf8Bom: Array[Byte] = Array(0xef.toByte, 0xbb.toByte, 0xbf.toByte)
 
   /**
    * ps1 产物字节（编码契约单点，spec 直测）：纯 ASCII 原样 UTF-8（=ASCII）；带
@@ -307,7 +307,8 @@ object DetachedApply:
     IO.blocking {
       os.makeDir.all(logPath(plan.dataRoot) / os.up)
       os.write.append(logPath(plan.dataRoot), s"${isoNow()} apply: FATAL: $line\n")
-    }.attempt.void
+    }.attempt
+      .void
 
   private def writeScriptAndState(plan: Plan, isWindows: Boolean): IO[Either[String, os.Path]] =
     val dir = applyDir(plan.dataRoot)
@@ -690,7 +691,8 @@ object DetachedApply:
   def renderPowerShell(plan: Plan): String =
     val oldPidNote = plan.oldPid.map(p => s" oldPid=$p").getOrElse("")
     val tv = plan.targetVersion.map(v => s"""$$TargetVersion = '${ps(v)}'""").getOrElse("$TargetVersion = $null")
-    val rv = plan.rollbackVersion.map(v => s"""$$RollbackVersion = '${ps(v)}'""").getOrElse(s"$$RollbackVersion = $$null")
+    val rv =
+      plan.rollbackVersion.map(v => s"""$$RollbackVersion = '${ps(v)}'""").getOrElse(s"$$RollbackVersion = $$null")
     // 编码契约（编码事故批 2026-12-02）：本模板**只准 ASCII** —— PS 5.1 对无 BOM 文件按
     // ANSI 读，中文注释即语法错（12-02 01:10 第 71 行事故）。写点另有 BOM 兜底闸，但
     // 渲染面以纯 ASCII 为第一契约，注释一律英文。

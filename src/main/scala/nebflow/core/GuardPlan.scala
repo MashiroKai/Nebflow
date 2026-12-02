@@ -36,17 +36,23 @@ object GuardPlan:
   // ── v3 常量（ops/bin/nebflow-watchdog.sh:85-92 同值；语义照抄不另造曲线）────
   /** 调度节拍（schtasks Repetition Interval）。 */
   val ScheduleIntervalSec = 120
+
   /** 连续失败阈值 ⇒ 发现窗 ≈ 120s × 3 ≈ 6 分钟。 */
   val FailThreshold = 3
   val ProbeTimeoutSec = 10
+
   /** Stage1 限速：每小时最多 2 次拉起。 */
   val S1PerHour = 2
+
   /** 拉起失败冷却 6h（镜像 v3 S2_COOLDOWN=21600）。 */
   val CooldownSec = 21600
+
   /** 暂停旗标 TTL 2h。 */
   val PauseTtlSec = 7200
+
   /** 失聪鉴别日志新鲜窗 600s。 */
   val DeafLogFreshSecs = 600
+
   /** 防重叠锁陈旧阈值 45min（v3 LOCK_STALE）。 */
   val LockStaleSec = 2700
 
@@ -181,7 +187,13 @@ object GuardPlan:
    * 安装：脚本落位安装目录 → XML 落数据根 → `schtasks /create /f`。
    * 返回可读结果（成功行 / 失败原因），登记面（AutoStartService）拼进 OpResult。
    */
-  def install(scriptContent: String, installDir: os.Path, home: os.Path, port: Int, launcher: String): Either[String, String] =
+  def install(
+    scriptContent: String,
+    installDir: os.Path,
+    home: os.Path,
+    port: Int,
+    launcher: String
+  ): Either[String, String] =
     try
       val scriptPath = installDir / GuardScriptName
       os.write.over(scriptPath, scriptContent, createFolders = true)

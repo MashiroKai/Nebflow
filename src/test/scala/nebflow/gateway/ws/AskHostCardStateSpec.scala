@@ -33,7 +33,9 @@ class AskHostCardStateSpec extends FunSuite:
 
   test("timedOut: 等待窗耗尽 → 卡面翻超时文案的唯一触发态") {
     assertEquals(
-      WebSocketRoutes.askhostCardState(withTerminal(AskHostLedger.Terminal.TimedOut("TIMEOUT/NO-DECISION", "wait window elapsed"))),
+      WebSocketRoutes.askhostCardState(
+        withTerminal(AskHostLedger.Terminal.TimedOut("TIMEOUT/NO-DECISION", "wait window elapsed"))
+      ),
       "timedOut"
     )
   }

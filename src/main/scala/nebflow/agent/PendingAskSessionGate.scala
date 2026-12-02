@@ -68,8 +68,8 @@ object PendingAskSessionGate:
             .handleErrorWith(_ => IO.pure(None))
             .map {
               case Some(rec) if rec.cancelRequestedAt.isDefined => Some("cancel-tombstone")
-              case Some(_)                                      => None // 在册 persistent 座位，保守活
-              case None                                         => Some("not-found") // 查无此会话
+              case Some(_) => None // 在册 persistent 座位，保守活
+              case None => Some("not-found") // 查无此会话
             }
       }
 
@@ -81,7 +81,7 @@ object PendingAskSessionGate:
         case Some(status) if nebflow.core.project.NodeLifecycle.Terminal.contains(status) =>
           Some(s"flowmap-terminal(status=$status)")
         case Some(_) => None
-        case None    => Some("not-found")
+        case None => Some("not-found")
       }
 
 end PendingAskSessionGate

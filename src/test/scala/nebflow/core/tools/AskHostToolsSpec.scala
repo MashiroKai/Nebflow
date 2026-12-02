@@ -832,7 +832,9 @@ class AskHostToolsSpec extends CatsEffectSuite:
 
   // ── BU 按需围观入口批 · 支3（2026-12-02）：pendingTakeoverId（接入接管桥读数）──
 
-  test("pendingTakeoverId surfaces the in-flight takeover id by browser session; terminal and foreign sessions stay silent") {
+  test(
+    "pendingTakeoverId surfaces the in-flight takeover id by browser session; terminal and foreign sessions stay silent"
+  ) {
     val tmp = os.temp.dir()
     val previous = PathUtil.dataRoot
     PathUtil.setDataRoot(tmp)

@@ -2083,7 +2083,16 @@ object NeblinkClient:
       lastOutboundFailureAtMs = System.currentTimeMillis()
       connEventSink(
         nebflow.shared.ConnectionEvent(
-          "link-server", "out", hostShapeOf(url), "-", -1, "retry", bucket, pathShapeOf(url), -1L, -1L
+          "link-server",
+          "out",
+          hostShapeOf(url),
+          "-",
+          -1,
+          "retry",
+          bucket,
+          pathShapeOf(url),
+          -1L,
+          -1L
         )
       )
       // Single self-contained line (the 1-arg `warnSync`) so all fields form one
@@ -2112,7 +2121,16 @@ object NeblinkClient:
         if now - last < TransportRecoveredWindowMs then
           connEventSink(
             nebflow.shared.ConnectionEvent(
-              "link-server", "out", hostShapeOf(url), "-", -1, "up", "transport-recovered", "", 0L, -1L
+              "link-server",
+              "out",
+              hostShapeOf(url),
+              "-",
+              -1,
+              "up",
+              "transport-recovered",
+              "",
+              0L,
+              -1L
             )
           )
     catch case _: Throwable => ()
@@ -2127,7 +2145,9 @@ object NeblinkClient:
     e => nebflow.shared.ConnectionEventLog.current.logEvent(e)
 
   private[neblink] def setConnEventSink(s: nebflow.shared.ConnectionEvent => Unit): Unit = connEventSink = s
-  private[neblink] def resetConnEventSink(): Unit = connEventSink = e => nebflow.shared.ConnectionEventLog.current.logEvent(e)
+
+  private[neblink] def resetConnEventSink(): Unit =
+    connEventSink = e => nebflow.shared.ConnectionEventLog.current.logEvent(e)
 
   /** spec 缝：把「上次传输失败时刻」拨老（验证恢复行的超窗不发臂）。 */
   private[neblink] def ageLastOutboundFailureForSpec(ageMs: Long): Unit =

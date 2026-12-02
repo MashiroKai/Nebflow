@@ -23,6 +23,7 @@ class BrowserWatchHubSpec extends CatsEffectSuite:
     frameCallbacks: java.util.List[Json => Unit],
     acksFail: Boolean
   ):
+
     def wire: PumpWire = PumpWire(
       (method, params) =>
         if acksFail && method == "Page.screencastFrameAck" then throw new IllegalStateException("ack boom")
@@ -72,8 +73,14 @@ class BrowserWatchHubSpec extends CatsEffectSuite:
     assert(s1 ne s2)
     // 单帧经唯一回调扇出：两订户各得一份，互不消费。
     w1.frameCallbacks.get(0)(frameEvent(7, "abc"))
-    assertEquals(s1.take().map(j => io.circe.parser.parse(j).toOption.get.hcursor.get[String]("data").toOption.get), Some("abc"))
-    assertEquals(s2.take().map(j => io.circe.parser.parse(j).toOption.get.hcursor.get[String]("data").toOption.get), Some("abc"))
+    assertEquals(
+      s1.take().map(j => io.circe.parser.parse(j).toOption.get.hcursor.get[String]("data").toOption.get),
+      Some("abc")
+    )
+    assertEquals(
+      s2.take().map(j => io.circe.parser.parse(j).toOption.get.hcursor.get[String]("data").toOption.get),
+      Some("abc")
+    )
     assertEquals(s1.take(), None)
     assertEquals(s2.take(), None)
   }

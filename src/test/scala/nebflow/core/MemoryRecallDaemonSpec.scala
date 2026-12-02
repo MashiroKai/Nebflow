@@ -288,7 +288,7 @@ class MemoryRecallDaemonSpec extends CatsEffectSuite:
           sys.props("user.dir") = originalUserDir
           originalProp match
             case Some(v) => sys.props("nebflow.memoryRecall.toolPath") = v
-            case None    => sys.props.remove("nebflow.memoryRecall.toolPath")
+            case None => sys.props.remove("nebflow.memoryRecall.toolPath")
       }
     }
   }
@@ -313,7 +313,7 @@ class MemoryRecallDaemonSpec extends CatsEffectSuite:
           sys.props("user.dir") = originalUserDir
           originalProp match
             case Some(v) => sys.props("nebflow.memoryRecall.toolPath") = v
-            case None    => sys.props.remove("nebflow.memoryRecall.toolPath")
+            case None => sys.props.remove("nebflow.memoryRecall.toolPath")
       }
     }
   }

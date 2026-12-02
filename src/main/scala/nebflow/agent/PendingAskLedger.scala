@@ -126,9 +126,11 @@ class PendingAskLedger(
           )
       case None => IO.unit
 
-  /** db 闭单（追加决议事件行；两流都试——remove 不携带 kind，幂等命中即闭）。
-    * fix3618：closedBy/closeReason 参数化（缺省 = 原值「hub/slot-closed」逐字节不变；
-    * 清除面按语义带原因——requester-session-gone / root-withdrew / caller-withdrew）。 */
+  /**
+   * db 闭单（追加决议事件行；两流都试——remove 不携带 kind，幂等命中即闭）。
+   * fix3618：closedBy/closeReason 参数化（缺省 = 原值「hub/slot-closed」逐字节不变；
+   * 清除面按语义带原因——requester-session-gone / root-withdrew / caller-withdrew）。
+   */
   private def closeInDb(
     requestId: String,
     closedBy: String = "hub",
@@ -156,7 +158,9 @@ class PendingAskLedger(
   /** 只读：未闭条目查询（fix3618 清除面/撤回面的前置判定——文件面是权威镜像）。 */
   def findOpen(requestId: String): IO[Option[Entry]] =
     IO.blocking(synchronized(readEntries().find(_.requestId == requestId)))
-      .handleErrorWith(e => logger.warn(s"PendingAskLedger.findOpen failed requestId=$requestId: ${e.getMessage}").as(None))
+      .handleErrorWith(e =>
+        logger.warn(s"PendingAskLedger.findOpen failed requestId=$requestId: ${e.getMessage}").as(None)
+      )
 
   /**
    * fix3618 清除面：删一条持久条目（文件删行 + db 闭单，语义带原因）+ 一行审计
@@ -174,19 +178,20 @@ class PendingAskLedger(
             Some(entry)
           case None => None
       }
-    }.handleErrorWith(e => logger.warn(s"PendingAskLedger.withdraw failed requestId=$requestId: ${e.getMessage}").as(None))
-      .flatMap {
-        case Some(entry) =>
-          audit
-            .info(
-              s"event=ask-cleared requestId=$requestId kind=${entry.kind} rootSessionId=${entry.rootSessionId} " +
-                s"sourceSession=${entry.sourceSession} sourceAgent=${entry.sourceAgent} " +
-                s"reason=$closeReason closedBy=$closedBy"
-            )
-            .handleErrorWith(_ => IO.unit) *>
-            closeInDb(requestId, closedBy = closedBy, closeReason = closeReason).as(Some(entry))
-        case None => IO.pure(None)
-      }
+    }.handleErrorWith(e =>
+      logger.warn(s"PendingAskLedger.withdraw failed requestId=$requestId: ${e.getMessage}").as(None)
+    ).flatMap {
+      case Some(entry) =>
+        audit
+          .info(
+            s"event=ask-cleared requestId=$requestId kind=${entry.kind} rootSessionId=${entry.rootSessionId} " +
+              s"sourceSession=${entry.sourceSession} sourceAgent=${entry.sourceAgent} " +
+              s"reason=$closeReason closedBy=$closedBy"
+          )
+          .handleErrorWith(_ => IO.unit) *>
+          closeInDb(requestId, closedBy = closedBy, closeReason = closeReason).as(Some(entry))
+      case None => IO.pure(None)
+    }
 
   // ── 文件面（原子 tmp+rename，AskUserSecretSink.atomicWriteJson 先例）────────
   // 类内私有：path 是实例字段，读写必须随实例走（单例账本、测试临时根各一实例）。
@@ -325,9 +330,11 @@ class PendingAskLedger(
 
   // ── D-8 db 重水合执行腿 ─────────────────────────────────────────────────
 
-  /** db 面一次对账的动作单（handledIds = 已处置的 requestId 集——legacy 腿去重用；
-    * fix3618：cleared = 死请求方条目清除数——不再重装、db 已闭单；
-    * llm-silent-recovery 批：rehung = 存活请求方的 ask 重挂数——不关单、卡重建回 hub）。 */
+  /**
+   * db 面一次对账的动作单（handledIds = 已处置的 requestId 集——legacy 腿去重用；
+   * fix3618：cleared = 死请求方条目清除数——不再重装、db 已闭单；
+   * llm-silent-recovery 批：rehung = 存活请求方的 ask 重挂数——不关单、卡重建回 hub）。
+   */
   private final case class DbBootPlan(
     handledIds: Set[String],
     reinstalled: Int,
@@ -405,7 +412,7 @@ class PendingAskLedger(
                           s"reason=expired-orphan detail=$detail source=db-pending"
                       )
                       .handleErrorWith(_ => IO.unit)
-                    .as(row.requestId -> true)
+                      .as(row.requestId -> true)
                 case None =>
                   // 请求方存活/判据外 ⇒ 重新挂起（mayReinstallAsOrdinaryCard 同闸；
                   // hub sink 缺席 = 单留库不丢，同 permission 腿语义）。
@@ -441,7 +448,9 @@ class PendingAskLedger(
                             .as(row.requestId -> false)
                             .handleErrorWith(err =>
                               logger
-                                .warn(s"db pending ask rehang tell failed requestId=${row.requestId}: ${err.getMessage}")
+                                .warn(
+                                  s"db pending ask rehang tell failed requestId=${row.requestId}: ${err.getMessage}"
+                                )
                                 .as(row.requestId -> false)
                             )
                       case None =>
@@ -451,7 +460,7 @@ class PendingAskLedger(
                               s"requestId=${row.requestId}"
                           )
                           .as(row.requestId -> false)
-                }
+              }
             }
             // fix3618：重装腿按请求方死活分流——死（终态/查无）⇒ 清除；活 ⇒ 重装。
             // 逐行返回 (重装数, 清除数)，末尾合计进 DbBootPlan。
@@ -488,7 +497,10 @@ class PendingAskLedger(
                           None,
                           Some(
                             Json
-                              .obj("requestId" -> row.requestId.asJson, "expiredKind" -> "requester-session-gone".asJson)
+                              .obj(
+                                "requestId" -> row.requestId.asJson,
+                                "expiredKind" -> "requester-session-gone".asJson
+                              )
                           )
                         )
                       ).handleErrorWith(err =>
@@ -507,7 +519,7 @@ class PendingAskLedger(
                             s"detail=$detail source=db-pending"
                         )
                         .handleErrorWith(_ => IO.unit)
-                      .as((0, 1))
+                        .as((0, 1))
                   case None =>
                     // 请求方存活/判据外 ⇒ 现行重装语义逐字节保留。
                     reinstallSink match
@@ -527,31 +539,33 @@ class PendingAskLedger(
                           .as((0, 0))
                 }
             }
-            (askExpired.flatMap { askRows =>
-              val (closedIds, outcomes) = askRows.unzip
-              val closedN = outcomes.count(identity)
-              val rehungN = outcomes.size - closedN
-              reinstall.map { rows =>
-                val (ri, cl) = rows.unzip
-                (ri.sum, cl.sum, closedIds.toSet, closedN, rehungN)
-              }
-            }).flatMap { case (reinstalledN, clearedN, handledAskIds, closedN, rehungN) =>
-              logger
-                .info(
-                  s"db pending recovery (D-8): reinstalled=$reinstalledN permission card(s), " +
-                    s"cleared=$clearedN dead-requester card(s), ask-expired-closed=$closedN, ask-rehung=$rehungN"
-                )
-                .as(
-                  DbBootPlan(
-                    // 重挂的 ask 同入 handledIds——legacy 腿按 requestId 去重，不得双处置。
-                    plan.reinstall.map(_.requestId).toSet ++ handledAskIds,
-                    reinstalledN,
-                    closedN,
-                    clearedN,
-                    rehungN
+            (askExpired
+              .flatMap { askRows =>
+                val (closedIds, outcomes) = askRows.unzip
+                val closedN = outcomes.count(identity)
+                val rehungN = outcomes.size - closedN
+                reinstall.map { rows =>
+                  val (ri, cl) = rows.unzip
+                  (ri.sum, cl.sum, closedIds.toSet, closedN, rehungN)
+                }
+              })
+              .flatMap { case (reinstalledN, clearedN, handledAskIds, closedN, rehungN) =>
+                logger
+                  .info(
+                    s"db pending recovery (D-8): reinstalled=$reinstalledN permission card(s), " +
+                      s"cleared=$clearedN dead-requester card(s), ask-expired-closed=$closedN, ask-rehung=$rehungN"
                   )
-                )
-            }
+                  .as(
+                    DbBootPlan(
+                      // 重挂的 ask 同入 handledIds——legacy 腿按 requestId 去重，不得双处置。
+                      plan.reinstall.map(_.requestId).toSet ++ handledAskIds,
+                      reinstalledN,
+                      closedN,
+                      clearedN,
+                      rehungN
+                    )
+                  )
+              }
         }
 
   /**

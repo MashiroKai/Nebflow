@@ -5,7 +5,8 @@ import cats.syntax.all.*
 import munit.FunSuite
 import nebflow.shared.*
 
-/** bg-lifecycle 批 F1（spawn failed 根因 · 台账原子写竞态）：**改名／写盘验证**。
+/**
+ * bg-lifecycle 批 F1（spawn failed 根因 · 台账原子写竞态）：**改名／写盘验证**。
  *
  *  只读核实（icacls，2026-12-02，evidence/command.json probe-1143/1146）：
  *  `D:\stand-data\subagent-tasks` 与台账文件均为继承 admin `(F)` 全控、无 owner-only
@@ -55,22 +56,31 @@ class SubAgentTaskStoreMoveSpec extends FunSuite:
     val dir = store.baseDir
     val now = System.currentTimeMillis()
 
-    val started = store.beginRun(runningRow(now), "run-1", "move-root", nebflow.core.executor.ExecutorRegistry.DefaultId).unsafeRunSync()
+    val started = store
+      .beginRun(runningRow(now), "run-1", "move-root", nebflow.core.executor.ExecutorRegistry.DefaultId)
+      .unsafeRunSync()
     assert(started.isRight, s"beginRun rejected: ${started.swap.getOrElse("")}")
     val target = dir / s"$Parent.json"
     assert(os.exists(target), "ledger file must exist after first write")
     assert(tmpResidue(dir).isEmpty, s"tmp residue after cycle 1: ${tmpResidue(dir).map(_.last)}")
     assert(store.findByTaskId(Tid).unsafeRunSync().isDefined, "row must be readable back from the moved file")
 
-    val done = store.completeRun(Parent, Tid, "run-1", "interrupted", reason = Some("spec-rename-face"), notifyParent = false).unsafeRunSync()
+    val done = store
+      .completeRun(Parent, Tid, "run-1", "interrupted", reason = Some("spec-rename-face"), notifyParent = false)
+      .unsafeRunSync()
     assert(done.isRight, s"completeRun rejected: ${done.swap.getOrElse("")}")
     assert(tmpResidue(dir).isEmpty, s"tmp residue after cycle 2: ${tmpResidue(dir).map(_.last)}")
     // interrupted ⇒ pending-recovery（store 单点投影），读回验证 rename 后内容可用。
-    assert(store.findByTaskId(Tid).unsafeRunSync().exists(_.status == "pending-recovery"),
-      "row must read back with the projected status after the second rename")
+    assert(
+      store.findByTaskId(Tid).unsafeRunSync().exists(_.status == "pending-recovery"),
+      "row must read back with the projected status after the second rename"
+    )
 
   test("R2 rename is denied while a no-share-delete reader holds the target, and the same tmp lands after release"):
-    assume(IsWindows, "Windows-only: an open reader (no FILE_SHARE_DELETE) denies Files.move(REPLACE_EXISTING); POSIX rename succeeds with open readers")
+    assume(
+      IsWindows,
+      "Windows-only: an open reader (no FILE_SHARE_DELETE) denies Files.move(REPLACE_EXISTING); POSIX rename succeeds with open readers"
+    )
     val store = newStore()
     val dir = store.baseDir
     val target = dir / s"$Parent.json"
@@ -83,7 +93,7 @@ class SubAgentTaskStoreMoveSpec extends FunSuite:
     val denied =
       try
         // 读者把住目标（Windows FileChannel 读开不带 share-delete）⇒ 三连退避
-        //（50/150/450ms）耗尽后按设计原样重抛——绝不退化成非原子覆盖。
+        // （50/150/450ms）耗尽后按设计原样重抛——绝不退化成非原子覆盖。
         intercept[java.nio.file.AccessDeniedException] {
           SubAgentTaskStore.moveAtomicWithRetry(tmp, target.toNIO)
         }

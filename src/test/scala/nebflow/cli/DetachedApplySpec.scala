@@ -206,7 +206,7 @@ class DetachedApplySpec extends CatsEffectSuite:
     assertEquals(DetachedApply.ps1Bytes(ascii, isWindows = true).take(3).toList, "Lin".getBytes.toList)
     // 非 ASCII + Windows ⇒ 必带 UTF-8 BOM（EF BB BF）+ 内容 UTF-8
     val bommed = DetachedApply.ps1Bytes(cjk, isWindows = true)
-    assertEquals(bommed.take(3).toList, List(0xEF.toByte, 0xBB.toByte, 0xBF.toByte))
+    assertEquals(bommed.take(3).toList, List(0xef.toByte, 0xbb.toByte, 0xbf.toByte))
     assertEquals(
       new String(bommed.drop(3), java.nio.charset.StandardCharsets.UTF_8),
       cjk,
@@ -268,13 +268,17 @@ class DetachedApplySpec extends CatsEffectSuite:
       _ = assert(ps1.contains("stop --home $DataRoot"), "stop leg must pin --home explicitly")
       _ = assert(ps1.contains("start --home $DataRoot --port $Port"), "start leg must pin --home/--port explicitly")
       // XML 落盘是 UTF-16LE+BOM（schtasks 解析契约）；os.read 按 UTF-8 解必乱码——按 LE 解
-      xml = new String(os.read.bytes(p.dataRoot / "apply" / s"${p.winTask}.xml"), java.nio.charset.StandardCharsets.UTF_16LE)
+      xml = new String(
+        os.read.bytes(p.dataRoot / "apply" / s"${p.winTask}.xml"),
+        java.nio.charset.StandardCharsets.UTF_16LE
+      )
       _ = assert(xml.contains("<RunLevel>HighestAvailable</RunLevel>"), "task XML must run HighestAvailable")
     yield ()
     end for
   }
 
-  test("livePsParse real leg (Windows): rendered ps1 parses clean; a broken ps1 reports its line".tag(
+  test(
+    "livePsParse real leg (Windows): rendered ps1 parses clean; a broken ps1 reports its line".tag(
       munit.Tag("windows-real")
     )
   ) {
@@ -521,7 +525,8 @@ class DetachedApplySpec extends CatsEffectSuite:
   // ── launcher 解析 ────────────────────────────────────────────────────────
 
   test("resolveLauncher honours the STAND_LAUNCHER override before platform defaults") {
-    val got = nebflow.core.RestartHelper.resolveLauncher(Map("STAND_LAUNCHER" -> "/opt/x/stand"), "/home/u", isWindows = false)
+    val got =
+      nebflow.core.RestartHelper.resolveLauncher(Map("STAND_LAUNCHER" -> "/opt/x/stand"), "/home/u", isWindows = false)
     assertEquals(got, Some("/opt/x/stand"))
   }
 
@@ -543,7 +548,8 @@ class DetachedApplySpec extends CatsEffectSuite:
     // 负控：INSTALL_DIR 指向没有 launcher 的目录 ⇒ 不静默接受，继续落到平台缺省判定
     val empty = root / "no-launcher-here"
     os.makeDir.all(empty)
-    val fallback = nebflow.core.RestartHelper.resolveLauncher(Map("INSTALL_DIR" -> empty.toString), "/home/u", isWindows = false)
+    val fallback =
+      nebflow.core.RestartHelper.resolveLauncher(Map("INSTALL_DIR" -> empty.toString), "/home/u", isWindows = false)
     assert(!fallback.exists(_.startsWith(empty.toString)), s"空目录不得被当成安装根：$fallback")
 
     // STAND_LAUNCHER 仍然最优先（既有契约不被这条补丁改动）
@@ -606,10 +612,13 @@ class DetachedApplySpec extends CatsEffectSuite:
 
   test("decodeChildOutput: strict UTF-8 round-trips byte-exact; empty ⇒ empty; garbage never throws") {
     val text = "stand update ok — 中文版本 2026.12.01"
-    assertEquals(nebflow.shared.ChildProcOutput.decodeChildOutput(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)), text)
+    assertEquals(
+      nebflow.shared.ChildProcOutput.decodeChildOutput(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+      text
+    )
     assertEquals(nebflow.shared.ChildProcOutput.decodeChildOutput(Array.emptyByteArray), "")
     // 永不抛（ISO-8859-1 兜底腿）：任意非法字节序列都有答案
-    val _ = nebflow.shared.ChildProcOutput.decodeChildOutput(Array[Byte](0xFF.toByte, 0x81.toByte))
+    val _ = nebflow.shared.ChildProcOutput.decodeChildOutput(Array[Byte](0xff.toByte, 0x81.toByte))
   }
 
   test("liveRun: exit code is the sole authority — rc=0 with noisy output ⇒ Right") {
@@ -618,7 +627,7 @@ class DetachedApplySpec extends CatsEffectSuite:
       r <- DetachedApply.liveRun(cmd)
       _ = r match
         case Right(out) => assert(out.contains("ok"), out)
-        case Left(e)    => fail(s"rc=0 must be Right, got: $e")
+        case Left(e) => fail(s"rc=0 must be Right, got: $e")
     yield ()
   }
 

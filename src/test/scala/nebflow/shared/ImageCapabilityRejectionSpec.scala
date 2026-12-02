@@ -134,7 +134,9 @@ class ImageCapabilityRejectionSpec extends FunSuite:
     assert(!msg.contains("不支持图片"), s"普通 400 被误标成能力问题：\n$msg")
   }
 
-  test("#3565 R1: Connection reset / SocketException wrapped as Unknown with hadImage=true is transient, never vision rejection") {
+  test(
+    "#3565 R1: Connection reset / SocketException wrapped as Unknown with hadImage=true is transient, never vision rejection"
+  ) {
     val resetAttempt = FallbackAttempt(
       "IricalGemini",
       "gemini-4-neon",
