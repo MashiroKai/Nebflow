@@ -19,7 +19,11 @@ class ProxyResolverSpec extends FunSuite:
   test("解析链优先级：显式配置 > 环境变量 > 注册表；全无 ⇒ None（直连）") {
     val config = Some("http://10.0.0.1:8080")
     val env = Map("HTTPS_PROXY" -> "http://10.0.0.2:8080")
-    val registry: String => Option[String] = k => if k == "ProxyServer" then Some("10.0.0.3:8080") else None
+    // §2.6 收严后注册表腿要求 ProxyEnable=1 且 ProxyServer 在场（缺席 ⇒ 直连）。
+    val registry: String => Option[String] =
+      case "ProxyEnable" => Some("0x1")
+      case "ProxyServer" => Some("10.0.0.3:8080")
+      case _ => None
 
     assertEquals(
       ProxyResolver.resolveChain(config, env, registry),
@@ -65,7 +69,7 @@ class ProxyResolverSpec extends FunSuite:
     )
   }
 
-  test("注册表：ProxyServer 在场即可用；显式 ProxyEnable=0x0 才拒绝；ProxyServer 取 http= 段") {
+  test("注册表（§2.6 收严）：ProxyEnable=1 且 ProxyServer 在场才可用；0x0 拒绝；ProxyServer 取 http= 段") {
     val on: String => Option[String] =
       case "ProxyEnable" => Some("0x1")
       case "ProxyServer" => Some("127.0.0.1:7897")
@@ -130,6 +134,60 @@ class ProxyResolverSpec extends FunSuite:
     assertEquals(ProxyResolver.parseProxyAuthority("http://noport"), None, "缺端口 ⇒ None（代理无端口不可用）")
     assertEquals(ProxyResolver.parseProxyAuthority(""), None)
     assertEquals(ProxyResolver.parseProxyAuthority("not a url ://"), None)
+  }
+
+  // ===== §2.6 收严（net-layer-followups；作者裁定 2026-12-01 23:18：缺一项即不可用） =====
+
+  test("§2.6 收严：ProxyEnable 键缺席＋ProxyServer 在场 ⇒ 直连（旧宽松口径会误用残留配置——本支红转绿的收严点）") {
+    val staleResidue: String => Option[String] =
+      case "ProxyServer" => Some("127.0.0.1:7897") // ProxyEnable 缺席：老工具残留的常见台账
+      case _ => None
+    assertEquals(
+      ProxyResolver.resolveChain(None, Map.empty, staleResidue),
+      None,
+      "开关键缺席 ⇒ 系统代理可用性不明 ⇒ 不猜，直连"
+    )
+  }
+
+  test("§2.6 收严：ProxyServer 缺席（ProxyEnable=0x1 在场）⇒ 直连") {
+    val noServer: String => Option[String] =
+      case "ProxyEnable" => Some("0x1")
+      case _ => None
+    assertEquals(
+      ProxyResolver.resolveChain(None, Map.empty, noServer),
+      None,
+      "开关开了但没有服务器地址 ⇒ 直连"
+    )
+  }
+
+  test("§2.6 收严：AutoConfigURL 在场＝PAC 模式 ⇒ 备腿不可用（§2.7 不做脚本求值；enable+server 全在场也一样）") {
+    val pac: String => Option[String] =
+      case "AutoConfigURL" => Some("http://wpad/wpad.dat")
+      case "ProxyEnable"   => Some("0x1")
+      case "ProxyServer"   => Some("127.0.0.1:7897")
+      case _ => None
+    assertEquals(
+      ProxyResolver.resolveChain(None, Map.empty, pac),
+      None,
+      "PAC 模式静态代理不可判定 ⇒ 不猜，直连（如实上报落在诊断面，不在解析链）"
+    )
+  }
+
+  test("§2.6 正控：ProxyEnable=0x1（十六进制/十进制两式）＋ProxyServer 在场 ⇒ 可用") {
+    val hexOn: String => Option[String] =
+      case "ProxyEnable" => Some("0x1")
+      case "ProxyServer" => Some("10.9.9.9:3128")
+      case _ => None
+    assertEquals(ProxyResolver.resolveChain(None, Map.empty, hexOn), Some(ProxyEndpoint("10.9.9.9", 3128)))
+    val decOn: String => Option[String] =
+      case "ProxyEnable" => Some("1")
+      case "ProxyServer" => Some("10.9.9.9:3128")
+      case _ => None
+    assertEquals(
+      ProxyResolver.resolveChain(None, Map.empty, decOn),
+      Some(ProxyEndpoint("10.9.9.9", 3128)),
+      "十进制 1 同样认定开启"
+    )
   }
 
   // ===== 生产解析器的显式配置注入面（neblink-client-tuning，2026-12-01） =====

@@ -7,7 +7,10 @@
 // it separates ("sidebar", "main", "canvas"). Dragging pins FIXED pixel
 // widths directly on the column elements (flex: 0 0 <px>), so the rendered
 // width matches exactly what was dragged — no flex-grow sharing surprises.
-// Widths are persisted to localStorage and restored on load / canvas open.
+// The canvas column is the exception: its pin is the --canvas-width custom
+// property on documentElement (so it doesn't fight the CSS transition on
+// open/close), tracked by a canvasPinned user-intent flag. Widths are
+// persisted to localStorage and restored on load / canvas open.
 //
 // Resizer visibility is also managed here: a resizer shows only when BOTH
 // adjacent panels are visible (sidebar expanded / canvas open), updated via
@@ -45,6 +48,16 @@ const COL_EL = {
 };
 
 let initialized = false;
+
+// True when the canvas width is a USER-pinned value (dragged on the
+// main|canvas handle, or restored from a persisted drag on load). openCanvas
+// writes the default 50/50 split straight into --canvas-width without going
+// through pinWidth, so this flag — not the mere presence of the custom
+// property — is what distinguishes "user chose this width" from "system
+// computed the default". Consumers: saveWidths (persist user pins only) and
+// canvas.js's window-resize guard (skip the 50/50 recompute via
+// hasPinnedWidth).
+let canvasPinned = false;
 
 /** Initialize resizer handles. Idempotent — safe to call multiple times. */
 export function initColResizers() {
@@ -128,6 +141,7 @@ function pinWidth(name, px) {
     // Also clear any inline flex on canvas panel so CSS var takes effect
     const el = COL_EL[name]?.();
     if (el) el.style.flex = '';
+    canvasPinned = true;
     return;
   }
   const el = COL_EL[name]?.();
@@ -137,7 +151,10 @@ function pinWidth(name, px) {
 /** Remove a pinned width so the column uses its CSS default (flex:1 / fill). */
 function clearPin(name) {
   if (name === 'canvas') {
-    // Don't clear --canvas-width on close — closeCanvas handles it
+    // Don't clear --canvas-width on close — closeCanvas handles it. Only drop
+    // the user-pin FLAG so the resize guard in canvas.js re-arms (a resize
+    // may recompute the default split again after a reset).
+    canvasPinned = false;
     return;
   }
   const el = COL_EL[name]?.();
@@ -232,24 +249,54 @@ function bindResizer(handle) {
   });
 }
 
-/** Read a column's pinned width (px) from its inline flex shorthand, or null
- *  if not pinned. Parses the flex-basis token (e.g. "0 0 316px" → 316) rather
- *  than the rendered rect, so resizer negative-margin overlap can't skew it. */
+/** Read a column's pinned width (px), or null if not pinned.
+ *  Canvas: the pin lives in the --canvas-width custom property on
+ *  documentElement (pinWidth writes it there AND clears the panel's inline
+ *  flex, so the old inline-flex sniff never saw a dragged width — the bug
+ *  this module now answers through hasPinnedWidth). Everything else: the
+ *  inline flex shorthand. Parses the pinned token (e.g. "316px" → 316,
+ *  "0 0 316px" → 316) rather than the rendered rect, so resizer
+ *  negative-margin overlap can't skew it. */
 function pinnedWidth(name) {
+  if (name === 'canvas') {
+    const v = document.documentElement.style.getPropertyValue('--canvas-width');
+    const m = v && v.match(/([\d.]+)px\s*$/);
+    return m ? parseFloat(m[1]) : null;
+  }
   const el = COL_EL[name]?.();
   if (!el || !el.style.flex) return null;
   const m = el.style.flex.match(/([\d.]+)px\s*$/);
   return m ? parseFloat(m[1]) : null;
 }
 
-/** Persist current pinned widths. Main is never pinned (always flex:1),
- *  so only sidebar and canvas widths are saved. */
+/** Exported read-only queries for other modules (canvas.js's window-resize
+ *  guard; colResizer depends only on branding.js, so no import cycle).
+ *  hasPinnedWidth reports USER intent — true only for widths the user chose
+ *  (drag, or a persisted drag restored on load); a system-computed default
+ *  does not count. getPinnedWidth returns the pinned px value or null. */
+export function hasPinnedWidth(name) {
+  if (name === 'canvas') return canvasPinned;
+  const el = COL_EL[name]?.();
+  return !!el && !!el.style.flex;
+}
+
+export function getPinnedWidth(name) {
+  return pinnedWidth(name);
+}
+
+/** Persist current pinned widths. Main is never pinned (always flex:1), so
+ *  only sidebar and canvas widths are saved. The canvas width is persisted
+ *  only when it is a USER pin (canvasPinned): a system-computed default must
+ *  not masquerade as a dragged width — before reading the --canvas-width
+ *  property this function used to store nothing for the canvas at all
+ *  (pinnedWidth sniffed inline flex, which the canvas pin clears), so the
+ *  dragged width never survived a reload. */
 function saveWidths() {
   const canvasOpen = document.body.classList.contains('canvas-open');
   const data = {};
   const sb = pinnedWidth('sidebar');
   if (sb) data.sidebar = sb;
-  if (canvasOpen) {
+  if (canvasOpen && canvasPinned) {
     const c = pinnedWidth('canvas');
     if (c) data.canvas = c;
   }

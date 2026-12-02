@@ -522,24 +522,14 @@ object WeixinSidecarSupervisor:
       .find(l => l.nonEmpty && l.forall(_.isDigit))
       .flatMap(l => Try(l.toLong).toOption.filter(_ > 0))
 
-  /** Probe failures read as their safe direction — never a raise past the seam. */
-  private def livePortProbe: PortProbe = port =>
-    val s = new java.net.Socket()
-    try
-      s.connect(new java.net.InetSocketAddress("127.0.0.1", port), 1500)
-      true
-    catch case _: Exception => false
-    finally Try(s.close())
+  /** Probe failures read as their safe direction — never a raise past the seam.
+    * The connection constructions live in `nebflow/net/LoopbackProbes` (the
+    * outbound gate allows connection clients only inside the net layer —
+    * net-layer-followups, 2026-12-02: the loopback probe bodies moved there
+    * verbatim, behavior unchanged). */
+  private def livePortProbe: PortProbe = port => nebflow.net.LoopbackProbes.portListening(port)
 
-  private def liveHealthProbe: HealthProbe = port =>
-    val client = java.net.http.HttpClient.newHttpClient()
-    val req = java.net.http.HttpRequest
-      .newBuilder(java.net.URI.create(s"http://127.0.0.1:$port/healthz"))
-      .timeout(java.time.Duration.ofSeconds(2))
-      .GET()
-      .build()
-    val resp = client.send(req, java.net.http.HttpResponse.BodyHandlers.ofString())
-    resp.statusCode() / 100 == 2 && resp.body().contains("\"ok\":true")
+  private def liveHealthProbe: HealthProbe = port => nebflow.net.LoopbackProbes.healthzOk(port)
 
   val LiveDeps: Deps = Deps(livePortProbe, liveHealthProbe, liveSpawner, () => System.currentTimeMillis(), ms => Thread.sleep(ms))
 
