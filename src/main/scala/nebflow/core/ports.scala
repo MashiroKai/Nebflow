@@ -41,6 +41,12 @@ trait SessionStorePort:
    * 已有同签名成员，mixin 零改动满足；limit <= 0 = 自 offset 起全量。
    */
   def getUiMessages(sessionId: String, offset: Int, limit: Int): IO[(List[UiMessage], Int)]
+
+  def updateMcpCardUiMessage(
+    sessionId: String,
+    requestId: String,
+    updater: UiMessage.McpCard => UiMessage.McpCard
+  ): IO[Boolean] = IO.pure(false)
 end SessionStorePort
 
 /**

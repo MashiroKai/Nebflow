@@ -68,6 +68,7 @@ private[gateway] object WsSessionChatHandlers:
     "askUserAnswer" -> handleAskUserAnswer,
     "askUserCancel" -> handleAskUserCancel,
     "permissionAnswer" -> handlePermissionAnswer,
+    "mcpCardAction" -> handleMcpCardAction,
     "interrupt" -> handleInterrupt,
     "restartAgent" -> handleRestartAgent,
     "cancelAgent" -> handleCancelAgent,
@@ -171,6 +172,71 @@ private[gateway] object WsSessionChatHandlers:
       case _ => IO.unit
     end match
   end handleAskUserAnswer
+
+  private def handleMcpCardAction(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: io.circe.Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    import ctx.*
+    val json = parsedJson(text)
+    val hc = json.hcursor
+    (
+      hc.downField("requestId").as[String],
+      hc.downField("sessionId").as[String],
+      hc.downField("decision").as[String]
+    ) match
+      case (Right(requestId), Right(cardSessionId), Right(decision)) =>
+        // Never trust client-submitted diff; only read finalValues map.
+        val submittedValues = hc.downField("finalValues").as[Map[String, Json]].getOrElse(Map.empty)
+        sharedResources.mcpCardStore
+          .submitUserAction(requestId.trim, cardSessionId.trim, decision.trim, submittedValues)
+          .flatMap {
+            case Left(err) =>
+              wsSend(
+                Json.obj(
+                  "type" -> "mcpCardActionResult".asJson,
+                  "ok" -> false.asJson,
+                  "requestId" -> requestId.asJson,
+                  "sessionId" -> cardSessionId.asJson,
+                  "error" -> err.asJson
+                )
+              )
+            case Right(outcome) =>
+              val postRestartPersist =
+                if outcome.wasPostRestart then
+                  sessionStore.appendUiMessages(
+                    outcome.record.sessionId,
+                    List(
+                      UiMessage.System(
+                        s"卡片「${outcome.record.card.title}」已${if outcome.record.status == "confirmed" then "确认" else "取消"}：${outcome.resultText}"
+                      )
+                    )
+                  ) *> sessionStore.flushPendingUiWrites
+                else IO.unit
+              postRestartPersist *>
+                wsSend(
+                  Json.obj(
+                    "type" -> "mcpCardActionResult".asJson,
+                    "ok" -> true.asJson,
+                    "requestId" -> requestId.asJson,
+                    "sessionId" -> cardSessionId.asJson,
+                    "status" -> outcome.record.status.asJson,
+                    "resultSummary" -> outcome.resultText.asJson
+                  )
+                )
+          }
+      case _ =>
+        wsSend(
+          Json.obj(
+            "type" -> "mcpCardActionResult".asJson,
+            "ok" -> false.asJson,
+            "error" -> "Missing required fields: requestId, sessionId, decision".asJson
+          )
+        )
+    end match
+  end handleMcpCardAction
 
   /**
    * askuser-dragdrop 实施批（2026-10-19，批 #551）：答案侧**提交时终验**（设计稿

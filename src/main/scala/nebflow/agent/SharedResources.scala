@@ -195,6 +195,7 @@ case class SharedResources(
    * 同步构造（Ref.unsafe 先例）——存量测试构造零改动，节点无分配时不触碰。
    */
   pluginMcp: nebflow.core.plugin.PluginMcpManager = nebflow.core.plugin.PluginMcpManager.unsafe(),
+  mcpCardStore: nebflow.core.mcp.McpCardCoordinator = nebflow.core.mcp.McpCardStore.unsafe(),
   /**
    * 热重启优雅关停触发闸（hot-restart 批设计 §3.3）：HotRestart 编排器在三检查点
    * 全过后 complete 它，GatewayMain 的 waitForQuit 经 IO.race 收敛 → use 块完成 →

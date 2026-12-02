@@ -925,6 +925,15 @@ object GatewayMain extends IOApp:
                                   val hooksConfig = HooksConfigLoader.load(os.pwd)
                                   val hookEngine = HookEngine(hooksConfig)
                                   val voiceMutedRef: Ref[IO, Boolean] = Ref.unsafe(false)
+                                  val mcpCardWsHubRef = new java.util.concurrent.atomic.AtomicReference[Option[WsHub]](None)
+                                  val mcpCardEventSink = new nebflow.core.EventSink:
+                                    def broadcast(json: io.circe.Json): IO[Unit] =
+                                      mcpCardWsHubRef.get().fold(IO.unit)(_.broadcast(json))
+                                  nebflow.core.mcp.McpCardStore.create(
+                                    storageDir = Some((PathUtil.dataRoot / "mcp-cards").toNIO),
+                                    sessionStore = Some(sessionStore),
+                                    eventSink = Some(mcpCardEventSink)
+                                  ).flatMap { mcpCardStore =>
                                   val sharedResources = SharedResources(
                                     llm = handle,
                                     dispatcher = dispatcher,
@@ -964,7 +973,8 @@ object GatewayMain extends IOApp:
                                     ),
                                     sandboxConfig = sandboxCfg,
                                     executionCommitPort = executionAuthority,
-                                    subAgentTaskStore = protectedTaskStore
+                                    subAgentTaskStore = protectedTaskStore,
+                                    mcpCardStore = mcpCardStore
                                   )
                                   // kernel-spec 批（2026-11-19，K6）：统一内核的 usage
                                   // 落账点接上真实 store —— 辅助腿（插件分配 / 决策卡判官）
@@ -1019,6 +1029,7 @@ object GatewayMain extends IOApp:
                                   // （前向引用禁令：同块内 val 不得后引，故 wsHub 必须
                                   // 先于 hubSetup 出现；wsHub 无依赖，再三提前仍零副作用）。
                                   val wsHub = new WsHub()
+                                  mcpCardWsHubRef.set(Some(wsHub))
                                   // 进程级 ProcessRecorder（process-recorder 批 2026-11-01 F1，设计稿
                                   // docs/design/20261101_192000_process-recorder-design）：录制从
                                   // 「腿的行李」升格为「进程的基础设施」——挂 wsHub.registerListener
@@ -3265,7 +3276,7 @@ object GatewayMain extends IOApp:
                                                                         "mcpServers" -> mcpJson.asJson
                                                                       )
                                                                     )
-                                                                  }
+                                                                  } *> mcpCardStore.reconcileOnBoot
                                                               }
                                                               .handleErrorWith { e =>
                                                                 logger.warn(s"Background init failed: ${e.getMessage}")
@@ -3313,6 +3324,7 @@ object GatewayMain extends IOApp:
                                       } // end neblinkService
                                     } // end bridgeManager
                                   } // end main setup scope
+                                } // end mcpCardStore
                                 } // end fileLockMgr
                               } // end dispatcher.use
                             } // end fileTracker

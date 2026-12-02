@@ -472,7 +472,8 @@ class SessionStore(
         case k: UiMessage.AskUser => 512L * k.items.size
         case q: UiMessage.Ask => 2L * (q.question.length + q.answer.length)
         case p: UiMessage.AskPermission => 2L * (p.toolName.length + p.summary.length + p.input.length)
-        case s: UiMessage.System => 2L * s.content.length)
+        case s: UiMessage.System => 2L * s.content.length
+        case c: UiMessage.McpCard => 2L * (c.card.noSpaces.length + c.resultSummary.fold(0)(_.length)))
     }
   private val flushDelayMs: Long = 500L
 
@@ -2017,6 +2018,29 @@ class SessionStore(
           }
         }
       } *> scheduleFlush
+
+  override def updateMcpCardUiMessage(
+    sessionId: String,
+    requestId: String,
+    updater: UiMessage.McpCard => UiMessage.McpCard
+  ): IO[Boolean] =
+    getAppendSemaphore(sessionId).flatMap { sem =>
+      sem.permit.use { _ =>
+        loadUiMessages(sessionId).flatMap { existing =>
+          val idx = existing.lastIndexWhere {
+            case c: UiMessage.McpCard => c.requestId == requestId
+            case _ => false
+          }
+          if idx < 0 then IO.pure(false)
+          else
+            existing(idx) match
+              case cardMsg: UiMessage.McpCard =>
+                val updated = existing.updated(idx, updater(cardMsg))
+                updateUiCache(sessionId, updated, dirty = true).as(true)
+              case _ => IO.pure(false)
+        }
+      }
+    }.flatTap(changed => if changed then flushPendingUiWrites else IO.unit)
 
   /**
    * Backfill `durationMs`, `model`, and `timestamp` onto the last saved Ai message.

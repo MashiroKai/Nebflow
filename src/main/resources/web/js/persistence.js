@@ -16,6 +16,8 @@ import { dropDeviceMessageCache } from './fmDropboxCache.js';
 // 单向依赖、无环；`evict` 自带 L2/L5 降级（配额失败 ⇒ 本池清空重试 ⇒ 只读镜像）。
 import { evict as evictLocalStore } from './localStore.js';
 import { activeView } from './chatView.js';
+import { renderMcpCard } from './mcpCard.js';
+import { sendWs } from './ws.js';
 import { startWorklineDots } from './workline.js';
 import { t } from './i18n.js';
 import { renderMarkdownWithMath, escapeHtml, appendTextWithMentions, appendUserTextWithFences, smartScroll, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, esc, localizeToolLabel, localizeToolSummary, renderHighlightedContent, isBgAgentId, shouldFollowBottom, deviceTagHtml, extractOutputInner } from './utils.js';
@@ -974,6 +976,9 @@ export function restoreFromStorage(opts = {}) {
       // 生产者，同一行自动带时间（无需再改本处）。
       const askCopy = askUserQuestionText(m.items);
       if (askCopy) row.appendChild(createMsgFooterBadge(m.timestamp || 0, askCopy));
+    } else if (m.type === 'mcpCard') {
+      const cardMsg = { ...m, sessionId: m.sessionId || ownerSessionId || activeView?.sessionId || '' };
+      renderMcpCard(chat, cardMsg, { sendFn: sendWs, scrollToBottom: false });
     } else if (m.type === 'askPermission') {
       // Render as disabled permission prompt (will be replaced by interactive version if still pending)
       const row = document.createElement('div');
@@ -1526,6 +1531,9 @@ function buildHistoryRow(m, i, ctx) {
       // 逐字对齐（本函数与 restoreFromStorage 的历史形态必须一致）。
       const askCopy = askUserQuestionText(m.items);
       if (askCopy) row.appendChild(createMsgFooterBadge(m.timestamp || 0, askCopy));
+    } else if (m.type === 'mcpCard') {
+      const cardMsg = { ...m, sessionId: m.sessionId || ownerSessionId || activeView?.sessionId || '' };
+      renderMcpCard(fragment, cardMsg, { sendFn: sendWs, scrollToBottom: false });
     } else if (m.type === 'askPermission') {
       // Render as disabled permission prompt (will be replaced by interactive version if still pending)
       const row = document.createElement('div');
