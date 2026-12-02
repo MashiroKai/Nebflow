@@ -1843,6 +1843,10 @@ export default {
   'chat.cancel': 'Cancel',
   'chat.allow': 'Allow',
   'chat.deny': 'Deny',
+  // Desktop-write confirm card (cu-write-card batch 2026-12-02; sample approved):
+  // question derives per verb; allow button names the action class explicitly.
+  'chat.allowToolWrite': 'Allow this desktop {action}?',
+  'chat.allowExecute': 'Allow execution',
   // cardguard (author ruling 2026-09-17 · #687①): a tool result carrying the
   // card sentinel is no longer dumped through the <pre> fallback ⇒ it takes the
   // card path, and this placeholder when extraction fails (raw text never in DOM).
@@ -1881,6 +1885,23 @@ export default {
   'perm.detail.realdiff.title': 'Actual file diff (previewed at request time)',
   'perm.detail.realdiff.newFile': 'New file (all additions, {lines} lines)',
   'perm.detail.realdiff.unavailable': 'Actual file diff unavailable: ',
+  // Desktop-write card fact slots (cu-write-card batch): summary note / gate row /
+  // scope row / card-foot host-check note. Typed/keyed values never hit the card
+  // (engine actionSummary and the client fallback agree: counts only).
+  'perm.detail.write.summaryNote': 'Action summary (parameters credential-masked; sensitive values never shown)',
+  'perm.detail.write.gateLabel': 'Desktop write gate · per-action confirm',
+  'perm.detail.write.count': 'Attempt {n} of {limit} this session',
+  'perm.detail.write.action.type': 'typing',
+  'perm.detail.write.action.click': 'click',
+  'perm.detail.write.action.key': 'key press',
+  'perm.detail.write.action.scroll': 'scroll',
+  'perm.detail.write.action.focus': 'focus',
+  'perm.detail.write.timeoutNote': '{sec}s auto-deny if unresolved',
+  'perm.detail.write.hostNote': 'host-list targets are refused with no card',
+  'perm.detail.write.footNote': '⚠ Target windows are pre-checked against the host list; password-field / payment / system-settings targets never get a card — the action is refused and audited.',
+  'perm.detail.write.chars': '({n} chars · masked)',
+  'perm.detail.write.keys': '({n} keys · masked)',
+  'perm.detail.write.focusLine': 'currently focused control in the target window',
   'chat.permUpgradeAutoEdits': 'Allow and switch to auto-edits',
   'chat.permUpgradeAutoEditsDesc': 'Global mode becomes auto-edits: applies to every session and persists across restarts',
   'chat.permUpgradeAutoAll': 'Allow and switch to auto-all',

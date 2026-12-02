@@ -33,8 +33,23 @@ final class DirectProxyFallback(
 ):
   private val consecutiveFailures = new AtomicInteger(0)
   private val fallbackUntilMs = new AtomicLong(0L)
+  /**
+   * 冷却到期转移闩（阶段 0b 观测收口，2026-12-02）：`isFallbackActive` 的到期 CAS
+   * 把回退态翻回直连——这一转移此前零可观测（恢复行只在「直连在回退态内成功」时发）。
+   * CAS 成功置闩；层在选腿拍消费（[[consumeCooldownExpiry]]，消费型只回一次 true）。
+   * 纯观测闩：判定与清零语义一字不动，不读它行为零变化（LlmProxyRouting 腿不消费 ⇒ 恒置不消费）。
+   */
+  private var cooldownExpiryLatch: Boolean = false
 
   def currentFailureStreak: Int = consecutiveFailures.get()
+
+  /** 取走并清掉「冷却到期」转移标记（true 至多一次/次到期；纯观测，不动状态）。
+    * 观测缝：唯一定期消费者 = 统一网络层选腿拍（`nebflow.net.DefaultNetLayer`）；
+    * LlmProxyRouting 腿不消费 ⇒ 闩恒置不取，行为零变化。 */
+  def consumeCooldownExpiry(): Boolean =
+    val v = cooldownExpiryLatch
+    cooldownExpiryLatch = false
+    v
 
   def isFallbackActive: Boolean =
     if !enabledFn() then false
@@ -43,7 +58,7 @@ final class DirectProxyFallback(
       if until <= 0L then false
       else if clockMs() < until then true
       else
-        fallbackUntilMs.compareAndSet(until, 0L)
+        if fallbackUntilMs.compareAndSet(until, 0L) then cooldownExpiryLatch = true
         false
 
   /** Record a successful connection/request; returns true if it exited fallback mode. */

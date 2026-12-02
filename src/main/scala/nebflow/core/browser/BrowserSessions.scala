@@ -449,7 +449,7 @@ object BrowserSessions:
       "var okT=!t||b.indexOf(t)>=0;var okU=!u||location.href.indexOf(u)>=0;return okT&&okU;})(" +
       t + "," + u + ")"
 
-  private def stamp(): String =
+  private[browser] def stamp(): String =
     DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS").format(java.time.LocalDateTime.now)
 
   private[browser] def writePrivateScreenshot(file: Path, bytes: Array[Byte]): Unit =
@@ -461,7 +461,11 @@ object BrowserSessions:
     else Files.write(file, bytes)
     ()
 
-  /** browser_screenshot：PNG 落盘到 screenshots/<session>/，返回绝对路径（视觉判定请用 Read 打开）。 */
+  /**
+   * browser_screenshot：PNG 落盘到 stand-evidence 命名空间（manifest 契约＋7 天 TTL 可清扫），
+   * 返回绝对路径（视觉判定请用 Read 打开）。取证批次写入失败时兜底回旧 screenshots/<session>/
+   * 目录（browser-use home），如实降级、不让截图动词整体失败。
+   */
   def screenshot(name: String, fullPage: Boolean, home: Path = homeRoot()): String =
     val h = existing(name, home)
     val res = h.page.send(
@@ -470,11 +474,14 @@ object BrowserSessions:
       30.seconds
     )
     val data = res.hcursor.get[String]("data").getOrElse(throw new IllegalStateException("截图无数据"))
-    val dir = home.resolve("screenshots").resolve(name)
-    Files.createDirectories(dir)
-    val file = dir.resolve(stamp() + ".png")
-    writePrivateScreenshot(file, Base64.getDecoder.decode(data))
-    file.toAbsolutePath.toString
+    val bytes = Base64.getDecoder.decode(data)
+    Try(BrowserEvidence.evidencePng(name, bytes)).getOrElse {
+      val dir = home.resolve("screenshots").resolve(name)
+      Files.createDirectories(dir)
+      val file = dir.resolve(stamp() + ".png")
+      writePrivateScreenshot(file, bytes)
+      file
+    }.toAbsolutePath.toString
 
   /**
    * 文件快照：名字 → (大小, mtime)。按名字比较会漏掉「同名覆盖」的新下载（上次运行留下的同名文件），
@@ -511,7 +518,11 @@ object BrowserSessions:
       val before = listFiles(staging)
       clickAt(h, backendIdOf(h, ref))
       awaitDownload(staging, before, timeoutMs) match
-        case Some(p) => s"downloaded ${p.toAbsolutePath} (${Files.size(p)} bytes)"
+        case Some(p) =>
+          val base = s"downloaded ${p.toAbsolutePath} (${Files.size(p)} bytes)"
+          BrowserEvidence.evidenceCopy("download", p, p.getFileName.toString) match
+            case Some(ev) => s"$base\nevidence ${ev.toAbsolutePath}"
+            case None     => s"$base\nevidence copy failed"
         case None =>
           throw new IllegalStateException(downloadTimeoutMsg(timeoutMs))
     }
@@ -599,14 +610,20 @@ object BrowserSessions:
             case Some(p) =>
               val size = Files.size(p)
               val head = Try(new String(headBytes(p, 16), StandardCharsets.ISO_8859_1)).getOrElse("")
+              val (ev, evNote) =
+                BrowserEvidence.evidenceCopy("download", p, s"${item.id}-${p.getFileName.toString}") match
+                  case Some(e) => (Some(e.toAbsolutePath.toString), "")
+                  case None    => (None, "；evidence 副本失败")
               BrowserDownloadBatch.validate(size, head, item) match
                 case None =>
                   BrowserDownloadBatch.ItemRecord(
-                    idx, item.id, "-", "SUCCESS", s"attempt=$attempt", Some(p.toAbsolutePath.toString), size, attempt
+                    idx, item.id, "-", "SUCCESS", s"attempt=$attempt$evNote",
+                    Some(p.toAbsolutePath.toString), size, attempt, ev
                   )
                 case Some(reason) =>
                   BrowserDownloadBatch.ItemRecord(
-                    idx, item.id, "-", "INVALID_PDF", reason, Some(p.toAbsolutePath.toString), size, attempt
+                    idx, item.id, "-", "INVALID_PDF", s"$reason$evNote",
+                    Some(p.toAbsolutePath.toString), size, attempt, ev
                   )
             case None =>
               pageTerminal(name, h, item, idx, attempt, downloadTimeoutMsg(timeoutMs))
@@ -650,6 +667,69 @@ object BrowserSessions:
         Json.obj("session" -> name.asJson, "alive" -> false.asJson, "state" -> "DEAD".asJson).spaces2
       case Some(_) =>
         pageInfoJson(name, existing(name, home)).spaces2
+
+  // ── login-rules 接 daemon（BU P1：判定需登录即转人在环，登录回执后放行） ──────
+
+  /**
+   * 判据求值读数：真实 URL（正则判据要看全 URL，输出仍走脱敏的 pageInfoJson）＋页面状态
+   * ＋success selector 在场读数（非法 selector 一律 false——判据永不满足即超时如实上报）。
+   */
+  private def loginProbe(h: Handle, selector: Option[String]): BrowserLoginRules.LoginProbe =
+    val v = evalValue(h.page, PageStateJs).hcursor
+    val url = v.get[String]("url").getOrElse("")
+    val markers = v.get[List[String]]("markers").getOrElse(Nil)
+    val hasPassword = v.get[Boolean]("hasPassword").getOrElse(false)
+    val hasCaptcha = v.get[Boolean]("hasCaptcha").getOrElse(false)
+    val textLen = v.get[Int]("textLen").getOrElse(0)
+    val state = BrowserPolicy.classify(markers, textLen, hasPassword, url, hasCaptcha)
+    val selectorPresent = selector.map { sel =>
+      val expr =
+        "(function(){try{return !!document.querySelector(" + sel.asJson.noSpaces + ")}catch(e){return false}})()"
+      evalValue(h.page, expr).asBoolean.getOrElse(false)
+    }
+    BrowserLoginRules.LoginProbe(url, state, selectorPresent)
+
+  /**
+   * browser_login：login-rules 接 daemon 的人在环登录两段式（BU P1）。
+   * 判据优先序 seed 同：显式旗标 > <home>/config/login-rules.json 按主机正则 > 启发式。
+   * wait_ms=0 纯探测；>0 轮询至判据满足或预算用尽（封顶 30 秒）。登录永远由人在可见
+   * Chrome 窗口完成（本动词不填任何凭据）；返回 LOGIN_OK 即登录回执放行。
+   */
+  def login(
+    name: String,
+    url: Option[String],
+    successUrl: Option[String],
+    successSelector: Option[String],
+    waitMs: Long,
+    home: Path = homeRoot()
+  ): String = takeoverRegistry.withVerb(name) {
+    val h = ensure(name, home)
+    url.foreach(u => navigate(h, u))
+    val initial = loginProbe(h, None)
+    val criteria = BrowserLoginRules.criteriaFor(initial.url, successUrl, successSelector, BrowserLoginRules.loadRules(home.resolve("config"))) match
+      case Right(c) => c
+      case Left(msg) => throw new IllegalArgumentException(msg)
+    val budget = BrowserPolicy.clampLong(waitMs, 0L, BrowserPolicy.MaxWaitMs)
+    val deadline = System.currentTimeMillis + budget
+    var probe = loginProbe(h, criteria.successSelector)
+    var metNow = BrowserLoginRules.met(criteria, probe)
+    while !metNow && System.currentTimeMillis < deadline do
+      Thread.sleep(500)
+      probe = loginProbe(h, criteria.successSelector)
+      metNow = BrowserLoginRules.met(criteria, probe)
+    val phase = if metNow then "LOGIN_OK" else "LOGIN_ASSISTANCE_NEEDED"
+    val how =
+      if metNow then "登录判据已满足（登录回执）：任务放行。"
+      else "登录/验证码需人工完成：请人在可见 Chrome 窗口操作，然后再次调用本动词（可带 wait_ms 轮询）直至 phase=LOGIN_OK。"
+    Json.obj(
+      "phase" -> phase.asJson,
+      "source" -> criteria.source.asJson,
+      "url" -> BrowserPolicy.redactUrl(probe.url).asJson,
+      "state" -> probe.state.asJson,
+      "wait_ms" -> budget.asJson,
+      "how" -> how.asJson
+    ).spaces2
+  }
 
   /**
    * browser_close：优雅 Browser.close → 仅当 pid 仍是本会话记录的 Chrome 可执行文件时发 SIGTERM

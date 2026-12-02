@@ -1196,6 +1196,48 @@ object GatewayMain extends IOApp:
                                   // 未注册 = no-op，故 spec/CLI 场景零副作用。
                                   val nfCacheInvalidatorSetup: IO[Unit] =
                                     IO(nebflow.core.tools.NfCacheInvalidator.register(json => wsHub.broadcast(json)))
+                                  // 自启登记 boot 对账（宿主保护第一期②；防「蓝屏后回旧包」）：
+                                  // 纯读对账（登记指向的包 ≠ 在役包 → 告警 + 自动重登记为 launcher
+                                  // 形态；非产品/提权登录自启任务 → 告警）。只在 Windows 跑（查询面
+                                  // 是 schtasks/PowerShell）；失败只 WARN 不连坐 boot。登记已一致
+                                  // （launcher 形态或 jar=在役包）时零动作零日志噪音。
+                                  val autostartBootReconcile: IO[Unit] =
+                                    if nebflow.gateway.WindowsProcs.isWindows then
+                                      IO.blocking(nebflow.cli.AutoStartAudit.run()).attempt.flatMap {
+                                        case Right((findings, notes)) =>
+                                          val high = findings.filter(_.severity == "high")
+                                          notes.foreach(n => logger.warn(s"[boot 对账] $n"))
+                                          high.foreach(f => logger.warn(s"[boot 对账] ${f.taskName}: ${f.message}"))
+                                          // 自动重登记（apply 成功后自动重登记的落法）：产品登记是
+                                          // jar 形态且指向 ≠ 在役包 → 重写为 launcher 形态（winsort
+                                          // 永远最新）。只在确实失配时动手（幂等；launcher 形态永不触发）。
+                                          val mismatched =
+                                            high.exists(f => f.taskName == nebflow.core.RestartHelper.WinTaskName && f.message.contains("≠"))
+                                          if mismatched then
+                                            // 改写权闸门（12-02 实机事故驱动）：登记的 --home/--port
+                                            // 属于**本实例**才自动重登记；否则只告警（多实例机器上
+                                            // 同名产品登记属其它实例，演练/隔离实例改写它=劫持生产登记）。
+                                            if nebflow.core.AutoStartService.bootReconcileOwnsRegistration() then
+                                              // enable() 本身已是 IO.blocking（AutoStartService.enable 的定义），
+                                              // 再包一层 IO.blocking 会得到 IO[IO[OpResult]]——.attempt 后
+                                              // Right 臂拿到的是 IO[OpResult]（编译错即此）。直接 .attempt。
+                                              nebflow.core.AutoStartService.enable().attempt.flatMap {
+                                                case Right(res) if res.ok =>
+                                                  logger.warn(s"[boot 对账] 登记与在役包失配 — 已自动重登记（launcher 形态，永远最新包）: ${res.message}").void
+                                                case Right(_) => IO.unit
+                                                case Left(e) =>
+                                                  logger.warn(s"[boot 对账] 自动重登记失败（等人工 stand autostart enable）: ${Option(e.getMessage).getOrElse(e.toString)}").void
+                                              }
+                                            else
+                                              logger.warn(
+                                                s"[boot 对账] 产品登记与在役包失配，但登记的 --home/--port 不属于本实例" +
+                                                  s"（多实例机器上属其它实例或老形态）——不改写（改写权归该实例或人工 stand autostart enable）"
+                                              ).void
+                                          else IO.unit
+                                        case Left(e) =>
+                                          logger.warn(s"[boot 对账] failed: ${Option(e.getMessage).getOrElse(e.toString)}").void
+                                      }
+                                    else IO.unit
                                   // 重启孤儿对账 boot sweep（2026-10-22「Header 待答徽标僵尸态」批
                                   // 修复①）：清点 PendingAskLedger 里跨重启残留的挂起提问——
                                   // 重启后每条的等待方（deferred/发起会话 actor）都已随旧进程
@@ -1652,7 +1694,7 @@ object GatewayMain extends IOApp:
                                   // daemonService autoStart 块（构造序：dock 依赖
                                   // DaemonService 实例）。失败只 WARN 绝不阻塞启动的
                                   // 契约由 dock 腿逐字保持。
-                                  actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> succeedPortGate(
+                                  actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> succeedPortGate(
                                     cfg,
                                     sharedResources.healthMonitor
                                   ) *> {
@@ -2084,6 +2126,31 @@ object GatewayMain extends IOApp:
                                           netLayer = Some(nebflow.net.NetLayer.production)
                                         )(dispatcher)
                                         neblinkService.setRelayTunnel(relayTunnel)
+                                        // 阶段 0b 观测收口：一次诊断查询落日志（设计稿 §4.3「启动时打印
+                                        // 生效网络策略表」+ 任务书第 3 项）——生效腿表 + P2P 负缓存条目 +
+                                        // 最近回退事件，三类行同一观测流，扩既有 conn 面、不另起诊断入口。
+                                        // 启动拍腿表可能为空（层内策略在首拨登记），conn-summary 拍后读数即满。
+                                        dispatcher.unsafeRunAndForget(
+                                          IO {
+                                            val nowMs = System.currentTimeMillis()
+                                            val negcache = nebflow.core.tools.P2pReachability.current.entries.map {
+                                              case (dev, f) =>
+                                                nebflow.net.NetLayerDiagnostics.NegcacheFact(
+                                                  dev,
+                                                  f.addressKey,
+                                                  f.consecutive,
+                                                  math.max(0L, f.untilMs - nowMs)
+                                                )
+                                            }
+                                            val recent = nebflow.shared.ConnectionEventLog.current
+                                              .recentLines(128)
+                                              .filter(nebflow.net.NetLayerDiagnostics.isFallbackRow)
+                                              .takeRight(20)
+                                            nebflow.net.NetLayerDiagnostics
+                                              .report(nebflow.net.NetLayer.production.legFacts, negcache, recent)
+                                              .foreach(logger.info)
+                                          }
+                                        )
                                         // Baseline refresh (spec §5.2 startup entry): conversations +
                                         // per-conversation keyset pull + friends. Silently no-ops when
                                         // not logged in yet (FriendService catches upstream errors);

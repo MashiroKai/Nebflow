@@ -4,7 +4,8 @@ import cats.effect.IO
 import io.circe.parser.parse
 import nebflow.llm.imagegen.ImageGenTypes.*
 import nebflow.llm.imagegen.ImageGenTypes.ImageGenError as E
-import nebflow.shared.{Config, NebflowLogger, PathUtil, SharedBackend}
+import nebflow.net.HttpFaces
+import nebflow.shared.{Config, NebflowLogger, PathUtil}
 import sttp.client4.*
 
 import java.util.Base64
@@ -90,7 +91,9 @@ object ImageGenService:
 
   // ── 生成一击 ──────────────────────────────────────────────
 
-  /** 同步 HTTP 壳（SharedBackend 连接池），包进 IO.blocking 由调用方调度。 */
+  /** 同步 HTTP 壳（层内 sharedToolsSync memoized 单例——SharedBackend.instance 的
+    * 阶段 2 层内承接，构造参数逐字一致；首次 send 期构造，时序同改前），包进
+    * IO.blocking 由调用方调度。 */
   private def httpPostJson(
     resolved: ResolvedProvider,
     body: io.circe.Json
@@ -103,7 +106,7 @@ object ImageGenService:
       .body(body.noSpaces)
       .readTimeout(resolved.timeoutMs.millis)
     try
-      val response = request.send(SharedBackend.instance)
+      val response = request.send(HttpFaces.sttpSync(HttpFaces.sharedToolsSync))
       response.body match
         case Left(errBody) => Left(E.HttpStatus(resolved.name, response.code.code, errBody))
         case Right(text) =>
@@ -124,7 +127,7 @@ object ImageGenService:
         .get(uri"$url")
         .readTimeout(timeoutMs.millis)
         .response(asByteArrayAlways)
-        .send(SharedBackend.instance)
+        .send(HttpFaces.sttpSync(HttpFaces.sharedToolsSync))
       if response.code.isSuccess then Right(response.body)
       else Left(E.HttpStatus("download", response.code.code, s"image URL fetch failed for $url"))
     catch

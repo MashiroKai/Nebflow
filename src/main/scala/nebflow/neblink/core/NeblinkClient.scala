@@ -1585,10 +1585,14 @@ class NeblinkClient(
     params: JsonObject,
     timeout: scala.concurrent.duration.FiniteDuration = nebflow.shared.DefaultRelayTimeout
   ): IO[Either[String, String]] =
+    // B3（契约 2.16）：请求方声明「能解 relay_response 输出压缩」——server Box<RawValue>
+    // 原样回放（零 relay 改动），旧应答端忽略未知键回 raw（混版安全）。params 不可变
+    // ⇒ addDeclaration 返回新对象，调用方原值不动。总闸关 ⇒ 不声明。
+    val wireParams = RelayRespGzip.addDeclaration(params)
     val body = Json
       .obj(
         "action" -> action.asJson,
-        "params" -> params.asJson,
+        "params" -> wireParams.asJson,
         "projectRoot" -> System.getProperty("user.dir", ".").asJson
       )
       .noSpaces
@@ -1621,7 +1625,12 @@ class NeblinkClient(
             val output = json.hcursor.downField("output").as[String].getOrElse("")
             val error = json.hcursor.downField("error").as[String].getOrElse("")
             if error.nonEmpty then IO.pure(Left(error))
-            else IO.pure(Right(output))
+            else
+              // B3（契约 2.16）：标记形态 ⇒ 严格解码；任何解码失败＝协议错，整请求
+              // 报错（绝不投半截数据）。无标记 ⇒ 原样通过（旧应答端/未压缩合法面）。
+              RelayRespGzip.decode(output) match
+                case Right(text) => IO.pure(Right(text))
+                case Left(reason) => IO.pure(Left(s"relay_response output decode failed: $reason"))
           case Left(err) => IO.pure(Left(s"Decode error: ${err.getMessage}"))
       case Left(err) => IO.pure(Left(err))
     }

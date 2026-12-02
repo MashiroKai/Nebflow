@@ -1147,8 +1147,12 @@ final class NeblinkRelayTunnel(
     // Expand ~ to *this* device's user.home — must happen on the receiver so
     // the path resolves to the local filesystem (e.g. C:\Users\name on Windows),
     // not the sender's home directory.
-    val params = PathUtil.expandPathParams(
-      hc.downField("params").as[JsonObject].getOrElse(JsonObject.empty)
+    // B3（契约 2.16）：声明在读参处判一次；声明键随后从工具入参剥离（cwd/seatCwd
+    // 同款纪律——工具面只看到工具自己的参数）。旧引擎不剥离也无碍（工具忽略未知
+    // 键），且它永不发标记 ⇒ 四种混版组合全安全。
+    val respEncWanted = RelayRespGzip.declared(hc.downField("params").as[JsonObject].getOrElse(JsonObject.empty))
+    val params = RelayRespGzip.stripParam(
+      PathUtil.expandPathParams(hc.downField("params").as[JsonObject].getOrElse(JsonObject.empty))
     )
     val projectRoot =
       hc.downField("projectRoot").as[String].getOrElse(System.getProperty("user.dir", "."))
@@ -1230,10 +1234,16 @@ final class NeblinkRelayTunnel(
               }
             case None =>
               IO.pure(("", s"Unknown tool: $action"))
+      // B3（契约 2.16）：声明 ∧ error 空 ∧ 阈值/worth 全过 ⇒ output 走标记形态；
+      // 任一不过 ⇒ 原串。relay_response 帧形零变化（无新字段——server 端 exec 聚合
+      // 只重组 {output, error}，加字段必被丢，契约 §2.16 核实结论）；respEncWanted
+      // 显式保留读取以钉「无声明不压」语义（未声明时 encode 内部不走总闸之外的门，
+      // 这里用声明做第一道门，总闸在 RelayRespGzip.enabled）。
+      outputWire = if error.isEmpty && respEncWanted then RelayRespGzip.encode(output).getOrElse(output) else output
       resp = Json.obj(
         "type" -> "relay_response".asJson,
         "requestId" -> requestId.asJson,
-        "output" -> output.asJson,
+        "output" -> outputWire.asJson,
         "error" -> error.asJson
       )
       _ <- sendTextSerialized(ws, resp.noSpaces).handleErrorWith(e =>

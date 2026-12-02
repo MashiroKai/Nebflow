@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "change": "bu-p1-login-rules",
+  "mappings": [
+    {
+      "requirement": "BLR-REQ-001",
+      "scenario": "BLR-SCN-001",
+      "implementation": [
+        "src/main/scala/nebflow/core/browser/BrowserLoginRules.scala",
+        "src/main/scala/nebflow/core/browser/BrowserSessions.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/browser/BrowserLoginRulesSpec.scala", "name": "规则装载：合法文件解析；缺文件/坏 JSON → 空；坏 hostPattern 条目丢弃其余保留"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserLoginRulesSpec.scala", "name": "按主机匹配：第一条命中即用；不匹配与坏 URL → None"}
+      ]
+    },
+    {
+      "requirement": "BLR-REQ-002",
+      "scenario": "BLR-SCN-002",
+      "implementation": [
+        "src/main/scala/nebflow/core/browser/BrowserLoginRules.scala",
+        "src/main/scala/nebflow/core/browser/BrowserSessions.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/browser/BrowserLoginRulesSpec.scala", "name": "判据优先序：显式 > 规则 > 启发式；显式坏正则显式报错"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserLoginRulesSpec.scala", "name": "判据求值：url 正则命中即成；否则 selector 在场；启发式仅 state==OK"}
+      ]
+    },
+    {
+      "requirement": "BLR-REQ-003",
+      "scenario": "BLR-SCN-003",
+      "implementation": [
+        "src/main/scala/nebflow/core/tools/BrowserTools.scala",
+        "src/main/scala/nebflow/core/browser/BrowserSessions.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/browser/BrowserLoginRulesSpec.scala", "name": "注册面：browser_login 进 TOOL_MAP/白名单，可信身份；动词面十一名"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserVerbsSpec.scala", "name": "注册面：浏览器动词（现十一名）进 TOOL_MAP，eq 同实例，ALL_TOOLS 暴露 schema，均要求可信执行身份"}
+      ]
+    }
+  ]
+}

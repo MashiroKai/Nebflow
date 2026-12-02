@@ -203,7 +203,7 @@ object BrowserScreenshotTool extends BrowserVerbTool:
   override def name: String = Name
 
   override def description: String =
-    """Save a PNG screenshot of the session's current page under the browser-use data directory and return its absolute path. Open that file with Read to inspect it visually."""
+    """Save a PNG screenshot of the session's current page into a stand-evidence batch (manifest-tracked, TTL-swept after 7 days) and return its absolute path. Open that file with Read to inspect it visually."""
 
   override def inputSchema: JsonObject =
     schema("full_page" -> prop("boolean", "Capture beyond the viewport (default false)."))()
@@ -219,7 +219,7 @@ object BrowserDownloadTool extends BrowserVerbTool:
   override def name: String = Name
 
   override def description: String =
-    """Click the element `ref` (from the latest browser_snapshot) that triggers a file download, then wait for the completed file in the session's download staging folder. Returns the absolute path and byte size. Verify the size against the expected value before relying on the file. Budget `timeout_ms`, default and cap 120000."""
+    """Click the element `ref` (from the latest browser_snapshot) that triggers a file download, then wait for the completed file in the session's download staging folder. Returns the absolute path and byte size, plus the path of its stand-evidence reconciliation copy (manifest-tracked, TTL-swept after 7 days; the durable original stays in the download folder). Verify the size against the expected value before relying on the file. Budget `timeout_ms`, default and cap 120000."""
 
   override def inputSchema: JsonObject =
     schema(refProp, "timeout_ms" -> prop("integer", "Wait budget in ms (default and cap 120000)."))("ref")
@@ -241,7 +241,7 @@ object BrowserStateTool extends BrowserVerbTool:
   override def name: String = Name
 
   override def description: String =
-    """Health and login probe for a session (read-only). Returns JSON: alive, url (query redacted), title, state = OK | LOGIN | CAPTCHA | ANTIBOT, hasPassword, hasCaptcha, guardMarkers. state NONE = no such session; DEAD = registered but its browser has exited. On LOGIN or ANTIBOT stop and report to the user; do not work around it."""
+    """Health and login probe for a session (read-only). Returns JSON: alive, url (query redacted), title, state = OK | LOGIN | CAPTCHA | ANTIBOT, hasPassword, hasCaptcha, guardMarkers. state NONE = no such session; DEAD = registered but its browser has exited. On LOGIN use browser_login for the human-assisted login flow (login rules + receipt); on ANTIBOT stop and report to the user; do not work around it."""
 
   override def inputSchema: JsonObject = schema()()
 
@@ -256,7 +256,7 @@ object BrowserDownloadBatchTool extends BrowserVerbTool:
   override def name: String = Name
 
   override def description: String =
-    """Download a batch of files from the CURRENT page, driven by a manifest. Items are `{id, ref, expect_min_bytes?, expect_prefix?}`; `ref` MUST come from the LATEST browser_snapshot of this session (snapshot the page first — a manifest is a ref list; navigation invalidates refs, so multi-page tasks submit one batch per page). Each item clicks its ref, waits for the completed file and verifies it (0-byte refusals; size / content-prefix when expected). Progress is persisted per `batch_id`: re-run the same id to skip already-downloaded items (resume). Serial; LOGIN/ANTIBOT pages fail fast as NEEDS_LOGIN / BLOCKED_ANTIBOT and are never retried. Returns a reconciliation JSON: summary counts, per-item status/file/size, `complete`. Provide `manifest` (inline JSON array or {"items":[...]}) or `manifest_path` (absolute, or relative to the project root). `retries` 0-2 (default 0) applies to retryable failures only; `timeout_ms` per item (default and cap 120000)."""
+    """Download a batch of files from the CURRENT page, driven by a manifest. Items are `{id, ref, expect_min_bytes?, expect_prefix?}`; `ref` MUST come from the LATEST browser_snapshot of this session (snapshot the page first — a manifest is a ref list; navigation invalidates refs, so multi-page tasks submit one batch per page). Each item clicks its ref, waits for the completed file and verifies it (0-byte refusals; size / content-prefix when expected); every downloaded (or invalid) file also gets a stand-evidence reconciliation copy reported in the item's `evidence` field. Progress is persisted per `batch_id`: re-run the same id to skip already-downloaded items (resume). Serial; LOGIN/ANTIBOT pages fail fast as NEEDS_LOGIN / BLOCKED_ANTIBOT and are never retried. Returns a reconciliation JSON: summary counts, per-item status/file/size/evidence, `complete`. Provide `manifest` (inline JSON array or {"items":[...]}) or `manifest_path` (absolute, or relative to the project root). `retries` 0-2 (default 0) applies to retryable failures only; `timeout_ms` per item (default and cap 120000)."""
 
   override def inputSchema: JsonObject =
     schema(
@@ -310,6 +310,35 @@ object BrowserCloseTool extends BrowserVerbTool:
   override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     guarded(input, ctx) { s => BrowserSessions.close(s) }
 
+object BrowserLoginTool extends BrowserVerbTool:
+  val Name: String = "browser_login"
+  override def name: String = Name
+
+  override def description: String =
+    """Human-assisted login flow per login rules (detect + optional wait). Reads `<browser-use home>/config/login-rules.json` (shared with the seed browser-session skill): a per-host `hostPattern` regex picks a rule with `successUrl`/`successSelector`; explicit `success_url` / `success_selector` override rules; with neither, the heuristic is `state == OK`. With `url` it navigates first. Returns JSON with `phase`: `LOGIN_OK` (login receipt — criteria met, task may proceed) or `LOGIN_ASSISTANCE_NEEDED` (a human must complete the login/captcha in the visible Chrome window; call again — optionally with `wait_ms`, cap 30000 — until LOGIN_OK). This verb never fills credentials or types into password fields; the human types. `wait_ms=0` (default) is detect-only."""
+
+  override def inputSchema: JsonObject =
+    schema(
+      "url" -> prop("string", "Optional URL to navigate to first."),
+      "success_url" -> prop("string", "Explicit success URL regex (overrides per-host login rules)."),
+      "success_selector" -> prop("string", "Explicit success CSS selector (overrides per-host login rules)."),
+      "wait_ms" -> prop("integer", "Poll budget in ms (default 0 = detect only; cap 30000).")
+    )()
+
+  override def summarize(input: JsonObject): String =
+    s"browser_login(${sessionOf(input)})"
+
+  override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
+    guarded(input, ctx) { s =>
+      BrowserSessions.login(
+        s,
+        str(input, "url"),
+        str(input, "success_url"),
+        str(input, "success_selector"),
+        longOf(input, "wait_ms").getOrElse(0L)
+      )
+    }
+
 /** 插件分发的引擎工具实现登记（browser-use 插件挂载后可用；不进 builtins 默认面）。 */
 object BrowserPluginTools:
 
@@ -324,7 +353,8 @@ object BrowserPluginTools:
       BrowserDownloadTool,
       BrowserDownloadBatchTool,
       BrowserStateTool,
-      BrowserCloseTool
+      BrowserCloseTool,
+      BrowserLoginTool
     ).map(t => t.name -> t).toMap
 
 /** 九动词名单（单点）：插件白名单（PluginRegistry.EngineToolWhitelist）、挂载面与测试共用。 */
@@ -340,5 +370,6 @@ object BrowserVerbNames:
     BrowserDownloadTool.Name,
     BrowserDownloadBatchTool.Name,
     BrowserStateTool.Name,
-    BrowserCloseTool.Name
+    BrowserCloseTool.Name,
+    BrowserLoginTool.Name
   )

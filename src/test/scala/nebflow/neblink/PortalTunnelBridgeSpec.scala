@@ -234,7 +234,7 @@ class PortalTunnelBridgeSpec extends CatsEffectSuite:
           Vector("x-forwarded-for" -> "203.0.113.9", "content-type" -> "text/plain")
         )
       )
-      _ = bridge.enqueueFrame(BodyFrame(Rid, 0, more = false, "hello".getBytes(UTF_8)))
+      _ = bridge.enqueueFrame(BodyFrame(Rid, 0, more = false, enc = None, "hello".getBytes(UTF_8)))
       fiber <- bridge.run.start
       _ <- IO.sleep(1.seconds)
       _ = assert(
@@ -254,8 +254,8 @@ class PortalTunnelBridgeSpec extends CatsEffectSuite:
           Vector("x-forwarded-for" -> "203.0.113.9", "content-type" -> "text/plain")
         )
       )
-      bridge.enqueueFrame(BodyFrame(Rid, 0, more = true, "hel".getBytes(UTF_8)))
-      bridge.enqueueFrame(BodyFrame(Rid, 1, more = false, "lo".getBytes(UTF_8)))
+      bridge.enqueueFrame(BodyFrame(Rid, 0, more = true, enc = None, "hel".getBytes(UTF_8)))
+      bridge.enqueueFrame(BodyFrame(Rid, 1, more = false, enc = None, "lo".getBytes(UTF_8)))
       for
         ok <- waitUntil(5.seconds)(IO(bodyFrames(fake, Rid).size == 1))
         _ = assert(ok, s"echo incomplete; sent=${sentTexts(fake)}")
@@ -268,7 +268,7 @@ class PortalTunnelBridgeSpec extends CatsEffectSuite:
     withBridge(echoApp) { (bridge, fake, _) =>
       bridge.enqueueFrame(HttpRequest(Rid, "POST", "/api/echo", Vector("x-forwarded-for" -> "203.0.113.9")))
       // seq jumps 0 -> 2: the cycle must be dropped, NOT fed a spliced body.
-      bridge.enqueueFrame(BodyFrame(Rid, 2, more = false, "xx".getBytes(UTF_8)))
+      bridge.enqueueFrame(BodyFrame(Rid, 2, more = false, enc = None, "xx".getBytes(UTF_8)))
       for
         _ <- IO.sleep(300.millis)
         _ = assert(httpCycles(fake).isEmpty, s"dropped cycle must not answer; sent=${sentTexts(fake)}")

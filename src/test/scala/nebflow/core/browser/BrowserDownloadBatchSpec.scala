@@ -143,14 +143,14 @@ class BrowserDownloadBatchSpec extends FunSuite:
 
   // ── 7. 注册面 ──────────────────────────────────────────────────────
 
-  test("注册面：browser_download_batch 进 TOOL_MAP / ALL_TOOLS / 白名单，可信身份；动词面十名") {
+  test("注册面：browser_download_batch 进 TOOL_MAP / ALL_TOOLS / 白名单，可信身份；动词面十一名") {
     import nebflow.core.tools.*
     val n = BrowserDownloadBatchTool.Name
     assert(ToolRegistry.TOOL_MAP.contains(n))
     assert(ToolRegistry.TOOL_MAP(n).requiresTrustedExecutionIdentity)
     assert(ToolRegistry.ALL_TOOLS.exists(_.name == n))
     assert(nebflow.core.plugin.PluginRegistry.EngineToolWhitelist.contains(n))
-    assert(BrowserVerbNames.All.size == 10)
+    assert(BrowserVerbNames.All.size == 11)
     val schema = ToolRegistry.TOOL_MAP(n).inputSchema
     assert(schema("properties").flatMap(_.asObject).exists(p => p.contains("manifest") && p.contains("batch_id")))
   }

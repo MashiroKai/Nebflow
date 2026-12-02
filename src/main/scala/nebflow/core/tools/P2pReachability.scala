@@ -308,6 +308,50 @@ final class P2pReachability:
   /** F5：无路由候选压制账本（`suppressKey(endpoint)` → 到期时刻）。 */
   private val noRouteSuppress = new java.util.concurrent.ConcurrentHashMap[String, Long]()
 
+  // ---- 观测出线（阶段 0b 观测收口，2026-12-02）：台账转移 → conn-event 结构化行 ----
+  //
+  // 设计稿 §4.3「P2P 负缓存台账接进 conn-event」：记入（down）/命中旁路（retry）/
+  // 清账（up：可达证据 / 在线证据）三类转移各发一条 `conn-event layer=p2p …`。
+  // 纯观测：判据（键=deviceId×addressKey）、TTL（60s 滚动叠加）、失效条件一字不动；
+  // 风暴刷屏由宿主 ConnectionEventLog 的 60s 聚合窗承担。出口缝与
+  // NeblinkClient.connEventSink 同款（默认 = ConnectionEventLog 单例 → nebflow.conn
+  // 结构化日志；spec 注入记录桩保证确定性）。观测绝不外抛、绝不反噬调用方。
+
+  /** conn-event 出口缝（默认 = ConnectionEventLog 单例；spec 注入记录桩）。 */
+  @volatile private var eventSink: nebflow.shared.ConnectionEvent => Unit =
+    e => nebflow.shared.ConnectionEventLog.current.logEvent(e)
+
+  /** spec 缝：注入记录桩（保证确定性）；[[resetEventSink]] 恢复默认出口。 */
+  private[tools] def setEventSink(s: nebflow.shared.ConnectionEvent => Unit): Unit = eventSink = s
+
+  private[tools] def resetEventSink(): Unit =
+    eventSink = e => nebflow.shared.ConnectionEventLog.current.logEvent(e)
+
+  /** 台账转移 → 一条 conn-event（layer=p2p；观测面，吞异常——观测不能改变行为）。 */
+  private def emit(
+    deviceId: String,
+    event: String,
+    reason: String,
+    reasonDetail: String,
+    backoffMs: Long
+  ): Unit =
+    try
+      eventSink(
+        nebflow.shared.ConnectionEvent(
+          layer = "p2p",
+          dir = "out",
+          peer = deviceId,
+          linkId = deviceId.take(8),
+          attempt = -1,
+          event = event,
+          reason = reason,
+          reasonDetail = reasonDetail,
+          heldMs = -1L,
+          backoffMs = backoffMs
+        )
+      )
+    catch case _: Throwable => ()
+
   /** 负证据剩余窗口（ms）；`None` = 无负证据或已过期（\>0 才旁路）。 */
   def negativeRemainingMs(deviceId: String, addressKey: String, nowMs: Long): Option[Long] =
     Option(failures.get(deviceId)) match
@@ -342,9 +386,18 @@ final class P2pReachability:
         nowMs - f.lastProbeMs >= P2pProbePolicy.NegativeCacheReprobeIntervalMs
       case _ => false
 
-  /** 记一次旁路（读数面）。 */
-  def noteSkip(): Unit =
-    skipCount.incrementAndGet(); ()
+  /** 记一次旁路（读数面）。阶段 0b：命中旁路拍发 `conn-event retry/negative-cache`
+    * （剩余窗与「直接走 relay」随行——「选了哪条腿」的观测面）；调用方（决策单点
+    * `RemoteExecutor.resolveP2pEndpoint`）在 `shouldSkip` 判真后传本拍实读三样。 */
+  def noteSkip(deviceId: String, addressKey: String, remainingMs: Long): Unit =
+    skipCount.incrementAndGet()
+    emit(
+      deviceId,
+      event = "retry",
+      reason = "negative-cache",
+      reasonDetail = s"addr=$addressKey relay",
+      backoffMs = math.max(0L, remainingMs)
+    )
 
   /**
    * 记一次真实失败（exec 探测全败 / presence 真拨全败 / 连接级下发失败）；返回累计连续
@@ -367,6 +420,14 @@ final class P2pReachability:
             P2pReachability.Failure(nowMs, f.consecutive + 1, addressKey, nowMs + P2pProbePolicy.NegativeTtlBaseMs, nowMs)
           case _ =>
             P2pReachability.Failure(nowMs, 1, addressKey, nowMs + P2pProbePolicy.NegativeTtlBaseMs, nowMs)
+    )
+    // 阶段 0b 观测出线：记入/续期 ⇒ `conn-event down/negative-cache`（窗口=滚动基窗）。
+    emit(
+      deviceId,
+      event = "down",
+      reason = "negative-cache",
+      reasonDetail = s"addr=$addressKey n=${entry.consecutive}",
+      backoffMs = P2pProbePolicy.NegativeTtlBaseMs
     )
     entry.consecutive
 
@@ -463,10 +524,11 @@ final class P2pReachability:
 
   end probeConcurrently
 
-  /** 记一次成功（探测通 / 真实下发成功）：立刻清账。 */
+  /** 记一次成功（探测通 / 真实下发成功）：立刻清账。阶段 0b：确有负证据被清 ⇒
+    * `conn-event up/reachable`；无条目的常态成功零事件（不刷屏）。 */
   def noteSuccess(deviceId: String): Unit =
-    failures.remove(deviceId)
-    ()
+    if Option(failures.remove(deviceId)).isDefined then
+      emit(deviceId, event = "up", reason = "reachable", reasonDetail = "", backoffMs = -1L)
 
   /** 显式作废（配对变更、设备重连、手动刷新）。 */
   def invalidate(deviceId: String): Unit =
@@ -486,7 +548,10 @@ final class P2pReachability:
    */
   def interruptWithOnlineEvidence(deviceId: String): Boolean =
     val cleared = Option(failures.remove(deviceId)).isDefined
-    if cleared then interrupts.incrementAndGet()
+    if cleared then
+      interrupts.incrementAndGet()
+      // 阶段 0b 观测出线：确有清账 ⇒ `conn-event up/online-evidence`（可达证据压过失败证据）。
+      emit(deviceId, event = "up", reason = "online-evidence", reasonDetail = "", backoffMs = -1L)
     cleared
 
   /** 读数面：累计「确有清账」的打断次数（报告取数用；空打断不计）。 */
@@ -494,6 +559,14 @@ final class P2pReachability:
 
   /** 读数面（报告取数用）：当前负证据条目数 / 累计探测次数 / 累计旁路次数。 */
   def stats: (Int, Long, Long) = (failures.size, probeCount.get(), skipCount.get())
+
+  /**
+   * 读数面（阶段 0b 诊断查询）：当前负证据条目快照（deviceId → 条目原样）。
+   * 剩余窗由查询方按查询时刻对 `untilMs` 现算——快照不带时刻，不伪造读数。
+   */
+  def entries: List[(String, P2pReachability.Failure)] =
+    import scala.jdk.CollectionConverters.*
+    failures.asScala.view.map((k, v) => (k, v)).toList
 
   /** 记一次探测（供读数面；`RemoteExecutor` 每次真拨前调用）。 */
   def noteProbeAttempt(): Unit =

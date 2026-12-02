@@ -6,10 +6,10 @@ import cats.effect.std.Dispatcher
 import cats.syntax.all.*
 import nebflow.core.{LlmRuntime, LlmRuntimePort}
 import nebflow.llm.kernel.{KernelCallSites, LlmKernel}
+import nebflow.net.{HttpFaces, HttpProxyFace}
 import nebflow.shared.{NebflowLogger, *}
 import sttp.capabilities.fs2.Fs2Streams
 import sttp.client4.StreamBackend
-import sttp.client4.httpclient.fs2.HttpClientFs2Backend
 
 import scala.concurrent.duration.*
 
@@ -116,13 +116,17 @@ object LlmInterface extends LlmRuntime:
         )
       case None => IO.unit
 
-  /** 给 `HttpClient.Builder` 按需挂上 [[providerProxySelector]]（None ⇒ 原样返回）。 */
-  private def withProviderProxy(
-    b: java.net.http.HttpClient.Builder
-  ): java.net.http.HttpClient.Builder =
+  /**
+   * 阶段 2 收编（构造面进层，2026-12-02）：装配期读数 → 层内代理面映射。每次构造
+   * 期读取一次 [[providerProxySelector]]（per-attempt 每请求读、shared boot 期读——
+   * 与改前 `withProviderProxy` 的构造期读取逐字节一致）：选择器在场 ⇒ [[Selector]]
+   * 挂装；缺席 ⇒ [[JdkDefault]]（不调 `.proxy`，builder 缺省选择器，零行为变化）。
+   * 替代已退役的 `withProviderProxy`（旧出口随构造点一并退役，阶段 1 样式）。
+   */
+  private[llm] def providerProxyFace: HttpProxyFace =
     providerProxySelector match
-      case Some(sel) => b.proxy(sel)
-      case None => b
+      case Some(sel) => HttpProxyFace.Selector(sel)
+      case None      => HttpProxyFace.JdkDefault
 
   /**
    * 模型不可用时段闸（model-schedule-unavailable 批，2026-10-29 作者令 17:44）：
@@ -390,16 +394,23 @@ object LlmInterface extends LlmRuntime:
     if !Defaults.PerRequestTransport then IO.pure(None)
     else
       Dispatcher.parallel[IO].allocated.flatMap { case (dispatcher, releaseDispatcher) =>
-        val client = withProviderProxy(
-          java.net.http.HttpClient
-            .newBuilder()
-            .version(java.net.http.HttpClient.Version.HTTP_1_1)
-            .connectTimeout(java.time.Duration.ofSeconds(Defaults.LlmConnectTimeoutSec.toLong))
-        ).build()
+        // 阶段 2 收编（2026-12-02）：per-attempt client＋fs2 流 backend 的构造点进层
+        // （HttpFaces.sttpStream 每调用新建——独立 shutdownNow abort 原语的形态不变）；
+        // 代理选择器挂装经 providerProxyFace（装配期读数，同改前 withProviderProxy
+        // 的构造期读取）。abort/close 释放纪律留在腿（grant.client）。
+        val grant = HttpFaces.sttpStream(
+          HttpFaces.SttpStreamRequest(
+            name = "llm-attempt",
+            connectTimeout = Defaults.LlmConnectTimeoutSec.seconds,
+            proxyFace = providerProxyFace,
+            dispatcher = dispatcher
+          )
+        )
+        val client = grant.client
         // irical-gzip-retry 批（2026-12-02，A2）：per-attempt 后端同样套 host 级重试档案——
         // 生产流式路径走 attemptBackend（见 OpenAiAdapter/AnthropicAdapter），不包则白名单
         // host 的流式请求漏挂重试面。
-        val backend = PreFirstByteRetryBackend.retryingBackend(HttpClientFs2Backend.usingClient[IO](client, dispatcher))
+        val backend = PreFirstByteRetryBackend.retryingBackend(grant.backend)
         val abort = abortedRef.set(true) *> IO(abortHttpClient(client)).attempt.void
         val release =
           IO(abortHttpClient(client)).attempt.void *>
@@ -538,20 +549,26 @@ object LlmInterface extends LlmRuntime:
         Defaults.LlmDirectConnect,
         () => llmProxyFallback.isFallbackActive
       )
-      val httpClient = withProviderProxy(
-        java.net.http.HttpClient
-          .newBuilder()
-          .version(java.net.http.HttpClient.Version.HTTP_1_1)
-          // Hard-recovery §2.2 配套小修: bound TCP establishment — a half-open
-          // dial after a VPN switch must fail within 30s, not hang forever (the
-          // JDK default connect timeout is infinite).
-          .connectTimeout(java.time.Duration.ofSeconds(Defaults.LlmConnectTimeoutSec.toLong))
-      ).build()
+      // 阶段 2 收编（2026-12-02）：shared client＋fs2 流 backend 的构造点进层
+      // （HttpFaces.sttpStream，boot 期一次；version 钉 h1＝D1、connectTimeout 现读
+      // Defaults.LlmConnectTimeoutSec——Hard-recovery §2.2 配套小修：half-open dial
+      // 在 VPN 切换后必须 30s 内失败而不是无限挂起（JDK 缺省连接超时无限）、代理选择器
+      // 挂装经 providerProxyFace——三者的构造期读数语义与改前逐字节一致）。
+      // abort/close 释放纪律留在腿（grant.client）。
+      val grant = HttpFaces.sttpStream(
+        HttpFaces.SttpStreamRequest(
+          name = "llm-shared",
+          connectTimeout = Defaults.LlmConnectTimeoutSec.seconds,
+          proxyFace = providerProxyFace,
+          dispatcher = dispatcher
+        )
+      )
+      val httpClient = grant.client
       // irical-gzip-retry 批（2026-12-02，A2）：host 级首字节前短退避重试档案——同 host
       // 全部 provider 条目共享（缺省 sub.lrical.com），send 抛错（首字节前）且 err ∈
       // {对端断连族, 建连超时} 才重试（1s/3s ≤2 次）；send 返回后绝不重试。非白名单 host
       // 逐字节直达底层后端（零行为变化）。详见 PreFirstByteRetryBackend。
-      val backend = PreFirstByteRetryBackend.retryingBackend(HttpClientFs2Backend.usingClient[IO](httpClient, dispatcher))
+      val backend = PreFirstByteRetryBackend.retryingBackend(grant.backend)
       // Release is idempotent: both the graceful `.guarantee` path (server
       // stopped normally) and the JVM shutdown hook (Ctrl+C / SIGTERM) call
       // it, and either may win the race. The guard makes the second call a
