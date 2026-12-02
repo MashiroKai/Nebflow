@@ -1990,6 +1990,9 @@ export default {
   // the frontend timeout reconciliation (snapshot sweep / click fallback / history
   // annotation) — the card explicitly says NOT executed.
   'askUser.timeoutClosed': 'Timed out and closed — not executed',
+  // permission-card-timeout batch (2026-12-02): card stays clickable on timeout;
+  // only show a late-reply hint without invalidating buttons.
+  'askUser.timeoutLateReplyHint': 'Wait timed out — you can still reply and your answer will be delivered late',
   // Restart-orphan reconcile batch (2026-10-22): boot-sweep expiry terminal
   // state (PendingAskLedger.bootReconcile → askUserClosed{reason:"expired-orphan"}).
   'askUser.expiredOrphan': 'Question expired (engine restart, asker gone)',
