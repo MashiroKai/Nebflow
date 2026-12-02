@@ -745,6 +745,9 @@ export default {
   // interjections + disconnect banner texts.
   'ws.connBanner.reconnecting': 'Connection lost · reconnecting…',
   'ws.connBanner.pending': 'Connection lost · reconnecting… {n} message(s) waiting to send',
+  'ws.connBanner.offline': 'Offline · viewing cached content',
+  'ws.connBanner.offlinePending': 'Offline · {n} message(s) will send when online',
+  'sw.indexUpdatedPending': 'A new console version is available — refresh when your current task finishes',
   // Console single-instance batch (2026-10-27): takeover modal (takeoverModal.js);
   // four-fix batch (2026-10-29 author ruling): exit-face/re-enter retired (exit now
   // navigates to the website profile); retake loading + failure hint added.

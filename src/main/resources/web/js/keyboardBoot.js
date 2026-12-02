@@ -41,9 +41,9 @@ function visibleId(id) {
 
 /** @type {Array<{id:string,title:string,group:string,keywords:string[],sel:string,when:(()=>boolean)|null}>} */
 const COMMAND_DEFS = [
-  { id: 'panel.files', title: '切到文件面板', group: '面板', keywords: ['files', 'explorer', '文件'], sel: '#files-btn', when: null },
-  { id: 'panel.projects', title: '切到项目面板', group: '面板', keywords: ['project', '项目'], sel: '#projects-btn', when: null },
-  { id: 'panel.plugins', title: '切到插件面板', group: '面板', keywords: ['agents', 'plugin', '插件'], sel: '#agents-btn', when: null },
+  { id: 'panel.files', title: '切到文件面板', group: '面板', keywords: ['files', 'explorer', '文件'], sel: '#files-btn', when: () => visibleId('files-btn') },
+  { id: 'panel.projects', title: '切到项目面板', group: '面板', keywords: ['project', '项目'], sel: '#projects-btn', when: () => visibleId('projects-btn') },
+  { id: 'panel.plugins', title: '切到插件面板', group: '面板', keywords: ['agents', 'plugin', '插件'], sel: '#agents-btn', when: () => visibleId('agents-btn') },
   { id: 'panel.messages', title: '切到消息面板', group: '面板', keywords: ['messages', '消息', '会话'], sel: '#messages-btn', when: () => visibleId('messages-btn') },
   { id: 'panel.contacts', title: '切到联系人面板', group: '面板', keywords: ['contacts', '联系人'], sel: '#contacts-btn', when: () => visibleId('contacts-btn') },
   { id: 'sidebar.toggle', title: '收起 / 展开侧栏', group: '布局', keywords: ['sidebar', '侧栏'], sel: '#sidebar-toggle', when: null },
