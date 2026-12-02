@@ -242,9 +242,42 @@ body.mobile-layer .nf-lightbox .nf-lightbox-close { display: flex; }
 /* 滑动切图的进场档：无过渡瞬移到对侧 44px，摘类后由既有 200ms 过渡滑回中位
    （与淡入合成；prefers-reduced-motion 时既有规则已把 .nf-lightbox-img 过渡关掉）。 */
 .nf-lightbox-img.nf-gal-in-left,
-.nf-lightbox-img.nf-gal-in-right { transition: none; }
-.nf-lightbox-img.nf-gal-in-left { transform: translateX(-44px) scale(0.96); }
-.nf-lightbox-img.nf-gal-in-right { transform: translateX(44px) scale(0.96); }
+.nf-lightbox-img.nf-gal-in-right,
+.nf-lightbox-av.nf-gal-in-left,
+.nf-lightbox-av.nf-gal-in-right { transition: none; }
+.nf-lightbox-img.nf-gal-in-left,
+.nf-lightbox-av.nf-gal-in-left { transform: translateX(-44px) scale(0.96); }
+.nf-lightbox-img.nf-gal-in-right,
+.nf-lightbox-av.nf-gal-in-right { transform: translateX(44px) scale(0.96); }
+
+/* 桌面左右切换箭头（微信式居中浮层；手机层隐藏让位给手势滑动）。 */
+.nf-lightbox-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 3;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.45);
+  color: var(--ds-ink-inverse);
+  cursor: pointer;
+  opacity: 0.78;
+  transition: opacity 150ms ease, transform 150ms ease, background-color 150ms ease;
+}
+.nf-lightbox-nav.prev { left: 16px; }
+.nf-lightbox-nav.next { right: 16px; }
+.nf-lightbox-nav:hover:not(:disabled) { opacity: 1; background: rgb(0 0 0 / 0.65); transform: translateY(-50%) scale(1.06); }
+.nf-lightbox-nav:disabled { opacity: 0.22; cursor: default; }
+.nf-lightbox-nav:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+body.mobile-layer .nf-lightbox-nav { display: none; }
 
 /* 页码（组内 ≥2 才显示，js 控制）：底部居中胶囊，避开安全区。 */
 .nf-lightbox-pager {
