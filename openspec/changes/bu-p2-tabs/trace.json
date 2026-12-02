@@ -57,10 +57,10 @@
         "src/main/resources/seed/plugins/browser-use/plugin.json"
       ],
       "tests": [
-        {"path": "src/test/scala/nebflow/core/browser/BrowserTabPoolSpec.scala", "name": "注册面：browser_tabs_* 三名进 TOOL_MAP / ALL_TOOLS / 白名单，可信身份；动词面十四名"},
-        {"path": "src/test/scala/nebflow/core/browser/BrowserVerbsSpec.scala", "name": "注册面：浏览器动词（现十四名）进 TOOL_MAP，eq 同实例，ALL_TOOLS 暴露 schema，均要求可信执行身份"},
-        {"path": "src/test/scala/nebflow/core/browser/BrowserDownloadBatchSpec.scala", "name": "注册面：browser_download_batch 进 TOOL_MAP / ALL_TOOLS / 白名单，可信身份；动词面十四名"},
-        {"path": "src/test/scala/nebflow/core/browser/BrowserLoginRulesSpec.scala", "name": "注册面：browser_login 进 TOOL_MAP/白名单，可信身份；动词面十四名"}
+        {"path": "src/test/scala/nebflow/core/browser/BrowserTabPoolSpec.scala", "name": "注册面：browser_tabs_* 三名进 TOOL_MAP / ALL_TOOLS / 白名单，可信身份；动词面十六名"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserVerbsSpec.scala", "name": "注册面：浏览器动词（现十六名）进 TOOL_MAP，eq 同实例，ALL_TOOLS 暴露 schema，均要求可信执行身份"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserDownloadBatchSpec.scala", "name": "注册面：browser_download_batch 进 TOOL_MAP / ALL_TOOLS / 白名单，可信身份；动词面十六名"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserLoginRulesSpec.scala", "name": "注册面：browser_login 进 TOOL_MAP/白名单，可信身份；动词面十六名"}
       ]
     }
   ]
