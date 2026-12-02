@@ -1,11 +1,11 @@
 package nebflow.core.desktop
 
-import munit.FunSuite
 import cats.effect.IO
 import cats.syntax.all.*
+import munit.FunSuite
 
-import java.util.Base64
 import java.nio.charset.StandardCharsets
+import java.util.Base64
 
 /**
  * cu-windows-observe（2026-12-02）· Windows 观测腿契约。
