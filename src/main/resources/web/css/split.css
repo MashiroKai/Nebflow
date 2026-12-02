@@ -4673,7 +4673,7 @@ body.mobile-layer .canvas-viewer-safe-top:not(.canvas-monaco-container) {
 #canvas-content .canvas-viewer-safe-top:not(.canvas-monaco-container),
 #canvas-content .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer)) {
   padding-top: var(--cv-safe-top, calc(var(--capsule-h, 36px) + 16px));
-  scroll-padding-top: var(--cv-safe-top, calc(var(--capsule-h, 36px) + 16px));
+  scroll-padding-top: var(--cv-safe-top, 52px);
 }
 
 /* ── Canvas 正文顶部安全区 · 面板型正文（统一布局层，canvas-overlap-fix 批
