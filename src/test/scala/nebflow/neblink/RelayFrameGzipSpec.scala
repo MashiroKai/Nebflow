@@ -145,7 +145,7 @@ class RelayFrameGzipSpec extends CatsEffectSuite:
       ), None)
     )
     val chunk = randomLetters(PortalTunnelBridge.BodyChunkBytes) // 256KiB 切片形态
-    val bodyFrame = PortalWireCodec.encode(BodyFrame(Rid, 0, more = true, chunk))
+    val bodyFrame = PortalWireCodec.encode(BodyFrame(Rid, 0, more = true, enc = None, chunk))
     for (name, text) <- List(("relay_request", relayReq), ("body_frame", bodyFrame)) do
       PortalWireCodec.decode(text) match
         case Right(frame) =>
