@@ -61,6 +61,43 @@ export function requestBrowserTakeover(correlationId) {
   }
 }
 
+// ── BU 按需围观入口批 · 支4（2026-12-02）：Pop 卡状态行订阅单点 ─────────────
+// 卡面状态行（等待中/已超时）的唯一真相 = 引擎账本（askhostState 查询 →
+// askhostStateResult 回执）。引擎不推送超时（core → gateway 反向分层边不造），
+// 翻面时机由前端补：①订阅即查一次；②页面可见期每 60s 轻轮询一次（隐藏页零查询）。
+// 一个连接只挂一个 onMessage，按 correlationId 分发到注册回调；无订阅者时停表。
+const stateSubs = new Map(); // correlationId -> Set<callback(state)>
+let stateListening = false;
+let stateTimer = null;
+function ensureStateListener() {
+  if (stateListening) return;
+  stateListening = true;
+  onMessage('askhostStateResult', message => {
+    const callbacks = stateSubs.get(message.correlationId);
+    if (callbacks) for (const cb of [...callbacks]) cb(String(message.state || ''));
+  });
+  stateTimer = setInterval(() => {
+    if (document.visibilityState !== 'visible' || !stateSubs.size) return;
+    for (const [id, callbacks] of stateSubs) if (callbacks.size) sendWsIfOpen({ type: 'askhostState', correlationId: id });
+  }, 60000);
+}
+/** 注册一个接管请求的状态观察者。返回退订函数（终态翻面后调用，停轮询）。
+ *  连接级 onMessage 一经挂载终身保留（重复挂会叠加分派；空表分派 = no-op）。 */
+export function watchTakeoverState(correlationId, callback) {
+  ensureStateListener();
+  let set = stateSubs.get(correlationId);
+  if (!set) { set = new Set(); stateSubs.set(correlationId, set); }
+  set.add(callback);
+  sendWsIfOpen({ type: 'askhostState', correlationId });
+  return () => {
+    set.delete(callback);
+    if (!set.size) {
+      stateSubs.delete(correlationId);
+      if (!stateSubs.size && stateTimer) { clearInterval(stateTimer); stateTimer = null; }
+    }
+  };
+}
+
 export function mountBrowserTakeover(pane, ticket, correlationId) {
   pane.classList.add('takeover-viewer');
   const status = document.createElement('span');
