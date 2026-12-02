@@ -3450,6 +3450,24 @@ function deckFlushQueuedToggle() {
   deckFabToggle();
 }
 
+function fitDesktopCapsuleTitle(nameEl) {
+  if (!nameEl || document.body.classList.contains('mobile-layer')) return;
+  nameEl.style.fontSize = '';
+  if (!nameEl.clientWidth) return;
+  const baseSize = parseFloat(getComputedStyle(nameEl).fontSize) || 12;
+  const lhRatio = 1.25;
+  if (nameEl.scrollHeight <= Math.ceil(baseSize * lhRatio * 1.35)) return;
+  for (const sz of [11, 10]) {
+    nameEl.style.fontSize = sz + 'px';
+    if (nameEl.scrollHeight <= Math.ceil(sz * lhRatio * 1.35)) return;
+  }
+  for (const sz of [10.5, 9.5]) {
+    nameEl.style.fontSize = sz + 'px';
+    if (nameEl.scrollHeight <= Math.ceil(sz * lhRatio * 2.35)) return;
+  }
+  nameEl.style.fontSize = '9.5px';
+}
+
 // ── 居中标题头（v2①：常态头只留居中标题；deck 态兼作前卡卡顶名称条）──
 function renderCanvasHeader() {
   if (!deckTitleEl) {
@@ -3479,6 +3497,7 @@ function renderCanvasHeader() {
   syncHeaderActions();
   syncRefBackButton();   // F5 返回原文档：随激活页签重sync可见性/座位
   syncFavoriteButton();  // 收藏钮：随激活页签刷新已收藏态（胶囊左座）
+  if (deckTitleNameEl) fitDesktopCapsuleTitle(deckTitleNameEl);
   // 触屏常驻横向档同步（作者令 2026-11-05 12:10）：本函数是「页签集 / 激活签 /
   // 脏标记」三处变化的公共出口 ⇒ 横排胶囊环在这里对齐新状态（桌面腿 no-op）。
   if (ringSyncFn) ringSyncFn();
@@ -5643,15 +5662,28 @@ function initCapsuleRing() {
     const { ids, cursor } = ringState;
     const n = ids.length;
     const kids = /** @type {HTMLElement[]} */ ([...root.children]);
+    if (!coarsePointer()) {
+      for (const k of kids) fitDesktopCapsuleTitle(k.querySelector('.cr-name'));
+    }
     const centerKid = cursor >= 0 && cursor < n ? kids[cursor] : null;
     const h = centerKid ? centerKid.offsetHeight : 28;
     const out = Math.max(8, Math.min(24, h * RING_TOP_OUT));
     // 环锚面板纵深（真越出批视口版）= 锚视口 y − 面板视口顶（getBoundingClientRect，
     // 对 offsetParent 链免疫，语义与旧 hdr.offsetTop + root.offsetTop 同一）；
-    // edgeY 反解自「上缘位顶 = 锚 − edgeY − h/2 = 面板顶 − out」。
+    // edgeY 反解自「上缘位顶 = 锚 − edgeY − h/2 = 面板顶 − out」，
+    // 并按 3D 透视（perspective:640px, translateZ:-110px, rotateX:±34deg）反解
+    // 下缘胶囊屏幕顶边 >= 头部底沿 + 6px，确保零重叠、不压在头部下。
     const pr = panelEl.getBoundingClientRect();
+    const hdrRect = hdr.getBoundingClientRect();
+    const hdrHalf = (hdrRect.height || h) / 2;
+    const edgeMaxH = kids.reduce((mx, k) => Math.max(mx, k.offsetHeight || 0), h);
+    const PERSP = 640;
+    const EDGE_Z = 110;
+    const RAD34 = (34 * Math.PI) / 180;
+    const halfEdgeH = edgeMaxH / 2;
+    const minClearEdgeY = ((hdrHalf + 6) * (PERSP + EDGE_Z - halfEdgeH * Math.sin(RAD34))) / PERSP + halfEdgeH * Math.cos(RAD34);
     const ay = parseFloat(root.style.top) || 0;
-    const edgeY = Math.max(h + 2, ay - pr.top - h / 2 + out);
+    const edgeY = Math.max(minClearEdgeY, h + 2, ay - pr.top - h / 2 + out);
     for (let i = 0; i < kids.length; i++) {
       let rel = (i - cursor + n) % n;
       if (rel > n / 2) rel -= n;

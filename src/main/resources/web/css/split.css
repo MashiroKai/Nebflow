@@ -57,7 +57,6 @@
   font-weight: 600;
   line-height: 1.4;
   flex-shrink: 0;
-  margin-left: var(--ds-space-1h, 6px);
 }
 .bu-header-status[hidden] { display: none; }
 .bu-header-status[data-status="takingOver"] {
@@ -1035,12 +1034,13 @@ body:not(.mobile-layer):not(.card-window) #canvas-panel.stacked .canvas-header {
    同走 ellipsis，标准面板永不触发）。手机层通栏卡头（mobileLayer.css §⑨
    自有形态）由 :not(.mobile-layer) 让位不锁几何。 */
 body:not(.mobile-layer) .canvas-header {
-  height: var(--capsule-h, 36px);
+  min-height: var(--capsule-h, 36px);
+  height: auto;
   width: var(--capsule-w, 180px);
   padding: var(--ds-capsule-end-inset);
   /* #926 件1 兜底（作者令 2026-10-26「任何状态不溢出」）：胶囊本体裁切盒 ——
-     .t-name ellipsis 为主收口，本体裁切防过渡中途/字体度量抖动等任何态的
-     子元素出界（pop 钮无出界装饰，裁切零副作用；手机层通栏头不受本条）。 */
+     允许放不下时缩字号/换行完整显示（禁用省略号截断），本体裁切防过渡中途/
+     字体度量抖动等任何态的子元素出界（手机层通栏头不受本条）。 */
   overflow: hidden;
 }
 body:not(.mobile-layer) .canvas-header .canvas-tab-bar,
@@ -1584,7 +1584,7 @@ body.canvas-deck-narrow .canvas-title { max-width: none; }
 .canvas-title.is-dirty .t-dot { display: block; }
 .canvas-title .t-name {
   font-size: var(--ds-fs-hint); font-weight: 500; color: var(--color-frame-text-bright, var(--color-text));
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+  white-space: normal; overflow: hidden; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.25; max-width: 100%;
 }
 
 /* ── 胶囊环（2026-10-22 作者令追加：hover 态展开为圆环排布）──────────
@@ -1640,7 +1640,8 @@ body.canvas-deck-narrow .canvas-title { max-width: none; }
      随之换挡（h+2 防叠底线主导 ⇒ 越出 = h−8 档），canvas-capsule-ring.spec
      CR2-6/L1 界已随 36px 统一面重钉。max-width 只留窄窗极值护栏（≤92vw），
      超长页签名 .cr-name ellipsis 截断（「绝不撑开几何」）。 */
-  height: var(--capsule-h, 36px);
+  min-height: var(--capsule-h, 36px);
+  height: auto;
   width: var(--capsule-w, 180px);
   max-width: min(var(--capsule-w, 180px), 92vw);
   padding: var(--ds-space-1) var(--ds-space-inline-x);
@@ -1663,8 +1664,8 @@ body.canvas-deck-narrow .canvas-title { max-width: none; }
   color: var(--color-frame-text-bright, var(--color-text));
   font-size: var(--ds-fs-hint);
   font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
+  line-height: 1.25;
+  white-space: normal;
   cursor: pointer;
   outline: none;
   user-select: none;
@@ -1709,7 +1710,8 @@ body.canvas-deck-narrow .canvas-title { max-width: none; }
    nf-unread 类打点；激活=已读清除后，环下次 build 自然无点）。 */
 .cr-capsule.nf-unread .cr-dot { display: block; }
 .cr-capsule .cr-name {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  min-width: 0; overflow: hidden; text-overflow: clip;
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.25;
   color: var(--color-frame-text-bright, var(--color-text));
 }
 /* 中心位 = 环游标胶囊：内容-only 覆层（底 = 常态标题头胶囊本体 —— 同位无缝
@@ -1784,7 +1786,10 @@ body.canvas-deck-narrow .canvas-title { max-width: none; }
   .cr-capsule {
     /* 行宽预算（--cr-w）由 canvas.js layout() 按面板实宽逐签写：中心签宽一档、
        邻签窄一档，三枚恒在面板内（视口硬裁半枚是作者截图里的同型毛病）。 */
+    height: var(--capsule-h, 36px);
     width: var(--cr-w, var(--capsule-w, 180px));
+    white-space: nowrap;
+    line-height: 1;
     transform: translate(-50%, -50%) translateX(var(--cr-x, 0px)) translateZ(var(--cr-z, 0px))
       rotateY(var(--cr-ry, 0deg)) scale(var(--cr-press, 1));
   }
