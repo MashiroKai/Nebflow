@@ -5,10 +5,14 @@
 //   ① isPointInContentRects：盒内/盒外/边界闭区间/零尺寸矩形忽略/非法入参 false
 //   ② getMessageContentRects：按 QUOTE_CONTENT_SELECTOR 收集、零尺寸盒保留由消费端过滤
 //   ③ isPointInMessageContent：行内留白（盒外）→ false；气泡内 → true；行对象非法 → false
-//   ④ chip 样式回归钉：.msg-token-chip/.msg-token-fallback 必须垂直居中
-//      （vertical-align: middle；禁 baseline —— inline-block + overflow:hidden 的
-//        基线退化正是「chip 偏高」的根因），且独占一行不撑高行距（行高 ≤ 1.3 × 字号
-//        + padding + border ≤ 气泡行距）。
+//   ④ chip 样式回归钉（引用chip居中r2批反转 r1 钉）：.msg-token-chip/
+//      .msg-token-fallback 外层必须 vertical-align: baseline 且 overflow 可见
+//      （禁 middle／hidden 回退）——r1 的「middle + overflow:hidden」正是居中偏差
+//      根因（非 visible 的 overflow 把 inline-block 基线退化成底边距缘）；省略号
+//      职责在内层 .msg-token-chip-text（display block + overflow hidden +
+//      ellipsis + nowrap）；独占一行不撑高行距的钉保持。
+//   ⑤ openQuoteMenuForRow 作用域整体门控（r2）：盒外 ⇒ return false 且一项不弹
+//      （复制/引用都不出）；无内容盒 ⇒ 回退行矩形，菜单照常。
 //
 // 运行：node --test tests/msgquote-hitarea.test.mjs
 // 注：msgQuote.js 是浏览器模块（import 链上有 window/localStorage/document 顶层
@@ -37,15 +41,36 @@ globalThis.document = {
   removeEventListener: () => {},
   querySelector: () => null,
   querySelectorAll: () => [],
-  createElement: () => ({ style: {}, classList: { add() {}, remove() {} }, setAttribute() {}, appendChild() {} }),
+  // ⑤ 门控用例盒内对照会走到 showPopupMenu 的壳创建（contextMenu.js）：dummy 补齐
+  // addEventListener/remove/getBoundingClientRect，防壳链路在 stub 上炸掉。
+  createElement: () => ({
+    style: {},
+    classList: { add() {}, remove() {} },
+    setAttribute() {},
+    appendChild() {},
+    addEventListener() {},
+    remove() {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    hasAttribute: () => false,
+    getAttribute: () => null,
+    focus() {},
+    blur() {},
+    getBoundingClientRect: () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }),
+  }),
   documentElement: { classList: { contains: () => false } },
   body: { appendChild() {}, classList: { contains: () => false } },
   hidden: false,
 };
+// openQuoteMenuForRow 读选区（⑤）：无选区态 stub（isCollapsed ⇒ 短路，不触 range）。
+globalThis.getSelection = () => ({ isCollapsed: true, rangeCount: 0, toString: () => '' });
+// ⑤ 盒内对照/回退用例走到 showPopupMenu → focusTrap.pushLayer 的 instanceof 检查：
+// stub 一个空类即可（dummy 不是实例 ⇒ 走默认分支）。
+globalThis.HTMLElement = class HTMLElement {};
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
-const { isPointInContentRects, getMessageContentRects, isPointInMessageContent } = await import(
+const { isPointInContentRects, getMessageContentRects, isPointInMessageContent, openQuoteMenuForRow } = await import(
   pathToFileURL(join(ROOT, 'src/main/resources/web/js/msgQuote.js')).href
 );
 
@@ -167,15 +192,29 @@ function ruleBody(selector) {
   return m[1];
 }
 
-test('.msg-token-chip 垂直居中：vertical-align: middle（禁 baseline 回退）', () => {
+test('.msg-token-chip 对齐：vertical-align: baseline（禁 middle 回退）＋外层 overflow 可见', () => {
   const body = ruleBody('.msg-token-chip');
-  assert.match(body, /vertical-align:\s*middle/, '必须 middle——baseline 在 overflow:hidden 的 inline-block 上退化为底边距沿，正是 chip 偏高根因');
-  assert.doesNotMatch(body, /vertical-align:\s*baseline/);
+  assert.match(body, /vertical-align:\s*baseline/, 'baseline——外层 overflow 可见 ⇒ inline-block 基线 = 内层文字基线，与相邻行内文字对齐');
+  assert.doesNotMatch(body, /vertical-align:\s*middle/, 'middle 是 r1 居中偏差根因，禁回退');
+  assert.doesNotMatch(body, /overflow\s*:/, '外层禁 overflow——非 visible 的 overflow 把 inline-block 基线退化成底边距缘；省略号职责在内层');
+  assert.doesNotMatch(body, /text-overflow\s*:/, '外层禁 text-overflow——省略号已下放 .msg-token-chip-text');
 });
 
-test('.msg-token-fallback 同样垂直居中', () => {
+test('.msg-token-fallback 同样 baseline＋外层 overflow 可见', () => {
   const body = ruleBody('.msg-token-fallback');
-  assert.match(body, /vertical-align:\s*middle/);
+  assert.match(body, /vertical-align:\s*baseline/);
+  assert.doesNotMatch(body, /vertical-align:\s*middle/);
+  assert.doesNotMatch(body, /overflow\s*:/);
+  assert.doesNotMatch(body, /text-overflow\s*:/);
+});
+
+test('.msg-token-chip-text 内层承接省略号（r2 新 DOM，禁删）', () => {
+  const body = ruleBody('.msg-token-chip-text');
+  assert.match(body, /display:\s*block/);
+  assert.match(body, /max-width:\s*100%/, '窄屏 375×812 超宽短名仍受气泡宽约束');
+  assert.match(body, /overflow:\s*hidden/);
+  assert.match(body, /text-overflow:\s*ellipsis/);
+  assert.match(body, /white-space:\s*nowrap/);
 });
 
 test('chip 行高收紧（1.3）：独占一行不撑高行距（≤ 气泡正文行距 1.55）', () => {
@@ -186,4 +225,49 @@ test('chip 行高收紧（1.3）：独占一行不撑高行距（≤ 气泡正�
   const chipH = 12 * 1.3 + 2 * 1 + 2 * 1; // fs×lh + padding(--ds-space-hair×2) + border(1px×2)
   const bubbleLine = 13 * 1.55;
   assert.ok(chipH <= bubbleLine, `chip 盒高 ${chipH}px 须 ≤ 气泡行距 ${bubbleLine.toFixed(2)}px`);
+});
+
+// ── ⑤ openQuoteMenuForRow 作用域整体门控（引用chip居中r2批）───────────────────
+function fakeMenuRow(pairs, opts = {}) {
+  // 在 ② 的 fakeRow 上补 openQuoteMenuForRow 需要的行面：内容盒命中（pairs）、
+  // 可选行矩形（无内容盒回退用）、matches（resolveQuoteDesc 的 AI 行判断 → false）。
+  // 描述符不带 messageId/sessionId ⇒ quoteKeyOf 空键短路，isQuotedTarget 不触 state。
+  const row = fakeRow(pairs);
+  row.matches = () => false;
+  row.dataset = {}; // resolveQuoteDesc 读 dataset.msgId（无 ⇒ 空 id，走既有回落链）
+  if (opts.rowRect) {
+    row.getBoundingClientRect = () => ({
+      left: opts.rowRect.left, right: opts.rowRect.right, top: opts.rowRect.top, bottom: opts.rowRect.bottom,
+      width: opts.rowRect.right - opts.rowRect.left, height: opts.rowRect.bottom - opts.rowRect.top,
+    });
+  }
+  if (opts.desc) row.__nfQuoteDesc = opts.desc;
+  return row;
+}
+
+test('⑤ 盒外 return false 且不 push 任何项（r2 门控收上来管全菜单）', () => {
+  const row = fakeMenuRow([['.bubble', [{ left: 500, right: 760, top: 10, bottom: 60 }]]], {
+    desc: { text: '正文内容' },
+  });
+  assert.equal(openQuoteMenuForRow(row, 400, 30), false, '气泡左外行留白 ⇒ 整个菜单不出（r1 在此还会弹「复制」）');
+  assert.equal(openQuoteMenuForRow(row, 600, 5), false, '气泡上方行间隙 ⇒ 不出');
+  assert.equal(openQuoteMenuForRow(row, 600, 65), false, '气泡下方行间隙 ⇒ 不出');
+  assert.equal(openQuoteMenuForRow(row, 600, 30), true, '对照：气泡内照常放行（复制+引用全菜单）');
+});
+
+test('⑤ 无内容盒回退 row rect（r2 防回归：选择器未命中的行菜单不消失）', () => {
+  const row = fakeMenuRow([], {
+    rowRect: { left: 0, right: 800, top: 0, bottom: 60 },
+    desc: { text: '正文内容' },
+  });
+  assert.equal(openQuoteMenuForRow(row, 700, 30), true, '行内、无内容盒 ⇒ 回退行矩形，菜单照常');
+  assert.equal(openQuoteMenuForRow(row, 700, 100), false, '行外 ⇒ 不出');
+  assert.equal(openQuoteMenuForRow(row, 900, 30), false, '行右外 ⇒ 不出');
+});
+
+test('⑤ 非法行/无描述符维持原短路（门控不影响既有守卫）', () => {
+  assert.equal(openQuoteMenuForRow(null, 10, 10), false);
+  assert.equal(openQuoteMenuForRow(undefined, 10, 10), false);
+  const row = fakeMenuRow([], { rowRect: { left: 0, right: 800, top: 0, bottom: 60 } });
+  assert.equal(openQuoteMenuForRow(row, 700, 30), false, '无 __nfQuoteDesc ⇒ 原短路 return false 不变');
 });

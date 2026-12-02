@@ -6832,10 +6832,25 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
+  /* 引用chip居中r2批（作者令 2026-12-02「按推荐实施」）：外层 overflow 必须保持
+     visible——inline-block 的 overflow 非 visible 会把基线退化成底边距缘（整牌相对
+     行文字偏高 ≈ 半个 (1.3em−1em)/2，r1 居中偏差根因）；省略号职责下放内层
+     .msg-token-chip-text。vertical-align 用 baseline（inline-block overflow 可见 ⇒
+     基线 = 内层末行文字基线，与相邻行内文字天然对齐）。 */
+  vertical-align: baseline;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+/* 省略号内层（同批）：外层管对齐（baseline + overflow 可见），内层管截断——
+   超宽短名在 375×812 窄屏仍以 … 收口、不横向溢出气泡。
+   🔴 内层必须 inline-block 而非 block（r2 五轮探针定案）：Chromium 对「inline-block
+   外层 + block 内层」不按内层文字基线对齐（整牌上浮 ≈ (strut−内层行高) 量级），
+   对「inline-block 内层」则与直接文字几何全等（探针⑤：delta=0／dy=0.5＝V1 基准）。 */
+.msg-token-chip-text {
+  display: inline-block;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-  vertical-align: middle;
-  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+  white-space: nowrap;
 }
 .msg-token-chip:hover {
   border-color: var(--glass-etched-border-focus, rgba(91, 127, 191, 0.3));
@@ -6863,9 +6878,10 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
   line-height: 1.3;
   cursor: default;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: middle;
+  /* 引用chip居中r2批：与 .msg-token-chip 同理——外层 overflow 可见保基线（非
+     visible 的 overflow 会把 inline-block 基线退化成底边距缘），截断下放内层
+     .msg-token-chip-text（utils.js 降级渲染同样包内层）。 */
+  vertical-align: baseline;
 }
 @media (prefers-color-scheme: dark) {
   .msg-token-fallback { background: rgba(255, 255, 255, 0.045); }
