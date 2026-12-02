@@ -36,10 +36,10 @@ private[gateway] object CanvasFavoritesRoutes:
    */
   private[gateway] def isAcceptedAbsolutePath(p: String): Boolean =
     val s = p.trim
-    (s.startsWith("/") && !s.startsWith("//?/")) ||
+    (s.startsWith("/") && !s.startsWith("//")) ||
     s.matches("""(?i)[a-z]:[/\\].+""") ||
     s.matches("""(?i)(?:\\\\\?\\|//\?/)(?:[a-z]:[/\\].+|unc[/\\][^/\\]+[/\\][^/\\].*)""") ||
-    s.matches("""\\\\[^/\\]+[/\\][^/\\]+(?:[/\\].*)?""")
+    (!s.startsWith("\\\\?\\") && !s.startsWith("//?/") && s.matches("""\\\\[^/\\]+[/\\][^/\\]+(?:[/\\].*)?"""))
 
   private def canonicalFavKey(raw: String): String =
     var s = raw.trim
