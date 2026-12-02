@@ -1553,7 +1553,21 @@ private[gateway] object WsSessionChatHandlers:
                               owned.iterator
                                 .flatMap(n => nebflow.core.tools.AskHostLedger.pendingTakeoverId(n))
                                 .nextOption()
-                            WebSocketRoutes.BrowserWatchRow.of(mounted, sessions, pendingRequest)
+                            val windows = owned.flatMap { n =>
+                              val taking = nebflow.core.browser.BrowserSessions.takeoverRegistry.isTakingOver(n)
+                              nebflow.core.browser.BrowserSessions.livePageTargets(n).map { t =>
+                                val winPending = nebflow.core.tools.AskHostLedger.pendingTakeoverId(n, Some(t.id))
+                                WebSocketRoutes.WindowSummary(
+                                  session = n,
+                                  tabId = t.id,
+                                  title = t.title,
+                                  url = nebflow.core.browser.BrowserPolicy.redactUrl(t.url),
+                                  takingOver = taking,
+                                  pendingRequest = winPending
+                                )
+                              }
+                            }
+                            WebSocketRoutes.BrowserWatchRow.of(mounted, sessions, pendingRequest, windows)
                           }
                           .handleErrorWith(_ => IO.pure(WebSocketRoutes.BrowserWatchRow.None))
                       delegateTitleIO.flatMap { delegateTitle =>

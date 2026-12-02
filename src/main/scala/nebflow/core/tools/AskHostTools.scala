@@ -218,14 +218,16 @@ object AskHostLedger:
    * 在途 = terminal 为空且无迟回复；会话匹配走 [[AskHostTool.takeoverSession]]
    * 单点解析（准入同款判据，不另造第二张解析面）。纯读零副作用。
    */
-  private[nebflow] def pendingTakeoverId(browserSession: String): Option[String] =
+  private[nebflow] def pendingTakeoverId(browserSession: String, tabId: Option[String] = None): Option[String] =
+    val targetTab = tabId.map(_.trim).filter(_.nonEmpty)
     journalLock.synchronized {
       recoverSync().iterator
         .map(r => requestStateSync(r.pending.correlationId))
         .collect {
           case Some(st)
               if st.terminal.isEmpty && st.lateReplies.isEmpty &&
-                AskHostTool.takeoverSession(st.question).contains(browserSession) =>
+                AskHostTool.takeoverSession(st.question).contains(browserSession) &&
+                targetTab.forall(tid => AskHostTool.takeoverTab(st.question).forall(_ == tid)) =>
             st.pending.correlationId
         }
         .nextOption()
@@ -606,6 +608,34 @@ object AskHostTool extends Tool:
         question.linesIterator.drop(1).filter(_.startsWith("session: ")).map(_.stripPrefix("session: ")).toList
       names match
         case name :: Nil if nebflow.core.browser.BrowserPolicy.validSessionName(name) => Some(name)
+        case _ => None
+
+  private[nebflow] def takeoverTab(question: String): Option[String] =
+    if !isBrowserTakeover(question) then None
+    else
+      val tabs =
+        question.linesIterator
+          .drop(1)
+          .filter(_.startsWith("tab: "))
+          .map(_.stripPrefix("tab: ").trim)
+          .filter(s => s.nonEmpty && !s.exists(_.isControl) && s.length <= 256)
+          .toList
+      tabs match
+        case tab :: Nil => Some(tab)
+        case _ => None
+
+  private[nebflow] def takeoverTitle(question: String): Option[String] =
+    if !isBrowserTakeover(question) then None
+    else
+      val titles =
+        question.linesIterator
+          .drop(1)
+          .filter(_.startsWith("title: "))
+          .map(_.stripPrefix("title: ").trim)
+          .filter(s => s.nonEmpty && !s.exists(_.isControl) && s.length <= 512)
+          .toList
+      titles match
+        case title :: Nil => Some(title)
         case _ => None
 
   private[nebflow] def admitBrowserTakeover(

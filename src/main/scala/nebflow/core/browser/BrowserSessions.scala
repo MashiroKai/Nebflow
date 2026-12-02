@@ -63,6 +63,7 @@ object BrowserSessions:
     val refs: AtomicReference[Map[String, Int]] = new AtomicReference(Map.empty[String, Int])
 
   private val handles = new ConcurrentHashMap[String, Handle]()
+  private val tabHandles = new ConcurrentHashMap[(String, String), Handle]()
 
   /**
    * 页签池内存态（BU P2）：tabId → 最近使用时刻，＋活动签标记。只在内存：引擎重启即失，
@@ -234,6 +235,22 @@ object BrowserSessions:
     handles.put(rec.name, h)
     h
 
+  /** 附着指定 target id 的页面目标（独立 tabHandle 槽）：不覆盖默认句柄，供多窗口围观/接管并发使用。 */
+  private def attachTabHandle(rec: BrowserRecord, tabId: String): Handle =
+    val target = CdpConnection
+      .pageTargets(rec.port)
+      .find(_.id == tabId)
+      .getOrElse(
+        throw new IllegalArgumentException(
+          s"页签 $tabId 不在会话 '${rec.name}' 的页签列表中（可能已被关闭）。先调用 browser_tabs_list 取新列表。"
+        )
+      )
+    val conn = CdpConnection.connect(target.wsUrl)
+    List("Page.enable", "DOM.enable", "Accessibility.enable", "Runtime.enable").foreach(m => conn.send(m))
+    val h = new Handle(rec, conn)
+    tabHandles.put((rec.name, tabId), h)
+    h
+
   /** browser 级 CDP 连接上的 Target.closeTarget（短连接，用完即关）。 */
   private def closeTab(port: Int, tabId: String): Unit =
     val wsUrl = CdpConnection.browserWsUrl(port).getOrElse(throw new IllegalStateException("无浏览器级 CDP 目标"))
@@ -243,6 +260,14 @@ object BrowserSessions:
 
   private def closeHandle(name: String): Unit =
     Option(handles.remove(name)).foreach(h => Try(h.page.close()))
+
+  private def closeTabHandle(name: String, tabId: String): Unit =
+    Option(tabHandles.remove((name, tabId))).foreach(h => Try(h.page.close()))
+
+  private def closeTabHandlesForSession(name: String): Unit =
+    tabHandles.keys().asScala.filter(_._1 == name).toList.foreach { k =>
+      Option(tabHandles.remove(k)).foreach(h => Try(h.page.close()))
+    }
 
   /** 已有在线会话则复用（必要时重连页面），否则启动新浏览器。 */
   def ensure(name: String, home: Path = homeRoot()): Handle =
@@ -255,6 +280,7 @@ object BrowserSessions:
             attach(rec)
       case _ =>
         closeHandle(name)
+        closeTabHandlesForSession(name)
         takeoverRegistry.remove(name)
         val rec = launch(name, home)
         Option(creator.get()).filter(_.nonEmpty).foreach(owner => takeoverRegistry.created(name, owner))
@@ -275,10 +301,26 @@ object BrowserSessions:
       attach(rec)
     }
 
+  /** 取指定 tabId 的既有会话句柄（不覆盖默认 handles，不启动新浏览器）。 */
+  private def existingForTab(name: String, tabId: String, home: Path = homeRoot()): Handle =
+    val rec = readRecord(home, name).getOrElse(
+      throw new IllegalStateException(s"浏览器会话 '$name' 不存在。先调用 browser_open 打开它。")
+    )
+    if !isLive(rec) then
+      throw new IllegalStateException(
+        s"浏览器会话 '$name' 已不在线（进程或调试端口已退出）。调用 browser_open 重开；登录态保存在其 profile 中。"
+      )
+    Option(tabHandles.get((name, tabId))).filter(h => h.page.isOpen && h.record.port == rec.port).getOrElse {
+      closeTabHandle(name, tabId)
+      attachTabHandle(rec, tabId)
+    }
+
   /** Caller must already hold a takeover lease; callbacks must not block the CDP listener. */
-  private[nebflow] def takeoverPage(name: String): CdpConnection =
+  private[nebflow] def takeoverPage(name: String, tabId: Option[String] = None): CdpConnection =
     if !takeoverRegistry.isTakingOver(name) then throw new IllegalStateException("接管未授权")
-    existing(name).page
+    tabId.map(_.trim).filter(_.nonEmpty) match
+      case Some(tid) => existingForTab(name, tid).page
+      case None => existing(name).page
 
   /**
    * BU 按需围观入口批 · 支1（2026-12-02）：围观会话是否在线（记录在册 + pid/端口活）。
@@ -300,14 +342,20 @@ object BrowserSessions:
    * 无主会话拒围观，同接管口径），**不读接管租约**（围观不持租约、不挡动词）。
    * Caller must pass the watch gate; callbacks must not block the CDP listener.
    */
-  private[nebflow] def watchPage(name: String): CdpConnection =
+  private[nebflow] def watchPage(name: String, tabId: Option[String] = None): CdpConnection =
     if !takeoverRegistry.isOwned(name) then throw new IllegalStateException("该浏览器会话没有归属记录")
-    existing(name).page
+    tabId.map(_.trim).filter(_.nonEmpty) match
+      case Some(tid) => existingForTab(name, tid).page
+      case None => existing(name).page
+
+  /** 枚举在线会话的所有 CDP 页面目标（只读，不建 Handle；用于 E2 windows 列表投影）。 */
+  def livePageTargets(name: String, home: Path = homeRoot()): List[PageTarget] =
+    readRecord(home, name).filter(isLive).map(rec => CdpConnection.pageTargets(rec.port)).getOrElse(Nil)
 
   /** Fixed, read-only query; caller must hold the request's input lease. */
-  private[nebflow] def takeoverElements(name: String, request: String): Either[String, Json] =
+  private[nebflow] def takeoverElements(name: String, request: String, tabId: Option[String] = None): Either[String, Json] =
     takeoverElementsWith(takeoverRegistry, name, request)(page =>
-      evalValue(takeoverPage(page), takeoverElementsExpression)
+      evalValue(takeoverPage(page, tabId), takeoverElementsExpression)
     )
 
   private[nebflow] def takeoverElementsWith(registry: BrowserTakeoverRegistry, name: String, request: String)(
@@ -890,6 +938,7 @@ object BrowserSessions:
         s"页签 $tabId 不在会话 '$name' 的页签列表中。先调用 browser_tabs_list 取新列表再关。"
       )
     closeTab(rec.port, tabId)
+    closeTabHandle(name, tabId)
     pool.lastUsed.remove(tabId)
     if pool.active.get.contains(tabId) then
       pool.active.set(None)
@@ -1053,6 +1102,7 @@ object BrowserSessions:
   def close(name: String, home: Path = homeRoot()): String = takeoverRegistry.withVerb(name) {
     takeoverRegistry.remove(name)
     closeHandle(name)
+    closeTabHandlesForSession(name)
     pools.remove(name)
     readRecord(home, name) match
       case None => s"no session '$name' (nothing to close)"
