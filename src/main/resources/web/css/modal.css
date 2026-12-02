@@ -1136,8 +1136,11 @@
    守卫 = `body.canvas-open`：canvas 关上后该实测值不再刷新，守卫保证陈旧值零消费
    （通知退回右下角 20px 座位）。位置只有一个来源（本族两条规则共用同一条带），
    不新造第二套定位。 */
+.nebflow-toast:not(.nebflow-toast-rich) {
+  border-radius: var(--cv-radius-pill, 999px);
+}
 body.canvas-open .nebflow-toast {
-  bottom: calc(var(--ds-space-5) + var(--canvas-bottom-clearance, 0px));
+  bottom: calc(var(--canvas-bottom-clearance, 0px) + var(--ds-space-2, 8px));
 }
 
 /* Type semantics: leading glyph, colored per type (no color strip).
