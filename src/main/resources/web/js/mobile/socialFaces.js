@@ -38,6 +38,28 @@ import { key } from '../branding.js';
 
 /** @type {Map<string, {face: Element, parent: Element, next: Node|null, activePrev: boolean}>} */
 const anchors = new Map();
+const fabAnchors = new Map();
+
+function adoptBotFab(pageId, panelSel) {
+  const page = document.querySelector(`#mobile-pages .mobile-page[data-page="${pageId}"]`);
+  const panel = document.querySelector(panelSel);
+  const fab = panel?.querySelector(`.bot-fab-wrap[data-bot-fab="${pageId}"]`) ||
+    document.querySelector(`.bot-fab-wrap[data-bot-fab="${pageId}"]`);
+  if (!page || !fab || fab.parentElement === page) return;
+  if (!fabAnchors.has(pageId)) {
+    fabAnchors.set(pageId, { fab, parent: fab.parentElement, next: fab.nextSibling });
+  }
+  page.appendChild(fab);
+}
+
+function restoreBotFab(pageId) {
+  const fa = fabAnchors.get(pageId);
+  if (!fa) return;
+  fabAnchors.delete(pageId);
+  if (fa.fab.isConnected && fa.parent?.isConnected) {
+    try { fa.parent.insertBefore(fa.fab, fa.next); } catch {}
+  }
+}
 /** @type {MutationObserver|null} 面板重挂观察（enableFriendPanels 回填腿）。 */
 let remountMo = null;
 /** @type {Array<() => void>} */
@@ -102,10 +124,20 @@ function restorePanelFace(pageId) {
 
 /** 栈在页 ⇒ 收编；不在 ⇒ 归还（renderPages 汇合点同款）。 */
 export function syncSocialFaces(stackIncludes) {
-  if (stackIncludes('messages')) adoptPanelFace('messages', '#panel-messages', '#fm-conversations');
-  else restorePanelFace('messages');
-  if (stackIncludes('contacts')) adoptPanelFace('contacts', '#panel-contacts', '#fm-contacts-body');
-  else restorePanelFace('contacts');
+  if (stackIncludes('messages')) {
+    adoptPanelFace('messages', '#panel-messages', '#fm-conversations');
+    adoptBotFab('messages', '#panel-messages');
+  } else {
+    restorePanelFace('messages');
+    restoreBotFab('messages');
+  }
+  if (stackIncludes('contacts')) {
+    adoptPanelFace('contacts', '#panel-contacts', '#fm-contacts-body');
+    adoptBotFab('contacts', '#panel-contacts');
+  } else {
+    restorePanelFace('contacts');
+    restoreBotFab('contacts');
+  }
 }
 
 /** 页面内容臂（navController.ensurePanelContent 分派；幂等）。
@@ -119,17 +151,20 @@ export function ensureSocialPage(pageId, body) {
     body.querySelector('.mf-social-sealed')?.remove();
     if (friendsEnabled()) adoptPanelFace('messages', '#panel-messages', '#fm-conversations');
     else if (!body.querySelector('.mf-social-sealed')) buildSealedFace(body, '消息');
+    adoptBotFab('messages', '#panel-messages');
     return;
   }
   const on = friendsEnabled();
   if (!on) {
     if (!body.querySelector('.mf-social-sealed')) buildSealedFace(body, '联系人');
+    if (pageId === 'contacts') adoptBotFab('contacts', '#panel-contacts');
     return;
   }
   body.querySelector('.mf-social-sealed')?.remove();
   if (pageId === 'contacts') {
     // 撤除批后联系人页 = 收编面本体，无追加节点。
     adoptPanelFace('contacts', '#panel-contacts', '#fm-contacts-body');
+    adoptBotFab('contacts', '#panel-contacts');
   }
 }
 

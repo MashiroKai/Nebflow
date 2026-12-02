@@ -1,0 +1,446 @@
+import { authHeaders } from './flowHelpers.js';
+import { state } from './state.js';
+import { sendWs } from './ws.js';
+import { resetChatForActiveSession } from './sidebar.js';
+
+export const BOT_AVATAR_COLORS = [
+  '#6366f1',
+  '#10b981',
+  '#f59e0b',
+  '#ec4899',
+  '#06b6d4',
+  '#8b5cf6',
+];
+
+export const BOT_AVATAR_PRESETS = [
+  [
+    '0111110',
+    '1000001',
+    '1010101',
+    '1000001',
+    '1011101',
+    '1000001',
+    '0111110',
+  ],
+  [
+    '0011100',
+    '0111110',
+    '1101011',
+    '1111111',
+    '1101011',
+    '0100010',
+    '0011100',
+  ],
+  [
+    '1000001',
+    '0111110',
+    '1101011',
+    '1111111',
+    '1110111',
+    '0111110',
+    '0100010',
+  ],
+  [
+    '0110110',
+    '1111111',
+    '1101011',
+    '1111111',
+    '0111110',
+    '0011100',
+    '0001000',
+  ],
+];
+
+function normalizePattern(pattern) {
+  if (Array.isArray(pattern) && pattern.length === 7) return pattern;
+  return BOT_AVATAR_PRESETS[0];
+}
+
+export function renderBotAvatarSvg(avatar, size = 36) {
+  const color = (avatar && avatar.color) || BOT_AVATAR_COLORS[0];
+  const pattern = normalizePattern(avatar && avatar.pattern);
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('viewBox', '0 0 9 9');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('bot-avatar-svg');
+
+  const bg = document.createElementNS(svgNS, 'rect');
+  bg.setAttribute('width', '9');
+  bg.setAttribute('height', '9');
+  bg.setAttribute('rx', '2');
+  bg.setAttribute('fill', color);
+  bg.setAttribute('fill-opacity', '0.16');
+  svg.appendChild(bg);
+
+  for (let r = 0; r < 7; r++) {
+    const row = String(pattern[r] || '');
+    for (let c = 0; c < 7; c++) {
+      if (row[c] === '1') {
+        const px = document.createElementNS(svgNS, 'rect');
+        px.setAttribute('x', String(c + 1));
+        px.setAttribute('y', String(r + 1));
+        px.setAttribute('width', '1');
+        px.setAttribute('height', '1');
+        px.setAttribute('rx', '0.18');
+        px.setAttribute('fill', color);
+        svg.appendChild(px);
+      }
+    }
+  }
+  return svg;
+}
+
+function apiHeaders(json = false) {
+  const h = { ...authHeaders() };
+  if (json) h['Content-Type'] = 'application/json';
+  return h;
+}
+
+export async function fetchBots() {
+  const res = await fetch('/api/bots', {
+    method: 'GET',
+    credentials: 'same-origin',
+    headers: apiHeaders(false),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json();
+  return Array.isArray(data.bots) ? data.bots : [];
+}
+
+export async function createBot({ name, avatar, intro, plugins = [] }) {
+  const res = await fetch('/api/bots', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: apiHeaders(true),
+    body: JSON.stringify({ name, avatar, intro, plugins }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data.bot;
+}
+
+export async function deleteBot(id) {
+  const res = await fetch(`/api/bots/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    credentials: 'same-origin',
+    headers: apiHeaders(false),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+export function openCreateBotModal({ onCreated } = {}) {
+  document.querySelector('.bot-modal-backdrop')?.remove();
+
+  let color = BOT_AVATAR_COLORS[0];
+  let presetIdx = 0;
+  let grid = BOT_AVATAR_PRESETS[0].map((r) => r.split('').map((ch) => ch === '1'));
+
+  const backdrop = document.createElement('div');
+  backdrop.className = 'bot-modal-backdrop';
+  backdrop.setAttribute('role', 'dialog');
+  backdrop.setAttribute('aria-modal', 'true');
+  backdrop.setAttribute('aria-label', '新建常驻 Bot');
+
+  const modal = document.createElement('div');
+  modal.className = 'bot-modal';
+
+  const title = document.createElement('h3');
+  title.className = 'bot-modal-title';
+  title.textContent = '新建常驻 Bot';
+  modal.appendChild(title);
+
+  // Name field
+  const nameField = document.createElement('div');
+  nameField.className = 'bot-field';
+  const nameLabel = document.createElement('label');
+  nameLabel.className = 'bot-field-label';
+  nameLabel.textContent = 'Bot 名称';
+  const nameInput = document.createElement('input');
+  nameInput.className = 'bot-input';
+  nameInput.type = 'text';
+  nameInput.placeholder = '例如：邮件小助手';
+  nameInput.maxLength = 40;
+  nameField.append(nameLabel, nameInput);
+  modal.appendChild(nameField);
+
+  // 7x7 Pixel Avatar editor
+  const avatarField = document.createElement('div');
+  avatarField.className = 'bot-field';
+  const avatarLabel = document.createElement('span');
+  avatarLabel.className = 'bot-field-label';
+  avatarLabel.textContent = '头像（7×7 像素）';
+  const editor = document.createElement('div');
+  editor.className = 'bot-avatar-editor';
+
+  const pixelGridEl = document.createElement('div');
+  pixelGridEl.className = 'bot-pixel-grid';
+
+  const cellButtons = [];
+  function paintGrid() {
+    for (let r = 0; r < 7; r++) {
+      for (let c = 0; c < 7; c++) {
+        const btn = cellButtons[r * 7 + c];
+        btn.style.background = grid[r][c] ? color : 'rgba(128, 128, 128, 0.16)';
+        btn.setAttribute('aria-pressed', grid[r][c] ? 'true' : 'false');
+      }
+    }
+  }
+
+  for (let r = 0; r < 7; r++) {
+    for (let c = 0; c < 7; c++) {
+      const cell = document.createElement('button');
+      cell.type = 'button';
+      cell.className = 'bot-pixel-cell';
+      cell.setAttribute('aria-label', `像素 ${r + 1},${c + 1}`);
+      cell.addEventListener('click', () => {
+        grid[r][c] = !grid[r][c];
+        paintGrid();
+      });
+      cellButtons.push(cell);
+      pixelGridEl.appendChild(cell);
+    }
+  }
+
+  const controls = document.createElement('div');
+  controls.className = 'bot-avatar-controls';
+  const colorRow = document.createElement('div');
+  colorRow.className = 'bot-color-row';
+  const swatches = BOT_AVATAR_COLORS.map((hex) => {
+    const sw = document.createElement('button');
+    sw.type = 'button';
+    sw.className = 'bot-color-swatch' + (hex === color ? ' active' : '');
+    sw.style.background = hex;
+    sw.setAttribute('aria-label', `颜色 ${hex}`);
+    sw.addEventListener('click', () => {
+      color = hex;
+      swatches.forEach((s) => s.classList.toggle('active', s === sw));
+      paintGrid();
+    });
+    colorRow.appendChild(sw);
+    return sw;
+  });
+
+  const presetBtn = document.createElement('button');
+  presetBtn.type = 'button';
+  presetBtn.className = 'bot-preset-btn';
+  presetBtn.textContent = '换一个图案';
+  presetBtn.addEventListener('click', () => {
+    presetIdx = (presetIdx + 1) % BOT_AVATAR_PRESETS.length;
+    grid = BOT_AVATAR_PRESETS[presetIdx].map((row) => row.split('').map((ch) => ch === '1'));
+    paintGrid();
+  });
+
+  controls.append(colorRow, presetBtn);
+  editor.append(pixelGridEl, controls);
+  avatarField.append(avatarLabel, editor);
+  modal.appendChild(avatarField);
+  paintGrid();
+
+  // Intro field
+  const introField = document.createElement('div');
+  introField.className = 'bot-field';
+  const introLabel = document.createElement('label');
+  introLabel.className = 'bot-field-label';
+  introLabel.textContent = '一句话介绍';
+  const introInput = document.createElement('input');
+  introInput.className = 'bot-input';
+  introInput.type = 'text';
+  introInput.placeholder = '例如：帮我整理并起草邮件';
+  introInput.maxLength = 120;
+  introField.append(introLabel, introInput);
+  modal.appendChild(introField);
+
+  const errEl = document.createElement('div');
+  errEl.className = 'bot-modal-error';
+  modal.appendChild(errEl);
+
+  const actions = document.createElement('div');
+  actions.className = 'bot-modal-actions';
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'bot-btn-secondary';
+  cancelBtn.textContent = '取消';
+  const submitBtn = document.createElement('button');
+  submitBtn.type = 'button';
+  submitBtn.className = 'bot-btn-primary';
+  submitBtn.textContent = '创建 Bot';
+
+  const close = () => {
+    backdrop.remove();
+    document.removeEventListener('keydown', onKey);
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape') close();
+  };
+  document.addEventListener('keydown', onKey);
+  cancelBtn.addEventListener('click', close);
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) close();
+  });
+
+  submitBtn.addEventListener('click', async () => {
+    const name = nameInput.value.trim();
+    if (!name) {
+      errEl.textContent = '请输入 Bot 名称';
+      nameInput.focus();
+      return;
+    }
+    errEl.textContent = '';
+    submitBtn.disabled = true;
+    try {
+      const pattern = grid.map((row) => row.map((v) => (v ? '1' : '0')).join(''));
+      // P0 reserves plugins: [] data slot without plugin picker UI
+      const bot = await createBot({
+        name,
+        avatar: { color, pattern },
+        intro: introInput.value.trim(),
+        plugins: [],
+      });
+      close();
+      window.dispatchEvent(new CustomEvent('bot-list-changed', { detail: { bot } }));
+      if (typeof onCreated === 'function') onCreated(bot);
+    } catch (e) {
+      errEl.textContent = e?.message || '创建失败，请重试';
+      submitBtn.disabled = false;
+    }
+  });
+
+  actions.append(cancelBtn, submitBtn);
+  modal.appendChild(actions);
+  backdrop.appendChild(modal);
+  document.body.appendChild(backdrop);
+  nameInput.focus();
+}
+
+export async function createTempSession() {
+  const res = await fetch('/api/sessions', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: apiHeaders(true),
+    body: JSON.stringify({ name: '新对话', sessionKind: 'temp' }),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const meta = await res.json();
+  if (meta && meta.id) {
+    state.activeSessionId = meta.id;
+    resetChatForActiveSession();
+    sendWs({ type: 'getSessions' });
+    // On mobile, switch back to center chat page
+    if (document.body.classList.contains('mobile-layer')) {
+      document.querySelector('#mobile-dock .dock-key-center')?.click();
+    }
+    const input = document.getElementById('user-input') || document.querySelector('#chat-input, textarea.chat-input');
+    if (input && typeof input.focus === 'function') input.focus();
+    window.dispatchEvent(new CustomEvent('bot-temp-session-created', { detail: { session: meta } }));
+  }
+  return meta;
+}
+
+function createPlusSvg() {
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '20');
+  svg.setAttribute('height', '20');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const l1 = document.createElementNS(svgNS, 'line');
+  l1.setAttribute('x1', '12'); l1.setAttribute('y1', '5');
+  l1.setAttribute('x2', '12'); l1.setAttribute('y2', '19');
+  const l2 = document.createElementNS(svgNS, 'line');
+  l2.setAttribute('x1', '5'); l2.setAttribute('y1', '12');
+  l2.setAttribute('x2', '19'); l2.setAttribute('y2', '12');
+  svg.append(l1, l2);
+  return svg;
+}
+
+function mountPanelFab({ panelId, fabKey, label, actionLabel, onAction }) {
+  const panel = document.getElementById(panelId);
+  if (!panel || panel.querySelector(`.bot-fab-wrap[data-bot-fab="${fabKey}"]`)) return;
+
+  const wrap = document.createElement('div');
+  wrap.className = 'bot-fab-wrap';
+  wrap.dataset.botFab = fabKey;
+
+  const menu = document.createElement('div');
+  menu.className = 'bot-fab-menu';
+  menu.setAttribute('role', 'menu');
+  menu.hidden = true;
+
+  const item = document.createElement('button');
+  item.type = 'button';
+  item.className = 'bot-fab-menu-item';
+  item.setAttribute('role', 'menuitem');
+  item.textContent = actionLabel;
+  menu.appendChild(item);
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'canvas-button ask-fab-base bot-fab-btn';
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
+  btn.setAttribute('aria-expanded', 'false');
+  btn.setAttribute('aria-haspopup', 'menu');
+  btn.appendChild(createPlusSvg());
+
+  function setOpen(open) {
+    menu.hidden = !open;
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setOpen(menu.hidden);
+  });
+
+  item.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setOpen(false);
+    onAction();
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!menu.hidden && !wrap.contains(e.target)) setOpen(false);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !menu.hidden) setOpen(false);
+  });
+
+  wrap.append(menu, btn);
+  panel.appendChild(wrap);
+}
+
+let fabsInitialized = false;
+export function initBotFabs() {
+  if (fabsInitialized) return;
+  fabsInitialized = true;
+
+  mountPanelFab({
+    panelId: 'panel-contacts',
+    fabKey: 'contacts',
+    label: '新建常驻 Bot',
+    actionLabel: '+ 新建常驻 Bot',
+    onAction: () => openCreateBotModal(),
+  });
+
+  mountPanelFab({
+    panelId: 'panel-messages',
+    fabKey: 'messages',
+    label: '发起临时会话',
+    actionLabel: '+ 发起临时会话',
+    onAction: () => {
+      void createTempSession().catch((err) => {
+        console.warn('[botMode] createTempSession failed:', err);
+      });
+    },
+  });
+}

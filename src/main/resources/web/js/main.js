@@ -204,6 +204,7 @@ import { initFleetUpdate } from './fleetUpdate.js';
 import { initDropbox } from './dropbox.js';
 import { initContacts } from './contacts.js';
 import { initMessages } from './messages.js';
+import { initBotFabs } from './botMode.js';
 // desktop-search-field 批（2026-11-17）：「消息」面板顶部搜索框（社交消息检索，
 // 与手机常驻条同一引擎 js/socialSearchCore.js）；随好友门控同拍装配。
 import { initPanelSearch } from './panelSearch.js';
@@ -5005,6 +5006,20 @@ initFleetUpdate();
 initSocialPanel();
 initSecretsPanel();
 initDropbox();
+initBotFabs();
+
+onMessage('sessionRenamed', (msg) => {
+  if (!msg || !msg.sessionId || !msg.name) return;
+  if (Array.isArray(state.sessions)) {
+    state.sessions = state.sessions.map((s) =>
+      s.id === msg.sessionId ? { ...s, name: msg.name } : s
+    );
+    renderSessionSidebar(state.sessions, state.activeSessionId);
+  }
+  document.querySelectorAll(`[data-session-id="${CSS.escape(msg.sessionId)}"] .session-name`).forEach((el) => {
+    el.textContent = msg.name;
+  });
+});
 // initContacts()/initMessages() are NOT called here — they are friends-feature
 // modules, started from the configData handler only when the release gate
 // (featureFlags.js friendsEnabled) is on.

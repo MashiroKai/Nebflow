@@ -24,6 +24,7 @@ import { showPopupMenu } from './contextMenu.js';
 // 谓词单开在 `descSearch.js`（零依赖叶子）—— 三个过滤面共用一份，禁各写一套 includes。
 import { openFriendProfile } from './profileFace.js';
 import { descMatches } from './descSearch.js';
+import { fetchBots, deleteBot, renderBotAvatarSvg } from './botMode.js';
 
 // ⑥ 信任好友封存（作者裁定 2026-09-12）：静态常量，非配置读取、不过 latch。
 import { TRUST_SEALED } from './featureFlags.js';
@@ -289,11 +290,62 @@ function avatarEl(person, size) {
   return a;
 }
 
+let botsCache = [];
+
+async function refreshBots() {
+  try {
+    botsCache = await fetchBots();
+    render();
+  } catch (err) {
+    console.debug('[contacts] refreshBots failed:', err);
+  }
+}
+
+function buildBotsSection() {
+  if (!Array.isArray(botsCache) || botsCache.length === 0) return null;
+  const sec = el('div', 'bot-section');
+  const hdr = el('div', 'bot-section-header');
+  hdr.appendChild(el('span', '', `常驻 Bot (${botsCache.length})`));
+  sec.appendChild(hdr);
+  const list = el('div', 'bot-list');
+  for (const bot of botsCache) {
+    const row = el('div', 'bot-row');
+    row.dataset.botId = bot.id;
+    const avatarWrap = el('div', 'bot-avatar-wrap');
+    avatarWrap.appendChild(renderBotAvatarSvg(bot.avatar, 36));
+    const info = el('div', 'bot-row-info');
+    info.appendChild(el('div', 'bot-row-name', bot.name || 'Bot'));
+    if (bot.intro) info.appendChild(el('div', 'bot-row-intro', bot.intro));
+    const rmBtn = el('button', 'bot-remove-btn', '移除');
+    rmBtn.type = 'button';
+    rmBtn.setAttribute('aria-label', `移除 ${bot.name || 'Bot'}`);
+    rmBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      rmBtn.disabled = true;
+      try {
+        await deleteBot(bot.id);
+        botsCache = botsCache.filter((b) => b.id !== bot.id);
+        render();
+      } catch (err) {
+        console.warn('[contacts] deleteBot failed:', err);
+        rmBtn.disabled = false;
+      }
+    });
+    row.append(avatarWrap, info, rmBtn);
+    list.appendChild(row);
+  }
+  sec.appendChild(list);
+  return sec;
+}
+
 function render() {
   const body = document.getElementById('fm-contacts-body');
   if (!body) return;
   body.innerHTML = '';
   updateBadge();
+
+  const botsSec = buildBotsSection();
+  if (botsSec) body.appendChild(botsSec);
 
   if (!loggedIn()) {
     // 登录架构落地批 A：App 内无登录键；未登录跳转 = neblink.js status 单点自动跳官网。
@@ -1307,7 +1359,10 @@ export function initContacts() {
     dismissSearchCard('escape');
   });
 
+  window.addEventListener('bot-list-changed', () => { void refreshBots(); });
+
   render();
+  void refreshBots();
   if (loggedIn()) refresh();
 }
 

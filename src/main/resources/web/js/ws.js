@@ -256,7 +256,7 @@ const handlers = {};
 // and contributed to CSS-spinner jank (the compositor can't paint frames while
 // the main thread is busy).
 const GLOBAL_MSG_TYPES = new Set([
-  'sessionList', 'serverConfig', 'toolsList', 'agentList', 'agentSessionList',
+  'sessionList', 'serverConfig', 'toolsList', 'agentList', 'agentSessionList', 'sessionRenamed',
   'agentSystemPrompt', 'agentSystemPromptSaved',
   'configData', 'configUpdated', 'configUpdateFailed',
   'toolResultTtl', 'toolResultTtlSaved', 'modelOptions',
