@@ -232,19 +232,19 @@ object ProcessManager:
         .flatMap {
           case Left(early) => IO.pure(early)
           case Right(pid) =>
-          deps.readCmd(pid) match
-            case Some(cmd) if StaleProcessGuard.isNebflowCommandLine(cmd) =>
-              homeGate(pid, Some(cmd), deps) match
-                case Some(refusal) => IO.pure(StopOutcome.Refused(refusal))
-                case None => IO.blocking(stopVerified(pid, cmd, opts, deps))
-            case Some(cmd) =>
-              IO.pure(StopOutcome.Refused(refusalLine(pid, Some(cmd))))
-            case None =>
-              // Command line unreadable on every leg (Windows foreign-pid
-              // shape, or a hardened sandbox) — degraded identity chain.
-              homeGate(pid, None, deps) match
-                case Some(refusal) => IO.pure(StopOutcome.Refused(refusal))
-                case None => degradedOutcome(pid, opts, deps)
+            deps.readCmd(pid) match
+              case Some(cmd) if StaleProcessGuard.isNebflowCommandLine(cmd) =>
+                homeGate(pid, Some(cmd), deps) match
+                  case Some(refusal) => IO.pure(StopOutcome.Refused(refusal))
+                  case None => IO.blocking(stopVerified(pid, cmd, opts, deps))
+              case Some(cmd) =>
+                IO.pure(StopOutcome.Refused(refusalLine(pid, Some(cmd))))
+              case None =>
+                // Command line unreadable on every leg (Windows foreign-pid
+                // shape, or a hardened sandbox) — degraded identity chain.
+                homeGate(pid, None, deps) match
+                  case Some(refusal) => IO.pure(StopOutcome.Refused(refusal))
+                  case None => degradedOutcome(pid, opts, deps)
         }
     }
 
@@ -256,17 +256,23 @@ object ProcessManager:
    * （StaleButPortServed / ForeignListener / UnverifiedListener）一律零信号。
    */
   private[cli] sealed trait LedgerVerdict
+
   private[cli] object LedgerVerdict:
     /** 台账活账，或端口反查命中且归属可证 ⇒ 走既有温和停止链。 */
     final case class Ours(pid: Long) extends LedgerVerdict
+
     /** 登记过期、端口无人接盘 ⇒ 清账 + NotRunning（幂等，语义不变）。 */
     final case class CleanableStale(pid: Long) extends LedgerVerdict
+
     /** 登记过期但端口仍被占 ⇒ 拒绝清账（防 isRunning 假阴性误删活账）。 */
     final case class StaleButPortServed(pid: Long, port: Int) extends LedgerVerdict
+
     /** 登记缺失 + 端口无人监听 = 真「没在跑」。 */
     case object NoListener extends LedgerVerdict
+
     /** 无账 + 端口被可读命令行的外人占着 ⇒ fail-closed 拒绝。 */
     final case class ForeignListener(port: Int, pid: Long, cmd: String) extends LedgerVerdict
+
     /** 无账 + 端口被占但归属无法证明（命令行读不到）⇒ fail-closed 拒绝。 */
     final case class UnverifiedListener(port: Int, pid: Long, why: String) extends LedgerVerdict
 
@@ -292,7 +298,7 @@ object ProcessManager:
           // listener 必为 None；分穷尽式仍显式处理（构造不变式不进类型）。
           recorded match
             case Some(pid) => LedgerVerdict.CleanableStale(pid)
-            case None      => LedgerVerdict.NoListener
+            case None => LedgerVerdict.NoListener
         case Some(p) =>
           listener match
             case Some(lpid) =>
@@ -302,7 +308,7 @@ object ProcessManager:
                 case Some(cmd) =>
                   recorded match
                     case Some(pid) => LedgerVerdict.StaleButPortServed(pid, p)
-                    case None      => LedgerVerdict.ForeignListener(p, lpid, cmd)
+                    case None => LedgerVerdict.ForeignListener(p, lpid, cmd)
                 case None =>
                   recorded match
                     case Some(pid) => LedgerVerdict.StaleButPortServed(pid, p)
@@ -315,7 +321,7 @@ object ProcessManager:
             case None =>
               recorded match
                 case Some(pid) => LedgerVerdict.CleanableStale(pid)
-                case None      => LedgerVerdict.NoListener
+                case None => LedgerVerdict.NoListener
 
   /**
    * 端口反查命中者的归属谓词：命令行含 nebflow.Main 且带与端口对应的
@@ -326,7 +332,7 @@ object ProcessManager:
   private[cli] def listenerVerifiedOurs(cmd: String, port: Option[Int], dataRoot: String): Boolean =
     val portMatches = port match
       case Some(p) => cmd.contains(s"--port $p") || cmd.contains(s"--port=$p")
-      case None    => false
+      case None => false
     cmd.contains("nebflow.Main") && (portMatches || cmd.contains(dataRoot))
 
   /**

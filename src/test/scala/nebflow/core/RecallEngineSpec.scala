@@ -27,7 +27,7 @@ class RecallEngineSpec extends FunSuite:
   private def msg(role: String, text: String, ts: Long, source: Option[String] = None): String =
     source match
       case Some(s) => s"""{"role":"$role","content":${Json.fromString(text).noSpaces},"timestamp":$ts,"source":"$s"}"""
-      case None    => s"""{"role":"$role","content":${Json.fromString(text).noSpaces},"timestamp":$ts}"""
+      case None => s"""{"role":"$role","content":${Json.fromString(text).noSpaces},"timestamp":$ts}"""
 
   /** 假数据根：主会话（多形态消息）+ external- 执行器 + team 子代理 + 压缩快照。 */
   private def seedRoot(root: os.Path): Unit =
@@ -97,14 +97,17 @@ class RecallEngineSpec extends FunSuite:
         p.destroyForcibly()
         "<subprocess-timeout>"
       else
-        val text = scala.util.Try(java.nio.file.Files.readAllLines(out).asScala.mkString("\n").trim).getOrElse("<unreadable>")
+        val text =
+          scala.util.Try(java.nio.file.Files.readAllLines(out).asScala.mkString("\n").trim).getOrElse("<unreadable>")
         if p.exitValue() == 0 then text else s"<exit-${p.exitValue()}>$text"
     finally java.nio.file.Files.deleteIfExists(out)
     end try
   end dbScalar
 
   private def manifestOf(root: os.Path): io.circe.Json =
-    io.circe.parser.parse(os.read(root / "memory-db" / "index-manifest.json")).fold(e => fail(s"manifest parse: $e"), identity)
+    io.circe.parser
+      .parse(os.read(root / "memory-db" / "index-manifest.json"))
+      .fold(e => fail(s"manifest parse: $e"), identity)
 
   // ── 用例 ────────────────────────────────────────────────────────────────
 
@@ -138,7 +141,9 @@ class RecallEngineSpec extends FunSuite:
       val mf = manifestOf(root)
       val entries = mf.hcursor.downField("sessions").as[List[io.circe.Json]].getOrElse(Nil)
       def kindOf(id: String): Option[Option[String]] =
-        entries.find(_.hcursor.downField("id").as[String].toOption.contains(id)).map(_.hcursor.downField("kind").as[Option[String]].toOption.flatten)
+        entries
+          .find(_.hcursor.downField("id").as[String].toOption.contains(id))
+          .map(_.hcursor.downField("kind").as[Option[String]].toOption.flatten)
       assertEquals(kindOf(ExternalId), Some(None), "external- 执行器会话排除")
       assertEquals(kindOf(TeamId), Some(None), "team 子代理会话排除")
       assertEquals(kindOf(MainId), Some(Some("main-current")), "Nebula 主会话 main-current")
@@ -214,7 +219,10 @@ class RecallEngineSpec extends FunSuite:
       // 附件：登记 + 挂到命中消息
       val attHits = RecallEngine.search(root, "看下这份报告")
       assert(attHits.nonEmpty)
-      assert(attHits.head.attachments.exists(a => a.kind == "file" && a.path == "/tmp/report.md"), attHits.head.attachments.toString)
+      assert(
+        attHits.head.attachments.exists(a => a.kind == "file" && a.path == "/tmp/report.md"),
+        attHits.head.attachments.toString
+      )
     }
   }
 
@@ -228,7 +236,20 @@ class RecallEngineSpec extends FunSuite:
       val keys = arr.head.asObject.get.keys.toVector
       assertEquals(
         keys,
-        Vector("score", "rel", "age_days", "score_final", "ts", "role", "session_id", "session_name", "kind", "text", "neighbors", "attachments")
+        Vector(
+          "score",
+          "rel",
+          "age_days",
+          "score_final",
+          "ts",
+          "role",
+          "session_id",
+          "session_name",
+          "kind",
+          "text",
+          "neighbors",
+          "attachments"
+        )
       )
       // 邻句：Tnow 行的后邻（delta 负值 = 前一条）
       val newest = arr.find(_.hcursor.downField("ts").as[Long].toOption.contains(Tnow)).get

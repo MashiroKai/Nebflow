@@ -46,7 +46,8 @@ class DesktopObserveWindowsSpec extends FunSuite:
   }
 
   test("Windows 显示器行解析：主屏标记与坏行跳过") {
-    val rows = DesktopObserveWindows.parseDisplays("\\\\.\\DISPLAY1\t1920x1080\tTrue\n\\\\.\\DISPLAY2\t1280x1024\tFalse\nbad")
+    val rows =
+      DesktopObserveWindows.parseDisplays("\\\\.\\DISPLAY1\t1920x1080\tTrue\n\\\\.\\DISPLAY2\t1280x1024\tFalse\nbad")
     assertEquals(rows.size, 2)
     assert(rows.head.primary)
     assert(!rows(1).primary)
@@ -56,7 +57,16 @@ class DesktopObserveWindowsSpec extends FunSuite:
   // ══════════ 2. 红线（静态）：观测腿脚本无写类原语 ══════════
 
   private val writePrimitives =
-    List("SendKeys", "SendInput", "SendWait", "mouse_event", "SetCursorPos", "Set-Clipboard", "SetForegroundWindow", "keybd_event")
+    List(
+      "SendKeys",
+      "SendInput",
+      "SendWait",
+      "mouse_event",
+      "SetCursorPos",
+      "Set-Clipboard",
+      "SetForegroundWindow",
+      "keybd_event"
+    )
 
   test("红线：list_apps/list_windows/displays/clipboard 脚本不含任何写类原语") {
     val scripts = List(

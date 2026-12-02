@@ -167,11 +167,12 @@ class DynamicToolLoadWiringSpec extends FunSuite:
   //   · LegacyOff ⇒ 回退面逐字：九动词不上 wire、通告在（旧 ExecutionGate 闸）；
   //   · claude-5 白名单腿恒 Deferred（不受开关影响）。
 
-  private val browserUseDef: AgentDef = AgentDef(name = "general", description = "", tools = Nil, category = "standalone")
-    .copy(
-      pluginMcpServers = List("plugin_browser-use_engine"),
-      model = Some(AgentModelConfig(preferred = Some("zhipu/glm-5.3-flash")))
-    )
+  private val browserUseDef: AgentDef =
+    AgentDef(name = "general", description = "", tools = Nil, category = "standalone")
+      .copy(
+        pluginMcpServers = List("plugin_browser-use_engine"),
+        model = Some(AgentModelConfig(preferred = Some("zhipu/glm-5.3-flash")))
+      )
 
   private val VerbNames = nebflow.core.tools.BrowserVerbNames.All
 

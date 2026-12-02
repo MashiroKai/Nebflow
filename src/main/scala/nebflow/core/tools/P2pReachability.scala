@@ -148,7 +148,9 @@ object P2pProbePolicy:
 
   /** v6 字面量判别（字面量直接解析，不触 DNS——含 ≥1 冒号才可能走到这里）。 */
   private def isIPv6Literal(s: String): Boolean =
-    scala.util.Try(java.net.InetAddress.getByName(s)).toOption
+    scala.util
+      .Try(java.net.InetAddress.getByName(s))
+      .toOption
       .exists(_.isInstanceOf[java.net.Inet6Address])
 
   /**
@@ -167,7 +169,7 @@ object P2pProbePolicy:
   def suppressKey(endpoint: String): String =
     probeTarget(endpoint) match
       case Right((host, port)) => s"$host:$port"
-      case Left(_)             => endpoint.trim.toLowerCase
+      case Left(_) => endpoint.trim.toLowerCase
 
 end P2pProbePolicy
 
@@ -212,6 +214,7 @@ object P2pReachability:
 
   /** 探测单臂判决（F5 分类）：可达 / 拨了但不在 / 本机无路由（结构性必败 ⇒ 压制）。 */
   sealed trait ProbeVerdict
+
   object ProbeVerdict:
     case object Reachable extends ProbeVerdict
     case object NotResponding extends ProbeVerdict
@@ -287,7 +290,7 @@ object P2pReachability:
   def onlineEvidenceInterrupt(deviceId: String): IO[Unit] =
     IO(interruptIfNegative(deviceId)).flatMap {
       case Some(h) => h.handleErrorWith(_ => IO.unit)
-      case None    => IO.unit
+      case None => IO.unit
     }
 
 end P2pReachability
@@ -305,6 +308,7 @@ final class P2pReachability:
   private val probeCount = new java.util.concurrent.atomic.AtomicLong(0L)
   private val skipCount = new java.util.concurrent.atomic.AtomicLong(0L)
   private val interrupts = new java.util.concurrent.atomic.AtomicLong(0L)
+
   /** F5：无路由候选压制账本（`suppressKey(endpoint)` → 到期时刻）。 */
   private val noRouteSuppress = new java.util.concurrent.ConcurrentHashMap[String, Long]()
 
@@ -364,7 +368,8 @@ final class P2pReachability:
       (_, prev) =>
         Option(prev) match
           case Some(f) if f.addressKey == addressKey =>
-            P2pReachability.Failure(nowMs, f.consecutive + 1, addressKey, nowMs + P2pProbePolicy.NegativeTtlBaseMs, nowMs)
+            P2pReachability
+              .Failure(nowMs, f.consecutive + 1, addressKey, nowMs + P2pProbePolicy.NegativeTtlBaseMs, nowMs)
           case _ =>
             P2pReachability.Failure(nowMs, 1, addressKey, nowMs + P2pProbePolicy.NegativeTtlBaseMs, nowMs)
     )
@@ -443,8 +448,8 @@ final class P2pReachability:
       IO.deferred[String].flatMap { won =>
         def racer(ep: String): IO[Unit] =
           probeVerdict(ep, budget).flatMap {
-            case ProbeVerdict.Reachable     => won.complete(ep).void
-            case ProbeVerdict.NoRoute       => IO(suppressNoRoute(ep, System.currentTimeMillis()))
+            case ProbeVerdict.Reachable => won.complete(ep).void
+            case ProbeVerdict.NoRoute => IO(suppressNoRoute(ep, System.currentTimeMillis()))
             case ProbeVerdict.NotResponding => IO.unit
           }
         // 全部同时拨：`parTraverse_` 在「全部结束」或「首个成功者取消其余」时收口。

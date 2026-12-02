@@ -112,7 +112,11 @@ object DesktopObserveWindows:
 
   // ── 执行入口（IO 壳：exec + parse；与 DesktopObserve macOS 腿同构） ─────────
 
-  private def execPs(script: String, sta: Boolean = false, timeoutSec: Long = DesktopObserve.CommandTimeoutSec): IO[Either[String, String]] =
+  private def execPs(
+    script: String,
+    sta: Boolean = false,
+    timeoutSec: Long = DesktopObserve.CommandTimeoutSec
+  ): IO[Either[String, String]] =
     IO.blocking(DesktopObserve.exec(commandLine(script, sta), timeoutSec))
 
   def listApps: IO[Either[String, List[DesktopPolicy.AppRow]]] =
@@ -131,26 +135,29 @@ object DesktopObserveWindows:
       val file = dir / s"desktop_$stamp.png"
       // 路径单引号包裹；captures 目录由引擎侧生成（无引号字符），此处防御性再替换。
       val outPath = file.toString.replace("'", "")
-      DesktopObserve.exec(commandLine(screenshotScript(x, y, w, h, outPath)))
-        .flatMap(_ =>
-          scala.util.Try(os.size(file)).toEither.left.map(_ => "CopyFromScreen produced no file")
-        )
+      DesktopObserve
+        .exec(commandLine(screenshotScript(x, y, w, h, outPath)))
+        .flatMap(_ => scala.util.Try(os.size(file)).toEither.left.map(_ => "CopyFromScreen produced no file"))
         .map(size => (file.toString, size))
     }
 
   def displays: IO[Either[String, String]] =
     execPs(DisplaysScript, timeoutSec = 30L).map(_.map { out =>
-      parseDisplays(out).map { d =>
-        s"  - ${d.device} · ${d.resolution}${if d.primary then " · main" else ""}"
-      }.mkString("\n")
+      parseDisplays(out)
+        .map { d =>
+          s"  - ${d.device} · ${d.resolution}${if d.primary then " · main" else ""}"
+        }
+        .mkString("\n")
     })
 
   def clipboardRead: IO[Either[String, (String, Boolean)]] =
     execPs(ClipboardScript, sta = true).map(_.map(DesktopPolicy.capClipboard))
 
   def openApp(app: String): IO[Either[String, String]] =
-    execPs(openScript(app)).map(_.map(_ =>
-      s"started `$app` (Windows Start-Process; no guaranteed background start — the app or shell may take focus)"
-    ))
+    execPs(openScript(app)).map(
+      _.map(_ =>
+        s"started `$app` (Windows Start-Process; no guaranteed background start — the app or shell may take focus)"
+      )
+    )
 
 end DesktopObserveWindows

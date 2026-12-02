@@ -108,7 +108,8 @@ object ConversationSearchTool extends Tool:
                     until.foreach(s => args ++= List("--until", s))
                     args += query
                     val res =
-                      os.proc(args.toList).call(cwd = os.pwd, timeout = TimeoutMs, check = false, mergeErrIntoOut = true)
+                      os.proc(args.toList)
+                        .call(cwd = os.pwd, timeout = TimeoutMs, check = false, mergeErrIntoOut = true)
                     val out = res.out.text().trim
                     if res.exitCode != 0 then
                       Left(ToolError(s"ConversationSearch: CLI exit ${res.exitCode} — ${out.take(300)}"))

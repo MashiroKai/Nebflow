@@ -82,7 +82,10 @@ class DynamicToolLoadWireGrantSpec extends FunSuite:
       .flatMap(_.asArray)
       .getOrElse(Vector.empty)
       .flatMap(t =>
-        t.hcursor.downField("name").as[String].toOption
+        t.hcursor
+          .downField("name")
+          .as[String]
+          .toOption
           .orElse(t.hcursor.downField("function").downField("name").as[String].toOption)
       )
 
@@ -214,11 +217,21 @@ class DynamicToolLoadWireGrantSpec extends FunSuite:
   test("WG9 代价素材: 九动词 wire JSON 字符数（anthropic 全量 / openai 实发两口径）"):
     val plan = DynamicToolLoad.plan("s-cost", ToolLoadMode.StaticWire, baseTools, browserDefs)
     val verbs = nebflow.core.tools.BrowserVerbNames.All.toSet
-    val aTools = anthropicBody(plan.wireTools).hcursor.downField("tools").focus.get.asArray.get
+    val aTools = anthropicBody(plan.wireTools).hcursor
+      .downField("tools")
+      .focus
+      .get
+      .asArray
+      .get
       .filter(t => verbs.contains(t.hcursor.get[String]("name").getOrElse("")))
     assertEquals(aTools.size, 9)
     val aChars = aTools.map(t => t.noSpaces.length).sum
-    val oTools = openaiBody(plan.wireTools).hcursor.downField("tools").focus.get.asArray.get
+    val oTools = openaiBody(plan.wireTools).hcursor
+      .downField("tools")
+      .focus
+      .get
+      .asArray
+      .get
       .filter(t => verbs.contains(t.hcursor.downField("function").downField("name").as[String].getOrElse("")))
     assertEquals(oTools.size, 9)
     val oChars = oTools.map(t => t.noSpaces.length).sum

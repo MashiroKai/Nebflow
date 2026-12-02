@@ -135,14 +135,21 @@ class RelayFrameGzipSpec extends CatsEffectSuite:
     sb.append("]}")
     sb.toString.getBytes(UTF_8)
 
-  test("wire bytes gate-invariant: relay_request/body_frame canonical-stable, zero enc key; ws-cycle heartbeat-literal stays enc=none"):
+  test(
+    "wire bytes gate-invariant: relay_request/body_frame canonical-stable, zero enc key; ws-cycle heartbeat-literal stays enc=none"
+  ):
     // relay_request / body_frame：单一编码点（PortalWireCodec.encode），canonical
     // 往返必须逐字节稳定；零 enc 位（契约 2.14：压缩边界只在 ws_data_frame 族）。
     val listPayload = listLikeJson()
     val relayReq = PortalWireCodec.encode(
-      RelayRequest(Rid, "list", io.circe.JsonObject.fromIterable(
-        List("direction" -> io.circe.Json.fromString("list"))
-      ), None)
+      RelayRequest(
+        Rid,
+        "list",
+        io.circe.JsonObject.fromIterable(
+          List("direction" -> io.circe.Json.fromString("list"))
+        ),
+        None
+      )
     )
     val chunk = randomLetters(PortalTunnelBridge.BodyChunkBytes) // 256KiB 切片形态
     val bodyFrame = PortalWireCodec.encode(BodyFrame(Rid, 0, more = true, chunk))
@@ -168,13 +175,19 @@ class RelayFrameGzipSpec extends CatsEffectSuite:
     // 信息面（估算输入）：两族若压，收益量级（本批不压——契约冻结；打印供估算）。
     val reqGz = PortalTunnelBridge.gzipBytes(listPayload)
     val bodyGz = PortalTunnelBridge.gzipBytes(chunk)
-    println(f"[relay-frame-gzip] relay_request list载荷 raw=${listPayload.length}B gzip=${reqGz.length}B 比率=${reqGz.length.toDouble / listPayload.length}%.4f（若契约 v1.4 加 enc 位可省 ${(1 - reqGz.length.toDouble / listPayload.length) * 100}%.0f%%）")
-    println(f"[relay-frame-gzip] body_frame 256KiB切片 raw=${chunk.length}B gzip=${bodyGz.length}B 比率=${bodyGz.length.toDouble / chunk.length}%.4f（同上，估算输入）")
+    println(
+      f"[relay-frame-gzip] relay_request list载荷 raw=${listPayload.length}B gzip=${reqGz.length}B 比率=${reqGz.length.toDouble / listPayload.length}%.4f（若契约 v1.4 加 enc 位可省 ${(1 - reqGz.length.toDouble / listPayload.length) * 100}%.0f%%）"
+    )
+    println(
+      f"[relay-frame-gzip] body_frame 256KiB切片 raw=${chunk.length}B gzip=${bodyGz.length}B 比率=${bodyGz.length.toDouble / chunk.length}%.4f（同上，估算输入）"
+    )
     assert(reqGz.length < listPayload.length / 2, "list 形态 JSON gzip 至少 2×（估算面 sanity）")
     // 均匀随机字母的熵上限 ≈ log2(26)≈4.7bit ⇒ gzip ≈0.6×（<0.75 口径）。
     assert(bodyGz.length < chunk.length * 3 / 4, "字母文本 256KiB gzip 至少 1.33×（估算面 sanity）")
 
-  test("wire bytes compressed face: large ws text gate=on leaves enc=gzip shards strictly smaller than gate=off whole frame"):
+  test(
+    "wire bytes compressed face: large ws text gate=on leaves enc=gzip shards strictly smaller than gate=off whole frame"
+  ):
     val bytes = randomLetters(PortalTunnelBridge.WsCompressMinBytes + 64 * 1024) // 320KiB > 阈值
     // gate off（= 配置关/未协商的线上形态）：单条 v1 ws_frame，字节级原路（黄金 =
     // 逐字独立的 v1 编码构造）。
@@ -182,8 +195,11 @@ class RelayFrameGzipSpec extends CatsEffectSuite:
     assertEquals(off.length, 1, "gate off = 单条整帧")
     assert(off.head.contains("ws_frame") && !off.head.contains("ws_data_frame"), "gate off 的 wire 面零 ws_data_frame 字样")
     val offWire = wireOf(off)
-    assertEquals(offWire, wireBytes(PortalWireCodec.encode(WsFrame(Rid, "text", bytes, fin = true))),
-      "gate off 线上字节 = v1 整帧逐字节（负控面：与本批启用前完全一致）")
+    assertEquals(
+      offWire,
+      wireBytes(PortalWireCodec.encode(WsFrame(Rid, "text", bytes, fin = true))),
+      "gate off 线上字节 = v1 整帧逐字节（负控面：与本批启用前完全一致）"
+    )
     // gate on（echo 协商成功的线上形态）：整消息 gzip + raw 切片。
     val on = PortalTunnelBridge.encodeWsUplink(portalV2 = true, Rid, "text", bytes)
     val frames = on.map(t => PortalWireCodec.decode(t).toOption.get.asInstanceOf[WsDataFrame])
@@ -195,7 +211,9 @@ class RelayFrameGzipSpec extends CatsEffectSuite:
       Arrays.equals(PortalTunnelBridge.gunzipBytes(concat, PortalTunnelBridge.MaxWsMessageBytes).toOption.get, bytes),
       "压缩往返字节级还原"
     )
-    println(f"[relay-frame-gzip] ws文本${bytes.length}B gate=off wire=$offWire B gate=on wire=$onWire B 压缩比=${offWire.toDouble / onWire}%.3f（省 ${(1 - onWire.toDouble / offWire) * 100}%.1f%%）")
+    println(
+      f"[relay-frame-gzip] ws文本${bytes.length}B gate=off wire=$offWire B gate=on wire=$onWire B 压缩比=${offWire.toDouble / onWire}%.3f（省 ${(1 - onWire.toDouble / offWire) * 100}%.1f%%）"
+    )
     assert(onWire < offWire, "压缩收益面：gate=on 的线上字节必须严格更小")
     // 不可压对照：高熵载荷 worth 门保持 none——wire 不增。
     val incompressible = randomBytes(PortalTunnelBridge.WsCompressMinBytes + 1024)
@@ -214,6 +232,7 @@ class RelayFrameGzipSpec extends CatsEffectSuite:
     private val sockets = new ConcurrentLinkedQueue[Socket]()
     @volatile private var stopped = false
     @volatile private var liveOut: java.io.OutputStream = null
+
     private val acceptor = new Thread(() =>
       while !stopped do
         try
@@ -251,10 +270,11 @@ class RelayFrameGzipSpec extends CatsEffectSuite:
             s"Sec-WebSocket-Accept: $accept\r\n\r\n"
         out.write(resp.getBytes(UTF_8))
         out.flush()
-        while !stopped do readFrame(reader) match
-          case None => ()
-          case Some((op, payload)) =>
-            if (op & 0x0f) == 0x1 then received.add(new String(payload, UTF_8))
+        while !stopped do
+          readFrame(reader) match
+            case None => ()
+            case Some((op, payload)) =>
+              if (op & 0x0f) == 0x1 then received.add(new String(payload, UTF_8))
       catch case _: Exception => ()
 
     /** 服务端→客户端非掩码文本帧（RFC 6455 完整长度编码）。 */
@@ -331,8 +351,10 @@ class RelayFrameGzipSpec extends CatsEffectSuite:
   /** 记录上行帧文本的假隧道 socket（桥面用；毒丸触发以旗计数观测）。 */
   private final class CaptureSocket extends java.net.http.WebSocket:
     val sent = new ConcurrentLinkedQueue[String]()
+
     override def sendText(data: CharSequence, last: Boolean) =
       sent.add(data.toString); java.util.concurrent.CompletableFuture.completedFuture(this)
+
     override def sendBinary(data: java.nio.ByteBuffer, last: Boolean) =
       java.util.concurrent.CompletableFuture.completedFuture(this)
     override def sendClose(code: Int, reason: String) = java.util.concurrent.CompletableFuture.completedFuture(this)
@@ -395,7 +417,9 @@ class RelayFrameGzipSpec extends CatsEffectSuite:
   private def pushCorruptGzip(bridge: PortalTunnelBridge, rid: String): Unit =
     bridge.enqueueFrame(WsDataFrame(rid, 0, more = false, "text", "gzip", "not gzip at all".getBytes(UTF_8)))
 
-  test("poison pill (bridge): corrupt gzip ⇒ cycle dropped, poison fired EXACTLY ONCE, offer gate locked off, mailbox alive"):
+  test(
+    "poison pill (bridge): corrupt gzip ⇒ cycle dropped, poison fired EXACTLY ONCE, offer gate locked off, mailbox alive"
+  ):
     withBridge(portalV2 = true) { (bridge, fake, acceptor, poisonRef) =>
       for
         _ <- IO.unit
@@ -460,14 +484,15 @@ class RelayFrameGzipSpec extends CatsEffectSuite:
   private val Net = "qa-net"
   private val Device = "qa-device"
 
-  /** 与 ZombieHealSpec.withStack 同款最小栈，外加 portalHost（毒丸腿需要真桥）。
-    *
-    * 与其差异（有意）：**不经 `client.login` HTTP 腿**——sbt 跨 spec 类并行时，
-    * 多个 spec 竞态全局 `PathUtil.dataRoot`（各自 beforeEach 重定向/afterEach
-    * 还原），HTTP login 腿会安静地 Left（token 拿不到 ⇒ 隧道空转）。本 spec 用
-    * fixture 的 `loginAs` 直接铸造活会话 token 并经 tokenGetter 直发——判据面
-    * （offer/echo/毒丸回退/压缩帧）与 token 的取得方式无关。
-    */
+  /**
+   * 与 ZombieHealSpec.withStack 同款最小栈，外加 portalHost（毒丸腿需要真桥）。
+   *
+   * 与其差异（有意）：**不经 `client.login` HTTP 腿**——sbt 跨 spec 类并行时，
+   * 多个 spec 竞态全局 `PathUtil.dataRoot`（各自 beforeEach 重定向/afterEach
+   * 还原），HTTP login 腿会安静地 Left（token 拿不到 ⇒ 隧道空转）。本 spec 用
+   * fixture 的 `loginAs` 直接铸造活会话 token 并经 tokenGetter 直发——判据面
+   * （offer/echo/毒丸回退/压缩帧）与 token 的取得方式无关。
+   */
   private def withStack[A](fix: RelayAuthFixtureServer, loopback: LoopbackAcceptor)(
     body: (NeblinkService, NeblinkRelayTunnel) => IO[A]
   ): IO[A] =
@@ -498,7 +523,9 @@ class RelayFrameGzipSpec extends CatsEffectSuite:
   private def corruptGzipFrame(rid: String): String =
     PortalWireCodec.encode(WsDataFrame(rid, 0, more = false, "text", "gzip", "not gzip at all".getBytes(UTF_8)))
 
-  test("tunnel poison pill: corrupt gzip ⇒ connection torn, reconnect ladder fires, SECOND upgrade offers NOTHING (sticky fallback)"):
+  test(
+    "tunnel poison pill: corrupt gzip ⇒ connection torn, reconnect ladder fires, SECOND upgrade offers NOTHING (sticky fallback)"
+  ):
     // 夹具生命周期必须在 IO 内管理：普通 test 体返回的是 IO 描述，suite 的 transform
     // 在体求值（含 finally）之后才运行它——finally 若在此关套接字，IO 跑起来必然 REFUSED。
     for
@@ -515,7 +542,9 @@ class RelayFrameGzipSpec extends CatsEffectSuite:
           // 取证探针：夹具可达性（HTTP /api/health）＋隧道配置的拨号 URL。
           probe <- IO.blocking {
             val s = new java.net.Socket("127.0.0.1", fix.port)
-            s.getOutputStream.write("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".getBytes(UTF_8))
+            s.getOutputStream.write(
+              "GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".getBytes(UTF_8)
+            )
             val buf = new Array[Byte](128)
             val n = new java.io.DataInputStream(s.getInputStream).read(buf)
             s.close()
@@ -549,7 +578,9 @@ class RelayFrameGzipSpec extends CatsEffectSuite:
           _ = assert(uplink, "上行压缩帧必须到达假中继（真线上 gzip 帧原文）")
           gzFrames = fix.clientFrames.filter(t => t.contains("ws_data_frame") && t.contains("\"enc\":\"gzip\""))
           gzWire = gzFrames.map(t => wireBytes(t)).sum
-          _ = println(f"[relay-frame-gzip] 隧道级上行 ${bigBytes.length}B 文本：真实线上 gzip 帧合计=$gzWire B（帧文本压缩比=${gzWire.toDouble / bigBytes.length}%.4f）")
+          _ = println(
+            f"[relay-frame-gzip] 隧道级上行 ${bigBytes.length}B 文本：真实线上 gzip 帧合计=$gzWire B（帧文本压缩比=${gzWire.toDouble / bigBytes.length}%.4f）"
+          )
           _ = assert(gzWire < bigBytes.length.toLong, "压缩帧 wire 合计必须小于原消息")
           // 毒丸：下行坏 gzip 帧 ⇒ 撕连接重连；第二次升级 offer 为空。
           _ = assert(fix.sendTextToRelayBig(corruptGzipFrame(Rid)) >= 1, "毒丸帧必须已上线")
@@ -570,7 +601,9 @@ class RelayFrameGzipSpec extends CatsEffectSuite:
       })
     yield ()
 
-  test("tunnel fallback wire: with the gate closed the SAME tunnel upgrade offers NOTHING (negative control on the real relay)"):
+  test(
+    "tunnel fallback wire: with the gate closed the SAME tunnel upgrade offers NOTHING (negative control on the real relay)"
+  ):
     // 同毒丸用例：夹具生命周期全部在 IO 内（finally 会早于 IO 运行执行，见上）。
     for
       fix <- IO(new RelayAuthFixtureServer())

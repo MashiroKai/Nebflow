@@ -3502,10 +3502,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       pluginMcpPrefixes.exists(n.startsWith) || agentDef.pluginTools.contains(n) || pluginEngineTools.contains(n)
     val (dynamicDefs, baseDefs) = allDefs.partition(td => isPluginLoaded(td.name))
     // browser-tools-wire-grant 批（2026-12-02）：①静态授予——`dynload.wireGrant.enabled`
-    //（默认 true）开时非 Deferred 白名单腿判 StaticWire，动态工具从会话起始进请求
+    // （默认 true）开时非 Deferred 白名单腿判 StaticWire，动态工具从会话起始进请求
     // tools 数组（spawn 即带插件 ⇒ 每请求 wire 恒同 ⇒ 前缀从头稳定）；③腿能力闸——
     // `dynload.legCapabilityGate.enabled`（默认 true）在 ExecutionGate 档关通告面
-    //（该腿发不出未声明工具名，通告只会诱发占位循环——2026-12-01 两 delegate 实证），
+    // （该腿发不出未声明工具名，通告只会诱发占位循环——2026-12-01 两 delegate 实证），
     // 抑制时本方法补一条如实登记日志（不许静默降级，同「缺通告 = 装载不可用」先例）。
     val mode = nebflow.llm.ToolLoadMode.forModel(agentDef.model.flatMap(_.preferred), dynCfg.wireGrant)
     val plan =

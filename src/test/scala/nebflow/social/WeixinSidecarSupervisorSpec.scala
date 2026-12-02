@@ -56,9 +56,11 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
     healthy: => Boolean,
     var nowMs: Long = 100000L
   ):
+
     val spawnCalls: scala.collection.mutable.ListBuffer[WeixinSidecarSupervisor.Config] =
       scala.collection.mutable.ListBuffer.empty
     var failSpawner: Option[String] = None
+
     val deps: WeixinSidecarSupervisor.Deps = WeixinSidecarSupervisor.Deps(
       portProbe = _ => listening,
       healthProbe = _ => healthy,
@@ -335,20 +337,30 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
   // ───────────────── plugin wiring: token-before-shim + stop disarm ─────────────────
 
   private final class FakeCtx extends BridgeContext:
-    def injectMessage(sessionId: String, content: String, senderId: Option[String], origin: Option[nebflow.bridge.BridgeOrigin] = None): IO[Unit] = IO.unit
+
+    def injectMessage(
+      sessionId: String,
+      content: String,
+      senderId: Option[String],
+      origin: Option[nebflow.bridge.BridgeOrigin] = None
+    ): IO[Unit] = IO.unit
     def interruptAgent(sessionId: String): IO[Unit] = IO.unit
     def sessionMeta(sessionId: String): IO[Option[SessionMeta]] = IO.none
     def listSessions: IO[List[SessionMeta]] = IO.pure(Nil)
     def updateBridgeConfig(sessionId: String, platform: String, config: Option[Json]): IO[Unit] = IO.unit
 
-  /** Recording Ops: the arm face captures WHEN it ran (token file present?) —
-    * the red-by-construction witness for the token-before-shim order. */
+  /**
+   * Recording Ops: the arm face captures WHEN it ran (token file present?) —
+   * the red-by-construction witness for the token-before-shim order.
+   */
   private final class RecOps extends WeixinSidecarSupervisor.Ops:
     val armed = scala.collection.mutable.ListBuffer.empty[(os.Path, Option[Int], Boolean)]
+
     val disarmed: scala.collection.mutable.ListBuffer[WeixinSidecarSupervisor.Guard] =
       scala.collection.mutable.ListBuffer.empty
     var failArm: Boolean = false
     var guard: Option[WeixinSidecarSupervisor.Guard] = None
+
     def arm(root: os.Path, gatewayPortOverride: Option[Int]): IO[Option[WeixinSidecarSupervisor.Guard]] =
       if failArm then IO.raiseError(new RuntimeException("arm boom"))
       else
@@ -357,6 +369,7 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
           armed += ((root, gatewayPortOverride, Files.exists(tokenFile.toNIO)))
           guard
         }
+
     def disarm(g: WeixinSidecarSupervisor.Guard): IO[Unit] =
       IO {
         disarmed += g
@@ -372,7 +385,12 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
     val g = new WeixinSidecarSupervisor.Guard(cfg(root = root), gd.deps)
     g.start()
     ops.guard = Some(g)
-    val p = new WeixinIlinkBridgePlugin(root, pinnedAllowedIlinkUserIds = Some(Nil), sidecarSupervisor = ops, gatewayPortOverride = Some(16138))
+    val p = new WeixinIlinkBridgePlugin(
+      root,
+      pinnedAllowedIlinkUserIds = Some(Nil),
+      sidecarSupervisor = ops,
+      gatewayPortOverride = Some(16138)
+    )
     p.start(new FakeCtx).unsafeRunSync()
     assertEquals(ops.armed.size, 1)
     val (armedRoot, gw, tokenExisted) = ops.armed.head
@@ -391,7 +409,12 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
     val root = tmpRoot()
     val ops = new RecOps
     ops.failArm = true
-    val p = new WeixinIlinkBridgePlugin(root, pinnedAllowedIlinkUserIds = Some(Nil), sidecarSupervisor = ops, gatewayPortOverride = Some(16138))
+    val p = new WeixinIlinkBridgePlugin(
+      root,
+      pinnedAllowedIlinkUserIds = Some(Nil),
+      sidecarSupervisor = ops,
+      gatewayPortOverride = Some(16138)
+    )
     p.start(new FakeCtx).unsafeRunSync() // must NOT raise
     assertEquals(p.connected, true)
     p.stop.unsafeRunSync()

@@ -103,18 +103,17 @@ object UpdateCommand extends CliCommand:
       // 之后 apply-restart.ps1 的回滚腿健康门才有可信的「期望版本」可断言。
       // create=None（引擎无 token/未监听）或读数失败一律 None ⇒ 健康门退化为
       // 仅断言健康（绝不编造版本）。
-      fetchHealthVersion: IO[Option[String]] =
-        GatewayClient.create.flatMap {
-          case None        => IO.pure(None)
-          case Some(client) =>
-            client
-              .get("/api/health")
-              .attempt
-              .map {
-                case Right(json) => json.hcursor.downField("version").as[String].toOption
-                case Left(_)     => None
-              }
-        }
+      fetchHealthVersion: IO[Option[String]] = GatewayClient.create.flatMap {
+        case None => IO.pure(None)
+        case Some(client) =>
+          client
+            .get("/api/health")
+            .attempt
+            .map {
+              case Right(json) => json.hcursor.downField("version").as[String].toOption
+              case Left(_) => None
+            }
+      }
     ): IO[CliResult] =
       IO.blocking(isWindows).flatMap { isWin =>
         resolveL() match

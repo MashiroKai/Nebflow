@@ -106,8 +106,7 @@ object OutboundHttpClients:
    */
   val directOrFallbackProxySelector: ProxySelector = new ProxySelector:
     override def select(uri: URI): java.util.List[Proxy] =
-      if Defaults.NeblinkDirectConnect && !neblinkProxyFallback.isFallbackActive then
-        java.util.List.of(Proxy.NO_PROXY)
+      if Defaults.NeblinkDirectConnect && !neblinkProxyFallback.isFallbackActive then java.util.List.of(Proxy.NO_PROXY)
       else
         Option(ProxySelector.getDefault()) match
           case Some(sel) if !sel.eq(this) => sel.select(uri)

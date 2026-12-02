@@ -140,10 +140,8 @@ object RealDiffPreview:
         else if Files.isDirectory(p) then FileReadOutcome.Failed(s"目标路径是目录而非文件：$pathStr")
         else
           val size = Files.size(p)
-          if size > MaxPreviewBytes then
-            FileReadOutcome.Failed(s"目标文件过大（$size 字节 > 预演上限 $MaxPreviewBytes 字节）")
-          else
-            FileReadOutcome.Found(DiffUtil.readFile(p))
+          if size > MaxPreviewBytes then FileReadOutcome.Failed(s"目标文件过大（$size 字节 > 预演上限 $MaxPreviewBytes 字节）")
+          else FileReadOutcome.Found(DiffUtil.readFile(p))
       catch
         case e: Throwable =>
           FileReadOutcome.Failed(s"读取本机文件失败：${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}")

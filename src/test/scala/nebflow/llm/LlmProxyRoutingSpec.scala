@@ -96,7 +96,9 @@ class LlmProxyRoutingSpec extends FunSuite:
     assertEquals(sel.select(URI.create("https://sub.lrical.com/chat/completions")), java.util.List.of(Proxy.NO_PROXY))
   }
 
-  test("DirectProxyFallback: activates on consecutive connect timeouts/unreachable when proxy exists, resets on success or cooldown") {
+  test(
+    "DirectProxyFallback: activates on consecutive connect timeouts/unreachable when proxy exists, resets on success or cooldown"
+  ) {
     var now = 1000L
     var enabled = true
     val fb = new DirectProxyFallback(
@@ -144,7 +146,9 @@ class LlmProxyRoutingSpec extends FunSuite:
     assertEquals(fb.currentFailureStreak, 0)
   }
 
-  test("OutboundHttpClients.directOrFallbackProxySelector: default direct, switches on explicit flag or consecutive connect failures") {
+  test(
+    "OutboundHttpClients.directOrFallbackProxySelector: default direct, switches on explicit flag or consecutive connect failures"
+  ) {
     val prevDefault = ProxySelector.getDefault
     val prevProp = sys.props.get("nebflow.neblink.directConnect")
     val fakeProxy = new ProxySelector:
@@ -181,7 +185,7 @@ class LlmProxyRoutingSpec extends FunSuite:
       nebflow.neblink.core.OutboundHttpClients.recordDirectConnectSuccess()
       prevProp match
         case Some(v) => sys.props("nebflow.neblink.directConnect") = v
-        case None    => sys.props.remove("nebflow.neblink.directConnect")
+        case None => sys.props.remove("nebflow.neblink.directConnect")
       ProxySelector.setDefault(prevDefault)
   }
 end LlmProxyRoutingSpec

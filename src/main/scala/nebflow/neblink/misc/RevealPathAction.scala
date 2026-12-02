@@ -85,7 +85,8 @@ object RevealPathAction:
                         )
                       else
                         nebflow.gateway.RevealPath.launch(argv).map {
-                          case 0 => Right(descriptor.deepMerge(Json.obj("ok" -> true.asJson, "revealed" -> true.asJson)))
+                          case 0 =>
+                            Right(descriptor.deepMerge(Json.obj("ok" -> true.asJson, "revealed" -> true.asJson)))
                           case code =>
                             Left(s"opener-failed: file-manager opener exited with code $code (${argv.mkString(" ")})")
                         }
