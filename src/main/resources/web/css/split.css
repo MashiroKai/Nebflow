@@ -4787,3 +4787,56 @@ body.mobile-layer .canvas-viewer-safe-top:not(.canvas-monaco-container) {
   color: inherit;
 }
 #canvas-persist-alert .canvas-persist-retry:active { transform: translateY(0.5px); }
+
+/* ===== P2 设备分级隐藏 ===== */
+html.nf-tier-mobile #files-btn,
+html.nf-tier-mobile #explorer-section,
+html.nf-tier-mobile #panel-sessions,
+html.nf-tier-mobile [data-hub-page="projects"],
+html.nf-tier-mobile [data-hub-page="plugins"],
+html.nf-tier-mobile [data-hub-page="usage"],
+html.nf-tier-mobile [data-hub-page="daemon"],
+html.nf-tier-mobile [data-hub-page="background"] {
+  display: none !important;
+}
+html.nf-tier-remote-lite:not(.nf-explorer-expanded) #explorer-section,
+html.nf-tier-remote-lite:not(.nf-explorer-expanded) #projects-btn,
+html.nf-tier-remote-lite:not(.nf-explorer-expanded) #agents-btn,
+html.nf-tier-remote-lite:not(.nf-explorer-expanded) #usage-btn {
+  display: none;
+}
+html.nf-hide-chat-search #search-btn,
+html.nf-hide-chat-search [data-chrome="search"] {
+  display: none !important;
+}
+.nf-remote-explorer-card {
+  margin: 12px;
+  padding: 12px;
+  border-radius: var(--ds-radius-card, 12px);
+  border: 1px solid var(--color-border, rgba(128, 128, 128, 0.2));
+  background: var(--color-surface-elevated, rgba(128, 128, 128, 0.08));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.nf-remote-explorer-card[hidden] {
+  display: none;
+}
+.nf-remote-explorer-text {
+  font-size: var(--ds-fs-meta, 12px);
+  line-height: 1.5;
+  color: var(--color-frame-text-muted, #8e8e93);
+}
+.nf-remote-explorer-expand-btn {
+  align-self: flex-start;
+  padding: 6px 12px;
+  border-radius: var(--ds-radius-btn, 8px);
+  border: 1px solid var(--color-border, rgba(128, 128, 128, 0.28));
+  background: transparent;
+  color: var(--color-text, inherit);
+  font-size: var(--ds-fs-meta, 12px);
+  cursor: pointer;
+}
+.nf-remote-explorer-expand-btn:hover {
+  background: rgba(128, 128, 128, 0.12);
+}
