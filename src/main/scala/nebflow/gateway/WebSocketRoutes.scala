@@ -1132,28 +1132,24 @@ class WebSocketRoutes(
                   id => IO(nebflow.core.browser.BrowserSessions.takeoverRegistry.finish(id)).void,
                   id => AskHostLedger.recordTakeoverStreamFailure(id),
                   (id, session) =>
-                    AskHostLedger.requestState(id).flatMap { current =>
-                      AskHostLedger
-                        .finishTakeover(id, session, nebflow.core.browser.BrowserSessions.takeoverRegistry)
-                        .flatMap { result =>
-                          if result == AskHostLedger.TakeoverFinish.LateClaimed then
-                            current.traverse_ { s =>
-                              val ctx =
-                                ToolContext(projectRoot = os.pwd.toString, sharedResources = Some(sharedResources))
-                              AskHostReplyTool
-                                .deliverLateReply(
-                                  sharedResources,
-                                  ctx,
-                                  s.pending,
-                                  id,
-                                  AskHostLedger.TimeoutOutcome,
-                                  AskHostLedger.TakeoverDecision
-                                )
-                                .void
-                            }
-                          else IO.unit
-                        }
-                    },
+                    // BU P2 支3（2026-12-02）：认领后的迟答一律走 outbox 排空单点——认领行
+                    // 内嵌 decision 载荷（认领＝入箱原子写），排空三判在 drain（已投递幂等
+                    // 结箱/未投递投递成功才结箱/Left 留箱由启动扫重投）。直接调
+                    // deliverLateReply 的旧路废弃（认领后投递前崩溃丢通知＋与 root 常规
+                    // 迟答并发双投两处声明局限由 outbox 化闭环）。
+                    AskHostLedger
+                      .finishTakeover(id, session, nebflow.core.browser.BrowserSessions.takeoverRegistry)
+                      .flatMap { result =>
+                        if result == AskHostLedger.TakeoverFinish.LateClaimed then
+                          AskHostReplyTool
+                            .drainOutboxedTakeoverReply(
+                              sharedResources,
+                              ToolContext(projectRoot = os.pwd.toString, sharedResources = Some(sharedResources)),
+                              id
+                            )
+                            .void
+                        else IO.unit
+                      },
                   send,
                   5.seconds,
                   (msg, error) => logger.warn(s"$msg: ${error.getMessage}")
