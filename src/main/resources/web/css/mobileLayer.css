@@ -2298,7 +2298,7 @@ body.mobile-layer .mf-strip-chip.on .mf-strip-label {
      前缀 + … + 关键尾部/扩展名，两行预算）；全名通道 = chip.title /
      chip[aria-label] / 展开腿。参照标准 = 控制台「个人主页」悬浮胶囊的
      有界高度形态（.mobile-panel-capsule）。 */
-  max-height: calc(2 * 1.3em);
+  max-height: none;
   /* 换行后的多行文件名在 label 盒内居中排（单行档视觉不变：盒随内容收缩）。
      flex: 1 1 auto = 展开腿既有档（.is-expanded .mf-strip-label）的稳态兜底：
      签内星标/引用钮是 0 收缩件，label 吃完剩余宽度再换行，不在窄列里断行。 */
@@ -2332,7 +2332,7 @@ body.mobile-layer .mf-strip-chip.is-expanded .mf-strip-label {
    （展开 ~220 ≫ 常态 112，label 拿到的份额仍大于常态档）。
    2600ms 自动收，换签即收 —— JS 侧定时。 */
 body.mobile-layer .mf-strip-chip.is-expanded {
-  padding-inline: 12px;
+  padding-inline: 8px;
   z-index: 3;
   max-width: min(calc((100vw - 2 * var(--mchrome-inset)) / var(--rsc, 1)), 260px);
   opacity: 1;

@@ -90,7 +90,7 @@ const MEASURE_CHROME = (spec) => {
         focusVisible: el.matches(':focus-visible'),
         outlineW: parseFloat(cs.outlineWidth) || 0,
         outlineStyle: cs.outlineStyle,
-        text: (el.textContent || '').trim().slice(0, 40),
+        text: (el.textContent || '').trim(),
       };
     }
     return null;
@@ -357,6 +357,10 @@ try {
               if (Math.abs(m.capsule.top - 16) > 2) failures.push(`${tag} 胶囊 top=${m.capsule.top} !== 16`);
               if (m.capsule.left < 0 || m.capsule.right > m.vw) failures.push(`${tag} 胶囊越界 left=${m.capsule.left} right=${m.capsule.right} vw=${m.vw}`);
               if (m.capsule.textOverflow === 'ellipsis' && m.capsule.whiteSpace === 'nowrap') failures.push(`${tag} 胶囊仍用 ellipsis+nowrap 截断`);
+              if (m.capsule.text.includes('…') || m.capsule.text.includes('...')) failures.push(`${tag} 胶囊文本不得含省略号: "${m.capsule.text}"`);
+              if (sc.id === 'canvas-doc' && !m.capsule.text.includes('wireframe-desktop-very-long-filename.html')) {
+                failures.push(`${tag} Canvas 文档页胶囊未完整显示长文件名: "${m.capsule.text}"`);
+              }
               if (m.capsule.sw > m.capsule.cw + 1 || m.capsule.sh > m.capsule.ch + 1) failures.push(`${tag} 胶囊内容溢出 sw=${m.capsule.sw}/cw=${m.capsule.cw} sh=${m.capsule.sh}/ch=${m.capsule.ch}`);
               if (overlap(m.left, m.capsule)) failures.push(`${tag} 左按钮与胶囊重叠`);
             }
