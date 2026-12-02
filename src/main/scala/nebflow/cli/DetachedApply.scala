@@ -437,6 +437,10 @@ object DetachedApply:
          |  <Principals>
          |    <Principal id="Author">
          |      <LogonType>InteractiveToken</LogonType>
+         |      <!-- 修法⑥（E2E 实证）：管理员档跑 stand 时引擎提权；apply 任务默认
+         |           LeastPrivilege 令牌 Stop-Process 提权进程必遭拒绝访问，兜底腿形同
+         |           虚设。HighestAvailable 在非管理员账户 = 普通令牌，零回归面。 -->
+         |      <RunLevel>HighestAvailable</RunLevel>
          |    </Principal>
          |  </Principals>
          |  <Settings>
@@ -614,6 +618,7 @@ object DetachedApply:
 |LOWER_NAME=${sh(Branding.lowerName)}
 |INSTALL_DIR=${sh(plan.installDir.toString)}
 |LAUNCHER=${sh(plan.launcher)}
+|DATA_ROOT=${sh(plan.dataRoot.toString)}
 |APPLY_DIR=${sh(applyDir(plan.dataRoot).toString)}
 |LOG=${sh(logPath(plan.dataRoot).toString)}
 |STATE="$${APPLY_DIR}/state.json"
@@ -660,8 +665,8 @@ object DetachedApply:
 |  return 1
 |}
 |stop_old() {
-|  log "stop leg: $$LAUNCHER stop --port $$PORT (hardened TERM→KILL inside launcher)$oldPidNote"
-|  "$$LAUNCHER" stop --port "$$PORT" >> "$$LOG" 2>&1 || log "stop leg rc=$$? (port-free gate below is the authority)"
+|  log "stop leg: $$LAUNCHER stop --home $$DATA_ROOT --port $$PORT (hardened TERM→KILL inside launcher)$oldPidNote"
+|  "$$LAUNCHER" stop --home "$$DATA_ROOT" --port "$$PORT" >> "$$LOG" 2>&1 || log "stop leg rc=$$? (port-free gate below is the authority)"
 |  __dl=$$(($$(date +%s) + STOP_DEADLINE ))
 |  while [ "$$(date +%s)" -lt "$$__dl" ]; do
 |    if port_free; then log "stop leg: port $$PORT free"; return 0; fi
@@ -671,8 +676,8 @@ object DetachedApply:
 |  return 1
 |}
 |start_new() {
-|  log "start leg: $$LAUNCHER start --port $$PORT"
-|  "$$LAUNCHER" start --port "$$PORT" >> "$$LOG" 2>&1 || log "start leg rc=$$? (readiness judged by health gate)"
+|  log "start leg: $$LAUNCHER start --home $$DATA_ROOT --port $$PORT"
+|  "$$LAUNCHER" start --home "$$DATA_ROOT" --port "$$PORT" >> "$$LOG" 2>&1 || log "start leg rc=$$? (readiness judged by health gate)"
 |  wait_health "$$HEALTH_DEADLINE" "start leg" "$$TARGET_VERSION"
 |}
 |rollback() { # <cause> — update only
@@ -691,7 +696,7 @@ object DetachedApply:
 |      mv -f "$$__q" "$$__q.bak-$$(date '+%Y%m%d-%H%M%S')" && log "quarantined staged jar: $$__q"
 |    else log "staged jar not found for quarantine ($$__q)"; fi
 |  fi
-|  "$$LAUNCHER" stop --port "$$PORT" >> "$$LOG" 2>&1 || true
+|  "$$LAUNCHER" stop --home "$$DATA_ROOT" --port "$$PORT" >> "$$LOG" 2>&1 || true
 |  sleep 1
 |  "$$LAUNCHER" start --port "$$PORT" >> "$$LOG" 2>&1 || true
 |  if wait_health "$$HEALTH_DEADLINE" "rollback leg" "$$ROLLBACK_VERSION"; then
@@ -848,8 +853,8 @@ object DetachedApply:
 |  return $$null
 |}
 |function StopOld {
-|  Log "stop leg: $$Launcher stop$oldPidNote"
-|  & $$Launcher stop 2>&1 | ForEach-Object { Log "stop: $$_" }
+|  Log "stop leg: $$Launcher stop --home $$DataRoot$oldPidNote"
+|  & $$Launcher stop --home $$DataRoot 2>&1 | ForEach-Object { Log "stop: $$_" }
 |  $$dl = (Get-Date).AddSeconds($$StopDeadlineSec)
 |  while ((Get-Date) -lt $$dl) {
 |    if (PortFree) { Log "stop leg: port $$Port free"; return $$true }
@@ -882,8 +887,8 @@ object DetachedApply:
 |  return $$false
 |}
 |function StartNew {
-|  Log "start leg: $$Launcher start"
-|  & $$Launcher start 2>&1 | ForEach-Object { Log "start: $$_" }
+|  Log "start leg: $$Launcher start --home $$DataRoot --port $$Port"
+|  & $$Launcher start --home $$DataRoot --port $$Port 2>&1 | ForEach-Object { Log "start: $$_" }
 |  return (WaitHealth $$HealthDeadlineSec 'start leg' $$TargetVersion)
 |}
 |function Rollback([string]$$cause) {
@@ -906,9 +911,9 @@ object DetachedApply:
 |      Log "quarantined staged jar: $$q"
 |    } else { Log "staged jar not found for quarantine ($$q)" }
 |  }
-|  try { & $$Launcher stop 2>&1 | Out-Null } catch {}
+|  try { & $$Launcher stop --home $$DataRoot 2>&1 | Out-Null } catch {}
 |  Start-Sleep -Seconds 1
-|  try { & $$Launcher start 2>&1 | Out-Null } catch {}
+|  try { & $$Launcher start --home $$DataRoot --port $$Port 2>&1 | Out-Null } catch {}
 |  Log "rollback version gate: $$(if ($$RollbackVersion) { $$RollbackVersion } else { 'status-only' })"
 |  if (WaitHealth $$HealthDeadlineSec 'rollback leg' $$RollbackVersion) {
 |    SetPhase 'rolled-back' $$cause

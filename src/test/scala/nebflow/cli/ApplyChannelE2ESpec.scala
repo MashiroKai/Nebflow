@@ -81,8 +81,21 @@ class ApplyChannelE2ESpec extends munit.FunSuite:
     )
     l
 
-  private def startEngine(launcher: os.Path): Unit =
-    val p = new java.lang.ProcessBuilder("cmd", "/c", launcher.toString, "start", "--no-browser", "--port", Port.toString)
+  /** 无条件清场：台账 stop --home root（真路径）→ 端口兜底强停（防断言/超时遗留引擎污染下跑）。 */
+  private def stopHomeEngine(launcher: os.Path, root: os.Path): Unit =
+    try
+      val p = new java.lang.ProcessBuilder("cmd", "/c", launcher.toString, "stop", "--home", root.toString)
+        .redirectErrorStream(true).start()
+      p.getInputStream.readAllBytes()
+      p.waitFor()
+    catch case _: Exception => ()
+    if listenerPid.isDefined then
+      listenerPid.foreach(pid => Seq("taskkill", "/F", "/PID", pid.toString).!)
+
+  private def startEngine(launcher: os.Path, root: os.Path): Unit =
+    val p = new java.lang.ProcessBuilder(
+        "cmd", "/c", launcher.toString, "start", "--no-browser", "--port", Port.toString, "--home", root.toString
+      )
       .redirectErrorStream(true)
       .start()
     val raw = p.getInputStream.readAllBytes() // 控制台输出可能非 UTF-8（中文 Windows 码页），走容错解码
@@ -129,10 +142,10 @@ class ApplyChannelE2ESpec extends munit.FunSuite:
 
     val originalRoot = PathUtil.dataRoot
     val root = os.temp.dir(prefix = s"$Brand-e2e-home")
+    val launcher = writeLauncher(root / "bin", "stand.cmd", jarPath.get)
     try
       PathUtil.setDataRoot(root)
-      val launcher = writeLauncher(root / "bin", "stand.cmd", jarPath.get)
-      startEngine(launcher)
+      startEngine(launcher, root)
       val enginePid = listenerPid.getOrElse(fail("no listener on the isolated port after start"))
       val plan = planFor(root, launcher, s"$Brand-apply-e2e", Some(enginePid), stopSec = 30, healthSec = 60)
 
@@ -151,13 +164,15 @@ class ApplyChannelE2ESpec extends munit.FunSuite:
       await("apply task self-deleted", 20)(taskGone(s"$Brand-apply-e2e"))
 
       // 清场：停掉本 spec 的隔离引擎（自家 home 台账，正常 stop 面）
-      val stop = new java.lang.ProcessBuilder("cmd", "/c", launcher.toString, "stop")
+      val stop = new java.lang.ProcessBuilder("cmd", "/c", launcher.toString, "stop", "--home", root.toString)
         .redirectErrorStream(true).start()
+      stop.getInputStream.readAllBytes()
       stop.waitFor()
       await("isolated engine stopped", 30)(listenerPid.isEmpty)
     finally
       PathUtil.setDataRoot(originalRoot)
       deleteTask(s"$Brand-apply-e2e")
+      stopHomeEngine(launcher, root) // 无条件兜底清场（防断言/超时遗留引擎）
     end try
   }
 
@@ -171,10 +186,10 @@ class ApplyChannelE2ESpec extends munit.FunSuite:
 
     val originalRoot = PathUtil.dataRoot
     val root = os.temp.dir(prefix = s"$Brand-e2e-home")
+    val realLauncher = writeLauncher(root / "bin", "stand.cmd", jarPath.get)
     try
       PathUtil.setDataRoot(root)
-      val realLauncher = writeLauncher(root / "bin", "stand.cmd", jarPath.get)
-      startEngine(realLauncher)
+      startEngine(realLauncher, root)
       val enginePid = listenerPid.getOrElse(fail("no listener on the isolated port after start"))
 
       // 假 launcher：stop/start 全部 no-op —— launcher 对引擎「失明」（事故形状）
@@ -198,5 +213,6 @@ class ApplyChannelE2ESpec extends munit.FunSuite:
     finally
       PathUtil.setDataRoot(originalRoot)
       deleteTask(s"$Brand-apply-e2e-fb")
+      stopHomeEngine(realLauncher, root) // 无条件兜底清场（防断言/超时遗留引擎）
     end try
   }

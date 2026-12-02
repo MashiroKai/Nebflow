@@ -57,9 +57,11 @@ class DetachedApplySpec extends CatsEffectSuite:
     mustContain.foreach(fragment => assert(s.contains(fragment), s"missing '$fragment' in bash script"))
     // 隔离实例误伤批 2026-11-04 §2：停/起两腿（含 rollback 腿）把端口**显式**交出去，
     // 不靠继承 env —— launcher 新法则里隔离根的继承端口不算显式，靠 env 会静默打错口。
+    // 修法⑦（12-02 E2E 实证）：根锚同理显式化 —— --home 也随腿显式交，隔离根的
+    // env STAND_HOME 继承不足以把继承口转正（GatewayConfig PortRefusal 实证）。
     for leg <- List("stop", "start") do
-      val frag = "\"$LAUNCHER\" " + leg + " --port \"$PORT\""
-      assert(s.contains(frag), s"missing explicit-port $leg leg: $frag")
+      val frag = "\"$LAUNCHER\" " + leg + " --home \"$DATA_ROOT\" --port \"$PORT\""
+      assert(s.contains(frag), s"missing explicit-home/port $leg leg: $frag")
     // 转义纪律：s-三引号串会处理转义——生成脚本必须拿到**字面**反斜杠序列
     // （printf 的 \n、tr 的 \t\r\n），不能被 Scala 提前变成真实控制字符。
     assert(s.contains("printf '%s apply: %s\\n'"), "printf format must carry a literal backslash-n")
@@ -243,6 +245,27 @@ class DetachedApplySpec extends CatsEffectSuite:
       _ = assert(cmds.count(_.headOption.contains("schtasks")) == 2, s"create+run expected, got $cmds")
       state <- IO.blocking(os.read(DetachedApply.statePath(p.dataRoot)))
       _ = assert(state.contains("\"phase\":\"registered\""), "registered phase recorded")
+    yield ()
+    end for
+  }
+
+  test("restart legs pin --home/--port explicitly; task XML runs HighestAvailable (修法⑥⑦)") {
+    // E2E 实证（12-02 10:02）：ps1 只靠 env STAND_HOME/STAND_GATEWAY_PORT 传锚，
+    // 但隔离根拒绝把继承的 env 口当显式（GatewayConfig PortRefusal 文案）⇒ start 腿
+    // 在隔离根必拒；管理员档引擎提权 ⇒ 默认 LeastPrivilege 任务的 Stop-Process
+    // 必遭拒绝访问，兜底腿形同虚设。契约：launcher 调用显式带 --home（及 start 面
+    // --port）；任务 XML 钉 RunLevel HighestAvailable（非管理员账户 = 普通令牌）。
+    val p = planIn(sandbox())
+    val fakeRun: DetachedApply.Run = _ => IO.pure(Right("ok"))
+    for
+      r <- DetachedApply.register(p, fakeRun, forcePosix = Some(false), psParse = _ => IO.pure(None))
+      _ = assert(r.isRight, s"register must succeed, got $r")
+      ps1 = os.read(p.dataRoot / "apply" / DetachedApply.ScriptNamePs1)
+      _ = assert(ps1.contains("stop --home $DataRoot"), "stop leg must pin --home explicitly")
+      _ = assert(ps1.contains("start --home $DataRoot --port $Port"), "start leg must pin --home/--port explicitly")
+      // XML 落盘是 UTF-16LE+BOM（schtasks 解析契约）；os.read 按 UTF-8 解必乱码——按 LE 解
+      xml = new String(os.read.bytes(p.dataRoot / "apply" / s"${p.winTask}.xml"), java.nio.charset.StandardCharsets.UTF_16LE)
+      _ = assert(xml.contains("<RunLevel>HighestAvailable</RunLevel>"), "task XML must run HighestAvailable")
     yield ()
     end for
   }
