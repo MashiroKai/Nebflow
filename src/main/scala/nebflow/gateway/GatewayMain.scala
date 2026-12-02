@@ -1228,6 +1228,52 @@ object GatewayMain extends IOApp:
                                         case Left(e) =>
                                           logger.warn(s"Pending-ask boot reconcile failed: ${e.getMessage}").void
                                       }
+                                  // llm-silent-recovery 批（2026-12-02 · 作者 00:27 报障②）：陈旧
+                                  // 冻结槽收殓——DelegateRegistry 落盘冻结四槽跨重启存活；终态
+                                  // （completed/failed/cancelled）或任务行已剪除的会话若因旧包
+                                  // 写入/崩溃窗口没走 11-21 终态联动清槽，digest 的 providerGroups
+                                  // 只读 frozenSince，会把早已完成的会话继续渲染成
+                                  // 「服务商不可用 · unknown」（00:20 蓝屏后旧包 boot 实测 4 条）。
+                                  // 启动期一次性收殓：槽在而任务行终态/查无 ⇒ 清四槽 + 审计行。
+                                  // 失败只 WARN 绝不阻塞启动。
+                                  val staleFrozenSlotSweep: IO[Unit] =
+                                    IO
+                                      .blocking(nebflow.core.delegate.DelegateRegistry.list())
+                                      .flatMap { records =>
+                                        val candidates = records.collect {
+                                          case r if r.frozenSince.isDefined || r.frozenReason.isDefined => r.id
+                                        }
+                                        candidates.traverse { id =>
+                                          sharedResources.subAgentTaskStore.findByTaskId(id).map(_.map(_.status)).flatMap {
+                                            case Some(status) if !Set("completed", "failed", "cancelled")(status) =>
+                                              IO.none
+                                            case other =>
+                                              IO
+                                                .blocking(nebflow.core.delegate.DelegateRegistry.clearFrozen(id))
+                                                .flatMap {
+                                                  case Right(_) =>
+                                                    IO.pure(Some(s"$id(${other.getOrElse("row-pruned")})"))
+                                                  case Left(err) =>
+                                                    logger
+                                                      .warn(s"stale frozen-slot clear skipped for $id: $err")
+                                                      .as(None)
+                                                }
+                                          }
+                                        }
+                                      }
+                                      .flatMap { cleared =>
+                                        if cleared.nonEmpty then
+                                          logger
+                                            .info(
+                                              s"Stale frozen-slot sweep: cleared ${cleared.size} slot(s): " +
+                                                cleared.mkString(", ")
+                                            )
+                                            .void
+                                        else IO.unit
+                                      }
+                                      .handleErrorWith(e =>
+                                        logger.warn(s"Stale frozen-slot sweep failed: ${e.getMessage}").void
+                                      )
                                   // #37 启动自动挂载（0b 契约「阶段 1 补自动挂载」）：磁盘已有
                                   // 项目 → 幂等挂载（rootSessionId = 顶层 Nebula 主会话 id，
                                   // 启动期无会话上下文直接传顶层根）。免重启后人工重挂——
@@ -1606,7 +1652,7 @@ object GatewayMain extends IOApp:
                                   // daemonService autoStart 块（构造序：dock 依赖
                                   // DaemonService 实例）。失败只 WARN 绝不阻塞启动的
                                   // 契约由 dock 腿逐字保持。
-                                  actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> succeedPortGate(
+                                  actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> succeedPortGate(
                                     cfg,
                                     sharedResources.healthMonitor
                                   ) *> {

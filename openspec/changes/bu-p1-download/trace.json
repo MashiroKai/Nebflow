@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "change": "bu-p1-download",
+  "mappings": [
+    {
+      "requirement": "BDB-REQ-001",
+      "scenario": "BDB-SCN-001",
+      "implementation": [
+        "src/main/scala/nebflow/core/browser/BrowserDownloadBatch.scala",
+        "src/main/scala/nebflow/core/tools/BrowserTools.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/browser/BrowserDownloadBatchSpec.scala", "name": "清单解析：数组与 items 包装两形都收；字段往返一致"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserDownloadBatchSpec.scala", "name": "清单解析：非法条目整单拒绝——缺 id / 缺 ref / ref 形状错 / url 条目 / 重复 id / 空清单"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserDownloadBatchSpec.scala", "name": "注册面：browser_download_batch 进 TOOL_MAP / ALL_TOOLS / 白名单，可信身份；动词面十名"}
+      ]
+    },
+    {
+      "requirement": "BDB-REQ-002",
+      "scenario": "BDB-SCN-002",
+      "implementation": [
+        "src/main/scala/nebflow/core/browser/BrowserSessions.scala",
+        "src/main/scala/nebflow/core/browser/BrowserDownloadBatch.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/browser/BrowserDownloadBatchSpec.scala", "name": "校验：无期望非空过；min 不足 / prefix 不符 / 0 字节 / prefix 相符 各归其位"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserDownloadBatchSpec.scala", "name": "重试：DOWNLOAD_FAILED 按 retries 上限重试；NEEDS_LOGIN / BLOCKED_ANTIBOT 不可自愈不重试"}
+      ]
+    },
+    {
+      "requirement": "BDB-REQ-003",
+      "scenario": "BDB-SCN-003",
+      "implementation": [
+        "src/main/scala/nebflow/core/browser/BrowserDownloadBatch.scala",
+        "src/main/scala/nebflow/core/browser/BrowserSessions.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/browser/BrowserDownloadBatchSpec.scala", "name": "断点续传：SUCCESS 跳过（execute 不调）；其余重跑且 attempts 从续跑态累加"},
+        {"path": "src/test/scala/nebflow/core/browser/BrowserDownloadBatchSpec.scala", "name": "状态文件：saveState/loadState 往返；缺失/损坏 → 空表（不吞错误）"}
+      ]
+    },
+    {
+      "requirement": "BDB-REQ-004",
+      "scenario": "BDB-SCN-004",
+      "implementation": [
+        "src/main/scala/nebflow/core/browser/BrowserDownloadBatch.scala"
+      ],
+      "tests": [
+        {"path": "src/test/scala/nebflow/core/browser/BrowserDownloadBatchSpec.scala", "name": "对账清单：顺序与清单对齐、summary 计数、complete 旗如实"}
+      ]
+    }
+  ]
+}

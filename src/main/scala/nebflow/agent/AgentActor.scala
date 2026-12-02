@@ -1327,9 +1327,11 @@ object AgentActor extends AgentCore with AgentSession:
     // 「不落盘 + 会话终态失效 ⇒ 零跨会话残留」。**放在 depth 判据之外**：子代理会话
     // （depth>0）的放行记忆同样必须随其终态释放（否则 map 只增不减）。
     // 只清本会话键（`SessionApprovals.clear(sessionId)` 幂等）。
+    // cu-write-gate 批（2026-12-02）：写类熔断计数同点清空（零跨会话残留，幂等）。
     val clearMcpSessionApprovals =
       IO.delay {
         nebflow.core.SessionApprovals.clear(state.sessionId.getOrElse(""))
+        nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.clear(state.sessionId.getOrElse(""))
         state.sessionId.foreach(nebflow.core.plugin.SessionPluginGrants.closeSession)
       }.handleErrorWith(_ => IO.unit)
     if state.depth == 0 then
@@ -2000,7 +2002,14 @@ object AgentActor extends AgentCore with AgentSession:
     sessionId.fold(IO.unit) { sid =>
       val memoryWrite = resources.agentRegistry.modify { m =>
         m.get(sid) match
-          case Some(rec) => (m.updated(sid, rec.copy(frozenReason = reason)), ())
+          case Some(rec) =>
+            // llm-silent-recovery 批：恢复（reason=None）同拍归零错误冻结窗口快照
+            // （errorFreezeRound/ResumeAt/Since——设计差距表 #6 四元组），与
+            // frozenReason 同生命周期。
+            val cleared =
+              if reason.isEmpty then rec.copy(errorFreezeRound = 0, errorFreezeResumeAt = 0L, errorFreezeSince = 0L)
+              else rec
+            (m.updated(sid, cleared.copy(frozenReason = reason)), ())
           case None => (m, ())
       }
       // 陈旧冻结告警修复批（#3343，2026-11-29）：**恢复**（reason=None）时同步清掉落盘的
@@ -2020,6 +2029,30 @@ object AgentActor extends AgentCore with AgentSession:
             }
         else IO.unit
       memoryWrite *> persistedClear
+    }
+
+  /**
+   * llm-silent-recovery 批（2026-12-02 作者设计令；设计差距表 #6）：错误冻结窗口
+   * 快照写点（第几次 round / 退避续跑点 resumeAt / 进入时刻 since）——
+   * enterErrorFrozen 调用；AgentControl list/status 的 freeze.wait 行读它。
+   */
+  private[agent] def updateErrorFreezeWindow(
+    resources: SharedResources,
+    sessionId: Option[String],
+    round: Int,
+    resumeAtMs: Long,
+    sinceMs: Long
+  ): IO[Unit] =
+    sessionId.fold(IO.unit) { sid =>
+      resources.agentRegistry.modify { m =>
+        m.get(sid) match
+          case Some(rec) =>
+            (
+              m.updated(sid, rec.copy(errorFreezeRound = round, errorFreezeResumeAt = resumeAtMs, errorFreezeSince = sinceMs)),
+              ()
+            )
+          case None => (m, ())
+      }
     }
 
   /**

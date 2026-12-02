@@ -275,22 +275,14 @@ class FreezeSilenceSpec extends CatsEffectSuite:
       digest = FreezeNotice.digestOf(DelegateRegistry.list(), System.currentTimeMillis())
       _ <- system.stopAll
     yield
-      // ① 监督回执批（2026-11-29 作者令「静默失败没通知你…不可接受」——对 11-05
-      // 「provider 族零投递」旧令的显式收窄）：转移必达——恰**一条**冻结监督回执
-      // （per-event 身份、时态 frozen、provider 族 needsHuman=false 如实标注）；
-      // 聚合告警/legacy ref push 两面零投递不变。
+      // ① 静默族零向上（llm-silent-recovery 批 2026-12-02 作者设计令 00:43 · 设计差距
+      // 表 #4 收口第二刀；再收窄 11-29「转移必达」口径——这次静默背后有真实自恢复
+      // 机件：退避阶梯封顶 5min 无限轮 + AgentControl 可查）：主会话邮箱零 frozen 件、
+      // legacy ref push 零投递；呈现面 = 静默 digest（④）+ LLM 失败卡 + AgentControl。
       assertEquals(
         events.map(e => e.eventType -> e.source),
-        List("frozen" -> "delegate"),
-        s"exactly one supervision receipt, got $events"
-      )
-      assert(
-        events.nonEmpty && events.forall(FreezeNotice.isSupervisionReceipt),
-        s"the receipt must carry the supervisionReceipt marker: $events"
-      )
-      assert(
-        events.forall(e => !e.metadata("needsHuman").flatMap(_.asBoolean).getOrElse(true)),
-        s"provider family must read needsHuman=false, got ${events.map(_.metadata)}"
+        Nil,
+        s"a silent-family freeze must not reach the parent mailbox, got $events"
       )
       assertEquals(
         pushed.collect { case e: AgentCommand.ExternalEvent => e.eventType },
@@ -348,17 +340,13 @@ class FreezeSilenceSpec extends CatsEffectSuite:
       digest = FreezeNotice.digestOf(DelegateRegistry.list(), System.currentTimeMillis())
       _ <- system.stopAll
     yield
+      // 静默族零向上（llm-silent-recovery 批 2026-12-02 作者设计令 00:43 · #4 收口
+      // 第二刀）：6 条冻结 ⇒ 主会话邮箱零回执；统计/告警面照旧（全波进 digest，零告警）。
       assertEquals(
         events.map(_.eventType),
-        List.fill(6)("frozen"),
-        s"6 recoverable freezes ⇒ 6 per-event supervision receipts, got ${events.map(_.eventType)}"
+        Nil,
+        s"6 recoverable freezes stay off the parent mailbox, got ${events.map(_.eventType)}"
       )
-      assertEquals(
-        events.flatMap(_.metadata("frozenDelegateId").flatMap(_.asString)).distinct.sorted.size,
-        6,
-        "one receipt per delegate — new freeze = new identity, no merging"
-      )
-      assert(events.forall(FreezeNotice.isSupervisionReceipt), "all six carry the supervisionReceipt marker")
       assertEquals(digest.total, 6, "the panel digest counts the whole wave")
       assertEquals(digest.infraCount, 6)
       assertEquals(digest.silentCount, 6)
@@ -511,17 +499,18 @@ class FreezeSilenceSpec extends CatsEffectSuite:
         !cmdsAfterUp.exists { case _: AgentCommand.RestartAgent => true; case _ => false },
         s"a provider fault must never spend the restart budget, got ${cmdsAfterUp.map(_.getClass.getSimpleName)}"
       )
-      // 监督回执批：续跑面零告警不变（"auto-resume is silent" = 无 freeze-alert）；
-      // 两条冻结（临时族 + 配置失效控制行）各有一条转移回执（needsHuman=false）。
+      // 静默族零向上（llm-silent-recovery 批 2026-12-02 · #4 第二刀）：续跑面零告警
+      // 不变，两条冻结（临时族 + 403 控制行，都落 llm-failure）的转移回执也**零向上**
+      // ——静默自恢复对主会话不可见，呈现面 = 面板 digest + AgentControl。
       assertEquals(
         events.filter(_.eventType == "freeze-alert").map(_.eventType),
         Nil,
         s"auto-resume emits no alert, got ${events.map(_.eventType)}"
       )
       assertEquals(
-        events.filter(_.eventType == "frozen").size,
-        2,
-        s"both freezes delivered their supervision receipts, got ${events.map(_.eventType)}"
+        events.filter(_.eventType == "frozen").map(_.eventType),
+        Nil,
+        s"silent-family transfer receipts stay off the parent mailbox, got ${events.map(_.eventType)}"
       )
     end for
   }
@@ -588,9 +577,9 @@ class FreezeSilenceSpec extends CatsEffectSuite:
         s"no alert inside the horizon, got ${events.map(_.eventType)}"
       )
       assertEquals(
-        events.filter(_.eventType == "frozen").map(e => e.metadata("frozenDelegateId").flatMap(_.asString)),
-        List(Some(childSid)),
-        "the transfer receipt (supervision face) is unconditional — it is not an alert"
+        events.filter(_.eventType == "frozen").map(_.eventType),
+        Nil,
+        "the silent-family transfer receipt stays off the parent mailbox (llm-silent-recovery 批 2026-12-02 · #4 第二刀)"
       )
       assert(!escalateNow, "fresh freeze ⇒ inside the 30-minute horizon")
       assert(escalateLater, "past the horizon ⇒ escalation is due")
@@ -684,8 +673,8 @@ class FreezeSilenceSpec extends CatsEffectSuite:
       assertEquals(inside, Nil, "inside the horizon a provider freeze is never escalated, no matter how many resumes")
       assertEquals(
         eventsInside.map(_.eventType),
-        List("frozen"),
-        s"inside the horizon: only the transfer receipt (no alert), got ${eventsInside.map(_.eventType)}"
+        Nil,
+        s"inside the horizon: zero mailbox traffic at all (transfer receipt gated too — 12-02 · #4 第二刀), got ${eventsInside.map(_.eventType)}"
       )
       // fallback 废除批（作者令 2026-11-06 20:36「只在子agent面板里显示……不再向上通知」）：
       // 「超 30 分钟升级为一条摘要」本身就是一条向上通知 ⇒ provider 腿整体退役——时限
@@ -816,8 +805,8 @@ class FreezeSilenceSpec extends CatsEffectSuite:
       )
       assertEquals(
         events.filter(_.eventType == "frozen").map(_.eventType),
-        List("frozen"),
-        "the transfer receipt precedes the wake (supervision face, unconditional)"
+        Nil,
+        "the silent-family transfer receipt stays off the parent mailbox even when the wake lands (llm-silent-recovery 批 2026-12-02 · #4 第二刀)"
       )
     end for
   }

@@ -862,54 +862,49 @@ span.nf-rcpt-note { cursor: default; }
    focus `2px rgb(var(--sapphire)/0.5)` / 动效 0.18s 标准缓动（= glass.css §③
    圆钮级浮件档与 `.canvas-zoom-btn` 的同一档）。底色保留语义 tint（`.canvas-*`
    的选中档本就是「胶囊底 + 语义字」）。 */
-/* 渲染修复（2026-11-22 手机 diff 批）：逐块钮不再以 48px 流内行插在删除块上方（单行改动
-   块被撑成 76px、正文被挤压）。改为同块右侧浮层：块最小高 = 一颗钮高（48），钮垂直居中于
-   块内、贴右；删除行右侧预留钮宽，正文折行让位于钮，不被遮。
+/* 渲染修复（2026-11-22 手机 diff 批）→ 定稿 ②（2026-12-01 选 B，块尾幽灵行）：
+   vendor 把 .cm-chunkButtons 建为 .cm-deletedChunk 的**首子件**（deletedLine 之前），
+   流内直排会插在删除块上方（块首）。定稿 = 块内**尾行**：块改 flex column、控件行
+   order 尾置 —— 删行在上、细虚线、双圆钮行在下（块尾近似；纯增块无删行，控件行
+   在增行上方 —— vendor 无 Decoration 导出，真「增行后」落位不可达，报告已标注）。
    左缘对齐：删除/改动行的 8px 内边距（theme.js）去掉，与未改行共用同一左缘（6px）。 */
-.nf-dv .cm-deletedChunk { padding-left: 6px; }
-/* 仅审阅块（带逐块钮）预留钮位与一颗钮高；只读面（delegate）无钮，不加空白。 */
-.nf-dv .cm-deletedChunk:has(> .cm-chunkButtons) {
-  /* 预留 = 两颗钮（min-width 72）+ 钮间距 + 贴右内缩 + 钮与正文间距 */
-  padding-right: calc(2 * 72px + var(--ds-space-1h, 6px) + var(--ds-space-2, 8px) * 2);
-  min-height: var(--nf-dv-ctl-size);
-}
+.nf-dv .cm-deletedChunk { padding-left: 6px; display: flex; flex-direction: column; }
 .nf-dv .cm-deletedChunk .cm-deletedText,
 .nf-dv .cm-insertedLine,
 .nf-dv .cm-deletedLine { padding-left: 0; }
 .nf-dv .cm-deletedChunk .cm-chunkButtons {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  inset-inline-end: var(--ds-space-2, 8px);
+  position: static;
+  order: 99;
   display: flex;
-  align-items: center;
-  gap: var(--ds-space-1h, 6px);
-  padding: 0;
+  justify-content: flex-end;
+  gap: var(--ds-space-2, 8px);
+  padding: var(--ds-space-1, 4px) var(--ds-space-2, 8px) var(--ds-space-1, 4px) 0;
+  margin-top: 1px;
+  border-top: 1px dashed var(--nf-dv-border);
   background: none;
 }
+/* 块尾幽灵圆钮（定稿 ②）：图标-only、透明底 + 1px 细线框、≥44×44；✓ 用接受语义
+   色、✗ 用拒绝语义色（透明底上纯语义描边，无胶囊底/无投影 —— 幽灵档）。 */
 .nf-dv .cm-deletedChunk .cm-chunkButtons button,
 .nf-dv .nf-dv-chunkbtn {
-  min-height: var(--nf-dv-ctl-size);
-  min-width: 72px;
+  width: var(--nf-dv-hit);
+  height: var(--nf-dv-hit);
+  min-width: var(--nf-dv-hit);
+  min-height: var(--nf-dv-hit);
   margin: 0;
-  padding: 0 var(--ds-space-3);
-  font: 600 var(--ds-fs-meta)/1 -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
-  border-radius: var(--nf-dv-band-radius);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
   border: var(--ds-border-width) solid var(--nf-dv-accept-border);
   color: var(--nf-dv-accept-fg);
-  background: var(--nf-dv-accept-bg);
+  background: transparent;
   cursor: pointer;
-  transition: background var(--ds-dur-hover, 0.18s) var(--ds-ease-std, ease),
-              transform var(--ds-dur-hover, 0.18s) var(--ds-ease-std, ease);
-}
-.nf-dv .cm-deletedChunk .cm-chunkButtons button {
-  box-shadow: var(--btn-shadow);
+  transition: transform var(--ds-dur-hover, 0.18s) var(--ds-ease-std, ease);
 }
 .nf-dv .nf-dv-chunkbtn-reject {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip);
   color: var(--nf-dv-reject-fg);
-  background: var(--nf-dv-reject-bg);
   border-color: var(--nf-dv-reject-border);
 }
 @media (hover: hover) {
@@ -1160,7 +1155,9 @@ span.nf-rcpt-note { cursor: default; }
    600ms 聚焦高亮环 + 「Diff 视角」文件页签形态（chrome:'tab'）的页签级 chrome
    圆钮座位。全部流内/常规档（零新 position 选择器）；色值全走既有 token。 */
 
-/* ① 吸顶信息条：文件信息段 + 右对齐 ‹ i/N › 导航（导航钮 ≥44px 触控档）。 */
+/* ① 吸顶信息条（定稿 ① 顶部去重 2026-12-01）：只留 +N/−M（辅助色弱化）与右对齐
+   ‹ i/N › 导航（导航钮 ≥44px 触控档）；hairline 细线 + 透明底（无 primary 色调底，
+   文件名归 .canvas-header / .mf-strip 激活芯片 —— 不三处重复）。 */
 .nf-dv-subbar {
   flex: 0 0 auto;
   display: flex;
@@ -1169,21 +1166,7 @@ span.nf-rcpt-note { cursor: default; }
   min-width: 0;
   padding: var(--ds-space-1) var(--ds-space-2);
   border-bottom: var(--ds-border-width) solid var(--nf-dv-border);
-}
-.nf-dv-subbar-info {
-  display: flex;
-  align-items: baseline;
-  gap: var(--ds-space-1h);
-  min-width: 0;
-  flex: 1 1 auto;
-}
-.nf-dv-subbar-file {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: var(--ds-fs-hint);
-  font-weight: 500; /* visual-style 铁律 3：标题档 500 封顶 */
-  color: var(--color-text);
+  background: transparent;
 }
 .nf-dv-subbar-counts {
   flex: 0 0 auto;
@@ -1294,6 +1277,42 @@ body.mobile-layer > .canvas-diff-entry { margin-right: calc(2 * (var(--ask-fab-s
 body:has(.canvas-tab-pane[data-diff-mode='1']) .ask-fab.note-fab,
 body:has(.canvas-tab-pane[data-diff-mode='1']) .canvas-diff-entry {
   display: none;
+}
+/* ④ 整屏唯一实心 = Ask（定稿 2026-12-01 选 B）：Diff 视角内 chrome 圆钮全幽灵
+   （透明底 + 细线框；glass g2-fab 的 blur 实底在此中和 —— `.canvas-button.canvas-diff-fab`
+   两位类特异性胜 glass 单位档，无需 !important）；Ask 是唯一实心
+   （--btn-primary-* 配对 token，sapphire.css 主题档单源），块尾/底带/角落钮全部幽灵。 */
+.canvas-button.canvas-diff-fab {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+body:has(.canvas-tab-pane[data-diff-mode='1']) .ask-fab:not(.note-fab) {
+  background: var(--btn-primary-bg);
+  border-color: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+@media (hover: hover) {
+  body:has(.canvas-tab-pane[data-diff-mode='1']) .ask-fab:not(.note-fab):hover {
+    background: var(--btn-primary-bg);
+    filter: brightness(1.08);
+  }
+}
+/* ③ 长按说明浮层（chromeButton hint）：手机无悬停 title 的语义补偿 —— 按住 500ms
+   出现（「接受全部剩余块」），放手约 0.9s 自动收。色值全走既有 token。 */
+.nf-dv-holdhint {
+  position: fixed;
+  z-index: 400;
+  max-width: 60vw;
+  padding: var(--ds-space-1, 4px) var(--ds-space-3, 12px);
+  border-radius: var(--ds-radius-chip, 8px);
+  border: var(--ds-border-width) solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--color-text);
+  font: 500 var(--ds-fs-hint, 12px)/1.4 -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+  pointer-events: none;
 }
 /* Diff 视角正文底部让位：悬浮带之上可滚到底（手机 pane padding 腿，与
    monaco/pdf/iframe 三面同机制；桌面由挂载腿实测发布 --canvas-bottom-clearance）。 */

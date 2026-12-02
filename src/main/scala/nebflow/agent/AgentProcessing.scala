@@ -408,7 +408,14 @@ private[agent] object AgentProcessing:
               // Block 3 循环检测器 L1：turn 级终止，非条件性错误 → 不冻结
               // （L2 冻结走 LoopFreezeDetected 独立路径，不经 LlmFailed）
               case _: LoopDetectedError => false
-              case _ => errCls.permanence == ErrorPermanence.Transient)
+              // llm-silent-recovery（作者设计令 2026-12-02 00:43）：LLM 失败——服务商
+              // 不可用／报错／限流／流停摆／网络波动——一律静默退避重试（不通知主会话、
+              // 不终态化），退避封顶 5 分钟、到顶按 5 分钟一次一直试，直到恢复或用户在
+              // LLM 卡片上切 provider／手动恢复。判据面 = 分类**非 Fatal**：Permanent
+              // （600s 整流停摆/Format/401/403/404/400/额度）自本批起同样入冻结等待；
+              // Fatal（上下文溢出/StuckAbort/RecoverableAbort 等会话本地终态条件——等不来
+              // 也不该等）照旧走 fatal，flow 节点豁免（Restart 链处置）不变。
+              case _ => errCls.permanence != ErrorPermanence.Fatal)
             if shouldErrorFreeze then
               val errReason = error match
                 case _: AllProvidersDownTimeout => FreezeReason.ProviderDown
@@ -422,12 +429,14 @@ private[agent] object AgentProcessing:
                   NetworkErrorFreezeBackoffMs + java.util.concurrent.ThreadLocalRandom.current().nextLong(0, 20_000L)
                 case FreezeReason.ProviderDown => ProviderDownFreezeBackoffMs + jitter
                 case _ =>
-                  // LlmTransient：沿用 overload 退避（预算耗尽时 llmFailRetries ≥ Max → ≥60s）
-                  math.min(
-                    math
-                      .max(LlmFailBackoffBaseMs * (1L << math.max(state.llmFailRetries, 1) - 1), OverloadBackoffMinMs),
-                    LlmFailBackoffMaxMs
-                  ) + jitter
+                  // llm-silent-recovery（作者设计令 2026-12-02 00:43）：冻结等待退避按同
+                  // reason 连续轮数走 waitingNetwork 阶梯（5s/15s/45s/135s，封顶 5min，
+                  // 到顶恒 5min）——与 WaitingNetwork 同一节律：等待有律、绝不终态化；
+                  // 旧的「overload 退避管线平铺 ≤10s」只服务同 turn 的 llm-fail-retry
+                  // 快腿（预算 1），冻结等待面统一收敛到本阶梯（跨轮累计，轮数经
+                  // nextErrorFreezeCount 与 enterFrozen 同判据）。
+                  val round = AgentActor.nextErrorFreezeCount(state, errReason)
+                  AgentActor.waitingNetworkBackoffMs(round) + jitter
               // 卡片批（2026-11-21）：LLM 类冻结 ⇒ 发 llmFailure 卡（非阻塞：发帧即返回，
               // 退避到期自动续跑，续跑成功由 recordSuccess 发 recovered 收卡）。
               // provider-notice-card-unify 批（2026-11-23）：失败分类与窗口描述经

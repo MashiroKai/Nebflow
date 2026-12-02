@@ -256,6 +256,18 @@ async function docScene(page) {
 async function reviewScene(page) {
   await page.evaluate(OPEN_REVIEW_SCENE);
   await page.waitForSelector('.canvas-tab-pane[data-type="askreview"] .nf-dv-allbar .nf-dv-allbtn', { state: 'attached', timeout: 20000 });
+  // 50bd658e3 起（作者令「自动事件一律后台落地，只有人主动才切激活」）：自动帧开出的
+  // 审阅页签为 background（active 不转移 ⇒ pane 仍 display:none）——本闸装置改模拟
+  // 「人点签」（setActiveTab 到审阅页签）后再探针；B2/B3 判据（allbar 成员命中）不变。
+  await page.evaluate(async () => {
+    const canvas = await import('/js/canvas.js');
+    canvas.setActiveTab('askreview:ask-band-gate');
+    return true;
+  });
+  await page.waitForFunction(() => {
+    const pane = document.querySelector('.canvas-tab-pane[data-type="askreview"]');
+    return !!pane && pane.classList.contains('active');
+  }, null, { timeout: 10000 });
   await settle(page, 400);
   return page.evaluate(BAND_PROBE);
 }

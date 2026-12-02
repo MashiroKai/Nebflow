@@ -778,17 +778,25 @@ export function buildInjectedRow(text, source, timestamp, eventType, sender, sou
   // （diff 块挂载点在 delegate 卡分支内胶囊旁相邻组——见上「diff 统计块」段；
   //   载荷/点击/aria-pressed 语义承继，右缘贴卡对齐随版式批②退役。）
   bubble.appendChild(content);
-  if (source === 'askhost' && /^\[AskHost request ([0-9a-f-]+) from [^\n]+\]\n\[BU-TAKEOVER\](?:\n|$)/.test(trimmed)) {
-    const requestId = trimmed.match(/^\[AskHost request ([0-9a-f-]+) from /)[1];
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = '打开浏览器接管';
-    button.addEventListener('click', async event => {
-      event.stopPropagation();
-      const { requestBrowserTakeover } = await import('../viewers/browserTakeover.js');
-      requestBrowserTakeover(requestId);
-    });
-    bubble.appendChild(button);
+  if (source === 'askhost' && /^\[AskHost request ([0-9a-f-]+)(?: from (.+) \/ ([^\n]+))?\]\n\[BU-TAKEOVER\](?:\n|$)/.test(trimmed)) {
+    // BU 按需围观入口批 · 支4（设计稿 §五）：卡面从「注入行尾一枚裸钮」升级为结构卡
+    // ——头行 `接管请求 · <agent 短名>`（无短名回落请求 id 前 8 位——from 段可选，
+    // 缺名注入同样出卡：索票链只吃关联号，引擎准入只读 session 行）、事实两行
+    // （url 单行省略号 / reason）、动作钮「在 Canvas 打开」（作者原话逐字）、状态行
+    // （等待中/已超时）。授权语义零改动：引擎准入只读 session 行；url/reason 是纯
+    // 展示行（准入函数不读它们）。
+    const marker = trimmed.match(/^\[AskHost request ([0-9a-f-]+)(?: from (.+) \/ ([^\n]+))?\]/);
+    const requestId = marker[1];
+    // 短名捕获贪婪到最后一枚 " / "（agent 名可含斜杠，如 team/agent——旧正则等宽）。
+    const agentName = (marker[2] || '').trim();
+    const pointerLines = {};
+    for (const m of trimmed.matchAll(/^([A-Za-z][A-Za-z0-9_-]*):[ \t](.*)$/gm)) pointerLines[m[1]] = m[2].trim();
+    bubble.appendChild(buildTakeoverPopCard({
+      requestId,
+      agentName,
+      url: pointerLines.url || '',
+      reason: pointerLines.reason || '',
+    }));
   }
   row.appendChild(bubble);
 
@@ -829,4 +837,64 @@ export function renderInjectedBubble(text, source, timestamp, eventType, sender,
   chat.append(row);
   chat.dispatchEvent(new CustomEvent(EVENTS.NF_INJECTION_APPENDED, { bubbles: true, detail: { row } }));
   if (shouldFollowBottom(activeView, chat)) chat.scrollTop = chat.scrollHeight;
+}
+
+// ── BU 按需围观入口批 · 支4（2026-12-02 · 设计稿 §五）：AskHost 接管请求结构卡 ──
+// 同一注入位、同一事件流，只换脸：裸钮 → 结构卡。头行 = `接管请求 · <agent 短名>`
+// （无短名回落请求 id 前 8 位）；事实两行 = 页面地址（单行省略号，title 全文兜底）
+// + 阻塞原因（缺行不渲染——falsy 契约）；动作钮逐字「在 Canvas 打开」（作者原话，
+// i18n 键 takeover.openInCanvas——文案断言挂键不硬编码）；状态行 = 等待中/已超时
+// 两态（设计稿 §五），唯一真相 = 引擎账本（askhostState 查询），timedOut 翻面并
+// 停订阅，其余读数不翻面（不发明第三态词）。点击 = 既有 requestBrowserTakeover
+// 索票链（索票、握手、建签全走现链——本卡不新增任何授权面）。
+function buildTakeoverPopCard({ requestId, agentName, url, reason }) {
+  const card = document.createElement('div');
+  card.className = 'nf-takeover-pop';
+  const head = document.createElement('div');
+  head.className = 'nf-takeover-pop-head';
+  head.textContent = t('takeover.requestFrom') + ' · ' + (agentName || String(requestId || '').slice(0, 8));
+  card.appendChild(head);
+  if (url) {
+    const urlLine = document.createElement('div');
+    urlLine.className = 'nf-takeover-pop-url';
+    urlLine.textContent = url;
+    urlLine.title = url;
+    card.appendChild(urlLine);
+  }
+  if (reason) {
+    const reasonLine = document.createElement('div');
+    reasonLine.className = 'nf-takeover-pop-reason';
+    reasonLine.textContent = reason;
+    card.appendChild(reasonLine);
+  }
+  const actions = document.createElement('div');
+  actions.className = 'nf-takeover-pop-actions';
+  const open = document.createElement('button');
+  open.type = 'button';
+  open.className = 'nf-takeover-pop-open';
+  open.textContent = t('takeover.openInCanvas');
+  open.setAttribute('aria-label', t('takeover.openInCanvas'));
+  open.addEventListener('click', async event => {
+    event.stopPropagation();
+    const { requestBrowserTakeover } = await import('../viewers/browserTakeover.js');
+    requestBrowserTakeover(requestId);
+  });
+  actions.appendChild(open);
+  card.appendChild(actions);
+  const status = document.createElement('div');
+  status.className = 'nf-takeover-pop-status';
+  status.textContent = t('takeover.pending');
+  card.appendChild(status);
+  // 状态行翻面：订阅引擎账本读数（模块单点 watchTakeoverState——连接级单监听 +
+  // 可见期 60s 轻轮询）；timedOut 翻超时文案（文案键与围观签共用现状句）并退订。
+  import('../viewers/browserTakeover.js').then(({ watchTakeoverState }) => {
+    const stop = watchTakeoverState(requestId, state => {
+      if (state === 'timedOut') {
+        status.textContent = t('takeover.timedOut');
+        status.classList.add('nf-takeover-pop-timed-out');
+        stop();
+      }
+    });
+  }).catch(() => { /* 模块腿失败 = 状态行停在等待中（如实），卡面其余不受影响 */ });
+  return card;
 }

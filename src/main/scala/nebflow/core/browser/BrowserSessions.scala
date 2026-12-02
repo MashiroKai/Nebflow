@@ -506,9 +506,27 @@ object BrowserSessions:
    */
   def download(name: String, ref: String, timeoutMs: Long, home: Path = homeRoot()): String =
     val h = existing(name, home)
+    val staging = downloadStaging(name, home)
+    withDownloadStaging(h.record.port, staging) {
+      val before = listFiles(staging)
+      clickAt(h, backendIdOf(h, ref))
+      awaitDownload(staging, before, timeoutMs) match
+        case Some(p) => s"downloaded ${p.toAbsolutePath} (${Files.size(p)} bytes)"
+        case None =>
+          throw new IllegalStateException(downloadTimeoutMsg(timeoutMs))
+    }
+
+  private def downloadStaging(name: String, home: Path): Path =
     val staging = home.resolve("downloads").resolve(name)
     Files.createDirectories(staging)
-    val wsUrl = CdpConnection.browserWsUrl(h.record.port).getOrElse(throw new IllegalStateException("无浏览器级 CDP 目标"))
+    staging
+
+  private def downloadTimeoutMsg(timeoutMs: Long): String =
+    s"下载超时（${BrowserPolicy.clampLong(timeoutMs, 1000L, BrowserPolicy.MaxDownloadTimeoutMs)}ms）：未出现完成的新文件。"
+
+  /** 浏览器级下载行为设置：进 setting → body → finally 恢复 default（不影响用户其它会话）。 */
+  private def withDownloadStaging[T](port: Int, staging: Path)(body: => T): T =
+    val wsUrl = CdpConnection.browserWsUrl(port).getOrElse(throw new IllegalStateException("无浏览器级 CDP 目标"))
     val bconn = CdpConnection.connect(wsUrl)
     try
       bconn.send(
@@ -519,23 +537,109 @@ object BrowserSessions:
           "eventsEnabled" -> true.asJson
         )
       )
-      val before = listFiles(staging)
-      clickAt(h, backendIdOf(h, ref))
-      val budget = BrowserPolicy.clampLong(timeoutMs, 1000L, BrowserPolicy.MaxDownloadTimeoutMs)
-      val deadline = System.currentTimeMillis + budget
-      var prev = Map.empty[Path, Long]
-      var done: Option[Path] = None
-      while done.isEmpty && System.currentTimeMillis < deadline do
-        Thread.sleep(500)
-        val now = listNew(staging, before).map(p => p -> Files.size(p)).toMap
-        done = now.collectFirst { case (p, s) if s > 0 && prev.get(p).contains(s) => p }
-        prev = now
-      done match
-        case Some(p) => s"downloaded ${p.toAbsolutePath} (${Files.size(p)} bytes)"
-        case None => throw new IllegalStateException(s"下载超时（${budget}ms）：未出现完成的新文件。")
+      body
     finally
       Try(bconn.send("Browser.setDownloadBehavior", Json.obj("behavior" -> "default".asJson)))
       bconn.close()
+
+  /** 下载等待：轮询 staging 的新完成文件（.crdownload 排除、大小两次采样不变）。None = 预算内未出现。 */
+  private def awaitDownload(staging: Path, before: Map[String, (Long, Long)], timeoutMs: Long): Option[Path] =
+    val budget = BrowserPolicy.clampLong(timeoutMs, 1000L, BrowserPolicy.MaxDownloadTimeoutMs)
+    val deadline = System.currentTimeMillis + budget
+    var prev = Map.empty[Path, Long]
+    var done = Option.empty[Path]
+    while done.isEmpty && System.currentTimeMillis < deadline do
+      Thread.sleep(500)
+      val now = listNew(staging, before).map(p => p -> Files.size(p)).toMap
+      done = now.collectFirst { case (p, s) if s > 0 && prev.get(p).contains(s) => p }
+      prev = now
+    done
+
+  /** 文件头 n 字节（清单 expect_prefix 校验用；读不满给多少算多少）。 */
+  private def headBytes(p: Path, n: Int): Array[Byte] =
+    val in = Files.newInputStream(p)
+    try
+      val buf = new Array[Byte](n)
+      val read = in.read(buf)
+      if read <= 0 then Array.emptyByteArray else java.util.Arrays.copyOf(buf, read)
+    finally in.close()
+
+  /**
+   * browser_download_batch（BU P1 清单驱动批量下载）：串行逐条点击下载；每次尝试后落
+   * 批状态文件（断点续传：同 batch_id 重跑跳过 SUCCESS）；终局返回对账清单 JSON。
+   * 开跑先探页面状态：LOGIN / ANTIBOT / CAPTCHA 时未完成条目直接终态（不可自愈，如实报）。
+   */
+  def downloadBatch(
+    name: String,
+    batchId: String,
+    items: List[BrowserDownloadBatch.BatchItem],
+    retries: Int,
+    timeoutMs: Long,
+    home: Path = homeRoot()
+  ): String = takeoverRegistry.withVerb(name) {
+    val h = ensure(name, home)
+    val staging = downloadStaging(name, home)
+    val stateFile = staging.resolve(s"batch-$batchId.state.json")
+    val preState =
+      Try(pageInfoJson(name, h).hcursor.get[String]("state").getOrElse("OK")).getOrElse("OK")
+    def preProbeTerminal(item: BrowserDownloadBatch.BatchItem, idx: Int, attempt: Int): BrowserDownloadBatch.ItemRecord =
+      val status = if preState == "LOGIN" then "NEEDS_LOGIN" else "BLOCKED_ANTIBOT"
+      BrowserDownloadBatch.ItemRecord(
+        idx, item.id, "-", status, s"batch pre-probe: page state=$preState（不可自愈，未点击）", None, 0L, attempt
+      )
+    def execute(item: BrowserDownloadBatch.BatchItem, attempt: Int): BrowserDownloadBatch.ItemRecord =
+      val idx = items.indexWhere(_.id == item.id)
+      if preState == "LOGIN" || preState == "ANTIBOT" || preState == "CAPTCHA" then
+        preProbeTerminal(item, idx, attempt)
+      else
+        try
+          val before = listFiles(staging)
+          clickAt(h, backendIdOf(h, item.ref))
+          awaitDownload(staging, before, timeoutMs) match
+            case Some(p) =>
+              val size = Files.size(p)
+              val head = Try(new String(headBytes(p, 16), StandardCharsets.ISO_8859_1)).getOrElse("")
+              BrowserDownloadBatch.validate(size, head, item) match
+                case None =>
+                  BrowserDownloadBatch.ItemRecord(
+                    idx, item.id, "-", "SUCCESS", s"attempt=$attempt", Some(p.toAbsolutePath.toString), size, attempt
+                  )
+                case Some(reason) =>
+                  BrowserDownloadBatch.ItemRecord(
+                    idx, item.id, "-", "INVALID_PDF", reason, Some(p.toAbsolutePath.toString), size, attempt
+                  )
+            case None =>
+              pageTerminal(name, h, item, idx, attempt, downloadTimeoutMsg(timeoutMs))
+        catch case scala.util.control.NonFatal(e) =>
+          pageTerminal(name, h, item, idx, attempt, Option(e.getMessage).getOrElse(e.getClass.getSimpleName))
+    val report = BrowserDownloadBatch.run(
+      items,
+      BrowserPolicy.clampInt(retries, 0, 2),
+      BrowserDownloadBatch.loadState(stateFile),
+      () => Instant.now.toString,
+      execute,
+      recs => Try(BrowserDownloadBatch.saveState(stateFile, batchId, name, recs)),
+      batchId,
+      name
+    )
+    report.toJson.spaces2
+  }
+
+  /** 下载落空后的页面态终判：LOGIN → NEEDS_LOGIN；ANTIBOT/CAPTCHA → BLOCKED_ANTIBOT；其余 DOWNLOAD_FAILED。 */
+  private def pageTerminal(
+    name: String,
+    h: Handle,
+    item: BrowserDownloadBatch.BatchItem,
+    idx: Int,
+    attempt: Int,
+    detail: String
+  ): BrowserDownloadBatch.ItemRecord =
+    val state = Try(pageInfoJson(name, h).hcursor.get[String]("state").getOrElse("OK")).getOrElse("OK")
+    val status = state match
+      case "LOGIN"           => "NEEDS_LOGIN"
+      case "ANTIBOT" | "CAPTCHA" => "BLOCKED_ANTIBOT"
+      case _                 => "DOWNLOAD_FAILED"
+    BrowserDownloadBatch.ItemRecord(idx, item.id, "-", status, detail, None, 0L, attempt)
 
   /** browser_state：健康与登录态探针（纯读）。DEAD = 注册表有记录但进程/端口已退出；NONE = 无记录。 */
   def state(name: String, home: Path = homeRoot()): String =

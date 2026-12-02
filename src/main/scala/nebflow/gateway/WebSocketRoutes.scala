@@ -1783,6 +1783,28 @@ class WebSocketRoutes(
                                         )
                                       )
                                   }
+                                // BU 按需围观入口批 · 支4：AskHost 接管请求 Pop 卡的状态查询
+                                // ——卡面状态行（等待中/已超时）的单一权威读数。设计稿 §五：
+                                // 「超时后卡面状态行如实翻面」；引擎在 30 分钟等待窗耗尽时**不推送**
+                                // （core → gateway 推送会造反向分层边），前端在可见期轻轮询本查询，
+                                // 账本就是唯一真相。只读：correlationId 是卡面已持有的锚，回执只有
+                                // 状态词（无正文、无凭据、无票）。
+                                else if parsedJson(text).hcursor
+                                    .get[String]("type")
+                                    .toOption
+                                    .contains("askhostState")
+                                then
+                                  val correlationId =
+                                    parsedJson(text).hcursor.get[String]("correlationId").toOption.getOrElse("")
+                                  AskHostLedger.requestState(correlationId).flatMap { state =>
+                                    perConnJsonSend(
+                                      Json.obj(
+                                        "type" -> "askhostStateResult".asJson,
+                                        "correlationId" -> correlationId.asJson,
+                                        "state" -> WebSocketRoutes.askhostCardState(state).asJson
+                                      )
+                                    )
+                                  }
                                 else handleMessage(text, perConnJsonSend, watchSession, sessionIdentity, Some(cred))
                               handled.handleErrorWith { e =>
                                 logger.error(s"WebSocket message handler error: ${e.getMessage}", e)
@@ -4116,6 +4138,27 @@ object WebSocketRoutes:
         val dur = end - startedAt
         if dur > MaxPlausibleDurationMs then None else Some(dur)
     }
+
+  /**
+   * BU 按需围观入口批 · 支4（2026-12-02）：AskHost 接管请求 Pop 卡的状态词单点
+   * （纯函数，直接单测）。账本 [[nebflow.core.tools.AskHostLedger.RequestState]]
+   * 读数 → 卡面状态词：missing（无此请求）/ pending（等待中）/ timedOut（等待窗
+   * 耗尽——卡面翻超时文案）/ answered / unavailable / delivered（其余终态）。
+   * 卡面按设计稿 §五只区分「等待中/已超时」两态：只有 timedOut 翻面，其余词前端
+   * 保持等待中（不发明第三态词）。
+   */
+  def askhostCardState(state: Option[nebflow.core.tools.AskHostLedger.RequestState]): String =
+    state match
+      case None => "missing"
+      case Some(s) =>
+        s.terminal match
+          case None => "pending"
+          case Some(t) =>
+            t match
+              case nebflow.core.tools.AskHostLedger.Terminal.TimedOut(_, _) => "timedOut"
+              case nebflow.core.tools.AskHostLedger.Terminal.Unavailable(_) => "unavailable"
+              case nebflow.core.tools.AskHostLedger.Terminal.Answered(_) => "answered"
+              case nebflow.core.tools.AskHostLedger.Terminal.Delivered(_) => "delivered"
 
   /**
    * BU 按需围观入口批 · 支1（2026-12-02）：快照行 `browserWatch` 三态块——引擎单点

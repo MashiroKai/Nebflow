@@ -324,7 +324,14 @@ export async function mountDiff(host, opts = {}) {
       b.setAttribute('aria-label', name === 'accept'
         ? tt('接受本块（保留该改动）', 'Accept this block (keep the change)')
         : tt('拒绝本块（回退该改动）', 'Reject this block (revert the change)'));
-      b.textContent = name === 'accept' ? tt('接受', 'Accept') : tt('拒绝', 'Reject');
+      // 定稿 ②（2026-12-02 块尾幽灵行）：图标-only 单勾/单叉圆钮（手机桌面同形；
+      // 与底带双勾 ✓✓/✗✗ 区分 —— 单勾 = 这一块）。回调协议不变
+      //（mousedown 捕获 → resolveHunk → onChunkAction(hunkId, action)）。
+      b.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        + (name === 'accept'
+          ? '<polyline points="20 6 9 17 4 12"/>'
+          : '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>')
+        + '</svg>';
       return b;
     }
     : false;
