@@ -679,28 +679,6 @@ object GatewayMain extends IOApp:
               // so the old value dies on the running gateway immediately
               // (criterion 7). The five injection points below all read it live.
               val tokenRef: Ref[IO, String] = Ref.unsafe(token)
-              // Phase 3b: the console session store behind the HttpOnly session
-              // cookie (plan §2). Persistence（portal 会话短命根修批 2026-10-31，
-              // #908 修法②）：快照落 `<dataRoot>/gateway-sessions.json`——引擎重启
-              // 不再杀 portal 会话（修前：内存 store 每次重启清空，隧道里 relay 会话
-              // 还活着而 host 会话已死 ⇒ 每个转发调用 401 ⇒ 控制台「登录已失效」，
-              // 只能靠手动重进）。结构变更写穿、滑动触摸 60s 守护落盘；置
-              // NEBFLOW_GATEWAY_SESSION_PERSIST=0 即回到纯内存旧行为（应急闸）。
-              val sessionSnapshotFile =
-                if sys.env
-                    .get("NEBFLOW_GATEWAY_SESSION_PERSIST")
-                    .exists(v => v == "0" || v.equalsIgnoreCase("off") || v.equalsIgnoreCase("false"))
-                then None
-                else Some(PathUtil.dataRoot / "gateway-sessions.json")
-              // Authoritative session → accountSub mapping, independent from the
-              // optional session snapshot toggle. Missing/legacy owner rows remain unknown.
-              val gatewayOwnerStore = OwnerStore.forDataRoot(PathUtil.dataRoot.toNIO)
-              val gatewaySessions = GatewaySessionStore.unsafeCreate(
-                persistenceFile = sessionSnapshotFile,
-                ownerStore = Some(gatewayOwnerStore)
-              )
-              // Global session state shared across all connections
-              val sessionStore = new SessionStore(PathUtil.dataRoot / "sessions", PathUtil.dataRoot / "tasks")
               val sessionModelOverrides: Ref[IO, Map[String, ModelCandidate]] = Ref.unsafe(Map.empty)
               // Phase 5 解耦接线:core 工具面(FileRefs)经窄端口 FilePolicyPort 读端点
               // 判据(判据本体仍在 NfFilePolicy,实现不搬)。生产唯一装配点,早于一切
@@ -732,52 +710,80 @@ object GatewayMain extends IOApp:
                   catch case _: Exception => nebflow.core.ExecutorRoleGate.failClosed()
                 nebflow.core.ExecutorRoleGate.install(gateState, PathUtil.dataRoot)
               }
-              // datalayer-spec 批 2026-10-30（C1）：数据层检索骨架的聊天面注册——
-              // 索引文件落 `<dataRoot>/search-index/chat.db`（memory-db 目录先例
-              // 同款；只读 sessions 真源，绝不回写）。写路径钩子 = 既有
-              // sessionChangedHook 单缝（不新增写面）；冷建/对账走 boot 后台
-              // fiber（下方），不阻塞启动，建库期间查询降级旧全扫（§4.6 R1/R4）。
-              val chatSearchAdapter = new nebflow.core.search.chat.ChatSearchAdapter(PathUtil.dataRoot / "sessions")
-              nebflow.core.search.SearchIndexService.register(chatSearchAdapter, PathUtil.dataRoot).unsafeRunSync()
-              sessionStore.setSessionChangedHook { sid =>
-                IO(nebflow.core.search.SearchIndexService.markSessionChanged(sid))
-              }
-              sessionStore.setSessionDeletedHook { sid =>
-                nebflow.core.search.SearchIndexService.removeSession("chat", sid)
-              }
-              sessionStore.load
-                .flatMap { _ =>
-                  // datalayer-spec 批（C1 冷建）：全量对账后台 fiber——逐会话
-                  // 指纹比对，缺失/陈旧者重建；不阻塞 boot（§4.3）；零超时红线：
-                  // 不设 wall-clock 超时，完成读数走日志（`search-index rebuild:`）。
-                  (sessionStore.listSessionsIncludeUnindexed
-                    .flatMap { sessions =>
-                      nebflow.core.search.SearchIndexService.fullRebuild("chat", sessions.map(_.id))
+              // Flow-node supervision P3: llm.streamTimeouts watchdog overrides
+              // (boot-time; config changes take effect on restart).
+              // 热重启顺序修复：LlmInterface.createLlm 先行就绪 healthMonitor，随后
+              // 立即走 succeedPortGate（写 readyToBind 并等待旧进程退出释放端口、
+              // db/INSTANCE.lock 与 execution-authority.lock）；只有确认旧进程已死
+              // 后才打开 DbHost / SearchIndexService / ExecutionCommitStore，避免
+              // --succeed 后继进程在 readyToBind 前撞锁失败。
+              (configRef.get.flatMap { bootCfg =>
+                val st = bootCfg.llm.streamTimeouts.getOrElse(nebflow.shared.StreamTimeoutsConfig())
+                IO(LlmInterface.applyStreamTimeouts(st.firstTokenSec, st.inactivitySec, st.noProgressSec))
+              } *> LlmInterface.createLlm(sessionModelOverrides, configRef = Some(configRef))).flatMap {
+                case (handle, registry, healthMonitor, releaseBackend) =>
+                  succeedPortGate(cfg, healthMonitor) *> {
+                    // Phase 3b: the console session store behind the HttpOnly session
+                    // cookie (plan §2). Persistence（portal 会话短命根修批 2026-10-31，
+                    // #908 修法②）：快照落 `<dataRoot>/gateway-sessions.json`——引擎重启
+                    // 不再杀 portal 会话（修前：内存 store 每次重启清空，隧道里 relay 会话
+                    // 还活着而 host 会话已死 ⇒ 每个转发调用 401 ⇒ 控制台「登录已失效」，
+                    // 只能靠手动重进）。结构变更写穿、滑动触摸 60s 守护落盘；置
+                    // NEBFLOW_GATEWAY_SESSION_PERSIST=0 即回到纯内存旧行为（应急闸）。
+                    val sessionSnapshotFile =
+                      if sys.env
+                          .get("NEBFLOW_GATEWAY_SESSION_PERSIST")
+                          .exists(v => v == "0" || v.equalsIgnoreCase("off") || v.equalsIgnoreCase("false"))
+                      then None
+                      else Some(PathUtil.dataRoot / "gateway-sessions.json")
+                    // Authoritative session → accountSub mapping, independent from the
+                    // optional session snapshot toggle. Missing/legacy owner rows remain unknown.
+                    val gatewayOwnerStore = OwnerStore.forDataRoot(PathUtil.dataRoot.toNIO)
+                    val gatewaySessions = GatewaySessionStore.unsafeCreate(
+                      persistenceFile = sessionSnapshotFile,
+                      ownerStore = Some(gatewayOwnerStore)
+                    )
+                    // Global session state shared across all connections
+                    val sessionStore = new SessionStore(PathUtil.dataRoot / "sessions", PathUtil.dataRoot / "tasks")
+                    // datalayer-spec 批 2026-10-30（C1）：数据层检索骨架的聊天面注册——
+                    // 索引文件落 `<dataRoot>/search-index/chat.db`（memory-db 目录先例
+                    // 同款；只读 sessions 真源，绝不回写）。写路径钩子 = 既有
+                    // sessionChangedHook 单缝（不新增写面）；冷建/对账走 boot 后台
+                    // fiber（下方），不阻塞启动，建库期间查询降级旧全扫（§4.6 R1/R4）。
+                    val chatSearchAdapter = new nebflow.core.search.chat.ChatSearchAdapter(PathUtil.dataRoot / "sessions")
+                    nebflow.core.search.SearchIndexService.register(chatSearchAdapter, PathUtil.dataRoot).unsafeRunSync()
+                    sessionStore.setSessionChangedHook { sid =>
+                      IO(nebflow.core.search.SearchIndexService.markSessionChanged(sid))
                     }
-                    .start)
-                    .void
-                }
-                .flatMap { _ =>
-                  // Single-session architecture: guarantee the primary agent Nebula
-                  // has exactly one session and that it is the active session shown in
-                  // the Main window, before any WS client connects. Adopts legacy
-                  // agentless sessions (preserving history) and activates as needed.
-                  // freshinstall-rootsessionid 批 M1：返回值**不再丢弃**——它就是
-                  // 「开机补建」的产物，是启动挂载根的唯一真源（此前 startupMount
-                  // 另起一次 listSessionsByAgent 现查 + `getOrElse("")`）。
-                  sessionStore.ensureActiveAgentSession(RootAgentIdentity.Name)
-                }
-                .flatMap { bootRoot =>
-                  // Flow-node supervision P3: llm.streamTimeouts watchdog overrides
-                  // (boot-time; config changes take effect on restart).
-                  configRef.get.flatMap { bootCfg =>
-                    val st = bootCfg.llm.streamTimeouts.getOrElse(nebflow.shared.StreamTimeoutsConfig())
-                    IO(LlmInterface.applyStreamTimeouts(st.firstTokenSec, st.inactivitySec, st.noProgressSec))
-                  } *> LlmInterface.createLlm(sessionModelOverrides, configRef = Some(configRef)).flatMap {
-                    case (handle, registry, healthMonitor, releaseBackend) =>
-                      // Clear per-session model overrides on restart so all sessions
-                      // follow the global fallback order from config.
-                      sessionStore.clearAllSessionModels() *> McpManager.create.flatMap { mcpManager =>
+                    sessionStore.setSessionDeletedHook { sid =>
+                      nebflow.core.search.SearchIndexService.removeSession("chat", sid)
+                    }
+                    sessionStore.load
+                      .flatMap { _ =>
+                        // datalayer-spec 批（C1 冷建）：全量对账后台 fiber——逐会话
+                        // 指纹比对，缺失/陈旧者重建；不阻塞 boot（§4.3）；零超时红线：
+                        // 不设 wall-clock 超时，完成读数走日志（`search-index rebuild:`）。
+                        (sessionStore.listSessionsIncludeUnindexed
+                          .flatMap { sessions =>
+                            nebflow.core.search.SearchIndexService.fullRebuild("chat", sessions.map(_.id))
+                          }
+                          .start)
+                          .void
+                      }
+                      .flatMap { _ =>
+                        // Single-session architecture: guarantee the primary agent Nebula
+                        // has exactly one session and that it is the active session shown in
+                        // the Main window, before any WS client connects. Adopts legacy
+                        // agentless sessions (preserving history) and activates as needed.
+                        // freshinstall-rootsessionid 批 M1：返回值**不再丢弃**——它就是
+                        // 「开机补建」的产物，是启动挂载根的唯一真源（此前 startupMount
+                        // 另起一次 listSessionsByAgent 现查 + `getOrElse("")`）。
+                        sessionStore.ensureActiveAgentSession(RootAgentIdentity.Name)
+                      }
+                      .flatMap { bootRoot =>
+                        // Clear per-session model overrides on restart so all sessions
+                        // follow the global fallback order from config.
+                        sessionStore.clearAllSessionModels() *> McpManager.create.flatMap { mcpManager =>
                         // --- Fast path: only essential init before server start ---
                         val chatRoutes = new ChatRoutes(handle, tokenRef, gatewaySessions)
                         val isConfigured = config.llm.providers.nonEmpty
@@ -1741,10 +1747,7 @@ object GatewayMain extends IOApp:
                                   // daemonService autoStart 块（构造序：dock 依赖
                                   // DaemonService 实例）。失败只 WARN 绝不阻塞启动的
                                   // 契约由 dock 腿逐字保持。
-                                  actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> succeedPortGate(
-                                    cfg,
-                                    sharedResources.healthMonitor
-                                  ) *> {
+                                  actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> {
                                     val sharedResourcesLive = sharedResourcesWithRestart
                                     // 2026-09-13（permshield S1）：`SessionService` 不再需要
                                     // "档位覆盖快照"入参——档位只有应用级全局持久一源
@@ -2176,7 +2179,8 @@ object GatewayMain extends IOApp:
                                           // → Windows 注册表（总闸 nebflow.net.proxyFallback.enabled；
                                           // §2.6：ProxyEnable=1 且 ProxyServer 在场才可用，
                                           // 缺一项 ⇒ 直连；AutoConfigURL 在场＝PAC ⇒ 备腿不可用）。
-                                          netLayer = Some(nebflow.net.NetLayer.production)
+                                          netLayer = Some(nebflow.net.NetLayer.production),
+                                          updateOrchestrator = Some(updateOrchestrator)
                                         )(dispatcher)
                                         neblinkService.setRelayTunnel(relayTunnel)
                                         // 阶段 0b 观测收口：一次诊断查询落日志（设计稿 §4.3「启动时打印
@@ -3305,8 +3309,9 @@ object GatewayMain extends IOApp:
                             } // end fileTracker
                           } // end rateLimiter
                       } // end mcpManager
-                  }
-                }
+                    } // end bootRoot
+                  } // end succeedPortGate scope
+              } // end createLlm
             } // end config flatMap
           }
         }
