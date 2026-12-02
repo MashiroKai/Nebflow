@@ -396,7 +396,10 @@ object LlmInterface extends LlmRuntime:
             .version(java.net.http.HttpClient.Version.HTTP_1_1)
             .connectTimeout(java.time.Duration.ofSeconds(Defaults.LlmConnectTimeoutSec.toLong))
         ).build()
-        val backend = HttpClientFs2Backend.usingClient[IO](client, dispatcher)
+        // irical-gzip-retry 批（2026-12-02，A2）：per-attempt 后端同样套 host 级重试档案——
+        // 生产流式路径走 attemptBackend（见 OpenAiAdapter/AnthropicAdapter），不包则白名单
+        // host 的流式请求漏挂重试面。
+        val backend = PreFirstByteRetryBackend.retryingBackend(HttpClientFs2Backend.usingClient[IO](client, dispatcher))
         val abort = abortedRef.set(true) *> IO(abortHttpClient(client)).attempt.void
         val release =
           IO(abortHttpClient(client)).attempt.void *>
@@ -544,7 +547,11 @@ object LlmInterface extends LlmRuntime:
           // JDK default connect timeout is infinite).
           .connectTimeout(java.time.Duration.ofSeconds(Defaults.LlmConnectTimeoutSec.toLong))
       ).build()
-      val backend = HttpClientFs2Backend.usingClient[IO](httpClient, dispatcher)
+      // irical-gzip-retry 批（2026-12-02，A2）：host 级首字节前短退避重试档案——同 host
+      // 全部 provider 条目共享（缺省 sub.lrical.com），send 抛错（首字节前）且 err ∈
+      // {对端断连族, 建连超时} 才重试（1s/3s ≤2 次）；send 返回后绝不重试。非白名单 host
+      // 逐字节直达底层后端（零行为变化）。详见 PreFirstByteRetryBackend。
+      val backend = PreFirstByteRetryBackend.retryingBackend(HttpClientFs2Backend.usingClient[IO](httpClient, dispatcher))
       // Release is idempotent: both the graceful `.guarantee` path (server
       // stopped normally) and the JVM shutdown hook (Ctrl+C / SIGTERM) call
       // it, and either may win the race. The guard makes the second call a

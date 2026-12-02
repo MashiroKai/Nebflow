@@ -2412,6 +2412,34 @@ object Defaults:
       case None => Set("sub.lrical.com")
 
   /**
+   * 首字节前短退避重试 host 白名单（irical-gzip-retry 批 2026-12-02，`-Dnebflow.llm.preFirstByteRetryHosts`）。
+   *
+   * 触发面（传输层 [[nebflow.llm.PreFirstByteRetryBackend]]）：`send` 抛错（= 响应头未达，即首字节前）
+   * 且 err ∈ {RemoteDisconnected 族（对端关闭／重置／EOF），HttpConnectTimeoutException（建连超时）}；
+   * 短退避 1s→3s，最多重试 2 次。**send 一旦返回（响应头已达）绝不重试**——首字节后的流中断沿用既有
+   * 失败面，不重发、不重复计费。预算：3 发 × 30s 建连超时 + 1s + 3s = 94s < 120s（irical 并发矩阵
+   * §一超时口径）。请求级 readTimeout 抛的 HttpTimeoutException **不在**重试面（挂死腿单发 600s 已是
+   * 既有行为上限，若纳入重试会把总耗时放大 3 倍）。
+   *
+   * 缺省 `sub.lrical.com`：维护者已确认该中转层对超时请求会主动 FIN、且失败请求未达后端（访问日志），
+   * 重试不会重复处理。host 级传输档案——同 host 的全部 provider 条目共享，其它提供方逐字节不变。
+   */
+  def LlmPreFirstByteRetryHosts: Set[String] =
+    sys.props.get("nebflow.llm.preFirstByteRetryHosts") match
+      case Some(v) => v.split(',').map(_.trim.toLowerCase(java.util.Locale.ROOT)).filter(_.nonEmpty).toSet
+      case None => Set("sub.lrical.com")
+
+  /** 首字节前重试次数上限（`-Dnebflow.llm.preFirstByteRetryMaxRetries`；1–2 次，缺省 2，>2 视为未配置）。 */
+  def LlmPreFirstByteRetryMaxRetries: Int =
+    sys.props.get("nebflow.llm.preFirstByteRetryMaxRetries").flatMap(_.trim.toIntOption).filter(n => n >= 0 && n <= 2).getOrElse(2)
+
+  /** 首字节前重试短退避序列毫秒（`-Dnebflow.llm.preFirstByteRetryBackoffMs`，逗号分隔；缺省 1s／3s）。 */
+  def LlmPreFirstByteRetryBackoffsMs: List[Long] =
+    sys.props.get("nebflow.llm.preFirstByteRetryBackoffMs") match
+      case Some(v) => v.split(',').flatMap(_.trim.toLongOption).filter(_ >= 0).toList
+      case None => List(1000L, 3000L)
+
+  /**
    * 按 host 配置的默认最大在飞请求并发上限（`-Dnebflow.llm.hostMaxConcurrency`，格式 `host:N,host2:M`）。
    * 缺省为 `sub.lrical.com -> 2`（上行带宽分摊保守默认）。
    */
