@@ -365,6 +365,11 @@ if ($env:NEBFLOW_BANNER_THEME -eq "light" -or $env:NEBFLOW_BANNER_THEME -eq "dar
     if ([int]$Matches[1] -ge 7) { $BannerTheme = "light" }
 }
 $BannerLevel = 0
+$BannerUnicode = $false
+try {
+    $BannerUnicode = ([Console]::OutputEncoding.CodePage -eq 65001) -and
+        (-not [Console]::IsOutputRedirected -or $script:OriginalOutputCP -eq 65001)
+} catch {}
 if (-not ($env:NO_COLOR -or $env:CI -or [Console]::IsOutputRedirected)) {
     if ($env:NEBFLOW_UI_LEVEL -match "^[0-3]$") { $BannerLevel = [int]$env:NEBFLOW_UI_LEVEL }
     elseif ($PSVersionTable.PSVersion.Major -ge 7 -or $env:WT_SESSION) { $BannerLevel = 3 } else { $BannerLevel = 1 }
@@ -452,7 +457,8 @@ function Write-Banner {
         foreach ($tok in [regex]::Matches($row, "(\d+)([.un#])")) {
             $cell = $tok.Groups[2].Value
             $ch = " "
-            if ($cell -eq "u") { $ch = $gTop }
+            if ($cell -ne "." -and -not $BannerUnicode) { $ch = "#" }
+            elseif ($cell -eq "u") { $ch = $gTop }
             elseif ($cell -eq "n") { $ch = $gBot }
             elseif ($cell -eq "#") { $ch = $gFull }
             [void]$line.Append(([string]$ch) * [int]$tok.Groups[1].Value)
@@ -978,6 +984,10 @@ Write-Stage 6 7 "Creating launcher..."
 # A version assertion runs before the JAR is launched (floor = $JdkMajorRequired).
 $wrapperPath = Join-Path $InstallDir "$WrapperName.ps1"
 $wrapperContent = @"
+try {
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    `$OutputEncoding = [System.Text.Encoding]::UTF8
+} catch {}
 # >>> WINSORT-BEGIN v1 (version-order jar pick) >>>
 # Name order != version order: the date scheme deliberately strips leading zeros
 # (Windows version fields reject them), so as plain strings "2026.10.5" sorts
@@ -1052,7 +1062,7 @@ if (`$javaMajor -lt $JdkMajorRequired) {
     Write-Host "  Then re-run: $WrapperName <command>" -ForegroundColor Red
     exit 11
 }
-& `$javaExe --add-opens java.base/java.lang=ALL-UNNAMED -jar `$jar.FullName `$args
+& `$javaExe -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 --add-opens java.base/java.lang=ALL-UNNAMED -jar `$jar.FullName `$args
 "@
 Set-Content -Path $wrapperPath -Value $wrapperContent -Encoding UTF8
 Write-Ok "Wrapper created: $wrapperPath"
@@ -1063,7 +1073,14 @@ Write-Ok "Wrapper created: $wrapperPath"
 $cmdPath = Join-Path $InstallDir "$WrapperName.cmd"
 $cmdContent = @"
 @echo off
-setlocal
+setlocal EnableExtensions
+set "_STAND_OLDCP="
+for /f "tokens=2 delims=:" %%c in ('chcp') do set "_STAND_OLDCP=%%c"
+set "_STAND_OLDCP=%_STAND_OLDCP: =%"
+if "%_STAND_OLDCP%"=="65001" goto :stand_cp_ready
+chcp 65001 >nul 2>&1
+:stand_cp_ready
+set "_STAND_RC=1"
 set "JAVA_DIR="
 if exist "%LOCALAPPDATA%\$HomeDir\jdk-21\bin\java.exe" set "JAVA_DIR=%LOCALAPPDATA%\$HomeDir\jdk-21\bin"
 if not defined JAVA_DIR for /d %%d in ("C:\Program Files\Eclipse Adoptium\jdk-21*") do if not defined JAVA_DIR if exist "%%~d\bin\java.exe" set "JAVA_DIR=%%~d\bin"
@@ -1090,10 +1107,13 @@ set "NB_JARKEY="
 for %%f in ("%~dp0nebflow-assembly-*.jar" "%~dp0$LowerName-assembly-*.jar") do call :nebflow_pick_jar "%%~f"
 if "%JAR%"=="" (
     echo ERROR: %~dp0 JAR not found
-    exit /b 1
+    goto stand_done
 )
-"%JAVA_EXE%" --add-opens java.base/java.lang=ALL-UNNAMED -jar "%JAR%" %*
-exit /b %ERRORLEVEL%
+"%JAVA_EXE%" -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 --add-opens java.base/java.lang=ALL-UNNAMED -jar "%JAR%" %*
+set "_STAND_RC=%ERRORLEVEL%"
+:stand_done
+if /i "%STAND_RESTORE_CP%"=="1" if defined _STAND_OLDCP chcp %_STAND_OLDCP% >nul 2>&1
+endlocal & exit /b %_STAND_RC%
 
 :java_too_old
 if not defined JAVA_DIR set "JAVA_DIR=java on PATH - no pinned jdk-21 found"
@@ -1102,7 +1122,8 @@ echo   java source: %JAVA_DIR%
 echo   Install:  winget install --id EclipseAdoptium.Temurin.21.JDK -e
 echo   Download: https://adoptium.net/temurin/releases/?version=21
 echo   Then re-run: $WrapperName ^<command^>
-exit /b 11
+set "_STAND_RC=11"
+goto stand_done
 
 :nebflow_pick_jar
 rem >>> WINSORT-BEGIN v1 (version-order jar pick) >>>

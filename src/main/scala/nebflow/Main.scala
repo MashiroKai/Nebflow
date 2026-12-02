@@ -150,6 +150,7 @@ private object MainBoot:
    * 副作用）。本对象**不实现** `IOApp` —— 把退出码交给 JVM 是入口壳的职责。
    */
   def run(args: List[String]): IO[ExitCode] =
+    nebflow.cli.CliConsole.init()
     // Phase 1: Parse global flags before any dispatching
     val (homeOpt, portOpt, succeedOpt, daemonChild, explicitForeground, remaining) = parseGlobalFlags(args)
 
@@ -546,6 +547,7 @@ private object MainBoot:
     }
 
   private def bootGateway(startedBy: String, mode: String): IO[ExitCode] =
+    nebflow.core.LauncherRefresh.reconcileRunningInstallDir()
     val pid = java.lang.ProcessHandle.current().pid()
     // Phase 2 (§2.2, F-1): meta writeFresh BEFORE writePid — at this point
     // `.pid` is absent or stale (the start path focused-and-exited on a live
