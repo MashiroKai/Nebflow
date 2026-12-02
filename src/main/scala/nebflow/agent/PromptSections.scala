@@ -833,7 +833,7 @@ External executors receive the task text only — no platform tools or plugins a
     s"# Language\n" +
       s"- Respond in $lang.\n" +
       s"- When creating tasks (TeamTaskCreate), the `subject` and `activeForm` fields MUST be in $lang.\n" +
-      s"- When writing to memory files (Agent/Session/User memory), all content MUST be in $lang.\n" +
+      s"- When writing to persona files (Soul.md / User.md) or project memory, all content MUST be in $lang.\n" +
       s"- All user-visible text must be in $lang."
 
   /**

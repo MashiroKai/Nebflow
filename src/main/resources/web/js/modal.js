@@ -17,6 +17,11 @@ import { mobileSheetBack } from './mobile/popSheet.js';
 // bindModalSheetBack()（六个打开路径的共同尾部，且都在 classList.add('on') 之后）
 // 与 hideModals()（唯一关闭路径），因此**调用方零改动**。
 import { pushLayer } from './focusTrap.js';
+import {
+  publish as publishCanvasNotify,
+  dismiss as dismissCanvasNotify,
+  ensureHost as ensureCanvasNotifyHost,
+} from './canvasNotify.js';
 
 // ---------- Session Modals ----------
 // 控制台单实例批（2026-10-27）：接管模态（#takeover-box，takeoverModal.js 持渲染）
@@ -373,6 +378,32 @@ export const TOAST_TYPES = ['error', 'info', 'success'];
  */
 export function showToast(message, type = 'error', opts = {}) {
   const kind = TOAST_TYPES.includes(type) ? type : 'info';
+  if (document.body.classList.contains('canvas-open') && ensureCanvasNotifyHost()) {
+    const actions = [];
+    if (opts.action && opts.action.label) {
+      actions.push({
+        label: opts.action.label,
+        onClick: (id) => { dismissCanvasNotify(id); opts.action.onClick?.(); },
+      });
+    }
+    if (opts.closable) {
+      actions.push({
+        label: '×',
+        ariaLabel: opts.closeLabel || 'Dismiss',
+        onClick: (id) => { dismissCanvasNotify(id); },
+      });
+    }
+    publishCanvasNotify({
+      kind: 'toast-' + kind,
+      tone: kind,
+      slot: 'bottom',
+      title: message,
+      detail: opts.hint || '',
+      actions,
+      autoHideMs: opts.closable ? 8000 : 4000,
+    });
+    return;
+  }
   const rich = !!(opts.closable || opts.hint || opts.action);
   const toast = document.createElement('div');
   toast.className = 'nebflow-toast nebflow-toast-' + kind + (rich ? ' nebflow-toast-rich' : '');
