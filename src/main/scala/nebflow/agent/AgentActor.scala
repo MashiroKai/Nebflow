@@ -150,11 +150,16 @@ object AgentActor extends AgentCore with AgentSession:
   private[agent] val ErrorFreezeEscalationThreshold = 3
 
   /**
-   * Block 3 循环检测器 L2（supervision trio §D3）：Loop 冻结的 resumeAt 偏移
-   * ——语义「永不自动续跑」（1 年），恢复只走人工三路：用户输入唤醒 /
-   * Manager·Nebula AgentControl restart / cancel 终态。
+   * Block 3 循环检测器 L2（supervision trio §D3）：Loop 冻结的 resumeAt 偏移。
+   * loop-guard v2 一期（作者裁定 Q3 2026-12-03）：**循环冻结 30 分钟自动过期**——
+   * 旧值 365 天（「永不自动续跑」）在无人值守时把主会话锁死 6 小时（12-03 事故
+   * 实测），退役。新值 = 热读 `supervision.loopGuard.freezeTtlMs`（缺省
+   * 30 分钟，0/负值回落缺省）；到期由 CheckFreezeGate 的既有
+   * `resumeAt` 腿自动恢复（resumeState 清零跨 turn 观察窗），人工唤醒路径不变。
    */
-  private[agent] val LoopFreezeResumeMs = 365L * 24 * 3600 * 1000
+  private[agent] def loopFreezeResumeMs: Long =
+    val ttl = nebflow.core.processor.LoopGuard.loadConfigLoopFreezeTtlMs
+    if ttl > 0L then ttl else 30L * 60L * 1000L
 
   /** Network 类错误的 ErrorFrozen 退避窗口：10-30s（含 jitter），短退避后自动重试 1-2 次。 */
   private[agent] val NetworkErrorFreezeBackoffMs = 10_000L
