@@ -542,7 +542,8 @@ Example (URL): {"filePath": "https://example.com"}"""
      */
     device: Option[String] = None,
     deviceName: Option[String] = None,
-    remotePath: Option[String] = None
+    remotePath: Option[String] = None,
+    remotePointer: Boolean = false
   )
 
   private def itemJson(i: PopItem): Json = Json.fromFields(
@@ -557,7 +558,8 @@ Example (URL): {"filePath": "https://example.com"}"""
       i.src.map(u => "src" -> u.asJson).toList ++
       i.device.map(d => "device" -> d.asJson).toList ++
       i.deviceName.map(d => "deviceName" -> d.asJson).toList ++
-      i.remotePath.map(p => "remotePath" -> p.asJson).toList
+      i.remotePath.map(p => "remotePath" -> p.asJson).toList ++
+      Option.when(i.remotePointer)("remotePointer" -> true.asJson).toList
   )
 
   /**
@@ -754,18 +756,53 @@ Example (URL): {"filePath": "https://example.com"}"""
         re.resolveBrowseDevice(ref.device).flatMap {
           case Left(err) => IO.pure(rejected(err))
           case Right(None) =>
-            // 引用点名的就是本机（identity 的 deviceId/deviceName 命中）：按本机
-            // 腿读取 = 语义精确的直读而非回落；notes 披露这一解释。
+            // Self pointer: use the local read leg and disclose that interpretation.
             IO.blocking {
               val (item, note) = buildItem(ref.path, budget)
               (item, note.toList :+ selfRefNote(ref))
             }
           case Right(Some(peer)) =>
-            RemotePickupFetch.fetch(re, peer, ref.path).flatMap {
-              case Left(err) => IO.pure(rejected(err))
-              case Right(fetched) => IO.blocking(remoteItemFrom(ref, peer, fetched, budget))
-            }
+            IO.blocking(remotePointerItem(ref, peer))
         }
+
+  private def remotePointerItem(
+    ref: RemoteRef,
+    peer: nebflow.shared.PeerInfo
+  ): (Either[RejectedRef, PopItem], List[String]) =
+    val name = remoteBasename(ref.path)
+    val ext = fileExtension(ref.path)
+    val supported = EmbeddableImageExtensions.contains(ext) || ext == ".md" || ext == ".markdown"
+    val kind = if EmbeddableImageExtensions.contains(ext) then "image" else "file"
+    val pointer = s"remote:${peer.deviceId}:${ref.path}"
+    if !supported then
+      return (
+        Left(
+          RejectedRef(
+            compactRef(ref),
+            Some(ref.path),
+            FileRefFailure.Other,
+            s"online pointer preview does not support $ext yet"
+          )
+        ),
+        Nil
+      )
+    val itemType = Option.when(ext == ".md" || ext == ".markdown")("markdown")
+    (
+      Right(
+        PopItem(
+          kind,
+          name,
+          pointer,
+          ext = Some(ext),
+          itemType = itemType,
+          device = Some(peer.deviceId),
+          deviceName = Some(peer.deviceName),
+          remotePath = Some(ref.path),
+          remotePointer = true
+        )
+      ),
+      Nil
+    )
 
   /**
    * Build the payload item from a fetched pickup. `path` is ALWAYS the local

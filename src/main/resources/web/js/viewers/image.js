@@ -226,16 +226,28 @@ function bindMobileGestures(viewport, api) {
  *  and carries a path-bound ticket instead of the global token. A load failure
  *  gets exactly ONE re-mint + retry before the error panel (T3 self-healing);
  *  a second failure is treated as deterministic and is NOT retried again. */
-async function viewImage(pane, { absPath, fileName, size, objectUrl }) {
+async function viewImage(pane, { absPath, fileName, size, objectUrl, device, remotePath }) {
   // `objectUrl` = bytes already in the page, no path needed:
   //   · 附件预览腿（attachmentPreview.js）：字节由鉴权路由取回，挂 blob: URL；
   //   · Pop 直开图片腿（PopTool，2026-09-16 imgfix）：工具把 ≤5MB 的图片
   //     内联成 data: URI 随 pop 载荷下发，渲染零请求（票据腿对白名单外的
   //     命名空间——如 `<dataRoot>/logs/**`——必然 401）。
   // 两条腿都**没有**可用的本机路径 ⇒ 不触票据链、不重取字节。
-  if (!absPath && !objectUrl) {
-    pane.innerHTML = '<div class="canvas-error">Cannot display image: no absolute path available.</div>';
+  if (!absPath && !objectUrl && !(device && remotePath)) {
+    pane.innerHTML = '<div class="canvas-error">Cannot display image: no pointer or local path available.</div>';
     return;
+  }
+  if (device && remotePath && !objectUrl) {
+    const { authHeaders } = await import('../flowHelpers.js');
+    const response = await fetch(`/api/remote-file?device=${encodeURIComponent(device)}&path=${encodeURIComponent(remotePath)}`, { headers: authHeaders(), credentials: 'same-origin', cache: 'no-store' });
+    if (!response.ok) {
+      pane.innerHTML = `<div class="canvas-error">远端图片读取失败 (${response.status})</div>`;
+      return;
+    }
+    objectUrl = URL.createObjectURL(await response.blob());
+    const urls = /** @type {any} */ (pane)._remotePointerObjectUrls || new Set();
+    urls.add(objectUrl);
+    /** @type {any} */ (pane)._remotePointerObjectUrls = urls;
   }
   const img = new Image();
   img.alt = fileName || 'image';

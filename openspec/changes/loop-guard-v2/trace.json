@@ -1,0 +1,342 @@
+{
+  "version": 1,
+  "change": "loop-guard-v2",
+  "mappings": [
+    {
+      "requirement": "LGV-REQ-001",
+      "scenario": "LGV-SCN-001",
+      "implementation": ["src/main/scala/nebflow/core/processor/LoopGuard.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/processor/LoopGuardSpec.scala",
+          "name": "S3 ghost scan: warned cross-turn fp with NO current-round failure never escalates (2026-12-03 incident shape)"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-001",
+      "scenario": "LGV-SCN-002",
+      "implementation": ["src/main/scala/nebflow/core/processor/LoopGuard.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/processor/LoopGuardSpec.scala",
+          "name": "S3 positive control: current-round failure still escalates to Freeze after grace"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-002",
+      "scenario": "LGV-SCN-003",
+      "implementation": [
+        "src/main/scala/nebflow/core/processor/LoopGuard.scala",
+        "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/processor/LoopGuardSpec.scala",
+          "name": "root exemption: Freeze downgraded to warning with root notice (LGV-SCN-003)"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-002",
+      "scenario": "LGV-SCN-004",
+      "implementation": ["src/main/scala/nebflow/core/processor/LoopGuard.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/processor/LoopGuardSpec.scala",
+          "name": "sub-session verdicts unchanged by root exemption (negative control)"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-002",
+      "scenario": "LGV-SCN-005",
+      "implementation": ["src/main/scala/nebflow/core/processor/LoopGuard.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/processor/LoopGuardSpec.scala",
+          "name": "rootFreezeExempt=false restores the old ladder (switch-off control)"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-003",
+      "scenario": "LGV-SCN-006",
+      "implementation": ["src/main/scala/nebflow/core/processor/LoopGuard.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/processor/LoopGuardSpec.scala",
+          "name": "transient patterns: device/channel-unreachable forms are transient-class"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-003",
+      "scenario": "LGV-SCN-007",
+      "implementation": ["src/main/scala/nebflow/core/processor/LoopGuard.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/processor/LoopGuardSpec.scala",
+          "name": "deterministic failures stay non-transient (no new false-negative hole)"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-004",
+      "scenario": "LGV-SCN-008",
+      "implementation": ["src/main/scala/nebflow/agent/AgentFrozen.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/agent/LoopGuardFrozenWakeSpec.scala",
+          "name": "CH1 bridge user message wakes a loop-frozen session (freeze-wake + resumed dispatch)"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-004",
+      "scenario": "LGV-SCN-009",
+      "implementation": ["src/main/scala/nebflow/agent/AgentFrozen.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/agent/LoopGuardFrozenWakeSpec.scala",
+          "name": "negative control: a sub-agent-result ExternalEvent still queues while frozen"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-005",
+      "scenario": "LGV-SCN-010",
+      "implementation": ["src/main/scala/nebflow/agent/AgentFrozen.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/agent/LoopGuardFrozenWakeSpec.scala",
+          "name": "CH2 ImmediateInput fromUser=true wakes a loop-frozen session"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-005",
+      "scenario": "LGV-SCN-011",
+      "implementation": ["src/main/scala/nebflow/agent/AgentFrozen.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/agent/LoopGuardFrozenWakeSpec.scala",
+          "name": "negative control: ImmediateInput fromUser=false still queues while frozen"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-006",
+      "scenario": "LGV-SCN-012",
+      "implementation": [
+        "src/main/scala/nebflow/core/processor/LoopGuard.scala",
+        "src/main/scala/nebflow/agent/AgentActor.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/processor/LoopGuardSpec.scala",
+          "name": "freezeTtl default is 30 minutes; zero/negative falls back to default"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-006",
+      "scenario": "LGV-SCN-013",
+      "implementation": [
+        "src/main/scala/nebflow/core/processor/LoopGuard.scala",
+        "src/main/scala/nebflow/agent/AgentActor.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/processor/LoopGuardSpec.scala",
+          "name": "freezeTtl config key honoured (60s) and invalid value falls back"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-006",
+      "scenario": "LGV-SCN-014",
+      "implementation": [
+        "src/main/scala/nebflow/agent/AgentFrozen.scala",
+        "src/main/scala/nebflow/agent/AgentActor.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/agent/LoopGuardFrozenWakeSpec.scala",
+          "name": "CH3 loop freeze auto-expires after the configured TTL (resumeAt elapse)"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-007",
+      "scenario": "LGV-SCN-015",
+      "implementation": [
+        "src/main/scala/nebflow/llm/decision/LoopJudgeLeg.scala",
+        "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/decision/LoopJudgeLegSpec.scala",
+          "name": "pass verdict parses (bare JSON)"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-007",
+      "scenario": "LGV-SCN-016",
+      "implementation": [
+        "src/main/scala/nebflow/llm/decision/LoopJudgeLeg.scala",
+        "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/decision/LoopJudgeLegSpec.scala",
+          "name": "rewind_and_inject parses to the boundary + continue message"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-007",
+      "scenario": "LGV-SCN-017",
+      "implementation": [
+        "src/main/scala/nebflow/llm/decision/LoopJudgeLeg.scala",
+        "src/main/scala/nebflow/agent/AgentProcessing.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/decision/LoopJudgeLegSpec.scala",
+          "name": "escalate_human parses with the reason"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-008",
+      "scenario": "LGV-SCN-018",
+      "implementation": ["src/main/scala/nebflow/llm/decision/LoopJudgeLeg.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/decision/LoopJudgeLegSpec.scala",
+          "name": "timeout releases (Unavailable), never freezes (fail-open, author ruling ②)"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-008",
+      "scenario": "LGV-SCN-019",
+      "implementation": [
+        "src/main/scala/nebflow/llm/decision/LoopJudgeLeg.scala",
+        "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/decision/LoopJudgeLegSpec.scala",
+          "name": "negative control: always-loop vs always-pass stubs produce opposite verdicts"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-009",
+      "scenario": "LGV-SCN-020",
+      "implementation": ["src/main/scala/nebflow/llm/decision/LoopJudgeLeg.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/decision/LoopJudgeLegSpec.scala",
+          "name": "rewind across the turn-start boundary is refused (falls back to pass)"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-009",
+      "scenario": "LGV-SCN-021",
+      "implementation": ["src/main/scala/nebflow/llm/decision/LoopJudgeLeg.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/decision/LoopJudgeLegSpec.scala",
+          "name": "rewind across a succeeded irreversible side effect is refused (LGV-SCN-021)"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-010",
+      "scenario": "LGV-SCN-022",
+      "implementation": [
+        "src/main/scala/nebflow/llm/decision/RuleJudgeLeg.scala",
+        "src/main/scala/nebflow/core/tools/AgentInstructionWriteGate.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/decision/RuleJudgeLegSpec.scala",
+          "name": "Face.allows: allow => true; deny and unavailable => false (fail-closed keep)"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-010",
+      "scenario": "LGV-SCN-023",
+      "implementation": [
+        "src/main/scala/nebflow/llm/decision/RuleJudgeLeg.scala",
+        "src/main/scala/nebflow/core/tools/AgentInstructionWriteGate.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/decision/RuleJudgeLegSpec.scala",
+          "name": "negative control: always-allow vs always-deny stubs are observably opposite"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-010",
+      "scenario": "LGV-SCN-024",
+      "implementation": [
+        "src/main/scala/nebflow/llm/decision/RuleJudgeLeg.scala",
+        "src/main/scala/nebflow/core/ask/AskBashGuard.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/decision/RuleJudgeLegSpec.scala",
+          "name": "AskBashGuard waive path: metachar refusal lifts, structure still enforced"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-010",
+      "scenario": "LGV-SCN-025",
+      "implementation": [
+        "src/main/scala/nebflow/llm/decision/RuleJudgeLeg.scala",
+        "src/main/scala/nebflow/core/ask/AskBashGuard.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/decision/RuleJudgeLegSpec.scala",
+          "name": "timeout folds to Unavailable — the guard keeps its deterministic verdict"
+        }
+      ]
+    },
+    {
+      "requirement": "LGV-REQ-010",
+      "scenario": "LGV-SCN-026",
+      "implementation": [
+        "src/main/scala/nebflow/llm/decision/RuleJudgeLeg.scala",
+        "src/main/scala/nebflow/core/tools/BashTool.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/decision/RuleJudgeLegSpec.scala",
+          "name": "bashWarningGreyZone: only the five level-1 git noise rules — level 2/3 red lines never enter"
+        }
+      ]
+    },
+    {
+      "scenario": "LGV-SCN-027",
+      "requirement": "LGV-REQ-010",
+      "implementation": ["src/main/scala/nebflow/core/tools/BashTool.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/llm/decision/RuleJudgeLegSpec.scala",
+          "name": "writeGateAmbiguous: opaque shapes in, transparent direct writes out"
+        }
+      ]
+    }
+  ]
+}

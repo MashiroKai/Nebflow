@@ -103,11 +103,21 @@ object AskBashGuard:
     def display: String = pipeline.map(_.mkString(" ")).mkString(" | ")
 
   /** 校验入口：拒绝返回 Left(原因)（fail-closed——解析不出就拒）。 */
-  def validate(command: String): Either[String, Validated] =
+  def validate(command: String): Either[String, Validated] = validate(command, allowRawMetaChars = false)
+
+  /**
+   * 灰区放行形态（loop-guard v2 三期，作者裁定 ⑤）：规则判官 allow 后重跑校验，
+   * 仅豁免 RawForbiddenChars 扫描。安全根据是**执行面结构**而非词法闸：os.proc
+   * argv 直执行无 shell，元字符没有解释器可吃，`>`/`$` 等逐字面量传参
+   * （`grep "a>b"` 真的去文件里找 "a>b" 字符串）；白名单 / git 子命令闸 /
+   * 参数黑名单 / 引号配平 / 管道分段等结构校验**全部照旧**（此处再 Left = 命令
+   * 还有别的问题 ⇒ 判官放行也不执行，fail-closed）。
+   */
+  def validate(command: String, allowRawMetaChars: Boolean): Either[String, Validated] =
     if command == null then Left("empty command")
     else if command.trim.isEmpty then Left("empty command")
     else if command.length > MaxCommandChars then Left(s"command longer than $MaxCommandChars chars")
-    else if command.exists(RawForbiddenChars.apply) then
+    else if !allowRawMetaChars && command.exists(RawForbiddenChars.apply) then
       Left(
         "write/expansion metacharacter refused (allowlist is query-only: no $, backtick, ;, &, >, < or newlines)"
       )
@@ -317,7 +327,56 @@ object AskBashFace:
     else if background then refused("background execution is not available on the query-only face")
     else
       AskBashGuard.validate(command) match
-        case Left(why) => refused(why)
+        case Left(why) =>
+          // ── loop-guard v2 三期（作者裁定 ⑤）：AskBashGuard 灰区小模型裁决 ──
+          // 拒绝**只**来自 RawForbiddenChars 扫描且首词在只读白名单内 = 过度收紧
+          // 灰区（`grep "a>b"` 这类合法只读形态被词法闸误拒）。有 face 时问判官：
+          // allow ⇒ 豁免词法扫描重跑结构校验并照常 argv 直执行（无 shell，元字符
+          // 无解释器可吃——安全根据是执行面结构）；deny / 超时 / 未装配 ⇒ 照常
+          // refused（fail-closed）。白名单外首词 / find -exec 等真写通道不进灰区
+          // （askBashAmbiguous 谓词保证）。
+          val face = nebflow.core.tools.RuleGuardJudge.current
+          if face.isDefined && nebflow.core.tools.RuleGuardJudge.askBashAmbiguous(command, why) then
+            val userIntent = ctx.messages
+              .filter(_.role == nebflow.shared.MessageRole.User)
+              .lastOption
+              .map(_.textContent.take(300))
+              .getOrElse("")
+            face.get
+              .allows(
+                gate = "AskBashGuard",
+                userIntent = userIntent,
+                toolName = "Bash",
+                toolInput = command,
+                concern = s"query-only lexical refusal: $why (first word is on the read-only allowlist)"
+              )
+              .flatMap {
+                case true =>
+                  // 判官放行 ⇒ 豁免词法扫描重跑校验；再 Left = 命令另有问题 ⇒ 拒（fail-closed）
+                  (AskBashGuard.validate(command, allowRawMetaChars = true)) match
+                    case Right(validated) =>
+                      AskWriteAudit.record(
+                        identity = identity,
+                        tool = "Bash",
+                        requested = command,
+                        canonical = validated.display,
+                        allowed = true,
+                        reason =
+                          "[rule-judge] AskBashGuard allow — raw metachar scan waived (argv-direct execution, no shell)"
+                      )
+                      nebflow.shared.NebflowLogger
+                        .forName("nebflow.audit")
+                        .info(
+                          s"[rule-judge] AskBashGuard allow: ${command.take(120)} — lexical refusal waived (argv-direct, no shell)"
+                        ) *>
+                        AskBashExecutor.run(validated, ctx.sessionCwd, timeoutMs).map {
+                          case Right(out) => (out, false)
+                          case Left(why2) => (refusalPrefix + why2, true)
+                        }
+                    case Left(why2) => refused(why2)
+                case false => refused(why) // deny / unavailable = 照常 refused
+              }
+          else refused(why)
         case Right(validated) =>
           AskBashExecutor
             .run(validated, ctx.sessionCwd, timeoutMs)
