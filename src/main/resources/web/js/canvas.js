@@ -1529,7 +1529,8 @@ export function openTab(id, title, opts = {}) {
                   // editor's own save (no root broadening).
                   rootPath: opts.rootPath || null,
                   filePath: opts.filePath || null,
-                  remotePath: opts.remotePath || null };
+                  remotePath: opts.remotePath || null,
+                  pointer: opts.pointer || ((device && (opts.remotePath || opts.filePath)) ? { device, path: opts.remotePath || opts.filePath } : null) };
   tabs.set(id, entry);
   if (!noRevive && !applyingLiveTabsFrame && canvasWriter.role() !== 'writer') {
     readerLocalTabs.add(id);
@@ -2580,7 +2581,9 @@ const explicitOpenRequests = new Map();
  */
 export async function openWorkspaceItem(item) {
   let { id } = item;
-  const { itemType, title, content, absPath, size, pinned, anchor, warnings, stream, mtimeMs, readOnly, manual, refSourceTab, device, remotePath } = item;
+  const { itemType, title, content, absPath, size, pinned, anchor, warnings, stream, mtimeMs, readOnly, manual, refSourceTab, device } = item;
+  const pointer = item.pointer || ((device && (item.remotePath || item.path)) ? { device, path: item.remotePath || item.path } : null);
+  const remotePath = pointer ? pointer.path : item.remotePath;
   if (!id) return;
   // 认领归一化：bgClaimedId 非空 = 本次应答属于某次后台打开（error 腿收签用）。
   // 条件只挡 item.background（popFile 推送腿已经后台，无需认领）；**不挡
@@ -2739,10 +2742,11 @@ export async function openWorkspaceItem(item) {
     // 跨机 Pop 批（2026-11-29）：应答帧带来源身份（远端引用件）⇒ 页签账面同步
     // ——后续刷新（tabReadRequest）/存档按来源腿回到来源设备重验授权与新鲜度；
     // 本地件两键缺省 = 零动作。
-    if (item.device && (item.remotePath || item.path)) {
-      entry.device = item.device;
-      entry.remotePath = item.remotePath || item.path;
-      entry.filePath = entry.remotePath;
+    if (item.pointer || (item.device && (item.remotePath || item.path))) {
+      entry.pointer = item.pointer || { device: item.device, path: item.remotePath || item.path };
+      entry.device = entry.pointer.device;
+      entry.remotePath = entry.pointer.path;
+      entry.filePath = entry.pointer.path;
     }
     // canvas-reg 批（2026-12-01）：**任何成功应答到达 loading 签都必须退加载态**。
     // 改前闸在 `viaRestore` 上——非恢复来历的成功应答（路径别名 dedupe 落进
@@ -2764,7 +2768,7 @@ export async function openWorkspaceItem(item) {
         if (node.nodeType === Node.TEXT_NODE) node.remove();
       }
       /** @type {import('./utils.js').ViewerContext & {stream?: any, mtimeMs?: number, readOnly?: boolean}} */
-      const restoreRenderCtx = { itemType, content, absPath, device: item.device || '', remotePath: item.remotePath || '', objectUrl: item.objectUrl || null, fileName: title, size, path: item.path, rootPath: item.rootPath, anchor, warnings, stream, mtimeMs, readOnly, remoteSaveDisabled: !!(item.device && item.remotePath) };
+      const restoreRenderCtx = { itemType, content, absPath, device: item.device || item.pointer?.device || '', remotePath: item.remotePath || item.pointer?.path || '', pointer: item.pointer || null, objectUrl: item.objectUrl || null, fileName: title, size, path: item.path, rootPath: item.rootPath, anchor, warnings, stream, mtimeMs, readOnly, remoteSaveDisabled: !!(item.device && item.remotePath) };
       await renderFile(entry.paneEl, restoreRenderCtx);
       if (tabs.get(id) !== entry) return;
       entry._lazyState = 'loaded';
@@ -2850,7 +2854,7 @@ export async function openWorkspaceItem(item) {
         const viewer = await importFileViewers();
         if (!viewer) { renderFilePlaceholder(entry.paneEl, t('canvas.unreadableHint'), absPath || id); return; }
         const { renderFile } = viewer;
-        await renderFile(entry.paneEl, { itemType, content, absPath, device: item.device || '', remotePath: item.remotePath || '', fileName: title, size, path: item.path, rootPath: item.rootPath, anchor: anchor || stash, warnings, readOnly: !!item.remotePath, remoteSaveDisabled: !!item.remotePath });
+        await renderFile(entry.paneEl, { itemType, content, absPath, device: item.device || item.pointer?.device || '', remotePath: item.remotePath || item.pointer?.path || '', pointer: item.pointer || null, fileName: title, size, path: item.path, rootPath: item.rootPath, anchor: anchor || stash, warnings, readOnly: !!item.remotePath, remoteSaveDisabled: !!item.remotePath });
         notifyCardUpdate(id);   // UI 批⑧：独立窗内容同步（卡窗重读文件）
       }
     }
@@ -7049,6 +7053,7 @@ export function collectSerializableTabs() {
       ...(t.device ? { device: t.device } : {}),
       // 跨机 Pop 批（2026-11-29）：远端引用页签的来源路径随档（恢复请求按它
       // 走来源取件腿；本地页签无此键 = 档形不变）。
+      ...(t.pointer ? { pointer: t.pointer } : (t.device && t.filePath ? { pointer: { device: t.device, path: t.filePath } } : {})),
       ...(t.device && t.filePath ? { filePath: t.filePath } : {}),
       pinned: t.pinned,
       closable: t.closable !== false,  // default true
@@ -7261,7 +7266,7 @@ function createFileIndex(tab) {
   if (tabs.has(tab.id)) return tabs.get(tab.id);
   const existing = tab.absPath ? findTabByFileIdentity(tab.absPath, tab.device || '') : null;
   if (existing) return existing;
-  const entry = openTab(tab.id, tab.title, { type: tab.type, absPath: tab.absPath, device: tab.device || '',
+  const entry = openTab(tab.id, tab.title, { type: tab.type, absPath: tab.absPath, device: tab.device || '', pointer: tab.pointer || null, remotePath: tab.pointer?.path || tab.filePath || null,
     // 跨机 Pop 批：远端引用页签的来源路径随 shell 落账（恢复请求/刷新读数）。
     filePath: tab.filePath || null,
     pinned: true, noRevive: true, indexOnly: true });

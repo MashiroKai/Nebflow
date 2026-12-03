@@ -238,13 +238,15 @@ async function viewImage(pane, { absPath, fileName, size, objectUrl, device, rem
     return;
   }
   if (device && remotePath && !objectUrl) {
-    const { authHeaders } = await import('../flowHelpers.js');
-    const response = await fetch(`/api/remote-file?device=${encodeURIComponent(device)}&path=${encodeURIComponent(remotePath)}`, { headers: authHeaders(), credentials: 'same-origin', cache: 'no-store' });
-    if (!response.ok) {
-      pane.innerHTML = `<div class="canvas-error">远端图片读取失败 (${response.status})</div>`;
+    try {
+      const { readRemotePointer } = await import('../remotePointer.js');
+      const fetched = await readRemotePointer({ device, path: remotePath });
+      objectUrl = fetched.url;
+    } catch (error) {
+      const status = Number(error && error.status) || 0;
+      pane.innerHTML = `<div class="canvas-error">远端图片读取失败 (${status || 'offline'})</div>`;
       return;
     }
-    objectUrl = URL.createObjectURL(await response.blob());
     const urls = /** @type {any} */ (pane)._remotePointerObjectUrls || new Set();
     urls.add(objectUrl);
     /** @type {any} */ (pane)._remotePointerObjectUrls = urls;

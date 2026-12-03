@@ -165,6 +165,7 @@ export function openPopArtifact(filePath, title, device, srcPath) {
     detail.path = sourcePath;
     detail.device = device;
     detail.remotePath = sourcePath;
+    detail.pointer = { device, path: sourcePath };
   }
   window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, { detail }));
 }
@@ -338,9 +339,10 @@ export function hydrateMedia(el, item, onFail) {
   // TTL 内可能已陈旧、来源授权可能已撤销（TTL 不是权限撤销的替代品）。
   // 失败 = 可见失败态（诚实提示），绝不静默回落本机 pickup 直读。
   // 本地件 `path` 语义不变（let 仅为远端腿的落点回填）。
-  if (item.device && item.remotePath) {
+  const pointer = item.pointer || (item.device && item.remotePath ? { device: item.device, path: item.remotePath } : null);
+  if (pointer) {
     import('./remotePointer.js').then(({ readRemotePointer }) =>
-      readRemotePointer({ device: item.device, path: item.remotePath })
+      readRemotePointer(pointer)
     ).then((fetched) => {
       if (!el.isConnected) { URL.revokeObjectURL(fetched.url); return; }
       el.src = fetched.url;
@@ -1333,6 +1335,22 @@ function attachFileCardContextMenu(card, item) {
           },
         });
       }
+      if (isRemote) {
+        items.push({
+          label: t('chat.popSaveSourceCopy'),
+          onClick: async () => {
+            try {
+              const { readRemotePointer } = await import('./remotePointer.js');
+              const { blob } = await readRemotePointer({ device, path: remotePath });
+              const landed = await saveFileBlob(blob, item.name || remotePath.split(/[\\/]/).pop() || 'file');
+              notifyLanding(landed);
+            } catch (err) {
+              console.warn('[popArtifacts] remote source save failed', err);
+              window.__showToast?.(t('messages.attachUnavailable'), 'error');
+            }
+          },
+        });
+      }
       if (items.length) showPopupMenu(x, y, items);
     });
   };
@@ -1404,7 +1422,12 @@ function buildFileCard(item, opts) {
   const sub = document.createElement('div');
   sub.className = 'fc-sub';
   const sizeText = humanSize(item.size);
-  sub.textContent = [String(icon.label), sizeText, (opts && opts.subNote) || ''].filter(Boolean).join(' · ');
+  const pointer = item.pointer || (item.device && item.remotePath ? { device: item.device, path: item.remotePath } : null);
+  const legacyPickupNote = item.remotePointer && pointer && item.path && item.path !== pointer.path
+    ? '旧远端附件副本 · 只读 · 重开回源'
+    : '';
+  sub.textContent = [String(icon.label), sizeText, legacyPickupNote, (opts && opts.subNote) || ''].filter(Boolean).join(' · ');
+  if (legacyPickupNote) card.dataset.legacyRemotePickup = 'readonly';
   const trailing = opts && 'trailing' in opts ? opts.trailing : undefined;
   const click = opts && ('onOpen' in opts ? opts.onOpen : ('onClick' in opts ? opts.onClick : undefined));
   /** 默认点击动作（主会话口径）：有 path 才动作；无 path 渲染但不动作。
@@ -1412,8 +1435,9 @@ function buildFileCard(item, opts) {
    *  openPopArtifact —— `item.path`（pickup 副本）只是页签身份，打开/重开走
    *  openOptimisticFile 的来源设备取件腿重验授权与新鲜度。 */
   const defaultOpen = () => {
-    if (!item.path) return;
-    if (item.device && item.remotePath) openPopArtifact(item.remotePath, item.name, item.device, item.remotePath);
+    const pointer = item.pointer || (item.device && item.remotePath ? { device: item.device, path: item.remotePath } : null);
+    if (!item.path && !pointer) return;
+    if (pointer) openPopArtifact(pointer.path, item.name, pointer.device, pointer.path);
     else openPopArtifact(item.path, item.name);
   };
   if (typeof click === 'function') card.addEventListener('click', () => click(item));
@@ -1672,7 +1696,7 @@ const DL_CHECK_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none
 export { DOWNLOAD_SVG, DL_CHECK_SVG };
 
 function hasDownloadSource(item) {
-  return !!(item && (item.path || (typeof item.src === 'string' && item.src.startsWith('data:'))));
+  return !!(item && ((item.device && item.remotePath) || item.path || (typeof item.src === 'string' && item.src.startsWith('data:'))));
 }
 
 // Store-only ZIP keeps the group a single download without a compression dependency.
@@ -1786,12 +1810,16 @@ function createMediaDownloadButton(item) {
     };
     let url = '';
     try {
-      if (item.path) {
+      if (item.device && item.remotePath) {
+        const { readRemotePointer } = await import('./remotePointer.js');
+        const fetched = await readRemotePointer({ device: item.device, path: item.remotePath });
+        url = fetched.url;
+      } else if (item.path) {
         ({ url } = await nfViewerSource({ absPath: item.path, objectUrl: null, pane: null }));
       } else {
         url = URL.createObjectURL(await (await fetch(item.src)).blob());
       }
-      const name = item.name || String(item.path || '').split('/').pop() || 'file';
+      const name = item.name || String(item.remotePath || item.path || '').split(/[\\/]/).pop() || 'file';
       const blob = await (await fetch(url)).blob();
       // mobile-download 批（2026-11-18）：落点收归单点——手机层图片/视频走系统分享
       // （可入相册）/ 其它文件分享到「存储到文件」（可指定位置）；能力不支持 ⇒ 原

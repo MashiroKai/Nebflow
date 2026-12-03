@@ -2502,7 +2502,8 @@ export default {
   // pop-file-card-ctx batch (2026-12-01): Pop file-card context menu — copy path
   // + reveal on the owning device; the remote-leg failures are explicit (never silent).
   'chat.popCopyPath': 'Copy Path',
-  'chat.popRevealOnDevice': 'Reveal on the Owning Device',
+  'chat.popRevealOnDevice': 'View Source Location',
+  'chat.popSaveSourceCopy': 'Save a Local Copy',
   'chat.popRevealPeerUnsupported': 'The peer engine is too old or does not support this — cannot reveal in its file manager',
   'chat.popRevealPeerUnreachable': 'Cannot reach the peer device',
   'chat.popRevealPeerFailed': 'The peer device could not open its file manager',

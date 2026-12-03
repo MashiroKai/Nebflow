@@ -177,6 +177,22 @@ function renderViewerError(pane, ctx, err) {
  */
 export async function renderFile(pane, ctx) {
   ensureBuiltIns();
+  // Remote viewers share the canonical pointer byte route. Text viewers consume
+  // decoded text; binary viewers receive an in-memory Blob URL (never a pickup).
+  const remotePointer = ctx.pointer || ((ctx.device && ctx.remotePath) ? { device: ctx.device, path: ctx.remotePath } : null);
+  if (remotePointer && !ctx.objectUrl && ctx.content == null) {
+    const { readRemotePointer } = await import('./remotePointer.js');
+    const fetched = await readRemotePointer(remotePointer);
+    const remoteCtx = { ...ctx, pointer: fetched.pointer, objectUrl: fetched.url };
+    if (['code', 'json', 'csv', 'yaml', 'markdown', 'html'].includes(ctx.itemType)) {
+      remoteCtx.content = await fetched.blob.text();
+      remoteCtx.objectUrl = undefined;
+    }
+    ctx = remoteCtx;
+    const urls = /** @type {any} */ (pane)._remotePointerObjectUrls || new Set();
+    urls.add(fetched.url);
+    /** @type {any} */ (pane)._remotePointerObjectUrls = urls;
+  }
   // 上一个 viewer 的资源先卸（重渲/切格式都会走到这里）：协议新增的可选
   // dispose(pane) 是唯一出口，未实现的 viewer 等于「pane 之外无残留」。
   disposeViewer(pane);
