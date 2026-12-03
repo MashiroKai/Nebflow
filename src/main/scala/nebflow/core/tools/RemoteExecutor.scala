@@ -866,6 +866,10 @@ class RemoteExecutor(
 
   end transferGetScoped
 
+  /** 只读在线预览：browse-scoped 从源设备取字节，不落盘、不触碰 PointerPickup。 */
+  def transferGetScopedBytes(peer: PeerInfo, remotePath: String): IO[Either[String, Array[Byte]]] =
+    transferGetScoped(peer, remotePath)
+
   /**
    * 浏览面 dispatch 单点：P2P 优先 → relay 回落（与 [[transferGetBytes]] 同族判定，
    * 拒绝与既有 capture 腿共用同一 dispatch 核心语义；浏览面独用本入口——禁旁路）。
