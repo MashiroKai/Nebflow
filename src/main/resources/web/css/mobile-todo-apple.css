@@ -1925,3 +1925,69 @@ body.mobile-layer .mobile-page[data-page="todo-quick-decision"] .ta-pill {
 body.mobile-layer .mobile-page[data-page="todo-quick-decision"] .ta-save:disabled {
   opacity: var(--btn-disabled-opacity);
 }
+
+/* ── 列表页顶部就地新增 + 行级一键转发 Spider（todo-tiles-split） ───────────── */
+body.mobile-layer .mobile-page[data-page="todo-apple-list"] .ta-dhead-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+body.mobile-layer .mobile-page[data-page="todo-apple-list"] .ta-list-add-btn {
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: var(--ds-radius-pill);
+  border: none;
+  background: var(--ds-accent);
+  color: var(--ds-ink-inverse);
+  box-shadow: var(--btn-shadow);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+body.mobile-layer .mobile-page[data-page="todo-apple-list"] .ta-inline-add {
+  margin-bottom: 12px;
+}
+
+body.mobile-layer .mobile-page[data-page="todo-apple-list"] .ta-inline-add[hidden] {
+  display: none;
+}
+
+body.mobile-layer .mobile-page[data-page="todo-apple-list"] .ta-fwd-btn {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: var(--ds-radius-button);
+  border: var(--ds-border-width) solid var(--ds-border);
+  background: color-mix(in srgb, var(--color-text) 4%, transparent);
+  color: var(--color-text-muted);
+  box-shadow: var(--btn-shadow);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  position: relative;
+}
+
+body.mobile-layer .mobile-page[data-page="todo-apple-list"] .ta-fwd-btn.is-primary {
+  border-radius: var(--ds-radius-button);
+  color: var(--ds-accent);
+  border-color: color-mix(in srgb, var(--ds-accent) 30%, transparent);
+  background: color-mix(in srgb, var(--ds-accent) 11%, transparent);
+}
+
+body.mobile-layer .mobile-page[data-page="todo-apple-list"] .ta-fwd-btn::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
+}
+
+body.mobile-layer .mobile-page[data-page="todo-apple-list"] .ta-fwd-pill {
+  margin-left: 6px;
+}

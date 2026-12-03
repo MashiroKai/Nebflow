@@ -150,7 +150,7 @@ export const PAGES = [
   // 随 search.title 同批改「搜索」）；面内部那枚重复的 `.search-modal-header`
   // 标题已由 mobileLayer.css 隐藏（顶部只剩这一个胶囊）。
   { id: 'search',   tabId: null,       icon: 'search',          zh: '搜索',     en: 'Search' },
-  { id: 'reminder', tabId: null,       icon: 'alarm-clock',     zh: '定时任务', en: 'Scheduled' },
+  { id: 'reminder', tabId: null,       icon: 'alarm-clock',     zh: '自动任务', en: 'Auto Tasks' },
   // 改版批（2026-10-31 作者令）：待办事项页——入口 = 消息列表顶部行（桌面 =
   // #todo-page 玻璃 overlay；手机 = 本详情页收编同一 DOM，层级下钻左上返回）。
   // ⛔ 【整面退役】todo-unify-entry-collapse 2026-11-04：#todo-page 处置 = (a)
