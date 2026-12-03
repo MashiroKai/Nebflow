@@ -174,7 +174,11 @@ const SCENARIOS = [
     },
   },
   {
-    id: 'mobile-todo-decision-card', mobile: true, viewport: { width: 375, height: 812 }, selectors: ['.v2-fab', '.v2-card-group'],
+    // 2026-12-03 对表批重锚：决策卡面随协议退役（HumanTodo 无 decision），本场景
+    // 改测手机任务页的现行承载面 —— Apple 列表首页（.ta-*）：清单卡 .ta-listcard
+    // （裁切候选）+ 左浮钮 .ta-quick-fab（浮层）。旧选择器 .v2-fab/.v2-card-group
+    // 已不存在，留着 = 该面失测（闸盲跑）。
+    id: 'mobile-todo-tasks-page', mobile: true, viewport: { width: 375, height: 812 }, selectors: ['.ta-listcard', '.ta-quick-fab'],
     setup: async (page) => {
       await page.evaluate(async () => {
         const m = await import('/js/todoStore.js');
@@ -184,7 +188,7 @@ const SCENARIOS = [
         ] });
         const nav = await import('/js/mobile/navController.js'); nav.pushPage('tasks');
       });
-      await page.waitForSelector('.mobile-page[data-page="tasks"].live .v2-row', { timeout: 15000 });
+      await page.waitForSelector('.mobile-page[data-page="tasks"].live .ta-listcard', { timeout: 15000 });
       await page.waitForTimeout(250);
     },
   },

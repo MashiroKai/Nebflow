@@ -218,15 +218,19 @@ const openCreateGroup = (page) => page.evaluate(async () => {
   m.openCreateGroupDialog();
 }).then(() => new Promise((r) => setTimeout(r, 900)));
 
-// 待办列表进面（todo-v2 面板直接挂载在 tasks 页）：tasks 页 → .v2-row 到齐。
+// 待办任务页进面（2026-12-03 对表批重锚：todo-v2 面板退役，tasks 页 = Apple 列表
+// 首页 .ta-*）：30 个清单标签把列表撑出滚动 → .ta-row 到齐。
 const openTodoList = async (page) => {
   await page.evaluate(async () => {
     const m = await import('/js/todoStore.js');
-    m.todoStore.__seed({ tagList: [{ id: 'tw', name: '工作', color: 'rgb(0,122,255)' }], itemList: Array.from({ length: 30 }, (_, i) => ({ id: `i${i}`, tagId: 'tw', title: `待办事项 ${i}`, due: null, priority: 0, completed: false })) });
+    m.todoStore.__seed({
+      tagList: Array.from({ length: 30 }, (_, i) => ({ id: `tw${i}`, name: `清单 ${i}`, color: 'rgb(0,122,255)' })),
+      itemList: Array.from({ length: 30 }, (_, i) => ({ id: `i${i}`, tagId: 'tw0', title: `待办事项 ${i}`, due: null, priority: 0, completed: false })),
+    });
     const nav = await import('/js/mobile/navController.js');
     nav.pushPage('tasks');
   });
-  await page.waitForSelector('.mobile-page[data-page="tasks"].live .v2-row', { timeout: 15000 });
+  await page.waitForSelector('.mobile-page[data-page="tasks"].live .ta-row-tag', { timeout: 15000 });
   await new Promise((r) => setTimeout(r, 300));
 };
 
@@ -322,9 +326,12 @@ const PANELS = [
   },
   {
     name: 'P6-todo-list',
+    // 2026-12-03 对表批重锚：滚动域 = 页体 .mobile-page-body（overflow-y auto），
+    // 双浮钮 = 左快速决策 + 右新建（.ta-fab-wrap > .g2-fab），行 = 我的列表行
+    // .ta-row；净空单点 = .ta-root 内容级底垫（--mobile-scroll-end）。
     setup: openTodoList,
-    cfg: { scrollSel: '.mobile-page[data-page="tasks"] .v2-scroll', headerSel: null, fabSels: ['.mobile-page[data-page="tasks"] .v2-fab', '#mobile-dock'], rowSel: '.v2-row', bubbleSel: '.v2-row' },
-    negative: '.mobile-page[data-page="tasks"] .v2-scroll { padding-bottom: 12px !important; scroll-padding-bottom: 12px !important; }',
+    cfg: { scrollSel: '.mobile-page[data-page="tasks"] .mobile-page-body', headerSel: null, fabSels: ['.mobile-page[data-page="tasks"] .ta-fab-wrap .g2-fab', '#mobile-dock'], rowSel: '.ta-row', bubbleSel: '.ta-row' },
+    negative: 'body.mobile-layer .mobile-page[data-page="tasks"] .ta-root { padding-bottom: 12px !important; }',
   },
   {
     name: 'P7-canvas-doc',
