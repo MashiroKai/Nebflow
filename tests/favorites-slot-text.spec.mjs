@@ -9,8 +9,7 @@ const shots = process.env.FAV_SLOT_SHOTS || join(primary, '.stand/tmp/favorites-
 mkdirSync(shots, { recursive: true });
 const samples = ['很长的中文收藏标题用于检验换行完整显示'.repeat(5), 'VeryLongUnbrokenEnglishWord'.repeat(8), '/long/path/'.repeat(22), '1234567890'.repeat(22), '😀🧭📚🌈'.repeat(20), '中文English123😀'.repeat(12), '短'];
 const boot = { config: { llm: { providers: {} }, features: {} }, sessionId: 'slot-text', messages: [] };
-const SCROLLPORT = `function (el) { for (let p = el.parentElement; p; p = p.parentElement) if (p.scrollHeight > p.clientHeight) return p; throw new Error('favorites row has no scrollable ancestor'); }`;
-const scrollport = new Function(`return function(el){for(let p=el.parentElement;p;p=p.parentElement)if(p.scrollHeight>p.clientHeight)return p;throw new Error('favorites row has no scrollable ancestor');}`)();
+
 const { browser } = await launchBrowser(loadPlaywright().mod);
 async function measure(page, root) {
   return page.evaluate((sel) => {
@@ -306,10 +305,10 @@ try {
       await s.boot(boot);
       await s.page.evaluate(async()=>{const f=await import('/js/canvasFavorites.js');for(let i=0;i<18;i++) { const size=[0,8,17].includes(i)?[16,128,256][i%3]:16; const prefix=`/regular/${i}/`; f.toggleFavoritePath({path:prefix+'i'.repeat(size-prefix.length-3)+'.md',title:i===0?'i'.repeat(246):`entry ${i}`}); }});
       await s.page.click('#favorites-btn');
-      await s.page.locator('#panel-favorites .cfp-row').first().waitFor();
+      await s.page.locator('#canvas-fav-sidebar-page .cfp-list .cfp-row-container .cfp-row').first().waitFor();
       await s.page.locator('#sidebar').evaluate((el,w)=>{el.style.transition='none';el.style.flex=`0 0 ${w}px`;},sidebarWidth);
       for(const [index,position] of [[0,'start'],[9,'middle'],[17,'end']]) {
-        const row=s.page.locator('#panel-favorites .cfp-row').nth(index);
+        const row=s.page.locator('#canvas-fav-sidebar-page .cfp-list .cfp-row-container .cfp-row').nth(index);
         for(const [title,path] of [['i'.repeat(255),'/short.md'],['Name','/'+ 'i'.repeat(127)],['Name','/'+ 'i'.repeat(255)]]) {
         const original=await row.evaluate((el,values)=>{const a=el.querySelector('.cfp-row-title'),b=el.querySelector('.cfp-row-src'),old=[a.textContent,b.textContent];a.textContent=values[0];b.textContent=values[1];return old;},[title,path]);
         const state=await row.evaluate(el=>{el.scrollIntoView({block:'center'});const p=document.querySelector('#canvas-fav-sidebar-page .cfp-body'),v=p.getBoundingClientRect(),rows=[...document.querySelectorAll('#canvas-fav-sidebar-page .cfp-row')],i=rows.indexOf(el),r=el.getBoundingClientRect();const complete=rows.map((e,n)=>({n,r:e.getBoundingClientRect()})).filter(x=>x.r.top>=v.top&&x.r.bottom<=v.bottom).map(x=>x.n);return {scrollTop:p.scrollTop,scrollHeight:p.scrollHeight,clientHeight:p.clientHeight,rowHeight:r.height,viewportHeight:v.height,index:i,complete,inside:[...el.querySelectorAll('.cfp-row-title,.cfp-row-src')].every(e=>{const x=e.getBoundingClientRect();return x.top>=v.top&&x.bottom<=v.bottom&&x.left>=v.left&&x.right<=v.right;}),titleBytes:new TextEncoder().encode(el.querySelector('.cfp-row-title').textContent).length,pathBytes:new TextEncoder().encode(el.querySelector('.cfp-row-src').textContent).length};});
@@ -329,7 +328,7 @@ try {
       await s.boot(boot);
       await s.page.evaluate(async size=>{const f=await import('/js/canvasFavorites.js');f.toggleFavoritePath({path:'/'+'p'.repeat(size-4)+'.md',title:'Path sample'});},length);
       await s.page.click('#favorites-btn');
-      const row=s.page.locator('#panel-favorites .cfp-row').first(); await row.waitFor();
+      const row=s.page.locator('#canvas-fav-sidebar-page .cfp-list .cfp-row-container .cfp-row').first(); await row.waitFor();
       await s.page.locator('#sidebar').evaluate(el=>{el.style.transition='none';el.style.flex='0 0 180px';});
       const state=await row.evaluate(el=>({rowHeight:el.getBoundingClientRect().height,viewportHeight:(document.querySelector('#canvas-fav-sidebar-page .cfp-body')||document.querySelector('#panel-favorites')).getBoundingClientRect().height,pathBytes:new TextEncoder().encode(el.querySelector('.cfp-row-src').textContent).length}));
       console.log('PATH-HEIGHT',JSON.stringify(state)); assert.equal(state.pathBytes,length);
