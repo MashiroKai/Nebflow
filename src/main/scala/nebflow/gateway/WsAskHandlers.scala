@@ -192,6 +192,9 @@ private[gateway] object WsAskHandlers:
                       .asJson,
                     "file" -> freshBinding.file.asJson,
                     "device" -> freshBinding.device.asJson,
+                    "pointer" -> freshBinding.pointer.map { case (pointerDevice, pointerPath) =>
+                      Json.obj("device" -> pointerDevice.asJson, "path" -> pointerPath.asJson)
+                    }.asJson,
                     "fileName" -> freshBinding.fileName.asJson,
                     // ask-mail 批（2026-11-16）：会话的 Mail 续聊地址（单源 =
                     // MailAddress.AskPrefix + sid）——dock 头部渲染可复制地址行，
