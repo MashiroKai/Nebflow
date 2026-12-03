@@ -82,7 +82,7 @@ export function attachMarkdownExpandButtons(stage, msgs, truncatedMap) {
       shownChars = Math.min(fullText.length, shownChars + MD_EXPAND_STEP_CHARS);
       const hasMore = shownChars < fullText.length;
       const slice = hasMore ? fullText.slice(0, shownChars) + '\n\n…' : fullText;
-      const target = bubble.querySelector('.bubble-text, .markdown-body, .md-content') || bubble;
+      const target = bubble.querySelector('.markdown-body, .md-content') || bubble;
       try {
         target.innerHTML = renderMarkdownWithMath(slice, true);
       } catch (_) {
@@ -206,6 +206,7 @@ export function createVirtualList(container) {
           }
         }
         // 按顺序挂载窗口内节点
+        /** @type {HTMLElement} */
         let cursor = topSpacer;
         for (let i = nextStart; i <= nextEnd; i++) {
           const it = items[i];

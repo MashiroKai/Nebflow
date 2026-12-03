@@ -136,7 +136,7 @@ function shellVisible(root) {
 /** Mount the engine-agnostic shell into the component root.
  *  @param {HTMLElement} root — `.nf-dv` component root
  *  @param {{ adapter: any, info: null | { file: string, counts: string, status: string, path: string },
- *            tt?: (zh: string, en: string) => string }} opts */
+ *            hasOwnTitle?: boolean, tt?: (zh: string, en: string) => string }} opts */
 export function mountShell(root, opts) {
   const adapter = opts.adapter;
   const tt = opts.tt || ((zh) => zh);
@@ -190,7 +190,8 @@ export function mountShell(root, opts) {
   //    视角（chrome:'tab'，无自建标题）不受影响——灵动岛胶囊照常；纯流形态（无
   //    pane，静态流内行）也不受影响（无相撞面，既有行为保留）。元素仍创建（返回
   //    值 API 兼容），只是不入树。
-  const pane = root.closest ? root.closest('.canvas-tab-pane') : null;
+  const closestPane = root.closest ? root.closest('.canvas-tab-pane') : null;
+  const pane = closestPane instanceof HTMLElement ? closestPane : null;
   const skipFloat = opts.hasOwnTitle === true && !!pane;
   let seatRaf = 0;
   let seatObs = null;

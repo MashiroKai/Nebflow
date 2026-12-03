@@ -122,9 +122,12 @@ function setMarkdownHtml(node, text, streaming) {
 /**
  * @typedef {Object} AskSession
  * @property {string} sid
+ * @property {string} [absPath]
  * @property {string} [fileName]
  * @property {Array<{role: string, text: string, ts?: number, images?: any[]}>} msgs
  * @property {boolean} [stateSent]
+ * @property {boolean} [bound]
+ * @property {boolean} [_reboundRetry]
  * @property {boolean} [unread]
  * @property {boolean} [busy]
  * @property {number} [lastFrameAt]
@@ -146,7 +149,8 @@ function setMarkdownHtml(node, text, streaming) {
  * @property {() => AskSession|null} activeSession 当前会话
  * @property {(s: AskSession) => boolean} canSubmit 发送前硬闸
  * @property {() => Promise<AskSession|null>} ensureSession 取/建会话
- * @property {(s: AskSession) => void} ensureBound 发送前绑定帧
+ * @property {(s: AskSession) => (Promise<boolean|void>|boolean|void)} ensureBound 发送前绑定帧
+ * @property {(s: AskSession|null) => string} [mediaKey] 附图草稿键
  * @property {(s: AskSession, text: string, attachments: Array<{name: string, mimeType: string, data: string, size: number}>) => any} send 发送腿（返回值原样经 onQueued 回传）
  * @property {(msg: any) => ('state'|'delta'|'done'|'interrupted'|'error'|'user'|null)} frameKind 帧名→动作
  * @property {(s: AskSession) => void} [onUnread] 未读点等消费者副作用

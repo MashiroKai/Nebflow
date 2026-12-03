@@ -489,7 +489,7 @@ export function activateAccountEntry(anchorEl) {
 export function openOfficialProfile() {
   if (Date.now() < loginFlowGuardUntil) return;
   loginFlowGuardUntil = Date.now() + LOGIN_FLOW_GUARD_MS;
-  jumpOfficialProfile(getNeblinkState());
+  jumpOfficialProfile(/** @type {{enrollIsolated?: boolean}} */ (/** @type {unknown} */ (getNeblinkState())));
 }
 
 function bindAvatar() {

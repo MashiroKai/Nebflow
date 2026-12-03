@@ -36,17 +36,17 @@ function fmtBytes(bytes) {
 export function renderMigrationSection() {
   const claimable = migState.claimableProjects || [];
   const bannerHtml = claimable.length > 0
-    ? `<div class="mig-claim-banner" id="mig-claim-banner">
-        <div class="mig-claim-banner-text">
-          <div class="mig-claim-banner-title">${escHtml(t('migration.claimBannerTitle', { n: claimable.length }))}</div>
-          <div class="mig-claim-banner-desc">${escHtml(t('migration.claimBannerDesc'))}</div>
+    ? `<div class="notice-card notice-info mig-claim-card" id="mig-claim-banner">
+        <div class="mig-claim-text">
+          <div class="mig-claim-title">${escHtml(t('migration.claimBannerTitle', { n: claimable.length }))}</div>
+          <div class="mig-claim-desc">${escHtml(t('migration.claimBannerDesc'))}</div>
         </div>
         <button type="button" class="cfg-btn cfg-btn-primary set-btn" id="btn-migration-reclaim">${escHtml(migState.reclaiming ? t('migration.claimingBtn') : t('migration.claimBtn'))}</button>
       </div>`
     : (migState.reclaimedBannerMsg
-      ? `<div class="mig-claim-banner" id="mig-claim-banner">
-          <div class="mig-claim-banner-text">
-            <div class="mig-claim-banner-title">${escHtml(migState.reclaimedBannerMsg)}</div>
+      ? `<div class="notice-card notice-info mig-claim-card" id="mig-claim-banner">
+          <div class="mig-claim-text">
+            <div class="mig-claim-title">${escHtml(migState.reclaimedBannerMsg)}</div>
           </div>
         </div>`
       : '');
@@ -232,10 +232,10 @@ export function openExportModal() {
       </div>
     </div>`);
 
-  const p1 = ov.querySelector('#mig-export-pass1');
-  const p2 = ov.querySelector('#mig-export-pass2');
-  const errEl = ov.querySelector('#mig-export-error');
-  const submitBtn = ov.querySelector('#mig-export-submit');
+  const p1 = /** @type {HTMLInputElement} */ (ov.querySelector('#mig-export-pass1'));
+  const p2 = /** @type {HTMLInputElement} */ (ov.querySelector('#mig-export-pass2'));
+  const errEl = /** @type {HTMLElement} */ (ov.querySelector('#mig-export-error'));
+  const submitBtn = /** @type {HTMLButtonElement} */ (ov.querySelector('#mig-export-submit'));
   const close = showOverlay(ov, p1);
   ov.querySelector('#mig-export-close').addEventListener('click', close);
   ov.querySelector('#mig-export-cancel').addEventListener('click', close);
@@ -338,12 +338,12 @@ export function openImportModal() {
       </div>
     </div>`);
 
-  const fileInput = ov.querySelector('#mig-import-file');
-  const dropzone = ov.querySelector('#mig-dropzone');
-  const dropText = ov.querySelector('#mig-dropzone-text');
-  const passInput = ov.querySelector('#mig-import-pass');
-  const errEl = ov.querySelector('#mig-import-error');
-  const submitBtn = ov.querySelector('#mig-import-submit');
+  const fileInput = /** @type {HTMLInputElement} */ (ov.querySelector('#mig-import-file'));
+  const dropzone = /** @type {HTMLElement} */ (ov.querySelector('#mig-dropzone'));
+  const dropText = /** @type {HTMLElement} */ (ov.querySelector('#mig-dropzone-text'));
+  const passInput = /** @type {HTMLInputElement} */ (ov.querySelector('#mig-import-pass'));
+  const errEl = /** @type {HTMLElement} */ (ov.querySelector('#mig-import-error'));
+  const submitBtn = /** @type {HTMLButtonElement} */ (ov.querySelector('#mig-import-submit'));
 
   const close = showOverlay(ov, passInput);
   ov.querySelector('#mig-import-close').addEventListener('click', close);
@@ -361,8 +361,9 @@ export function openImportModal() {
   dropzone.addEventListener('drop', (e) => {
     e.preventDefault();
     dropzone.classList.remove('is-dragover');
-    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
-      pickFile(e.dataTransfer.files[0]);
+    const dt = e instanceof DragEvent ? e.dataTransfer : null;
+    if (dt && dt.files && dt.files[0]) {
+      pickFile(dt.files[0]);
     }
   });
 

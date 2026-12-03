@@ -994,8 +994,7 @@ setBgAgentStepInterceptor(interceptBgAgentStep);
  *  oldest row we already hold, so the backend answers with the ≤limit rows
  *  before it (SessionStore.getHistoryPage), exactly like the primary window.
  *  Returns false when no frame was sent: nothing older exists, a request is
- *  already in flight, or a page/row ceiling has been reached.
- *  @param {{ budgeted?: boolean }} [opts]  also apply the wall-clock budget (automatic run). */
+ *  already in flight, or a page/row ceiling has been reached. */
 function createHistoryStage(entry) {
   const stage = document.createElement('div');
   stage.className = 'flow-agent-chat';

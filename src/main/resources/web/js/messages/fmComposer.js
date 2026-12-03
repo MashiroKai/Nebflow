@@ -54,7 +54,7 @@ import { renderAttachmentFace, attachmentRemoveButton } from '../chat/attachment
  * @param {{
  *   canAttach: boolean,                       // 附件入口可用面（设备窗恒 true；好友/群 = attachAvailable(conv)）
  *   onSend: () => void,                       // 发送动作（= 宿主 dispatchSend 单点）
- *   onFiles: (files: FileList) => void,       // 附件动作（= 宿主 queueFmFiles 单点：闸位判定后入队）
+ *   onFiles: (files: FileList | File[]) => void, // 附件动作（= 宿主 queueFmFiles 单点：闸位判定后入队）
  *   onTextChange?: () => void,                // 文本/语音写入后的可用态收敛（= 宿主 syncComposerSend）
  *   toast?: (msg: string) => void,            // 语音错误面（= 宿主 modalToast；缺省静默降级到 console）
  * }} opts

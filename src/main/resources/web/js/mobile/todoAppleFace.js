@@ -513,7 +513,7 @@ function bindKeyboardAvoidance() {
 }
 
 // ── Mount table + single-flight rerender subscription ────────────────────
-/** @type {Map<string, { root: HTMLElement, render: () => void }>} */
+/** @type {Map<string, { root: HTMLElement, render: () => void, destroy?: () => void }>} */
 const mounts = new Map();
 let subscribed = false;
 let localeBound = false;
