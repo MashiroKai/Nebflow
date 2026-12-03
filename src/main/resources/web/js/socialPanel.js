@@ -1006,13 +1006,12 @@ function itemCardHTML(ch) {
   const body = created ? '' : scanInlineHTML();
   const configurationRequired = !created && ch.id === 'weixin-ilink'
     && status === 'notConfigured' && !itemExpanded.has(ch.id);
-  const action = configurationRequired
-    ? `<div class="social-card-hint">${escapeHtml(t(scanKey(ch.id, 'notConfigured')))}</div>`
-    : `<div class="social-item-body" id="${bodyId}" data-item-body${expanded ? '' : ' hidden'}>${body}</div>`;
+  const action = `<div class="social-item-body" id="${bodyId}" data-item-body${expanded ? '' : ' hidden'}>${body}</div>`;
+  const setupHint = configurationRequired ? t(scanKey(ch.id, 'notConfigured')) : '';
   return `<div class="social-card social-card-scanbind social-card-itemface" data-channel="${escapeHtml(ch.id)}">
       <div class="social-item-line">${row}${unbind}</div>
       ${created ? '' : action}
-      <div class="social-card-hint${status === 'configInvalid' || status === 'failed' ? ' st-err' : ''}"${hint ? '' : ' hidden'}>${hint ? statusIcon('triangle-alert', 12, 'st-err') + escapeHtml(hint) : ''}</div>
+      <div class="social-card-hint${status === 'configInvalid' || status === 'failed' ? ' st-err' : ''}"${hint || setupHint ? '' : ' hidden'}>${hint ? statusIcon('triangle-alert', 12, 'st-err') + escapeHtml(hint) : escapeHtml(setupHint)}</div>
     </div>`;
 }
 
