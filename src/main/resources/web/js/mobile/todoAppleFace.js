@@ -25,7 +25,6 @@
 // navigation = injected nav {push, pop} (same convention as meFace.js).
 
 import { t } from '../i18n.js';
-import { mountTodoV2Panel } from '../todoV2Panel.js';
 // 正文 md 渲染单点（作者令 2026-11-21 ②）：待办卡片/详情正文与消息气泡走**同一条**
 // 渲染管线（utils.renderMarkdownWithMath，marked+KaTeX+hljs + 同一 sanitize 档）。
 // 本模块不自建第二套 md 解析、不拼 HTML —— 只调渲染器 + 单一链接处置点。
@@ -865,7 +864,92 @@ function listHead() {
  */
 function buildList(root, section, nav) {
   const wrap = elIn(root, 'div', 'ta-detail');
-  const title = elIn(wrap, 'h1', 'ta-dtitle');
+  const headRow = elIn(wrap, 'div', 'ta-dhead-row');
+  const title = elIn(headRow, 'h1', 'ta-dtitle');
+  const addToggleBtn = btnEl('ta-list-add-btn');
+  addToggleBtn.type = 'button';
+  addToggleBtn.textContent = '+ 新建';
+  headRow.appendChild(addToggleBtn);
+
+  let inlineOpen = false;
+  /** @type {'today20'|'tomorrow'|'none'} */
+  let inlinePreset = 'today20';
+  const inlineForm = elIn(wrap, 'div', 'ta-inline-add v2-inline-form');
+  inlineForm.hidden = true;
+  const inlineInput = inputEl('ta-inline-title v2-input');
+  inlineInput.type = 'text';
+  inlineInput.placeholder = '输入待办标题...';
+  inlineInput.autocomplete = 'off';
+  bindImeGuard(inlineInput);
+  const chipRow = elIn(inlineForm, 'div', 'v2-chip-row');
+  /** @param {'today20'|'tomorrow'|'none'} key @param {string} label */
+  const makePresetChip = (key, label) => {
+    const b = btnEl('v2-chip');
+    b.type = 'button';
+    b.dataset.preset = key;
+    b.textContent = label;
+    b.addEventListener('click', () => {
+      inlinePreset = key;
+      syncPresetChips();
+    });
+    chipRow.appendChild(b);
+    return b;
+  };
+  const cToday20 = makePresetChip('today20', '今天 20:00');
+  const cTomorrow = makePresetChip('tomorrow', '明天');
+  const cNone = makePresetChip('none', '不设时间');
+  const syncPresetChips = () => {
+    cToday20.classList.toggle('is-selected', inlinePreset === 'today20');
+    cTomorrow.classList.toggle('is-selected', inlinePreset === 'tomorrow');
+    cNone.classList.toggle('is-selected', inlinePreset === 'none');
+  };
+  syncPresetChips();
+  const formFoot = elIn(inlineForm, 'div', 'v2-form-foot');
+  const btnCancel = btnEl('v2-btn-ghost');
+  btnCancel.type = 'button';
+  btnCancel.textContent = '取消';
+  const btnSubmit = btnEl('v2-btn-primary');
+  btnSubmit.type = 'button';
+  btnSubmit.textContent = '添加';
+  formFoot.append(btnCancel, btnSubmit);
+  inlineForm.prepend(inlineInput);
+
+  const computeInlineDue = () => {
+    const now = new Date();
+    if (inlinePreset === 'today20') {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 20, 0, 0, 0).getTime();
+      return d > Date.now() ? d : Date.now() + 2 * 3600_000;
+    }
+    if (inlinePreset === 'tomorrow') {
+      return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 10, 0, 0, 0).getTime();
+    }
+    return null;
+  };
+  const submitInline = () => {
+    const titleVal = inlineInput.value.trim();
+    if (!titleVal) return;
+    const tagId = listTarget.mode === 'tag' ? listTarget.tagId : null;
+    todoStore.createItem({ title: titleVal, dueAt: computeInlineDue(), tagId });
+    inlineInput.value = '';
+    inlineOpen = false;
+    inlineForm.hidden = true;
+    render();
+  };
+  addToggleBtn.addEventListener('click', () => {
+    inlineOpen = !inlineOpen;
+    inlineForm.hidden = !inlineOpen;
+    if (inlineOpen) inlineInput.focus();
+  });
+  btnCancel.addEventListener('click', () => {
+    inlineOpen = false;
+    inlineForm.hidden = true;
+    inlineInput.value = '';
+  });
+  btnSubmit.addEventListener('click', submitInline);
+  inlineInput.addEventListener('keydown', (e) => {
+    if (commitEnter(e, inlineInput)) submitInline();
+  });
+
   const itemsBox = elIn(wrap, 'div', 'ta-items');
   const empty = elIn(wrap, 'div', 'ta-empty');
 
@@ -879,6 +963,7 @@ function buildList(root, section, nav) {
     const head = listHead();
     title.textContent = head.text;
     title.style.color = head.color;
+    addToggleBtn.hidden = listTarget.mode === 'completed';
     const list = itemsForTarget();
     // 新待办入场（作者追加令 2026-11-21「【创建】：新待办入场」）：本面**第一帧**
     // 只登记不演（首屏整页都是「新的」，全屏齐动 = 噪声）；此后每次 render 里
@@ -954,7 +1039,18 @@ function buildList(root, section, nav) {
         elIn(bodyBtn, 'span', `ta-item-due ta-decision-state${it.decision.answer ? ' is-answered' : ''}`, t(st));
       }
       if (it.due != null) elIn(bodyBtn, 'span', 'ta-item-due', dueText(it.due));
+      if (it.forwardedToSessionId) {
+        elIn(bodyBtn, 'span', 'v2-pill v2-pill-forwarded ta-fwd-pill', `已转发 → ${it.forwardedToLabel || 'Spider · 主会话'}`);
+      }
       row.appendChild(bodyBtn);
+      if (!askRow) {
+        const fwdBtn = iconBtn(`ta-fwd-btn${it.forwardedToSessionId ? ' is-primary' : ''}`, 'send', '转发给 Spider');
+        fwdBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          todoStore.forwardItem(it.id);
+        });
+        row.appendChild(fwdBtn);
+      }
       if (askRow) {
         // 承载面 = 条目自身：点开行内详情区 = **问题卡**（单点模板 askTodoQuestion.js；
         // 作答/取消走 askPending 的同一收口 ⇒ 与原卡片两侧同步收口）。
@@ -1147,13 +1243,18 @@ function buildItem(root, section, nav) {
   const pill = elIn(cluster, 'div', 'ta-pill nf-glass');
   const doneBtn = iconBtn('ta-pill-btn', 'circle-check', t('todoapple.markComplete'));
   const flagBtn = iconBtn('ta-pill-btn', 'flag', t('todoapple.toPriority'));
-  pill.append(doneBtn, flagBtn);
+  const fwdBtn = iconBtn('ta-pill-btn', 'send', '转发给 Spider');
+  pill.append(doneBtn, flagBtn, fwdBtn);
   doneBtn.addEventListener('click', () => {
     if (!itemTarget) return;
     todoStore.completeItem(itemTarget);
     nav.pop();
   });
   flagBtn.addEventListener('click', () => { draft.priority = (draft.priority + 1) % 4; render(); });
+  fwdBtn.addEventListener('click', () => {
+    if (!itemTarget) return;
+    todoStore.forwardItem(itemTarget);
+  });
   const save = iconBtn('ta-save g2-fab', 'check', t('todoapple.save'));
   cluster.appendChild(save);
   save.addEventListener('click', () => saveDraft(nav));
@@ -2068,13 +2169,20 @@ export function mountTodoAppleInto(pageId, body, nav) {
 
   /** @type {{ root: HTMLElement, render: () => void, destroy?: () => void }} */
   let built;
-  if (pageId === 'tasks' || pageId === 'todo-quick-decision') {
-    root.style.height = '100%';
-    root.style.width = '100%';
-    const v2 = mountTodoV2Panel(root, { isMobile: true, onBack: () => nav && nav.pop && nav.pop() });
-    built = { root, render: () => {}, destroy: () => v2.destroy() };
+  if (pageId === 'tasks') {
+    searchOpen = false;
+    searchQuery = '';
+    newListOpen = false;
+    moreOpen = false;
+    built = buildHome(root, section, nav);
   } else if (pageId === 'todo-apple-list') {
     built = buildList(root, section, nav);
+  } else if (pageId === 'todo-quick-decision') {
+    if (qdTimer) { clearTimeout(qdTimer); qdTimer = null; }
+    if (qdFloatTimer) { clearTimeout(qdFloatTimer); qdFloatTimer = null; }
+    qdIndex = 0;
+    qdFilterOpen = false;
+    built = buildQuick(root, section);
   } else {
     resetDraft();
     built = buildItem(root, section, nav);

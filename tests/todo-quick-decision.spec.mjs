@@ -444,74 +444,59 @@ probe.motion = motion;
     JSON.stringify({ exported: motion.exported, durHover: motion.durHover, durSurface: motion.durSurface }));
 }
 
-/* ── V2-1 手机端 tasks 页切到 todo-v2 (.v2-shell) ─────────────────── */
+/* ── TS-1 手机端 tasks 页回归四色方块首页（.ta-grid）且无 .v2-seg 页签 ── */
 await push(page, 'tasks');
-await page.waitForSelector('.mobile-page[data-page="tasks"].live .v2-shell', { timeout: 10000 });
-const v2Home = await page.evaluate(`(() => {
-  const R = ${RECT};
-  const page = document.querySelector('.mobile-page[data-page="tasks"].live');
-  const shell = page?.querySelector('.v2-shell');
-  const back = page?.querySelector('.v2-back-btn');
-  const fab = page?.querySelector('.v2-fab');
-  const tabs = [...(page?.querySelectorAll('.v2-seg-item') || [])].map((el) => ({
-    tab: el.getAttribute('data-tab'),
-    selected: el.getAttribute('aria-selected'),
-    text: (el.textContent || '').trim(),
+await page.waitForSelector('.mobile-page[data-page="tasks"].live .ta-grid', { timeout: 10000 });
+const tilesHome = await page.evaluate(() => {
+  const p = document.querySelector('.mobile-page[data-page="tasks"].live');
+  const cards = [...(p?.querySelectorAll('.ta-card') || [])].map((el) => ({
+    cls: el.className,
+    n: el.querySelector('.ta-card-n')?.textContent?.trim(),
+    l: el.querySelector('.ta-card-l')?.textContent?.trim(),
   }));
   return {
-    shell: !!shell,
-    back: back ? R('.mobile-page[data-page="tasks"] .v2-back-btn') : null,
-    fab: fab ? R('.mobile-page[data-page="tasks"] .v2-fab') : null,
-    fabLabel: fab ? fab.getAttribute('aria-label') : null,
-    tabs,
-    legacyQuickFab: !!page?.querySelector('.ta-quick-fab'),
-    legacyTaFab: !!page?.querySelector('.ta-fab'),
+    hasGrid: !!p?.querySelector('.ta-grid'),
+    hasListCard: !!p?.querySelector('.ta-listcard'),
+    hasSegTab: !!p?.querySelector('.v2-seg'),
+    hasQuickFab: !!p?.querySelector('.ta-quick-fab'),
+    cards,
   };
-})()`);
-probe.v2Home = v2Home;
-ok('V2-1 tasks 页挂载 .v2-shell 且无旧版 .ta-fab/.ta-quick-fab',
-  v2Home.shell && !v2Home.legacyQuickFab && !v2Home.legacyTaFab,
-  JSON.stringify({ shell: v2Home.shell, legacyQuickFab: v2Home.legacyQuickFab, legacyTaFab: v2Home.legacyTaFab }));
-ok('V2-1 返回钮 .v2-back-btn 在场且符合 --ds-hit-row (44x44)',
-  !!v2Home.back && v2Home.back.w >= 44 && v2Home.back.h >= 44,
-  JSON.stringify(v2Home.back));
-ok('V2-1 底部 + 钮 .v2-fab 在场且符合 --ds-hit-tap-lg (48x48)',
-  !!v2Home.fab && v2Home.fab.w >= 48 && v2Home.fab.h >= 48 && v2Home.fabLabel === '新建待办',
-  JSON.stringify({ fab: v2Home.fab, label: v2Home.fabLabel }));
-ok('V2-1 分段页签含「待办」与「自动任务」',
-  v2Home.tabs.length === 2 && v2Home.tabs[0].tab === 'todo' && v2Home.tabs[1].tab === 'auto',
-  JSON.stringify(v2Home.tabs));
-await page.screenshot({ path: join(SHOTS, '01-v2-home.png') });
+});
+probe.tilesHome = tilesHome;
+ok('TS-1 手机 tasks 页渲染四色方块（今天/逾期/全部/已完成）+ 我的列表且无 .v2-seg',
+  tilesHome.hasGrid && tilesHome.hasListCard && !tilesHome.hasSegTab && tilesHome.cards.length === 4,
+  JSON.stringify(tilesHome));
+await page.screenshot({ path: join(SHOTS, '01-mobile-tiles-home.png') });
 
-/* ── V2-2 点 .v2-fab 开就地新增表单 → 取消关闭 → 新建并勾选完成 ───── */
-await page.locator('.mobile-page[data-page="tasks"] .v2-fab').click();
-await page.waitForSelector('.mobile-page[data-page="tasks"] [data-v2="todo-inline-form"]', { timeout: 5000 });
-ok('V2-2 点 .v2-fab 打开就地新增表单 [data-v2="todo-inline-form"]', true, 'opened');
-await page.screenshot({ path: join(SHOTS, '02-v2-inline-form.png') });
-
-await page.locator('.mobile-page[data-page="tasks"] [data-v2="todo-add-cancel"]').click();
-const formClosed = await page.evaluate(() => !document.querySelector('.mobile-page[data-page="tasks"] [data-v2="todo-inline-form"]'));
-ok('V2-2 点取消关闭就地新增表单不留残留节点', formClosed, String(formClosed));
-
-await page.locator('.mobile-page[data-page="tasks"] .v2-fab').click();
-await page.waitForSelector('#v2-todo-title-input', { timeout: 5000 });
-await page.fill('#v2-todo-title-input', 'V2 新建待办验证');
-await page.locator('.mobile-page[data-page="tasks"] [data-v2="todo-add-submit"]').click();
-await page.waitForSelector('.mobile-page[data-page="tasks"] .v2-row', { timeout: 5000 });
-const allTodoTitles = await page.locator('.mobile-page[data-page="tasks"] .v2-row .v2-title').allTextContents();
-ok('V2-2 提交后渲染 .v2-row', allTodoTitles.some((t) => t.includes('V2 新建待办验证')), JSON.stringify(allTodoTitles));
-
-await page.locator('.mobile-page[data-page="tasks"] .v2-check').first().click();
+/* ── TS-2 点「全部」方块进列表页：顶部就地新增 + 一键转发 Spider ────────── */
+await page.locator('.mobile-page[data-page="tasks"] .ta-card-all').click();
+await page.waitForSelector('.mobile-page[data-page="todo-apple-list"].live .ta-dhead-row', { timeout: 5000 });
+await page.locator('.mobile-page[data-page="todo-apple-list"] .ta-list-add-btn').click();
+await page.waitForSelector('.mobile-page[data-page="todo-apple-list"] .ta-inline-add:not([hidden])', { timeout: 5000 });
+await page.fill('.mobile-page[data-page="todo-apple-list"] .ta-inline-title', '四色方块新建验证');
+await page.locator('.mobile-page[data-page="todo-apple-list"] .ta-inline-add .v2-btn-primary').click();
 await page.waitForTimeout(150);
-const doneState = await page.evaluate(() => !!document.querySelector('.mobile-page[data-page="tasks"] .v2-check.is-done'));
-ok('V2-2 点 .v2-check 可切换完成态', doneState, String(doneState));
+const listTitles = await page.locator('.mobile-page[data-page="todo-apple-list"] .ta-item-title').allTextContents();
+ok('TS-2 手机列表页顶部就地新增提交后渲染条目', listTitles.some((t) => t.includes('四色方块新建验证')), JSON.stringify(listTitles));
 
-/* ── V2-3 切到「自动任务」页签：统一开关 .nb-toggle + 新建按钮 ──────── */
+await page.locator('.mobile-page[data-page="todo-apple-list"] .ta-fwd-btn').first().click();
+await page.waitForTimeout(150);
+const fwdCheck = await page.evaluate(() => ({
+  hasPill: !!document.querySelector('.mobile-page[data-page="todo-apple-list"] .ta-fwd-pill'),
+  pillText: document.querySelector('.mobile-page[data-page="todo-apple-list"] .ta-fwd-pill')?.textContent?.trim() || '',
+  hasPrimaryBtn: !!document.querySelector('.mobile-page[data-page="todo-apple-list"] .ta-fwd-btn.is-primary'),
+}));
+ok('TS-2 手机列表行点转发钮渲染「已转发 → Spider · 主会话」',
+  fwdCheck.hasPill && fwdCheck.pillText.includes('已转发') && fwdCheck.hasPrimaryBtn,
+  JSON.stringify(fwdCheck));
+await page.screenshot({ path: join(SHOTS, '02-mobile-list-inline-add.png') });
+
+/* ── TS-3 独立自动任务页（reminder）挂载 .v2-auto-shell + .nb-toggle ────── */
 await page.evaluate(async () => {
   const { todoStore } = await import('/js/todoStore.js');
   todoStore.__seed({
     eventTasks: [{
-      id: 'evt-v2-demo',
+      id: 'evt-split-demo',
       title: '每天 09:00 自动巡检',
       content: '每天 09:00 自动巡检',
       kind: 'scheduled',
@@ -520,22 +505,26 @@ await page.evaluate(async () => {
     }],
   });
 });
-await page.locator('.mobile-page[data-page="tasks"] .v2-seg-item[data-tab="auto"]').click();
-await page.waitForSelector('.mobile-page[data-page="tasks"] .nb-toggle[role="switch"]', { timeout: 5000 });
-const autoCheck = await page.evaluate(() => ({
-  hasUnifiedToggle: !!document.querySelector('.mobile-page[data-page="tasks"] .nb-toggle[role="switch"]'),
-  hasLegacySwitch: !!document.querySelector('.mobile-page[data-page="tasks"] .v2-switch'),
-  hasTopCreate: !!document.querySelector('.mobile-page[data-page="tasks"] .v2-top-create-btn'),
-}));
-ok('V2-3 自动任务使用统一开关 .nb-toggle（零 .v2-switch）且 + 新建按钮在场',
-  autoCheck.hasUnifiedToggle && !autoCheck.hasLegacySwitch && autoCheck.hasTopCreate,
+await push(page, 'reminder');
+await page.waitForSelector('.mobile-page[data-page="reminder"].live .v2-auto-shell', { timeout: 5000 });
+const autoCheck = await page.evaluate(() => {
+  const p = document.querySelector('.mobile-page[data-page="reminder"].live');
+  return {
+    hasAutoShell: !!p?.querySelector('.v2-auto-shell'),
+    hasUnifiedToggle: !!p?.querySelector('.nb-toggle[role="switch"]'),
+    hasSegTab: !!p?.querySelector('.v2-seg'),
+    hasTopCreate: !!p?.querySelector('.v2-auto-toolbar .v2-top-create-btn'),
+  };
+});
+ok('TS-3 独立自动任务页使用 .nb-toggle 且无 .v2-seg 页签',
+  autoCheck.hasAutoShell && autoCheck.hasUnifiedToggle && !autoCheck.hasSegTab && autoCheck.hasTopCreate,
   JSON.stringify(autoCheck));
-await page.screenshot({ path: join(SHOTS, '03-v2-auto-tab.png') });
+await page.screenshot({ path: join(SHOTS, '03-mobile-auto-page.png') });
 
-/* ── V2-4 todo-quick-decision 路由兼容挂载 .v2-shell 无报错 ─────────── */
+/* ── TS-4 todo-quick-decision 路由恢复 .ta-qd-card 且零控制台错误 ─────── */
 await push(page, 'todo-quick-decision');
-await page.waitForSelector('.mobile-page[data-page="todo-quick-decision"].live .v2-shell', { timeout: 5000 });
-ok('V2-4 todo-quick-decision 兼容路由挂载 .v2-shell 且零控制台错误',
+await page.waitForSelector('.mobile-page[data-page="todo-quick-decision"].live .ta-qd-card', { timeout: 5000 });
+ok('TS-4 todo-quick-decision 路由挂载 .ta-qd-card 且零控制台错误',
   pageErrors.length === 0,
   JSON.stringify({ pageErrors }));
 const media = null;
