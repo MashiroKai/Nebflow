@@ -47,6 +47,23 @@ class ConsoleQuoteResolverSpec extends CatsEffectSuite:
     ).guarantee(IO.blocking(os.remove.all(root)))
   }
 
+  test("channel-only token stripping does not affect console quote resolution of a real minted card") {
+    val root = os.temp.dir(prefix = "console-quote-channel-boundary-")
+    val registry = new MsgTokenRegistry(root / "sessions", () => true)
+    val body = "这条消息由真实注册表铸牌，控制台仍显示完整正文。"
+    (for
+      minted <- registry.mint(Some("source-session"), body)
+      card = minted.getOrElse(fail("registry did not mint a valid message card"))
+      resolved <- registry.resolveForConsole(card.token)
+    yield
+      assert(resolved.contains(body), s"console resolution must preserve the cited message: $resolved")
+      assert(resolved.contains("来自 作者"), s"console expansion retains its attribution header: $resolved")
+      val preservedRule = "{{not_a_token}}"
+      assertEquals(nebflow.social.outbound.OutboundText.toPlain(preservedRule), preservedRule)
+      assert(!resolved.contains("{{msg:"), "the valid card was expanded, not passed to the outbound channel filter")
+    ).guarantee(IO.blocking(os.remove.all(root)))
+  }
+
   test("structured snapshots retain short text, long query handles, missing markers and media metadata") {
     val root = os.temp.dir(prefix = "structured-quote-")
     val registry = new MsgTokenRegistry(root / "sessions", () => true)

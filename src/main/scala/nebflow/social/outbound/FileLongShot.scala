@@ -4,21 +4,18 @@ import cats.effect.IO
 
 import java.nio.file.Files
 
-import scala.util.Try
-
 /**
- * 文件类产物（md/markdown/html/htm）的社交出站「单张长图」腿（pop-social-files
- * batch, 2026-10-20）。
+ * 文件类产物（md/markdown/html/htm）的社交出站「单张长图」**附加预览**腿
+ * （pop-social-files batch, 2026-10-20；2026-12-03 批降为可选附加）。
  *
- * 背景（作者令 2026-10-20，承接 2026-10-09 实证口径）：Pop 的文件类产物投递
- * 社交腿 = md/html → 单张长图 PNG（微信/飞书可看——飞书聊天预览不了 md，微信
- * 文件消息实测零到达）；转不动的形态降级为「文件名+本地路径+一句话摘要」文本
- * 卡；去重防轰炸（同一文件多次 Pop 不重复推）；两渠道同口径。
+ * 背景：Pop 的 md/html 产物在长图能力可用时给用户一张单张长图（聊天里可看）；
+ * 转换件不可用（打包形态没有 node/playwright）时，**文件本体照常走文件腿**——
+ * 2026-12-03 作者实况（飞书只收到 `[未转图]` 占位行、文件本体没到）之后，长图
+ * 不再替代文件本体，`[未转图]` 文本卡随之退役。
  *
  * 考古结论（三快照 S0=a0f2edfc7 / S1=4c8f79e4c / S2=main）：md 长图转换**从未
- * 实现**（S0 与 main 的 social 包零 diff——内网仓合并未弄丢任何东西，属「从未
- * 实现则按口径补齐」）；html 曾有「文件直发、截图兜底」腿（social-webshot
- * batch 2026-10-09 同日裁定），本批按新裁定**整体退役**——转换升为主腿。
+ * 实现**（S0 与 main 的 social 包零 diff）；html 曾有「文件直发、截图兜底」腿
+ * （social-webshot batch 2026-10-09），随后被本长图腿取代。
  *
  * 结构（沿用 [[WebPageShot]] 的纪律，逐条对应）：
  *
@@ -30,7 +27,7 @@ import scala.util.Try
  *   - 产物判定：沿用 `NodePlaywright.shot` 内部的 `RichRenderer.inspect`
  *     （PNG magic + 可解码 + 非纯色下限）。
  *   - 封闭原因词汇：`Left` 只携带 [[RichDegrade.Reason]] 的值；机制细节全部进
- *     日志，用户侧只见文本卡。
+ *     日志，附加预览失败时用户侧零噪音（文件本体已在手）。
  *   - 🔴 离线纪律：spec 永远注入 fake/[[Unavailable]]，不启动 node。
  *
  * 去重台账（[[Dedup]]）：进程级、有界（LRU 512），键 = 绝对路径 + size + mtime
@@ -148,54 +145,5 @@ object FileLongShot:
     def size: Int = synchronized(ledger.size())
 
   end Dedup
-
-  // ───────────────────────── 一句话摘要（文本卡用） ─────────────────────────
-
-  /**
-   * 「一句话摘要」：文本卡降级时的内容摘要。best-effort——读不动/读不出 ⇒
-   * None（文本卡省略摘要行，绝不因此失败）。md 取首个非空行去 markdown 记号；
-   * html 取 `<title>` 或去标签首行；截 48 字符。
-   */
-  def summarize(p: os.Path): Option[String] =
-    Try {
-      val bytes: Array[Byte] =
-        Try(Files.newInputStream(p.toNIO)).toOption.fold(Array.emptyByteArray) { in =>
-          try
-            val buf = new Array[Byte](4096)
-            val n = in.read(buf)
-            if n <= 0 then Array.emptyByteArray else java.util.Arrays.copyOf(buf, n)
-          finally in.close()
-        }
-      val text = new String(bytes, "UTF-8")
-      val ext = extensionOf(p.toString)
-      val raw =
-        if ext == "html" || ext == "htm" then titleOf(text).orElse(firstLineOf(stripTags(text)))
-        else firstLineOf(text)
-      raw.map(_.take(48).trim).filter(_.nonEmpty)
-    }.toOption.flatten
-
-  /** html `<title>`（无则 None）。 */
-  private def titleOf(html: String): Option[String] =
-    val m = java.util.regex.Pattern
-      .compile("(?is)<title[^>]*>(.*?)</title>")
-      .matcher(html)
-    if m.find() then Some(m.group(1).trim).filter(_.nonEmpty) else None
-
-  /** 去掉 html 标签后的首个非空行。 */
-  private def stripTags(s: String): String =
-    s.replaceAll("(?s)<[^>]*>", " ").replaceAll("&[a-z]+;", " ")
-
-  /** 首个非空行，去掉 markdown 记号（#/列表/强调/行内代码/链接语法）。 */
-  private def firstLineOf(text: String): Option[String] =
-    text.linesIterator
-      .map(_.trim)
-      .filter(_.nonEmpty)
-      .map(_.replaceAll("^#{1,6}\\s+", ""))
-      .map(_.replaceAll("^[-*>+\\s]+", ""))
-      .map(_.replaceAll("`", ""))
-      .map(_.replaceAll("!\\[([^]]*)]\\([^)]*\\)", "$1"))
-      .map(_.replaceAll("\\[([^]]*)]\\([^)]*\\)", "$1"))
-      .map(_.replaceAll("[*_]", ""))
-      .find(_.nonEmpty)
 
 end FileLongShot

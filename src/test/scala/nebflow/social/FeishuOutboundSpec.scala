@@ -201,6 +201,28 @@ val x = 1
     assert(plain.contains("val x = 1"), "code content is preserved, only the fence is dropped")
   }
 
+  test("OB-R7b channel templates are stripped as complete tokens before the outbound plain-text conversion") {
+    val raw =
+      "答复 {{msg:abcd1234-000001|输入统一令}}\n{{takeover:corr-123}} {{item}} {{agent_display_name}}\nKeep {{unknown:literal}}"
+    val plain = OutboundText.toPlain(raw)
+    assert(plain.contains("答复") && plain.contains("Keep {{unknown:literal}}"), plain)
+    assertEquals(plain.count(_ == '\n'), 2, "stripping tokens preserves line structure")
+    assert(!plain.contains("{{msg:") && !plain.contains("{{takeover:") && !plain.contains("{{item}}"))
+    assert(OutboundText.toPlain("ordinary text without tokens") == "ordinary text without tokens")
+  }
+
+  test("OB-R7c the Feishu bridge text exit strips message reference cards (and preserves the surrounding reply)") {
+    val text = "上文 {{msg:abcd1234-000001|输入统一令}} 下文"
+    val plain = OutboundText.toPlain(FeishuTableText.render(text))
+    assertEquals(plain, "上文  下文")
+    assert(!plain.contains("{{") && !plain.contains("}}"), "no brace token reaches the Feishu channel")
+  }
+
+  test("OB-R7d negative control: unrelated brace content is retained") {
+    val plain = OutboundText.toPlain("展示 {{not_a_token}} 文本")
+    assertEquals(plain, "展示 {{not_a_token}} 文本")
+  }
+
   test("Feishu tables become labeled rows without changing ambiguous or fenced tables") {
     val input = "Intro\n| Name | Link |\n| --- | :---: |\n| Alice | [site](https://example.com) |\n| Bob | 42 |\nEnd"
     val result = OutboundText.toPlain(FeishuTableText.render(input))

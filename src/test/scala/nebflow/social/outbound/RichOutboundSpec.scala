@@ -627,17 +627,10 @@ class RichOutboundSpec extends CatsEffectSuite:
         .startsWith(s"${RichDegrade.UnreachablePrefix} 原件没找到")
     )
     assertEquals(RichDegrade.unknown(None, missing = true), "[未送达] 这条消息没有可发送的文件")
-    // a-layer note: the original path rides the text leg, fixed builder output.
-    assertEquals(RichDegrade.originalNote(p), s"原件（桌面端可打开）：$p")
+    // a-layer note: the original path is carried by the refusal line itself
+    // （`[未转图]` 文本卡与 `originalNote` 伴行注随 2026-12-03 批退役：文件本体
+    // 就是交付物，长图只作附加）。
     assert(RichDegrade.renderFailed("r", p, 1L).contains("原件："))
-    // 文件类文本卡（pop-social-files batch）：文件名 + 一句话摘要 + 本地路径，
-    // 机器可匹配前缀 [未转图]；summary 为 None 时省略摘要行。
-    val card = RichDegrade.unconverted(p, Some("季度审计的结论行"))
-    assert(card.startsWith(s"${RichDegrade.UnconvertedPrefix} x.pdf"), card)
-    assert(card.contains("内容摘要：季度审计的结论行") && card.contains(s"原件在桌面端：$p"), card)
-    val bare = RichDegrade.unconverted(p, None)
-    assert(bare.startsWith(s"${RichDegrade.UnconvertedPrefix} x.pdf") && bare.contains(s"原件在桌面端：$p"), bare)
-    assert(!bare.contains("内容摘要"), "no summary ⇒ no summary line")
   }
 
   test("R-10c RichLedger never lets an empty detail through on a failure") {
@@ -834,18 +827,21 @@ class RichOutboundSpec extends CatsEffectSuite:
    */
   private final class RecordingLongShot(
     result: Either[String, os.Path],
-    produce: Option[os.Path => Unit] = None
+    produce: Option[os.Path => Unit] = None,
+    raise: Boolean = false
   ) extends FileLongShot.Renderer:
     val calls: Ref[IO, Int] = Ref.unsafe[IO, Int](0)
     val lastInput: Ref[IO, String] = Ref.unsafe[IO, String]("")
     def available: Boolean = true
 
     def shot(file: os.Path, outPng: os.Path): IO[Either[String, os.Path]] =
-      calls.update(_ + 1) *> lastInput.set(file.toString) *> IO.blocking {
-        result match
-          case Right(_) => produce.foreach(f => f(outPng)); result
-          case left => left
-      }
+      if raise then IO.raiseError(new java.io.IOException("preview fault"))
+      else
+        calls.update(_ + 1) *> lastInput.set(file.toString) *> IO.blocking {
+          result match
+            case Right(_) => produce.foreach(f => f(outPng)); result
+            case left => left
+        }
 
   private def writeMd(dir: os.Path, content: String = "# 报告\n\n第一段正文。\n"): os.Path =
     val p = dir / "report.md"
@@ -857,7 +853,9 @@ class RichOutboundSpec extends CatsEffectSuite:
     Files.write(p.toNIO, "<html><body><h1>diagram</h1></body></html>".getBytes("UTF-8"))
     p
 
-  test("W-1 an on-disk md product converts to ONE long-shot PNG and rides the image leg + the original-path note") {
+  test(
+    "W-1 an on-disk md product rides the FILE leg FIRST (原字节 upload + msg_type=file), then the optional long-shot preview"
+  ) {
     FileLongShot.Dedup.reset()
     val rec = Recorder()
     val md = writeMd(tmpDir())
@@ -874,19 +872,28 @@ class RichOutboundSpec extends CatsEffectSuite:
           msgs <- rec.msgs.get
           texts <- rec.texts.get
         yield
-          assertEquals(calls, 1, "the conversion seam is consulted exactly once")
+          assertEquals(files, List((md, "report.md")), "the ORIGINAL md is the deliverable — uploaded once, verbatim")
+          assertEquals(
+            msgs,
+            List(
+              ("file", RichFeishuAdapter.fileKeyBody("file_key_1")),
+              ("image", RichFeishuAdapter.imageKeyBody("img_key_1"))
+            ),
+            "msg_type=file (本体) precedes the optional preview image"
+          )
+          assertEquals(calls, 1, "the preview seam is consulted once — as an ADD-ON, after the file")
           assertEquals(input, md.toString, "the seam receives the ORIGINAL md file")
-          assertEquals(files.size, 0, "the original NEVER rides the file leg (2026-10-20 ruling)")
           assertEquals(imgs, List(produced), "the converted PNG is uploaded once")
-          assertEquals(msgs.map(_._1), List("image"), "msg_type=image — the long-shot, not a file message")
-          assertEquals(texts, List(RichDegrade.originalNote(md)), "the original-path note rides the text leg")
-          assertEquals(results.size, 2, "long-shot send + note = two readings")
+          assertEquals(texts, Nil, "no companion note: the file ITSELF arrived (2026-12-03 口径)")
+          assertEquals(results.size, 2, "file leg + preview = two readings")
           assert(results.forall(_.ok), s"all readings ok, got ${results.map(_.detail)}")
           assert(FileLongShot.Dedup.size >= 1, "a successful push records the dedup key")
       }
   }
 
-  test("W-1b an on-disk html product takes the SAME long-shot leg (the file-first face is retired)") {
+  test(
+    "W-1b an on-disk html product takes the SAME file-first leg (the long-shot is an add-on for every convertible class)"
+  ) {
     FileLongShot.Dedup.reset()
     val rec = Recorder()
     val html = writeHtmlFile(tmpDir())
@@ -899,13 +906,15 @@ class RichOutboundSpec extends CatsEffectSuite:
           input <- longshot.lastInput.get
           files <- rec.files.get
           imgs <- rec.images.get
+          msgs <- rec.msgs.get
           texts <- rec.texts.get
         yield
+          assertEquals(files, List((html, "diagram.html")), "the ORIGINAL html rides the file leg (本体先发)")
+          assertEquals(imgs, List(produced), "the converted PNG rides the image leg as the preview")
+          assertEquals(msgs.map(_._1), List("file", "image"), "file message first, preview image second")
           assertEquals(input, html.toString, "the seam receives the ORIGINAL html file")
-          assertEquals(files.size, 0, "no file upload — the file-first leg is gone")
-          assertEquals(imgs, List(produced), "the converted PNG rides the image leg")
-          assertEquals(texts, List(RichDegrade.originalNote(html)), "the note carries the original path")
-          assertEquals(results.size, 2, "count conservation: shot send + note")
+          assertEquals(texts, Nil, "no note — the file itself is the deliverable")
+          assertEquals(results.size, 2, "count conservation: file + preview")
       }
   }
 
@@ -919,13 +928,15 @@ class RichOutboundSpec extends CatsEffectSuite:
     for
       first <- a.deliver(RichKind.Unknown("extension is in neither authority table: md"), Some(md))
       second <- a.deliver(RichKind.Unknown("extension is in neither authority table: md"), Some(md))
+      files <- rec.files.get
       imgs <- rec.images.get
       texts <- rec.texts.get
     yield
-      assertEquals(first.size, 2, "the first push delivers shot + note")
+      assertEquals(first.size, 2, "the first push delivers file + preview")
       assertEquals(second, Nil, "the duplicate push is suppressed to zero sends (防轰炸)")
-      assertEquals(imgs.size, 1, "exactly ONE image upload across both delivers")
-      assertEquals(texts.size, 1, "exactly ONE note across both delivers")
+      assertEquals(files.size, 1, "exactly ONE file upload across both delivers")
+      assertEquals(imgs.size, 1, "exactly ONE preview upload across both delivers")
+      assertEquals(texts, Nil, "no text noise either")
   }
 
   test("W-2b a REGENERATED file (new bytes ⇒ new dedup key) pushes again") {
@@ -940,37 +951,64 @@ class RichOutboundSpec extends CatsEffectSuite:
       _ <- a.deliver(kind, Some(md))
       _ <- IO(Files.write(md.toNIO, "# 报告 v2\n\n改过的内容。\n".getBytes("UTF-8")))
       second <- a.deliver(kind, Some(md))
-      imgs <- rec.images.get
+      files <- rec.files.get
     yield
       assertEquals(second.size, 2, "new bytes ⇒ new key ⇒ the push goes out again")
-      assertEquals(imgs.size, 2, "both pushes uploaded")
+      assertEquals(files.size, 2, "both pushes uploaded the file")
   }
 
-  test("W-3 a FAILED conversion degrades to exactly one 「文件名+路径+摘要」text card; nothing uploads") {
+  // W-3 = 作者 2026-12-03 12:58 实况的同形：转换件不可用（打包形态没有
+  // node/playwright，日志 `file long-shot unavailable — 渲染件不可用`）。旧口径
+  // 只发一张 `[未转图]` 文本卡、文件本体从未上传；本批要求「仍然把文件发出去」。
+  test("W-3 a FAILED conversion STILL SENDS THE FILE (the 12-03 incident shape): no [未转图] card at all") {
     FileLongShot.Dedup.reset()
     val rec = Recorder()
     val md = writeMd(tmpDir(), "# 存储审计\n\n结论先行的报告正文。")
     val failing = new RecordingLongShot(Left(RichDegrade.Reason.EngineUnavailable))
+    val longshot = failing
     adapter(rec, longshot = failing)
       .deliver(RichKind.Unknown("extension is in neither authority table: md"), Some(md))
       .flatMap { results =>
         for
+          calls <- longshot.calls.get
+          files <- rec.files.get
           imgs <- rec.images.get
           msgs <- rec.msgs.get
           texts <- rec.texts.get
         yield
-          assertEquals(imgs.size + msgs.size, 0, "a failed conversion uploads and sends nothing rich")
-          assertEquals(texts.size, 1, "the degrade is exactly one visible text card")
-          val line = texts.head
-          assert(line.startsWith(RichDegrade.UnconvertedPrefix), s"machine-matchable prefix: $line")
-          assert(line.contains("report.md"), s"the card names the file: $line")
-          assert(line.contains(md.toString), s"the card carries the local path: $line")
-          assert(line.contains("存储审计"), s"the card carries the one-line summary: $line")
-          assert(results.size == 1 && results.head.ok, "the card SEND is the one reading")
+          assertEquals(calls, 1, "the preview seam was tried (and failed)")
+          assertEquals(files, List((md, "report.md")), "the file itself still goes out — the whole point")
+          assertEquals(msgs, List(("file", RichFeishuAdapter.fileKeyBody("file_key_1"))), "msg_type=file")
+          assertEquals(imgs, Nil, "no preview was produced")
+          assertEquals(texts, Nil, "NO [未转图] text card — the本体 arrived, nothing to apologise for")
+          assertEquals(results.size, 1, "the file leg is the one reading")
+          assert(results.head.ok, results.head.detail)
+          assert(FileLongShot.Dedup.size >= 1, "delivery recorded ⇒ the repeat Pop is suppressed")
       }
   }
 
-  test("W-3b a long-shot UPLOAD refusal degrades to the [未渲染] line + the original-path note") {
+  test("W-3b preview raise is contained and still preserves the delivered file") {
+    FileLongShot.Dedup.reset()
+    val rec = Recorder()
+    val md = writeMd(tmpDir())
+    val longshot = new RecordingLongShot(Left("unused"), raise = true)
+    adapter(rec, longshot = longshot)
+      .deliver(RichKind.Unknown("extension is in neither authority table: md"), Some(md))
+      .flatMap { results =>
+        for
+          files <- rec.files.get
+          imgs <- rec.images.get
+          texts <- rec.texts.get
+        yield
+          assertEquals(files, List((md, "report.md")), "file sent before preview raised")
+          assertEquals(imgs, Nil, "a raise produced no image")
+          assertEquals(texts, Nil, "no `[未转图]` text after the delivered original")
+          assertEquals(results.size, 1, "preview fault is contained, not a failed file reading")
+          assert(results.head.ok, results.head.detail)
+      }
+  }
+
+  test("W-3c a long-shot PREVIEW upload refusal is log-only: the file was already delivered, no visible noise") {
     FileLongShot.Dedup.reset()
     val rec = Recorder(imageOk = false)
     val md = writeMd(tmpDir())
@@ -980,19 +1018,43 @@ class RichOutboundSpec extends CatsEffectSuite:
       .deliver(RichKind.Unknown("extension is in neither authority table: md"), Some(md))
       .flatMap { results =>
         for
+          files <- rec.files.get
           imgs <- rec.images.get
           texts <- rec.texts.get
         yield
-          assertEquals(imgs.size, 1, "the upload WAS attempted")
-          assertEquals(texts.size, 1, "the refusal lands as one text reading")
-          assert(texts.head.contains("[未渲染]"), s"the closed placeholder: ${texts.head}")
-          assert(texts.head.contains(md.toString), s"the note survives the degrade: ${texts.head}")
-          assertEquals(
-            results.size,
-            1,
-            "the degrade card is the one reading (the refused upload leaves no upload reading)"
-          )
-          assert(results.head.ok, "the CARD was delivered — the refusal lives in the card text, not a failed send")
+          assertEquals(files.size, 1, "the file leg succeeded")
+          assertEquals(imgs.size, 1, "the preview upload WAS attempted")
+          assertEquals(texts, Nil, "an add-on failure produces no user-visible text")
+          assertEquals(results.size, 1, "only the file reading remains (the preview leaves none)")
+          assert(results.head.ok, results.head.detail)
+      }
+  }
+
+  // 负控：长图**成功**也不能替代本体。文件上传被拒 ⇒ 一张可见的 [未渲染] 文本
+  // （带文件名与码），且**零**张图片消息 —— 预览永远只是附加物。
+  test("W-3c NEGATIVE CONTROL: a REFUSED file upload degrades visibly and sends NO preview image") {
+    FileLongShot.Dedup.reset()
+    val rec = Recorder(fileOk = false)
+    val md = writeMd(tmpDir())
+    val produced = tmpDir() / "report.png"
+    val longshot = new RecordingLongShot(Right(produced), Some(p => writeNoisePng(p, 40, 30)))
+    adapter(rec, longshot = longshot)
+      .deliver(RichKind.Unknown("extension is in neither authority table: md"), Some(md))
+      .flatMap { results =>
+        for
+          calls <- longshot.calls.get
+          files <- rec.files.get
+          imgs <- rec.images.get
+          texts <- rec.texts.get
+        yield
+          assertEquals(files.size, 1, "the upload was attempted")
+          assertEquals(texts.size, 1, "the refusal lands as ONE visible line")
+          assert(texts.head.contains("[未渲染]"), s"closed placeholder: ${texts.head}")
+          assert(texts.head.contains("230021"), s"the channel's code rides the line: ${texts.head}")
+          assert(texts.head.contains(md.toString), s"the original path: ${texts.head}")
+          assertEquals(calls, 0, "no preview is attempted once the本体 failed (the file owns the delivery)")
+          assertEquals(imgs, Nil, "zero image uploads")
+          assertEquals(results.size, 1, "the degrade card is the one reading")
       }
   }
 
