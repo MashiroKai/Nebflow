@@ -158,6 +158,7 @@ object HttpFaces:
 
   private val neblinkDirectPolicy = HttpPolicy("neblink-link-client", 15.seconds)
   private val neblinkProxyPolicy = HttpPolicy("neblink-link-client-proxy", 2.seconds, HttpProxyFace.Bypass)
+
   private def proxyPolicy(endpoint: ProxyEndpoint): HttpPolicy =
     HttpPolicy(
       "neblink-link-client-proxy",
@@ -247,8 +248,7 @@ object HttpFaces:
           else throw e
     if inCooldown then
       try runDirect()
-      catch
-        case e: Exception if connectionFailure(e) && hasProxy => runProxy()
+      catch case e: Exception if connectionFailure(e) && hasProxy => runProxy()
     else runDirect()
 
   /** NetLayer 诊断行。 */
