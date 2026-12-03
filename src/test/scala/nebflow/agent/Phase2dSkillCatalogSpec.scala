@@ -257,8 +257,13 @@ class Phase2dSkillCatalogSpec extends CatsEffectSuite:
       s"executor node session must NOT carry the per-agent skill catalog (order 800 停注), got:\n${stable.take(1200)}"
     )
     assert(!stable.contains("catalog-probe"), "fixture skill must not leak into node session prompt")
-    for name <- List("stand-recall", "stand-messages", "stand-plugins", "stand-terms", "stand-profile") do
+    for name <- List("stand-messages", "stand-plugins", "stand-terms", "stand-profile") do
       assert(stable.contains(s"tools/$name"), s"embedded prefix must contain $name")
+    // stand-recall 已升产品 CLI 子命令（CLI 批，prefix 现行文面）：`stand recall` 形态。
+    assert(
+      stable.contains("`stand recall` searches conversation memory"),
+      "embedded prefix must carry the stand recall CLI line"
+    )
     // 密钥 CLI 行（2026-11-18 作者令）：CLI 段第六条，非 tools/ 脚本而是产品 CLI 子命令。
     assert(stable.contains("stand secrets list"), "embedded prefix must carry the secrets CLI line")
     assert(!stable.contains("stand-branch-guard"))
@@ -301,12 +306,14 @@ class Phase2dSkillCatalogSpec extends CatsEffectSuite:
       .find(_.name == nebflow.core.tools.AskUserQuestionTool.Name)
       .getOrElse(fail("AskUserQuestion missing from the registry"))
     assert(
-      baselineAsk.description.contains("When NOT to use"),
-      "AskUserQuestion baseline description carries the order-400 guidance (删段不退化)"
+      baselineAsk.description.contains("Do NOT ask if you can reasonably decide yourself"),
+      "AskUserQuestion baseline description carries the order-400 guidance (删段不退化；反模式判据句随双模式批重写)"
     )
     assert(
-      baselineAsk.description.contains("node-ask trace event") && baselineAsk.description.contains("project · node"),
-      "AskUserQuestion baseline description carries the supervision note (D6 批D1: node-ask 留痕 + 来源标注)"
+      baselineAsk.description.contains("logged for dispatcher audit") && baselineAsk.description.contains(
+        "project · node"
+      ),
+      "AskUserQuestion baseline description carries the supervision note (D6 批D1: node-ask 留痕 + 来源标注；现行文面 = logged for dispatcher audit)"
     )
 
 end Phase2dSkillCatalogSpec

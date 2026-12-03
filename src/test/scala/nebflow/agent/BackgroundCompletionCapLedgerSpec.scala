@@ -242,6 +242,7 @@ class BackgroundCompletionCapLedgerSpec extends CatsEffectSuite:
       ()
     program.unsafeRunSync()
     PathUtil.setDataRoot(prevRoot)
-    os.remove.all(tmpRoot)
-    os.remove.all(tmp)
+    // Windows：DelegateIndex/DbHost 句柄未放 ⇒ delegates.db 删除报共享冲突（见 SpecCleanup）。
+    nebflow.testsupport.SpecCleanup.removeTree(tmpRoot)
+    nebflow.testsupport.SpecCleanup.removeTree(tmp)
 end BackgroundCompletionCapLedgerSpec

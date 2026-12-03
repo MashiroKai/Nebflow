@@ -18,8 +18,17 @@ class ConfigCredentialStoreSpec extends FunSuite:
         assert(ref.startsWith("secret:config-"))
         assert(!ref.contains(value))
         val file = root / "secrets" / ref.stripPrefix("secret:")
+        // 平台忠实读数（testsupport.FileModeView）：POSIX = 权限串集合；Windows =
+        // owner-only DACL + 真开证明（CredentialFileAcl.windowsTight，mint 的 restrict
+        // 腿装的 ACE）——证不出集合即空 ⇒ 断言照样红，不弱化。
+        val tightOnWindows =
+          nebflow.core.CredentialFileAcl.windowsTight(file.toNIO)
         assertEquals(
-          Files.getPosixFilePermissions(file.toNIO).asScala.toSet,
+          if nebflow.core.CredentialFileAcl.isWindows(nebflow.core.CredentialFileAcl.currentOsName) then
+            (if tightOnWindows then Set(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
+             else Set.empty[PosixFilePermission]
+          )
+          else Files.getPosixFilePermissions(file.toNIO).asScala.toSet,
           Set(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
         )
         var events = List.empty[(String, String)]

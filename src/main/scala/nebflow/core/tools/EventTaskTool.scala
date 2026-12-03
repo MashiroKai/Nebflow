@@ -81,7 +81,17 @@ object EventTaskTool extends Tool:
                   .Try(Instant.parse(s).toEpochMilli)
                   .toEither
                   .left
-                  .map(_ => s"Invalid triggerAt format (expected ISO-8601 or epoch ms): $s")
+                  .flatMap { _ =>
+                    // Schedule 工具面把 kind=task 创建转发到这里（EventTask 迁移批），
+                    // 而面上参数描述仍承诺自然语言 triggerAt（"in 30 minutes" / "21:30" /
+                    // "明天下午3点"）⇒ 严格 epoch/ISO 解析失败后必须回落 ScheduleTool 的
+                    // 单源解析器，不许让转发丢掉既有能力（ScheduleInitiativeSpec 回归钉）。
+                    ScheduleTool.parseTriggerAt(
+                      Some(io.circe.Json.fromString(s)),
+                      now,
+                      java.time.ZoneId.systemDefault()
+                    )
+                  }
           case None =>
             input("triggerAt").flatMap(_.asNumber).flatMap(_.toLong) match
               case Some(ms) => Right(ms)

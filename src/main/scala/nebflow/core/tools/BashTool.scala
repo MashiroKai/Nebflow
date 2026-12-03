@@ -1408,7 +1408,14 @@ Git safety:
           runningLog *> (if hasProgress then touchProcessActivity(ctx) *> loop(lines, cpu, tick)
                          else loop(lastLines, lastCpu, tick))
         }
-    loop(health.outputLineCount.get(), 0L, 0).start
+    // 基线采样（debt-scala-final 批 2026-12-03）：旧形态首窗 `lastCpu=0`，delta =
+    // 进程**启动累计 CPU**——Windows 上 ping/Winsock 初始化 + AV 扫描即可越过 10ms 阈
+    // ⇒ 首窗就把 processActivityMs touch 上（「卡死不误判有进展」的 D-1 前提被启动
+    // 开销击穿）。修法 = 桥启动即采一次基线，首窗只判**窗内增量**；进程尚未启动
+    // （processRef 未设）⇒ 0L，行为与旧形态一致。busy 进程的首窗增量仍 ≫ 阈（D-2 不受影响）。
+    val baselineCpu =
+      Option(health.processRef.get()).filter(_.isAlive).map(shell.sampleProcessCpuTime).getOrElse(0L)
+    loop(health.outputLineCount.get(), baselineCpu, 0).start
 
   end startActivityBridge
 

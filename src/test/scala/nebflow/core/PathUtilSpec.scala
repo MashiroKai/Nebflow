@@ -9,10 +9,15 @@ class PathUtilSpec extends FunSuite:
 
   private val home = sys.props.getOrElse("user.home", "~")
 
+  // 期望值派生单点：expandTilde/expandPathParams 的**合同**含按当前 OS 归一分隔符
+  // （paths.scala normalizeSeparators 文档：Windows ⇒ 反斜杠，防 os-lib 混合分隔符拒析）。
+  // 期望串统一过同一归一 ⇒ 断言仍是逐字相等（强度不变），POSIX 宿主逐字不变。
+  private def norm(s: String): String = PathUtil.normalizeSeparators(s)
+
   // ===== expandTilde =====
 
   test("expandTilde: ~/x expands to home + /x") {
-    assertEquals(PathUtil.expandTilde("~/Desktop/test.txt"), s"$home/Desktop/test.txt")
+    assertEquals(PathUtil.expandTilde("~/Desktop/test.txt"), norm(s"$home/Desktop/test.txt"))
   }
 
   test("expandTilde: bare ~ expands to home") {
@@ -20,7 +25,8 @@ class PathUtilSpec extends FunSuite:
   }
 
   test("expandTilde: absolute unix path unchanged") {
-    assertEquals(PathUtil.expandTilde("/usr/local/bin"), "/usr/local/bin")
+    // 非 ~ 入参不展开；分隔符按当前 OS 归一是路径合同的组成部分（Windows ⇒ `\usr\…`）。
+    assertEquals(PathUtil.expandTilde("/usr/local/bin"), norm("/usr/local/bin"))
   }
 
   test("expandTilde: windows drive path unchanged") {
@@ -28,8 +34,8 @@ class PathUtilSpec extends FunSuite:
   }
 
   test("expandTilde: ~ inside path (not prefix) unchanged") {
-    // only a leading ~ should expand
-    assertEquals(PathUtil.expandTilde("/tmp/~backup"), "/tmp/~backup")
+    // only a leading ~ should expand（分隔符归一同上）
+    assertEquals(PathUtil.expandTilde("/tmp/~backup"), norm("/tmp/~backup"))
   }
 
   // ===== expandPathParams =====
@@ -37,21 +43,21 @@ class PathUtilSpec extends FunSuite:
   test("expandPathParams: expands file_path with ~") {
     val params = JsonObject("file_path" -> "~/Desktop/test.txt".asJson, "content" -> "hello".asJson)
     val out = PathUtil.expandPathParams(params)
-    assertEquals(out("file_path").flatMap(_.asString).getOrElse(""), s"$home/Desktop/test.txt")
+    assertEquals(out("file_path").flatMap(_.asString).getOrElse(""), norm(s"$home/Desktop/test.txt"))
     assertEquals(out("content").flatMap(_.asString).getOrElse(""), "hello") // untouched
   }
 
   test("expandPathParams: expands path key with ~") {
     val params = JsonObject("path" -> "~/projects".asJson, "pattern" -> "**/*.scala".asJson)
     val out = PathUtil.expandPathParams(params)
-    assertEquals(out("path").flatMap(_.asString).getOrElse(""), s"$home/projects")
+    assertEquals(out("path").flatMap(_.asString).getOrElse(""), norm(s"$home/projects"))
     assertEquals(out("pattern").flatMap(_.asString).getOrElse(""), "**/*.scala") // untouched
   }
 
   test("expandPathParams: absolute file_path unchanged") {
     val params = JsonObject("file_path" -> "/etc/hosts".asJson)
     val out = PathUtil.expandPathParams(params)
-    assertEquals(out("file_path").flatMap(_.asString).getOrElse(""), "/etc/hosts")
+    assertEquals(out("file_path").flatMap(_.asString).getOrElse(""), norm("/etc/hosts"))
   }
 
   test("expandPathParams: windows path with ~ expands to local home") {
@@ -59,7 +65,7 @@ class PathUtilSpec extends FunSuite:
     // receiving JVM's home regardless of the path style.
     val params = JsonObject("file_path" -> "~/Desktop/win.txt".asJson)
     val out = PathUtil.expandPathParams(params)
-    assertEquals(out("file_path").flatMap(_.asString).getOrElse(""), s"$home/Desktop/win.txt")
+    assertEquals(out("file_path").flatMap(_.asString).getOrElse(""), norm(s"$home/Desktop/win.txt"))
   }
 
   test("expandPathParams: does not touch command (Bash owns ~ expansion)") {
@@ -142,7 +148,10 @@ class PathUtilSpec extends FunSuite:
   // ===== resolvePath: POSIX anchor (host-OS independent branch) =====
 
   test("resolvePath: POSIX absolute string resolves to itself, pwd-independent") {
-    assertEquals(PathUtil.resolvePath("/tmp/nebflow-pathtest-anchor").toString, "/tmp/nebflow-pathtest-anchor")
+    // Windows 上 `/tmp/x` 是当前盘符根相对形（Paths.get ⇒ `\tmp\x`），语义仍是
+    // 「自解析、与 pwd 无关」——期望值按平台词表表达，断言强度不变。
+    val expected = norm("/tmp/nebflow-pathtest-anchor")
+    assertEquals(PathUtil.resolvePath("/tmp/nebflow-pathtest-anchor").toString, expected)
   }
 
 end PathUtilSpec

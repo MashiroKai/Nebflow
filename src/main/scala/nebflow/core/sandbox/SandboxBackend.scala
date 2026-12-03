@@ -153,7 +153,11 @@ object SandboxBackend:
         try
           val pb =
             new ProcessBuilder(sandboxExecPath, "-p", "(version 1)(allow default)", "--", "/bin/bash", "-c", "true")
-          pb.redirectInput(new java.io.File("/dev/null"))
+          // POSIX stdin 丢弃到 /dev/null；Windows 注入态（§4.5 测试桩以真 exe 注入
+          // sandboxExecPath，机器无 /dev/null）⇒ 不重定向（probe 程序零读 stdin，
+          // 行为不变；Windows 生产面上 probe 的 isMac 早退恒 false，不可达）。
+          val devNull = new java.io.File("/dev/null")
+          if devNull.exists() then pb.redirectInput(devNull)
           pb.redirectErrorStream(true)
           val proc = pb.start()
           // 读干输出流防缓冲区满阻塞

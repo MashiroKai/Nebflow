@@ -80,7 +80,9 @@ class ProviderCredentialHttpSpec extends FunSuite:
           def keys(): IO[(Int, String)] = request("/config/provider-keys", None)
           val file = (root / "secrets" / key.stripPrefix("secret:")).toNIO
           for
-            _ <- IO.blocking(Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("---------")))
+            // unreadable 夹具单源（testsupport.FileModeView）：POSIX = 000；Windows =
+            // owner-ALLOW 缺 READ_DATA 带 DELETE 的 DACL（读被拒、后段 delete 不炸）。
+            _ <- IO.blocking(nebflow.testsupport.FileModeView.makeUnreadable(file))
             unreadable <- post()
             _ <- IO { assertEquals(unreadable, (400, """{"error":"Credential reference is unreadable"}""")) }
             modelsUnreadable <- models()

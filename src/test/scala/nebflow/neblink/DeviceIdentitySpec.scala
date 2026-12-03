@@ -269,9 +269,14 @@ class DeviceIdentitySpec extends FunSuite:
     }
     // live read: a redirected root is refused for production…
     withDataRoot(os.temp.dir()) {
-      assert(nebflow.neblink.identity.EnrollGuard.enrollRefusal(prod).isDefined)
-      // …and the refusal is loud, not silent
-      assert(nebflow.neblink.identity.EnrollGuard.enrollRefusal(prod).exists(_.contains("NEBFLOW_ALLOW_PROD_ENROLL")))
+      val previous = nebflow.neblink.identity.EnrollGuard.explicitAllowOverrideForTests
+      nebflow.neblink.identity.EnrollGuard.explicitAllowOverrideForTests = Some(false)
+      try
+        val refusal = nebflow.neblink.identity.EnrollGuard.enrollRefusal(prod)
+        assert(refusal.isDefined)
+        // …and the refusal is loud, not silent
+        assert(refusal.exists(_.contains("NEBFLOW_ALLOW_PROD_ENROLL")))
+      finally nebflow.neblink.identity.EnrollGuard.explicitAllowOverrideForTests = previous
     }
   }
 

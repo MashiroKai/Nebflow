@@ -46,6 +46,11 @@ import java.nio.file.Files
  */
 class FollowerRoleOwnerGateSpec extends CatsEffectSuite:
 
+  // 进程级 ExecutorRoleGate 复位（同 FollowerDemotionBoundarySpec：路由腿会真实
+  // install/demote 全局门，出口不复位将污染同 JVM 后续 suite）。
+  override def beforeEach(context: munit.BeforeEach): Unit = nebflow.core.ExecutorRoleGate.resetForSpec()
+  override def afterEach(context: munit.AfterEach): Unit = nebflow.core.ExecutorRoleGate.resetForSpec()
+
   private val TestToken = "follower-role-owner-gate-token"
   private val wsb = null.asInstanceOf[WebSocketBuilder2[IO]]
   private val SyntheticAccount = "account-owner-synth"

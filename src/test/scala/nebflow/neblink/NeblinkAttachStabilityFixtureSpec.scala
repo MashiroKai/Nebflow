@@ -340,7 +340,7 @@ class NeblinkAttachStabilityFixtureSpec extends CatsEffectSuite:
     }
   }
 
-  test("S5 终止类错误也被重试一次，且最终码一律折叠为 upload_failed（分类锚被包装文案打断）") {
+  test("S5 终止类错误不重试且保留可判读的 upload error code") {
     val errOffset = 1L * ChunkBytes
     withServer((offset, _) => if offset == errOffset then Some(413) else None) { (srv, url) =>
       withDirs { dir =>
@@ -356,19 +356,8 @@ class NeblinkAttachStabilityFixtureSpec extends CatsEffectSuite:
             s"S5 code=${code} attempts_at_413=${attempts.count(_.offset == errOffset)} " +
               s"wasted_bytes=${attempts.filter(_.offset == errOffset).map(_.bytes).sum}"
           )
-          // 实测：413 经分块驱动后**不是** attach_too_large —— 包装文案不再以 "HTTP " 起首，
-          // 而 AttachmentCapability.httpStatus 的锚是 ^HTTP （AttachmentCapability.scala:64）
-          // ⇒ 413/403/422/429/503/404 在分块腿全部折叠成 upload_failed。
-          _ = assertEquals(
-            code,
-            Some("upload_failed"),
-            "413 collapses to upload_failed: the error text no longer starts with 'HTTP '"
-          )
-          _ = assertEquals(
-            attempts.count(_.offset == errOffset),
-            2,
-            "current code retries terminal 413 once (wasted one chunk read+send)"
-          )
+          _ = assertEquals(code, Some("attach_too_large"), "413 remains identifiable through the wrapped error message")
+          _ = assertEquals(attempts.count(_.offset == errOffset), 1, "permanent 413 must not be retried")
         yield ()
       }
     }

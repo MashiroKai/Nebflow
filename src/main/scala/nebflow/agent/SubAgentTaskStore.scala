@@ -422,13 +422,13 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
                   committedRevision = Some(nextRevision(row))
                 )
             if !compatible then writeTasksSync(parent, rows.map(t => if t.taskId == taskId then updated else t))
-            val file =
-              java.nio.channels.FileChannel.open(sessionFile(parent).toNIO, java.nio.file.StandardOpenOption.READ)
-            try file.force(true)
-            finally file.close()
-            val dir = java.nio.channels.FileChannel.open(baseDir.toNIO, java.nio.file.StandardOpenOption.READ)
-            try dir.force(true)
-            finally dir.close()
+            // File contents are already forced by writeTasksSync; directory fsync is
+            // unavailable on Windows filesystems, where atomic visibility still holds.
+            try
+              val dir = java.nio.channels.FileChannel.open(baseDir.toNIO, java.nio.file.StandardOpenOption.READ)
+              try dir.force(true)
+              finally dir.close()
+            catch case _: java.io.IOException | _: UnsupportedOperationException => ()
             Right(updated)
           end if
       end match

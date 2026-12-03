@@ -248,7 +248,7 @@ class VisionWireCaptureSpec extends CatsEffectSuite:
       )
     finally
       log.detachAppender(appender); appender.stop()
-      PathUtil.setDataRoot(oldRoot); os.remove.all(root)
+      PathUtil.setDataRoot(oldRoot); nebflow.testsupport.SpecCleanup.removeTree(root)
     end try
   }
 
@@ -325,7 +325,8 @@ class VisionWireCaptureSpec extends CatsEffectSuite:
       log.detachAppender(appender)
       appender.stop()
       PathUtil.setDataRoot(previousRoot)
-      os.remove.all(root)
+      // Windows：DelegateIndex/DbHost 句柄未放 ⇒ delegates.db 删除报共享冲突（见 SpecCleanup）。
+      nebflow.testsupport.SpecCleanup.removeTree(root)
     end try
   }
 

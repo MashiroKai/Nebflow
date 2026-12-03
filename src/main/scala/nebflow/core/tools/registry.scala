@@ -9,6 +9,9 @@ import scala.jdk.CollectionConverters.*
 object ToolRegistry:
   private val tools = new ConcurrentHashMap[String, Tool]()
 
+  /** 装配时刻的 imagegen 注册决策（一次态快照；见 `locally` 块内注）。 */
+  private[nebflow] var imagegenRegisteredAtAssembly: Boolean = false
+
   locally {
     val builtins: Map[String, Tool] = Map(
       // File operations
@@ -245,6 +248,11 @@ object ToolRegistry:
       nebflow.core.ImageGenSeal.CompiledIn,
       nebflow.service.ConfigService.imagegenEnabledForToolFace
     )
+    // 装配时决策快照（debt-scala-final 批 2026-12-03）：注册面是**一次态**——本
+    // `locally` 里的 panel 面读数定生死，之后运行期换数据根不回灌。导出快照供
+    // 「注册态 == 装配决策」的稳定性断言（测试 JVM 里 ToolRegistry 的 init 时刻
+    // 与断言时刻的数据根可能不同——sweep 同 JVM 串行换根——实时读数比较是伪差）。
+    imagegenRegisteredAtAssembly = experimental.contains("GenerateImage")
     val initial = builtins ++ experimental ++ pluginEngine
     validateInitialTools(initial)
     tools.putAll(initial.asJava)

@@ -22,7 +22,11 @@ class DelegateRegistryCliSessionSpec extends CatsEffectSuite:
     val original = PathUtil.dataRoot
     val tmp = os.temp.dir(prefix = "nb-delegate-cli-")
     PathUtil.setDataRoot(tmp)
-    f(tmp).guarantee(IO(PathUtil.setDataRoot(original)) *> IO(os.remove.all(tmp)))
+    f(tmp).guarantee(
+      IO(PathUtil.setDataRoot(original)) *>
+        // Windows：DelegateIndex/DbHost 句柄未放 ⇒ delegates.db 删除报共享冲突（见 SpecCleanup）。
+        IO(nebflow.testsupport.SpecCleanup.removeTree(tmp))
+    )
 
   private def rec(id: String, cli: Option[String] = None) =
     DelegateRegistry.Record(
