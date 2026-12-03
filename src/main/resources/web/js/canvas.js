@@ -6597,6 +6597,17 @@ export function mobileCardToggle(id) { toggleCardWindow(id); }
 export function isCardIndependent(id) { return independentWins.has(id); }
 /** 该卡可独立（文件卡才可 —— 独立窗经 absPath readFile 重读真容）。 */
 export function cardCanPop(id) { const e = tabs.get(id); return !!(e && e.absPath); }
+
+/** 任意页签存在未保存编辑（组件契约 R2 出口，2026-12-03 debt-e2e-final）：
+ *  SW 索引更新的「阻塞项」判据原先在 js/swReg.js 里直接查 canvas 面的 DOM
+ *  （`.canvas-tab-label.dirty / .deck-card.is-dirty / .cr-capsule.is-dirty /
+ *  #canvas-deck-title.is-dirty`），四者全是 isTabDirty(entry) 的**投射面**——
+ *  跨面直查把 canvas 的内部类名当成了对外契约。现由 canvas 面导出唯一谓词：
+ *  这四处标记的任何一处成立 ⟺ 某页签 isTabDirty 成立，故本函数与改前判据同真值。 */
+export function hasUnsavedEdits() {
+  for (const [, entry] of tabs) if (isTabDirty(entry)) return true;
+  return false;
+}
 /** 主窗内容变更 → 通知卡窗重读（absPath 卡走自身 readFile，真容同源）。 */
 function notifyCardUpdate(id) {
   if (independentWins.has(id)) cardBcPost({ kind: 'update', tabId: id });

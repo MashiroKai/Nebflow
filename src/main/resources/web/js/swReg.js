@@ -17,9 +17,18 @@ import state from './state.js';
 import { hasActiveUploads } from './attachUpload.js';
 import { showToast } from './modal.js';
 import { t } from './i18n.js';
+import { hasUnsavedEdits } from './canvas.js';
 
 let messageListenerBound = false;
 let lastHandledIndexHash = '';
+
+/** 阻塞判据的测试缝（与 takeoverModal._officialSiteTestHooks 同族）：单测在无
+ *  canvas 模型的环境里驱动「画布有未保存编辑」这一条件，替身只在本对象上注入，
+ *  生产零注入 = 真 canvas 面谓词（hasUnsavedEdits）。 */
+export const _swRegTestHooks = {
+  /** @type {null | (() => boolean)} */
+  hasUnsavedEdits: null,
+};
 
 /**
  * 检查当前是否存在会因自动刷新而丢失/中断的活跃任务：
@@ -38,7 +47,7 @@ export function getIndexUpdateBlockers() {
     if (inputEl && typeof inputEl.value === 'string' && inputEl.value.trim().length > 0) {
       blockers.push('unsent-input');
     }
-    if (document.querySelector('.canvas-tab-label.dirty, .deck-card.is-dirty, .cr-capsule.is-dirty, #canvas-deck-title.is-dirty')) {
+    if ((_swRegTestHooks.hasUnsavedEdits || hasUnsavedEdits)()) {
       blockers.push('unsaved-canvas');
     }
     if (document.querySelector('.option-box:not(.resolved)')) {
