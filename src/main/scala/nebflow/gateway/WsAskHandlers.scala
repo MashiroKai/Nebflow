@@ -187,7 +187,9 @@ private[gateway] object WsAskHandlers:
                   Json.obj(
                     "type" -> "askState".asJson,
                     "sessionId" -> sid.asJson,
-                    "sessionKey" -> AskSessions.displayKey(if device.nonEmpty then canonical else AskSessions.canonicalOrSelf(canonical)).asJson,
+                    "sessionKey" -> AskSessions
+                      .displayKey(if device.nonEmpty then canonical else AskSessions.canonicalOrSelf(canonical))
+                      .asJson,
                     "file" -> freshBinding.file.asJson,
                     "device" -> freshBinding.device.asJson,
                     "fileName" -> freshBinding.fileName.asJson,

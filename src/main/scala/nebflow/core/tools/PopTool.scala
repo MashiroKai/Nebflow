@@ -765,16 +765,44 @@ Example (URL): {"filePath": "https://example.com"}"""
             IO.blocking(remotePointerItem(ref, peer))
         }
 
-  private def remotePointerItem(ref: RemoteRef, peer: nebflow.shared.PeerInfo): (Either[RejectedRef, PopItem], List[String]) =
+  private def remotePointerItem(
+    ref: RemoteRef,
+    peer: nebflow.shared.PeerInfo
+  ): (Either[RejectedRef, PopItem], List[String]) =
     val name = remoteBasename(ref.path)
     val ext = fileExtension(ref.path)
     val supported = EmbeddableImageExtensions.contains(ext) || ext == ".md" || ext == ".markdown"
     val kind = if EmbeddableImageExtensions.contains(ext) then "image" else "file"
     val pointer = s"remote:${peer.deviceId}:${ref.path}"
     if !supported then
-      return (Left(RejectedRef(compactRef(ref), Some(ref.path), FileRefFailure.Other, s"online pointer preview does not support $ext yet")), Nil)
+      return (
+        Left(
+          RejectedRef(
+            compactRef(ref),
+            Some(ref.path),
+            FileRefFailure.Other,
+            s"online pointer preview does not support $ext yet"
+          )
+        ),
+        Nil
+      )
     val itemType = Option.when(ext == ".md" || ext == ".markdown")("markdown")
-    (Right(PopItem(kind, name, pointer, ext = Some(ext), itemType = itemType, device = Some(peer.deviceId), deviceName = Some(peer.deviceName), remotePath = Some(ref.path), remotePointer = true)), Nil)
+    (
+      Right(
+        PopItem(
+          kind,
+          name,
+          pointer,
+          ext = Some(ext),
+          itemType = itemType,
+          device = Some(peer.deviceId),
+          deviceName = Some(peer.deviceName),
+          remotePath = Some(ref.path),
+          remotePointer = true
+        )
+      ),
+      Nil
+    )
 
   /**
    * Build the payload item from a fetched pickup. `path` is ALWAYS the local

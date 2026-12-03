@@ -78,11 +78,18 @@ object AskContextAssembler:
    * 问答——fail-open 语义与样张 ghost 行「上下文 = 三路」的自描述一致，缺路时
    * 来源标签如实缺）。
    */
-  def assemble(sources: AskContextSources, absPath: String, fileName: String, now: Long, device: Option[String] = None): IO[AssembledAskContext] =
+  def assemble(
+    sources: AskContextSources,
+    absPath: String,
+    fileName: String,
+    now: Long,
+    device: Option[String] = None
+  ): IO[AssembledAskContext] =
     val fileLeg = device match
       case Some(d) => sources.remoteFileText(d, absPath).attempt.map(_.toOption.flatten)
       case None => sources.fileText(absPath).attempt.map(_.toOption.flatten)
-    val graphLeg = if device.nonEmpty then IO.pure(Nil) else sources.graphNeighbors(absPath).attempt.map(_.toOption.getOrElse(Nil))
+    val graphLeg =
+      if device.nonEmpty then IO.pure(Nil) else sources.graphNeighbors(absPath).attempt.map(_.toOption.getOrElse(Nil))
     val recallQuery = recallQueryFor(fileName)
     val recallLeg = sources.recallHits(recallQuery).attempt.map(_.toOption.getOrElse(Nil))
     val fpLeg = (sources.recallDbMtime, sources.graphVersion)
