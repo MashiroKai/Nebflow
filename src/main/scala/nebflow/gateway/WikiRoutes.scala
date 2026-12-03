@@ -244,6 +244,34 @@ private[gateway] object WikiRoutes:
             }
         }
 
+      case req @ GET -> Root / "remote-file" =>
+        withAuth(req) {
+          val device = req.params.getOrElse("device", "")
+          val path = req.params.getOrElse("path", "")
+          if device.isBlank then BadRequest(Json.obj("error" -> "device is required".asJson))
+          else if path.isBlank then BadRequest(Json.obj("error" -> "path is required".asJson))
+          else
+            service.remoteBytes(device, path).flatMap {
+              case Left(err) if err.contains("not allowed") || err.contains("NUL") || err.contains("traversal") || err.contains("backslash") =>
+                BadRequest(Json.obj("error" -> err.asJson))
+              case Left(err) if err.contains("not found") || err.contains("does not exist") =>
+                NotFound(Json.obj("error" -> err.asJson))
+              case Left(err) if err.contains("too large") =>
+                Status.PayloadTooLarge(Json.obj("error" -> err.asJson))
+              case Left(err) if err.toLowerCase.contains("denied") || err.toLowerCase.contains("forbidden") =>
+                Forbidden(Json.obj("error" -> err.asJson))
+              case Left(err) => ServiceUnavailable(Json.obj("error" -> err.asJson))
+              case Right((bytes, mime, sha256)) =>
+                Ok(fs2.Stream.emits(bytes).covary[IO]).map(_.withHeaders(
+                  org.http4s.headers.`Content-Type`(MediaType.parse(mime).getOrElse(MediaType.application.`octet-stream`)),
+                  Header.Raw(org.typelevel.ci.CIString("ETag"), s"\"$sha256\""),
+                  Header.Raw(org.typelevel.ci.CIString("X-Remote-Device"), device),
+                  Header.Raw(org.typelevel.ci.CIString("X-Remote-Path"), java.net.URLEncoder.encode(path, java.nio.charset.StandardCharsets.UTF_8)),
+                  Header.Raw(org.typelevel.ci.CIString("Cache-Control"), "no-store")
+                ))
+            }
+        }
+
       case req @ POST -> Root / "wiki" / "vault" =>
         withAuth(req) {
           req.as[Json].flatMap { body =>

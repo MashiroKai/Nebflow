@@ -99,14 +99,14 @@ object AskEditTool extends Tool:
   override def name: String = Name
 
   override def description: String =
-    """Preferred tool for search-and-replace edits on the bound document in Ask mode, with Canvas inline diff review. Changes are written immediately; rejection reverts them."""
+    """Preferred tool for search-and-replace edits on the bound source document in Ask mode. Include the bound device for remote files; edits target that source device."""
 
   override def inputSchema: JsonObject = JsonObject(
     "type" -> "object".asJson,
     "properties" -> Json.obj(
       "path" -> Json.obj(
         "type" -> "string".asJson,
-        "description" -> "Absolute path of an existing text file to review.".asJson
+        "description" -> "Absolute source path of an existing text file to review.".asJson
       ),
       "old_str" -> Json.obj(
         "type" -> "string".asJson,
@@ -119,6 +119,10 @@ object AskEditTool extends Tool:
       "replace_all" -> Json.obj(
         "type" -> "boolean".asJson,
         "description" -> "Replace every occurrence (default false).".asJson
+      ),
+      "device" -> Json.obj(
+        "type" -> "string".asJson,
+        "description" -> "Optional target device; when present the path is a source-device path, not a local pickup.".asJson
       )
     ),
     "required" -> Json.arr("path".asJson, "old_str".asJson, "new_str".asJson)
@@ -162,6 +166,8 @@ object AskEditTool extends Tool:
                 )
               )
             )
+          case Some(binding) if binding.device.nonEmpty =>
+            IO.pure(Left(ToolError("Remote editing is not implemented: remote inline review and source-device writes are disabled; no local copy was changed.")))
           case Some(binding) =>
             def transform(snapshot: String): Either[String, String] =
               val count = occurrences(snapshot, oldStr)
@@ -205,18 +211,22 @@ object AskWriteTool extends Tool:
   override def name: String = Name
 
   override def description: String =
-    """Preferred tool for rewriting the bound document in Ask mode, with Canvas inline diff review. Changes are written immediately; rejection reverts them."""
+    """Preferred tool for rewriting the bound source document in Ask mode. Include the bound device for remote files; edits target that source device."""
 
   override def inputSchema: JsonObject = JsonObject(
     "type" -> "object".asJson,
     "properties" -> Json.obj(
       "path" -> Json.obj(
         "type" -> "string".asJson,
-        "description" -> "Absolute path of an existing text file to review.".asJson
+        "description" -> "Absolute source path of an existing text file to review.".asJson
       ),
       "content" -> Json.obj(
         "type" -> "string".asJson,
         "description" -> "The complete new content of the file.".asJson
+      ),
+      "device" -> Json.obj(
+        "type" -> "string".asJson,
+        "description" -> "Optional target device; when present the path is a source-device path, not a local pickup.".asJson
       )
     ),
     "required" -> Json.arr("path".asJson, "content".asJson)
@@ -248,6 +258,8 @@ object AskWriteTool extends Tool:
                 )
               )
             )
+          case Some(binding) if binding.device.nonEmpty =>
+            IO.pure(Left(ToolError("Remote inline diff review is disabled: use device-aware Write on the source file; no local copy was changed.")))
           case Some(binding) =>
             AskEditReviews.applyChange(sid, binding, path, "ask_write", _ => Right(content)).flatMap {
               case Left(why) => IO.pure(Left(ToolError(why)))
