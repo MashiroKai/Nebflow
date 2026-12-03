@@ -19,7 +19,7 @@ for (const [file, patterns] of [
 // 头部前置 .takeover-* 块（base 497c51e56 已含），.explorer-header 10 → 40 行；
 // 声明值逐字未变（padding 同值），按闸纪律人工核值后重钉行号。
 const baseline = [
-  { file: 'split.css', line: 40, selector: '.explorer-header', prop: 'padding', value: 'var(--ds-space-block-y) 14px var(--ds-space-1)', reason: '文件树标题旧水平间距，待作者决定是否统一' },
+  { file: 'split.css', line: 133, selector: '.explorer-header', prop: 'padding', value: 'var(--ds-space-block-y) 14px var(--ds-space-1)', reason: '文件树标题旧水平间距，待作者决定是否统一' },
 ];
 const seen = new Set();
 const dir = join(web, 'css');
@@ -52,9 +52,9 @@ for (const [index, b] of baseline.entries()) if (!seen.has(index)) errors.push(`
 // 文件树搜索内联造型为已知旧账：逐行精确定位，改变或移动都需要重新裁定。
 const explorerLines = read('js/explorer.js').split('\n');
 for (const [line, value] of [
-  [1064, "  input.setAttribute('style', 'flex:1 1 auto;min-width:0;padding:var(--ds-space-1) var(--ds-space-2);border-radius:var(--ds-radius-input);'"],
-  [1065, "    + 'border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);'"],
-  [1066, "    + 'color:inherit;font:var(--ds-fs-hint)/1.4 inherit;');"],
+  [1076, "  input.setAttribute('style', 'flex:1 1 auto;min-width:0;padding:var(--ds-space-1) var(--ds-space-2);border-radius:var(--ds-radius-input);'"],
+  [1077, "    + 'border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);'"],
+  [1078, "    + 'color:inherit;font:var(--ds-fs-hint)/1.4 inherit;');"],
 ]) if (explorerLines[line - 1] !== value) errors.push(`js/explorer.js:${line}: 文件树搜索旧账发生改动或移动`);
 // 已知装配点不得注入顶部内联造型；不声称可静态证明任意跨模块 DOM 写入。
 for (const [file, start, end] of [

@@ -262,6 +262,7 @@
   position: absolute;
   top: 1px; right: 1px;
   width: 7px; height: 7px;
+  overflow-y: auto;
   border-radius: 50%;
   background: var(--color-primary);
 }
@@ -1737,7 +1738,7 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 .nf-watch-bridge {
   cursor: pointer;
   border: var(--ds-border-width) solid rgb(var(--sapphire) / 0.4);
-  border-radius: var(--ds-radius-badge);
+  border-radius: var(--ds-radius-chip);
   background: rgb(var(--sapphire) / 0.12);
   color: rgb(var(--sapphire) / 0.95);
   padding: var(--ds-space-1) var(--ds-space-1h);
@@ -3034,7 +3035,6 @@ html[data-theme="light"] {
 }
 .option-opts .option-media-card .option-media-select,
 .ask-card .opt-row .option-media-card .option-media-select {
-  border-top: none;
   padding: var(--ds-space-1) var(--ds-space-1h);
   width: 100%;
 }
@@ -3844,6 +3844,16 @@ body:not(.mobile-layer) .option-preview-media {
 }
 .notif-item.dismissing {
   animation: notifSlideOut 0.25s ease forwards;
+}
+/* item 24：顶部通知胶囊对齐 canvasNotify.css .cnx-pill 令牌（单源收编至 chat.css） */
+body.mobile-layer #notification-banner .notif-item {
+  min-height: 34px;
+  padding: calc(var(--ds-space-1) + 2px) var(--ds-space-inline-x)
+           calc(var(--ds-space-1) + 2px) var(--ds-space-3);
+  gap: var(--ds-space-2);
+  border-radius: var(--cv-radius-pill, 999px);
+  color: var(--color-frame-text);
+  box-shadow: var(--cv-shadow);
 }
 @keyframes notifSlideOut {
   from { opacity: 1; transform: translateY(0); }
@@ -6082,12 +6092,12 @@ body:not(.mobile-layer) .option-preview-media {
 
 .file-card.takeover-card { width: 320px; }
 .file-card.takeover-card .fc-meta { flex: 1 1 0; }
-.file-card.takeover-card .fc-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-card.takeover-card .fc-sub { white-space: normal; overflow-wrap: anywhere; }
 .takeover-open-btn {
   margin-left: auto;
   flex-shrink: 0;
   min-height: 28px;
-  padding: 0 var(--ds-space-2h, 10px);
+  padding: 0 var(--ds-space-inline-x);
   border-radius: var(--ds-radius-pill);
   border: 1px solid rgb(var(--sapphire) / 0.32);
   background: rgb(var(--sapphire) / 0.12);
@@ -6096,6 +6106,7 @@ body:not(.mobile-layer) .option-preview-media {
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+  box-shadow: var(--btn-shadow);
   transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
 }
 @media (hover: hover) {
@@ -6959,9 +6970,8 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
 .msg-token-chip-text {
   display: inline-block;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .msg-token-chip:hover {
   border-color: var(--glass-etched-border-focus, rgba(91, 127, 191, 0.3));

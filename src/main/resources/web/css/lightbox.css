@@ -258,6 +258,7 @@ body.mobile-layer .nf-lightbox .nf-lightbox-close { display: flex; }
   z-index: 3;
   width: 40px;
   height: 40px;
+  overflow-y: auto;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -332,6 +333,7 @@ body.mobile-layer .nf-lightbox-nav { display: none; }
   z-index: 3;
   width: 30px;
   height: 30px;
+  overflow-y: auto;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -353,7 +355,7 @@ body.mobile-layer .nf-lightbox-nav { display: none; }
 }
 .nf-lightbox-fav.is-on {
   opacity: 1;
-  color: var(--ds-fav-star, #f5b942);
+  color: var(--ds-fav-star);
 }
 .nf-lightbox-fav.is-on svg {
   fill: currentColor;
