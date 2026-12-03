@@ -48,7 +48,9 @@
   flex-direction: column;
   height: auto;
   width: 100%;
-  border-radius: var(--ds-radius-none);
+  /* 大卡档圆角（focus-ring-runtime P-6：322px 宽画框面低于 6px 标准档 ⇒ 红）。
+     外观与裁切前一致 —— 壳与外层 .tfl-card 同盒，卡圆角本就把它裁出同形。 */
+  border-radius: var(--ds-radius-2xl);
   background: var(--ds-surface-sunken);
   color: var(--color-text);
   position: relative;
