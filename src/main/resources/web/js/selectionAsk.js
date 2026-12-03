@@ -26,7 +26,7 @@
 // ⚠ 主会话 /ask 帧**没有请求号**（无 requestId 相关键），所以同一会话同时只允许
 // 一个提问在飞——这就是 ① 里那条守卫的唯一真实理由（且给了可执行出路）。
 
-import state from './state.js';
+import state, { uiBridge } from './state.js';
 import { sendWs } from './ws.js';
 import { getLocale } from './i18n.js';
 import { createAskPanel } from './askPanel.js';
@@ -331,15 +331,7 @@ function unpushMessages() {
 function syncPanelHeights(panel, maxH) {
   const cap = Math.max(140, Math.round(maxH));
   panel.style.maxHeight = cap + 'px';
-  const input = panel.querySelector('.ask-input');
-  const stateLine = panel.querySelector('.ask-state-line');
-  const addr = panel.querySelector('.ask-addr');
-  const cs = getComputedStyle(panel);
-  const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
-  const chromeH = (input ? input.offsetHeight : 48)
-    + (stateLine && !stateLine.hidden ? stateLine.offsetHeight : 0)
-    + (addr && !addr.hidden ? addr.offsetHeight : 0)
-    + padY + 12;
+  const chromeH = uiBridge.measureAskPanelChromeHeight ? uiBridge.measureAskPanelChromeHeight(panel) : 60;
   const colMax = Math.max(72, cap - chromeH);
   panel.style.setProperty('--ask-col-maxh', colMax + 'px');
 }
@@ -810,10 +802,10 @@ function placeAnchor(span) {
   // （#input-bar）与覆盖段气泡都不得被这枚钮盖住（「气泡不许遮住输入框」+ M2 非相交
   // 判据）；避让是**尽力**口径，候选全不合法时退回期望位，绝不外溢。
   const bar = document.getElementById('input-bar');
-  const mobileDock = document.getElementById('mobile-dock');
+  const mobileDockRect = uiBridge.getMobileDockRect ? uiBridge.getMobileDockRect() : null;
   const avoid = [
     ...(bar ? [bar.getBoundingClientRect()] : []),
-    ...(mobileDock ? [mobileDock.getBoundingClientRect()] : []),
+    ...(mobileDockRect ? [mobileDockRect] : []),
     br,
     er,
   ];

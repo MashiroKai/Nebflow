@@ -2,6 +2,7 @@
 
 import { todoStore } from './todoStore.js';
 import { toggleHTML } from './toggle.js';
+import { setHtmlTree } from './dom.js';
 
 const ICON_SEND = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>`;
 const ICON_TRASH = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`;
@@ -265,7 +266,7 @@ export function mountTodoV2Panel(container, { isMobile = false, onBack = null } 
       ? `<button type="button" class="v2-fab" data-v2="todo-fab" aria-label="新建待办">+</button>`
       : '';
 
-    container.innerHTML = `
+    setHtmlTree(container, `
       <div class="v2-shell">
         <div class="v2-header">
           <div class="v2-title-row">
@@ -285,7 +286,7 @@ export function mountTodoV2Panel(container, { isMobile = false, onBack = null } 
         </div>
         ${fabHtml}
       </div>
-    `;
+    `);
 
     if (activeId) {
       const nextFocus = container.querySelector(`#${activeId}`);

@@ -2,6 +2,7 @@
 // All DOM manipulation for messages, bubbles, tool cards, option boxes, and status.
 
 import state, { AGENT_PALETTE } from './state.js';
+import { EVENTS } from './events.js';
 import { renderTakeoverCards } from './viewers/browserTakeover.js';
 import { mainBubbleClass } from './chatUi.js';
 // 消息条目统一批 2026-11-18：气泡节点装配基座单点（chatItem.js）。
@@ -250,7 +251,7 @@ const VoicePlayer = {
         const audio = new Audio(url);
         this._current = { audio, url, element, resolve };
         if (element) element.classList.add('playing');
-        window.dispatchEvent(new CustomEvent('voiceplayer:start', { detail: { text } }));
+        window.dispatchEvent(new CustomEvent(EVENTS.VOICEPLAYER_START, { detail: { text } }));
         started = true;
         audio.onended = () => resolve('done');
         audio.onerror = () => resolve('done');
@@ -262,7 +263,7 @@ const VoicePlayer = {
     } finally {
       if (element) element.classList.remove('playing');
       this._current = null;
-      if (started) window.dispatchEvent(new CustomEvent('voiceplayer:end'));
+      if (started) window.dispatchEvent(new CustomEvent(EVENTS.VOICEPLAYER_END));
     }
   },
 
@@ -423,7 +424,7 @@ export function refreshSendButtonState() {
 
 export function setBusy(sessionId) {
   if (sessionId) state.busySessionIds.add(sessionId);
-  window.dispatchEvent(new CustomEvent('session-busy', { detail: { sessionId, busy: true } }));
+  window.dispatchEvent(new CustomEvent(EVENTS.SESSION_BUSY, { detail: { sessionId, busy: true } }));
   if (activeView && activeView.sessionId === sessionId) {
     // 输入行为包批（2026-11-02 作者令「文字输入框的逻辑做成一个包」）：按钮
     // chrome 互换收进包实现 applyTurnChrome（与 canvas ask .ask-stop 同一状态机
@@ -437,7 +438,7 @@ export function clearBusy(sessionId) {
   // freezetimeout B2: 终态（done/error/interrupted/timeout/…）或真死收口时，把「仍在
   // 处理」呈现行一并收掉——本函数是全部终态路径的必经点，所以挂在这里而不是各调用点。
   removeStillProcessingNotice(sessionId);
-  window.dispatchEvent(new CustomEvent('session-busy', { detail: { sessionId, busy: false } }));
+  window.dispatchEvent(new CustomEvent(EVENTS.SESSION_BUSY, { detail: { sessionId, busy: false } }));
   if (activeView && activeView.sessionId === sessionId) {
     const { input } = activeView.dom;
     // 输入行为包批：按钮 chrome 互换收进包实现（搬位律同 setBusy）。
@@ -1008,7 +1009,7 @@ export function finishAi(durationMs, model) {
       if (!voiceModeOn) VoicePlayer.enqueue(el.textContent, el);
     });
     if (voiceModeOn) {
-      window.dispatchEvent(new CustomEvent('aireply', {
+      window.dispatchEvent(new CustomEvent(EVENTS.AI_REPLY, {
         detail: { sessionId: activeView.sessionId, text: bubble.innerText },
       }));
     }
@@ -3736,7 +3737,7 @@ export function renderAskUser(items, askSessionId, agentName, requestId, source,
       // resolution source on this path.
       removePendingAsk(requestId);
       broadcastAskState(targetSid, requestId);
-      window.dispatchEvent(new CustomEvent('session-attention', { detail: { sessionId: targetSid, attention: false } }));
+      window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, { detail: { sessionId: targetSid, attention: false } }));
     }, t('chat.confirm'), () => {
       // askucancel 批位2（2026-10-08）：卡上「取消」改走 hub 取消原语（askUserCancel
       // 帧 → CancelRequest：kind 闸 + 发起方终结通知 + 幂等裁决 + Cancelled 时
@@ -3758,7 +3759,7 @@ export function renderAskUser(items, askSessionId, agentName, requestId, source,
       }
       removePendingAsk(requestId);
       broadcastAskState(targetSid, requestId);
-      window.dispatchEvent(new CustomEvent('session-attention', { detail: { sessionId: targetSid, attention: false } }));
+      window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, { detail: { sessionId: targetSid, attention: false } }));
     }, targetSid, requestId);
     // 附件行（顶层 `attachments`，整次提问层）：插位 = 卡内 `.option-btn-row` 之前，
     // 仍在「整次提问」语义层。🔴 不新增前端模块 / 不新增 CSS；`.`option-q` 与其后
@@ -3871,7 +3872,7 @@ export function closeAskUserCard(sessionId, requestId, note) {
       broadcastAskState(sessionId, requestId);
     }
     if (!chat.querySelector('.option-box:not(:has(.option-answer))')) {
-      window.dispatchEvent(new CustomEvent('session-attention', { detail: { sessionId, attention: false } }));
+      window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, { detail: { sessionId, attention: false } }));
     }
     return true;
   }
@@ -4231,7 +4232,7 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     if (requestId && isAskCertainlyClosed(requestId)) {
       closeAskUserCard(targetSid, requestId, t('askUser.timeoutClosed'));
       window.__showToast?.(t('askUser.timeoutClosed'), 'error');
-      window.dispatchEvent(new CustomEvent('session-attention', { detail: { sessionId: targetSid, attention: false } }));
+      window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, { detail: { sessionId: targetSid, attention: false } }));
       return;
     }
     // approved only on Allow or the upgrade option (Other/custom text stays
@@ -4260,14 +4261,14 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     state.answeredPermissions.add(targetSid);
     // Remove the permission prompt row from DOM immediately after answering
     row.remove();
-    window.dispatchEvent(new CustomEvent('session-attention', { detail: { sessionId: targetSid, attention: false } }));
+    window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, { detail: { sessionId: targetSid, attention: false } }));
   }, t('chat.confirm'), () => {
     // permcard 批（2026-12-01，#3619）：拒绝腿同一点击闸——超时/撤回的死卡点了拒绝
     // 同样不发帧、不摘行，锁卡 + 明确反馈。
     if (requestId && isAskCertainlyClosed(requestId)) {
       closeAskUserCard(targetSid, requestId, t('askUser.timeoutClosed'));
       window.__showToast?.(t('askUser.timeoutClosed'), 'error');
-      window.dispatchEvent(new CustomEvent('session-attention', { detail: { sessionId: targetSid, attention: false } }));
+      window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, { detail: { sessionId: targetSid, attention: false } }));
       return;
     }
     if (state.ws && state.ws.readyState === WebSocket.OPEN) {
@@ -4277,7 +4278,7 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     state.answeredPermissions.add(targetSid);
     // Remove the permission prompt row from DOM immediately after denying
     row.remove();
-    window.dispatchEvent(new CustomEvent('session-attention', { detail: { sessionId: targetSid, attention: false } }));
+    window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, { detail: { sessionId: targetSid, attention: false } }));
   }, undefined, requestId);
   // 事实块插到原卡内容流的最前面（问句之前）：完整调用信息 → 作用域一行 → 判定出处，
   // 再往下才是「允许 Bash？」与选项 —— 先看清事实，再作答。

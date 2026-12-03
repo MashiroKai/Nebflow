@@ -8,6 +8,7 @@
 //    每次点击按 MD_EXPAND_STEP_CHARS 分批展开，避免主线程长任务。
 
 import { renderMarkdownWithMath } from './utils.js';
+import { setHtmlTree } from './dom.js';
 
 export const DEFAULT_ROW_HEIGHT = 72;
 export const WINDOW_OVERSCAN_PX = 420;
@@ -84,7 +85,7 @@ export function attachMarkdownExpandButtons(stage, msgs, truncatedMap) {
       const slice = hasMore ? fullText.slice(0, shownChars) + '\n\n…' : fullText;
       const target = bubble.querySelector('.markdown-body, .md-content') || bubble;
       try {
-        target.innerHTML = renderMarkdownWithMath(slice, true);
+        setHtmlTree(target, renderMarkdownWithMath(slice, true));
       } catch (_) {
         target.textContent = slice;
       }

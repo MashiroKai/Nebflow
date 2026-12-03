@@ -49,7 +49,7 @@
 //     clipboard image into a chat attachment — capturing the paste that lands
 //     inside the Canvas preempts it (capture runs before the bubble listener).
 
-import state from './state.js';
+import state, { uiBridge } from './state.js';
 import { sendWs, onMessage } from './ws.js';
 import { t } from './i18n.js';
 
@@ -519,7 +519,7 @@ export function initCanvasDrop(contentEl, resolvePane, tabBarEl) {
   };
   const overCanvas = (e) => overRect(contentEl, e);
   const overTabBar = (e) => overRect(tabBarEl, e);
-  const inAskOverlay = (e) => e.target instanceof Element && !!e.target.closest('.ask-dock, .note-dock, .selection-dock, .ask-fab, .note-fab');
+  const inAskOverlay = (e) => !!uiBridge.isInsideAskDock?.(e.target, true) || (e.target instanceof Element && !!e.target.closest('.selection-dock'));
   /** Innermost pane under the cursor, falling back to the active tab's pane. */
   const paneAt = (e) => {
     const hit = e.target instanceof Element ? e.target.closest('.canvas-tab-pane') : null;

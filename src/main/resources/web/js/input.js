@@ -1,7 +1,7 @@
 // input.js — Input handling module for Stand
 // All send logic, keyboard/input events, slash commands, attachments, drag/drop, voice.
 
-import state from './state.js';
+import state, { uiBridge } from './state.js';
 import { key } from './branding.js';
 import { activeView, setActiveView, chatViews, findViewBySessionId } from './chatView.js';
 import { sendWs, onReconnect, onMessage } from './ws.js';
@@ -1976,7 +1976,7 @@ export function initInput(view) {
   if (view.id === 'primary') {
     document.addEventListener('paste', (e) => {
       if (e.defaultPrevented) return;
-      if (e.target instanceof Element && e.target.closest('.ask-dock, .selection-dock, .note-dock, [data-ask-panel], .ask-answer-attach')) return;
+      if (uiBridge.isInsideAskDock?.(e.target) || (e.target instanceof Element && e.target.closest('.selection-dock, [data-ask-panel], .ask-answer-attach'))) return;
       // A conversation shown in the main area leaves this composer hidden and inert: a paste is not meant for it, and
       // an attachment added to it would ride the next Agent message unseen.
       if (view.dom.inputBar && view.dom.inputBar.closest('[inert]')) return;

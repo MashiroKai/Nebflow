@@ -17,6 +17,7 @@ import { escapeHtml } from '../utils.js';
 import { itemTypeForFileName } from '../fileViewers.js';
 import { fileIconStyle, extOf, hydrateMedia, clearMediaFailure } from '../popArtifacts.js';
 import { CLOSE_X_SVG } from '../reference.js';
+import { setHtmlTree } from '../dom.js';
 
 /** ✕ 删除圆盘（`.att-remove`）：附件条与引用 chip 同一枚角标（input.css 单块）。
  *  图形 = 几何对称 SVG ✕（修正②，作者 2026-09-19 04:22）—— 形心 == 圆盘中心。
@@ -27,7 +28,7 @@ import { CLOSE_X_SVG } from '../reference.js';
 export function attachmentRemoveButton(onRemove, label) {
   const rm = document.createElement('div');
   rm.className = 'att-remove';
-  rm.innerHTML = CLOSE_X_SVG;
+  setHtmlTree(rm, CLOSE_X_SVG);
   rm.setAttribute('role', 'button');
   const text = label || t('common.remove');
   rm.setAttribute('aria-label', text);
@@ -124,9 +125,9 @@ export function renderAttachmentFace(att, opts) {
     root.className = withClass('att-file');
     const iconSpec = fileIconStyle(extOf(nameText));
     root.title = nameText;
-    root.innerHTML = '<svg class="att-file-glyph" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>'
+    setHtmlTree(root, '<svg class="att-file-glyph" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>'
       + '<span class="att-file-icon fc-icon ' + iconSpec.cls + '" aria-hidden="true">' + escapeHtml(iconSpec.label) + '</span>'
-      + '<span class="att-file-name">' + escapeHtml(nameText) + '</span>';
+      + '<span class="att-file-name">' + escapeHtml(nameText) + '</span>');
   }
   if (o.onClick) {
     root.classList.add('is-clickable');

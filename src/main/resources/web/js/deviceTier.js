@@ -7,11 +7,14 @@
 //   - remote-lite       : 远程来源且未授权（重数据功能在侧边栏/面板/快捷键一律不显示按钮、不留任何入口，但保留聊天记录检索入口）
 
 import { isLocalOriginHost, queryLocalNetworkPermissionState } from './localAssetReuse.js';
+import { EVENTS, emit } from './events.js';
 
 const MOBILE_MQ = '(max-width: 768px)';
 const TIER_CLASSES = ['nf-tier-local', 'nf-tier-remote-stand', 'nf-tier-remote-lite', 'nf-tier-mobile'];
 export const HIDDEN_FEATURE_BUTTON_IDS = ['files-btn', 'projects-btn', 'agents-btn', 'usage-btn'];
 const HIDDEN_PANEL_IDS = ['explorer-section', 'panel-sessions'];
+const SIDEBAR_CONTROL_IDS = ['sidebar', 'sidebar-toggle'];
+const SEARCH_BUTTON_ID = 'search-btn';
 
 /** @type {'local'|'remote-with-stand'|'remote-lite'|'mobile'} */
 let currentTier = 'local';
@@ -77,8 +80,9 @@ export function applyDeviceTierDom() {
   // remote-lite 桌面端：左侧文件/会话栏内容全隐后整栏不渲染，对话区占满；
   // mobile 本来就没有这一栏（由 mobileLayer.css 隐藏），不受影响；回到完整档位时恢复。
   const hideSidebarInRemoteLite = currentTier === 'remote-lite';
-  setElementHidden(document.getElementById('sidebar'), hideSidebarInRemoteLite);
-  setElementHidden(document.getElementById('sidebar-toggle'), hideSidebarInRemoteLite);
+  for (const id of SIDEBAR_CONTROL_IDS) {
+    setElementHidden(document.getElementById(id), hideSidebarInRemoteLite);
+  }
 
   // 若当前激活面板是被隐藏的文件面板（#panel-sessions），切回消息面板避免空侧栏
   if (hideHeavyFeatures) {
@@ -101,7 +105,7 @@ export function applyDeviceTierDom() {
   const searchAllowed = canUseChatSearch();
   root.classList.toggle('nf-hide-chat-search', !searchAllowed);
 
-  const searchBtn = document.getElementById('search-btn');
+  const searchBtn = document.getElementById(SEARCH_BUTTON_ID);
   setElementHidden(searchBtn, !searchAllowed);
   if (typeof document.querySelectorAll === 'function') {
     document.querySelectorAll('[data-chrome="search"]').forEach((el) => {
@@ -117,9 +121,10 @@ export function applyDeviceTierDom() {
     hideHeavyFeatures,
   };
 
-  window.dispatchEvent(new CustomEvent('nf:device-tier-changed', {
-    detail: { tier: currentTier, canUseChatSearch: searchAllowed },
-  }));
+  emit(window, EVENTS.NF_DEVICE_TIER_CHANGED, {
+    tier: currentTier,
+    canUseChatSearch: searchAllowed,
+  });
 }
 
 async function syncLnaPermissionState() {

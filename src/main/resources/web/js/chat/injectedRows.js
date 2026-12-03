@@ -23,6 +23,7 @@ import { attachQuoteMenu, nextChatMsgId } from '../msgQuote.js';
 import { formatFooterTime } from '../timeFormat.js';
 import { buildFileCard } from '../popArtifacts.js';
 import { viewerControlIcon } from '../viewers/shared.js';
+import { setHtmlTree } from '../dom.js';
 // 来源链批（作者令 2026-11-01 19:23）：完工卡归属链上层段读数（bgSourceChain
 // 单点——收件 delegate 的批次短名；解析不到 = ''，卡面零变化）。
 import { chainNameOf } from '../bgSourceChain.js';
@@ -388,7 +389,7 @@ function buildScheduleCardRow(row, text, timestamp, deferFn, schedule) {
   const body = document.createElement('div');
   body.className = 'schedule-card-body';
   if (deferFn) deferFn(body, displayText);
-  else body.innerHTML = renderMarkdownWithMath(displayText, false);
+  else setHtmlTree(body, renderMarkdownWithMath(displayText, false));
   bubble.appendChild(body);
 
   const refPath = typeof meta.referencePath === 'string' ? meta.referencePath.trim() : '';
@@ -564,7 +565,7 @@ export function buildInjectedRow(text, source, timestamp, eventType, sender, sou
     content.appendChild(buildTaskRefLine(retMsg));
   } else {
     if (deferFn) deferFn(content, trimmed);
-    else content.innerHTML = renderMarkdownWithMath(trimmed, false);
+    else setHtmlTree(content, renderMarkdownWithMath(trimmed, false));
   }
 
   // Default-collapsed (2026-08-23 ruling): blue injected bubbles show only the
@@ -932,7 +933,7 @@ function buildTakeoverPopCard(initialParams) {
   if (icon) {
     icon.classList.remove('html');
     icon.classList.add('code');
-    icon.innerHTML = viewerControlIcon('globe');
+    setHtmlTree(icon, viewerControlIcon('globe'));
   }
   const nameEl = card.querySelector('.fc-name');
   const sub = card.querySelector('.fc-sub');

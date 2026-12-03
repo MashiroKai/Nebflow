@@ -47,6 +47,25 @@ export const EVENTS = Object.freeze({
   // .task_collapsed），登记它是为了让折叠态通道只有一处拼写来源 —— 将来若升级成
   // 事件，收发两端不必再改名字。
   NEBFLOW_TASK_COLLAPSED: 'nebflow-task-collapsed',
+  BOT_LIST_CHANGED: 'bot-list-changed',
+  BOT_RETURN_MAIN: 'bot-return-main',
+  BOT_TEMP_SESSION_CREATED: 'bot-temp-session-created',
+  NEBFLOW_ROOT_NAME_CHANGE: 'nebflow-root-name-change',
+  NF_DEVICE_TIER_CHANGED: 'nf:device-tier-changed',
+  BOT_CACHE_UPDATED: 'bot-cache-updated',
+  FM_REMARK_CHANGED: 'fm-remark-changed',
+  VOICEPLAYER_START: 'voiceplayer:start',
+  VOICEPLAYER_END: 'voiceplayer:end',
+  SESSION_BUSY: 'session-busy',
+  AI_REPLY: 'aireply',
+  CANVAS_TAB_CLOSED: 'canvas-tab-closed',
+  NF_CANVAS_OPEN_INTENT: 'nf:canvas-open-intent',
+  CANVAS_TAB_ACTIVATED: 'canvas-tab-activated',
+  CANVAS_TAB_SWITCHED: 'canvas-tab-switched',
+  NF_JUMP_ANCHOR: 'nf-jump-anchor',
+  CANVAS_TAB_META_UPDATED: 'canvas-tab-meta-updated',
+  CANVAS_INDEPENDENT_CHANGED: 'canvas-independent-changed',
+  CANVAS_TAB_RESTORE: 'canvas-tab-restore',
 });
 
 /** 常量名 → 事件名的查表别名（供 emit 解析；类型收窄到可索引形态）。 */

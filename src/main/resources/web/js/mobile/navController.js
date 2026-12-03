@@ -85,6 +85,7 @@ import { avatarImgNode } from '../avatarRender.js';
 // —— 与 composer footer 引用键 / 气泡引用牌同一枚（quoteLogo.js 是叶子方向：只 import
 // i18n.js / fileIcon.js，对本模块零回边 ⇒ scripts/check-circular.mjs 不新增环）。
 import { quoteEntryIconNode } from '../quoteLogo.js';
+import { uiBridge } from '../state.js';
 
 /**
  * 底 dock 五栏（作者 2026-10-29 令逐字顺序；顺序钉死 = spec 断言面）。
@@ -3050,3 +3051,23 @@ export function activateNav() {
     delete (/** @type {any} */ (window)).__nfDeckProbe;
   };
 }
+
+/**
+ * 触发移动端底栏中心对话键回到主对话视图。
+ * @returns {void}
+ */
+export function focusMobileChatDock() {
+  const chatBtn = dockKeys.get('chat');
+  if (chatBtn instanceof HTMLElement) chatBtn.click();
+}
+
+/**
+ * 读取移动端底栏的边界矩形（供外部避让计算，不暴露 DOM 节点）。
+ * @returns {DOMRect|null}
+ */
+export function getMobileDockRect() {
+  const el = dockEl || document.getElementById('mobile-dock');
+  return el ? el.getBoundingClientRect() : null;
+}
+uiBridge.focusMobileChatDock = focusMobileChatDock;
+uiBridge.getMobileDockRect = getMobileDockRect;

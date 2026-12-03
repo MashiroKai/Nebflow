@@ -4,6 +4,18 @@
 import { key } from '../branding.js';
 import { t } from '../i18n.js';
 import { mintTickets, nfFilePathsIn, injectTickets, decodePathParam } from '../nfTicket.js';
+
+/** @type {(() => HTMLElement|null)|null} */
+let canvasPanelGetter = null;
+
+/**
+ * 注册画布面板根节点读取器（由 canvas.js 注入，避免 viewers/shared.js 反向依赖 canvas.js）。
+ * @param {() => HTMLElement|null} getter
+ * @returns {void}
+ */
+export function registerCanvasPanelGetter(getter) {
+  canvasPanelGetter = getter;
+}
 // noteAuthRejected 随 wiki-graph 圆钮（addGraphToggle）批④一并退役——本件无
 // 其余 401/403 REST 直调面（2026-10-31 Canvas 改造批）。
 export function getToken() {
@@ -1096,7 +1108,7 @@ export function observeCanvasSafeArea(pane, onChange) {
   moPane.observe(pane, { attributes: true, attributeFilter: ['style', 'class', 'data-diff-mode'] });
   const moBody = new MutationObserver(schedule);
   moBody.observe(document.body, { attributes: true, attributeFilter: ['class'] });
-  const panel = document.getElementById('canvas-panel');
+  const panel = typeof canvasPanelGetter === 'function' ? canvasPanelGetter() : null;
   let moPanel = null;
   if (panel) {
     moPanel = new MutationObserver(schedule);

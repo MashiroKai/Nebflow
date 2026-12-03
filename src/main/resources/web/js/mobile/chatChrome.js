@@ -52,6 +52,8 @@ import { logEvent } from './navEvents.js';
 import { paintSlot } from '../agentProfile.js';
 import { brand } from '../brand.js';
 import { canUseChatSearch } from '../deviceTier.js';
+import { EVENTS, emit } from '../events.js';
+import { uiBridge } from '../state.js';
 
 /** @type {HTMLButtonElement|null} */
 let taskBtn = null;
@@ -288,7 +290,7 @@ export function activateChatChrome() {
   mobileReturnBtn.appendChild(returnLabel);
   mobileReturnBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    window.dispatchEvent(new CustomEvent('bot-return-main'));
+    emit(window, EVENTS.BOT_RETURN_MAIN);
   });
 
   // 双键同层（恢复：作者令 2026-11-05 09:28 —— 左任务 / 右搜索）。
@@ -347,3 +349,13 @@ export function activateChatChrome() {
     }
   };
 }
+
+/**
+ * 同步移动端悬浮任务按钮可见性（bot/temp 会话隐藏任务钮）。
+ * @param {boolean} hidden
+ * @returns {void}
+ */
+export function setMobileChromeTaskHidden(hidden) {
+  if (taskBtn) taskBtn.hidden = Boolean(hidden);
+}
+uiBridge.setMobileChromeTaskHidden = setMobileChromeTaskHidden;

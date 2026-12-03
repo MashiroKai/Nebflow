@@ -22,7 +22,7 @@
 // 会话问答路径已摘除：diff 审阅不再进 askDock 气泡列（本批把 canvas-ask-
 // restricted-edit ③ 的 diff 卡整体退役）；askDock 仅把 askEdit* 帧路由到本模块。
 
-import { activeCanvasEntry, closeTab, getTabPane, openTab, markTabUnread, refreshFileTabByPath } from './canvas.js';
+import { activeCanvasEntry, closeTab, getCanvasPanel, getTabPane, openTab, markTabUnread, refreshFileTabByPath } from './canvas.js';
 import { sendWs } from './ws.js';
 import { h } from './dom.js';
 import { key } from './branding.js';
@@ -81,7 +81,7 @@ export const __nfDiffTest = { holdOnResolve: false };
  *  absolute 座）；手机层 = body（#canvas-panel 手机层恒不可见 —— mobileLayer.css
  *  「bottom sheet 悬浮卡整族退役」档，.ask-fab 手机档同为 body 级 fixed）。 */
 function chromeHost() {
-  return isMobileLayer() ? document.body : (document.getElementById('canvas-panel') || document.body);
+  return isMobileLayer() ? document.body : (getCanvasPanel() || document.body);
 }
 
 /** 层切换（桌面 ↔ 手机）重落座：fab 行钮跟着宿主走（节点搬家不重建）。 */

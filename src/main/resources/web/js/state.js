@@ -441,3 +441,15 @@ export default {
   },
 };
 
+/**
+ * 跨面 UI 桥接槽（由各面模块在初始化时注入，避免静态循环依赖）。
+ * @type {{
+ *   isInsideAskDock?: (target: EventTarget|null, includeFabs?: boolean) => boolean,
+ *   measureAskPanelChromeHeight?: (panel: HTMLElement) => number,
+ *   getMobileDockRect?: () => DOMRect|null,
+ *   focusMobileChatDock?: () => void,
+ *   setMobileChromeTaskHidden?: (hidden: boolean) => void,
+ * }}
+ */
+export const uiBridge = {};
+

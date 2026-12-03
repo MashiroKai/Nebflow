@@ -1,8 +1,11 @@
 import { authHeaders } from './flowHelpers.js';
-import state from './state.js';
+import state, { uiBridge } from './state.js';
 import { sendWs } from './ws.js';
 import { resetChatForActiveSession } from './sidebar.js';
 import { flipAvatarToAgent, restoreAvatarAccountFace } from './activityBar.js';
+import { EVENTS, emit } from './events.js';
+
+let botReturnBound = false;
 
 export const BOT_AVATAR_COLORS = [
   'var(--bot-palette-0)',
@@ -163,7 +166,13 @@ export async function deleteBot(id) {
   return res.json();
 }
 
-export function openCreateBotModal({ onCreated } = {}) {
+/**
+ * 打开新建常驻 Bot 弹窗。
+ * @param {{ onCreated?: (bot?: any) => void }} [opts]
+ * @returns {void}
+ */
+export function openCreateBotModal(opts = {}) {
+  const { onCreated } = opts;
   document.querySelector('.bot-modal-backdrop')?.remove();
 
   let color = BOT_AVATAR_COLORS[0];
@@ -323,7 +332,7 @@ export function openCreateBotModal({ onCreated } = {}) {
     }
   });
   void fetchAvailablePlugins().then((plugins) => {
-    pluginsList.innerHTML = '';
+    pluginsList.replaceChildren();
     if (!plugins.length) {
       const empty = document.createElement('div');
       empty.className = 'bot-plugin-empty';
@@ -405,7 +414,7 @@ export function openCreateBotModal({ onCreated } = {}) {
         modelRef: modelSelect.value.trim() || null,
       });
       close();
-      window.dispatchEvent(new CustomEvent('bot-list-changed', { detail: { bot } }));
+      emit(window, EVENTS.BOT_LIST_CHANGED, { bot });
       if (typeof onCreated === 'function') onCreated(bot);
     } catch (e) {
       errEl.textContent = e?.message || '创建失败，请重试';
@@ -590,8 +599,7 @@ export function syncMainSessionChrome() {
   const mobileReturnBtn = document.getElementById('bot-mobile-return-btn');
   if (mobileReturnBtn) mobileReturnBtn.hidden = !isSpecial;
 
-  const mobileTaskBtn = document.querySelector('#mobile-fab-layer .mh-chrome-btn[data-chrome="tasks"]');
-  if (mobileTaskBtn) mobileTaskBtn.hidden = isSpecial;
+  uiBridge.setMobileChromeTaskHidden?.(isSpecial);
 
   if (!document.body.classList.contains('mobile-layer')) {
     if (isSpecial) {
@@ -604,7 +612,7 @@ export function syncMainSessionChrome() {
   const avatarEl = document.getElementById('bot-header-avatar');
   const agentAvatarBtn = document.getElementById('agent-avatar-btn');
   if (avatarEl) {
-    avatarEl.innerHTML = '';
+    avatarEl.replaceChildren();
     if (kind === 'bot') {
       avatarEl.appendChild(renderBotAvatarSvg(botMatch?.avatar, 24));
       avatarEl.hidden = false;
@@ -636,7 +644,7 @@ export function returnToMainSession() {
   resetChatForActiveSession();
   syncMainSessionChrome();
   queueMicrotask(() => syncMainSessionChrome());
-  window.dispatchEvent(new CustomEvent('nebflow-root-name-change'));
+  emit(window, EVENTS.NEBFLOW_ROOT_NAME_CHANGE);
 }
 
 export function openSessionInMainWindow(sessionMeta) {
@@ -651,7 +659,7 @@ export function openSessionInMainWindow(sessionMeta) {
   syncMainSessionChrome();
   queueMicrotask(() => syncMainSessionChrome());
   if (document.body.classList.contains('mobile-layer')) {
-    document.querySelector('#mobile-dock .dock-key-center')?.click();
+    uiBridge.focusMobileChatDock?.();
   }
   const input = document.getElementById('input');
   if (input && typeof input.focus === 'function') input.focus();
@@ -686,7 +694,7 @@ export async function createTempSession() {
   if (meta && meta.id) {
     openSessionInMainWindow({ ...meta, sessionKind: meta.sessionKind || 'temp' });
     sendWs({ type: 'getSessions' });
-    window.dispatchEvent(new CustomEvent('bot-temp-session-created', { detail: { session: meta } }));
+    emit(window, EVENTS.BOT_TEMP_SESSION_CREATED, { session: meta });
   }
   return meta;
 }
@@ -759,7 +767,7 @@ function mountPanelFab({ panelId, fabKey, label, actionLabel, onAction }) {
   });
 
   document.addEventListener('click', (e) => {
-    if (!menu.hidden && !wrap.contains(e.target)) setOpen(false);
+    if (!menu.hidden && e.target instanceof Node && !wrap.contains(e.target)) setOpen(false);
   });
 
   document.addEventListener('keydown', (e) => {
@@ -776,9 +784,9 @@ export function initBotFabs() {
     returnBtn.dataset.botBound = '1';
     returnBtn.addEventListener('click', () => returnToMainSession());
   }
-  if (!window.__botReturnBound) {
-    window.__botReturnBound = true;
-    window.addEventListener('bot-return-main', () => returnToMainSession());
+  if (!botReturnBound) {
+    botReturnBound = true;
+    window.addEventListener(EVENTS.BOT_RETURN_MAIN, () => returnToMainSession());
   }
 
   mountPanelFab({

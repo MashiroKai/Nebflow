@@ -21,6 +21,7 @@ import { t } from './i18n.js';
 import { isMobileLayer } from './mobile/popSheet.js';
 import { openMediaDirect } from './mediaOpenRoute.js';
 import { extractClipboardFiles } from './input/pasteDrop.js';
+import { uiBridge } from './state.js';
 
 const MAX_FILES = 9;
 const MAX_BYTES = 100 * 1024 * 1024; // 100MB（与后端 MaxAttachmentBytes 同值口径）
@@ -34,7 +35,7 @@ function installPasteListener() {
   pasteListenerInstalled = true;
   document.addEventListener('paste', (e) => {
     if (e.defaultPrevented) return;
-    if (e.target instanceof Element && e.target.closest('.ask-dock, .selection-dock, .note-dock')) return;
+    if (uiBridge.isInsideAskDock?.(e.target) || (e.target instanceof Element && e.target.closest('.selection-dock'))) return;
     if (!liveCards.size) return;
     // 自清：卡已被替换/移除（reclaimAskUserCards / closeAskUserCard 走 DOM 移除，
     // 不逐个调 destroy）⇒ 断连卡就地出册，注册表不随会话时长泄漏。

@@ -22,6 +22,7 @@ import { requestFile, closeFileReadTab, hasPopFileRead, isManagedKey } from './f
 import { hasPinnedWidth } from './colResizer.js';
 import { canonicalFileKey } from './canvasPath.js';
 import { EVENTS } from './events.js';
+import { registerCanvasPanelGetter } from './viewers/shared.js';
 import { key } from './branding.js';
 import { t } from './i18n.js';
 import { makeReference } from './reference.js';
@@ -1462,7 +1463,7 @@ export function openTab(id, title, opts = {}) {
       const oldEntry = tabs.get(oldPreviewId);
       if (oldEntry && (canvasWriter.role() === 'writer' || readerLocalTabs.has(oldPreviewId))) {
         disposeTabEditor(oldEntry);
-        document.dispatchEvent(new CustomEvent('canvas-tab-closed', { detail: { id: oldPreviewId } }));
+        document.dispatchEvent(new CustomEvent(EVENTS.CANVAS_TAB_CLOSED, { detail: { id: oldPreviewId } }));
         oldEntry.paneEl.remove();
         oldEntry.tabEl.remove();
         tabs.delete(oldPreviewId);
@@ -1605,7 +1606,7 @@ function teardownTab(id, opts = {}) {
   entry._flushReadingPosition?.();
   closeFileReadTab(id);
   disposeTabEditor(entry);
-  document.dispatchEvent(new CustomEvent('canvas-tab-closed', { detail: { id } }));
+  document.dispatchEvent(new CustomEvent(EVENTS.CANVAS_TAB_CLOSED, { detail: { id } }));
   entry.paneEl.remove();
   entry.tabEl.remove();
   tabs.delete(id);
@@ -1748,7 +1749,7 @@ function scheduleFileRefresh(entry) {
     import('./ws.js').then(({ sendWs }) => {
       if (!sendWs) { entry._refreshing = false; return; }
       const req = tabReadRequest(entry);
-      window.dispatchEvent(new CustomEvent('explorer-preload-pinned', {
+      window.dispatchEvent(new CustomEvent(EVENTS.EXPLORER_PRELOAD_PINNED, {
         // refresh: true marks the readFile response as a background refresh —
         // openWorkspaceItem must not steal activation for it (and must not
         // reopen the tab if it was closed while the request was in flight).
@@ -1865,7 +1866,7 @@ function refreshFileTab(entry, opts = {}) {
     const req = tabReadRequest(entry);
     // refresh:true ⇒ the response must not steal activation; manual:true ⇒
     // openWorkspaceItem re-renders even without inline content (binary legs).
-    window.dispatchEvent(new CustomEvent('explorer-preload-pinned', {
+    window.dispatchEvent(new CustomEvent(EVENTS.EXPLORER_PRELOAD_PINNED, {
       detail: { path: req.path, pinned: entry.pinned !== false, refresh: true, manual: true },
     }));
     sendWs({ type: 'pop.readFile', path: req.path, device: req.device, sessionId: stateMod?.activeSessionId });
@@ -2071,7 +2072,7 @@ function noteCanvasSurfaceChange(why) {
   if (canvasIntent !== 'user' || applyingLiveTabsFrame || restoringOpen) return;
   try {
     (/** @type {any} */ (window)).__nfPendingCanvasOpen = Date.now();
-    document.dispatchEvent(new CustomEvent('nf:canvas-open-intent', { detail: { why } }));
+    document.dispatchEvent(new CustomEvent(EVENTS.NF_CANVAS_OPEN_INTENT, { detail: { why } }));
   } catch { /* ignore */ }
 }
 
@@ -2102,7 +2103,7 @@ export function setActiveTab(id) {
         || t.paneEl._mdScrollPos !== undefined
         || (/** @type {any} */ (t.paneEl))._nfTxtScrollPos !== undefined
         || (/** @type {any} */ (t.paneEl))._nfReaderScrollPos !== undefined)) {
-      t.paneEl.dispatchEvent(new CustomEvent('canvas-tab-activated'));
+      t.paneEl.dispatchEvent(new CustomEvent(EVENTS.CANVAS_TAB_ACTIVATED));
     }
   });
   // Scroll the activated tab into view — with many tabs the active one can
@@ -2126,7 +2127,7 @@ export function setActiveTab(id) {
   if (activated?.tabEl) {
     activated.tabEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
   }
-  document.dispatchEvent(new CustomEvent('canvas-tab-switched', { detail: { id } }));
+  document.dispatchEvent(new CustomEvent(EVENTS.CANVAS_TAB_SWITCHED, { detail: { id } }));
   if (prevActiveId !== id) persistTabs();
   syncCanvasPanelButtons();
 
@@ -2782,7 +2783,7 @@ export async function openWorkspaceItem(item) {
     const jumpIntent = anchor || stash;
     if (jumpIntent && !item.background) {
       if (entry.type === 'markdown' && entry.paneEl.dataset.sourceMode !== '1') {
-        entry.paneEl.dispatchEvent(new CustomEvent('nf-jump-anchor', { detail: jumpIntent }));
+        entry.paneEl.dispatchEvent(new CustomEvent(EVENTS.NF_JUMP_ANCHOR, { detail: jumpIntent }));
       }
       const pgExisting = jumpIntent.pageStart;
       if (Number.isFinite(pgExisting)) /** @type {any} */ (entry.paneEl)._scrollToPage?.(pgExisting);
@@ -2926,7 +2927,7 @@ export async function openWorkspaceItem(item) {
       // sendFileRestoreRequests 均不发会话闸）：sessionId 仅透传（无会话 ⇒
       // undefined）；WS 未连时 sendWs 自带有界排队、重连补发（ws.js sendWs）。
       if (sendWs) {
-        window.dispatchEvent(new CustomEvent('explorer-preload-pinned', {
+        window.dispatchEvent(new CustomEvent(EVENTS.EXPLORER_PRELOAD_PINNED, {
           detail: { path: absPath, pinned: !!pinned }
         }));
         // 显式重开认领（explicitOpenRequests 注）：本腿全部由用户点击驱动
@@ -2959,7 +2960,7 @@ export async function openWorkspaceItem(item) {
     const oldEntry = tabs.get(oldPreviewId);
     if (oldEntry && (canvasWriter.role() === 'writer' || readerLocalTabs.has(oldPreviewId))) {
       disposeTabEditor(oldEntry);
-      document.dispatchEvent(new CustomEvent('canvas-tab-closed', { detail: { id: oldPreviewId } }));
+      document.dispatchEvent(new CustomEvent(EVENTS.CANVAS_TAB_CLOSED, { detail: { id: oldPreviewId } }));
       oldEntry.paneEl.remove();
       oldEntry.tabEl.remove();
       tabs.delete(oldPreviewId);
@@ -3530,7 +3531,7 @@ export function updateBrowserTabMeta(id, { title, buStatus } = {}) {
   if (!changed) return;
   if (activeTabId === id) renderCanvasHeader();
   else if (ringSyncFn) ringSyncFn();
-  document.dispatchEvent(new CustomEvent('canvas-tab-meta-updated', { detail: { id } }));
+  document.dispatchEvent(new CustomEvent(EVENTS.CANVAS_TAB_META_UPDATED, { detail: { id } }));
 }
 
 /* ── Canvas 改造批②⑤（2026-10-31 作者令「顶栏换代：左叉号右堆叠视角钮」；
@@ -4994,7 +4995,7 @@ function deckCloseOthers(keepId) {
   for (const [id, entry] of [...tabs]) {
     if (id === keepId) continue;
     disposeTabEditor(entry);
-    document.dispatchEvent(new CustomEvent('canvas-tab-closed', { detail: { id } }));
+    document.dispatchEvent(new CustomEvent(EVENTS.CANVAS_TAB_CLOSED, { detail: { id } }));
     entry.paneEl.remove();
     entry.tabEl.remove();
     tabs.delete(id);
@@ -6493,7 +6494,7 @@ function markIndependentUI(id, on, o = {}) {
   }
   syncHeaderActions();                 // 活动卡头钮形跟随（批②三件套 + 角标）
   // 手机卡片头钮形跟随（navController 消费；跨模块薄通知，零轮询）
-  document.dispatchEvent(new CustomEvent('canvas-independent-changed', { detail: { id, on } }));
+  document.dispatchEvent(new CustomEvent(EVENTS.CANVAS_INDEPENDENT_CHANGED, { detail: { id, on } }));
 }
 function cardWindowRm() {
   return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -6781,7 +6782,7 @@ function initCardWindowMode() {
   const path = qs.get('path') || '';
   if (path) {
     setTimeout(() => {
-      window.dispatchEvent(new CustomEvent('workspace-open-item', {
+      window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, {
         detail: { id: 'file:' + path, itemType: '', title: qs.get('title') || '', content: '', absPath: path, pinned: true },
       }));
     }, 0);
@@ -7191,7 +7192,7 @@ function openPanelTab(tab) {
     entry.tabEl.classList.add('preview');
     previewTabs.set(previewKeyOf(entry.type, entry.absPath), entry.id);
   }
-  window.dispatchEvent(new CustomEvent('canvas-tab-restore', {
+  window.dispatchEvent(new CustomEvent(EVENTS.CANVAS_TAB_RESTORE, {
     detail: { id: tab.id, type: tab.type }
   }));
   return entry;
@@ -7260,7 +7261,7 @@ function sendFileRestoreRequests(fileTabs) {
         const isRemote = !!tab.device && !!tab.filePath;
         const reqPath = isRemote ? tab.filePath : tab.absPath;
         // Mark this path as pinned so explorer's fileContent handler picks it up.
-        window.dispatchEvent(new CustomEvent('explorer-preload-pinned', {
+        window.dispatchEvent(new CustomEvent(EVENTS.EXPLORER_PRELOAD_PINNED, {
           detail: { path: reqPath, pinned: tab.pinned !== false }
         }));
         const managed = requestFile('pop.readFile', isRemote ? { device: tab.device } : {}, reqPath, tab.id, (msg) => {
@@ -7595,3 +7596,12 @@ function reorderTabsToArchive(data) {
   // 收敛后 extras 为空 ⇒ 链路有界，不成环。
   if (extra.length > 0) persistTabs();
 }
+
+/**
+ * 返回画布面板根节点（供跨面挂载/观察，不外泄内部选择器）。
+ * @returns {HTMLElement|null}
+ */
+export function getCanvasPanel() {
+  return document.getElementById('canvas-panel');
+}
+registerCanvasPanelGetter(getCanvasPanel);

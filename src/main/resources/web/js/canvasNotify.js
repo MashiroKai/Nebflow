@@ -16,6 +16,7 @@
 // 模块纪律：叶子 —— 只 import utils(statusIcon)；不 import canvas / todoStore。
 
 import { statusIcon } from './utils.js';
+import { setHtmlTree } from './dom.js';
 
 const HOST_ID = 'canvas-notify-host';
 
@@ -250,7 +251,7 @@ function buildPill(rec, opts) {
   const icon = document.createElement('span');
   icon.className = 'cnx-pill-icon';
   icon.setAttribute('aria-hidden', 'true');
-  icon.innerHTML = statusIcon(TONE_ICONS[rec.tone] || TONE_ICONS.info, 15);
+  setHtmlTree(icon, statusIcon(TONE_ICONS[rec.tone] || TONE_ICONS.info, 15));
   const text = document.createElement('div');
   text.className = 'cnx-pill-text';
   const title = document.createElement('span');
