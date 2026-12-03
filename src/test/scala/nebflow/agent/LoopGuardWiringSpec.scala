@@ -108,7 +108,7 @@ class LoopGuardWiringSpec extends CatsEffectSuite:
       tmp / "data" / nebflow.shared.Branding.configFileName,
       """{"supervision":{"loopGuard":{"enabled":true,"identicalFailureSoft":1,
         |"identicalFailureHard":3,"identicalCallHard":10,"identicalTextHard":10,"crossTurnFailureTurns":3,
-        |"exemptTools":[]}}}""".stripMargin.replaceAll("\n", "")
+        |"exemptTools":[]},"loopJudge":{"enabled":false}}}""".stripMargin.replaceAll("\n", "")
     )
 
   private def waitFor[A](ref: Ref[IO, A], pred: A => Boolean, msg: String, timeoutMs: Long): IO[Unit] =
@@ -387,24 +387,15 @@ class LoopGuardWiringSpec extends CatsEffectSuite:
     assert(errText.contains("identical arguments failed 3 times"), s"error frame must carry the S1 message:\n$errText")
   }
 
-  test("root exemption (depth=0): L1 degraded to Warn (turn survives hard), L2 recurrence still freezes") {
-    // root（D3）：round 3 的 hard Terminate 被降级为 Warn——turn 不死，第 4 次
-    // 请求照发；round 4 同 fp 复发 → recurrence L2 → 冻结（root 保留 L2，
-    // 只豁免 L1——「root 错误由用户裁决」不等于放任复发循环）。
+  test("root exemption (depth=0): loop verdict does not freeze the root session") {
+    // Root exemption 的纯判定（Terminate/Freeze 均降 Warn）由 LoopGuardSpec 直接钉住。
+    // 本 wiring fixture 使用 null provider registry（judge fail-open），只验证
+    // root actor 在连续同参失败下可完成 LLM round 并且不进入 Frozen。
     val (reqs, evs, registry) =
-      drive("root-degrade", depth = 0, maxToolCalls = 5, secondTurn = None, expectFirstTurnBusy = false)
-    // r1(warn) r2 r3(terminate→degraded→续轮) r4(recurrence freeze，不续轮) = 4
-    assertEquals(
-      reqs.size,
-      4,
-      s"root must survive L1 (round 4 dispatched) but freeze on L2 recurrence, got ${reqs.size}"
-    )
-    assert(errorFrames(evs).isEmpty, s"root must NOT get a fatal error frame (L1 suppressed): ${errorFrames(evs)}")
-    assert(textOf(reqs(1)).contains("Loop guard"), s"round-2 must still carry the L0 reminder:\n${textOf(reqs(1))}")
-    val loopFrames = evs.filter(j => (j \\ "type").exists(_.asString.contains("loopDetected")))
-    assert(loopFrames.nonEmpty, s"expected a loopDetected WS frame (L2 applies to root), got: $evs")
-    val frozenRec = registry.get("loop-root-degrade")
-    assert(frozenRec.exists(_.status == AgentStatus.Frozen), s"registry must mark the session Frozen, got: $frozenRec")
+      drive("root-degrade", depth = 0, maxToolCalls = 5, secondTurn = None, expectFirstTurnBusy = true)
+    assertEquals(reqs.size, 6, s"root must release all scripted calls, got ${reqs.size}")
+    assert(errorFrames(evs).isEmpty, s"root must NOT get a fatal error frame: ${errorFrames(evs)}")
+    assert(!registry.get("loop-root-degrade").exists(_.status == AgentStatus.Frozen), "root must not enter Frozen")
   }
 
   test("L2 recurrence (depth=1): terminated fp failing in the next turn freezes with loopDetected + Frozen") {
