@@ -8,13 +8,15 @@ Rework the loop guard so a suspected loop no longer directly freezes or terminat
 
 On 2026-12-03 01:09 the root session was frozen by a ghost cross-turn scan (an unrelated successful Pop/Mail batch escalated a warned fingerprint from a previous turn), and no inbound channel could wake it: Feishu user messages were queued silently, ImmediateInput user messages were queued silently, and the freeze TTL was 365 days. The author lost the main session for ~6 hours.
 
-## Author rulings (2026-12-03, verbatim summary)
+## Author rulings (2026-12-03 night; delegated decision under author authorization)
 
-1. A confirmed true loop MAY auto-rewind the looping rounds (recommended, accepted).
-2. When the small model times out or is unavailable, the session is released — never frozen (fail-open).
-3. Loop freezes auto-expire after 30 minutes (configurable).
-4. No separate hotfix merge: all three phases land together in one merge.
-5. Rule-guard LLM assist covers only the three highest-misjudgement guards first.
+The following five defaults were decided by Spider on 2026-12-03 night under the author's authorization. **The author may overturn any of these decisions.**
+
+1. **Q1 = A:** Root may automatically rewind looping rounds only when no irreversible side effect is crossed and the rewind remains within the current user-message boundary; otherwise escalate to a human.
+2. **Q2 = A:** Small-model timeout/unavailability is fail-open for Root (release + strong reminder + cooldown; never freeze the main session); child sessions use deterministic hard thresholds and fail-closed termination.
+3. **Q3 = B:** Loop freeze expires after a configurable 30 minutes by default; a user message from any channel can wake it at any time.
+4. **Q4 = A:** Ship/merge Phase 1 stop-the-bleeding independently before Phases 2 and 3; do not make it wait for later phases.
+5. **Q5 = B:** Phase 3 initially covers only the grey zones in `AgentInstructionWriteGate`, `AskBashGuard`, and `BashTool`.
 
 ## Non-goals
 
