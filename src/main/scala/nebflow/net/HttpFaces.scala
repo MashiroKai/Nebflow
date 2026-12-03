@@ -153,7 +153,8 @@ object HttpFaces:
     @volatile var lastSwitch: String = "-"
     @volatile var streak: Int = 0
     @volatile var proxyStreak: Int = 0
-    @volatile var fallbackUntilMs: Long = 0L
+    @volatile var directCooldownUntilMs: Long = 0L
+    @volatile var proxyCircuitUntilMs: Long = 0L
     @volatile var proxyAvailable: Boolean = false
 
   private val neblinkDirectPolicy = HttpPolicy("neblink-link-client", 15.seconds)
@@ -175,40 +176,61 @@ object HttpFaces:
   private def withTimeout(request: java.net.http.HttpRequest, ms: Long): java.net.http.HttpRequest =
     java.net.http.HttpRequest.newBuilder(request, (k, v) => true).timeout(Duration.ofMillis(ms)).build()
 
+  private[net] type RestTransport =
+    (
+      HttpClient,
+      java.net.http.HttpRequest,
+      java.net.http.HttpResponse.BodyHandler[String]
+    ) => java.net.http.HttpResponse[String]
+
   /** 直连优先、可用时 2s 建连预算；整个 REST 请求共享 10s deadline。 */
   def neblinkRestSend(
     request: java.net.http.HttpRequest,
     handler: java.net.http.HttpResponse.BodyHandler[String],
     totalTimeoutMs: Long,
-    idempotent: Boolean
+    idempotent: Boolean,
+    clockMs: () => Long = () => System.currentTimeMillis(),
+    transport: RestTransport = (client, req, bodyHandler) => client.send(req, bodyHandler),
+    resolver: () => Option[ProxyEndpoint] = () => nebflow.net.ProxyResolver.production().resolve
   ): java.net.http.HttpResponse[String] =
     val stats = statsFor(neblinkDirectPolicy.name)
-    val started = System.nanoTime()
-    val proxyEndpoint = nebflow.net.ProxyResolver.production().resolve
+    val started = clockMs()
+    val proxyEndpoint = resolver()
     val hasProxy = proxyEndpoint.isDefined
     stats.proxyAvailable = hasProxy
-    val inCooldown = stats.fallbackUntilMs > System.currentTimeMillis()
+    val inCooldown = stats.directCooldownUntilMs > clockMs()
+    val proxyCircuitExpired =
+      stats.proxyStreak >= 2 && stats.proxyCircuitUntilMs > 0L && stats.proxyCircuitUntilMs <= clockMs()
+    val probeCooldownExpired = stats.directCooldownUntilMs > 0L && stats.directCooldownUntilMs <= clockMs()
     val directBudget = if hasProxy then 2000L else 15000L
-    def remaining = math.max(1L, totalTimeoutMs - (System.nanoTime() - started) / 1000000L)
-    def run(client: HttpClient, budget: Long) = client.send(withTimeout(request, math.min(remaining, budget)), handler)
+    def elapsedMs = math.max(0L, clockMs() - started)
+    def remaining = math.max(0L, totalTimeoutMs - elapsedMs)
+    def run(client: HttpClient, budget: Long) =
+      val allowed = math.min(remaining, budget)
+      if allowed <= 0 then throw new java.net.http.HttpTimeoutException("NebLink REST total deadline exceeded")
+      transport(client, withTimeout(request, allowed), handler)
     def recordProxyFailure(e: Exception): Unit =
       stats.proxyFailure.incrementAndGet()
       stats.proxyStreak += 1
       if stats.proxyStreak >= 2 then
-        stats.fallbackUntilMs = System.currentTimeMillis() + 300000L
+        stats.proxyCircuitUntilMs = clockMs() + 300000L
         stats.lastSwitch = s"proxy-circuit-open:${e.getClass.getSimpleName}"
       httpFacesLogger.warn(
-        s"[net-layer] channel=neblink-link-client leg=proxy phase=connect error=${e.getClass.getSimpleName} elapsedMs=${(System.nanoTime() - started) / 1000000L} switched=false reason=proxy-failure"
+        s"[net-layer] channel=neblink-link-client leg=proxy phase=connect error=${e.getClass.getSimpleName} elapsedMs=${elapsedMs} switched=false reason=proxy-failure"
       )
-    def runProxy(): java.net.http.HttpResponse[String] =
+    def runProxy(allowProbe: Boolean = false, halfOpenProbe: Boolean = false): java.net.http.HttpResponse[String] =
       if remaining <= 0 then throw new java.net.http.HttpTimeoutException("NebLink REST total deadline exceeded")
-      if stats.proxyStreak >= 2 && stats.fallbackUntilMs > System.currentTimeMillis() then
+      if stats.proxyStreak >= 2 && stats.proxyCircuitUntilMs > clockMs() then
         throw new java.io.IOException("NebLink REST proxy backup circuit open")
+      if stats.proxyStreak >= 2 && stats.proxyCircuitUntilMs <= clockMs() && !allowProbe then
+        throw new java.io.IOException("NebLink REST proxy backup circuit half-open probe pending")
+      if halfOpenProbe then stats.proxyStreak = 1
       try
         val endpoint = proxyEndpoint.getOrElse(throw new java.io.IOException("NebLink REST proxy unavailable"))
         val response = run(httpClient(proxyPolicy(endpoint)), 2000L)
         stats.proxySuccess.incrementAndGet()
         stats.proxyStreak = 0
+        stats.proxyCircuitUntilMs = 0L
         stats.currentLeg = "proxy"
         response
       catch
@@ -220,13 +242,12 @@ object HttpFaces:
         val response = run(httpClient(neblinkDirectPolicy), directBudget)
         stats.directSuccess.incrementAndGet()
         stats.streak = 0
-        if inCooldown then
+        if inCooldown || probeCooldownExpired then
           stats.currentLeg = "direct"
           stats.lastSwitch = "direct-probe-success"
-          stats.fallbackUntilMs = 0L
+          stats.directCooldownUntilMs = 0L
           httpFacesLogger.info(
-            "[net-layer] channel=neblink-link-client switched=direct reason=probe-recovered elapsedMs=" + (System
-              .nanoTime() - started) / 1000000L
+            "[net-layer] channel=neblink-link-client switched=direct reason=probe-recovered elapsedMs=" + elapsedMs
           )
         else stats.currentLeg = "direct"
         response
@@ -237,21 +258,42 @@ object HttpFaces:
             stats.streak += 1
             if stats.streak >= 2 && hasProxy then
               httpFacesLogger.warn(
-                s"[net-layer] channel=neblink-link-client leg=direct phase=connect error=${e.getClass.getSimpleName} elapsedMs=${(System.nanoTime() - started) / 1000000L} switched=true reason=direct-connect-failure"
+                s"[net-layer] channel=neblink-link-client leg=direct phase=connect error=${e.getClass.getSimpleName} elapsedMs=${elapsedMs} switched=true reason=direct-connect-failure"
               )
               stats.lastSwitch = s"direct-connect-failure:${e.getClass.getSimpleName}"
-              val response = runProxy()
-              stats.fallbackUntilMs = System.currentTimeMillis() + 300000L
-              response
+              stats.directCooldownUntilMs = clockMs() + 300000L
+              if probeCooldownExpired then stats.lastSwitch = "direct-probe-failed-proxy-fallback"
+              runProxy()
+            else if (inCooldown || probeCooldownExpired) && hasProxy then
+              stats.streak = 0
+              stats.directCooldownUntilMs = 0L
+              stats.lastSwitch = "direct-probe-failed-proxy-fallback"
+              runProxy()
             else throw e
           else if idempotent && hasProxy && remaining > 0 then runProxy()
-          else throw e
-    if inCooldown then
+          else if !idempotent then
+            throw new java.io.IOException("NebLink REST non-idempotent request failed after send; not replayed", e)
+          else throw new java.io.IOException("NebLink REST request failed on direct and proxy legs", e)
+    if proxyCircuitExpired && !probeCooldownExpired then runProxy(allowProbe = true, halfOpenProbe = true)
+    else if probeCooldownExpired && hasProxy then
+      try runDirect()
+      catch case e: Exception if connectionFailure(e) => runProxy(allowProbe = true)
+    else if inCooldown then
       try runDirect()
       catch case e: Exception if connectionFailure(e) && hasProxy => runProxy()
     else runDirect()
 
   /** NetLayer 诊断行。 */
+  private[net] def resetNeblinkRestStateForSpec(): Unit =
+    val s = statsFor(neblinkDirectPolicy.name)
+    s.directSuccess.set(0L); s.directFailure.set(0L); s.proxySuccess.set(0L); s.proxyFailure.set(0L)
+    s.streak = 0
+    s.proxyStreak = 0
+    s.directCooldownUntilMs = 0L
+    s.proxyCircuitUntilMs = 0L
+    s.currentLeg = "direct"
+    s.lastSwitch = "-"
+
   def neblinkRestLegFact: NetLayerDiagnostics.LegFact =
     val s = statsFor(neblinkDirectPolicy.name)
     NetLayerDiagnostics.LegFact(
@@ -260,7 +302,8 @@ object HttpFaces:
       currentLeg = s.currentLeg,
       viaProxy = if s.currentLeg == "proxy" then "configured-proxy" else "-",
       fallback =
-        if s.fallbackUntilMs > System.currentTimeMillis() then "active"
+        if s.directCooldownUntilMs > System.currentTimeMillis() || s.proxyCircuitUntilMs > System.currentTimeMillis()
+        then "active"
         else "idle",
       streak = s.streak + s.proxyStreak,
       directSuccess = s.directSuccess.get(),
