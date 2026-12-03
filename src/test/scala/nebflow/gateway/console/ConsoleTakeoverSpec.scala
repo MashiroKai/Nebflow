@@ -30,6 +30,20 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
       )
     yield (reg, sent)
 
+  /** 假死座位批：注入活动窗（负值 = 入账即「超窗零入站」，钉死座位判据，不靠 sleep）。 */
+  private def fixtureWithActivityTtl(
+    ttl: Long
+  ): IO[(ConsoleTakeover, Ref[IO, List[(String, Json)]])] =
+    for
+      sent <- Ref.of[IO, List[(String, Json)]](Nil)
+      reg = new ConsoleTakeover(
+        (connId, json) => sent.update(_.prepended((connId, json))),
+        logger,
+        enabled = true,
+        activityTtlMs = ttl
+      )
+    yield (reg, sent)
+
   private def typesOf(sent: Ref[IO, List[(String, Json)]]): IO[List[(String, String)]] =
     sent.get.map(_.reverse.map { case (c, j) => c -> j.hcursor.downField("type").as[String].getOrElse("?") })
 
@@ -46,6 +60,9 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
   private val cidC = "client-cccc-3333"
   private val hA = "c:" + cidA
   private val hB = "c:" + cidB
+  // 端指纹：两个**不同**物理端（S5 负控要「双方身份与端指纹都可证且不同」）。
+  private val uaA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15"
+  private val uaB = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) Mobile/15E148"
 
   // ── A1 二进一踢：B fresh claim ⇒ owner 翻位 + A 活跃连接收 takeover 帧 ──
 
@@ -531,5 +548,145 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
       assert(bMsg, "owner 全放行")
       assert(legacyOwnerNoId, "owner 无身份 ⇒ 放行（不可证不同就不判 superseded）")
       assert(legacySelfNoId, "本端无身份 ⇒ 放行（宁可少断喂，不可把同一个人误判成闯入者）")
+
+  // ── S1 假死座位：先占位的连接已无活连接 ⇒ 新票据即位，正常下发帧（不零帧） ──
+  //
+  // 根因实证：作者 2026-12-03 06:48–07:04 iPhone 经官网隧道进控制台，旧连接被中继
+  // close-1001 掐断、新连接换新票据进来，verdict 落 `Undecidable("incumbent carries no
+  // client id (legacy cache)")` ⇒ `zero frames` ⇒ 页面永久空壳。
+
+  test("S1 dead incumbent (no live conns) + joining page without client id ⇒ takeover instead of zero frames"):
+    for
+      (reg, sent) <- fixture()
+      _ <- reg.onConnect(sidA, "conn-a1", None) // 先占位（老缓存页形态：无 clientId）
+      _ <- reg.onDisconnect("conn-a1") // 中继 close-1001 / 僵尸回收：连接已离场
+      _ <- reg.onConnect(sidB, "conn-b1", Some(cidB)) // 作者换新票据重连（新身份）
+      ownerNow <- reg.owner
+      bFrames <- framesTo(sent, "conn-b1")
+      gateOpen <- reg.gateFrame(hB, """{"type":"textDelta","text":"hi"}""")
+    yield
+      assertEquals(ownerNow, Some(hB), "死座位让位：新连接即位，不被旧账钉死在 Undecidable")
+      assertEquals(bFrames, Nil, "死座位上没有可推送的连接 ⇒ 任何方向零帧（即位本身不弹窗）")
+      assert(gateOpen, "即位后内容帧照常下发（页面不再空壳）")
+
+  // ── S2 假死座位：旧连接还挂着但活动窗外零入站（半开 TCP / 上游未回传断连） ──
+
+  test("S2 dead incumbent (live conn, silent past the activity window) ⇒ takeover"):
+    for
+      (reg, sent) <- fixtureWithActivityTtl(-1L) // 活动窗为负 ⇒ 入账即视为「超窗无入站」
+      _ <- reg.onConnect(sidA, "conn-a1", None) // 先占位，连接还挂着（假死形态）
+      _ <- reg.onConnect(sidB, "conn-b1", Some(cidB))
+      ownerNow <- reg.owner
+      aFrames <- framesTo(sent, "conn-a1")
+    yield
+      assertEquals(ownerNow, Some(hB), "活动窗外零入站 ⇒ 判死座位，新连接即位")
+      assertEquals(aFrames, Nil, "死座位不推 takeover（推给收不到帧的连接只留噪音）")
+
+  // ── S3 负控：旧主仍健康（窗口内有心跳）且身份不可证 ⇒ 新连接**不得**顶掉 ──
+
+  test("S3 negative control: a healthy incumbent with a fresh heartbeat is never displaced by a new ticket"):
+    for
+      (reg, sent) <- fixture()
+      _ <- reg.onConnect(sidA, "conn-a1", None) // 老缓存页形态，只有 session 退路键
+      _ <- reg.noteActivity("conn-a1") // 心跳刚拍过（窗口内）
+      _ <- reg.onConnect(sidB, "conn-b1", Some(cidB)) // 新票据持有者进入
+      ownerNow <- reg.owner
+      bFrames <- framesTo(sent, "conn-b1")
+      types <- typesOf(sent)
+    yield
+      assertEquals(ownerNow, Some(sidA), "活座位不许被顶：原有接管规则保持不变")
+      assertEquals(
+        bFrames.map(_.hcursor.downField("type").as[String].getOrElse("?")),
+        List("consoleRecovery"),
+        "不可证且旧主活着 ⇒ 只发一条自愈提示帧（绝不许静默零帧）"
+      )
+      assertEquals(types.map(_._1), List("conn-b1"), "提示帧只发给加入者；旧主零出帧")
+
+  // ── S4 自愈提示帧形 / 协议帧放行 / 旧主退场后恢复 ──
+
+  test("S4 recovery notice: frame shape, protocol-gate pass, and frames resume after the seat frees"):
+    for
+      (reg, sent) <- fixture()
+      _ <- reg.onConnect(sidA, "conn-a1", None)
+      _ <- reg.noteActivity("conn-a1")
+      _ <- reg.onConnect(sidB, "conn-b1", Some(cidB))
+      frame <- framesTo(sent, "conn-b1").map(_.headOption)
+      passGate <- reg.gateFrame(hB, """{"type":"consoleRecovery","at":1,"reason":"x"}""")
+      // 旧主退场 ⇒ 座位空出来 ⇒ 下一次入账即位，内容恢复
+      _ <- reg.onDisconnect("conn-a1")
+      _ <- reg.onConnect(sidC, "conn-c1", Some(cidC))
+      ownerNow <- reg.owner
+      gateAfter <- reg.gateFrame("c:" + cidC, """{"type":"textDelta","text":"hi"}""")
+    yield
+      val cur = frame.getOrElse(fail("加入者必须收到自愈提示帧"))
+      assertEquals(cur.hcursor.downField("type").as[String], Right("consoleRecovery"))
+      assertEquals(cur.hcursor.downField("hint").as[String], Right("refresh-or-upgrade"))
+      assert(cur.hcursor.downField("at").as[Long].isRight, "提示帧带 at 戳（前端回执消音用）")
+      assert(cur.hcursor.downField("reason").as[String].isRight, "提示帧带原因（日志/前端文案同源）")
+      assert(passGate, "自愈提示帧属接管协议族，永不被内容闸掐死")
+      assertEquals(ownerNow, Some("c:" + cidC), "旧主真正退场后，下一次入账即位")
+      assert(gateAfter, "即位后内容恢复")
+
+  // ── S5 负控：活座位 + 双方身份**可证不同** ⇒ 走原有 Conflict 规则，提示帧不放宽内容闸 ──
+  //
+  // 反面必须同时钉住：自愈提示只给出路，不等于把内容喂给闯入者，也不等于改写既有
+  // 冲突规则。双方 clientId 与端指纹都可证且不同 ⇒ 仍是既有 Conflict：新端即位、
+  // 旧端收 takeover、被顶出端的内容帧照旧断喂。
+
+  test("S5 negative control: a LIVE seat with provably different identities still follows the Conflict rule"):
+    for
+      (reg, sent) <- fixture()
+      _ <- reg.onConnect(sidA, "conn-a1", ConsoleTakeover.ClientMeta(Some(cidA), Some(uaA), Some("10.0.0.1")))
+      _ <- reg.noteActivity("conn-a1")
+      _ <- reg.onConnect(sidB, "conn-b1", ConsoleTakeover.ClientMeta(Some(cidB), Some(uaB), Some("10.0.0.2")))
+      ownerNow <- reg.owner
+      displacedBody <- reg.gateFrame(hA, """{"type":"textDelta","text":"hi"}""")
+      displacedProto <- reg.gateFrame(hA, """{"type":"consoleRecovery","at":1}""")
+      ownerBody <- reg.gateFrame(hB, """{"type":"textDelta","text":"hi"}""")
+      aFrames <- framesTo(sent, "conn-a1")
+      bFrames <- framesTo(sent, "conn-b1")
+    yield
+      assertEquals(ownerNow, Some(hB), "真冲突（可证不同）照旧由新端即位")
+      assert(!displacedBody, "被顶出端的内容帧照旧断喂（隐私面不回退）")
+      assert(displacedProto, "接管协议族帧可达（重弹/自愈提示不被掐）")
+      assert(ownerBody, "新端内容放行")
+      assertEquals(
+        aFrames.map(_.hcursor.downField("type").as[String].getOrElse("?")),
+        List("takeover"),
+        "真冲突仍向旧主推 takeover（原有接管规则零漂移）"
+      )
+
+  // ── S6 死座位负控补一：活座位 + 自动化端占位 + 不可证真人页进入 ⇒ 真人即位 ──
+
+  test("S6 human page outranks an automated seat even when identity is unprovable"):
+    for
+      (reg, sent) <- fixture()
+      _ <- reg.onConnect(sidA, "conn-a1", ConsoleTakeover.ClientMeta(Some(cidA), Some(uaA), automatedDeclared = true))
+      _ <- reg.noteActivity("conn-a1") // 自动化座位活着（正收发）
+      _ <- reg.onConnect(sidB, "conn-b1", None) // 老缓存真人页（无 clientId 可证）
+      ownerNow <- reg.owner
+      bFrames <- framesTo(sent, "conn-b1")
+    yield
+      assertEquals(ownerNow, Some(sidB), "真人页即位（批 C 同方向：自动化不夺人 ⇒ 人优先于自动化座位）")
+      assertEquals(bFrames, Nil, "自动化座位被顶不推 takeover 帧（自动化页不消费提示）")
+
+  // ── S7 负控补二：自动化加入者 + 活座位（不可证）⇒ 批 C 观察位原样（零帧） ──
+
+  test("S7 automated joiner on a live unprovable seat stays spectator (batch C keeps zero frames)"):
+    for
+      (reg, sent) <- fixture()
+      _ <- reg.onConnect(sidA, "conn-a1", None)
+      _ <- reg.noteActivity("conn-a1") // 旧主是不可证页但活着
+      _ <- reg.onConnect(sidB, "conn-b1", ConsoleTakeover.ClientMeta(Some(cidB), Some(uaB), automatedDeclared = true))
+      ownerNow <- reg.owner
+      bFrames <- framesTo(sent, "conn-b1")
+      gateOpen <- reg.gateFrame("c:" + cidB, """{"type":"textDelta","text":"hi"}""")
+    yield
+      // 批 C（同端判据批 2026-11-01）：自动化页不夺活人控制台，落观察位、零帧、
+      // 看得见内容——「不许静默零帧」针对的是**真人页**（自动化页没有人在看，
+      // 弹自愈卡只会污染自动化验证据）。owner 不动 + 零帧 + 内容放行 = 批 C 原样。
+      assertEquals(ownerNow, Some(sidA), "自动化加入者不顶活座位（批 C）")
+      assertEquals(bFrames, Nil, "观察位零帧（自动化页不消费提示）")
+      assert(gateOpen, "观察位内容闸放行（自动化要看得见内容）")
 
 end ConsoleTakeoverSpec

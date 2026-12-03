@@ -87,12 +87,19 @@ class ConsoleTakeoverIdentifySpec extends CatsEffectSuite:
       assertEquals(ownerAfterIdentify, Some(hDesk), "迁移不是身份变化：所有权随标签走（不得把 owner 留给已不存在的键）")
       assertEquals(framesAfterIdentify, Nil, "迁移本身零出帧（kick 由迁移后的重裁决对**旧主**判定）")
       assertEquals(ownerAfterJoin, Some(hDesk), "身份不可证的新到方不得反踢（假阴性可接受）")
-      assertEquals(framesAfterJoin, Nil, "身份不可证 ⇒ 零提示（不再有「没人挤我也弹提示」）")
+      // 假死座位批（2026-12-03 作者令「不许静默零帧」）：不可证 ⇒ 不踢位，但加入者
+      // 必须收到一条自愈提示帧（刷新/升级缓存的可见出路）——旧口径「零提示」正是
+      // 作者手机端卡死空页的成因，本断言按新令改钉 consoleRecovery。
+      assertEquals(framesAfterJoin, List(("conn-phone", "consoleRecovery")), "身份不可证 ⇒ 一条自愈提示帧（绝不许静默零帧）")
       assertEquals(holderPhone, Some(hPhone))
       assertEquals(ownerFinal, Some(hPhone), "最后写入者胜：手机拿到控制权")
       assertEquals(deskFrames, List("takeover"), "★ 被挤掉的电脑**必须**收到 takeover 帧（报障的直接修复点）")
-      assertEquals(phoneFrames, Nil, "接管方零帧（它不是被踢的一方）")
-      assertEquals(allTypes, List(("conn-desk", "takeover")), "全场唯一一帧 = 推给旧主")
+      assertEquals(phoneFrames, List("consoleRecovery"), "接管流程对手机零新增帧（它收到的只有入账时的自愈提示）")
+      assertEquals(
+        allTypes,
+        List(("conn-phone", "consoleRecovery"), ("conn-desk", "takeover")),
+        "全场两帧 = 加入者自愈提示 + 旧主接管通知"
+      )
 
   // ── S2 静默重座不再自踢（误报根修批的回归面，在带腿同样成立）──
 
@@ -161,7 +168,9 @@ class ConsoleTakeoverIdentifySpec extends CatsEffectSuite:
     yield
       assertEquals(d1, List("takeover"), "标签 1 收接管帧")
       assertEquals(d2, List("takeover"), "标签 2 同收（模态在两个标签都弹）")
-      assertEquals(p, Nil, "接管方零帧")
+      // 假死座位批（2026-12-03）：手机入账腿（身份不可证）先收一条自愈提示；接管
+      // 流程本身对它零帧——覆盖面同 S1。
+      assertEquals(p, List("consoleRecovery"), "接管方仅有入账时的自愈提示，接管动作零帧")
 
   // ── S6 无身份 / 坏帧：静默空转，绝不因坏体断连或误记账 ──
 
@@ -225,8 +234,12 @@ class ConsoleTakeoverIdentifySpec extends CatsEffectSuite:
       phoneFrames <- typesTo(sent, "conn-phone")
     yield
       assertEquals(ownerNow, Some(hPhone), "回连不反抢：owner 仍是手机")
-      assertEquals(deskFrames, List("takeover"), "回连方收 superseded 通知（被踢面，一键 retake 是出路）")
-      assertEquals(phoneFrames, Nil, "owner 零打扰")
+      assertEquals(
+        deskFrames,
+        List("consoleRecovery", "takeover"),
+        "回连两拍：入账时（身份不可证）自愈提示；声明身份后落被踢面收 superseded 通知（一键 retake 是出路）"
+      )
+      assertEquals(phoneFrames, List("consoleRecovery"), "owner 仅在自己是不可证加入者时收过一条自愈提示；回连流程零打扰")
 
   // ── S9 内容帧闸跟着身份换轨（迁移后 superseded 断喂成立）──
 
@@ -261,7 +274,11 @@ class ConsoleTakeoverIdentifySpec extends CatsEffectSuite:
     yield
       assertEquals(ownerNow, Some(hDesk), "所有权翻回")
       assert(outcome == ConsoleTakeover.RetakeOutcome.Ok(1), s"反向踢送达 1 连接（实际 $outcome）")
-      assertEquals(phoneFrames, List("takeover"), "手机被反向踢")
+      assertEquals(
+        phoneFrames,
+        List("consoleRecovery", "takeover"),
+        "手机先收入账自愈提示，再被 HTTP 反向踢收 takeover"
+      )
       assertEquals(
         ConsoleTakeover.identifyFrame("abc").hcursor.downField("type").as[String].toOption,
         Some("takeoverIdentify"),

@@ -107,7 +107,10 @@ class RelayFrameSenderPrioritySpec extends CatsEffectSuite:
     bulkQ.add(f1); bulkQ.add(f2); bulkQ.add(f3)
     ctlQ.add(fC)
     val fake = new GateFakeWebSocket(bulkQ, ctlQ, ControlSized)
-    val sender = new RelayFrameSender(fake, sendTimeoutSec = 10, pendingRetryMillis = 5)
+    // 假死座位批 2026-12-03：sender 新增业务大帧 WS 分片（FragmentChars）；本钉钉的是
+    // **车道纪律**（sendText 调用 = 帧的闸门编排前提），分片形由
+    // NeblinkRelayControlPrioritySpec T5/T6 另钉 ⇒ 这里用测试缝关掉分片。
+    val sender = new RelayFrameSender(fake, sendTimeoutSec = 10, pendingRetryMillis = 5, fragmentChars = Int.MaxValue)
 
     val program =
       for
@@ -139,7 +142,8 @@ class RelayFrameSenderPrioritySpec extends CatsEffectSuite:
       new java.util.concurrent.ConcurrentLinkedQueue[CompletableFuture[WebSocket]](),
       ControlSized
     )
-    val sender = new RelayFrameSender(fake, sendTimeoutSec = 5, pendingRetryMillis = 5)
+    // 同 P1：车道钉关闭分片（闸门编排前提 = sendText 调用即帧）。
+    val sender = new RelayFrameSender(fake, sendTimeoutSec = 5, pendingRetryMillis = 5, fragmentChars = Int.MaxValue)
     for
       _ <- sender.send(BulkSized)
       _ <- sender.send(BulkSized)
@@ -161,7 +165,7 @@ class RelayFrameSenderPrioritySpec extends CatsEffectSuite:
     bulkQ.add(f1); bulkQ.add(fB2)
     ctlQ.add(fC1); ctlQ.add(fC2); ctlQ.add(fC3)
     val fake = new GateFakeWebSocket(bulkQ, ctlQ, ControlSized)
-    val sender = new RelayFrameSender(fake, sendTimeoutSec = 10, pendingRetryMillis = 5, controlGrantCap = cap)
+    val sender = new RelayFrameSender(fake, sendTimeoutSec = 10, pendingRetryMillis = 5, controlGrantCap = cap, fragmentChars = Int.MaxValue)
 
     val program =
       for

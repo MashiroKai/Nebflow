@@ -727,6 +727,12 @@ export default {
   'takeover.errAuth': '登录状态已过期——重新登录后再试',
   'takeover.errDisabled': '单实例开关已关闭，此窗口无需接管',
   'takeover.errRefused': '主机拒绝了本次接管',
+  // 假死座位批（2026-12-03）：身份不可证的加入者收 consoleRecovery ⇒ 可见的出路，
+  // 不许静默零帧（旧缓存页在旧连接没退场时看不到任何内容）。
+  'takeover.recoveryTitle': '这个页面暂时看不到内容',
+  'takeover.recoveryMsg': '另一个已打开的旧窗口还占着座位，但它已经收不到数据。请刷新：页面会顺带升级本地缓存版本。',
+  'takeover.recoveryRefresh': '刷新并升级缓存',
+  'takeover.recoveryRefreshing': '正在升级缓存…',
   // BU 按需围观入口批 · 支4（2026-12-02 · 设计稿 §五）：接管请求结构卡四键——
   // 按钮逐字用作者原话「在 Canvas 打开」（替换现状「打开浏览器接管」）；文案断言
   // 挂键不硬编码。openInCanvas 是动作钮；requestFrom 是卡头来源行前缀；pending /

@@ -262,11 +262,11 @@ class PortalWsShardSpec extends CatsEffectSuite:
 
   /** 既有 FakeWebSocket 同款（记录上行帧文本）。 */
   private final class FakeWebSocket extends java.net.http.WebSocket:
-    val sent = new ConcurrentLinkedQueue[String]()
+    val sent = new ConcurrentLinkedQueue[(String, Boolean)]()
     @volatile var aborted = false
 
     override def sendText(data: CharSequence, last: Boolean) =
-      sent.add(data.toString); CompletableFuture.completedFuture(this)
+      sent.add((data.toString, last)); CompletableFuture.completedFuture(this)
     override def sendBinary(data: java.nio.ByteBuffer, last: Boolean) = CompletableFuture.completedFuture(this)
     override def sendClose(code: Int, reason: String) = CompletableFuture.completedFuture(this)
     override def request(n: Long): Unit = ()
@@ -279,9 +279,21 @@ class PortalWsShardSpec extends CatsEffectSuite:
 
   end FakeWebSocket
 
+  /**
+   * 接收方语义读数（假死座位批 2026-12-03 ④ 起 sender 对业务大帧做 WS 文本分片）：
+   * RFC 6455 分片重组是**接收方**的责任——按 last 边界拼回完整消息再交给帧解码，
+   * 与真实接收方（relay 侧 tokio 自动重组 / 本机 RelayWsListener.FrameReassembler）
+   * 同语义。片内字节逐字保留。
+   */
   private def sentTexts(fake: FakeWebSocket): List[String] =
     val out = scala.collection.mutable.ListBuffer.empty[String]
-    fake.sent.forEach(out += _)
+    val buf = new scala.collection.mutable.StringBuilder
+    fake.sent.forEach { case (part, last) =>
+      buf.append(part)
+      if last then
+        out += buf.toString
+        buf.clear()
+    }
     out.toList
 
   private def waitUntil(timeout: FiniteDuration)(cond: IO[Boolean]): IO[Boolean] =

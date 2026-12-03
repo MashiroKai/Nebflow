@@ -1192,7 +1192,18 @@ private[neblink] final class RelayFrameSender(
   sendTimeoutSec: Int = RelayFrameSender.SendTimeoutSec,
   pendingRetryMillis: Long = RelayFrameSender.PendingRetryMillis,
   /** 测试缝：连续控制让位信用上限（稳定性批 2026-10-26 双车道让位）。 */
-  controlGrantCap: Int = RelayFrameSender.ControlGrantCap
+  controlGrantCap: Int = RelayFrameSender.ControlGrantCap,
+  /**
+   * 大帧分片阈值（假死座位批 2026-12-03 ④第二层）：**业务**文本帧超过此长度改走
+   * WS 文本分片（`sendText(part,false)…(part,true)`），每片一次独立车道获取。
+   * 动机：JDK 单发位上「一个在飞帧的写完」是控制车道让位的时间上界——4MiB
+   * readFile 帧 / 349K 字符 body_frame 在慢上行上单帧可写 10s+，pong/ping 在
+   * 片界之前毫无插队机会 ⇒ relay 侧 3-miss 判死踢隧道（2026-12-03 07:00/08:43
+   * 两轮 close-1001 的本机侧诱因）。分片后上界收紧为「一片的写完」（64KiB ≈
+   * 慢链路 2s 内）。线面零变化：WS 分片对接收方（tokio 自动重组）透明，portal
+   * JSON 载荷逐字不变；同一发送方逐片顺序发，片间跨流重排与既有让位语义同权。
+   */
+  fragmentChars: Int = RelayFrameSender.FragmentChars
 ):
 
   /**
@@ -1243,43 +1254,68 @@ private[neblink] final class RelayFrameSender(
     sendWithLane(text, isTunnelControl = false)
 
   private def sendWithLane(text: String, isTunnelControl: Boolean): IO[Unit] =
-    IO.blocking {
-      val smallBusiness = !isTunnelControl && RelayFrameSender.isControlSized(text)
-      if isTunnelControl then tunnelControlWaiters.incrementAndGet()
-      else if smallBusiness then controlWaiters.incrementAndGet()
-      var waiterActive = isTunnelControl || smallBusiness
+    IO.blocking(sendWithLaneBlocking(text, isTunnelControl))
+
+  /**
+   * 隧道控制帧专用优先线程（假死座位批 2026-12-03 ④）的阻塞直写面：不经 CE
+   * runtime（dispatcher 的 dispatch 本身要过被高负载拖慢的 io/compute 队列——
+   * pong 还没起跑就已经迟到），锁与双车道纪律与 [[send]] 完全同一份。
+   */
+  private[neblink] def sendControlBlocking(text: String): Unit =
+    sendWithLaneBlocking(text, isTunnelControl = true)
+
+  /**
+   * 车道体（假死座位批 2026-12-03 ④ 拆出面）：控制帧整帧一次获取；**业务大帧**
+   * （超 [[fragmentChars]]）改按片循环——每片独立获取车道，片间锁与 JDK 单发位
+   * 同时释放，pong/ping 的车道等待因此在片边界可插队（上界从「整帧写完」收紧为
+   * 「一片写完」，见构造参数 fragmentChars 注）。UTF-16 代理对边界不劈开。
+   */
+  private def sendWithLaneBlocking(text: String, isTunnelControl: Boolean): Unit =
+    if !isTunnelControl && text.length > fragmentChars then
+      val parts = RelayFrameSender.splitAtCodePointBoundary(text, fragmentChars)
+      var i = 0
+      while i < parts.length do
+        sendSingleLane(parts(i), isTunnelControl = false, last = i == parts.length - 1)
+        i += 1
+    else sendSingleLane(text, isTunnelControl, last = true)
+
+  /** 一片（或整帧）的车道获取与发送：既有 2026-10-26 双车道让位体原样保留。 */
+  private def sendSingleLane(text: String, isTunnelControl: Boolean, last: Boolean): Unit =
+    val smallBusiness = !isTunnelControl && RelayFrameSender.isControlSized(text)
+    if isTunnelControl then tunnelControlWaiters.incrementAndGet()
+    else if smallBusiness then controlWaiters.incrementAndGet()
+    var waiterActive = isTunnelControl || smallBusiness
+    try
+      lock.lock()
       try
-        lock.lock()
-        try
-          if !isTunnelControl then
-            if smallBusiness then
-              // 业务小帧（含 ≤64 KiB ws_frame / 死信重放）也必须让位于真正的隧道控制帧。
-              while tunnelControlWaiters.get() > 0 do laneGate.await(1, TimeUnit.SECONDS)
-            else
-              // bulk 让位环：优先让位于隧道控制帧，其次让位于小帧（受 controlGrantCap 上限约束）。
-              while tunnelControlWaiters.get() > 0 || (controlWaiters.get() > 0 && bulkCredit < controlGrantCap) do
-                laneGate.await(1, TimeUnit.SECONDS)
-              bulkCredit = 0
-          val positionDeadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(sendTimeoutSec.toLong)
-          drainPrevious(positionDeadlineNs)
-          enqueueAndAwait(text, positionDeadlineNs)
-          if smallBusiness then bulkCredit += 1
-          ()
-        finally
-          // 先在锁内归零等待计数再 signalAll，避免被唤醒的业务线程看到陈旧计数再睡 1s。
-          if waiterActive then
-            if isTunnelControl then tunnelControlWaiters.decrementAndGet()
-            else if smallBusiness then controlWaiters.decrementAndGet()
-            waiterActive = false
-          laneGate.signalAll()
-          lock.unlock()
-        end try
+        if !isTunnelControl then
+          if smallBusiness then
+            // 业务小帧（含 ≤64 KiB ws_frame / 死信重放）也必须让位于真正的隧道控制帧。
+            while tunnelControlWaiters.get() > 0 do laneGate.await(1, TimeUnit.SECONDS)
+          else
+            // bulk 让位环：优先让位于隧道控制帧，其次让位于小帧（受 controlGrantCap 上限约束）。
+            while tunnelControlWaiters.get() > 0 || (controlWaiters.get() > 0 && bulkCredit < controlGrantCap) do
+              laneGate.await(1, TimeUnit.SECONDS)
+            bulkCredit = 0
+        val positionDeadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(sendTimeoutSec.toLong)
+        drainPrevious(positionDeadlineNs)
+        enqueueAndAwait(text, positionDeadlineNs, last)
+        if smallBusiness then bulkCredit += 1
+        ()
       finally
+        // 先在锁内归零等待计数再 signalAll，避免被唤醒的业务线程看到陈旧计数再睡 1s。
         if waiterActive then
           if isTunnelControl then tunnelControlWaiters.decrementAndGet()
           else if smallBusiness then controlWaiters.decrementAndGet()
+          waiterActive = false
+        laneGate.signalAll()
+        lock.unlock()
       end try
-    }
+    finally
+      if waiterActive then
+        if isTunnelControl then tunnelControlWaiters.decrementAndGet()
+        else if smallBusiness then controlWaiters.decrementAndGet()
+  end sendSingleLane
 
   /**
    * A predecessor frame whose write budget expired (or that was interrupted
@@ -1327,13 +1363,13 @@ private[neblink] final class RelayFrameSender(
    * normal operation, never a cycle failure. Real write failures (IOException
    * family; ISE with the output already closed) propagate immediately.
    */
-  private def enqueueAndAwait(text: String, positionDeadlineNs: Long): Unit =
+  private def enqueueAndAwait(text: String, positionDeadlineNs: Long, last: Boolean = true): Unit =
     var pendingRejection: Throwable = null
     var done = false
     while !done do
       if System.nanoTime() >= positionDeadlineNs then throw positionTimeout(pendingRejection)
       val fut: CompletableFuture[WebSocket] =
-        try ws.sendText(text, true)
+        try ws.sendText(text, last)
         catch
           // Defensive sync-throw face: the javadoc contract says
           // IllegalStateException when a previous send is pending (this JDK
@@ -1430,11 +1466,121 @@ object RelayFrameSender:
    */
   val ControlGrantCap: Int = 16
 
+  /**
+   * 业务大帧分片阈值（假死座位批 2026-12-03 ④，非契约实现常量）：与控制车道
+   * 阈值同值——超本长度的业务帧必须分片，让 pong/ping 在片界可插队。口径：
+   * body_frame 256KiB→base64≈349K 字符 ⇒ ~6 片；readFile 4MiB→≈5.5M 字符 ⇒
+   * ~85 片；WS 层分片对接收方透明（tokio 自动重组）。
+   */
+  val FragmentChars: Int = 64 * 1024
+
+  /**
+   * UTF-16 码点边界安全切分（假死座位批 2026-12-03 ④）：按 `maxChars` 切，
+   * 边界落在代理对中间时回退一枚字符——JDK `sendText` 对每个分片独立做 UTF-8
+   * 编码校验，劈开的代理对会让该片编码失败（IllegalArgumentException）。
+   */
+  private[neblink] def splitAtCodePointBoundary(text: String, maxChars: Int): Array[String] =
+    val out = new scala.collection.mutable.ArrayBuffer[String]
+    var start = 0
+    while start < text.length do
+      var end = math.min(start + maxChars, text.length)
+      if end < text.length && Character.isHighSurrogate(text.charAt(end - 1)) && Character.isLowSurrogate(text.charAt(end))
+      then end -= 1
+      out += text.substring(start, end)
+      start = end
+    out.toArray
+
   /** 车道判定单点（spec 钉）：小帧 = 控制面族。 */
   private[neblink] def isControlSized(text: String): Boolean =
     text.length <= ControlLaneMaxChars
 
 end RelayFrameSender
+
+/**
+ * 隧道控制帧专用优先写出线程（假死座位批 2026-12-03 ④「pong 处理与中继写出走
+ * 专用优先线程」）：pong/ping 这对**生命周期关键帧**彻底离开 CE runtime——旧路径
+ * `dispatcher.unsafeRunAndForget(sendControl(...))` 的 dispatch 本身要过被长命令
+ * 与子代理拖慢的 io/compute 队列（2026-12-03 07:00:41 `relay frame write stalled
+ * 15s`、08:43–08:47 高负载两轮的本机侧诱因），高负载下 pong 还没起跑就已经迟到，
+ * relay 侧 3s×3 无入向帧即踢（close-1001）。修后：单守护线程（MAX_PRIORITY）+
+ * 有界队列（8，满则丢最旧并计数——车道堵到这个地步再排无益，下一拍 ping 会再
+ * pong，而 relay 侧**任意入向帧**都重置 missed-pong 计数）；线程内直接走
+ * [[RelayFrameSender.sendControlBlocking]]（同一把公平锁、同一让位纪律、同一
+ * 15s 写预算），片界插队由大帧分片（[[RelayFrameSender.FragmentChars]]）保证。
+ *
+ * 队列语义即弃帧语义：`submit` 永不阻塞调用者（JDK listener 回调线程 / hb 节拍
+ * 线程），溢出丢弃留痕。进程级单例（一条线程管全部连接时代——同一时刻至多一条
+ * 在连 socket，wsRef 单槽）；重连竞态下的陈旧 job 打在已死 socket 上按 debug
+ * 留痕失败，不撕新连接。
+ */
+private[neblink] object RelayPongWriter:
+  private final case class Job(
+    ws: WebSocket,
+    text: String,
+    sender: RelayFrameSender,
+    onSent: () => Unit,
+    onError: Throwable => Unit,
+    label: String
+  )
+
+  private val queue = new java.util.concurrent.ArrayBlockingQueue[Job](8)
+  private val dropped = new java.util.concurrent.atomic.AtomicLong(0)
+  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.neblink.relay")
+
+  @volatile private var started = false
+  private val startLock = new Object
+
+  /** 非阻塞提交：满则丢最旧保新帧（新连接的 pong 比断连 socket 的旧 pong 值钱）。 */
+  def submit(
+    ws: WebSocket,
+    text: String,
+    sender: RelayFrameSender,
+    label: String,
+    onSent: () => Unit = () => (),
+    onError: Throwable => Unit = null
+  ): Unit =
+    startOnce()
+    val job =
+      Job(
+        ws,
+        text,
+        sender,
+        onSent,
+        if onError != null then onError
+        else (e: Throwable) =>
+          logger.debugSync(s"relay control frame ($label) write failed: ${e.getClass.getSimpleName}"),
+        label
+      )
+    if !queue.offer(job) then
+      queue.poll()
+      val d = dropped.incrementAndGet()
+      if d % 16L == 1L then
+        logger.warnSync(s"relay control writer queue overflow — dropping oldest job (dropped=$d, label=$label)")
+      queue.offer(job)
+      ()
+
+  private def startOnce(): Unit =
+    if !started then
+      startLock.synchronized {
+        if !started then
+          val t = new Thread(() => loop(), "relay-ctrl-writer")
+          t.setDaemon(true)
+          t.setPriority(Thread.MAX_PRIORITY)
+          t.start()
+          started = true
+      }
+
+  private def loop(): Unit =
+    while true do
+      val job = queue.take()
+      try
+        job.sender.sendControlBlocking(job.text)
+        job.onSent()
+      catch
+        case e: Exception =>
+          try job.onError(e)
+          catch case _: Exception => ()
+end RelayPongWriter
 
 private[neblink] object PortalTunnelBridge:
 
@@ -1991,17 +2137,15 @@ private[neblink] final class PortalConnection(dispatcher: Dispatcher[IO]):
    * pong 的可靠上行口**。
    * 2026-12-02：改走 [[RelayFrameSender.sendControl]] 独占最高优先级车道，
    * 任何业务帧（含 ≤64 KiB 的 ws_frame 与死信重放）都不得排在它前面。
+   * 假死座位批 2026-12-03 ④：再改走 [[RelayPongWriter]] 专用优先线程——旧路径
+   * 的 dispatch 要过被高负载拖慢的 io/compute 队列，pong 在起跑前就已迟到；
+   * 现由调用者（JDK listener 线程，本就在 CE 之外）直接提交给专用守护线程，
+   * 线程内走 [[RelayFrameSender.sendControlBlocking]]（同一锁、同一让位纪律）。
    */
   def sendControlText(text: String, ws: java.net.http.WebSocket): Unit =
     bridgeRef.get match
       case Some(bridge) =>
-        dispatcher.unsafeRunAndForget(
-          bridge.controlSender.sendControl(text).handleErrorWith { e =>
-            logger.debug(
-              s"tunnel control frame (pong) not delivered after sender budget: ${NeblinkRelayTunnel.describeErr(e)}"
-            )
-          }
-        )
+        RelayPongWriter.submit(ws, text, bridge.controlSender, label = "pong")
       case None =>
         // 桥未绑（upgrade 与首帧的竞态窗，此窗内不可能有 bulk 在飞）：修前裸发
         // 语义兜底——同步异常吞掉，与既有 case "ping" 面逐字同形。

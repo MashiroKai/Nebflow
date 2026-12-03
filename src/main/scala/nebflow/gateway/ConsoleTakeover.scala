@@ -143,9 +143,11 @@ import nebflow.shared.{Branding, NebflowLogger}
  * （大小写不敏感）= 关闭——`onConnect`/`onDisconnect`/`handleRetake` 全 no-op 且
  * 路由侧不拦截 retake 帧（未知帧走既有分派回退）＝现行为零漂移；缺省/其余值 = 启用。
  *
- * 帧（协议 3 型，shape 由 spec 钉）：
+ * 帧（协议 4 型，shape 由 spec 钉）：
  *   服务端→旧实例 `{"type":"takeover","at":ms}`；客户端→服务端
- *   `{"type":"takeoverRetake"}`；服务端→接管者 `{"type":"takeoverResult","ok":b}`。
+ *   `{"type":"takeoverRetake"}`；服务端→接管者 `{"type":"takeoverResult","ok":b}`；
+ *   服务端→**身份不可证的加入者** `{"type":"consoleRecovery","at":ms,"reason":s,"hint":"refresh-or-upgrade"}`
+ *   （假死座位批 2026-12-03：旧主仍活着时给出路，绝不许静默零帧）。
  */
 final class ConsoleTakeover(
   /** 装配缝：向指定连接推帧（生产 = `wsHub.sendTo`；spec 注入假发送）。实现需自带容错（sendTo 对亡连接静默）。 */
@@ -627,13 +629,43 @@ final class ConsoleTakeover(
                     )
                   yield ()
                 case ConsoleTakeover.Verdict.Undecidable(why) =>
-                  // 身份不可证 ⇒ 既不提示也不踢（假阴性可接受，假阳性不可接受）。
-                  logWith(
-                    s"console-takeover: ${label(key)} joined — no takeover ($why); " +
-                      s"owner ${label(prevOwner)} untouched, zero frames",
-                    key,
-                    prevOwner
-                  )
+                  // 身份不可证 ⇒ 不按真冲突裁决（假阳性不可接受）。但「不许静默零帧」
+                  // （假死座位批 2026-12-03，作者令：新票据绝不能被判零帧）分两路：
+                  //
+                  // ① 死座位即位：先占位者已无活连接（中继 close-1001 后僵尸回收/
+                  //    页面已关）或活动窗外零入站（半开 TCP/上游断连未回传）⇒ 它
+                  //    收不到内容也看不见控制台，座位对它是空的——加入者（老缓存页、
+                  //    兑新票据的页面、在带声明尚未到达的握手腿）直接即位并正常下发
+                  //    帧。死座位无需推送：没有连接可推。否则交接死锁成「Undecidable
+                  //    ⇒ 零帧」永久空页（`stand.log` 2026-12-03 06:48–07:04 成因）。
+                  // ② 自动化端让位：座位被自动化页占着而加入者是真人页（老缓存页
+                  //    无 clientId 可证）⇒ 真人即位（与批 C「自动化不夺人」同一方向；
+                  //    否则真人永远收不到 seats，只剩自愈提示循环）。
+                  // ③ 活座位自愈提示：旧主仍健康 ⇒ owner 不动，向加入者推一条
+                  //    consoleRecovery（刷新/升级缓存的可见出路），绝不静默。
+                  if ConsoleTakeover.incumbentDead(prev, now, activityTtlMs) then
+                    claim(key) *> logWith(
+                      s"console-takeover: ${label(key)} claimed console control from a dead seat " +
+                        s"(${label(prevOwner)} has no live console: conns=${prev.map(_.conns.size).getOrElse(0)}, " +
+                        s"silentMs=${prev.map(p => now - p.lastActivity).getOrElse(-1L)}) — frames resume; zero frames pushed",
+                      key,
+                      prevOwner
+                    )
+                  else if prev.exists(_.automated) && !automatedMe then
+                    claim(key) *> logWith(
+                      s"console-takeover: ${label(key)} claimed console control back from an automated seat " +
+                        s"(${label(prevOwner)} is automated; the joining human page outranks it)",
+                      key,
+                      prevOwner
+                    )
+                  else
+                    sendTo(connId, ConsoleTakeover.recoveryFrame(now, why)) *> logWith(
+                      s"console-takeover: ${label(key)} joined — no takeover ($why); " +
+                        s"owner ${label(prevOwner)} untouched, recovery notice pushed to the joining page " +
+                        s"(refresh / legacy-cache upgrade)",
+                      key,
+                      prevOwner
+                    )
           }
     yield ()
 
@@ -893,6 +925,33 @@ object ConsoleTakeover:
     inst.conns.nonEmpty && (nowMs - inst.lastActivity) <= ttlMs
 
   /**
+   * 「先占位的座位已经死了」（假死座位批 2026-12-03 的唯一判据）：
+   *   · 账上零活连接 ⇒ 它的所有连接都已关闭/被僵尸回收，座位对它是空的；
+   *   · 或虽挂着连接但入站活动窗（[[ActivityTtlMs]]，缺省 120s = 心跳 30s 连丢四拍）
+   *     内零入站帧 ⇒ 假死连接（半开 TCP / 上游断连未回传 / 页面已冻结），
+   *     它既收不到内容也看不见控制台。
+   * 两条都成立的前提是**本进程没见到它有任何最新证据**，故即位对活人零副作用。
+   *
+   * 反向红线（负控）：旧主 `conns` 非空且窗口内有入站帧 ⇒ 不在此列，仍走既有裁决
+   * （同端静默让位 / 真冲突推 takeover / 不可证只发自愈提示），绝不因「新票据」顶掉活人。
+   */
+  def incumbentDead(inst: Option[Instance], nowMs: Long, ttlMs: Long): Boolean =
+    inst.exists(i => i.conns.isEmpty || (nowMs - i.lastActivity) > ttlMs)
+
+  /**
+   * 服务端→加入者的自愈提示帧（假死座位批 2026-12-03）：身份不可证、旧主仍活着时，
+   * 加入者收不到内容但**必须**知道为什么、以及怎么恢复——绝不许静默零帧。
+   * 前端按 `type` 分派（`takeoverModal.js`），并用 `consoleRecoveryAck{at}` 回执消音。
+   */
+  def recoveryFrame(atMs: Long, why: String): Json =
+    Json.obj(
+      "type" -> "consoleRecovery".asJson,
+      "at" -> atMs.asJson,
+      "reason" -> why.asJson,
+      "hint" -> "refresh-or-upgrade".asJson
+    )
+
+  /**
    * 席位变更帧（静默接管批 2026-11-19 单源）：新 epoch 广播/定向送达给**全部**已连端
    * （路由侧广播腿）与**被顶下的写者**（[[ConsoleTakeover.notifyDisplacedWriter]] 定向腿）。
    * 帧型与载荷沿用既有 `canvasWriterChanged`（不新增第二套协议）：前端按
@@ -1052,7 +1111,7 @@ object ConsoleTakeover:
    * 内容帧闸放行集（[[ConsoleTakeover.gateFrame]]）：被顶出连接只喂接管协议帧。
    * 集中一处，禁各调用点自列（第二份判据 = 漂移源）。
    */
-  private val GatePassTypes: Set[String] = Set("takeover", "takeoverResult")
+  private val GatePassTypes: Set[String] = Set("takeover", "takeoverResult", "consoleRecovery")
 
   /** 帧是否属于接管协议（廉价 parse + type 比对；非 JSON/异型 ⇒ false）。 */
   def isProtocolFrame(text: String): Boolean =
@@ -1077,6 +1136,14 @@ object ConsoleTakeover:
       .flatMap(_.hcursor.downField("type").as[String])
       .toOption
       .contains("takeoverAck")
+
+  /** 自愈提示回执帧 `{"type":"consoleRecoveryAck","at":ms}`（假死座位批 2026-12-03，纯消音面）。 */
+  def isRecoveryAckFrame(text: String): Boolean =
+    io.circe.parser
+      .parse(text)
+      .flatMap(_.hcursor.downField("type").as[String])
+      .toOption
+      .contains("consoleRecoveryAck")
 
   /** 确认帧的 at（缺席/坏体 ⇒ None，静默忽略）。 */
   def ackAt(text: String): Option[Long] =
