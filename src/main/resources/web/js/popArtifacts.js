@@ -530,7 +530,7 @@ export function markMediaFailed(el, noteHost, noteText, retry) {
  *  strip without controls is an empty bar — there is no ring affordance to
  *  replace them. Controls clicks are stopPropagation'd so tapping play in the
  *  stack face does not also drive the bring-to-front pager. */
-function mediaFace(item, interactive, natural) {
+function mediaFace(item, interactive, natural, hydrate = true) {
   const wrap = document.createElement('div');
   wrap.className = 'pop-media' + (item.kind === 'audio' ? ' is-audio' : '');
   const report = (w, h) => {
@@ -548,7 +548,7 @@ function mediaFace(item, interactive, natural) {
     // Same two legs as img/video: `src` wins, else the /api/nf-file ticket,
     // re-minted once on a load error, terminal failure → note line (缺陷 D).
     const failedAudio = (el) => appendFailureNote(wrap, el, () => hydrateMedia(audio, item, failedAudio));
-    hydrateMedia(audio, item, failedAudio);
+    if (hydrate) hydrateMedia(audio, item, failedAudio);
     wrap.appendChild(audio);
   } else if (item.kind === 'video') {
     const expandedFace = interactive === 'expanded';
@@ -569,7 +569,7 @@ function mediaFace(item, interactive, natural) {
     // The note is appended through the callback (the face must already be in
     // the DOM — `wrap` is by the time the async failure resolves).
     const failedVideo = (el) => appendFailureNote(wrap, el, () => hydrateMedia(video, item, failedVideo));
-    hydrateMedia(video, item, failedVideo);
+    if (hydrate) hydrateMedia(video, item, failedVideo);
     const ring = document.createElement('div');
     ring.className = 'play-ring';
     const chip = document.createElement('div');
@@ -625,7 +625,7 @@ function mediaFace(item, interactive, natural) {
     img.draggable = false;
     img.addEventListener('load', () => report(img.naturalWidth, img.naturalHeight));
     const failedImage = (el) => appendFailureNote(wrap, el, () => hydrateMedia(img, item, failedImage));
-    hydrateMedia(img, item, failedImage);
+    if (hydrate) hydrateMedia(img, item, failedImage);
     wrap.appendChild(img);
   }
   return wrap;
@@ -870,10 +870,8 @@ function buildMediaStack(items, opts) {
         const box = view.getBoundingClientRect();
         applySmartCrop(face, box.height > 4 ? box.width / box.height : 220 / 280);
       }
-    }));
+    }, i < 3));
     view.appendChild(layer);
-    const face = layer.querySelector('img.pop-img');
-    if (i < 3 && face && item.device && item.remotePath && /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(item.remotePath)) hydrateMedia(face, item, (el) => appendFailureNote(layer, el, () => hydrateMedia(el, item, (failed) => appendFailureNote(layer, failed))));
     return layer;
   });
   const expandLayers = items.map((item, i) => {
@@ -882,9 +880,7 @@ function buildMediaStack(items, opts) {
     layer.appendChild(mediaFace(item, 'expanded', (w, h) => {
       fitLayer(layer, w, h, expandMaxW(), EXPAND_MAX.h);
       if (expanded) settleExpandHeight();
-    }));
-    const face = layer.querySelector('img.pop-img');
-    if (face && item.device && item.remotePath && /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(item.remotePath)) hydrateMedia(face, item, (el) => appendFailureNote(layer, el, () => hydrateMedia(el, item, (failed) => appendFailureNote(layer, failed))));
+    }, false));
     // 复验令 (2026-10-06 16:47 作者核查令; amends the 三修-era "expanded keeps
     // its zoom click" reading): an expanded row's WHOLE-face click opens CANVAS
     // with ITS item — the same single point as every other face. The expand
@@ -1057,6 +1053,14 @@ function buildMediaStack(items, opts) {
   const setExpanded = v => {
     if (expanded === v) return;
     expanded = v;
+    if (v) expandLayers.forEach((layer, i) => {
+      const item = items[i];
+      const media = /** @type {HTMLImageElement|HTMLVideoElement|HTMLAudioElement|null} */ (layer.querySelector('img.pop-img, video.pop-video, audio.pop-audio'));
+      if (media && item.device && item.remotePath && !media.dataset.nfHydrated) {
+        const failed = (el) => appendFailureNote(layer, el, () => hydrateMedia(media, item, failed));
+        hydrateMedia(media, item, failed);
+      }
+    });
     area.dispatchEvent(new CustomEvent(EVENTS.NF_POP_EXPANDED, { bubbles: true, detail: { expanded: v } }));
     pill.textContent = v ? t('chat.popCollapse') : t('chat.popExpand', { n: items.length });
     // 展开前把展开行宽度对到本节点的卡脸宽度（见 refitExpanded 头注）。

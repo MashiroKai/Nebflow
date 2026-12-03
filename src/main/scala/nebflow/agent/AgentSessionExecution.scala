@@ -2062,16 +2062,109 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         // R-text：本轮助手文本输出（复读检测；result.text 为该轮全文）
         assistantText = result.text
       )
-      loopVerdict = loopVerdictRaw match
-        case t: nebflow.core.processor.LoopGuard.Verdict.Terminate if depth == 0 =>
+      loopVerdict = nebflow.core.processor.LoopGuard.downgradeForRoot(loopVerdictRaw, depth, loopCfg)
+      _ <-
+        // Root 降级留痕（loop-guard v2 一期）：降级必须可见——「守卫想冻/终止它，
+        // 但主会话不被守卫直接处置」是作者 2026-12-03 的裁定，不是静默吞掉。
+        if loopVerdict != loopVerdictRaw then
           NebflowLogger
             .forName("nebflow.agent")
-            .warnSync(
-              s"[loop-guard] root agent L1 suppressed (turn NOT auto-terminated): ${t.msg}"
-            )
-          nebflow.core.processor.LoopGuard.Verdict.Warn(t.msg)
-        case v => v
-      _ <- loopVerdict match
+            .warn(s"[loop-guard] root session (depth=0) verdict downgraded to warning: $loopVerdictRaw")
+        else IO.unit
+      // ── loop-guard v2 二期：Freeze/Terminate 判定先问小模型（检测-裁决分离）──
+      // 守卫不再直接动会话：L2 冻结与 L1 终止都被拦下，先阻塞等待 LoopJudgeLeg
+      // 判词。判 Pass → 放行（降级为 L0 提醒，零回滚）；判 RewindInject → 截断
+      // 循环轮次 + 注入继续消息 + 清计数器（经 loopJudgeOutcome 带给 ToolsComplete
+      // handler 执行——回滚动作在消息组装/持久化点，锁内）；判 Escalate → 走既有
+      // 冻结链。小模型超时/不可用 → 放行不冻结（作者裁定②，fail-open）。
+      judgeEnabled = loopCfg.judgeEnabled
+      judgeLeg =
+        if !judgeEnabled then None
+        else
+          nebflow.llm.decision.LoopJudgeLeg.fromRegistry(
+            resources.providerRegistry,
+            loopCfg.judgeTimeoutMs
+          )
+      loopJudgeOutcome: Option[nebflow.llm.decision.LoopVerdict] <-
+        loopVerdict match
+          case f: nebflow.core.processor.LoopGuard.Verdict.Freeze if judgeEnabled =>
+            judgeLeg match
+              case Some(judge) =>
+                val evidence = nebflow.llm.decision.LoopJudgeLeg.Evidence(
+                  sessionId = state.sessionId.getOrElse(""),
+                  depth = depth,
+                  taskSummary = summarizeRecentTaskText(state),
+                  trace = condensedTrace(state),
+                  focusFp = crossTurnFocusFp(loopEvents),
+                  focusTool = crossTurnFocusTool(loopEvents, f.msg),
+                  focusError = crossTurnFocusError(loopEvents),
+                  messageCount = state.messages.size,
+                  turnStartMessageIdx = turnStartMessageCount(state),
+                  irreversibleSideEffectsInFocus = irreversibleSideEffectsBetween(state, turnStartMessageCount(state))
+                )
+                judge.judge(evidence).map(Some(_))
+              case None =>
+                // judge 开但 registry 缺席（测试降级装配）⇒ fail-open 放行。
+                NebflowLogger
+                  .forName("nebflow.agent")
+                  .warn("[loop-judge] enabled but no registry — fail-open release") *>
+                  IO.pure(Some(nebflow.llm.decision.LoopJudgeLeg.Unavailable))
+          case t: nebflow.core.processor.LoopGuard.Verdict.Terminate if judgeEnabled =>
+            // L1 终止同样先问小模型（作者方案：判非循环则放行；真循环回滚）。
+            judgeLeg match
+              case Some(judge) =>
+                val evidence = nebflow.llm.decision.LoopJudgeLeg.Evidence(
+                  sessionId = state.sessionId.getOrElse(""),
+                  depth = depth,
+                  taskSummary = summarizeRecentTaskText(state),
+                  trace = condensedTrace(state),
+                  focusFp = t.fp,
+                  focusTool = loopEvents
+                    .find(e =>
+                      nebflow.core.processor.LoopGuard
+                        .fingerprint(e.toolName, e.args) == t.fp
+                    )
+                    .map(_.toolName)
+                    .getOrElse("unknown"),
+                  focusError = loopEvents.filter(e => e.isError).map(_.errorText).mkString(" | "),
+                  messageCount = state.messages.size,
+                  turnStartMessageIdx = turnStartMessageCount(state),
+                  irreversibleSideEffectsInFocus = irreversibleSideEffectsBetween(state, turnStartMessageCount(state))
+                )
+                judge.judge(evidence).map(Some(_))
+              case None =>
+                IO.pure(Some(nebflow.llm.decision.LoopJudgeLeg.Unavailable))
+          case _ => IO.pure(None)
+      effectiveVerdict: nebflow.core.processor.LoopGuard.Verdict =
+        (loopVerdict, loopJudgeOutcome) match
+          case (f: nebflow.core.processor.LoopGuard.Verdict.Freeze, Some(judgeV)) =>
+            judgeV match
+              // 真循环（小模型确认）→ 走既有冻结链（唯一冻结路径：Escalate 语义）
+              case _: nebflow.llm.decision.LoopJudgeLeg.EscalateVerdict => f
+              // 判非循环 / 回滚 / 不可用 → 全部放行（回滚经 loopJudgeOutcome 交给 handler）
+              case _ =>
+                NebflowLogger
+                  .forName("nebflow.agent")
+                  .info(
+                    s"[loop-judge] freeze suppressed by judge verdict: ${nebflow.llm.decision.LoopJudgeLeg.wire(judgeV)}"
+                  )
+                nebflow.core.processor.LoopGuard.Verdict.Warn(
+                  s"loop guard suspected a loop (original verdict: ${f.msg.take(160)}) — released by the small-model judge"
+                )
+          case (t: nebflow.core.processor.LoopGuard.Verdict.Terminate, Some(judgeV)) =>
+            judgeV match
+              case _: nebflow.llm.decision.LoopJudgeLeg.EscalateVerdict => t
+              case _ =>
+                NebflowLogger
+                  .forName("nebflow.agent")
+                  .info(
+                    s"[loop-judge] terminate suppressed by judge verdict: ${nebflow.llm.decision.LoopJudgeLeg.wire(judgeV)}"
+                  )
+                nebflow.core.processor.LoopGuard.Verdict.Warn(
+                  s"loop guard suspected a loop (original verdict: ${t.msg.take(160)}) — released by the small-model judge"
+                )
+          case (v, _) => v
+      _ <- effectiveVerdict match
         case f: nebflow.core.processor.LoopGuard.Verdict.Freeze =>
           // L2：单条 ToolsComplete(freezeAfter)——handler 组装/持久化/计数器写回
           // 后不续轮，转冻结（loopDetected 广播 + 父通知 + enterFrozen(Loop)）。
@@ -2107,7 +2200,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             Some(loopCounters)
           )
         case w: nebflow.core.processor.LoopGuard.Verdict.Warn =>
-          // L0：正常续轮 + loopReminder（下一轮 user system-reminder 注入，D3）
+          // L0：正常续轮 + loopReminder（下一轮 user system-reminder 注入，D3）。
+          // loop-guard v2 二期：小模型判 RewindInject ⇒ 回滚 + 注入的执行载荷随
+          // ToolsComplete 带给 handler（在消息组装点锁内执行截断与注入）。
+          val rewind = loopJudgeOutcome.collect { case r: nebflow.llm.decision.LoopJudgeLeg.RewindInjectVerdict =>
+            r
+          }
           ctx.self ! ToolsComplete(
             transcriptResults,
             result.text,
@@ -2117,6 +2215,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             result.thinkingSignature,
             loopReminder = Some(nebflow.core.processor.LoopGuard.reminderMessage(w)),
             loopCounters = Some(loopCounters),
+            loopRewindTo = rewind.map(_.boundaryMessageIdx),
+            loopInjectMessage = rewind.map(_.continueMessage),
             delegatedTo = delegationDetails
           )
         case nebflow.core.processor.LoopGuard.Verdict.Pass =>
@@ -2479,8 +2579,41 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       role = nebflow.core.tools.AuthoritativeWritePolicy.SessionRole.fromToolContext(toolContext)
       cwdOpt = effectiveAuthoritativeCwd(call, toolContext)
       decision <- nebflow.core.tools.AgentInstructionWriteGate.evaluate(call, role, authConfig, cwdOpt) match
-        case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.RequireCard(_) =>
-          IO.pure(PermissionDecision.Ask)
+        case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.RequireCard(matched) =>
+          // ── loop-guard v2 三期（作者裁定 ⑤）：灰区小模型裁决 ──────────────
+          // 只有「不透明命令形态」（变量拼接/嵌套 sh -c/嵌套引号）的 RequireCard
+          // 才问规则判官：allow ⇒ 免卡放行；deny / 超时 / 未装配 ⇒ 照常出卡
+          // （fail-closed）。透明形态（直写受保护文件）不进灰区，逐字现状。
+          val isBash = call.name == "Bash"
+          val ambiguous = isBash &&
+            nebflow.core.tools.RuleGuardJudge
+              .writeGateAmbiguous(call.input("command").flatMap(_.asString).getOrElse(""))
+          (nebflow.core.tools.RuleGuardJudge.current, ambiguous) match
+            case (Some(face), true) =>
+              val userIntent = toolContext.messages
+                .filter(m => m.role == MessageRole.User)
+                .lastOption
+                .map(_.textContent.take(300))
+                .getOrElse("")
+              val command = call.input("command").flatMap(_.asString).getOrElse("")
+              face
+                .allows(
+                  gate = "AgentInstructionWriteGate",
+                  userIntent = userIntent,
+                  toolName = call.name,
+                  toolInput = command,
+                  concern =
+                    s"heuristic write-target match on protected file (${matched.label}); command shape is opaque"
+                )
+                .flatMap {
+                  case true =>
+                    NebflowLogger
+                      .forName("nebflow.audit")
+                      .info(s"[rule-judge] AgentInstructionWriteGate allow: ${command.take(120)} — card waived")
+                      .as(PermissionDecision.Allow)
+                  case false => IO.pure(PermissionDecision.Ask) // deny / unavailable = 照常出卡
+                }
+            case _ => IO.pure(PermissionDecision.Ask)
         case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.AllowWithAudit(matched) =>
           auditAuthoritativeRootWrite(call, matched, sessionId, toolContext).as(PermissionDecision.Allow)
         case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.Allow =>
@@ -2510,11 +2643,57 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   safetyAutoAll = mode == nebflow.core.SafetyMode.AutoAll
                 )
               else
-                IO.pure(
+                val deterministic =
                   if ToolReversibility.isReversible(call.name, call.input, mode) then PermissionDecision.Allow
                   else PermissionDecision.Ask
-                )
+                // ── loop-guard v2 三期（作者裁定 ⑤）：BashTool 警告级灰区小模型
+                // 裁决——仅确定性判定落 Ask 的 Bash 命令进本判定面（Allow 语义
+                // 零扰动）；红线（level 2/3）由谓词排除（只认 level==1 的五条
+                // git 噪声规则）。deny / 超时 / 未装配 ⇒ 维持 Ask（fail-closed）。
+                if deterministic == PermissionDecision.Ask && call.name == "Bash" then
+                  bashWarningGreyZoneDecision(call, toolContext)
+                else IO.pure(deterministic)
     yield decision
+
+  /**
+   * loop-guard v2 三期（作者裁定 ⑤）：`BashTool` 警告级灰区小模型裁决。确定性
+   * 判定已落 Ask 且 `dangerVerdict` 命中 warning 档（level 1）的**误报噪声源
+   * 规则**（git checkout/switch/rebase/merge/stash-drop——正则易被参数注释与
+   * 字符串字面量触发）时问规则判官：allow ⇒ 降级放行（PermissionDecision.Allow
+   * + 审计行）；deny / 超时 / 未装配 ⇒ 维持 Ask（fail-closed）。dangerous
+   * （level 2）与 critical（level 3 红线：数据根抹除 / 凭据 / fork 炸弹 /
+   * 混淆载荷）**永不进本判定面**——谓词只认 level==1 的五条规则 id。
+   */
+  private def bashWarningGreyZoneDecision(call: ToolCall, toolContext: ToolContext): IO[PermissionDecision] =
+    val command = call.input("command").flatMap(_.asString).getOrElse("")
+    val verdict = nebflow.core.tools.BashTool.dangerVerdict(command)
+    (nebflow.core.tools.RuleGuardJudge.current, nebflow.core.tools.RuleGuardJudge.bashWarningGreyZone(verdict)) match
+      case (Some(face), true) =>
+        val userIntent = toolContext.messages
+          .filter(_.role == MessageRole.User)
+          .lastOption
+          .map(_.textContent.take(300))
+          .getOrElse("")
+        face
+          .allows(
+            gate = "BashTool",
+            userIntent = userIntent,
+            toolName = call.name,
+            toolInput = command,
+            concern =
+              s"warning-level danger rule ${verdict.ruleId} (${verdict.label}) matched — known false-positive noise source"
+          )
+          .flatMap {
+            case true =>
+              nebflow.shared.NebflowLogger
+                .forName("nebflow.audit")
+                .info(
+                  s"[rule-judge] BashTool downgrade: ${command.take(120)} — warning ${verdict.ruleId} waived to Allow"
+                )
+                .as(PermissionDecision.Allow)
+            case false => IO.pure(PermissionDecision.Ask) // deny / unavailable = 维持 Ask
+          }
+      case _ => IO.pure(PermissionDecision.Ask)
 
   /**
    * spec §2.3 末条：每次 Ask / Allow 落结构化审计面（tier / declared / 来源齐备）。
@@ -4076,6 +4255,97 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
 
   protected def summarizeToolResult(call: ToolCall, result: String): String =
     nebflow.core.summarizeToolResult(call, result)
+
+  // ── loop-guard v2 二期：小模型证据包拼装（挂载点侧的纯投影） ──────────
+
+  /** 最近 8 条消息的浓缩轨迹（index = messages 下标；summary 截 120）。 */
+  protected def condensedTrace(state: AgentState): List[nebflow.llm.decision.LoopJudgeLeg.RoundTrace] =
+    val take = math.min(8, state.messages.size)
+    val start = state.messages.size - take
+    state.messages.drop(start).zipWithIndex.map { (m, i) =>
+      val idx = start + i
+      val summary = m.content match
+        case Left(text) => text.replaceAll("\\s+", " ").take(120)
+        case Right(blocks) =>
+          blocks
+            .map {
+              case ContentBlock.Text(t) => t.replaceAll("\\s+", " ")
+              case ContentBlock.ToolUse(_, name, input, _) =>
+                s"tool $name(${input.keys.mkString(",")})"
+              case ContentBlock.ToolResult(_, content, err) =>
+                s"result${if err.getOrElse(false) then " (error)" else ""}: ${content.replaceAll("\\s+", " ").take(80)}"
+              case ContentBlock.Image(_, _) => "[image]"
+              case ContentBlock.Thinking(t, _) => t.replaceAll("\\s+", " ")
+            }
+            .mkString(" | ")
+            .take(120)
+      nebflow.llm.decision.LoopJudgeLeg.RoundTrace(
+        idx = idx,
+        role = m.role.toString,
+        summary = summary,
+        isError = false,
+        atMs = 0L
+      )
+    }
+
+  /** 当前 turn 的起始消息下标（回滚不得越过；保守面 = 全历史 − 本轮两轮消息）。 */
+  protected def turnStartMessageCount(state: AgentState): Int =
+    math.max(0, state.messages.size - 2)
+
+  /** 拟清理区间内已成功且不可逆的外部副作用（SendMessage/Mail 成功 + 写类 Bash）。 */
+  protected def irreversibleSideEffectsBetween(state: AgentState, fromIdx: Int): List[String] =
+    state.messages.zipWithIndex
+      .collect { case (m, i) if i >= fromIdx => m }
+      .flatMap { m =>
+        m.content match
+          case Right(blocks) =>
+            blocks
+              .collect {
+                case ContentBlock.ToolUse(_, name, _, _) if name == "SendMessage" || name == "Mail" => name
+                case ContentBlock.ToolUse(_, "Bash", input, _) =>
+                  val cmd = input("command").flatMap(_.asString).getOrElse("")
+                  val writeish =
+                    List("rm ", "mv ", "cp ", ">", ">>", "tee ", "git commit", "git push").exists(cmd.contains)
+                  if writeish then s"Bash(${cmd.take(40)})" else ""
+              }
+              .filter(_.nonEmpty)
+          case Left(_) => Nil
+      }
+      .toList
+
+  /** 重复焦点 fp（本轮失败事件的多数派；无失败 ⇒ 空串）。 */
+  protected def crossTurnFocusFp(events: List[nebflow.core.processor.LoopGuard.RoundEvent]): String =
+    events
+      .filter(_.isError)
+      .map(e => nebflow.core.processor.LoopGuard.fingerprint(e.toolName, e.args))
+      .groupBy(identity)
+      .maxByOption(_._2.size)
+      .map(_._1)
+      .getOrElse("")
+
+  /** 重复焦点工具名。 */
+  protected def crossTurnFocusTool(
+    events: List[nebflow.core.processor.LoopGuard.RoundEvent],
+    fallback: String
+  ): String =
+    events.find(_.isError).map(_.toolName).getOrElse(fallback.take(40))
+
+  /** 重复焦点的错误原文（多条失败拼接，截 400）。 */
+  protected def crossTurnFocusError(events: List[nebflow.core.processor.LoopGuard.RoundEvent]): String =
+    events.filter(_.isError).map(_.errorText).mkString(" | ").take(400)
+
+  /** 最近任务摘要（最后一条真人 user 消息；无 ⇒ 空串）。 */
+  protected def summarizeRecentTaskText(state: AgentState): String =
+    state.messages
+      .filter(m => m.role == MessageRole.User && m.source.forall(s => s != "external" && !s.startsWith("subagent")))
+      .lastOption
+      .map { m =>
+        m.content match
+          case Left(text) => text.replaceAll("\\s+", " ").take(300)
+          case Right(blocks) =>
+            blocks.collectFirst { case ContentBlock.Text(t) => t.replaceAll("\\s+", " ").take(300) }.getOrElse("")
+      }
+      .getOrElse("")
 
 end AgentSessionExecution
 

@@ -866,11 +866,19 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
     if device.isBlank then IO.pure(Left("device is required"))
     else if normalized.isBlank then IO.pure(Left("path is required"))
     else if normalized.length > 1024 then IO.pure(Left("path too long"))
-    else if input.indexOf(0.toChar) >= 0 || input.contains("%00") then
-      IO.pure(Left("NUL path is not allowed"))
-    else if input.contains('\\') || normalized.split("/", -1).contains("..") || normalized.split("/", -1).contains(".") ||
-        scala.util.Try(java.net.URLDecoder.decode(input, "UTF-8").replace('\\', '/').split("/", -1).exists(s => s == ".." || s == ".")).getOrElse(true) then
-      IO.pure(Left("backslash or traversal path segments are not allowed"))
+    else if input.indexOf(0.toChar) >= 0 || input.contains("%00") then IO.pure(Left("NUL path is not allowed"))
+    else if input
+        .contains('\\') || normalized.split("/", -1).contains("..") || normalized.split("/", -1).contains(".") ||
+      scala.util
+        .Try(
+          java.net.URLDecoder
+            .decode(input, "UTF-8")
+            .replace('\\', '/')
+            .split("/", -1)
+            .exists(s => s == ".." || s == ".")
+        )
+        .getOrElse(true)
+    then IO.pure(Left("backslash or traversal path segments are not allowed"))
     else
       RemoteExecutor.current match
         case None => IO.pure(Left("peer channel not initialized"))
@@ -880,7 +888,8 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
             case Right(peer) =>
               executor.transferGetScopedBytes(peer, normalized).map {
                 case Left(err) => Left(err)
-                case Right(bytes) if bytes.length > MaxRemoteDocBytes => Left(s"file exceeds ${MaxRemoteDocBytes} bytes")
+                case Right(bytes) if bytes.length > MaxRemoteDocBytes =>
+                  Left(s"file exceeds ${MaxRemoteDocBytes} bytes")
                 case Right(bytes) =>
                   val ext = WikiIndex.extOf(normalized)
                   val guessedMime = java.net.URLConnection.guessContentTypeFromName(normalized)
@@ -903,8 +912,7 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
         "path" -> remotePath.asJson,
         "binary" -> binary.asJson,
         "sha256" -> sha256.asJson
-      ) ++ (if binary then
-              List("contentBase64" -> java.util.Base64.getEncoder.encodeToString(bytes).asJson)
+      ) ++ (if binary then List("contentBase64" -> java.util.Base64.getEncoder.encodeToString(bytes).asJson)
             else List("content" -> new String(bytes, java.nio.charset.StandardCharsets.UTF_8).asJson))
       Json.obj(fields*)
     })

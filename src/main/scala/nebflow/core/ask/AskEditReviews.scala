@@ -193,17 +193,26 @@ object AskEditReviews:
       java.nio.file.StandardCopyOption.ATOMIC_MOVE
     )
 
-  private def writeBinding(binding: AskBinding, path: String, content: String, lineSep: String): IO[Either[String, Unit]] =
+  private def writeBinding(
+    binding: AskBinding,
+    path: String,
+    content: String,
+    lineSep: String
+  ): IO[Either[String, Unit]] =
     binding.device match
-      case Some(device) => remoteBindingIo match
-        case Some(remote) => remote.write(device, path, content)
-        case None => IO.pure(Left("remote Ask write is unavailable; source was not changed"))
-      case None => IO.blocking {
-        try
-          writeAtomic(Path.of(path), content, lineSep)
-          Right(())
-        catch case NonFatal(e) => Left(s"could not write $path (${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)})")
-      }
+      case Some(device) =>
+        remoteBindingIo match
+          case Some(remote) => remote.write(device, path, content)
+          case None => IO.pure(Left("remote Ask write is unavailable; source was not changed"))
+      case None =>
+        IO.blocking {
+          try
+            writeAtomic(Path.of(path), content, lineSep)
+            Right(())
+          catch
+            case NonFatal(e) =>
+              Left(s"could not write $path (${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)})")
+        }
 
   /**
    * 可审块表：difflib deltas → 相邻未变行 ≤ HunkMergeGap 并块。**确定性单源**
@@ -243,61 +252,65 @@ object AskEditReviews:
     tool: String,
     transform: String => Either[String, String]
   ): IO[Either[String, AskEditReview]] =
-    if binding.device.nonEmpty then IO.pure(Left("remote inline review is not available; use device-aware Edit/Write on the source pointer"))
-    else capture(sid, binding, path, tool).flatMap {
-      case Left(why) => IO.pure(Left(why))
-      case Right(cap) =>
-        IO.blocking {
-          transform(cap.oldText) match
-            case Left(why) => Left(why)
-            case Right(newText) =>
-              if newText == cap.oldText then Left("ask edit refused: no change (old and new content are identical)")
-              else if newText.length > MaxFileChars then
-                Left(s"ask edit refused: new content exceeds ${MaxFileChars} chars cap")
-              else
-                lockOf(sid).synchronized {
-                  val prev = store.get(sid)
-                  val chain = prev.map(_.changes).getOrElse(Nil)
-                  if chain.size >= MaxPendingChanges then
-                    Left(s"ask edit refused: ${MaxPendingChanges} changes already awaiting review — resolve them first")
-                  else
-                    try
-                      writeAtomic(Path.of(cap.path), newText, detectLineSep(cap.oldText))
-                      val change = AskEditChange(
-                        id = s"e${seq.incrementAndGet()}",
-                        sessionId = sid,
-                        path = cap.path,
-                        fileName = cap.fileName,
-                        oldText = cap.oldText,
-                        newText = newText,
-                        createdAt = System.currentTimeMillis()
+    if binding.device.nonEmpty then
+      IO.pure(Left("remote inline review is not available; use device-aware Edit/Write on the source pointer"))
+    else
+      capture(sid, binding, path, tool).flatMap {
+        case Left(why) => IO.pure(Left(why))
+        case Right(cap) =>
+          IO.blocking {
+            transform(cap.oldText) match
+              case Left(why) => Left(why)
+              case Right(newText) =>
+                if newText == cap.oldText then Left("ask edit refused: no change (old and new content are identical)")
+                else if newText.length > MaxFileChars then
+                  Left(s"ask edit refused: new content exceeds ${MaxFileChars} chars cap")
+                else
+                  lockOf(sid).synchronized {
+                    val prev = store.get(sid)
+                    val chain = prev.map(_.changes).getOrElse(Nil)
+                    if chain.size >= MaxPendingChanges then
+                      Left(
+                        s"ask edit refused: ${MaxPendingChanges} changes already awaiting review — resolve them first"
                       )
-                      // 基线续链：盘上仍 == 上一链顶 ⇒ 基线不动（聚合 diff 跨多次
-                      // 编辑）；外部改动过 ⇒ rebase 到外部改后内容。
-                      val baseText = prev match
-                        case Some(p) if p.currentText == cap.oldText => p.baseText
-                        case _ => cap.oldText
-                      val review = AskEditReview(
-                        path = cap.path,
-                        fileName = cap.fileName,
-                        baseText = baseText,
-                        currentText = newText,
-                        changes = (chain :+ change).takeRight(MaxPendingChanges),
-                        updatedAt = change.createdAt,
-                        device = binding.device
-                      )
-                      store.update(sid, review)
-                      logger.info(s"ask edit applied: ${change.id} -> ${cap.path}")
-                      Right(review)
-                    catch
-                      case NonFatal(e) =>
-                        Left(
-                          s"ask edit failed: could not write ${cap.path} (${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)})"
+                    else
+                      try
+                        writeAtomic(Path.of(cap.path), newText, detectLineSep(cap.oldText))
+                        val change = AskEditChange(
+                          id = s"e${seq.incrementAndGet()}",
+                          sessionId = sid,
+                          path = cap.path,
+                          fileName = cap.fileName,
+                          oldText = cap.oldText,
+                          newText = newText,
+                          createdAt = System.currentTimeMillis()
                         )
-                  end if
-                }
-        }
-    }
+                        // 基线续链：盘上仍 == 上一链顶 ⇒ 基线不动（聚合 diff 跨多次
+                        // 编辑）；外部改动过 ⇒ rebase 到外部改后内容。
+                        val baseText = prev match
+                          case Some(p) if p.currentText == cap.oldText => p.baseText
+                          case _ => cap.oldText
+                        val review = AskEditReview(
+                          path = cap.path,
+                          fileName = cap.fileName,
+                          baseText = baseText,
+                          currentText = newText,
+                          changes = (chain :+ change).takeRight(MaxPendingChanges),
+                          updatedAt = change.createdAt,
+                          device = binding.device
+                        )
+                        store.update(sid, review)
+                        logger.info(s"ask edit applied: ${change.id} -> ${cap.path}")
+                        Right(review)
+                      catch
+                        case NonFatal(e) =>
+                          Left(
+                            s"ask edit failed: could not write ${cap.path} (${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)})"
+                          )
+                    end if
+                  }
+          }
+      }
   end applyChange
 
   /** 在列审阅态（askState 回放面）。 */

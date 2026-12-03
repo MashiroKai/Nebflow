@@ -167,7 +167,13 @@ object AskEditTool extends Tool:
               )
             )
           case Some(binding) if binding.device.nonEmpty =>
-            IO.pure(Left(ToolError("Remote editing is not implemented: remote inline review and source-device writes are disabled; no local copy was changed.")))
+            IO.pure(
+              Left(
+                ToolError(
+                  "Remote editing is not implemented: remote inline review and source-device writes are disabled; no local copy was changed."
+                )
+              )
+            )
           case Some(binding) =>
             def transform(snapshot: String): Either[String, String] =
               val count = occurrences(snapshot, oldStr)
@@ -259,7 +265,13 @@ object AskWriteTool extends Tool:
               )
             )
           case Some(binding) if binding.device.nonEmpty =>
-            IO.pure(Left(ToolError("Remote inline diff review is disabled: use device-aware Write on the source file; no local copy was changed.")))
+            IO.pure(
+              Left(
+                ToolError(
+                  "Remote inline diff review is disabled: use device-aware Write on the source file; no local copy was changed."
+                )
+              )
+            )
           case Some(binding) =>
             AskEditReviews.applyChange(sid, binding, path, "ask_write", _ => Right(content)).flatMap {
               case Left(why) => IO.pure(Left(ToolError(why)))
